@@ -719,6 +719,236 @@ function Get-GunFixtureDualReport {
 }
 
 
+function Get-GunFixtureHoverNumber {
+    param($Value)
+    if ($null -eq $Value) { return [double]::NaN }
+    $text = [string]$Value
+    if ($text -ceq 'NA' -or [string]::IsNullOrEmpty($text)) { return [double]::NaN }
+    $number = 0.0
+    if (-not [double]::TryParse($text, [Globalization.NumberStyles]::Float,
+            [Globalization.CultureInfo]::InvariantCulture, [ref]$number)) { return [double]::NaN }
+    return $number
+}
+
+# #226 hover evidence (gun-hover.tsv).  Owner rows are native hover instances enumerated from the
+# real creation-entry lists; receiver rows are the product's owned presentation proxies.  Owner
+# keys come from the product registry, so a key mismatch is a real identity/spawn/retire defect;
+# rows without a key are counted as presence evidence only and never used for identity pairing.
+# Pose deltas are registered as percentiles for the first-round review thresholds (plan ⑤ B4):
+# aim p95<=2deg / root p95<=0.25px are review thresholds, not automatic product acceptance.
+function Get-GunFixtureHoverReport {
+    param($Request, $Hover, $Events, $Cases)
+    $errors = [Collections.Generic.List[string]]::new()
+    $evidence = [Collections.Generic.List[string]]::new()
+    $ownerRole = [string]$Request.ownerRole
+    $other = if ($ownerRole -ceq 'A') { 'B' } else { 'A' }
+    $ownerRows = @()
+    $receiverRows = @()
+    if ($Hover -and $Hover.ContainsKey($ownerRole)) { $ownerRows = @($Hover[$ownerRole]) }
+    if ($Hover -and $Hover.ContainsKey($other)) { $receiverRows = @($Hover[$other]) }
+    $ownerHover = @($ownerRows | Where-Object { [string]$_.side -match '^owner-hover-[0-9]+$' })
+    $ownerItem = @($ownerRows | Where-Object { [string]$_.side -match '^owner-hover-item-[0-9]+$' })
+    $receiverHover = @($receiverRows | Where-Object { [string]$_.side -match '^receiver-hover-[0-9]+$' })
+    $visibleOwner = @($ownerHover | Where-Object { [int]$_.gunId -ge 0 -and [string]$_.visible -ceq 'True' })
+    $visibleReceiver = @($receiverHover | Where-Object { [int]$_.gunId -ge 0 -and [string]$_.visible -ceq 'True' })
+    # Item-created hovers (OnActiveItemUsedSynergyProcessor) are ticket-boundary evidence only: they
+    # are counted but never used for hard identity/retire assertions, and their receiver keys are
+    # legitimate live keys (not stale) because the product registers both creator kinds.
+    $visibleOwnerItem = @($ownerItem | Where-Object { [int]$_.gunId -ge 0 -and [string]$_.visible -ceq 'True' })
+    if ($ownerHover.Count -eq 0) { $errors.Add('MISSING_OWNER_HOVER_SAMPLES') }
+    if ($receiverHover.Count -eq 0) { $errors.Add('MISSING_RECEIVER_HOVER_SAMPLES') }
+    if ($ownerHover.Count -gt 0 -and $visibleOwner.Count -eq 0) { $errors.Add('OWNED_KEY_MISSING') }
+    # Binding: the exact gun/variant row in cases.json names the expected target set and count.
+    $binding = $null
+    try {
+        if ($Cases -and $Cases.cases) {
+            $case = @($Cases.cases | Where-Object { [string]$_.id -ceq [string]$Request.caseId })[0]
+            if ($case -and $case.variantBindings) {
+                $binding = @($case.variantBindings | Where-Object {
+                    [int]$_.gunId -eq [int]$Request.gunId -and
+                    [string]$_.variant -ceq [string]$Request.variant })[0]
+            }
+        }
+    } catch { }
+    $expectedTargets = @()
+    $expectedCount = 1
+    if ($binding) {
+        if ([bool]$binding.usesMultipleGuns -and $binding.targetGunIds) {
+            $expectedTargets = @($binding.targetGunIds | ForEach-Object { [int]$_ })
+        } elseif ([int]$binding.targetGunId -gt 0) {
+            $expectedTargets = @([int]$binding.targetGunId)
+        }
+        if ([int]$binding.numToTrigger -gt 1) { $expectedCount = [int]$binding.numToTrigger }
+    }
+    $observedTargets = @($visibleOwner | ForEach-Object { [int]$_.gunId } | Sort-Object -Unique)
+    $observedInstances = @($visibleOwner | ForEach-Object { [string]$_.side } | Sort-Object -Unique).Count
+    if ($expectedTargets.Count -gt 0 -and (@(Compare-Object @($expectedTargets | Sort-Object -Unique) $observedTargets).Count -gt 0)) {
+        $errors.Add('HOVER_TARGET_SET')
+    }
+    if ($expectedCount -gt $observedInstances) { $errors.Add('HOVER_COUNT') }
+    # Owner key set (keys come from the product's own registry join).
+    $ownerKeys = [Collections.Generic.HashSet[long]]::new()
+    foreach ($row in $visibleOwner) {
+        $keyNumber = Get-GunFixtureHoverNumber $row.key
+        if (-not [double]::IsNaN($keyNumber) -and $keyNumber -ge 0) { $null = $ownerKeys.Add([long]$keyNumber) }
+    }
+    $keyedOwnerRows = @($visibleOwner | Where-Object { [long]$_.key -ge 0 })
+    if ($visibleOwner.Count -gt 0 -and $keyedOwnerRows.Count -eq 0) { $errors.Add('OWNED_KEY_MISSING') }
+    $ownerItemKeys = [Collections.Generic.HashSet[long]]::new()
+    foreach ($row in $visibleOwnerItem) {
+        $itemKey = Get-GunFixtureHoverNumber $row.key
+        if (-not [double]::IsNaN($itemKey) -and $itemKey -ge 0) { $null = $ownerItemKeys.Add([long]$itemKey) }
+    }
+    $ownerAllKeys = [Collections.Generic.HashSet[long]]::new()
+    foreach ($key in $ownerKeys) { $null = $ownerAllKeys.Add($key) }
+    foreach ($key in $ownerItemKeys) { $null = $ownerAllKeys.Add($key) }
+    $keyedReceiverRows = @($visibleReceiver | Where-Object { [long]$_.key -ge 0 })
+    foreach ($key in @($ownerKeys)) {
+        $present = @($keyedReceiverRows | Where-Object { [long]$_.key -eq $key })
+        if ($present.Count -eq 0) { $errors.Add('OWNED_KEY_MISSING') ; break }
+    }
+    $staleKeys = @($keyedReceiverRows | Where-Object { -not $ownerAllKeys.Contains([long]$_.key) } |
+        ForEach-Object { [long]$_.key } | Sort-Object -Unique)
+    if ($staleKeys.Count -gt 0) { $errors.Add('OWNED_KEY_STALE') }
+    # Identity: receiver row paired with the nearest owner row for the same key.
+    $identitySamples = 0
+    $identityMismatches = 0
+    $spriteInvalid = 0
+    $poseAims = [Collections.Generic.List[double]]::new()
+    $poseRoots = [Collections.Generic.List[double]]::new()
+    foreach ($row in $keyedReceiverRows) {
+        $key = [long]$row.key
+        $ownerCandidates = @($visibleOwner | Where-Object { [long]$_.key -eq $key })
+        if ($ownerCandidates.Count -eq 0) { continue }
+        $tick = [long]$row.utcTicks
+        $nearest = Get-GunFixtureNearestRow -Rows $ownerCandidates -Ticks $tick -WindowTicks 5000000
+        if ($null -eq $nearest) { continue }
+        $identitySamples++
+        if ([int]$nearest.gunId -ne [int]$row.gunId -or [string]$nearest.collection -cne [string]$row.collection) {
+            $identityMismatches++
+        }
+        if ([string]$row.additionalHands -match 'spriteValid=False') { $spriteInvalid++ }
+        $rotationAim = Get-GunFixtureHoverNumber $row.angle
+        $rotationOwnerAim = Get-GunFixtureHoverNumber $nearest.angle
+        $rootX = Get-GunFixtureHoverNumber $row.rootX
+        $rootY = Get-GunFixtureHoverNumber $row.rootY
+        $ownerRootX = Get-GunFixtureHoverNumber $nearest.rootX
+        $ownerRootY = Get-GunFixtureHoverNumber $nearest.rootY
+        if (-not [double]::IsNaN($rotationAim) -and -not [double]::IsNaN($rotationOwnerAim)) {
+            $delta = [math]::Abs((($rotationAim - $rotationOwnerAim) % 360.0))
+            if ($delta -gt 180.0) { $delta = 360.0 - $delta }
+            $poseAims.Add($delta)
+        }
+        if (-not [double]::IsNaN($rootX) -and -not [double]::IsNaN($rootY) -and
+            -not [double]::IsNaN($ownerRootX) -and -not [double]::IsNaN($ownerRootY) -and
+            $rootX -gt -900000 -and $ownerRootX -gt -900000) {
+            $dx = $rootX - $ownerRootX
+            $dy = $rootY - $ownerRootY
+            $poseRoots.Add([math]::Sqrt($dx * $dx + $dy * $dy))
+        }
+    }
+    if ($identityMismatches -gt 0) { $errors.Add('HOVER_IDENTITY_MISMATCH') }
+    if ($spriteInvalid -gt 0) { $errors.Add('HOVER_SPRITE_INVALID') }
+    # Retirement: no receiver row for a retired owner key may stay visible after 2.0s.
+    $residue = 0
+    $retireWindows = 0
+    foreach ($key in @($ownerKeys)) {
+        $ownerKeyRows = @($visibleOwner | Where-Object { [long]$_.key -eq $key })
+        if ($ownerKeyRows.Count -eq 0) { continue }
+        $lastOwnerTick = [long](@($ownerKeyRows | Sort-Object { [long]$_.utcTicks })[-1].utcTicks)
+        $deadline = $lastOwnerTick + 20000000
+        $late = @($keyedReceiverRows | Where-Object { [long]$_.key -eq $key -and [long]$_.utcTicks -gt $deadline })
+        $retireWindows++
+        $residue += $late.Count
+    }
+    if ($residue -gt 0) { $errors.Add('HOVER_RETIRE_RESIDUE') }
+    $duplicateKeys = @($keyedReceiverRows | Group-Object key | Where-Object {
+        @($_.Group | ForEach-Object { [string]$_.side } | Sort-Object -Unique).Count -gt 1 }).Count
+    if ($duplicateKeys -gt 0) { $errors.Add('HOVER_DUP_KEY') }
+    # Receiver-side side effects: native hover hooks must never fire on the receiver, and the
+    # hover window must not add new native-vfx-pool/wwise-post rows over its own baseline window.
+    $receiverNativeHoverEvents = 0
+    $ownerNativeHoverEvents = 0
+    $receiverSfxWindow = 0
+    $receiverSfxBaseline = 0
+    # A1 正控：同一窗口/同长基线在**持有端**也应看到 native-vfx-pool/wwise-post（原生 poof/收尾音）。
+    # 没有正控样本时不得宣称“接收端无副作用已验证”，只记 uncovered。
+    $ownerSfxWindow = 0
+    $ownerSfxBaseline = 0
+    $ownerSfxPositiveControl = 'not-applicable'
+    if ($Events) {
+        $ownerEvents = @($Events[$ownerRole])
+        $receiverEvents = @($Events[$other])
+        if ($ownerEvents) { $ownerNativeHoverEvents = @($ownerEvents | Where-Object { [string]$_.kind -like 'native-hover-*' }).Count }
+        if ($receiverEvents) {
+            $receiverNativeHoverEvents = @($receiverEvents | Where-Object { [string]$_.kind -like 'native-hover-*' }).Count
+        }
+        if ($ownerHover.Count -gt 0) {
+            $ticks = @($ownerHover | ForEach-Object { [long]$_.utcTicks })
+            $windowStart = [long]($ticks | Measure-Object -Minimum).Minimum
+            $windowEnd = [long]($ticks | Measure-Object -Maximum).Maximum
+            $width = $windowEnd - $windowStart
+            $baselineStart = $windowStart - $width
+            if ($width -gt 0) {
+                $receiverSfxWindow = @($receiverEvents | Where-Object {
+                    [string]$_.kind -in @('native-vfx-pool','wwise-post') -and
+                    [long]$_.utcTicks -ge $windowStart -and [long]$_.utcTicks -le $windowEnd }).Count
+                $receiverSfxBaseline = @($receiverEvents | Where-Object {
+                    [string]$_.kind -in @('native-vfx-pool','wwise-post') -and
+                    [long]$_.utcTicks -ge $baselineStart -and [long]$_.utcTicks -lt $windowStart }).Count
+                $ownerSfxWindow = @($ownerEvents | Where-Object {
+                    [string]$_.kind -in @('native-vfx-pool','wwise-post') -and
+                    [long]$_.utcTicks -ge $windowStart -and [long]$_.utcTicks -le $windowEnd }).Count
+                $ownerSfxBaseline = @($ownerEvents | Where-Object {
+                    [string]$_.kind -in @('native-vfx-pool','wwise-post') -and
+                    [long]$_.utcTicks -ge $baselineStart -and [long]$_.utcTicks -lt $windowStart }).Count
+                if ($ownerSfxWindow -gt $ownerSfxBaseline) { $ownerSfxPositiveControl = 'observed' }
+                else { $ownerSfxPositiveControl = 'absent-marked-uncovered' }
+            }
+        }
+    }
+    if ($receiverNativeHoverEvents -gt 0) { $errors.Add('HOVER_RECEIVER_NATIVE_EVENTS') }
+    if ($receiverSfxWindow -gt $receiverSfxBaseline) { $errors.Add('HOVER_RECEIVER_SFX_WINDOW') }
+    $aimPercentiles = Get-GunFixturePercentiles -Values $poseAims.ToArray()
+    $rootPercentiles = Get-GunFixturePercentiles -Values $poseRoots.ToArray()
+    if ($ownerHover.Count -gt 0) {
+        $evidence.Add('owner-rows=' + $ownerHover.Count + ' item-rows=' + $ownerItem.Count +
+            ' receiver-rows=' + $receiverHover.Count + ' owner-visible=' + $visibleOwner.Count +
+            ' receiver-visible=' + $visibleReceiver.Count)
+        $evidence.Add('native-hover-events owner=' + $ownerNativeHoverEvents +
+            ' receiver=' + $receiverNativeHoverEvents + ' retire-windows=' + $retireWindows +
+            ' residue=' + $residue + ' duplicate-keys=' + $duplicateKeys)
+        $evidence.Add('identity-samples=' + $identitySamples + ' mismatches=' + $identityMismatches +
+            ' sprite-invalid=' + $spriteInvalid + ' pose-aim-samples=' + $poseAims.Count +
+            ' pose-root-samples=' + $poseRoots.Count)
+    }
+    $evidence.Add('receiver-sfx window=' + $receiverSfxWindow + ' baseline=' + $receiverSfxBaseline +
+        ' (native-vfx-pool/wwise-post counts; window=owner hover row span)')
+    $evidence.Add('owner-poof-audio-positive-control=' + $ownerSfxPositiveControl +
+        ' owner-window=' + $ownerSfxWindow + ' owner-baseline=' + $ownerSfxBaseline)
+    return [ordered]@{
+        errors = @($errors.ToArray());
+        ownerRows = $ownerHover.Count; ownerItemRows = $ownerItem.Count;
+        receiverRows = $receiverHover.Count;
+        ownerVisibleRows = $visibleOwner.Count; receiverVisibleRows = $visibleReceiver.Count;
+        ownerKeys = @($ownerKeys | Sort-Object); ownerItemKeys = @($ownerItemKeys | Sort-Object);
+        observedTargets = $observedTargets; expectedTargets = $expectedTargets;
+        observedInstances = $observedInstances; expectedCount = $expectedCount;
+        identitySamples = $identitySamples; identityMismatches = $identityMismatches;
+        spriteInvalidRows = $spriteInvalid;
+        poseAim = $aimPercentiles; poseRoot = $rootPercentiles;
+        poseAimReviewThresholdDeg = 2.0; poseRootReviewThresholdPx = 0.25;
+        retireWindows = $retireWindows; retireResidueRows = $residue; duplicateKeys = $duplicateKeys;
+        ownerNativeHoverEvents = $ownerNativeHoverEvents;
+        receiverNativeHoverEvents = $receiverNativeHoverEvents;
+        receiverSfxWindowRows = $receiverSfxWindow; receiverSfxBaselineRows = $receiverSfxBaseline;
+        ownerSfxWindowRows = $ownerSfxWindow; ownerSfxBaselineRows = $ownerSfxBaseline;
+        ownerSfxPositiveControl = $ownerSfxPositiveControl;
+        orbitalPositiveControl = 'not-applicable-in-hover-case';
+        evidence = @($evidence.ToArray())
+    }
+}
+
 if ($FunctionsOnly) { return }
 if (-not $RunDirectory) { throw 'RunDirectory is required.' }
 $run = (Resolve-Path -LiteralPath $RunDirectory).Path
@@ -747,6 +977,7 @@ $allEvents = @{}
 $allFrames = @{}
 $allVisuals = @{}
 $allWire = @{}
+$allHover = @{}
 foreach ($role in $roles) {
     $framePath = Join-Path $run "$role\gun-frames.tsv"
     if (-not (Test-Path -LiteralPath $framePath)) { $errors += "MISSING_FRAMES_$role"; continue }
@@ -770,6 +1001,14 @@ foreach ($role in $roles) {
     }
     $wirePath = Join-Path $run "$role\gun-wire.tsv"
     if (Test-Path -LiteralPath $wirePath) { $allWire[$role] = @(Import-Csv -LiteralPath $wirePath -Delimiter "`t") }
+    # #226 hover: the dedicated observation file is required for hover cases; other cases do
+    # not ship it and must not be failed for its absence.
+    $hoverPath = Join-Path $run "$role\gun-hover.tsv"
+    if (Test-Path -LiteralPath $hoverPath) {
+        $allHover[$role] = @(Import-Csv -LiteralPath $hoverPath -Delimiter "`t")
+    } elseif ($request.caseId -like 'gun-sync/hover-*' -and $request.observation -ceq 'functional') {
+        $errors += "MISSING_HOVER_SAMPLES_$role"
+    }
     $eventPath = Join-Path $run "$role\gun-events.tsv"
     if (Test-Path -LiteralPath $eventPath) {
         $eventRows = @(Import-Csv -LiteralPath $eventPath -Delimiter "`t")
@@ -790,6 +1029,11 @@ if ($request.caseId -like 'gun-sync/dual-*' -and $request.observation -ceq 'func
     $dual = Get-GunFixtureDualReport -Request $request -Visuals $allVisuals -Wire $allWire -Events $allEvents -Cases $catalog
     $errors += @($dual.errors)
 }
+$hoverReport = $null
+if ($request.caseId -like 'gun-sync/hover-*' -and $request.observation -ceq 'functional') {
+    $hoverReport = Get-GunFixtureHoverReport -Request $request -Hover $allHover -Events $allEvents -Cases $catalog
+    $errors += @($hoverReport.errors)
+}
 $report = [ordered]@{
     schema=1; runId=$request.runId; issue=$request.issue; caseId=$request.caseId;
     gunId=$request.gunId; variant=$request.variant; ownerRole=$request.ownerRole;
@@ -797,7 +1041,7 @@ $report = [ordered]@{
     closeEligible=$false; productAcceptance=$false; errors=$errors;
     frameTimeMs=$timing; observationMode=$request.observation;
     weaponPacketDelayMs=$delay; visualIdentitySamples=$visualCounts; nativeEventCounts=$nativeEvents;
-    dual=$dual;
+    dual=$dual; hover=$hoverReport;
     uncovered=@($receipts | ForEach-Object uncovered);
     reviewRequired=@(
         '按本票具名输入确认每个原生分支真实触发，未触发不算产品失败。',

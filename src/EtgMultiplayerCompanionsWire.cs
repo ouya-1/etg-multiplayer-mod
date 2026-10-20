@@ -25,6 +25,13 @@ namespace EtgMultiplayer
     //     它在持有端已经不存在（死亡/掉落/换层/换同伴），接收端在宽限期后清掉。
     //   MsgEnds  (0x9F, 持有端 -> 主机 -> 全体)：显式移除，只做"立刻消失"的优化，
     //     丢了也无所谓（下一拍的全量表同样会让它消失）。
+    //
+    // kind=4（悬浮召唤枪，#226）：0x9E 既有全量表新增一种 owned 记录。它不是 PlayerOrbital：
+    //   HoveringGunController 只是 IPlayerOrbital 的一个实现，OVERHEAD 形态甚至不进 owner.orbitals，
+    //   目标枪/创建者在自身也没有可读字段。它的姿态（sprite 世界位置/朝向/FlipY/可见）每拍变化，
+    //   所以 kind=4 把姿态放进 definition 载荷（defLen 恒为 HoverPoseLength=12），随全量表每拍重发；
+    //   kind=1..3 的 10B 头、defLen∈[1..40]、长度公式 total=14+Σ(10+defLen)、count≤20 与既有校验逐字不变。
+    //   协议号随本批格式变更升版（实际值只看 EtgMultiplayerProtocol.cs；旧构建由会话准入 revision 全等拒绝）。
     public static class CompanionsWire
     {
         public const byte MsgState = 0x9E;
@@ -58,6 +65,34 @@ namespace EtgMultiplayer
         public const byte KindActor = 1;      // `AIActor` 同伴：identity = `AIActor.EnemyGuid`（ASCII）
         public const byte KindOrbital = 2;    // `PlayerOrbital` 环绕体（含 9 种 Guon）：identity = 物品 id（LE int32）
         public const byte KindOrbitalUpgrade = 3;
+        // 悬浮召唤枪（decompiled/HoveringGunSynergyProcessor.cs:217、
+        // decompiled/OnActiveItemUsedSynergyProcessor.cs:102）：非 Gun 实例、非 PlayerOrbital，
+        // 身份=目标枪 gunId + 创建 processor 的 hover 下标；姿态随 definition 每拍重发。
+        public const byte KindHover = 4;
+
+        // kind=4 的 definition 固定 12 字节（小端）：
+        //   [0..1] gunId u16（目标 Gun.PickupObjectId，接收端用本机数据库模板还原图集）
+        //   [2..3] spriteId u16（持有端实际显示的 tk2d sprite id）
+        //   [4..5] aim u16（朝向角，65536/360 量化；持有端 sprite/rotator 的世界 z）
+        //   [6..7] relX i16、[8..9] relY i16（sprite 世界位 − 玩家 transform.position，1/256 量化）
+        //   [10] creatorIndex u8（创建它的 processor 的 m_hovers 下标）
+        //   [11] creatorKind u8（0=武器侧 HoveringGunSynergyProcessor，1=道具侧 OnActiveItemUsedSynergyProcessor）
+        // 姿态不进 clip/frame/angle：那三个字节是 kind=1..3 的语义，本 kind 写 0 且形状闸门拒绝非 0
+        // （"不能拿 Orbital 相位字段冒充 aim"）。
+        public const int HoverPoseLength = 12;
+        public const int HoverGunIdOffset = 0;
+        public const int HoverSpriteIdOffset = 2;
+        public const int HoverAimOffset = 4;
+        public const int HoverRelXOffset = 6;
+        public const int HoverRelYOffset = 8;
+        public const int HoverCreatorIndexOffset = 10;
+        public const int HoverCreatorKindOffset = 11;
+        public const byte HoverCreatorKindWeapon = 0;
+        public const byte HoverCreatorKindItem = 1;
+        public const float HoverRelScale = 256f;
+        public const float HoverAimScale = 65536f / 360f;
+        // kind=4 专用：sprite 垂直翻转（原生 tk2dBaseSprite.FlipY）。kind=1..3 不允许置这一位（M1）。
+        public const byte FlagHoverYFlip = 16;
 
         public const byte FlagDefinition = 1; // 本记录带身份定义
         public const byte FlagFlip = 2;       // 精灵水平翻转（原生 `tk2dBaseSprite.FlipX`）
@@ -65,6 +100,10 @@ namespace EtgMultiplayer
         public const byte FlagVisible = 8;    // 持有端说"这一帧它被画出来了"
 
         private const byte FlagKnown = FlagDefinition | FlagFlip | FlagMoving | FlagVisible;
+        // kind=4 的允许掩码：没有可选的身份缺省（definition 必带）、没有水平 Flip（垂直翻转是
+        // FlagHoverYFlip）、没有 moving 诊断位；其余位一律拒绝。kind=1..3 仍只认上面的 FlagKnown
+        // （bit4 在旧 kind 上仍被拒 —— STONE-1 / M1）。
+        private const byte FlagKnownHover = FlagDefinition | FlagVisible | FlagHoverYFlip;
 
         // 记录形状的唯一解析器：校验器与产品侧的读取都走它，于是不可能出现
         // "闸门放过了但解析越界"这种两套判据的经典错位。
@@ -81,10 +120,30 @@ namespace EtgMultiplayer
             frame = data[at + 7];
             angle = data[at + 8];
             defLength = data[at + 9];
-            if ((flags & ~FlagKnown) != 0) return false;
-            if (kind != KindActor && kind != KindOrbital && kind != KindOrbitalUpgrade) return false;
+            if (kind != KindActor && kind != KindOrbital && kind != KindOrbitalUpgrade && kind != KindHover)
+                return false;
+            // M1：先读 kind 再按 kind 选允许掩码。kind=1..3 的判据逐字不变（bit4 仍被拒）；
+            // 只有 kind=4 接受 FlagHoverYFlip，且写端只在 kind=4 上置它。
+            byte allowedFlags = kind == KindHover ? FlagKnownHover : FlagKnown;
+            if ((flags & ~allowedFlags) != 0) return false;
             if (defLength > data.Length - at - RecordHeaderSize) return false;
             bool hasDefinition = (flags & FlagDefinition) != 0;
+            if (kind == KindHover)
+            {
+                // kind=4 的身位就是 definition：没有可选缺省。长度/保留字节/创建者类型都在这里拒，
+                // 消费端不再二次猜测（M2：不落入 Actor/OrbitalDefinition 分支）。
+                if (!hasDefinition || defLength != HoverPoseLength) return false;
+                // clip/frame/angle 是 kind=1..3 的动画/相位语义，悬浮枪不借这几个字段表达 aim。
+                if (clip != 0 || frame != 0 || angle != 0) return false;
+                int hoverDefOffset = at + RecordHeaderSize;
+                if (BitConverter.ToUInt16(data, hoverDefOffset + HoverGunIdOffset) == 0) return false;
+                byte hoverCreatorKind = data[hoverDefOffset + HoverCreatorKindOffset];
+                if (hoverCreatorKind != HoverCreatorKindWeapon && hoverCreatorKind != HoverCreatorKindItem)
+                    return false;
+                defOffset = hoverDefOffset;
+                next = hoverDefOffset + HoverPoseLength;
+                return true;
+            }
             if (hasDefinition)
             {
                 if (defLength <= 0) return false;
@@ -151,6 +210,55 @@ namespace EtgMultiplayer
             for (int i = 0; i < extra; i++) characters[i] = (char)data[defOffset + 4 + i];
             variant = new string(characters);
             return true;
+        }
+
+        // kind=4 姿态定义（12B）的唯一编码器：发送端与离线夹具都走它，于是"写出去的姿态"与
+        // "读回来的姿态"不可能像两套判据那样对不上。
+        public static void WriteHoverPose(byte[] definition, int gunId, int spriteId, float aimDegrees,
+            float relX, float relY, byte creatorIndex, byte creatorKind)
+        {
+            if (definition == null || definition.Length < HoverPoseLength) return;
+            int gun = gunId < 0 ? 0 : (gunId > 65535 ? 65535 : gunId);
+            int sprite = spriteId < 0 ? 0 : (spriteId > 65535 ? 65535 : spriteId);
+            BitConverter.GetBytes((ushort)gun).CopyTo(definition, HoverGunIdOffset);
+            BitConverter.GetBytes((ushort)sprite).CopyTo(definition, HoverSpriteIdOffset);
+            float wrapped = aimDegrees % 360f;
+            if (wrapped < 0f) wrapped += 360f;
+            int aim = (int)Math.Round(wrapped * HoverAimScale, MidpointRounding.AwayFromZero);
+            if (aim >= 65536) aim -= 65536;
+            if (aim < 0) aim = 0;
+            BitConverter.GetBytes((ushort)aim).CopyTo(definition, HoverAimOffset);
+            BitConverter.GetBytes(QuantiseHoverRel(relX)).CopyTo(definition, HoverRelXOffset);
+            BitConverter.GetBytes(QuantiseHoverRel(relY)).CopyTo(definition, HoverRelYOffset);
+            definition[HoverCreatorIndexOffset] = creatorIndex;
+            definition[HoverCreatorKindOffset] = creatorKind;
+        }
+
+        private static short QuantiseHoverRel(float value)
+        {
+            float scaled = value * HoverRelScale;
+            if (scaled > short.MaxValue) scaled = short.MaxValue;
+            if (scaled < short.MinValue) scaled = short.MinValue;
+            return (short)Math.Round(scaled, MidpointRounding.AwayFromZero);
+        }
+
+        // kind=4 姿态定义的唯一解码器。判据与 TryReadRecord 的 kind=4 分支同一份：
+        // 长度必须恰为 12、gunId 非 0、creatorKind∈{0,1}；姿态字段只是数值搬运，不在这里猜。
+        public static bool HoverPose(byte[] data, int defOffset, int defLength, out int gunId, out int spriteId,
+            out float aimDegrees, out float relX, out float relY, out byte creatorIndex, out byte creatorKind)
+        {
+            gunId = 0; spriteId = 0; aimDegrees = 0f; relX = 0f; relY = 0f; creatorIndex = 0; creatorKind = 0;
+            if (data == null || defOffset < 0 || defLength != HoverPoseLength) return false;
+            if (defOffset > data.Length - HoverPoseLength) return false;
+            gunId = BitConverter.ToUInt16(data, defOffset + HoverGunIdOffset);
+            spriteId = BitConverter.ToUInt16(data, defOffset + HoverSpriteIdOffset);
+            aimDegrees = BitConverter.ToUInt16(data, defOffset + HoverAimOffset) / HoverAimScale;
+            relX = BitConverter.ToInt16(data, defOffset + HoverRelXOffset) / HoverRelScale;
+            relY = BitConverter.ToInt16(data, defOffset + HoverRelYOffset) / HoverRelScale;
+            creatorIndex = data[defOffset + HoverCreatorIndexOffset];
+            creatorKind = data[defOffset + HoverCreatorKindOffset];
+            if (gunId == 0) return false;
+            return creatorKind == HoverCreatorKindWeapon || creatorKind == HoverCreatorKindItem;
         }
 
         public static bool IsStateShape(byte[] data, byte revision)
@@ -382,6 +490,81 @@ namespace EtgMultiplayer
             return data;
         }
 
+        // kind=4 样本构造器（合法/非法都由参数决定；闸门自己去拒，不在夹具里截断）。
+        // count=keys.Length；withDefinition/definitionLengths 让夹具能造"kind4 不带定义 / 长度非 12"，
+        // clips/frames/angles/extraFlags 让夹具能造"保留字节非 0 / 旧 kind 上的 bit4"这类负控。
+        public static byte[] BuildHoverStateForTest(int slot, byte revision, uint[] keys, int[] gunIds, int[] spriteIds,
+            float[] aims, float[] relXs, float[] relYs, byte[] creatorIndexes, byte[] creatorKinds, int[] clips,
+            int[] frames, int[] angles, byte[] extraFlags, bool[] withDefinition, int[] definitionLengths)
+        {
+            int count = keys == null ? 0 : keys.Length;
+            int size = CompanionsWire.StateHeader;
+            for (int i = 0; i < count; i++)
+            {
+                size += CompanionsWire.RecordHeaderSize;
+                if (withDefinition == null || !withDefinition[i]) continue;
+                size += definitionLengths != null ? definitionLengths[i] : CompanionsWire.HoverPoseLength;
+            }
+            byte[] data = new byte[size];
+            data[4] = CompanionsWire.MsgState;
+            data[5] = (byte)slot;
+            data[6] = (byte)count;
+            data[7] = revision;
+            BitConverter.GetBytes(1).CopyTo(data,12);
+            BitConverter.GetBytes(77u).CopyTo(data,16);
+            int at = CompanionsWire.StateHeader;
+            for (int i = 0; i < count; i++)
+            {
+                bool wants = withDefinition != null && withDefinition[i];
+                int definitionLength = wants
+                    ? (definitionLengths != null ? definitionLengths[i] : CompanionsWire.HoverPoseLength)
+                    : 0;
+                byte[] definition = null;
+                if (wants)
+                {
+                    definition = new byte[definitionLength];
+                    if (definitionLength == CompanionsWire.HoverPoseLength)
+                        CompanionsWire.WriteHoverPose(definition, gunIds != null ? gunIds[i] : 0,
+                            spriteIds != null ? spriteIds[i] : 0, aims != null ? aims[i] : 0f,
+                            relXs != null ? relXs[i] : 0f, relYs != null ? relYs[i] : 0f,
+                            creatorIndexes != null ? creatorIndexes[i] : (byte)0,
+                            creatorKinds != null ? creatorKinds[i] : (byte)0);
+                }
+                byte flags = (byte)(wants ? CompanionsWire.FlagDefinition : 0);
+                if (extraFlags != null) flags |= extraFlags[i];
+                at = CompanionsWire.WriteRecord(data, at, keys[i], flags, CompanionsWire.KindHover,
+                    clips != null ? clips[i] : 0, frames != null ? frames[i] : 0, angles != null ? angles[i] : 0,
+                    definition, definitionLength);
+            }
+            return data;
+        }
+
+        // kind=4 记录读回（只经 TryReadRecord + HoverPose，与产品同一套判据）。
+        public static bool HoverStateEntry(byte[] state, int index, out uint key, out byte flags, out int gunId,
+            out int spriteId, out float aimDegrees, out float relX, out float relY, out byte creatorIndex,
+            out byte creatorKind)
+        {
+            key = 0; flags = 0; gunId = 0; spriteId = 0; aimDegrees = 0f; relX = 0f; relY = 0f;
+            creatorIndex = 0; creatorKind = 0;
+            if (state == null || index < 0 || index >= state[6]) return false;
+            int at = CompanionsWire.StateHeader;
+            for (int i = 0; i <= index; i++)
+            {
+                int recordKey, defOffset, defLength, next;
+                byte recordFlags, recordKind;
+                int clip, frame, angle;
+                if (!CompanionsWire.TryReadRecord(state, at, out recordKey, out recordFlags, out recordKind, out clip,
+                        out frame, out angle, out defOffset, out defLength, out next)) return false;
+                if (i != index) { at = next; continue; }
+                key = unchecked((uint)recordKey);
+                flags = recordFlags;
+                return recordKind == CompanionsWire.KindHover
+                    && CompanionsWire.HoverPose(state, defOffset, defLength, out gunId, out spriteId, out aimDegrees,
+                        out relX, out relY, out creatorIndex, out creatorKind);
+            }
+            return false;
+        }
+
         public static byte[] BuildEndsForTest(int slot, byte revision, uint[] keys)
         {
             byte[] data = new byte[CompanionsWire.EndsHeader + keys.Length * 4];
@@ -433,7 +616,8 @@ namespace EtgMultiplayer
                     {
                         if (recordKind == CompanionsWire.KindOrbital || recordKind == CompanionsWire.KindOrbitalUpgrade)
                             CompanionsWire.OrbitalDefinition(state, defOffset, defLength, out itemId, out variant);
-                        else
+                        // kind=4 的 definition 是 12B 姿态载荷，不是 ASCII 身份；读它请走 HoverStateEntry。
+                        else if (recordKind != CompanionsWire.KindHover)
                         {
                             char[] characters = new char[defLength];
                             for (int n = 0; n < defLength; n++) characters[n] = (char)state[defOffset + n];

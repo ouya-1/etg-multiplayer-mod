@@ -23,6 +23,12 @@ public sealed partial class GunSyncFixture
     private readonly Dictionary<string, int> attackResults = new Dictionary<string, int>();
     private bool functional;
     private int footerOffset, phaseOffset, secondaryOffset, wireRows;
+    // #226 hover: native hover instances (owner side) and the product's owned presentation
+    // proxies (receiver side).  Rows never replace gun-visuals rows; the two are separate files.
+    private StreamWriter hover;
+    private int hoverRows;
+    private readonly Dictionary<string, int> hoverEventCounts = new Dictionary<string, int>();
+    private bool hoverRegistryNoted;
     private static readonly string[] GunObservedMethods = {
         "Attack", "ContinueAttack", "CeaseAttack", "Reload", "HandleShootAnimation",
         "ShootSingleProjectile", "BeginFiringBeam", "SpawnShellCasingAtPosition",
@@ -96,6 +102,48 @@ public sealed partial class GunSyncFixture
             if (method.Name == "SetSwitch" && args.Length == 3 && args[2].ParameterType == typeof(GameObject))
                 harmony.Patch(method, postfix: new HarmonyMethod(typeof(GunSyncFixture), "ObserveSwitch"));
         }
+        // #226 hover: a separate gun-hover.tsv carries native hover instances (owner) and the
+        // product's owned presentation proxies (receiver).  Hooks are fixture-side only: the receiver
+        // process must never run native hover creation/Fire/OnDestroy, which is the A1 asymmetry.
+        hover = new StreamWriter(Path.Combine(output, "gun-hover.tsv"));
+        // 25 gun-visuals columns + slot/key/ageMs/orbitalIndex.  ammo/clip/charging/reloading/firing/
+        // light stay NA for both sides (hover has no inventory); root is relative to the player root
+        // (owner: player.transform.position; receiver: the peer ghost, same netPos base).
+        hover.WriteLine("utcTicks\tframe\tphase\tside\tgunId\tcollection\tspriteId\tvisible\tangle"
+            + "\trootX\trootY\tmuzzleX\tmuzzleY\tammo\tclip\tcharging\treloading\tfiring"
+            + "\tlightPresent\tlightEnabled\tlightIntensity\tlightX\tlightY\thandedness\tadditionalHands"
+            + "\tslot\tkey\tageMs\torbitalIndex");
+        int hoverEnableHooks = 0, hoverItemHooks = 0, hoverFireHooks = 0, hoverRetireHooks = 0;
+        foreach (MethodInfo method in AccessTools.GetDeclaredMethods(typeof(HoveringGunSynergyProcessor)))
+            if (method.Name == "Enable" && !method.IsStatic)
+            {
+                harmony.Patch(method, postfix: new HarmonyMethod(typeof(GunSyncFixture), "ObserveHoverEnable"));
+                hoverEnableHooks++;
+            }
+        Require(hoverEnableHooks > 0, "Native hover creation entry missing: HoveringGunSynergyProcessor.Enable");
+        foreach (MethodInfo method in AccessTools.GetDeclaredMethods(typeof(OnActiveItemUsedSynergyProcessor)))
+            if (method.Name == "EnableHoveringGun" && !method.IsStatic)
+            {
+                harmony.Patch(method, postfix: new HarmonyMethod(typeof(GunSyncFixture), "ObserveHoverItemEnable"));
+                hoverItemHooks++;
+            }
+        Require(hoverItemHooks > 0,
+            "Native hover item creation entry missing: OnActiveItemUsedSynergyProcessor.EnableHoveringGun");
+        foreach (MethodInfo method in AccessTools.GetDeclaredMethods(typeof(HoveringGunController)))
+        {
+            if (method.IsStatic) continue;
+            if (method.Name == "Fire")
+            {
+                harmony.Patch(method, postfix: new HarmonyMethod(typeof(GunSyncFixture), "ObserveHoverFire"));
+                hoverFireHooks++;
+            }
+            else if (method.Name == "OnDestroy")
+            {
+                harmony.Patch(method, prefix: new HarmonyMethod(typeof(GunSyncFixture), "ObserveHoverRetire"));
+                hoverRetireHooks++;
+            }
+        }
+        Require(hoverFireHooks > 0 && hoverRetireHooks > 0, "Native hover fire/retire entry missing.");
         Note("observer-boundary", "VFX/audio rows are real native calls in the case window, not proof of pixels/sound;"
             + " pool rows may include unrelated world effects; correlate resource, position and operation.");
     }
@@ -247,6 +295,66 @@ public sealed partial class GunSyncFixture
         catch (Exception) { p.observationDrops++; }
     }
 
+    // #226: hover hooks are fixture-side observation only.  They read native fields and count calls;
+    // they never touch Trigger/Fire/Aim/product APIs and never create or destroy an instance.
+    public static void ObserveHoverEnable(HoveringGunSynergyProcessor __instance, int __0)
+    {
+        GunSyncFixture p = instance;
+        if (p == null || !p.active || !p.functional || __instance == null) return;
+        try { p.RecordHoverEvent("native-hover-init", HoverAtIndex(__instance, "m_hovers", __0),
+            "gun", __0); }
+        catch (Exception) { p.observationDrops++; }
+    }
+
+    public static void ObserveHoverItemEnable(OnActiveItemUsedSynergyProcessor __instance, int __0)
+    {
+        GunSyncFixture p = instance;
+        if (p == null || !p.active || !p.functional || __instance == null) return;
+        try { p.RecordHoverEvent("native-hover-init", HoverAtIndex(__instance, "m_hovers", __0),
+            "item", __0); }
+        catch (Exception) { p.observationDrops++; }
+    }
+
+    public static void ObserveHoverFire(HoveringGunController __instance)
+    {
+        GunSyncFixture p = instance;
+        if (p == null || !p.active || !p.functional || __instance == null) return;
+        try { p.RecordHoverEvent("native-hover-fire", __instance, "fire", -1); }
+        catch (Exception) { p.observationDrops++; }
+    }
+
+    public static void ObserveHoverRetire(HoveringGunController __instance)
+    {
+        GunSyncFixture p = instance;
+        if (p == null || !p.active || !p.functional || __instance == null) return;
+        try { p.RecordHoverEvent("native-hover-retire", __instance, "retire", -1); }
+        catch (Exception) { p.observationDrops++; }
+    }
+
+    private static object HoverAtIndex(object processor, string field, int index)
+    {
+        if (processor == null || index < 0) return null;
+        IList hovers = Read(processor, field) as IList;
+        return hovers != null && index < hovers.Count ? hovers[index] : null;
+    }
+
+    private void RecordHoverEvent(string kind, object controller, string creatorKind, int creatorIndex)
+    {
+        int targetGunId = -1;
+        try
+        {
+            object targetGun = controller != null ? Read(controller, "m_targetGun") : null;
+            if (targetGun != null) targetGunId = Convert.ToInt32(Read(targetGun, "PickupObjectId"));
+        }
+        catch (Exception) { }
+        int count;
+        hoverEventCounts.TryGetValue(kind, out count);
+        hoverEventCounts[kind] = count + 1;
+        Note(kind, "controller=" + ObjectName(controller) + " targetGunId=" + targetGunId
+            + " creator=" + creatorKind + " creatorIndex=" + creatorIndex
+            + " total=" + (count + 1) + "; fixture-side native observation, no product API");
+    }
+
     private static string ObjectName(object value)
     {
         UnityEngine.Object item = value as UnityEngine.Object;
@@ -258,6 +366,303 @@ public sealed partial class GunSyncFixture
         string[] values = new string[args.Length];
         for (int i = 0; i < args.Length; i++) values[i] = ObjectName(args[i]);
         return String.Join(";", values);
+    }
+
+    private sealed class HoverInstance
+    {
+        public object controller;
+        public string creatorKind;
+        public int creatorId;
+        public int creatorIndex;
+        public int controllerIndex;
+    }
+
+    // Dispatch hover sampling only for the two hover cases: every other functional case keeps its
+    // existing file/column surface and pays no extra enumeration cost.
+    private void SampleHoverEntities()
+    {
+        if (request.caseId != "gun-sync/hover-constant" && request.caseId != "gun-sync/hover-lifetime")
+            return;
+        if (Time.realtimeSinceStartup < nextVisualSample) return;
+        if (role == request.ownerRole) SampleOwnerHovers();
+        else SampleReceiverHovers();
+    }
+
+    // Owner side: enumerate every live hover instance through the real creation-entry lists
+    // (m_hovers of the gun/item processors), not by scanning arbitrary scene objects.  The
+    // product's own key/spawn time is joined by instance id so a row can be paired by key.
+    private void SampleOwnerHovers()
+    {
+        List<HoverInstance> instances = new List<HoverInstance>();
+        HashSet<int> seen = new HashSet<int>();
+        try
+        {
+            if (player != null)
+            {
+                GunInventory inventory = player.inventory;
+                if (inventory != null && inventory.AllGuns != null)
+                    foreach (Gun held in inventory.AllGuns)
+                        if (held != null) CollectHovers(held.gameObject, "gun", held.PickupObjectId, instances, seen);
+                if (player.activeItems != null)
+                    foreach (PlayerItem item in player.activeItems)
+                        if (item != null) CollectHovers(item.gameObject, "item", item.PickupObjectId, instances, seen);
+                if (player.passiveItems != null)
+                    foreach (PassiveItem item in player.passiveItems)
+                        if (item != null) CollectHovers(item.gameObject, "item", item.PickupObjectId, instances, seen);
+            }
+        }
+        catch (Exception) { observationDrops++; }
+        instances.Sort(delegate(HoverInstance a, HoverInstance b)
+        {
+            int kind = String.CompareOrdinal(a.creatorKind, b.creatorKind);
+            if (kind != 0) return kind;
+            if (a.creatorId != b.creatorId) return a.creatorId.CompareTo(b.creatorId);
+            if (a.creatorIndex != b.creatorIndex) return a.creatorIndex.CompareTo(b.creatorIndex);
+            return HoverInstanceId(a.controller).CompareTo(HoverInstanceId(b.controller));
+        });
+        Dictionary<int, long> keys = HoverKeys();
+        Dictionary<int, float> spawned = HoverSpawnTimes();
+        int slot = request.ownerRole == "A" ? 0 : 1;
+        int weaponOrdinal = 0, itemOrdinal = 0;
+        for (int i = 0; i < instances.Count; i++)
+        {
+            HoverInstance hoverInstance = instances[i];
+            string side = hoverInstance.creatorKind == "gun"
+                ? "owner-hover-" + (weaponOrdinal++) : "owner-hover-item-" + (itemOrdinal++);
+            WriteOwnerHover(side, slot, hoverInstance, keys, spawned);
+        }
+        if (instances.Count == 0) WriteHoverAbsent("owner-hover-0", slot);
+    }
+
+    private void CollectHovers(GameObject owner, string creatorKind, int creatorId,
+        List<HoverInstance> instances, HashSet<int> seen)
+    {
+        if (owner == null) return;
+        HoveringGunSynergyProcessor[] weaponProcessors = owner.GetComponents<HoveringGunSynergyProcessor>();
+        for (int p = 0; p < weaponProcessors.Length; p++)
+            CollectHovers(weaponProcessors[p], "m_hovers", "gun", creatorId, p, instances, seen);
+        OnActiveItemUsedSynergyProcessor[] itemProcessors = owner.GetComponents<OnActiveItemUsedSynergyProcessor>();
+        for (int p = 0; p < itemProcessors.Length; p++)
+            CollectHovers(itemProcessors[p], "m_hovers", "item", creatorId, p, instances, seen);
+    }
+
+    private void CollectHovers(object processor, string field, string creatorKind, int creatorId,
+        int controllerIndex, List<HoverInstance> instances, HashSet<int> seen)
+    {
+        if (processor == null) return;
+        IList hovers;
+        try { hovers = Read(processor, field) as IList; }
+        catch (Exception) { observationDrops++; return; }
+        if (hovers == null) return;
+        for (int i = 0; i < hovers.Count; i++)
+        {
+            UnityEngine.Object controller = hovers[i] as UnityEngine.Object;
+            if (controller == null) continue;
+            int id = controller.GetInstanceID();
+            if (!seen.Add(id)) continue;
+            HoverInstance instance = new HoverInstance();
+            instance.controller = controller;
+            instance.creatorKind = creatorKind;
+            instance.creatorId = creatorId;
+            instance.creatorIndex = i;
+            instance.controllerIndex = controllerIndex;
+            instances.Add(instance);
+        }
+    }
+
+    private void WriteOwnerHover(string side, int slot, HoverInstance instance,
+        Dictionary<int, long> keys, Dictionary<int, float> spawned)
+    {
+        HoveringGunController controller = instance.controller as HoveringGunController;
+        if (controller == null) { WriteHoverAbsent(side, slot); return; }
+        tk2dBaseSprite sprite = controller.sprite;
+        int gunId = HoverTargetGunId(controller);
+        bool visible = sprite != null && sprite.renderer != null && sprite.renderer.enabled
+            && sprite.gameObject.activeInHierarchy;
+        float angle = sprite != null ? sprite.transform.eulerAngles.z : 0f;
+        Vector3 root = Vector3.zero;
+        if (sprite != null && player != null) root = sprite.transform.position - player.transform.position;
+        Transform muzzleTransform = null;
+        float heightOffGround = -1f;
+        bool initialized = false;
+        int orbitalIndex = -1;
+        try
+        {
+            muzzleTransform = Read(controller, "m_shootPointTransform") as Transform;
+            initialized = Convert.ToBoolean(Read(controller, "m_initialized"));
+            if (sprite != null) heightOffGround = sprite.HeightOffGround;
+            if (controller.Position == HoveringGunController.HoverPosition.CIRCULATE
+                && player != null && player.orbitals != null)
+                orbitalIndex = player.orbitals.IndexOf(controller);
+        }
+        catch (Exception) { observationDrops++; }
+        Vector3 muzzle = muzzleTransform != null && player != null
+            ? muzzleTransform.position - player.transform.position : Vector3.zero;
+        int instanceId = controller.GetInstanceID();
+        long key = -1;
+        if (keys.ContainsKey(instanceId)) key = keys[instanceId];
+        float ageMs = -1f;
+        if (spawned.ContainsKey(instanceId)) ageMs = (Time.unscaledTime - spawned[instanceId]) * 1000f;
+        string handedness = "creator=" + instance.creatorKind + ":" + instance.creatorId
+            + ":creatorIndex=" + instance.creatorIndex + ":controllerIndex=" + instance.controllerIndex;
+        string additional = "position=" + controller.Position
+            + ":trigger=" + controller.Trigger + ":aimType=" + controller.Aim
+            + ":initialized=" + initialized
+            + ":flipX=" + (sprite != null && sprite.FlipX)
+            + ":flipY=" + (sprite != null && sprite.FlipY)
+            + ":heightOffGround=" + F(heightOffGround);
+        WriteHoverRow(side, slot, key, ageMs, orbitalIndex, gunId, sprite, visible, angle, root, muzzle,
+            true, handedness, additional);
+    }
+
+    // Receiver side: read the product's own companionProxies registry (kind=4 only); no scene scan
+    // and no fallback that could see some other object.  Missing registry is an explicit uncovered.
+    private void SampleReceiverHovers()
+    {
+        int slot = request.ownerRole == "A" ? 0 : 1;
+        IDictionary proxies = null;
+        try { proxies = Read(mod, "companionProxies") as IDictionary; }
+        catch (Exception) { observationDrops++; }
+        if (proxies == null)
+        {
+            if (!hoverRegistryNoted)
+            { hoverRegistryNoted = true; Note("uncovered", "owned-hover-registry-missing"); }
+            WriteHoverAbsent("receiver-hover-0", slot);
+            return;
+        }
+        IDictionary map = null;
+        if (proxies.Contains(slot)) map = proxies[slot] as IDictionary;
+        List<object> found = new List<object>();
+        if (map != null)
+            foreach (DictionaryEntry entry in map)
+            {
+                object proxy = entry.Value;
+                if (proxy == null) continue;
+                try { if (Convert.ToInt32(Read(proxy, "kind")) != 4) continue; }
+                catch (Exception) { observationDrops++; continue; }
+                found.Add(proxy);
+            }
+        found.Sort(delegate(object a, object b) {
+            return Convert.ToUInt32(Read(a, "key")).CompareTo(Convert.ToUInt32(Read(b, "key")));
+        });
+        if (found.Count == 0) { WriteHoverAbsent("receiver-hover-0", slot); return; }
+        GameObject ghost = null;
+        try
+        {
+            IDictionary ghosts = Read(mod, "ghosts") as IDictionary;
+            if (ghosts != null && ghosts.Contains(slot)) ghost = ghosts[slot] as GameObject;
+        }
+        catch (Exception) { observationDrops++; }
+        for (int i = 0; i < found.Count; i++)
+        {
+            object proxy = found[i];
+            GameObject go = Read(proxy, "go") as GameObject;
+            tk2dBaseSprite sprite = Read(proxy, "sprite") as tk2dBaseSprite;
+            bool anchorValid = go != null && ghost != null;
+            bool visible = Convert.ToBoolean(Read(proxy, "visible"))
+                && sprite != null && sprite.renderer != null && sprite.renderer.enabled
+                && (go == null || go.activeInHierarchy);
+            float angle = go != null ? go.transform.eulerAngles.z
+                : (sprite != null ? sprite.transform.eulerAngles.z : 0f);
+            Vector3 root = anchorValid
+                ? go.transform.position - ghost.transform.position
+                : new Vector3(-999999f, -999999f, 0f);
+            int gunId = Convert.ToInt32(Read(proxy, "hoverGunId"));
+            int wantedSprite = Convert.ToInt32(Read(proxy, "hoverSpriteId"));
+            bool spriteValid = sprite != null && sprite.Collection != null
+                && sprite.spriteId >= 0 && sprite.spriteId < sprite.Collection.spriteDefinitions.Length;
+            string handedness = "creatorKind=" + Convert.ToInt32(Read(proxy, "hoverCreatorKind"))
+                + ":creatorIndex=" + Convert.ToInt32(Read(proxy, "hoverCreatorIndex"));
+            string additional = "spriteValid=" + spriteValid + ":wantedSprite=" + wantedSprite
+                + ":go=" + (go != null) + ":ghost=" + (ghost != null)
+                + ":flipY=" + Convert.ToBoolean(Read(proxy, "hoverFlipY"))
+                + ":lastStateAgeMs="
+                + ((Time.unscaledTime - Convert.ToSingle(Read(proxy, "lastStateAt"))) * 1000f).ToString(
+                    "F3", CultureInfo.InvariantCulture);
+            WriteHoverRow("receiver-hover-" + i, slot, Convert.ToInt64(Read(proxy, "key")), -1f, -1,
+                gunId, sprite, visible, angle, root, Vector3.zero, false, handedness, additional);
+        }
+    }
+
+    private static int HoverTargetGunId(HoveringGunController controller)
+    {
+        try
+        {
+            object targetGun = Read(controller, "m_targetGun");
+            return targetGun != null ? Convert.ToInt32(Read(targetGun, "PickupObjectId")) : -1;
+        }
+        catch (Exception) { return -1; }
+    }
+
+    private static int HoverInstanceId(object controller)
+    {
+        UnityEngine.Object unity = controller as UnityEngine.Object;
+        return unity != null ? unity.GetInstanceID() : 0;
+    }
+
+    private Dictionary<int, long> HoverKeys()
+    {
+        Dictionary<int, long> keys = new Dictionary<int, long>();
+        try
+        {
+            IEnumerable live = Read(mod, "companionLocalLive") as IEnumerable;
+            if (live == null) return keys;
+            foreach (object entry in live)
+            {
+                if (entry == null) continue;
+                if (Convert.ToInt32(Read(entry, "kind")) != 4) continue;
+                UnityEngine.Object target = Read(entry, "target") as UnityEngine.Object;
+                if (target == null) continue;
+                keys[target.GetInstanceID()] = Convert.ToInt64(Read(entry, "key"));
+            }
+        }
+        catch (Exception) { observationDrops++; }
+        return keys;
+    }
+
+    private Dictionary<int, float> HoverSpawnTimes()
+    {
+        Dictionary<int, float> spawned = new Dictionary<int, float>();
+        try
+        {
+            IEnumerable live = Read(mod, "companionLocalLive") as IEnumerable;
+            if (live == null) return spawned;
+            foreach (object entry in live)
+            {
+                if (entry == null) continue;
+                if (Convert.ToInt32(Read(entry, "kind")) != 4) continue;
+                UnityEngine.Object target = Read(entry, "target") as UnityEngine.Object;
+                if (target == null) continue;
+                spawned[target.GetInstanceID()] = Convert.ToSingle(Read(entry, "spawnedAt"));
+            }
+        }
+        catch (Exception) { observationDrops++; }
+        return spawned;
+    }
+
+    private void WriteHoverAbsent(string side, int slot)
+    {
+        WriteHoverRow(side, slot, -1, -1f, -1, -1, null, false, 0f, Vector3.zero, Vector3.zero,
+            false, "NA", "NA");
+    }
+
+    private void WriteHoverRow(string side, int slot, long key, float ageMs, int orbitalIndex,
+        int gunId, tk2dBaseSprite sprite, bool visible, float angle, Vector3 root, Vector3 muzzle,
+        bool source, string handedness, string additional)
+    {
+        if (hover == null) return;
+        if (hoverRows >= 30000) { observationDrops++; return; }
+        hover.WriteLine(DateTime.UtcNow.Ticks + "\t" + Time.frameCount + "\t" + Clean(phase)
+            + "\t" + side + "\t" + gunId + "\t"
+            + Clean(sprite != null && sprite.Collection != null ? sprite.Collection.name : "NA")
+            + "\t" + (sprite != null ? sprite.spriteId : -1)
+            + "\t" + visible + "\t" + F(angle)
+            + "\t" + F(root.x) + "\t" + F(root.y)
+            + "\t" + (source ? F(muzzle.x) : "NA") + "\t" + (source ? F(muzzle.y) : "NA")
+            + "\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA"
+            + "\t" + Clean(handedness) + "\t" + Clean(additional)
+            + "\t" + slot + "\t" + key + "\t" + F(ageMs) + "\t" + orbitalIndex);
+        hoverRows++;
     }
 
     private void SampleObservers()
@@ -280,6 +685,7 @@ public sealed partial class GunSyncFixture
             }
         }
         else SampleReceiver();
+        SampleHoverEntities();
         if (Time.realtimeSinceStartup >= nextScreenshot && screenshotCount < 48)
         {
             string path = Path.Combine(output, "gun-" + (++screenshotCount).ToString("D3") + ".png");
@@ -487,8 +893,11 @@ public sealed partial class GunSyncFixture
     {
         foreach (KeyValuePair<string, int> count in nativeCalls)
             Note("native-call-count", count.Key + "=" + count.Value);
+        foreach (KeyValuePair<string, int> count in hoverEventCounts)
+            Note("native-hover-count-total", count.Key + "=" + count.Value);
         if (frames != null) { frames.Dispose(); frames = null; }
         if (visuals != null) { visuals.Dispose(); visuals = null; }
         if (wire != null) { wire.Dispose(); wire = null; }
+        if (hover != null) { hover.Dispose(); hover = null; }
     }
 }

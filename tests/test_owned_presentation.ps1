@@ -221,7 +221,7 @@ try {
         'EtgMultiplayerPlayerPresentation.cs' = @('ReleasePresentation')
         'EtgMultiplayerCompanions.cs' = @(
             'LocalCompanion','CompanionProxy','MsgCompanionState','MsgCompanionEnds',
-            'CompanionKindActor','CompanionKindOrbital','?CompanionKindOrbitalUpgrade',
+            'CompanionKindActor','CompanionKindOrbital','?CompanionKindOrbitalUpgrade','CompanionKindHover',
             'CompanionIdentityCapacity','CompanionPhaseBlend','CompanionOrbitQuantum',
             'CompanionDefinitionResendSeconds',
             'HandleCompanionState','HandleCompanionEnds','RelayCompanionPacket','ApplyCompanionRecord',
@@ -234,7 +234,7 @@ try {
             'SendCompanionState','SendCompanionEnds',
             'TryResolveSourceLessOrbitalOwner','TryResolveProcessorOwner','CompanionProcessorPrefab',
             'companionOrbitalProcessorField','companionSourceLessOwned','companionVariantRejected',
-            'companionVariantLogged','LogCompanionVariantRejected',
+            'companionVariantLogged','LogCompanionVariantRejected','companionHoverProxyAwaitingAnchor',
             '?TryParseCompanionVariant','?CompanionItemPrefab','?TryCompanionOrbitalVariantBytes',
             '?CompanionDecideVariant','?CompanionLegacyTemplatePrefab','?CompanionProcessorSlotsMatch',
             '?companionExtendedVariantWireEnabled','?CompanionVariantWireRevision','?ProtocolRevision',

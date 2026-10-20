@@ -335,17 +335,24 @@ namespace EtgMultiplayer
         // P5-12/P5-13 同伴与 Guon（各端本地重建）：`MsgCompanionState`（0x9E）／`MsgCompanionEnds`（0x9F），
         //   两者都归 **run 作用域**（"这一局里的东西"，`RunScopedTypes` 已列；会话闸门要求 run）。
         //   0x9E（持有端→主机→全体，**变长**）`total = 14 + Σ(10 + defLen)`，`count ≤ 20`，
-        //   `defLen ∈ {0} ∪ [1..40]`（kind=1 是 AIActor guid 的 ASCII 长度、kind=2 的环绕体恰好 4 =
-        //   LE int32 物品 id）；表头 `[8..11] sequence u32、[12..13] 保留(0)`，记录从 `[14]` 起
-        //   `key u32 | flags u8（bit0 带定义、bit1 FlipX、bit2 moving、bit3 visible）| kind u8 |
-        //   clip u8 | frame u8 | angle u8 | defLen u8 | def`。最大总长 `14 + 20×50 = 1014` ≤ 内层上限。
+        //   `defLen ∈ {0} ∪ [1..40]`（kind=1 是 AIActor guid 的 ASCII 长度；kind=2/3 的环绕体基数是
+        //   4 = LE int32 物品 id，Revision 132 起可带 creator-slot ASCII 后缀；**kind=4 = 悬浮召唤枪**
+        //   的 12B 姿态载荷 `gunId u16 | spriteId u16 | aim u16 | relX/relY i16 | creatorIndex u8 |
+        //   creatorKind u8`，见 Revision 136）；表头 `[8..11] sequence u32、[12..13] 保留(0)`，记录从
+        //   `[14]` 起 `key u32 | flags u8（bit0 带定义、bit1 FlipX、bit2 moving、bit3 visible、
+        //   **bit4 = kind4 专用垂直 FlipY**；kind=1..3 仍逐字拒该位）| kind u8 | clip u8 | frame u8 |
+        //   angle u8 | defLen u8 | def`。最大总长 `14 + 20×50 = 1014` ≤ 内层上限。
         //   0x9F（定长形态、变条数）`total = 12 + 4×count`，`[8..11] sequence u32`，`[12..]` 每 4 字节一个
         //   `key u32`。挡弹是玩法级物理碰撞（`PlayerOrbital` 必须真的进 `owner.orbitals` 并带 rigidbody），
         //   而接收端没有 `PlayerController`，**绝不**调用 `PlayerOrbitalItem.CreateOrbital` /
         //   `PlayerOrbital.Initialize`（那条路径要求真 owner、且会把自己塞进 `owner.orbitals`）——
-        //   接收端只重建**表现**：Instantiate 原生预制体后销毁除 tk2d 视觉栈以外的全部 MonoBehaviour
-        //   （AI/血量/碰撞/弹幕/行为树一次性消失），跟随/环绕/逐帧贴图由 `EtgMultiplayerCompanions.cs`
-        //   自己驱动，**不重建挡弹**（副本恒 0 碰撞体，诊断行 `blocked=0` 即该判据）。
+        //   接收端只重建**表现**：kind=1..3 是 Instantiate 原生预制体后销毁除 tk2d 视觉栈以外的全部
+        //   MonoBehaviour（AI/血量/碰撞/弹幕/行为树一次性消失）；kind=4 因 `HoveringGunController.OnDestroy`
+        //   （`decompiled/HoveringGunController.cs:433-459`）会无条件 `DoDefaultSynergyPoof` + 收尾音频，
+        //   拆组件本身即副作用，改走 R2 预留的等价退路：裸 `GameObject + tk2dSprite`，`SetSprite` 目标
+        //   枪图集 + 上报 spriteId、`PlaceAtLocalPositionByAnchor(MiddleCenter)`，不跑 Initialize/Fire/扣弹，
+        //   恒 0 碰撞体（momus §③ addendum 记录）。跟随/环绕/逐帧贴图/悬浮姿态由
+        //   `EtgMultiplayerCompanions.cs` 自己驱动，**不重建挡弹**（副本恒 0 碰撞体，诊断行 `blocked=0` 即该判据）。
         //   真源 `CompanionsWire`（常量若再调整请同步本段）。
         //
         // 门锁（本批判定④"任一人解锁即对全队开启"）：两条都定长 **32** 字节、floor 作用域。
@@ -540,8 +547,14 @@ namespace EtgMultiplayer
         // sourceMillis u32 = 发送端 Time.unscaledTime 毫秒量化（中继缓存头原样携带，重发不重打）；
         // 0x30 头 12→16B，启用 [5]=ProtocolRevision、[7] 保留 0、[12..15] sourceMillis，精确长度门
         // 在 HandleProjectileSnapshot 自防卫（不改 Mod.cs/World.cs）。旧端按各自门/revision 拒绝，
-        // 不会误读。#226 恢复时升至 136。
-        public const byte Revision = 135;
+        // 不会误读。
+        // 136（2026-10-21：#226 hover）：0x9E 全量表新增 **kind=4 悬浮召唤枪** 记录 —— 既有 10B 记录头/
+        // 长度公式 `total=14+Σ(10+defLen)`/count≤20 与 0x9F 契约逐字不变；新 kind 的 defLen 恒为 12，
+        // 载荷是"目标枪 id + 实际 spriteId + 世界姿态 + 创建点"（composers 见 `CompanionsWire`）。
+        // flags bit4 `FlagHoverYFlip` 仅 kind=4 允许（kind=1..3 仍按原掩码逐字拒）；kind=1..3 的
+        // 收发语义/长度门槛一律不变。旧端在 `CompanionsWire.TryReadRecord` 的 kind 白名单处拒绝整包
+        // （不会误读半条），所以必须升版。形状真源 `CompanionsWire`（本段与它同步）。
+        public const byte Revision = 136;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

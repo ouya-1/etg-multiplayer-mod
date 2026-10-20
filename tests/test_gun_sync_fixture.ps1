@@ -13,6 +13,211 @@ function Reject([scriptblock]$Action, [string]$Name) {
     try { $null = & $Action } catch { $rejected = $true }
     Check $rejected $Name
 }
+
+# #226：kind4 悬浮召唤枪线格式的形状断言。产品 wire 真源（Unity-free）与产品发送/接收共用同一份代码；
+# 这里用冻结 csc 编一次探针、在临时目录里跑完即删，断常量/合法 12B 载荷/负控/旧 kind 正控/容量上界。
+# 失败直接 throw（离线门红），不用“未覆盖”掩盖闸门缺陷。
+$probeSource = @'
+using System;
+using EtgMultiplayer;
+
+internal static class HoverWireShapeProbe
+{
+    private static int checks;
+
+    private static void Check(bool condition, string name)
+    {
+        if (!condition) { Console.WriteLine("HOVERWIRE FAIL " + name); Environment.Exit(1); }
+        checks++;
+        Console.WriteLine("HOVERWIRE PASS " + name);
+    }
+
+    private static void Reject(bool shape, string name) { Check(!shape, name); }
+
+    private static byte[] Hover(byte[] extraFlags = null, bool[] withDefinition = null,
+        int[] definitionLengths = null, int[] gunIds = null, byte[] creatorKinds = null,
+        int[] clips = null, int[] frames = null, int[] angles = null)
+    {
+        return CompanionsForTest.BuildHoverStateForTest(1, 136, new uint[] { 77u },
+            gunIds != null ? gunIds : new int[] { 16 }, new int[] { 3 }, new float[] { 90f },
+            new float[] { 1.5f }, new float[] { -2.25f }, new byte[] { 1 },
+            creatorKinds != null ? creatorKinds : new byte[] { 0 },
+            clips != null ? clips : new int[] { 0 }, frames != null ? frames : new int[] { 0 },
+            angles != null ? angles : new int[] { 0 },
+            extraFlags != null ? extraFlags : new byte[] { 0 },
+            withDefinition != null ? withDefinition : new bool[] { true },
+            definitionLengths != null ? definitionLengths : new int[] { 12 });
+    }
+
+    private static void Main()
+    {
+        // 1) 常量与布局：与产品共用同一份定义，不复制数字。
+        Check(CompanionsWire.KindHover == 4, "const-kind-hover");
+        Check(CompanionsWire.HoverPoseLength == 12, "const-pose-length");
+        Check(CompanionsWire.FlagHoverYFlip == 16, "const-yflip-flag");
+        Check(CompanionsWire.FlagDefinition == 1, "const-definition-flag");
+        Check(CompanionsWire.StateHeader == 22 && CompanionsWire.RecordHeaderSize == 10
+            && CompanionsWire.MaxRecords == 20, "const-state-layout");
+        Check(CompanionsWire.StateHeader + CompanionsWire.RecordHeaderSize
+            + CompanionsWire.HoverPoseLength == 44, "const-record-layout");
+
+        // 2) 合法 kind4：12B 姿态载荷写在 definition 里，随全量表每拍重发。
+        byte[] good = Hover(null, null, null, null, null, null, null, null);
+        Check(CompanionsWire.IsStateShape(good, 136), "valid-shape");
+        int key, defOffset, defLength, next;
+        byte flags, kind;
+        int clip, frame, angle;
+        Check(CompanionsWire.TryReadRecord(good, CompanionsWire.StateHeader, out key, out flags,
+            out kind, out clip, out frame, out angle, out defOffset, out defLength, out next),
+            "valid-read");
+        Check(unchecked((uint)key) == 77u && kind == CompanionsWire.KindHover
+            && flags == CompanionsWire.FlagDefinition && clip == 0 && frame == 0 && angle == 0,
+            "valid-header");
+        Check(defOffset == CompanionsWire.StateHeader + CompanionsWire.RecordHeaderSize
+            && defLength == CompanionsWire.HoverPoseLength
+            && next == defOffset + CompanionsWire.HoverPoseLength, "valid-layout");
+        int gunId, spriteId;
+        float aim, relX, relY;
+        byte creatorIndex, creatorKind;
+        Check(CompanionsWire.HoverPose(good, defOffset, defLength, out gunId, out spriteId,
+            out aim, out relX, out relY, out creatorIndex, out creatorKind), "valid-pose-read");
+        Check(gunId == 16 && spriteId == 3 && Math.Abs(aim - 90f) <= 0.01f
+            && Math.Abs(relX - 1.5f) <= 0.01f && Math.Abs(relY + 2.25f) <= 0.01f
+            && creatorIndex == 1 && creatorKind == 0, "valid-pose-values");
+        uint entryKey;
+        byte entryFlags;
+        int entryGunId, entrySpriteId;
+        float entryAim, entryRelX, entryRelY;
+        byte entryCreatorIndex, entryCreatorKind;
+        Check(CompanionsForTest.HoverStateEntry(good, 0, out entryKey, out entryFlags,
+            out entryGunId, out entrySpriteId, out entryAim, out entryRelX, out entryRelY,
+            out entryCreatorIndex, out entryCreatorKind) && entryKey == 77u
+            && entryGunId == 16, "valid-entry");
+        uint stateKey;
+        byte stateKind;
+        int stateClip, stateFrame, stateAngle, itemId;
+        string guid;
+        Check(CompanionsForTest.StateEntry(good, 0, out stateKey, out stateKind, out stateClip,
+            out stateFrame, out stateAngle, out guid, out itemId)
+            && stateKind == CompanionsWire.KindHover && guid == "", "valid-entry-no-ascii");
+        byte[] yflip = Hover(new byte[] { CompanionsWire.FlagHoverYFlip }, null, null, null,
+            null, null, null, null);
+        Check(CompanionsWire.IsStateShape(yflip, 136), "valid-yflip-accepted");
+
+        // 3) 负控：任何一条都必须被闸门拒绝（不是夹具自己截断）。
+        Reject(CompanionsWire.IsStateShape(Hover(null, null, new int[] { 11 }), 136), "reject-def-11");
+        Reject(CompanionsWire.IsStateShape(Hover(null, null, new int[] { 13 }), 136), "reject-def-13");
+        Reject(CompanionsWire.IsStateShape(Hover(null, new bool[] { false }, null), 136),
+            "reject-no-definition");
+        Reject(CompanionsWire.IsStateShape(Hover(null, null, null, null, null,
+            new int[] { 1 }, null, null), 136), "reject-clip");
+        Reject(CompanionsWire.IsStateShape(Hover(null, null, null, null, null,
+            null, new int[] { 1 }, null), 136), "reject-frame");
+        Reject(CompanionsWire.IsStateShape(Hover(null, null, null, null, null,
+            null, null, new int[] { 1 }), 136), "reject-angle");
+        Reject(CompanionsWire.IsStateShape(Hover(null, null, null, new int[] { 0 }), 136),
+            "reject-gun-zero");
+        Reject(CompanionsWire.IsStateShape(Hover(null, null, null, null,
+            new byte[] { 2 }), 136), "reject-creator-kind");
+        Reject(CompanionsWire.IsStateShape(Hover(new byte[] { 2 }, null, null, null, null,
+            null, null, null), 136), "reject-bit1");
+        Reject(CompanionsWire.IsStateShape(Hover(new byte[] { 4 }, null, null, null, null,
+            null, null, null), 136), "reject-bit2");
+        byte[] truncated = new byte[good.Length - 1];
+        Array.Copy(good, truncated, truncated.Length);
+        Reject(CompanionsWire.IsStateShape(truncated, 136), "reject-truncated");
+        Reject(CompanionsWire.IsStateShape(good, 135), "reject-old-revision");
+
+        // 4) 旧 kind1..3 正控仍在，且 bit4 只对 kind4 开放。
+        byte[] actor = CompanionsForTest.BuildStateForTest(1, 136, 1, new uint[] { 7u },
+            new byte[] { CompanionsWire.KindActor }, new byte[] { 0 }, new byte[] { 1 },
+            new byte[] { 0 }, new bool[] { true },
+            new string[] { "0123456789abcdef0123456789abcdef" }, new int[] { 0 });
+        Check(CompanionsWire.IsStateShape(actor, 136), "kind1-valid");
+        actor[CompanionsWire.StateHeader + 4] =
+            (byte)(actor[CompanionsWire.StateHeader + 4] | CompanionsWire.FlagHoverYFlip);
+        Reject(CompanionsWire.IsStateShape(actor, 136), "kind1-bit4-rejected");
+        byte[] orbital = CompanionsForTest.BuildStateForTest(1, 136, 1, new uint[] { 8u },
+            new byte[] { CompanionsWire.KindOrbital }, new byte[] { 0 }, new byte[] { 1 },
+            new byte[] { 0 }, new bool[] { true }, null, new int[] { 60 });
+        Check(CompanionsWire.IsStateShape(orbital, 136), "kind2-valid");
+        orbital[CompanionsWire.StateHeader + 4] =
+            (byte)(orbital[CompanionsWire.StateHeader + 4] | CompanionsWire.FlagHoverYFlip);
+        Reject(CompanionsWire.IsStateShape(orbital, 136), "kind2-bit4-rejected");
+        byte[] upgrade = CompanionsForTest.BuildStateForTest(1, 136, 1, new uint[] { 9u },
+            new byte[] { CompanionsWire.KindOrbitalUpgrade }, new byte[] { 0 }, new byte[] { 1 },
+            new byte[] { 0 }, new bool[] { true }, null, new int[] { 60 });
+        Check(CompanionsWire.IsStateShape(upgrade, 136), "kind3-valid");
+        upgrade[CompanionsWire.StateHeader + 4] =
+            (byte)(upgrade[CompanionsWire.StateHeader + 4] | CompanionsWire.FlagHoverYFlip);
+        Reject(CompanionsWire.IsStateShape(upgrade, 136), "kind3-bit4-rejected");
+        // 旧 kind 的定义仍是可选的（kind1..3 不强制 Definition），这是既有形状语义，
+        // 不能被 kind4 的“定义必带”顺手改掉；空定义样本必须继续通过。
+        Check(CompanionsWire.IsStateShape(CompanionsForTest.BuildStateForTest(1, 136, 1,
+            new uint[] { 8u }, new byte[] { CompanionsWire.KindOrbital }, new byte[] { 0 },
+            new byte[] { 1 }, new byte[] { 0 }, new bool[] { false }, null, new int[] { 60 }), 136),
+            "kind2-optional-definition");
+        Reject(CompanionsWire.IsStateShape(CompanionsForTest.BuildStateForTest(1, 136, 1,
+            new uint[] { 8u }, new byte[] { CompanionsWire.KindOrbital }, new byte[] { 0 },
+            new byte[] { 1 }, new byte[] { 0 }, new bool[] { true }, null, new int[] { 0 }), 136),
+            "kind2-id-zero");
+
+        // 5) 容量上界：20 条 kind4 恰好 22+20×22=462B，落在内层 1164B 预算内。
+        uint[] keys = new uint[20];
+        int[] gunIds = new int[20], spriteIds = new int[20], zeros = new int[20];
+        float[] aims = new float[20], relXs = new float[20], relYs = new float[20];
+        byte[] creatorIndexes = new byte[20], creatorKinds = new byte[20], extraFlags = new byte[20];
+        bool[] withDefinition = new bool[20];
+        int[] definitionLengths = new int[20];
+        for (int i = 0; i < 20; i++)
+        {
+            keys[i] = (uint)(100 + i); gunIds[i] = 16; spriteIds[i] = 3;
+            withDefinition[i] = true; definitionLengths[i] = CompanionsWire.HoverPoseLength;
+        }
+        byte[] full = CompanionsForTest.BuildHoverStateForTest(1, 136, keys, gunIds, spriteIds,
+            aims, relXs, relYs, creatorIndexes, creatorKinds, zeros, zeros, zeros, extraFlags,
+            withDefinition, definitionLengths);
+        Check(full.Length == CompanionsWire.StateHeader + CompanionsWire.MaxRecords *
+            (CompanionsWire.RecordHeaderSize + CompanionsWire.HoverPoseLength), "capacity-layout");
+        Check(full.Length <= 1164, "capacity-inner-budget");
+        Check(CompanionsWire.IsStateShape(full, 136), "capacity-valid");
+
+        Console.WriteLine("HOVERWIRE OK");
+    }
+}
+'@
+
+function Invoke-GunHoverWireShapeProbe {
+    $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    $framework = Split-Path -Parent $compiler
+    $work = Join-Path $project ('build\gun-hover-wire-' + [guid]::NewGuid().ToString('N'))
+    $null = New-Item -ItemType Directory -Path $work
+    try {
+        $wireCopy = Join-Path $work 'EtgMultiplayerCompanionsWire.cs'
+        Copy-Item -LiteralPath (Join-Path $project 'src\EtgMultiplayerCompanionsWire.cs') -Destination $wireCopy
+        $probePath = Join-Path $work 'HoverWireShapeProbe.cs'
+        [IO.File]::WriteAllText($probePath, $probeSource, [Text.UTF8Encoding]::new($false))
+        $exe = Join-Path $work 'hover-wire-shape.exe'
+        $compileArgs = @('-nologo','-noconfig','-utf8output','-codepage:65001','-langversion:5',
+            "-out:$exe", "-r:$framework\System.dll", "-r:$framework\System.Core.dll",
+            $probePath, $wireCopy)
+        $compileLog = @(& $compiler @compileArgs 2>&1)
+        if ($LASTEXITCODE -ne 0) { throw ('kind4 wire probe compile failed: ' + ($compileLog -join ' ')) }
+        $probeLog = @(& $exe 2>&1)
+        if ($LASTEXITCODE -ne 0) { throw ('kind4 wire probe failed: ' + ($probeLog -join ' ')) }
+        $names = [Collections.Generic.List[string]]::new()
+        foreach ($line in $probeLog) {
+            $text = [string]$line
+            if ($text -ceq 'HOVERWIRE OK') { continue }
+            if ($text -match '^HOVERWIRE PASS ([a-z0-9-]+)$') { $names.Add($Matches[1]); continue }
+            throw ('unexpected kind4 wire probe output: ' + $text)
+        }
+        if ($names.Count -lt 20) { throw ('kind4 wire probe ran too few checks: ' + $names.Count) }
+        foreach ($name in $names) { Check $true ('kind4 wire ' + $name) }
+    } finally {
+        if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+    }
+}
 $runner = Join-Path $PSScriptRoot 'run_gun_sync_fixture.ps1'
 $analysis = Join-Path $PSScriptRoot 'analyze_gun_sync_fixture.ps1'
 $catalog = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'gun-sync\cases.json') -Raw | ConvertFrom-Json -Depth 40
@@ -119,6 +324,8 @@ if (-not $SkipCompile) {
     $cleanup = Get-Content -LiteralPath (Join-Path $compileRun 'cleanup.json') -Raw | ConvertFrom-Json
     Check ($result.status -ceq 'COMPILED_NOT_RUN' -and -not $result.nativeUnityExecution) 'C# 5 native-reference compile only'
     Check ($cleanup.status -ceq 'CLEANED' -and -not (Test-Path -LiteralPath (Join-Path $compileRun 'compiled'))) 'immediate generated binary cleanup'
+    # #226：kind4 线格式的离线形状断言（同一份 wire 真源，一次性探针，临时目录结束即删）。
+    Invoke-GunHoverWireShapeProbe
 }
 [pscustomobject]@{status='OFFLINE_FIXTURE_CHECKS_PASSED'; checks=$passed.Count; admissions=$admissions;
     compileRun=$compileRun; nativeUnityExecution=$false; productAcceptance=$false; checksRun=@($passed.ToArray())} |

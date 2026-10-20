@@ -1,7 +1,9 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Reflection;
 using Dungeonator;
+using HarmonyLib;
 using UnityEngine;
 
 namespace EtgMultiplayer
@@ -74,9 +76,14 @@ namespace EtgMultiplayer
     //     不命中时回退到该物品上的 `OrbitalSynergyProcessor.OrbitalPrefab`。
     //     9 种 Guon 全在此族内（含神龛发的 Glass Guon，id 565，走
     //     `ShrineBenefit.cs:156-157` → 物品 `Pickup` ⇒ `SourceItem` 一定非空）。
-    // 不在上述两类里的（`PlayerOrbitalFollower`、`HoveringGunController`、**连创建者都定不出来**的
-    // 环绕体、不入 `companions` 的裸召唤物如 MicroCucco）不重建、只计数（`skippedKind`/`skippedId`），
-    // 原因见各自注释。`SourceItem == null` **本身不是**跳过理由 —— 原生有两条合法链不写它
+    //   kind=4 悬浮召唤枪（#226）：`HoveringGunController`（`decompiled/HoveringGunController.cs:5`）不是
+    //     `PlayerOrbital`：OVERHEAD 形态根本不进 `owner.orbitals`，目标枪/创建者也不在自身可读字段里。
+    //     所以在原生创建入口（`HoveringGunSynergyProcessor.Enable` / `OnActiveItemUsedSynergyProcessor.EnableHoveringGun`）
+    //     登记 controller→{目标枪 id, hover 下标, 创建者种类}，身份/姿态以 12B definition 上线
+    //     （`CompanionsWire.HoverPoseLength`）；接收端只重建纯表现代理，不跑 Initialize/Fire/扣弹。
+    // 不在上述三类里的（`PlayerOrbitalFollower`、**连创建者都定不出来**的环绕体、不入 `companions`
+    // 的裸召唤物如 MicroCucco）不重建、只计数（`skippedKind`/`skippedId`），原因见各自注释。
+    // `SourceItem == null` **本身不是**跳过理由 —— 原生有两条合法链不写它
     // （见 `TryResolveSourceLessOrbitalOwner`），它们按创建者 id 正常上线；诊断行里的
     // `sourceLess=` 就是这条路径的实时计数。
     public partial class EtgMultiplayerPlugin
@@ -87,6 +94,8 @@ namespace EtgMultiplayer
         private const byte CompanionKindActor = CompanionsWire.KindActor;
         private const byte CompanionKindOrbital = CompanionsWire.KindOrbital;
         private const byte CompanionKindOrbitalUpgrade = CompanionsWire.KindOrbitalUpgrade;
+        // kind=4 悬浮召唤枪：不是 PlayerOrbital（OVERHEAD 形态不进 orbitals），走下面独立的分支。
+        private const byte CompanionKindHover = CompanionsWire.KindHover;
 
         private static bool IsCompanionOrbital(byte kind)
         {
@@ -125,6 +134,18 @@ namespace EtgMultiplayer
         // 不靠名字相似、也不靠"就近认领一个主人"。
         private static readonly System.Reflection.FieldInfo companionOrbitalProcessorField =
             typeof(OrbitalSynergyProcessor).GetField("m_extantOrbital", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+
+        // 悬浮召唤枪的创建入口登记（#226）：原生两条创建链都把实例放进各自的私有 m_hovers 列表，
+        // 实例本身只有 private m_targetGun。这里反射这三处，只做"原生实例引用"级别的登记，不猜。
+        // `HoveringGunSynergyProcessor.Enable`（`decompiled/HoveringGunSynergyProcessor.cs:217-262`）；
+        // `OnActiveItemUsedSynergyProcessor.EnableHoveringGun`（`decompiled/OnActiveItemUsedSynergyProcessor.cs:102-124`）；
+        // `HoveringGunController.m_targetGun`（`decompiled/HoveringGunController.cs:57`）。
+        private static readonly FieldInfo companionHoverProcessorField =
+            typeof(HoveringGunSynergyProcessor).GetField("m_hovers", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly FieldInfo companionHoverItemProcessorField =
+            typeof(OnActiveItemUsedSynergyProcessor).GetField("m_hovers", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly FieldInfo companionHoverTargetGunField =
+            typeof(HoveringGunController).GetField("m_targetGun", BindingFlags.Instance | BindingFlags.NonPublic);
 
         // 只有**有来源物品**的 orbital 才谈得上 kind=2/3 之分（升级形态读的是
         // `PlayerOrbitalItem.m_synergyUpgradeActive`，`decompiled/PlayerOrbitalItem.cs:34`）。
@@ -350,6 +371,8 @@ namespace EtgMultiplayer
         private const float CompanionAnchorFallbackY = 0.5f;
         private const float CompanionMinSpeed = 1f;
         private const float CompanionOrbitQuantum = 0.0625f;
+        // 创建入口 Harmony 钩子万一没装上（私有方法签名变化）时的兜底扫描间隔：只自愈，不替代钩子。
+        private const float CompanionHoverScanInterval = 2f;
 
         // ── 持有端（本机玩家）的状态 ────────────────────────────────────────
         private sealed class LocalCompanion
@@ -372,6 +395,17 @@ namespace EtgMultiplayer
             // 身份**不可上线**：变体取不出字节、又不能退回旧形式（见 `PrepareCompanionDefinition`）。
             // 这种条目整条不发 —— 发出去就是把接收端引到一个猜出来的预制体上。
             public bool definitionUnresolved;
+            // kind=4（悬浮召唤枪）身份 + 这一拍的姿态。definition 就是 12B 姿态载荷，随拍重写
+            // （`CompanionsWire.WriteHoverPose`）；`clip/frame/angle` 三个旧字段对 hover 恒 0。
+            public int hoverTargetGunId;
+            public int hoverSpriteId;
+            public float hoverAim;
+            public float hoverRelX;
+            public float hoverRelY;
+            public bool hoverFlipY;
+            public bool hoverVisible = true;
+            public byte hoverCreatorIndex;
+            public byte hoverCreatorKind;
         }
 
         private readonly List<LocalCompanion> companionLocalLive = new List<LocalCompanion>();
@@ -437,6 +471,16 @@ namespace EtgMultiplayer
             public float sinWavelength = 3f;
             public float sinAmplitude = 1f;
             public bool sineMotion;
+            // kind=4（悬浮召唤枪）：目标枪资源 + 每拍姿态。接收端**直接覆盖**这些值，不本地推演轨道；
+            // 重建条件只看身份切片（gunId/spriteId/creatorIndex/creatorKind），姿态变化不重建。
+            public int hoverGunId;
+            public int hoverSpriteId;
+            public float hoverAim;
+            public float hoverRelX;
+            public float hoverRelY;
+            public bool hoverFlipY;
+            public byte hoverCreatorIndex;
+            public byte hoverCreatorKind;
         }
 
         private readonly Dictionary<int, Dictionary<uint, CompanionProxy>> companionProxies =
@@ -446,6 +490,25 @@ namespace EtgMultiplayer
         // 身份 -> 预制体（含"查过但没有"，避免每拍重查数据库并刷日志）。
         private readonly Dictionary<string, GameObject> companionPrefabs = new Dictionary<string, GameObject>();
         private readonly HashSet<string> companionPrefabMissing = new HashSet<string>();
+
+        // kind=4 创建者登记：controller → {目标枪 id, 创建 processor 的 m_hovers 下标, 创建者种类}。
+        // 悬浮枪实例自身没有可读的创建者字段，登记点只在原生创建入口（见 `EnsureCompanionHoverHooks`），
+        // 兜底扫描只自愈漏钩子的实例。
+        private sealed class OwnedHover
+        {
+            public HoveringGunController controller;
+            public int targetGunId;
+            public byte creatorIndex;
+            public byte creatorKind;
+        }
+        private readonly Dictionary<HoveringGunController, OwnedHover> companionHovers =
+            new Dictionary<HoveringGunController, OwnedHover>();
+        private readonly List<HoveringGunController> companionHoverScratch = new List<HoveringGunController>();
+        private bool companionHoverHooksInstalled;
+        private bool companionHoverHooksFailed;
+        private float companionHoverScanAt;
+        private long companionHoverRegistered, companionHoverFallbackRegistered, companionHoverProxyCreated,
+            companionHoverProxyAwaitingAnchor, companionHoverResourceMissing;
 
         private long companionStatesSent, companionEntriesSent, companionEndsSent, companionStateReceived,
             companionEndsReceived, companionRelayed, companionSpawned, companionDestroyed, companionStateRejected,
@@ -480,6 +543,8 @@ namespace EtgMultiplayer
                 LogBoth("Companion presentation: native prefabs rebuilt locally per owner report,"
                     + " no gameplay components, no colliders (blocking stays owner-side).");
             }
+            // kind=4 的创建入口钩子在本文件惰性安装一次（不改 `EtgMultiplayerMod.cs` 的安装入口）。
+            EnsureCompanionHoverHooks();
             int floor = IsClient ? myFloor : hostFloorCounter;
             if (floor != companionFloor)
             {
@@ -487,12 +552,14 @@ namespace EtgMultiplayer
                 // `PlayerOrbitalItem.cs:175-179`），key 必然全换 ⇒ 两边一起清，不留悬空的旧副本。
                 ClearCompanionProxies("floor " + companionFloor + "->" + floor);
                 ReleaseLocalCompanions("floor change");
+                ClearCompanionHoverRegistrations();
                 companionFloor = floor;
             }
             if (!sessionStarted)
             {
                 ClearCompanionProxies("session closed");
                 ReleaseLocalCompanions("session closed");
+                ClearCompanionHoverRegistrations();
                 ReportCompanionDiagnostics(dt, false);
                 return;
             }
@@ -594,6 +661,10 @@ namespace EtgMultiplayer
                 MarkLocalCompanion(actor, CompanionKindActor, guid, 0, stamp);
             }
 
+            // kind=4：悬浮召唤枪。实例不在 orbitals 里（OVERHEAD）也没有可读创建者，
+            // 身份来自创建入口登记表；兜底扫描只补漏钩子的实例。
+            RefreshCompanionHoverRegistrations(player, stamp);
+
             // 这一拍没被标到的条目 = 在持有端已经不存在（死亡/丢弃/换同伴/换层重建）。
             for (int i = companionLocalLive.Count - 1; i >= 0; i--)
             {
@@ -607,7 +678,8 @@ namespace EtgMultiplayer
                 companionStateTimer = 0f;   // 变化当拍就发，不等节拍
         }
 
-        private void MarkLocalCompanion(UnityEngine.Object target, byte kind, string guid, int itemId, long stamp)
+        private void MarkLocalCompanion(UnityEngine.Object target, byte kind, string guid, int itemId, long stamp,
+            byte hoverCreatorKind = CompanionsWire.HoverCreatorKindWeapon, byte hoverCreatorIndex = 0)
         {
             for (int i = 0; i < companionLocalLive.Count; i++)
             {
@@ -616,6 +688,10 @@ namespace EtgMultiplayer
                 // Unity 的 `==` 重载让"已销毁"的比较为真，所以这里能把"销毁"与"换成另一个实例"分开。
                 if (existing.target != target || existing.kind != kind || existing.itemId != itemId
                     || !string.Equals(existing.guid, guid ?? "", StringComparison.Ordinal)) continue;
+                // kind=4 的身份 = 实例 + 目标枪 id + 创建点（processor m_hovers 下标/种类）。
+                // 目标枪 id 已由 itemId 参与比较；创建点不同 ⇒ 不是同一具，交给本轮末尾的 retire 处理。
+                if (kind == CompanionKindHover && (existing.hoverCreatorKind != hoverCreatorKind
+                    || existing.hoverCreatorIndex != hoverCreatorIndex)) continue;
                 existing.stamp = stamp;
                 ReadLocalCompanionState(existing, kind);
                 return;
@@ -638,6 +714,10 @@ namespace EtgMultiplayer
             entry.target = target;
             entry.guid = guid != null ? guid : "";
             entry.itemId = itemId;
+            // kind=4：itemId 就是目标枪 id；创建点由登记表给，PrepareCompanionDefinition 依赖它。
+            entry.hoverTargetGunId = kind == CompanionKindHover ? itemId : 0;
+            entry.hoverCreatorKind = hoverCreatorKind;
+            entry.hoverCreatorIndex = hoverCreatorIndex;
             entry.stamp = stamp;
             entry.spawnedAt = Time.unscaledTime;
             entry.clip = 0;
@@ -668,6 +748,11 @@ namespace EtgMultiplayer
         // 位置**不上线**：跟随/环绕由接收端按同一个原生预制体的参数自己驱动 —— 这正是"本地重建"。
         private void ReadLocalCompanionState(LocalCompanion entry, byte kind)
         {
+            if (kind == CompanionKindHover)
+            {
+                ReadLocalCompanionHoverState(entry);
+                return;
+            }
             tk2dBaseSprite sprite = null;
             tk2dSpriteAnimator animator = null;
             bool moving = false;
@@ -725,6 +810,43 @@ namespace EtgMultiplayer
             }
         }
 
+        // kind=4 的持有端采样：sprite 实际资源 + 世界位（相对玩家 transform.position）+ 世界 z 朝向 +
+        // FlipY + 可见。姿态每拍写进 12B definition（`CompanionsWire.HoverPoseLength`），
+        // 由 `SendCompanionState` 随全量表带上线。
+        private void ReadLocalCompanionHoverState(LocalCompanion entry)
+        {
+            HoveringGunController hover = entry.target as HoveringGunController;
+            PlayerController player = GameManager.Instance != null ? GameManager.Instance.PrimaryPlayer : null;
+            if (hover == null || player == null)
+            {
+                entry.flags = 0;
+                PrepareCompanionDefinition(entry);
+                return;
+            }
+            tk2dBaseSprite sprite = hover.sprite;
+            bool visible = false;
+            bool flipY = false;
+            if (sprite != null)
+            {
+                entry.hoverSpriteId = Mathf.Clamp(sprite.spriteId, 0, 65535);
+                Transform transform = sprite.transform;
+                Vector3 relative = transform.position - player.transform.position;
+                entry.hoverRelX = relative.x;
+                entry.hoverRelY = relative.y;
+                entry.hoverAim = transform.eulerAngles.z;
+                flipY = sprite.FlipY;
+                visible = sprite.renderer != null && sprite.renderer.enabled;
+            }
+            entry.hoverFlipY = flipY;
+            entry.hoverVisible = visible;
+            byte flags = 0;
+            if (visible) flags |= CompanionsWire.FlagVisible;
+            // kind=4 不用水平的 `FlagFlip`（旧 kind 语义），垂直翻转走专用 bit4。
+            if (flipY) flags |= CompanionsWire.FlagHoverYFlip;
+            entry.flags = flags;
+            PrepareCompanionDefinition(entry);
+        }
+
         private void ReleaseLocalCompanions(string reason)
         {
             if (companionLocalLive.Count == 0) return;
@@ -736,6 +858,249 @@ namespace EtgMultiplayer
             companionLocalLive.Clear();
             companionStateTimer = 0f;
             companionLastEvent = "release " + reason;
+        }
+
+        // ═══════════════════════════════════════════════════════════════════
+        // 持有端：kind=4 创建入口登记（悬浮召唤枪）
+        // ═══════════════════════════════════════════════════════════════════
+        // 原生两条创建链都把新实例放进各自 processor 的私有 m_hovers；实例自身只有 private m_targetGun。
+        // 身份因此只能在"实际创建入口"登记，不能从 SourceItem / PlayerOrbital 类型猜（后者本来就不成立）。
+        // 钩子在本文件首次 tick 惰性安装一次（不改 `EtgMultiplayerMod.cs` 的安装入口）；
+        // 私有签名变化时记一次日志并由 2s 兜底扫描自愈。
+        private void EnsureCompanionHoverHooks()
+        {
+            if (companionHoverHooksInstalled || companionHoverHooksFailed) return;
+            try
+            {
+                Harmony harmony = new Harmony("etgm.226.hover-owned");
+                MethodInfo enable = AccessTools.Method(typeof(HoveringGunSynergyProcessor), "Enable",
+                    new Type[] { typeof(int) });
+                if (enable != null)
+                    harmony.Patch(enable, postfix: new HarmonyMethod(
+                        AccessTools.Method(typeof(EtgMultiplayerPlugin), "CompanionHoverEnablePostfix")));
+                MethodInfo itemEnable = AccessTools.Method(typeof(OnActiveItemUsedSynergyProcessor),
+                    "EnableHoveringGun", new Type[] { typeof(int) });
+                if (itemEnable != null)
+                    harmony.Patch(itemEnable, postfix: new HarmonyMethod(
+                        AccessTools.Method(typeof(EtgMultiplayerPlugin), "CompanionHoverItemEnablePostfix")));
+                MethodInfo destroy = AccessTools.Method(typeof(HoveringGunController), "OnDestroy");
+                if (destroy != null)
+                    harmony.Patch(destroy, prefix: new HarmonyMethod(
+                        AccessTools.Method(typeof(EtgMultiplayerPlugin), "CompanionHoverDestroyPrefix")));
+                companionHoverHooksInstalled = enable != null;
+                if (!companionHoverHooksInstalled)
+                {
+                    companionHoverHooksFailed = true;
+                    LogBoth("COMPANION: hover creation entry not found; hover sync uses the bounded scan only.");
+                }
+            }
+            catch (Exception error)
+            {
+                companionHoverHooksFailed = true;
+                LogBoth("COMPANION: hover creation hooks failed: " + error.Message);
+            }
+        }
+
+        // Harmony 注入的方法一律静态：实例从 `Instance` 取，取不到就什么都不做。
+        private static void CompanionHoverEnablePostfix(HoveringGunSynergyProcessor __instance, int __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null) return;
+            try
+            {
+                plugin.RegisterCompanionHover(
+                    plugin.ReadHoverProcessorController(__instance, companionHoverProcessorField, __0),
+                    CompanionsWire.HoverCreatorKindWeapon, (byte)Mathf.Clamp(__0, 0, 255));
+            }
+            catch (Exception) { }
+        }
+
+        private static void CompanionHoverItemEnablePostfix(OnActiveItemUsedSynergyProcessor __instance, int __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null) return;
+            try
+            {
+                plugin.RegisterCompanionHover(
+                    plugin.ReadHoverProcessorController(__instance, companionHoverItemProcessorField, __0),
+                    CompanionsWire.HoverCreatorKindItem, (byte)Mathf.Clamp(__0, 0, 255));
+            }
+            catch (Exception) { }
+        }
+
+        private static void CompanionHoverDestroyPrefix(HoveringGunController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && __instance != null) plugin.UnregisterCompanionHover(__instance);
+        }
+
+        private HoveringGunController ReadHoverProcessorController(object processor, FieldInfo field, int index)
+        {
+            if (processor == null || field == null || index < 0) return null;
+            IList hovers = field.GetValue(processor) as IList;
+            if (hovers == null || index >= hovers.Count) return null;
+            return hovers[index] as HoveringGunController;
+        }
+
+        private void RegisterCompanionHover(HoveringGunController controller, byte creatorKind,
+            byte creatorIndex)
+        {
+            if (controller == null) return;
+            int targetGunId = 0;
+            try
+            {
+                Gun target = companionHoverTargetGunField != null
+                    ? companionHoverTargetGunField.GetValue(controller) as Gun : null;
+                if (target != null) targetGunId = target.PickupObjectId;
+            }
+            catch (Exception) { }
+            if (targetGunId <= 0) return;   // 目标枪资源定不出来就不上线，不猜一个 id
+            OwnedHover owned;
+            if (companionHovers.TryGetValue(controller, out owned) && owned != null)
+            {
+                owned.targetGunId = targetGunId;
+                owned.creatorKind = creatorKind;
+                owned.creatorIndex = creatorIndex;
+                return;
+            }
+            owned = new OwnedHover();
+            owned.controller = controller;
+            owned.targetGunId = targetGunId;
+            owned.creatorKind = creatorKind;
+            owned.creatorIndex = creatorIndex;
+            companionHovers[controller] = owned;
+            companionHoverRegistered++;
+        }
+
+        private void UnregisterCompanionHover(HoveringGunController controller)
+        {
+            if (controller == null) return;
+            companionHovers.Remove(controller);
+        }
+
+        private void ClearCompanionHoverRegistrations()
+        {
+            companionHovers.Clear();
+            companionHoverScanAt = 0f;
+        }
+
+        // 每拍把登记表里的活实例标进本地全量表；销毁的实例顺手剔除（OnDestroy 钩子漏了也能自愈）。
+        // 兜底扫描按 `CompanionHoverScanInterval` 限频，只补"钩子没装/漏钩"的实例。
+        private void RefreshCompanionHoverRegistrations(PlayerController player, long stamp)
+        {
+            if (Time.unscaledTime >= companionHoverScanAt)
+            {
+                companionHoverScanAt = Time.unscaledTime + CompanionHoverScanInterval;
+                ScanCompanionHoverFallback(player);
+            }
+            companionHoverScratch.Clear();
+            foreach (KeyValuePair<HoveringGunController, OwnedHover> pair in companionHovers)
+            {
+                HoveringGunController controller = pair.Key;
+                OwnedHover owned = pair.Value;
+                if (controller == null || owned == null)
+                {
+                    companionHoverScratch.Add(controller);
+                    continue;
+                }
+                MarkLocalCompanion(controller, CompanionKindHover, "", owned.targetGunId, stamp,
+                    owned.creatorKind, owned.creatorIndex);
+            }
+            // 兜底剔除：Unity 的 `== null` 对已销毁对象为真，但字典删除按引用，所以这里**无条件**删。
+            for (int i = 0; i < companionHoverScratch.Count; i++)
+                companionHovers.Remove(companionHoverScratch[i]);
+        }
+
+        // 兜底：只在钩子漏接的实例上自愈。创建者仍按原生实例引用定位（m_hovers 里是同一个 controller），
+        // 定不出来就不登记 —— 不按名字/顺序认领。
+        private void ScanCompanionHoverFallback(PlayerController player)
+        {
+            if (player == null || companionHoverTargetGunField == null) return;
+            HoveringGunController[] found = null;
+            try { found = player.GetComponentsInChildren<HoveringGunController>(true); }
+            catch (Exception) { return; }
+            if (found == null) return;
+            for (int i = 0; i < found.Length; i++)
+            {
+                HoveringGunController controller = found[i];
+                if (controller == null || companionHovers.ContainsKey(controller)) continue;
+                byte creatorKind;
+                byte creatorIndex;
+                if (!TryResolveCompanionHoverCreator(player, controller, out creatorKind, out creatorIndex))
+                    continue;
+                RegisterCompanionHover(controller, creatorKind, creatorIndex);
+                if (companionHovers.ContainsKey(controller)) companionHoverFallbackRegistered++;
+            }
+        }
+
+        private bool TryResolveCompanionHoverCreator(PlayerController player, HoveringGunController controller,
+            out byte creatorKind, out byte creatorIndex)
+        {
+            creatorKind = CompanionsWire.HoverCreatorKindWeapon;
+            creatorIndex = 0;
+            if (player == null || controller == null) return false;
+            GunInventory inventory = player.inventory;
+            if (inventory != null && inventory.AllGuns != null && companionHoverProcessorField != null)
+                for (int i = 0; i < inventory.AllGuns.Count; i++)
+                {
+                    Gun gun = inventory.AllGuns[i];
+                    if (gun == null) continue;
+                    HoveringGunSynergyProcessor[] processors = gun.GetComponents<HoveringGunSynergyProcessor>();
+                    if (processors == null) continue;
+                    for (int p = 0; p < processors.Length; p++)
+                    {
+                        int index = CompanionHoverIndexOf(processors[p], companionHoverProcessorField, controller);
+                        if (index < 0) continue;
+                        creatorIndex = (byte)Mathf.Clamp(index, 0, 255);
+                        return true;
+                    }
+                }
+            List<PassiveItem> passives = player.passiveItems;
+            if (passives != null && companionHoverProcessorField != null)
+                for (int i = 0; i < passives.Count; i++)
+                {
+                    PassiveItem item = passives[i];
+                    if (item == null) continue;
+                    HoveringGunSynergyProcessor[] processors = item.GetComponents<HoveringGunSynergyProcessor>();
+                    if (processors == null) continue;
+                    for (int p = 0; p < processors.Length; p++)
+                    {
+                        int index = CompanionHoverIndexOf(processors[p], companionHoverProcessorField, controller);
+                        if (index < 0) continue;
+                        creatorIndex = (byte)Mathf.Clamp(index, 0, 255);
+                        return true;
+                    }
+                }
+            List<PlayerItem> actives = player.activeItems;
+            if (actives != null && companionHoverItemProcessorField != null)
+                for (int i = 0; i < actives.Count; i++)
+                {
+                    PlayerItem item = actives[i];
+                    if (item == null) continue;
+                    OnActiveItemUsedSynergyProcessor[] processors =
+                        item.GetComponents<OnActiveItemUsedSynergyProcessor>();
+                    if (processors == null) continue;
+                    for (int p = 0; p < processors.Length; p++)
+                    {
+                        int index = CompanionHoverIndexOf(processors[p], companionHoverItemProcessorField, controller);
+                        if (index < 0) continue;
+                        creatorKind = CompanionsWire.HoverCreatorKindItem;
+                        creatorIndex = (byte)Mathf.Clamp(index, 0, 255);
+                        return true;
+                    }
+                }
+            return false;
+        }
+
+        private static int CompanionHoverIndexOf(object processor, FieldInfo field,
+            HoveringGunController controller)
+        {
+            if (processor == null || field == null || controller == null) return -1;
+            IList hovers = field.GetValue(processor) as IList;
+            if (hovers == null) return -1;
+            for (int i = 0; i < hovers.Count; i++)
+                if (ReferenceEquals(hovers[i], controller)) return i;
+            return -1;
         }
 
         // ═══════════════════════════════════════════════════════════════════
@@ -759,6 +1124,25 @@ namespace EtgMultiplayer
         // 只在条目出现/身份变化时算一次，发送路径两遍都读缓存。
         private static void PrepareCompanionDefinition(LocalCompanion entry)
         {
+            if (entry.kind == CompanionKindHover)
+            {
+                // kind=4 的 definition 是**每拍姿态载荷**（12B），不是一次性身份：逐拍重写。
+                // 目标枪未知（登记时没读出资源）就不上线 —— 与"不认识创建点就不猜"同一判据。
+                entry.definitionUnresolved = entry.hoverTargetGunId <= 0;
+                if (entry.definitionUnresolved)
+                {
+                    entry.definition = null;
+                    entry.definitionLength = 0;
+                    return;
+                }
+                if (entry.definition == null || entry.definition.Length != CompanionsWire.HoverPoseLength)
+                    entry.definition = new byte[CompanionsWire.HoverPoseLength];
+                CompanionsWire.WriteHoverPose(entry.definition, entry.hoverTargetGunId, entry.hoverSpriteId,
+                    entry.hoverAim, entry.hoverRelX, entry.hoverRelY, entry.hoverCreatorIndex,
+                    entry.hoverCreatorKind);
+                entry.definitionLength = CompanionsWire.HoverPoseLength;
+                return;
+            }
             if (IsCompanionOrbital(entry.kind))
             {
                 // 4 字节 LE 物品 id + 可选 ASCII 变体标记（两者的唯一定义见 `CompanionsWire`）。
@@ -833,8 +1217,11 @@ namespace EtgMultiplayer
             for (int i = 0; i < count; i++)
             {
                 LocalCompanion entry = companionPublishable[i];
+                // kind=4 的姿态就装在 definition 里 ⇒ 每拍都必须带定义；kind=1..3 保持
+                // 首两秒密集 + 之后每两秒补一份的既有语义（STONE-1：旧 kind 行为不变）。
                 bool wantDefinition = entry.definitionLength > 0
-                    && (refreshDefinitions || Time.unscaledTime - entry.spawnedAt < CompanionDefinitionResendSeconds);
+                    && (entry.kind == CompanionKindHover || refreshDefinitions
+                        || Time.unscaledTime - entry.spawnedAt < CompanionDefinitionResendSeconds);
                 size += CompanionsWire.RecordHeaderSize + (wantDefinition ? entry.definitionLength : 0);
             }
             byte[] packet = new byte[size];
@@ -850,8 +1237,11 @@ namespace EtgMultiplayer
             for (int i = 0; i < count; i++)
             {
                 LocalCompanion entry = companionPublishable[i];
+                // kind=4 的姿态就装在 definition 里 ⇒ 每拍都必须带定义；kind=1..3 保持
+                // 首两秒密集 + 之后每两秒补一份的既有语义（STONE-1：旧 kind 行为不变）。
                 bool wantDefinition = entry.definitionLength > 0
-                    && (refreshDefinitions || Time.unscaledTime - entry.spawnedAt < CompanionDefinitionResendSeconds);
+                    && (entry.kind == CompanionKindHover || refreshDefinitions
+                        || Time.unscaledTime - entry.spawnedAt < CompanionDefinitionResendSeconds);
                 byte flags = entry.flags;
                 if (wantDefinition) flags |= CompanionsWire.FlagDefinition;
                 at = CompanionsWire.WriteRecord(packet, at, entry.key, flags, entry.kind, entry.clip, entry.frame,
@@ -1044,6 +1434,13 @@ namespace EtgMultiplayer
                 proxy.variant = "";
                 proxy.nextBuildAt = 0f;
             }
+            // M2：kind=4 在定义块**之前**独立分派 —— 它的 12B definition 是姿态载荷，
+            // 不是 Actor GUID / Orbital 物品 id，绝不能落入下面的分支（也不能计 rejected）。
+            if (kind == CompanionKindHover)
+            {
+                ApplyCompanionHoverRecord(proxy, flags, data, defOffset, defLength);
+                return;
+            }
             if ((flags & CompanionsWire.FlagDefinition) != 0)
             {
                 string guid = kind == CompanionKindActor ? ReadAscii(data, defOffset, defLength) : "";
@@ -1118,6 +1515,140 @@ namespace EtgMultiplayer
                 }
             }
             proxy.lastStateAt = Time.unscaledTime;
+        }
+
+        // ═══════════════════════════════════════════════════════════════════
+        // 接收端：kind=4 悬浮召唤枪的纯表现代理
+        // ═══════════════════════════════════════════════════════════════════
+        // 为什么不用 `Instantiate("Global Prefabs/HoveringGun")` 再拆组件：该预制体根上的
+        // `HoveringGunController.OnDestroy`（`decompiled/HoveringGunController.cs:433-459`）会无条件
+        // `LootEngine.DoDefaultSynergyPoof(base.sprite.WorldCenter)` 并播放 `FinishedShootingAudioEvent`
+        // —— 拆掉它的那一刻就会在远端造出一次爆散特效和一次收尾音，正是 R2 要避免的"拆组件触发副作用"。
+        // 因此这里走本文件既有的等价实现：**裸 GameObject + tk2dSprite**（与 `Weapons.cs` 的远端枪
+        // 视觉同一个已验证做法），sprite 资源与锚点按原生 `Initialize` 的同一套调用设置：
+        // `SetSprite(targetGun.GetSprite().Collection, 上报的 spriteId)` + `PlaceAtLocalPositionByAnchor(MiddleCenter)`。
+        // 不跑 Initialize/Fire/瞄准/扣弹，恒 0 碰撞体。
+        private void ApplyCompanionHoverRecord(CompanionProxy proxy, byte flags, byte[] data, int defOffset,
+            int defLength)
+        {
+            int gunId, spriteId;
+            float aim, relX, relY;
+            byte creatorIndex, creatorKind;
+            if (!CompanionsWire.HoverPose(data, defOffset, defLength, out gunId, out spriteId, out aim, out relX,
+                    out relY, out creatorIndex, out creatorKind))
+            {
+                // 形状闸门已拒非法定义；这里再失败只能是调用点错位 —— 不静默画一具错的对象。
+                return;
+            }
+            // identity 切片 = 目标枪资源 + 实际 sprite + 创建点。只有它变化才拆掉重建；
+            // aim/rel/flip/visible 是每拍姿态，**不**触发 Destroy（M2）。
+            bool identityChanged = proxy.hoverGunId != gunId || proxy.hoverSpriteId != spriteId
+                || proxy.hoverCreatorIndex != creatorIndex || proxy.hoverCreatorKind != creatorKind;
+            proxy.hoverGunId = gunId;
+            proxy.hoverSpriteId = spriteId;
+            proxy.hoverCreatorIndex = creatorIndex;
+            proxy.hoverCreatorKind = creatorKind;
+            proxy.hoverAim = aim;
+            proxy.hoverRelX = relX;
+            proxy.hoverRelY = relY;
+            proxy.hoverFlipY = (flags & CompanionsWire.FlagHoverYFlip) != 0;
+            proxy.visible = (flags & CompanionsWire.FlagVisible) != 0;
+            if (proxy.go != null && identityChanged)
+                DestroyCompanionProxy(null, proxy.key, proxy, "hover identity changed");
+            // 不可见时不建：持有端的 sprite 还没采到（spriteId 可能还是 0）时先不造错的对象，
+            // 等可见的那一拍再按真实资源建。
+            Vector2 root;
+            if (proxy.go == null && proxy.visible && Time.unscaledTime >= proxy.nextBuildAt
+                && TryCompanionHoverAnchor(proxy.slot, out root))
+            {
+                proxy.nextBuildAt = Time.unscaledTime + 1f;
+                BuildCompanionHoverProxy(proxy);
+            }
+            proxy.lastStateAt = Time.unscaledTime;
+        }
+
+        private void BuildCompanionHoverProxy(CompanionProxy proxy)
+        {
+            Gun gun = null;
+            try { gun = PickupObjectDatabase.GetById(proxy.hoverGunId) as Gun; } catch (Exception) { }
+            tk2dBaseSprite gunSprite = gun != null ? gun.GetSprite() : null;
+            tk2dSpriteCollectionData collection = gunSprite != null ? gunSprite.Collection : null;
+            if (collection == null || collection.spriteDefinitions == null
+                || proxy.hoverSpriteId < 0 || proxy.hoverSpriteId >= collection.spriteDefinitions.Length)
+            {
+                companionHoverResourceMissing++;
+                proxy.nextBuildAt = Time.unscaledTime + 1f;
+                return;
+            }
+            GameObject go = null;
+            bool previousSpawningDummy = spawningDummy;
+            spawningDummy = true;
+            try
+            {
+                go = new GameObject("EtgmHoverGun_" + proxy.slot + "_" + proxy.key);
+                tk2dSprite sprite = go.AddComponent<tk2dSprite>();
+                sprite.SetSprite(collection, proxy.hoverSpriteId);
+                sprite.PlaceAtLocalPositionByAnchor(Vector3.zero, tk2dBaseSprite.Anchor.MiddleCenter);
+                proxy.go = go;
+                proxy.sprite = sprite;
+                proxy.clips = null;
+                proxy.clip = null;
+                proxy.appliedFrame = -1;
+                if (sprite.renderer != null) sprite.renderer.enabled = proxy.visible;
+            }
+            catch (Exception error)
+            {
+                if (go != null) UnityEngine.Object.Destroy(go);
+                proxy.go = null;
+                proxy.sprite = null;
+                companionHoverResourceMissing++;
+                proxy.nextBuildAt = Time.unscaledTime + 1f;
+                LogBoth("COMPANION: hover proxy build failed gun=" + proxy.hoverGunId + " sprite="
+                    + proxy.hoverSpriteId + ": " + error.Message);
+                return;
+            }
+            finally { spawningDummy = previousSpawningDummy; }
+            proxy.lastStateAt = Time.unscaledTime;
+            companionHoverProxyCreated++;
+            companionLastEvent = "hover rebuild slot=" + proxy.slot + " key=" + proxy.key
+                + " gun=" + proxy.hoverGunId + " sprite=" + proxy.hoverSpriteId;
+            LogCompanionProxy(proxy);
+        }
+
+        // 悬浮枪的锚点=这名远端玩家 ghost 的根位置（wire 的 rel 就是相对玩家 transform.position 的
+        // sprite 世界位）。没有 ghost 就挂起表现，不拿姿态通道的插值位置冒充 —— 这具代理的
+        // 位置是"锚点 + 绝对相对偏移"，锚点错了只会更歪。
+        private bool TryCompanionHoverAnchor(int slot, out Vector2 root)
+        {
+            root = Vector2.zero;
+            Peer peer;
+            if (!remotePlayers.TryGetValue(slot, out peer) || peer == null) return false;
+            if (!peer.hasPos || !peer.hasIdentity) return false;
+            if (Time.unscaledTime - peer.lastPacketTime > CompanionPeerGoneSeconds) return false;
+            if (peer.floor != (IsClient ? myFloor : hostFloorCounter)) return false;
+            GameObject ghost;
+            if (!ghosts.TryGetValue(slot, out ghost) || ghost == null) return false;
+            Vector3 position = ghost.transform.position;
+            root = new Vector2(position.x, position.y);
+            return true;
+        }
+
+        // 每拍直接覆盖：位置=锚点+上报的相对位；旋转=上报的世界 z；FlipY/可见=上报位。
+        // **不**本地推演轨道/跟随（悬浮枪的姿态全在 wire 上，本地推演只会与持有端分叉）。
+        private void DriveCompanionHoverProxy(CompanionProxy proxy, Vector2 root, float dt)
+        {
+            if (proxy.go == null) return;
+            Vector2 position = new Vector2(root.x + proxy.hoverRelX, root.y + proxy.hoverRelY);
+            proxy.pos = position;
+            proxy.go.transform.position = new Vector3(position.x, position.y, 0f);
+            proxy.go.transform.rotation = Quaternion.Euler(0f, 0f, proxy.hoverAim);
+            if (proxy.sprite != null)
+            {
+                if (proxy.sprite.FlipY != proxy.hoverFlipY) proxy.sprite.FlipY = proxy.hoverFlipY;
+                if (proxy.sprite.renderer != null && proxy.sprite.renderer.enabled != proxy.visible)
+                    proxy.sprite.renderer.enabled = proxy.visible;
+                proxy.sprite.UpdateZDepth();
+            }
         }
 
         // ═══════════════════════════════════════════════════════════════════
@@ -1468,6 +1999,28 @@ namespace EtgMultiplayer
                         companionScratchKeys.Add(pair.Key);
                         continue;
                     }
+                    // kind=4：锚点=ghost 根位置，姿态直接覆盖；不参与下面的跟随/环绕驱动。
+                    if (proxy.kind == CompanionKindHover)
+                    {
+                        if (Time.unscaledTime - proxy.lastStateAt > CompanionProxyGraceSeconds)
+                        {
+                            if (proxy.go != null)
+                                DestroyCompanionProxy(null, pair.Key, proxy, "presentation suspended");
+                            continue;
+                        }
+                        Vector2 hoverRoot;
+                        if (!TryCompanionHoverAnchor(slot, out hoverRoot))
+                        {
+                            // 无 ghost：挂起表现并计数，不拿别的锚点猜。
+                            if (proxy.go != null)
+                                DestroyCompanionProxy(null, pair.Key, proxy, "presentation suspended");
+                            companionHoverProxyAwaitingAnchor++;
+                            continue;
+                        }
+                        DriveCompanionHoverProxy(proxy, hoverRoot, dt);
+                        if (proxy.go != null) companionProxiesLive++;
+                        continue;
+                    }
                     if (!anchored || Time.unscaledTime - proxy.lastStateAt > CompanionProxyGraceSeconds)
                     {
                         // 暂时失去位置/状态只销毁表现，保留有界身份供后续精简包恢复。
@@ -1692,14 +2245,22 @@ namespace EtgMultiplayer
                 + " id=" + CompanionIdentity(entry) + " owner=" + CompanionOwnerSlot()
                 + " spawned=" + (spawned ? 1 : 0) + " ends=" + companionRemovedKeys.Count
                 + " local=" + companionLocalLive.Count + " clip=" + entry.clip + " frame=" + entry.frame
-                + " angle=" + entry.angle + " block=0");
+                + " angle=" + entry.angle + " block=0"
+                + (entry.kind == CompanionKindHover
+                    ? " hoverGun=" + entry.hoverTargetGunId + " hoverSprite=" + entry.hoverSpriteId
+                        + " aim=" + entry.hoverAim.ToString("F1") + " rel=" + entry.hoverRelX.ToString("F2") + ","
+                        + entry.hoverRelY.ToString("F2") + " hoverFlip=" + (entry.hoverFlipY ? 1 : 0)
+                        + " creator=" + entry.hoverCreatorKind + ":" + entry.hoverCreatorIndex
+                    : ""));
         }
 
         private void LogCompanionProxy(CompanionProxy proxy)
         {
             if (proxy == null) return;
             LogBoth("COMPANION: key=" + proxy.key + " kind=" + CompanionKindName(proxy.kind)
-                + " id=" + (proxy.kind == CompanionKindOrbital ? "orbital" : "actor")
+                + " id=" + (proxy.kind == CompanionKindHover
+                    ? "hover:" + proxy.hoverGunId + ":" + proxy.hoverCreatorKind + ":" + proxy.hoverCreatorIndex
+                    : (proxy.kind == CompanionKindOrbital ? "orbital" : "actor"))
                 + " owner=" + proxy.slot + " spawned=" + (proxy.go != null ? 1 : 0)
                 + " ends=" + companionDestroyed + " clip=" + proxy.wireClip + " frame=" + proxy.frame
                 + " wireFrame=" + proxy.wireFrame + " angle=" + proxy.wireAngle
@@ -1709,7 +2270,12 @@ namespace EtgMultiplayer
                 + " physicsBodies=" + (proxy.go != null
                     ? proxy.go.GetComponentsInChildren<SpeculativeRigidbody>(true).Length : 0)
                 + " colliders=" + (proxy.go != null ? proxy.go.GetComponentsInChildren<Collider>(true).Length : 0)
-                + " pos=(" + proxy.pos.x.ToString("F2") + "," + proxy.pos.y.ToString("F2") + ")");
+                + " pos=(" + proxy.pos.x.ToString("F2") + "," + proxy.pos.y.ToString("F2") + ")"
+                + (proxy.kind == CompanionKindHover
+                    ? " hoverSprite=" + proxy.hoverSpriteId + " aim=" + proxy.hoverAim.ToString("F1")
+                        + " rel=" + proxy.hoverRelX.ToString("F2") + "," + proxy.hoverRelY.ToString("F2")
+                        + " hoverFlip=" + (proxy.hoverFlipY ? 1 : 0)
+                    : ""));
         }
 
         private void ReportCompanionDiagnostics(float dt, bool localReady)
@@ -1719,7 +2285,8 @@ namespace EtgMultiplayer
             companionDiagnosticTimer = CompanionDiagnosticInterval;
             if (companionLocalLive.Count == 0 && companionProxiesLive == 0
                 && companionSpawned == companionDestroyed && companionPrefabUnresolved == 0
-                && companionVariantRejected == 0 && companionVariantUnpublishable == 0) return;
+                && companionVariantRejected == 0 && companionVariantUnpublishable == 0
+                && companionHovers.Count == 0 && companionHoverProxyCreated == 0) return;
             LogBoth("COMPANION: local=" + companionLocalLive.Count + " proxies=" + companionProxiesLive
                 + " sent=" + companionStatesSent + "/" + companionEntriesSent + " received=" + companionStateReceived
                 + " ends=" + companionEndsSent + "/" + companionEndsReceived + " relayed=" + companionRelayed
@@ -1730,6 +2297,10 @@ namespace EtgMultiplayer
                 + " unpublishable=" + companionVariantUnpublishable
                 + " unresolved=" + companionPrefabUnresolved + " rejected=" + companionStateRejected
                 + " pendingDef=" + companionDefinitionPending + " overflow=" + companionEntryOverflow
+                + " hover=" + companionHovers.Count + "/" + companionHoverRegistered
+                + " hoverProxies=" + companionHoverProxyCreated + " hoverFallback=" + companionHoverFallbackRegistered
+                + " hoverAwaitAnchor=" + companionHoverProxyAwaitingAnchor
+                + " hoverMissing=" + companionHoverResourceMissing
                 + " ready=" + (localReady ? 1 : 0) + " floor=" + companionFloor + " last=" + companionLastEvent);
         }
 
@@ -1740,11 +2311,13 @@ namespace EtgMultiplayer
 
         private static string CompanionKindName(byte kind)
         {
+            if (kind == CompanionKindHover) return "hover";
             return kind == CompanionKindOrbital ? "orbital" : "actor";
         }
 
         private static string CompanionIdentity(LocalCompanion entry)
         {
+            if (entry.kind == CompanionKindHover) return "gun:" + entry.hoverTargetGunId;
             return entry.kind == CompanionKindOrbital ? entry.itemId.ToString() : entry.guid;
         }
 

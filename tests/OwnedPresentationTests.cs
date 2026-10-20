@@ -188,6 +188,10 @@ namespace EtgMultiplayer
         private System.Collections.IEnumerator RemoveCompanionBodiesAfterScripts(SpeculativeRigidbody[] bodies) { yield return null; }
         private void StartCoroutine(System.Collections.IEnumerator e) {}
         private void DriveCompanionProxy(CompanionProxy p,Vector2 v,float dt) {}
+        private void RefreshCompanionHoverRegistrations(PlayerController player,long stamp) {}
+        private void ApplyCompanionHoverRecord(CompanionProxy proxy,byte flags,byte[] data,int defOffset,int defLength) {}
+        private bool TryCompanionHoverAnchor(int slot,out Vector2 root) { root=Vector2.zero;return anchorAvailable; }
+        private void DriveCompanionHoverProxy(CompanionProxy proxy,Vector2 root,float dt) {}
         private void DestroyCompanionProxy(Dictionary<uint,CompanionProxy> map,uint key,CompanionProxy p,string why)
         { p.go=null; if(map!=null)map.Remove(key); }
         private void ClearCompanionSlot(int slot,string why) { companionProxies.Remove(slot); }
