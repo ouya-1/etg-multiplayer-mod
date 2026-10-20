@@ -42,8 +42,12 @@ try {
         'removedProjectileIds', 'scratchRemovedProjectiles', 'scratchLiveProjectiles', 'projectileSendTimer',
         'projectileSequence', 'projectileSnapshotsReceived', 'projectileSourceOffset', 'projectileSnapshotShapeRejected', 'ReadHostProjectile', 'TickProjectileSync',
         'HandleProjectileSnapshot', 'IsProjectileSampleNewer', 'ApplyProjectileVisual', 'IsTrapOwner',
-        'BroadcastProjectileChunk')
-    $optional = @('TickRemoteProjectiles', 'scratchPendingProjectileIds', 'scratchExpiredProjectileIds',
+        'BroadcastProjectileChunk',
+        # #246 TickProjectileSync 直接调用：复制表现钟与其开关/状态（同一 Projectiles.cs 真实成员）。
+        'AdvanceReplicaPresentationClock', 'legacyReplicaClock', 'replicaClockLogged', 'replicaPresentationTime')
+    # TickRemoteProjectiles 只做收端 TTL/星饥饿诊断，本夹具不调用；从 optional 摘除避免把
+    # late-create/replica 诊断依赖链整体拖进生成文件（主路径仍由 TickProjectileSync/HandleProjectileSnapshot 覆盖）。
+    $optional = @('scratchPendingProjectileIds', 'scratchExpiredProjectileIds',
         'scratchRemoteProjectileStates', 'remoteProjectileTickActive',
         'pendingProjectileOrder', 'ComparePendingProjectiles')
     $spans = [Collections.Generic.List[object]]::new()
@@ -52,7 +56,7 @@ try {
         $nodes = @($root.DescendantNodes() | Where-Object {
             if ($_.Parent.Identifier.ValueText -ne 'EtgMultiplayerPlugin') { return $false }
             if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
-                return $_.Declaration.Variables.Identifier.ValueText -contains $name
+                return $_.Declaration.Variables.Identifier.ValueText -ccontains $name
             }
             return $_.Identifier.ValueText -ceq $name
         })

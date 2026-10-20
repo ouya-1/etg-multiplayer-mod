@@ -95,6 +95,12 @@ namespace EtgMultiplayer
     public sealed class ProjectileReflectionMessageDelivery { }
     public partial class EtgMultiplayerPlugin
     {
+        // #246：生成路径引用的 Lease.cs 诊断/时钟成员在 PlayerShotLease.cs（不在本编译集），按边界补齐。
+        private long sourceClockNetGaps, sourceClockSourceStalls, sourceClockRelocations, sourceClockAnomalies;
+        private void SourceClockDiagLog() { }
+        private static uint SourceMillisNow() { return 0u; }
+        private void SourceClockCountMode(byte mode) { }
+        private void LogBoth(string message) { }
         private bool hosting, IsClient = true;
         private const uint Magic = 0x4D475445;
         private const byte ProtocolRevision = 135;   // #246（Revision 134→135）
