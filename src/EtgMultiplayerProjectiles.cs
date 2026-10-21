@@ -143,6 +143,8 @@ namespace EtgMultiplayer
         private readonly List<uint> scratchBirthGroupMemberIds = new List<uint>();
         // #266 W2：Tick 取淘汰成员 id 的复用列表，避免每帧分配。
         private readonly List<uint> scratchEvictedMemberIds = new List<uint>();
+        private readonly List<uint> scratchEvictedPreparedIds = new List<uint>();
+        private readonly List<uint> scratchEvictedRemainingIds = new List<uint>();
         private readonly List<NetworkProjectile> scratchBirthGroupStates = new List<NetworkProjectile>();
         private readonly byte[] birthGroupSealScratch = new byte[BirthGroupPolicy.SealPacketSize];
         private readonly BirthGroupTraceRow[] birthGroupTraceRows = new BirthGroupTraceRow[BirthGroupTraceCapacity];
@@ -158,6 +160,7 @@ namespace EtgMultiplayer
         // 接收侧计数（封口/组/准备/提交/降级，全部与 missing 分账）
         private long birthGroupSealsReceived, birthGroupSealsRejected, birthGroupSealLateIgnored;
         private long birthGroupPrepareFailures, birthGroupPrepareSpreadFrames;
+        private long birthGroupOrphanPreparedMissingProjectiles, birthGroupOrphanPreparedNullStates;
         private long birthGroupCommitSplitMembers, birthGroupCommitSplitFrames;
         private long birthGroupCommitTombstoned;
         private double birthGroupCommitEnableTotalMs, birthGroupCommitEnableMaxMs;
@@ -2379,30 +2382,65 @@ namespace EtgMultiplayer
         private void TickBirthGroups()
         {
             float now = Time.unscaledTime;
-            // #266 W2：溢出淘汰组的成员由账本按 id 交还。原实现里组对象已在淘汰时删除，
-            // ForceFinishBirthGroup(key) 的 CopyGroupMemberIds 取不到任何成员（空转）。
-            // 兜底：已 prepared 的按 commit 语义立即可见；未 prepared 的释放回普通 pending。
+            // #266 W2/RF-F3a-4：两遍 drain。第一遍释放全部非 prepared 成员（清 key、不占预算），
+            // 消除积压期“pending 成员仍带 key 但 held 已扣”的 nonGroupPending 偏高窗口；
+            // 第二遍按 CommitWindowPerFrame 提交 prepared，未提交的 id 写回账本下一帧继续。
             scratchEvictedMemberIds.Clear();
             birthGroupLedger.CopyEvictedMemberIds(scratchEvictedMemberIds);
             if (scratchEvictedMemberIds.Count > 0)
             {
-                // #266 W2：prepared 成员按 CommitWindowPerFrame 预算分帧提交；未处理完的前缀留到下一帧，
-                // 避免淘汰组（最多数百成员）在一帧内集中 commit 造成尖峰；pending 释放不占预算。
-                int committed = 0;
-                int processed = 0;
-                bool budgeted = false;
+                scratchEvictedPreparedIds.Clear();
                 for (int i = 0; i < scratchEvictedMemberIds.Count; i++)
                 {
                     uint evictedId = scratchEvictedMemberIds[i];
-                    if (committed >= BirthGroupPolicy.CommitWindowPerFrame && preparedProjectiles.ContainsKey(evictedId))
+                    NetworkProjectile state;
+                    if (preparedProjectiles.TryGetValue(evictedId, out state))
                     {
-                        budgeted = true;
-                        break;
+                        scratchEvictedPreparedIds.Add(evictedId);
+                        continue;
                     }
-                    if (ReleaseOrphanedGroupMember(evictedId, now)) committed++;
-                    processed++;
+                    if (pendingProjectiles.TryGetValue(evictedId, out state) && state != null && state.birthGroupKey != 0u)
+                        state.birthGroupKey = 0u;
                 }
-                if (budgeted) birthGroupLedger.DropEvictedMemberIds(processed);
+                int committed = 0;
+                int consumed = 0;
+                for (int i = 0; i < scratchEvictedPreparedIds.Count; i++)
+                {
+                    if (committed >= BirthGroupPolicy.CommitWindowPerFrame) break;
+                    uint evictedId = scratchEvictedPreparedIds[i];
+                    NetworkProjectile state;
+                    if (!preparedProjectiles.TryGetValue(evictedId, out state))
+                    {
+                        consumed++;
+                        continue;
+                    }
+                    if (state == null)
+                    {
+                        // 病态防御：prepared 表值为 null（当前路径不可达），计数后跳过，避免静默永隐藏。
+                        birthGroupOrphanPreparedNullStates++;
+                        consumed++;
+                        continue;
+                    }
+                    if (state.projectile == null)
+                    {
+                        // 病态防御：不让此 id 永久隐藏；还回隐藏项并按 Prepared 失败结案。
+                        birthGroupOrphanPreparedMissingProjectiles++;
+                        AbandonPreparedProjectile(state, false);
+                        birthGroupLedger.NotePrepareFailed(state.birthGroupKey, evictedId, now);
+                        consumed++;
+                        continue;
+                    }
+                    CommitPreparedGroupMember(state, now);
+                    committed++;
+                    consumed++;
+                }
+                if (consumed < scratchEvictedPreparedIds.Count)
+                {
+                    scratchEvictedRemainingIds.Clear();
+                    for (int i = consumed; i < scratchEvictedPreparedIds.Count; i++)
+                        scratchEvictedRemainingIds.Add(scratchEvictedPreparedIds[i]);
+                    birthGroupLedger.ReplaceEvictedMemberIds(scratchEvictedRemainingIds);
+                }
                 else birthGroupLedger.ClearEvictedMemberIds();
             }
             scratchBirthGroupKeys.Clear();
@@ -2522,20 +2560,6 @@ namespace EtgMultiplayer
             if (finish) birthGroupLedger.NoteGroupFinished(key);
         }
 
-        // #266 W2：淘汰组的成员 id 由账本交还产品逐个兜底；组对象已在淘汰时删除，不能再按 key 取成员。
-        // 已 prepared 的按 commit 语义立即可见（不丢对象）；未 prepared 的释放回普通 pending（不重复生成）。
-        private bool ReleaseOrphanedGroupMember(uint id, float now)
-        {
-            NetworkProjectile state;
-            if (preparedProjectiles.TryGetValue(id, out state))
-            {
-                CommitPreparedGroupMember(state, now);
-                return true;
-            }
-            if (pendingProjectiles.TryGetValue(id, out state) && state.birthGroupKey != 0u)
-                state.birthGroupKey = 0u;
-            return false;
-        }
 
         private bool CommitPreparedGroupMember(NetworkProjectile state, float now)
         {
@@ -2765,6 +2789,7 @@ namespace EtgMultiplayer
                 + " | recv= seals/" + birthGroupSealsReceived + " sealRej/" + birthGroupSealsRejected
                 + " groups/" + birthGroupLedger.GroupsOpened + " prepares/" + birthGroupLedger.CommittedMembers
                 + " prepareFail/" + birthGroupPrepareFailures + " tombstone/" + birthGroupCommitTombstoned
+                + " overflowGroups/" + birthGroupLedger.OverflowEvictedGroups + " overflowMembers/" + birthGroupLedger.OverflowEvictedMembers
                 + " missing/" + birthGroupLedger.MissingMembers + " unsealed/" + birthGroupLedger.UnsealedGroups
                 + " split/" + birthGroupLedger.SplitMembers + "/" + birthGroupLedger.SplitFrames
                 + " held/" + birthGroupLedger.HeldInPendingCount + " prepared/" + preparedProjectiles.Count
@@ -2787,6 +2812,7 @@ namespace EtgMultiplayer
                 + ";groups=" + inst.birthGroupLedger.GroupsOpened
                 + ";committedGroups=" + inst.birthGroupLedger.CommittedGroups
                 + ";committedMembers=" + inst.birthGroupLedger.CommittedMembers
+                + ";overflowGroups=" + inst.birthGroupLedger.OverflowEvictedGroups + ";overflowMembers=" + inst.birthGroupLedger.OverflowEvictedMembers
                 + ";missing=" + inst.birthGroupLedger.MissingMembers
                 + ";unsealed=" + inst.birthGroupLedger.UnsealedGroups
                 + ";prepareFail=" + inst.birthGroupPrepareFailures

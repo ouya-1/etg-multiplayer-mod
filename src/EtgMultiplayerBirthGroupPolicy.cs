@@ -373,7 +373,7 @@ namespace EtgMultiplayer
             return false;
         }
 
-        // 打开新组前维持组数上限：最老组强制出组（调用方取 TakeEvictedGroupKey 后强制 partial 提交）。
+        // 打开新组前维持组数上限：最老组强制出组，成员 id 记入 evictedMemberIds，由 Tick 的淘汰成员交还逻辑处理。
         private void EnsureGroupCapacity()
         {
             while (groups.Count >= BirthGroupPolicy.MaxGroups && openOrder.Count > 0)
@@ -421,6 +421,14 @@ namespace EtgMultiplayer
             if (count <= 0) return;
             if (count >= evictedMemberIds.Count) { evictedMemberIds.Clear(); return; }
             evictedMemberIds.RemoveRange(0, count);
+        }
+
+        // #266 RF-F3a-4：两遍 drain 后把“剩余未提交 prepared ids”整体写回（Clear + AddRange），
+        // 避免按前缀 Drop 在顺序交错时删错。
+        internal void ReplaceEvictedMemberIds(List<uint> source)
+        {
+            evictedMemberIds.Clear();
+            evictedMemberIds.AddRange(source);
         }
 
         // 首见 id：返回调用方动作。key 是包 sourceMillis（=发送端组键）。

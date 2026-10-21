@@ -596,8 +596,8 @@ namespace EtgMultiplayer
                 ledger.NoteReleased(9400u, 3u, 0f);
                 return ledger.HeldInPendingCount == 0;
             });
-            // #266 B31：F3a 淘汰通道——账本在删除组对象前保留 oldest 组全部成员 id，交还产品后清空；
-            // 旧单键 API TakeEvictedGroupKey 保持兼容（B12/B16 不变）。
+            // #266 B31：F3a 淘汰通道 + RF-F3a-1 扩展——账本在删除组对象前保留 oldest 组全部成员 id，
+            // 交还产品后清空；Drop/Replace 前缀、重复 Copy、多批淘汰顺序、Reset 清空与旧单键 API 兼容。
             Case("B31", delegate
             {
                 BirthGroupLedger ledger = new BirthGroupLedger();
@@ -615,18 +615,53 @@ namespace EtgMultiplayer
                 if (ledger.NoteSeal(1016u, 1, 0f) != BirthGroupLedger.SealAction.Accepted) return false;
                 if (ledger.OpenGroupCount != 16) return false;
                 if (ledger.OverflowEvictedGroups != 1 || ledger.OverflowEvictedMembers != 2) return false;
-                List<uint> evicted = new List<uint>();
-                ledger.CopyEvictedMemberIds(evicted);
-                if (evicted.Count != 2 || evicted[0] != 1u || evicted[1] != 2u) return false;
+                if (ledger.HeldInPendingCount != 30) return false;
+                // ① 重复 Copy 为叠加语义（不 Clear 不会清空）
+                List<uint> repeated = new List<uint>();
+                ledger.CopyEvictedMemberIds(repeated);
+                ledger.CopyEvictedMemberIds(repeated);
+                if (repeated.Count != 4 || repeated[0] != 1u || repeated[1] != 2u
+                    || repeated[2] != 1u || repeated[3] != 2u) return false;
+                // ② Drop 前缀：count<=0 无操作；drop 1 后剩 [2]；drop >= Count 清空
+                ledger.DropEvictedMemberIds(0);
+                ledger.DropEvictedMemberIds(-3);
+                List<uint> beforeDrop = new List<uint>();
+                ledger.CopyEvictedMemberIds(beforeDrop);
+                if (beforeDrop.Count != 2) return false;
+                ledger.DropEvictedMemberIds(1);
+                List<uint> afterDrop = new List<uint>();
+                ledger.CopyEvictedMemberIds(afterDrop);
+                if (afterDrop.Count != 1 || afterDrop[0] != 2u) return false;
+                ledger.DropEvictedMemberIds(5);
+                List<uint> afterDropAll = new List<uint>();
+                ledger.CopyEvictedMemberIds(afterDropAll);
+                if (afterDropAll.Count != 0) return false;
+                // ③ Replace：整体写回剩余 prepared ids（Clear + AddRange）
+                List<uint> remaining = new List<uint>();
+                remaining.Add(2u);
+                ledger.ReplaceEvictedMemberIds(remaining);
+                List<uint> afterReplace = new List<uint>();
+                ledger.CopyEvictedMemberIds(afterReplace);
+                if (afterReplace.Count != 1 || afterReplace[0] != 2u) return false;
                 ledger.ClearEvictedMemberIds();
-                List<uint> cleared = new List<uint>();
-                ledger.CopyEvictedMemberIds(cleared);
-                if (cleared.Count != 0) return false;
-                // 旧 API 兼容：仍返回 oldest key（单次取用）
+                // ④ 多批淘汰：第 18 组淘汰 key 1001（ids 3,4），顺序保留；旧 API 仍返回 oldest key
                 if (ledger.TakeEvictedGroupKey() != 1000u) return false;
                 if (ledger.TakeEvictedGroupKey() != 0u) return false;
-                // 淘汰组的 2 个 held 已按 RF-1 公式扣回
-                if (ledger.HeldInPendingCount != 30) return false;
+                if (ledger.NoteSeal(1017u, 1, 0f) != BirthGroupLedger.SealAction.Accepted) return false;
+                if (ledger.OverflowEvictedGroups != 2 || ledger.OverflowEvictedMembers != 4) return false;
+                if (ledger.HeldInPendingCount != 28) return false;
+                List<uint> second = new List<uint>();
+                ledger.CopyEvictedMemberIds(second);
+                if (second.Count != 2 || second[0] != 3u || second[1] != 4u) return false;
+                if (ledger.TakeEvictedGroupKey() != 1001u) return false;
+                // ⑤ Reset 清空残留：未 Clear 的 [3,4] 与组状态一并清掉
+                ledger.Reset();
+                List<uint> afterReset = new List<uint>();
+                ledger.CopyEvictedMemberIds(afterReset);
+                if (afterReset.Count != 0) return false;
+                if (ledger.TakeEvictedGroupKey() != 0u) return false;
+                if (ledger.OpenGroupCount != 0) return false;
+                if (ledger.HeldInPendingCount != 0) return false;
                 return true;
             });
             Emit("UNCOVERED B22 wiring: count=0 only seal branch (no record loop/Observe/Classify/pending) — F18 hunk");
