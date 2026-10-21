@@ -37,10 +37,34 @@ public sealed partial class GunSyncFixture
     // #232 T2b: bounded Predator hook counters; reported once at CloseObservers and never used
     // for pass/fail.  Rows written, spawns filtered out by the prefab-name gate, hook failures.
     private int predatorHandoffRows, predatorLockVfxRows, predatorLockVfxFiltered, predatorHookDrops;
+    // #230: bounded reload-suck observation.  The Harmony postfix records the native creation event
+    // (wrapper + child sprite + target guid + hand/muzzle); the 0.1s sampler walks only the tracked
+    // wrappers until Unity destroys them.  The receiver side walks the product's own proxies under
+    // the drawn remote gun.  Read-only, never changes the observed call.
+    private sealed class SuckNativeEvent
+    {
+        public Transform wrapper;
+        public tk2dBaseSprite sprite;
+        public Gun gun;
+        public string enemyGuid;
+        public int gunId;
+        public float createdAt;
+        public Vector3 startRelative;
+        public Vector3 handRelative;
+        public Vector3 muzzleRelative;
+        public bool destroyed;
+        public int samples;
+        public Vector3 lastRelative;
+    }
+    private readonly List<SuckNativeEvent> suckNativeEvents = new List<SuckNativeEvent>();
+    private readonly Dictionary<int, float> suckProxyFirstSeen = new Dictionary<int, float>();
+    private int suckHookRows, suckProxyRows, suckObserverDrops;
+    private float nextSuckSample;
     private static readonly string[] GunObservedMethods = {
         "Attack", "ContinueAttack", "CeaseAttack", "Reload", "HandleShootAnimation",
         "ShootSingleProjectile", "BeginFiringBeam", "SpawnShellCasingAtPosition",
-        "SpawnClipAtPosition", "HandleSlash", "HandleChargeIntensity", "DoScreenShake"
+        "SpawnClipAtPosition", "HandleSlash", "HandleChargeIntensity", "DoScreenShake",
+        "GainAmmo"
     };
 
     private void InstallObservers()
@@ -195,6 +219,18 @@ public sealed partial class GunSyncFixture
             harmony.Patch(lockVfx, postfix: new HarmonyMethod(typeof(GunSyncFixture), "ObservePredatorLockVfx"));
             Note("hook", "predator handoff/vfx postfixes=2; observation only");
         }
+        // #230 R1: the native suck copy is created by a private coroutine helper and its wrapper is
+        // re-parented to a scene-root object, so a VFX-root scan would not see it.  The postfix is
+        // installed only for this case in Functional mode and never changes the observed call.
+        if (request.caseId == "gun-sync/big-shotgun-reload" && functional)
+        {
+            MethodInfo suck = AccessTools.Method(typeof(BigShotgunController), "CreateEmptySprite",
+                new Type[] { typeof(AIActor) });
+            Require(suck != null,
+                "Native Big Shotgun suck entry missing: BigShotgunController.CreateEmptySprite");
+            harmony.Patch(suck, postfix: new HarmonyMethod(typeof(GunSyncFixture), "ObserveBigshotgunSuck"));
+            Note("hook", "big-shotgun CreateEmptySprite postfix=1; observation only");
+        }
         Note("observer-boundary", "VFX/audio rows are real native calls in the case window, not proof of pixels/sound;"
             + " pool rows may include unrelated world effects; correlate resource, position and operation.");
     }
@@ -265,10 +301,20 @@ public sealed partial class GunSyncFixture
         {
             if (__instance.CurrentOwner != p.player && __instance != p.gun) return __exception;
             string name = __originalMethod.Name;
+            // #230 R2: the suck's +1 is the native GainAmmo(int) (decompiled/Gun.cs:2728); the
+            // GainAmmo(Gun) overload (:2766) is a different call and is never counted as ammo
+            // evidence.  Every other observed method keeps its existing note format byte for byte.
+            if (name == "GainAmmo")
+            {
+                ParameterInfo[] ammoParameters = __originalMethod.GetParameters();
+                if (ammoParameters.Length != 1 || ammoParameters[0].ParameterType != typeof(int))
+                    return __exception;
+            }
             int count; p.nativeCalls.TryGetValue(name, out count); p.nativeCalls[name] = count + 1;
             // Continuous update calls are sampled in the frame stream, not repeated in the event stream.
             if (name != "ContinueAttack" && name != "HandleChargeIntensity")
-                p.Note("native-gun", name + " gun=" + __instance.PickupObjectId + " ammo="
+                p.Note("native-gun", name + (name == "GainAmmo" ? " sig=int" : string.Empty)
+                    + " gun=" + __instance.PickupObjectId + " ammo="
                     + __instance.CurrentAmmo + " clip=" + __instance.ClipShotsRemaining
                     + " exception=" + (__exception == null ? "none" : __exception.GetType().Name));
         }
@@ -844,6 +890,7 @@ public sealed partial class GunSyncFixture
         }
         else SampleReceiver();
         SampleHoverEntities();
+        SampleSuckImages();
         if (Time.realtimeSinceStartup >= nextScreenshot && screenshotCount < 48)
         {
             string path = Path.Combine(output, "gun-" + (++screenshotCount).ToString("D3") + ".png");
@@ -1139,6 +1186,154 @@ public sealed partial class GunSyncFixture
             p.predatorLockVfxRows++;
         }
         catch (Exception) { p.predatorHookDrops++; p.observationDrops++; }
+    }
+
+    // #230: the native suck copy is created by BigShotgunController.HandleEnemySuck; the creation
+    // event carries everything the cross-end comparison needs (target guid, sprite resource, start
+    // and hand/muzzle anchors).  The sampler keeps walking the tracked wrapper (native animated
+    // object: world position is the copy's trajectory and its last value converges on the hand)
+    // and the child tk2dSprite (visual/resource identity and the world transform an observer sees).
+    public static void ObserveBigshotgunSuck(BigShotgunController __instance, AIActor __0, Transform __result)
+    {
+        GunSyncFixture p = instance;
+        if (p == null || !p.active || !p.functional) return;
+        if (__result == null) return;
+        try
+        {
+            if (p.suckHookRows >= 16) { p.suckObserverDrops++; return; }
+            Gun gun = __instance != null ? __instance.GetComponent<Gun>() : null;
+            tk2dBaseSprite child = __result.GetComponentInChildren<tk2dBaseSprite>(true);
+            Vector3 root = p.player != null ? p.player.transform.position : Vector3.zero;
+            SuckNativeEvent e = new SuckNativeEvent();
+            e.wrapper = __result;
+            e.sprite = child;
+            e.gun = gun;
+            e.enemyGuid = __0 != null ? __0.EnemyGuid : "NA";
+            e.gunId = gun != null ? gun.PickupObjectId : -1;
+            e.createdAt = Time.realtimeSinceStartup;
+            e.startRelative = __result.position - root;
+            e.handRelative = gun != null && gun.PrimaryHandAttachPoint != null
+                ? gun.PrimaryHandAttachPoint.position - root : Vector3.zero;
+            e.muzzleRelative = gun != null && gun.barrelOffset != null
+                ? gun.barrelOffset.position - root : Vector3.zero;
+            p.suckHookRows++;
+            p.suckNativeEvents.Add(e);
+            p.Note("native-suck-create", "role=" + p.role + "/guid=" + e.enemyGuid + "/gun=" + e.gunId
+                + "/startX=" + F(e.startRelative.x) + "/startY=" + F(e.startRelative.y)
+                + "/handX=" + F(e.handRelative.x) + "/handY=" + F(e.handRelative.y)
+                + "/muzzleX=" + F(e.muzzleRelative.x) + "/muzzleY=" + F(e.muzzleRelative.y)
+                + "/collection=" + Clean(child != null && child.Collection != null ? child.Collection.name : "NA")
+                + "/spriteId=" + (child != null ? child.spriteId : -1)
+                + "/childName=" + Clean(child != null ? child.name : "NA")
+                + "/wrapperName=" + Clean(__result.name));
+        }
+        catch (Exception) { p.suckObserverDrops++; p.observationDrops++; }
+    }
+
+    private void SampleSuckImages()
+    {
+        if (request.caseId != "gun-sync/big-shotgun-reload" || !functional) return;
+        if (Time.realtimeSinceStartup < nextSuckSample) return;
+        nextSuckSample = Time.realtimeSinceStartup + 0.1f;
+        if (role == request.ownerRole) SampleNativeSuckImages();
+        else SampleRemoteSuckProxies();
+    }
+
+    private void SampleNativeSuckImages()
+    {
+        Vector3 root = player != null ? player.transform.position : Vector3.zero;
+        for (int i = 0; i < suckNativeEvents.Count; i++)
+        {
+            SuckNativeEvent e = suckNativeEvents[i];
+            if (e == null) continue;
+            if (e.wrapper != null)
+            {
+                Vector3 wrapperRelative = e.wrapper.position - root;
+                Vector3 spriteRelative = e.sprite != null
+                    ? e.sprite.transform.position - root : wrapperRelative;
+                e.samples++;
+                e.lastRelative = spriteRelative;
+                Note("native-suck-sample", "role=" + role + "/guid=" + e.enemyGuid + "/gun=" + e.gunId
+                    + "/wrapperX=" + F(wrapperRelative.x) + "/wrapperY=" + F(wrapperRelative.y)
+                    + "/spriteX=" + F(spriteRelative.x) + "/spriteY=" + F(spriteRelative.y)
+                    + "/rotZ=" + F(e.sprite != null ? e.sprite.transform.eulerAngles.z : 0f)
+                    + "/sx=" + F(e.sprite != null ? e.sprite.transform.lossyScale.x : 1f)
+                    + "/sy=" + F(e.sprite != null ? e.sprite.transform.lossyScale.y : 1f)
+                    + "/collection=" + Clean(e.sprite != null && e.sprite.Collection != null
+                        ? e.sprite.Collection.name : "NA")
+                    + "/spriteId=" + (e.sprite != null ? e.sprite.spriteId : -1)
+                    + "/age=" + F(Time.realtimeSinceStartup - e.createdAt));
+                continue;
+            }
+            if (e.destroyed) continue;
+            e.destroyed = true;
+            Vector3 handAtDestroy = e.handRelative;
+            Vector3 muzzleAtDestroy = e.muzzleRelative;
+            if (e.gun != null)
+            {
+                if (e.gun.PrimaryHandAttachPoint != null)
+                    handAtDestroy = e.gun.PrimaryHandAttachPoint.position - root;
+                if (e.gun.barrelOffset != null)
+                    muzzleAtDestroy = e.gun.barrelOffset.position - root;
+            }
+            Note("native-suck-destroy", "role=" + role + "/guid=" + e.enemyGuid + "/gun=" + e.gunId
+                + "/duration=" + F(Time.realtimeSinceStartup - e.createdAt) + "/samples=" + e.samples
+                + "/lastX=" + F(e.lastRelative.x) + "/lastY=" + F(e.lastRelative.y)
+                + "/handX=" + F(handAtDestroy.x) + "/handY=" + F(handAtDestroy.y)
+                + "/muzzleX=" + F(muzzleAtDestroy.x) + "/muzzleY=" + F(muzzleAtDestroy.y)
+                + "/startX=" + F(e.startRelative.x) + "/startY=" + F(e.startRelative.y));
+        }
+        while (suckNativeEvents.Count > 16) suckNativeEvents.RemoveAt(0);
+    }
+
+    private void SampleRemoteSuckProxies()
+    {
+        int slot = request.ownerRole == "A" ? 0 : 1;
+        IDictionary map = Read(mod, "remoteGunVisuals") as IDictionary;
+        if (map == null || !map.Contains(slot)) return;
+        object state = map[slot];
+        GameObject go = Read(state, "go") as GameObject;
+        GameObject body = Read(state, "body") as GameObject;
+        if (go == null || body == null) return;
+        Vector3 root = body.transform.position;
+        HashSet<int> seen = new HashSet<int>();
+        for (int i = 0; i < go.transform.childCount; i++)
+        {
+            Transform child = go.transform.GetChild(i);
+            if (child == null || string.IsNullOrEmpty(child.name)) continue;
+            if (child.name.IndexOf("EtgmRemoteGunSuck_", StringComparison.Ordinal) != 0) continue;
+            tk2dBaseSprite sprite = child.GetComponent<tk2dBaseSprite>();
+            int id = child.gameObject.GetInstanceID();
+            seen.Add(id);
+            if (!suckProxyFirstSeen.ContainsKey(id)) suckProxyFirstSeen[id] = Time.realtimeSinceStartup;
+            Vector3 relative = sprite != null ? sprite.transform.position - root : child.position - root;
+            Note("remote-suck-sample", "role=" + role + "/id=" + id + "/name=" + Clean(child.name)
+                + "/slot=" + slot
+                + "/x=" + F(relative.x) + "/y=" + F(relative.y) + "/z=" + F(relative.z)
+                + "/rotZ=" + F(sprite != null ? sprite.transform.eulerAngles.z : child.eulerAngles.z)
+                + "/sx=" + F(sprite != null ? sprite.transform.lossyScale.x : child.lossyScale.x)
+                + "/sy=" + F(sprite != null ? sprite.transform.lossyScale.y : child.lossyScale.y)
+                + "/collection=" + Clean(sprite != null && sprite.Collection != null
+                    ? sprite.Collection.name : "NA")
+                + "/spriteId=" + (sprite != null ? sprite.spriteId : -1)
+                + "/age=" + F(Time.realtimeSinceStartup - suckProxyFirstSeen[id]));
+            suckProxyRows++;
+        }
+        List<int> retired = null;
+        foreach (KeyValuePair<int, float> kv in suckProxyFirstSeen)
+            if (!seen.Contains(kv.Key))
+            {
+                if (retired == null) retired = new List<int>();
+                retired.Add(kv.Key);
+            }
+        if (retired == null) return;
+        for (int i = 0; i < retired.Count; i++)
+        {
+            int id = retired[i];
+            Note("remote-suck-destroy", "role=" + role + "/id=" + id
+                + "/age=" + F(Time.realtimeSinceStartup - suckProxyFirstSeen[id]));
+            suckProxyFirstSeen.Remove(id);
+        }
     }
 
     private void CloseObservers()
