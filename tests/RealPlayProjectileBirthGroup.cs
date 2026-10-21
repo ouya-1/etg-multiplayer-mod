@@ -20,7 +20,8 @@ public sealed partial class RealPlayProbe
     private const float BirthGroupFlushSeconds = 1f;
     private static readonly string[] BirthGroupColumns = {
         "frame","stage","groupKey","id","ordinal","total","chunkIndex","time",
-        "px","py","sourceMillis","displayTime"
+        "px","py","sourceMillis","displayTime",
+        "drainFrame","sameFrame","liveX","liveY","livePosSource","liveEnabled","liveRenderers","inPrepared"
     };
     // stage 0..4 与产品 BirthGroupTraceRow.Stage* 对齐；visible=commit（first-visible 帧）。
     private static readonly string[] BirthGroupStageNames = { "capture", "send", "receive", "prepare", "commit" };
@@ -33,6 +34,11 @@ public sealed partial class RealPlayProbe
     private float birthGroupStart = -1f, birthGroupLastFlush;
     private readonly Dictionary<string, FieldInfo> birthGroupFieldCache = new Dictionary<string, FieldInfo>();
     private readonly Dictionary<string, object> birthGroupStateCache = new Dictionary<string, object>();
+    private StreamWriter birthGroupCounterWriter;
+    private string birthGroupCounterPath;
+    private float birthGroupCounterLastAt;
+    private int birthGroupCounterRows, birthGroupDropped;
+    private bool birthGroupLiveFailureLogged;
 
     // 安装链唯一入口（RealPlayProbe.cs:173 后 +1 行）。默认零行为。
     private void InstallBirthGroupTrace(Harmony observation)
@@ -46,6 +52,10 @@ public sealed partial class RealPlayProbe
             birthGroupCsvPath = Path.Combine(output, "birth-group.csv");
             birthGroupWriter = new StreamWriter(birthGroupCsvPath, false, new UTF8Encoding(false), 65536);
             birthGroupWriter.WriteLine(String.Join(",", BirthGroupColumns));
+            birthGroupCounterPath = Path.Combine(output, "birth-group-counters.csv");
+            birthGroupCounterWriter = new StreamWriter(birthGroupCounterPath, false, new UTF8Encoding(false), 8192);
+            birthGroupCounterWriter.WriteLine("seconds,role,counters,rows,droppedEstimate");
+            birthGroupCounterLastAt = birthGroupStart;
             MethodInfo tick = AccessTools.Method(typeof(EtgMultiplayerPlugin), "TickProjectileSync");
             if (tick == null) throw new MissingMethodException("birth-group trace: TickProjectileSync");
             observation.Patch(tick, postfix: new HarmonyMethod(typeof(RealPlayProbe), "BirthGroupDrain"));
@@ -101,7 +111,7 @@ public sealed partial class RealPlayProbe
             int count = (int)BirthGroupField(pluginType, "birthGroupTraceCount").GetValue(plugin);
             int capacity = rows.Length;
             int delta = (head - birthGroupLastHead + capacity) % capacity;
-            if (delta > count) delta = count;
+            if (delta > count) { birthGroupDropped += delta - count; delta = count; }
             Type rowType = rows.GetType().GetElementType();
             int start = (head - delta + capacity) % capacity;
             for (int i = 0; i < delta; i++)
@@ -118,6 +128,12 @@ public sealed partial class RealPlayProbe
             {
                 birthGroupLastFlush = now;
                 birthGroupWriter.Flush();
+            }
+            if (birthGroupCounterWriter != null && now - birthGroupCounterLastAt >= 1f && birthGroupCounterRows < 120)
+            {
+                birthGroupCounterLastAt = now;
+                birthGroupCounterRows++;
+                WriteBirthGroupCounters(now);
             }
         }
         catch (Exception error)
@@ -146,7 +162,8 @@ public sealed partial class RealPlayProbe
         BirthGroupAdd(total);
         BirthGroupAdd(chunkIndex);
         BirthGroupAdd(time);
-        object state = BirthGroupState(pluginType, plugin, id);
+        string stateTable;
+        object state = BirthGroupState(pluginType, plugin, id, out stateTable);
         if (state == null) { BirthGroupAdd(""); BirthGroupAdd(""); BirthGroupAdd(""); BirthGroupAdd(""); }
         else
         {
@@ -159,16 +176,67 @@ public sealed partial class RealPlayProbe
             PropertyInfo display = AccessTools.Property(clock.GetType(), "DisplayTime");
             BirthGroupAdd(display == null ? "" : ((float)display.GetValue(clock, null)).ToString("R", CultureInfo.InvariantCulture));
         }
+        // 追加列（旧 12 列不动）：drainFrame,sameFrame,liveX,liveY,livePosSource,liveEnabled,liveRenderers,inPrepared。
+        int drainFrame = Time.frameCount;
+        BirthGroupAdd(drainFrame);
+        BirthGroupAdd(frame == drainFrame ? 1 : 0);
+        try
+        {
+            if (state == null)
+            {
+                BirthGroupAdd(""); BirthGroupAdd(""); BirthGroupAdd(""); BirthGroupAdd(""); BirthGroupAdd("");
+                BirthGroupAdd(0);
+            }
+            else
+            {
+                object projectileObject = BirthGroupField(state.GetType(), "projectile").GetValue(state);
+                Projectile projectile = projectileObject as Projectile;
+                if (projectile != null)
+                {
+                    Vector3 live = projectile.transform.position;
+                    BirthGroupAdd(live.x);
+                    BirthGroupAdd(live.y);
+                    BirthGroupAdd(0);
+                    BirthGroupAdd(projectile.enabled ? 1 : 0);
+                    int activeRenderers = 0;
+                    Renderer[] renderers = projectile.gameObject.GetComponentsInChildren<Renderer>(true);
+                    for (int r = 0; r < renderers.Length && r < 32; r++) if (renderers[r].enabled) activeRenderers++;
+                    BirthGroupAdd(activeRenderers);
+                }
+                else
+                {
+                    object position = BirthGroupField(state.GetType(), "position").GetValue(state);
+                    Type positionType = position.GetType();
+                    BirthGroupAdd(((float)BirthGroupField(positionType, "x").GetValue(position)).ToString("R", CultureInfo.InvariantCulture));
+                    BirthGroupAdd(((float)BirthGroupField(positionType, "y").GetValue(position)).ToString("R", CultureInfo.InvariantCulture));
+                    BirthGroupAdd(1);
+                    BirthGroupAdd("");
+                    BirthGroupAdd("");
+                }
+                BirthGroupAdd(stateTable == "preparedProjectiles" ? 1 : 0);
+            }
+        }
+        catch (Exception liveError)
+        {
+            BirthGroupAdd(""); BirthGroupAdd(""); BirthGroupAdd(""); BirthGroupAdd(""); BirthGroupAdd("");
+            BirthGroupAdd(0);
+            if (!birthGroupLiveFailureLogged)
+            {
+                birthGroupLiveFailureLogged = true;
+                Log("BIRTH-GROUP-TRACE live read failed " + liveError.GetType().Name + ": " + liveError.Message);
+            }
+        }
         birthGroupWriter.WriteLine(birthGroupLine.ToString());
     }
 
-    private object BirthGroupState(Type pluginType, object plugin, uint id)
+    private object BirthGroupState(Type pluginType, object plugin, uint id, out string tableName)
     {
         foreach (string name in new string[] { "remoteProjectiles", "pendingProjectiles", "preparedProjectiles", "hostProjectiles" })
         {
             IDictionary table = (IDictionary)BirthGroupField(pluginType, name).GetValue(plugin);
-            if (table != null && table.Contains(id)) return table[id];
+            if (table != null && table.Contains(id)) { tableName = name; return table[id]; }
         }
+        tableName = "";
         return null;
     }
 
@@ -180,6 +248,26 @@ public sealed partial class RealPlayProbe
     private void BirthGroupAdd(int value) { BirthGroupAdd(value.ToString(CultureInfo.InvariantCulture)); }
     private void BirthGroupAdd(uint value) { BirthGroupAdd(value.ToString(CultureInfo.InvariantCulture)); }
     private void BirthGroupAdd(float value) { BirthGroupAdd(value.ToString("R", CultureInfo.InvariantCulture)); }
+
+    // 计数器 1s 有界采样：seconds,role,counters,rows,droppedEstimate（5 列，不含 env）。
+    private void WriteBirthGroupCounters(float now)
+    {
+        try
+        {
+            if (birthGroupCounterWriter == null) return;
+            string counters = BirthGroupCounters();
+            if (counters == null) counters = "";
+            counters = counters.Replace(",", ";").Replace("\r", " ").Replace("\n", " ");
+            birthGroupCounterWriter.WriteLine(
+                now.ToString("F3", CultureInfo.InvariantCulture) + "," + (role == null ? "" : role) + ","
+                + counters + "," + birthGroupRows + "," + birthGroupDropped);
+            birthGroupCounterWriter.Flush();
+        }
+        catch (Exception error)
+        {
+            birthGroupError = error.ToString();
+        }
+    }
 
     private string BirthGroupCounters()
     {
@@ -199,6 +287,13 @@ public sealed partial class RealPlayProbe
         birthGroupStopReason = reason;
         try
         {
+            if (birthGroupCounterWriter != null)
+            {
+                WriteBirthGroupCounters(Time.realtimeSinceStartup);
+                birthGroupCounterWriter.Flush();
+                birthGroupCounterWriter.Dispose();
+                birthGroupCounterWriter = null;
+            }
             if (birthGroupWriter != null)
             {
                 birthGroupWriter.Flush();
@@ -220,7 +315,7 @@ public sealed partial class RealPlayProbe
                 .Append(Environment.GetEnvironmentVariable("ETGM_BIRTH_GROUP_OFF") == "1" ? "true" : "false")
                 .Append("}");
             File.WriteAllText(Path.Combine(output, "birth-group-run.json"), json.ToString());
-            Log("BIRTH-GROUP-TRACE closed " + reason + " rows=" + birthGroupRows + " csv=" + birthGroupCsvPath);
+            Log("BIRTH-GROUP-TRACE closed " + reason + " rows=" + birthGroupRows + " dropped=" + birthGroupDropped + " counters=" + (birthGroupCounterPath == null ? "" : birthGroupCounterPath));
         }
         catch (Exception error)
         {
