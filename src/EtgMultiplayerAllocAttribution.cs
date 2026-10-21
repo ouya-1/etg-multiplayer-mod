@@ -262,7 +262,7 @@ namespace EtgMultiplayer
                 aaWinWorstCalls = aaHookCalls;
             }
             AllocRecorderFrameEnd(prevD, mod, pre, mid, tail, Time.unscaledDeltaTime * 1000f, gcDelta, now);
-            GapMark(0, null);
+            if (AllocRecHeavy) GapMark(0, null);
             if (now - aaReportAt >= 10f) AaReport(now);
             // ETGM_ALLOC_INTERVAL shortens the window for attribution runs: a 60 s fixture needs more
             // than six samples for a regression, and the default 10 s stays for normal play.

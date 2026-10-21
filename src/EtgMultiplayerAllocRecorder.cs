@@ -61,6 +61,16 @@ namespace EtgMultiplayer
         private long allocRecPrevOther, allocRecPrevRender, allocRecPrevPreR, allocRecPrevInR, allocRecPrevPostR;
         private bool allocRecFlushed;
 
+        // #271 记录仪诊断模式：默认 light（只保留帧耗时/GC/loading/桶/保留判定），
+        // ETGM_RECORDER_MODE=heavy 显式启用全方法计时/Hook/GAP/相机摘要/stopwatch 等重型诊断。
+        // 启动读一次，不热切换；未启用/不可用字段在日志里输出 disabled/n/a，不伪报 0。
+        private static readonly AllocRecorderMode.Parsed allocRecMode =
+            AllocRecorderMode.ParseValue(Environment.GetEnvironmentVariable(AllocRecorderMode.EnvName));
+        private static bool AllocRecHeavy { get { return allocRecMode.Heavy; } }
+        private static bool allocRecMethodTimersReady, allocRecHookTimersReady, allocRecCameraTripleReady;
+        private static bool allocRecSwAnimReady, allocRecSwProjReady, allocRecSwSpriteReady, allocRecSwBaseSpriteReady;
+        private static int allocRecStopwatchInstalled;
+
         // mono.dll 导出的 Boehm 计数：mono_gc_get_heap_size() 就是 Unity 旧 Mono 里
         // GC.GetTotalMemory(false) 的减数里的被减数，单独读它不经过 managed 层。
         [System.Runtime.InteropServices.DllImport("mono", EntryPoint = "mono_gc_get_heap_size")]
@@ -113,58 +123,99 @@ namespace EtgMultiplayer
         {
             if (allocRecorderProbesHooked) return;
             allocRecorderProbesHooked = true;
-            // 1) 玩家循环 PostLateUpdate 子系统树：本 Unity 构建的 UnityEngine.CoreModule 里没有
-            //    UnityEngine.PlayerLoop / PostLateUpdate / UpdateAllRenderers / FinishFrameRendering
-            //    这些托管符号（启动探针见 PLAYERLOOP-TREE 行），因此没有可包装的 updateDelegate。
-            LogBoth("PLAYERLOOP-TREE unavailable reason=no-managed-playerloop-api"
-                + " probed=PlayerLoop,PostLateUpdate,UpdateAllRenderers,FinishFrameRendering");
-            LogBoth("BOUNDS late=EtgMultiplayerPlugin.Update-end->Application.onBeforeRender"
-                + " preRender=Application.onBeforeRender->Camera.onPreRender"
-                + " beforeRender=yes");
-            try { InstallHookTimers(); } catch (Exception ex) { LogBoth("HOOKS-FAIL ex=" + ex.GetType().Name + " msg=" + ex.Message); }
-            try { InstallAllocMethodTimers(); }
-            catch (Exception ex) { LogBoth("PATCH-FAIL ex=" + ex.GetType().Name + " msg=" + ex.Message); }
-            try { AllocCameraTripleHook(); } catch (Exception e) { LogBoth("camera triple hook failed: " + e.Message); }
-            try { Application.onBeforeRender += AllocBeforeRenderProbe; }
-            catch (Exception e) { LogBoth("alloc recorder beforeRender probe failed: " + e.Message); }
-            // Canvas.willRenderCanvases 在 UnityEngine.UIModule 里，本工程的编译引用没有该程序集；
-            // 按用户规则“没有对应子系统就跳过”，不自己造回调，canvas 段输出 n/a。
-            try
+            AllocRecorderMode.InstallCounts counts = new AllocRecorderMode.InstallCounts();
+            counts.FrameProbes = 4;
+            counts.LateProbes = 1;
+            counts.CameraRenderAvailable = allocCameraHooked;
+            counts.CameraRender = allocCameraHooked ? 2 : 0;
+            counts.StopwatchesAttempted = 4;
+            if (AllocRecHeavy)
             {
-                HarmonyLib.Harmony harmony = new HarmonyLib.Harmony("etgm.alloc.stopwatch");
-                System.Reflection.MethodInfo anim = HarmonyLib.AccessTools.Method(typeof(tk2dSpriteAnimator), "LateUpdate", Type.EmptyTypes);
-                if (anim != null)
+                // 1) 玩家循环 PostLateUpdate 子系统树：本 Unity 构建的 UnityEngine.CoreModule 里没有
+                //    UnityEngine.PlayerLoop / PostLateUpdate / UpdateAllRenderers / FinishFrameRendering
+                //    这些托管符号（启动探针见 PLAYERLOOP-TREE 行），因此没有可包装的 updateDelegate。
+                LogBoth("PLAYERLOOP-TREE unavailable reason=no-managed-playerloop-api"
+                    + " probed=PlayerLoop,PostLateUpdate,UpdateAllRenderers,FinishFrameRendering");
+                LogBoth("BOUNDS late=EtgMultiplayerPlugin.Update-end->Application.onBeforeRender"
+                    + " preRender=Application.onBeforeRender->Camera.onPreRender"
+                    + " beforeRender=yes");
+                try { counts.HookTimersAvailable = InstallHookTimers(); }
+                catch (Exception ex) { LogBoth("HOOKS-FAIL ex=" + ex.GetType().Name + " msg=" + ex.Message); }
+                allocRecHookTimersReady = counts.HookTimersAvailable;
+                counts.HookTimers = hookCount;
+                try { InstallAllocMethodTimers(); }
+                catch (Exception ex) { LogBoth("PATCH-FAIL ex=" + ex.GetType().Name + " msg=" + ex.Message); }
+                counts.MethodTimersAvailable = allocTimedIndex != null;
+                allocRecMethodTimersReady = counts.MethodTimersAvailable;
+                if (counts.MethodTimersAvailable)
                 {
-                    harmony.Patch(anim,
-                        prefix: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("AnimTimerPrefix", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)),
-                        postfix: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("AnimTimerPostfix", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)));
+                    counts.MethodTimers = allocMethodsUpdate + allocMethodsLate;
+                    counts.MethodTimersFailed = allocMethodPatchFailed;
                 }
-                System.Reflection.MethodInfo proj = HarmonyLib.AccessTools.Method(typeof(Projectile), "Update", Type.EmptyTypes);
-                if (proj != null)
+                try { AllocCameraTripleHook(); counts.CameraTripleAvailable = true; counts.CameraTriple = 3; }
+                catch (Exception e) { LogBoth("camera triple hook failed: " + e.Message); }
+                allocRecCameraTripleReady = counts.CameraTripleAvailable;
+                try { Application.onBeforeRender += AllocBeforeRenderProbe; counts.BeforeRenderAvailable = true; counts.BeforeRender = 1; }
+                catch (Exception e) { LogBoth("alloc recorder beforeRender probe failed: " + e.Message); }
+                // Canvas.willRenderCanvases 在 UnityEngine.UIModule 里，本工程的编译引用没有该程序集；
+                // 按用户规则“没有对应子系统就跳过”，不自己造回调，canvas 段输出 n/a。
+                try
                 {
-                    harmony.Patch(proj,
-                        prefix: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjTimerPrefix", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)),
-                        postfix: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjTimerPostfix", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)));
+                    HarmonyLib.Harmony harmony = new HarmonyLib.Harmony("etgm.alloc.stopwatch");
+                    System.Reflection.MethodInfo anim = HarmonyLib.AccessTools.Method(typeof(tk2dSpriteAnimator), "LateUpdate", Type.EmptyTypes);
+                    if (anim != null)
+                    {
+                        harmony.Patch(anim,
+                            prefix: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("AnimTimerPrefix", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)),
+                            postfix: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("AnimTimerPostfix", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)));
+                        allocRecSwAnimReady = true;
+                        allocRecStopwatchInstalled++;
+                    }
+                    System.Reflection.MethodInfo proj = HarmonyLib.AccessTools.Method(typeof(Projectile), "Update", Type.EmptyTypes);
+                    if (proj != null)
+                    {
+                        harmony.Patch(proj,
+                            prefix: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjTimerPrefix", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)),
+                            postfix: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjTimerPostfix", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)));
+                        allocRecSwProjReady = true;
+                        allocRecStopwatchInstalled++;
+                    }
+                    System.Reflection.MethodInfo sprite = HarmonyLib.AccessTools.Method(typeof(tk2dSprite), "LateUpdate", Type.EmptyTypes);
+                    if (sprite != null)
+                    {
+                        harmony.Patch(sprite,
+                            prefix: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("SpriteTimerPrefix", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)),
+                            postfix: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("SpriteTimerPostfix", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)));
+                        allocRecSwSpriteReady = true;
+                        allocRecStopwatchInstalled++;
+                    }
+                    System.Reflection.MethodInfo baseSprite = HarmonyLib.AccessTools.Method(typeof(tk2dBaseSprite), "LateUpdate", Type.EmptyTypes);
+                    if (baseSprite != null)
+                    {
+                        harmony.Patch(baseSprite,
+                            prefix: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("BaseSpriteTimerPrefix", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)),
+                            postfix: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("BaseSpriteTimerPostfix", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)));
+                        allocRecSwBaseSpriteReady = true;
+                        allocRecStopwatchInstalled++;
+                    }
+                    LogBoth("ALLOC-RECORDER stopwatches installed anim=" + (anim != null ? 1 : 0) + " projectile=" + (proj != null ? 1 : 0)
+                        + " tk2dSprite.LateUpdate=" + (sprite != null ? "ok" : "skipped")
+                        + " tk2dBaseSprite.LateUpdate=" + (baseSprite != null ? "ok" : "skipped"));
                 }
-                System.Reflection.MethodInfo sprite = HarmonyLib.AccessTools.Method(typeof(tk2dSprite), "LateUpdate", Type.EmptyTypes);
-                if (sprite != null)
-                {
-                    harmony.Patch(sprite,
-                        prefix: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("SpriteTimerPrefix", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)),
-                        postfix: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("SpriteTimerPostfix", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)));
-                }
-                System.Reflection.MethodInfo baseSprite = HarmonyLib.AccessTools.Method(typeof(tk2dBaseSprite), "LateUpdate", Type.EmptyTypes);
-                if (baseSprite != null)
-                {
-                    harmony.Patch(baseSprite,
-                        prefix: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("BaseSpriteTimerPrefix", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)),
-                        postfix: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("BaseSpriteTimerPostfix", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)));
-                }
-                LogBoth("ALLOC-RECORDER stopwatches installed anim=" + (anim != null ? 1 : 0) + " projectile=" + (proj != null ? 1 : 0)
-                    + " tk2dSprite.LateUpdate=" + (sprite != null ? "ok" : "skipped")
-                    + " tk2dBaseSprite.LateUpdate=" + (baseSprite != null ? "ok" : "skipped"));
+                catch (Exception e) { LogBoth("alloc recorder stopwatch install failed: " + e.Message); }
+                counts.Stopwatches = allocRecStopwatchInstalled;
+                counts.GapRingAvailable = counts.HookTimersAvailable;
             }
-            catch (Exception e) { LogBoth("alloc recorder stopwatch install failed: " + e.Message); }
+            else
+            {
+                LogBoth("BOUNDS late=EtgMultiplayerPlugin.Update-end->Application.onBeforeRender"
+                    + " preRender=Application.onBeforeRender->Camera.onPreRender"
+                    + " beforeRender=disabled");
+            }
+            LogBoth(AllocRecorderMode.BuildReceipt(IsClient ? "client" : "host", allocRecMode, counts));
+            if (allocRecMode.UnknownValue)
+                LogBoth("ALLOC-RECORDER-WARN unknown " + AllocRecorderMode.EnvName + "=" + allocRecMode.RawValue
+                    + " -> mode=light (only explicit heavy enables heavy diagnostics)");
         }
 
         // Application.onBeforeRender 在本构建里没有第三方订阅者（HOOKS-LIST 0/0/1/1），
@@ -229,15 +280,15 @@ namespace EtgMultiplayer
                 rec.heapDelta = usedDeltaFrame;
                 rec.gc0 = gcDeltaFrame;
                 rec.t = Time.unscaledTime;
-                rec.modKB = allocRecPrevMod / 1024L;
-                rec.preKB = allocRecPrevPre / 1024L;
-                rec.midKB = allocRecPrevMid / 1024L;
-                rec.tailKB = allocRecPrevTail / 1024L;
-                rec.otherKB = allocRecPrevOther / 1024L;
-                rec.renderKB = allocRecPrevRender / 1024L;
-                rec.preRenderKB = allocRecPrevPreR / 1024L;
-                rec.inRenderKB = allocRecPrevInR / 1024L;
-                rec.postRenderKB = allocRecPrevPostR / 1024L;
+                rec.modKB = KbValue(allocRecPrevMod);
+                rec.preKB = KbValue(allocRecPrevPre);
+                rec.midKB = KbValue(allocRecPrevMid);
+                rec.tailKB = KbValue(allocRecPrevTail);
+                rec.otherKB = KbValue(allocRecPrevOther);
+                rec.renderKB = KbValue(allocRecPrevRender);
+                rec.preRenderKB = KbValue(allocRecPrevPreR);
+                rec.inRenderKB = KbValue(allocRecPrevInR);
+                rec.postRenderKB = KbValue(allocRecPrevPostR);
 
                 float p0 = allocRecPrevT0, pB = allocTB, pC = allocTC, pD = allocTD;
                 float pLate = allocTLate, pPre = allocTPre, pPostFirst = allocTPostFirst, pPostLast = allocTPostLast;
@@ -261,7 +312,7 @@ namespace EtgMultiplayer
                     // 没有 canvas 探针时，preRender = beforeRender → 相机 onPreRender（渲染提交仍归 inRender）
                     preRenderMs = Math.Max(0f, (pPre - pBef) * 1000f);
                 }
-                rec.canvasMs = canvasMs < 0f ? 0f : canvasMs;
+                rec.canvasMs = canvasMs;
                 if (preRenderMs >= 0f) rec.preRenderMs = preRenderMs;
                 rec.animMs = (float)(allocAnimTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
                 rec.projMs = (float)(allocProjTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
@@ -310,16 +361,47 @@ namespace EtgMultiplayer
                 // 同一帧命中多个保留理由时，摘要只生成一次，再写进各自位置。
                 if (keep.NeedsSnapshot)
                 {
-                    // 相机条目只在“刚刚结算的这一帧”内有效。
+                    // 相机名字来自轻量层（Attribution 自有 Camera.onPostRender，两模式都保留）；
+                    // 重型摘要只在 heavy 且对应安装就绪时构造，未启用/不可用字段由输出层标 disabled/n/a。
                     allocCameraSummaryFrameId = camFrameId;
                     rec.cameraName = allocRenderCamera != null ? allocRenderCamera.name : "none";
-                    rec.managedMs = (float)AllocManagedMs();
-                    rec.topMethods = AllocTopMethods(8);
-                    rec.cameraSummary = AllocCameraSummary();
-                    rec.gapSummary = GapSummary();
-                    double hookTotal;
-                    rec.hookSummary = HookSummary(out hookTotal);
-                    rec.hookTotalMs = hookTotal;
+                    if (AllocRecHeavy)
+                    {
+                        if (allocRecMethodTimersReady)
+                        {
+                            rec.managedMs = (float)AllocManagedMs();
+                            rec.topMethods = AllocTopMethods(8);
+                        }
+                        else
+                        {
+                            rec.managedMs = -1f;
+                            rec.topMethods = "";
+                        }
+                        if (allocRecCameraTripleReady) rec.cameraSummary = AllocCameraSummary();
+                        else rec.cameraSummary = "";
+                        if (allocRecHookTimersReady)
+                        {
+                            rec.gapSummary = GapSummary();
+                            double hookTotal;
+                            rec.hookSummary = HookSummary(out hookTotal);
+                            rec.hookTotalMs = hookTotal;
+                        }
+                        else
+                        {
+                            rec.gapSummary = "";
+                            rec.hookSummary = "";
+                            rec.hookTotalMs = -1.0;
+                        }
+                    }
+                    else
+                    {
+                        rec.managedMs = -1f;
+                        rec.topMethods = "";
+                        rec.cameraSummary = "";
+                        rec.gapSummary = "";
+                        rec.hookSummary = "";
+                        rec.hookTotalMs = -1.0;
+                    }
 
                     if (keep.KeepTop)
                     {
@@ -333,9 +415,12 @@ namespace EtgMultiplayer
             }
             // 清零与边界推进对所有帧都执行（包括未入选帧）：GapReset 会清掉本帧的 GAP 槽，
             // 所以本帧没调用 GapSummary() 也不会把间隙累积到下一帧。
-            AllocResetMethodCounters();
-            GapReset();
-            HookReset();
+            if (AllocRecHeavy)
+            {
+                AllocResetMethodCounters();
+                GapReset();
+                HookReset();
+            }
             allocCameraFrameId++;
             allocRecPrevCpuTicks = cpuTicksNow;
             allocRecPrevGcBegin = gcNowBegin;
@@ -355,11 +440,11 @@ namespace EtgMultiplayer
             allocRecPrevLoading = AllocRecorderLoadingNow();
             allocRecPrevMod = mod; allocRecPrevPre = pre; allocRecPrevMid = mid; allocRecPrevTail = tail;
             long markA = allocMarkA, markDprev = prevD;
-            allocRecPrevOther = markDprev >= 0 ? markA - markDprev : 0L;
-            allocRecPrevRender = allocMarkLate >= 0 ? markA - allocMarkLate : 0L;
-            allocRecPrevPreR = allocMarkLate >= 0 && allocMarkPreRender >= 0 ? allocMarkPreRender - allocMarkLate : 0L;
-            allocRecPrevInR = allocMarkPreRender >= 0 && allocMarkPostRender >= 0 ? allocMarkPostRender - allocMarkPreRender : 0L;
-            allocRecPrevPostR = allocMarkPostRender >= 0 ? markA - allocMarkPostRender : 0L;
+            allocRecPrevOther = markDprev >= 0 ? markA - markDprev : -1L;
+            allocRecPrevRender = allocMarkLate >= 0 ? markA - allocMarkLate : -1L;
+            allocRecPrevPreR = allocMarkLate >= 0 && allocMarkPreRender >= 0 ? allocMarkPreRender - allocMarkLate : -1L;
+            allocRecPrevInR = allocMarkPreRender >= 0 && allocMarkPostRender >= 0 ? allocMarkPostRender - allocMarkPreRender : -1L;
+            allocRecPrevPostR = allocMarkPostRender >= 0 ? markA - allocMarkPostRender : -1L;
         }
 
         private void AllocRecorderStore(AllocRec rec)
@@ -377,6 +462,35 @@ namespace EtgMultiplayer
 
         private string AllocRecorderLine(string label, AllocRec r)
         {
+            string cameraName = r.cameraName == null ? "none" : r.cameraName;
+            string diagFields;
+            if (AllocRecHeavy)
+            {
+                diagFields = " animatorMs=" + AllocRecorderMode.FieldText(true, allocRecSwAnimReady, Ms(r.animMs))
+                    + " animatorCalls=" + AllocRecorderMode.FieldText(true, allocRecSwAnimReady, r.animCalls.ToString(CultureInfo.InvariantCulture))
+                    + " projectileMs=" + AllocRecorderMode.FieldText(true, allocRecSwProjReady, Ms(r.projMs))
+                    + " projectileCalls=" + AllocRecorderMode.FieldText(true, allocRecSwProjReady, r.projCalls.ToString(CultureInfo.InvariantCulture))
+                    + " tk2dSpriteMs=" + AllocRecorderMode.FieldText(true, allocRecSwSpriteReady, Ms(r.spriteMs))
+                    + " tk2dSpriteCalls=" + AllocRecorderMode.FieldText(true, allocRecSwSpriteReady, r.spriteCalls.ToString(CultureInfo.InvariantCulture))
+                    + " tk2dBaseSpriteMs=" + AllocRecorderMode.FieldText(true, allocRecSwBaseSpriteReady, Ms(r.baseSpriteMs))
+                    + " tk2dBaseSpriteCalls=" + AllocRecorderMode.FieldText(true, allocRecSwBaseSpriteReady, r.baseSpriteCalls.ToString(CultureInfo.InvariantCulture))
+                    + " camera=" + cameraName
+                    + " managedMs=" + AllocRecorderMode.FieldText(true, allocRecMethodTimersReady, r.managedMs.ToString("0.0", CultureInfo.InvariantCulture))
+                    + (allocRecCameraTripleReady ? r.cameraSummary : "")
+                    + (allocRecMethodTimersReady ? r.topMethods : "")
+                    + " hookMsTotal=" + AllocRecorderMode.FieldText(true, allocRecHookTimersReady, r.hookTotalMs.ToString("0.0", CultureInfo.InvariantCulture))
+                    + (allocRecHookTimersReady ? r.gapSummary + r.hookSummary : "");
+            }
+            else
+            {
+                // 轻量：重型字段显式 disabled（不是 0ms/0 calls）；camera 名字来自轻量层。
+                diagFields = " animatorMs=disabled animatorCalls=disabled"
+                    + " projectileMs=disabled projectileCalls=disabled"
+                    + " tk2dSpriteMs=disabled tk2dSpriteCalls=disabled"
+                    + " tk2dBaseSpriteMs=disabled tk2dBaseSpriteCalls=disabled"
+                    + " camera=" + cameraName
+                    + " managedMs=disabled hookMsTotal=disabled";
+            }
             return "[ALLOC-" + label + "] role=" + (IsClient ? "client" : "host")
                 + " t=" + r.t.ToString("0.0", CultureInfo.InvariantCulture)
                 + " wallMs=" + r.wallMs.ToString("0.0", CultureInfo.InvariantCulture)
@@ -386,29 +500,30 @@ namespace EtgMultiplayer
                 + " phases pre=" + Ms(r.preMs) + " mid=" + Ms(r.midMs) + " tail=" + Ms(r.tailMs)
                 + " late=" + Ms(r.lateMs) + " preRender=" + Ms(r.preRenderMs) + " inRender=" + Ms(r.inRenderMs)
                 + " postRender=" + Ms(r.postRenderMs) + " presentMs=" + Ms(r.presentMs)
-                + " canvas=" + Ms(r.canvasMs)
-                + " animatorMs=" + Ms(r.animMs) + " animatorCalls=" + r.animCalls
-                + " projectileMs=" + Ms(r.projMs) + " projectileCalls=" + r.projCalls
-                + " tk2dSpriteMs=" + Ms(r.spriteMs) + " tk2dSpriteCalls=" + r.spriteCalls
-                + " tk2dBaseSpriteMs=" + Ms(r.baseSpriteMs) + " tk2dBaseSpriteCalls=" + r.baseSpriteCalls
-                + " camera=" + r.cameraName
-                + " managedMs=" + r.managedMs.ToString("0.0", CultureInfo.InvariantCulture)
-                + r.cameraSummary + r.topMethods
-                + " hookMsTotal=" + r.hookTotalMs.ToString("0.0", CultureInfo.InvariantCulture)
-                + r.gapSummary + r.hookSummary
+                + " canvas=n/a"
+                + diagFields
                 + " gapMs=" + r.gapMs.ToString("0.0", CultureInfo.InvariantCulture)
                 + " cpuMs=" + r.cpuMs.ToString("0.0", CultureInfo.InvariantCulture)
                 + " usedMB=" + (r.usedBytes / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture)
-                + " heapSizeMB=" + (r.heapSizeBytes < 0 ? -1 : r.heapSizeBytes / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture)
+                + " heapSizeMB=" + (r.heapSizeBytes < 0 ? "n/a" : (r.heapSizeBytes / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture))
                 + " usedDelta=n/a"
-                + " buckets modKB=" + r.modKB + ",preKB=" + r.preKB + ",midKB=" + r.midKB + ",tailKB=" + r.tailKB
-                + ",otherKB=" + r.otherKB + ",renderKB=" + r.renderKB + ",preRenderKB=" + r.preRenderKB
-                + ",inRenderKB=" + r.inRenderKB + ",postRenderKB=" + r.postRenderKB;
+                + " buckets modKB=" + AllocRecorderMode.KbText(r.modKB) + ",preKB=" + AllocRecorderMode.KbText(r.preKB)
+                + ",midKB=" + AllocRecorderMode.KbText(r.midKB) + ",tailKB=" + AllocRecorderMode.KbText(r.tailKB)
+                + ",otherKB=" + AllocRecorderMode.KbText(r.otherKB) + ",renderKB=" + AllocRecorderMode.KbText(r.renderKB)
+                + ",preRenderKB=" + AllocRecorderMode.KbText(r.preRenderKB) + ",inRenderKB=" + AllocRecorderMode.KbText(r.inRenderKB)
+                + ",postRenderKB=" + AllocRecorderMode.KbText(r.postRenderKB)
+                + AllocRecorderMode.SummaryPlaceholders(AllocRecHeavy, allocRecMethodTimersReady, allocRecCameraTripleReady, allocRecHookTimersReady);
         }
 
         private static string Ms(float ms)
         {
             return ms < 0f ? "n/a" : ms.ToString("0.0", CultureInfo.InvariantCulture) + "ms";
+        }
+
+        // 缺 mark 的桶由 FrameEnd 写 -1；这里保留负值，输出层 KbText 再显示 n/a（正常帧仍整数 KB）。
+        private static long KbValue(long bytes)
+        {
+            return bytes < 0L ? -1L : bytes / 1024L;
         }
 
         private void AllocRecorderFlush(string reason)
@@ -429,7 +544,8 @@ namespace EtgMultiplayer
                 + " stored=" + allocRecCount + " maxWallMs=" + maxWall.ToString("0.0", CultureInfo.InvariantCulture)
                 + " maxHeapDelta=" + maxHeap.ToString(CultureInfo.InvariantCulture)
                 + " presentMsAtMaxWall=" + presentAtMax.ToString("0.0", CultureInfo.InvariantCulture)
-                + " probeUsPerFrame=" + ((allocProbeNs * 4L) / 1000.0).ToString("0.00", CultureInfo.InvariantCulture));
+                + " probeUsPerFrame=" + ((allocProbeNs * 4L) / 1000.0).ToString("0.00", CultureInfo.InvariantCulture)
+                + AllocRecorderMode.SummarySuffix(AllocRecHeavy));
             // 最慢的在前
             for (int i = 0; i < allocRecCount; i++)
             {

@@ -110,7 +110,7 @@ namespace EtgMultiplayer
         private static readonly List<HookTiming> hookTimings = new List<HookTiming>();
         private int hookCount;
 
-        internal void InstallHookTimers()
+        internal bool InstallHookTimers()
         {
             string list = "HOOKS-LIST";
             try
@@ -127,10 +127,12 @@ namespace EtgMultiplayer
                 WrapCameraEvent("onPreCull", 3);
                 WrapCameraEvent("onPreRender", 4);
                 WrapCameraEvent("onPostRender", 5);
+                return true;
             }
             catch (Exception ex)
             {
                 LogBoth("HOOKS-FAIL ex=" + ex.GetType().Name + " msg=" + ex.Message);
+                return false;
             }
         }
 
