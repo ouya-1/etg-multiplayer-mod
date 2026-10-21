@@ -54,7 +54,7 @@ if ($rows.Count -eq 0) {
     exit 0
 }
 $errorValues = [Collections.Generic.List[double]]::new()
-$modeCounts = @{ 0 = 0; 1 = 0; 2 = 0 }
+$modeCounts = @{ '0' = 0; '1' = 0; '2' = 0 }
 foreach ($roleGroup in ($rows | Group-Object role)) {
     $roleName = $roleGroup.Name
     $roleRows = @($roleGroup.Group)
@@ -86,13 +86,13 @@ foreach ($roleGroup in ($rows | Group-Object role)) {
         }
     }
     foreach ($row in $roleRows) {
-        $mode = [int]$row.mode
-        if ($modeCounts.ContainsKey($mode)) { $modeCounts[$mode] = $modeCounts[$mode] + 1 }
+        $modeKey = [string][int]$row.mode
+        if ($modeCounts.ContainsKey($modeKey)) { $modeCounts[$modeKey] = $modeCounts[$modeKey] + 1 }
         if ([int]$row.model -eq 1 -and $row.channel -eq 1 -and $row.errPx -ne '') {
-            $error = [double]$row.errPx
+            $errPxValue = [double]$row.errPx
             $budget = [double]$row.budgetPx
-            $errorValues.Add($error)
-            if ($budget -gt 0 -and $error -gt $budget) { $result.violations.errorOverBudget++ }
+            $errorValues.Add($errPxValue)
+            if ($budget -gt 0 -and $errPxValue -gt $budget) { $result.violations.errorOverBudget++ }
         }
     }
     $result.perRole += $roleEntry
