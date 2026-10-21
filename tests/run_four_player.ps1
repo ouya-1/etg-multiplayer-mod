@@ -494,8 +494,19 @@ try {
         $processOwners[$role] = [pscustomobject]@{ Id = $process.Id; StartTime = $process.StartTime; Path = $gameExecutable }
         if ($null -eq $gameStartedAt) { $gameStartedAt = Get-Date }
         try {
+            # Cold start can expose a null Path for a few hundred ms (the process object is new and
+            # CIM has not caught up); that is not evidence of foreign ownership, so the read is
+            # retried boundedly. Only a non-empty path equal to $gameExecutable passes; after the
+            # deadline the original fail-closed error is thrown unchanged.
+            $ownershipDeadline = (Get-Date).AddSeconds(10)
             $pinned = Get-Process -Id $process.Id -ErrorAction Stop
-            if ($pinned.Path -ne $gameExecutable) { throw "STARTED $role PID=$($process.Id) is not $gameExecutable ($($pinned.Path))" }
+            while ([string]::IsNullOrEmpty($pinned.Path) -and (Get-Date) -lt $ownershipDeadline) {
+                Start-Sleep -Milliseconds 100
+                $pinned = Get-Process -Id $process.Id -ErrorAction Stop
+            }
+            if ([string]::IsNullOrEmpty($pinned.Path) -or $pinned.Path -ne $gameExecutable) {
+                throw "STARTED $role PID=$($process.Id) is not $gameExecutable ($($pinned.Path))"
+            }
         } catch { throw "STARTED $role PID=$($process.Id) ownership could not be verified: $($_.Exception.Message)" }
         $bootDeadline = (Get-Date).AddSeconds(200)
         $bootMarker = if ($Scenario -eq 'menu' -or $Scenario -eq 'promo') { 'menu-ready.ok' } else { 'selected.ok' }
