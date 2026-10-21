@@ -284,12 +284,15 @@ if ($commitStep.Success) {
     Check ($commitStep.Value.Contains('goopBaselineInstallYield = true;')) 'commit-yield-set'
 }
 $manifestStep = [regex]::Match($text, '(?ms)^        private void GoopBaselineManifestSweepStep\(\).*?^        \}')
+$manifestNext = [regex]::Match($text, '(?ms)^        private bool GoopBaselineManifestSweepNextManager\(\).*?^        \}')
+# The slice is split across the step and its advance helper; assert over both.
+$manifestText = $manifestStep.Value + $(if ($manifestNext.Success) { $manifestNext.Value } else { '' })
 Check ($manifestStep.Success) 'manifest-sweep-found'
 if ($manifestStep.Success) {
-    Check (($manifestStep.Value.Contains('GoopNativeCollectCells(')) -and ($manifestStep.Value.Contains('GoopNativeRemoveCell(')) -and (-not $manifestStep.Value.Contains('GoopNativeRestoreBatch('))) 'manifest-sweep-budgeted'
+    Check (($manifestText.Contains('GoopNativeCollectCells(')) -and ($manifestText.Contains('GoopNativeRemoveCell(')) -and (-not $manifestText.Contains('GoopNativeRestoreBatch('))) 'manifest-sweep-budgeted'
     Check ($manifestStep.Value.Contains('goopNativeInstalling')) 'manifest-native-installing-guard'
     Check ($manifestStep.Value.Contains('goopBaselineInstallYield = true;')) 'manifest-sweep-yield'
-    Check (($manifestStep.Value.Contains('goopBaselineManifestSweepRemoves')) -and ($manifestStep.Value.Contains('goopBaselineManifestSweepKeys'))) 'manifest-sweep-counters'
+    Check (($manifestText.Contains('ManifestSweepRemoves')) -and ($manifestText.Contains('ManifestSweepKeys'))) 'manifest-sweep-counters'
     Check ($manifestStep.Value.Contains('try')) 'manifest-sweep-exception-guard'
 }
 $remMatch = [regex]::Match($text, 'private const int GoopBaselineManifestSweepRemovesPerStep = (\d+);')

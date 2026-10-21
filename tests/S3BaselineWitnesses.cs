@@ -53,7 +53,11 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const byte ProtocolRevision = WireProtocol.Revision;
-        private bool IsClient = true, sessionStarted = true, pendingStartSeen, applyingNetworkGoop;
+        // H2 (#252b): the budgeted manifest sweep keeps the legacy authoritative batch's native
+        // install-flag semantics (effects during removals attributed to the install); this is the
+        // adapter boundary flag the extracted Baseline code now toggles around its removes.
+        private bool IsClient = true, sessionStarted = true, pendingStartSeen, applyingNetworkGoop,
+            goopNativeInstalling;
         private uint sessionEpoch = 1;
         private int myFloor = 1;
         // T2 (#252b): boundary value for the extracted GoopTransferFloor property.  hosting is
@@ -513,12 +517,27 @@ namespace EtgMultiplayer
                     GoopWire.BuildBaselineEnd(1, aggregate, ProtocolRevision) };
             }
             Feed(client, data, 0);
+            // H2 (#252b): the budgeted manifest sweep no longer calls a restore batch, so an empty
+            // snapshot needs one resident cell on a manager the claim does not contain - that is
+            // the only way to exercise a native mutation in that variant.  (A non-empty snapshot
+            // already reaches the guarded drain restore batch.)
+            if (empty)
+                DeadlyDeadlyGoopManager.Managers[client.goopDefinitions[1]]
+                    .Cells[new IntVector2(30, 40)] = new GoopNativeCell { occupied = true };
             int calls = 0;
+            int removes = 0;
             bool guarded = true;
             Exception expected = new InvalidOperationException("native restore failure");
             client.restoreObserver = delegate {
                 calls++;
                 guarded &= client.applyingNetworkGoop;
+                if (throws) throw expected;
+            };
+            // N1: the manifest remove path is contained by the product (the legacy authoritative
+            // batch swallowed the same exception), and it must run with both install flags set.
+            client.removeObserver = delegate {
+                removes++;
+                guarded &= client.applyingNetworkGoop && client.goopNativeInstalling;
                 if (throws) throw expected;
             };
             client.applyingNetworkGoop = previous;
@@ -529,7 +548,9 @@ namespace EtgMultiplayer
                 if (!object.ReferenceEquals(error, expected)) throw;
                 caught = true;
             }
-            return calls > 0 && guarded && caught == throws
+            // Drain restore exceptions still propagate; manifest removal exceptions must not.
+            bool expectedCaught = throws && calls > 0;
+            return (calls + removes) > 0 && guarded && caught == expectedCaught
                 && client.applyingNetworkGoop == previous;
         }
 

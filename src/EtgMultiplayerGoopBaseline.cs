@@ -212,6 +212,16 @@ namespace EtgMultiplayer
         // needs the count, the log exists so N2 can attribute the removals).
         private const int GoopBaselineRemovalSampleLogs = 8;
         private const int GoopBaselineManifestSweepManagersPerStep = 1;
+        // H1 (#252b, plan 3.1): one Commit step hands the frame back once this much of the tick
+        // budget is used (64-cell granularity), so a 1024-cell cold unit cannot overshoot the
+        // frame budget on its own.  The tick loop honours goopBaselineInstallYield before the
+        // hard/soft checks, so a yielded unit is not counted as a budget overshoot.
+        private const float GoopBaselineCommitUnitBudgetMs = 1.5f;
+        private const int GoopBaselineCommitBudgetCheckCells = 64;
+        // H2 (#252b, plan 3.2): the manifest sweep removes a non-snapshot manager's cells through
+        // the same sliceable collect/remove API as the R2 claim sweep, at these caps.
+        private const int GoopBaselineManifestSweepRemovesPerStep = 128;
+        private const int GoopBaselineManifestSweepKeysPerStep = 512;
         private const int GoopBaselineCoverageReadsPerStep = 1024;
         private const float GoopBaselineExpiryMarginSeconds = 0.2f;
         // N1 calibration knob for the K3(V4) upper bound: the smallest number of cells a tick is
@@ -289,6 +299,18 @@ namespace EtgMultiplayer
         // Manifest sweep: every registered definition's manager that receives no cell from this
         // snapshot is cleared whole, one manager per unit (replaces the unpaced first-tick sweep).
         private int goopBaselineManifestSweepIndex;
+        // H2 (#252b): per-manager slice state for the budgeted manifest sweep.  The key list is
+        // taken once per manager (read-only collect) and consumed remove-by-remove.
+        private DeadlyDeadlyGoopManager goopBaselineManifestSweepManager;
+        private List<IntVector2> goopBaselineManifestSweepKeys;
+        private int goopBaselineManifestSweepKeyIndex;
+        // H2 diag: per-claim manifest-sweep work (:msk keys scanned / :msr cells removed).
+        private long goopBaselineManifestSweepKeysScanned;
+        private long goopBaselineManifestSweepRemoved;
+        private long goopBaselineManifestSweepFailures;
+        // H1 (#252b): the tick's start clock and the "unit handed the frame back" flag.
+        private float goopBaselineInstallTickStarted;
+        private bool goopBaselineInstallYield;
         // Coverage cursors (one map handle per manager, then presence checks).
         private List<DeadlyDeadlyGoopManager> goopBaselineCoverManagers;
         private int goopBaselineCoverManagerIndex;
@@ -1666,6 +1688,8 @@ namespace EtgMultiplayer
             }
             if (goopBaselineInstallStage == GoopBaselineStageIdle) return;
             float started = Time.realtimeSinceStartup;
+            goopBaselineInstallTickStarted = started;
+            goopBaselineInstallYield = false;
             int gcBefore = GoopBaselineGcCount();
             goopBaselineInstallTicksTotal++;
             goopBaselineClaimTicks++;
@@ -1694,6 +1718,10 @@ namespace EtgMultiplayer
                 {
                     GoopBaselineCoverStep();
                 }
+                // H1 (#252b): a stage that hits its own unit budget has already handed the frame
+                // back; stop before the shared hard/soft checks so it is not counted as an
+                // overshoot (the next tick resumes from the persisted cursors).
+                if (goopBaselineInstallYield) break;
                 if (goopBaselineInstallStage == GoopBaselineStageIdle
                     || goopBaselineInstallStage == GoopBaselineStageReport) break;
                 float elapsed = (Time.realtimeSinceStartup - started) * 1000f;
@@ -1787,6 +1815,11 @@ namespace EtgMultiplayer
             goopBaselineClaimDefinitionValid = null;
             goopBaselineClaimManagers = null;
             goopBaselineManifestSweepIndex = 0;
+            goopBaselineManifestSweepManager = null;
+            goopBaselineManifestSweepKeys = null;
+            goopBaselineManifestSweepKeyIndex = 0;
+            goopBaselineInstallYield = false;
+            goopBaselineInstallTickStarted = 0f;
             goopBaselineCoverManagers = null;
             goopBaselineCoverCells = null;
             goopBaselineCoverManagerIndex = 0;
@@ -1839,6 +1872,9 @@ namespace EtgMultiplayer
             goopBaselineSweepKeys = 0;
             goopBaselineSweepRemoves = 0;
             goopBaselineSweepMapPeak = 0;
+            // H2 (#252b): per-claim manifest-sweep diag, same lifetime as the R2 sweep counters.
+            goopBaselineManifestSweepKeysScanned = 0;
+            goopBaselineManifestSweepRemoved = 0;
             goopBaselineCommitChunks = ordered;
             goopBaselineCommitAggregate = aggregate;
             // S3-01 precondition: the whole-snapshot hash is retained from the verified End
@@ -1915,7 +1951,10 @@ namespace EtgMultiplayer
             return manager;
         }
 
-        // Commit: convert and enqueue at most GoopBaselineCommitCellsPerStep cells.
+        // Commit: convert and enqueue at most GoopBaselineCommitCellsPerStep cells.  H1 (#252b):
+        // the step also stops once GoopBaselineCommitUnitBudgetMs of the tick has been used, at
+        // GoopBaselineCommitBudgetCheckCells granularity, returning false so the next tick resumes
+        // from the persisted chunk/part/cell/raster cursors (the tick clock is goopBaselineInstallTickStarted).
         private bool GoopBaselineCommitStep()
         {
             int processed = 0;
@@ -1923,6 +1962,20 @@ namespace EtgMultiplayer
                 && goopBaselineCommitChunks != null
                 && goopBaselineCommitChunkIndex < goopBaselineCommitChunks.Count)
             {
+                // H1 (#252b): the sub-budget is checked before any cursor moves.  A yielded tick
+                // must never consume a snapshot cell (advance cell/raster index) without also
+                // converting and claiming it - that would silently drop a cell from the claim
+                // while Coverage could still pass (ticket item 5).  The first iteration is
+                // checked too: if earlier stages already spent the unit budget, the frame is
+                // handed back with zero cells lost.
+                if ((processed % GoopBaselineCommitBudgetCheckCells) == 0
+                    && GoopBaselineBudgetMath.SoftBudgetReached(
+                        (Time.realtimeSinceStartup - goopBaselineInstallTickStarted) * 1000f,
+                        GoopBaselineCommitUnitBudgetMs))
+                {
+                    goopBaselineInstallYield = true;
+                    return false;
+                }
                 GoopBaselineChunk chunk = goopBaselineCommitChunks[goopBaselineCommitChunkIndex];
                 if (goopBaselineCommitPartIndex >= chunk.partCount)
                 {
@@ -2028,17 +2081,86 @@ namespace EtgMultiplayer
         }
 
         // Manifest sweep: every registered definition's manager that receives no cell from this
-        // snapshot is cleared whole.  One manager per unit replaces the old unpaced first-tick
-        // loop; the per-batch legacy extras sweep inside Drain stays until R2 (TODO R2).
+        // snapshot is cleared whole.  H2 (#252b, plan 3.2) keeps the legacy terminal state (A4:
+        // the manager's map is empty afterwards and map.Count is verified) but performs the removal
+        // through the same sliceable collect/remove API as the R2 claim sweep: keys once per
+        // manager, then a bounded step of removes, handing the frame back at the caps.
+        // N1: a native exception is contained and turns into the same dropped++ the legacy batch
+        // produced (the tick must never propagate it).
         private void GoopBaselineManifestSweepStep()
         {
-            int processed = 0;
-            while (processed < GoopBaselineManifestSweepManagersPerStep
-                && goopBaselineManifestSweepIndex < goopDefinitions.Count)
+            if (goopBaselineManifestSweepManager == null && !GoopBaselineManifestSweepNextManager())
+            {
+                goopBaselineInstallStage = GoopBaselineStageDrain;
+                return;
+            }
+            DeadlyDeadlyGoopManager manager = goopBaselineManifestSweepManager;
+            int removed = 0;
+            int examined = 0;
+            // The legacy authoritative batch ran with the native install flag set, so effects
+            // raised by its removals were attributed to the install.  Keep that diag semantics
+            // (P2) while the removals themselves go through the stepwise API.
+            bool previousApplying = applyingNetworkGoop;
+            bool previousInstalling = goopNativeInstalling;
+            applyingNetworkGoop = true;
+            try
+            {
+                // The native install flag is only set for the removal calls (N1: any native
+                // exception is caught below, never propagated into the tick); the outer finally
+                // stays the same single-line guard literal as the R1 write path (N5: exactly 2).
+                goopNativeInstalling = true;
+                try
+                {
+                    while (goopBaselineManifestSweepKeyIndex < goopBaselineManifestSweepKeys.Count
+                        && !GoopBaselineBudgetMath.SweepStepFull(removed,
+                            GoopBaselineManifestSweepRemovesPerStep, examined,
+                            GoopBaselineManifestSweepKeysPerStep))
+                    {
+                        IntVector2 cell = goopBaselineManifestSweepKeys[goopBaselineManifestSweepKeyIndex];
+                        goopBaselineManifestSweepKeyIndex++;
+                        examined++;
+                        if (GoopNativeRemoveCell(manager, cell)) removed++;
+                    }
+                }
+                catch (Exception exception)
+                {
+                    if (goopBaselineManifestSweepFailures == 0)
+                        LogBoth("Goop baseline manifest sweep failed: " + exception.Message);
+                    goopBaselineManifestSweepFailures++;
+                    // Give up on this manager; the terminal check below records the same drop the
+                    // legacy catch-all produced instead of retrying forever.
+                    goopBaselineManifestSweepKeyIndex = goopBaselineManifestSweepKeys.Count;
+                }
+                finally { goopNativeInstalling = previousInstalling; }
+            }
+            finally { applyingNetworkGoop = previousApplying; }
+            goopBaselineManifestSweepKeysScanned += examined;
+            goopBaselineManifestSweepRemoved += removed;
+            if (goopBaselineManifestSweepKeyIndex < goopBaselineManifestSweepKeys.Count)
+            {
+                // The step caps were hit before the manager was cleared; the next tick continues.
+                goopBaselineInstallYield = true;
+                return;
+            }
+            // N6: when the cap coincides with the last key, finish the manager first (terminal
+            // verify + state clear) and only then hand the frame back.
+            System.Collections.IDictionary map = GoopNativeCells(manager);
+            if (map == null || map.Count != 0) clientGoopBaselineInstallDropped++;
+            goopBaselineManifestSweepManager = null;
+            goopBaselineManifestSweepKeys = null;
+            goopBaselineManifestSweepKeyIndex = 0;
+            if (goopBaselineInstallYield) return;
+            if (!GoopBaselineManifestSweepNextManager()) goopBaselineInstallStage = GoopBaselineStageDrain;
+        }
+
+        // Advances to the next registered definition whose manager is not part of the claim and
+        // takes that manager's key list once.  A missing manager keeps the legacy dropped++.
+        private bool GoopBaselineManifestSweepNextManager()
+        {
+            while (goopBaselineManifestSweepIndex < goopDefinitions.Count)
             {
                 GoopDefinition definition = goopDefinitions[goopBaselineManifestSweepIndex];
                 goopBaselineManifestSweepIndex++;
-                processed++;
                 if (definition == null) continue;
                 DeadlyDeadlyGoopManager manager = DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(definition);
                 if (manager == null)
@@ -2047,24 +2169,14 @@ namespace EtgMultiplayer
                     continue;
                 }
                 if (goopBaselineClaim != null && goopBaselineClaim.ContainsKey(manager)) continue;
-                bool previousApplying = applyingNetworkGoop;
-                applyingNetworkGoop = true;
-                try
-                {
-                    GoopNativeRestoreBatch(manager, new List<IntVector2>(), new List<GoopNativeCell>(),
-                        true, 0, 0, null);
-                }
-                finally { applyingNetworkGoop = previousApplying; }
-                System.Collections.IDictionary map = GoopNativeCells(manager);
-                if (map == null || map.Count != 0) clientGoopBaselineInstallDropped++;
+                goopBaselineManifestSweepManager = manager;
+                goopBaselineManifestSweepKeys = new List<IntVector2>();
+                goopBaselineManifestSweepKeyIndex = 0;
+                GoopNativeCollectCells(manager, goopBaselineManifestSweepKeys);
+                return true;
             }
-            if (goopBaselineManifestSweepIndex >= goopDefinitions.Count)
-            {
-                goopBaselineManifestSweepIndex = 0;
-                goopBaselineInstallStage = GoopBaselineStageDrain;
-            }
+            return false;
         }
-
         // Drain: at most GoopBaselineInstallBatchCells cells, grouped per manager.  The legacy
         // adapter call still runs its per-batch authoritative extras sweep (TODO R2 replaces it
         // with the budgeted Sweep stage); this stage only owns the frame budget and the claim's
@@ -2695,6 +2807,9 @@ namespace EtgMultiplayer
                 + ":hr" + goopBaselineHalfReadyRejects
                 + ":cf" + goopBaselineCutFresh + ":bm" + goopBaselineCutPeakMs.ToString("F1")
                 + ":rrf" + goopBaselineRoomFallbacks
+                // H2 (#252b): per-claim manifest-sweep work.  :ex / :installs no longer include
+                // these removals (they used to ride the legacy authoritative batch); :msk/:msr do.
+                + ":msk" + goopBaselineManifestSweepKeysScanned + ":msr" + goopBaselineManifestSweepRemoved
                 + ":eg" + goopBaselineAcceptedExpiredTotal + ":ew" + goopBaselineExpiryWindowMax.ToString("F3")
                 + ":er" + goopBaselineClaimAcceptedRemoved + ":ers" + goopBaselineAcceptedRemovedTotal
                 + ":eq" + goopBaselineClaimWanted + ":eqm" + goopBaselineClaimMaxTicks

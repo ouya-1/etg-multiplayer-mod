@@ -200,6 +200,8 @@ $postFixMethods = @(
     @{ label = 'GoopBaselineCommitStep';            text = $baseline; name = 'GoopBaselineCommitStep' },
     @{ label = 'GoopBaselineCompleteCommit';        text = $baseline; name = 'GoopBaselineCompleteCommit' },
     @{ label = 'GoopBaselineManifestSweepStep';     text = $baseline; name = 'GoopBaselineManifestSweepStep' },
+    # H2 (#252b): slice-state advance + key collect for the budgeted manifest sweep.
+    @{ label = 'GoopBaselineManifestSweepNextManager'; text = $baseline; name = 'GoopBaselineManifestSweepNextManager' },
     @{ label = 'GoopBaselineDrainStep';             text = $baseline; name = 'GoopBaselineDrainStep' },
     @{ label = 'GoopBaselineCoverStep';             text = $baseline; name = 'GoopBaselineCoverStep' },
     @{ label = 'GoopBaselineReportStep';            text = $baseline; name = 'GoopBaselineReportStep' },
