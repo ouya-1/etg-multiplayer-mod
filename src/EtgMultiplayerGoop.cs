@@ -436,6 +436,7 @@ namespace EtgMultiplayer
             if (!GoopWire.ValidateDefinitions(packet, ProtocolRevision, out table, out error))
             {
                 goopInvalidDrops++;
+                NoteGoopDefinitionNeed();
                 return;
             }
             if (table.Count < goopReceivedDefinitionKeys.Count) { goopInvalidDrops++; return; }
@@ -473,6 +474,7 @@ namespace EtgMultiplayer
                     // Same name, different content: refuse the whole table rather
                     // than blend two definitions.
                     goopDefinitionMismatches++;
+                    NoteGoopDefinitionNeed();
                     LogBoth("Goop definition table refused: fingerprint mismatch for '" + table[i].name + "'");
                     return;
                 }
@@ -492,6 +494,7 @@ namespace EtgMultiplayer
             }
             goopDefinitionsDirty = false;
             goopDefinitionTablesReceived++;
+            goopDefinitionTableNeed = false;
             // E6 修复（2026-09-19）：表就绪后若"分片已挂载、但 Begin 从未被接受"（`clientGoopBaselineId == 0`），
             // 说明此前每一次基线传输的 Begin 都被**缺表检查**挡掉了（`HandleGoopBaselineBegin` 的
             // `goopDefinitions.Count == 0` 分支只请求"表/重放"，不会让主机再发一次 Begin）。
@@ -1116,6 +1119,7 @@ namespace EtgMultiplayer
                 repairable = true;
                 RequestGoopReplay("definition");
                 goopUnknownDefinitions++;
+                NoteGoopDefinitionNeed();
                 if (Time.unscaledTime - goopDiagAt > 5f)
                 {
                     goopDiagAt = Time.unscaledTime;
@@ -1645,6 +1649,28 @@ namespace EtgMultiplayer
         // finished and the descriptor is live.
         private int goopRequestedFloor = -1;
 
+        // D2 (#253): record one "the table is really missing" episode.  The 2s debounce keeps a
+        // single lost table from being counted once per refused op; the bit itself is cleared as
+        // soon as a request carries it (GoopDefinitionWant), so the host answers at most once.
+        private void NoteGoopDefinitionNeed()
+        {
+            float now = Time.unscaledTime;
+            if (!goopDefinitionTableNeed || now - goopDefinitionNeedAt > 2f)
+                goopDefinitionNeedEpisodes++;
+            goopDefinitionTableNeed = true;
+            goopDefinitionNeedAt = now;
+        }
+
+        // D2 (#253): the Definitions want bit, consumed on use.  The request itself is unchanged
+        // (14 bytes, offset 13 still 0), so the revision stays whatever the GO base carries.
+        private byte GoopDefinitionWant()
+        {
+            if (!goopDefinitionTableNeed) return 0;
+            goopDefinitionTableNeed = false;
+            goopDefinitionAsks++;
+            return GoopWire.RequestWantDefinitions;
+        }
+
         private void TickGoopRequest()
         {
             if (!IsClient || !sessionStarted || sessionEpoch == 0) return;
@@ -1652,9 +1678,11 @@ namespace EtgMultiplayer
                 || pendingStartSeen || followLoadTimer >= 0f) return;
             if (myFloor <= 0 || myFloor == goopRequestedFloor) return;
             goopRequestedFloor = myFloor;
-            // Replay + the negotiated table: a client that loads the floor after
-            // the host's one-shot table send has no way to resolve any op.
-            byte want = (byte)(GoopWire.RequestWantReplay | GoopWire.RequestWantDefinitions);
+            // Replay + the negotiated table: a client that loads the floor after the host's
+            // one-shot table send has no way to resolve any op - but only an end that has
+            // evidence it lacks the table asks for it (:dr <= :drs <= :dmn).
+            if (goopDefinitions.Count == 0) NoteGoopDefinitionNeed();
+            byte want = (byte)(GoopWire.RequestWantReplay | GoopDefinitionWant());
             if (goopBaselineRequested && GoopBaselineWantAllowed(Time.unscaledTime)) want |= GoopWire.RequestWantBaseline;
             SendWorldPacket(GoopWire.BuildRequest((ushort)myFloor, GoopCut(), want, ProtocolRevision), manualPeer);
         }
