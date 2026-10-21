@@ -730,6 +730,49 @@ function Get-GunFixtureHoverNumber {
     return $number
 }
 
+# #261: receiver SFX/VFX hover attribution.  A token hit is attributed-token; a paired known
+# family hit (wwise event-family x emitter-family, vfx attach-family x pool-family) is
+# known-non-hover; everything else is unknown and fails closed through
+# HOVER_RECEIVER_SFX_WINDOW.  Read-only classification of observed event rows.
+function Get-GunFixtureHoverSfxClass {
+    param($Row, [string[]]$Tokens)
+    $detail = [string]$Row.detail
+    if ([string]::IsNullOrEmpty($detail)) { return 'unknown' }
+    foreach ($token in $Tokens) {
+        if ($token -and $detail.Contains([string]$token)) { return 'attributed-token' }
+    }
+    $kind = [string]$Row.kind
+    if ($kind -ceq 'wwise-post') {
+        $eventMatch = [regex]::Match($detail, '(?:^| )event=([^ ]+)')
+        $emitterMatch = [regex]::Match($detail, '(?:^| )emitter=([^ ]+)')
+        if (-not $eventMatch.Success -or -not $emitterMatch.Success) { return 'unknown' }
+        $eventName = $eventMatch.Groups[1].Value
+        $emitter = $emitterMatch.Groups[1].Value -replace '#.*$', ''
+        $knownEvents = @('Play_MUS_','Play_OBJ_','Play_CHR_','Play_FS_','Play_ENM_','Play_BOSS_','Play_UI_','Play_AMB_','Play_WPN_','Stop_')
+        $knownEmitters = @('_GameManager','Candle','Door_Vertical_Castle','Sconce_Light','EtgmEnemy','EtgmAudioUp','EtgmAudio','BulletMan','PlayerRogue','ShellCasing','ShotgunShellCasing','SpaceShotgunShellCasing')
+        $eventOk = $false
+        foreach ($prefix in $knownEvents) { if ($eventName.StartsWith($prefix)) { $eventOk = $true; break } }
+        $emitterOk = $false
+        foreach ($prefix in $knownEmitters) { if ($emitter.StartsWith($prefix)) { $emitterOk = $true; break } }
+        if ($eventOk -and $emitterOk) { return 'known-non-hover' }
+        return 'unknown'
+    }
+    if ($kind -ceq 'native-vfx-pool') {
+        $poolMatch = [regex]::Match($detail, '(?:^| )pool=([^ ]*)')
+        $argsMatch = [regex]::Match($detail, '(?:^| )args=([^;]*);([^;]*);([^;]*)')
+        if (-not $poolMatch.Success -or -not $argsMatch.Success) { return 'unknown' }
+        $pool = $poolMatch.Groups[1].Value
+        $attach = $argsMatch.Groups[3].Value -replace '#.*$', ''
+        $poolOk = $pool -match 'MuzzleFlash|Impact|BulletHole|Dust|Trail|Smoke'
+        $knownAttach = @('EtgmAudioUp','EtgmAudio','EtgmEnemy','EtgmRemoteGun','EtgmImpactAudio','BulletMan')
+        $attachOk = $false
+        foreach ($prefix in $knownAttach) { if ($attach.StartsWith($prefix)) { $attachOk = $true; break } }
+        if ($poolOk -and $attachOk) { return 'known-non-hover' }
+        return 'unknown'
+    }
+    return 'unknown'
+}
+
 # #226 hover evidence (gun-hover.tsv).  Owner rows are native hover instances enumerated from the
 # real creation-entry lists; receiver rows are the product's owned presentation proxies.  Owner
 # keys come from the product registry, so a key mismatch is a real identity/spawn/retire defect;
@@ -865,21 +908,56 @@ function Get-GunFixtureHoverReport {
     $duplicateKeys = @($keyedReceiverRows | Group-Object key | Where-Object {
         @($_.Group | ForEach-Object { [string]$_.side } | Sort-Object -Unique).Count -gt 1 }).Count
     if ($duplicateKeys -gt 0) { $errors.Add('HOVER_DUP_KEY') }
-    # Receiver-side side effects: native hover hooks must never fire on the receiver, and the
-    # hover window must not add new native-vfx-pool/wwise-post rows over its own baseline window.
+    # Receiver-side side effects (#261): only rows attributable to a native hover controller count
+    # as a failure.  Attribution order is token first (HoveringGun / EtgmHoverGun / Synergy_Poof and
+    # the owner native hover controller names), then paired known-non-hover families (wwise
+    # event x emitter, vfx attach x pool); unmatched rows are unknown and fail closed through the
+    # existing HOVER_RECEIVER_SFX_WINDOW code.  Generic ambient and the receiver's own combat /
+    # remote-primary-gun presentation rows stay evidence-only.  baseline=0 is structural on a live
+    # run (pre-action setup segment), so it is recorded but never used for pass/fail.
     $receiverNativeHoverEvents = 0
     $ownerNativeHoverEvents = 0
     $receiverSfxWindow = 0
     $receiverSfxBaseline = 0
-    # A1 正控：同一窗口/同长基线在**持有端**也应看到 native-vfx-pool/wwise-post（原生 poof/收尾音）。
-    # 没有正控样本时不得宣称“接收端无副作用已验证”，只记 uncovered。
+    $receiverSfxWindowAttributed = 0
+    $receiverSfxBaselineAttributed = 0
+    $receiverSfxWindowUnknown = 0
+    $receiverSfxBaselineUnknown = 0
+    $receiverSfxWindowGeneric = 0
+    $receiverSfxBaselineGeneric = 0
+    $receiverSfxUnknownSamples = [Collections.Generic.List[string]]::new()
+    $hoverWindowWidthMs = 0.0
+    $receiverFirstGameplaySfxUtcTicks = [long]-1
+    $receiverFirstGameplaySfxOffsetMs = -1.0
+    $receiverBaselineContainsGameplaySfx = $false
+    $receiverSfxBaselineAllKindRows = 0
+    # A1 正控：同一窗口/同长基线在**持有端**也应看到 hover 可归属的 SFX/VFX（原生 poof/收尾音）。
+    # 没有正控样本时不得宣称“接收端无副作用已验证”，只记 uncovered。正控只用 token 归属，
+    # unknown 不抬高正控（#261 momus 裁决）。
     $ownerSfxWindow = 0
     $ownerSfxBaseline = 0
+    $ownerSfxWindowAttributed = 0
+    $ownerSfxBaselineAttributed = 0
     $ownerSfxPositiveControl = 'not-applicable'
+    $hoverTokens = [Collections.Generic.List[string]]::new()
+    foreach ($token in @('HoveringGun','EtgmHoverGun','Synergy_Poof')) { $hoverTokens.Add($token) }
+    $sfxKinds = @('native-vfx-pool','wwise-post')
     if ($Events) {
         $ownerEvents = @($Events[$ownerRole])
         $receiverEvents = @($Events[$other])
-        if ($ownerEvents) { $ownerNativeHoverEvents = @($ownerEvents | Where-Object { [string]$_.kind -like 'native-hover-*' }).Count }
+        if ($ownerEvents) {
+            $ownerNativeHoverEvents = @($ownerEvents | Where-Object { [string]$_.kind -like 'native-hover-*' }).Count
+            # 只从 init/fire/retire 的 controller=Name#id 派生 token；native-hover-input 里的
+            # controller=0/identity=... 是采样字段，不是 controller 名（explore §10.1）。
+            foreach ($row in @($ownerEvents | Where-Object {
+                [string]$_.kind -in @('native-hover-init','native-hover-fire','native-hover-retire') })) {
+                $controller = [regex]::Match([string]$row.detail, 'controller=([^# ]+)#')
+                if ($controller.Success -and $controller.Groups[1].Value -and
+                    -not $hoverTokens.Contains($controller.Groups[1].Value)) {
+                    $hoverTokens.Add($controller.Groups[1].Value)
+                }
+            }
+        }
         if ($receiverEvents) {
             $receiverNativeHoverEvents = @($receiverEvents | Where-Object { [string]$_.kind -like 'native-hover-*' }).Count
         }
@@ -890,25 +968,68 @@ function Get-GunFixtureHoverReport {
             $width = $windowEnd - $windowStart
             $baselineStart = $windowStart - $width
             if ($width -gt 0) {
-                $receiverSfxWindow = @($receiverEvents | Where-Object {
-                    [string]$_.kind -in @('native-vfx-pool','wwise-post') -and
-                    [long]$_.utcTicks -ge $windowStart -and [long]$_.utcTicks -le $windowEnd }).Count
-                $receiverSfxBaseline = @($receiverEvents | Where-Object {
-                    [string]$_.kind -in @('native-vfx-pool','wwise-post') -and
+                $hoverWindowWidthMs = [math]::Round($width / 10000.0, 3)
+                $receiverWindowRows = @($receiverEvents | Where-Object {
+                    [string]$_.kind -in $sfxKinds -and
+                    [long]$_.utcTicks -ge $windowStart -and [long]$_.utcTicks -le $windowEnd })
+                $receiverBaselineRows = @($receiverEvents | Where-Object {
+                    [string]$_.kind -in $sfxKinds -and
+                    [long]$_.utcTicks -ge $baselineStart -and [long]$_.utcTicks -lt $windowStart })
+                $ownerWindowRows = @($ownerEvents | Where-Object {
+                    [string]$_.kind -in $sfxKinds -and
+                    [long]$_.utcTicks -ge $windowStart -and [long]$_.utcTicks -le $windowEnd })
+                $ownerBaselineRows = @($ownerEvents | Where-Object {
+                    [string]$_.kind -in $sfxKinds -and
+                    [long]$_.utcTicks -ge $baselineStart -and [long]$_.utcTicks -lt $windowStart })
+                $receiverSfxWindow = $receiverWindowRows.Count
+                $receiverSfxBaseline = $receiverBaselineRows.Count
+                $receiverSfxBaselineAllKindRows = @($receiverEvents | Where-Object {
                     [long]$_.utcTicks -ge $baselineStart -and [long]$_.utcTicks -lt $windowStart }).Count
-                $ownerSfxWindow = @($ownerEvents | Where-Object {
-                    [string]$_.kind -in @('native-vfx-pool','wwise-post') -and
-                    [long]$_.utcTicks -ge $windowStart -and [long]$_.utcTicks -le $windowEnd }).Count
-                $ownerSfxBaseline = @($ownerEvents | Where-Object {
-                    [string]$_.kind -in @('native-vfx-pool','wwise-post') -and
-                    [long]$_.utcTicks -ge $baselineStart -and [long]$_.utcTicks -lt $windowStart }).Count
-                if ($ownerSfxWindow -gt $ownerSfxBaseline) { $ownerSfxPositiveControl = 'observed' }
+                $tokenArray = $hoverTokens.ToArray()
+                foreach ($row in $receiverWindowRows) {
+                    switch (Get-GunFixtureHoverSfxClass $row $tokenArray) {
+                        'attributed-token' { $receiverSfxWindowAttributed++ }
+                        'known-non-hover' { $receiverSfxWindowGeneric++ }
+                        default {
+                            $receiverSfxWindowUnknown++
+                            if ($receiverSfxUnknownSamples.Count -lt 5) {
+                                $receiverSfxUnknownSamples.Add([string]$row.kind + ' ' + [string]$row.detail)
+                            }
+                        }
+                    }
+                }
+                foreach ($row in $receiverBaselineRows) {
+                    switch (Get-GunFixtureHoverSfxClass $row $tokenArray) {
+                        'attributed-token' { $receiverSfxBaselineAttributed++ }
+                        'known-non-hover' { $receiverSfxBaselineGeneric++ }
+                        default { $receiverSfxBaselineUnknown++ }
+                    }
+                }
+                $ownerSfxWindow = $ownerWindowRows.Count
+                $ownerSfxBaseline = $ownerBaselineRows.Count
+                foreach ($row in $ownerWindowRows) {
+                    if ((Get-GunFixtureHoverSfxClass $row $tokenArray) -ceq 'attributed-token') { $ownerSfxWindowAttributed++ }
+                }
+                foreach ($row in $ownerBaselineRows) {
+                    if ((Get-GunFixtureHoverSfxClass $row $tokenArray) -ceq 'attributed-token') { $ownerSfxBaselineAttributed++ }
+                }
+                if ($ownerSfxWindowAttributed -gt 0) { $ownerSfxPositiveControl = 'observed' }
                 else { $ownerSfxPositiveControl = 'absent-marked-uncovered' }
+                # baseline 覆盖事实（momus A3）：baseline 段是否存在 gameplay SFX、全 kind 行数、
+                # window 内首条 receiver gameplay SFX 相对 windowStart 的偏移（1 ms = 10000 ticks）。
+                if ($receiverSfxBaseline -gt 0) { $receiverBaselineContainsGameplaySfx = $true }
+                $firstWindowSfx = @($receiverWindowRows | Sort-Object { [long]$_.utcTicks } | Select-Object -First 1)
+                if ($firstWindowSfx.Count -gt 0) {
+                    $receiverFirstGameplaySfxUtcTicks = [long]$firstWindowSfx[0].utcTicks
+                    $receiverFirstGameplaySfxOffsetMs = [math]::Round(($receiverFirstGameplaySfxUtcTicks - $windowStart) / 10000.0, 1)
+                }
             }
         }
     }
     if ($receiverNativeHoverEvents -gt 0) { $errors.Add('HOVER_RECEIVER_NATIVE_EVENTS') }
-    if ($receiverSfxWindow -gt $receiverSfxBaseline) { $errors.Add('HOVER_RECEIVER_SFX_WINDOW') }
+    # #261：只有 hover 可归属行或 fail-closed unknown 行才失败；baseline 只作证据
+    # （实机 baseline 是动作前 setup 段，结构上为 0，不能当“无副作用”证明）。
+    if (($receiverSfxWindowAttributed + $receiverSfxWindowUnknown) -gt 0) { $errors.Add('HOVER_RECEIVER_SFX_WINDOW') }
     $aimPercentiles = Get-GunFixturePercentiles -Values $poseAims.ToArray()
     $rootPercentiles = Get-GunFixturePercentiles -Values $poseRoots.ToArray()
     if ($ownerHover.Count -gt 0) {
@@ -923,9 +1044,21 @@ function Get-GunFixtureHoverReport {
             ' pose-root-samples=' + $poseRoots.Count)
     }
     $evidence.Add('receiver-sfx window=' + $receiverSfxWindow + ' baseline=' + $receiverSfxBaseline +
-        ' (native-vfx-pool/wwise-post counts; window=owner hover row span)')
-    $evidence.Add('owner-poof-audio-positive-control=' + $ownerSfxPositiveControl +
-        ' owner-window=' + $ownerSfxWindow + ' owner-baseline=' + $ownerSfxBaseline)
+        ' attributed-token=' + $receiverSfxWindowAttributed + '/' + $receiverSfxBaselineAttributed +
+        ' attributed-unknown=' + $receiverSfxWindowUnknown + '/' + $receiverSfxBaselineUnknown +
+        ' known-non-hover=' + $receiverSfxWindowGeneric + '/' + $receiverSfxBaselineGeneric +
+        ' tokens=' + ($hoverTokens.ToArray() -join ',') +
+        ' samples=' + $(if ($receiverSfxUnknownSamples.Count -gt 0) { $receiverSfxUnknownSamples.ToArray() -join ' | ' } else { 'none' }) +
+        ' (native-vfx-pool/wwise-post counts; window=owner hover row span; unknown counts as failure; #261)')
+    $evidence.Add('receiver-sfx-baseline width-ms=' + $hoverWindowWidthMs +
+        ' all-kind-rows=' + $receiverSfxBaselineAllKindRows + ' baseline-sfx=' + $receiverSfxBaseline +
+        ' first-gameplay-sfx-offset-ms=' + $receiverFirstGameplaySfxOffsetMs +
+        ' baseline-contains-gameplay-sfx=' + $receiverBaselineContainsGameplaySfx +
+        '; baseline=0 alone is not absence evidence (pre-action setup segment)')
+    $evidence.Add('owner-sfx-token-attribution window=' + $ownerSfxWindowAttributed + ' baseline=' + $ownerSfxBaselineAttributed +
+        ' owner-window=' + $ownerSfxWindow + ' owner-baseline=' + $ownerSfxBaseline +
+        ' owner-poof-audio-positive-control=' + $ownerSfxPositiveControl +
+        ' (token/controller attribution only; unknown never elevates the positive control)')
     return [ordered]@{
         errors = @($errors.ToArray());
         ownerRows = $ownerHover.Count; ownerItemRows = $ownerItem.Count;
@@ -942,8 +1075,22 @@ function Get-GunFixtureHoverReport {
         ownerNativeHoverEvents = $ownerNativeHoverEvents;
         receiverNativeHoverEvents = $receiverNativeHoverEvents;
         receiverSfxWindowRows = $receiverSfxWindow; receiverSfxBaselineRows = $receiverSfxBaseline;
+        receiverSfxWindowAttributedRows = $receiverSfxWindowAttributed;
+        receiverSfxBaselineAttributedRows = $receiverSfxBaselineAttributed;
+        receiverSfxWindowUnknownRows = $receiverSfxWindowUnknown;
+        receiverSfxBaselineUnknownRows = $receiverSfxBaselineUnknown;
+        receiverSfxWindowGenericRows = $receiverSfxWindowGeneric;
+        receiverSfxBaselineGenericRows = $receiverSfxBaselineGeneric;
+        receiverSfxUnknownSamples = @($receiverSfxUnknownSamples.ToArray());
+        receiverFirstGameplaySfxUtcTicks = $receiverFirstGameplaySfxUtcTicks;
+        receiverFirstGameplaySfxOffsetMs = $receiverFirstGameplaySfxOffsetMs;
+        receiverBaselineContainsGameplaySfx = $receiverBaselineContainsGameplaySfx;
+        receiverSfxBaselineAllKindRows = $receiverSfxBaselineAllKindRows;
         ownerSfxWindowRows = $ownerSfxWindow; ownerSfxBaselineRows = $ownerSfxBaseline;
+        ownerSfxWindowAttributedRows = $ownerSfxWindowAttributed;
+        ownerSfxBaselineAttributedRows = $ownerSfxBaselineAttributed;
         ownerSfxPositiveControl = $ownerSfxPositiveControl;
+        hoverIdentityTokens = @($hoverTokens.ToArray());
         orbitalPositiveControl = 'not-applicable-in-hover-case';
         evidence = @($evidence.ToArray())
     }

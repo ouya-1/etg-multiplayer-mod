@@ -392,6 +392,114 @@ $receiver = @([pscustomobject]@{stage='receive';packetHash='a';utcTicks=1200000}
 $delay = Get-GunFixtureWireDelay $source $receiver
 Check ($delay.samples -eq 2 -and $delay.p50 -eq 20 -and $delay.max -eq 40) 'wire delay matches identity and deduplicates'
 Check ($null -eq (Get-GunFixtureWireDelay $source @())) 'missing packet pairs do not become zero delay'
+
+# #261：HOVER_RECEIVER_SFX_WINDOW 判据的合成回归（只调用 Get-GunFixtureHoverReport，旧 analyzer 也可执行）。
+# C1/C7 是误报场景（generic/ambient 只在窗口内 ⇒ 新判据 errors=[]；旧判据必报），C2/C3/C4/C6/C8/C9
+# 是负控（hover-attributable 或 unknown 行必须仍报既有 error），C5 是既有 receiver native-hover 硬错误。
+# 合成输入不是原生证据：分析器固定 productAcceptance=false，本块只做判据回归。
+function Invoke-GunFixtureHoverVerdictControls {
+    $t0 = [long]639000000000000000
+    $t1 = $t0 + 10000000          # owner hover span = 1000 ms
+    $inWindow = $t0 + 2000000
+    $inBaseline = $t0 - 5000000   # baseline = [t0 - 1000 ms, t0)
+    function New-HoverControlRow([hashtable]$Fields) { return [pscustomobject]$Fields }
+    function New-HoverControlFixture([string]$Owner, [object[]]$ReceiverEvents, [object[]]$OwnerEventsExtra) {
+        $receiver = if ($Owner -ceq 'A') { 'B' } else { 'A' }
+        $ownerHover = @(
+            (New-HoverControlRow @{utcTicks=$t0; side='owner-hover-0'; gunId=16; visible='True'; key=1;
+                collection='WeaponCollection'; angle=0.0; rootX=0.0; rootY=0.0; additionalHands='spriteValid=True'}),
+            (New-HoverControlRow @{utcTicks=$t1; side='owner-hover-0'; gunId=16; visible='True'; key=1;
+                collection='WeaponCollection'; angle=0.0; rootX=0.0; rootY=0.0; additionalHands='spriteValid=True'}))
+        $receiverHover = @(
+            (New-HoverControlRow @{utcTicks=$t0 + 5000000; side='receiver-hover-0'; gunId=16; visible='True'; key=1;
+                collection='WeaponCollection'; angle=0.0; rootX=0.0; rootY=0.0; additionalHands='spriteValid=True'}))
+        $hover = @{}
+        $hover[$Owner] = $ownerHover
+        $hover[$receiver] = $receiverHover
+        $ownerEvents = [Collections.Generic.List[object]]::new()
+        $ownerEvents.Add((New-HoverControlRow @{utcTicks=$t0; kind='native-hover-init';
+            detail='controller=HoveringGun(Clone)#-1 targetGunId=16'}))
+        $ownerEvents.Add((New-HoverControlRow @{utcTicks=$t0 + 3000000; kind='native-hover-fire';
+            detail='controller=HoveringGun(Clone)#-1 targetGunId=16 creator=fire'}))
+        $ownerEvents.Add((New-HoverControlRow @{utcTicks=$t1; kind='native-hover-retire';
+            detail='controller=HoveringGun(Clone)#-1 targetGunId=16 creator=retire'}))
+        foreach ($row in @($OwnerEventsExtra)) { if ($null -ne $row) { $ownerEvents.Add($row) } }
+        $events = @{}
+        $events[$Owner] = @($ownerEvents.ToArray())
+        $events[$receiver] = @($ReceiverEvents)
+        $request = [pscustomobject]@{runId='synthetic-261-control'; issue=226;
+            caseId='gun-sync/hover-constant'; gunId=16; variant='default'; ownerRole=$Owner}
+        # 合成 receipt/外层字段不参与 hover 判据；Get-GunFixtureHoverReport 只读 Request/Hover/Events。
+        return [pscustomobject]@{Request=$request; Hover=$hover; Events=$events}
+    }
+    function New-HoverControlCase([string]$Id, [string[]]$ExpectedErrors, $Fixture) {
+        $report = Get-GunFixtureHoverReport -Request $Fixture.Request -Hover $Fixture.Hover -Events $Fixture.Events -Cases $null
+        $actual = @($report.errors | ForEach-Object { [string]$_ })
+        return [pscustomobject][ordered]@{
+            id = $Id; errors = $actual; expectedErrors = $ExpectedErrors;
+            windowAttributed = $report.receiverSfxWindowAttributedRows;
+            windowUnknown = $report.receiverSfxWindowUnknownRows;
+            windowGeneric = $report.receiverSfxWindowGenericRows;
+            baselineAttributed = $report.receiverSfxBaselineAttributedRows;
+            ownerPositiveControl = $report.ownerSfxPositiveControl;
+            tokens = @($report.hoverIdentityTokens);
+            pass = ((($actual -join ',') -ceq ($ExpectedErrors -join ',')))
+        }
+    }
+    $genericWindow = @(
+        (New-HoverControlRow @{utcTicks=$inWindow; kind='wwise-post';
+            detail='event=Play_CHR_metalBullet_step_01 emitter=EtgmAudio_1_4#-11 playingId=1; API return'}),
+        (New-HoverControlRow @{utcTicks=$inWindow + 100000; kind='wwise-post';
+            detail='event=Play_WPN_gun_shot_01 emitter=EtgmAudioUp_1_2#-12 playingId=2; API return'}))
+    $attributedWwise = @((New-HoverControlRow @{utcTicks=$inWindow; kind='wwise-post';
+        detail='event=Play_WPN_looper_shot_01 emitter=HoveringGun(Clone)#-1 playingId=3; API return'}))
+    $controls = [Collections.Generic.List[object]]::new()
+    $controls.Add((New-HoverControlCase 'C1-generic-only-window' @() (New-HoverControlFixture 'A' $genericWindow @())))
+    $controls.Add((New-HoverControlCase 'C2-attributed-wwise' @('HOVER_RECEIVER_SFX_WINDOW') (New-HoverControlFixture 'A' $attributedWwise @())))
+    $controls.Add((New-HoverControlCase 'C3-attributed-vfx-attach' @('HOVER_RECEIVER_SFX_WINDOW') (New-HoverControlFixture 'A' @(
+        (New-HoverControlRow @{utcTicks=$inWindow; kind='native-vfx-pool';
+            detail='SpawnAtPosition pool=VFX_Synergy_Poof_001 args=(1.0, 2.0, 3.0);0;EtgmHoverGun_1_7;(0.0, 0.0);(0.0, 0.0);-0.05;True;;;False exception=none'})) @())))
+    $controls.Add((New-HoverControlCase 'C4-attributed-vfx-poof' @('HOVER_RECEIVER_SFX_WINDOW') (New-HoverControlFixture 'A' @(
+        (New-HoverControlRow @{utcTicks=$inWindow; kind='native-vfx-pool';
+            detail='SpawnAtPosition pool=Global VFX/VFX_Synergy_Poof_001 args=(1.0, 2.0, 3.0);0;UnknownAttach#-9;(0.0, 0.0);(0.0, 0.0);-0.05;True;;;False exception=none'})) @())))
+    $controls.Add((New-HoverControlCase 'C5-receiver-native-hover' @('HOVER_RECEIVER_NATIVE_EVENTS') (New-HoverControlFixture 'A' @(
+        (New-HoverControlRow @{utcTicks=$inWindow; kind='native-hover-init'; detail='controller=HoveringGun(Clone)#-9 targetGunId=16'})) @())))
+    $controls.Add((New-HoverControlCase 'C6-owner-b-mirror-wwise' @('HOVER_RECEIVER_SFX_WINDOW') (New-HoverControlFixture 'B' $attributedWwise @())))
+    $controls.Add((New-HoverControlCase 'C7-generic-receiver-owner-attributed' @() (New-HoverControlFixture 'A' $genericWindow @(
+        (New-HoverControlRow @{utcTicks=$inWindow; kind='wwise-post';
+            detail='event=Play_WPN_looper_shot_01 emitter=HoveringGun(Clone)#-1 playingId=4; API return'}),
+        (New-HoverControlRow @{utcTicks=$t0 + 4000000; kind='native-hover-input';
+            detail='controller=0/identity=CAB-00000000000000000000000000000000:123/fireType=ON_RELOAD/count=1/duration=-1'})))))
+    $controls.Add((New-HoverControlCase 'C8-unknown-single-side' @('HOVER_RECEIVER_SFX_WINDOW') (New-HoverControlFixture 'A' @(
+        (New-HoverControlRow @{utcTicks=$inWindow; kind='wwise-post';
+            detail='event=Play_WPN_looper_shot_01 emitter=UnknownGun(Clone)#-7 playingId=5; API return'}),
+        (New-HoverControlRow @{utcTicks=$inWindow + 100000; kind='native-vfx-pool';
+            detail='SpawnAtPosition pool=WeirdPool_01 args=(1.0, 2.0, 3.0);0;EtgmRemoteGunMuzzle#-3;(0.0, 0.0);(0.0, 0.0);-0.05;True;;;False exception=none'})) @())))
+    $controls.Add((New-HoverControlCase 'C9-window-and-baseline-attributed' @('HOVER_RECEIVER_SFX_WINDOW') (New-HoverControlFixture 'A' @(
+        (New-HoverControlRow @{utcTicks=$inWindow; kind='wwise-post';
+            detail='event=Play_WPN_looper_shot_01 emitter=HoveringGun(Clone)#-1 playingId=6; API return'}),
+        (New-HoverControlRow @{utcTicks=$inBaseline; kind='wwise-post';
+            detail='event=Play_WPN_looper_shot_01 emitter=HoveringGun(Clone)#-1 playingId=7; API return'})) @())))
+    return @($controls.ToArray())
+}
+$hoverControls = @(Invoke-GunFixtureHoverVerdictControls)
+Check ($hoverControls.Count -eq 9) 'hover verdict controls count'
+foreach ($control in $hoverControls) {
+    Check ((@($control.errors | Sort-Object) -join ',') -ceq (@($control.expectedErrors | Sort-Object) -join ',')) ('hover verdict ' + $control.id)
+    Check ($control.pass) ('hover verdict ' + $control.id + ' pass flag')
+}
+$hoverC1 = @($hoverControls | Where-Object id -CEQ 'C1-generic-only-window')[0]
+Check ($hoverC1.windowAttributed -eq 0 -and $hoverC1.windowUnknown -eq 0 -and $hoverC1.windowGeneric -eq 2) 'hover verdict C1 generic-only counts'
+$hoverC5 = @($hoverControls | Where-Object id -CEQ 'C5-receiver-native-hover')[0]
+Check ($hoverC5.windowAttributed -eq 0 -and $hoverC5.windowUnknown -eq 0) 'hover verdict C5 native-hover stays native error'
+$hoverC7 = @($hoverControls | Where-Object id -CEQ 'C7-generic-receiver-owner-attributed')[0]
+Check ($hoverC7.ownerPositiveControl -ceq 'observed') 'hover verdict C7 owner token positive control observed'
+Check (@($hoverC7.tokens) -contains 'HoveringGun(Clone)') 'hover verdict C7 dynamic controller token'
+Check (@($hoverC7.tokens | Where-Object { [string]$_ -match 'identity=|fireType=|controller=|^0$' }).Count -eq 0) 'hover verdict C7 no sampler junk tokens'
+$hoverC8 = @($hoverControls | Where-Object id -CEQ 'C8-unknown-single-side')[0]
+Check ($hoverC8.windowUnknown -eq 2 -and $hoverC8.windowAttributed -eq 0) 'hover verdict C8 unknown fail-closed'
+$hoverC9 = @($hoverControls | Where-Object id -CEQ 'C9-window-and-baseline-attributed')[0]
+Check ($hoverC9.windowAttributed -eq 1 -and $hoverC9.baselineAttributed -eq 1) 'hover verdict C9 zero-window differential hole'
 $parseErrors = @()
 foreach ($file in @($runner,$analysis,$PSCommandPath)) {
     $tokens = $null
