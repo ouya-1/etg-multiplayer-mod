@@ -1034,8 +1034,51 @@ if ($request.caseId -like 'gun-sync/hover-*' -and $request.observation -ceq 'fun
     $hoverReport = Get-GunFixtureHoverReport -Request $request -Hover $allHover -Events $allEvents -Cases $catalog
     $errors += @($hoverReport.errors)
 }
-# #250 T-6：audio-player-impact 专用报告。只读 [impact-audio] 诊断行 + 现有帧样本；
-# 缺证显式 error/UNCOVERED，不用 report-only 或 tile 顶替；既有 checks/字段不改。
+# #250 T-6：audio-player-impact 专用报告。只读 [impact-audio] 周期诊断行 + fixture 只读
+# impact-audio-probe 行（产品计数采样时点补正）+ 现有帧样本；缺证显式 error/UNCOVERED，
+# 不用 report-only 或 tile 顶替；既有 checks/字段不改。
+function Get-GunFixtureImpactProbe {
+    param($RunDirectory)
+    $result = @{}
+    foreach ($role in @('A','B')) {
+        $probe = @{ ownerRows = 0; replayRows = 0; ownerCaptured = $null; ownerSent = $null;
+            recv = $null; played = $null }
+        $path = Join-Path $RunDirectory ($role + '\gun-events.tsv')
+        if (Test-Path -LiteralPath $path) {
+            foreach ($line in @(Select-String -LiteralPath $path -Pattern '\timpact-audio-probe\t' |
+                ForEach-Object { [string]$_.Line })) {
+                $detail = [string](($line -split "`t")[-1])
+                $values = @{}
+                foreach ($m in [regex]::Matches($detail, '([A-Za-z][A-Za-z0-9_]*)=([^ ]+)')) {
+                    $values[$m.Groups[1].Value] = $m.Groups[2].Value
+                }
+                if (-not $values.ContainsKey('captured')) { continue }
+                $emitter = if ($values.ContainsKey('emitter')) { [string]$values['emitter'] } else { '' }
+                if ($emitter.StartsWith('EtgmImpactAudio_')) {
+                    $probe.replayRows++
+                    $probe.recv = Get-GunFixtureProbeMax $probe.recv $values['recv']
+                    $probe.played = Get-GunFixtureProbeMax $probe.played $values['played']
+                }
+                else {
+                    $probe.ownerRows++
+                    $probe.ownerCaptured = Get-GunFixtureProbeMax $probe.ownerCaptured $values['captured']
+                    $probe.ownerSent = Get-GunFixtureProbeMax $probe.ownerSent $values['sent']
+                }
+            }
+        }
+        $result[$role] = $probe
+    }
+    return $result
+}
+
+function Get-GunFixtureProbeMax {
+    param($Current, $Value)
+    if ($null -eq $Value) { return $Current }
+    $parsed = 0.0
+    if (-not [double]::TryParse([string]$Value, [ref]$parsed)) { return $Current }
+    if ($null -eq $Current -or $parsed -gt [double]$Current) { return $parsed }
+    return $Current
+}
 function Get-GunFixtureImpactAudioReport {
     param($RunDirectory, $Request, [hashtable]$Frames, [object[]]$Receipts)
     $errors = [Collections.Generic.List[string]]::new()
@@ -1058,6 +1101,29 @@ function Get-GunFixtureImpactAudioReport {
         $parsed[$role] = $values
     }
     if ($parsed.Count -ne 2) { $errors.Add('IMPACT_AUDIO_TWO_PEER_DIAG_REQUIRED') }
+    # fixture 只读探针补正周期诊断的采样时点：owner 行给出 captured/sent，receiver 回放
+    # emitter（EtgmImpactAudio_*）行给出 recv/played；无探针行时保持旧 [impact-audio] 口径。
+    $probe = Get-GunFixtureImpactProbe -RunDirectory $RunDirectory
+    $probeOwner = [string]$Request.ownerRole
+    $probeOther = if ($probeOwner -ceq 'A') { 'B' } else { 'A' }
+    if ($probe.ContainsKey($probeOwner) -and $probe[$probeOwner].ownerRows -gt 0) {
+        if (-not $parsed.ContainsKey($probeOwner)) { $parsed[$probeOwner] = @{} }
+        if ($null -ne $probe[$probeOwner].ownerCaptured) {
+            $parsed[$probeOwner]['captured'] = [string]$probe[$probeOwner].ownerCaptured
+        }
+        if ($null -ne $probe[$probeOwner].ownerSent) {
+            $parsed[$probeOwner]['sent'] = [string]$probe[$probeOwner].ownerSent
+        }
+    }
+    if ($probe.ContainsKey($probeOther) -and $probe[$probeOther].replayRows -gt 0) {
+        if (-not $parsed.ContainsKey($probeOther)) { $parsed[$probeOther] = @{} }
+        if ($null -ne $probe[$probeOther].recv) {
+            $parsed[$probeOther]['recv'] = [string]$probe[$probeOther].recv
+        }
+        if ($null -ne $probe[$probeOther].played) {
+            $parsed[$probeOther]['played'] = [string]$probe[$probeOther].played
+        }
+    }
     $keys = @('captured','sent','recv','played','bytes','packets','queueFull','stale','capacity','dup','outOfOrder','oldBinding','ownSlot','nameRejected','ownerRejected','originRejects','streamEvicted','ordinalExhausted','captureFailures','frameDrops','pumpOverflow','notConnected','wouldBlock','sendFailed','emitterPoolExhausted','playFailures')
     $totals = @{}
     foreach ($key in $keys) {
@@ -1091,6 +1157,16 @@ function Get-GunFixtureImpactAudioReport {
             if ([double]$parsed[$owner]['played'] -gt 0) { $errors.Add('IMPACT_OWNER_REPLAYED') }
         }
         if ($parsed.ContainsKey($other) -and [double]$parsed[$other]['played'] -le 0 -and [double]$parsed[$other]['recv'] -le 0) { $errors.Add('NO_RECEIVER_IMPACT_EVIDENCE') }
+        if ($probe.ContainsKey($owner) -and $probe[$owner].replayRows -gt 0) { $errors.Add('IMPACT_OWNER_REPLAYED') }
+    }
+    if ($probe.ContainsKey($owner) -and $probe[$owner].ownerRows -gt 0) {
+        $ownerProbe = $probe[$owner]
+        $otherProbe = if ($probe.ContainsKey($other)) { $probe[$other] } else { @{ recv = 'n/a'; played = 'n/a' } }
+        $probeDetail = 'probe impact-audio rows owner=' + $ownerProbe.ownerRows + ' replay=' + $ownerProbe.replayRows
+        $probeDetail += ' ownerCaptured/Sent=' + $ownerProbe.ownerCaptured + '/' + $ownerProbe.ownerSent
+        $probeDetail += ' receiverRecv/Played=' + $otherProbe.recv + '/' + $otherProbe.played
+        $probeDetail += ' (played observed pre-increment; fixture observation only, no product PASS)'
+        $evidence.Add($probeDetail)
     }
     $receiptDrops = 0; foreach ($receipt in $Receipts) { $receiptDrops += [int]$receipt.observationDrops }
     if ($receiptDrops -gt 0) { $errors.Add('IMPACT_OBSERVATION_DROPS') }

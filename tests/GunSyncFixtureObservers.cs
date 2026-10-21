@@ -298,9 +298,96 @@ public sealed partial class GunSyncFixture
     {
         GunSyncFixture p = instance;
         if (p == null || !p.active || !p.functional) return;
-        try { p.Note("wwise-post", "event=" + __args[0] + " emitter=" + ObjectName(__args[1])
-            + " playingId=" + __result + "; API return, listening review still required"); }
+        try
+        {
+            string eventName = __args[0] as string;
+            string emitterName = ObjectName(__args[1]);
+            p.Note("wwise-post", "event=" + eventName + " emitter=" + emitterName
+                + " playingId=" + __result + "; API return, listening review still required");
+            // #250 只读诊断：仅在 impact 形状事件或产品回放 emitter 上附加一条探针行；
+            // 不改产品、不改变既有 wwise-post 行，不参与 pass/fail。
+            if (eventName != null && (eventName.EndsWith("_impact_01", StringComparison.Ordinal)
+                || emitterName.StartsWith("EtgmImpactAudio_", StringComparison.Ordinal)))
+                p.Note("impact-audio-probe", ImpactAudioProbe(eventName, __args[1] as GameObject));
+        }
         catch (Exception) { p.observationDrops++; }
+    }
+
+    private static string ImpactAudioProbe(string eventName, GameObject emitter)
+    {
+        List<string> parts = new List<string>();
+        parts.Add("event=" + eventName);
+        parts.Add("emitter=" + ObjectName(emitter));
+        if (emitter != null)
+        {
+            Component[] components = emitter.GetComponents(typeof(Component)) as Component[];
+            List<string> names = new List<string>();
+            if (components != null)
+                for (int i = 0; i < components.Length && i < 8; i++)
+                    if (components[i] != null) names.Add(components[i].GetType().Name);
+            parts.Add("components=" + (names.Count == 0 ? "none" : String.Join(",", names.ToArray())));
+            Projectile projectile = emitter.GetComponent<Projectile>();
+            parts.Add("projectile=" + (projectile == null ? "null" : "present"));
+            object owner = projectile == null ? null : projectile.Owner;
+            object primary = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+            parts.Add("ownerType=" + (owner == null ? "null" : owner.GetType().Name)
+                + " primary=" + (primary == null ? "null" : "present")
+                + " ownerIsPrimary=" + (owner != null && primary != null && object.ReferenceEquals(owner, primary)));
+        }
+        try
+        {
+            MethodInfo post = AccessTools.Method(typeof(AkSoundEngine), "PostEvent",
+                new Type[] { typeof(string), typeof(GameObject) });
+            Patches patches = post == null ? null : Harmony.GetPatchInfo(post);
+            if (patches == null) parts.Add("patch=none");
+            else
+            {
+                parts.Add("patchOwners=" + (patches.Owners == null || patches.Owners.Count == 0
+                    ? "none" : String.Join(",", new List<string>(patches.Owners).ToArray())));
+                List<string> prefixNames = new List<string>();
+                if (patches.Prefixes != null)
+                    foreach (Patch patch in patches.Prefixes)
+                        if (patch != null && patch.PatchMethod != null)
+                            prefixNames.Add(patch.owner + ":" + patch.PatchMethod.DeclaringType.Name + "." + patch.PatchMethod.Name);
+                parts.Add("patchPrefixes=" + (prefixNames.Count == 0 ? "none" : String.Join(",", prefixNames.ToArray())));
+            }
+        }
+        catch (Exception e) { parts.Add("patchProbeError=" + e.GetType().Name); }
+        Type product = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
+        if (product == null) parts.Add("product=missing");
+        else
+        {
+            FieldInfo instanceField = product.GetField("Instance",
+                BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            object plugin = instanceField == null ? null : instanceField.GetValue(null);
+            parts.Add("plugin=" + (plugin == null ? "null" : "present"));
+            parts.Add("hooksReady=" + ReadProbeValue(product, plugin, "playerImpactHooksReady")
+                + " captureReady=" + ReadProbeValue(product, plugin, "playerImpactCaptureReady"));
+            parts.Add("captured=" + ReadProbeValue(product, plugin, "playerImpactCaptured")
+                + " sent=" + ReadProbeValue(product, plugin, "playerImpactSent")
+                + " recv=" + ReadProbeValue(product, plugin, "playerImpactRecv")
+                + " played=" + ReadProbeValue(product, plugin, "playerImpactPlayed")
+                + " sendTicks=" + ReadProbeValue(product, plugin, "playerImpactSendTicks")
+                + " captureTicks=" + ReadProbeValue(product, plugin, "playerImpactCaptureTicks")
+                + " sendFailures=" + ReadProbeValue(product, plugin, "playerImpactSendFailed")
+                + " nameRejected=" + ReadProbeValue(product, plugin, "playerImpactNameRejected")
+                + " ownerRejected=" + ReadProbeValue(product, plugin, "playerImpactOwnerRejected")
+                + " captureFailures=" + ReadProbeValue(product, plugin, "playerImpactCaptureFailures"));
+        }
+        return String.Join(" ", parts.ToArray());
+    }
+
+    private static string ReadProbeValue(Type product, object plugin, string name)
+    {
+        try
+        {
+            FieldInfo field = product.GetField(name,
+                BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (field == null) return "missing";
+            object value = field.GetValue(field.IsStatic ? null : plugin);
+            return value == null ? "null" : Convert.ToString(value, CultureInfo.InvariantCulture);
+        }
+        catch (Exception e) { return "error:" + e.GetType().Name; }
     }
 
     public static void ObserveSwitch(object[] __args)
