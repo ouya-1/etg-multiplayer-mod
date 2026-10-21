@@ -144,6 +144,8 @@ namespace EtgMultiplayer
         private byte mySlot = 1;
         private int myFloor=1, hostFloorCounter=1;
         private uint localOriginBinding=88, sessionEpoch=1;
+        // #226/07352da：产品同伴包头改走 LocalOriginBinding()，本夹具补 client 语义 stand-in；#260 解除 133 门后暴露。
+        private uint LocalOriginBinding() { return localOriginBinding; }
         private Guid wireSessionId=Guid.NewGuid();
         private PeerHandle manualPeer;
         private readonly Dictionary<int,Peer> remotePlayers = new Dictionary<int,Peer>();

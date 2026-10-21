@@ -507,7 +507,7 @@ namespace EtgMultiplayer
                 Require(packet != null, "model creation produced no frame");
                 Require(packet.Length == PlayerShotHeaderSize + PlayerShotRecordSize, "frame length=" + packet.Length);
                 Require(packet[4] == MsgPlayerShots && packet[5] == 1 && packet[6] == 1, "frame header type/slot/count");
-                Require(packet[7] == ProtocolRevision && packet[7] == 137, "revision byte=" + packet[7]);
+                Require(packet[7] == ProtocolRevision, "revision byte=" + packet[7]);
                 Require(BitConverter.ToUInt32(packet, 8) != 0, "sequence zero");
                 Require(BitConverter.ToInt32(packet, 12) == 4, "floor");
                 Require(BitConverter.ToUInt32(packet, 16) == 11, "binding");
@@ -522,10 +522,10 @@ namespace EtgMultiplayer
                 Require(Math.Abs(BitConverter.ToSingle(packet, o + 24) - 10f) < 0.001f, "record velocity");
                 Require(Math.Abs(BitConverter.ToSingle(packet, o + 44) - 0f) < 0.001f, "record height");
                 Require(IsCompletePlayerShotPacket(packet, false), "complete gate rejected the product frame");
-                byte[] mutated = (byte[])packet.Clone(); mutated[7] = 136;
-                Require(!IsCompletePlayerShotPacket(mutated, false), "revision 136 accepted");
-                mutated[7] = 138;
-                Require(!IsCompletePlayerShotPacket(mutated, false), "revision 138 accepted");
+                byte[] mutated = (byte[])packet.Clone(); mutated[7] = (byte)(ProtocolRevision - 1);
+                Require(!IsCompletePlayerShotPacket(mutated, false), "previous revision accepted");
+                mutated[7] = (byte)(ProtocolRevision + 1);
+                Require(!IsCompletePlayerShotPacket(mutated, false), "next revision accepted");
                 mutated[7] = ProtocolRevision;
                 byte[] oversized = new byte[PlayerShotHeaderSize + 21 * PlayerShotRecordSize];
                 Array.Copy(packet, oversized, packet.Length); oversized[6] = 21;

@@ -15,6 +15,13 @@ public static class R13ContractTests
     private static int failures;
     private static readonly List<string> lines = new List<string>();
 
+    // 协议版本单一来源：本夹具不写当前值。runner 在编译前从 src/EtgMultiplayerProtocol.cs 读出
+    // WireProtocol.Revision，并把锚点里的惰性数字整段替换为真源值；上一代由编译期常量派生，
+    // 不引入第二处硬编码。整文件直接喂 csc（docs/lobby-v1/review-tests/run_review.ps1:16/45）时
+    // 惰性值 133 即历史语义。
+    private const int CurrentProtocol = /*REVISION*/133;
+    private const int PreviousProtocol = CurrentProtocol - 1;
+
     private static void Check(bool ok, string what)
     {
         lines.Add((ok ? "PASS " : "FAIL ") + what);
@@ -193,27 +200,27 @@ public static class R13ContractTests
             "cancel: no host session can start from a stale callback");
 
         // ---- S-04：metadata 校验（协议/资产/内容白名单）----------------
-        // 协议号取**当前真实的一对**：133 是本候选的 revision（`src/EtgMultiplayerProtocol.cs`
-        // `public const byte Revision`），132 是上一代。会话侧与 metadata 侧都必须显式写出，
-        // 否则这条控制只是在比两个历史占位号，冒充"当前版本准入已验"。
+        // CurrentProtocol/PreviousProtocol 由类顶部唯一锚点注入值派生（上一代=当前-1）；
+        // 会话侧与 metadata 侧都必须显式写出，否则这条控制只是在比两个历史占位号，
+        // 冒充"当前版本准入已验"。
         SteamLobbySession joiner = new SteamLobbySession(true);
         int joinGen = joiner.BeginJoinLobby("109775241000000001");
         SteamLobbyDecision decision = joiner.HandleLobbyEnter(joinGen, true, "109775241000000001",
-            GoodMetadata(133, 5), 2, 133, 5, "A1B2C3D4", SteamTransportCapabilities.Sockets);
+            GoodMetadata(CurrentProtocol, 5), 2, CurrentProtocol, 5, "A1B2C3D4", SteamTransportCapabilities.Sockets);
         Check(decision.OpenTransport && joiner.Phase == SteamLobbyPhase.OpeningTransport,
-            "join: the current protocol (133) and matching metadata open the transport");
+            "join: the current protocol (" + CurrentProtocol + ") and matching metadata open the transport");
 
         SteamLobbySession wrongProtocol = new SteamLobbySession(true);
         int wpGen = wrongProtocol.BeginJoinLobby("109775241000000001");
         SteamLobbyDecision wp = wrongProtocol.HandleLobbyEnter(wpGen, true, "109775241000000001",
-            GoodMetadata(132, 5), 2, 133, 5, "A1B2C3D4", SteamTransportCapabilities.Sockets);
+            GoodMetadata(PreviousProtocol, 5), 2, CurrentProtocol, 5, "A1B2C3D4", SteamTransportCapabilities.Sockets);
         Check(!wp.OpenTransport && wp.ReleaseHalfBuilt && wrongProtocol.MetadataRejected == 1,
-            "join: a 132 peer is refused by a 133 session and releases the half-built state");
+            "join: a " + PreviousProtocol + " peer is refused by a " + CurrentProtocol + " session and releases the half-built state");
 
         SteamLobbySession wrongAssets = new SteamLobbySession(true);
         int waGen = wrongAssets.BeginJoinLobby("109775241000000001");
         SteamLobbyDecision wa = wrongAssets.HandleLobbyEnter(waGen, true, "109775241000000001",
-            GoodMetadata(133, 5), 2, 133, 4, "A1B2C3D4", SteamTransportCapabilities.Sockets);
+            GoodMetadata(CurrentProtocol, 5), 2, CurrentProtocol, 4, "A1B2C3D4", SteamTransportCapabilities.Sockets);
         Check(!wa.OpenTransport && wrongAssets.MetadataRejected == 1,
             "join: a recovery revision mismatch is refused");
 

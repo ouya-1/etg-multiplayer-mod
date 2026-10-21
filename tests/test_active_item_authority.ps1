@@ -87,6 +87,10 @@ $mutations = @()
 $failure = $null
 $result = $null
 $resultWrite = [ordered]@{ ok = $false; error = '未写入' }
+$fixtureRevisionAudit = $null
+$generatedBefore = @()
+$fixtureToCompile = $null
+$generationFence = $null
 $rootCreated = $false
 $cleanup = [ordered]@{
     status = 'PENDING'; root = $null; root_planned = $null; deletedBytes = 0; afterBytes = $null
@@ -767,7 +771,10 @@ try {
             resultExecuted = if ($productText -match 'const byte ActiveItemResultExecuted = (\d+)') { [int]$Matches[1] } else { -1 }
             magic = if ($modText -match 'const uint Magic = (0x[0-9A-Fa-f]+)') { $Matches[1] } else { 'MISSING' }
             protocolRevision = if ($protocolText -match 'Revision = (\d+)') { [int]$Matches[1] } else { -1 }
-            fixtureRevision = if ($fixtureText -match 'const byte ProtocolRevision = (\d+)') { [int]$Matches[1] } else { -1 }
+            # #260: fixture 不再写当前值；锚点计数/令牌与注入后值都由下面的注入块补齐（$pins 只存标量）。
+            revisionAnchorCount = ([regex]::Matches($fixtureText, '/\*REVISION\*/\d+')).Count
+            revisionAnchorToken = ''
+            fixtureRevision = -1
             revisionComesFromWireProtocol = [bool]($identityText -match 'const byte ProtocolRevision = WireProtocol\.Revision')
             # The ownership check itself: the client must only retire a pending request when the answer
             # names this process's own slot (the initiator byte, packet[25]).
@@ -870,6 +877,37 @@ try {
             applicationResultGatesConfirmation = [bool]($memberText -match 'if \(!ApplyHealOnThisProcess\(' -and
                 $memberText -match 'activeItemPresentationFailed\+\+')
         }
+        # ---- #260 ProtocolRevision single source: inject the real revision into a derived fixture -------
+        # 顺序 fail-closed：读 pins -> 只在锚恰 1 时生成派生副本（回读+round-trip）-> $fixtureToCompile
+        # （异常为 $null）-> 下面的 pinProblems -> :924 WIRE_PIN -> 编译只用 $fixtureToCompile。
+        $revisionFixture = $null
+        if ($pins.revisionAnchorCount -eq 1 -and $pins.protocolRevision -gt 0) {
+            $anchorMatches = @([regex]::Matches($fixtureText, '/\*REVISION\*/\d+'))
+            $anchorToken = $anchorMatches[0].Value
+            $pins.revisionAnchorToken = $anchorToken
+            $rewrittenFixtureText = $fixtureText.Replace($anchorToken, [string]$pins.protocolRevision)
+            $revisionFixture = Join-Path $buildRoot 'ActiveItemAuthorityTests.revision.cs'
+            $utf8 = New-Object Text.UTF8Encoding($false)
+            $expectedBytes = $utf8.GetBytes($rewrittenFixtureText)
+            [IO.File]::WriteAllText($revisionFixture, $rewrittenFixtureText, $utf8)
+            $actualBytes = [IO.File]::ReadAllBytes($revisionFixture)
+            if ($actualBytes.Length -ne $expectedBytes.Length) { throw 'REVISION_FIXTURE: injected fixture read-back length mismatch' }
+            for ($i = 0; $i -lt $expectedBytes.Length; $i++) {
+                if ($actualBytes[$i] -ne $expectedBytes[$i]) { throw ('REVISION_FIXTURE: injected fixture read-back mismatch at byte ' + $i) }
+            }
+            $roundTrip = $rewrittenFixtureText.Replace('const byte ProtocolRevision = ' + $pins.protocolRevision + ';',
+                'const byte ProtocolRevision = ' + $anchorToken + ';')
+            if ($roundTrip -cne $fixtureText) { throw 'REVISION_FIXTURE: revision rewrite round-trip is not byte-identical to the live fixture' }
+            $pins.fixtureRevision = if ($rewrittenFixtureText -match 'const byte ProtocolRevision = (\d+)') { [int]$Matches[1] } else { -1 }
+            $fixtureRevisionAudit = [ordered]@{
+                live = (Identity $fixture); anchorCount = 1; revision = $pins.protocolRevision
+                roundTripExact = $true; rewrittenPath = $revisionFixture; rewritten = (Identity $revisionFixture)
+            }
+            $pins.fixtureRevisionAudit = $fixtureRevisionAudit
+            $generatedBefore = @(Identity $revisionFixture)
+        }
+        # 锚异常时绝不回退编译 live fixture（其占位值会以错误 pin 编译）：$fixtureToCompile 保持 $null。
+        $fixtureToCompile = if ($null -ne $revisionFixture) { $revisionFixture } else { $null }
         $pinProblems = @()
         if ($pins.msgActiveItemUsed -ne '0x5E') { $pinProblems += 'MsgActiveItemUsed' }
         if ($pins.msgActiveItemUse -ne '0x5B') { $pinProblems += 'MsgActiveItemUse' }
@@ -881,6 +919,9 @@ try {
         if ($pins.magic -ne '0x4D475445') { $pinProblems += 'Magic' }
         if ($pins.fixtureRevision -ne $pins.protocolRevision) { $pinProblems += 'ProtocolRevision' }
         if (-not $pins.revisionComesFromWireProtocol) { $pinProblems += 'ProtocolRevision-source' }
+        if ($pins.revisionAnchorCount -ne 1) { $pinProblems += 'ProtocolRevision-anchor' }
+        if ($null -eq $pins.fixtureRevisionAudit) { $pinProblems += 'ProtocolRevision-rewrite-missing' }
+        if ($null -ne $pins.fixtureRevisionAudit -and -not $pins.fixtureRevisionAudit.roundTripExact) { $pinProblems += 'ProtocolRevision-rewrite-exact' }
         if (-not $pins.ownerSlotIsWrittenFromTheActivationSlot) { $pinProblems += 'packet[25]-writer' }
         if (-not $pins.fixtureDrivesRealSend) { $pinProblems += 'fixture-real-send' }
         if (-not $pins.fixtureDrivesRealTick) { $pinProblems += 'fixture-real-tick' }
@@ -926,9 +967,11 @@ try {
 
         # ---- one build of one member tree -----------------------------------------------------
         function Build-And-Run([string]$name, [string]$memberFile) {
+            # 双保险：注入失败时绝不拿 live fixture（占位值）兜底编译。
+            if ($null -eq $fixtureToCompile) { throw 'REVISION_FIXTURE: no injected fixture copy to compile' }
             $exe = Join-Path $buildRoot ($name + '.exe')
             $arguments = @('-nologo', '-noconfig', '-utf8output', '-langversion:5', '-optimize+',
-                "-out:$exe", "-r:$systemDll", "-r:$coreDll", $memberFile, $fixture)
+                "-out:$exe", "-r:$systemDll", "-r:$coreDll", $memberFile, $fixtureToCompile)
             $log = @(& $compiler @arguments 2>&1 | ForEach-Object { "$_" })
             $compileExit = $LASTEXITCODE
             Write-NewTextFile (Join-Path $out ($name + '.compile.log')) $log
@@ -1119,7 +1162,7 @@ finally {
     # ---- source identity fence (independent guarantee #1) ------------------------------------
     try {
         if ($identityBefore.Count -eq 0) {
-            $inputFence = [ordered]@{ stable = $false; drifted = @('identity-before-was-never-captured'); after = @() }
+            $inputFence = [ordered]@{ stable = $false; drifted = @('identity-before-was-never-captured'); after = @(); generated = $null }
         } else {
             $identityAfter = @($inputPaths | ForEach-Object { Identity $_ })
             $drifted = @()
@@ -1128,9 +1171,17 @@ finally {
                     $identityBefore[$i].size -ne $identityAfter[$i].size -or
                     $identityBefore[$i].readable -ne $identityAfter[$i].readable) { $drifted += $identityAfter[$i].path }
             }
-            $inputFence = [ordered]@{ stable = ($drifted.Count -eq 0); drifted = $drifted; after = $identityAfter }
+            # 生成物围栏（派生 revision fixture）：本轮派生副本跑完后仍须与创建时身份一致。
+            $generatedAfter = @($generatedBefore | ForEach-Object { Identity $_.path })
+            for ($i = 0; $i -lt $generatedBefore.Count; $i++) {
+                if ($generatedBefore[$i].sha256 -cne $generatedAfter[$i].sha256 -or
+                    $generatedBefore[$i].size -ne $generatedAfter[$i].size -or
+                    $generatedBefore[$i].readable -ne $generatedAfter[$i].readable) { $drifted += $generatedAfter[$i].path }
+            }
+            $generationFence = [ordered]@{ stable = ($drifted.Count -eq 0); before = $generatedBefore; after = $generatedAfter }
+            $inputFence = [ordered]@{ stable = ($drifted.Count -eq 0); drifted = $drifted; after = $identityAfter; generated = $generationFence }
         }
-    } catch { $inputFence = [ordered]@{ stable = $false; drifted = @('identity-fence-failed'); after = @() } }
+    } catch { $inputFence = [ordered]@{ stable = $false; drifted = @('identity-fence-failed'); after = @(); generated = $null } }
 
     # ---- cleanup of this run's own root, and only of it (independent guarantee #2) ------------
     try {
@@ -1233,7 +1284,8 @@ finally {
             ps = $PSVersionTable.PSVersion.ToString()
             project = $project
             runner = $PSCommandPath
-            inputs = [ordered]@{ before = $identityBefore; fence = $inputFence; unreadable = $unreadableInputs }
+            inputs = [ordered]@{ before = $identityBefore; fence = $inputFence; unreadable = $unreadableInputs
+                generated = $(if ($null -ne $inputFence) { $inputFence.generated } else { $null }) }
             extractor = $extractIdentity
             roslynUsed = $roslynUsed
             pins = $pins

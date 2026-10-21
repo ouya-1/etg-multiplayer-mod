@@ -135,10 +135,24 @@ try {
     $protocolRevision = [int]$protocolMatch.Groups[1].Value
     # 协议源身份同轮保存：将来协议号变了，不得仍冒称"当前版本通过"。
     $protocolIdentity = Get-Identity $protocolPath
+    # R13 动态锚点状态：正常由 gate 填充；gate 在填充前失败时这里也有确定初值供 finally 结果块使用。
+    $r13AnchorMatches = @()
+    $r13AnchorToken = ''
+    $previousRevision = $null
     # 这个 gate 放在**正式执行之前**：先跑完再拒等于白跑一轮，还丢证据。
-    if ($protocolRevision -ne 133) {
-        throw ('The R13 compatibility controls are bound to revision 133, but the fenced source now declares ' + $protocolRevision)
+    # 独立锚点门：R13 夹具不再钉死当前协议号，而是携带唯一锚点，本轮复制进 work 后按真源注入。
+    # 锚缺失/重复或无法派生上一代都是 BLOCKED（不硬编码任何协议号）。
+    $r13RevisionPattern = '/\*REVISION\*/\d+'
+    $r13FixturePath = Join-Path $PSScriptRoot 'R13ContractTests.cs'
+    if (!(Test-Path -LiteralPath $r13FixturePath -PathType Leaf)) { throw "R13 fixture missing: $r13FixturePath" }
+    $r13FixtureSourceText = [IO.File]::ReadAllText($r13FixturePath)
+    $r13AnchorMatches = @([regex]::Matches($r13FixtureSourceText, $r13RevisionPattern))
+    if ($r13AnchorMatches.Count -ne 1) {
+        throw ('The R13 compatibility controls need exactly one revision anchor; observed ' + $r13AnchorMatches.Count)
     }
+    $r13AnchorToken = $r13AnchorMatches[0].Value
+    $previousRevision = $protocolRevision - 1
+    if ($previousRevision -lt 1) { throw ('The protocol revision has no previous generation: ' + $protocolRevision) }
 
     $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
     $extractor = Join-Path $project 'tools\extract_product_members.ps1'
@@ -200,7 +214,7 @@ try {
     Copy-Item -LiteralPath $protocolPath -Destination $work
     Copy-Item -LiteralPath $PSCommandPath -Destination $work
     $fixtureText = [IO.File]::ReadAllText($fixture)
-    # 把 fixture 里钉死的协议号**改写成真实值**，改不动就是 BLOCKED：不能手填一个数就声称验证了 133。
+    # 把 fixture 里钉死的协议号**改写成真实值**，改不动就是 BLOCKED：不能手填一个数就声称验证了当前版本。
     $pinPattern = 'private const byte ProtocolRevision = \d+;'
     if (![regex]::IsMatch($fixtureText, $pinPattern)) { throw "Protocol pin not found in $fixture" }
     $fixtureText = [regex]::Replace($fixtureText, $pinPattern, "private const byte ProtocolRevision = $protocolRevision;")
@@ -484,7 +498,7 @@ try {
         $output += @(Get-Content -LiteralPath (Join-Path $work 'run.log') -ErrorAction SilentlyContinue)
         $output += @(Get-Content -LiteralPath (Join-Path $work 'run.err.log') -ErrorAction SilentlyContinue)
     }
-    # ── R13 兼容补齐：132 对 133 拒绝 + 133 对 133 合法正控 ─────────────────
+    # ── R13 兼容补齐：上一代对当前拒绝 + 当前对当前合法正控（数值由真源注入） ──
     # 独立第二次编译 / 第二次运行，两个 child 都走**同一个**有界助手、进**同一张**登记表。
     # 编译参数显式 `-noconfig` + 显式框架引用：不读任何 rsp，不隐式引入未围栏输入。
     $r13Exe = Join-Path $work 'R13Contracts.exe'
@@ -517,12 +531,38 @@ try {
         if ($b0.sha256 -ne $c.sha256 -or $b0.bytes -ne $c.bytes) {
             throw ('R13 frozen copy does not match its initial fenced identity: ' + $spec.name)
         }
+        $rewrite = $null
+        if ($spec.name -ceq 'R13ContractTests.cs') {
+            $copyText = [IO.File]::ReadAllText($dst)
+            $copyAnchors = @([regex]::Matches($copyText, $r13RevisionPattern))
+            if ($copyAnchors.Count -ne 1) { throw ('R13 revision anchor must appear exactly once in the frozen copy; observed ' + $copyAnchors.Count) }
+            $anchorToken = $copyAnchors[0].Value
+            $rewrittenText = $copyText.Replace($anchorToken, [string]$protocolRevision)
+            $utf8 = New-Object Text.UTF8Encoding($false)
+            $expectedBytes = $utf8.GetBytes($rewrittenText)
+            [IO.File]::WriteAllText($dst, $rewrittenText, $utf8)
+            $actualBytes = [IO.File]::ReadAllBytes($dst)
+            if ($actualBytes.Length -ne $expectedBytes.Length) { throw 'R13 injected frozen copy read-back length mismatch' }
+            for ($i = 0; $i -lt $expectedBytes.Length; $i++) {
+                if ($actualBytes[$i] -ne $expectedBytes[$i]) { throw ('R13 injected frozen copy read-back mismatch at byte ' + $i) }
+            }
+            $roundTrip = $rewrittenText.Replace('private const int CurrentProtocol = ' + $protocolRevision + ';',
+                'private const int CurrentProtocol = ' + $anchorToken + ';')
+            if ($roundTrip -cne $copyText) { throw 'R13 revision rewrite round-trip is not byte-identical to the fenced copy' }
+            # 替换后锚残留必须为 0 —— 证明恰替换一次、没有第二锚。
+            $residualAnchors = @([regex]::Matches($rewrittenText, $r13RevisionPattern)).Count
+            if ($residualAnchors -ne 0) { throw ('R13 revision anchor still present after injection: ' + $residualAnchors) }
+            $c = Get-Identity $dst
+            $rewrite = [pscustomobject]@{ anchor = $anchorToken; replacement = $protocolRevision; sourceBeforeSha = $b0.sha256; expectedBytes = $expectedBytes.Length; residualAnchorCount = 0 }
+        }
         $r13Copies += [pscustomobject]@{
             name       = $spec.name
             fromBefore = $b0      # **最初的** before 身份（查表所得，不是复制后重采样）
-            copy       = $c       # copyBytes / copySHA
+            copy       = $c       # 未改写=copyBytes/copySHA；改写件=注入后重算身份
+            rewrite    = $rewrite
         }
-        $copyProof += ($spec.name + '|' + $c.bytes + '|' + $c.sha256 + '|fromBefore=' + $b0.sha256)
+        $copyProof += ($spec.name + '|' + $c.bytes + '|' + $c.sha256 + '|fromBefore=' + $b0.sha256 +
+            $(if ($null -ne $rewrite) { '|rewrite=' + $rewrite.anchor + '->' + $rewrite.replacement } else { '' }))
     }
     # csc 的输入**只能是副本**，绝不直接喂原文件。
     $r13Sources = @($r13Copies | ForEach-Object { Join-Path $work $_.name })
@@ -566,20 +606,25 @@ try {
         $r13Log = @(Get-Content -LiteralPath $r13LogPath)
         $r13Pass = @($r13Log | Where-Object { $_ -match '^PASS ' }).Count
         $r13FailLines = @($r13Log | Where-Object { $_ -match '^FAIL ' }).Count
-        # 两条 132/133 控制必须**本轮实际输出精确 PASS 标签、各恰 1 条**。
-        $r13Legal132Label = 'PASS join: the current protocol (133) and matching metadata open the transport'
-        $r13Reject131Label = 'PASS join: a 132 peer is refused by a 133 session and releases the half-built state'
+        # 两条当前/上一代控制必须**本轮实际输出精确 PASS 标签、各恰 1 条**（标签按真源拼接）。
+        $r13Legal132Label = 'PASS join: the current protocol (' + $protocolRevision + ') and matching metadata open the transport'
+        $r13Reject131Label = 'PASS join: a ' + $previousRevision + ' peer is refused by a ' + $protocolRevision + ' session and releases the half-built state'
         $r13Legal132 = @($r13Log | Where-Object { $_ -ceq $r13Legal132Label }).Count
         $r13Reject131 = @($r13Log | Where-Object { $_ -ceq $r13Reject131Label }).Count
-        # 源字串证明也在清理前捕获（不许事后读 live 源）。
+        # 源字串证明也在清理前捕获（不许事后读 live 源）：符号形态 + CURRENT 声明==注入值 + 锚残留 0。
         $r13CopyText = [IO.File]::ReadAllText((Join-Path $work 'R13ContractTests.cs'))
-        $r13SourceHasControls = ($r13CopyText -match 'GoodMetadata\(132, 5\), 2, 133, 5') -and
-            ($r13CopyText -match 'GoodMetadata\(133, 5\), 2, 133, 5')
-        # 副本冻结证明：跑完后仍比**同一份最初 before 身份**（不是复制后重采样的值）。
+        $r13SourceHasControls =
+            ($r13CopyText -match ('private const int CurrentProtocol = ' + $protocolRevision + ';')) -and
+            ($r13CopyText -match 'private const int PreviousProtocol = CurrentProtocol - 1;') -and
+            ($r13CopyText -match 'GoodMetadata\(CurrentProtocol, 5\), 2, CurrentProtocol, 5') -and
+            ($r13CopyText -match 'GoodMetadata\(PreviousProtocol, 5\), 2, CurrentProtocol, 5') -and
+            (@([regex]::Matches($r13CopyText, $r13RevisionPattern)).Count -eq 0)
+        # 副本冻结证明：未改写的 3 份==最初 before 身份；改写的 1 份==本轮注入后重算身份。
         foreach ($c in $r13Copies) {
             $now = Get-Identity (Join-Path $work $c.name)
-            if ($now.sha256 -ne $c.fromBefore.sha256 -or $now.bytes -ne $c.fromBefore.bytes) {
-                throw ('R13 frozen copy drifted from its initial fenced identity: ' + $c.name)
+            $expectedIdentity = if ($null -ne $c.rewrite) { $c.copy } else { $c.fromBefore }
+            if ($now.sha256 -ne $expectedIdentity.sha256 -or $now.bytes -ne $expectedIdentity.bytes) {
+                throw ('R13 frozen copy drifted from its registered identity: ' + $c.name)
             }
         }
         foreach ($line in $output) {
@@ -710,6 +755,10 @@ try {
             r13CompileExit=$r13CompileExit
             r13Exit=$r13Exit
             r13ProtocolRevision=$protocolRevision
+            r13PreviousProtocolRevision=$previousRevision
+            r13RevisionAnchor=$r13AnchorToken
+            r13SourceAnchorCount=@($r13AnchorMatches).Count
+            r13ResidualAnchorCount=0
             r13ProtocolSha=$protocolIdentity.sha256
             # 清理前快照的日志身份与两条目标标签计数。
             r13LogBytes=$r13LogBytes
@@ -727,6 +776,9 @@ try {
                     copyPath       = $_.copy.path
                     copyBytes      = $_.copy.bytes
                     copySha256     = $_.copy.sha256
+                    rewriteAnchor  = $(if ($null -ne $_.rewrite) { $_.rewrite.anchor } else { $null })
+                    rewriteReplacement = $(if ($null -ne $_.rewrite) { $_.rewrite.replacement } else { $null })
+                    rewriteCount   = $(if ($null -ne $_.rewrite) { 1 } else { 0 })
                 }
             })
             r13Sources=@($r13Names)
@@ -816,16 +868,16 @@ if (($r13Pass + $r13FailLines) -le 0) { throw 'The R13 suite reported no checks;
 if ($r13FailLines -ne $r13Reported) {
     throw ('R13 snapshot has ' + $r13FailLines + ' FAIL lines but its summary reported ' + $r13Reported)
 }
-# 两条 132/133 控制：必须本轮**实际输出**精确 PASS 标签，各恰 1 条。
+# 两条当前/上一代控制：必须本轮**实际输出**精确 PASS 标签，各恰 1 条。
 if ($r13Legal132 -ne 1) {
-    throw ('The 133-vs-133 legal control must emit exactly one PASS label; observed ' + $r13Legal132)
+    throw ('The current-vs-current legal control (' + $protocolRevision + ') must emit exactly one PASS label; observed ' + $r13Legal132)
 }
 if ($r13Reject131 -ne 1) {
-    throw ('The 132-vs-133 rejection control must emit exactly one PASS label; observed ' + $r13Reject131)
+    throw ('The previous-vs-current rejection control (' + $previousRevision + '-vs-' + $protocolRevision + ') must emit exactly one PASS label; observed ' + $r13Reject131)
 }
 # 源字串证明读的是**本轮冻结副本**在清理前捕获的文本，不是 live 源。
 if (-not $r13SourceHasControls) {
-    throw 'Both 132/133 controls must be present in this round frozen copy of R13ContractTests.cs'
+    throw 'Both injected revision controls must be present in this round frozen copy of R13ContractTests.cs'
 }
 if (@($r13Copies).Count -ne 4) {
     throw ('Expected four frozen R13 copies with before/copy identity; observed ' + @($r13Copies).Count)

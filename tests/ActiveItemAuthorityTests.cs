@@ -329,7 +329,9 @@ namespace EtgMultiplayer
         // to 133).
         // #246: protocol Revision 135 (hybrid source clock; 0x77 header 24B / 0x30 header 16B).
         // #247: Revision 137 (hybrid-player-linear; 0x77 cadence/continuation semantics, wire shape unchanged).
-        private const byte ProtocolRevision = 137;
+        // #260: 不写当前值——runner 编译前从 src/EtgMultiplayerProtocol.cs 读真源 Revision，并整段替换
+        // 下面唯一锚点；锚缺失/重复/改写不精确/副本 pin≠真源时 :882-883 pinProblems 与 :924 WIRE_PIN 照旧报红。
+        private const byte ProtocolRevision = /*REVISION*/137;
         private bool sessionStarted = true;
         private bool clientMode = true;
         private byte mySlot = 2;
