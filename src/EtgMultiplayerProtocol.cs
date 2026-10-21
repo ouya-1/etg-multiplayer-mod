@@ -555,7 +555,8 @@ namespace EtgMultiplayer
         // 收发语义/长度门槛一律不变。旧端在 `CompanionsWire.TryReadRecord` 的 kind 白名单处拒绝整包
         // （不会误读半条），所以必须升版。形状真源 `CompanionsWire`（本段与它同步）。
         // 137（2026-10-21：#247 hybrid-player-linear）：0x77 稀疏保活/显式断代（24B 头/52B 记录/精确门形状逐字不变，仅记录 cadence 与收端续算语义；旧 136 端整包拒收；#250 后续再抬 138）。
-        public const byte Revision = 137;
+        // 138（2026-10-21：#250 玩家弹 impact 音事件）：新增 0xC9（State/UnreliableNoDelay，12B 头/72B 记录/≤15 条）；#247 已 137，本票独立 138；旧 137 端握手/字节拒收。
+        public const byte Revision = 138;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

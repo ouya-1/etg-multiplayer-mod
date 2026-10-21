@@ -1034,6 +1034,82 @@ if ($request.caseId -like 'gun-sync/hover-*' -and $request.observation -ceq 'fun
     $hoverReport = Get-GunFixtureHoverReport -Request $request -Hover $allHover -Events $allEvents -Cases $catalog
     $errors += @($hoverReport.errors)
 }
+# #250 T-6：audio-player-impact 专用报告。只读 [impact-audio] 诊断行 + 现有帧样本；
+# 缺证显式 error/UNCOVERED，不用 report-only 或 tile 顶替；既有 checks/字段不改。
+function Get-GunFixtureImpactAudioReport {
+    param($RunDirectory, $Request, [hashtable]$Frames, [object[]]$Receipts)
+    $errors = [Collections.Generic.List[string]]::new()
+    $evidence = [Collections.Generic.List[string]]::new()
+    $parsed = @{}
+    foreach ($role in @('A','B')) {
+        $last = $null
+        $paths = @((Join-Path $RunDirectory ($role + '\BepInEx\LogOutput.log')),
+            (Join-Path $RunDirectory ($role + '\player.log'))) +
+            @(Get-ChildItem -LiteralPath (Join-Path $RunDirectory ($role + '\BepInEx\plugins\etgm_logs')) -Filter 'etgm_pid*.log' -File -ErrorAction SilentlyContinue | ForEach-Object FullName)
+        foreach ($path in $paths) {
+            if (-not (Test-Path -LiteralPath $path)) { continue }
+            $line = @(Select-String -LiteralPath $path -Pattern '\[impact-audio\] ' | ForEach-Object { [string]$_.Line }) | Select-Object -Last 1
+            if ($line) { $last = [string]$line }
+        }
+        if (-not $last) { $errors.Add('MISSING_IMPACT_AUDIO_DIAG_' + $role); continue }
+        $values = @{}
+        foreach ($m in [regex]::Matches($last, '([A-Za-z][A-Za-z0-9]*)=([-0-9.]+)')) { $values[$m.Groups[1].Value] = $m.Groups[2].Value }
+        if (-not $values.ContainsKey('captured')) { $errors.Add('MALFORMED_IMPACT_AUDIO_DIAG_' + $role); continue }
+        $parsed[$role] = $values
+    }
+    if ($parsed.Count -ne 2) { $errors.Add('IMPACT_AUDIO_TWO_PEER_DIAG_REQUIRED') }
+    $keys = @('captured','sent','recv','played','bytes','packets','queueFull','stale','capacity','dup','outOfOrder','oldBinding','ownSlot','nameRejected','ownerRejected','originRejects','streamEvicted','ordinalExhausted','captureFailures','frameDrops','pumpOverflow','notConnected','wouldBlock','sendFailed','emitterPoolExhausted','playFailures')
+    $totals = @{}
+    foreach ($key in $keys) {
+        $totals[$key] = 0.0
+        foreach ($role in @('A','B')) { if ($parsed.ContainsKey($role) -and $parsed[$role].ContainsKey($key)) { $totals[$key] += [double]$parsed[$role][$key] } }
+    }
+    $ms = { param($k) [math]::Round($totals[$k] * 1000.0 / [Diagnostics.Stopwatch]::Frequency, 3) }
+    $frame = [Collections.Generic.List[double]]::new(); $times = [Collections.Generic.List[double]]::new(); $gcLong = 0
+    foreach ($role in @('A','B')) {
+        if (-not $Frames.ContainsKey($role)) { continue }
+        $prevGc = $null
+        foreach ($row in @($Frames[$role])) {
+            if ([string]$row.deltaMs -ceq 'NA') { continue }
+            $delta = Convert-GunFixtureNumber ([string]$row.deltaMs); $frame.Add($delta)
+            $times.Add((Convert-GunFixtureNumber ([string]$row.seconds)))
+            $gc = 0
+            if ([int]::TryParse([string]$row.gc0, [ref]$gc)) {
+                if ($null -ne $prevGc -and $gc -gt $prevGc -and $delta -gt 50) { $gcLong++ }
+                $prevGc = $gc
+            }
+        }
+    }
+    $stats = if ($frame.Count) { Get-GunFixturePercentiles -Values $frame.ToArray() } else { $null }
+    $span = if ($times.Count) { ($times | Measure-Object -Maximum).Maximum - ($times | Measure-Object -Minimum).Minimum } else { 0 }
+    $over50 = @($frame | Where-Object { $_ -gt 50 }).Count; $over100 = @($frame | Where-Object { $_ -gt 100 }).Count
+    $owner = [string]$Request.ownerRole; $other = if ($owner -ceq 'A') { 'B' } else { 'A' }
+    if ($Request.variant -ceq 'air-end') { $errors.Add('IMPACT_AUDIO_AIR_END_CONSTRUCT_UNCONFIRMED') }
+    else {
+        if ($parsed.ContainsKey($owner)) {
+            if ([double]$parsed[$owner]['captured'] -le 0) { $errors.Add('NO_SOURCE_IMPACT_EVENTS') }
+            if ([double]$parsed[$owner]['played'] -gt 0) { $errors.Add('IMPACT_OWNER_REPLAYED') }
+        }
+        if ($parsed.ContainsKey($other) -and [double]$parsed[$other]['played'] -le 0 -and [double]$parsed[$other]['recv'] -le 0) { $errors.Add('NO_RECEIVER_IMPACT_EVIDENCE') }
+    }
+    $receiptDrops = 0; foreach ($receipt in $Receipts) { $receiptDrops += [int]$receipt.observationDrops }
+    if ($receiptDrops -gt 0) { $errors.Add('IMPACT_OBSERVATION_DROPS') }
+    $rate = if ($span -gt 0) { [math]::Round([double]$totals['captured'] / [double]$span, 3) } else { 0 }
+    $evidence.Add('captured/sent/recv/played=' + $totals['captured'] + '/' + $totals['sent'] + '/' + $totals['recv'] + '/' + $totals['played'] + ' packets/bytes=' + $totals['packets'] + '/' + $totals['bytes'] + ' eventsPerSecond=' + $rate + ' sampleSeconds=' + [math]::Round([double]$span, 3))
+    $evidence.Add('apiMs capture/send/play=' + (& $ms 'captureTicks') + '/' + (& $ms 'sendTicks') + '/' + (& $ms 'playTicks') + ' (Stopwatch ticks/Frequency; not product defect)')
+    $evidence.Add('drops queueFull/stale/capacity/dup/outOfOrder/oldBinding/ownSlot/frameDrops/notConnected/wouldBlock/sendFailed/playFailures/emitterPoolExhausted=' + $totals['queueFull'] + '/' + $totals['stale'] + '/' + $totals['capacity'] + '/' + $totals['dup'] + '/' + $totals['outOfOrder'] + '/' + $totals['oldBinding'] + '/' + $totals['ownSlot'] + '/' + $totals['frameDrops'] + '/' + $totals['notConnected'] + '/' + $totals['wouldBlock'] + '/' + $totals['sendFailed'] + '/' + $totals['playFailures'] + '/' + $totals['emitterPoolExhausted'])
+    $evidence.Add('frames/over50/over100/gcLongFrames/observationDrops/pumpOverflow=' + ($(if ($stats) { $stats.samples } else { 0 })) + '/' + $over50 + '/' + $over100 + '/' + $gcLong + '/' + $receiptDrops + '/' + $totals['pumpOverflow'])
+    return [ordered]@{ errors=@($errors.ToArray()); evidence=@($evidence.ToArray()); perRole=$parsed; totals=$totals;
+        apiMs=[ordered]@{capture=(& $ms 'captureTicks'); send=(& $ms 'sendTicks'); play=(& $ms 'playTicks')};
+        frameTimeMs=$stats; over50Ms=$over50; over100Ms=$over100; gcLongFrames=$gcLong; observationDrops=$receiptDrops;
+        eventsPerSecond=$rate; sampleSeconds=[math]::Round([double]$span, 3) }
+}
+
+$impactAudio = $null
+if ($request.caseId -ceq 'gun-sync/audio-player-impact' -and $request.observation -ceq 'functional') {
+    $impactAudio = Get-GunFixtureImpactAudioReport -RunDirectory $run -Request $request -Frames $allFrames -Receipts $receipts
+    $errors += @($impactAudio.errors)
+}
 $report = [ordered]@{
     schema=1; runId=$request.runId; issue=$request.issue; caseId=$request.caseId;
     gunId=$request.gunId; variant=$request.variant; ownerRole=$request.ownerRole;
@@ -1041,7 +1117,7 @@ $report = [ordered]@{
     closeEligible=$false; productAcceptance=$false; errors=$errors;
     frameTimeMs=$timing; observationMode=$request.observation;
     weaponPacketDelayMs=$delay; visualIdentitySamples=$visualCounts; nativeEventCounts=$nativeEvents;
-    dual=$dual; hover=$hoverReport;
+    dual=$dual; hover=$hoverReport; impactAudio=$impactAudio;
     uncovered=@($receipts | ForEach-Object uncovered);
     reviewRequired=@(
         '按本票具名输入确认每个原生分支真实触发，未触发不算产品失败。',

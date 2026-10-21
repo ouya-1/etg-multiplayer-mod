@@ -343,6 +343,7 @@ namespace EtgMultiplayer
                 || type == CannonbalrogSmokeWire.Message
                 || type == DemonWallDeathWire.Message
                 || type == AuthoredAudioDeliveryWire.Message || type == AuthoredAudioDeliveryWire.AckMessage
+                || type == PlayerImpactAudioWire.Message
                 || type == ProjectileReflectionTransportWire.Message
                 || type == MsgRocketState || type == MsgRocketEnd || type == MsgRocketAck
                 || type == MsgRoomState || type == MsgBossAssembly || type == MsgBossAssemblyAck
@@ -687,6 +688,8 @@ namespace EtgMultiplayer
             // 恢复期这里拒收，客机 sender 会重试（不绕过门，也不回 ACK）。
             if (packet[4] == AuthoredAudioDeliveryWire.Message)
             { HandleAuthoredAudioUplink(packet, connection); return; }
+            if (packet[4] == PlayerImpactAudioWire.Message)
+            { HandlePlayerImpactAudioUplink(packet, connection); return; }
             if (packet[4] == MsgEnemyRequest) HandleEnemyRequest(packet, source);
             else if (packet[4] == ProjectileDescriptorCatalog.MsgTemplateCatalogRequest)
                 HandleTemplateCatalogRequest(packet, connection);

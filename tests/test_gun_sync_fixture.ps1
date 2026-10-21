@@ -289,19 +289,37 @@ $analysis = Join-Path $PSScriptRoot 'analyze_gun_sync_fixture.ps1'
 $catalog = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'gun-sync\cases.json') -Raw | ConvertFrom-Json -Depth 40
 $spec = Get-Content -LiteralPath (Join-Path $project 'docs\current\gun-sync-discovery-20261017\audit-spec.json') -Raw |
     ConvertFrom-Json -Depth 40
-$expected = @($spec.issues | ForEach-Object cases | ForEach-Object id | Sort-Object)
+$auditIds = @($spec.issues | ForEach-Object cases | ForEach-Object id | Sort-Object)
+# T-7/R3：extension 缺失/JSON 损坏即 throw，不得当成空 extension 让 exact-set 通过。
+$extensionPath = Join-Path $PSScriptRoot 'gun-sync\cases-extension-250.json'
+if (-not (Test-Path -LiteralPath $extensionPath)) { throw 'Missing extension catalog: tests/gun-sync/cases-extension-250.json' }
+$ext = $null
+try { $ext = Get-Content -LiteralPath $extensionPath -Raw | ConvertFrom-Json -Depth 40 }
+catch { throw ('Extension catalog is not valid JSON: ' + $_) }
+Check ($null -ne $ext -and $ext.schema -eq 1) 'extension schema'
+# H2/null-safe：cases 缺失时 @($null).Count=1 会假真，必须先要求 [array]。
+Check ($ext.cases -is [array] -and @($ext.cases).Count -ge 1) 'extension cases non-empty'
+$extIds = @($ext.cases | ForEach-Object id)
+Check (@($extIds | Where-Object { [string]::IsNullOrWhiteSpace([string]$_) }).Count -eq 0) 'extension ids present'
+Check (@($extIds | Sort-Object -Unique).Count -eq $extIds.Count) 'extension ids unique'
+Check (@($extIds | Where-Object { -not ([string]$_).StartsWith('gun-sync/') }).Count -eq 0) 'extension id namespace'
+Check (@($ext.cases | Where-Object { -not ($_.issue -is [ValueType]) -or [int]$_.issue -ne 250 }).Count -eq 0) 'extension issue 250 integer'
+# H1：重定义检查用 audit 集（$expected 此时尚未定义/合并）。
+Check (@($extIds | Where-Object { $auditIds -contains $_ }).Count -eq 0) 'extension does not redefine audit ids'
+Check ($extIds.Count -eq 1) 'extension case count 1'
+$expected = @($auditIds + $extIds | Sort-Object -Unique)
 $actual = @($catalog.cases | ForEach-Object id | Sort-Object)
-Check ($catalog.schema -eq 1 -and $actual.Count -eq 41) 'catalog schema and 41 named cases'
+Check ($catalog.schema -eq 1 -and $actual.Count -eq 42) 'catalog schema and 42 named cases (audit 41 + extension 1)'
 Check (@(Compare-Object $expected $actual).Count -eq 0) 'no discovered named case omitted or invented'
 Check (@($actual | Sort-Object -Unique).Count -eq $actual.Count) 'unique case ids'
-Check (@($catalog.cases.issue | Sort-Object -Unique).Count -eq 21) '21 independent issue bindings'
+Check (@($catalog.cases.issue | Sort-Object -Unique).Count -eq 22) '22 independent issue bindings'
 $cards = Get-Content -LiteralPath (Join-Path $project 'docs\current\gun-discovery-20261016-resources.json') -Raw |
     ConvertFrom-Json -Depth 100
 $known = [Collections.Generic.HashSet[int]]::new()
 foreach ($card in $cards.cards) { $null = $known.Add([int]$card.id) }
 $admissions = 0
 foreach ($case in $catalog.cases) {
-    Check ($case.issue -ge 215 -and $case.issue -le 235 -and $case.gunIds.Count -gt 0) "issue and guns $($case.id)"
+    Check ((($case.issue -ge 215 -and $case.issue -le 235) -or (($extIds -contains $case.id) -and $case.issue -eq 250)) -and $case.gunIds.Count -gt 0) "issue and guns $($case.id)"
     Check ('default' -cin $case.variants) "default action $($case.id)"
     Check (@($case.variants | Sort-Object -Unique).Count -eq $case.variants.Count) "unique variants $($case.id)"
     foreach ($id in $case.gunIds) {

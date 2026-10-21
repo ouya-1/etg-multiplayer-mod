@@ -385,6 +385,12 @@ public sealed partial class GunSyncFixture
         { count = 1; targetHealth = 1000f; }
         else if (id == "gun-sync/hover-constant" || id == "gun-sync/hover-lifetime")
         { count = 1; targetHealth = 2000f; }
+        else if (id == "gun-sync/audio-player-impact")
+        {
+            // enemy 变体需要 1 个原生 AIActor；object/tile/air-end/default 不需要 AIActor 目标。
+            count = request.variant == "enemy" ? 1 : 0;
+            targetHealth = 500f;
+        }
         if (id == "gun-sync/big-shotgun-reload")
         {
             Gun template = PickupObjectDatabase.GetById(601) as Gun;
@@ -466,6 +472,7 @@ public sealed partial class GunSyncFixture
             case "gun-sync/audio-core": yield return ActionAudioCore(); break;
             case "gun-sync/audio-custom": yield return ActionAudioCustom(); break;
             case "gun-sync/audio-duck": yield return ActionAudioDuck(); break;
+            case "gun-sync/audio-player-impact": yield return ActionPlayerImpact(); break;
             case "gun-sync/charge-retire": yield return ActionRetire(false); break;
             case "gun-sync/beam-switch": yield return ActionBeam(); break;
             case "gun-sync/beam-reconnect": yield return ActionRetire(true); break;
@@ -1199,6 +1206,114 @@ public sealed partial class GunSyncFixture
         }
         if (variant == "default" || variant == "switch") yield return SwitchAwayAndBack();
         Note("manual-review", "Wwise PostEvent observations require actual output/listening; API call alone is not audio acceptance.");
+    }
+
+    // #250 audio-player-impact：owner 端真实开火，命中 enemy/object/tile 三种实际 impact 调用；
+    // air-end 是负例，§8.0 未回填前显式 UNCOVERED，不用 tile 正例顶替。
+    private IEnumerator ActionPlayerImpact()
+    {
+        Require(gun != null && player.CurrentGun == gun, "Impact action requires the selected current gun.");
+        PrimeActionGun(gun);
+        string variant = request.variant;
+        if (variant == "enemy")
+        {
+            Require(actionTargets.Length > 0 && LiveActionTarget(actionTargets[0]),
+                "Impact enemy variant requires one native AIActor target.");
+            ActionStage("impact-enemy");
+            for (int shot = 0; shot < 2 && LiveActionTarget(actionTargets[0]); shot++)
+            {
+                AimActionTarget(actionTargets[0]);
+                yield return ShootActionOnce();
+                yield return Hold(ActionCooldown(gun));
+            }
+            Note("impact-scenario", "enemy/target=" + actionTargets[0].EnemyGuid
+                + "/health=" + actionTargets[0].healthHaver.GetCurrentHealth()
+                + "/nativeProjectileCollision; damage/collision unchanged");
+        }
+        else if (variant == "object")
+        {
+            GameObject target = CreatePlayerImpactObjectTarget();
+            if (target == null)
+            {
+                Uncovered("audio-player-impact/object: no native MinorBreakable/FlippableCover template on the loaded floor; object positive control not built.");
+            }
+            else
+            {
+                ActionStage("impact-object");
+                string objectName = target.name;
+                Vector3 objectPosition = target.transform.position;
+                for (int shot = 0; shot < 2; shot++)
+                {
+                    if (target == null) break;
+                    Vector2 delta = (Vector2)target.transform.position - player.CenterPosition;
+                    SetAim(delta.x, delta.y);
+                    yield return ShootActionOnce();
+                    yield return Hold(ActionCooldown(gun));
+                }
+                Note("impact-scenario", "object/fixture-built native breakable clone=" + objectName
+                    + "/pos=" + objectPosition.x.ToString("F2", CultureInfo.InvariantCulture)
+                    + "," + objectPosition.y.ToString("F2", CultureInfo.InvariantCulture)
+                    + "; fixture-owned and destroyed at finish");
+            }
+        }
+        else if (variant == "tile")
+        {
+            ActionStage("impact-tile");
+            for (int shot = 0; shot < 2; shot++)
+            {
+                SetAim(12f, 0f);
+                yield return ShootActionOnce();
+                yield return Hold(ActionCooldown(gun));
+            }
+            Note("impact-scenario", "tile/horizontal room boundary; no AIActor/object target spawned");
+        }
+        else if (variant == "air-end")
+        {
+            Uncovered("audio-player-impact/air-end: §8.0 只读确认的可达无 impact 终止构造尚未回填；不得用 tile 正例顶替，需 sisyphus 书面同意 UNCOVERED。");
+            Note("impact-scenario", "air-end/uncovered; no shot executed and no tile substitute");
+            yield return Hold(0.5f);
+        }
+        else if (variant == "default")
+        {
+            ActionStage("impact-default");
+            SetAim(6f, 0f);
+            yield return ShootActionOnce();
+            yield return Hold(1.5f);
+            Note("impact-scenario", "default/admission single shot to world; no explicit target");
+        }
+        else throw new InvalidOperationException("Unknown audio-player-impact variant: " + variant);
+        ReleaseFire();
+        yield return Hold(1f);
+        Note("manual-review", "impact source ground truth is the native PostEvent stream (wwise-post rows); no product PASS emitted.");
+    }
+
+    // fixture 自建 object 正控：克隆已加载楼层上的原生 MinorBreakable/FlippableCover 到玩家前方，
+    // 由原生碰撞/伤害路径响应；结束由 ownedObjects 统一 Destroy，不改伤害/碰撞/权限。
+    private GameObject CreatePlayerImpactObjectTarget()
+    {
+        GameObject template = null;
+        foreach (MinorBreakable candidate in UnityEngine.Object.FindObjectsOfType<MinorBreakable>())
+            if (candidate != null && candidate.specRigidbody != null) { template = candidate.gameObject; break; }
+        if (template == null)
+            foreach (FlippableCover candidate in UnityEngine.Object.FindObjectsOfType<FlippableCover>())
+                if (candidate != null && candidate.specRigidbody != null) { template = candidate.gameObject; break; }
+        if (template == null) return null;
+        Vector2 ideal = player.CenterPosition + new Vector2(2.6f, 0f);
+        IntVector2? cell = player.CurrentRoom.GetNearestAvailableCell(ideal, new IntVector2(1, 1), CellTypes.FLOOR, false,
+            delegate(IntVector2 candidate) {
+                return Vector2.Distance(candidate.ToCenterVector2(), player.CenterPosition) > 1.5f;
+            });
+        Vector2 position = cell.HasValue ? cell.Value.ToCenterVector2() : ideal;
+        GameObject clone = UnityEngine.Object.Instantiate(template);
+        clone.name = "EtgmImpactObjectTarget_" + request.runId;
+        clone.transform.position = new Vector3(position.x, position.y, 0f);
+        clone.SetActive(true);
+        ownedObjects.Add(clone);
+        Note("world-impact-object", "template=" + template.name + "/nativeClone=1/pos="
+            + position.x.ToString("F2", CultureInfo.InvariantCulture) + ","
+            + position.y.ToString("F2", CultureInfo.InvariantCulture)
+            + "; fixture-owned, destroyed at finish");
+        return clone;
     }
 
     private IEnumerator ActionAudioCustom()

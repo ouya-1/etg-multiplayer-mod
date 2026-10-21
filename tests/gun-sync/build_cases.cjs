@@ -10,7 +10,8 @@ const inputFiles = {
   cards: 'docs/current/gun-discovery-20261016-resources.json',
   variants: discovery + 'variant-sources.json',
   forms: discovery + 'form-relations.json',
-  publication: discovery + 'publish-receipt.json'
+  publication: discovery + 'publish-receipt.json',
+  extension: 'tests/gun-sync/cases-extension-250.json'
 };
 const inputs = {};
 const identities = {};
@@ -24,6 +25,36 @@ const byId = new Map(cards.map(g => [g.id, g]));
 const issues = new Map(inputs.publication.issues.map(i => [i.key, i.number]));
 const unique = values => [...new Set(values)];
 const sorted = values => unique(values).sort((a, b) => a - b);
+// #250 T-2/T-8：extension 输入（cases-extension-250.json）只做加法；缺失/损坏/schema 不符即 throw。
+const auditIds = new Set(inputs.audit.issues.flatMap(issue => issue.cases.map(c => c.id)));
+if (!inputs.extension || inputs.extension.schema !== 1 || !Array.isArray(inputs.extension.cases)
+    || inputs.extension.cases.length < 1)
+  throw Error('Extension catalog missing, malformed or empty: tests/gun-sync/cases-extension-250.json');
+const extensionCases = inputs.extension.cases;
+const extensionIds = new Set();
+for (const ext of extensionCases) {
+  if (!ext || typeof ext.id !== 'string' || !ext.id.startsWith('gun-sync/'))
+    throw Error('Extension case id missing or outside gun-sync/: ' + JSON.stringify(ext && ext.id));
+  if (extensionIds.has(ext.id)) throw Error('Duplicate extension case id: ' + ext.id);
+  if (auditIds.has(ext.id)) throw Error('Extension redefines audit case: ' + ext.id);
+  extensionIds.add(ext.id);
+  if (!Number.isInteger(ext.issue) || ext.issue !== 250)
+    throw Error('Extension case issue must be the integer 250: ' + ext.id);
+  if (typeof ext.key !== 'string' || !ext.key) throw Error('Extension case key missing: ' + ext.id);
+  if (!Array.isArray(ext.gunIds) || ext.gunIds.length < 1
+      || ext.gunIds.some(id => !Number.isInteger(id) || !byId.has(id)))
+    throw Error('Extension case gunIds missing or unknown: ' + ext.id);
+  if (!Array.isArray(ext.ownerRoles) || ext.ownerRoles.length < 1
+      || ext.ownerRoles.some(role => role !== 'A' && role !== 'B'))
+    throw Error('Extension case ownerRoles invalid: ' + ext.id);
+  if (!Array.isArray(ext.variants) || ext.variants.length < 1
+      || ext.variants.some(v => !['default', 'enemy', 'object', 'tile', 'air-end'].includes(v)))
+    throw Error('Extension case variants invalid: ' + ext.id);
+  if (!ext.variants.includes('default'))
+    throw Error('Extension case requires the default variant: ' + ext.id);
+  if (ext.variantBindings !== undefined)
+    throw Error('Extension must not carry variantBindings (single source is the generator): ' + ext.id);
+}
 const controllers = (g, type) => g.controllers.filter(c => c.type === type);
 const modules = g => {
   const volley = g.modules.filter(m => m.source.startsWith('rawVolley.'));
@@ -348,8 +379,42 @@ for (const issue of inputs.audit.issues) {
   }
 }
 
-if (cases.length !== 41 || unique(cases.map(c => c.id)).length !== 41)
-  throw Error('The original 41-case denominator changed.');
+// #250 T-2/T-8：extension case 构造（与 audit case 同形状；变体绑定只由 variants×gunIds[0] 计算）。
+for (const ext of extensionCases) {
+  const c = {
+    id: ext.id, issue: 250, key: ext.key, gunIds: sorted(ext.gunIds),
+    variants: ext.variants.slice(), variantBindings: [],
+    input: ext.input, expect: ext.expect,
+    originalGunIds: [], selector: null,
+    implementation: 'tests/GunSyncFixtureActions.cs:RunActions',
+    nativeExecuted: false, ownerRoles: ext.ownerRoles.slice(),
+    manualReview: Array.isArray(ext.manualReview) ? ext.manualReview.slice() : [],
+    limitations: Array.isArray(ext.limitations) ? ext.limitations.slice() : []
+  };
+  if (c.gunIds.some(id => !byId.has(id))) throw Error('Unknown gun in extension case ' + c.id);
+  switch (ext.key) {
+    case 'audio-player-impact': {
+      for (const required of ['default', 'enemy', 'object', 'tile', 'air-end'])
+        if (!c.variants.includes(required))
+          throw Error('audio-player-impact requires variant: ' + required);
+      for (const variant of c.variants)
+        c.variantBindings.push({ variant, gunId: c.gunIds[0] });
+      if (!c.manualReview.some(line => line.indexOf('impact 实际发声/听感由 #257') >= 0))
+        c.manualReview.push('impact 实际发声/听感由 #257 另行验证；本轮只做功能与性能。');
+      if (!c.limitations.some(line => line.indexOf('air-end/pierce 可达性') >= 0))
+        c.limitations.push('air-end/pierce 可达性按 §8.0 确认；不可达→须 sisyphus 书面同意 UNCOVERED。');
+      break;
+    }
+    default:
+      throw Error('No implemented extension catalog entry: ' + ext.id);
+  }
+  c.guns = c.gunIds.map(id => ({ id, name: byId.get(id).resourceName, resourceIdentity: byId.get(id).identity }));
+  cases.push(c);
+}
+
+if (cases.length !== 41 + extensionCases.length
+    || unique(cases.map(c => c.id)).length !== cases.length)
+  throw Error('Case denominator changed: audit 41 + extension ' + extensionCases.length + '.');
 const catalog = {
   schema: 1,
   discoveryId: inputs.audit.discoveryId,
