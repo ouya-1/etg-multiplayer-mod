@@ -141,6 +141,8 @@ namespace EtgMultiplayer
         private readonly BirthGroupLedger birthGroupLedger = new BirthGroupLedger();
         private readonly List<uint> scratchBirthGroupKeys = new List<uint>();
         private readonly List<uint> scratchBirthGroupMemberIds = new List<uint>();
+        // #266 W2：Tick 取淘汰成员 id 的复用列表，避免每帧分配。
+        private readonly List<uint> scratchEvictedMemberIds = new List<uint>();
         private readonly List<NetworkProjectile> scratchBirthGroupStates = new List<NetworkProjectile>();
         private readonly byte[] birthGroupSealScratch = new byte[BirthGroupPolicy.SealPacketSize];
         private readonly BirthGroupTraceRow[] birthGroupTraceRows = new BirthGroupTraceRow[BirthGroupTraceCapacity];
@@ -2377,11 +2379,31 @@ namespace EtgMultiplayer
         private void TickBirthGroups()
         {
             float now = Time.unscaledTime;
-            uint evicted = birthGroupLedger.TakeEvictedGroupKey();
-            while (evicted != 0u)
+            // #266 W2：溢出淘汰组的成员由账本按 id 交还。原实现里组对象已在淘汰时删除，
+            // ForceFinishBirthGroup(key) 的 CopyGroupMemberIds 取不到任何成员（空转）。
+            // 兜底：已 prepared 的按 commit 语义立即可见；未 prepared 的释放回普通 pending。
+            scratchEvictedMemberIds.Clear();
+            birthGroupLedger.CopyEvictedMemberIds(scratchEvictedMemberIds);
+            if (scratchEvictedMemberIds.Count > 0)
             {
-                ForceFinishBirthGroup(evicted, now);
-                evicted = birthGroupLedger.TakeEvictedGroupKey();
+                // #266 W2：prepared 成员按 CommitWindowPerFrame 预算分帧提交；未处理完的前缀留到下一帧，
+                // 避免淘汰组（最多数百成员）在一帧内集中 commit 造成尖峰；pending 释放不占预算。
+                int committed = 0;
+                int processed = 0;
+                bool budgeted = false;
+                for (int i = 0; i < scratchEvictedMemberIds.Count; i++)
+                {
+                    uint evictedId = scratchEvictedMemberIds[i];
+                    if (committed >= BirthGroupPolicy.CommitWindowPerFrame && preparedProjectiles.ContainsKey(evictedId))
+                    {
+                        budgeted = true;
+                        break;
+                    }
+                    if (ReleaseOrphanedGroupMember(evictedId, now)) committed++;
+                    processed++;
+                }
+                if (budgeted) birthGroupLedger.DropEvictedMemberIds(processed);
+                else birthGroupLedger.ClearEvictedMemberIds();
             }
             scratchBirthGroupKeys.Clear();
             birthGroupLedger.CopyOpenGroupKeys(scratchBirthGroupKeys);
@@ -2500,27 +2522,19 @@ namespace EtgMultiplayer
             if (finish) birthGroupLedger.NoteGroupFinished(key);
         }
 
-        // 溢出淘汰：最老组强制 partial（提交已 prepare、释放未 prepare、结束并计数）。
-        private void ForceFinishBirthGroup(uint key, float now)
+        // #266 W2：淘汰组的成员 id 由账本交还产品逐个兜底；组对象已在淘汰时删除，不能再按 key 取成员。
+        // 已 prepared 的按 commit 语义立即可见（不丢对象）；未 prepared 的释放回普通 pending（不重复生成）。
+        private bool ReleaseOrphanedGroupMember(uint id, float now)
         {
-            scratchBirthGroupMemberIds.Clear();
-            birthGroupLedger.CopyGroupMemberIds(key, scratchBirthGroupMemberIds);
-            int committed = 0;
-            for (int i = 0; i < scratchBirthGroupMemberIds.Count; i++)
+            NetworkProjectile state;
+            if (preparedProjectiles.TryGetValue(id, out state))
             {
-                uint id = scratchBirthGroupMemberIds[i];
-                NetworkProjectile state;
-                if (preparedProjectiles.TryGetValue(id, out state))
-                {
-                    if (committed >= BirthGroupPolicy.CommitWindowPerFrame) continue;
-                    if (CommitPreparedGroupMember(state, now)) committed++;
-                }
-                else if (pendingProjectiles.TryGetValue(id, out state))
-                {
-                    ReleaseBirthGroupMember(state, false);
-                }
+                CommitPreparedGroupMember(state, now);
+                return true;
             }
-            birthGroupLedger.NoteGroupFinished(key);
+            if (pendingProjectiles.TryGetValue(id, out state) && state.birthGroupKey != 0u)
+                state.birthGroupKey = 0u;
+            return false;
         }
 
         private bool CommitPreparedGroupMember(NetworkProjectile state, float now)

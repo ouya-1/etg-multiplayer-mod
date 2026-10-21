@@ -260,6 +260,8 @@ namespace EtgMultiplayer
         private readonly List<uint> openOrder = new List<uint>();
         private readonly List<uint> recentPassthroughKeys = new List<uint>();
         private readonly List<uint> recentFinishedKeys = new List<uint>();
+        // #266 W2：淘汰组的成员 id 必须在删除组对象前取出并交还产品，否则成员永远无人释放。
+        private readonly List<uint> evictedMemberIds = new List<uint>();
         private bool enabled = true;
         private bool sealSupported;
         private uint lastSealKey;
@@ -353,6 +355,7 @@ namespace EtgMultiplayer
             groups.Clear();
             memberGroup.Clear();
             openOrder.Clear();
+            evictedMemberIds.Clear();
             heldInPending = 0;
             pendingEvictionKey = 0u;
         }
@@ -380,7 +383,11 @@ namespace EtgMultiplayer
                 Group oldest;
                 if (!groups.TryGetValue(oldestKey, out oldest)) continue;
                 groups.Remove(oldestKey);
-                for (int i = 0; i < oldest.MemberIds.Count; i++) memberGroup.Remove(oldest.MemberIds[i]);
+                for (int i = 0; i < oldest.MemberIds.Count; i++)
+                {
+                    memberGroup.Remove(oldest.MemberIds[i]);
+                    evictedMemberIds.Add(oldest.MemberIds[i]);
+                }
                 int held = oldest.Received - oldest.Prepared - oldest.Failed - oldest.Released;
                 if (held > 0) heldInPending -= held;
                 if (heldInPending < 0) heldInPending = 0;
@@ -395,6 +402,25 @@ namespace EtgMultiplayer
             uint key = pendingEvictionKey;
             pendingEvictionKey = 0u;
             return key;
+        }
+
+        // #266 W2：产品在 Tick 里取淘汰成员 id，对已 prepared 的立即 commit、未 prepared 的释放回普通 pending。
+        internal void CopyEvictedMemberIds(List<uint> destination)
+        {
+            for (int i = 0; i < evictedMemberIds.Count; i++) destination.Add(evictedMemberIds[i]);
+        }
+
+        internal void ClearEvictedMemberIds()
+        {
+            evictedMemberIds.Clear();
+        }
+
+        // #266 W2：按每帧提交预算处理后移除已处理前缀；剩余留到下一帧，避免淘汰组集中 commit 尖峰。
+        internal void DropEvictedMemberIds(int count)
+        {
+            if (count <= 0) return;
+            if (count >= evictedMemberIds.Count) { evictedMemberIds.Clear(); return; }
+            evictedMemberIds.RemoveRange(0, count);
         }
 
         // 首见 id：返回调用方动作。key 是包 sourceMillis（=发送端组键）。

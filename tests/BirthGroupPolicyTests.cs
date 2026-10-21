@@ -596,6 +596,39 @@ namespace EtgMultiplayer
                 ledger.NoteReleased(9400u, 3u, 0f);
                 return ledger.HeldInPendingCount == 0;
             });
+            // #266 B31：F3a 淘汰通道——账本在删除组对象前保留 oldest 组全部成员 id，交还产品后清空；
+            // 旧单键 API TakeEvictedGroupKey 保持兼容（B12/B16 不变）。
+            Case("B31", delegate
+            {
+                BirthGroupLedger ledger = new BirthGroupLedger();
+                uint nextId = 1u;
+                for (uint g = 0u; g < 16u; g++)
+                {
+                    uint key = 1000u + g;
+                    if (ledger.NoteSeal(key, 2, 0f) != BirthGroupLedger.SealAction.Accepted) return false;
+                    ledger.NoteMember(key, nextId++, 0f);
+                    ledger.NoteMember(key, nextId++, 0f);
+                }
+                if (ledger.OpenGroupCount != 16) return false;
+                if (ledger.HeldInPendingCount != 32) return false;
+                // 第 17 组触发容量淘汰：oldest = key 1000，成员 id 1,2
+                if (ledger.NoteSeal(1016u, 1, 0f) != BirthGroupLedger.SealAction.Accepted) return false;
+                if (ledger.OpenGroupCount != 16) return false;
+                if (ledger.OverflowEvictedGroups != 1 || ledger.OverflowEvictedMembers != 2) return false;
+                List<uint> evicted = new List<uint>();
+                ledger.CopyEvictedMemberIds(evicted);
+                if (evicted.Count != 2 || evicted[0] != 1u || evicted[1] != 2u) return false;
+                ledger.ClearEvictedMemberIds();
+                List<uint> cleared = new List<uint>();
+                ledger.CopyEvictedMemberIds(cleared);
+                if (cleared.Count != 0) return false;
+                // 旧 API 兼容：仍返回 oldest key（单次取用）
+                if (ledger.TakeEvictedGroupKey() != 1000u) return false;
+                if (ledger.TakeEvictedGroupKey() != 0u) return false;
+                // 淘汰组的 2 个 held 已按 RF-1 公式扣回
+                if (ledger.HeldInPendingCount != 30) return false;
+                return true;
+            });
             Emit("UNCOVERED B22 wiring: count=0 only seal branch (no record loop/Observe/Classify/pending) — F18 hunk");
             Emit("UNCOVERED B23 wiring: first-sight key hit claims in ledger (no immediate create) / existing id updates unaffected — F18 hunk");
             Emit("UNCOVERED B24 wiring: passthrough zero-wait and candidate CommitUnsealed at deadline — F18 hunk");
