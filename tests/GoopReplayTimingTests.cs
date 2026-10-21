@@ -868,9 +868,9 @@ public static class GoopReplayTimingTests
         a.Neighbors.Add(neighbour);
         a.LateUpdateFireRefill(burning, 0.02f);
         Check(a.SpreadIgnitions == 1 && neighbour.IsOnFire
-            && DeadlyDeadlyGoopManager.BatchCount(plugin) == 0,
+            && EtgMultiplayer.EtgMultiplayerPlugin.BatchCount(plugin) == 0,
             "native-fire-spread-ignites-without-recording-an-op: spread=" + a.SpreadIgnitions
-            + " neighbourFire=" + neighbour.IsOnFire + " ops=" + DeadlyDeadlyGoopManager.BatchCount(plugin));
+            + " neighbourFire=" + neighbour.IsOnFire + " ops=" + EtgMultiplayer.EtgMultiplayerPlugin.BatchCount(plugin));
     }
 
     private static bool Writes(MethodDefinition method, string field)
