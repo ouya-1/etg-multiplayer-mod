@@ -27,6 +27,21 @@ namespace EtgMultiplayer
         private const string CoopDownInput = "etgm-down";
         private const string CoopResultsInput = "etgm-results";
 
+        // #268 R1（probe run#2，2026-10-21，双端实机）：原生 StartDodgeRoll 在 gun 无
+        // dodgeAnimation 时先 ToggleGunRenderers(false,"dodgeroll")，唯一常规清除是
+        // AnimationCompleteDelegate 的 dodge 完成回调（并把 m_postDodgeRollGunTimer 置 0.05）；
+        // 该回调在本环境从未执行（双端 timer 全程 0、无 postdodgeroll 键），dodgeroll 从第一次
+        // 翻滚起永久残留 ⇒ 玩家可见、枪/手 renderer 关闭（A 46.922→297.920s / B 34.854→285.904s）。
+        // v1 只清有 ≥300 帧 stranded 证据的 dodgeroll；generic/isVisible 属未知 reason，
+        // count==known 时整段跳过，避免误清原生合法窗（postdodgeroll 本 run 0 样本，不纳入）。
+        private static readonly string[] CoopStrandedGunHideKeys = { "dodgeroll" };
+        private static FieldInfo coopHideGunField;
+        private static FieldInfo coopHideHandField;
+        private static FieldInfo coopOverrideListField;
+        private static bool coopHideFieldMissingLogged;
+        private int coopStrandedHideClears;
+        private float coopStrandedHideLogAt;
+
         // Alive -> Downed -> Reviving -> (Cancelled | ReviveCommitted) -> Recovering -> Alive.
         // Cancelled is sticky while the player is still down: it means "downed, rescue interrupted",
         // presents exactly like Downed, and carries the reason the channel died.
@@ -518,6 +533,75 @@ namespace EtgMultiplayer
             if (validate != null) validate();
         }
 
+        private OverridableBool CoopHideRenderers(PlayerController player, ref FieldInfo cache, string field)
+        {
+            if (player == null) return null;
+            if (cache == null)
+            {
+                cache = typeof(PlayerController).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic);
+                if (cache == null && !coopHideFieldMissingLogged)
+                {
+                    coopHideFieldMissingLogged = true;
+                    LogBoth("coop gun-hide guard disabled: native field not found " + field);
+                }
+            }
+            return cache != null ? cache.GetValue(player) as OverridableBool : null;
+        }
+
+        private int CoopOverrideCount(OverridableBool value)
+        {
+            if (coopOverrideListField == null)
+                coopOverrideListField = typeof(OverridableBool).GetField("m_overrides",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+            System.Collections.IList list = coopOverrideListField != null
+                ? coopOverrideListField.GetValue(value) as System.Collections.IList : null;
+            return list != null ? list.Count : -1;
+        }
+
+        // 只清一个已知键；gun/hand 同步。返回是否真的清过。
+        private bool ClearCoopGunHideKey(PlayerController player, string key)
+        {
+            OverridableBool hideGun = CoopHideRenderers(player, ref coopHideGunField, "m_hideGunRenderers");
+            if (hideGun == null || !hideGun.HasOverride(key)) return false;
+            player.ToggleGunRenderers(true, key);
+            OverridableBool hideHand = CoopHideRenderers(player, ref coopHideHandField, "m_hideHandRenderers");
+            if (hideHand != null && hideHand.HasOverride(key)) player.ToggleHandRenderers(true, key);
+            return true;
+        }
+
+        // 泄漏守卫：完全空闲 + hideGun 仍为 true + 剩余 override 全部是已知键时，幂等清 dodgeroll。
+        // 本进程本地玩家=PrimaryPlayer（与 Lifecycle 其它路径一致）。
+        private void TickCoopStrandedGunHide()
+        {
+            if (!GameManager.HasInstance) return;
+            GameManager gm = GameManager.Instance;
+            if (gm == null || gm.IsFoyer || gm.IsLoadingLevel) return;
+            PlayerController player = gm.PrimaryPlayer;
+            if (player == null || player.healthHaver == null || player.healthHaver.IsDead) return;
+            if (localDowned || settlementPending || settlementFinalized) return;
+            if (player.IsInputOverridden || player.IsFalling) return;
+            if (player.IsDodgeRolling || player.CurrentRollState != PlayerController.DodgeRollState.None) return;
+            if (player.CurrentInputState != PlayerInputState.AllInput) return;
+            OverridableBool hideGun = CoopHideRenderers(player, ref coopHideGunField, "m_hideGunRenderers");
+            if (hideGun == null || !hideGun.Value) return;
+            if (hideGun.HasOverride("postdodgeroll")) return;
+            int known = 0;
+            for (int i = 0; i < CoopStrandedGunHideKeys.Length; i++)
+                if (hideGun.HasOverride(CoopStrandedGunHideKeys[i])) known++;
+            if (known == 0 || CoopOverrideCount(hideGun) != known) return;
+            bool cleared = false;
+            for (int i = 0; i < CoopStrandedGunHideKeys.Length; i++)
+                if (ClearCoopGunHideKey(player, CoopStrandedGunHideKeys[i])) cleared = true;
+            if (!cleared) return;
+            coopStrandedHideClears++;
+            if (Time.unscaledTime - coopStrandedHideLogAt >= 5f)
+            {
+                coopStrandedHideLogAt = Time.unscaledTime;
+                LogBoth("coop gun-hide stranded key cleared count=" + coopStrandedHideClears
+                    + " frame=" + Time.frameCount);
+            }
+        }
+
         private void ApplyCoopDowningNative(PlayerController player, Action validate)
         {
             player.SetInputOverride(CoopDownInput);
@@ -664,6 +748,10 @@ namespace EtgMultiplayer
             player.ToggleGunRenderers(true, "generic");
             ValidateCoopNative(validate);
             player.ToggleHandRenderers(true, "generic");
+            ValidateCoopNative(validate);
+            // #268 R1：翻滚被伤害/倒地打断时原生 ForceStopDodgeRoll 只清 dodge 状态、不恢复
+            // renderer，dodgeroll 键会跨过倒地保留；与 generic 一样在恢复路径幂等清除。
+            ClearCoopGunHideKey(player, "dodgeroll");
             ValidateCoopNative(validate);
             if (ownsSnapshot) player.specRigidbody.CollideWithOthers = savedCollisions;
             ValidateCoopNative(validate);
@@ -1153,6 +1241,7 @@ namespace EtgMultiplayer
             }
             ApplyLocalCoopRevival();
             UpdateLocalRecovery();
+            TickCoopStrandedGunHide();
             TickRevivalTraversalTrace();
             TickLocalRescueInput(dt);
             TickTeamWipeRelease(dt);
