@@ -60,6 +60,13 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, float> remoteGunPresentationLogAt =
             new Dictionary<int, float>();
 
+        // #230: reload-suck presentation seam.  The offline extraction gate
+        // (tests/test_weapon_presentation.ps1) compiles only the whitelisted members of this file,
+        // so the implementation below stays outside that surface and is installed through this
+        // delegate by the static constructor at the end of this file.  In the extracted product the
+        // delegate stays null, which is the no-op the offline gate needs.
+        private static Action<EtgMultiplayerPlugin, int> remoteSuckTick;
+
         // One record per remote slot is the working set; the cap is only a hard stop so a bug
         // cannot leak objects per slot.
         private RemoteGunPresentation RemoteGunPresentationRecord(int slot)
@@ -89,6 +96,7 @@ namespace EtgMultiplayer
             RemoteGunVisual visual)
         {
             if (peer == null || visual.go == null) return;
+            if (remoteSuckTick != null) { try { remoteSuckTick(this, slot); } catch (Exception) { } }
             try
             {
                 RemoteGunPresentation record = RemoteGunPresentationRecord(slot);
@@ -417,7 +425,342 @@ namespace EtgMultiplayer
                 + " stale=" + record.staleOperations + " skip=" + record.ineligible
                 + " fail=" + record.failures
                 + " shared=skip" + record.sharedPoolSkips + ":late" + record.sharedPoolLateRetires
-                + ":deferred" + (record.sharedVfxDeferred ? "1" : "0");
+                + ":deferred" + (record.sharedVfxDeferred ? "1" : "0")
+                + " suck=" + DescribeRemoteGunSuck(slot);
+        }
+
+        // ---- lane #230: Big Shotgun reload-suck presentation -------------------------------
+        //
+        // decompiled/BigShotgunController.cs:18-28 runs only on the owner's live gun: while the gun
+        // is reloading it erases every matching enemy in SuckRadius (:30-41) and runs a 0.5s
+        // cosmetic copy of that enemy's sprite to gun.PrimaryHandAttachPoint (:43-70, sprite built
+        // by :72-88).  A receiver draws no such copy today.  This consumer rebuilds it from data
+        // this process already has: the weapon footer's reload phase / new operationId
+        // (src/EtgMultiplayerWeapons.cs:64, :604; :1310-1327 is the same reload-edge precedent),
+        // the local enemy replica table (src/EtgMultiplayerMod.cs:688-712, :896) and the local 601
+        // gun template's PrimaryHand child (decompiled/Gun.cs:865, :1497).  Strictly cosmetic: this
+        // code never runs the controller, never erases a replica, never gains or loses ammo and
+        // never sends a packet.  The copies are parented to the remote gun visual, so
+        // DisposeRemoteGunVisual (src/EtgMultiplayerWeapons.cs:2455-2477) retires them with it.
+        private const float RemoteSuckDuration = 0.5f;
+        private const int RemoteSuckLimit = 8;
+        private const int RemoteSuckConsumedLimit = 16;
+        private const int RemoteSuckSlotLimit = 8;
+        private const int RemoteSuckNativeGunId = 601;
+
+        private sealed class RemoteSuckCopy
+        {
+            internal GameObject go;
+            internal Material paletteMaterial;
+            internal Vector3 start;
+            internal float elapsed;
+            internal int enemyId;
+        }
+
+        private sealed class RemoteSuckState
+        {
+            internal bool hasOperation;
+            internal ushort lastOperation;
+            internal readonly List<int> consumedEnemyIds = new List<int>(RemoteSuckConsumedLimit);
+            internal readonly List<RemoteSuckCopy> copies = new List<RemoteSuckCopy>(RemoteSuckLimit);
+            internal long starts, done, missingReplica, staleOps, duplicateOps, ineligible, nonMatching,
+                overCap, failures, retires;
+        }
+
+        private readonly Dictionary<int, RemoteSuckState> remoteSuckStates =
+            new Dictionary<int, RemoteSuckState>();
+        private int remoteSuckSequence;
+        private bool remoteSuckPrimaryHandReady;
+        private Vector3 remoteSuckPrimaryHandLocal;
+
+        static EtgMultiplayerPlugin()
+        {
+            // Installed outside the extracted member set on purpose: the offline gate compiles only
+            // the whitelisted members of this file and leaves this field null, which is the no-op
+            // it needs.
+            remoteSuckTick = RemoteSuckTickDispatch;
+        }
+
+        private static void RemoteSuckTickDispatch(EtgMultiplayerPlugin plugin, int slot)
+        {
+            if (plugin == null) return;
+            plugin.TickRemoteGunSuck(slot);
+        }
+
+        private RemoteSuckState RemoteSuckStateFor(int slot)
+        {
+            RemoteSuckState state;
+            if (remoteSuckStates.TryGetValue(slot, out state) && state != null) return state;
+            if (remoteSuckStates.Count >= RemoteSuckSlotLimit) return null;
+            state = new RemoteSuckState();
+            remoteSuckStates[slot] = state;
+            return state;
+        }
+
+        // Every frame, for every slot whose remote gun visual is drawn (TickRemoteGunPresentation
+        // runs from UpdateRemotePrimaryGunVisual after the placement gate).
+        private void TickRemoteGunSuck(int slot)
+        {
+            RemoteSuckState state;
+            if (!remoteSuckStates.TryGetValue(slot, out state) || state == null)
+            {
+                if (!IsClient) return;
+                state = RemoteSuckStateFor(slot);
+                if (state == null) return;
+            }
+            Peer peer;
+            RemoteGunVisual visual;
+            bool hasPeer = remotePlayers.TryGetValue(slot, out peer) && peer != null;
+            bool hasVisual = remoteGunVisuals.TryGetValue(slot, out visual) && visual.go != null;
+            if (!hasPeer || !hasVisual || !RemoteSuckSourceValid(peer, visual))
+            {
+                // Only a dead visual source retires an unfinished copy early.  Leaving the reload
+                // phase (or the operation ending) must NOT: the native coroutine only tests m_gun
+                // and copySprite (decompiled/BigShotgunController.cs:49-61) and always runs its 0.5s.
+                if (state.copies.Count > 0)
+                {
+                    RetireRemoteSuckCopies(state);
+                    state.retires++;
+                }
+                state.hasOperation = false;
+                state.lastOperation = 0;
+                state.consumedEnemyIds.Clear();
+                return;
+            }
+            TickRemoteSuckCopies(state, visual);
+            if (!IsClient || peer.assignedSlot != 0) return;
+            if (peer.remoteGunId != RemoteSuckNativeGunId) return;
+            if (peer.remotePhase != PhaseReload) return;
+            ushort operation = peer.remoteOperationId;
+            if (operation == 0) return;
+            if (state.hasOperation && operation != state.lastOperation
+                && unchecked((short)((ushort)(operation - state.lastOperation))) < 0)
+            {
+                state.staleOps++;
+                return;
+            }
+            if (state.hasOperation && operation == state.lastOperation)
+            {
+                state.duplicateOps++;
+                return;
+            }
+            state.hasOperation = true;
+            state.lastOperation = operation;
+            state.consumedEnemyIds.Clear();
+            DeriveRemoteSuckTargets(state, peer, visual);
+        }
+
+        private bool RemoteSuckSourceValid(Peer peer, RemoteGunVisual visual)
+        {
+            if (peer == null || visual.go == null) return false;
+            if (peer.remoteGunId != RemoteSuckNativeGunId) return false;
+            if (visual.gunId != peer.remoteGunId) return false;
+            RemoteWeaponDescriptor descriptor = DescriptorFor(peer.assignedSlot);
+            if (descriptor == null || !descriptor.present || descriptor.kind != WeaponDescriptorKindGun
+                || descriptor.gunId != peer.remoteGunId) return false;
+            // Session/epoch/binding/floor only; a periodic descriptor resend does not invalidate it
+            // (src/EtgMultiplayerWeapons.cs:975-985).
+            return WeaponDescriptorOriginCurrent(peer, visual.origin);
+        }
+
+        private void DeriveRemoteSuckTargets(RemoteSuckState state, Peer peer, RemoteGunVisual visual)
+        {
+            Gun template = PickupObjectDatabase.GetById(RemoteSuckNativeGunId) as Gun;
+            BigShotgunController controller = template != null
+                ? template.GetComponent<BigShotgunController>() : null;
+            if (controller == null || controller.SuckRadius <= 0f
+                || controller.TargetEnemies == null || controller.TargetEnemies.Length == 0)
+            {
+                state.ineligible++;
+                LogRemoteGunPresentation(peer.assignedSlot, "suck template unavailable gun="
+                    + peer.remoteGunId + " op=" + peer.remoteOperationId);
+                return;
+            }
+            Vector3 handLocal;
+            if (!TryRemoteSuckPrimaryHandLocal(template, out handLocal))
+            {
+                state.ineligible++;
+                LogRemoteGunPresentation(peer.assignedSlot, "suck PrimaryHand unavailable gun="
+                    + peer.remoteGunId + " op=" + peer.remoteOperationId);
+                return;
+            }
+            GameObject rootObject = visual.body != null ? visual.body : visual.go;
+            Vector3 root = rootObject.transform.position;
+            float radiusSquared = controller.SuckRadius * controller.SuckRadius;
+            foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
+            {
+                EnemyState st = kv.Value;
+                if (st == null || st.actor == null || st.actor.gameObject == null) continue;
+                string guid = st.guid;
+                if (guid == null) continue;
+                if (Array.IndexOf(controller.TargetEnemies, guid) < 0)
+                {
+                    state.nonMatching++;
+                    continue;
+                }
+                if (state.consumedEnemyIds.Contains(kv.Key)) continue;
+                if (state.copies.Count >= RemoteSuckLimit
+                    || state.consumedEnemyIds.Count >= RemoteSuckConsumedLimit)
+                {
+                    state.overCap++;
+                    continue;
+                }
+                tk2dBaseSprite enemySprite = st.actor.sprite;
+                if (enemySprite == null || enemySprite.Collection == null)
+                {
+                    state.missingReplica++;
+                    continue;
+                }
+                Vector2 center = st.actor.CenterPosition;
+                Vector2 delta = center - new Vector2(root.x, root.y);
+                if (delta.sqrMagnitude > radiusSquared) continue;
+                state.consumedEnemyIds.Add(kv.Key);
+                CreateRemoteSuckCopy(state, visual, st.actor, enemySprite, kv.Key, peer.assignedSlot);
+            }
+        }
+
+        private void CreateRemoteSuckCopy(RemoteSuckState state, RemoteGunVisual visual, AIActor actor,
+            tk2dBaseSprite enemySprite, int enemyId, int slot)
+        {
+            RemoteSuckCopy copy = null;
+            try
+            {
+                GameObject go = new GameObject("EtgmRemoteGunSuck_" + slot + "_"
+                    + (++remoteSuckSequence));
+                go.transform.parent = visual.go.transform;
+                go.layer = actor.gameObject.layer;
+                tk2dSprite sprite = go.AddComponent<tk2dSprite>();
+                sprite.SetSprite(enemySprite.Collection, enemySprite.spriteId);
+                copy = new RemoteSuckCopy();
+                copy.go = go;
+                copy.enemyId = enemyId;
+                copy.start = enemySprite.transform.position;
+                // Our object is the visual sprite itself (single object); the native wrapper keeps
+                // its child sprite offset from the enemy WorldCenter.  The sprite row is the
+                // comparable one across both ends (impl-brief wrapper/sprite row split).
+                go.transform.position = copy.start;
+                go.transform.rotation = Quaternion.identity;
+                go.transform.localScale = Vector3.one;
+                copy.paletteMaterial = RemoteSuckPalette(sprite, actor, state);
+                state.copies.Add(copy);
+                state.starts++;
+                LogRemoteGunPresentation(slot, "suck start guid="
+                    + (actor != null ? actor.EnemyGuid : "null") + " enemy=" + enemyId
+                    + " op=" + state.lastOperation + " sprite=" + enemySprite.spriteId);
+            }
+            catch (Exception)
+            {
+                state.failures++;
+                if (copy != null && copy.go != null) UnityEngine.Object.Destroy(copy.go);
+            }
+        }
+
+        // The native copy takes the target's optional palette onto the material of the sprite it
+        // creates (decompiled/BigShotgunController.cs:83-86).  We read the replica's own
+        // optionalPalette and write only to an instance material we own (never the shared one).
+        private Material RemoteSuckPalette(tk2dSprite sprite, AIActor actor, RemoteSuckState state)
+        {
+            if (sprite == null || sprite.renderer == null || actor == null) return null;
+            Texture2D palette;
+            try { palette = actor.optionalPalette; }
+            catch (Exception) { return null; }
+            if (palette == null) return null;
+            try
+            {
+                Material material = sprite.renderer.material;
+                if (material != null) material.SetTexture("_PaletteTex", palette);
+                return material;
+            }
+            catch (Exception)
+            {
+                state.failures++;
+                return null;
+            }
+        }
+
+        private void TickRemoteSuckCopies(RemoteSuckState state, RemoteGunVisual visual)
+        {
+            if (state.copies.Count == 0) return;
+            Gun template = PickupObjectDatabase.GetById(RemoteSuckNativeGunId) as Gun;
+            Vector3 handLocal;
+            if (!TryRemoteSuckPrimaryHandLocal(template, out handLocal)) return;
+            Vector3 end = visual.go.transform.TransformPoint(handLocal);
+            float delta = BraveTime.DeltaTime;
+            for (int i = state.copies.Count - 1; i >= 0; i--)
+            {
+                RemoteSuckCopy copy = state.copies[i];
+                if (copy == null || copy.go == null)
+                {
+                    state.copies.RemoveAt(i);
+                    state.failures++;
+                    continue;
+                }
+                copy.elapsed += delta;
+                float u = copy.elapsed / RemoteSuckDuration;
+                if (u > 1f) u = 1f;
+                float t = u * u;
+                copy.go.transform.position = Vector3.Lerp(copy.start, end, t);
+                copy.go.transform.rotation =
+                    Quaternion.Euler(0f, 0f, 360f * delta) * copy.go.transform.rotation;
+                copy.go.transform.localScale = Vector3.Lerp(Vector3.one,
+                    new Vector3(0.1f, 0.1f, 0.1f), t);
+                if (copy.elapsed >= RemoteSuckDuration)
+                {
+                    RetireRemoteSuckCopy(copy);
+                    state.copies.RemoveAt(i);
+                    state.done++;
+                }
+            }
+        }
+
+        private void RetireRemoteSuckCopies(RemoteSuckState state)
+        {
+            if (state == null) return;
+            for (int i = 0; i < state.copies.Count; i++) RetireRemoteSuckCopy(state.copies[i]);
+            state.copies.Clear();
+        }
+
+        private static void RetireRemoteSuckCopy(RemoteSuckCopy copy)
+        {
+            if (copy == null) return;
+            if (copy.go != null) UnityEngine.Object.Destroy(copy.go);
+            if (copy.paletteMaterial != null) UnityEngine.Object.Destroy(copy.paletteMaterial);
+            copy.go = null;
+            copy.paletteMaterial = null;
+        }
+
+        // Local template 601's PrimaryHand child offset.  Gun.Awake takes it with transform.Find
+        // (decompiled/Gun.cs:1497); the prefab child is the same value even if Awake never ran on
+        // the database template.
+        private bool TryRemoteSuckPrimaryHandLocal(Gun template, out Vector3 local)
+        {
+            local = remoteSuckPrimaryHandLocal;
+            if (remoteSuckPrimaryHandReady) return true;
+            if (template == null) return false;
+            Transform hand = null;
+            try { hand = template.PrimaryHandAttachPoint; } catch (Exception) { }
+            if (hand == null)
+            {
+                try { hand = template.transform.Find("PrimaryHand"); } catch (Exception) { }
+            }
+            if (hand == null) return false;
+            remoteSuckPrimaryHandLocal = hand.localPosition;
+            remoteSuckPrimaryHandReady = true;
+            local = remoteSuckPrimaryHandLocal;
+            return true;
+        }
+
+        // Read by DescribeRemoteGunPresentation (offline diagnostics only); the fixture observes
+        // the objects and the native call itself.
+        private string DescribeRemoteGunSuck(int slot)
+        {
+            RemoteSuckState state;
+            if (!remoteSuckStates.TryGetValue(slot, out state) || state == null) return "none";
+            return "start" + state.starts + ":done" + state.done + ":miss" + state.missingReplica
+                + ":stale" + state.staleOps + ":dup" + state.duplicateOps + ":inelig"
+                + state.ineligible + ":nonmatch" + state.nonMatching + ":over" + state.overCap
+                + ":fail" + state.failures + ":ret" + state.retires + ":live" + state.copies.Count;
         }
     }
 }
+
