@@ -232,6 +232,62 @@ namespace EtgMultiplayer
         private const float GoopBaselineInstallBucketMs = 0.25f;
         private const int GoopBaselineInstallBuckets = 128;
 
+        // ---- #256 staged host cut (ticket: the request handler must not cut) ------------------
+        // Every stage runs inside TickGoopBaselineCut and stops at a unit boundary once the soft
+        // budget is reached; the hard budget is a second, non-negotiable stop.  The receive side's
+        // install framing (#252b) is unchanged and independent.
+        private const float GoopCutSoftBudgetMs = 2.0f;
+        private const float GoopCutHardBudgetMs = 3.0f;
+        private const int GoopCutCollectBatchCells = 512;
+        private const int GoopCutManagerReadRetries = 4;
+        private const int GoopCutJobRestarts = 2;
+        // A cut that keeps getting deferred by the frame budget still has to finish: once it has
+        // been waiting this long it runs one unit even with zero headroom (counter :hbo).
+        private const float GoopCutStarvationMs = 150f;
+        private const byte GoopCutStageIdle = 0;
+        private const byte GoopCutStageCollect = 1;
+        private const byte GoopCutStagePrepare = 2;
+        private const byte GoopCutStageEncode = 3;
+        private const byte GoopCutStageFinalize = 4;
+        private byte goopCutStage;
+        private uint goopCutId;
+        private int goopCutFloor;
+        private ulong goopCutDefFingerprint;
+        private ulong goopCutOpCut;
+        private int goopCutAllGoops;
+        private int goopCutRequesterSlot;
+        private Peer goopCutRequesterPeer;
+        private Guid goopCutRequesterIncarnation;
+        private bool goopCutFresh;
+        private List<DeadlyDeadlyGoopManager> goopCutManagers;
+        private int goopCutManagerIndex;
+        private List<IntVector2> goopCutManagerKeys;
+        private int goopCutManagerKeyIndex;
+        private ulong goopCutManagerCurrentWm;
+        private List<bool> goopCutManagerReadDone;
+        private List<ulong> goopCutManagerWmStart;
+        private List<int> goopCutManagerRetries;
+        private List<List<GoopCellRecord>> goopCutManagerCells;
+        private List<List<IntVector2>> goopCutManagerPositions;
+        private List<List<long>> goopCutManagerChunkKeys;
+        private Dictionary<DeadlyDeadlyGoopManager, ulong> goopCutManagerLastOp = new Dictionary<DeadlyDeadlyGoopManager, ulong>();
+        private Dictionary<long, GoopBaselineChunk> goopCutChunks;
+        private Dictionary<long, List<GoopCellRecord>> goopCutChunkCells;
+        private Dictionary<long, List<IntVector2>> goopCutChunkPositions;
+        private int goopCutTotalCells;
+        private List<long> goopCutOrder;
+        private int goopCutOrderIndex;
+        private List<GoopChunkHash> goopCutHashes;
+        private List<byte[]> goopCutDatagrams;
+        private int goopCutDecodedCells;
+        private int goopCutEncodedBytes;
+        private float goopCutCollectMs, goopCutEncodeMs;
+        private float goopCutWaitingSince;
+        private long goopCutJobs, goopCutReads, goopCutRetries;
+        private long goopCutFrames, goopCutDeferredFrames, goopCutStarvedGrants, goopCutBudgetOvershoots;
+        private long goopCutAbandons, goopCutAbandonJournal, goopCutAbandonDefinition, goopCutAbandonFloor;
+        private long goopCutRetryAbandons;
+
         private const byte GoopBaselinePhaseCommitting = 4;
         private const byte GoopBaselineStageIdle = 0;
         private const byte GoopBaselineStageCommit = 1;
@@ -368,7 +424,6 @@ namespace EtgMultiplayer
         private List<DeadlyDeadlyGoopManager> goopBaselineCutManagers;
         private int goopBaselineCutManagerFloor = -1;
         private int goopBaselineCutManagerAllGoops = -1;
-        private readonly List<IntVector2> goopBaselineCutKeys = new List<IntVector2>();
         private static readonly List<GoopCellRecord> goopBaselineRasterScratch = new List<GoopCellRecord>();
         private static readonly List<ushort> goopBaselineRasterDefinitions = new List<ushort>();
         private static readonly List<int> goopBaselinePartCellCounts = new List<int>();
@@ -469,250 +524,659 @@ namespace EtgMultiplayer
             SendGoopBaseline(peer, false);
         }
 
-        // freshSnapshot: an answer to a receiver whose cut is below the journal.  The cache may not
-        // be reused there even when nothing changed since it was built: that receiver is short of
-        // cells *now*, so only a snapshot taken now can be the answer.  Serving the cache left one
-        // peer verifying the same 15k-cell block 24 times while the host held more cells than it.
+        // #256: the direct entry no longer cuts inline.  Product paths (HandleGoopRequest and the
+        // TickGoop proactive offer) record the request, and TickGoopBaselineCut performs the staged
+        // cut inside the frame budget.  This entry is kept for the existing witnesses/drivers: it
+        // queues the same request and then drives the same state machine to completion, so a direct
+        // caller still observes a finished snapshot.
         private void SendGoopBaseline(Peer peer, bool freshSnapshot)
         {
             if (!hosting) return;
-            BaselineTransfers().Expire((System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency));
-            if (!CanOpenBaselineTransfers(peer))
+            if (peer == null)
             {
-                goopFreshBaselineThrottled++;
+                QueueGoopProactiveCutOffer();
+                DriveGoopBaselineCutToCompletion();
                 return;
             }
-            // E6 实验记录（2026-09-19）：曾在此处"每次发送基线前同步补发一次定义表"，想让 Begin 之前
-            // 表一定就绪。实测（弱网 80/20/3，`r1-20260920-020019-995`）**计数逐字不变**
-            // （`baseline-check … parts=14 chunks=0 installs=0`，`gp` 行同前）⇒ 该假设不成立
-            // （UDP 抖动下"先发"不保证"先到"），已在 F.11 记录；为不给 P0-1 的风暴场景增加流量，已回退。
-            float now = Time.unscaledTime;
-            if (!freshSnapshot && goopBaselineLastDatagrams.Count > 0 && goopBaselineLastFloor == GoopTransferFloor
-                && now - goopBaselineLastAt <= GoopBaselineReserveSeconds
-                && goopBaselineLastSequence == goopSequence)
-            {
-                // P4 (plan 10.3): the reserve path no longer re-queues into a broadcast outbox - it
-                // opens one transfer per target peer over the same cached datagrams (no copy: the
-                // cache is immutable while its window is open).  A peer whose previous transfer is
-                // still unconfirmed is refused by the credit rule and asks again later; its want bit
-                // was never cleared, so the retry is bounded, not a lost baseline.
-                if (OpenBaselineTransfers(peer, goopBaselineLastId, goopBaselineLastFloor,
-                        goopBaselineLastDatagrams) == 0)
-                {
-                    goopBaselineWindowRefused++;
-                    LogBoth("Goop baseline reserve " + goopBaselineLastId + " not opened for any peer: "
-                        + workGovernor.BulkPendingBytes + " bytes pending over the bulk window (cap="
-                        + FrameWorkGovernor.BulkWindowBytes + ")");
-                    return;
-                }
-                goopBaselineReserves++;
-                return;
-            }
-            // Throttle expensive fresh cuts, not another peer opening the cached cut.
-            if (now - goopBaselineServedAt < GoopBaselineServedWindowSeconds)
-            {
-                goopFreshBaselineThrottled++;
-                return;
-            }
-            goopBaselineServedAt = now;
-            float started = Time.realtimeSinceStartup;
-            hostGoopBaselineId++;
-            uint baselineId = hostGoopBaselineId;
-            // A cut supersedes what is still queued: the receiver drops its parts and adopts the new
-            // id the moment the new Begin arrives, so an older baseline's datagrams can only be
-            // rejected as stale while they spend the reserved bulk share and delay the transfer that
-            // *is* the answer.  Measured on the boss floor (run 20260920-232828-615): 17 cuts in one
-            // fight, 571 parts rejected at every client, and the loss stayed invisible because the
-            // receiver's id check ran inside the shape validator instead of the stale counter.
-            // P4 (plan 10.3): the purge now lives inside BaselineTransferTracker.TryOpen, which
-            // releases the superseded transfer's remaining bytes (per-peer ledger *and* bulk window)
-            // before the new transfer declares its own - otherwise the bytes still holding the
-            // window would be exactly the dead ones.  A peer whose previous transfer is merely
-            // unconfirmed is refused instead, and keeps it until its receipt or the retire window.
-            List<DeadlyDeadlyGoopManager> managers = GoopBaselineCutManagerList();
+            NoteGoopHostRequest(peer, (ushort)GoopTransferFloor, 0U, GoopWire.RequestWantBaseline,
+                true, freshSnapshot, freshSnapshot, false);
+            DriveGoopBaselineCutToCompletion();
+        }
 
-            // One spatial chunk may contain several definition layers at the same position.
-            Dictionary<long, GoopBaselineChunk> chunks = new Dictionary<long, GoopBaselineChunk>();
-            Dictionary<long, List<GoopCellRecord>> chunkCells = new Dictionary<long, List<GoopCellRecord>>();
-            Dictionary<long, List<IntVector2>> chunkPositions = new Dictionary<long, List<IntVector2>>();
-            Dictionary<long, DeadlyDeadlyGoopManager> chunkManager = new Dictionary<long, DeadlyDeadlyGoopManager>();
-            int totalCells = 0;
-            for (int m = 0; m < managers.Count; m++)
+        // A bounded, resumable host-side snapshot cut (ticket #256).  The receive handler only
+        // records the request; the job is advanced from TickGoopBaselineOutbox, one unit at a time,
+        // under the same 2-3ms private budget the install side uses.  State is pinned at S0 and
+        // verified again at S2: a manager the world changed under is re-read instead of pinning a
+        // torn snapshot, and opCut is only pinned once every manager is clean (Goop.cs hook).
+        private void TickGoopBaselineCut()
+        {
+            TickGoopBaselineCutImpl(false);
+        }
+
+        private void DriveGoopBaselineCutToCompletion()
+        {
+            int guard = 0;
+            while (hosting && guard++ < 4096 && (goopCutStage != GoopCutStageIdle || GoopBaselineCutHasPendingWork()))
+                TickGoopBaselineCutImpl(true);
+        }
+
+        private bool GoopBaselineCutHasPendingWork()
+        {
+            if (goopProactiveCutPending) return true;
+            for (int slot = 1; slot < goopHostRequests.Length; slot++)
+                if (goopHostRequests[slot].peer != null && goopHostRequests[slot].hasBaseline) return true;
+            return false;
+        }
+
+        private void TickGoopBaselineCutImpl(bool force)
+        {
+            if (!hosting)
             {
-                DeadlyDeadlyGoopManager manager = managers[m];
-                // R3: index/fingerprint is resolved once per manager by GoopDefinitionIndexFor,
-                // the native map is taken once per manager, and the cut no longer refetches it
-                // per cell (the light read takes the held map).
-                ushort definitionIndex = GoopDefinitionIndexFor(manager.goopDefinition);
-                System.Collections.IDictionary map = GoopNativeCellMap(manager);
-                if (map == null) continue;
-                List<IntVector2> keys = goopBaselineCutKeys;
-                keys.Clear();
-                foreach (object key in map.Keys) keys.Add((IntVector2)key);
-                for (int k = 0; k < keys.Count; k++)
+                if (goopCutStage != GoopCutStageIdle) AbandonGoopBaselineCut("host-stop");
+                return;
+            }
+            double nowMs = System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            double remaining = workGovernor.RemainingMsAt(nowMs);
+            bool starved = goopCutWaitingSince > 0f && (Time.unscaledTime - goopCutWaitingSince) * 1000f >= GoopCutStarvationMs;
+            if (goopCutStage == GoopCutStageIdle)
+            {
+                if (!force)
                 {
-                    IntVector2 cell = keys[k];
-                    GoopNativeLightCell record;
-                    if (!GoopNativeTryReadLight(map, cell, out record)) continue;
-                    int roomId = GoopBaselineRoomId(cell);
-                    int chunkX = cell.x >> 4, chunkY = cell.y >> 4;
-                    long key2 = GoopBaselineChunkKey(roomId, chunkX, chunkY);
-                    List<GoopCellRecord> cells;
-                    if (!chunkCells.TryGetValue(key2, out cells))
+                    // No pending request: this frame costs one bool scan, no counter noise.
+                    if (!GoopBaselineCutHasPendingWork()) return;
+                    if (remaining <= 0.0 && !starved)
                     {
-                        cells = new List<GoopCellRecord>();
-                        chunkCells[key2] = cells;
-                        chunkPositions[key2] = new List<IntVector2>();
-                        GoopBaselineChunk chunk = new GoopBaselineChunk();
-                        chunk.roomId = roomId;
-                        chunk.chunkX = chunkX;
-                        chunk.chunkY = chunkY;
-                        chunks[key2] = chunk;
-                        chunkManager[key2] = manager;
-                    }
-                    cells.Add(GoopNativeLightToWire(record, definitionIndex));
-                    chunkPositions[key2].Add(cell);
-                    totalCells++;
-                    if (totalCells > GoopBaselineMaxCells)
-                    {
-                        goopBaselineTooManyCells++;
-                        LogBoth("Goop baseline refused: more than " + GoopBaselineMaxCells + " cells");
+                        // Remember when the cut started waiting; after GoopCutStarvationMs it runs one
+                        // unit even with zero headroom instead of waiting for a quiet frame.
+                        if (goopCutWaitingSince == 0f) goopCutWaitingSince = Time.unscaledTime;
+                        goopCutDeferredFrames++;
                         return;
                     }
+                    if (starved) goopCutStarvedGrants++;
+                }
+                if (!GoopBaselineCutSelect())
+                {
+                    goopCutWaitingSince = 0f;
+                    return;
                 }
             }
-            // Deterministic chunk order, then deterministic cell order inside a
-            // chunk, so every role's aggregate hash is comparable.
-            List<long> order = new List<long>(chunks.Keys);
-            order.Sort(delegate(long a, long b)
+            float started = Time.realtimeSinceStartup;
+            while (goopCutStage != GoopCutStageIdle)
             {
-                GoopBaselineChunk ca = chunks[a], cb = chunks[b];
+                if (goopCutStage == GoopCutStageCollect) GoopBaselineCutCollectStep();
+                else if (goopCutStage == GoopCutStagePrepare) GoopBaselineCutPrepareStep();
+                else if (goopCutStage == GoopCutStageEncode) GoopBaselineCutEncodeStep();
+                else if (goopCutStage == GoopCutStageFinalize) GoopBaselineCutFinalizeStep();
+                else goopCutStage = GoopCutStageIdle;
+                if (force) continue;
+                float elapsed = (Time.realtimeSinceStartup - started) * 1000f;
+                if (elapsed >= GoopCutHardBudgetMs)
+                {
+                    goopCutBudgetOvershoots++;
+                    break;
+                }
+                if (elapsed >= GoopCutSoftBudgetMs) break;
+                if (remaining <= 0.0 && !starved) { goopCutDeferredFrames++; break; }
+            }
+            goopCutFrames++;
+            goopCutWaitingSince = (goopCutStage == GoopCutStageIdle) ? 0f : Time.unscaledTime;
+        }
+
+        private void QueueGoopProactiveCutOffer()
+        {
+            if (!hosting) return;
+            // One pending or active offer at a time: S0 promotes it to the job, and both Finalize and
+            // Abandon clear the flag.  The caller's GoopBaselineProactiveSeconds throttle arms the
+            // next offer.
+            if (goopProactiveCutPending || goopCutStage != GoopCutStageIdle) return;
+            goopProactiveCutPending = true;
+            goopProactiveCutAt = Time.unscaledTime;
+            goopProactiveCutFloor = GoopTransferFloor;
+        }
+
+        private bool GoopBaselineCutSelect()
+        {
+            if (!hosting) return false;
+            BaselineTransfers().Expire(System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency);
+            for (int slot = 1; slot < goopHostRequests.Length; slot++)
+            {
+                GoopHostRequestWork work = goopHostRequests[slot];
+                if (work.peer == null || !work.hasBaseline) continue;
+                Peer peer = FindPeerBySlot(slot);
+                if (peer == null || peer != work.peer || peer.incarnationId != work.incarnation)
+                {
+                    goopHostRequests[slot] = new GoopHostRequestWork();
+                    goopHostRequestStale++;
+                    continue;
+                }
+                if (work.floor != (ushort)GoopTransferFloor)
+                {
+                    goopHostRequests[slot] = new GoopHostRequestWork();
+                    goopHostRequestFloorDrops++;
+                    continue;
+                }
+                if (!CanOpenBaselineTransfers(peer))
+                {
+                    // The arrival-time handler already counted :fbt/:fib for this request; the
+                    // execution-time refusal keeps the slot for the next frame (new counter).
+                    goopHostRequestDeferred++;
+                    continue;
+                }
+                StartGoopCutJob(slot, peer, work.freshCut);
+                if (goopCutStage != GoopCutStageIdle) return true;
+            }
+            if (goopProactiveCutPending)
+            {
+                if (goopProactiveCutFloor != GoopTransferFloor)
+                {
+                    goopProactiveCutPending = false;
+                    goopHostRequestFloorDrops++;
+                    return false;
+                }
+                if (!CanOpenBaselineTransfers(null)) { goopHostRequestDeferred++; return false; }
+                StartGoopCutJob(0, null, true);
+                if (goopCutStage != GoopCutStageIdle)
+                {
+                    goopProactiveCutPending = false;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void StartGoopCutJob(int slot, Peer peer, bool fresh)
+        {
+            if (goopCutStage != GoopCutStageIdle) return;
+            float now = Time.unscaledTime;
+            if (!fresh)
+            {
+                if (goopBaselineLastDatagrams.Count > 0 && goopBaselineLastFloor == GoopTransferFloor
+                    && now - goopBaselineLastAt <= GoopBaselineReserveSeconds
+                    && goopBaselineLastSequence == goopSequence)
+                {
+                    if (OpenBaselineTransfers(peer, goopBaselineLastId, goopBaselineLastFloor,
+                            goopBaselineLastDatagrams) == 0)
+                    {
+                        goopBaselineWindowRefused++;
+                        LogBoth("Goop baseline reserve " + goopBaselineLastId + " not opened for any peer: "
+                            + workGovernor.BulkPendingBytes + " bytes pending over the bulk window (cap="
+                            + FrameWorkGovernor.BulkWindowBytes + ")");
+                        return;
+                    }
+                    goopBaselineReserves++;
+                    ConsumeGoopHostRequest(slot, true, false, false);
+                    return;
+                }
+                // Throttle expensive fresh cuts, not another peer opening the cached cut.
+                if (now - goopBaselineServedAt < GoopBaselineServedWindowSeconds)
+                {
+                    goopFreshBaselineThrottled++;
+                    ConsumeGoopHostRequest(slot, true, false, false);
+                    return;
+                }
+            }
+            goopBaselineServedAt = now;
+            goopCutStage = GoopCutStageCollect;
+            goopCutId = ++hostGoopBaselineId;
+            goopCutFloor = GoopTransferFloor;
+            goopCutDefFingerprint = GoopDefinitionTableFingerprint();
+            goopCutRequesterSlot = slot;
+            goopCutRequesterPeer = peer;
+            goopCutRequesterIncarnation = peer != null ? peer.incarnationId : Guid.Empty;
+            goopCutFresh = fresh;
+            goopCutOpCut = 0UL;
+            goopCutManagers = new List<DeadlyDeadlyGoopManager>(GoopBaselineCutManagerList());
+            goopCutAllGoops = StaticReferenceManager.AllGoops == null ? 0 : StaticReferenceManager.AllGoops.Count;
+            int managerCount = goopCutManagers.Count;
+            goopCutManagerIndex = 0;
+            goopCutManagerKeys = null;
+            goopCutManagerKeyIndex = 0;
+            goopCutManagerReadDone = new List<bool>(managerCount);
+            goopCutManagerWmStart = new List<ulong>(managerCount);
+            goopCutManagerRetries = new List<int>(managerCount);
+            goopCutManagerCells = new List<List<GoopCellRecord>>(managerCount);
+            goopCutManagerPositions = new List<List<IntVector2>>(managerCount);
+            goopCutManagerChunkKeys = new List<List<long>>(managerCount);
+            for (int i = 0; i < managerCount; i++)
+            {
+                goopCutManagerReadDone.Add(false);
+                goopCutManagerWmStart.Add(0UL);
+                goopCutManagerRetries.Add(0);
+                goopCutManagerCells.Add(new List<GoopCellRecord>());
+                goopCutManagerPositions.Add(new List<IntVector2>());
+                goopCutManagerChunkKeys.Add(new List<long>());
+            }
+            goopCutChunks = new Dictionary<long, GoopBaselineChunk>();
+            goopCutChunkCells = new Dictionary<long, List<GoopCellRecord>>();
+            goopCutChunkPositions = new Dictionary<long, List<IntVector2>>();
+            goopCutTotalCells = 0;
+            goopCutDecodedCells = 0;
+            goopCutEncodedBytes = 0;
+            goopCutOrder = null;
+            goopCutOrderIndex = 0;
+            goopCutHashes = new List<GoopChunkHash>();
+            goopCutDatagrams = new List<byte[]>();
+            goopCutCollectMs = 0f;
+            goopCutEncodeMs = 0f;
+            goopCutManagerLastOp.Clear();
+            goopCutCollecting = true;
+            goopCutJobs++;
+        }
+
+        private bool GoopBaselineCutJournalCovers(ulong opCut)
+        {
+            return goopJournal.Count == 0 || goopJournal[0].opId <= opCut + 1UL;
+        }
+        private bool GoopBaselineCutCollectStep()
+        {
+            float started = Time.realtimeSinceStartup;
+            if (goopCutManagerIndex >= goopCutManagers.Count)
+            {
+                goopCutStage = GoopCutStagePrepare;
+                return true;
+            }
+            DeadlyDeadlyGoopManager manager = goopCutManagers[goopCutManagerIndex];
+            if (manager == null || manager.goopDefinition == null)
+            {
+                // A manager that vanished between the S0 snapshot and this read contributes no cells;
+                // the S2 consistency check is what refuses a snapshot whose manager set changed.
+                goopCutManagerReadDone[goopCutManagerIndex] = true;
+                goopCutManagerIndex++;
+                return true;
+            }
+            System.Collections.IDictionary map = GoopNativeCellMap(manager);
+            if (map == null)
+            {
+                goopCutManagerReadDone[goopCutManagerIndex] = true;
+                goopCutManagerIndex++;
+                return true;
+            }
+            if (goopCutManagerKeys == null)
+            {
+                // Snapshot the position set and the op watermark in the same instant: every op this
+                // manager takes from now on has an id above the watermark (Goop.cs records it), and
+                // that is exactly what S2 re-checks before the staging may be merged.
+                goopCutManagerKeys = new List<IntVector2>();
+                foreach (object key in map.Keys) goopCutManagerKeys.Add((IntVector2)key);
+                goopCutManagerKeyIndex = 0;
+                goopCutManagerCurrentWm = nextGoopOpId - 1UL;
+                goopCutManagerWmStart[goopCutManagerIndex] = goopCutManagerCurrentWm;
+                goopCutManagerCells[goopCutManagerIndex].Clear();
+                goopCutManagerPositions[goopCutManagerIndex].Clear();
+                goopCutManagerChunkKeys[goopCutManagerIndex].Clear();
+                return true;
+            }
+            List<GoopCellRecord> cells = goopCutManagerCells[goopCutManagerIndex];
+            List<IntVector2> positions = goopCutManagerPositions[goopCutManagerIndex];
+            List<long> keys = goopCutManagerChunkKeys[goopCutManagerIndex];
+            // R3: index/fingerprint is resolved once per manager by GoopDefinitionIndexFor, the
+            // native map is taken once per manager, and the cut never refetches it per cell.
+            ushort definitionIndex = GoopDefinitionIndexFor(manager.goopDefinition);
+            int budget = GoopCutCollectBatchCells;
+            while (goopCutManagerKeyIndex < goopCutManagerKeys.Count && budget > 0)
+            {
+                IntVector2 cell = goopCutManagerKeys[goopCutManagerKeyIndex++];
+                budget--;
+                GoopNativeLightCell record;
+                if (!GoopNativeTryReadLight(map, cell, out record)) continue;
+                goopCutReads++;
+                int roomId = GoopBaselineRoomId(cell);
+                int chunkX = cell.x >> 4, chunkY = cell.y >> 4;
+                cells.Add(GoopNativeLightToWire(record, definitionIndex));
+                positions.Add(cell);
+                keys.Add(GoopBaselineChunkKey(roomId, chunkX, chunkY));
+                goopCutTotalCells++;
+                if (goopCutTotalCells > GoopBaselineMaxCells)
+                {
+                    goopBaselineTooManyCells++;
+                    LogBoth("Goop baseline refused: more than " + GoopBaselineMaxCells + " cells");
+                    AbandonGoopBaselineCut("cells-overflow");
+                    return true;
+                }
+                if ((budget & 63) == 0 && (Time.realtimeSinceStartup - started) * 1000f >= GoopCutSoftBudgetMs) break;
+            }
+            if (goopCutManagerKeyIndex >= goopCutManagerKeys.Count) FinishGoopCutManagerRead();
+            goopCutCollectMs += (Time.realtimeSinceStartup - started) * 1000f;
+            return true;
+        }
+
+        private void FinishGoopCutManagerRead()
+        {
+            DeadlyDeadlyGoopManager manager = goopCutManagers[goopCutManagerIndex];
+            ulong lastOp;
+            if (manager != null && goopCutManagerLastOp.TryGetValue(manager, out lastOp) && lastOp > goopCutManagerCurrentWm)
+            {
+                // The world changed this manager while it was read: its staging is torn, so it is
+                // dropped and re-read from a new snapshot + watermark instead of being merged.
+                ResetGoopCutManagerStaging(goopCutManagerIndex);
+                goopCutManagerKeys = null;
+                goopCutManagerRetries[goopCutManagerIndex]++;
+                if (goopCutManagerRetries[goopCutManagerIndex] > GoopCutManagerReadRetries)
+                {
+                    goopCutRetryAbandons++;
+                    AbandonGoopBaselineCut("manager-retries");
+                    return;
+                }
+                goopCutRetries++;
+                return;
+            }
+            goopCutManagerReadDone[goopCutManagerIndex] = true;
+            goopCutManagerIndex++;
+            goopCutManagerKeys = null;
+        }
+
+        private void ResetGoopCutManagerStaging(int index)
+        {
+            goopCutTotalCells -= goopCutManagerCells[index].Count;
+            goopCutManagerCells[index].Clear();
+            goopCutManagerPositions[index].Clear();
+            goopCutManagerChunkKeys[index].Clear();
+            goopCutManagerReadDone[index] = false;
+        }
+
+        private bool GoopBaselineCutPrepareStep()
+        {
+            if (!GoopBaselineCutManagersConsistent())
+            {
+                AbandonGoopBaselineCut("managers-changed");
+                return true;
+            }
+            // S2: the whole-snapshot re-check.  A manager whose read finished before an op landed on
+            // it would otherwise contribute a staging that has an id at or below opCut yet misses that
+            // cell.  Re-reading it here (same tick as the pin) is what makes the pin honest.
+            for (int i = 0; i < goopCutManagers.Count; i++)
+            {
+                if (!goopCutManagerReadDone[i])
+                {
+                    AbandonGoopBaselineCut("incomplete");
+                    return true;
+                }
+                DeadlyDeadlyGoopManager manager = goopCutManagers[i];
+                ulong lastOp;
+                if (manager != null && goopCutManagerLastOp.TryGetValue(manager, out lastOp) && lastOp > goopCutManagerWmStart[i])
+                {
+                    ResetGoopCutManagerStaging(i);
+                    goopCutManagerRetries[i]++;
+                    if (goopCutManagerRetries[i] > GoopCutManagerReadRetries)
+                    {
+                        goopCutRetryAbandons++;
+                        AbandonGoopBaselineCut("manager-retries");
+                        return true;
+                    }
+                    goopCutRetries++;
+                    goopCutManagerIndex = i;
+                    goopCutManagerKeys = null;
+                    goopCutStage = GoopCutStageCollect;
+                    return true;
+                }
+            }
+            for (int i = 0; i < goopCutManagers.Count; i++)
+            {
+                List<GoopCellRecord> cells = goopCutManagerCells[i];
+                List<IntVector2> positions = goopCutManagerPositions[i];
+                List<long> keys = goopCutManagerChunkKeys[i];
+                for (int c = 0; c < cells.Count; c++)
+                {
+                    long key = keys[c];
+                    List<GoopCellRecord> chunkCells;
+                    if (!goopCutChunkCells.TryGetValue(key, out chunkCells))
+                    {
+                        int roomId, chunkX, chunkY;
+                        GoopBaselineChunkKeyParts(key, out roomId, out chunkX, out chunkY);
+                        chunkCells = new List<GoopCellRecord>();
+                        goopCutChunkCells[key] = chunkCells;
+                        goopCutChunkPositions[key] = new List<IntVector2>();
+                        GoopBaselineChunk chunkState = new GoopBaselineChunk();
+                        chunkState.roomId = roomId;
+                        chunkState.chunkX = chunkX;
+                        chunkState.chunkY = chunkY;
+                        goopCutChunks[key] = chunkState;
+                    }
+                    chunkCells.Add(cells[c]);
+                    goopCutChunkPositions[key].Add(positions[c]);
+                }
+            }
+            goopCutOrder = new List<long>(goopCutChunks.Keys);
+            goopCutOrder.Sort(delegate(long a, long b)
+            {
+                GoopBaselineChunk ca = goopCutChunks[a], cb = goopCutChunks[b];
                 int compare = cb.roomId.CompareTo(ca.roomId);
                 if (compare != 0) return compare;
                 compare = ca.chunkX.CompareTo(cb.chunkX);
                 if (compare != 0) return compare;
                 return ca.chunkY.CompareTo(cb.chunkY);
             });
+            goopCutOpCut = nextGoopOpId - 1UL;
+            goopCutStage = GoopCutStageEncode;
+            return true;
+        }
 
-            List<GoopChunkHash> hashes = new List<GoopChunkHash>();
-            List<byte[]> chunkDatagrams = new List<byte[]>();
-            int totalEncoded = 0;
-            int totalDecoded = 0;
-            List<GoopCellRecord> partCells = new List<GoopCellRecord>();
-            for (int c = 0; c < order.Count; c++)
+        private static void GoopBaselineChunkKeyParts(long key, out int roomId, out int chunkX, out int chunkY)
+        {
+            roomId = (int)((key >> 42) & 0x3FFFFFL);
+            int cx = (int)((key >> 21) & ((1L << 21) - 1L));
+            int cy = (int)(key & ((1L << 21) - 1L));
+            chunkX = cx - GoopBaselineChunkKeyBias;
+            chunkY = cy - GoopBaselineChunkKeyBias;
+        }
+
+        private bool GoopBaselineCutManagersConsistent()
+        {
+            if (GoopTransferFloor != goopCutFloor) return false;
+            int allGoops = StaticReferenceManager.AllGoops == null ? 0 : StaticReferenceManager.AllGoops.Count;
+            if (allGoops != goopCutAllGoops) return false;
+            List<DeadlyDeadlyGoopManager> current = GoopBaselineCutManagerList();
+            if (current.Count != goopCutManagers.Count) return false;
+            for (int i = 0; i < current.Count; i++)
             {
-                GoopBaselineChunk chunk = chunks[order[c]];
-                List<GoopCellRecord> cells = chunkCells[order[c]];
-                List<IntVector2> positions = chunkPositions[order[c]];
-                SortCells(cells, positions);
-                int occupied;
-                List<GoopCellRecord> raster = BuildChunkRaster(chunk, cells, positions, out occupied);
-                int encodedBytes;
-                List<byte[]> parts = EncodeCellParts(raster, out encodedBytes);
-                totalEncoded += encodedBytes;
-                // R3 (plan §4.4 ④): the encode pass recorded each part's raster cell span; the
-                // hash and the datagram count now read that slice instead of decoding the
-                // payload back through CellsOfPart.
-                int partOffset = 0;
-                totalDecoded += raster.Count;
-                if (totalDecoded > GoopWire.MaxDecodedCellsPerChunk * 64)
-                {
-                    goopBaselineTooManyCells++;
-                    return;
-                }
-                chunk.partCount = (ushort)parts.Count;
-                chunk.partBytes = parts.ToArray();
-                chunk.received = new bool[parts.Count];
-                chunk.cellCount = raster.Count;
-                GoopChunkHash hash = new GoopChunkHash();
-                hash.chunkX = chunk.chunkX;
-                hash.chunkY = chunk.chunkY;
-                hash.revision = 0;
-                for (int p = 0; p < parts.Count; p++)
-                {
-                    hash.partIndex = (ushort)p;
-                    hash.partCount = (ushort)parts.Count;
-                    int partCount = goopBaselinePartCellCounts[p];
-                    if (partCount < 0 || partOffset + partCount > raster.Count)
-                        partCount = raster.Count - partOffset;
-                    if (partCount < 0) partCount = 0;
-                    partCells.Clear();
-                    for (int i = 0; i < partCount; i++) partCells.Add(raster[partOffset + i]);
-                    partOffset += partCount;
-                    hash.payloadHash = GoopWire.HashCells(partCells);
-                    hashes.Add(hash);
-                    // R6-P12: each part datagram declares ITS OWN decoded cell count.
-                    // Writing the whole chunk's raster size here made every part of a
-                    // multi-part chunk fail the receiver's count check
-                    // (cells.Count != chunk.cellCount) and be dropped silently at the
-                    // completeness gate: measured on T06, a 480-part transfer reached
-                    // the dispatcher only for its 160 single-part datagrams, every
-                    // multi-part one was refused, so the baseline could never
-                    // assemble and install.
-                    chunkDatagrams.Add(GoopWire.BuildChunk(baselineId, (ushort)p, (ushort)parts.Count,
-                        chunk.chunkX, chunk.chunkY, 0u, chunk.roomId, partCells.Count, parts[p], ProtocolRevision));
-                }
-                chunk.partBytes = null;   // the datagrams own the bytes now
+                if (current[i] != goopCutManagers[i]) return false;
+                if (goopCutManagerWmStart == null || i >= goopCutManagerWmStart.Count) return false;
+                if (goopCutManagerReadDone == null || i >= goopCutManagerReadDone.Count
+                    || !goopCutManagerReadDone[i]) return false;
+                ulong lastOp;
+                if (current[i] != null && goopCutManagerLastOp.TryGetValue(current[i], out lastOp)
+                    && lastOp > goopCutManagerWmStart[i]) return false;
             }
-            uint aggregate = GoopWire.AggregateChunkHash(hashes);
-            // Order matters on an unreliable channel: a chunk whose baseline id the
-            // receiver has not been told yet is dropped as stale (measured in the T06
-            // baseline check: chunks arrived first and were refused 177 times, then the
-            // aggregate could not match).  Begin, then the chunks, then End.
-            byte[] beginDatagram = GoopWire.BuildBaselineBegin(baselineId, goopHostTick, order.Count,
-                GoopDefinitionTableFingerprint(), totalDecoded, ProtocolRevision, nextGoopOpId - 1UL);
-            byte[] endDatagram = GoopWire.BuildBaselineEnd(baselineId, aggregate, ProtocolRevision);
+            return GoopDefinitionTableFingerprint() == goopCutDefFingerprint;
+        }
+
+        private bool GoopBaselineCutEncodeStep()
+        {
+            float started = Time.realtimeSinceStartup;
+            if (goopCutOrderIndex >= goopCutOrder.Count)
+            {
+                goopCutStage = GoopCutStageFinalize;
+                return true;
+            }
+            long key = goopCutOrder[goopCutOrderIndex++];
+            GoopBaselineChunk chunk = goopCutChunks[key];
+            List<GoopCellRecord> cells = goopCutChunkCells[key];
+            List<IntVector2> positions = goopCutChunkPositions[key];
+            SortCells(cells, positions);
+            int occupied;
+            List<GoopCellRecord> raster = BuildChunkRaster(chunk, cells, positions, out occupied);
+            int encodedBytes;
+            List<byte[]> parts = EncodeCellParts(raster, out encodedBytes);
+            goopCutEncodedBytes += encodedBytes;
+            goopCutDecodedCells += raster.Count;
+            if (goopCutDecodedCells > GoopWire.MaxDecodedCellsPerChunk * 64)
+            {
+                goopBaselineTooManyCells++;
+                AbandonGoopBaselineCut("decoded-overflow");
+                return true;
+            }
+            chunk.partCount = (ushort)parts.Count;
+            chunk.partBytes = parts.ToArray();
+            chunk.received = new bool[parts.Count];
+            chunk.cellCount = raster.Count;
+            GoopChunkHash hash = new GoopChunkHash();
+            hash.chunkX = chunk.chunkX;
+            hash.chunkY = chunk.chunkY;
+            hash.revision = 0;
+            int partOffset = 0;
+            for (int p = 0; p < parts.Count; p++)
+            {
+                hash.partIndex = (ushort)p;
+                hash.partCount = (ushort)parts.Count;
+                int partCount = goopBaselinePartCellCounts[p];
+                if (partCount < 0 || partOffset + partCount > raster.Count)
+                    partCount = raster.Count - partOffset;
+                if (partCount < 0) partCount = 0;
+                List<GoopCellRecord> partCells = new List<GoopCellRecord>(partCount);
+                for (int i = 0; i < partCount; i++) partCells.Add(raster[partOffset + i]);
+                partOffset += partCount;
+                hash.payloadHash = GoopWire.HashCells(partCells);
+                goopCutHashes.Add(hash);
+                // R6-P12: each part datagram declares ITS OWN decoded cell count.
+                goopCutDatagrams.Add(GoopWire.BuildChunk(goopCutId, (ushort)p, (ushort)parts.Count,
+                    chunk.chunkX, chunk.chunkY, 0u, chunk.roomId, partCells.Count, parts[p], ProtocolRevision));
+            }
+            chunk.partBytes = null;   // the datagrams own the bytes now
+            goopCutChunks[key] = chunk;
+            goopCutEncodeMs += (Time.realtimeSinceStartup - started) * 1000f;
+            return true;
+        }
+
+        private bool GoopBaselineCutFinalizeStep()
+        {
+            float started = Time.realtimeSinceStartup;
+            ulong opCut = goopCutOpCut;
+            if (!GoopBaselineCutJournalCovers(goopCutOpCut))
+            {
+                goopCutAbandonJournal++;
+                AbandonGoopBaselineCut("journal");
+                return true;
+            }
+            if (GoopDefinitionTableFingerprint() != goopCutDefFingerprint)
+            {
+                goopCutAbandonDefinition++;
+                AbandonGoopBaselineCut("definitions");
+                return true;
+            }
+            if (GoopTransferFloor != goopCutFloor)
+            {
+                goopCutAbandonFloor++;
+                AbandonGoopBaselineCut("floor");
+                return true;
+            }
+            uint aggregate = GoopWire.AggregateChunkHash(goopCutHashes);
+            byte[] beginDatagram = GoopWire.BuildBaselineBegin(goopCutId, goopHostTick, goopCutOrder.Count,
+                goopCutDefFingerprint, goopCutDecodedCells, ProtocolRevision, opCut);
+            byte[] endDatagram = GoopWire.BuildBaselineEnd(goopCutId, aggregate, ProtocolRevision);
             long transferBytes = beginDatagram.Length + endDatagram.Length;
-            for (int i = 0; i < chunkDatagrams.Count; i++) transferBytes += chunkDatagrams[i].Length;
+            for (int i = 0; i < goopCutDatagrams.Count; i++) transferBytes += goopCutDatagrams[i].Length;
             if (transferBytes > FrameWorkGovernor.MaxBulkTransferBytes)
             {
                 goopBaselineWindowRefused++;
                 LogBoth("Goop baseline exceeds the snapshot storage cap: " + transferBytes);
-                return;
+                AbandonGoopBaselineCut("storage-cap");
+                return true;
             }
-            // Keep the exact datagrams for the reserve window, and mark the world as
-            // one that must not be re-snapshotted while a receiver is mid-install.
-            // These are the shared immutable fragments every peer's transfer reads from: the cut
-            // happens once, the cursors are what is per peer.
-            List<byte[]> snapshot = new List<byte[]>(chunkDatagrams.Count + 2);
+            List<byte[]> snapshot = new List<byte[]>(goopCutDatagrams.Count + 2);
             snapshot.Add(beginDatagram);
-            for (int i = 0; i < chunkDatagrams.Count; i++) snapshot.Add(chunkDatagrams[i]);
+            for (int i = 0; i < goopCutDatagrams.Count; i++) snapshot.Add(goopCutDatagrams[i]);
             snapshot.Add(endDatagram);
+            // Keep the exact datagrams for the reserve window, and mark the world as one that must
+            // not be re-snapshotted while a receiver is mid-install.
             goopBaselineLastDatagrams.Clear();
             goopBaselineLastDatagrams.AddRange(snapshot);
-            goopBaselineLastId = baselineId;
-            goopBaselineLastFloor = GoopTransferFloor;
-            goopBaselineLastAt = now;
+            goopBaselineLastId = goopCutId;
+            goopBaselineLastFloor = goopCutFloor;
+            goopBaselineLastAt = Time.unscaledTime;
             goopBaselineLastSequence = goopSequence;
-            RememberSentBaselineAggregate(baselineId, aggregate);
-            // Snapshot storage, receive credit and bounded pending-submit windows are
-            // admitted separately. A refused peer retains its want bit and may retry.
-            int openedPeers = OpenBaselineTransfers(peer, baselineId, GoopTransferFloor, snapshot);
+            RememberSentBaselineAggregate(goopCutId, aggregate);
+            Peer requester = goopCutRequesterPeer;
+            if (requester != null)
+            {
+                // The requester may have left or been replaced while the cut ran; opening for the new
+                // occupant of the slot would hand it a snapshot it never asked for.
+                Peer current = FindPeerBySlot(goopCutRequesterSlot);
+                if (current == null || current != requester || current.incarnationId != goopCutRequesterIncarnation)
+                {
+                    goopHostRequestStale++;
+                    AbandonGoopBaselineCut("requester-stale");
+                    return true;
+                }
+            }
+            int openedPeers;
+            if (requester == null) openedPeers = OpenBaselineTransfers(null, goopCutId, goopCutFloor, snapshot);
+            else openedPeers = OpenBaselineTransfers(requester, goopCutId, goopCutFloor, snapshot);
             if (openedPeers == 0)
             {
                 goopBaselineWindowRefused++;
-                LogBoth("Goop baseline " + baselineId + " not opened for any peer: " + transferBytes
+                LogBoth("Goop baseline " + goopCutId + " not opened for any peer: " + transferBytes
                     + " bytes over the bulk window (pending=" + workGovernor.BulkPendingBytes
                     + " cap=" + FrameWorkGovernor.BulkWindowBytes + ")");
-                return;
+                AbandonGoopBaselineCut("open-refused");
+                return true;
             }
-            goopBaselineServedAt = now;
             goopBaselinesSent++;
             goopBaselineRequestServed++;
-            goopBaselineCellsSent += totalCells;
-            goopBaselineChunksSent += order.Count;
-            // R1 (plan B2): the cut's own synchronous cost is recorded here (fresh cuts only);
-            // the "X ms to snapshot" line keeps its exact old text and value u2014 the counter is
-            // the comparable sample the analyzer reads.
-            float cutMs = (Time.realtimeSinceStartup - started) * 1000f;
+            goopBaselineCellsSent += goopCutTotalCells;
+            goopBaselineChunksSent += goopCutOrder.Count;
+            // The cut's own CPU (all stages, summed over the frames it took) keeps the exact old
+            // "X ms to snapshot" text; the per-frame cost is what the budget makes bounded.
+            float cutMs = goopCutCollectMs + goopCutEncodeMs + (Time.realtimeSinceStartup - started) * 1000f;
             goopBaselineCutFresh++;
             if (cutMs > goopBaselineCutPeakMs) goopBaselineCutPeakMs = cutMs;
-            LogBoth("Goop baseline " + baselineId + " open for " + openedPeers + " peer(s): " + totalCells
-                + " cells in " + order.Count + " chunks, " + totalEncoded + " encoded bytes, aggregate="
+            LogBoth("Goop baseline " + goopCutId + " open for " + openedPeers + " peer(s): " + goopCutTotalCells
+                + " cells in " + goopCutOrder.Count + " chunks, " + goopCutEncodedBytes + " encoded bytes, aggregate="
                 + aggregate.ToString("X8") + ", " + cutMs
                 + "ms to snapshot");
+            LogBoth("Goop cut staged: id=" + goopCutId + " peers=" + openedPeers + " cells=" + goopCutTotalCells
+                + " chunks=" + goopCutOrder.Count + " frames=" + goopCutFrames + " opCut=" + opCut
+                + (goopCutFresh ? " fresh" : " cached"));
+            if (requester == null) goopProactiveCutPending = false;
+            else ConsumeGoopHostRequest(goopCutRequesterSlot, true, false, false);
+            ClearGoopCutJobState();
+            return true;
         }
 
+        private void AbandonGoopBaselineCut(string reason)
+        {
+            goopCutAbandons++;
+            LogBoth("Goop cut abandoned: id=" + goopCutId + " reason=" + reason + " stage=" + goopCutStage
+                + " cells=" + goopCutTotalCells + " frames=" + goopCutFrames);
+            // A proactive offer must not restart by itself: the next one is armed by the existing
+            // GoopBaselineProactiveSeconds throttle.
+            goopProactiveCutPending = false;
+            ClearGoopCutJobState();
+        }
+
+        private void ClearGoopCutJobState()
+        {
+            goopCutStage = GoopCutStageIdle;
+            goopCutCollecting = false;
+            goopCutManagers = null;
+            goopCutManagerKeys = null;
+            goopCutManagerReadDone = null;
+            goopCutManagerWmStart = null;
+            goopCutManagerRetries = null;
+            goopCutManagerCells = null;
+            goopCutManagerPositions = null;
+            goopCutManagerChunkKeys = null;
+            goopCutChunks = null;
+            goopCutChunkCells = null;
+            goopCutChunkPositions = null;
+            goopCutOrder = null;
+            goopCutHashes = null;
+            goopCutDatagrams = null;
+            goopCutManagerLastOp.Clear();
+            goopCutRequesterPeer = null;
+            goopCutRequesterSlot = 0;
+            goopCutWaitingSince = 0f;
+        }
+
+        private void NoteGoopCutManagerOp(DeadlyDeadlyGoopManager manager, ulong opId)
+        {
+            if (!goopCutCollecting || manager == null) return;
+            ulong current;
+            if (goopCutManagerLastOp.TryGetValue(manager, out current))
+            {
+                if (opId > current) goopCutManagerLastOp[manager] = opId;
+            }
+            else goopCutManagerLastOp[manager] = opId;
+        }
         private static System.Collections.IDictionary GoopNativeCellMap(DeadlyDeadlyGoopManager manager)
         {
             if (goopLens == null || !goopLens.supported) return null;
@@ -974,6 +1438,13 @@ namespace EtgMultiplayer
             goopBaselineNextStream = 0;
             goopBaselineLastAt = -1000f;
             goopBaselineServedAt = -1000f;
+            // #256: a teardown must not leave a half-read cut, a request slot or a pending table
+            // behind; the next session starts from Idle.
+            if (goopCutStage != GoopCutStageIdle) AbandonGoopBaselineCut("clear-sender");
+            ClearGoopHostRequestSlots();
+            goopPendingLogLines.Clear();
+            goopDefinitionResendPending = false;
+            goopProactiveCutPending = false;
         }
 
         // The governor's stream table has WorkStreamPeers slots per work class, and a peer's assigned
@@ -1093,6 +1564,8 @@ namespace EtgMultiplayer
         // suspends the transfer until recovery re-cuts the snapshot.
         private void TickGoopBaselineOutbox()
         {
+            // #256: advance the staged host cut before streaming what is already queued.
+            TickGoopBaselineCut();
             if (!hosting)
             {
                 if (baselineTransfers != null)

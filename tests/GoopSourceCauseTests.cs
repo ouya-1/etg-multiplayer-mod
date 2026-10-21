@@ -139,10 +139,17 @@ namespace EtgMultiplayer
         private byte clientGoopBaselinePhase = GoopBaselinePhaseIdle;
         private bool goopSnapshotRequired, goopDeferredPrompt;
         private float goopFlushAt = -1f, goopDiagAt;
+        // #256: the staged cut's manager-op watermark hook in GoopRecord.
+        private bool goopCutCollecting;
         private ulong goopCutApplied, appliedGoopOpPrefix;
         private readonly HashSet<ulong> appliedGoopOpIds = new HashSet<ulong>();
         private readonly List<ulong> goopUnresolvedOpIds = new List<ulong>();
         private readonly HashSet<ulong> appliedIds = new HashSet<ulong>();
+        // #253 fixture boundaries retained from the pre-#256 extraction: the counters the
+        // extracted members reference but this suite does not drive.
+        private long goopExpiredDistinctIds;
+        private void NoteGoopCutManagerOp(object manager, ulong opId) { }
+        private void NoteGoopDefinitionNeed() { }
         private readonly HashSet<ulong> settledIds = new HashSet<ulong>();
         private readonly HashSet<ulong> notedHoles = new HashSet<ulong>();
         private readonly List<string> log = new List<string>();

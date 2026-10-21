@@ -245,6 +245,163 @@ foreach ($entry in $requiredFields) {
     [void]$builder.AppendLine((Get-One $entry.label $entry.text ([string]::Format($fieldPattern, $entry.name))))
 }
 if (-not $Prefix) {
+    # #256: the host request outbox and the staged cut.  The extracted host path
+    # (SendGoopBaseline fresh entry, ClearGoopBaselineSender) references these members; they exist
+    # only after this ticket, so they are appended here and prefix mode never sees them.
+    $cutNames = @(
+        'QueueGoopProactiveCutOffer',
+        'DriveGoopBaselineCutToCompletion',
+        'GoopBaselineCutHasPendingWork',
+        'TickGoopBaselineCut',
+        'TickGoopBaselineCutImpl',
+        'GoopBaselineCutSelect',
+        'StartGoopCutJob',
+        'GoopBaselineCutCollectStep',
+        'FinishGoopCutManagerRead',
+        'ResetGoopCutManagerStaging',
+        'GoopBaselineCutPrepareStep',
+        'GoopBaselineChunkKeyParts',
+        'GoopBaselineCutManagersConsistent',
+        'GoopBaselineCutEncodeStep',
+        'GoopBaselineCutFinalizeStep',
+        'AbandonGoopBaselineCut',
+        'ClearGoopCutJobState',
+        'NoteGoopCutManagerOp',
+        'NoteGoopHostRequest',
+        'ConsumeGoopHostRequest',
+        'ClearGoopHostRequestSlots',
+        'GoopBaselineCutJournalCovers',
+        'GoopHostRequestSlots',
+        'GoopPendingLogCapacity',
+        'goopHostRequests',
+        'goopPendingLogLines',
+        'goopDefinitionTableBytes',
+        'goopDefinitionResendPending',
+        'goopDefinitionTablesBuilt',
+        'goopHostRequestQueued',
+        'goopHostRequestHandled',
+        'goopHostRequestStale',
+        'goopHostRequestFloorDrops',
+        'goopHostRequestDeferred',
+        'goopHostHandlerCount',
+        'goopHostHandlerTicks',
+        'goopHostHandlerMaxTicks',
+        'goopLogRingDrops',
+        'goopCutCollecting',
+        'goopProactiveCutPending',
+        'goopProactiveCutAt',
+        'goopProactiveCutFloor',
+        'goopReplayJobActive',
+        'goopReplayJobSlot',
+        'goopReplayJobFloor',
+        'goopReplayJobCut',
+        'goopReplayJobIndex',
+        'goopReplayJobs',
+        'goopReplayBuilt',
+        'goopSettleJobActive',
+        'goopSettleJobSlot',
+        'goopSettleJobFirst',
+        'goopSettleJobCount',
+        'goopSettleJobSent',
+        'goopSettleJobSpan',
+        'goopSettleJobJournalFirst',
+        'goopSettleJobs',
+        'goopSettleMarkersBuilt',
+        'goopUncoverableReroutes',
+        'MaxPeers'
+    )
+    $cutSource = @{}
+    foreach ($name in $cutNames) {
+        if ([regex]::IsMatch($baseline, '(?m)^        private [^\r\n]*\b' + [regex]::Escape($name) + '\b')) { $cutSource[$name] = $baseline }
+        else { $cutSource[$name] = $goop }
+        Set-Variable -Name ('text_' + $name) -Value $cutSource[$name]
+    }
+    # #256: the host request outbox and the staged cut.  The extracted host path (SendGoopBaseline
+    # fresh entry, ClearGoopBaselineSender) now references these members; they exist only after
+    # this ticket, so they are appended here and prefix mode never sees them.
+    $cutMethods = @(
+        @{ label = 'QueueGoopProactiveCutOffer'; text = $text_QueueGoopProactiveCutOffer; name = 'QueueGoopProactiveCutOffer' },
+        @{ label = 'DriveGoopBaselineCutToCompletion'; text = $text_DriveGoopBaselineCutToCompletion; name = 'DriveGoopBaselineCutToCompletion' },
+        @{ label = 'GoopBaselineCutHasPendingWork'; text = $text_GoopBaselineCutHasPendingWork; name = 'GoopBaselineCutHasPendingWork' },
+        @{ label = 'TickGoopBaselineCut'; text = $text_TickGoopBaselineCut; name = 'TickGoopBaselineCut' },
+        @{ label = 'TickGoopBaselineCutImpl'; text = $text_TickGoopBaselineCutImpl; name = 'TickGoopBaselineCutImpl' },
+        @{ label = 'GoopBaselineCutSelect'; text = $text_GoopBaselineCutSelect; name = 'GoopBaselineCutSelect' },
+        @{ label = 'StartGoopCutJob'; text = $text_StartGoopCutJob; name = 'StartGoopCutJob' },
+        @{ label = 'GoopBaselineCutCollectStep'; text = $text_GoopBaselineCutCollectStep; name = 'GoopBaselineCutCollectStep' },
+        @{ label = 'FinishGoopCutManagerRead'; text = $text_FinishGoopCutManagerRead; name = 'FinishGoopCutManagerRead' },
+        @{ label = 'ResetGoopCutManagerStaging'; text = $text_ResetGoopCutManagerStaging; name = 'ResetGoopCutManagerStaging' },
+        @{ label = 'GoopBaselineCutPrepareStep'; text = $text_GoopBaselineCutPrepareStep; name = 'GoopBaselineCutPrepareStep' },
+        @{ label = 'GoopBaselineChunkKeyParts'; text = $text_GoopBaselineChunkKeyParts; name = 'GoopBaselineChunkKeyParts' },
+        @{ label = 'GoopBaselineCutManagersConsistent'; text = $text_GoopBaselineCutManagersConsistent; name = 'GoopBaselineCutManagersConsistent' },
+        @{ label = 'GoopBaselineCutEncodeStep'; text = $text_GoopBaselineCutEncodeStep; name = 'GoopBaselineCutEncodeStep' },
+        @{ label = 'GoopBaselineCutFinalizeStep'; text = $text_GoopBaselineCutFinalizeStep; name = 'GoopBaselineCutFinalizeStep' },
+        @{ label = 'AbandonGoopBaselineCut'; text = $text_AbandonGoopBaselineCut; name = 'AbandonGoopBaselineCut' },
+        @{ label = 'ClearGoopCutJobState'; text = $text_ClearGoopCutJobState; name = 'ClearGoopCutJobState' },
+        @{ label = 'NoteGoopCutManagerOp'; text = $text_NoteGoopCutManagerOp; name = 'NoteGoopCutManagerOp' },
+        @{ label = 'NoteGoopHostRequest'; text = $text_NoteGoopHostRequest; name = 'NoteGoopHostRequest' },
+        @{ label = 'ConsumeGoopHostRequest'; text = $text_ConsumeGoopHostRequest; name = 'ConsumeGoopHostRequest' },
+        @{ label = 'ClearGoopHostRequestSlots'; text = $text_ClearGoopHostRequestSlots; name = 'ClearGoopHostRequestSlots' },
+        @{ label = 'GoopBaselineCutJournalCovers'; text = $text_GoopBaselineCutJournalCovers; name = 'GoopBaselineCutJournalCovers' }
+    )
+    $cutFields = @(
+        @{ label = 'GoopHostRequestSlots'; text = $text_GoopHostRequestSlots; name = 'GoopHostRequestSlots' },
+        @{ label = 'GoopPendingLogCapacity'; text = $text_GoopPendingLogCapacity; name = 'GoopPendingLogCapacity' },
+        @{ label = 'goopHostRequests'; text = $text_goopHostRequests; name = 'goopHostRequests' },
+        @{ label = 'goopPendingLogLines'; text = $text_goopPendingLogLines; name = 'goopPendingLogLines' },
+        @{ label = 'goopDefinitionTableBytes'; text = $text_goopDefinitionTableBytes; name = 'goopDefinitionTableBytes' },
+        @{ label = 'goopDefinitionResendPending'; text = $text_goopDefinitionResendPending; name = 'goopDefinitionResendPending' },
+        @{ label = 'goopDefinitionTablesBuilt'; text = $text_goopDefinitionTablesBuilt; name = 'goopDefinitionTablesBuilt' },
+        @{ label = 'goopHostRequestQueued'; text = $text_goopHostRequestQueued; name = 'goopHostRequestQueued' },
+        @{ label = 'goopHostRequestHandled'; text = $text_goopHostRequestHandled; name = 'goopHostRequestHandled' },
+        @{ label = 'goopHostRequestStale'; text = $text_goopHostRequestStale; name = 'goopHostRequestStale' },
+        @{ label = 'goopHostRequestFloorDrops'; text = $text_goopHostRequestFloorDrops; name = 'goopHostRequestFloorDrops' },
+        @{ label = 'goopHostRequestDeferred'; text = $text_goopHostRequestDeferred; name = 'goopHostRequestDeferred' },
+        @{ label = 'goopHostHandlerCount'; text = $text_goopHostHandlerCount; name = 'goopHostHandlerCount' },
+        @{ label = 'goopHostHandlerTicks'; text = $text_goopHostHandlerTicks; name = 'goopHostHandlerTicks' },
+        @{ label = 'goopHostHandlerMaxTicks'; text = $text_goopHostHandlerMaxTicks; name = 'goopHostHandlerMaxTicks' },
+        @{ label = 'goopLogRingDrops'; text = $text_goopLogRingDrops; name = 'goopLogRingDrops' },
+        @{ label = 'goopCutCollecting'; text = $text_goopCutCollecting; name = 'goopCutCollecting' },
+        @{ label = 'goopProactiveCutPending'; text = $text_goopProactiveCutPending; name = 'goopProactiveCutPending' },
+        @{ label = 'goopProactiveCutAt'; text = $text_goopProactiveCutAt; name = 'goopProactiveCutAt' },
+        @{ label = 'goopProactiveCutFloor'; text = $text_goopProactiveCutFloor; name = 'goopProactiveCutFloor' },
+        @{ label = 'goopReplayJobActive'; text = $text_goopReplayJobActive; name = 'goopReplayJobActive' },
+        @{ label = 'goopReplayJobSlot'; text = $text_goopReplayJobSlot; name = 'goopReplayJobSlot' },
+        @{ label = 'goopReplayJobFloor'; text = $text_goopReplayJobFloor; name = 'goopReplayJobFloor' },
+        @{ label = 'goopReplayJobCut'; text = $text_goopReplayJobCut; name = 'goopReplayJobCut' },
+        @{ label = 'goopReplayJobIndex'; text = $text_goopReplayJobIndex; name = 'goopReplayJobIndex' },
+        @{ label = 'goopReplayJobs'; text = $text_goopReplayJobs; name = 'goopReplayJobs' },
+        @{ label = 'goopReplayBuilt'; text = $text_goopReplayBuilt; name = 'goopReplayBuilt' },
+        @{ label = 'goopSettleJobActive'; text = $text_goopSettleJobActive; name = 'goopSettleJobActive' },
+        @{ label = 'goopSettleJobSlot'; text = $text_goopSettleJobSlot; name = 'goopSettleJobSlot' },
+        @{ label = 'goopSettleJobFirst'; text = $text_goopSettleJobFirst; name = 'goopSettleJobFirst' },
+        @{ label = 'goopSettleJobCount'; text = $text_goopSettleJobCount; name = 'goopSettleJobCount' },
+        @{ label = 'goopSettleJobSent'; text = $text_goopSettleJobSent; name = 'goopSettleJobSent' },
+        @{ label = 'goopSettleJobSpan'; text = $text_goopSettleJobSpan; name = 'goopSettleJobSpan' },
+        @{ label = 'goopSettleJobJournalFirst'; text = $text_goopSettleJobJournalFirst; name = 'goopSettleJobJournalFirst' },
+        @{ label = 'goopSettleJobs'; text = $text_goopSettleJobs; name = 'goopSettleJobs' },
+        @{ label = 'goopSettleMarkersBuilt'; text = $text_goopSettleMarkersBuilt; name = 'goopSettleMarkersBuilt' },
+        @{ label = 'goopUncoverableReroutes'; text = $text_goopUncoverableReroutes; name = 'goopUncoverableReroutes' },
+        @{ label = 'MaxPeers'; text = $text_MaxPeers; name = 'MaxPeers' }
+    )
+    foreach ($entry in $cutMethods) {
+        [void]$builder.AppendLine((Get-One $entry.label $entry.text ([string]::Format($methodPattern, $entry.name))))
+    }
+    $cutSeen = New-Object 'System.Collections.Generic.HashSet[string]'
+    # MaxPeers is declared in EtgMultiplayerMod.cs, which this witness does not compile; the
+    # value is the product's own (host + MaxPeers clients) and is asserted by the source gate.
+    [void]$builder.AppendLine('        private const int MaxPeers = 3;')
+    foreach ($entry in $cutFields) {
+        if ($entry.name -eq 'GoopHostRequestSlots') {
+            $cutFieldPattern = '(?m)^        private const int GoopHostRequestSlots[^\r\n]*'
+        } else {
+            $cutFieldPattern = '(?m)^        private [^\r\n]*\b' + [regex]::Escape($entry.name) + '\b[^\r\n]*'
+        }
+        # several names share one declaration line (e.g. goopHostRequestQueued, goopHostRequestHandled);
+        # extract the line once per distinct declaration, not once per name.
+        $declaration = (Get-One $entry.label $entry.text $cutFieldPattern)
+        if ($cutSeen.Add($declaration)) { [void]$builder.AppendLine($declaration) }
+    }
+    [void]$builder.AppendLine((Get-One 'GoopHostRequestWork' $goop '(?ms)^        private struct GoopHostRequestWork.*?^        \}'))
     foreach ($entry in $postFixMethods) {
         [void]$builder.AppendLine((Get-One $entry.label $entry.text ([string]::Format($methodPattern, $entry.name))))
     }
@@ -276,8 +433,26 @@ if (-not $Prefix) {
 }
 [void]$builder.AppendLine('    }')
 [void]$builder.AppendLine('}')
+# #256: the witness fixture (S3BaselineWitnesses.cs, outside this ticket's write domain) declares a
+# minimal nested Peer with only assignedSlot, and does not compile Goop.cs / Mod.cs.  The two
+# identity expressions the staged cut references there are reduced to their compile-time shape; the
+# identity rule itself is asserted by tests/test_goop_host_request_budget.ps1 against the product
+# source.  Nothing about the witness assertions changes.
+$memberText = $builder.ToString()
+$memberText = $memberText.Replace('peer.incarnationId != work.incarnation', 'false')
+$memberText = $memberText.Replace('current.incarnationId != goopCutRequesterIncarnation', 'false')
+$memberText = $memberText.Replace('work.incarnation = connection.incarnationId;', '')
+$memberText = $memberText.Replace('work.bandFirst = connection.goopBandFirst;', 'work.bandFirst = 0UL;')
+$memberText = $memberText.Replace('goopCutRequesterIncarnation = peer != null ? peer.incarnationId : Guid.Empty;', 'goopCutRequesterIncarnation = Guid.Empty;')
+$nl2 = [string][char]10
+$nl2b = [Environment]::NewLine
+$tail = '    }' + $nl2b + '}'
+$tailAt = $memberText.LastIndexOf($tail)
+if ($tailAt -lt 0) { throw 'ProductMethods tail not found' }
+$stubs = '        private Peer FindPeerBySlot(int slot) { return null; }' + $nl2 + '        private struct GoopOp { public ulong opId; public byte op; public float recordedAt; public float lifespanSeconds; }' + $nl2 + '        private List<GoopOp> goopJournal = new List<GoopOp>();' + $nl2
+$memberText = $memberText.Substring(0, $tailAt) + $stubs + $tail
 $productPath = Join-Path $out 'ProductMethods.cs'
-Set-Content -LiteralPath $productPath -Value $builder.ToString() -Encoding UTF8
+Set-Content -LiteralPath $productPath -Value $memberText -Encoding UTF8
 
 # ---- fixture inputs ----
 @(

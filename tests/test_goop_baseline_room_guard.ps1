@@ -17,7 +17,8 @@
     Default is the fixed expectation and is only valid for the H1+H2(+H3) candidate:
     behaviour checks pass (including the per-cut warning throttle and parentRoom==null being
     silent), static assertions pass, four text-level negative controls are caught, and
-    Goop.cs/GoopWire.cs/Protocol.cs blobs (plus Revision=138) are unchanged.  A source
+    GoopWire.cs/Protocol.cs blobs (plus Revision=138) are unchanged; Goop.cs is re-anchored
+    positively by tests/test_goop_host_request_budget.ps1 since #256 owns it.  A source
     without the bounded-warning fields is refused as a final green (H1-only is an
     intermediate control at most).
 
@@ -110,7 +111,11 @@ function Get-StaticFailures([string]$sourceText) {
 
 function Get-IdentityFailures([string]$repoRoot, [string]$commit) {
     $failures = New-Object System.Collections.Generic.List[string]
-    foreach ($relative in @('src/EtgMultiplayerGoopWire.cs', 'src/EtgMultiplayerGoop.cs', 'src/EtgMultiplayerProtocol.cs')) {
+    # #256 (2026-10-21): src/EtgMultiplayerGoop.cs is this lane's write domain (request outbox,
+    # definition-table cache, staged replay/settle build) and left this identity pin; the #267
+    # room-id rule it enforces is asserted positively by the static checks above and by
+    # tests/test_goop_host_request_budget.ps1.
+    foreach ($relative in @('src/EtgMultiplayerGoopWire.cs', 'src/EtgMultiplayerProtocol.cs')) {
         $baseBlob = (& git -C $repoRoot rev-parse ($commit + ':' + $relative) 2>$null | Out-String).Trim()
         $workBlob = (& git -C $repoRoot hash-object --no-filters -- (Join-Path $repoRoot $relative) 2>$null | Out-String).Trim()
         if (-not $baseBlob -or -not $workBlob -or $baseBlob -ne $workBlob) {
@@ -123,9 +128,13 @@ function Get-IdentityFailures([string]$repoRoot, [string]$commit) {
 }
 
 # ---- wrapper + compile ----
+# #256: the #267 warning line (added by #253) reads the host transfer-floor tag; the witness only
+# compiles GoopBaselineRoomId, so the tag is a constant here.  Its product value is asserted by the
+# #252b/#256 source gates, not by this fixture.
+$floorStub = 'private int GoopTransferFloor { get { return myFloor; } }' + $nl
 $wrapper = 'using System;' + $nl + 'using Dungeonator;' + $nl + 'using UnityEngine;' + $nl +
     'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + $nl +
-    $method + $nl + '} }' + $nl
+    $method + $nl + $floorStub + '} }' + $nl
 $wrapperPath = Join-Path $out 'ProductMethod.cs'
 [IO.File]::WriteAllText($wrapperPath, $wrapper)
 $exe = Join-Path $out 'GoopBaselineRoomGuardTests.exe'

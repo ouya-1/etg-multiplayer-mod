@@ -204,22 +204,44 @@ Check ($drainMatch.Success -and $drainMatch.Value.Contains(', false);')) 'drain-
 foreach ($token in @(':swk', ':swr', ':swm')) {
     Check ($text.Contains('"' + $token + '"')) ('describe-token-' + $token.TrimStart(':'))
 }
-# R3 (plan 4.4 / N9): A8 synchronous cut cost + A9 manager cache source assertions.
+# R3 (plan 4.4 / N9): A8 cut cost + A9 manager cache source assertions.
+# #256: the synchronous cut moved out of the request handler into a staged tick job
+# (TickGoopBaselineCut: S0 Select / S1 Collect / S2 Prepare / S3 Encode / S4 Finalize).  Each
+# assertion keeps its meaning and is re-anchored to the stage that owns the rule; the handler
+# placement rule (no cut/build/flush in the pump) is asserted by
+# tests/test_goop_host_request_budget.ps1.
 $cut = [regex]::Match($text, '(?ms)^        private void SendGoopBaseline\(Peer peer, bool freshSnapshot\).*?^        \}')
 Check $cut.Success 'cut-found'
-if ($cut.Success) {
-    $body = $cut.Value
-    Check ($body.Contains('GoopBaselineCutManagerList()')) 'a9-manager-cache-used'
-    Check (-not $body.Contains('FindObjectsOfType')) 'a9-no-scene-enumeration-in-cut'
-    Check ($body.Contains('GoopNativeTryReadLight(map')) 'a8-light-read-with-held-map'
-    Check (-not $body.Contains('GoopNativeTryRead(')) 'a8-no-full-read'
-    Check (-not $body.Contains('GoopNativeCells(')) 'a8-no-per-cell-map-fetch'
-    Check ($body.Contains('GoopNativeLightToWire(')) 'a8-light-wire-projection'
-    Check (-not $body.Contains('CellsOfPart(')) 'a8-no-part-decode-after-encode'
-    Check ($body.Contains('goopBaselinePartCellCounts')) 'a8-encode-part-spans'
-    Check ($body.Contains('goopBaselineCutFresh++')) 'a8-cut-counter'
-    Check (-not ($body -match '\b(async|await)\b')) 'a8-no-async-state-machine'
+$startJob = [regex]::Match($text, '(?ms)^        private void StartGoopCutJob\(int slot, Peer peer, bool fresh\).*?^        \}')
+$collect = [regex]::Match($text, '(?ms)^        private bool GoopBaselineCutCollectStep\(\).*?^        \}')
+$encode = [regex]::Match($text, '(?ms)^        private bool GoopBaselineCutEncodeStep\(\).*?^        \}')
+$final = [regex]::Match($text, '(?ms)^        private bool GoopBaselineCutFinalizeStep\(\).*?^        \}')
+Check $startJob.Success 'cut-start-job-found'
+Check $collect.Success 'cut-collect-found'
+Check $encode.Success 'cut-encode-found'
+Check $final.Success 'cut-finalize-found'
+if ($startJob.Success) {
+    Check ($startJob.Value.Contains('GoopBaselineCutManagerList()')) 'a9-manager-cache-used'
+    Check (-not $startJob.Value.Contains('FindObjectsOfType')) 'a9-no-scene-enumeration-in-cut'
+    Check (-not $startJob.Value.Contains('GoopNativeTryRead(')) 'a8-no-full-read'
 }
+if ($collect.Success) {
+    Check ($collect.Value.Contains('GoopNativeTryReadLight(map')) 'a8-light-read-with-held-map'
+    Check (-not $collect.Value.Contains('GoopNativeCells(')) 'a8-no-per-cell-map-fetch'
+    Check ($collect.Value.Contains('GoopNativeLightToWire(')) 'a8-light-wire-projection'
+}
+if ($encode.Success) {
+    Check ($encode.Value.Contains('goopBaselinePartCellCounts')) 'a8-encode-part-spans'
+    Check (-not $encode.Value.Contains('CellsOfPart(')) 'a8-no-part-decode-after-encode'
+}
+if ($final.Success) {
+    Check ($final.Value.Contains('goopBaselineCutFresh++')) 'a8-cut-counter'
+}
+if ($startJob.Success -and $collect.Success -and $encode.Success -and $final.Success) {
+    $cutText = $startJob.Value + $collect.Value + $encode.Value + $final.Value
+    Check (-not ($cutText -match '\b(async|await)\b')) 'a8-no-async-state-machine'
+}
+
 $helper = [regex]::Match($text, '(?ms)^        private List<DeadlyDeadlyGoopManager> GoopBaselineCutManagerList\(\).*?^        \}')
 Check $helper.Success 'a9-cache-helper'
 if ($helper.Success) {
@@ -252,9 +274,11 @@ Check ([regex]::IsMatch($protocol, 'Revision\s*=\s*138')) 'revision-138'
 # these files must not be touched by this ticket - it no longer fails just because #253
 # legitimately rewrote Goop.cs before this lane started.
 $base = 'a5c37aca853ce94b8431e1726f414aff3a6f7096'
+# #256 (2026-10-21): src/EtgMultiplayerGoop.cs left this list - it is this lane's write domain
+# (request outbox, definition-table cache, staged replay/settle build).  Goop.cs is re-anchored
+# positively by tests/test_goop_host_request_budget.ps1 instead of being pinned to a5c37ac.
 $forbidden = @(
     'src/EtgMultiplayerGoopWire.cs',
-    'src/EtgMultiplayerGoop.cs',
     'src/EtgMultiplayerMod.cs',
     'src/EtgMultiplayerTickSections.cs',
     'src/EtgMultiplayerProtocol.cs'

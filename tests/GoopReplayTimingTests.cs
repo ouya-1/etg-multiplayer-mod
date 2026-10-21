@@ -412,12 +412,15 @@ namespace EtgMultiplayer
         private const int GoopJournalCapacity = 512;
         private const int GoopJournalPruneSlack = 64;
         private float goopFlushAt = -1f, goopDiagAt;
+        // #256: the staged cut's manager-op watermark hook in GoopRecord.
+        private bool goopCutCollecting;
         private long goopStamps, goopDefinitionOverflow, goopExpiredReplayRejects,
             goopSourceCauseZeroCaptured, goopLocalAuthorRejects, goopTransformUnknowns;
         private readonly List<string> log = new List<string>();
 
         private ushort GoopDefinitionIndexFor(GoopDefinition definition) { return 0; }
         private void LogBoth(string text) { log.Add(text); }
+        private void NoteGoopCutManagerOp(object manager, ulong opId) { }
 
         public static void Reset(EtgMultiplayerPlugin plugin)
         {

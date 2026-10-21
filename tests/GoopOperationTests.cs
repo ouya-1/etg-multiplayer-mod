@@ -75,6 +75,14 @@ namespace EtgMultiplayer
         void TickGoopDefinitions() { }
         void BroadcastWorldPacket(byte[] packet) { sent.Add(packet); }
         void SendGoopBaseline(object peer, bool fresh) { baselines++; }
+        // #256 fixture boundaries: the request outbox/staged cut live in the host path this suite
+        // does not drive; only the symbols the extracted members reference are needed here.
+        bool goopCutCollecting;
+        void NoteGoopCutManagerOp(object manager, ulong opId) { }
+        void FlushGoopPendingLogLines() { }
+        // #256: the proactive offer is queued for the staged cut instead of being cut inline; the
+        // fixture counts the offer exactly like the old direct SendGoopBaseline(null, true) call.
+        void QueueGoopProactiveCutOffer() { baselines++; }
         void RequestGoopBaseline(string reason) { goopBaselineRequested = true; }
         // #253 fixture boundaries: the repair bookkeeping and floor-end residual are covered by
         // the dedicated convergence suite; this fixture only needs the symbols to compile.

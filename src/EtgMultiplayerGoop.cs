@@ -508,10 +508,27 @@ namespace EtgMultiplayer
         private void TickGoopDefinitions()
         {
             if (!hosting || !sessionStarted) return;
-            if (!goopDefinitionsDirty || goopDefinitions.Count == 0) return;
-            BroadcastWorldPacket(BuildGoopDefinitionTable());
+            // #256: the handler only marks the need.  The table bytes are built once per version and
+            // the same datagram answers every peer that asks while the version is current.
+            if (!goopDefinitionsDirty && !goopDefinitionResendPending) return;
+            if (goopDefinitions.Count == 0) { goopDefinitionResendPending = false; return; }
+            bool wasDirty = goopDefinitionsDirty;
+            BroadcastWorldPacket(GoopDefinitionTableBytesOrBuild());
+            if (wasDirty) goopDefinitionTablesSent++;
+            if (goopDefinitionResendPending)
+            {
+                goopDefinitionResends++;
+                goopDefinitionResendPending = false;
+            }
+        }
+
+        private byte[] GoopDefinitionTableBytesOrBuild()
+        {
+            if (goopDefinitionTableBytes != null && !goopDefinitionsDirty) return goopDefinitionTableBytes;
+            goopDefinitionTableBytes = BuildGoopDefinitionTable();
             goopDefinitionsDirty = false;
-            goopDefinitionTablesSent++;
+            goopDefinitionTablesBuilt++;
+            return goopDefinitionTableBytes;
         }
 
         // ---- host-side capture (G1) ----
@@ -740,6 +757,9 @@ namespace EtgMultiplayer
             // answered from the journal instead of a fresh snapshot.  Pruning in runs keeps the
             // List.RemoveAt(0) cost from being paid per captured op.
             plugin.goopJournal.Add(record);
+            // #256: record which manager an op touched while a staged cut is reading it, so the cut
+            // job can re-read a manager the world changed under it instead of pinning a torn snapshot.
+            if (plugin.goopCutCollecting) plugin.NoteGoopCutManagerOp(manager, record.opId);
             if (plugin.goopJournal.Count > GoopJournalCapacity + GoopJournalPruneSlack)
             {
                 int trim = plugin.goopJournal.Count - GoopJournalCapacity;
@@ -847,6 +867,8 @@ namespace EtgMultiplayer
         private void TickGoop()
         {
             goopHostTick++;
+            // #256: flush the bounded request-log ring outside the receive pump.
+            FlushGoopPendingLogLines();
             CheckGoopRepairResidual();
             TickGoopDefinitions();
             bool flushDue = goopFlushAt >= 0f && Time.unscaledTime >= goopFlushAt;
@@ -874,7 +896,7 @@ namespace EtgMultiplayer
                     goopBaselineProactiveOffers++;
                     LogBoth("Goop burst of " + goopBatch.Count + " ops exceeds the journal ("
                         + GoopJournalCapacity + "): offering the real cells to every peer");
-                    SendGoopBaseline(null, true);
+                    QueueGoopProactiveCutOffer();
                 }
                 // Round 3: paced.  A floor-start burst used to go out as 10-70 datagrams inside one
                 // frame; the receivers are still loading their floor then, their receive pump is past
@@ -1262,6 +1284,7 @@ namespace EtgMultiplayer
 
         private void HandleGoopRequest(byte[] packet, Peer connection)
         {
+            long handlerStart = System.Diagnostics.Stopwatch.GetTimestamp();
             if (!hosting || connection == null || connection.assignedSlot <= 0) return;
             ushort floor;
             uint cut;
@@ -1273,43 +1296,31 @@ namespace EtgMultiplayer
                 return;
             }
             goopRequestsReceived++;
-            // W19 (#253): a snapshot this peer's transfer slot cannot take is the ONLY reason to
-            // skip a fresh cut - the old wall-clock window re-cut the whole snapshot on every
-            // repair request; the transfer tracker now says whether a cut would actually land.
+            // #256: this handler only parses, applies the arrival-time gates and records the work.
+            // The snapshot cut, the definition-table build, the replay/settle datagrams and every
+            // log flush run in the tick (TickGoopBaselineCut / TickGoopDefinitions / TickGoopResend),
+            // so the receive pump is never held by a 20ms+ snapshot.
             bool canOpen = CanOpenBaselineTransfers(connection);
-            // P2 (momus): a request that asks for Baseline+Replay with a cut below the journal
-            // reaches BOTH branches below; the in-flight pair is counted once per request, not once
-            // per branch, or :fbt/:fib would grow twice as fast as :req.
             bool inFlightCounted = false;
             // S11 (#253): one fixed-length integer line per request so the stall -> request -> cut
-            // sequence can be checked from the log alone (and so #256 can move this policy later).
-            LogBoth("Goop request: cut=" + cut + " want=" + want + " inFlight=" + (canOpen ? 0 : 1) + " floor=" + floor);
-            // The band starts where this peer's cut is *now*: the settle path below hands back exactly
-            // [cut+1, journalFirst-1] (see SendGoopSettleBand).  Making it sticky per floor was wrong in
-            // two ways: the value was armed by the first request of the floor (often `cut=0` -> first=1)
-            // and only ever lowered, so a peer whose hole sat far above id 1 got a band of already
-            // applied ids - measured on the boss floor (`Goop settle band sent: ids 1..505 (505 of 505)`
-            // for a peer whose cut was 490, and `ids 1..512 (512 of 637)` which left 125 ids unsettled
-            // for a whole extra round trip).  `GoopSettleBandMaxIds` clamps the count, and the peer's
-            // next request continues from its advanced cut, so nothing is lost by re-deriving here.
+            // sequence can be checked from the log alone.  #256 only moves the file flush into the
+            // tick's bounded log ring; the text and the per-request count are unchanged.
+            EnqueueGoopLogLine("Goop request: cut=" + cut + " want=" + want + " inFlight=" + (canOpen ? 0 : 1) + " floor=" + floor);
+            // The band starts where this peer's cut is *now*: the settle path hands back exactly
+            // [cut+1, journalFirst-1].  GoopSettleBandMaxIds clamps the count and the peer's next
+            // request continues from its advanced cut, so nothing is lost by re-deriving here.
             connection.goopBandFirst = cut + 1UL;
-            if ((want & GoopWire.RequestWantDefinitions) != 0 && goopDefinitions.Count > 0)
-            {
-                // Sent as a broadcast: whichever client asked, any other client
-                // that lost the same table benefits, and the handler is idempotent.
-                BroadcastWorldPacket(BuildGoopDefinitionTable());
-                goopDefinitionResends++;
-            }
+            bool hasDefinitions = (want & GoopWire.RequestWantDefinitions) != 0 && goopDefinitions.Count > 0;
+            if (hasDefinitions) goopDefinitionResendPending = true;
+            bool hasBaseline = false;
+            bool freshCut = false;
+            bool hasSettle = false;
             if ((want & GoopWire.RequestWantBaseline) != 0)
             {
                 // The receiver cannot follow the journal any more (long outage, history overflow, late
-                // join): send the real cells instead - through the same in-flight coalescing rule the
-                // uncoverable-cut branch below documents, because the want bit stays set at the
-                // receiver until its stream is whole again (`GoopRepairSettled`) and an unthrottled
-                // answer here re-cut the whole snapshot on every repair request (measured: `req142`
-                // arriving with the bit, ~34 snapshots of 26 chunks, each re-queueing 4077 cells and
-                // ~90 datagrams at every peer).  Inside the window the transfer already in flight is
-                // the answer, and the request still gets its replay below.
+                // join): the tick sends the real cells instead - through the same in-flight coalescing
+                // rule the uncoverable-cut branch below documents, because the want bit stays set at
+                // the receiver until its stream is whole again (GoopRepairSettled).
                 if (!canOpen)
                 {
                     // The peer's slot already holds a transfer: that transfer IS this request's answer.
@@ -1323,30 +1334,29 @@ namespace EtgMultiplayer
                 else if (goopLens != null && goopLens.supported)
                 {
                     connection.goopFreshBaselineAt = Time.unscaledTime;
-                    SendGoopBaseline(connection);
+                    hasBaseline = true;
                 }
                 else goopBaselineRequestsUnserved++;
             }
-            if ((want & GoopWire.RequestWantReplay) == 0) return;
-            // Plan 7.3: a cut the journal cannot cover is unrecoverable by replay.  The
-            // journal is bounded, so a burst bigger than it (measured: one item laying a
-            // 979-cell napalm line against a 512-op journal) trims the oldest ids before
-            // the receiver can ask for them; replaying only what is left would leave that
-            // receiver stuck at a cut it can never advance - measured as "Goop repair gave
-            // up after 32 attempts: cut=0 unresolved=512" while the host held 979 real
-            // cells.  The real cells are the answer there, exactly as for a request that
-            // asks for the baseline outright.
-            bool journalCoversCut = goopJournal.Count == 0 || goopJournal[0].opId <= cut + 1UL;
-            if (!journalCoversCut)
+            bool hasReplay = (want & GoopWire.RequestWantReplay) != 0;
+            if (hasReplay)
             {
-                goopUncoverableCuts++;
-                if (goopLens != null && goopLens.supported)
+                // Plan 7.3: a cut the journal cannot cover is unrecoverable by replay.  This is the
+                // O(1) coverage test only; the journal scan itself is the tick's job.
+                bool journalCoversCut = goopJournal.Count == 0 || goopJournal[0].opId <= cut + 1UL;
+                if (!journalCoversCut)
                 {
+                    goopUncoverableCuts++;
+                    if (goopLens == null || !goopLens.supported)
+                    {
+                        goopBaselineRequestsUnserved++;
+                        return;
+                    }
                     // A fresh snapshot is only cut when the peer's transfer slot can take it.  A peer
-                    // whose cut sits below the journal asks on every repair attempt; cutting a
-                    // new baseline each time is the storm (id 658 -> 671+, each 46 chunks /
-                    // 31896 cells re-queued at the receiver).  Inside the window the request is
-                    // acknowledged by the in-flight transfer instead of a new one.
+                    // whose cut sits below the journal asks on every repair attempt; cutting a new
+                    // baseline each time is the storm (id 658 -> 671+, each 46 chunks / 31896 cells
+                    // re-queued at the receiver).  Inside the window the request is acknowledged by
+                    // the in-flight transfer instead of a new one.
                     if (!canOpen)
                     {
                         if (!inFlightCounted)
@@ -1358,119 +1368,282 @@ namespace EtgMultiplayer
                         return;
                     }
                     connection.goopFreshBaselineAt = Time.unscaledTime;
-                    LogBoth("Goop cut " + cut + " is below the journal (first=" + goopJournal[0].opId
-                        + "): fresh baseline sent to slot " + connection.assignedSlot);
-                    SendGoopBaseline(connection, true);
-                    // The snapshot that answers this cut does carry the cells of every id the
-                    // journal has already evicted, but the receiver's own covered prefix cannot
-                    // move past an id it never applied: `GoopCut()` is the contiguous applied
-                    // prefix, so a single evicted id pins it below the journal for the rest of the
-                    // floor - every later repair then has to be another full snapshot, coalesced into
-                    // the transfer already in flight (measured on the boss floor:
-                    // `cut=1` for the whole fight, `uc27`, `fbt18`, 17 snapshots, and the receiver
-                    // holding 432 of 956 ops).  The band is settled explicitly here, in the op
-                    // channel, next to the snapshot that covers it, so the receiver can follow the
-                    // journal again from the journal's first id onwards.
-                    SendGoopSettleBand(connection);
-                    return;
+                    // The snapshot that answers this cut does carry the cells of every id the journal
+                    // has already evicted, but the receiver's own covered prefix cannot move past an
+                    // id it never applied; the band is settled explicitly in the op channel next to
+                    // the snapshot that covers it.
+                    hasBaseline = true;
+                    freshCut = true;
+                    hasSettle = true;
+                    hasReplay = false;
                 }
-                goopBaselineRequestsUnserved++;
-                return;
             }
-            float now = Time.unscaledTime;
-            List<GoopOp> valid = new List<GoopOp>();
-            // Round 3: which ids the replay answers with a *settle marker* ("the terrain is gone on the
-            // host").  A marker for an id the host could not have lost yet is a lifetime-arithmetic lie
-            // and the receiver's cells for it never come back (`:exp` on the receiver, `applied` frozen
-            // while `recv` grows - measured on the boss floor, run 20260921-010842-859: 174 holes at
-            // `cut=418 expected=931`, answered 20 times with "512 ops after cut 418", `:gdu`=0).  The id
-            // span separates the two readings: markers for the *head* of the journal are legitimate (that
-            // terrain really aged out), markers for the *tail* are the bug.
-            ulong markerFirst = 0UL, markerLast = 0UL;
-            long markers = 0;
-            for (int i = 0; i < goopJournal.Count; i++)
+            if (hasBaseline || hasReplay || hasSettle)
+                NoteGoopHostRequest(connection, floor, cut, want, hasBaseline, freshCut, hasSettle, hasReplay);
+            long handlerTicks = System.Diagnostics.Stopwatch.GetTimestamp() - handlerStart;
+            goopHostHandlerTicks += handlerTicks;
+            goopHostHandlerCount++;
+            if (handlerTicks > goopHostHandlerMaxTicks) goopHostHandlerMaxTicks = handlerTicks;
+        }
+        // ---- #256 host request outbox -------------------------------------------------
+        // One slot per assigned peer (fixed array, no per-request allocation).  A repeat request
+        // for the same peer merges into the pending slot; the cut job serves at most one slot at a
+        // time and re-checks the peer identity (slot + incarnation) before spending any work.
+        private void NoteGoopHostRequest(Peer connection, ushort floor, uint cut, byte want,
+            bool hasBaseline, bool freshCut, bool hasSettle, bool hasReplay)
+        {
+            int slot = connection.assignedSlot;
+            if (slot <= 0 || slot >= goopHostRequests.Length) return;
+            GoopHostRequestWork work = goopHostRequests[slot];
+            if (work.peer != connection)
             {
-                GoopOp op = goopJournal[i];
-                // Only what the requester is actually missing: an op id at or
-                // below its cut was already applied there, and re-sending it under
-                // the same id would be refused anyway.
-                if (op.opId <= cut) continue;
-                // Ops whose terrain has since expired travel as *settle markers*: their
-                // remaining-ticks field already carries the missing sentinel, and the receiver treats
-                // that as "this id is settled, the terrain is gone on both sides".  Skipping them here
-                // instead left the receiver's cut pinned below an id no replay could ever deliver -
-                // measured as "Goop repair 30 (new-gap): cut=0 expected=392 unresolved=351 gaps=351"
-                // answered by "Goop journal resend queued: 362 ops after cut 0 for slot 1" until
-                // "Goop repair gave up after 32 attempts".
-                if (op.op != GoopWire.OpRemoveCircle && RemainingTicks(op.recordedAt, op.lifespanSeconds)
-                        == GoopWire.MissingRemainingTicks)
+                work = new GoopHostRequestWork();
+                work.peer = connection;
+                work.slot = slot;
+                work.incarnation = connection.incarnationId;
+                work.firstAt = Time.unscaledTime;
+                work.cut = cut;
+                work.floor = floor;
+            }
+            work.lastAt = Time.unscaledTime;
+            work.arrivals++;
+            work.floor = floor;
+            work.bandFirst = connection.goopBandFirst;
+            if (cut > work.cut) work.cut = cut;
+            work.want |= want;
+            work.hasBaseline |= hasBaseline;
+            work.freshCut |= freshCut;
+            work.hasSettle |= hasSettle;
+            work.hasReplay |= hasReplay;
+            goopHostRequests[slot] = work;
+            goopHostRequestQueued++;
+        }
+
+        private void ConsumeGoopHostRequest(int slot, bool baseline, bool replay, bool settle)
+        {
+            if (slot <= 0 || slot >= goopHostRequests.Length) return;
+            GoopHostRequestWork work = goopHostRequests[slot];
+            if (work.peer == null) return;
+            if (baseline) work.hasBaseline = false;
+            if (replay) work.hasReplay = false;
+            if (settle) work.hasSettle = false;
+            if (!work.hasBaseline && !work.hasReplay && !work.hasSettle)
+            {
+                goopHostRequests[slot] = new GoopHostRequestWork();
+                goopHostRequestHandled++;
+            }
+            else goopHostRequests[slot] = work;
+        }
+
+        private void ClearGoopHostRequestSlots()
+        {
+            for (int i = 0; i < goopHostRequests.Length; i++)
+                goopHostRequests[i] = new GoopHostRequestWork();
+        }
+
+        // ---- #256 bounded log ring ----------------------------------------------------
+        // LogBoth writes the Unity log and an AutoFlush file.  A request-rate file flush inside the
+        // receive pump measurably inflates the receive p99 (see the SLOW PACKET comment in
+        // EtgMultiplayerMod.cs), so the handler only enqueues the line and TickGoop flushes a
+        // bounded number of lines per frame in arrival order.
+        private void EnqueueGoopLogLine(string line)
+        {
+            if (goopPendingLogLines.Count >= GoopPendingLogCapacity)
+            {
+                goopPendingLogLines.Dequeue();
+                goopLogRingDrops++;
+            }
+            goopPendingLogLines.Enqueue(line);
+        }
+
+        private void FlushGoopPendingLogLines()
+        {
+            for (int i = 0; i < 8 && goopPendingLogLines.Count > 0; i++)
+                LogBoth(goopPendingLogLines.Dequeue());
+        }
+
+        // ---- #256 staged replay / settle band build (same 2 datagrams per frame as the send loop) ----
+        private bool StartGoopReplayJob()
+        {
+            if (goopReplayJobActive) return false;
+            for (int slot = 1; slot < goopHostRequests.Length; slot++)
+            {
+                GoopHostRequestWork work = goopHostRequests[slot];
+                if (work.peer == null || !work.hasReplay) continue;
+                Peer peer = FindPeerBySlot(slot);
+                if (peer == null || peer != work.peer || peer.incarnationId != work.incarnation)
                 {
-                    goopExpiredReplayMarkers++;
-                    markers++;
-                    if (markerFirst == 0UL) markerFirst = op.opId;
-                    markerLast = op.opId;
+                    goopHostRequests[slot] = new GoopHostRequestWork();
+                    goopHostRequestStale++;
+                    continue;
                 }
-                valid.Add(op);
+                if (work.floor != (ushort)GoopTransferFloor)
+                {
+                    goopHostRequests[slot] = new GoopHostRequestWork();
+                    goopHostRequestFloorDrops++;
+                    continue;
+                }
+                // Defensive recheck: the journal may have moved while the request waited in the slot.
+                if (!(goopJournal.Count == 0 || goopJournal[0].opId <= work.cut + 1UL))
+                {
+                    work.hasReplay = false;
+                    work.hasBaseline = true;
+                    work.freshCut = true;
+                    work.hasSettle = true;
+                    goopHostRequests[slot] = work;
+                    goopUncoverableReroutes++;
+                    continue;
+                }
+                List<GoopOp> valid = new List<GoopOp>();
+                ulong markerFirst = 0UL, markerLast = 0UL;
+                long markers = 0;
+                for (int i = 0; i < goopJournal.Count; i++)
+                {
+                    GoopOp op = goopJournal[i];
+                    // Only what the requester is actually missing: an op id at or below its cut was
+                    // already applied there, and re-sending it under the same id would be refused.
+                    if (op.opId <= work.cut) continue;
+                    // Ops whose terrain has since expired travel as *settle markers*: their
+                    // remaining-ticks field already carries the missing sentinel.
+                    if (op.op != GoopWire.OpRemoveCircle && RemainingTicks(op.recordedAt, op.lifespanSeconds)
+                            == GoopWire.MissingRemainingTicks)
+                    {
+                        goopExpiredReplayMarkers++;
+                        markers++;
+                        if (markerFirst == 0UL) markerFirst = op.opId;
+                        markerLast = op.opId;
+                    }
+                    valid.Add(op);
+                }
+                if (valid.Count == 0)
+                {
+                    ConsumeGoopHostRequest(slot, false, true, false);
+                    continue;
+                }
+                goopReplayJobActive = true;
+                goopReplayJobSlot = slot;
+                goopReplayJobFloor = work.floor;
+                goopReplayJobCut = work.cut;
+                goopReplayJobValid = valid;
+                goopReplayJobIndex = 0;
+                goopReplayJobs++;
+                LogBoth("Goop journal resend queued: " + valid.Count + " ops after cut " + work.cut
+                    + " for slot " + slot + " (floor " + work.floor + ")"
+                    + (markers > 0 ? ", " + markers + " of them settle markers for ids " + markerFirst
+                        + ".." + markerLast + " (journal " + goopJournal[0].opId + ".."
+                        + goopJournal[goopJournal.Count - 1].opId + ")" : ""));
+                return true;
             }
-            if (valid.Count == 0) return;
-            int index = 0;
-            while (index < valid.Count)
+            return false;
+        }
+
+        private int BuildGoopReplayDatagrams(int slots)
+        {
+            while (slots > 0 && goopReplayJobActive)
             {
-                int count = Math.Min(GoopWire.MaxOpsPerMessage, valid.Count - index);
+                int count = Math.Min(GoopWire.MaxOpsPerMessage, goopReplayJobValid.Count - goopReplayJobIndex);
+                if (count <= 0) { FinishGoopReplayJob(); break; }
                 goopSequence++;
-                // A replay keeps the original op ids (plan 7.3): the receiver
-                // deduplicates on them instead of refreshing lifespans.
-                goopResendQueue.Enqueue(BuildGoopOps(valid, index, count, goopSequence, true));
-                index += count;
+                // A replay keeps the original op ids (plan 7.3): the receiver deduplicates on them
+                // instead of refreshing lifespans.
+                goopResendQueue.Enqueue(BuildGoopOps(goopReplayJobValid, goopReplayJobIndex, count, goopSequence, true));
+                goopReplayJobIndex += count;
+                goopReplayBuilt++;
+                slots--;
             }
-            LogBoth("Goop journal resend queued: " + valid.Count + " ops after cut " + cut
-                + " for slot " + connection.assignedSlot + " (floor " + floor + ")"
-                + (markers > 0 ? ", " + markers + " of them settle markers for ids " + markerFirst
-                    + ".." + markerLast + " (journal " + goopJournal[0].opId + ".."
-                    + goopJournal[goopJournal.Count - 1].opId + ")" : ""));
+            return slots;
+        }
+
+        private void FinishGoopReplayJob()
+        {
+            goopReplayJobActive = false;
+            goopReplayJobValid = null;
+            ConsumeGoopHostRequest(goopReplayJobSlot, false, true, false);
+        }
+
+        private bool StartGoopSettleJob()
+        {
+            if (goopSettleJobActive) return false;
+            for (int slot = 1; slot < goopHostRequests.Length; slot++)
+            {
+                GoopHostRequestWork work = goopHostRequests[slot];
+                if (work.peer == null || !work.hasSettle) continue;
+                Peer peer = FindPeerBySlot(slot);
+                if (peer == null || peer != work.peer || peer.incarnationId != work.incarnation)
+                {
+                    goopHostRequests[slot] = new GoopHostRequestWork();
+                    goopHostRequestStale++;
+                    continue;
+                }
+                if (!hosting || goopJournal.Count == 0) return false;
+                ulong first = work.bandFirst;
+                if (first == 0UL || goopJournal[0].opId == 0UL)
+                {
+                    ConsumeGoopHostRequest(slot, false, false, true);
+                    continue;
+                }
+                ulong last = goopJournal[0].opId - 1UL;
+                if (last < first)
+                {
+                    ConsumeGoopHostRequest(slot, false, false, true);
+                    continue;
+                }
+                ulong span = last - first + 1UL;
+                int count = span > (ulong)GoopSettleBandMaxIds ? GoopSettleBandMaxIds : (int)span;
+                if (span > (ulong)GoopSettleBandMaxIds) goopSettleBandClamped++;
+                goopSettleJobActive = true;
+                goopSettleJobSlot = slot;
+                goopSettleJobFirst = first;
+                goopSettleJobCount = count;
+                goopSettleJobSent = 0;
+                goopSettleJobSpan = span;
+                goopSettleJobJournalFirst = goopJournal[0].opId;
+                goopSettleJobs++;
+                return true;
+            }
+            return false;
+        }
+
+        private int BuildGoopSettleDatagrams(int slots)
+        {
+            while (slots > 0 && goopSettleJobActive)
+            {
+                int remaining = goopSettleJobCount - goopSettleJobSent;
+                if (remaining <= 0) { FinishGoopSettleJob(); break; }
+                int chunk = Math.Min(GoopWire.MaxOpsPerMessage, remaining);
+                goopSequence++;
+                goopResendQueue.Enqueue(GoopWire.BuildSettleMarkers(goopSettleJobFirst + (ulong)goopSettleJobSent, chunk,
+                    goopSequence, goopHostTick, ProtocolRevision));
+                goopSettleJobSent += chunk;
+                goopSettleMarkersBuilt += chunk;
+                slots--;
+            }
+            return slots;
+        }
+
+        private void FinishGoopSettleJob()
+        {
+            goopSettleJobActive = false;
+            goopSettleMarkersSent += goopSettleJobCount;
+            LogBoth("Goop settle band sent: ids " + goopSettleJobFirst + ".."
+                + (goopSettleJobFirst + (ulong)goopSettleJobCount - 1UL) + " ("
+                + goopSettleJobCount + " of " + goopSettleJobSpan + ") for slot " + goopSettleJobSlot
+                + ", journalFirst=" + goopSettleJobJournalFirst);
+            ConsumeGoopHostRequest(goopSettleJobSlot, false, false, true);
         }
 
         private void TickGoopResend()
         {
-            if (goopResendQueue.Count == 0 || !hosting) return;
+            if (!hosting) return;
+            int buildSlots = 2 - goopResendQueue.Count;
+            if (buildSlots > 0 && !goopReplayJobActive) StartGoopReplayJob();
+            if (buildSlots > 0 && goopReplayJobActive) buildSlots = BuildGoopReplayDatagrams(buildSlots);
+            if (buildSlots > 0 && !goopSettleJobActive) StartGoopSettleJob();
+            if (buildSlots > 0 && goopSettleJobActive) BuildGoopSettleDatagrams(Math.Max(0, 2 - goopResendQueue.Count));
             // Two journal messages per frame keep a reconnect rebuild bounded.
             for (int i = 0; i < 2 && goopResendQueue.Count > 0; i++)
                 BroadcastWorldPacket(goopResendQueue.Dequeue());
         }
-
-        // Settle every id between the peer's lowest reported hole and the journal's first id: the
-        // host has no record of those ops any more, so no replay can ever deliver them, and the
-        // snapshot sent in the same answer is the thing that carries their cells.  The receiver's own
-        // answer to this shape is ApplyGoopOp's sentinel branch -> SettleGoopOp, i.e. the id stops
-        // being unresolved and the covered prefix advances to the journal's first id, after which the
-        // ordinary replay covers the rest exactly.  Bounded like the journal it replaces, and
-        // self-continuing: a clamped band leaves the peer's cut inside the band and its next request
-        // derives the remainder.
-        private void SendGoopSettleBand(Peer connection)
-        {
-            if (!hosting || connection == null || goopJournal.Count == 0) return;
-            ulong first = connection.goopBandFirst;
-            if (first == 0UL || goopJournal[0].opId == 0UL) return;
-            ulong last = goopJournal[0].opId - 1UL;
-            if (last < first) return;
-            ulong span = last - first + 1UL;
-            int count = span > (ulong)GoopSettleBandMaxIds ? GoopSettleBandMaxIds : (int)span;
-            if (span > (ulong)GoopSettleBandMaxIds) goopSettleBandClamped++;
-            int sent = 0;
-            while (sent < count)
-            {
-                int chunk = Math.Min(GoopWire.MaxOpsPerMessage, count - sent);
-                goopSequence++;
-                goopResendQueue.Enqueue(GoopWire.BuildSettleMarkers(first + (ulong)sent, chunk,
-                    goopSequence, goopHostTick, ProtocolRevision));
-                sent += chunk;
-            }
-            goopSettleMarkersSent += count;
-            LogBoth("Goop settle band sent: ids " + first + ".." + (first + (ulong)count - 1UL) + " ("
-                + count + " of " + span + ") for slot " + connection.assignedSlot
-                + ", journalFirst=" + goopJournal[0].opId);
-        }
-
         // P2-3 (M11): the receiver's baseline assembly and install queue are floor state.
         // A half-received block from the old floor must not linger across a floor change: its
         // chunks name the old floor's rooms, and installing its cells onto the new floor would
@@ -1615,6 +1788,14 @@ namespace EtgMultiplayer
             goopDefinitionIndex.Clear();
             goopDefinitionByName.Clear();
             goopDefinitionsDirty = false;
+            // #256: the cached table bytes belong to the cleared definitions; pending request work and
+            // the log ring are floor state too.
+            goopDefinitionTableBytes = null;
+            goopDefinitionResendPending = false;
+            ClearGoopHostRequestSlots();
+            goopPendingLogLines.Clear();
+            goopProactiveCutPending = false;
+            goopCutCollecting = false;
             goopRequestedFloor = -1;
             // P2-3 (M11): the baseline assembly/install queue is floor state too.
             ClearGoopBaselineFloorState();
@@ -1673,6 +1854,29 @@ namespace EtgMultiplayer
                 + ":dmn" + goopDefinitionNeedEpisodes + ":drs" + goopDefinitionAsks
                 + ":bpb" + goopRepairBaselineAckWhileBusy
                 + ":fib" + goopFreshBaselineInFlight
+                // #256: host request outbox and staged cut.  :h49n/:h49ms/:h49max are the handler's
+                // own stopwatch samples (n, mean us, max us), so the ticket's handler-internal time
+                // is readable from the same line as the frame-level samples.  :hqr queued, :hqd
+                // handled, :hqs stale slot, :hqx floor drop, :hbp proactive offers, :hbu
+                // execution-time CanOpen refusals, :hbc budget defers, :hba abandons (:hbj journal,
+                // :hbd definitions, :hbf floor), :hbo starvation grants, :hcb hard-budget stops,
+                // :hbr manager re-reads, :hbrs retry-cap abandons, :dbs table bytes built, :rq/:rb
+                // replay jobs/datagrams, :skc settle markers built, :ucd uncoverable reroutes.
+                + ":h49n" + goopHostHandlerCount
+                + ":h49ms" + (goopHostHandlerCount > 0 ? (goopHostHandlerTicks * 1000000L) / System.Diagnostics.Stopwatch.Frequency / goopHostHandlerCount : 0L)
+                + ":h49max" + (goopHostHandlerMaxTicks * 1000000L) / System.Diagnostics.Stopwatch.Frequency
+                + ":hqr" + goopHostRequestQueued + ":hqd" + goopHostRequestHandled
+                + ":hqs" + goopHostRequestStale + ":hqx" + goopHostRequestFloorDrops
+                + ":hbp" + goopBaselineProactiveOffers + ":hbu" + goopHostRequestDeferred
+                + ":hbc" + goopCutDeferredFrames
+                + ":hba" + goopCutAbandons + ":hbj" + goopCutAbandonJournal
+                + ":hbd" + goopCutAbandonDefinition + ":hbf" + goopCutAbandonFloor
+                + ":hbo" + goopCutStarvedGrants + ":hcb" + goopCutBudgetOvershoots
+                + ":hbr" + goopCutRetries + ":hbrs" + goopCutRetryAbandons
+                + ":dbs" + goopDefinitionTablesBuilt
+                + ":rq" + goopReplayJobs + ":rb" + goopReplayBuilt
+                + ":skc" + goopSettleMarkersBuilt
+                + ":ucd" + goopUncoverableReroutes
                 + ":gx" + goopOpApplyFaults + ":gl" + goopOpsDeferredWhileLoading
                 + ":gmm" + goopMissingManagerRejects + ":gko" + goopUnknownOpKindRejects
                 + ":gdu" + goopUnresolvedDuplicateLogs
@@ -1717,6 +1921,58 @@ namespace EtgMultiplayer
         }
 
         // ---- request ------------------------------------------------------
+        // ---- #256 host request outbox -------------------------------------------------
+        // The receive handler only parses, applies the arrival-time gates and records work here.
+        // TickGoopBaselineCut owns the snapshot cut, TickGoopDefinitions owns the cached table
+        // broadcast and TickGoopResend owns the replay/settle datagram build, so the receive pump
+        // is never held by a snapshot.
+        private struct GoopHostRequestWork
+        {
+            public Peer peer;
+            public int slot;
+            public Guid incarnation;
+            public ushort floor;
+            public uint cut;
+            public ulong bandFirst;
+            public byte want;
+            public bool hasBaseline;
+            public bool freshCut;
+            public bool hasSettle;
+            public bool hasReplay;
+            public float firstAt;
+            public float lastAt;
+            public int arrivals;
+        }
+        private const int GoopHostRequestSlots = MaxPeers + 1;
+        private readonly GoopHostRequestWork[] goopHostRequests = new GoopHostRequestWork[GoopHostRequestSlots];
+        private const int GoopPendingLogCapacity = 64;
+        private readonly Queue<string> goopPendingLogLines = new Queue<string>();
+        private byte[] goopDefinitionTableBytes;
+        private bool goopDefinitionResendPending;
+        private long goopDefinitionTablesBuilt;
+        private long goopHostRequestQueued, goopHostRequestHandled, goopHostRequestStale, goopHostRequestFloorDrops, goopHostRequestDeferred;
+        private long goopHostHandlerCount, goopHostHandlerTicks, goopHostHandlerMaxTicks;
+        private long goopLogRingDrops;
+        private bool goopCutCollecting;
+        private bool goopProactiveCutPending;
+        private float goopProactiveCutAt = -1000f;
+        private int goopProactiveCutFloor;
+        private bool goopReplayJobActive;
+        private int goopReplayJobSlot;
+        private ushort goopReplayJobFloor;
+        private uint goopReplayJobCut;
+        private List<GoopOp> goopReplayJobValid;
+        private int goopReplayJobIndex;
+        private long goopReplayJobs, goopReplayBuilt;
+        private bool goopSettleJobActive;
+        private int goopSettleJobSlot;
+        private ulong goopSettleJobFirst;
+        private int goopSettleJobCount;
+        private int goopSettleJobSent;
+        private ulong goopSettleJobSpan;
+        private ulong goopSettleJobJournalFirst;
+        private long goopSettleJobs, goopSettleMarkersBuilt;
+        private long goopUncoverableReroutes;
 
         // A client asks for the floor's journal (and, when its cut is older than
         // the journal, the cell baseline) once per floor, after the native load
