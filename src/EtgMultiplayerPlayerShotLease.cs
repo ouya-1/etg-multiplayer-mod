@@ -236,7 +236,15 @@ namespace EtgMultiplayer
                 + " anomalies=" + sourceClockAnomalies + " relocations=" + sourceClockRelocations
                 + " extrapFrames=" + sourceClockExtrapFrames + " holdFrames=" + sourceClockHoldFrames
                 + " recoverFrames=" + sourceClockRecoverFrames + " shapeRejected=" + projectileSnapshotShapeRejected
-                + " legacy=" + (SourceClock.Legacy ? 1 : 0));
+                + " legacy=" + (SourceClock.Legacy ? 1 : 0)
+                // #267 F0c/F0f：估计器只读快照 + 逐帧目标冻结/推进计数（零行为、零 wire）。
+                + " offset=" + SourceClock.DiagOffset.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)
+                + " offsetSeeded=" + (SourceClock.DiagSeeded ? 1 : 0)
+                + " rejectedAge=" + SourceClock.DiagRejectedAges
+                + " fallback=" + (SourceClock.DiagFallback ? 1 : 0)
+                + " freezeFrames=" + SourceClock.FrozenFrames
+                + " advanceFrames=" + SourceClock.AdvanceFrames
+                + " freezeRatio=" + SourceClock.FrozenRatio().ToString("F3", System.Globalization.CultureInfo.InvariantCulture));
         }
 
         private static void DestroyPlayerShotVisual(PlayerShot shot)

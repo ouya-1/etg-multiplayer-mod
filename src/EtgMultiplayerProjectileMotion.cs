@@ -147,6 +147,24 @@ namespace EtgMultiplayer
     internal static class SourceClock
     {
         internal const int SeedPackets = 8;
+        // #267：源时刻=对端进程 uptime，启动先后是合法常数偏移；只有明显离谱的 |age| 才视为不可信。
+        // 300 s 覆盖进程启动差（实测 12.18 s）；u32 垃圾值落入 ±300 窗口的概率约 0.014%。
+        internal const float MaxSeedAge = 300f;
+        // #267 F0b：窗口内累计 32 次 Observe 仍无种子 ⇒ 回落到达时间轴（32×~50ms ≈ 1.6 s 有界）。
+        // 4×SeedPackets 留出重连/抖动余量，又远小于一次战斗段；回落只在"全部样本不可信"时触发。
+        internal const int FallbackAttempts = 32;
+        // #267 F0c/F0f：只读诊断快照（不进产品逻辑；估计器/表现钟内更新）。
+        internal static float DiagOffset;
+        internal static int DiagSamples;
+        internal static bool DiagSeeded;
+        internal static int DiagRejectedAges;   // 进程累计，Reset 时归零（会话/owner 换绑点）
+        internal static bool DiagFallback;      // 粘滞 OR
+        internal static long FrozenFrames, AdvanceFrames;
+        internal static float FrozenRatio()
+        {
+            long total = FrozenFrames + AdvanceFrames;
+            return total > 0 ? (float)FrozenFrames / (float)total : 0f;
+        }
         // A/B 与负控：同 DLL 上完全回到 134 语义（接收端用到达时间、无外推、player-relay 墙钟−Delay）。
         // 只读一次环境变量；默认关（新行为默认开）。
         internal static readonly bool Legacy =
@@ -191,22 +209,52 @@ namespace EtgMultiplayer
         private float offset;
         private int samples;
         private bool has;
+        private int attempts;          // 窗口内 Observe 次数（含被拒；闭合后停止增长）
+        private int rejectedAges;      // 窗口内不可信 age 次数
+        private bool fallback;         // F0b 已回落（一次性）
         internal bool Has { get { return has; } }
         internal int Samples { get { return samples; } }
         internal float Offset { get { return offset; } }
+        internal int Attempts { get { return attempts; } }
+        internal int RejectedAges { get { return rejectedAges; } }
+        internal bool Fallback { get { return fallback; } }
+        internal bool Seeded { get { return has; } }   // 诊断口径 = Has（与旧 Has 相同时间点）
 
         internal void Reset()
         {
             offset = 0f; samples = 0; has = false;
+            attempts = 0; rejectedAges = 0; fallback = false;
+            SourceClock.DiagOffset = 0f; SourceClock.DiagSamples = 0; SourceClock.DiagSeeded = false;
+            SourceClock.DiagRejectedAges = 0; SourceClock.DiagFallback = false;
         }
 
         internal void Observe(uint sourceMillis, float receivedAt)
         {
-            if (samples >= SourceClock.SeedPackets) return;
+            if (has && (fallback || samples >= SourceClock.SeedPackets)) return;   // 窗口闭合（同旧早退语义）
+            if (attempts < int.MaxValue) attempts++;
             float age = receivedAt - SourceClock.ToSeconds(sourceMillis);
-            if (float.IsNaN(age) || float.IsInfinity(age) || age < -1f) return;
-            if (!has || age < offset) { offset = age; has = true; }
-            samples++;
+            bool plausible = !float.IsNaN(age) && !float.IsInfinity(age)
+                && age >= -SourceClock.MaxSeedAge && age <= SourceClock.MaxSeedAge;
+            if (plausible)
+            {
+                if (!has || age < offset) { offset = age; has = true; }
+                if (samples < int.MaxValue) samples++;
+            }
+            else
+            {
+                if (rejectedAges < int.MaxValue) rejectedAges++;
+                SourceClock.DiagRejectedAges++;
+                // F0b：窗口内 32 次仍无种子且该包 age 有限 ⇒ 用该包 age 作常数 offset（=到达轴）。
+                bool fallbackEligible = !float.IsNaN(age) && !float.IsInfinity(age);
+                if (fallbackEligible && !has && !fallback && attempts >= SourceClock.FallbackAttempts)
+                {
+                    offset = age; has = true; fallback = true;
+                    SourceClock.DiagFallback = true;
+                }
+            }
+            SourceClock.DiagOffset = has ? offset : 0f;
+            SourceClock.DiagSamples = samples;
+            SourceClock.DiagSeeded = has;
         }
 
         // #246 分类（只读计数，plan B.1）：0=none，1=netGap（到达间隔 > 2×EMA 且源时间差≈到达差），
@@ -259,6 +307,8 @@ namespace EtgMultiplayer
         internal const byte ModeInterp = 0, ModeExtrap = 1, ModeHold = 2, ModeRelocate = 3, ModeRecover = 4;
         private float displayTime;
         private bool seeded;
+        private bool targetSeen;
+        private float targetX, targetY, targetDisplayTime;
         internal int interpFrames, extrapFrames, holdFrames, recoverFrames, relocateFrames, anomalyFrames;
 
         internal bool Seeded { get { return seeded; } }
@@ -266,19 +316,19 @@ namespace EtgMultiplayer
 
         internal void Reset()
         {
-            displayTime = 0f; seeded = false;
+            displayTime = 0f; seeded = false; targetSeen = false;
             interpFrames = extrapFrames = holdFrames = recoverFrames = relocateFrames = anomalyFrames = 0;
         }
 
         internal void Seed(float value)
         {
-            displayTime = value; seeded = true;
+            displayTime = value; seeded = true; targetSeen = false;
         }
 
         // 明确重定位（仅 0x30 的 SOURCE_RELOCATED）：时钟直接对齐到该样本，单帧豁免回正限速。
         internal void Relocate(float value)
         {
-            displayTime = value; seeded = true; relocateFrames++;
+            displayTime = value; seeded = true; targetSeen = false; relocateFrames++;
         }
 
         internal void Anomaly()
@@ -299,7 +349,7 @@ namespace EtgMultiplayer
         {
             if (!(goal > 0f) || float.IsNaN(goal) || float.IsInfinity(goal)) return;
             if (!seeded) { displayTime = goal; seeded = true; return; }
-            if (displayTime > goal + 1f) { displayTime = goal; return; }
+            if (displayTime > goal + 1f) { displayTime = goal; targetSeen = false; return; }
             float gap = goal - displayTime;
             if (gap <= 0f) { displayTime = goal; return; }
             float step = gameDelta;
@@ -315,18 +365,39 @@ namespace EtgMultiplayer
         internal byte SampleTarget(ProjectileMotionHistory history, out float x, out float y, out float z)
         {
             x = y = z = 0f;
-            if (history.Count == 0) { holdFrames++; return ModeHold; }
+            if (history.Count == 0) { holdFrames++; return ModeHold; }   // 无 target 不计数
             float newest = history.NewestTime;
+            byte mode;
             if (displayTime > newest)
             {
                 float forward = displayTime - newest;
                 float capped = forward < ExtrapolationLimit ? forward : ExtrapolationLimit;
                 history.Extrapolate(capped, out x, out y, out z);
-                if (forward < ExtrapolationLimit) { extrapFrames++; return ModeExtrap; }
-                holdFrames++; return ModeHold;
+                if (forward < ExtrapolationLimit) { extrapFrames++; mode = ModeExtrap; }
+                else { holdFrames++; mode = ModeHold; }
             }
-            if (!history.TrySample(displayTime, out x, out y, out z)) { holdFrames++; return ModeHold; }
-            interpFrames++; return ModeInterp;
+            else if (history.TrySample(displayTime, out x, out y, out z)) { interpFrames++; mode = ModeInterp; }
+            else { holdFrames++; mode = ModeHold; }
+            CountTargetMotion(x, y);
+            return mode;
+        }
+
+        // #267 F0f：只有表现钟前进时才比较 target —— 暂停/hit-stop（gameDelta=0，displayTime 不前进）
+        // 不产生 Frozen。位移 ≤1e-4（平方 ≤1e-8）⇒ 冻结帧。首帧/重锚首帧计入 advance。
+        private void CountTargetMotion(float x, float y)
+        {
+            if (!targetSeen)
+            {
+                targetSeen = true;
+                SourceClock.AdvanceFrames++;
+            }
+            else if (displayTime > targetDisplayTime + 0.000001f)
+            {
+                float dx = x - targetX, dy = y - targetY;
+                if (dx * dx + dy * dy <= 0.00000001f) SourceClock.FrozenFrames++;
+                else SourceClock.AdvanceFrames++;
+            }
+            targetX = x; targetY = y; targetDisplayTime = displayTime;
         }
 
         // 回正：单帧显示位移上限 = max(recentSpeed×dt×2, 0.02px)（复用 replicaJumpCap 口径），
