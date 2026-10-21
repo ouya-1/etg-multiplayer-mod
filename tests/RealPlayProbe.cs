@@ -172,6 +172,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallHybridSourceClock(observation);
         // #248：出生组 0x30 两阶段呈现观测（ETGM_BIRTH_GROUP_TRACE 门内零行为）。
         InstallBirthGroupTrace(observation);
+        // task-55：逐帧弹丸位置采样探针（ETGM_STALL_PROBE=1 门内零行为；#266 G1 判据）。
+        InstallStallProbe();
         // #247：0x77 逐帧 model trace（env 门内零行为；RF-1）。
         InstallPlayerShotModelTrace(observation);
         InstallProjectileCaseDiagnostics(observation);
@@ -304,6 +306,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             ObserveFrameSpike(frameMs, gc0, gc1, gc2, heapBytes);
             ObserveHeapSpike(heapBytes, frameMs);
         }
+        StallProbeObserveFrame();
         previousFrameTick = tick;
         ChunkStamp(1);
         // #241: the stall detector runs every frame (it has to: the first frame after a stall is the
