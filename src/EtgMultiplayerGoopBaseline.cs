@@ -273,6 +273,12 @@ namespace EtgMultiplayer
         private bool goopBaselineClaimManagerMissing;
         private long goopBaselineClaimHolesLogged;
         private string goopBaselineClaimHoleSample = string.Empty;
+        // #267: goop cells whose tile resolves to no room (outside the stamped floor grid, in the
+        // generator's null band, or nulled later by PostGenerationCleanup).  They keep roomId 0 and
+        // are still cut; the first one per cut is logged and the running total stays visible in the
+        // ":gb" line as ":rrf".
+        private long goopBaselineRoomFallbacks;
+        private uint goopBaselineRoomFallbackLoggedCut = uint.MaxValue;
         // Definition/manager resolution cache for one claim.  GoopDefinitionByIndex itself
         // fingerprints the definition on every call, so the conversion must resolve each
         // definitionIndex once (A3), not once per cell.
@@ -704,7 +710,37 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.Instance;
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return 0;
             Vector2 world = cell.ToVector2() * DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
-            RoomHandler room = gm.Dungeon.data.GetRoomFromPosition(world.ToIntVector2(VectorConversions.Floor));
+            IntVector2 position = world.ToIntVector2(VectorConversions.Floor);
+            // #267: two native paths leave in-bounds null CellData behind:
+            // LoopDungeonGenerator.CreateCellDataIntelligently only stamps cells within a
+            // seven-tile band of an occupied cell (LoopDungeonGenerator.cs:250-266), and
+            // DungeonData.PostGenerationCleanup (DungeonData.cs:737-775, called from
+            // Dungeon.cs:481) nulls every generated cell without a non-wall neighbour within
+            // +-3.  The old GetRoomFromPosition ("this[pos].parentRoom", DungeonData.cs:806)
+            // dereferenced those cells and threw the NRE that killed the whole cut six times in
+            // the frozen-n3 floor-5 window; an out-of-range cell threw IndexOutOfRangeException
+            // instead.  The CheckInBounds below needs no try/catch: a live DungeonData is only
+            // built from fully allocated jagged arrays (both generators allocate every row,
+            // MultidimensionalArrayResize allocates every row, and cellData is never assigned
+            // null), so Width/Height and row dereferences are safe once data != null.  A missing
+            // cell keeps roomId 0 - the same "no room" sentinel the guards above return - and is
+            // still cut; a cell whose room resolves keeps exactly the old id.
+            bool inBounds = gm.Dungeon.data.CheckInBounds(position);
+            CellData roomCell = inBounds ? gm.Dungeon.data[position] : null;
+            if (roomCell == null)
+            {
+                goopBaselineRoomFallbacks++;
+                if (goopBaselineRoomFallbackLoggedCut != hostGoopBaselineId)
+                {
+                    goopBaselineRoomFallbackLoggedCut = hostGoopBaselineId;
+                    LogBoth("Goop baseline room-less cell cut=" + hostGoopBaselineId
+                        + " native=" + cell.x + "," + cell.y + " tile=" + position.x + "," + position.y
+                        + " floor=" + myFloor + " inBounds=" + (inBounds ? 1 : 0)
+                        + ": roomId 0 (fallbacks=" + goopBaselineRoomFallbacks + ")");
+                }
+                return 0;
+            }
+            RoomHandler room = roomCell.parentRoom;
             if (room == null) return 0;
             IntVector2 coords = room.area.basePosition;
             return (coords.x << 16) ^ (coords.y & 0xFFFF);
@@ -2639,6 +2675,7 @@ namespace EtgMultiplayer
                 + ":vr" + goopBaselineVerifiedReports
                 + ":hr" + goopBaselineHalfReadyRejects
                 + ":cf" + goopBaselineCutFresh + ":bm" + goopBaselineCutPeakMs.ToString("F1")
+                + ":rrf" + goopBaselineRoomFallbacks
                 + ":eg" + goopBaselineAcceptedExpiredTotal + ":ew" + goopBaselineExpiryWindowMax.ToString("F3")
                 + ":er" + goopBaselineClaimAcceptedRemoved + ":ers" + goopBaselineAcceptedRemovedTotal
                 + ":eq" + goopBaselineClaimWanted + ":eqm" + goopBaselineClaimMaxTicks
