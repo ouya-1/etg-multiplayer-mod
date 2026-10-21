@@ -266,7 +266,8 @@ def pair_and_analyze(segments, window, min_samples, max_drift, min_host_disp):
                     continue
                 if cseries.t[-1] < overlap_start or cseries.t[0] > overlap_end:
                     continue
-                if cseries.t[-1] < overlap_end - window:
+                # UNCOVERED: client rows that exist outside the host's probe coverage (e.g. host probe starts later).
+                if cseries.t[0] < host["first"] - window or cseries.t[-1] > host["last"] + window:
                     uncovered += 1
                 found, unc = analyze_pair(ident, hseries, cseries, window, min_samples, max_drift, min_host_disp, render_gate)
                 uncovered += unc
@@ -276,6 +277,117 @@ def pair_and_analyze(segments, window, min_samples, max_drift, min_host_disp):
                     episode["clientCoverage"] = client["coverage"]
                     all_episodes.append(episode)
     return all_episodes, uncovered, pairs
+
+
+def _max_pair_distance_arrays(xs, ys):
+    best = 0.0
+    for i in range(len(xs)):
+        for j in range(i + 1, len(xs)):
+            dist = math.hypot(xs[i] - xs[j], ys[i] - ys[j])
+            if dist > best:
+                best = dist
+    return best
+
+
+def side_freeze_stats(segments, window, max_drift):
+    """Per-side freeze rate: id span >= window and max pairwise displacement < max_drift.
+
+    Exact pairwise for ids with <=400 samples; larger ids use the bbox diagonal as a
+    documented approximation (adequate for rate reporting, may under-report edge cases).
+    """
+    result = {"params": {"windowSeconds": window, "maxDriftPx": max_drift,
+                         "driftRule": "exact pairwise <=400 samples; bbox diagonal above"},
+              "A": [], "B": []}
+    for seg in segments:
+        rows = 0
+        ids = 0
+        span_ids = 0
+        frozen_ids = 0
+        frozen_rows = 0
+        by_class = {"remote": 0, "pending": 0, "prepared": 0, "preparedHidden": 0,
+                    "disabled": 0, "stateOnly": 0, "mixed": 0}
+        for _ident, series in seg["series"].items():
+            n = len(series.t)
+            if n == 0:
+                continue
+            rows += n
+            ids += 1
+            span = series.t[-1] - series.t[0]
+            if span < window:
+                continue
+            span_ids += 1
+            if n <= 400:
+                drift = _max_pair_distance_arrays(series.x, series.y)
+            else:
+                drift = math.hypot(max(series.x) - min(series.x), max(series.y) - min(series.y))
+            if drift >= max_drift:
+                continue
+            frozen_ids += 1
+            frozen_rows += n
+            flags = {"remote": 0, "pending": 0, "prepared": 0, "preparedHidden": 0,
+                     "disabled": 0, "stateOnly": 0}
+            for k in range(n):
+                if series.ir[k] == 1:
+                    flags["remote"] = 1
+                if series.ipp[k] == 1:
+                    flags["pending"] = 1
+                if series.ip[k] == 1:
+                    flags["prepared"] = 1
+                if series.ph[k] == 1:
+                    flags["preparedHidden"] = 1
+                if series.pos[k] == 0 and series.en[k] == 0:
+                    flags["disabled"] = 1
+                if series.pos[k] != 0:
+                    flags["stateOnly"] = 1
+            for key in flags:
+                if flags[key]:
+                    by_class[key] += 1
+            if sum(flags.values()) >= 2:
+                by_class["mixed"] += 1
+        result[seg["role"]].append({
+            "dir": seg["dir"], "rows": rows, "ids": ids, "idsSpan0_5": span_ids,
+            "frozenIds": frozen_ids, "frozenRows": frozen_rows,
+            "frozenIdRate": (float(frozen_ids) / ids) if ids else 0.0,
+            "frozenRowRate": (float(frozen_rows) / rows) if rows else 0.0,
+            "frozenByClass": by_class,
+        })
+    return result
+
+
+def source_millis_stats(segments):
+    result = {"A": [], "B": [],
+              "note": "host(role A) NetworkProjectile.sourceMillis is expected 0 (product does not fill it); do not treat all-zero host rows as missing."}
+    for seg in segments:
+        histogram = {}
+        ids = 0
+        single_zero = 0
+        for _ident, series in seg["series"].items():
+            ids += 1
+            distinct = len(set(series.sm))
+            histogram[distinct] = histogram.get(distinct, 0) + 1
+            if distinct == 1 and len(series.sm) and series.sm[0] == 0:
+                single_zero += 1
+        result[seg["role"]].append({
+            "dir": seg["dir"], "ids": ids, "singleValueZeroIds": single_zero,
+            "distinctHistogram": dict((str(key), histogram[key]) for key in sorted(histogram)),
+        })
+    return result
+
+
+def startup_pairs(segments):
+    hosts = [item for item in segments if item["role"] == "A"]
+    clients = [item for item in segments if item["role"] == "B"]
+    pairs = []
+    for host in hosts:
+        for client in clients:
+            if min(host["last"], client["last"]) - max(host["first"], client["first"]) <= 0.0:
+                continue
+            pairs.append({
+                "hostDir": host["dir"], "clientDir": client["dir"],
+                "hostFirst": host["first"], "clientFirst": client["first"],
+                "skewSeconds": client["first"] - host["first"],
+            })
+    return pairs
 
 
 def summarize(segments, episodes, uncovered, pairs, args):
@@ -297,6 +409,13 @@ def summarize(segments, episodes, uncovered, pairs, args):
         "episodeCount": len(episodes),
         "counts": counts,
         "uncoveredIdPairs": uncovered,
+        "sideFreeze": side_freeze_stats(segments, args.window, args.max_client_drift_px) if segments else {"A": [], "B": []},
+        "sourceMillis": source_millis_stats(segments) if segments else {"A": [], "B": []},
+        "startup": startup_pairs(segments) if segments else [],
+        "pairCoverage": {
+            "hosts": [{"dir": item["dir"], "first": item["first"], "last": item["last"]} for item in segments if item["role"] == "A"],
+            "clients": [{"dir": item["dir"], "first": item["first"], "last": item["last"]} for item in segments if item["role"] == "B"],
+        },
         "episodes": episodes[:200],
     }
     return report
@@ -314,9 +433,14 @@ def run_analysis(run_dir, args, quiet=False):
         json.dump(report, handle, ensure_ascii=False, indent=1)
     if not quiet:
         coverage = ", ".join("%s:%s" % (item["dir"], round(item["coverage"], 2)) for item in segments)
-        print("STALL-PROBE report files=%d pairs=%d episodes=%d c1=%d c2=%d c3=%d uncoveredIdPairs=%d coverage=[%s] out=%s"
+        freeze = report["sideFreeze"]
+        frozen_a = sum(item["frozenIds"] for item in freeze["A"])
+        frozen_b = sum(item["frozenIds"] for item in freeze["B"])
+        ids_a = sum(item["ids"] for item in freeze["A"])
+        ids_b = sum(item["ids"] for item in freeze["B"])
+        print("STALL-PROBE report files=%d pairs=%d episodes=%d c1=%d c2=%d c3=%d uncoveredIdPairs=%d freezeA=%d/%d freezeB=%d/%d coverage=[%s] out=%s"
               % (len(segments), pairs, report["episodeCount"], report["counts"]["C1"],
-                 report["counts"]["C2"], report["counts"]["C3"], uncovered, coverage, out_path))
+                 report["counts"]["C2"], report["counts"]["C3"], uncovered, frozen_a, ids_a, frozen_b, ids_b, coverage, out_path))
     return report
 
 
