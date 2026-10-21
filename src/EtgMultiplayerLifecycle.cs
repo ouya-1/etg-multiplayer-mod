@@ -41,6 +41,10 @@ namespace EtgMultiplayer
         private static bool coopHideFieldMissingLogged;
         private int coopStrandedHideClears;
         private float coopStrandedHideLogAt;
+        private bool coopLastDodgeRolling;
+        private int coopDodgeEndRetryUntilFrame = -1;
+        private int coopDodgeEndEdges;
+        private bool coopGunHideGuardErrorLogged;
 
         // Alive -> Downed -> Reviving -> (Cancelled | ReviveCommitted) -> Recovering -> Alive.
         // Cancelled is sticky while the player is still down: it means "downed, rescue interrupted",
@@ -573,15 +577,36 @@ namespace EtgMultiplayer
         // 本进程本地玩家=PrimaryPlayer（与 Lifecycle 其它路径一致）。
         private void TickCoopStrandedGunHide()
         {
+            try
+            {
+                TickCoopStrandedGunHideCore();
+            }
+            catch (Exception error)
+            {
+                CoopGunHideGuardError("stranded", error);
+            }
+        }
+
+        private void CoopGunHideGuardError(string scope, Exception error)
+        {
+            if (coopGunHideGuardErrorLogged) return;
+            coopGunHideGuardErrorLogged = true;
+            LogBoth("coop gun-hide guard error scope=" + scope + " " + error.GetType().Name + ": " + error.Message);
+        }
+
+        private void TickCoopStrandedGunHideCore()
+        {
             if (!GameManager.HasInstance) return;
             GameManager gm = GameManager.Instance;
             if (gm == null || gm.IsFoyer || gm.IsLoadingLevel) return;
             PlayerController player = gm.PrimaryPlayer;
             if (player == null || player.healthHaver == null || player.healthHaver.IsDead) return;
             if (localDowned || settlementPending || settlementFinalized) return;
-            if (player.IsInputOverridden || player.IsFalling) return;
+            if (player.IsFalling) return;
             if (player.IsDodgeRolling || player.CurrentRollState != PlayerController.DodgeRollState.None) return;
-            if (player.CurrentInputState != PlayerInputState.AllInput) return;
+            // F1b：不再要求 IsInputOverridden=false / CurrentInputState==AllInput。客户端恢复/接管
+            // 窗口可能长期置着输入 override，而 dodgeroll 是明确的过期动画窗 key；守卫已由
+            // count==known（未知 reason 整段跳过）和存活/滚动/倒地/结算/foyer/loading 条件保护。
             OverridableBool hideGun = CoopHideRenderers(player, ref coopHideGunField, "m_hideGunRenderers");
             if (hideGun == null || !hideGun.Value) return;
             if (hideGun.HasOverride("postdodgeroll")) return;
@@ -599,6 +624,48 @@ namespace EtgMultiplayer
                 coopStrandedHideLogAt = Time.unscaledTime;
                 LogBoth("coop gun-hide stranded key cleared count=" + coopStrandedHideClears
                     + " frame=" + Time.frameCount);
+            }
+        }
+
+        // F1b（run#3 发现 client 端从某一 dodge 之后 clear 完全停止）：按 dodge 状态沿主动清键。
+        // true->false 沿后的 30 帧内反复清 dodgeroll（跳原生 postdodgeroll 0.05s 合法窗），
+        // 不再依赖输入状态；整体 try/catch，异常只记一次、不打断后续 tick。
+        private void TickCoopDodgeEndGunHide()
+        {
+            try
+            {
+                if (!GameManager.HasInstance) return;
+                GameManager gm = GameManager.Instance;
+                if (gm == null || gm.IsFoyer || gm.IsLoadingLevel) return;
+                PlayerController player = gm.PrimaryPlayer;
+                if (player == null || player.healthHaver == null || player.healthHaver.IsDead) return;
+                if (localDowned || settlementPending || settlementFinalized) return;
+                bool rolling = player.IsDodgeRolling;
+                bool edge = coopLastDodgeRolling && !rolling;
+                coopLastDodgeRolling = rolling;
+                if (edge)
+                {
+                    coopDodgeEndEdges++;
+                    coopDodgeEndRetryUntilFrame = Time.frameCount + 30;
+                    if (coopDodgeEndEdges <= 6)
+                        LogBoth("coop gun-hide dodge-end edge count=" + coopDodgeEndEdges
+                            + " frame=" + Time.frameCount);
+                }
+                if (rolling || Time.frameCount > coopDodgeEndRetryUntilFrame) return;
+                OverridableBool hideGun = CoopHideRenderers(player, ref coopHideGunField, "m_hideGunRenderers");
+                if (hideGun == null || !hideGun.Value) return;
+                if (hideGun.HasOverride("postdodgeroll")) return;
+                if (!hideGun.HasOverride("dodgeroll")) return;
+                if (CoopOverrideCount(hideGun) != 1) return;
+                if (ClearCoopGunHideKey(player, "dodgeroll"))
+                {
+                    if (coopDodgeEndEdges <= 6)
+                        LogBoth("coop gun-hide dodge-end clear frame=" + Time.frameCount);
+                }
+            }
+            catch (Exception error)
+            {
+                CoopGunHideGuardError("dodge-end", error);
             }
         }
 
@@ -1242,6 +1309,7 @@ namespace EtgMultiplayer
             ApplyLocalCoopRevival();
             UpdateLocalRecovery();
             TickCoopStrandedGunHide();
+            TickCoopDodgeEndGunHide();
             TickRevivalTraversalTrace();
             TickLocalRescueInput(dt);
             TickTeamWipeRelease(dt);
