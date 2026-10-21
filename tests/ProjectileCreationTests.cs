@@ -263,7 +263,6 @@ namespace EtgMultiplayer
         private bool birthGroupScanCapture;
         private static readonly bool birthGroupOff = false;
         private long birthGroupPrepareFailures, clientTrapModuleReplicas;
-        private sealed class PreparedHideState { }
         private static readonly bool auditNoReplicaProjectile = false;
         private static readonly bool auditNoReplicaAnimator = false;
         private static readonly bool auditNoReplicaRender = false;
@@ -278,7 +277,6 @@ namespace EtgMultiplayer
         private void RememberLateCreateProjectile(uint id) { }
         private void AdvanceReplicaPresentationClock() { }
         private void ApplyPreparedHide(NetworkProjectile state, Projectile projectile, GameObject go) { }
-        private void AbandonPreparedHideState(uint id, Projectile projectile) { }
         private static uint TrapBulletHash(NetworkProjectile state) { return 0u; }
         private byte TrapBulletKindOf(uint hash) { return 0; }
         private void HandleBirthGroupSeal(byte[] packet) { }

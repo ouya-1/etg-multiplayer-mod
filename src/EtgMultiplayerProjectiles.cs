@@ -917,6 +917,8 @@ namespace EtgMultiplayer
                 {
                     prepared.projectile = null;
                     preparedProjectiles.Remove(preparedId);
+                    // #266 F2b：prepared 被原生提前销毁也让账本结案（prepared-only Failed，不扣 held）。
+                    birthGroupLedger.NotePrepareFailed(prepared.birthGroupKey, preparedId, Time.unscaledTime);
                 }
                 preparedHideStates.Remove(preparedId);
                 birthGroupPrepareFailures++;
@@ -1936,7 +1938,11 @@ namespace EtgMultiplayer
         private void DestroyRemoteProjectile(uint id, bool tombstone)
         {
             NetworkProjectile state;
-            bool known = remoteProjectiles.TryGetValue(id, out state) || pendingProjectiles.ContainsKey(id);
+            NetworkProjectile pending = null;
+            NetworkProjectile prepared = null;
+            bool known = remoteProjectiles.TryGetValue(id, out state)
+                || pendingProjectiles.TryGetValue(id, out pending)
+                || preparedProjectiles.TryGetValue(id, out prepared);
             if (tombstone)
             {
                 // #70: a permanent tombstone is only safe for an id this client has really received.
@@ -1944,6 +1950,13 @@ namespace EtgMultiplayer
                 // later snapshot/create forever, so keep only a bounded late-create marker instead.
                 if (known) removedProjectileIds.Add(id);
                 else RememberLateCreateProjectile(id);
+                if (pending != null && pending.birthGroupKey != 0u)
+                    birthGroupLedger.NoteReleased(pending.birthGroupKey, id, Time.unscaledTime);
+                else if (prepared != null)
+                {
+                    birthGroupLedger.NoteCommitTombstoned(prepared.birthGroupKey, id, Time.unscaledTime);
+                    AbandonPreparedProjectile(prepared, false);
+                }
             }
             RetireMineFlayerTrail(id);
             pendingProjectiles.Remove(id);
@@ -2411,7 +2424,6 @@ namespace EtgMultiplayer
                 if (removedProjectileIds.Contains(id))
                 {
                     pendingProjectiles.Remove(id);
-                    birthGroupLedger.NoteCommitTombstoned(key, id, now);
                     continue;
                 }
                 if (PrepareRemoteProjectile(state)) preparedNow++;
@@ -2560,6 +2572,8 @@ namespace EtgMultiplayer
             preparedHideStates.Remove(id);
             preparedProjectiles.Remove(id);
             preparedProjectileIds.Remove(projectile);
+            // #266 F1：提交成功必须记账；漏调 NoteCommitted ⇒ group.Committed 恒 0 ⇒ 组永不 finish。
+            birthGroupLedger.NoteCommitted(state.birthGroupKey, id, now); // key 在下一行被清 0，必须先取
             state.birthGroupKey = 0u;
             remoteProjectiles[id] = state;
             remoteProjectileIds[projectile] = id;

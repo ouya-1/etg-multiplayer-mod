@@ -381,7 +381,7 @@ namespace EtgMultiplayer
                 if (!groups.TryGetValue(oldestKey, out oldest)) continue;
                 groups.Remove(oldestKey);
                 for (int i = 0; i < oldest.MemberIds.Count; i++) memberGroup.Remove(oldest.MemberIds[i]);
-                int held = oldest.Received - oldest.Prepared - oldest.Failed - oldest.Released - oldest.Committed;
+                int held = oldest.Received - oldest.Prepared - oldest.Failed - oldest.Released;
                 if (held > 0) heldInPending -= held;
                 if (heldInPending < 0) heldInPending = 0;
                 OverflowEvictedGroups++;
@@ -566,7 +566,6 @@ namespace EtgMultiplayer
             Group group;
             if (!groups.TryGetValue(key, out group) || group.Done) return;
             group.Failed++;
-            if (heldInPending > 0) heldInPending--;
             PrepareFailed++;
         }
 
@@ -575,7 +574,6 @@ namespace EtgMultiplayer
             Group group;
             if (!groups.TryGetValue(key, out group) || group.Done) return;
             group.Failed++;
-            if (heldInPending > 0) heldInPending--;
             CommitTombstoned++;
         }
 
@@ -682,7 +680,7 @@ namespace EtgMultiplayer
         {
             Group group;
             if (!groups.TryGetValue(key, out group)) return 0;
-            int outstanding = group.Prepared - group.Committed;
+            int outstanding = group.Prepared - group.Committed - group.Failed;
             return outstanding > 0 ? outstanding : 0;
         }
 

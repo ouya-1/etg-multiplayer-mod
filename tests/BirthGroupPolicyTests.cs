@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 
 // #248 出生组纯逻辑离线断言（B1-B21 + B28/B29 纯逻辑部分）。
+// #266：B30/F1 提交记账、B32/F2 三态记账与 F1c 反证、B34a/B34b/B34c = F1b 公式/F1d held 不变式；
+// B34b 是 200/50/150/128 反例守卫（把 50 改 tombstone 必须红）。
 // 不依赖 UnityEngine/Harmony；与 src/EtgMultiplayerBirthGroupPolicy.cs 同程序集编译，
 // 直接断言产品策略类（不是 fixture 复制品）。B22-B27 是 handler 接线级断言，
 // 由 plan §19.9 的 F18 hunk（tests/test_hybrid_source_clock.ps1 + HybridSourceClockTests.cs）覆盖；
@@ -463,6 +465,137 @@ namespace EtgMultiplayer
                 return true;
             });
 
+            // #266 B30：F1 提交记账语义——全部 commit 后 outstanding=0、组可结束（产品必须调 NoteCommitted）。
+            Case("B30", delegate
+            {
+                BirthGroupLedger ledger = new BirthGroupLedger();
+                if (ledger.NoteSeal(9000u, 2, 0f) != BirthGroupLedger.SealAction.Accepted) return false;
+                ledger.NoteMember(9000u, 1u, 0f);
+                ledger.NoteMember(9000u, 2u, 0f);
+                ledger.NotePrepared(9000u, 1u, 0f);
+                ledger.NotePrepared(9000u, 2u, 0f);
+                if (ledger.GroupPreparedOutstanding(9000u) != 2) return false;
+                ledger.NoteCommitted(9000u, 1u, 0f);
+                ledger.NoteCommitted(9000u, 2u, 0f);
+                if (ledger.GroupPreparedOutstanding(9000u) != 0) return false;
+                if (ledger.DecideGroup(9000u, 0.5f) != BirthGroupLedger.GroupDecision.CommitSameFrame) return false;
+                ledger.NoteGroupFinished(9000u);
+                if (ledger.CommittedGroups != 1 || ledger.OpenGroupCount != 0) return false;
+                if (ledger.MissingMembers != 0 || ledger.UnpreparedAtDeadline != 0) return false;
+                return ledger.HeldInPendingCount == 0;
+            });
+
+            // #266 B32：F2 三态记账语义（pending→Released；prepared→Failed；prepared 原生销毁→PrepareFailed），
+            // 并反证 F1c：同一未 prepare 成员若被二次结算会重复计数（产品只允许在 0x31 删除点记一次）。
+            Case("B32", delegate
+            {
+                BirthGroupLedger released = new BirthGroupLedger();
+                if (released.NoteSeal(9200u, 2, 0f) != BirthGroupLedger.SealAction.Accepted) return false;
+                released.NoteMember(9200u, 1u, 0f);
+                released.NoteMember(9200u, 2u, 0f);
+                released.NotePrepared(9200u, 1u, 0f);
+                released.NoteReleased(9200u, 2u, 0f);
+                if (released.DecideGroup(9200u, 0.01f) != BirthGroupLedger.GroupDecision.CommitSameFrame) return false;
+                released.NoteCommitted(9200u, 1u, 0f);
+                if (released.GroupPreparedOutstanding(9200u) != 0) return false;
+                released.NoteGroupFinished(9200u);
+                if (released.CommittedGroups != 1 || released.MissingMembers != 0) return false;
+                if (released.ReleasedAfterDeadline != 1 || released.CommitTombstoned != 0) return false;
+                BirthGroupLedger tomb = new BirthGroupLedger();
+                if (tomb.NoteSeal(9201u, 2, 0f) != BirthGroupLedger.SealAction.Accepted) return false;
+                tomb.NoteMember(9201u, 1u, 0f);
+                tomb.NoteMember(9201u, 2u, 0f);
+                tomb.NotePrepared(9201u, 1u, 0f);
+                tomb.NotePrepared(9201u, 2u, 0f);
+                tomb.NoteCommitTombstoned(9201u, 1u, 0f);
+                tomb.NoteCommitted(9201u, 2u, 0f);
+                if (tomb.GroupPreparedOutstanding(9201u) != 0) return false;
+                if (tomb.DecideGroup(9201u, 0.5f) != BirthGroupLedger.GroupDecision.CommitSameFrame) return false;
+                tomb.NoteGroupFinished(9201u);
+                if (tomb.CommittedGroups != 1 || tomb.CommitTombstoned != 1 || tomb.MissingMembers != 0) return false;
+                BirthGroupLedger failed = new BirthGroupLedger();
+                if (failed.NoteSeal(9202u, 2, 0f) != BirthGroupLedger.SealAction.Accepted) return false;
+                failed.NoteMember(9202u, 1u, 0f);
+                failed.NoteMember(9202u, 2u, 0f);
+                failed.NotePrepared(9202u, 1u, 0f);
+                failed.NotePrepareFailed(9202u, 1u, 0f);
+                failed.NotePrepared(9202u, 2u, 0f);
+                failed.NoteCommitted(9202u, 2u, 0f);
+                if (failed.GroupPreparedOutstanding(9202u) != 0 || failed.PrepareFailed != 1) return false;
+                failed.NoteGroupFinished(9202u);
+                if (failed.CommittedGroups != 1 || failed.MissingMembers != 0) return false;
+                BirthGroupLedger doubleRelease = new BirthGroupLedger();
+                if (doubleRelease.NoteSeal(9203u, 2, 0f) != BirthGroupLedger.SealAction.Accepted) return false;
+                doubleRelease.NoteMember(9203u, 1u, 0f);
+                doubleRelease.NoteMember(9203u, 2u, 0f);
+                doubleRelease.NoteReleased(9203u, 2u, 0f);
+                doubleRelease.NoteReleased(9203u, 2u, 0f);
+                if (doubleRelease.ReleasedAfterDeadline != 2) return false;
+                return true;
+            });
+
+            // #266 B34a：F1b 正例——已 prepared 成员 tombstone 后 outstanding 扣 Failed、组可 finish。
+            Case("B34a", delegate
+            {
+                BirthGroupLedger ledger = new BirthGroupLedger();
+                if (ledger.NoteSeal(9100u, 2, 0f) != BirthGroupLedger.SealAction.Accepted) return false;
+                ledger.NoteMember(9100u, 1u, 0f);
+                ledger.NoteMember(9100u, 2u, 0f);
+                ledger.NotePrepared(9100u, 1u, 0f);
+                ledger.NotePrepared(9100u, 2u, 0f);
+                ledger.NoteCommitTombstoned(9100u, 1u, 0f);
+                if (ledger.GroupPreparedOutstanding(9100u) != 1) return false;
+                ledger.NoteCommitted(9100u, 2u, 0f);
+                if (ledger.GroupPreparedOutstanding(9100u) != 0) return false;
+                if (ledger.DecideGroup(9100u, 0.5f) != BirthGroupLedger.GroupDecision.CommitSameFrame) return false;
+                ledger.NoteGroupFinished(9100u);
+                if (ledger.CommittedGroups != 1 || ledger.CommitTombstoned != 1) return false;
+                if (ledger.MissingMembers != 0 || ledger.UnpreparedAtDeadline != 0) return false;
+                return ledger.HeldInPendingCount == 0;
+            });
+
+            // #266 B34b（反例守卫）：200/50/150/128——未 prepared 的 50 只能走 Released，不得计入 Failed；
+            // 否则 outstanding=150-128-50→0 提前 finish、余 22 个 prepared 永久隐藏。负控=把 50 改 tombstone 必须红。
+            Case("B34b", delegate
+            {
+                BirthGroupLedger ledger = new BirthGroupLedger();
+                if (ledger.NoteSeal(9300u, 200, 0f) != BirthGroupLedger.SealAction.Accepted) return false;
+                uint id;
+                for (id = 1u; id <= 200u; id++) ledger.NoteMember(9300u, id, 0f);
+                for (id = 1u; id <= 150u; id++) ledger.NotePrepared(9300u, id, 0f);
+                for (id = 151u; id <= 200u; id++) ledger.NoteReleased(9300u, id, 0f);
+                for (id = 1u; id <= 128u; id++) ledger.NoteCommitted(9300u, id, 0f);
+                if (ledger.GroupPreparedOutstanding(9300u) != 22) return false;
+                for (id = 129u; id <= 150u; id++) ledger.NoteCommitted(9300u, id, 0f);
+                if (ledger.GroupPreparedOutstanding(9300u) != 0) return false;
+                if (ledger.DecideGroup(9300u, 0.5f) != BirthGroupLedger.GroupDecision.CommitSameFrame) return false;
+                ledger.NoteGroupFinished(9300u);
+                if (ledger.CommittedGroups != 1 || ledger.MissingMembers != 0) return false;
+                if (ledger.ReleasedAfterDeadline != 50 || ledger.CommitTombstoned != 0) return false;
+                return ledger.HeldInPendingCount == 0;
+            });
+
+            // #266 B34c：F1d held 不变式——Failed 系列（仅 prepared 调用）不得再扣 held；
+            // 任意混合序列后 HeldInPendingCount==pending 中 birthGroupKey!=0 的成员数且≥0。
+            Case("B34c", delegate
+            {
+                BirthGroupLedger ledger = new BirthGroupLedger();
+                if (ledger.NoteSeal(9400u, 3, 0f) != BirthGroupLedger.SealAction.Accepted) return false;
+                ledger.NoteMember(9400u, 1u, 0f);
+                ledger.NoteMember(9400u, 2u, 0f);
+                ledger.NoteMember(9400u, 3u, 0f);
+                if (ledger.HeldInPendingCount != 3) return false;
+                ledger.NotePrepared(9400u, 1u, 0f);
+                if (ledger.HeldInPendingCount != 2) return false;
+                ledger.NoteCommitTombstoned(9400u, 1u, 0f);
+                if (ledger.HeldInPendingCount != 2) return false;
+                ledger.NotePrepared(9400u, 2u, 0f);
+                if (ledger.HeldInPendingCount != 1) return false;
+                ledger.NotePrepareFailed(9400u, 2u, 0f);
+                if (ledger.HeldInPendingCount != 1) return false;
+                ledger.NoteReleased(9400u, 3u, 0f);
+                return ledger.HeldInPendingCount == 0;
+            });
             Emit("UNCOVERED B22 wiring: count=0 only seal branch (no record loop/Observe/Classify/pending) — F18 hunk");
             Emit("UNCOVERED B23 wiring: first-sight key hit claims in ledger (no immediate create) / existing id updates unaffected — F18 hunk");
             Emit("UNCOVERED B24 wiring: passthrough zero-wait and candidate CommitUnsealed at deadline — F18 hunk");

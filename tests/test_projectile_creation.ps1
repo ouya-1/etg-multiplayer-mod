@@ -49,7 +49,11 @@ try {
         # 与其计数由产品原样抽取；其余新依赖在夹具内最小桩。
         'CreateRemoteProjectileCore', 'birthGroupLedger', 'preparedProjectiles', 'preparedProjectileIds',
         'birthGroupLastCreateDeferred', 'TrapBulletKindModule',
-        'ApplyProjectileVisual', 'IsTrapOwner')
+        'ApplyProjectileVisual', 'IsTrapOwner',
+        # #266 F2a：0x31 命中矩阵在 DestroyRemoteProjectile 内调用 AbandonPreparedProjectile，
+        # 必须抽真实实现（含 PreparedHideState 与恢复函数），不能空桩。
+        'AbandonPreparedProjectile', 'AbandonPreparedHideState', 'RestorePreparedHideColliders',
+        'RestorePreparedHideRenderers', 'PreparedHideState', 'preparedHideStates')
     $optional = @('pendingProjectileOrder', 'ComparePendingProjectiles')
     # Pulled from src/EtgMultiplayerProjectilePooling.cs: the borrow, the retired-identity
     # cleanup, the disabled-component tracking/restore and the pool return, compiled
