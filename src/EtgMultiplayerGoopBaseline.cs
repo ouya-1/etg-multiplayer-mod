@@ -299,6 +299,22 @@ namespace EtgMultiplayer
         private long goopBaselineCutFresh;
         private float goopBaselineCutPeakMs;
 
+        // R2 (plan §3.2): the budgeted Sweep stage replaces the adapter's per-batch
+        // authoritative extras scan.  One manager's keys are collected once (bounded map read),
+        // then the cells the claim does not hold are removed at 128/step; the terminal map
+        // equals the legacy union-of-batches sweep (A4).
+        private const byte GoopBaselineStageSweep = 6;
+        private const int GoopBaselineSweepKeysPerStep = 512;
+        private const int GoopBaselineSweepRemovesPerStep = 128;
+        private List<DeadlyDeadlyGoopManager> goopBaselineSweepManagers;
+        private int goopBaselineSweepManagerIndex;
+        private DeadlyDeadlyGoopManager goopBaselineSweepCurrent;
+        private List<IntVector2> goopBaselineSweepKeyList;
+        private int goopBaselineSweepKeyIndex;
+        private long goopBaselineSweepKeys;
+        private long goopBaselineSweepRemoves;
+        private long goopBaselineSweepMapPeak;
+
         // R1 (plan §6.2): pure budget/expiry/integrity math, extracted verbatim by
         // tests/test_goop_baseline_budget.ps1.  No Unity or product types are referenced here so
         // the offline test compiles the same source without the game.
@@ -1516,6 +1532,10 @@ namespace EtgMultiplayer
                 {
                     GoopBaselineDrainStep();
                 }
+                else if (goopBaselineInstallStage == GoopBaselineStageSweep)
+                {
+                    GoopBaselineSweepStep();
+                }
                 else if (goopBaselineInstallStage == GoopBaselineStageCover)
                 {
                     GoopBaselineCoverStep();
@@ -1567,6 +1587,11 @@ namespace EtgMultiplayer
             goopBaselineCoverManagerIndex = 0;
             goopBaselineCoverCellIndex = 0;
             goopBaselineCoverReads = 0;
+            goopBaselineSweepManagers = null;
+            goopBaselineSweepManagerIndex = 0;
+            goopBaselineSweepCurrent = null;
+            goopBaselineSweepKeyList = null;
+            goopBaselineSweepKeyIndex = 0;
             goopInstallSampleCount = 0;
             for (int i = 0; i < GoopBaselineInstallBuckets; i++) goopInstallClaimBuckets[i] = 0;
         }
@@ -1601,6 +1626,11 @@ namespace EtgMultiplayer
             goopBaselineKeepForId = clientGoopBaselineId;
             goopBaselineClaimId = clientGoopBaselineId;
             goopBaselineClaimDefinitionTables = goopDefinitionTablesReceived;
+            // R2: the sweep counters are per claim and survive the success release so the diag
+            // (:swk/:swr/:swm) still describes the last installed claim.
+            goopBaselineSweepKeys = 0;
+            goopBaselineSweepRemoves = 0;
+            goopBaselineSweepMapPeak = 0;
             goopBaselineCommitChunks = ordered;
             goopBaselineCommitAggregate = aggregate;
             // S3-01 precondition: the whole-snapshot hash is retained from the verified End
@@ -1871,8 +1901,10 @@ namespace EtgMultiplayer
                 int written;
                 try
                 {
+                    // R2: sweepExtras=false.  The install write path only adds and writes; the
+                    // extras are removed by GoopBaselineSweepStep under the same frame budget.
                     written = GoopNativeRestoreBatch(batch.Key, batch.Value, records[batch.Key],
-                        true, 0, 0, keep);
+                        true, 0, 0, keep, false);
                 }
                 finally { applyingNetworkGoop = previousApplying; }
                 installed += written;
@@ -1908,7 +1940,78 @@ namespace EtgMultiplayer
             if (cells > goopBaselineInstallDrainPeak) goopBaselineInstallDrainPeak = cells;
             CompactGoopInstallQueue();
             if (GoopInstallQueued != 0) return;
-            // Terminal read (plan 4.2): one map.Count per claim manager, never per cell.
+            goopBaselineInstallStage = GoopBaselineStageSweep;
+        }
+
+        // R2 (plan §3.2): budgeted sweep over the claim managers.  Keys are collected once per
+        // manager, then every map position the claim does not hold is removed (128/step).  This
+        // is exactly the terminal state of the legacy per-batch authoritative scan (A4): a cell
+        // absent from the whole snapshot is removed, a cell any slice wrote is kept.
+        private void GoopBaselineSweepStep()
+        {
+            if (goopBaselineSweepManagers == null)
+            {
+                goopBaselineSweepManagers = new List<DeadlyDeadlyGoopManager>();
+                if (goopBaselineClaim != null)
+                    foreach (DeadlyDeadlyGoopManager manager in goopBaselineClaim.Keys)
+                        goopBaselineSweepManagers.Add(manager);
+                goopBaselineSweepManagerIndex = 0;
+                goopBaselineSweepKeyList = null;
+                goopBaselineSweepCurrent = null;
+            }
+            int removed = 0;
+            int examined = 0;
+            while (removed < GoopBaselineSweepRemovesPerStep && examined < GoopBaselineSweepKeysPerStep)
+            {
+                if (goopBaselineSweepKeyList == null)
+                {
+                    if (goopBaselineSweepManagerIndex >= goopBaselineSweepManagers.Count)
+                    {
+                        goopBaselineSweepManagers = null;
+                        GoopBaselineSweepComplete();
+                        return;
+                    }
+                    DeadlyDeadlyGoopManager manager = goopBaselineSweepManagers[goopBaselineSweepManagerIndex];
+                    goopBaselineSweepManagerIndex++;
+                    if (manager == null || goopBaselineClaim == null
+                        || !goopBaselineClaim.ContainsKey(manager)) continue;
+                    goopBaselineSweepCurrent = manager;
+                    List<IntVector2> keys = new List<IntVector2>();
+                    GoopNativeCollectCells(manager, keys);
+                    goopBaselineSweepKeyList = keys;
+                    goopBaselineSweepKeyIndex = 0;
+                    goopBaselineSweepKeys += keys.Count;
+                    if (keys.Count > goopBaselineSweepMapPeak) goopBaselineSweepMapPeak = keys.Count;
+                }
+                Dictionary<IntVector2, float> claimed;
+                if (goopBaselineClaim == null || goopBaselineSweepCurrent == null
+                    || !goopBaselineClaim.TryGetValue(goopBaselineSweepCurrent, out claimed))
+                {
+                    goopBaselineSweepKeyList = null;
+                    continue;
+                }
+                while (goopBaselineSweepKeyIndex < goopBaselineSweepKeyList.Count
+                    && removed < GoopBaselineSweepRemovesPerStep
+                    && examined < GoopBaselineSweepKeysPerStep)
+                {
+                    IntVector2 cell = goopBaselineSweepKeyList[goopBaselineSweepKeyIndex];
+                    goopBaselineSweepKeyIndex++;
+                    examined++;
+                    if (claimed.ContainsKey(cell)) continue;
+                    if (GoopNativeRemoveCell(goopBaselineSweepCurrent, cell)) removed++;
+                    goopBaselineSweepRemoves++;
+                }
+                if (goopBaselineSweepKeyIndex >= goopBaselineSweepKeyList.Count)
+                    goopBaselineSweepKeyList = null;
+            }
+        }
+
+        private void GoopBaselineSweepComplete()
+        {
+            goopBaselineSweepCurrent = null;
+            goopBaselineSweepKeyList = null;
+            // Terminal read (R6-P12): after the sweep the map's occupancy is what the read-back
+            // oracle has always reported; the legacy drain swept per batch, same end state.
             goopBaselineFinalCells = 0;
             goopBaselineFinalEmpty = 0;
             goopBaselineFinalSample = string.Empty;
@@ -2361,6 +2464,8 @@ namespace EtgMultiplayer
                 + ":cf" + goopBaselineCutFresh + ":bm" + goopBaselineCutPeakMs.ToString("F1")
                 + ":eg" + goopBaselineAcceptedExpiredTotal + ":ew" + goopBaselineExpiryWindowMax.ToString("F3")
                 + ":eq" + goopBaselineClaimWanted + ":eqm" + goopBaselineClaimMaxTicks
+                + ":swk" + goopBaselineSweepKeys + ":swr" + goopBaselineSweepRemoves
+                + ":swm" + goopBaselineSweepMapPeak
                 + ":it" + goopBaselineInstallTicksTotal + ":gcf" + goopInstallGcFrames
                 + ":ib" + goopInstallBudgetOvershoots
                 + ":ms" + goopBaselinePeakChunkMs.ToString("F1");

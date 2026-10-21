@@ -197,7 +197,10 @@ $postFixMethods = @(
     @{ label = 'GoopBaselineCoverStep';             text = $baseline; name = 'GoopBaselineCoverStep' },
     @{ label = 'GoopBaselineReportStep';            text = $baseline; name = 'GoopBaselineReportStep' },
     @{ label = 'GoopBaselineRecordInstallSample';   text = $baseline; name = 'GoopBaselineRecordInstallSample' },
-    @{ label = 'GoopBaselineLogInstallSamples';     text = $baseline; name = 'GoopBaselineLogInstallSamples' }
+    @{ label = 'GoopBaselineLogInstallSamples';     text = $baseline; name = 'GoopBaselineLogInstallSamples' },
+    # R2 (plan 3.2): budgeted Sweep stage (replaces the adapter's per-batch extras scan).
+    @{ label = 'GoopBaselineSweepStep';             text = $baseline; name = 'GoopBaselineSweepStep' },
+    @{ label = 'GoopBaselineSweepComplete';         text = $baseline; name = 'GoopBaselineSweepComplete' }
 )
 
 $builder = New-Object System.Text.StringBuilder

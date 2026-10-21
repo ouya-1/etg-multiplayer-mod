@@ -77,6 +77,10 @@ namespace EtgMultiplayer
         private sealed class Peer { internal int assignedSlot; }
         private readonly List<byte[]> sent = new List<byte[]>();
         private Action restoreObserver;
+        // R2 (A4/A5): per-batch and per-cell native-boundary counters, plus a clock hook the
+        // sweep-budget case uses to make one remove unit cost a known number of ms.
+        private Action removeObserver;
+        private int goopNativeRestoreBatches, goopNativeCollectCalls, goopNativeRemoveCalls, goopNativeMapCalls;
 
         private void LogBoth(string text) { }
         // R1 (A3): counts per-cell fingerprint work; the per-claim definition cache must keep
@@ -95,9 +99,16 @@ namespace EtgMultiplayer
         private int GoopNativeRestoreBatch(DeadlyDeadlyGoopManager manager, List<IntVector2> positions,
             List<GoopNativeCell> cells, bool authoritative, int x, int y, HashSet<IntVector2> keep)
         {
+            return GoopNativeRestoreBatch(manager, positions, cells, authoritative, x, y, keep, true);
+        }
+        private int GoopNativeRestoreBatch(DeadlyDeadlyGoopManager manager, List<IntVector2> positions,
+            List<GoopNativeCell> cells, bool authoritative, int x, int y, HashSet<IntVector2> keep,
+            bool sweepExtras)
+        {
             if (restoreObserver != null) restoreObserver();
+            goopNativeRestoreBatches++;
             HashSet<IntVector2> unique = new HashSet<IntVector2>(positions);
-            if (authoritative && !manager.partialWriteOnce)
+            if (authoritative && sweepExtras && !manager.partialWriteOnce)
             {
                 List<IntVector2> remove = new List<IntVector2>();
                 foreach (IntVector2 cell in manager.Cells.Keys)
@@ -114,7 +125,28 @@ namespace EtgMultiplayer
             for (int i = 0; i < cells.Count; i++) manager.Cells[positions[i]] = cells[i];
             return unique.Count;
         }
-        private IDictionary GoopNativeCells(DeadlyDeadlyGoopManager manager) { return manager.Cells; }
+        private IDictionary GoopNativeCells(DeadlyDeadlyGoopManager manager)
+        {
+            goopNativeMapCalls++;
+            return manager.Cells;
+        }
+        // R2 (A4): the sliceable sweep the product's Sweep stage uses; keys once per manager,
+        // one-cell remove afterwards.  Same terminal map as the legacy per-batch scan.
+        private int GoopNativeCollectCells(DeadlyDeadlyGoopManager manager, List<IntVector2> target)
+        {
+            goopNativeCollectCalls++;
+            if (target == null) return manager.Cells.Count;
+            foreach (object key in manager.Cells.Keys) target.Add((IntVector2)key);
+            return target.Count;
+        }
+        private bool GoopNativeRemoveCell(DeadlyDeadlyGoopManager manager, IntVector2 cell)
+        {
+            if (removeObserver != null) removeObserver();
+            goopNativeRemoveCalls++;
+            if (!manager.Cells.ContainsKey(cell)) return false;
+            manager.Cells.Remove(cell);
+            return true;
+        }
         // The product asks a single position's residency through its own reader; the fixture's
         // native map is the same table the adapter stub above writes into, so "the map holds
         // this position" is exactly `Cells[cell] != null`.
@@ -822,6 +854,11 @@ namespace EtgMultiplayer
             p.restoreObserver = delegate { Time.realtimeSinceStartup += 0.006f; };
             p.TickGoopBaselineInstall();
             p.restoreObserver = null;
+            // R2: the drain now hands off to the Sweep stage; run the small map's sweep here so
+            // the expiry cases start exactly at Cover (they manipulate the map before it runs).
+            int sweepGuard = 0;
+            while (p.goopBaselineInstallStage == GoopBaselineStageSweep && sweepGuard++ < 8)
+                p.GoopBaselineSweepStep();
             return p;
         }
 
@@ -1025,6 +1062,69 @@ namespace EtgMultiplayer
                 (counted && stable) ? "PASS" : "FAIL");
             return counted && stable;
         }
+
+        internal static bool SweepContract()
+        {
+            EtgMultiplayerPlugin p = Client(true);
+            Feed(p, SnapshotCells(90, TwoCellRaster(false)), 0);
+            DeadlyDeadlyGoopManager manager = DeadlyDeadlyGoopManager.Managers[p.goopDefinitions[0]];
+            IntVector2 stale = new IntVector2(5, 5);
+            manager.Cells[stale] = new GoopNativeCell();
+            // One fake 6 ms write batch makes the tick stop right after the drain, before Sweep.
+            p.restoreObserver = delegate { Time.realtimeSinceStartup += 0.006f; };
+            p.TickGoopBaselineInstall();
+            p.restoreObserver = null;
+            // A4: the write path no longer sweeps; the stale cell survives until the budgeted
+            // Sweep stage, which is the only place RemoveGoopedPosition is invoked.
+            bool deferred = p.clientGoopBaselinePhase == GoopBaselinePhaseInstalling
+                && p.goopBaselineInstallStage == GoopBaselineStageSweep
+                && p.goopBaselineSweepRemoves == 0
+                && p.goopNativeRemoveCalls == 0
+                && manager.Cells.ContainsKey(stale);
+            p.TickGoopBaselineInstall();
+            DeadlyDeadlyGoopManager other = DeadlyDeadlyGoopManager.Managers[p.goopDefinitions[1]];
+            // A4 terminal state: each claim manager's map holds exactly its claim positions -
+            // the stale cell is gone and no cell another slice wrote was removed.
+            bool swept = p.goopBaselineApplied == 1
+                && !manager.Cells.ContainsKey(stale)
+                && manager.Cells.ContainsKey(new IntVector2(0, 0))
+                && manager.Cells.Count == 1
+                && other.Cells.Count == 1
+                && p.goopBaselineSweepRemoves == 1
+                && p.goopNativeCollectCalls >= 1;
+            Console.WriteLine("A4 deferred={0} swept={1} removes={2} collect={3} contract={4}",
+                deferred, swept, p.goopBaselineSweepRemoves, p.goopNativeCollectCalls,
+                (deferred && swept) ? "PASS" : "FAIL");
+            return deferred && swept;
+        }
+
+        internal static bool SweepBudgetContract(bool hard)
+        {
+            EtgMultiplayerPlugin p = Client(true);
+            Feed(p, SnapshotCells((uint)(hard ? 95 : 94), OneManagerRaster(2)), 0);
+            DeadlyDeadlyGoopManager manager = DeadlyDeadlyGoopManager.Managers[p.goopDefinitions[0]];
+            for (int i = 0; i < 300; i++)
+                manager.Cells[new IntVector2(20 + i, 30)] = new GoopNativeCell();
+            // 0.04 ms / 0.05 ms per remove: 128 removes are just under the hard budget / just
+            // over it, so the soft and hard stop rules are distinguishable.
+            p.removeObserver = delegate { Time.realtimeSinceStartup += (hard ? 0.00005f : 0.00004f); };
+            p.TickGoopBaselineInstall();
+            bool stopped = p.goopBaselineApplied == 0 && p.sent.Count == 0
+                && p.goopBaselineInstallStage == GoopBaselineStageSweep
+                && p.goopBaselineSweepRemoves > 0 && p.goopBaselineSweepRemoves < 300;
+            bool overshoot = hard ? p.goopInstallBudgetOvershoots == 1 : p.goopInstallBudgetOvershoots == 0;
+            int ticks = 1;
+            while (p.clientGoopBaselinePhase != GoopBaselinePhaseIdle && ticks < 20)
+            {
+                p.TickGoopBaselineInstall();
+                ticks++;
+            }
+            bool sweptAll = p.goopBaselineApplied == 1 && p.goopBaselineSweepRemoves == 300;
+            Console.WriteLine("A5_sweep hard={0} stopped={1} overshoot={2} removes={3} ticks={4} contract={5}",
+                hard, stopped, overshoot, p.goopBaselineSweepRemoves, ticks,
+                (stopped && overshoot && sweptAll) ? "PASS" : "FAIL");
+            return stopped && overshoot && sweptAll;
+        }
 #endif
     }
 
@@ -1117,6 +1217,10 @@ namespace EtgMultiplayer
             Run("R1_escalation", true, delegate { return EtgMultiplayerPlugin.EscalationContract(); });
             Run("R1_claim_lifecycle", true, delegate { return EtgMultiplayerPlugin.ClaimLifecycleContract(); });
             Run("R1_gc_frame", true, delegate { return EtgMultiplayerPlugin.GcFrameContract(); });
+            // R2 (plan 6.1): budgeted Sweep contracts.
+            Run("R2_sweep", true, delegate { return EtgMultiplayerPlugin.SweepContract(); });
+            Run("R2_sweep_budget_soft", true, delegate { return EtgMultiplayerPlugin.SweepBudgetContract(false); });
+            Run("R2_sweep_budget_hard", true, delegate { return EtgMultiplayerPlugin.SweepBudgetContract(true); });
 #endif
             Console.WriteLine("WITNESSES mode={0} checks={1} harnessMismatches={2}; contract FAIL denotes a defect",
                 postfixMode ? "postfix" : "prefix", checks, mismatches);

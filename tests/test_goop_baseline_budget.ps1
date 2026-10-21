@@ -149,6 +149,28 @@ foreach ($token in @(':eg', ':eq', ':bm', ':gcf', ':cf')) {
 }
 $srcFiles = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Filter '*.cs' -File)
 Check (-not (Select-String -LiteralPath $srcFiles.FullName -Pattern 'GoopBaselineCutBuild' -Quiet)) 'no-async-cut-builder'
+# R2 (plan 3.2): adapter cost refactor + budgeted Sweep source assertions.
+$adapter = Join-Path $root 'src/EtgMultiplayerGoopNativeAdapter.cs'
+$adapterText = [IO.File]::ReadAllText($adapter)
+Check ($adapterText.Contains('bool sweepExtras')) 'adapter-sweep-param'
+$adapterBatch = [regex]::Match($adapterText, '(?ms)^        private int GoopNativeRestoreBatch\(DeadlyDeadlyGoopManager manager, List<IntVector2> cells,\s*\r?\n            List<GoopNativeCell> records, bool authoritative, int sourceId, int sourceFrameCount,\s*\r?\n            HashSet<IntVector2> keep, bool sweepExtras\).*?^        \}')
+Check $adapterBatch.Success 'adapter-batch-found'
+if ($adapterBatch.Success) {
+    Check (([regex]::Matches($adapterBatch.Value, 'GoopNativeCells\(manager\)')).Count -eq 1) 'adapter-one-map-per-batch'
+    Check ($adapterBatch.Value.Contains('sweepExtras &&')) 'adapter-sweep-guard'
+    Check ($adapterBatch.Value.Contains('dirty = goopLens.dirtyFlags.GetValue(manager)')) 'adapter-dirty-once'
+}
+Check (-not [regex]::IsMatch($adapterText, '\.definitionName\s*=')) 'adapter-no-dead-name'
+Check (-not [regex]::IsMatch($adapterText, '\.definitionFingerprint\s*=')) 'adapter-no-dead-fingerprint'
+Check ($adapterText.Contains('GoopNativeCollectCells') -and $adapterText.Contains('GoopNativeRemoveCell')) 'adapter-sweep-api'
+Check ($adapterText.Contains('GoopNativeTryReadLight')) 'adapter-light-read'
+Check ($text.Contains('GoopBaselineSweepKeysPerStep = 512')) 'sweep-keys-constant'
+Check ($text.Contains('GoopBaselineSweepRemovesPerStep = 128')) 'sweep-removes-constant'
+$drainMatch = [regex]::Match($text, '(?ms)^        private void GoopBaselineDrainStep\(\).*?^        \}')
+Check ($drainMatch.Success -and $drainMatch.Value.Contains(', false);')) 'drain-sweep-false'
+foreach ($token in @(':swk', ':swr', ':swm')) {
+    Check ($text.Contains('"' + $token + '"')) ('describe-token-' + $token.TrimStart(':'))
+}
 $protocol = [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerProtocol.cs'))
 Check ([regex]::IsMatch($protocol, 'Revision\s*=\s*136')) 'revision-136'
 
