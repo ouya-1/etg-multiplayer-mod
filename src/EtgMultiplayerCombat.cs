@@ -231,6 +231,10 @@ namespace EtgMultiplayer
             public int floor;
             public float nextSend;
             public float expires;
+            // #231: the local gun held when this client-side hit was submitted.  Local
+            // bookkeeping only - never serialized into the 0x20 packet; -1 when no local
+            // primary player/gun existed at submission time.
+            public int gunId;
         }
 
         // Allowance for this frame's inline hit applications; refilled each frame.
@@ -311,6 +315,7 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("NetworkDamagePrefix")),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("NetworkDamagePostfix")));
             LogBoth("HealthHaver damage authority hooks applied.");
+            InstallPunchoutStarHooks(harmony);
         }
 
         public static bool NetworkDamagePrefix(HealthHaver __instance, float damage, Vector2 direction,
@@ -510,6 +515,12 @@ namespace EtgMultiplayer
             pending.floor = myFloor;
             pending.nextSend = Time.unscaledTime + 0.15f;
             pending.expires = Time.unscaledTime + 4f;
+            // #231: record the submission-time local gun for the confirmed-hit rebuild
+            // (ack-time current gun is checked again; this narrows the attribution window).
+            GameManager localManager = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController localPlayer = localManager != null ? localManager.PrimaryPlayer : null;
+            pending.gunId = localPlayer != null && localPlayer.CurrentGun != null
+                ? localPlayer.CurrentGun.PickupObjectId : -1;
             pendingEnemyHits[sequence] = pending;
             SendTo(pending.packet, manualPeer);
             enemyHitsReported++;

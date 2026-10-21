@@ -1877,6 +1877,7 @@ public sealed partial class GunSyncFixture
             int desired = Int32.Parse(variant.Substring("stars-".Length), CultureInfo.InvariantCulture);
             yield return GatherActionStars(controller, desired);
             ActionStage("punchout-stars-" + desired); yield return Hold(0.7f);
+            NotePunchoutRebuild();
             yield break;
         }
         if (variant == "default" || variant == "charged")
@@ -1911,6 +1912,25 @@ public sealed partial class GunSyncFixture
             yield return DropActionGun(gun);
             Note("native-star-count", controller == null ? "controller retired" : ActionStars(controller).ToString());
         }
+        // #231: ack-rebuild counters for the client-owner path (host must stay at 0).
+        NotePunchoutRebuild();
+    }
+
+    private void NotePunchoutRebuild()
+    {
+        Note("punchout-rebuild", "hooked=" + PunchoutCounter("punchoutHooked")
+            + " delivered=" + PunchoutCounter("punchoutAckDelivered")
+            + " missed=" + PunchoutCounter("punchoutAckMissed")
+            + " dedup=" + PunchoutCounter("punchoutAckDedup")
+            + " notFatal=" + PunchoutCounter("punchoutAckNotFatal")
+            + " unavailable=" + PunchoutCounter("punchoutAckUnavailable")
+            + " errors=" + PunchoutCounter("punchoutAckErrors"));
+    }
+
+    private string PunchoutCounter(string name)
+    {
+        try { object value = Read(mod, name); return Convert.ToString(value, CultureInfo.InvariantCulture); }
+        catch (Exception) { return "NA"; }
     }
 
     private IEnumerator ActionPredator()

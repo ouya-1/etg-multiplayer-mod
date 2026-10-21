@@ -949,6 +949,128 @@ function Get-GunFixtureHoverReport {
     }
 }
 
+function Get-GunFixturePunchoutReport {
+    param($Request, $Visuals, $Wire, $Events, $Cases)
+    $errors = [Collections.Generic.List[string]]::new()
+    $uncovered = [Collections.Generic.List[string]]::new()
+    $evidence = [Collections.Generic.List[string]]::new()
+    $owner = [string]$Request.ownerRole
+    $other = if ($owner -ceq 'A') { 'B' } else { 'A' }
+    $ownerEvents = @(); if ($Events -ne $null -and $Events.ContainsKey($owner)) { $ownerEvents = @($Events[$owner]) }
+    $ownerWire = @(); if ($Wire -ne $null -and $Wire.ContainsKey($owner)) { $ownerWire = @($Wire[$owner]) }
+    $otherWire = @(); if ($Wire -ne $null -and $Wire.ContainsKey($other)) { $otherWire = @($Wire[$other]) }
+    function DetailValue([object]$Row, [string]$Key) {
+        if ($Row -eq $null) { return $null }
+        foreach ($token in ([string]$Row.detail).Split(' ')) {
+            $parts = $token.Split('=')
+            if ($parts.Length -ge 2 -and $parts[0] -ceq $Key) { return $parts[1] }
+        }
+        return $null
+    }
+    function EventRows([string]$Kind) { return @($ownerEvents | Where-Object { [string]$_.kind -ceq $Kind }) }
+
+    # 1) OWNER_STARS: GatherActionStars notes one row per successful fire and ActionPunchout
+    #    adds duplicate notes per star, so intermediate sequences are noisy; judge the LAST
+    #    native-star-count only (stars-N -> N; stars-0 -> 0; charged -> 3; clear-* -> 0;
+    #    default -> 0).  consumed/sequence are evidence only.
+    $variant = [string]$Request.variant
+    $stars = @(EventRows 'native-star-count' | ForEach-Object { [string]$_.detail })
+    $lastRaw = if ($stars.Count -gt 0) { [string]$stars[$stars.Count - 1] } else { $null }
+    # After DropActionGun the controller may be disabled/destroyed, so the last note is
+    # "controller retired" (Actions.cs); for clear-drop/default that means cleared (0).
+    $lastValue = $lastRaw
+    if (($variant -ceq 'clear-drop' -or $variant -ceq 'default') -and $lastRaw -ceq 'controller retired') {
+        $lastValue = '0'
+    }
+    $consumed = (EventRows 'native-stars-consumed' | Select-Object -First 1)
+    $lastTarget = switch ($variant) {
+        'stars-0' { '0' } 'stars-1' { '1' } 'stars-2' { '2' } 'stars-3' { '3' }
+        'charged' { '3' } 'clear-damage' { '0' } 'clear-drop' { '0' } default { '0' }
+    }
+    $uncoveredRows = @($ownerEvents | Where-Object { [string]$_.kind -ceq 'uncovered' })
+    if ($uncoveredRows.Count -gt 0) {
+        $uncovered.Add('OWNER_STARS_UNCOVERED_' + $variant)
+    } elseif ($lastValue -eq $null) {
+        $uncovered.Add('OWNER_STARS_NO_SAMPLES_' + $variant)
+    } elseif ($lastValue -cne $lastTarget) {
+        $errors.Add('OWNER_STARS_LAST_' + $variant + '_GOT_' + $lastValue)
+    } else { $evidence.Add('OWNER_STARS_' + $variant + '_LAST=' + $lastValue) }
+    if ($consumed -ne $null) { $evidence.Add('STARS_CONSUMED=' + [string]$consumed.detail) }
+    $evidence.Add('OWNER_STARS_SEQUENCE=' + ($stars -join ','))
+
+    # 2) REBUILD (depends on F1 row): ownerRole B delivered>0, A delivered==0.
+    $rebuild = EventRows 'punchout-rebuild' | Select-Object -First 1
+    if ($rebuild -eq $null) {
+        $uncovered.Add('REBUILD_ROW_MISSING_' + $owner)
+    } else {
+        $delivered = DetailValue $rebuild 'delivered'
+        if ([string]$delivered -ceq 'NA' -or $delivered -eq $null) {
+            $uncovered.Add('REBUILD_FIELD_NA_' + $owner)
+        } elseif ($owner -ceq 'B' -and [long]$delivered -le 0) {
+            $errors.Add('REBUILD_NOT_DELIVERED_B')
+        } elseif ($owner -ceq 'A' -and [long]$delivered -ne 0) {
+            $errors.Add('REBUILD_HOST_DELIVERED_NONZERO')
+        } else { $evidence.Add('REBUILD_' + $owner + '_delivered=' + $delivered) }
+    }
+
+    # 3) PREFIRE (depends on F2 rows): per-row judgement.  Native returns BaseProjectile
+    #    normally and OverrideProjectile only when stars >= 3.
+    $prefireRows = @(EventRows 'punchout-prefire')
+    if ($prefireRows.Count -eq 0) {
+        $uncovered.Add('PREFIRE_ROW_MISSING_' + $owner)
+    } else {
+        $prefireBad = 0; $overrideRows = 0
+        foreach ($row in $prefireRows) {
+            $entry = DetailValue $row 'entry'
+            $rowStars = DetailValue $row 'stars'
+            if ([string]$rowStars -notmatch '^[0-9]+$') { continue }
+            $expectedEntry = if ([int]$rowStars -ge 3) { 'override' } else { 'base' }
+            if ([string]$entry -cne $expectedEntry) { $prefireBad++ }
+            if ([string]$entry -ceq 'override') { $overrideRows++ }
+        }
+        if ($prefireBad -gt 0) { $errors.Add('PREFIRE_ENTRY_MISMATCH_' + $variant + '_' + $prefireBad) }
+        else { $evidence.Add('PREFIRE_' + $variant + '_rows=' + $prefireRows.Count + '_override=' + $overrideRows) }
+    }
+
+    # 4) RECEIVER_FRAMES: pair send/receive by packetHash, compare spriteId (20Hz footer).
+    $sent = @{}
+    foreach ($row in $ownerWire | Where-Object { [string]$_.stage -ceq 'send' }) {
+        $key = [string]$row.packetHash
+        if (-not $sent.ContainsKey($key)) { $sent[$key] = $row }
+    }
+    $paired = 0; $mismatch = 0
+    foreach ($row in $otherWire | Where-Object { [string]$_.stage -ceq 'receive' }) {
+        $key = [string]$row.packetHash
+        if (-not $sent.ContainsKey($key)) { continue }
+        $paired++
+        if ([string]$row.spriteId -cne [string]$sent[$key].spriteId) { $mismatch++ }
+    }
+    if ($paired -lt 10) { $uncovered.Add('RECEIVER_FRAMES_FEW_PAIRS_' + $paired) }
+    elseif ($mismatch -gt 0) { $errors.Add('RECEIVER_FRAMES_MISMATCH_' + $mismatch + '_OF_' + $paired) }
+    else { $evidence.Add('RECEIVER_FRAMES_PAIRS=' + $paired) }
+
+    # 5) OWNER_CLIP: charge/fire override clips in visual-children rows (10Hz soft).
+    $childRows = @(EventRows 'visual-children')
+    $chargeClip = @($childRows | Where-Object { ([string]$_.detail).Contains('boxing_glove_charge_super') }).Count
+    $fireClip = @($childRows | Where-Object { ([string]$_.detail).Contains('boxing_glove_fire_super') }).Count
+    if ($chargeClip -le 0 -or $fireClip -le 0) {
+        $uncovered.Add('OWNER_CLIP_SAMPLING_charge=' + $chargeClip + '_fire=' + $fireClip)
+    } else { $evidence.Add('OWNER_CLIP_charge=' + $chargeClip + '_fire=' + $fireClip) }
+
+    # 6) HUD: owner-private by design, fixed N/A (never a failure).
+    $evidence.Add('receiver HUD not broadcast (owner-private): N/A')
+
+    $consumedText = if ($consumed -ne $null) { [string]$consumed.detail } else { 'NA' }
+    return [ordered]@{
+        variant=$variant; ownerRole=$owner; ownerStars=($stars -join ',');
+        starsConsumed=$consumedText; prefireRows=$prefireRows.Count;
+        paired=$paired; spriteMismatches=$mismatch;
+        chargeClipRows=$chargeClip; fireClipRows=$fireClip;
+        uncovered=@($uncovered.ToArray()); evidence=@($evidence.ToArray());
+        errors=@($errors.ToArray())
+    }
+}
+
 if ($FunctionsOnly) { return }
 if (-not $RunDirectory) { throw 'RunDirectory is required.' }
 $run = (Resolve-Path -LiteralPath $RunDirectory).Path
@@ -1186,6 +1308,11 @@ if ($request.caseId -ceq 'gun-sync/audio-player-impact' -and $request.observatio
     $impactAudio = Get-GunFixtureImpactAudioReport -RunDirectory $run -Request $request -Frames $allFrames -Receipts $receipts
     $errors += @($impactAudio.errors)
 }
+$punchout = $null
+if ($request.caseId -ceq 'gun-sync/punchout-stars' -and $request.observation -ceq 'functional') {
+    $punchout = Get-GunFixturePunchoutReport -Request $request -Visuals $allVisuals -Wire $allWire -Events $allEvents -Cases $catalog
+    $errors += @($punchout.errors)
+}
 $report = [ordered]@{
     schema=1; runId=$request.runId; issue=$request.issue; caseId=$request.caseId;
     gunId=$request.gunId; variant=$request.variant; ownerRole=$request.ownerRole;
@@ -1193,7 +1320,7 @@ $report = [ordered]@{
     closeEligible=$false; productAcceptance=$false; errors=$errors;
     frameTimeMs=$timing; observationMode=$request.observation;
     weaponPacketDelayMs=$delay; visualIdentitySamples=$visualCounts; nativeEventCounts=$nativeEvents;
-    dual=$dual; hover=$hoverReport; impactAudio=$impactAudio;
+    dual=$dual; hover=$hoverReport; impactAudio=$impactAudio; punchout=$punchout;
     uncovered=@($receipts | ForEach-Object uncovered);
     reviewRequired=@(
         '按本票具名输入确认每个原生分支真实触发，未触发不算产品失败。',
@@ -1201,6 +1328,7 @@ $report = [ordered]@{
         'VFX调用数不等于可见效果；核对截图、资源、挂点和退休。音效另需真实Wwise输出与听感。',
         'Functional详细观测有额外开销；Timing仅用于同夹具负载下的帧耗时，不代证画面正确。',
         'dual 窗口锚点=native-dual-pair（gun-events.tsv），终点=native-dual-end→action-end→last-wire-secondary，lead-out 封顶 2000ms，超预算只记 WINDOW_BUDGET_EXCEEDED evidence；receiver-secondary“复制主枪”只在窗口内按同刻配对判定（同 frame 或最近 100ms）；窗口内稳定身份必须与源端-secondary 最近邻一致且落在 cases.json 绑定对 {gunId,partnerGunId} 内（swap 允许顺序变化），真分裂/不在绑定对为硬失败；副枪从未进入表示/源端有副枪而 receiver 窗口内无/退休未观测/退休后复活/主枪被误删/线上副枪块缺失或不一致均为硬失败；angle/sprite/root/operation 对齐先登记（review 阈值 angle≤2°、root≤0.25px）。',
+        'punchout-stars：OWNER_STARS 按最后一条 native-star-count 判变体目标（drop/default 的 controller retired 归一化 0）；PREFIRE 按行内 stars 判 base/override；REBUILD 依赖 F1 行（B delivered>0/A==0）；RECEIVER 按同 packetHash 配对 spriteId；HUD 属 owner 私有固定 N/A。F1/F2 未批或缺行一律 UNCOVERED，不硬失败。',
         '本工具不自动关闭Issue；缺样本、异常、未覆盖或局部成功保留原票开放状态。')
 }
 $report | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $run 'analysis.json') -Encoding utf8NoBOM

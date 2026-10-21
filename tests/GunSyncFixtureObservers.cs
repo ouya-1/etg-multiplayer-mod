@@ -95,6 +95,18 @@ public sealed partial class GunSyncFixture
             attackHooks++;
         }
         Require(attackHooks > 0, "Native gun observation entry missing: Attack result.");
+        // #231: the Base/Override projectile choice for the Boxing Glove is decided
+        // inside the native prefire modifier; observe the returned Projectile after
+        // the fact (read-only postfix, no behaviour change).
+        if (request.caseId == "gun-sync/punchout-stars")
+        {
+            MethodInfo punchoutPrefire = AccessTools.Method(typeof(PunchoutGunController),
+                "HandlePrefireModifier",
+                new Type[] { typeof(Gun), typeof(Projectile), typeof(ProjectileModule) });
+            Require(punchoutPrefire != null, "Native Boxing Glove prefire entry missing.");
+            harmony.Patch(punchoutPrefire,
+                postfix: new HarmonyMethod(typeof(GunSyncFixture), "ObservePunchoutPrefire"));
+        }
         foreach (MethodInfo method in AccessTools.GetDeclaredMethods(typeof(VFXPool)))
         {
             if (method.Name != "SpawnAtPosition" && method.Name != "SpawnAtLocalPosition"
@@ -454,6 +466,26 @@ public sealed partial class GunSyncFixture
         GunSyncFixture p = instance;
         if (p == null || !p.active || !p.functional || __instance == null) return;
         try { p.RecordHoverEvent("native-hover-retire", __instance, "retire", -1); }
+        catch (Exception) { p.observationDrops++; }
+    }
+
+    public static void ObservePunchoutPrefire(PunchoutGunController __instance, Projectile __result)
+    {
+        GunSyncFixture p = instance;
+        if (p == null || !p.active || !p.functional || __instance == null) return;
+        try
+        {
+            Gun gun = __instance.GetComponent<Gun>();
+            if (gun == null) { p.observationDrops++; return; }
+            string entry = object.ReferenceEquals(__result, __instance.OverrideProjectile) ? "override"
+                : object.ReferenceEquals(__result, __instance.BaseProjectile) ? "base" : "other";
+            IList stars = Read(__instance, "m_extantStars") as IList;
+            int starCount = stars != null ? stars.Count : -1;
+            p.Note("punchout-prefire", "gun=" + gun.PickupObjectId + " entry=" + entry
+                + " stars=" + starCount + " chargeAnimation=" + gun.chargeAnimation
+                + " shootAnimation=" + gun.shootAnimation
+                + " overrideAnimations=" + gun.OverrideAnimations);
+        }
         catch (Exception) { p.observationDrops++; }
     }
 
