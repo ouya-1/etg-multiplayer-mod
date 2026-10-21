@@ -249,10 +249,20 @@ foreach ($row in $rows) {
     }
 }
 
-# 源端样本按 sourceMillis 升序；插值/末速度以源端为准。
+# 源端样本按 sourceMillis 升序；同一毫秒的 before/postfix 重复行保留最后一条，
+# 避免同时间戳的不同位置污染方向差分/插值。
 foreach ($key in @($sourceById.Keys)) {
     $sorted = [Collections.Generic.List[object]]::new()
-    foreach ($s in ($sourceById[$key] | Sort-Object { $_.sourceMillis })) { $sorted.Add($s) }
+    $seenSourceMillis = @{}
+    foreach ($s in ($sourceById[$key] | Sort-Object { $_.sourceMillis })) {
+        $msKey = [string]$s.sourceMillis
+        if ($seenSourceMillis.ContainsKey($msKey)) {
+            $sorted[[int]$seenSourceMillis[$msKey]] = $s
+        } else {
+            $seenSourceMillis[$msKey] = $sorted.Count
+            $sorted.Add($s)
+        }
+    }
     $sourceById[$key] = $sorted
 }
 
@@ -350,14 +360,17 @@ foreach ($id in @($sourceById.Keys)) {
             $previousSource = if ($sourceIndex -ge 1) { $source[$sourceIndex - 1] } else { $last }
             $span = [double]$last.sourceMillis - [double]$previousSource.sourceMillis
             $refX = [double]$last.px; $refY = [double]$last.py
+            $refAngleDeg = [double]::NaN
             if ($span -gt 0.0001) {
                 $fx = ([double]$last.px - [double]$previousSource.px) / $span
                 $fy = ([double]$last.py - [double]$previousSource.py) / $span
                 $refX = $last.px + $fx * $forwardMs; $refY = $last.py + $fy * $forwardMs
+                if ((($fx * $fx) + ($fy * $fy)) -gt 0.0000000001) {
+                    $refAngleDeg = [Math]::Atan2($fy, $fx) * 57.29577951308232
+                }
             }
             $positionError = [Math]::Sqrt((($obs.px - $refX) * ($obs.px - $refX)) + (($obs.py - $refY) * ($obs.py - $refY)))
             $positionErrors.Add($positionError)
-            $directionErrors.Add((AngleErrorDeg ([double]$obs.angle) ([double]$last.angle)))
             if ($hold) {
                 if ($positionError -gt $budget) { $extrapOutOfBounds++ }
             } else {
@@ -372,8 +385,22 @@ foreach ($id in @($sourceById.Keys)) {
             $refY = [double]$before.py + ([double]$after.py - [double]$before.py) * $t
             $positionError = [Math]::Sqrt((($obs.px - $refX) * ($obs.px - $refX)) + (($obs.py - $refY) * ($obs.py - $refY)))
             $positionErrors.Add($positionError)
-            $refAngle = [double]$before.angle + ([double]$after.angle - [double]$before.angle) * $t
-            $directionErrors.Add((AngleErrorDeg ([double]$obs.angle) $refAngle))
+            $srcDx = [double]$after.px - [double]$before.px
+            $srcDy = [double]$after.py - [double]$before.py
+            $refAngleDeg = if ((($srcDx * $srcDx) + ($srcDy * $srcDy)) -gt 0.0000000001) {
+                [Math]::Atan2($srcDy, $srcDx) * 57.29577951308232
+            } else { [double]::NaN }
+        }
+        # #246 R2 test-only：方向改用位置差分（velocity 在 enemy-ring 大量为 0，旧 angle 不可用）。
+        if ($null -ne $previousObserved) {
+            $odx = [double]$obs.px - [double]$previousObserved.px
+            $ody = [double]$obs.py - [double]$previousObserved.py
+            if ([Math]::Sqrt(($odx * $odx) + ($ody * $ody)) -gt 0.0001) {
+                $observerAngleDeg = [Math]::Atan2($ody, $odx) * 57.29577951308232
+                if (-not [double]::IsNaN($refAngleDeg)) {
+                    $directionErrors.Add((AngleErrorDeg $observerAngleDeg $refAngleDeg))
+                }
+            }
         }
         if ($previousObserved -ne $null -and $mode -ne 3) {
             $dt = ([double]$obs.receivedAt - [double]$previousObserved.receivedAt)
