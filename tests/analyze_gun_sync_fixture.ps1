@@ -1013,8 +1013,11 @@ function Get-GunFixturePunchoutReport {
         } else { $evidence.Add('REBUILD_' + $owner + '_delivered=' + $delivered) }
     }
 
-    # 3) PREFIRE (depends on F2 rows): per-row judgement.  Native returns BaseProjectile
-    #    normally and OverrideProjectile only when stars >= 3.
+    # 3) PREFIRE (depends on F2 rows): per-row judgement.  The postfix runs AFTER the native
+    #    prefire handler: on the override path the handler consumes/removes all stars before
+    #    returning OverrideProjectile, so an override row always samples stars=0.  Judge the
+    #    invariant that is actually observable from the returned projectile: entry=override
+    #    requires stars==0, entry=base requires stars<=2, anything else stays a hard failure.
     $prefireRows = @(EventRows 'punchout-prefire')
     if ($prefireRows.Count -eq 0) {
         $uncovered.Add('PREFIRE_ROW_MISSING_' + $owner)
@@ -1024,9 +1027,12 @@ function Get-GunFixturePunchoutReport {
             $entry = DetailValue $row 'entry'
             $rowStars = DetailValue $row 'stars'
             if ([string]$rowStars -notmatch '^[0-9]+$') { continue }
-            $expectedEntry = if ([int]$rowStars -ge 3) { 'override' } else { 'base' }
-            if ([string]$entry -cne $expectedEntry) { $prefireBad++ }
-            if ([string]$entry -ceq 'override') { $overrideRows++ }
+            if ([string]$entry -ceq 'override') {
+                if ([int]$rowStars -ne 0) { $prefireBad++ }
+                $overrideRows++
+            } elseif ([string]$entry -ceq 'base') {
+                if ([int]$rowStars -gt 2) { $prefireBad++ }
+            } else { $prefireBad++ }
         }
         if ($prefireBad -gt 0) { $errors.Add('PREFIRE_ENTRY_MISMATCH_' + $variant + '_' + $prefireBad) }
         else { $evidence.Add('PREFIRE_' + $variant + '_rows=' + $prefireRows.Count + '_override=' + $overrideRows) }
