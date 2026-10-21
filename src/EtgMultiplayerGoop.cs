@@ -1058,9 +1058,9 @@ namespace EtgMultiplayer
                 // terrain is gone, and that is a *settled* answer: neither side holds
                 // the terrain, so the id must stop being unresolved - otherwise the cut
                 // stays pinned below an id no replay can deliver and the repair loop can
-                // never converge (measured as "Goop repair gave up after 32 attempts:
-                // unresolved=351 cut=0 expected=392" while the host kept resending the
-                // ops above it).
+                // never converge (measured before #253 as "Goop repair gave up after 32
+                // attempts: unresolved=351 cut=0 expected=392"; the 32-attempt give-up itself
+                // was removed by #253 - the marker still settles the id).
                 goopExpiredReplayRejects++;
                 if (!IsGoopOpApplied(op.opId)) goopExpiredDistinctIds++;
                 MarkGoopOpApplied(op.opId);
@@ -1277,6 +1277,10 @@ namespace EtgMultiplayer
             // skip a fresh cut - the old wall-clock window re-cut the whole snapshot on every
             // repair request; the transfer tracker now says whether a cut would actually land.
             bool canOpen = CanOpenBaselineTransfers(connection);
+            // P2 (momus): a request that asks for Baseline+Replay with a cut below the journal
+            // reaches BOTH branches below; the in-flight pair is counted once per request, not once
+            // per branch, or :fbt/:fib would grow twice as fast as :req.
+            bool inFlightCounted = false;
             // S11 (#253): one fixed-length integer line per request so the stall -> request -> cut
             // sequence can be checked from the log alone (and so #256 can move this policy later).
             LogBoth("Goop request: cut=" + cut + " want=" + want + " inFlight=" + (canOpen ? 0 : 1) + " floor=" + floor);
@@ -1299,7 +1303,7 @@ namespace EtgMultiplayer
             if ((want & GoopWire.RequestWantBaseline) != 0)
             {
                 // The receiver cannot follow the journal any more (long outage, history overflow, late
-                // join): send the real cells instead - through the same one-per-window rule the
+                // join): send the real cells instead - through the same in-flight coalescing rule the
                 // uncoverable-cut branch below documents, because the want bit stays set at the
                 // receiver until its stream is whole again (`GoopRepairSettled`) and an unthrottled
                 // answer here re-cut the whole snapshot on every repair request (measured: `req142`
@@ -1309,8 +1313,12 @@ namespace EtgMultiplayer
                 if (!canOpen)
                 {
                     // The peer's slot already holds a transfer: that transfer IS this request's answer.
-                    goopFreshBaselineThrottled++;
-                    goopFreshBaselineInFlight++;
+                    if (!inFlightCounted)
+                    {
+                        goopFreshBaselineThrottled++;
+                        goopFreshBaselineInFlight++;
+                        inFlightCounted = true;
+                    }
                 }
                 else if (goopLens != null && goopLens.supported)
                 {
@@ -1334,15 +1342,19 @@ namespace EtgMultiplayer
                 goopUncoverableCuts++;
                 if (goopLens != null && goopLens.supported)
                 {
-                    // P0-1: a fresh snapshot is only worth cutting once per window.  A peer
+                    // A fresh snapshot is only cut when the peer's transfer slot can take it.  A peer
                     // whose cut sits below the journal asks on every repair attempt; cutting a
                     // new baseline each time is the storm (id 658 -> 671+, each 46 chunks /
                     // 31896 cells re-queued at the receiver).  Inside the window the request is
                     // acknowledged by the in-flight transfer instead of a new one.
                     if (!canOpen)
                     {
-                        goopFreshBaselineThrottled++;
-                        goopFreshBaselineInFlight++;
+                        if (!inFlightCounted)
+                        {
+                            goopFreshBaselineThrottled++;
+                            goopFreshBaselineInFlight++;
+                            inFlightCounted = true;
+                        }
                         return;
                     }
                     connection.goopFreshBaselineAt = Time.unscaledTime;
@@ -1519,9 +1531,14 @@ namespace EtgMultiplayer
                     LogBoth("Goop repair residual at teardown: unresolved=" + residualUnresolved
                         + " cut=" + GoopCut() + " expected=" + goopNextExpectedOpId
                         + " floor=" + myFloor + " epoch=" + sessionEpoch);
+                    LogGoopConvergenceCheckpoint("teardown");
                 }
-                LogGoopConvergenceCheckpoint("floor-end");
             }
+            // P1 (momus): the closing checkpoint belongs to the *floor*, not to the residual.  The
+            // host never carries unresolved ids, so a checkpoint only inside the residual block made
+            // acceptance 4 unpairable (host silent; client only on a holey floor).  One row per end
+            // per floor end; the teardown case above has its own stage and is not paired.
+            if (sessionStarted && myFloor > 0) LogGoopConvergenceCheckpoint("floor-end");
             // Close the ending epoch before anything is cleared: the counters a reader compares are
             // cumulative, so its closing stamps/applied/gap are captured here and the new epoch's
             // baseline is taken from this same instant (`:eplast` is the epoch that just ended).
