@@ -88,7 +88,8 @@ public sealed partial class RealPlayProbe
         "primaryHandOff","primaryHandRenderer","secondaryGunId","secondaryRenderer",
         "health","isDead","modLocalDowned","modLifePhase","modSettlementPending",
         "loading","foyer","levelOverride","ammo","clipShots",
-        "driveState","driveArmOk","driveSide","driveRevived"
+        "driveState","driveArmOk","driveSide","driveRevived",
+        "rollState","inputOverridden","inputState"
     };
 
     private StreamWriter gunVisSamples, gunVisEdges;
@@ -393,6 +394,13 @@ public sealed partial class RealPlayProbe
         try { isGhost = player.IsGhost; } catch (Exception) { isGhost = false; }
         try { isDodging = player.IsDodgeRolling; } catch (Exception) { isDodging = false; }
         try { isFalling = player.IsFalling; } catch (Exception) { isFalling = false; }
+        // #268 F1b 诊断列（tests-only）：区分 guard 早退原因——AdditionalDelay/None 的 roll state、
+        // 输入接管 override、原生 CurrentInputState。均为只读反射/属性读取，异常回落 -1/0。
+        int rollState = -1, inputState = -1;
+        bool inputOverridden = false;
+        try { rollState = (int)player.CurrentRollState; } catch (Exception) { rollState = -1; }
+        try { inputOverridden = player.IsInputOverridden; } catch (Exception) { inputOverridden = false; }
+        try { inputState = (int)player.CurrentInputState; } catch (Exception) { inputState = -1; }
         bool primaryHandOff = false, primaryHandRenderer = false;
         if (player.primaryHand != null)
         {
@@ -515,7 +523,10 @@ public sealed partial class RealPlayProbe
             GunVisibilityAppend(gunVisSampleLine, GunVisDriveStateName());
             GunVisibilityAppend(gunVisSampleLine, gunVisDriveArmOk ? "1" : "0");
             GunVisibilityAppend(gunVisSampleLine, gunVisDriveSide);
-            GunVisibilityAppendLast(gunVisSampleLine, gunVisDriveReviveApplied ? "1" : "0");
+            GunVisibilityAppend(gunVisSampleLine, gunVisDriveReviveApplied ? "1" : "0");
+            GunVisibilityAppend(gunVisSampleLine, rollState.ToString(CultureInfo.InvariantCulture));
+            GunVisibilityAppend(gunVisSampleLine, inputOverridden ? "1" : "0");
+            GunVisibilityAppendLast(gunVisSampleLine, inputState.ToString(CultureInfo.InvariantCulture));
             gunVisSamples.WriteLine(gunVisSampleLine.ToString());
             gunVisRows++;
         }
