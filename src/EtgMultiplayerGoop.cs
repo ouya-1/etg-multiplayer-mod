@@ -50,9 +50,6 @@ namespace EtgMultiplayer
         // The journal prunes in runs when it exceeds the capacity by this many ops (GoopRecord).
         private const int GoopJournalPruneSlack = 64;
         private const float GoopReplayRequestSeconds = 0.5f;
-        // One repair episode is bounded: 0.5s apart, at most 32 tries (16s), and
-        // the counter says when a receiver gave up instead of spinning forever.
-        private const int GoopRepairAttemptBudget = 32;
         // D1 (#253): no-progress escalation gate - the 32-attempt give-up is gone; a repair
         // that stops moving escalates to the baseline channel instead of counting to 32.
         private const int GoopRepairNoProgressLimit = 2;
@@ -1537,15 +1534,24 @@ namespace EtgMultiplayer
             // `appliedGoopOpPrefix` and the applied window are part of the same dedup state and stay
             // with it.
             goopUnresolvedOpIds.Clear();
+            goopUnresolvedAsks.Clear();
             goopUnresolvedDropped = 0;
             goopRepairPending = false;
-            goopRepairExhausted = false;
             goopRepairNextAt = 0f;
-            goopRepairAttempts = 0;
+            goopRepairNoProgress = 0;
+            goopRepairSnapshotWait = 0;
+            goopRepairStalls = 0;
+            goopRepairLastCut = 0u;
+            goopRepairStallAt = -1f;
             goopRepairReason = "";
             // P0-1: the baseline-request throttle is per floor/generation, like the rest.
             goopBaselineRequested = false;
             goopBaselineRequestedAt = -1000f;
+            // D2: the table need is per floor too; the shape-reject baseline is re-read so a
+            // counter that did not move on this floor cannot arm the ask.
+            goopDefinitionTableNeed = false;
+            goopDefinitionNeedAt = -1000f;
+            goopDefinitionShapeSeen = goopBaselineShapeRejects;
             goopDefinitions.Clear();
             goopReceivedDefinitionKeys.Clear();
             goopRegisteredDefinitionKeys.Clear();
@@ -1710,12 +1716,10 @@ namespace EtgMultiplayer
         private ulong goopCutApplied;
         private readonly List<ulong> goopUnresolvedOpIds = new List<ulong>();
         private long goopUnresolvedDropped;
-        private bool goopRepairPending, goopRepairExhausted;
+        private bool goopRepairPending;
         private float goopRepairNextAt;
-        private int goopRepairAttempts;
         private string goopRepairReason = "";
         private long goopRepairGaveUp;
-        private long goopRepairRearms;
         private long goopExpiredReplaySettled;
         private ulong goopGapDetected;
         private long goopExpiredReplayMarkers;
@@ -1773,8 +1777,8 @@ namespace EtgMultiplayer
             // to "long ago" whenever the baseline want transitions from off to on.
             if (!goopBaselineRequested) goopBaselineRequestedAt = -1000f;
             goopBaselineRequested = true;
-            goopRepairAttempts = 0;
-            goopRepairExhausted = false;
+            goopRepairNoProgress = 0;
+            goopRepairSnapshotWait = 0;
             RequestGoopReplay(reason);
         }
 
@@ -1787,22 +1791,16 @@ namespace EtgMultiplayer
             {
                 if (goopUnresolvedOpIds[i] != opId) continue;
                 goopUnresolvedOpIds.RemoveAt(i);
+                goopUnresolvedAsks.Remove(opId);
                 goopExpiredReplaySettled++;
             }
             // A settle is new information: the host has just said this id needs no delivery, so the
             // covered prefix can move and the next request can ask for a cut the journal now covers.
-            // Re-arm the bounded repair budget exactly as a new missing id does, or an episode that
-            // had already spent it would leave the unpinned cut sitting there unanswered.  Only when
-            // something is still missing: with an empty set there is nothing to ask for - and then the
-            // snapshot want goes with it, because the stream really is whole.
+            // D1: the settle is progress, so the no-progress counter restarts; only when something is
+            // still missing is there anything to ask for (otherwise the snapshot want goes with it).
             if (goopUnresolvedOpIds.Count > 0)
             {
-                if (goopRepairExhausted)
-                {
-                    goopRepairExhausted = false;
-                    goopRepairAttempts = 0;
-                    goopRepairRearms++;
-                }
+                goopRepairNoProgress = 0;
                 goopRepairPending = true;
             }
             else GoopRepairSettled();
@@ -1816,9 +1814,9 @@ namespace EtgMultiplayer
         // that is trying to close the same gap, so it starves the very channel it was meant to unblock.
         private void GoopRepairSettled()
         {
-            goopRepairAttempts = 0;
+            goopRepairNoProgress = 0;
+            goopRepairSnapshotWait = 0;
             goopRepairPending = goopSnapshotRequired;
-            goopRepairExhausted = false;
             goopBaselineRequested = goopSnapshotRequired;
         }
 
@@ -1832,10 +1830,11 @@ namespace EtgMultiplayer
             appliedGoopOpIds.Clear();
             appliedGoopOpOrder.Clear();
             goopUnresolvedOpIds.Clear();
+            goopUnresolvedAsks.Clear();
             goopSnapshotRequired = false;
             goopBaselineRequested = false;
-            goopRepairAttempts = 0;
-            goopRepairExhausted = false;
+            goopRepairNoProgress = 0;
+            goopRepairSnapshotWait = 0;
             RequestGoopReplay("baseline-tail");
         }
 
@@ -1865,19 +1864,9 @@ namespace EtgMultiplayer
                 return;
             }
             if (!goopUnresolvedOpIds.Contains(opId)) goopUnresolvedOpIds.Add(opId);
-            // R6: the retry budget bounds one hopeless repair, not the session.  A *new*
-            // missing id after the budget was spent is a different situation - the receiver
-            // was converged (usually by a baseline) and then missed new traffic - so the
-            // budget is re-armed for it.  Measured without this: the receiver gave up once
-            // and then silently kept a stale op expectation for the rest of the case while
-            // the host kept laying terrain ("Goop repair gave up after 32 attempts:
-            // cut=0 unresolved=512", then every later op refused as a duplicate).
-            if (goopRepairExhausted)
-            {
-                goopRepairExhausted = false;
-                goopRepairAttempts = 0;
-                goopRepairRearms++;
-            }
+            // D1: a new unresolved id starts its own ask count; the episode's progress counter is
+            // reset by the signature change the new id produces in TickGoopRepair.
+            if (!goopUnresolvedAsks.ContainsKey(opId)) goopUnresolvedAsks[opId] = 0;
             goopRepairPending = true;
             if (string.IsNullOrEmpty(goopRepairReason)) goopRepairReason = "new-gap";
         }
@@ -1903,11 +1892,16 @@ namespace EtgMultiplayer
         private void TickGoopRepair()
         {
             if (!IsClient || !sessionStarted || sessionEpoch == 0) return;
-            // P0-2: re-pull a baseline that was announced but never completed.  A chunk
-            // datagram lost to the kernel buffer or the application backlog leaves the
-            // receiver holding a half-assembled snapshot; nothing else notices, so the
-            // receiver would sit on stale terrain while the host holds newer cells.
+            // P0-2: re-pull a baseline that was announced but never completed.
             TickGoopBaselineWatchdog();
+            // D2: a rejected Begin/chunk is evidence the op stream cannot be followed from the
+            // journal (the same reason the unknown-definition branch asks), so it re-arms the
+            // table ask; the 2s debounce keeps one rejected baseline from counting as many.
+            if (goopBaselineShapeRejects != goopDefinitionShapeSeen)
+            {
+                goopDefinitionShapeSeen = goopBaselineShapeRejects;
+                NoteGoopDefinitionNeed();
+            }
             // Ops deferred because this end was still loading the level are the *only* thing that can
             // pin the cut at that moment (`:gl`), and every frame spent waiting is a frame in which
             // the host's journal may trim past them.  The moment the floor is live, ask again instead
@@ -1916,50 +1910,125 @@ namespace EtgMultiplayer
             {
                 goopDeferredPrompt = false;
                 goopRepairPending = true;
-                goopRepairAttempts = 0;
+                goopRepairNoProgress = 0;
                 goopRepairNextAt = 0f;
             }
             if (!goopRepairPending && goopUnresolvedOpIds.Count == 0) return;
             if (myFloor <= 0) return;
             float now = Time.unscaledTime;
             if (now < goopRepairNextAt) return;
-            if (goopRepairAttempts >= GoopRepairAttemptBudget)
+            bool busy = clientGoopBaselineId != 0 && clientGoopBaselinePhase != GoopBaselinePhaseIdle;
+            // S1 (D1): while a snapshot is in flight, or the gap-capacity flag raised one, a replay
+            // cannot apply - every op would be refused by the snapshot gate above.  Only the
+            // baseline channel is asked, and only within its 1.5s window, so one episode cannot
+            // turn into a request storm; the per-episode cap falls back to the replay path.
+            if (busy || goopSnapshotRequired)
             {
-                if (!goopRepairExhausted)
+                goopRepairPending = false;
+                goopRepairNextAt = now + GoopReplayRequestSeconds;
+                if (goopRepairSnapshotWait >= GoopRepairSnapshotWaitCap)
                 {
-                    goopRepairExhausted = true;
-                    goopRepairGaveUp++;
-                    LogBoth("Goop repair gave up after " + goopRepairAttempts + " attempts: unresolved="
-                        + goopUnresolvedOpIds.Count + " cut=" + GoopCut() + " expected=" + goopNextExpectedOpId);
+                    goopRepairSnapshotWait = 0;
+                    goopRepairNoProgress = 0;
+                    goopBaselineRequested = false;
+                    goopRepairPending = true;
+                    return;
                 }
+                if (!goopBaselineRequested)
+                {
+                    goopRepairPending = true;
+                    return;
+                }
+                goopRepairSnapshotWait++;
+                goopReplayRequests++;
+                byte wantBusy = (byte)(GoopWire.RequestWantBaseline | GoopDefinitionWant());
+                if (!GoopBaselineWantAllowed(now))
+                {
+                    goopRepairWaits++;
+                    goopRepairPending = true;
+                    return;
+                }
+                SendWorldPacket(GoopWire.BuildRequest((ushort)myFloor, GoopCut(), wantBusy, ProtocolRevision), manualPeer);
                 return;
             }
-            goopRepairAttempts++;
+            // S0 (D1): the replay path.  Progress is measured on (lowest unresolved id, cut,
+            // expected id, hole count): unchanged across GoopRepairNoProgressLimit attempts means
+            // replaying cannot help, and the host's real cells are the only answer left.
+            ulong lowest = MinGoopUnresolved();
+            uint cut = GoopCut();
+            bool changed = lowest != goopRepairSigLowest || cut != goopRepairSigCut
+                || goopNextExpectedOpId != goopRepairSigExpected
+                || goopUnresolvedOpIds.Count != goopRepairSigCount;
+            if (changed)
+            {
+                goopRepairSigLowest = lowest;
+                goopRepairSigCut = cut;
+                goopRepairSigExpected = goopNextExpectedOpId;
+                goopRepairSigCount = goopUnresolvedOpIds.Count;
+                goopRepairNoProgress = 0;
+            }
+            else goopRepairNoProgress++;
+            int capped = 0;
+            for (int i = 0; i < goopUnresolvedOpIds.Count; i++)
+            {
+                byte asked;
+                if (goopUnresolvedAsks.TryGetValue(goopUnresolvedOpIds[i], out asked)
+                    && asked >= GoopRepairAskPerIdCap) capped++;
+            }
+            goopRepairAskCapped = capped;
+            if (goopUnresolvedOpIds.Count > 0 && cut == goopRepairLastCut) goopRepairStalls++;
+            else goopRepairStalls = 0;
+            goopRepairLastCut = cut;
+            bool escalate = goopRepairNoProgress >= GoopRepairNoProgressLimit
+                || (goopUnresolvedOpIds.Count > 0 && capped >= goopUnresolvedOpIds.Count)
+                || goopRepairStalls >= GoopRepairStallLimit;
+            if (escalate)
+            {
+                bool stallEvent = goopRepairStalls >= GoopRepairStallLimit;
+                goopBaselineRequested = true;
+                goopRepairEscalations++;
+                goopRepairSnapshotWait = 0;
+                if (stallEvent)
+                {
+                    goopRepairStallEvents++;
+                    goopRepairStallAt = now;
+                    LogBoth("Goop replay stalled at cut=" + cut + " for " + goopRepairStalls
+                        + " attempts (unresolved=" + goopUnresolvedOpIds.Count
+                        + " expected=" + goopNextExpectedOpId
+                        + "): asking for the host's real cells instead");
+                }
+                goopRepairPending = true;
+                goopRepairNextAt = now;      // same tick: the baseline-only request goes out here
+                byte wantEscalated = (byte)(GoopWire.RequestWantBaseline | GoopDefinitionWant());
+                if (GoopBaselineWantAllowed(now))
+                {
+                    goopReplayRequests++;
+                    SendWorldPacket(GoopWire.BuildRequest((ushort)myFloor, cut, wantEscalated, ProtocolRevision), manualPeer);
+                    if (stallEvent)
+                    {
+                        long stallMs = (long)((now - goopRepairStallAt) * 1000f);
+                        if (stallMs > goopRepairStallToAskMaxMs) goopRepairStallToAskMaxMs = stallMs;
+                    }
+                }
+                else goopRepairWaits++;
+                return;
+            }
+            // Replay: ask for every hole (the host answers with the ids above the cut), counting the
+            // per-id asks so one id cannot be asked for more than GoopRepairAskPerIdCap times.
             goopRepairPending = false;
             goopRepairNextAt = now + GoopReplayRequestSeconds;
             goopReplayRequests++;
-            // The host *skips* the journal ops whose terrain has since expired, so a receiver whose
-            // missing ids are exactly those ops asks for a replay forever and never advances its cut -
-            // measured as "Goop repair 30 (new-gap): cut=0 expected=392 unresolved=351 gaps=351" while
-            // the host answered every request with "Goop journal resend queued: 362 ops after cut 0
-            // for slot 1", ending in "Goop repair gave up after 32 attempts: unresolved=351 cut=0
-            // expected=392".  A cut that does not move across attempts is no longer a replay problem:
-            // the host's real cells are the only answer that can settle it, and that is the baseline
-            // channel (the same escalation the uncoverable-cut case already uses on the host side).
-            uint progress = GoopCut();
-            if (goopUnresolvedOpIds.Count > 0 && progress == goopRepairLastCut) goopRepairStalls++;
-            else goopRepairStalls = 0;
-            goopRepairLastCut = progress;
-            if (goopRepairStalls >= GoopRepairStallLimit && !goopBaselineRequested)
+            long maxAsk = 0;
+            for (int i = 0; i < goopUnresolvedOpIds.Count; i++)
             {
-                goopBaselineRequested = true;
-                goopBaselineEscalations++;
-                LogBoth("Goop replay stalled at cut=" + progress + " for " + goopRepairStalls
-                    + " attempts (unresolved=" + goopUnresolvedOpIds.Count
-                    + " expected=" + goopNextExpectedOpId
-                    + "): asking for the host's real cells instead");
+                ulong id = goopUnresolvedOpIds[i];
+                byte asked;
+                goopUnresolvedAsks.TryGetValue(id, out asked);
+                if (asked < GoopRepairAskPerIdCap) { asked++; goopUnresolvedAsks[id] = asked; }
+                if (asked > maxAsk) maxAsk = asked;
             }
-            byte want = (byte)(GoopWire.RequestWantReplay | GoopWire.RequestWantDefinitions);
+            if (maxAsk > goopRepairAskMax) goopRepairAskMax = maxAsk;
+            byte want = (byte)(GoopWire.RequestWantReplay | GoopDefinitionWant());
             // A receiver whose cut is older than the journal, or one told to start
             // from the host's real cells, asks for the baseline instead of a replay
             // it can no longer follow (plan 7.3).  P0-1: the baseline want bit is
