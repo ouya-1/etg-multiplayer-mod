@@ -51,6 +51,8 @@ namespace EtgMultiplayer
         ulong goopRepairSigLowest, goopRepairSigExpected;
         uint goopRepairSigCut;
         float goopRepairStallAt = -1f;
+        // C11: stall/wait diagnostics are edge-triggered now; the fixture carries the guards.
+        bool goopRepairStallLogged, goopRepairWaitLogged;
         bool goopDefinitionTableNeed;
         long goopDefinitionShapeSeen;
         float goopDefinitionNeedAt = -1000f;
