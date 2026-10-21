@@ -38,6 +38,12 @@ public sealed partial class RealPlayProbe
     private string birthGroupCounterPath;
     private float birthGroupCounterLastAt;
     private int birthGroupCounterRows, birthGroupDropped;
+    // #248c D1b：封口采样（postfix，只读）+ T3 的独立 close 收据。
+    private const string BirthGroupSealColumns = "frame,seconds,role,groupKey,sealTotal,sealLength,decoded,accepted,sourceMillisHeader";
+    private StreamWriter birthGroupSealWriter;
+    private string birthGroupSealPath, birthGroupSealError;
+    private int birthGroupSealRows, birthGroupSealRejectedSeen;
+    private bool birthGroupCloseWritten;
     private bool birthGroupLiveFailureLogged;
 
     // 安装链唯一入口（RealPlayProbe.cs:173 后 +1 行）。默认零行为。
@@ -59,6 +65,14 @@ public sealed partial class RealPlayProbe
             MethodInfo tick = AccessTools.Method(typeof(EtgMultiplayerPlugin), "TickProjectileSync");
             if (tick == null) throw new MissingMethodException("birth-group trace: TickProjectileSync");
             observation.Patch(tick, postfix: new HarmonyMethod(typeof(RealPlayProbe), "BirthGroupDrain"));
+            // #248c D1b：接收端封口 postfix（只读；同一 TRACE 门内），用于 per-group seal total 证据。
+            MethodInfo seal = AccessTools.Method(typeof(EtgMultiplayerPlugin), "HandleBirthGroupSeal", new Type[] { typeof(byte[]) });
+            if (seal == null) throw new MissingMethodException("birth-group trace: HandleBirthGroupSeal");
+            observation.Patch(seal, postfix: new HarmonyMethod(typeof(RealPlayProbe), "BirthGroupSealPostfix"));
+            birthGroupSealPath = Path.Combine(output, "birth-group-seal.csv");
+            birthGroupSealWriter = new StreamWriter(birthGroupSealPath, false, new UTF8Encoding(false), 4096);
+            birthGroupSealWriter.WriteLine(BirthGroupSealColumns);
+            birthGroupSealRejectedSeen = -1;
             birthGroupInstalled = true;
             AppDomain.CurrentDomain.ProcessExit += delegate { CloseBirthGroupTrace("process-exit"); };
             Log("BIRTH-GROUP-TRACE enabled rows=" + BirthGroupMaximumRows + " seconds="
@@ -282,7 +296,8 @@ public sealed partial class RealPlayProbe
 
     private void CloseBirthGroupTrace(string reason)
     {
-        if (birthGroupStopped) return;
+        // #248c T3：显式 close 是主路径（#259 D3 先例）；未安装时绝不写 birth-group-run.json。
+        if (!birthGroupInstalled || birthGroupStopped) return;
         birthGroupStopped = true;
         birthGroupStopReason = reason;
         try
@@ -293,6 +308,12 @@ public sealed partial class RealPlayProbe
                 birthGroupCounterWriter.Flush();
                 birthGroupCounterWriter.Dispose();
                 birthGroupCounterWriter = null;
+            }
+            if (birthGroupSealWriter != null)
+            {
+                birthGroupSealWriter.Flush();
+                birthGroupSealWriter.Dispose();
+                birthGroupSealWriter = null;
             }
             if (birthGroupWriter != null)
             {
@@ -313,6 +334,13 @@ public sealed partial class RealPlayProbe
                 .Append("\",\"counters\":\"").Append(counters == null ? "" : counters.Replace("\"", "'"))
                 .Append("\",\"traceEnabled\":true,\"offControl\":")
                 .Append(Environment.GetEnvironmentVariable("ETGM_BIRTH_GROUP_OFF") == "1" ? "true" : "false")
+                .Append(",\"installed\":").Append(birthGroupInstalled ? "true" : "false")
+                .Append(",\"captureProfile\":\"").Append(captureProfile == null ? "" : captureProfile).Append('"')
+                .Append(",\"sealRows\":").Append(birthGroupSealRows.ToString(CultureInfo.InvariantCulture))
+                .Append(",\"dropped\":").Append(birthGroupDropped.ToString(CultureInfo.InvariantCulture))
+                .Append(",\"fault\":\"").Append((BirthGroupFaultSummary() ?? "").Replace("\"", "'")).Append('"')
+                .Append(",\"selectedGroupKeys\":\"").Append((BirthGroupFaultSelectedKeyText() ?? "").Replace("\"", "'")).Append('"')
+                .Append(",\"selectedGroupVariants\":\"").Append((BirthGroupFaultVariantText() ?? "").Replace("\"", "'")).Append('"')
                 .Append("}");
             File.WriteAllText(Path.Combine(output, "birth-group-run.json"), json.ToString());
             Log("BIRTH-GROUP-TRACE closed " + reason + " rows=" + birthGroupRows + " dropped=" + birthGroupDropped + " counters=" + (birthGroupCounterPath == null ? "" : birthGroupCounterPath));
@@ -321,6 +349,117 @@ public sealed partial class RealPlayProbe
         {
             birthGroupError = error.ToString();
             Log("BIRTH-GROUP-TRACE close failure " + error);
+        }
+    }
+
+    // ---- #248c D1b：封口采样（只读 postfix） ----
+
+    private static void BirthGroupSealPostfix(byte[] packet)
+    {
+        RealPlayProbe probe = instance;
+        if (probe != null) probe.WriteBirthGroupSealRow(packet);
+    }
+
+    private void WriteBirthGroupSealRow(byte[] packet)
+    {
+        if (birthGroupSealWriter == null || birthGroupStopped) return;
+        try
+        {
+            int length = packet == null ? 0 : packet.Length;
+            uint magic = 0u, total = 0u, key = 0u;
+            int decoded = 0;
+            if (packet != null && length == 16)
+            {
+                magic = (uint)(packet[0] | (packet[1] << 8) | (packet[2] << 16) | (packet[3] << 24));
+                total = (uint)(packet[8] | (packet[9] << 8) | (packet[10] << 16) | (packet[11] << 24));
+                key = (uint)(packet[12] | (packet[13] << 8) | (packet[14] << 16) | (packet[15] << 24));
+                if (magic == 0x4D475445u && packet[4] == 0x30 && packet[6] == 0 && packet[7] == 0
+                    && total >= 1u && total <= 512u) decoded = 1;
+            }
+            int rejectedNow = BirthGroupSealRejectedCount();
+            int rejectedDelta = 0;
+            if (rejectedNow >= 0 && birthGroupSealRejectedSeen >= 0) rejectedDelta = rejectedNow - birthGroupSealRejectedSeen;
+            if (rejectedNow >= 0) birthGroupSealRejectedSeen = rejectedNow;
+            // B9：counters 不可用时 accepted=unknown(-1)，不得默认 1。
+            int accepted;
+            if (decoded != 1) accepted = 0;
+            else if (rejectedNow < 0) accepted = -1;
+            else accepted = rejectedDelta > 0 ? 0 : 1;
+            StringBuilder line = new StringBuilder(96);
+            line.Append(Time.frameCount.ToString(CultureInfo.InvariantCulture)).Append(',');
+            line.Append(Time.unscaledTime.ToString("R", CultureInfo.InvariantCulture)).Append(',');
+            line.Append(role == null ? "" : role).Append(',');
+            line.Append(key.ToString(CultureInfo.InvariantCulture)).Append(',');
+            line.Append(total.ToString(CultureInfo.InvariantCulture)).Append(',');
+            line.Append(length.ToString(CultureInfo.InvariantCulture)).Append(',');
+            line.Append(decoded.ToString(CultureInfo.InvariantCulture)).Append(',');
+            line.Append(accepted.ToString(CultureInfo.InvariantCulture)).Append(',');
+            line.Append(decoded == 1 ? key.ToString(CultureInfo.InvariantCulture) : "");
+            birthGroupSealWriter.WriteLine(line.ToString());
+            birthGroupSealRows++;
+        }
+        catch (Exception error)
+        {
+            birthGroupSealError = error.GetType().Name + ": " + error.Message;
+        }
+    }
+
+    private int BirthGroupSealRejectedCount()
+    {
+        try
+        {
+            string counters = BirthGroupCounters();
+            if (string.IsNullOrEmpty(counters)) return -1;
+            int at = counters.IndexOf("sealsRej=", StringComparison.Ordinal);
+            if (at < 0) return -1;
+            int start = at + 9;
+            int end = start;
+            while (end < counters.Length && counters[end] >= '0' && counters[end] <= '9') end++;
+            if (end <= start) return -1;
+            int value;
+            if (int.TryParse(counters.Substring(start, end - start), NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out value)) return value;
+            return -1;
+        }
+        catch (Exception) { return -1; }
+    }
+
+    // ---- #248c T3b：独立于 TRACE 门的 close 收据（Performance 臂也要有） ----
+
+    private void WriteBirthGroupCloseCounters(string reason)
+    {
+        // B7：先判门再置幂等位，避免"没写却已标记"。
+        if (output == null) return;
+        if (!ProjectileCaseMode) return;
+        if (birthGroupCloseWritten) return;
+        birthGroupCloseWritten = true;
+        try
+        {
+            string counters = BirthGroupCounters();
+            long bytes = 0L;
+            if (birthGroupCsvPath != null && File.Exists(birthGroupCsvPath)) bytes = new FileInfo(birthGroupCsvPath).Length;
+            StringBuilder json = new StringBuilder(512);
+            json.Append("{\"schema\":1,\"role\":\"").Append(role == null ? "" : role)
+                .Append("\",\"reason\":\"").Append((reason == null ? "" : reason).Replace("\"", "'"))
+                .Append("\",\"traceInstalled\":").Append(birthGroupInstalled ? "true" : "false")
+                .Append(",\"traceEnabledEnv\":\"").Append(Environment.GetEnvironmentVariable("ETGM_BIRTH_GROUP_TRACE") == null ? "" : Environment.GetEnvironmentVariable("ETGM_BIRTH_GROUP_TRACE")).Append('"')
+                .Append(",\"off\":\"").Append(Environment.GetEnvironmentVariable("ETGM_BIRTH_GROUP_OFF") == null ? "" : Environment.GetEnvironmentVariable("ETGM_BIRTH_GROUP_OFF")).Append('"')
+                .Append(",\"fault\":\"").Append((BirthGroupFaultSummary() ?? "").Replace("\"", "'")).Append('"')
+                .Append(",\"faultRole\":\"").Append(Environment.GetEnvironmentVariable("ETGM_BIRTH_GROUP_FAULT_ROLE") == null ? "" : Environment.GetEnvironmentVariable("ETGM_BIRTH_GROUP_FAULT_ROLE")).Append('"')
+                .Append(",\"stallProbeStride\":\"").Append(Environment.GetEnvironmentVariable("ETGM_STALL_PROBE_STRIDE") == null ? "" : Environment.GetEnvironmentVariable("ETGM_STALL_PROBE_STRIDE")).Append('"')
+                .Append(",\"stallProbeRender\":\"").Append(Environment.GetEnvironmentVariable("ETGM_STALL_PROBE_RENDER") == null ? "" : Environment.GetEnvironmentVariable("ETGM_STALL_PROBE_RENDER")).Append('"')
+                .Append(",\"captureProfile\":\"").Append(captureProfile == null ? "" : captureProfile).Append('"')
+                .Append(",\"rows\":").Append(birthGroupRows.ToString(CultureInfo.InvariantCulture))
+                .Append(",\"csvBytes\":").Append(bytes.ToString(CultureInfo.InvariantCulture))
+                .Append(",\"sealRows\":").Append(birthGroupSealRows.ToString(CultureInfo.InvariantCulture))
+                .Append(",\"dropped\":").Append(birthGroupDropped.ToString(CultureInfo.InvariantCulture))
+                .Append(",\"counters\":\"").Append(counters == null ? "absent" : counters.Replace("\"", "'")).Append('"')
+                .Append('}');
+            File.WriteAllText(Path.Combine(output, "birth-group-close.json"), json.ToString());
+        }
+        catch (Exception error)
+        {
+            birthGroupError = error.ToString();
         }
     }
 }

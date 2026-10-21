@@ -216,6 +216,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         if (motionCapture) InstallHybridSourceClock(observation); else CaptureProfileRefuse("hybrid-source-clock");
         // #248：出生组 0x30 两阶段呈现观测（ETGM_BIRTH_GROUP_TRACE 门内零行为）。
         if (motionCapture) InstallBirthGroupTrace(observation); else CaptureProfileRefuse("birth-group-trace");
+        // #248c T4：出生组定向注入（ETGM_BIRTH_GROUP_FAULT 门内零行为；与 TRACE 同 collector，Performance 档不装）。
+        if (motionCapture) InstallBirthGroupFault(observation);
         // task-55：逐帧弹丸位置采样探针（ETGM_STALL_PROBE=1 门内零行为；#266 G1 判据）。
         if (motionCapture) InstallStallProbe(); else CaptureProfileRefuse("stall-probe");
         // #268 P0（lane 269-A1）：本地 CurrentGun 可见性只读 observer（ETGM_GUN_VIS_PROBE=1 门内零行为）。
@@ -642,6 +644,10 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         CloseProjectileMotionTrace();
         // #259 (D3): the explicit close is the main path; the ProcessExit handler stays as a fallback only.
         CloseHybridTrace("probe-close");
+        // #248c T3：先关注入（写终态摘要）→ 再关 trace（run.json 读到终态）→ 最后写独立 close 收据。
+        CloseBirthGroupFault("probe-close");
+        CloseBirthGroupTrace("probe-close");
+        WriteBirthGroupCloseCounters("probe-close");
         StopProbeClock();
         ClearFullRunBarrelObservation();
         StreamWriter log = trace, frames = frameTiming;
@@ -3061,8 +3067,10 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     private static readonly string[] CaptureProfileHybridTargets = {
         "TickProjectileSync", "HandleProjectileSnapshot", "TickTeammateShots", "HandlePlayerShots",
         "BuildPlayerShotPacket" };
-    private static readonly string[] CaptureProfileBirthHandlers = { "BirthGroupDrain" };
-    private static readonly string[] CaptureProfileBirthTargets = { "TickProjectileSync" };
+    private static readonly string[] CaptureProfileBirthHandlers = {
+        "BirthGroupDrain", "BirthGroupSealPostfix", "BirthGroupFaultBefore", "BirthGroupFaultSeal", "BirthGroupFaultDrain" };
+    private static readonly string[] CaptureProfileBirthTargets = {
+        "TickProjectileSync", "HandleBirthGroupSeal", "HandleProjectileSnapshot" };
     private static readonly string[] CaptureProfilePacketHandlers = {
         "PacketOuterBefore", "PacketOuterFinally", "PacketReflectionBefore", "PacketReflectionFinally",
         "PacketDecodeBefore", "PacketDecodeAfter", "PacketDecodeFinally" };
@@ -3364,6 +3372,16 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             AppendCaptureProfileEnv(json, "ETGM_PLAYER_SHOT_MODEL_TRACE");
             json.Append(',');
             AppendCaptureProfileEnv(json, "ETGM_PROBE_CHUNKS");
+            json.Append(',');
+            AppendCaptureProfileEnv(json, "ETGM_BIRTH_GROUP_OFF");
+            json.Append(',');
+            AppendCaptureProfileEnv(json, "ETGM_BIRTH_GROUP_FAULT");
+            json.Append(',');
+            AppendCaptureProfileEnv(json, "ETGM_BIRTH_GROUP_FAULT_ROLE");
+            json.Append(',');
+            AppendCaptureProfileEnv(json, "ETGM_STALL_PROBE_STRIDE");
+            json.Append(',');
+            AppendCaptureProfileEnv(json, "ETGM_STALL_PROBE_RENDER");
             json.Append('}');
             json.Append(",\"collectors\":").Append(CaptureProfileCollectorsJson());
             List<string> violations = CaptureProfileViolations();

@@ -10,6 +10,13 @@ param(
     [string]$HostRun,
     [string]$ClientRun,
     [string]$Out,
+    # #248c：轴3 注入 run 的产物（缺省从 HostRun/ClientRun 目录解析）。
+    [string]$InjectionCsv,
+    [string]$SealCsv,
+    # #248c 轴4：Performance ON 臂的 run 根目录（可选）。
+    [string]$PerformanceRun,
+    # #248c 轴4：OFF 臂的 run 根目录（本轮 2-run 预算没有，留空即 UNCOVERED）。
+    [string]$OffRun,
     [switch]$SelfTest
 )
 $ErrorActionPreference = 'Stop'
@@ -33,6 +40,9 @@ $script:Thresholds = [ordered]@{
     waveCentroidRelativeP95 = 0.03125
     presentationDelayMs = 75.0
     networkWindowMs = 100.0
+    # #248c 轴3：注入放行延迟上限（SealDeadline 0.25 + 2 帧）与 catch-up 创建上界（plan §2.3）。
+    faultCommitDelayLimitSec = 0.29
+    catchupCreateLimitSec = 0.60
 }
 
 function Get-PropertyValue($row, [string]$name) {
@@ -114,6 +124,9 @@ function Get-RunArtifacts {
         Stall = Read-Delimited (Resolve-RunFile $root 'stall-probe.csv')
         Events = Read-Delimited (Resolve-RunFile $root 'projectile-case-events.tsv') '	'
         CaseJson = (Resolve-RunFile $root 'projectile-case.json')
+        Inject = Read-Delimited (Resolve-RunFile $root 'birth-group-inject.csv')
+        Seal = Read-Delimited (Resolve-RunFile $root 'birth-group-seal.csv')
+        Close = (Resolve-RunFile $root 'birth-group-close.json')
     }
 }
 function Fit-Circle {
@@ -410,8 +423,10 @@ function Invoke-G0 {
         $committedCase = @($groupCaseIds | Where-Object { $commitById.ContainsKey($_) })
         $destroyedCase = @($groupCaseIds | Where-Object { $destroyedAtBirthConfirmed.Contains($_) -and -not $commitById.ContainsKey($_) })
         $missingCase = @($groupCaseIds | Where-Object { -not $commitById.Contains($_) -and -not $destroyedAtBirthConfirmed.Contains($_) })
+        # 第三类：receive+prepare、host native_destruction、client remove_received、无 commit（不是 destroyedAtBirth）。
+        $vanishCase = @($groupCaseIds | Where-Object { $script:VanishBeforeCommitIds -contains [uint32]$_ -and -not $commitById.Contains($_) })
         $committedNonCase = @($group.NonCase | Where-Object { $commitById.ContainsKey($_) })
-        $unaccounted = @($group.Members | Where-Object { -not $commitById.Contains($_) -and -not $destroyedAtBirthConfirmed.Contains($_) })
+        $unaccounted = @($group.Members | Where-Object { -not $commitById.Contains($_) -and -not $destroyedAtBirthConfirmed.Contains($_) -and -not ($script:VanishBeforeCommitIds -contains [uint32]$_) })
         $caseUnion = New-Object System.Collections.Generic.HashSet[uint32]
         foreach ($member in $committedCase) { $null = $caseUnion.Add([uint32]$member) }
         foreach ($member in $destroyedCase) { $null = $caseUnion.Add([uint32]$member) }
@@ -426,19 +441,19 @@ function Invoke-G0 {
             }
         }
         $isBoundaryGroup = ($group.NonCase.Count -gt 0 -and $committedCase.Count -eq 0 -and $unaccounted.Count -gt 0)
-        $script:GroupCaseAccounting[$group.Key] = [pscustomobject]@{ Expected = $groupCaseIds.Count; Committed = $committedCase.Count; Destroyed = $destroyedCase.Count; Boundary = $isBoundaryGroup; Missing = $missingCase.Count }
+        $script:GroupCaseAccounting[$group.Key] = [pscustomobject]@{ Expected = $groupCaseIds.Count; Committed = $committedCase.Count; Destroyed = $destroyedCase.Count; Vanished = $vanishCase.Count; Boundary = $isBoundaryGroup; Missing = $missingCase.Count }
         if ($isBoundaryGroup) {
             $firstGroupBoundary = $true
-            Add-Uncovered 'G0' 'UNCOVERED(first-group-boundary)' @{ groupKey = $group.Key; groupTotal = $group.Total; committedCase = $committedCase.Count; destroyedAtBirth = $destroyedCase.Count; unaccounted = $unaccounted.Count }
+            Add-Uncovered 'G0' 'UNCOVERED(first-group-boundary)' @{ groupKey = $group.Key; groupTotal = $group.Total; committedCase = $committedCase.Count; destroyedAtBirth = $destroyedCase.Count; vanishBeforeCommit = $vanishCase.Count; unaccounted = $unaccounted.Count }
         } elseif ($unaccounted.Count -gt 0) {
             $memberAccountOk = $false
             foreach ($idValue in $unaccounted) { $unaccountedIdsAll.Add($idValue) }
         }
         # accounting identity: committed + destroyedAtBirth + unaccounted == groupTotal
-        $identity = $committedMembers.Count + $destroyedCase.Count + $unaccounted.Count
+        $identity = $committedMembers.Count + $destroyedCase.Count + $vanishCase.Count + $unaccounted.Count
         if ($identity -ne $group.Total) {
             $memberAccountOk = $false
-            Add-DetailRow 'G0' 'group-accounting' @{ groupKey = $group.Key; groupTotal = $group.Total; committed = $committedMembers.Count; destroyedAtBirth = $destroyedCase.Count; unaccounted = $unaccounted.Count }
+            Add-DetailRow 'G0' 'group-accounting' @{ groupKey = $group.Key; groupTotal = $group.Total; committed = $committedMembers.Count; destroyedAtBirth = $destroyedCase.Count; vanishBeforeCommit = $vanishCase.Count; unaccounted = $unaccounted.Count }
         }
         # chunk shape from the seal total (ceil(total/23))
         $expectedChunks = New-Object System.Collections.Generic.List[int]
@@ -464,7 +479,7 @@ function Invoke-G0 {
             key = $group.Key; waves = @($group.Waves); expected = $groupCaseIds.Count; total = $group.Total
             caseIds = $groupCaseIds.Count; committedAll = $committedMembers.Count
             committedCase = $committedCase.Count; committedNonCase = $committedNonCase.Count
-            destroyedAtBirth = $destroyedCase.Count; unaccounted = $unaccounted.Count
+            destroyedAtBirth = $destroyedCase.Count; vanishBeforeCommit = $vanishCase.Count; unaccounted = $unaccounted.Count
             nonCaseGrouped = @($group.NonCase); commitFrames = $commitFrames; chunks = $sizes
             sealTotalSource = 'UNCOVERED(seal-total-not-observed)'
         })
@@ -485,14 +500,41 @@ function Invoke-G0 {
         Add-Check 'G0' 'wave-count' ($caseGroupList.Count -eq $waveCount) @{ expected = $waveCount; actual = $caseGroupList.Count }
     }
     Add-Check 'G0' 'group-key-order' $keyOrderOk @{ keys = @($caseGroupList | ForEach-Object { $_.Key }) }
+    # #248c：注入组（drop / reorder-beyond）的缺失是注入后果，不计入完整性 FAIL；单列 UNCOVERED + 证据。
+    $injectedPartialKeys = @()
+    if ($null -ne $script:InjectPlan) {
+        foreach ($key in $script:InjectPlan.Order) {
+            $variant = $script:InjectPlan.ByKey[$key].Variant
+            if ($variant -eq 'drop-member' -or $variant -eq 'reorder-beyond') { $injectedPartialKeys += $key }
+        }
+    }
+    if ($injectedPartialKeys.Count -gt 0) {
+        $countOkExcluded = $true
+        $accountOkExcluded = $true
+        foreach ($summary in $groupSummaries) {
+            if ($injectedPartialKeys -contains $summary.key) { continue }
+            if (-not $summary.Boundary -and ($summary.committedCase + $summary.destroyedAtBirth + $summary.vanishBeforeCommit + $summary.unaccounted) -ne $summary.expected) { $countOkExcluded = $false }
+            if (($summary.committedAll + $summary.destroyedAtBirth + $summary.vanishBeforeCommit + $summary.unaccounted) -ne $summary.total) { $accountOkExcluded = $false }
+        }
+        $countOk = $countOkExcluded
+        $memberAccountOk = $accountOkExcluded
+        $script:BoundaryGroups = $script:BoundaryGroups
+        $script:InjectedPartialKeys = @($injectedPartialKeys)
+        Add-Uncovered 'G0' 'UNCOVERED(ax3-injected-group-excluded)' @{ groupKeys = $injectedPartialKeys; note = 'drop/reorder-beyond completeness is judged by G6, not G0' }
+        Add-Evidence 'G0' 'injected-groups-excluded' @{ groupKeys = $injectedPartialKeys }
+    }
     Add-Check 'G0' 'group-member-accounting' $memberAccountOk @{ unaccounted = $unaccountedIdsAll.Count; sample = @($unaccountedIdsAll | Select-Object -First 8) }
     if (-not $memberAccountOk) { Add-Uncovered 'G0' 'UNCOVERED(group-member-unaccounted)' @{ unaccounted = $unaccountedIdsAll.Count; sample = @($unaccountedIdsAll | Select-Object -First 8) } }
     Add-Check 'G0' 'group-complete' $countOk @{ expectedPerGroup = $script:Ctx.Count; caseGroups = $caseGroupList.Count; firstGroupBoundary = $firstGroupBoundary }
     if (-not $countOk) { Add-Fail 'G0' 'FAIL_GROUP_INCOMPLETE' }
     # same-frame commit per group (only when the group has commits)
     $framesOk = $true
-    foreach ($group in $caseGroupList) { if ($group.CommitFrames.Count -gt 0 -and @($group.CommitFrames | Sort-Object -Unique).Count -ne 1) { $framesOk = $false } }
-    Add-Check 'G0' 'same-frame-commit' $framesOk @{ groups = $caseGroupList.Count }
+    foreach ($group in $caseGroupList) {
+        # momus 1：注入组（w1/w4）原组 commit 与 catch-up commit 分属两帧，单帧判据只对干净组成立；w1/w4 由 G6 frameList 判。
+        if ($injectedPartialKeys -contains $group.Key) { continue }
+        if ($group.CommitFrames.Count -gt 0 -and @($group.CommitFrames | Sort-Object -Unique).Count -ne 1) { $framesOk = $false }
+    }
+    Add-Check 'G0' 'same-frame-commit' $framesOk @{ groups = $caseGroupList.Count; excludedInjected = $injectedPartialKeys.Count }
     if (-not $framesOk) { Add-Fail 'G0' 'FAIL_FIRST_VISIBLE_SPLIT' }
     Add-Check 'G0' 'chunk-shape' $chunkOk @{ note = 'expected chunks from seal total ceil(total/23)' }
     if (-not $chunkOk) { Add-Fail 'G0' 'FAIL_CHUNK_SHAPE' }
@@ -514,7 +556,10 @@ function Invoke-G0 {
     if (-not $nonDecreasing) { Add-Fail 'G0' 'FAIL_FIRST_VISIBLE_SPLIT' }
     Add-Evidence 'G0' 'destroyed-at-birth' @{ ids = @($destroyedAtBirthConfirmed | Sort-Object); unconfirmed = @($destroyedUnconfirmed | Sort-Object); details = $destroyedReport }
     if (-not ($null -ne $caseJson -and $null -ne $caseJson.PSObject.Properties['selfTestSynthetic'])) {
-        Add-Uncovered 'G0' 'UNCOVERED(seal-total-not-observed)' @{ reason = 'trace has no seal stage; counters expose seal counts only; send-row total is not a seal total'; perGroupSource = 'sealTotalSource in group-details' }
+        $hasSealRows = ($null -ne $script:SealByKey -and $script:SealByKey.Count -gt 0)
+        if (-not $hasSealRows) {
+            Add-Uncovered 'G0' 'UNCOVERED(seal-total-not-observed)' @{ reason = 'trace has no seal stage; counters expose seal counts only; send-row total is not a seal total'; perGroupSource = 'sealTotalSource in group-details' }
+        }
     }
     # G0-e seals from counters (counts only; total member accounting is above)
     $countersB = $B.Counters
@@ -527,8 +572,26 @@ function Invoke-G0 {
         $sealsRecv = ConvertTo-Number $map['sealsRecv']
         $ledgerSeals = ConvertTo-Number $map['ledgerSeals']
         $boundaryGroups = @($caseGroupList | Where-Object { $_.NonCase.Count -gt 0 -and $_.CommitFrames.Count -eq 0 }).Count
-        $ok = ($unsealed -eq 0) -and ($sealsRecv -gt 0) -and ($ledgerSeals -ge ($caseGroupList.Count - $boundaryGroups))
-        Add-Check 'G0' 'seals-received' $ok @{ unsealed = $unsealed; sealsRecv = $sealsRecv; ledgerSeals = $ledgerSeals; caseGroups = $caseGroupList.Count; boundaryGroups = $boundaryGroups }
+        # momus 2：注入 run 会额外产生 catch-up 组（无封口）；按 B receive 行里"非原组 key 且 id 属于被扣/被丢集合"的 key 数给期望值。
+        $expectedCatchupUnsealed = 0
+        if ($null -ne $script:InjectPlan) {
+            $suppressedSet = New-Object System.Collections.Generic.HashSet[uint32]
+            foreach ($planKey in $script:InjectPlan.AppliedOrder) {
+                foreach ($idValue in $script:InjectPlan.ByKey[$planKey].SuppressedIds) { $null = $suppressedSet.Add([uint32]$idValue) }
+            }
+            $catchupKeys = New-Object System.Collections.Generic.HashSet[uint32]
+            foreach ($row in $B.BirthParsed.Rows) {
+                if ($row.Stage -ne 'receive') { continue }
+                $id32 = [uint32]$row.Id
+                $key32 = [uint32]$row.GroupKey
+                if ($caseGroupByKey.ContainsKey($key32)) { continue }
+                if ($suppressedSet.Contains($id32)) { $null = $catchupKeys.Add($key32) }
+            }
+            $expectedCatchupUnsealed = $catchupKeys.Count
+        }
+        $script:ExpectedCatchupUnsealed = $expectedCatchupUnsealed
+        $ok = ($unsealed -eq $expectedCatchupUnsealed) -and ($sealsRecv -gt 0) -and ($ledgerSeals -ge ($caseGroupList.Count - $boundaryGroups))
+        Add-Check 'G0' 'seals-received' $ok @{ unsealed = $unsealed; expectedUnsealed = $expectedCatchupUnsealed; sealsRecv = $sealsRecv; ledgerSeals = $ledgerSeals; caseGroups = $caseGroupList.Count; boundaryGroups = $boundaryGroups }
     }
     $script:Created = $created
     $script:CaseGroups = $caseGroupList
@@ -538,6 +601,15 @@ function Invoke-G0 {
     foreach ($key in $script:GroupCaseAccounting.Keys) { $committedCaseTotal += $script:GroupCaseAccounting[$key].Committed }
     $script:ExpectedCommittedMembers = $committedCaseTotal
     $script:BoundaryGroups = @($caseGroupList | Where-Object { $_.NonCase.Count -gt 0 -and $_.CommitFrames.Count -eq 0 }).Count
+    # #248c G0-d/G6 复用面
+    $script:SendGroups = $groups
+    $script:SendGroupsById = $idToGroup
+    $script:WaveCaseIds = $waveCaseIds
+    $script:CaseIds = $caseIds
+    $script:DuplicateCommits = $duplicateCommits
+    $script:BCommittedIds = $bCommittedIds
+    $script:DestroyedAtBirthConfirmed = $destroyedAtBirthConfirmed
+    $script:CaseGroupByKey = $caseGroupByKey
 }
 function Add-DetailRow {
     param([string]$axis, [string]$name, $measured)
@@ -584,8 +656,14 @@ function Invoke-G1 {
     $hostMissingMembers = 0
     $displayTimeSpreadMax = 0.0
     $displayTimeSamples = 0
+    $displayTimeSpreadInjectedGroups = 0
     $groupSummaries = New-Object System.Collections.Generic.List[object]
     foreach ($group in $script:CaseGroups) {
+        # 注入组的 commit 分成原组/catch-up 两帧，几何与 displayTime 不具可比性；排除并单列 UNCOVERED。
+        if ($null -ne $script:InjectedPartialKeys -and $script:InjectedPartialKeys -contains $group.Key) {
+            $displayTimeSpreadInjectedGroups++
+            continue
+        }
         $positions = New-Object System.Collections.Generic.List[object]
         $spreadValues = New-Object System.Collections.Generic.List[double]
         foreach ($member in $group.Members) {
@@ -765,10 +843,15 @@ function Invoke-G1 {
     }
     if ($sameFrameMisses -gt 0) { Add-Uncovered 'G1' 'UNCOVERED(client-commit-not-same-frame)' @{ members = $sameFrameMisses } }
     if ($liveSourceMisses -gt 0) { Add-Uncovered 'G1' 'UNCOVERED(client-live-missing)' @{ members = $liveSourceMisses } }
-    if ($displayTimeSpreadMax -gt 0) {
-        Add-Uncovered 'G1' 'UNCOVERED(displayTimeSpread)' @{ spread = $displayTimeSpreadMax; samples = $displayTimeSamples; limit = $script:Thresholds.displayTimeSpreadLimit }
+    if ($displayTimeSpreadInjectedGroups -gt 0) {
+        Add-Uncovered 'G1' 'UNCOVERED(displayTimeSpread-injected-groups)' @{ groups = $displayTimeSpreadInjectedGroups }
+    }
+    if ($displayTimeSamples -gt 0) {
+        $spreadOk = ($displayTimeSpreadMax -le $script:Thresholds.displayTimeSpreadLimit)
+        Add-Check 'G1' 'displayTimeSpread' $spreadOk @{ spread = $displayTimeSpreadMax; samples = $displayTimeSamples; limit = $script:Thresholds.displayTimeSpreadLimit; excludedInjectedGroups = $displayTimeSpreadInjectedGroups }
+        if (-not $spreadOk) { Add-Fail 'G1' 'FAIL_GEOMETRY_DISPLAY_SPREAD' }
     } else {
-        Add-Evidence 'G1' 'displayTimeSpread' @{ spread = 0.0; samples = $displayTimeSamples }
+        Add-Uncovered 'G1' 'UNCOVERED(displayTimeSpread-samples)' @{ excludedInjectedGroups = $displayTimeSpreadInjectedGroups }
     }
     Add-Summary 'G1' 'groups' $groupSummaries
     Add-Summary 'G1' 'host' @{ hostDelayMembers = $hostDelayMembers; hostMissingMembers = $hostMissingMembers; hostSamples = $hostArray.Length }
@@ -820,6 +903,8 @@ function Invoke-G2 {
     $idClientPrevFrames = New-Object System.Collections.Generic.List[int]
     $clientStepMeta = New-Object System.Collections.Generic.List[object]
     foreach ($idValue in @($stallB.Keys)) {
+        # 注入组成员被原组/catch-up 分割，轨迹几何不具可比性；排除（行为由 G6 判），避免假 FAIL。
+        if ($null -ne $script:InjectedPartialKeys -and $script:IdToGroup.ContainsKey([uint32]$idValue) -and $script:InjectedPartialKeys -contains $script:IdToGroup[[uint32]$idValue]) { continue }
         $commitRow = $null
         if ($commitById.ContainsKey($idValue)) { $commitRow = $commitById[$idValue] }
         if ($null -eq $commitRow) { continue }
@@ -1100,17 +1185,22 @@ function Invoke-G4 {
         $countValue = 0
         foreach ($member in $group.Members) { if ($commitById.ContainsKey($member)) { $countValue++ } }
         $committedPerGroup[$group.Key] = $countValue
+        # 注入组（drop/reorder-beyond）的缺失由 G6 的 suppressed 账判，不算普通 case 波缺员。
+        if ($null -ne $script:InjectedPartialKeys -and $script:InjectedPartialKeys -contains $group.Key) { continue }
         if ($null -ne $script:GroupCaseAccounting -and $script:GroupCaseAccounting.ContainsKey($group.Key)) {
             $account = $script:GroupCaseAccounting[$group.Key]
-            if (-not $account.Boundary -and ($account.Committed + $account.Destroyed) -ne $account.Expected) { $countOk = $false }
+            if (-not $account.Boundary -and ($account.Committed + $account.Destroyed + $account.Vanished) -ne $account.Expected) { $countOk = $false }
         } elseif ($countValue -ne $script:Ctx.Count) { $countOk = $false }
     }
     $observedIds = New-Object System.Collections.Generic.HashSet[uint32]
-    if ($null -ne $B.StallParsed) { foreach ($key in $B.StallParsed.Keys) { $null = $observedIds.Add([uint32]$key) } }
     if ($null -ne $eventsA) { foreach ($key in $eventsA.Keys) { $null = $observedIds.Add([uint32]$key) } }
     if ($null -ne $eventsB) { foreach ($key in $eventsB.Keys) { $null = $observedIds.Add([uint32]$key) } }
+    # case json 的 uniqueWorldIds 只含 A 侧事件/世界弹丸；stall-probe 的 session 初始弹不是 case，只作证据（momus/minilead）。
+    $stallOnlyIds = New-Object System.Collections.Generic.HashSet[uint32]
+    if ($null -ne $B.StallParsed) { foreach ($key in $B.StallParsed.Keys) { if (-not $observedIds.Contains([uint32]$key)) { $null = $stallOnlyIds.Add([uint32]$key) } } }
     $nonCaseObservedIds = @()
     foreach ($idValue in $observedIds) { if (-not $created.ContainsKey($idValue)) { $nonCaseObservedIds += [uint32]$idValue } }
+    Add-Evidence 'G4' 'stall-only-ids' @{ count = $stallOnlyIds.Count; sample = @($stallOnlyIds | Sort-Object | Select-Object -First 5); note = 'session initial projectiles seen only by stall-probe; not counted in case json uniqueWorldIds' }
     $nonCaseObserved = $nonCaseObservedIds.Count
     $nonCaseSample = @($nonCaseObservedIds | Sort-Object | Select-Object -First 5)
     $waveCountFromEvents = @($createdPerWave.Keys).Count
@@ -1127,8 +1217,9 @@ function Invoke-G4 {
         $expectedCreated = $script:Ctx.Count * $effectiveWaves
         if ($null -ne $sourceCreated -and $sourceCreated -ne $expectedCreated) { $jsonCountsOk = $false }
         $expectedUnique = if ($null -ne $sourceCreated) { $sourceCreated + $nonCaseObserved } else { $null }
-        if ($null -ne $uniqueWorldIds -and $null -ne $expectedUnique -and $uniqueWorldIds -ne $expectedUnique) { $jsonCountsOk = $false }
+        # A 的 uniqueWorldIds 只统计宿主侧世界弹丸；B 还会看到敌方弹丸（非 case id）⇒ 用 [sourceCreated, sourceCreated+nonCaseObserved] 区间而非等值。
         if ($null -ne $uniqueWorldIds -and $null -ne $sourceCreated -and $uniqueWorldIds -lt $sourceCreated) { $jsonCountsOk = $false }
+        if ($null -ne $uniqueWorldIds -and $null -ne $expectedUnique -and $uniqueWorldIds -gt $expectedUnique) { $jsonCountsOk = $false }
         if ($null -ne $waveCount -and $waveCount -ne $waveCountFromEvents) { $jsonCountsOk = $false }
         if ($null -ne $peakCount -and ($peakCount -lt $script:Ctx.Count -or $peakCount -gt $expectedCreated)) { $jsonCountsOk = $false }
         $expectedMembers = $script:Ctx.Count * $effectiveWaves
@@ -1136,6 +1227,61 @@ function Invoke-G4 {
         if ($script:BoundaryGroups -gt 0) { $committedTarget = $script:Ctx.Count * ($effectiveWaves - $script:BoundaryGroups) }
         if ($caseCommittedMembers -eq $committedTarget -or $caseCommittedMembers -eq $expectedMembers) { $memberCountOk = $true } else { $memberCountOk = $false }
         Add-Check 'G4' 'case-json-counts' $jsonCountsOk @{ expectedCreated = $expectedCreated; sourceCreated = $sourceCreated; nonCaseObserved = $nonCaseObserved; nonCaseSample = $nonCaseSample; observedIds = $observedIds.Count; caseIds = $created.Count; uniqueWorldIds = $uniqueWorldIds; expectedUnique = $expectedUnique; waveCount = $waveCount; peakCount = $peakCount }
+        if ($null -ne $script:InjectPlan) {
+            # C3：注入 run 的恒等式按"原组自身 commit 帧"归集；catch-up commit 单列，不并入原组。
+            $receiveGroupById = @{}
+            foreach ($row in $B.BirthParsed.Rows) { if ($row.Stage -eq 'receive') { if (-not $receiveGroupById.ContainsKey($row.Id)) { $receiveGroupById[$row.Id] = [uint32]$row.GroupKey } } }
+            $originalCommits = 0
+            $catchupCommits = 0
+            foreach ($idValue in $commitById.Keys) {
+                $id32 = [uint32]$idValue
+                if (-not $created.ContainsKey($id32)) { continue }
+                if (-not $receiveGroupById.ContainsKey($id32)) { continue }
+                $key = $receiveGroupById[$id32]
+                if ($script:CaseGroupByKey.ContainsKey($key)) { $originalCommits++ } else { $catchupCommits++ }
+            }
+            $suppressedCaseTotal = 0
+            foreach ($key in $script:InjectPlan.Order) {
+                $planEntry = $script:InjectPlan.ByKey[$key]
+                foreach ($idValue in $planEntry.SuppressedIds) {
+                    $id32 = [uint32]$idValue
+                    if ($created.ContainsKey($id32) -and -not $script:DestroyedAtBirthConfirmed.Contains($id32)) { $suppressedCaseTotal++ }
+                }
+            }
+            $committedWithoutReceive = 0
+            foreach ($idValue in $commitById.Keys) {
+                $id32 = [uint32]$idValue
+                if (-not $created.ContainsKey($id32)) { continue }
+                if (-not $receiveGroupById.ContainsKey($id32)) { $committedWithoutReceive++ }
+            }
+            # 第三类：client 已 receive+prepare、host 已 native_destruction、client 有 remove_received、但从未 commit（id56 型）。
+            $preparedIds = New-Object System.Collections.Generic.HashSet[uint32]
+            foreach ($row in $B.BirthParsed.Rows) { if ($row.Stage -eq 'prepare') { $null = $preparedIds.Add([uint32]$row.Id) } }
+            $removedIds = New-Object System.Collections.Generic.HashSet[uint32]
+            $destroyedOnHost = New-Object System.Collections.Generic.HashSet[uint32]
+            if ($null -ne $eventsB) { foreach ($idValue in $eventsB.Keys) { foreach ($e in $eventsB[$idValue]) { if ($e.Stage -eq 'remove_received' -or $e.Stage -eq 'replica_expired') { $null = $removedIds.Add([uint32]$idValue); break } } } }
+            if ($null -ne $eventsA) { foreach ($idValue in $eventsA.Keys) { foreach ($e in $eventsA[$idValue]) { if ($e.Stage -eq 'native_destruction') { $null = $destroyedOnHost.Add([uint32]$idValue); break } } } }
+            $vanishBeforeCommitIds = @()
+            foreach ($idValue in $created.Keys) {
+                $id32 = [uint32]$idValue
+                if ($commitById.ContainsKey($id32)) { continue }
+                if (-not $receiveGroupById.ContainsKey($id32)) { continue }
+                if (-not $preparedIds.Contains($id32)) { continue }
+                if (-not $removedIds.Contains($id32)) { continue }
+                if (-not $destroyedOnHost.Contains($id32)) { continue }
+                $vanishBeforeCommitIds += $id32
+            }
+            $script:VanishBeforeCommitIds = $vanishBeforeCommitIds
+            Add-Evidence 'G4' 'vanish-before-commit' @{ ids = @($vanishBeforeCommitIds | Sort-Object); count = $vanishBeforeCommitIds.Count; note = 'receive+prepare, host native_destruction, client remove_received, never committed' }
+            if ($vanishBeforeCommitIds.Count -gt 0) {
+                Add-Uncovered 'G4' 'UNCOVERED(vanish-before-commit-window)' @{ count = $vanishBeforeCommitIds.Count; note = 'no authored baseline for prepare->vanish window; counted in the commit identity, not failed' }
+            }
+            $destroyedTotal = $script:DestroyedAtBirthConfirmed.Count
+            # 被丢/被扣的 id 会在 catch-up 组重新 receive（catchupCommits 已含），suppressed 只作信息，不重复计入。
+            $identityTotal = $originalCommits + $catchupCommits + $committedWithoutReceive + $vanishBeforeCommitIds.Count + $destroyedTotal
+            Add-Check 'G4' 'injected-commit-identity' ($identityTotal -eq $expectedMembers) @{ originalGroupCommits = $originalCommits; catchupCommits = $catchupCommits; committedWithoutReceive = $committedWithoutReceive; vanishBeforeCommit = $vanishBeforeCommitIds.Count; suppressedCaseIds = $suppressedCaseTotal; destroyedAtBirth = $destroyedTotal; total = $identityTotal; expected = $expectedMembers; rule = 'original-group commit frames only; catch-up commits separate; commits with no receive row are their own bucket (C3)' }
+            if ($identityTotal -eq $expectedMembers) { $memberCountOk = $true }
+        }
         Add-Check 'G4' 'case-committed-members' $memberCountOk @{ caseCommittedMembers = $caseCommittedMembers; expectedMembers = $expectedMembers; committedTarget = $committedTarget; boundaryGroups = $script:BoundaryGroups; missing = ($expectedMembers - $caseCommittedMembers) }
     } else {
         $expectedMembers = $script:Ctx.Count * $waveCountFromEvents
@@ -1270,13 +1416,29 @@ function Invoke-G5 {
     } else {
         $map = $settleRow.Map
         $settleFields = @('prepared', 'held', 'off', 'missing', 'unsealed', 'splitFrames', 'overflowGroups', 'overflowMembers', 'splitMembers')
+        # momus 3：注入 run 的 missing/unsealed 期望值来自注入账本（被丢/被扣 member 数、catch-up 未封口组数），其余仍要求 0。
+        $expectedSettle = @{ prepared = 0; held = 0; off = 0; missing = 0; unsealed = 0; splitFrames = 0; overflowGroups = 0; overflowMembers = 0; splitMembers = 0 }
+        if ($null -ne $script:InjectPlan) {
+            $suppressedTotal = 0
+            foreach ($planKey in $script:InjectPlan.AppliedOrder) {
+                $planEntry = $script:InjectPlan.ByKey[$planKey]
+                if ($planEntry.Variant -ne 'drop-member' -and $planEntry.Variant -ne 'reorder-beyond') { continue }
+                foreach ($idValue in $planEntry.SuppressedIds) {
+                    if (-not $script:DestroyedAtBirthConfirmed.Contains([uint32]$idValue)) { $suppressedTotal++ }
+                }
+            }
+            $expectedSettle['missing'] = $suppressedTotal
+            $expectedSettle['unsealed'] = [int]$script:ExpectedCatchupUnsealed
+        }
         $violations = @()
         foreach ($fieldName in $settleFields) {
             $value = ConvertTo-Number $map[$fieldName]
-            if ($null -ne $value -and $value -ne 0) { $violations += ($fieldName + '=' + $value) }
+            if ($null -eq $value) { continue }
+            $expectedValue = [double]$expectedSettle[$fieldName]
+            if ($value -ne $expectedValue) { $violations += ($fieldName + '=' + $value + ' expected=' + $expectedValue) }
         }
         $settleOk = ($violations.Count -eq 0)
-        Add-Check 'G5' 'settled-counters' $settleOk @{ seconds = $settleRow.Seconds; rows = $settleRow.Rows; violations = $violations }
+        Add-Check 'G5' 'settled-counters' $settleOk @{ seconds = $settleRow.Seconds; rows = $settleRow.Rows; violations = $violations; expectedMissing = $expectedSettle['missing']; expectedUnsealed = $expectedSettle['unsealed'] }
         if (-not $settleOk) { Add-Fail 'G5' 'FAIL_COUNTER_NOT_ZERO' }
         Add-Summary 'G5' 'queue-depth' @{ maxPrepared = $maxPrepared; maxHeld = $maxHeld; settleSeconds = $settleRow.Seconds; maxCommittedGroups = $maxCommittedGroups }
     }
@@ -1296,13 +1458,588 @@ function Get-AxisStatus {
     if ($script:Ctx.Uncov[$axis].Count -gt 0) { return 'PARTIAL' }
     return 'PASS'
 }
+
+# ---- #248c 轴3/轴4 解析与判据（新增；旧 G0-G5 判据不改） ----
+
+function Convert-InjectTable($table) {
+    if ($null -eq $table) { return $null }
+    $rows = New-Object System.Collections.Generic.List[object]
+    foreach ($row in $table.Rows) {
+        $rows.Add([pscustomobject]@{
+            Role = [string](Get-PropertyValue $row 'role')
+            Mode = [string](Get-PropertyValue $row 'mode')
+            Frame = [int](ConvertTo-Number (Get-PropertyValue $row 'frame'))
+            Seconds = ConvertTo-Number (Get-PropertyValue $row 'seconds')
+            Action = [string](Get-PropertyValue $row 'action')
+            GroupKey = [uint32](ConvertTo-Number (Get-PropertyValue $row 'groupKey'))
+            Variant = [string](Get-PropertyValue $row 'variant')
+            PacketSeq = [int](ConvertTo-Number (Get-PropertyValue $row 'packetSeq'))
+            RecordCount = [int](ConvertTo-Number (Get-PropertyValue $row 'recordCount'))
+            DelayMs = ConvertTo-Number (Get-PropertyValue $row 'delayMs')
+            DueSeconds = ConvertTo-Number (Get-PropertyValue $row 'dueSeconds')
+            SealSeen = [int](ConvertTo-Number (Get-PropertyValue $row 'sealSeen'))
+            ReleaseFrame = ConvertTo-Number (Get-PropertyValue $row 'releaseFrame')
+            ReleaseSeconds = ConvertTo-Number (Get-PropertyValue $row 'releaseSeconds')
+            Delivered = [int](ConvertTo-Number (Get-PropertyValue $row 'delivered'))
+            Applied = [int](ConvertTo-Number (Get-PropertyValue $row 'applied'))
+            Error = [string](Get-PropertyValue $row 'error')
+            Ids = [string](Get-PropertyValue $row 'ids')
+        })
+    }
+    return $rows
+}
+function Convert-SealTable($table) {
+    if ($null -eq $table) { return $null }
+    $rows = New-Object System.Collections.Generic.List[object]
+    foreach ($row in $table.Rows) {
+        $rows.Add([pscustomobject]@{
+            Frame = [int](ConvertTo-Number (Get-PropertyValue $row 'frame'))
+            Seconds = ConvertTo-Number (Get-PropertyValue $row 'seconds')
+            Role = [string](Get-PropertyValue $row 'role')
+            GroupKey = [uint32](ConvertTo-Number (Get-PropertyValue $row 'groupKey'))
+            SealTotal = [int](ConvertTo-Number (Get-PropertyValue $row 'sealTotal'))
+            SealLength = [int](ConvertTo-Number (Get-PropertyValue $row 'sealLength'))
+            Decoded = [int](ConvertTo-Number (Get-PropertyValue $row 'decoded'))
+            Accepted = [int](ConvertTo-Number (Get-PropertyValue $row 'accepted'))
+        })
+    }
+    return $rows
+}
+function Get-SealByKey($sealRows) {
+    $map = @{}
+    if ($null -eq $sealRows) { return $map }
+    foreach ($row in $sealRows) {
+        if ($row.GroupKey -eq 0) { continue }
+        if (-not $map.ContainsKey($row.GroupKey)) { $map[$row.GroupKey] = $row }
+    }
+    return $map
+}
+function Get-InjectionPlan($injectRows) {
+    if ($null -eq $injectRows -or $injectRows.Count -eq 0) { return $null }
+    $order = New-Object System.Collections.Generic.List[uint32]
+    $byKey = [ordered]@{}
+    foreach ($row in $injectRows) {
+        if ($row.GroupKey -eq 0) { continue }
+        if (-not $byKey.Contains($row.GroupKey)) {
+            $byKey[$row.GroupKey] = [pscustomobject]@{
+                Key = $row.GroupKey; Variant = $row.Variant; ObserveFrame = $row.Frame
+                Applied = 0; Delivered = 0; SuppressedRecords = 0
+                ReleaseFrame = $null; ReleaseSeconds = $null; ReleaseAction = $null
+                SealFrame = $null; SuppressedIds = (New-Object System.Collections.Generic.HashSet[uint32])
+                HeldIds = (New-Object System.Collections.Generic.HashSet[uint32]); HeldRecords = 0
+                Rows = (New-Object System.Collections.Generic.List[object])
+            }
+            $order.Add($row.GroupKey)
+        }
+        $entry = $byKey[$row.GroupKey]
+        $entry.Rows.Add($row)
+        if ($row.Variant -ne 'clean') { $entry.Variant = $row.Variant }
+        if ($row.Applied -eq 1) { $entry.Applied = 1 }
+        # B10：扣留包的元数据以 hold 行为准（packetSeq=2），drop/release 行沿用同一批 ids/count。
+        if ($row.Action -eq 'hold') {
+            $entry.HeldRecords = $row.RecordCount
+            foreach ($token in ([string]$row.Ids -split ' ')) {
+                if ([string]::IsNullOrWhiteSpace($token)) { continue }
+                $parsed = 0u
+                if ([uint32]::TryParse($token, [ref]$parsed)) { $null = $entry.HeldIds.Add($parsed) }
+            }
+        }
+        if ($row.Action -eq 'release-seal' -or $row.Action -eq 'release-late' -or $row.Action -eq 'release-dup' -or $row.Action -eq 'release-dup-replay' -or $row.Action -eq 'release-window') {
+            $entry.ReleaseAction = $row.Action
+            if ($row.Delivered -eq 1) { $entry.Delivered = 1 }
+            if ($null -ne $row.ReleaseFrame) { $entry.ReleaseFrame = [int]$row.ReleaseFrame }
+            if ($null -ne $row.ReleaseSeconds) { $entry.ReleaseSeconds = $row.ReleaseSeconds }
+        }
+    }
+    $appliedOrder = New-Object System.Collections.Generic.List[uint32]
+    # metis E2 补正：以候选确认行为准（confirm-skip 之外），hold/release 行不算——非候选组也会先 hold 再 confirm-skip。
+    $actedActions = @('confirm-clean', 'drop', 'confirm-dup', 'confirm-seal-release', 'confirm-late')
+    foreach ($key in $order) {
+        $entry = $byKey[$key]
+        if ($entry.Variant -eq 'drop-member' -or $entry.Variant -eq 'reorder-beyond') {
+            $entry.SuppressedRecords = $entry.HeldRecords
+            foreach ($idValue in $entry.HeldIds) { $null = $entry.SuppressedIds.Add($idValue) }
+        }
+        # metis E2：候选扫描会记下大量 observe-only / confirm-skip 组；只有真正执行了变体动作的组参与 G6 判定。
+        $acted = $false
+        foreach ($row in $entry.Rows) { if ($actedActions -contains $row.Action) { $acted = $true; break } }
+        $entry.Applied = if ($entry.Applied -eq 1 -or $entry.Delivered -eq 1 -or $acted) { 1 } else { 0 }
+        if ($entry.Applied -eq 1) { $appliedOrder.Add($key) }
+    }
+    return [pscustomobject]@{ Order = $order; AppliedOrder = $appliedOrder; ByKey = $byKey }
+}
+function Read-FramesTable([string]$roleDir) {
+    $path = Join-Path $roleDir 'projectile-case-frames.tsv'
+    $table = Read-Delimited $path ([char]9)
+    if ($null -eq $table) { $table = Read-Delimited $path ([char]9) }
+    return $table
+}
+
+
+function Invoke-G0Seal {
+    param($A, $B)
+    $sealByKey = $script:SealByKey
+    if ($null -eq $sealByKey -or $sealByKey.Count -eq 0) {
+        Add-Uncovered 'G0' 'UNCOVERED(seal-csv-missing)' @{ reason = 'birth-group-seal.csv absent' }
+        return
+    }
+    $captureByKey = @{}
+    foreach ($row in $A.BirthParsed.Rows) {
+        if ($row.Stage -ne 'capture') { continue }
+        if (-not $captureByKey.ContainsKey($row.GroupKey)) { $captureByKey[$row.GroupKey] = New-Object System.Collections.Generic.HashSet[uint32] }
+        $null = $captureByKey[$row.GroupKey].Add([uint32]$row.Id)
+    }
+    $receiveByKey = @{}
+    foreach ($row in $B.BirthParsed.Rows) {
+        if ($row.Stage -ne 'receive') { continue }
+        if (-not $receiveByKey.ContainsKey($row.GroupKey)) { $receiveByKey[$row.GroupKey] = New-Object System.Collections.Generic.HashSet[uint32] }
+        $null = $receiveByKey[$row.GroupKey].Add([uint32]$row.Id)
+    }
+    $destroyFrame = @{}
+    $eventsA = Convert-EventTable $A.Events
+    if ($null -ne $eventsA) {
+        foreach ($idValue in $eventsA.Keys) {
+            foreach ($event in $eventsA[$idValue]) { if ($event.Stage -eq 'native_destruction') { $destroyFrame[[uint32]$idValue] = [int]$event.Frame; break } }
+        }
+    }
+    $eq1Ok = 0; $eq1Fail = 0; $eq2Fail = 0; $eq3Fail = 0; $eq3Uncovered = 0; $acceptedOk = $true
+    $sealMissing = 0; $acceptedUnknown = 0
+    $rows = New-Object System.Collections.Generic.List[object]
+    foreach ($group in $script:CaseGroups) {
+        $key = $group.Key
+        $sealRow = if ($sealByKey.ContainsKey($key)) { $sealByKey[$key] } else { $null }
+        $captureIds = if ($captureByKey.ContainsKey($key)) { $captureByKey[$key] } else { New-Object System.Collections.Generic.HashSet[uint32] }
+        $receiveIds = if ($receiveByKey.ContainsKey($key)) { $receiveByKey[$key] } else { New-Object System.Collections.Generic.HashSet[uint32] }
+        $sendIds = $group.Members
+        $flushFrame = 0
+        foreach ($row in $A.BirthParsed.Rows) {
+            if ($row.Stage -ne 'send' -or $row.GroupKey -ne $key) { continue }
+            if ($flushFrame -eq 0 -or $row.Frame -lt $flushFrame) { $flushFrame = $row.Frame }
+        }
+        $vanish = 0; $vanishUnconfirmed = 0
+        foreach ($idValue in $captureIds) {
+            if ($sendIds.Contains($idValue)) { continue }
+            $vanish++
+            if (-not $destroyFrame.ContainsKey($idValue)) { $vanishUnconfirmed++; continue }
+            if ($flushFrame -gt 0 -and $destroyFrame[$idValue] -gt ($flushFrame + 2)) { $vanishUnconfirmed++ }
+        }
+        $sealTotal = if ($null -ne $sealRow) { [int]$sealRow.SealTotal } else { $null }
+        $suppressed = 0
+        if ($null -ne $script:InjectPlan -and $script:InjectPlan.ByKey.Contains($key)) {
+            $planEntry = $script:InjectPlan.ByKey[$key]
+            foreach ($idValue in $planEntry.SuppressedIds) { if ($sendIds.Contains($idValue)) { $suppressed++ } }
+            if ($suppressed -eq 0 -and $planEntry.SuppressedRecords -gt 0) { $suppressed = [int]$planEntry.SuppressedRecords }
+        }
+        $expectedReceive = $sendIds.Count - $suppressed
+        $receiveGap = $receiveIds.Count - $expectedReceive
+        $eq2 = ($sendIds.Count -eq ($captureIds.Count - $vanish)) -and ($vanishUnconfirmed -eq 0)
+        if ($null -eq $sealRow) { $sealMissing++ } elseif ($sealTotal -eq $captureIds.Count) { $eq1Ok++ } else { $eq1Fail++ }
+        if (-not $eq2) { $eq2Fail++ }
+        if ($receiveGap -gt 0) { $eq3Fail++ } elseif ($receiveGap -lt 0) { $eq3Uncovered++ }
+        if ($null -ne $sealRow -and $sealRow.Decoded -eq 1) {
+            if ($sealRow.Accepted -eq 0) { $acceptedOk = $false }
+            elseif ($sealRow.Accepted -lt 0) { $acceptedUnknown++ }
+        }
+        $rows.Add([pscustomobject]@{
+            groupKey = $key; waves = @($group.Waves); sealTotal = $sealTotal
+            hostCaptureDistinct = $captureIds.Count; hostSendDistinct = $sendIds.Count
+            vanishBeforeFlush = $vanish; vanishUnconfirmed = $vanishUnconfirmed
+            clientReceiveDistinct = $receiveIds.Count; injectedSuppressed = $suppressed
+            expectedReceive = $expectedReceive; receiveGap = $receiveGap
+            decoded = ($null -ne $sealRow -and $sealRow.Decoded -eq 1)
+            accepted = ($null -ne $sealRow -and $sealRow.Accepted -eq 1)
+            sealTotalSource = 'birth-group-seal.csv(per-group)'
+        })
+    }
+    Add-DetailRow 'G0' 'seal-equations' $rows
+    Add-Check 'G0' 'seal-total-eq1' ($eq1Fail -eq 0) @{ groups = $rows.Count; ok = $eq1Ok; fail = $eq1Fail; missingSealRow = $sealMissing; equation = 'sealTotal == hostCaptureDistinct' }
+    if ($sealMissing -gt 0) {
+        Add-Uncovered 'G0' 'UNCOVERED(seal-total-not-observed)' @{ groups = $sealMissing; reason = 'no seal row captured for these groups; send-row total is not a seal total' }
+    }
+    Add-Check 'G0' 'host-swap-eq2' ($eq2Fail -eq 0) @{ fail = $eq2Fail; equation = 'hostSendDistinct == hostCaptureDistinct - vanishBeforeFlush(destroyed before flush+2)' }
+    if ($eq3Fail -gt 0) { Add-Fail 'G0' 'FAIL_RECEIVE_SUPERSET' }
+    Add-Check 'G0' 'client-receive-eq3' ($eq3Fail -eq 0) @{ fail = $eq3Fail; uncoveredReceiveGap = $eq3Uncovered; equation = 'clientReceiveDistinct == hostSendDistinct - injectedSuppressed' }
+    if ($eq3Uncovered -gt 0) {
+        Add-Uncovered 'G0' 'UNCOVERED(receive-gap)' @{ groups = $eq3Uncovered; reason = 'clean group receive < send and no injection suppressed it; tombstone skip is not derivable from existing artifacts' }
+    }
+    # momus 8（W1 sha 冻结，不改产品侧）：首条封口被拒时 counter-delta 判据会误记 accepted=1；用 counters sealsRej 做保守交叉校验。
+    $sealsRej = $null
+    if ($null -ne $B.Counters -and $B.Counters.Rows.Count -gt 0) {
+        $lastCounterRow = $B.Counters.Rows[$B.Counters.Rows.Count - 1]
+        $counterMap = Parse-Counters (Get-PropertyValue $lastCounterRow 'counters')
+        $sealsRej = ConvertTo-Number $counterMap['sealsRej']
+    }
+    if ($null -ne $sealsRej -and $sealsRej -gt 0) {
+        $acceptedRows = @($rows | Where-Object { $_.accepted -eq $true }).Count
+        if ($acceptedRows -gt 0) {
+            Add-Uncovered 'G0' 'UNCOVERED(seal-accepted-ambiguous)' @{ sealsRej = $sealsRej; acceptedRows = $acceptedRows; note = 'W1 accepted uses a counter delta; a first-seal rejection cannot be distinguished (W1 sha frozen this round)' }
+        }
+    }
+    Add-Check 'G0' 'seal-accepted' $acceptedOk @{ unknown = $acceptedUnknown; sealsRej = $sealsRej; note = 'decoded seals must not be rejected by the product ledger (counter delta); unknown when the counter bridge is unavailable' }
+    if ($acceptedUnknown -gt 0) {
+        Add-Uncovered 'G0' 'UNCOVERED(seal-accepted-unknown)' @{ groups = $acceptedUnknown; reason = 'counter delta unavailable in this run; ledger acceptance not provable' }
+    }
+    Add-Evidence 'G0' 'seal-total-source' @{ file = 'birth-group-seal.csv'; groups = $rows.Count }
+}
+
+function Invoke-G6 {
+    param($A, $B)
+    $plan = $script:InjectPlan
+    if ($null -eq $plan -or $plan.Order.Count -eq 0) {
+        Add-Uncovered 'G6' 'UNCOVERED(ax3-no-inject-artifact)' @{ reason = 'birth-group-inject.csv absent' }
+        return
+    }
+    $eventsA = Convert-EventTable $A.Events
+    $eventsB = Convert-EventTable $B.Events
+    $created = Get-CaseWaveIds $eventsA
+    $waveIds = @{}
+    foreach ($idValue in $created.Keys) {
+        $wave = [int]$created[$idValue].Wave
+        if (-not $waveIds.ContainsKey($wave)) { $waveIds[$wave] = New-Object System.Collections.Generic.HashSet[uint32] }
+        $null = $waveIds[$wave].Add([uint32]$idValue)
+    }
+    $commitFrameById = @{}
+    foreach ($row in $B.BirthParsed.Rows) { if ($row.Stage -eq 'commit') { if (-not $commitFrameById.ContainsKey($row.Id)) { $commitFrameById[$row.Id] = [int]$row.Frame } } }
+    $receiveGroupById = @{}
+    $receiveFrameById = @{}
+    foreach ($row in $B.BirthParsed.Rows) {
+        if ($row.Stage -ne 'receive') { continue }
+        if (-not $receiveGroupById.ContainsKey($row.Id)) { $receiveGroupById[$row.Id] = [uint32]$row.GroupKey; $receiveFrameById[$row.Id] = [int]$row.Frame }
+    }
+    $createdFrameB = @{}
+    if ($null -ne $eventsB) {
+        foreach ($idValue in $eventsB.Keys) {
+            foreach ($event in $eventsB[$idValue]) {
+                if ($event.Stage -eq 'replica_created' -or $event.Stage -eq 'snapshot_received') {
+                    $id32 = [uint32]$idValue
+                    if (-not $createdFrameB.ContainsKey($id32) -or [int]$event.Frame -lt $createdFrameB[$id32]) { $createdFrameB[$id32] = [int]$event.Frame }
+                }
+            }
+        }
+    }
+    $expectedVariants = @('clean', 'drop-member', 'dup-member', 'reorder-late', 'reorder-beyond')
+    $index = 0
+    $measured = 0; $passCount = 0; $cleanEquivalent = 0
+    $variantRows = New-Object System.Collections.Generic.List[object]
+    # metis E2：只判应用组（observe-only / confirm-skip 仅作证据）；候选扫描可能产生上百个 key。
+    $appliedKeys = @($plan.AppliedOrder | Sort-Object)
+    Add-Evidence 'G6' 'selection' @{ observedGroups = $plan.Order.Count; appliedGroups = $appliedKeys.Count; appliedKeys = $appliedKeys; skipped = ($plan.Order.Count - $appliedKeys.Count) }
+    if ($appliedKeys.Count -gt 5) {
+        Add-Uncovered 'G6' 'UNCOVERED(ax3-extra-applied-groups)' @{ appliedGroups = $appliedKeys.Count; judgedKeys = @($appliedKeys[0..4]); note = 'only the five lowest group keys are judged as w0..w4; extra applied groups stay evidence' }
+        $appliedKeys = @($appliedKeys[0..4])
+    }
+    foreach ($key in $appliedKeys) {
+        $entry = $plan.ByKey[$key]
+        $variant = [string]$entry.Variant
+        $expectedVariant = $expectedVariants[$index]
+        if ($index -ge $expectedVariants.Count) { $expectedVariant = 'unexpected-extra-group' }
+        # 记录实际 wave（采样顺序，不是产品判据）；确认序偏离只作 UNCOVERED 证据，不 FAIL。
+        if ($variant -ne $expectedVariant) {
+            Add-Uncovered 'G6' 'UNCOVERED(ax3-variant-order)' @{ groupKey = $key; variant = $variant; expectedByConfirmOrder = $expectedVariant }
+        }
+        $index++
+        $groupWave = $null
+        foreach ($wave in $waveIds.Keys) {
+            $inside = 0
+            foreach ($idValue in $waveIds[$wave]) { if ($script:SendGroups[$key].Members.Contains($idValue)) { $inside++ } }
+            if ($inside -eq $waveIds[$wave].Count) { $groupWave = $wave }
+        }
+        if ($null -eq $groupWave) {
+            Add-Uncovered 'G6' 'UNCOVERED(ax3-wave-mapping)' @{ groupKey = $key; variant = $variant }
+            continue
+        }
+        $expectedWaveByVariant = @{ 'clean' = 0; 'drop-member' = 1; 'dup-member' = 2; 'reorder-late' = 3; 'reorder-beyond' = 4 }
+        $expectedWave = $expectedWaveByVariant[$variant]
+        if ($null -ne $expectedWave -and [int]$groupWave -ne [int]$expectedWave) {
+            Add-Uncovered 'G6' 'UNCOVERED(ax3-wave-mapping)' @{ groupKey = $key; variant = $variant; wave = $groupWave; expectedWave = $expectedWave; note = 'variant landed on a different wave; wave order is sampling order, not a product criterion' }
+        }
+        $caseIds = $waveIds[$groupWave]
+        $originalIds = @()
+        foreach ($idValue in $caseIds) { if ($commitFrameById.ContainsKey($idValue) -and $receiveGroupById.ContainsKey($idValue) -and $receiveGroupById[$idValue] -eq $key) { $originalIds += [uint32]$idValue } }
+        $frameList = @($originalIds | ForEach-Object { $commitFrameById[$_] } | Sort-Object -Unique)
+        $expectedCase = $caseIds.Count
+        # momus 4：w0 边界组可能含 destroyedAtBirth 的 case id；clean/w2/w3 的期望值要扣掉它。
+        $destroyedInGroup = 0
+        foreach ($idValue in $caseIds) { if ($script:DestroyedAtBirthConfirmed.Contains($idValue)) { $destroyedInGroup++ } }
+        # 第三类：receive+prepare、host native_destruction、client remove_received、无 commit（w0 id56 型）。
+        $vanishInGroup = 0
+        if ($null -ne $script:VanishBeforeCommitIds) {
+            $vanishSet = @($script:VanishBeforeCommitIds)
+            foreach ($idValue in $caseIds) { if ($vanishSet -contains [uint32]$idValue) { $vanishInGroup++ } }
+        }
+        $suppressed = [int]$entry.SuppressedRecords
+        $suppressedCase = 0
+        foreach ($idValue in $entry.SuppressedIds) { if ($caseIds.Contains($idValue)) { $suppressedCase++ } }
+        if ($suppressedCase -eq 0 -and $suppressed -gt 0) { $suppressedCase = [Math]::Min($suppressed, $expectedCase) }
+        $missingIds = @($caseIds | Where-Object { -not $commitFrameById.ContainsKey($_) })
+        # 未 commit 的 case id 若只有 1 个且 destroyedAtBirth 三条件未确认 ⇒ clean 等按"有界"判（不 FAIL）。
+        $expectedForClean = $expectedCase - $destroyedInGroup - $vanishInGroup
+        if ($variant -ne 'drop-member' -and $variant -ne 'reorder-beyond') {
+            $unconfirmedDestroy = @($missingIds | Where-Object { -not $script:DestroyedAtBirthConfirmed.Contains($_) })
+            if ($originalIds.Count -ne $expectedForClean -and $missingIds.Count -eq 1 -and $unconfirmedDestroy.Count -eq 1) {
+                Add-Uncovered 'G6' 'UNCOVERED(destroyed-at-birth-unconfirmed)' @{ groupKey = $key; id = $unconfirmedDestroy[0]; note = 'one case id never committed and its destroy is unconfirmed; clean-equivalence judged as bounded' }
+                $expectedForClean = $expectedForClean - 1
+            }
+        }
+        $catchupFramesOk = $true; $catchupMissing = @()
+        $limitFrame = if ($entry.ObserveFrame -gt 0) { $entry.ObserveFrame + [int]([Math]::Ceiling($script:Thresholds.catchupCreateLimitSec * 60.0)) } else { 0 }
+        foreach ($idValue in $missingIds) {
+            if ($script:DestroyedAtBirthConfirmed.Contains($idValue)) { continue }
+            $createdAt = $null
+            if ($createdFrameB.ContainsKey($idValue)) { $createdAt = $createdFrameB[$idValue] }
+            elseif ($commitFrameById.ContainsKey($idValue)) { $createdAt = $commitFrameById[$idValue] }
+            if ($null -eq $createdAt) { $catchupMissing += $idValue; continue }
+            if ($limitFrame -gt 0 -and $createdAt -gt $limitFrame) { $catchupFramesOk = $false }
+        }
+        # momus 5：catch-up 成功后 missingIds 为空，上界必须按被扣/被丢 id 自身核（且必须落在非原组）。
+        if ($variant -eq 'drop-member' -or $variant -eq 'reorder-beyond') {
+            foreach ($idValue in @($entry.SuppressedIds)) {
+                if ($script:DestroyedAtBirthConfirmed.Contains($idValue)) { continue }
+                $createdAt = $null
+                if ($createdFrameB.ContainsKey($idValue)) { $createdAt = $createdFrameB[$idValue] }
+                elseif ($commitFrameById.ContainsKey($idValue)) { $createdAt = $commitFrameById[$idValue] }
+                if ($null -eq $createdAt) { $catchupMissing += $idValue; continue }
+                if ($limitFrame -gt 0 -and $createdAt -gt $limitFrame) { $catchupFramesOk = $false }
+                if ($receiveGroupById.ContainsKey($idValue) -and $receiveGroupById[$idValue] -eq $key) { $catchupFramesOk = $false }
+            }
+        }
+        # B12：拒旧判据——放行帧之后不得再出现该包的 receive/commit 行（产品按序号拒绝重放/迟到包）。
+        $heldIds = @($entry.HeldIds)
+        $replayViolations = 0
+        if ($null -ne $entry.ReleaseFrame -and $heldIds.Count -gt 0) {
+            foreach ($idValue in $heldIds) {
+                if ($receiveFrameById.ContainsKey($idValue) -and $receiveFrameById[$idValue] -gt $entry.ReleaseFrame) { $replayViolations++ }
+                # C7：catch-up commit 可以晚于 350ms 释放帧；复活只对 dup 用 commit 判（w4 用 receive + lateCreates）。
+                if ($variant -eq 'dup-member' -and $commitFrameById.ContainsKey($idValue) -and $commitFrameById[$idValue] -gt $entry.ReleaseFrame) { $replayViolations++ }
+            }
+        }
+        # momus 6：拒旧按"releaseFrame 后无新 receive/commit 的 held id 数"计（预期=held 数，真跑 ≈23），不是布尔。
+        $productRejected = 0
+        if ($entry.Delivered -eq 1 -and $heldIds.Count -gt 0) {
+            foreach ($idValue in $heldIds) {
+                $lateRecv = $receiveFrameById.ContainsKey($idValue) -and $receiveFrameById[$idValue] -gt $entry.ReleaseFrame
+                $lateCommit = $commitFrameById.ContainsKey($idValue) -and $commitFrameById[$idValue] -gt $entry.ReleaseFrame
+                if (-not $lateRecv -and -not $lateCommit) { $productRejected++ }
+            }
+        }
+        $ok = $true; $codes = @()
+        if ($variant -eq 'clean') {
+            if ($originalIds.Count -ne $expectedForClean -or $frameList.Count -ne 1) { $ok = $false; $codes += 'clean-count-or-frame' }
+            else { $cleanEquivalent++ }
+        } elseif ($variant -eq 'drop-member') {
+            if ($entry.Applied -ne 1) { $ok = $false; $codes += 'drop-not-applied' }
+            if ($originalIds.Count -ne ($expectedCase - $suppressedCase)) { $ok = $false; $codes += 'drop-partial-count' }
+            if ($frameList.Count -gt 1) { $ok = $false; $codes += 'drop-split-frame' }
+            if ($catchupMissing.Count -gt 0) { $ok = $false; $codes += 'drop-no-catchup' }
+            if (-not $catchupFramesOk) { $ok = $false; $codes += 'drop-catchup-beyond-0.60s' }
+        } elseif ($variant -eq 'dup-member') {
+            if ($entry.Delivered -ne 1 -and $null -eq $entry.ReleaseFrame) { $ok = $false; $codes += 'dup-not-delivered' }
+            if ($originalIds.Count -ne $expectedForClean -or $frameList.Count -ne 1) { $ok = $false; $codes += 'dup-count-or-frame' }
+            if ($script:DuplicateCommits -gt 0) { $ok = $false; $codes += 'dup-duplicate-commit' }
+            if ($entry.Delivered -eq 1 -and $heldIds.Count -gt 0 -and $productRejected -lt $heldIds.Count) { $ok = $false; $codes += 'dup-replay-revival' }
+            if ($entry.Delivered -eq 1 -and $entry.HeldRecords -le 0) { $ok = $false; $codes += 'dup-hold-unknown' }
+            if ($ok) { $cleanEquivalent++ }
+        } elseif ($variant -eq 'reorder-late') {
+            $sealRow = if ($script:SealByKey.ContainsKey($key)) { $script:SealByKey[$key] } else { $null }
+            if ($entry.Delivered -ne 1) { $ok = $false; $codes += 'late-not-delivered' }
+            if ($null -eq $sealRow -or $null -eq $entry.ReleaseFrame -or $entry.ReleaseFrame -ne $sealRow.Frame) { $ok = $false; $codes += 'late-release-not-at-seal-frame' }
+            if ($originalIds.Count -ne $expectedForClean -or $frameList.Count -ne 1) { $ok = $false; $codes += 'late-count-or-frame' }
+            if ($ok) { $cleanEquivalent++ }
+        } else {
+            $sealRow = if ($script:SealByKey.ContainsKey($key)) { $script:SealByKey[$key] } else { $null }
+            $distinguishable = ($entry.Delivered -eq 1 -and $null -ne $entry.ReleaseFrame -and $null -ne $sealRow -and $entry.ReleaseFrame -gt $sealRow.Frame)
+            if (-not $distinguishable) {
+                Add-Uncovered 'G6' 'UNCOVERED(ax3-reorder-beyond-indistinguishable)' @{ groupKey = $key; releaseFrame = $entry.ReleaseFrame; sealFrame = if ($null -ne $sealRow) { $sealRow.Frame } else { $null } }
+                $codes += 'beyond-indistinguishable'
+                $ok = $false
+            } else {
+                if ($originalIds.Count -ne ($expectedCase - $suppressedCase)) { $ok = $false; $codes += 'beyond-partial-count' }
+                if ($frameList.Count -gt 1) { $ok = $false; $codes += 'beyond-split-frame' }
+                if ($catchupMissing.Count -gt 0) { $ok = $false; $codes += 'beyond-no-catchup' }
+                if (-not $catchupFramesOk) { $ok = $false; $codes += 'beyond-catchup-beyond-0.60s' }
+                $lateCreates = @($missingIds | Where-Object { $createdFrameB.ContainsKey($_) -and $createdFrameB[$_] -gt $entry.ReleaseFrame })
+                if ($lateCreates.Count -gt 0) { $ok = $false; $codes += 'beyond-late-create-after-release' }
+                if ($heldIds.Count -gt 0 -and $productRejected -lt $heldIds.Count) { $ok = $false; $codes += 'beyond-replay-not-rejected' }
+                Add-Uncovered 'G6' 'UNCOVERED(reorder-beyond-late-create-path)' @{ groupKey = $key; note = 'late-create path is unreachable in the product fallback; only drop+catch-up+stale-reject is judged' }
+            }
+        }
+        if ($entry.Applied -ne 1 -and $variant -ne 'clean') { Add-Uncovered 'G6' ('UNCOVERED(ax3-' + $variant + '-not-applied)') @{ groupKey = $key } }
+        if ($entry.ReleaseAction -eq 'release-window') {
+            Add-Uncovered 'G6' 'UNCOVERED(ax3-not-confirmed)' @{ groupKey = $key; variant = $variant; note = 'held packet was released before packet 3 confirmed; variant not applied as designed' }
+            $ok = $false
+        }
+        if ($ok) { $passCount++ } else { foreach ($code in $codes) { Add-Fail 'G6' ('FAIL_' + $code.ToUpperInvariant()) } }
+        $measured++
+        $variantRows.Add([pscustomobject]@{
+            groupKey = $key; wave = $groupWave; variant = $variant; expectedVariant = $expectedVariant
+            applied = $entry.Applied; delivered = $entry.Delivered; releaseFrame = $entry.ReleaseFrame
+            observeFrame = $entry.ObserveFrame; expectedCase = $expectedCase; originalCommit = $originalIds.Count
+            commitFrames = $frameList; suppressedRecords = $suppressed; suppressedCase = $suppressedCase
+            heldRecords = $entry.HeldRecords; heldIds = $heldIds.Count; productRejected = $productRejected; replayViolations = $replayViolations
+            releaseAction = $entry.ReleaseAction
+            missing = $missingIds.Count
+            catchupMissing = $catchupMissing.Count; catchupBeyondLimit = (-not $catchupFramesOk); ok = $ok; codes = $codes
+        })
+    }
+    Add-DetailRow 'G6' 'injection-variants' $variantRows
+    if ($measured -eq 5) {
+        Add-Check 'G6' 'variants-measured' $true @{ measured = $measured; expected = 5 }
+    } else {
+        Add-Uncovered 'G6' 'UNCOVERED(ax3-selection-ambiguous)' @{ measured = $measured; expected = 5; note = 'confirmed candidate groups != 5 or wave mapping incomplete; four-variant judgement not fully covered by this run' }
+    }
+    # 未出现的计划变体单独记 UNCOVERED（诚实 PARTIAL），不冒充 4/4。
+    for ($vi = $measured; $vi -lt 5; $vi++) {
+        $missingVariant = $expectedVariants[$vi]
+        Add-Uncovered 'G6' ('UNCOVERED(ax3-' + $missingVariant + '-not-applied)') @{ plannedSlot = ($vi + 1); measured = $measured; note = 'candidate selection did not reach this variant in this run' }
+    }
+    # 轴2 clean 证据：应用组的 clean 组 + 未被注入的 wave 组一起算（本次期望 1 + (5 - measured)）。
+    if ($measured -lt 5 -and $null -ne $script:SendGroups) {
+        $appliedKeySet = New-Object System.Collections.Generic.HashSet[uint32]
+        foreach ($k in $appliedKeys) { $null = $appliedKeySet.Add([uint32]$k) }
+        $uninjectedClean = 0
+        $uninjectedGroups = 0
+        $uninjectedDetail = New-Object System.Collections.Generic.List[object]
+        foreach ($group in $script:CaseGroups) {
+            if ($appliedKeySet.Contains([uint32]$group.Key)) { continue }
+            if ($group.CommitFrames.Count -eq 0) { continue }
+            $uninjectedGroups++
+            $caseIdSet = New-Object System.Collections.Generic.HashSet[uint32]
+            foreach ($idValue in $group.Members) { if ($waveIds.Count -gt 0) { $null = $caseIdSet.Add([uint32]$idValue) } }
+            $committedHere = 0
+            foreach ($idValue in $caseIdSet) {
+                if (-not $commitFrameById.ContainsKey($idValue)) { continue }
+                if ($receiveGroupById.ContainsKey($idValue) -and $receiveGroupById[$idValue] -ne $group.Key) { continue }
+                $committedHere++
+            }
+            $frames = @($group.CommitFrames | Sort-Object -Unique)
+            $destroyedHere = 0
+            foreach ($idValue in $caseIdSet) { if ($script:DestroyedAtBirthConfirmed.Contains($idValue)) { $destroyedHere++ } }
+            $expectedHere = $caseIdSet.Count - $destroyedHere
+            $cleanHere = ($committedHere -eq $expectedHere) -and ($frames.Count -eq 1)
+            if ($cleanHere) { $uninjectedClean++ }
+            $uninjectedDetail.Add([pscustomobject]@{ groupKey = $group.Key; members = $caseIdSet.Count; committed = $committedHere; destroyedAtBirth = $destroyedHere; commitFrames = $frames; clean = $cleanHere })
+        }
+        # 期望 = 无丢失的应用组（clean/dup/late）+ 未被注入的 case 组数（本次 2 + 2 = 4）。
+        $lossyApplied = 0
+        foreach ($k in $appliedKeys) {
+            $v = [string]$plan.ByKey[$k].Variant
+            if ($v -eq 'drop-member' -or $v -eq 'reorder-beyond') { $lossyApplied++ }
+        }
+        $expectedClean = $appliedKeys.Count - $lossyApplied + $uninjectedGroups
+        $totalClean = $cleanEquivalent + $uninjectedClean
+        Add-Check 'G6' 'clean-equivalent-partial' ($totalClean -eq $expectedClean) @{ appliedClean = $cleanEquivalent; appliedGroups = $appliedKeys.Count; lossyApplied = $lossyApplied; uninjectedClean = $uninjectedClean; uninjectedGroups = $uninjectedGroups; total = $totalClean; expected = $expectedClean; uninjected = $uninjectedDetail.ToArray() }
+        if ($totalClean -ne $expectedClean) { Add-Fail 'G6' 'FAIL_CLEAN_EQUIVALENCE' }
+    }
+    if ($measured -eq 5) {
+        if ($script:BoundaryGroups -gt 0) {
+            Add-Check 'G6' 'clean-equivalent-2of3-boundary' ($cleanEquivalent -ge 2) @{ cleanEquivalent = $cleanEquivalent; expected = 2; boundaryGroups = $script:BoundaryGroups }
+            Add-Uncovered 'G6' 'UNCOVERED(first-group-boundary)' @{ boundaryGroups = $script:BoundaryGroups; note = 'w0 may be a boundary group with non-case members; 2/3 is the expected clean-equivalent result' }
+        } else {
+            Add-Check 'G6' 'clean-equivalent-3of3' ($cleanEquivalent -eq 3) @{ cleanEquivalent = $cleanEquivalent; expected = 3; note = 'w0/w2/w3 must stay clean-equivalent' }
+        }
+    }
+    Add-Check 'G6' 'no-duplicate-or-revival' ($script:DuplicateCommits -eq 0) @{ duplicateCommits = $script:DuplicateCommits }
+    Add-Summary 'G6' 'variant-pass' @{ pass = $passCount; measured = $measured }
+}
+
+function Invoke-G7 {
+    param([string]$RunRoot)
+    if ([string]::IsNullOrWhiteSpace($RunRoot)) {
+        Add-Uncovered 'G7' 'UNCOVERED(no-perf-arm)' @{ reason = 'no Performance run supplied for this evidence round' }
+        return
+    }
+    $rowsByRole = @{}
+    $caseJson = $null
+    # run 根可能是 runner 输出根或其中的 native 子目录；两种布局都支持。
+    $nativeRoot = $RunRoot
+    if (-not (Test-Path -LiteralPath (Join-Path $RunRoot 'A'))) {
+        $candidate = Join-Path $RunRoot 'native'
+        if (Test-Path -LiteralPath (Join-Path $candidate 'A')) { $nativeRoot = $candidate }
+    }
+    $casePath = Join-Path $nativeRoot 'A/projectile-case.json'
+    if (Test-Path -LiteralPath $casePath) { $caseJson = Get-Content -LiteralPath $casePath -Raw | ConvertFrom-Json }
+    foreach ($role in @('A', 'B')) {
+        $table = Read-FramesTable (Join-Path $nativeRoot $role)
+        if ($null -eq $table -or $table.Rows.Count -eq 0) { Add-Uncovered 'G7' 'UNCOVERED(perf-frames-missing)' @{ role = $role }; continue }
+        $ms = New-Object System.Collections.Generic.List[double]
+        $gcFrames = 0
+        foreach ($row in $table.Rows) {
+            $frameMs = ConvertTo-Number (Get-PropertyValue $row 'frameMs')
+            if ($null -ne $frameMs) { $ms.Add([double]$frameMs) }
+            $gc0 = ConvertTo-Number (Get-PropertyValue $row 'gc0')
+            $startGc0 = ConvertTo-Number (Get-PropertyValue $row 'startGc0')
+            if ($null -ne $gc0 -and $null -ne $startGc0 -and ($gc0 - $startGc0) -gt 0) { $gcFrames++ }
+        }
+        if ($ms.Count -eq 0) { Add-Uncovered 'G7' 'UNCOVERED(perf-frames-empty)' @{ role = $role }; continue }
+        $values = [double[]]$ms.ToArray()
+        $rowsByRole[$role] = [pscustomobject]@{
+            n = $values.Length
+            p50 = Get-Percentile $values 0.50; p95 = Get-Percentile $values 0.95; p99 = Get-Percentile $values 0.99
+            max = ($values | Measure-Object -Maximum).Maximum
+            over50 = @($values | Where-Object { $_ -gt 50.0 }).Count
+            over100 = @($values | Where-Object { $_ -gt 100.0 }).Count
+            over150 = @($values | Where-Object { $_ -gt 150.0 }).Count
+            gcFrames = $gcFrames
+        }
+        Add-Check 'G7' ('frames-present-' + $role) ($values.Length -gt 0) @{ rows = $values.Length }
+    }
+    Add-DetailRow 'G7' 'case-frame-percentiles' $rowsByRole
+    if ($null -ne $caseJson) {
+        $waveCount = ConvertTo-Number $caseJson.waveCount
+        $sourceCreated = ConvertTo-Number $caseJson.sourceCreated
+        $requestedTotal = ConvertTo-Number $caseJson.requestedTotal
+        if ($null -eq $requestedTotal) { $requestedTotal = ConvertTo-Number $caseJson.requestedMembers }
+        if ($null -eq $waveCount -or $null -eq $sourceCreated -or $null -eq $requestedTotal) {
+            Add-Uncovered 'G7' 'UNCOVERED(perf-arm-case-shape)' @{ waveCount = $waveCount; sourceCreated = $sourceCreated; requestedTotal = $requestedTotal; reason = 'case json lacks waveCount/sourceCreated/requestedTotal' }
+        } else {
+            $expectedWaves = 5
+            $expectedTotal = $script:Ctx.Count * $expectedWaves
+            $shapeOk = ([int]$waveCount -eq $expectedWaves) -and ([int]$sourceCreated -eq [int]$requestedTotal) -and ([int]$requestedTotal -eq $expectedTotal)
+            Add-Check 'G7' 'perf-arm-case-shape' $shapeOk @{ waveCount = $waveCount; expectedWaves = $expectedWaves; sourceCreated = $sourceCreated; requestedTotal = $requestedTotal; expectedTotal = $expectedTotal }
+            if (-not $shapeOk) { Add-Fail 'G7' 'FAIL_PERF_ARM_CASE_SHAPE' }
+        }
+    } else {
+        Add-Uncovered 'G7' 'UNCOVERED(perf-arm-case-json)' @{ reason = 'A/projectile-case.json missing in the Performance arm' }
+    }
+    Add-Uncovered 'G7' 'UNCOVERED(no-off-arm)' @{ reason = 'ON/OFF must be separate processes; this round has no OFF run (birthGroupOff is a process-static)' }
+    Add-Uncovered 'G7' 'UNCOVERED(perf-arm-creation-metrics)' @{ reason = 'Performance profile refuses heavy collectors; create/prepare/queue-depth/first-visible come from the trace arm, not this arm' }
+}
+
+function Get-VanishBeforeCommitIds($A, $B) {
+    # 第三类：client receive+prepare、host native_destruction、client remove_received、但从未 commit。
+    $eventsA = Convert-EventTable $A.Events
+    $eventsB = Convert-EventTable $B.Events
+    $commitIds = New-Object System.Collections.Generic.HashSet[uint32]
+    $prepareIds = New-Object System.Collections.Generic.HashSet[uint32]
+    $receiveIds = New-Object System.Collections.Generic.HashSet[uint32]
+    foreach ($row in $B.BirthParsed.Rows) {
+        $id32 = [uint32]$row.Id
+        if ($row.Stage -eq 'commit') { $null = $commitIds.Add($id32) }
+        elseif ($row.Stage -eq 'prepare') { $null = $prepareIds.Add($id32) }
+        elseif ($row.Stage -eq 'receive') { $null = $receiveIds.Add($id32) }
+    }
+    $removed = New-Object System.Collections.Generic.HashSet[uint32]
+    $destroyed = New-Object System.Collections.Generic.HashSet[uint32]
+    if ($null -ne $eventsB) { foreach ($k in $eventsB.Keys) { foreach ($e in $eventsB[$k]) { if ($e.Stage -eq 'remove_received' -or $e.Stage -eq 'replica_expired') { $null = $removed.Add([uint32]$k); break } } } }
+    if ($null -ne $eventsA) { foreach ($k in $eventsA.Keys) { foreach ($e in $eventsA[$k]) { if ($e.Stage -eq 'native_destruction') { $null = $destroyed.Add([uint32]$k); break } } } }
+    $list = New-Object System.Collections.Generic.List[uint32]
+    foreach ($idValue in $receiveIds) {
+        if ($commitIds.Contains($idValue)) { continue }
+        if (-not $prepareIds.Contains($idValue)) { continue }
+        if (-not $removed.Contains($idValue)) { continue }
+        if (-not $destroyed.Contains($idValue)) { continue }
+        $list.Add($idValue)
+    }
+    return $list
+}
+
 function Invoke-Analysis {
     param([string]$HostRoot, [string]$ClientRoot, [string]$CaseName, [int]$CaseCount, [string]$OutDir)
     $script:Ctx = @{
         Case = $CaseName; Count = $CaseCount
-        Checks = [ordered]@{ G0 = 0; G1 = 0; G2 = 0; G3 = 0; G4 = 0; G5 = 0 }
-        Fails = [ordered]@{ G0 = @(); G1 = @(); G2 = @(); G3 = @(); G4 = @(); G5 = @() }
-        Uncov = [ordered]@{ G0 = @(); G1 = @(); G2 = @(); G3 = @(); G4 = @(); G5 = @() }
+        Checks = [ordered]@{ G0 = 0; G1 = 0; G2 = 0; G3 = 0; G4 = 0; G5 = 0; G6 = 0; G7 = 0 }
+        Fails = [ordered]@{ G0 = @(); G1 = @(); G2 = @(); G3 = @(); G4 = @(); G5 = @(); G6 = @(); G7 = @() }
+        Uncov = [ordered]@{ G0 = @(); G1 = @(); G2 = @(); G3 = @(); G4 = @(); G5 = @(); G6 = @(); G7 = @() }
         Details = New-Object System.Collections.Generic.List[object]
     }
     $A = Get-RunArtifacts $HostRoot
@@ -1313,6 +2050,20 @@ function Invoke-Analysis {
     $B.BirthParsed = Convert-BirthTable $B.Birth
     $A.StallParsed = Convert-StallTable $A.Stall
     $B.StallParsed = Convert-StallTable $B.Stall
+    # #248c 轴3/轴4 输入（缺省从 run 目录解析；显式参数优先）
+    $injectTable = $B.Inject
+    if ($null -eq $injectTable) { $injectTable = $A.Inject }
+    if (-not [string]::IsNullOrWhiteSpace($InjectionCsv)) { $injectTable = Read-Delimited $InjectionCsv }
+    $sealTable = $B.Seal
+    if ($null -eq $sealTable) { $sealTable = $A.Seal }
+    if (-not [string]::IsNullOrWhiteSpace($SealCsv)) { $sealTable = Read-Delimited $SealCsv }
+    $script:InjectRows = Convert-InjectTable $injectTable
+    $script:InjectPlan = Get-InjectionPlan $script:InjectRows
+    $script:SealRows = Convert-SealTable $sealTable
+    $script:SealByKey = Get-SealByKey $script:SealRows
+    $script:InjectTablePath = if (-not [string]::IsNullOrWhiteSpace($InjectionCsv)) { $InjectionCsv } else { Resolve-RunFile $ClientRoot 'birth-group-inject.csv' }
+    $script:SealTablePath = if (-not [string]::IsNullOrWhiteSpace($SealCsv)) { $SealCsv } else { Resolve-RunFile $ClientRoot 'birth-group-seal.csv' }
+    $script:VanishBeforeCommitIds = @(Get-VanishBeforeCommitIds $A $B)
     $script:Created = @{}
     $script:CaseGroups = @()
     $script:GroupCenters = @{}
@@ -1327,10 +2078,15 @@ function Invoke-Analysis {
         Invoke-G3 $A $B
         Invoke-G4 $A $B $caseJson
         Invoke-G5 $A $B
+        if ($null -ne $script:SealByKey -and $script:SealByKey.Count -gt 0) { Invoke-G0Seal $A $B }
+        if ($null -ne $script:InjectPlan) { Invoke-G6 $A $B }
     }
+    $axisNames = @('G0', 'G1', 'G2', 'G3', 'G4', 'G5')
+    if ($null -ne $script:InjectPlan) { $axisNames += 'G6' }
+    if (-not [string]::IsNullOrWhiteSpace($PerformanceRun)) { $axisNames += 'G7'; Invoke-G7 $PerformanceRun }
     $axes = [ordered]@{}
     $axisStatus = [ordered]@{}
-    foreach ($axis in @('G0', 'G1', 'G2', 'G3', 'G4', 'G5')) {
+    foreach ($axis in $axisNames) {
         $status = Get-AxisStatus $axis
         $axisStatus[$axis] = $status
         $axes[$axis] = [ordered]@{ status = $status; checks = $script:Ctx.Checks[$axis]; failures = @($script:Ctx.Fails[$axis]); uncovered = @($script:Ctx.Uncov[$axis]) }
@@ -1359,6 +2115,16 @@ function Invoke-Analysis {
         clientStall = Get-FileSha256 (Resolve-RunFile $ClientRoot 'stall-probe.csv')
         clientEvents = Get-FileSha256 (Resolve-RunFile $ClientRoot 'projectile-case-events.tsv')
         clientCaseJson = Get-FileSha256 (Resolve-RunFile $ClientRoot 'projectile-case.json')
+        hostInject = Get-FileSha256 (Resolve-RunFile $HostRoot 'birth-group-inject.csv')
+        hostSeal = Get-FileSha256 (Resolve-RunFile $HostRoot 'birth-group-seal.csv')
+        hostClose = Get-FileSha256 (Resolve-RunFile $HostRoot 'birth-group-close.json')
+        clientInject = Get-FileSha256 (Resolve-RunFile $ClientRoot 'birth-group-inject.csv')
+        clientSeal = Get-FileSha256 (Resolve-RunFile $ClientRoot 'birth-group-seal.csv')
+        clientClose = Get-FileSha256 (Resolve-RunFile $ClientRoot 'birth-group-close.json')
+        injectionCsv = Get-FileSha256 $script:InjectTablePath
+        sealCsv = Get-FileSha256 $script:SealTablePath
+        performanceRun = $PerformanceRun
+        offRun = $OffRun
     }
     $result = [ordered]@{}
     $result['schema'] = 1
@@ -1375,7 +2141,14 @@ function Invoke-Analysis {
     $result['thresholds'] = $script:Thresholds
     $result['inputs'] = $inputs
     $result['details'] = $script:Ctx.Details.ToArray()
-    $result['boundary'] = 'Offline analysis of one run; not a product acceptance; #25 ring input reused as #248 evidence.'
+    $result['boundary'] = 'Offline analysis of one run; not a product acceptance; #25 ring input reused as #248 evidence. G0-d eq2: a send-side missing member without a destroy-before-flush evidence is treated as FAIL (unexplained loss); receive < send without injection is UNCOVERED(receive-gap) because tombstone skips are not derivable from the artifacts.'
+    $result['boundaryNotes'] = @{
+        sealEq2 = 'hostSendDistinct == hostCaptureDistinct - vanishBeforeFlush; vanish requires native_destruction at or before flushFrame+2, otherwise FAIL'
+        rejectOld = 'product rejected a replayed/late packet when no receive row appears after the release frame (C7)'
+        reorderBeyond = 'UNCOVERED(reorder-beyond-late-create-path) stays an explicit coverage limit'
+        faultCsv = 'fault CSV keeps its frozen header; the trailing note text sits in the error column (semantic mismatch recorded, analyzer does not read error/note)'
+        faultSelfCheck = 'fault self-check is formula-only (IsCandidate cases); native evidence relies on the inject CSV mapping, not on the self-check as a state-machine test'
+    }
     $result['reusedCaseNotice'] = 'Reuses the #25 ring input as #248 evidence; #25 is neither closed nor re-judged; the #248 verdict is limited to this run and these criteria.'
     $null = New-Item -ItemType Directory -Path $OutDir -Force
     $result | ConvertTo-Json -Depth 14 | Set-Content -LiteralPath (Join-Path $OutDir 'analyzer-result.json') -Encoding utf8NoBOM
@@ -1408,6 +2181,11 @@ function New-SyntheticScenario {
         prepareSameFrame = ($Scenario -eq 'prepare-same-frame')
         hitch = ($Scenario -eq 'prepare-same-frame')
         frameOffset = ($Scenario -eq 'frame-offset')
+        sealTest = ($Scenario -eq 'seal-green' -or $Scenario -eq 'seal-red' -or $Scenario -eq 'seal-receive-gap')
+        axis3 = ($Scenario -eq 'inject-partial')
+        perfArm = ($Scenario -eq 'perf-no-off')
+        receiveOps = ($Scenario -eq 'seal-green' -or $Scenario -eq 'seal-red' -or $Scenario -eq 'seal-receive-gap' -or $Scenario -eq 'inject-partial')
+        receiveGap = ($Scenario -eq 'seal-receive-gap')
     }
     $aShift = if ($mods.frameOffset) { 2000 } else { 0 }
     $bShift = if ($mods.frameOffset) { 1000 } else { 0 }
@@ -1452,7 +2230,8 @@ function New-SyntheticScenario {
             $hostX = [double]$hostPoint[0]; $hostY = [double]$hostPoint[1]
             # host capture row (sameFrame 0 allowed)
             $captureFrame = $commitFrame - 1 + $aShift
-            $capture = "$captureFrame,capture,0,$id,$ordinal,$count,0,1.0,$x,$y,1000,5.0,$($captureFrame + 1),0,$hostX,$hostY,0,1,1,0"
+            $captureGroup = if ($mods.receiveOps) { $g } else { 0 }
+            $capture = "$captureFrame,capture,$captureGroup,$id,$ordinal,$count,0,1.0,$x,$y,1000,5.0,$($captureFrame + 1),0,$hostX,$hostY,0,1,1,0"
             $aBirth.Add($capture)
             # send row (chunk 0 for self-test count<23)
             $aBirth.Add("$captureFrame,send,$g,$id,$ordinal,$count,0,1.0,$x,$y,1000,5.0,,,0,,,,,")
@@ -1469,6 +2248,9 @@ function New-SyntheticScenario {
                 $liveEnabled = 1
                 if ($mods.enabledOff -and $id -eq 1) { $liveEnabled = 0 }
                 $bBirth.Add("$bCommitFrame,commit,0,$id,$ordinal,$count,0,2.0,$commitX,$commitY,1000,10.0,$bCommitFrame,1,$commitX,$commitY,0,$liveEnabled,1,0")
+            }
+            if ($mods.receiveOps -and -not ($mods.receiveGap -and $g -eq 2 -and $ordinal -eq 0)) {
+                $bBirth.Add("$($commitFrame - 1 + $bShift),receive,$g,$id,$ordinal,$count,0,1.2,$x,$y,1000,5.0,$($commitFrame - 1 + $bShift),1,,,,,,0")
             }
             # prepare row for W1 cross-check
             $prepareFrameValue = if ($mods.prepareSameFrame) { $idCommitFrame } else { $commitFrame - 2 }
@@ -1539,6 +2321,53 @@ function New-SyntheticScenario {
     $caseText = $caseJson | ConvertTo-Json
     Write-Text (Join-Path $Root 'A/projectile-case.json') @($caseText)
     Write-Text (Join-Path $Root 'B/projectile-case.json') @($caseText)
+    if ($mods.sealTest) {
+        $sealLines = New-Object System.Collections.Generic.List[string]
+        $sealLines.Add('frame,seconds,role,groupKey,sealTotal,sealLength,decoded,accepted,sourceMillisHeader')
+        foreach ($g in 1..$groups) {
+            $sealTotal = $count
+            if ($Scenario -eq 'seal-red' -and $g -eq 1) { $sealTotal = $count + 1 }
+            $sealFrame = $commitFrames[$g - 1] - 1
+            $sealLines.Add("$sealFrame,$([Math]::Round($sealFrame / 60.0, 6)),B,$g,$sealTotal,16,1,1,$g")
+        }
+        Write-Text (Join-Path $Root 'B/birth-group-seal.csv') $sealLines.ToArray()
+    }
+    if ($mods.axis3) {
+        $injectLines = New-Object System.Collections.Generic.List[string]
+        $injectLines.Add('role,mode,frame,seconds,action,groupKey,variant,packetSeq,recordCount,delayMs,dueSeconds,sealSeen,releaseFrame,releaseSeconds,delivered,applied,error,ids')
+        $ids1 = (@(1..$count) | ForEach-Object { $_ }) -join ' '
+        $ids2 = (@(1..$count) | ForEach-Object { $_ + $count }) -join ' '
+        $injectRows = @(
+            @{ a = 'observe'; g = 1; v = 'clean'; s = 1; f = 100; sec = '1.0'; rf = ''; rs = ''; d = ''; ap = ''; ids = '' },
+            @{ a = 'hold'; g = 1; v = 'clean'; s = 2; f = 100; sec = '1.0'; rf = ''; rs = ''; d = '0'; ap = '0'; ids = $ids1 },
+            @{ a = 'confirm-clean'; g = 1; v = 'clean'; s = 3; f = 101; sec = '1.1'; rf = ''; rs = ''; d = ''; ap = '1'; ids = '' },
+            @{ a = 'release-clean'; g = 1; v = 'clean'; s = 2; f = 101; sec = '1.1'; rf = '101'; rs = '1.1'; d = '1'; ap = '0'; ids = $ids1 },
+            @{ a = 'observe'; g = 2; v = 'dup-member'; s = 1; f = 110; sec = '1.2'; rf = ''; rs = ''; d = ''; ap = ''; ids = '' },
+            @{ a = 'hold'; g = 2; v = 'dup-member'; s = 2; f = 110; sec = '1.2'; rf = ''; rs = ''; d = '0'; ap = '0'; ids = $ids2 },
+            @{ a = 'confirm-dup'; g = 2; v = 'dup-member'; s = 3; f = 111; sec = '1.3'; rf = ''; rs = ''; d = '1'; ap = '1'; ids = $ids2 },
+            @{ a = 'release-dup'; g = 2; v = 'dup-member'; s = 2; f = 111; sec = '1.3'; rf = '111'; rs = '1.3'; d = '1'; ap = '0'; ids = $ids2 },
+            @{ a = 'release-dup-replay'; g = 2; v = 'dup-member'; s = 2; f = 111; sec = '1.3'; rf = '111'; rs = '1.3'; d = '1'; ap = '0'; ids = $ids2 }
+        )
+        foreach ($r in $injectRows) {
+            $injectLines.Add((@('B', 'waves', "$($r.f)", $r.sec, $r.a, "$($r.g)", $r.v, "$($r.s)", "$count", '', '', '0', $r.rf, $r.rs, $r.d, $r.ap, '', $r.ids) -join ','))
+        }
+        Write-Text (Join-Path $Root 'B/birth-group-inject.csv') $injectLines.ToArray()
+    }
+    if ($mods.perfArm) {
+        $perfRoot = Join-Path $Root 'perf'
+        foreach ($peer in @('A', 'B')) {
+            $null = New-Item -ItemType Directory -Path (Join-Path $perfRoot $peer) -Force
+            $frameLines = New-Object System.Collections.Generic.List[string]
+            $frameLines.Add('seconds,frame,frameMs,gc0,startGc0,phase')
+            for ($i = 0; $i -lt 20; $i++) {
+                $ms = 12.5 + ($i % 4)
+                $frameLines.Add("$([Math]::Round($i / 60.0, 6)),$i,$ms,0,0,activeLoad")
+            }
+            Write-Text (Join-Path $perfRoot "$peer/projectile-case-frames.tsv") $frameLines.ToArray()
+        }
+        $perfCase = '{"schema":1,"case":"enemy-ring","waveCount":5,"sourceCreated":40,"requestedTotal":40,"count":8}'
+        Write-Text (Join-Path $perfRoot 'A/projectile-case.json') @($perfCase)
+    }
 }
 function Invoke-SelfTest {
     param([string]$OutDir)
@@ -1556,7 +2385,13 @@ function Invoke-SelfTest {
         @{ name = 'dropped'; expect = 'PARTIAL'; exit = 2; case = 'enemy-ring' },
         @{ name = 'host-missing'; expect = 'PARTIAL'; exit = 2; case = 'enemy-ring' },
         @{ name = 'prepare-same-frame'; expect = 'PASS'; exit = 0; case = 'enemy-ring' },
-        @{ name = 'frame-offset'; expect = 'PASS'; exit = 0; case = 'enemy-ring' }
+        @{ name = 'frame-offset'; expect = 'PASS'; exit = 0; case = 'enemy-ring' },
+        # #248c 新场景：seal 三式（绿/红/收据缺口）、注入变体边界、轴4 无 OFF 臂
+        @{ name = 'seal-green'; expect = 'PASS'; exit = 0; case = 'enemy-ring' },
+        @{ name = 'seal-red'; expect = 'FAIL'; exit = 1; case = 'enemy-ring' },
+        @{ name = 'seal-receive-gap'; expect = 'PARTIAL'; exit = 2; case = 'enemy-ring' },
+        @{ name = 'inject-partial'; expect = 'PARTIAL'; exit = 2; case = 'enemy-ring' },
+        @{ name = 'perf-no-off'; expect = 'PARTIAL'; exit = 2; case = 'enemy-ring'; perf = $true }
     )
     $records = New-Object System.Collections.Generic.List[object]
     $failures = New-Object System.Collections.Generic.List[object]
@@ -1566,7 +2401,10 @@ function Invoke-SelfTest {
         $null = New-Item -ItemType Directory -Path $root -Force
         New-SyntheticScenario $root $scenario.name
         $childOut = Join-Path $OutDir ('out-' + $scenario.name)
-        $null = & $PW -NoProfile -File $PSCommandPath -Case $scenario.case -Count 8 -HostRun (Join-Path $root 'A') -ClientRun (Join-Path $root 'B') -Out $childOut
+        $childArgs = @('-NoProfile', '-File', $PSCommandPath, '-Case', $scenario.case, '-Count', '8',
+            '-HostRun', (Join-Path $root 'A'), '-ClientRun', (Join-Path $root 'B'), '-Out', $childOut)
+        if ($scenario.perf) { $childArgs += @('-PerformanceRun', (Join-Path $root 'perf')) }
+        $null = & $PW @childArgs
         $exitCode = $LASTEXITCODE
         $status = $null
         $partial = $null
