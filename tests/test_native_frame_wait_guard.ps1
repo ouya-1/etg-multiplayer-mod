@@ -30,8 +30,6 @@ $expected = @{
     'FourPlayerEnemyTeleportScenario.cs' = 2
     'FourPlayerEnvironmentScenario.cs' = 1
     'FourPlayerHudScenario.cs' = 2
-    'FourPlayerLobbyPresentationScenario.cs' = 1
-    'FourPlayerLobbyReliabilityScenario.cs' = 1
     'FourPlayerLobbyReturnScenario.cs' = 1
     'FourPlayerMenuScenario.cs' = 1
     'FourPlayerMeshesScenario.cs' = 2
@@ -56,7 +54,7 @@ foreach ($file in Get-ChildItem -LiteralPath $tests -Filter '*.cs' -File) {
     Check ($hits -eq $expected[$file.Name]) ("raw WaitForEndOfFrame count " + $file.Name)
     $total += $hits
 }
-Check ($total -eq 21) 'raw WaitForEndOfFrame total is 19 pump + ReportedIssues + helper'
+Check ($total -eq 19) 'raw WaitForEndOfFrame total is 17 pump + ReportedIssues + helper'
 $fps = Read-Text (Join-Path $tests 'FourPlayerScenario.cs')
 $intercept = $fps.IndexOf('next is WaitForEndOfFrame')
 $push = $fps.IndexOf('IEnumerator nested = next as IEnumerator;')
@@ -64,6 +62,11 @@ Check ($intercept -ge 0 -and $push -gt $intercept) 'pump intercept precedes nest
 $rip = Read-Text (Join-Path $tests 'ReportedIssuesProbe.cs')
 Check ($rip.IndexOf('next is WaitForEndOfFrame') -ge 0 -and
     $rip.IndexOf('next is WaitForEndOfFrame') -lt $rip.IndexOf('yield return next;')) 'reported-issues intercept precedes yield'
+foreach ($capture in @('FourPlayerLobbyPresentationScenario.cs','FourPlayerLobbyReliabilityScenario.cs')) {
+    $captureText = Read-Text (Join-Path $tests $capture)
+    Check ($captureText -match 'FourPlayerFrameWaitBound\.PresentedFrame\(' -and
+        $captureText -match 'CaptureScreenshotAsTexture\(1\)' -and $captureText -match 'frame == null') ('capture inside presented-frame waiter ' + $capture)
+}
 foreach ($stub in @('CannonbalrogSmokeTests.cs','DemonWallDeathCaptureTests.cs','MineFlayerTrailTests.cs')) {
     $path = Join-Path $tests $stub
     if (-not (Test-Path -LiteralPath $path)) { continue }

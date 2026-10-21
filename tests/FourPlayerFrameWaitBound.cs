@@ -13,6 +13,14 @@ public static class FourPlayerFrameWaitBound
     }
     public static IEnumerator PresentedFrame(MonoBehaviour host, string label, float seconds, Action<string> log, Action<string> fail)
     {
+        return PresentedFrame(host, label, seconds, log, fail, null);
+    }
+    // #241: onPresented runs inside the waiter, immediately after the real WaitForEndOfFrame completes
+    // and before the bounded wait resumes on the next Update. Capture points that must read the
+    // presented frame itself (N1a lobby surface / removal notice) pass their screenshot read here; a
+    // null texture is handled by the caller as a failed frame wait.
+    public static IEnumerator PresentedFrame(MonoBehaviour host, string label, float seconds, Action<string> log, Action<string> fail, Action onPresented)
+    {
         if (host == null)
         {
             string missing = "FRAME-WAIT-TIMEOUT label=" + label + " host=null";
@@ -21,7 +29,7 @@ public static class FourPlayerFrameWaitBound
             yield break;
         }
         PresentedFlag flag = new PresentedFlag();
-        host.StartCoroutine(WaitOneFrame(flag));
+        host.StartCoroutine(WaitOneFrame(flag, onPresented));
         float started = Time.realtimeSinceStartup;
         float deadline = started + seconds;
         while (!flag.done)
@@ -39,9 +47,10 @@ public static class FourPlayerFrameWaitBound
         if (log != null) log(message);
         if (fail != null) fail(message);
     }
-    private static IEnumerator WaitOneFrame(PresentedFlag flag)
+    private static IEnumerator WaitOneFrame(PresentedFlag flag, Action onPresented)
     {
         yield return new WaitForEndOfFrame();
+        if (onPresented != null) onPresented();
         flag.done = true;
     }
 }

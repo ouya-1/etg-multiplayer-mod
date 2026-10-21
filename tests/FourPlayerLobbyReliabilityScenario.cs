@@ -386,8 +386,16 @@ public sealed partial class FourPlayerScenario
 
     private IEnumerator CaptureRemovalNotice(dfLabel notice)
     {
-        yield return new WaitForEndOfFrame();
-        Texture2D frame = ScreenCapture.CaptureScreenshotAsTexture(1);
+        Texture2D frame = null;
+        // #241: sample the presented frame inside the waiter; see CaptureLobbyPage/helper comment.
+        yield return FourPlayerFrameWaitBound.PresentedFrame(this, "lobby-removal-notice", 2f, Log,
+            delegate(string message) { Check(false, message); },
+            delegate { frame = ScreenCapture.CaptureScreenshotAsTexture(1); });
+        if (frame == null)
+        {
+            Check(false, "removal notice frame missing after presented-frame wait");
+            yield break;
+        }
         Color32[] pixels = frame.GetPixels32();
         Rect rect = ControlScreenRect(notice);
         int glyphs = 0;

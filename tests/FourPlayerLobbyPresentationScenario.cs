@@ -205,8 +205,17 @@ public sealed partial class FourPlayerScenario
     {
         dfPanel panel = Field<dfPanel>("networkMenu");
         CheckLobbyControlLayout(panel, stage);
-        yield return new WaitForEndOfFrame();
-        Texture2D frame = ScreenCapture.CaptureScreenshotAsTexture(1);
+        Texture2D frame = null;
+        // #241: sample the presented frame inside the waiter (see helper onPresented); sampling one
+        // Update after presentation read a blank lobby surface (N1a lobby-removal-terminal pixels=0).
+        yield return FourPlayerFrameWaitBound.PresentedFrame(this, "lobby-page-" + stage, 2f, Log,
+            delegate(string message) { Check(false, message); },
+            delegate { frame = ScreenCapture.CaptureScreenshotAsTexture(1); });
+        if (frame == null)
+        {
+            Check(false, "lobby page frame missing after presented-frame wait: " + stage);
+            yield break;
+        }
         CheckLobbyFrameResolution(frame, stage);
         Color32[] pixels = frame.GetPixels32();
         int surfacePixels = 0;
