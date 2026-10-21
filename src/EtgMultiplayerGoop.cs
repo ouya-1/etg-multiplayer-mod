@@ -62,10 +62,6 @@ namespace EtgMultiplayer
         // The unresolved window is bounded; the cut only needs its lowest member,
         // so dropping a high id keeps the cut conservative (a wider replay).
         private const int GoopUnresolvedCapacity = 512;
-        // P0-1: the shortest interval between two FRESH baseline snapshots cut for the same
-        // peer (see Peer.goopFreshBaselineAt).  Long enough for a bulk snapshot to arrive and
-        // begin draining, short enough that a genuinely stuck peer still recovers promptly.
-        private const float GoopFreshBaselineRepeatSeconds = 2f;
         private long goopFreshBaselineThrottled;
         private long goopFreshBaselineInFlight;
 
@@ -1277,6 +1273,13 @@ namespace EtgMultiplayer
                 return;
             }
             goopRequestsReceived++;
+            // W19 (#253): a snapshot this peer's transfer slot cannot take is the ONLY reason to
+            // skip a fresh cut - the old wall-clock window re-cut the whole snapshot on every
+            // repair request; the transfer tracker now says whether a cut would actually land.
+            bool canOpen = CanOpenBaselineTransfers(connection);
+            // S11 (#253): one fixed-length integer line per request so the stall -> request -> cut
+            // sequence can be checked from the log alone (and so #256 can move this policy later).
+            LogBoth("Goop request: cut=" + cut + " want=" + want + " inFlight=" + (canOpen ? 0 : 1) + " floor=" + floor);
             // The band starts where this peer's cut is *now*: the settle path below hands back exactly
             // [cut+1, journalFirst-1] (see SendGoopSettleBand).  Making it sticky per floor was wrong in
             // two ways: the value was armed by the first request of the floor (often `cut=0` -> first=1)
@@ -1303,12 +1306,15 @@ namespace EtgMultiplayer
                 // arriving with the bit, ~34 snapshots of 26 chunks, each re-queueing 4077 cells and
                 // ~90 datagrams at every peer).  Inside the window the transfer already in flight is
                 // the answer, and the request still gets its replay below.
-                float nowBaseline = Time.unscaledTime;
-                if (nowBaseline - connection.goopFreshBaselineAt < GoopFreshBaselineRepeatSeconds)
+                if (!canOpen)
+                {
+                    // The peer's slot already holds a transfer: that transfer IS this request's answer.
                     goopFreshBaselineThrottled++;
+                    goopFreshBaselineInFlight++;
+                }
                 else if (goopLens != null && goopLens.supported)
                 {
-                    connection.goopFreshBaselineAt = nowBaseline;
+                    connection.goopFreshBaselineAt = Time.unscaledTime;
                     SendGoopBaseline(connection);
                 }
                 else goopBaselineRequestsUnserved++;
@@ -1333,13 +1339,13 @@ namespace EtgMultiplayer
                     // new baseline each time is the storm (id 658 -> 671+, each 46 chunks /
                     // 31896 cells re-queued at the receiver).  Inside the window the request is
                     // acknowledged by the in-flight transfer instead of a new one.
-                    float nowSnapshot = Time.unscaledTime;
-                    if (nowSnapshot - connection.goopFreshBaselineAt < GoopFreshBaselineRepeatSeconds)
+                    if (!canOpen)
                     {
                         goopFreshBaselineThrottled++;
+                        goopFreshBaselineInFlight++;
                         return;
                     }
-                    connection.goopFreshBaselineAt = nowSnapshot;
+                    connection.goopFreshBaselineAt = Time.unscaledTime;
                     LogBoth("Goop cut " + cut + " is below the journal (first=" + goopJournal[0].opId
                         + "): fresh baseline sent to slot " + connection.assignedSlot);
                     SendGoopBaseline(connection, true);
@@ -1347,8 +1353,8 @@ namespace EtgMultiplayer
                     // journal has already evicted, but the receiver's own covered prefix cannot
                     // move past an id it never applied: `GoopCut()` is the contiguous applied
                     // prefix, so a single evicted id pins it below the journal for the rest of the
-                    // floor - every later repair then has to be another full snapshot, throttled
-                    // to one per GoopFreshBaselineRepeatSeconds (measured on the boss floor:
+                    // floor - every later repair then has to be another full snapshot, coalesced into
+                    // the transfer already in flight (measured on the boss floor:
                     // `cut=1` for the whole fight, `uc27`, `fbt18`, 17 snapshots, and the receiver
                     // holding 432 of 956 ops).  The band is settled explicitly here, in the op
                     // channel, next to the snapshot that covers it, so the receiver can follow the
