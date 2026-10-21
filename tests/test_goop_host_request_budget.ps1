@@ -31,7 +31,7 @@
 param(
     [string]$SourceRoot = '',
     [string]$Out = '',
-    [ValidateSet('', 'handler-cut', 'defs-rebuild', 'prepare-recheck', 'journal-guard', 'proactive-pending', 'requester-identity', 'fresh-throttle')]
+    [ValidateSet('', 'handler-cut', 'defs-rebuild', 'prepare-recheck', 'journal-guard', 'proactive-pending', 'requester-identity', 'fresh-throttle', 'throttle-proactive-retry')]
     [string]$Mutation = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -75,6 +75,9 @@ if ($Mutation -eq 'handler-cut') {
 } elseif ($Mutation -eq 'journal-guard') {
     $mutationHits = ([regex]::Matches($baseline, [regex]::Escape('GoopBaselineCutJournalCovers(goopCutOpCut)'))).Count
     $baseline = $baseline.Replace('if (!GoopBaselineCutJournalCovers(goopCutOpCut))', 'if (false)')
+} elseif ($Mutation -eq 'throttle-proactive-retry') {
+    $mutationHits = ([regex]::Matches($baseline, [regex]::Escape('if (slot == 0) goopProactiveCutPending = false;'))).Count
+    $baseline = $baseline.Replace('if (slot == 0) goopProactiveCutPending = false;', '')
 } elseif ($Mutation -eq 'fresh-throttle') {
     $mutationHits = ([regex]::Matches($baseline, [regex]::Escape('            if (now - goopBaselineServedAt < GoopBaselineServedWindowSeconds)'))).Count
     $baseline = $baseline.Replace('            if (now - goopBaselineServedAt < GoopBaselineServedWindowSeconds)', '                if (now - goopBaselineServedAt < GoopBaselineServedWindowSeconds)')
@@ -162,14 +165,17 @@ Check-Body $cutTick 'GoopCutStarvationMs' 'cut-starvation-grant'
 Check ([bool]$cutSelect) 'cut-select-found'
 Check-Body $cutSelect 'goopProactiveCutPending' 'cut-select-proactive'
 Check-Body $startJob 'if (!fresh)' 'cut-select-fresh-branch'
-Check ($startJob.Contains('                if (goopBaselineLastDatagrams.Count > 0')) 'cut-select-cache-inside-fresh'
-Check ($startJob.Contains('            if (now - goopBaselineServedAt < GoopBaselineServedWindowSeconds)')) 'cut-select-throttle-all'
-Check (-not $startJob.Contains('                if (now - goopBaselineServedAt < GoopBaselineServedWindowSeconds)')) 'cut-select-throttle-not-in-fresh'
-$throttleAt = $startJob.IndexOf('            if (now - goopBaselineServedAt')
-$servedAt = $startJob.IndexOf('            goopBaselineServedAt = now;')
+Check ($null -ne $startJob) 'cut-start-job-found'
+Check ($null -ne $startJob -and $startJob.Contains('                if (goopBaselineLastDatagrams.Count > 0')) 'cut-select-cache-inside-fresh'
+Check ($null -ne $startJob -and $startJob.Contains('            if (now - goopBaselineServedAt < GoopBaselineServedWindowSeconds)')) 'cut-select-throttle-all'
+Check ($null -ne $startJob -and -not $startJob.Contains('                if (now - goopBaselineServedAt < GoopBaselineServedWindowSeconds)')) 'cut-select-throttle-not-in-fresh'
+$throttleAt = if ($null -ne $startJob) { $startJob.IndexOf('            if (now - goopBaselineServedAt') } else { -1 }
+$servedAt = if ($null -ne $startJob) { $startJob.IndexOf('            goopBaselineServedAt = now;') } else { -1 }
 Check ($throttleAt -ge 0 -and $servedAt -gt $throttleAt) 'cut-select-throttle-before-served'
+Check ($null -ne $startJob -and $startJob.Contains('if (slot == 0) goopProactiveCutPending = false;')) 'cut-throttle-proactive-drop'
 Check-Body $cutSelect 'CanOpenBaselineTransfers(' 'cut-select-canopen-recheck'
 Check-Body $cutSelect 'goopHostRequestDeferred' 'cut-select-canopen-defer'
+Check ($null -ne $cutSelect -and $cutSelect -match '(?s)if \(!CanOpenBaselineTransfers\(null\)\).*?goopProactiveCutPending = false;.*?goopHostRequestDeferred\+\+') 'cut-select-proactive-canopen-drop'
 
 # ---- E. S1 Collect ----
 Check ([bool]$cutCollect) 'cut-collect-found'
@@ -240,6 +246,7 @@ Check-Body $clearJobs 'goopReplayJobValid = null;' 'clear-jobs-replay-valid'
 Check-Body $clearJobs 'goopReplayJobIndex = 0;' 'clear-jobs-replay-index'
 Check-Body $clearJobs 'goopSettleJobActive = false;' 'clear-jobs-settle-active'
 Check-Body $clearJobs 'goopSettleJobSent = 0;' 'clear-jobs-settle-sent'
+Check-Body $clearJobs 'goopResendQueue.Clear();' 'clear-jobs-queue'
 Check-Body $startReplay 'goopReplayJobPeer = work.peer;' 'resend-replay-job-peer'
 Check-Body $startReplay 'goopReplayJobIncarnation = work.incarnation;' 'resend-replay-job-incarnation'
 Check-Body $startSettle 'goopSettleJobPeer = work.peer;' 'resend-settle-job-peer'

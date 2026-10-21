@@ -673,7 +673,14 @@ namespace EtgMultiplayer
                     goopHostRequestFloorDrops++;
                     return false;
                 }
-                if (!CanOpenBaselineTransfers(null)) { goopHostRequestDeferred++; return false; }
+                if (!CanOpenBaselineTransfers(null))
+                {
+                    // #256 v2 review P1b: same per-offer rule as the throttle; otherwise :hbu would
+                    // climb every frame while the offer stays pending.
+                    goopProactiveCutPending = false;
+                    goopHostRequestDeferred++;
+                    return false;
+                }
                 StartGoopCutJob(0, null, true);
                 if (goopCutStage != GoopCutStageIdle)
                 {
@@ -715,6 +722,10 @@ namespace EtgMultiplayer
             if (now - goopBaselineServedAt < GoopBaselineServedWindowSeconds)
             {
                 goopFreshBaselineThrottled++;
+                // #256 v2 review P1b: slot 0 is the proactive offer, which has no HostRequestSlot to
+                // consume.  Dropping it here matches the pre-refactor single attempt: one :fbt per
+                // offer, and the next offer is 30s away - never a retry on the next frame.
+                if (slot == 0) goopProactiveCutPending = false;
                 ConsumeGoopHostRequest(slot, true, false, false);
                 return;
             }

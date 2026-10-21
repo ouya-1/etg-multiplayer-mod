@@ -1682,6 +1682,9 @@ namespace EtgMultiplayer
             goopSettleJobSent = 0;
             goopSettleJobSpan = 0UL;
             goopSettleJobJournalFirst = 0UL;
+            // #256 v2 review P2: clear the queue too, so the direct ClearGoopBaselineSender path
+            // (Session/Mod teardown) cannot leave queued old-floor datagrams behind.
+            goopResendQueue.Clear();
         }
 
         private void TickGoopResend()

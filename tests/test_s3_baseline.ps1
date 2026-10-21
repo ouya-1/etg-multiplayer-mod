@@ -314,7 +314,8 @@ if (-not $Prefix) {
         'goopReplayJobIncarnation',
         'goopSettleJobPeer',
         'goopSettleJobIncarnation',
-        'goopReplayJobValid'
+        'goopReplayJobValid',
+        'goopResendQueue'
     )
     $cutSource = @{}
     foreach ($name in $cutNames) {
@@ -393,7 +394,8 @@ if (-not $Prefix) {
         @{ label = 'goopReplayJobIncarnation'; text = $text_goopReplayJobIncarnation; name = 'goopReplayJobIncarnation' },
         @{ label = 'goopSettleJobPeer'; text = $text_goopSettleJobPeer; name = 'goopSettleJobPeer' },
         @{ label = 'goopSettleJobIncarnation'; text = $text_goopSettleJobIncarnation; name = 'goopSettleJobIncarnation' },
-        @{ label = 'goopReplayJobValid'; text = $text_goopReplayJobValid; name = 'goopReplayJobValid' }
+        @{ label = 'goopReplayJobValid'; text = $text_goopReplayJobValid; name = 'goopReplayJobValid' },
+        @{ label = 'goopResendQueue'; text = $text_goopResendQueue; name = 'goopResendQueue' }
     )
     foreach ($entry in $cutMethods) {
         [void]$builder.AppendLine((Get-One $entry.label $entry.text ([string]::Format($methodPattern, $entry.name))))
