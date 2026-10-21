@@ -1598,6 +1598,8 @@ namespace EtgMultiplayer
             goopRepairStalls = 0;
             goopRepairLastCut = 0u;
             goopRepairStallAt = -1f;
+            goopRepairStallLogged = false;
+            goopRepairWaitLogged = false;
             goopRepairReason = "";
             // P0-1: the baseline-request throttle is per floor/generation, like the rest.
             goopBaselineRequested = false;
@@ -1831,6 +1833,9 @@ namespace EtgMultiplayer
         private int goopRepairNoProgress;
         private int goopRepairSnapshotWait;
         private float goopRepairStallAt = -1f;
+        // C11 (momus): the stall diagnostics used to print every repair tick (10250 lines in R1).
+        // Only the *edges* are logged now; :stl/:rescal/:s2w keep their counter semantics.
+        private bool goopRepairStallLogged, goopRepairWaitLogged;
         private long goopRepairStallEvents, goopRepairAskMax, goopRepairAskCapped, goopRepairWaits;
         private long goopRepairEscalations, goopRepairStallToAskMaxMs, goopRepairBaselineAckWhileBusy;
         private long goopExpiredDistinctIds;
@@ -2089,7 +2094,12 @@ namespace EtgMultiplayer
             }
             goopRepairAskCapped = capped;
             if (goopUnresolvedOpIds.Count > 0 && cut == goopRepairLastCut) goopRepairStalls++;
-            else goopRepairStalls = 0;
+            else
+            {
+                goopRepairStalls = 0;
+                goopRepairStallLogged = false;
+                goopRepairWaitLogged = false;
+            }
             goopRepairLastCut = cut;
             bool escalate = goopRepairNoProgress >= GoopRepairNoProgressLimit
                 || (goopUnresolvedOpIds.Count > 0 && capped >= goopUnresolvedOpIds.Count)
@@ -2104,10 +2114,14 @@ namespace EtgMultiplayer
                 {
                     goopRepairStallEvents++;
                     goopRepairStallAt = now;
-                    LogBoth("Goop replay stalled at cut=" + cut + " for " + goopRepairStalls
-                        + " attempts (unresolved=" + goopUnresolvedOpIds.Count
-                        + " expected=" + goopNextExpectedOpId
-                        + "): asking for the host's real cells instead");
+                    if (!goopRepairStallLogged)
+                    {
+                        goopRepairStallLogged = true;
+                        LogBoth("Goop replay stalled at cut=" + cut + " for " + goopRepairStalls
+                            + " attempts (unresolved=" + goopUnresolvedOpIds.Count
+                            + " expected=" + goopNextExpectedOpId
+                            + "): asking for the host's real cells instead");
+                    }
                 }
                 goopRepairPending = true;
                 goopRepairNextAt = now;      // same tick: the baseline-only request goes out here
@@ -2118,9 +2132,10 @@ namespace EtgMultiplayer
                     SendWorldPacket(GoopWire.BuildRequest((ushort)myFloor, cut, wantEscalated, ProtocolRevision), manualPeer);
                     // C10: the escalation ask is the evidence a stall line is paired with; the normal
                     // replay path has its own line but this branch used to send silently.
+                    goopRepairWaitLogged = false;
                     LogBoth("Goop repair escalate (stall): cut=" + cut + " expected=" + goopNextExpectedOpId
                         + " unresolved=" + goopUnresolvedOpIds.Count + " want=" + wantEscalated
-                        + " stall=" + stallEvent);
+                        + " stall=" + (stallEvent ? 1 : 0));
                     if (stallEvent)
                     {
                         long stallMs = (long)((now - goopRepairStallAt) * 1000f);
@@ -2130,8 +2145,12 @@ namespace EtgMultiplayer
                 else
                 {
                     goopRepairWaits++;
-                    LogBoth("Goop repair escalate (stall): cut=" + cut + " expected=" + goopNextExpectedOpId
-                        + " unresolved=" + goopUnresolvedOpIds.Count + " wait=1 stall=" + stallEvent);
+                    if (!goopRepairWaitLogged)
+                    {
+                        goopRepairWaitLogged = true;
+                        LogBoth("Goop repair escalate (stall): cut=" + cut + " expected=" + goopNextExpectedOpId
+                            + " unresolved=" + goopUnresolvedOpIds.Count + " wait=1 stall=" + (stallEvent ? 1 : 0));
+                    }
                 }
                 return;
             }
