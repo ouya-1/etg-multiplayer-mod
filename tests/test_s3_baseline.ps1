@@ -183,6 +183,9 @@ $postFixMethods = @(
     @{ label = 'AbandonGoopBaselineAssembly';       text = $baseline; name = 'AbandonGoopBaselineAssembly' },
     @{ label = 'MarkGoopBaselineVerified';          text = $baseline; name = 'MarkGoopBaselineVerified' },
     @{ label = 'PruneSentBaselineAggregates';       text = $baseline; name = 'PruneSentBaselineAggregates' },
+    # R5: one-time bounded warm-up in the loading/pending window.
+    @{ label = 'TryGoopBaselineWarmUp';          text = $baseline; name = 'TryGoopBaselineWarmUp' },
+    @{ label = 'GoopBaselineWarmupManager';      text = $baseline; name = 'GoopBaselineWarmupManager' },
     @{ label = 'ReleaseSentBaselineAggregate';      text = $baseline; name = 'ReleaseSentBaselineAggregate' },
     # R1 (plan 4.3/4.5): the staged commit/install state machine.
     @{ label = 'GoopBaselineResetCommit';           text = $baseline; name = 'GoopBaselineResetCommit' },

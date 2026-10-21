@@ -257,6 +257,14 @@ namespace EtgMultiplayer
         private long goopBaselineClaimAcceptedRemoved;
         private long goopBaselineClaimRemovalsLogged;
         private bool goopBaselineClaimRemovalCapExceeded;
+        // R5: the first install of a process pays the JIT cost of Commit conversion and the
+        // adapter restore path in a normal gameplay frame (N2: claim1 frame 6997, 6.11 ms with
+        // batches=0).  Warm those paths once in the earliest loading/pending-start window.
+        // The conversions need no manager and only run once; the empty restore batch needs a
+        // manager and is retried on each loading/pending frame until one is available.
+        private bool goopBaselineWarmupConversionsDone;
+        private bool goopBaselineWarmupAttempted;
+        private bool goopBaselineWarmupDone;
         private long goopBaselineClaimUnexplained;
         private long goopBaselineClaimTicks;
         private float goopBaselineClaimFirstWriteAt;
@@ -1575,9 +1583,22 @@ namespace EtgMultiplayer
         private void TickGoopBaselineInstall()
         {
             if (goopBaselineClaimRefused) return;
+            // R5: bounded warm-up while the client is loading a floor / pending a start.  It is
+            // outside the install timing below and never runs in normal gameplay.  The empty
+            // restore batch retries (at most once per frame) until a manager exists; when the
+            // window closes without one, the conversions are still considered warm.
+            if (clientLoadingFloor != null || pendingStartSeen)
+            {
+                if (!goopBaselineWarmupDone) TryGoopBaselineWarmUp();
+                return;
+            }
+            if (!goopBaselineWarmupDone && goopBaselineWarmupAttempted)
+            {
+                goopBaselineWarmupDone = true;
+                LogBoth("Goop baseline warm-up done manager=false");
+            }
             if (clientGoopBaselinePhase != GoopBaselinePhaseCommitting
                 && clientGoopBaselinePhase != GoopBaselinePhaseInstalling) return;
-            if (clientLoadingFloor != null || pendingStartSeen) return;
             // P4 floor barrier on the tick path: a block cut for another floor must never be
             // installed, and Committing/Drain state dies with the assembly (plan N5 6).
             if (clientGoopBaselineId != 0 && clientGoopBaselineFloor != myFloor)
@@ -1641,6 +1662,57 @@ namespace EtgMultiplayer
             if (goopBaselineClaimTicks > goopBaselineClaimMaxTicks)
                 goopBaselineClaimMaxTicks = goopBaselineClaimTicks;
             if (goopBaselineInstallStage == GoopBaselineStageReport) GoopBaselineReportStep();
+        }
+
+        // R5: bounded one-time JIT warm-up for the paths the first install touches cold.  It
+        // performs no native write: the empty restore batch only exercises the method body, the
+        // map read is a read, and the two conversions use dummy records.
+        private void TryGoopBaselineWarmUp()
+        {
+            if (goopBaselineWarmupDone) return;
+            goopBaselineWarmupAttempted = true;
+            if (!goopBaselineWarmupConversionsDone)
+            {
+                goopBaselineWarmupConversionsDone = true;
+                GoopCellRecord warmWire = new GoopCellRecord();
+                GoopNativeCell warmNative;
+                GoopWireCellToNative(warmWire, out warmNative);
+                GoopNativeLightToWire(new GoopNativeLightCell(), 0);
+            }
+            DeadlyDeadlyGoopManager manager = GoopBaselineWarmupManager();
+            if (manager == null) return;
+            GoopNativeCells(manager);
+            // sweepExtras must stay false: with authoritative=false/keep=null a true flag would
+            // make the adapter treat every resident cell as an extra and remove it (N2 review P1).
+            GoopNativeRestoreBatch(manager, new List<IntVector2>(), new List<GoopNativeCell>(),
+                false, 0, 0, null, false);
+            goopBaselineWarmupDone = true;
+            LogBoth("Goop baseline warm-up done manager=true");
+        }
+
+        // Any usable native manager is enough to warm the read/restore paths; the earliest
+        // loading window may have none (then only the reflection/conversion part is warmed).
+        private DeadlyDeadlyGoopManager GoopBaselineWarmupManager()
+        {
+            if (goopBaselineClaimManagers != null)
+            {
+                for (int i = 0; i < goopBaselineClaimManagers.Length; i++)
+                {
+                    DeadlyDeadlyGoopManager candidate = goopBaselineClaimManagers[i];
+                    if (candidate != null && candidate.goopDefinition != null) return candidate;
+                }
+            }
+            // Same path the first real write uses: resolve each definition's manager; a null just
+            // means the manager does not exist yet and the next loading frame retries.
+            for (int i = 0; i < goopDefinitions.Count; i++)
+            {
+                GoopDefinition definition = goopDefinitions[i];
+                if (definition == null) continue;
+                DeadlyDeadlyGoopManager manager =
+                    DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(definition);
+                if (manager != null) return manager;
+            }
+            return null;
         }
 
         private void GoopBaselineResetCommit()

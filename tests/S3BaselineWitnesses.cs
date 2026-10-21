@@ -81,6 +81,9 @@ namespace EtgMultiplayer
         // sweep-budget case uses to make one remove unit cost a known number of ms.
         private Action removeObserver;
         private int goopNativeRestoreBatches, goopNativeCollectCalls, goopNativeRemoveCalls, goopNativeMapCalls;
+        // R5: counts restore calls that take the authoritative+sweepExtras branch (the only one
+        // that can remove world cells).  The warm-up empty batch must never enter it.
+        private int goopNativeSweepBatches;
 
         private void LogBoth(string text) { }
         // R1 (A3): counts per-cell fingerprint work; the per-claim definition cache must keep
@@ -110,6 +113,7 @@ namespace EtgMultiplayer
             HashSet<IntVector2> unique = new HashSet<IntVector2>(positions);
             if (authoritative && sweepExtras && !manager.partialWriteOnce)
             {
+                goopNativeSweepBatches++;
                 List<IntVector2> remove = new List<IntVector2>();
                 foreach (IntVector2 cell in manager.Cells.Keys)
                     if (!unique.Contains(cell) && (keep == null || !keep.Contains(cell))) remove.Add(cell);
@@ -1097,6 +1101,75 @@ namespace EtgMultiplayer
             return first && withheld && replaced;
         }
 
+        // R5: the one-time warm-up runs in the earliest loading/pending-start window, never in a
+        // normal gameplay tick, only once, and it must not change claim/queue/world state.
+        internal static bool WarmupContract()
+        {
+            EtgMultiplayerPlugin cold = Client(true);
+            cold.TickGoopBaselineInstall();
+            bool coldNoWarm = !cold.goopBaselineWarmupDone && !cold.goopBaselineWarmupAttempted;
+            cold.pendingStartSeen = true;
+            int residentBefore = Resident();
+            int cellsBefore = 0;
+            foreach (DeadlyDeadlyGoopManager manager in DeadlyDeadlyGoopManager.Managers.Values)
+                cellsBefore += manager.Cells.Count;
+            int mapCallsBefore = cold.goopNativeMapCalls;
+            int restoreBefore = cold.goopNativeRestoreBatches;
+            int sweepBefore = cold.goopNativeSweepBatches;
+            int removeBefore = cold.goopNativeRemoveCalls;
+            cold.TickGoopBaselineInstall();
+            bool warmed = cold.goopBaselineWarmupDone && cold.goopBaselineWarmupConversionsDone
+                && cold.goopNativeMapCalls > mapCallsBefore
+                && cold.goopNativeRestoreBatches == restoreBefore + 1;
+            int cellsAfter = 0;
+            foreach (DeadlyDeadlyGoopManager manager in DeadlyDeadlyGoopManager.Managers.Values)
+                cellsAfter += manager.Cells.Count;
+            bool noState = cold.goopBaselineClaimWanted == 0 && cold.GoopInstallQueued == 0
+                && Resident() == residentBefore && cellsAfter == cellsBefore
+                && cold.sent.Count == 0
+                && cold.clientGoopBaselinePhase == GoopBaselinePhaseIdle
+                && cold.goopBaselineInstallStage == GoopBaselineStageIdle
+                && cold.goopNativeSweepBatches == sweepBefore
+                && cold.goopNativeRemoveCalls == removeBefore;
+            int restoreBatches = cold.goopNativeRestoreBatches;
+            cold.TickGoopBaselineInstall();
+            bool once = cold.goopNativeRestoreBatches == restoreBatches
+                && cold.goopBaselineWarmupDone;
+            cold.pendingStartSeen = false;
+            // A real claim still installs normally in gameplay (no warm-up in that tick).
+            EtgMultiplayerPlugin p = Client(true);
+            Feed(p, SnapshotCells(124, OneManagerRaster(2)), 0);
+            p.TickGoopBaselineInstall();
+            bool installWorks = p.goopBaselineApplied == 1 && !p.goopBaselineWarmupDone
+                && Resident() == 2;
+            Console.WriteLine("R5_warmup coldNoWarm={0} warmed={1} noState={2} once={3} install={4} contract={5}",
+                coldNoWarm, warmed, noState, once, installWorks,
+                (coldNoWarm && warmed && noState && once && installWorks) ? "PASS" : "FAIL");
+            return coldNoWarm && warmed && noState && once && installWorks;
+        }
+
+        // R5: no manager yet in the loading window -> conversions warm once, the empty batch is
+        // retried on later loading frames, and the window closing gives up (never retries in
+        // gameplay).  This is the floor1-early-loading case the retry flag exists for.
+        internal static bool WarmupNoManagerContract()
+        {
+            EtgMultiplayerPlugin p = Client(true);
+            DeadlyDeadlyGoopManager.Managers.Clear();
+            p.pendingStartSeen = true;
+            p.TickGoopBaselineInstall();
+            bool retrying = !p.goopBaselineWarmupDone && p.goopBaselineWarmupAttempted
+                && p.goopBaselineWarmupConversionsDone;
+            p.TickGoopBaselineInstall();
+            bool stillRetrying = !p.goopBaselineWarmupDone && p.goopNativeRestoreBatches == 0;
+            p.pendingStartSeen = false;
+            p.TickGoopBaselineInstall();
+            bool closed = p.goopBaselineWarmupDone && p.sent.Count == 0;
+            Console.WriteLine("R5_warmup_no_manager retrying={0} stillRetrying={1} closed={2} contract={3}",
+                retrying, stillRetrying, closed,
+                (retrying && stillRetrying && closed) ? "PASS" : "FAIL");
+            return retrying && stillRetrying && closed;
+        }
+
         internal static bool GcFrameContract()
         {
             EtgMultiplayerPlugin p = Client(true);
@@ -1322,6 +1395,9 @@ namespace EtgMultiplayer
             // R4 (V3): accepted-removed within the cap publishes; over the cap still refuses.
             Run("R4_accepted_removed", true, delegate { return EtgMultiplayerPlugin.RemovalCapContract(true); });
             Run("R4_removal_cap", true, delegate { return EtgMultiplayerPlugin.RemovalCapContract(false); });
+            // R5: one-time bounded JIT warm-up in the loading/pending window.
+            Run("R5_warmup", true, delegate { return EtgMultiplayerPlugin.WarmupContract(); });
+            Run("R5_warmup_no_manager", true, delegate { return EtgMultiplayerPlugin.WarmupNoManagerContract(); });
 #endif
             Console.WriteLine("WITNESSES mode={0} checks={1} harnessMismatches={2}; contract FAIL denotes a defect",
                 postfixMode ? "postfix" : "prefix", checks, mismatches);

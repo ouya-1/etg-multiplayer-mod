@@ -143,6 +143,35 @@ if ($endMatch.Success) {
     Check (-not $endMatch.Value.Contains('HashCells')) 'end-no-hashcells'
     Check ($endMatch.Value.Contains('GoopBaselineBeginCommit')) 'end-hands-commit'
 }
+$beginMatch = [regex]::Match($text, '(?ms)^        private void HandleGoopBaselineBegin\(byte\[\] packet\).*?^        \}')
+Check $beginMatch.Success 'begin-handler-found'
+if ($beginMatch.Success) { Check (-not $beginMatch.Value.Contains('WarmUp')) 'begin-no-warmup' }
+Check (-not $endMatch.Value.Contains('WarmUp')) 'end-no-warmup'
+# R5: the one-time warm-up sits before the install timing/counters (it is not an install sample).
+$tickMatch = [regex]::Match($text, '(?ms)^        private void TickGoopBaselineInstall\(\).*?^        \}')
+Check $tickMatch.Success 'tick-install-found'
+if ($tickMatch.Success) {
+    $tick = $tickMatch.Value
+    $warmPos = $tick.IndexOf('TryGoopBaselineWarmUp();')
+    $startedPos = $tick.IndexOf('float started = Time.realtimeSinceStartup;')
+    $ticksPos = $tick.IndexOf('goopBaselineInstallTicksTotal++;')
+    Check ($warmPos -ge 0) 'warmup-call'
+    Check (($warmPos -ge 0) -and ($startedPos -gt $warmPos)) 'warmup-before-timing'
+    Check (($warmPos -ge 0) -and ($ticksPos -gt $warmPos)) 'warmup-before-tick-counters'
+    Check ($text.Contains('private void TryGoopBaselineWarmUp()')) 'warmup-method'
+}
+$warmupMethod = [regex]::Match($text, '(?ms)^        private void TryGoopBaselineWarmUp\(\).*?^        \}')
+Check $warmupMethod.Success 'warmup-method-body'
+if ($warmupMethod.Success) {
+    Check ($warmupMethod.Value.Contains('null, false);')) 'warmup-empty-batch-sweep-false'
+    Check (-not $warmupMethod.Value.Contains('null, true);')) 'warmup-no-sweep-true'
+}
+$warmupManager = [regex]::Match($text, '(?ms)^        private DeadlyDeadlyGoopManager GoopBaselineWarmupManager\(\).*?^        \}')
+Check $warmupManager.Success 'warmup-manager-body'
+if ($warmupManager.Success) {
+    Check ($warmupManager.Value.Contains('GetGoopManagerForGoopType(')) 'warmup-manager-cold-path'
+    Check (-not $warmupManager.Value.Contains('GoopBaselineCutManagerList(')) 'warmup-no-host-cut-path'
+}
 Check (-not [regex]::IsMatch($text, '\.definitionFingerprint\s*=')) 'no-per-cell-fingerprint'
 Check (-not [regex]::IsMatch($text, '\.definitionName\s*=')) 'no-per-cell-definition-name'
 Check (-not [regex]::IsMatch($text, '(?m)^\s*private const byte \w*Op\w*\s*=')) 'no-opcode-const-in-baseline'
@@ -213,9 +242,9 @@ Check ($text.Contains('accepted-removed pos=')) 'accepted-removed-log'
 Check ($text.Contains('removal-cap-exceeded')) 'removal-cap-reason'
 Check ($text.Contains('RemovedCap(')) 'removed-cap-helper'
 Check (-not [regex]::IsMatch($text, 'written >= seen')) 'no-written-gate'
-Check ([regex]::IsMatch($protocol, 'Revision\s*=\s*137')) 'revision-137'
+Check ([regex]::IsMatch($protocol, 'Revision\s*=\s*138')) 'revision-138'
 
-$base = '7517214ab6f55a2d5f5962c2928e0b62d341a06e'
+$base = '0af1ae21ccd64fd42a8b70e71393eaf4bb01aaeb'
 $forbidden = @(
     'src/EtgMultiplayerGoopWire.cs',
     'src/EtgMultiplayerGoop.cs',
