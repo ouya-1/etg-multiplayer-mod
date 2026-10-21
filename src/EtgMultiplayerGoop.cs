@@ -1512,6 +1512,9 @@ namespace EtgMultiplayer
             // S8 (#253): a floor that ends with holes is *pending*, not failed - the switch happens
             // before the next floor's first tick, and a teardown (session end / lobby) is counted
             // separately so a disconnect is never reported as an unconverged floor.
+            // C10: the floor this clear ends.  The host never writes myFloor (client-only field), its
+            // floor end is hostFloorCounter - already the previous floor at this point of BeginHostFloor.
+            int checkpointFloor = hosting ? hostFloorCounter : myFloor;
             long residualUnresolved = goopUnresolvedOpIds.Count;
             if (residualUnresolved > 0)
             {
@@ -1530,15 +1533,17 @@ namespace EtgMultiplayer
                     goopRepairResidualTeardowns++;
                     LogBoth("Goop repair residual at teardown: unresolved=" + residualUnresolved
                         + " cut=" + GoopCut() + " expected=" + goopNextExpectedOpId
-                        + " floor=" + myFloor + " epoch=" + sessionEpoch);
-                    LogGoopConvergenceCheckpoint("teardown");
+                        + " floor=" + checkpointFloor + " epoch=" + sessionEpoch);
+                    LogGoopConvergenceCheckpoint("teardown", checkpointFloor);
                 }
             }
             // P1 (momus): the closing checkpoint belongs to the *floor*, not to the residual.  The
             // host never carries unresolved ids, so a checkpoint only inside the residual block made
             // acceptance 4 unpairable (host silent; client only on a holey floor).  One row per end
             // per floor end; the teardown case above has its own stage and is not paired.
-            if (sessionStarted && myFloor > 0) LogGoopConvergenceCheckpoint("floor-end");
+            // C10: myFloor is the client's own floor field (only the descriptor path writes it), so
+            // the host must use its own counter or it would never log a checkpoint at all.
+            if (sessionStarted && checkpointFloor > 0) LogGoopConvergenceCheckpoint("floor-end", checkpointFloor);
             // Close the ending epoch before anything is cleared: the counters a reader compares are
             // cumulative, so its closing stamps/applied/gap are captured here and the new epoch's
             // baseline is taken from this same instant (`:eplast` is the epoch that just ended).
@@ -1972,10 +1977,10 @@ namespace EtgMultiplayer
 
         // S7/§6.1: one fixed-length checkpoint per floor end so both ends can be aligned by
         // (floor, epoch) - the digest is the same one the periodic diag publishes.
-        private void LogGoopConvergenceCheckpoint(string stage)
+        private void LogGoopConvergenceCheckpoint(string stage, int floor)
         {
             DescribeGoopCellDigest();
-            LogBoth("Goop convergence checkpoint " + stage + " floor=" + myFloor + " epoch=" + sessionEpoch
+            LogBoth("Goop convergence checkpoint " + stage + " floor=" + floor + " epoch=" + sessionEpoch
                 + " cells=" + goopDigestCells + "/" + goopDigestSum.ToString("X8")
                 + " raw" + goopDigestRawCells + "/" + goopDigestRawSum.ToString("X8")
                 + " managers=" + goopDigestManagers + " samples=" + goopDigestSampleCount);
@@ -2111,13 +2116,23 @@ namespace EtgMultiplayer
                 {
                     goopReplayRequests++;
                     SendWorldPacket(GoopWire.BuildRequest((ushort)myFloor, cut, wantEscalated, ProtocolRevision), manualPeer);
+                    // C10: the escalation ask is the evidence a stall line is paired with; the normal
+                    // replay path has its own line but this branch used to send silently.
+                    LogBoth("Goop repair escalate (stall): cut=" + cut + " expected=" + goopNextExpectedOpId
+                        + " unresolved=" + goopUnresolvedOpIds.Count + " want=" + wantEscalated
+                        + " stall=" + stallEvent);
                     if (stallEvent)
                     {
                         long stallMs = (long)((now - goopRepairStallAt) * 1000f);
                         if (stallMs > goopRepairStallToAskMaxMs) goopRepairStallToAskMaxMs = stallMs;
                     }
                 }
-                else goopRepairWaits++;
+                else
+                {
+                    goopRepairWaits++;
+                    LogBoth("Goop repair escalate (stall): cut=" + cut + " expected=" + goopNextExpectedOpId
+                        + " unresolved=" + goopUnresolvedOpIds.Count + " wait=1 stall=" + stallEvent);
+                }
                 return;
             }
             // Replay: ask for every hole (the host answers with the ids above the cut), counting the
