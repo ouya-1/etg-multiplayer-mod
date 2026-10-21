@@ -262,7 +262,11 @@ public sealed partial class FourPlayerScenario
         Log("TRAILER-FRAMES-DIR " + folder + " fps=" + framesPerSecond);
         while (true)
         {
-            yield return new WaitForEndOfFrame();
+            // #241: started directly from :813 (GameManager.StartCoroutine), bypassing the pump;
+            // bounded here. Failure keeps the round red and stops the recorder.
+            yield return FourPlayerFrameWaitBound.PresentedFrame(this, "trailer-capture", 2f, Log,
+                delegate(string message) { Check(false, message); });
+            if (failed) yield break;
             if (capturingFrames)
             {
                 try

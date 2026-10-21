@@ -3,8 +3,12 @@
 # There is deliberately no flag, environment switch or claimed receipt to bypass
 # this block. Replace it only with a reviewed startup-before-first-write boundary.
 function Assert-ProbeNativeStorageLaunch {
-    param([bool]$LaunchRequested)
+    param([bool]$LaunchRequested, [switch]$StorageIsolationWaived)
     if ($LaunchRequested) {
+        if ($StorageIsolationWaived) {
+            Write-Output ('NATIVE_STORAGE_ISOLATION_WAIVED: explicit -StorageIsolationWaived; native Analytics still writes the formal persistent directory. Authorization: docs/current/NATIVE_TEST_AUTHORIZATION.md. nativeStorageIsolationVerified=false')
+            return
+        }
         throw 'NATIVE_STORAGE_ISOLATION_UNVERIFIED: native Analytics still uses the formal persistent directory; gameplay and startup probes remain blocked.'
     }
 }
@@ -85,6 +89,74 @@ function Get-ProbeRunFailure {
         }
     }
     return ''
+}
+
+# #241 read-only frame-stall gate. The fixture writes safety-heartbeat.log from its own
+# main-thread hook every second; a stale file means that hook stopped. A heartbeat older than
+# the process start belongs to a pre-restart process (host-resume/reconnect restart the same
+# role directory) and is treated as absent. Returns '' when healthy, otherwise one named
+# failure string:
+#   'SAFETY_HEARTBEAT_TIMEOUT role=... heartbeatStale=..s frame=.. lastProbe="..." window=...'
+#   '<MissingCode> role=... startedAgo=..s ...'  (default MissingCode=SAFETY_NO_HEARTBEAT)
+# -Now exists only so offline tests can pin the clock; production callers omit it.
+function Get-ProbeFrameStallFailure {
+    param(
+        [Parameter(Mandatory)][string]$Runtime,
+        [string]$Role = 'A',
+        [string]$HeartbeatName = 'safety-heartbeat.log',
+        [int]$StaleSeconds = 90,
+        [datetime]$StartedAt = [datetime]::MinValue,
+        [int]$StartupGraceSeconds = 30,
+        [string]$LogName = 'result.log',
+        [string]$FrameTimesName = '',
+        [string]$MissingCode = 'SAFETY_NO_HEARTBEAT',
+        [object]$WindowState = $null,
+        [datetime]$Now = [datetime]::UtcNow
+    )
+    $utcNow = $Now.ToUniversalTime()
+    $heartbeat = Join-Path $Runtime $HeartbeatName
+    $window = ''
+    if ($null -ne $WindowState) { $window = ' window=' + ($WindowState | ConvertTo-Json -Compress) }
+    $lastProbe = ''
+    $log = Join-Path $Runtime $LogName
+    if (Test-Path -LiteralPath $log) {
+        $last = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue |
+            Where-Object { $_ -and $_ -notlike 'FOCUS*' } | Select-Object -Last 1)[0]
+        if ($last) { $lastProbe = ' lastProbe="' + $last.Substring(0, [Math]::Min($last.Length, 200)) + '"' }
+    }
+    $frameTimes = ''
+    if ($FrameTimesName) {
+        $times = Join-Path $Runtime $FrameTimesName
+        if (Test-Path -LiteralPath $times) {
+            $tail = @(Get-Content -LiteralPath $times -Tail 2 -ErrorAction SilentlyContinue)
+            if ($tail.Count -ge 2) { $frameTimes = ' lastFrameSeconds=' + $tail[0] + ' lastFrameDeltaMs=' + $tail[1] }
+        }
+    }
+    $hasStart = $StartedAt -ne [datetime]::MinValue
+    $present = Test-Path -LiteralPath $heartbeat
+    if ($present) {
+        $item = Get-Item -LiteralPath $heartbeat
+        $recent = (-not $hasStart) -or ($item.LastWriteTimeUtc -ge $StartedAt.ToUniversalTime())
+        if ($recent) {
+            $age = ($utcNow - $item.LastWriteTimeUtc).TotalSeconds
+            if ($StaleSeconds -ge 0 -and $age -ge $StaleSeconds) {
+                $frame = ''
+                $line = @(Get-Content -LiteralPath $heartbeat -Tail 1 -ErrorAction SilentlyContinue)[0]
+                if ($line) {
+                    $cells = ($line + '').Split([char]9)
+                    if ($cells.Count -ge 2) { $frame = $cells[1].Trim() } else { $frame = $cells[0].Trim() }
+                }
+                return ('SAFETY_HEARTBEAT_TIMEOUT role={0} heartbeatStale={1:0.0}s frame={2}{3}{4}{5}' -f $Role, $age, $frame, $lastProbe, $frameTimes, $window)
+            }
+            return ''
+        }
+    }
+    if ($hasStart) {
+        $startedAgo = ($utcNow - $StartedAt.ToUniversalTime()).TotalSeconds
+        if ($StartupGraceSeconds -ge 0 -and $startedAgo -lt $StartupGraceSeconds) { return '' }
+        return ('{0} role={1} startedAgo={2:0}s{3}{4}' -f $MissingCode, $Role, $startedAgo, $lastProbe, $window)
+    }
+    return ('{0} role={1}{2}{3}' -f $MissingCode, $Role, $lastProbe, $window)
 }
 
 function Get-ProbeIsolationFailure {

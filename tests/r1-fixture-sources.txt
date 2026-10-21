@@ -1,5 +1,6 @@
 FourPlayerScenario.cs
 TestDesktopGuard.cs
+FourPlayerFrameWaitBound.cs
 TestDungeonSchema.cs
 TestDungeonAssets.cs
 TestDungeonFactory.cs

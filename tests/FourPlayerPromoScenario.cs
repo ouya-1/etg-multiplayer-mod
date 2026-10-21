@@ -133,7 +133,12 @@ public sealed partial class FourPlayerScenario
     {
         while (true)
         {
-            yield return new WaitForEndOfFrame();
+            // #241: this coroutine is started directly from :73, so it bypasses the FourPlayerScenario
+            // pump; the bounded wait is applied here. Failure keeps the round red (Check(false)) and
+            // stops the recorder instead of silently continuing.
+            yield return FourPlayerFrameWaitBound.PresentedFrame(this, "promo-capture", 2f, Log,
+                delegate(string message) { Check(false, message); });
+            if (failed) yield break;
             if (!promoRecording || failed || DateTime.UtcNow.Ticks < promoStartTicks
                 || Time.realtimeSinceStartup < promoNextFrame) continue;
             promoNextFrame = Time.realtimeSinceStartup + 1f / 30f;

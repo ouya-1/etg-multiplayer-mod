@@ -25,6 +25,10 @@ public static class ProbeWindowNative {
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr window, out Rect rect);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+    // #241 read-only window state (never activate, move or restore any window).
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
     public static Display[] Displays() {
         List<Display> displays = new List<Display>();
         Exception failure = null;
@@ -107,7 +111,68 @@ function Get-ProbeWindowEvidence {
         $fits = $outer.Left -ge $x -and $outer.Top -ge $y -and
             $outer.Right -le ($x + $Grid.cellWidth) -and $outer.Bottom -le ($y + $Grid.cellHeight) -and
             $client.Right -eq $Grid.clientWidth -and $client.Bottom -eq $Grid.clientHeight
-        return [pscustomobject]@{pid=$windowPid; fits=$fits; left=$outer.Left; top=$outer.Top;
+        # #241 read-only foreground/minimized/visible flags (no activation, no move).
+        $foreground = ([ProbeWindowNative]::GetForegroundWindow() -eq $handle)
+        $minimized = [ProbeWindowNative]::IsIconic($handle)
+        $visible = [ProbeWindowNative]::IsWindowVisible($handle)
+        return [pscustomobject]@{pid=$windowPid; fits=$fits; foreground=$foreground; minimized=$minimized;
+            visible=$visible; left=$outer.Left; top=$outer.Top;
             right=$outer.Right; bottom=$outer.Bottom; clientWidth=$client.Right; clientHeight=$client.Bottom}
     } finally { $null = [ProbeWindowNative]::SetThreadDpiAwarenessContext($previous) }
+}
+function Get-ProbeWindowState {
+    param($Process)
+    # Read-only. Returns $null when the process has no window (exited / hidden before boot);
+    # callers record that as-is and never activate, move or restore a window.
+    if ($null -eq $Process) { return $null }
+    try {
+        if ($Process.HasExited) { return $null }
+        $handle = $Process.MainWindowHandle
+        if ($handle -eq [IntPtr]::Zero) { return $null }
+        $previous = [ProbeWindowNative]::SetThreadDpiAwarenessContext([IntPtr]::new(-4))
+        if ($previous -eq [IntPtr]::Zero) { return $null }
+        try {
+            [uint32]$windowPid = 0
+            $null = [ProbeWindowNative]::GetWindowThreadProcessId($handle, [ref]$windowPid)
+            if ($windowPid -ne $Process.Id) { return $null }
+            $outer = New-Object ProbeWindowNative+Rect
+            $client = New-Object ProbeWindowNative+Rect
+            $outerOk = [ProbeWindowNative]::GetWindowRect($handle, [ref]$outer)
+            $clientOk = [ProbeWindowNative]::GetClientRect($handle, [ref]$client)
+            if (-not $outerOk -or -not $clientOk) { return $null }
+            return [pscustomobject]@{
+                pid=$windowPid; handle=$handle.ToInt64()
+                foreground=([ProbeWindowNative]::GetForegroundWindow() -eq $handle)
+                minimized=[ProbeWindowNative]::IsIconic($handle)
+                visible=[ProbeWindowNative]::IsWindowVisible($handle)
+                left=$outer.Left; top=$outer.Top; right=$outer.Right; bottom=$outer.Bottom
+                clientWidth=$client.Right; clientHeight=$client.Bottom
+            }
+        } finally { $null = [ProbeWindowNative]::SetThreadDpiAwarenessContext($previous) }
+    } catch { return $null }
+}
+function Write-ProbeWindowEvidence {
+    param([string]$Path, [string]$Phase, $Entries)
+    # Appends TSV rows: phase role pid handle visible minimized foreground left top right bottom
+    # clientWidth clientHeight capturedUtc. Read-only evidence; failures only warn and never block
+    # cleanup. No overlay/overlap computation is done here (ticket ask 4 occlusion is UNCOVERED).
+    try {
+        $rows = @($Entries | Where-Object { $null -ne $_ })
+        if ($rows.Count -eq 0) { $rows = @($null) }
+        $directory = Split-Path -Parent $Path
+        if ($directory -and -not (Test-Path -LiteralPath $directory)) { $null = New-Item -ItemType Directory -Path $directory -Force }
+        $header = @('phase','role','pid','handle','visible','minimized','foreground','left','top','right','bottom','clientWidth','clientHeight','capturedUtc') -join "`t"
+        if (-not (Test-Path -LiteralPath $Path)) { Set-Content -LiteralPath $Path -Value $header -Encoding UTF8 }
+        $utc = [datetime]::UtcNow.ToString('O')
+        foreach ($row in $rows) {
+            if ($null -eq $row) {
+                $line = @($Phase,'unknown','0','0','False','False','False','0','0','0','0','0','0',$utc) -join "`t"
+            } else {
+                $line = @($Phase, $row.role, $row.pid, $row.handle, $row.visible, $row.minimized,
+                    $row.foreground, $row.left, $row.top, $row.right, $row.bottom,
+                    $row.clientWidth, $row.clientHeight, $utc) -join "`t"
+            }
+            Add-Content -LiteralPath $Path -Value $line -Encoding UTF8
+        }
+    } catch { Write-Warning ('window-evidence write failed: ' + $_.Exception.Message) }
 }

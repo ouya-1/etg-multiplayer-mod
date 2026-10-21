@@ -15,6 +15,9 @@ public sealed class ReportedIssuesProbe : BaseUnityPlugin
     private StreamWriter trace;
     private EtgMultiplayerPlugin mod;
     private int checks;
+    // #241: the first verdict wins; the run tail's Finish(PASS) must not overwrite Finish(FAIL)
+    // written by a frame-wait timeout (done.txt is the probe receipt).
+    private bool finished;
     private void Awake()
     {
         output = Path.GetFullPath(Path.Combine(Paths.BepInExRootPath, ".."));
@@ -69,7 +72,16 @@ public sealed class ReportedIssuesProbe : BaseUnityPlugin
             try { more = tests.MoveNext(); }
             catch (Exception e) { Finish("FAIL " + e); yield break; }
             if (!more) break;
-            yield return tests.Current;
+            object next = tests.Current;
+            if (next is WaitForEndOfFrame)
+            {
+                // #241: this probe has its own pump; intercept so an unpresented frame fails the
+                // run with a named receipt instead of hanging (the Finish guard keeps the first verdict).
+                next = FourPlayerFrameWaitBound.PresentedFrame(this, "reported-issue", 2f, null,
+                    delegate(string message) { Finish("FAIL " + message); });
+                if (finished) yield break;
+            }
+            yield return next;
         }
         Finish("PASS " + checks + " reported-issue runtime checks");
     }
@@ -185,6 +197,8 @@ public sealed class ReportedIssuesProbe : BaseUnityPlugin
     }
     private void Finish(string result)
     {
+        if (finished) return;
+        finished = true;
         trace.WriteLine(result);
         trace.Dispose();
         File.WriteAllText(Path.Combine(output, "done.txt"), result);

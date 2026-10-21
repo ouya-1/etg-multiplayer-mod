@@ -70,13 +70,15 @@
     [double]$EffectiveCombatSeconds = 0,
     [string]$OutputDirectory = '',
     [switch]$LaunchGame,
+    # #241: named waiver for the fail-closed native storage gate (docs/current/NATIVE_TEST_AUTHORIZATION.md).
+    [switch]$StorageIsolationWaived,
     [switch]$CompileOnly
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProbeRunRules.ps1')
 # The legacy non-isolated branch launched implicitly, without -LaunchGame.
-Assert-ProbeNativeStorageLaunch -LaunchRequested (-not [bool]$CompileOnly)
+Assert-ProbeNativeStorageLaunch -LaunchRequested (-not [bool]$CompileOnly) -StorageIsolationWaived:$StorageIsolationWaived
 if ($Scenario -eq 'dungeon' -or $Isolated -or $CompileOnly) {
     & (Join-Path $PSScriptRoot 'run_r1_dungeon.ps1') -Scenario $Scenario -RoleCount $RoleCount `
         -TimeoutSeconds $TimeoutSeconds -RoomSet $RoomSet -CaseSet $CaseSet -TestLayout $TestLayout -FacilityCheck $FacilityCheck `
@@ -85,9 +87,12 @@ if ($Scenario -eq 'dungeon' -or $Isolated -or $CompileOnly) {
         -LatencyMs $LatencyMs -JitterMs $JitterMs -PacketLossPercent $PacketLossPercent `
         -DuplicatePercent $DuplicatePercent -ReconnectMode $ReconnectMode `
         -WorkloadManifest $WorkloadManifest -EffectiveCombatSeconds $EffectiveCombatSeconds `
-        -OutputDirectory $OutputDirectory -LaunchGame:$LaunchGame -CompileOnly:$CompileOnly
+        -OutputDirectory $OutputDirectory -LaunchGame:$LaunchGame -CompileOnly:$CompileOnly `
+        -StorageIsolationWaived:$StorageIsolationWaived
     exit $LASTEXITCODE
 }
+# #241 read-only window evidence (visible/minimized/foreground; never activates or moves a window).
+. (Join-Path $PSScriptRoot 'ProbeWindowLayout.ps1')
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $build = Join-Path $root 'multiplayer_mod\build'
 $managed = Join-Path $root 'EtG_Data\Managed'
@@ -501,6 +506,13 @@ try {
             Start-Sleep -Milliseconds 200
         }
         Write-Output "INITIALIZED $role"
+        # #241: window evidence after boot (read-only; zero-handle processes are recorded as zeros).
+        $windowState = Get-ProbeWindowState -Process $process
+        if ($null -eq $windowState) {
+            $windowState = [pscustomobject]@{role=$role; pid=$process.Id; handle=0; visible=$false; minimized=$false;
+                foreground=$false; left=0; top=0; right=0; bottom=0; clientWidth=0; clientHeight=0}
+        } else { $windowState | Add-Member -NotePropertyName role -NotePropertyValue $role -Force }
+        Write-ProbeWindowEvidence -Path (Join-Path $run 'window-evidence.tsv') -Phase 'initialized' -Entries @($windowState)
         if ($role -eq 'A') {
             $readyDeadline = (Get-Date).AddSeconds(15)
             $ready = $null
@@ -724,6 +736,29 @@ try {
                     Write-Output ("FOUR-PLAYER-SESSION-EVIDENCE role=" + $role + " lines=" + $tailLines.Count + " file=player.log")
                     foreach ($evidence in $tailLines) { Write-Output ("  EVIDENCE " + $evidence) }
                 }
+            }
+        }
+        # #241: the fixture writes safety-heartbeat.log from its own LateUpdate every second. A stale
+        # heartbeat means the main thread stopped; name it before the whole-scenario deadline. Roles
+        # deliberately killed for host-resume/reconnect are skipped (same predicates as the report loop).
+        foreach ($role in $roles) {
+            $ownedProcess = $processes[$role]
+            if ($null -eq $ownedProcess) { continue }
+            if (($role -eq 'A' -or $role -eq 'C') -and $hostResumeKilled -and -not $hostResumeRestarted) { continue }
+            if ($role -eq 'C' -and $reconnectKilled -and -not $reconnectRestarted) { continue }
+            $ownedProcess.Refresh()
+            if ($ownedProcess.HasExited) { continue }
+            $windowState = Get-ProbeWindowState -Process $ownedProcess
+            if ($null -eq $windowState) {
+                $windowState = [pscustomobject]@{role=$role; pid=$ownedProcess.Id; handle=0; visible=$false; minimized=$false;
+                    foreground=$false; left=0; top=0; right=0; bottom=0; clientWidth=0; clientHeight=0}
+            } else { $windowState | Add-Member -NotePropertyName role -NotePropertyValue $role -Force }
+            $stall = Get-ProbeFrameStallFailure -Runtime (Join-Path $run $role) -Role $role `
+                -HeartbeatName 'safety-heartbeat.log' -StaleSeconds 90 -StartedAt $ownedProcess.StartTime `
+                -StartupGraceSeconds 120 -LogName 'result.log' -WindowState $windowState
+            if ($stall) {
+                Write-ProbeWindowEvidence -Path (Join-Path $run 'window-evidence.tsv') -Phase 'stall' -Entries @($windowState)
+                throw ($stall + ' run=' + $run)
             }
         }
         foreach ($sample in @($samples | Where-Object { $_.Responding -eq $false })) {
@@ -4425,6 +4460,17 @@ finally {
         }
         [IO.File]::WriteAllLines($accountingPath, $accountingLines)
         Write-Output ("GATE-ACCOUNTING file=$accountingPath rows=$($gateAccounting.Count) (yellow/accounting readings; they never change a red/green verdict)")
+    }
+    # #241: final window evidence before the owned processes are killed (write failure never blocks cleanup).
+    foreach ($role in $roles) {
+        $ownedProcess = $processes[$role]
+        if ($null -eq $ownedProcess) { continue }
+        $windowState = Get-ProbeWindowState -Process $ownedProcess
+        if ($null -eq $windowState) {
+            $windowState = [pscustomobject]@{role=$role; pid=$ownedProcess.Id; handle=0; visible=$false; minimized=$false;
+                foreground=$false; left=0; top=0; right=0; bottom=0; clientWidth=0; clientHeight=0}
+        } else { $windowState | Add-Member -NotePropertyName role -NotePropertyValue $role -Force }
+        Write-ProbeWindowEvidence -Path (Join-Path $run 'window-evidence.tsv') -Phase 'final' -Entries @($windowState)
     }
     foreach ($process in $processes.Values) {
         if (-not $process.HasExited) {

@@ -318,6 +318,14 @@ public sealed partial class FourPlayerScenario : BaseUnityPlugin
                     if (disposable != null) disposable.Dispose();
                     continue;
                 }
+                // #241: every fixture coroutine yields through this pump, so one interception here
+                // bounds all of their presented-frame waits. The helper is pushed onto the same stack
+                // (below), so a timeout throws from MoveNext (:311) into the existing catch (:314):
+                // Check(false) + break, and the tail still writes RESULT/result.ok and quits.
+                if (next is WaitForEndOfFrame)
+                    next = FourPlayerFrameWaitBound.PresentedFrame(this,
+                        "presented-frame " + (lastStage ?? "unknown"), 2f, Log,
+                        delegate(string message) { throw new InvalidOperationException(message); });
                 IEnumerator nested = next as IEnumerator;
                 if (nested != null) routines.Push(nested);
                 else yield return next;
@@ -688,12 +696,18 @@ public sealed partial class FourPlayerScenario : BaseUnityPlugin
     private bool visualIntroOnly;
     private float nextVisualAt;
     private int visualShots;
+    // #241: last marked stage, used in the bounded-frame failure label (pump interception).
+    private string lastStage;
 
     // 周期性可视证据：只写图 + 记一行日志，**不做任何产品断言**（加载/过场时的空白帧是合法的，
     // 不能像 `Capture()` 那样把"帧是空白的"记成产品失败）。
     private IEnumerator VisualShot(int index)
     {
-        yield return new WaitForEndOfFrame();
+        // #241: this coroutine is yielded straight to Unity by the pump (:304), so it bypasses the
+        // pump interception and is replaced here. Failure is a harness failure: Check(false) makes
+        // the round red without killing the coroutine chain.
+        yield return FourPlayerFrameWaitBound.PresentedFrame(this, "visual-shot", 2f, Log,
+            delegate(string message) { Check(false, message); });
         string path = Path.Combine(directory, "visual-" + index.ToString("00") + "-f" + Time.frameCount + ".png");
         UnityEngine.ScreenCapture.CaptureScreenshot(path, 1);
         // **不等待文件**：Unity 在帧末异步落盘；等待会阻塞夹具的驱动循环（实测把计时敏感的 announce 轮拖崩，
@@ -974,6 +988,7 @@ public sealed partial class FourPlayerScenario : BaseUnityPlugin
 
     private void Mark(string stage)
     {
+        lastStage = stage;
         File.WriteAllText(Path.Combine(directory, stage + ".ok"), DateTime.UtcNow.ToString("O"));
         Log("STAGE " + stage);
     }

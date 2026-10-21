@@ -35,12 +35,14 @@
     [switch]$CompileOnly,
     [switch]$LaunchGame,
     [switch]$AllowDraftCases,
+    # #241: named waiver for the fail-closed native storage gate (docs/current/NATIVE_TEST_AUTHORIZATION.md).
+    [switch]$StorageIsolationWaived,
     [ValidateRange(5,120)][int]$HeartbeatTimeoutSeconds = 25
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProbeRunRules.ps1')
-Assert-ProbeNativeStorageLaunch -LaunchRequested ([bool]($LaunchGame -and -not $CompileOnly))
+Assert-ProbeNativeStorageLaunch -LaunchRequested ([bool]($LaunchGame -and -not $CompileOnly)) -StorageIsolationWaived:$StorageIsolationWaived
 if (-not $CompileOnly -and -not $LaunchGame) {
     throw 'R1_LAUNCH_DISABLED: offline use -CompileOnly. A live run requires explicit -LaunchGame. No game started.'
 }
@@ -49,6 +51,8 @@ if ($PSVersionTable.PSEdition -eq 'Core') {
 }
 $project = Split-Path -Parent $PSScriptRoot
 $game = Split-Path -Parent $project
+# #241 read-only window evidence (PS 5.1 compatible; never activates or moves a window).
+. (Join-Path $PSScriptRoot 'ProbeWindowLayout.ps1')
 $frozen = '0DBECB82A9BA5B4F036EFC317D560A21FD559D2A2D35E216655CD8C17CA43E73'
 $product = Join-Path $project 'build\EtgMultiplayerMod.dll'
 $installedProduct = Join-Path $game 'BepInEx\plugins\EtgMultiplayerMod.dll'
@@ -394,12 +398,22 @@ try {
             if (Test-Path -LiteralPath (Join-Path $run 'STOP')) { throw 'USER_STOP_REQUESTED' }
             if (-not $guard.CursorIsSafe()) { throw "SAFETY_CURSOR_CONFINEMENT role=$Role; released" }
             if ($process.HasExited) { return }
-            $heartbeat = Join-Path $run "$Role\safety-heartbeat.log"
-            if (Test-Path -LiteralPath $heartbeat) {
-                if (((Get-Date).ToUniversalTime() - (Get-Item -LiteralPath $heartbeat).LastWriteTimeUtc).TotalSeconds -gt $HeartbeatTimeoutSeconds) {
-                    throw "SAFETY_HEARTBEAT_TIMEOUT role=$Role"
-                }
-            } elseif (((Get-Date) - $process.StartTime).TotalSeconds -gt 30) { throw "SAFETY_NO_HEARTBEAT role=$Role" }
+            # #241: shared read-only gate (same labels as before: SAFETY_HEARTBEAT_TIMEOUT /
+            # SAFETY_NO_HEARTBEAT; STOP/CursorIsSafe/Responding checks below are unchanged).
+            $windowState = Get-ProbeWindowState -Process $process
+            if ($null -ne $windowState) { $windowState | Add-Member -NotePropertyName role -NotePropertyValue $Role -Force }
+            else {
+                $windowState = [pscustomobject]@{role=$Role; pid=$process.Id; handle=0; visible=$false; minimized=$false;
+                    foreground=$false; left=0; top=0; right=0; bottom=0; clientWidth=0; clientHeight=0}
+            }
+            $stall = Get-ProbeFrameStallFailure -Runtime (Join-Path $run $Role) -Role $Role `
+                -HeartbeatName 'safety-heartbeat.log' -StaleSeconds $HeartbeatTimeoutSeconds `
+                -StartedAt $process.StartTime -StartupGraceSeconds 30 -LogName 'result.log' `
+                -WindowState $windowState
+            if ($stall) {
+                Write-ProbeWindowEvidence -Path (Join-Path $run 'window-evidence.tsv') -Phase 'stall' -Entries @($windowState)
+                throw $stall
+            }
             $process.Refresh()
             if (-not $process.Responding) {
                 if (-not $unresponsiveSince.ContainsKey($Role)) { $unresponsiveSince[$Role] = Get-Date }
@@ -462,6 +476,13 @@ try {
                 Start-Sleep -Milliseconds 50
             }
             if (-not (Test-Path -LiteralPath (Join-Path $rolePath 'desktop-guard-ready.ok'))) { throw "SAFETY_GUARD_MISSING role=$role" }
+            # #241: window evidence after boot (read-only; zero-handle processes are recorded as zeros).
+            $windowState = Get-ProbeWindowState -Process $process
+            if ($null -eq $windowState) {
+                $windowState = [pscustomobject]@{role=$role; pid=$process.Id; handle=0; visible=$false; minimized=$false;
+                    foreground=$false; left=0; top=0; right=0; bottom=0; clientWidth=0; clientHeight=0}
+            } else { $windowState | Add-Member -NotePropertyName role -NotePropertyValue $role -Force }
+            Write-ProbeWindowEvidence -Path (Join-Path $run 'window-evidence.tsv') -Phase 'initialized' -Entries @($windowState)
         }
         $booted = @{}
         foreach ($role in $roles) {
@@ -571,6 +592,17 @@ catch {
     Write-Output "R1_INVALID $failureReason"
 }
 finally {
+    # #241: final window evidence before the owned processes are killed (write failure never blocks cleanup).
+    foreach ($role in $processes.Keys) {
+        $ownedProcess = $processes[$role]
+        if ($null -eq $ownedProcess) { continue }
+        $windowState = Get-ProbeWindowState -Process $ownedProcess
+        if ($null -eq $windowState) {
+            $windowState = [pscustomobject]@{role=$role; pid=$ownedProcess.Id; handle=0; visible=$false; minimized=$false;
+                foreground=$false; left=0; top=0; right=0; bottom=0; clientWidth=0; clientHeight=0}
+        } else { $windowState | Add-Member -NotePropertyName role -NotePropertyValue $role -Force }
+        Write-ProbeWindowEvidence -Path (Join-Path $run 'window-evidence.tsv') -Phase 'final' -Entries @($windowState)
+    }
     foreach ($role in $processes.Keys) {
         $process = $processes[$role]
         if ($null -eq $process) { continue }

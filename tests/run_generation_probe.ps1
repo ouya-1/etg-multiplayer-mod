@@ -91,7 +91,8 @@ $fixture = Join-Path $bep 'plugins\GenerationProbe.dll'
 # 存档隔离改由 GenerationProbe.Awake 直接覆盖 SaveManager.SavePath（见该文件）。
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo -noconfig -nostdlib+ -codepage:65001 `
     -langversion:5 -target:library "-out:$fixture" (Join-Path $PSScriptRoot $source) `
-    (Join-Path $PSScriptRoot 'ProbeIsolationEvidence.cs') $guard @refs
+    (Join-Path $PSScriptRoot 'ProbeIsolationEvidence.cs') `
+    (Join-Path $PSScriptRoot 'FourPlayerFrameWaitBound.cs') $guard @refs
 if ($LASTEXITCODE -ne 0) { throw 'Generation probe compile failed.' }
 Write-Output "RUN $run"
 if (-not $LaunchGame) {
