@@ -115,13 +115,15 @@ public sealed partial class RealPlayProbe
     // condition [1] "目标死亡后的路径更新"). The damage is the fixture's, not the product's: the
     // sentinel source name lets the ApplyDamage prefix list it as its own event and keep it out of
     // the product damage/health evidence. K/M are fixed, not discovered at run time: holdFrames is
-    // clamped to 900, at least 300 held frames prove the cross-frame drive, and 6 real geometry
-    // samples (stride 129 -> sample frames 0/129/258/387/516/645) prove the three-target bone chain
-    // was really observed before the death; the 7th sample (frame 774) then compares the rebuilt
-    // two-target chain while the same beam is still alive.
+    // clamped to 900, at least 300 held frames prove the cross-frame drive, and 6 real observation
+    // epochs prove the three-target bone chain was really observed before the death. One epoch is one
+    // stride interval after holdStartFrame: Motion publishes one geometry sample per epoch (stride 129
+    // -> sample frames 0/129/258/387/516/645), Performance counts the same epochs without writing the
+    // rows it must not write. The 7th epoch (frame 774) then compares the rebuilt two-target chain
+    // while the same beam is still alive.
     private const string RaidenFixtureKillSource = "raiden-fixture-kill";
     private const int RaidenFixtureKillHeldFrames = 300;
-    private const int RaidenFixtureKillMinGeometrySamples = 6;
+    private const int RaidenFixtureKillMinObservedEpochs = 6;
     private const int RaidenFixtureKillTargetOrdinal = 1;
 
     // The two private members the original keeps its own state in. They are read only: this entry
@@ -190,6 +192,9 @@ public sealed partial class RealPlayProbe
         public float visibleLatencyMs = -1f;
         public bool impactVisible;
         public int segmentCountPeak, bonePeak, vertexPeak, indexPeak;
+        // One observation epoch = one stride interval after holdStartFrame: Motion fills this from
+        // geometrySamples, Performance counts it while writing no per-bone row.
+        public int observedEpochs;
         public int targetPeak, longestChain, pathChanges;
         public int uvFrames, animatedUvChanges;
         public float firstGlobalTimer, lastGlobalTimer;
@@ -249,6 +254,7 @@ public sealed partial class RealPlayProbe
     private int raidenFixtureKillFrame = -1, raidenFixtureKillFirstPathChangeFrame = -1;
     private int raidenFixtureKillTargetCountBefore, raidenFixtureKillTargetCountAfter;
     private int raidenFixtureKillBonesBefore, raidenFixtureKillVerticesBefore;
+    private int raidenFixtureKillEpochsAtKill;
     private int raidenFixtureKillPathChangesBefore, raidenFixtureKillPathChangesAfter;
     private int raidenPostKillBonePeak, raidenPostKillVertexPeak, raidenPostKillBonesLast;
     private float raidenFixtureKillDamageTotal;
@@ -1210,7 +1216,7 @@ public sealed partial class RealPlayProbe
     // subset, and a drop is counted and published rather than hidden.
     private void RecordRaidenGeometry(RaidenBeamShot shot)
     {
-        if (!raidenMotion || shot == null) return;
+        if (shot == null) return;
         if (shot.holdStartFrame < 0) return;
         int stride = raidenMotionStride <= 0 ? 1 : raidenMotionStride;
         // P2-F1: a per-shot, hold-keyed sample series. Each shot records at most samplesPerShot
@@ -1224,12 +1230,22 @@ public sealed partial class RealPlayProbe
             raidenRowsDropped++;
             return;
         }
+        // P2-F3 budget fix: Performance keeps the same per-stride observation epochs the Motion sample
+        // series would have at this frame (1 at holdStart, +1 per stride), but writes no per-bone row.
+        // Both tiers therefore see the same kill gate without relaxing it.
+        if (!raidenMotion)
+        {
+            int epoch = 1 + (Time.frameCount - shot.holdStartFrame) / stride;
+            shot.observedEpochs = Math.Min(raidenSamplesPerShot, epoch);
+            return;
+        }
         List<Vector2> centres = new List<Vector2>();
         List<AIActor> targets = RaidenTargetList(shot);
         for (int i = 0; i < targets.Count; i++) if (targets[i] != null) centres.Add(RaidenTargetCentre(targets[i]));
         List<Vector2> normals;
         List<Vector2> points = RaidenBonePositions(shot, out normals);
         shot.geometrySamples++;
+        shot.observedEpochs = shot.geometrySamples;
         int rowCount = 1 + centres.Count + points.Count;
         shot.geometryRows += rowCount;
         raidenGeometryRows += rowCount;
@@ -1251,7 +1267,7 @@ public sealed partial class RealPlayProbe
         if (raidenShots.Count != 1) return;
         if (raidenTargets.Count < RaidenRequiredTargets) return;
         if (raidenPulseHeldFrames < RaidenFixtureKillHeldFrames) return;
-        if (shot.geometrySamples < RaidenFixtureKillMinGeometrySamples) return;
+        if (shot.observedEpochs < RaidenFixtureKillMinObservedEpochs) return;
         if (shot.destroyed || shot.ceased || shot.gameObject == null || !shot.gameObject.activeInHierarchy) return;
         RaidenBeamTarget target = raidenTargets[RaidenFixtureKillTargetOrdinal];
         if (target == null || target.actor == null || target.actor.healthHaver == null) return;
@@ -1262,9 +1278,11 @@ public sealed partial class RealPlayProbe
         raidenFixtureKillBonesBefore = RaidenBoneCount(shot);
         raidenFixtureKillVerticesBefore = shot.vertexPeak;
         raidenFixtureKillPathChangesBefore = shot.pathChanges;
+        raidenFixtureKillEpochsAtKill = shot.observedEpochs;
         Log("RAIDEN fixture-kill target=" + RaidenFixtureKillTargetOrdinal + " actor=" + target.name
             + " frame=" + raidenFixtureKillFrame + " heldFrames=" + raidenPulseHeldFrames
-            + " geometrySamples=" + shot.geometrySamples + " targetCount=" + raidenFixtureKillTargetCountBefore
+            + " geometrySamples=" + shot.geometrySamples + " observedEpochs=" + raidenFixtureKillEpochsAtKill
+            + " targetCount=" + raidenFixtureKillTargetCountBefore
             + " bones=" + raidenFixtureKillBonesBefore + " vertices=" + raidenFixtureKillVerticesBefore);
         try
         {
@@ -2227,6 +2245,7 @@ public sealed partial class RealPlayProbe
                 "originAtSpawn", Vec(shot.originAtSpawn), "originExtreme", Vec(shot.originExtreme),
                 "globalTimer", shot.lastGlobalTimer - shot.firstGlobalTimer,
                 "holdStartFrame", shot.holdStartFrame, "boundToPress", shot.boundToPress,
+                "observedEpochs", shot.observedEpochs,
                 "geometrySamples", shot.geometrySamples, "geometryRows", shot.geometryRows,
                 "ownerMissingFrames", shot.ownerMissingFrames,
                 "firstVisibleFrame", shot.firstVisibleFrame, "visibleLatencyFrames", shot.visibleLatencyFrames,
@@ -2375,7 +2394,8 @@ public sealed partial class RealPlayProbe
             "fixtureKill", RaidenObject("triggered", raidenFixtureKillTriggered,
                 "observed", raidenFixtureKillObserved, "targetOrdinal", RaidenFixtureKillTargetOrdinal,
                 "heldFramesGate", RaidenFixtureKillHeldFrames,
-                "geometrySamplesGate", RaidenFixtureKillMinGeometrySamples,
+                "observedEpochsGate", RaidenFixtureKillMinObservedEpochs,
+                "observedEpochsAtKill", raidenFixtureKillEpochsAtKill,
                 "deathFrame", raidenFixtureKillFrame,
                 "firstPathChangeFrame", raidenFixtureKillFirstPathChangeFrame,
                 "targetCountBefore", raidenFixtureKillTargetCountBefore,
