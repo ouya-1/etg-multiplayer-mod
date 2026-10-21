@@ -18,27 +18,37 @@ namespace EtgMultiplayer
 
         internal static int Main()
         {
-            Expect(!GoopBaselineBudgetMath.SoftBudgetReached(3.49f, 3.5f), "soft-before");
-            Expect(GoopBaselineBudgetMath.SoftBudgetReached(3.5f, 3.5f), "soft-exact");
-            Expect(GoopBaselineBudgetMath.SoftBudgetReached(3.51f, 3.5f), "soft-after");
-            Expect(!GoopBaselineBudgetMath.HardBudgetReached(5.5f, 5.5f), "hard-exact-not-over");
-            Expect(GoopBaselineBudgetMath.HardBudgetReached(5.51f, 5.5f), "hard-over");
-            Expect(GoopBaselineBudgetMath.BatchCells(40, 32) == 32, "batch-cap");
-            Expect(GoopBaselineBudgetMath.BatchCells(3, 32) == 3, "batch-rest");
-            Expect(GoopBaselineBudgetMath.BatchCells(0, 32) == 0, "batch-empty");
+            Expect(!GoopBaselineBudgetMath.SoftBudgetReached(2.99f, 3.0f), "soft-before");
+            Expect(GoopBaselineBudgetMath.SoftBudgetReached(3.0f, 3.0f), "soft-exact");
+            Expect(GoopBaselineBudgetMath.SoftBudgetReached(3.01f, 3.0f), "soft-after");
+            Expect(!GoopBaselineBudgetMath.HardBudgetReached(4.5f, 4.5f), "hard-exact-not-over");
+            Expect(GoopBaselineBudgetMath.HardBudgetReached(4.51f, 4.5f), "hard-over");
+            Expect(GoopBaselineBudgetMath.BatchCells(40, 16) == 16, "batch-cap");
+            Expect(GoopBaselineBudgetMath.BatchCells(3, 16) == 3, "batch-rest");
+            Expect(GoopBaselineBudgetMath.BatchCells(0, 16) == 0, "batch-empty");
             Expect(!GoopBaselineBudgetMath.Expired(5.19f, 5f, 0.2f), "expiry-before");
             Expect(GoopBaselineBudgetMath.Expired(5.2f, 5f, 0.2f), "expiry-exact");
             Expect(GoopBaselineBudgetMath.Expired(6f, 5f, 0.2f), "expiry-after");
             Expect(!GoopBaselineBudgetMath.Expired(1e9f, float.MaxValue, 0.2f), "expiry-eternal");
-            Expect(GoopBaselineBudgetMath.CoverageComplete(2, 1, 3), "coverage-sum");
-            Expect(!GoopBaselineBudgetMath.CoverageComplete(2, 0, 3), "coverage-hole");
-            Expect(!GoopBaselineBudgetMath.CoverageComplete(5, 0, 3), "coverage-over");
-            Expect(GoopBaselineBudgetMath.ClaimInstalled(true, 0, 3, 3, 3, 2, 1, 3), "claim-ok");
-            Expect(!GoopBaselineBudgetMath.ClaimInstalled(false, 0, 3, 3, 3, 3, 0, 3), "claim-id");
-            Expect(!GoopBaselineBudgetMath.ClaimInstalled(true, 1, 3, 3, 3, 3, 0, 3), "claim-dropped");
-            Expect(!GoopBaselineBudgetMath.ClaimInstalled(true, 0, 2, 3, 3, 3, 0, 3), "claim-unseen");
-            Expect(!GoopBaselineBudgetMath.ClaimInstalled(true, 0, 3, 3, 2, 3, 0, 3), "claim-partial-write");
-            Expect(!GoopBaselineBudgetMath.ClaimInstalled(true, 0, 3, 3, 3, 1, 1, 3), "claim-hole");
+            // R4 (V3): coverage counts covered + accepted-expired + accepted-removed.
+            Expect(GoopBaselineBudgetMath.CoverageComplete(2, 1, 0, 3), "coverage-sum");
+            Expect(GoopBaselineBudgetMath.CoverageComplete(1, 1, 1, 3), "coverage-removed");
+            Expect(!GoopBaselineBudgetMath.CoverageComplete(2, 0, 0, 3), "coverage-hole");
+            Expect(!GoopBaselineBudgetMath.CoverageComplete(5, 0, 0, 3), "coverage-over");
+            // R4 (V3): a short write is explained by acceptedRemoved within the cap; more than
+            // the cap, dropped cells, a different id or a missing manager still refuse.
+            Expect(GoopBaselineBudgetMath.ClaimInstalled(true, 0, 3, 3, 2, 0, 1, 3, false), "claim-removed");
+            Expect(GoopBaselineBudgetMath.ClaimInstalled(true, 0, 3, 3, 1, 1, 1, 3, false), "claim-removed-expired");
+            Expect(GoopBaselineBudgetMath.ClaimInstalled(true, 0, 16, 16, 8, 0, 8, 16, false), "claim-removed-at-cap");
+            Expect(!GoopBaselineBudgetMath.ClaimInstalled(true, 0, 16, 16, 7, 0, 9, 16, false), "claim-removed-over-cap");
+            Expect(!GoopBaselineBudgetMath.ClaimInstalled(true, 0, 3, 3, 3, 3, 0, 3, true), "claim-manager-missing");
+            Expect(!GoopBaselineBudgetMath.ClaimInstalled(false, 0, 3, 3, 3, 0, 0, 3, false), "claim-id");
+            Expect(!GoopBaselineBudgetMath.ClaimInstalled(true, 1, 3, 3, 3, 0, 0, 3, false), "claim-dropped");
+            Expect(!GoopBaselineBudgetMath.ClaimInstalled(true, 0, 2, 3, 3, 0, 0, 3, false), "claim-unseen");
+            Expect(!GoopBaselineBudgetMath.ClaimInstalled(true, 0, 3, 3, 2, 0, 0, 3, false), "claim-hole");
+            Expect(GoopBaselineBudgetMath.RemovedCap(0) == 8, "cap-empty");
+            Expect(GoopBaselineBudgetMath.RemovedCap(100) == 8, "cap-small");
+            Expect(GoopBaselineBudgetMath.RemovedCap(1000) == 20, "cap-percent");
             Expect(GoopBaselineBudgetMath.MinTicksUpperBound(7000, 128) == 58, "ticks-7000");
             Expect(GoopBaselineBudgetMath.MinTicksUpperBound(0, 128) == 3, "ticks-empty");
             Console.WriteLine(budgetFailures == 0 ? "BUDGET PASS" : "BUDGET FAIL");

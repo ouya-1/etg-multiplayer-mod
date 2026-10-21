@@ -622,7 +622,7 @@ namespace EtgMultiplayer
             return late;
         }
 
-        internal static bool InstallWithheldOnPartialWrite()
+        internal static bool InstallAcceptedOnPartialWrite()
         {
             EtgMultiplayerPlugin client = Client(true);
             uint aggregate;
@@ -630,23 +630,21 @@ namespace EtgMultiplayer
             DeadlyDeadlyGoopManager.Managers[client.goopDefinitions[1]].partialWriteOnce = true;
             Feed(client, data, 0);
             client.TickGoopBaselineInstall();
-            bool withheld = client.sent.Count == 0
-                && client.clientGoopBaselinePhase == GoopBaselinePhaseInstalling
-                && client.clientGoopBaselineInstallSeen == 2
-                && client.clientGoopBaselineInstallWritten == 1
-                && client.clientGoopBaselineInstallDropped == 0 && Resident() == 1;
-            // Every datagram reached the adapter, but one cell never landed: the
-            // adapter's answer, not the queue depth, decides publication.
-            client.goopBaselineRequested = false;
-            Feed(client, data, 0);
-            client.TickGoopBaselineInstall();
-            bool published = client.sent.Count == 1 && Resident() == 2
-                && client.clientGoopBaselineId == 0;
-            Console.WriteLine("INSTALL_PARTIAL seen={0} written={1} packetsFirst={2} packetsAfter={3} " +
-                "resident={4} contract={5}",
+            // R4 (V3): one of the two cells never landed and its lifespan has not expired; the
+            // native add refused it dynamically.  One accepted-removed cell is inside the cap
+            // (max(8, 2% of wanted) = 8 here), so the snapshot is published instead of withheld.
+            bool applied = client.sent.Count == 1
+                && client.goopBaselineApplied == 1
+                && client.clientGoopBaselinePhase == GoopBaselinePhaseIdle
+                && client.goopBaselineClaimAcceptedRemoved == 0
+                && client.goopBaselineAcceptedRemovedTotal == 1
+                && Resident() == 1;
+            Console.WriteLine("INSTALL_PARTIAL_ACCEPTED seen={0} written={1} removed={2}/{3} packets={4} " +
+                "resident={5} contract={6}",
                 client.clientGoopBaselineInstallSeen, client.clientGoopBaselineInstallWritten,
-                withheld ? 0 : -1, client.sent.Count, Resident(), (withheld && published) ? "PASS" : "FAIL");
-            return withheld && published;
+                client.goopBaselineClaimAcceptedRemoved, client.goopBaselineAcceptedRemovedTotal,
+                client.sent.Count, Resident(), applied ? "PASS" : "FAIL");
+            return applied;
         }
 
         internal static bool DuplicateEndAndApplied()
@@ -851,7 +849,8 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin p = Client(true);
             Feed(p, SnapshotCells(id, TwoCellRaster(eternalFirst)), 0);
-            p.restoreObserver = delegate { Time.realtimeSinceStartup += 0.006f; };
+            // Two batches x 2 ms = 4 ms: the tick drains and stops at Sweep (soft 3.0, hard 4.5).
+            p.restoreObserver = delegate { Time.realtimeSinceStartup += 0.002f; };
             p.TickGoopBaselineInstall();
             p.restoreObserver = null;
             // R2: the drain now hands off to the Sweep stage; run the small map's sweep here so
@@ -945,6 +944,55 @@ namespace EtgMultiplayer
             return stopped && overshoot && completed;
         }
 
+        // One manager, N cells, fake 4 ms write batch: the tick drains and stops at Sweep, then
+        // the small map's sweep is run manually, leaving the claim at Cover for R4 cases.
+        private static EtgMultiplayerPlugin CoverReadyCells(uint id, int cellCount)
+        {
+            EtgMultiplayerPlugin p = Client(true);
+            Feed(p, SnapshotCells(id, OneManagerRaster(cellCount)), 0);
+            // Drive the extracted stage methods directly: Tick would run Cover/Report as soon as
+            // the drain is empty, and this case needs to remove cells before Cover reads them.
+            int guard = 0;
+            while (p.goopBaselineInstallStage != GoopBaselineStageCover && guard++ < 256)
+            {
+                if (p.goopBaselineInstallStage == GoopBaselineStageCommit)
+                {
+                    if (p.GoopBaselineCommitStep()) p.GoopBaselineCompleteCommit();
+                }
+                else if (p.goopBaselineInstallStage == GoopBaselineStageManifestSweep) p.GoopBaselineManifestSweepStep();
+                else if (p.goopBaselineInstallStage == GoopBaselineStageDrain) p.GoopBaselineDrainStep();
+                else if (p.goopBaselineInstallStage == GoopBaselineStageSweep) p.GoopBaselineSweepStep();
+                else break;
+            }
+            return p;
+        }
+
+        internal static bool RemovalCapContract(bool withinCap)
+        {
+            EtgMultiplayerPlugin p = CoverReadyCells((uint)(withinCap ? 97 : 98), 16);
+            Check(p.clientGoopBaselinePhase != GoopBaselinePhaseIdle, "claim is live");
+            Check(p.goopBaselineInstallStage == GoopBaselineStageCover, "drain done, cover pending");
+            DeadlyDeadlyGoopManager manager = DeadlyDeadlyGoopManager.Managers[p.goopDefinitions[0]];
+            List<IntVector2> positions = new List<IntVector2>(p.goopBaselineClaim[manager].Keys);
+            int remove = withinCap ? 8 : 9;
+            for (int i = 0; i < remove; i++) manager.Cells.Remove(positions[i]);
+            Time.realtimeSinceStartup = Time.unscaledTime = 0.01f;
+            p.TickGoopBaselineInstall();
+            bool ok = withinCap
+                ? p.sent.Count == 1 && p.goopBaselineApplied == 1
+                    && p.goopBaselineClaimAcceptedRemoved == 0
+                    && p.goopBaselineAcceptedRemovedTotal == 8
+                    && !p.goopBaselineClaimRemovalCapExceeded
+                : p.sent.Count == 0 && p.goopBaselineApplied == 0
+                    && p.goopBaselineClaimAcceptedRemoved == 9
+                    && p.goopBaselineClaimRemovalCapExceeded
+                    && p.goopBaselineInstallTimeouts == 1;
+            Console.WriteLine("R4_cap withinCap={0} removed={1} capExceeded={2} applied={3} packets={4} contract={5}",
+                withinCap, p.goopBaselineAcceptedRemovedTotal, p.goopBaselineClaimRemovalCapExceeded,
+                p.goopBaselineApplied, p.sent.Count, ok ? "PASS" : "FAIL");
+            return ok;
+        }
+
         internal static bool ExpiryClassificationContract(int scenario)
         {
             bool eternal = scenario == 3;
@@ -978,14 +1026,17 @@ namespace EtgMultiplayer
                     accepted ? "PASS" : "FAIL");
                 return accepted;
             }
-            // A6 negative cases: a hole before the deadline and an eternal absent cell are both
-            // real holes, never accepted-expired, and the claim is withheld.
-            bool withheld = p.sent.Count == 0 && p.goopBaselineApplied == 0
-                && p.goopBaselineClaimUnexplained >= 1 && p.goopBaselineClaimAcceptedExpired == 0;
-            Console.WriteLine("A6_{0} unexplained={1} accepted={2} contract={3}",
-                eternal ? "eternal" : "hole", p.goopBaselineClaimUnexplained,
-                p.goopBaselineClaimAcceptedExpired, withheld ? "PASS" : "FAIL");
-            return withheld;
+            // R4 (V3): a missing cell before its deadline (and an absent eternal cell, whose
+            // lifespan never ends) is a dynamic/native removal: accepted-removed within the cap,
+            // so the snapshot is published instead of withheld.
+            bool removedAccepted = p.sent.Count == 1 && p.goopBaselineApplied == 1
+                && p.goopBaselineClaimAcceptedRemoved == 0
+                && p.goopBaselineClaimAcceptedExpired == 0
+                && p.goopBaselineAcceptedRemovedTotal == 1;
+            Console.WriteLine("A6_{0} removed={1} acceptedExpired={2} contract={3}",
+                eternal ? "eternal" : "hole", p.goopBaselineAcceptedRemovedTotal,
+                p.goopBaselineClaimAcceptedExpired, removedAccepted ? "PASS" : "FAIL");
+            return removedAccepted;
         }
 
         internal static bool EscalationContract()
@@ -999,12 +1050,16 @@ namespace EtgMultiplayer
             // only the baseline want (RequestGoopBaseline).
             bool silent = ok.goopBaselineApplied == 1 && ok.sent.Count == 1
                 && okResident == 2 && !ok.goopBaselineRequested;
-            EtgMultiplayerPlugin hole = CoverReady(61, false);
+            // R4 (V3): a plain hole is now accepted-removed; the escalation case is a systematic
+            // failure (accepted-removed over the cap), which still refuses and requests a replay.
+            EtgMultiplayerPlugin hole = CoverReadyCells(61, 16);
             DeadlyDeadlyGoopManager manager = DeadlyDeadlyGoopManager.Managers[hole.goopDefinitions[0]];
-            manager.Cells.Remove(new IntVector2(0, 0));
+            List<IntVector2> positions = new List<IntVector2>(hole.goopBaselineClaim[manager].Keys);
+            for (int i = 0; i < 9; i++) manager.Cells.Remove(positions[i]);
             hole.TickGoopBaselineInstall();
             bool escalated = hole.sent.Count == 0 && hole.goopBaselineRequested
-                && hole.goopBaselineInstallTimeouts == 1;
+                && hole.goopBaselineInstallTimeouts == 1
+                && hole.goopBaselineClaimRemovalCapExceeded;
             Console.WriteLine("A7 applied={0} resident={1} requested={2} silent={3} escalated={4} contract={5}",
                 ok.goopBaselineApplied, okResident, ok.goopBaselineRequested,
                 silent, escalated, (silent && escalated) ? "PASS" : "FAIL");
@@ -1070,8 +1125,9 @@ namespace EtgMultiplayer
             DeadlyDeadlyGoopManager manager = DeadlyDeadlyGoopManager.Managers[p.goopDefinitions[0]];
             IntVector2 stale = new IntVector2(5, 5);
             manager.Cells[stale] = new GoopNativeCell();
-            // One fake 6 ms write batch makes the tick stop right after the drain, before Sweep.
-            p.restoreObserver = delegate { Time.realtimeSinceStartup += 0.006f; };
+            // Two fake 2 ms write batches (4 ms total) stop the tick right after the drain and
+            // before Sweep (soft 3.0, hard 4.5).
+            p.restoreObserver = delegate { Time.realtimeSinceStartup += 0.002f; };
             p.TickGoopBaselineInstall();
             p.restoreObserver = null;
             // A4: the write path no longer sweeps; the stale cell survives until the budgeted
@@ -1145,9 +1201,9 @@ namespace EtgMultiplayer
             DeadlyDeadlyGoopManager manager = DeadlyDeadlyGoopManager.Managers[p.goopDefinitions[0]];
             for (int i = 0; i < 300; i++)
                 manager.Cells[new IntVector2(20 + i, 30)] = new GoopNativeCell();
-            // 0.04 ms / 0.05 ms per remove: 128 removes are just under the hard budget / just
-            // over it, so the soft and hard stop rules are distinguishable.
-            p.removeObserver = delegate { Time.realtimeSinceStartup += (hard ? 0.00005f : 0.00004f); };
+            // 0.03 ms / 0.04 ms per remove: 128 removes are 3.84 ms (soft only) / 5.12 ms
+            // (hard overshoot) against the R4 budgets 3.0 / 4.5.
+            p.removeObserver = delegate { Time.realtimeSinceStartup += (hard ? 0.00004f : 0.00003f); };
             p.TickGoopBaselineInstall();
             bool stopped = p.goopBaselineApplied == 0 && p.sent.Count == 0
                 && p.goopBaselineInstallStage == GoopBaselineStageSweep
@@ -1211,7 +1267,7 @@ namespace EtgMultiplayer
             Run("P301_install_completion_clears_snapshot", true, delegate { return EtgMultiplayerPlugin.InstallCompletionClearsSnapshot(); });
             Run("P301_install_withheld_on_dropped_cell", true, delegate { return EtgMultiplayerPlugin.InstallWithheldOnDroppedCell(); });
             Run("P301_install_late_definition_completes", true, delegate { return EtgMultiplayerPlugin.InstallLateDefinitionCompletes(); });
-            Run("P301_install_withheld_on_partial_write", true, delegate { return EtgMultiplayerPlugin.InstallWithheldOnPartialWrite(); });
+            Run("P301_install_accepted_on_partial_write", true, delegate { return EtgMultiplayerPlugin.InstallAcceptedOnPartialWrite(); });
             Run("P301_duplicate_end_and_applied", true, delegate { return EtgMultiplayerPlugin.DuplicateEndAndApplied(); });
             Run("P303_aggregate_shared_snapshot", true, delegate { return EtgMultiplayerPlugin.AggregateSharedSnapshot(); });
             Run("P304_watchdog_steady_progress", true, delegate { return EtgMultiplayerPlugin.WatchdogSteadyProgress(); });
@@ -1263,6 +1319,9 @@ namespace EtgMultiplayer
             Run("R2_sweep_budget_hard", true, delegate { return EtgMultiplayerPlugin.SweepBudgetContract(true); });
             // R3 (plan 4.4/A8/A9): cut manager cache + light-read contract.
             Run("R3_cut_cache", true, delegate { return EtgMultiplayerPlugin.CutCacheContract(); });
+            // R4 (V3): accepted-removed within the cap publishes; over the cap still refuses.
+            Run("R4_accepted_removed", true, delegate { return EtgMultiplayerPlugin.RemovalCapContract(true); });
+            Run("R4_removal_cap", true, delegate { return EtgMultiplayerPlugin.RemovalCapContract(false); });
 #endif
             Console.WriteLine("WITNESSES mode={0} checks={1} harnessMismatches={2}; contract FAIL denotes a defect",
                 postfixMode ? "postfix" : "prefix", checks, mismatches);

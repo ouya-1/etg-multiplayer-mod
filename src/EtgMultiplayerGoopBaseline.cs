@@ -204,10 +204,13 @@ namespace EtgMultiplayer
         // the soft budget is reached; the hard budget is a second, non-negotiable stop.  The old
         // 192*4 cells / 4ms*4 limits are gone: GoopBaselineInstallCellsPerFrame stays only as the
         // backpressure window constant (192*8 cells in HandleGoopBaselineBegin).
-        private const float GoopBaselineInstallSoftBudgetMs = 3.5f;
-        private const float GoopBaselineInstallHardBudgetMs = 5.5f;
+        private const float GoopBaselineInstallSoftBudgetMs = 3.0f;
+        private const float GoopBaselineInstallHardBudgetMs = 4.5f;
         private const int GoopBaselineCommitCellsPerStep = 1024;
-        private const int GoopBaselineInstallBatchCells = 32;
+        private const int GoopBaselineInstallBatchCells = 16;
+        // R4 (V3): per-cell accepted-removed samples logged per claim (bounded; the gate only
+        // needs the count, the log exists so N2 can attribute the removals).
+        private const int GoopBaselineRemovalSampleLogs = 8;
         private const int GoopBaselineManifestSweepManagersPerStep = 1;
         private const int GoopBaselineCoverageReadsPerStep = 1024;
         private const float GoopBaselineExpiryMarginSeconds = 0.2f;
@@ -248,6 +251,12 @@ namespace EtgMultiplayer
         private long goopBaselineClaimWanted;
         private long goopBaselineClaimCovered;
         private long goopBaselineClaimAcceptedExpired;
+        // R4 (V3): cells the claim expected but the native map never kept and whose lifespan has
+        // not expired (a live op / native add refusal, i.e. dynamic removal).  The gate accepts
+        // up to RemovedCap(wanted) of them; more is still a refusal (removal-cap-exceeded).
+        private long goopBaselineClaimAcceptedRemoved;
+        private long goopBaselineClaimRemovalsLogged;
+        private bool goopBaselineClaimRemovalCapExceeded;
         private long goopBaselineClaimUnexplained;
         private long goopBaselineClaimTicks;
         private float goopBaselineClaimFirstWriteAt;
@@ -292,6 +301,7 @@ namespace EtgMultiplayer
         private long goopBaselineInstallTicksTotal;
         private long goopBaselineClaimMaxTicks;
         private long goopBaselineAcceptedExpiredTotal;
+        private long goopBaselineAcceptedRemovedTotal;
         private float goopBaselineExpiryWindowMax;
         // F1 (minilead R1-fix): the Applied line reports this claim's own peak install frame,
         // not the run's cumulative peak (:ms keeps the cumulative semantics).
@@ -352,16 +362,28 @@ namespace EtgMultiplayer
                 return expireAt != float.MaxValue && now >= expireAt + marginSeconds;
             }
 
-            internal static bool CoverageComplete(long covered, long acceptedExpired, long wanted)
+            internal static long RemovedCap(long wanted)
             {
-                return covered + acceptedExpired == wanted;
+                long percent = wanted * 2 / 100;
+                return percent > 8 ? percent : 8;
+            }
+
+            internal static bool CoverageComplete(long covered, long acceptedExpired,
+                long acceptedRemoved, long wanted)
+            {
+                return covered + acceptedExpired + acceptedRemoved == wanted;
             }
 
             internal static bool ClaimInstalled(bool sameId, long dropped, long seen, long expected,
-                long written, long covered, long acceptedExpired, long wanted)
+                long covered, long acceptedExpired, long acceptedRemoved, long wanted,
+                bool managerMissing)
             {
-                return sameId && dropped == 0 && seen >= expected && written >= seen
-                    && CoverageComplete(covered, acceptedExpired, wanted);
+                // R4 (V3): a short write is explained by acceptedRemoved (dynamic/native removal)
+                // up to the cap; dropped cells, a different id, a missing manager or more
+                // removals than the cap still refuse the whole block.
+                return sameId && dropped == 0 && seen >= expected && !managerMissing
+                    && acceptedRemoved <= RemovedCap(wanted)
+                    && CoverageComplete(covered, acceptedExpired, acceptedRemoved, wanted);
             }
 
             internal static long MinTicksUpperBound(long cells, int minCellsPerTick)
@@ -1660,6 +1682,9 @@ namespace EtgMultiplayer
             goopBaselineClaimWanted = 0;
             goopBaselineClaimCovered = 0;
             goopBaselineClaimAcceptedExpired = 0;
+            goopBaselineClaimAcceptedRemoved = 0;
+            goopBaselineClaimRemovalsLogged = 0;
+            goopBaselineClaimRemovalCapExceeded = false;
             goopBaselineClaimUnexplained = 0;
             goopBaselineClaimTicks = 0;
             goopBaselineClaimFirstWriteAt = 0f;
@@ -2153,7 +2178,20 @@ namespace EtgMultiplayer
                         goopBaselineClaimAcceptedExpired++;
                         continue;
                     }
-                    goopBaselineClaimUnexplained++;
+                    // R4 (V3): the cell was claimed, the native map does not hold it, and its
+                    // lifespan has not run out - a live op / a native add refusal removed it
+                    // dynamically.  Record it instead of turning the whole block into a refusal;
+                    // the count is capped in the report gate so a systematic failure still fails.
+                    goopBaselineClaimAcceptedRemoved++;
+                    if (goopBaselineClaimRemovalsLogged < GoopBaselineRemovalSampleLogs)
+                    {
+                        goopBaselineClaimRemovalsLogged++;
+                        LogBoth("Goop baseline " + clientGoopBaselineId + " accepted-removed pos="
+                            + cell.x + "," + cell.y + " expireAt=" + expireAt.ToString("F3")
+                            + " now=" + now.ToString("F3")
+                            + " writeWindow=" + goopBaselineClaimFirstWriteAt.ToString("F3")
+                            + ".." + goopBaselineClaimLastWriteAt.ToString("F3"));
+                    }
                     if (goopBaselineClaimHoleSample.Length == 0)
                         goopBaselineClaimHoleSample = "pos=" + cell.x + "," + cell.y
                             + " expireAt=" + expireAt.ToString("F3")
@@ -2177,13 +2215,16 @@ namespace EtgMultiplayer
         {
             bool sameId = goopBaselineClaimId == clientGoopBaselineId
                 && goopBaselineClaimId == clientGoopBaselineInstallId;
+            long removalCap = GoopBaselineBudgetMath.RemovedCap(goopBaselineClaimWanted);
+            goopBaselineClaimRemovalCapExceeded = goopBaselineClaimAcceptedRemoved > removalCap;
             bool claimInstalled = GoopBaselineBudgetMath.ClaimInstalled(sameId,
                 clientGoopBaselineInstallDropped, clientGoopBaselineInstallSeen,
-                clientGoopBaselineInstallExpected, clientGoopBaselineInstallWritten,
-                goopBaselineClaimCovered, goopBaselineClaimAcceptedExpired, goopBaselineClaimWanted)
-                && !goopBaselineClaimManagerMissing;
+                clientGoopBaselineInstallExpected, goopBaselineClaimCovered,
+                goopBaselineClaimAcceptedExpired, goopBaselineClaimAcceptedRemoved,
+                goopBaselineClaimWanted, goopBaselineClaimManagerMissing);
             clientGoopBaselineInstallWanted = goopBaselineClaimWanted;
-            clientGoopBaselineInstallCovered = goopBaselineClaimCovered + goopBaselineClaimAcceptedExpired;
+            clientGoopBaselineInstallCovered = goopBaselineClaimCovered
+                + goopBaselineClaimAcceptedExpired + goopBaselineClaimAcceptedRemoved;
             float writeWindow = goopBaselineClaimLastWriteAt - goopBaselineClaimFirstWriteAt;
             if (writeWindow > goopBaselineExpiryWindowMax) goopBaselineExpiryWindowMax = writeWindow;
             if (!claimInstalled)
@@ -2197,7 +2238,10 @@ namespace EtgMultiplayer
                         + " written=" + clientGoopBaselineInstallWritten + " dropped="
                         + clientGoopBaselineInstallDropped + " wanted=" + goopBaselineClaimWanted
                         + " covered=" + goopBaselineClaimCovered + " accepted-expired="
-                        + goopBaselineClaimAcceptedExpired + " unexplained=" + goopBaselineClaimUnexplained
+                        + goopBaselineClaimAcceptedExpired + " accepted-removed="
+                        + goopBaselineClaimAcceptedRemoved + " cap=" + removalCap
+                        + (goopBaselineClaimRemovalCapExceeded ? " reason=removal-cap-exceeded" : "")
+                        + " unexplained=" + goopBaselineClaimUnexplained
                         + " missing-manager=" + goopBaselineClaimManagerMissing
                         + (goopBaselineClaimHoleSample.Length == 0 ? "" : " hole=" + goopBaselineClaimHoleSample)
                         + " (not reporting it)");
@@ -2219,12 +2263,14 @@ namespace EtgMultiplayer
             // escalation starts over with it (the replay bookkeeping has just been abandoned).
             goopRepairStalls = 0;
             goopBaselineAcceptedExpiredTotal += goopBaselineClaimAcceptedExpired;
+            goopBaselineAcceptedRemovedTotal += goopBaselineClaimAcceptedRemoved;
             GoopBaselineLogInstallSamples();
             // F1 (minilead R1-fix): "cells" is THIS claim's cell count (the old cumulative
             // counter is kept as cum=), and peak= is this claim's peak install frame.  The
             // ticket already had one misread of the cumulative as a single snapshot (7257).
             LogBoth("Goop baseline " + clientGoopBaselineId + " applied: cells=" + goopBaselineClaimWanted
                 + " accepted-expired=" + goopBaselineClaimAcceptedExpired
+                + " accepted-removed=" + goopBaselineClaimAcceptedRemoved + " cap=" + removalCap
                 + " ticks=" + goopBaselineClaimTicks
                 + " peak=" + goopBaselineClaimPeakMs.ToString("F1") + "ms"
                 + " window=" + writeWindow.ToString("F3") + "s"
@@ -2522,6 +2568,7 @@ namespace EtgMultiplayer
                 + ":hr" + goopBaselineHalfReadyRejects
                 + ":cf" + goopBaselineCutFresh + ":bm" + goopBaselineCutPeakMs.ToString("F1")
                 + ":eg" + goopBaselineAcceptedExpiredTotal + ":ew" + goopBaselineExpiryWindowMax.ToString("F3")
+                + ":er" + goopBaselineClaimAcceptedRemoved + ":ers" + goopBaselineAcceptedRemovedTotal
                 + ":eq" + goopBaselineClaimWanted + ":eqm" + goopBaselineClaimMaxTicks
                 + ":swk" + goopBaselineSweepKeys + ":swr" + goopBaselineSweepRemoves
                 + ":swm" + goopBaselineSweepMapPeak

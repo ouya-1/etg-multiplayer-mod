@@ -107,7 +107,8 @@ $mutations = @(
     @{ name = 'soft-strict'; old = 'return elapsedMs >= softMs;'; new = 'return elapsedMs > softMs;' },
     @{ name = 'margin-ignored'; old = 'return expireAt != float.MaxValue && now >= expireAt + marginSeconds;'; new = 'return expireAt != float.MaxValue && now >= expireAt;' },
     @{ name = 'eternal-accepted'; old = 'return expireAt != float.MaxValue && now >= expireAt + marginSeconds;'; new = 'return expireAt == float.MaxValue || now >= expireAt + marginSeconds;' },
-    @{ name = 'coverage-ge'; old = 'return covered + acceptedExpired == wanted;'; new = 'return covered + acceptedExpired >= wanted;' },
+    @{ name = 'coverage-ge'; old = 'return covered + acceptedExpired + acceptedRemoved == wanted;'; new = 'return covered + acceptedExpired + acceptedRemoved >= wanted;' },
+    @{ name = 'removed-cap-ignored'; old = '&& acceptedRemoved <= RemovedCap(wanted)'; new = '&& true' },
     @{ name = 'batch-always-full'; old = 'return remainingCells < batchCells ? remainingCells : batchCells;'; new = 'return batchCells;' }
 )
 foreach ($m in $mutations) {
@@ -122,8 +123,9 @@ $failures = @()
 function Check([bool]$Condition, [string]$Name) {
     if (-not $Condition) { $script:failures += $Name }
 }
-Check ([regex]::IsMatch($text, 'private const float GoopBaselineInstallSoftBudgetMs = 3\.5f;')) 'soft-budget-constant'
-Check ([regex]::IsMatch($text, 'private const float GoopBaselineInstallHardBudgetMs = 5\.5f;')) 'hard-budget-constant'
+Check ([regex]::IsMatch($text, 'private const float GoopBaselineInstallSoftBudgetMs = 3\.0f;')) 'soft-budget-constant'
+Check ([regex]::IsMatch($text, 'private const float GoopBaselineInstallHardBudgetMs = 4\.5f;')) 'hard-budget-constant'
+Check ([regex]::IsMatch($text, 'private const int GoopBaselineInstallBatchCells = 16;')) 'batch-cells-16'
 $softMatch = [regex]::Match($text, 'GoopBaselineInstallSoftBudgetMs = ([0-9.]+)f;')
 $hardMatch = [regex]::Match($text, 'GoopBaselineInstallHardBudgetMs = ([0-9.]+)f;')
 if ($softMatch.Success -and $hardMatch.Success) {
@@ -144,7 +146,7 @@ if ($endMatch.Success) {
 Check (-not [regex]::IsMatch($text, '\.definitionFingerprint\s*=')) 'no-per-cell-fingerprint'
 Check (-not [regex]::IsMatch($text, '\.definitionName\s*=')) 'no-per-cell-definition-name'
 Check (-not [regex]::IsMatch($text, '(?m)^\s*private const byte \w*Op\w*\s*=')) 'no-opcode-const-in-baseline'
-foreach ($token in @(':eg', ':eq', ':bm', ':gcf', ':cf')) {
+foreach ($token in @(':eg', ':eq', ':bm', ':gcf', ':cf', ':er', ':ers')) {
     Check ($text.Contains('"' + $token + '"')) ('describe-token-' + $token.TrimStart(':'))
 }
 $srcFiles = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Filter '*.cs' -File)
@@ -205,9 +207,15 @@ $analyzer = Join-Path $root 'tests/analyze_goop_baseline_frames.py'
 Check (Test-Path -LiteralPath $analyzer) 'analyzer-present'
 Check ((Get-Content -Raw -LiteralPath $analyzer).Contains('--self-test')) 'analyzer-self-test'
 $protocol = [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerProtocol.cs'))
+Check ($text.Contains('goopBaselineClaimAcceptedRemoved')) 'accepted-removed-counter'
+Check ($text.Contains('GoopBaselineRemovalSampleLogs = 8')) 'removal-sample-cap'
+Check ($text.Contains('accepted-removed pos=')) 'accepted-removed-log'
+Check ($text.Contains('removal-cap-exceeded')) 'removal-cap-reason'
+Check ($text.Contains('RemovedCap(')) 'removed-cap-helper'
+Check (-not [regex]::IsMatch($text, 'written >= seen')) 'no-written-gate'
 Check ([regex]::IsMatch($protocol, 'Revision\s*=\s*137')) 'revision-137'
 
-$base = '3ae14c9575d9c2c7fbc325113b221a588690d86f'
+$base = '7517214ab6f55a2d5f5962c2928e0b62d341a06e'
 $forbidden = @(
     'src/EtgMultiplayerGoopWire.cs',
     'src/EtgMultiplayerGoop.cs',
