@@ -109,7 +109,9 @@ $mutations = @(
     @{ name = 'eternal-accepted'; old = 'return expireAt != float.MaxValue && now >= expireAt + marginSeconds;'; new = 'return expireAt == float.MaxValue || now >= expireAt + marginSeconds;' },
     @{ name = 'coverage-ge'; old = 'return covered + acceptedExpired + acceptedRemoved == wanted;'; new = 'return covered + acceptedExpired + acceptedRemoved >= wanted;' },
     @{ name = 'removed-cap-ignored'; old = '&& acceptedRemoved <= RemovedCap(wanted)'; new = '&& true' },
-    @{ name = 'batch-always-full'; old = 'return remainingCells < batchCells ? remainingCells : batchCells;'; new = 'return batchCells;' }
+    @{ name = 'batch-always-full'; old = 'return remainingCells < batchCells ? remainingCells : batchCells;'; new = 'return batchCells;' },
+    # A1 (#252b): the manifest-sweep slice ends on EITHER cap (|| -> && must be caught).
+    @{ name = 'sweep-and'; old = 'return removedThisStep >= removesPerStep || examinedThisStep >= keysPerStep;'; new = 'return removedThisStep >= removesPerStep && examinedThisStep >= keysPerStep;' }
 )
 foreach ($m in $mutations) {
     if (([regex]::Matches($wrapper, [regex]::Escape($m.old))).Count -ne 1) {
@@ -268,6 +270,34 @@ foreach ($rel in $forbidden) {
 $casesDiff = (& git -C $root diff --name-only $base -- cases.json build_cases.cjs 2>$null | Out-String).Trim()
 Check ($casesDiff -eq '') 'cases-zero-diff'
 
+# ---- A1 (#252b): the new install sub-budgets.  These are RED on the pre-fix product and GREEN
+# only after commit C (H1 CommitStep sub-budget + H2 budgeted manifest sweep); the before-B
+# receipt keeps the red run so the after-green is not self-affirming.
+$commitStep = [regex]::Match($text, '(?ms)^        private bool GoopBaselineCommitStep\(\).*?^        \}')
+Check ($commitStep.Success) 'commit-step-found'
+Check ($text.Contains('private const float GoopBaselineCommitUnitBudgetMs = 1.5f;')) 'commit-sub-budget'
+Check ($text.Contains('private const int GoopBaselineCommitBudgetCheckCells = 64;')) 'commit-budget-cells'
+Check ($text.Contains('if (goopBaselineInstallYield) break;')) 'commit-yield-break'
+Check (($commitStep.Success) -and ($commitStep.Value.Contains('goopBaselineInstallYield = true;')) -and ($text.Contains('if (goopBaselineInstallYield) break;'))) 'commit-yield'
+if ($commitStep.Success) {
+    Check ($commitStep.Value.Contains('GoopBaselineCommitUnitBudgetMs')) 'commit-yield-check'
+    Check ($commitStep.Value.Contains('goopBaselineInstallYield = true;')) 'commit-yield-set'
+}
+$manifestStep = [regex]::Match($text, '(?ms)^        private void GoopBaselineManifestSweepStep\(\).*?^        \}')
+Check ($manifestStep.Success) 'manifest-sweep-found'
+if ($manifestStep.Success) {
+    Check (($manifestStep.Value.Contains('GoopNativeCollectCells(')) -and ($manifestStep.Value.Contains('GoopNativeRemoveCell(')) -and (-not $manifestStep.Value.Contains('GoopNativeRestoreBatch('))) 'manifest-sweep-budgeted'
+    Check ($manifestStep.Value.Contains('goopNativeInstalling')) 'manifest-native-installing-guard'
+    Check ($manifestStep.Value.Contains('goopBaselineInstallYield = true;')) 'manifest-sweep-yield'
+    Check (($manifestStep.Value.Contains('goopBaselineManifestSweepRemoves')) -and ($manifestStep.Value.Contains('goopBaselineManifestSweepKeys'))) 'manifest-sweep-counters'
+    Check ($manifestStep.Value.Contains('try')) 'manifest-sweep-exception-guard'
+}
+$remMatch = [regex]::Match($text, 'private const int GoopBaselineManifestSweepRemovesPerStep = (\d+);')
+$keyMatch = [regex]::Match($text, 'private const int GoopBaselineManifestSweepKeysPerStep = (\d+);')
+Check (($remMatch.Success) -and ($keyMatch.Success) -and ([int]$keyMatch.Groups[1].Value -ge [int]$remMatch.Groups[1].Value) -and ([int]$remMatch.Groups[1].Value -gt 0)) 'manifest-cap-relation'
+Check ($text.Contains('GoopBaselineBudgetMath.SweepStepFull(')) 'manifest-sweep-step-full-helper-used'
+Check ($text.Contains('map == null || map.Count != 0')) 'manifest-sweep-terminal-verify'
+foreach ($token in @(':msk', ':msr')) { Check ($text.Contains('"' + $token + '"')) ('describe-token-' + $token.TrimStart(':')) }
 $status = if ($failures.Count -eq 0) { 'PASS' } else { 'FAIL' }
 [ordered]@{
     status = $status

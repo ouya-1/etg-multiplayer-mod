@@ -405,6 +405,15 @@ namespace EtgMultiplayer
                 if (cells <= 0 || minCellsPerTick <= 0) return 3;
                 return (cells + minCellsPerTick - 1) / minCellsPerTick + 3;
             }
+
+            // A1 (#252b, plan 3.2): one manifest-sweep step ends as soon as either cap is hit.
+            // Pure predicate so the offline gate can mutation-test the boundary; the only caller
+            // is GoopBaselineManifestSweepStep (commit C), so this helper changes no behaviour.
+            internal static bool SweepStepFull(int removedThisStep, int removesPerStep,
+                int examinedThisStep, int keysPerStep)
+            {
+                return removedThisStep >= removesPerStep || examinedThisStep >= keysPerStep;
+            }
         }
 
         // The end marker's id is read through the wire's own field layout instead of

@@ -51,6 +51,10 @@ namespace EtgMultiplayer
             Expect(GoopBaselineBudgetMath.RemovedCap(1000) == 20, "cap-percent");
             Expect(GoopBaselineBudgetMath.MinTicksUpperBound(7000, 128) == 58, "ticks-7000");
             Expect(GoopBaselineBudgetMath.MinTicksUpperBound(0, 128) == 3, "ticks-empty");
+            // A1 (#252b): a manifest-sweep step ends when EITHER cap is reached (not both).
+            Expect(!GoopBaselineBudgetMath.SweepStepFull(127, 128, 511, 512), "sweep-step-not-full");
+            Expect(GoopBaselineBudgetMath.SweepStepFull(128, 128, 1, 512), "sweep-step-removes-full");
+            Expect(GoopBaselineBudgetMath.SweepStepFull(0, 128, 512, 512), "sweep-step-keys-full");
             Console.WriteLine(budgetFailures == 0 ? "BUDGET PASS" : "BUDGET FAIL");
             return budgetFailures == 0 ? 0 : 1;
         }

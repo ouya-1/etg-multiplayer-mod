@@ -1298,6 +1298,42 @@ namespace EtgMultiplayer
                 (stopped && overshoot && sweptAll) ? "PASS" : "FAIL");
             return stopped && overshoot && sweptAll;
         }
+
+        // A1 (#252b): a manager the snapshot does not contain must be cleared by the manifest
+        // sweep through the budgeted collect/remove API, one bounded step per tick, ending in the
+        // same terminal state as the legacy authoritative whole-map clear (map empty).
+        internal static bool ManifestSweepStepwiseContract()
+        {
+            const int extras = 300;
+            // Mirrors the product cap asserted by the budget gate; a smaller (N2-tuned) product
+            // step still satisfies the upper bound.
+            const int manifestRemovesPerStep = 128;
+            EtgMultiplayerPlugin p = Client(true);
+            Feed(p, SnapshotCells(96, OneManagerRaster(2)), 0);
+            DeadlyDeadlyGoopManager claimManager = DeadlyDeadlyGoopManager.Managers[p.goopDefinitions[0]];
+            DeadlyDeadlyGoopManager extraManager = DeadlyDeadlyGoopManager.Managers[p.goopDefinitions[1]];
+            for (int i = 0; i < extras; i++)
+                extraManager.Cells[new IntVector2(20 + i, 40)] = new GoopNativeCell { occupied = true };
+            p.TickGoopBaselineInstall();
+            int removedFirstTick = extras - extraManager.Cells.Count;
+            int ticks = 1;
+            while (p.clientGoopBaselinePhase != GoopBaselinePhaseIdle && ticks < 40)
+            {
+                p.TickGoopBaselineInstall();
+                ticks++;
+            }
+            bool stepwise = removedFirstTick > 0 && removedFirstTick <= manifestRemovesPerStep;
+            bool noWholeClear = p.goopNativeSweepBatches == 0;
+            bool terminal = p.goopBaselineApplied == 1 && extraManager.Cells.Count == 0;
+            bool budgetedApi = p.goopNativeRemoveCalls >= extras;
+            bool claimKept = claimManager.Cells.Count == 2 && p.sent.Count >= 1;
+            Console.WriteLine("A1_manifest extras={0} first={1} cap={2} sweepBatches={3} removes={4} applied={5} extraLeft={6} claimLeft={7} ticks={8} contract={9}",
+                extras, removedFirstTick, manifestRemovesPerStep, p.goopNativeSweepBatches,
+                p.goopNativeRemoveCalls, p.goopBaselineApplied, extraManager.Cells.Count,
+                claimManager.Cells.Count, ticks,
+                (stepwise && noWholeClear && terminal && budgetedApi && claimKept) ? "PASS" : "FAIL");
+            return stepwise && noWholeClear && terminal && budgetedApi && claimKept;
+        }
 #endif
     }
 
@@ -1394,6 +1430,8 @@ namespace EtgMultiplayer
             Run("R2_sweep", true, delegate { return EtgMultiplayerPlugin.SweepContract(); });
             Run("R2_sweep_budget_soft", true, delegate { return EtgMultiplayerPlugin.SweepBudgetContract(false); });
             Run("R2_sweep_budget_hard", true, delegate { return EtgMultiplayerPlugin.SweepBudgetContract(true); });
+            // A1 (#252b): manifest sweep extras are budgeted and drop the legacy whole-map clear.
+            Run("A1_manifest_sweep_stepwise", true, delegate { return EtgMultiplayerPlugin.ManifestSweepStepwiseContract(); });
             // R3 (plan 4.4/A8/A9): cut manager cache + light-read contract.
             Run("R3_cut_cache", true, delegate { return EtgMultiplayerPlugin.CutCacheContract(); });
             // R4 (V3): accepted-removed within the cap publishes; over the cap still refuses.
