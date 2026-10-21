@@ -53,6 +53,15 @@ namespace EtgMultiplayer
         // One repair episode is bounded: 0.5s apart, at most 32 tries (16s), and
         // the counter says when a receiver gave up instead of spinning forever.
         private const int GoopRepairAttemptBudget = 32;
+        // D1 (#253): no-progress escalation gate - the 32-attempt give-up is gone; a repair
+        // that stops moving escalates to the baseline channel instead of counting to 32.
+        private const int GoopRepairNoProgressLimit = 2;
+        // D1: an episode asks for the snapshot at most ceil(10s / 1.5s) = 7 times before it
+        // falls back to the replay path (the watchdog still re-asks on assembly timeout).
+        private const float GoopRepairSnapshotWaitMaxSeconds = 10f;
+        private const int GoopRepairSnapshotWaitCap = 7;
+        // D1: one unresolved id may be asked for at most this many times.
+        private const int GoopRepairAskPerIdCap = 2;
         // The unresolved window is bounded; the cut only needs its lowest member,
         // so dropping a high id keeps the cut conservative (a wider replay).
         private const int GoopUnresolvedCapacity = 512;
@@ -61,6 +70,7 @@ namespace EtgMultiplayer
         // begin draining, short enough that a genuinely stuck peer still recovers promptly.
         private const float GoopFreshBaselineRepeatSeconds = 2f;
         private long goopFreshBaselineThrottled;
+        private long goopFreshBaselineInFlight;
 
         // Goop op containment (2026-09-20).  The op apply path used to let a native failure escape
         // into the receive pump, which discarded the rest of the datagram *and* the rest of the
@@ -1697,6 +1707,34 @@ namespace EtgMultiplayer
         private uint goopRepairLastCut;
         private int goopRepairStalls;
         private long goopBaselineEscalations;
+
+        // D2 (#253): the definition wire table is only asked for when this end has evidence it
+        // is missing; the bit is cleared on send and only re-armed by a new need episode (2s
+        // debounce), so the host answers at most once per request and :dr <= :drs <= :dmn.
+        private bool goopDefinitionTableNeed;
+        private float goopDefinitionNeedAt = -1000f;
+        private long goopDefinitionNeedEpisodes, goopDefinitionAsks;
+        private long goopDefinitionShapeSeen;
+        // D1 (#253): per-id replay ask counts, bounded by GoopUnresolvedCapacity by construction
+        // (entries are added with the unresolved id and removed when it is applied or settled).
+        private readonly Dictionary<ulong, byte> goopUnresolvedAsks = new Dictionary<ulong, byte>();
+        private int goopRepairNoProgress;
+        private int goopRepairSnapshotWait;
+        private float goopRepairStallAt = -1f;
+        private long goopRepairStallEvents, goopRepairAskMax, goopRepairAskCapped, goopRepairWaits;
+        private long goopRepairEscalations, goopRepairStallToAskMaxMs, goopRepairBaselineAckWhileBusy;
+        private long goopExpiredDistinctIds;
+        private ulong goopRepairSigLowest, goopRepairSigExpected;
+        private uint goopRepairSigCut;
+        private int goopRepairSigCount;
+        // S8 (#253): a floor that ends with holes is reported once on the *next* floor (so the
+        // :rgf residual is not counted from a teardown), and a teardown is counted separately.
+        private bool goopRepairResidualPending;
+        private int goopRepairResidualFloor, goopRepairResidualEpoch, goopRepairResidualUnresolved;
+        private uint goopRepairResidualCut;
+        private ulong goopRepairResidualExpected;
+        private uint goopRepairResidualWire;
+        private long goopRepairResidualFloorEnds, goopRepairResidualTeardowns;
 
         // Used by the receiver itself and by the in-case baseline check: keep asking
         // for the snapshot through the bounded repair loop until it is installed.
