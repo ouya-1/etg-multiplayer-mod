@@ -1551,9 +1551,21 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             if (floor == 1 && RecoveryRestartMode)
                 yield return RecoveryRestartChecks();
             yield return RunResponseChecks(floor);
+            // #239 A: the sweep configures its own controlled setup, so it must not be combined with a
+            // scenario that would also drive the same two peers.
+            if (Arg("-etgm-pickup-sweep") == "true"
+                && (Arg("-etgm-pickup-hotfix") == "true" || Arg("-etgm-recovery-completion") == "true" || NativeCombatMode))
+                throw new InvalidOperationException("pickup sweep must run alone (no hotfix/recovery/combat scenario)");
             if (Arg("-etgm-pickup-hotfix") == "true")
             {
                 yield return PickupHotfixChecks();
+                yield break;
+            }
+            // #239 A: pickup-sweep-2p lives in tests/RealPlayPickupSweep.cs (floor 1 only: the scenario
+            // clears the first combat room and pins its death reward there).
+            if (floor == 1 && Arg("-etgm-pickup-sweep") == "true")
+            {
+                yield return PickupSweepChecks();
                 yield break;
             }
             if (NativeCombatMode)

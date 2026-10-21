@@ -9,13 +9,19 @@ namespace EtgMultiplayer
         public Vector2(float x, float y) { this.x = x; this.y = y; }
         public float sqrMagnitude { get { return x * x + y * y; } }
         public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x - b.x, a.y - b.y); }
+        public static Vector2 zero { get { return new Vector2(0f, 0f); } }
         public static float Distance(Vector2 a, Vector2 b) { return (float)Math.Sqrt((a - b).sqrMagnitude); }
+        // #239 A: the shared attract strategy measures plain distances; no other Unity surface is needed.
+        public float magnitude { get { return (float)Math.Sqrt(sqrMagnitude); } }
     }
     public static class Time { public static float unscaledTime; }
     public static class Mathf { public static int Clamp(int x, int min, int max) { return Math.Max(min, Math.Min(max, x)); } }
     // #239 R1: the claim check reads the live transform, so the stub needs one.
     // Unity converts Vector3 to Vector2 implicitly; here the pose is already a Vector2.
     public class Transform { public Vector2 position; }
+    // #239 A: the reject line reports whether this process's coin carries the native magnet; the
+    // fixture does not need a real component graph, only the same call shape.
+    public class PickupMover { }
     public class CurrencyPickup
     {
         public bool PreventPickup;
@@ -23,6 +29,7 @@ namespace EtgMultiplayer
         private bool m_hasBeenPickedUp;
         public void Touch() { m_hasBeenPickedUp = true; }
         public bool Latched { get { return m_hasBeenPickedUp; } }
+        public T GetComponent<T>() where T : class { return null; }
     }
     public class PlayerController { public Vector2 CenterPosition; }
     public class GameManager
@@ -48,6 +55,24 @@ namespace EtgMultiplayer
         private PeerHandle manualPeer = new PeerHandle { IsValid = true };
         private int coinClaimLogBurst;
         private float coinClaimLogNextAt;
+        // Baseline harness gap (pre-existing at 0ff1a2d): GrantTeamIncome's terminal branch reads
+        // these two symbols, but the fixture never stubbed them, so the extracted compile failed
+        // before any #239 A work. Stubbed here; no assertion is touched.
+        private long coinTerminalCapacityHolds;
+        private void TryRolloverHostCoins() { }
+        // #239 A: the accepted-claim distance evidence (extracted product method) reads/writes these.
+        private readonly float[] coinClaimAcceptDistances = new float[32];
+        private int coinClaimAcceptRing;
+        private long coinClaimAcceptCount;
+        private float coinClaimAcceptDistanceMax = -1f;
+        private float coinClaimAcceptDistanceLast = -1f;
+        // Coin namespace helpers live in their own product file; the extracted claim handlers only
+        // need their call shape here (the registration direction is a dependency, not the unit).
+        private bool AcceptCoinPacket(ref byte[] packet) { return true; }
+        private bool AcceptCoinPacket(ref byte[] packet, Peer peer) { return true; }
+        private bool AcceptCoinPacket(ref byte[] packet, Peer peer, bool acknowledgement) { return true; }
+        private byte[] StampCoinPacket(byte[] payload) { return payload; }
+        private byte[] StampCoinPacket(byte[] payload, ulong generation) { return payload; }
         private long coinClaimMismatched, coinClaimDuplicatesAnswered, coinClaimsReceived,
             coinClaimStalePoseAccepts, coinCollectRejects, metaCoinClaimsServed, coinClaimTerminalRejects, coinClaimRejects,
             coinClaimStarved, coinClaimRetries, coinClaimGoneRejects, coinClaimLateAccepts;
@@ -270,6 +295,37 @@ namespace EtgMultiplayer
                 "starved coin stops fast re-claims (#239 R2)");
             Time.unscaledTime += CoinClaimSlowRetrySeconds;
             Check(p.Start(coin) != null, "starved coin still retries slowly so a real pickup lands");
+            // #239 plan v5 §4 方案 A: the shared "global nearest player" attract rule is a pure
+            // strategy function; it must pick the same target in both processes and switch only
+            // after the margin, which is what makes the authoritative coin follow the player who is
+            // actually claiming it (the claim radius itself stays 4 units).
+            CoinAttractCandidate[] candidates = new CoinAttractCandidate[3];
+            Check(CoinAttractSwitchMargin >= 1.5f && CoinAttractSwitchMargin <= 3f,
+                "attract switch margin stays a small hysteresis, not a tolerance (#239 A)");
+            Check(PickCoinAttractSlot(new Vector2(0f, 0f), 1, true, new Vector2(1f, 0f), -1,
+                candidates, 0, CoinAttractSwitchMargin) == 1,
+                "nearest local player keeps the native magnet untouched (#239 A)");
+            candidates[0].slot = 2; candidates[0].position = new Vector2(0.5f, 0f);
+            Check(PickCoinAttractSlot(new Vector2(0f, 0f), 1, true, new Vector2(6f, 0f), -1,
+                candidates, 1, CoinAttractSwitchMargin) == 2,
+                "nearer remote peer wins the authoritative coin (#239 A)");
+            candidates[0].position = new Vector2(-1f, 0f);
+            candidates[1].slot = 3; candidates[1].position = new Vector2(1f, 0f);
+            Check(PickCoinAttractSlot(new Vector2(0f, 0f), 1, true, new Vector2(1f, 0f), -1,
+                candidates, 2, CoinAttractSwitchMargin) == 1,
+                "equal distance prefers the lower slot, so both ends agree (#239 A)");
+            candidates[0].slot = 2; candidates[0].position = new Vector2(4.5f, 0f);
+            Check(PickCoinAttractSlot(new Vector2(0f, 0f), 1, true, new Vector2(5f, 0f), 1,
+                candidates, 1, CoinAttractSwitchMargin) == 1,
+                "hysteresis keeps the current target inside the margin (#239 A)");
+            candidates[0].position = new Vector2(2.5f, 0f);
+            Check(PickCoinAttractSlot(new Vector2(0f, 0f), 1, true, new Vector2(5f, 0f), 1,
+                candidates, 1, CoinAttractSwitchMargin) == 2,
+                "a clearly nearer target switches despite the margin (#239 A)");
+            candidates[0].position = new Vector2(float.NaN, 3f);
+            Check(PickCoinAttractSlot(new Vector2(0f, 0f), 1, false, Vector2.zero, -1,
+                candidates, 1, CoinAttractSwitchMargin) == -1,
+                "no valid player means no attract override, never a fabricated target (#239 A)");
             Console.WriteLine("COIN-RECOVERY checks=" + checks + " failures=0");
             return 0;
         }

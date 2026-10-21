@@ -214,6 +214,8 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(hooks.GetMethod("SharedPassiveDeserializePrefix")));
             InstallPickupAcquisitionHooks(harmony);
             InstallWorldLootHooks(harmony);
+            // #239 plan v5 §4 A: one hook, owned by the coin attract file; no other pickup logic moves.
+            InstallCoinAttractHook(harmony);
             LogBoth("Reliable shared-equipment hooks applied: " + count + " concrete pickup methods.");
         }
 

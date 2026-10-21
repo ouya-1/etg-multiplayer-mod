@@ -145,6 +145,11 @@ namespace EtgMultiplayer
             // reject line) and the one-shot evidence line for a coin that starts
             // being accepted after it had been refused.
             public int claimRejects;
+            // #239 plan v5 §4 A: which slot's authoritative pose this coin is being attracted to
+            // (-1 = native magnet owns it).  Written by the attract postfix, validated by
+            // TickCoinAttract so a departed peer cannot leave the coin frozen forever.
+            public int attractSlot = -1;
+            public float attractSince;
             public uint revision;
             public ulong sourceEventId;
             public uint ordinal;
@@ -389,6 +394,14 @@ namespace EtgMultiplayer
         // #239 R1: coins that had been refused before the live pose let the claim
         // land; the first few print the before/after distance evidence.
         private long coinClaimLateAccepts;
+        // #239 plan v5 §2 AC2/A-G2: the accepted-claim distance the host actually produced, plus a
+        // ring of the last 32 so the evidence is readable without a second native run.  Read-only
+        // counters: they never decide anything (the 4-unit check above is unchanged).
+        private readonly float[] coinClaimAcceptDistances = new float[32];
+        private int coinClaimAcceptRing;
+        private long coinClaimAcceptCount;
+        private float coinClaimAcceptDistanceMax = -1f;
+        private float coinClaimAcceptDistanceLast = -1f;
         private long coinSpawnResends;
         private long incomeCoveredDuplicates;
         private long incomeProtocolErrors;
@@ -963,9 +976,22 @@ namespace EtgMultiplayer
                     + " live=" + livePos + " reg=" + registeredPos
                     + " poseAge=" + (poseAge < 0f ? "-" : poseAge.ToString("F2"))
                     + " attempts=" + (coin != null ? coin.claimRejects.ToString() : "-")
-                    + " floor=" + claimerFloor + "/" + (coin != null ? coin.floor : 0));
+                    + " floor=" + claimerFloor + "/" + (coin != null ? coin.floor : 0)
+                    // #239 A evidence: dHP = how close the host's copy was to the host player,
+                    // dHC = how close it was to the position this claimant reported, shared = drift
+                    // from the registered pose, mover = does this process's coin carry PickupMover.
+                    + " dHP=" + (GameManager.Instance != null && GameManager.Instance.PrimaryPlayer != null
+                        ? Vector2.Distance(livePos, GameManager.Instance.PrimaryPlayer.CenterPosition).ToString("F1") : "-")
+                    + " dHC=" + Vector2.Distance(livePos, at).ToString("F1")
+                    + " shared=" + Vector2.Distance(livePos, registeredPos).ToString("F1")
+                    + " mover=" + (coin != null && coin.pickup != null
+                        && coin.pickup.GetComponent<PickupMover>() != null ? 1 : 0));
                 return;
             }
+            // #239 plan v5 §2 AC2 / A-G2: record the distance the accepted claim actually
+            // produced (same quantity the 4-unit check used; the check itself is untouched).
+            RecordCoinClaimAccepted(coinId, claimId, claimerPos, livePos, poseAge,
+                coin != null ? coin.claimRejects : -1);
             // #239 R1 evidence: a coin that used to be refused now lands, with the
             // distance that the live pose produced next to the registered pose it was
             // measured against before.
@@ -1156,6 +1182,24 @@ namespace EtgMultiplayer
             LogBoth("Income commit " + commit.CommitSeq + ": +" + coin.amount
                 + " (collector=slot" + collectorSlot + " claim=" + claimId
                 + " cumulative=" + commit.CumulativeEarned + " origin=" + commit.Origin + ")");
+        }
+
+        // #239 A-G2: accepted-claim distance statistics (ring of 32 + max/last/count).  Evidence
+        // only: no branch reads these values, and the claim decision above stays the 4-unit check.
+        private void RecordCoinClaimAccepted(uint coinId, uint claimId, Vector2 claimerPos, Vector2 livePos, float poseAge, int refusals)
+        {
+            float distance = Vector2.Distance(claimerPos, livePos);
+            coinClaimAcceptCount++;
+            coinClaimAcceptDistanceLast = distance;
+            if (distance > coinClaimAcceptDistanceMax) coinClaimAcceptDistanceMax = distance;
+            coinClaimAcceptDistances[coinClaimAcceptRing] = distance;
+            coinClaimAcceptRing = (coinClaimAcceptRing + 1) % coinClaimAcceptDistances.Length;
+            if (ShouldLogCoinClaim())
+                LogBoth("Coin claim accepted: coin=" + coinId + " claim=" + claimId
+                    + " distance=" + distance.ToString("F1")
+                    + " live=" + livePos
+                    + " poseAge=" + (poseAge < 0f ? "-" : poseAge.ToString("F2"))
+                    + " attempts=" + (refusals >= 0 ? refusals.ToString() : "-"));
         }
 
         private void RecordAndSendClaimAnswer(CoinClaimResult result, PeerHandle claimant)
@@ -2453,6 +2497,9 @@ namespace EtgMultiplayer
             if (!sessionStarted) return;
             TryRolloverHostCoins();
             float now = Time.unscaledTime;
+            // #239 A: bounded (<=64 coins/frame, no per-frame allocation) upkeep of the attract
+            // target slots; the postfix itself owns the per-frame velocity redirection.
+            TickCoinAttract(now);
             TickIncomePersist(now);
             TickCoinBaselineTransfers(now);
 

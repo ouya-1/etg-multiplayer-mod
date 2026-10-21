@@ -1,5 +1,5 @@
 param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$Round2, [switch]$Combat,
-    [switch]$Response, [switch]$FullRun, [switch]$WaterFixture, [switch]$CombatResponse, [switch]$IsolationOnly, [switch]$UserAuthorizedLive, [switch]$SaveProtectionWaived, [switch]$PickupHotfix, [switch]$RecoveryCompletion, [switch]$RecoveryRestart,
+    [switch]$Response, [switch]$FullRun, [switch]$WaterFixture, [switch]$CombatResponse, [switch]$IsolationOnly, [switch]$UserAuthorizedLive, [switch]$SaveProtectionWaived, [switch]$PickupHotfix, [switch]$PickupSweep, [switch]$RecoveryCompletion, [switch]$RecoveryRestart,
     [ValidateSet('None','HealthCallback','InventoryAfterDestroy','InputRelease','Persistence')][string]$RecoveryFault = 'None',
     [switch]$HostContinuationFault, [switch]$HostRestart, [switch]$HostRestartWorldMutation,
     [ValidateRange(2,4)][int]$RoleCount = 2, [ValidateRange(1,2147483647)][int]$Seed = 892748981,
@@ -102,6 +102,15 @@ if ($SaveProtectionWaived -and $LaunchGame -and -not $UserAuthorizedLive) {
     throw 'Save protection waiver requires authorized live testing.'
 }
 if ($PickupHotfix -and ($FullRun -or $Combat -or $Round2 -or $Response -or $IsolationOnly -or $RoleCount -ne 2)) { throw 'PickupHotfix is a separate controlled-setup two-peer regression, not FullRun acceptance.' }
+# #239 A: the coin sweep is its own controlled two-peer entry (one empty room, one pinned native death
+# reward, one claiming client).  It refuses every gameplay-completion or diagnostic mode for the same
+# reason PickupHotfix does: its verdict is only meaningful in the setup it configures.
+if ($PickupSweep -and ($PickupHotfix -or $RecoveryCompletion -or $RecoveryRestart -or $RecoveryFault -ne 'None' -or
+    $HostContinuationFault -or $HostRestart -or $HostRestartWorldMutation -or $FullRun -or $Combat -or
+    $Round2 -or $Response -or $Tables -or $PreplacedTables -or $IsolationOnly -or $FloorProgression -or
+    $ProjectileCase -or $RelayRoot -or $RoleCount -ne 2)) {
+    throw 'PickupSweep is a separate controlled two-peer coin-sweep regression, not FullRun acceptance.'
+}
 if ($RecoveryCompletion -and ($PickupHotfix -or $FullRun -or $Combat -or $Round2 -or $Response -or $IsolationOnly -or $RoleCount -ne 2 -or $RelayRoot)) {
     throw 'RecoveryCompletion is a separate controlled same-player two-peer regression, not process-restart or FullRun acceptance.'
 }
@@ -561,7 +570,7 @@ try {
         'CoalPartsPoseInstance.cs',
         'RealPlayMouserPartsDeathInstance.cs',
         'ProbeSaveIsolationPatcher.cs','ProbePlatformIsolationPatcher.cs','ProbePlatformPolicy.cs','ProbePlatformIsolation.cs',
-        'RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','BossAssemblyHandshake.cs','RealPlayFloorProgressionInstance.cs','RealPlayBossGullObservation.cs','TeammatePresentationCapture.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
+        'RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayPickupSweep.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','BossAssemblyHandshake.cs','RealPlayFloorProgressionInstance.cs','RealPlayBossGullObservation.cs','TeammatePresentationCapture.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
         'RealPlaySteamRelay.cs','RealPlayRound2Environment.cs','DungeonAuthorityCodecChecks.cs',
         'RealPlayStallProbe.cs','RealPlayGunVisibilityProbe.cs')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $inputs
@@ -645,6 +654,7 @@ try {
         (Join-Path $inputs 'RealPlayFloorProgressionInstance.cs') `
         (Join-Path $inputs 'RealPlayBossGullObservation.cs') `
         (Join-Path $inputs 'RealPlayPickupHotfix.cs') `
+        (Join-Path $inputs 'RealPlayPickupSweep.cs') `
         (Join-Path $inputs 'RealPlayRecoveryCompletion.cs') `
         (Join-Path $inputs 'RealPlayRecoveryRestart.cs') `
         (Join-Path $inputs 'RealPlayRecoveryFault.cs') `
@@ -893,6 +903,7 @@ try {
         }
         if ($BossRushSkipPayment) { $argsList += @('-etgm-bossrush-skip-payment','true') }
         if ($PickupHotfix) { $argsList += @('-etgm-pickup-hotfix','true') }
+        if ($PickupSweep) { $argsList += @('-etgm-pickup-sweep','true') }
         if ($RecoveryCompletion) { $argsList += @('-etgm-recovery-completion','true') }
         if ($RecoveryFault -ne 'None') {
             $argsList += @('-etgm-recovery-fault',$RecoveryFault,'-etgm-recovery-dir',('"' + (Join-Path $run "recovery\$role") + '"'))
@@ -1277,7 +1288,7 @@ try {
                 hostContinuationFault=[bool]$HostContinuationFault;
                 hostRestart=[bool]$HostRestart;
                 hostRestartWorldMutation=[bool]$HostRestartWorldMutation;
-                differentCharacters=[bool]$DifferentCharacters; pickupHotfix=[bool]$PickupHotfix; recoveryCompletion=[bool]$RecoveryCompletion; floorCount=$FloorCount; round2=[bool]$Round2; combat=[bool]$Combat; fullRun=[bool]$FullRun; fullRunRoute=$FullRunRoute; bossRushSkipPayment=[bool]$BossRushSkipPayment; expectedWorldCount=$(if ($FloorProgression) { $ProgressionFloors } elseif ($FullRun -and $FullRunRoute -eq 'Abbey') { 7 } else { $FloorCount }); response=[bool]$Response; combatResponse=[bool]$CombatResponse; relayRoot=$RelayRoot;
+                differentCharacters=[bool]$DifferentCharacters; pickupHotfix=[bool]$PickupHotfix; pickupSweep=[bool]$PickupSweep; recoveryCompletion=[bool]$RecoveryCompletion; floorCount=$FloorCount; round2=[bool]$Round2; combat=[bool]$Combat; fullRun=[bool]$FullRun; fullRunRoute=$FullRunRoute; bossRushSkipPayment=[bool]$BossRushSkipPayment; expectedWorldCount=$(if ($FloorProgression) { $ProgressionFloors } elseif ($FullRun -and $FullRunRoute -eq 'Abbey') { 7 } else { $FloorCount }); response=[bool]$Response; combatResponse=[bool]$CombatResponse; relayRoot=$RelayRoot;
                 floorProgression=[bool]$FloorProgression; progressionFloors=$ProgressionFloors; progressionSeconds=$ProgressionSeconds;
                 netLatencyMs=$(if ($env:ETGM_NET_LATENCY_MS) { [string]$env:ETGM_NET_LATENCY_MS } else { '0' });
                 netJitterMs=$(if ($env:ETGM_NET_JITTER_MS) { [string]$env:ETGM_NET_JITTER_MS } else { '0' });
