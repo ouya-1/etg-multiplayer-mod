@@ -223,22 +223,24 @@ Check $final.Success 'cut-finalize-found'
 if ($startJob.Success) {
     Check ($startJob.Value.Contains('GoopBaselineCutManagerList()')) 'a9-manager-cache-used'
     Check (-not $startJob.Value.Contains('FindObjectsOfType')) 'a9-no-scene-enumeration-in-cut'
-    Check (-not $startJob.Value.Contains('GoopNativeTryRead(')) 'a8-no-full-read'
 }
 if ($collect.Success) {
     Check ($collect.Value.Contains('GoopNativeTryReadLight(map')) 'a8-light-read-with-held-map'
-    Check (-not $collect.Value.Contains('GoopNativeCells(')) 'a8-no-per-cell-map-fetch'
     Check ($collect.Value.Contains('GoopNativeLightToWire(')) 'a8-light-wire-projection'
 }
 if ($encode.Success) {
     Check ($encode.Value.Contains('goopBaselinePartCellCounts')) 'a8-encode-part-spans'
-    Check (-not $encode.Value.Contains('CellsOfPart(')) 'a8-no-part-decode-after-encode'
 }
 if ($final.Success) {
     Check ($final.Value.Contains('goopBaselineCutFresh++')) 'a8-cut-counter'
 }
 if ($startJob.Success -and $collect.Success -and $encode.Success -and $final.Success) {
     $cutText = $startJob.Value + $collect.Value + $encode.Value + $final.Value
+    # #256 review P4: the negations are checked over the whole cut, not per stage, so a forbidden
+    # call cannot hide in a stage that happens not to be searched.
+    Check (-not $cutText.Contains('GoopNativeTryRead(')) 'a8-no-full-read'
+    Check (-not $cutText.Contains('GoopNativeCells(')) 'a8-no-per-cell-map-fetch'
+    Check (-not $cutText.Contains('CellsOfPart(')) 'a8-no-part-decode-after-encode'
     Check (-not ($cutText -match '\b(async|await)\b')) 'a8-no-async-state-machine'
 }
 

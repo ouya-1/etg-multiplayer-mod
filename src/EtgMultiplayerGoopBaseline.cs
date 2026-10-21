@@ -707,13 +707,16 @@ namespace EtgMultiplayer
                     ConsumeGoopHostRequest(slot, true, false, false);
                     return;
                 }
-                // Throttle expensive fresh cuts, not another peer opening the cached cut.
-                if (now - goopBaselineServedAt < GoopBaselineServedWindowSeconds)
-                {
-                    goopFreshBaselineThrottled++;
-                    ConsumeGoopHostRequest(slot, true, false, false);
-                    return;
-                }
+            }
+            // #256 review P1: the served window throttles every cut, fresh included - exactly the
+            // pre-refactor body's order (reserve cache for non-fresh, then an unconditional 2s
+            // window).  Only the cache reuse below is fresh-exempt; a fresh answer cannot bypass
+            // the rate limit.
+            if (now - goopBaselineServedAt < GoopBaselineServedWindowSeconds)
+            {
+                goopFreshBaselineThrottled++;
+                ConsumeGoopHostRequest(slot, true, false, false);
+                return;
             }
             goopBaselineServedAt = now;
             goopCutStage = GoopCutStageCollect;
@@ -1442,6 +1445,8 @@ namespace EtgMultiplayer
             // behind; the next session starts from Idle.
             if (goopCutStage != GoopCutStageIdle) AbandonGoopBaselineCut("clear-sender");
             ClearGoopHostRequestSlots();
+            // #256 review P2: the broadcast queue and its multi-frame jobs are floor state too.
+            ClearGoopResendJobs();
             goopPendingLogLines.Clear();
             goopDefinitionResendPending = false;
             goopProactiveCutPending = false;

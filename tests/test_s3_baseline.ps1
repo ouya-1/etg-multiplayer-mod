@@ -308,7 +308,13 @@ if (-not $Prefix) {
         'goopSettleJobs',
         'goopSettleMarkersBuilt',
         'goopUncoverableReroutes',
-        'MaxPeers'
+        'MaxPeers',
+        'ClearGoopResendJobs',
+        'goopReplayJobPeer',
+        'goopReplayJobIncarnation',
+        'goopSettleJobPeer',
+        'goopSettleJobIncarnation',
+        'goopReplayJobValid'
     )
     $cutSource = @{}
     foreach ($name in $cutNames) {
@@ -341,7 +347,8 @@ if (-not $Prefix) {
         @{ label = 'NoteGoopHostRequest'; text = $text_NoteGoopHostRequest; name = 'NoteGoopHostRequest' },
         @{ label = 'ConsumeGoopHostRequest'; text = $text_ConsumeGoopHostRequest; name = 'ConsumeGoopHostRequest' },
         @{ label = 'ClearGoopHostRequestSlots'; text = $text_ClearGoopHostRequestSlots; name = 'ClearGoopHostRequestSlots' },
-        @{ label = 'GoopBaselineCutJournalCovers'; text = $text_GoopBaselineCutJournalCovers; name = 'GoopBaselineCutJournalCovers' }
+        @{ label = 'GoopBaselineCutJournalCovers'; text = $text_GoopBaselineCutJournalCovers; name = 'GoopBaselineCutJournalCovers' },
+        @{ label = 'ClearGoopResendJobs'; text = $text_ClearGoopResendJobs; name = 'ClearGoopResendJobs' }
     )
     $cutFields = @(
         @{ label = 'GoopHostRequestSlots'; text = $text_GoopHostRequestSlots; name = 'GoopHostRequestSlots' },
@@ -381,7 +388,12 @@ if (-not $Prefix) {
         @{ label = 'goopSettleJobs'; text = $text_goopSettleJobs; name = 'goopSettleJobs' },
         @{ label = 'goopSettleMarkersBuilt'; text = $text_goopSettleMarkersBuilt; name = 'goopSettleMarkersBuilt' },
         @{ label = 'goopUncoverableReroutes'; text = $text_goopUncoverableReroutes; name = 'goopUncoverableReroutes' },
-        @{ label = 'MaxPeers'; text = $text_MaxPeers; name = 'MaxPeers' }
+        @{ label = 'MaxPeers'; text = $text_MaxPeers; name = 'MaxPeers' },
+        @{ label = 'goopReplayJobPeer'; text = $text_goopReplayJobPeer; name = 'goopReplayJobPeer' },
+        @{ label = 'goopReplayJobIncarnation'; text = $text_goopReplayJobIncarnation; name = 'goopReplayJobIncarnation' },
+        @{ label = 'goopSettleJobPeer'; text = $text_goopSettleJobPeer; name = 'goopSettleJobPeer' },
+        @{ label = 'goopSettleJobIncarnation'; text = $text_goopSettleJobIncarnation; name = 'goopSettleJobIncarnation' },
+        @{ label = 'goopReplayJobValid'; text = $text_goopReplayJobValid; name = 'goopReplayJobValid' }
     )
     foreach ($entry in $cutMethods) {
         [void]$builder.AppendLine((Get-One $entry.label $entry.text ([string]::Format($methodPattern, $entry.name))))

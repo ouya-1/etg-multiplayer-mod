@@ -31,7 +31,7 @@
 param(
     [string]$SourceRoot = '',
     [string]$Out = '',
-    [ValidateSet('', 'handler-cut', 'defs-rebuild', 'prepare-recheck', 'journal-guard', 'proactive-pending', 'requester-identity')]
+    [ValidateSet('', 'handler-cut', 'defs-rebuild', 'prepare-recheck', 'journal-guard', 'proactive-pending', 'requester-identity', 'fresh-throttle')]
     [string]$Mutation = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -75,6 +75,9 @@ if ($Mutation -eq 'handler-cut') {
 } elseif ($Mutation -eq 'journal-guard') {
     $mutationHits = ([regex]::Matches($baseline, [regex]::Escape('GoopBaselineCutJournalCovers(goopCutOpCut)'))).Count
     $baseline = $baseline.Replace('if (!GoopBaselineCutJournalCovers(goopCutOpCut))', 'if (false)')
+} elseif ($Mutation -eq 'fresh-throttle') {
+    $mutationHits = ([regex]::Matches($baseline, [regex]::Escape('            if (now - goopBaselineServedAt < GoopBaselineServedWindowSeconds)'))).Count
+    $baseline = $baseline.Replace('            if (now - goopBaselineServedAt < GoopBaselineServedWindowSeconds)', '                if (now - goopBaselineServedAt < GoopBaselineServedWindowSeconds)')
 } elseif ($Mutation -eq 'requester-identity') {
     $mutationHits = ([regex]::Matches($baseline, [regex]::Escape('current.incarnationId != goopCutRequesterIncarnation'))).Count
     $baseline = $baseline.Replace('current.incarnationId != goopCutRequesterIncarnation', 'false')
@@ -94,6 +97,7 @@ function Get-MemberBody {
 $handler = Get-MemberBody $goop '(?ms)^        private void HandleGoopRequest\(byte\[\] packet, Peer connection\).*?^        \}' 'handler'
 $outbox = Get-MemberBody $baseline '(?ms)^        private void TickGoopBaselineOutbox\(\).*?^        \}' 'outbox'
 $cutTick = Get-MemberBody $baseline '(?ms)^        private void TickGoopBaselineCutImpl\(bool force\).*?^        \}' 'cut-tick'
+$startJob = Get-MemberBody $baseline '(?ms)^        private void StartGoopCutJob\(int slot, Peer peer, bool fresh\).*?^        \}' 'cut-start-job'
 $cutSelect = Get-MemberBody $baseline '(?ms)^        private bool GoopBaselineCutSelect\(\).*?^        \}' 'cut-select'
 $cutCollect = Get-MemberBody $baseline '(?ms)^        private bool GoopBaselineCutCollectStep\(\).*?^        \}' 'cut-collect'
 $cutPrepare = Get-MemberBody $baseline '(?ms)^        private bool GoopBaselineCutPrepareStep\(\).*?^        \}' 'cut-prepare'
@@ -106,6 +110,13 @@ $tickResend = Get-MemberBody $goop '(?ms)^        private void TickGoopResend\(\
 $tickGoop = Get-MemberBody $goop '(?ms)^        private void TickGoop\(\).*?^        \}' 'tick-goop'
 $goopRecord = Get-MemberBody $goop '(?ms)^        private static void GoopRecord\(.*?^        \}' 'goop-record'
 $clearSender = Get-MemberBody $baseline '(?ms)^        private void ClearGoopBaselineSender\(\).*?^        \}' 'clear-sender'
+$clearState = Get-MemberBody $goop '(?ms)^        private void ClearGoopState\(\).*?^        \}' 'clear-state'
+$startReplay = Get-MemberBody $goop '(?ms)^        private bool StartGoopReplayJob\(\).*?^        \}' 'start-replay'
+$startSettle = Get-MemberBody $goop '(?ms)^        private bool StartGoopSettleJob\(\).*?^        \}' 'start-settle'
+$finishReplay = Get-MemberBody $goop '(?ms)^        private void FinishGoopReplayJob\(\).*?^        \}' 'finish-replay'
+$finishSettle = Get-MemberBody $goop '(?ms)^        private void FinishGoopSettleJob\(\).*?^        \}' 'finish-settle'
+$resendOwner = Get-MemberBody $goop '(?ms)^        private bool GoopResendJobSlotOwned\(.*?^        \}' 'resend-owner'
+$clearJobs = Get-MemberBody $goop '(?ms)^        private void ClearGoopResendJobs\(\).*?^        \}' 'clear-jobs'
 $diag = [regex]::Match($goop, 'Goop request: cut=').Value
 
 $failures = New-Object System.Collections.Generic.List[string]
@@ -150,7 +161,13 @@ Check-Body $cutTick 'GoopCutStarvationMs' 'cut-starvation-grant'
 # ---- D. S0 Select ----
 Check ([bool]$cutSelect) 'cut-select-found'
 Check-Body $cutSelect 'goopProactiveCutPending' 'cut-select-proactive'
-Check-Body $baseline 'if (!fresh)' 'cut-select-fresh-bypass'
+Check-Body $startJob 'if (!fresh)' 'cut-select-fresh-branch'
+Check ($startJob.Contains('                if (goopBaselineLastDatagrams.Count > 0')) 'cut-select-cache-inside-fresh'
+Check ($startJob.Contains('            if (now - goopBaselineServedAt < GoopBaselineServedWindowSeconds)')) 'cut-select-throttle-all'
+Check (-not $startJob.Contains('                if (now - goopBaselineServedAt < GoopBaselineServedWindowSeconds)')) 'cut-select-throttle-not-in-fresh'
+$throttleAt = $startJob.IndexOf('            if (now - goopBaselineServedAt')
+$servedAt = $startJob.IndexOf('            goopBaselineServedAt = now;')
+Check ($throttleAt -ge 0 -and $servedAt -gt $throttleAt) 'cut-select-throttle-before-served'
 Check-Body $cutSelect 'CanOpenBaselineTransfers(' 'cut-select-canopen-recheck'
 Check-Body $cutSelect 'goopHostRequestDeferred' 'cut-select-canopen-defer'
 
@@ -216,6 +233,21 @@ Check-Body $tickGoop 'FlushGoopPendingLogLines();' 'tickgoop-log-flush'
 
 # ---- L. clear / teardown ----
 Check-Body $clearSender 'AbandonGoopBaselineCut(' 'clear-sender-abandons-cut'
+Check-Body $clearSender 'ClearGoopResendJobs();' 'clear-sender-resets-resend-jobs'
+Check-Body $clearState 'ClearGoopResendJobs();' 'clear-state-resets-resend-jobs'
+Check-Body $clearJobs 'goopReplayJobActive = false;' 'clear-jobs-replay-active'
+Check-Body $clearJobs 'goopReplayJobValid = null;' 'clear-jobs-replay-valid'
+Check-Body $clearJobs 'goopReplayJobIndex = 0;' 'clear-jobs-replay-index'
+Check-Body $clearJobs 'goopSettleJobActive = false;' 'clear-jobs-settle-active'
+Check-Body $clearJobs 'goopSettleJobSent = 0;' 'clear-jobs-settle-sent'
+Check-Body $startReplay 'goopReplayJobPeer = work.peer;' 'resend-replay-job-peer'
+Check-Body $startReplay 'goopReplayJobIncarnation = work.incarnation;' 'resend-replay-job-incarnation'
+Check-Body $startSettle 'goopSettleJobPeer = work.peer;' 'resend-settle-job-peer'
+Check-Body $startSettle 'goopSettleJobIncarnation = work.incarnation;' 'resend-settle-job-incarnation'
+Check-Body $finishReplay 'GoopResendJobSlotOwned(' 'resend-replay-finish-identity'
+Check-Body $finishSettle 'GoopResendJobSlotOwned(' 'resend-settle-finish-identity'
+Check-Body $resendOwner 'current.incarnationId == incarnation' 'resend-job-owner-incarnation'
+Check-Body $resendOwner 'current == peer' 'resend-job-owner-peer'
 Check-Body $goop 'private void ClearGoopHostRequestSlots()' 'clear-slots-helper'
 Check-Body $goop 'private void FlushGoopPendingLogLines()' 'log-flush-helper'
 Check-Body $goop 'private void EnqueueGoopLogLine(string line)' 'log-enqueue-helper'

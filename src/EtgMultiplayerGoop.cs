@@ -1522,6 +1522,8 @@ namespace EtgMultiplayer
                 }
                 goopReplayJobActive = true;
                 goopReplayJobSlot = slot;
+                goopReplayJobPeer = work.peer;
+                goopReplayJobIncarnation = work.incarnation;
                 goopReplayJobFloor = work.floor;
                 goopReplayJobCut = work.cut;
                 goopReplayJobValid = valid;
@@ -1556,9 +1558,17 @@ namespace EtgMultiplayer
 
         private void FinishGoopReplayJob()
         {
+            // #256 review P3: a multi-frame job can outlive its requester (the slot may be reused by
+            // a reconnect).  Only the same peer/incarnation may be consumed; otherwise the job ends
+            // and the new request stays queued.
+            int slot = goopReplayJobSlot;
+            bool owned = GoopResendJobSlotOwned(slot, goopReplayJobPeer, goopReplayJobIncarnation);
             goopReplayJobActive = false;
             goopReplayJobValid = null;
-            ConsumeGoopHostRequest(goopReplayJobSlot, false, true, false);
+            goopReplayJobPeer = null;
+            goopReplayJobIncarnation = Guid.Empty;
+            if (owned) ConsumeGoopHostRequest(slot, false, true, false);
+            else if (slot > 0) goopHostRequestStale++;
         }
 
         private bool StartGoopSettleJob()
@@ -1593,6 +1603,8 @@ namespace EtgMultiplayer
                 if (span > (ulong)GoopSettleBandMaxIds) goopSettleBandClamped++;
                 goopSettleJobActive = true;
                 goopSettleJobSlot = slot;
+                goopSettleJobPeer = work.peer;
+                goopSettleJobIncarnation = work.incarnation;
                 goopSettleJobFirst = first;
                 goopSettleJobCount = count;
                 goopSettleJobSent = 0;
@@ -1623,13 +1635,53 @@ namespace EtgMultiplayer
 
         private void FinishGoopSettleJob()
         {
+            int slot = goopSettleJobSlot;
+            bool owned = GoopResendJobSlotOwned(slot, goopSettleJobPeer, goopSettleJobIncarnation);
+            ulong first = goopSettleJobFirst;
+            int count = goopSettleJobCount;
+            ulong span = goopSettleJobSpan;
+            ulong journalFirst = goopSettleJobJournalFirst;
             goopSettleJobActive = false;
-            goopSettleMarkersSent += goopSettleJobCount;
-            LogBoth("Goop settle band sent: ids " + goopSettleJobFirst + ".."
-                + (goopSettleJobFirst + (ulong)goopSettleJobCount - 1UL) + " ("
-                + goopSettleJobCount + " of " + goopSettleJobSpan + ") for slot " + goopSettleJobSlot
-                + ", journalFirst=" + goopSettleJobJournalFirst);
-            ConsumeGoopHostRequest(goopSettleJobSlot, false, false, true);
+            goopSettleJobPeer = null;
+            goopSettleJobIncarnation = Guid.Empty;
+            goopSettleMarkersSent += count;
+            LogBoth("Goop settle band sent: ids " + first + ".."
+                + (first + (ulong)count - 1UL) + " ("
+                + count + " of " + span + ") for slot " + slot
+                + ", journalFirst=" + journalFirst);
+            if (owned) ConsumeGoopHostRequest(slot, false, false, true);
+            else if (slot > 0) goopHostRequestStale++;
+        }
+
+        private bool GoopResendJobSlotOwned(int slot, Peer peer, Guid incarnation)
+        {
+            if (slot <= 0 || peer == null) return false;
+            Peer current = FindPeerBySlot(slot);
+            return current != null && current == peer && current.incarnationId == incarnation;
+        }
+
+        // #256 review P2: replay/settle jobs are multi-frame state.  A floor change or a session
+        // teardown clears the queue; the jobs must end with it or the next TickGoopResend would rebuild
+        // the old floor's ops/settle markers and broadcast them into the new floor.
+        private void ClearGoopResendJobs()
+        {
+            goopReplayJobActive = false;
+            goopReplayJobPeer = null;
+            goopReplayJobIncarnation = Guid.Empty;
+            goopReplayJobSlot = 0;
+            goopReplayJobFloor = 0;
+            goopReplayJobCut = 0U;
+            goopReplayJobValid = null;
+            goopReplayJobIndex = 0;
+            goopSettleJobActive = false;
+            goopSettleJobPeer = null;
+            goopSettleJobIncarnation = Guid.Empty;
+            goopSettleJobSlot = 0;
+            goopSettleJobFirst = 0UL;
+            goopSettleJobCount = 0;
+            goopSettleJobSent = 0;
+            goopSettleJobSpan = 0UL;
+            goopSettleJobJournalFirst = 0UL;
         }
 
         private void TickGoopResend()
@@ -1738,6 +1790,7 @@ namespace EtgMultiplayer
             goopBatchSent = 0;
             goopJournal.Clear();
             goopResendQueue.Clear();
+            ClearGoopResendJobs();
             goopFlushAt = -1f;
             appliedGoopSequence = 0;
             hasAppliedGoopSequence = false;
@@ -1958,6 +2011,8 @@ namespace EtgMultiplayer
         private float goopProactiveCutAt = -1000f;
         private int goopProactiveCutFloor;
         private bool goopReplayJobActive;
+        private Peer goopReplayJobPeer;
+        private Guid goopReplayJobIncarnation;
         private int goopReplayJobSlot;
         private ushort goopReplayJobFloor;
         private uint goopReplayJobCut;
@@ -1965,6 +2020,8 @@ namespace EtgMultiplayer
         private int goopReplayJobIndex;
         private long goopReplayJobs, goopReplayBuilt;
         private bool goopSettleJobActive;
+        private Peer goopSettleJobPeer;
+        private Guid goopSettleJobIncarnation;
         private int goopSettleJobSlot;
         private ulong goopSettleJobFirst;
         private int goopSettleJobCount;
