@@ -174,6 +174,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallBirthGroupTrace(observation);
         // task-55：逐帧弹丸位置采样探针（ETGM_STALL_PROBE=1 门内零行为；#266 G1 判据）。
         InstallStallProbe();
+        // #268 P0（lane 269-A1）：本地 CurrentGun 可见性只读 observer（ETGM_GUN_VIS_PROBE=1 门内零行为）。
+        InstallGunVisibilityProbe();
         // #247：0x77 逐帧 model trace（env 门内零行为；RF-1）。
         InstallPlayerShotModelTrace(observation);
         InstallProjectileCaseDiagnostics(observation);
@@ -307,6 +309,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             ObserveHeapSpike(heapBytes, frameMs);
         }
         StallProbeObserveFrame();
+        // #268 P0：本地持枪可见性逐帧采样/沿（默认零行为；与 frame-times.tsv 同帧同 real seconds 口径）。
+        GunVisibilityObserveFrame();
         previousFrameTick = tick;
         ChunkStamp(1);
         // #241: the stall detector runs every frame (it has to: the first frame after a stall is the
