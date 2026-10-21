@@ -73,7 +73,10 @@ $complete = @(foreach ($name in @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerRe
     'EtgMultiplayerProjectileReflectionDelivery.cs', 'EtgMultiplayerProjectileReflectionMessages.cs',
     'EtgMultiplayerTransport.cs', 'EtgMultiplayerProjectileReflectionTransportWire.cs',
     'EtgMultiplayerProjectileReflectionTransport.cs', 'EtgMultiplayerProjectileReflectionLeaseDiscovery.cs',
-    'EtgMultiplayerProjectileDescriptorWire.cs')) {
+    'EtgMultiplayerProjectileDescriptorWire.cs',
+    # #248 F13 (a2)：抽取的 TickProjectileSync/HandleProjectileSnapshot 现在引用源时钟/出生组/记录编码类型。
+    'EtgMultiplayerProjectileMotion.cs', 'EtgMultiplayerProjectileWire.cs',
+    'EtgMultiplayerBirthGroupPolicy.cs')) {
     Join-Path $Source $name
 })
 $world = Join-Path $Source 'EtgMultiplayerProjectiles.cs'
@@ -380,11 +383,20 @@ try {
     foreach ($name in @('hostProjectiles', 'hostProjectileIds', 'remoteProjectiles', 'remoteProjectileIds',
         'pendingProjectiles', 'nextProjectileId', 'projectileSequence', 'ProjectileRecordSize',
         'MsgProjectileSnapshot', 'ProjectileSnapshotInterval')) { Append-Member $name 'field' }
+    # #248 F13 (a2)：TickRemoteProjectiles（真实抽取）应用的复用 scratch/排序成员，同 native 夹具口径。
+    foreach ($name in @('scratchPendingProjectileIds', 'scratchExpiredProjectileIds',
+        'scratchRemoteProjectileStates', 'remoteProjectileTickActive', 'pendingProjectileOrder')) {
+        Append-Member $name 'field'
+    }
+    Append-Member 'ComparePendingProjectiles' 'method'
     foreach ($name in @('InstallProjectileHooks', 'NetworkProjectileUpdate', 'NetworkProjectileReused',
         'RegisterHostProjectile', 'WatchProjectile', 'OnNetworkProjectileDestroyed', 'RemoveHostProjectile',
         'ReadHostProjectile', 'ClearProjectileState', 'TryFindEnemyActor', 'BroadcastProjectileChunk',
         'IsProjectileSampleNewer', 'HandleProjectileSnapshot', 'ApplyProjectileVisual',
-        'TickProjectileSync', 'HandleProjectileRemove', 'DestroyRemoteProjectile')) { Append-Member $name 'method' }
+        'TickProjectileSync', 'HandleProjectileRemove', 'DestroyRemoteProjectile',
+        # #248 F13 (a2)：产品把收端逐 tick 从 TickProjectileSync 抽出（#246），且 #248 抽取了记录编码。
+        # 夹具的"收包→物化→逐帧更新"链路依赖这两个真实成员；其余新依赖在夹具内最小桩。
+        'TickRemoteProjectiles', 'WriteProjectileRecord')) { Append-Member $name 'method' }
     $null = $generated.Append("} }`n")
     $generatedPath = Join-Path $work 'ReflectionNativeProductMembers.cs'
     [IO.File]::WriteAllText($generatedPath, $generated.ToString(), [Text.UTF8Encoding]::new($false))

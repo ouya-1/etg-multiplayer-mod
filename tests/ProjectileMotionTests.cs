@@ -142,6 +142,16 @@ namespace EtgMultiplayer
         private void DestroyRemoteProjectile(uint id, bool removed)
         { remoteProjectiles.Remove(id); }
         private void BroadcastWorldPacket(byte[] packet) { published = packet; }
+        // #248 夹具 stub：被抽取的 TickProjectileSync/TickRemoteProjectiles/HandleProjectileSnapshot 只调用这些
+        // 新成员；本测不验证组行为（B22-B27 在 hybrid F18 hunk），只保证主路径回归可编译可跑。
+        private readonly Dictionary<uint, NetworkProjectile> preparedProjectiles = new Dictionary<uint, NetworkProjectile>();
+        private readonly BirthGroupLedger birthGroupLedger = new BirthGroupLedger();
+        private bool birthGroupScanCapture;
+        private void BirthGroupDiagLog() { }
+        private bool FlushBirthGroupBatch(bool fallback) { return false; }
+        private void TickBirthGroups() { }
+        private void HandleBirthGroupSeal(byte[] packet) { }
+        private void BirthGroupTraceRecord(byte stage, uint id, uint groupKey, int ordinal, int total, int chunkIndex) { }
         private NetworkProjectile Replica(uint id, float x = 0, float y = 0)
         {
             NetworkProjectile state = new NetworkProjectile { id = id, projectile = new Projectile() };

@@ -20,7 +20,9 @@ $source = Join-Path $project 'src/EtgMultiplayerProjectiles.cs'
 $poolingSource = Join-Path $project 'src/EtgMultiplayerProjectilePooling.cs'
 $fixture = Join-Path $PSScriptRoot 'ProjectileCreationTests.cs'
 $fullSources = @('EtgMultiplayerWorkScheduler.cs', 'EtgMultiplayerProjectileMotion.cs',
-    'EtgMultiplayerProjectileDescriptorWire.cs') | ForEach-Object { Join-Path $project "src/$_" }
+    'EtgMultiplayerProjectileDescriptorWire.cs',
+    # #248 F13 (a2)：出生组策略是 Unity-free 的纯逻辑（含 BirthGroupLedger 类型），产品文件原样编译。
+    'EtgMultiplayerBirthGroupPolicy.cs') | ForEach-Object { Join-Path $project "src/$_" }
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $parser = Join-Path $project 'tools/sync_audit/bin/Debug/net8.0'
 $parsers = @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll') |
@@ -42,6 +44,11 @@ try {
         'scratchPendingProjectileIds', 'scratchExpiredProjectileIds', 'scratchRemoteProjectileStates',
         'remoteProjectileTickActive', 'HandleProjectileSnapshot', 'IsProjectileSampleNewer',
         'TickRemoteProjectiles', 'CreateRemoteProjectile', 'DestroyRemoteProjectile',
+        # #248 F13 (a2)：产品把创建路径抽成 staged 核心；既有 23 条出生断言依赖真实创建行为，必须抽取
+        # （不能空桩）。birthGroupLedger/preparedProjectiles/preparedProjectileIds/birthGroupLastCreateDeferred
+        # 与其计数由产品原样抽取；其余新依赖在夹具内最小桩。
+        'CreateRemoteProjectileCore', 'birthGroupLedger', 'preparedProjectiles', 'preparedProjectileIds',
+        'birthGroupLastCreateDeferred', 'TrapBulletKindModule',
         'ApplyProjectileVisual', 'IsTrapOwner')
     $optional = @('pendingProjectileOrder', 'ComparePendingProjectiles')
     # Pulled from src/EtgMultiplayerProjectilePooling.cs: the borrow, the retired-identity

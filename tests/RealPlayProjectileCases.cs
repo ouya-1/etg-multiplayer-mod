@@ -818,6 +818,8 @@ public sealed class ProjectileCaseBullet : Bullet
             return center + offset + new Vector2(t < 1 ? t * 2 : t < 2 ? 2 : 2 - (t - 2) * 2,
                 t < 1 ? 0 : t < 2 ? (t - 1) * 1.5f : 1.5f);
         if (pattern == "enemy-black") return center + offset + new Vector2(t * .8f, 0);
+        // #248：出生组用例沿普通弹道飞行（组语义由产品捕获/封口驱动，不靠轨迹制造差异）。
+        if (pattern == "birth-group-wave") return center + offset + new Vector2(t * .6f, Mathf.Sin(t * 1.2f) * .9f);
         return center + offset + new Vector2(Mathf.Sin(t * 1.2f) * 1.2f, t * .4f);
     }
     protected override IEnumerator Top()

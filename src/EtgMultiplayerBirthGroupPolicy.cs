@@ -1,0 +1,733 @@
+using System;
+using System.Collections.Generic;
+
+namespace EtgMultiplayer
+{
+    // #248 出生组策略（Unity-free / C#5，产品与离线 fixture 共用）。
+    // 纯逻辑：发送端帧批分组/分包/封口字节；接收端组账本（封口校验、成员认领、有界 deadline、
+    // 组容量/提交窗口、计数分账）。Projectiles.cs 只做"解码 -> 账本 -> 创建/隐藏/提交"接线。
+    internal static class BirthGroupPolicy
+    {
+        internal const byte MessageTypeProjectile = 0x30;
+        internal const uint SealMagic = 0x4D475445u;
+        internal const int SealPacketSize = 16;
+        internal const int RecordsPerPacket = 23;
+        internal const int ProjectileRecordSize = 48;
+        internal const int MaxGroupMembers = 512;
+        internal const int MaxGroups = 16;
+        internal const int CommitWindowPerFrame = 128;
+        internal const float SealDeadline = 0.25f;
+        internal const string OffEnvironmentVariable = "ETGM_BIRTH_GROUP_OFF";
+
+        // OFF 开关只认逐字 "1"（与现有 env 开关语义一致）。纯函数便于离线断言。
+        internal static bool IsOff(string rawValue)
+        {
+            return rawValue == "1";
+        }
+
+        // wrap-safe：a 是否严格新于 b（与 #246 IsProjectileSampleNewer 同口径）。
+        internal static bool IsNewer(uint incoming, uint previous)
+        {
+            return unchecked((int)(incoming - previous)) > 0;
+        }
+
+        internal static void WriteU32(byte[] dst, int offset, uint value)
+        {
+            dst[offset] = (byte)value;
+            dst[offset + 1] = (byte)(value >> 8);
+            dst[offset + 2] = (byte)(value >> 16);
+            dst[offset + 3] = (byte)(value >> 24);
+        }
+
+        internal static uint ReadU32(byte[] src, int offset)
+        {
+            return (uint)(src[offset] | (src[offset + 1] << 8) | (src[offset + 2] << 16) | (src[offset + 3] << 24));
+        }
+
+        // 封口包=16B 普通 0x30 布局：[0..3]=magic、[4]=0x30、[5]=ProtocolRevision、[6]=0、
+        // [7]=0（#246 冻结保留位）、[8..11]=totalMembers、[12..15]=组键（批源时刻）。
+        // 旧端精确形状门（Projectiles.cs:1222-1227）通过后按 count=0 走空记录循环：无状态变更，
+        // [12..15] 是合法 sourceMillis ⇒ 旧端 offset 只受合法样本影响（量化见 B18）。
+        internal static int WriteSealPacket(byte[] packet, byte protocolRevision, uint groupKey, int totalMembers)
+        {
+            if (packet == null || packet.Length < SealPacketSize) return 0;
+            if (totalMembers < 1 || totalMembers > MaxGroupMembers) return 0;
+            WriteU32(packet, 0, SealMagic);
+            packet[4] = MessageTypeProjectile;
+            packet[5] = protocolRevision;
+            packet[6] = 0;
+            packet[7] = 0;
+            WriteU32(packet, 8, (uint)totalMembers);
+            WriteU32(packet, 12, groupKey);
+            return SealPacketSize;
+        }
+
+        // 接收端封口解码/复核。handler 精确门已挡住长度/版本/[7]，这里仍逐项复核（决策纯函数，
+        // 便于离线断言；失败只计数丢弃，不抛异常）。
+        internal static bool TryDecodeSeal(byte[] packet, byte protocolRevision, out uint groupKey, out int totalMembers)
+        {
+            groupKey = 0u;
+            totalMembers = 0;
+            if (packet == null || packet.Length != SealPacketSize) return false;
+            if (ReadU32(packet, 0) != SealMagic) return false;
+            if (packet[4] != MessageTypeProjectile) return false;
+            if (packet[5] != protocolRevision) return false;
+            if (packet[6] != 0 || packet[7] != 0) return false;
+            uint total = ReadU32(packet, 8);
+            if (total < 1u || total > (uint)MaxGroupMembers) return false;
+            groupKey = ReadU32(packet, 12);
+            totalMembers = (int)total;
+            return true;
+        }
+    }
+
+    // 发送端一帧出生批的纯逻辑计划。Projectiles.cs 每帧收集"hook 同步捕获"的成员快照后交给本类：
+    // 组键=首成员 captureMillis（单调唯一），成员按捕获序、23 记录/包分块，批尾封口 total=成员数。
+    internal sealed class BirthBatchPlan
+    {
+        private int count;
+        private uint batchKey;
+        private uint lastBatchKey;
+        private readonly List<uint> memberIds = new List<uint>();
+
+        internal int Count { get { return count; } }
+        internal uint BatchKey { get { return batchKey; } }
+        internal uint LastBatchKey { get { return lastBatchKey; } }
+        internal bool IsEmpty { get { return count == 0; } }
+        internal bool IsFull { get { return count >= BirthGroupPolicy.MaxGroupMembers; } }
+        internal int SkippedNotFrameCertain { get; private set; }
+        internal int DuplicateMembers { get; private set; }
+
+        // 会话复位/回退通道：清成员与单调键基线（整会话从头开始）。
+        internal void Reset()
+        {
+            count = 0;
+            batchKey = 0u;
+            lastBatchKey = 0u;
+            memberIds.Clear();
+            SkippedNotFrameCertain = 0;
+            DuplicateMembers = 0;
+        }
+
+        // 一次 flush 后清成员；保留 lastBatchKey 让跨帧组键继续单调唯一。
+        internal void ResetBatch()
+        {
+            count = 0;
+            batchKey = 0u;
+            memberIds.Clear();
+        }
+
+        // frameCertain=false（50ms 扫描补捕获，帧不可证）不入组：调用方走旧逐弹路径。
+        internal bool TryAdd(uint id, uint captureMillis, bool frameCertain)
+        {
+            if (!frameCertain) { SkippedNotFrameCertain++; return false; }
+            if (count >= BirthGroupPolicy.MaxGroupMembers) return false;
+            for (int i = 0; i < memberIds.Count; i++)
+            {
+                if (memberIds[i] == id) { DuplicateMembers++; return false; }
+            }
+            if (count == 0)
+            {
+                uint key = captureMillis;
+                if (lastBatchKey != 0u && !BirthGroupPolicy.IsNewer(key, lastBatchKey)) key = lastBatchKey + 1u;
+                batchKey = key;
+                lastBatchKey = key;
+            }
+            memberIds.Add(id);
+            count++;
+            return true;
+        }
+
+        internal int ChunkCount
+        {
+            get { return count == 0 ? 0 : (count + BirthGroupPolicy.RecordsPerPacket - 1) / BirthGroupPolicy.RecordsPerPacket; }
+        }
+
+        internal int ChunkSize(int index)
+        {
+            int chunks = ChunkCount;
+            if (index < 0 || index >= chunks) return 0;
+            int start = index * BirthGroupPolicy.RecordsPerPacket;
+            int remain = count - start;
+            return remain > BirthGroupPolicy.RecordsPerPacket ? BirthGroupPolicy.RecordsPerPacket : remain;
+        }
+
+        internal int WriteSealPacket(byte[] packet, byte protocolRevision)
+        {
+            if (count <= 0) return 0;
+            return BirthGroupPolicy.WriteSealPacket(packet, protocolRevision, batchKey, count);
+        }
+    }
+
+    // 提交帧采样计划（纯决策，B19）：commit 必须按当前 displayTime/最新样本重新取样，
+    // 不允许沿用 prepare 时的采样；时钟未 seed 时 Align 到本帧目标，已 seed 时走 Advance。
+    internal static class BirthCommitSample
+    {
+        internal const byte ModeResampleLatest = 1;
+        internal const byte ModeSeedAlign = 2;
+        internal const byte ModeAdvance = 3;
+
+        internal static byte Plan(bool clockSeeded, float displayTime, float newestSampleTime)
+        {
+            if (!clockSeeded) return ModeSeedAlign;
+            if (displayTime > newestSampleTime) return ModeResampleLatest;
+            return ModeAdvance;
+        }
+
+        internal static bool RequiresResample(byte mode)
+        {
+            // 三种模式都在提交帧重新取样（B19：不允许沿用 prepare 时采样）。
+            return mode == ModeResampleLatest || mode == ModeSeedAlign || mode == ModeAdvance;
+        }
+    }
+
+    // #248 有界 TRACE 行（产品环由 Projectiles.cs 持有；结构放在 Unity-free 文件里便于离线编译/
+    // 驱动按字段名反射读取）。stage 见 BirthGroupTraceRow.Stage*。
+    internal struct BirthGroupTraceRow
+    {
+        internal const byte StageCapture = 0;   // 发送端捕获快照
+        internal const byte StageSend = 1;      // 发送端成员包/子批发送
+        internal const byte StageReceive = 2;   // 接收端首见成员
+        internal const byte StagePrepare = 3;   // 接收端 prepare 成功
+        internal const byte StageCommit = 4;    // 接收端 commit（first-visible 帧）
+        internal byte stage;
+        internal int frame;
+        internal uint id;
+        internal uint groupKey;
+        internal int ordinal;
+        internal int total;
+        internal int chunkIndex;
+        internal float time;
+    }
+
+    // 接收端组账本：封口校验、成员认领/候选、组容量、提交窗口、deadline、有界降级与计数分账。
+    // 只存 id/键/计数；GameObject/组件状态留在 Projectiles.cs。返回决策由调用方执行。
+    internal sealed class BirthGroupLedger
+    {
+        internal enum MemberAction
+        {
+            Passthrough = 0, // 旧发端/首封口前/OFF：立即普通创建，零等待
+            Claim = 1,       // 命中已知未完成组（封口先到或成员先到）：持有等封口/等齐
+            Candidate = 2,   // sealSupported 且 key 新于 lastSealKey：建候选组，等封口 ≤deadline
+            Late = 3         // 已提交组的迟到成员/已释放：普通创建，不复活组
+        }
+
+        internal enum SealAction
+        {
+            Accepted = 0,
+            RejectedTotal = 1,
+            RejectedStale = 2,
+            DuplicateIgnored = 3,
+            LateIgnored = 4,
+            RejectedInconsistent = 5
+        }
+
+        internal enum GroupDecision
+        {
+            Absent = 0,
+            Passthrough = 1,
+            CommitSameFrame = 2,
+            ContinuePrepare = 3,
+            WaitMissing = 4,
+            WaitSeal = 5,
+            CommitPartial = 6,
+            CommitUnsealed = 7,
+            OverflowEvict = 8,
+            WaitOlder = 9
+        }
+
+        private sealed class Group
+        {
+            internal uint Key;
+            internal int Total;
+            internal bool HasSeal;
+            internal bool Done;
+            internal float OpenedAt;
+            internal float SealAt;
+            internal int Received;
+            internal int Prepared;
+            internal int Failed;
+            internal int Released;
+            internal int Committed;
+            internal bool PartialCounted;
+            internal bool UnsealedCounted;
+            internal float LastCommitAt;
+            internal readonly List<uint> MemberIds = new List<uint>();
+        }
+
+        private readonly Dictionary<uint, Group> groups = new Dictionary<uint, Group>();
+        private readonly Dictionary<uint, uint> memberGroup = new Dictionary<uint, uint>();
+        private readonly List<uint> openOrder = new List<uint>();
+        private readonly List<uint> recentPassthroughKeys = new List<uint>();
+        private readonly List<uint> recentFinishedKeys = new List<uint>();
+        private bool enabled = true;
+        private bool sealSupported;
+        private uint lastSealKey;
+        private int heldInPending;
+        private uint pendingEvictionKey;
+
+        internal BirthGroupLedger() { }
+
+        internal BirthGroupLedger(bool enabled) { this.enabled = enabled; }
+
+        internal bool Enabled { get { return enabled; } }
+        internal bool SealSupported { get { return sealSupported; } }
+        internal uint LastSealKey { get { return lastSealKey; } }
+        internal int HeldInPendingCount { get { return heldInPending; } }
+        internal int OpenGroupCount { get { return groups.Count; } }
+
+        // ---- 计数（产品 [diag]/native 证据用；与 missing 分账，禁止合并）----
+        internal int SealsAccepted { get; private set; }
+        internal int SealsRejected { get; private set; }
+        internal int DuplicateSeals { get; private set; }
+        internal int LateSeals { get; private set; }
+        internal int GroupsOpened { get; private set; }
+        internal int CandidateGroupsOpened { get; private set; }
+        internal int PassthroughMembers { get; private set; }
+        internal int UnmatchedSourceMembers { get; private set; }
+        internal int LateGroupMembers { get; private set; }
+        internal int CommittedGroups { get; private set; }
+        internal int CommittedMembers { get; private set; }
+        internal int MissingMembers { get; private set; }
+        internal int UnsealedGroups { get; private set; }
+        internal int UnpreparedAtDeadline { get; private set; }
+        internal int PrepareFailed { get; private set; }
+        internal int ReleasedAfterDeadline { get; private set; }
+        internal int TemplateDeferred { get; private set; }
+        internal int CommitTombstoned { get; private set; }
+        internal int SplitMembers { get; private set; }
+        internal int SplitFrames { get; private set; }
+        internal int ReorderedHolds { get; private set; }
+        internal int ReorderedGroups { get; private set; }
+        internal int OverflowEvictedGroups { get; private set; }
+        internal int OverflowEvictedMembers { get; private set; }
+        internal int ReleaseDuplicates { get; private set; }
+        internal int OffModeMembers { get; private set; }
+
+        internal void SetEnabled(bool value)
+        {
+            enabled = value;
+            if (!value) ClearGroups();
+        }
+
+        internal void Reset()
+        {
+            ClearGroups();
+            enabled = true;
+            sealSupported = false;
+            lastSealKey = 0u;
+            heldInPending = 0;
+            pendingEvictionKey = 0u;
+            recentPassthroughKeys.Clear();
+            recentFinishedKeys.Clear();
+            SealsAccepted = 0;
+            SealsRejected = 0;
+            DuplicateSeals = 0;
+            LateSeals = 0;
+            GroupsOpened = 0;
+            CandidateGroupsOpened = 0;
+            PassthroughMembers = 0;
+            UnmatchedSourceMembers = 0;
+            LateGroupMembers = 0;
+            CommittedGroups = 0;
+            CommittedMembers = 0;
+            MissingMembers = 0;
+            UnsealedGroups = 0;
+            UnpreparedAtDeadline = 0;
+            PrepareFailed = 0;
+            ReleasedAfterDeadline = 0;
+            TemplateDeferred = 0;
+            CommitTombstoned = 0;
+            SplitMembers = 0;
+            SplitFrames = 0;
+            ReorderedHolds = 0;
+            ReorderedGroups = 0;
+            OverflowEvictedGroups = 0;
+            OverflowEvictedMembers = 0;
+            ReleaseDuplicates = 0;
+            OffModeMembers = 0;
+        }
+
+        private void ClearGroups()
+        {
+            groups.Clear();
+            memberGroup.Clear();
+            openOrder.Clear();
+            heldInPending = 0;
+            pendingEvictionKey = 0u;
+        }
+
+        private static void RememberKey(List<uint> keys, uint key)
+        {
+            for (int i = 0; i < keys.Count; i++) if (keys[i] == key) return;
+            keys.Add(key);
+            while (keys.Count > 16) keys.RemoveAt(0);
+        }
+
+        private static bool ContainsKey(List<uint> keys, uint key)
+        {
+            for (int i = 0; i < keys.Count; i++) if (keys[i] == key) return true;
+            return false;
+        }
+
+        // 打开新组前维持组数上限：最老组强制出组（调用方取 TakeEvictedGroupKey 后强制 partial 提交）。
+        private void EnsureGroupCapacity()
+        {
+            while (groups.Count >= BirthGroupPolicy.MaxGroups && openOrder.Count > 0)
+            {
+                uint oldestKey = openOrder[0];
+                openOrder.RemoveAt(0);
+                Group oldest;
+                if (!groups.TryGetValue(oldestKey, out oldest)) continue;
+                groups.Remove(oldestKey);
+                for (int i = 0; i < oldest.MemberIds.Count; i++) memberGroup.Remove(oldest.MemberIds[i]);
+                int held = oldest.Received - oldest.Prepared - oldest.Failed - oldest.Released - oldest.Committed;
+                if (held > 0) heldInPending -= held;
+                if (heldInPending < 0) heldInPending = 0;
+                OverflowEvictedGroups++;
+                OverflowEvictedMembers += oldest.Received;
+                pendingEvictionKey = oldestKey;
+            }
+        }
+
+        internal uint TakeEvictedGroupKey()
+        {
+            uint key = pendingEvictionKey;
+            pendingEvictionKey = 0u;
+            return key;
+        }
+
+        // 首见 id：返回调用方动作。key 是包 sourceMillis（=发送端组键）。
+        internal MemberAction NoteMember(uint key, uint id, float now)
+        {
+            if (!enabled) { OffModeMembers++; return MemberAction.Passthrough; }
+
+            uint knownKey;
+            if (memberGroup.TryGetValue(id, out knownKey))
+            {
+                Group known;
+                if (!groups.TryGetValue(knownKey, out known)) return MemberAction.Late;
+                return known.Done ? MemberAction.Late : MemberAction.Claim;
+            }
+
+            Group group;
+            if (groups.TryGetValue(key, out group))
+            {
+                if (group.Done)
+                {
+                    LateGroupMembers++;
+                    return MemberAction.Late;
+                }
+                group.MemberIds.Add(id);
+                group.Received++;
+                memberGroup[id] = key;
+                heldInPending++;
+                return MemberAction.Claim;
+            }
+
+            if (!sealSupported)
+            {
+                RememberKey(recentPassthroughKeys, key);
+                PassthroughMembers++;
+                return MemberAction.Passthrough;
+            }
+            if (!BirthGroupPolicy.IsNewer(key, lastSealKey))
+            {
+                UnmatchedSourceMembers++;
+                return MemberAction.Passthrough;
+            }
+
+            EnsureGroupCapacity();
+            Group created = new Group();
+            created.Key = key;
+            created.Total = 0;
+            created.OpenedAt = now;
+            created.MemberIds.Add(id);
+            created.Received = 1;
+            groups[key] = created;
+            memberGroup[id] = key;
+            openOrder.Add(key);
+            heldInPending++;
+            GroupsOpened++;
+            CandidateGroupsOpened++;
+            return MemberAction.Candidate;
+        }
+
+        // 封口：totalMembers ∈ [1,512]；重复封口忽略；旧键拒绝；已 passthrough 键只记账不撤销。
+        internal SealAction NoteSeal(uint key, int total, float now)
+        {
+            if (!enabled) { SealsRejected++; return SealAction.RejectedTotal; }
+
+            if (ContainsKey(recentPassthroughKeys, key))
+            {
+                LateSeals++;
+                sealSupported = true;
+                if (BirthGroupPolicy.IsNewer(key, lastSealKey)) lastSealKey = key;
+                return SealAction.LateIgnored;
+            }
+            if (ContainsKey(recentFinishedKeys, key))
+            {
+                DuplicateSeals++;
+                return SealAction.DuplicateIgnored;
+            }
+            if (total < 1 || total > BirthGroupPolicy.MaxGroupMembers)
+            {
+                SealsRejected++;
+                return SealAction.RejectedTotal;
+            }
+
+            Group group;
+            bool hasGroup = groups.TryGetValue(key, out group);
+            if (hasGroup && group.HasSeal) { DuplicateSeals++; return SealAction.DuplicateIgnored; }
+            if (lastSealKey != 0u && !BirthGroupPolicy.IsNewer(key, lastSealKey))
+            {
+                SealsRejected++;
+                return SealAction.RejectedStale;
+            }
+            if (hasGroup)
+            {
+                if (total < group.Received)
+                {
+                    SealsRejected++;
+                    return SealAction.RejectedInconsistent;
+                }
+                group.HasSeal = true;
+                group.Total = total;
+                group.SealAt = now;
+            }
+            else
+            {
+                EnsureGroupCapacity();
+                Group created = new Group();
+                created.Key = key;
+                created.Total = total;
+                created.HasSeal = true;
+                created.OpenedAt = now;
+                created.SealAt = now;
+                groups[key] = created;
+                openOrder.Add(key);
+                GroupsOpened++;
+            }
+            lastSealKey = key;
+            sealSupported = true;
+            SealsAccepted++;
+            return SealAction.Accepted;
+        }
+
+        // 组决策（每帧对每个打开组调用；调用方按返回值 prepare/commit）。
+        internal GroupDecision DecideGroup(uint key, float now)
+        {
+            Group group;
+            if (!groups.TryGetValue(key, out group)) return GroupDecision.Absent;
+            if (group.Done) return GroupDecision.Absent;
+
+            float age = now - group.OpenedAt;
+            if (age < 0f) age = 0f;
+
+            // 跨批顺序（B20）：较旧组尚未定案且未到 deadline 时，较新组 hold（不无限：至旧组 deadline）。
+            foreach (KeyValuePair<uint, Group> entry in groups)
+            {
+                Group older = entry.Value;
+                if (older.Done || ReferenceEquals(older, group)) continue;
+                if (!BirthGroupPolicy.IsNewer(group.Key, older.Key)) continue;
+                float olderAge = now - older.OpenedAt;
+                if (olderAge < BirthGroupPolicy.SealDeadline)
+                {
+                    ReorderedHolds++;
+                    return GroupDecision.WaitOlder;
+                }
+            }
+
+            int settled = group.Prepared + group.Failed + group.Released;
+            if (!group.HasSeal)
+            {
+                if (age + 0.0001f >= BirthGroupPolicy.SealDeadline) return GroupDecision.CommitUnsealed;
+                return GroupDecision.WaitSeal;
+            }
+            if (group.Received >= group.Total)
+            {
+                if (settled + group.Committed < group.Received) return GroupDecision.ContinuePrepare;
+                return GroupDecision.CommitSameFrame;
+            }
+            if (age + 0.0001f >= BirthGroupPolicy.SealDeadline) return GroupDecision.CommitPartial;
+            return GroupDecision.WaitMissing;
+        }
+
+        internal void NotePrepared(uint key, uint id, float now)
+        {
+            Group group;
+            if (!groups.TryGetValue(key, out group) || group.Done) return;
+            group.Prepared++;
+            if (heldInPending > 0) heldInPending--;
+        }
+
+        internal void NotePrepareFailed(uint key, uint id, float now)
+        {
+            Group group;
+            if (!groups.TryGetValue(key, out group) || group.Done) return;
+            group.Failed++;
+            if (heldInPending > 0) heldInPending--;
+            PrepareFailed++;
+        }
+
+        internal void NoteCommitTombstoned(uint key, uint id, float now)
+        {
+            Group group;
+            if (!groups.TryGetValue(key, out group) || group.Done) return;
+            group.Failed++;
+            if (heldInPending > 0) heldInPending--;
+            CommitTombstoned++;
+        }
+
+        // 已收未 prepare 成员到 deadline/溢出时释放回普通 pending（不重复生成，不计 missing）。
+        internal void NoteReleased(uint key, uint id, float now)
+        {
+            Group group;
+            if (!groups.TryGetValue(key, out group) || group.Done) { ReleaseDuplicates++; return; }
+            group.Released++;
+            if (heldInPending > 0) heldInPending--;
+            ReleasedAfterDeadline++;
+        }
+
+        internal void NoteTemplateDeferred(uint key, uint id, float now)
+        {
+            Group group;
+            if (!groups.TryGetValue(key, out group) || group.Done) { ReleaseDuplicates++; return; }
+            group.Released++;
+            if (heldInPending > 0) heldInPending--;
+            TemplateDeferred++;
+        }
+
+        internal void NoteCommitted(uint key, uint id, float now)
+        {
+            Group group;
+            if (!groups.TryGetValue(key, out group) || group.Done) return;
+            if (group.Committed > 0 && now - group.LastCommitAt > 0.0005f)
+            {
+                // 同一组跨帧提交：有界分帧（B11），不虚称同帧。
+                SplitFrames++;
+            }
+            // 超过单帧提交窗口 128 的成员计入 splitMembers（首窗口 128 不算拆分）。
+            if (group.Committed >= BirthGroupPolicy.CommitWindowPerFrame) SplitMembers++;
+            group.Committed++;
+            group.LastCommitAt = now;
+            CommittedMembers++;
+        }
+
+        // 组定案（调用方提交/释放完该组后调用）：统计 missing/unsealed，移出打开表。
+        internal void NoteGroupFinished(uint key)
+        {
+            Group group;
+            if (!groups.TryGetValue(key, out group)) return;
+            if (group.Done) return;
+            group.Done = true;
+            groups.Remove(key);
+            openOrder.Remove(key);
+            if (!group.HasSeal)
+            {
+                if (!group.UnsealedCounted) { group.UnsealedCounted = true; UnsealedGroups++; }
+            }
+            else
+            {
+                int missing = group.Total - group.Received;
+                if (missing > 0 && !group.PartialCounted)
+                {
+                    group.PartialCounted = true;
+                    MissingMembers += missing;
+                }
+            }
+            int unprepared = group.Received - group.Prepared - group.Failed - group.Released - group.Committed;
+            if (unprepared > 0) UnpreparedAtDeadline += unprepared;
+            CommittedGroups++;
+            // 较旧组仍未定案却先完成较新组：有界乱序提交计数（B20）。
+            foreach (KeyValuePair<uint, Group> entry in groups)
+            {
+                Group older = entry.Value;
+                if (older.Done) continue;
+                if (!BirthGroupPolicy.IsNewer(key, older.Key)) continue;
+                ReorderedGroups++;
+                break;
+            }
+            RememberKey(recentFinishedKeys, key);
+        }
+
+        // 组是否已到 deadline 且有未 prepare 成员（调用方释放回普通 pending）。
+        internal bool HasUnpreparedAtDeadline(uint key, float now, out int unpreparedCount)
+        {
+            unpreparedCount = 0;
+            Group group;
+            if (!groups.TryGetValue(key, out group)) return false;
+            if (now - group.OpenedAt + 0.0001f < BirthGroupPolicy.SealDeadline) return false;
+            unpreparedCount = group.Received - group.Prepared - group.Failed - group.Released - group.Committed;
+            return unpreparedCount > 0;
+        }
+
+        internal bool TryDescribeGroup(uint key, out int received, out int prepared, out int total, out bool hasSeal)
+        {
+            Group group;
+            if (!groups.TryGetValue(key, out group))
+            {
+                received = 0; prepared = 0; total = 0; hasSeal = false;
+                return false;
+            }
+            received = group.Received;
+            prepared = group.Prepared;
+            total = group.Total;
+            hasSeal = group.HasSeal;
+            return true;
+        }
+
+        // 已 prepare 但未提交的成员数（commit 分帧/结束判定用）。
+        internal int GroupPreparedOutstanding(uint key)
+        {
+            Group group;
+            if (!groups.TryGetValue(key, out group)) return 0;
+            int outstanding = group.Prepared - group.Committed;
+            return outstanding > 0 ? outstanding : 0;
+        }
+
+        // 组成员是否已收齐（有封口且 received>=total）。
+        internal bool GroupReceivedComplete(uint key)
+        {
+            Group group;
+            if (!groups.TryGetValue(key, out group)) return false;
+            return group.HasSeal && group.Received >= group.Total;
+        }
+
+        internal int GroupReceivedCount(uint key)
+        {
+            Group group;
+            return groups.TryGetValue(key, out group) ? group.Received : 0;
+        }
+
+        // 产品按组遍历成员（prepare/commit）；返回已收成员 id，不改变账本状态。
+        internal void CopyGroupMemberIds(uint key, List<uint> destination)
+        {
+            Group group;
+            if (!groups.TryGetValue(key, out group)) return;
+            for (int i = 0; i < group.MemberIds.Count; i++) destination.Add(group.MemberIds[i]);
+        }
+
+        internal int GroupPreparedCount(uint key)
+        {
+            Group group;
+            return groups.TryGetValue(key, out group) ? group.Prepared : 0;
+        }
+
+        internal int GroupCommittedCount(uint key)
+        {
+            Group group;
+            return groups.TryGetValue(key, out group) ? group.Committed : 0;
+        }
+
+        // 产品遍历打开组（按打开序；组键升序由调用方按需排序）。
+        internal void CopyOpenGroupKeys(List<uint> destination)
+        {
+            for (int i = 0; i < openOrder.Count; i++)
+            {
+                Group group;
+                if (groups.TryGetValue(openOrder[i], out group) && !group.Done) destination.Add(openOrder[i]);
+            }
+        }
+    }
+}

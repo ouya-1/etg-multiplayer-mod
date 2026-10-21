@@ -75,7 +75,8 @@ try {
         Append-Member "src/EtgMultiplayerPlayerShots.cs" $name $generated
     }
     Append-Member "src/EtgMultiplayerPlayerShotProduction.cs" "BuildPlayerShotProductionBatch" $generated
-    foreach ($name in @("HandleProjectileSnapshot", "ProjectileHeaderSize", "ProjectileSourceOffset", "ProjectileRecordSize", "MaxProjectileSnapshotRecords")) {
+    foreach ($name in @("HandleProjectileSnapshot", "ProjectileHeaderSize", "ProjectileSourceOffset", "ProjectileRecordSize", "MaxProjectileSnapshotRecords",
+        "birthGroupLedger", "preparedProjectiles", "HandleBirthGroupSeal", "birthGroupSealsReceived")) {
         Append-Member "src/EtgMultiplayerProjectiles.cs" $name $generated
     }
     $null = $generated.Append("} }`n")
@@ -93,7 +94,8 @@ try {
         ("-r:" + (Join-Path $framework "System.dll")),
         ("-r:" + (Join-Path $framework "System.Core.dll")),
         (Join-Path $Out "Product.cs"), (Join-Path $Out "Fixture.cs"),
-        (Join-Path $project "src/EtgMultiplayerProjectileMotion.cs"))
+        (Join-Path $project "src/EtgMultiplayerProjectileMotion.cs"),
+        (Join-Path $project "src/EtgMultiplayerBirthGroupPolicy.cs"))
     $compileLog = @(& $csc @compileArgs 2>&1 | ForEach-Object { "$_" })
     $compileLog | Set-Content -LiteralPath (Join-Path $Out "compile.log") -Encoding utf8NoBOM
     $result.compilerExit = $LASTEXITCODE
@@ -107,13 +109,13 @@ try {
     $summary = @($runLog | Where-Object { $_ -match "^HYBRID-SOURCE-CLOCK checks=" })
     if ($summary.Count -ne 1) { throw "Test did not finish" }
     $result.summary = $summary[0]
-    $statuses = @("F1", "F2", "F3", "F5", "F7");
+    $statuses = @("F1", "F2", "F3", "F5", "F7", "B22", "B23", "B24", "B25");
     foreach ($id in $statuses) {
         $line = @($runLog | Where-Object { $_ -match ("^(PASS|FAIL) " + $id + "($| )") });
         $status = if ($line.Count -eq 1 -and $line[0].StartsWith("PASS")) { "PASS" } else { "FAIL" }
         $result.cases += [ordered]@{ id = $id; status = $status }
     }
-    $result.uncovered = @("F4", "F6b", "F8", "F9", "F10", "F11", "F12", "F13", "F14", "F15", "F16", "F17") |
+    $result.uncovered = @("F4", "F6b", "F8", "F9", "F10", "F11", "F12", "F13", "F14", "F15", "F16", "F17", "B26", "B27") |
         ForEach-Object { [ordered]@{ id = $_; status = "UNCOVERED"; reason = "smoke window: needs full 0x30 handler/relay/clock fixture; not PASS evidence" } }
     $result.offline = if ($testExit -eq 0 -and $result.failures.Count -eq 0) { "PASS" } else { "FAIL" }
     $result.status = "COMPLETE"

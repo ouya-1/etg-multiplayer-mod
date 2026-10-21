@@ -61,8 +61,13 @@ namespace EtgMultiplayer
             public SourceSampleClock clock;
             public bool relocateFrame;
             public ProjectileMotionHistory motion;
+            // #248 F18 hunk：产品 handler/网络状态新增字段的最小声明（不复制产品逻辑）。
+            public uint birthGroupKey;
+            public bool birthBatchPending;
         }
         private void ProfileEntityRecords(int count) { }
+        // #248 F18 hunk：抽取的 handler 只调用这两个新成员；本测不提取产品实现（native 环由 M3/native 覆盖）。
+        private void BirthGroupTraceRecord(byte stage, uint id, uint groupKey, int ordinal, int total, int chunkIndex) { }
         private void PruneLateCreateProjectiles() { }
         private float SampleArrivalTime() { return /* ARRIVAL */10f; }
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
@@ -112,6 +117,54 @@ namespace EtgMultiplayer
                 && BitConverter.ToInt32(packet, 12) == floor
                 && BitConverter.ToUInt32(packet, 16) == binding
                 && BitConverter.ToUInt32(packet, PlayerShotSourceOffset) == sourceMillis;
+        }
+
+        // #248 F18 hunk 夹具：封口/成员包构造与账本复位；正例仍走产品抽取的 HandleProjectileSnapshot。
+        private static void ResetBirthGroupHarness()
+        {
+            Host.birthGroupLedger.Reset();
+            Host.remoteProjectiles.Clear();
+            Host.pendingProjectiles.Clear();
+            Host.removedProjectileIds.Clear();
+            Host.projectileSnapshotShapeRejected = 0;
+            Host.projectileSnapshotsReceived = 0;
+            Host.birthGroupSealsReceived = 0;
+            Host.birthGroupSealLateIgnored = 0;
+            Host.projectileSourceOffset.Reset();
+        }
+
+        private static byte[] BuildSealPacket(uint key, int total)
+        {
+            byte[] packet = new byte[ProjectileHeaderSize];
+            Array.Copy(BitConverter.GetBytes(0x4D475445u), 0, packet, 0, 4);
+            packet[4] = 0x30;
+            packet[5] = ProtocolRevision;
+            packet[6] = 0;
+            packet[7] = 0;
+            Array.Copy(BitConverter.GetBytes((uint)total), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(key), 0, packet, ProjectileSourceOffset, 4);
+            return packet;
+        }
+
+        private static byte[] BuildMemberPacket(uint id, uint sourceMillis, uint sequence)
+        {
+            byte[] packet = new byte[ProjectileHeaderSize + ProjectileRecordSize];
+            Array.Copy(BitConverter.GetBytes(0x4D475445u), 0, packet, 0, 4);
+            packet[4] = 0x30;
+            packet[5] = ProtocolRevision;
+            packet[6] = 1;
+            packet[7] = 0;
+            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(sourceMillis), 0, packet, ProjectileSourceOffset, 4);
+            int offset = ProjectileHeaderSize;
+            Array.Copy(BitConverter.GetBytes(id), 0, packet, offset, 4);
+            Array.Copy(BitConverter.GetBytes(1f), 0, packet, offset + 12, 4);
+            Array.Copy(BitConverter.GetBytes(2f), 0, packet, offset + 16, 4);
+            Array.Copy(BitConverter.GetBytes(0.5f), 0, packet, offset + 20, 4);
+            Array.Copy(BitConverter.GetBytes(0f), 0, packet, offset + 28, 4);
+            Array.Copy(BitConverter.GetBytes(0f), 0, packet, offset + 40, 4);
+            Array.Copy(BitConverter.GetBytes(1f), 0, packet, offset + 44, 4);
+            return packet;
         }
 
         public static int Main(string[] args)
@@ -191,27 +244,97 @@ namespace EtgMultiplayer
             });
             Case("F7", delegate
             {
-                // 0x30 16B handler 版本/长度门（134 拒绝、135 接受；[7]!=0、count>24、旧 12B 拒绝）。
+                // #248 F18 语义更新：count=0 现走封口分支（不进记录循环/Profile/Observe/Classify，
+                // 不计 projectileSnapshotsReceived）；精确门仍拒 134/版本+1/[7]!=0/count>23/旧 12B。
+                // 基线 #226 版本债：high[5]=136 等于当前 Revision 时会被接受 ⇒ #247 137 同步前 F7 保持红
+                //（夹具债不计数、不顺手修 #246 fixture；rebase 后复跑定论）。
+                ResetBirthGroupHarness();
                 Time.unscaledTime = 10f;
-                byte[] valid = new byte[ProjectileHeaderSize];
-                BitConverter.GetBytes(0x4D475445u).CopyTo(valid, 0);
-                valid[4] = 0x30; valid[5] = ProtocolRevision; valid[6] = 0; valid[7] = 0;
-                BitConverter.GetBytes(1u).CopyTo(valid, 8);
-                BitConverter.GetBytes(1000u).CopyTo(valid, ProjectileSourceOffset);
+                byte[] valid = BuildSealPacket(1000u, 1);
                 long received = Host.projectileSnapshotsReceived;
                 long rejected = Host.projectileSnapshotShapeRejected;
+                long seals = Host.birthGroupSealsReceived;
+                int offsetSamples = Host.projectileSourceOffset.Samples;
                 Host.HandleProjectileSnapshot(valid);
-                bool accepted135 = Host.projectileSnapshotsReceived == received + 1 && Host.projectileSnapshotShapeRejected == rejected;
-                byte[] low = (byte[])valid.Clone(); low[5] = 134;
-                byte[] high = (byte[])valid.Clone(); high[5] = 136;
-                byte[] reserved = (byte[])valid.Clone(); reserved[7] = 1;
+                bool acceptedSeal = Host.birthGroupSealsReceived == seals + 1
+                    && Host.projectileSnapshotsReceived == received
+                    && Host.projectileSnapshotShapeRejected == rejected
+                    && Host.projectileSourceOffset.Samples == offsetSamples;
+                byte[] low = BuildSealPacket(1000u, 1); low[5] = 134;
+                byte[] high = BuildSealPacket(1000u, 1); high[5] = 136;
+                byte[] reserved = BuildSealPacket(1000u, 1); reserved[7] = 1;
                 byte[] tooMany = new byte[ProjectileHeaderSize + 25 * ProjectileRecordSize];
                 Array.Copy(valid, tooMany, ProjectileHeaderSize); tooMany[6] = 25;
                 byte[] oldLayout = new byte[12];
                 int before = 0;
                 foreach (byte[] bad in new[] { low, high, reserved, tooMany, oldLayout }) { Host.HandleProjectileSnapshot(bad); before++; }
-                return accepted135 && Host.projectileSnapshotShapeRejected == rejected + before
-                    && Host.projectileSnapshotsReceived == received + 1;
+                return acceptedSeal && Host.projectileSnapshotShapeRejected == rejected + before
+                    && Host.projectileSnapshotsReceived == received;
+            });
+            Case("B22", delegate
+            {
+                // 接线级：count=0 包只走封口分支（不进记录循环/Profile/Observe/Classify/不产生 pending）。
+                ResetBirthGroupHarness();
+                Time.unscaledTime = 12f;
+                long received = Host.projectileSnapshotsReceived;
+                long rejected = Host.projectileSnapshotShapeRejected;
+                int offsetSamples = Host.projectileSourceOffset.Samples;
+                long seals = Host.birthGroupSealsReceived;
+                Host.HandleProjectileSnapshot(BuildSealPacket(5000u, 2));
+                return Host.birthGroupSealsReceived == seals + 1
+                    && Host.projectileSnapshotsReceived == received
+                    && Host.projectileSnapshotShapeRejected == rejected
+                    && Host.projectileSourceOffset.Samples == offsetSamples
+                    && Host.birthGroupLedger.OpenGroupCount == 1
+                    && Host.remoteProjectiles.Count == 0
+                    && Host.pendingProjectiles.Count == 0;
+            });
+            Case("B23", delegate
+            {
+                // 接线级：首见 id 命中已知组 ⇒ 账本认领（不立即普通创建）；已见 id 更新不重复入 pending。
+                ResetBirthGroupHarness();
+                Time.unscaledTime = 13f;
+                Host.HandleProjectileSnapshot(BuildSealPacket(6000u, 1));
+                Host.HandleProjectileSnapshot(BuildMemberPacket(1u, 6000u, 1u));
+                bool claimed = Host.pendingProjectiles.ContainsKey(1u)
+                    && !Host.remoteProjectiles.ContainsKey(1u)
+                    && Host.birthGroupLedger.GroupReceivedCount(6000u) == 1;
+                Host.HandleProjectileSnapshot(BuildMemberPacket(1u, 6000u, 2u));
+                bool updated = Host.pendingProjectiles.Count == 1
+                    && Host.birthGroupLedger.GroupReceivedCount(6000u) == 1;
+                return claimed && updated;
+            });
+            Case("B24", delegate
+            {
+                // 接线级：无封口且未支持 ⇒ 立即普通创建（零等待）；sealSupported 后候选组到期 CommitUnsealed。
+                ResetBirthGroupHarness();
+                Time.unscaledTime = 14f;
+                Host.HandleProjectileSnapshot(BuildMemberPacket(2u, 7000u, 1u));
+                bool passthrough = Host.pendingProjectiles.ContainsKey(2u)
+                    && Host.birthGroupLedger.OpenGroupCount == 0;
+                Host.HandleProjectileSnapshot(BuildSealPacket(8000u, 1));
+                Host.HandleProjectileSnapshot(BuildMemberPacket(3u, 9000u, 2u));
+                bool candidate = Host.birthGroupLedger.GroupReceivedCount(9000u) == 1
+                    && Host.birthGroupLedger.CandidateGroupsOpened == 1;
+                bool unsealed = Host.birthGroupLedger.DecideGroup(9000u, 14.30f)
+                    == BirthGroupLedger.GroupDecision.CommitUnsealed;
+                return passthrough && candidate && unsealed;
+            });
+            Case("B25", delegate
+            {
+                // 接线级：重复封口忽略、旧键封口拒绝、封口先到/成员后到可认领。
+                ResetBirthGroupHarness();
+                Time.unscaledTime = 15f;
+                Host.HandleProjectileSnapshot(BuildSealPacket(10000u, 1));
+                Host.HandleProjectileSnapshot(BuildSealPacket(10000u, 1));
+                bool duplicate = Host.birthGroupLedger.DuplicateSeals == 1;
+                Host.HandleProjectileSnapshot(BuildSealPacket(9999u, 1));
+                bool stale = Host.birthGroupLedger.SealsRejected == 1;
+                Host.HandleProjectileSnapshot(BuildMemberPacket(5u, 10000u, 3u));
+                int received; int prepared; int total; bool hasSeal;
+                Host.birthGroupLedger.TryDescribeGroup(10000u, out received, out prepared, out total, out hasSeal);
+                return duplicate && stale && Host.pendingProjectiles.ContainsKey(5u)
+                    && received == 1 && total == 1 && hasSeal;
             });
             Case("F8", delegate
             {

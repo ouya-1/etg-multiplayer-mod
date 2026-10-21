@@ -1,0 +1,231 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using EtgMultiplayer;
+using HarmonyLib;
+using UnityEngine;
+
+// #248 出生组 0x30 两阶段呈现：原生观测驱动（方案 B：独立 CSV，不改 RealPlayProbe 既有列/文件）。
+// 数据源=产品 ETGM_BIRTH_GROUP_TRACE ring（4096 行，stage 0..4）+ ProjectileBirthGroupCounters() 桥。
+// 仅在 ETGM_BIRTH_GROUP_TRACE=1 时安装一个 postfix 并写 birth-group.csv；未设置时零行为、零分配。
+// 只读反射产品内部状态，不修改产品行为；本文件不判定 PASS/FAIL（判定在 tests/analyze_birth_group.ps1）。
+public sealed partial class RealPlayProbe
+{
+    private const int BirthGroupMaximumRows = 200000;
+    private const float BirthGroupMaximumSeconds = 120f;
+    private const float BirthGroupFlushSeconds = 1f;
+    private static readonly string[] BirthGroupColumns = {
+        "frame","stage","groupKey","id","ordinal","total","chunkIndex","time",
+        "px","py","sourceMillis","displayTime"
+    };
+    // stage 0..4 与产品 BirthGroupTraceRow.Stage* 对齐；visible=commit（first-visible 帧）。
+    private static readonly string[] BirthGroupStageNames = { "capture", "send", "receive", "prepare", "commit" };
+
+    private StreamWriter birthGroupWriter;
+    private StringBuilder birthGroupLine;
+    private string birthGroupCsvPath, birthGroupError, birthGroupStopReason;
+    private bool birthGroupInstalled, birthGroupStopped, birthGroupExportComplete;
+    private int birthGroupRows, birthGroupLastHead;
+    private float birthGroupStart = -1f, birthGroupLastFlush;
+    private readonly Dictionary<string, FieldInfo> birthGroupFieldCache = new Dictionary<string, FieldInfo>();
+    private readonly Dictionary<string, object> birthGroupStateCache = new Dictionary<string, object>();
+
+    // 安装链唯一入口（RealPlayProbe.cs:173 后 +1 行）。默认零行为。
+    private void InstallBirthGroupTrace(Harmony observation)
+    {
+        if (Environment.GetEnvironmentVariable("ETGM_BIRTH_GROUP_TRACE") != "1") return;
+        try
+        {
+            birthGroupStart = Time.realtimeSinceStartup;
+            birthGroupLastFlush = birthGroupStart;
+            birthGroupLine = new StringBuilder(256);
+            birthGroupCsvPath = Path.Combine(output, "birth-group.csv");
+            birthGroupWriter = new StreamWriter(birthGroupCsvPath, false, new UTF8Encoding(false), 65536);
+            birthGroupWriter.WriteLine(String.Join(",", BirthGroupColumns));
+            MethodInfo tick = AccessTools.Method(typeof(EtgMultiplayerPlugin), "TickProjectileSync");
+            if (tick == null) throw new MissingMethodException("birth-group trace: TickProjectileSync");
+            observation.Patch(tick, postfix: new HarmonyMethod(typeof(RealPlayProbe), "BirthGroupDrain"));
+            birthGroupInstalled = true;
+            AppDomain.CurrentDomain.ProcessExit += delegate { CloseBirthGroupTrace("process-exit"); };
+            Log("BIRTH-GROUP-TRACE enabled rows=" + BirthGroupMaximumRows + " seconds="
+                + BirthGroupMaximumSeconds.ToString(CultureInfo.InvariantCulture) + " csv=" + birthGroupCsvPath);
+        }
+        catch (Exception error)
+        {
+            birthGroupError = error.ToString();
+            birthGroupStopped = true;
+            Log("BIRTH-GROUP-TRACE FAILED " + error);
+        }
+    }
+
+    private static void BirthGroupDrain()
+    {
+        RealPlayProbe probe = instance;
+        if (probe != null) probe.DrainBirthGroupRing();
+    }
+
+    private FieldInfo BirthGroupField(Type type, string name)
+    {
+        string key = type.FullName + "." + name;
+        FieldInfo field;
+        if (!birthGroupFieldCache.TryGetValue(key, out field))
+        {
+            field = AccessTools.Field(type, name);
+            if (field == null) throw new MissingFieldException(type.FullName, name);
+            birthGroupFieldCache[key] = field;
+        }
+        return field;
+    }
+
+    private object BirthGroupPlugin()
+    {
+        FieldInfo instanceField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "Instance");
+        return instanceField == null ? null : instanceField.GetValue(null);
+    }
+
+    // 读一次 ring 的新行（环形 head/count；上一轮 head 之后新增，最坏 cap 行），写 CSV 并有界刷盘。
+    private void DrainBirthGroupRing()
+    {
+        if (birthGroupStopped || !birthGroupInstalled || birthGroupWriter == null) return;
+        try
+        {
+            object plugin = BirthGroupPlugin();
+            if (plugin == null) return;
+            Type pluginType = plugin.GetType();
+            Array rows = (Array)BirthGroupField(pluginType, "birthGroupTraceRows").GetValue(plugin);
+            int head = (int)BirthGroupField(pluginType, "birthGroupTraceHead").GetValue(plugin);
+            int count = (int)BirthGroupField(pluginType, "birthGroupTraceCount").GetValue(plugin);
+            int capacity = rows.Length;
+            int delta = (head - birthGroupLastHead + capacity) % capacity;
+            if (delta > count) delta = count;
+            Type rowType = rows.GetType().GetElementType();
+            int start = (head - delta + capacity) % capacity;
+            for (int i = 0; i < delta; i++)
+            {
+                object row = rows.GetValue((start + i) % capacity);
+                WriteBirthGroupRow(rowType, row, pluginType, plugin);
+                birthGroupRows++;
+                if (birthGroupRows >= BirthGroupMaximumRows) { CloseBirthGroupTrace("row-limit"); return; }
+            }
+            birthGroupLastHead = head;
+            float now = Time.realtimeSinceStartup;
+            if (now - birthGroupStart > BirthGroupMaximumSeconds) { CloseBirthGroupTrace("time-limit"); return; }
+            if (now - birthGroupLastFlush >= BirthGroupFlushSeconds)
+            {
+                birthGroupLastFlush = now;
+                birthGroupWriter.Flush();
+            }
+        }
+        catch (Exception error)
+        {
+            birthGroupError = error.ToString();
+            CloseBirthGroupTrace("observer-error");
+        }
+    }
+
+    private void WriteBirthGroupRow(Type rowType, object row, Type pluginType, object plugin)
+    {
+        byte stage = (byte)BirthGroupField(rowType, "stage").GetValue(row);
+        int frame = (int)BirthGroupField(rowType, "frame").GetValue(row);
+        uint id = (uint)BirthGroupField(rowType, "id").GetValue(row);
+        uint groupKey = (uint)BirthGroupField(rowType, "groupKey").GetValue(row);
+        int ordinal = (int)BirthGroupField(rowType, "ordinal").GetValue(row);
+        int total = (int)BirthGroupField(rowType, "total").GetValue(row);
+        int chunkIndex = (int)BirthGroupField(rowType, "chunkIndex").GetValue(row);
+        float time = (float)BirthGroupField(rowType, "time").GetValue(row);
+        birthGroupLine.Length = 0;
+        BirthGroupAdd(frame);
+        BirthGroupAdd(stage < BirthGroupStageNames.Length ? BirthGroupStageNames[stage] : stage.ToString(CultureInfo.InvariantCulture));
+        BirthGroupAdd(groupKey);
+        BirthGroupAdd(id);
+        BirthGroupAdd(ordinal);
+        BirthGroupAdd(total);
+        BirthGroupAdd(chunkIndex);
+        BirthGroupAdd(time);
+        object state = BirthGroupState(pluginType, plugin, id);
+        if (state == null) { BirthGroupAdd(""); BirthGroupAdd(""); BirthGroupAdd(""); BirthGroupAdd(""); }
+        else
+        {
+            object position = BirthGroupField(state.GetType(), "position").GetValue(state);
+            Type positionType = position.GetType();
+            BirthGroupAdd(((float)BirthGroupField(positionType, "x").GetValue(position)).ToString("R", CultureInfo.InvariantCulture));
+            BirthGroupAdd(((float)BirthGroupField(positionType, "y").GetValue(position)).ToString("R", CultureInfo.InvariantCulture));
+            BirthGroupAdd((uint)BirthGroupField(state.GetType(), "sourceMillis").GetValue(state));
+            object clock = BirthGroupField(state.GetType(), "clock").GetValue(state);
+            PropertyInfo display = AccessTools.Property(clock.GetType(), "DisplayTime");
+            BirthGroupAdd(display == null ? "" : ((float)display.GetValue(clock, null)).ToString("R", CultureInfo.InvariantCulture));
+        }
+        birthGroupWriter.WriteLine(birthGroupLine.ToString());
+    }
+
+    private object BirthGroupState(Type pluginType, object plugin, uint id)
+    {
+        foreach (string name in new string[] { "remoteProjectiles", "pendingProjectiles", "preparedProjectiles", "hostProjectiles" })
+        {
+            IDictionary table = (IDictionary)BirthGroupField(pluginType, name).GetValue(plugin);
+            if (table != null && table.Contains(id)) return table[id];
+        }
+        return null;
+    }
+
+    private void BirthGroupAdd(string value)
+    {
+        if (birthGroupLine.Length > 0) birthGroupLine.Append(',');
+        birthGroupLine.Append(value);
+    }
+    private void BirthGroupAdd(int value) { BirthGroupAdd(value.ToString(CultureInfo.InvariantCulture)); }
+    private void BirthGroupAdd(uint value) { BirthGroupAdd(value.ToString(CultureInfo.InvariantCulture)); }
+    private void BirthGroupAdd(float value) { BirthGroupAdd(value.ToString("R", CultureInfo.InvariantCulture)); }
+
+    private string BirthGroupCounters()
+    {
+        try
+        {
+            MethodInfo bridge = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ProjectileBirthGroupCounters");
+            if (bridge == null) return null;
+            return (string)bridge.Invoke(null, null);
+        }
+        catch (Exception) { return null; }
+    }
+
+    private void CloseBirthGroupTrace(string reason)
+    {
+        if (birthGroupStopped) return;
+        birthGroupStopped = true;
+        birthGroupStopReason = reason;
+        try
+        {
+            if (birthGroupWriter != null)
+            {
+                birthGroupWriter.Flush();
+                birthGroupWriter.Dispose();
+                birthGroupWriter = null;
+                birthGroupExportComplete = true;
+            }
+            string counters = BirthGroupCounters();
+            long bytes = 0L;
+            if (File.Exists(birthGroupCsvPath)) bytes = new FileInfo(birthGroupCsvPath).Length;
+            StringBuilder json = new StringBuilder(512);
+            json.Append("{\"schema\":1,\"case\":\"").Append(projectileCaseName == null ? "" : projectileCaseName)
+                .Append("\",\"role\":\"").Append(role == null ? "" : role)
+                .Append("\",\"rows\":").Append(birthGroupRows).Append(",\"csvBytes\":").Append(bytes)
+                .Append(",\"stop\":\"").Append(reason == null ? "" : reason.Replace("\\", "/").Replace("\"", "'"))
+                .Append("\",\"error\":\"").Append(birthGroupError == null ? "" : "see-log")
+                .Append("\",\"counters\":\"").Append(counters == null ? "" : counters.Replace("\"", "'"))
+                .Append("\",\"traceEnabled\":true,\"offControl\":")
+                .Append(Environment.GetEnvironmentVariable("ETGM_BIRTH_GROUP_OFF") == "1" ? "true" : "false")
+                .Append("}");
+            File.WriteAllText(Path.Combine(output, "birth-group-run.json"), json.ToString());
+            Log("BIRTH-GROUP-TRACE closed " + reason + " rows=" + birthGroupRows + " csv=" + birthGroupCsvPath);
+        }
+        catch (Exception error)
+        {
+            birthGroupError = error.ToString();
+            Log("BIRTH-GROUP-TRACE close failure " + error);
+        }
+    }
+}

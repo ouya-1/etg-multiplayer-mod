@@ -18,9 +18,94 @@ using UnityEngine;
 // tests/ProjectileReflectionTransportTests.cs), which is the next step.
 namespace EtgMultiplayer
 {
+    // #248 F13 (a2)：抽取的 InstallProjectileHooks 引用这两个游戏类型。放在 EtgMultiplayer 命名空间，
+    // 避免与 -ReviewParentShapes 档（ProjectileReflectionParentShapeTests.cs 的全局 SpawnManager）重名。
+    public static class SpawnManager
+    {
+        public static GameObject SpawnProjectile(GameObject prefab, Vector3 position, Quaternion rotation,
+            bool ignoresPools) { return new GameObject(); }
+        public static bool Despawn(GameObject obj) { return false; }
+    }
+    public sealed class ProjectileTrapController
+    {
+        public void TriggerTrap(SpeculativeRigidbody body) { }
+    }
+
     public partial class EtgMultiplayerPlugin
     {
         private static int clientChecks, clientFailures;
+
+        // ------------------------------------------------------------------
+        // #248 F13 (a2) 最小桩：产品 #246/#248 抽取成员（TickProjectileSync/TickRemoteProjectiles/
+        // HandleProjectileSnapshot/DestroyRemoteProjectile/ClearProjectileState）引用而本编译单元不含的
+        // 成员。只补名字/类型，编译通过即可，不复制产品逻辑；真实行为断言仍走抽取的产品成员。
+        // 逐入口白名单见 build/lane-248-a1/impl-receipt-248-a1.md。
+        private const int ProjectileHeaderSize = 16;
+        private const int ProjectileSourceOffset = 12;
+        private const int MaxProjectileSnapshotRecords = 23;
+        // 符号引用（src/EtgMultiplayerProtocol.cs:557 WireProtocol.Revision），不硬编码 revision。
+        private const byte ProtocolRevision = WireProtocol.Revision;
+
+        private readonly Dictionary<uint, float> lateCreateProjectileIds = new Dictionary<uint, float>();
+        private readonly Queue<uint> lateCreateProjectileOrder = new Queue<uint>();
+        private readonly Dictionary<uint, byte> trapBulletKinds = new Dictionary<uint, byte>();
+        private int trapModuleShotDepth, trapModuleShotFrame = -1;
+        private readonly List<Projectile> trapModuleShotSpawns = new List<Projectile>();
+        private readonly List<GameObject> trapModuleShotPrefabs = new List<GameObject>();
+        private readonly List<uint> trapModuleShotHashes = new List<uint>();
+        private long projectileTombstoneSkips, projectileCreateTombstoneSkips;
+        private long projectileUnknownRemovals, projectileLateCreateAttempted;
+        private long projectileLateCreateRecovered, projectileLateCreateExpired;
+        private SourceOffsetEstimator projectileSourceOffset;
+        private long projectileSnapshotShapeRejected;
+        private long sourceClockNetGaps, sourceClockSourceStalls, sourceClockAnomalies;
+        private long sourceClockRelocations, sourceClockExtrapFrames, sourceClockHoldFrames, sourceClockRecoverFrames;
+        private int sourceClockTraceHead, sourceClockTraceCount;
+        private float sourceClockDiagAt;
+        private sealed class PreparedHideState { }
+        private readonly Dictionary<uint, NetworkProjectile> preparedProjectiles =
+            new Dictionary<uint, NetworkProjectile>();
+        private readonly Dictionary<Projectile, uint> preparedProjectileIds = new Dictionary<Projectile, uint>();
+        private readonly Dictionary<uint, PreparedHideState> preparedHideStates =
+            new Dictionary<uint, PreparedHideState>();
+        private long birthGroupPrepareFailures, birthGroupLateCaptures;
+        private static readonly bool birthGroupOff = false;
+        private bool birthGroupScanCapture;
+        private readonly BirthGroupLedger birthGroupLedger = new BirthGroupLedger();
+        private static readonly bool legacyReplicaClock = false;
+        private static readonly bool replicaStarveDiag = false;
+        private static readonly bool replicaJumpCap = true;
+        private static readonly bool visualOnlyReplicas = false;
+        private float replicaPresentationTime = -1f;
+        private int replicaStarveCoalesced;
+
+        private uint SourceMillisNow() { return (uint)(Time.unscaledTime * 1000f); }
+        // 夹具桩：产品 #248 在 RegisterHostProjectile 里把新弹收入出生批、由 LateUpdate flush；
+        // 本入口不测出生组（由 policy 入口覆盖），这里走产品 ETGM_BIRTH_GROUP_OFF=1 的同一回退路径
+        // （Productiles.cs:891-896），让夹具的 worldSnapshots 立即拿到该发的单条包。
+        private void CaptureBirthGroupMember(NetworkProjectile state, uint captureMillis)
+        {
+            BroadcastProjectileChunk(new List<NetworkProjectile> { state }, 0, 1, captureMillis);
+        }
+        private void HandleBirthGroupSeal(byte[] packet) { }
+        private void BirthGroupTraceRecord(byte stage, uint id, uint groupKey, int ordinal, int total,
+            int chunkIndex) { }
+        private bool FlushBirthGroupBatch(bool fallback) { return true; }
+        private void TickBirthGroups() { }
+        private void BirthGroupDiagLog() { }
+        private void ClearBirthGroupState() { }
+        private void AdvanceReplicaPresentationClock() { }
+        private void SourceClockDiagLog() { }
+        private void ReplicaStarveObserve(int starved, float maxAge) { }
+        private void SourceClockCountMode(byte mode) { }
+        private void SourceClockTraceRecord(byte channel, int slot, uint id, uint sourceMillis, float receivedAt,
+            float displayTime, byte mode, byte flags) { }
+        private void PruneLateCreateProjectiles() { }
+        private void RememberLateCreateProjectile(uint id) { }
+        private void ClearPooledProjectileState() { }
+        private void RestoreReusedComponentState(Projectile projectile) { }
+        private bool TryReturnProjectileToPool(Projectile projectile) { return false; }
+
         private static void ClientCase(string name, Action body)
         {
             clientChecks++;

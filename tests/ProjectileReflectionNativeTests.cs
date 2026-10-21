@@ -200,7 +200,8 @@ public partial class PassiveReflectItem
 public sealed class AIBulletBank
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public GameObject CreateProjectileFromBank(Vector2 a, float b, string c, string d, bool e, bool f, bool g)
+    // 形参名要与产品 postfix 的命名注入一致（Harmony 按名字绑定 "bulletName"；#248 F13 a2）。
+    public GameObject CreateProjectileFromBank(Vector2 a, float b, string bulletName, string d, bool e, bool f, bool g)
     { return new GameObject(); }
 }
 public sealed class CartTurretController
@@ -282,8 +283,13 @@ namespace EtgMultiplayer
         private void ClearMineFlayerTrailSender() { }
         private void ClearPlayerShotState() { }
         private void ClearCatalogSendCursors() { }
-        public static void CartTurretUpdatePostfix() { }
-        public static void EnemyBankProjectileCreated() { }
+        // #248 F13 (a2)：产品 InstallProjectileHooks 用 typeof(...).GetMethod("<name>") 安装这些钩子，
+        // 名字必须唯一且签名与产品当前一致，否则 GetMethod 抛 AmbiguousMatch/null（Hook 安装即失败）。
+        public static void CartTurretUpdatePostfix(CartTurretController __instance) { }
+        public static void EnemyBankProjectileCreated(AIBulletBank __instance, string bulletName, GameObject __result) { }
+        public static void ProjectileTrapFirePrefix(out bool __state) { __state = false; }
+        public static void ProjectileTrapFirePostfix(bool __state) { }
+        public static void SpawnProjectileCapturePostfix(GameObject __0, GameObject __result) { }
         private static EtgMultiplayerPlugin Plugin()
         {
             Time.unscaledTime = 10f;

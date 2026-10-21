@@ -360,7 +360,9 @@ namespace EtgMultiplayer
             Case("replica-host-cache-is-refreshed-before-next-broadcast", delegate {
                 ReplicaPair pair = new ReplicaPair(); pair.Reflect();
                 ReplicaIn(pair.H, delegate {
-                    pair.H.BroadcastProjectileChunk(new List<NetworkProjectile> { pair.H.hostProjectiles[pair.id] }, 0, 1);
+                    // #248 F13 (a2)：产品 #246 把源采样时刻作为第 4 参传入分包。
+                    pair.H.BroadcastProjectileChunk(
+                        new List<NetworkProjectile> { pair.H.hostProjectiles[pair.id] }, 0, 1, 0u);
                 });
                 pair.World(pair.H.worldSnapshots[1]);
                 Require(pair.State.sequence == 2 && pair.State.damage == 90 && pair.State.velocity.x == -25

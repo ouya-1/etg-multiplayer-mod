@@ -23,7 +23,10 @@ $complete = @(foreach ($name in @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerRe
     'EtgMultiplayerProjectileReflectionDelivery.cs', 'EtgMultiplayerProjectileReflectionMessages.cs',
     'EtgMultiplayerTransport.cs', 'EtgMultiplayerProjectileReflectionTransportWire.cs',
     'EtgMultiplayerProjectileReflectionTransport.cs', 'EtgMultiplayerProjectileReflectionLeaseDiscovery.cs',
-    'EtgMultiplayerProjectileDescriptorWire.cs')) {
+    'EtgMultiplayerProjectileDescriptorWire.cs',
+    # #248 F13 (a2)：与真实 runner 保持同一编译单元（源时钟/记录编码/出生组类型）。
+    'EtgMultiplayerProjectileMotion.cs', 'EtgMultiplayerProjectileWire.cs',
+    'EtgMultiplayerBirthGroupPolicy.cs')) {
     Join-Path $Source $name
 })
 $world = Join-Path $Source 'EtgMultiplayerProjectiles.cs'
@@ -79,11 +82,17 @@ $appendMember = {
 foreach ($name in @('hostProjectiles', 'hostProjectileIds', 'remoteProjectiles', 'remoteProjectileIds',
     'pendingProjectiles', 'nextProjectileId', 'projectileSequence', 'ProjectileRecordSize',
     'MsgProjectileSnapshot', 'ProjectileSnapshotInterval')) { & $appendMember $name 'field' }
+foreach ($name in @('scratchPendingProjectileIds', 'scratchExpiredProjectileIds',
+    'scratchRemoteProjectileStates', 'remoteProjectileTickActive', 'pendingProjectileOrder')) {
+    & $appendMember $name 'field'
+}
+& $appendMember 'ComparePendingProjectiles' 'method'
 foreach ($name in @('InstallProjectileHooks', 'NetworkProjectileUpdate', 'NetworkProjectileReused',
     'RegisterHostProjectile', 'WatchProjectile', 'OnNetworkProjectileDestroyed', 'RemoveHostProjectile',
     'ReadHostProjectile', 'ClearProjectileState', 'TryFindEnemyActor', 'BroadcastProjectileChunk',
     'IsProjectileSampleNewer', 'HandleProjectileSnapshot', 'ApplyProjectileVisual',
-    'TickProjectileSync', 'HandleProjectileRemove', 'DestroyRemoteProjectile')) { & $appendMember $name 'method' }
+    'TickProjectileSync', 'HandleProjectileRemove', 'DestroyRemoteProjectile',
+    'TickRemoteProjectiles', 'WriteProjectileRecord')) { & $appendMember $name 'method' }
 $null = $generated.Append("} }`n")
 $generatedText = $generated.ToString()
 

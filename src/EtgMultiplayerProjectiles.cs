@@ -122,6 +122,68 @@ namespace EtgMultiplayer
         private const byte TrapBulletKindBank = 0;
         private const byte TrapBulletKindModule = 1;
         private readonly Dictionary<uint, byte> trapBulletKinds = new Dictionary<uint, byte>();
+        // ------------------------------------------------------------------
+        // #248 出生组（0x30 同源帧组）：发送帧批/封口 + 接收账本/两阶段 prepare-commit
+        // ------------------------------------------------------------------
+        private static readonly bool birthGroupOff =
+            BirthGroupPolicy.IsOff(Environment.GetEnvironmentVariable(BirthGroupPolicy.OffEnvironmentVariable));
+        private static readonly bool birthGroupTrace =
+            Environment.GetEnvironmentVariable("ETGM_BIRTH_GROUP_TRACE") == "1";
+        private static readonly bool birthGroupDiag =
+            Environment.GetEnvironmentVariable("ETGM_BIRTH_GROUP_DIAG") == "1";
+        private const int BirthGroupTraceCapacity = 4096;
+        private readonly BirthBatchPlan birthBatchPlan = new BirthBatchPlan();
+        private readonly List<BirthBatchMember> birthBatchMembers = new List<BirthBatchMember>();
+        private readonly List<BirthBatchMember> scratchBirthBatchMembers = new List<BirthBatchMember>();
+        private readonly Dictionary<uint, NetworkProjectile> preparedProjectiles = new Dictionary<uint, NetworkProjectile>();
+        private readonly Dictionary<Projectile, uint> preparedProjectileIds = new Dictionary<Projectile, uint>();
+        private readonly Dictionary<uint, PreparedHideState> preparedHideStates = new Dictionary<uint, PreparedHideState>();
+        private readonly BirthGroupLedger birthGroupLedger = new BirthGroupLedger();
+        private readonly List<uint> scratchBirthGroupKeys = new List<uint>();
+        private readonly List<uint> scratchBirthGroupMemberIds = new List<uint>();
+        private readonly List<NetworkProjectile> scratchBirthGroupStates = new List<NetworkProjectile>();
+        private readonly byte[] birthGroupSealScratch = new byte[BirthGroupPolicy.SealPacketSize];
+        private readonly BirthGroupTraceRow[] birthGroupTraceRows = new BirthGroupTraceRow[BirthGroupTraceCapacity];
+        private int birthGroupTraceHead, birthGroupTraceCount;
+        private float birthGroupDiagAt;
+        private bool birthGroupScanCapture;
+        // 发送侧计数（[diag] birthgroup send= 1s 汇总 + native 回执）
+        private long birthGroupBatchesSent, birthGroupMembersSent, birthGroupPacketsSent;
+        private long birthGroupSealsSent, birthGroupBytesSent, birthGroupMaxBatch, birthGroupLateCaptures;
+        private long birthGroupFlushFailures, birthGroupFlushAbandoned, birthGroupFallbackFlushes;
+        private long birthGroupOversizeSplits;
+        private float birthGroupLastBatchMillis;
+        // 接收侧计数（封口/组/准备/提交/降级，全部与 missing 分账）
+        private long birthGroupSealsReceived, birthGroupSealsRejected, birthGroupSealLateIgnored;
+        private long birthGroupPrepareFailures, birthGroupPrepareSpreadFrames;
+        private long birthGroupCommitSplitMembers, birthGroupCommitSplitFrames;
+        private long birthGroupCommitTombstoned;
+        private double birthGroupCommitEnableTotalMs, birthGroupCommitEnableMaxMs;
+        private long birthGroupCommitFrames;
+
+        private sealed class BirthBatchMember
+        {
+            public uint id;
+            public int ordinal;
+            public int captureFrame;
+            public uint captureMillis;
+            public byte[] record;
+        }
+
+        // F4/P2：只记录"本端为准备期隐藏而关掉的项"的 was-enabled 值；与
+        // BeginDisabledComponentTracking 的跟踪列表互相独立（P2 pin）。
+        private sealed class PreparedHideState
+        {
+            public Projectile projectile;
+            public Renderer[] renderers;
+            public bool[] rendererEnabled;
+            public Collider[] colliders;
+            public bool[] colliderEnabled;
+            public Rigidbody2D[] bodies;
+            public bool[] bodySimulated;
+            public bool projectileEnabled;
+            public bool rigidbodyEnabled;
+        }
 
         private sealed class NetworkProjectile
         {
@@ -143,6 +205,10 @@ namespace EtgMultiplayer
             public uint sequence;
             // #246：该样本在发送端的源采样时刻（Time.unscaledTime 毫秒，LE 上线）；0=未知/旧包。
             public uint sourceMillis;
+            // #248：接收端首见时记录的 0x30 包 sourceMillis（=发送端组键）；0=非组成员/已释放。
+            public uint birthGroupKey;
+            // #248 发送端：已收入当前帧出生批、尚未 flush（tick 普通分包排除用）。
+            public bool birthBatchPending;
             // #246：共享表现钟与取样模式（逐实体）；relocateFrame 让 SOURCE_RELOCATED 帧豁免一次回正限速。
             public SourceSampleClock clock;
             public bool relocateFrame;
@@ -821,7 +887,15 @@ namespace EtgMultiplayer
             hostProjectileIds[projectile] = state.id;
             WatchProjectile(projectile);
             ReadHostProjectile(state);
-            BroadcastProjectileChunk(new List<NetworkProjectile> { state }, 0, 1, SourceMillisNow());
+            uint captureMillis = SourceMillisNow();
+            if (birthGroupOff || birthGroupScanCapture)
+            {
+                // OFF 或 50ms 扫描补捕获（帧不可证）：保持旧逐弹单条包路径，不入组/不封口。
+                if (birthGroupScanCapture) birthGroupLateCaptures++;
+                BroadcastProjectileChunk(new List<NetworkProjectile> { state }, 0, 1, captureMillis);
+                return;
+            }
+            CaptureBirthGroupMember(state, captureMillis);
         }
 
         private void WatchProjectile(Projectile projectile)
@@ -833,6 +907,21 @@ namespace EtgMultiplayer
         {
             RetireHostProjectileReflection(projectile);
             ForgetLocalPlayerShot(projectile);
+            uint preparedId;
+            if (preparedProjectileIds.TryGetValue(projectile, out preparedId))
+            {
+                // §19.3-F4：准备期被原生销毁 ⇒ 只清 prepared 表并计数，不写墓碑/不 QueueContact/不登记租约。
+                preparedProjectileIds.Remove(projectile);
+                NetworkProjectile prepared;
+                if (preparedProjectiles.TryGetValue(preparedId, out prepared))
+                {
+                    prepared.projectile = null;
+                    preparedProjectiles.Remove(preparedId);
+                }
+                preparedHideStates.Remove(preparedId);
+                birthGroupPrepareFailures++;
+                return;
+            }
             uint id;
             if (remoteProjectileIds.TryGetValue(projectile, out id))
             {
@@ -969,19 +1058,30 @@ namespace EtgMultiplayer
             AdvanceReplicaPresentationClock();
             SourceClockDiagLog();
             LogTrapAuthority();
+            BirthGroupDiagLog();
             if (hosting && !IsClient)
             {
+                // F1 兜底：LateUpdate 未执行/异常时在 Tick 入口 flush（有界延迟 <=1 帧）；正常路径空操作。
+                FlushBirthGroupBatch(true);
                 projectileSendTimer -= dt;
                 if (projectileSendTimer > 0f) return;
                 projectileSendTimer = ProjectileSnapshotInterval;
-                foreach (Projectile projectile in StaticReferenceManager.AllProjectiles)
-                    if (projectile != null && projectile.gameObject.activeInHierarchy) CaptureEnemyProjectile(projectile);
+                birthGroupScanCapture = true;
+                try
+                {
+                    foreach (Projectile projectile in StaticReferenceManager.AllProjectiles)
+                        if (projectile != null && projectile.gameObject.activeInHierarchy) CaptureEnemyProjectile(projectile);
+                }
+                finally { birthGroupScanCapture = false; }
                 scratchRemovedProjectiles.Clear();
                 List<uint> removed = scratchRemovedProjectiles;
                 scratchLiveProjectiles.Clear();
                 List<NetworkProjectile> live = scratchLiveProjectiles;
                 foreach (KeyValuePair<uint, NetworkProjectile> entry in hostProjectiles)
                 {
+                    // #248：本帧未 flush 的出生批成员由 LateUpdate 首发（组包+封口），tick 普通分包不抢先，
+                    // 否则收端会先以普通更新包看到新 id、组键不匹配。
+                    if (entry.Value.birthBatchPending) continue;
                     Projectile projectile = entry.Value.projectile;
                     if (projectile == null || !projectile.gameObject.activeInHierarchy || projectile.specRigidbody == null
                         || !projectile.specRigidbody.enabled) { removed.Add(entry.Key); continue; }
@@ -1013,6 +1113,8 @@ namespace EtgMultiplayer
             remoteProjectileTickActive = true;
             try
             {
+                // #248：先处理组账本（prepare/commit/释放），再走普通 pending。
+                TickBirthGroups();
                 List<uint> queued = scratchPendingProjectileIds;
                 foreach (uint id in pendingProjectiles.Keys) queued.Add(id);
                 if (queued.Count > 1)
@@ -1020,10 +1122,16 @@ namespace EtgMultiplayer
                     if (pendingProjectileOrder == null) pendingProjectileOrder = ComparePendingProjectiles;
                     queued.Sort(pendingProjectileOrder);
                 }
-                for (int i = 0; i < queued.Count && i < PendingProjectilePolicy.PendingCapacity; i++)
+                // P1 pin：容量/TTL/主循环一律按"非组 pending 数"计；held 成员由组账本处理。
+                int nonGroupPending = pendingProjectiles.Count - birthGroupLedger.HeldInPendingCount;
+                if (nonGroupPending < 0) nonGroupPending = 0;
+                int ordinaryProcessed = 0;
+                for (int i = 0; i < queued.Count && ordinaryProcessed < PendingProjectilePolicy.PendingCapacity; i++)
                 {
                     NetworkProjectile state;
                     if (!pendingProjectiles.TryGetValue(queued[i], out state)) continue;
+                    if (state.birthGroupKey != 0u || preparedProjectiles.ContainsKey(state.id)) continue;
+                    ordinaryProcessed++;
                     if (Time.unscaledTime - state.lastPacket > 0.75f) { pendingProjectiles.Remove(state.id); continue; }
                     // R5 (plan 8.2.3/8.2.6): a snapshot refresh must not extend
                     // the life of a spawn whose template never arrived.  The
@@ -1036,7 +1144,7 @@ namespace EtgMultiplayer
                     if (!templateResolved && owner != null && owner.actor != null)
                         templateResolved = ResolveProjectilePrefab(state, null) != null;
                     PendingProjectilePolicy.Decision decision = PendingProjectilePolicy.Decide(templateResolved,
-                        Time.unscaledTime - state.receivedAt, pendingProjectiles.Count);
+                        Time.unscaledTime - state.receivedAt, nonGroupPending);
                     if (decision == PendingProjectilePolicy.Decision.DropTemplateMissing)
                     {
                         pendingProjectiles.Remove(state.id);
@@ -1185,26 +1293,32 @@ namespace EtgMultiplayer
             for (int i = 0; i < count; i++)
             {
                 NetworkProjectile state = states[start + i];
-                int offset = ProjectileHeaderSize + i * ProjectileRecordSize;
-                ProjectileWire.WriteUInt32(packet, offset, state.id);
-                ProjectileWire.WriteUInt16(packet, offset + 4, (ushort)state.owner);
-                packet[offset + 6] = state.kind;
-                packet[offset + 7] = state.flags;
-                ProjectileWire.WriteUInt16(packet, offset + 8, state.template);
-                packet[offset + 10] = state.module;
-                packet[offset + 11] = state.variant;
-                ProjectileWire.WriteSingle(packet, offset + 12, state.position.x);
-                ProjectileWire.WriteSingle(packet, offset + 16, state.position.y);
-                ProjectileWire.WriteSingle(packet, offset + 20, state.velocity.x);
-                ProjectileWire.WriteSingle(packet, offset + 24, state.velocity.y);
-                ProjectileWire.WriteSingle(packet, offset + 28, state.damage);
-                ProjectileWire.WriteUInt32(packet, offset + 32, unchecked((uint)(int)state.damageTypes));
-                ProjectileWire.WriteUInt16(packet, offset + 36, state.spriteId);
-                ProjectileWire.WriteUInt16(packet, offset + 38, (ushort)(Mathf.Repeat(state.angle, 360f) * 65535f / 360f));
-                ProjectileWire.WriteSingle(packet, offset + 40, state.scale.x);
-                ProjectileWire.WriteSingle(packet, offset + 44, state.scale.y);
+                WriteProjectileRecord(packet, ProjectileHeaderSize + i * ProjectileRecordSize, state);
             }
             BroadcastWorldPacket(packet);
+        }
+
+        // #248：48B 记录编码（原 BroadcastProjectileChunk 循环内联体抽取）；发送帧批在抓取时刻
+        // 用它写捕获快照，flush 只复制字节、不重读 state（保 #246 样本值=样本时刻语义）。
+        private void WriteProjectileRecord(byte[] packet, int offset, NetworkProjectile state)
+        {
+            ProjectileWire.WriteUInt32(packet, offset, state.id);
+            ProjectileWire.WriteUInt16(packet, offset + 4, (ushort)state.owner);
+            packet[offset + 6] = state.kind;
+            packet[offset + 7] = state.flags;
+            ProjectileWire.WriteUInt16(packet, offset + 8, state.template);
+            packet[offset + 10] = state.module;
+            packet[offset + 11] = state.variant;
+            ProjectileWire.WriteSingle(packet, offset + 12, state.position.x);
+            ProjectileWire.WriteSingle(packet, offset + 16, state.position.y);
+            ProjectileWire.WriteSingle(packet, offset + 20, state.velocity.x);
+            ProjectileWire.WriteSingle(packet, offset + 24, state.velocity.y);
+            ProjectileWire.WriteSingle(packet, offset + 28, state.damage);
+            ProjectileWire.WriteUInt32(packet, offset + 32, unchecked((uint)(int)state.damageTypes));
+            ProjectileWire.WriteUInt16(packet, offset + 36, state.spriteId);
+            ProjectileWire.WriteUInt16(packet, offset + 38, (ushort)(Mathf.Repeat(state.angle, 360f) * 65535f / 360f));
+            ProjectileWire.WriteSingle(packet, offset + 40, state.scale.x);
+            ProjectileWire.WriteSingle(packet, offset + 44, state.scale.y);
         }
 
         // Sequence comparison for one entity, correct across uint wrap-around:
@@ -1223,6 +1337,14 @@ namespace EtgMultiplayer
                 || packet.Length != ProjectileHeaderSize + packet[6] * ProjectileRecordSize)
             {
                 projectileSnapshotShapeRejected++;
+                return;
+            }
+            if (packet[6] == 0)
+            {
+                // #248：count=0 是出生组封口（[8..11]=totalMembers、[12..15]=组键）。
+                // 必须在 ProfileEntityRecords/Observe/Classify 之前分流（§19.2/§21.2）：
+                // 封口不计 projectileSnapshotsReceived、不进 offset 估计、不进记录循环。
+                HandleBirthGroupSeal(packet);
                 return;
             }
             ProfileEntityRecords(packet[6]);
@@ -1285,7 +1407,9 @@ namespace EtgMultiplayer
                     || !IsFinite(velocity.y) || !IsFinite(damage) || !IsFinite(scale.x)
                     || !IsFinite(scale.y)) continue;
                 NetworkProjectile previous;
-                bool existed = remoteProjectiles.TryGetValue(id, out previous) || pendingProjectiles.TryGetValue(id, out previous);
+                bool existed = remoteProjectiles.TryGetValue(id, out previous)
+                    || pendingProjectiles.TryGetValue(id, out previous)
+                    || preparedProjectiles.TryGetValue(id, out previous);
                 if (existed && !IsProjectileSampleNewer(sequence, previous.sequence)) continue;
                 NetworkProjectile state = existed ? previous : new NetworkProjectile();
                 if (!existed) state.receivedAt = Time.unscaledTime;
@@ -1335,8 +1459,24 @@ namespace EtgMultiplayer
                 // TTL/新鲜度仍用到达时间（lastPacket），历史 key 用源时间映射值；两者不混。
                 state.lastPacket = arrivedAt;
                 state.motion.Add(position.x, position.y, position.z, mappedTime, sequence);
+                if (!existed)
+                {
+                    // #248：首见 id 交给组账本决定"认领/候选/普通创建"；key=包 sourceMillis（=发送端组键）。
+                    BirthGroupLedger.MemberAction groupAction = birthGroupLedger.NoteMember(sourceMillis, id, arrivedAt);
+                    if (groupAction == BirthGroupLedger.MemberAction.Claim
+                        || groupAction == BirthGroupLedger.MemberAction.Candidate)
+                    {
+                        state.birthGroupKey = sourceMillis;
+                        BirthGroupTraceRecord(BirthGroupTraceRow.StageReceive, id, sourceMillis, 0, 0, 0);
+                    }
+                    else
+                    {
+                        state.birthGroupKey = 0u;
+                    }
+                }
                 if (state.projectile == null) pendingProjectiles[id] = state;
-                else remoteProjectiles[id] = state;
+                else if (!preparedProjectiles.ContainsKey(id)) remoteProjectiles[id] = state;
+                // prepared 成员的逐 tick 更新只原地更新 state，不写 live 两表（§22.1③）。
             }
         }
 
@@ -1508,6 +1648,13 @@ namespace EtgMultiplayer
 
         private bool CreateRemoteProjectile(NetworkProjectile state)
         {
+            return CreateRemoteProjectileCore(state, false);
+        }
+
+        // #248 F3：创建路径核心；staged=true 时创建后隐藏、写 prepared 表（不进 live），
+        // staged=false 逐字保持现行行为。调用方随后按组账本 prepare/commit。
+        private bool CreateRemoteProjectileCore(NetworkProjectile state, bool staged)
+        {
             if (auditNoReplicaCreation) return true;
             if (removedProjectileIds.Contains(state.id))
             {
@@ -1562,6 +1709,7 @@ namespace EtgMultiplayer
             if (!workGovernor.TryConsumeCreate(FrameWorkGovernor.CreateClassProjectile, createStarted))
             {
                 workGovernor.NoteCreateDeferred(FrameWorkGovernor.CreateClassProjectile);
+                if (staged) birthGroupLastCreateDeferred = true;
                 return false;
             }
             if (fromTerminalCache || !liveOwner) deadOwnerBulletSpawns++;
@@ -1597,9 +1745,18 @@ namespace EtgMultiplayer
                 // exact projection rather than leave an untracked dangerous object.
                 state.createdAt = Time.unscaledTime;
                 state.projectile = projectile;
-                remoteProjectiles[state.id] = state;
-                remoteProjectileIds[projectile] = state.id;
-                RememberClientReflectionProjection(projectile, state.id);
+                if (staged)
+                {
+                    // 准备期不进 live 映射（§22.1①）；反射投影延后到 commit（§19.3-R3）。
+                    preparedProjectiles[state.id] = state;
+                    preparedProjectileIds[projectile] = state.id;
+                }
+                else
+                {
+                    remoteProjectiles[state.id] = state;
+                    remoteProjectileIds[projectile] = state.id;
+                    RememberClientReflectionProjection(projectile, state.id);
+                }
                 if (IsTrapOwner(state.owner))
                 {
                     // 陷阱家族复制体都计入 materialize 计数（[env-vis trap] 的 hostShots/replicaTotal
@@ -1611,8 +1768,12 @@ namespace EtgMultiplayer
                     else
                         trapAuthoritySeenAt = Time.unscaledTime;
                 }
-                if (state.receivedAt > 0f) PerfDangerSpawn((state.createdAt - state.receivedAt) * 1000.0);
-                PerfRemoteProjectileSpawn();
+                if (!staged)
+                {
+                    // 首显计时点在 commit（§19.4-6），prepare 阶段不记。
+                    if (state.receivedAt > 0f) PerfDangerSpawn((state.createdAt - state.receivedAt) * 1000.0);
+                    PerfRemoteProjectileSpawn();
+                }
                 // F1: a dead owner provides neither an actor nor a rigidbody.
                 // The old code still read owner.actor.specRigidbody here and
                 // threw after the object already existed.  Owner-independent
@@ -1669,6 +1830,13 @@ namespace EtgMultiplayer
                 if (auditNoReplicaAnimator)
                     foreach (MonoBehaviour behavior in go.GetComponentsInChildren<MonoBehaviour>(true))
                         if (behavior is tk2dSpriteAnimator) behavior.enabled = false;
+                if (staged)
+                {
+                    // P2 pin：上面的 g179 组件禁用/跟踪块照常执行（tracked 列表留退役恢复）；
+                    // 这里只做 F4 额外隐藏（renderer/collider/物理/projectile.enabled），跳过正常启用段。
+                    ApplyPreparedHide(state, projectile, go);
+                    return true;
+                }
                 projectile.UpdateCollisionMask();
                 projectile.specRigidbody.enabled = true;
                 projectile.specRigidbody.CollideWithTileMap = false;
@@ -1697,6 +1865,18 @@ namespace EtgMultiplayer
                 projectileCreationFailures++;
                 LogBoth("Remote projectile " + state.id + " initialisation failed; destroying the half-created object: "
                     + e.GetType().Name + " " + e.Message);
+                if (staged)
+                {
+                    // prepare 失败：不写永久墓碑/不 QueueContact/不登记租约（§19.3-F4/F3）；
+                    // F4 隐藏项先恢复，半初始化对象按既有"原生状态未知"口径销毁、不归还池。
+                    preparedProjectiles.Remove(state.id);
+                    preparedProjectileIds.Remove(state.projectile);
+                    AbandonPreparedHideState(state.id, state.projectile);
+                    if (go != null) UnityEngine.Object.Destroy(go);
+                    state.projectile = null;
+                    birthGroupPrepareFailures++;
+                    return false;
+                }
                 NetworkProjectile current;
                 if (remoteProjectiles.TryGetValue(state.id, out current) && ReferenceEquals(current, state))
                 {
@@ -1977,6 +2157,7 @@ namespace EtgMultiplayer
             hostProjectileIds.Clear();
             pendingProjectiles.Clear();
             removedProjectileIds.Clear();
+            ClearBirthGroupState();
             lateCreateProjectileIds.Clear();
             lateCreateProjectileOrder.Clear();
             projectileTombstoneSkips = 0;
@@ -2020,6 +2201,573 @@ namespace EtgMultiplayer
             enemyBulletTemplateLiveRefs = 0;
             enemyBulletTemplatePendingRefs = 0;
             projectileSendTimer = 0f;
+        }
+
+        // ==================================================================
+        // #248 出生组：发送帧批/flush/封口；接收账本接线/prepare/commit/清理/TRACE/计数
+        // ==================================================================
+        private bool birthGroupLastCreateDeferred;
+
+        private static double BirthGroupNowMs()
+        {
+            return System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        }
+
+        private void BirthGroupTraceRecord(byte stage, uint id, uint groupKey, int ordinal, int total, int chunkIndex)
+        {
+            if (!birthGroupTrace) return;
+            BirthGroupTraceRow row = new BirthGroupTraceRow();
+            row.stage = stage;
+            row.frame = Time.frameCount;
+            row.id = id;
+            row.groupKey = groupKey;
+            row.ordinal = ordinal;
+            row.total = total;
+            row.chunkIndex = chunkIndex;
+            row.time = Time.unscaledTime;
+            birthGroupTraceRows[birthGroupTraceHead] = row;
+            birthGroupTraceHead++;
+            if (birthGroupTraceHead >= BirthGroupTraceCapacity) birthGroupTraceHead = 0;
+            if (birthGroupTraceCount < BirthGroupTraceCapacity) birthGroupTraceCount++;
+        }
+
+        // 发送端捕获快照：记录 48B 字节 + captureMillis，入当前帧批；不即时广播（同帧末 flush）。
+        private void CaptureBirthGroupMember(NetworkProjectile state, uint captureMillis)
+        {
+            if (state == null) return;
+            if (birthBatchMembers.Count >= BirthGroupPolicy.MaxGroupMembers)
+            {
+                // F17：一帧 >512 按捕获序拆子批（先 flush 当前子批），不截断/不减弹。
+                birthGroupOversizeSplits++;
+                FlushBirthGroupBatch(false);
+            }
+            if (!birthBatchPlan.TryAdd(state.id, captureMillis, true)) return;
+            BirthBatchMember member = new BirthBatchMember();
+            member.id = state.id;
+            member.ordinal = birthBatchMembers.Count;
+            member.captureFrame = Time.frameCount;
+            member.captureMillis = captureMillis;
+            member.record = new byte[ProjectileRecordSize];
+            WriteProjectileRecord(member.record, 0, state);
+            birthBatchMembers.Add(member);
+            state.birthBatchPending = true;
+            BirthGroupTraceRecord(BirthGroupTraceRow.StageCapture, state.id, birthBatchPlan.BatchKey,
+                member.ordinal, birthBatchMembers.Count, -1);
+        }
+
+        // 帧尾 flush：成员包（23 记录/包，共用批源时刻）+ 16B count=0 封口（不占 projectileSequence）。
+        // 失败整组放弃、不重试（避免序号已消耗导致成员首见序号漂移），成员交下一 tick 普通包。
+        private bool FlushBirthGroupBatch(bool fallback)
+        {
+            if (birthGroupOff || birthBatchMembers.Count == 0) return false;
+            if (fallback) birthGroupFallbackFlushes++;
+            double started = BirthGroupNowMs();
+            scratchBirthBatchMembers.Clear();
+            for (int i = 0; i < birthBatchMembers.Count; i++)
+            {
+                BirthBatchMember member = birthBatchMembers[i];
+                NetworkProjectile live;
+                if (!hostProjectiles.TryGetValue(member.id, out live) || live.projectile == null) continue;
+                scratchBirthBatchMembers.Add(member);
+            }
+            int total = scratchBirthBatchMembers.Count;
+            uint batchKey = birthBatchPlan.BatchKey;
+            bool ok = total > 0;
+            int packets = 0;
+            int bytes = 0;
+            if (ok)
+            {
+                int chunks = (total + MaxProjectileSnapshotRecords - 1) / MaxProjectileSnapshotRecords;
+                for (int chunk = 0; chunk < chunks && ok; chunk++)
+                {
+                    int start = chunk * MaxProjectileSnapshotRecords;
+                    int count = total - start;
+                    if (count > MaxProjectileSnapshotRecords) count = MaxProjectileSnapshotRecords;
+                    byte[] packet = new byte[ProjectileHeaderSize + count * ProjectileRecordSize];
+                    ProjectileWire.WriteUInt32(packet, 0, Magic);
+                    packet[4] = MsgProjectileSnapshot;
+                    packet[5] = ProtocolRevision;
+                    packet[6] = (byte)count;
+                    packet[7] = 0;
+                    ProjectileWire.WriteUInt32(packet, 8, ++projectileSequence);
+                    ProjectileWire.WriteUInt32(packet, ProjectileSourceOffset, batchKey);
+                    for (int i = 0; i < count; i++)
+                    {
+                        BirthBatchMember member = scratchBirthBatchMembers[start + i];
+                        Array.Copy(member.record, 0, packet, ProjectileHeaderSize + i * ProjectileRecordSize,
+                            ProjectileRecordSize);
+                        BirthGroupTraceRecord(BirthGroupTraceRow.StageSend, member.id, batchKey,
+                            member.ordinal, total, chunk);
+                    }
+                    if (!BroadcastWorldPacket(packet)) { ok = false; break; }
+                    packets++;
+                    bytes += packet.Length;
+                }
+                if (ok)
+                {
+                    if (birthBatchPlan.WriteSealPacket(birthGroupSealScratch, ProtocolRevision)
+                        == BirthGroupPolicy.SealPacketSize && BroadcastWorldPacket(birthGroupSealScratch))
+                    {
+                        birthGroupSealsSent++;
+                        bytes += BirthGroupPolicy.SealPacketSize;
+                    }
+                    else ok = false;
+                }
+            }
+            // 无论成败，成员的首发标记都要清掉（失败时交下一 tick 普通分包）。
+            for (int i = 0; i < birthBatchMembers.Count; i++)
+            {
+                NetworkProjectile state;
+                if (hostProjectiles.TryGetValue(birthBatchMembers[i].id, out state)) state.birthBatchPending = false;
+            }
+            if (ok)
+            {
+                birthGroupBatchesSent++;
+                birthGroupMembersSent += total;
+                birthGroupPacketsSent += packets;
+                birthGroupBytesSent += bytes;
+                if (total > birthGroupMaxBatch) birthGroupMaxBatch = total;
+                double elapsed = BirthGroupNowMs() - started;
+                if (elapsed > birthGroupLastBatchMillis) birthGroupLastBatchMillis = (float)elapsed;
+            }
+            else
+            {
+                birthGroupFlushFailures++;
+                if (total > 0) birthGroupFlushAbandoned++;
+            }
+            birthBatchPlan.ResetBatch();
+            birthBatchMembers.Clear();
+            scratchBirthBatchMembers.Clear();
+            return ok;
+        }
+
+        // 接收端封口分支（在形状门之后、ProfileEntityRecords/Observe/Classify 之前调用）。
+        private void HandleBirthGroupSeal(byte[] packet)
+        {
+            uint groupKey;
+            int total;
+            if (!BirthGroupPolicy.TryDecodeSeal(packet, ProtocolRevision, out groupKey, out total))
+            {
+                birthGroupSealsRejected++;
+                return;
+            }
+            birthGroupSealsReceived++;
+            BirthGroupLedger.SealAction action = birthGroupLedger.NoteSeal(groupKey, total, Time.unscaledTime);
+            if (action == BirthGroupLedger.SealAction.RejectedTotal
+                || action == BirthGroupLedger.SealAction.RejectedStale
+                || action == BirthGroupLedger.SealAction.RejectedInconsistent)
+                birthGroupSealsRejected++;
+            else if (action == BirthGroupLedger.SealAction.LateIgnored) birthGroupSealLateIgnored++;
+        }
+
+        // 接收端组处理（每帧在普通 pending pass 之前）：逐组决策 prepare/commit/释放/结束。
+        private void TickBirthGroups()
+        {
+            float now = Time.unscaledTime;
+            uint evicted = birthGroupLedger.TakeEvictedGroupKey();
+            while (evicted != 0u)
+            {
+                ForceFinishBirthGroup(evicted, now);
+                evicted = birthGroupLedger.TakeEvictedGroupKey();
+            }
+            scratchBirthGroupKeys.Clear();
+            birthGroupLedger.CopyOpenGroupKeys(scratchBirthGroupKeys);
+            for (int i = 0; i < scratchBirthGroupKeys.Count; i++)
+            {
+                uint key = scratchBirthGroupKeys[i];
+                BirthGroupLedger.GroupDecision decision = birthGroupLedger.DecideGroup(key, now);
+                if (decision == BirthGroupLedger.GroupDecision.Absent
+                    || decision == BirthGroupLedger.GroupDecision.WaitOlder) continue;
+                if (decision == BirthGroupLedger.GroupDecision.WaitSeal
+                    || decision == BirthGroupLedger.GroupDecision.WaitMissing
+                    || decision == BirthGroupLedger.GroupDecision.ContinuePrepare)
+                {
+                    int preparedNow = PrepareBirthGroupMembers(key, now);
+                    decision = birthGroupLedger.DecideGroup(key, now);
+                    if (preparedNow == 0 && decision != BirthGroupLedger.GroupDecision.CommitSameFrame
+                        && decision != BirthGroupLedger.GroupDecision.CommitPartial
+                        && decision != BirthGroupLedger.GroupDecision.CommitUnsealed) continue;
+                }
+                if (decision == BirthGroupLedger.GroupDecision.CommitSameFrame)
+                    CommitBirthGroupMembers(key, now, false);
+                else if (decision == BirthGroupLedger.GroupDecision.CommitPartial
+                    || decision == BirthGroupLedger.GroupDecision.CommitUnsealed)
+                    CommitBirthGroupMembers(key, now, true);
+            }
+        }
+
+        private int PrepareBirthGroupMembers(uint key, float now)
+        {
+            scratchBirthGroupMemberIds.Clear();
+            birthGroupLedger.CopyGroupMemberIds(key, scratchBirthGroupMemberIds);
+            int preparedNow = 0;
+            for (int i = 0; i < scratchBirthGroupMemberIds.Count; i++)
+            {
+                uint id = scratchBirthGroupMemberIds[i];
+                if (preparedProjectiles.ContainsKey(id)) continue;
+                NetworkProjectile state;
+                if (!pendingProjectiles.TryGetValue(id, out state)) continue;
+                if (state.projectile != null) continue;
+                if (removedProjectileIds.Contains(id))
+                {
+                    pendingProjectiles.Remove(id);
+                    birthGroupLedger.NoteCommitTombstoned(key, id, now);
+                    continue;
+                }
+                if (PrepareRemoteProjectile(state)) preparedNow++;
+                else if (birthGroupLastCreateDeferred)
+                {
+                    // 创建配额不足：保留待 prepare 状态，下一帧继续（按组序，不插队）。
+                    birthGroupPrepareSpreadFrames++;
+                    break;
+                }
+                else
+                {
+                    // 模板/创建失败：释放回普通 pending（不重复生成，组后续按 missing 统计）。
+                    ReleaseBirthGroupMember(state, false);
+                }
+            }
+            return preparedNow;
+        }
+
+        private bool PrepareRemoteProjectile(NetworkProjectile state)
+        {
+            if (state == null || state.projectile != null) return false;
+            birthGroupLastCreateDeferred = false;
+            bool ok = CreateRemoteProjectileCore(state, true);
+            if (!ok)
+            {
+                if (birthGroupLastCreateDeferred) return false;
+                birthGroupPrepareFailures++;
+                return false;
+            }
+            if (state.projectile == null)
+            {
+                // auditNoReplicaCreation 等环境开关：没有对象可 prepare，按失败处理。
+                birthGroupPrepareFailures++;
+                return false;
+            }
+            pendingProjectiles.Remove(state.id);
+            birthGroupLedger.NotePrepared(state.birthGroupKey, state.id, Time.unscaledTime);
+            BirthGroupTraceRecord(BirthGroupTraceRow.StagePrepare, state.id, state.birthGroupKey, 0, 0, 0);
+            return true;
+        }
+
+        // 未 prepare/未提交成员释放回普通 pending：保留 state/id/已收样本，清除组键，由旧路径创建。
+        private void ReleaseBirthGroupMember(NetworkProjectile state, bool templateDeferred)
+        {
+            if (state == null) return;
+            uint key = state.birthGroupKey;
+            if (key == 0u) return;
+            state.birthGroupKey = 0u;
+            if (templateDeferred) birthGroupLedger.NoteTemplateDeferred(key, state.id, Time.unscaledTime);
+            else birthGroupLedger.NoteReleased(key, state.id, Time.unscaledTime);
+        }
+
+        private void CommitBirthGroupMembers(uint key, float now, bool releaseUnprepared)
+        {
+            scratchBirthGroupMemberIds.Clear();
+            birthGroupLedger.CopyGroupMemberIds(key, scratchBirthGroupMemberIds);
+            int committed = 0;
+            for (int i = 0; i < scratchBirthGroupMemberIds.Count; i++)
+            {
+                uint id = scratchBirthGroupMemberIds[i];
+                NetworkProjectile state;
+                if (preparedProjectiles.TryGetValue(id, out state))
+                {
+                    if (committed >= BirthGroupPolicy.CommitWindowPerFrame) continue;
+                    if (CommitPreparedGroupMember(state, now)) committed++;
+                    continue;
+                }
+                if (releaseUnprepared && pendingProjectiles.TryGetValue(id, out state))
+                    ReleaseBirthGroupMember(state, false);
+            }
+            bool finish;
+            if (birthGroupLedger.GroupReceivedComplete(key)) finish = birthGroupLedger.GroupPreparedOutstanding(key) <= 0;
+            else finish = releaseUnprepared && birthGroupLedger.GroupPreparedOutstanding(key) <= 0;
+            if (finish) birthGroupLedger.NoteGroupFinished(key);
+        }
+
+        // 溢出淘汰：最老组强制 partial（提交已 prepare、释放未 prepare、结束并计数）。
+        private void ForceFinishBirthGroup(uint key, float now)
+        {
+            scratchBirthGroupMemberIds.Clear();
+            birthGroupLedger.CopyGroupMemberIds(key, scratchBirthGroupMemberIds);
+            int committed = 0;
+            for (int i = 0; i < scratchBirthGroupMemberIds.Count; i++)
+            {
+                uint id = scratchBirthGroupMemberIds[i];
+                NetworkProjectile state;
+                if (preparedProjectiles.TryGetValue(id, out state))
+                {
+                    if (committed >= BirthGroupPolicy.CommitWindowPerFrame) continue;
+                    if (CommitPreparedGroupMember(state, now)) committed++;
+                }
+                else if (pendingProjectiles.TryGetValue(id, out state))
+                {
+                    ReleaseBirthGroupMember(state, false);
+                }
+            }
+            birthGroupLedger.NoteGroupFinished(key);
+        }
+
+        private bool CommitPreparedGroupMember(NetworkProjectile state, float now)
+        {
+            if (state == null || state.projectile == null) return false;
+            uint id = state.id;
+            double started = BirthGroupNowMs();
+            if (removedProjectileIds.Contains(id))
+            {
+                birthGroupCommitTombstoned++;
+                AbandonPreparedProjectile(state, true);
+                birthGroupLedger.NoteCommitTombstoned(state.birthGroupKey, id, now);
+                return false;
+            }
+            Projectile projectile = state.projectile;
+            PreparedHideState hide;
+            preparedHideStates.TryGetValue(id, out hide);
+            // B19/§19.4-2：commit 必须按当前 displayTime/最新样本重新取样，不沿用 prepare 时采样。
+            float newest = state.motion.Count > 0 ? state.motion.NewestTime : 0f;
+            BirthCommitSample.Plan(state.clock.Seeded, replicaPresentationTime, newest);
+            if (!state.clock.Seeded) state.clock.Align(replicaPresentationTime);
+            else state.clock.Advance(Time.unscaledTime - ProjectileMotionHistory.Delay, BraveTime.DeltaTime);
+            float x, y, z;
+            state.clock.SampleTarget(state.motion, out x, out y, out z);
+            float vx = 0f, vy = 0f;
+            if (state.motion.Count >= 2)
+            {
+                float px, py, pz;
+                state.motion.TrySample(state.clock.DisplayTime - 0.01f, out px, out py, out pz);
+                vx = (x - px) / 0.01f;
+                vy = (y - py) / 0.01f;
+            }
+            else { vx = state.velocity.x; vy = state.velocity.y; }
+            projectile.transform.position = new Vector3(x, y, z);
+            // F4 恢复顺序（P2 pin）：collider/rb -> 掩码/Reinitialize -> renderer -> projectile.enabled 最后。
+            RestorePreparedHideColliders(hide);
+            projectile.collidesWithPlayer = (state.flags & 2) != 0;
+            projectile.UpdateCollisionMask();
+            projectile.specRigidbody.CollideWithTileMap = false;
+            projectile.specRigidbody.AddCollisionLayerIgnoreOverride(CollisionMask.LayerToMask(
+                CollisionLayer.HighObstacle, CollisionLayer.LowObstacle, CollisionLayer.EnemyCollider,
+                CollisionLayer.EnemyHitBox));
+            projectile.specRigidbody.Velocity = new Vector2(vx, vy);
+            projectile.specRigidbody.Reinitialize();
+            RestorePreparedHideRenderers(hide);
+            ApplyProjectileVisual(state);
+            if (hide != null) projectile.enabled = hide.projectileEnabled;
+            else projectile.enabled = true;
+            preparedHideStates.Remove(id);
+            preparedProjectiles.Remove(id);
+            preparedProjectileIds.Remove(projectile);
+            state.birthGroupKey = 0u;
+            remoteProjectiles[id] = state;
+            remoteProjectileIds[projectile] = id;
+            RememberClientReflectionProjection(projectile, id);
+            if (state.receivedAt > 0f) PerfDangerSpawn((now - state.receivedAt) * 1000.0);
+            PerfRemoteProjectileSpawn();
+            BirthGroupTraceRecord(BirthGroupTraceRow.StageCommit, id, 0u, 0, 0, 0);
+            double enableMs = BirthGroupNowMs() - started;
+            birthGroupCommitFrames++;
+            birthGroupCommitEnableTotalMs += enableMs;
+            if (enableMs > birthGroupCommitEnableMaxMs) birthGroupCommitEnableMaxMs = enableMs;
+            return true;
+        }
+
+        // F4：准备期额外隐藏（只记录本端关掉的项）；g179 tracked 列表保持独立。
+        private void ApplyPreparedHide(NetworkProjectile state, Projectile projectile, GameObject go)
+        {
+            PreparedHideState hide = new PreparedHideState();
+            hide.projectile = projectile;
+            hide.projectileEnabled = projectile.enabled;
+            Renderer[] allRenderers = go.GetComponentsInChildren<Renderer>(true);
+            int rendererCount = 0;
+            for (int i = 0; i < allRenderers.Length; i++) if (allRenderers[i].enabled) rendererCount++;
+            hide.renderers = new Renderer[rendererCount];
+            hide.rendererEnabled = new bool[rendererCount];
+            int rendererIndex = 0;
+            for (int i = 0; i < allRenderers.Length; i++)
+            {
+                if (!allRenderers[i].enabled) continue;
+                hide.renderers[rendererIndex] = allRenderers[i];
+                hide.rendererEnabled[rendererIndex] = true;
+                allRenderers[i].enabled = false;
+                rendererIndex++;
+            }
+            Collider[] allColliders = go.GetComponentsInChildren<Collider>(true);
+            int colliderCount = 0;
+            for (int i = 0; i < allColliders.Length; i++) if (allColliders[i].enabled) colliderCount++;
+            hide.colliders = new Collider[colliderCount];
+            hide.colliderEnabled = new bool[colliderCount];
+            int colliderIndex = 0;
+            for (int i = 0; i < allColliders.Length; i++)
+            {
+                if (!allColliders[i].enabled) continue;
+                hide.colliders[colliderIndex] = allColliders[i];
+                hide.colliderEnabled[colliderIndex] = true;
+                allColliders[i].enabled = false;
+                colliderIndex++;
+            }
+            Rigidbody2D[] allBodies = go.GetComponentsInChildren<Rigidbody2D>(true);
+            int bodyCount = 0;
+            for (int i = 0; i < allBodies.Length; i++) if (allBodies[i].simulated) bodyCount++;
+            hide.bodies = new Rigidbody2D[bodyCount];
+            hide.bodySimulated = new bool[bodyCount];
+            int bodyIndex = 0;
+            for (int i = 0; i < allBodies.Length; i++)
+            {
+                if (!allBodies[i].simulated) continue;
+                hide.bodies[bodyIndex] = allBodies[i];
+                hide.bodySimulated[bodyIndex] = true;
+                allBodies[i].simulated = false;
+                bodyIndex++;
+            }
+            if (projectile.specRigidbody != null)
+            {
+                hide.rigidbodyEnabled = projectile.specRigidbody.enabled;
+                projectile.specRigidbody.enabled = false;
+                projectile.specRigidbody.Velocity = Vector2.zero;
+            }
+            projectile.collidesWithPlayer = false;
+            projectile.UpdateCollisionMask();
+            projectile.enabled = false;
+            preparedHideStates[state.id] = hide;
+        }
+
+        private void RestorePreparedHideColliders(PreparedHideState hide)
+        {
+            if (hide == null) return;
+            if (hide.colliders != null)
+                for (int i = 0; i < hide.colliders.Length; i++)
+                    if (hide.colliderEnabled[i] && hide.colliders[i] != null) hide.colliders[i].enabled = true;
+            if (hide.bodies != null)
+                for (int i = 0; i < hide.bodies.Length; i++)
+                    if (hide.bodySimulated[i] && hide.bodies[i] != null) hide.bodies[i].simulated = true;
+            if (hide.projectile != null && hide.projectile.specRigidbody != null)
+                hide.projectile.specRigidbody.enabled = hide.rigidbodyEnabled;
+        }
+
+        private void RestorePreparedHideRenderers(PreparedHideState hide)
+        {
+            if (hide == null || hide.renderers == null) return;
+            for (int i = 0; i < hide.renderers.Length; i++)
+                if (hide.rendererEnabled[i] && hide.renderers[i] != null) hide.renderers[i].enabled = true;
+        }
+
+        // abort/abandon：先恢复 F4 隐藏项，再 RestoreReusedComponentState（tracked 列表），最后归还池/销毁。
+        private void AbandonPreparedHideState(uint id, Projectile projectile)
+        {
+            PreparedHideState hide;
+            if (!preparedHideStates.TryGetValue(id, out hide)) return;
+            preparedHideStates.Remove(id);
+            if (hide == null || !ReferenceEquals(hide.projectile, projectile)) return;
+            RestorePreparedHideColliders(hide);
+            RestorePreparedHideRenderers(hide);
+            hide.projectile.enabled = hide.projectileEnabled;
+        }
+
+        private void AbandonPreparedProjectile(NetworkProjectile state, bool destroy)
+        {
+            if (state == null) return;
+            Projectile projectile = state.projectile;
+            if (projectile != null)
+            {
+                AbandonPreparedHideState(state.id, projectile);
+                RestoreReusedComponentState(projectile);
+                preparedProjectileIds.Remove(projectile);
+            }
+            preparedProjectiles.Remove(state.id);
+            state.projectile = null;
+            if (projectile != null)
+            {
+                if (destroy) UnityEngine.Object.Destroy(projectile.gameObject);
+                else if (!TryReturnProjectileToPool(projectile)) UnityEngine.Object.Destroy(projectile.gameObject);
+            }
+        }
+
+        private void ClearBirthGroupState()
+        {
+            // 先恢复 F4 隐藏 + tracked 组件再归还池/销毁（P2 pin abort 顺序）。
+            scratchBirthGroupStates.Clear();
+            foreach (NetworkProjectile state in preparedProjectiles.Values) scratchBirthGroupStates.Add(state);
+            for (int i = 0; i < scratchBirthGroupStates.Count; i++) AbandonPreparedProjectile(scratchBirthGroupStates[i], false);
+            preparedProjectiles.Clear();
+            preparedProjectileIds.Clear();
+            preparedHideStates.Clear();
+            scratchBirthGroupStates.Clear();
+            for (int i = 0; i < birthBatchMembers.Count; i++)
+            {
+                NetworkProjectile state;
+                if (hostProjectiles.TryGetValue(birthBatchMembers[i].id, out state)) state.birthBatchPending = false;
+            }
+            birthBatchMembers.Clear();
+            scratchBirthBatchMembers.Clear();
+            birthBatchPlan.Reset();
+            foreach (NetworkProjectile state in pendingProjectiles.Values) state.birthGroupKey = 0u;
+            birthGroupLedger.Reset();
+            birthGroupTraceHead = 0;
+            birthGroupTraceCount = 0;
+            birthGroupDiagAt = 0f;
+            birthGroupScanCapture = false;
+            birthGroupLastCreateDeferred = false;
+            birthGroupSealsReceived = birthGroupSealsRejected = birthGroupSealLateIgnored = 0;
+            birthGroupPrepareFailures = birthGroupPrepareSpreadFrames = 0;
+            birthGroupCommitSplitMembers = birthGroupCommitSplitFrames = 0;
+            birthGroupCommitTombstoned = 0;
+            birthGroupCommitEnableTotalMs = birthGroupCommitEnableMaxMs = 0.0;
+            birthGroupCommitFrames = 0;
+            birthGroupBatchesSent = birthGroupMembersSent = birthGroupPacketsSent = 0;
+            birthGroupSealsSent = birthGroupBytesSent = birthGroupMaxBatch = birthGroupLateCaptures = 0;
+            birthGroupFlushFailures = birthGroupFlushAbandoned = birthGroupFallbackFlushes = 0;
+            birthGroupOversizeSplits = 0;
+            birthGroupLastBatchMillis = 0f;
+        }
+
+        private void BirthGroupDiagLog()
+        {
+            if (!birthGroupDiag) return;
+            float now = Time.unscaledTime;
+            if (now - birthGroupDiagAt < 1f) return;
+            birthGroupDiagAt = now;
+            LogBoth("[diag] birthgroup send= batches/" + birthGroupBatchesSent + " members/" + birthGroupMembersSent
+                + " packets/" + birthGroupPacketsSent + " seals/" + birthGroupSealsSent + " bytes/" + birthGroupBytesSent
+                + " maxBatch/" + birthGroupMaxBatch + " fallback/" + birthGroupFallbackFlushes
+                + " lateCaptures/" + birthGroupLateCaptures + " flushFail/" + birthGroupFlushFailures
+                + " flushMs/" + birthGroupLastBatchMillis.ToString("0.00")
+                + " | recv= seals/" + birthGroupSealsReceived + " sealRej/" + birthGroupSealsRejected
+                + " groups/" + birthGroupLedger.GroupsOpened + " prepares/" + birthGroupLedger.CommittedMembers
+                + " prepareFail/" + birthGroupPrepareFailures + " tombstone/" + birthGroupCommitTombstoned
+                + " missing/" + birthGroupLedger.MissingMembers + " unsealed/" + birthGroupLedger.UnsealedGroups
+                + " split/" + birthGroupLedger.SplitMembers + "/" + birthGroupLedger.SplitFrames
+                + " held/" + birthGroupLedger.HeldInPendingCount + " prepared/" + preparedProjectiles.Count
+                + " commitMs/" + birthGroupCommitEnableMaxMs.ToString("0.00"));
+        }
+
+        // native 诊断桥（#25 tombstone 计数先例）：返回一行有界计数，不改变行为。
+        internal static string ProjectileBirthGroupCounters()
+        {
+            EtgMultiplayerPlugin inst = Instance;
+            if (inst == null) return null;
+            return "off=" + (birthGroupOff ? 1 : 0)
+                + ";batches=" + inst.birthGroupBatchesSent + ";members=" + inst.birthGroupMembersSent
+                + ";packets=" + inst.birthGroupPacketsSent + ";sealsSent=" + inst.birthGroupSealsSent
+                + ";bytes=" + inst.birthGroupBytesSent + ";maxBatch=" + inst.birthGroupMaxBatch
+                + ";fallback=" + inst.birthGroupFallbackFlushes + ";lateCaptures=" + inst.birthGroupLateCaptures
+                + ";flushFail=" + inst.birthGroupFlushFailures + ";abandoned=" + inst.birthGroupFlushAbandoned
+                + ";sealsRecv=" + inst.birthGroupSealsReceived + ";sealsRej=" + inst.birthGroupSealsRejected
+                + ";ledgerSeals=" + inst.birthGroupLedger.SealsAccepted
+                + ";groups=" + inst.birthGroupLedger.GroupsOpened
+                + ";committedGroups=" + inst.birthGroupLedger.CommittedGroups
+                + ";committedMembers=" + inst.birthGroupLedger.CommittedMembers
+                + ";missing=" + inst.birthGroupLedger.MissingMembers
+                + ";unsealed=" + inst.birthGroupLedger.UnsealedGroups
+                + ";prepareFail=" + inst.birthGroupPrepareFailures
+                + ";tombstone=" + inst.birthGroupCommitTombstoned
+                + ";splitMembers=" + inst.birthGroupLedger.SplitMembers
+                + ";splitFrames=" + inst.birthGroupLedger.SplitFrames
+                + ";prepared=" + inst.preparedProjectiles.Count
+                + ";held=" + inst.birthGroupLedger.HeldInPendingCount
+                + ";commitMaxMs=" + inst.birthGroupCommitEnableMaxMs.ToString("0.00");
         }
     }
 }

@@ -23,8 +23,11 @@ if (Test-Path -LiteralPath (Join-Path $Source 'EtgMultiplayerProjectileReflectio
         Join-Path $Source $name
     })
 }
+# #248 F13 (a2)：抽取成员现在引用源时钟/出生组类型；产品源文件自带实现，不在 fixture 复制。
+$supportTypes = @(foreach ($name in @('EtgMultiplayerProjectileMotion.cs',
+    'EtgMultiplayerProjectileWire.cs', 'EtgMultiplayerBirthGroupPolicy.cs')) { Join-Path $Source $name })
 $inputs = @(foreach ($name in $names) { Join-Path $Source $name })
-$inputs += $reflectionTypes + @($PSCommandPath, (Join-Path $PSScriptRoot 'ProjectileReflectionAuthorityTests.cs'))
+$inputs += $reflectionTypes + $supportTypes + @($PSCommandPath, (Join-Path $PSScriptRoot 'ProjectileReflectionAuthorityTests.cs'))
 $manifest = @(foreach ($path in $inputs) {
     [ordered]@{source=$path;sha256=(Get-FileHash -LiteralPath $path).Hash}
 })
@@ -121,7 +124,7 @@ try {
     $result.generatedSha256 = (Get-FileHash -LiteralPath $generatedPath).Hash
     $exe = Join-Path $Out 'projectile-reflection-authority.exe'
     $arguments = @('/nologo', '/warn:0', '/langversion:5', '/target:exe', "/out:$exe",
-        $generatedPath, (Join-Path $PSScriptRoot 'ProjectileReflectionAuthorityTests.cs')) + $reflectionTypes
+        $generatedPath, (Join-Path $PSScriptRoot 'ProjectileReflectionAuthorityTests.cs')) + $reflectionTypes + $supportTypes
     if ($reflectionTypes.Count) { $arguments += '/define:REFLECTION_REPLICA_STATE' }
     & $csc @arguments 2>&1 |
         Set-Content -LiteralPath (Join-Path $Out 'compile.log') -Encoding utf8NoBOM

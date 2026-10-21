@@ -124,8 +124,21 @@ namespace EtgMultiplayer
         { throw new InvalidOperationException("Native terminal production is outside this fixture."); }
         private void DestroyRemoteProjectile(uint id, bool removed)
         { throw new InvalidOperationException("Native destruction is outside this fixture."); }
-        private void BroadcastProjectileChunk(List<NetworkProjectile> states, int start, int count)
+        // #248 F13 (a2)：产品 #246 把 sourceMillis 传入分包（13 行签名后 4 参）；本夹具只观察发布边界。
+        private void BroadcastProjectileChunk(List<NetworkProjectile> states, int start, int count,
+            uint sourceMillis)
         { for (int i = start; i < start + count; i++) published.Add(states[i]); }
+
+        // #248 F13 (a2) 最小桩：抽取的 host 发送成员引用下列 #246/#248 产品成员；本夹具不复制
+        // 产品实现，权威断言仍走抽取的 TickProjectileSync/ReadHostProjectile 真实成员。
+        private const int MaxProjectileSnapshotRecords = 23; // identity: Projectiles.cs:22
+        private bool birthGroupScanCapture;
+        private uint SourceMillisNow() { return 0u; }
+        private void AdvanceReplicaPresentationClock() { }
+        private void SourceClockDiagLog() { }
+        private void BirthGroupDiagLog() { }
+        private bool FlushBirthGroupBatch(bool fallback) { return true; }
+        private void TickRemoteProjectiles() { }
 
         private static void Require(bool condition, string message)
         { if (!condition) throw new InvalidOperationException(message); }

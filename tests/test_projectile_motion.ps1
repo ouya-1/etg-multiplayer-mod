@@ -16,7 +16,7 @@ $null = New-Item -ItemType Directory -Path $Out
 $source = Join-Path $project 'src/EtgMultiplayerProjectiles.cs'
 $policy = Join-Path $project 'src/EtgMultiplayerProjectileDescriptorWire.cs'
 $fixture = Join-Path $PSScriptRoot 'ProjectileMotionTests.cs'
-$fullSources = @($policy)
+$fullSources = @($policy, (Join-Path $project 'src/EtgMultiplayerBirthGroupPolicy.cs'))
 foreach ($name in @('EtgMultiplayerProjectileMotion.cs', 'EtgMultiplayerProjectileWire.cs')) {
     $path = Join-Path $project "src/$name"
     if (Test-Path -LiteralPath $path) { $fullSources += $path }
@@ -42,7 +42,7 @@ try {
         'removedProjectileIds', 'scratchRemovedProjectiles', 'scratchLiveProjectiles', 'projectileSendTimer',
         'projectileSequence', 'projectileSnapshotsReceived', 'projectileSourceOffset', 'projectileSnapshotShapeRejected', 'ReadHostProjectile', 'TickProjectileSync',
         'HandleProjectileSnapshot', 'IsProjectileSampleNewer', 'ApplyProjectileVisual', 'IsTrapOwner',
-        'BroadcastProjectileChunk', 'TickRemoteProjectiles',
+        'BroadcastProjectileChunk', 'WriteProjectileRecord', 'TickRemoteProjectiles',
         # #246 TickProjectileSync 直接调用：复制表现钟与其开关/状态（同一 Projectiles.cs 真实成员）。
         'AdvanceReplicaPresentationClock', 'legacyReplicaClock', 'replicaClockLogged', 'replicaPresentationTime',
         # TickRemoteProjectiles 真实路径的诊断/限速/visual-only 成员（Projectiles.cs 真实定义，不复制逻辑）。

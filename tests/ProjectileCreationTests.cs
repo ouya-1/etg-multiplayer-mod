@@ -25,8 +25,11 @@ namespace UnityEngine
         public static Vector2 zero { get { return new Vector2(); } }
         public static Vector2 one { get { return new Vector2(1, 1); } }
         public float magnitude { get { return (float)Math.Sqrt(x * x + y * y); } }
+        public static Vector2 operator +(Vector2 a, Vector2 b) { return new Vector2(a.x + b.x, a.y + b.y); }
         public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x - b.x, a.y - b.y); }
         public static Vector2 operator /(Vector2 a, float b) { return new Vector2(a.x / b, a.y / b); }
+        // #248 F13 (a2)：抽取的 CreateRemoteProjectileCore 用 (target - pos) / delta 与 v*dt 形态。
+        public static Vector2 operator *(Vector2 a, float b) { return new Vector2(a.x * b, a.y * b); }
         public static implicit operator Vector2(Vector3 a) { return new Vector2(a.x, a.y); }
     }
     public struct Vector3
@@ -86,6 +89,12 @@ public sealed class SpeculativeRigidbody : MonoBehaviour
     public void AddCollisionLayerIgnoreOverride(int layers) { ignoredLayers = layers; }
 }
 public sealed class SpriteCollection { public int[] spriteDefinitions = new int[8]; }
+// #248 F13 (a2)：抽取的 CreateRemoteProjectileCore / RestoreReusedComponentState 引用的组件类型。
+// audit / visual-only 分支默认关闭，这些类型的数组不会被真的转换执行；只要类型存在即可编译。
+public class Renderer : MonoBehaviour { }
+public class Collider : MonoBehaviour { }
+public sealed class Rigidbody2D : MonoBehaviour { public bool simulated = true; }
+public class tk2dSpriteAnimator : MonoBehaviour { }
 public class tk2dBaseSprite : MonoBehaviour
 {
     public SpriteCollection Collection = new SpriteCollection();
@@ -112,6 +121,9 @@ public sealed class Projectile : MonoBehaviour
         if (SpawnManager.mode == 3) throw new InvalidOperationException("native Start fixture failure");
     }
     public void UpdateCollisionMask() { collisionMaskUpdates++; }
+    // #248 F13 (a2)：产品现在在 Projectile 上做 GetComponentsInChildren<Rigidbody2D>(true)。
+    public T[] GetComponentsInChildren<T>(bool inactive) where T : class
+    { return gameObject.GetComponentsInChildren<T>(inactive); }
     public void BecomeBlackBullet() { IsBlackBullet = true; }
     public void ReturnFromBlackBullet() { IsBlackBullet = false; }
     // The native despawn event (`Projectile.OnDespawned` -> `Cleanup`): the pool
@@ -223,6 +235,55 @@ namespace EtgMultiplayer
         private float trapAuthoritySeenAt;
         private static int checks, failures;
         private static string selected = "all";
+
+        // ------------------------------------------------------------------
+        // #248 F13 (a2) 最小桩：产品 #246/#248 抽取成员（HandleProjectileSnapshot/TickRemoteProjectiles/
+        // CreateRemoteProjectileCore/DestroyRemoteProjectile）引用而本夹具不含的成员。只补名字/类型，
+        // 不复制产品逻辑；23 条出生断言仍走抽取的真实成员。逐入口白名单见 impl-receipt。
+        private const int ProjectileHeaderSize = 16;
+        private const int ProjectileSourceOffset = 12;
+        private const int MaxProjectileSnapshotRecords = 23;
+        // 夹具常量：产品值为 src/EtgMultiplayerIdentity.cs:24 的 `WireProtocol.Revision`（#250 后=138）。
+        // 本编译单元不含 Protocol.cs，故在夹具固定同一数值并在回执标注来源。
+        private const byte ProtocolRevision = 138;
+        private long projectileSnapshotShapeRejected;
+        private SourceOffsetEstimator projectileSourceOffset;
+        private long sourceClockNetGaps, sourceClockSourceStalls;
+        private long sourceClockRelocations, sourceClockAnomalies;
+        private long projectileTombstoneSkips, projectileCreateTombstoneSkips;
+        private long projectileLateCreateAttempted, projectileLateCreateRecovered;
+        private static bool auditLogged;
+        private readonly Dictionary<uint, float> lateCreateProjectileIds = new Dictionary<uint, float>();
+        private static readonly bool legacyReplicaClock = false;
+        private static readonly bool replicaStarveDiag = false;
+        private static readonly bool replicaJumpCap = true;
+        private static readonly bool visualOnlyReplicas = false;
+        private float replicaPresentationTime = -1f;
+        private int replicaStarveCoalesced;
+        private bool birthGroupScanCapture;
+        private static readonly bool birthGroupOff = false;
+        private long birthGroupPrepareFailures, clientTrapModuleReplicas;
+        private sealed class PreparedHideState { }
+        private static readonly bool auditNoReplicaProjectile = false;
+        private static readonly bool auditNoReplicaAnimator = false;
+        private static readonly bool auditNoReplicaRender = false;
+        private static readonly bool auditNoReplicaRigidbody = false;
+        private static readonly bool auditNoReplicaCreation = false;
+        private void TickBirthGroups() { }
+        private void SourceClockCountMode(byte mode) { }
+        private void SourceClockTraceRecord(byte channel, int slot, uint id, uint sourceMillis, float receivedAt,
+            float displayTime, byte mode, byte flags) { }
+        private void ReplicaStarveObserve(int starved, float maxAge) { }
+        private void PruneLateCreateProjectiles() { }
+        private void RememberLateCreateProjectile(uint id) { }
+        private void AdvanceReplicaPresentationClock() { }
+        private void ApplyPreparedHide(NetworkProjectile state, Projectile projectile, GameObject go) { }
+        private void AbandonPreparedHideState(uint id, Projectile projectile) { }
+        private static uint TrapBulletHash(NetworkProjectile state) { return 0u; }
+        private byte TrapBulletKindOf(uint hash) { return 0; }
+        private void HandleBirthGroupSeal(byte[] packet) { }
+        private void BirthGroupTraceRecord(byte stage, uint id, uint groupKey, int ordinal, int total,
+            int chunkIndex) { }
         private bool CanCreateEnemyDummies() { return worldReady; }
         private static bool IsFinite(float n) { return !float.IsNaN(n) && !float.IsInfinity(n); }
         private float SampleArrivalTime() { return Time.unscaledTime; }
@@ -290,18 +351,24 @@ namespace EtgMultiplayer
         }
         private void Receive(uint id, uint sequence = 1)
         {
-            byte[] packet = new byte[60];
+            // #248 F13 (a2) 夹具适配 #246 线上格式：16B 头（[5]=ProtocolRevision、[7]=0、
+            // [12..15]=sourceMillis）+ 48B 记录，尾字节精确。旧 12B 头会被产品形状门整包拒绝。
+            byte[] packet = new byte[ProjectileHeaderSize + ProjectileRecordSize];
             packet[4] = 0x30;
+            packet[5] = ProtocolRevision;
             packet[6] = 1;
+            packet[7] = 0;
             Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(id), 0, packet, 12, 4);
-            packet[16] = 1;
-            packet[19] = 2;
-            packet[20] = 1;
-            Array.Copy(BitConverter.GetBytes((float)id), 0, packet, 24, 4);
-            Array.Copy(BitConverter.GetBytes(7f), 0, packet, 40, 4);
-            Array.Copy(BitConverter.GetBytes(1f), 0, packet, 52, 4);
-            Array.Copy(BitConverter.GetBytes(1f), 0, packet, 56, 4);
+            Array.Copy(BitConverter.GetBytes(1000u), 0, packet, ProjectileSourceOffset, 4);
+            int r = ProjectileHeaderSize;
+            Array.Copy(BitConverter.GetBytes(id), 0, packet, r, 4);
+            packet[r + 4] = 1;              // owner=1（低字节）
+            packet[r + 7] = 2;              // flags=collidesWithPlayer
+            packet[r + 8] = 1;              // template=1
+            Array.Copy(BitConverter.GetBytes((float)id), 0, packet, r + 12, 4); // position.x
+            Array.Copy(BitConverter.GetBytes(7f), 0, packet, r + 28, 4);        // damage
+            Array.Copy(BitConverter.GetBytes(1f), 0, packet, r + 40, 4);        // scale.x
+            Array.Copy(BitConverter.GetBytes(1f), 0, packet, r + 44, 4);        // scale.y
             HandleProjectileSnapshot(packet);
         }
         private static void Check(string name, Action body)

@@ -170,6 +170,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         Harmony observation = new Harmony("com.local.etg.realplay.snapshot");
         InstallProjectileMotionTrace(observation);
         InstallHybridSourceClock(observation);
+        // #248：出生组 0x30 两阶段呈现观测（ETGM_BIRTH_GROUP_TRACE 门内零行为）。
+        InstallBirthGroupTrace(observation);
         // #247：0x77 逐帧 model trace（env 门内零行为；RF-1）。
         InstallPlayerShotModelTrace(observation);
         InstallProjectileCaseDiagnostics(observation);
