@@ -851,6 +851,7 @@ namespace EtgMultiplayer
         private void TickGoop()
         {
             goopHostTick++;
+            CheckGoopRepairResidual();
             TickGoopDefinitions();
             bool flushDue = goopFlushAt >= 0f && Time.unscaledTime >= goopFlushAt;
             // A paced flush continues on the frames after it started: the batch's ids are already in
@@ -1065,6 +1066,7 @@ namespace EtgMultiplayer
                 // unresolved=351 cut=0 expected=392" while the host kept resending the
                 // ops above it).
                 goopExpiredReplayRejects++;
+                if (!IsGoopOpApplied(op.opId)) goopExpiredDistinctIds++;
                 MarkGoopOpApplied(op.opId);
                 SettleGoopOp(op.opId);
                 return false;
@@ -1489,6 +1491,31 @@ namespace EtgMultiplayer
 
         private void ClearGoopState()
         {
+            // S8 (#253): a floor that ends with holes is *pending*, not failed - the switch happens
+            // before the next floor's first tick, and a teardown (session end / lobby) is counted
+            // separately so a disconnect is never reported as an unconverged floor.
+            long residualUnresolved = goopUnresolvedOpIds.Count;
+            if (residualUnresolved > 0)
+            {
+                if (sessionStarted && myFloor > 0)
+                {
+                    goopRepairResidualPending = true;
+                    goopRepairResidualUnresolved = (int)residualUnresolved;
+                    goopRepairResidualCut = GoopCut();
+                    goopRepairResidualExpected = goopNextExpectedOpId;
+                    goopRepairResidualFloor = myFloor;
+                    goopRepairResidualEpoch = (int)sessionEpoch;
+                    goopRepairResidualWire = GoopResidualWireToken();
+                }
+                else
+                {
+                    goopRepairResidualTeardowns++;
+                    LogBoth("Goop repair residual at teardown: unresolved=" + residualUnresolved
+                        + " cut=" + GoopCut() + " expected=" + goopNextExpectedOpId
+                        + " floor=" + myFloor + " epoch=" + sessionEpoch);
+                }
+                LogGoopConvergenceCheckpoint("floor-end");
+            }
             // Close the ending epoch before anything is cleared: the counters a reader compares are
             // cumulative, so its closing stamps/applied/gap are captured here and the new epoch's
             // baseline is taken from this same instant (`:eplast` is the epoch that just ended).
@@ -1605,6 +1632,17 @@ namespace EtgMultiplayer
                 + ":brs" + goopBaselineRequestsSuppressed
                 + ":gap" + goopGapDetected + ":rr" + goopReplayRequests + ":ru" + goopUnresolvedOpIds.Count
                 + ":rg" + goopRepairGaveUp + ":rd" + goopUnresolvedDropped
+                // #253 D1/D2/D3: repair progress, per-id ask cap, in-flight suppression, residual
+                // and the definition-table need counters (:exp keeps its old meaning = marker
+                // receipts; :expi is the distinct-id count).
+                + ":rqmax" + goopRepairAskMax + ":rcap" + goopRepairAskCapped
+                + ":rwait" + goopRepairWaits + ":rescal" + goopRepairEscalations
+                + ":stl" + goopRepairStallEvents + ":s2w" + goopRepairStallToAskMaxMs
+                + ":rgf" + goopRepairResidualFloorEnds + ":rgtd" + goopRepairResidualTeardowns
+                + ":expi" + goopExpiredDistinctIds
+                + ":dmn" + goopDefinitionNeedEpisodes + ":drs" + goopDefinitionAsks
+                + ":bpb" + goopRepairBaselineAckWhileBusy
+                + ":fib" + goopFreshBaselineInFlight
                 + ":gx" + goopOpApplyFaults + ":gl" + goopOpsDeferredWhileLoading
                 + ":gmm" + goopMissingManagerRejects + ":gko" + goopUnknownOpKindRejects
                 + ":gdu" + goopUnresolvedDuplicateLogs
@@ -1699,6 +1737,18 @@ namespace EtgMultiplayer
         // is still assembling/sending the answer.
         private bool GoopBaselineWantAllowed(float now)
         {
+            // D3 (#253): a snapshot whose install is in progress IS the answer in flight; asking
+            // for another one only makes the host cut again.  The suppression covers exactly
+            // Installing/Committing (Committing is #252's new phase, matched by symbol - never by
+            // a numeric phase value) and leaves AwaitingParts/AwaitingEnd free so the watchdog can
+            // still re-ask on an assembly timeout.
+            if (clientGoopBaselineId != 0
+                && (clientGoopBaselinePhase == GoopBaselinePhaseInstalling
+                    || clientGoopBaselinePhase == GoopBaselinePhaseCommitting))
+            {
+                goopRepairBaselineAckWhileBusy++;
+                return false;
+            }
             if (now - goopBaselineRequestedAt < GoopBaselineRepeatSeconds)
             {
                 goopBaselineRequestsSuppressed++;
@@ -1889,6 +1939,40 @@ namespace EtgMultiplayer
         // Bounded repair: while the covered prefix is broken, ask for the table
         // and for everything above the cut.  Every answer keeps the original op
         // ids, so a repair that overlaps what already arrived is a no-op there.
+        // N7: an integer token for the wire session (first four Guid bytes as 8 hex digits); the
+        // diag and log lines carry integers only, never a variable-length string.
+        private uint GoopResidualWireToken()
+        {
+            byte[] raw = wireSessionId.ToByteArray();
+            return raw.Length >= 4 ? System.BitConverter.ToUInt32(raw, 0) : 0u;
+        }
+
+        // S7/§6.1: one fixed-length checkpoint per floor end so both ends can be aligned by
+        // (floor, epoch) - the digest is the same one the periodic diag publishes.
+        private void LogGoopConvergenceCheckpoint(string stage)
+        {
+            DescribeGoopCellDigest();
+            LogBoth("Goop convergence checkpoint " + stage + " floor=" + myFloor + " epoch=" + sessionEpoch
+                + " cells=" + goopDigestCells + "/" + goopDigestSum.ToString("X8")
+                + " raw" + goopDigestRawCells + "/" + goopDigestRawSum.ToString("X8")
+                + " managers=" + goopDigestManagers + " samples=" + goopDigestSampleCount);
+        }
+
+        // S8: the pending residual is settled on the next floor's first client tick, never counted
+        // from the floor that produced it (a teardown is counted in ClearGoopState instead).
+        private void CheckGoopRepairResidual()
+        {
+            if (!goopRepairResidualPending) return;
+            if (!sessionStarted || myFloor <= 0) { goopRepairResidualPending = false; return; }
+            if (myFloor == goopRepairResidualFloor) return;
+            goopRepairResidualPending = false;
+            goopRepairResidualFloorEnds++;
+            LogBoth("Goop repair residual at floor end: unresolved=" + goopRepairResidualUnresolved
+                + " cut=" + goopRepairResidualCut + " expected=" + goopRepairResidualExpected
+                + " floor=" + goopRepairResidualFloor + " epoch=" + goopRepairResidualEpoch
+                + " wire=" + goopRepairResidualWire.ToString("X8"));
+        }
+
         private void TickGoopRepair()
         {
             if (!IsClient || !sessionStarted || sessionEpoch == 0) return;
