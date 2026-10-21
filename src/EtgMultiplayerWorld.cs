@@ -667,6 +667,9 @@ namespace EtgMultiplayer
                 return;
             }
             connection.lastRx = 0f;
+            // 0x86 install receipt: transport/install confirmation (same class as the authored-audio
+            // ACK below), not a gameplay commit: handle before the recovery/readiness gates.
+            if (packet[4] == MsgGoopBaselineApplied) { HandleGoopBaselineApplied(packet, source); return; }
             // Receiver storage ACKs do not authorize gameplay or complete recovery.
             if (packet[4] == AuthoredAudioDeliveryWire.AckMessage)
             { HandleAuthoredAudioDeliveryAck(packet, connection); return; }
