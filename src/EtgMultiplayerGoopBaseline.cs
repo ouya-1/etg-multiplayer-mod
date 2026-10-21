@@ -456,7 +456,7 @@ namespace EtgMultiplayer
             // （`baseline-check … parts=14 chunks=0 installs=0`，`gp` 行同前）⇒ 该假设不成立
             // （UDP 抖动下"先发"不保证"先到"），已在 F.11 记录；为不给 P0-1 的风暴场景增加流量，已回退。
             float now = Time.unscaledTime;
-            if (!freshSnapshot && goopBaselineLastDatagrams.Count > 0 && goopBaselineLastFloor == myFloor
+            if (!freshSnapshot && goopBaselineLastDatagrams.Count > 0 && goopBaselineLastFloor == GoopTransferFloor
                 && now - goopBaselineLastAt <= GoopBaselineReserveSeconds
                 && goopBaselineLastSequence == goopSequence)
             {
@@ -650,13 +650,13 @@ namespace EtgMultiplayer
             goopBaselineLastDatagrams.Clear();
             goopBaselineLastDatagrams.AddRange(snapshot);
             goopBaselineLastId = baselineId;
-            goopBaselineLastFloor = myFloor;
+            goopBaselineLastFloor = GoopTransferFloor;
             goopBaselineLastAt = now;
             goopBaselineLastSequence = goopSequence;
             RememberSentBaselineAggregate(baselineId, aggregate);
             // Snapshot storage, receive credit and bounded pending-submit windows are
             // admitted separately. A refused peer retains its want bit and may retry.
-            int openedPeers = OpenBaselineTransfers(peer, baselineId, myFloor, snapshot);
+            int openedPeers = OpenBaselineTransfers(peer, baselineId, GoopTransferFloor, snapshot);
             if (openedPeers == 0)
             {
                 goopBaselineWindowRefused++;
@@ -693,10 +693,10 @@ namespace EtgMultiplayer
         private List<DeadlyDeadlyGoopManager> GoopBaselineCutManagerList()
         {
             int allGoops = StaticReferenceManager.AllGoops == null ? 0 : StaticReferenceManager.AllGoops.Count;
-            if (goopBaselineCutManagers != null && goopBaselineCutManagerFloor == myFloor
+            if (goopBaselineCutManagers != null && goopBaselineCutManagerFloor == GoopTransferFloor
                 && goopBaselineCutManagerAllGoops == allGoops)
                 return goopBaselineCutManagers;
-            goopBaselineCutManagerFloor = myFloor;
+            goopBaselineCutManagerFloor = GoopTransferFloor;
             goopBaselineCutManagerAllGoops = allGoops;
             List<DeadlyDeadlyGoopManager> managers = new List<DeadlyDeadlyGoopManager>();
             foreach (DeadlyDeadlyGoopManager manager in UnityEngine.Object.FindObjectsOfType<DeadlyDeadlyGoopManager>())
@@ -735,7 +735,7 @@ namespace EtgMultiplayer
                     goopBaselineRoomFallbackLoggedCut = hostGoopBaselineId;
                     LogBoth("Goop baseline room-less cell cut=" + hostGoopBaselineId
                         + " native=" + cell.x + "," + cell.y + " tile=" + position.x + "," + position.y
-                        + " floor=" + myFloor + " inBounds=" + (inBounds ? 1 : 0)
+                        + " floor=" + GoopTransferFloor + " inBounds=" + (inBounds ? 1 : 0)
                         + ": roomId 0 (fallbacks=" + goopBaselineRoomFallbacks + ")");
                 }
                 return 0;
@@ -910,16 +910,26 @@ namespace EtgMultiplayer
             return baselineTransfers;
         }
 
+        // C12 (#253, sisyphus-approved temporary write-domain extension; momus recorded): the host
+        // never writes myFloor (client-only field - only the descriptor path sets it), so every
+        // transfer floor tag/comparison read 0 on the host and the applied-report retire (:2516),
+        // the transfer floorEpoch guard (:1082) and the open/cache paths silently never matched.
+        // This is the floor this end is actually on; the client value is unchanged.
+        private int GoopTransferFloor
+        {
+            get { return hosting ? hostFloorCounter : myFloor; }
+        }
+
         private bool CanOpenBaselineTransfers(Peer requester)
         {
             if (requester != null)
                 return requester.assignedSlot > 0 && PeerSendable(requester.handle)
-                    && BaselineTransfers().CanOpen(requester.handle, BaselineStreamPeer(requester), myFloor);
+                    && BaselineTransfers().CanOpen(requester.handle, BaselineStreamPeer(requester), GoopTransferFloor);
             foreach (KeyValuePair<PeerHandle, Peer> entry in peers)
             {
                 Peer peer = entry.Value;
                 if (peer != null && peer.assignedSlot > 0 && PeerSendable(peer.handle)
-                    && BaselineTransfers().CanOpen(peer.handle, BaselineStreamPeer(peer), myFloor))
+                    && BaselineTransfers().CanOpen(peer.handle, BaselineStreamPeer(peer), GoopTransferFloor))
                     return true;
             }
             return false;
@@ -1079,7 +1089,7 @@ namespace EtgMultiplayer
                 int streamPeer = streamPeers[i];
                 BaselineTransferTracker.Transfer transfer;
                 BaselineTransferTracker.Verdict verdict = tracker.Peek(streamPeer, out transfer);
-                if (transfer != null && transfer.floorEpoch != myFloor)
+                if (transfer != null && transfer.floorEpoch != GoopTransferFloor)
                 {
                     goopBaselineFloorBarrier++;
                     tracker.Abandon(streamPeer);
@@ -2513,7 +2523,7 @@ namespace EtgMultiplayer
                 Peer reporter;
                 if (peers.TryGetValue(from, out reporter) && reporter != null)
                 {
-                    if (floor == myFloor && baselineTransfers.NoteApplied(from,
+                    if (floor == GoopTransferFloor && baselineTransfers.NoteApplied(from,
                         BaselineStreamPeer(reporter), baselineId, floor))
                     {
                         goopBaselineRetiredReports++;
