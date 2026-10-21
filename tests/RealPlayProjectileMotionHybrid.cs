@@ -196,7 +196,7 @@ public sealed partial class RealPlayProbe
             if (start + i >= shots.Count) break;
             object shot = shots[start + i];
             if (shot == null) continue;
-            RecordHybridShot(HybridChannelLocal, shot, sourceMillis);
+            RecordHybridShot(HybridChannelLocal, shot, sourceMillis, false);
         }
     }
 
@@ -212,17 +212,20 @@ public sealed partial class RealPlayProbe
             if (seen++ >= HybridMaximumStates) break;
             object shot = channel == HybridChannelTeammate ? pair.Value : null;
             object state = channel == HybridChannelTeammate ? null : pair.Value;
-            if (channel == HybridChannelTeammate) RecordHybridShot(channel, shot, 0u);
+            if (channel == HybridChannelTeammate) RecordHybridShot(channel, shot, 0u, true);
             else RecordHybridState(channel, state, after);
         }
     }
 
-    private void RecordHybridShot(byte channel, object shot, uint sourceMillis)
+    private void RecordHybridShot(byte channel, object shot, uint sourceMillis, bool observed)
     {
         if (shot == null) return;
         object frame = HybridValue(shot, "frame");
         if (frame == null) return;
-        RecordHybridState(channel, frame, true);
+        // #246 round2: 0x77 local 行的源时刻来自发送包头参数（PlayerShot.frame.sourceMillis 在发送端未填）；
+        // teammate observer 的 clock 在 PlayerShot.clock，不在 frame 上。
+        object clock = observed ? HybridValue(shot, "clock") : null;
+        RecordHybridState(channel, frame, observed, clock, sourceMillis);
     }
 
     private static float HybridFloat(object value, string name)
@@ -231,6 +234,11 @@ public sealed partial class RealPlayProbe
     }
 
     private void RecordHybridState(byte channel, object state, bool observed)
+    {
+        RecordHybridState(channel, state, observed, null, 0u);
+    }
+
+    private void RecordHybridState(byte channel, object state, bool observed, object clockOverride, uint sourceMillisOverride)
     {
         if (state == null || !HybridReady()) return;
         if (hybridStart < 0f) hybridStart = Time.unscaledTime;
@@ -241,7 +249,9 @@ public sealed partial class RealPlayProbe
         object idValue = HybridValue(state, "id");
         row.id = idValue == null ? 0u : Convert.ToUInt32(idValue, CultureInfo.InvariantCulture);
         object source = HybridValue(state, "sourceMillis");
-        row.sourceMillis = source == null ? 0u : Convert.ToUInt32(source, CultureInfo.InvariantCulture);
+        uint stateSourceMillis = source == null ? 0u : Convert.ToUInt32(source, CultureInfo.InvariantCulture);
+        // 0x77 local：frame.sourceMillis 在发送端未填，用 BuildPlayerShotPacket 的包级 sourceMillis。
+        row.sourceMillis = stateSourceMillis != 0u ? stateSourceMillis : sourceMillisOverride;
         row.sourceTick = row.sourceMillis;
         Vector3 position = (Vector3)HybridValue(state, "position");
         row.px = position.x; row.py = position.y; row.pz = position.z;
@@ -265,7 +275,7 @@ public sealed partial class RealPlayProbe
         {
             try
             {
-                object clock = HybridValue(state, "clock");
+                object clock = clockOverride ?? HybridValue(state, "clock");
                 if (clock != null)
                 {
                     object display = HybridValue(clock, "displayTime");

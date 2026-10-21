@@ -106,6 +106,22 @@ try {
     $result.testExit = $testExit
     $result.checks = @($runLog | Where-Object { $_ -match "^(PASS|FAIL) " }).Count
     $result.failures = @($runLog | Where-Object { $_ -match "^FAIL " })
+    # #246 round2 静态契约：产品 host 采样必须写入 sourceMillis；hybrid driver 必须带包级 source 与
+    # teammate 的 PlayerShot.clock（不是 frame.clock）。这是测试规格，不是产品替代验证。
+    $productText = [IO.File]::ReadAllText((Join-Path $project "src/EtgMultiplayerProjectiles.cs"))
+    $hybridText = [IO.File]::ReadAllText((Join-Path $project "tests/RealPlayProjectileMotionHybrid.cs"))
+    $staticChecks = [Collections.Generic.List[string]]::new()
+    $staticChecks.Add("product: RegisterHostProjectile stamps state.sourceMillis = captureMillis")
+    if (-not $productText.Contains("state.sourceMillis = captureMillis;")) { $result.failures += "FAIL S1 product RegisterHostProjectile sourceMillis stamp missing" }
+    $staticChecks.Add("product: BroadcastProjectileChunk stamps state.sourceMillis = sourceMillis")
+    if (-not $productText.Contains("state.sourceMillis = sourceMillis;")) { $result.failures += "FAIL S2 product BroadcastProjectileChunk sourceMillis stamp missing" }
+    $staticChecks.Add("driver: local player shot uses packet sourceMillis with observed=false")
+    if (-not $hybridText.Contains("RecordHybridShot(HybridChannelLocal, shot, sourceMillis, false);")) { $result.failures += "FAIL S3 driver local sourceMillis plumbing missing" }
+    $staticChecks.Add("driver: teammate observer reads PlayerShot.clock")
+    if (-not $hybridText.Contains('object clock = observed ? HybridValue(shot, "clock") : null;')) { $result.failures += "FAIL S4 driver PlayerShot.clock plumbing missing" }
+    $staticChecks.Add("driver: zero frame.sourceMillis falls back to packet sourceMillis")
+    if (-not $hybridText.Contains("stateSourceMillis != 0u ? stateSourceMillis : sourceMillisOverride")) { $result.failures += "FAIL S5 driver sourceMillis fallback missing" }
+    $result.checks += $staticChecks.Count
     $summary = @($runLog | Where-Object { $_ -match "^HYBRID-SOURCE-CLOCK checks=" })
     if ($summary.Count -ne 1) { throw "Test did not finish" }
     $result.summary = $summary[0]

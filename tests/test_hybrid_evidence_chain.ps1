@@ -16,7 +16,10 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Out,
-    [string]$EvidenceCsvGz = ""
+    [string]$EvidenceCsvGz = "",
+    # O6：可选的 #259 run2 raw（只读副本）；未给则记 UNCOVERED，不影响旧 case。
+    [string]$Run2ACsv = "",
+    [string]$Run2BCsv = ""
 )
 $ErrorActionPreference = "Stop"
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw "PowerShell 7 required." }
@@ -62,8 +65,8 @@ function New-SyntheticCsv([string]$Path, [string[]]$Rows) {
     $columns = "role,channel,id,sourceMillis,sourceTick,receivedAt,queueDelayMs,targetDisplaySourceMs,mode,errCorrectionPx,errExtrapPx,budgetPx,px,py,pz,vx,vy,angle,scaleX,scaleY,flags,netGap,sourceStall,sourceReverse,coalesced,clockAnomaly,frame"
     Set-Content -LiteralPath $Path -Value (@($columns) + $Rows) -Encoding utf8NoBOM
 }
-function Row([string]$Role, [string]$Id, [string]$SourceMs, [string]$TargetMs, [string]$Px, [string]$ReceivedAt, [string]$Mode) {
-    return (@($Role, "0", $Id, $SourceMs, "0", $ReceivedAt, "0", $TargetMs, $Mode, "NaN", "NaN", "0",
+function Row([string]$Role, [string]$Id, [string]$SourceMs, [string]$TargetMs, [string]$Px, [string]$ReceivedAt, [string]$Mode, [string]$Channel = "0") {
+    return (@($Role, $Channel, $Id, $SourceMs, "0", $ReceivedAt, "0", $TargetMs, $Mode, "NaN", "NaN", "0",
         $Px, "0", "0", "100", "0", "0", "1", "1", "0", "0", "0", "0", "0", "0", "0") -join ",")
 }
 
@@ -197,6 +200,114 @@ try {
     Check ($idsRun.exit -eq 3) "no-matching-ids: exit 3 (PENDING contract)"
     Check ($ij.verdict -eq "PENDING" -and $ij.pendingReason -eq "no-matching-ids") "no-matching-ids: pendingReason names the missing id join"
     Check ([int]$ij.roleCounts.A -gt 0 -and [int]$ij.roleCounts.B -gt 0) "no-matching-ids: both role sides are present, only the ids disagree"
+
+
+    # --- O2 matching enemy-ring：world ch0 源/观测 + 常数 offset（#246 round2） -------------------
+    $enemyMatch = Join-Path $Out "o2-enemy-matched.csv"
+    New-SyntheticCsv $enemyMatch @(
+        (Row "A" "7001" "1000" "0" "0" "0" "0" "0"),
+        (Row "A" "7001" "1100" "0" "10" "0" "0" "0"),
+        (Row "A" "7001" "1200" "0" "20" "0" "0" "0"),
+        (Row "B" "7001" "1000" "1050" "0" "1.05" "0" "0"),
+        (Row "B" "7001" "1100" "1150" "10" "1.15" "0" "0"),
+        (Row "B" "7001" "1200" "1250" "20" "1.25" "0" "0"))
+    $enemyJson = Join-Path $Out "o2-enemy.analysis.json"
+    $enemyRun = Invoke-Analyzer @("-NoProfile", "-File", $analyzer, "-Csv", $enemyMatch, "-Out", $enemyJson, "-Variant", "enemy-ring")
+    $ej = Read-Json $enemyJson
+    $cases.Add([ordered]@{ case = "o2-enemy-matched"; exit = $enemyRun.exit; verdict = $ej.verdict;
+        attribution = $ej.attribution; timeBase = $ej.timeBase; channels = $ej.channels; samples = $ej.samples })
+    Check ($enemyRun.exit -eq 0 -and $ej.verdict -eq "PASS") "o2: matching enemy-ring PASS"
+    Check ($ej.attribution -eq "MATCHED_VARIANT" -and $ej.timeBase -eq "row-offset") "o2: matched variant + row-offset timebase"
+    Check ([int]$ej.sourceChannelValue -eq 0 -and [int]$ej.observerChannelValue -eq 0) "o2: enemy-ring channels 0/0"
+    Check ([int]$ej.channels.A.world -eq 3 -and [int]$ej.channels.B.world -eq 3) "o2: world channel rows counted"
+    Check ([int]$ej.samples.validIds -ge 1 -and [int]$ej.samples.alignedFrames -ge 3) "o2: validIds/alignedFrames"
+    Check ([double]$ej.observerOffsetMs -eq 50.0 -and [int]$ej.offsetSeedRows -eq 3) "o2: seed-8 observer offset frozen at 50ms"
+    Check (@($ej.failures).Count -eq 0) "o2: no failures"
+
+    # --- O3 matching player-relay：B local ch1 源 / A teammate ch2 观测 -------------------------
+    $playerMatch = Join-Path $Out "o3-player-matched.csv"
+    New-SyntheticCsv $playerMatch @(
+        (Row "B" "7002" "2000" "0" "0" "0" "0" "1"),
+        (Row "B" "7002" "2100" "0" "5" "0" "0" "1"),
+        (Row "B" "7002" "2200" "0" "10" "0" "0" "1"),
+        (Row "A" "7002" "2000" "2050" "0" "2.05" "0" "2"),
+        (Row "A" "7002" "2100" "2150" "5" "2.15" "0" "2"),
+        (Row "A" "7002" "2200" "2250" "10" "2.25" "0" "2"))
+    $playerJson = Join-Path $Out "o3-player.analysis.json"
+    $playerRun = Invoke-Analyzer @("-NoProfile", "-File", $analyzer, "-Csv", $playerMatch, "-Out", $playerJson, "-Variant", "player-relay")
+    $pj = Read-Json $playerJson
+    $cases.Add([ordered]@{ case = "o3-player-matched"; exit = $playerRun.exit; verdict = $pj.verdict;
+        attribution = $pj.attribution; timeBase = $pj.timeBase; channels = $pj.channels; samples = $pj.samples })
+    Check ($playerRun.exit -eq 0 -and $pj.verdict -eq "PASS") "o3: matching player-relay PASS"
+    Check ($pj.attribution -eq "MATCHED_VARIANT" -and [int]$pj.sourceChannelValue -eq 1 -and [int]$pj.observerChannelValue -eq 2) "o3: source local / observer teammate"
+    Check ([int]$pj.channels.B.local -eq 3 -and [int]$pj.channels.A.teammate -eq 3) "o3: local/teammate rows counted"
+    Check ([int]$pj.samples.validIds -ge 1 -and [int]$pj.samples.alignedFrames -ge 3 -and @($pj.failures).Count -eq 0) "o3: aligned and no failures"
+    Check ([double]$pj.observerOffsetMs -eq 50.0 -and [int]$pj.offsetSeedRows -eq 3) "o3: seed-8 observer offset frozen at 50ms"
+
+    # --- O4 wrong-channel：O3 行用 enemy-ring（期望 ch0/ch0）→ PENDING/UNATTRIBUTED ---------------
+    $wrongJson = Join-Path $Out "o4-wrong.analysis.json"
+    $wrongRun = Invoke-Analyzer @("-NoProfile", "-File", $analyzer, "-Csv", $playerMatch, "-Out", $wrongJson, "-Variant", "enemy-ring")
+    $wj = Read-Json $wrongJson
+    $cases.Add([ordered]@{ case = "o4-wrong-channel"; exit = $wrongRun.exit; verdict = $wj.verdict;
+        pendingReason = $wj.pendingReason; attribution = $wj.attribution; channels = $wj.channels })
+    Check ($wrongRun.exit -eq 3 -and $wj.verdict -eq "PENDING") "o4: wrong channel exit 3 PENDING"
+    Check ($wj.pendingReason -eq "matching-variant-channel-missing" -and $wj.attribution -eq "UNATTRIBUTED") "o4: named UNATTRIBUTED"
+    Check ([int]$wj.channels.A.world -eq 0 -and [int]$wj.channels.B.world -eq 0 -and @($wj.failures).Count -eq 0) "o4: world=0 and no FAIL"
+    $wrongAllowJson = Join-Path $Out "o4-wrong-allow.analysis.json"
+    $wrongAllowRun = Invoke-Analyzer @("-NoProfile", "-File", $analyzer, "-Csv", $playerMatch, "-Out", $wrongAllowJson, "-Variant", "enemy-ring", "-AllowPending")
+    $waj = Read-Json $wrongAllowJson
+    Check ($wrongAllowRun.exit -eq 0 -and $waj.pendingReason -eq "matching-variant-channel-missing") "o4: -AllowPending keeps reason"
+
+    # --- O5a/O5b HOLD 与 EXTRAP 越界成对 ----------------------------------------------------------
+    $holdCsv = Join-Path $Out "o5-hold.csv"
+    New-SyntheticCsv $holdCsv @(
+        (Row "A" "7003" "1000" "0" "0" "0" "0" "0"),
+        (Row "A" "7003" "1100" "0" "10" "0" "0" "0"),
+        (Row "A" "7003" "1200" "0" "20" "0" "0" "0"),
+        (Row "B" "7003" "1050" "1100" "5" "1.10" "0" "0"),
+        (Row "B" "7003" "1000" "1450" "32" "1.05" "2" "0"))
+    $holdJson = Join-Path $Out "o5-hold.analysis.json"
+    $holdRun = Invoke-Analyzer @("-NoProfile", "-File", $analyzer, "-Csv", $holdCsv, "-Out", $holdJson, "-Variant", "enemy-ring")
+    $hj = Read-Json $holdJson
+    $cases.Add([ordered]@{ case = "o5a-hold"; exit = $holdRun.exit; verdict = $hj.verdict; holdRows = $hj.holdRows; failures = @($hj.failures); aligned = $hj.samples.alignedFrames })
+    Check ($holdRun.exit -eq 0 -and $hj.verdict -eq "PASS") "o5a: HOLD out-of-window does not FAIL"
+    Check ([int]$hj.holdRows -ge 1 -and [int]$hj.samples.alignedFrames -ge 1) "o5a: holdRows and aligned normal row"
+    Check ([double]$hj.observerOffsetMs -eq 50.0 -and [int]$hj.offsetSeedRows -eq 2) "o5a: seed-8 offset frozen from observer rows"
+    Check (@($hj.failures) -notcontains "extrapolation-out-of-bounds") "o5a: no extrapolation failure"
+    $extrapCsv = Join-Path $Out "o5-extrap.csv"
+    New-SyntheticCsv $extrapCsv @(
+        (Row "A" "7003" "1000" "0" "0" "0" "0" "0"),
+        (Row "A" "7003" "1100" "0" "10" "0" "0" "0"),
+        (Row "A" "7003" "1200" "0" "20" "0" "0" "0"),
+        (Row "B" "7003" "1050" "1100" "5" "1.10" "0" "0"),
+        (Row "B" "7003" "1000" "1450" "0" "1.05" "1" "0"))
+    $extrapJson = Join-Path $Out "o5-extrap.analysis.json"
+    $extrapRun = Invoke-Analyzer @("-NoProfile", "-File", $analyzer, "-Csv", $extrapCsv, "-Out", $extrapJson, "-Variant", "enemy-ring")
+    $xj = Read-Json $extrapJson
+    $cases.Add([ordered]@{ case = "o5b-extrap"; exit = $extrapRun.exit; verdict = $xj.verdict; failures = @($xj.failures); outOfBounds = $xj.metrics.extrapolationOutOfBoundsFrames })
+    Check ($extrapRun.exit -eq 1 -and $xj.verdict -eq "FAIL") "o5b: non-HOLD out-of-window FAIL"
+    Check (@($xj.failures) -contains "extrapolation-out-of-bounds" -and [int]$xj.metrics.extrapolationOutOfBoundsFrames -ge 1) "o5b: extrapolation failure counted"
+
+    # --- O6 run2 raw 复算（只读；可选路径，缺省 UNCOVERED） --------------------------------------
+    if ($Run2ACsv -and $Run2BCsv -and (Test-Path -LiteralPath $Run2ACsv) -and (Test-Path -LiteralPath $Run2BCsv)) {
+        $run2Arg = $Run2ACsv + "," + $Run2BCsv
+        $run2PlayerJson = Join-Path $Out "o6-run2-player.analysis.json"
+        $run2PlayerRun = Invoke-Analyzer @("-NoProfile", "-File", $analyzer, "-Csv", $run2Arg, "-Out", $run2PlayerJson, "-Variant", "player-relay")
+        $r2p = Read-Json $run2PlayerJson
+        $cases.Add([ordered]@{ case = "o6-run2-player"; exit = $run2PlayerRun.exit; verdict = $r2p.verdict;
+            pendingReason = $r2p.pendingReason; attribution = $r2p.attribution; failures = @($r2p.failures) })
+        Check ($run2PlayerRun.exit -eq 3 -and $r2p.verdict -eq "PENDING" -and $r2p.pendingReason -eq "source-millis-missing" -and $r2p.attribution -eq "UNATTRIBUTED") "o6a: run2 player-relay PENDING source-millis-missing"
+        Check (@($r2p.failures).Count -eq 0) "o6a: no FAIL"
+        $run2EnemyJson = Join-Path $Out "o6-run2-enemy.analysis.json"
+        $run2EnemyRun = Invoke-Analyzer @("-NoProfile", "-File", $analyzer, "-Csv", $run2Arg, "-Out", $run2EnemyJson, "-Variant", "enemy-ring")
+        $r2e = Read-Json $run2EnemyJson
+        $cases.Add([ordered]@{ case = "o6-run2-enemy"; exit = $run2EnemyRun.exit; verdict = $r2e.verdict;
+            pendingReason = $r2e.pendingReason; attribution = $r2e.attribution; channels = $r2e.channels; failures = @($r2e.failures) })
+        Check ($run2EnemyRun.exit -eq 3 -and $r2e.verdict -eq "PENDING" -and $r2e.pendingReason -eq "matching-variant-channel-missing" -and $r2e.attribution -eq "UNATTRIBUTED") "o6b: run2 enemy-ring PENDING channel-missing"
+        Check ([int]$r2e.channels.A.world -eq 0 -and [int]$r2e.channels.B.world -eq 0 -and @($r2e.failures).Count -eq 0) "o6b: world=0 and no FAIL"
+    } else {
+        $uncovered.Add([ordered]@{ item = "O6 run2 raw"; reason = "Run2ACsv/Run2BCsv not provided or missing" })
+    }
 
     # --- ② 真 N3-B CSV（含 17/28 列截断尾行）-----------------------------------------------------
     $gzPath = $EvidenceCsvGz

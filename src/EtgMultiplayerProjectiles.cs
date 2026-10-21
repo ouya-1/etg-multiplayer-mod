@@ -893,6 +893,7 @@ namespace EtgMultiplayer
             WatchProjectile(projectile);
             ReadHostProjectile(state);
             uint captureMillis = SourceMillisNow();
+            state.sourceMillis = captureMillis;
             if (birthGroupOff || birthGroupScanCapture)
             {
                 // OFF 或 50ms 扫描补捕获（帧不可证）：保持旧逐弹单条包路径，不入组/不封口。
@@ -1300,6 +1301,7 @@ namespace EtgMultiplayer
             for (int i = 0; i < count; i++)
             {
                 NetworkProjectile state = states[start + i];
+                state.sourceMillis = sourceMillis;
                 WriteProjectileRecord(packet, ProjectileHeaderSize + i * ProjectileRecordSize, state);
             }
             BroadcastWorldPacket(packet);
