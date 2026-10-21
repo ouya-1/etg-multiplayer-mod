@@ -1077,6 +1077,278 @@ function Get-GunFixturePunchoutReport {
     }
 }
 
+function Get-GunFixtureSuckNumber {
+    param($Value)
+    if ($null -eq $Value) { return [double]::NaN }
+    $text = [string]$Value
+    if ($text -ceq 'NA' -or [string]::IsNullOrEmpty($text)) { return [double]::NaN }
+    $number = 0.0
+    if (-not [double]::TryParse($text, [Globalization.NumberStyles]::Float,
+            [Globalization.CultureInfo]::InvariantCulture, [ref]$number)) { return [double]::NaN }
+    return $number
+}
+
+# #230 detail columns are slash-separated key=value pairs written by GunSyncFixtureObservers.cs.
+# Values are plain ASCII keys ("startX", "handX", ...) and the parser tolerates unknown keys.
+function Get-GunFixtureSuckDetail {
+    param($Detail)
+    $map = @{}
+    foreach ($part in ([string]$Detail -split '/')) {
+        $index = $part.IndexOf('=')
+        if ($index -le 0) { continue }
+        $map[$part.Substring(0, $index)] = $part.Substring($index + 1)
+    }
+    return $map
+}
+
+# #230 Big Shotgun reload-suck evidence (momus R3), review-only in the first round.
+# Owner rows: native-suck-create/sample/destroy written by the case-scoped postfix + 0.1s sampler.
+#   The wrapper row carries creation/destruction and its world position is the native animated
+#   object (last value converges on PrimaryHandAttachPoint); the child tk2dSprite row carries the
+#   visual/resource identity and the world transform an observer sees.
+# Receiver rows: remote-suck-sample/destroy walk the product's own proxies under the drawn gun.
+#   The receiver proxy is a single object, so it is compared with the owner's SPRITE row (never the
+#   wrapper row): start position/trajectory/identity/lifetime.
+# Hard errors are reserved for contradictions that cannot be a sampling artifact: duration outside
+# 0.5+-0.15s (early/late retirement would pollute the native window), scale that does not shrink,
+# a static rotation, unstable sprite identity, receiver collection mismatch, and a proxy alive
+# beyond 0.8s.  Endpoint tolerance is derived from the measured hand/muzzle margin and from the
+# last sampled age against the 0.5s quadratic curve (no fixed 0.5-world-unit constant); the
+# direction check is hard, the tolerance excess is recorded for review.
+function Get-GunFixtureSuckReport {
+    param($Request, $Events)
+    $errors = [Collections.Generic.List[string]]::new()
+    $evidence = [Collections.Generic.List[string]]::new()
+    $ownerRole = [string]$Request.ownerRole
+    $other = if ($ownerRole -ceq 'A') { 'B' } else { 'A' }
+    $gunId = 0
+    if ($null -ne $Request.gunId) { $gunId = [int]$Request.gunId }
+    $ownerEvents = @()
+    $receiverEvents = @()
+    if ($Events) {
+        if ($Events.ContainsKey($ownerRole)) { $ownerEvents = @($Events[$ownerRole]) }
+        if ($Events.ContainsKey($other)) { $receiverEvents = @($Events[$other]) }
+    }
+    $ownerRows = @()
+    foreach ($row in $ownerEvents) {
+        $kind = [string]$row.kind
+        if ($kind -cnotlike 'native-suck-*') { continue }
+        $detail = Get-GunFixtureSuckDetail $row.detail
+        $rowGun = 0
+        if ($detail.ContainsKey('gun')) { $rowGun = [int](Get-GunFixtureSuckNumber $detail['gun']) }
+        if ($gunId -gt 0 -and $rowGun -ne $gunId) { continue }
+        $ownerRows += [pscustomobject]@{ Kind=$kind; Tick=[long]$row.utcTicks; Detail=$detail }
+    }
+    $receiverRows = @()
+    foreach ($row in $receiverEvents) {
+        $kind = [string]$row.kind
+        if ($kind -cnotlike 'remote-suck-*') { continue }
+        $receiverRows += [pscustomobject]@{
+            Kind=$kind; Tick=[long]$row.utcTicks; Detail=(Get-GunFixtureSuckDetail $row.detail) }
+    }
+    $creates = @($ownerRows | Where-Object Kind -CEQ 'native-suck-create')
+    $samples = @($ownerRows | Where-Object Kind -CEQ 'native-suck-sample')
+    $destroys = @($ownerRows | Where-Object Kind -CEQ 'native-suck-destroy')
+    $receiverSamples = @($receiverRows | Where-Object Kind -CEQ 'remote-suck-sample')
+    $receiverDestroys = @($receiverRows | Where-Object Kind -CEQ 'remote-suck-destroy')
+    $durations = [Collections.Generic.List[double]]::new()
+    $endpointDistances = [Collections.Generic.List[double]]::new()
+    $endpointTolerances = [Collections.Generic.List[double]]::new()
+    $startToHand = [Collections.Generic.List[double]]::new()
+    $lastScales = [Collections.Generic.List[double]]::new()
+    $rotationTotals = [Collections.Generic.List[double]]::new()
+    $sampleShort = 0
+    $durationOutOfWindow = 0
+    $endpointWrongDirection = 0
+    $endpointOverTolerance = 0
+    $scaleNotShrinking = 0
+    $rotationStatic = 0
+    $identityMismatches = 0
+    $guids = @($creates | ForEach-Object { [string]$_.Detail['guid'] } | Sort-Object -Unique)
+    foreach ($guid in $guids) {
+        $guidText = [string]$guid
+        if ([string]::IsNullOrEmpty($guidText)) { continue }
+        $guidCreates = @($creates | Where-Object { [string]$_.Detail['guid'] -ceq $guidText })
+        if ($guidCreates.Count -eq 0) { continue }
+        $create = $guidCreates[0]
+        $guidSamples = @($samples | Where-Object { [string]$_.Detail['guid'] -ceq $guidText } |
+            Sort-Object Tick)
+        $destroy = @($destroys | Where-Object { [string]$_.Detail['guid'] -ceq $guidText })[0]
+        $createCollection = [string]$create.Detail['collection']
+        $createSprite = Get-GunFixtureSuckNumber $create.Detail['spriteId']
+        foreach ($sample in $guidSamples) {
+            $sampleCollection = [string]$sample.Detail['collection']
+            $sampleSprite = Get-GunFixtureSuckNumber $sample.Detail['spriteId']
+            if ($sampleCollection -cne $createCollection -or
+                (-not [double]::IsNaN($sampleSprite) -and -not [double]::IsNaN($createSprite) -and
+                 [math]::Abs($sampleSprite - $createSprite) -gt 0.5)) {
+                $identityMismatches++
+            }
+        }
+        $rotation = 0.0
+        for ($i = 1; $i -lt $guidSamples.Count; $i++) {
+            $before = Get-GunFixtureSuckNumber $guidSamples[$i - 1].Detail['rotZ']
+            $after = Get-GunFixtureSuckNumber $guidSamples[$i].Detail['rotZ']
+            if ([double]::IsNaN($before) -or [double]::IsNaN($after)) { continue }
+            $delta = [math]::Abs($after - $before)
+            if ($delta -gt 180.0) { $delta = 360.0 - $delta }
+            $rotation += $delta
+        }
+        if ($guidSamples.Count -ge 2) {
+            $rotationTotals.Add($rotation)
+        }
+        if ($guidSamples.Count -ge 2 -and $rotation -lt 10.0) { $rotationStatic++ }
+        $firstScale = Get-GunFixtureSuckNumber $guidSamples[0].Detail['sx']
+        $lastScale = Get-GunFixtureSuckNumber $guidSamples[$guidSamples.Count - 1].Detail['sx']
+        if (-not [double]::IsNaN($lastScale)) { $lastScales.Add($lastScale) }
+        if (-not [double]::IsNaN($firstScale) -and -not [double]::IsNaN($lastScale) -and
+            ($lastScale -ge $firstScale -or $lastScale -gt 0.7)) { $scaleNotShrinking++ }
+        if (-not $destroy) { continue }
+        $duration = Get-GunFixtureSuckNumber $destroy.Detail['duration']
+        if (-not [double]::IsNaN($duration)) {
+            $durations.Add($duration)
+            if ($duration -lt 0.35 -or $duration -gt 0.65) { $durationOutOfWindow++ }
+        }
+        $lastX = Get-GunFixtureSuckNumber $destroy.Detail['lastX']
+        $lastY = Get-GunFixtureSuckNumber $destroy.Detail['lastY']
+        $startX = Get-GunFixtureSuckNumber $destroy.Detail['startX']
+        $startY = Get-GunFixtureSuckNumber $destroy.Detail['startY']
+        $handX = Get-GunFixtureSuckNumber $destroy.Detail['handX']
+        $handY = Get-GunFixtureSuckNumber $destroy.Detail['handY']
+        $muzzleX = Get-GunFixtureSuckNumber $destroy.Detail['muzzleX']
+        $muzzleY = Get-GunFixtureSuckNumber $destroy.Detail['muzzleY']
+        if ([double]::IsNaN($lastX) -or [double]::IsNaN($lastY) -or
+            [double]::IsNaN($startX) -or [double]::IsNaN($startY) -or
+            [double]::IsNaN($handX) -or [double]::IsNaN($handY)) { continue }
+        $initial = [math]::Sqrt(($startX - $handX) * ($startX - $handX) +
+            ($startY - $handY) * ($startY - $handY))
+        $endDistance = [math]::Sqrt(($lastX - $handX) * ($lastX - $handX) +
+            ($lastY - $handY) * ($lastY - $handY))
+        # Measured hand/muzzle margin: the copy converges on the hand, so the residual it may still
+        # show is bounded by the weapon's own hand-to-muzzle geometry, not by a fixed world constant.
+        $margin = 0.0
+        if (-not [double]::IsNaN($muzzleX) -and -not [double]::IsNaN($muzzleY)) {
+            $margin = [math]::Sqrt(($handX - $muzzleX) * ($handX - $muzzleX) +
+                ($handY - $muzzleY) * ($handY - $muzzleY))
+        }
+        $tolerance = [math]::Max(0.5 * $margin, 0.05)
+        if ($guidSamples.Count -gt 0) {
+            # The last sample is up to one sampling period before the native end; the quadratic
+            # curve (t = (elapsed/0.5)^2) leaves (1 - t) of the start-to-hand distance at that age.
+            $age = Get-GunFixtureSuckNumber $guidSamples[$guidSamples.Count - 1].Detail['age']
+            if (-not [double]::IsNaN($age) -and $age -lt 0.5) {
+                $progress = $age / 0.5
+                $remaining = (1.0 - $progress * $progress) * $initial
+                $tolerance = [math]::Max($tolerance, 1.5 * $remaining)
+            }
+        }
+        $endpointDistances.Add($endDistance)
+        $endpointTolerances.Add($tolerance)
+        $startToHand.Add($initial)
+        if ($initial -gt 0.05 -and $endDistance -gt $initial) { $endpointWrongDirection++ }
+        if ($endDistance -gt $tolerance) { $endpointOverTolerance++ }
+        $sampleShort += [int]($guidSamples.Count -lt 3)
+    }
+    if ($durationOutOfWindow -gt 0) { $errors.Add('SUCK_DURATION_WINDOW') }
+    if ($endpointWrongDirection -gt 0) { $errors.Add('SUCK_ENDPOINT_DIRECTION') }
+    if ($scaleNotShrinking -gt 0) { $errors.Add('SUCK_SCALE') }
+    if ($rotationStatic -gt 0) { $errors.Add('SUCK_ROTATION') }
+    if ($identityMismatches -gt 0) { $errors.Add('SUCK_SPRITE_IDENTITY') }
+    # Receiver proxies: group by the product's own name id; pair each start with the nearest owner
+    # creation (same machine clock, so utcTicks are comparable) and compare identity, never time of
+    # flight.  A proxy that is still alive more than 0.8s after its sample window means retirement
+    # did not run; a missing destroy row is recorded as review evidence, not as a hard error.
+    $proxyGroups = @($receiverSamples | Group-Object { [string]$_.Detail['id'] })
+    $proxyLifetimes = [Collections.Generic.List[double]]::new()
+    $receiverLateResidue = 0
+    $receiverLifetimeOver = 0
+    $residueWithoutDestroy = 0
+    $collectionMismatches = 0
+    $spriteResiduals = [Collections.Generic.List[double]]::new()
+    $identityPairs = 0
+    $ownerLastTick = 0
+    if ($destroys.Count -gt 0) {
+        $ownerLastTick = [long](@($destroys | ForEach-Object Tick | Measure-Object -Maximum).Maximum)
+    }
+    foreach ($group in $proxyGroups) {
+        $groupRows = @($group.Group | Sort-Object Tick)
+        if ($groupRows.Count -eq 0) { continue }
+        $first = $groupRows[0]
+        $id = [string]$first.Detail['id']
+        if ([string]::IsNullOrEmpty($id)) { continue }
+        $destroy = @($receiverDestroys | Where-Object { [string]$_.Detail['id'] -ceq $id })[0]
+        if ($destroy) {
+            $age = Get-GunFixtureSuckNumber $destroy.Detail['age']
+            if (-not [double]::IsNaN($age)) {
+                $proxyLifetimes.Add($age)
+                if ($age -gt 0.8) { $receiverLifetimeOver++ }
+            }
+        } else {
+            $residueWithoutDestroy++
+            if ($ownerLastTick -gt 0 -and $first.Tick -gt 0) {
+                $late = @($groupRows | Where-Object { $_.Tick -gt ($ownerLastTick + 20000000) })
+                if ($late.Count -gt 0) { $receiverLateResidue++ }
+            }
+        }
+        $nearest = $null
+        $best = [long]::MaxValue
+        foreach ($ownerCreate in $creates) {
+            $distance = [math]::Abs([long]$ownerCreate.Tick - [long]$first.Tick)
+            if ($distance -lt $best) { $best = $distance; $nearest = $ownerCreate }
+        }
+        if ($null -eq $nearest) { continue }
+        $identityPairs++
+        $receiverCollection = [string]$first.Detail['collection']
+        $ownerCollection = [string]$nearest.Detail['collection']
+        if (-not [string]::IsNullOrEmpty($receiverCollection) -and
+            -not [string]::IsNullOrEmpty($ownerCollection) -and
+            $receiverCollection -cne $ownerCollection) { $collectionMismatches++ }
+        $receiverSprite = Get-GunFixtureSuckNumber $first.Detail['spriteId']
+        $ownerSprite = Get-GunFixtureSuckNumber $nearest.Detail['spriteId']
+        if (-not [double]::IsNaN($receiverSprite) -and -not [double]::IsNaN($ownerSprite)) {
+            $spriteResiduals.Add([math]::Abs($receiverSprite - $ownerSprite))
+        }
+    }
+    if ($collectionMismatches -gt 0) { $errors.Add('SUCK_IDENTITY_COLLECTION') }
+    if ($receiverLifetimeOver -gt 0) { $errors.Add('SUCK_RECEIVER_LIFETIME') }
+    $status = 'OBSERVED_PARTIAL'
+    if ($creates.Count -eq 0) {
+        $status = 'NO_OWNER_SAMPLE'
+        $evidence.Add('no native-suck-create row: UNCOVERED, not a zero and not a pass')
+    } elseif ($errors.Count -eq 0 -and $proxyGroups.Count -gt 0 -and
+        $destroys.Count -ge $creates.Count) {
+        $status = 'OBSERVED_REVIEW_REQUIRED'
+    }
+    $evidence.Add('owner creates=' + $creates.Count + ' samples=' + $samples.Count +
+        ' destroys=' + $destroys.Count + ' guids=' + $guids.Count)
+    $evidence.Add('receiver proxies=' + $proxyGroups.Count + ' samples=' + $receiverSamples.Count +
+        ' dest-rows=' + $receiverDestroys.Count + ' identity-pairs=' + $identityPairs +
+        ' collection-mismatch=' + $collectionMismatches + ' lifetime-over=' + $receiverLifetimeOver +
+        ' residue-no-destroy=' + $residueWithoutDestroy + ' late-residue=' + $receiverLateResidue)
+    $evidence.Add('endpoint samples=' + $endpointDistances.Count +
+        ' over-tolerance=' + $endpointOverTolerance +
+        ' tolerance=derived(hand/muzzle margin + last-sample age)')
+    $evidence.Add('review thresholds: sprite row=identity/trajectory; wrapper row=create/destroy/endpoint; receiver proxy world row is compared with the owner sprite row; duration window 0.5+-0.15s; review evidence only, productAcceptance stays false')
+    return [ordered]@{
+        status = $status;
+        errors = @($errors.ToArray());
+        ownerCreates = $creates.Count; ownerSamples = $samples.Count; ownerDestroys = $destroys.Count;
+        receiverProxies = $proxyGroups.Count; receiverSamples = $receiverSamples.Count;
+        identityPairs = $identityPairs; collectionMismatches = $collectionMismatches;
+        receiverLifetimeOver = $receiverLifetimeOver; residueWithoutDestroy = $residueWithoutDestroy;
+        lateResidue = $receiverLateResidue; endpointOverTolerance = $endpointOverTolerance;
+        sampleShort = $sampleShort;
+        durations = Get-GunFixturePercentiles -Values $durations.ToArray();
+        endpointDistance = Get-GunFixturePercentiles -Values $endpointDistances.ToArray();
+        endpointTolerance = Get-GunFixturePercentiles -Values $endpointTolerances.ToArray();
+        startToHand = Get-GunFixturePercentiles -Values $startToHand.ToArray();
+        lastScale = Get-GunFixturePercentiles -Values $lastScales.ToArray();
+        rotationTotal = Get-GunFixturePercentiles -Values $rotationTotals.ToArray();
+        spriteResidual = Get-GunFixturePercentiles -Values $spriteResiduals.ToArray();
+        evidence = @($evidence.ToArray())
+    }
+}
+
 if ($FunctionsOnly) { return }
 if (-not $RunDirectory) { throw 'RunDirectory is required.' }
 $run = (Resolve-Path -LiteralPath $RunDirectory).Path
@@ -1319,6 +1591,14 @@ if ($request.caseId -ceq 'gun-sync/punchout-stars' -and $request.observation -ce
     $punchout = Get-GunFixturePunchoutReport -Request $request -Visuals $allVisuals -Wire $allWire -Events $allEvents -Cases $catalog
     $errors += @($punchout.errors)
 }
+
+# #230 Big Shotgun reload-suck: cross-end review evidence only (owner native rows vs receiver
+# product proxies); a case with no native sample is recorded as UNCOVERED, not as success.
+$suckReport = $null
+if ($request.caseId -ceq 'gun-sync/big-shotgun-reload' -and $request.observation -ceq 'functional') {
+    $suckReport = Get-GunFixtureSuckReport -Request $request -Events $allEvents
+    $errors += @($suckReport.errors)
+}
 $report = [ordered]@{
     schema=1; runId=$request.runId; issue=$request.issue; caseId=$request.caseId;
     gunId=$request.gunId; variant=$request.variant; ownerRole=$request.ownerRole;
@@ -1326,7 +1606,7 @@ $report = [ordered]@{
     closeEligible=$false; productAcceptance=$false; errors=$errors;
     frameTimeMs=$timing; observationMode=$request.observation;
     weaponPacketDelayMs=$delay; visualIdentitySamples=$visualCounts; nativeEventCounts=$nativeEvents;
-    dual=$dual; hover=$hoverReport; impactAudio=$impactAudio; punchout=$punchout;
+    dual=$dual; hover=$hoverReport; impactAudio=$impactAudio; punchout=$punchout; suck=$suckReport;
     uncovered=@($receipts | ForEach-Object uncovered);
     reviewRequired=@(
         '按本票具名输入确认每个原生分支真实触发，未触发不算产品失败。',
@@ -1335,6 +1615,7 @@ $report = [ordered]@{
         'Functional详细观测有额外开销；Timing仅用于同夹具负载下的帧耗时，不代证画面正确。',
         'dual 窗口锚点=native-dual-pair（gun-events.tsv），终点=native-dual-end→action-end→last-wire-secondary，lead-out 封顶 2000ms，超预算只记 WINDOW_BUDGET_EXCEEDED evidence；receiver-secondary“复制主枪”只在窗口内按同刻配对判定（同 frame 或最近 100ms）；窗口内稳定身份必须与源端-secondary 最近邻一致且落在 cases.json 绑定对 {gunId,partnerGunId} 内（swap 允许顺序变化），真分裂/不在绑定对为硬失败；副枪从未进入表示/源端有副枪而 receiver 窗口内无/退休未观测/退休后复活/主枪被误删/线上副枪块缺失或不一致均为硬失败；angle/sprite/root/operation 对齐先登记（review 阈值 angle≤2°、root≤0.25px）。',
         'punchout-stars：OWNER_STARS 按最后一条 native-star-count 判变体目标（drop/default 的 controller retired 归一化 0）；PREFIRE 按行内 stars 判 base/override；REBUILD 依赖 F1 行（B delivered>0/A==0）；RECEIVER 按同 packetHash 配对 spriteId；HUD 属 owner 私有固定 N/A。F1/F2 未批或缺行一律 UNCOVERED，不硬失败。',
+        'big-shotgun-reload 吸入证据（#230）：owner native-suck-create/sample/destroy 的 wrapper 行=创建/销毁/终点（末值收敛 PrimaryHandAttachPoint），子 sprite 行=视觉/资源身份与轨迹；receiver proxy 为单对象，仅与 owner sprite 行比较（起点/轨迹/身份/寿命）；起点身份 owner collection/spriteId==创建行、receiver collection 需一致、spriteId 残差登记；时长 0.5+-0.15s（提前退休即污染），scale 收缩/rotation 累积/销毁并存；端点容差由实测 hand/muzzle 余量与最后采样 age 推导，越差只登记 review；本分支不自动通过，productAcceptance=false。',
         '本工具不自动关闭Issue；缺样本、异常、未覆盖或局部成功保留原票开放状态。')
 }
 $report | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $run 'analysis.json') -Encoding utf8NoBOM
