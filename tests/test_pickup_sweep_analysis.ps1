@@ -23,7 +23,8 @@ function Write-Fixture {
     $null = New-Item -ItemType Directory -Path (Join-Path $dir 'A'), (Join-Path $dir 'B')
     $head = $sampleHead
     $rows = [Collections.Generic.List[string]]::new()
-    if ($Variant -eq 'green' -or $Variant -eq 'rejects' -or $Variant -eq 'leftover' -or $Variant -eq 'parity') {
+    if ($Variant -eq 'green' -or $Variant -eq 'rejects' -or $Variant -eq 'leftover' -or $Variant -eq 'parity' -or
+        $Variant -eq 'accept-lines' -or $Variant -eq 'accept-distance') {
         # coin 7 walks from 4.0 units to 1.2 units toward the standing client; coin 9 is already in reach.
         $rows.Add((@('window','0.00','B','7','108.0','100.0','108.0','100.0','104.0','100.0','4.00','0.00','1','1','0','0') -join $tab))
         $rows.Add((@('window','0.25','B','7','108.0','100.0','107.3','100.0','104.0','100.0','3.30','0.00','1','1','0','0') -join $tab))
@@ -59,10 +60,13 @@ function Write-Fixture {
     [IO.File]::WriteAllLines((Join-Path $dir 'B\pickup-sweep-samples-B.tsv'), (@($sampleHeaderLine) + $rows))
     $rejects = if ($Variant -eq 'rejects') { 3 } else { 0 }
     $survivors = if ($Variant -eq 'leftover') { 2 } else { 0 }
+    # A-G2 fixtures: 'accept-lines' and 'accept-distance' keep every other dimension green so only the
+    # accepted-claim rule under test can flip the verdict.
+    $pieces = if ($Variant -eq 'accept-lines') { 10 } elseif ($Variant -eq 'accept-distance') { 4 } else { 3 }
     $resultRows = [Collections.Generic.List[string]]::new()
     $resultRows.Add(($resultHead -join $tab))
     foreach ($role in @('A','B')) {
-        $resultRows.Add((@($role,'0','100','110','0',$rejects,'0','0',$survivors,'0','0','10','3','10') -join $tab))
+        $resultRows.Add((@($role,'0','100','110','0',$rejects,'0','0',$survivors,'0','0','10',$pieces,'10') -join $tab))
         [IO.File]::WriteAllText((Join-Path $dir ($role + '\alive-' + $role + '.txt')), '')
         [IO.File]::WriteAllText((Join-Path $dir ($role + '\pickup-sweep-result-' + $role + '.tsv')), ($resultRows -join ([Environment]::NewLine)) + [Environment]::NewLine)
     }
@@ -70,10 +74,17 @@ function Write-Fixture {
         [IO.File]::WriteAllText((Join-Path $dir 'A\alive-A.txt'), '7')
         [IO.File]::WriteAllText((Join-Path $dir 'B\alive-B.txt'), '')
     }
-    [IO.File]::WriteAllText((Join-Path $dir 'A\player.log'), (@(
-        'Coin claim accepted: coin=7 claim=1 distance=1.2 live=(105.2, 100.0) poseAge=0.05 attempts=0',
-        'COIN-ATTRACT coin=7 slot=1 mode=redirect dRemote=1.2 poseAge=0.05 live=(105.2, 100.0)'
-    ) -join [Environment]::NewLine) + [Environment]::NewLine)
+    $acceptedLines = [Collections.Generic.List[string]]::new()
+    $acceptedLines.Add('Coin claim accepted: coin=7 claim=1 distance=1.2 live=(105.2, 100.0) poseAge=0.05 attempts=0')
+    if ($Variant -ne 'accept-lines') {
+        $acceptedLines.Add('Coin claim accepted: coin=9 claim=2 distance=0.9 live=(103.1, 100.0) poseAge=0.03 attempts=0')
+        $acceptedLines.Add('Coin claim accepted: coin=7 claim=3 distance=2.4 live=(106.4, 100.0) poseAge=0.04 attempts=0')
+    }
+    if ($Variant -eq 'accept-distance') {
+        $acceptedLines.Add('Coin claim accepted: coin=7 claim=4 distance=6.2 live=(110.2, 100.0) poseAge=9.99 attempts=0')
+    }
+    $acceptedLines.Add('COIN-ATTRACT coin=7 slot=1 mode=redirect dRemote=1.2 poseAge=0.05 live=(105.2, 100.0)')
+    [IO.File]::WriteAllText((Join-Path $dir 'A\player.log'), ($acceptedLines -join [Environment]::NewLine) + [Environment]::NewLine)
     [IO.File]::WriteAllText((Join-Path $dir 'B\player.log'), 'Loot sweep client log' + [Environment]::NewLine)
     return $dir
 }
@@ -92,8 +103,11 @@ $dirs['red-leftover'] = Write-Fixture 'red-leftover' 'leftover'
 $dirs['red-parity'] = Write-Fixture 'red-parity' 'parity'
 $dirs['red-direction'] = Write-Fixture 'red-direction' 'direction'
 $dirs['red-schema'] = Write-Fixture 'red-schema' 'schema'
+$dirs['red-accept-lines'] = Write-Fixture 'red-accept-lines' 'accept-lines'
+$dirs['red-accept-distance'] = Write-Fixture 'red-accept-distance' 'accept-distance'
 $expectations = [ordered]@{ 'green' = 'PASS'; 'red-rejects' = 'FAIL'; 'red-leftover' = 'FAIL'
-    'red-parity' = 'FAIL'; 'red-direction' = 'FAIL'; 'red-schema' = 'FAIL' }
+    'red-parity' = 'FAIL'; 'red-direction' = 'FAIL'; 'red-schema' = 'FAIL'
+    'red-accept-lines' = 'FAIL'; 'red-accept-distance' = 'FAIL' }
 $observed = [ordered]@{}
 foreach ($name in $dirs.Keys) {
     $judged = Invoke-Judge $analyzer $dirs[$name]
@@ -109,7 +123,10 @@ $mutants = @(
     @('ac1-threshold-zero', '$Ac1MinProjection = 0.5', '$Ac1MinProjection = 0.0'),
     @('ac1-ignore-projection', 'if ($projection -ge $Ac1MinProjection * $displacement) { $projected = $true; break }', '$projected = $true; break'),
     @('ac1-any-coin-covers', 'Add-Check ''ac1-direction'' ($eligible -gt 0 -and $covered -eq $eligible)', 'Add-Check ''ac1-direction'' ($covered -gt 0)'),
-    @('schema-missing-column-passes', 'if ($missingSample.Count -gt 0) {', 'if ($false) {')
+    @('schema-missing-column-passes', 'if ($missingSample.Count -gt 0) {', 'if ($false) {'),
+    # A-G2 mutants: the accepted-count rule and the accepted-distance rule must each be load-bearing.
+    @('ag2-accepted-count-ignored', 'Add-Check ''ag2-accepted-lines'' ($accepted.Count -ge $acceptedExpected)', 'Add-Check ''ag2-accepted-lines'' ($true)'),
+    @('ag2-accepted-distance-ignored', 'Add-Check ''ag2-accepted-distance'' ($badAcceptedLines.Count -eq 0)', 'Add-Check ''ag2-accepted-distance'' ($true)')
 )
 $mutantReport = [Collections.Generic.List[object]]::new()
 foreach ($mutant in $mutants) {

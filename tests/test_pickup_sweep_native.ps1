@@ -20,16 +20,42 @@ $analyzer = Join-Path $PSScriptRoot 'analyze_pickup_sweep.ps1'
 foreach ($tool in @($runner, $analyzer)) {
     if (-not (Test-Path -LiteralPath $tool)) { throw ('missing tool: ' + $tool) }
 }
+# The runner deploys the candidate copy as BepInEx/plugins/EtgMultiplayerMod.dll and compares hashes under
+# that fixed name, so a frozen artifact with a different basename (e.g. EtgMultiplayerMod-239-a1-frozen.dll)
+# is normalized first: copied to a stable build path under that exact name, both hashes recorded and the
+# copy verified byte-identical.  The frozen source file itself is never modified.
+function Resolve-NormalizedProduct([string]$path) {
+    $full = [IO.Path]::GetFullPath($path)
+    if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { throw ('product DLL missing: ' + $full) }
+    $sourceSha = (Get-FileHash -LiteralPath $full).Hash
+    if ((Split-Path -Leaf $full) -ceq 'EtgMultiplayerMod.dll') {
+        return [pscustomobject]@{ Path = $full; SourcePath = $full; SourceSha256 = $sourceSha
+            DestinationSha256 = $sourceSha; Copied = $false; NormalizedPath = $null }
+    }
+    $normalizedDir = Join-Path $project 'build\239-product-normalized'
+    $null = New-Item -ItemType Directory -Path $normalizedDir -Force
+    $destination = Join-Path $normalizedDir 'EtgMultiplayerMod.dll'
+    Copy-Item -LiteralPath $full -Destination $destination -Force
+    $destinationSha = (Get-FileHash -LiteralPath $destination).Hash
+    if ($destinationSha -cne $sourceSha) { throw 'normalized product copy changed bytes; refusing to run.' }
+    # Write-Host, not Write-Output: a function's output stream is captured by the caller, and this line is
+    # informational.  Keeping the return value a single object is what makes $productInfo.Path well-defined.
+    Write-Host ('PICKUP-SWEEP-PRODUCT normalized source=' + $full + ' sourceSha256=' + $sourceSha +
+        ' destination=' + $destination + ' destinationSha256=' + $destinationSha)
+    return [pscustomobject]@{ Path = $destination; SourcePath = $full; SourceSha256 = $sourceSha
+        DestinationSha256 = $destinationSha; Copied = $true; NormalizedPath = $destination }
+}
 # Native mode must hand the runner a *fresh* output path (the runner refuses an existing directory),
 # so the wrapper only creates directories for the judging modes.
 if ($Mode -ne 'Native' -and -not (Test-Path -LiteralPath $Out)) { $null = New-Item -ItemType Directory -Path $Out }
 $run = [IO.Path]::GetFullPath($Out)
 $analysisPath = Join-Path $run 'pickup-sweep-analysis.json'
 $probeExit = 0
+$productInfo = $null
 if ($Mode -eq 'Compile') {
     if (-not $ProductPath) { throw 'Compile mode needs -ProductPath (the product DLL the probe compiles against).' }
-    $product = [IO.Path]::GetFullPath($ProductPath)
-    if (-not (Test-Path -LiteralPath $product)) { throw ('product DLL missing: ' + $product) }
+    $productInfo = Resolve-NormalizedProduct $ProductPath
+    $product = $productInfo.Path
     $game = Split-Path -Parent $project
     $managed = Join-Path $game 'EtG_Data\Managed'
     $runnerText = [IO.File]::ReadAllText($runner)
@@ -78,6 +104,10 @@ if ($Mode -eq 'Compile') {
         sources = @($sources | ForEach-Object { [ordered]@{ path = $_; sha256 = (Get-FileHash -LiteralPath $_).Hash } })
         productPath = $product
         productSha256 = (Get-FileHash -LiteralPath $product).Hash
+        productSourcePath = $productInfo.SourcePath
+        productSourceSha256 = $productInfo.SourceSha256
+        productNormalized = $productInfo.Copied
+        productNormalizedPath = $productInfo.NormalizedPath
         output = $fixture
         log = $logPath
         finishedAt = (Get-Date).ToString('o')
@@ -89,10 +119,10 @@ if ($Mode -eq 'Compile') {
 }
 if ($Mode -eq 'Native') {
     if (-not $ProductPath) { throw 'Native mode needs -ProductPath (the frozen product DLL this run judges).' }
-    $product = [IO.Path]::GetFullPath($ProductPath)
-    if (-not (Test-Path -LiteralPath $product)) { throw ('product DLL missing: ' + $product) }
-    $sha256 = (Get-FileHash -LiteralPath $product).Hash
-    Write-Output ('PICKUP-SWEEP-NATIVE case=' + $Case + ' product=' + $product + ' sha256=' + $sha256)
+    $productInfo = Resolve-NormalizedProduct $ProductPath
+    $product = $productInfo.Path
+    Write-Output ('PICKUP-SWEEP-NATIVE case=' + $Case + ' product=' + $product + ' sha256=' + $productInfo.DestinationSha256 +
+        ' source=' + $productInfo.SourcePath + ' sourceSha256=' + $productInfo.SourceSha256)
     $arguments = @('-NoProfile', '-File', $runner, '-LaunchGame', '-PickupSweep', '-UserAuthorizedLive',
         '-SaveProtectionWaived', '-RoleCount', $Roles, '-FloorCount', '2', '-OutputDirectory', $run,
         '-TimeoutSeconds', $TimeoutSeconds, '-ProductPath', $product)
@@ -109,8 +139,11 @@ $record = [ordered]@{
     verdict = $verdict
     probeExitCode = $probeExit
     analysisExitCode = $analysisExit
-    productPath = $(if ($ProductPath) { [IO.Path]::GetFullPath($ProductPath) } else { $null })
-    productSha256 = $(if ($ProductPath -and (Test-Path -LiteralPath $ProductPath)) { (Get-FileHash -LiteralPath $ProductPath).Hash } else { $null })
+    productPath = $(if ($productInfo) { $productInfo.Path } else { $null })
+    productSha256 = $(if ($productInfo) { $productInfo.DestinationSha256 } else { $null })
+    productSourcePath = $(if ($productInfo) { $productInfo.SourcePath } else { $null })
+    productSourceSha256 = $(if ($productInfo) { $productInfo.SourceSha256 } else { $null })
+    productNormalized = $(if ($productInfo) { $productInfo.Copied } else { $false })
     runDirectory = $run
     analysis = $analysisPath
     finishedAt = (Get-Date).ToString('o')

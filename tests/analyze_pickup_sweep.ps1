@@ -17,6 +17,7 @@ $Ac1WindowPhase = 'window'
 $SweepExpectedTotal = 10
 $requiredSample = @('phase','t','role','coinId','sharedX','sharedY','replicaX','replicaY','playerX','playerY','dRep','dShared','mover','pm','preventPickup','claimState')
 $requiredResult = @('role','slot','walletBefore','walletAfter','rejectsBefore','rejectsAfter','starvedBefore','starvedAfter','survivors','preventResidual','claims','incomeCommitted','pieces','pieceSum')
+$piecesA = 0
 $failures = [Collections.Generic.List[string]]::new()
 $checks = [Collections.Generic.List[object]]::new()
 function Add-Check([string]$name, [bool]$ok, [string]$detail) {
@@ -168,7 +169,12 @@ foreach ($role in @('A','B')) {
     Add-Check ('ac3-survivors-' + $role) ($survivors -eq 0) ('survivors=' + $survivors)
     Add-Check ('ac3-prevent-' + $role) ($preventResidual -eq 0) ('preventResidual=' + $preventResidual)
     Add-Check ('ac3-claims-' + $role) ($claims -eq 0) ('openClaims=' + $claims)
-    if ($role -eq 'A') { Add-Check 'ac2-income' ($committed -ge $SweepExpectedTotal) ('committed=' + $committed) }
+    if ($role -eq 'A') {
+        Add-Check 'ac2-income' ($committed -ge $SweepExpectedTotal) ('committed=' + $committed)
+        # A-G3: the host process must never carry a client claim transaction for the sweep.
+        Add-Check 'ag3-a-claims-zero' ($claims -eq 0) ('host openClaims=' + $claims)
+        $script:piecesA = $pieces
+    }
 }
 # parity of the live coin id sets (both processes must see the same world)
 $aliveSets = @{}
@@ -185,9 +191,12 @@ if ($aliveSets.ContainsKey('A') -and $aliveSets.ContainsKey('B')) {
     $onlyB = @($aliveSets['B'] | Where-Object { $aliveSets['A'] -notcontains $_ })
     Add-Check 'ac3-parity' ($onlyA.Count -eq 0 -and $onlyB.Count -eq 0) ('onlyA=' + ($onlyA -join ',') + ' onlyB=' + ($onlyB -join ','))
     Add-Check 'ac3-no-residue' ($aliveSets['A'].Count -eq 0 -and $aliveSets['B'].Count -eq 0) ('liveA=' + $aliveSets['A'].Count + ' liveB=' + $aliveSets['B'].Count)
+    # A-G3: both processes must see the same live coin id set (the sweep leaves none).
+    Add-Check 'ag3-live-sets' ($onlyA.Count -eq 0 -and $onlyB.Count -eq 0) ('setsEqual=' + (($onlyA.Count + $onlyB.Count) -eq 0) + ' onlyA=' + $onlyA.Count + ' onlyB=' + $onlyB.Count)
 } else {
     Add-Check 'ac3-parity' $false 'alive-<role>.txt missing'
     Add-Check 'ac3-no-residue' $false 'alive-<role>.txt missing'
+    Add-Check 'ag3-live-sets' $false 'alive-<role>.txt missing'
 }
 # ---- product readings from the host log (accepted/rejected/attract) ----
 $hostLog = Join-Path $roleDirs['A'] 'player.log'
@@ -198,20 +207,49 @@ if (Test-Path -LiteralPath $hostLog) {
     $accepted = [regex]::Matches($logText, 'Coin claim accepted: coin=(\d+).*?distance=([0-9.]+)')
     $attract = [regex]::Matches($logText, 'COIN-ATTRACT coin=(\d+) slot=(\d+) mode=(\w+)')
     $acceptedDistances = @()
-    foreach ($match in $accepted) { $acceptedDistances += [double]$match.Groups[2].Value }
+    $badAcceptedLines = [Collections.Generic.List[string]]::new()
+    foreach ($match in $accepted) {
+        $acceptedDistance = [double]$match.Groups[2].Value
+        $acceptedDistances += $acceptedDistance
+        # A-G2: an accepted claim must report a real in-radius distance; the product's own check is 4 units,
+        # so >4.0 is a contradiction and the raw line is quoted in the failure detail.
+        if ($acceptedDistance -le 0 -or $acceptedDistance -gt 4.0) { $badAcceptedLines.Add($match.Value) }
+    }
     $readings['claimRejectedLines'] = $rejected.Count
     $readings['claimAcceptedLines'] = $accepted.Count
     $readings['claimAcceptedDistanceMax'] = $(if ($acceptedDistances.Count -gt 0) { ($acceptedDistances | Measure-Object -Maximum).Maximum } else { $null })
+    $readings['claimAcceptedDistanceMin'] = $(if ($acceptedDistances.Count -gt 0) { ($acceptedDistances | Measure-Object -Minimum).Minimum } else { $null })
     $readings['attractLines'] = $attract.Count
     $readings['attractRedirects'] = @($attract | Where-Object { $_.Groups[3].Value -eq 'redirect' }).Count
     $readings['attractFreezes'] = @($attract | Where-Object { $_.Groups[3].Value -eq 'freeze' }).Count
     Add-Check 'ac2-host-rejects' ($rejected.Count -eq 0) ('rejected lines=' + $rejected.Count)
     Add-Check 'ac2-host-accepts' ($accepted.Count -ge 1) ('accepted lines=' + $accepted.Count)
     if ($eligible -gt 0) { Add-Check 'ac1-attract-lines' ($readings['attractRedirects'] -ge 1) ('redirect lines=' + $readings['attractRedirects']) }
+    # A-G2: accepted-count and accepted-distance.  ShouldLogCoinClaim emits at most 8 fast claim lines
+    # (then one per 5 s), so a 10-coin sweep can only show min(picked, 8) accepted lines; the judge requires
+    # at least that, never more than the picked count, and every logged distance inside (0, 4.0].
+    $acceptedExpected = if ($piecesA -gt 0) { [Math]::Min([int]$piecesA, 8) } else { 1 }
+    $readings['claimAcceptedExpected'] = $acceptedExpected
+    $readings['claimLogThrottleNote'] = 'product logs 8 burst claim lines, then one per 5 s'
+    Add-Check 'ag2-accepted-lines' ($accepted.Count -ge $acceptedExpected) ('accepted=' + $accepted.Count + ' expected>=' + $acceptedExpected + ' picked=' + $piecesA)
+    Add-Check 'ag2-accepted-not-duplicated' ($piecesA -le 0 -or $accepted.Count -le $piecesA) ('accepted=' + $accepted.Count + ' picked=' + $piecesA)
+    Add-Check 'ag2-accepted-distance' ($badAcceptedLines.Count -eq 0) ('bad=' + $badAcceptedLines.Count + $(if ($badAcceptedLines.Count -gt 0) { ' raw=' + ($badAcceptedLines -join ' | ') } else { '' }))
 } else {
     Add-Check 'ac2-host-rejects' $false 'host player.log missing'
     Add-Check 'ac2-host-accepts' $false 'host player.log missing'
+    Add-Check 'ag2-accepted-lines' $false 'host player.log missing'
+    Add-Check 'ag2-accepted-distance' $false 'host player.log missing'
 }
+# ---- A-G1: explicit UNCOVERED, never a fabricated agreement rate ----
+# The sweep rows carry each coin's shared pose plus the *local* player's pose and the coin's attractSlot.
+# They do not carry both peers' pose-slot positions, so a per-slot target-agreement percentage cannot be
+# computed from this run.  It is reported as UNCOVERED (with the mover-absent count) instead of being
+# turned into a pass rate; the plan already lists cross-process slot agreement as not covered by 2 peers.
+$uncovered = @(
+    'A-G1: samples carry the local player pose and the coin attractSlot, not both peers pose slots; per-slot target agreement is UNCOVERED, no rate is computed.')
+$readings['ag1Uncovered'] = 1
+$readings['ag1MoverAbsentCoins'] = $excluded
+Write-Output ('PICKUP-SWEEP-ANALYSIS UNCOVERED A-G1 no per-slot peer poses in the sweep rows; moverAbsentCoins=' + $excluded)
 $verdict = if ($failures.Count -eq 0) { 'PASS' } else { 'FAIL' }
 $outPath = if ($Out) { [IO.Path]::GetFullPath($Out) } else { Join-Path $Run 'pickup-sweep-analysis.json' }
 $result = [ordered]@{
@@ -221,6 +259,7 @@ $result = [ordered]@{
     checks = @($checks)
     coins = @($coinReports)
     readings = $readings
+    uncovered = @($uncovered)
     parameters = [ordered]@{ minProjection = $Ac1MinProjection; approachDistance = $Ac1ApproachDistance
         alreadyDistance = $Ac1AlreadyDistance; minDisplacement = $Ac1MinDisplacement
         maxPairSeconds = $Ac1MaxPairSeconds; maxPlayerDrift = $Ac1MaxPlayerDrift; expectedTotal = $SweepExpectedTotal }

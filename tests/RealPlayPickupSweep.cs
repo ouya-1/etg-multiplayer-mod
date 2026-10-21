@@ -98,9 +98,60 @@ public sealed partial class RealPlayProbe
         Log("PICKUP-SWEEP room cleared");
     }
 
+    // #239 A / RED-baseline safety: the RED product has no `WorldCoin.attractSlot` (and future fields can
+    // disappear again), so every reflection read in this scenario is null-safe. A missing field is recorded
+    // as "absent" and sampling continues; nothing here throws for a shape difference between products.
+    private static bool PickupSweepTryMember<T>(object target, string name, out T value)
+    {
+        value = default(T);
+        if (target == null) return false;
+        try
+        {
+            FieldInfo field = target.GetType().GetField(name,
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (field == null) return false;
+            object raw = field.GetValue(target);
+            if (raw == null || !(raw is T)) return false;
+            value = (T)raw;
+            return true;
+        }
+        catch (Exception) { return false; }
+    }
+
+    private static T PickupSweepMember<T>(object target, string name, T fallback)
+    {
+        T value;
+        return PickupSweepTryMember<T>(target, name, out value) ? value : fallback;
+    }
+
+    private T PickupSweepField<T>(string name, T fallback)
+    {
+        try { return Field<T>(name); } catch (Exception) { return fallback; }
+    }
+
     private IDictionary PickupSweepCoins()
     {
-        return Field<IDictionary>("worldCoins");
+        return PickupSweepField<IDictionary>("worldCoins", null);
+    }
+
+    private static bool PickupSweepGrounded(object world)
+    {
+        byte phase;
+        return world != null && PickupSweepTryMember<byte>(world, "phase", out phase) && phase == 1;
+    }
+
+    private static bool PickupSweepSharedPosition(object world, out Vector2 position)
+    {
+        return PickupSweepTryMember<Vector2>(world, "position", out position);
+    }
+
+    // RED (5d909b0) has no WorldCoin.attractSlot at all: the column must say so instead of throwing or
+    // pretending the value is -1 (which is a real "native magnet owns it" state in the candidate).
+    private static string PickupSweepAttractSlot(object world)
+    {
+        int slot;
+        return PickupSweepTryMember<int>(world, "attractSlot", out slot)
+            ? slot.ToString(CultureInfo.InvariantCulture) : "absent";
     }
 
     private int PickupSweepLiveCoins(Vector2 center, float radius, List<uint> ids)
@@ -112,8 +163,8 @@ public sealed partial class RealPlayProbe
         foreach (DictionaryEntry entry in coins)
         {
             object world = entry.Value;
-            if (world == null || Member<byte>(world, "phase") != 1) continue;
-            Vector2 shared = Member<Vector2>(world, "position");
+            Vector2 shared;
+            if (!PickupSweepGrounded(world) || !PickupSweepSharedPosition(world, out shared)) continue;
             if ((shared - center).sqrMagnitude > radiusSq) continue;
             count++;
             if (ids != null) ids.Add((uint)entry.Key);
@@ -130,10 +181,10 @@ public sealed partial class RealPlayProbe
         foreach (DictionaryEntry entry in coins)
         {
             object world = entry.Value;
-            if (world == null || Member<byte>(world, "phase") != 1) continue;
-            Vector2 shared = Member<Vector2>(world, "position");
+            Vector2 shared;
+            if (!PickupSweepGrounded(world) || !PickupSweepSharedPosition(world, out shared)) continue;
             if ((shared - center).sqrMagnitude > radiusSq) continue;
-            total += Member<int>(world, "amount");
+            total += PickupSweepMember<int>(world, "amount", 0);
         }
         return total;
     }
@@ -147,11 +198,11 @@ public sealed partial class RealPlayProbe
         foreach (DictionaryEntry entry in coins)
         {
             object world = entry.Value;
-            if (world == null || Member<byte>(world, "phase") != 1) continue;
-            Vector2 shared = Member<Vector2>(world, "position");
+            Vector2 shared;
+            if (!PickupSweepGrounded(world) || !PickupSweepSharedPosition(world, out shared)) continue;
             if ((shared - center).sqrMagnitude > radiusSq) continue;
-            CurrencyPickup pickup = Member<CurrencyPickup>(world, "pickup");
-            if (pickup != null && pickup.PreventPickup) residual++;
+            CurrencyPickup pickup = PickupSweepMember<CurrencyPickup>(world, "pickup", null);
+            if (pickup != null && PickupSweepMember<bool>(pickup, "PreventPickup", false)) residual++;
         }
         return residual;
     }
@@ -166,8 +217,8 @@ public sealed partial class RealPlayProbe
         foreach (DictionaryEntry entry in coins)
         {
             object world = entry.Value;
-            if (world == null || Member<byte>(world, "phase") != 1) continue;
-            CurrencyPickup pickup = Member<CurrencyPickup>(world, "pickup");
+            if (!PickupSweepGrounded(world)) continue;
+            CurrencyPickup pickup = PickupSweepMember<CurrencyPickup>(world, "pickup", null);
             if (pickup == null) continue;
             Vector2 replica = pickup.transform.position;
             float distance = (replica - center).sqrMagnitude;
@@ -183,7 +234,7 @@ public sealed partial class RealPlayProbe
 
     private int PickupSweepClaimCount()
     {
-        IDictionary claims = Field<IDictionary>("clientClaims");
+        IDictionary claims = PickupSweepField<IDictionary>("clientClaims", null);
         return claims == null ? 0 : claims.Count;
     }
 
@@ -198,20 +249,20 @@ public sealed partial class RealPlayProbe
         foreach (DictionaryEntry entry in coins)
         {
             object world = entry.Value;
-            if (world == null || Member<byte>(world, "phase") != 1) continue;
-            CurrencyPickup pickup = Member<CurrencyPickup>(world, "pickup");
+            Vector2 shared;
+            if (!PickupSweepGrounded(world) || !PickupSweepSharedPosition(world, out shared)) continue;
+            CurrencyPickup pickup = PickupSweepMember<CurrencyPickup>(world, "pickup", null);
             if (pickup == null) continue;
-            Vector2 shared = Member<Vector2>(world, "position");
             Vector2 replica = pickup.transform.position;
             float dRep = Vector2.Distance(here, replica);
             if (dRep > 12f) continue;
             PickupMover mover = pickup.GetComponent<PickupMover>();
             int claimState = 0;
-            IDictionary claims = Field<IDictionary>("clientClaims");
+            IDictionary claims = PickupSweepField<IDictionary>("clientClaims", null);
             if (claims != null)
                 foreach (DictionaryEntry claim in claims)
-                    if (Member<uint>(claim.Value, "CoinId") == (uint)entry.Key)
-                        claimState = Member<byte>(claim.Value, "State") + 1;
+                    if (PickupSweepMember<uint>(claim.Value, "CoinId", 0u) == (uint)entry.Key)
+                        claimState = PickupSweepMember<byte>(claim.Value, "State", 0) + 1;
             file.WriteLine(string.Join("\t", new string[]
             {
                 phase,
@@ -228,9 +279,9 @@ public sealed partial class RealPlayProbe
                 Vector2.Distance(replica, shared).ToString("F2", CultureInfo.InvariantCulture),
                 mover != null && mover.enabled ? "1" : "0",
                 mover != null ? "1" : "0",
-                pickup.PreventPickup ? "1" : "0",
+                PickupSweepMember<bool>(pickup, "PreventPickup", false) ? "1" : "0",
                 claimState.ToString(CultureInfo.InvariantCulture),
-                Member<int>(world, "attractSlot").ToString(CultureInfo.InvariantCulture)
+                PickupSweepAttractSlot(world)
             }));
         }
     }
@@ -244,14 +295,14 @@ public sealed partial class RealPlayProbe
             Check(false, "pickup sweep needs the two-peer roles A,B");
             yield break;
         }
-        yield return Wait("pickup sweep session", delegate { return Field<bool>("sessionStarted"); }, 60f);
+        yield return Wait("pickup sweep session", delegate { return PickupSweepField<bool>("sessionStarted", false); }, 60f);
         GameManager gm = GameManager.Instance;
         Check(gm != null && gm.PrimaryPlayer != null, "pickup sweep needs a native player");
         PlayerController player = gm.PrimaryPlayer;
         string sweepRoot = PickupSweepDirectory();
         int walletBefore = player.carriedConsumables.Currency;
-        long rejectsBefore = Field<long>("coinCollectRejects");
-        long starvedBefore = Field<long>("coinClaimStarved");
+        long rejectsBefore = PickupSweepField<long>("coinCollectRejects", 0L);
+        long starvedBefore = PickupSweepField<long>("coinClaimStarved", 0L);
         int items = PickupSweepItems();
 
         if (role == "A") yield return PickupSweepDropReward();
@@ -328,22 +379,22 @@ public sealed partial class RealPlayProbe
         // AC2/AC3 per-role facts.  Assertions are the same shape as the four-player currency template
         // (wallet +N, no reject on the way, no survivor, income watermark) and are NOT weakened here.
         int walletAfter = player.carriedConsumables.Currency;
-        long rejectsAfter = Field<long>("coinCollectRejects");
-        long starvedAfter = Field<long>("coinClaimStarved");
+        long rejectsAfter = PickupSweepField<long>("coinCollectRejects", rejectsBefore);
+        long starvedAfter = PickupSweepField<long>("coinClaimStarved", starvedBefore);
         List<uint> aliveIds = new List<uint>();
         int survivors = PickupSweepLiveCoins(deathPosition, 8f, aliveIds);
         int preventResidual = PickupSweepPreventResidual(deathPosition, 8f);
         int claims = PickupSweepClaimCount();
         long cumulative = 0L;
-        object ledger = Field<object>("incomeLedger");
-        if (ledger != null) cumulative = Member<long>(ledger, "TotalCommitted");
+        object ledger = PickupSweepField<object>("incomeLedger", null);
+        if (ledger != null) cumulative = PickupSweepMember<long>(ledger, "TotalCommitted", 0L);
         File.WriteAllText(Path.Combine(sweepRoot, "alive-" + role + ".txt"), string.Join(",", aliveIds.ConvertAll(delegate(uint id) { return id.ToString(CultureInfo.InvariantCulture); }).ToArray()));
         File.WriteAllText(Path.Combine(sweepRoot, "result-" + role + ".tsv"), string.Join("\t", new string[]
         {
             "role\tslot\twalletBefore\twalletAfter\trejectsBefore\trejectsAfter\tstarvedBefore\tstarvedAfter\tsurvivors\tpreventResidual\tclaims\tincomeCommitted\tpieces\tpieceSum"
         }) + Environment.NewLine + string.Join("\t", new string[]
         {
-            role, Field<byte>("mySlot").ToString(CultureInfo.InvariantCulture),
+            role, PickupSweepField<byte>("mySlot", 0).ToString(CultureInfo.InvariantCulture),
             walletBefore.ToString(CultureInfo.InvariantCulture), walletAfter.ToString(CultureInfo.InvariantCulture),
             rejectsBefore.ToString(CultureInfo.InvariantCulture), rejectsAfter.ToString(CultureInfo.InvariantCulture),
             starvedBefore.ToString(CultureInfo.InvariantCulture), starvedAfter.ToString(CultureInfo.InvariantCulture),

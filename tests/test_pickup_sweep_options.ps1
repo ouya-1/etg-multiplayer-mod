@@ -16,6 +16,16 @@ function Check-Text {
     $ok = if ($Regex) { [regex]::IsMatch($text, $Pattern) } else { $text.Contains($Pattern) }
     if (-not $ok) { $script:failures.Add($Name + ': ' + $label + ' lacks ' + $Pattern) }
 }
+# F5 hardening: a wiring string can be present while the script does not parse (a broken multi-line
+# expression still contains the literal).  Every entry point in this ticket is parsed here.
+function Check-Parse {
+    param([string]$Name, [string]$Path)
+    $script:checks++
+    if (-not (Test-Path -LiteralPath $Path)) { $script:failures.Add($Name + ': missing ' + $Path); return }
+    $tokens = $null; $errors = $null
+    $null = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$errors)
+    if ($errors.Count -gt 0) { $script:failures.Add($Name + ': parse error ' + $errors[0].Message) }
+}
 $coin = Join-Path $project 'src\EtgMultiplayerCoinAttract.cs'
 $currency = Join-Path $project 'src\EtgMultiplayerCurrency.cs'
 $pickups = Join-Path $project 'src\EtgMultiplayerPickups.cs'
@@ -75,6 +85,24 @@ Check-Text 'native-analyzer' $native 'analyze_pickup_sweep.ps1'
 Check-Text 'analyzer-threshold' $analyzer '$Ac1MinProjection = 0.5'
 Check-Text 'analyzer-schema' $analyzer "'claimState'"
 Check-Text 'analysis-gate' $analysisGate '$expectations = '
+# A-G2/A-G3/A-G1: the post-run judging rules that must exist before the native runs are judged.
+Check-Text 'analyzer-ag2-count' $analyzer "'ag2-accepted-lines'"
+Check-Text 'analyzer-ag2-distance' $analyzer "'ag2-accepted-distance'"
+Check-Text 'analyzer-ag3-claims' $analyzer "'ag3-a-claims-zero'"
+Check-Text 'analyzer-ag3-sets' $analyzer "'ag3-live-sets'"
+Check-Text 'analyzer-ag1-uncovered' $analyzer 'UNCOVERED A-G1'
+# RED-baseline safe sweep reads + product path normalization.
+Check-Text 'sweep-absent-slot' $sweepProbe 'PickupSweepAttractSlot'
+Check-Text 'sweep-absent-literal' $sweepProbe '"absent"'
+Check-Text 'sweep-safe-member' $sweepProbe 'PickupSweepTryMember'
+Check-Text 'native-normalize' $native 'Resolve-NormalizedProduct'
+Check-Text 'native-normalize-name' $native '239-product-normalized'
+Check-Text 'native-normalize-leaf' $native "-ceq 'EtgMultiplayerMod.dll'"
+Check-Parse 'parse-analyzer' $analyzer
+Check-Parse 'parse-analysis-gate' $analysisGate
+Check-Parse 'parse-native' $native
+Check-Parse 'parse-options-gate' $PSCommandPath
+Check-Parse 'parse-runner' $runner
 $verdict = if ($failures.Count -eq 0) { 'PASS' } else { 'FAIL' }
 if (-not $Quiet -or $failures.Count -gt 0) {
     foreach ($failure in $failures) { Write-Output ('FAIL ' + $failure) }
