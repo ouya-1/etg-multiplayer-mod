@@ -1107,8 +1107,11 @@ function Get-GunFixtureSuckDetail {
 #   object (last value converges on PrimaryHandAttachPoint); the child tk2dSprite row carries the
 #   visual/resource identity and the world transform an observer sees.
 # Receiver rows: remote-suck-sample/destroy walk the product's own proxies under the drawn gun.
-#   The receiver proxy is a single object, so it is compared with the owner's SPRITE row (never the
-#   wrapper row): start position/trajectory/identity/lifetime.
+#   The receiver proxy is a single object; the analyzer only checks its presence/identity/lifetime/
+#   destroy/no-residue (nearest owner create for collection+spriteId identity; early retirement and
+#   residue are recorded).  Receiver trajectory and duration windows are raw-row manual comparisons,
+#   never an automatic world-row comparison against the owner sprite row.  The endpoint judgment is
+#   owner-side only: the owner destroy row's last position against handX/handY.
 # Hard errors are reserved for contradictions that cannot be a sampling artifact: duration outside
 # 0.5+-0.15s (early/late retirement would pollute the native window), scale that does not shrink,
 # a static rotation, unstable sprite identity, receiver collection mismatch, and a proxy alive
@@ -1328,7 +1331,7 @@ function Get-GunFixtureSuckReport {
     $evidence.Add('endpoint samples=' + $endpointDistances.Count +
         ' over-tolerance=' + $endpointOverTolerance +
         ' tolerance=derived(hand/muzzle margin + last-sample age)')
-    $evidence.Add('review thresholds: sprite row=identity/trajectory; wrapper row=create/destroy/endpoint; receiver proxy world row is compared with the owner sprite row; duration window 0.5+-0.15s; review evidence only, productAcceptance stays false')
+    $evidence.Add('review thresholds: owner wrapper row=create/destroy/endpoint (destroy last position vs handX/handY); owner sprite rows=identity/resource (+raw trajectory record); receiver proxy=presence/identity/lifetime/destroy/no-residue (never a world-row comparison with the owner sprite row; trajectory/duration windows are raw-row manual); duration window 0.5+-0.15s; review evidence only, productAcceptance stays false')
     return [ordered]@{
         status = $status;
         errors = @($errors.ToArray());
@@ -1615,7 +1618,7 @@ $report = [ordered]@{
         'Functional详细观测有额外开销；Timing仅用于同夹具负载下的帧耗时，不代证画面正确。',
         'dual 窗口锚点=native-dual-pair（gun-events.tsv），终点=native-dual-end→action-end→last-wire-secondary，lead-out 封顶 2000ms，超预算只记 WINDOW_BUDGET_EXCEEDED evidence；receiver-secondary“复制主枪”只在窗口内按同刻配对判定（同 frame 或最近 100ms）；窗口内稳定身份必须与源端-secondary 最近邻一致且落在 cases.json 绑定对 {gunId,partnerGunId} 内（swap 允许顺序变化），真分裂/不在绑定对为硬失败；副枪从未进入表示/源端有副枪而 receiver 窗口内无/退休未观测/退休后复活/主枪被误删/线上副枪块缺失或不一致均为硬失败；angle/sprite/root/operation 对齐先登记（review 阈值 angle≤2°、root≤0.25px）。',
         'punchout-stars：OWNER_STARS 按最后一条 native-star-count 判变体目标（drop/default 的 controller retired 归一化 0）；PREFIRE 按行内 stars 判 base/override；REBUILD 依赖 F1 行（B delivered>0/A==0）；RECEIVER 按同 packetHash 配对 spriteId；HUD 属 owner 私有固定 N/A。F1/F2 未批或缺行一律 UNCOVERED，不硬失败。',
-        'big-shotgun-reload 吸入证据（#230）：owner native-suck-create/sample/destroy 的 wrapper 行=创建/销毁/终点（末值收敛 PrimaryHandAttachPoint），子 sprite 行=视觉/资源身份与轨迹；receiver proxy 为单对象，仅与 owner sprite 行比较（起点/轨迹/身份/寿命）；起点身份 owner collection/spriteId==创建行、receiver collection 需一致、spriteId 残差登记；时长 0.5+-0.15s（提前退休即污染），scale 收缩/rotation 累积/销毁并存；端点容差由实测 hand/muzzle 余量与最后采样 age 推导，越差只登记 review；本分支不自动通过，productAcceptance=false。',
+        'big-shotgun-reload 吸入证据（#230）：owner native-suck-create/sample/destroy 的 wrapper 行=创建/销毁/终点（末值收敛 PrimaryHandAttachPoint），子 sprite 行=视觉/资源身份与轨迹；receiver proxy 为单对象，自动判定仅覆盖存在性/身份/寿命/销毁/无残留（不与该 owner sprite 世界行自动比较；owner collection/spriteId 以最近创建行配对，receiver collection 需一致、spriteId 残差登记；轨迹与时长窗口仅 raw-row 人工对照）；端点判定为 owner 侧 destroy 行末位置对 handX/handY；时长 0.5+-0.15s（提前退休即污染），scale 收缩/rotation 累积/销毁并存；端点容差由实测 hand/muzzle 余量与最后采样 age 推导，越差只登记 review；本分支不自动通过，productAcceptance=false。',
         '本工具不自动关闭Issue；缺样本、异常、未覆盖或局部成功保留原票开放状态。')
 }
 $report | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $run 'analysis.json') -Encoding utf8NoBOM
