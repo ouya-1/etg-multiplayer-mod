@@ -12,7 +12,7 @@ namespace EtgMultiplayer
     // Zero wire: everything is cloned from the receiver's own native Gun template (the same
     // PickupObjectDatabase record ResolveGunVisual already uses) and driven from the footer
     // signals that are already consumed every drawn sample.  This file changes no message,
-    // field or opcode; the wire revision follows src/EtgMultiplayerProtocol.cs:558 (now 137).
+    // field or opcode; the wire revision follows src/EtgMultiplayerProtocol.cs.
     //
     // Attachment points (both are tiny hooks in EtgMultiplayerWeapons.cs, not in the offline
     // extraction surface, so tests/test_weapon_presentation.ps1 stays untouched):
@@ -448,6 +448,19 @@ namespace EtgMultiplayer
             if (tier < 0 || tier >= controller.tiers.Count) return;
             GunderfuryTier entry = controller.tiers[tier];
             string clip = entry != null && entry.IdleVFX != null ? entry.IdleVFX : "";
+            // F-1 (momus evidence review; plan §2.4 step 5): an empty IdleVFX always means the
+            // native child stays hidden (tiers 0..2 = LV10/20/30).  The corrective hide runs
+            // every sample before the "same clip" fast path, because the clone root may already
+            // have been activated by the create pipeline.
+            if (clip.Length == 0)
+            {
+                bool changed = clip != record.idleClip;
+                record.idleClip = clip;
+                try { if (record.root != null && record.root.activeSelf) record.root.SetActive(false); }
+                catch (Exception) { remoteGunChildFailures++; }
+                if (changed) LogRemoteGunChild(record, "tier" + tier + "-no-idlevfx");
+                return;
+            }
             if (clip == record.idleClip)
             {
                 if (clip.Length > 0 && record.root != null && record.root.activeSelf
@@ -467,14 +480,6 @@ namespace EtgMultiplayer
                 return;
             }
             record.idleClip = clip;
-            if (clip.Length == 0)
-            {
-                // tiers 0..2 (LV10/20/30) author an empty IdleVFX: native keeps the child hidden.
-                try { if (record.root != null && record.root.activeSelf) record.root.SetActive(false); }
-                catch (Exception) { remoteGunChildFailures++; }
-                LogRemoteGunChild(record, "tier" + tier + "-no-idlevfx");
-                return;
-            }
             try
             {
                 if (record.root != null && !record.root.activeSelf) record.root.SetActive(true);
