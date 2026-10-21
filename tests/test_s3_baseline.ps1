@@ -173,7 +173,11 @@ $requiredFields = @(
     @{ label = 'goopBaselineLastAppliedCells';    text = $baseline; name = 'goopBaselineLastAppliedCells' },
     @{ label = 'goopBaselineLastAppliedSlot';     text = $baseline; name = 'goopBaselineLastAppliedSlot' },
     @{ label = 'goopBaselineLastAppliedFloor';    text = $baseline; name = 'goopBaselineLastAppliedFloor' },
-    @{ label = 'GoopInstallQueued';               text = $baseline; name = 'GoopInstallQueued' }
+    @{ label = 'GoopInstallQueued';               text = $baseline; name = 'GoopInstallQueued' },
+    # T2 (#252b): #253 C2-C12 repair state-machine fields referenced by the extracted Goop.cs methods.
+    @{ label = 'goopUnresolvedAsks';              text = $goop;     name = 'goopUnresolvedAsks' },
+    @{ label = 'goopRepairNoProgress';            text = $goop;     name = 'goopRepairNoProgress' },
+    @{ label = 'goopRepairSnapshotWait';          text = $goop;     name = 'goopRepairSnapshotWait' }
 )
 # Post-fix only: the fix must introduce these, so they are required in postfix
 # mode and simply skipped in prefix mode.
@@ -218,6 +222,9 @@ $builder = New-Object System.Text.StringBuilder
 [void]$builder.AppendLine($fields)
 [void]$builder.AppendLine($nativeCell)
 [void]$builder.AppendLine((Get-One 'SendGoopBaseline fresh' $baseline '(?ms)^        private void SendGoopBaseline\(Peer peer, bool freshSnapshot\).*?^        \}'))
+# T2 (#252b): #253 C12 introduced the GoopTransferFloor property (host transfer-floor tag); the
+# receive/install path and the cut helpers reference it, so it is extracted verbatim.
+[void]$builder.AppendLine((Get-One 'GoopTransferFloor' $baseline '(?ms)^        private int GoopTransferFloor\r?\n        \{.*?^        \}'))
 $methodPattern = '(?ms)^        private [^\r\n]*\b{0}\b.*?^        \{{.*?^        \}}'
 $fieldPattern = '(?m)^        private [^\r\n]*\b{0}\b[^\r\n]*'
 $definitionIdentity = $goop.Contains('private readonly List<GoopDefinitionKey> goopRegisteredDefinitionKeys')
@@ -252,7 +259,11 @@ if (-not $Prefix) {
         @{ label = 'clientGoopBaselineInstallDropped';   text = $baseline; name = 'clientGoopBaselineInstallDropped' },
         @{ label = 'clientGoopBaselineInstallWanted';    text = $baseline; name = 'clientGoopBaselineInstallWanted' },
         @{ label = 'clientGoopBaselineInstallCovered';   text = $baseline; name = 'clientGoopBaselineInstallCovered' },
-        @{ label = 'goopBaselineInstallTimeouts';        text = $baseline; name = 'goopBaselineInstallTimeouts' }
+        @{ label = 'goopBaselineInstallTimeouts';        text = $baseline; name = 'goopBaselineInstallTimeouts' },
+        # T2 (#252b): #253 repair state-machine fields (declared in Goop.cs, extracted above).
+        @{ label = 'goopUnresolvedAsks';              text = $goop;     name = 'goopUnresolvedAsks' },
+        @{ label = 'goopRepairNoProgress';            text = $goop;     name = 'goopRepairNoProgress' },
+        @{ label = 'goopRepairSnapshotWait';          text = $goop;     name = 'goopRepairSnapshotWait' }
     )
     # These declarations sit inside the field block extracted above, so they are already part
     # of the compiled fixture; each entry only asserts that the corrected tree declares it -

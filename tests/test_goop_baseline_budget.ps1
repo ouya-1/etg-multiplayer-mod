@@ -221,7 +221,9 @@ if ($cut.Success) {
 $helper = [regex]::Match($text, '(?ms)^        private List<DeadlyDeadlyGoopManager> GoopBaselineCutManagerList\(\).*?^        \}')
 Check $helper.Success 'a9-cache-helper'
 if ($helper.Success) {
-    $cacheAt = $helper.Value.IndexOf('goopBaselineCutManagerFloor == myFloor')
+    # T1 (#252b): #253 C12 replaced the host-side myFloor comparison with GoopTransferFloor;
+    # the cache-before-rebuild semantics are unchanged, only the member name moved.
+    $cacheAt = $helper.Value.IndexOf('goopBaselineCutManagerFloor == GoopTransferFloor')
     $rebuildAt = $helper.Value.IndexOf('FindObjectsOfType')
     Check ($cacheAt -ge 0 -and $rebuildAt -gt $cacheAt) 'a9-cache-check-before-rebuild'
     Check ($helper.Value.Contains('goopBaselineCutManagerAllGoops == allGoops')) 'a9-population-key'
@@ -244,7 +246,10 @@ Check ($text.Contains('RemovedCap(')) 'removed-cap-helper'
 Check (-not [regex]::IsMatch($text, 'written >= seen')) 'no-written-gate'
 Check ([regex]::IsMatch($protocol, 'Revision\s*=\s*138')) 'revision-138'
 
-$base = '0af1ae21ccd64fd42a8b70e71393eaf4bb01aaeb'
+# T1 (#252b): re-anchor to this lane's base (a5c37ac).  The assertion keeps its meaning -
+# these files must not be touched by this ticket - it no longer fails just because #253
+# legitimately rewrote Goop.cs before this lane started.
+$base = 'a5c37aca853ce94b8431e1726f414aff3a6f7096'
 $forbidden = @(
     'src/EtgMultiplayerGoopWire.cs',
     'src/EtgMultiplayerGoop.cs',

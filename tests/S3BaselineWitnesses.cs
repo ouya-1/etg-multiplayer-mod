@@ -56,6 +56,10 @@ namespace EtgMultiplayer
         private bool IsClient = true, sessionStarted = true, pendingStartSeen, applyingNetworkGoop;
         private uint sessionEpoch = 1;
         private int myFloor = 1;
+        // T2 (#252b): boundary value for the extracted GoopTransferFloor property.  hosting is
+        // declared by the sender fixture (S3GoopSenderTests.cs) and stays false for clients, so
+        // GoopTransferFloor == myFloor in every witness case - the #253 property behaves as before.
+        private int hostFloorCounter = 1;
         private object clientLoadingFloor;
         private readonly List<GoopDefinition> goopDefinitions = new List<GoopDefinition>();
         private long goopUnknownDefinitions, goopBaselineUnknownLogged;
