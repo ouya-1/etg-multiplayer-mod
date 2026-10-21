@@ -82,7 +82,10 @@ namespace EtgMultiplayer
         private readonly Queue<ulong> appliedGoopOpOrder = new Queue<ulong>();
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private PeerHandle manualPeer = new PeerHandle { id = 100 };
-        private sealed class Peer { internal int assignedSlot; }
+        // #256 (sisyphus approved, pure addition): the staged host cut reads the peer's
+        // incarnation tag and the settle-band start from the connection; the witness double declares
+        // them so the extracted production text compiles unchanged instead of being rewritten.
+        private sealed class Peer { internal int assignedSlot; internal Guid incarnationId; internal ulong goopBandFirst; }
         private readonly List<byte[]> sent = new List<byte[]>();
         private Action restoreObserver;
         // R2 (A4/A5): per-batch and per-cell native-boundary counters, plus a clock hook the

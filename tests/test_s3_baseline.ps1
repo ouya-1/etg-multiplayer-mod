@@ -433,17 +433,12 @@ if (-not $Prefix) {
 }
 [void]$builder.AppendLine('    }')
 [void]$builder.AppendLine('}')
-# #256: the witness fixture (S3BaselineWitnesses.cs, outside this ticket's write domain) declares a
-# minimal nested Peer with only assignedSlot, and does not compile Goop.cs / Mod.cs.  The two
-# identity expressions the staged cut references there are reduced to their compile-time shape; the
-# identity rule itself is asserted by tests/test_goop_host_request_budget.ps1 against the product
-# source.  Nothing about the witness assertions changes.
+# #256: the staged cut reads the peer's incarnation tag and settle-band start from the
+# connection.  The witness double (S3BaselineWitnesses.cs:85) declares both fields now
+# (sisyphus-approved pure addition), so the extracted production text is compiled verbatim -
+# no identity expression is rewritten here.  The identity rules are additionally asserted at
+# source level by tests/test_goop_host_request_budget.ps1.
 $memberText = $builder.ToString()
-$memberText = $memberText.Replace('peer.incarnationId != work.incarnation', 'false')
-$memberText = $memberText.Replace('current.incarnationId != goopCutRequesterIncarnation', 'false')
-$memberText = $memberText.Replace('work.incarnation = connection.incarnationId;', '')
-$memberText = $memberText.Replace('work.bandFirst = connection.goopBandFirst;', 'work.bandFirst = 0UL;')
-$memberText = $memberText.Replace('goopCutRequesterIncarnation = peer != null ? peer.incarnationId : Guid.Empty;', 'goopCutRequesterIncarnation = Guid.Empty;')
 $nl2 = [string][char]10
 $nl2b = [Environment]::NewLine
 $tail = '    }' + $nl2b + '}'

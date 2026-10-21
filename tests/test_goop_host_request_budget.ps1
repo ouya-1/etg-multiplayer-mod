@@ -31,7 +31,7 @@
 param(
     [string]$SourceRoot = '',
     [string]$Out = '',
-    [ValidateSet('', 'handler-cut', 'defs-rebuild', 'prepare-recheck', 'journal-guard', 'proactive-pending')]
+    [ValidateSet('', 'handler-cut', 'defs-rebuild', 'prepare-recheck', 'journal-guard', 'proactive-pending', 'requester-identity')]
     [string]$Mutation = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -75,6 +75,9 @@ if ($Mutation -eq 'handler-cut') {
 } elseif ($Mutation -eq 'journal-guard') {
     $mutationHits = ([regex]::Matches($baseline, [regex]::Escape('GoopBaselineCutJournalCovers(goopCutOpCut)'))).Count
     $baseline = $baseline.Replace('if (!GoopBaselineCutJournalCovers(goopCutOpCut))', 'if (false)')
+} elseif ($Mutation -eq 'requester-identity') {
+    $mutationHits = ([regex]::Matches($baseline, [regex]::Escape('current.incarnationId != goopCutRequesterIncarnation'))).Count
+    $baseline = $baseline.Replace('current.incarnationId != goopCutRequesterIncarnation', 'false')
 } elseif ($Mutation -eq 'proactive-pending') {
     $mutationHits = ([regex]::Matches($baseline, [regex]::Escape('goopProactiveCutPending = false;'))).Count
     if ($mutationHits -lt 1) { throw 'MUTATION_ANCHOR_MISSING: proactive-pending' }
@@ -224,6 +227,14 @@ Check (-not [regex]::IsMatch([string]$cutTick + [string]$cutCollect + [string]$c
 foreach ($token in @(':hqr', ':hqd', ':hqs', ':hqx', ':hbp', ':hbu', ':hbc', ':hba', ':hbo', ':hcb', ':hbr', ':hbrs', ':dbs', ':h49n', ':h49ms', ':h49max')) {
     Check $goop.Contains('"' + $token + '"') ('diag-token-' + $token.TrimStart(':'))
 }
+
+# ---- O. slot/requester identity (asserted at source level; the s3 harness compiles it verbatim) ----
+Check ($goop.Contains('work.incarnation = connection.incarnationId;')) 'identity-slot-incarnation'
+Check ($goop.Contains('work.bandFirst = connection.goopBandFirst;')) 'identity-slot-bandfirst'
+Check (([regex]::Matches($baseline, [regex]::Escape('peer.incarnationId != work.incarnation'))).Count -eq 1) 'identity-slot-check-baseline'
+Check (([regex]::Matches($goop, [regex]::Escape('peer.incarnationId != work.incarnation'))).Count -eq 2) 'identity-slot-check-goop'
+Check-Body $cutFinal 'current.incarnationId != goopCutRequesterIncarnation' 'identity-requester-check'
+Check ($baseline.Contains('goopCutRequesterIncarnation = peer != null ? peer.incarnationId : Guid.Empty;')) 'identity-requester-capture'
 
 # ---- receipt ----
 $sourceInfo = [ordered]@{}
