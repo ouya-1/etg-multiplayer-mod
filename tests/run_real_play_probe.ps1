@@ -572,6 +572,7 @@ try {
         'ProbeSaveIsolationPatcher.cs','ProbePlatformIsolationPatcher.cs','ProbePlatformPolicy.cs','ProbePlatformIsolation.cs',
         'RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayPickupSweep.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','BossAssemblyHandshake.cs','RealPlayFloorProgressionInstance.cs','RealPlayBossGullObservation.cs','TeammatePresentationCapture.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
         'RealPlaySteamRelay.cs','RealPlayRound2Environment.cs','DungeonAuthorityCodecChecks.cs',
+        'RealPlayFrameLedger.cs','RealPlayMethodAllocSweep.cs','RealPlayCoroAllocSweep.cs',
         'RealPlayStallProbe.cs','RealPlayGunVisibilityProbe.cs')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $inputs
         $sourceHashes[$name] = (Get-FileHash -LiteralPath (Join-Path $inputs $name)).Hash
@@ -644,6 +645,9 @@ try {
         (Join-Path $inputs 'RealPlayProjectileBirthGroup.cs') `
         (Join-Path $inputs 'RealPlayStallProbe.cs') `
         (Join-Path $inputs 'RealPlayGunVisibilityProbe.cs') `
+        (Join-Path $inputs 'RealPlayFrameLedger.cs') `
+        (Join-Path $inputs 'RealPlayMethodAllocSweep.cs') `
+        (Join-Path $inputs 'RealPlayCoroAllocSweep.cs') `
         (Join-Path $inputs 'RealPlayPlayerShotModelTrace.cs') `
         (Join-Path $inputs 'ProbeIsolationEvidence.cs') (Join-Path $inputs 'DungeonGenerationTrace.cs') `
         (Join-Path $inputs 'ProbePlatformIsolation.cs') (Join-Path $inputs 'ProbePlatformPolicy.cs') `

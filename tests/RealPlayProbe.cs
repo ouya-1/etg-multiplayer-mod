@@ -46,9 +46,14 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     private static readonly bool probeChunks = Environment.GetEnvironmentVariable("ETGM_PROBE_CHUNKS") == "1";
     private static readonly long[] probeChunkAt = new long[10];
     private static int probeChunkLines;
+    // #272: 归因臂门控（默认关）。off 时下面三处新增都是死分支：不装组件、不开文件、不读产品字段、不打日志。
+    private static readonly bool probeLedger = Environment.GetEnvironmentVariable("ETGM_PROBE_FRAME_LEDGER") == "1";
+    private static readonly long[] probeChunkHeap = new long[10];
+    private long ledgerInAt, ledgerInUsed, ledgerInCap;
     private static void ChunkStamp(int index)
     {
         if (probeChunks) probeChunkAt[index] = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (probeLedger) probeChunkHeap[index] = GC.GetTotalMemory(false);
     }
     private EtgMultiplayerPlugin mod;
     private static RealPlayProbe instance;
@@ -92,6 +97,16 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         output = Path.GetFullPath(Path.Combine(Paths.BepInExRootPath, ".."));
         if (!File.Exists(Path.Combine(output, "generation-probe-owned.txt")))
             throw new InvalidOperationException("Missing isolated probe ownership marker.");
+        if (probeLedger)
+        {
+            RealPlayFrameLedger.Install(output);
+            gameObject.AddComponent<FrameLedgerFirst>();
+            gameObject.AddComponent<FrameLedgerLast>();
+            StartCoroutine(RealPlayCoroAllocSweep.Track(LedgerCoroBoundary()));
+        }
+        if (Environment.GetEnvironmentVariable("ETGM_PROBE_METHOD_ALLOC") == "1"
+            || Environment.GetEnvironmentVariable("ETGM_PROBE_CORO_ALLOC") == "1") RealPlayMethodAllocSweep.Install();
+        if (Environment.GetEnvironmentVariable("ETGM_PROBE_CORO_ALLOC") == "1") RealPlayCoroAllocSweep.Install();
         root = Path.GetFullPath(Arg("-etgm-real-root"));
         role = Arg("-etgm-tag");
         projectileCaseName = Arg(ProjectileInstanceArenaPlan.CaseArgument);
@@ -315,6 +330,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     private void LateUpdate()
     {
         ChunkStamp(0);
+        if (probeLedger) { ledgerInAt = System.Diagnostics.Stopwatch.GetTimestamp(); ledgerInUsed = GC.GetTotalMemory(false); ledgerInCap = ProbeHeapSize(); }
         long tick = System.Diagnostics.Stopwatch.GetTimestamp();
         int gc0 = GC.CollectionCount(0);
         SampleProbeClock(DateTimeOffset.Now);
@@ -454,6 +470,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         if (tableTesting && GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null)
             GameManager.Instance.PrimaryPlayer.healthHaver.TriggerInvulnerabilityPeriod();
         ChunkStamp(8);
+        if (probeLedger) { RealPlayFrameLedger.Capture(ledgerInAt, ledgerInUsed, ledgerInCap, System.Diagnostics.Stopwatch.GetTimestamp(), GC.GetTotalMemory(false), ProbeHeapSize(), probeChunkHeap); ChunkStamp(9); }
+        if (RealPlayMethodAllocSweep.On) { RealPlayMethodAllocSweep.Tick(); }
+        if (RealPlayCoroAllocSweep.On) { RealPlayCoroAllocSweep.Tick(); }
         if (probeChunks) LogProbeChunks();
     }
 
@@ -511,6 +530,12 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         }
         Log(text.ToString());
     }
+    private System.Collections.IEnumerator LedgerCoroBoundary() { while (true) { RealPlayFrameLedger.MarkCoroBoundary(); yield return null; } }
+    internal static long ReadPluginLong(string name) { return instance == null ? 0L : instance.Field<long>(name); }
+    internal static float ReadPluginFloat(string name) { return instance == null ? 0f : instance.Field<float>(name); }
+    internal static long ProbeHeapSizePublic() { return ProbeHeapSize(); }
+    internal static void LogPublic(string text) { if (instance != null) instance.Log(text); }
+    internal static string RolePublic { get { return instance != null ? instance.role : "-"; } }
     private object Call(string name, params object[] args)
     { return AccessTools.Method(typeof(EtgMultiplayerPlugin), name).Invoke(mod, args); }
     private void Log(string text)
@@ -1187,6 +1212,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // #270: close receipt first, then the independent self-check. Only heavy collectors the
         // profile forbade can fail the run; the light frame table is never part of that predicate.
         WriteCaptureProfile("close");
+        if (probeLedger) RealPlayFrameLedger.Close("probe-close");
+        if (RealPlayCoroAllocSweep.On) Log(RealPlayCoroAllocSweep.Receipt());
         List<string> captureProfileViolations = CaptureProfileViolations();
         if (captureProfileViolations.Count > 0)
         {
