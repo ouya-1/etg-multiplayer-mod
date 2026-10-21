@@ -206,14 +206,17 @@ public sealed partial class FourPlayerScenario
         dfPanel panel = Field<dfPanel>("networkMenu");
         CheckLobbyControlLayout(panel, stage);
         Texture2D frame = null;
+        string waitError = null;
         // #241: sample the presented frame inside the waiter (see helper onPresented); sampling one
         // Update after presentation read a blank lobby surface (N1a lobby-removal-terminal pixels=0).
+        // The helper fail callback only records the message here; the single Check below reports it
+        // once (a wait failure and a missing texture are the same failed capture, not two failures).
         yield return FourPlayerFrameWaitBound.PresentedFrame(this, "lobby-page-" + stage, 2f, Log,
-            delegate(string message) { Check(false, message); },
+            delegate(string message) { waitError = message; },
             delegate { frame = ScreenCapture.CaptureScreenshotAsTexture(1); });
-        if (frame == null)
+        if (waitError != null || frame == null)
         {
-            Check(false, "lobby page frame missing after presented-frame wait: " + stage);
+            Check(false, waitError != null ? waitError : "lobby page frame missing after presented-frame wait: " + stage);
             yield break;
         }
         CheckLobbyFrameResolution(frame, stage);

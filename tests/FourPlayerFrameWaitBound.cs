@@ -31,7 +31,7 @@ public static class FourPlayerFrameWaitBound
         float started = Time.realtimeSinceStartup;
         float deadline = started + seconds;
         PresentedFlag flag = new PresentedFlag();
-        host.StartCoroutine(WaitOneFrame(flag, onPresented, deadline));
+        host.StartCoroutine(WaitOneFrame(flag, onPresented));
         while (!flag.done && flag.error == null)
         {
             if (Time.realtimeSinceStartup >= deadline) break;
@@ -60,14 +60,10 @@ public static class FourPlayerFrameWaitBound
         if (log != null) log(message);
         if (fail != null) fail(message);
     }
-    private static IEnumerator WaitOneFrame(PresentedFlag flag, Action onPresented, float deadline)
+    private static IEnumerator WaitOneFrame(PresentedFlag flag, Action onPresented)
     {
         yield return new WaitForEndOfFrame();
-        if (flag.cancelled || Time.realtimeSinceStartup >= deadline)
-        {
-            flag.cancelled = true;
-            yield break;
-        }
+        if (flag.cancelled) yield break;
         try { if (onPresented != null) onPresented(); }
         catch (Exception e)
         {

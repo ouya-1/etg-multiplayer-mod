@@ -387,13 +387,15 @@ public sealed partial class FourPlayerScenario
     private IEnumerator CaptureRemovalNotice(dfLabel notice)
     {
         Texture2D frame = null;
+        string waitError = null;
         // #241: sample the presented frame inside the waiter; see CaptureLobbyPage/helper comment.
+        // The fail callback only records the message; the single Check below reports it once.
         yield return FourPlayerFrameWaitBound.PresentedFrame(this, "lobby-removal-notice", 2f, Log,
-            delegate(string message) { Check(false, message); },
+            delegate(string message) { waitError = message; },
             delegate { frame = ScreenCapture.CaptureScreenshotAsTexture(1); });
-        if (frame == null)
+        if (waitError != null || frame == null)
         {
-            Check(false, "removal notice frame missing after presented-frame wait");
+            Check(false, waitError != null ? waitError : "removal notice frame missing after presented-frame wait");
             yield break;
         }
         Color32[] pixels = frame.GetPixels32();
