@@ -66,6 +66,10 @@ namespace EtgMultiplayer
         private readonly List<int> clientGoopBaselineParts = new List<int>();
         private bool goopBaselineRequested;
         private int replayRequests;
+        // #253: the table need bit is set by the product's success path; the needs themselves are
+        // asserted by the convergence suite, this fixture only compiles the handler.
+        private bool goopDefinitionTableNeed;
+        private void NoteGoopDefinitionNeed() { }
         private void RequestGoopReplay(string reason) { replayRequests++; }
         private void LogBoth(string text) { Console.WriteLine(text); }
         private static int checks, failures;

@@ -57,7 +57,9 @@ namespace EtgMultiplayer
         HashSet<ulong> appliedGoopOpIds = new HashSet<ulong>();
         Queue<ulong> appliedGoopOpOrder = new Queue<ulong>();
         List<ulong> goopUnresolvedOpIds = new List<ulong>();
-        int goopBatchSent, goopRepairAttempts;
+        Dictionary<ulong, byte> goopUnresolvedAsks = new Dictionary<ulong, byte>();
+        int goopBatchSent, goopRepairAttempts, goopRepairNoProgress, goopRepairSnapshotWait;
+        long goopExpiredDistinctIds;
         float goopFlushAt = -1, goopBaselineProactiveAt = -1000, goopDiagAt;
         long goopStamps, goopDefinitionOverflow, goopExpiredReplayRejects, goopLiveFlushPaced,
             goopBaselineProactiveOffers, goopInvalidDrops, goopStaleDatagramDrops, goopOpApplyFaults,
@@ -74,6 +76,10 @@ namespace EtgMultiplayer
         void BroadcastWorldPacket(byte[] packet) { sent.Add(packet); }
         void SendGoopBaseline(object peer, bool fresh) { baselines++; }
         void RequestGoopBaseline(string reason) { goopBaselineRequested = true; }
+        // #253 fixture boundaries: the repair bookkeeping and floor-end residual are covered by
+        // the dedicated convergence suite; this fixture only needs the symbols to compile.
+        void NoteGoopDefinitionNeed() { }
+        void CheckGoopRepairResidual() { }
         ushort GoopDefinitionIndexFor(GoopDefinition d) { return (ushort)goopDefinitions.IndexOf(d); }
         GoopDefinition GoopDefinitionByIndex(ushort i) { return i < goopDefinitions.Count ? goopDefinitions[i] : null; }
         int GoopNativeAgeCells(DeadlyDeadlyGoopManager m, GoopOpWire op, float age, float life) { m.Age = age; return 1; }
