@@ -16,7 +16,8 @@ function Fail([string]$text) { $failures.Add($text); Write-Output ('FAIL ' + $te
 function Pass([string]$text) { Write-Output ('PASS ' + $text) }
 
 $sampleHead = @('phase','t','role','coinId','sharedX','sharedY','replicaX','replicaY','playerX','playerY','dRep','dShared','mover','pm','preventPickup','claimState')
-$resultHead = @('role','slot','walletBefore','walletAfter','rejectsBefore','rejectsAfter','starvedBefore','starvedAfter','survivors','preventResidual','claims','incomeCommitted','pieces','pieceSum')
+$resultHead = @('role','slot','walletBefore','walletAfter','walletDelta','rejectsBefore','rejectsAfter','rejectDelta',
+    'starvedBefore','starvedAfter','starvedDelta','survivors','preventResidual','claims','incomeCommitted','pieces','pieceSum')
 function Write-Fixture {
     param([string]$Name, [string]$Variant = 'green')
     $dir = Join-Path $fixtures $Name
@@ -24,7 +25,7 @@ function Write-Fixture {
     $head = $sampleHead
     $rows = [Collections.Generic.List[string]]::new()
     if ($Variant -eq 'green' -or $Variant -eq 'rejects' -or $Variant -eq 'leftover' -or $Variant -eq 'parity' -or
-        $Variant -eq 'accept-lines' -or $Variant -eq 'accept-distance') {
+        $Variant -eq 'accept-lines' -or $Variant -eq 'accept-distance' -or $Variant -eq 'collector') {
         # coin 7 walks from 4.0 units to 1.2 units toward the standing client; coin 9 is already in reach.
         $rows.Add((@('window','0.00','B','7','108.0','100.0','108.0','100.0','104.0','100.0','4.00','0.00','1','1','0','0') -join $tab))
         $rows.Add((@('window','0.25','B','7','108.0','100.0','107.3','100.0','104.0','100.0','3.30','0.00','1','1','0','0') -join $tab))
@@ -63,12 +64,18 @@ function Write-Fixture {
     # A-G2 fixtures: 'accept-lines' and 'accept-distance' keep every other dimension green so only the
     # accepted-claim rule under test can flip the verdict.
     $pieces = if ($Variant -eq 'accept-lines') { 10 } elseif ($Variant -eq 'accept-distance') { 4 } else { 3 }
-    $resultRows = [Collections.Generic.List[string]]::new()
-    $resultRows.Add(($resultHead -join $tab))
+    # F5-3: the row carries before/after AND delta readings; A is slot 0, B (the client) is slot 1.
     foreach ($role in @('A','B')) {
-        $resultRows.Add((@($role,'0','100','110','0',$rejects,'0','0',$survivors,'0','0','10',$pieces,'10') -join $tab))
+        $slot = if ($role -eq 'A') { 0 } else { 1 }
+        $walletDelta = 10
+        $rejectDelta = $rejects
+        $starvedDelta = 0
+        # one row per role file: the analyzer reads Rows[0] of each role's own file
+        $resultText = ($resultHead -join $tab) + [Environment]::NewLine +
+            (@($role,$slot,'100','110',$walletDelta,'0',$rejects,$rejectDelta,'0','0',$starvedDelta,
+                $survivors,'0','0','10',$pieces,'10') -join $tab) + [Environment]::NewLine
         [IO.File]::WriteAllText((Join-Path $dir ($role + '\alive-' + $role + '.txt')), '')
-        [IO.File]::WriteAllText((Join-Path $dir ($role + '\pickup-sweep-result-' + $role + '.tsv')), ($resultRows -join ([Environment]::NewLine)) + [Environment]::NewLine)
+        [IO.File]::WriteAllText((Join-Path $dir ($role + '\pickup-sweep-result-' + $role + '.tsv')), $resultText)
     }
     if ($Variant -eq 'parity') {
         [IO.File]::WriteAllText((Join-Path $dir 'A\alive-A.txt'), '7')
@@ -82,6 +89,14 @@ function Write-Fixture {
     }
     if ($Variant -eq 'accept-distance') {
         $acceptedLines.Add('Coin claim accepted: coin=7 claim=4 distance=6.2 live=(110.2, 100.0) poseAge=9.99 attempts=0')
+    }
+    # F5-4: income commits name the collector slot.  Every fixture except 'collector' pays the client (slot 1);
+    # 'collector' pays slot 0, i.e. the host's own magnet collected the coins (the real RED shape).
+    $collector = if ($Variant -eq 'collector') { 0 } else { 1 }
+    $commitSeq = 1
+    foreach ($amount in @(4, 3, 3)) {
+        $acceptedLines.Add('Income commit ' + $commitSeq + ': +' + $amount + ' (collector=slot' + $collector + ' claim=' + (100 + $commitSeq) + ' cumulative=' + (10 * ($commitSeq - 1) + $amount) + ' origin=Kill)')
+        $commitSeq++
     }
     $acceptedLines.Add('COIN-ATTRACT coin=7 slot=1 mode=redirect dRemote=1.2 poseAge=0.05 live=(105.2, 100.0)')
     [IO.File]::WriteAllText((Join-Path $dir 'A\player.log'), ($acceptedLines -join [Environment]::NewLine) + [Environment]::NewLine)
@@ -105,9 +120,10 @@ $dirs['red-direction'] = Write-Fixture 'red-direction' 'direction'
 $dirs['red-schema'] = Write-Fixture 'red-schema' 'schema'
 $dirs['red-accept-lines'] = Write-Fixture 'red-accept-lines' 'accept-lines'
 $dirs['red-accept-distance'] = Write-Fixture 'red-accept-distance' 'accept-distance'
+$dirs['red-collector'] = Write-Fixture 'red-collector' 'collector'
 $expectations = [ordered]@{ 'green' = 'PASS'; 'red-rejects' = 'FAIL'; 'red-leftover' = 'FAIL'
     'red-parity' = 'FAIL'; 'red-direction' = 'FAIL'; 'red-schema' = 'FAIL'
-    'red-accept-lines' = 'FAIL'; 'red-accept-distance' = 'FAIL' }
+    'red-accept-lines' = 'FAIL'; 'red-accept-distance' = 'FAIL'; 'red-collector' = 'FAIL' }
 $observed = [ordered]@{}
 foreach ($name in $dirs.Keys) {
     $judged = Invoke-Judge $analyzer $dirs[$name]
@@ -126,7 +142,8 @@ $mutants = @(
     @('schema-missing-column-passes', 'if ($missingSample.Count -gt 0) {', 'if ($false) {'),
     # A-G2 mutants: the accepted-count rule and the accepted-distance rule must each be load-bearing.
     @('ag2-accepted-count-ignored', 'Add-Check ''ag2-accepted-lines'' ($accepted.Count -ge $acceptedExpected)', 'Add-Check ''ag2-accepted-lines'' ($true)'),
-    @('ag2-accepted-distance-ignored', 'Add-Check ''ag2-accepted-distance'' ($badAcceptedLines.Count -eq 0)', 'Add-Check ''ag2-accepted-distance'' ($true)')
+    @('ag2-accepted-distance-ignored', 'Add-Check ''ag2-accepted-distance'' ($badAcceptedLines.Count -eq 0)', 'Add-Check ''ag2-accepted-distance'' ($true)'),
+    @('ag2-collector-ignored', 'Add-Check ''ag2-collector-slot'' ($commits.Count -gt 0 -and $wrongCollectors.Count -eq 0)', 'Add-Check ''ag2-collector-slot'' ($true)')
 )
 $mutantReport = [Collections.Generic.List[object]]::new()
 foreach ($mutant in $mutants) {

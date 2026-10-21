@@ -16,7 +16,8 @@ $Ac1MaxPlayerDrift = 0.1
 $Ac1WindowPhase = 'window'
 $SweepExpectedTotal = 10
 $requiredSample = @('phase','t','role','coinId','sharedX','sharedY','replicaX','replicaY','playerX','playerY','dRep','dShared','mover','pm','preventPickup','claimState')
-$requiredResult = @('role','slot','walletBefore','walletAfter','rejectsBefore','rejectsAfter','starvedBefore','starvedAfter','survivors','preventResidual','claims','incomeCommitted','pieces','pieceSum')
+$requiredResult = @('role','slot','walletBefore','walletAfter','walletDelta','rejectsBefore','rejectsAfter','rejectDelta',
+    'starvedBefore','starvedAfter','starvedDelta','survivors','preventResidual','claims','incomeCommitted','pieces','pieceSum')
 $piecesA = 0
 $failures = [Collections.Generic.List[string]]::new()
 $checks = [Collections.Generic.List[object]]::new()
@@ -54,6 +55,12 @@ foreach ($role in @('A','B')) {
     if (-not (Test-Path -LiteralPath $roleDirs[$role])) { continue }
     $samplePath = Join-Path $roleDirs[$role] ('pickup-sweep-samples-' + $role + '.tsv')
     $resultPath = Join-Path $roleDirs[$role] ('pickup-sweep-result-' + $role + '.tsv')
+    # F5-1: the fixture writes into the role directory.  The shared pickup-sweep/ fallback keeps an older
+    # layout readable instead of silently reporting missing files.
+    if (-not (Test-Path -LiteralPath $resultPath)) {
+        $fallbackResult = Join-Path (Join-Path $Run 'pickup-sweep') ('result-' + $role + '.tsv')
+        if (Test-Path -LiteralPath $fallbackResult) { $resultPath = $fallbackResult }
+    }
     $sampleSet = Read-Tsv $samplePath
     $resultSet = Read-Tsv $resultPath
     $samples[$role] = $sampleSet
@@ -162,6 +169,13 @@ foreach ($role in @('A','B')) {
     $committed = To-Double (Get-Cell $row 'incomeCommitted')
     $pieces = To-Double (Get-Cell $row 'pieces')
     $pieceSum = To-Double (Get-Cell $row 'pieceSum')
+    # F5-3: the row carries before/after AND delta; the delta column must agree with the two readings.
+    $walletDeltaColumn = To-Double (Get-Cell $row 'walletDelta')
+    $rejectDeltaColumn = To-Double (Get-Cell $row 'rejectDelta')
+    $starvedDeltaColumn = To-Double (Get-Cell $row 'starvedDelta')
+    Add-Check ('ac2-delta-columns-' + $role) ($walletDeltaColumn -eq ($walletAfter - $walletBefore) -and
+        $rejectDeltaColumn -eq ($rejectsAfter - $rejectsBefore) -and
+        $starvedDeltaColumn -eq ($starvedAfter - $starvedBefore)) ('walletDelta=' + $walletDeltaColumn + ' rejectDelta=' + $rejectDeltaColumn + ' starvedDelta=' + $starvedDeltaColumn)
     Add-Check ('ac2-wallet-' + $role) (($walletAfter - $walletBefore) -eq $SweepExpectedTotal) ('delta=' + ($walletAfter - $walletBefore) + ' expected=' + $SweepExpectedTotal)
     Add-Check ('ac2-pieces-' + $role) ($pieces -ge 1 -and $pieceSum -eq $SweepExpectedTotal) ('pieces=' + $pieces + ' sum=' + $pieceSum)
     Add-Check ('ac2-rejects-' + $role) ($rejectsAfter -eq $rejectsBefore) ('delta=' + ($rejectsAfter - $rejectsBefore))
@@ -180,6 +194,10 @@ foreach ($role in @('A','B')) {
 $aliveSets = @{}
 foreach ($role in @('A','B')) {
     $file = Join-Path $roleDirs[$role] ('alive-' + $role + '.txt')
+    if (-not (Test-Path -LiteralPath $file)) {
+        $fallbackAlive = Join-Path (Join-Path $Run 'pickup-sweep') ('alive-' + $role + '.txt')
+        if (Test-Path -LiteralPath $fallbackAlive) { $file = $fallbackAlive }
+    }
     if (Test-Path -LiteralPath $file) {
         $raw = Get-Content -LiteralPath $file -Raw
         if ($null -eq $raw) { $raw = '' }
@@ -234,11 +252,30 @@ if (Test-Path -LiteralPath $hostLog) {
     Add-Check 'ag2-accepted-lines' ($accepted.Count -ge $acceptedExpected) ('accepted=' + $accepted.Count + ' expected>=' + $acceptedExpected + ' picked=' + $piecesA)
     Add-Check 'ag2-accepted-not-duplicated' ($piecesA -le 0 -or $accepted.Count -le $piecesA) ('accepted=' + $accepted.Count + ' picked=' + $piecesA)
     Add-Check 'ag2-accepted-distance' ($badAcceptedLines.Count -eq 0) ('bad=' + $badAcceptedLines.Count + $(if ($badAcceptedLines.Count -gt 0) { ' raw=' + ($badAcceptedLines -join ' | ') } else { '' }))
+    # A-G2 collector criterion (F5-4): every income commit must name the *client* slot as collector.
+    # This is what separates a real GREEN (the client's claim paid the coin) from a RED where the host's
+    # own magnet collected the coins itself (collector=slot0), independent of counter noise.
+    $commits = [regex]::Matches($logText, 'Income commit (\d+): \+(\d+) \(collector=slot(\d+) claim=(\d+)')
+    $collectorSlots = @()
+    $commitAmount = 0
+    foreach ($commit in $commits) {
+        $collectorSlots += [int]$commit.Groups[3].Value
+        $commitAmount += [int]$commit.Groups[2].Value
+    }
+    $clientSlot = $null
+    if ($null -ne $results['B'] -and $results['B'].Rows.Count -gt 0) { $clientSlot = To-Double (Get-Cell $results['B'].Rows[0] 'slot') }
+    $readings['incomeCommits'] = $commits.Count
+    $readings['incomeCommitAmount'] = $commitAmount
+    $readings['incomeCollectorSlots'] = @($collectorSlots | Sort-Object -Unique)
+    $readings['clientSlot'] = $clientSlot
+    $wrongCollectors = @($collectorSlots | Where-Object { $null -eq $clientSlot -or $_ -ne [int]$clientSlot })
+    Add-Check 'ag2-collector-slot' ($commits.Count -gt 0 -and $wrongCollectors.Count -eq 0) ('commits=' + $commits.Count + ' clientSlot=' + $clientSlot + ' wrong=' + ($wrongCollectors -join ',') + ' slots=' + (@($collectorSlots | Sort-Object -Unique) -join ','))
 } else {
     Add-Check 'ac2-host-rejects' $false 'host player.log missing'
     Add-Check 'ac2-host-accepts' $false 'host player.log missing'
     Add-Check 'ag2-accepted-lines' $false 'host player.log missing'
     Add-Check 'ag2-accepted-distance' $false 'host player.log missing'
+    Add-Check 'ag2-collector-slot' $false 'host player.log missing'
 }
 # ---- A-G1: explicit UNCOVERED, never a fabricated agreement rate ----
 # The sweep rows carry each coin's shared pose plus the *local* player's pose and the coin's attractSlot.

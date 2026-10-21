@@ -66,7 +66,7 @@ Check-Text 'sweep-probe-stand' $sweepProbe 'PickupSweepStandSeconds = 1.5f'
 Check-Text 'sweep-probe-sample-rate' $sweepProbe 'PickupSweepSampleSeconds = 0.25f'
 Check-Text 'sweep-probe-walk' $sweepProbe 'ForceMoveToPoint'
 Check-Text 'sweep-probe-reward' $sweepProbe 'AssignedCurrencyToDrop'
-Check-Text 'sweep-probe-wallet' $sweepProbe 'walletAfter - walletBefore == items'
+Check-Text 'sweep-probe-wallet' $sweepProbe 'walletDelta == items'
 # 11: shared probe dispatch and runner wiring (10 additive hunks, approved).
 Check-Text 'probe-dispatch' $probe 'PickupSweepChecks()'
 Check-Text 'runner-param' $runner '[switch]$PickupSweep'
@@ -91,6 +91,15 @@ Check-Text 'analyzer-ag2-distance' $analyzer "'ag2-accepted-distance'"
 Check-Text 'analyzer-ag3-claims' $analyzer "'ag3-a-claims-zero'"
 Check-Text 'analyzer-ag3-sets' $analyzer "'ag3-live-sets'"
 Check-Text 'analyzer-ag1-uncovered' $analyzer 'UNCOVERED A-G1'
+# F5-1..F5-5: role-dir evidence, non-aborting checks, reject delta, collector slot, approach phase.
+Check-Text 'analyzer-ag2-collector' $analyzer "'ag2-collector-slot'"
+Check-Text 'analyzer-delta-columns' $analyzer "'ac2-delta-columns-'"
+Check-Text 'analyzer-path-fallback' $analyzer 'Join-Path $Run ''pickup-sweep'''
+Check-Text 'probe-nonabort' $sweepProbe 'sweepFailures'
+Check-Text 'probe-reject-delta' $sweepProbe 'rejectDelta'
+Check-Text 'probe-approach' $sweepProbe '"approach"'
+Check-Text 'probe-result-role-dir' $sweepProbe '"pickup-sweep-result-" + role'
+Check-Text 'probe-alive-role-dir' $sweepProbe '"alive-" + role'
 # RED-baseline safe sweep reads + product path normalization.
 Check-Text 'sweep-absent-slot' $sweepProbe 'PickupSweepAttractSlot'
 Check-Text 'sweep-absent-literal' $sweepProbe '"absent"'

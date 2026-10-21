@@ -286,6 +286,15 @@ public sealed partial class RealPlayProbe
         }
     }
 
+    // #239 F5-2: AC2/AC3 assertions must not abort before the evidence is on disk.  Every condition is
+    // recorded here, the result/alive files are written and flushed, and only the summary at the end throws.
+    private void PickupSweepRecord(List<string> failures, bool ok, string text)
+    {
+        if (ok) { Log("PICKUP-SWEEP CHECK " + text); return; }
+        failures.Add(text);
+        Log("PICKUP-SWEEP FAIL " + text);
+    }
+
     private IEnumerator PickupSweepChecks()
     {
         string sweepCase = "pickup-sweep-2p";
@@ -304,6 +313,7 @@ public sealed partial class RealPlayProbe
         long rejectsBefore = PickupSweepField<long>("coinCollectRejects", 0L);
         long starvedBefore = PickupSweepField<long>("coinClaimStarved", 0L);
         int items = PickupSweepItems();
+        List<string> sweepFailures = new List<string>();
 
         if (role == "A") yield return PickupSweepDropReward();
 
@@ -346,7 +356,35 @@ public sealed partial class RealPlayProbe
                 PickupSweepSample(samples, "window", startedAt, deathPosition);
                 yield return new WaitForSeconds(PickupSweepSampleSeconds);
             }
-            events.WriteLine("walk\t" + (Time.realtimeSinceStartup - startedAt).ToString("F2", CultureInfo.InvariantCulture)
+            // F5-5: approach the nearest coin to 1.2 units and hold 1.0 s before touching it, so first
+            // contact is not an instantaneous reject on either product.  The AC1 window above is unchanged.
+            if (role == "B")
+            {
+                Vector2 approachTarget;
+                if (PickupSweepNearestCoin(player.CenterPosition, 12f, out approachTarget))
+                {
+                    Vector2 away = player.CenterPosition - approachTarget;
+                    if (away.sqrMagnitude < 0.0001f) away = Vector2.up;
+                    Vector2 stand = approachTarget + away.normalized * 1.2f;
+                    float approachEnd = Time.realtimeSinceStartup + 6f;
+                    while (Time.realtimeSinceStartup < approachEnd)
+                    {
+                        if (Vector2.Distance(player.CenterPosition, stand) <= 0.35f) break;
+                        player.ForceMoveToPoint(stand, 0f, 0.9f);
+                        PickupSweepSample(samples, "approach", startedAt, deathPosition);
+                        yield return new WaitForSeconds(PickupSweepSampleSeconds);
+                    }
+                    float holdEnd = Time.realtimeSinceStartup + 1f;
+                    while (Time.realtimeSinceStartup < holdEnd)
+                    {
+                        PickupSweepSample(samples, "hold", startedAt, deathPosition);
+                        yield return new WaitForSeconds(PickupSweepSampleSeconds);
+                    }
+                    events.WriteLine("approach\t" + (Time.realtimeSinceStartup - startedAt).ToString("F2", CultureInfo.InvariantCulture)
+                        + "\t" + role + "\tstand\t" + stand);
+                }
+            }
+            events.WriteLine("walk\t" + (Time.realtimeSinceStartup - startedAt).ToString(CultureInfo.InvariantCulture)
                 + "\t" + role + "\tbegin\tcoins=" + PickupSweepLiveCoins(deathPosition, 12f, null));
             // Collection: the client walks onto every coin it sees; the host stays put (negative control).
             float walkEnd = Time.realtimeSinceStartup + 30f;
@@ -376,11 +414,14 @@ public sealed partial class RealPlayProbe
             events.Close();
         }
 
-        // AC2/AC3 per-role facts.  Assertions are the same shape as the four-player currency template
-        // (wallet +N, no reject on the way, no survivor, income watermark) and are NOT weakened here.
+        // F5-1/F5-2/F5-3: per-role facts are written into THIS role's directory (same place as the
+        // samples) before any assertion, then judged without aborting, so RED still leaves complete files.
         int walletAfter = player.carriedConsumables.Currency;
         long rejectsAfter = PickupSweepField<long>("coinCollectRejects", rejectsBefore);
         long starvedAfter = PickupSweepField<long>("coinClaimStarved", starvedBefore);
+        long rejectDelta = rejectsAfter - rejectsBefore;
+        long starvedDelta = starvedAfter - starvedBefore;
+        int walletDelta = walletAfter - walletBefore;
         List<uint> aliveIds = new List<uint>();
         int survivors = PickupSweepLiveCoins(deathPosition, 8f, aliveIds);
         int preventResidual = PickupSweepPreventResidual(deathPosition, 8f);
@@ -388,46 +429,60 @@ public sealed partial class RealPlayProbe
         long cumulative = 0L;
         object ledger = PickupSweepField<object>("incomeLedger", null);
         if (ledger != null) cumulative = PickupSweepMember<long>(ledger, "TotalCommitted", 0L);
-        File.WriteAllText(Path.Combine(sweepRoot, "alive-" + role + ".txt"), string.Join(",", aliveIds.ConvertAll(delegate(uint id) { return id.ToString(CultureInfo.InvariantCulture); }).ToArray()));
-        File.WriteAllText(Path.Combine(sweepRoot, "result-" + role + ".tsv"), string.Join("\t", new string[]
+        byte slotNow = PickupSweepField<byte>("mySlot", 0);
+
+        string alivePath = Path.Combine(output, "alive-" + role + ".txt");
+        string resultPath = Path.Combine(output, "pickup-sweep-result-" + role + ".tsv");
+        File.WriteAllText(alivePath, string.Join(",", aliveIds.ConvertAll(delegate(uint id) { return id.ToString(CultureInfo.InvariantCulture); }).ToArray()));
+        File.WriteAllText(resultPath, string.Join("\t", new string[]
         {
-            "role\tslot\twalletBefore\twalletAfter\trejectsBefore\trejectsAfter\tstarvedBefore\tstarvedAfter\tsurvivors\tpreventResidual\tclaims\tincomeCommitted\tpieces\tpieceSum"
+            "role\tslot\twalletBefore\twalletAfter\twalletDelta\trejectsBefore\trejectsAfter\trejectDelta\tstarvedBefore\tstarvedAfter\tstarvedDelta\tsurvivors\tpreventResidual\tclaims\tincomeCommitted\tpieces\tpieceSum"
         }) + Environment.NewLine + string.Join("\t", new string[]
         {
-            role, PickupSweepField<byte>("mySlot", 0).ToString(CultureInfo.InvariantCulture),
+            role, slotNow.ToString(CultureInfo.InvariantCulture),
             walletBefore.ToString(CultureInfo.InvariantCulture), walletAfter.ToString(CultureInfo.InvariantCulture),
+            walletDelta.ToString(CultureInfo.InvariantCulture),
             rejectsBefore.ToString(CultureInfo.InvariantCulture), rejectsAfter.ToString(CultureInfo.InvariantCulture),
+            rejectDelta.ToString(CultureInfo.InvariantCulture),
             starvedBefore.ToString(CultureInfo.InvariantCulture), starvedAfter.ToString(CultureInfo.InvariantCulture),
+            starvedDelta.ToString(CultureInfo.InvariantCulture),
             survivors.ToString(CultureInfo.InvariantCulture),
             preventResidual.ToString(CultureInfo.InvariantCulture), claims.ToString(CultureInfo.InvariantCulture),
             cumulative.ToString(CultureInfo.InvariantCulture), pieces.ToString(CultureInfo.InvariantCulture),
             pieceSum.ToString(CultureInfo.InvariantCulture)
         }) + Environment.NewLine);
-        Log("PICKUP-SWEEP result role=" + role + " wallet=" + walletBefore + "->" + walletAfter
-            + " rejects=" + (rejectsAfter - rejectsBefore) + " survivors=" + survivors
+        Log("PICKUP-SWEEP result role=" + role + " slot=" + slotNow + " wallet=" + walletBefore + "->" + walletAfter
+            + " rejectDelta=" + rejectDelta + " starvedDelta=" + starvedDelta + " survivors=" + survivors
             + " prevent=" + preventResidual + " claims=" + claims + " committed=" + cumulative);
 
         yield return Barrier("pickup-sweep-collected");
         PickupSweepSample(samples, "final", startedAt, deathPosition);
         if (role == "B")
         {
-            string[] aliveA = File.ReadAllText(Path.Combine(sweepRoot, "alive-A.txt")).Trim().Length == 0
-                ? new string[0] : File.ReadAllText(Path.Combine(sweepRoot, "alive-A.txt")).Trim().Split(',');
-            string[] aliveB = File.ReadAllText(Path.Combine(sweepRoot, "alive-B.txt")).Trim().Length == 0
-                ? new string[0] : File.ReadAllText(Path.Combine(sweepRoot, "alive-B.txt")).Trim().Split(',');
-            Check(aliveA.Length == 0 && aliveB.Length == 0,
-                "both processes agree no coin survives the sweep (A=" + aliveA.Length + " B=" + aliveB.Length + ")");
+            int aliveA = 0;
+            // Path.Combine(a, b, c) is not in the Unity 3.5 mscorlib this probe compiles against.
+            string otherAlive = Path.Combine(Path.Combine(root, "A"), "alive-A.txt");
+            if (File.Exists(otherAlive))
+            {
+                string rawAlive = File.ReadAllText(otherAlive).Trim();
+                aliveA = rawAlive.Length == 0 ? 0 : rawAlive.Split(',').Length;
+            }
+            PickupSweepRecord(sweepFailures, aliveA == 0 && aliveIds.Count == 0,
+                "both processes agree no coin survives the sweep (A=" + aliveA + " B=" + aliveIds.Count + ")");
         }
-        Check(walletAfter - walletBefore == items,
-            "the " + role + " wallet gained exactly +" + items + " (delta=" + (walletAfter - walletBefore) + ")");
-        Check(rejectsAfter == rejectsBefore,
-            "no claim was rejected on the " + role + " side (rejects=" + (rejectsAfter - rejectsBefore) + ")");
-        Check(survivors == 0, "no coin piece survives on the " + role + " process (survivors=" + survivors + ")");
-        Check(preventResidual == 0, "no PreventPickup residual on the " + role + " process (residual=" + preventResidual + ")");
-        Check(claims == 0, "no open client claim is left on the " + role + " process (claims=" + claims + ")");
-        Check(starvedAfter == starvedBefore, "no claim starved on the " + role + " side (starved=" + (starvedAfter - starvedBefore) + ")");
+        PickupSweepRecord(sweepFailures, walletDelta == items,
+            "the " + role + " wallet gained exactly +" + items + " (delta=" + walletDelta + ")");
+        // F5-3: only a *new* refusal fails the sweep; the before/after/delta readings stay in the row.
+        PickupSweepRecord(sweepFailures, rejectDelta == 0,
+            "no claim was rejected on the " + role + " side (before=" + rejectsBefore + " after=" + rejectsAfter + " delta=" + rejectDelta + ")");
+        PickupSweepRecord(sweepFailures, survivors == 0, "no coin piece survives on the " + role + " process (survivors=" + survivors + ")");
+        PickupSweepRecord(sweepFailures, preventResidual == 0, "no PreventPickup residual on the " + role + " process (residual=" + preventResidual + ")");
+        PickupSweepRecord(sweepFailures, claims == 0, "no open client claim is left on the " + role + " process (claims=" + claims + ")");
+        PickupSweepRecord(sweepFailures, starvedDelta == 0,
+            "no claim starved on the " + role + " side (before=" + starvedBefore + " after=" + starvedAfter + " delta=" + starvedDelta + ")");
         if (role == "A")
-            Check(cumulative >= items, "the host income ledger holds the team income (cumulative=" + cumulative + ")");
+            PickupSweepRecord(sweepFailures, cumulative >= items, "the host income ledger holds the team income (cumulative=" + cumulative + ")");
+        Check(sweepFailures.Count == 0, "pickup sweep failed " + sweepFailures.Count + " check(s): " + string.Join(" | ", sweepFailures.ToArray()));
         Log("PICKUP-SWEEP PASS " + sweepCase + " role=" + role);
     }
 }
