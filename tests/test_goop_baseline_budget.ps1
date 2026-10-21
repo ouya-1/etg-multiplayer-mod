@@ -171,10 +171,43 @@ Check ($drainMatch.Success -and $drainMatch.Value.Contains(', false);')) 'drain-
 foreach ($token in @(':swk', ':swr', ':swm')) {
     Check ($text.Contains('"' + $token + '"')) ('describe-token-' + $token.TrimStart(':'))
 }
+# R3 (plan 4.4 / N9): A8 synchronous cut cost + A9 manager cache source assertions.
+$cut = [regex]::Match($text, '(?ms)^        private void SendGoopBaseline\(Peer peer, bool freshSnapshot\).*?^        \}')
+Check $cut.Success 'cut-found'
+if ($cut.Success) {
+    $body = $cut.Value
+    Check ($body.Contains('GoopBaselineCutManagerList()')) 'a9-manager-cache-used'
+    Check (-not $body.Contains('FindObjectsOfType')) 'a9-no-scene-enumeration-in-cut'
+    Check ($body.Contains('GoopNativeTryReadLight(map')) 'a8-light-read-with-held-map'
+    Check (-not $body.Contains('GoopNativeTryRead(')) 'a8-no-full-read'
+    Check (-not $body.Contains('GoopNativeCells(')) 'a8-no-per-cell-map-fetch'
+    Check ($body.Contains('GoopNativeLightToWire(')) 'a8-light-wire-projection'
+    Check (-not $body.Contains('CellsOfPart(')) 'a8-no-part-decode-after-encode'
+    Check ($body.Contains('goopBaselinePartCellCounts')) 'a8-encode-part-spans'
+    Check ($body.Contains('goopBaselineCutFresh++')) 'a8-cut-counter'
+    Check (-not ($body -match '\b(async|await)\b')) 'a8-no-async-state-machine'
+}
+$helper = [regex]::Match($text, '(?ms)^        private List<DeadlyDeadlyGoopManager> GoopBaselineCutManagerList\(\).*?^        \}')
+Check $helper.Success 'a9-cache-helper'
+if ($helper.Success) {
+    $cacheAt = $helper.Value.IndexOf('goopBaselineCutManagerFloor == myFloor')
+    $rebuildAt = $helper.Value.IndexOf('FindObjectsOfType')
+    Check ($cacheAt -ge 0 -and $rebuildAt -gt $cacheAt) 'a9-cache-check-before-rebuild'
+    Check ($helper.Value.Contains('goopBaselineCutManagerAllGoops == allGoops')) 'a9-population-key'
+}
+Check (([regex]::Matches($text, 'FindObjectsOfType<DeadlyDeadlyGoopManager>')).Count -eq 1) 'a9-single-discovery-site'
+Check ($text.Contains('goopBaselineRasterScratch') -and -not $text.Contains('new List<GoopCellRecord>(slots)')) 'a8-raster-buffer-reuse'
+Check ($text.Contains('goopBaselinePartCellCounts.Add')) 'a8-part-counts-recorded'
+Check (-not [regex]::IsMatch($text, '\.definitionName\s*=')) 'baseline-no-dead-definition-name'
+Check ([regex]::IsMatch($text, 'if \(GoopNativeRemoveCell\([^)]*\)\)\s*\{\s*removed\+\+;\s*goopBaselineSweepRemoves\+\+;')) 'sweep-counter-only-on-remove'
+Check ($text.Contains('":cf"') -and $text.Contains('":bm"')) 'cut-counters-present'
+$analyzer = Join-Path $root 'tests/analyze_goop_baseline_frames.py'
+Check (Test-Path -LiteralPath $analyzer) 'analyzer-present'
+Check ((Get-Content -Raw -LiteralPath $analyzer).Contains('--self-test')) 'analyzer-self-test'
 $protocol = [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerProtocol.cs'))
-Check ([regex]::IsMatch($protocol, 'Revision\s*=\s*136')) 'revision-136'
+Check ([regex]::IsMatch($protocol, 'Revision\s*=\s*137')) 'revision-137'
 
-$base = '07352da6085f5f985ca911d00b04144ed5557437'
+$base = '3ae14c9575d9c2c7fbc325113b221a588690d86f'
 $forbidden = @(
     'src/EtgMultiplayerGoopWire.cs',
     'src/EtgMultiplayerGoop.cs',

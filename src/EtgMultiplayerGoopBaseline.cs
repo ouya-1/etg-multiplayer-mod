@@ -315,6 +315,18 @@ namespace EtgMultiplayer
         private long goopBaselineSweepRemoves;
         private long goopBaselineSweepMapPeak;
 
+        // R3 (plan §4.4): in-handler cut-path caches.  The manager list is discovered once per
+        // floor / AllGoops.Count; the raster and encoded-part bookkeeping are reused across
+        // chunks, so a cut no longer allocates a full 16x16-layer array per chunk or decodes
+        // every part back before hashing it.
+        private List<DeadlyDeadlyGoopManager> goopBaselineCutManagers;
+        private int goopBaselineCutManagerFloor = -1;
+        private int goopBaselineCutManagerAllGoops = -1;
+        private readonly List<IntVector2> goopBaselineCutKeys = new List<IntVector2>();
+        private static readonly List<GoopCellRecord> goopBaselineRasterScratch = new List<GoopCellRecord>();
+        private static readonly List<ushort> goopBaselineRasterDefinitions = new List<ushort>();
+        private static readonly List<int> goopBaselinePartCellCounts = new List<int>();
+
         // R1 (plan §6.2): pure budget/expiry/integrity math, extracted verbatim by
         // tests/test_goop_baseline_budget.ps1.  No Unity or product types are referenced here so
         // the offline test compiles the same source without the game.
@@ -450,9 +462,7 @@ namespace EtgMultiplayer
             // before the new transfer declares its own - otherwise the bytes still holding the
             // window would be exactly the dead ones.  A peer whose previous transfer is merely
             // unconfirmed is refused instead, and keeps it until its receipt or the retire window.
-            List<DeadlyDeadlyGoopManager> managers = new List<DeadlyDeadlyGoopManager>();
-            foreach (DeadlyDeadlyGoopManager manager in UnityEngine.Object.FindObjectsOfType<DeadlyDeadlyGoopManager>())
-                if (manager != null && manager.goopDefinition != null) managers.Add(manager);
+            List<DeadlyDeadlyGoopManager> managers = GoopBaselineCutManagerList();
 
             // One spatial chunk may contain several definition layers at the same position.
             Dictionary<long, GoopBaselineChunk> chunks = new Dictionary<long, GoopBaselineChunk>();
@@ -463,16 +473,20 @@ namespace EtgMultiplayer
             for (int m = 0; m < managers.Count; m++)
             {
                 DeadlyDeadlyGoopManager manager = managers[m];
+                // R3: index/fingerprint is resolved once per manager by GoopDefinitionIndexFor,
+                // the native map is taken once per manager, and the cut no longer refetches it
+                // per cell (the light read takes the held map).
                 ushort definitionIndex = GoopDefinitionIndexFor(manager.goopDefinition);
                 System.Collections.IDictionary map = GoopNativeCellMap(manager);
                 if (map == null) continue;
-                List<IntVector2> keys = new List<IntVector2>();
+                List<IntVector2> keys = goopBaselineCutKeys;
+                keys.Clear();
                 foreach (object key in map.Keys) keys.Add((IntVector2)key);
                 for (int k = 0; k < keys.Count; k++)
                 {
                     IntVector2 cell = keys[k];
-                    GoopNativeCell record;
-                    if (!GoopNativeTryRead(manager, cell, out record)) continue;
+                    GoopNativeLightCell record;
+                    if (!GoopNativeTryReadLight(map, cell, out record)) continue;
                     int roomId = GoopBaselineRoomId(cell);
                     int chunkX = cell.x >> 4, chunkY = cell.y >> 4;
                     long key2 = GoopBaselineChunkKey(roomId, chunkX, chunkY);
@@ -489,7 +503,7 @@ namespace EtgMultiplayer
                         chunks[key2] = chunk;
                         chunkManager[key2] = manager;
                     }
-                    cells.Add(GoopNativeToWire(record, definitionIndex));
+                    cells.Add(GoopNativeLightToWire(record, definitionIndex));
                     chunkPositions[key2].Add(cell);
                     totalCells++;
                     if (totalCells > GoopBaselineMaxCells)
@@ -517,6 +531,7 @@ namespace EtgMultiplayer
             List<byte[]> chunkDatagrams = new List<byte[]>();
             int totalEncoded = 0;
             int totalDecoded = 0;
+            List<GoopCellRecord> partCells = new List<GoopCellRecord>();
             for (int c = 0; c < order.Count; c++)
             {
                 GoopBaselineChunk chunk = chunks[order[c]];
@@ -528,6 +543,10 @@ namespace EtgMultiplayer
                 int encodedBytes;
                 List<byte[]> parts = EncodeCellParts(raster, out encodedBytes);
                 totalEncoded += encodedBytes;
+                // R3 (plan §4.4 ④): the encode pass recorded each part's raster cell span; the
+                // hash and the datagram count now read that slice instead of decoding the
+                // payload back through CellsOfPart.
+                int partOffset = 0;
                 totalDecoded += raster.Count;
                 if (totalDecoded > GoopWire.MaxDecodedCellsPerChunk * 64)
                 {
@@ -546,7 +565,13 @@ namespace EtgMultiplayer
                 {
                     hash.partIndex = (ushort)p;
                     hash.partCount = (ushort)parts.Count;
-                    List<GoopCellRecord> partCells = CellsOfPart(parts[p]);
+                    int partCount = goopBaselinePartCellCounts[p];
+                    if (partCount < 0 || partOffset + partCount > raster.Count)
+                        partCount = raster.Count - partOffset;
+                    if (partCount < 0) partCount = 0;
+                    partCells.Clear();
+                    for (int i = 0; i < partCount; i++) partCells.Add(raster[partOffset + i]);
+                    partOffset += partCount;
                     hash.payloadHash = GoopWire.HashCells(partCells);
                     hashes.Add(hash);
                     // R6-P12: each part datagram declares ITS OWN decoded cell count.
@@ -627,6 +652,23 @@ namespace EtgMultiplayer
             return goopLens.cells.GetValue(manager) as System.Collections.IDictionary;
         }
 
+        // R3 (plan §4.4 ①): a cache hit does zero scene enumeration; a floor change or a change
+        // in the native goop population count rebuilds exactly one list.
+        private List<DeadlyDeadlyGoopManager> GoopBaselineCutManagerList()
+        {
+            int allGoops = StaticReferenceManager.AllGoops == null ? 0 : StaticReferenceManager.AllGoops.Count;
+            if (goopBaselineCutManagers != null && goopBaselineCutManagerFloor == myFloor
+                && goopBaselineCutManagerAllGoops == allGoops)
+                return goopBaselineCutManagers;
+            goopBaselineCutManagerFloor = myFloor;
+            goopBaselineCutManagerAllGoops = allGoops;
+            List<DeadlyDeadlyGoopManager> managers = new List<DeadlyDeadlyGoopManager>();
+            foreach (DeadlyDeadlyGoopManager manager in UnityEngine.Object.FindObjectsOfType<DeadlyDeadlyGoopManager>())
+                if (manager != null && manager.goopDefinition != null) managers.Add(manager);
+            goopBaselineCutManagers = managers;
+            return managers;
+        }
+
         private int GoopBaselineRoomId(IntVector2 cell)
         {
             GameManager gm = GameManager.Instance;
@@ -663,12 +705,16 @@ namespace EtgMultiplayer
             List<GoopCellRecord> cells, List<IntVector2> positions, out int occupied)
         {
             int side = GoopBaselineChunkCells;
-            List<ushort> definitions = new List<ushort>();
+            // R3 (plan §4.4 ⑤): both buffers are reused across chunks; the raster is consumed
+            // by EncodeCellParts before the next chunk starts, so the same list is safe.
+            List<ushort> definitions = goopBaselineRasterDefinitions;
+            definitions.Clear();
             for (int i = 0; i < cells.Count; i++)
                 if (!definitions.Contains(cells[i].definitionIndex)) definitions.Add(cells[i].definitionIndex);
             definitions.Sort();
             int slots = side * side * Math.Max(1, definitions.Count);
-            List<GoopCellRecord> raster = new List<GoopCellRecord>(slots);
+            List<GoopCellRecord> raster = goopBaselineRasterScratch;
+            raster.Clear();
             for (int i = 0; i < slots; i++)
             {
                 GoopCellRecord empty = new GoopCellRecord();
@@ -693,6 +739,9 @@ namespace EtgMultiplayer
             List<byte[]> parts = new List<byte[]>();
             List<byte> current = new List<byte>();
             totalEncoded = 0;
+            // R3: the parallel cell counts let the cut hash the raster slices it just encoded.
+            goopBaselinePartCellCounts.Clear();
+            int currentCells = 0;
             int index = 0;
             while (index < cells.Count)
             {
@@ -702,13 +751,20 @@ namespace EtgMultiplayer
                 if (current.Count > 0 && current.Count + encoded.Length > GoopBaselinePartPayload)
                 {
                     parts.Add(current.ToArray());
+                    goopBaselinePartCellCounts.Add(currentCells);
                     current.Clear();
+                    currentCells = 0;
                 }
                 current.AddRange(encoded);
+                currentCells += run;
                 totalEncoded += encoded.Length;
                 index += run;
             }
-            if (current.Count > 0) parts.Add(current.ToArray());
+            if (current.Count > 0)
+            {
+                parts.Add(current.ToArray());
+                goopBaselinePartCellCounts.Add(currentCells);
+            }
             return parts;
         }
 
@@ -1998,8 +2054,11 @@ namespace EtgMultiplayer
                     goopBaselineSweepKeyIndex++;
                     examined++;
                     if (claimed.ContainsKey(cell)) continue;
-                    if (GoopNativeRemoveCell(goopBaselineSweepCurrent, cell)) removed++;
-                    goopBaselineSweepRemoves++;
+                    if (GoopNativeRemoveCell(goopBaselineSweepCurrent, cell))
+                    {
+                        removed++;
+                        goopBaselineSweepRemoves++;
+                    }
                 }
                 if (goopBaselineSweepKeyIndex >= goopBaselineSweepKeyList.Count)
                     goopBaselineSweepKeyList = null;

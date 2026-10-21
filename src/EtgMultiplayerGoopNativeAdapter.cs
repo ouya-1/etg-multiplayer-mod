@@ -285,8 +285,16 @@ namespace EtgMultiplayer
         {
             record = new GoopNativeLightCell();
             if (goopLens == null || !goopLens.supported || manager == null) return false;
-            System.Collections.IDictionary cells = GoopNativeCells(manager);
-            if (cells == null) return false;
+            return GoopNativeTryReadLight(GoopNativeCells(manager), cell, out record);
+        }
+
+        // R3 (plan §4.4 ③): the cut already holds the manager's map for the whole batch, so the
+        // per-cell light read takes it instead of fetching the field again on every cell.
+        private bool GoopNativeTryReadLight(System.Collections.IDictionary cells, IntVector2 cell,
+            out GoopNativeLightCell record)
+        {
+            record = new GoopNativeLightCell();
+            if (goopLens == null || !goopLens.supported || cells == null) return false;
             object data = cells[cell];
             if (data == null) return false;
             record.occupied = true;
@@ -307,6 +315,31 @@ namespace EtgMultiplayer
             record.unfrozeLastFrame = (bool)goopLens.unfroze.GetValue(data);
             goopNativeReads++;
             return true;
+        }
+
+        // R3 (plan §4.4 ③): the projection of a light-read cell; same wire fields and same
+        // quantization as GoopNativeToWire, fed by the 15-field read instead of the full 27.
+        private GoopCellRecord GoopNativeLightToWire(GoopNativeLightCell cell, ushort definitionIndex)
+        {
+            GoopCellRecord wire = new GoopCellRecord();
+            wire.definitionIndex = (byte)(definitionIndex > 255 ? 255 : definitionIndex);
+            byte flags = 0;
+            if (cell.isOnFire) flags |= GoopCellFlags.OnFire;
+            if (cell.isElectrified) flags |= GoopCellFlags.Electrified;
+            if (cell.isFrozen) flags |= GoopCellFlags.Frozen;
+            if (cell.eternal) flags |= GoopCellFlags.Eternal;
+            if (cell.selfIgnites) flags |= GoopCellFlags.SelfIgnites;
+            if (cell.hasFireIntro) flags |= GoopCellFlags.HasFireIntro;
+            if (cell.lifespanOverridden) flags |= GoopCellFlags.LifespanOverridden;
+            wire.stateFlags = flags;
+            wire.strength = 255;
+            wire.remainingLife = QuantizeSeconds(cell.remainingLifespan);
+            wire.fireTimer = QuantizeSeconds(cell.remainingFireTimer);
+            wire.electrifiedTime = QuantizeSeconds(cell.remainingElectrifiedTime);
+            wire.freezeTimer = QuantizeSeconds(cell.remainingFreezeTimer);
+            wire.sourceId = cell.sourceId;
+            wire.frameGooped = cell.frameGooped;
+            return wire;
         }
 
         // The wire projection of a native cell: quantized timers so two roles can

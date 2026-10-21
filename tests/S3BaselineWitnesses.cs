@@ -1098,6 +1098,46 @@ namespace EtgMultiplayer
             return deferred && swept;
         }
 
+        internal static bool CutCacheContract()
+        {
+            EtgMultiplayerPlugin p = Client(true);
+            p.hosting = true;
+            p.IsClient = false;
+            p.nextGoopOpId = 43;
+            DeadlyDeadlyGoopManager first = DeadlyDeadlyGoopManager.Managers[p.goopDefinitions[0]];
+            first.Cells[new IntVector2(0, 0)] = new GoopNativeCell { occupied = true, remainingLifespan = 10 };
+            int find0 = UnityEngine.Object.FindObjectsOfTypeCalls;
+            int map0 = p.goopCutMapCalls, index0 = p.goopCutIndexCalls;
+            p.SendGoopBaseline(null, true);
+            int findFirst = UnityEngine.Object.FindObjectsOfTypeCalls - find0;
+            int mapFirst = p.goopCutMapCalls - map0;
+            int indexFirst = p.goopCutIndexCalls - index0;
+            int lightFirst = p.goopCutLightReadCalls;
+            Time.unscaledTime += 30f;
+            p.SendGoopBaseline(null, true);
+            int findSecond = UnityEngine.Object.FindObjectsOfTypeCalls - find0 - findFirst;
+            int mapSecond = p.goopCutMapCalls - map0 - mapFirst;
+            int indexSecond = p.goopCutIndexCalls - index0 - indexFirst;
+            int lightSecond = p.goopCutLightReadCalls - lightFirst;
+            // A9: the second cut reuses the cached manager list (0 scene enumerations) and still
+            // resolves map/index once per manager; A8: every cell is read through the light API.
+            bool cachedHit = findFirst == 1 && findSecond == 0
+                && mapFirst >= 1 && mapSecond == mapFirst
+                && indexFirst >= 1 && indexSecond == indexFirst
+                && lightFirst > 0 && lightSecond == lightFirst
+                && p.goopBaselineCutFresh >= 2;
+            StaticReferenceManager.AllGoops.Add(null);
+            Time.unscaledTime += 30f;
+            p.SendGoopBaseline(null, true);
+            int findThird = UnityEngine.Object.FindObjectsOfTypeCalls - find0 - findFirst - findSecond;
+            bool rebuilt = findThird == 1;
+            Console.WriteLine("A8_cut_cache find={0}/{1}/{2} map={3}/{4} index={5}/{6} light={7}/{8} cuts={9} contract={10}",
+                findFirst, findSecond, findThird, mapFirst, mapSecond, indexFirst, indexSecond,
+                lightFirst, lightSecond, p.goopBaselineCutFresh, (cachedHit && rebuilt) ? "PASS" : "FAIL");
+            return cachedHit && rebuilt;
+        }
+
+
         internal static bool SweepBudgetContract(bool hard)
         {
             EtgMultiplayerPlugin p = Client(true);
@@ -1221,6 +1261,8 @@ namespace EtgMultiplayer
             Run("R2_sweep", true, delegate { return EtgMultiplayerPlugin.SweepContract(); });
             Run("R2_sweep_budget_soft", true, delegate { return EtgMultiplayerPlugin.SweepBudgetContract(false); });
             Run("R2_sweep_budget_hard", true, delegate { return EtgMultiplayerPlugin.SweepBudgetContract(true); });
+            // R3 (plan 4.4/A8/A9): cut manager cache + light-read contract.
+            Run("R3_cut_cache", true, delegate { return EtgMultiplayerPlugin.CutCacheContract(); });
 #endif
             Console.WriteLine("WITNESSES mode={0} checks={1} harnessMismatches={2}; contract FAIL denotes a defect",
                 postfixMode ? "postfix" : "prefix", checks, mismatches);

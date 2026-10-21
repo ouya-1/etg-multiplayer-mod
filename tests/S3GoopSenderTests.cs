@@ -6,8 +6,11 @@ namespace UnityEngine
 {
     internal static class Object
     {
+        // R3 (plan 4.4/A9): the cut's manager cache must hit without enumerating the scene.
+        internal static int FindObjectsOfTypeCalls;
         internal static T[] FindObjectsOfType<T>()
         {
+            FindObjectsOfTypeCalls++;
             List<T> result = new List<T>();
             foreach (EtgMultiplayer.DeadlyDeadlyGoopManager manager in
                 EtgMultiplayer.DeadlyDeadlyGoopManager.Managers.Values)
@@ -42,11 +45,80 @@ namespace EtgMultiplayer
             openedSnapshot.AddRange(data);
             return 1;
         }
-        private static IDictionary GoopNativeCellMap(DeadlyDeadlyGoopManager manager)
-        { return manager.Cells; }
+        // R3 (plan 4.4): boundary counters for A8/A9 - the light read is used once per cell,
+        // while the map and the definition index are resolved once per manager per cut.
+        private int goopCutIndexCalls, goopCutMapCalls, goopCutLightReadCalls;
+        private IDictionary GoopNativeCellMap(DeadlyDeadlyGoopManager manager)
+        { goopCutMapCalls++; return manager.Cells; }
         private ushort GoopDefinitionIndexFor(GoopDefinition definition)
-        { return (ushort)goopDefinitions.IndexOf(definition); }
+        { goopCutIndexCalls++; return (ushort)goopDefinitions.IndexOf(definition); }
         private ulong GoopDefinitionTableFingerprint() { return 1; }
+        private struct GoopNativeLightCell
+        {
+            public bool occupied;
+            public bool isOnFire;
+            public bool isElectrified;
+            public bool isFrozen;
+            public bool eternal;
+            public bool selfIgnites;
+            public bool hasFireIntro;
+            public bool lifespanOverridden;
+            public float remainingLifespan;
+            public float remainingFireTimer;
+            public float remainingElectrifiedTime;
+            public float remainingFreezeTimer;
+            public int sourceId;
+            public uint frameGooped;
+            public int hasBeenFrozen;
+            public bool unfrozeLastFrame;
+        }
+        private bool GoopNativeTryReadLight(IDictionary map, IntVector2 cell, out GoopNativeLightCell record)
+        {
+            record = new GoopNativeLightCell();
+            object data = map != null ? map[cell] : null;
+            if (data == null) return false;
+            GoopNativeCell full = (GoopNativeCell)data;
+            goopCutLightReadCalls++;
+            record.occupied = true;
+            record.isOnFire = full.isOnFire;
+            record.isElectrified = full.isElectrified;
+            record.isFrozen = full.isFrozen;
+            record.eternal = full.eternal;
+            record.selfIgnites = full.selfIgnites;
+            record.hasFireIntro = full.hasFireIntro;
+            record.lifespanOverridden = full.lifespanOverridden;
+            record.remainingLifespan = full.remainingLifespan;
+            record.remainingFireTimer = full.remainingFireTimer;
+            record.remainingElectrifiedTime = full.remainingElectrifiedTime;
+            record.remainingFreezeTimer = full.remainingFreezeTimer;
+            record.sourceId = full.sourceId;
+            record.frameGooped = full.frameGooped;
+            record.hasBeenFrozen = full.hasBeenFrozen;
+            record.unfrozeLastFrame = full.unfrozeLastFrame;
+            return true;
+        }
+        private GoopCellRecord GoopNativeLightToWire(GoopNativeLightCell cell, ushort definitionIndex)
+        {
+            GoopCellRecord wire = new GoopCellRecord();
+            wire.definitionIndex = (byte)(definitionIndex > 255 ? 255 : definitionIndex);
+            byte flags = 0;
+            if (cell.isOnFire) flags |= GoopCellFlags.OnFire;
+            if (cell.isElectrified) flags |= GoopCellFlags.Electrified;
+            if (cell.isFrozen) flags |= GoopCellFlags.Frozen;
+            if (cell.eternal) flags |= GoopCellFlags.Eternal;
+            if (cell.selfIgnites) flags |= GoopCellFlags.SelfIgnites;
+            if (cell.hasFireIntro) flags |= GoopCellFlags.HasFireIntro;
+            if (cell.lifespanOverridden) flags |= GoopCellFlags.LifespanOverridden;
+            wire.stateFlags = flags;
+            wire.strength = 255;
+            wire.remainingLife = QuantizeSeconds(cell.remainingLifespan);
+            wire.fireTimer = QuantizeSeconds(cell.remainingFireTimer);
+            wire.electrifiedTime = QuantizeSeconds(cell.remainingElectrifiedTime);
+            wire.freezeTimer = QuantizeSeconds(cell.remainingFreezeTimer);
+            wire.sourceId = cell.sourceId;
+            wire.frameGooped = cell.frameGooped;
+            return wire;
+        }
 
         internal static bool SenderContract(int scenario)
         {
@@ -127,5 +199,11 @@ namespace EtgMultiplayer
                 && target.Cells.Contains(new IntVector2(0, 0))
                 && target.Cells.Contains(new IntVector2(16, 0));
         }
+    }
+
+    // R3 (plan 4.4): the native goop population counter the cut's manager cache keys on.
+    internal static class StaticReferenceManager
+    {
+        internal static readonly List<DeadlyDeadlyGoopManager> AllGoops = new List<DeadlyDeadlyGoopManager>();
     }
 }

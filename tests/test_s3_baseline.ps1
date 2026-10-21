@@ -200,6 +200,8 @@ $postFixMethods = @(
     @{ label = 'GoopBaselineLogInstallSamples';     text = $baseline; name = 'GoopBaselineLogInstallSamples' },
     # R2 (plan 3.2): budgeted Sweep stage (replaces the adapter's per-batch extras scan).
     @{ label = 'GoopBaselineSweepStep';             text = $baseline; name = 'GoopBaselineSweepStep' },
+    # R3 (plan 4.4): cut-path manager cache (A9 counts cache-hit enumeration).
+    @{ label = 'GoopBaselineCutManagerList';        text = $baseline; name = 'GoopBaselineCutManagerList' },
     @{ label = 'GoopBaselineSweepComplete';         text = $baseline; name = 'GoopBaselineSweepComplete' }
 )
 
