@@ -293,6 +293,9 @@ namespace EtgMultiplayer
         private long goopBaselineClaimMaxTicks;
         private long goopBaselineAcceptedExpiredTotal;
         private float goopBaselineExpiryWindowMax;
+        // F1 (minilead R1-fix): the Applied line reports this claim's own peak install frame,
+        // not the run's cumulative peak (:ms keeps the cumulative semantics).
+        private float goopBaselineClaimPeakMs;
         private long goopBaselineCutFresh;
         private float goopBaselineCutPeakMs;
 
@@ -1534,6 +1537,7 @@ namespace EtgMultiplayer
             GoopBaselineRecordInstallSample(elapsedMs, Time.frameCount, (int)goopBaselineTickBatches,
                 goopBaselineTickDrainCells, 0, gcDelta);
             if (elapsedMs > goopBaselinePeakChunkMs) goopBaselinePeakChunkMs = elapsedMs;
+            if (elapsedMs > goopBaselineClaimPeakMs) goopBaselineClaimPeakMs = elapsedMs;
             goopBaselineLastChunkMs = elapsedMs;
             goopBaselineInstalls++;
             if (goopBaselineClaimTicks > goopBaselineClaimMaxTicks)
@@ -1579,6 +1583,7 @@ namespace EtgMultiplayer
             goopBaselineClaimTicks = 0;
             goopBaselineClaimFirstWriteAt = 0f;
             goopBaselineClaimLastWriteAt = 0f;
+            goopBaselineClaimPeakMs = 0f;
             goopBaselineClaimRefused = false;
             goopBaselineClaimManagerMissing = false;
             goopBaselineClaimHolesLogged = 0;
@@ -2053,10 +2058,15 @@ namespace EtgMultiplayer
             goopRepairStalls = 0;
             goopBaselineAcceptedExpiredTotal += goopBaselineClaimAcceptedExpired;
             GoopBaselineLogInstallSamples();
-            LogBoth("Goop baseline " + clientGoopBaselineId + " applied: " + goopBaselineInstalledCells
-                + " cells, " + goopBaselinePeakChunkMs.ToString("F1") + "ms peak install frame, accepted-expired="
-                + goopBaselineClaimAcceptedExpired + " ticks=" + goopBaselineClaimTicks
-                + " window=" + writeWindow.ToString("F3") + "s");
+            // F1 (minilead R1-fix): "cells" is THIS claim's cell count (the old cumulative
+            // counter is kept as cum=), and peak= is this claim's peak install frame.  The
+            // ticket already had one misread of the cumulative as a single snapshot (7257).
+            LogBoth("Goop baseline " + clientGoopBaselineId + " applied: cells=" + goopBaselineClaimWanted
+                + " accepted-expired=" + goopBaselineClaimAcceptedExpired
+                + " ticks=" + goopBaselineClaimTicks
+                + " peak=" + goopBaselineClaimPeakMs.ToString("F1") + "ms"
+                + " window=" + writeWindow.ToString("F3") + "s"
+                + " cum=" + goopBaselineInstalledCells);
             // S3-01/S3-03: only now, with the snapshot installed *and* reported, is it
             // "already verified" on this end.  Until this point a repeated Begin is
             // processed again (that is how a re-sent snapshot completes an install that
@@ -2112,10 +2122,12 @@ namespace EtgMultiplayer
                 if (sample > 50f) over50++;
                 if (sample > 100f) over100++;
             }
-            int p95Index = (int)(count * 0.95f);
-            if (p95Index >= count) p95Index = count - 1;
-            int p99Index = (int)(count * 0.99f);
-            if (p99Index >= count) p99Index = count - 1;
+            // F2 (minilead R1-fix): nearest-rank quantiles, ceil(q*n)-1, instead of a floor
+            // index that biases p95/p99 downward on small sample counts.
+            int p95Index = (int)Math.Ceiling(count * 0.95f) - 1;
+            if (p95Index < 0) p95Index = 0;
+            int p99Index = (int)Math.Ceiling(count * 0.99f) - 1;
+            if (p99Index < 0) p99Index = 0;
             LogBoth("Goop baseline " + clientGoopBaselineId + " install frames: n=" + count
                 + " p50=" + goopInstallSampleSort[count / 2].ToString("F2")
                 + " p95=" + goopInstallSampleSort[p95Index].ToString("F2")
