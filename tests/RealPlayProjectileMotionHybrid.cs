@@ -39,10 +39,16 @@ public sealed partial class RealPlayProbe
     private HybridRow[] hybridRows;
     private int hybridCount, hybridStopAt;
     private bool hybridInstalled, hybridStopped, hybridExportComplete;
-    private string hybridStopReason, hybridError;
+    private string hybridStopReason, hybridError, hybridObserverError;
     private float hybridStart = -1f, hybridLastStatusAt;
     private StreamWriter hybridWriter;
     private string hybridCsvPath;
+    // #259 (D2/D4): the export no longer depends on a single 100k-row threshold or on ProcessExit.
+    // Rows are flushed at a bounded size/time and the close path publishes terminal status first.
+    private const int HybridFlushRows = 5000;
+    private float hybridLastFlushAt;
+    private long hybridRowsWritten;
+    private readonly long[] hybridChannelRows = new long[3];
     private readonly Dictionary<Type, Dictionary<string, FieldInfo>> hybridFields =
         new Dictionary<Type, Dictionary<string, FieldInfo>>();
     private readonly StringBuilder hybridLine = new StringBuilder(512);
@@ -57,6 +63,8 @@ public sealed partial class RealPlayProbe
             hybridCsvPath = Path.Combine(output, "hybrid-source-clock.csv");
             hybridWriter = new StreamWriter(hybridCsvPath, false, new UTF8Encoding(false), 65536);
             hybridWriter.WriteLine(String.Join(",", HybridColumns));
+            hybridWriter.Flush();
+            hybridLastFlushAt = Time.unscaledTime;
             foreach (string name in new string[] { "TickProjectileSync", "HandleProjectileSnapshot",
                 "TickTeammateShots", "HandlePlayerShots" })
             {
@@ -70,6 +78,9 @@ public sealed partial class RealPlayProbe
             if (packet != null)
                 observation.Patch(packet, postfix: new HarmonyMethod(typeof(RealPlayProbe), "HybridPlayerPacket"));
             hybridInstalled = true;
+            // N1 (#259): the install receipt is written after the flag is set, so a successful install
+            // really reports installed:true; the catch branch below still reports installed:false.
+            WriteHybridStatus("installed", false, null);
             AppDomain.CurrentDomain.ProcessExit += delegate { CloseHybridTrace("process-exit"); };
             Log("HYBRID-SOURCE-CLOCK enabled rows=" + HybridMaximumRows + " states-per-stage="
                 + HybridMaximumStates + " seconds=" + HybridMaximumSeconds + " csv=" + hybridCsvPath);
@@ -78,6 +89,14 @@ public sealed partial class RealPlayProbe
         {
             hybridError = error.ToString();
             hybridStopped = true;
+            try
+            {
+                if (hybridWriter != null) { hybridWriter.Flush(); hybridWriter.Dispose(); hybridWriter = null; }
+            }
+            catch (Exception) { }
+            try { File.WriteAllText(Path.Combine(output, "hybrid-source-clock-error.txt"), hybridError); }
+            catch (Exception) { }
+            WriteHybridStatus("install-failed", false, hybridError);
             Log("HYBRID-SOURCE-CLOCK FAILED " + error);
         }
     }
@@ -142,8 +161,19 @@ public sealed partial class RealPlayProbe
     private void HybridFailure(Exception error)
     {
         hybridError = error.ToString();
-        hybridStopped = true;
+        hybridObserverError = hybridError;
         Log("HYBRID-SOURCE-CLOCK FAILED " + error);
+        // N2 (#259): the observer failure is observable on disk even though the close path then
+        // publishes closed:true. Both an error file (reason + time) and a status field carry it.
+        try
+        {
+            File.WriteAllText(Path.Combine(output, "hybrid-source-clock-error.txt"),
+                "reason=observer-error" + Environment.NewLine
+                + "utc=" + DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) + Environment.NewLine
+                + hybridError);
+        }
+        catch (Exception) { }
+        WriteHybridStatus("observer-error", false, hybridError);
         CloseHybridTrace("observer-error");
     }
 
@@ -260,8 +290,11 @@ public sealed partial class RealPlayProbe
 
     private void HybridMaybeFlush()
     {
-        if (hybridWriter == null || hybridCount < (hybridRows.Length / 2)) return;
+        if (hybridWriter == null) return;
+        if (hybridCount < HybridFlushRows && (hybridStart < 0f || Time.unscaledTime - hybridLastFlushAt < 1f)) return;
+        hybridLastFlushAt = Time.unscaledTime;
         WriteHybridRows();
+        hybridWriter.Flush();
     }
 
     private void WriteHybridRows()
@@ -282,7 +315,9 @@ public sealed partial class RealPlayProbe
             HybridAdd(row.netGap); HybridAdd(row.sourceStall); HybridAdd(row.sourceReverse);
             HybridAdd(row.coalesced); HybridAdd(row.clockAnomaly);
             hybridWriter.WriteLine(hybridLine.ToString());
+            if (row.channel >= 0 && row.channel < hybridChannelRows.Length) hybridChannelRows[row.channel]++;
         }
+        hybridRowsWritten += hybridCount;
         hybridCount = 0;
     }
 
@@ -308,14 +343,81 @@ public sealed partial class RealPlayProbe
             hybridWriter.Dispose();
             hybridWriter = null;
             hybridExportComplete = true;
-            File.WriteAllText(Path.Combine(output, "hybrid-source-clock-status.json"),
-                "{\"rows\":" + hybridCount + ",\"stop\":\"" + reason + "\",\"csv\":\"hybrid-source-clock.csv\"}");
-            Log("HYBRID-SOURCE-CLOCK closed " + reason + " csv=" + hybridCsvPath);
+            string finalReason = hybridRowsWritten == 0 ? "no-rows" : reason;
+            WriteHybridStatus(finalReason, true, hybridError);
+            Log("HYBRID-SOURCE-CLOCK closed " + finalReason + " rows=" + hybridRowsWritten + " csv=" + hybridCsvPath);
         }
         catch (Exception error)
         {
             hybridError = error.ToString();
+            WriteHybridStatus("close-failed", false, hybridError);
+            try { File.WriteAllText(Path.Combine(output, "hybrid-source-clock-close-error.txt"), hybridError); }
+            catch (Exception) { }
             Log("HYBRID-SOURCE-CLOCK close failure " + error);
         }
+    }
+
+    // #259 (D1/D4/D5): one status receipt for install, heartbeat-free progress and the terminal close.
+    // It is written with plain file IO so it survives a writer/close interruption, and the map self
+    // check records what the product's own channels looked like when the trace was installed.
+    private void WriteHybridStatus(string closeReason, bool closed, string error)
+    {
+        if (output == null) return;
+        try
+        {
+            StringBuilder json = new StringBuilder(640);
+            json.Append("{\"enabled\":true");
+            json.Append(",\"role\":\"").Append(role).Append('"');
+            json.Append(",\"installed\":").Append(hybridInstalled ? "true" : "false");
+            json.Append(",\"csv\":\"hybrid-source-clock.csv\"");
+            json.Append(",\"rows\":").Append(hybridRowsWritten);
+            json.Append(",\"pendingRows\":").Append(hybridCount);
+            json.Append(",\"closed\":").Append(closed ? "true" : "false");
+            json.Append(",\"closeReason\":\"").Append(closeReason == null ? "" : closeReason).Append('"');
+            if (!string.IsNullOrEmpty(error))
+                json.Append(",\"error\":\"").Append(HybridJsonEscape(error)).Append('"');
+            if (!string.IsNullOrEmpty(hybridObserverError))
+                json.Append(",\"observerError\":\"").Append(HybridJsonEscape(hybridObserverError)).Append('"');
+            json.Append(",\"channels\":{\"world\":").Append(hybridChannelRows[HybridChannelWorld])
+                .Append(",\"local\":").Append(hybridChannelRows[HybridChannelLocal])
+                .Append(",\"teammate\":").Append(hybridChannelRows[HybridChannelTeammate]).Append('}');
+            json.Append(",\"errColumns\":\"not-implemented\"");
+            json.Append(",\"maps\":").Append(HybridMapsJson());
+            json.Append(",\"writtenAtSeconds\":").Append(Time.realtimeSinceStartup.ToString("F3", CultureInfo.InvariantCulture));
+            json.Append('}');
+            File.WriteAllText(Path.Combine(output, "hybrid-source-clock-status.json"), json.ToString());
+        }
+        catch (Exception) { }
+    }
+
+    private static string HybridJsonEscape(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return "";
+        return text.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n");
+    }
+
+    private string HybridMapsJson()
+    {
+        StringBuilder maps = new StringBuilder(320);
+        maps.Append('{');
+        bool first = true;
+        foreach (string name in new string[] { "hostProjectiles", "remoteProjectiles", "teammateShots" })
+        {
+            if (!first) maps.Append(',');
+            first = false;
+            maps.Append('"').Append(name).Append("\":{");
+            try
+            {
+                FieldInfo channelField = AccessTools.Field(typeof(EtgMultiplayerPlugin), name);
+                maps.Append("\"type\":\"").Append(channelField == null ? "" : channelField.FieldType.Name).Append('"');
+                object plugin = EtgMultiplayerPlugin.Instance;
+                IDictionary channel = plugin == null ? null : HybridValue(plugin, name) as IDictionary;
+                maps.Append(",\"entries\":").Append(channel == null ? -1 : channel.Count);
+            }
+            catch (Exception) { maps.Append("\"type\":\"\",\"entries\":-1"); }
+            maps.Append('}');
+        }
+        maps.Append('}');
+        return maps.ToString();
     }
 }

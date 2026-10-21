@@ -265,6 +265,44 @@ Assert-True ((CountOf $caseText 'private IEnumerator TeammateProjectileCaseCheck
 Assert-True ((CountOf $caseText 'ProjectileCaseChecks()') -eq 1) `
     'the teammate fixture never calls the authored driver itself'
 
+# --- 5b. #259 static wiring: readiness observation, evidence fields, per-turn TSV, F5 naming. -----
+Assert-True ((CountOf $caseText 'IsReloading') -ge 1) 'the fixture resolves Gun.IsReloading for readiness'
+Assert-True ((CountOf $caseText 'ClipShotsRemaining') -ge 1) 'the fixture resolves Gun.ClipShotsRemaining for readiness'
+Assert-True ((CountOf $caseText 'ObserveTeammateCaseGun()') -ge 1) 'the fixture samples gun readiness per frame inside its own turn loop'
+Assert-True ((CountOf $caseText 'notReadyShooterTurns') -ge 2) 'the fixture records not-ready shooter turns (counter + evidence field)'
+Assert-True ((CountOf $caseText 'turn-summary') -ge 1) 'the fixture logs a per-turn summary line'
+Assert-True ((CountOf $caseText 'teammate-case-turns.tsv') -ge 2) 'the fixture writes and counts the per-turn plain-text evidence'
+Assert-True ((CountOf $caseText 'HARNESS_FAIL TURN-TELEMETRY-MISSING') -ge 2) 'a reflection failure is a named harness failure (F5)'
+$frozenCase = ((& git -C (Split-Path -Parent $testsRoot) show 'a5c37ac:tests/RealPlayTeammateProjectileCase.cs' 2>$null) -join [Environment]::NewLine)
+Assert-True (-not [string]::IsNullOrWhiteSpace($frozenCase)) 'the a5c37ac fixture is extractable for red evidence'
+Assert-True ((CountOf $frozenCase 'ShooterTurnClass') -eq 0) 'red evidence: the a5c37ac fixture has no readiness turn class, so every zero-bullet turn was empty'
+Assert-True ((CountOf $caseText 'ShooterTurnFails') -ge 2) 'the failing rule is used by the fixture itself, not only by the test'
+Assert-True ((CountOf $caseText 'TurnClassObserver') -ge 2) 'non-shooter turns get their own class instead of empty'
+$turnHeader = "turn" + [char]9 + "shooter" + [char]9 + "bullets" + [char]9 + "remoteCreated" + [char]9 + "sawReloading" + [char]9 + "minClip" + [char]9 + "unresolved" + [char]9 + "class" + [char]9 + "seconds"
+Assert-True ((CountOf $caseText $turnHeader) -eq 1) 'the per-turn TSV header is one fixed 9-column line'
+Assert-True ((CountOf $caseText 'turnRowCount == count') -eq 1) 'the receipt fails when the per-turn TSV row count differs from the turn count'
+Assert-True ((CountOf $caseText 'TeammateCaseTurnRowCount()') -ge 2) 'the fixture counts the per-turn TSV rows it just wrote'
+Assert-True ((CountOf $caseText 'nresolvedInEmptyTurns') -ge 2) 'empty-turn unresolved identities reach the failure text, not only the log'
+
+# --- 5c. #259 D wiring: the hybrid trace flushes on a bound and is closed explicitly. -------------
+$hybridPath = Join-Path $testsRoot 'RealPlayProjectileMotionHybrid.cs'
+$hybridText = [IO.File]::ReadAllText($hybridPath)
+Assert-True ((CountOf $probeText 'CloseHybridTrace("probe-close")') -eq 1) 'the probe explicitly closes the hybrid trace on the Finish path'
+Assert-True ((CountOf $hybridText 'hybrid-source-clock-status.json') -ge 1) 'the hybrid trace publishes a status receipt'
+Assert-True ((CountOf $hybridText 'hybrid-source-clock-error.txt') -ge 1) 'an install failure is written to its own error file'
+Assert-True ((CountOf $hybridText 'hybrid-source-clock-close-error.txt') -ge 1) 'a close failure is written to its own error file'
+Assert-True ((CountOf $hybridText 'HybridFlushRows') -ge 2) 'the hybrid trace flushes on a bounded row count, not the old 100k threshold'
+Assert-True ((CountOf $hybridText 'no-rows') -ge 1) 'a zero-row close is named instead of silently exported'
+Assert-True ((CountOf $hybridText 'errColumns') -ge 1) 'the hardcoded-NaN error columns are marked not-implemented in status'
+# #259 P1-N (momus §8): the install receipt must be written after the installed flag, and an
+# observer failure must be observable on disk even though the close path publishes closed:true.
+$installedFlagAt = $hybridText.IndexOf('hybridInstalled = true;')
+$installStatusAt = $hybridText.IndexOf('WriteHybridStatus("installed"')
+Assert-True ($installedFlagAt -ge 0 -and $installStatusAt -gt $installedFlagAt) 'the install receipt is written after the installed flag (N1)'
+Assert-True ((CountOf $hybridText 'reason=observer-error') -ge 1) 'an observer failure writes a named error file with its reason (N2)'
+Assert-True ((CountOf $hybridText 'bserverError') -ge 2) 'an observer failure is carried in the terminal status receipt (N2)'
+Assert-True ((CountOf $hybridText 'WriteHybridStatus(finalReason, true, hybridError)') -eq 1) 'the normal close path keeps closed:true and reuses the existing error slot (N2)'
+
 # --- 5. The real rules and receipt half, compiled in memory and executed. ------------------------
 function New-RulesMutant([string]$Suffix, [hashtable]$Swap) {
     $text = $caseText
@@ -368,6 +406,38 @@ function Invoke-CaseRulesMatrix([Type]$Plan, [Type]$Receipt) {
     # The file path is per role and inside the shared run root, so a peer can never read its own write back.
     if ($Receipt::PathFor($env:SystemDrive + '\shared', 'A') -cne ($env:SystemDrive + '\shared\A-teammate-case-receipt.txt')) {
         $problems.Add('PathFor=' + $Receipt::PathFor($env:SystemDrive + '\shared', 'A')) }
+    # #259 (A2/A5): a zero-bullet turn fails only when the gun was never observed as unable to fire.
+    if ($Plan::ShooterTurnClass($true, $true, $true) -cne 'fired') {
+        $problems.Add('a produced turn with reloading observed must be fired') }
+    if ($Plan::ShooterTurnClass($false, $true, $false) -cne 'not-ready-reload') {
+        $problems.Add('a zero-bullet turn with reloading observed must be not-ready-reload') }
+    if ($Plan::ShooterTurnClass($false, $false, $true) -cne 'not-ready-clip') {
+        $problems.Add('a zero-bullet turn with an empty clip observed must be not-ready-clip') }
+    if ($Plan::ShooterTurnClass($false, $false, $false) -cne 'empty') {
+        $problems.Add('a zero-bullet turn with a ready gun must stay empty') }
+    if (-not $Plan::ShooterTurnFails('empty')) {
+        $problems.Add('the real rules let a ready-but-empty turn pass') }
+    foreach ($nonFailing in @('fired', 'not-ready-reload', 'not-ready-clip')) {
+        if ($Plan::ShooterTurnFails($nonFailing)) { $problems.Add('the real rules fail a ' + $nonFailing + ' turn') }
+    }
+    if ($Plan::NotReadyReason('not-ready-reload') -cne 'reload-window') {
+        $problems.Add('reload reason=' + $Plan::NotReadyReason('not-ready-reload')) }
+    if ($Plan::NotReadyReason('not-ready-clip') -cne 'clip-empty') {
+        $problems.Add('clip reason=' + $Plan::NotReadyReason('not-ready-clip')) }
+    if ($Plan::NotReadyReason('empty') -cne '' -or $Plan::NotReadyReason('fired') -cne '') {
+        $problems.Add('a failing or fired turn must carry no not-ready reason') }
+    # #259: a non-shooter turn is its own class; it is never empty and never carries a not-ready reason.
+    if ($Plan::TurnClassObserver -cne 'observer') {
+        $problems.Add('observer turn class=' + $Plan::TurnClassObserver) }
+    if ($Plan::ShooterTurnFails($Plan::TurnClassObserver)) {
+        $problems.Add('a non-shooter turn was treated as a failing shooter turn') }
+    if ($Plan::NotReadyReason($Plan::TurnClassObserver) -cne '') {
+        $problems.Add('a non-shooter turn carried a not-ready reason') }
+    if ($Plan::ShooterTurnClass($false, $false, $false) -eq $Plan::TurnClassObserver) {
+        $problems.Add('a real ready-but-empty shooter turn was mislabelled observer') }
+    foreach ($cls in @($Plan::TurnClassNotReadyReload, $Plan::TurnClassNotReadyClip)) {
+        if ($Plan::NotReadyReason($cls) -notin @('reload-window', 'clip-empty')) {
+            $problems.Add('not-ready class without a fixed reason: ' + $cls + ' -> ' + $Plan::NotReadyReason($cls)) } }
     return $problems
 }
 $null = Add-Type -TypeDefinition $caseText -CompilerOptions '/define:ETGM_TEAMMATE_CASE_RULES_ONLY' -PassThru -IgnoreWarnings
@@ -387,7 +457,11 @@ $rulesMutants = @(
        swap = @{ from = 'if (id != null && present.Contains(id)) result.Add(id);'
                  to = 'if (id != null) result.Add(id);' } },
     @{ name = 'receipt-accepts-another-role'
-       swap = @{ from = '|| readRole != role'; to = '' } }
+       swap = @{ from = '|| readRole != role'; to = '' } },
+    @{ name = 'old-semantics-fails-not-ready-turns'
+       swap = @{ from = 'return turnClass == TurnClassEmpty;'; to = 'return turnClass != TurnClassFired;' } },
+    @{ name = 'mask-all-turns-pass'
+       swap = @{ from = 'return turnClass == TurnClassEmpty;'; to = 'return false;' } }
 )
 foreach ($mutant in $rulesMutants) {
     $mutated = New-RulesMutant ('Mutant' + ($mutant.name -replace '[^a-zA-Z]', '')) $mutant.swap

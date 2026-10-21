@@ -39,6 +39,8 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [ValidateSet('legacy','script-overlap')][string]$ProjectileWaveMode = 'legacy',
     [ValidateRange(1,4096)][int]$ProjectileWaveCount = 256,
     [ValidateSet('Motion','Performance')][string]$ProjectileObservation = 'Performance',
+    # B3 (#259): opt-in frame table for projectile-case launches; old argv is unchanged when absent.
+    [switch]$FrameTiming,
     # P1 live-like chain-gunner entry (issue 238): two staggered actors and a moving client.
     # Every value is admitted only for the chaingunner-chain-spin-live record; defaults keep the
     # old single-enemy entry byte-for-byte unchanged (no new argv on any old instance launch).
@@ -57,6 +59,7 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [string]$ProductPath)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
+if ($FrameTiming -and -not $ProjectileCase) { throw 'FrameTiming requires ProjectileCase.' }
 if ($UserAuthorizedLive -and -not $LaunchGame) { throw 'UserAuthorizedLive requires LaunchGame.' }
 if ($UserAuthorizedLive -and $IsolationOnly) { throw 'User-authorized gameplay is not an isolation acceptance run.' }
 if ($SaveProtectionWaived -and $IsolationOnly) { throw 'Save protection waiver is not an isolation acceptance run.' }
@@ -792,6 +795,7 @@ try {
                 '-etgm-projectile-count',$ProjectileCount.ToString(),'-etgm-projectile-seconds',$ProjectileSeconds.ToString(),
                 '-etgm-projectile-fps',$ProjectileFrameRate.ToString(),
                 '-etgm-projectile-wave-mode',$ProjectileWaveMode,'-etgm-godmode','false')
+            if ($FrameTiming) { $argsList += @('-etgm-frame-times','true') }
             # g166/g167 fixed integration interface: the packet observer's own bound is carried
             # on the argv so the product and the observer agree on one capacity.  It is passed
             # only under the existing allocation switch -- detailed packet observation is an
@@ -1119,6 +1123,22 @@ try {
     foreach ($issue in $safety.failures) { $failure += ' ' + $issue }
     $faultCheckCompleted = $safetyState.faultCheckCompleted
     $faultCheckError = $safetyState.faultCheckError
+    # F6/B4 (#259): an explicitly requested frame table that stayed header-only on any peer is a
+    # named harness failure, decided from the file itself and added BEFORE result.json is assembled.
+    if ($FrameTiming) {
+        foreach ($frameRole in @($roles)) {
+            $frameFile = Join-Path (Join-Path $run $frameRole) 'frame-times.tsv'
+            if (-not (Test-Path -LiteralPath $frameFile)) {
+                $failure += ' FAIL_FRAME_TABLE_EMPTY role=' + $frameRole + ' missing'
+                continue
+            }
+            $frameDataRows = @(Get-Content -LiteralPath $frameFile | Select-Object -Skip 1 |
+                Where-Object { $_.Trim().Length -gt 0 }).Count
+            if ($frameDataRows -eq 0) {
+                $failure += ' FAIL_FRAME_TABLE_EMPTY role=' + $frameRole + ' dataRows=0'
+            }
+        }
+    }
     # All cleanup, audits and mutex release have already run, even when writing
     # the following evidence or invoking the analyzer fails.
     try {
@@ -1145,6 +1165,7 @@ try {
                 projectileWaveMode=$ProjectileWaveMode;
                 projectileWaveCount=$ProjectileWaveCount;
                 projectileObservation=$ProjectileObservation;
+                frameTiming=[bool]$FrameTiming;
                 projectilePatternScenario=$ProjectilePatternScenario;
                 projectileCaseArena=[bool]$ProjectileCaseArena;
                 projectileInstance=$ProjectileInstance;

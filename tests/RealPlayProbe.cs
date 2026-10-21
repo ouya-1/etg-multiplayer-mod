@@ -21,6 +21,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     private bool tableTesting;
     private float nextHeartbeat;
     private StreamWriter trace, frameTiming;
+    // B1/B2 (#259): opt-in per-frame table for projectile-case launches + its status receipt.
+    private bool frameTimingEnabled;
+    private int frameTimingRows;
     private long previousFrameTick;
     // #23: GC.GetTotalMemory(false) 在 Unity 旧 Mono 上是 used-size 估计
     // （mono_gc_get_used_size = mono_gc_get_heap_size - GC_get_free_bytes），不是容量。
@@ -137,6 +140,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         QualitySettings.vSyncCount = 0;
         Application.targetFrameRate = ProjectileCaseMode || ProjectileInstanceMode
             ? int.Parse(Arg("-etgm-projectile-fps"), CultureInfo.InvariantCulture) : 30;
+        frameTimingEnabled = Arg("-etgm-frame-times") == "true";
         if (Arg("-etgm-gen-trace") == "true") DungeonGenerationTrace.Install(output);
         trace = new StreamWriter(Path.Combine(output, "realplay.log"));
         trace.AutoFlush = true;
@@ -151,6 +155,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // 第 11 列是 mono_gc_get_heap_size()（容量），与第 10 列的 used 同点采样；
         // 之前数据已经有 11 列而表头只写了 10 列，复核时按列位置读会错位。
         frameTiming.WriteLine("seconds	deltaMs	frame	loading	wallClock	clockText	gc0	gc1	gc2	heapBytes	heapSizeBytes");
+        WriteFrameTimingStatus("open");
         if (ProjectileInstanceArenaPlan.IsRequested(projectileArenaArgument)
             && !ProjectileInstanceArena.Request(projectileArenaArgument, projectileInstanceId, new Action<string>(Log)))
         {
@@ -290,7 +295,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // per-frame cost of the new line stays one Stopwatch subtraction and one division.
         double frameMs = previousFrameTick == 0 ? 0.0
             : 1000.0 * (tick - previousFrameTick) / System.Diagnostics.Stopwatch.Frequency;
-        if (frameTiming != null && previousFrameTick != 0 && !ProjectileCaseMode)
+        if (frameTiming != null && previousFrameTick != 0 && (frameTimingEnabled || !ProjectileCaseMode))
         {
             // #238: the interval, the three collection counters and the managed heap total are read in
             // the call that already publishes this frame, so no extra per-frame dispatch is added.
@@ -305,6 +310,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 + "	" + probeClockIso + "	" + probeClockText + "	" + gc0
                 + "	" + gc1 + "	" + gc2 + "	" + heapBytes
                 + "	" + ProbeHeapSize());
+            frameTimingRows++;
             ObserveFrameSpike(frameMs, gc0, gc1, gc2, heapBytes);
             ObserveHeapSpike(heapBytes, frameMs);
         }
@@ -406,7 +412,11 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         {
             File.WriteAllText(Path.Combine(output, "frame-heartbeat.txt"), Time.frameCount.ToString());
             ProbePlatformIsolation.Record(output);
-            if (frameTiming != null) frameTiming.Flush();
+            if (frameTiming != null)
+            {
+                frameTiming.Flush();
+                WriteFrameTimingStatus("heartbeat");
+            }
             LogFocus();
             nextHeartbeat = Time.realtimeSinceStartup + 1f;
         }
@@ -575,13 +585,32 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     private void CloseProbeLogs()
     {
         CloseProjectileMotionTrace();
+        // #259 (D3): the explicit close is the main path; the ProcessExit handler stays as a fallback only.
+        CloseHybridTrace("probe-close");
         StopProbeClock();
         ClearFullRunBarrelObservation();
         StreamWriter log = trace, frames = frameTiming;
         // Native callbacks can still run between Finish and Application.Quit.
         trace = null; frameTiming = null;
+        try { if (frames != null) frames.Flush(); } catch { }
+        WriteFrameTimingStatus("probe-close");
         try { if (log != null) log.Dispose(); }
         finally { if (frames != null) frames.Dispose(); }
+    }
+    // B2 (#259): the frame table's state is observable even when the writer buffer was never flushed.
+    private void WriteFrameTimingStatus(string closeReason)
+    {
+        if (output == null) return;
+        try
+        {
+            File.WriteAllText(Path.Combine(output, "frame-times-status.json"),
+                "{\"enabled\":" + (frameTimingEnabled ? "true" : "false")
+                + ",\"projectileCase\":" + (ProjectileCaseMode ? "true" : "false")
+                + ",\"rows\":" + frameTimingRows.ToString(CultureInfo.InvariantCulture)
+                + ",\"writtenAtSeconds\":" + Time.realtimeSinceStartup.ToString("F3", CultureInfo.InvariantCulture)
+                + ",\"closeReason\":\"" + closeReason + "\"}");
+        }
+        catch { }
     }
     private void Check(bool ok, string text)
     {

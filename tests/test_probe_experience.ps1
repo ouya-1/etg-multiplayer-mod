@@ -228,8 +228,9 @@ Check ($probeText.Contains('int gc0 = GC.CollectionCount(0);') -and
     $probeText.Contains('int gc1 = GC.CollectionCount(1);') -and
     $probeText.Contains('int gc2 = GC.CollectionCount(2);') -and
     $probeText.Contains('long heapBytes = GC.GetTotalMemory(false);') -and
-    $probeText.Contains('clockText	gc0	gc1	gc2	heapBytes') -and
-    $probeText.Contains('+ heapBytes);')) 'every counter sampled and emitted in actual frame writer'
+    $probeText.Contains('seconds	deltaMs	frame	loading	wallClock	clockText	gc0	gc1	gc2	heapBytes	heapSizeBytes') -and
+    $probeText.Contains('+ "	" + gc2 + "	" + heapBytes') -and
+    $probeText.Contains('+ "	" + ProbeHeapSize());')) 'every counter sampled and emitted in actual frame writer'
 Check ($probeText.Contains('ObserveFrameSpike(frameMs, gc0, gc1, gc2, heapBytes);')) 'per-frame counters feed the frame-spike observation'
 Check ($r.topSpikes[0].frame -eq 1 -and $r.floorTopSpikes[0].frame -eq 10) 'floor spikes not masked by startup'
 Check ($r.floorTopSpikes[0].precedingTrace[-1].text -eq 'COMBAT-RESPONSE fixture') 'spike context comes from earlier events'
@@ -434,9 +435,82 @@ foreach ($m in $tailMutations) {
         $null -ne $mr.timingCoverage.watchdogStallDurationMs -or
         @($mr.gaps | Where-Object { $_ -like 'Watchdog frame stall*' }).Count -ne 1) "mutation rejected $($m[0])"
 }
+# --- #259 R2 (B4): the frame table's state is explicit; header-only must never silently pass. ---------
+$runnerText = Get-Content -LiteralPath $runner -Raw
+$probeText = Get-Content -LiteralPath $probePath -Raw
+Check ($runnerText -match 'FAIL_FRAME_TABLE_EMPTY') 'runner names FAIL_FRAME_TABLE_EMPTY'
+Check ($runnerText -match 'frame-times\.tsv') 'runner counts frame-times.tsv rows itself'
+Check ($probeText -match '-etgm-frame-times') 'probe consumes the opt-in -etgm-frame-times argv'
+Check ($probeText -match 'frame-times-status\.json') 'probe writes frame-times-status.json'
+Check ($probeText -match '\(frameTimingEnabled \|\| !ProjectileCaseMode\)') 'probe frame gate keeps the old default and admits the opt-in'
+Check ($runnerText.Contains("if (`$FrameTiming) { `$argsList += @('-etgm-frame-times','true') }")) 'runner appends the opt-in argv only inside the projectile-case block'
+$frameFailureAt = $runnerText.IndexOf('FAIL_FRAME_TABLE_EMPTY')
+$resultAssemblyAt = $runnerText.IndexOf('status=$(if ($failure)')
+Check ($frameFailureAt -ge 0 -and $resultAssemblyAt -gt $frameFailureAt) 'FAIL_FRAME_TABLE_EMPTY is decided before result.json is assembled (F6)'
+
+function New-FrameRun([string]$Name, [Nullable[bool]]$FrameTiming) {
+    $dir = Join-Path $evidence $Name
+    $null = New-Item -ItemType Directory -Path $dir
+    [ordered]@{status='PASS'; failure=''; productHash='frozen-fixture'
+        roles=@('A','B'); launched=2; isolationOnly=$false; relayRoot=''
+        fullRun=$false; combatResponse=$false; remotePoseClock='source'
+        graphicsThreading='default'; screenshotCapture='window'; cameraView='room'
+        graphicsBackend='native'; perfCounters=$null; faultCheckCompleted=$true
+        frameTiming=$FrameTiming} |
+        ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'result.json') -Encoding utf8
+    foreach ($role in @('A','B')) {
+        $roleDir = Join-Path $dir $role
+        $null = New-Item -ItemType Directory -Path $roleDir
+        "1.0 READY native floor 1" | Set-Content -LiteralPath (Join-Path $roleDir 'realplay.log') -Encoding utf8
+        @("seconds`tdeltaMs`tframe`tloading") |
+            Set-Content -LiteralPath (Join-Path $roleDir 'frame-times.tsv') -Encoding utf8
+    }
+    return $dir
+}
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
+$oldAnalyzerLines = @(& git -C $project show 'a5c37ac:tests/analyze_probe_experience.ps1' 2>$null)
+Check ($oldAnalyzerLines.Count -gt 0) 'frozen a5c37ac experience analyzer extractable'
+$oldAnalyzer = Join-Path $evidence 'analyze_probe_experience-a5c37ac.ps1'
+[IO.File]::WriteAllText($oldAnalyzer, (($oldAnalyzerLines -join [Environment]::NewLine) + [Environment]::NewLine), [Text.UTF8Encoding]::new($false))
+$frameHeaderRun = New-FrameRun 'frame-header-only' $true
+$oldThrew = $false
+try { $null = Analyze $oldAnalyzer $frameHeaderRun 'old-frame-out' } catch { $oldThrew = $true }
+Check (-not $oldThrew) 'red evidence: a5c37ac analyzer accepts header-only frame table with frameTiming=true'
+[ordered]@{case='header-only-frameTiming-true-old'; analyzerSha256=(Get-FileHash $oldAnalyzer -Algorithm SHA256).Hash
+    threw=$oldThrew; note='old analyzer silently analyzed header-only frame table'} |
+    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidence 'red-evidence-frame-table.json') -Encoding utf8
+$newThrew = $false; $newMessage = ''
+try { $null = Analyze $source $frameHeaderRun 'new-frame-out' } catch { $newThrew = $true; $newMessage = $_.Exception.Message }
+Check $newThrew 'header-only frame table with frameTiming=true is now rejected'
+Check ($newMessage -match 'header-only') 'frame-table rejection names header-only'
+$frameDisabledRun = New-FrameRun 'frame-disabled' $false
+$disabled = Analyze $source $frameDisabledRun 'disabled-out'
+Check ($disabled.frameTiming.status -eq 'disabled') 'header-only with frameTiming=false keeps summary status disabled'
+Check (@($disabled.frameTiming.roles[0].status) -contains 'disabled') 'per-role frame status recorded when not requested'
+Check (@($disabled.roles[0].gaps | Where-Object { $_ -like '*header-only*' }).Count -ge 1) 'header-only is recorded as a gap when not requested'
+$frameOkRun = New-FrameRun 'frame-ok' $true
+foreach ($role in @('A','B')) {
+    $roleDir = Join-Path $frameOkRun $role
+    @("seconds`tdeltaMs`tframe`tloading","0.100`t10.0`t1`tFalse","0.116`t16.0`t2`tFalse","0.132`t16.0`t3`tFalse") |
+        Set-Content -LiteralPath (Join-Path $roleDir 'frame-times.tsv') -Encoding utf8
+}
+$ok = Analyze $source $frameOkRun 'ok-out'
+Check ($ok.frameTiming.status -eq 'ok' -and [int]$ok.frameTiming.frameRows -eq 6) 'complete frame table reports ok with aggregated row count'
+Check ($null -ne $ok.roles[0].frames.all.p50 -and $null -ne $ok.roles[0].frames.all.p95) 'frame distribution numbers still produced'
+Check (@($ok.roles[0].gaps | Where-Object { $_ -like '*frame-times-status.json missing while frame rows present*' }).Count -ge 1) 'frame rows without a status receipt are named as a gap (F10/N7)'
 @($source,$runner,$probePath,$PSCommandPath) | ForEach-Object { Get-FileHash -LiteralPath $_ } |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidence 'source-manifest.json') -Encoding utf8
-[ordered]@{passed=$true; checks=$checks; mutations=$mutations.Count+$gcMutations.Count+$tailMutations.Count+$combatMutations.Count; nativeUnityExecution=$false
+[ordered]@{passed=$true; checks=$checks; mutations=$mutations.Count+$gcMutations.Count+$tailMutations.Count+$combatMutations.Count
+    staleAssertionFix=[ordered]@{
+        assertion='every counter sampled and emitted in actual frame writer'
+        location='tests/test_probe_experience.ps1 (was line 227-232)'
+        classification='HEAD pre-existing red; stale literal after the heapSizeBytes column was added; NOT introduced by #259'
+        before='FAIL at a5c37ac: the assertion required a stale literal the writer no longer emits'
+        after='PASS with the actual 11-column header and both heap write expressions asserted'
+        strength='not lowered: gc0/gc1/gc2/heapBytes sampling lines kept, 11-column header asserted, both heap write expressions added'
+    }
+    nativeUnityExecution=$false
     experience='Synthetic analysis regression only; gameplay FPS, network and stability not exercised.'} |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidence 'result.json') -Encoding utf8
 Write-Output "PROBE-EXPERIENCE PASS checks=$checks mutations=$($mutations.Count+$gcMutations.Count+$tailMutations.Count+$combatMutations.Count) $evidence"

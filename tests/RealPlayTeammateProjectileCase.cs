@@ -102,6 +102,33 @@ public static class TeammateProjectileCasePlan
         return fired > 0 && observed > 0;
     }
 
+    // #259 (A5): the shooter-turn verdict is a pure function, compiled and executed by the offline
+    // rules regression. A zero-bullet turn is a failure only when the gun was never observed as
+    // unable to fire during that turn: an observed reload/empty-clip window is not a product miss.
+    public const string TurnClassFired = "fired";
+    public const string TurnClassNotReadyReload = "not-ready-reload";
+    public const string TurnClassNotReadyClip = "not-ready-clip";
+    public const string TurnClassEmpty = "empty";
+    // A turn the peer merely observes is not a shooter turn at all: it never belongs to empty/not-ready.
+    public const string TurnClassObserver = "observer";
+    public static string ShooterTurnClass(bool produced, bool sawReloading, bool sawEmptyClip)
+    {
+        if (produced) return TurnClassFired;
+        if (sawReloading) return TurnClassNotReadyReload;
+        if (sawEmptyClip) return TurnClassNotReadyClip;
+        return TurnClassEmpty;
+    }
+    public static bool ShooterTurnFails(string turnClass)
+    {
+        return turnClass == TurnClassEmpty;
+    }
+    public static string NotReadyReason(string turnClass)
+    {
+        if (turnClass == TurnClassNotReadyReload) return "reload-window";
+        if (turnClass == TurnClassNotReadyClip) return "clip-empty";
+        return "";
+    }
+
     // The ids of `expected` that `seen` also carries, in `expected` order.  Both sides publish the
     // product's own ids as decimal text, so this is an identity comparison and never a count
     // comparison.  Each comparison is between one sender's ids and the ids that same sender
@@ -349,6 +376,15 @@ public sealed partial class RealPlayProbe
     private string teammateCasePeerFailure;
     private TeammateCaseReceipt.Fields teammateCasePeer;
     private FieldInfo teammateCaseShotFrame, teammateCaseFrameId;
+    // #259 (A1/F5): per-frame readiness of the real gun, sampled only inside a turn's own window.
+    private FieldInfo teammateCaseGunReloadingField, teammateCaseGunClipField;
+    private PropertyInfo teammateCaseGunReloadingProperty, teammateCaseGunClipProperty;
+    private bool teammateCaseTurnSawReloading, teammateCaseTurnSawEmptyClip, teammateCaseTelemetryMissing;
+    private int teammateCaseTurnMinClip;
+    private int teammateCaseTurnUnresolvedSamples, teammateCaseUnresolvedIdSamples;
+    private int teammateCaseNotReadyShooterTurns;
+    private int teammateCaseUnresolvedInEmptyTurns;
+    private readonly List<string> teammateCaseNotReadyReasons = new List<string>();
 
     // One turn's own counts.  JsonUtility serializes this class as written, so the per-turn
     // identity lists stay strings and are never re-derived from a total.
@@ -358,6 +394,9 @@ public sealed partial class RealPlayProbe
         public int turn, localCreated, remoteCreated;
         public string shooter, localIds, remoteIds;
         public float seconds;
+        public bool sawReloading;
+        public int minClip, unresolvedSamples;
+        public string turnClass;
     }
 
     // The teammate case's own record.  The shared projectile-case.json is the wrapper-compatible
@@ -379,6 +418,8 @@ public sealed partial class RealPlayProbe
         public string peerReceiptFailure;
         public int peerPulses, peerLocalFired, peerObservedRemote, peerLocalEnded, peerRemoteEnded;
         public string[] peerFiredIds, peerObservedIds, matchedIds, unobservedIds, peerUnobservedIds;
+        public int notReadyShooterTurns, unresolvedIdSamples;
+        public string[] notReadyReasons;
         public TeammateCaseTurnEvidence[] turnRows;
     }
 
@@ -447,7 +488,14 @@ public sealed partial class RealPlayProbe
                 Projectile projectile = entry.Key as Projectile;
                 if (projectile == null || entry.Value == null) continue;
                 string id = TeammateCaseLocalId(entry.Value);
-                if (id == null) continue;
+                if (id == null)
+                {
+                    // A3 (#259): an unresolved identity is counted and attributed to the current turn,
+                    // never silently dropped.
+                    teammateCaseUnresolvedIdSamples++;
+                    teammateCaseTurnUnresolvedSamples++;
+                    continue;
+                }
                 teammateCaseLocalCurrent.Add(id);
                 string previous;
                 if (teammateCaseLocalIdByProjectile.TryGetValue(projectile, out previous) && previous == id) continue;
@@ -470,9 +518,59 @@ public sealed partial class RealPlayProbe
                 CountTeammateCaseShot(id, false);
             }
         }
+        ObserveTeammateCaseGun();
         RecordTeammateCaseFrameRow();
     }
 
+    // #259 (A1/F5): the readiness sampler. Gun.IsReloading / Gun.ClipShotsRemaining are read from
+    // the live gun every frame inside the turn's own pulse handover window; a reflection failure is
+    // a named harness failure and never defaults to ready or not-ready.
+    private void ObserveTeammateCaseGun()
+    {
+        if (teammateCaseGun == null || teammateCaseTelemetryMissing) return;
+        try
+        {
+            Type gunType = teammateCaseGun.GetType();
+            if (teammateCaseGunReloadingProperty == null && teammateCaseGunReloadingField == null)
+            {
+                teammateCaseGunReloadingProperty = AccessTools.Property(gunType, "IsReloading");
+                if (teammateCaseGunReloadingProperty == null)
+                    teammateCaseGunReloadingField = AccessTools.Field(gunType, "IsReloading");
+            }
+            if (teammateCaseGunClipProperty == null && teammateCaseGunClipField == null)
+            {
+                teammateCaseGunClipProperty = AccessTools.Property(gunType, "ClipShotsRemaining");
+                if (teammateCaseGunClipProperty == null)
+                    teammateCaseGunClipField = AccessTools.Field(gunType, "ClipShotsRemaining");
+            }
+            bool reloadingMember = teammateCaseGunReloadingProperty != null || teammateCaseGunReloadingField != null;
+            bool clipMember = teammateCaseGunClipProperty != null || teammateCaseGunClipField != null;
+            if (!reloadingMember || !clipMember)
+            {
+                teammateCaseTelemetryMissing = true;
+                Log("HARNESS_FAIL TURN-TELEMETRY-MISSING gun=" + (teammateCaseGun == null ? "" : teammateCaseGun.name)
+                    + " IsReloading=" + (reloadingMember ? 1 : 0)
+                    + " ClipShotsRemaining=" + (clipMember ? 1 : 0));
+                return;
+            }
+            object reloadingRaw = teammateCaseGunReloadingProperty != null
+                ? teammateCaseGunReloadingProperty.GetValue(teammateCaseGun, null)
+                : teammateCaseGunReloadingField.GetValue(teammateCaseGun);
+            object clipRaw = teammateCaseGunClipProperty != null
+                ? teammateCaseGunClipProperty.GetValue(teammateCaseGun, null)
+                : teammateCaseGunClipField.GetValue(teammateCaseGun);
+            bool reloading = reloadingRaw is bool && (bool)reloadingRaw;
+            int clip = clipRaw == null ? int.MaxValue : Convert.ToInt32(clipRaw, CultureInfo.InvariantCulture);
+            if (reloading) teammateCaseTurnSawReloading = true;
+            if (clip <= 0) teammateCaseTurnSawEmptyClip = true;
+            if (clip < teammateCaseTurnMinClip) teammateCaseTurnMinClip = clip;
+        }
+        catch (Exception)
+        {
+            teammateCaseTelemetryMissing = true;
+            Log("HARNESS_FAIL TURN-TELEMETRY-MISSING gun=" + (teammateCaseGun == null ? "" : teammateCaseGun.name) + " exception reading readiness");
+        }
+    }
     private void CountTeammateCaseShot(string id, bool local)
     {
         if (teammateCaseCurrentTurn < 0 || teammateCaseTurnLocalCount == null
@@ -524,6 +622,32 @@ public sealed partial class RealPlayProbe
             + "\t" + teammateCaseRemoteIds.Count);
     }
 
+    // #259: the per-turn rows are also published as plain text, because JsonUtility silently dropped
+    // the turnRows array field; one row per turn is always auditable.
+    private void WriteTeammateCaseTurnRows()
+    {
+        using (StreamWriter writer = new StreamWriter(Path.Combine(output, "teammate-case-turns.tsv")))
+        {
+            writer.WriteLine("turn	shooter	bullets	remoteCreated	sawReloading	minClip	unresolved	class	seconds");
+            if (teammateCaseTurns == null) return;
+            foreach (TeammateCaseTurnEvidence row in teammateCaseTurns)
+            {
+                writer.WriteLine(row.turn.ToString(CultureInfo.InvariantCulture) + "\t" + row.shooter
+                    + "\t" + row.localCreated.ToString(CultureInfo.InvariantCulture)
+                    + "\t" + row.remoteCreated.ToString(CultureInfo.InvariantCulture)
+                    + "\t" + (row.sawReloading ? 1 : 0)
+                    + "\t" + row.minClip.ToString(CultureInfo.InvariantCulture)
+                    + "\t" + row.unresolvedSamples.ToString(CultureInfo.InvariantCulture)
+                    + "\t" + row.turnClass
+                    + "\t" + row.seconds.ToString("F4", CultureInfo.InvariantCulture));
+            }
+        }
+    }
+    private int TeammateCaseTurnRowCount()
+    {
+        string path = Path.Combine(output, "teammate-case-turns.tsv");
+        return File.Exists(path) ? Math.Max(0, File.ReadAllLines(path).Length - 1) : 0;
+    }
     private void WriteTeammateCaseFrames()
     {
         using (StreamWriter writer = new StreamWriter(Path.Combine(output, "teammate-case-frames.tsv")))
@@ -567,6 +691,9 @@ public sealed partial class RealPlayProbe
             remoteEnded = teammateCaseRemoteIds.Count - teammateCaseRemoteCurrent.Count,
             remoteStillAlive = teammateCaseRemoteCurrent.Count,
             emptyShooterTurns = teammateCaseEmptyShooterTurns,
+            notReadyShooterTurns = teammateCaseNotReadyShooterTurns,
+            notReadyReasons = teammateCaseNotReadyReasons.ToArray(),
+            unresolvedIdSamples = teammateCaseUnresolvedIdSamples,
             frameRows = teammateCaseFrameRows == null ? 0 : teammateCaseFrameRows.Count,
             frameRowDrops = teammateCaseFrameRowDrops,
             localIds = teammateCaseLocalIds.ToArray(),
@@ -591,6 +718,7 @@ public sealed partial class RealPlayProbe
             turnRows = teammateCaseTurns == null ? new TeammateCaseTurnEvidence[0] : teammateCaseTurns.ToArray()
         };
         File.WriteAllText(Path.Combine(output, "teammate-case.json"), JsonUtility.ToJson(evidence, true));
+        WriteTeammateCaseTurnRows();
     }
 
     // The case driver.  The real native gun, the player's own input path and the product's own
@@ -710,6 +838,10 @@ public sealed partial class RealPlayProbe
                 yield return Barrier("teammate-case-turn" + turn.ToString(CultureInfo.InvariantCulture));
                 teammateCaseCurrentTurn = turn;
                 teammateCaseTurnStart = Time.realtimeSinceStartup;
+                teammateCaseTurnSawReloading = false;
+                teammateCaseTurnSawEmptyClip = false;
+                teammateCaseTurnMinClip = int.MaxValue;
+                teammateCaseTurnUnresolvedSamples = 0;
                 float until = teammateCaseTurnStart + teammateCaseTurnSeconds;
                 float releaseAt = teammateCaseTurnStart + TeammateProjectileCasePlan.PulseSeconds;
                 bool released = role != shooter;
@@ -726,23 +858,57 @@ public sealed partial class RealPlayProbe
                 }
                 if (!released) SetTeammateTrigger(false);
                 SampleTeammateCaseFrame();
+                int turnLocalCreated = teammateCaseTurnLocalCount[turn];
+                int turnRemoteCreated = teammateCaseTurnRemoteCount[turn];
+                if (role == shooter && teammateCaseTelemetryMissing)
+                {
+                    // F5 (#259): a reflection failure is a named harness failure; it must never be
+                    // published as a defaulted ready or not-ready turn.
+                    throw new InvalidOperationException("HARNESS_FAIL TURN-TELEMETRY-MISSING turn="
+                        + turn.ToString(CultureInfo.InvariantCulture) + " gun=" + gun.name);
+                }
+                string turnClass = role == shooter
+                    ? TeammateProjectileCasePlan.ShooterTurnClass(turnLocalCreated > 0,
+                        teammateCaseTurnSawReloading, teammateCaseTurnSawEmptyClip)
+                    : TeammateProjectileCasePlan.TurnClassObserver;
+                string notReadyReason = TeammateProjectileCasePlan.NotReadyReason(turnClass);
+                int turnMinClip = teammateCaseTurnMinClip == int.MaxValue ? -1 : teammateCaseTurnMinClip;
                 teammateCaseTurns.Add(new TeammateCaseTurnEvidence {
                     turn = turn, shooter = shooter,
-                    localCreated = teammateCaseTurnLocalCount[turn],
-                    remoteCreated = teammateCaseTurnRemoteCount[turn],
+                    localCreated = turnLocalCreated,
+                    remoteCreated = turnRemoteCreated,
                     localIds = TeammateProjectileCasePlan.Join(teammateCaseTurnLocal[turn]),
                     remoteIds = TeammateProjectileCasePlan.Join(teammateCaseTurnRemote[turn]),
-                    seconds = Time.realtimeSinceStartup - teammateCaseTurnStart
+                    seconds = Time.realtimeSinceStartup - teammateCaseTurnStart,
+                    sawReloading = teammateCaseTurnSawReloading, minClip = turnMinClip,
+                    unresolvedSamples = teammateCaseTurnUnresolvedSamples, turnClass = turnClass
                 });
-                if (role == shooter && teammateCaseTurnLocalCount[turn] == 0)
+                if (role == shooter && notReadyReason != "")
                 {
-                    // The pulse really went out and produced nothing: recorded per turn, so a
-                    // request can never be published as a firing.
+                    // A2 (#259): an observed reload/empty-clip window is not a product miss, but it
+                    // is always recorded with its own reason.
+                    teammateCaseNotReadyShooterTurns++;
+                    teammateCaseNotReadyReasons.Add("turn=" + turn.ToString(CultureInfo.InvariantCulture)
+                        + ":" + notReadyReason);
+                }
+                else if (role == shooter && TeammateProjectileCasePlan.ShooterTurnFails(turnClass))
+                {
+                    // The pulse really went out and produced nothing while the gun was ready: recorded
+                    // per turn, so a request can never be published as a firing.
                     teammateCaseEmptyShooterTurns++;
+                    teammateCaseUnresolvedInEmptyTurns += teammateCaseTurnUnresolvedSamples;
                     Log("TEAMMATE-CASE turn-without-a-bullet turn=" + turn.ToString(CultureInfo.InvariantCulture)
                         + " pulse=" + TeammateProjectileCasePlan.PulseSeconds.ToString("F3", CultureInfo.InvariantCulture)
-                        + " gun=" + gun.name);
+                        + " gun=" + gun.name
+                        + " unresolved=" + teammateCaseTurnUnresolvedSamples.ToString(CultureInfo.InvariantCulture));
                 }
+                Log("TEAMMATE-CASE turn-summary turn=" + turn.ToString(CultureInfo.InvariantCulture)
+                    + " shooter=" + shooter
+                    + " bullets=" + turnLocalCreated.ToString(CultureInfo.InvariantCulture)
+                    + " sawReloading=" + (teammateCaseTurnSawReloading ? 1 : 0)
+                    + " minClip=" + turnMinClip.ToString(CultureInfo.InvariantCulture)
+                    + " unresolved=" + teammateCaseTurnUnresolvedSamples.ToString(CultureInfo.InvariantCulture)
+                    + " class=" + turnClass);
             }
             // One more frame with the pulse consumer still installed: the release edge the last
             // pulse left is consumed by the engine exactly once, and only then is the borrowed
@@ -813,10 +979,18 @@ public sealed partial class RealPlayProbe
             Check(teammateCaseRemoteIds.Count > 0,
                 "this peer really observed the other peer's bullets: teammateShots="
                 + teammateCaseRemoteIds.Count.ToString(CultureInfo.InvariantCulture));
-            Check(teammateCaseEmptyShooterTurns == 0,
-                "every shooter turn really produced at least one bullet: turnsWithoutABullet="
+            int turnRowCount = TeammateCaseTurnRowCount();
+            Check(teammateCaseEmptyShooterTurns == 0 && turnRowCount == count,
+                "every ready shooter turn really produced at least one bullet: turnsWithoutABullet="
                 + teammateCaseEmptyShooterTurns.ToString(CultureInfo.InvariantCulture)
-                + " of " + teammateCaseLocalPulses.ToString(CultureInfo.InvariantCulture));
+                + " notReady=" + teammateCaseNotReadyShooterTurns.ToString(CultureInfo.InvariantCulture)
+                + " of " + teammateCaseLocalPulses.ToString(CultureInfo.InvariantCulture)
+                + " turnRows=" + turnRowCount.ToString(CultureInfo.InvariantCulture)
+                + " of " + count.ToString(CultureInfo.InvariantCulture)
+                + " unresolvedInEmptyTurns=" + teammateCaseUnresolvedInEmptyTurns.ToString(CultureInfo.InvariantCulture));
+            Check(teammateCaseNotReadyShooterTurns == teammateCaseNotReadyReasons.Count,
+                "every not-ready shooter turn carries its own reason: reasons="
+                + TeammateProjectileCasePlan.Join(teammateCaseNotReadyReasons));
             Check(teammateCaseDrainObserved,
                 "every bullet this case produced really left the world within the drain window: local-alive="
                 + teammateCaseLocalCurrent.Count.ToString(CultureInfo.InvariantCulture)

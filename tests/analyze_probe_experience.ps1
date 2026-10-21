@@ -81,6 +81,7 @@ function Spikes($Frames, $Events) {
 Track (Join-Path $root 'result.json')
 Track $PSCommandPath
 $ends = @()
+$frameTimingRoles = [Collections.Generic.List[object]]::new()
 foreach ($role in @($result.roles)) {
     $runtimeName = if ($result.roleRuntimes -and $result.roleRuntimes.$role) { $result.roleRuntimes.$role } else { $role }
     if ($runtimeName -cnotmatch '^[A-D](?:-restarted)?$') { throw 'Invalid role runtime directory.' }
@@ -146,6 +147,31 @@ foreach ($role in @($result.roles)) {
     if ($frameGaps) { $gaps.Add("Unobserved frame numbers: $frameGaps") }
     if ($invalidGcRows) { $gaps.Add("Invalid per-frame GC counters: $invalidGcRows") }
     if ($auxInvalid) { $gaps.Add("Invalid per-frame gen1/gen2/heap samples: $auxInvalid") }
+    # B4 (#259): the frame table's state is explicit. A header-only table is a gap, and when the run
+    # requested the table it is a hard analysis failure (the runner converts that to EXPERIENCE_ANALYSIS_FAILED).
+    $frameRows = $frames.Count
+    $frameStatusPath = Join-Path $dir 'frame-times-status.json'
+    $frameStatusReceipt = $null
+    if (Test-Path -LiteralPath $frameStatusPath) {
+        Track $frameStatusPath
+        try { $frameStatusReceipt = Get-Content -LiteralPath $frameStatusPath -Raw | ConvertFrom-Json }
+        catch { $gaps.Add('Invalid frame-times-status.json') }
+    }
+    if ($frameRows -gt 0 -and -not (Test-Path -LiteralPath $frameStatusPath)) {
+        # N7 (#259, F10): a populated frame table without its status receipt must not read as silently complete.
+        $gaps.Add('frame-times-status.json missing while frame rows present')
+    }
+    $frameRequested = [bool]$result.frameTiming
+    $frameTimingStatus = if (-not $frameRequested) { 'disabled' } elseif ($frameRows -gt 0) { 'ok' } else { 'header-only' }
+    if (Test-Path -LiteralPath $framePath) {
+        if ($frameRows -eq 0) { $gaps.Add('frame-times.tsv header-only (0 data rows)') }
+    } elseif ($frameRequested) {
+        $gaps.Add('frame-times.tsv missing while frameTiming=true')
+    }
+    if ($frameRequested -and $frameRows -eq 0) {
+        throw 'frame-times.tsv expected (frameTiming=true) but header-only'
+    }
+    $frameTimingRoles.Add([pscustomobject]@{role=$role; requested=$frameRequested; rows=$frameRows; status=$frameTimingStatus; statusFile=$frameStatusReceipt})
     $heartbeatFrame = $null; $heartbeatAhead = $null
     $heartbeatPath = Join-Path $dir 'frame-heartbeat.txt'
     if (Test-Path -LiteralPath $heartbeatPath) {
@@ -430,7 +456,15 @@ foreach ($role in @($result.roles)) {
     $combatFrames | Select-Object frame,seconds,deltaMs,loading,gc0,gc0Delta,gc1,gc1Delta,gc2,gc2Delta,heapBytes,heapDelta |
         Export-Csv -LiteralPath (Join-Path $out "$role-combat-frame-gc.csv") -NoTypeInformation -Encoding utf8
 }
-$summary = [ordered]@{schema=8; run=$root; runStatus=$result.status; productHash=$result.productHash
+$frameTimingTotals = @($frameTimingRoles | ForEach-Object { [int]$_.rows } | Measure-Object -Sum)
+$frameTimingRowsSum = if ($frameTimingTotals.Count -gt 0 -and $null -ne $frameTimingTotals[0].Sum) { [int]$frameTimingTotals[0].Sum } else { 0 }
+$frameTimingSummary = if (-not [bool]$result.frameTiming) {
+    [ordered]@{requested=$false; frameRows=0; status='disabled'; roles=@($frameTimingRoles)}
+} else {
+    $headerOnly = @($frameTimingRoles | Where-Object { [int]$_.rows -eq 0 }).Count -gt 0
+    [ordered]@{requested=$true; frameRows=$frameTimingRowsSum; status=$(if ($headerOnly) {'header-only'} else {'ok'}); roles=@($frameTimingRoles)}
+}
+$summary = [ordered]@{schema=8; run=$root; runStatus=$result.status; productHash=$result.productHash; frameTiming=$frameTimingSummary
     transportScope=$(if (-not ($result.launched -gt 0)) {'not exercised; no game launched'}
         elseif ($result.isolationOnly) {'startup isolation only; no multiplayer exercise'}
         elseif ($result.relayRoot) {'relay; verify relay receipts separately'}
@@ -481,6 +515,10 @@ $md.Add('本报告完成不代表测试通过；本地 UDP 不等于 Steam/公�
 foreach ($end in $ends) {
     $md.Add('')
     $md.Add("## $($end.role) 端")
+    $roleFrameTiming = @($frameTimingRoles | Where-Object { $_.role -eq $end.role })
+    if ($roleFrameTiming.Count -gt 0) {
+        $md.Add("帧表：请求=$($roleFrameTiming[0].requested)；数据行=$($roleFrameTiming[0].rows)；状态=$($roleFrameTiming[0].status)")
+    }
     if ($summary.mode.cameraView -eq 'room') {
         $camera = $end.roomCamera
         $md.Add("整房间镜头：有效记录 $($camera.records)，无效记录 $($camera.invalidRows)，几何分组 $($camera.rooms.Count)，四角未全入画 $($camera.cornersOutside)。空值表示未知；不据此认定同刻弹幕、材质或 HUD 一致。")
