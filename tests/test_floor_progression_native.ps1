@@ -20,10 +20,19 @@ param(
     [int]$NetSeed = 0,
     # 'off' runs the identical floor progression with TeammatePresentationCapture never started; it is
     # the A/B control for the recorder's own allocation share.
-    [ValidateSet('on','off')][string]$TeammateCapture = 'on'
+    [ValidateSet('on','off')][string]$TeammateCapture = 'on',
+    # #269b E1 (additive): pass the #270 probe capture profile through to the child runner.
+    # Default Full keeps the argv below byte-for-byte; Performance/Motion only append
+    # '-ProbeProfile <value>'. Performance refuses -TeammateCapture on (child runner guard).
+    [ValidateSet('Full','Performance','Motion')][string]$ProbeProfile = 'Full'
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
+# #269b E1: fail closed before the save backup / environment contract when the caller asks for
+# a capture profile the child runner refuses (tests/run_real_play_probe.ps1 asserts this too).
+if ($ProbeProfile -eq 'Performance' -and $TeammateCapture -ne 'off') {
+    throw 'ProbeProfile Performance requires -TeammateCapture off; the child runner refuses the combination.'
+}
 $project = Split-Path -Parent $PSScriptRoot
 $Out = [IO.Path]::GetFullPath($Out)
 $build = [IO.Path]::GetFullPath((Join-Path $project 'build')) + '\'
@@ -58,6 +67,7 @@ $receipt = [ordered]@{
     netLossPct = $NetLossPct; netSeed = $NetSeed
     netEnvironment = [ordered]@{ contract = 'ETGM_NET_* inherited by both child processes'
         values = $netRequested; restored = $false }
+    probeProfile = $ProbeProfile
     head = (git -C $project rev-parse HEAD)
     productPath = $ProductPath; productSha256 = $productHash
     wrapperSha256 = (Get-FileHash -LiteralPath $PSCommandPath).Hash
@@ -206,6 +216,9 @@ try {
         '-ClockSource','product','-CameraView','native','-GraphicsBackend','native',
         '-GraphicsThreading','default','-ScreenshotCapture','unity',
         '-TimeoutSeconds',$runnerTimeout,'-TeammateCapture',$TeammateCapture)
+    # #269b E1: one additive line. With the default Full this is a no-op, so the argv above is
+    # byte-for-byte the historical argv; only Performance/Motion append the profile switch.
+    if ($ProbeProfile -ne 'Full') { $arguments += @('-ProbeProfile',$ProbeProfile) }
     & $pwsh @arguments 2>&1 | Tee-Object -FilePath (Join-Path $Out 'runner.log')
     $receipt.childExit = $LASTEXITCODE
     if ($LASTEXITCODE -ne 0) { throw "Native runner exited $LASTEXITCODE; inspect runner.log." }

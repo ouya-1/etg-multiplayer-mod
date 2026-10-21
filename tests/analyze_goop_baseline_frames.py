@@ -63,6 +63,9 @@ TARGET_CELLS = 7000
 SLOW_MS = 10.0
 INSTALL_DIRECT_MS = 8.0
 INSTALL_MIN_MS = 1.0
+# #269b: the cold-start rule is fixed by tick ordinal (the first install claim's first two
+# ticks), never by duration, so a slow steady-state tick can never be relabelled as cold.
+COLD_TICKS = 2
 
 
 def percentile(sorted_values, q):
@@ -176,17 +179,30 @@ def attribute_install_frames(claims, frame_info):
 
     frame_info maps frame -> {"delta_ms", "loading", "gc_delta"}.  A frame that is not in
     the TSV is 'unattributed', not silently treated as an environment stall.
+
+    #269b (additive): every row also carries the two independent markers and one effective
+    class.  tick_gc = the product's own sample gc counter is > 0 (a collection overlapped the
+    install tick itself).  cold = the first install claim's first COLD_TICKS ticks, fixed by
+    tick ordinal.  attribution_effective puts gc-in-tick first, then cold, then the untouched
+    legacy kind, so a GC-crossing tick can never be reported as install budget while the
+    legacy "attribution" vocabulary (and every old consumer) stays as it was.
     """
     rows = []
     totals = {"claims": 0, "samples": 0, "install": 0, "gc": 0, "install+other": 0,
               "other": 0, "loading": 0, "unattributed": 0}
+    totals_effective = {"claims": 0, "samples": 0, "gc-in-tick": 0, "cold": 0, "install": 0,
+                        "gc": 0, "install+other": 0, "other": 0, "loading": 0,
+                        "unattributed": 0}
+    first_claim = min(claims) if claims else None
     for claim_id in sorted(claims):
         claim = claims[claim_id]
         summary = claim.get("summary")
         samples = claim.get("samples", [])
         totals["claims"] += 1
         totals["samples"] += len(samples)
-        for sample in samples:
+        totals_effective["claims"] += 1
+        totals_effective["samples"] += len(samples)
+        for tick_index, sample in enumerate(samples):
             info = frame_info.get(sample["frame"])
             delta = None if info is None else info.get("delta_ms")
             loading = bool(info and info.get("loading"))
@@ -203,25 +219,49 @@ def attribute_install_frames(claims, frame_info):
             else:
                 kind = "other"
             totals[kind] += 1
+            tick_gc = int(sample.get("gc") or 0) > 0
+            cold = (claim_id == first_claim and tick_index < COLD_TICKS)
+            if tick_gc:
+                effective = "gc-in-tick"
+            elif cold:
+                effective = "cold"
+            else:
+                effective = kind
+            totals_effective[effective] += 1
             rows.append({
                 "claim": claim_id,
+                "tick_index": tick_index,
                 "frame": sample["frame"],
                 "install_ms": sample["ms"],
                 "batches": sample["batches"],
                 "cells": sample["cells"],
                 "extras": sample["extras"],
                 "gc": sample["gc"],
+                "tick_gc": tick_gc,
+                "cold": cold,
                 "frame_delta_ms": delta,
                 "frame_loading": loading,
                 "frame_gc_delta": gc_delta,
                 "leftover_ms": leftover,
                 "attribution": kind,
+                "attribution_effective": effective,
             })
-    return {"totals": totals, "rows": rows}
+    return {"totals": totals, "totals_effective": totals_effective, "rows": rows}
 
 
 def summarize_install(claims, table=None):
-    """V1 union (bounded samples) and per-claim (full summary population)."""
+    """V1 union (bounded samples) and per-claim (full summary population).
+
+    #269b adds, without changing any existing key's meaning:
+      - gcf_effective: the run-level in-tick GC count recomputed from the sampled ticks (the
+        legacy union["gcf"] is the SUM of the per-claim product counter, which is cumulative
+        in the product, so the sum double counts - see gcf_note in the JSON);
+      - samples_truncated(_claims): the product logs at most GoopBaselineInstallSampleLogs=32
+        ticks per claim, so a claim whose summary n exceeds the recorded rows only contributes
+        a sample subset to every distribution below;
+      - splits: the mutually exclusive C1/C2 buckets (gc_in_tick > cold > budget), with the
+        identity assertion n_budget + n_gc_in_tick + n_cold_only == n_all.
+    """
     sampled = []
     claim_rows = []
     for claim_id in sorted(claims):
@@ -243,8 +283,57 @@ def summarize_install(claims, table=None):
     union["summary_rows"] = sum(1 for claim in claims.values() if claim.get("summary"))
     union["summary_n"] = sum((claim.get("summary") or {}).get("n", 0) for claim in claims.values())
     if table is not None:
+        universe = len(table["rows"])
         union["attribution"] = table["totals"]
+        union["attribution_effective"] = table["totals_effective"]
+        union["gcf_effective"] = sum(1 for row in table["rows"] if row["tick_gc"])
+        union["gcf_note"] = ("gcf = sum of the per-claim summary gcf; the product counter is "
+                             "cumulative across claims, so this sum double counts. "
+                             "gcf_effective = recomputed from the sampled ticks")
+        truncated = [claim_id for claim_id in sorted(claims)
+                     if int((claims[claim_id].get("summary") or {}).get("n", 0))
+                     > len(claims[claim_id].get("samples", []))]
+        union["samples_truncated_claims"] = truncated
+        union["samples_truncated"] = bool(truncated)
+        gc_rows = [row for row in table["rows"] if row["tick_gc"]]
+        cold_only_rows = [row for row in table["rows"] if row["cold"] and not row["tick_gc"]]
+        budget_rows = [row for row in table["rows"] if not row["cold"] and not row["tick_gc"]]
+        union["splits"] = {
+            "universe": {"n": universe,
+                         "population": "sampled install ticks (product log cap 32/claim)"},
+            "cold": _split_rows(row for row in table["rows"] if row["cold"]),
+            "cold_only": _split_rows(cold_only_rows),
+            "gc_in_tick": _split_rows(gc_rows),
+            "budget": _split_rows(budget_rows, with_distribution=True),
+        }
+        union["splits"]["identity"] = {
+            "n_budget": len(budget_rows),
+            "n_gc_in_tick": len(gc_rows),
+            "n_cold_only": len(cold_only_rows),
+            "n_all": universe,
+            "holds": (len(budget_rows) + len(gc_rows) + len(cold_only_rows)) == universe,
+        }
     return {"union": union, "claims": claim_rows}
+
+
+def _split_rows(rows, with_distribution=False):
+    """#269b: one C1/C2 bucket over the sampled install ticks.
+
+    "cold" is a marker bucket (it also contains a tick that is cold AND in-tick GC); the
+    mutually exclusive accounting uses cold_only + gc_in_tick + budget, which is what the
+    identity assertion checks.
+    """
+    selected = list(rows)
+    bucket = {
+        "n": len(selected),
+        "frames": [row["frame"] for row in selected],
+        "rows": selected,
+    }
+    if with_distribution:
+        bucket.update(distribution([row["install_ms"] for row in selected]))
+    else:
+        bucket["max_ms"] = max((row["install_ms"] for row in selected), default=None)
+    return bucket
 
 
 def parse_goop_baseline_verdicts(text):
@@ -374,6 +463,24 @@ SELF_TEST_FRAMES = (
     "0.050\t33.2\t2\tFalse\t00:00\t0.050\t0\t1\t0\t100\t200\n"
     "0.060\t10.0\t3\tFalse\t00:00\t0.060\t0\t1\t0\t100\t200\n")
 
+# #269b: a cumulative per-claim gcf sequence (claim21=0, claim22=1, claim23=1, claim24=2 is
+# ONE real in-tick collection plus one summary-only increment, not four), one cold first claim,
+# one in-tick GC sample, one frame-level GC outside the tick, and one truncated claim (24).
+SELF_TEST_GC_CUMULATIVE = """
+Goop baseline 21 install frames: n=2 p50=4.00 p95=5.00 p99=5.00 max=5.00 >5=0 >8=0 >16=0 >50=0 >100=0 gcf=0 overshoots=1
+Goop baseline 21 install frame 501:3.00ms batches=0 cells=0 extras=0 gc=0
+Goop baseline 21 install frame 502:5.00ms batches=1 cells=16 extras=0 gc=1
+Goop baseline 22 install frames: n=2 p50=3.00 p95=140.66 p99=140.66 max=140.66 >5=1 >8=1 >16=1 >50=1 >100=1 gcf=1 overshoots=1
+Goop baseline 22 install frame 601:140.66ms batches=0 cells=0 extras=0 gc=1
+Goop baseline 22 install frame 602:3.39ms batches=57 cells=806 extras=0 gc=0
+Goop baseline 23 install frames: n=1 p50=3.05 p95=3.05 p99=3.05 max=3.05 >5=0 >8=0 >16=0 >50=0 >100=0 gcf=1 overshoots=1
+Goop baseline 23 install frame 701:3.05ms batches=56 cells=880 extras=0 gc=0
+Goop baseline 24 install frames: n=5 p50=1.50 p95=1.50 p99=1.50 max=1.50 >5=0 >8=0 >16=0 >50=0 >100=0 gcf=2 overshoots=1
+Goop baseline 24 install frame 801:1.50ms batches=1 cells=16 extras=0 gc=0
+Goop baseline 24 install frame 802:0.40ms batches=0 cells=0 extras=0 gc=0
+"""
+
+
 SELF_TEST_VERDICTS = """
 Goop baseline 7 not installed: expected=4 seen=4 written=3 dropped=0 wanted=4 covered=2 accepted-expired=0 accepted-removed=2 cap=8 unexplained=0 missing-manager=False hole=pos=1,2 expireAt=9.000 now=1.000 writeWindow=0.000..0.010 (not reporting it)
 Goop baseline 8 applied: cells=2 accepted-expired=0 accepted-removed=0 cap=8 ticks=1 peak=1.0ms window=0.001s cum=6
@@ -435,8 +542,67 @@ def self_test():
     assert nine["reason"] == "removal-cap-exceeded", nine
     historical = [row for row in verdicts["claims"] if row["id"] == 10][0]
     assert historical["accepted_removed"] == 0 and historical["reason"] == "", historical
+
+    # #269b: cold bucket + in-tick GC bucket + mutually exclusive budget bucket, and the
+    # cumulative per-claim gcf trap that the #252b receipt read as "gcf=13".
+    gc_claims = parse_install_frames(SELF_TEST_GC_CUMULATIVE)
+    gc_frame_info = {
+        501: {"delta_ms": 30.0, "loading": False, "gc_delta": 0},
+        502: {"delta_ms": 28.0, "loading": False, "gc_delta": 4},
+        601: {"delta_ms": 153.3, "loading": False, "gc_delta": 3},
+        602: {"delta_ms": 40.0, "loading": False, "gc_delta": 0},
+        701: {"delta_ms": 180.0, "loading": False, "gc_delta": 1},
+        801: {"delta_ms": 33.0, "loading": False, "gc_delta": 0},
+        802: {"delta_ms": 22.0, "loading": False, "gc_delta": 0},
+    }
+    gc_table = attribute_install_frames(gc_claims, gc_frame_info)
+    gc_install = summarize_install(gc_claims, gc_table)
+    first_claim = min(gc_claims)
+    assert first_claim == 21, gc_claims
+    cold_rows = [row for row in gc_table["rows"] if row["claim"] == first_claim]
+    assert [row["tick_index"] for row in cold_rows] == [0, 1], cold_rows
+    assert all(row["cold"] for row in cold_rows), cold_rows
+    assert not any(row["cold"] for row in gc_table["rows"] if row["claim"] != first_claim), gc_table
+    # a tick can be cold AND in-tick GC: gc-in-tick wins the effective class, cold stays a marker
+    overlap = [row for row in gc_table["rows"] if row["frame"] == 502][0]
+    assert overlap["cold"] is True and overlap["tick_gc"] is True, overlap
+    assert overlap["attribution_effective"] == "gc-in-tick", overlap
+    gc_row = [row for row in gc_table["rows"] if row["frame"] == 601][0]
+    assert gc_row["tick_gc"] is True and gc_row["attribution_effective"] == "gc-in-tick", gc_row
+    # legacy vocabulary is untouched: the 140.66 ms sample is still an "install" by duration
+    assert gc_row["attribution"] == "install", gc_row
+    frame_gc_row = [row for row in gc_table["rows"] if row["frame"] == 701][0]
+    assert frame_gc_row["tick_gc"] is False and frame_gc_row["attribution"] == "gc", frame_gc_row
+    # additive gcf: legacy key keeps the summary sum; gcf_effective is the honest tick count
+    assert gc_install["union"]["gcf"] == 4, gc_install["union"]
+    assert gc_install["union"]["gcf_effective"] == 2, gc_install["union"]
+    assert "cumulative" in gc_install["union"]["gcf_note"], gc_install["union"]["gcf_note"]
+    # the 32-per-claim log cap must be visible when the summary counts more ticks than were logged
+    assert gc_install["union"]["samples_truncated"] is True, gc_install["union"]
+    assert gc_install["union"]["samples_truncated_claims"] == [24], gc_install["union"]
+    splits = gc_install["union"]["splits"]
+    assert splits["cold"]["n"] == 2 and splits["cold"]["frames"] == [501, 502], splits
+    assert splits["cold_only"]["n"] == 1 and splits["cold_only"]["frames"] == [501], splits
+    assert splits["gc_in_tick"]["n"] == 2 and splits["gc_in_tick"]["frames"] == [502, 601], splits
+    # budget = every sample minus cold-only minus in-tick GC; the 140.66 ms tick must not be in it
+    assert splits["budget"]["n"] == 4, splits
+    assert splits["budget"]["frames"] == [602, 701, 801, 802], splits
+    assert splits["budget"]["max_ms"] == 3.39 and splits["budget"]["over_5"] == 0, splits
+    # a frame-level GC outside the tick stays in the budget population (C2), only labelled
+    assert [row["attribution"] for row in splits["budget"]["rows"]] == [
+        "install+other", "gc", "install+other", "other"], splits
+    identity = splits["identity"]
+    assert identity["holds"] is True, identity
+    assert (identity["n_budget"], identity["n_gc_in_tick"], identity["n_cold_only"],
+            identity["n_all"]) == (4, 2, 1, 7), identity
+    # legacy totals are untouched as well
+    assert gc_table["totals"]["install"] == 1 and gc_table["totals"]["gc"] == 2, gc_table
+    assert gc_table["totals"]["install+other"] == 3 and gc_table["totals"]["other"] == 1, gc_table
+    assert gc_table["totals_effective"]["cold"] == 1, gc_table
+    assert gc_table["totals_effective"]["gc-in-tick"] == 2, gc_table
     print("ANALYZER_SELF_TEST PASS v2 n=5 bins=1/1/1/2 target=2 p99=11.5 uncovered=3504 "
-          "v1 union=3 loading=1 gc=1 install=1 v3 claims=4 applied=1 removed9=cap8")
+          "v1 union=3 loading=1 gc=1 install=1 v3 claims=4 applied=1 removed9=cap8 "
+          "v269 cold=2 coldOnly=1 gcInTick=2 budget=4 gcfEff=2(gcf=4) truncated=[24]")
     return 0
 
 
