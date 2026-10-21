@@ -24,7 +24,13 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     // B1/B2 (#259): opt-in per-frame table for projectile-case launches + its status receipt.
     private bool frameTimingEnabled;
     private int frameTimingRows;
+    private int frameTimingFirstFrame = -1;
+    private int frameTimingLastFrame = -1;
     private long previousFrameTick;
+    // #270: probe-side capture profile (Full = legacy; Performance = light; Motion = diagnostic).
+    private string captureProfile;
+    private bool captureProfileExplicit;
+    private int teammateCaptureHookCount;
     // #23: GC.GetTotalMemory(false) 在 Unity 旧 Mono 上是 used-size 估计
     // （mono_gc_get_used_size = mono_gc_get_heap_size - GC_get_free_bytes），不是容量。
     // 把 mono.dll 导出的容量单独读一次，和 used 一起写进 frame-times.tsv 的末尾两列，
@@ -141,6 +147,21 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         Application.targetFrameRate = ProjectileCaseMode || ProjectileInstanceMode
             ? int.Parse(Arg("-etgm-projectile-fps"), CultureInfo.InvariantCulture) : 30;
         frameTimingEnabled = Arg("-etgm-frame-times") == "true";
+        // #270: capture profile is parsed before the status receipt and any install decision.
+        captureProfileExplicit = Arg("-etgm-capture-profile") != null;
+        captureProfile = CaptureProfilePlan.Parse(Arg("-etgm-capture-profile"));
+        if (captureProfile == null)
+        {
+            try
+            {
+                File.WriteAllText(Path.Combine(output, "capture-profile-failure.txt"),
+                    "unknown -etgm-capture-profile value: " + (Arg("-etgm-capture-profile") ?? ""));
+            }
+            catch (Exception) { }
+            Log("CAPTURE-PROFILE fatal unknown value=" + (Arg("-etgm-capture-profile") ?? ""));
+            Environment.Exit(86);
+            return;
+        }
         if (Arg("-etgm-gen-trace") == "true") DungeonGenerationTrace.Install(output);
         trace = new StreamWriter(Path.Combine(output, "realplay.log"));
         trace.AutoFlush = true;
@@ -173,18 +194,21 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // release consumer is installed only when that case is the one this launch selected.
         InstallTeammateProjectileCaseProbe();
         Harmony observation = new Harmony("com.local.etg.realplay.snapshot");
-        InstallProjectileMotionTrace(observation);
-        InstallHybridSourceClock(observation);
+        // #270: Performance short-circuits every heavy collector at install time; the collector
+        // never enters its Install method, so no buffer, writer or Harmony patch is created.
+        bool motionCapture = CaptureProfilePlan.AllowsMotion(captureProfile);
+        if (motionCapture) InstallProjectileMotionTrace(observation); else CaptureProfileRefuse("projectile-motion-trace");
+        if (motionCapture) InstallHybridSourceClock(observation); else CaptureProfileRefuse("hybrid-source-clock");
         // #248：出生组 0x30 两阶段呈现观测（ETGM_BIRTH_GROUP_TRACE 门内零行为）。
-        InstallBirthGroupTrace(observation);
+        if (motionCapture) InstallBirthGroupTrace(observation); else CaptureProfileRefuse("birth-group-trace");
         // task-55：逐帧弹丸位置采样探针（ETGM_STALL_PROBE=1 门内零行为；#266 G1 判据）。
-        InstallStallProbe();
+        if (motionCapture) InstallStallProbe(); else CaptureProfileRefuse("stall-probe");
         // #268 P0（lane 269-A1）：本地 CurrentGun 可见性只读 observer（ETGM_GUN_VIS_PROBE=1 门内零行为）。
-        InstallGunVisibilityProbe();
+        if (motionCapture) InstallGunVisibilityProbe(); else CaptureProfileRefuse("gun-visibility-probe");
         // #247：0x77 逐帧 model trace（env 门内零行为；RF-1）。
-        InstallPlayerShotModelTrace(observation);
+        if (motionCapture) InstallPlayerShotModelTrace(observation); else CaptureProfileRefuse("player-shot-model-trace");
         InstallProjectileCaseDiagnostics(observation);
-        InstallProjectilePacketObservation(observation);
+        if (motionCapture) InstallProjectilePacketObservation(observation); else CaptureProfileRefuse("projectile-packet-observation");
         InstallProjectileInstanceDiagnostics(observation);
         InstallChancebulonMouthDiagnostics(observation);
         InstallBoomerangDiagnostics(observation);
@@ -269,6 +293,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         useProductClock = Arg("-etgm-clock-source") == "product";
         Log("CLOCK SOURCE " + (useProductClock ? "product" : "probe")
             + " frame-log=probe-sample exact-overlay-sample=" + !useProductClock);
+        // #270: start receipt after every install decision and before the clock tail, so Awake still
+        // ends with probeClockInitialized (tests/test_probe_clock.ps1 substring).
+        WriteCaptureProfile("start");
         probeClockInitialized = true;
     }
     public static void ClampProbeResolution(ref int newWidth, ref int newHeight, ref bool newFullscreen)
@@ -310,6 +337,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 + "	" + probeClockIso + "	" + probeClockText + "	" + gc0
                 + "	" + gc1 + "	" + gc2 + "	" + heapBytes
                 + "	" + ProbeHeapSize());
+            if (frameTimingRows == 0) frameTimingFirstFrame = Time.frameCount;
+            frameTimingLastFrame = Time.frameCount;
             frameTimingRows++;
             ObserveFrameSpike(frameMs, gc0, gc1, gc2, heapBytes);
             ObserveHeapSpike(heapBytes, frameMs);
@@ -352,7 +381,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         ObserveFullRunBossPresentation();
         ObserveFullRunRushFrames();
         ObserveFullRunBossExit();
-        ObserveEnemyLaserPresentation();
+        // #270 H10: the 10 Hz enemy-laser re-enumeration is a heavy collector; Performance skips it.
+        if (CaptureProfilePlan.AllowsMotion(captureProfile)) ObserveEnemyLaserPresentation();
         ChunkStamp(4);
         // #53/#54/#55/#56: the purple wizard driver's own per-frame sampler. It is called from the
         // same LateUpdate dispatch the other presentation observers use, and it returns
@@ -608,7 +638,14 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 + ",\"projectileCase\":" + (ProjectileCaseMode ? "true" : "false")
                 + ",\"rows\":" + frameTimingRows.ToString(CultureInfo.InvariantCulture)
                 + ",\"writtenAtSeconds\":" + Time.realtimeSinceStartup.ToString("F3", CultureInfo.InvariantCulture)
-                + ",\"closeReason\":\"" + closeReason + "\"}");
+                + ",\"closeReason\":\"" + closeReason + "\""
+                + ",\"captureProfile\":\"" + (captureProfile ?? CaptureProfilePlan.Full) + "\""
+                + ",\"captureProfileAllowsMotion\":" + (CaptureProfilePlan.AllowsMotion(captureProfile) ? "true" : "false")
+                + ",\"captureProfileExplicit\":" + (captureProfileExplicit ? "true" : "false")
+                + ",\"collectorsInstalled\":" + CaptureProfileNamesJson(true)
+                + ",\"collectorsRefusedByProfile\":" + CaptureProfileNamesJson(false)
+                + ",\"dropped\":" + CaptureProfileDroppedFrames().ToString(CultureInfo.InvariantCulture)
+                + ",\"droppedKind\":\"estimated-unobserved-frames\"}");
         }
         catch { }
     }
@@ -1073,7 +1110,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // that allocates per VFX/sound event, so leaving it unstarted isolates its share of the
         // process allocation from the product's. The floor progression itself is untouched.
         bool teammateCaptureOff = string.Compare(Arg("-etgm-teammate-capture"), "off", StringComparison.OrdinalIgnoreCase) == 0;
-        if (FloorProgressionMode && !teammateCaptureOff)
+        // #270 H9: the recorder itself is heavy collection; Performance never constructs or starts it.
+        if (FloorProgressionMode && !teammateCaptureOff && CaptureProfilePlan.AllowsMotion(captureProfile))
         {
             int teammateSeconds = (int)FloorProgressionSeconds + 30;
             TeammatePresentationCaptureOptions teammateOptions = new TeammatePresentationCaptureOptions();
@@ -1088,6 +1126,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         }
         else if (FloorProgressionMode && teammateCaptureOff)
             Log("TEAMMATE-CAPTURE disabled -etgm-teammate-capture=off (A/B allocation control)");
+        else if (FloorProgressionMode)
+            Log("TEAMMATE-CAPTURE disabled profile=" + captureProfile);
         Stack<IEnumerator> stack = new Stack<IEnumerator>();
         stack.Push(DrainProbeCaptures());
         stack.Push(Run());
@@ -1144,6 +1184,14 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // observer is fixture-side (read-only, declared overhead); a write failure is logged and the
         // run is not turned into a pass by a missing table (the wrapper requires both tables).
         ChainGunnerObserverFinishWrite();
+        // #270: close receipt first, then the independent self-check. Only heavy collectors the
+        // profile forbade can fail the run; the light frame table is never part of that predicate.
+        WriteCaptureProfile("close");
+        List<string> captureProfileViolations = CaptureProfileViolations();
+        if (captureProfileViolations.Count > 0)
+        {
+            result = "FAIL capture-profile-violation " + string.Join(",", captureProfileViolations.ToArray());
+        }
         Log(result);
         CloseProbeLogs();
         File.WriteAllText(Path.Combine(output, "done.txt"), result);
@@ -1879,6 +1927,13 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     private void InstallTeammatePresentationObservation(Harmony observation)
     {
         if (!FloorProgressionMode) return;
+        // #270 H8: Performance must not install the 15 presentation hooks either; stopping only the
+        // recorder would leave every detour running on every teammate VFX/sound event.
+        if (!CaptureProfilePlan.AllowsMotion(captureProfile))
+        {
+            CaptureProfileRefuse("teammate-presentation-hooks");
+            return;
+        }
         // SpawnManager.SpawnVFX carries two position overloads (Assembly-CSharp.dll, SpawnManager):
         //   SpawnVFX(GameObject prefab, Vector3 position, Quaternion rotation)
         //   SpawnVFX(GameObject prefab, Vector3 position, Quaternion rotation, bool ignoresPools)
@@ -1948,6 +2003,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         else observation.Patch(target, postfix: patch);
         Log("TEAMMATE-CAPTURE hook " + type.Name + "." + name + "/" + signature.Length + " -> " + handler
             + (prefix ? " prefix" : " postfix"));
+        teammateCaptureHookCount++;
         return true;
     }
 
@@ -2946,4 +3002,408 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             Log("CHAIN-GUNNER-OBSERVER shutdown-write FAILED " + error.GetType().Name + ": " + error.Message);
         }
     }
+
+    // --------------------------------------------------------------------------------------
+    // #270 capture-profile helpers. Full keeps the legacy behaviour byte-for-byte; Performance
+    // refuses heavy collectors at install time and proves it via the start/close receipts.
+    // --------------------------------------------------------------------------------------
+    private static readonly string[] CaptureProfileCollectors = {
+        "projectile-motion-trace", "hybrid-source-clock", "birth-group-trace", "stall-probe",
+        "gun-visibility-probe", "player-shot-model-trace", "projectile-packet-observation",
+        "teammate-presentation-hooks", "teammate-presentation-recorder", "enemy-laser-presentation-scan" };
+    private static readonly string[] CaptureProfileMotionHandlers = {
+        "ProjectileMotionBefore", "ProjectileMotionAfter", "ProjectileMotionLocal",
+        "ProjectileMotionWorldPacket", "ProjectileMotionPlayerPacket" };
+    private static readonly string[] CaptureProfileMotionTargets = {
+        "TickProjectileSync", "HandleProjectileSnapshot", "TickTeammateShots", "HandlePlayerShots",
+        "ReadLocalPlayerShot", "EndPlayerShotProduction", "BroadcastWorldPacket", "BuildPlayerShotPacket" };
+    private static readonly string[] CaptureProfileHybridHandlers = {
+        "HybridStageBefore", "HybridStageAfter", "HybridPlayerPacket" };
+    private static readonly string[] CaptureProfileHybridTargets = {
+        "TickProjectileSync", "HandleProjectileSnapshot", "TickTeammateShots", "HandlePlayerShots",
+        "BuildPlayerShotPacket" };
+    private static readonly string[] CaptureProfileBirthHandlers = { "BirthGroupDrain" };
+    private static readonly string[] CaptureProfileBirthTargets = { "TickProjectileSync" };
+    private static readonly string[] CaptureProfilePacketHandlers = {
+        "PacketOuterBefore", "PacketOuterFinally", "PacketReflectionBefore", "PacketReflectionFinally",
+        "PacketDecodeBefore", "PacketDecodeAfter", "PacketDecodeFinally" };
+
+    private void CaptureProfileRefuse(string collector)
+    {
+        Log("CAPTURE-PROFILE skip " + collector + " reason="
+            + CaptureProfilePlan.RefusalReason(captureProfile, CaptureProfileRequested(collector)));
+    }
+    private bool CaptureProfileRequested(string collector)
+    {
+        if (collector == "projectile-motion-trace") return Arg("-etgm-projectile-motion") == "true";
+        if (collector == "hybrid-source-clock") return Environment.GetEnvironmentVariable("ETGM_SOURCE_CLOCK_TRACE") == "1";
+        if (collector == "birth-group-trace") return Environment.GetEnvironmentVariable("ETGM_BIRTH_GROUP_TRACE") == "1";
+        if (collector == "stall-probe") return Environment.GetEnvironmentVariable("ETGM_STALL_PROBE") == "1";
+        if (collector == "gun-visibility-probe") return Environment.GetEnvironmentVariable("ETGM_GUN_VIS_PROBE") == "1";
+        if (collector == "player-shot-model-trace") return Environment.GetEnvironmentVariable("ETGM_PLAYER_SHOT_MODEL_TRACE") == "1";
+        if (collector == "projectile-packet-observation") return ProjectileCaseMode && Arg("-etgm-projectile-allocation") == "true";
+        if (collector == "teammate-presentation-hooks") return FloorProgressionMode;
+        if (collector == "teammate-presentation-recorder") return FloorProgressionMode && !TeammateCaptureOff();
+        if (collector == "enemy-laser-presentation-scan") return true;
+        return false;
+    }
+    private bool TeammateCaptureOff()
+    {
+        return string.Compare(Arg("-etgm-teammate-capture"), "off", StringComparison.OrdinalIgnoreCase) == 0;
+    }
+    private bool CaptureProfileInstalled(string collector)
+    {
+        if (collector == "projectile-motion-trace") return projectileMotionRows != null;
+        if (collector == "hybrid-source-clock") return hybridInstalled;
+        if (collector == "birth-group-trace") return birthGroupInstalled;
+        if (collector == "stall-probe") return stallProbeInstalled;
+        if (collector == "gun-visibility-probe") return gunVisInstalled;
+        if (collector == "player-shot-model-trace") return shotModelInstalled;
+        if (collector == "projectile-packet-observation") return packetObservationEnabled;
+        if (collector == "teammate-presentation-hooks") return teammateCaptureHookCount > 0;
+        if (collector == "teammate-presentation-recorder") return teammateCapture != null && teammateCapture.Started;
+        if (collector == "enemy-laser-presentation-scan") return CaptureProfilePlan.AllowsMotion(captureProfile);
+        return false;
+    }
+    private long CaptureProfileExecuted(string collector)
+    {
+        if (collector == "projectile-motion-trace") return projectileMotionCount;
+        if (collector == "hybrid-source-clock") return hybridRowsWritten;
+        if (collector == "birth-group-trace") return birthGroupRows;
+        if (collector == "stall-probe") return stallProbeRows;
+        if (collector == "gun-visibility-probe") return gunVisRows;
+        if (collector == "player-shot-model-trace") return shotModelCount;
+        if (collector == "projectile-packet-observation") return (long)packetOuterKept + packetReflectionKept + packetDecodeKept;
+        if (collector == "teammate-presentation-hooks") return teammateCaptureHookCount;
+        if (collector == "teammate-presentation-recorder")
+            return teammateCapture == null ? 0L
+                : (long)teammateCapture.SampleCount + teammateCapture.VfxTotal + teammateCapture.SoundTotal;
+        if (collector == "enemy-laser-presentation-scan") return capturedEnemyLasers.Count;
+        return 0;
+    }
+    private string CaptureProfileSource(string collector)
+    {
+        if (collector == "projectile-motion-trace") return "argv:-etgm-projectile-motion";
+        if (collector == "hybrid-source-clock") return "env:ETGM_SOURCE_CLOCK_TRACE";
+        if (collector == "birth-group-trace") return "env:ETGM_BIRTH_GROUP_TRACE";
+        if (collector == "stall-probe") return "env:ETGM_STALL_PROBE";
+        if (collector == "gun-visibility-probe") return "env:ETGM_GUN_VIS_PROBE";
+        if (collector == "player-shot-model-trace") return "env:ETGM_PLAYER_SHOT_MODEL_TRACE";
+        if (collector == "projectile-packet-observation") return "argv:-etgm-projectile-allocation";
+        if (collector == "teammate-presentation-hooks") return "scenario:floor-progression";
+        if (collector == "teammate-presentation-recorder") return "scenario:floor-progression";
+        if (collector == "enemy-laser-presentation-scan") return "always";
+        return "unknown";
+    }
+    private string CaptureProfileReason(string collector, bool requested, bool installed)
+    {
+        if (installed) return "installed";
+        if (!CaptureProfilePlan.AllowsMotion(captureProfile))
+            return CaptureProfilePlan.RefusalReason(captureProfile, requested);
+        if (!requested)
+        {
+            if (collector == "teammate-presentation-hooks" || collector == "teammate-presentation-recorder")
+                return "scenario-inapplicable";
+            return "not-requested";
+        }
+        return "install-failed";
+    }
+    private int CaptureProfileHarmonyPatchCount(string[] handlerNames, string[] targetNames)
+    {
+        int total = 0;
+        for (int i = 0; i < targetNames.Length; i++)
+        {
+            MethodInfo target = AccessTools.Method(typeof(EtgMultiplayerPlugin), targetNames[i]);
+            if (target == null) return -1;
+            total += CaptureProfilePatchCountOn(target, handlerNames);
+        }
+        return total;
+    }
+    private static int CaptureProfilePatchCountOn(MethodInfo target, string[] handlerNames)
+    {
+        Patches info = Harmony.GetPatchInfo(target);
+        if (info == null) return 0;
+        return CaptureProfileCountPatches(info.Prefixes, handlerNames)
+            + CaptureProfileCountPatches(info.Postfixes, handlerNames)
+            + CaptureProfileCountPatches(info.Transpilers, handlerNames);
+    }
+    private static int CaptureProfileCountPatches(IEnumerable<Patch> patches, string[] handlerNames)
+    {
+        if (patches == null) return 0;
+        int count = 0;
+        foreach (Patch patch in patches)
+        {
+            if (patch == null || patch.PatchMethod == null) continue;
+            if (patch.PatchMethod.DeclaringType != typeof(RealPlayProbe)) continue;
+            for (int i = 0; i < handlerNames.Length; i++)
+            {
+                if (patch.PatchMethod.Name == handlerNames[i]) { count++; break; }
+            }
+        }
+        return count;
+    }
+    private static int CaptureProfilePacketPatchCount()
+    {
+        Type plugin = typeof(EtgMultiplayerPlugin);
+        MethodInfo handlePacket = AccessTools.Method(plugin, "HandlePacket");
+        MethodInfo handleTransport = AccessTools.Method(plugin, "HandleProjectileReflectionTransport");
+        MethodInfo codecRead = AccessTools.Method(typeof(ProjectileReflectionMessageCodec), "TryRead");
+        if (handlePacket == null || handleTransport == null || codecRead == null) return -1;
+        return CaptureProfilePatchCountOn(handlePacket, CaptureProfilePacketHandlers)
+            + CaptureProfilePatchCountOn(handleTransport, CaptureProfilePacketHandlers)
+            + CaptureProfilePatchCountOn(codecRead, CaptureProfilePacketHandlers);
+    }
+    private int CaptureProfilePatchCount(string collector, bool requested, bool installed)
+    {
+        bool allowed = CaptureProfilePlan.AllowsMotion(captureProfile);
+        if (!CaptureProfilePlan.AuditRequired(requested, allowed, installed)) return 0;
+        if (collector == "projectile-motion-trace")
+            return CaptureProfileHarmonyPatchCount(CaptureProfileMotionHandlers, CaptureProfileMotionTargets);
+        if (collector == "hybrid-source-clock")
+            return CaptureProfileHarmonyPatchCount(CaptureProfileHybridHandlers, CaptureProfileHybridTargets);
+        if (collector == "birth-group-trace")
+            return CaptureProfileHarmonyPatchCount(CaptureProfileBirthHandlers, CaptureProfileBirthTargets);
+        if (collector == "projectile-packet-observation") return CaptureProfilePacketPatchCount();
+        return 0;
+    }
+    private static string CaptureProfilePatchAuditText(string collector, int patches, bool requested)
+    {
+        // R5: an unrequested collector is never resolved; report the explicit no-audit label
+        // instead of pretending the patch set was audited (patches stays 0).
+        if (patches < 0) return "unavailable";
+        string kind = CaptureProfilePlan.PatchAuditKind(collector);
+        if (!requested && kind == "audited") return "not-requested-no-audit";
+        return kind;
+    }
+    private string CaptureProfileReasonText(string collector)
+    {
+        return CaptureProfileReason(collector, CaptureProfileRequested(collector), CaptureProfileInstalled(collector));
+    }
+    private static string CaptureProfileJsonEscape(string value)
+    {
+        if (value == null) return "";
+        return value.Replace("\\", "\\\\").Replace("\"", "\\\"");
+    }
+    private static void AppendCaptureProfileEnv(StringBuilder json, string name)
+    {
+        json.Append('"').Append(name).Append("\":");
+        string value = Environment.GetEnvironmentVariable(name);
+        if (value == null) json.Append("null");
+        else json.Append('"').Append(CaptureProfileJsonEscape(value)).Append('"');
+    }
+    private string CaptureProfileCollectorsJson()
+    {
+        StringBuilder json = new StringBuilder(4096);
+        json.Append('[');
+        for (int i = 0; i < CaptureProfileCollectors.Length; i++)
+        {
+            string collector = CaptureProfileCollectors[i];
+            bool requested = CaptureProfileRequested(collector);
+            bool allowed = CaptureProfilePlan.AllowsMotion(captureProfile);
+            bool installed = CaptureProfileInstalled(collector);
+            long executed = CaptureProfileExecuted(collector);
+            int patches = CaptureProfilePatchCount(collector, requested, installed);
+            if (i > 0) json.Append(',');
+            json.Append("{\"name\":\"").Append(collector).Append('"');
+            json.Append(",\"kind\":\"heavy\"");
+            json.Append(",\"source\":\"").Append(CaptureProfileSource(collector)).Append('"');
+            json.Append(",\"requested\":").Append(requested ? "true" : "false");
+            json.Append(",\"allowed\":").Append(allowed ? "true" : "false");
+            json.Append(",\"installed\":").Append(installed ? "true" : "false");
+            json.Append(",\"reason\":\"").Append(CaptureProfileReasonText(collector)).Append('"');
+            json.Append(",\"patches\":");
+            if (patches < 0) json.Append("null"); else json.Append(patches.ToString(CultureInfo.InvariantCulture));
+            json.Append(",\"patchAudit\":\"").Append(CaptureProfilePatchAuditText(collector, patches, requested)).Append('"');
+            json.Append(",\"executed\":{");
+            if (collector == "projectile-motion-trace" || collector == "hybrid-source-clock"
+                || collector == "birth-group-trace" || collector == "stall-probe"
+                || collector == "gun-visibility-probe" || collector == "player-shot-model-trace")
+                json.Append("\"rows\":").Append(executed.ToString(CultureInfo.InvariantCulture));
+            else if (collector == "projectile-packet-observation")
+                json.Append("\"rows\":").Append(executed.ToString(CultureInfo.InvariantCulture));
+            else if (collector == "teammate-presentation-hooks")
+                json.Append("\"hooks\":").Append(executed.ToString(CultureInfo.InvariantCulture));
+            else if (collector == "teammate-presentation-recorder")
+                json.Append("\"samples\":").Append(teammateCapture == null ? 0 : teammateCapture.SampleCount)
+                    .Append(",\"vfx\":").Append(teammateCapture == null ? 0L : teammateCapture.VfxTotal)
+                    .Append(",\"sound\":").Append(teammateCapture == null ? 0L : teammateCapture.SoundTotal);
+            else if (collector == "enemy-laser-presentation-scan")
+                json.Append("\"capturedSamples\":").Append(executed.ToString(CultureInfo.InvariantCulture));
+            json.Append('}');
+            if (collector == "enemy-laser-presentation-scan")
+            {
+                json.Append(",\"suppressedSubObservers\":");
+                if (!allowed) json.Append("[\"statue-eye-moment\",\"explosion-resources\"]");
+                else json.Append("[]");
+            }
+            json.Append('}');
+        }
+        json.Append(']');
+        return json.ToString();
+    }
+    private string CaptureProfileNamesJson(bool installed)
+    {
+        StringBuilder json = new StringBuilder(256);
+        json.Append('[');
+        bool first = true;
+        for (int i = 0; i < CaptureProfileCollectors.Length; i++)
+        {
+            string collector = CaptureProfileCollectors[i];
+            bool include;
+            if (installed) include = CaptureProfileInstalled(collector);
+            else include = !CaptureProfilePlan.AllowsMotion(captureProfile) && CaptureProfileRequested(collector);
+            if (!include) continue;
+            if (!first) json.Append(',');
+            first = false;
+            json.Append('"').Append(collector).Append('"');
+        }
+        json.Append(']');
+        return json.ToString();
+    }
+    private int CaptureProfileDroppedFrames()
+    {
+        if (frameTimingFirstFrame < 0 || frameTimingLastFrame < frameTimingFirstFrame) return 0;
+        int dropped = (frameTimingLastFrame - frameTimingFirstFrame + 1) - frameTimingRows;
+        return dropped < 0 ? 0 : dropped;
+    }
+    private List<string> CaptureProfileViolations()
+    {
+        List<string> violations = new List<string>();
+        for (int i = 0; i < CaptureProfileCollectors.Length; i++)
+        {
+            string collector = CaptureProfileCollectors[i];
+            bool allowed = CaptureProfilePlan.AllowsMotion(captureProfile);
+            bool installed = CaptureProfileInstalled(collector);
+            long executed = CaptureProfileExecuted(collector);
+            int patches = CaptureProfilePatchCount(collector, CaptureProfileRequested(collector), installed);
+            string audit = CaptureProfilePatchAuditText(collector, patches, CaptureProfileRequested(collector));
+            if (CaptureProfilePlan.IsViolation(allowed, installed, executed, patches, audit)) violations.Add(collector);
+        }
+        return violations;
+    }
+    private void WriteCaptureProfile(string phase)
+    {
+        if (output == null) return;
+        try
+        {
+            StringBuilder json = new StringBuilder(8192);
+            json.Append("{\"schema\":1");
+            json.Append(",\"phase\":\"").Append(phase).Append('"');
+            json.Append(",\"profile\":\"").Append(captureProfile ?? CaptureProfilePlan.Full).Append('"');
+            json.Append(",\"profileSource\":\"").Append(captureProfileExplicit ? "argv" : "default").Append('"');
+            json.Append(",\"profileExplicit\":").Append(captureProfileExplicit ? "true" : "false");
+            json.Append(",\"profileAllowsMotion\":").Append(CaptureProfilePlan.AllowsMotion(captureProfile) ? "true" : "false");
+            json.Append(",\"profileDisposition\":\"").Append(CaptureProfilePlan.Disposition(captureProfile)).Append('"');
+            json.Append(",\"diagnosticOnly\":").Append(CaptureProfilePlan.DiagnosticOnly(captureProfile) ? "true" : "false");
+            json.Append(",\"role\":\"").Append(CaptureProfileJsonEscape(role ?? "")).Append('"');
+            json.Append(",\"writtenAtSeconds\":").Append(Time.realtimeSinceStartup.ToString("F3", CultureInfo.InvariantCulture));
+            json.Append(",\"mode\":{\"projectileCase\":");
+            if (ProjectileCaseMode == true) json.Append('"').Append(CaptureProfileJsonEscape(projectileCaseName)).Append('"');
+            else json.Append("null");
+            json.Append(",\"projectileInstance\":");
+            string instance = Arg("-etgm-projectile-instance");
+            if (string.IsNullOrEmpty(instance)) json.Append("null");
+            else json.Append('"').Append(CaptureProfileJsonEscape(instance)).Append('"');
+            json.Append(",\"floorProgression\":").Append(FloorProgressionMode ? "true" : "false");
+            json.Append(",\"fullRun\":").Append(FullRunMode ? "true" : "false");
+            json.Append(",\"combat\":").Append(CombatMode ? "true" : "false");
+            json.Append('}');
+            json.Append(",\"frameTable\":{\"kind\":\"light\",\"allowed\":true,\"requested\":")
+                .Append((frameTimingEnabled || !ProjectileCaseMode) ? "true" : "false")
+                .Append(",\"requestedBy\":\"").Append(frameTimingEnabled ? "argv:-etgm-frame-times" : "mode-default").Append('"')
+                .Append(",\"rows\":").Append(frameTimingRows.ToString(CultureInfo.InvariantCulture))
+                .Append(",\"enabled\":").Append(frameTimingEnabled ? "true" : "false").Append('}');
+            json.Append(",\"env\":{");
+            AppendCaptureProfileEnv(json, "ETGM_SOURCE_CLOCK_TRACE");
+            json.Append(',');
+            AppendCaptureProfileEnv(json, "ETGM_BIRTH_GROUP_TRACE");
+            json.Append(',');
+            AppendCaptureProfileEnv(json, "ETGM_STALL_PROBE");
+            json.Append(',');
+            AppendCaptureProfileEnv(json, "ETGM_GUN_VIS_PROBE");
+            json.Append(',');
+            AppendCaptureProfileEnv(json, "ETGM_PLAYER_SHOT_MODEL_TRACE");
+            json.Append(',');
+            AppendCaptureProfileEnv(json, "ETGM_PROBE_CHUNKS");
+            json.Append('}');
+            json.Append(",\"collectors\":").Append(CaptureProfileCollectorsJson());
+            List<string> violations = CaptureProfileViolations();
+            json.Append(",\"violations\":[");
+            for (int i = 0; i < violations.Count; i++)
+            {
+                if (i > 0) json.Append(',');
+                json.Append('"').Append(violations[i]).Append('"');
+            }
+            json.Append(']');
+            json.Append(",\"closeReason\":\"").Append(phase == "close" ? "probe-close" : "open").Append('"');
+            json.Append('}');
+            File.WriteAllText(Path.Combine(output, "capture-profile.json"), json.ToString());
+        }
+        catch (Exception error)
+        {
+            Log("CAPTURE-PROFILE write failed " + error.GetType().Name + ": " + error.Message);
+        }
+    }
 }
+
+// #270: pure capture-profile logic. No Unity types, so the offline gate can extract this class
+// and compile it with csc /langversion:5 (the same language level as the probe assembly).
+public static class CaptureProfilePlan
+{
+    public const string Full = "Full", Performance = "Performance", Motion = "Motion";
+    public static bool IsKnown(string raw)
+    {
+        return Parse(raw) != null;
+    }
+    public static string Parse(string raw)
+    {
+        if (raw == null) return Full;
+        string value = raw.Trim();
+        if (value.Length == 0) return Full;
+        if (string.Equals(value, Full, StringComparison.OrdinalIgnoreCase)) return Full;
+        if (string.Equals(value, Performance, StringComparison.OrdinalIgnoreCase)) return Performance;
+        if (string.Equals(value, Motion, StringComparison.OrdinalIgnoreCase)) return Motion;
+        return null;
+    }
+    public static bool AllowsMotion(string profile)
+    {
+        return Parse(profile) != Performance;
+    }
+    public static string Disposition(string profile)
+    {
+        string parsed = Parse(profile);
+        if (parsed == Performance) return "light";
+        if (parsed == Motion) return "diagnostic";
+        return "legacy";
+    }
+    public static bool DiagnosticOnly(string profile)
+    {
+        return Parse(profile) == Motion;
+    }
+    public static string RefusalReason(string profile, bool requested)
+    {
+        if (requested && !AllowsMotion(profile)) return "profile-performance";
+        return "not-requested";
+    }
+    public static bool IsViolation(bool allowed, bool installed, long executed, int patches, string patchAudit)
+    {
+        if (allowed) return false;
+        if (installed) return true;
+        if (executed != 0) return true;
+        if (patches != 0) return true;
+        return "unavailable" == patchAudit;
+    }
+    public static bool AuditRequired(bool requested, bool allowed, bool installed)
+    {
+        return requested && allowed && installed;
+    }
+    public static string PatchAuditKind(string collector)
+    {
+        if (collector == "projectile-motion-trace" || collector == "hybrid-source-clock"
+            || collector == "birth-group-trace" || collector == "projectile-packet-observation")
+            return "audited";
+        if (collector == "teammate-presentation-hooks") return "hook-counter";
+        return "no-harmony";
+    }
+}
+

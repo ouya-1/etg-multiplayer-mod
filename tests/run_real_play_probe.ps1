@@ -41,6 +41,9 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [ValidateSet('Motion','Performance')][string]$ProjectileObservation = 'Performance',
     # B3 (#259): opt-in frame table for projectile-case launches; old argv is unchanged when absent.
     [switch]$FrameTiming,
+    # #270: probe-side capture profile. Full (default) keeps the legacy argv/collection; Performance
+    # refuses heavy capture requests and auto-requests the light frame table; Motion is diagnostic.
+    [ValidateSet('Full','Performance','Motion')][string]$ProbeProfile = 'Full',
     # P1 live-like chain-gunner entry (issue 238): two staggered actors and a moving client.
     # Every value is admitted only for the chaingunner-chain-spin-live record; defaults keep the
     # old single-enemy entry byte-for-byte unchanged (no new argv on any old instance launch).
@@ -53,13 +56,45 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     # A/B allocation control: 'off' keeps TeammatePresentationCapture from ever starting, so the
     # recorder's per-event allocations (one row object plus a tag string per call) leave the process.
     # Everything else - two peers, the same floor progression, the same window - is unchanged.
-    [ValidateSet('on','off')][string]$TeammateCapture = 'on',
+    [ValidateSet('default','on','off')][string]$TeammateCapture = 'default',
     [string]$OutputDirectory,
     [ValidateRange(60,1800)][int]$TimeoutSeconds = 360,
     [string]$ProductPath)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 if ($FrameTiming -and -not $ProjectileCase) { throw 'FrameTiming requires ProjectileCase.' }
+# #270: profile semantics live in two small top-level helpers so the offline gate can execute
+# the guard truth table and the argv plan without launching anything.
+function Assert-CaptureProfileCombination {
+    param([string]$ProbeProfile, [bool]$ProjectileMotionTrace, [bool]$ProjectileAllocationTrace, [string]$TeammateCapture)
+    if ($ProbeProfile -eq 'Performance' -and $ProjectileMotionTrace) {
+        throw 'ProbeProfile Performance refuses -ProjectileMotionTrace (heavy capture must not be requested).'
+    }
+    if ($ProbeProfile -eq 'Performance' -and $ProjectileAllocationTrace) {
+        throw 'ProbeProfile Performance refuses -ProjectileAllocationTrace.'
+    }
+    if ($ProbeProfile -eq 'Performance' -and $TeammateCapture -eq 'on') {
+        throw 'ProbeProfile Performance refuses -TeammateCapture on.'
+    }
+}
+function Get-CaptureProfileLaunchPlan {
+    param([string]$ProbeProfile, [string]$TeammateCapture, [bool]$FrameTiming)
+    $teammateCaptureEffective = if ($ProbeProfile -eq 'Performance') { 'off' } elseif ($TeammateCapture -eq 'default') { 'on' } else { $TeammateCapture }
+    $requestedFrameTiming = [bool]$FrameTiming -or ($ProbeProfile -eq 'Performance')
+    $extra = @()
+    if ($ProbeProfile -ne 'Full') { $extra += @('-etgm-capture-profile', $ProbeProfile) }
+    if ($teammateCaptureEffective -eq 'off' -and $TeammateCapture -ne 'off') {
+        $extra += @('-etgm-teammate-capture', 'off')
+    }
+    if ($ProbeProfile -eq 'Performance' -and -not $FrameTiming) {
+        $extra += @('-etgm-frame-times', 'true')
+    }
+    return [pscustomobject]@{ teammateCaptureEffective=$teammateCaptureEffective; requestedFrameTiming=$requestedFrameTiming; arguments=$extra }
+}
+Assert-CaptureProfileCombination -ProbeProfile $ProbeProfile -ProjectileMotionTrace ([bool]$ProjectileMotionTrace) -ProjectileAllocationTrace ([bool]$ProjectileAllocationTrace) -TeammateCapture $TeammateCapture
+$captureLaunchPlan = Get-CaptureProfileLaunchPlan -ProbeProfile $ProbeProfile -TeammateCapture $TeammateCapture -FrameTiming ([bool]$FrameTiming)
+$teammateCaptureEffective = $captureLaunchPlan.teammateCaptureEffective
+$requestedFrameTiming = $captureLaunchPlan.requestedFrameTiming
 if ($UserAuthorizedLive -and -not $LaunchGame) { throw 'UserAuthorizedLive requires LaunchGame.' }
 if ($UserAuthorizedLive -and $IsolationOnly) { throw 'User-authorized gameplay is not an isolation acceptance run.' }
 if ($SaveProtectionWaived -and $IsolationOnly) { throw 'Save protection waiver is not an isolation acceptance run.' }
@@ -787,6 +822,7 @@ try {
         $argsList += @('-etgm-graphics-backend',$GraphicsBackend)
         $argsList += @('-etgm-camera-view',$CameraView)
         $argsList += @('-etgm-clock-source',$ClockSource)
+        $argsList += $captureLaunchPlan.arguments
         if ($TeammateCapture -eq 'off') { $argsList += @('-etgm-teammate-capture','off') }
         if ($ProjectileMotionTrace) { $argsList += @('-etgm-projectile-motion','true') }
         if ($ProjectileAllocationTrace) { $argsList += @('-etgm-projectile-allocation','true') }
@@ -1125,7 +1161,7 @@ try {
     $faultCheckError = $safetyState.faultCheckError
     # F6/B4 (#259): an explicitly requested frame table that stayed header-only on any peer is a
     # named harness failure, decided from the file itself and added BEFORE result.json is assembled.
-    if ($FrameTiming) {
+    if ($requestedFrameTiming) {
         foreach ($frameRole in @($roles)) {
             $frameFile = Join-Path (Join-Path $run $frameRole) 'frame-times.tsv'
             if (-not (Test-Path -LiteralPath $frameFile)) {
@@ -1136,6 +1172,50 @@ try {
                 Where-Object { $_.Trim().Length -gt 0 }).Count
             if ($frameDataRows -eq 0) {
                 $failure += ' FAIL_FRAME_TABLE_EMPTY role=' + $frameRole + ' dataRows=0'
+            }
+        }
+    }
+    # #270: capture-profile receipt gate, decided before result.json is assembled.
+    if ($ProbeProfile -ne 'Full') {
+        foreach ($captureRole in @($roles)) {
+            $capturePath = Join-Path (Join-Path $run $captureRole) 'capture-profile.json'
+            if (-not (Test-Path -LiteralPath $capturePath)) {
+                $failure += ' CAPTURE_PROFILE_RECEIPT_MISSING role=' + $captureRole
+                continue
+            }
+            $capture = $null
+            try { $capture = Get-Content -LiteralPath $capturePath -Raw | ConvertFrom-Json } catch { $capture = $null }
+            if ($null -eq $capture -or $capture.phase -ne 'close' -or $capture.closeReason -ne 'probe-close' -or $null -eq $capture.collectors) {
+                $failure += ' CAPTURE_PROFILE_RECEIPT_INVALID role=' + $captureRole
+                continue
+            }
+            if ($capture.profile -ne $ProbeProfile) {
+                $failure += ' CAPTURE_PROFILE_MISMATCH role=' + $captureRole + ' requested=' + $ProbeProfile + ' actual=' + $capture.profile
+                continue
+            }
+            if ($ProbeProfile -eq 'Performance') {
+                foreach ($collector in @($capture.collectors)) {
+                    if ($collector.kind -ne 'heavy') { continue }
+                    $executedTotal = 0
+                    if ($null -ne $collector.executed) { foreach ($prop in $collector.executed.PSObject.Properties) { $executedTotal += [long]$prop.Value } }
+                    if ($collector.installed -eq $true -or $executedTotal -ne 0 -or ($null -ne $collector.patches -and [long]$collector.patches -ne 0)) {
+                        $failure += ' CAPTURE_PROFILE_MOTION_INSTALLED role=' + $captureRole + ' collector=' + $collector.name
+                    }
+                    if ($null -eq $collector.patches -or $collector.patchAudit -eq 'unavailable') {
+                        $failure += ' CAPTURE_PROFILE_PATCH_AUDIT_UNAVAILABLE role=' + $captureRole + ' collector=' + $collector.name
+                    }
+                }
+            }
+            if ($ProbeProfile -eq 'Motion' -and $ProjectileMotionTrace) {
+                $motionStatus = Join-Path (Join-Path $run $captureRole) 'projectile-motion-status.json'
+                $motionOk = $false
+                if (Test-Path -LiteralPath $motionStatus) {
+                    try {
+                        $motion = Get-Content -LiteralPath $motionStatus -Raw | ConvertFrom-Json
+                        $motionOk = ([long]$motion.rows -gt 0) -and ($motion.exportComplete -eq $true)
+                    } catch { $motionOk = $false }
+                }
+                if (-not $motionOk) { $failure += ' CAPTURE_PROFILE_MOTION_EMPTY role=' + $captureRole }
             }
         }
     }
@@ -1165,7 +1245,12 @@ try {
                 projectileWaveMode=$ProjectileWaveMode;
                 projectileWaveCount=$ProjectileWaveCount;
                 projectileObservation=$ProjectileObservation;
-                frameTiming=[bool]$FrameTiming;
+                frameTiming=$requestedFrameTiming;
+                probeProfile=$ProbeProfile; captureProfile=$ProbeProfile;
+                teammateCapture=$teammateCaptureEffective; requestedFrameTiming=$requestedFrameTiming;
+                diagnosticOnly=($ProbeProfile -eq 'Motion');
+                captureEnv=[ordered]@{ ETGM_SOURCE_CLOCK_TRACE=$env:ETGM_SOURCE_CLOCK_TRACE; ETGM_SOURCE_CLOCK_DIAG=$env:ETGM_SOURCE_CLOCK_DIAG; ETGM_SOURCE_CLOCK_LEGACY=$env:ETGM_SOURCE_CLOCK_LEGACY; ETGM_BIRTH_GROUP_TRACE=$env:ETGM_BIRTH_GROUP_TRACE; ETGM_BIRTH_GROUP_DIAG=$env:ETGM_BIRTH_GROUP_DIAG; ETGM_PLAYER_SHOT_MODEL_TRACE=$env:ETGM_PLAYER_SHOT_MODEL_TRACE; ETGM_PLAYER_SHOT_MODEL_DIAG=$env:ETGM_PLAYER_SHOT_MODEL_DIAG; ETGM_STALL_PROBE=$env:ETGM_STALL_PROBE; ETGM_GUN_VIS_PROBE=$env:ETGM_GUN_VIS_PROBE; ETGM_PROBE_CHUNKS=$env:ETGM_PROBE_CHUNKS; ETGM_HEAP_SPIKE_MB=$env:ETGM_HEAP_SPIKE_MB };
+                captureProfileReceipt=[ordered]@{ A=$(if (Test-Path -LiteralPath (Join-Path (Join-Path $run 'A') 'capture-profile.json')) { (Get-FileHash -LiteralPath (Join-Path (Join-Path $run 'A') 'capture-profile.json')).Hash } else { $null }); B=$(if (Test-Path -LiteralPath (Join-Path (Join-Path $run 'B') 'capture-profile.json')) { (Get-FileHash -LiteralPath (Join-Path (Join-Path $run 'B') 'capture-profile.json')).Hash } else { $null }) };
                 projectilePatternScenario=$ProjectilePatternScenario;
                 projectileCaseArena=[bool]$ProjectileCaseArena;
                 projectileInstance=$ProjectileInstance;
