@@ -235,10 +235,21 @@
 - **alloc 采样 370 条**（T+30s 起，**已进 gameplay**）—— 相对 §4.16/§4.17「800/800 落在首帧前」是**口径改进**：本轮采样点不再被启动段主导。
 - **approach 窗（33.453–44.086s）内样本 110 条**；该窗内 **`MonoType:get_Name` / `MonoMod.Utils.Extensions.Is` / LINQ 均为 0 次**，**`FieldInfo[]` 枚举仅 6 次**（窗内反射不是主项；与全 run/启动期以反射为主并不矛盾）。
 - **GC**：**9 个区间（2–56ms）** + `forced` **2**。
-- **窗内长帧 1 条**：**`f2175 = 68.00ms @40.363s`**，**不与任何 GC 区间重叠** ⇒ 记 **`UNCOVERED(no-overlap)`**（该帧成因未定位，不进归因链）。
+- **窗内长帧 1 条**：**`f2175 = 68.00ms @40.363s`**（`B/frame-times.tsv:2175`）。~~「不与任何 GC 区间重叠 ⇒ `UNCOVERED(no-overlap)`」~~ —— **该判词已被 §4.19.1 更正撤回**（Frida hook 抓不到 SGen 自然 GC，不等于无 GC）。
+- **注脚①**：f2175 **无 alloc 样本**（采样止于 **+35.24s**）⇒ **`UNCOVERED(no-alloc-samples-at-f2175)`**。
+- **注脚②**：A 侧 **293.6ms FRAME-SPIKE**（墙钟 **03:57:43.667**）对应 **B `f1508`**，**不是 f2175** —— 两个事件不可混用。
 - **gameplay 分配栈 top = 反射类**：`MonoCustomAttrs:IsDefinedInternal`、`FieldInfo[]` 枚举器、`Array:Resize`、`object_new_specific` ⇒ 与 `ALLOC-HOTSPOTS.md` **#12/#13**（反射链：`new object[7]`、`GetMethod`+`Invoke`）**吻合**，与 §4.16「MonoMod/Cecil 反射链」同向。
-- **与 diag1–8 的关系**：diag1–8 记录的 **7 条**窗内长帧**均与全代 GC 同帧**；本轮这 1 条**不重叠** ⇒ 「长帧必然与全代 GC 同帧」**被 1 条反例否证**（**不**据此说 GC 无关）；单条样本**不作分布结论**，需更多样本判比例。
+- **与 diag1–8 的关系（更正版）**：diag1–8 的 **7 条**窗内长帧均与全代 GC 同帧；本轮 **f2175 按帧表口径同样与全代 GC 同帧**（见 §4.19.1）⇒ 累计 **8/8**；此前「被 1 条反例否证」的说法**已撤回**。Frida `mono_gc_collect` hook 口径在本轮**不可用**（抓不到 SGen 自然 GC），不能用来判「有无 GC」。
 - **边界**：全部 **diagnostic / instrumented**，不写产品通过、不作性能结论。
+
+#### 4.19.1 更正（Lead 定，2026-10-23；撤回原 `UNCOVERED(no-overlap)` 判词）
+
+- **事实（帧表口径，可复核）**：`B/frame-times.tsv:2175` 行 —— `frame=2175`、`seconds=40.363`、`deltaMs=68.000`、**`gc0/1/2 = 71 → 72`**、`heapBytes` **347.2 MiB → 296.3 MiB（−50.9 MiB）**、`loading=False` ⇒ **f2175 是客机 B 的完整 GC 同帧**。同墙钟 A 侧 **16.2ms 正常** ⇒ **客机侧 GC**，非双端同时停顿。
+- **原判词为什么错**：`UNCOVERED(no-overlap)` 依据的是 Frida `mono_gc_collect` hook 的 GC 区间列表；该 hook **抓不到 SGen 自然 GC**（方法局限），**不等于「无 GC」** ⇒ **撤回**「f2175 与 GC 不重叠」这一表述。
+- **连带撤回**：§4.10/§4.19 中「长帧必然与全代 GC 同帧**被 1 条反例否证**」的说法**作废**；更正为 —— **帧表口径下 GC 仍是强候选**（diag1–8 + f2175 共 **8/8**），**hook 口径不可用于判断有无 GC**。
+- **另一事件（勿混用）**：A 侧 **293.6ms FRAME-SPIKE**（墙钟 **03:57:43.667**）对应 **B `f1508`**，与 f2175 无关。
+- **仍然成立的部分**：f2175 **无 alloc 样本**（采样止于 +35.24s）⇒ `UNCOVERED(no-alloc-samples-at-f2175)`；§4.19 的 alloc 桶分布结论（approach 窗 110 条、反射窗内仅 6 次）**不受影响**。
+- **边界**：本次更正**不改变** `diagnostic/instrumented` 与 `productPass=false`；GC 同帧只是**关联事实**，仍**不作因果结论**。
 
 ## 5. kit 与工具引用
 
