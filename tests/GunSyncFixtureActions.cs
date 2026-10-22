@@ -715,6 +715,39 @@ public sealed partial class GunSyncFixture
             Uncovered("Inventory still satisfies synergy " + value + "; loss-of-synergy phase not established.");
     }
 
+    private bool ActionSynergyStatsActive(CustomSynergyType value)
+    {
+        return player != null && player.stats != null && player.stats.ActiveCustomSynergies != null
+            && player.stats.ActiveCustomSynergies.Contains(value);
+    }
+
+    private void LoseActionSynergyInventory(CustomSynergyType value, List<Gun> granted)
+    {
+        if (granted == null) return;
+        foreach (Gun target in granted)
+        {
+            if (target == null) continue;
+            int gunId = target.PickupObjectId;
+            player.inventory.RemoveGunFromInventory(target);
+            List<string> remaining = new List<string>();
+            foreach (Gun owned in player.inventory.AllGuns) remaining.Add(owned.PickupObjectId.ToString());
+            Note("input-synergy-loss-remove", "value=" + (int)value + "/gunId=" + gunId
+                + "/remainingInventoryGunIds=" + string.Join(",", remaining.ToArray())
+                + "/currentGun=" + (player.CurrentGun == null ? -1 : player.CurrentGun.PickupObjectId)
+                + "/nativeActive=" + (player.HasActiveBonusSynergy(value) ? "true" : "false")
+                + "/statsActive=" + (ActionSynergyStatsActive(value) ? "true" : "false"));
+        }
+    }
+
+    private void WithdrawActionSynergyGate(CustomSynergyType value)
+    {
+        if (actionSynergies.Remove(value)) player.CustomEventSynergies.Remove(value);
+        Note("input-synergy-gate-withdraw", "value=" + (int)value
+            + "/customEvent=" + (player.CustomEventSynergies.Contains(value) ? "true" : "false")
+            + "/nativeActive=" + (player.HasActiveBonusSynergy(value) ? "true" : "false")
+            + "/statsActive=" + (ActionSynergyStatsActive(value) ? "true" : "false"));
+    }
+
     private IEnumerator DamageActionPlayer()
     {
         yield return Wait("normal player damage vulnerability", delegate {
@@ -1584,13 +1617,14 @@ public sealed partial class GunSyncFixture
             && controller.UsesMultipleGuns == actionBinding.usesMultipleGuns
             && controller.NumToTrigger == actionBinding.numToTrigger,
             "Native hover trigger/configuration differs from its resource binding.");
+        List<Gun> lossTargets = new List<Gun>();
         if (controller.UsesMultipleGuns)
         {
             Require(controller.TargetGunIDs.Length == actionBinding.targetGunIds.Length, "Hover target count differs.");
             for (int i = 0; i < controller.TargetGunIDs.Length; i++)
             {
                 Require(controller.TargetGunIDs[i] == actionBinding.targetGunIds[i], "Hover target order differs.");
-                GiveGun(controller.TargetGunIDs[i], false);
+                lossTargets.Add(GiveGun(controller.TargetGunIDs[i], false));
             }
         }
         else Require(controller.TargetGunID == actionBinding.targetGunId, "Hover target gun differs.");
@@ -1706,6 +1740,53 @@ public sealed partial class GunSyncFixture
             if (activeItem != null && activeItem.IsActive)
                 Uncovered("Native active input still active after 30s; expiry retirement not sampled.");
             yield return Hold(0.3f);
+        }
+        bool lossPhase = request.caseId == "gun-sync/hover-constant"
+            && controller.Trigger == HoveringGunSynergyProcessor.TriggerStyle.CONSTANT
+            && controller.UsesMultipleGuns;
+        if (lossPhase)
+        {
+            ActionStage("hover-synergy-loss-retirement");
+            List<string> preLossInventory = new List<string>();
+            foreach (Gun owned in player.inventory.AllGuns) preLossInventory.Add(owned.PickupObjectId.ToString());
+            bool beginStatsActive = ActionSynergyStatsActive(synergy);
+            bool beginNativeActive = player.HasActiveBonusSynergy(synergy);
+            Note("input-synergy-loss-begin", "value=" + (int)synergy + "/guns=" + lossTargets.Count
+                + "/customEvent=" + (player.CustomEventSynergies.Contains(synergy) ? "true" : "false")
+                + "/nativeActive=" + (beginNativeActive ? "true" : "false")
+                + "/statsActive=" + (beginStatsActive ? "true" : "false")
+                + "/inventoryGunIds=" + string.Join(",", preLossInventory.ToArray()));
+            if (!beginStatsActive || !beginNativeActive)
+                Uncovered("pre-loss inventory synergy not established (CustomEvent-only); inventoryGunIds="
+                    + string.Join(",", preLossInventory.ToArray()) + "/customEvent="
+                    + (player.CustomEventSynergies.Contains(synergy) ? "true" : "false"));
+            LoseActionSynergyInventory(synergy, lossTargets);
+            yield return null;
+            Note("native-synergy-inventory", "value=" + (int)synergy
+                + "/statsActive=" + (ActionSynergyStatsActive(synergy) ? "true" : "false")
+                + "/customEvent=" + (player.CustomEventSynergies.Contains(synergy) ? "true" : "false")
+                + "/nativeActive=" + (player.HasActiveBonusSynergy(synergy) ? "true" : "false"));
+            WithdrawActionSynergyGate(synergy);
+            yield return Hold(2.5f);
+            IList lossHovers = Read(controller, "m_hovers") as IList;
+            int lossHoverCount = lossHovers == null ? -1 : lossHovers.Count;
+            bool statsActiveAfterLoss = ActionSynergyStatsActive(synergy);
+            bool nativeActiveAfterGate = player.HasActiveBonusSynergy(synergy);
+            Note("native-hover-loss-count", "count=" + (lossHovers == null ? "unavailable" : lossHoverCount.ToString())
+                + "/customEvent=" + (player.CustomEventSynergies.Contains(synergy) ? "true" : "false")
+                + "/nativeActive=" + (nativeActiveAfterGate ? "true" : "false")
+                + "/statsActive=" + (statsActiveAfterLoss ? "true" : "false"));
+            if (statsActiveAfterLoss || nativeActiveAfterGate)
+                Uncovered("Loss-of-synergy input did not clear BEHOLD; statsActive="
+                    + (statsActiveAfterLoss ? "true" : "false") + "/nativeActive="
+                    + (nativeActiveAfterGate ? "true" : "false") + "; inspect inventory/synergy source.");
+            if (lossHoverCount != 0)
+                Uncovered("HoveringGunController list not cleared after loss; count="
+                    + (lossHovers == null ? "unavailable" : lossHoverCount.ToString()));
+            Note("input-fire-after-loss", "gun=" + gun.PickupObjectId
+                + "/currentGun=" + (player.CurrentGun == null ? -1 : player.CurrentGun.PickupObjectId)
+                + "; no switch input");
+            yield return ShootActionOnce();
         }
         DisableActionSynergy(synergy);
         ActionStage("hover-switch-retirement");
