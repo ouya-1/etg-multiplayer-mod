@@ -137,12 +137,14 @@ Add-Case 'E11-adjudication-table' $e11 'in-band=PASS; out+noDiff=UNCOVERED; out+
 # E12: uniform +14 shift is detectable (R1 every value +14; 398/400 out of band)
 $shifted = [double[]]@($firstValues | ForEach-Object { $_ + 14 })
 $e12Outside = @(OutsideList -Band $band -Values $shifted)
-$e12 = ($e12Outside.Count -ge 1)
+$e12 = (($e12Outside.Count -eq 2) -and ($e12Outside[0] -eq 398) -and ($e12Outside[1] -eq 400))
 Add-Case 'E12-uniform-shift-14-detected' $e12 ("outside=[" + ($e12Outside -join ',') + "]")
 
 # E13: no silent switch to k=1.0 [356,395] - frozen multiplier must stay 1.5
-$e13 = (Near $fixture.frozen_band.multiplier 1.5) -and ($fixture.frozen_band.low -eq 354) -and ($fixture.frozen_band.high -eq 397) -and ($band.Low -eq 354) -and ($band.High -eq 397)
-Add-Case 'E13-frozen-band-not-switched' $e13 ("frozen=[" + $fixture.frozen_band.low + "," + $fixture.frozen_band.high + "] multiplier=" + $fixture.frozen_band.multiplier)
+$defaultBand = Get-HoldFramesBand -Values $pooledValues
+$e13 = (Near $fixture.frozen_band.multiplier 1.5) -and ($fixture.frozen_band.low -eq 354) -and ($fixture.frozen_band.high -eq 397) -and ($band.Low -eq 354) -and ($band.High -eq 397) -and
+    ($defaultBand.Low -eq 354) -and ($defaultBand.High -eq 397)
+Add-Case 'E13-frozen-band-not-switched' $e13 ("frozen=[" + $fixture.frozen_band.low + "," + $fixture.frozen_band.high + "] multiplier=" + $fixture.frozen_band.multiplier + " default=[" + $defaultBand.Low + "," + $defaultBand.High + "]")
 
 # E14: provenance fields present (source paths + 64-hex hashes per run)
 $hex = '^[0-9A-Fa-f]{64}$'
@@ -151,8 +153,9 @@ foreach ($run in $runs) {
     if ([string]::IsNullOrWhiteSpace([string]$run.source)) { $e14 = $false }
     if ([string]$run.source_sha256 -notmatch $hex) { $e14 = $false }
     if ([string]$run.product_sha256 -notmatch $hex) { $e14 = $false }
+    if ([string]::IsNullOrWhiteSpace([string]$run.head)) { $e14 = $false }
 }
-Add-Case 'E14-provenance-present' $e14 '3 runs with source path + sha256'
+Add-Case 'E14-provenance-present' $e14 '3 runs with source path + head + sha256'
 
 $failures = @($cases | Where-Object { -not $_.ok })
 $status = if ($failures.Count -eq 0) { 'PASS' } else { 'FAIL' }
