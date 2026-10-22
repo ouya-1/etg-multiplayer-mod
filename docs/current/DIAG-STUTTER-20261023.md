@@ -249,6 +249,12 @@
 4. **覆盖不成立** ⇒ 记 **`UNCOVERED(no-coverage)`**（diag7 记的 `long-sample-does-not-cover` 属同类；本文件保留原文，后续新 run 统一用 `no-coverage`）。
 5. 全部外部监测数据一律标 **diagnostic / instrumented**，**不写产品通过**、不作性能验收。
 
+### 5.2 采集件约束：单层（`Floors=N`）场景的 monitor 触发条件
+
+- **约束（2026-10-23 由 #274 sanity 暴露）**：若 `externalMonitoring` 的 monitor 触发条件写成 `PROGRESSION-DEPART floor=N`，则在 **`Floors=N`（单层）** 场景里该事件**永不出现** ⇒ attach 不会触发、`sampling` 不会开始，收据只能记 `coverageOk=false` / `UNCOVERED(no-coverage)`。
+- **要求**：单层 run **必须**改用 `PROGRESSION-ENTER` / first-frame 触发（或等价的前置帧事件），并在 PREREG 里写明所选触发条件；若确实无法改，须在 PREREG **预先声明** `coverageOk=false(no-coverage)`，不得事后才解释。
+- **性质说明**：这是**采集件设计缺陷**（触发条件与场景层数耦合），**不是被测产品失败**；遇到时如实记 `UNCOVERED(no-coverage)`、**不记 FAIL、不重试**，也不据此推断任何性能或分配结论。
+
 ## 6. 清理账
 
 - diag1：**保留** run + support（62MB + 16MB，唯一诊断 run，含 kit 全层证据与 save 备份）；**已清** `build/lane-stutter/tools/_selftest-kitsummary.json`、`_selftest-sleepy-trigger.json`（工具自测临时文件，删除前核过绝对路径）；**新增保留** 4 个本地聚合/触发工具脚本（`kit-summary`/`trigger-check`/`save-audit`/`sleepy-watch`，不入 Git）。
