@@ -481,11 +481,11 @@ namespace EtgMultiplayer
             return failures == 0 ? 0 : 1;
         }
 
-        // Static span assertion for the R1 retry contract (plan §10.4): `goopCellSelfTestDone = true`
-        // may only appear inside the success branch.  This reads the product source the extracted
-        // members came from - it is not a runtime fixture - and the two mutations below keep the check
-        // from being vacuous (the pre-R1 eager shape and a missing success branch must both be
-        // rejected).
+        // Static span assertions for the retry contract (plan §10.4 / PREREG v1.5): `goopCellSelfTestDone
+        // = true` may only appear inside the success branch, and the retry must be bounded per floor
+        // (cap constant + reset + `:injRetry100`/`:injRetryCap`).  This reads the product source the
+        // extracted members came from - it is not a runtime fixture - and the mutations below keep the
+        // checks from being vacuous.
         private static void SelfTestRetryCases(string sourcePath)
         {
             string source = null;
@@ -498,6 +498,8 @@ namespace EtgMultiplayer
             string span = source == null ? null
                 : MethodSpan(source, "private void MaybeRunGoopCellCaptureSelfTest()");
             Check(span != null, "selftest-retry-method-span-found");
+            Check(source != null && source.IndexOf("private const int GoopCellSelfTestAttemptCap = 600;",
+                StringComparison.Ordinal) >= 0, "selftest-attempt-cap-constant-is-600-per-floor");
             if (span == null) return;
             Check(SelfTestRetryContract(span), "selftest-done-flag-assigned-only-in-the-success-branch");
             string eager = span.Replace("bool injected = RunGoopCellCaptureSelfTest();",
@@ -509,6 +511,12 @@ namespace EtgMultiplayer
                 : span.Substring(0, gate) + span.Substring(span.IndexOf('}', gate) + 1);
             Check(!SelfTestRetryContract(withoutSuccess),
                 "selftest-span-check-rejects-missing-success-branch");
+            string noCap = span.Replace(">= GoopCellSelfTestAttemptCap", ">= int.MaxValue");
+            Check(noCap != span && !SelfTestRetryContract(noCap),
+                "selftest-span-check-rejects-missing-per-floor-cap");
+            string noReset = span.Replace("goopCellSelfTestFloorAttempts = 0;", "");
+            Check(noReset != span && !SelfTestRetryContract(noReset),
+                "selftest-span-check-rejects-missing-per-floor-reset");
         }
 
         private static string MethodSpan(string source, string signature)
@@ -544,6 +552,11 @@ namespace EtgMultiplayer
             }
             if (occurrences != 1) return false;
             return span.IndexOf("goopCellSelfTestAttempts", StringComparison.Ordinal) >= 0
+                && span.IndexOf("goopCellSelfTestFloorAttempts", StringComparison.Ordinal) >= 0
+                && span.IndexOf("goopCellSelfTestFloorAttempts = 0;", StringComparison.Ordinal) >= 0
+                && span.IndexOf(">= GoopCellSelfTestAttemptCap", StringComparison.Ordinal) >= 0
+                && span.IndexOf(":injRetryCap", StringComparison.Ordinal) >= 0
+                && span.IndexOf(":injRetry100", StringComparison.Ordinal) >= 0
                 && span.IndexOf(":injRetry", StringComparison.Ordinal) >= 0
                 && span.IndexOf("GoopCellSelfTestRetryTicks", StringComparison.Ordinal) >= 0;
         }

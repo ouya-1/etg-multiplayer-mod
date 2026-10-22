@@ -212,8 +212,17 @@ namespace EtgMultiplayer
         // #254 R1: an attempt that injected nothing is not "done" (plan §10.4: retry every 10 ticks
         // until the floor ends).  The retry gate is the host tick, and the attempt count is visible in
         // the diagnostic line so a run can tell "never sampled" from "sampled too early".
+        //
+        // R2 (PREREG v1.5): the retry budget is *per floor*.  A floor that owns no cell-bearing goop
+        // manager may burn at most `GoopCellSelfTestAttemptCap` attempts (one every
+        // `GoopCellSelfTestRetryTicks` ticks), then stops logging/attempting on that floor; entering a
+        // new floor resets the budget, so a later floor can still land the positive control.  The run
+        // total stays in `goopCellSelfTestAttempts` (`:injTry`).
         private const int GoopCellSelfTestRetryTicks = 10;
+        private const int GoopCellSelfTestAttemptCap = 600;
         private int goopCellSelfTestAttempts;
+        private int goopCellSelfTestFloorAttempts;
+        private int goopCellSelfTestFloor = -1;
         private uint goopCellSelfTestRetryAt;
         // Epoch window (PREREG fixed口径: extend ClearGoopState rather than a log-diff script).
         private long goopEpochStartCellPubAdd, goopEpochStartCellPubRemove, goopEpochStartCellPubIgnite,
@@ -1310,15 +1319,39 @@ namespace EtgMultiplayer
         // R1 correction (plan §10.4): a floor's first rooms can have no manager that owns a single goop
         // cell, so an attempt that injected nothing must NOT end the sampling.  Only the successful
         // branch sets `goopCellSelfTestDone`; a failed attempt retries every
-        // `GoopCellSelfTestRetryTicks` host ticks (across floors, bounded only by the run itself), and
-        // only the first failure logs, so a cell-less stretch cannot flood the log.
+        // `GoopCellSelfTestRetryTicks` host ticks.
+        //
+        // R2 (PREREG v1.5): that retry is bounded per floor.  The first attempt of each floor logs
+        // `:injRetry`, every 100th attempt logs `:injRetry100`, and when the floor's budget is spent
+        // the floor stops with one `:injRetryCap` line; the next floor starts a fresh budget.  The
+        // log cannot be flooded by a cell-less stretch and the sampling cannot spin for a whole run.
         private void MaybeRunGoopCellCaptureSelfTest()
         {
             if (!GoopCellSelfTestEnabled || goopCellSelfTestDone) return;
             if (!hosting || !sessionStarted || hostFloorCounter <= 0) return;
             if (GameManager.Instance == null || GameManager.Instance.IsLoadingLevel) return;
+            if (goopCellSelfTestFloor != hostFloorCounter)
+            {
+                goopCellSelfTestFloor = hostFloorCounter;
+                goopCellSelfTestFloorAttempts = 0;
+                goopCellSelfTestRetryAt = 0u;
+            }
+            if (goopCellSelfTestFloorAttempts >= GoopCellSelfTestAttemptCap) return;
             if (goopHostTick < goopCellSelfTestRetryAt) return;
+            goopCellSelfTestFloorAttempts++;
             goopCellSelfTestAttempts++;
+            if (goopCellSelfTestFloorAttempts == 1)
+            {
+                LogBoth("Goop capture selftest :injRetry floor=" + hostFloorCounter
+                    + " attempt=1 injected nothing (no goop manager with cells yet); retrying every "
+                    + GoopCellSelfTestRetryTicks + " ticks, cap " + GoopCellSelfTestAttemptCap
+                    + " attempts on this floor");
+            }
+            else if (goopCellSelfTestFloorAttempts % 100 == 0)
+            {
+                LogBoth("Goop capture selftest :injRetry100 floor=" + hostFloorCounter
+                    + " attempts=" + goopCellSelfTestFloorAttempts);
+            }
             bool injected = RunGoopCellCaptureSelfTest();
             if (injected)
             {
@@ -1326,10 +1359,11 @@ namespace EtgMultiplayer
                 return;
             }
             goopCellSelfTestRetryAt = goopHostTick + GoopCellSelfTestRetryTicks;
-            if (goopCellSelfTestAttempts == 1)
+            if (goopCellSelfTestFloorAttempts >= GoopCellSelfTestAttemptCap)
             {
-                LogBoth("Goop capture selftest :injRetry attempt=1 injected nothing (no goop manager"
-                    + " with cells yet); retrying every " + GoopCellSelfTestRetryTicks + " ticks");
+                LogBoth("Goop capture selftest :injRetryCap floor=" + hostFloorCounter
+                    + " attempts=" + goopCellSelfTestFloorAttempts
+                    + " injected nothing; stopping on this floor");
             }
         }
 
