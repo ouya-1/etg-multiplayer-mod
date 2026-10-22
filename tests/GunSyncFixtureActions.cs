@@ -1607,10 +1607,50 @@ public sealed partial class GunSyncFixture
         else if (controller.Trigger == HoveringGunSynergyProcessor.TriggerStyle.ON_ACTIVE_ITEM)
         {
             PlayerItem prefab = ResolveGunFriendshipPotion();
-            activeItem = UnityEngine.Object.Instantiate(prefab);
+            GameObject instance = (GameObject)UnityEngine.Object.Instantiate(prefab.gameObject,
+                player.CenterPosition, Quaternion.identity);
+            activeItem = instance.GetComponent<PlayerItem>();
+            Require(activeItem != null, "Native active item instantiate lost the PlayerItem component.");
             ownedObjects.Add(activeItem.gameObject);
+            activeItem.gameObject.SetActive(true);
+            activeItem.ForceAsExtant = true;
+            bool hasDebris = activeItem.GetComponent<DebrisObject>() != null;
+            StringBuilder activeBefore = new StringBuilder();
+            bool duplicateId = false;
+            for (int i = 0; i < player.activeItems.Count; i++)
+            {
+                if (i > 0) activeBefore.Append(',');
+                activeBefore.Append(player.activeItems[i].PickupObjectId);
+                if (player.activeItems[i].PickupObjectId == prefab.PickupObjectId) duplicateId = true;
+            }
             activeItem.Pickup(player);
-            Require(player.activeItems.Contains(activeItem), "Native active item Pickup did not mount the input item.");
+            StringBuilder activeAfter = new StringBuilder();
+            for (int i = 0; i < player.activeItems.Count; i++)
+            {
+                if (i > 0) activeAfter.Append(',');
+                activeAfter.Append(player.activeItems[i].PickupObjectId);
+            }
+            string mountDetail;
+            try
+            {
+                mountDetail = "itemId=" + prefab.PickupObjectId + "/name=" + prefab.name
+                    + "/forceExtant=" + activeItem.ForceAsExtant
+                    + "/hasDebris=" + hasDebris
+                    + "/m_pickedUp=" + Read(activeItem, "m_pickedUp")
+                    + "/duplicateId=" + duplicateId
+                    + "/selectedBefore=" + Read(player, "m_selectedItemIndex")
+                    + "/activeBefore=[" + activeBefore + "]"
+                    + "/activeAfter=[" + activeAfter + "]"
+                    + "/language=" + StringTableManager.CurrentLanguage
+                    + "/role=" + role
+                    + "; fixture input mount path, not product.";
+            }
+            catch (Exception mountDiagnostic)
+            {
+                mountDetail = "diag-error=" + mountDiagnostic.GetType().Name + "; fixture input mount path, not product.";
+            }
+            Note("fixture-active-mount", mountDetail);
+            Require(player.activeItems.Contains(activeItem), "Native active item Pickup did not mount the input item. " + mountDetail);
             SetActionField(player, "m_selectedItemIndex", player.activeItems.IndexOf(activeItem));
             activeItem.ClearCooldowns();
             Note("input-active-item", activeItem.PickupObjectId + "/" + activeItem.name + "; native Pickup and UseItem");
