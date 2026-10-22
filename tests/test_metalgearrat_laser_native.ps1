@@ -163,9 +163,24 @@ try{
             throw "A laser bullet's spawn point disagrees with the beam's own Origin + normalized(Direction) * MaxBeamLength ($($node.endpointBestResidual))."}
         if([math]::Abs([double]$node.spawnDirection) -gt 0.01 -or [math]::Abs([double]$node.spawnSpeed) -gt 0.01){
             throw 'A laser bullet was not born stationary on the beam tip.'}
-        if([int]$node.ignoreCalls -ne 1 -or [int]$node.ignoreWrongArgument -ne 0){
+        if([int]$node.ignoreCalls -ne 1 -or [int]$node.ignoreWrongArgument -ne 0 -or
+            [math]::Abs([double]$node.ignoreSeconds - 1.25) -gt 0.0001 -or [int]$node.ignoreTick -lt 0){
             throw 'A laser bullet did not run the original IgnoreTileCollisionsFor(1.25) exactly once with 1.25.'}
-        if(-not $node.tileCollisionIgnored){throw 'A laser bullet never had its tile collisions suppressed.'}
+        # #287: the fixture samples tileCollisionIgnored (tests/MetalGearRatLaserInstance.cs:591) from the
+        # bank's spawn callback, i.e. before the child script's first DoTick; LaserBullet.Top() only then
+        # (decompiled/MetalGearRatLaserBullets1.cs:13) calls Projectile.IgnoreTileCollisionsFor(1.25), which sets CollideWithTileMap=false
+        # (decompiled/Projectile.cs:1384-1387). Projectile.Update puts it back when the 1.25s timer
+        # expires (decompiled/Projectile.cs:1050-1061). The spawn-instant flag is therefore false by
+        # construction and can never witness the suppression; the call above and this window's far end can.
+        # The driver classifies a node the original's own prefab terminated before tick 90 as endedEarly;
+        # those may die before the far end, which tests/projectile-instances/metalgearrat-laser-hold.json:128
+        # leaves to the driver's uncovered accounting, while a node that did not end early must show the
+        # restoration that Projectile.Update's 1.25s timer performs.
+        if([bool]$node.tileCollisionRestored){
+            if([int]$node.ignoreEndTick -le [int]$node.ignoreTick){
+                throw "A laser bullet restored its tile collisions not after the ignore call (ignoreEndTick=$($node.ignoreEndTick) <= ignoreTick=$($node.ignoreTick))."}
+        }elseif(-not [bool]$node.endedEarly){
+            throw 'A laser bullet that outlived its dwell never showed its tile collisions restored.'}
         if([int]$node.turnTick -ne 61){throw "A laser bullet did not turn on the tick the original's Wait(60) implies ($($node.turnTick))."}
         if([int]$node.rampEndTick -ne 90){
             # 90 tick 前结束只能是原版自己的原生终止：要求结束时已过转向 tick、转向那 tick 已在移动、
