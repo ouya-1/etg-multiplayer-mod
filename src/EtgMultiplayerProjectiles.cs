@@ -2057,7 +2057,6 @@ namespace EtgMultiplayer
 
         private void RememberBulletTemplate(NetworkProjectile state, Projectile prefab)
         {
-            NoteRemoteProjectile(state, prefab);
             if (prefab == null) return;
             ProjectileResourceKey key;
             if (!ResolveResourceKey(state, out key)) return;
