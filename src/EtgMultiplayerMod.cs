@@ -1636,6 +1636,7 @@ namespace EtgMultiplayer
             ProfileCombatMark(CombatProfilePart.BossPresentation);
             TickEnemyLaserSights(dt);
             TickMimicBeams(dt);
+            TickEnemyBeamHolds(dt);
             TickDaggerReticles(dt);
             TickBeholsterCharge(dt);
             TickEnemyExplosionVisuals();
@@ -4626,6 +4627,7 @@ namespace EtgMultiplayer
             ClearProjectileState();
             ClearEnemyLaserSights();
             ClearMimicBeams();
+            ClearEnemyBeamHolds();
             ClearDragunIntroCaptures();
             ClearDragunIntroStreams();
             ClearCannonbalrogSmokeCaptures();
