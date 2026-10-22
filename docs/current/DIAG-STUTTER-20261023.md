@@ -221,6 +221,14 @@
 - **与 §4.16 / diag1–8 的关系**：本轮段内无长帧 ⇒ 与「长帧与全代 GC 同帧 7/7」**不互证也不冲突**；分配侧结论只适用于「trace on/off」这一比较，**不外推到长帧成因**。
 - **边界**：全部 **diagnostic / instrumented**，不写产品通过、不作性能结论。
 
+### 4.18 GC4（**INVALID**：pre-frame-probe-fail；1 run 不重试）
+
+- **判定**：**`INVALID(pre-frame-probe-fail)`**。probe `exit1` / **31.5s**；`WINDOW_OUTSIDE_TEST_CELL A`、`FAIL_FRAME_TABLE_EMPTY role=B dataRows=0`；**B 早退**（`Connection retry 1`、A `peers=0`）。
+- **仪器**：Frida attach 正确，但 **T+30s `startSampling` 时进程已退出** ⇒ **无有效数据**（`alloc samples=0`、frame-times 仅表头）。
+- **身份**：`installedHash=E013B76D`（epoch2）；收据 `125FE898…`；`uncoveredReason=probe-failed-window-outside-test-cell`。
+- **纪律**：**1 run 不重试**；**不进入任何归因链**，与 §4.16 / §4.17 及 diag1–8 **不互证**。
+- **跨票信号（只记事实）**：本轮 `A peers=0` / `Connection retry 1` / B 早退 与 #251 R0/R1 的 `connections=1 remotes=1\|3 ghosts=0` **同型** ⇒ 排查应**优先环境/会话组装回归**（transport/config/Steam 状态/plugins 列表/端口占用、与 10-21 #241 PASS 环境对照），**再考虑产品 commit 二分**；证据包 `build/lane-251-a1/BASELINE-REGRESSION-PACKAGE.md`（2,426B / `7dd0c540…d825`），票面见 #299。
+
 ## 5. kit 与工具引用
 
 | 件 | 路径 | 哈希 |
