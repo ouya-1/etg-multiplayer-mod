@@ -218,6 +218,26 @@ public sealed partial class RealPlayProbe
         public float holdStartAt = -1f, holdEndAt = -1f, holdStartSeconds = -1f, holdEndSeconds = -1f;
     }
 
+    // #283 (fixture-only): one watched PlayerController inside the shared fixture-health window.
+    // The window itself is the survivability fix: it raises EVERY PlayerController this process has,
+    // because a co-op client's own second seat is not PrimaryPlayer and the game re-applies real health
+    // on a floor/session reset. This watch adds observation only, never a second health policy: the drop
+    // accounting is read from HealthHaver.OnHealthChanged instead of a per-frame sample, because the
+    // shared top-up runs earlier in the same frame than this fixture's observer and would hide every drop.
+    private sealed class MetalGearRatLaserHealthWatch
+    {
+        public PlayerController player;
+        public HealthHaver.OnHealthChangedEvent handler;
+        public string name;
+        public int index, isPrimary, isGhost;
+        public float originalMaximum = -1f, originalHealth = -1f, observedMaximum = -1f;
+        public float health = -1f, armor, minHealth = -1f, maximumDrop;
+        public int samples, events, armorDropFrames, downCount, firstDownFrame = -1;
+        public float firstDownSeconds = -1f;
+        public long firstDownUtcTicks;
+        public bool aliveAtEnd;
+    }
+
     private readonly Dictionary<Bullet, MetalGearRatLaserNode> metalGearRatLaserNodes =
         new Dictionary<Bullet, MetalGearRatLaserNode>();
     private readonly Dictionary<Projectile, MetalGearRatLaserNode> metalGearRatLaserByProjectile =
@@ -289,7 +309,16 @@ public sealed partial class RealPlayProbe
     private float metalGearRatLaserPhase2FirstSeconds = -1f;
     private float metalGearRatLaserHealthStart = -1f, metalGearRatLaserHealthEnd = -1f;
     private float metalGearRatLaserArmorStart = -1f, metalGearRatLaserArmorEnd = -1f;
-    private float metalGearRatLaserHealthPrev = -1f, metalGearRatLaserArmorPrev = -1f;
+    // #283 (fixture-only): the watched players of the shared fixture-health window plus the survival
+    // window this entry publishes. Evidence only: no check reads these, so the #68 / #281 frozen check
+    // counts (A 149 / B 13) stay exactly what they were.
+    private readonly List<MetalGearRatLaserHealthWatch> metalGearRatLaserHealthWatches =
+        new List<MetalGearRatLaserHealthWatch>();
+    private bool metalGearRatLaserFixtureHealthArmed;
+    private float metalGearRatLaserPlayerMinHealth = -1f, metalGearRatLaserPlayerMaximumDrop;
+    private int metalGearRatLaserPlayerDeaths, metalGearRatLaserFirstDownFrame = -1;
+    private float metalGearRatLaserFirstDownSeconds = -1f;
+    private long metalGearRatLaserFirstDownUtcTicks, metalGearRatLaserSurvivalWindowEndUtcTicks;
     private int metalGearRatLaserPlayerHitEvents, metalGearRatLaserHealthSamples;
     private int metalGearRatLaserHitEventFramesPhase2, metalGearRatLaserHitEventFramesTail;
     private float metalGearRatLaserPlayerMinDrop = -1f, metalGearRatLaserPlayerTotalDrop;
@@ -1089,47 +1118,13 @@ public sealed partial class RealPlayProbe
                 }
             }
         }
-        // #68 H4 (evidence-only): per-frame local primary player health/armor. A frame where the
-        // weighted drop is positive counts as one hit event; same-frame multiple hits are not
-        // separable this way (published as an UNCOVERED boundary). The damage source (beam vs
-        // endpoint bullet) is not attributed here either.
-        PlayerController localPlayer = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
-        if (localPlayer != null && localPlayer.healthHaver != null)
-        {
-            float health = localPlayer.healthHaver.GetCurrentHealth();
-            float armor = localPlayer.healthHaver.Armor;
-            if (metalGearRatLaserHealthPrev >= 0f)
-            {
-                float healthDrop = Mathf.Max(0f, metalGearRatLaserHealthPrev - health);
-                float armorDrop = Mathf.Max(0f, metalGearRatLaserArmorPrev - armor);
-                float weightedDrop = healthDrop + 0.5f * armorDrop;
-                if (weightedDrop > 0f)
-                {
-                    metalGearRatLaserPlayerHitEvents++;
-                    metalGearRatLaserPlayerTotalDrop += weightedDrop;
-                    metalGearRatLaserPlayerWeightedDropTotal += weightedDrop;
-                    metalGearRatLaserHealthDropTotal += healthDrop;
-                    metalGearRatLaserArmorDropTotal += armorDrop;
-                    if (metalGearRatLaserPlayerMinDrop < 0f || weightedDrop < metalGearRatLaserPlayerMinDrop)
-                        metalGearRatLaserPlayerMinDrop = weightedDrop;
-                    if (projectileCasePhase == 2)
-                    {
-                        metalGearRatLaserHitEventFramesPhase2++;
-                        metalGearRatLaserHealthDropPhase2 += healthDrop;
-                        metalGearRatLaserArmorDropPhase2 += armorDrop;
-                    }
-                    else if (projectileCasePhase == 3)
-                    {
-                        metalGearRatLaserHitEventFramesTail++;
-                        metalGearRatLaserHealthDropTail += healthDrop;
-                        metalGearRatLaserArmorDropTail += armorDrop;
-                    }
-                }
-            }
-            metalGearRatLaserHealthSamples++;
-            metalGearRatLaserHealthPrev = health;
-            metalGearRatLaserArmorPrev = armor;
-        }
+        // #283 (fixture-only): survivability observation. The health/armor drop accounting itself is
+        // read from HealthHaver.OnHealthChanged (MetalGearRatLaserObserveHealthChange), not from a
+        // per-frame sample: the shared fixture-health window re-arms every player earlier in this same
+        // frame than this observer runs, so a sample would only ever see the topped-up value and every
+        // drop would be swallowed. The game's own callback still sees each drop, so "damage was not
+        // cancelled" stays a live observation. This call only tracks the minimum seen and the first down.
+        MetalGearRatLaserObserveSurvival();
         if (role == "B")
         {
             ObserveMetalGearRatLaserReplicas(camera);
@@ -1670,6 +1665,235 @@ public sealed partial class RealPlayProbe
         return "[" + String.Join(",", parts.ToArray()) + "]";
     }
 
+    // #283 (fixture-only): arm the shared fixture-health window and watch every player it raised.
+    // The window is the survivability fix this ticket asks for: it raises EVERY PlayerController this
+    // process has (a co-op client's own second seat is not PrimaryPlayer), it re-arms the value every
+    // frame because the game re-applies real health through PlayerStats.RecalculateStats,
+    // and every captured original is restored by InstanceRestoreFixtureHealth at teardown. The value
+    // stays the shared 1000-point fixture default (ETGM_FIXTURE_HEALTH can only lower/replace it within
+    // what the product's own vitals path accepts); the formal character configuration, damage,
+    // collision and authority are untouched, and no player is ever made invulnerable.
+    private void MetalGearRatLaserArmFixtureHealth()
+    {
+        metalGearRatLaserHealthWatches.Clear();
+        RequestFixtureHealth();
+        metalGearRatLaserFixtureHealthArmed = fixtureHealthArmed;
+        MetalGearRatLaserAdoptHealthWatches();
+        Log("METALGEARRAT-LASER fixture-health maximum="
+            + InstanceFixtureHealth.ToString("F1", CultureInfo.InvariantCulture)
+            + " armed=" + metalGearRatLaserFixtureHealthArmed
+            + " players=" + metalGearRatLaserHealthWatches.Count
+            + " scope=every-PlayerController-this-process role=" + role);
+        if (!metalGearRatLaserFixtureHealthArmed || metalGearRatLaserHealthWatches.Count == 0)
+        {
+            // Not a pass and not a check: the run simply cannot claim a survival window it never armed.
+            MetalGearRatLaserUncovered("fixture-health-window",
+                "the shared fixture-health window raised no PlayerController, so this peer had no"
+                + " survival window to measure");
+        }
+    }
+
+    // Adopt any PlayerController the shared window is responsible for that has no watch yet: the shared
+    // path adopts players created after setup, and the observation has to keep step with it.
+    private void MetalGearRatLaserAdoptHealthWatches()
+    {
+        if (!metalGearRatLaserFixtureHealthArmed) return;
+        for (int i = 0; i < fixtureHealthPlayers.Count; i++)
+        {
+            PlayerController candidate = fixtureHealthPlayers[i];
+            if (candidate == null || candidate.healthHaver == null) continue;
+            bool known = false;
+            for (int w = 0; w < metalGearRatLaserHealthWatches.Count; w++)
+                if (metalGearRatLaserHealthWatches[w].player == candidate) { known = true; break; }
+            if (known) continue;
+            MetalGearRatLaserHealthWatch watch = new MetalGearRatLaserHealthWatch();
+            watch.player = candidate;
+            watch.index = i;
+            watch.name = candidate.name;
+            watch.isPrimary = GameManager.HasInstance && GameManager.Instance.PrimaryPlayer == candidate ? 1 : 0;
+            // A client's AllPlayers carries its own seat and a ghost mirror of the host's player.
+            // "B survived" is a statement about the local, non-ghost seat only; a ghost's health is
+            // published but is never read as B being alive or down.
+            watch.isGhost = candidate.IsGhost ? 1 : 0;
+            watch.originalMaximum = i < fixtureHealthOriginalMaximum.Count ? fixtureHealthOriginalMaximum[i] : -1f;
+            watch.originalHealth = i < fixtureHealthOriginalHealth.Count ? fixtureHealthOriginalHealth[i] : -1f;
+            watch.observedMaximum = candidate.healthHaver.GetMaxHealth();
+            watch.health = candidate.healthHaver.GetCurrentHealth();
+            watch.armor = candidate.healthHaver.Armor;
+            watch.aliveAtEnd = candidate.healthHaver.IsAlive;
+            PlayerController watched = candidate;
+            watch.handler = delegate(float value, float maximum) {
+                MetalGearRatLaserObserveHealthChange(watched, value, maximum);
+            };
+            candidate.healthHaver.OnHealthChanged += watch.handler;
+            metalGearRatLaserHealthWatches.Add(watch);
+            Log("METALGEARRAT-LASER fixture-health watch index=" + watch.index
+                + " name=" + watch.name + " primary=" + watch.isPrimary + " ghost=" + watch.isGhost
+                + " original=" + watch.originalMaximum.ToString("F1", CultureInfo.InvariantCulture)
+                + "/" + watch.originalHealth.ToString("F1", CultureInfo.InvariantCulture));
+        }
+    }
+
+    private void MetalGearRatLaserDisarmFixtureHealth()
+    {
+        for (int i = 0; i < metalGearRatLaserHealthWatches.Count; i++)
+        {
+            MetalGearRatLaserHealthWatch watch = metalGearRatLaserHealthWatches[i];
+            if (watch.player != null && watch.player.healthHaver != null)
+            {
+                if (watch.handler != null) watch.player.healthHaver.OnHealthChanged -= watch.handler;
+                watch.observedMaximum = watch.player.healthHaver.GetMaxHealth();
+                watch.aliveAtEnd = watch.player.healthHaver.IsAlive;
+            }
+            watch.handler = null;
+            if (watch.minHealth >= 0f
+                && (metalGearRatLaserPlayerMinHealth < 0f || watch.minHealth < metalGearRatLaserPlayerMinHealth))
+                metalGearRatLaserPlayerMinHealth = watch.minHealth;
+            if (watch.maximumDrop > metalGearRatLaserPlayerMaximumDrop)
+                metalGearRatLaserPlayerMaximumDrop = watch.maximumDrop;
+        }
+    }
+
+    // One native HEALTH change, read from the game's own OnHealthChanged callback. A drop is damage; an
+    // increase is either the fixture top-up or a real heal, and neither is counted as a hit. Armor is
+    // deliberately NOT read here: HealthHaver.ApplyDamage subtracts Armor without firing OnHealthChanged
+    // (decompiled/HealthHaver.cs:689-695), so armor keeps its per-frame sample in
+    // MetalGearRatLaserObserveSurvival and the two sources are published separately instead of being
+    // presented as one clock.
+    private void MetalGearRatLaserObserveHealthChange(PlayerController player, float health, float maximum)
+    {
+        if (!metalGearRatLaserRunning || player == null || player.healthHaver == null) return;
+        for (int i = 0; i < metalGearRatLaserHealthWatches.Count; i++)
+        {
+            MetalGearRatLaserHealthWatch watch = metalGearRatLaserHealthWatches[i];
+            if (watch.player != player) continue;
+            float healthDrop = watch.health >= 0f ? Mathf.Max(0f, watch.health - health) : 0f;
+            if (healthDrop > 0f)
+            {
+                watch.events++;
+                if (healthDrop > watch.maximumDrop) watch.maximumDrop = healthDrop;
+                metalGearRatLaserPlayerHitEvents++;
+                metalGearRatLaserPlayerTotalDrop += healthDrop;
+                metalGearRatLaserPlayerWeightedDropTotal += healthDrop;
+                metalGearRatLaserHealthDropTotal += healthDrop;
+                if (metalGearRatLaserPlayerMinDrop < 0f || healthDrop < metalGearRatLaserPlayerMinDrop)
+                    metalGearRatLaserPlayerMinDrop = healthDrop;
+                if (projectileCasePhase == 2)
+                {
+                    metalGearRatLaserHitEventFramesPhase2++;
+                    metalGearRatLaserHealthDropPhase2 += healthDrop;
+                }
+                else if (projectileCasePhase == 3)
+                {
+                    metalGearRatLaserHitEventFramesTail++;
+                    metalGearRatLaserHealthDropTail += healthDrop;
+                }
+            }
+            watch.samples++;
+            metalGearRatLaserHealthSamples++;
+            watch.health = health;
+            if (!float.IsNaN(health) && (watch.minHealth < 0f || health < watch.minHealth))
+                watch.minHealth = health;
+            return;
+        }
+    }
+
+    // #283 (fixture-only): keep the watched players' survival window and their armor. A down is the
+    // game's own HealthHaver.IsAlive turning false; the shared top-up cannot revive a downed player, so
+    // it is the real end of the window if it ever happens, and it is published instead of absorbed.
+    // Only a non-ghost player counts: a ghost is the mirror of the OTHER peer's character, so calling it
+    // "B survived" or "B went down" would be reading the wrong seat.
+    private void MetalGearRatLaserObserveSurvival()
+    {
+        MetalGearRatLaserAdoptHealthWatches();
+        for (int i = 0; i < metalGearRatLaserHealthWatches.Count; i++)
+        {
+            MetalGearRatLaserHealthWatch watch = metalGearRatLaserHealthWatches[i];
+            if (watch.player == null || watch.player.healthHaver == null) continue;
+            float health = watch.player.healthHaver.GetCurrentHealth();
+            if (!float.IsNaN(health) && (watch.minHealth < 0f || health < watch.minHealth))
+                watch.minHealth = health;
+            // Armor is a per-frame sample on purpose: the game subtracts it without firing
+            // OnHealthChanged, and the fixture-health window never writes armor, so this sample is exact.
+            float armor = watch.player.healthHaver.Armor;
+            float armorDrop = Mathf.Max(0f, watch.armor - armor);
+            if (armorDrop > 0f)
+            {
+                watch.armorDropFrames++;
+                if (0.5f * armorDrop > watch.maximumDrop) watch.maximumDrop = 0.5f * armorDrop;
+                metalGearRatLaserPlayerHitEvents++;
+                metalGearRatLaserArmorDropTotal += armorDrop;
+                metalGearRatLaserPlayerWeightedDropTotal += 0.5f * armorDrop;
+                metalGearRatLaserPlayerTotalDrop += 0.5f * armorDrop;
+                if (metalGearRatLaserPlayerMinDrop < 0f || 0.5f * armorDrop < metalGearRatLaserPlayerMinDrop)
+                    metalGearRatLaserPlayerMinDrop = 0.5f * armorDrop;
+                if (projectileCasePhase == 2) metalGearRatLaserArmorDropPhase2 += armorDrop;
+                else if (projectileCasePhase == 3) metalGearRatLaserArmorDropTail += armorDrop;
+            }
+            watch.armor = armor;
+            if (watch.isGhost != 0) continue;
+            if (watch.player.healthHaver.IsAlive) continue;
+            if (watch.firstDownFrame >= 0) continue;
+            watch.firstDownFrame = Time.frameCount;
+            watch.firstDownSeconds = Time.realtimeSinceStartup - projectileCaseStarted;
+            watch.firstDownUtcTicks = DateTime.UtcNow.Ticks;
+            watch.downCount++;
+            metalGearRatLaserPlayerDeaths++;
+            if (metalGearRatLaserFirstDownFrame < 0)
+            {
+                metalGearRatLaserFirstDownFrame = watch.firstDownFrame;
+                metalGearRatLaserFirstDownSeconds = watch.firstDownSeconds;
+                metalGearRatLaserFirstDownUtcTicks = watch.firstDownUtcTicks;
+                Log("METALGEARRAT-LASER player down index=" + watch.index + " primary=" + watch.isPrimary
+                    + " ghost=" + watch.isGhost
+                    + " frame=" + watch.firstDownFrame
+                    + " seconds=" + watch.firstDownSeconds.ToString("F3", CultureInfo.InvariantCulture));
+            }
+        }
+    }
+
+    private List<Dictionary<string, object>> MetalGearRatLaserHealthWatchRows()
+    {
+        List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
+        for (int i = 0; i < metalGearRatLaserHealthWatches.Count; i++)
+        {
+            MetalGearRatLaserHealthWatch watch = metalGearRatLaserHealthWatches[i];
+            rows.Add(ChancebulonObject(
+                "index", watch.index, "name", watch.name, "isPrimary", watch.isPrimary,
+                "isGhost", watch.isGhost,
+                "originalMaximum", watch.originalMaximum, "originalHealth", watch.originalHealth,
+                "observedMaximum", watch.observedMaximum, "minHealth", watch.minHealth,
+                "maximumDrop", watch.maximumDrop, "healthEvents", watch.events,
+                "armorDropFrames", watch.armorDropFrames,
+                "healthSamples", watch.samples, "downCount", watch.downCount,
+                "firstDownFrame", watch.firstDownFrame, "firstDownSeconds", watch.firstDownSeconds,
+                "firstDownUtcTicks", watch.firstDownUtcTicks, "aliveAtEnd", watch.aliveAtEnd));
+        }
+        return rows;
+    }
+
+    private int MetalGearRatLaserLocalPlayerCount()
+    {
+        int count = 0;
+        for (int i = 0; i < metalGearRatLaserHealthWatches.Count; i++)
+            if (metalGearRatLaserHealthWatches[i].isGhost == 0) count++;
+        return count;
+    }
+
+    // The window a pairing statistic may use: [phase-2 start, first down of any watched player] or the
+    // case end when nobody went down. Published so a later reader does not have to re-derive it.
+    private long MetalGearRatLaserAliveWindowEndUtcTicks()
+    {
+        long end = metalGearRatLaserSurvivalWindowEndUtcTicks;
+        for (int i = 0; i < metalGearRatLaserHealthWatches.Count; i++)
+        {
+            MetalGearRatLaserHealthWatch watch = metalGearRatLaserHealthWatches[i];
+            if (watch.isGhost != 0 || watch.firstDownUtcTicks <= 0) continue;
+            if (end <= 0 || watch.firstDownUtcTicks < end) end = watch.firstDownUtcTicks;
+        }
+        return end;
+    }
+
     private IEnumerator MetalGearRatLaserChecks()
     {
         PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
@@ -1678,8 +1902,6 @@ public sealed partial class RealPlayProbe
             InstanceFatal(false, "FAIL_HARNESS", "no primary player is available for the metal gear rat laser entry");
             yield break;
         }
-        float maximum = player.healthHaver.GetMaxHealth(), health = player.healthHaver.GetCurrentHealth();
-        bool adjusted = false;
         int oldFps = Application.targetFrameRate, oldVsync = QualitySettings.vSyncCount;
         int requestedGroups = int.Parse(Arg("-etgm-projectile-count"), CultureInfo.InvariantCulture);
         int seconds = int.Parse(Arg("-etgm-projectile-seconds"), CultureInfo.InvariantCulture);
@@ -1710,21 +1932,24 @@ public sealed partial class RealPlayProbe
                 InstanceFatal(false, "NOT_OBSERVED", "normal damage must remain enabled");
                 yield break;
             }
-            player.healthHaver.SetHealthMaximum(1000f);
-            player.healthHaver.ForceSetCurrentHealth(1000f);
+            // #283 (fixture-only): survivability. The old single write to PrimaryPlayer could not keep a
+            // co-op client's own seat alive (it is not PrimaryPlayer) and was undone by the game's own
+            // PlayerStats.RecalculateStats -> SetHealthMaximum. The shared fixture-health window raises
+            // EVERY PlayerController this process has and re-arms the value on every frame, with the
+            // per-player originals captured before the first raise and restored at teardown. It is a
+            // fixture-health window, not a difficulty change: the character config, damage, collision and
+            // authority are untouched, PreventAllDamage is still asserted false, and the value stays the
+            // shared 1000-point fixture default (the product's own vitals path rejects maximum > 1000).
+            MetalGearRatLaserArmFixtureHealth();
+            metalGearRatLaserHealthStart = player.healthHaver.GetCurrentHealth();
+            metalGearRatLaserArmorStart = player.healthHaver.Armor;
+            metalGearRatLaserHealthStartCaptured = metalGearRatLaserFixtureHealthArmed;
             if (player.healthHaver.GetCurrentHealth() > player.healthHaver.GetMaxHealth() + .0001f)
             {
                 InstanceFatal(false, "FAIL_HARNESS", "the player is above its health maximum, so the damage "
                     + "path is not in a usable state");
                 yield break;
             }
-            adjusted = true;
-            // #68 H4 (evidence-only): the fixture's own 1000-point health is the start anchor.
-            metalGearRatLaserHealthStart = player.healthHaver.GetCurrentHealth();
-            metalGearRatLaserArmorStart = player.healthHaver.Armor;
-            metalGearRatLaserHealthPrev = metalGearRatLaserHealthStart;
-            metalGearRatLaserArmorPrev = metalGearRatLaserArmorStart;
-            metalGearRatLaserHealthStartCaptured = true;
             Vector2 center = room.area.UnitCenter;
             // Staging only: the actor sits on the room's own centre column so every beam has the same
             // clearance in every direction and the whole firing geometry fits the room camera fixture,
@@ -1894,11 +2119,16 @@ public sealed partial class RealPlayProbe
                 if (node.projectile != null) node.projectile.DieInAir();
             if (metalGearRatLaserActor != null) UnityEngine.Object.Destroy(metalGearRatLaserActor.gameObject);
             CaptureMetalGearRatLaserHealthEnd();
-            if (adjusted && player != null && player.healthHaver != null && player.healthHaver.IsAlive)
-            {
-                player.healthHaver.SetHealthMaximum(maximum);
-                player.healthHaver.ForceSetCurrentHealth(Mathf.Min(health, player.healthHaver.GetCurrentHealth()));
-            }
+            // Teardown ownership stays with the shared window: it restores every captured player to its
+            // own pre-raise value. The fixture no longer writes a restore of its own, so an original can
+            // never be captured after a raise or be overwritten by two competing restores.
+            MetalGearRatLaserDisarmFixtureHealth();
+            metalGearRatLaserSurvivalWindowEndUtcTicks = DateTime.UtcNow.Ticks;
+            if (metalGearRatLaserFixtureHealthArmed) fixtureHealthRestored = InstanceRestoreFixtureHealth();
+            Log("METALGEARRAT-LASER fixture-health restored=" + fixtureHealthRestored
+                + " players=" + metalGearRatLaserHealthWatches.Count
+                + " down=" + metalGearRatLaserPlayerDeaths
+                + " minHealth=" + metalGearRatLaserPlayerMinHealth.ToString("F1", CultureInfo.InvariantCulture));
             WriteMetalGearRatLaserEvidence();
         }
     }
@@ -2747,7 +2977,32 @@ public sealed partial class RealPlayProbe
             "arenaEntrance", instanceArenaEntrance, "arenaIdentity", instanceArenaIdentity,
             "arenaLayoutHash", instanceArenaLayoutHash, "arenaRoomIndex", instanceArenaRoomIndex,
             "arenaPrototypeIndex", instanceArenaPrototypeIndex,
-            "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
+            // #283 (fixture-only, evidence-only): the survivability window this entry now runs under.
+            // None of these fields is read by a check, so the #68 check counts A 149 / B 13 are unchanged.
+            "fixtureHealth", InstanceFixtureHealth,
+            "fixtureHealthMaximum", InstanceFixtureHealth,
+            "fixtureHealthScope", "every-PlayerController-this-process (client: own seat plus ghost mirror),"
+                + " raised at setup and re-armed every frame by the shared fixture-health path, per-player"
+                + " originals restored at teardown",
+            "fixtureHealthArmed", metalGearRatLaserFixtureHealthArmed,
+            "fixtureHealthRestored", fixtureHealthRestored,
+            "fixtureHealthPlayers", metalGearRatLaserHealthWatches.Count,
+            "fixtureHealthPlayerRows", MetalGearRatLaserHealthWatchRows(),
+            "survivalWindowStartUtcTicks", metalGearRatLaserPhase2StartUtcTicks,
+            "survivalWindowEndUtcTicks", metalGearRatLaserSurvivalWindowEndUtcTicks,
+            // The window a pairing statistic may use: end of the local (non-ghost) seat, or the case end.
+            "survivalAliveWindowEndUtcTicks", MetalGearRatLaserAliveWindowEndUtcTicks(),
+            "survivalLocalPlayers", MetalGearRatLaserLocalPlayerCount(),
+            "playerDeaths", metalGearRatLaserPlayerDeaths,
+            "playerFirstDownFrame", metalGearRatLaserFirstDownFrame,
+            "playerFirstDownSeconds", metalGearRatLaserFirstDownSeconds,
+            "playerFirstDownUtcTicks", metalGearRatLaserFirstDownUtcTicks,
+            "playerMinHealth", metalGearRatLaserPlayerMinHealth,
+            "playerMaximumDrop", metalGearRatLaserPlayerMaximumDrop,
+            "healthAccountingSource", "health: HealthHaver.OnHealthChanged drops (one event per callback that"
+                + " lowers the value; the fixture top-up is a raise and is not counted); armor: per-frame"
+                + " sample, because ApplyDamage subtracts armor without firing that callback",
+            "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
             "boundary", "One complete original MetalGearRatBeamsBehavior attack per recorded seed: the"
                 + " behaviour's own Fire() starts every real AIBeamShooter (which sets each MaxBeamLength"
                 + " from its own random target) and initializes the real BulletScriptSource with the"
@@ -2783,7 +3038,15 @@ public sealed partial class RealPlayProbe
                 + " and health/armor drops do not attribute beam vs endpoint-bullet damage. The"
                 + " authority's final scene snapshot is post-stop (the actor is already destroyed); its"
                 + " P4 positive control is bankShootersWithLaserBeam/Firing, captured on the first scan"
-                + " that saw the ticket's own shooters firing, not the final scene counts.");
+                + " that saw the ticket's own shooters firing, not the final scene counts."
+                + " #283 adds the fixture-health window (every PlayerController this process, 1000 by"
+                + " default, re-armed every frame, per-player originals restored at teardown) and the"
+                + " survival window (per-player start/minimum/first down, local non-ghost seat called out"
+                + " separately from the ghost mirror), because this entry has to outlive its own eight"
+                + " invocations. The health accounting is therefore event-sourced from"
+                + " HealthHaver.OnHealthChanged while armor keeps a per-frame sample: the old #68 P6 numbers"
+                + " (a per-frame sampled drop) are NOT numerically comparable with the new ones, and the"
+                + " window is a fixture allowance, never a difficulty verdict.");
         PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
         if (player != null && player.specRigidbody != null)
         {
