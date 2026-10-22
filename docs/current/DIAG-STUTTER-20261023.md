@@ -233,6 +233,7 @@
 
 - **preflight**：**G1–G6 全 PASS**（`fits=true` 960×540）；Frida **90s**，B pid **33432**。
 - **alloc 采样 370 条**（T+30s 起，**已进 gameplay**）—— 相对 §4.16/§4.17「800/800 落在首帧前」是**口径改进**：本轮采样点不再被启动段主导。
+- **approach 窗（33.453–44.086s）内样本 110 条**；该窗内 **`MonoType:get_Name` / `MonoMod.Utils.Extensions.Is` / LINQ 均为 0 次**，**`FieldInfo[]` 枚举仅 6 次**（窗内反射不是主项；与全 run/启动期以反射为主并不矛盾）。
 - **GC**：**9 个区间（2–56ms）** + `forced` **2**。
 - **窗内长帧 1 条**：**`f2175 = 68.00ms @40.363s`**，**不与任何 GC 区间重叠** ⇒ 记 **`UNCOVERED(no-overlap)`**（该帧成因未定位，不进归因链）。
 - **gameplay 分配栈 top = 反射类**：`MonoCustomAttrs:IsDefinedInternal`、`FieldInfo[]` 枚举器、`Array:Resize`、`object_new_specific` ⇒ 与 `ALLOC-HOTSPOTS.md` **#12/#13**（反射链：`new object[7]`、`GetMethod`+`Invoke`）**吻合**，与 §4.16「MonoMod/Cecil 反射链」同向。
