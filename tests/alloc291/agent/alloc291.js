@@ -1,25 +1,18 @@
 'use strict';
 /*
- * alloc291.js — 旧 Mono 托管分配事件 + 调用栈采集 agent（票 #291 / lane 291-b1）
+ * alloc291.js — 旧 Mono 托管分配事件 + 调用栈采集 agent（票 #291 / lane 291-b1 / rev R1）
+ * 目标运行时：Unity 2017.4.27 内嵌 mono.dll（SHA256 B94968FF…B50A8, 2,633,160B, x64）；schema etgm-alloc291/1
  *
- * 目标运行时：Unity 2017.4.27 内嵌 mono.dll（2,633,160B / SHA256 B94968FF…B50A8，x64）
- * 事件 schema：etgm-alloc291/1
+ * R1（metis plan 审 N1–N5 修订）：
+ *  N1 容量：回调内全量计数 + 全量字节 + 按 class 指针聚合；明细事件只抽样（1/sampleEvery）入 ring；
+ *          ring 满只丢样本（sampleDropped），全量计数不受影响。
+ *  N2 窗：rpc.markWindow(label) 打 window-start/window-end，并在标记处发 agg 快照；site 预算按窗重置（每秒令牌 + 每窗预算）。
+ *  N3 账本：profilerBytes 与 entryBytes 分开；active bytes 只取当前轨；两轨永不相加。
+ *  N4 自证：probeInstall 要求 created=4/errors=0/callbacksDelta≥4/eventsDelta≥4；posctl 返回 delta（含 sampleDroppedDelta）。
+ *  N5 停止：stop() 循环排空 ring，残留计入 residualDropped 并上报。
  *
- * 本 lane（离线阶段）**不执行**本文件真机路径：只做离线语法 / 加载 / 逻辑 dry-run。
- * 真机 attach 需 PREREG-291-b1 冻结 + sisyphus 单槽窗口 + 单一执行者。
- *
- * 两条互斥事件轨（不可相加）：
- *  - track=profiler：mono_profiler_install_allocation + mono_profiler_set_events(MONO_PROFILE_ALLOCATIONS=0x80)
- *    每托管分配一条事件；大小=mono_object_get_size(obj)；类型=class 指针（回调外解析）。
- *  - track=entries：Interceptor 挂导出分配入口，按「每线程最外层」计事件；
- *    大小=onLeave retval 的 mono_object_get_size；栈=this.context。
- * 入口 hook 在两条轨下都安装：profiler 轨只用其**采样栈**做归属（t='site'），不另计事件。
- *
- * 回调纪律：profiler 回调内不做文件写、不做字符串解析、不做 unwinding；只取 size/class 指针入 ring。
- * 栈采集只发生在 Interceptor 的 onLeave（有 this.context），采样率有界。
- *
- * ABI 声明：old Mono 2.x profiler ABI 为**暂定**，由 rpc.probeInstall() / rpc.posctl() 自证验证；
- * 不通过记 UNCOVERED/BLOCKED，不替换运行时、不硬改事件掩码以外的运行时状态。
+ * 两条互斥事件轨：profiler（mono_profiler_install_allocation + set_events(0x80)）主轨；
+ * entries（11 个导出入口，每线程最外层）兜底。入口 hook 两轨都装：profiler 轨只用其采样栈（t='site'）。
  */
 
 var SCHEMA = 'etgm-alloc291/1';
@@ -42,13 +35,16 @@ var EXPORT_NAMES = [
 var DEFAULTS = {
   moduleNames: ['mono.dll', 'mono-2.0-bdwgc.dll'],
   track: 'profiler',
-  ringCapacity: 20000,
+  ringCapacity: 50000,
   flushMs: 1000,
   aggMs: 5000,
-  maxSendBatch: 400,
+  maxSendBatch: 4000,
+  maxFlushChunksPerTick: 8,
   stackDepth: 14,
-  siteSampleEvery: 256,      /* 入口采样栈：每 N 次最外层入口一条 site 记录 */
-  maxSites: 4000,
+  sampleEvery: 1024,
+  entrySampleEvery: 1024,
+  sitePerSecond: 40,
+  maxSitesPerWindow: 4000,
   posctlDefaultCount: 200,
   posctlDefaultSize: 1024
 };
@@ -63,13 +59,15 @@ function createAllocAgent(host, cfgIn) {
     exports: {}, missing: [], entryHooks: [], entriesMissing: [],
     track: cfg.track,
     profiler: { installed: false, installCalled: false, flagsSet: false, callbacks: 0, lastErr: null },
-    seq: 0, ring: [], ringCount: 0, dropped: 0, sent: 0,
-    events: 0, bytes: 0,
-    perEntry: {}, perEntryOuter: {}, entryOutermost: 0,
-    siteCount: 0, stacksCaptured: 0,
+    seq: 0, ring: [], ringCount: 0, sampleDropped: 0, residualDropped: 0, sent: 0,
+    events: 0, profilerBytes: 0, entryBytes: 0,
+    perClassPtr: new Map(),
+    perEntry: {}, perEntryOuter: {}, perEntryBytes: {},
+    sampleEvents: 0,
+    sites: 0, sitesSkipped: 0, siteTokens: cfg.sitePerSecond, siteTokenTs: 0,
     stackResolve: { managed: 0, native: 0, unmapped: 0, pmip: 0, error: 0 },
     classCache: new Map(), classesResolved: 0, classesUnresolved: 0,
-    aggByClass: {}, aggByEntry: {}, lastAgg: null,
+    markers: [], window: null, lastAgg: null,
     timers: [], stopped: false, inCallback: false, reentrant: 0,
     threadAttached: false, posctlRuns: 0, config: cfg
   };
@@ -131,8 +129,6 @@ function createAllocAgent(host, cfgIn) {
       getCorlib: nativeFn(fn.mono_get_corlib, 'pointer', []),
       classFromName: nativeFn(fn.mono_class_from_name, 'pointer', ['pointer', 'pointer', 'pointer']),
       arrayClassGet: nativeFn(fn.mono_array_class_get, 'pointer', ['pointer', 'uint32']),
-      /* 旧 Mono 数组分配 ABI：mono_array_new(domain, eclass, n)；mono_array_new_specific 需要 MonoVTable*（不是 MonoClass*）。
-       * 两条路径都由 P1/P2 自证验证；不假定其中一条一定可用。 */
       arrayNew: nativeFn(fn.mono_array_new, 'pointer', ['pointer', 'pointer', 'uintptr']),
       arrayNewSpecific: nativeFn(fn.mono_array_new_specific, 'pointer', ['pointer', 'uintptr']),
       classVtable: nativeFn(fn.mono_class_vtable, 'pointer', ['pointer', 'pointer']),
@@ -208,31 +204,45 @@ function createAllocAgent(host, cfgIn) {
       else ST.stackResolve.unmapped++;
       out.push(f);
     }
-    ST.stacksCaptured++;
     return out;
   }
 
-  function pushEvent(rec) {
-    if (ST.ringCount >= cfg.ringCapacity) { ST.dropped++; return false; }
-    ST.ring.push(rec);
-    ST.ringCount++;
+  function siteBudgetOk() {
+    var t = nowMs();
+    if (t - ST.siteTokenTs >= 1000) { ST.siteTokenTs = t; ST.siteTokens = cfg.sitePerSecond; }
+    if (ST.siteTokens <= 0) { ST.sitesSkipped++; return false; }
+    if (ST.window && ST.sites >= cfg.maxSitesPerWindow) { ST.sitesSkipped++; return false; }
+    ST.siteTokens--;
     return true;
   }
 
-  /* profiler 回调：只做最少工作 */
+  function pushSample(rec) {
+    if (ST.ringCount >= cfg.ringCapacity) { ST.sampleDropped++; return false; }
+    ST.ring.push(rec);
+    ST.ringCount++;
+    ST.sampleEvents++;
+    return true;
+  }
+
   function onProfilerAlloc(objPtr) {
     ST.profiler.callbacks++;
-    var raw = ST.raw, size = 0, clsPtr = null;
     if (ST.inCallback) { ST.reentrant++; return; }
     ST.inCallback = true;
+    var raw = ST.raw, size = 0, clsPtr = null;
     try {
       if (raw.objectGetSize) { try { size = raw.objectGetSize(objPtr); } catch (e) { size = -1; } }
       if (raw.objectGetClass) { try { clsPtr = raw.objectGetClass(objPtr); } catch (e) { clsPtr = null; } }
     } finally { ST.inCallback = false; }
     ST.events++;
-    if (size > 0) ST.bytes += size;
-    pushEvent({ schema: SCHEMA, t: 'ev', seq: ST.seq++, ts: nowMs(), wall: host.now(), tid: curTid(),
-      track: 'profiler', entry: 'profiler-alloc', cls: clsPtr ? ptrStr(clsPtr) : '0x0', size: size });
+    if (size > 0) ST.profilerBytes += size;
+    var key = clsPtr ? ptrStr(clsPtr) : '0x0';
+    var agg = ST.perClassPtr.get(key);
+    if (!agg) { agg = { events: 0, bytes: 0 }; ST.perClassPtr.set(key, agg); }
+    agg.events++; if (size > 0) agg.bytes += size;
+    if (cfg.sampleEvery > 0 && (ST.events % cfg.sampleEvery) === 0) {
+      pushSample({ schema: SCHEMA, t: 'ev', seq: ST.seq++, ts: nowMs(), wall: host.now(), tid: curTid(),
+        track: 'profiler', entry: 'profiler-alloc', cls: key, size: size });
+    }
   }
 
   function installProfilerTrack() {
@@ -273,7 +283,7 @@ function createAllocAgent(host, cfgIn) {
     ENTRY_NAMES.forEach(function (name) {
       var addr = findExport(mod, name);
       if (!addr) { ST.entriesMissing.push(name); return; }
-      ST.perEntry[name] = 0; ST.perEntryOuter[name] = 0;
+      ST.perEntry[name] = 0; ST.perEntryOuter[name] = 0; ST.perEntryBytes[name] = 0;
       try {
         host.Interceptor.attach(addr, {
           onEnter: function (args) {
@@ -283,9 +293,9 @@ function createAllocAgent(host, cfgIn) {
             depthByTid[tid] = d;
             this._d = d; this._tid = tid;
             if (d !== 1) return;
-            ST.entryOutermost++;
             ST.perEntryOuter[name]++;
-            this._site = (ST.siteCount < cfg.maxSites) && (ST.perEntryOuter[name] % cfg.siteSampleEvery === 0);
+            this._site = siteBudgetOk();
+            this._evSample = (cfg.entrySampleEvery > 0) && (ST.perEntryOuter[name] % cfg.entrySampleEvery === 0);
           },
           onLeave: function (retval) {
             var tid = this._tid;
@@ -293,16 +303,19 @@ function createAllocAgent(host, cfgIn) {
             if (this._d !== 1) return;
             var raw = ST.raw, size = 0;
             try { if (raw.objectGetSize && retval && !retval.isNull()) size = raw.objectGetSize(retval); } catch (e) { size = -1; }
-            if (size > 0) ST.bytes += size;
+            if (size > 0) ST.perEntryBytes[name] += size;
             if (this._site) {
-              ST.siteCount++;
+              ST.sites++;
               send({ t: 'site', schema: SCHEMA, ts: nowMs(), wall: host.now(), tid: tid, entry: name,
-                size: size, stack: captureStack(this.context) });
+                size: size, window: ST.window ? ST.window.label : null, stack: captureStack(this.context) });
             }
             if (ST.track !== 'entries') return;
             ST.events++;
-            pushEvent({ schema: SCHEMA, t: 'ev', seq: ST.seq++, ts: nowMs(), wall: host.now(), tid: tid,
-              track: 'entries', entry: name, cls: 'entry:' + name, size: size });
+            if (size > 0) ST.entryBytes += size;
+            if (this._evSample) {
+              pushSample({ schema: SCHEMA, t: 'ev', seq: ST.seq++, ts: nowMs(), wall: host.now(), tid: tid,
+                track: 'entries', entry: name, cls: 'entry:' + name, size: size });
+            }
           }
         });
         ST.entryHooks.push(name);
@@ -312,47 +325,73 @@ function createAllocAgent(host, cfgIn) {
     return attached;
   }
 
+  function activeEvents() { return ST.events; }
+  function activeBytes() { return ST.track === 'profiler' ? ST.profilerBytes : ST.entryBytes; }
+
   function classLabelForEvent(ev) {
     if (ev.track === 'entries') return ev.cls;
     if (!ev.cls || ev.cls === '0x0') return 'class:null';
     try { return labelForClassPtr(host.ptr(ev.cls)); } catch (e) { return 'class@' + ev.cls; }
   }
 
-  function flush() {
-    if (ST.ringCount === 0) return;
-    var batch = [];
-    var n = Math.min(ST.ringCount, cfg.maxSendBatch);
-    for (var i = 0; i < n; i++) {
-      var ev = ST.ring.shift();
-      ST.ringCount--;
-      ev.clsName = classLabelForEvent(ev);
-      var b = ST.aggByClass[ev.clsName] || (ST.aggByClass[ev.clsName] = { events: 0, bytes: 0 });
-      b.events++; if (ev.size > 0) b.bytes += ev.size;
-      var e2 = ST.aggByEntry[ev.entry] || (ST.aggByEntry[ev.entry] = { events: 0, bytes: 0 });
-      e2.events++; if (ev.size > 0) e2.bytes += ev.size;
-      batch.push(ev);
+  function flush(limitChunks) {
+    var chunks = 0;
+    var maxChunks = (limitChunks === undefined) ? cfg.maxFlushChunksPerTick : limitChunks;
+    while (ST.ringCount > 0 && chunks < maxChunks) {
+      var batch = [];
+      var n = Math.min(ST.ringCount, cfg.maxSendBatch);
+      for (var i = 0; i < n; i++) {
+        var ev = ST.ring.shift();
+        ST.ringCount--;
+        ev.clsName = classLabelForEvent(ev);
+        batch.push(ev);
+      }
+      ST.sent += batch.length;
+      send({ t: 'events', schema: SCHEMA, n: batch.length, ev: batch });
+      chunks++;
     }
-    ST.sent += batch.length;
-    send({ t: 'events', schema: SCHEMA, n: batch.length, ev: batch });
+    return { ringCount: ST.ringCount, sent: ST.sent, sampleDropped: ST.sampleDropped };
   }
 
   function topClasses(limit) {
     var rows = [];
-    for (var k in ST.aggByClass) rows.push([k, ST.aggByClass[k]]);
+    ST.perClassPtr.forEach(function (v, k) { rows.push([k, v]); });
     rows.sort(function (a, b) { return b[1].bytes - a[1].bytes; });
-    return rows.slice(0, limit || 20);
+    rows = rows.slice(0, limit || 30);
+    return rows.map(function (r) {
+      var label = null;
+      try { label = labelForClassPtr(host.ptr(r[0])); } catch (e) { label = 'class@' + r[0]; }
+      return { ptr: r[0], label: label, events: r[1].events, bytes: r[1].bytes };
+    });
   }
 
-  function aggregate() {
-    var snap = {
-      t: 'agg', schema: SCHEMA, ts: nowMs(), wall: host.now(), track: ST.track,
-      eventsTotal: ST.events, bytesTotal: ST.bytes, eventsSent: ST.sent,
-      dropped: ST.dropped, ringCount: ST.ringCount,
-      entryOutermost: ST.entryOutermost, perEntry: ST.perEntry, perEntryOuter: ST.perEntryOuter,
-      profilerCallbacks: ST.profiler.callbacks, sites: ST.siteCount, stacksCaptured: ST.stacksCaptured,
-      stackResolve: ST.stackResolve, classesResolved: ST.classesResolved, classesUnresolved: ST.classesUnresolved,
-      topClasses: topClasses(20)
+  function snapshot(marker) {
+    return {
+      t: 'agg', schema: SCHEMA, ts: nowMs(), wall: host.now(), track: ST.track, marker: (marker === undefined ? null : marker),
+      eventsTotal: activeEvents(), profilerBytes: ST.profilerBytes, entryBytes: ST.entryBytes, bytesTotal: activeBytes(),
+      sent: ST.sent, sampleEvents: ST.sampleEvents, sampleDropped: ST.sampleDropped, residualDropped: ST.residualDropped,
+      profilerCallbacks: ST.profiler.callbacks,
+      sites: ST.sites, sitesSkipped: ST.sitesSkipped, stackResolve: ST.stackResolve,
+      perEntry: ST.perEntry, perEntryOuter: ST.perEntryOuter, perEntryBytes: ST.perEntryBytes,
+      classesResolved: ST.classesResolved, classesUnresolved: ST.classesUnresolved,
+      window: ST.window ? { label: ST.window.label, startTs: ST.window.startTs, endTs: ST.window.endTs } : null,
+      topClasses: topClasses(30)
     };
+  }
+
+  function aggregate() { var s = snapshot(null); ST.lastAgg = s; send(s); return s; }
+
+  function markWindow(label) {
+    var ts = nowMs();
+    if (label === 'window-start') {
+      ST.window = { label: label, startTs: ts, endTs: null };
+      ST.sites = 0; ST.sitesSkipped = 0; ST.siteTokenTs = 0; ST.siteTokens = cfg.sitePerSecond;
+    } else if (label === 'window-end' && ST.window) {
+      ST.window.endTs = ts;
+    }
+    ST.markers.push({ label: label, ts: ts, wall: host.now() });
+    send({ t: 'marker', schema: SCHEMA, label: label, ts: ts, wall: host.now() });
+    var snap = snapshot(label);
     ST.lastAgg = snap;
     send(snap);
     return snap;
@@ -379,17 +418,13 @@ function createAllocAgent(host, cfgIn) {
     } catch (e) { return null; }
   }
 
-  /* 旧 Mono 数组分配：优先 mono_array_new(domain, eclass, n)；
-   * 备选 mono_class_vtable(domain, klass) + mono_array_new_specific(vtable, n)。
-   * 返回 {obj, path} 或 {obj:null, path:'none', reason}。 */
   function allocateByteArray(arrKlass, size) {
     var raw = ST.raw;
     var domain = null;
     try { if (raw.domainGet) domain = raw.domainGet(); } catch (e) { }
     if (!domain || domain.isNull()) { try { if (raw.getRootDomain) domain = raw.getRootDomain(); } catch (e) { } }
     if (raw.arrayNew && domain && !domain.isNull()) {
-      try { return { obj: raw.arrayNew(domain, arrKlass, size), path: 'mono_array_new(domain,eclass,n)' }; }
-      catch (e) { }
+      try { return { obj: raw.arrayNew(domain, arrKlass, size), path: 'mono_array_new(domain,eclass,n)' }; } catch (e) { }
     }
     if (raw.classVtable && raw.arrayNewSpecific && domain && !domain.isNull()) {
       try {
@@ -400,7 +435,9 @@ function createAllocAgent(host, cfgIn) {
     return { obj: null, path: 'none', reason: 'array-abi-unavailable' };
   }
 
-  function counters() { return { events: ST.events, bytes: ST.bytes, profilerCallbacks: ST.profiler.callbacks, outermost: ST.entryOutermost }; }
+  function counters() {
+    return { events: activeEvents(), bytes: activeBytes(), callbacks: ST.profiler.callbacks, sampleDropped: ST.sampleDropped };
+  }
 
   function posctl(opts) {
     var o = opts || {};
@@ -426,23 +463,34 @@ function createAllocAgent(host, cfgIn) {
         if (sz > 0) sizes[sz] = (sizes[sz] || 0) + 1;
       }
     }
+    var usedBefore = gcUsedSize();
     loop(half);
     if (gcMid && ST.raw.gcCollect) { try { ST.raw.gcCollect(2); gcRan = true; } catch (e) { } }
+    /* mid 快照：GC 之后立即取，用于 before<=mid<=after 三点单调判定 */
+    var mid = counters();
+    var usedMid = gcUsedSize();
     loop(count - half);
-    flush();
+    flush(64);
     var after = counters();
+    var usedAfter = gcUsedSize();
     var uniqueSizes = Object.keys(sizes).map(Number);
     var reported = uniqueSizes.length ? uniqueSizes[0] : 0;
     return {
-      ok: made === count && errs === 0, track: ST.track, requested: count, created: made, errors: errs,
-      allocPath: usedPath,
+      ok: made === count && errs === 0 && uniqueSizes.length === 1,
+      track: ST.track, allocPath: usedPath,
+      requested: count, created: made, errors: errs,
       requestedSize: size, sizeFromGetSize: uniqueSizes, headerBytes: reported > size ? reported - size : null,
-      eventsDelta: after.events - before.events, bytesDelta: after.bytes - before.bytes,
-      profilerCallbacksDelta: after.profilerCallbacks - before.profilerCallbacks,
-      outermostDelta: after.outermost - before.outermost,
+      eventsDelta: after.events - before.events,
+      bytesDelta: after.bytes - before.bytes,
+      callbacksDelta: after.callbacks - before.callbacks,
+      sampleDroppedDelta: after.sampleDropped - before.sampleDropped,
       gcMidRequested: gcMid, gcRan: gcRan,
-      monotonic: after.events >= before.events && after.bytes >= before.bytes,
-      dropped: ST.dropped, reentrant: ST.reentrant
+      midEvents: mid.events, midBytes: mid.bytes, midCaptured: true,
+      gcResetDetected: mid.events < before.events,
+      gcUsedSizeBefore: usedBefore, gcUsedSizeMid: usedMid, gcUsedSizeAfter: usedAfter,
+      monotonicStrict: mid.events >= before.events && after.events > mid.events
+        && mid.bytes >= before.bytes && after.bytes >= mid.bytes,
+      totalSampleDropped: ST.sampleDropped, reentrant: ST.reentrant
     };
   }
 
@@ -461,7 +509,11 @@ function createAllocAgent(host, cfgIn) {
     out.posctl = p;
     out.callbacksAfter = ST.profiler.callbacks;
     out.callbackFired = ST.profiler.callbacks > out.callbacksBefore;
-    out.ok = out.callbackFired;
+    out.created4 = p.created === 4;
+    out.errors0 = p.errors === 0;
+    out.callbacksDelta = p.callbacksDelta;
+    out.eventsDelta = p.eventsDelta;
+    out.ok = !!(out.callbackFired && out.created4 && out.errors0 && p.callbacksDelta >= 4 && p.eventsDelta >= 4);
     out.verdict = out.ok ? 'OBSERVED(profiler-callback-fires)' : 'UNCOVERED(profiler-callback-silent)';
     return out;
   }
@@ -482,11 +534,14 @@ function createAllocAgent(host, cfgIn) {
     return {
       schema: SCHEMA, status: ST.status, track: ST.track, module: ST.module, frida: host.version,
       exports: ST.exports, missing: ST.missing, entryHooks: ST.entryHooks, entriesMissing: ST.entriesMissing,
-      profiler: ST.profiler, events: ST.events, bytes: ST.bytes, sent: ST.sent, dropped: ST.dropped,
-      ringCount: ST.ringCount, ringCapacity: cfg.ringCapacity, sites: ST.siteCount,
-      stacksCaptured: ST.stacksCaptured, stackResolve: ST.stackResolve,
-      classesResolved: ST.classesResolved, classesUnresolved: ST.classesUnresolved,
-      entryOutermost: ST.entryOutermost, perEntry: ST.perEntry, perEntryOuter: ST.perEntryOuter, reentrant: ST.reentrant,
+      profiler: ST.profiler,
+      events: activeEvents(), profilerBytes: ST.profilerBytes, entryBytes: ST.entryBytes, bytes: activeBytes(),
+      sent: ST.sent, sampleEvents: ST.sampleEvents, sampleDropped: ST.sampleDropped, residualDropped: ST.residualDropped,
+      ringCount: ST.ringCount, ringCapacity: cfg.ringCapacity,
+      sites: ST.sites, sitesSkipped: ST.sitesSkipped,
+      stackResolve: ST.stackResolve, classesResolved: ST.classesResolved, classesUnresolved: ST.classesUnresolved,
+      perEntry: ST.perEntry, perEntryOuter: ST.perEntryOuter, perEntryBytes: ST.perEntryBytes,
+      window: ST.window, markers: ST.markers, reentrant: ST.reentrant,
       threadAttached: ST.threadAttached, posctlRuns: ST.posctlRuns, stopped: ST.stopped, config: cfg
     };
   }
@@ -495,7 +550,11 @@ function createAllocAgent(host, cfgIn) {
     ST.stopped = true;
     for (var i = 0; i < ST.timers.length; i++) { try { host.clearInterval(ST.timers[i]); } catch (e) { } }
     ST.timers = [];
-    try { flush(); } catch (e) { }
+    try {
+      var guard = 0;
+      while (ST.ringCount > 0 && guard < 1000) { flush(1); guard++; }
+      if (ST.ringCount > 0) { ST.residualDropped += ST.ringCount; ST.ringCount = 0; ST.ring.length = 0; }
+    } catch (e) { ST.residualDropped += ST.ringCount; ST.ringCount = 0; ST.ring.length = 0; }
     disableProfilerTrack();
     try { host.Interceptor.detachAll(); } catch (e) { }
     var s = status();
@@ -505,7 +564,7 @@ function createAllocAgent(host, cfgIn) {
 
   function start() {
     if (!setup()) return status();
-    var entryAttached = installEntryHooks();
+    installEntryHooks();
     if (ST.track === 'profiler') {
       var ok = installProfilerTrack();
       if (!ok) { ST.track = 'entries'; ST.status = 'UNCOVERED(profiler-track-unavailable)'; }
@@ -513,14 +572,17 @@ function createAllocAgent(host, cfgIn) {
     startTimers();
     if (ST.status === 'OBSERVED(MONO)') ST.status = 'HOOKS-READY';
     send({ t: 'ready', schema: SCHEMA, status: ST.status, track: ST.track, entryHooks: ST.entryHooks,
-      entriesMissing: ST.entriesMissing, profiler: ST.profiler, module: ST.module, ringCapacity: cfg.ringCapacity });
+      entriesMissing: ST.entriesMissing, profiler: ST.profiler, module: ST.module,
+      ringCapacity: cfg.ringCapacity, sampleEvery: cfg.sampleEvery, entrySampleEvery: cfg.entrySampleEvery });
     return status();
   }
 
   return {
     start: start, stop: stop, status: status,
-    flush: function () { flush(); return { ringCount: ST.ringCount, sent: ST.sent }; },
+    flush: function () { return flush(1000); },
     aggregate: aggregate,
+    markWindow: markWindow,
+    snapshot: snapshot,
     posctl: posctl, probeInstall: probeInstall, forceGc: forceGc, gcUsedSize: gcUsedSize,
     _state: ST, _cfg: cfg
   };
@@ -548,6 +610,8 @@ if (typeof __ETGM291_TEST__ === 'undefined') {
     status: function () { return AGENT.status(); },
     flush: function () { return AGENT.flush(); },
     aggregate: function () { return AGENT.aggregate(); },
+    markWindow: function (label) { return AGENT.markWindow(label); },
+    snapshot: function () { return AGENT.snapshot(null); },
     posctl: function (o) { return AGENT.posctl(o || {}); },
     probeInstall: function () { return AGENT.probeInstall(); },
     forceGc: function (g) { return AGENT.forceGc(g); },

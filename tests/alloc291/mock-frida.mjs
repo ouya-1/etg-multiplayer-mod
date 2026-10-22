@@ -107,6 +107,13 @@ function makeRuntime(opts) {
     }
   };
 
+  function makeObject(size, klassAddr) {
+    const objAddr = state.nextObj++;
+    sizes.set(objAddr, size === undefined ? 64 : size);
+    classOf.set(objAddr, klassAddr === undefined ? 0x9300 : klassAddr);
+    return P(objAddr);
+  }
+
   function NativeFunction(addr, ret, args) {
     const a = addr.__n;
     const entry = [...exportsByName.values()].find(e => e.addr === a);
@@ -193,13 +200,14 @@ function makeRuntime(opts) {
       return out;
     },
     __tick(ms) { state.clock += (ms || 1000); for (const t of state.timers) t.fn(); },
-    __fireProfilerAlloc() {
+    __fireProfilerAlloc(size, klass) {
       if (!profilerAllocCb) throw new Error('profiler alloc callback not registered');
-      const objAddr = state.nextObj++;
-      sizes.set(objAddr, 64); classOf.set(objAddr, 0x9300); classNames.set(0x9300, ['Game', 'Bullet']);
-      profilerAllocCb(P(0), P(objAddr));
-      return objAddr;
+      classNames.set(0x9300, ['Game', 'Bullet']);
+      const obj = makeObject(size === undefined ? 64 : size, klass === undefined ? 0x9300 : klass);
+      profilerAllocCb(P(0), obj);
+      return obj.__n;
     },
+    __makeObject(size, klass) { return makeObject(size, klass); },
     __allocArray(len) {
       const objAddr = state.nextObj++;
       sizes.set(objAddr, 16 + len); classOf.set(objAddr, 0x9200);
@@ -222,7 +230,7 @@ function loadAgent(host, cfg) {
 
 /* ---------- 场景 1：正常加载 + start ---------- */
 let host = makeRuntime({});
-let agent = loadAgent(host, {});
+let agent = loadAgent(host, { sampleEvery: 1, entrySampleEvery: 1, sitePerSecond: 1000, maxSitesPerWindow: 1000 });
 agent.start();
 let ready = host.__transcript.find(o => o.t === 'ready');
 let st = agent.status();
@@ -245,44 +253,50 @@ agent.aggregate();
 let agg = host.__transcript.filter(o => o.t === 'agg').pop();
 check('S2.agg-events', agg && agg.eventsTotal === 5, agg && agg.eventsTotal);
 check('S2.agg-bytes', agg && agg.bytesTotal === 320, agg && agg.bytesTotal);
-check('S2.agg-top', agg && agg.topClasses.length >= 1 && agg.topClasses[0][0] === 'Game.Bullet', agg && agg.topClasses[0]);
+check('S2.agg-top', !!(agg && agg.topClasses.length >= 1 && agg.topClasses[0].label === 'Game.Bullet'), agg && agg.topClasses[0]);
 
 /* ---------- 场景 3：ring 有界 + 丢弃计数 ---------- */
 host = makeRuntime({});
-agent = loadAgent(host, { ringCapacity: 3 });
+agent = loadAgent(host, { sampleEvery: 1, ringCapacity: 3, sitePerSecond: 1000 });
 agent.start();
-for (let i = 0; i < 10; i++) host.__fireProfilerAlloc();
+for (let i = 0; i < 10; i++) host.__fireProfilerAlloc(64);
 st = agent.status();
-check('S3.dropped-7', st.dropped === 7, st.dropped);
+check('S3.sampleDropped-7', st.sampleDropped === 7, st.sampleDropped);
+check('S3.fullCount-10', st.events === 10 && st.profilerBytes === 640, [st.events, st.profilerBytes]);
 check('S3.ring-3', st.ringCount === 3, st.ringCount);
 
 /* ---------- 场景 4：entries 轨（栈采样） ---------- */
 host = makeRuntime({});
-agent = loadAgent(host, { track: 'entries', siteSampleEvery: 1 });
+agent = loadAgent(host, { track: 'entries', entrySampleEvery: 1, sitePerSecond: 1000, maxSitesPerWindow: 1000 });
 agent.start();
-for (let i = 0; i < 3; i++) host.__trigger('mono_array_new_specific', [host.ptr(0x9200), 100], host.__allocArray(100), {});
+for (let i = 0; i < 3; i++) host.__trigger('mono_array_new_specific', [host.ptr(0x9200), 100], host.__makeObject(116, 0x9200), {});
 st = agent.status();
 check('S4.entry-events-3', st.events === 3, st.events);
 check('S4.entry-hook-once', st.perEntryOuter['mono_array_new_specific'] === 3, st.perEntryOuter);
 let sites = host.__transcript.filter(o => o.t === 'site');
 check('S4.sites-3', sites.length === 3, sites.length);
 check('S4.site-stack-managed', sites.length > 0 && sites[0].stack.some(f => f.startsWith('M:')), sites[0] && sites[0].stack);
+check('S4.entry-bytes-only', st.entryBytes > 0 && st.profilerBytes === 0, [st.entryBytes, st.profilerBytes]);
 
 /* ---------- 场景 5：posctl 自证（精确计数/大小/GC 中置/单调） ---------- */
 host = makeRuntime({});
-agent = loadAgent(host, {});
+agent = loadAgent(host, { sampleEvery: 1 });
 agent.start();
 let p = agent.posctl({ count: 10, size: 100, gcMid: true });
 check('S5.posctl-ok', p.ok === true, p);
 check('S5.created-10', p.created === 10, p.created);
 check('S5.eventsDelta-10', p.eventsDelta === 10, p.eventsDelta);
+check('S5.bytesDelta-1160', p.bytesDelta === 1160, p.bytesDelta);
 check('S5.size-116', p.sizeFromGetSize.length === 1 && p.sizeFromGetSize[0] === 116, p.sizeFromGetSize);
 check('S5.header-16', p.headerBytes === 16, p.headerBytes);
 check('S5.gc-ran', p.gcRan === true && host.__state.gcCollects >= 1, host.__state.gcCollects);
-check('S5.monotonic', p.monotonic === true, p.monotonic);
+check('S5.monotonic-strict', p.monotonicStrict === true, p.monotonicStrict);
+check('S5.sampleDropDelta-0', p.sampleDroppedDelta === 0, p.sampleDroppedDelta);
+check('S5.mid-snapshot', p.midCaptured === true && p.gcResetDetected === false && typeof p.midEvents === 'number'
+  && p.gcUsedSizeMid !== null && p.gcUsedSizeAfter !== null, {midEvents: p.midEvents, gcResetDetected: p.gcResetDetected});
 check('S5.abi-path', p.allocPath === 'mono_array_new(domain,eclass,n)', p.allocPath);
 let probe = agent.probeInstall();
-check('S5.probe', probe.ok === true && probe.callbackFired === true, probe.verdict);
+check('S5.probe-strict', probe.ok === true && probe.callbacksDelta >= 4 && probe.eventsDelta >= 4 && probe.created4 && probe.errors0, probe);
 
 /* ---------- 场景 6：无 mono 模块 → BLOCKED ---------- */
 host = makeRuntime({ noModule: true });
@@ -300,6 +314,54 @@ st = agent.start();
 check('S7.fallback-entries', st.track === 'entries', st.track);
 check('S7.uncovered-verdict', st.status.indexOf('UNCOVERED(profiler-track-unavailable)') === 0, st.status);
 check('S7.missing-listed', st.missing.includes('mono_profiler_install_allocation'), st.missing);
+
+/* ---------- S8 高负载：全量计数精确 + 采样 1/1024（N1） ---------- */
+host = makeRuntime({});
+agent = loadAgent(host, { sampleEvery: 1024, ringCapacity: 50000, sitePerSecond: 1000 });
+agent.start();
+const N = 50000;
+for (let i = 0; i < N; i++) host.__fireProfilerAlloc(64);
+st = agent.status();
+const expectedSamples = Math.floor(N / 1024);
+check('S8.full-events', st.events === N, st.events);
+check('S8.full-bytes', st.profilerBytes === N * 64, st.profilerBytes);
+check('S8.samples', st.sampleEvents === expectedSamples && st.sampleDropped === 0, [st.sampleEvents, st.sampleDropped]);
+
+/* ---------- S9 stop 排空（N5） ---------- */
+host = makeRuntime({});
+agent = loadAgent(host, { sampleEvery: 1, ringCapacity: 5 });
+agent.start();
+for (let i = 0; i < 20; i++) host.__fireProfilerAlloc(64);
+const beforeStop = agent.status();
+const stopped = agent.stop();
+const sentTotal = host.__transcript.filter(o => o.t === 'events').reduce((s, o) => s + o.n, 0);
+check('S9.dropped-before-stop', beforeStop.sampleDropped === 15, beforeStop.sampleDropped);
+check('S9.stop-drained', stopped.ringCount === 0 && sentTotal === 5 && stopped.residualDropped === 0, { sentTotal, residual: stopped.residualDropped });
+check('S9.stop-marker', host.__transcript.some(o => o.t === 'stopped'));
+
+/* ---------- S10 窗标记与窗口快照（N2） ---------- */
+host = makeRuntime({});
+agent = loadAgent(host, { sampleEvery: 1, sitePerSecond: 1000 });
+agent.start();
+host.__tick(1000);
+agent.markWindow('window-start');
+for (let i = 0; i < 7; i++) host.__fireProfilerAlloc(64);
+host.__tick(1000);
+const endSnap = agent.markWindow('window-end');
+const markers = host.__transcript.filter(o => o.t === 'marker').map(o => o.label);
+const snapMarkers = host.__transcript.filter(o => o.t === 'agg' && o.marker).map(o => o.marker);
+check('S10.markers', markers.join(',') === 'window-start,window-end', markers);
+check('S10.snap-shots', snapMarkers.join(',') === 'window-start,window-end', snapMarkers);
+check('S10.window-state', !!endSnap.window && endSnap.window.startTs < endSnap.window.endTs, endSnap.window);
+
+/* ---------- S11 分轨 bytes 不混（N3） ---------- */
+host = makeRuntime({});
+agent = loadAgent(host, { sampleEvery: 1 });
+agent.start();
+host.__trigger('mono_object_new_fast', [host.ptr(0x9400)], host.__makeObject(128, 0x9400), {});
+st = agent.status();
+check('S11.profiler-track-entry-bytes-zero', st.entryBytes === 0 && st.perEntryBytes['mono_object_new_fast'] > 0,
+  { entryBytes: st.entryBytes, perEntryBytes: st.perEntryBytes['mono_object_new_fast'] });
 
 /* ---------- 汇总 ---------- */
 const failed = checks.filter(c => !c.ok);

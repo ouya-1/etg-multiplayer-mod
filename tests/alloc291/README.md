@@ -1,37 +1,37 @@
-# tests/alloc291 — 旧 Mono 托管分配事件采集件（票 #291 / lane 291-b1）
+# tests/alloc291 — #291 旧 Mono 分配事件采集件（R1）
 
-只被 #291 使用，**不参与**既有 C# 测试编译（无 .cs 文件）；新增子目录，未改既有 tests 文件。
+**轨道**：lane 291-b1｜**基线**：`046c7cc`（已由 sisyphus 按合并协议推入 origin/main）｜**schema**：`etgm-alloc291/1`
 
 ## 文件
 
 | 文件 | 作用 |
 |---|---|
-| `agent/alloc291.js` | Frida agent：profiler 分配回调（mono_profiler_install_allocation + set_events(0x80)）为主轨，导出分配入口 hook 为兜底轨；每线程最外层计数；ring 有界缓冲 + 丢弃计数；posctl 受控自证；probeInstall 判词 |
-| `tools/frida-alloc-291.py` | driver：`--selftest`（离线门）/ `--dry-run`（不 attach）/ `--attach-check`（只验 frida API）/ `--attach`（需 PREREG 冻结 + `--confirm-prereg` + sha + pid） |
-| `tools/analyze_alloc_291.py` | 分析器：bytes/s、objects/s、按类/入口聚合、top 栈、未解析份额、dropRate；`--selftest` 用手算期望比对 |
-| `mock-frida.mjs` | 离线 mock（Frida 17 风格 API 替身）：加载/start/hook 注册/记账/ring/类名/栈/posctl/降级/阻断 32 项断言 |
-| `fixtures/synthetic-events.jsonl` | 合成事件流（含 1 行 malformed 负控） |
-| `fixtures/expected-analysis.json` | 手算期望值 |
+| `agent/alloc291.js` | Frida 17 agent（工厂 `createAllocAgent(host,cfg)`；rpc：start/stop/status/flush/aggregate/markWindow/posctl/probeInstall/forceGc/gcUsedSize） |
+| `tools/frida-alloc-291.py` | driver：`--selftest`（13 门）、`--dry-run`、`--attach-check`、`--verify-window-identity`、`--attach`（离线阶段不执行） |
+| `tools/analyze_alloc_291.py` | analyzer：`--events/--out`、`--selftest`；窗内聚合 + 全量/抽样分列 |
+| `mock-frida.mjs` | 离线替身：46 断言（S1–S11），不 attach |
+| `fixtures/` | 合成事件（带 window marker + 窗内 agg 快照）与手算期望 |
+| `README.md` | 本文件 |
 
-## 运行（离线；**不 attach 真进程、不启动游戏**）
+## R1 关键口径
 
-```bash
-node tests/alloc291/mock-frida.mjs tests/alloc291/agent/alloc291.js
-py -3.13 tests/alloc291/tools/analyze_alloc_291.py --selftest
-py -3.13 tests/alloc291/tools/frida-alloc-291.py --selftest     # 写 build/lane-291-b1/offline-gate-<ts>/
-py -3.13 tests/alloc291/tools/frida-alloc-291.py --dry-run
-py -3.13 tests/alloc291/tools/frida-alloc-291.py --attach-check
+1. **容量**：profiler 回调内做全量计数/字节/按 class 指针聚合；明细事件只按 `1/sampleEvery`（默认 1024）抽样入 ring（容量 50000）。ring 满只丢样本。
+2. **drops 唯一定义**：`sampleDropped`（`pushSample()` ring 满分支计数）；`dropRate = sampleDropped / (sampleDropped + sampleEvents)`；不含全量计数。
+3. **窗**：driver `posctl → pre-roll(10s) → markWindow('window-start') → window(60s) → markWindow('window-end') → stop`；analyzer 只按 marker 的 ts 区间聚合，posctl 自证在窗前、结构性剔除。
+4. **分轨账本**：`profilerBytes` 与 `entryBytes` 分开；两轨事件互斥，混轨 ⇒ `INVALID(mixed-track)`。
+5. **停止**：`stop()` 循环排空 ring，残留计入 `residualDropped` 并上报。
+6. **判词**：只使用 OBSERVED/UNCOVERED(原因)/BLOCKED(原因)/INVALID(分类)/ENV/FIXTURE_ERROR；`productPass=false`；mock 结果不充当采集证据。
+
+## 离线命令
+
+```
+node mock-frida.mjs agent/alloc291.js        # 47/47
+py -3.13 tools/analyze_alloc_291.py --selftest   # 11/11
+py -3.13 tools/frida-alloc-291.py --selftest     # 14/14（含 mock/analyzer/收据/身份/判词/G13 attach 冒烟）
 ```
 
-## 真机（排队；由 sisyphus 排期 + 单一执行者）
+## 已知未覆盖
 
-```bash
-py -3.13 tests/alloc291/tools/frida-alloc-291.py --attach --pid <PID> --duration 90 \
-  --posctl-count 200 --posctl-size 1024 --confirm-prereg --prereg-sha256 <PREREG sha256> \
-  --out build/lane-291-b1/native/<runId>
-```
-
-- 前置：`build/lane-291-b1/PREREG-291-b1.md` 冻结（含窗口前 mono.dll 身份/导出集再实测项）；driver 不启动游戏、自带 pid 必需、缺 `--confirm-prereg` 直接拒绝。
-- 执行根不是本 worktree 时：从 `tests/alloc291/` 复制到执行根，**两处 SHA 都要记录**。
-- 产物（`events.jsonl` / `receipt.json` / `analysis.json` / CSV）写 `build/lane-291-b1/`（`build/` 不入 Git）。
-- 判定词只用 OBSERVED / UNCOVERED / BLOCKED / INVALID / ENV；`productPass=false`，诊断数据不得当产品验收。
+- 真机 `mono_profiler_install_allocation` 回调是否真触发：只能 native 窗证（P1），mock 不算证据。
+- Unity 2017.4 内嵌 Mono 2.x profiler ABI 的 `MonoProfiler*` 首参是否可传 NULL：ABI 风险条目见 PLAN/PREREG §2.1。
+- 帧级区间（frame ledger）本轮未接：窗界用 wall clock marker，PREREG 如实标注。
