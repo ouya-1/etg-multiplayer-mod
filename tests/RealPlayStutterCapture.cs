@@ -41,7 +41,8 @@ public sealed partial class RealPlayProbe
     private Vector2 stutterProxyAppliedPoint, stutterProxyLastPoint, stutterOverrideAppliedPoint, stutterPlayerTargetPoint, stutterTargetPoint;
 
     private readonly List<string> stutterDistanceRows = new List<string>();
-    private int stutterDistanceDrops, stutterTraceFrames;
+    private readonly List<string> stutterFramePosRows = new List<string>();
+    private int stutterDistanceDrops, stutterTraceFrames, stutterFramePosDrops;
     private float stutterDistanceMin = float.MaxValue, stutterDistanceMinSeconds;
     private uint stutterDistanceMinWorldId;
     private string stutterTargetSource = "";
@@ -64,7 +65,7 @@ public sealed partial class RealPlayProbe
     {
         public bool armed;
         public string targetSource;
-        public int frames, rows, drops;
+        public int frames, rows, drops, framePosRows, framePosDrops;
         public float minDistance, minDistanceSeconds;
         public uint minWorldId;
     }
@@ -215,13 +216,14 @@ public sealed partial class RealPlayProbe
         float seconds = Time.realtimeSinceStartup;
         stutterTraceFrames++;
         float frameMin = float.MaxValue;
+        Vector2 frameMinPoint = Vector2.zero;
         uint frameMinId = 0;
         foreach (KeyValuePair<Projectile, uint> pair in ids)
         {
             Vector2 point;
             if (!StutterLiveProjectilePoint(pair.Key, out point)) continue;
             float distance = Vector2.Distance(point, target);
-            if (distance < frameMin) { frameMin = distance; frameMinId = pair.Value; }
+            if (distance < frameMin) { frameMin = distance; frameMinId = pair.Value; frameMinPoint = point; }
         }
         if (frameMin < float.MaxValue)
         {
@@ -243,6 +245,18 @@ public sealed partial class RealPlayProbe
         bool inWindow = stutterWindowOpened
             && seconds <= stutterWindowStartSeconds + StutterApproachSeconds;
         if (inWindow) stutterWindowSamples++;
+        // diag#5 frame-position rows: one row per sampled frame, the frame's nearest projectile and the
+        // target centre it was compared with (empty nearest fields use -1/0, minDist=-1 when no bullet is live).
+        string framePosRow;
+        if (frameMin < float.MaxValue)
+            framePosRow = F(seconds) + "\t" + Time.frameCount.ToString(CultureInfo.InvariantCulture) + "\t"
+                + F(target.x) + "\t" + F(target.y) + "\t" + F(frameMinPoint.x) + "\t" + F(frameMinPoint.y) + "\t"
+                + frameMinId.ToString(CultureInfo.InvariantCulture) + "\t" + F(frameMin);
+        else
+            framePosRow = F(seconds) + "\t" + Time.frameCount.ToString(CultureInfo.InvariantCulture) + "\t"
+                + F(target.x) + "\t" + F(target.y) + "\t-1\t-1\t0\t-1";
+        if (stutterFramePosRows.Count >= StutterDistanceRowCap) stutterFramePosDrops++;
+        else stutterFramePosRows.Add(framePosRow);
         Dictionary<Projectile, int> indexes = role == "A" ? StutterShotIndexes() : null;
         foreach (KeyValuePair<Projectile, uint> pair in ids)
         {
@@ -406,7 +420,9 @@ public sealed partial class RealPlayProbe
             drops = stutterDistanceDrops,
             minDistance = StutterRawMinDistance(),
             minDistanceSeconds = stutterDistanceMinSeconds,
-            minWorldId = stutterDistanceMinWorldId
+            minWorldId = stutterDistanceMinWorldId,
+            framePosRows = stutterFramePosRows.Count,
+            framePosDrops = stutterFramePosDrops
         };
         evidence.approachWindow = new StutterApproachWindowEvidence
         {
@@ -440,11 +456,18 @@ public sealed partial class RealPlayProbe
                 rows.WriteLine("time	worldId	index	distToTarget	inApproachWindow");
                 foreach (string row in stutterDistanceRows) rows.WriteLine(row);
             }
+            using (StreamWriter positions = new StreamWriter(Path.Combine(output, "frame-pos.tsv")))
+            {
+                positions.WriteLine("time\tframe\ttargetX\ttargetY\tnearestX\tnearestY\tnearestWorldId\tminDist");
+                foreach (string row in stutterFramePosRows) positions.WriteLine(row);
+            }
         }
         Log("STUTTER-CAPTURE role=" + role + " aimStatus=" + stutterAimStatus + " aimSource=" + evidence.aimSource
             + " traceRows=" + stutterDistanceRows.Count + " traceDrops=" + stutterDistanceDrops
             + " minDist=" + (stutterDistanceMin == float.MaxValue ? "<none>" : F(stutterDistanceMin))
             + " approach=" + evidence.approachWindow.status + " approachStart=" + F(evidence.approachWindow.startSeconds)
-            + " approachEnd=" + F(evidence.approachWindow.endSeconds) + " instrumented=true");
+            + " approachEnd=" + F(evidence.approachWindow.endSeconds)
+            + " framePosRows=" + stutterFramePosRows.Count + " framePosDrops=" + stutterFramePosDrops
+            + " instrumented=true");
     }
 }
