@@ -1700,6 +1700,13 @@ function Invoke-G6 {
     }
     $commitFrameById = @{}
     foreach ($row in $B.BirthParsed.Rows) { if ($row.Stage -eq 'commit') { if (-not $commitFrameById.ContainsKey($row.Id)) { $commitFrameById[$row.Id] = [int]$row.Frame } } }
+    # #248d：每个 held id 的 commit 行数（dup 判据用计数，不用 commitFrame>releaseFrame）。
+    $commitCountById = @{}
+    foreach ($row in $B.BirthParsed.Rows) {
+        if ($row.Stage -ne 'commit') { continue }
+        if ($commitCountById.ContainsKey($row.Id)) { $commitCountById[$row.Id] = [int]$commitCountById[$row.Id] + 1 }
+        else { $commitCountById[$row.Id] = 1 }
+    }
     $receiveGroupById = @{}
     $receiveFrameById = @{}
     foreach ($row in $B.BirthParsed.Rows) {
@@ -1810,7 +1817,7 @@ function Invoke-G6 {
             foreach ($idValue in $heldIds) {
                 if ($receiveFrameById.ContainsKey($idValue) -and $receiveFrameById[$idValue] -gt $entry.ReleaseFrame) { $replayViolations++ }
                 # C7：catch-up commit 可以晚于 350ms 释放帧；复活只对 dup 用 commit 判（w4 用 receive + lateCreates）。
-                if ($variant -eq 'dup-member' -and $commitFrameById.ContainsKey($idValue) -and $commitFrameById[$idValue] -gt $entry.ReleaseFrame) { $replayViolations++ }
+                if ($variant -eq 'dup-member' -and $commitCountById.ContainsKey($idValue) -and $commitCountById[$idValue] -gt 1) { $replayViolations++ }
             }
         }
         # momus 6：拒旧按"releaseFrame 后无新 receive/commit 的 held id 数"计（预期=held 数，真跑 ≈23），不是布尔。
@@ -1818,7 +1825,14 @@ function Invoke-G6 {
         if ($entry.Delivered -eq 1 -and $heldIds.Count -gt 0) {
             foreach ($idValue in $heldIds) {
                 $lateRecv = $receiveFrameById.ContainsKey($idValue) -and $receiveFrameById[$idValue] -gt $entry.ReleaseFrame
-                $lateCommit = $commitFrameById.ContainsKey($idValue) -and $commitFrameById[$idValue] -gt $entry.ReleaseFrame
+                # #248d：dup 的"迟到 commit"按 commit 行数>1 判（同帧释放时 commitFrame 不晚于 releaseFrame，
+                # 旧判据把重放 commit 当"未迟到"⇒ productRejected 永远 < held 数，误报 dup-replay-revival）。
+                # w4/其它变体保持 commitFrame>releaseFrame 的原判据。
+                $lateCommit = if ($variant -eq 'dup-member') {
+                    $commitCountById.ContainsKey($idValue) -and $commitCountById[$idValue] -gt 1
+                } else {
+                    $commitFrameById.ContainsKey($idValue) -and $commitFrameById[$idValue] -gt $entry.ReleaseFrame
+                }
                 if (-not $lateRecv -and -not $lateCommit) { $productRejected++ }
             }
         }
