@@ -133,10 +133,162 @@ namespace EtgMultiplayer
         private readonly long[] tickSectionMaxTicks = new long[TickSlotCount];
         private readonly long[] tickSectionHistogram = new long[TickSlotCount * TickSectionBuckets];
         // 明细行的累计行数上限：400 行 ≈ 11 个窗口 × 36 行。用完即只留汇总行。
+        // 常量名与值保留：离线用例直接引用它并断言 `budget / (TickSlotCount + 1) == 11`；
+        // `ETGM_TICK_DETAIL_LINES` 只决定运行时用哪个上限，不设时逐位等于本常量（#272m / C1）。
         private const int TickSectionDetailLineBudget = 400;
+        private static readonly int tickSectionDetailLineBudget = ResolveTickDetailLineBudget();
+        private static int ResolveTickDetailLineBudget()
+        {
+            string raw = Environment.GetEnvironmentVariable("ETGM_TICK_DETAIL_LINES");
+            int lines;
+            if (!string.IsNullOrEmpty(raw) && int.TryParse(raw, out lines) && lines >= 0 && lines <= 4000)
+                return lines;
+            return TickSectionDetailLineBudget;
+        }
         private long tickSectionDetailLines;
         // 出窗口时的行缓冲（复用，避免每行一个 StringBuilder；`ToString()` 每行一次不可避免）。
         private readonly StringBuilder tickSectionLine = new StringBuilder(256);
+
+        // ---- world 段（#272m / C2-c；默认关：ETGM_TICK_WORLD=1 才启用） --------------------
+        // 既有 session|tail 的 35 个 slot、名字表、明细预算与 `worst=` 语义**全部不动**：这里是
+        // 一套平行结构，输出独立的 `TICKSW …` 行。env 未设 ⇒ 不读时钟、不记账、不出行。
+        // 只覆盖 `ProfileMark("rooms")` -> `ProfileMark("world")` 之间的 tick。`TickNetworkRooms` /
+        // `TickRoomVisibilityDiagnostic` 落在上一段 `rooms` 相位，**不在此段**（否则 residualW 偏小）。
+        // 常量名以 `WorldTickSlot` 开头，名字表用 `worldSlotNames`：两者都不含 `TickSlot`/
+        // `tickSectionNames` 字样，避免被 `tests/test_tick_sections.ps1` 的形状检查误命中。
+        private static readonly bool worldTickSectionEnabled =
+            Environment.GetEnvironmentVariable("ETGM_TICK_WORLD") == "1";
+        private const int WorldTickSlotBossAssemblies = 0;
+        private const int WorldTickSlotRoomPresentation = 1;
+        private const int WorldTickSlotEnvironment = 2;
+        private const int WorldTickSlotShrines = 3;
+        private const int WorldTickSlotHeartStorage = 4;
+        private const int WorldTickSlotMineCart = 5;
+        private const int WorldTickSlotDoorLock = 6;
+        private const int WorldTickSlotChestCarry = 7;
+        private const int WorldTickSlotMapTeleport = 8;
+        private const int WorldTickSlotDeferredBlanks = 9;
+        private const int WorldTickSlotActiveItemRequests = 10;
+        private const int WorldTickSlotActiveItemShield = 11;
+        private const int WorldTickSlotDamageCredit = 12;
+        private const int WorldTickSlotPrune = 13;
+        private const int WorldTickSlotSummonedEntities = 14;
+        private const int WorldTickSlotFlushSlowHandler = 15;
+        private const int WorldTickSlotBlankRelay = 16;
+        private const int WorldTickSlotSpectrePhase = 17;
+        private const int WorldTickSlotCount = 18;
+        private const int WorldTickSectionBuckets = 96;
+        private const double WorldTickSectionBucketMs = 0.25;
+        private const int WorldTickDetailLineBudget = 400;   // 19 行/窗 ⇒ 21 窗；独立于既有预算
+        private readonly long[] worldTickSamples = new long[WorldTickSlotCount];
+        private readonly long[] worldTickTicks = new long[WorldTickSlotCount];
+        private readonly long[] worldTickMaxTicks = new long[WorldTickSlotCount];
+        private readonly long[] worldTickHistogram = new long[WorldTickSlotCount * WorldTickSectionBuckets];
+        private long worldTickDetailLines;
+        private readonly StringBuilder worldTickLine = new StringBuilder(256);
+        private static readonly string[] worldSlotNames = new string[]
+        {
+            "world:TickBossAssemblies", "world:TickRoomPresentation", "world:TickEnvironment",
+            "world:TickShrines", "world:TickHeartStorage", "world:TickMineCart",
+            "world:TickDoorLock", "world:TickChestCarry", "world:TickMapTeleport",
+            "world:TickDeferredBlanks", "world:TickActiveItemRequests", "world:TickActiveItemShieldBlock",
+            "world:TickDamageCreditLedger", "world:Prune", "world:TickSummonedEntities",
+            "world:FlushSlowHandlerSamples", "world:TickBlankRelay", "world:TickSpectrePhase"
+        };
+
+        // 关闭时连时钟都不读：env 与 `profileEnabled` 的判断在读取之前（同一表达式短路）。
+        private long WorldTickSectionBegin()
+        {
+            return worldTickSectionEnabled && profileEnabled ? profileClock.ElapsedTicks : 0L;
+        }
+
+        private void WorldTickSectionEnd(int slot, long startTicks)
+        {
+            if (!worldTickSectionEnabled || !profileEnabled) return;
+            long now = profileClock.ElapsedTicks;
+            if (slot < 0 || slot >= WorldTickSlotCount) return;
+            long delta = now - startTicks;
+            if (delta < 0L) delta = 0L;
+            worldTickSamples[slot]++;
+            worldTickTicks[slot] += delta;
+            if (delta > worldTickMaxTicks[slot]) worldTickMaxTicks[slot] = delta;
+            int bucket = (int)(TickSectionMs(delta) / WorldTickSectionBucketMs);
+            if (bucket < 0) bucket = 0;
+            if (bucket >= WorldTickSectionBuckets) bucket = WorldTickSectionBuckets - 1;
+            worldTickHistogram[slot * WorldTickSectionBuckets + bucket]++;
+        }
+
+        private double WorldTickQuantile(int slot, double quantile)
+        {
+            long total = worldTickSamples[slot];
+            if (total <= 0L) return 0.0;
+            long target = (long)Math.Ceiling(total * quantile);
+            long seen = 0L;
+            int offset = slot * WorldTickSectionBuckets;
+            for (int i = 0; i < WorldTickSectionBuckets; i++)
+            {
+                seen += worldTickHistogram[offset + i];
+                if (seen >= target) return i * WorldTickSectionBucketMs;
+            }
+            return (WorldTickSectionBuckets - 1) * WorldTickSectionBucketMs;
+        }
+
+        // env 关：首行返回（不出行、不记账、不动预算）；env 开：每窗 1 行汇总 + 至多 18 行明细。
+        // share 分母 = worldTicks（不并入既有 allTicks，避免改变既有 share 口径）。
+        private void ReportWorldTickSection(double window)
+        {
+            if (!worldTickSectionEnabled || !profileEnabled) return;
+            long worldTicks = 0L;
+            long active = 0L;
+            int worst = -1;
+            for (int i = 0; i < WorldTickSlotCount; i++)
+            {
+                long ticks = worldTickTicks[i];
+                worldTicks += ticks;
+                if (worldTickSamples[i] > 0L) active++;
+                if (worst < 0 || ticks > worldTickTicks[worst]) worst = i;
+            }
+            double worldTickMs = TickSectionMs(worldTicks);
+            double worldPhaseMs = TickSectionPhaseMs("world");
+            bool detail = worldTickDetailLines + (WorldTickSlotCount + 1) <= WorldTickDetailLineBudget;
+            worldTickLine.Length = 0;
+            worldTickLine.Append("TICKSW window=")
+                .Append(window.ToString("0.0", CultureInfo.InvariantCulture)).Append('s')
+                .Append(" role=").Append(IsClient ? "client" : "host")
+                .Append(" frames=").Append(profileFrames)
+                .Append(" detail=").Append(detail ? "on" : "off")
+                .Append(" worldTick=").Append(worldTickMs.ToString("0.0", CultureInfo.InvariantCulture))
+                .Append("ms worldPhase=").Append(worldPhaseMs.ToString("0.0", CultureInfo.InvariantCulture))
+                .Append("ms residualW=").Append((worldPhaseMs - worldTickMs).ToString("0.0", CultureInfo.InvariantCulture))
+                .Append("ms active=").Append(active).Append('/').Append(WorldTickSlotCount);
+            if (worst >= 0 && worldTickSamples[worst] > 0L)
+                worldTickLine.Append(" worstW=").Append(worldSlotNames[worst])
+                    .Append(" avg=").Append((TickSectionMs(worldTickTicks[worst])
+                        / worldTickSamples[worst]).ToString("0.000", CultureInfo.InvariantCulture))
+                    .Append("ms share=").Append((worldTicks > 0L
+                        ? worldTickTicks[worst] * 100.0 / worldTicks : 0.0)
+                        .ToString("0.0", CultureInfo.InvariantCulture)).Append('%');
+            LogBoth(worldTickLine.ToString());
+            if (!detail) return;
+            worldTickDetailLines += WorldTickSlotCount + 1;
+            for (int i = 0; i < WorldTickSlotCount; i++)
+            {
+                long samples = worldTickSamples[i];
+                double avgMs = samples > 0L ? TickSectionMs(worldTickTicks[i]) / samples : 0.0;
+                double share = worldTicks > 0L ? worldTickTicks[i] * 100.0 / worldTicks : 0.0;
+                worldTickLine.Length = 0;
+                worldTickLine.Append("TICKSW  ").Append(worldSlotNames[i])
+                    .Append(" n=").Append(samples)
+                    .Append(" p50=").Append(WorldTickQuantile(i, 0.5).ToString("0.00", CultureInfo.InvariantCulture))
+                    .Append("ms p95=").Append(WorldTickQuantile(i, 0.95).ToString("0.00", CultureInfo.InvariantCulture))
+                    .Append("ms max=").Append(TickSectionMs(worldTickMaxTicks[i])
+                        .ToString("0.00", CultureInfo.InvariantCulture))
+                    .Append("ms avg=").Append(avgMs.ToString("0.000", CultureInfo.InvariantCulture))
+                    .Append("ms share=").Append(share.ToString("0.0", CultureInfo.InvariantCulture))
+                    .Append('%');
+                LogBoth(worldTickLine.ToString());
+            }
+        }
 
         // ---- 记录 -----------------------------------------------------------
         // 调用形态（每个 tick 三件事，顺序即代码顺序，纯观测）：
@@ -213,7 +365,7 @@ namespace EtgMultiplayer
             double tailMs = TickSectionMs(tailTicks);
             double sessionPhaseMs = TickSectionPhaseMs("session");
             double tailPhaseMs = TickSectionPhaseMs("tail");
-            bool detail = tickSectionDetailLines + (TickSlotCount + 1) <= TickSectionDetailLineBudget;
+            bool detail = tickSectionDetailLines + (TickSlotCount + 1) <= tickSectionDetailLineBudget;
             tickSectionLine.Length = 0;
             tickSectionLine.Append("TICKS window=")
                 .Append(window.ToString("0.0", CultureInfo.InvariantCulture)).Append('s')
@@ -274,6 +426,15 @@ namespace EtgMultiplayer
                 tickSectionMaxTicks[i] = 0L;
             }
             Array.Clear(tickSectionHistogram, 0, tickSectionHistogram.Length);
+            if (!worldTickSectionEnabled) return;
+            for (int i = 0; i < WorldTickSlotCount; i++)
+            {
+                worldTickSamples[i] = 0L;
+                worldTickTicks[i] = 0L;
+                worldTickMaxTicks[i] = 0L;
+            }
+            Array.Clear(worldTickHistogram, 0, worldTickHistogram.Length);
+            worldTickDetailLines = 0L;
         }
     }
 }

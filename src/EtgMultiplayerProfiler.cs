@@ -1239,6 +1239,10 @@ namespace EtgMultiplayer
             // 10s 窗口边界，但不受上面 `profileFrameMaxMs > 22.0` 的打印门控 ——
             // 主机侧 0.2/0.1ms 的窗口通常没有 >22ms 的帧，需要它照样出 TICKS 行，
             // 才能和客机逐行 diff。调用点在 `Reset()` 之前，读的正是本窗口的累计值。
+            // world 段（#272m / C2-c，`ETGM_TICK_WORLD=1` 才启用）先出独立的 `TICKSW` 行族，
+            // 再由既有 `TICKS` 行与 `Reset()` 收尾：插在 `ReportTickSections` **之前**是为了
+            // 保持 `ReportTickSections(window);` 与 `Reset();` 的相邻关系（离线接线检查断言）。
+            ReportWorldTickSection(window);
             ReportTickSections(window);
             Reset();
         }

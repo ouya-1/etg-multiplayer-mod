@@ -65,6 +65,12 @@ namespace EtgMultiplayer
         private const float RoomPresentationQuietLogInterval = 10f;
         private const float RoomPresentationRescanInterval = 10f;
 
+        // #272m / C3 第一步：房间/遮蔽诊断默认关（本文件此前没有 env 开关）。
+        // 默认下不扫描、不打周期性 `[room-pres]`/`[occ-diag]` 行；`ETGM_ROOM_DIAG=1` 恢复现状逐行。
+        // 功能性写入（如 `ReassertRoomWaterPresentation`）**不在此开关内**，行为不变。
+        private static readonly bool roomDiagEnabled =
+            Environment.GetEnvironmentVariable("ETGM_ROOM_DIAG") == "1";
+
         private static readonly Type NativeWaterHelperType = ResolveNativeWaterHelperType();
         private static readonly MethodInfo NativeWaterToggle = ResolveNativeWaterToggle();
         private static readonly FieldInfo NativeWaterCachedField = ResolveNativeWaterField("m_cachedReflectionsEnabled");
@@ -203,8 +209,11 @@ namespace EtgMultiplayer
             bool reflections = GameManager.Options.RealtimeReflections;
             bool applied = entry != null && entry.helper != null
                 ? ReassertRoomWaterPresentation(entry, reflections) : false;
-            LogRoomPresentation(room, bossRoom, reflections, entry, applied);
-            TickOcclusionDiagnostic(room);
+            if (roomDiagEnabled)
+            {
+                LogRoomPresentation(room, bossRoom, reflections, entry, applied);
+                TickOcclusionDiagnostic(room);
+            }
         }
 
         // ETGM-DEBUG-BLACK：每 2 s 全量扫描本端 Dungeon.data，只记录、不写回。

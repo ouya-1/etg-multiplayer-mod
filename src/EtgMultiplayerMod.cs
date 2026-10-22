@@ -1530,6 +1530,7 @@ namespace EtgMultiplayer
             // 每个 tick 两次 Stopwatch 读（≈20–50ns/次）、零分配；tick 顺序、节流、提前返回、
             // 协议，以及下方 `ProfileMark("session")` / `ProfileMark("tail")` 的**聚合值**全部不变。
             long tickMark;
+            long worldTickMark;
             // 规格 B：原生"保存并退出"的检测与停发（必须排在 `TickSend` 之前），以及它的延迟清理。
             tickMark = TickSectionBegin(); TickNativeSessionExit(); TickSectionEnd(TickSlotNativeSessionExit, tickMark);
             tickMark = TickSectionBegin(); TickNativeSessionExitTeardown(); TickSectionEnd(TickSlotNativeSessionExitTeardown, tickMark);
@@ -1656,48 +1657,50 @@ namespace EtgMultiplayer
             // Issue #21 取证：房间处理 gate/脚点/visibility/遮挡四轴的有界只读汇总（默认关）。
             TickRoomVisibilityDiagnostic();
             ProfileMark("rooms");
-            TickBossAssemblies(dt);
+            worldTickMark = WorldTickSectionBegin(); TickBossAssemblies(dt); WorldTickSectionEnd(WorldTickSlotBossAssemblies, worldTickMark);
             // 用户 2026-09-20「为什么四个冰面不一样」：Gorgun(Meduzi) 房地面水层
             // （caustics + 倒影四边形）的**本机选项复述**与四端一致性诊断。只对本端当前
             // boss 房生效，选项已生效且四边形还在时一个字节都不写。见
             // `src/EtgMultiplayerRoomPresentation.cs`（含逐端读数与判据）。
-            TickRoomPresentation(dt);
+            worldTickMark = WorldTickSectionBegin(); TickRoomPresentation(dt); WorldTickSectionEnd(WorldTickSlotRoomPresentation, worldTickMark);
             workGovernor.Enter(FrameWorkGovernor.PhaseIndex, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
-            TickEnvironment(dt);
+            worldTickMark = WorldTickSectionBegin(); TickEnvironment(dt); WorldTickSectionEnd(WorldTickSlotEnvironment, worldTickMark);
             // P5-7/P5-8：神龛的每帧推进（主机裁决队列/超时重发；客户端重试与镜像收敛）。
-            TickShrines(dt);
+            worldTickMark = WorldTickSectionBegin(); TickShrines(dt); WorldTickSectionEnd(WorldTickSlotShrines, worldTickMark);
             // P5-11：生命分配器的每帧推进（主机权威表 + 客户端镜像与拒绝回滚）。
-            TickHeartStorage(dt);
+            worldTickMark = WorldTickSectionBegin(); TickHeartStorage(dt); WorldTickSectionEnd(WorldTickSlotHeartStorage, worldTickMark);
             // D27：矿车契约（乘员表/驾驶权/乘员钉住）与 `TickEnvironment` 同一个 PhaseIndex 槽，
             // 不新开 Update。它自己的每帧工作量是常数级的（字典查询 + 每辆有人的车一次位姿写入）。
-            TickMineCart(dt);
+            worldTickMark = WorldTickSectionBegin(); TickMineCart(dt); WorldTickSectionEnd(WorldTickSlotMineCart, worldTickMark);
             // 门锁（本批判定④）：主机侧请求队列按帧排空 + 权威广播；客户端侧重发与兜底。
-            TickDoorLock(dt);
+            worldTickMark = WorldTickSectionBegin(); TickDoorLock(dt); WorldTickSectionEnd(WorldTickSlotDoorLock, worldTickMark);
             // P5-19：宝箱传送的登记重发与主机侧换层生成计划（与门锁同一 PhaseIndex 槽）。
-            TickChestCarry(dt);
+            worldTickMark = WorldTickSectionBegin(); TickChestCarry(dt); WorldTickSectionEnd(WorldTickSlotChestCarry, worldTickMark);
             // P5-19①（Revision 65）：地图点选传送的在途请求重发与超时放弃。
-            TickMapTeleport(dt);
+            worldTickMark = WorldTickSectionBegin(); TickMapTeleport(dt); WorldTickSectionEnd(WorldTickSlotMapTeleport, worldTickMark);
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             workGovernor.Enter(FrameWorkGovernor.PhaseBusiness, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
-            TickDeferredBlanks();
+            worldTickMark = WorldTickSectionBegin(); TickDeferredBlanks(); WorldTickSectionEnd(WorldTickSlotDeferredBlanks, worldTickMark);
             // R9.2: a suppressed strike whose answer never came is retransmitted here, in the tick,
             // never from inside the item's own use call.
-            TickActiveItemRequests(dt);
+            worldTickMark = WorldTickSectionBegin(); TickActiveItemRequests(dt); WorldTickSectionEnd(WorldTickSlotActiveItemRequests, worldTickMark);
             // R9.5: the authoritative half of the shield profile - the host's own projectiles stop at a
             // shielded body while that window is open.
-            TickActiveItemShieldBlock();
-            TickDamageCreditLedger();
+            worldTickMark = WorldTickSectionBegin(); TickActiveItemShieldBlock(); WorldTickSectionEnd(WorldTickSlotActiveItemShield, worldTickMark);
+            worldTickMark = WorldTickSectionBegin(); TickDamageCreditLedger(); WorldTickSectionEnd(WorldTickSlotDamageCredit, worldTickMark);
+            worldTickMark = WorldTickSectionBegin();
             PruneDeathDescriptors();
             PruneErasedActors();
+            WorldTickSectionEnd(WorldTickSlotPrune, worldTickMark);
             // R9.8: the summon/spawn-object profile's own bookkeeping - which entities this session
             // created for which slot are still really there, and which ended (their own controller
             // destroys them: the turret's timed undeploy, its room-clear hook, or a floor change).
-            TickSummonedEntities();
+            worldTickMark = WorldTickSectionBegin(); TickSummonedEntities(); WorldTickSectionEnd(WorldTickSlotSummonedEntities, worldTickMark);
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
-            FlushSlowHandlerSamples();
+            worldTickMark = WorldTickSectionBegin(); FlushSlowHandlerSamples(); WorldTickSectionEnd(WorldTickSlotFlushSlowHandler, worldTickMark);
             workGovernor.Enter(FrameWorkGovernor.PhaseOther, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
-            TickBlankRelay();
-            TickSpectrePhase(dt);
+            worldTickMark = WorldTickSectionBegin(); TickBlankRelay(); WorldTickSectionEnd(WorldTickSlotBlankRelay, worldTickMark);
+            worldTickMark = WorldTickSectionBegin(); TickSpectrePhase(dt); WorldTickSectionEnd(WorldTickSlotSpectrePhase, worldTickMark);
             ProfileMark("world");
             tickMark = TickSectionBegin(); TickPlayerName(dt); TickSectionEnd(TickSlotPlayerName, tickMark);
             tickMark = TickSectionBegin(); TickPauseMenuLabel(); TickSectionEnd(TickSlotPauseMenuLabel, tickMark);
