@@ -78,6 +78,11 @@ $receipt = [ordered]@{
     gameLaunched = $false; nativeAcceptance = 'REVIEW_REQUIRED'
     # #245: null on every PASS path; filled from the native logs before any failure throw below.
     failureEvidence = $null
+    # #245 lane-b1 (additive): five-floor repro readouts, filled by Update-FiveFloorReproReceipt from
+    # tests/FiveFloorReproEvidence.ps1 on the PASS path and on every failure path. PASS/FAIL, argv,
+    # the timeout formula and cameraView are untouched; failureEvidence keeps its own shape.
+    runSeed = $null; floor4Seed = $null; floor4Rooms = $null; floor4Fingerprint = $null
+    floor4Route = @(); warpEvents = @(); reproPrecondition = $null; failureSignature = $null
     # #245: room-wide camera per the 2026-10-22 22:39 global directive; the wrapper decides, and the
     # probe only echoes cameraView into result.json (zoom/viewport are not recorded -> UNCOVERED).
     cameraView = 'room'
@@ -90,6 +95,8 @@ $null = New-Item -ItemType Directory -Path $Out
 . (Join-Path $PSScriptRoot 'ProbeAuthorizedLive.ps1')
 # #245: pure, never-throwing aggregator shared with the offline harness.
 . (Join-Path $PSScriptRoot 'FloorProgressionFailureEvidence.ps1')
+# #245 lane-b1: pure, read-only five-floor repro reader (R2 precondition + R3 verdict); additive.
+. (Join-Path $PSScriptRoot 'FiveFloorReproEvidence.ps1')
 $formal = Join-Path $env:USERPROFILE 'AppData\LocalLow\Dodge Roll\Enter the Gungeon'
 $backup = Join-Path $Out 'formal-save-backup'
 $null = New-Item -ItemType Directory -Path $backup
@@ -213,6 +220,26 @@ function Get-FloorDepartureRows([string]$Runtime, [string]$Role) {
     }
     return @($rows)
 }
+# #245 lane-b1 additive: refresh the eight repro readouts from the helper. The helper is read-only
+# and returns a value on every path, so a helper fault can never change the wrapper's own decision or
+# replace its original error text; only a helper fault adds the fiveFloorReproError key.
+function Update-FiveFloorReproReceipt {
+    try {
+        $childExit = 0
+        if ($receipt.Contains('childExit')) { $childExit = [int]$receipt.childExit }
+        $evidence = Get-FiveFloorReproEvidence -NativeRun $receipt.nativeRun -Out $Out -ChildExit $childExit -RunnerLogPath (Join-Path $Out 'runner.log')
+        $receipt.runSeed = $evidence.runSeed
+        $receipt.floor4Seed = $evidence.floor4Seed
+        $receipt.floor4Rooms = $evidence.floor4Rooms
+        $receipt.floor4Fingerprint = $evidence.floor4Fingerprint
+        $receipt.floor4Route = @($evidence.floor4Route)
+        $receipt.warpEvents = @($evidence.warpEvents)
+        $receipt.reproPrecondition = $evidence.reproPrecondition
+        $receipt.failureSignature = $evidence.failureSignature
+    } catch {
+        $receipt.fiveFloorReproError = $_.Exception.Message
+    }
+}
 $pwsh = (Get-Process -Id $PID).Path
 if ([string]::IsNullOrWhiteSpace($pwsh) -or -not (Test-Path -LiteralPath $pwsh)) {
     $pwsh = (Get-Command pwsh -ErrorAction Stop).Source
@@ -233,6 +260,7 @@ try {
     $receipt.childExit = $LASTEXITCODE
     if ($LASTEXITCODE -ne 0) {
         $receipt.failureEvidence = Get-FloorProgressionFailureEvidence -NativeRun $receipt.nativeRun -Out $Out -ChildExit ([int]$LASTEXITCODE) -RunnerLogPath (Join-Path $Out 'runner.log')
+        Update-FiveFloorReproReceipt
         throw "Native runner exited $LASTEXITCODE; inspect runner.log. failureEvidence $(Format-FloorProgressionFailureEvidenceSummary -Evidence $receipt.failureEvidence)"
     }
     $native = Get-Content -LiteralPath (Join-Path $receipt.nativeRun 'result.json') -Raw | ConvertFrom-Json
@@ -240,6 +268,7 @@ try {
     if ($native.status -ne 'PASS' -or $native.floorProgression -ne $true -or
         $native.progressionFloors -ne $Floors -or $native.progressionSeconds -ne $Seconds) {
         $receipt.failureEvidence = Get-FloorProgressionFailureEvidence -NativeRun $receipt.nativeRun -Out $Out -ChildExit ([int]$receipt.childExit) -RunnerLogPath (Join-Path $Out 'runner.log')
+        Update-FiveFloorReproReceipt
         throw "Native runner did not publish the requested floor-progression result: status=$($native.status) failure=$($native.failure) failureEvidence $(Format-FloorProgressionFailureEvidenceSummary -Evidence $receipt.failureEvidence)"
     }
     $receipt.gameLaunched = ([int]$native.launched -eq 2)
@@ -248,6 +277,7 @@ try {
     $notPass = @($a,$b | Where-Object { $_.status -ne 'PASS' })
     if ($notPass.Count) {
         $receipt.failureEvidence = Get-FloorProgressionFailureEvidence -NativeRun $receipt.nativeRun -Out $Out -ChildExit ([int]$receipt.childExit) -RunnerLogPath (Join-Path $Out 'runner.log')
+        Update-FiveFloorReproReceipt
         $details = @($notPass | ForEach-Object {
             "role=$($_.role) floor=$($_.failedFloor) failure=$($_.failure)" }) -join ' | '
         throw "Floor progression receipts are not a complete PASS: $details failureEvidence $(Format-FloorProgressionFailureEvidenceSummary -Evidence $receipt.failureEvidence)"
@@ -343,6 +373,8 @@ try {
         B = (Get-NetEmulationReceipt (Join-Path $receipt.nativeRun 'B'))
     }
     $receipt.peerSummaries = @($a,$b)
+    # #245 lane-b1 additive: PASS-path readouts; the helper never throws, so the PASS decision below is unchanged.
+    Update-FiveFloorReproReceipt
     $receipt.status = 'NATIVE_OBSERVED_REVIEW_REQUIRED'
 }
 catch {
@@ -350,6 +382,7 @@ catch {
     $receipt.error = $_.Exception.ToString()
     if (-not $receipt.Contains('childExit')) { $receipt.childExit = 0 }
     $receipt.failureEvidence = Get-FloorProgressionFailureEvidence -NativeRun $receipt.nativeRun -Out $Out -ChildExit ([int]$receipt.childExit) -RunnerLogPath (Join-Path $Out 'runner.log') -ErrorText $_.Exception.Message
+    Update-FiveFloorReproReceipt
     throw
 }
 finally {
