@@ -76,10 +76,20 @@ $receipt = [ordered]@{
     nativeRun = (Join-Path $Out 'native')
     runnerTimeoutSeconds = $runnerTimeout; runnerTimeoutClamped = $timeoutClamped
     gameLaunched = $false; nativeAcceptance = 'REVIEW_REQUIRED'
+    # #245: null on every PASS path; filled from the native logs before any failure throw below.
+    failureEvidence = $null
+    # #245: room-wide camera per the 2026-10-22 22:39 global directive; the wrapper decides, and the
+    # probe only echoes cameraView into result.json (zoom/viewport are not recorded -> UNCOVERED).
+    cameraView = 'room'
+    cameraViewSource = 'wrapper'
+    cameraViewNote = 'room-wide per sisyphus 2026-10-22 22:39 global directive; zoom/viewport not recorded by probe (UNCOVERED)'
+    nativeCameraView = $null
 }
 $null = New-Item -ItemType Directory -Path $Out
 . (Join-Path $PSScriptRoot 'ProbeRunRules.ps1')
 . (Join-Path $PSScriptRoot 'ProbeAuthorizedLive.ps1')
+# #245: pure, never-throwing aggregator shared with the offline harness.
+. (Join-Path $PSScriptRoot 'FloorProgressionFailureEvidence.ps1')
 $formal = Join-Path $env:USERPROFILE 'AppData\LocalLow\Dodge Roll\Enter the Gungeon'
 $backup = Join-Path $Out 'formal-save-backup'
 $null = New-Item -ItemType Directory -Path $backup
@@ -213,7 +223,7 @@ try {
         '-FloorProgression','-ProgressionFloors',$Floors,'-ProgressionSeconds',$Seconds,
         '-FoyerDwell',$FoyerDwell,
         '-OutputDirectory',$receipt.nativeRun,'-RoleCount',2,'-DifferentCharacters',
-        '-ClockSource','product','-CameraView','native','-GraphicsBackend','native',
+        '-ClockSource','product','-CameraView','room','-GraphicsBackend','native',
         '-GraphicsThreading','default','-ScreenshotCapture','unity',
         '-TimeoutSeconds',$runnerTimeout,'-TeammateCapture',$TeammateCapture)
     # #269b E1: one additive line. With the default Full this is a no-op, so the argv above is
@@ -221,20 +231,26 @@ try {
     if ($ProbeProfile -ne 'Full') { $arguments += @('-ProbeProfile',$ProbeProfile) }
     & $pwsh @arguments 2>&1 | Tee-Object -FilePath (Join-Path $Out 'runner.log')
     $receipt.childExit = $LASTEXITCODE
-    if ($LASTEXITCODE -ne 0) { throw "Native runner exited $LASTEXITCODE; inspect runner.log." }
+    if ($LASTEXITCODE -ne 0) {
+        $receipt.failureEvidence = Get-FloorProgressionFailureEvidence -NativeRun $receipt.nativeRun -Out $Out -ChildExit ([int]$LASTEXITCODE) -RunnerLogPath (Join-Path $Out 'runner.log')
+        throw "Native runner exited $LASTEXITCODE; inspect runner.log. failureEvidence $(Format-FloorProgressionFailureEvidenceSummary -Evidence $receipt.failureEvidence)"
+    }
     $native = Get-Content -LiteralPath (Join-Path $receipt.nativeRun 'result.json') -Raw | ConvertFrom-Json
+    $receipt.nativeCameraView = $native.cameraView
     if ($native.status -ne 'PASS' -or $native.floorProgression -ne $true -or
         $native.progressionFloors -ne $Floors -or $native.progressionSeconds -ne $Seconds) {
-        throw "Native runner did not publish the requested floor-progression result: status=$($native.status) failure=$($native.failure)"
+        $receipt.failureEvidence = Get-FloorProgressionFailureEvidence -NativeRun $receipt.nativeRun -Out $Out -ChildExit ([int]$receipt.childExit) -RunnerLogPath (Join-Path $Out 'runner.log')
+        throw "Native runner did not publish the requested floor-progression result: status=$($native.status) failure=$($native.failure) failureEvidence $(Format-FloorProgressionFailureEvidenceSummary -Evidence $receipt.failureEvidence)"
     }
     $receipt.gameLaunched = ([int]$native.launched -eq 2)
     $a = Get-Content -LiteralPath (Join-Path $receipt.nativeRun 'A/floor-progression.json') -Raw | ConvertFrom-Json
     $b = Get-Content -LiteralPath (Join-Path $receipt.nativeRun 'B/floor-progression.json') -Raw | ConvertFrom-Json
     $notPass = @($a,$b | Where-Object { $_.status -ne 'PASS' })
     if ($notPass.Count) {
+        $receipt.failureEvidence = Get-FloorProgressionFailureEvidence -NativeRun $receipt.nativeRun -Out $Out -ChildExit ([int]$receipt.childExit) -RunnerLogPath (Join-Path $Out 'runner.log')
         $details = @($notPass | ForEach-Object {
             "role=$($_.role) floor=$($_.failedFloor) failure=$($_.failure)" }) -join ' | '
-        throw "Floor progression receipts are not a complete PASS: $details"
+        throw "Floor progression receipts are not a complete PASS: $details failureEvidence $(Format-FloorProgressionFailureEvidenceSummary -Evidence $receipt.failureEvidence)"
     }
     foreach ($peer in @($a,$b)) {
         if ($peer.role -notin @('A','B') -or
@@ -332,6 +348,8 @@ try {
 catch {
     $receipt.status = 'FAIL_NATIVE'
     $receipt.error = $_.Exception.ToString()
+    if (-not $receipt.Contains('childExit')) { $receipt.childExit = 0 }
+    $receipt.failureEvidence = Get-FloorProgressionFailureEvidence -NativeRun $receipt.nativeRun -Out $Out -ChildExit ([int]$receipt.childExit) -RunnerLogPath (Join-Path $Out 'runner.log') -ErrorText $_.Exception.Message
     throw
 }
 finally {

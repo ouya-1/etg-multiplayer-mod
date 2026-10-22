@@ -256,6 +256,23 @@ public sealed partial class RealPlayProbe
         public int failedFloor;
         public string failure = "";
         public string stage = "";
+        // #245: flat attribution fields. JsonUtility silently drops arrays of private nested classes
+        // (test_floor_progression_native.ps1:153-159), so every new field stays a primitive/string and
+        // the existing nested per-floor evidence keeps its shape.
+        public string failureKind = "";
+        public string failurePhase = "";
+        public string failureRoom = "";
+        public string failureTarget = "";
+        public string failureGoal = "";
+        public string failureNearest = "";
+        public string failureNext = "";
+        public string failureDoor = "";
+        public bool failureSealed;
+        public int failureElapsedMs;
+        public int failureDeadlineSeconds;
+        public string failureLine = "";
+        public string failureLastPosition = "";
+        public string failureSignals = "";
         public long layoutMismatches;
         public float fixtureHealthMaximum;
         public int fixtureGunId;
@@ -302,6 +319,22 @@ public sealed partial class RealPlayProbe
     private int progressionFailureFloor;
     private int progressionFixtureGunId;
     private string progressionFixtureGunName = "";
+    // #245: last leg's failure attribution, published as flat receipt fields from the finally block.
+    private float progressionLegStarted = -1f;
+    private string progressionFailureKind = "";
+    private string progressionFailurePhase = "";
+    private string progressionFailureRoom = "";
+    private string progressionFailureTarget = "";
+    private string progressionFailureGoal = "";
+    private string progressionFailureNearest = "";
+    private string progressionFailureNext = "";
+    private string progressionFailureDoor = "";
+    private bool progressionFailureSealed;
+    private int progressionFailureElapsedMs;
+    private int progressionFailureDeadlineSeconds;
+    private string progressionFailureLine = "";
+    private string progressionFailureLastPosition = "";
+    private string progressionFailureSignals = "";
 
     private string FloorProgressionLogPath()
     {
@@ -423,6 +456,214 @@ public sealed partial class RealPlayProbe
         WriteFloorProgressionFailureMarker(floor, reason, detail);
         Log("PROGRESSION-FAIL floor=" + floor + " reason=" + reason + " detail=" + detail);
         throw new InvalidOperationException("floor " + floor + " " + reason + ": " + detail);
+    }
+
+    // ---------------------------------------------------------------- #245 walk-failure attribution
+    // Three TimeoutExceptions from the shared walk name their own room in the message
+    // (tests/RealPlayCombat.cs:2150 room deadline, :1735/:1819 fallback exhausted, :2218 no clear).
+    // Only those prefixes are annotated; every other TimeoutException keeps its old path and is
+    // rethrown by the pump unchanged (momus R3). This block stays Unity-free except the two methods
+    // that touch Time.realtimeSinceStartup/output, so the offline harness can compile it.
+    private static string ProgressionWalkKind(string message)
+    {
+        if (string.IsNullOrEmpty(message)) return "";
+        if (message.StartsWith("Combat native room walk ", StringComparison.Ordinal))
+            return "walk-room-deadline";
+        if (message.StartsWith("Combat walk fallback exhausted ", StringComparison.Ordinal))
+            return "walk-fallback-exhausted";
+        if (message.StartsWith("Combat room did not clear ", StringComparison.Ordinal))
+            return "room-clear-timeout";
+        return "";
+    }
+
+    // Reads one key out of a COMBAT-WALK-* line. Values can contain spaces inside parentheses
+    // (goal=(84.5, 174.5)), so a value ends at the next " key=" token instead of the first space.
+    private static string ProgressionValue(string line, string key)
+    {
+        if (string.IsNullOrEmpty(line) || string.IsNullOrEmpty(key)) return "";
+        string token = key + "=";
+        int at = line.IndexOf(token, StringComparison.Ordinal);
+        while (at > 0 && line[at - 1] != ' ' && line[at - 1] != '[' && line[at - 1] != '('
+            && line[at - 1] != ',' && line[at - 1] != '\t')
+            at = line.IndexOf(token, at + 1, StringComparison.Ordinal);
+        if (at < 0) return "";
+        int start = at + token.Length;
+        int end = start;
+        while (end < line.Length && line[end] != '\r' && line[end] != '\n')
+        {
+            if (line[end] == ' ' && ProgressionKeyAt(line, end + 1)) break;
+            end++;
+        }
+        return line.Substring(start, end - start).Trim();
+    }
+
+    private static bool ProgressionKeyAt(string line, int at)
+    {
+        int end = at;
+        while (end < line.Length && ((line[end] >= 'a' && line[end] <= 'z')
+            || (line[end] >= 'A' && line[end] <= 'Z') || (line[end] >= '0' && line[end] <= '9')
+            || line[end] == '_')) end++;
+        return end > at && end < line.Length && line[end] == '=';
+    }
+
+    // Bounded tail read of this peer's realplay.log while the tracer still holds it open: the
+    // StreamWriter was created with the default Read share, so FileShare.ReadWrite is what makes the
+    // read compatible, and trace.AutoFlush (tests/RealPlayProbe.cs:181-182) means COMBAT-WALK-FAILED
+    // is already on disk when the walk throws.
+    private static string ProgressionReadLogTail(string path, int maxBytes)
+    {
+        if (string.IsNullOrEmpty(path) || maxBytes <= 0) return "";
+        using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite))
+        {
+            long length = stream.Length;
+            long start = length > maxBytes ? length - maxBytes : 0L;
+            int size = (int)(length - start);
+            stream.Seek(start, SeekOrigin.Begin);
+            byte[] buffer = new byte[size];
+            int read = 0;
+            while (read < size)
+            {
+                int got = stream.Read(buffer, read, size - read);
+                if (got <= 0) break;
+                read += got;
+            }
+            return Encoding.UTF8.GetString(buffer, 0, read);
+        }
+    }
+
+    private static string ProgressionLastLogLine(string text, string marker)
+    {
+        if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(marker)) return "";
+        string found = "";
+        string[] lines = text.Split('\n');
+        for (int i = 0; i < lines.Length; i++)
+            if (lines[i].IndexOf(marker, StringComparison.Ordinal) >= 0)
+                found = lines[i].Trim('\r', ' ', '\t');
+        return found;
+    }
+
+    // The probe's top-level driver (:1162-1184) pushes a returned IEnumerator and pops completed ones,
+    // so a grandchild walk failure never unwinds through this fixture. This helper repeats that stack
+    // discipline; only TimeoutException is intercepted (callback) and then rethrown with its original
+    // stack. Everything else bubbles out unchanged (momus constraints 1+2, R3).
+    private static bool ProgressionPumpStep(Stack<IEnumerator> stack,
+        Action<TimeoutException> onTimeout, out object next)
+    {
+        next = null;
+        while (stack.Count > 0)
+        {
+            IEnumerator top = stack.Peek();
+            bool moved;
+            try { moved = top.MoveNext(); }
+            catch (TimeoutException timeout)
+            {
+                if (onTimeout != null) onTimeout(timeout);
+                throw;
+            }
+            if (!moved) { stack.Pop(); continue; }
+            object current = top.Current;
+            IEnumerator nested = current as IEnumerator;
+            if (nested != null) { stack.Push(nested); continue; }
+            next = current;
+            return true;
+        }
+        return false;
+    }
+
+    // Thin iterator around ProgressionPumpStep: the stack work and the catch live in the non-iterator
+    // helper so the offline harness executes the same source without Unity (momus A3).
+    private IEnumerator PumpProgression(IEnumerator root, string phase, int floor)
+    {
+        Stack<IEnumerator> stack = new Stack<IEnumerator>();
+        stack.Push(root);
+        while (true)
+        {
+            object next;
+            bool hasNext = ProgressionPumpStep(stack,
+                delegate(TimeoutException error) { AnnotateProgressionWalkTimeout(floor, phase, error); },
+                out next);
+            if (!hasNext) yield break;
+            yield return next;
+        }
+    }
+
+    private static string ProgressionLastPosition(string stallLine, string warpLine)
+    {
+        foreach (string line in new string[] { stallLine, warpLine })
+        {
+            if (string.IsNullOrEmpty(line)) continue;
+            string value = ProgressionValue(line, "stop");
+            if (value.Length == 0) value = ProgressionValue(line, "bestAt");
+            if (value.Length == 0) value = ProgressionValue(line, "from");
+            if (value.Length == 0) value = ProgressionValue(line, "to");
+            if (value.Length > 0) return value;
+        }
+        return "";
+    }
+
+    // Reads the walk line back from this peer's own log, fills the flat receipt fields and turns the
+    // TimeoutException into the fixture's own failure marker (FailFloorProgression throws, so the
+    // exception is never swallowed). A missing/unreadable log leaves unavailable:* in the fields.
+    private void AnnotateProgressionWalkTimeout(int floor, string phase, TimeoutException error)
+    {
+        string kind = ProgressionWalkKind(error == null ? "" : error.Message);
+        if (kind.Length == 0) return;
+        string read = "";
+        bool readFailed = false;
+        try { read = ProgressionReadLogTail(Path.Combine(output, "realplay.log"), 262144); }
+        catch (Exception) { readFailed = true; read = ""; }
+        string walkLine = ProgressionLastLogLine(read, "COMBAT-WALK-FAILED");
+        string fallbackLine = ProgressionLastLogLine(read, "COMBAT-WALK-FALLBACK level=3");
+        string stallLine = ProgressionLastLogLine(read, "COMBAT-WALK-STALL");
+        string warpLine = ProgressionLastLogLine(read, "COMBAT-WALK-WARP");
+        string detailLine = !string.IsNullOrEmpty(walkLine) ? walkLine
+            : (!string.IsNullOrEmpty(fallbackLine) ? fallbackLine : "");
+        if (string.IsNullOrEmpty(detailLine) && error != null) detailLine = error.Message;
+        progressionFailureKind = kind;
+        progressionFailurePhase = phase;
+        progressionFailureRoom = ProgressionValue(detailLine, "room");
+        // A room walk / room-clear message names the room after its prefix; a fallback message
+        // carries room= itself. Without this fallback a log read failure (or a prefix-only message)
+        // would publish an empty failureRoom for the after arm.
+        string roomSource = "log";
+        if (progressionFailureRoom.Length == 0 && error != null)
+        {
+            string message = error.Message ?? "";
+            string messageRoom = "";
+            if (message.StartsWith("Combat native room walk ", StringComparison.Ordinal))
+                messageRoom = message.Substring("Combat native room walk ".Length).Trim();
+            else if (message.StartsWith("Combat room did not clear ", StringComparison.Ordinal))
+                messageRoom = message.Substring("Combat room did not clear ".Length).Trim();
+            else if (message.StartsWith("Combat walk fallback exhausted ", StringComparison.Ordinal))
+                messageRoom = ProgressionValue(message, "room");
+            if (messageRoom.Length > 0) { progressionFailureRoom = messageRoom; roomSource = "message"; }
+        }
+        if (progressionFailureRoom.Length == 0) roomSource = "none";
+        progressionFailureTarget = ProgressionValue(detailLine, "target");
+        progressionFailureGoal = ProgressionValue(detailLine, "goal");
+        progressionFailureNearest = ProgressionValue(detailLine, "nearest");
+        progressionFailureNext = ProgressionValue(detailLine, "next");
+        progressionFailureDoor = ProgressionValue(detailLine, "door");
+        bool sealedValue;
+        progressionFailureSealed = bool.TryParse(ProgressionValue(detailLine, "sealed"), out sealedValue)
+            && sealedValue;
+        progressionFailureElapsedMs = progressionLegStarted > 0f
+            ? (int)((Time.realtimeSinceStartup - progressionLegStarted) * 1000f) : 0;
+        progressionFailureDeadlineSeconds = kind == "walk-room-deadline" ? 75 : 0;
+        progressionFailureLine = string.IsNullOrEmpty(detailLine)
+            ? (readFailed ? "unavailable:log-read" : "unavailable:no-walk-line") : detailLine;
+        progressionFailureLastPosition = ProgressionLastPosition(stallLine, warpLine);
+        progressionFailureSignals = !string.IsNullOrEmpty(stallLine) ? stallLine
+            : (!string.IsNullOrEmpty(warpLine) ? warpLine : "unavailable:none");
+        string detail = "kind=" + kind + " phase=" + phase
+            + " room=" + progressionFailureRoom + " roomSource=" + roomSource
+            + " target=" + progressionFailureTarget
+            + " elapsedMs=" + progressionFailureElapsedMs.ToString(CultureInfo.InvariantCulture)
+            + " deadlineSeconds=" + progressionFailureDeadlineSeconds.ToString(CultureInfo.InvariantCulture)
+            + " line=" + progressionFailureLine;
+        FailFloorProgression(floor, kind == "room-clear-timeout" ? "room-clear-timeout" : "walk-timeout",
+            detail);
     }
 
     private IEnumerator WaitFloorProgressionReady(int floor)
@@ -821,6 +1062,21 @@ public sealed partial class RealPlayProbe
                 + (string.IsNullOrEmpty(progressionFailureDetail) ? ""
                     : ": " + progressionFailureDetail);
             receipt.stage = progressionStage;
+            // #245: flat attribution written from the same finally block as the rest of the receipt.
+            receipt.failureKind = progressionFailureKind;
+            receipt.failurePhase = progressionFailurePhase;
+            receipt.failureRoom = progressionFailureRoom;
+            receipt.failureTarget = progressionFailureTarget;
+            receipt.failureGoal = progressionFailureGoal;
+            receipt.failureNearest = progressionFailureNearest;
+            receipt.failureNext = progressionFailureNext;
+            receipt.failureDoor = progressionFailureDoor;
+            receipt.failureSealed = progressionFailureSealed;
+            receipt.failureElapsedMs = progressionFailureElapsedMs;
+            receipt.failureDeadlineSeconds = progressionFailureDeadlineSeconds;
+            receipt.failureLine = progressionFailureLine;
+            receipt.failureLastPosition = progressionFailureLastPosition;
+            receipt.failureSignals = progressionFailureSignals;
             try { receipt.layoutMismatches = Field<long>("layoutMismatches"); }
             catch (Exception) { receipt.layoutMismatches = -1; }
             receipt.fixtureHealthMaximum = InstanceFixtureHealth;
@@ -1393,7 +1649,13 @@ public sealed partial class RealPlayProbe
         // and contributes nothing to the floor evidence. The per-room peer poll keeps the same
         // boundary it always had (beforeRoom).
         combatRouteStep = 0;
-        yield return WalkCombatRoute(route, routeTarget, boss, floor, CheckFloorProgressionPeerFailure);
+        // #245: pump this leg locally (same stack discipline as RealPlayProbe.cs:1162-1184) so a walk
+        // timeout names the phase/room instead of escaping past the receipt's finally block.
+        progressionLegStarted = Time.realtimeSinceStartup;
+        progressionStage = "floor " + floor + " boss approach";
+        yield return PumpProgression(WalkCombatRoute(route, routeTarget, boss, floor,
+            CheckFloorProgressionPeerFailure), "boss-approach", floor);
+        progressionLegStarted = -1f;
         step = combatRouteStep;
         CheckFloorProgressionPeerFailure();
         Log("PROGRESSION-ASSEMBLY-ROUTE floor=" + floor + " role=" + role
@@ -1409,13 +1671,22 @@ public sealed partial class RealPlayProbe
         BossGullObserveBegin(boss, floor);
         yield return AssembleBossDoor(boss, floor);
         CheckFloorProgressionPeerFailure();
-        yield return WalkCombatRoom(boss, floor, ++step);
+        progressionLegStarted = Time.realtimeSinceStartup;
+        progressionStage = "floor " + floor + " boss room";
+        yield return PumpProgression(WalkCombatRoom(boss, floor, ++step), "boss-room", floor);
+        progressionLegStarted = -1f;
         BossGullObserveEnd(floor);
         CheckFloorProgressionPeerFailure();
         List<RoomHandler> exitRoute = CombatRoute(boss, data.Exit);
         if (exitRoute.Count == 0)
             FailFloorProgression(floor, "exit-route-missing", "native room graph has no boss->exit route");
-        yield return WalkFullRunBossExitRoute(boss, exitRoute, floor, step);
+        // #245: WalkFullRunBossExitRoute yields WalkCombatRoom one level down; the recursive pump is
+        // what makes that grandchild timeout observable here instead of at the probe's top driver.
+        progressionLegStarted = Time.realtimeSinceStartup;
+        progressionStage = "floor " + floor + " boss egress and native departure";
+        yield return PumpProgression(WalkFullRunBossExitRoute(boss, exitRoute, floor, step),
+            "exit-route", floor);
+        progressionLegStarted = -1f;
         CheckFloorProgressionPeerFailure();
         // Both peers stand in the native exit room before either boards: the elevator's own
         // COOP_2_PLAYER gate refuses departure until every living player is inside its trigger.
@@ -1624,6 +1895,21 @@ public sealed partial class RealPlayProbe
         progressionFailureFloor = 0;
         progressionFailureReason = "";
         progressionFailureDetail = "";
+        progressionLegStarted = -1f;
+        progressionFailureKind = "";
+        progressionFailurePhase = "";
+        progressionFailureRoom = "";
+        progressionFailureTarget = "";
+        progressionFailureGoal = "";
+        progressionFailureNearest = "";
+        progressionFailureNext = "";
+        progressionFailureDoor = "";
+        progressionFailureSealed = false;
+        progressionFailureElapsedMs = 0;
+        progressionFailureDeadlineSeconds = 0;
+        progressionFailureLine = "";
+        progressionFailureLastPosition = "";
+        progressionFailureSignals = "";
         progressionFloors.Clear();
         progressionDepartures.Clear();
         progressionAssemblies.Clear();
@@ -1668,7 +1954,11 @@ public sealed partial class RealPlayProbe
                 if (floor >= floors) break;
                 progressionStage = "floor " + floor + " boss egress and native departure";
                 LogHeapComposition("leave", floor);
-                yield return ClearFloorProgression(floor);
+                // #245: pump the whole clear-floor subtree here, so its finally (receipt/TSV) always
+                // runs even when a grandchild walk throws; leg phases are set inside.
+                progressionLegStarted = Time.realtimeSinceStartup;
+                yield return PumpProgression(ClearFloorProgression(floor), "clear-floor", floor);
+                progressionLegStarted = -1f;
             }
             LogHeapComposition("pass", floors);
             progressionStatus = "PASS";
