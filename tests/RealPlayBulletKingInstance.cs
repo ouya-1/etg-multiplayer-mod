@@ -69,6 +69,14 @@ public sealed partial class RealPlayProbe
         public List<uint> worldIds;
         public List<BulletKingBulletEvidence> bullets;
         public List<ProjectileInstanceCheck> checks;
+        // stutter-a1: aim-at-B / distance observations are report-only and never gate the fixture.
+        public string stutterAimRole, stutterAimStatus, stutterAimSource, stutterAimOverrideTarget, stutterAimPlayerTarget;
+        public string stutterAimTargetRigidbody, stutterApproachStatus;
+        public bool stutterAimOverride, stutterAimRestored, stutterAimTargetIsProxy, stutterDistanceArmed;
+        public int stutterAimProxySlot, stutterAimProxyCount, stutterAimReasserts, stutterAimRepairs;
+        public int stutterDistanceRows, stutterDistanceDrops;
+        public float stutterDistanceMin, stutterDistanceMinSeconds, stutterApproachN;
+        public float stutterApproachStartSeconds, stutterApproachEndSeconds;
     }
 
     private void InstallBulletKingDiagnostics(Harmony observation)
@@ -180,6 +188,7 @@ public sealed partial class RealPlayProbe
     {
         if (!bulletKingRunning) return;
         ObserveBulletKingPatternFrame();
+        StutterCaptureObserveFrame();
         IDictionary<Projectile, uint> ids = Field<IDictionary<Projectile, uint>>(
             role == "A" ? "hostProjectileIds" : "remoteProjectileIds");
         if (ids == null) return;
@@ -262,6 +271,7 @@ public sealed partial class RealPlayProbe
             QualitySettings.vSyncCount = 0;
             bulletKingGroups = int.Parse(Arg("-etgm-projectile-count"), CultureInfo.InvariantCulture) / 24;
             if (bulletKingGroups < 1) throw new InvalidOperationException("BulletKing needs whole 24-shot groups.");
+            StutterCaptureBegin();
             RoomHandler room = player.CurrentRoom;
             string arenaProblem;
             instanceArenaRequested = ProjectileInstanceArena.Enabled;
@@ -307,6 +317,7 @@ public sealed partial class RealPlayProbe
                     selector = CreateBulletKingPatternSelector();
                     bulletKingSelectorPath = "fixture-stock-type:" + selector.scriptTypeName
                         + ";native-actor-bank;not-a-configured-attack-claim";
+                    StutterCaptureActorSpawned(bulletKingActor);
                 }
                 else if (!FindBulletKingSelector(bulletKingActor, out selector, out bulletKingSelectorPath))
                     throw new InvalidOperationException("Original BulletKing HomingRing1 configured selector was not found: "
@@ -350,6 +361,7 @@ public sealed partial class RealPlayProbe
                     player.usingForcedInput = true;
                     player.forcedInput = (targets[waypoint] - player.CenterPosition).normalized;
                 }
+                StutterCaptureReassert();
                 bool ended = bulletKingSeenIds.Count > 0 && projectileCaseMap != null && projectileCaseMap.Count == 0;
                 if (role == "A")
                 {
@@ -389,6 +401,7 @@ public sealed partial class RealPlayProbe
         finally
         {
             bulletKingRunning = false;
+            StutterCaptureRestore();
             instancePhase = 0;
             BeginProjectileCasePhase(0);
             Application.targetFrameRate = oldFrameRate;
@@ -509,9 +522,11 @@ public sealed partial class RealPlayProbe
             framesOver50 = over50, framesOver100 = over100, gc0 = gc0First < 0 ? 0 : gc0Last - gc0First,
             sampleSeconds = bulletKingStarted == 0f ? 0f : Time.realtimeSinceStartup - bulletKingStarted,
             boundary = "Original configured HomingRing1 and native SmokeBullet/bank/physics/rendering. Motion rows and existing network-clock trace are observations, not a substitute for the independent tester verdict. Performance has no per-bullet trajectory rows; no bullet/effect reduction." };
+        StutterCapturePublish(evidence);
         fsData serialized;
         new fsSerializer().TrySerialize(evidence, out serialized);
         File.WriteAllText(Path.Combine(output, "projectile-instance.json"), fsJsonPrinter.PrettyJson(serialized));
         WriteBulletKingPatternEvidence();
+        StutterCaptureWriteEvidence();
     }
 }

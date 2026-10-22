@@ -52,6 +52,12 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [ValidateRange(0,30)][double]$ProjectileStaggerSeconds = 0,
     [switch]$ProjectileClientMove,
     [ValidateSet('Natural','Blank')][string]$ProjectilePatternScenario = 'Natural',
+    # 卡顿诊断（stutter-a1，docs/current/STUTTER-CAPTURE-KIT.md）：aim/distance 选项只给
+    # bulletking-homing-ring-pattern 与备选 demonwall-spew-wall；三个默认值都不产生任何 -etgm-* argv，
+    # 所以既有 launch 的 argv 逐字节不变。
+    [ValidateSet('A','B','')][string]$ProjectileAimRole = '',
+    [switch]$ProjectileDistanceTrace,
+    [ValidateRange(0,100)][double]$ProjectileApproachWindow = 0,
     [ValidateRange(16,65536)][int]$PacketObservationCapacity = 8192,
     # A/B allocation control: 'off' keeps TeammatePresentationCapture from ever starting, so the
     # recorder's per-event allocations (one row object plus a tag string per call) leave the process.
@@ -91,9 +97,40 @@ function Get-CaptureProfileLaunchPlan {
     }
     return [pscustomobject]@{ teammateCaptureEffective=$teammateCaptureEffective; requestedFrameTiming=$requestedFrameTiming; arguments=$extra }
 }
+# stutter-a1: aim-at-B / distance options are tests-only and default-off. Both helpers are top-level
+# so the offline options gate executes this same admission table and argv plan without launching.
+function Assert-ProjectileAimBAdmission {
+    param([string]$ProjectileInstance, [string]$ProjectileAimRole, [bool]$ProjectileDistanceTrace, [double]$ProjectileApproachWindow)
+    $requested = $false
+    if ($ProjectileAimRole) { $requested = $true }
+    if ($ProjectileDistanceTrace) { $requested = $true }
+    if ($ProjectileApproachWindow -ne 0) { $requested = $true }
+    if (-not $requested) { return }
+    if ($ProjectileInstance -cnotin @('bulletking-homing-ring-pattern','demonwall-spew-wall')) {
+        throw 'The projectile aim/distance options are admitted only for bulletking-homing-ring-pattern and demonwall-spew-wall.'
+    }
+    if ($ProjectileAimRole -and $ProjectileAimRole -cnotin @('A','B')) {
+        throw 'ProjectileAimRole must be A or B.'
+    }
+    if ($ProjectileApproachWindow -ne 0 -and -not $ProjectileDistanceTrace) {
+        throw 'ProjectileApproachWindow requires ProjectileDistanceTrace.'
+    }
+}
+function Get-ProjectileAimOptionsPlan {
+    param([string]$ProjectileAimRole, [bool]$ProjectileDistanceTrace, [double]$ProjectileApproachWindow)
+    $extra = @()
+    if ($ProjectileAimRole) { $extra += @('-etgm-projectile-aim-role', $ProjectileAimRole.ToUpperInvariant()) }
+    if ($ProjectileDistanceTrace) { $extra += @('-etgm-projectile-distance-trace', 'true') }
+    if ($ProjectileApproachWindow -ne 0) {
+        $extra += @('-etgm-projectile-approach-window', $ProjectileApproachWindow.ToString([Globalization.CultureInfo]::InvariantCulture))
+    }
+    return $extra
+}
 Assert-CaptureProfileCombination -ProbeProfile $ProbeProfile -ProjectileMotionTrace ([bool]$ProjectileMotionTrace) -ProjectileAllocationTrace ([bool]$ProjectileAllocationTrace) -TeammateCapture $TeammateCapture
 $captureLaunchPlan = Get-CaptureProfileLaunchPlan -ProbeProfile $ProbeProfile -TeammateCapture $TeammateCapture -FrameTiming ([bool]$FrameTiming)
 $teammateCaptureEffective = $captureLaunchPlan.teammateCaptureEffective
+Assert-ProjectileAimBAdmission -ProjectileInstance $ProjectileInstance -ProjectileAimRole $ProjectileAimRole -ProjectileDistanceTrace ([bool]$ProjectileDistanceTrace) -ProjectileApproachWindow $ProjectileApproachWindow
+$projectileAimOptions = @(Get-ProjectileAimOptionsPlan -ProjectileAimRole $ProjectileAimRole -ProjectileDistanceTrace ([bool]$ProjectileDistanceTrace) -ProjectileApproachWindow $ProjectileApproachWindow)
 $requestedFrameTiming = $captureLaunchPlan.requestedFrameTiming
 if ($UserAuthorizedLive -and -not $LaunchGame) { throw 'UserAuthorizedLive requires LaunchGame.' }
 if ($UserAuthorizedLive -and $IsolationOnly) { throw 'User-authorized gameplay is not an isolation acceptance run.' }
@@ -574,6 +611,7 @@ try {
         'RealPlaySteamRelay.cs','RealPlayRound2Environment.cs','DungeonAuthorityCodecChecks.cs',
         'RealPlayFrameLedger.cs','RealPlayMethodAllocSweep.cs','RealPlayCoroAllocSweep.cs',
         'RealPlayStallProbe.cs','RealPlayGunVisibilityProbe.cs','RealPlayBirthGroupFault.cs',
+        'RealPlayStutterCapture.cs',
         'BirthGroupFaultSelection.cs')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $inputs
         $sourceHashes[$name] = (Get-FileHash -LiteralPath (Join-Path $inputs $name)).Hash
@@ -690,6 +728,7 @@ try {
         (Join-Path $inputs 'RealPlayBashelliskPressure.cs') `
         (Join-Path $inputs 'RealPlayBulletKingInstance.cs') `
         (Join-Path $inputs 'RealPlayBulletKingPattern.cs') `
+        (Join-Path $inputs 'RealPlayStutterCapture.cs') `
         (Join-Path $inputs 'RealPlayBulletKingCrazySpin.cs') `
         (Join-Path $inputs 'RealPlayChancebulonInstance.cs') `
         (Join-Path $inputs 'RealPlayBoomerangInstance.cs') `
@@ -878,6 +917,8 @@ try {
             if ($ProjectileInstance -ceq 'bulletking-homing-ring-pattern') {
                 $argsList += @('-etgm-projectile-pattern-scenario',$ProjectilePatternScenario.ToLowerInvariant())
             }
+            # stutter-a1: default-off; the plan is empty unless the caller asked for aim/distance.
+            if ($projectileAimOptions.Count -gt 0) { $argsList += $projectileAimOptions }
             $argsList += @('-etgm-projectile-instance',$ProjectileInstance,'-etgm-projectile-issue',$instanceCase.issue_id.ToString(),
                 '-etgm-projectile-seconds',$ProjectileSeconds.ToString(),
                 '-etgm-projectile-wave-mode',$ProjectileWaveMode,
@@ -1281,6 +1322,9 @@ try {
                 projectileInstancePerActorAttacks=$ProjectilePerActorAttacks;
                 projectileInstanceStaggerSeconds=$ProjectileStaggerSeconds;
                 projectileInstanceClientMove=[bool]$ProjectileClientMove;
+                projectileAimRole=$ProjectileAimRole;
+                projectileDistanceTrace=[bool]$ProjectileDistanceTrace;
+                projectileApproachWindow=$ProjectileApproachWindow;
                 perfCounters=[bool]$PerfCounters;
                 screenshotCapture=$ScreenshotCapture;
                 isolationOnly=[bool]$IsolationOnly; platformIsolationVersion=1;
