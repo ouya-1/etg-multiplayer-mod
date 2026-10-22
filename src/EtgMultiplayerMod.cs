@@ -1,4 +1,4 @@
-// EtG Multiplayer Mod v0.7.0
+﻿// EtG Multiplayer Mod v0.7.0
 // Transport: UDP direct connect, host-authoritative C/S model.
 //   - Only the HOST needs a reachable IP (public IP / port forward / DMZ).
 //   - Clients behind NAT send first; host replies keep their NAT mappings alive.
@@ -45,7 +45,7 @@ namespace EtgMultiplayer
         public const string PluginGuid = "com.local.etg.multiplayer";
         public const string PluginName = "EtG Multiplayer";
         // 版本号规则：0.<WireGen>.<DeploySeq>；WireGen=WireProtocol.Revision（当前 138），DeploySeq 同代正式部署序号。
-        public const string PluginVersion = "0.138.2";
+        public const string PluginVersion = "0.138.3";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
