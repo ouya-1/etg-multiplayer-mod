@@ -244,11 +244,6 @@ namespace EtgMultiplayer
             internal bool Done;
             internal float OpenedAt;
             internal float SealAt;
-            // #248-b1：Received 首次达到 Total（收齐）的时刻。CompletedRecorded 是"已收齐"的哨兵：
-            // 离线时钟 now 常为 0f，不能用 CompletedAt==0 兼作未收齐。收齐后的 prepare 挤占 deadline
-            // 以此为起点（未收齐仍退回 OpenedAt），阈值仍 SealDeadline。
-            internal float CompletedAt;
-            internal bool CompletedRecorded;
             internal int Received;
             internal int Prepared;
             internal int Failed;
@@ -459,12 +454,6 @@ namespace EtgMultiplayer
                 }
                 group.MemberIds.Add(id);
                 group.Received++;
-                // #248-b1：封口先到、成员后到的组在这里收齐；只记首次收齐时刻（含 now==0f）。
-                if (group.HasSeal && group.Total > 0 && group.Received >= group.Total && !group.CompletedRecorded)
-                {
-                    group.CompletedAt = now;
-                    group.CompletedRecorded = true;
-                }
                 memberGroup[id] = key;
                 heldInPending++;
                 return MemberAction.Claim;
@@ -539,12 +528,6 @@ namespace EtgMultiplayer
                 group.HasSeal = true;
                 group.Total = total;
                 group.SealAt = now;
-                // #248-b1：成员已全部先到时，封口这一刻即收齐（含 now==0f）。
-                if (group.Total > 0 && group.Received >= group.Total && !group.CompletedRecorded)
-                {
-                    group.CompletedAt = now;
-                    group.CompletedRecorded = true;
-                }
             }
             else
             {
@@ -597,17 +580,7 @@ namespace EtgMultiplayer
             }
             if (group.Received >= group.Total)
             {
-                if (settled + group.Committed < group.Received)
-                {
-                    // #248-b1 有界性：收齐后 prepare 仍被创建配额挤占时，以 CompletedAt 为起点走
-                    // SealDeadline 上限。命中即返回既有 CommitPartial（复用枚举，不新增 wire/计数）：
-                    // 本帧不再 prepare（调用序 DecideGroup -> Prepare -> DecideGroup 固定），已 prepared
-                    // 的成员照常提交，未 prepared 的由产品 CommitBirthGroupMembers(...,true) 走
-                    // ReleaseBirthGroupMember -> NoteReleased；UnpreparedAtDeadline 不增、MissingMembers 不污染。
-                    int unprepared;
-                    if (HasUnpreparedAtDeadline(key, now, out unprepared)) return GroupDecision.CommitPartial;
-                    return GroupDecision.ContinuePrepare;
-                }
+                if (settled + group.Committed < group.Received) return GroupDecision.ContinuePrepare;
                 return GroupDecision.CommitSameFrame;
             }
             if (age + 0.0001f >= BirthGroupPolicy.SealDeadline) return GroupDecision.CommitPartial;
@@ -716,10 +689,7 @@ namespace EtgMultiplayer
             unpreparedCount = 0;
             Group group;
             if (!groups.TryGetValue(key, out group)) return false;
-            // #248-b1：收齐组从 CompletedAt 起算；未收齐（CompletedRecorded=false）退回 OpenedAt，
-            // 保持原语义。CompletedRecorded 而不是 CompletedAt==0，避免 now==0f 的离线用例误判。
-            float startedAt = group.CompletedRecorded ? group.CompletedAt : group.OpenedAt;
-            if (now - startedAt + 0.0001f < BirthGroupPolicy.SealDeadline) return false;
+            if (now - group.OpenedAt + 0.0001f < BirthGroupPolicy.SealDeadline) return false;
             unpreparedCount = group.Received - group.Prepared - group.Failed - group.Released - group.Committed;
             return unpreparedCount > 0;
         }
