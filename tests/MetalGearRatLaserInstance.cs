@@ -267,9 +267,16 @@ public sealed partial class RealPlayProbe
     private int metalGearRatLaserUnbound, metalGearRatLaserDuplicates, metalGearRatLaserSeedsTried;
     private int metalGearRatLaserNodesDropped, metalGearRatLaserSamplesDropped, metalGearRatLaserBeamsDropped;
     private float metalGearRatLaserStarted, metalGearRatLaserObservedSeconds;
+    // #287: the only run-level mirror, the tile-restore three-way ledger. It is accumulated across all
+    // kept invocations (MetalGearRatLaserValidateInvocation runs once per invocation), so it is a sum,
+    // never the last invocation's value. -1 means the observation does not apply to this peer (the
+    // client), not "zero nodes"; a measured authority run starts at 0 and adds one per node below.
+    private int metalGearRatLaserTileRestoreSeen = -1, metalGearRatLaserTileRestoreMissing = -1;
+    private int metalGearRatLaserTileRestoreInvalid = -1;
     // Per-node counters (turnTick/rampEndTick/ignoreCalls/tileCollisionRestored) are the real ones and
-    // are published on each node row; no run-level mirror of them is kept here, because an aggregate
-    // that is declared but never populated reads as a counted total to a later reader.
+    // are published on each node row; apart from the #287 restore ledger above, no run-level mirror of
+    // them is kept here, because an aggregate that is declared but never populated reads as a counted
+    // total to a later reader.
 
     private readonly Dictionary<string, List<Dictionary<string, object>>> metalGearRatLaserGroups =
         new Dictionary<string, List<Dictionary<string, object>>>();
@@ -588,6 +595,10 @@ public sealed partial class RealPlayProbe
             invocation.lastSpawnFrame = node.spawnFrame;
         }
         node.fireTick = metalGearRatLaserCurrentRootTick;
+        // Birth-instant snapshot only: this runs in the bank's spawn callback, before the child script's
+        // first DoTick, and LaserBullet.Top() only then calls IgnoreTileCollisionsFor(1.25). The flag is
+        // therefore false by construction and is excluded from the restore accounting (see the three-way
+        // restoreSeen/restoreMissing/restoreInvalid split in MetalGearRatLaserValidateInvocation).
         node.tileCollisionIgnored = projectile.specRigidbody != null && !projectile.specRigidbody.CollideWithTileMap;
         node.candidatesDropped = metalGearRatLaserFireBeamsDropped;
         // The endpoint comparison: every live shooter's own expression, against the position the
@@ -2532,6 +2543,11 @@ public sealed partial class RealPlayProbe
             metalGearRatLaserPassed = MetalGearRatLaserAllChecks();
             return;
         }
+        // #287: the restore ledger is a run-level total, so it is zeroed once per validated authority
+        // run and accumulated invocation by invocation below; the client returned above and keeps -1.
+        metalGearRatLaserTileRestoreSeen = 0;
+        metalGearRatLaserTileRestoreMissing = 0;
+        metalGearRatLaserTileRestoreInvalid = 0;
         if (kept.Count == 0)
         {
             MetalGearRatLaserHarnessFailure("all " + metalGearRatLaserSeedsTried + " recorded seeds ran without a "
@@ -2602,7 +2618,7 @@ public sealed partial class RealPlayProbe
             + invocation.spawnTicks.Count + " ticks)" + roundTag);
         // -------------------------------------------------------------- the beam end and the dwell
         int endpointOk = 0, endpointFiringOk = 0, bestSecondOk = 0, endpointCandidates = 0;
-        int ignoreCalled = 0, ignoreRight = 0, restoreSeen = 0, restoreMissing = 0;
+        int ignoreCalled = 0, ignoreRight = 0, restoreSeen = 0, restoreMissing = 0, restoreInvalid = 0;
         int turnOk = 0, turnBad = 0, rampOk = 0, rampEarlyOk = 0, rampBad = 0;
         int spawnZeroOk = 0, spawnZeroBad = 0, positionBad = 0, speedBad = 0, moveBad = 0, earlyBad = 0;
         int aimScored = 0, aimBad = 0, endsObserved = 0, identityOk = 0, worldIdsOk = 0;
@@ -2619,8 +2635,6 @@ public sealed partial class RealPlayProbe
             if (node.endpointMatches == 1) bestSecondOk++;
             if (node.ignoreCalls == 1) ignoreCalled++;
             if (node.ignoreCalls == 1 && node.ignoreWrongArgument == 0) ignoreRight++;
-            if (node.tileCollisionIgnored && node.tileCollisionRestored) restoreSeen++;
-            else if (node.tileCollisionIgnored && !node.tileCollisionRestored) restoreMissing++;
             if (node.turnTick == MetalGearRatLaserTurnTick) turnOk++; else turnBad++;
             // The ramp outcome is classified from this node's own recorded series. A node that lived
             // to tick 90 must have finished the ramp there; a node the original's own prefab
@@ -2632,6 +2646,24 @@ public sealed partial class RealPlayProbe
                 && node.endTick < MetalGearRatLaserRampEndTick;
             node.rampCompleted = rampCompleted;
             node.endedEarly = endedEarly;
+            // #287: the restore split reads the classification just made, so it must run after
+            // node.endedEarly is set. A node that never ran the original's own IgnoreTileCollisionsFor
+            // is not absorbed here: the ignoreCalls check above owns that case.
+            if (node.ignoreCalls == 1 && node.tileCollisionRestored)
+            {
+                restoreSeen++;
+                metalGearRatLaserTileRestoreSeen++;
+            }
+            else if (node.ignoreCalls == 1 && !node.tileCollisionRestored && node.endedEarly)
+            {
+                restoreMissing++;
+                metalGearRatLaserTileRestoreMissing++;
+            }
+            else if (node.ignoreCalls == 1 && !node.tileCollisionRestored && !node.endedEarly)
+            {
+                restoreInvalid++;
+                metalGearRatLaserTileRestoreInvalid++;
+            }
             if (rampCompleted) rampOk++;
             else if (endedEarly && node.endTick >= MetalGearRatLaserTurnTick
                 && node.firstMoveTick == MetalGearRatLaserTurnTick
@@ -2670,6 +2702,17 @@ public sealed partial class RealPlayProbe
             MetalGearRatLaserUnobserved("objectExists", "the original's own tile-ignore call",
                 (nodes.Count - ignoreCalled) + " of " + nodes.Count + " laser bullets never ran"
                 + " IgnoreTileCollisionsFor at all");
+        // #287: an outlived node that never showed the restore is a failure, not a coverage gap, so the
+        // driver's verdict here matches the wrapper's own final tile criterion. The sentence reports the
+        // ledger's restoreSeen count instead of inferring it from nodes.Count.
+        MetalGearRatLaserCheck(restoreInvalid == 0,
+            "every laser bullet that outlived the original's 60-tick dwell showed Projectile.Update"
+            + " restoring its tile collisions: " + restoreSeen + " of " + nodes.Count + roundTag);
+        if (restoreInvalid > 0)
+            MetalGearRatLaserUnobserved("objectExists",
+                "the moment tile collisions came back for a laser bullet that outlived its dwell",
+                restoreInvalid + " of " + nodes.Count + " laser bullets outlived the dwell without"
+                + " Projectile.Update restoring CollideWithTileMap");
         MetalGearRatLaserCheck(spawnZeroOk == nodes.Count,
             "every laser bullet was born with Direction 0 and Speed 0, i.e. sitting on the beam tip: "
             + spawnZeroOk + " of " + nodes.Count + roundTag);
@@ -2703,9 +2746,9 @@ public sealed partial class RealPlayProbe
             "every laser bullet reached a real termination: " + endsObserved + " of " + nodes.Count + roundTag);
         if (restoreMissing > 0)
             MetalGearRatLaserUncovered("the moment tile collisions came back for every laser bullet",
-                restoreMissing + " of " + nodes.Count + " laser bullets ended before"
-                + " Projectile.Update restored CollideWithTileMap, so the 1.25s window's far end was"
-                + " never reached by them");
+                restoreMissing + " of " + nodes.Count + " laser bullets ended before tick 90 by the"
+                + " original's own native termination, before Projectile.Update's 1.25s timer could"
+                + " restore CollideWithTileMap, so the window's far end was never reached by them");
         // The per-tick series itself, in the motion measurement only: the original's own closed form
         // scored against the real series.
         if (metalGearRatLaserMotion) MetalGearRatLaserValidateMotion(nodes);
@@ -3019,6 +3062,12 @@ public sealed partial class RealPlayProbe
             "turnTick", MetalGearRatLaserTurnTick, "rampEndTick", MetalGearRatLaserRampEndTick,
             "tunedSpeed", MetalGearRatLaserTunedSpeed, "rampTicks", MetalGearRatLaserRampTicks,
             "tileIgnoreSeconds", MetalGearRatLaserTileIgnoreSeconds,
+            // #287 observation-based accounting over all kept invocations: restore seen / ended before
+            // tick 90 by the original's own native termination / outlived the dwell without a restore.
+            // -1 = not applicable on this peer (the client publishes no laser nodes).
+            "tileRestoreSeen", metalGearRatLaserTileRestoreSeen,
+            "tileRestoreMissing", metalGearRatLaserTileRestoreMissing,
+            "tileRestoreInvalid", metalGearRatLaserTileRestoreInvalid,
             "conclusions", groups,
             "unobserved", metalGearRatLaserUnobserved.Count > 0,
             "unobservedCount", metalGearRatLaserUnobserved.Count,
