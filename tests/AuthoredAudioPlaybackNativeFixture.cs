@@ -12,10 +12,16 @@ public static partial class AkSoundEngine
     public static AKRESULT registerResult = AKRESULT.AK_Success, positionResult = AKRESULT.AK_Success;
     public static AKRESULT unregisterResult = AKRESULT.AK_Success;
     public static Action onRegister, onPosition, onStop, onUnregister;
+    // #257 lane 257-a1: the gun/duck channel applies its switch state through the native
+    // SetSwitch(string,string,GameObject) that the playback lane resolves at install time.
+    public static readonly List<GameObject> switches = new List<GameObject>();
+    public static string lastSwitchGroup, lastSwitchState;
+    public static AKRESULT switchResult = AKRESULT.AK_Success;
     public static void ResetPlaybackFixture()
     {
-        registered.Clear(); stopped.Clear(); unregistered.Clear(); positions.Clear();
-        registerResult = positionResult = unregisterResult = AKRESULT.AK_Success;
+        registered.Clear(); stopped.Clear(); unregistered.Clear(); positions.Clear(); switches.Clear();
+        registerResult = positionResult = unregisterResult = switchResult = AKRESULT.AK_Success;
+        lastSwitchGroup = lastSwitchState = null;
         onRegister = onPosition = onStop = onUnregister = null;
         calls = 0; during = null; result = 42;
     }
@@ -30,6 +36,11 @@ public static partial class AkSoundEngine
     }
     public static void StopAll(GameObject value)
     { stopped.Add(value); if (onStop != null) onStop(); }
+    public static AKRESULT SetSwitch(string group, string state, GameObject value)
+    {
+        switches.Add(value); lastSwitchGroup = group; lastSwitchState = state;
+        return switchResult;
+    }
     public static AKRESULT UnregisterGameObj(GameObject value)
     { unregistered.Add(value); if (onUnregister != null) onUnregister(); return unregisterResult; }
 }

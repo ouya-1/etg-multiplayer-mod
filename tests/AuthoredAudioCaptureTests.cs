@@ -99,6 +99,15 @@ namespace UnityEngine
         {
             get { int count = 0; foreach (MonoBehaviour c in components) if (c != null) count++; return count; }
         }
+        // #257 lane 257-a1: the gun/duck installer probes GameObject.GetComponent(Type) and binds
+        // a tenure to the gun component on the native emitter. Generic-only lookup cannot answer it.
+        public UnityEngine.Object GetComponent(Type type)
+        {
+            if (type == null) return null;
+            foreach (MonoBehaviour component in components)
+                if (component != null && type.IsInstanceOfType(component)) return component;
+            return null;
+        }
     }
 }
 public class tk2dSpriteAnimationFrame { public string eventInfo = "tag"; }
@@ -140,6 +149,23 @@ public class AIActor : UnityEngine.Component
         AkSoundEngine.PostEvent(audio, emitter);
     }
 }
+// #257 lane 257-a1: reflection-only shapes the #220 gun/duck installer resolves at install
+// time. CurrentOwner/PickupObjectId/CurrentGun/PrimaryPlayer/Instance mirror the real members;
+// no Unity behaviour is simulated beyond what the capture/playback partials read.
+public class Gun : UnityEngine.MonoBehaviour
+{
+    public int PickupObjectId;
+    public UnityEngine.Object CurrentOwner { get; set; }
+}
+public class PlayerController : UnityEngine.MonoBehaviour
+{
+    public UnityEngine.Object CurrentGun;
+}
+public class GameManager : UnityEngine.MonoBehaviour
+{
+    public static GameManager Instance;
+    public object PrimaryPlayer;
+}
 public static partial class AkSoundEngine
 {
     public static int calls;
@@ -159,6 +185,8 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        internal long aaHookTicks;
+        internal int aaHookCalls;
         public static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true, IsClient, hosting = true;
         private uint sessionEpoch = 7;
@@ -238,11 +266,38 @@ public static partial class AudioCaptureTests
         try { return (uint)method.Invoke(null, new object[] { name, emitter, source, site }); }
         catch (TargetInvocationException e) { throw e.InnerException; }
     }
-    private static void Require(bool value) { if (!value) throw new Exception("assertion failed"); }
+    // #257 lane 257-a1: the caller line is the assertion identity in the receipt. It is captured
+    // automatically so a red run names the exact check instead of only the test name.
+    private static void Require(bool value, string tag = null,
+        [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
+    {
+        if (!value)
+            throw new Exception("assertion failed @" + (tag == null ? "line" : tag + " line") + line);
+    }
+    // #257 lane 257-a1: selection/accounting for the residual groups. Declared here (not in the
+    // -Playback-only residual file) so Test()/SUMMARY keep compiling in every gate mode.
+    internal sealed class BlockedException : Exception
+    {
+        public BlockedException(string message) : base(message) { }
+    }
+    internal sealed class UncoveredException : Exception
+    {
+        public UncoveredException(string message) : base(message) { }
+    }
+    private static int residualSkipped, residualBlocked, residualUncovered;
+    private static string residualOnly;
+
     private static void Test(string name, Action work)
     {
+        // #257 lane 257-a1: -only:<prefix> selects one residual group without compiling again;
+        // a missing capture capability is BLOCKED and a designed non-coverage is UNCOVERED, and
+        // neither may ever be counted as a passing check (B4 tri-state).
+        if (residualOnly != null && !name.StartsWith(residualOnly, StringComparison.Ordinal))
+        { residualSkipped++; return; }
         checks++;
         try { work(); Console.WriteLine("PASS " + name); }
+        catch (BlockedException e) { residualBlocked++; Console.WriteLine("BLOCKED " + name + " " + e.Message); }
+        catch (UncoveredException e) { residualUncovered++; Console.WriteLine("UNCOVERED " + name + " " + e.Message); }
         catch (Exception e) { failures++; Console.WriteLine("FAIL " + name + " " + e.GetType().Name + ": " + e.Message); }
     }
     private static List<CodeInstruction> Transform(List<CodeInstruction> body, MethodInfo site)
@@ -261,8 +316,12 @@ public static partial class AudioCaptureTests
         try { action(); } catch (InvalidOperationException) { return; }
         throw new Exception("expected strict rejection");
     }
-    public static int Main()
+    public static int Main(string[] args)
     {
+        if (args != null)
+            foreach (string arg in args)
+                if (arg.StartsWith("-only:", StringComparison.Ordinal))
+                    residualOnly = arg.Substring("-only:".Length);
         var initial = New();
         MethodInfo install = Plugin.GetMethod("InstallAuthoredAudioCaptureHooks", Private);
         if (install != null)
@@ -612,8 +671,22 @@ public static partial class AudioCaptureTests
         RunPlaybackCases();
         RunLifecycleCases();
         RunRecoveryCases();
+        // #257 lane 257-a1: install the gun/duck capture hooks once, after the enemy hooks above,
+        // then register the residual groups. A missing shape is reported as capability=0 and the
+        // dependent group turns BLOCKED instead of silently passing.
+        MethodInfo installGun = Plugin.GetMethod("InstallAuthoredAudioGunCaptureHooks", Private);
+        if (installGun != null)
+        {
+            try { installGun.Invoke(initial, new object[] { new Harmony("etgm.audio-gun.tests") }); }
+            catch (Exception e) { Console.WriteLine("GUN_HOOK_ERROR " + e.GetType().Name + ": " + e.Message); }
+        }
+        RegisterResidualTests();
 #endif
-        Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures + " nativeUnityExecution=false");
-        return failures == 0 ? 0 : 1;
+        Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures
+            + " skipped=" + residualSkipped + " blocked=" + residualBlocked
+            + " uncovered=" + residualUncovered
+            + " only=" + (residualOnly == null ? "all" : residualOnly)
+            + " nativeUnityExecution=false");
+        return failures == 0 && residualBlocked == 0 && residualUncovered == 0 ? 0 : 1;
     }
 }

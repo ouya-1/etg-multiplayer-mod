@@ -1,4 +1,4 @@
-param([string]$SourceDirectory = '', [string]$Label = 'candidate', [string]$OutputRoot = '', [switch]$Journal, [switch]$Transport, [switch]$Playback)
+param([string]$SourceDirectory = '', [string]$Label = 'candidate', [string]$OutputRoot = '', [string]$Only = '', [switch]$Journal, [switch]$Transport, [switch]$Playback)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 if ($Playback -and !$Transport) { throw 'Playback requires Transport' }
@@ -71,6 +71,10 @@ if ($Playback) {
     $sources += Join-Path $inputs.FullName 'AuthoredAudioLifecycleTests.cs'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'AuthoredAudioRecoveryTests.cs') -Destination $inputs.FullName
     $sources += Join-Path $inputs.FullName 'AuthoredAudioRecoveryTests.cs'
+    # #257 lane 257-a1: the residual (gun/duck tenure, duck playback, 4p fan-out) partial only
+    # compiles when -Playback pulls in the gun/duck product partials.
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'AuthoredAudioResidualTests.cs') -Destination $inputs.FullName
+    $sources += Join-Path $inputs.FullName 'AuthoredAudioResidualTests.cs'
 }
 $harmony = Join-Path (Split-Path -Parent $project) 'BepInEx/core/0Harmony.dll'
 Copy-Item -LiteralPath $harmony -Destination $out
@@ -92,8 +96,10 @@ $output = @(& $compiler @args 2>&1 | ForEach-Object { "$_" })
 $compileExit = $LASTEXITCODE
 $output | Set-Content -LiteralPath (Join-Path $out 'compile.log') -Encoding utf8
 $testExit = $null
+$runArgs = @()
 if ($compileExit -eq 0) {
-    $output = @(& $exe 2>&1 | ForEach-Object { "$_" })
+    if ($Only) { $runArgs += "-only:$Only" }
+    $output = @(& $exe @runArgs 2>&1 | ForEach-Object { "$_" })
     $testExit = $LASTEXITCODE
     $output | Set-Content -LiteralPath (Join-Path $out 'run.log') -Encoding utf8
 }
@@ -118,9 +124,42 @@ $hashes = @(Get-ChildItem -LiteralPath $out -File -Recurse | ForEach-Object {
 $hashes += @{path=$compiler; sha256=(Get-FileHash -LiteralPath $compiler).Hash}
 if ($Transport) { $hashes += @{path=$systemReference; sha256=(Get-FileHash -LiteralPath $systemReference).Hash} }
 $hashes += @($nativeInputs | ForEach-Object { @{path=$_;sha256=(Get-FileHash -LiteralPath $_).Hash} })
+# #257 lane 257-a1: machine-readable residual counts. A missing run.log or a failed compile
+# leaves the counts null (NA); they must never be reported as 0.
+$residualChecks = $null; $residualFailures = $null; $residualSkipped = $null
+$residualBlocked = $null; $residualUncovered = $null; $residualOnly = $null; $residualCaps = $null
+$residualGroups = @{}
+$runLog = Join-Path $out 'run.log'
+if (Test-Path -LiteralPath $runLog) {
+    $summary = @(Select-String -LiteralPath $runLog -Pattern '^SUMMARY ' -Encoding utf8)
+    if ($summary.Count -gt 0) {
+        $line = $summary[$summary.Count - 1].Line
+        $match = [regex]::Match($line, 'checks=(\d+)'); if ($match.Success) { $residualChecks = [int]$match.Groups[1].Value }
+        $match = [regex]::Match($line, 'failures=(\d+)'); if ($match.Success) { $residualFailures = [int]$match.Groups[1].Value }
+        $match = [regex]::Match($line, 'skipped=(\d+)'); if ($match.Success) { $residualSkipped = [int]$match.Groups[1].Value }
+        $match = [regex]::Match($line, 'blocked=(\d+)'); if ($match.Success) { $residualBlocked = [int]$match.Groups[1].Value }
+        $match = [regex]::Match($line, 'uncovered=(\d+)'); if ($match.Success) { $residualUncovered = [int]$match.Groups[1].Value }
+        $match = [regex]::Match($line, 'only=([^ ]+)'); if ($match.Success) { $residualOnly = $match.Groups[1].Value }
+    }
+    $capsLine = @(Select-String -LiteralPath $runLog -Pattern '^CAPS ' -Encoding utf8)
+    if ($capsLine.Count -gt 0) { $residualCaps = $capsLine[$capsLine.Count - 1].Line.Substring(5) }
+    # Group keys follow the plan; the control group matches only this lane's residual controls
+    # ("control-residual-..."), because the baseline suite already owns five "control-*" tests that
+    # must not be double-counted into the residual group (N5).
+    foreach ($group in @(@('m1-', 'm1-'), @('m2-', 'm2-'), @('m3-', 'm3-'), @('control-', 'control-residual-'))) {
+        $residualGroups[$group[0]] = @{
+            checks = @(Select-String -LiteralPath $runLog -Pattern ('^PASS ' + [regex]::Escape($group[1])) -Encoding utf8).Count
+            failures = @(Select-String -LiteralPath $runLog -Pattern ('^FAIL ' + [regex]::Escape($group[1])) -Encoding utf8).Count
+        }
+    }
+}
+$green = ($compileExit -eq 0) -and ($testExit -eq 0) -and ($nativeCompileExit -eq 0) -and ($nativeExit -eq 0) -and ($residualFailures -eq 0) -and ($residualBlocked -eq 0) -and ($residualUncovered -eq 0)
 @{compileExit=$compileExit;testExit=$testExit;source=$SourceDirectory;
-    command=@($compiler)+$args;runCommand=$exe;hashes=$hashes;nativeUnityExecution=$false;
+    command=@($compiler)+$args;runCommand=@($exe)+$runArgs;hashes=$hashes;nativeUnityExecution=$false;
     nativeCompileExit=$nativeCompileExit;nativeExit=$nativeExit;
+    checks=$residualChecks;failures=$residualFailures;skipped=$residualSkipped;
+    blocked=$residualBlocked;uncovered=$residualUncovered;only=$residualOnly;
+    groups=$residualGroups;green=$green;caps=$residualCaps;
     nativeCompileCommand=@($compiler)+$nativeArgs;nativeRunCommand=@($nativeExe)+$nativeInputs;
     scope='Actual complete capture module, Harmony patch installation/transpiler, ring and Roslyn-extracted EnemyEnableHook. Unity objects, enemy roster storage/OnEnemyEnabled, four native caller bodies and AkSoundEngine.PostEvent are explicit stand-ins; listener Start/subscription/tag matching is a native-service fixture. No Wwise runtime or network playback. Baseline absent module leaves original native boundary calls unchanged.'} |
     ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
