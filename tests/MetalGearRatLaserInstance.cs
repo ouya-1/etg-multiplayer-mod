@@ -326,6 +326,34 @@ public sealed partial class RealPlayProbe
     private float metalGearRatLaserHealthDropPhase2, metalGearRatLaserHealthDropTail;
     private float metalGearRatLaserArmorDropPhase2, metalGearRatLaserArmorDropTail;
     private bool metalGearRatLaserHealthStartCaptured, metalGearRatLaserHealthEndCaptured;
+    // #282v (fixture-only, default OFF): force ONE down of the client seat at
+    // ETGM_FIXTURE_FORCE_DOWN_SECONDS after the measured window opened, through the game's own death
+    // entry; no product file, damage, collision or authority flag changes.
+    private static readonly bool MetalGearRatLaserForceDown =
+        Environment.GetEnvironmentVariable("ETGM_FIXTURE_FORCE_DOWN") == "1";
+    private static readonly string MetalGearRatLaserForceDownSecondsRaw =
+        Environment.GetEnvironmentVariable("ETGM_FIXTURE_FORCE_DOWN_SECONDS");
+    private static readonly float MetalGearRatLaserForceDownSeconds =
+        MetalGearRatLaserForceDownSecondsFromEnvironment();
+    // -1 is the "requested but missing/invalid" sentinel: setup turns it into a harness failure.
+    private static float MetalGearRatLaserForceDownSecondsFromEnvironment()
+    {
+        float value;
+        if (string.IsNullOrEmpty(MetalGearRatLaserForceDownSecondsRaw)) return -1f;
+        return float.TryParse(MetalGearRatLaserForceDownSecondsRaw, NumberStyles.Float,
+            CultureInfo.InvariantCulture, out value) && value >= 5f && value <= 80f ? value : -1f;
+    }
+    private bool metalGearRatLaserForceDownFired, metalGearRatLaserForceDownVerified;
+    private bool metalGearRatLaserForceDownClearing;
+    private float metalGearRatLaserForceDownAtSeconds = -1f, metalGearRatLaserForceDownDownedSeconds = -1f;
+    private float metalGearRatLaserForceDownHealthBefore = -1f, metalGearRatLaserForceDownHealthAfter = -1f;
+    private float metalGearRatLaserForceDownArmorBefore = -1f, metalGearRatLaserForceDownArmorAfter = -1f;
+    private long metalGearRatLaserForceDownUtcTicks;
+    private int metalGearRatLaserForceDownFrame = -1, metalGearRatLaserForceDownVerifyFrame = -1;
+    private int metalGearRatLaserForceDownIsDead = -1, metalGearRatLaserForceDownLocalDowned = -1;
+    private int metalGearRatLaserForceDownApplied = -1, metalGearRatLaserForceDownPlayerGhost = -1;
+    private int metalGearRatLaserForceDownPreventAllDamageBefore = -1;
+    private string metalGearRatLaserForceDownOutcome = "disabled";
     private string metalGearRatLaserActorGuid;
     // #68 H2 (evidence-only): the bounded three-layer scene/pool scan. The attribution layer is
     // BasicBeamController; the diagnostic layer also counts the BeamController base type so a
@@ -1019,6 +1047,7 @@ public sealed partial class RealPlayProbe
     private void ObserveMetalGearRatLaserFrame()
     {
         if (!metalGearRatLaserRunning) return;
+        MetalGearRatLaserMaybeForceDown();
         // The idle baseline (phase 1) and the post-volley tail (phase 3) are deliberately not part of
         // the measured window; only the live attack phase is.
         if (projectileCasePhase == 2)
@@ -1763,6 +1792,10 @@ public sealed partial class RealPlayProbe
     private void MetalGearRatLaserObserveHealthChange(PlayerController player, float health, float maximum)
     {
         if (!metalGearRatLaserRunning || player == null || player.healthHaver == null) return;
+        // #282v (fixture-only): the forced down zeroes health on purpose; that one 1000->0 event is
+        // fixture input, not damage, so it never enters the #283 hit/drop accounting (V3 stays
+        // UNCOVERED, unchanged).
+        if (metalGearRatLaserForceDownClearing) return;
         for (int i = 0; i < metalGearRatLaserHealthWatches.Count; i++)
         {
             MetalGearRatLaserHealthWatch watch = metalGearRatLaserHealthWatches[i];
@@ -1850,6 +1883,142 @@ public sealed partial class RealPlayProbe
                     + " seconds=" + watch.firstDownSeconds.ToString("F3", CultureInfo.InvariantCulture));
             }
         }
+    }
+
+    // #282v (fixture-only): validate the opt-in once at setup and log the host side as ignored. The
+    // host is never forced down: its down books a team-wipe/settlement and would invalidate the run.
+    private bool MetalGearRatLaserArmForceDown()
+    {
+        if (!MetalGearRatLaserForceDown) return true;
+        if (MetalGearRatLaserForceDownSeconds < 0f)
+        {
+            metalGearRatLaserForceDownOutcome = "failed-invalid-seconds";
+            InstanceFatal(false, "FAIL_HARNESS", "ETGM_FIXTURE_FORCE_DOWN=1 requires"
+                + " ETGM_FIXTURE_FORCE_DOWN_SECONDS in [5,80]; got '"
+                + (MetalGearRatLaserForceDownSecondsRaw ?? "") + "'");
+            return false;
+        }
+        if (role != "B")
+        {
+            metalGearRatLaserForceDownOutcome = "ignored-role-A";
+            Log("METALGEARRAT-LASER force-down ignored role=" + role + " (client-seat only)");
+            return true;
+        }
+        metalGearRatLaserForceDownOutcome = "armed";
+        Log("METALGEARRAT-LASER force-down armed role=B seconds="
+            + MetalGearRatLaserForceDownSeconds.ToString("F1", CultureInfo.InvariantCulture));
+        return true;
+    }
+
+    // #282v (fixture-only): one down of the client's own seat, by the game's own death entry
+    // (PlayerController.Die) after zeroing health/armor the way the product's own fixture hook does
+    // (src/EtgMultiplayerDeathSummary.cs:762-788); the product's CoopPlayerDeathPrefix
+    // (src/EtgMultiplayerLifecycle.cs:200) books its normal down. Role B only, measured window only,
+    // once; the fixture top-up skips !IsAlive, so the down is not healed back. Seconds are measured
+    // from metalGearRatLaserStarted (the measured-window / phase-2 start), not projectileCaseStarted.
+    private void MetalGearRatLaserMaybeForceDown()
+    {
+        if (!MetalGearRatLaserForceDown) return;
+        if (metalGearRatLaserForceDownFired)
+        {
+            MetalGearRatLaserVerifyForceDown();
+            return;
+        }
+        if (role != "B" || projectileCasePhase != 2) return;
+        float seconds = Time.realtimeSinceStartup - metalGearRatLaserStarted;
+        if (seconds < MetalGearRatLaserForceDownSeconds) return;
+        metalGearRatLaserForceDownFired = true;
+        metalGearRatLaserForceDownAtSeconds = seconds;
+        metalGearRatLaserForceDownUtcTicks = DateTime.UtcNow.Ticks;
+        metalGearRatLaserForceDownFrame = Time.frameCount;
+        metalGearRatLaserForceDownVerifyFrame = Time.frameCount + 5;
+        metalGearRatLaserForceDownOutcome = "pending";
+        PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+        metalGearRatLaserForceDownPlayerGhost = player != null && player.IsGhost ? 1 : 0;
+        metalGearRatLaserForceDownPreventAllDamageBefore =
+            player != null && player.healthHaver != null && player.healthHaver.PreventAllDamage ? 1 : 0;
+        if (player == null || player.healthHaver == null || GameManager.Instance.PrimaryPlayer != player)
+            metalGearRatLaserForceDownOutcome = "failed-no-player";
+        else if (player.IsGhost)
+            metalGearRatLaserForceDownOutcome = "failed-ghost";
+        else if (player.healthHaver.PreventAllDamage)
+            metalGearRatLaserForceDownOutcome = "failed-damage-disabled";
+        else
+            metalGearRatLaserForceDownOutcome = MetalGearRatLaserApplyForceDown(player);
+        if (player != null && player.healthHaver != null)
+        {
+            metalGearRatLaserForceDownHealthAfter = player.healthHaver.GetCurrentHealth();
+            metalGearRatLaserForceDownArmorAfter = player.healthHaver.Armor;
+            metalGearRatLaserForceDownIsDead = player.healthHaver.IsDead ? 1 : 0;
+            metalGearRatLaserForceDownLocalDowned = MetalGearRatLaserReadLocalDowned();
+            metalGearRatLaserForceDownApplied =
+                metalGearRatLaserForceDownIsDead == 1 && metalGearRatLaserForceDownLocalDowned == 1 ? 1 : 0;
+            if (metalGearRatLaserForceDownApplied == 1)
+                metalGearRatLaserForceDownDownedSeconds = Time.realtimeSinceStartup - metalGearRatLaserStarted;
+        }
+        Log("METALGEARRAT-LASER force-down request role=" + role
+            + " base=windowStart seconds=" + seconds.ToString("F3", CultureInfo.InvariantCulture)
+            + " outcome=" + metalGearRatLaserForceDownOutcome);
+    }
+
+    // The product's own fixture hook does exactly this (DeathSummary KillLocalPlayerForDeathPage):
+    // zero health/armor, then call the game's own Die(Vector2), so CoopPlayerDeathPrefix sees IsDead
+    // and books the down instead of letting the native death path run.
+    private string MetalGearRatLaserApplyForceDown(PlayerController player)
+    {
+        MethodInfo die = typeof(PlayerController).GetMethod("Die",
+            BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null,
+            new Type[] { typeof(Vector2) }, null);
+        if (die == null) return "failed-no-death-entry";
+        metalGearRatLaserForceDownHealthBefore = player.healthHaver.GetCurrentHealth();
+        metalGearRatLaserForceDownArmorBefore = player.healthHaver.Armor;
+        try
+        {
+            metalGearRatLaserForceDownClearing = true;
+            try { player.healthHaver.ForceSetCurrentHealth(0f); }
+            finally { metalGearRatLaserForceDownClearing = false; }
+            player.healthHaver.Armor = 0f;
+            die.Invoke(player, new object[] { Vector2.zero });
+            return "applied";
+        }
+        catch (Exception error)
+        {
+            Exception cause = error is TargetInvocationException && error.InnerException != null
+                ? error.InnerException : error;
+            return "failed-" + cause.GetType().Name + ": " + cause.Message;
+        }
+    }
+
+    private int MetalGearRatLaserReadLocalDowned()
+    {
+        try { return Field<bool>("localDowned") ? 1 : 0; }
+        catch (Exception) { return -1; }
+    }
+
+    // Five frames after the request: the product's downing state is set synchronously in the Die
+    // prefix, so this only catches a resurrection/undo. If neither IsDead nor localDowned remains,
+    // the requested down did not take and the run may not claim it as covered.
+    private void MetalGearRatLaserVerifyForceDown()
+    {
+        if (metalGearRatLaserForceDownVerified || metalGearRatLaserForceDownVerifyFrame < 0) return;
+        if (Time.frameCount < metalGearRatLaserForceDownVerifyFrame) return;
+        metalGearRatLaserForceDownVerified = true;
+        PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+        bool dead = player != null && player.healthHaver != null && player.healthHaver.IsDead;
+        metalGearRatLaserForceDownIsDead = dead ? 1 : 0;
+        metalGearRatLaserForceDownLocalDowned = MetalGearRatLaserReadLocalDowned();
+        metalGearRatLaserForceDownApplied =
+            metalGearRatLaserForceDownIsDead == 1 && metalGearRatLaserForceDownLocalDowned == 1 ? 1 : 0;
+        if (metalGearRatLaserForceDownLocalDowned != 1
+            && metalGearRatLaserForceDownOutcome == "applied")
+            metalGearRatLaserForceDownOutcome = dead
+                ? "failed-isdead-without-localdowned" : "failed-not-down-after-5-frames";
+        if (metalGearRatLaserForceDownOutcome.StartsWith("failed", StringComparison.Ordinal))
+            MetalGearRatLaserUncovered("force-down", "the forced client down did not take ("
+                + metalGearRatLaserForceDownOutcome + "), so V0 cannot be claimed");
+        Log("METALGEARRAT-LASER force-down verify dead=" + metalGearRatLaserForceDownIsDead
+            + " localDowned=" + metalGearRatLaserForceDownLocalDowned
+            + " outcome=" + metalGearRatLaserForceDownOutcome);
     }
 
     private List<Dictionary<string, object>> MetalGearRatLaserHealthWatchRows()
@@ -1941,6 +2110,7 @@ public sealed partial class RealPlayProbe
             // authority are untouched, PreventAllDamage is still asserted false, and the value stays the
             // shared 1000-point fixture default (the product's own vitals path rejects maximum > 1000).
             MetalGearRatLaserArmFixtureHealth();
+            if (!MetalGearRatLaserArmForceDown()) { WriteMetalGearRatLaserEvidence(); yield break; }
             metalGearRatLaserHealthStart = player.healthHaver.GetCurrentHealth();
             metalGearRatLaserArmorStart = player.healthHaver.Armor;
             metalGearRatLaserHealthStartCaptured = metalGearRatLaserFixtureHealthArmed;
@@ -2123,6 +2293,10 @@ public sealed partial class RealPlayProbe
             // own pre-raise value. The fixture no longer writes a restore of its own, so an original can
             // never be captured after a raise or be overwritten by two competing restores.
             MetalGearRatLaserDisarmFixtureHealth();
+            if (MetalGearRatLaserForceDown && role == "B" && !metalGearRatLaserForceDownFired)
+                MetalGearRatLaserUncovered("force-down",
+                    "ETGM_FIXTURE_FORCE_DOWN=1 was set but the trigger never became due (outcome="
+                    + metalGearRatLaserForceDownOutcome + ")");
             metalGearRatLaserSurvivalWindowEndUtcTicks = DateTime.UtcNow.Ticks;
             if (metalGearRatLaserFixtureHealthArmed) fixtureHealthRestored = InstanceRestoreFixtureHealth();
             Log("METALGEARRAT-LASER fixture-health restored=" + fixtureHealthRestored
@@ -2997,6 +3171,32 @@ public sealed partial class RealPlayProbe
             "playerFirstDownFrame", metalGearRatLaserFirstDownFrame,
             "playerFirstDownSeconds", metalGearRatLaserFirstDownSeconds,
             "playerFirstDownUtcTicks", metalGearRatLaserFirstDownUtcTicks,
+            // #282v (fixture-only, evidence-only): the forced-down input and its read-back.
+            "forceDownRequested", MetalGearRatLaserForceDown,
+            "forceDownSeconds", MetalGearRatLaserForceDownSeconds,
+            "forceDownRole", role,
+            "forceDownOutcome", metalGearRatLaserForceDownOutcome,
+            "forceDownApplied", metalGearRatLaserForceDownApplied == 1,
+            "forceDownAppliedValue", metalGearRatLaserForceDownApplied,
+            "forceDownAtSeconds", metalGearRatLaserForceDownAtSeconds,
+            "forceDownDownedSeconds", metalGearRatLaserForceDownDownedSeconds,
+            "forceDownUtcTicks", metalGearRatLaserForceDownUtcTicks,
+            "forceDownFrame", metalGearRatLaserForceDownFrame,
+            "forceDownPlayerGhost", metalGearRatLaserForceDownPlayerGhost,
+            "forceDownPreventAllDamageBefore", metalGearRatLaserForceDownPreventAllDamageBefore,
+            "forceDownHealthBefore", metalGearRatLaserForceDownHealthBefore,
+            "forceDownHealthAfter", metalGearRatLaserForceDownHealthAfter,
+            "forceDownArmorBefore", metalGearRatLaserForceDownArmorBefore,
+            "forceDownArmorAfter", metalGearRatLaserForceDownArmorAfter,
+            "forceDownIsDeadAfter", metalGearRatLaserForceDownIsDead,
+            "forceDownIsDead", metalGearRatLaserForceDownIsDead == 1,
+            "forceDownLocalDownedValue", metalGearRatLaserForceDownLocalDowned,
+            "forceDownLocalDowned", metalGearRatLaserForceDownLocalDowned == 1,
+            "forceDownVerified", metalGearRatLaserForceDownVerified,
+            "forceDownHealthAccounting", "the forced 1000->0 health event is fixture input and is"
+                + " suppressed from the #283 hit/drop accounting; -1 on the fields above means not readable",
+            "forceDownClockBasis", "seconds are measured from metalGearRatLaserStarted (the measured"
+                + " window / phase-2 start), not from projectileCaseStarted",
             "playerMinHealth", metalGearRatLaserPlayerMinHealth,
             "playerMaximumDrop", metalGearRatLaserPlayerMaximumDrop,
             "healthAccountingSource", "health: HealthHaver.OnHealthChanged drops (one event per callback that"
