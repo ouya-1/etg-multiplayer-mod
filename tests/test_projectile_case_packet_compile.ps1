@@ -1,6 +1,7 @@
 #requires -Version 7.0
 # g167 compile gate: the packet observer must compile as part of the real native
-# probe, against the real g137 candidate DLL as a separate reference.
+# probe, against the accepted deployed product DLL as a separate reference (default
+# BepInEx/plugins/EtgMultiplayerMod.dll; productSha256 recorded).
 #
 # Why this gate exists
 #   g165 passed an offline fixture that compiled copied product source into the
@@ -15,8 +16,11 @@
 #
 # What is checked
 #   * the real probe source list is found and still contains the observer file;
-#   * the real managed-reference set is unchanged in shape (15 game DLLs) plus the
-#     three BepInEx/Harmony/product references the runner adds;
+#   * the real managed-reference set is unchanged in shape (16 game DLLs, pinned by
+#     name) plus the two BepInEx/Harmony references and the product, 19 in total;
+#   * other-source compile errors are a hard failure (FAIL_OTHER_SOURCE_COMPILE);
+#     observer errors keep their own attribution (FAIL_OBSERVER_COMPILE); a missing
+#     or mismatched product DLL is a GATE_ERROR;
 #   * the compile succeeds with C#5 against the separate candidate DLL;
 #   * the observer declares no reference to a product type that is not public in the
 #     candidate, read from the candidate's own metadata;
@@ -29,7 +33,11 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Out,
-    [string]$ProductPath
+    [string]$ProductPath,
+    [string]$ExpectedProductSha256,
+    [switch]$SelfTest,
+    [switch]$InjectOtherSourceError,
+    [switch]$InjectManagedReferenceDrift
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
@@ -48,26 +56,74 @@ for ($item = [IO.DirectoryInfo]::new($Out); $null -ne $item; $item = $item.Paren
 }
 $null = New-Item -ItemType Directory -Path $Out
 
-# The candidate must be the accepted g137 artefact unless the caller names another
-# product explicitly; a silent product change would make this gate prove nothing.
-$acceptedProductHash = '10C46F061C14C4F5512A9A2CDF08C087CA86618F2AE8AC515E8CA129D4C10ACF'
-if (-not $ProductPath) { $ProductPath = Join-Path $project 'local/issue4-20261015-142001018-f89dd048/EtgMultiplayerMod.dll' }
-$ProductPath = (Resolve-Path -LiteralPath $ProductPath).Path
-$productHash = (Get-FileHash -LiteralPath $ProductPath).Hash
-if ($productHash -cne $acceptedProductHash) {
-    throw "The compile gate is bound to the accepted g137 candidate, found $productHash."
-}
-
+# Product binding (plan A): the compile reference is the currently deployed product
+# DLL by default; every run records its SHA256, and an optional expected hash pins
+# the exact artefact.  A missing or mismatched product is a GATE_ERROR, never a pass.
 $result = [ordered]@{
     status = 'NOT_RUN'; gate = 'probe-compile-boundary'
-    product = $ProductPath; productSha256 = $productHash
+    product = $null; productSha256 = $null; productExpectedSha256 = $null
     languageVersion = 'CSharp5'
-    boundary = 'Compile only: the real native probe sources against the separate candidate DLL and game metadata; no Unity, no Harmony execution, no native csc equivalence, no performance claim.'
+    boundary = 'Compile only: the real native probe sources against the separate product DLL and game metadata; no Unity, no Harmony execution, no native csc equivalence, no performance claim.'
     copiedProductSourceIntoProbe = $false; injectedUsing = $false
     sourceCount = 0; referenceCount = 0; sourceStable = $false
+    expectedManagedReferenceCount = 16; managedReferenceCount = 0
+    injectedOtherSourceError = $false; injectedManagedReferenceDrift = $false
 }
+
+# The managed-reference set is pinned by name: a runner that adds, drops, renames or
+# duplicates a game DLL reference must turn this gate red, not silently change it.
+function Assert-ManagedReferenceSet([string[]]$Names) {
+    $expected = @(
+        'mscorlib.dll','System.dll','System.Core.dll','Assembly-CSharp.dll',
+        'Assembly-CSharp-firstpass.dll','PlayMaker.dll','UnityEngine.dll',
+        'UnityEngine.CoreModule.dll','UnityEngine.PhysicsModule.dll',
+        'UnityEngine.Physics2DModule.dll','UnityEngine.AnimationModule.dll',
+        'UnityEngine.ScreenCaptureModule.dll','UnityEngine.JSONSerializeModule.dll',
+        'UnityEngine.ParticleSystemModule.dll','UnityEngine.IMGUIModule.dll',
+        'UnityEngine.TextRenderingModule.dll')
+    $actual = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($name in @($Names)) {
+        if (-not $actual.Add($name)) { throw 'Native managed-reference set changed.' }
+    }
+    $expectedSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($name in $expected) { $null = $expectedSet.Add($name) }
+    if ($actual.Count -ne 16 -or -not $actual.SetEquals($expectedSet)) {
+        throw 'Native managed-reference set changed.'
+    }
+}
+
+# Observer errors keep their own attribution, but a failed compile caused by any
+# other probe source is a hard failure: exit 0 with other-source errors proves nothing.
+function Get-CompileClassification([object[]]$Diagnostics, [bool]$EmitSuccess) {
+    $observerErrors = @($Diagnostics | Where-Object {
+        $_.severity -eq 'Error' -and [IO.Path]::GetFileName($_.path) -ceq 'RealPlayProjectilePacketObservation.cs' })
+    $otherErrors = @($Diagnostics | Where-Object {
+        $_.severity -eq 'Error' -and [IO.Path]::GetFileName($_.path) -cne 'RealPlayProjectilePacketObservation.cs' })
+    $status = if ($EmitSuccess) { 'PASS_COMPILE_ONLY' }
+        elseif ($observerErrors.Count -ne 0) { 'FAIL_OBSERVER_COMPILE' }
+        else { 'FAIL_OTHER_SOURCE_COMPILE' }
+    [pscustomobject]@{ observerErrors = $observerErrors; otherErrors = $otherErrors; status = $status }
+}
+
 $stream = $null
 try {
+    if ($ExpectedProductSha256 -and $ExpectedProductSha256 -notmatch '^[0-9A-Fa-f]{64}$') {
+        throw "ExpectedProductSha256 must be 64 hex characters, found '$ExpectedProductSha256'."
+    }
+    if (-not $ProductPath) { $ProductPath = Join-Path $game 'BepInEx/plugins/EtgMultiplayerMod.dll' }
+    if (-not (Test-Path -LiteralPath $ProductPath -PathType Leaf)) {
+        throw "The product DLL is missing: $ProductPath"
+    }
+    $ProductPath = (Resolve-Path -LiteralPath $ProductPath).Path
+    $productHash = (Get-FileHash -LiteralPath $ProductPath).Hash
+    $result.product = $ProductPath
+    $result.productSha256 = $productHash
+    if ($ExpectedProductSha256) {
+        $result.productExpectedSha256 = $ExpectedProductSha256.ToUpperInvariant()
+        if ($productHash -cne $result.productExpectedSha256) {
+            throw "The product DLL is not the expected product, found $productHash."
+        }
+    }
     $parsers = @(foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
         $path = Join-Path $PSHOME $name
         Add-Type -Path $path
@@ -110,7 +166,12 @@ try {
         $node -is [Management.Automation.Language.StringConstantExpressionAst] -and
         $node.Value.EndsWith('.dll', [StringComparison]::Ordinal)
     }, $true) | ForEach-Object { $_.Value })
-    if ($referenceNames.Count -ne 15) { throw 'Native managed-reference set changed.' }
+    if ($InjectManagedReferenceDrift) {
+        $result.injectedManagedReferenceDrift = $true
+        $referenceNames = @($referenceNames) + @('UnityEngine.UIModule.dll')
+    }
+    Assert-ManagedReferenceSet $referenceNames
+    $result.managedReferenceCount = @($referenceNames).Count
 
     $paths = @(foreach ($name in $sourceNames) { Join-Path $project "tests/$name" })
     $guard = Join-Path $project 'tests/TestDesktopGuard.cs'
@@ -120,6 +181,7 @@ try {
         (Join-Path $game 'BepInEx/core/0Harmony.dll'),
         $ProductPath
     )
+    if ($referencePaths.Count -ne 19) { throw 'Native managed-reference total changed.' }
     foreach ($path in @($paths) + @($guard) + @($referencePaths)) {
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Probe compile input is missing: $path" }
     }
@@ -185,6 +247,12 @@ try {
     if ($guardEnd -lt 0) { throw 'Native guard extraction marker missing.' }
     $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
         $guardText.Substring(0, $guardEnd), $options, $guard, [Text.Encoding]::UTF8))
+    if ($InjectOtherSourceError) {
+        $result.injectedOtherSourceError = $true
+        $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
+            'namespace PacketCompileGateSelfTest { internal static class InjectedOtherSource { static void Run() { int value = "x"; } } }',
+            $options, (Join-Path $Out 'injected-other-source.cs'), [Text.Encoding]::UTF8))
+    }
     $references = [Collections.Generic.List[Microsoft.CodeAnalysis.MetadataReference]]::new()
     foreach ($path in $referencePaths) {
         $references.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($path))
@@ -323,18 +391,14 @@ try {
             column = $location.StartLinePosition.Character + 1
         }
     })
-    # The gate owns the observer file.  A concurrent worker editing its own probe
-    # source (g166's ProjectileCaseWave.cs / RealPlayProjectileCases.cs here) must not
-    # be reported as an observer defect, so the pass condition is: no error whose
-    # location is the observer file, plus a full success when nothing else is broken.
-    $observerErrors = @($result.diagnostics | Where-Object {
-        $_.severity -eq 'Error' -and [IO.Path]::GetFileName($_.path) -ceq 'RealPlayProjectilePacketObservation.cs' })
-    $otherErrors = @($result.diagnostics | Where-Object {
-        $_.severity -eq 'Error' -and [IO.Path]::GetFileName($_.path) -cne 'RealPlayProjectilePacketObservation.cs' })
-    $result.observerErrors = $observerErrors
-    $result.observerErrorCount = $observerErrors.Count
-    $result.otherSourceErrorCount = $otherErrors.Count
-    $result.otherSourceErrors = $otherErrors
+    # Observer errors keep their own attribution, but a compile that fails for any
+    # other reason is a hard failure: a gate that exits 0 while another probe source
+    # does not compile proves nothing.
+    $classification = Get-CompileClassification $result.diagnostics ([bool]$emit.Success)
+    $result.observerErrors = @($classification.observerErrors)
+    $result.observerErrorCount = @($classification.observerErrors).Count
+    $result.otherSourceErrorCount = @($classification.otherErrors).Count
+    $result.otherSourceErrors = @($classification.otherErrors)
     $result.sourceStable = @($result.inputs | Where-Object {
         (Get-FileHash -LiteralPath $_.path).Hash -cne $_.sha256
     }).Count -eq 0
@@ -343,10 +407,53 @@ try {
     $result.sourceNames = $sourceNames
     $result.emittedMemoryBytes = $stream.Length
     $result.constantChecks = $constantChecks
-    $result.status = if (-not $result.sourceStable) { 'INPUT_CHANGED' }
-        elseif ($observerErrors.Count -ne 0) { 'FAIL_OBSERVER_COMPILE' }
-        elseif ($emit.Success) { 'PASS_COMPILE_ONLY' }
-        else { 'PASS_OBSERVER_COMPILE_OTHER_SOURCE_ERRORS' }
+    $result.status = if (-not $result.sourceStable) { 'INPUT_CHANGED' } else { $classification.status }
+
+    if ($SelfTest) {
+        $cleanCaught = ($result.status -ceq 'PASS_COMPILE_ONLY') -and $emit.Success -and
+            (@($result.observerErrors).Count -eq 0)
+        $controlTrees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
+        foreach ($tree in $trees) { $controlTrees.Add($tree) }
+        $controlTrees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
+            'namespace PacketCompileGateSelfTest { internal static class SelftestOtherSourceControl { static int Broken() { int value = "x"; return value; } } }',
+            $options, (Join-Path $Out 'selftest-other-source.cs'), [Text.Encoding]::UTF8))
+        $controlStream = [IO.MemoryStream]::new()
+        try {
+            $controlCompilation = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create(
+                'RealPlayProbeSelfTestOtherSource', $controlTrees.ToArray(), $references.ToArray(), $compileOptions)
+            $controlEmit = $controlCompilation.Emit($controlStream)
+            $controlDiagnostics = @($controlEmit.Diagnostics | ForEach-Object {
+                $location = $_.Location.GetLineSpan()
+                [ordered]@{
+                    id = $_.Id; severity = $_.Severity.ToString(); message = $_.GetMessage()
+                    path = $location.Path; line = $location.StartLinePosition.Line + 1
+                    column = $location.StartLinePosition.Character + 1
+                }
+            })
+            $controlClassification = Get-CompileClassification $controlDiagnostics ([bool]$controlEmit.Success)
+            $otherSourceCaught = ($controlClassification.status -ceq 'FAIL_OTHER_SOURCE_COMPILE') -and
+                (@($controlClassification.observerErrors).Count -eq 0) -and
+                (@($controlClassification.otherErrors).Count -ge 1)
+        } finally { $controlStream.Dispose() }
+        $refsDriftCaught = $false
+        try { Assert-ManagedReferenceSet (@($referenceNames) + @('UnityEngine.UIModule.dll')) }
+        catch { $refsDriftCaught = ($_.Exception.Message -ceq 'Native managed-reference set changed.') }
+        $result.selfTest = [ordered]@{
+            passed = [bool]($cleanCaught -and $otherSourceCaught -and $refsDriftCaught)
+            cleanCaught = [bool]$cleanCaught
+            otherSourceCaught = [bool]$otherSourceCaught
+            refsDriftCaught = [bool]$refsDriftCaught
+            controlStatus = $controlClassification.status
+            controlOtherSourceErrorCount = @($controlClassification.otherErrors).Count
+            controlObserverErrorCount = @($controlClassification.observerErrors).Count
+            filesystemMutations = 0
+        }
+        if (-not $result.selfTest.passed) { $result.status = 'SELFTEST_FAIL' }
+        Write-Output ("PROBE_COMPILE_SELFTEST clean caught=" + $cleanCaught)
+        Write-Output ("PROBE_COMPILE_SELFTEST other-source caught=" + $otherSourceCaught + " status=" + $controlClassification.status)
+        Write-Output ("PROBE_COMPILE_SELFTEST refs-drift caught=" + $refsDriftCaught)
+        Write-Output "PROBE_COMPILE_SELFTEST_STORAGE filesystemMutations=0"
+    }
 } catch {
     $result.status = 'GATE_ERROR'
     $result.error = $_.Exception.ToString()
@@ -357,6 +464,7 @@ try {
         Set-Content -LiteralPath (Join-Path $Out 'result.json') -Encoding utf8NoBOM
 }
 [pscustomobject]$result | Select-Object status, compilerSuccess, sourceStable, sourceCount,
-    referenceCount, emittedMemoryBytes, observerErrorCount, otherSourceErrorCount,
-    observerNamesInternalProductTypes, constantChecks, observerErrors, error | ConvertTo-Json -Depth 8
-if ($result.status -notin @('PASS_COMPILE_ONLY', 'PASS_OBSERVER_COMPILE_OTHER_SOURCE_ERRORS')) { exit 1 }
+    referenceCount, managedReferenceCount, expectedManagedReferenceCount, product, productSha256,
+    productExpectedSha256, emittedMemoryBytes, observerErrorCount, otherSourceErrorCount,
+    observerNamesInternalProductTypes, constantChecks, selfTest, observerErrors, error | ConvertTo-Json -Depth 8
+if ($result.status -cne 'PASS_COMPILE_ONLY') { exit 1 }
