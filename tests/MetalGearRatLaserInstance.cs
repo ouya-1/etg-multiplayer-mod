@@ -194,6 +194,11 @@ public sealed partial class RealPlayProbe
         public bool cameraSampled, cameraAvailable;
         public float cameraOrthographicSize, cameraAspect;
         public Vector3 cameraPosition;
+        // #68 measurement (evidence-only): frame/UTC/seconds stamps for this node's hold. These are
+        // published only; no existing check reads them.
+        public int spawnFrame = -1, turnFrame = -1, firstMoveFrame = -1, endFrame = -1, firstOnScreenFrame = -1;
+        public long spawnUtcTicks, firstOnScreenUtcTicks;
+        public float spawnSeconds = -1f, turnSeconds = -1f, firstOnScreenSeconds = -1f;
     }
 
     private sealed class MetalGearRatLaserInvocation
@@ -206,6 +211,11 @@ public sealed partial class RealPlayProbe
         public string failure;
         public readonly List<int> spawnTicks = new List<int>();
         public readonly List<MetalGearRatLaserNode> nodeList = new List<MetalGearRatLaserNode>();
+        // #68 measurement (evidence-only): frame/UTC/seconds stamps for this invocation's beam hold.
+        public int fireFrame = -1, holdFirstFrame = -1, holdLastFrame = -1, holdFrames, holdMaxActiveBeams, beamObjectsMax;
+        public int firstSpawnFrame = -1, lastSpawnFrame = -1;
+        public long fireUtcTicks, holdFirstUtcTicks;
+        public float holdStartAt = -1f, holdEndAt = -1f, holdStartSeconds = -1f, holdEndSeconds = -1f;
     }
 
     private readonly Dictionary<Bullet, MetalGearRatLaserNode> metalGearRatLaserNodes =
@@ -267,6 +277,48 @@ public sealed partial class RealPlayProbe
     private int metalGearRatLaserBeamOnScreenSamples, metalGearRatLaserBeamSampledFrames;
     private bool metalGearRatLaserCaptureRequested;
     private int metalGearRatLaserCaptureFailed;
+    // #68 measurement (evidence-only): the run-level beam-hold ledger, the time anchors and the
+    // local player's health/armor hit accounting. None of these fields is read by an existing check.
+    private int metalGearRatLaserHoldFrames, metalGearRatLaserHoldMaxActiveBeams, metalGearRatLaserBeamObjectsMax;
+    private int metalGearRatLaserHoldFirstFrame = -1, metalGearRatLaserHoldLastFrame = -1;
+    private int metalGearRatLaserHoldOnScreenFrames;
+    private int metalGearRatLaserIdleFrame = -1;
+    private float metalGearRatLaserIdleAt = -1f;
+    private long metalGearRatLaserIdleUtcTicks, metalGearRatLaserPhase2StartUtcTicks;
+    private int metalGearRatLaserPhase2FirstFrame = -1;
+    private float metalGearRatLaserPhase2FirstSeconds = -1f;
+    private float metalGearRatLaserHealthStart = -1f, metalGearRatLaserHealthEnd = -1f;
+    private float metalGearRatLaserArmorStart = -1f, metalGearRatLaserArmorEnd = -1f;
+    private float metalGearRatLaserHealthPrev = -1f, metalGearRatLaserArmorPrev = -1f;
+    private int metalGearRatLaserPlayerHitEvents, metalGearRatLaserHealthSamples;
+    private int metalGearRatLaserHitEventFramesPhase2, metalGearRatLaserHitEventFramesTail;
+    private float metalGearRatLaserPlayerMinDrop = -1f, metalGearRatLaserPlayerTotalDrop;
+    private float metalGearRatLaserPlayerWeightedDropTotal, metalGearRatLaserHealthDropTotal, metalGearRatLaserArmorDropTotal;
+    private float metalGearRatLaserHealthDropPhase2, metalGearRatLaserHealthDropTail;
+    private float metalGearRatLaserArmorDropPhase2, metalGearRatLaserArmorDropTail;
+    private bool metalGearRatLaserHealthStartCaptured, metalGearRatLaserHealthEndCaptured;
+    private string metalGearRatLaserActorGuid;
+    // #68 H2 (evidence-only): the bounded three-layer scene/pool scan. The attribution layer is
+    // BasicBeamController; the diagnostic layer also counts the BeamController base type so a
+    // non-basic beam cannot hide inside the "no BasicBeamController" reading.
+    private int metalGearRatLaserSceneActorCount, metalGearRatLaserSceneActorLive, metalGearRatLaserSceneActorPooled, metalGearRatLaserSceneActorAssets;
+    private int metalGearRatLaserSceneBossActorCount, metalGearRatLaserSceneBossActorGuidMatch;
+    private int metalGearRatLaserSceneBossBeamShooterComponents, metalGearRatLaserSceneBossBeamShooterComponentsSum;
+    private int metalGearRatLaserSceneBossShootersWithLaserBeam, metalGearRatLaserSceneBossShootersFiring;
+    private int metalGearRatLaserSceneActorWithShooters;
+    private int metalGearRatLaserSceneShooterLive, metalGearRatLaserSceneShooterPooled, metalGearRatLaserSceneShooterAssets;
+    private int metalGearRatLaserSceneBeamLive, metalGearRatLaserSceneBeamPooled, metalGearRatLaserSceneBeamAssets;
+    private int metalGearRatLaserSceneAllBeamLive, metalGearRatLaserSceneAllBeamPooled, metalGearRatLaserSceneAllBeamAssets;
+    private int metalGearRatLaserSceneBeamRenderers, metalGearRatLaserSceneBeamMaxLive;
+    private int metalGearRatLaserSceneBeamFirstFrame = -1, metalGearRatLaserSceneBeamLastFrame = -1;
+    private int metalGearRatLaserSceneBeamScans, metalGearRatLaserSceneBeamLoadScans;
+    private bool metalGearRatLaserSceneBeamAvailable, metalGearRatLaserABeamControlScanned;
+    private string metalGearRatLaserSceneBeamFailure;
+    private float metalGearRatLaserSceneBeamAt = -1f, metalGearRatLaserSceneBeamScanMs;
+    private int metalGearRatLaserBankShootersWithLaserBeam = -1, metalGearRatLaserBankShootersFiring = -1;
+    private bool metalGearRatLaserABankControlCaptured;
+    private readonly List<string> metalGearRatLaserSceneActorNames = new List<string>();
+    private readonly List<string> metalGearRatLaserSceneBeamTypes = new List<string>();
     private string metalGearRatLaserGroup = "objectExists";
 
     // The original's own private entry points. They are invoked, never reimplemented: `Fire` is the
@@ -420,6 +472,7 @@ public sealed partial class RealPlayProbe
         if (node.endTick < 0)
         {
             node.endTick = bullet.Tick;
+            node.endFrame = Time.frameCount;
             if (node.termination == null) node.termination = reason;
         }
     }
@@ -469,6 +522,14 @@ public sealed partial class RealPlayProbe
         node.spawnDirection = bullet.Direction;
         node.spawnSpeed = bullet.Speed;
         node.spawnTick = bullet.Tick;
+        node.spawnFrame = Time.frameCount;
+        node.spawnUtcTicks = DateTime.UtcNow.Ticks;
+        node.spawnSeconds = Time.realtimeSinceStartup - projectileCaseStarted;
+        if (invocation != null)
+        {
+            if (invocation.firstSpawnFrame < 0) invocation.firstSpawnFrame = node.spawnFrame;
+            invocation.lastSpawnFrame = node.spawnFrame;
+        }
         node.fireTick = metalGearRatLaserCurrentRootTick;
         node.tileCollisionIgnored = projectile.specRigidbody != null && !projectile.specRigidbody.CollideWithTileMap;
         node.candidatesDropped = metalGearRatLaserFireBeamsDropped;
@@ -547,7 +608,11 @@ public sealed partial class RealPlayProbe
         metalGearRatLaserByProjectile[projectile] = node;
         Projectile owned = projectile;
         projectile.OnDestruction += delegate(Projectile ending) {
-            if (metalGearRatLaserRunning && node.endTick < 0 && owned != null) node.endTick = bullet.Tick;
+            if (metalGearRatLaserRunning && node.endTick < 0 && owned != null)
+            {
+                node.endTick = bullet.Tick;
+                node.endFrame = Time.frameCount;
+            }
         };
         Log("METALGEARRAT-LASER spawn round=" + invocation.round + " index=" + node.invocationIndex
             + " rootTick=" + node.fireTick + " bulletTick=" + node.spawnTick
@@ -610,6 +675,8 @@ public sealed partial class RealPlayProbe
         if (tick == MetalGearRatLaserTurnTick && node.turnTick < 0)
         {
             node.turnTick = tick;
+            node.turnFrame = Time.frameCount;
+            node.turnSeconds = Time.realtimeSinceStartup - p.projectileCaseStarted;
             node.aimActual = direction;
             Vector2 player = p.metalGearRatLaserBank == null ? Vector2.zero : p.metalGearRatLaserBank.PlayerPosition();
             node.aimPlayerX = player.x;
@@ -631,7 +698,11 @@ public sealed partial class RealPlayProbe
                 && Mathf.Abs(speed - MetalGearRatLaserTunedSpeed) <= MetalGearRatLaserSpeedTolerance)
                 node.rampEndTick = tick;
         }
-        if (node.firstMoveTick < 0 && moved > MetalGearRatLaserStationaryTolerance) node.firstMoveTick = tick;
+        if (node.firstMoveTick < 0 && moved > MetalGearRatLaserStationaryTolerance)
+        {
+            node.firstMoveTick = tick;
+            node.firstMoveFrame = Time.frameCount;
+        }
         if (!p.metalGearRatLaserMotion) return;
         if (node.motion.Count < MetalGearRatLaserMaximumSamples)
         {
@@ -762,6 +833,160 @@ public sealed partial class RealPlayProbe
             && viewport.y >= 0f && viewport.y <= 1f;
     }
 
+
+    // #68 H2 (evidence-only): one bounded, read-only scene/pool scan. The attribution layer is the
+    // ticket's own BasicBeamController; the diagnostic layer also counts the BeamController base type
+    // so another beam subclass cannot hide inside a "no BasicBeamController" reading. The boss actor
+    // layer deliberately does NOT reference MetalGearRatBeamsBehavior: that type is a plain
+    // [Serializable] behaviour class, not a Component, so it cannot be passed to
+    // FindObjectsOfTypeAll or GetComponentInChildren. It is identified by the bank's own
+    // AIBeamShooter signature instead. Nothing here creates, enables or changes a scene object.
+    private void ScanMetalGearRatLaserBeamsOnce()
+    {
+        int actorCount = 0, actorLive = 0, actorPooled = 0, actorAssets = 0;
+        int bossCount = 0, bossGuidMatch = 0, bossWithShooters = 0;
+        int bossShootersMax = 0, bossShootersSum = 0, bossWithBeam = 0, bossFiring = 0;
+        int shooterLive = 0, shooterPooled = 0, shooterAssets = 0;
+        int beamLive = 0, beamPooled = 0, beamAssets = 0, beamRenderers = 0;
+        int allBeamLive = 0, allBeamPooled = 0, allBeamAssets = 0;
+        List<string> actorNames = new List<string>();
+        List<string> beamTypes = new List<string>();
+        float scanStart = Time.realtimeSinceStartup;
+        try
+        {
+            foreach (AIActor actor in Resources.FindObjectsOfTypeAll<AIActor>())
+            {
+                if (actor == null) continue;
+                GameObject go = actor.gameObject;
+                if (go == null) continue;
+                AIBeamShooter[] shooters = actor.bulletBank == null
+                    ? null : actor.bulletBank.GetComponents<AIBeamShooter>();
+                bool bossCandidate = shooters != null && shooters.Length >= 2;
+                if (!go.scene.IsValid())
+                {
+                    if (bossCandidate) actorAssets++;
+                    continue;
+                }
+                actorCount++;
+                if (!bossCandidate) continue;
+                bossCount++;
+                if (!String.IsNullOrEmpty(metalGearRatLaserActorGuid)
+                    && String.Equals(actor.EnemyGuid, metalGearRatLaserActorGuid, StringComparison.Ordinal))
+                    bossGuidMatch++;
+                if (go.activeInHierarchy) actorLive++; else actorPooled++;
+                if (shooters.Length > bossShootersMax) bossShootersMax = shooters.Length;
+                bossShootersSum += shooters.Length;
+                bossWithShooters++;
+                if (actorNames.Count < 8 && !actorNames.Contains(actor.name)) actorNames.Add(actor.name);
+                for (int i = 0; i < shooters.Length; i++)
+                {
+                    AIBeamShooter shooter = shooters[i];
+                    if (shooter == null) continue;
+                    if (shooter.LaserBeam != null) bossWithBeam++;
+                    if (shooter.IsFiringLaser) bossFiring++;
+                }
+            }
+            foreach (AIBeamShooter shooter in Resources.FindObjectsOfTypeAll<AIBeamShooter>())
+            {
+                if (shooter == null) continue;
+                GameObject go = shooter.gameObject;
+                if (go == null) continue;
+                if (!go.scene.IsValid()) { shooterAssets++; continue; }
+                if (go.activeInHierarchy) shooterLive++; else shooterPooled++;
+            }
+            foreach (BasicBeamController beam in Resources.FindObjectsOfTypeAll<BasicBeamController>())
+            {
+                if (beam == null) continue;
+                GameObject go = beam.gameObject;
+                if (go == null) continue;
+                if (!go.scene.IsValid()) { beamAssets++; continue; }
+                if (go.activeInHierarchy) beamLive++; else beamPooled++;
+                Renderer[] renderers = go.GetComponentsInChildren<Renderer>(true);
+                if (renderers != null)
+                    for (int i = 0; i < renderers.Length; i++) if (renderers[i] != null) beamRenderers++;
+            }
+            foreach (BeamController beam in Resources.FindObjectsOfTypeAll<BeamController>())
+            {
+                if (beam == null) continue;
+                GameObject go = beam.gameObject;
+                if (go == null) continue;
+                if (!go.scene.IsValid()) { allBeamAssets++; continue; }
+                if (go.activeInHierarchy) allBeamLive++; else allBeamPooled++;
+                string type = beam.GetType().FullName;
+                if (beamTypes.Count < 8 && !beamTypes.Contains(type)) beamTypes.Add(type);
+            }
+            // The authority positive control is bound to the bank the fixture discovered, not to the
+            // whole scene: a stray beam elsewhere cannot make the ticket's own shooters look alive.
+            // It is captured ONCE, on the first scan that sees the ticket's own shooters firing. The
+            // later start/evidence scans must not overwrite it: by evidence time the actor is already
+            // destroyed, so a fresh scan would write 0 over the only real positive control.
+            if (role == "A" && !metalGearRatLaserABankControlCaptured && metalGearRatLaserBankShooters != null)
+            {
+                int withBeam = 0, firing = 0;
+                for (int i = 0; i < metalGearRatLaserBankShooters.Length; i++)
+                {
+                    AIBeamShooter shooter = metalGearRatLaserBankShooters[i];
+                    if (shooter == null) continue;
+                    if (shooter.LaserBeam != null) withBeam++;
+                    if (shooter.IsFiringLaser) firing++;
+                }
+                if (firing > 0)
+                {
+                    metalGearRatLaserBankShootersWithLaserBeam = withBeam;
+                    metalGearRatLaserBankShootersFiring = firing;
+                    metalGearRatLaserABankControlCaptured = true;
+                }
+            }
+            metalGearRatLaserSceneActorCount = actorCount;
+            metalGearRatLaserSceneActorLive = actorLive;
+            metalGearRatLaserSceneActorPooled = actorPooled;
+            metalGearRatLaserSceneActorAssets = actorAssets;
+            metalGearRatLaserSceneBossActorCount = bossCount;
+            metalGearRatLaserSceneBossActorGuidMatch = bossGuidMatch;
+            metalGearRatLaserSceneBossBeamShooterComponents = bossShootersMax;
+            metalGearRatLaserSceneBossBeamShooterComponentsSum = bossShootersSum;
+            metalGearRatLaserSceneBossShootersWithLaserBeam = bossWithBeam;
+            metalGearRatLaserSceneBossShootersFiring = bossFiring;
+            metalGearRatLaserSceneActorWithShooters = bossWithShooters;
+            // Keep the first-seen names: the evidence-time A scan runs after the actor is destroyed,
+            // so a Clear/AddRange there would erase the only names the run ever saw.
+            if (metalGearRatLaserSceneActorNames.Count == 0)
+                metalGearRatLaserSceneActorNames.AddRange(actorNames);
+            metalGearRatLaserSceneShooterLive = shooterLive;
+            metalGearRatLaserSceneShooterPooled = shooterPooled;
+            metalGearRatLaserSceneShooterAssets = shooterAssets;
+            metalGearRatLaserSceneBeamLive = beamLive;
+            metalGearRatLaserSceneBeamPooled = beamPooled;
+            metalGearRatLaserSceneBeamAssets = beamAssets;
+            metalGearRatLaserSceneBeamRenderers = beamRenderers;
+            if (beamLive > metalGearRatLaserSceneBeamMaxLive) metalGearRatLaserSceneBeamMaxLive = beamLive;
+            if (beamLive > 0 && metalGearRatLaserSceneBeamFirstFrame < 0)
+                metalGearRatLaserSceneBeamFirstFrame = Time.frameCount;
+            if (beamLive > 0) metalGearRatLaserSceneBeamLastFrame = Time.frameCount;
+            metalGearRatLaserSceneAllBeamLive = allBeamLive;
+            metalGearRatLaserSceneAllBeamPooled = allBeamPooled;
+            metalGearRatLaserSceneAllBeamAssets = allBeamAssets;
+            metalGearRatLaserSceneBeamTypes.Clear();
+            metalGearRatLaserSceneBeamTypes.AddRange(beamTypes);
+            metalGearRatLaserSceneBeamScans++;
+            metalGearRatLaserSceneBeamAvailable = true;
+            metalGearRatLaserSceneBeamFailure = null;
+        }
+        catch (Exception error)
+        {
+            metalGearRatLaserSceneBeamAvailable = false;
+            string message = error.GetType().Name + ": " + error.Message;
+            if (metalGearRatLaserSceneBeamFailure == null)
+                Log("METALGEARRAT-LASER scene scan failed " + message);
+            metalGearRatLaserSceneBeamFailure = message.Length > 200 ? message.Substring(0, 200) : message;
+        }
+        finally
+        {
+            metalGearRatLaserSceneBeamAt = Time.realtimeSinceStartup;
+            metalGearRatLaserSceneBeamScanMs = (Time.realtimeSinceStartup - scanStart) * 1000f;
+        }
+    }
+
     private void ObserveMetalGearRatLaserFrame()
     {
         if (!metalGearRatLaserRunning) return;
@@ -790,19 +1015,53 @@ public sealed partial class RealPlayProbe
         if (role == "A" && metalGearRatLaserBankShooters != null)
         {
             bool sawFiringBeam = false;
+            bool firingOnScreen = false;
+            int firing = 0, present = 0;
             for (int i = 0; i < metalGearRatLaserBankShooters.Length; i++)
             {
                 AIBeamShooter shooter = metalGearRatLaserBankShooters[i];
-                if (shooter == null || !shooter.IsFiringLaser || shooter.LaserBeam == null) continue;
+                if (shooter == null) continue;
+                if (shooter.LaserBeam != null) present++;
+                if (!shooter.IsFiringLaser || shooter.LaserBeam == null) continue;
                 sawFiringBeam = true;
+                firing++;
                 Vector2 origin = shooter.LaserBeam.Origin;
-                if (MetalGearRatLaserOnScreen(camera, new Vector3(origin.x, origin.y, 0f)))
+                if (MetalGearRatLaserOnScreen(camera, new Vector3(origin.x, origin.y, 0f))) firingOnScreen = true;
+            }
+            // Preserve the existing per-frame meaning of these two counters: one increment for a frame
+            // that carried at least one firing beam, and one for a frame whose firing-beam origin was
+            // inside the viewport. The hold ledger below is a separate, additive read.
+            if (firingOnScreen) metalGearRatLaserBeamOnScreenSamples++;
+            if (sawFiringBeam) metalGearRatLaserBeamSampledFrames++;
+            if (present > metalGearRatLaserBeamObjectsMax) metalGearRatLaserBeamObjectsMax = present;
+            if (firing > 0)
+            {
+                metalGearRatLaserHoldFrames++;
+                if (metalGearRatLaserHoldFirstFrame < 0) metalGearRatLaserHoldFirstFrame = Time.frameCount;
+                metalGearRatLaserHoldLastFrame = Time.frameCount;
+                if (firing > metalGearRatLaserHoldMaxActiveBeams) metalGearRatLaserHoldMaxActiveBeams = firing;
+                if (firingOnScreen) metalGearRatLaserHoldOnScreenFrames++;
+                MetalGearRatLaserInvocation current = metalGearRatLaserCurrent;
+                if (current != null)
                 {
-                    metalGearRatLaserBeamOnScreenSamples++;
-                    break;
+                    if (current.holdFirstFrame < 0)
+                    {
+                        current.holdFirstFrame = Time.frameCount;
+                        current.holdStartAt = Time.realtimeSinceStartup;
+                        current.holdStartSeconds = Time.realtimeSinceStartup - projectileCaseStarted;
+                        current.holdFirstUtcTicks = DateTime.UtcNow.Ticks;
+                    }
+                    current.holdLastFrame = Time.frameCount;
+                    current.holdFrames++;
+                    if (firing > current.holdMaxActiveBeams) current.holdMaxActiveBeams = firing;
+                    if (present > current.beamObjectsMax) current.beamObjectsMax = present;
+                }
+                if (!metalGearRatLaserABeamControlScanned)
+                {
+                    metalGearRatLaserABeamControlScanned = true;
+                    ScanMetalGearRatLaserBeamsOnce();
                 }
             }
-            if (sawFiringBeam) metalGearRatLaserBeamSampledFrames++;
         }
         foreach (MetalGearRatLaserNode node in metalGearRatLaserNodeList)
         {
@@ -822,9 +1081,69 @@ public sealed partial class RealPlayProbe
                 int tick = node.bullet == null ? 0 : node.bullet.Tick;
                 if (node.firstOnScreenTick < 0) node.firstOnScreenTick = tick;
                 node.lastOnScreenTick = tick;
+                if (node.firstOnScreenFrame < 0)
+                {
+                    node.firstOnScreenFrame = Time.frameCount;
+                    node.firstOnScreenUtcTicks = DateTime.UtcNow.Ticks;
+                    node.firstOnScreenSeconds = Time.realtimeSinceStartup - projectileCaseStarted;
+                }
             }
         }
-        if (role == "B") ObserveMetalGearRatLaserReplicas(camera);
+        // #68 H4 (evidence-only): per-frame local primary player health/armor. A frame where the
+        // weighted drop is positive counts as one hit event; same-frame multiple hits are not
+        // separable this way (published as an UNCOVERED boundary). The damage source (beam vs
+        // endpoint bullet) is not attributed here either.
+        PlayerController localPlayer = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+        if (localPlayer != null && localPlayer.healthHaver != null)
+        {
+            float health = localPlayer.healthHaver.GetCurrentHealth();
+            float armor = localPlayer.healthHaver.Armor;
+            if (metalGearRatLaserHealthPrev >= 0f)
+            {
+                float healthDrop = Mathf.Max(0f, metalGearRatLaserHealthPrev - health);
+                float armorDrop = Mathf.Max(0f, metalGearRatLaserArmorPrev - armor);
+                float weightedDrop = healthDrop + 0.5f * armorDrop;
+                if (weightedDrop > 0f)
+                {
+                    metalGearRatLaserPlayerHitEvents++;
+                    metalGearRatLaserPlayerTotalDrop += weightedDrop;
+                    metalGearRatLaserPlayerWeightedDropTotal += weightedDrop;
+                    metalGearRatLaserHealthDropTotal += healthDrop;
+                    metalGearRatLaserArmorDropTotal += armorDrop;
+                    if (metalGearRatLaserPlayerMinDrop < 0f || weightedDrop < metalGearRatLaserPlayerMinDrop)
+                        metalGearRatLaserPlayerMinDrop = weightedDrop;
+                    if (projectileCasePhase == 2)
+                    {
+                        metalGearRatLaserHitEventFramesPhase2++;
+                        metalGearRatLaserHealthDropPhase2 += healthDrop;
+                        metalGearRatLaserArmorDropPhase2 += armorDrop;
+                    }
+                    else if (projectileCasePhase == 3)
+                    {
+                        metalGearRatLaserHitEventFramesTail++;
+                        metalGearRatLaserHealthDropTail += healthDrop;
+                        metalGearRatLaserArmorDropTail += armorDrop;
+                    }
+                }
+            }
+            metalGearRatLaserHealthSamples++;
+            metalGearRatLaserHealthPrev = health;
+            metalGearRatLaserArmorPrev = armor;
+        }
+        if (role == "B")
+        {
+            ObserveMetalGearRatLaserReplicas(camera);
+            // The client's bounded load-time scan: at most 20 one-second samples, so a Performance
+            // run's frame cost is not dominated by the observer. The scan is evidence only.
+            if (metalGearRatLaserRunning && projectileCasePhase == 2
+                && metalGearRatLaserSceneBeamLoadScans < 20
+                && (metalGearRatLaserSceneBeamAt < 0f
+                    || Time.realtimeSinceStartup - metalGearRatLaserSceneBeamAt >= 1f))
+            {
+                metalGearRatLaserSceneBeamLoadScans++;
+                ScanMetalGearRatLaserBeamsOnce();
+            }
+        }
     }
 
     private void ObserveMetalGearRatLaserReplicas(Camera camera)
@@ -851,6 +1170,11 @@ public sealed partial class RealPlayProbe
                         "missingProjectileSamples", 0, "missingSpriteSamples", 0,
                         "firstX", 0f, "firstY", 0f, "lastX", 0f, "lastY", 0f,
                         "firstFrame", Time.frameCount, "lastFrame", Time.frameCount,
+                        "firstSeenUtcTicks", DateTime.UtcNow.Ticks,
+                        "firstSeenSeconds", Time.realtimeSinceStartup - projectileCaseStarted,
+                        "lastSeenSeconds", Time.realtimeSinceStartup - projectileCaseStarted,
+                        "firstOnScreenFrame", -1, "lastOnScreenFrame", -1,
+                        "firstOnScreenUtcTicks", 0L, "firstOnScreenSeconds", -1f,
                         "positions", new List<Dictionary<string, object>>());
                     metalGearRatLaserRemoteRows.Add(row);
                     metalGearRatLaserRemoteReceived++;
@@ -858,6 +1182,7 @@ public sealed partial class RealPlayProbe
                 object state = entry.Value;
                 Projectile projectile = state == null ? null : Member<Projectile>(state, "projectile");
                 row["lastFrame"] = Time.frameCount;
+                row["lastSeenSeconds"] = Time.realtimeSinceStartup - projectileCaseStarted;
                 List<Dictionary<string, object>> positions = (List<Dictionary<string, object>>)row["positions"];
                 if (projectile == null)
                 {
@@ -900,6 +1225,13 @@ public sealed partial class RealPlayProbe
                 {
                     row["onScreenSamples"] = (int)row["onScreenSamples"] + 1;
                     metalGearRatLaserRemoteOnScreen++;
+                    if ((int)row["firstOnScreenFrame"] < 0)
+                    {
+                        row["firstOnScreenFrame"] = Time.frameCount;
+                        row["firstOnScreenUtcTicks"] = DateTime.UtcNow.Ticks;
+                        row["firstOnScreenSeconds"] = Time.realtimeSinceStartup - projectileCaseStarted;
+                    }
+                    row["lastOnScreenFrame"] = Time.frameCount;
                 }
             }
         }
@@ -1065,6 +1397,7 @@ public sealed partial class RealPlayProbe
             metalGearRatLaserBankScan.Add(candidates[i].Key + (i == 0 ? " (used)" : " (registered, not used)"));
         metalGearRatLaserMatchedEntry = candidates[0].Key;
         metalGearRatLaserPrefabToSpawn = candidates[0].Value;
+        metalGearRatLaserActorGuid = metalGearRatLaserPrefabToSpawn == null ? null : metalGearRatLaserPrefabToSpawn.EnemyGuid;
         return true;
     }
 
@@ -1182,8 +1515,17 @@ public sealed partial class RealPlayProbe
             MetalGearRatLaserHarnessFailure(invocation.failure);
             yield break;
         }
+        invocation.fireFrame = Time.frameCount;
+        invocation.fireUtcTicks = DateTime.UtcNow.Ticks;
         invocation.beamsStarted = MetalGearRatLaserCountFiring() > 0;
         invocation.beamShootersStarted = MetalGearRatLaserCountFiring();
+        if (invocation.beamsStarted && invocation.holdFirstFrame < 0)
+        {
+            invocation.holdFirstFrame = Time.frameCount;
+            invocation.holdStartAt = Time.realtimeSinceStartup;
+            invocation.holdStartSeconds = Time.realtimeSinceStartup - projectileCaseStarted;
+            invocation.holdFirstUtcTicks = DateTime.UtcNow.Ticks;
+        }
         // Read the beam resource identity HERE and only here: the original's own Fire() has just run
         // StartFiringLaser on every shooter, so this is the one moment a live LaserBeam object is
         // guaranteed to exist. Late (at validation) every shooter may already have stopped and the
@@ -1219,6 +1561,7 @@ public sealed partial class RealPlayProbe
         }
         invocation.attackSeconds = Time.realtimeSinceStartup - started;
         invocation.beamShootersStopped = MetalGearRatLaserCountFiring();
+        if (invocation.beamsStarted) CloseMetalGearRatLaserHold(invocation);
         if (!invocation.beamsStopped && MetalGearRatLaserStopLasersMethod != null)
         {
             // The bounded stop is the original's own teardown, so no beam and no root script is left
@@ -1238,6 +1581,36 @@ public sealed partial class RealPlayProbe
             + " usable=" + invocation.usable
             + " spawnTicks=" + MetalGearRatLaserTickList(invocation.spawnTicks)
             + (invocation.failure == null ? "" : " failure=" + invocation.failure));
+    }
+
+    // #68 measurement helper: capture the window-end health/armor exactly once, before the
+    // fixture restores its own health. WriteMetalGearRatLaserEvidence() is called once before the
+    // restore and once in the finally block; without this latch the second file would overwrite the
+    // real window-end values with the restored ones.
+    private void CaptureMetalGearRatLaserHealthEnd()
+    {
+        if (metalGearRatLaserHealthEndCaptured) return;
+        PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+        if (player == null || player.healthHaver == null) return;
+        metalGearRatLaserHealthEnd = player.healthHaver.GetCurrentHealth();
+        metalGearRatLaserArmorEnd = player.healthHaver.Armor;
+        metalGearRatLaserHealthEndCaptured = true;
+    }
+
+    // #68 measurement helper: close the frame/UTC hold window for one invocation. It is
+    // idempotent and uses the run-level last firing frame, so a bounded stop does not invent a
+    // frame that never carried a firing beam.
+    private void CloseMetalGearRatLaserHold(MetalGearRatLaserInvocation invocation)
+    {
+        if (invocation == null) return;
+        int last = metalGearRatLaserHoldLastFrame;
+        if (last < 0) last = Time.frameCount;
+        if (invocation.holdLastFrame < 0) invocation.holdLastFrame = last;
+        if (invocation.holdEndAt < 0f)
+        {
+            invocation.holdEndAt = Time.realtimeSinceStartup;
+            invocation.holdEndSeconds = Time.realtimeSinceStartup - projectileCaseStarted;
+        }
     }
 
     // Per-ticket completeness of one round, and the ONLY thing that admits a round to the kept set.
@@ -1346,6 +1719,12 @@ public sealed partial class RealPlayProbe
                 yield break;
             }
             adjusted = true;
+            // #68 H4 (evidence-only): the fixture's own 1000-point health is the start anchor.
+            metalGearRatLaserHealthStart = player.healthHaver.GetCurrentHealth();
+            metalGearRatLaserArmorStart = player.healthHaver.Armor;
+            metalGearRatLaserHealthPrev = metalGearRatLaserHealthStart;
+            metalGearRatLaserArmorPrev = metalGearRatLaserArmorStart;
+            metalGearRatLaserHealthStartCaptured = true;
             Vector2 center = room.area.UnitCenter;
             // Staging only: the actor sits on the room's own centre column so every beam has the same
             // clearance in every direction and the whole firing geometry fits the room camera fixture,
@@ -1435,7 +1814,12 @@ public sealed partial class RealPlayProbe
             BeginProjectileCasePhase(1);
             yield return new WaitForSeconds(2f);
             yield return Barrier("metalgearrat-laser-idle");
+            metalGearRatLaserIdleFrame = Time.frameCount;
+            metalGearRatLaserIdleAt = Time.realtimeSinceStartup;
+            metalGearRatLaserIdleUtcTicks = DateTime.UtcNow.Ticks;
+            ScanMetalGearRatLaserBeamsOnce();
             BeginProjectileCasePhase(2);
+            metalGearRatLaserPhase2StartUtcTicks = DateTime.UtcNow.Ticks;
             metalGearRatLaserRunning = true;
             metalGearRatLaserStarted = Time.realtimeSinceStartup;
             // The measured window opens BEFORE the first invocation fires and stays open while rounds
@@ -1509,6 +1893,7 @@ public sealed partial class RealPlayProbe
             foreach (MetalGearRatLaserNode node in metalGearRatLaserNodeList)
                 if (node.projectile != null) node.projectile.DieInAir();
             if (metalGearRatLaserActor != null) UnityEngine.Object.Destroy(metalGearRatLaserActor.gameObject);
+            CaptureMetalGearRatLaserHealthEnd();
             if (adjusted && player != null && player.healthHaver != null && player.healthHaver.IsAlive)
             {
                 player.healthHaver.SetHealthMaximum(maximum);
@@ -2031,6 +2416,14 @@ public sealed partial class RealPlayProbe
                 "fireTick", node.fireTick, "spawnTick", node.spawnTick,
                 "spawnX", node.spawnPosition.x, "spawnY", node.spawnPosition.y,
                 "spawnDirection", node.spawnDirection, "spawnSpeed", node.spawnSpeed,
+                "spawnFrame", node.spawnFrame, "spawnUtcTicks", node.spawnUtcTicks,
+                "spawnSeconds", node.spawnSeconds, "turnFrame", node.turnFrame,
+                "turnSeconds", node.turnSeconds, "firstMoveFrame", node.firstMoveFrame,
+                "endFrame", node.endFrame, "firstOnScreenFrame", node.firstOnScreenFrame,
+                "firstOnScreenUtcTicks", node.firstOnScreenUtcTicks,
+                "firstOnScreenSeconds", node.firstOnScreenSeconds,
+                "holdFramesNode", node.spawnFrame >= 0 && node.turnFrame >= 0
+                    ? node.turnFrame - node.spawnFrame : -1,
                 "candidateCount", node.candidateCount, "candidatesDropped", node.candidatesDropped,
                 "beamKeys", node.beamKeys, "beamCandidates", candidates,
                 "endpointBestIndex", node.endpointBestIndex,
@@ -2069,6 +2462,24 @@ public sealed partial class RealPlayProbe
 
     private void WriteMetalGearRatLaserEvidence()
     {
+        // One final bounded scan at evidence time. On the authority this is a post-stop snapshot
+        // (pooled beams, if any); on the client it is the third layer of the same read.
+        ScanMetalGearRatLaserBeamsOnce();
+        // #68 measurement (evidence-only): phase-2 start frame/seconds from this peer's own frame
+        // series; the other peer's values are never read here. The analyzer joins the two files.
+        int phase2First = -1;
+        float phase2FirstSeconds = -1f;
+        foreach (ProjectileCaseFrame frame in projectileCaseFrames ?? new List<ProjectileCaseFrame>())
+                if (frame.phase == 2) { phase2First = frame.frame; phase2FirstSeconds = frame.seconds; break; }
+        metalGearRatLaserPhase2FirstFrame = phase2First;
+        metalGearRatLaserPhase2FirstSeconds = phase2FirstSeconds;
+        // Health/armor end is latched before the finally block restores the fixture health; the
+        // latch makes the second (finally) write keep the real window-end values.
+        CaptureMetalGearRatLaserHealthEnd();
+        float playerHealthDrop = metalGearRatLaserHealthStart >= 0f && metalGearRatLaserHealthEnd >= 0f
+            ? metalGearRatLaserHealthStart - metalGearRatLaserHealthEnd : -1f;
+        float playerArmorDrop = metalGearRatLaserArmorStart >= 0f && metalGearRatLaserArmorEnd >= 0f
+            ? metalGearRatLaserArmorStart - metalGearRatLaserArmorEnd : -1f;
         List<Dictionary<string, object>> invocations = new List<Dictionary<string, object>>();
         foreach (MetalGearRatLaserInvocation invocation in metalGearRatLaserInvocations)
         {
@@ -2081,7 +2492,17 @@ public sealed partial class RealPlayProbe
                 "firingTime", invocation.firingTime, "attackSeconds", invocation.attackSeconds,
                 "beamsStarted", invocation.beamsStarted, "beamsStopped", invocation.beamsStopped,
                 "selfStopped", invocation.selfStopped, "usable", invocation.usable,
-                "failure", invocation.failure));
+                "failure", invocation.failure,
+                "fireFrame", invocation.fireFrame, "fireUtcTicks", invocation.fireUtcTicks,
+                "holdFirstFrame", invocation.holdFirstFrame, "holdLastFrame", invocation.holdLastFrame,
+                "holdFrames", invocation.holdFrames, "holdMaxActiveBeams", invocation.holdMaxActiveBeams,
+                "beamObjectsMax", invocation.beamObjectsMax,
+                "holdStartAt", invocation.holdStartAt, "holdEndAt", invocation.holdEndAt,
+                "holdFirstUtcTicks", invocation.holdFirstUtcTicks,
+                "firstSpawnFrame", invocation.firstSpawnFrame, "lastSpawnFrame", invocation.lastSpawnFrame,
+                "holdStartSeconds", invocation.holdStartSeconds, "holdEndSeconds", invocation.holdEndSeconds,
+                "holdLatencyFrames", invocation.holdFirstFrame >= 0 && phase2First >= 0
+                    ? invocation.holdFirstFrame - phase2First : -1));
         }
         List<float> times = new List<float>();
         int over50 = 0, over100 = 0, firstGc = -1, lastGc = 0;
@@ -2108,6 +2529,50 @@ public sealed partial class RealPlayProbe
         foreach (string group in metalGearRatLaserGroupOrder)
             groups.Add(group, MetalGearRatLaserGroupRow(group));
         List<MetalGearRatLaserInvocation> kept = MetalGearRatLaserKeptInvocations();
+        // #68 measurement aggregates (evidence-only). Cross-peer deltas are NOT computed here: each
+        // peer only sees its own frames/clock; the analyzer joins the two evidence files by world id.
+        List<float> holdFrameList = new List<float>();
+        List<float> holdNodeList = new List<float>();
+        float firstAObjectFrame = -1f, firstAOnScreenFrame = -1f;
+        float firstBObjectFrame = -1f, firstBOnScreenFrame = -1f;
+        int termHitRigidbody = 0, termHitTile = 0, termDieInAir = 0, termScriptVanish = 0, termOther = 0;
+        foreach (MetalGearRatLaserInvocation invocation in metalGearRatLaserInvocations)
+            if (invocation.holdFrames > 0) holdFrameList.Add(invocation.holdFrames);
+        foreach (MetalGearRatLaserNode node in metalGearRatLaserNodeList)
+        {
+            if (node.spawnFrame >= 0 && node.turnFrame >= node.spawnFrame)
+                holdNodeList.Add(node.turnFrame - node.spawnFrame);
+            if (node.spawnFrame >= 0 && (firstAObjectFrame < 0f || node.spawnFrame < firstAObjectFrame))
+                firstAObjectFrame = node.spawnFrame;
+            if (node.firstOnScreenFrame >= 0
+                && (firstAOnScreenFrame < 0f || node.firstOnScreenFrame < firstAOnScreenFrame))
+                firstAOnScreenFrame = node.firstOnScreenFrame;
+            if (node.termination == "script_vanish") termScriptVanish++;
+            else if (node.nativeTermination == "HitRigidbody") termHitRigidbody++;
+            else if (node.nativeTermination == "HitTile") termHitTile++;
+            else if (node.nativeTermination == "DieInAir") termDieInAir++;
+            else if (node.endTick >= 0) termOther++;
+        }
+        foreach (Dictionary<string, object> replica in metalGearRatLaserRemoteRows)
+        {
+            int firstFrame = (int)replica["firstFrame"];
+            if (firstFrame >= 0 && (firstBObjectFrame < 0f || firstFrame < firstBObjectFrame))
+                firstBObjectFrame = firstFrame;
+            int replicaFirstOnScreen = (int)replica["firstOnScreenFrame"];
+            if (replicaFirstOnScreen >= 0
+                && (firstBOnScreenFrame < 0f || replicaFirstOnScreen < firstBOnScreenFrame))
+                firstBOnScreenFrame = replicaFirstOnScreen;
+        }
+        holdFrameList.Sort();
+        holdNodeList.Sort();
+        float firstObjectFrame = role == "A" ? firstAObjectFrame : firstBObjectFrame;
+        float firstOnScreen = role == "A" ? firstAOnScreenFrame : firstBOnScreenFrame;
+        int objectLatencyFrames = firstObjectFrame >= 0f && phase2First >= 0
+            ? (int)(firstObjectFrame - phase2First) : -1;
+        int onScreenLatencyFrames = firstOnScreen >= 0f && phase2First >= 0
+            ? (int)(firstOnScreen - phase2First) : -1;
+        int holdLatencyFrames = metalGearRatLaserHoldFirstFrame >= 0 && phase2First >= 0
+            ? metalGearRatLaserHoldFirstFrame - phase2First : -1;
         Dictionary<string, object> evidence = ChancebulonObject(
             "schema", 1, "issue", MetalGearRatLaserIssueId,
             "instanceId", projectileInstanceId, "projectileId", MetalGearRatLaserProjectileId,
@@ -2180,6 +2645,91 @@ public sealed partial class RealPlayProbe
             "cameraNativeFrames", metalGearRatLaserCameraNativeFrames,
             "beamOnScreenSamples", metalGearRatLaserBeamOnScreenSamples,
             "beamSampledFrames", metalGearRatLaserBeamSampledFrames,
+            // #68 measurement fields (evidence-only). No check reads these; the analyzer does.
+            "phase2StartUtcTicks", metalGearRatLaserPhase2StartUtcTicks,
+            "phase2FirstFrame", phase2First, "phase2FirstSeconds", phase2FirstSeconds,
+            "idleFrame", metalGearRatLaserIdleFrame, "idleAt", metalGearRatLaserIdleAt,
+            "idleUtcTicks", metalGearRatLaserIdleUtcTicks,
+            "holdFrames", metalGearRatLaserHoldFrames,
+            "holdFirstFrame", metalGearRatLaserHoldFirstFrame,
+            "holdLastFrame", metalGearRatLaserHoldLastFrame,
+            "holdMaxActiveBeams", metalGearRatLaserHoldMaxActiveBeams,
+            "beamObjectsMax", metalGearRatLaserBeamObjectsMax,
+            "holdOnScreenFrames", metalGearRatLaserHoldOnScreenFrames,
+            "holdLatencyFrames", holdLatencyFrames,
+            "holdFramesMin", holdFrameList.Count == 0 ? -1f : holdFrameList[0],
+            "holdFramesMedian", holdFrameList.Count == 0 ? -1f : ProjectileCasePercentile(holdFrameList, .5f),
+            "holdFramesMax", holdFrameList.Count == 0 ? -1f : holdFrameList[holdFrameList.Count - 1],
+            "holdFramesNodeMin", holdNodeList.Count == 0 ? -1f : holdNodeList[0],
+            "holdFramesNodeMedian", holdNodeList.Count == 0 ? -1f : ProjectileCasePercentile(holdNodeList, .5f),
+            "holdFramesNodeMax", holdNodeList.Count == 0 ? -1f : holdNodeList[holdNodeList.Count - 1],
+            "firstObjectFrame", firstObjectFrame, "firstOnScreenFrame", firstOnScreen,
+            "objectLatencyFrames", objectLatencyFrames, "onScreenLatencyFrames", onScreenLatencyFrames,
+            "scenarioFirstAObjectFrame", firstAObjectFrame, "scenarioFirstBObjectFrame", firstBObjectFrame,
+            "scenarioFirstAOnScreenFrame", firstAOnScreenFrame, "scenarioFirstBOnScreenFrame", firstBOnScreenFrame,
+            "objectLatencyBasis", "per-peer first object frame - per-peer phase2 first frame",
+            "onScreenLatencyBasis", "per-peer first on-screen frame - per-peer phase2 first frame",
+            "bankShootersWithLaserBeam", metalGearRatLaserBankShootersWithLaserBeam,
+            "bankShootersFiring", metalGearRatLaserBankShootersFiring,
+            "sceneActorPresent", metalGearRatLaserSceneActorLive + metalGearRatLaserSceneActorPooled > 0,
+            "sceneActorCount", metalGearRatLaserSceneActorCount,
+            "sceneActorLive", metalGearRatLaserSceneActorLive,
+            "sceneActorPooled", metalGearRatLaserSceneActorPooled,
+            "sceneActorAssets", metalGearRatLaserSceneActorAssets,
+            "sceneActorNames", new List<string>(metalGearRatLaserSceneActorNames),
+            "sceneBossActorCount", metalGearRatLaserSceneBossActorCount,
+            "sceneBossActorNames", new List<string>(metalGearRatLaserSceneActorNames),
+            "sceneBossActorGuidMatch", metalGearRatLaserSceneBossActorGuidMatch,
+            "sceneBossBeamShooterComponents", metalGearRatLaserSceneBossBeamShooterComponents,
+            "sceneBossBeamShooterComponentsSum", metalGearRatLaserSceneBossBeamShooterComponentsSum,
+            "sceneBossShootersWithLaserBeam", metalGearRatLaserSceneBossShootersWithLaserBeam,
+            "sceneBossShootersFiring", metalGearRatLaserSceneBossShootersFiring,
+            "sceneActorWithShooters", metalGearRatLaserSceneActorWithShooters,
+            "sceneShooterLive", metalGearRatLaserSceneShooterLive,
+            "sceneShooterPooled", metalGearRatLaserSceneShooterPooled,
+            "sceneShooterAssets", metalGearRatLaserSceneShooterAssets,
+            "sceneBeamLive", metalGearRatLaserSceneBeamLive,
+            "sceneBeamPooled", metalGearRatLaserSceneBeamPooled,
+            "sceneBeamAssets", metalGearRatLaserSceneBeamAssets,
+            "sceneBeamRenderers", metalGearRatLaserSceneBeamRenderers,
+            "sceneBeamMaxLive", metalGearRatLaserSceneBeamMaxLive,
+            "sceneBeamFirstFrame", metalGearRatLaserSceneBeamFirstFrame,
+            "sceneBeamLastFrame", metalGearRatLaserSceneBeamLastFrame,
+            "sceneBeamScans", metalGearRatLaserSceneBeamScans,
+            "sceneBeamLoadScans", metalGearRatLaserSceneBeamLoadScans,
+            "sceneBeamAvailable", metalGearRatLaserSceneBeamAvailable,
+            "sceneBeamFailure", metalGearRatLaserSceneBeamFailure,
+            "sceneBeamTypes", new List<string>(metalGearRatLaserSceneBeamTypes),
+            "sceneBeamScanMs", metalGearRatLaserSceneBeamScanMs,
+            "sceneBeamAt", metalGearRatLaserSceneBeamAt,
+            "sceneAllBeamLive", metalGearRatLaserSceneAllBeamLive,
+            "sceneAllBeamPooled", metalGearRatLaserSceneAllBeamPooled,
+            "sceneAllBeamAssets", metalGearRatLaserSceneAllBeamAssets,
+            "playerHitEvents", metalGearRatLaserPlayerHitEvents,
+            "playerMinDrop", metalGearRatLaserPlayerMinDrop,
+            "playerTotalDrop", metalGearRatLaserPlayerWeightedDropTotal,
+            "playerWeightedDropTotal", metalGearRatLaserPlayerWeightedDropTotal,
+            "playerHealthDropTotal", metalGearRatLaserHealthDropTotal,
+            "playerArmorDropTotal", metalGearRatLaserArmorDropTotal,
+            "hitEventFramesPhase2", metalGearRatLaserHitEventFramesPhase2,
+            "hitEventFramesTail", metalGearRatLaserHitEventFramesTail,
+            "healthDropPhase2", metalGearRatLaserHealthDropPhase2,
+            "healthDropTail", metalGearRatLaserHealthDropTail,
+            "armorDropPhase2", metalGearRatLaserArmorDropPhase2,
+            "armorDropTail", metalGearRatLaserArmorDropTail,
+            "healthSamples", metalGearRatLaserHealthSamples,
+            "playerHealthStart", metalGearRatLaserHealthStart,
+            "playerHealthEnd", metalGearRatLaserHealthEnd,
+            "playerHealthDrop", playerHealthDrop,
+            "playerArmorStart", metalGearRatLaserArmorStart,
+            "playerArmorEnd", metalGearRatLaserArmorEnd,
+            "playerArmorDrop", playerArmorDrop,
+            "fixtureHealthAdjusted", metalGearRatLaserHealthStartCaptured,
+            "terminationHitRigidbody", termHitRigidbody,
+            "terminationHitTile", termHitTile,
+            "terminationDieInAir", termDieInAir,
+            "terminationScriptVanish", termScriptVanish,
+            "terminationOther", termOther,
             "nonFiniteMeasurements", metalGearRatLaserNonFiniteMeasurements,
             "inFireCaptures", metalGearRatLaserInFireCaptures,
             "inFireCaptureLandings", MetalGearRatLaserCaptureLandings(),
@@ -2219,7 +2769,21 @@ public sealed partial class RealPlayProbe
                 + " camera, and the beam's own visibility is measured separately from the bullet's. The"
                 + " in-fire PNGs are the human-checkable artifact: their rows carry the request frame and"
                 + " say so. Every bounded collection's drop total is published and routed into the"
-                + " unobserved list, which fails the group that needed it and the peer verdict.");
+                + " unobserved list, which fails the group that needed it and the peer verdict."
+                + " #68 adds frame/UTC stamps (node spawn/turn/firstMove/end/firstOnScreen, invocation"
+                + " fire/hold, phase-2 start), a bounded three-layer scene scan (AIActor with the bank's"
+                + " own >=2 AIBeamShooter signature, AIBeamShooter, BasicBeamController; the BeamController"
+                + " base type is a diagnostic second layer), and per-frame local player health/armor"
+                + " accounting split by phase. Cross-process frameCount values are not subtracted; the"
+                + " analyzer joins the two peers by world id and uses same-host OS UTC only as a"
+                + " supplementary basis. The client scan cannot prove the absence of a beam that its"
+                + " fixture never spawned: a missing actor/shooter layer is UNCOVERED, not a product"
+                + " failure. A client with beam objects but IsFiringLaser==0 is reported as 'object"
+                + " present, not firing', not as consistent. Same-frame multiple hits are not separable"
+                + " and health/armor drops do not attribute beam vs endpoint-bullet damage. The"
+                + " authority's final scene snapshot is post-stop (the actor is already destroyed); its"
+                + " P4 positive control is bankShootersWithLaserBeam/Firing, captured on the first scan"
+                + " that saw the ticket's own shooters firing, not the final scene counts.");
         PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
         if (player != null && player.specRigidbody != null)
         {
