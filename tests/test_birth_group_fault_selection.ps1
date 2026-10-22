@@ -45,7 +45,7 @@ $caseIds = @(
     'G8-w4-suppressed-records',
     'H1-two-packets-bounded-release','H2-two-packets-not-applied','H3-two-packets-no-unresolved','H4-two-packets-delivered',
     'I1-confirmed-no-seal-bounded','I2-confirmed-no-seal-not-applied','I3-confirmed-no-seal-no-unresolved',
-    'K1-csv-18-columns','K2-csv-header-frozen','K3-candidate-key-gate'
+    'K1-csv-18-columns','K2-csv-header-frozen','K3-known-id-packets-create-no-group'
 )
 $result = [ordered]@{
     schema = 1; kind = 'birth-group-fault-selection'; label = $Label; issue = 248; lane = '248d-a1'

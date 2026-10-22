@@ -59,6 +59,7 @@ internal sealed class BirthGroupFaultCore
     internal const int RecordSize = 48;
     internal const int MaximumRecordCount = 512;
     internal const uint SealMagic = 0x4D475445u;
+    internal const int NoSealFallbackFrames = 3;
     internal const string Columns = "role,mode,frame,seconds,action,groupKey,variant,packetSeq,recordCount,"
         + "delayMs,dueSeconds,sealSeen,releaseFrame,releaseSeconds,delivered,applied,error,ids";
 
@@ -66,7 +67,10 @@ internal sealed class BirthGroupFaultCore
     {
         internal uint Key;
         internal int Packets;
+        internal int CandidatePackets;
+        internal int CandidateRecords;
         internal int FirstFrame;
+        internal int ConfirmFrame;
         internal float FirstSeconds;
         internal bool AllIdsNew;
         internal byte[] Held;
@@ -143,23 +147,30 @@ internal sealed class BirthGroupFaultCore
         uint key = ReadU32(packet, 12);
         if (key == 0u) return true;
         int count = packet[6];
+        // D1：先算 allNew（本包自身），再把本包 ids 记入 seenIds（任何本 probe 处理过的包都记，
+        // 防「同一批 id 换 key 重放」系统性假阳）；只有 all-new 包才推进组状态。
         bool allNew = IdsAllNew(packet, count);
         MarkIds(packet, count);
+        if (!IsCandidatePacket(allNew))
+        {
+            // 普通 live 分包（含已知 id）：零状态、零扣留、零行。
+            liveSkipped++;
+            return true;
+        }
         Group state = GetOrCreate(key);
         state.Ids = IdList(packet, count);
         state.Packets++;
-        if (state.Packets == 1)
+        state.CandidatePackets++;
+        state.CandidateRecords += count;
+        candidatePackets++;
+        if (state.CandidatePackets == 1)
         {
             state.FirstFrame = frame;
             state.FirstSeconds = seconds;
-        }
-        if (!allNew) state.AllIdsNew = false;
-        if (state.Packets == 1)
-        {
             AddRow(state, frame, seconds, "observe", 1, count, false, 0.0, false, 0.0, false, false, null, null, null);
             return true;
         }
-        if (state.Packets == 2)
+        if (state.CandidatePackets == 2)
         {
             state.Held = (byte[])packet.Clone();
             state.HeldRecords = count;
@@ -168,7 +179,7 @@ internal sealed class BirthGroupFaultCore
             AddRow(state, frame, seconds, "hold", 2, count, false, 0.0, false, 0.0, false, false, null, null, null);
             return false;
         }
-        if (state.Packets == 3 && !state.Confirmed)
+        if (ConfirmsCandidate(state.CandidatePackets) && !state.Confirmed)
         {
             Confirm(state, count, frame, seconds);
             return true;
@@ -179,22 +190,13 @@ internal sealed class BirthGroupFaultCore
     private void Confirm(Group state, int count, int frame, float seconds)
     {
         state.Confirmed = true;
-        bool candidate = IsCandidateGroup(state.AllIdsNew, state.Packets);
-        if (!candidate)
-        {
-            state.Variant = VariantClean;
-            state.Note = "not-candidate";
-            AddRow(state, frame, seconds, "confirm-skip", 3, count, false, 0.0, false, 0.0, false, false,
-                "not-candidate", null, null);
-            if (state.Held != null && !state.Released) Deliver(state, "release-not-candidate", frame, seconds);
-            return;
-        }
+        state.ConfirmFrame = frame;
         state.Variant = AssignVariant(state.Key);
         if (state.Variant == VariantClean)
         {
             state.Note = "clean-w0";
             AddRow(state, frame, seconds, "confirm-clean", 3, count, false, 0.0, false, 0.0, false, false, null, null, null);
-            Deliver(state, "release-clean", frame, seconds);
+            Deliver(state, "release-clean", frame, seconds, null, state.Applied);
             return;
         }
         if (state.Variant == VariantDrop)
@@ -214,20 +216,29 @@ internal sealed class BirthGroupFaultCore
                 null, state.HeldIds, null);
             if (state.Held != null)
             {
-                Deliver(state, "release-dup", frame, seconds);
-                Deliver(state, "release-dup-replay", frame, seconds);
+                Deliver(state, "release-dup", frame, seconds, null, true);
+                Deliver(state, "release-dup-replay", frame, seconds, null, true);
             }
             return;
         }
+        // w3/w4（D3）：confirm 只写「非 acted」的 confirm-hold（variant=clean / applied=0 / delivered=0）；
+        // 真正的释放由封口 postfix（w3）或延迟 drain（w4）写 release-seal / release-late（delivered=1）。
+        // 不得再写 confirm-seal-release / confirm-late —— analyzer :1556 的 acted 列表会把它们当已应用。
         state.Note = state.Variant == VariantSealRelease ? "hold-for-seal" : "hold-until-late";
-        AddRow(state, frame, seconds, state.Variant == VariantSealRelease ? "confirm-seal-release" : "confirm-late",
-            3, count, false, 0.0, false, 0.0, false, true, null, null, null);
+        AddRow(state, frame, seconds, "confirm-hold", 3, count, false, 0.0, false, 0.0, false, false,
+            state.Note, null, "clean");
     }
 
-    // 纯函数：候选组判定（旧语义，步骤 A 逐字保留；离线自检直接断言这 4 例）。
-    internal static bool IsCandidateGroup(bool allIdsNew, int packets)
+    // 纯函数：逐包候选判定（D1：只看本包自身，不得使用跨包 latched 状态）。
+    internal static bool IsCandidatePacket(bool allIdsNewThisPacket)
     {
-        return allIdsNew && packets >= 3;
+        return allIdsNewThisPacket;
+    }
+
+    // 纯函数：组内确认点（D2：第 3 个候选包确认；第 4+ 个不改变体）。
+    internal static bool ConfirmsCandidate(int candidatePackets)
+    {
+        return candidatePackets >= 3;
     }
 
     private int AssignVariant(uint key)
@@ -273,8 +284,19 @@ internal sealed class BirthGroupFaultCore
         state.SealFrame = frame;
         AddRow(state, frame, seconds, "seal", 0, (int)total, false, 0.0, false, 0.0, true,
             state.Applied, null, null, null);
+        // D5：sum(候选包 records) 与 sealTotal 不一致只作 evidence（成员包只含 flush 存活成员，
+        // sum<total 合法），不改变已定动作、不置 applied=0。
+        if (state.Confirmed && state.CandidateRecords != (int)total)
+        {
+            AddRow(state, frame, seconds, "seal-mismatch", 0, (int)total, false, 0.0, false, 0.0, true,
+                state.Applied, "candidateRecords=" + state.CandidateRecords.ToString(CultureInfo.InvariantCulture),
+                null, null);
+        }
         if (state.Confirmed && state.Variant == VariantSealRelease && state.Held != null && !state.Released)
-            Deliver(state, "release-seal", frame, seconds);
+        {
+            state.Applied = true;
+            Deliver(state, "release-seal", frame, seconds, null, true);
+        }
     }
 
     internal void OnDrain(int frame, float seconds)
@@ -285,15 +307,29 @@ internal sealed class BirthGroupFaultCore
             if (state.Held == null || state.Released) continue;
             if (!state.Confirmed)
             {
-                Deliver(state, "release-window", frame, seconds);
+                // D6：未到第 3 个候选包 ⇒ 同帧有界放行（真实投递，不静默丢弃、不算应用）。
+                Deliver(state, "release-not-candidate", frame, seconds, "clean", false);
                 continue;
             }
-            if (state.Variant == VariantLate && state.SealSeen && seconds - state.SealAt >= lateReleaseSeconds)
-                Deliver(state, "release-late", frame, seconds);
+            if (state.Variant == VariantSealRelease || state.Variant == VariantLate)
+            {
+                if (!state.SealSeen)
+                {
+                    // D6：已确认候选但封口 3 帧未到 ⇒ 兜底真实放行（applied=0，G6 记 UNCOVERED）。
+                    if (frame - state.ConfirmFrame >= NoSealFallbackFrames)
+                        Deliver(state, "release-not-candidate", frame, seconds, "clean", false);
+                    continue;
+                }
+                if (state.Variant == VariantLate && seconds - state.SealAt >= lateReleaseSeconds)
+                {
+                    state.Applied = true;
+                    Deliver(state, "release-late", frame, seconds, null, true);
+                }
+            }
         }
     }
 
-    private void Deliver(Group state, string action, int frame, float seconds)
+    private void Deliver(Group state, string action, int frame, float seconds, string variantOverride, bool applied)
     {
         if (state == null || state.Held == null) return;
         bool duplicate = action == "release-dup-replay";
@@ -315,7 +351,7 @@ internal sealed class BirthGroupFaultCore
             state.Note = action;
         }
         AddRow(state, frame, seconds, action, state.HeldPacketSeq, state.HeldRecords, hasDelay, delayMs,
-            hasDelay, due, true, state.Applied, null, state.HeldIds, null);
+            hasDelay, due, true, applied, null, state.HeldIds, variantOverride);
     }
 
     internal void Close(int frame, float seconds)

@@ -197,15 +197,17 @@ internal static class BirthGroupFaultSelectionTests
         bool holdIsMember = hold != null && !hold.Ids.StartsWith("36 ", StringComparison.Ordinal)
             && !hold.Ids.StartsWith("42 ", StringComparison.Ordinal);
         Check("A2-live-first-not-contaminated", holdIsMember, hold == null ? "no-hold-row" : "ids=" + FirstToken(hold.Ids));
-        Check("A3-live-skipped-counted", core.LiveSkipped == 3, "liveSkipped=" + core.LiveSkipped.ToString(CultureInfo.InvariantCulture));
+        // 五波序列里有两个键被 live 分包先占（40450 三包 + 43625 三包）⇒ 6 个包被跳过。
+        Check("A3-live-skipped-counted", core.LiveSkipped == 6, "liveSkipped=" + core.LiveSkipped.ToString(CultureInfo.InvariantCulture));
         Check("A4-no-confirm-skip", !HasAction("confirm-skip"), "rows=" + CountRows("confirm-skip").ToString(CultureInfo.InvariantCulture));
         Check("A5-five-waves-applied", core.ConfirmOrder == 5, "confirmOrder=" + core.ConfirmOrder.ToString(CultureInfo.InvariantCulture));
         Check("A6-variant-order",
             core.VariantText() == "38801=clean/40450=drop-member/42041=dup-member/43625=reorder-late/45294=reorder-beyond",
             "variants=" + core.VariantText());
         BirthGroupFaultRow drop = FindRow("drop", KeyLiveFirst);
+        // 被扣留的是第 2 个**候选**包 = 成员包 2（ids 91..113），不是 live 旧 id。
         Check("A7-drop-applied-with-member-ids",
-            drop != null && drop.Applied && drop.Ids.StartsWith("68", StringComparison.Ordinal),
+            drop != null && drop.Applied && drop.Ids.StartsWith("91", StringComparison.Ordinal),
             drop == null ? "no-drop-row" : "applied=" + drop.Applied + " ids=" + FirstToken(drop.Ids));
         Check("A8-dual-live-keys-not-confirmed",
             core.KeyText() == "38801/40450/42041/43625/45294", "keys=" + core.KeyText());
@@ -387,9 +389,14 @@ internal static class BirthGroupFaultSelectionTests
             BirthGroupFaultCore.Columns == "role,mode,frame,seconds,action,groupKey,variant,packetSeq,recordCount,"
                 + "delayMs,dueSeconds,sealSeen,releaseFrame,releaseSeconds,delivered,applied,error,ids",
             BirthGroupFaultCore.Columns);
-        Check("K3-candidate-key-gate",
-            BirthGroupFaultCore.IsCandidateGroup(true, 3) && !BirthGroupFaultCore.IsCandidateGroup(false, 3)
-            && !BirthGroupFaultCore.IsCandidateGroup(true, 2), "legacy-formula-cases");
+        // 行为化的逐包判据（不依赖 step-B 专属 helper，保证同一份 fixture 在 step A 也能编译）：
+        // 已知 id 包不得建组、全新生 id 的第 3 包才确认。
+        BirthGroupFaultCore gate = new BirthGroupFaultCore("waves", "B", "B", LateSeconds);
+        FeedGroup(KeyCleanWave0, Range(19, 67), 100, 1.0f, 49, true);
+        int rowsBeforeLive = gate.RowCount;
+        FeedLiveChunks(99002u, Range(19, 67), 200, 2.0f);
+        Check("K3-known-id-packets-create-no-group", gate.RowCount == rowsBeforeLive,
+            "rows " + rowsBeforeLive + "->" + gate.RowCount);
     }
 
     public static int Main(string[] args)

@@ -108,22 +108,90 @@ public sealed partial class RealPlayProbe
         return string.Equals(current, faultRoleTarget == null ? "B" : faultRoleTarget, StringComparison.OrdinalIgnoreCase);
     }
 
+    // D9：安装自检驱动**同一个 core**跑合成序列（含 live-collision 红用例），失败则不安装。
     private void RunFaultSelectionSelfCheck()
     {
         faultSelfCheckPass = 0;
         faultSelfCheckFail = 0;
         faultSelfCheckDetail.Clear();
-        // ① 普通 live 包：id 已知 ⇒ 不入选
-        FaultSelfCheckCase("live-known-id", BirthGroupFaultCore.IsCandidateGroup(false, 3), false);
-        // ② 成员包：全新生 id、3 包 ⇒ 入选
-        FaultSelfCheckCase("member-new-ids-3-packets", BirthGroupFaultCore.IsCandidateGroup(true, 3), true);
-        // ③ 全新生 id 但仅 2 包 ⇒ 不入选（原样放行）
-        FaultSelfCheckCase("member-new-ids-2-packets", BirthGroupFaultCore.IsCandidateGroup(true, 2), false);
-        // ④ 重放 id 复入 ⇒ 不二次分类
-        HashSet<uint> seen = new HashSet<uint>();
-        seen.Add(7u);
-        bool allNew = !seen.Contains(7u);
-        FaultSelfCheckCase("replay-id-reentry", BirthGroupFaultCore.IsCandidateGroup(allNew, 4), false);
+        BirthGroupFaultCore self = new BirthGroupFaultCore("waves", "B", "B", FaultLateReleaseSeconds);
+        int[] wave0 = FaultSelfCheckRange(19, 67);
+        int[] wave1 = FaultSelfCheckRange(68, 115);
+        // ① 干净出生组（3 个成员包 + 封口）⇒ 确认且 = clean(w0)
+        FaultSelfCheckFeed(self, 38801u, wave0, 100, 1.0f);
+        FaultSelfCheckCase("fresh-group-confirmed", self.ConfirmOrder == 1, true);
+        // ② 同键 3 个 live 分包（id 全已知）先到 + 3 个成员包 + 封口 ⇒ 仍必须确认该组
+        FaultSelfCheckLive(self, 40450u, wave0, 200, 2.0f);
+        FaultSelfCheckFeed(self, 40450u, wave1, 200, 2.0f);
+        FaultSelfCheckCase("live-collision-group-confirmed", self.ConfirmOrder == 2, true);
+        FaultSelfCheckCase("live-collision-not-swallowed",
+            self.VariantText() == "38801=clean/40450=drop-member", true);
+        FaultSelfCheckCase("live-packets-skipped", self.LiveSkipped == 3, true);
+        int confirmSkip = 0;
+        for (int i = 0; i < self.RowCount; i++)
+        {
+            BirthGroupFaultRow row = self.RowAt(i);
+            if (row != null && row.Action == "confirm-skip") confirmSkip++;
+        }
+        FaultSelfCheckCase("no-confirm-skip-rows", confirmSkip == 0, true);
+        FaultSelfCheckCase("per-packet-formula",
+            BirthGroupFaultCore.IsCandidatePacket(true) && !BirthGroupFaultCore.IsCandidatePacket(false)
+            && BirthGroupFaultCore.ConfirmsCandidate(3) && !BirthGroupFaultCore.ConfirmsCandidate(2), true);
+    }
+
+    private static int[] FaultSelfCheckRange(int first, int last)
+    {
+        int[] ids = new int[last - first + 1];
+        for (int i = 0; i < ids.Length; i++) ids[i] = first + i;
+        return ids;
+    }
+
+    private static byte[] FaultSelfCheckPacket(uint key, int[] ids, int start, int count)
+    {
+        byte[] packet = new byte[BirthGroupFaultCore.HeaderSize + count * BirthGroupFaultCore.RecordSize];
+        packet[4] = 0x30;
+        packet[6] = (byte)count;
+        packet[7] = 0;
+        BirthGroupFaultCore.WriteU32(packet, 12, key);
+        for (int i = 0; i < count; i++)
+            BirthGroupFaultCore.WriteU32(packet, BirthGroupFaultCore.HeaderSize + i * BirthGroupFaultCore.RecordSize,
+                (uint)ids[start + i]);
+        return packet;
+    }
+
+    private static byte[] FaultSelfCheckSeal(uint key, int total)
+    {
+        byte[] packet = new byte[16];
+        BirthGroupFaultCore.WriteU32(packet, 0, BirthGroupFaultCore.SealMagic);
+        packet[4] = 0x30;
+        packet[6] = 0;
+        packet[7] = 0;
+        BirthGroupFaultCore.WriteU32(packet, 8, (uint)total);
+        BirthGroupFaultCore.WriteU32(packet, 12, key);
+        return packet;
+    }
+
+    private static void FaultSelfCheckFeed(BirthGroupFaultCore target, uint key, int[] ids, int frame, float seconds)
+    {
+        int offset = 0;
+        while (offset < ids.Length)
+        {
+            int count = Math.Min(23, ids.Length - offset);
+            target.OnMemberPacket(FaultSelfCheckPacket(key, ids, offset, count), frame, seconds);
+            offset += count;
+        }
+        target.OnSeal(FaultSelfCheckSeal(key, ids.Length), frame + 1, seconds + 0.0167f);
+    }
+
+    private static void FaultSelfCheckLive(BirthGroupFaultCore target, uint key, int[] knownIds, int frame, float seconds)
+    {
+        int offset = 0;
+        while (offset < knownIds.Length)
+        {
+            int count = Math.Min(23, knownIds.Length - offset);
+            target.OnMemberPacket(FaultSelfCheckPacket(key, knownIds, offset, count), frame, seconds);
+            offset += count;
+        }
     }
 
     private void FaultSelfCheckCase(string name, bool actual, bool expected)
