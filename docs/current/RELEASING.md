@@ -1,0 +1,61 @@
+# 发布流程（RELEASING）— 正式插件部署 → Gitea Release
+
+适用：每次**正式插件部署**（`BepInEx/plugins/EtgMultiplayerMod.dll` 被替换）后，跟一个 Gitea Release。
+最近实践：v0.138.1（2026-10-22）。
+
+## 0. 版本规则
+
+- 版本号 `0.<WireGen>.<DeploySeq>`：`WireGen = 协议 Rev`（当前 **138**），`DeploySeq` 为该 Rev 内正式部署序号（从 1 开始）。
+- tag：`v0.<WireGen>.<DeploySeq>`（例 `v0.138.1`）；tag 指向当时 `origin/main` 的版本号 commit。
+- 标题：`v<版本> — YYYY-MM-DD`；正式版**不勾 pre-release**（历史 V47 归档除外的 pre-release 保持原样）。
+
+## 1. 前置（缺一不发）
+
+- [ ] 部署回执：`build/release-<版本>/DEPLOY-RECEIPT-*.md`（含 HEAD、构建命令、BUILD_EXIT、sources/png/refs、部署前后 sha、备份路径、smoke、存档审计）。
+- [ ] 正式插件 sha/字节与回执一致（独立 `Get-FileHash` 复算）。
+- [ ] `origin/main` 含版本号 commit；`git status --porcelain -- src` 为空。
+- [ ] 备份存在：新备份 `.bak-pre<版本>-<时间戳>` = 部署前值；保留上一版备份路径供回滚说明。
+- [ ] 里程碑/总票仍 open 的（如 #23/#248/#272）不得写成“已修复/全通过”。
+
+## 2. 打包
+
+```powershell
+# build/release/assets/：EtgMultiplayerMod.dll（部署件）+ SHA256SUMS.txt
+Compress-Archive -Path build/release/assets/EtgMultiplayerMod.dll,build/release/assets/SHA256SUMS.txt `
+  -DestinationPath build/release/assets/EtG-Multiplayer-v<版本>-<stamp>.zip -CompressionLevel Optimal
+# 生成 <zip>.sha256（sha256sum 格式）
+```
+
+- **ZIP 必须**：`tools/gitea_api.ps1 -UploadFile` 只允许 `.zip`/`.sha256`（项目根内、非重解析点）；**DLL 不能直传**。不要为此放宽脚本，除非有明确授权与复核。
+- 附件 = ZIP + 同名 `.sha256`；ZIP 内含 DLL + `SHA256SUMS.txt`。
+
+## 3. 建 tag 与 Release（API）
+
+```powershell
+# tag（target=版本号 commit 的完整 sha）
+./tools/gitea_api.ps1 -Method POST -ApiPath 'repos/admin/etg-multiplayer-mod/tags' `
+  -Body @{ tag_name='v0.138.1'; target='<full sha>' }
+
+# release
+./tools/gitea_api.ps1 -Method POST -ApiPath 'repos/admin/etg-multiplayer-mod/releases' `
+  -Body @{ tag_name='v0.138.1'; target_commitish='<full sha>'; name='v0.138.1 — 2026-10-22'; body=$body; draft=$false; prerelease=$false }
+
+# 附件（Gitea 用上传文件名作资产名；不要加 ?name= —— 助手白名单不允许查询串）
+./tools/gitea_api.ps1 -Method POST -ApiPath 'repos/admin/etg-multiplayer-mod/releases/<id>/assets' -UploadFile '<zip 路径>'
+./tools/gitea_api.ps1 -Method POST -ApiPath 'repos/admin/etg-multiplayer-mod/releases/<id>/assets' -UploadFile '<zip>.sha256'
+```
+
+## 4. 正文五段（缺一不发）
+
+1. **版本/协议**：`0.138.1`、`p138 / Rev 138`、**wire 是否变更**（零 wire 时明确“旧端仍可解析”）。
+2. **安装与回滚**：DLL 放到 `BepInEx/plugins/`；回滚=覆盖 `.bak-pre<版本>-<stamp>`（给出完整命令）。
+3. **校验值**：DLL sha256/字节、ZIP sha256/字节、构建源 `main=<sha>`、构建方式与 sources/png/refs。
+4. **累计修复清单**：自上一个 Release（当前基线 `v0.9.6-p131-v47`）以来全部已关闭票，按主题/票号归类，标题+一句话结果；总票仍 open 的不计入“已修复”。
+5. **验收边界与 UNCOVERED**：单 run、未覆盖轴、已知缺口与另票修复关系；再列本批 native 证据指针（路径/评论号/回执 sha）。
+
+## 5. 发布后
+
+- [ ] 回读 release：`tag_name/name/draft/prerelease/assets(name,size)` 与正文 `bytes/sha256`。
+- [ ] 更新 `docs/current/RELEASES.md`（台账）并随文档提交入库；`docs/current/RELEASING.md`（本文件）同步。
+- [ ] 在相关票（如被修复票/主线总票）只做“版本已含”注记，不强关仍 open 的总票。
+- [ ] 失败时：不删除已上传资产以外的东西；若正文/附件有误，优先 PATCH 正文或补发勘误评论，保留审计痕迹。
