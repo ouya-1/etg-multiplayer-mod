@@ -1887,6 +1887,189 @@ public sealed partial class RealPlayProbe
             + " actors=" + actors + " renderers=" + renderers + " animators=" + animators);
     }
 
+    // #274 F1: read-only floor resource snapshot (ETGM_FLOOR_RESOURCE_SNAPSHOT=1, default off).
+    // Called once per floor enter and once per floor leave on each peer, next to LogHeapComposition.
+    // It reads only fields the product already keeps: the two uncapped caches (enemyTemplateCache,
+    // GoopDefinitionCache) and the floor tables ClearProjectileState/ClearGoopState own. The line is
+    // the only new output; nothing in the product reads it and no assertion depends on it.
+    private static readonly bool floorResourceSnapshotEnabled =
+        Environment.GetEnvironmentVariable("ETGM_FLOOR_RESOURCE_SNAPSHOT") == "1";
+    private static readonly string[] floorResourceProjectileTables = new string[]
+    {
+        "pendingProjectiles", "removedProjectileIds", "hostProjectileIds",
+        "lateCreateProjectileIds", "lateCreateProjectileOrder",
+        "remoteProjectiles", "remoteProjectileIds", "hostProjectiles",
+        "enemyBulletTemplates", "descriptorCatalog"
+    };
+    private static readonly string[] floorResourceGoopTables = new string[]
+    {
+        "goopBatch", "goopJournal", "goopUnresolvedOpIds", "goopUnresolvedAsks",
+        "goopDefinitions", "goopReceivedDefinitionKeys", "goopRegisteredDefinitionKeys",
+        "goopDefinitionIndex", "goopDefinitionByName"
+    };
+    private static readonly string[] floorResourceKeyTables = new string[]
+    {
+        "enemyBulletTemplates", "descriptorCatalog", "remoteProjectiles", "hostProjectiles"
+    };
+
+    private void LogFloorResourceSnapshot(string phase, int floor)
+    {
+        if (!floorResourceSnapshotEnabled) return;
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        System.Type product = typeof(EtgMultiplayer.EtgMultiplayerPlugin);
+        StringBuilder line = new StringBuilder("RESOURCE-SNAPSHOT phase=");
+        line.Append(phase).Append(" floor=").Append(floor.ToString(CultureInfo.InvariantCulture))
+            .Append(" role=").Append(role).Append(" frame=")
+            .Append(Time.frameCount.ToString(CultureInfo.InvariantCulture));
+        AppendFloorResourceTable(line, product, "enemyTemplateCache", mod);
+        AppendFloorResourceTable(line, product, "GoopDefinitionCache", null);
+        foreach (string name in floorResourceProjectileTables)
+            AppendFloorResourceTable(line, product, name, mod);
+        foreach (string name in floorResourceGoopTables)
+            AppendFloorResourceTable(line, product, name, mod);
+        foreach (string name in floorResourceKeyTables)
+            AppendFloorResourceKeys(line, product, name, mod);
+        AppendFloorResourceSources(line, product, "enemyTemplateCache", mod);
+        AppendFloorResourceSources(line, product, "GoopDefinitionCache", null);
+        long heapBytes = GC.GetTotalMemory(false);
+        long heapSizeBytes = ProbeHeapSize();
+        double snapshotMs = 1000.0 * (System.Diagnostics.Stopwatch.GetTimestamp() - started)
+            / System.Diagnostics.Stopwatch.Frequency;
+        line.Append(" snapshotMs=").Append(snapshotMs.ToString("F2", CultureInfo.InvariantCulture))
+            .Append(" heapBytes=").Append(heapBytes.ToString(CultureInfo.InvariantCulture))
+            .Append(" heapSizeBytes=").Append(heapSizeBytes.ToString(CultureInfo.InvariantCulture))
+            .Append(" gc0=").Append(GC.CollectionCount(0).ToString(CultureInfo.InvariantCulture));
+        Log(line.ToString());
+    }
+
+    private static System.Reflection.FieldInfo FloorResourceField(System.Type product, string name)
+    {
+        return product.GetField(name, System.Reflection.BindingFlags.Instance
+            | System.Reflection.BindingFlags.Static
+            | System.Reflection.BindingFlags.Public
+            | System.Reflection.BindingFlags.NonPublic);
+    }
+
+    private static object FloorResourceRead(System.Type product, string name, object target)
+    {
+        System.Reflection.FieldInfo field = FloorResourceField(product, name);
+        if (field == null) return null;
+        try { return field.GetValue(target); } catch (Exception) { return null; }
+    }
+
+    // Dictionary<TKey,TValue> implements the non-generic IDictionary, List<T> the non-generic
+    // ICollection, and HashSet<T> neither, so its Count property is the last resort.
+    private static int FloorResourceCount(object collection)
+    {
+        if (collection == null) return -1;
+        System.Collections.IDictionary dictionary = collection as System.Collections.IDictionary;
+        if (dictionary != null) return dictionary.Count;
+        System.Collections.ICollection items = collection as System.Collections.ICollection;
+        if (items != null) return items.Count;
+        System.Reflection.PropertyInfo count = collection.GetType().GetProperty("Count");
+        if (count == null) return -1;
+        try
+        {
+            return System.Convert.ToInt32(count.GetValue(collection, null),
+                CultureInfo.InvariantCulture);
+        }
+        catch (Exception) { return -1; }
+    }
+
+    private static void AppendFloorResourceTable(StringBuilder line, System.Type product,
+        string name, object target)
+    {
+        int count = FloorResourceCount(FloorResourceRead(product, name, target));
+        line.Append(' ').Append(name).Append('=');
+        if (count < 0) line.Append("missing");
+        else line.Append(count.ToString(CultureInfo.InvariantCulture));
+    }
+
+    // One token per key, safe for a space/'='/',' delimited log line. Private key structs such as
+    // GoopDefinitionKey expose a public string field Name; ProjectileResourceKey exposes its
+    // readonly value fields. A key type with no printable identity is reported, not guessed.
+    private static string FloorResourceSample(object key)
+    {
+        if (key == null) return null;
+        string text = key as string;
+        if (text != null) return text;
+        System.Type type = key.GetType();
+        if (type.IsPrimitive || type.IsEnum)
+            return System.Convert.ToString(key, CultureInfo.InvariantCulture);
+        System.Reflection.FieldInfo nameField = type.GetField("Name",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public);
+        if (nameField != null && nameField.FieldType == typeof(string))
+            return (string)nameField.GetValue(key);
+        System.Reflection.FieldInfo[] fields = type.GetFields(
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public);
+        if (fields.Length == 0 || fields.Length > 5) return null;
+        StringBuilder parts = new StringBuilder();
+        for (int i = 0; i < fields.Length; i++)
+        {
+            object value = fields[i].GetValue(key);
+            System.Type fieldType = fields[i].FieldType;
+            if (value != null && !(fieldType == typeof(string) || fieldType.IsPrimitive
+                || fieldType.IsEnum)) return null;
+            if (i > 0) parts.Append('/');
+            parts.Append(value == null ? "" : System.Convert.ToString(value, CultureInfo.InvariantCulture));
+        }
+        return parts.ToString();
+    }
+
+    private static string FloorResourceToken(string value)
+    {
+        if (value == null) return null;
+        StringBuilder clean = new StringBuilder(value.Length);
+        for (int i = 0; i < value.Length; i++)
+        {
+            char c = value[i];
+            clean.Append(c == ' ' || c == '\t' || c == ',' || c == '=' ? '_' : c);
+        }
+        return clean.ToString();
+    }
+
+    private static void AppendFloorResourceKeys(StringBuilder line, System.Type product,
+        string name, object target)
+    {
+        line.Append(" keys.").Append(name).Append('=');
+        object collection = FloorResourceRead(product, name, target);
+        System.Collections.IDictionary dictionary = collection as System.Collections.IDictionary;
+        System.Collections.IList list = collection as System.Collections.IList;
+        System.Collections.IEnumerable sequence = null;
+        if (dictionary != null) sequence = dictionary.Keys;
+        else if (list != null) sequence = list;
+        if (sequence == null) { line.Append("keys-unavailable"); return; }
+        List<string> samples = new List<string>();
+        foreach (object item in sequence)
+        {
+            string sample = FloorResourceToken(FloorResourceSample(item));
+            if (sample == null) { line.Append("keys-unavailable"); return; }
+            samples.Add(sample);
+            if (samples.Count >= 8) break;
+        }
+        if (samples.Count == 0) { line.Append("none"); return; }
+        line.Append(string.Join(",", samples.ToArray()));
+    }
+
+    private static void AppendFloorResourceSources(StringBuilder line, System.Type product,
+        string name, object target)
+    {
+        line.Append(" src.").Append(name).Append('=');
+        object collection = FloorResourceRead(product, name, target);
+        System.Collections.IDictionary dictionary = collection as System.Collections.IDictionary;
+        if (dictionary == null) { line.Append("keys-unavailable"); return; }
+        List<string> samples = new List<string>();
+        foreach (object key in dictionary.Keys)
+        {
+            string sample = FloorResourceToken(FloorResourceSample(key));
+            if (sample == null) { line.Append("keys-unavailable"); return; }
+            samples.Add(sample);
+            if (samples.Count >= 8) break;
+        }
+        if (samples.Count == 0) { line.Append("none"); return; }
+        line.Append(string.Join(",", samples.ToArray()));
+    }
+
     private IEnumerator RunFloorProgression()
     {
         progressionStartedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
@@ -1945,6 +2128,7 @@ public sealed partial class RealPlayProbe
                 progressionStage = "floor " + floor + " readiness";
                 yield return WaitFloorProgressionReady(floor);
                 Log("READY native floor " + floor);
+                LogFloorResourceSnapshot("enter", floor);
                 LogHeapComposition("enter", floor);
                 if (floor == 1 && progressionFixtureGunId == 0) PrepareFloorProgressionGun();
                 progressionStage = "floor " + floor + " timing evidence";
@@ -1953,6 +2137,7 @@ public sealed partial class RealPlayProbe
                 yield return ExchangeFloorProgression(floor);
                 if (floor >= floors) break;
                 progressionStage = "floor " + floor + " boss egress and native departure";
+                LogFloorResourceSnapshot("leave", floor);
                 LogHeapComposition("leave", floor);
                 // #245: pump the whole clear-floor subtree here, so its finally (receipt/TSV) always
                 // runs even when a grandchild walk throws; leg phases are set inside.
