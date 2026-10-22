@@ -9,7 +9,8 @@ using UnityEngine;
 
 public sealed partial class RealPlayProbe
 {
-    private bool CombatResponseMode { get { return Arg("-etgm-combat-response") == "true"; } }
+    private bool combatResponseMode;
+    private bool CombatResponseMode { get { return combatResponseMode; } }
     private readonly HashSet<int> combatResponseFloors = new HashSet<int>();
     private StreamWriter combatResponseEvents, combatResponseFrames, combatResponseRollMotion;
     private bool combatResponseActive;

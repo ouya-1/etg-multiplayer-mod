@@ -10,7 +10,8 @@ using UnityEngine;
 
 public sealed partial class RealPlayProbe
 {
-    private bool FullRunMode { get { return Arg("-etgm-real-full-run") == "true"; } }
+    private bool fullRunMode;
+    private bool FullRunMode { get { return fullRunMode; } }
     private string FullRunRouteName { get { return Arg("-etgm-real-route") ?? "Mainline"; } }
     private sealed class FullRunStage
     {

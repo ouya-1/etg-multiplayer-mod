@@ -182,6 +182,10 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             return;
         }
         if (Arg("-etgm-gen-trace") == "true") DungeonGenerationTrace.Install(output);
+        // #293 b1: the three LateUpdate observers, the PlayerController.Update prefix and the combat
+        // tick read these flags every frame; the process command line is immutable, so resolve them once.
+        fullRunMode = Arg("-etgm-real-full-run") == "true";
+        combatResponseMode = Arg("-etgm-combat-response") == "true";
         trace = new StreamWriter(Path.Combine(output, "realplay.log"));
         trace.AutoFlush = true;
         frameTiming = new StreamWriter(Path.Combine(output, "frame-times.tsv"));
