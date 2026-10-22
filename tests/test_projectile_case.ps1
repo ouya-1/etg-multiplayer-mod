@@ -17,6 +17,9 @@ param(
     # venue are published separately in the receipt, and an arena request that the product did not
     # really establish fails.
     [switch]$FixtureArena,
+    # #248-b1（addendum A2）：-FrameTiming 全表帧表请求，Native-only；wrapper 只透传并做收据门，
+    # 请求了但任一端 frame-times.tsv 无数据行 ⇒ 该 run 无效（FAIL_FRAME_TIMING），不把 header-only 当成功。
+    [switch]$FrameTiming,
     # g166/g167 fixed integration interface: the packet observer's own bound, forwarded to the
     # native runner and on to the game argv. Default 8192 and the 16..65536 range are the
     # agreed contract; this wrapper only forwards the request.
@@ -46,6 +49,10 @@ if ($GraphicsThreading -ne 'default') {
 # Native request; an offline run has no arena to measure in and must not silently drop the option.
 if ($FixtureArena -and $Mode -ne 'Native') {
     throw 'FixtureArena is a Native-only request; there is no offline substitute for the native arena.'
+}
+# #248-b1：帧表是产品内 -etgm-frame-times 捕获，离线没有替代物；非 Native 请求必须拒绝。
+if ($FrameTiming -and $Mode -ne 'Native') {
+    throw 'FrameTiming is a Native-only request; there is no offline substitute for the native frame table.'
 }
 $project = Split-Path $PSScriptRoot -Parent
 $catalogPath = Join-Path $PSScriptRoot 'projectile-cases.json'
@@ -90,6 +97,7 @@ $receipt = [ordered]@{
     # g190: the venue request and the venue the product really reported are separate fields; the
     # read-back below fills actualArena from the peers' own case evidence, never from this request.
     requestedFixtureArena=[bool]$FixtureArena
+    frameTiming=[bool]$FrameTiming
     actualArena=$null
     arenaEvidenceByRole=$null
     actualWaveMode=$null
@@ -168,6 +176,8 @@ if ($Mode -eq 'Offline') {
             '-ScreenshotCapture','unity','-TimeoutSeconds',300)
         if ($Measurement -eq 'Motion') { $arguments += '-ProjectileMotionTrace' }
         if ($Measurement -eq 'Allocation') { $arguments += '-ProjectileAllocationTrace' }
+        # #248-b1（addendum A2）：M1/M2/M3 三臂全开；runner 已有该 switch（run_real_play_probe.ps1:43）。
+        if ($FrameTiming) { $arguments += '-FrameTiming' }
         # g190/g193: the arena request is forwarded as its own runner switch, which the runner admits
         # for the two arena case entries alone before it creates any output; the runner turns it into
         # the product's -etgm-projectile-arena argument. With the switch off, the runner is invoked
@@ -220,6 +230,33 @@ if ($Mode -eq 'Offline') {
         } elseif ($FixtureArena -and $receipt.childExit -eq 0) {
             $receipt.status = 'FAIL_ARENA_VENUE'
             throw 'The requested fixture arena has no case evidence to verify it against.'
+        }
+        # #248-b1（addendum A2）：请求 -FrameTiming 但任一端 frame-times.tsv 无数据行 ⇒ 该 run 无效。
+        # header-only 只说明全表没写出来，不能当 PARTIAL/UNCOVERED 成功；这里只做收据门，不改产品侧语义。
+        if ($FrameTiming) {
+            $frameTimingEvidence = @()
+            $emptyFrameTimingEnds = 0
+            foreach ($frameRole in @('A', 'B')) {
+                $framePath = Join-Path (Join-Path $native $frameRole) 'frame-times.tsv'
+                $dataRows = 0
+                if (Test-Path -LiteralPath $framePath) {
+                    $lineCount = @([IO.File]::ReadAllLines($framePath)).Count
+                    if ($lineCount -gt 1) { $dataRows = $lineCount - 1 }
+                }
+                $frameTimingEvidence += [ordered]@{ role = $frameRole; path = $framePath; dataRows = $dataRows }
+                if ($dataRows -eq 0) { $emptyFrameTimingEnds++ }
+            }
+            $receipt.frameTimingEvidence = $frameTimingEvidence
+            $receipt.frameTimingEmptyEnds = $emptyFrameTimingEnds
+            if ($emptyFrameTimingEnds -gt 0) {
+                if ($receipt.childExit -eq 0) {
+                    $receipt.status = 'FAIL_FRAME_TIMING'
+                    throw 'FrameTiming was requested but at least one end has no frame-times.tsv data rows; this run is invalid.'
+                }
+                $receipt.frameTimingVerdict = 'FAIL_FRAME_TIMING (native child already failed; no valid frame table)'
+            } else {
+                $receipt.frameTimingVerdict = 'FRAME_TIMING_PRESENT'
+            }
         }
     } finally {
         $audit = Get-ProbeSaveAudit -Directory $formal -Before $before

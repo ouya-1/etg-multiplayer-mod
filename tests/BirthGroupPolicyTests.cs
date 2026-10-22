@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-// #248 出生组纯逻辑离线断言（B1-B21 + B28/B29 纯逻辑部分）。
+// #248 出生组纯逻辑离线断言（B1-B21 + B28/B29 纯逻辑部分 + #248-b1 的 B35-B41 收齐 deadline）。
 // #266：B30/F1 提交记账、B32/F2 三态记账与 F1c 反证、B34a/B34b/B34c = F1b 公式/F1d held 不变式；
 // B34b 是 200/50/150/128 反例守卫（把 50 改 tombstone 必须红）。
 // 不依赖 UnityEngine/Harmony；与 src/EtgMultiplayerBirthGroupPolicy.cs 同程序集编译，
@@ -663,6 +663,157 @@ namespace EtgMultiplayer
                 if (ledger.OpenGroupCount != 0) return false;
                 if (ledger.HeldInPendingCount != 0) return false;
                 return true;
+            });
+            // #248-b1 B35：收齐但尚未到 deadline——CompletedAt 起点 + 有未准备成员 ⇒ ContinuePrepare；
+            // 补 prepare 后同一组转 CommitSameFrame（收齐分支不回归）。
+            Case("B35", delegate
+            {
+                BirthGroupLedger ledger = new BirthGroupLedger();
+                if (ledger.NoteSeal(9500u, 2, 0f) != BirthGroupLedger.SealAction.Accepted) return false;
+                if (ledger.NoteMember(9500u, 1u, 0.10f) != BirthGroupLedger.MemberAction.Claim) return false;
+                if (ledger.NoteMember(9500u, 2u, 0.10f) != BirthGroupLedger.MemberAction.Claim) return false;
+                if (ledger.DecideGroup(9500u, 0.11f) != BirthGroupLedger.GroupDecision.ContinuePrepare) return false;
+                if (ledger.DecideGroup(9500u, 0.30f) != BirthGroupLedger.GroupDecision.ContinuePrepare) return false;
+                ledger.NotePrepared(9500u, 1u, 0.30f);
+                ledger.NotePrepared(9500u, 2u, 0.30f);
+                if (ledger.DecideGroup(9500u, 0.31f) != BirthGroupLedger.GroupDecision.CommitSameFrame) return false;
+                return true;
+            });
+
+
+            // #248-b1 B35b（seal-last）：成员先到齐、封口后到 ⇒ NoteSeal 记收齐；普通顺序下一帧
+            // 不得因旧 OpenedAt 误判 CommitPartial。
+            Case("B35b", delegate
+            {
+                BirthGroupLedger ledger = new BirthGroupLedger();
+                if (ledger.NoteSeal(20000u, 1, 0f) != BirthGroupLedger.SealAction.Accepted) return false;
+                if (ledger.NoteMember(20000u, 1u, 0f) != BirthGroupLedger.MemberAction.Claim) return false;
+                ledger.NotePrepared(20000u, 1u, 0f);
+                ledger.NoteCommitted(20000u, 1u, 0f);
+                ledger.NoteGroupFinished(20000u);
+                if (ledger.NoteMember(20001u, 2u, 0.10f) != BirthGroupLedger.MemberAction.Candidate) return false;
+                if (ledger.NoteMember(20001u, 3u, 0.10f) != BirthGroupLedger.MemberAction.Claim) return false;
+                if (ledger.NoteSeal(20001u, 2, 0.20f) != BirthGroupLedger.SealAction.Accepted) return false;
+                if (ledger.DecideGroup(20001u, 0.21f) != BirthGroupLedger.GroupDecision.ContinuePrepare) return false;
+                ledger.NotePrepared(20001u, 2u, 0.21f);
+                ledger.NotePrepared(20001u, 3u, 0.21f);
+                if (ledger.DecideGroup(20001u, 0.22f) != BirthGroupLedger.GroupDecision.CommitSameFrame) return false;
+                return true;
+            });
+
+            // #248-b1 B36：收齐后超过 SealDeadline 仍未 prepare ⇒ CommitPartial（复用枚举）；
+            // 随后按产品释放路径 NoteReleased 全部未准备成员，NoteGroupFinished 不得记 Unprepared/Missing。
+            Case("B36", delegate
+            {
+                BirthGroupLedger ledger = new BirthGroupLedger();
+                if (ledger.NoteSeal(9600u, 2, 0f) != BirthGroupLedger.SealAction.Accepted) return false;
+                if (ledger.NoteMember(9600u, 1u, 1.0f) != BirthGroupLedger.MemberAction.Claim) return false;
+                if (ledger.NoteMember(9600u, 2u, 1.0f) != BirthGroupLedger.MemberAction.Claim) return false;
+                if (ledger.DecideGroup(9600u, 1.30f) != BirthGroupLedger.GroupDecision.CommitPartial) return false;
+                ledger.NoteReleased(9600u, 1u, 1.30f);
+                ledger.NoteReleased(9600u, 2u, 1.30f);
+                ledger.NoteGroupFinished(9600u);
+                if (ledger.ReleasedAfterDeadline != 2) return false;
+                if (ledger.UnpreparedAtDeadline != 0) return false;
+                if (ledger.MissingMembers != 0) return false;
+                if (ledger.CommittedMembers != 0 || ledger.CommittedGroups != 1) return false;
+                return ledger.HeldInPendingCount == 0;
+            });
+
+            // #248-b1 B37 负控 A（未收齐）：Received<Total 时 deadline 仍按 OpenedAt 原语义走 CommitPartial，
+            // 结束后 MissingMembers==Total-Received；新分支不改未收齐语义。
+            Case("B37", delegate
+            {
+                BirthGroupLedger ledger = new BirthGroupLedger();
+                if (ledger.NoteSeal(9700u, 5, 0f) != BirthGroupLedger.SealAction.Accepted) return false;
+                for (uint id = 1; id <= 3; id++) ledger.NoteMember(9700u, id, 0.10f);
+                if (ledger.DecideGroup(9700u, 0.20f) != BirthGroupLedger.GroupDecision.WaitMissing) return false;
+                if (ledger.DecideGroup(9700u, 0.40f) != BirthGroupLedger.GroupDecision.CommitPartial) return false;
+                for (uint id = 1; id <= 3; id++) ledger.NoteCommitted(9700u, id, 0.40f);
+                ledger.NoteGroupFinished(9700u);
+                if (ledger.MissingMembers != 2) return false;
+                if (ledger.ReleasedAfterDeadline != 0 || ledger.UnpreparedAtDeadline != 0) return false;
+                return true;
+            });
+
+            // #248-b1 B38 负控 B（未封口）：无封口组超过 OpenedAt deadline 仍返回 CommitUnsealed。
+            Case("B38", delegate
+            {
+                BirthGroupLedger ledger = new BirthGroupLedger();
+                if (ledger.NoteSeal(9800u, 1, 0f) != BirthGroupLedger.SealAction.Accepted) return false;
+                if (ledger.NoteMember(9800u, 1u, 0f) != BirthGroupLedger.MemberAction.Claim) return false;
+                ledger.NotePrepared(9800u, 1u, 0f);
+                ledger.NoteCommitted(9800u, 1u, 0f);
+                ledger.NoteGroupFinished(9800u);
+                if (ledger.NoteMember(9801u, 2u, 0.10f) != BirthGroupLedger.MemberAction.Candidate) return false;
+                if (ledger.DecideGroup(9801u, 0.20f) != BirthGroupLedger.GroupDecision.WaitSeal) return false;
+                if (ledger.DecideGroup(9801u, 0.40f) != BirthGroupLedger.GroupDecision.CommitUnsealed) return false;
+                ledger.NoteGroupFinished(9801u);
+                return ledger.UnsealedGroups == 1;
+            });
+
+            // #248-b1 B39 负控 C（正常齐全组）：收齐、全部 prepare、未超时 ⇒ CommitSameFrame 不回归。
+            Case("B39", delegate
+            {
+                BirthGroupLedger ledger = new BirthGroupLedger();
+                if (ledger.NoteSeal(9900u, 3, 0f) != BirthGroupLedger.SealAction.Accepted) return false;
+                for (uint id = 1; id <= 3; id++) ledger.NoteMember(9900u, id, 0.02f);
+                for (uint id = 1; id <= 3; id++) ledger.NotePrepared(9900u, id, 0.02f);
+                if (ledger.DecideGroup(9900u, 0.03f) != BirthGroupLedger.GroupDecision.CommitSameFrame) return false;
+                for (uint id = 1; id <= 3; id++) ledger.NoteCommitted(9900u, id, 0.03f);
+                ledger.NoteGroupFinished(9900u);
+                if (ledger.MissingMembers != 0 || ledger.UnpreparedAtDeadline != 0) return false;
+                return ledger.CommittedMembers == 3 && ledger.SplitFrames == 0;
+            });
+
+            // #248-b1 B40 反证 D：组 Opening 早已超过 deadline，但刚收齐 ⇒ CompletedAt=now，
+            // now-CompletedAt<SealDeadline ⇒ ContinuePrepare（若用 OpenedAt 会误判超时）。
+            Case("B40", delegate
+            {
+                BirthGroupLedger ledger = new BirthGroupLedger();
+                if (ledger.NoteSeal(10000u, 2, 0f) != BirthGroupLedger.SealAction.Accepted) return false;
+                if (ledger.NoteMember(10000u, 1u, 0.05f) != BirthGroupLedger.MemberAction.Claim) return false;
+                if (ledger.DecideGroup(10000u, 0.20f) != BirthGroupLedger.GroupDecision.WaitMissing) return false;
+                if (ledger.NoteMember(10000u, 2u, 0.24f) != BirthGroupLedger.MemberAction.Claim) return false;
+                if (ledger.DecideGroup(10000u, 0.26f) != BirthGroupLedger.GroupDecision.ContinuePrepare) return false;
+                return true;
+            });
+
+
+            // #248-b1 B40b（哨兵反证）：now==0f 时收齐也必须生效——OpenedAt=-0.30 早已过阈值时，
+            // CompletedRecorded=true 让起点取 CompletedAt=0f ⇒ ContinuePrepare；若用 CompletedAt==0
+            // 兼作未收齐会退回 OpenedAt 并误判 CommitPartial。
+            Case("B40b", delegate
+            {
+                BirthGroupLedger ledger = new BirthGroupLedger();
+                if (ledger.NoteSeal(21000u, 2, -0.30f) != BirthGroupLedger.SealAction.Accepted) return false;
+                if (ledger.NoteMember(21000u, 1u, -0.30f) != BirthGroupLedger.MemberAction.Claim) return false;
+                if (ledger.NoteMember(21000u, 2u, 0f) != BirthGroupLedger.MemberAction.Claim) return false;
+                if (ledger.DecideGroup(21000u, 0f) != BirthGroupLedger.GroupDecision.ContinuePrepare) return false;
+                if (ledger.DecideGroup(21000u, 0.25f) != BirthGroupLedger.GroupDecision.CommitPartial) return false;
+                return true;
+            });
+
+            // #248-b1 B41 计数不变量：ReleasedAfterDeadline==释放次数、UnpreparedAtDeadline==0、
+            // MissingMembers==0；既有 Seal/Prepare/Commit 计数不回归。
+            Case("B41", delegate
+            {
+                BirthGroupLedger ledger = new BirthGroupLedger();
+                if (ledger.NoteSeal(10100u, 4, 0f) != BirthGroupLedger.SealAction.Accepted) return false;
+                for (uint id = 1; id <= 4; id++) ledger.NoteMember(10100u, id, 0.10f);
+                ledger.NotePrepared(10100u, 1u, 0.10f);
+                ledger.NoteReleased(10100u, 2u, 0.10f);
+                ledger.NoteReleased(10100u, 3u, 0.10f);
+                ledger.NoteReleased(10100u, 4u, 0.10f);
+                if (ledger.ReleasedAfterDeadline != 3) return false;
+                if (ledger.DecideGroup(10100u, 0.12f) != BirthGroupLedger.GroupDecision.CommitSameFrame) return false;
+                ledger.NoteCommitted(10100u, 1u, 0.12f);
+                ledger.NoteGroupFinished(10100u);
+                if (ledger.ReleasedAfterDeadline != 3) return false;
+                if (ledger.UnpreparedAtDeadline != 0) return false;
+                if (ledger.MissingMembers != 0) return false;
+                if (ledger.SealsAccepted != 1 || ledger.CommittedMembers != 1) return false;
+                return ledger.SplitFrames == 0 && ledger.SplitMembers == 0;
             });
             Emit("UNCOVERED B22 wiring: count=0 only seal branch (no record loop/Observe/Classify/pending) — F18 hunk");
             Emit("UNCOVERED B23 wiring: first-sight key hit claims in ledger (no immediate create) / existing id updates unaffected — F18 hunk");
