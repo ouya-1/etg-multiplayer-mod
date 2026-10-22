@@ -1,6 +1,9 @@
 // #281b F3' truth table fixture for tests/test_enemy_beam_hold_tip_gate.ps1.
-// 125 checks = 112 A-side boss-center tip distances (accept, 7.000 create sample) + 2 r2 native
-// aim originals (accept, 0.000) + 3 frozen boundary accepts + 8 rejects.
+// 131 checks = 125 r3 tip table (112 A-side boss-center tip distances, 2 r2 native aim originals,
+// 3 frozen boundary accepts, 8 rejects) + 6 #285 F1' velocity-direction checks.
+// #285 F1' reanchor: every row now passes the decoded create velocity vector (velocityX, velocityY);
+// accept rows use (+7,0) (or (0,0) for the late-first-seen aim originals); reject rows keep their
+// original reject reason; the 6 direction rows pin vx>0 and |vy| <= |vx|*1e-4.
 //
 // #286 r4 adds the F4 window table in the SAME file (second extracted class): 21 checks =
 // TailPad 11 (6.0 -> 10/60, 6.5 -> 0.25, below-lead, zero, negative, NaN, +Inf, and the metis
@@ -54,10 +57,10 @@ internal static class EnemyBeamHoldTipGateTests
     private static int windowFailures;
     private const long WindowTick = 10000000L;
 
-    private static void Expect(string id, float speed, float recent, float distance, string expected)
+    private static void Expect(string id, float speed, float recent, float distance, float velocityX, float velocityY, string expected)
     {
         checks++;
-        string actual = EnemyBeamHoldTipGate.EnemyBeamHoldTipSignature(speed, recent, distance);
+        string actual = EnemyBeamHoldTipGate.EnemyBeamHoldTipSignature(speed, recent, distance, velocityX, velocityY);
         bool ok = string.Equals(actual, expected, StringComparison.Ordinal);
         if (ok)
         {
@@ -77,24 +80,31 @@ internal static class EnemyBeamHoldTipGateTests
         // A-side evidence: every real boss-center tip distance is accepted as a 7.000 create sample.
         for (int i = 0; i < ASideBossCenterDistances.Length; i++)
         {
-            Expect("A-side-" + i.ToString("000"), 7.000f, 0.0f, ASideBossCenterDistances[i], null);
+            Expect("A-side-" + i.ToString("000"), 7.000f, 0.0f, ASideBossCenterDistances[i], 7f, 0f, null);
         }
         // r2 native accepted aim originals (0.000 create sample on the next frame).
-        Expect("R2-aim-tip1", 0.000f, 0.0f, 13.896f, null);
-        Expect("R2-aim-tip5", 0.000f, 0.0f, 21.551f, null);
+        Expect("R2-aim-tip1", 0.000f, 0.0f, 13.896f, 0f, 0f, null);
+        Expect("R2-aim-tip5", 0.000f, 0.0f, 21.551f, 0f, 0f, null);
         // Frozen boundary literals: inclusive accept, exclusive reject.
-        Expect("B-speed-ceiling-7.5", 7.5f, 0.0f, 10.0f, null);
-        Expect("B-distance-floor-1.0", 7.0f, 0.0f, 1.0f, null);
-        Expect("B-distance-ceiling-40.0", 7.0f, 0.0f, 40.0f, null);
+        Expect("B-speed-ceiling-7.5", 7.5f, 0.0f, 10.0f, 7f, 0f, null);
+        Expect("B-distance-floor-1.0", 7.0f, 0.0f, 1.0f, 7f, 0f, null);
+        Expect("B-distance-ceiling-40.0", 7.0f, 0.0f, 40.0f, 7f, 0f, null);
         // Rejects: cruise/over-ceiling speed, moved replica, non-finite, distance bounds.
-        Expect("R-speed-7.501", 7.501f, 0.0f, 10.0f, "velocity");
-        Expect("R-cruise-11", 11.0f, 0.0f, 10.0f, "velocity");
-        Expect("R-recent-2.0", 7.0f, 2.0f, 10.0f, "velocity");
-        Expect("R-speed-nan", float.NaN, 0.0f, 10.0f, "velocity");
-        Expect("R-recent-inf", 7.0f, float.PositiveInfinity, 10.0f, "velocity");
-        Expect("R-distance-0.999", 7.0f, 0.0f, 0.999f, "distance");
-        Expect("R-distance-40.001", 7.0f, 0.0f, 40.001f, "distance");
-        Expect("R-distance-nan", 7.0f, 0.0f, float.NaN, "distance");
+        Expect("R-speed-7.501", 7.501f, 0.0f, 10.0f, 7f, 0f, "velocity");
+        Expect("R-cruise-11", 11.0f, 0.0f, 10.0f, 7f, 0f, "velocity");
+        Expect("R-recent-2.0", 7.0f, 2.0f, 10.0f, 7f, 0f, "velocity");
+        Expect("R-speed-nan", float.NaN, 0.0f, 10.0f, 7f, 0f, "velocity");
+        Expect("R-recent-inf", 7.0f, float.PositiveInfinity, 10.0f, 7f, 0f, "velocity");
+        Expect("R-distance-0.999", 7.0f, 0.0f, 0.999f, 7f, 0f, "distance");
+        Expect("R-distance-40.001", 7.0f, 0.0f, 40.001f, 7f, 0f, "distance");
+        Expect("R-distance-nan", 7.0f, 0.0f, float.NaN, 7f, 0f, "distance");
+        // #285 F1' velocity-direction rows (decoded create vector; +x is the only entry-0 tip axis).
+        Expect("B-direction-north", 7.0f, 0.0f, 10.0f, 0f, 7f, "velocity");
+        Expect("B-direction-reverse", 7.0f, 0.0f, 10.0f, -7f, 0f, "velocity");
+        Expect("B-direction-near-east-in-band", 7.0f, 0.0f, 10.0f, 7f, 0.0007f, null);
+        Expect("B-direction-near-east-out-band", 7.0f, 0.0f, 10.0f, 7f, 0.0008f, "velocity");
+        Expect("B-direction-nan-vx", 7.0f, 0.0f, 10.0f, float.NaN, 0f, "velocity");
+        Expect("B-direction-inf-vy", 7.0f, 0.0f, 10.0f, 7f, float.PositiveInfinity, "velocity");
         if (!tipOnly)
         {
             // ---------------- #286 r4 F4 window table (E2b' = DESIGN-286-a1 section 4.2) ----------------

@@ -211,7 +211,7 @@ namespace EtgMultiplayer
             Vector2 tip = new Vector2(state.position.x, state.position.y);
             Vector2 center = EnemyBeamHoldBossCenter(hold);
             float distance = (tip - center).magnitude;
-            string tipReject = EnemyBeamHoldTipSignature(velocity, recent, distance);
+            string tipReject = EnemyBeamHoldTipSignature(velocity, recent, distance, state.velocity.x, state.velocity.y);
             if (tipReject != null)
             {
                 RejectEnemyBeamHold(hold, tipReject, state, velocity, recent, distance);
@@ -253,29 +253,48 @@ namespace EtgMultiplayer
         // [BEAMHOLD-WINDOW-END]
 
         // [BEAMHOLD-TIP-SIGNATURE-BEGIN]
-        // F3' (#281b): pure acceptance signature for the authority's MetalGearRat endpoint bullet.
-        // The create capture samples the projectile's initial rigidbody velocity, which is the
-        // prefab-authored speed along +x (decompiled/Projectile.cs:823-824, :1411); the wire value
-        // in r2 was 7.000 on 12/14 tips and 0.000 on 2/14, and only after the 60-tick dwell does
-        // the tip turn and ramp to 11 (decompiled/MetalGearRatLaserBullets1.cs:11-17).  distance is
-        // the tip position relative to the boss center; the A-side tip evidence is boss-center
-        // distance 1.772..22.780 (112 nodes, #68 R1, explore actor-point reconstruction).  Self-contained: the offline
+        // F3' (#281b) + F1' (#285): pure acceptance signature for the authority's MetalGearRat
+        // endpoint bullet.  The create capture samples the projectile's initial rigidbody velocity,
+        // which is the prefab-authored speed along +x (decompiled/Projectile.cs:823-824, :1411); the
+        // wire value in r2 was 7.000 on 12/14 tips and 0.000 on 2/14, and only after the 60-tick
+        // dwell does the tip turn and ramp to 11 (decompiled/MetalGearRatLaserBullets1.cs:11-17).
+        // 7.5 therefore separates the capture signature from a replica created after the tip left
+        // its beam end.  distance is the tip position relative to the boss center; the A-side tip
+        // evidence is boss-center distance 1.772..22.780 (112 nodes, #68 R1, explore actor-point
+        // reconstruction).
+        // #285 F1': every other entry-0 MGR attack passes an explicit Fire Direction (Missiles
+        // death burst, IconStomp aim, Tailgun radial wave, Spinners timed vector), so its create
+        // sample velocity points away from +x; the endpoint bullet is the only entry-0 Fire with no
+        // Direction (decompiled/Brave.BulletScript/Bullet.cs:417 -> MetalGearRatLaserBullets1.cs:36).
+        // The shared BulletObject has Projectile.shouldRotate=0, so the wire angle is always 0 and
+        // cannot be used; the decoded velocity vector is the only zero-wire discriminator.  A zero
+        // first-seen sample is a late snapshot and carries no orientation (r2: 2/14 real tips were
+        // velocity=0.000); rejecting it would drop C2 tips below 13.  Self-contained: the offline
         // gate extracts this method verbatim from the real source and compiles it alone.
         // Returns the [beamhold] reject reason, or null to accept.
-        internal static string EnemyBeamHoldTipSignature(float speed, float recent, float distance)
+        internal static string EnemyBeamHoldTipSignature(float speed, float recent, float distance, float velocityX, float velocityY)
         {
             const float MaxTipSpeed = 7.5f;        // 7.000 capture signature + 0.5; 11 = ramp cruise
             const float MaxTipRecentSpeed = 2.0f;  // ProjectileMotionHistory.RecentSpeed of a moved replica
             const float MinTipDistance = 1.0f;     // r2 floor; A-side tip minimum 1.772
             const float MaxTipDistance = 40.0f;    // A-side tip maximum 22.780 + center-offset slack
+            const float MaxTipDirectionSlope = 1e-4f; // |vy| <= |vx| * 1e-4 (~0.00573 deg)
             if (float.IsNaN(speed) || float.IsInfinity(speed)
-                || float.IsNaN(recent) || float.IsInfinity(recent)) return "velocity";
+                || float.IsNaN(recent) || float.IsInfinity(recent)
+                || float.IsNaN(velocityX) || float.IsInfinity(velocityX)
+                || float.IsNaN(velocityY) || float.IsInfinity(velocityY)) return "velocity";
             if (speed > MaxTipSpeed || recent >= MaxTipRecentSpeed) return "velocity";
+            if (speed > 0f)
+            {
+                if (velocityX <= 0f) return "velocity";
+                float lateral = velocityX * MaxTipDirectionSlope;
+                if (velocityY > lateral || velocityY < -lateral) return "velocity";
+            }
             if (float.IsNaN(distance) || float.IsInfinity(distance)) return "distance";
             if (distance < MinTipDistance || distance > MaxTipDistance) return "distance";
             return null;
         }
-        // [BEAMHOLD-TIP-SIGNATURE-END]
+                // [BEAMHOLD-TIP-SIGNATURE-END]
 
         private void ClearEnemyBeamHolds()
         {

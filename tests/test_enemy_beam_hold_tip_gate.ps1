@@ -2,9 +2,9 @@
 <#
 .SYNOPSIS
     #281b F3' offline gate + #286 r4 F4 window gate: two marker extractions, one 3-file csc
-    compile, 125 tip checks + 21 window checks (TailPad 11 incl. near-multiples/NaN/+Inf, E2b'
+    compile, 131 tip checks + 21 window checks (TailPad 11 incl. near-multiples/NaN/+Inf, E2b'
     window 10 incl. the nominal+0.13 s vectors), wiring W1-W6 + WW (R4/R12/W4b/tokens/fields),
-    KILL mutants 3 tip + 4 window (pad->lead, pad->0, delete max, hardEnd not recomputed).
+    KILL mutants 4 tip + 4 window (pad->lead, pad->0, delete max, hardEnd not recomputed).
 
 .DESCRIPTION
     Implements DESIGN-281b-a1 (build/lane-281b-a1/metis/DESIGN-281b-a1.md) section 5:
@@ -78,7 +78,9 @@ foreach ($id in @(
     'R2-aim-tip1', 'R2-aim-tip5',
     'B-speed-ceiling-7.5', 'B-distance-floor-1.0', 'B-distance-ceiling-40.0',
     'R-speed-7.501', 'R-cruise-11', 'R-recent-2.0', 'R-speed-nan', 'R-recent-inf',
-    'R-distance-0.999', 'R-distance-40.001', 'R-distance-nan'
+    'R-distance-0.999', 'R-distance-40.001', 'R-distance-nan',
+    'B-direction-north', 'B-direction-reverse', 'B-direction-near-east-in-band',
+    'B-direction-near-east-out-band', 'B-direction-nan-vx', 'B-direction-inf-vy'
 )) { $caseIds.Add($id) }
 $caseIds = @($caseIds)
 $summaryPattern = '^Enemy beam hold tip gate: (\d+) checks, (\d+) failures\.$'
@@ -94,7 +96,11 @@ $mutants = @(
     [ordered]@{ name = 'c-drop-distance-ceiling'
         pattern = 'if \(distance < MinTipDistance \|\| distance > MaxTipDistance\) return "distance";'
         replacement = 'if (distance < MinTipDistance) return "distance";'
-        expect = @('R-distance-40.001') }
+        expect = @('R-distance-40.001') },
+    [ordered]@{ name = 'd-no-direction-gate'
+        pattern = 'if \(speed > 0f\)\s*\{[^}]*\}'
+        replacement = 'if (false) { }'
+        expect = @('B-direction-north', 'B-direction-reverse', 'B-direction-near-east-out-band') }
 )
 $requiredRedIds = @('A-side-000', 'A-side-001', 'B-speed-ceiling-7.5')
 
@@ -135,7 +141,7 @@ function Get-MethodByHead([string]$text, [string]$head) {
 }
 $beginMarker = '// [BEAMHOLD-TIP-SIGNATURE-BEGIN]'
 $endMarker = '// [BEAMHOLD-TIP-SIGNATURE-END]'
-$tipHead = 'internal static string EnemyBeamHoldTipSignature(float speed, float recent, float distance)'
+$tipHead = 'internal static string EnemyBeamHoldTipSignature(float speed, float recent, float distance, float velocityX, float velocityY)'
 # ---- #286 r4 F4 window gate ----
 $windowChecks = 21
 $windowSummaryPattern = '^Enemy beam hold window gate: (\d+) checks, (\d+) failures\.$'
@@ -157,6 +163,13 @@ function Get-WindowMethods([string]$text) {
     $winMethod = if ($win.ok) { Get-MethodByHead $win.text $windowHead } else { $null }
     return [pscustomobject]@{ pad = $padMethod; window = $winMethod; padReason = $pad.reason; windowReason = $win.reason }
 }
+function Get-TipMethodByAnyHead([string]$text) {
+    $m = Get-MethodByHead $text $tipHead
+    if ($null -ne $m) { return $m }
+    $g = [regex]::Match($text, 'internal static string EnemyBeamHoldTipSignature\([^)]*\)')
+    if ($g.Success) { return (Get-MethodByHead $text $g.Value) }
+    return $null
+}
 function Get-TipMethod([string]$text) {
     $beginCount = ([regex]::Matches($text, [regex]::Escape($beginMarker))).Count
     $endCount = ([regex]::Matches($text, [regex]::Escape($endMarker))).Count
@@ -165,11 +178,11 @@ function Get-TipMethod([string]$text) {
         $endAt = $text.IndexOf($endMarker, $beginAt + $beginMarker.Length, [StringComparison]::Ordinal)
         if ($endAt -lt 0) { return [pscustomobject]@{ mode = 'markers'; text = $null; reason = 'marker-order' } }
         $inner = $text.Substring($beginAt + $beginMarker.Length, $endAt - ($beginAt + $beginMarker.Length))
-        $method = Get-MethodByHead $inner $tipHead
+        $method = Get-TipMethodByAnyHead $inner
         return [pscustomobject]@{ mode = 'markers'; text = $method; reason = $(if ($null -eq $method) { 'signature-inside-markers' } else { '' }) }
     }
     if ($beginCount -ne 0 -or $endCount -ne 0) { return [pscustomobject]@{ mode = 'markers'; text = $null; reason = ('marker-count=' + $beginCount + '/' + $endCount) } }
-    $method = Get-MethodByHead $text $tipHead
+    $method = Get-TipMethodByAnyHead $text
     return [pscustomobject]@{ mode = 'signature'; text = $method; reason = $(if ($null -eq $method) { 'signature-contract-absent' } else { '' }) }
 }
 function New-WrapperSource([string]$methodText, [string]$name) {
@@ -292,7 +305,7 @@ if ($PrepareRedCopies) {
     $method = Get-TipMethod $targetText
     if ($null -eq $method.text) { Stop-Gate 'landed product source has no F3 tip signature to copy from' 2 }
     $lf = [string][char]10
-    $r2Sem = '        internal static string EnemyBeamHoldTipSignature(float speed, float recent, float distance)' + $lf +
+    $r2Sem = '        internal static string EnemyBeamHoldTipSignature(float speed, float recent, float distance, float velocityX, float velocityY)' + $lf +
         '        {' + $lf +
         '            if (speed >= 1f || recent >= 2f) return "velocity";' + $lf +
         '            if (distance <= 1f) return "distance";' + $lf +
@@ -372,7 +385,7 @@ if ($null -eq $method.text) {
 $modText = [IO.File]::ReadAllText($modSource)
 $projectilesText = [IO.File]::ReadAllText($projectilesSource)
 $w1 = @(
-    @('W1-tipReject-call', 'string tipReject = EnemyBeamHoldTipSignature(velocity, recent, distance);'),
+    @('W1-tipReject-call', 'string tipReject = EnemyBeamHoldTipSignature(velocity, recent, distance, state.velocity.x, state.velocity.y);'),
     @('W1-reject-call', 'RejectEnemyBeamHold(hold, tipReject, state, velocity, recent, distance);'),
     @('W1-signature', $tipHead),
     @('W1-begin-marker', $beginMarker),
