@@ -175,14 +175,23 @@ namespace EtgMultiplayer
             if (!PrepareLocalPlayerShotOwner() || count <= 0
                 || count > (type == MsgPlayerShotEnds ? 240 : 20)) return null;
             byte[] packet = new byte[PlayerShotHeaderSize + count * recordSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            // #300 P0-W1：24B 包头布局不变（magic+0/type+4/slot+5/count+6/rev+7/sequence+8/
+            // floor+12/binding+16/sourceMillis+20）；5 个 32 位字段默认手写小端直写，
+            // bit16 下逐字保留旧 BitConverter 路径。单字节字段两条路径共用。
+            bool legacy = AllocA1Pilot.Legacy(AllocA1Pilot.PlayerShotWireBit);
+            if (legacy) Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            else ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = type; packet[5] = (byte)localPlayerShotOwner.slot;
             packet[6] = (byte)count; packet[7] = ProtocolRevision;
             if (++playerShotSequence == 0) ++playerShotSequence;
-            Array.Copy(BitConverter.GetBytes(playerShotSequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes(localPlayerShotOwner.floor), 0, packet, 12, 4);
-            Array.Copy(BitConverter.GetBytes(localPlayerShotOwner.binding), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes(sourceMillis), 0, packet, PlayerShotSourceOffset, 4);
+            if (legacy) Array.Copy(BitConverter.GetBytes(playerShotSequence), 0, packet, 8, 4);
+            else ProjectileWire.WriteUInt32(packet, 8, playerShotSequence);
+            if (legacy) Array.Copy(BitConverter.GetBytes(localPlayerShotOwner.floor), 0, packet, 12, 4);
+            else ProjectileWire.WriteUInt32(packet, 12, unchecked((uint)localPlayerShotOwner.floor));
+            if (legacy) Array.Copy(BitConverter.GetBytes(localPlayerShotOwner.binding), 0, packet, 16, 4);
+            else ProjectileWire.WriteUInt32(packet, 16, localPlayerShotOwner.binding);
+            if (legacy) Array.Copy(BitConverter.GetBytes(sourceMillis), 0, packet, PlayerShotSourceOffset, 4);
+            else ProjectileWire.WriteUInt32(packet, PlayerShotSourceOffset, sourceMillis);
             return packet;
         }
 

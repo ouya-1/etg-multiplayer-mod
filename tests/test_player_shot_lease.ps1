@@ -18,7 +18,8 @@ function Identity([string]$Path) {
 $names = @('EtgMultiplayerPlayerShots.cs', 'EtgMultiplayerProjectiles.cs',
     'EtgMultiplayerWorld.cs', 'EtgMultiplayerMod.cs', 'EtgMultiplayerIdentity.cs',
     'EtgMultiplayerSession.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerCombat.cs',
-    'EtgMultiplayerBlanks.cs', 'EtgMultiplayerReliableStream.cs')
+    'EtgMultiplayerBlanks.cs', 'EtgMultiplayerReliableStream.cs',
+    'EtgMultiplayerProjectileWire.cs', 'EtgMultiplayerAllocA1Pilot.cs')
 $hasLease = Test-Path -LiteralPath (Join-Path $Source 'EtgMultiplayerPlayerShotLease.cs')
 if ($hasLease) { $names += 'EtgMultiplayerPlayerShotLease.cs' }
 $hasProduction = Test-Path -LiteralPath (Join-Path $Source 'EtgMultiplayerPlayerShotProduction.cs')
@@ -251,6 +252,7 @@ try {
     # SourceClockTraceRow）在独立 Unity-free 源文件；生成路径直接编译该文件。
     # reflection lease 两字段在本测试里只是类型占位（见 PlayerShotLeaseTests 边界声明），不编入消息实现。
     $sources += Join-Path $Source 'EtgMultiplayerProjectileMotion.cs'
+    $sources += @((Join-Path $Source 'EtgMultiplayerProjectileWire.cs'), (Join-Path $Source 'EtgMultiplayerAllocA1Pilot.cs'))
     $arguments = @('/nologo', '/utf8output', '/langversion:5', "/out:$exe") + $sources
     $defines = @()
     if ($hasLease) { $defines += 'PLAYER_SHOT_LEASE' }

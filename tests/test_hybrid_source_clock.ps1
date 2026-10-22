@@ -25,7 +25,9 @@ $sources = @(
     "src/EtgMultiplayerPlayerShots.cs",
     "src/EtgMultiplayerPlayerShotProduction.cs",
     "src/EtgMultiplayerProjectiles.cs",
-    "src/EtgMultiplayerProtocol.cs"
+    "src/EtgMultiplayerProtocol.cs",
+    "src/EtgMultiplayerProjectileWire.cs",
+    "src/EtgMultiplayerAllocA1Pilot.cs"
 )
 $fixtureName = "HybridSourceClockTests.cs"
 $manifest = [Collections.Generic.List[object]]::new()
@@ -94,6 +96,8 @@ try {
         ("-r:" + (Join-Path $framework "System.dll")),
         ("-r:" + (Join-Path $framework "System.Core.dll")),
         (Join-Path $Out "Product.cs"), (Join-Path $Out "Fixture.cs"),
+        (Join-Path $project "src/EtgMultiplayerProjectileWire.cs"),
+        (Join-Path $project "src/EtgMultiplayerAllocA1Pilot.cs"),
         (Join-Path $project "src/EtgMultiplayerProjectileMotion.cs"),
         (Join-Path $project "src/EtgMultiplayerBirthGroupPolicy.cs"))
     $compileLog = @(& $csc @compileArgs 2>&1 | ForEach-Object { "$_" })

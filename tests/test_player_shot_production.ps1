@@ -16,6 +16,7 @@ function Identity([string]$Path) {
     [ordered]@{path=$Path;sha256=(Get-FileHash -LiteralPath $Path).Hash}
 }
 $names = @('EtgMultiplayerPlayerShots.cs', 'EtgMultiplayerPlayerShotLease.cs',
+    'EtgMultiplayerProjectileWire.cs', 'EtgMultiplayerAllocA1Pilot.cs',
     'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerTransportPolicy.cs',
     'EtgMultiplayerProjectileMotion.cs')
 if (Test-Path -LiteralPath (Join-Path $Source 'EtgMultiplayerPlayerShotProduction.cs')) {

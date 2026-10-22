@@ -15,6 +15,7 @@ while ($null -ne $ancestor) {
 $null = New-Item -ItemType Directory -Path $run
 $sourcePath = Join-Path $project 'src/EtgMultiplayerPlayerShots.cs'
 $fullSources = @('src/EtgMultiplayerPlayerShotLease.cs', 'src/EtgMultiplayerProjectileMotion.cs',
+    'src/EtgMultiplayerProjectileWire.cs', 'src/EtgMultiplayerAllocA1Pilot.cs',
     'src/EtgMultiplayerProtocol.cs', 'src/EtgMultiplayerReliableStream.cs',
     'tests/PlayerShotLegacyLeaseFixture.cs', 'tests/PlayerShotRenderTests.cs') |
     ForEach-Object { Join-Path $project $_ }

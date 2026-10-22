@@ -18,6 +18,7 @@ function Identity([string]$Path) {
 # #247：被测产品源与本票专用离线夹具（夹具复用 PlayerShotProductionTests.cs 的 Main 之前
 # 部分：Unity/game stub + 捕获/生产/收包 harness；断言走真实产品成员）。
 $names = @('EtgMultiplayerPlayerShots.cs', 'EtgMultiplayerPlayerShotLease.cs',
+    'EtgMultiplayerProjectileWire.cs', 'EtgMultiplayerAllocA1Pilot.cs',
     'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerTransportPolicy.cs',
     'EtgMultiplayerProjectileMotion.cs')
 if (Test-Path -LiteralPath (Join-Path $Source 'EtgMultiplayerPlayerShotProduction.cs')) {

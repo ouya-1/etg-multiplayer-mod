@@ -487,20 +487,44 @@ namespace EtgMultiplayer
             if (shots == null || start < 0 || count <= 0 || start > shots.Count - count) return null;
             byte[] packet = BuildPlayerShotHeader(MsgPlayerShots, count, PlayerShotRecordSize, sourceMillis);
             if (packet == null) return null;
+            bool legacy = AllocA1Pilot.Legacy(AllocA1Pilot.PlayerShotWireBit);
             for (int i = 0; i < count; i++)
             {
                 PlayerShot shot = shots[start + i];
                 if (shot == null || !ReferenceEquals(shot.ownerLease, localPlayerShotOwner)) return null;
                 NetworkProjectile frame = shot.frame;
                 int o = PlayerShotHeaderSize + i * PlayerShotRecordSize;
-                Array.Copy(BitConverter.GetBytes(frame.id), 0, packet, o, 4);
-                Array.Copy(BitConverter.GetBytes(frame.template), 0, packet, o + 4, 2);
-                packet[o + 6] = frame.module; packet[o + 7] = frame.variant;
-                packet[o + 8] = frame.kind; packet[o + 9] = frame.flags;
-                Array.Copy(BitConverter.GetBytes(frame.spriteId), 0, packet, o + 10, 2);
-                float[] values = new float[] { frame.position.x, frame.position.y, frame.position.z,
-                    frame.velocity.x, frame.velocity.y, frame.angle, frame.scale.x, frame.scale.y, shot.height };
-                for (int n = 0; n < values.Length; n++) Array.Copy(BitConverter.GetBytes(values[n]), 0, packet, o + 12 + n * 4, 4);
+                // #300 P0-W1：52B 记录字段偏移不变（id+0/template+4/module+6/variant+7/kind+8/
+                // flags+9/spriteId+10/9×float +12..+47/color +48..+51）。默认用 ProjectileWire
+                // 手写小端直写（.NET 4.0 无 BinaryPrimitives/Span），bit16 下逐字保留旧路径。
+                if (legacy)
+                {
+                    Array.Copy(BitConverter.GetBytes(frame.id), 0, packet, o, 4);
+                    Array.Copy(BitConverter.GetBytes(frame.template), 0, packet, o + 4, 2);
+                    packet[o + 6] = frame.module; packet[o + 7] = frame.variant;
+                    packet[o + 8] = frame.kind; packet[o + 9] = frame.flags;
+                    Array.Copy(BitConverter.GetBytes(frame.spriteId), 0, packet, o + 10, 2);
+                    float[] values = new float[] { frame.position.x, frame.position.y, frame.position.z,
+                        frame.velocity.x, frame.velocity.y, frame.angle, frame.scale.x, frame.scale.y, shot.height };
+                    for (int n = 0; n < values.Length; n++) Array.Copy(BitConverter.GetBytes(values[n]), 0, packet, o + 12 + n * 4, 4);
+                }
+                else
+                {
+                    ProjectileWire.WriteUInt32(packet, o, frame.id);
+                    ProjectileWire.WriteUInt16(packet, o + 4, frame.template);
+                    packet[o + 6] = frame.module; packet[o + 7] = frame.variant;
+                    packet[o + 8] = frame.kind; packet[o + 9] = frame.flags;
+                    ProjectileWire.WriteUInt16(packet, o + 10, frame.spriteId);
+                    ProjectileWire.WriteSingle(packet, o + 12, frame.position.x);
+                    ProjectileWire.WriteSingle(packet, o + 16, frame.position.y);
+                    ProjectileWire.WriteSingle(packet, o + 20, frame.position.z);
+                    ProjectileWire.WriteSingle(packet, o + 24, frame.velocity.x);
+                    ProjectileWire.WriteSingle(packet, o + 28, frame.velocity.y);
+                    ProjectileWire.WriteSingle(packet, o + 32, frame.angle);
+                    ProjectileWire.WriteSingle(packet, o + 36, frame.scale.x);
+                    ProjectileWire.WriteSingle(packet, o + 40, frame.scale.y);
+                    ProjectileWire.WriteSingle(packet, o + 44, shot.height);
+                }
                 packet[o + 48] = shot.color.r; packet[o + 49] = shot.color.g;
                 packet[o + 50] = shot.color.b; packet[o + 51] = shot.color.a;
             }
