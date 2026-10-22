@@ -1,0 +1,167 @@
+# 卡顿诊断 run 记录：diag1–diag4（2026-10-23）
+
+> 本文件只记录**证据与判定分类**，不写产品结论、不写修复承诺。判定词限定：OBSERVED / UNCOVERED(原因) / INVALID(分类) / ENV / BLOCKED(原因)。**诊断成功 ≠ 修复**；本文件不构成 #23/#289/#290/#291 的通过或关闭依据。
+
+## 1. 目的与边界
+
+- 目标：为「客机（B）视角敌弹接近时卡顿」建立可复算的**外部时间线证据入口**（帧表 + Very Sleepy 采样 + 距离窗），先定位，不先改产品。
+- 边界：不改 `src/`、不改协议（wire Rev=138）、不减少弹丸/不隐藏特效、不把诊断数据当 FPS 或产品验收；采集件与正式部署分开记录。
+- 继承口径：`docs/current/STUTTER-CAPTURE-KIT.md`（§0 默认层、§1 sleepy 触发、§4 场景构造、§5 收据字段、§6 工具状态）；三票工具/方法来源见 `build/stutter-kit/SOURCES-289-290-291.md`。
+
+## 2. 身份（各 run 共用固定项）
+
+| 项 | 值 | 来源 |
+|---|---|---|
+| 部署件 | `C1DDC5B26EC59D0735E3DDFD0A4BE28FCAADB37B6D956F35BFCE79472914535C` / 4,337,152B（未变、未部署新件） | diag1 receipt §1；diag2 result.json |
+| cameraView | **room**（room-wide 口径；与旧视野基线**不可直接比**） | diag1/diag2 result.json |
+| clockSource / probeProfile | product / Performance | 同上 |
+| teammateCapture / graphicsBackend | off / native | diag1 receipt §1 |
+| wire | `Revision=138`（未变） | diag1 receipt §0/§1 |
+| diag1 HEAD | `8675b60bae9cb62ec70e49d50e0a83c5afe1911e`（=origin/main；本 run 无 src 改动） | diag1 receipt §1 |
+
+## 3. diag1（bashellisk-side-wave 压力场景）
+
+### 3.1 位置与体量
+- run：`build/lane-stutter/native/20261023-000709-diag1`（62MB）；support：`…-diag1-support`（16MB，save-before + formal-save-backup + save-after-audit）。
+- 收据：`build/lane-stutter/RUN-RECEIPT-diag1.md`（9,846B / `d3c54fd9…2a00`）；栈分析：`build/lane-stutter/SLEEPY-ANALYSIS-diag1.md`（15,466B / `f1bdc818…ec227`）。
+
+### 3.2 场景与身份
+- argv：`-ProjectileInstance bashellisk-side-wave -ProjectileInstanceArena -ProjectileWaveMode script-overlap -ProjectileWaveCount 256 -ProjectileSeconds 45`（result.json `projectileCount=48`）。
+- 该 256 waves / 512 弹为**指定换场景**（非执行偏差）；本轮无 aim-B。
+- result.json：`status=PASS`、`launched=2`、`failure=""`、`cameraView=room`。
+
+### 3.3 帧统计（非 loading，跳过前 120 帧）
+
+| 角色 | rows | mean | p50 | p95 | p99 | max | >50ms | >100ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| A（主机） | 9628 | 7.965 | 7.812 | 11.604 | 14.371 | 329.685 | 9 | 2 |
+| **B（客机）** | 6541 | 9.589 | 9.341 | 13.611 | 18.516 | **390.170** | 9 | 2 |
+
+（instrumented；B 的 p95/p99 高于 A，仅记观察，不作产品结论。）
+
+### 3.4 关键长帧（B 视角）
+- **frame 1861，390.17ms**：`gc0/1/2` 均 70 不变；heap **+19.0MB**；ledger `L0h` 301,821,952 → 320,778,240（LateUpdate 段 +18.08MB）；**pluginFrame=0.38ms**；residualKB=−1561（块级恒等式未闭合）⇒ **不是插件阶段耗时**；同帧伴随 18MB LateUpdate 段堆增长且未跨 GC ⇒ 归因 **UNCOVERED（无逐次分配树/负残差）**。
+- frame 1862，76.93ms：heap +28.1MB，GC 不变。
+- frame 2012，166.31ms：`gc0` 70→71（发生一次 GC），heap −60MB，插件帧 8.97ms ⇒ 与 GC 同帧出现，**不据此归因 GC**。
+- A 侧 frame 4464，329.69ms：日志前一行 `WAIT/READY bashellisk pressure source registered by product` ⇒ **场景装载 spike（ENV/setup）**，不作战斗归因。
+
+### 3.5 Very Sleepy 触发与符号
+- 触发条件（kit §1）：跳过前 120 帧后连续 3 帧 `deltaMs>50`。**A/B 均未触发**（最大连续=2；skip60 亦 2）⇒ **UNCOVERED(SLEEPY-NO-TRIGGER)**。
+- 实际采样 `derived/approach-window.sleepy`（239,260B / `5797BBEA…61527`，`sleepy.exe` `EF3991B0…` v0.91，15.016s、pid 21524）覆盖 B frame 1861/2012 ⇒ 标 **OUT-OF-TRIGGER(opportunistic)**，只作探索材料，**不冒充触发式长帧证据**。
+- 符号：`moduleExclusive=UNMAPPED_JIT_OR_OTHER` **100%**、`missingSymbolLabelWeightPercent=53.86%`、`unverifiedFunctionWeightPercent=100%` ⇒ 归因 **BLOCKED(UNMAPPED)**。
+- 复算更正（SLEEPY 分析 §6.1）：模块权重 UnityPlayer 29.11% / amdenc64 27.48% / ntdll 24.60% / mono 18.16%；**等待原语栈顶层权重 23.101%**（此前「≈19.4%」是 IP 级，两口径不可互加）；top15 栈合计仅 9.70%，无单栈 ≥3%。其中 amdenc64 27.48% + ntdll 等待 24.60% = **52.08% 属 ENV/外部因子**（第三方 overlay/录制路径），**不得读作游戏 CPU/渲染卡顿证据**。
+- 触发差异更正（momus 计划审 N3）：diag1 采集脚本 `build/lane-b23-approach/native/b23-sleepy.ps1:36-44` 只 Skip 121 行、不剔 loading ⇒ 实际触发在 20.383s 的 loading 簇（54.6/411.5/500ms 连续三行，全 `loading=True`）；kit 正式口径未达 ⇒ **UNCOVERED(SLEEPY-NO-TRIGGER) 不变**。
+
+### 3.6 diag1 判词汇总
+- OBSERVED：A/B 帧表、frame-heap-ledger、save 前快照与备份、sleepy 样本、room 相机记录。
+- UNCOVERED：`SLEEPY-NO-TRIGGER`、`aim=B（未设目标 rig，场景非瞄 B）`、`distance-window（无逐弹→B 距离采样）`、`gc/alloc 语义`、`per-sample-timeline`、`no-cpu-baseline`。
+- BLOCKED：`UNMAPPED`（符号 100% 未映射，禁止因果结论）。
+- ENV：`save-audit`（changed=0；failures=`FORMAL_SAVE_MISSING`/`SAVE_FILE_SET_CHANGED`/`FORMAL_SAVE_METADATA_CHANGED`，系统性既有）。INVALID：无。
+
+## 4. diag2 / diag3 / diag4（aim-B staging 及其后续；数据仅观察）
+
+### 4.1 位置与身份
+- run：`etgm-stutter-a1/build/lane-stutter/native/20261023-002628-diag2`（44 files）+ `…-diag2-support`（worktree 内；与主干 `build/lane-stutter/` 分账）。
+- `result.json`：4,388B / `8a390d32…63f38`；`status=PASS`、`launched=2`、`cameraView=room`、`probeProfile=Performance`。
+- 采集收据：`A/stutter-capture.json`、`B/stutter-capture.json`；帧表：`A/frame-times.tsv`（556,777B / `3a5720c8…a82`）、`B/frame-times.tsv`（344,964B / `9fc9ce93…cebb`）。
+
+### 4.2 瞄准（aim）状态：**A 端已 STAGED，B 端按角色设计 UNCOVERED**
+- **A 端**：`aimStatus=STAGED`；`aimSource=native-AIActor.TargetRigidbody(OverrideTarget→remote proxy)`；`proxyName=EtgmTarget_slot1`、`proxySlot=1`、`proxyCount=1`、`targetIsProxy=true`、`overrideApplied=true`、**`reasserts=604` / `reassertRepairs=0`**、`restored=true`；`aimOverride=false`（未走 override 路径，走 proxy 路径）。
+- **B 端**：`aimStatus=UNCOVERED(ROLE-NOT-AUTHORITY)` —— 这是**角色设计**（客机不设 override／不持有权威目标），**不是瞄准失败**，也不代表 A 端未布置。
+
+### 4.3 帧统计：**分人群 nearest-rank**（口径已与 momus 对齐）
+
+| 人群 | rows | p50 | p95 | p99（nearest-rank） | max | >50ms | >100ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **全行（含 loading）** | 3,418 | 5.40 | 17.24 | **29.109** | 2419.36 | **18** | **11** |
+| **非 loading（剔除 29 行）** | 3,389 | 5.39 | 17.20 | **28.296** | 2419.36 | **11** | **7** |
+| **kit 窗（非 loading 且 frame>120）** | 3,270 | — | — | **25.554** | — | — | — |
+
+- 剔除规则：`loading=true` 共 **29** 行（`B/frame-times.tsv` 的 `loading` 列）；kit 窗另加 `frame>120` 过滤，得 3,270 行。
+- 分位约定：nearest-rank（`ceil(p·n)−1`）；floor 变体同人群相差 ≤0.38ms（如非 loading 27.92、linear 27.965），属索引约定差异，不改结论。
+- 三人群 p99 = **29.109 / 28.296 / 25.554**，>50ms/>100ms 计数不变（**18/11**、**11/7**）；**跨人群 p99 不可互相替换**，报告须注明所用人群。
+
+### 4.4 距离窗与窗内长帧
+- `approachWindow`（B 端，`local PrimaryPlayer hitbox center`）：**25.6217–38.6244s**（13.0028s、sampleCount 778、rows 28,561、`drops=0`、`minDistance=1.7700m @28.3808s`、`minWorldId=10`）。
+- `approachWindow`（A 端，`remoteTargetBodies[1] hitbox center`）：**35.8243–48.8303s**（13.0060s、sampleCount 785、rows 28,896、`minDistance=1.0933m @38.5427s`、`minWorldId=33`）—— 两端窗不同源，**不可直接合并比较**。
+- **口径偏离**：`approachWindow.N=25.0`，plan 期望 **3.0** ⇒ 偏离，momus 记 **N5**；本文件按实跑值记录，不追认为合规。
+- **窗内 >50ms：仅 1 帧** —— `frame 3054 = 71.6ms @32.542s`（非 loading）。
+- 窗外 >50ms 共 **17** 帧，构成：早期启动 7 帧（f2 2419.4 / f10 1175.9 / f11 336.6 / f12 185.9 / f13 501.0 / f64 78.4 / f85 58.7，6.72–9.63s）＋ `loading=true` 7 帧（f1552–f1578，17.80–19.42s）＋ **窗前簇 3 帧**（见 4.5）。
+- 结论词：**未复现「接近窗内卡顿」**（窗内仅 1 帧 71.6ms；不写产品结论）。
+
+### 4.5 NOTE-3：窗前 2–4s 帧簇（线索，不改判定词）
+- `frame 2518 = 228.6ms @23.423s`、`frame 2519 = 104.3ms @23.527s`、`frame 2521 = 71.4ms @23.609s`（均 `loading=false`）。
+- 距 B 端窗起点（25.622s）**2.01–2.20s** ⇒ 记为「**接近前 2–4s**」候选线索，供下一轮选窗/触发阈值参考；**不升级为判定、不改变 UNCOVERED 词**。
+
+### 4.6 Very Sleepy 触发（diag2）
+- **watcher 早退**：run 目录未创建 ⇒ 本轮**无触发采样**（无 `.sleepy` 产物）。
+- 判定：**UNCOVERED(SLEEPY-NO-TRIGGER)**（不是「采样为空」，而是触发流程未建立）。
+
+### 4.7 diag2 判词汇总
+- OBSERVED：run 执行与帧统计（两口径）、两臂 `stutter-capture.json`（aim/distance/approachWindow）、`drops=0`。
+- UNCOVERED：`SLEEPY-NO-TRIGGER`（watcher 早退）、`ROLE-NOT-AUTHORITY`（B 端角色设计）、窗内卡顿未复现、符号/归因（本轮无 sleepy 归因链）。
+- INVALID(staging)：`c50b562` 被 minos **REJECT plan_scope** ⇒ 数据**不正式绑定**，仅观察。
+- 另注：同 worktree 已有 `native/20261023-002945-diag3` 起跑，**本文件不含 diag3 数据**。
+
+### 4.8 diag3（run `20261023-002945-diag3`；main `7467916` = exploratory-unbindable）
+
+- 位置：`etgm-stutter-a1/build/lane-stutter/native/20261023-002945-diag3`（worktree 内，与主干分账）。
+- 身份：`status=PASS`、`launched=2`、61.5s、`cameraView=room`；main=`7467916`（**exploratory-unbindable**，不作候选绑定依据）。
+- aim：A `aimStatus=STAGED`（`EtgmTarget_slot1`/slot1、`reasserts=599`/`reassertRepairs=0`、`targetIsProxy=true`、`restored=true`）；B `UNCOVERED(ROLE-NOT-AUTHORITY)`（角色设计，非失败）。
+- 距离窗（实文件 `A|B/stutter-capture.json`）：**B `N=25.0`**、23.782–36.767s、`minDistance=1.6358m @26.51s`、rows 56,790、sampleCount 774、`drops=0`；A `N=25.0`、35.136–48.140s、`minDistance=0.9763m @37.88s`、rows 57,408、sampleCount 780、`drops=0`。
+- 帧统计（B，独立复算 `B/frame-times.tsv`）：**全行 3,178** → p50 6.03 / p95 17.32 / p99 30.38 / max 2158.21、>50ms **16**、>100ms **11**；**剔除 29 行 loading（3,149 行）** → p50 6.03 / p95 17.29 / p99 28.76、>50ms **11**、>100ms **7**。
+- 窗内长帧：**`frame 2736 = 71.5ms @29.408s`**（非 loading，窗内唯一 >50ms）。
+- Sleepy：**watcher 列序 bug（entries=0）** ⇒ 无有效触发采样，判决 **`UNCOVERED(watcher-bug)`**（与 diag2 的 `SLEEPY-NO-TRIGGER` 区分）。
+- 口径偏离：`approachWindow.N=25.0`（同 diag2，plan 期望 3.0）。
+
+### 4.9 diag4（run `20261023-003420-diag4`）
+
+- 位置：`build/lane-stutter/native/20261023-003420-diag4`（主干）+ `…-diag4-support`。
+- 身份：`exit 0` / `status=PASS` / 60.5s / `cameraView=room`；A `aimStatus=STAGED`、`proxySlot=1`（`reasserts=599`/`reassertRepairs=0`）；B `UNCOVERED(ROLE-NOT-AUTHORITY)`。
+- 距离窗（实文件）：**B `N=3.0`（已回到 plan 值）**、27.372–37.988s、`minDistance=1.6129m @27.72s`、rows 56,449、sampleCount 630、`drops=0`；A `N=3.0`、36.215–47.846s、`minDistance=0.9882m @37.64s`、rows 57,312、sampleCount 699、`drops=0`。
+- 帧统计（B，独立复算）：**全行 2,336** → p50 9.90 / p95 18.03 / p99 33.41 / max 2163.25、>50ms **18**、>100ms **12**；**剔除 29 行 loading（2,307 行）** → p50 9.89 / p95 17.89 / p99 30.25、>50ms **11**、>100ms **8**。
+- kit 窗（**协调者广播口径，未在收据字段中复核**）：p95 17.749 / max 259.4 / >50ms 4。
+- 窗内长帧：**`frame 2146 = 72.5ms @34.814s`**（非 loading，窗内唯一 >50ms）；该帧 ±0.5s 距离 `minDist 4.125` / `max 9.022`（**广播口径**，收据字段未含窗口内距离极值；±0.5s 窗内共 659 行）。
+- Sleepy **两轨分记，不互推**：
+  - **轨 1（kit 正式口径）**：未满足 kit §1「跳前 120 帧后连续 3 帧 >50ms」⇒ **`UNCOVERED`**；kit 窗内 >50ms 仅 4 帧（广播口径，收据字段未复核）。
+  - **轨 2（long-capture 长采）**：命中 `f969`（56.2ms 连 3 帧）触发 15s profile，产物 201,683B；符号仍 **UNMAPPED** ⇒ 归因 **`BLOCKED(UNMAPPED)`**。
+  - 两轨判定互不推导：轨 2 的命中**不**把轨 1 的 UNCOVERED 改写成已覆盖，轨 1 的未触发**也不**否定轨 2 的采样存在。
+- `short=0 deviation`。
+
+### 4.10 跨 run「~71–77ms 帧」对照（只列观察，不改判定词）
+
+| run | 帧 | deltaMs | 时刻 s | 相对 B 距离窗 | 备注 |
+|---|---|---:|---:|---|---|
+| diag1 | f1862 | **76.93** | 25.952 | 无距离窗 | 复算自 diag1 `B/frame-times.tsv`（相邻 f1861 = 390.17ms @25.875） |
+| diag2 | f3054 | **71.6** | 32.542 | 窗内（25.62–38.62） | 窗内唯一 >50ms |
+| diag3 | f2736 | **71.5** | 29.408 | 窗内（23.78–36.77） | 窗内唯一 >50ms |
+| diag4 | f2146 | **72.5** | 34.814 | 窗内（27.37–37.99） | ±0.5s `minDist 4.125`/`max 9.022`（广播口径） |
+
+- 观察：三次独立 run 的**窗内**长帧均落在 **71.5–72.5ms**，全部非 loading、`drops=0`；本轮**不据此定性**（无符号、无逐次分配树），仅作下一轮选窗与触发阈值线索。
+- diag1 的 76.93ms 已按帧表复核（`seconds=25.952`），与 `RUN-RECEIPT-diag1.md §4`「frame 1862 @00:08:05.038，76.93ms」同源。
+- Sleepy 三态并列：diag2 **watcher 早退**（run 目录未建）⇒ `UNCOVERED(SLEEPY-NO-TRIGGER)`；diag3 **watcher 列序 bug（entries=0）** ⇒ `UNCOVERED(watcher-bug)`；diag4 **长采命中但符号 UNMAPPED** ⇒ 归因 `BLOCKED(UNMAPPED)`。
+
+## 5. kit 与工具引用
+
+| 件 | 路径 | 哈希 |
+|---|---|---|
+| 三票方法/前置/步骤汇总 | `build/stutter-kit/SOURCES-289-290-291.md` | 13,290B / `d975ee17…c7ceb` |
+| aim-B 场景设计 | `build/stutter-kit/DESIGN-AIM-B.md` | 3,502B / `0e9ba1c5…14ad5` |
+| 工具安装记录 | `build/stutter-kit/TOOLS-INSTALL-20261022.json` | 1,765B / `cb006899…5f592` |
+| diag1 原生记录 | `build/lane-stutter/NATIVE-RECORD-diag1-20261023.json` | 2,333B / `c0019d85…095da` |
+| diag1 计划审（momus PASS_WITH_NOTES） | `build/lane-stutter/momus-plan-review.md` | 8,149B / `dcde54bc…757fe` |
+
+工具状态（`TOOLS-INSTALL-20261022.json`，2026-10-23 00:00 记）：**WPA/WPT = BLOCKED**（`wpa.exe` 不存在、winget 挂起已终止；WPR `0xc5585011` + 非管理员 + 缺 WPA/Exporter）；**Simple Mono Profiler = BLOCKED**（本机无副本、GitHub 域名解析非公网 IP、无离线包）；**Frida = PARTIAL**（`frida 17.24.3` / `frida-tools 14.11.0` 已装于 `C:\Users\17559\AppData\Roaming\Python\Python313\site-packages`；Mono GC root/alloc 回调缺失且未做正控 ⇒ **BLOCKED(no-positive-control)**，不写读数）。
+
+## 6. 清理账
+
+- diag1：**保留** run + support（62MB + 16MB，唯一诊断 run，含 kit 全层证据与 save 备份）；**已清** `build/lane-stutter/tools/_selftest-kitsummary.json`、`_selftest-sleepy-trigger.json`（工具自测临时文件，删除前核过绝对路径）；**新增保留** 4 个本地聚合/触发工具脚本（`kit-summary`/`trigger-check`/`save-audit`/`sleepy-watch`，不入 Git）。
+- diag2：**未获得清理回执** ⇒ **UNCOVERED(cleanup-receipt-missing)**；本轮不代填、不宣称已清理。
+- 主干 `build/lane-stutter/` 与 worktree `etgm-stutter-a1/build/lane-stutter/` 分别记账，不混算体量。
+
+## 7. 未纳入与下一轮
+
+- 已纳入本文件：diag1（§3）、diag2（§4.1–4.7）、diag3（§4.8）、diag4（§4.9）、跨 run 对照（§4.10）。
+- 未纳入：diag5 及之后（如有）、Very Sleepy 符号化方案（`BLOCKED(UNMAPPED)`）、B 端 role-authority 语义（按设计 UNCOVERED，不追认为缺陷）。
+- 下一轮依据：①diag1 无 3 连 >50ms ⇒ 按 kit §4 换场景/密度/距离窗；②diag2 窗前 2s 有 228.6/104.3/71.4ms 簇、diag2/diag3 的 `approachWindow.N=25.0` 偏离 plan（diag4 已回到 `N=3.0`）⇒ 选窗与触发阈值按 plan 值重设；③diag2/diag3 的 watcher 缺陷（早退 / 列序 bug）需先修再谈 sleepy 触发覆盖。
+- 本文件不关闭任何票；#289/#290/#291 状态与后续由对应票面与协调者决定。
