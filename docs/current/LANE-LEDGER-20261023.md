@@ -1,0 +1,43 @@
+# LANE 台账（2026-10-23 一轮：对账 + 补位 + 卡住收口）
+
+> 本文件只记台账事实与口径，不含产品结论。标签操作一律传**标签名**（`-ReplaceLabels 'lane-blocked','证据与范围'`），执行后回读校验。
+
+## 1. 槽位与 lane 登记（occupied 目标 10）
+
+| # | 票号 | 标题 | lane 名 | 成员后缀 | write_scopes 草案 | native-eligible | 状态 |
+|---:|---|---|---|---|---|---|---|
+| 1 | — | stutter-a2（内部诊断线，非票 lane） | `stutter-a2` | — | `build/lane-stutter/**`、`docs/current/DIAG-STUTTER-20261023.md` | 是 | 在跑 |
+| 2 | 233 | [枪械待核] Mask Gun：持枪对白挂点、友情阶段与切枪清理 | `lane-233-b1` | `-b1` | `tests/`、`docs/current/`（src 仅在必要时 `src/EtgMultiplayerPlayerShots.cs`） | 否 | 新准入 |
+| 3 | 244 | 客机复制弹丸改批量/实例化绘制（保留可见性的分配优化） | `lane-244-b1` | `-b1` | `src/EtgMultiplayerProjectiles.cs`、`src/EtgMultiplayerEnemyProjectileVisuals*.cs`（若存在）、`tests/` | 是 | 新准入 |
+| 4 | 245 | 五层推进夹具第 4 层出层路线反复超时（Connector_SpookyCatacomb_002） | `lane-245-b1` | `-b1` | `tests/RealPlayFullRun.cs`、`tests/run_five_floor*.ps1`、`tests/fixtures/` | 是 | 新准入 |
+| 5 | 248 | [P0][局部混血] 0x30 同源帧出生组跨分包调度与同帧呈现 | `lane-248-b1` | `-b1` | `src/EtgMultiplayerProjectiles.cs`、`src/EtgMultiplayerTickSections.cs`、`tests/` | 是 | 新准入 |
+| 6 | 262 | [后续][harness] active-item fixture 挂载失败（N4 ON_ACTIVE_ITEM） | `lane-262-b1` | `-b1` | `tests/RealPlay*Fixture*.cs`、`tests/fixtures/` | 否 | 新准入 |
+| 7 | 263 | [后续][证据] loss-of-synergy retirement 样本（N3 BEHOLD phase） | `lane-263-b1` | `-b1` | `tests/fixtures/`、`tests/RealPlay*.cs` | 是 | 新准入 |
+| 8 | 284 | A holdFrames 基线抖动容差（run-to-run 分布重设） | `lane-284-b1` | `-b1` | `tests/analyze_holdframes_band.ps1`、`tests/test_holdframes_*.ps1`、`tests/fixtures/holdframes-tolerance/`、`docs/current/HOLDFRAMES-TOLERANCE-284.md` | 否 | 新准入（旧 lane 目录保留，用 b1） |
+| 9 | 287 | #68 wrapper:168 `tileCollisionIgnored` 断言与驱动语义不符 | `lane-287-a1` | `-a1` | `tests/`（wrapper/断言相关）、`tests/fixtures/` | 否 | 新准入 |
+| 10 | 293 | [P1][测量污染] RealPlayProbe.Arg 反复重建命令行参数 | `lane-293-b1` | `-b1` | `tests/RealPlayProbe.cs`、`tests/RealPlay*.cs` | 否 | 新准入 |
+
+- 登记后 **occupied = 10/10**（含 stutter-a2 内部线）。
+
+## 2. 卡住收口（保持 open + `lane-blocked`，不关票）
+
+| 票号 | 判定 | 收口评论 | labels（回读） |
+|---:|---|---|---|
+| 255 | `BLOCKED(upstream:#254 Rev139 已合但前置未闭合)` | **6833** | `[10,6]` |
+| 289 | `BLOCKED(privilege:WPR 提权)` | **6835** | `[10,6]` |
+| 251 | `BLOCKED(baseline-regression: epoch2 official four-player foyer-floor1)` | **6836**（前序 6755 / 6730） | `[10,6]` |
+| 299 | 基线回归本体（不需重复打标签，作为 #251 阻塞源） | 6756 + 本台账 | `[6]` |
+
+## 3. 补票队列余量（未 drained）
+
+- 剩余 **3 张**：**#257**（听感，需人工判定）｜**#274**（native 已封顶 `BLOCKED(fixture-native-not-reproducible)`，只走离线/静态）｜**#290**（Simple Mono Profiler 工具 BLOCKED）。
+
+## 4. 排除清单（不进 eligible）
+
+- `#17`（停用）；`#236/#297/#298`（#236 组，已合并闭环）；`#251`（本轮已 blocked）；`#299`（基线回归）；`#300`（W1 已合并、W2–W5 封顶）；`#4/#8/#23/#25`（umbrella）；`#23` 主线本身；`#255/#289`（活跃/卡住 lane）；`#14/#19`（范围清单/需求类目标票）；`#62/#219/#238/#242`（label 8「卡住了」）；`#5`（未合入候选，非本批）。
+
+## 5. 标签操作回执与教训
+
+- **一次失误**：首次对 #236/#254/#297/#298/#251 使用 `-ReplaceLabels @(6)`（把**标签 id** 当**名字**传入）⇒ 五票标签被清空。
+- **修复**：改用标签名重设并逐票回读 —— `#236 [6]`、`#254 [6]`、`#297 [6]`、`#298 [6]`、`#251 [10,6]`；**票内容与评论未改动**。
+- **规则**：`-ReplaceLabels` / `-RemoveLabel` 只传**标签名**；执行后必须 **GET 回读** 校验 id/name 并留一行回执。
