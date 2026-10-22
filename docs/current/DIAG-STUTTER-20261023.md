@@ -191,6 +191,30 @@
 - 符号：函数级 `mono verified **16.77%**`；模块 **ntdll 46.9%**（**ENV wait**，非产品内耗时；与 diag1 的 amdenc64+ntdll 52.08% 同类提示）。
 - 口径：全部数据 **diagnostic / instrumented**，不作产品通过或性能验收。
 
+### 4.15 切片结论（`SLICE-diag8-f2196.md`，只读留证）
+
+- **来源**：`build/lane-stutter/SLICE-diag8-f2196.md`（3,452B / `a66cb7fe…1c2b`，只读切片，不跑游戏、不改数据）；请求窗口 **34.280–34.480s**（f2196 88.84ms @34.380 ±0.05s）；profile 覆盖 **26.67–41.67s**（`coverage=COVERED`）。
+- **窗口样本数 = `UNCOVERED(slice-not-time-resolvable)`**：`.sleepy` 是**聚合格式**（`Stats/IPCounts/Callstacks`），**无逐样本时间戳** ⇒ 无法从 6,614 样本切出 0.2s 子集；只能给速率估算（6,614 / 13.188s ≈ 501.5 samples/s ⇒ 0.2s 理论 ≈100 样本，**估算非实测**）。②③⑤ 均为整段 profile（含目标窗，但不可归因到该 0.2s）。
+- **GC 入口检查（整段）**：搜索 `mono_gc`/`sgen_gc`/`gc_collect`/`gc_alloc`/`gc_init`/`gc_final` 符号 → **0 行、权重 0.000s**（1,907 IP 行全量搜索）。
+- **mono 侧**：总权重 2.3933s（18.2%），首项 `mono_domain_finalize` 1.579%（整段含 target 退出/收尾）；ranges 已验证 99/386（25.6%），**mono verified 权重 16.77%**，其余 `unverified`（EXPORT-NOT-FUNCTION-START / OUT-OF-RANGE）⇒ 函数名只能作标签。
+- **模块**：**ntdll 46.9% 全为 ENV wait**（`ZwDelayExecution` 28.4%、`ZwReleaseSemaphore` 7.7%、`NtWaitForSingleObject` 2.8%，进程退出/等待路径），**不作游戏 CPU 证据**。
+- **结论（原文照录）**：**「GC 同帧 7/7 成立、函数级未见 GC 入口、不归因」** —— 不能反证 GC 停顿，也不能据此写 GC 根因。
+
+### 4.16 GC 二轮（Frida 单仪器，epoch2）
+
+- **执行**：probe **PASS / epoch2**（`installedHash E013B76D`）；attach **90.01s**，覆盖 **2,398 帧**；收据 `C041FFB5…`。
+- **GC 停顿（事实）**：本轮捕获 **9 个 GC 区间（14–69ms）**；`forced` **18ms 正控 PASS** ⇒ GC 停顿在本仪器下可测。
+- **`UNCOVERED(no-raw-events)`**：`gc-events` 原始回调 **0 条**（Frida 侧回调未挂上或未命中）。
+- **`UNCOVERED(no-long-frames)`**：approach 窗 **33.294–44.006s** 内**长帧 0 条**。
+- **alloc 托管名 top（事实）**：**MonoMod/Cecil 反射链**（`mono_string_new` ← `mono_domain_finalize` ← `MonoType:get_Name` 等），**与弹幕逐帧无关**；仅记本轮观测，不推广到其它场景。
+- **与 diag1–8 的关系**：diag1–8 的「窗内长帧与全代 GC 同帧 7/7」属**另一批样本**；本轮窗口**无长帧** ⇒ 两者**既不互证也不冲突**，不得用本轮确认或否定同帧假设。
+- **边界**：全部 **diagnostic / instrumented**，不写产品通过、不作性能结论。
+
+### 4.17 GC 三轮（GC3，关闭 distance trace 对照）——**待结果（占位）**
+
+- **状态**：占位，等 sisyphus 交付 GC3（关闭 distance trace 的对照臂）。
+- 本节**暂无可记录事实**；**不得据占位写结论**，也不得把 GC3 当作已覆盖或已否定项。
+
 ## 5. kit 与工具引用
 
 | 件 | 路径 | 哈希 |
