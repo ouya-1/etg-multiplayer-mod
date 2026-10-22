@@ -434,7 +434,6 @@ namespace EtgMultiplayer
                 worldTickMaxTicks[i] = 0L;
             }
             Array.Clear(worldTickHistogram, 0, worldTickHistogram.Length);
-            worldTickDetailLines = 0L;
         }
     }
 }
