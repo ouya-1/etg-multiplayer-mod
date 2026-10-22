@@ -85,9 +85,13 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         public bool multithreaded;
     }
     private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+    // #293: Environment.GetCommandLineArgs() rebuilds the argv array on every call; the process
+    // command line never changes, so take it once and keep the legacy first-name/next-token semantics.
+    private static string[] commandLineArgs;
     private string Arg(string name)
     {
-        string[] args = Environment.GetCommandLineArgs();
+        string[] args = commandLineArgs;
+        if (args == null) commandLineArgs = args = Environment.GetCommandLineArgs();
         int at = Array.IndexOf(args, name);
         return at >= 0 && at + 1 < args.Length ? args[at + 1] : null;
     }
