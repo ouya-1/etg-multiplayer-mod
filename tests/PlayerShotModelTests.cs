@@ -43,6 +43,7 @@ namespace UnityEngine
     {
         public float angle;
         public static Quaternion Euler(float x, float y, float z) { return new Quaternion { angle = z }; }
+        public static Quaternion identity { get { return new Quaternion(); } }
         // #218：root.rotation * local 需要 Quaternion*Vector3（绕 Z 旋转）。
         public static Vector3 operator *(Quaternion rotation, Vector3 point)
         {
@@ -68,6 +69,7 @@ namespace UnityEngine
     public class GameObject
     {
         public bool activeInHierarchy = true, destroyed;
+        public string name = "fixture";
         public int destroys;
         public Transform transform = new Transform();
         public T GetComponent<T>() where T : class { return null; }
@@ -105,7 +107,7 @@ namespace UnityEngine
     }
     public class tk2dSprite : tk2dBaseSprite { }
     public class tk2dTiledSprite : tk2dBaseSprite { }
-    public static class Time { public static float unscaledTime = 10f; }
+    public static class Time { public static float unscaledTime = 10f; public static int frameCount = 1; }
     public static class Random { public static float value = 0.5f; }
     public static class Mathf
     {
@@ -159,6 +161,8 @@ public class PlayerController : GameActor
     public void CustomPostProcessProjectile(Projectile p) { }
 }
 public class PickupObject : Component { public int PickupObjectId; }
+public class ProjectileSpawnedTrailModifier : Component { public GameObject TrailPrefab; public Transform InFlightSpawnTransform; public Vector3 WorldSpaceSpawnOffset; public float SpawnPeriod; }
+public class ProjectileTrailDamageZone : Component { public float delayTime, additionalDestroyTime, damageToDeal; public bool AppliesFire; }
 public class Gun : PickupObject
 {
     public ProjectileVolleyData Volley;
@@ -198,7 +202,7 @@ public class GameManager
     public PlayerController PrimaryPlayer = new PlayerController();
 }
 public static class StaticReferenceManager { public static readonly List<Projectile> AllProjectiles = new List<Projectile>(); }
-public static class SpawnManager { public static GameObject SpawnDebris(GameObject prefab, Vector3 p, Quaternion r) { return null; } }
+public static class SpawnManager { public static GameObject SpawnDebris(GameObject prefab, Vector3 p, Quaternion r) { return null; } public static GameObject SpawnVFX(GameObject prefab, Vector3 p, Quaternion r) { return null; } public static bool Despawn(GameObject o) { return false; } }
 public class ShellCasing { public bool usesCustomTargetHeight; public float customTargetHeight; public void Trigger() { } }
 public class DebrisObject : Component { public void Trigger(Vector3 v, float height) { } }
 // #218：远程抛壳协程/枪口动画与本地 hit-stop 钟的最小边界声明。

@@ -125,6 +125,7 @@ namespace EtgMultiplayer
         private static tk2dSprite CreateRocketSprite(tk2dBaseSprite s, string name)
         { return createOverride == null ? new tk2dSprite() : createOverride(); }
         private void NotePlayerShotVisualMissing(NetworkProjectile frame, string reason) { missing++; }
+        private void TickTeammateTrailZone(PlayerShot shot, Vector3 displayed) { }
         // #247 边界：被抽取的 TickTeammateShot 渲染分支引用模型弹类型/常量/计数；本抽取编译集不含
         // PlayerShots.cs 末段声明，这里给最小等价声明（Legacy=false 保留真实分支结构）。
         private static class PlayerShotModel

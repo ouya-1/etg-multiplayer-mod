@@ -140,6 +140,12 @@ namespace EtgMultiplayer
             playerShotModelExtrapFrames, playerShotModelHoldFrames, playerShotModelDemotionsObserved;
         private long playerShotModelScanTicks, playerShotModelEncodeTicks;
         private float playerShotModelDiagAt;
+        // #280：客机 trail zone 复现的有界读数：每次成功 spawn 记 1 行（与夹具 TRAILZONE-ZONE 行
+        // 1:1 配对），硬上限 60 行；超限置 truncated（C5 随之 UNCOVERED，不得判过）。
+        private const int TeammateTrailZoneLogLimit = 60;
+        private int teammateTrailZoneLogs;
+        private bool teammateTrailZoneLogTruncated;
+        private long teammateTrailZonesSpawned, teammateTrailZonesSkipped, teammateTrailZonesFailed;
 
         private sealed class PlayerShot
         {
@@ -162,6 +168,16 @@ namespace EtgMultiplayer
             public bool modelEligible, modelLinear;
             public int modelSamples;
             public LinearShotModel model;
+            // #280：客机对 0x77 幽灵复现原版 trail zone（仅表现、无伤害）。字段全部由原版 prefab 的
+            // ProjectileSpawnedTrailModifier 解析；寿命仍由原版 ProjectileTrailDamageZone 协程自净。
+            // 只存已 stub 的类型（GameObject/Vector3/float/bool/int），不存 game 组件类型。
+            public bool trailResolved;
+            public GameObject trailZonePrefab;
+            public float trailSpawnPeriod;
+            public Vector3 trailSpawnOffset;
+            public float trailSpawnElapsed;
+            public int trailZoneSpawns;
+            public int trailFrame = -1;   // 同帧重入守卫，保证 C5「同 (slot,id,frame) ≤1」
         }
 
         private void InstallPlayerShotHooks(Harmony harmony)
@@ -1123,8 +1139,150 @@ namespace EtgMultiplayer
             sprite.HeightOffGround = shot.height; sprite.color = shot.color;
             sprite.renderer.enabled = (shot.frame.flags & 1) != 0;
             sprite.UpdateZDepth();
+            TickTeammateTrailZone(shot, displayed);
         }
 
+        // #280 逃生门：默认关（未设/非 "1" ⇒ 复制开启）；仅关闭客机表现复制，
+        // 不影响协议/主机/0x77/幽灵。必须放在 InstallPlayerShotHooks 之后，避免被离线抽取门带上。
+        private static readonly bool TeammateTrailZoneDisabled =
+            Environment.GetEnvironmentVariable("ETGM_TRAIL_ZONE_CLIENT_OFF") == "1";
+
+        private void TickTeammateTrailZone(PlayerShot shot, Vector3 displayed)
+        {
+            if (TeammateTrailZoneDisabled) return;
+            if (!IsClient || shot == null || shot.frame == null) return;
+            if (!shot.trailResolved)
+            {
+                ResolveTeammateTrailZone(shot);   // 内部 try/catch 包住 ResolvePlayerShotPrefab(:294-309) 与全部字段访问
+            }
+            if (shot.trailZonePrefab == null || !(shot.trailSpawnPeriod > 0f)) return;
+            // 原版 ProjectileSpawnedTrailModifier.Update 每帧只跑一次；嵌套渲染重入同帧时
+            // 不得重复累加/生成。Time.frameCount 也用于 [trailzone] 行与夹具按帧配对。
+            if (shot.trailFrame == Time.frameCount) return;
+            shot.trailFrame = Time.frameCount;
+            // 原生生产者同源：BraveTime.DeltaTime（decompiled/ProjectileSpawnedTrailModifier.cs:29）；
+            // 不得用 TickTeammateShot 的 unscaled dt（src/EtgMultiplayerMod.cs:1482）。
+            shot.trailSpawnElapsed += BraveTime.DeltaTime;
+            if (!(shot.trailSpawnElapsed > shot.trailSpawnPeriod)) return;
+            shot.trailSpawnElapsed -= shot.trailSpawnPeriod;   // 原版：每帧最多一个，不 while 补齐
+            // 主机口径 = srb.UnitCenter.ToVector3ZisY() + WorldSpaceSpawnOffset
+            // （:40；Vector2Extensions.cs:71-74 ⇒ (x, y, y) + off）。displayed 是 0x77 的 sprite 位置。
+            Vector3 position = new Vector3(displayed.x, displayed.y, displayed.y) + shot.trailSpawnOffset;
+            SpawnTeammateTrailZone(shot, position);
+        }
+
+        private void ResolveTeammateTrailZone(PlayerShot shot)
+        {
+            shot.trailResolved = true;   // 只尝试一次；失败结构化 skip，不每帧重试
+            try
+            {
+                Projectile prefab = shot.frame == null ? null : ResolvePlayerShotPrefab(shot.frame);
+                ProjectileSpawnedTrailModifier modifier = prefab == null ? null
+                    : prefab.GetComponent<ProjectileSpawnedTrailModifier>();
+                if (modifier == null) { TeammateTrailZoneSkip(shot, "no-modifier", ""); return; }
+                if (modifier.InFlightSpawnTransform != null)
+                {
+                    // 客机幽灵没有该子挂点；位置语义不可复原 ⇒ 结构化跳过，记 UNCOVERED。
+                    TeammateTrailZoneSkip(shot, "no-modifier", "in-flight");
+                    return;
+                }
+                if (!(modifier.SpawnPeriod > 0f))
+                {
+                    TeammateTrailZoneSkip(shot, "no-modifier", "period-le");
+                    return;
+                }
+                GameObject zonePrefab = modifier.TrailPrefab;
+                if (zonePrefab == null) { TeammateTrailZoneSkip(shot, "no-prefab", ""); return; }
+                ProjectileTrailDamageZone zone = zonePrefab.GetComponent<ProjectileTrailDamageZone>();
+                if (zone == null) { TeammateTrailZoneSkip(shot, "no-zone", ""); return; }
+                if (!(zone.delayTime > 0f))
+                {
+                    // delayTime<=0 时 SpawnVFX 内的 OnSpawned 协程会同步跑完，返回后归零已来不及；
+                    // 本 prefab zoneDelay=0.4，不受影响；其它 prefab 记 skip，不冒险。
+                    TeammateTrailZoneSkip(shot, "delay-le", "");
+                    return;
+                }
+                shot.trailZonePrefab = zonePrefab;
+                shot.trailSpawnPeriod = modifier.SpawnPeriod;
+                shot.trailSpawnOffset = modifier.WorldSpaceSpawnOffset;
+            }
+            catch (Exception error)
+            {
+                shot.trailZonePrefab = null;
+                teammateTrailZonesFailed++;
+                TeammateTrailZoneLog("[trailzone] resolve-fail id=" + (shot.frame == null ? 0u : shot.frame.id)
+                    + " cause=" + error.GetType().Name + " failed=" + teammateTrailZonesFailed);
+            }
+        }
+
+        private void SpawnTeammateTrailZone(PlayerShot shot, Vector3 position)
+        {
+            try
+            {
+                GameObject zoneObject = SpawnManager.SpawnVFX(shot.trailZonePrefab, position, Quaternion.identity);
+                if (zoneObject == null)
+                {
+                    teammateTrailZonesFailed++;
+                    TeammateTrailZoneSkip(shot, "spawn-null", "instance");
+                    return;
+                }
+                // 仅表现：清零伤害位；寿命仍由原版协程 delay→query→additional→Despawn 收尾。
+                // 绝不在客机 Destroy 该组件（协程是唯一 Despawn 路径）；有效 zone 也不手动 Despawn。
+                ProjectileTrailDamageZone zone = zoneObject.GetComponent<ProjectileTrailDamageZone>();
+                if (zone == null)
+                {
+                    // 解析已确认 prefab 带 zone；此分支只可能是池/资源异常。防御性清掉**非 zone** 实例；
+                    // 有效 zone 一律不手动 Despawn（原版协程是唯一退休路径）。
+                    teammateTrailZonesFailed++;
+                    SpawnManager.Despawn(zoneObject);
+                    TeammateTrailZoneSkip(shot, "no-zone", "instance");
+                    return;
+                }
+                zone.damageToDeal = 0f;
+                zone.AppliesFire = false;
+                teammateTrailZonesSpawned++;
+                shot.trailZoneSpawns++;
+                // FREEZE v3.1 C5：每次成功 spawn 必须写 1 条 log 行，与夹具 TRAILZONE-ZONE 1:1。
+                TeammateTrailZoneLog("[trailzone] spawn slot=" + shot.frame.owner + " id=" + shot.frame.id
+                    + " n=" + shot.trailZoneSpawns + " prefab=" + shot.trailZonePrefab.name
+                    + " pos=" + position.x.ToString("F1") + "," + position.y.ToString("F1")
+                    + " frame=" + Time.frameCount + " dmg=0 fire=0");
+            }
+            catch (Exception error)
+            {
+                teammateTrailZonesFailed++;
+                TeammateTrailZoneLog("[trailzone] spawn-fail id=" + (shot.frame == null ? 0u : shot.frame.id)
+                    + " cause=" + error.GetType().Name + " failed=" + teammateTrailZonesFailed);
+            }
+        }
+
+        private void TeammateTrailZoneSkip(PlayerShot shot, string cause, string detail)
+        {
+            teammateTrailZonesSkipped++;
+            // P2-1：no-modifier 是常态（绝大多数枪无 trail），不能每发一条耗尽 60 行预算；
+            // 以计数为主，只首条 + 每 10 条内最多抽 1 条日志；skip 行不参与 C5 spawn↔zone 1:1。
+            if (teammateTrailZonesSkipped != 1 && teammateTrailZonesSkipped % 10 != 0) return;
+            TeammateTrailZoneLog("[trailzone] skip id=" + (shot == null || shot.frame == null ? 0u : shot.frame.id)
+                + " cause=" + cause + (String.IsNullOrEmpty(detail) ? "" : " detail=" + detail)
+                + " skipped=" + teammateTrailZonesSkipped + " failed=" + teammateTrailZonesFailed);
+        }
+
+        private void TeammateTrailZoneLog(string message)
+        {
+            if (teammateTrailZoneLogs >= TeammateTrailZoneLogLimit)
+            {
+                if (!teammateTrailZoneLogTruncated)
+                {
+                    teammateTrailZoneLogTruncated = true;
+                    // 超限后额外写 1 条标志行（不参与 spawn↔zone 配对）；C5 见 truncated=1 ⇒ UNCOVERED。
+                    LogBoth("[trailzone] truncated=1 total=" + teammateTrailZonesSpawned
+                        + " skipped=" + teammateTrailZonesSkipped + " failed=" + teammateTrailZonesFailed);
+                }
+                return;
+            }
+            teammateTrailZoneLogs++;
+            LogBoth(message);
+        }
         // ===== #247 hybrid-player-linear（A2：Unity-free helper 留在本文件，可被离线夹具抽取；0 新 src 文件） =====
         // 合同：0x77/0x78 头/记录/精确门逐字不动；仅 Revision 137 显式断代。每 (slot,id) 首条全记录=创建描述
         // （身份+初始运动+初始外观+sourceMillis），后续全记录=可变更新（外观/角度/偏差修正+250ms 保活），
@@ -1398,6 +1556,7 @@ namespace EtgMultiplayer
             loggedEndedLatchIds.Clear();
             shotDropLogSuppressed = 0;
             shotEndArrivalLogs = 0;   // 第 26 轮：`[shots-end]` 读数预算随会话清理复位。
+            teammateTrailZoneLogs = 0;   // #280：日志预算随会话复位；累计计数与 truncated 保留。
             playerShotTimer = 0f;
             teammateShotsEnded += retired.Count;
             foreach (PlayerShot shot in retired) DestroyPlayerShotVisual(shot);

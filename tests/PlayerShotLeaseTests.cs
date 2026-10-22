@@ -220,6 +220,7 @@ namespace EtgMultiplayer
         private void WatchProjectile(Projectile projectile) { }
         private void NoteUnknownPlayerShotBody(Projectile projectile) { }
         private void NotePlayerShotVisualMissing(NetworkProjectile frame, string reason) { missing++; }
+        private void TickTeammateTrailZone(PlayerShot shot, Vector3 displayed) { }
         private static tk2dBaseSprite PlayerShotSprite(Projectile projectile)
         { return projectile == null ? null : projectile.sprite; }
         private NetworkProjectile DescribePlayerShot(Projectile projectile)
