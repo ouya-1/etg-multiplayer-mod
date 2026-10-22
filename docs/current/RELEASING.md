@@ -27,7 +27,31 @@ Compress-Archive -Path build/release/assets/EtgMultiplayerMod.dll,build/release/
 ```
 
 - **ZIP 必须**：`tools/gitea_api.ps1 -UploadFile` 只允许 `.zip`/`.sha256`（项目根内、非重解析点）；**DLL 不能直传**。不要为此放宽脚本，除非有明确授权与复核。
-- 附件 = ZIP + 同名 `.sha256`；ZIP 内含 DLL + `SHA256SUMS.txt`。
+- 附件 = 插件包 ZIP + 同名 `.sha256`；另出整包 ZIP + 同名 `.sha256`（见 2b）。插件包内含 DLL + `SHA256SUMS.txt`。
+
+## 2b. 双附件规则（2026-10-22 起）
+
+每个正式部署发布**两个包**，二者插件 DLL 必须是同一文件（本批 `72A06BB4…`）：
+
+| 包 | 条目 | 用途 | 内容 |
+|---|---|---|---|
+| 插件包 `EtG-Multiplayer-v<版本>-<stamp>.zip` | 2 | 只替换 DLL | `EtgMultiplayerMod.dll` + `SHA256SUMS.txt` |
+| 整包 `EtG-Multiplayer-v<版本>-full.zip` | **23（固定）** | 可直接安装 | 见下 |
+
+**整包固定 23 条清单**（沿 V47 形态）：
+
+- `BepInEx/core/` **12 个 DLL**：`0Harmony`、`0Harmony20`、`BepInEx`、`BepInEx.Harmony`、`BepInEx.Preloader`、`HarmonyXInterop`、`Mono.Cecil`、`Mono.Cecil.Mdb`、`Mono.Cecil.Pdb`、`Mono.Cecil.Rocks`、`MonoMod.RuntimeDetour`、`MonoMod.Utils`（BepInEx 5.4.22；与 V47 包逐字节相同）；
+- `winhttp.dll`、`doorstop_config.ini`；
+- `BepInEx/plugins/EtgMultiplayerMod.dll`（本批部署件）；
+- `BepInEx/plugins/etgm_native/etgm_steamnet_bridge.dll` + `.build.txt`（本批与 V47 相同 `948E0D45…`；若变更须在 BUILD-INFO 注明）；
+- `README.txt`、`KNOWN-ISSUES.txt`、`BUILD-INFO.txt`（含版本/协议/构建源/校验值/未覆盖声明）、`SHA256SUMS.txt`（覆盖除自身外全部 22 个文件）、`RESOURCE-SHA256SUMS.txt`（63 个 PNG 资源，取自构建清单）、`SOURCE-SHA256SUMS.txt`（335 个源文件，取自构建清单）。
+
+规则：
+
+- **不改游戏目录**：整包只从部署目录/构建清单**读取**文件到 `build/release/full-package/`，再压缩；不回写、不替换游戏文件。
+- 运行库/桥若与上一版逐字节相同，BUILD-INFO 记 `nativeBridgeNote=unchanged`；若不同必须写清差异与 sha。
+- 两个 ZIP 各配同名 `.sha256`（sha256sum 格式）；Release 正文必须写“整包=可直接安装 / 插件包=只替换 DLL”。
+- 插件包与整包必须同源同 DLL：打包后核对两包内 `EtgMultiplayerMod.dll` 的 sha256 一致。
 
 ## 3. 建 tag 与 Release（API）
 
