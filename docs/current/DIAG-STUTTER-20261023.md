@@ -229,6 +229,16 @@
 - **纪律**：**1 run 不重试**；**不进入任何归因链**，与 §4.16 / §4.17 及 diag1–8 **不互证**。
 - **跨票信号（只记事实）**：本轮 `A peers=0` / `Connection retry 1` / B 早退 与 #251 R0/R1 的 `connections=1 remotes=1\|3 ghosts=0` **同型** ⇒ 排查应**优先环境/会话组装回归**（transport/config/Steam 状态/plugins 列表/端口占用、与 10-21 #241 PASS 环境对照），**再考虑产品 commit 二分**；证据包 `build/lane-251-a1/BASELINE-REGRESSION-PACKAGE.md`（2,426B / `7dd0c540…d825`），票面见 #299。
 
+### 4.19 GC4B（Frida，epoch2，`--sample-start 30`；alloc 采样已进 gameplay）
+
+- **preflight**：**G1–G6 全 PASS**（`fits=true` 960×540）；Frida **90s**，B pid **33432**。
+- **alloc 采样 370 条**（T+30s 起，**已进 gameplay**）—— 相对 §4.16/§4.17「800/800 落在首帧前」是**口径改进**：本轮采样点不再被启动段主导。
+- **GC**：**9 个区间（2–56ms）** + `forced` **2**。
+- **窗内长帧 1 条**：**`f2175 = 68.00ms @40.363s`**，**不与任何 GC 区间重叠** ⇒ 记 **`UNCOVERED(no-overlap)`**（该帧成因未定位，不进归因链）。
+- **gameplay 分配栈 top = 反射类**：`MonoCustomAttrs:IsDefinedInternal`、`FieldInfo[]` 枚举器、`Array:Resize`、`object_new_specific` ⇒ 与 `ALLOC-HOTSPOTS.md` **#12/#13**（反射链：`new object[7]`、`GetMethod`+`Invoke`）**吻合**，与 §4.16「MonoMod/Cecil 反射链」同向。
+- **与 diag1–8 的关系**：diag1–8 记录的 **7 条**窗内长帧**均与全代 GC 同帧**；本轮这 1 条**不重叠** ⇒ 「长帧必然与全代 GC 同帧」**被 1 条反例否证**（**不**据此说 GC 无关）；单条样本**不作分布结论**，需更多样本判比例。
+- **边界**：全部 **diagnostic / instrumented**，不写产品通过、不作性能结论。
+
 ## 5. kit 与工具引用
 
 | 件 | 路径 | 哈希 |
