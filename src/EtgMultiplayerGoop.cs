@@ -205,6 +205,13 @@ namespace EtgMultiplayer
         // the host's own injection is counted separately as `:injected`).
         private long goopCellInjectedIgniteVerified, goopCellInjectedRemoveVerified,
             goopCellInjectedForceClearApplied;
+        // R2 fix2: the positive control is done only when each of the four classes injected at least
+        // once, so a landed ④②③ attempt cannot hide a missing ①.  The free cell ④ created is kept so a
+        // later attempt can retry ②/③ against the same cell instead of opening a new one each time.
+        private long goopCellInjectedAdd, goopCellInjectedRemove, goopCellInjectedIgnite,
+            goopCellInjectedForceClear;
+        private IntVector2 goopCellSelfTestCell;
+        private bool goopCellSelfTestCellValid;
         // Default off: unset means the run behaves exactly like the shipped build (negative control).
         private static readonly bool GoopCellSelfTestEnabled =
             Environment.GetEnvironmentVariable("ETGM_GOOP_CAPTURE_SELFTEST") == "1";
@@ -1367,6 +1374,13 @@ namespace EtgMultiplayer
             }
         }
 
+        // Per-attempt detail is only worth a line on the same cadence as the retry counters; without
+        // this a cell-less stretch produced one "injected=0" line per attempt (462 measured).
+        private bool SelfTestAttemptShouldLog()
+        {
+            return goopCellSelfTestFloorAttempts == 1 || goopCellSelfTestFloorAttempts % 100 == 0;
+        }
+
         // Flushed from the main tick: one datagram per frame at most, bounded.
         // Ops keep their capture order; a datagram is cut at 14 records, never
         // regrouped by definition.
@@ -1630,16 +1644,27 @@ namespace EtgMultiplayer
             }
             // Native transforms are order-dependent. The journal retries later operations
             // after their predecessors; a saturated gap needs a verified snapshot first.
-            if (goopSnapshotRequired || clientGoopBaselinePhase != GoopBaselinePhaseIdle)
+            //
+            // #254 fix2: the four per-cell kinds are *events*, not terrain: a snapshot has no way to
+            // carry "ignite this cell" or "clear this cell", so a cell op dropped by these gates is lost
+            // for good once the baseline commit moves the cut past it (measured: 8 AddCell received,
+            // 0 applied, 0 faults/refusals - the holes below were shape ops).  Cell events keep their
+            // relative order among themselves, and the next snapshot still owns the terrain, so they
+            // apply even while the shape stream has holes.  The definition/manager/loading gates below
+            // still apply to them.
+            if (!GoopWire.IsCellKind(op.kind))
             {
-                repairable = true;
-                return false;
-            }
-            for (int i = 0; i < goopUnresolvedOpIds.Count; i++)
-            {
-                if (goopUnresolvedOpIds[i] >= op.opId) continue;
-                repairable = true;
-                return false;
+                if (goopSnapshotRequired || clientGoopBaselinePhase != GoopBaselinePhaseIdle)
+                {
+                    repairable = true;
+                    return false;
+                }
+                for (int i = 0; i < goopUnresolvedOpIds.Count; i++)
+                {
+                    if (goopUnresolvedOpIds[i] >= op.opId) continue;
+                    repairable = true;
+                    return false;
+                }
             }
             // #254 ③: ForceClearGoopsInCell needs no definition or manager identity - the receiver
             // replays the same static call, and the call's own conversion maps the argument to the

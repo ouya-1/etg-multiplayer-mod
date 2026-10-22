@@ -472,8 +472,10 @@ namespace EtgMultiplayer
         public static int Main(string[] args)
         {
             string sourcePath = args != null && args.Length > 0 ? args[0] : null;
+            string adapterPath = args != null && args.Length > 1 ? args[1] : null;
             WireCases();
-            SelfTestRetryCases(sourcePath);
+            SelfTestRetryCases(sourcePath, adapterPath);
+            ApplyGoopCellGateCases(sourcePath);
             CaptureCases();
             ApplyCases();
             Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures
@@ -486,15 +488,17 @@ namespace EtgMultiplayer
         // (cap constant + reset + `:injRetry100`/`:injRetryCap`).  This reads the product source the
         // extracted members came from - it is not a runtime fixture - and the mutations below keep the
         // checks from being vacuous.
-        private static void SelfTestRetryCases(string sourcePath)
+        private static void SelfTestRetryCases(string sourcePath, string adapterPath)
         {
-            string source = null;
+            string source = null, adapter = null;
             try
             {
                 if (sourcePath != null && System.IO.File.Exists(sourcePath))
                     source = System.IO.File.ReadAllText(sourcePath);
+                if (adapterPath != null && System.IO.File.Exists(adapterPath))
+                    adapter = System.IO.File.ReadAllText(adapterPath);
             }
-            catch { source = null; }
+            catch { source = null; adapter = null; }
             string span = source == null ? null
                 : MethodSpan(source, "private void MaybeRunGoopCellCaptureSelfTest()");
             Check(span != null, "selftest-retry-method-span-found");
@@ -517,6 +521,75 @@ namespace EtgMultiplayer
             string noReset = span.Replace("goopCellSelfTestFloorAttempts = 0;", "");
             Check(noReset != span && !SelfTestRetryContract(noReset),
                 "selftest-span-check-rejects-missing-per-floor-reset");
+            // A run is done only when all four classes injected; ④②③ landing must not satisfy it.
+            string adapterSpan = adapter == null ? null
+                : MethodSpan(adapter, "private bool RunGoopCellCaptureSelfTest()");
+            Check(adapterSpan != null, "selftest-adapter-span-found");
+            if (adapterSpan != null)
+            {
+                Check(SelfTestFourClassContract(adapterSpan),
+                    "selftest-done-requires-all-four-classes");
+                string missingIgnite = adapterSpan.Replace("&& goopCellInjectedIgnite > 0", "&& true");
+                Check(missingIgnite != adapterSpan && !SelfTestFourClassContract(missingIgnite),
+                    "selftest-four-class-check-rejects-missing-ignite");
+            }
+        }
+
+        private static bool SelfTestFourClassContract(string span)
+        {
+            if (span == null) return false;
+            int complete = span.IndexOf(
+                "bool complete = goopCellInjectedAdd > 0 && goopCellInjectedRemove > 0",
+                StringComparison.Ordinal);
+            if (complete < 0) return false;
+            if (span.IndexOf("return complete;", complete, StringComparison.Ordinal) < 0) return false;
+            return span.IndexOf("&& goopCellInjectedIgnite > 0", complete, StringComparison.Ordinal) >= 0
+                && span.IndexOf("&& goopCellInjectedForceClear > 0", complete, StringComparison.Ordinal) >= 0
+                && span.IndexOf("classes=", complete, StringComparison.Ordinal) >= 0;
+        }
+
+        // The four per-cell kinds are events, not terrain: the receiver must not drop them just because
+        // the shape stream has holes or a baseline is installing, and the applied counters must sit on
+        // the path that actually replays the native call (before its return, after the branch opens).
+        private static void ApplyGoopCellGateCases(string sourcePath)
+        {
+            string source = null;
+            try
+            {
+                if (sourcePath != null && System.IO.File.Exists(sourcePath))
+                    source = System.IO.File.ReadAllText(sourcePath);
+            }
+            catch { source = null; }
+            string span = source == null ? null
+                : MethodSpan(source, "private bool ApplyGoopOp(GoopOpWire op, bool replay, out bool repairable)");
+            Check(span != null, "apply-cell-gate-method-span-found");
+            if (span == null) return;
+            Check(ApplyCellKindContract(span), "apply-cell-kinds-bypass-shape-order-gates");
+            string gated = span.Replace("if (!GoopWire.IsCellKind(op.kind))", "if (true)");
+            Check(gated != span && !ApplyCellKindContract(gated),
+                "apply-cell-gate-check-rejects-shape-gated-events");
+            string noForceCount = span.Replace("goopCellAppliedForceClear++;", "");
+            Check(noForceCount != span && !ApplyCellKindContract(noForceCount),
+                "apply-cell-gate-check-rejects-missing-force-clear-counter");
+            string noAddCount = span.Replace("goopCellAppliedAdd++;", "");
+            Check(noAddCount != span && !ApplyCellKindContract(noAddCount),
+                "apply-cell-gate-check-rejects-missing-add-counter");
+        }
+
+        private static bool ApplyCellKindContract(string span)
+        {
+            if (span == null) return false;
+            int bypass = span.IndexOf("if (!GoopWire.IsCellKind(op.kind))", StringComparison.Ordinal);
+            int hole = span.IndexOf("goopUnresolvedOpIds[i] >= op.opId", StringComparison.Ordinal);
+            if (bypass < 0 || hole < 0 || bypass > hole) return false;
+            int force = span.IndexOf("if (op.kind == GoopWire.OpForceClearCell)", StringComparison.Ordinal);
+            int forceApplied = span.IndexOf("goopCellAppliedForceClear++", StringComparison.Ordinal);
+            int forceMark = force < 0 ? -1
+                : span.IndexOf("MarkGoopOpApplied(op.opId);", force, StringComparison.Ordinal);
+            if (force < 0 || forceApplied < force || forceMark < forceApplied) return false;
+            int add = span.IndexOf("if (op.kind == GoopWire.OpAddCell)", StringComparison.Ordinal);
+            int addApplied = span.IndexOf("goopCellAppliedAdd++", StringComparison.Ordinal);
+            return add > 0 && addApplied > add;
         }
 
         private static string MethodSpan(string source, string signature)

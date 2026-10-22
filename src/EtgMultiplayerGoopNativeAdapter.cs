@@ -947,22 +947,26 @@ namespace EtgMultiplayer
         // positive control for the four capture classes: without it a natural count of 0 cannot be
         // told apart from a capture path that never ran.  Every sample is a real native call, so it
         // travels through the same hooks, journal and wire as any other goop change.
-        // Returns true when at least one class actually injected (the caller uses that to decide
-        // whether this run's positive control is satisfied or must be retried on a later tick).
+        // Returns true only when all four classes have injected at least once over the run (the caller
+        // uses that to decide whether this run's positive control is satisfied or must keep retrying).
+        // A class that already injected is not injected again: re-running ④ every attempt would open a
+        // new cell each time, and ②/③ reuse the free cell ④ created (`goopCellSelfTestCell`) so they
+        // retry against that same cell instead of a fresh one.
         private bool RunGoopCellCaptureSelfTest()
         {
             const string tag = " :injected";
-            long injectedBefore = goopCellInjected;
             if (goopLens == null || !goopLens.supported)
             {
-                LogBoth("Goop capture selftest" + tag + "=0 (native adapter unsupported)");
+                if (SelfTestAttemptShouldLog())
+                    LogBoth("Goop capture selftest" + tag + "=0 (native adapter unsupported)");
                 return false;
             }
             float grid = DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
             List<DeadlyDeadlyGoopManager> all = StaticReferenceManager.AllGoops;
             if (grid <= 0f || all == null)
             {
-                LogBoth("Goop capture selftest" + tag + "=0 (no grid/managers)");
+                if (SelfTestAttemptShouldLog())
+                    LogBoth("Goop capture selftest" + tag + "=0 (no grid/managers)");
                 return false;
             }
             DeadlyDeadlyGoopManager manager = null;
@@ -998,78 +1002,114 @@ namespace EtgMultiplayer
             }
             if (manager == null)
             {
-                LogBoth("Goop capture selftest" + tag + "=0 (no goop manager with cells)");
+                if (SelfTestAttemptShouldLog())
+                    LogBoth("Goop capture selftest" + tag + "=0 (no goop manager with cells)");
                 return false;
             }
-            IntVector2 target = haveFree ? free : corner;
-            if (!haveFree) LogBoth("Goop capture selftest ④ FAIL :injNoFreeCell" + tag);
+            if (goopCellSelfTestCellValid) free = goopCellSelfTestCell;
             // ④ AddGoopPoints: the beam's own entry, one point, a radius its bitmap turns into at least
-            // the centre cell (RoundToInt(0.6) = 1).
-            if (haveFree)
+            // the centre cell (RoundToInt(0.6) = 1).  Only while the class is missing; the cell it
+            // creates is remembered so ②/③ retry against it instead of opening a new one.
+            if (goopCellInjectedAdd == 0)
             {
-                List<Vector2> points = new List<Vector2>();
-                points.Add(new Vector2(free.x * grid, free.y * grid));
-                manager.AddGoopPoints(points, grid * 0.6f, Vector2.zero, 0f);
-                if (GoopNativeCellExists(manager, free))
+                if (!haveFree)
                 {
-                    goopCellInjected++;
-                    LogBoth("Goop capture selftest ④ AddCell" + tag + " cell=" + free.x + "," + free.y);
+                    if (SelfTestAttemptShouldLog())
+                        LogBoth("Goop capture selftest ④ FAIL :injNoFreeCell" + tag);
                 }
-                else LogBoth("Goop capture selftest ④ FAIL :injAddMiss" + tag);
+                else
+                {
+                    List<Vector2> points = new List<Vector2>();
+                    points.Add(new Vector2(free.x * grid, free.y * grid));
+                    manager.AddGoopPoints(points, grid * 0.6f, Vector2.zero, 0f);
+                    if (GoopNativeCellExists(manager, free))
+                    {
+                        goopCellInjectedAdd++;
+                        goopCellInjected++;
+                        goopCellSelfTestCell = free;
+                        goopCellSelfTestCellValid = true;
+                        LogBoth("Goop capture selftest ④ AddCell" + tag + " cell=" + free.x + "," + free.y);
+                    }
+                    else if (SelfTestAttemptShouldLog())
+                        LogBoth("Goop capture selftest ④ FAIL :injAddMiss" + tag);
+                }
             }
             // ① IgniteCell: an independent manager with an ignitable definition and the first cell
-            // that is not already burning (the transition the capture de-duplicates on).
-            bool ignitable = false, ignited = false;
-            for (int i = 0; i < all.Count && !ignited; i++)
+            // that is not already burning (the transition the capture de-duplicates on).  Only while
+            // the class is missing; every attempt re-scans, so a later floor can still land it.
+            if (goopCellInjectedIgnite == 0)
             {
-                DeadlyDeadlyGoopManager candidate = all[i];
-                if (candidate == null || candidate.goopDefinition == null
-                    || !candidate.goopDefinition.CanBeIgnited) continue;
-                System.Collections.IDictionary map = GoopNativeCells(candidate);
-                if (map == null || map.Count == 0) continue;
-                ignitable = true;
-                int scanned = 0;
-                foreach (object key in map.Keys)
+                bool ignitable = false, ignited = false;
+                for (int i = 0; i < all.Count && !ignited; i++)
                 {
-                    if (scanned >= 16) break;
-                    scanned++;
-                    IntVector2 cell = (IntVector2)key;
-                    object data = map[cell];
-                    if (data == null) continue;
-                    if (goopLens.isOnFire != null && (bool)goopLens.isOnFire.GetValue(data)) continue;
-                    goopLens.igniteCell.Invoke(candidate, new object[] { cell });
-                    bool exists, onFire;
-                    GoopNativeCellState(candidate, cell, out exists, out onFire);
-                    if (onFire)
+                    DeadlyDeadlyGoopManager candidate = all[i];
+                    if (candidate == null || candidate.goopDefinition == null
+                        || !candidate.goopDefinition.CanBeIgnited) continue;
+                    System.Collections.IDictionary map = GoopNativeCells(candidate);
+                    if (map == null || map.Count == 0) continue;
+                    ignitable = true;
+                    int scanned = 0;
+                    foreach (object key in map.Keys)
                     {
-                        goopCellInjected++;
-                        ignited = true;
-                        LogBoth("Goop capture selftest ① IgniteCell" + tag + " cell=" + cell.x + "," + cell.y);
+                        if (scanned >= 16) break;
+                        scanned++;
+                        IntVector2 cell = (IntVector2)key;
+                        object data = map[cell];
+                        if (data == null) continue;
+                        if (goopLens.isOnFire != null && (bool)goopLens.isOnFire.GetValue(data)) continue;
+                        goopLens.igniteCell.Invoke(candidate, new object[] { cell });
+                        bool exists, onFire;
+                        GoopNativeCellState(candidate, cell, out exists, out onFire);
+                        if (onFire)
+                        {
+                            goopCellInjectedIgnite++;
+                            goopCellInjected++;
+                            ignited = true;
+                            LogBoth("Goop capture selftest ① IgniteCell" + tag + " cell=" + cell.x + "," + cell.y);
+                        }
+                        else if (SelfTestAttemptShouldLog())
+                            LogBoth("Goop capture selftest ① FAIL :injNoIgnitableCell" + tag);
+                        break;
                     }
-                    else LogBoth("Goop capture selftest ① FAIL :injNoIgnitableCell" + tag);
-                    break;
                 }
+                if (!ignitable && SelfTestAttemptShouldLog())
+                    LogBoth("Goop capture selftest ① FAIL :injNoIgnitable" + tag);
             }
-            if (!ignitable) LogBoth("Goop capture selftest ① FAIL :injNoIgnitable" + tag);
-            // ② RemoveGoopedPosition: the cell ④ created (a no-op when ④ missed, reported as such).
-            if (haveFree && GoopNativeCellExists(manager, free))
+            // ② RemoveGoopedPosition: the cell ④ created, reused across attempts (a no-op when ④ missed).
+            if (goopCellInjectedRemove == 0)
             {
-                goopLens.removePosition.Invoke(manager, new object[] { free });
-                if (!GoopNativeCellExists(manager, free))
+                if (goopCellSelfTestCellValid && GoopNativeCellExists(manager, free))
                 {
-                    goopCellInjected++;
-                    LogBoth("Goop capture selftest ② RemoveCell" + tag + " cell=" + free.x + "," + free.y);
+                    goopLens.removePosition.Invoke(manager, new object[] { free });
+                    if (!GoopNativeCellExists(manager, free))
+                    {
+                        goopCellInjectedRemove++;
+                        goopCellInjected++;
+                        LogBoth("Goop capture selftest ② RemoveCell" + tag + " cell=" + free.x + "," + free.y);
+                    }
+                    else if (SelfTestAttemptShouldLog())
+                        LogBoth("Goop capture selftest ② FAIL :injRemoveSkipped" + tag);
                 }
-                else LogBoth("Goop capture selftest ② FAIL :injRemoveSkipped" + tag);
+                else if (SelfTestAttemptShouldLog())
+                    LogBoth("Goop capture selftest ② FAIL :injRemoveSkipped" + tag);
             }
-            else LogBoth("Goop capture selftest ② FAIL :injRemoveSkipped" + tag);
-            // ③ ForceClearGoopsInCell: the static entry, called with the sample's key as its argument
+            // ③ ForceClearGoopsInCell: once per run, called with the sample cell's key as its argument
             // (the op carries that argument verbatim and replays the same call).
-            goopLens.forceClear.Invoke(null, new object[] { new IntVector2(target.x, target.y) });
-            goopCellInjected++;
-            LogBoth("Goop capture selftest ③ ForceClear" + tag + " cell=" + target.x + "," + target.y);
-            LogBoth("Goop capture selftest done" + tag + "=" + goopCellInjected);
-            return goopCellInjected > injectedBefore;
+            if (goopCellInjectedForceClear == 0)
+            {
+                IntVector2 target = goopCellSelfTestCellValid ? free : corner;
+                goopLens.forceClear.Invoke(null, new object[] { new IntVector2(target.x, target.y) });
+                goopCellInjectedForceClear++;
+                goopCellInjected++;
+                LogBoth("Goop capture selftest ③ ForceClear" + tag + " cell=" + target.x + "," + target.y);
+            }
+            bool complete = goopCellInjectedAdd > 0 && goopCellInjectedRemove > 0
+                && goopCellInjectedIgnite > 0 && goopCellInjectedForceClear > 0;
+            if (complete)
+                LogBoth("Goop capture selftest done" + tag + "=" + goopCellInjected
+                    + " classes=" + (goopCellInjectedAdd > 0 ? 1 : 0) + (goopCellInjectedRemove > 0 ? 1 : 0)
+                    + (goopCellInjectedIgnite > 0 ? 1 : 0) + (goopCellInjectedForceClear > 0 ? 1 : 0));
+            return complete;
         }
 
         private string DescribeGoopNative()
