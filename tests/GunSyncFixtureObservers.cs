@@ -60,6 +60,28 @@ public sealed partial class GunSyncFixture
     private readonly Dictionary<int, float> suckProxyFirstSeen = new Dictionary<int, float>();
     private int suckHookRows, suckProxyRows, suckObserverDrops;
     private float nextSuckSample;
+    // #233 C: talking-gun observation (add-only).  The owner side samples the native TextBox
+    // truth (TalkingGunModifier.DoAmbientTalk / TextBoxManager.ShowTextBox/ClearTextBox plus the
+    // talkPoint anchor); the receiver side probes the drawn remote gun for any text consumer.
+    // Every row goes through the existing Note(kind, detail) into gun-events.tsv (no new TSV,
+    // no analyzer/runner change) and the Harmony postfixes only read the observed call.
+    // momus plan-review F2: ClearTextBox removes the extantTextBoxMap entry inside the native
+    // method (:299-307), so that hook records the post-state, not a map hit.
+    private TalkingGunModifier talkingController;
+    private Gun talkingGun;
+    private Transform talkingTalkPoint;
+    private float nextTalkingSample;
+    private bool talkingPrimed, talkingInHand, talkingDropped;
+    private bool talkingSwitchOpen, talkingDropOpen;
+    private float talkingSwitchUntil, talkingDropUntil;
+    private string talkingSwitchEdge = "";
+    private int talkingWindowChildrenMax;
+    private bool talkingWindowAnyBox;
+    private string lastTalkingReceiver = "";
+    private int talkingOwnerTalk, talkingOwnerShows, talkingOwnerClears, talkingOwnerStates;
+    private int talkingAfterSwitch, talkingAfterDrop;
+    private int talkingReceiverStates, talkingReceiverAbsent, talkingReceiverShowTextCalls;
+    private int talkingRows, talkingDrops;
     private static readonly string[] GunObservedMethods = {
         "Attack", "ContinueAttack", "CeaseAttack", "Reload", "HandleShootAnimation",
         "ShootSingleProjectile", "BeginFiringBeam", "SpawnShellCasingAtPosition",
@@ -230,6 +252,28 @@ public sealed partial class GunSyncFixture
                 "Native Big Shotgun suck entry missing: BigShotgunController.CreateEmptySprite");
             harmony.Patch(suck, postfix: new HarmonyMethod(typeof(GunSyncFixture), "ObserveBigshotgunSuck"));
             Note("hook", "big-shotgun CreateEmptySprite postfix=1; observation only");
+        }
+        // #233 C: owner-side talking-gun observation.  Three read-only postfixes, installed only
+        // for this case in Functional mode (the #230/#232 case gate).  The receiver role installs
+        // them too: a native talk on the wrong end would then be visible as a row, not inferred.
+        if (request.caseId == "gun-sync/mask-dialog" && functional)
+        {
+            MethodInfo talkingTalk = AccessTools.Method(typeof(TalkingGunModifier), "DoAmbientTalk",
+                new Type[] { typeof(Transform), typeof(Vector3), typeof(string), typeof(float), typeof(int) });
+            Require(talkingTalk != null,
+                "Native talking-gun entry missing: TalkingGunModifier.DoAmbientTalk");
+            harmony.Patch(talkingTalk,
+                postfix: new HarmonyMethod(typeof(GunSyncFixture), "ObserveTalkingTalk"));
+            MethodInfo textShow = AccessTools.Method(typeof(TextBoxManager), "ShowTextBox");
+            Require(textShow != null, "Native TextBox entry missing: TextBoxManager.ShowTextBox");
+            harmony.Patch(textShow,
+                postfix: new HarmonyMethod(typeof(GunSyncFixture), "ObserveTalkingShow"));
+            MethodInfo textClear = AccessTools.Method(typeof(TextBoxManager), "ClearTextBox",
+                new Type[] { typeof(Transform) });
+            Require(textClear != null, "Native TextBox clear entry missing: TextBoxManager.ClearTextBox");
+            harmony.Patch(textClear,
+                postfix: new HarmonyMethod(typeof(GunSyncFixture), "ObserveTalkingClear"));
+            Note("hook", "mask-dialog DoAmbientTalk/ShowTextBox/ClearTextBox postfixes=3; observation only");
         }
         Note("observer-boundary", "VFX/audio rows are real native calls in the case window, not proof of pixels/sound;"
             + " pool rows may include unrelated world effects; correlate resource, position and operation.");
@@ -891,6 +935,7 @@ public sealed partial class GunSyncFixture
         else SampleReceiver();
         SampleHoverEntities();
         SampleSuckImages();
+        SampleTalking();
         if (Time.realtimeSinceStartup >= nextScreenshot && screenshotCount < 48)
         {
             string path = Path.Combine(output, "gun-" + (++screenshotCount).ToString("D3") + ".png");
@@ -1230,6 +1275,297 @@ public sealed partial class GunSyncFixture
         catch (Exception) { p.suckObserverDrops++; p.observationDrops++; }
     }
 
+    // #233 C: DoAmbientTalk is the owner's native selection point (string key + sequential index
+    // + duration + talkPoint, decompiled/TalkingGunModifier.cs:181-184).  Read-only postfix.
+    public static void ObserveTalkingTalk(TalkingGunModifier __instance, Transform __0,
+        string __2, float __3, int __4)
+    {
+        GunSyncFixture p = instance;
+        if (p == null || !p.active || !p.functional || __instance == null) return;
+        try
+        {
+            if (p.talkingController == null) p.BindTalkingController(__instance);
+            if (p.talkingController == null || __instance != p.talkingController) return;
+            p.talkingOwnerTalk++;
+            p.TalkingNote("talking-native-talk", "role=" + p.role
+                + "/key=" + Clean(__2) + "/index=" + __4 + "/duration=" + F(__3)
+                + "/talkPoint=" + Clean(__0 != null ? __0.name : "NA")
+                + "/gun=" + (p.talkingGun != null ? p.talkingGun.PickupObjectId : -1));
+        }
+        catch (Exception) { p.talkingDrops++; p.observationDrops++; }
+    }
+
+    // #233 C: ShowTextBox is the native world-space box creation (parent == talkPoint while a
+    // talking-gun line is visible, decompiled/TextBoxManager.cs:136-139).  The postfix reads the
+    // call arguments; it never creates, moves or retires a box.  On the receiver role a hit is a
+    // fact row only (no native talking-gun host there, so it should stay at zero).
+    public static void ObserveTalkingShow(object[] __args)
+    {
+        GunSyncFixture p = instance;
+        if (p == null || !p.active || !p.functional || __args == null) return;
+        try
+        {
+            Vector3 world = Vector3.zero;
+            Transform parent = null;
+            float duration = 0f;
+            string text = "";
+            string audioTag = "";
+            bool instant = true;
+            if (__args.Length > 0 && __args[0] is Vector3) world = (Vector3)__args[0];
+            if (__args.Length > 1) parent = __args[1] as Transform;
+            if (__args.Length > 2 && __args[2] is float) duration = (float)__args[2];
+            if (__args.Length > 3 && __args[3] is string) text = (string)__args[3];
+            if (__args.Length > 4 && __args[4] is string) audioTag = (string)__args[4];
+            if (__args.Length > 5 && __args[5] is bool) instant = (bool)__args[5];
+            if (p.role != p.request.ownerRole)
+            {
+                p.talkingReceiverShowTextCalls++;
+                p.TalkingNote("talking-receiver-probe", "role=" + p.role
+                    + "/showTextCall=" + p.talkingReceiverShowTextCalls
+                    + "/parent=" + Clean(parent != null ? parent.name : "NA")
+                    + "/worldX=" + F(world.x) + "/worldY=" + F(world.y)
+                    + "/text=" + TalkingText(text));
+                return;
+            }
+            if (parent != p.talkingTalkPoint) return;
+            p.talkingOwnerShows++;
+            p.TalkingNote("talking-native-show", "role=" + p.role
+                + "/parent=" + Clean(parent != null ? parent.name : "NA")
+                + "/parentInstance=" + (parent != null ? parent.GetInstanceID() : -1)
+                + "/worldX=" + F(world.x) + "/worldY=" + F(world.y) + "/worldZ=" + F(world.z)
+                + "/duration=" + F(duration) + "/instant=" + instant
+                + "/audioTag=" + Clean(audioTag) + "/text=" + TalkingText(text));
+        }
+        catch (Exception) { p.talkingDrops++; p.observationDrops++; }
+    }
+
+    // #233 C: ClearTextBox is the native clear (TalkingGunModifier.OnDisable calls
+    // ClearTextBoxForReal -> ClearTextBox, decompiled/TalkingGunModifier.cs:95-110, :176-179).
+    // momus plan-review F2: the native method removes the extantTextBoxMap entry before it
+    // returns (:299-307), so a postfix cannot report the removed map hit.  This postfix records
+    // the post-state instead: HasTextBox stays false, the box object may still exist during its
+    // 0.06s scale-down, and talkPoint.childCount is read as it is (ClearTextBoxForReal destroys
+    // the children after ClearTextBox returns).
+    public static void ObserveTalkingClear(object[] __args)
+    {
+        GunSyncFixture p = instance;
+        if (p == null || !p.active || !p.functional || __args == null) return;
+        if (p.role != p.request.ownerRole) return;
+        try
+        {
+            Transform parent = __args.Length > 0 ? __args[0] as Transform : null;
+            if (parent == null || parent != p.talkingTalkPoint) return;
+            bool stillPresent = parent.GetComponentInChildren<TextBoxManager>(true) != null;
+            p.talkingOwnerClears++;
+            p.TalkingNote("talking-native-clear", "role=" + p.role
+                + "/parent=" + Clean(parent.name) + "/parentInstance=" + parent.GetInstanceID()
+                + "/hasTextBoxAfter=" + TextBoxManager.HasTextBox(parent)
+                + "/boxObjectPresent=" + stillPresent
+                + "/childCount=" + parent.childCount);
+        }
+        catch (Exception) { p.talkingDrops++; p.observationDrops++; }
+    }
+
+    // #233 C: 0.1s talking-gun sampler.  Owner rows carry the native text/anchor truth; receiver
+    // rows carry the absence facts.  Every row is observation only (no PASS assertion) and is
+    // bounded by TalkingNote (20000 rows; over-cap is a dropped sample like the other row caps).
+    private void SampleTalking()
+    {
+        if (!functional || request.caseId != "gun-sync/mask-dialog") return;
+        float now = Time.realtimeSinceStartup;
+        if (now < nextTalkingSample) return;
+        nextTalkingSample = now + 0.1f;
+        try
+        {
+            if (role == request.ownerRole) SampleTalkingOwner(now);
+            else SampleTalkingReceiver();
+        }
+        catch (Exception) { talkingDrops++; observationDrops++; }
+    }
+
+    private bool BindTalkingController(TalkingGunModifier source)
+    {
+        if (talkingController != null && talkingTalkPoint != null) return true;
+        TalkingGunModifier controller = source;
+        if (controller == null && player != null && player.CurrentGun != null)
+            controller = player.CurrentGun.GetComponent<TalkingGunModifier>();
+        if (controller == null || controller.talkPoint == null) return false;
+        talkingController = controller;
+        talkingTalkPoint = controller.talkPoint;
+        talkingGun = controller.GetComponent<Gun>();
+        TalkingNote("talking-native-bind", "role=" + role
+            + "/gun=" + (talkingGun != null ? talkingGun.PickupObjectId : -1)
+            + "/controller=" + controller.GetInstanceID()
+            + "/talkPoint=" + Clean(controller.talkPoint.name)
+            + "/talkPointInstance=" + controller.talkPoint.GetInstanceID()
+            + "/roomsToRankUp=" + controller.roomsToRankUp
+            + "/chance=" + F(controller.ChanceToGainFriendship));
+        return true;
+    }
+
+    private void SampleTalkingOwner(float now)
+    {
+        if (talkingController == null && !BindTalkingController(null)) return;
+        if (talkingController == null || player == null || talkingGun == null) return;
+        bool inHand = player.CurrentGun == talkingGun;
+        if (!talkingPrimed) { talkingPrimed = true; talkingInHand = inHand; }
+        else if (inHand != talkingInHand)
+        {
+            // 切走/回切：切走触发原生 OnDisable（ClearTextBoxForReal）；回切不应重开旧框。
+            // momus 计划审裁定：away/back 各开一个 >=0.5s 窗口，用 edge 区分。
+            talkingInHand = inHand;
+            talkingSwitchOpen = true;
+            talkingSwitchUntil = now + 0.5f;
+            talkingSwitchEdge = inHand ? "back" : "away";
+            talkingWindowChildrenMax = 0;
+            talkingWindowAnyBox = false;
+        }
+        bool stillInInventory = talkingGun != null && player.inventory != null
+            && player.inventory.AllGuns != null && player.inventory.AllGuns.Contains(talkingGun);
+        if (!talkingDropped && !stillInInventory)
+        {
+            // 丢枪：ForceDropGun 先 RemoveGunFromInventory/DropGun（decompiled/PlayerController.cs:2936-2955）；
+            // 切枪只 SetActive(false)、不清 owner 也不移出 AllGuns（decompiled/GunInventory.cs:286-338）。
+            // 窗口只用于记录清零事实，不是 PASS。
+            talkingDropped = true;
+            talkingDropOpen = true;
+            talkingDropUntil = now + 0.5f;
+            talkingWindowChildrenMax = 0;
+            talkingWindowAnyBox = false;
+        }
+        bool hasBox = TextBoxManager.HasTextBox(talkingTalkPoint);
+        int children = talkingTalkPoint.childCount;
+        if (talkingSwitchOpen)
+        {
+            if (hasBox) talkingWindowAnyBox = true;
+            if (children > talkingWindowChildrenMax) talkingWindowChildrenMax = children;
+            if (now >= talkingSwitchUntil)
+            {
+                talkingSwitchOpen = false;
+                talkingAfterSwitch++;
+                TalkingNote("talking-native-after-switch", "role=" + role
+                    + "/edge=" + talkingSwitchEdge
+                    + "/gunActive=" + (talkingGun != null && talkingGun.gameObject != null
+                        && talkingGun.gameObject.activeInHierarchy)
+                    + "/hasTextBox=" + hasBox + "/childCount=" + children
+                    + "/windowMaxChildCount=" + talkingWindowChildrenMax
+                    + "/windowAnyTextBox=" + talkingWindowAnyBox);
+            }
+        }
+        if (talkingDropOpen)
+        {
+            if (hasBox) talkingWindowAnyBox = true;
+            if (children > talkingWindowChildrenMax) talkingWindowChildrenMax = children;
+            if (now >= talkingDropUntil)
+            {
+                talkingDropOpen = false;
+                talkingAfterDrop++;
+                TalkingNote("talking-native-after-drop", "role=" + role
+                    + "/ownerNull=" + (talkingGun != null && talkingGun.CurrentOwner == null)
+                    + "/hasTextBox=" + hasBox + "/childCount=" + children
+                    + "/windowMaxChildCount=" + talkingWindowChildrenMax
+                    + "/windowAnyTextBox=" + talkingWindowAnyBox);
+            }
+        }
+        if (!inHand) return;
+        talkingOwnerStates++;
+        TalkingNote("talking-native-state", "role=" + role
+            + "/gun=" + talkingGun.PickupObjectId
+            + "/hasTextBox=" + hasBox + "/childCount=" + children
+            + "/childNames=" + TalkingChildNames(talkingTalkPoint)
+            + "/text=" + TalkingBoxText(talkingTalkPoint)
+            + "/localX=" + F(talkingTalkPoint.localPosition.x)
+            + "/localY=" + F(talkingTalkPoint.localPosition.y)
+            + "/localZ=" + F(talkingTalkPoint.localPosition.z)
+            + "/relX=" + F(talkingTalkPoint.position.x - talkingGun.transform.position.x)
+            + "/relY=" + F(talkingTalkPoint.position.y - talkingGun.transform.position.y)
+            + "/flip=" + (talkingGun.sprite != null && talkingGun.sprite.FlipY)
+            + "/rotationAngle=" + F(Quaternion.Angle(talkingTalkPoint.rotation, Quaternion.identity)));
+    }
+
+    private void SampleTalkingReceiver()
+    {
+        int slot = request.ownerRole == "A" ? 0 : 1;
+        IDictionary map = Read(mod, "remoteGunVisuals") as IDictionary;
+        if (map == null || !map.Contains(slot)) return;
+        object state = map[slot];
+        GameObject go = Read(state, "go") as GameObject;
+        if (go == null) return;
+        int gunId = Convert.ToInt32(Read(state, "gunId"), CultureInfo.InvariantCulture);
+        if (gunId != 338) return;
+        int textBoxComponents = go.GetComponentsInChildren<TextBoxManager>(true).Length;
+        int textBoxChildren = 0;
+        int hasTextBoxUnderVisual = 0;
+        Transform[] transforms = go.GetComponentsInChildren<Transform>(true);
+        for (int i = 0; i < transforms.Length; i++)
+        {
+            Transform item = transforms[i];
+            if (item == null) continue;
+            if (item.name.IndexOf("TextBox", StringComparison.Ordinal) >= 0) textBoxChildren++;
+            if (TextBoxManager.HasTextBox(item)) hasTextBoxUnderVisual++;
+        }
+        string stateKey = textBoxComponents + "/" + textBoxChildren + "/" + hasTextBoxUnderVisual;
+        talkingReceiverStates++;
+        TalkingNote("talking-receiver-state", "role=" + role
+            + "/visual=" + go.GetInstanceID() + "/gun=" + gunId
+            + "/textBoxComponents=" + textBoxComponents
+            + "/textBoxChildren=" + textBoxChildren
+            + "/hasTextBoxUnderVisual=" + hasTextBoxUnderVisual);
+        if (stateKey != lastTalkingReceiver)
+        {
+            lastTalkingReceiver = stateKey;
+            talkingReceiverAbsent++;
+            TalkingNote("talking-receiver-absent", "role=" + role
+                + "/visual=" + go.GetInstanceID() + "/gun=" + gunId
+                + "/textBoxComponents=" + textBoxComponents
+                + "/textBoxChildren=" + textBoxChildren
+                + "/hasTextBoxUnderVisual=" + hasTextBoxUnderVisual
+                + "; 0 consumer observed, fact row not pass");
+        }
+    }
+
+    private static string TalkingChildNames(Transform parent)
+    {
+        if (parent == null) return "NA";
+        List<string> names = new List<string>();
+        int count = parent.childCount;
+        for (int i = 0; i < count && i < 4; i++)
+        {
+            Transform child = parent.GetChild(i);
+            names.Add(child != null ? child.name : "null");
+        }
+        if (count > 4) names.Add("+" + (count - 4));
+        return names.Count == 0 ? "-" : Clean(String.Join(",", names.ToArray()));
+    }
+
+    private static string TalkingBoxText(Transform parent)
+    {
+        if (parent == null) return "-";
+        TextBoxManager box = parent.GetComponentInChildren<TextBoxManager>(true);
+        if (box == null) return "-";
+        object mesh = null;
+        try { mesh = Read(box, "textMesh"); } catch (Exception) { mesh = null; }
+        tk2dTextMesh textMesh = mesh as tk2dTextMesh;
+        if (textMesh == null) return "NA";
+        return TalkingText(textMesh.text);
+    }
+
+    private static string TalkingText(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return "-";
+        string flat = text.Replace("\r", " ").Replace("\n", " ").Trim();
+        if (flat.Length > 240) flat = flat.Substring(0, 240) + "...";
+        return Clean(flat);
+    }
+
+    private bool TalkingNote(string kind, string detail)
+    {
+        if (talkingRows >= 20000) { talkingDrops++; observationDrops++; return false; }
+        talkingRows++;
+        Note(kind, detail);
+        return true;
+    }
+
     private void SampleSuckImages()
     {
         if (request.caseId != "gun-sync/big-shotgun-reload" || !functional) return;
@@ -1353,6 +1689,22 @@ public sealed partial class GunSyncFixture
             if (predatorLockVfxRows == 0)
                 Note("native-predator-lock-vfx-absent",
                     "no VFX_LockOn_Predator spawn observed on this end; record only, not zero/pass");
+        }
+        // #233 C: one bounded summary line.  Zero talking rows is a missing sample (UNCOVERED),
+        // never a zero measurement or a pass; the receiver legitimately has no native talking-gun
+        // host, so its rows record the absence facts instead.
+        if (functional && request.caseId == "gun-sync/mask-dialog")
+        {
+            Note("native-talking-count", "ownerTalk=" + talkingOwnerTalk
+                + "/ownerShows=" + talkingOwnerShows + "/ownerClears=" + talkingOwnerClears
+                + "/ownerStates=" + talkingOwnerStates
+                + "/afterSwitch=" + talkingAfterSwitch + "/afterDrop=" + talkingAfterDrop
+                + "/receiverStates=" + talkingReceiverStates
+                + "/receiverAbsent=" + talkingReceiverAbsent
+                + "/receiverShowTextCalls=" + talkingReceiverShowTextCalls
+                + "/rows=" + talkingRows + "/drops=" + talkingDrops);
+            if (talkingRows == 0)
+                Uncovered("talking-observations: 0 rows in this window; C sampler has no evidence, not zero");
         }
         foreach (KeyValuePair<string, int> count in nativeCalls)
             Note("native-call-count", count.Key + "=" + count.Value);
