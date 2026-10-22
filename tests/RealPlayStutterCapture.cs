@@ -33,7 +33,7 @@ public sealed partial class RealPlayProbe
     private string stutterAimRole = "";
     private AIActor stutterActor;
     private SpeculativeRigidbody stutterProxy, stutterPreviousOverride;
-    private PlayerController stutterPlayerTargetBefore;
+    private GameActor stutterPlayerTargetBefore; // AIActor.PlayerTarget is GameActor; PlayerController is a subclass
     private string stutterAimStatus = "OFF";
     private int stutterProxySlot = -1, stutterProxyCount, stutterReassertFrames, stutterReassertRepairs;
     private bool stutterOverrideApplied, stutterRestored, stutterTargetIsProxy;
