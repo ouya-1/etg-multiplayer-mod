@@ -6,6 +6,7 @@ param(
     [string]$Variant = 'default',
     [ValidateSet('A','B')][string]$Owner = 'A',
     [ValidateSet('Functional','Timing')][string]$Observation = 'Functional',
+    [ValidateSet('native','room')][string]$CameraView = 'room',
     [ValidateRange(1,240)][int]$FrameRate = 60,
     [ValidateRange(1,1000)][single]$Health = 100,
     [ValidateRange(0.1,30)][single]$Seconds = 2,
@@ -143,7 +144,7 @@ $mutex = [Threading.Mutex]::new($false, 'Local\EtgmGenerationProbe')
 . (Join-Path $PSScriptRoot 'ProbeAuthorizedLive.ps1')
 . (Join-Path $PSScriptRoot 'ProbeWindowLayout.ps1')
 $sourceFiles = @('GunSyncFixture.cs','GunSyncFixtureActions.cs','GunSyncFixtureObservers.cs',
-    'ProbePlatformIsolation.cs','ProbePlatformPolicy.cs','ProbeSaveIsolationPatcher.cs',
+    'GunSyncRoomCamera.cs','ProbePlatformIsolation.cs','ProbePlatformPolicy.cs','ProbeSaveIsolationPatcher.cs',
     'ProbePlatformIsolationPatcher.cs')
 $identity = [Collections.Generic.List[object]]::new()
 try {
@@ -221,7 +222,7 @@ try {
     $compileArgs = @('-nologo','-noconfig','-nostdlib+','-codepage:65001','-langversion:5',
         '-target:library',"-out:$fixture")
     $compileArgs += @('GunSyncFixture.cs','GunSyncFixtureActions.cs','GunSyncFixtureObservers.cs',
-        'ProbePlatformIsolation.cs','ProbePlatformPolicy.cs') | ForEach-Object { Join-Path $inputs $_ }
+        'GunSyncRoomCamera.cs','ProbePlatformIsolation.cs','ProbePlatformPolicy.cs') | ForEach-Object { Join-Path $inputs $_ }
     $compileArgs += $references | ForEach-Object { "-r:$_" }
     $compileLog = @(& $compiler @compileArgs 2>&1)
     $compileCode = $LASTEXITCODE
@@ -243,7 +244,7 @@ try {
     }
     Write-GunFixtureJson (Join-Path $run 'source-identities.json') @($identity.ToArray())
     $request = [ordered]@{schema=1; issue=$case.issue; caseId=$CaseId; gunId=$GunId; variant=$Variant;
-        ownerRole=$Owner; observation=$Observation.ToLowerInvariant(); seed=$Seed; seconds=$Seconds;
+        ownerRole=$Owner; observation=$Observation.ToLowerInvariant(); cameraView=$CameraView; seed=$Seed; seconds=$Seconds;
         frameRate=$FrameRate; health=$Health; enemyGuid=$EnemyGuid; runId=$runId;
         candidateSha256=$(if ($candidateRecord) {$candidateRecord.retained.sha256} else {''});
         fixtureSha256=$fixtureHash; resourceSha256=$resourceHash;
@@ -302,6 +303,7 @@ try {
             '-windowed','-screen-width',"$($grid.clientWidth)",'-screen-height',"$($grid.clientHeight)",
             '-screen-fullscreen','0','-etgm-window',"$($grid.clientWidth)x$($grid.clientHeight)",
             '-etgm-pos',"$($cell.x),$($cell.y)",'-etgm-listen',"$($BasePort+$index)",'-etgm-tag',$role,
+            '-etgm-camera-view',$CameraView,
             '-etgm-gun-root',"`"$run`"",'-etgm-godmode','false',
             '-etgm-client-id',('00000000-0000-0000-0000-{0:d12}' -f ($index+1)),
             '-logFile',"`"$runtime\player.log`"")
@@ -425,7 +427,7 @@ try {
         Write-GunFixtureJson (Join-Path $run 'run-result.json') ([ordered]@{
             schema=1; status=$status; error=$failure; issue=$case.issue; caseId=$CaseId; gunId=$GunId;
             variant=$Variant; ownerRole=$Owner; runId=$runId; observation=$Observation;
-            nativeUnityExecution=$nativeLaunched; productAcceptance=$false;
+            nativeUnityExecution=$nativeLaunched; productAcceptance=$false; cameraView=$CameraView;
             started=$started.ToString('o'); completed=(Get-Date).ToString('o');
             cleanup=$(if ($cleanupFailures.Count) {'BLOCKED'} else {'CLEANED'})})
         Write-Output "$status $run"

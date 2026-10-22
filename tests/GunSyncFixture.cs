@@ -12,7 +12,7 @@ using UnityEngine;
 public sealed class GunFixtureRequest
 {
     public int schema = 1, issue, gunId, seed = 17317, frameRate = 60;
-    public string caseId, variant = "default", ownerRole = "A", observation = "functional";
+    public string caseId, variant = "default", ownerRole = "A", observation = "functional", cameraView = "room";
     public string runId, candidateSha256, fixtureSha256, resourceSha256, enemyGuid;
     public float health = 100f, seconds = 2f;
 }
@@ -22,7 +22,10 @@ public sealed class GunFixtureResult
 {
     public int schema = 1, issue, gunId, frameRows, eventRows, observationDrops;
     public string caseId, variant, role, ownerRole, status, error, runId;
-    public string candidateSha256, fixtureSha256, observation, room;
+    public string candidateSha256, fixtureSha256, observation, room, cameraView, cameraPostFx;
+    public float cameraZoom, cameraViewWidth, cameraViewHeight, cameraRectWidth, cameraRectHeight;
+    public int cameraMacroWidth, cameraMacroHeight, cameraAppliedFrames, cameraDeniedFrames;
+    public bool cameraCornersInside, cameraBlackBars;
     public bool nativeUnityExecution, inputRestored, collisionAndDamageUnmodified;
     public bool productAcceptance;
     public float diagnosticHealth, sampleSeconds;
@@ -88,6 +91,7 @@ public sealed partial class GunSyncFixture : BaseUnityPlugin
         ProbePlatformIsolation.Install(typeof(Steamworks.SteamUserStats).Assembly);
         ProbePlatformIsolation.Record(output);
         InstallObservers();
+        InstallGunSyncRoomCamera(harmony);
         Note("fixture", "controlled resource construction; native storage isolation is not claimed");
     }
 
@@ -463,6 +467,7 @@ public sealed partial class GunSyncFixture : BaseUnityPlugin
                 }
             }
             inputRestored = true;
+            FinishGunSyncRoomCamera();
             if (harmony != null) harmony.UnpatchSelf();
             foreach (UnityEngine.Object item in ownedObjects) if (item != null) UnityEngine.Object.Destroy(item);
         }
@@ -480,6 +485,13 @@ public sealed partial class GunSyncFixture : BaseUnityPlugin
             observation = request.observation, eventRows = eventRows, frameRows = frameRows,
             observationDrops = observationDrops, uncovered = uncovered.ToArray(),
             room = player != null && player.CurrentRoom != null ? player.CurrentRoom.GetRoomName() : null,
+            cameraView = request.cameraView, cameraZoom = gunSyncCameraZoom,
+            cameraViewWidth = gunSyncCameraViewWidth, cameraViewHeight = gunSyncCameraViewHeight,
+            cameraRectWidth = gunSyncCameraRectWidth, cameraRectHeight = gunSyncCameraRectHeight,
+            cameraMacroWidth = gunSyncCameraMacroWidth, cameraMacroHeight = gunSyncCameraMacroHeight,
+            cameraAppliedFrames = gunSyncCameraAppliedFrames, cameraDeniedFrames = gunSyncCameraDeniedFrames,
+            cameraCornersInside = gunSyncCameraCornersInside, cameraBlackBars = gunSyncCameraBlackBars,
+            cameraPostFx = String.IsNullOrEmpty(gunSyncCameraPostFx) ? "unavailable" : gunSyncCameraPostFx,
             sampleSeconds = sampleStarted > 0f ? Time.realtimeSinceStartup - sampleStarted : 0f
         };
         Note("result", status + " " + error);

@@ -939,6 +939,7 @@ public sealed partial class GunSyncFixture
         if (Time.realtimeSinceStartup >= nextScreenshot && screenshotCount < 48)
         {
             string path = Path.Combine(output, "gun-" + (++screenshotCount).ToString("D3") + ".png");
+            RecordGunSyncCameraCapture(Path.GetFileName(path));
             ScreenCapture.CaptureScreenshot(path);
             Note("screenshot-request", Path.GetFileName(path));
             nextScreenshot = Time.realtimeSinceStartup + 1f;
