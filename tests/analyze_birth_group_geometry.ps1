@@ -2220,8 +2220,15 @@ function Invoke-G7 {
                 }
             }
         }
+        $closeCountersAvailable = ($null -ne $counters -and $counters.Count -gt 0)
         if ($replicaIds.Count -eq 0) {
-            Add-Uncovered 'G7' 'UNCOVERED(creation-metrics-missing)' @{ reason = 'ON B has no replica_created rows: the staged path creates via CreateRemoteProjectileCore (patch binds CreateRemoteProjectile); ON creation denominator uses A source_created + close counters, and the 0 must not be judged as failure'; arm = 'on'; bEvents = $bEventsPath }
+            if (-not $closeCountersAvailable -and $sourceIds.Count -eq 0) {
+                Add-Uncovered 'G7' 'UNCOVERED(creation-metrics-missing)' @{ reason = 'ON B has no replica_created rows and neither A source_created nor close counters are available'; arm = 'on'; bEvents = $bEventsPath }
+            } else {
+                # momus N1：ON staged 路径（CreateRemoteProjectileCore）本就不发 replica_created；
+                # 只要 A source_created 或 close counters 可用，就不能拿 ON 的 0 行判失败。
+                Add-Evidence 'G7' 'on-replica-created-absent' @{ reason = 'ON B has no replica_created rows: the staged path creates via CreateRemoteProjectileCore (patch binds CreateRemoteProjectile)'; sourceCreated = $sourceIds.Count; closeCountersAvailable = $closeCountersAvailable; bEvents = $bEventsPath; note = 'ON per-frame replica_created peak is not applicable; ON creation denominator uses A source_created + close counters' }
+            }
         } else {
             $replicaPeak = 0
             foreach ($frameKey in $replicaFrames.Keys) { if ($replicaFrames[$frameKey] -gt $replicaPeak) { $replicaPeak = $replicaFrames[$frameKey] } }
@@ -2258,6 +2265,9 @@ function Invoke-G7 {
             }
         }
         Add-Evidence 'G7' 'creation-denominators' @{ onReplicaCreated = $replicaIds.Count; offReplicaCreated = $offReplicaCount; onSourceCreated = $sourceIds.Count; note = 'ON staged path emits 0 replica_created; OFF fallback path emits per-member replica_created; denominators differ by design, ON 0 is not a failure' }
+        # momus N3：G7 只收 Performance/Off 两个 run，没有 M1 trace 输入；P6 的 prepare/commit 延迟
+        # 由 M1 trace / G4 收据另算，不在 G7 伪算，也不为此扩 G7 入参。
+        Add-Evidence 'G7' 'p6-latency-boundary' @{ note = 'P6 prepare/commit latency is measured by the M1 trace arm / G4 receipts, not by G7; G7 only reports B snapshot_received->replica_created when the arm actually emits replica_created rows' }
     }
 }
 
@@ -2292,7 +2302,8 @@ function Get-VanishBeforeCommitIds($A, $B) {
 function Invoke-FirstVisible {
     param($A, $B)
     # #248-b1 addendum A3 / momus REVISE ⑥：FIRST_VISIBLE_CROSS_END 是独立新轴，不并入 G0。
-    # 判据钉死：①同端组内首见一致（B 端 first-visible ≡ commit 帧，组内帧唯一/差 0）；
+    # 判据钉死：①同端组内首见一致：普通组 spread=0（B 端 first-visible ≡ commit 帧，与 G0
+    # same-frame-commit 同口径）；注入组按 sisyphus 追认允许 ≤1（原组/catch-up 分帧属设计行为）；
     # ②跨端只比 groupKey/成员身份/计数；跨进程帧号不可相减（plan §4/§5）⇒ 不写"跨端 ≤1 帧"。
     # 不可得或不可对齐 ⇒ UNCOVERED(first-visible)（不是 PASS，也不是 FAIL）。
     if ($null -eq $A.BirthParsed -or $null -eq $B.BirthParsed) {
@@ -2345,7 +2356,12 @@ function Invoke-FirstVisible {
         } else {
             $identityOk = $false
         }
-        $sameEndOk = ($spread -eq 0)
+        # sisyphus 2026-10-23 追认分层定义：普通组内 first-visible 同帧 = spread 0（与 G0
+        # same-frame-commit 同口径）；只有注入组（原组/catch-up 分帧属于设计行为）允许 ≤1 帧，
+        # 并在 detail 标 injection=true；不允许用 ≤1 放宽普通组。
+        $injectedGroup = ($null -ne $script:InjectedPartialKeys -and $script:InjectedPartialKeys -contains $group.Key)
+        $spreadLimit = if ($injectedGroup) { 1 } else { 0 }
+        $sameEndOk = ($spread -le $spreadLimit)
         if (-not $sameEndOk) { $sameEndViolations++ }
         if (-not $identityOk) { $identityViolations++ }
         $details.Add([pscustomobject]@{
@@ -2354,6 +2370,7 @@ function Invoke-FirstVisible {
             members = $group.Members.Count; clientCommittedMembers = ($group.Members.Count - $missingCommit); missingCommit = $missingCommit
             hostSendMembers = $(if ($sendByKey.ContainsKey([uint32]$group.Key)) { $sendByKey[[uint32]$group.Key].Count } else { 0 })
             identityOk = $identityOk; foreignIds = @($foreignIds | Sort-Object)
+            injected = $injectedGroup; spreadLimitFrames = $spreadLimit
             note = 'host capture/send frames are per-process and deliberately not subtracted from client commit frames'
         })
     }
@@ -2362,7 +2379,11 @@ function Invoke-FirstVisible {
         Add-Uncovered 'FIRST_VISIBLE_CROSS_END' 'UNCOVERED(first-visible)' @{ reason = 'no case group had a client commit row; first-visible frame unavailable'; groups = $script:CaseGroups.Count; groupsUnavailable = $groupsUnavailable }
         return
     }
-    Add-Check 'FIRST_VISIBLE_CROSS_END' 'same-end-first-visible' ($sameEndViolations -eq 0) @{ groups = $groupsJudged; violations = $sameEndViolations; spreadLimitFrames = 0; definition = 'client first-visible == commit frame; all commits of one group must share one frame'; note = 'same-end only' }
+    # momus N2：不可得的组不得静默——只要有组拿不到 client commit 行就记全局 UNCOVERED(first-visible)。
+    if ($groupsUnavailable -gt 0) {
+        Add-Uncovered 'FIRST_VISIBLE_CROSS_END' 'UNCOVERED(first-visible)' @{ reason = 'case groups without any client commit row; first-visible not observable for them'; groupsUnavailable = $groupsUnavailable; groupsJudged = $groupsJudged; unavailableGroups = @($details | Where-Object { $_.status -eq 'UNCOVERED(no-client-commit)' } | ForEach-Object { $_.groupKey }) }
+    }
+    Add-Check 'FIRST_VISIBLE_CROSS_END' 'same-end-first-visible' ($sameEndViolations -eq 0) @{ groups = $groupsJudged; violations = $sameEndViolations; spreadLimitFrames = 0; injectedSpreadLimitFrames = 1; definition = 'client first-visible == commit frame; ordinary groups must share one frame (spread 0, same as G0 same-frame-commit); injected groups split original/catch-up commit frames by design and are allowed spread <=1'; note = 'same-end only' }
     if ($sameEndViolations -gt 0) {
         Add-Uncovered 'FIRST_VISIBLE_CROSS_END' 'UNCOVERED(first-visible)' @{ reason = 'same-end first-visible inconsistency: group commit frames differ'; groups = $sameEndViolations; detail = @($details | Where-Object { $_.status -ne 'judged' }) }
     }
