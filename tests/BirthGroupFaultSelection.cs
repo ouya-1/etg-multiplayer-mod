@@ -47,7 +47,7 @@ internal sealed class BirthGroupFaultDelivery
     internal uint GroupKey;
 }
 
-internal sealed class BirthGroupFaultCore
+internal sealed class BirthGroupFaultSelection
 {
     internal const int VariantClean = 0;
     internal const int VariantDrop = 1;
@@ -83,6 +83,8 @@ internal sealed class BirthGroupFaultCore
         internal bool SealSeen;
         internal float SealAt;
         internal int SealFrame;
+        internal bool Guarded;
+        internal bool GuardedNoted;
         internal int ReleaseFrame;
         internal float ReleaseSeconds;
         internal string Note;
@@ -106,7 +108,7 @@ internal sealed class BirthGroupFaultCore
     private int unresolved;
     private bool orderAnomaly;
 
-    internal BirthGroupFaultCore(string faultMode, string currentRole, string targetRole, float lateSeconds)
+    internal BirthGroupFaultSelection(string faultMode, string currentRole, string targetRole, float lateSeconds)
     {
         mode = faultMode == null ? "" : faultMode;
         role = currentRole == null ? "" : currentRole;
@@ -155,6 +157,22 @@ internal sealed class BirthGroupFaultCore
         {
             // 普通 live 分包（含已知 id）：零状态、零扣留、零行。
             liveSkipped++;
+            return true;
+        }
+        Group existing;
+        if (groups.TryGetValue(key, out existing) && (existing.Confirmed || existing.Guarded))
+        {
+            // K3/M-D8：**计数前**先判 Confirmed/Guarded —— 已确认组的后续成员包只写证据
+            // （extra-member），guarded 组的只写 ignore-guarded；两者都不 ++/不 confirm/不 rank/不扣留。
+            if (!existing.GuardedNoted)
+            {
+                existing.GuardedNoted = true;
+                // K4：证据行必须 variant=clean（否则 analyzer :1536 取到 reorder-late/beyond，
+                // 把未应用的组当注入组从 G0 缺员判据里排除，掩盖真实缺员）。
+                AddRow(existing, frame, seconds, existing.Confirmed ? "extra-member" : "ignore-guarded",
+                    0, count, false, 0.0, false, 0.0, false, false,
+                    existing.Confirmed ? "already-confirmed" : "guarded-after-fallback", null, "clean");
+            }
             return true;
         }
         Group state = GetOrCreate(key);
@@ -268,35 +286,70 @@ internal sealed class BirthGroupFaultCore
         return VariantClean;
     }
 
-    internal void OnSeal(byte[] packet, int frame, float seconds)
+    internal bool OnSeal(byte[] packet, int frame, float seconds)
     {
-        if (packet == null || packet.Length != 16) return;
-        if (ReadU32(packet, 0) != SealMagic) return;
-        if (packet[4] != 0x30) return;
-        if (packet[6] != 0 || packet[7] != 0) return;
+        if (packet == null || packet.Length != 16) return false;
+        if (ReadU32(packet, 0) != SealMagic) return false;
+        if (packet[4] != 0x30) return false;
+        if (packet[6] != 0 || packet[7] != 0) return false;
         uint total = ReadU32(packet, 8);
-        if (total < 1u || total > (uint)MaximumRecordCount) return;
+        if (total < 1u || total > (uint)MaximumRecordCount) return false;
         uint key = ReadU32(packet, 12);
         Group state;
-        if (!groups.TryGetValue(key, out state)) return;
+        if (!groups.TryGetValue(key, out state))
+        {
+            // 封口先于该 key 的任何成员包 ⇒ 无组状态，只落一条证据行（不建组、不 rank）。
+            Group evidence = new Group();
+            evidence.Key = key;
+            AddRow(evidence, frame, seconds, "seal", 0, (int)total, false, 0.0, false, 0.0, true,
+                false, "no-state", null, "clean");
+            return false;
+        }
         state.SealSeen = true;
         state.SealAt = seconds;
         state.SealFrame = frame;
+        // Impl-1/K4：seal 行固定 variant=clean —— 实际变体只由 release-seal/release-late/drop/confirm-dup
+        // 行携带。否则 w4 走兜底/close 时会经 seal 行先把 entry.Variant 置成 reorder-beyond，
+        // analyzer 的 G0 injectedPartialKeys 会把该组当"计划内被抑制"，把真实收到的 48 颗判成假 FAIL。
         AddRow(state, frame, seconds, "seal", 0, (int)total, false, 0.0, false, 0.0, true,
-            state.Applied, null, null, null);
+            false, null, null, "clean");
+        if (state.Guarded) return false; // M-D8：guarded 之后封口只写证据
+        bool confirmAtSeal = false;
+        if (!state.Confirmed)
+        {
+            // M-D5：封口先到且第 2 个候选包已扣留 ⇒ 当场补 confirm（不等第 3 包，避免落到 unresolved）。
+            if (state.Held != null && state.CandidatePackets >= 2)
+            {
+                Confirm(state, state.HeldRecords, frame, seconds);
+                confirmAtSeal = true;
+            }
+            else
+            {
+                // K2：封口时 MemberPackets<2 或没有 hold ⇒ 不可附着：置 Guarded，后续同 key all-new 包
+                // 不得建 state/confirm/rank；有 held 则同帧有界放行（applied=0 → G6 记 UNCOVERED）。
+                state.Guarded = true;
+                AddRow(state, frame, seconds, "confirm-guard", 0, (int)total, false, 0.0, false, 0.0, true,
+                    false, "seal-before-two-candidates", null, "clean");
+                if (state.Held != null && !state.Released)
+                    Deliver(state, "release-not-candidate", frame, seconds, "clean", false);
+                return false;
+            }
+        }
         // D5：sum(候选包 records) 与 sealTotal 不一致只作 evidence（成员包只含 flush 存活成员，
         // sum<total 合法），不改变已定动作、不置 applied=0。
-        if (state.Confirmed && state.CandidateRecords != (int)total)
+        if (state.CandidateRecords != (int)total)
         {
             AddRow(state, frame, seconds, "seal-mismatch", 0, (int)total, false, 0.0, false, 0.0, true,
                 state.Applied, "candidateRecords=" + state.CandidateRecords.ToString(CultureInfo.InvariantCulture),
-                null, null);
+                null, "clean");
         }
-        if (state.Confirmed && state.Variant == VariantSealRelease && state.Held != null && !state.Released)
+        if (state.Variant == VariantSealRelease && state.Held != null && !state.Released)
         {
             state.Applied = true;
             Deliver(state, "release-seal", frame, seconds, null, true);
         }
+        // VariantLate：只记 due（SealAt 已记），由 drain 在 +lateReleaseSeconds 释放。
+        return confirmAtSeal;
     }
 
     internal void OnDrain(int frame, float seconds)
@@ -308,6 +361,14 @@ internal sealed class BirthGroupFaultCore
             if (!state.Confirmed)
             {
                 // D6：未到第 3 个候选包 ⇒ 同帧有界放行（真实投递，不静默丢弃、不算应用）。
+                Deliver(state, "release-not-candidate", frame, seconds, "clean", false);
+                continue;
+            }
+            if (state.Variant == VariantSealRelease && state.SealSeen)
+            {
+                // Impl-3/M-D5 安全网：正常路径不可达（封口 postfix 已在 seal 帧放行）。
+                // 真触发时**不得**写 release-seal —— 那会以 releaseFrame>sealFrame 命中 analyzer 的
+                // late-release-not-at-seal-frame 假 FAIL；这里用有界兜底（applied=0 → G6 UNCOVERED）。
                 Deliver(state, "release-not-candidate", frame, seconds, "clean", false);
                 continue;
             }
@@ -350,6 +411,9 @@ internal sealed class BirthGroupFaultCore
             state.ReleaseSeconds = seconds;
             state.Note = action;
         }
+        if (action == "release-not-candidate") state.Guarded = true; // M-D8
+        // 注：hasDue 与 hasDelay 同源（=state.SealSeen），因此封口后触发的兜底行会带
+        // dueSeconds=SealAt；该列 analyzer 不读，回执按"未使用字段"说明。
         AddRow(state, frame, seconds, action, state.HeldPacketSeq, state.HeldRecords, hasDelay, delayMs,
             hasDelay, due, true, applied, null, state.HeldIds, variantOverride);
     }
@@ -360,10 +424,10 @@ internal sealed class BirthGroupFaultCore
         {
             Group state = groups[groupOrder[i]];
             if (state.Held == null || state.Released) continue;
-            state.Note = "unresolved";
+            // K5：close 前仍未释放 ⇒ 兜底真实放行（applied=0、variant=clean）；
+            // 不得留下 release-late/confirm-late，也不静默丢弃。
             unresolved++;
-            AddRow(state, frame, seconds, "unresolved", state.HeldPacketSeq, state.HeldRecords, false, 0.0,
-                false, 0.0, false, state.Applied, "unresolved", null, null);
+            Deliver(state, "release-not-candidate", frame, seconds, "clean", false);
         }
     }
 

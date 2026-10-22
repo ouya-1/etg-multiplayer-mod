@@ -1888,7 +1888,11 @@ function Invoke-G6 {
         Add-Uncovered 'G6' 'UNCOVERED(ax3-selection-ambiguous)' @{ measured = $measured; expected = 5; note = 'confirmed candidate groups != 5 or wave mapping incomplete; four-variant judgement not fully covered by this run' }
     }
     # 未出现的计划变体单独记 UNCOVERED（诚实 PARTIAL），不冒充 4/4。
-    for ($vi = $measured; $vi -lt 5; $vi++) {
+    # #248d：按「实际应用的变体集合」判缺失（变体可能在中间缺位，不再按 index 尾部切片）。
+    $presentVariants = @()
+    foreach ($appliedKey in $appliedKeys) { $presentVariants += [string]$plan.ByKey[$appliedKey].Variant }
+    for ($vi = 0; $vi -lt 5; $vi++) {
+        if ($presentVariants -contains $expectedVariants[$vi]) { continue }
         $missingVariant = $expectedVariants[$vi]
         Add-Uncovered 'G6' ('UNCOVERED(ax3-' + $missingVariant + '-not-applied)') @{ plannedSlot = ($vi + 1); measured = $measured; note = 'candidate selection did not reach this variant in this run' }
     }

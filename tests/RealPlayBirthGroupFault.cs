@@ -31,7 +31,7 @@ public sealed partial class RealPlayProbe
     private MethodInfo faultSnapshotMethod, faultSealMethod;
     private FieldInfo faultInstanceField;
     private object faultPluginInstance;
-    private BirthGroupFaultCore faultCore;
+    private BirthGroupFaultSelection faultCore;
     private readonly List<string> faultSelfCheckDetail = new List<string>();
 
     private void InstallBirthGroupFault(Harmony observation)
@@ -54,7 +54,7 @@ public sealed partial class RealPlayProbe
                 throw new MissingMethodException("birth-group-fault: product seams missing");
             faultPluginInstance = faultInstanceField.GetValue(null);
             if (faultPluginInstance == null) throw new InvalidOperationException("birth-group-fault: plugin instance missing");
-            faultCore = new BirthGroupFaultCore(mode, role, faultRoleTarget, FaultLateReleaseSeconds);
+            faultCore = new BirthGroupFaultSelection(mode, role, faultRoleTarget, FaultLateReleaseSeconds);
             RunFaultSelectionSelfCheck();
             if (faultSelfCheckFail > 0)
             {
@@ -65,7 +65,7 @@ public sealed partial class RealPlayProbe
             }
             faultCsvPath = Path.Combine(output, "birth-group-inject.csv");
             faultWriter = new StreamWriter(faultCsvPath, false, new UTF8Encoding(false), 8192);
-            faultWriter.WriteLine(BirthGroupFaultCore.Columns);
+            faultWriter.WriteLine(BirthGroupFaultSelection.Columns);
             faultStart = Time.realtimeSinceStartup;
             faultLastFlush = faultStart;
             observation.Patch(faultSnapshotMethod,
@@ -114,7 +114,7 @@ public sealed partial class RealPlayProbe
         faultSelfCheckPass = 0;
         faultSelfCheckFail = 0;
         faultSelfCheckDetail.Clear();
-        BirthGroupFaultCore self = new BirthGroupFaultCore("waves", "B", "B", FaultLateReleaseSeconds);
+        BirthGroupFaultSelection self = new BirthGroupFaultSelection("waves", "B", "B", FaultLateReleaseSeconds);
         int[] wave0 = FaultSelfCheckRange(19, 67);
         int[] wave1 = FaultSelfCheckRange(68, 115);
         // ① 干净出生组（3 个成员包 + 封口）⇒ 确认且 = clean(w0)
@@ -135,8 +135,8 @@ public sealed partial class RealPlayProbe
         }
         FaultSelfCheckCase("no-confirm-skip-rows", confirmSkip == 0, true);
         FaultSelfCheckCase("per-packet-formula",
-            BirthGroupFaultCore.IsCandidatePacket(true) && !BirthGroupFaultCore.IsCandidatePacket(false)
-            && BirthGroupFaultCore.ConfirmsCandidate(3) && !BirthGroupFaultCore.ConfirmsCandidate(2), true);
+            BirthGroupFaultSelection.IsCandidatePacket(true) && !BirthGroupFaultSelection.IsCandidatePacket(false)
+            && BirthGroupFaultSelection.ConfirmsCandidate(3) && !BirthGroupFaultSelection.ConfirmsCandidate(2), true);
     }
 
     private static int[] FaultSelfCheckRange(int first, int last)
@@ -148,13 +148,13 @@ public sealed partial class RealPlayProbe
 
     private static byte[] FaultSelfCheckPacket(uint key, int[] ids, int start, int count)
     {
-        byte[] packet = new byte[BirthGroupFaultCore.HeaderSize + count * BirthGroupFaultCore.RecordSize];
+        byte[] packet = new byte[BirthGroupFaultSelection.HeaderSize + count * BirthGroupFaultSelection.RecordSize];
         packet[4] = 0x30;
         packet[6] = (byte)count;
         packet[7] = 0;
-        BirthGroupFaultCore.WriteU32(packet, 12, key);
+        BirthGroupFaultSelection.WriteU32(packet, 12, key);
         for (int i = 0; i < count; i++)
-            BirthGroupFaultCore.WriteU32(packet, BirthGroupFaultCore.HeaderSize + i * BirthGroupFaultCore.RecordSize,
+            BirthGroupFaultSelection.WriteU32(packet, BirthGroupFaultSelection.HeaderSize + i * BirthGroupFaultSelection.RecordSize,
                 (uint)ids[start + i]);
         return packet;
     }
@@ -162,16 +162,16 @@ public sealed partial class RealPlayProbe
     private static byte[] FaultSelfCheckSeal(uint key, int total)
     {
         byte[] packet = new byte[16];
-        BirthGroupFaultCore.WriteU32(packet, 0, BirthGroupFaultCore.SealMagic);
+        BirthGroupFaultSelection.WriteU32(packet, 0, BirthGroupFaultSelection.SealMagic);
         packet[4] = 0x30;
         packet[6] = 0;
         packet[7] = 0;
-        BirthGroupFaultCore.WriteU32(packet, 8, (uint)total);
-        BirthGroupFaultCore.WriteU32(packet, 12, key);
+        BirthGroupFaultSelection.WriteU32(packet, 8, (uint)total);
+        BirthGroupFaultSelection.WriteU32(packet, 12, key);
         return packet;
     }
 
-    private static void FaultSelfCheckFeed(BirthGroupFaultCore target, uint key, int[] ids, int frame, float seconds)
+    private static void FaultSelfCheckFeed(BirthGroupFaultSelection target, uint key, int[] ids, int frame, float seconds)
     {
         int offset = 0;
         while (offset < ids.Length)
@@ -183,7 +183,7 @@ public sealed partial class RealPlayProbe
         target.OnSeal(FaultSelfCheckSeal(key, ids.Length), frame + 1, seconds + 0.0167f);
     }
 
-    private static void FaultSelfCheckLive(BirthGroupFaultCore target, uint key, int[] knownIds, int frame, float seconds)
+    private static void FaultSelfCheckLive(BirthGroupFaultSelection target, uint key, int[] knownIds, int frame, float seconds)
     {
         int offset = 0;
         while (offset < knownIds.Length)

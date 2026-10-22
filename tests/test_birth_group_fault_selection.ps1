@@ -45,6 +45,13 @@ $caseIds = @(
     'G8-w4-suppressed-records',
     'H1-two-packets-bounded-release','H2-two-packets-not-applied','H3-two-packets-no-unresolved','H4-two-packets-delivered',
     'I1-confirmed-no-seal-bounded','I2-confirmed-no-seal-not-applied','I3-confirmed-no-seal-no-unresolved',
+    'H5-late-chunk3-no-fake-apply','H6-late-chunk3-no-extra-delivery','H7-guarded-evidence-row','H8-guarded-no-unresolved',
+    'G9-seal-first-w3-released-at-seal','G10-seal-first-w3-applied','G11-seal-first-w3-confirmed','G12-seal-first-w3-no-unresolved',
+    'G13-seal-first-w4-not-released-at-seal','G14-seal-first-w4-released-after-due','G15-seal-first-w4-applied','G16-seal-first-no-unresolved',
+    'K2b-seal-guard-row','K2c-guard-blocks-later-confirm','K2d-guard-no-reorder-actions',
+    'K3b-extra-member-row','K3c-extra-member-no-rank',
+    'K4a-evidence-row-fields','K4b-fallback-row-fields','K4c-reorder-release-fields','K4d-guard-rows-not-acted',
+    'K5a-close-no-late-rows','K5b-close-fallback-applied0','K5c-close-delivers-held','K4e-all-evidence-kind-present',
     'K1-csv-18-columns','K2-csv-header-frozen','K3-known-id-packets-create-no-group'
 )
 $result = [ordered]@{

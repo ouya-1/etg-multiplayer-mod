@@ -14,7 +14,7 @@ internal static class BirthGroupFaultSelectionTests
     private static int checks;
     private static int failures;
     private static readonly List<string> failureIds = new List<string>();
-    private static BirthGroupFaultCore core;
+    private static BirthGroupFaultSelection core;
 
     private const uint KeyCleanWave0 = 38801u;
     private const uint KeyLiveFirst = 40450u;
@@ -40,25 +40,25 @@ internal static class BirthGroupFaultSelectionTests
 
     private static byte[] MemberPacket(uint key, int[] ids)
     {
-        byte[] packet = new byte[BirthGroupFaultCore.HeaderSize + ids.Length * BirthGroupFaultCore.RecordSize];
+        byte[] packet = new byte[BirthGroupFaultSelection.HeaderSize + ids.Length * BirthGroupFaultSelection.RecordSize];
         packet[4] = 0x30;
         packet[6] = (byte)ids.Length;
         packet[7] = 0;
-        BirthGroupFaultCore.WriteU32(packet, 12, key);
+        BirthGroupFaultSelection.WriteU32(packet, 12, key);
         for (int i = 0; i < ids.Length; i++)
-            BirthGroupFaultCore.WriteU32(packet, BirthGroupFaultCore.HeaderSize + i * BirthGroupFaultCore.RecordSize, (uint)ids[i]);
+            BirthGroupFaultSelection.WriteU32(packet, BirthGroupFaultSelection.HeaderSize + i * BirthGroupFaultSelection.RecordSize, (uint)ids[i]);
         return packet;
     }
 
     private static byte[] SealPacket(uint key, int total)
     {
         byte[] packet = new byte[16];
-        BirthGroupFaultCore.WriteU32(packet, 0, BirthGroupFaultCore.SealMagic);
+        BirthGroupFaultSelection.WriteU32(packet, 0, BirthGroupFaultSelection.SealMagic);
         packet[4] = 0x30;
         packet[6] = 0;
         packet[7] = 0;
-        BirthGroupFaultCore.WriteU32(packet, 8, (uint)total);
-        BirthGroupFaultCore.WriteU32(packet, 12, key);
+        BirthGroupFaultSelection.WriteU32(packet, 8, (uint)total);
+        BirthGroupFaultSelection.WriteU32(packet, 12, key);
         return packet;
     }
 
@@ -190,7 +190,7 @@ internal static class BirthGroupFaultSelectionTests
 
     private static void CaseA()
     {
-        core = new BirthGroupFaultCore("waves", "B", "B", LateSeconds);
+        core = new BirthGroupFaultSelection("waves", "B", "B", LateSeconds);
         RunFiveWaveSequence(true);
         // 被扣留的 hold 行必须来自成员包（ids 68..90），不能是 live 旧 id。
         BirthGroupFaultRow hold = FindRow("hold", KeyLiveFirst);
@@ -222,7 +222,7 @@ internal static class BirthGroupFaultSelectionTests
 
     private static void CaseB()
     {
-        core = new BirthGroupFaultCore("waves", "B", "B", LateSeconds);
+        core = new BirthGroupFaultSelection("waves", "B", "B", LateSeconds);
         int[] wave0 = Range(19, 67);
         FeedGroup(KeyCleanWave0, wave0, 100, 1.0f, 49, true);
         int rowsBefore = core.RowCount;
@@ -242,7 +242,7 @@ internal static class BirthGroupFaultSelectionTests
 
     private static void CaseC()
     {
-        core = new BirthGroupFaultCore("waves", "B", "B", LateSeconds);
+        core = new BirthGroupFaultSelection("waves", "B", "B", LateSeconds);
         int[] wave0 = Range(19, 67);
         FeedGroup(KeyCleanWave0, wave0, 100, 1.0f, 49, true);
         Check("C1-clean-confirmed", core.ConfirmOrder == 1, "confirmOrder=" + core.ConfirmOrder.ToString(CultureInfo.InvariantCulture));
@@ -263,7 +263,7 @@ internal static class BirthGroupFaultSelectionTests
     private static void CaseD()
     {
         // 对照：fill(rank0 clean) + 目标(rank1 drop)，无 live 污染 —— step A 也绿。
-        core = new BirthGroupFaultCore("waves", "B", "B", LateSeconds);
+        core = new BirthGroupFaultSelection("waves", "B", "B", LateSeconds);
         FeedCleanFiller(30001u, 1000, 100, 1.0f);
         FeedGroup(KeyPureDrop, Range(116, 163), 300, 3.0f, 48, true);
         BirthGroupFaultRow drop = FindRow("drop", KeyPureDrop);
@@ -275,7 +275,7 @@ internal static class BirthGroupFaultSelectionTests
     private static void CaseE()
     {
         // fill(clean) + fill(drop) + 目标(rank2 dup)。
-        core = new BirthGroupFaultCore("waves", "B", "B", LateSeconds);
+        core = new BirthGroupFaultSelection("waves", "B", "B", LateSeconds);
         FeedCleanFiller(30001u, 1000, 100, 1.0f);
         FeedCleanFiller(30002u, 1100, 200, 2.0f);
         FeedGroup(KeyPureDrop, Range(116, 163), 300, 3.0f, 48, true);
@@ -287,7 +287,7 @@ internal static class BirthGroupFaultSelectionTests
     private static void CaseF()
     {
         // D5：sum(候选 records) != sealTotal 只写 evidence，不改变已定动作。
-        core = new BirthGroupFaultCore("waves", "B", "B", LateSeconds);
+        core = new BirthGroupFaultSelection("waves", "B", "B", LateSeconds);
         FeedCleanFiller(30001u, 1000, 100, 1.0f);
         FeedGroup(KeyPureDrop, Range(116, 163), 300, 3.0f, 51, true); // seal 51 vs 成员 48
         Check("F1-seal-mismatch-evidence", HasAction("seal-mismatch"),
@@ -299,7 +299,7 @@ internal static class BirthGroupFaultSelectionTests
 
     private static void CaseG()
     {
-        core = new BirthGroupFaultCore("waves", "B", "B", LateSeconds);
+        core = new BirthGroupFaultSelection("waves", "B", "B", LateSeconds);
         RunFiveWaveSequence(true);
         BirthGroupFaultRow sealLate = FindRow("seal", KeyLateThree);
         BirthGroupFaultRow releaseLate = FindRow("release-seal", KeyLateThree);
@@ -338,7 +338,7 @@ internal static class BirthGroupFaultSelectionTests
     private static void CaseH()
     {
         // 只有 2 个候选包（无第 3 包）⇒ 同帧 drain 有界放行，动作=release-not-candidate、applied=0。
-        core = new BirthGroupFaultCore("waves", "B", "B", LateSeconds);
+        core = new BirthGroupFaultSelection("waves", "B", "B", LateSeconds);
         int[] wave0 = Range(19, 67);
         core.OnMemberPacket(MemberPacket(KeyCleanWave0, Slice(wave0, 0, 23)), 100, 1.0f);
         core.OnMemberPacket(MemberPacket(KeyCleanWave0, Slice(wave0, 23, 23)), 100, 1.0f);
@@ -357,7 +357,7 @@ internal static class BirthGroupFaultSelectionTests
     {
         // 已确认候选但封口 3 帧未到 ⇒ release-not-candidate 真实放行（不是静默丢弃）。
         // 用无 live 污染的 3 个 filler 把目标顶到 rank3（reorder-late），然后不给封口。
-        core = new BirthGroupFaultCore("waves", "B", "B", LateSeconds);
+        core = new BirthGroupFaultSelection("waves", "B", "B", LateSeconds);
         FeedCleanFiller(30001u, 1000, 100, 1.0f);
         FeedCleanFiller(30002u, 1100, 200, 2.0f);
         FeedCleanFiller(30003u, 1200, 300, 3.0f);
@@ -375,7 +375,7 @@ internal static class BirthGroupFaultSelectionTests
 
     private static void CaseK()
     {
-        core = new BirthGroupFaultCore("waves", "B", "B", LateSeconds);
+        core = new BirthGroupFaultSelection("waves", "B", "B", LateSeconds);
         RunFiveWaveSequence(true);
         int bad = 0;
         for (int i = 0; i < core.RowCount; i++)
@@ -386,17 +386,204 @@ internal static class BirthGroupFaultSelectionTests
         }
         Check("K1-csv-18-columns", bad == 0, "bad=" + bad.ToString(CultureInfo.InvariantCulture) + " rows=" + core.RowCount.ToString(CultureInfo.InvariantCulture));
         Check("K2-csv-header-frozen",
-            BirthGroupFaultCore.Columns == "role,mode,frame,seconds,action,groupKey,variant,packetSeq,recordCount,"
+            BirthGroupFaultSelection.Columns == "role,mode,frame,seconds,action,groupKey,variant,packetSeq,recordCount,"
                 + "delayMs,dueSeconds,sealSeen,releaseFrame,releaseSeconds,delivered,applied,error,ids",
-            BirthGroupFaultCore.Columns);
+            BirthGroupFaultSelection.Columns);
         // 行为化的逐包判据（不依赖 step-B 专属 helper，保证同一份 fixture 在 step A 也能编译）：
         // 已知 id 包不得建组、全新生 id 的第 3 包才确认。
-        BirthGroupFaultCore gate = new BirthGroupFaultCore("waves", "B", "B", LateSeconds);
+        BirthGroupFaultSelection gate = new BirthGroupFaultSelection("waves", "B", "B", LateSeconds);
         FeedGroup(KeyCleanWave0, Range(19, 67), 100, 1.0f, 49, true);
         int rowsBeforeLive = gate.RowCount;
         FeedLiveChunks(99002u, Range(19, 67), 200, 2.0f);
         Check("K3-known-id-packets-create-no-group", gate.RowCount == rowsBeforeLive,
             "rows " + rowsBeforeLive + "->" + gate.RowCount);
+    }
+
+
+    private static void CaseH2()
+    {
+        // M-D8：2 个候选包被同帧兜底放行后，第 3 个候选包晚一帧到，不得"假应用"、不得假 FAIL。
+        core = new BirthGroupFaultSelection("waves", "B", "B", LateSeconds);
+        int[] wave0 = Range(19, 67);
+        core.OnMemberPacket(MemberPacket(KeyCleanWave0, Slice(wave0, 0, 23)), 100, 1.0f);
+        core.OnMemberPacket(MemberPacket(KeyCleanWave0, Slice(wave0, 23, 23)), 100, 1.0f);
+        core.OnDrain(100, 1.0f);
+        int confirmBefore = core.ConfirmOrder;
+        int deliveryBefore = CountDeliveries(KeyCleanWave0);
+        core.OnMemberPacket(MemberPacket(KeyCleanWave0, Slice(wave0, 46, 3)), 101, 1.0167f);
+        core.OnDrain(101, 1.0167f);
+        core.OnSeal(SealPacket(KeyCleanWave0, 49), 102, 1.0334f);
+        Check("H5-late-chunk3-no-fake-apply", core.ConfirmOrder == confirmBefore,
+            "confirmOrder=" + core.ConfirmOrder.ToString(CultureInfo.InvariantCulture));
+        Check("H6-late-chunk3-no-extra-delivery", CountDeliveries(KeyCleanWave0) == deliveryBefore,
+            "deliveries=" + CountDeliveries(KeyCleanWave0).ToString(CultureInfo.InvariantCulture) + "/" + deliveryBefore);
+        Check("H7-guarded-evidence-row", HasAction("ignore-guarded"),
+            "rows=" + CountRows("ignore-guarded").ToString(CultureInfo.InvariantCulture));
+        core.Close(103, 1.05f);
+        Check("H8-guarded-no-unresolved", core.Unresolved == 0,
+            "unresolved=" + core.Unresolved.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private static void CaseSealFirst()
+    {
+        // G'（M-D5）：w3 = reorder-late，封口在第 2 个候选包之后就到达 ⇒ 当场补 confirm + release-seal。
+        core = new BirthGroupFaultSelection("waves", "B", "B", LateSeconds);
+        FeedCleanFiller(30001u, 1000, 100, 1.0f);
+        FeedCleanFiller(30002u, 1100, 200, 2.0f);
+        FeedCleanFiller(30003u, 1200, 300, 3.0f);
+        int[] wave3 = Range(164, 211);
+        core.OnMemberPacket(MemberPacket(KeyLateThree, Slice(wave3, 0, 23)), 400, 4.0f);
+        core.OnMemberPacket(MemberPacket(KeyLateThree, Slice(wave3, 23, 23)), 400, 4.0f);
+        core.OnSeal(SealPacket(KeyLateThree, 48), 401, 4.0167f);
+        BirthGroupFaultRow sealRow = FindRow("seal", KeyLateThree);
+        BirthGroupFaultRow releaseSeal = FindRow("release-seal", KeyLateThree);
+        Check("G9-seal-first-w3-released-at-seal",
+            releaseSeal != null && sealRow != null && releaseSeal.ReleaseFrame == sealRow.Frame,
+            releaseSeal == null ? "no-release" : "sealFrame=" + (sealRow == null ? -1 : sealRow.Frame) + " releaseFrame=" + releaseSeal.ReleaseFrame);
+        Check("G10-seal-first-w3-applied", releaseSeal != null && releaseSeal.Delivered && releaseSeal.Applied,
+            releaseSeal == null ? "none" : "delivered=" + releaseSeal.Delivered + " applied=" + releaseSeal.Applied);
+        Check("G11-seal-first-w3-confirmed", core.ConfirmOrder == 4,
+            "confirmOrder=" + core.ConfirmOrder.ToString(CultureInfo.InvariantCulture));
+        core.Close(405, 4.0834f);
+        Check("G12-seal-first-w3-no-unresolved", core.Unresolved == 0,
+            "unresolved=" + core.Unresolved.ToString(CultureInfo.InvariantCulture));
+
+        // G''（M-D5）：w4 = reorder-beyond，封口先到只记 due，drain 在 +0.50s 释放。
+        core = new BirthGroupFaultSelection("waves", "B", "B", LateSeconds);
+        FeedCleanFiller(30001u, 1000, 100, 1.0f);
+        FeedCleanFiller(30002u, 1100, 200, 2.0f);
+        FeedCleanFiller(30003u, 1200, 300, 3.0f);
+        FeedCleanFiller(30004u, 1300, 350, 3.5f);
+        int[] wave4 = Range(212, 259);
+        core.OnMemberPacket(MemberPacket(KeyLateFour, Slice(wave4, 0, 23)), 500, 5.0f);
+        core.OnMemberPacket(MemberPacket(KeyLateFour, Slice(wave4, 23, 23)), 500, 5.0f);
+        core.OnSeal(SealPacket(KeyLateFour, 48), 501, 5.0167f);
+        bool notReleasedAtSeal = FindRow("release-late", KeyLateFour) == null;
+        for (int i = 0; i < 40; i++) core.OnDrain(502 + i, 5.0334f + i * 0.0167f);
+        BirthGroupFaultRow beyond = FindRow("release-late", KeyLateFour);
+        Check("G13-seal-first-w4-not-released-at-seal", notReleasedAtSeal, "releasedAtSeal=" + (!notReleasedAtSeal));
+        Check("G14-seal-first-w4-released-after-due",
+            beyond != null && beyond.ReleaseFrame > 501 && beyond.HasDelay && beyond.DelayMs >= 500.0,
+            beyond == null ? "no-release" : "frame=" + beyond.ReleaseFrame + " delayMs=" + (beyond.HasDelay ? beyond.DelayMs.ToString("R", CultureInfo.InvariantCulture) : "?"));
+        Check("G15-seal-first-w4-applied", beyond != null && beyond.Delivered && beyond.Applied,
+            beyond == null ? "none" : "delivered=" + beyond.Delivered + " applied=" + beyond.Applied);
+        Check("G16-seal-first-no-unresolved", core.Unresolved == 0,
+            "unresolved=" + core.Unresolved.ToString(CultureInfo.InvariantCulture));
+    }
+
+
+    private static bool HasActionFor(string action, uint key)
+    {
+        return FindRow(action, key) != null;
+    }
+
+    private static void CaseGuardAtSeal()
+    {
+        // K2/M-D5 不可附着：封口到达时只有 1 个候选包（无 hold）⇒ confirm-guard + Guarded；
+        // 之后同 key 的 all-new 包不得建 state/confirm/rank。
+        core = new BirthGroupFaultSelection("waves", "B", "B", LateSeconds);
+        int[] wave0 = Range(19, 67);
+        core.OnMemberPacket(MemberPacket(KeyCleanWave0, Slice(wave0, 0, 23)), 100, 1.0f);
+        core.OnSeal(SealPacket(KeyCleanWave0, 49), 101, 1.0167f);
+        Check("K2b-seal-guard-row", HasActionFor("confirm-guard", KeyCleanWave0),
+            "rows=" + CountRows("confirm-guard").ToString(CultureInfo.InvariantCulture));
+        int confirmAfterGuard = core.ConfirmOrder;
+        core.OnMemberPacket(MemberPacket(KeyCleanWave0, Slice(wave0, 23, 23)), 102, 1.0334f);
+        core.OnMemberPacket(MemberPacket(KeyCleanWave0, Slice(wave0, 46, 3)), 102, 1.0334f);
+        core.OnDrain(102, 1.0334f);
+        Check("K2c-guard-blocks-later-confirm", core.ConfirmOrder == confirmAfterGuard,
+            "confirmOrder=" + core.ConfirmOrder.ToString(CultureInfo.InvariantCulture));
+        Check("K2d-guard-no-reorder-actions",
+            !HasAction("release-seal") && !HasAction("release-late") && !HasAction("confirm-hold"),
+            "seal=" + CountRows("release-seal") + " late=" + CountRows("release-late") + " hold=" + CountRows("confirm-hold"));
+    }
+
+    private static void CaseExtraMember()
+    {
+        // K3：confirmed 之后第 4 个 all-new 成员包只写 extra-member 证据，不 ++/不 confirm/不 rank。
+        core = new BirthGroupFaultSelection("waves", "B", "B", LateSeconds);
+        int[] wave0 = Range(19, 67);
+        FeedGroup(KeyCleanWave0, wave0, 100, 1.0f, 49, true);
+        int confirmBefore = core.ConfirmOrder;
+        string variantsBefore = core.VariantText();
+        core.OnMemberPacket(MemberPacket(KeyCleanWave0, Range(900, 922)), 103, 1.05f);
+        Check("K3b-extra-member-row", HasActionFor("extra-member", KeyCleanWave0),
+            "rows=" + CountRows("extra-member").ToString(CultureInfo.InvariantCulture));
+        Check("K3c-extra-member-no-rank",
+            core.ConfirmOrder == confirmBefore && core.VariantText() == variantsBefore,
+            "confirmOrder=" + core.ConfirmOrder + "/" + confirmBefore + " variants=" + core.VariantText());
+    }
+
+    private static void CaseFieldContract()
+    {
+        // K4/Impl-2：CSV 行字段逐项断言（analyzer 只认这些列语义）。
+        // 组合场景：五波（clean/drop/dup/reorder-late/reorder-beyond + seal）
+        // + seal 51 vs 48（seal-mismatch）+ confirm 后第 4 个 all-new 包（extra-member）
+        // + 封口先到仅 1 包（confirm-guard）后到 all-new 包（ignore-guarded）。
+        core = new BirthGroupFaultSelection("waves", "B", "B", LateSeconds);
+        RunFiveWaveSequence(true);
+        core.OnDrain(600, 6.0f);
+        core.OnMemberPacket(MemberPacket(KeyLateFour, Range(700, 722)), 601, 6.0167f); // extra-member
+        FeedGroup(50001u, Range(1200, 1247), 610, 6.1f, 51, true);                   // seal-mismatch
+        core.OnMemberPacket(MemberPacket(50002u, Range(1300, 1322)), 620, 6.2f);      // 1 包 + 封口
+        core.OnSeal(SealPacket(50002u, 48), 621, 6.2167f);                            // confirm-guard
+        core.OnMemberPacket(MemberPacket(50002u, Range(1323, 1345)), 622, 6.2334f);   // ignore-guarded
+        int badEvidence = 0;
+        int badFallback = 0;
+        int badReorder = 0;
+        int badGuard = 0;
+        int evidenceKinds = 0;
+        for (int i = 0; i < core.RowCount; i++)
+        {
+            BirthGroupFaultRow row = core.RowAt(i);
+            if (row == null) continue;
+            bool evidence = row.Action == "confirm-hold" || row.Action == "confirm-guard"
+                || row.Action == "seal-mismatch" || row.Action == "extra-member"
+                || row.Action == "ignore-guarded" || row.Action == "seal";
+            if (evidence) evidenceKinds++;
+            if (evidence && (row.Delivered || row.Applied || row.Variant != "clean")) badEvidence++;
+            if (row.Action == "release-not-candidate" && (!row.Delivered || row.Applied || row.Variant != "clean")) badFallback++;
+            if ((row.Action == "release-seal" || row.Action == "release-late")
+                && (!row.Delivered || !row.Applied || row.Variant == "clean")) badReorder++;
+            if ((row.Action == "confirm-guard" || row.Action == "ignore-guarded") && row.Applied) badGuard++;
+            if (row.Action == "confirm-seal-release" || row.Action == "confirm-late") badReorder++;
+        }
+        Check("K4a-evidence-row-fields", badEvidence == 0,
+            "bad=" + badEvidence.ToString(CultureInfo.InvariantCulture) + " evidenceRows=" + evidenceKinds.ToString(CultureInfo.InvariantCulture));
+        Check("K4e-all-evidence-kind-present",
+            HasAction("seal") && HasAction("seal-mismatch") && HasAction("extra-member")
+            && HasAction("confirm-guard") && HasAction("ignore-guarded"),
+            "seal=" + CountRows("seal") + " mismatch=" + CountRows("seal-mismatch") + " extra=" + CountRows("extra-member")
+            + " guard=" + CountRows("confirm-guard") + " ignored=" + CountRows("ignore-guarded"));
+        Check("K4b-fallback-row-fields", badFallback == 0, "bad=" + badFallback.ToString(CultureInfo.InvariantCulture));
+        Check("K4c-reorder-release-fields", badReorder == 0, "bad=" + badReorder.ToString(CultureInfo.InvariantCulture));
+        Check("K4d-guard-rows-not-acted", badGuard == 0, "bad=" + badGuard.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private static void CaseCloseBeforeDue()
+    {
+        // K5：w4 已确认+已封口，但 close 早于 0.50s due ⇒ 兜底释放（applied=0），
+        // confirm-late / release-late 都不得出现，也不得静默丢包。
+        core = new BirthGroupFaultSelection("waves", "B", "B", LateSeconds);
+        FeedCleanFiller(30001u, 1000, 100, 1.0f);
+        FeedCleanFiller(30002u, 1100, 200, 2.0f);
+        FeedCleanFiller(30003u, 1200, 300, 3.0f);
+        FeedCleanFiller(30004u, 1300, 350, 3.5f);
+        int[] wave4 = Range(212, 259);
+        core.OnMemberPacket(MemberPacket(KeyLateFour, Slice(wave4, 0, 23)), 500, 5.0f);
+        core.OnMemberPacket(MemberPacket(KeyLateFour, Slice(wave4, 23, 23)), 500, 5.0f);
+        core.OnMemberPacket(MemberPacket(KeyLateFour, Slice(wave4, 46, 2)), 500, 5.0f);
+        core.OnSeal(SealPacket(KeyLateFour, 48), 501, 5.0167f);
+        core.Close(502, 5.0334f);
+        Check("K5a-close-no-late-rows",
+            !HasAction("release-late") && !HasAction("confirm-late"),
+            "late=" + CountRows("release-late") + " confirmLate=" + CountRows("confirm-late"));
+        BirthGroupFaultRow fallback = FindRow("release-not-candidate", KeyLateFour);
+        Check("K5b-close-fallback-applied0",
+            fallback != null && fallback.Delivered && !fallback.Applied && fallback.Variant == "clean",
+            fallback == null ? "no-fallback" : "delivered=" + fallback.Delivered + " applied=" + fallback.Applied);
+        Check("K5c-close-delivers-held", CountDeliveries(KeyLateFour) >= 1,
+            "deliveries=" + CountDeliveries(KeyLateFour).ToString(CultureInfo.InvariantCulture));
     }
 
     public static int Main(string[] args)
@@ -412,6 +599,12 @@ internal static class BirthGroupFaultSelectionTests
             CaseG();
             CaseH();
             CaseI();
+            CaseH2();
+            CaseSealFirst();
+            CaseGuardAtSeal();
+            CaseExtraMember();
+            CaseFieldContract();
+            CaseCloseBeforeDue();
             CaseK();
         }
         catch (Exception error)
