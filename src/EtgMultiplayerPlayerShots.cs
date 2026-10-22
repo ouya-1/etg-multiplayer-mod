@@ -1098,7 +1098,8 @@ namespace EtgMultiplayer
                 SourceClockTraceRecord(1, shot.frame.owner, shot.frame.id, shot.frame.sourceMillis,
                     shot.frame.lastPacket, shot.clock.DisplayTime, mode, shot.frame.flags);
                 if (replicaJumpCap)
-                    SourceSampleClock.ClampCorrection(ref x, ref y,
+                    // #279：#246 回正限速改为表现钟实例内的 distance-ring 长帧拆分预算。
+                    shot.clock.ClampCorrection(ref x, ref y,
                         sprite.transform.position.x, sprite.transform.position.y,
                         shot.motion.RecentSpeed(), BraveTime.DeltaTime);
                 displayed = new Vector3(x, y, z);

@@ -1252,7 +1252,8 @@ namespace EtgMultiplayer
                         else if (replicaJumpCap && state.motion.Count >= 3)
                         {
                             float tx = target.x, ty = target.y;
-                            SourceSampleClock.ClampCorrection(ref tx, ref ty,
+                            // #279：#246 回正限速改为表现钟实例内的 distance-ring 长帧拆分预算。
+                            state.clock.ClampCorrection(ref tx, ref ty,
                                 projectile.transform.position.x, projectile.transform.position.y,
                                 state.motion.RecentSpeed(), nativeDelta);
                             target = new Vector2(tx, ty);

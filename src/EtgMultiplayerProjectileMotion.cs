@@ -311,6 +311,29 @@ namespace EtgMultiplayer
         private float targetX, targetY, targetDisplayTime;
         internal int interpFrames, extrapFrames, holdFrames, recoverFrames, relocateFrames, anomalyFrames;
 
+        // #279：distance-ring 长帧拆分预算（PLAN-279-A1 rev5 §2.1(c)；顺序冻结，勿调换采样/退出/缩放）。
+        // 12 个固定槽 + 静态 scratch 插入排序，无逐帧分配；连续长帧=帧率阶跃交 legacy，60 帧只是安全帽。
+        // #279b 统一口径（SPEC-UNIFIED-METRIC-279B §2）：环采样窗口 = PREREG 常态 4–30ms（dt 为本帧 game time）。
+        // 旧口径 dt<=0.04 把 31–40ms 灰区天然步长收进预算，N_max 被 v×dt 抬高后 cap=1.05×N_max 越过 P1 gate；
+        // 触发仍为 game dt>0.04 且上一帧非长帧，与判定侧 L 的 game dt 同源。
+        internal const float SplitCapK = 1.45f;
+        internal const float SplitPeakFactor = 1.05f;
+        internal const float SplitFloor = 0.02f;
+        internal const float SplitTriggerDelta = 0.04f;
+        internal const float SplitNormalMinDelta = 0.004f;   // #279b 常态环采样下界（PREREG 常态 4–30ms）
+        internal const float SplitNormalMaxDelta = 0.030f;   // #279b 常态环采样上界（31–40ms 灰区不入预算）
+        internal const float SplitMinSpeed = 0.05f;
+        internal const float WinsorFactor = 4f;
+        internal const int SplitMaxFrames = 60;
+        private float normalStep0, normalStep1, normalStep2, normalStep3, normalStep4, normalStep5;
+        private float normalStep6, normalStep7, normalStep8, normalStep9, normalStep10, normalStep11;
+        private int sampleCount, sampleIndex;
+        private bool splitActive;
+        private int splitFrames;
+        private float splitLimit;
+        private float lastDt;
+        private static readonly float[] MedianScratch = new float[12];
+
         internal bool Seeded { get { return seeded; } }
         internal float DisplayTime { get { return displayTime; } }
 
@@ -318,6 +341,7 @@ namespace EtgMultiplayer
         {
             displayTime = 0f; seeded = false; targetSeen = false;
             interpFrames = extrapFrames = holdFrames = recoverFrames = relocateFrames = anomalyFrames = 0;
+            sampleCount = 0; sampleIndex = 0; splitActive = false; splitFrames = 0; splitLimit = 0f; lastDt = 0f;
         }
 
         internal void Seed(float value)
@@ -402,17 +426,110 @@ namespace EtgMultiplayer
 
         // 回正：单帧显示位移上限 = max(recentSpeed×dt×2, 0.02px)（复用 replicaJumpCap 口径），
         // 超限按上限移动、余量后续帧追，不一次补完。
-        internal static void ClampCorrection(ref float x, ref float y, float hereX, float hereY,
+        // #279：distance-ring 长帧拆分预算（PLAN-279-A1 rev5 §2.1(c) 冻结顺序）；#279b 统一采样口径。
+        // 常态帧逐位保持旧上限；GC 长帧当帧 target 一次前进 ~0.14 时，用 12 样本距离环的
+        // N_med/N_max 给出 max(1.45×N_med, 1.05×N_max, 0.02) 的拆分预算，余量后续帧以同一限制追平。
+        // 连续长帧（帧率阶跃）清拆分交 legacy；60 帧安全帽。采样必须在夹前退出之前，否则环永远建不起来。
+        internal void ClampCorrection(ref float x, ref float y, float hereX, float hereY,
             float recentSpeed, float dt)
         {
-            float limit = recentSpeed * dt * 2f;
-            if (!(limit > 0.02f)) limit = 0.02f;
             float dx = x - hereX, dy = y - hereY;
             float distance = (float)System.Math.Sqrt((double)(dx * dx + dy * dy));
-            if (!(distance > limit) || !(limit > 0f)) return;
+            float legacyLimit = recentSpeed * dt * 2f;
+            if (!(legacyLimit > SplitFloor)) legacyLimit = SplitFloor;
+            bool longFrame = dt > SplitTriggerDelta && lastDt <= SplitTriggerDelta;
+            lastDt = dt;
+            if (dt > SplitTriggerDelta && !longFrame) { splitActive = false; splitFrames = 0; }
+            bool wasSplit = splitActive;
+            if (longFrame && sampleCount >= 4 && recentSpeed > SplitMinSpeed)
+            {
+                splitLimit = SplitCapK * NormalStepMedian();
+                float peak = SplitPeakFactor * NormalStepMax();
+                if (peak > splitLimit) splitLimit = peak;
+                if (splitLimit < SplitFloor) splitLimit = SplitFloor;
+                splitActive = true;
+                splitFrames = 0;
+            }
+            float limit = legacyLimit;
+            if (splitActive && splitLimit < limit) limit = splitLimit;
+            if (!splitActive && !wasSplit && dt >= SplitNormalMinDelta && dt <= SplitNormalMaxDelta
+                && recentSpeed > SplitMinSpeed && distance > 0.0001f && distance <= legacyLimit)
+            {
+                float nm = NormalStepMedian();
+                if (!(sampleCount >= 4 && distance > WinsorFactor * nm)) PushNormalStep(distance);
+            }
+            if (!(distance > limit) || !(limit > 0f))
+            {
+                splitActive = false; splitFrames = 0;
+                return;
+            }
             float scale = limit / distance;
             x = hereX + dx * scale;
             y = hereY + dy * scale;
+            if (splitActive && ++splitFrames > SplitMaxFrames) { splitActive = false; splitFrames = 0; }
+        }
+
+        private float NormalStepAt(int index)
+        {
+            switch (index)
+            {
+                case 0: return normalStep0; case 1: return normalStep1; case 2: return normalStep2;
+                case 3: return normalStep3; case 4: return normalStep4; case 5: return normalStep5;
+                case 6: return normalStep6; case 7: return normalStep7; case 8: return normalStep8;
+                case 9: return normalStep9; case 10: return normalStep10; default: return normalStep11;
+            }
+        }
+
+        private void SetNormalStep(int index, float value)
+        {
+            switch (index)
+            {
+                case 0: normalStep0 = value; break; case 1: normalStep1 = value; break;
+                case 2: normalStep2 = value; break; case 3: normalStep3 = value; break;
+                case 4: normalStep4 = value; break; case 5: normalStep5 = value; break;
+                case 6: normalStep6 = value; break; case 7: normalStep7 = value; break;
+                case 8: normalStep8 = value; break; case 9: normalStep9 = value; break;
+                case 10: normalStep10 = value; break; default: normalStep11 = value; break;
+            }
+        }
+
+        private void PushNormalStep(float value)
+        {
+            SetNormalStep(sampleIndex, value);
+            sampleIndex++;
+            if (sampleIndex >= 12) sampleIndex = 0;
+            if (sampleCount < 12) sampleCount++;
+        }
+
+        // 中位/最大值：仅 sampleCount 个槽有效；静态 scratch 插入排序，一次性类型初始化、无逐帧分配。
+        private float NormalStepMedian()
+        {
+            int n = sampleCount;
+            if (n <= 0) return 0f;
+            for (int i = 0; i < n; i++) MedianScratch[i] = NormalStepAt(i);
+            for (int i = 1; i < n; i++)
+            {
+                float value = MedianScratch[i];
+                int j = i - 1;
+                while (j >= 0 && MedianScratch[j] > value) { MedianScratch[j + 1] = MedianScratch[j]; j--; }
+                MedianScratch[j + 1] = value;
+            }
+            return MedianScratch[n / 2];
+        }
+
+        private float NormalStepMax()
+        {
+            int n = sampleCount;
+            if (n <= 0) return 0f;
+            for (int i = 0; i < n; i++) MedianScratch[i] = NormalStepAt(i);
+            for (int i = 1; i < n; i++)
+            {
+                float value = MedianScratch[i];
+                int j = i - 1;
+                while (j >= 0 && MedianScratch[j] > value) { MedianScratch[j + 1] = MedianScratch[j]; j--; }
+                MedianScratch[j + 1] = value;
+            }
+            return MedianScratch[n - 1];
         }
     }
 }

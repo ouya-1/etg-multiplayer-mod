@@ -521,6 +521,374 @@ namespace EtgMultiplayer
                     + " nativePhysics=false nativeRendering=false");
                 if (allocated != null) Require(bytes < 1024, "The steady-state sync loop allocated per-frame collections: " + bytes);
             });
+            // #279：distance-ring 长帧拆分预算（PLAN-279-A1 rev5 §4 O1–O8；行为断言，不读 private splitActive）。
+            // 夹具事实：Step(now,dt) 先 BraveTime.DeltaTime=dt*timeScale 再 TickProjectileSync(dt)，mover 按 Velocity*BraveTime 积分
+            // => 单帧位移 = 裁剪后的 |target-pos|。ProjectileMotionHistory.Capacity=8，样本必须随测试时钟流式喂入
+            // （50ms 间隔、newest>=now），否则 displayTime 会走出历史覆盖进 HOLD/EXTRAP（momus 复核）。
+            // clock 首包 seed=Time.unscaledTime-Delay=9.925；正常帧 target 前进 n=1.4/60。
+            // 长帧（B4）：now 与 dt 同时 +0.1 => displayTime 前进 0.1 => target 前移 0.14。
+            // HEAD（legacy）：long limit=2*recentSpeed*dt=0.28 不咬合，step=0.14；候选 cap=max(1.45*n,1.05*n,0.02)=0.033833。
+            Case("long-frame-split-budget", delegate {
+                const float normalStep = 1.4f / 60f;
+                const float cap = 1.45f * normalStep;
+                EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+                NetworkProjectile s = p.Replica(1);
+                uint seqNo = 0;
+                int sampleIndex = 0;
+                System.Action<float> feed = delegate(float until)
+                {
+                    while (10f + 0.05f * sampleIndex <= until)
+                    {
+                        float t = 10f + 0.05f * sampleIndex;
+                        sampleIndex++;
+                        p.Receive(1, ++seqNo, 1.4f * (t - 10f), 0f, 0f, 0f, t, t);
+                    }
+                };
+                feed(10.5f);
+                // O4：预热 60 帧（末 12 帧稳态；前段 displayTime<最老样本时允许 HOLD，不作断言）。
+                float[] steady = new float[12];
+                float now = 0f;
+                for (int i = 0; i < 60; i++)
+                {
+                    now = 10.1f + i / 60f;
+                    feed(now);
+                    float beforeWarm = s.projectile.transform.position.x;
+                    p.Step(now, 1f / 60f);
+                    if (i >= 48) steady[i - 48] = s.projectile.transform.position.x - beforeWarm;
+                }
+                for (int i = 0; i < 12; i++)
+                    Require(Math.Abs(steady[i] - normalStep) <= 5e-6f,
+                        "O4 steady-state frame step differs from 1.4/60: " + steady[i]);
+
+                // O1/O2：长帧当帧（now 与 dt 都 +0.1）。
+                float nowAfterWarm = 10.1f + 59f / 60f;
+                feed(nowAfterWarm + 0.1f);
+                float previous = s.projectile.transform.position.x;
+                p.Step(nowAfterWarm + 0.1f, 0.1f);
+                float longFrameStep = s.projectile.transform.position.x - previous;
+                Console.WriteLine("INFO O1/O2 longFrameStep=" + longFrameStep.ToString("F6") + " cap=" + cap.ToString("F6"));
+                Require(longFrameStep <= 0.035f + 1e-4f,
+                    "O1 long-frame step exceeded 1.5x peak-normal: " + longFrameStep);
+                Require(Math.Abs(longFrameStep - cap) <= 5e-4f,
+                    "O2 split budget mismatch (expected 1.45*n=" + cap.ToString("F6") + "): " + longFrameStep);
+
+                // O3：追平有界（≤60 帧、每帧≤cap、单调、|pos-target|≤2e-3）。
+                now = nowAfterWarm + 0.1f;
+                int caught = 0;
+                float maxCatchStep = 0f;
+                float previousX = s.projectile.transform.position.x;
+                for (int k = 1; k <= 60; k++)
+                {
+                    now += 1f / 60f;
+                    feed(now);
+                    p.Step(now, 1f / 60f);
+                    float x = s.projectile.transform.position.x;
+                    float step = x - previousX;
+                    previousX = x;
+                    if (step > maxCatchStep) maxCatchStep = step;
+                    Require(step <= cap + 5e-4f, "O3 catch-up frame exceeded cap: " + step);
+                    Require(step >= -1e-6f, "O3 position moved backwards during catch-up: " + step);
+                    float targetX = 1.4f * (s.clock.DisplayTime - 10f);
+                    if (Math.Abs(x - targetX) <= 2e-3f) { caught = k; break; }
+                }
+                Console.WriteLine("INFO O3 catchUpFrames=" + caught + " maxStep=" + maxCatchStep.ToString("F6"));
+                Require(caught >= 1, "O3 did not converge within 60 frames.");
+
+                // O4b：追平循环最后一帧（distance≤limit 的 exit 帧）会把 target 一次对齐，step 略大于自然步；
+                // 先走 2 帧 settle（继续喂包、不断言），再从下一帧起断言连续 10 帧 step==1.4/60。
+                for (int k = 0; k < 2; k++)
+                {
+                    now += 1f / 60f;
+                    feed(now);
+                    p.Step(now, 1f / 60f);
+                }
+                for (int k = 0; k < 10; k++)
+                {
+                    now += 1f / 60f;
+                    feed(now);
+                    float before = s.projectile.transform.position.x;
+                    p.Step(now, 1f / 60f);
+                    Require(Math.Abs((s.projectile.transform.position.x - before) - normalStep) <= 5e-6f,
+                        "O4 post-catch normal frame step differs from 1.4/60.");
+                }
+
+                // O5：冷 clock（sampleCount=0）首帧长帧 => legacy clamp 0.28，而非 split cap。
+                // Receive 会用首包 seed clock；Reset() 强制 unseeded，使 displayTime=goal 落在历史内（11.975 -> target≈2.765）。
+                EtgMultiplayerPlugin p2 = new EtgMultiplayerPlugin();
+                NetworkProjectile s2 = p2.Replica(1);
+                uint seq2 = 0;
+                int idx2 = 0;
+                System.Action<float> feed2 = delegate(float until)
+                {
+                    while (10f + 0.05f * idx2 <= until)
+                    {
+                        float t = 10f + 0.05f * idx2;
+                        idx2++;
+                        p2.Receive(1, ++seq2, 1.4f * (t - 10f), 0f, 0f, 0f, t, t);
+                    }
+                };
+                feed2(12.05f);
+                s2.clock.Reset();
+                float beforeCold = s2.projectile.transform.position.x;
+                p2.Step(12.05f, 0.1f);
+                float coldStep = s2.projectile.transform.position.x - beforeCold;
+                Console.WriteLine("INFO O5 coldClockStep=" + coldStep.ToString("F6"));
+                Require(!float.IsNaN(coldStep) && !float.IsInfinity(coldStep), "O5 cold-clock step is not finite.");
+                Require(Math.Abs(coldStep - 0.28f) <= 1e-3f,
+                    "O5 sample-starved clock did not use legacy clamp 0.28: " + coldStep);
+
+                // O6：Reset() 清拆分状态 => 立刻长帧走 legacy（不做 split cap）；再流动预热 30 帧后可重新触发拆分。
+                s.clock.Reset();
+                now += 1f / 60f;
+                feed(now);
+                float beforeResetFrame = s.projectile.transform.position.x;
+                p.Step(now, 0.1f);
+                float resetStep = s.projectile.transform.position.x - beforeResetFrame;
+                Console.WriteLine("INFO O6 resetLongFrameStep=" + resetStep.ToString("F6"));
+                Require(Math.Abs(resetStep - cap) > 1e-3f, "O6 Reset did not clear the split state.");
+                Require(!float.IsNaN(resetStep) && !float.IsInfinity(resetStep) && resetStep <= 0.28f + 1e-3f,
+                    "O6 reset long-frame step is not legacy behavior: " + resetStep);
+                for (int k = 0; k < 30; k++)
+                {
+                    now += 1f / 60f;
+                    feed(now);
+                    p.Step(now, 1f / 60f);
+                }
+                now += 0.1f;
+                feed(now);
+                float beforeRebuilt = s.projectile.transform.position.x;
+                p.Step(now, 0.1f);
+                float rebuiltStep = s.projectile.transform.position.x - beforeRebuilt;
+                Console.WriteLine("INFO O6 rebuiltSplitStep=" + rebuiltStep.ToString("F6"));
+                Require(Math.Abs(rebuiltStep - cap) <= 5e-4f,
+                    "O6 split state was not rebuilt after re-sampling: " + rebuiltStep);
+                for (int k = 0; k < 60; k++)
+                {
+                    now += 1f / 60f;
+                    feed(now);
+                    p.Step(now, 1f / 60f);
+                    float targetX = 1.4f * (s.clock.DisplayTime - 10f);
+                    if (Math.Abs(s.projectile.transform.position.x - targetX) <= 2e-3f) break;
+                }
+
+                // O7：零速/静止 replica（pos=target=5）长帧后不瞬移。
+                EtgMultiplayerPlugin p3 = new EtgMultiplayerPlugin();
+                NetworkProjectile s3 = p3.Replica(1, 5f, 0f);
+                uint seq3 = 0;
+                int idx3 = 0;
+                System.Action<float> feed3 = delegate(float until)
+                {
+                    while (10f + 0.05f * idx3 <= until)
+                    {
+                        float t = 10f + 0.05f * idx3;
+                        idx3++;
+                        p3.Receive(1, ++seq3, 5f, 0f, 0f, 0f, t, t);
+                    }
+                };
+                feed3(10.5f);
+                for (int k = 0; k < 30; k++)
+                {
+                    float t3 = 10f + (k + 1) / 60f;
+                    feed3(t3);
+                    p3.Step(t3, 1f / 60f);
+                }
+                float now3 = 10f + 30f / 60f;
+                feed3(now3 + 0.1f);
+                float beforeStatic = s3.projectile.transform.position.x;
+                p3.Step(now3 + 0.1f, 0.1f);
+                float staticStep = s3.projectile.transform.position.x - beforeStatic;
+                Console.WriteLine("INFO O7 staticLongFrameStep=" + staticStep.ToString("F6"));
+                Require(Math.Abs(staticStep) <= 1e-3f, "O7 static replica moved on a long frame: " + staticStep);
+
+                // O8：连续长帧=帧率阶跃不拆。第 1 帧 split cap；第 2 帧 frameRateStep 清拆分 => legacy 0.106167（>cap、≤0.14）。
+                now += 0.05f;
+                feed(now);
+                float beforeStep1 = s.projectile.transform.position.x;
+                p.Step(now, 0.05f);
+                float frameRateFirst = s.projectile.transform.position.x - beforeStep1;
+                Require(Math.Abs(frameRateFirst - cap) <= 5e-4f,
+                    "O8 first short long-frame did not use split cap: " + frameRateFirst);
+                now += 0.05f;
+                feed(now);
+                float beforeStep2 = s.projectile.transform.position.x;
+                p.Step(now, 0.05f);
+                float frameRateSecond = s.projectile.transform.position.x - beforeStep2;
+                Console.WriteLine("INFO O8 secondLongFrameStep=" + frameRateSecond.ToString("F6"));
+                Require(frameRateSecond > cap + 1e-3f && frameRateSecond <= 0.14f + 1e-3f,
+                    "O8 frame-rate-step frame was clamped by the old split budget: " + frameRateSecond);
+                Require(Math.Abs(frameRateSecond - 0.106167f) <= 2e-3f,
+                    "O8 frame-rate-step legacy value mismatch: " + frameRateSecond);
+                for (int k = 0; k < 30; k++)
+                {
+                    now += 1f / 60f;
+                    feed(now);
+                    p.Step(now, 1f / 60f);
+                }
+                now += 0.1f;
+                feed(now);
+                float beforeEpisode = s.projectile.transform.position.x;
+                p.Step(now, 0.1f);
+                float episodeStep = s.projectile.transform.position.x - beforeEpisode;
+                Console.WriteLine("INFO O8 postEpisodeLongFrameStep=" + episodeStep.ToString("F6"));
+                Require(Math.Abs(episodeStep - cap) <= 5e-4f,
+                    "O8 split budget was not rebuilt after the frame-rate-step episode: " + episodeStep);
+            });
+
+            // #279b O9：31-40ms 灰区样本不得进入预算（红/绿判别；momus OFFLINE-TEST-DRAFT-279B）。
+            // 预热 60 帧常态步长 1.4/60 填满 12 槽；灰帧 dt=0.033s（0.030<dt<=0.04）天然步长=1.4*0.033=0.0462，
+            // legacyLimit=2*1.4*0.033=0.0924 不咬合；旧采样(dt<=0.04)把它当 N_max => cap_old=1.05*0.0462=0.04851
+            // > gate=1.5*normalStep=0.035；新采样(SplitNormalMin..Max=0.004..0.030)排除它 =>
+            // 长帧 cap 仍=1.45*normalStep=0.0338333。
+            Case("long-frame-gray-zone-not-in-budget", delegate {
+                const float normalStep = 1.4f / 60f;
+                const float grayDt = 0.033f;
+                const float cap = 1.45f * normalStep;
+                const float gate = 1.5f * normalStep;
+                EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+                NetworkProjectile s = p.Replica(1);
+                uint seqNo = 0;
+                int sampleIndex = 0;
+                System.Action<float> feed = delegate(float until)
+                {
+                    while (10f + 0.05f * sampleIndex <= until)
+                    {
+                        float t = 10f + 0.05f * sampleIndex;
+                        sampleIndex++;
+                        p.Receive(1, ++seqNo, 1.4f * (t - 10f), 0f, 0f, 0f, t, t);
+                    }
+                };
+                feed(10.5f);
+                float now = 0f;
+                for (int i = 0; i < 60; i++)
+                {
+                    now = 10.1f + i / 60f;
+                    feed(now);
+                    p.Step(now, 1f / 60f);
+                }
+                // 灰区帧：game dt=0.033（<0.04 不触发；>0.030 不入环）。
+                now += grayDt;
+                feed(now);
+                float beforeGray = s.projectile.transform.position.x;
+                p.Step(now, grayDt);
+                float grayStep = s.projectile.transform.position.x - beforeGray;
+                Console.WriteLine("INFO O9 grayRingStep=" + grayStep.ToString("F6")
+                    + " capFix=" + cap.ToString("F6")
+                    + " capOldIfSampled=" + (1.05f * 1.4f * grayDt).ToString("F6")
+                    + " gate=" + gate.ToString("F6"));
+                Require(Math.Abs(grayStep - 1.4f * grayDt) <= 1e-3f,
+                    "O9 gray-zone frame was clamped although dt<0.04: " + grayStep);
+                // 真长帧：cap 必须仍是 1.45*normalStep（灰区样本未进环），且 <= gate。
+                now += 0.1f;
+                feed(now);
+                float beforeLong = s.projectile.transform.position.x;
+                p.Step(now, 0.1f);
+                float longStep = s.projectile.transform.position.x - beforeLong;
+                Console.WriteLine("INFO O9 longFrameStep=" + longStep.ToString("F6"));
+                Require(Math.Abs(longStep - cap) <= 5e-4f,
+                    "O9 gray-zone sample leaked into split budget (cap differs from 1.45*normalStep): " + longStep);
+                Require(longStep <= gate + 1e-4f, "O9 long-frame step above PREREG P1 gate.");
+            });
+
+            // #279b O10：产品采样窗口上界外（dt=0.031）的灰样本也不入环。
+            // 1.4*0.031=0.0434；旧若收 => cap_old=1.05*0.0434=0.04557；修复 => cap=0.0338333。
+            Case("long-frame-gray-upper-bound-not-in-budget", delegate {
+                const float normalStep = 1.4f / 60f;
+                const float grayDt = 0.031f;
+                const float cap = 1.45f * normalStep;
+                EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+                NetworkProjectile s = p.Replica(1);
+                uint seqNo = 0;
+                int sampleIndex = 0;
+                System.Action<float> feed = delegate(float until)
+                {
+                    while (10f + 0.05f * sampleIndex <= until)
+                    {
+                        float t = 10f + 0.05f * sampleIndex;
+                        sampleIndex++;
+                        p.Receive(1, ++seqNo, 1.4f * (t - 10f), 0f, 0f, 0f, t, t);
+                    }
+                };
+                feed(10.5f);
+                float now = 0f;
+                for (int i = 0; i < 60; i++)
+                {
+                    now = 10.1f + i / 60f;
+                    feed(now);
+                    p.Step(now, 1f / 60f);
+                }
+                now += grayDt;
+                feed(now);
+                p.Step(now, grayDt);
+                now += 0.1f;
+                feed(now);
+                float beforeLong = s.projectile.transform.position.x;
+                p.Step(now, 0.1f);
+                float longStep = s.projectile.transform.position.x - beforeLong;
+                Console.WriteLine("INFO O10 upperBoundLongFrameStep=" + longStep.ToString("F6")
+                    + " capFix=" + cap.ToString("F6")
+                    + " capOldIfSampled=" + (1.05f * 1.4f * grayDt).ToString("F6"));
+                Require(Math.Abs(longStep - cap) <= 5e-4f,
+                    "O10 dt=0.031 gray sample leaked into split budget: " + longStep);
+            });
+
+            // #279b O11（下界 4ms，行为可观测版）：dt<0.004 的亚毫帧不得进入 4-30ms 常态环。
+            // 数学（产品 NormalStepMedian 取上中位数 scratch[n/2]，n=12 => index 6 = 第 7 小）：
+            //   预热 60 帧后环满 12 个 0.0233333；随后连续 8 帧 dt=0.003（step=1.4*0.003=0.0042）。
+            //   旧无下界规则收 8 个小样本 => 环=8*0.0042+4*0.0233333，index6=0.0042，
+            //     cap_old=max(1.45*0.0042, 1.05*0.0233333, 0.02)=max(0.00609,0.0245,0.02)=0.0245；
+            //   修复排除小样本 => 环=12*0.0233333，cap_fix=1.45*0.0233333=0.0338333。
+            // 为什么不是 6 帧：6 小+6 大时 index6=0.0233333（上中位数），cap 与修复值相同、不可判；
+            //   必须 >=7 个小样本才移动产品中位数，取 8 帧留边界余量。
+            Case("long-frame-sub-4ms-not-in-ring", delegate {
+                const float normalStep = 1.4f / 60f;
+                const float cap = 1.45f * normalStep;
+                const float tinyDt = 0.003f;
+                EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+                NetworkProjectile s = p.Replica(1);
+                uint seqNo = 0;
+                int sampleIndex = 0;
+                System.Action<float> feed = delegate(float until)
+                {
+                    while (10f + 0.05f * sampleIndex <= until)
+                    {
+                        float t = 10f + 0.05f * sampleIndex;
+                        sampleIndex++;
+                        p.Receive(1, ++seqNo, 1.4f * (t - 10f), 0f, 0f, 0f, t, t);
+                    }
+                };
+                feed(10.5f);
+                float now = 0f;
+                for (int i = 0; i < 60; i++)
+                {
+                    now = 10.1f + i / 60f;
+                    feed(now);
+                    p.Step(now, 1f / 60f);
+                }
+                for (int i = 0; i < 8; i++)
+                {
+                    now += tinyDt;
+                    feed(now);
+                    p.Step(now, tinyDt);
+                }
+                now += 0.1f;
+                feed(now);
+                float beforeLong = s.projectile.transform.position.x;
+                p.Step(now, 0.1f);
+                float longStep = s.projectile.transform.position.x - beforeLong;
+                float tinyStep = 1.4f * tinyDt;
+                float capOld = 1.45f * tinyStep;
+                float peakOld = 1.05f * normalStep;
+                if (peakOld > capOld) capOld = peakOld;
+                if (capOld < 0.02f) capOld = 0.02f;
+                Console.WriteLine("INFO O11 longFrameStep=" + longStep.ToString("F6")
+                    + " capFix=" + cap.ToString("F6")
+                    + " capOldNoLowerBound=" + capOld.ToString("F6")
+                    + " tinyStep=" + tinyStep.ToString("F6"));
+                Require(Math.Abs(longStep - cap) <= 5e-4f,
+                    "O11 sub-4ms samples polluted the normal-step ring: " + longStep);
+                Require(capOld <= cap - 5e-3f,
+                    "O11 construction cannot distinguish old-no-lower-bound cap from fixed cap.");
+            });
             if (listCases) return 0;
             if (checks == 0) { Console.WriteLine("Unknown case: " + selectedCase); return 2; }
             Console.WriteLine("PROJECTILE_MOTION checks=" + checks + " failures=" + failures + " unity=0 case=" + selectedCase);
