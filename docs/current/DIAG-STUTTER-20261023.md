@@ -139,6 +139,7 @@
 | diag5 | f2091 | 80.8 | 32.765 | 窗内（27.70–38.35） | 71→72 | 是 | −50.9MB |
 | diag6 | f2117 | 68.2 | 32.587 | 窗内（25.30–35.92） | 70→71 | 是 | −50.9MB |
 | diag7 | f2168 | 92.39 | 34.503 | 窗内（27.24–37.84） | 71→72 | 是 | −50.7MB |
+| diag8 | f2196 | 88.84 | 34.380 | 窗内（27.11–37.75） | 71→72 | 是 | −50.9MB |
 
 窗前同型（同样 GC 同帧）：
 
@@ -147,7 +148,7 @@
 | diag5 | f1617 | 72.1 | 24.776 | 70→71 | 是 | −54.9MB |
 | diag6 | f1541 | 85.0 | 22.875 | 69→70 | 是 | −55.5MB |
 
-- 观察：**diag2–diag7 的窗内长帧（68.2–92.39ms）全部与全代 GC 同帧**（`gc0/1/2` 同步 +1、heap −50…−55MB；diag7 记 **6/6**）；**diag1 的 76.93ms 是例外**（GC 计数不变、heap **+26.8MB**）。
+- 观察：**diag2–diag8 的窗内长帧（68.2–92.39ms）全部与全代 GC 同帧**（`gc0/1/2` 同步 +1、heap −50…−55MB；diag7/diag8 累计 **7/7**）；**diag1 的 76.93ms 是例外**（GC 计数不变、heap **+26.8MB**）。
 - 该列只写**事实**：与全代 GC 同帧 ⇒ **不据此归因 GC**（无逐次分配树、符号受限），是否为 GC 诱发仍 UNCOVERED。
 - 数据来源：各 run `B/frame-times.tsv` 逐帧复算（`deltaMs`、`gc0/1/2`、`heapBytes`），非广播口径；diag1 的 76.93ms 与 `RUN-RECEIPT-diag1.md §4`「frame 1862 @00:08:05.038」同源。
 - Sleepy 四态并列：diag2 **watcher 早退**（run 目录未建）⇒ `UNCOVERED(SLEEPY-NO-TRIGGER)`；diag3 **watcher 列序 bug（entries=0）** ⇒ `UNCOVERED(watcher-bug)`；diag4 **长采命中但符号 UNMAPPED** ⇒ `BLOCKED(UNMAPPED)`；diag7 **marker 触发成功但读日志滞后 ~10.7s ⇒ 长采 0 帧覆盖** ⇒ `UNCOVERED(long-sample-does-not-cover)`。
@@ -180,7 +181,15 @@
 - Sleepy：**marker 触发成功**（`triggerLine 179`、`markerSeconds 27.24154`），但**读日志滞后 ~10.7s**（FileShare 冲突）⇒ 长采仅覆盖 37.93–52.93s / 2.5s / 1,227 样本、**0 帧覆盖目标窗** ⇒ **`UNCOVERED(long-sample-does-not-cover)`**。
 - 函数级 ranges：`2CC4DEA8…`；mono verified **11.46%**；模块 mono **58.0%** / ntdll **27.7%（ENV）** / UNMAPPED **9.3%** / UnityPlayer **5.0%**。
 
-## 5. kit 与工具引用
+### 4.14 diag8（run `20261023-012832-diag8`；watcher v3.1 `FileShare.ReadWrite`，**外部监测覆盖首次成立**）
+
+- 身份：`status=PASS`、`launched=2`、62.1s、`cameraView=room`。
+- 距离窗（B）：**27.1054–37.7466s**、`N=3.0`、`minDistance=1.7241m`、rows 56,838、sampleCount 632、`drops=0`。
+- 帧统计（B，独立复算）：**全行 2,396** → p50 9.45 / p95 17.77 / p99 33.35 / max 2310.53、>50ms **18**、>100ms **10**；**剔除 loading（2,367 行）** → >50ms **11**、>100ms **6**。
+- 窗内长帧：**`f2196 = 88.84ms @34.380s`**，同帧 `gc 71→72`、heap 347.3 → 296.4MB（−50.9MB）⇒ **与全代 GC 同帧**（跨 run 累计 **7/7**）。
+- **覆盖（首次成立）**：v3.1 marker 读到 **26.67s**；长采 **13.188s / 6,614 samples**、**覆盖目标帧 f2196** ⇒ 记 `OBSERVED(coverage)`，不再是 `UNCOVERED(long-sample-does-not-cover)`。
+- 符号：函数级 `mono verified **16.77%**`；模块 **ntdll 46.9%**（**ENV wait**，非产品内耗时；与 diag1 的 amdenc64+ntdll 52.08% 同类提示）。
+- 口径：全部数据 **diagnostic / instrumented**，不作产品通过或性能验收。
 
 ## 5. kit 与工具引用
 
@@ -193,6 +202,14 @@
 | diag1 计划审（momus PASS_WITH_NOTES） | `build/lane-stutter/momus-plan-review.md` | 8,149B / `dcde54bc…757fe` |
 
 工具状态（`TOOLS-INSTALL-20261022.json`，2026-10-23 00:00 记）：**WPA/WPT = BLOCKED**（`wpa.exe` 不存在、winget 挂起已终止；WPR `0xc5585011` + 非管理员 + 缺 WPA/Exporter）；**Simple Mono Profiler = BLOCKED**（本机无副本、GitHub 域名解析非公网 IP、无离线包）；**Frida = PARTIAL**（`frida 17.24.3` / `frida-tools 14.11.0` 已装于 `C:\Users\17559\AppData\Roaming\Python\Python313\site-packages`；Mono GC root/alloc 回调缺失且未做正控 ⇒ **BLOCKED(no-positive-control)**，不写读数）。
+
+### 5.1 外部监测硬令（Lead 2026-10-23 01:3x 起立即生效，适用所有 lane 的 native run）
+
+1. **PREREG 必须写外部监测方案**：至少 Very Sleepy attach；有提权则 WPR；若已装 Mono Profiler 则一并挂上。
+2. **采样须在目标帧前起采**（先起采、后等目标帧），禁止事后补采。
+3. **收据必须记**：`Duration`、样本数、起止秒、**覆盖帧数**，以及 `externalMonitoring` 段（工具/版本/参数/attach 时刻）。
+4. **覆盖不成立** ⇒ 记 **`UNCOVERED(no-coverage)`**（diag7 记的 `long-sample-does-not-cover` 属同类；本文件保留原文，后续新 run 统一用 `no-coverage`）。
+5. 全部外部监测数据一律标 **diagnostic / instrumented**，**不写产品通过**、不作性能验收。
 
 ## 6. 清理账
 
