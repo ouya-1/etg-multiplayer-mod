@@ -18,7 +18,7 @@ namespace UnityEngine
 {
     public struct Vector3 { public static Vector3 zero { get { return new Vector3(); } } }
     public static class Time { public static float unscaledTime, realtimeSinceStartup, timeScale = 1f; public static int frameCount; }
-    public static class Mathf { public static float Max(float a, float b) { return Math.Max(a, b); } }
+    public static class Mathf { public static float Max(float a, float b) { return Math.Max(a, b); } public static int RoundToInt(float value) { return (int)Math.Round((double)value); } }
 }
 namespace UnityEngine.SceneManagement
 {
@@ -109,6 +109,11 @@ namespace EtgMultiplayer
         private const string RecoveryInput = "etgm-reconnect", DungeonLayoutKey = "DL:1";
         private static EtgMultiplayerPlugin Instance;
         private bool IsClient = true, sessionStarted = true, hosting, followingHostLoad, nextFloorRestartsRun;
+        // #237/#282：抽取的 NativePlayerInputReady 读这些产品状态；夹具只声明字段，判定仍由产品方法做。
+        private int localBossBoardingKey;
+        private bool localDowned, settlementPending, settlementFinalized;
+        // #237：抽取的 FLOOR-TIMING 方法读这两个就绪/恢复开关；夹具默认「没有屏障」。
+        private bool recoveryRuntimeEnabled = true, checkpointLoadBypass;
         private uint sessionEpoch = 42;
         private int myFloor, hostFloorCounter, hostSeed = 123, sessionSeedCache, lastFollowedFloor;
         private byte mySlot = 1;

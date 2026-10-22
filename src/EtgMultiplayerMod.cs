@@ -7755,6 +7755,28 @@ namespace EtgMultiplayer
                 + ":ps" + pendingEnemySpawns.Count + ":rp" + remoteProjectiles.Count
                 + ":pk" + netPickupsById.Count + ":ts" + teammateShots.Count
                 + ":ms" + missingEnemyIds.Count);
+            // #282: 客机 DOWN 期间 0x30 记录只进 pending 却不再 materialize（本地玩家倒地 -> 就绪闸）。
+            // 有界只读计数：每 5s 的 [diag] 里做一次 <=PendingCapacity(512) 项的扫描，无分配；wire/Rev 不变。
+            int pendingStuck = 0, pendingAliveStuck = 0;
+            {
+                float pendingNow = Time.unscaledTime;
+                foreach (KeyValuePair<uint, NetworkProjectile> pendingEntry in pendingProjectiles)
+                {
+                    NetworkProjectile pendingState = pendingEntry.Value;
+                    if (pendingState == null) continue;
+                    float pendingAge = pendingNow - pendingState.receivedAt;
+                    if (pendingAge <= PendingProjectilePolicy.TemplateDeadlineSeconds) continue;
+                    pendingStuck++;
+                    if (pendingNow - pendingState.lastPacket <= 0.75f)       // 仍在收包刷新
+                        pendingAliveStuck++;
+                }
+            }
+            sb.Append(", t282=down" + (localDowned ? 1 : 0) + ":pst" + (pendingStartSeen ? 1 : 0)
+                + ":pend" + pendingProjectiles.Count + ":prep" + preparedProjectiles.Count
+                + ":stuck" + pendingStuck + ":alive" + pendingAliveStuck
+                + ":cg" + workGovernor.CreateGranted(FrameWorkGovernor.CreateClassProjectile)
+                + "/" + workGovernor.CreateDeferredItems(FrameWorkGovernor.CreateClassProjectile)
+                + "/" + workGovernor.CreateQuotaFor(FrameWorkGovernor.CreateClassProjectile));
             sb.Append(", shots=tx" + playerShotFramesSent + "/" + playerShotEndsSent
                 + ":rx" + playerShotSnapshotsReceived + ":obj" + teammateShotsCreated
                 + ":end" + teammateShotsEnded + ":cs" + remoteCasingsSpawned

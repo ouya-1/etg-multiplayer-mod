@@ -29,6 +29,7 @@ $inputs = @(
     (Join-Path $common 'EtgMultiplayerLayoutBarrier.cs'),
     (Join-Path $common 'EtgMultiplayerGenerationAuthority.cs'),
     (Join-Path $common 'EtgMultiplayerReconnect.cs'),
+    (Join-Path $common 'EtgMultiplayerReadinessPolicy.cs'),
     (Join-Path $common 'EtgMultiplayerProtocol.cs'),
     (Join-Path $common 'EtgMultiplayerLobbyRules.cs'),
     (Join-Path $common 'EtgMultiplayerMod.cs'),
@@ -129,6 +130,7 @@ $compileSources = @(
     (Join-Path $Out 'FloorProductPaths.cs'), (Join-Path $Out 'NativeRouteBoundary.cs'),
     (Join-Path $Out 'EtgMultiplayerBossRushFloors.cs'), (Join-Path $Out 'BossRushRoutes.cs'),
     (Join-Path $Out 'EtgMultiplayerFloorTransitionTrace.cs'), (Join-Path $Out 'EtgMultiplayerLobbyRules.cs'),
+    (Join-Path $Out 'EtgMultiplayerReadinessPolicy.cs'),
     (Join-Path $Out 'FloorReadinessProductRegression.cs'))
 $defines = @()
 if ($RecoveryProbe) { $defines += 'RECOVERY_FLOOR_INTEGRATION' }

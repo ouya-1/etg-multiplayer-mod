@@ -113,6 +113,10 @@ namespace EtgMultiplayer
         private const string RecoveryInput = "etgm-reconnect", DungeonLayoutKey = "DL:1";
         private static EtgMultiplayerPlugin Instance;
         private bool IsClient = true, sessionStarted = true, hosting, followingHostLoad, nextFloorRestartsRun;
+        // #237：boss 门集合是我们自己的输入锁，抽取的就绪探测读这个键；夹具默认「没有 boarding」。
+        private int localBossBoardingKey;
+        // #282：客机 DOWN 就绪回退读取的产品状态。夹具只声明字段，不放行逻辑仍由抽取的产品方法决定。
+        private bool localDowned, settlementPending, settlementFinalized;
         // #237：描述符前移的三个门控来自别的 product 分片（Reconnect / CheckpointTransfer / HostContinuation），
         // 夹具按"没有屏障"给默认值，前移判定与产品同一份代码。
         private bool recoveryRuntimeEnabled = true, checkpointLoadBypass, hostContinuationPending;
@@ -436,6 +440,23 @@ namespace EtgMultiplayer
             p.sent.Clear(); sent = 0;
             GameManager.Instance.IsLoadingLevel = false; GameManager.Instance.PrimaryPlayer = null; p.TickExplicitFloor(1f);
             Check(p.sent.Count == sent, "completed floor cannot ack after owner disappears");
+            // #282：客机本地合作倒地会把原生输入锁成 NoInput。它不能读成“楼层未就绪”，否则客机
+            // 在倒地期间不再确认已完成楼层（pendingStartSeen -> 0x30 记录只进 pending 不 materialize）。
+            p = New(); p.Accept(D()); p.Snapshot(2); p.TickExplicitFloor(.1f);
+            GameManager.Instance.FinishLoad();
+            p.localDowned = true; p.settlementPending = false; p.settlementFinalized = false;
+            GameManager.Instance.PrimaryPlayer.NativeInputBlocked = true;
+            p.TickExplicitFloor(.1f);
+            Check(p.sent.Count == 1, "client downing still acknowledges the completed floor");
+            int downedSent = p.sent.Count;
+            p.settlementPending = true; p.TickExplicitFloor(1f);
+            Check(p.sent.Count == downedSent, "pending settlement keeps the downing fallback closed");
+            p.settlementPending = false; p.settlementFinalized = true; p.TickExplicitFloor(1f);
+            Check(p.sent.Count == downedSent, "finalized settlement keeps the downing fallback closed");
+            p.settlementFinalized = false; GameManager.Instance.IsLoadingLevel = true; p.TickExplicitFloor(1f);
+            Check(p.sent.Count == downedSent, "downing fallback never acknowledges while a native load is active");
+            GameManager.Instance.IsLoadingLevel = false; p.localDowned = false;
+            GameManager.Instance.PrimaryPlayer.NativeInputBlocked = false;
             p = New(); p.Accept(D()); p.Snapshot(2); p.fixtureContinuationReady = false; p.TickExplicitFloor(2f);
             Check(GameManager.Instance.nativeLoads == 0, "host continuation restore prerequisite blocks load");
             p.fixtureContinuationReady = true; p.fixtureRecoveryReady = false; p.TickExplicitFloor(2f);

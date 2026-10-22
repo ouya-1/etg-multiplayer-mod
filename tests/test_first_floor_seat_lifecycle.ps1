@@ -240,6 +240,7 @@ try {
         (Join-Path $common 'EtgMultiplayerLayoutBarrier.cs'),
         (Join-Path $common 'EtgMultiplayerGenerationAuthority.cs'),
         (Join-Path $common 'EtgMultiplayerReconnect.cs'),
+        (Join-Path $common 'EtgMultiplayerReadinessPolicy.cs'),
         (Join-Path $common 'EtgMultiplayerProtocol.cs'),
         (Join-Path $common 'EtgMultiplayerLobbyRules.cs'),
         (Join-Path $common 'EtgMultiplayerMod.cs'),
@@ -290,6 +291,16 @@ try {
             'private static string InputOverrideBreakdown(', 'private void TickExplicitFloor(',
             'private void HandleFloorReady(', 'private void ResetFloorDescriptors(')) {
         $memberParts += Extract $floors $anchor
+    }
+    # #237 FLOOR-TIMING / 描述符前移：上面抽取的方法会调用这些产品成员，缺一整套就编不过
+    # （floor 模式 runner 早已抽取同一组；seat 模式此前未同步，HEAD 上本就编译失败）。
+    foreach ($anchor in @('private bool HostEarlyFloorDescriptorAllowed(', 'private void TryEarlyFloorDescriptor(',
+            'private int SendEarlyFloorDescriptor(', 'private static long FloorTimingWallMs(',
+            'private static string FloorTimingDeltaMs(', 'private void BeginHostFloorTiming(',
+            'private void LogHostFloorTiming(', 'private void BeginClientFloorTiming(',
+            'private void LogClientFloorTimingLoadEnd(', 'private void LogClientFloorTimingReadySent(',
+            'private void LogHostPeerFloorTiming(')) {
+        if ($floors.Contains($anchor)) { $memberParts += Extract $floors $anchor }
     }
     foreach ($anchor in @('private static bool NativeFloorDestinationMatches(',
             'private bool ExplicitFloorRecoveryReady(',
@@ -380,6 +391,7 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
         (Join-Path $Out 'SeatLifecycleProductPaths.cs'), (Join-Path $Out 'NativeRouteBoundary.cs'),
         (Join-Path $Out 'EtgMultiplayerBossRushFloors.cs'), (Join-Path $Out 'BossRushRoutes.cs'),
         (Join-Path $Out 'EtgMultiplayerFloorTransitionTrace.cs'), (Join-Path $Out 'EtgMultiplayerLobbyRules.cs'),
+        (Join-Path $Out 'EtgMultiplayerReadinessPolicy.cs'),
         (Join-Path $Out 'FirstFloorSeatLifecycleTests.cs'))
     $compileArgs = @('/nologo', '/utf8output', '/langversion:5', "/out:$exe") + $compileSources
     $compiler = [ordered]@{ path = $csc; sha256 = (Get-FileHash -LiteralPath $csc).Hash }

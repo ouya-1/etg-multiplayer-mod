@@ -35,7 +35,13 @@ $selection = [ordered]@{
         'HoldLobbyLoadInput', 'ReleaseLobbyLoadInput', 'TickLobbyLoadBarrier',
         'LobbySeatReservationMask', 'LobbySeatReadyBindingMatches', 'LobbyAckSeatsStillBound',
         'AcceptLobbyGameplayBegin', 'NativeFloorReadyBreakdown', 'InputOverrideBreakdown',
-        'TickExplicitFloor', 'HandleFloorReady', 'ResetFloorDescriptors')
+        'TickExplicitFloor', 'HandleFloorReady', 'ResetFloorDescriptors',
+        # #237 FLOOR-TIMING / 描述符前移：floor runner 已抽取这组，跨度合同必须同步（否则每次绿的 run
+        # 都会被判成“抽取差异”，HEAD 上本就如此）。
+        'HostEarlyFloorDescriptorAllowed', 'TryEarlyFloorDescriptor', 'SendEarlyFloorDescriptor',
+        'FloorTimingWallMs', 'FloorTimingDeltaMs', 'BeginHostFloorTiming',
+        'LogHostFloorTiming', 'BeginClientFloorTiming', 'LogClientFloorTimingLoadEnd',
+        'LogClientFloorTimingReadySent', 'LogHostPeerFloorTiming')
     'EtgMultiplayerLayoutBarrier.cs' = @(
         'LocalLayoutHash', 'WriteLayoutHashToFloorReady', 'AcceptPeerLayoutHash',
         'JudgePeerLayout', 'PeerLayoutAllowsBegin', 'TickLayoutBarrier',

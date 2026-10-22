@@ -300,6 +300,12 @@ namespace EtgMultiplayer
             // never be produced or validated. Hide it for this inspection only, like the locks above.
             bool boardingLock = Instance != null && Instance.localBossBoardingKey != 0
                 && GameManager.HasInstance && GameManager.Instance.PrimaryPlayer == player;
+            // #282: 客机本地合作倒地（localDowned）不是“楼层未就绪”。把它算进 readiness 会武装
+            // pendingStartSeen -> TickRemoteProjectiles() 停 materialize 敌弹、TryGetLocalPlayerPosition()
+            // 停姿态（同上 boss-assembly 自锁缺陷）。只在客机、非结算、非读盘时按意图放行；结算不进谓词（C9）。
+            bool downLock = Instance != null && Instance.IsClient && Instance.localDowned
+                && !Instance.settlementPending && !Instance.settlementFinalized
+                && GameManager.HasInstance && GameManager.Instance.PrimaryPlayer == player;
             // Inspect native readiness without our own lock, without advancing a frame or releasing other locks.
             if (ownLock) player.ClearInputOverride(RecoveryInput);
             if (lobbyLock) player.ClearInputOverride(LobbyLoadInput);
@@ -307,8 +313,12 @@ namespace EtgMultiplayer
             try
             {
                 PlayerInputState input = player.CurrentInputState;
-                return input == PlayerInputState.AllInput || (input == PlayerInputState.FoyerInputOnly
-                    && GameManager.HasInstance && GameManager.Instance.IsFoyer);
+                return ReadinessPolicy.InputReady(
+                    input == PlayerInputState.AllInput,
+                    input == PlayerInputState.FoyerInputOnly,
+                    GameManager.HasInstance && GameManager.Instance.IsFoyer,
+                    GameManager.HasInstance && GameManager.Instance.IsLoadingLevel,
+                    downLock);
             }
             finally
             {
