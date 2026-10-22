@@ -210,10 +210,16 @@
 - **与 diag1–8 的关系**：diag1–8 的「窗内长帧与全代 GC 同帧 7/7」属**另一批样本**；本轮窗口**无长帧** ⇒ 两者**既不互证也不冲突**，不得用本轮确认或否定同帧假设。
 - **边界**：全部 **diagnostic / instrumented**，不写产品通过、不作性能结论。
 
-### 4.17 GC 三轮（GC3，关闭 distance trace 对照）——**待结果（占位）**
+### 4.17 GC 三轮（GC3：关闭 distance trace 的对照臂；Frida，epoch2）
 
-- **状态**：占位，等 sisyphus 交付 GC3（关闭 distance trace 的对照臂）。
-- 本节**暂无可记录事实**；**不得据占位写结论**，也不得把 GC3 当作已覆盖或已否定项。
+- **执行**：probe **PASS / epoch2**；attach **90s**；收据 `33B194D5…`。
+- **对照结论（事实）**：关闭 distance trace 后 `string_new_size` = **4,096,206** vs GC2 **4,384,444**（**−6.6%**）；`object_new_fast` / `string_new` **几乎不变** ⇒ **距离行不是分配主因**，**「探针诱发污染」假设不被支持**（仅限本对照本轮样本）。
+- **GC**：捕获 **9 个区间（2–56ms）**；`forced` **5ms** 正控通过。
+- **长帧**：marker 等效段内**长帧 0 条**；全 run 共 3 个长帧，**均在段外**（`f1505` / `f1506` / `f1619`）。
+- **`UNCOVERED(alloc-samples-startup-dominated)`**：alloc 采样 **800/800 落在首帧前**（启动期主导，无法代表稳态分配）。
+- **`UNCOVERED(mono_gc_enable_events-no-callback)`**：`gc-events` 仍 **0 回调**。
+- **与 §4.16 / diag1–8 的关系**：本轮段内无长帧 ⇒ 与「长帧与全代 GC 同帧 7/7」**不互证也不冲突**；分配侧结论只适用于「trace on/off」这一比较，**不外推到长帧成因**。
+- **边界**：全部 **diagnostic / instrumented**，不写产品通过、不作性能结论。
 
 ## 5. kit 与工具引用
 
