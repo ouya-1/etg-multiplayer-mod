@@ -204,6 +204,17 @@ public sealed partial class RealPlayProbe
     private long trailZoneFirstZoneTick;
     private float trailZoneFirstZoneAt = -1f, trailZoneFirstQueryAt = -1f, trailZoneFirstDespawnAt = -1f;
     private float trailZoneMinimumTargetDistance = -1f;
+    // #48 C5 evidence-only scene scan. The original zone component is a pooled SpawnManager VFX, so
+    // a client-side absence must also cover inactive scene instances and exclude the prefab asset.
+    // Unity 2017.4 has no FindObjectsOfType(includeInactive) overload, hence
+    // Resources.FindObjectsOfTypeAll + GameObject.scene.IsValid(). None of these fields changes an
+    // existing check, its text or its pass condition.
+    private int zoneLive, zonePooled, zoneAssets, zoneRendererCount, zoneMaxLive;
+    private int zoneFirstSeenFrame = -1, zoneLastSeenFrame = -1;
+    private int sceneZoneScanCount, sceneZoneLoadScans;
+    private bool sceneZoneScanAvailable, aControlScanned;
+    private string sceneZoneScanFailure;
+    private float sceneZoneScanAt = -1f;
 
     // ---- real runtime discovery ------------------------------------------------
     // Walks the live PickupObjectDatabase and keeps the Guns whose *own* module projectile prefabs
@@ -851,6 +862,11 @@ public sealed partial class RealPlayProbe
                 if (record.worldId != 0) trailZoneSeenIds.Add(record.worldId);
             }
             trailZoneUnbound = unbound;
+            if (!aControlScanned && trailZoneSpawned > 0)
+            {
+                aControlScanned = true;
+                ScanTrailZoneSceneOnce();
+            }
         }
         else
         {
@@ -876,6 +892,13 @@ public sealed partial class RealPlayProbe
             int unbound = 0;
             foreach (TrailZone record in trailZones) if (record.worldId == 0) unbound++;
             trailZoneUnbound = unbound;
+        }
+        if (role != "A" && trailZoneMotion && trailZoneRunning
+            && sceneZoneLoadScans < 20
+            && (sceneZoneScanAt < 0f || Time.realtimeSinceStartup - sceneZoneScanAt >= 1f))
+        {
+            sceneZoneLoadScans++;
+            ScanTrailZoneSceneOnce();
         }
     }
 
@@ -917,6 +940,7 @@ public sealed partial class RealPlayProbe
                 && shown.gameObject.activeInHierarchy;
         trailZoneSightings.Add(TrailZoneObject("kind", kind, "worldId", id, "firstSeenAt",
             trailZoneFirstSeen.ContainsKey(id) ? trailZoneFirstSeen[id] : 0L,
+            "firstSeenFrame", Time.frameCount,
             "prefab", projectile == null ? null : projectile.name,
             "sprite", shown == null ? null : shown.name,
             "hasTrailModifier", projectile != null
@@ -1157,6 +1181,7 @@ public sealed partial class RealPlayProbe
             BeginProjectileCasePhase(2);
             trailZoneChargeHoldFrames = TrailZoneHoldFrames();
             trailZoneRunning = true;
+            ScanTrailZoneSceneOnce();
             trailZoneStartedAt = Time.realtimeSinceStartup;
             Log("TRAILZONE begin requested=" + requested + " seconds=" + seconds + " measurement="
                 + (trailZoneMotion ? "Motion" : "Performance") + " holdFrames=" + trailZoneChargeHoldFrames
@@ -1427,8 +1452,49 @@ public sealed partial class RealPlayProbe
         return moved;
     }
 
+    // #48 C5: one bounded, read-only scan of the original zone component as it exists in this
+    // peer's loaded scene. Resources.FindObjectsOfTypeAll is the only Unity 2017.4 way to see pooled
+    // (inactive) instances as well as live ones; scene.IsValid() keeps prefab assets out of the
+    // counts. Nothing here is asserted and no existing check is touched.
+    private void ScanTrailZoneSceneOnce()
+    {
+        int live = 0, pooled = 0, assets = 0, renderers = 0;
+        try
+        {
+            foreach (ProjectileTrailDamageZone zone in Resources.FindObjectsOfTypeAll<ProjectileTrailDamageZone>())
+            {
+                if (zone == null) continue;
+                GameObject go = zone.gameObject;
+                if (go == null) continue;
+                if (!go.scene.IsValid()) { assets++; continue; }
+                Renderer[] found = go.GetComponentsInChildren<Renderer>(true);
+                if (found != null)
+                    for (int i = 0; i < found.Length; i++)
+                        if (found[i] != null) renderers++;
+                if (go.activeInHierarchy) live++; else pooled++;
+            }
+            zoneLive = live; zonePooled = pooled; zoneAssets = assets; zoneRendererCount = renderers;
+            sceneZoneScanCount++;
+            if (live > zoneMaxLive) zoneMaxLive = live;
+            if (live > 0 && zoneFirstSeenFrame < 0) zoneFirstSeenFrame = Time.frameCount;
+            if (live > 0) zoneLastSeenFrame = Time.frameCount;
+            sceneZoneScanAvailable = true;
+            sceneZoneScanFailure = null;
+        }
+        catch (Exception error)
+        {
+            sceneZoneScanAvailable = false;
+            if (sceneZoneScanFailure == null)
+                Log("TRAILZONE-SCAN failed " + error.GetType().Name + ": " + error.Message);
+            string message = error.GetType().Name + ": " + error.Message;
+            sceneZoneScanFailure = message.Length > 200 ? message.Substring(0, 200) : message;
+        }
+        finally { sceneZoneScanAt = Time.realtimeSinceStartup; }
+    }
+
     private void ValidateTrailZone()
     {
+        ScanTrailZoneSceneOnce();
         TrailZoneCheck(trailZoneConfig != null,
             "a running Gun carries a module projectile whose TrailPrefab really carries the original ProjectileTrailDamageZone");
         TrailZoneCheck(trailZoneConfig != null && trailZoneConfig.zoneColliderCount > 0,
@@ -1668,7 +1734,22 @@ public sealed partial class RealPlayProbe
                 + "a run can see which of those two possibilities really happened. Two real hittable targets are held still on the "
                 + "zone line so the delay is measured against a fixed target. No offline GUID is bound and no name is guessed. Motion "
                 + "records the real per-zone timeline; Performance writes no per-zone rows and reuses the shared frame series. This "
-                + "observation is not a performance qualification and does not close the issue by itself.");
+                + "observation is not a performance qualification and does not close the issue by itself. The C5 scene scan is "
+                + "Motion-only evidence taken at start, at B load 1 Hz (at most 20 times), at one A control moment and at evidence time; "
+                + "it is read-only, counts pooled inactive instances, lists prefab assets separately (the discovered zone prefab root "
+                + "carries no Renderer, so zoneRendererCount=0 is a prefab fact, not hiding) and never adds or changes a B check.");
+        evidence["zoneLive"] = zoneLive;
+        evidence["zonePooled"] = zonePooled;
+        evidence["zoneAssets"] = zoneAssets;
+        evidence["zoneRendererCount"] = zoneRendererCount;
+        evidence["zoneMaxLive"] = zoneMaxLive;
+        evidence["zoneFirstSeenFrame"] = zoneFirstSeenFrame;
+        evidence["zoneLastSeenFrame"] = zoneLastSeenFrame;
+        evidence["sceneZoneScanCount"] = sceneZoneScanCount;
+        evidence["sceneZoneLoadScans"] = sceneZoneLoadScans;
+        evidence["sceneZoneScanAvailable"] = sceneZoneScanAvailable;
+        evidence["sceneZoneScanFailure"] = sceneZoneScanFailure;
+        evidence["sceneZoneScanAt"] = sceneZoneScanAt;
         fsData data;
         fsResult result = new fsSerializer().TrySerialize(evidence, out data);
         if (result.Failed) throw new InvalidDataException("Trail zone evidence serialization failed: " + result.FormattedMessages);
