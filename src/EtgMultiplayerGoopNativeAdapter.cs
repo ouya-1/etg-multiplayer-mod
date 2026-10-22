@@ -947,20 +947,23 @@ namespace EtgMultiplayer
         // positive control for the four capture classes: without it a natural count of 0 cannot be
         // told apart from a capture path that never ran.  Every sample is a real native call, so it
         // travels through the same hooks, journal and wire as any other goop change.
-        private void RunGoopCellCaptureSelfTest()
+        // Returns true when at least one class actually injected (the caller uses that to decide
+        // whether this run's positive control is satisfied or must be retried on a later tick).
+        private bool RunGoopCellCaptureSelfTest()
         {
             const string tag = " :injected";
+            long injectedBefore = goopCellInjected;
             if (goopLens == null || !goopLens.supported)
             {
                 LogBoth("Goop capture selftest" + tag + "=0 (native adapter unsupported)");
-                return;
+                return false;
             }
             float grid = DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
             List<DeadlyDeadlyGoopManager> all = StaticReferenceManager.AllGoops;
             if (grid <= 0f || all == null)
             {
                 LogBoth("Goop capture selftest" + tag + "=0 (no grid/managers)");
-                return;
+                return false;
             }
             DeadlyDeadlyGoopManager manager = null;
             IntVector2 corner = default(IntVector2);
@@ -996,7 +999,7 @@ namespace EtgMultiplayer
             if (manager == null)
             {
                 LogBoth("Goop capture selftest" + tag + "=0 (no goop manager with cells)");
-                return;
+                return false;
             }
             IntVector2 target = haveFree ? free : corner;
             if (!haveFree) LogBoth("Goop capture selftest ④ FAIL :injNoFreeCell" + tag);
@@ -1066,6 +1069,7 @@ namespace EtgMultiplayer
             goopCellInjected++;
             LogBoth("Goop capture selftest ③ ForceClear" + tag + " cell=" + target.x + "," + target.y);
             LogBoth("Goop capture selftest done" + tag + "=" + goopCellInjected);
+            return goopCellInjected > injectedBefore;
         }
 
         private string DescribeGoopNative()

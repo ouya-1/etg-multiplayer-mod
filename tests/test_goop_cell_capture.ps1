@@ -24,6 +24,8 @@ $fixture = Join-Path $PSScriptRoot 'GoopCellCaptureTests.cs'
 $members = Join-Path $out 'ProductMembers.cs'
 $exe = Join-Path $out 'GoopCellCaptureTests.exe'
 $framework = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319"
+# The static R1 retry-span assertion reads this product source at run time (passed as argv[0]).
+$productSource = Join-Path $source 'EtgMultiplayerGoop.cs'
 
 & $extractor -Source $source -Out $members -Usings @('System.Reflection') -Members @{
     'EtgMultiplayerGoop.cs' = @(
@@ -43,7 +45,7 @@ $arguments = @('/nologo', '/noconfig', '/utf8output', '/langversion:5', '/optimi
     $wire, $members, $fixture)
 & $csc $arguments
 if ($LASTEXITCODE -ne 0) { throw "COMPILATION_FAILED: exit=$LASTEXITCODE" }
-$runLines = @(& $exe 2>&1)
+$runLines = @(& $exe $productSource 2>&1)
 $runExit = $LASTEXITCODE
 $runLines | ForEach-Object { [Console]::WriteLine($_) }
 $result = [ordered]@{
@@ -55,6 +57,7 @@ $result = [ordered]@{
     runExit = $runExit
     source = @(
         @{ path = $wire; sha256 = (Get-FileHash -Algorithm SHA256 $wire).Hash },
+        @{ path = $productSource; sha256 = (Get-FileHash -Algorithm SHA256 $productSource).Hash },
         @{ path = $fixture; sha256 = (Get-FileHash -Algorithm SHA256 $fixture).Hash },
         @{ path = $members; sha256 = (Get-FileHash -Algorithm SHA256 $members).Hash },
         @{ path = $PSCommandPath; sha256 = (Get-FileHash -Algorithm SHA256 $PSCommandPath).Hash },

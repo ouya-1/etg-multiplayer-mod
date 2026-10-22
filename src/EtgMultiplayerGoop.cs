@@ -209,6 +209,12 @@ namespace EtgMultiplayer
         private static readonly bool GoopCellSelfTestEnabled =
             Environment.GetEnvironmentVariable("ETGM_GOOP_CAPTURE_SELFTEST") == "1";
         private bool goopCellSelfTestDone;
+        // #254 R1: an attempt that injected nothing is not "done" (plan §10.4: retry every 10 ticks
+        // until the floor ends).  The retry gate is the host tick, and the attempt count is visible in
+        // the diagnostic line so a run can tell "never sampled" from "sampled too early".
+        private const int GoopCellSelfTestRetryTicks = 10;
+        private int goopCellSelfTestAttempts;
+        private uint goopCellSelfTestRetryAt;
         // Epoch window (PREREG fixed口径: extend ClearGoopState rather than a log-diff script).
         private long goopEpochStartCellPubAdd, goopEpochStartCellPubRemove, goopEpochStartCellPubIgnite,
             goopEpochStartCellPubForceClear;
@@ -1297,16 +1303,34 @@ namespace EtgMultiplayer
             plugin.goopIgniteCellPublishable = true;
         }
 
-        // #254 PREREG §7: the positive control is a one-per-run injection on the host, gated by an
-        // env var read once at class load.  Unset means this method is never entered and the run is
-        // byte-for-byte the shipped behaviour (the negative control).
+        // #254 PREREG §7: the positive control is injected on the host, gated by an env var read once
+        // at class load.  Unset means this method is never entered and the run is byte-for-byte the
+        // shipped behaviour (the negative control).
+        //
+        // R1 correction (plan §10.4): a floor's first rooms can have no manager that owns a single goop
+        // cell, so an attempt that injected nothing must NOT end the sampling.  Only the successful
+        // branch sets `goopCellSelfTestDone`; a failed attempt retries every
+        // `GoopCellSelfTestRetryTicks` host ticks (across floors, bounded only by the run itself), and
+        // only the first failure logs, so a cell-less stretch cannot flood the log.
         private void MaybeRunGoopCellCaptureSelfTest()
         {
             if (!GoopCellSelfTestEnabled || goopCellSelfTestDone) return;
             if (!hosting || !sessionStarted || hostFloorCounter <= 0) return;
             if (GameManager.Instance == null || GameManager.Instance.IsLoadingLevel) return;
-            goopCellSelfTestDone = true;
-            RunGoopCellCaptureSelfTest();
+            if (goopHostTick < goopCellSelfTestRetryAt) return;
+            goopCellSelfTestAttempts++;
+            bool injected = RunGoopCellCaptureSelfTest();
+            if (injected)
+            {
+                goopCellSelfTestDone = true;
+                return;
+            }
+            goopCellSelfTestRetryAt = goopHostTick + GoopCellSelfTestRetryTicks;
+            if (goopCellSelfTestAttempts == 1)
+            {
+                LogBoth("Goop capture selftest :injRetry attempt=1 injected nothing (no goop manager"
+                    + " with cells yet); retrying every " + GoopCellSelfTestRetryTicks + " ticks");
+            }
         }
 
         // Flushed from the main tick: one datagram per frame at most, bounded.
@@ -2547,7 +2571,7 @@ namespace EtgMultiplayer
                 + goopCellRmBulkSnapshot + "/" + goopCellApplySuppressed + "/"
                 + goopCellInstallSuppressed + "/" + goopCellAddArgs + "/" + goopCellAddDedup + "/"
                 + goopCellAddDedupOverflow + "/" + goopCellDedupe + "/" + goopCellNoDefinition
-                + ":injected" + goopCellInjected
+                + ":injected" + goopCellInjected + ":injTry" + goopCellSelfTestAttempts
                 + ":cellHooks" + goopCellHookFailures + "/" + (goopCellCaptureUnsupported ? 1 : 0)
                 + ":epgc" + (goopCellPublishedAdd - goopEpochStartCellPubAdd) + "/"
                 + (goopCellPublishedRemove - goopEpochStartCellPubRemove) + "/"

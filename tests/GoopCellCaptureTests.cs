@@ -469,14 +469,83 @@ namespace EtgMultiplayer
             return error;
         }
 
-        public static int Main()
+        public static int Main(string[] args)
         {
+            string sourcePath = args != null && args.Length > 0 ? args[0] : null;
             WireCases();
+            SelfTestRetryCases(sourcePath);
             CaptureCases();
             ApplyCases();
             Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures
                 + " nativeUnityExecution=false productMembersExtracted=true");
             return failures == 0 ? 0 : 1;
+        }
+
+        // Static span assertion for the R1 retry contract (plan §10.4): `goopCellSelfTestDone = true`
+        // may only appear inside the success branch.  This reads the product source the extracted
+        // members came from - it is not a runtime fixture - and the two mutations below keep the check
+        // from being vacuous (the pre-R1 eager shape and a missing success branch must both be
+        // rejected).
+        private static void SelfTestRetryCases(string sourcePath)
+        {
+            string source = null;
+            try
+            {
+                if (sourcePath != null && System.IO.File.Exists(sourcePath))
+                    source = System.IO.File.ReadAllText(sourcePath);
+            }
+            catch { source = null; }
+            string span = source == null ? null
+                : MethodSpan(source, "private void MaybeRunGoopCellCaptureSelfTest()");
+            Check(span != null, "selftest-retry-method-span-found");
+            if (span == null) return;
+            Check(SelfTestRetryContract(span), "selftest-done-flag-assigned-only-in-the-success-branch");
+            string eager = span.Replace("bool injected = RunGoopCellCaptureSelfTest();",
+                "goopCellSelfTestDone = true; bool injected = RunGoopCellCaptureSelfTest();");
+            Check(eager != span && !SelfTestRetryContract(eager),
+                "selftest-span-check-rejects-eager-done-mutation");
+            int gate = span.IndexOf("if (injected)", StringComparison.Ordinal);
+            string withoutSuccess = gate < 0 ? span
+                : span.Substring(0, gate) + span.Substring(span.IndexOf('}', gate) + 1);
+            Check(!SelfTestRetryContract(withoutSuccess),
+                "selftest-span-check-rejects-missing-success-branch");
+        }
+
+        private static string MethodSpan(string source, string signature)
+        {
+            int at = source.IndexOf(signature, StringComparison.Ordinal);
+            if (at < 0) return null;
+            int open = source.IndexOf('{', at);
+            if (open < 0) return null;
+            int depth = 0;
+            for (int i = open; i < source.Length; i++)
+            {
+                if (source[i] == '{') depth++;
+                else if (source[i] == '}')
+                {
+                    depth--;
+                    if (depth == 0) return source.Substring(at, i - at + 1);
+                }
+            }
+            return null;
+        }
+
+        private static bool SelfTestRetryContract(string span)
+        {
+            if (span == null) return false;
+            int assign = span.IndexOf("goopCellSelfTestDone = true", StringComparison.Ordinal);
+            int success = span.IndexOf("if (injected)", StringComparison.Ordinal);
+            if (assign < 0 || success < 0 || assign < success) return false;
+            int occurrences = 0, from = 0;
+            while ((from = span.IndexOf("goopCellSelfTestDone = true", from, StringComparison.Ordinal)) >= 0)
+            {
+                occurrences++;
+                from++;
+            }
+            if (occurrences != 1) return false;
+            return span.IndexOf("goopCellSelfTestAttempts", StringComparison.Ordinal) >= 0
+                && span.IndexOf(":injRetry", StringComparison.Ordinal) >= 0
+                && span.IndexOf("GoopCellSelfTestRetryTicks", StringComparison.Ordinal) >= 0;
         }
 
         private static void WireCases()
