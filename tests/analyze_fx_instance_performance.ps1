@@ -9,12 +9,18 @@
 # the analysis sequence (only its first row is baseline-unknown).
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('black-hole-base-field','helicopter-lightning-chain','raiden-multitarget-beam','trail-zone-delayed-hit','tachyon-endpoint-reverse')][string]$Case,
+    [Parameter(Mandatory = $true)][ValidateSet('black-hole-base-field','helicopter-lightning-chain','raiden-multitarget-beam','trail-zone-delayed-hit','tachyon-endpoint-reverse','metalgearrat-laser-hold','circleburst-challenge-links','dragun-negative-space-pattern','dragun-negative-wiggle')][string]$Case,
     [Parameter(Mandatory = $true)][string]$Run,
     [Parameter(Mandatory = $true)][string]$Out,
     [string[]]$Role = @('A','B'),
     [switch]$AllowSingleRole,
     [ValidateSet('smoke','evidence')][string]$Mode = 'smoke',
+    # #23x D3: observation analysis mode. 'auto' resolves from instance.measurement and defaults to
+    # performance for runs that publish no Motion measurement; it never guesses a Motion window.
+    [ValidateSet('auto','performance','motion')][string]$AnalysisMode = 'auto',
+    # #23x D3-C5: explicit minimum rows per role table. 0 means the mode default: 600 in evidence
+    # mode (hard INVALID), no minimum in smoke mode (the historical note only).
+    [int]$RequireMinRoleRows = 0,
     [string]$ExpectedInstalledHash = '9C2A8FB00460ABE3DB907D5406B7573B613D64F01F4857324001D8EFAFA0EC39',
     [string]$ExpectedProductSha256 = ''
 )
@@ -27,13 +33,23 @@ $Out = [IO.Path]::GetFullPath($Out)
 if (-not (Test-Path -LiteralPath $Run -PathType Container)) { throw "Run directory missing: $Run" }
 $null = New-Item -ItemType Directory -Path $Out -Force
 $minRoleTableRows = 600
+$effectiveMinRoleRows = $RequireMinRoleRows
+if ($RequireMinRoleRows -lt 0) { throw 'RequireMinRoleRows must be >= 0' }
+if ($effectiveMinRoleRows -eq 0 -and $Mode -eq 'evidence') { $effectiveMinRoleRows = $minRoleTableRows }
 
 $caseRegistry = @{
-    'black-hole-base-field'      = @{ cross='blackhole-frames.tsv'; activityKind='loadTable'; activityTable='blackhole-load.tsv'; activityColumns=@('fields','incoming','debris'); noFieldColumns=@('fields','incoming'); debrisColumn='debris'; replicaColumn='worldProjectiles'; trajectory=@('fields[].samplePoints'); loadTier=$true; activityLabel='fieldsPlusIncomingPlusDebris' }
-    'helicopter-lightning-chain' = @{ cross='helicopter-lightning-frames.tsv'; activityKind='crossColumn'; activityColumn='worldProjectiles'; trajectory=@('chains[].nodes[].motionRows'); loadTier=$false; activityLabel='liveNodes' }
-    'raiden-multitarget-beam'    = @{ cross='raiden-beam-frames.tsv'; activityKind=$null; trajectory=@('raiden-geometry.tsv'); loadTier=$false }
-    'trail-zone-delayed-hit'     = @{ cross='trail-zone-frames.tsv'; activityKind=$null; trajectory=@('zones'); loadTier=$false }
-    'tachyon-endpoint-reverse'   = @{ cross='tachyon-frames.tsv'; activityKind=$null; trajectory=@(); loadTier=$false }
+    'black-hole-base-field'      = @{ cross='blackhole-frames.tsv'; activityKind='loadTable'; activityTable='blackhole-load.tsv'; activityColumns=@('fields','incoming','debris'); noFieldColumns=@('fields','incoming'); debrisColumn='debris'; replicaColumn='worldProjectiles'; trajectory=@('fields[].samplePoints'); loadTier=$true; activityLabel='fieldsPlusIncomingPlusDebris'; motionKind='bh' }
+    'helicopter-lightning-chain' = @{ cross='helicopter-lightning-frames.tsv'; activityKind='crossColumn'; activityColumn='worldProjectiles'; trajectory=@('chains[].nodes[].motionRows'); loadTier=$false; activityLabel='liveNodes'; motionKind='chain' }
+    'raiden-multitarget-beam'    = @{ cross='raiden-beam-frames.tsv'; activityKind=$null; trajectory=@('raiden-geometry.tsv'); loadTier=$false; motionKind='raiden' }
+    'trail-zone-delayed-hit'     = @{ cross='trail-zone-frames.tsv'; activityKind=$null; trajectory=@('zones'); loadTier=$false; motionKind='trail' }
+    'tachyon-endpoint-reverse'   = @{ cross='tachyon-frames.tsv'; activityKind=$null; trajectory=@(); loadTier=$false; motionKind='none' }
+    # #23x D3-A: the four registry cases added by the frozen design. The cross tables are the same
+    # 8-column series every FX driver writes (seconds/phase/frameMs/worldProjectiles/gc0/frame/
+    # startTick/endTick); the motion pointers are the published instance fields, not new evidence.
+    'metalgearrat-laser-hold'    = @{ cross='metalgearrat-laser-frames.tsv'; activityKind=$null; trajectory=@('allLaserNodes[].motion'); loadTier=$false; motionKind='mgr' }
+    'circleburst-challenge-links' = @{ cross='circleburst-frames.tsv'; activityKind=$null; trajectory=@('allNodes[]','remoteProjectiles[]'); loadTier=$false; motionKind='circleburst' }
+    'dragun-negative-space-pattern' = @{ cross='dragun-negative-space-frames.tsv'; activityKind=$null; trajectory=@('runs[].shots[].motionRows'); loadTier=$false; motionKind='dragun' }
+    'dragun-negative-wiggle'     = @{ cross='dragun-negative-space-frames.tsv'; activityKind=$null; trajectory=@('runs[].shots[].motionRows'); loadTier=$false; motionKind='dragun' }
 }
 $spec = $caseRegistry[$Case]
 if ($null -eq $spec) { throw "unknown case: $Case" }
@@ -130,10 +146,17 @@ if ($Mode -eq 'evidence') {
 }
 if ($Role.Count -eq 1 -and -not $AllowSingleRole) { Add-Reason $globalReasons 'single-role-not-allowed' '' }
 
-function Read-CaptureProfile([string]$Dir, $Reasons, $Uncovered) {
+function Read-CaptureProfile([string]$Dir, $Reasons, $Uncovered, [switch]$AllowNonPerformance) {
     $json = Read-Json (Join-Path $Dir 'capture-profile.json')
     if ($null -eq $json) { $Uncovered.Add('capture-profile-missing'); return $null }
-    if ([string]$json.profile -ne 'Performance') { Add-Reason $Reasons 'capture-profile-not-performance' ([string]$json.profile) }
+    # #23x D3-C2: a Motion instance run carries profile=Full (the runner's Performance profile is not
+    # used and no frame table exists); Motion mode accepts exactly Performance or Full. Performance
+    # mode still requires Performance, so the frozen D3-C1 profile gate is unchanged. Any other
+    # profile (Smoke/Functional/Timing) is never a Motion run carrier.
+    $profile = [string]$json.profile
+    if ($AllowNonPerformance) {
+        if ($profile -ne 'Performance' -and $profile -ne 'Full') { Add-Reason $Reasons 'capture-profile-not-performance' $profile }
+    } elseif ($profile -ne 'Performance') { Add-Reason $Reasons 'capture-profile-not-performance' $profile }
     if (@($json.violations).Count -gt 0) { Add-Reason $Reasons 'capture-profile-not-performance' 'violations' }
     foreach ($collector in @($json.collectors)) {
         if ($null -eq $collector) { continue }
@@ -148,7 +171,7 @@ function Read-CaptureProfile([string]$Dir, $Reasons, $Uncovered) {
     return $json
 }
 
-function Read-FrameTable([string]$Dir, [string]$RoleName, $Reasons, $Uncovered, $Notes) {
+function Read-FrameTable([string]$Dir, [string]$RoleName, $Reasons, $Uncovered, $Notes, [int]$MinRows = 0) {
     $tsv = Read-Tsv (Join-Path $Dir 'frame-times.tsv')
     if ($null -eq $tsv) { $Uncovered.Add('role-table-missing:frame-times.tsv'); return $null }
     foreach ($column in @('seconds','deltaMs','frame','gc0')) {
@@ -173,13 +196,16 @@ function Read-FrameTable([string]$Dir, [string]$RoleName, $Reasons, $Uncovered, 
         } catch { Add-Reason $Reasons 'case-frames-invalid-number' ('frame-times:' + $RoleName); return $null }
     }
     if ($byFrame.Count -eq 0) { $Uncovered.Add('role-table-missing:frame-times.tsv:header-only'); return $null }
-    if ($byFrame.Count -lt $minRoleTableRows) { $Notes.Add('role-table-too-short:frame-times:n=' + $byFrame.Count) }
+    # #23x D3-C5: with an explicit minimum the historical note becomes a hard INVALID reason; the
+    # 599-row synthetic case must never stay VALID.
+    if ($MinRows -gt 0 -and $byFrame.Count -lt $MinRows) { Add-Reason $Reasons 'role-table-too-short' ('frame-times:n=' + $byFrame.Count) }
+    elseif ($byFrame.Count -lt $minRoleTableRows) { $Notes.Add('role-table-too-short:frame-times:n=' + $byFrame.Count) }
     if (-not $hasGc1 -or -not $hasGc2) { $Notes.Add('frame-table-gc-columns-partial:gc1=' + $hasGc1 + ':gc2=' + $hasGc2) }
     if (-not $hasHeap) { $Notes.Add('frame-table-heap-missing') }
     return [pscustomobject]@{ ByFrame=$byFrame; HasGc1=$hasGc1; HasGc2=$hasGc2; HasHeap=$hasHeap }
 }
 
-function Read-CrossTable([string]$Dir, [string]$RoleName, $Reasons, $Uncovered, $Notes) {
+function Read-CrossTable([string]$Dir, [string]$RoleName, $Reasons, $Uncovered, $Notes, [int]$MinRows = 0) {
     $tsv = Read-Tsv (Join-Path $Dir $spec.cross)
     if ($null -eq $tsv) { $Uncovered.Add('role-table-missing:' + $spec.cross); return $null }
     foreach ($column in @('seconds','phase','frameMs','worldProjectiles','gc0','frame')) {
@@ -210,7 +236,8 @@ function Read-CrossTable([string]$Dir, [string]$RoleName, $Reasons, $Uncovered, 
     }
     if ($duplicates -gt 0) { Add-Reason $Reasons 'case-frames-duplicate-frame' ($RoleName + ':' + $duplicates) }
     if ($frameGaps -gt 0) { Add-Reason $Reasons 'frame-gaps' ($RoleName + ':' + $frameGaps) }
-    if ($rows.Count -lt $minRoleTableRows) { $Notes.Add('role-table-too-short:' + $spec.cross + ':n=' + $rows.Count) }
+    if ($MinRows -gt 0 -and $rows.Count -lt $MinRows) { Add-Reason $Reasons 'role-table-too-short' ($spec.cross + ':n=' + $rows.Count) }
+    elseif ($rows.Count -lt $minRoleTableRows) { $Notes.Add('role-table-too-short:' + $spec.cross + ':n=' + $rows.Count) }
     return $rows
 }
 
@@ -286,6 +313,380 @@ function Read-Activity([string]$Dir, $CrossRows, $Reasons, $Uncovered, $Declared
         return [pscustomobject]@{ Activity=$null; NoFieldOrIncoming=$noFieldOrIncoming; Debris=$debris; ReplicaPresent=$replicaPresent }
     }
     return [pscustomobject]@{ Activity=$activity; NoFieldOrIncoming=$noFieldOrIncoming; Debris=$debris; ReplicaPresent=$replicaPresent }
+}
+
+# ---------------- #23x D3: motion / density / hooks (all report-only) ----------------
+function Get-Prop($Object, [string]$Name) {
+    if ($null -eq $Object) { return $null }
+    $property = $Object.PSObject.Properties[$Name]
+    if ($null -eq $property) { return $null }
+    return $property.Value
+}
+function Test-Prop($Object, [string]$Name) {
+    if ($null -eq $Object) { return $false }
+    return ($null -ne $Object.PSObject.Properties[$Name])
+}
+function ConvertTo-MotionPoint($X, $Y) {
+    $px = $null; $py = $null
+    try { if ($null -ne $X) { $px = [double]$X } } catch { $px = $null }
+    try { if ($null -ne $Y) { $py = [double]$Y } } catch { $py = $null }
+    if ($null -eq $px -or $null -eq $py) { return $null }
+    if ([double]::IsNaN($px) -or [double]::IsInfinity($px) -or [double]::IsNaN($py) -or [double]::IsInfinity($py)) { return $null }
+    return [pscustomobject]@{ x=$px; y=$py }
+}
+function Get-Median([double[]]$Values) {
+    if ($null -eq $Values -or $Values.Count -eq 0) { return $null }
+    $sorted = @($Values | Sort-Object)
+    $mid = [int][math]::Floor(($sorted.Count - 1) / 2)
+    if ($sorted.Count % 2 -eq 0) { return [math]::Round(($sorted[$mid] + $sorted[$mid + 1]) / 2.0, 4) }
+    return [math]::Round($sorted[$mid], 4)
+}
+function Get-MotionMetrics($Series, $Residuals, [int]$DeclaredRows, [int]$RowDrops) {
+    $points = @($Series)
+    $finite = 0
+    $nonFinite = 0
+    $groups = @{}
+    foreach ($point in $points) {
+        if ($null -eq $point.x -or $null -eq $point.y) { $nonFinite++; continue }
+        if ([double]::IsNaN($point.x) -or [double]::IsInfinity($point.x) -or [double]::IsNaN($point.y) -or [double]::IsInfinity($point.y)) { $nonFinite++; continue }
+        $finite++
+        if (-not $groups.ContainsKey($point.key)) { $groups[$point.key] = [System.Collections.Generic.List[object]]::new() }
+        $groups[$point.key].Add($point)
+    }
+    $displacements = [System.Collections.Generic.List[double]]::new()
+    $strides = [System.Collections.Generic.List[double]]::new()
+    foreach ($key in $groups.Keys) {
+        $list = @($groups[$key] | Sort-Object -Property @{ Expression = { if ($null -eq $_.frame) { [double]::MaxValue } else { [double]$_.frame } } })
+        for ($i = 1; $i -lt $list.Count; $i++) {
+            $dx = [double]$list[$i].x - [double]$list[$i - 1].x
+            $dy = [double]$list[$i].y - [double]$list[$i - 1].y
+            $displacements.Add([math]::Sqrt(($dx * $dx) + ($dy * $dy)))
+            if ($null -ne $list[$i].frame -and $null -ne $list[$i - 1].frame) {
+                $delta = [double]$list[$i].frame - [double]$list[$i - 1].frame
+                if ($delta -gt 0) { $strides.Add($delta) }
+            }
+        }
+    }
+    $residualValues = [System.Collections.Generic.List[double]]::new()
+    foreach ($value in @($Residuals)) { if ($null -ne $value) { $residualValues.Add([math]::Abs([double]$value)) } }
+    return [ordered]@{
+        rows = $points.Count
+        declaredRows = $DeclaredRows
+        rowDrops = $RowDrops
+        sampleCount = $finite
+        nonFinite = $nonFinite
+        seriesCount = $groups.Keys.Count
+        frames = @($points | Where-Object { $null -ne $_.frame } | ForEach-Object { $_.frame } | Sort-Object -Unique).Count
+        strideMedian = (Get-Median $strides.ToArray())
+        displacementMax = $(if ($displacements.Count -gt 0) { [math]::Round((($displacements | Measure-Object -Maximum).Maximum), 4) } else { $null })
+        displacementP95 = $(if ($displacements.Count -gt 0) { Get-NearestRank $displacements.ToArray() 0.95 } else { $null })
+        displacementSamples = $displacements.Count
+        residualCount = $residualValues.Count
+        residualWorst = $(if ($residualValues.Count -gt 0) { [math]::Round((($residualValues | Measure-Object -Maximum).Maximum), 6) } else { $null })
+    }
+}
+# #23x D3-C2: the Motion source is read from the same per-case pointers the instance writer publishes.
+# A missing pointer/file is UNCOVERED (never a zero reading); rows==0 is an empty Motion window; any
+# instance-published dropped/truncated row budget is INVALID, so a cropped series can never pass.
+function Read-MotionSource([string]$Dir, [string]$RoleName, $Instance, $Reasons, $Uncovered, $Declared, $Notes) {
+    $kind = [string]$spec.motionKind
+    $series = [System.Collections.Generic.List[object]]::new()
+    $residuals = [System.Collections.Generic.List[object]]::new()
+    $declaredRows = 0
+    $rowDrops = 0
+    $source = $null
+    $bonesRows = 0
+    $bonesNonEmpty = 0
+    $normalsNonEmpty = 0
+    if ($kind -eq 'raiden') {
+        $tsv = Read-Tsv (Join-Path $Dir 'raiden-geometry.tsv')
+        if ($null -eq $tsv) { $Uncovered.Add('position-source-missing:raiden-geometry.tsv'); return $null }
+        foreach ($column in @('ordinal','sample','frame','origin','bones','normals')) {
+            if ($tsv.Header -notcontains $column) { Add-Reason $Reasons 'position-source-invalid' ('raiden-geometry.tsv:' + $column); return $null }
+        }
+        $source = 'raiden-geometry.tsv'
+        foreach ($row in $tsv.Rows) {
+            $point = ConvertTo-MotionPoint (($row.origin -split ',')[0]) (($row.origin -split ',')[1])
+            $series.Add([pscustomobject]@{ key=[string]$row.ordinal; frame=$(if ([string]::IsNullOrEmpty($row.frame)) { $null } else { [double]$row.frame }); x=$(if ($null -ne $point) { $point.x } else { [double]::NaN }); y=$(if ($null -ne $point) { $point.y } else { [double]::NaN }) })
+            $bonesRows++
+            if (-not [string]::IsNullOrWhiteSpace([string]$row.bones)) { $bonesNonEmpty++ }
+            if (-not [string]::IsNullOrWhiteSpace([string]$row.normals)) { $normalsNonEmpty++ }
+        }
+        # raiden publishes 'geometry' 1:1 with raiden-geometry.tsv (RealPlayRaidenBeamInstance.cs:2502)
+        # and 'rows' as the sum of 1+targets+bones points, which is NOT the TSV line count (one line
+        # carries all targets/bones of a sample). Declare the geometry-array length; keep the point
+        # count as a note only, never mixed into a line-count mismatch.
+        $instancePointRows = [int](Get-Prop $Instance 'rows')
+        $declaredRows = @(Get-Prop $Instance 'geometry').Count
+        if ($instancePointRows -gt 0) { $Notes.Add('raiden-instance-point-rows=' + $instancePointRows + ':tsv-sample-rows=' + $tsv.Rows.Count) }
+        $rowDrops = [int](Get-Prop $Instance 'rowDrops')
+    } elseif ($kind -eq 'chain') {
+        if (-not (Test-Prop $Instance 'rounds')) { $Uncovered.Add('position-source-missing:rounds[].chains[].nodes[].motionRows'); return $null }
+        $source = 'rounds[].chains[].nodes[].motionRows'
+        $chainBounded = $false
+        foreach ($round in @(Get-Prop $Instance 'rounds')) {
+            foreach ($chain in @(Get-Prop $round 'chains')) {
+                foreach ($node in @(Get-Prop $chain 'nodes')) {
+                    # A bounded node publishes at most motionRowLimit rows; its declared row count is
+                    # therefore capped at that same limit. 'motionRowsBounded' is a truncation fact,
+                    # not a declared-vs-published mismatch.
+                    $nodeLimit = Get-Prop $node 'motionRowLimit'
+                    $nodeTotal = [int](Get-Prop $node 'motionRowsTotal')
+                    if ($null -ne $nodeLimit -and $nodeLimit -gt 0 -and $nodeTotal -gt [int]$nodeLimit) { $nodeTotal = [int]$nodeLimit }
+                    $declaredRows += $nodeTotal
+                    if ((Get-Prop $node 'motionRowsBounded') -eq $true) { $chainBounded = $true }
+                    foreach ($row in @(Get-Prop $node 'motionRows')) {
+                        $point = ConvertTo-MotionPoint (Get-Prop $row 'x') (Get-Prop $row 'y')
+                        $series.Add([pscustomobject]@{ key=[string](Get-Prop $node 'worldId'); frame=$(Get-Prop $row 'tick'); x=$(if ($null -ne $point) { $point.x } else { [double]::NaN }); y=$(if ($null -ne $point) { $point.y } else { [double]::NaN }) })
+                        $residuals.Add((Get-Prop $row 'trueResidual'))
+                    }
+                }
+            }
+        }
+        # minilead ruling 2026-10-22: a published cap/refusal counter is a declared coverage gap, not
+        # an unexpected drop; it stays out of the verdict and is published as declaredUncovered.
+        $rowDrops = [int](Get-Prop $Instance 'motionRowsDropped')
+        if ($chainBounded) { $Declared.Add('motion-coverage-capped:motionRowsBounded') }
+        if ($rowDrops -gt 0) { $Declared.Add('motion-coverage-capped:motionRowsDropped=' + $rowDrops) }
+    } elseif ($kind -eq 'mgr') {
+        if (-not (Test-Prop $Instance 'allLaserNodes')) { $Uncovered.Add('position-source-missing:allLaserNodes[].motion'); return $null }
+        $source = 'allLaserNodes[].motion'
+        foreach ($node in @(Get-Prop $Instance 'allLaserNodes')) {
+            $declaredRows += [int](Get-Prop $node 'motionRowsTotal')
+            foreach ($row in @(Get-Prop $node 'motion')) {
+                $point = ConvertTo-MotionPoint (Get-Prop $row 'x') (Get-Prop $row 'y')
+                $frame = Get-Prop $row 'tick'
+                if ($null -eq $frame) { $frame = Get-Prop $row 'localTick' }
+                $series.Add([pscustomobject]@{ key=[string](Get-Prop $node 'worldId'); frame=$frame; x=$(if ($null -ne $point) { $point.x } else { [double]::NaN }); y=$(if ($null -ne $point) { $point.y } else { [double]::NaN }) })
+                $residuals.Add((Get-Prop $row 'speedResidual'))
+            }
+        }
+        $rowDrops = [int](Get-Prop $Instance 'samplesDropped')
+        $nodesDropped = [int](Get-Prop $Instance 'nodesDropped')
+        if ($nodesDropped -gt 0) { $Declared.Add('motion-coverage-capped:nodesDropped=' + $nodesDropped) }
+        if ($rowDrops -gt 0) { $Declared.Add('motion-coverage-capped:samplesDropped=' + $rowDrops) }
+    } elseif ($kind -eq 'bh') {
+        if (-not (Test-Prop $Instance 'fields')) { $Uncovered.Add('position-source-missing:fields[].samplePoints'); return $null }
+        $source = 'fields[].samplePoints'
+        foreach ($field in @(Get-Prop $Instance 'fields')) {
+            $declaredRows += [int](Get-Prop $field 'samples')
+            foreach ($pointRow in @(Get-Prop $field 'samplePoints')) {
+                $point = ConvertTo-MotionPoint (Get-Prop $pointRow 'x') (Get-Prop $pointRow 'y')
+                $series.Add([pscustomobject]@{ key=[string](Get-Prop $field 'ordinal'); frame=$null; x=$(if ($null -ne $point) { $point.x } else { [double]::NaN }); y=$(if ($null -ne $point) { $point.y } else { [double]::NaN }) })
+            }
+        }
+        $Declared.Add('motion-timeline-unavailable:bh-sample-points')
+        $rowDrops = [int](Get-Prop $Instance 'rowDrops')
+    } elseif ($kind -eq 'trail') {
+        if (-not (Test-Prop $Instance 'zones')) { $Uncovered.Add('position-source-missing:zones'); return $null }
+        $source = 'zones'
+        $declaredRows = [int](Get-Prop $Instance 'rows')
+        $rowDrops = [int](Get-Prop $Instance 'rowDrops')
+        foreach ($zone in @(Get-Prop $Instance 'zones')) {
+            $point = ConvertTo-MotionPoint (Get-Prop $zone 'spawnX') (Get-Prop $zone 'spawnY')
+            $series.Add([pscustomobject]@{ key=[string](Get-Prop $zone 'ordinal'); frame=(Get-Prop $zone 'spawnFrame'); x=$(if ($null -ne $point) { $point.x } else { [double]::NaN }); y=$(if ($null -ne $point) { $point.y } else { [double]::NaN }) })
+            $residuals.Add((Get-Prop $zone 'delayObserved'))
+        }
+    } elseif ($kind -eq 'circleburst') {
+        if (-not (Test-Prop $Instance 'allNodes') -and -not (Test-Prop $Instance 'remoteProjectiles')) { $Uncovered.Add('position-source-missing:allNodes[]/remoteProjectiles[]'); return $null }
+        $source = 'allNodes[]/remoteProjectiles[]'
+        foreach ($node in @(Get-Prop $Instance 'allNodes')) {
+            $series.Add([pscustomobject]@{ key=('node:' + [string](Get-Prop $node 'ordinal')); frame=(Get-Prop $node 'fireFrame'); x=$null; y=$null })
+        }
+        foreach ($replica in @(Get-Prop $Instance 'remoteProjectiles')) {
+            $point = ConvertTo-MotionPoint (Get-Prop $replica 'firstX') (Get-Prop $replica 'firstY')
+            $series.Add([pscustomobject]@{ key=('replica:' + [string](Get-Prop $replica 'id')); frame=(Get-Prop $replica 'firstFrame'); x=$(if ($null -ne $point) { $point.x } else { [double]::NaN }); y=$(if ($null -ne $point) { $point.y } else { [double]::NaN }) })
+        }
+        # circleburst publishes 'endpoints' (allNodes count) and the remoteProjectiles array; both are
+        # declared counts, so a cropped series can be detected instead of self-certifying.
+        $declaredRows = [int](Get-Prop $Instance 'endpoints') + @(Get-Prop $Instance 'remoteProjectiles').Count
+        $seriesDrops = [int](Get-Prop $Instance 'seriesDrops')
+        $remoteIdsDropped = [int](Get-Prop $Instance 'remoteIdsDropped')
+        $rowDrops = $seriesDrops + $remoteIdsDropped
+        if ($seriesDrops -gt 0) { $Declared.Add('motion-coverage-capped:seriesDrops=' + $seriesDrops) }
+        if ($remoteIdsDropped -gt 0) { $Declared.Add('motion-coverage-capped:remoteIdsDropped=' + $remoteIdsDropped) }
+    } elseif ($kind -eq 'dragun') {
+        if (-not (Test-Prop $Instance 'runs')) { $Uncovered.Add('position-source-missing:runs[].shots[].motionRows'); return $null }
+        $source = 'runs[].shots[].motionRows'
+        foreach ($round in @(Get-Prop $Instance 'runs')) {
+            foreach ($shot in @(Get-Prop $round 'shots')) {
+                # The shot's own 'samples' count is the declared Motion sample count; the published
+                # motionRows array is bounded and can be compared against it.
+                $shotSamples = Get-Prop $shot 'samples'
+                if ($null -ne $shotSamples) { $declaredRows += [int]$shotSamples }
+                foreach ($row in @(Get-Prop $shot 'motionRows')) {
+                    $point = ConvertTo-MotionPoint (Get-Prop $row 'x') (Get-Prop $row 'y')
+                    $series.Add([pscustomobject]@{ key=[string](Get-Prop $shot 'worldId'); frame=(Get-Prop $row 'tick'); x=$(if ($null -ne $point) { $point.x } else { [double]::NaN }); y=$(if ($null -ne $point) { $point.y } else { [double]::NaN }) })
+                    $residuals.Add((Get-Prop $row 'centreError'))
+                }
+            }
+        }
+        if ($declaredRows -eq 0) { $declaredRows = $series.Count }
+        $budgetSkipped = [int](Get-Prop $Instance 'motionBudgetSkipped')
+        if ($budgetSkipped -gt 0) { $Declared.Add('motion-coverage-capped:budget-skipped=' + $budgetSkipped) }
+        $rowDrops = 0
+    } else {
+        $Uncovered.Add('position-source-missing:no-motion-kind'); return $null
+    }
+    if ($series.Count -eq 0) { $Uncovered.Add('motion-rows-empty:' + $source) }
+    if ($declaredRows -gt 0 -and $series.Count -lt $declaredRows) { Add-Reason $Reasons 'position-rows-declared-mismatch' ($RoleName + ':' + $source + ':published=' + $series.Count + ':declared=' + $declaredRows) }
+    if ($bonesRows -gt 0 -and $bonesNonEmpty -eq 0) { Add-Reason $Reasons 'position-bones-empty' ($RoleName + ':raiden-geometry.tsv') }
+    if ($bonesRows -gt 0 -and $normalsNonEmpty -eq 0) { $Notes.Add('position-normals-empty:' + $RoleName + ':raiden-geometry.tsv') }
+    $metrics = Get-MotionMetrics $series $residuals $declaredRows $rowDrops
+    $metrics['kind'] = $kind
+    $metrics['source'] = $source
+    $metrics['bonesRows'] = $bonesRows
+    $metrics['bonesNonEmpty'] = $bonesNonEmpty
+    $metrics['normalsNonEmpty'] = $normalsNonEmpty
+    $metrics['positiveControl'] = [ordered]@{
+        basis = 'instance-declared rows vs published Motion rows (Motion has no frame table; this is its count control)'
+        rowsMatchDeclared = ($declaredRows -eq 0 -or $series.Count -ge $declaredRows)
+        rowDropsZero = ($rowDrops -eq 0)
+        ok = (($declaredRows -eq 0 -or $series.Count -ge $declaredRows) -and $rowDrops -eq 0)
+    }
+    return $metrics
+}
+function Read-MotionCross([string]$Dir, [string]$RoleName, $Reasons, $Uncovered, $Notes) {
+    # Motion runs do write the shared cross series (density source) but the performance-only gates
+    # (frame table, duplicate frame, frame gap, minimum rows) do not apply: a Motion window must not
+    # be failed for a missing Performance frame table.
+    $path = Join-Path $Dir $spec.cross
+    # minilead ruling (GO.md 5, 2026-10-22): a Motion run carries no Performance frame table and the
+    # cross series is optional. Its absence never flips the verdict; the density section then reports
+    # its own declared 'density-source-missing' (a missing source is never published as zero load).
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+    $tsv = Read-Tsv $path
+    if ($null -eq $tsv) { return $null }
+    foreach ($column in @('seconds','phase','frameMs','worldProjectiles','gc0','frame')) {
+        if ($tsv.Header -notcontains $column) { Add-Reason $Reasons 'case-frames-missing-column' ($spec.cross + ':' + $column); return $null }
+    }
+    if ($tsv.Rows.Count -eq 0) { return $null }
+    $rows = [System.Collections.Generic.List[object]]::new()
+    foreach ($row in $tsv.Rows) {
+        try {
+            $rows.Add([pscustomobject]@{
+                frame = [int]::Parse($row.frame, $inv)
+                phase = [int]::Parse($row.phase, $inv)
+                seconds = [double]::Parse($row.seconds, $inv)
+                frameMs = [double]::Parse($row.frameMs, $inv)
+                worldProjectiles = [int]::Parse($row.worldProjectiles, $inv)
+                gc0 = [int]::Parse($row.gc0, $inv)
+            })
+        } catch { Add-Reason $Reasons 'case-frames-invalid-number' ($spec.cross + ':' + $RoleName); return $null }
+    }
+    return $rows
+}
+function Read-Density($CrossRows, $Instance, $Declared) {
+    # minilead ruling (GO.md 5, 2026-10-22): a Motion run may omit the cross series. A missing cross is
+    # reported as a declared 'density-source-missing:cross' (never silently replaced by a zero or by
+    # unrelated instance counters); density is a report-only section and never flips the verdict.
+    if ($null -eq $CrossRows) { $Declared.Add('density-source-missing:cross'); return $null }
+    $phase2 = @()
+    if ($null -ne $CrossRows) { $phase2 = @($CrossRows | Where-Object { $_.phase -eq 2 }) }
+    if ($phase2.Count -gt 0) {
+        $values = @($phase2 | ForEach-Object { [double]$_.worldProjectiles })
+        $positive = @($values | Where-Object { $_ -gt 0 })
+        $peak = ($values | Measure-Object -Maximum).Maximum
+        $density = [ordered]@{
+            source = 'cross:worldProjectiles'
+            phase2Frames = $phase2.Count
+            framesWithLoad = $positive.Count
+            loadCoverage = [math]::Round($positive.Count / [double]$phase2.Count, 4)
+            peak = [math]::Round([double]$peak, 4)
+            mean = [math]::Round((($values | Measure-Object -Average).Average), 4)
+            sum = [math]::Round((($values | Measure-Object -Sum).Sum), 4)
+        }
+        if ($peak -le 0) { $Declared.Add('density-source-missing:cross-all-zero') }
+        return $density
+    }
+    $windowFrames = Get-Prop $Instance 'windowFrames'
+    $windowBulletFrames = Get-Prop $Instance 'windowBulletFrames'
+    $windowPeakBullets = Get-Prop $Instance 'windowPeakBullets'
+    if ($null -ne $windowBulletFrames -or $null -ne $windowPeakBullets) {
+        $peak = if ($null -ne $windowPeakBullets) { [double]$windowPeakBullets } else { 0.0 }
+        $density = [ordered]@{
+            source = 'instance-json:windowBulletFrames/windowPeakBullets'
+            phase2Frames = $(if ($null -ne $windowFrames) { [int]$windowFrames } else { $null })
+            framesWithLoad = $(if ($null -ne $windowBulletFrames) { [int]$windowBulletFrames } else { $null })
+            loadCoverage = $(if ($null -ne $windowFrames -and [int]$windowFrames -gt 0 -and $null -ne $windowBulletFrames) { [math]::Round([int]$windowBulletFrames / [double][int]$windowFrames, 4) } else { $null })
+            peak = [math]::Round($peak, 4)
+            mean = $null
+            sum = $null
+        }
+        if ($peak -le 0) { $Declared.Add('density-source-missing:instance-all-zero') }
+        return $density
+    }
+    $created = Get-Prop $Instance 'created'
+    $peakAlive = Get-Prop $Instance 'peakAlive'
+    if ($null -ne $created -or $null -ne $peakAlive) {
+        $peak = if ($null -ne $peakAlive) { [double]$peakAlive } else { 0.0 }
+        $density = [ordered]@{
+            source = 'instance-json:created/peakAlive'
+            phase2Frames = $null
+            framesWithLoad = $null
+            loadCoverage = $null
+            peak = [math]::Round($peak, 4)
+            mean = $null
+            sum = $null
+            created = $(if ($null -ne $created) { [int]$created } else { $null })
+        }
+        if ($peak -le 0) { $Declared.Add('density-source-missing:instance-all-zero') }
+        return $density
+    }
+    $Declared.Add('density-source-missing')
+    return $null
+}
+function Read-Hooks([string]$Dir, $Instance, $Declared) {
+    # Density counters (windowBulletFrames/windowPeakBullets) are not appearance/audio hooks and are
+    # intentionally excluded here; the hook section only forwards appearance/audio evidence counts.
+    $hookNames = @('uvChanges','animatedUvChanges','vertexPeak','impactVisible','everImpactVisible','sceneBeamCount','sceneBeamSamples','zoneRendererCount','zonesSpawned','zonesDespawned','damageEvents','fireEffects','remoteReceived','remoteSampled','remoteRendererDisabledSamples','remoteMissingSpriteSamples','windowCoveredNodes','sightings','overlapsTotal','rowCap')
+    $found = [ordered]@{}
+    $stack = [System.Collections.Generic.Stack[object]]::new()
+    if ($null -ne $Instance) { $stack.Push($Instance) }
+    $visited = 0
+    while ($stack.Count -gt 0 -and $visited -lt 20000) {
+        $node = $stack.Pop()
+        $visited++
+        if ($null -eq $node) { continue }
+        if (($node -is [System.Collections.IEnumerable]) -and -not ($node -is [string]) -and -not ($node -is [System.Management.Automation.PSCustomObject])) {
+            foreach ($item in @($node)) { $stack.Push($item) }
+            continue
+        }
+        if (-not ($node -is [System.Management.Automation.PSCustomObject])) { continue }
+        foreach ($property in $node.PSObject.Properties) {
+            if ($hookNames -contains $property.Name) {
+                if (-not $found.Contains($property.Name)) { $found[$property.Name] = [ordered]@{ occurrences=0; sum=0.0; max=$null } }
+                $entry = $found[$property.Name]
+                $entry.occurrences++
+                $value = $property.Value
+                if ($value -is [bool]) { continue }
+                try {
+                    $number = [double]$value
+                    $entry.sum += $number
+                    if ($null -eq $entry.max -or $number -gt $entry.max) { $entry.max = $number }
+                } catch { }
+            } elseif ($property.Value -is [System.Management.Automation.PSCustomObject] -or (($property.Value -is [System.Collections.IEnumerable]) -and -not ($property.Value -is [string]))) {
+                $stack.Push($property.Value)
+            }
+        }
+    }
+    foreach ($name in @('fx-damage-attribution.tsv','teammate-presentation.json')) {
+        $path = Join-Path $Dir $name
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            $rows = 0
+            if ($name -like '*.tsv') { $rows = [math]::Max(0, @(Get-Content -LiteralPath $path).Count - 1) }
+            else {
+                $json = Read-Json $path
+                if ($null -ne $json) {
+                    if ($json -is [System.Array]) { $rows = @($json).Count }
+                    else { $rows = @($json.PSObject.Properties).Count }
+                }
+            }
+            $found[$name] = [ordered]@{ occurrences=1; rows=$rows; sha256=(Get-Sha256 $path) }
+        } else { $Declared.Add('hook-source-missing:' + $name) }
+    }
+    if ($found.Count -eq 0) { $Declared.Add('hook-source-missing:instance-json') }
+    return $found
 }
 
 function Build-AnalysisSequence($CrossRows, $FrameTable, [string]$RoleName, $Reasons, $Aux) {
@@ -377,14 +778,38 @@ $roleResults = [ordered]@{}
 $allReasons = [System.Collections.Generic.List[object]]::new()
 $allUncovered = [System.Collections.Generic.List[string]]::new()
 $allDeclared = [System.Collections.Generic.List[string]]::new()
+# #23x D3: declared coverage gaps contributed by the new density/hook/Motion-cap sections live in
+# their own additive field so the frozen #23c 'declaredUncovered' list keeps its exact contents
+# (GO.md 5 R-4: existing fields unchanged, new keys only).
+$allDeclaredCoverage = [System.Collections.Generic.List[string]]::new()
 $allNotes = [System.Collections.Generic.List[string]]::new()
 foreach ($reason in $globalReasons) { $allReasons.Add($reason) }
+
+# #23x D3-B: resolve the observation mode once for the whole run. 'auto' follows
+# instance.measurement (all roles must agree; an unknown measurement is INVALID, never silently
+# treated as a Performance run). Explicit performance/motion still validate every role instance.
+$roleInstances = @{}
+$roleMeasurements = @{}
+foreach ($roleName in $Role) {
+    $roleInstances[$roleName] = Read-Json (Join-Path (Join-Path $Run $roleName) 'projectile-instance.json')
+    $roleMeasurements[$roleName] = $(if ($null -ne $roleInstances[$roleName]) { [string]$roleInstances[$roleName].measurement } else { $null })
+}
+$resolvedAnalysisMode = $AnalysisMode
+if ($AnalysisMode -eq 'auto') {
+    $resolvedAnalysisMode = 'performance'
+    $seenMeasurements = @($roleMeasurements.Values | Where-Object { $null -ne $_ -and [string]$_ -ne '' } | Sort-Object -Unique)
+    if ($seenMeasurements.Count -eq 1) {
+        if ([string]$seenMeasurements[0] -eq 'Motion') { $resolvedAnalysisMode = 'motion' }
+        elseif ([string]$seenMeasurements[0] -ne 'Performance') { $resolvedAnalysisMode = 'invalid' }
+    } elseif ($seenMeasurements.Count -gt 1) { $resolvedAnalysisMode = 'invalid' }
+}
 
 foreach ($roleName in $Role) {
     $dir = Join-Path $Run $roleName
     $reasons = [System.Collections.Generic.List[object]]::new()
     $uncovered = [System.Collections.Generic.List[string]]::new()
     $declared = [System.Collections.Generic.List[string]]::new()
+    $declaredCoverage = [System.Collections.Generic.List[string]]::new()
     $notes = [System.Collections.Generic.List[string]]::new()
     $aux = [ordered]@{ beforeCaseFrames = 0; afterCaseFrames = 0 }
     $instance = $null
@@ -392,28 +817,52 @@ foreach ($roleName in $Role) {
     $frameTable = $null
     $crossRows = $null
     $activityInfo = $null
+    $motionInfo = $null
+    $density = $null
+    $hooks = $null
+    $roleMode = $resolvedAnalysisMode
     $windows = [ordered]@{ pre=$null; load=$null; activeLoad=$null; noFieldOrIncoming=$null; idleLoad=$null; tail=$null }
     $phaseComposition = [ordered]@{ phase0=0; phase1=0; phase2=0; phase3=0 }
     if ($identityBlocked) {
         Add-Reason $reasons 'identity-expected-missing' 'windows-not-computed'
     } else {
-        $instance = Read-Json (Join-Path $dir 'projectile-instance.json')
+        $instance = $roleInstances[$roleName]
         if ($null -eq $instance) {
             Add-Reason $reasons 'case-json-missing' $roleName
         } else {
             if ([string]$instance.role -ne $roleName) { Add-Reason $reasons 'case-json-invalid' 'role' }
             if ([string]$instance.instanceId -ne $Case) { Add-Reason $reasons 'case-json-invalid' ('instanceId=' + [string]$instance.instanceId) }
-            if ([string]$instance.measurement -ne 'Performance') { Add-Reason $reasons 'case-json-invalid' ('measurement=' + [string]$instance.measurement) }
+            # #23x D3-B: the measurement must match the resolved/declared mode. Auto with an unknown
+            # measurement is INVALID; a Motion instance can never be analysed as Performance.
+            if ($roleMode -eq 'motion') {
+                if ([string]$instance.measurement -ne 'Motion') { Add-Reason $reasons 'case-json-invalid' ('measurement=' + [string]$instance.measurement) }
+            } elseif ($roleMode -eq 'performance') {
+                if ([string]$instance.measurement -ne 'Performance') { Add-Reason $reasons 'case-json-invalid' ('measurement=' + [string]$instance.measurement) }
+            } else {
+                Add-Reason $reasons 'case-json-invalid' ('measurement=' + [string]$instance.measurement)
+            }
             if ([string]$instance.status -ne 'NATIVE_OBSERVED_REVIEW_REQUIRED') { Add-Reason $reasons 'case-json-invalid' ('status=' + [string]$instance.status) }
             if ($instance.validated -ne $true -or $instance.passed -ne $true) { Add-Reason $reasons 'case-json-invalid' 'validated/passed' }
             $failedChecks = @($instance.checks | Where-Object { $null -ne $_ -and $_.passed -ne $true }).Count
             if ($failedChecks -gt 0) { Add-Reason $reasons 'case-json-invalid' ('checks-failed=' + $failedChecks) }
             if ([int]$instance.rowDrops -ne 0 -or [int]$instance.frameDrops -ne 0) { Add-Reason $reasons 'frame-observations-dropped' ($roleName + ':rows=' + $instance.rowDrops + ':frames=' + $instance.frameDrops) }
         }
-        $capture = Read-CaptureProfile $dir $reasons $uncovered
-        $frameTable = Read-FrameTable $dir $roleName $reasons $uncovered $notes
-        $crossRows = Read-CrossTable $dir $roleName $reasons $uncovered $notes
-        if ($null -ne $frameTable -and $null -ne $crossRows) {
+        if ($roleMode -eq 'motion') {
+            # #23x D3-C2: Motion has no frame table and no Performance profile gate. Existing tables
+            # are read report-only (never mixed into a percentile table); absence is not INVALID.
+            $capture = Read-CaptureProfile $dir $reasons $uncovered -AllowNonPerformance
+            if (Test-Path -LiteralPath (Join-Path $dir 'frame-times.tsv') -PathType Leaf) {
+                $frameTable = Read-FrameTable $dir $roleName $reasons $uncovered $notes 0
+                if ($null -ne $frameTable) { $notes.Add('motion-frame-times-report-only:n=' + $frameTable.ByFrame.Count) }
+            } else { $notes.Add('motion-frame-times-absent:allowed') }
+            $crossRows = Read-MotionCross $dir $roleName $reasons $uncovered $notes
+            if ($null -ne $instance) { $motionInfo = Read-MotionSource $dir $roleName $instance $reasons $uncovered $declaredCoverage $notes }
+        } else {
+            $capture = Read-CaptureProfile $dir $reasons $uncovered
+            $frameTable = Read-FrameTable $dir $roleName $reasons $uncovered $notes $effectiveMinRoleRows
+            $crossRows = Read-CrossTable $dir $roleName $reasons $uncovered $notes $effectiveMinRoleRows
+        }
+        if ($roleMode -ne 'motion' -and $null -ne $frameTable -and $null -ne $crossRows) {
             $sequence = Build-AnalysisSequence $crossRows $frameTable $roleName $reasons $aux
             foreach ($row in $sequence) { if ($row.phase -ge 0 -and $row.phase -le 3) { $phaseComposition[('phase' + $row.phase)]++ } }
             if ($phaseComposition.phase2 -eq 0) { Add-Reason $reasons 'phase-composition-empty' ($roleName + ':phase2=0') }
@@ -484,12 +933,17 @@ foreach ($roleName in $Role) {
                 $windows.load['positiveControl'] = $positive
             }
         }
+        # #23x D3-C3/C4: density and hook counts are report-only. A missing source is declared
+        # UNCOVERED (it never flips the verdict and is never published as a zero reading).
+        $density = Read-Density $crossRows $instance $declaredCoverage
+        $hooks = Read-Hooks $dir $instance $declaredCoverage
     }
     $verdict = 'VALID'
     if ($reasons.Count -gt 0) { $verdict = 'INVALID' } elseif ($uncovered.Count -gt 0) { $verdict = 'UNCOVERED' }
     foreach ($reason in $reasons) { $allReasons.Add($reason) }
     foreach ($item in $uncovered) { $allUncovered.Add($item) }
     foreach ($item in $declared) { $allDeclared.Add($item) }
+    foreach ($item in $declaredCoverage) { $allDeclaredCoverage.Add($item) }
     foreach ($item in $notes) { $allNotes.Add($item) }
     $roleResults[$roleName] = [ordered]@{
         role = $roleName
@@ -507,9 +961,23 @@ foreach ($roleName in $Role) {
         replicaPresence = $(if ($null -ne $activityInfo) { $activityInfo.ReplicaPresent } else { $null })
         frameRows = $(if ($null -ne $frameTable) { $frameTable.ByFrame.Count } else { 0 })
         crossRows = $(if ($null -ne $crossRows) { $crossRows.Count } else { 0 })
+        # #23x D3-F (minilead R-4): additive keys only; the frozen #23c keys above keep their names
+        # and values, so a deep compare of the baseline fields is unchanged.
+        analysisMode = $roleMode
+        motion = $motionInfo
+        density = $density
+        hooks = $hooks
+        declaredCoverage = @($declaredCoverage)
         windows = $windows
     }
 }
+
+# #23x D3-F closure (metis-plan v2 §F-1): the top-level declaredUncovered is the stable-order
+# union of the frozen per-role declaredUncovered list and the additive declaredCoverage list.
+# Per-role frozen fields (GO R-4) are untouched; duplicates keep their first occurrence.
+$allDeclaredTop = [System.Collections.Generic.List[string]]::new()
+foreach ($item in $allDeclared) { if (-not $allDeclaredTop.Contains($item)) { $allDeclaredTop.Add($item) } }
+foreach ($item in $allDeclaredCoverage) { if (-not $allDeclaredTop.Contains($item)) { $allDeclaredTop.Add($item) } }
 
 $overallVerdict = 'VALID'
 if ($allReasons.Count -gt 0) { $overallVerdict = 'INVALID' } elseif ($allUncovered.Count -gt 0) { $overallVerdict = 'UNCOVERED' }
@@ -520,7 +988,14 @@ $comparison = [ordered]@{
     nonGcP95Delta=$null; nonGcP99Delta=$null; nonGcOver50Delta=$null; nonGcOver100Delta=$null
     createdA=$null; createdB=$null; activeLoadAux=$null
 }
-if ($Role.Count -ge 2 -and $overallVerdict -ne 'INVALID') {
+$motionRun = ($resolvedAnalysisMode -eq 'motion')
+if ($motionRun) {
+    # #23x D3-C2: a Motion analysis has no percentile table, so the A/B percentile comparison is
+    # explicitly not applicable instead of being computed from Motion rows.
+    $comparison.status = 'NOT-APPLICABLE:motion'
+    $comparison.basis = 'motion-analysis carries no percentile table; no clientOnly/A-B percentile comparison is computed'
+}
+if (-not $motionRun -and $Role.Count -ge 2 -and $overallVerdict -ne 'INVALID') {
     $roleA = $roleResults[$Role[0]]
     $roleB = $roleResults[$Role[1]]
     if ($null -ne $roleA -and $null -ne $roleB -and $null -ne $roleA['windows']['load'] -and $null -ne $roleB['windows']['load']) {
@@ -604,18 +1079,31 @@ foreach ($roleName in $Role) {
 }
 
 $output = [ordered]@{
-    schema = 1
+    # #23x D3-F: schema 2 adds sections/measurement fields; every pre-existing key keeps its name and
+    # meaning (the frozen #23c consumers keep reading the same rows).
+    schema = 2
+    reportOnly = $true
     analyzer = 'analyze_fx_instance_performance.ps1'
     generatedUtc = (Get-Date).ToUniversalTime().ToString('o')
     case = $Case
     run = $Run
     roles = @($Role)
     mode = $Mode
+    analysisMode = $resolvedAnalysisMode
+    analysisModeRequested = $AnalysisMode
+    minRoleRows = $effectiveMinRoleRows
+    sections = [ordered]@{
+        performance = $(if ($motionRun) { 'not-applicable:motion' } else { 'present' })
+        position = $(if ($motionRun) { 'per-role motion rows (report-only)' } else { 'pointers-only:performance' })
+        density = 'per-role report-only (no threshold)'
+        hooks = 'per-role report-only (no audio/appearance verdict)'
+    }
     identity = [ordered]@{ installedHash=$installedHash; productHash=$productHash; expectedInstalledHash=$ExpectedInstalledHash; expectedProductSha256=$ExpectedProductSha256; checked=($Mode -eq 'evidence') }
     verdict = $overallVerdict
     reasons = @($allReasons)
     uncovered = @($allUncovered)
-    declaredUncovered = @($allDeclared)
+    declaredUncovered = @($allDeclaredTop)
+    declaredCoverage = @($allDeclaredCoverage)
     notes = @($allNotes)
     boundary = @(
         'Windows are read from the driver cross table (closed phase column); performance percentiles use the driver cross-table frameMs (4 decimals, the same series the driver self-reported).',
@@ -628,7 +1116,12 @@ $output = [ordered]@{
         'clientOnlyNonGcOver100 is reported on the declared basis (default: each role phase2 load window); an auxiliary activeLoad row is published only when both roles have activity. It is never an equal-load A/B claim and never a product PASS.',
         'beforeCaseFrames/afterCaseFrames are auxiliary buckets outside the closed phases; they are never merged into pre.',
         'Identity: Mode=evidence requires an explicit 64-hex ExpectedProductSha256 and compares installedHash, productHash and the default 64-hex ExpectedInstalledHash exactly (case-insensitive). A short ExpectedInstalledHash passed by the caller is an explicit caller-chosen prefix; the default never uses a prefix.',
-        'Mode=smoke does not issue an identity verdict; it records the measured identity for historical runs.'
+        'Mode=smoke does not issue an identity verdict; it records the measured identity for historical runs.',
+        'AnalysisMode=motion is report-only: it publishes Motion rows/stride/rowDrops/position deltas and never a Performance conclusion. Motion has no percentile table; a Motion analysis cannot be quoted as a performance reading.',
+        'Position deltas are readings, not pass criteria; no displacement threshold is applied here.',
+        'Density counters are per-role report-only (A and B are published separately, no threshold, no A/B load-equality claim). Hook counts are report-only and never an audio/appearance verdict.',
+        'This analyzer never emits a product PASS/FAIL field; VALID/INVALID/UNCOVERED only describe the analysis inputs.',
+        'Declared gaps are closed at the top level: declaredUncovered is the stable-order union of the frozen per-role list and the additive declaredCoverage list (deduplicated, first occurrence wins); per-role frozen fields keep their exact baseline values. The analyzer is report-only (reportOnly=true) and never emits a product PASS/FAIL verdict field.'
     )
     rolesMetrics = $roleResults
     comparison = $comparison
@@ -641,6 +1134,12 @@ $output = [ordered]@{
         captureProfile = @($Role | ForEach-Object { [ordered]@{ role=$_; sha256=(Get-Sha256 (Join-Path (Join-Path $Run $_) 'capture-profile.json')) } })
     }
 }
+if ($motionRun) {
+    # #23x D3-C2: a Motion analysis writes exactly one file (motion-analysis-<case>.json). It never
+    # writes a performance table or a trajectory table, so Motion rows cannot leak into a percentile
+    # table and no reader can mistake it for a Performance reading.
+    $output | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath (Join-Path $Out ('motion-analysis-' + $Case + '.json')) -Encoding utf8NoBOM
+} else {
 $output | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath (Join-Path $Out ('performance-analysis-' + $Case + '.json')) -Encoding utf8NoBOM
 $trajectory | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $Out ('trajectory-analysis-' + $Case + '.json')) -Encoding utf8NoBOM
 
@@ -737,6 +1236,7 @@ foreach ($roleName in $Role) {
     $tmd.Add('- ' + $roleName + ': geometry=' + $row.geometryTable + '; pointers=' + (($row.trajectoryPointers) -join ',') + '; activity=' + $row.activityKind + '; replicaPresence=' + $row.replicaPresence + '; uncovered=' + (($row.uncovered) -join ','))
 }
 $tmd | Set-Content -LiteralPath (Join-Path $Out ('trajectory-analysis-' + $Case + '.md')) -Encoding utf8NoBOM
+}
 
-Write-Output ('FX-INSTANCE ' + $overallVerdict + ' case=' + $Case + ' roles=' + ($Role -join ',') + ' reasons=' + @($allReasons).Count + ' uncovered=' + @($allUncovered).Count)
+Write-Output ('FX-INSTANCE ' + $overallVerdict + ' case=' + $Case + ' mode=' + $resolvedAnalysisMode + ' roles=' + ($Role -join ',') + ' reasons=' + @($allReasons).Count + ' uncovered=' + @($allUncovered).Count)
 if ($overallVerdict -eq 'VALID') { exit 0 } elseif ($overallVerdict -eq 'UNCOVERED') { exit 3 } else { exit 2 }

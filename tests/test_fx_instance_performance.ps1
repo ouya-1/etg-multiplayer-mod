@@ -6,7 +6,7 @@
 # Red-first: when the analyzer is missing the gate exits 1 and never silently passes.
 [CmdletBinding(DefaultParameterSetName = 'Analysis')]
 param(
-    [Parameter(ParameterSetName = 'Analysis', Mandatory = $true)][Parameter(ParameterSetName = 'Native', Mandatory = $true)][ValidateSet('black-hole-base-field','helicopter-lightning-chain','raiden-multitarget-beam','trail-zone-delayed-hit','tachyon-endpoint-reverse')][string]$Case,
+    [Parameter(ParameterSetName = 'Analysis', Mandatory = $true)][Parameter(ParameterSetName = 'Native', Mandatory = $true)][ValidateSet('black-hole-base-field','helicopter-lightning-chain','raiden-multitarget-beam','trail-zone-delayed-hit','tachyon-endpoint-reverse','metalgearrat-laser-hold','circleburst-challenge-links','dragun-negative-space-pattern','dragun-negative-wiggle')][string]$Case,
     [Parameter(ParameterSetName = 'Analysis', Mandatory = $true)][string]$Run,
     [Parameter(ParameterSetName = 'Gate', Mandatory = $true)][switch]$Gate,
     [Parameter(ParameterSetName = 'Native', Mandatory = $true)][switch]$Native,
@@ -16,7 +16,11 @@ param(
     [string[]]$Role = @('A','B'),
     [switch]$AllowSingleRole,
     [ValidateSet('smoke','evidence')][string]$Mode = 'smoke',
+    # #23x D3: observation analysis mode forwarded to the analyzer; 'auto' is the analyzer default.
+    [ValidateSet('auto','performance','motion')][string]$AnalysisMode = 'auto',
+    [int]$RequireMinRoleRows = 0,
     [string]$ExpectedProductSha256 = '',
+    [string]$ExpectedInstalledHash = '',
     [string]$ProductPath,
     [switch]$DryRun
 )
@@ -61,21 +65,35 @@ if ($PSCmdlet.ParameterSetName -eq 'Native') {
 
 if ($PSCmdlet.ParameterSetName -eq 'Analysis') {
     $null = New-Item -ItemType Directory -Path $Out -Force
-    $call = @{ Case=$Case; Run=$Run; Out=$Out; Role=$Role; Mode=$Mode; ExpectedProductSha256=$ExpectedProductSha256 }
+    $call = @{ Case=$Case; Run=$Run; Out=$Out; Role=$Role; Mode=$Mode; AnalysisMode=$AnalysisMode; RequireMinRoleRows=$RequireMinRoleRows; ExpectedProductSha256=$ExpectedProductSha256 }
+    # #23x D3 (TESTS-DESIGN 4.2 point 6): the Analysis branch forwards the caller's installed hash;
+    # without this forward the analyzer compares the current plugin against the 0.138.1 default and
+    # every current-identity evidence run is INVALID.
+    if (-not [string]::IsNullOrEmpty($ExpectedInstalledHash)) { $call.ExpectedInstalledHash = $ExpectedInstalledHash }
     if ($AllowSingleRole) { $call.AllowSingleRole = $true }
     & $Analyzer @call | Out-Null
     $exit = $LASTEXITCODE
-    $jsonPath = Join-Path $Out ('performance-analysis-' + $Case + '.json')
+    $artifact = if ($AnalysisMode -eq 'motion') { 'motion-analysis-' } else { 'performance-analysis-' }
+    $jsonPath = Join-Path $Out ($artifact + $Case + '.json')
+    if (-not (Test-Path -LiteralPath $jsonPath) -and $AnalysisMode -eq 'auto') {
+        $motionPath = Join-Path $Out ('motion-analysis-' + $Case + '.json')
+        if (Test-Path -LiteralPath $motionPath) { $jsonPath = $motionPath; $artifact = 'motion-analysis-' }
+    }
+    $usedMotion = ($artifact -eq 'motion-analysis-')
     $json = if (Test-Path -LiteralPath $jsonPath) { Get-Content -LiteralPath $jsonPath -Raw | ConvertFrom-Json } else { $null }
     $verdict = if ($null -ne $json) { [string]$json.verdict } else { 'NO-RESULT' }
-    [ordered]@{ schema=1; mode='analysis'; case=$Case; run=$Run; exit=$exit; verdict=$verdict; identityMode=$Mode
+    [ordered]@{ schema=2; mode='analysis'; case=$Case; run=$Run; exit=$exit; verdict=$verdict; identityMode=$Mode
+        analysisMode=$(if ($null -ne $json) { [string]$json.analysisMode } else { $AnalysisMode })
+        minRoleRows=$(if ($null -ne $json) { $json.minRoleRows } else { $RequireMinRoleRows })
         reasons=$(if ($null -ne $json) { @($json.reasons) } else { @() })
         uncovered=$(if ($null -ne $json) { @($json.uncovered) } else { @() })
         declaredUncovered=$(if ($null -ne $json) { @($json.declaredUncovered) } else { @() })
         analyzerSha256=$(Get-FileHash -LiteralPath $Analyzer -Algorithm SHA256).Hash
-        performanceJson=$jsonPath; trajectoryJson=(Join-Path $Out ('trajectory-analysis-' + $Case + '.json')) } |
+        performanceJson=$(if ($usedMotion) { $null } else { $jsonPath })
+        motionJson=$(if ($usedMotion) { $jsonPath } else { $null })
+        trajectoryJson=$(if ($usedMotion) { $null } else { (Join-Path $Out ('trajectory-analysis-' + $Case + '.json')) }) } |
         ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $Out ('case-result-' + $Case + '.json')) -Encoding utf8NoBOM
-    Write-Output ('FX-CASE ' + $verdict + ' case=' + $Case + ' exit=' + $exit)
+    Write-Output ('FX-CASE ' + $verdict + ' case=' + $Case + ' mode=' + $AnalysisMode + ' exit=' + $exit)
     exit $exit
 }
 
@@ -105,8 +123,13 @@ function CheckUncovered($Json, [string]$Code, [string]$Name) {
     Check $found ("$Name (missing uncovered $Code)")
 }
 function CheckDeclared($Json, [string]$Code, [string]$Name) {
+    # #23x D3-F closure (metis-plan v2 §F-1): only the top-level declaredUncovered is read. The
+    # analyzer now publishes the stable-order union of the frozen per-role list and declaredCoverage,
+    # so a regression that drops the closure can no longer be masked by a role-level or additive list.
     $found = $false
-    if ($null -ne $Json) { foreach ($item in @($Json.declaredUncovered)) { if (([string]$item).StartsWith($Code)) { $found = $true } } }
+    if ($null -ne $Json) {
+        foreach ($item in @($Json.declaredUncovered)) { if (([string]$item).StartsWith($Code)) { $found = $true } }
+    }
     Check $found ("$Name (missing declared $Code)")
 }
 function CheckNote($Json, [string]$Needle, [string]$Name) {
@@ -129,16 +152,29 @@ function Get-CrossName([string]$CaseId) {
         'raiden-multitarget-beam' { return 'raiden-beam-frames.tsv' }
         'trail-zone-delayed-hit' { return 'trail-zone-frames.tsv' }
         'tachyon-endpoint-reverse' { return 'tachyon-frames.tsv' }
+        # #23x D3-A: the four registry cases added by the frozen design.
+        'metalgearrat-laser-hold' { return 'metalgearrat-laser-frames.tsv' }
+        'circleburst-challenge-links' { return 'circleburst-frames.tsv' }
+        'dragun-negative-space-pattern' { return 'dragun-negative-space-frames.tsv' }
+        'dragun-negative-wiggle' { return 'dragun-negative-space-frames.tsv' }
     }
     throw ('unknown case ' + $CaseId)
 }
-function Invoke-Analyzer([string]$Root, [string]$CaseId, [string]$AnalysisOut, [string[]]$RoleList = @('A','B'), [string]$AnalysisMode = 'smoke', [string]$ExpectedSha = '') {
-    $call = @{ Case=$CaseId; Run=$Root; Out=$AnalysisOut; Role=$RoleList; Mode=$AnalysisMode; ExpectedProductSha256=$ExpectedSha }
+function Invoke-Analyzer([string]$Root, [string]$CaseId, [string]$AnalysisOut, [string[]]$RoleList = @('A','B'), [string]$AnalysisMode = 'smoke', [string]$ExpectedSha = '', [string]$Observation = 'auto', [string]$InstalledSha = '', [int]$MinRows = 0) {
+    $call = @{ Case=$CaseId; Run=$Root; Out=$AnalysisOut; Role=$RoleList; Mode=$AnalysisMode; AnalysisMode=$Observation; RequireMinRoleRows=$MinRows; ExpectedProductSha256=$ExpectedSha }
+    if (-not [string]::IsNullOrEmpty($InstalledSha)) { $call.ExpectedInstalledHash = $InstalledSha }
     & $Analyzer @call | Out-Null
     $exit = $LASTEXITCODE
-    $jsonPath = Join-Path $AnalysisOut ('performance-analysis-' + $CaseId + '.json')
+    # The analyzer picks its artifact from the run's own measurement under 'auto'; read whichever
+    # artifact it really wrote (motion-analysis for a Motion run, performance-analysis otherwise).
+    $artifact = if ($Observation -eq 'motion') { 'motion-analysis-' } else { 'performance-analysis-' }
+    $jsonPath = Join-Path $AnalysisOut ($artifact + $CaseId + '.json')
+    if (-not (Test-Path -LiteralPath $jsonPath) -and $Observation -eq 'auto') {
+        $motionPath = Join-Path $AnalysisOut ('motion-analysis-' + $CaseId + '.json')
+        if (Test-Path -LiteralPath $motionPath) { $jsonPath = $motionPath; $artifact = 'motion-analysis-' }
+    }
     $json = if (Test-Path -LiteralPath $jsonPath) { try { Get-Content -LiteralPath $jsonPath -Raw | ConvertFrom-Json } catch { $null } } else { $null }
-    return [pscustomobject]@{ Exit=$exit; Json=$json }
+    return [pscustomobject]@{ Exit=$exit; Json=$json; Artifact=$jsonPath; AnalysisMode=$(if ($null -ne $json) { [string]$json.analysisMode } else { $Observation }) }
 }
 
 function New-FixtureRole([string]$Root, [string]$CaseId, [string]$RoleName, [hashtable]$Spec) {
@@ -178,6 +214,7 @@ function New-FixtureRole([string]$Root, [string]$CaseId, [string]$RoleName, [has
         $crossLines.Add(('{0:F7}' -f $row.seconds) + $tab + $row.phase + $tab + ('{0:F4}' -f $row.frameMs) + $tab + $wp + $tab + $gc + $tab + $row.frame + $tab + '0' + $tab + '0')
     }
     if ($Spec.ContainsKey('dropCrossRow') -and [bool]$Spec.dropCrossRow) { $crossLines.RemoveAt([int][math]::Floor($crossLines.Count / 2)) }
+    if ($Spec.ContainsKey('duplicateFrame') -and [bool]$Spec.duplicateFrame) { $crossLines.Insert($crossLines.Count - 1, $crossLines[$crossLines.Count - 1]) }
     Set-Content -LiteralPath (Join-Path $dir (Get-CrossName $CaseId)) -Value $crossLines -Encoding utf8NoBOM
     $ftLines = [System.Collections.Generic.List[string]]::new()
     $ftLines.Add(('seconds' + $tab + 'deltaMs' + $tab + 'frame' + $tab + 'loading' + $tab + 'wallClock' + $tab + 'clockText' + $tab + 'gc0' + $tab + 'gc1' + $tab + 'gc2' + $tab + 'heapBytes' + $tab + 'heapSizeBytes'))
@@ -201,6 +238,14 @@ function New-FixtureRole([string]$Root, [string]$CaseId, [string]$RoleName, [has
         if ($Spec.ContainsKey('gcRegressFrame') -and $null -ne $Spec.gcRegressFrame -and $f -eq [int]$Spec.gcRegressFrame) { $currentGc = $currentGc - 2 }
         $ftLines.Add(('{0:F4}' -f $sec) + $tab + ('{0:F3}' -f $delta) + $tab + $f + $tab + 'False' + $tab + '2026-10-22T00:00:00.0000000+08:00' + $tab + '00:00:00.000' + $tab + $currentGc + $tab + $currentGc + $tab + $currentGc + $tab + [long]$heap + $tab + '400000000')
         $heap = $heap + 100000.0
+    }
+    if ($Spec.ContainsKey('frameTimesRows') -and [int]$Spec.frameTimesRows -gt 0 -and ($ftLines.Count - 1) -gt [int]$Spec.frameTimesRows) {
+        # Precise row-count knob for the #23x D3-C5 599-row INVALID case (the frame table normally has
+        # cross rows + 150 context rows; shrinking the cross alone would not make the frame table 599).
+        $keepCount = [int]$Spec.frameTimesRows + 1
+        $keptRows = [System.Collections.Generic.List[string]]::new()
+        for ($i = 0; $i -lt $keepCount; $i++) { $keptRows.Add($ftLines[$i]) }
+        $ftLines = $keptRows
     }
     if ($Spec.ContainsKey('dropFrameTimesRows') -and [int]$Spec.dropFrameTimesRows -gt 0) {
         $drop = [int]$Spec.dropFrameTimesRows
@@ -234,14 +279,103 @@ function New-FixtureRole([string]$Root, [string]$CaseId, [string]$RoleName, [has
         sampleSeconds=39.9; loadSeconds=44.0
         fixtureHealth=1000; collisionAndDamageUnmodified=$true; nativeEffectsUnmodified=$true; notCovered=@()
     }
+    # #23x D3: observation mode and per-role Motion payload. 'analysis' defaults to Performance so the
+    # historical fixtures are unchanged.
+    $measurement = if ($Spec.ContainsKey('analysis')) { [string]$Spec.analysis } else { 'Performance' }
+    $instance.measurement = $measurement
+    if ($Spec.ContainsKey('rowDrops')) { $instance.rowDrops = [int]$Spec.rowDrops }
+    $phase2Wp = @($crossRows | Where-Object { $_.phase -eq 2 } | ForEach-Object { if ($activeIndexes -contains $_.indexInPhase) { 3 } else { 0 } })
+    $instance.windowFrames = $phase2Wp.Count
+    $instance.windowBulletFrames = @($phase2Wp | Where-Object { $_ -gt 0 }).Count
+    $instance.windowPeakBullets = $(if ($phase2Wp.Count -gt 0) { ($phase2Wp | Measure-Object -Maximum).Maximum } else { 0 })
+    if ($measurement -eq 'Motion') {
+        $motionCount = if ($Spec.ContainsKey('motionRowsPerSeries')) { [int]$Spec.motionRowsPerSeries } else { 3 }
+        $motionRows = @(for ($m = 0; $m -lt $motionCount; $m++) {
+            [ordered]@{ tick = (100 + $m); x = [double](10 + $m); y = [double](20 + $m); trueResidual = 0.0; speedResidual = 0.0; centreError = 0.0 }
+        })
+        switch ($CaseId) {
+            'metalgearrat-laser-hold' {
+                # Assign directly: an if-expression would unroll an empty array into $null.
+                if ($Spec.ContainsKey('emptyMotion') -and [bool]$Spec.emptyMotion) { $nodes = @() }
+                else { $nodes = @([ordered]@{ ordinal = 0; worldId = 777001; motionRowsTotal = $motionCount; motionRowLimit = 200; samples = $motionCount; samplesDropped = 0; motion = $motionRows }) }
+                $instance['allLaserNodes'] = $nodes
+                $instance['samplesDropped'] = 0
+                $instance['nodesDropped'] = 0
+            }
+            'helicopter-lightning-chain' {
+                $bounded = if ($Spec.ContainsKey('motionRowsBounded') -and [bool]$Spec.motionRowsBounded) { $true } else { $false }
+                $instance['rounds'] = @([ordered]@{
+                    round = 1
+                    chains = @([ordered]@{ ordinal = 0; nodes = @([ordered]@{
+                        ordinal = 0; worldId = 777002; motionRowsTotal = $motionCount; motionRowLimit = 40
+                        motionRowsBounded = $bounded; motionRows = $motionRows }) }) })
+                $instance['motionRowsDropped'] = 0
+            }
+            'black-hole-base-field' {
+                $points = @(for ($m = 0; $m -lt $motionCount; $m++) { [ordered]@{ x = [double](30 + $m); y = [double](40 + $m) } })
+                $instance['fields'] = @([ordered]@{ ordinal = 0; worldId = 777003; samples = $motionCount; samplePoints = $points })
+            }
+            'trail-zone-delayed-hit' {
+                $zones = @(for ($m = 0; $m -lt $motionCount; $m++) {
+                    [ordered]@{ ordinal = $m; spawnFrame = (2000 + $m); spawnX = [double](50 + $m); spawnY = [double](60 + $m)
+                        queryFrame = (2002 + $m); despawnFrame = (2005 + $m); delayObserved = 0.033; overlaps = 0; damageEvents = 0 }
+                })
+                $instance['zones'] = $zones
+                $declaredZoneRows = $zones.Count
+                if ($Spec.ContainsKey('motionDeclaredExtra')) { $declaredZoneRows += [int]$Spec.motionDeclaredExtra }
+                $instance['rows'] = $declaredZoneRows
+                $instance['rowDrops'] = 0
+            }
+            'circleburst-challenge-links' {
+                $instance['endpoints'] = 2
+                $instance['allNodes'] = @([ordered]@{ ordinal = 0; fireFrame = 2000 }, [ordered]@{ ordinal = 1; fireFrame = 2001 })
+                $instance['remoteProjectiles'] = @([ordered]@{ id = 777004; samples = 2; firstFrame = 2000; firstX = 1.0; firstY = 2.0; lastX = 1.5; lastY = 2.5; positions = @('1,2', '1.5,2.5') })
+                $instance['seriesDrops'] = 0
+                $instance['remoteIdsDropped'] = 0
+            }
+            'dragun-negative-space-pattern' {
+                $instance['runs'] = @([ordered]@{ round = 1; shots = @([ordered]@{ ordinal = 0; worldId = 777005; samples = $motionCount; motionRows = $motionRows }) })
+                $instance['motionBudgetSkipped'] = 0
+            }
+            'dragun-negative-wiggle' {
+                $instance['runs'] = @([ordered]@{ round = 1; shots = @([ordered]@{ ordinal = 0; worldId = 777006; samples = $motionCount; motionRows = $motionRows }) })
+                $instance['motionBudgetSkipped'] = 0
+            }
+            'raiden-multitarget-beam' {
+                $bonesText = if ($Spec.ContainsKey('bonesEmpty') -and [bool]$Spec.bonesEmpty) { '' } else { '1.000,2.000;3.000,4.000' }
+                $normalsText = if ($Spec.ContainsKey('bonesEmpty') -and [bool]$Spec.bonesEmpty) { '' } else { '0.000,1.000' }
+                $geometryLines = [System.Collections.Generic.List[string]]::new()
+                $geometryLines.Add(('ordinal' + $tab + 'sample' + $tab + 'frame' + $tab + 'seconds' + $tab + 'origin' + $tab + 'direction' + $tab + 'targets' + $tab + 'bones' + $tab + 'normals' + $tab + 'vertices' + $tab + 'indices' + $tab + 'impactVisible' + $tab + 'dirty'))
+                for ($m = 0; $m -lt $motionCount; $m++) {
+                    $geometryLines.Add('0' + $tab + ($m + 1) + $tab + (2000 + $m) + $tab + ('{0:F4}' -f (10.0 + $m)) + $tab + ('{0:F3}' -f (50.0 + $m) + ',' + '{0:F3}' -f (51.0 + $m)) + $tab + '1.000,0.000' + $tab + '' + $tab + $bonesText + $tab + $normalsText + $tab + '4' + $tab + '6' + $tab + 'False' + $tab + 'False')
+                }
+                Set-Content -LiteralPath (Join-Path $dir 'raiden-geometry.tsv') -Value $geometryLines -Encoding utf8NoBOM
+                $declaredGeometry = @(for ($m = 0; $m -lt $motionCount; $m++) { [ordered]@{ ordinal = 0; sample = ($m + 1); frame = (2000 + $m) } })
+                if ($Spec.ContainsKey('geometryDeclaredExtra')) {
+                    for ($extra = 0; $extra -lt [int]$Spec.geometryDeclaredExtra; $extra++) { $declaredGeometry += [ordered]@{ ordinal = 0; sample = (9000 + $extra); frame = (9000 + $extra) } }
+                }
+                $instance['geometry'] = $declaredGeometry
+                $instance['rows'] = $motionCount
+            }
+            'tachyon-endpoint-reverse' { }
+        }
+        if ($Spec.ContainsKey('motionRowsDropped')) { $instance['motionRowsDropped'] = [int]$Spec.motionRowsDropped }
+        if ($Spec.ContainsKey('motionBudgetSkipped')) { $instance['motionBudgetSkipped'] = [int]$Spec.motionBudgetSkipped }
+        if ($Spec.ContainsKey('removeMotionSource')) { $instance.Remove([string]$Spec.removeMotionSource) }
+    }
     if ($Spec.ContainsKey('tamperDriverP99') -and $null -ne $Spec.tamperDriverP99) { $instance.p99Ms = [double]$instance.p99Ms + [double]$Spec.tamperDriverP99 }
     $instance | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $dir 'projectile-instance.json') -Encoding utf8NoBOM
     $captureProfileName = if ($Spec.ContainsKey('profile')) { [string]$Spec.profile } else { 'Performance' }
-    [ordered]@{ schema=1; phase='close'; profile=$captureProfileName; profileSource='argv'; profileExplicit=$true; profileAllowsMotion=$false
+    $collectors = @()
+    if ($Spec.ContainsKey('heavyCollector') -and [bool]$Spec.heavyCollector) {
+        $collectors = @([ordered]@{ name = 'fixture-heavy'; kind = 'heavy'; installed = $true; patches = 2; executed = [ordered]@{ sample = 5 } })
+    }
+    $frameRowsForProfile = if ($Spec.ContainsKey('removeFrameTimes') -and [bool]$Spec.removeFrameTimes) { 0 } else { $ftLines.Count - 1 }
+    [ordered]@{ schema=1; phase='close'; profile=$captureProfileName; profileSource='argv'; profileExplicit=$true; profileAllowsMotion=($captureProfileName -eq 'Full')
         profileDisposition='light'; diagnosticOnly=$false; role=$RoleName
         mode=[ordered]@{ projectileCase=$null; projectileInstance=$CaseId; floorProgression=$false; fullRun=$false; combat=$false }
-        frameTable=[ordered]@{ kind='light'; allowed=$true; requested=$true; requestedBy='argv:-etgm-frame-times'; rows=($ftLines.Count-1); enabled=$true }
-        collectors=@(); violations=@(); closeReason='probe-close' } |
+        frameTable=[ordered]@{ kind='light'; allowed=$true; requested=($frameRowsForProfile -gt 0); requestedBy='argv:-etgm-frame-times'; rows=$frameRowsForProfile; enabled=($frameRowsForProfile -gt 0) }
+        collectors=$collectors; violations=@(); closeReason='probe-close' } |
         ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $dir 'capture-profile.json') -Encoding utf8NoBOM
     if ($Spec.ContainsKey('removeCaptureProfile') -and [bool]$Spec.removeCaptureProfile) { Remove-Item -LiteralPath (Join-Path $dir 'capture-profile.json') }
     if ($CaseId -eq 'black-hole-base-field' -and -not ($Spec.ContainsKey('removeLoadTable') -and [bool]$Spec.removeLoadTable)) {
@@ -344,6 +478,11 @@ CheckEqual $res.Json.rolesMetrics.A.windows.load.nonGc.n 616 'g01 A load nonGc n
 CheckEqual $res.Json.comparison.status 'COMPARABLE' 'g01 comparison status'
 CheckEqual $res.Json.comparison.basis 'load:both roles phase2 load window' 'g01 comparison basis'
 CheckEqual $res.Json.rolesMetrics.A.windows.noFieldOrIncoming $null 'g01 chain noFieldOrIncoming null'
+$baselineRoleKeys = @('role','verdict','reasons','uncovered','declaredUncovered','notes','phaseComposition','auxiliaryFrames','instanceStatus','created','peakAlive','captureProfile','replicaPresence','frameRows','crossRows','windows')
+$missingRoleKeys = @($baselineRoleKeys | Where-Object { @($res.Json.rolesMetrics.A.PSObject.Properties.Name) -notcontains $_ })
+CheckEqual $missingRoleKeys.Count 0 'g01 rolesMetrics baseline keys retained'
+CheckEqual $res.Json.reportOnly $true 'g01 reportOnly true (D3-F closure)'
+Check ((@($res.Json.PSObject.Properties.Name) -notcontains 'productVerdict') -and (@($res.Json.PSObject.Properties.Name) -notcontains 'productPass')) 'g01 no product verdict/pass field'
 $script:cases.Add([ordered]@{ name='g01-chain-valid'; exit=$res.Exit })
 
 $root = Join-Path $Out 'fixtures/g02-bh-a1'
@@ -378,6 +517,104 @@ CheckNote $res.Json 'idleLoad:empty-window' 'g02 A idle empty-window note'
 CheckNote $res.Json 'activity-source-empty:replica-presence=' 'g02 B replica-presence note'
 $script:cases.Add([ordered]@{ name='g02-bh-a1'; exit=$res.Exit })
 
+# ---------------- #23x D3: Motion/density/hook/registry positives ----------------
+function Merge-Spec([hashtable]$Base, [hashtable]$Extra = @{}) {
+    $copy = @{}
+    foreach ($key in $Base.Keys) { $copy[$key] = $Base[$key] }
+    foreach ($key in $Extra.Keys) { $copy[$key] = $Extra[$key] }
+    return $copy
+}
+function CheckReasonDetail($Json, [string]$Code, [string]$Needle, [string]$Name) {
+    $found = $false
+    if ($null -ne $Json) { foreach ($reason in @($Json.reasons)) { if ([string]$reason.code -eq $Code -and ([string]$reason.detail).Contains($Needle)) { $found = $true } } }
+    Check $found ("$Name (missing reason $Code detail $Needle)")
+}
+$motionA = @{ analysis='Motion'; preCount=20; loadCount=80; tailCount=20; baseGc=10; preGc=@(5); loadGc=@(20,40); tailGc=@(5); profile='Full'; crossActiveIndexes=@(0..49) }
+$motionB = @{ analysis='Motion'; preCount=20; loadCount=80; tailCount=20; baseGc=20; preGc=@(); loadGc=@(10); tailGc=@(); profile='Full' }
+$perfSmallA = @{ preCount=30; loadCount=100; tailCount=30; baseGc=10; preGc=@(5); loadGc=@(20,40); tailGc=@(5) }
+$perfSmallB = @{ preCount=30; loadCount=100; tailCount=30; baseGc=20; preGc=@(); loadGc=@(10); tailGc=@() }
+
+$root = Join-Path $Out 'fixtures/g03-mgr-motion-valid'
+New-FixtureRun $root 'metalgearrat-laser-hold' (Merge-Spec $motionA @{ removeFrameTimes=$true }) (Merge-Spec $motionB @{ removeFrameTimes=$true }) | Out-Null
+$res = Invoke-Analyzer $root 'metalgearrat-laser-hold' (Join-Path $Out 'analysis/g03') @('A','B') 'smoke' '' 'auto'
+CheckEqual $res.Exit 0 'g03 exit'
+CheckEqual $res.Json.verdict 'VALID' 'g03 verdict'
+CheckEqual $res.Json.schema 2 'g03 schema'
+CheckEqual $res.Json.analysisMode 'motion' 'g03 analysis mode'
+CheckEqual $res.Json.rolesMetrics.A.motion.rows 3 'g03 A motion rows'
+CheckEqual $res.Json.rolesMetrics.A.motion.rowDrops 0 'g03 A motion rowDrops'
+CheckEqual $res.Json.rolesMetrics.A.motion.positiveControl.ok $true 'g03 A motion positive control'
+CheckEqual $res.Json.rolesMetrics.A.windows.load $null 'g03 A no performance window'
+CheckEqual $res.Json.comparison.status 'NOT-APPLICABLE:motion' 'g03 comparison not-applicable'
+Check ($null -eq $res.Json.rolesMetrics.A.PSObject.Properties['p50Ms']) 'g03 no percentile key in motion role'
+Check ((@($res.Json.rolesMetrics.A.PSObject.Properties.Name) -contains 'motion') -and (@($res.Json.rolesMetrics.A.PSObject.Properties.Name) -contains 'density') -and (@($res.Json.rolesMetrics.A.PSObject.Properties.Name) -contains 'hooks')) 'g03 additive role keys'
+Check ((Test-Path -LiteralPath $res.Artifact) -and ($res.Artifact -like '*motion-analysis-*')) 'g03 only motion artifact'
+Check (-not (Test-Path -LiteralPath (Join-Path (Join-Path $Out 'analysis/g03') 'performance-analysis-metalgearrat-laser-hold.json'))) 'g03 no performance artifact'
+CheckNote $res.Json 'motion-frame-times-absent:allowed' 'g03 frame-times optional note'
+Check ((@($res.Json.PSObject.Properties.Name) -notcontains 'productVerdict') -and (@($res.Json.PSObject.Properties.Name) -notcontains 'productPass')) 'g03 report-only no product verdict field'
+CheckEqual $res.Json.reportOnly $true 'g03 reportOnly true (D3-F closure)'
+CheckDeclared $res.Json 'density-source-missing' 'g03 density declared source'
+$script:cases.Add([ordered]@{ name='g03-mgr-motion-valid'; exit=$res.Exit })
+
+$root = Join-Path $Out 'fixtures/g04-circleburst-perf-valid'
+New-FixtureRun $root 'circleburst-challenge-links' $perfSmallA $perfSmallB | Out-Null
+$res = Invoke-Analyzer $root 'circleburst-challenge-links' (Join-Path $Out 'analysis/g04') @('A','B') 'smoke' '' 'auto'
+CheckEqual $res.Exit 0 'g04 exit'
+CheckEqual $res.Json.verdict 'VALID' 'g04 verdict'
+CheckEqual $res.Json.analysisMode 'performance' 'g04 analysis mode'
+CheckEqual $res.Json.rolesMetrics.A.crossRows 160 'g04 A cross rows'
+Check ((Test-Path -LiteralPath $res.Artifact) -and ($res.Artifact -like '*performance-analysis-*')) 'g04 performance artifact'
+Check (-not (Test-Path -LiteralPath (Join-Path (Join-Path $Out 'analysis/g04') 'motion-analysis-circleburst-challenge-links.json'))) 'g04 no motion artifact'
+$script:cases.Add([ordered]@{ name='g04-circleburst-perf-valid'; exit=$res.Exit })
+
+$root = Join-Path $Out 'fixtures/g05-dragun-pattern-motion-valid'
+New-FixtureRun $root 'dragun-negative-space-pattern' $motionA $motionB | Out-Null
+$res = Invoke-Analyzer $root 'dragun-negative-space-pattern' (Join-Path $Out 'analysis/g05') @('A','B') 'smoke' '' 'auto'
+CheckEqual $res.Exit 0 'g05 exit'
+CheckEqual $res.Json.verdict 'VALID' 'g05 verdict'
+CheckEqual $res.Json.analysisMode 'motion' 'g05 analysis mode'
+CheckEqual $res.Json.rolesMetrics.A.motion.rows 3 'g05 A motion rows'
+CheckEqual $res.Json.rolesMetrics.A.motion.kind 'dragun' 'g05 A motion kind'
+CheckNote $res.Json 'motion-frame-times-report-only:n=' 'g05 frame-times report-only note'
+$script:cases.Add([ordered]@{ name='g05-dragun-pattern-motion-valid'; exit=$res.Exit })
+
+$root = Join-Path $Out 'fixtures/g06-dragun-wiggle-motion-valid'
+New-FixtureRun $root 'dragun-negative-wiggle' (Merge-Spec $motionA @{ removeFrameTimes=$true }) (Merge-Spec $motionB @{ removeFrameTimes=$true }) | Out-Null
+$res = Invoke-Analyzer $root 'dragun-negative-wiggle' (Join-Path $Out 'analysis/g06') @('A','B') 'smoke' '' 'auto'
+CheckEqual $res.Exit 0 'g06 exit'
+CheckEqual $res.Json.verdict 'VALID' 'g06 verdict'
+CheckEqual $res.Json.rolesMetrics.A.motion.rows 3 'g06 A motion rows'
+CheckEqual $res.Json.rolesMetrics.A.motion.kind 'dragun' 'g06 A motion kind'
+$script:cases.Add([ordered]@{ name='g06-dragun-wiggle-motion-valid'; exit=$res.Exit })
+
+# TESTS-DESIGN 4.2 point 6: the Analysis branch must forward -ExpectedInstalledHash, otherwise the
+# current-identity evidence run is INVALID against the 0.138.1 default.
+$forwardOut = Join-Path $Out 'analysis/g07-forward'
+$null = New-Item -ItemType Directory -Path $forwardOut -Force
+$null = & $PSCommandPath -Case 'helicopter-lightning-chain' -Run (Join-Path $Out 'fixtures/g01-chain-valid') -Out $forwardOut -Mode evidence -ExpectedProductSha256 $fixtureHash -ExpectedInstalledHash $fixtureHash -AnalysisMode performance
+$forwardExit = $LASTEXITCODE
+CheckEqual $forwardExit 0 'g07 analysis-forward exit'
+$forwardPath = Join-Path $forwardOut 'case-result-helicopter-lightning-chain.json'
+$forwardJson = if (Test-Path -LiteralPath $forwardPath -PathType Leaf) { Get-Content -LiteralPath $forwardPath -Raw | ConvertFrom-Json } else { $null }
+CheckEqual $forwardJson.verdict 'VALID' 'g07 analysis-forward verdict'
+CheckEqual $forwardJson.identityMode 'evidence' 'g07 analysis-forward identity mode'
+Check ((($forwardJson.performanceJson) -like '*performance-analysis*')) 'g07 analysis-forward performance artifact'
+$script:cases.Add([ordered]@{ name='g07-analysis-forward'; exit=$forwardExit })
+
+# The Analysis branch with the default -AnalysisMode auto must follow a Motion run to its
+# motion-analysis artifact instead of reporting NO-RESULT from the absent performance table.
+$autoMotionOut = Join-Path $Out 'analysis/g09-auto-motion'
+$null = New-Item -ItemType Directory -Path $autoMotionOut -Force
+$null = & $PSCommandPath -Case 'metalgearrat-laser-hold' -Run (Join-Path $Out 'fixtures/g03-mgr-motion-valid') -Out $autoMotionOut
+$autoMotionExit = $LASTEXITCODE
+CheckEqual $autoMotionExit 0 'g09 analysis-auto-motion exit'
+$autoMotionPath = Join-Path $autoMotionOut 'case-result-metalgearrat-laser-hold.json'
+$autoMotionJson = if (Test-Path -LiteralPath $autoMotionPath -PathType Leaf) { Get-Content -LiteralPath $autoMotionPath -Raw | ConvertFrom-Json } else { $null }
+CheckEqual $autoMotionJson.verdict 'VALID' 'g09 analysis-auto-motion verdict'
+CheckEqual $autoMotionJson.analysisMode 'motion' 'g09 analysis-auto-motion mode'
+Check ($null -ne $autoMotionJson.motionJson -and $null -eq $autoMotionJson.performanceJson) 'g09 analysis-auto-motion artifact'
+$script:cases.Add([ordered]@{ name='g09-analysis-auto-motion'; exit=$autoMotionExit })
+
 $negatives = @(
     @{ name='n01-run-not-pass'; case='helicopter-lightning-chain'; shared=@{ status='FAIL' }; expect=2; kind='code'; key='run-not-pass' },
     @{ name='n02-identity-product'; case='helicopter-lightning-chain'; shared=@{ productHash=('0' * 64) }; mode='evidence'; expect=2; kind='code'; key='identity-mismatch' },
@@ -398,17 +635,42 @@ $negatives = @(
     @{ name='n17-load-row-inserted'; case='black-hole-base-field'; specA=@{ loadInsertRow=$true }; expect=3; kind='uncovered'; key='activity-join-untrusted' },
     @{ name='n22-evidence-prefix-tamper'; case='helicopter-lightning-chain'; shared=@{ installedHash=('9C2A8FB0' + ('B' * 56)); productHash=('9C2A8FB0' + ('B' * 56)) }; mode='evidence'; expect=2; kind='code'; key='identity-mismatch' },
     @{ name='n23-evidence-expected-missing'; case='helicopter-lightning-chain'; mode='evidence'; expect=2; kind='code'; key='identity-expected-missing' },
-    @{ name='n24-evidence-expected-wrong-length'; case='helicopter-lightning-chain'; mode='evidence'; expectedSha=('A' * 63); expect=2; kind='code'; key='identity-expected-missing' }
+    @{ name='n24-evidence-expected-wrong-length'; case='helicopter-lightning-chain'; mode='evidence'; expectedSha=('A' * 63); expect=2; kind='code'; key='identity-expected-missing' },
+    # ---------------- #23x D3 Motion/density/hook/min-row negative controls ----------------
+    @{ name='n25-motion-measurement-mismatch'; case='metalgearrat-laser-hold'; specA=$motionA; specB=$motionB; observation='performance'; expect=2; kind='code'; key='case-json-invalid' },
+    @{ name='n26-motion-source-missing'; case='metalgearrat-laser-hold'; specA=(Merge-Spec $motionA @{ removeMotionSource='allLaserNodes' }); specB=$motionB; expect=3; kind='uncovered'; key='position-source-missing' },
+    @{ name='n27-motion-row-drops'; case='metalgearrat-laser-hold'; specA=(Merge-Spec $motionA @{ rowDrops=1 }); specB=$motionB; expect=2; kind='code'; key='frame-observations-dropped' },
+    @{ name='n28-density-source-missing'; case='metalgearrat-laser-hold'; specA=(Merge-Spec $motionA @{ removeCross=$true }); specB=(Merge-Spec $motionB @{ removeCross=$true }); expect=0; kind='declared'; key='density-source-missing:cross' },
+    @{ name='n29-hook-source-missing'; case='dragun-negative-space-pattern'; specA=(Merge-Spec $motionA @{ removeFrameTimes=$true }); specB=(Merge-Spec $motionB @{ removeFrameTimes=$true }); expect=0; kind='declared'; key='hook-source-missing:instance-json' },
+    @{ name='n30-position-bones-empty'; case='raiden-multitarget-beam'; specA=(Merge-Spec $motionA @{ bonesEmpty=$true }); specB=(Merge-Spec $motionB @{ bonesEmpty=$true }); expect=2; kind='code'; key='position-bones-empty' },
+    @{ name='n31-position-rows-mismatch'; case='trail-zone-delayed-hit'; specA=(Merge-Spec $motionA @{ removeFrameTimes=$true; motionDeclaredExtra=1 }); specB=(Merge-Spec $motionB @{ removeFrameTimes=$true; motionDeclaredExtra=1 }); expect=2; kind='code'; key='position-rows-declared-mismatch' },
+    @{ name='n32-duplicate-frame'; case='helicopter-lightning-chain'; specA=(Merge-Spec $perfSmallA @{ duplicateFrame=$true }); specB=$perfSmallB; expect=2; kind='code'; key='case-frames-duplicate-frame' },
+    @{ name='n33-heavy-collector'; case='helicopter-lightning-chain'; specA=(Merge-Spec $perfSmallA @{ heavyCollector=$true }); specB=$perfSmallB; expect=2; kind='code'; key='capture-profile-not-performance' },
+    @{ name='n34-min-rows-599'; case='helicopter-lightning-chain'; specA=(Merge-Spec $perfSmallA @{ preCount=150; loadCount=350; tailCount=99; frameTimesRows=599 }); specB=(Merge-Spec $perfSmallB @{ preCount=150; loadCount=350; tailCount=99; frameTimesRows=599 }); mode='evidence'; minRows=600; installedSha=$fixtureHash; expect=2; kind='code'; key='role-table-too-short'; detail='frame-times:n=599' },
+    @{ name='n35-motion-coverage-capped'; case='helicopter-lightning-chain'; specA=(Merge-Spec $motionA @{ motionRowsDropped=1; removeFrameTimes=$true }); specB=(Merge-Spec $motionB @{ removeFrameTimes=$true }); expect=0; kind='declared'; key='motion-coverage-capped:motionRowsDropped=1' },
+    @{ name='n39-chain-motion-bounded'; case='helicopter-lightning-chain'; specA=(Merge-Spec $motionA @{ motionRowsBounded=$true; removeFrameTimes=$true }); specB=(Merge-Spec $motionB @{ removeFrameTimes=$true }); expect=0; kind='declared'; key='motion-coverage-capped:motionRowsBounded' },
+    @{ name='n40-raiden-rows-mismatch'; case='raiden-multitarget-beam'; specA=(Merge-Spec $motionA @{ geometryDeclaredExtra=1 }); specB=(Merge-Spec $motionB @{ geometryDeclaredExtra=1 }); expect=2; kind='code'; key='position-rows-declared-mismatch' },
+    @{ name='n36-motion-rows-empty'; case='metalgearrat-laser-hold'; specA=(Merge-Spec $motionA @{ emptyMotion=$true }); specB=$motionB; expect=3; kind='uncovered'; key='motion-rows-empty' },
+    @{ name='n37-motion-capture-missing'; case='dragun-negative-space-pattern'; specA=(Merge-Spec $motionA @{ removeFrameTimes=$true; removeCaptureProfile=$true }); specB=(Merge-Spec $motionB @{ removeFrameTimes=$true; removeCaptureProfile=$true }); expect=3; kind='uncovered'; key='capture-profile-missing' },
+    @{ name='n38-motion-profile-not-allowed'; case='metalgearrat-laser-hold'; specA=(Merge-Spec $motionA @{ profile='Functional' }); specB=(Merge-Spec $motionB @{ profile='Functional' }); expect=2; kind='code'; key='capture-profile-not-performance' }
 )
 foreach ($item in $negatives) {
     $root = Join-Path $Out ('fixtures/' + $item.name)
     $shared = if ($item.ContainsKey('shared')) { $item.shared } else { @{} }
     $specA = if ($item.ContainsKey('specA')) { $item.specA } else { @{} }
-    New-FixtureRun $root $item.case $specA @{} $shared | Out-Null
+    $specB = if ($item.ContainsKey('specB')) { $item.specB } else { @{} }
+    New-FixtureRun $root $item.case $specA $specB $shared | Out-Null
     $expectedSha = if ($item.ContainsKey('expectedSha')) { [string]$item.expectedSha } elseif ($item.ContainsKey('mode') -and $item.mode -eq 'evidence' -and $item.name -ne 'n23-evidence-expected-missing') { $fixtureHash } else { '' }
-    $res = Invoke-Analyzer $root $item.case (Join-Path $Out ('analysis/' + $item.name)) @('A','B') $(if ($item.ContainsKey('mode')) { $item.mode } else { 'smoke' }) $expectedSha
+    $identityMode = if ($item.ContainsKey('mode')) { [string]$item.mode } else { 'smoke' }
+    $observation = if ($item.ContainsKey('observation')) { [string]$item.observation } else { 'auto' }
+    $installedSha = if ($item.ContainsKey('installedSha')) { [string]$item.installedSha } else { '' }
+    $minRows = if ($item.ContainsKey('minRows')) { [int]$item.minRows } else { 0 }
+    $res = Invoke-Analyzer $root $item.case (Join-Path $Out ('analysis/' + $item.name)) @('A','B') $identityMode $expectedSha $observation $installedSha $minRows
     CheckEqual $res.Exit $item.expect ($item.name + ' exit')
-    if ($item.kind -eq 'code') { CheckCode $res.Json $item.key ($item.name + ' code') } else { CheckUncovered $res.Json $item.key ($item.name + ' uncovered') }
+    if ($item.kind -eq 'code') { CheckCode $res.Json $item.key ($item.name + ' code') }
+    elseif ($item.kind -eq 'declared') { CheckDeclared $res.Json $item.key ($item.name + ' declared') }
+    else { CheckUncovered $res.Json $item.key ($item.name + ' uncovered') }
+    if ($item.ContainsKey('detail')) { CheckReasonDetail $res.Json $item.key ([string]$item.detail) ($item.name + ' detail') }
     $script:cases.Add([ordered]@{ name=$item.name; exit=$res.Exit })
 }
 
