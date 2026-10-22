@@ -111,3 +111,85 @@ $hashes = @(Get-ChildItem -LiteralPath $run -File -Recurse | ForEach-Object {
 $output | Write-Output
 Write-Output "WEAPON_OUTPUT $run"
 if ($compileExit -ne 0 -or $testExit -ne 0) { throw 'Weapon presentation regression failed; evidence retained' }
+
+# ---- lane #234-a1: Mimic Gun offline mapping contract (appended after the primary gate) ----
+# Shared file discipline: pure EOF append; lines 1-113 and the $members table are untouched.
+# The block runs only for -Label mimic-234, so a block appended by another lane for another label
+# cannot fight over the same run directory. The primary fixture above must have passed first.
+$mimicLabel = 'mimic-234'
+if ($Label -ne $mimicLabel) {
+    Write-Output ('MIMIC_SKIPPED label=' + $Label + ' (lane #234 block requires -Label ' + $mimicLabel + ')')
+}
+else {
+    $mimicSource = Join-Path $PSScriptRoot 'MimicGunPresentationTests.cs'
+    $localRoot = [IO.Path]::GetFullPath((Join-Path $project 'local'))
+    $runFull = [IO.Path]::GetFullPath($run)
+    if (!(Test-Path -LiteralPath $runFull -PathType Container)) {
+        throw ('MIMIC_OUTPUT_ROOT: run directory missing: ' + $runFull)
+    }
+    if (![string]::Equals((Split-Path -Parent $runFull), $localRoot, [StringComparison]::OrdinalIgnoreCase)) {
+        throw ('MIMIC_OUTPUT_ROOT: run directory is not a direct child of ' + $localRoot + ': ' + $runFull)
+    }
+    $mimicLeaf = Split-Path -Leaf $runFull
+    if ($mimicLeaf -notmatch ('^weapon-presentation-' + $mimicLabel + '-[0-9]{8}-[0-9]{6}-[0-9]{3}$')) {
+        throw ('MIMIC_OUTPUT_ROOT: expected local/weapon-presentation-' + $mimicLabel + '-<stamp>, got ' + $mimicLeaf)
+    }
+    if (!(Test-Path -LiteralPath $mimicSource -PathType Leaf)) {
+        throw ('MIMIC_SOURCE_MISSING: ' + $mimicSource)
+    }
+    Copy-Item -LiteralPath $mimicSource -Destination $inputs.FullName -Force
+    $mimicSourceSha = (Get-FileHash -LiteralPath $mimicSource -Algorithm SHA256).Hash
+    $mimicExe = Join-Path $runFull 'MimicGunPresentationTests.exe'
+    $mimicCompileArgs = @('-nologo','-noconfig','-utf8output','-codepage:65001','-langversion:5',"-out:$mimicExe",
+        "-r:$framework\System.dll","-r:$framework\System.Core.dll",
+        '-main:EtgMultiplayer.MimicGunPresentationEntry',
+        (Join-Path $inputs.FullName 'Product.cs'), (Join-Path $inputs.FullName 'Fixture.cs'),
+        (Join-Path $inputs.FullName 'WeaponDescriptorTests.cs'), (Join-Path $inputs.FullName 'WeaponPresentationTickTests.cs'),
+        (Join-Path $inputs.FullName 'MimicGunPresentationTests.cs'))
+    $mimicCompileOutput = @(& $compiler @mimicCompileArgs 2>&1 | ForEach-Object { "$_" })
+    $mimicCompileExit = $LASTEXITCODE
+    [IO.File]::WriteAllLines((Join-Path $runFull 'mimic-compile.log'), [string[]]$mimicCompileOutput)
+    $mimicExit = $null
+    $mimicRunOutput = @()
+    if ($mimicCompileExit -eq 0) {
+        $mimicRunOutput = @(& $mimicExe 2>&1 | ForEach-Object { "$_" })
+        $mimicExit = $LASTEXITCODE
+        [IO.File]::WriteAllLines((Join-Path $runFull 'mimic-run.log'), [string[]]$mimicRunOutput)
+    }
+    $mimicCases = @()
+    foreach ($line in $mimicRunOutput) {
+        $match = [regex]::Match([string]$line, '^(PASS|FAIL) (mimic-C[0-9]+ .*)$')
+        if ($match.Success) {
+            $mimicCases += [ordered]@{ id = ([regex]::Match($match.Groups[2].Value, '^(mimic-C[0-9]+)').Groups[1].Value);
+                name = $match.Groups[2].Value; pass = ($match.Groups[1].Value -eq 'PASS') }
+        }
+    }
+    $mimicSummary = @($mimicRunOutput | Where-Object { [string]$_ -match '^MIMIC_SUMMARY ' } | Select-Object -Last 1)
+    $mimicResultPath = Join-Path $runFull 'result.json'
+    if (!(Test-Path -LiteralPath $mimicResultPath -PathType Leaf)) {
+        throw ('MIMIC_PRIMARY_RESULT_MISSING: ' + $mimicResultPath)
+    }
+    $mimicReceipt = [ordered]@{
+        schema = 1
+        lane = '234-a1'
+        ticket = 234
+        label = $Label
+        utc = (Get-Date).ToUniversalTime().ToString('o')
+        command = @($compiler) + $mimicCompileArgs
+        runCommand = $mimicExe
+        primary = [ordered]@{ compileExit = $compileExit; testExit = $testExit
+            resultJson = $mimicResultPath
+            resultJsonSha256 = (Get-FileHash -LiteralPath $mimicResultPath -Algorithm SHA256).Hash }
+        mimic = [ordered]@{ source = 'tests/MimicGunPresentationTests.cs'; sourceSha256 = $mimicSourceSha
+            compileExit = $mimicCompileExit; testExit = $mimicExit; summary = $mimicSummary }
+        cases = $mimicCases
+        nativeUnityExecution = $false
+        boundaries = 'Offline csc fixture over extracted product members; Unity object/material storage, SetSprite, deferred destruction, database/catalog and packet sends are stand-ins. Native animation/VFX/Wwise/reconnect remain UNCOVERED by this receipt.'
+    }
+    [IO.File]::WriteAllText((Join-Path $runFull 'mimic-result.json'),
+        ($mimicReceipt | ConvertTo-Json -Depth 8), (New-Object System.Text.UTF8Encoding($false)))
+    Write-Output ('MIMIC_RECEIPT ' + (Join-Path $runFull 'mimic-result.json'))
+    if ($mimicCompileExit -ne 0 -or $mimicExit -ne 0) {
+        throw 'MimicGunPresentationTests failed; evidence retained'
+    }
+}
