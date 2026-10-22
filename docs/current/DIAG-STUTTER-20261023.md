@@ -128,18 +128,59 @@
   - 两轨判定互不推导：轨 2 的命中**不**把轨 1 的 UNCOVERED 改写成已覆盖，轨 1 的未触发**也不**否定轨 2 的采样存在。
 - `short=0 deviation`。
 
-### 4.10 跨 run「~71–77ms 帧」对照（只列观察，不改判定词）
+### 4.10 跨 run「68–92ms 窗内长帧」对照（只列观察，不改判定词）
 
-| run | 帧 | deltaMs | 时刻 s | 相对 B 距离窗 | 备注 |
-|---|---|---:|---:|---|---|
-| diag1 | f1862 | **76.93** | 25.952 | 无距离窗 | 复算自 diag1 `B/frame-times.tsv`（相邻 f1861 = 390.17ms @25.875） |
-| diag2 | f3054 | **71.6** | 32.542 | 窗内（25.62–38.62） | 窗内唯一 >50ms |
-| diag3 | f2736 | **71.5** | 29.408 | 窗内（23.78–36.77） | 窗内唯一 >50ms |
-| diag4 | f2146 | **72.5** | 34.814 | 窗内（27.37–37.99） | ±0.5s `minDist 4.125`/`max 9.022`（广播口径） |
+| run | 帧 | deltaMs | 时刻 s | 相对 B 距离窗 | 全代 GC 计数 | 与全代 GC 同帧 | heap Δ |
+|---|---|---:|---:|---|---|---|---:|
+| diag1 | f1862 | 76.93 | 25.952 | 无距离窗 | 70/70/70（不变） | **否** | **+26.8MB** |
+| diag2 | f3054 | 71.6 | 32.542 | 窗内（25.62–38.62） | 71→72 | 是 | −53.9MB |
+| diag3 | f2736 | 71.5 | 29.408 | 窗内（23.78–36.77） | 71→72 | 是 | −53.2MB |
+| diag4 | f2146 | 72.5 | 34.814 | 窗内（27.37–37.99） | 70→71 | 是 | −51.0MB |
+| diag5 | f2091 | 80.8 | 32.765 | 窗内（27.70–38.35） | 71→72 | 是 | −50.9MB |
+| diag6 | f2117 | 68.2 | 32.587 | 窗内（25.30–35.92） | 70→71 | 是 | −50.9MB |
+| diag7 | f2168 | 92.39 | 34.503 | 窗内（27.24–37.84） | 71→72 | 是 | −50.7MB |
 
-- 观察：三次独立 run 的**窗内**长帧均落在 **71.5–72.5ms**，全部非 loading、`drops=0`；本轮**不据此定性**（无符号、无逐次分配树），仅作下一轮选窗与触发阈值线索。
-- diag1 的 76.93ms 已按帧表复核（`seconds=25.952`），与 `RUN-RECEIPT-diag1.md §4`「frame 1862 @00:08:05.038，76.93ms」同源。
-- Sleepy 三态并列：diag2 **watcher 早退**（run 目录未建）⇒ `UNCOVERED(SLEEPY-NO-TRIGGER)`；diag3 **watcher 列序 bug（entries=0）** ⇒ `UNCOVERED(watcher-bug)`；diag4 **长采命中但符号 UNMAPPED** ⇒ 归因 `BLOCKED(UNMAPPED)`。
+窗前同型（同样 GC 同帧）：
+
+| run | 帧 | deltaMs | 时刻 s | 全代 GC 计数 | 与全代 GC 同帧 | heap Δ |
+|---|---|---:|---:|---|---|---:|
+| diag5 | f1617 | 72.1 | 24.776 | 70→71 | 是 | −54.9MB |
+| diag6 | f1541 | 85.0 | 22.875 | 69→70 | 是 | −55.5MB |
+
+- 观察：**diag2–diag7 的窗内长帧（68.2–92.39ms）全部与全代 GC 同帧**（`gc0/1/2` 同步 +1、heap −50…−55MB；diag7 记 **6/6**）；**diag1 的 76.93ms 是例外**（GC 计数不变、heap **+26.8MB**）。
+- 该列只写**事实**：与全代 GC 同帧 ⇒ **不据此归因 GC**（无逐次分配树、符号受限），是否为 GC 诱发仍 UNCOVERED。
+- 数据来源：各 run `B/frame-times.tsv` 逐帧复算（`deltaMs`、`gc0/1/2`、`heapBytes`），非广播口径；diag1 的 76.93ms 与 `RUN-RECEIPT-diag1.md §4`「frame 1862 @00:08:05.038」同源。
+- Sleepy 四态并列：diag2 **watcher 早退**（run 目录未建）⇒ `UNCOVERED(SLEEPY-NO-TRIGGER)`；diag3 **watcher 列序 bug（entries=0）** ⇒ `UNCOVERED(watcher-bug)`；diag4 **长采命中但符号 UNMAPPED** ⇒ `BLOCKED(UNMAPPED)`；diag7 **marker 触发成功但读日志滞后 ~10.7s ⇒ 长采 0 帧覆盖** ⇒ `UNCOVERED(long-sample-does-not-cover)`。
+
+### 4.11 diag5（run `20261023-005622-diag5`）
+
+- 身份：`status=PASS`、`launched=2`、68.1s、`cameraView=room`；B `aimStatus=UNCOVERED(ROLE-NOT-AUTHORITY)`。
+- 距离窗（B，实文件）：**27.703–38.3464s**、`N=3.0`、`minDistance=1.5934m @28.09s`、rows **56,764**（frames 780）、sampleCount **635**、`drops=0`。
+- 帧统计（B，独立复算）：**全行 2,425** → p50 9.40 / p95 17.53 / p99 35.08 / max 2986.94、>50ms **17**、>100ms **10**；**剔除 loading（2,396 行）** → >50ms **11**、>100ms **6**。
+- 窗内长帧：**`f2091 = 80.8ms @32.765s`**，同帧 `gc 71/71/71 → 72/72/72`、heap 347.3 → 296.4MB（**−50.9MB**）⇒ **与全代 GC 同帧**（事实，不归因）。
+- 窗前同型：`f1617 = 72.1ms @24.776s`，`gc 70→71`、heap 345.9 → 291.0MB（−54.9MB）。
+- `PreArm` 触发 `dist=2.938 @27.703s`。
+- Sleepy：**FrameShort 3 次全 `BLOCKED(SLEEPY-EXIT--1 路径空格)`**，长采被 break 跳过 ⇒ `symbolicate BLOCKED(NO-PROFILE)`；watcher 三处已修。
+
+### 4.12 diag6（run `20261023-010157-diag6`；watcher 修复后）
+
+- 身份：`status=PASS`、`launched=2`、59.9s、`cameraView=room`；B `UNCOVERED(ROLE-NOT-AUTHORITY)`。
+- 距离窗（B）：**25.3007–35.9203s**、`N=3.0`、`minDistance=1.7678m @25.67s`、rows **56,737**（frames 777）、sampleCount **632**、`drops=0`。
+- 帧统计（B）：**全行 2,319** → p50 9.72 / p95 17.87 / p99 31.08 / max 2265.43、>50ms **16**、>100ms **10**；**剔除 loading（2,290 行）** → >50ms **11**、>100ms **6**。
+- 窗内长帧：**`f2117 = 68.2ms @32.587s`**，同帧 `gc 70→71`、heap 347.3 → 296.4MB（−50.9MB）⇒ **与全代 GC 同帧**。
+- 窗前同型：`f1541 = 85.0ms @22.875s`，`gc 69→70`、heap 347.3 → 291.8MB（−55.5MB）。
+- Sleepy：**三条轨道全部产出**（PreArm 7,764B；FrameShort 4/4 45–52KB）；`symbolicate OBSERVED(bases)`——模块 mono **65.5%** / UNMAPPED **32.7%** / UnityPlayer 1.9%；函数名可读（`mono_metadata_parse_signature` 15%、`mono_signature_get_params` 8.6%、`NtWaitForSingleObject` 17.6%）但 `functionRangeVerified=false`；`mscorlib` **UNCOVERED(module-absent)**。
+
+### 4.13 diag7（run `20261023-012346-diag7`；marker 触发版 watcher）
+
+- 身份：`status=PASS`、`launched=2`、61.7s、`cameraView=room`；B `UNCOVERED(ROLE-NOT-AUTHORITY)`。
+- 距离窗（B）：**27.2415–37.8395s**、`N=3.0`、`minDistance=1.7678m @27.58s`、rows 56,737、sampleCount **630**、`drops=0`。
+- 帧统计（B）：**全行 2,372** → p50 9.79 / p95 17.92 / p99 33.60 / max 2280.59、>50ms **19**、>100ms **11**；**剔除 loading（2,343 行）** → >50ms **12**、>100ms **7**。
+- 窗内长帧：**`f2168 = 92.39ms @34.503s`**，同帧 `gc 71→72`、heap 347.3 → 296.6MB（−50.7MB）⇒ **与全代 GC 同帧**（跨 run 记 **6/6**）。
+- Sleepy：**marker 触发成功**（`triggerLine 179`、`markerSeconds 27.24154`），但**读日志滞后 ~10.7s**（FileShare 冲突）⇒ 长采仅覆盖 37.93–52.93s / 2.5s / 1,227 样本、**0 帧覆盖目标窗** ⇒ **`UNCOVERED(long-sample-does-not-cover)`**。
+- 函数级 ranges：`2CC4DEA8…`；mono verified **11.46%**；模块 mono **58.0%** / ntdll **27.7%（ENV）** / UNMAPPED **9.3%** / UnityPlayer **5.0%**。
+
+## 5. kit 与工具引用
 
 ## 5. kit 与工具引用
 
