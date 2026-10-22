@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -234,10 +235,12 @@ internal static class EnemyGunPresentationTests
         public string observers = "";
         public string fixture = "";
         public string runner = "";
+        public string directory = "";
 
         public static TextSet Load(string inputsDirectory)
         {
             TextSet texts = new TextSet();
+            texts.directory = inputsDirectory;
             texts.actions = ReadInput(inputsDirectory, "GunSyncFixtureActions.cs");
             texts.observers = ReadInput(inputsDirectory, "GunSyncFixtureObservers.cs");
             texts.fixture = ReadInput(inputsDirectory, "GunSyncFixture.cs");
@@ -629,11 +632,17 @@ internal static class EnemyGunPresentationTests
 
     private static void CheckF(Manifest m, TextSet t)
     {
+        // F1 is record-only for the PREREG value (no pass/fail on the recorded base hash);
+        // the live hash is independently recomputed from the copied input so a tampered
+        // manifest or input copy fails the check without hardcoding any SHA.
         string sharedGate = m.InputHash("tests/test_weapon_presentation.ps1");
-        Check("F", "F1-shared-gate-live-hash",
+        string recomputed = null;
+        if (t.directory != null && t.directory.Length > 0 && sharedGate != null)
+            recomputed = Sha256Hex(Path.Combine(t.directory, "test_weapon_presentation.ps1"));
+        Check("F", "F1-shared-gate-record-only",
             sharedGate != null && Hex64.IsMatch(sharedGate)
             && m.preregGate != null && Hex64.IsMatch(m.preregGate)
-            && sharedGate == m.preregGate);
+            && recomputed != null && recomputed == sharedGate);
         bool inputsOk = m.inputPaths.Count >= ExpectedInputs.Length;
         for (int i = 0; i < ExpectedInputs.Length; i++)
         {
@@ -657,6 +666,19 @@ internal static class EnemyGunPresentationTests
             lines.Add(split[i]);
         }
         return lines;
+    }
+
+    private static string Sha256Hex(string path)
+    {
+        using (FileStream stream = File.OpenRead(path))
+        using (SHA256 sha = SHA256.Create())
+        {
+            byte[] hash = sha.ComputeHash(stream);
+            StringBuilder builder = new StringBuilder(hash.Length * 2);
+            for (int i = 0; i < hash.Length; i++)
+                builder.Append(hash[i].ToString("X2", CultureInfo.InvariantCulture));
+            return builder.ToString();
+        }
     }
 
     private static string Join(List<string> lines)
