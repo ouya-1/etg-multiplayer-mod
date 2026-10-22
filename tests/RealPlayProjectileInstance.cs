@@ -42,6 +42,8 @@ public sealed partial class RealPlayProbe
     // CeilToInt(maxHealth) 生成约 1000 个心形控件（decompiled/GameUIHeartController.cs:342），
     // 每次写血量都付这个代价，是夹具自带的强干扰源。默认值保持不变，
     // 但允许 ETGM_FIXTURE_HEALTH 覆盖，用来做“原始血量 / 20 / 1000”的固定场景对照。
+    // fixture-only（#282v）：默认关；=1 时每个玩家只补一次血，ETGM_FIXTURE_HEALTH 的伤害才能真的打空并出现 DOWN。
+    private static readonly bool InstanceFixtureHealthOneShot = Environment.GetEnvironmentVariable("ETGM_FIXTURE_HEALTH_ONESHOT") == "1";
     private static readonly float InstanceFixtureHealth = FixtureHealthFromEnvironment();
     private static float FixtureHealthFromEnvironment()
     {
@@ -73,6 +75,7 @@ public sealed partial class RealPlayProbe
     private readonly List<float> fixtureHealthOriginalMaximum = new List<float>();
     private readonly List<float> fixtureHealthOriginalHealth = new List<float>();
     private readonly List<float> fixtureHealthObserved = new List<float>();
+    private readonly List<bool> fixtureHealthRaised = new List<bool>();
     private bool ProjectileInstanceMode { get { return !String.IsNullOrEmpty(projectileInstanceId); } }
     private readonly List<Bullet> instanceBullets = new List<Bullet>();
     private readonly List<Projectile> instanceProjectiles = new List<Projectile>();
@@ -1440,6 +1443,7 @@ public sealed partial class RealPlayProbe
         fixtureHealthOriginalMaximum.Clear();
         fixtureHealthOriginalHealth.Clear();
         fixtureHealthObserved.Clear();
+        fixtureHealthRaised.Clear();
         fixtureHealthAdjusted = false;
         fixtureHealthRestored = false;
         fixtureHealthCaptured = true;
@@ -1456,6 +1460,7 @@ public sealed partial class RealPlayProbe
             fixtureHealthOriginalMaximum.Add(candidate.healthHaver.GetMaxHealth());
             fixtureHealthOriginalHealth.Add(candidate.healthHaver.GetCurrentHealth());
             fixtureHealthObserved.Add(candidate.healthHaver.GetMaxHealth());
+            fixtureHealthRaised.Add(false);
         }
         // Capture ONLY. Raising happens exclusively in InstanceApplyFixtureHealth, which adopts a player
         // (taking its then-current value as the original) before it raises it, so the value the game set
@@ -1492,12 +1497,14 @@ public sealed partial class RealPlayProbe
         {
             PlayerController candidate = fixtureHealthPlayers[i];
             if (candidate == null || candidate.healthHaver == null || !candidate.healthHaver.IsAlive) continue;
+            if (InstanceFixtureHealthOneShot && fixtureHealthRaised[i]) continue;
             if (candidate.healthHaver.GetMaxHealth() != InstanceFixtureHealth)
                 candidate.healthHaver.SetHealthMaximum(InstanceFixtureHealth);
             // Keep the player topped up rather than only raising the ceiling: the ceiling alone still
             // lets accumulated damage down them across a long load window.
             if (candidate.healthHaver.GetCurrentHealth() < InstanceFixtureHealth)
                 candidate.healthHaver.ForceSetCurrentHealth(InstanceFixtureHealth);
+            fixtureHealthRaised[i] = true;
         }
     }
 
@@ -1519,6 +1526,7 @@ public sealed partial class RealPlayProbe
             fixtureHealthOriginalMaximum.Add(candidate.healthHaver.GetMaxHealth());
             fixtureHealthOriginalHealth.Add(candidate.healthHaver.GetCurrentHealth());
             fixtureHealthObserved.Add(candidate.healthHaver.GetMaxHealth());
+            fixtureHealthRaised.Add(false);
             fixtureHealthAdjusted = true;
             Log("PROJECTILE-INSTANCE fixture-health adopted a player created after setup players="
                 + fixtureHealthPlayers.Count);
