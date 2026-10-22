@@ -36,7 +36,8 @@ foreach ($name in @('pendingProjectiles', 'removedProjectileIds', 'hostProjectil
         'goopReceivedDefinitionKeys', 'goopRegisteredDefinitionKeys', 'goopDefinitionIndex',
         'goopDefinitionByName')) { $snapshotTables[$name] = $null }
 $cacheNames = @('enemyTemplateCache', 'GoopDefinitionCache')
-$keyTables = @('enemyBulletTemplates', 'descriptorCatalog', 'remoteProjectiles', 'hostProjectiles')
+$keyTables = @('remoteProjectiles', 'hostProjectiles', 'ownerResourceKeys', 'enemyBulletTemplates', 'descriptorCatalog')
+$idTables = @('pendingProjectiles', 'removedProjectileIds', 'hostProjectileIds', 'lateCreateProjectileIds', 'lateCreateProjectileOrder')
 
 function Get-Percentile {
     param([double[]]$Sorted, [double]$Percent)
@@ -215,6 +216,13 @@ function Read-RealplayLog {
                 elseif ($raw -eq 'none') { $sources[$cache] = @() }
                 else { $sources[$cache] = @($raw.Split(',')) }
             }
+            $ids = [ordered]@{}
+            foreach ($table in $idTables) {
+                $raw = $tokens['ids.' + $table]
+                if ($null -eq $raw -or $raw -eq 'keys-unavailable') { $ids[$table] = $null }
+                elseif ($raw -eq 'none') { $ids[$table] = @() }
+                else { $ids[$table] = @($raw.Split(',')) }
+            }
             $result.snapshots += [pscustomobject]@{
                 phase = $tokens['phase']; floor = [int]$tokens['floor']; role = $tokens['role']
                 frame = ConvertTo-SnapshotValue $tokens['frame']
@@ -222,7 +230,7 @@ function Read-RealplayLog {
                 heapBytes = [long]::Parse($tokens['heapBytes'], $invariant)
                 heapSizeBytes = [long]::Parse($tokens['heapSizeBytes'], $invariant)
                 gc0 = ConvertTo-SnapshotValue $tokens['gc0']
-                caches = $caches; tables = $tables; keys = $keys; sources = $sources
+                caches = $caches; tables = $tables; keys = $keys; sources = $sources; ids = $ids
             }
             continue
         }
@@ -392,7 +400,7 @@ function Invoke-RetentionAnalysis {
                 snapshotMs = $snapshot.snapshotMs; heapBytes = $snapshot.heapBytes
                 heapSizeBytes = $snapshot.heapSizeBytes; gc0 = $snapshot.gc0
                 caches = $snapshot.caches; tables = $snapshot.tables
-                keys = $snapshot.keys; sources = $snapshot.sources
+                keys = $snapshot.keys; sources = $snapshot.sources; ids = $snapshot.ids
             }
         }
         $a1Peers += [ordered]@{ role = $role; snapshots = $rows }
@@ -601,6 +609,8 @@ function Write-AnalysisOutput {
             [void]$md.Add(('    ' + $keys))
             $sources = (@($snapshot.sources.Keys | ForEach-Object { 'src.' + $_ + '=' + $(if ($null -eq $snapshot.sources[$_]) { 'keys-unavailable' } else { ($snapshot.sources[$_] -join ',') }) }) -join ' ')
             [void]$md.Add(('    ' + $sources))
+            $ids = (@($snapshot.ids.Keys | ForEach-Object { 'ids.' + $_ + '=' + $(if ($null -eq $snapshot.ids[$_]) { 'keys-unavailable' } else { ($snapshot.ids[$_] -join ',') }) }) -join ' ')
+            [void]$md.Add(('    ' + $ids))
         }
     }
     [void]$md.Add('')
@@ -706,9 +716,11 @@ function New-SyntheticPeerRun {
             }
             $tables += ($name + '=' + $value)
         }
-        $keys = 'keys.enemyBulletTemplates=k' + $floor + 'a,k' + $floor + 'b keys.descriptorCatalog=d' + $floor + ' keys.remoteProjectiles=' + (100 + $floor) + ',' + (101 + $floor) + ' keys.hostProjectiles=' + (200 + $floor)
+        $bias = if ($phase -eq 'leave') { 1000 } else { 2000 }
+        $keys = 'keys.enemyBulletTemplates=k' + $floor + 'a,k' + $floor + 'b keys.descriptorCatalog=d' + $floor + ' keys.remoteProjectiles=' + (100 + $floor) + ',' + (101 + $floor) + ' keys.hostProjectiles=' + (200 + $floor) + ',' + (201 + $floor) + ' keys.ownerResourceKeys=' + (700 + $floor)
+        $ids = 'ids.pendingProjectiles=' + ($bias + $floor) + ' ids.removedProjectileIds=' + ($bias + 10 + $floor) + ' ids.hostProjectileIds=' + ($bias + 20 + $floor) + ' ids.lateCreateProjectileIds=' + ($bias + 30 + $floor) + ' ids.lateCreateProjectileOrder=' + ($bias + 40 + $floor)
         $text = 'RESOURCE-SNAPSHOT phase=' + $phase + ' floor=' + $floor + ' role=' + $Role + ' frame=' + (100 + $floor) +
-            ' enemyTemplateCache=' + $em + ' GoopDefinitionCache=' + $goop + ' ' + ($tables -join ' ') + ' ' + $keys +
+            ' enemyTemplateCache=' + $em + ' GoopDefinitionCache=' + $goop + ' ' + ($tables -join ' ') + ' ' + $keys + ' ' + $ids +
             ' src.enemyTemplateCache=GUID-A,GUID-B src.GoopDefinitionCache=goopA snapshotMs=1.20 heapBytes=104857600 heapSizeBytes=209715200 gc0=5'
         $lines.Add($seconds.ToString('0.00', $invariant) + ' ' + $text)
     }
@@ -774,9 +786,12 @@ function Invoke-SelfTest {
         $detail = ''
         switch ($case.check) {
             'clean' {
+                $first = $analysis.a1.peers[0].snapshots[0]
+                $idsOk = ($null -ne $first.ids.pendingProjectiles)
+                $ownerOk = ($null -ne $first.keys.ownerResourceKeys)
                 $pass = ($analysis.verdict -eq $case.expectVerdict) -and ($analysis.a1.peers[0].snapshots.Count -eq 5) -and
-                    ($analysis.a3.peers[0].floors.Count -eq 3)
-                $detail = ("verdict={0} snapshotsA={1} floorsA={2}" -f $analysis.verdict, $analysis.a1.peers[0].snapshots.Count, $analysis.a3.peers[0].floors.Count)
+                    ($analysis.a3.peers[0].floors.Count -eq 3) -and $idsOk -and $ownerOk
+                $detail = ("verdict={0} snapshotsA={1} floorsA={2} idsPending={3} ownerKeys={4}" -f $analysis.verdict, $analysis.a1.peers[0].snapshots.Count, $analysis.a3.peers[0].floors.Count, $idsOk, $ownerOk)
             }
             'gc' {
                 $same = $analysis.a3.gc.sameFrameEvents

@@ -1909,7 +1909,16 @@ public sealed partial class RealPlayProbe
     };
     private static readonly string[] floorResourceKeyTables = new string[]
     {
-        "enemyBulletTemplates", "descriptorCatalog", "remoteProjectiles", "hostProjectiles"
+        "remoteProjectiles", "hostProjectiles", "ownerResourceKeys",
+        "enemyBulletTemplates", "descriptorCatalog"
+    };
+    // Plan v4 C.4 / A1(a): the five tables that must be empty after the floor cleanup. A1(a)
+    // compares leave(N) ids against enter(N+1), so each one gets <=8 cheap id samples. When a
+    // table or its items cannot be rendered as a token the field says keys-unavailable.
+    private static readonly string[] floorResourceIdTables = new string[]
+    {
+        "pendingProjectiles", "removedProjectileIds", "hostProjectileIds",
+        "lateCreateProjectileIds", "lateCreateProjectileOrder"
     };
 
     private void LogFloorResourceSnapshot(string phase, int floor)
@@ -1929,6 +1938,8 @@ public sealed partial class RealPlayProbe
             AppendFloorResourceTable(line, product, name, mod);
         foreach (string name in floorResourceKeyTables)
             AppendFloorResourceKeys(line, product, name, mod);
+        foreach (string name in floorResourceIdTables)
+            AppendFloorResourceIds(line, product, name, mod);
         AppendFloorResourceSources(line, product, "enemyTemplateCache", mod);
         AppendFloorResourceSources(line, product, "GoopDefinitionCache", null);
         long heapBytes = GC.GetTotalMemory(false);
@@ -2038,6 +2049,39 @@ public sealed partial class RealPlayProbe
         System.Collections.IEnumerable sequence = null;
         if (dictionary != null) sequence = dictionary.Keys;
         else if (list != null) sequence = list;
+        if (sequence == null) { line.Append("keys-unavailable"); return; }
+        List<string> samples = new List<string>();
+        foreach (object item in sequence)
+        {
+            string sample = FloorResourceToken(FloorResourceSample(item));
+            if (sample == null) { line.Append("keys-unavailable"); return; }
+            samples.Add(sample);
+            if (samples.Count >= 8) break;
+        }
+        if (samples.Count == 0) { line.Append("none"); return; }
+        line.Append(string.Join(",", samples.ToArray()));
+    }
+
+    // Cheap id samples for the five must-empty tables. Four are id->payload maps (the key is the
+    // id); hostProjectileIds is Projectile->uint, so its ValueCollection holds the cheap id.
+    // lateCreateProjectileOrder is a Queue<uint>, so its enumeration order is the queue order.
+    private static void AppendFloorResourceIds(StringBuilder line, System.Type product,
+        string name, object target)
+    {
+        line.Append(" ids.").Append(name).Append('=');
+        object collection = FloorResourceRead(product, name, target);
+        System.Collections.IEnumerable sequence = null;
+        System.Collections.IDictionary dictionary = collection as System.Collections.IDictionary;
+        if (dictionary != null)
+        {
+            sequence = name == "hostProjectileIds"
+                ? (System.Collections.IEnumerable)dictionary.Values
+                : (System.Collections.IEnumerable)dictionary.Keys;
+        }
+        else if (collection is System.Collections.IEnumerable)
+        {
+            sequence = (System.Collections.IEnumerable)collection;
+        }
         if (sequence == null) { line.Append("keys-unavailable"); return; }
         List<string> samples = new List<string>();
         foreach (object item in sequence)
