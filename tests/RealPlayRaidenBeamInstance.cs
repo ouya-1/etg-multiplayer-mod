@@ -186,6 +186,9 @@ public sealed partial class RealPlayProbe
         public bool boundToPress;
         public int holdStartFrame = -1;
         public int geometryRows;
+        // #277: rows of the Motion series that really carried a non-empty per-bone position series,
+        // the rows that carried none, and the point/normal counts those rows were built from.
+        public int boneRowsWithPoints, boneRowsWithoutPoints, bonePoints, boneNormals;
         public int ownerMissingFrames;
         public int firstVisibleFrame = -1;
         public int visibleLatencyFrames = -1;
@@ -244,6 +247,11 @@ public sealed partial class RealPlayProbe
     private bool raidenDeliveryObserved;
     private int raidenCreated, raidenDuplicate, raidenUnbound, raidenBound, raidenCeased, raidenDestroyed;
     private int raidenPeakLive, raidenSourcePeak, raidenGeometryRows, raidenRowsDropped;
+    // #277: the per-bone reader's own honesty counters. bonesPeak is an ICollection.Count and
+    // stayed correct while the cast-based reader failed, so the read itself is now counted, logged
+    // (raidenBoneReadFailure keeps the first error text) and asserted in ValidateRaiden.
+    private int raidenBoneReadErrors;
+    private string raidenBoneReadFailure;
     // P2-F1: the row budget is derived before the drive from the loaded maximum geometry, and every
     // number that sizes the Motion sampling series is published with the evidence.
     private int raidenRequestedBeams, raidenPerShotRowBudget, raidenRowsPerSampleWorst, raidenSamplesPerShot;
@@ -908,17 +916,6 @@ public sealed partial class RealPlayProbe
         catch (Exception) { return new List<AIActor>(); }
     }
 
-    private static LinkedList<object> RaidenBoneList(RaidenBeamShot shot)
-    {
-        if (shot == null || shot.beam == null || RaidenBonesField == null) return null;
-        try
-        {
-            object value = RaidenBonesField.GetValue(shot.beam);
-            return value as LinkedList<object>;
-        }
-        catch (Exception) { return null; }
-    }
-
     private static int RaidenBoneCount(RaidenBeamShot shot)
     {
         if (shot == null || shot.beam == null || RaidenBonesField == null) return 0;
@@ -1249,6 +1246,10 @@ public sealed partial class RealPlayProbe
         int rowCount = 1 + centres.Count + points.Count;
         shot.geometryRows += rowCount;
         raidenGeometryRows += rowCount;
+        if (points.Count > 0) shot.boneRowsWithPoints++;
+        else shot.boneRowsWithoutPoints++;
+        shot.bonePoints += points.Count;
+        shot.boneNormals += normals.Count;
         raidenGeometry.Add(RaidenObject("ordinal", shot.ordinal, "sample", shot.geometrySamples,
             "frame", Time.frameCount, "seconds", Time.realtimeSinceStartup - raidenStartedAt,
             "origin", Vec(shot.beam.Origin), "direction", Vec(shot.beam.Direction),
@@ -1294,6 +1295,42 @@ public sealed partial class RealPlayProbe
         }
     }
 
+    // #277: m_bones is the vanilla private LinkedList<Bone> and RaidenBeamController.Bone is a
+    // private nested class whose pos/normal are public Vector2 fields
+    // (decompiled/RaidenBeamController.cs:14-24 and :76). Casting that chain to a linked list of
+    // object is invalid (generic invariance), so the old reader threw InvalidCastException on every
+    // sample and its catch (Exception) { } swallowed it: the geometry bones/normals columns were
+    // empty in all 512 rows of the 5121 run and in all 14 rows of the #46 run, while bonesPeak
+    // still read 84 through ICollection.Count. The chain is therefore read as the non-generic
+    // IEnumerable the real instance already is, every element through its own runtime type. Both
+    // readers are pure statics with no instance state and no class constant, so the offline gate
+    // (tests/test_raiden_multitarget_beam_options.ps1) can lift them verbatim.
+    private static Vector2 RaidenBoneVector(object bone, string name)
+    {
+        if (bone == null) throw new InvalidDataException("raiden bone element is null");
+        FieldInfo field = bone.GetType().GetField(name,
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        if (field == null) throw new MissingFieldException(bone.GetType().FullName, name);
+        if (field.FieldType != typeof(Vector2)) throw new InvalidCastException("raiden bone member " + name + " is not a Vector2");
+        return (Vector2)field.GetValue(bone);
+    }
+
+    private static int RaidenReadBones(object value, int maximum, List<Vector2> points, List<Vector2> normals)
+    {
+        if (value == null) throw new InvalidOperationException("raiden bone chain field is null");
+        IEnumerable chain = value as IEnumerable;
+        if (chain == null) throw new InvalidCastException("raiden bone chain is not a non-generic IEnumerable");
+        int count = 0;
+        foreach (object bone in chain)
+        {
+            if (maximum > 0 && count >= maximum) break;
+            points.Add(RaidenBoneVector(bone, "pos"));
+            normals.Add(RaidenBoneVector(bone, "normal"));
+            count++;
+        }
+        return count;
+    }
+
     private List<Vector2> RaidenBonePositions(RaidenBeamShot shot, out List<Vector2> normals)
     {
         List<Vector2> points = new List<Vector2>();
@@ -1301,18 +1338,22 @@ public sealed partial class RealPlayProbe
         if (shot == null || shot.beam == null || RaidenBonesField == null) return points;
         try
         {
-            object value = RaidenBonesField.GetValue(shot.beam);
-            LinkedListNode<object> node = ((LinkedList<object>)value).First;
-            int count = 0;
-            while (node != null && count < RaidenMaximumBones)
-            {
-                points.Add(Member<Vector2>(node.Value, "pos"));
-                normals.Add(Member<Vector2>(node.Value, "normal"));
-                node = node.Next;
-                count++;
-            }
+            int read = RaidenReadBones(RaidenBonesField.GetValue(shot.beam), RaidenMaximumBones, points, normals);
+            if (read != points.Count || points.Count != normals.Count)
+                throw new InvalidDataException("raiden bone read count " + read + " points " + points.Count
+                    + " normals " + normals.Count);
         }
-        catch (Exception) { }
+        catch (Exception error)
+        {
+            // #277: the old catch (Exception) { } published an unreadable chain as "no bones".
+            // A read failure is now counted, its first error text kept, logged, and asserted
+            // against, so the geometry column cannot go empty-and-green again.
+            raidenBoneReadErrors++;
+            if (raidenBoneReadFailure == null) raidenBoneReadFailure = error.GetType().Name + ":" + error.Message;
+            Log("RAIDEN bone-read-failed " + error.GetType().Name + ":" + error.Message);
+            points.Clear();
+            normals.Clear();
+        }
         return points;
     }
 
@@ -2032,6 +2073,17 @@ public sealed partial class RealPlayProbe
             RaidenCheck(raidenGeometryMatchesMeasure(),
                 "the measured curve and the controller's own bone/mesh counts agree expected="
                 + raidenExpectedBonesAtRun + " observed=" + raidenBonePeak() + " vertices=" + raidenVertexPeak());
+            // #277: the per-bone position/normal series must really be read. This is the check that
+            // goes red if the reader fails the way the swallowed InvalidCastException did:
+            // bonesPeak stays non-zero because it only reads ICollection.Count.
+            if (raidenMotion)
+                RaidenCheck(raidenBoneReadErrors == 0 && raidenBoneRowsWithPoints() > 0
+                    && raidenBonePoints() == raidenBoneNormals(),
+                    "the per-bone position/normal series was really read rowsWithPoints="
+                    + raidenBoneRowsWithPoints() + " rowsWithoutPoints=" + raidenBoneRowsWithoutPoints()
+                    + " points=" + raidenBonePoints() + " normals=" + raidenBoneNormals()
+                    + " readErrors=" + raidenBoneReadErrors + " bonesPeak=" + raidenBonePeak()
+                    + (raidenBoneReadFailure == null ? "" : " failure=" + raidenBoneReadFailure));
             RaidenCheck(raidenDamageObserved && raidenTargetsDamaged() > 0,
                 "the original really applied per-frame damage to real targets events=" + raidenDamageEvents()
                 + " actors=" + raidenTargetsDamaged());
@@ -2110,6 +2162,34 @@ public sealed partial class RealPlayProbe
         int peak = 0;
         foreach (RaidenBeamShot shot in raidenShots) peak = Math.Max(peak, shot.bonePeak);
         return peak;
+    }
+
+    private int raidenBoneRowsWithPoints()
+    {
+        int total = 0;
+        foreach (RaidenBeamShot shot in raidenShots) total += shot.boneRowsWithPoints;
+        return total;
+    }
+
+    private int raidenBoneRowsWithoutPoints()
+    {
+        int total = 0;
+        foreach (RaidenBeamShot shot in raidenShots) total += shot.boneRowsWithoutPoints;
+        return total;
+    }
+
+    private int raidenBonePoints()
+    {
+        int total = 0;
+        foreach (RaidenBeamShot shot in raidenShots) total += shot.bonePoints;
+        return total;
+    }
+
+    private int raidenBoneNormals()
+    {
+        int total = 0;
+        foreach (RaidenBeamShot shot in raidenShots) total += shot.boneNormals;
+        return total;
     }
 
     private int raidenSegmentPeak()
@@ -2373,6 +2453,15 @@ public sealed partial class RealPlayProbe
             "loadOwnLive", raidenLoadOwnLive, "loadEndedCreated", raidenLoadEndedCreated,
             "loadGunBeamsCleared", raidenLoadGunBeamsCleared,
             "beamReach", raidenBeamReach, "expectedBonesAtRun", raidenExpectedBonesAtRun,
+            // #277: the read counts next to the count that used to be the only number. bonesPeak is
+            // ICollection.Count and stayed correct through the swallowed InvalidCastException, so it
+            // can never again stand alone as evidence that positions were read. Existing field
+            // semantics are untouched; this is a new group only.
+            "boneGeometry", RaidenObject("rowsWithPoints", raidenBoneRowsWithPoints(),
+                "rowsWithoutPoints", raidenBoneRowsWithoutPoints(),
+                "points", raidenBonePoints(), "normals", raidenBoneNormals(),
+                "readErrors", raidenBoneReadErrors, "readFailure", raidenBoneReadFailure,
+                "bonesPeakCount", raidenBonePeak()),
             "bonesPeak", raidenBonePeak(), "vertexPeak", raidenVertexPeak(),
             "segmentsPeak", raidenSegmentPeak(), "indexPeak", raidenIndexPeak(),
             "ownerMissingFrames", raidenOwnerMissingFrames(),

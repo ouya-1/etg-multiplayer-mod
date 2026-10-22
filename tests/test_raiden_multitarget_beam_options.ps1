@@ -7,7 +7,7 @@
 # with only a beam identity and an empty geometry, which must still serialize and parse. A harness
 # that can only handle "there were bones" would be a decoration; one that handles both is a reader.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Out)
+param([Parameter(Mandatory)][string]$Out, [string]$BaselineModule = '')
 $ErrorActionPreference='Stop'
 $project=Split-Path $PSScriptRoot -Parent
 $Out=[IO.Path]::GetFullPath($Out)
@@ -167,3 +167,251 @@ try{
 $result=@{kind='offline-options-and-serialization-only';checks=$checks;gameLaunched=$false;nativeAcceptance=$false;generatedCleanupBeforeBytes=$beforeBytes;generatedCleanupAfterBytes=0}
 $result|ConvertTo-Json -Depth 8|Set-Content -LiteralPath (Join-Path $Out 'result.json') -Encoding utf8
 $result|ConvertTo-Json -Depth 8
+
+# ---- #277 per-bone reader gate (append) ------------------------------------------------------
+# Every geometry row this case ever wrote carried an empty `bones`/`normals` pair: 512/512 rows of
+# the 5121 Motion run and 14/14 rows of the #46 run. `m_bones` is the vanilla private
+# `LinkedList<Bone>` (decompiled/RaidenBeamController.cs:76; the nested `Bone` at :14-24 carries
+# public `Vector2 pos/normal` fields) and the fixture read it through a cast to a linked list of
+# object, which throws `InvalidCastException` (generic invariance) and was swallowed by the
+# `catch (Exception) { }` at :1315. `bonesPeak` stayed healthy because it only reads
+# `ICollection.Count`, and no check covered the column, so every run stayed green over a silently
+# empty evidence column.
+# The checks below lift the two pure static readers the fix adds out of the fixture source, compile
+# them against the real managed assemblies, and drive them with a private nested stand-in bone, the
+# REAL `RaidenBeamController+Bone` chain on a real controller object, the bb1fa15 reader verbatim
+# (control A), a bone without `pos` (control B), a Vector3-typed `pos` (control C2), a
+# non-IEnumerable value (control D), a null chain field (control E) and a null element (control F).
+# -BaselineModule (optional) replays the same checks against a baseline copy of the fixture
+# (git show bb1fa15:tests/RealPlayRaidenBeamInstance.cs), so the red case is reproducible without
+# touching the shipped file; the default baseline is the here-string below.
+$baselineMethodText=@'
+    private List<Vector2> RaidenBonePositions(RaidenBeamShot shot, out List<Vector2> normals)
+    {
+        List<Vector2> points = new List<Vector2>();
+        normals = new List<Vector2>();
+        if (shot == null || shot.beam == null || RaidenBonesField == null) return points;
+        try
+        {
+            object value = RaidenBonesField.GetValue(shot.beam);
+            LinkedListNode<object> node = ((LinkedList<object>)value).First;
+            int count = 0;
+            while (node != null && count < RaidenMaximumBones)
+            {
+                points.Add(Member<Vector2>(node.Value, "pos"));
+                normals.Add(Member<Vector2>(node.Value, "normal"));
+                node = node.Next;
+                count++;
+            }
+        }
+        catch (Exception) { }
+        return points;
+    }
+'@
+# ^ bb1fa15 tests/RealPlayRaidenBeamInstance.cs:1297-1317 verbatim, including the swallowing catch.
+function Test-RaidenBoneRegion([string]$Text){
+    return $Text.Contains('IEnumerable chain = value as IEnumerable;') -and
+        $Text.Contains('BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic') -and
+        $Text.Contains('private static int RaidenReadBones(object value, int maximum, List<Vector2> points, List<Vector2> normals)') -and
+        -not $Text.Contains('((LinkedList<object>)') -and
+        -not $Text.Contains('as LinkedList<object>') -and
+        -not $Text.Contains('LinkedListNode<object>')
+}
+# The comment prose may name the old type, so the module check looks for the three code forms only.
+function Test-RaidenBoneModule([string]$Text){
+    return -not $Text.Contains('((LinkedList<object>)') -and
+        -not $Text.Contains('as LinkedList<object>') -and
+        -not $Text.Contains('LinkedListNode<object>')
+}
+# The new assertion has to sit in the authority branch, guarded by raidenMotion, and it has to join
+# the read counts: adjacent-text evaluation, so a guard moved elsewhere cannot satisfy it.
+function Test-RaidenBoneAssertion([string]$Text){
+    $anchor='RaidenCheck(raidenBoneReadErrors == 0 && raidenBoneRowsWithPoints() > 0'
+    $at=$Text.IndexOf($anchor)
+    if($at -lt 0){ return $false }
+    $authority=$Text.IndexOf('if (role == "A")')
+    if($authority -lt 0 -or $at -lt $authority){ return $false }
+    $guard=$Text.LastIndexOf('if (raidenMotion)', $at)
+    if($guard -lt 0){ return $false }
+    $between=$Text.Substring($guard + 'if (raidenMotion)'.Length, $at - ($guard + 'if (raidenMotion)'.Length))
+    if($between.Trim().Length -ne 0){ return $false }
+    return $Text.Contains('raidenBonePoints() == raidenBoneNormals()')
+}
+$moduleUnderTest=if($BaselineModule){[IO.File]::ReadAllText($BaselineModule)}else{$module}
+$baselineText=if($BaselineModule){$moduleUnderTest}else{$baselineMethodText}
+Check (Test-RaidenBoneModule $moduleUnderTest) 'the fixture keeps no code-form cast of the bone chain to a linked list of object'
+Check (-not (Test-RaidenBoneRegion $baselineText)) 'the bb1fa15 read text never satisfies the new per-bone reader predicate'
+Check (-not $moduleUnderTest.Contains($baselineMethodText.TrimEnd())) 'the verbatim bb1fa15 reader method is gone from the module'
+$boneStart=$moduleUnderTest.IndexOf('    private static Vector2 RaidenBoneVector(object bone, string name)')
+$boneEnd=if($boneStart -lt 0){-1}else{$moduleUnderTest.IndexOf('    private List<Vector2> RaidenBonePositions(', $boneStart)}
+if($boneStart -lt 0 -or $boneEnd -le $boneStart){throw 'Per-bone reader methods not found in the module under test.'}
+$boneReader=$moduleUnderTest.Substring($boneStart,$boneEnd-$boneStart)
+Check (Test-RaidenBoneRegion $boneReader) 'the lifted readers walk the non-generic IEnumerable and read pos/normal per element'
+Check (-not (Test-RaidenBoneRegion ($boneReader.Replace('IEnumerable chain = value as IEnumerable;','LinkedList<object> chain = (LinkedList<object>)value;')))) 'the same reader predicate goes red on the old cast (control C)'
+Check (Test-RaidenBoneAssertion $moduleUnderTest) 'the per-bone assertion sits in the authority branch behind raidenMotion and joins points with normals'
+Check (-not (Test-RaidenBoneAssertion ($moduleUnderTest.Replace('if (raidenMotion)','if (true)')))) 'the same assertion predicate goes red when the raidenMotion guard is removed (control D2)'
+$boneSource=Join-Path $Out 'RaidenBoneReadCheck.cs'
+$boneExe=Join-Path $Out 'RaidenBoneReadCheck.exe'
+$boneBytes=0
+$boneCleanup=$null
+try{
+    $boneCode=@'
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.Serialization;
+using UnityEngine;
+internal static class RaidenBoneReadCheck {
+    private static string managed;
+    private static FieldInfo RaidenBonesField;
+__BONE_READERS__
+
+    // ---- the bb1fa15 reader, verbatim -----------------------------------------------------------
+    // The baseline method below is the bb1fa15 tests/RealPlayRaidenBeamInstance.cs:1297-1317
+    // text verbatim. The host below only supplies the names that revision had at fixture scope: the
+    // same RaidenBeamShot shape (public RaidenBeamController beam), the same RaidenBonesField, the
+    // same three-line Member<T> stub the old reader used (same shape as tests/FullRunCoopTests.cs:202)
+    // and the same RaidenMaximumBones = 2048 bound. The method body itself is never edited.
+    private sealed class BaselineHost
+    {
+        public const int RaidenMaximumBones = 2048;
+        public static FieldInfo RaidenBonesField;
+        private sealed class RaidenBeamShot { public RaidenBeamController beam; }
+        public static T Member<T>(object value, string name) { return (T)value.GetType().GetField(name).GetValue(value); }
+        public List<Vector2> Run(RaidenBeamController beam, out List<Vector2> normals)
+        {
+            RaidenBeamShot shot = new RaidenBeamShot();
+            shot.beam = beam;
+            return RaidenBonePositions(shot, out normals);
+        }
+__BASELINE_METHOD__
+    }
+
+    private sealed class StandInBone { public Vector2 pos; public Vector2 normal; }
+    private sealed class MissingBone { public Vector2 normal; }
+    private sealed class RetypedBone { public Vector3 pos; public Vector2 normal; }
+    static int Main(string[] args) {
+        managed = args[0];
+        AppDomain.CurrentDomain.AssemblyResolve += delegate(object sender, ResolveEventArgs request) {
+            string path = Path.Combine(managed, new AssemblyName(request.Name).Name + ".dll");
+            return File.Exists(path) ? Assembly.LoadFrom(path) : null;
+        };
+        try { return Run(); }
+        catch (Exception error) { Console.WriteLine("ERROR " + error.GetType().FullName + ": " + error.Message); return 90; }
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int Run() {
+        // 1) a private nested stand-in bone chain: the same shape the vanilla field really holds
+        LinkedList<StandInBone> standIn = new LinkedList<StandInBone>();
+        for (int i = 1; i <= 3; i++) { StandInBone bone = new StandInBone(); bone.pos = new Vector2(i, i * 2); standIn.AddLast(bone); }
+        List<Vector2> points = new List<Vector2>();
+        List<Vector2> normals = new List<Vector2>();
+        int read = RaidenReadBones(standIn, 2048, points, normals);
+        if (read != 3 || points.Count != 3 || normals.Count != 3 || points[1].x != 2f || points[1].y != 4f) return 1;
+        Console.WriteLine("PASS stand-in private nested bone chain read points=" + points.Count);
+        // 2) the real vanilla private nested type the fixture actually reads, on a real controller object
+        Type boneType = typeof(RaidenBeamController).GetNestedType("Bone", BindingFlags.NonPublic);
+        if (boneType == null) return 2;
+        RaidenBonesField = typeof(RaidenBeamController).GetField("m_bones", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (RaidenBonesField == null) return 3;
+        Type listType = typeof(LinkedList<>).MakeGenericType(new Type[] { boneType });
+        object realList = Activator.CreateInstance(listType);
+        MethodInfo addLast = listType.GetMethod("AddLast", new Type[] { boneType });
+        ConstructorInfo ctor = boneType.GetConstructor(new Type[] { typeof(Vector2) });
+        if (addLast == null || ctor == null) return 4;
+        addLast.Invoke(realList, new object[] { ctor.Invoke(new object[] { new Vector2(5f, 6f) }) });
+        List<Vector2> realPoints = new List<Vector2>();
+        List<Vector2> realNormals = new List<Vector2>();
+        if (RaidenReadBones(realList, 2048, realPoints, realNormals) != 1 || realPoints[0].x != 5f || realPoints[0].y != 6f) return 5;
+        Console.WriteLine("PASS real RaidenBeamController+Bone chain read points=" + realPoints.Count);
+        // 3) control A: the bb1fa15 reader on that same real chain publishes 0 points and its cast probe
+        //    records InvalidCastException. Both are asserted; the probe alone would not prove the swallow.
+        RaidenBeamController controller = (RaidenBeamController)FormatterServices.GetUninitializedObject(typeof(RaidenBeamController));
+        RaidenBonesField.SetValue(controller, realList);
+        BaselineHost.RaidenBonesField = RaidenBonesField;
+        List<Vector2> oldNormals;
+        List<Vector2> oldPoints = new BaselineHost().Run(controller, out oldNormals);
+        string probeType = null;
+        try { LinkedList<object> probe = (LinkedList<object>)(object)realList; if (probe == null) return 6; }
+        catch (Exception error) { probeType = error.GetType().Name; }
+        if (oldPoints.Count != 0 || oldNormals.Count != 0) return 7;
+        if (probeType != "InvalidCastException") return 8;
+        Console.WriteLine("PASS control A: the verbatim bb1fa15 reader publishes points=0 normals=0 and the cast probe records " + probeType);
+        // 4) control B: a bone without pos must throw, never yield a default point
+        bool missingThrew = false;
+        try {
+            LinkedList<MissingBone> missing = new LinkedList<MissingBone>();
+            missing.AddLast(new MissingBone());
+            RaidenReadBones(missing, 2048, new List<Vector2>(), new List<Vector2>());
+        } catch (MissingFieldException) { missingThrew = true; }
+        if (!missingThrew) return 9;
+        Console.WriteLine("PASS control B: a bone without pos throws MissingFieldException");
+        // 5) control C2: a bone whose pos is not a Vector2 (type drift) must throw, not publish a zero point
+        bool retypedThrew = false;
+        List<Vector2> retypedPoints = new List<Vector2>();
+        List<Vector2> retypedNormals = new List<Vector2>();
+        try {
+            LinkedList<RetypedBone> retyped = new LinkedList<RetypedBone>();
+            retyped.AddLast(new RetypedBone());
+            RaidenReadBones(retyped, 2048, retypedPoints, retypedNormals);
+        } catch (InvalidCastException) { retypedThrew = true; }
+        if (!retypedThrew || retypedPoints.Count != 0) return 13;
+        Console.WriteLine("PASS control C2: a bone whose pos is a Vector3 throws InvalidCastException and adds no point");
+        // 5) control D: a value that is not a bone chain is loud, not zero bones
+        bool chainThrew = false;
+        try { RaidenReadBones(new object(), 2048, new List<Vector2>(), new List<Vector2>()); }
+        catch (InvalidCastException) { chainThrew = true; }
+        if (!chainThrew) return 10;
+        Console.WriteLine("PASS control D: a non-IEnumerable bone value throws instead of reading zero bones");
+        // 6) control E: a null bone-chain field is a failure, not "zero bones"
+        bool nullThrew = false;
+        try { RaidenReadBones(null, 2048, new List<Vector2>(), new List<Vector2>()); }
+        catch (InvalidOperationException) { nullThrew = true; }
+        if (!nullThrew) return 11;
+        Console.WriteLine("PASS control E: a null bone-chain field throws InvalidOperationException");
+        // 7) control F: a null element inside the chain is a failure too
+        bool elementThrew = false;
+        try {
+            LinkedList<StandInBone> withNull = new LinkedList<StandInBone>();
+            withNull.AddLast(new StandInBone());
+            withNull.AddLast((StandInBone)null);
+            RaidenReadBones(withNull, 2048, new List<Vector2>(), new List<Vector2>());
+        } catch (InvalidDataException) { elementThrew = true; }
+        if (!elementThrew) return 12;
+        Console.WriteLine("PASS control F: a null bone element throws InvalidDataException");
+        return 0;
+    }
+}
+'@
+    $boneCode=$boneCode.Replace('__BONE_READERS__',$boneReader.TrimEnd())
+    $boneCode=$boneCode.Replace('__BASELINE_METHOD__',$baselineMethodText.Trim())
+    [IO.File]::WriteAllText($boneSource,$boneCode,[Text.UTF8Encoding]::new($false))
+    $boneCscArgs=@('-nologo','-noconfig','-codepage:65001','-langversion:5','-target:exe',("-out:$boneExe"),
+        "-r:$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\System.dll", ("-r:$managed\Assembly-CSharp.dll"),
+        ("-r:$managed\UnityEngine.dll"), ("-r:$managed\UnityEngine.CoreModule.dll"), $boneSource)
+    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" @boneCscArgs 2>&1|Tee-Object -FilePath (Join-Path $Out 'bone-compile-raw.txt')
+    Check ($LASTEXITCODE -eq 0) 'the lifted per-bone readers compile against the real managed assemblies'
+    & $boneExe $managed 2>&1|Tee-Object -FilePath (Join-Path $Out 'bone-read-raw.txt')
+    Check ($LASTEXITCODE -eq 0) 'the lifted per-bone readers read the real bone chain and every control behaved'
+}finally{
+    $boneGenerated=@($boneSource,$boneExe)|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}
+    $boneBytes=[long](($boneGenerated|Get-Item|Measure-Object Length -Sum).Sum)
+    foreach($path in $boneGenerated){
+        if((Get-Item -LiteralPath $path).Attributes -band [IO.File]::ReparsePoint){throw 'Reparse generated bone reader output'}
+        Remove-Item -LiteralPath $path -Force
+    }
+}
+$boneCleanup=@{beforeBytes=$boneBytes;afterBytes=0;scope='unused generated #277 bone reader C# and EXE';gameLaunched=$false}
+$boneCleanup|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $Out 'cleanup-bone.json') -Encoding utf8
+# The script's own result.json was written before this appended block ran, but `$checks` is the same
+# list object it serialized, so the per-bone checks are recorded by rewriting it here (pure append;
+# the existing cleanup.json and the existing result fields are untouched).
+$result.checks=@($checks)
+$result.boneReaderBytes=$boneBytes
+$result.boneCleanup=$boneCleanup
+$result|ConvertTo-Json -Depth 8|Set-Content -LiteralPath (Join-Path $Out 'result.json') -Encoding utf8
+Write-Output ('PASS per-bone reader gate recorded checks=' + @($checks).Count + ' boneReaderBytes=' + $boneBytes)
+# ---- end #277 per-bone reader gate -----------------------------------------------------------
