@@ -1,0 +1,321 @@
+/*
+ * mock-frida.mjs — 离线加载 / 逻辑 dry-run（票 #291 / lane 291-b1）
+ * 目的：不 attach 真进程、不启动游戏，只验证 agent：
+ *   1) 能在 Frida 17 风格 API 表面下**加载并 start**（无未捕获异常）
+ *   2) 期望的 rpc 导出 / 入口 hook / profiler 回调注册齐全
+ *   3) 事件记账、ring 有界丢弃、类名解析、栈解析、聚合、posctl 自证数值正确
+ *   4) 缺失模块 / 缺失 profiler 导出时的降级路径与判定词正确
+ * 用法：node mock-frida.mjs <agent.js> [--json]
+ * 退出码：0=全过；1=有失败；2=用法错误
+ */
+import fs from 'node:fs';
+import vm from 'node:vm';
+import path from 'node:path';
+
+const agentPath = process.argv[2];
+const asJson = process.argv.includes('--json');
+if (!agentPath) { console.error('usage: node mock-frida.mjs <agent.js> [--json]'); process.exit(2); }
+const code = fs.readFileSync(agentPath, 'utf8');
+
+const checks = [];
+function check(id, ok, detail) { checks.push({ id, ok: !!ok, detail: detail === undefined ? null : detail }); }
+
+/* ---------- 假 Frida 运行时 ---------- */
+function makeRuntime(opts) {
+  opts = opts || {};
+  const strings = new Map();
+  const transcript = [];
+  const hooks = new Map();       // addr -> [handlers]
+  const exportsByName = new Map();
+  const state = { clock: 1000000, timers: [], tidSeed: 100, nextAddr: 0x1000, nextObj: 0x50000 };
+  const sizes = new Map();       // objAddr -> size
+  const classOf = new Map();     // objAddr -> classAddr
+  const classNames = new Map();  // classAddr -> [ns, name]
+  const pmipNames = new Map();   // addr -> name
+  let profilerAllocCb = null;
+  let arrayNewCount = 0;
+  const cfg = Object.assign({ exports: null, moduleName: 'mono.dll', noModule: false, classNames: true }, opts);
+
+  function P(n) {
+    if (typeof n === 'string') n = Number(n);   /* 模拟 Frida ptr('0x..') 解析 */
+    return {
+      __n: n,
+      isNull() { return n === 0; },
+      toString() { return '0x' + (n >>> 0).toString(16); },
+      readUtf8String() { return strings.get(n) || ('str@0x' + n.toString(16)); },
+      add(x) { return P(n + x); },
+      equals(o) { return o && o.__n === n; }
+    };
+  }
+  function allocString(s) { const n = state.nextAddr++; strings.set(n, s); return P(n); }
+  function addExport(name) { const a = state.nextAddr++; exportsByName.set(name, { addr: a, name }); return a; }
+
+  const defaultExports = [
+    'mono_pmip', 'mono_object_get_size', 'mono_object_get_class', 'mono_class_get_name', 'mono_class_get_namespace',
+    'mono_gc_collect', 'mono_gc_get_used_size', 'mono_get_root_domain', 'mono_thread_attach', 'mono_gc_enable_events',
+    'mono_profiler_install', 'mono_profiler_install_allocation', 'mono_profiler_set_events',
+    'mono_get_corlib', 'mono_class_from_name', 'mono_array_class_get', 'mono_array_new_specific',
+    'mono_array_new', 'mono_class_vtable', 'mono_domain_get',
+    'mono_object_new_alloc_specific', 'mono_object_new_specific', 'mono_object_new_fast', 'mono_object_new',
+    'mono_array_new_full', 'mono_array_new',
+    'mono_string_new_size', 'mono_string_new_len', 'mono_string_new_utf16', 'mono_string_new'
+  ];
+  const exportList = cfg.exports || defaultExports;
+  exportList.forEach(addExport);
+
+  const moduleObj = {
+    name: cfg.moduleName, base: P(0x7ff00000), size: 0x283000,
+    getExportByName(name) { const e = exportsByName.get(name); return e ? P(e.addr) : null; }
+  };
+
+  const Module = {
+    getGlobalExportByName(name) { const e = exportsByName.get(name); return e ? P(e.addr) : null; },
+    getExportByName(modName, name) { const e = exportsByName.get(name); return e ? P(e.addr) : null; },
+    findExportByName(modName, name) { const e = exportsByName.get(name); return e ? P(e.addr) : null; }
+  };
+
+  const Process = {
+    getModuleByName(name) {
+      if (cfg.noModule) throw new Error('module not found');
+      if (name === cfg.moduleName) return moduleObj;
+      throw new Error('module not found: ' + name);
+    },
+    getCurrentThreadId() { return state.tidSeed; },
+    arch: 'x64', pointerSize: 8
+  };
+
+  const Thread = {
+    backtrace(ctx, bt, limit) {
+      const n = Math.min(limit || 4, 4);
+      const out = [];
+      for (let i = 0; i < n; i++) {
+        const a = 0x3000 + i * 0x10;
+        pmipNames.set(a, i === 0 ? 'SomeGame.Method()' : null); /* 第一帧可解析为托管，其余落模块 */
+        out.push(P(a));
+      }
+      return out;
+    }
+  };
+
+  const Backtracer = { FUZZY: 'fuzzy', ACCURATE: 'accurate' };
+  const Memory = { allocUtf8String(s) { return allocString(s); } };
+  const DebugSymbol = {
+    fromAddress(a) {
+      const nm = pmipNames.get(a.__n);
+      if (nm) return { moduleName: 'mono.dll', name: nm };
+      return {};
+    }
+  };
+
+  function NativeFunction(addr, ret, args) {
+    const a = addr.__n;
+    const entry = [...exportsByName.values()].find(e => e.addr === a);
+    const name = entry ? entry.name : null;
+    const fn = function () {
+      switch (name) {
+        case 'mono_object_get_size': return sizes.get(arguments[0].__n) || 24;
+        case 'mono_object_get_class': { const c = classOf.get(arguments[0].__n); return P(c || 0x9000); }
+        case 'mono_class_get_name': { const v = classNames.get(arguments[0].__n); return allocString(v ? v[1] : 'Klass'); }
+        case 'mono_class_get_namespace': { const v = classNames.get(arguments[0].__n); return allocString(v ? v[0] : 'System'); }
+        case 'mono_pmip': { const nm = pmipNames.get(arguments[0].__n); return nm ? allocString(nm) : P(0); }
+        case 'mono_gc_collect': state.gcCollects = (state.gcCollects || 0) + 1; return undefined;
+        case 'mono_gc_get_used_size': return 12345678;
+        case 'mono_get_root_domain': return P(0xABC000);
+        case 'mono_thread_attach': state.attached = true; return P(0xABC000);
+        case 'mono_profiler_install': state.profilerInstallCalled = true; return undefined;
+        case 'mono_profiler_install_allocation': profilerAllocCb = arguments[0]; state.profilerInstalled = true; return undefined;
+        case 'mono_profiler_set_events': state.lastEventsFlags = arguments[0]; return undefined;
+        case 'mono_get_corlib': return P(0xC0A1);
+        case 'mono_class_from_name': {
+          const ns = arguments[1].readUtf8String(), nm = arguments[2].readUtf8String();
+          state.byteKlassAddr = 0x9100; classNames.set(0x9100, [ns, nm]); return P(0x9100);
+        }
+        case 'mono_array_class_get': classNames.set(0x9200, ['', arguments[0].__n === 0x9100 ? 'Byte[]' : 'Array']); return P(0x9200);
+        case 'mono_domain_get': return P(0xDD00);
+        case 'mono_class_vtable': return P(0xAB00);
+        case 'mono_array_new': {
+          arrayNewCount++;
+          const objAddr = state.nextObj++;
+          const len = arguments[2];
+          sizes.set(objAddr, 16 + len);
+          classOf.set(objAddr, 0x9200);
+          if (profilerAllocCb) profilerAllocCb(P(0), P(objAddr));
+          return P(objAddr);
+        }
+        case 'mono_array_new_specific': {
+          arrayNewCount++;
+          const objAddr = state.nextObj++;
+          const len = arguments[1];
+          sizes.set(objAddr, 16 + len);           /* 头 16B + 长度，模拟 Mono 语义 */
+          classOf.set(objAddr, 0x9200);
+          if (profilerAllocCb) profilerAllocCb(P(0), P(objAddr));   /* 关键：分配即触发 profiler 回调 */
+          return P(objAddr);
+        }
+        default: return undefined;
+      }
+    };
+    return fn;
+  }
+
+  function NativeCallback(fn, ret, args) { return fn; }
+
+  const Interceptor = {
+    attach(addr, handlers) {
+      const k = addr.__n;
+      if (!hooks.has(k)) hooks.set(k, []);
+      hooks.get(k).push(handlers);
+      return { detach() { } };
+    },
+    detachAll() { hooks.clear(); }
+  };
+
+  const runtime = {
+    send(o) { transcript.push(o); },
+    ptr: P, NULL: P(0),
+    Module, Process, Thread, Memory, Backtracer, Interceptor, NativeFunction, NativeCallback, DebugSymbol,
+    setInterval(fn, ms) { const id = state.timers.length; state.timers.push({ fn, ms, id }); return id; },
+    clearInterval(id) { },
+    now() { return state.clock; },
+    tid() { return 100; },
+    version: '17.24.3-mock',
+    /* 测试驱动面 */
+    __state: state, __transcript: transcript, __hooks: hooks, __exports: exportsByName, __sizes: sizes,
+    __classOf: classOf, __classNames: classNames, __strings: strings,
+    __trigger(name, argPtrs, retvalPtr, ctx) {
+      const e = exportsByName.get(name);
+      if (!e) throw new Error('no such export ' + name);
+      const hs = hooks.get(e.addr);
+      if (!hs || !hs.length) throw new Error('no hook attached for ' + name);
+      const self = {};
+      for (const h of hs) if (h.onEnter) h.onEnter.call(self, argPtrs || []);
+      let out = retvalPtr === undefined ? P(0) : retvalPtr;
+      for (const h of hs) if (h.onLeave) h.onLeave.call(self, out);
+      return out;
+    },
+    __tick(ms) { state.clock += (ms || 1000); for (const t of state.timers) t.fn(); },
+    __fireProfilerAlloc() {
+      if (!profilerAllocCb) throw new Error('profiler alloc callback not registered');
+      const objAddr = state.nextObj++;
+      sizes.set(objAddr, 64); classOf.set(objAddr, 0x9300); classNames.set(0x9300, ['Game', 'Bullet']);
+      profilerAllocCb(P(0), P(objAddr));
+      return objAddr;
+    },
+    __allocArray(len) {
+      const objAddr = state.nextObj++;
+      sizes.set(objAddr, 16 + len); classOf.set(objAddr, 0x9200);
+      if (profilerAllocCb) profilerAllocCb(P(0), P(objAddr));
+      return P(objAddr);
+    }
+  };
+  return runtime;
+}
+
+function loadAgent(host, cfg) {
+  const sandbox = { __ETGM291_TEST__: true, console, __host: host };
+  const ctx = vm.createContext(sandbox);
+  /* 在同一 context 内执行并以全局函数形式返回工厂 */
+  vm.runInContext(code + '\n;globalThis.__create = createAllocAgent;', ctx, { filename: agentPath });
+  const factory = vm.runInContext('globalThis.__create', ctx);
+  if (typeof factory !== 'function') throw new Error('createAllocAgent not found in agent');
+  return factory(host, cfg || {});
+}
+
+/* ---------- 场景 1：正常加载 + start ---------- */
+let host = makeRuntime({});
+let agent = loadAgent(host, {});
+agent.start();
+let ready = host.__transcript.find(o => o.t === 'ready');
+let st = agent.status();
+check('S1.load', true);
+check('S1.ready-emitted', !!ready, ready ? ready.status : null);
+check('S1.track-profiler', st.track === 'profiler', st.track);
+check('S1.profiler-installed', st.profiler && st.profiler.installed === true, st.profiler);
+check('S1.events-flags', host.__state.lastEventsFlags === 0x80, host.__state.lastEventsFlags);
+check('S1.entry-hooks-11', st.entryHooks.length === 11, st.entryHooks);
+check('S1.exports-all', Object.values(st.exports).every(Boolean), st.missing);
+
+/* ---------- 场景 2：profiler 事件记账 + flush + 聚合 ---------- */
+for (let i = 0; i < 5; i++) host.__fireProfilerAlloc();
+host.__tick(1000);
+let evBatch = host.__transcript.filter(o => o.t === 'events').flatMap(o => o.ev);
+check('S2.events-5', evBatch.length === 5, evBatch.length);
+check('S2.bytes-320', evBatch.reduce((s, e) => s + e.size, 0) === 320, evBatch.map(e => e.size));
+check('S2.class-resolved', evBatch.every(e => e.clsName === 'Game.Bullet'), evBatch.map(e => e.clsName).slice(0, 3));
+agent.aggregate();
+let agg = host.__transcript.filter(o => o.t === 'agg').pop();
+check('S2.agg-events', agg && agg.eventsTotal === 5, agg && agg.eventsTotal);
+check('S2.agg-bytes', agg && agg.bytesTotal === 320, agg && agg.bytesTotal);
+check('S2.agg-top', agg && agg.topClasses.length >= 1 && agg.topClasses[0][0] === 'Game.Bullet', agg && agg.topClasses[0]);
+
+/* ---------- 场景 3：ring 有界 + 丢弃计数 ---------- */
+host = makeRuntime({});
+agent = loadAgent(host, { ringCapacity: 3 });
+agent.start();
+for (let i = 0; i < 10; i++) host.__fireProfilerAlloc();
+st = agent.status();
+check('S3.dropped-7', st.dropped === 7, st.dropped);
+check('S3.ring-3', st.ringCount === 3, st.ringCount);
+
+/* ---------- 场景 4：entries 轨（栈采样） ---------- */
+host = makeRuntime({});
+agent = loadAgent(host, { track: 'entries', siteSampleEvery: 1 });
+agent.start();
+for (let i = 0; i < 3; i++) host.__trigger('mono_array_new_specific', [host.ptr(0x9200), 100], host.__allocArray(100), {});
+st = agent.status();
+check('S4.entry-events-3', st.events === 3, st.events);
+check('S4.entry-hook-once', st.perEntryOuter['mono_array_new_specific'] === 3, st.perEntryOuter);
+let sites = host.__transcript.filter(o => o.t === 'site');
+check('S4.sites-3', sites.length === 3, sites.length);
+check('S4.site-stack-managed', sites.length > 0 && sites[0].stack.some(f => f.startsWith('M:')), sites[0] && sites[0].stack);
+
+/* ---------- 场景 5：posctl 自证（精确计数/大小/GC 中置/单调） ---------- */
+host = makeRuntime({});
+agent = loadAgent(host, {});
+agent.start();
+let p = agent.posctl({ count: 10, size: 100, gcMid: true });
+check('S5.posctl-ok', p.ok === true, p);
+check('S5.created-10', p.created === 10, p.created);
+check('S5.eventsDelta-10', p.eventsDelta === 10, p.eventsDelta);
+check('S5.size-116', p.sizeFromGetSize.length === 1 && p.sizeFromGetSize[0] === 116, p.sizeFromGetSize);
+check('S5.header-16', p.headerBytes === 16, p.headerBytes);
+check('S5.gc-ran', p.gcRan === true && host.__state.gcCollects >= 1, host.__state.gcCollects);
+check('S5.monotonic', p.monotonic === true, p.monotonic);
+check('S5.abi-path', p.allocPath === 'mono_array_new(domain,eclass,n)', p.allocPath);
+let probe = agent.probeInstall();
+check('S5.probe', probe.ok === true && probe.callbackFired === true, probe.verdict);
+
+/* ---------- 场景 6：无 mono 模块 → BLOCKED ---------- */
+host = makeRuntime({ noModule: true });
+agent = loadAgent(host, {});
+st = agent.start();
+check('S6.blocked', st.status === 'BLOCKED(NO-MONO-MODULE)', st.status);
+
+/* ---------- 场景 7：缺 profiler 导出 → 降级 entries ---------- */
+const noProf = ['mono_pmip', 'mono_object_get_size', 'mono_object_get_class', 'mono_class_get_name', 'mono_class_get_namespace',
+  'mono_gc_collect', 'mono_get_root_domain', 'mono_thread_attach',
+  'mono_array_new_specific', 'mono_object_new_fast', 'mono_string_new_size'];
+host = makeRuntime({ exports: noProf });
+agent = loadAgent(host, {});
+st = agent.start();
+check('S7.fallback-entries', st.track === 'entries', st.track);
+check('S7.uncovered-verdict', st.status.indexOf('UNCOVERED(profiler-track-unavailable)') === 0, st.status);
+check('S7.missing-listed', st.missing.includes('mono_profiler_install_allocation'), st.missing);
+
+/* ---------- 汇总 ---------- */
+const failed = checks.filter(c => !c.ok);
+const result = {
+  schema: 'etgm-alloc291-offline-gate/1',
+  agent: path.basename(agentPath),
+  agentBytes: Buffer.byteLength(code),
+  agentSha256: (await import('node:crypto')).createHash('sha256').update(code).digest('hex').toUpperCase(),
+  checksTotal: checks.length, checksPassed: checks.length - failed.length, checksFailed: failed.length,
+  verdict: failed.length === 0 ? 'PASS' : 'FAIL',
+  failed: failed, checks
+};
+if (asJson) console.log(JSON.stringify(result, null, 2));
+else {
+  for (const c of checks) console.log((c.ok ? 'PASS ' : 'FAIL ') + c.id + (c.detail !== null && !c.ok ? ' :: ' + JSON.stringify(c.detail) : ''));
+  console.log('---');
+  console.log(result.verdict + ' ' + result.checksPassed + '/' + result.checksTotal + ' checks; agent sha256=' + result.agentSha256);
+}
+process.exit(failed.length === 0 ? 0 : 1);

@@ -1,0 +1,20 @@
+{
+  "totals": {
+    "events": 6,
+    "bytes": 2240,
+    "bytesPerS": 224
+  },
+  "window": {
+    "durationS": 10
+  },
+  "byClassFirst": [
+    "System.Byte[]",
+    2080
+  ],
+  "byClassCount": 4,
+  "siteRecords": 3,
+  "managedFrameShare": 0.6667,
+  "entryOutermost": 12,
+  "malformed": 1,
+  "_note": "手算：bytes=1040+1040+48+48+64+0=2240；span=0..10000ms=10s ⇒ 224 B/s；site 3 条中 2 条含 M: 帧 ⇒ 0.6667"
+}
