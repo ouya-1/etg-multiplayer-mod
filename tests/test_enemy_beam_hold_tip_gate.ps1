@@ -56,6 +56,19 @@ if ($labelValue -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') { throw ('bad lab
 $out = [IO.Path]::GetFullPath((Join-Path $project ('build/lane-286-a1/offline/' + $labelValue)))
 $allowed = [IO.Path]::GetFullPath((Join-Path $project 'build/lane-286-a1/offline')) + [IO.Path]::DirectorySeparatorChar
 if (-not $out.StartsWith($allowed, [StringComparison]::OrdinalIgnoreCase)) { throw ('output escapes build/lane-286-a1/offline: ' + $out) }
+# #286 incident guard (sisyphus order 2026-10-22 18:30): every artifact this gate writes MUST land
+# under build/lane-286-a1/.  A bad -Label/-ProductDir or an externally redirected artifact must
+# abort with exit 9 instead of ever touching product sources.
+$hardRoot = [IO.Path]::GetFullPath((Join-Path $project 'build/lane-286-a1')) + [IO.Path]::DirectorySeparatorChar
+if (-not $out.StartsWith($hardRoot, [StringComparison]::OrdinalIgnoreCase)) {
+    [Console]::Error.WriteLine('TIP-GATE-FATAL output root escapes build/lane-286-a1: ' + $out)
+    exit 9
+}
+$productGuard = @()
+foreach ($name in @('EtgMultiplayerEnemyBeamHold.cs', 'EtgMultiplayerMod.cs', 'EtgMultiplayerProjectiles.cs')) {
+    $path = Join-Path $productDir $name
+    if (Test-Path -LiteralPath $path) { $productGuard += [pscustomobject]@{ path = $path; sha = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash } }
+}
 if (Test-Path -LiteralPath $out) { throw ('refusing to overwrite existing output: ' + $out) }
 $null = New-Item -ItemType Directory -Path $out -Force
 
@@ -492,6 +505,14 @@ foreach ($mutant in $windowMutants) {
     if ($verdict.verdict -eq 'MUTANT_SURVIVED') { Stop-Gate ('window mutation survived (compiled, behaviour identical to baseline): ' + $mutant.name) 2 }
 }
 
+# #286 incident guard: the gate is read-only on product sources; any change during the run is fatal.
+foreach ($guard in $productGuard) {
+    $now = (Get-FileHash -LiteralPath $guard.path -Algorithm SHA256).Hash
+    if ($now -ne $guard.sha) {
+        [Console]::Error.WriteLine('TIP-GATE-FATAL product source changed during gate run: ' + $guard.path)
+        exit 9
+    }
+}
 $result.status = 'GREEN'
 $code = Write-Result 0
 Write-Output ('TIP-GATE-GREEN checks=' + $result.checks + ' wiring=' + @($wiring).Count + ' mutants=' + @($result.mutants).Count + ' label=' + $labelValue + ' out=' + $out)
