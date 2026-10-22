@@ -573,7 +573,8 @@ try {
         'RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayPickupSweep.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','BossAssemblyHandshake.cs','RealPlayFloorProgressionInstance.cs','RealPlayBossGullObservation.cs','TeammatePresentationCapture.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
         'RealPlaySteamRelay.cs','RealPlayRound2Environment.cs','DungeonAuthorityCodecChecks.cs',
         'RealPlayFrameLedger.cs','RealPlayMethodAllocSweep.cs','RealPlayCoroAllocSweep.cs',
-        'RealPlayStallProbe.cs','RealPlayGunVisibilityProbe.cs','RealPlayBirthGroupFault.cs')) {
+        'RealPlayStallProbe.cs','RealPlayGunVisibilityProbe.cs','RealPlayBirthGroupFault.cs',
+        'BirthGroupFaultSelection.cs')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $inputs
         $sourceHashes[$name] = (Get-FileHash -LiteralPath (Join-Path $inputs $name)).Hash
     }
@@ -644,6 +645,7 @@ try {
         (Join-Path $inputs 'RealPlayProjectileMotionHybrid.cs') `
         (Join-Path $inputs 'RealPlayProjectileBirthGroup.cs') `
         (Join-Path $inputs 'RealPlayBirthGroupFault.cs') `
+        (Join-Path $inputs 'BirthGroupFaultSelection.cs') `
         (Join-Path $inputs 'RealPlayStallProbe.cs') `
         (Join-Path $inputs 'RealPlayGunVisibilityProbe.cs') `
         (Join-Path $inputs 'RealPlayFrameLedger.cs') `

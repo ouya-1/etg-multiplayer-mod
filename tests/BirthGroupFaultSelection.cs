@@ -1,0 +1,533 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+
+// #248d T4 注入器的纯核心（零 Unity / 零 Harmony / 零 I-O，可离线编译断言）。
+//
+// 为什么单独成文件：注入器的「选组状态机」是轴3 变体能否被应用的唯一决定因素，
+// 但它原先与 Harmony plumbing 混在一个 partial class 里，只能靠 native 真机验证。
+// 抽成纯核心后，tests/test_birth_group_fault_selection.ps1 可以离线喂合成包序列，
+// 对同一份出货逻辑做红→绿断言。
+//
+// 门：core 只在 ETGM_BIRTH_GROUP_FAULT 非空时被 plumbing 构造；未设时零分配。
+//
+// step A（本提交）：逐字等价抽取 #248c 已验收语义 —— 任何 0x30 count>0 包推进组状态
+// （observe/hold/confirm），confirm 时按 AllIdsNew && Packets>=3 判候选，非候选写
+// confirm-skip/not-candidate 并终态。该语义在真机上会被「同键 live 分包先到」吞掉候选
+// （#248c 实测 5 组只应用 3 组），由离线门红用例固定。
+internal sealed class BirthGroupFaultRow
+{
+    internal string Role;
+    internal string Mode;
+    internal int Frame;
+    internal double Seconds;
+    internal string Action;
+    internal uint GroupKey;
+    internal string Variant;
+    internal int PacketSeq;
+    internal int RecordCount;
+    internal bool HasDelay;
+    internal double DelayMs;
+    internal bool HasDue;
+    internal double DueSeconds;
+    internal bool SealSeen;
+    internal int ReleaseFrame;
+    internal double ReleaseSeconds;
+    internal bool Delivered;
+    internal bool Applied;
+    internal string Note;
+    internal string Ids;
+}
+
+internal sealed class BirthGroupFaultDelivery
+{
+    internal byte[] Payload;
+    internal string Action;
+    internal uint GroupKey;
+}
+
+internal sealed class BirthGroupFaultCore
+{
+    internal const int VariantClean = 0;
+    internal const int VariantDrop = 1;
+    internal const int VariantDuplicate = 2;
+    internal const int VariantSealRelease = 3;
+    internal const int VariantLate = 4;
+
+    internal const int HeaderSize = 16;
+    internal const int RecordSize = 48;
+    internal const int MaximumRecordCount = 512;
+    internal const uint SealMagic = 0x4D475445u;
+    internal const string Columns = "role,mode,frame,seconds,action,groupKey,variant,packetSeq,recordCount,"
+        + "delayMs,dueSeconds,sealSeen,releaseFrame,releaseSeconds,delivered,applied,error,ids";
+
+    private sealed class Group
+    {
+        internal uint Key;
+        internal int Packets;
+        internal int FirstFrame;
+        internal float FirstSeconds;
+        internal bool AllIdsNew;
+        internal byte[] Held;
+        internal int HeldRecords;
+        internal int HeldPacketSeq;
+        internal bool Confirmed;
+        internal bool Released;
+        internal bool Applied;
+        internal int Variant;
+        internal bool SealSeen;
+        internal float SealAt;
+        internal int SealFrame;
+        internal int ReleaseFrame;
+        internal float ReleaseSeconds;
+        internal string Note;
+        internal string Ids;
+        internal string HeldIds;
+    }
+
+    private readonly string mode;
+    private readonly string role;
+    private readonly string roleTarget;
+    private readonly float lateReleaseSeconds;
+    private readonly Dictionary<uint, Group> groups = new Dictionary<uint, Group>();
+    private readonly List<uint> groupOrder = new List<uint>();
+    private readonly List<uint> confirmedKeys = new List<uint>();
+    private readonly HashSet<uint> seenIds = new HashSet<uint>();
+    private readonly List<BirthGroupFaultRow> rows = new List<BirthGroupFaultRow>();
+    private readonly List<BirthGroupFaultDelivery> deliveries = new List<BirthGroupFaultDelivery>();
+    private int liveSkipped;
+    private int candidatePackets;
+    private int confirmOrder;
+    private int unresolved;
+    private bool orderAnomaly;
+
+    internal BirthGroupFaultCore(string faultMode, string currentRole, string targetRole, float lateSeconds)
+    {
+        mode = faultMode == null ? "" : faultMode;
+        role = currentRole == null ? "" : currentRole;
+        roleTarget = targetRole == null ? "" : targetRole;
+        lateReleaseSeconds = lateSeconds;
+    }
+
+    internal string Mode { get { return mode; } }
+    internal string RoleTarget { get { return roleTarget; } }
+    internal float LateReleaseSeconds { get { return lateReleaseSeconds; } }
+    internal int LiveSkipped { get { return liveSkipped; } }
+    internal int CandidatePackets { get { return candidatePackets; } }
+    internal int ConfirmOrder { get { return confirmOrder; } }
+    internal int Unresolved { get { return unresolved; } }
+    internal bool OrderAnomaly { get { return orderAnomaly; } }
+    internal int RowCount { get { return rows.Count; } }
+    internal int DeliveryCount { get { return deliveries.Count; } }
+
+    internal BirthGroupFaultRow RowAt(int index)
+    {
+        return index < 0 || index >= rows.Count ? null : rows[index];
+    }
+
+    internal BirthGroupFaultDelivery DeliveryAt(int index)
+    {
+        return index < 0 || index >= deliveries.Count ? null : deliveries[index];
+    }
+
+    internal void ClearDeliveries()
+    {
+        deliveries.Clear();
+    }
+
+    // 返回 true = 原样放行；false = 该包被扣留（调用方不得把本包交给产品）。
+    internal bool OnMemberPacket(byte[] packet, int frame, float seconds)
+    {
+        if (!IsMemberPacket(packet)) return true;
+        uint key = ReadU32(packet, 12);
+        if (key == 0u) return true;
+        int count = packet[6];
+        bool allNew = IdsAllNew(packet, count);
+        MarkIds(packet, count);
+        Group state = GetOrCreate(key);
+        state.Ids = IdList(packet, count);
+        state.Packets++;
+        if (state.Packets == 1)
+        {
+            state.FirstFrame = frame;
+            state.FirstSeconds = seconds;
+        }
+        if (!allNew) state.AllIdsNew = false;
+        if (state.Packets == 1)
+        {
+            AddRow(state, frame, seconds, "observe", 1, count, false, 0.0, false, 0.0, false, false, null, null, null);
+            return true;
+        }
+        if (state.Packets == 2)
+        {
+            state.Held = (byte[])packet.Clone();
+            state.HeldRecords = count;
+            state.HeldIds = state.Ids;
+            state.HeldPacketSeq = 2;
+            AddRow(state, frame, seconds, "hold", 2, count, false, 0.0, false, 0.0, false, false, null, null, null);
+            return false;
+        }
+        if (state.Packets == 3 && !state.Confirmed)
+        {
+            Confirm(state, count, frame, seconds);
+            return true;
+        }
+        return true;
+    }
+
+    private void Confirm(Group state, int count, int frame, float seconds)
+    {
+        state.Confirmed = true;
+        bool candidate = IsCandidateGroup(state.AllIdsNew, state.Packets);
+        if (!candidate)
+        {
+            state.Variant = VariantClean;
+            state.Note = "not-candidate";
+            AddRow(state, frame, seconds, "confirm-skip", 3, count, false, 0.0, false, 0.0, false, false,
+                "not-candidate", null, null);
+            if (state.Held != null && !state.Released) Deliver(state, "release-not-candidate", frame, seconds);
+            return;
+        }
+        state.Variant = AssignVariant(state.Key);
+        if (state.Variant == VariantClean)
+        {
+            state.Note = "clean-w0";
+            AddRow(state, frame, seconds, "confirm-clean", 3, count, false, 0.0, false, 0.0, false, false, null, null, null);
+            Deliver(state, "release-clean", frame, seconds);
+            return;
+        }
+        if (state.Variant == VariantDrop)
+        {
+            state.Applied = true;
+            state.Released = true;
+            state.Note = "drop-member";
+            AddRow(state, frame, seconds, "drop", state.HeldPacketSeq, state.HeldRecords, false, 0.0, false, 0.0,
+                false, true, null, state.HeldIds, null);
+            return;
+        }
+        if (state.Variant == VariantDuplicate)
+        {
+            state.Applied = true;
+            state.Note = "dup-member";
+            AddRow(state, frame, seconds, "confirm-dup", 3, count, false, 0.0, false, 0.0, false, true,
+                null, state.HeldIds, null);
+            if (state.Held != null)
+            {
+                Deliver(state, "release-dup", frame, seconds);
+                Deliver(state, "release-dup-replay", frame, seconds);
+            }
+            return;
+        }
+        state.Note = state.Variant == VariantSealRelease ? "hold-for-seal" : "hold-until-late";
+        AddRow(state, frame, seconds, state.Variant == VariantSealRelease ? "confirm-seal-release" : "confirm-late",
+            3, count, false, 0.0, false, 0.0, false, true, null, null, null);
+    }
+
+    // 纯函数：候选组判定（旧语义，步骤 A 逐字保留；离线自检直接断言这 4 例）。
+    internal static bool IsCandidateGroup(bool allIdsNew, int packets)
+    {
+        return allIdsNew && packets >= 3;
+    }
+
+    private int AssignVariant(uint key)
+    {
+        int rank = 0;
+        for (int i = 0; i < confirmedKeys.Count; i++)
+        {
+            if (confirmedKeys[i] < key) rank++;
+            else orderAnomaly = true;
+        }
+        confirmedKeys.Add(key);
+        confirmOrder++;
+        if (rank == 0) return VariantClean;
+        int index = rank - 1;
+        if (index > 3) return VariantClean;
+        if (mode == "waves")
+        {
+            if (index == 0) return VariantDrop;
+            if (index == 1) return VariantDuplicate;
+            if (index == 2) return VariantSealRelease;
+            return VariantLate;
+        }
+        if (mode == "drop-member") return VariantDrop;
+        if (mode == "dup-member") return VariantDuplicate;
+        if (mode == "reorder-late") return VariantSealRelease;
+        if (mode == "reorder-beyond") return VariantLate;
+        return VariantClean;
+    }
+
+    internal void OnSeal(byte[] packet, int frame, float seconds)
+    {
+        if (packet == null || packet.Length != 16) return;
+        if (ReadU32(packet, 0) != SealMagic) return;
+        if (packet[4] != 0x30) return;
+        if (packet[6] != 0 || packet[7] != 0) return;
+        uint total = ReadU32(packet, 8);
+        if (total < 1u || total > (uint)MaximumRecordCount) return;
+        uint key = ReadU32(packet, 12);
+        Group state;
+        if (!groups.TryGetValue(key, out state)) return;
+        state.SealSeen = true;
+        state.SealAt = seconds;
+        state.SealFrame = frame;
+        AddRow(state, frame, seconds, "seal", 0, (int)total, false, 0.0, false, 0.0, true,
+            state.Applied, null, null, null);
+        if (state.Confirmed && state.Variant == VariantSealRelease && state.Held != null && !state.Released)
+            Deliver(state, "release-seal", frame, seconds);
+    }
+
+    internal void OnDrain(int frame, float seconds)
+    {
+        for (int i = 0; i < groupOrder.Count; i++)
+        {
+            Group state = groups[groupOrder[i]];
+            if (state.Held == null || state.Released) continue;
+            if (!state.Confirmed)
+            {
+                Deliver(state, "release-window", frame, seconds);
+                continue;
+            }
+            if (state.Variant == VariantLate && state.SealSeen && seconds - state.SealAt >= lateReleaseSeconds)
+                Deliver(state, "release-late", frame, seconds);
+        }
+    }
+
+    private void Deliver(Group state, string action, int frame, float seconds)
+    {
+        if (state == null || state.Held == null) return;
+        bool duplicate = action == "release-dup-replay";
+        if (state.Released && !duplicate) return;
+        BirthGroupFaultDelivery delivery = new BirthGroupFaultDelivery();
+        delivery.Payload = state.Held;
+        delivery.Action = action;
+        delivery.GroupKey = state.Key;
+        deliveries.Add(delivery);
+        bool hasDelay = state.SealSeen;
+        double delayMs = hasDelay ? ((double)seconds - state.SealAt) * 1000.0 : 0.0;
+        double due = state.SealSeen
+            ? (double)state.SealAt + (state.Variant == VariantLate ? lateReleaseSeconds : 0f) : 0.0;
+        if (!duplicate)
+        {
+            state.Released = true;
+            state.ReleaseFrame = frame;
+            state.ReleaseSeconds = seconds;
+            state.Note = action;
+        }
+        AddRow(state, frame, seconds, action, state.HeldPacketSeq, state.HeldRecords, hasDelay, delayMs,
+            hasDelay, due, true, state.Applied, null, state.HeldIds, null);
+    }
+
+    internal void Close(int frame, float seconds)
+    {
+        for (int i = 0; i < groupOrder.Count; i++)
+        {
+            Group state = groups[groupOrder[i]];
+            if (state.Held == null || state.Released) continue;
+            state.Note = "unresolved";
+            unresolved++;
+            AddRow(state, frame, seconds, "unresolved", state.HeldPacketSeq, state.HeldRecords, false, 0.0,
+                false, 0.0, false, state.Applied, "unresolved", null, null);
+        }
+    }
+
+    private Group GetOrCreate(uint key)
+    {
+        Group state;
+        if (groups.TryGetValue(key, out state)) return state;
+        state = new Group();
+        state.Key = key;
+        state.AllIdsNew = true;
+        state.Packets = 0;
+        state.Variant = VariantClean;
+        groups[key] = state;
+        groupOrder.Add(key);
+        return state;
+    }
+
+    private void AddRow(Group state, int frame, float seconds, string action, int packetSeq, int recordCount,
+        bool hasDelay, double delayMs, bool hasDue, double dueSeconds, bool sealSeen, bool applied,
+        string note, string idsOverride, string variantOverride)
+    {
+        BirthGroupFaultRow row = new BirthGroupFaultRow();
+        row.Role = role;
+        row.Mode = mode;
+        row.Frame = frame;
+        row.Seconds = seconds;
+        row.Action = action;
+        row.GroupKey = state == null ? 0u : state.Key;
+        row.Variant = variantOverride != null
+            ? variantOverride
+            : VariantName(state == null ? VariantClean : state.Variant);
+        row.PacketSeq = packetSeq;
+        row.RecordCount = recordCount;
+        row.HasDelay = hasDelay;
+        row.DelayMs = delayMs;
+        row.HasDue = hasDue;
+        row.DueSeconds = dueSeconds;
+        row.SealSeen = sealSeen;
+        row.ReleaseFrame = state == null ? 0 : state.ReleaseFrame;
+        row.ReleaseSeconds = state == null ? 0.0 : (double)state.ReleaseSeconds;
+        row.Delivered = action == "release-clean" || action == "release-not-candidate"
+            || action == "release-dup" || action == "release-dup-replay" || action == "release-seal"
+            || action == "release-late" || action == "release-window" || action == "release-guard";
+        row.Applied = applied;
+        row.Note = note == null ? "" : note;
+        row.Ids = idsOverride != null ? idsOverride : (state == null || state.Ids == null ? "" : state.Ids);
+        rows.Add(row);
+    }
+
+    internal BirthGroupFaultRow NewErrorRow(int frame, float seconds, string text)
+    {
+        BirthGroupFaultRow row = new BirthGroupFaultRow();
+        row.Role = role;
+        row.Mode = mode;
+        row.Frame = frame;
+        row.Seconds = seconds;
+        row.Action = "error";
+        row.Variant = "clean";
+        row.Note = text == null ? "" : text;
+        row.Ids = "";
+        rows.Add(row);
+        return row;
+    }
+
+    // 18 列 CSV 行（与 #248c 冻结表头逐列一致；plumbing 只负责写盘）。
+    internal string FormatRow(BirthGroupFaultRow row)
+    {
+        if (row == null) return "";
+        StringBuilder text = new StringBuilder(320);
+        AddField(text, row.Role);
+        AddField(text, row.Mode);
+        AddField(text, row.Frame.ToString(CultureInfo.InvariantCulture));
+        AddField(text, row.Seconds.ToString("R", CultureInfo.InvariantCulture));
+        AddField(text, row.Action);
+        AddField(text, row.GroupKey.ToString(CultureInfo.InvariantCulture));
+        AddField(text, row.Variant);
+        AddField(text, row.PacketSeq.ToString(CultureInfo.InvariantCulture));
+        AddField(text, row.RecordCount.ToString(CultureInfo.InvariantCulture));
+        AddField(text, row.HasDelay ? row.DelayMs.ToString("R", CultureInfo.InvariantCulture) : "");
+        AddField(text, row.HasDue ? row.DueSeconds.ToString("R", CultureInfo.InvariantCulture) : "");
+        AddField(text, row.SealSeen ? "1" : "0");
+        AddField(text, row.ReleaseFrame > 0 ? row.ReleaseFrame.ToString(CultureInfo.InvariantCulture) : "");
+        AddField(text, row.ReleaseFrame > 0 ? row.ReleaseSeconds.ToString("R", CultureInfo.InvariantCulture) : "");
+        AddField(text, row.Delivered ? "1" : "0");
+        AddField(text, row.Applied ? "1" : "0");
+        AddField(text, row.Note);
+        AddField(text, row.Ids);
+        return text.ToString();
+    }
+
+    private static void AddField(StringBuilder text, string value)
+    {
+        if (text.Length > 0) text.Append(',');
+        text.Append(value == null ? "" : value.Replace(",", ";"));
+    }
+
+    internal string Summary(bool installed)
+    {
+        StringBuilder text = new StringBuilder(256);
+        text.Append("mode=").Append(mode)
+            .Append(";roleTarget=").Append(roleTarget)
+            .Append(";installed=").Append(installed ? "1" : "0")
+            .Append(";confirmed=").Append(confirmOrder.ToString(CultureInfo.InvariantCulture))
+            .Append(";rows=").Append(rows.Count.ToString(CultureInfo.InvariantCulture))
+            .Append(";orderAnomaly=").Append(orderAnomaly ? "1" : "0")
+            .Append(";liveSkipped=").Append(liveSkipped.ToString(CultureInfo.InvariantCulture))
+            .Append(";candidatePackets=").Append(candidatePackets.ToString(CultureInfo.InvariantCulture));
+        return text.ToString();
+    }
+
+    // confirmed 键（step A 与 #248c 一致：含 confirm-skip 终态的键）。
+    internal List<uint> ConfirmedKeys()
+    {
+        List<uint> keys = new List<uint>();
+        for (int i = 0; i < groupOrder.Count; i++)
+        {
+            Group state = groups[groupOrder[i]];
+            if (state.Confirmed) keys.Add(state.Key);
+        }
+        return keys;
+    }
+
+    internal string VariantText()
+    {
+        StringBuilder text = new StringBuilder(160);
+        for (int i = 0; i < groupOrder.Count; i++)
+        {
+            Group state = groups[groupOrder[i]];
+            if (!state.Confirmed) continue;
+            if (text.Length > 0) text.Append('/');
+            text.Append(state.Key.ToString(CultureInfo.InvariantCulture)).Append('=').Append(VariantName(state.Variant));
+        }
+        return text.ToString();
+    }
+
+    internal string KeyText()
+    {
+        List<uint> keys = ConfirmedKeys();
+        StringBuilder text = new StringBuilder(128);
+        for (int i = 0; i < keys.Count; i++)
+        {
+            if (i > 0) text.Append('/');
+            text.Append(keys[i].ToString(CultureInfo.InvariantCulture));
+        }
+        return text.ToString();
+    }
+
+    internal static bool IsMemberPacket(byte[] packet)
+    {
+        if (packet == null || packet.Length < HeaderSize) return false;
+        if (packet[4] != 0x30) return false;
+        int count = packet[6];
+        if (count <= 0 || count > MaximumRecordCount) return false;
+        return packet.Length == HeaderSize + count * RecordSize;
+    }
+
+    private bool IdsAllNew(byte[] packet, int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            if (seenIds.Contains(ReadU32(packet, HeaderSize + i * RecordSize))) return false;
+        }
+        return true;
+    }
+
+    private void MarkIds(byte[] packet, int count)
+    {
+        for (int i = 0; i < count; i++) seenIds.Add(ReadU32(packet, HeaderSize + i * RecordSize));
+    }
+
+    private static string IdList(byte[] packet, int count)
+    {
+        StringBuilder text = new StringBuilder(count * 6);
+        for (int i = 0; i < count; i++)
+        {
+            if (i > 0) text.Append(' ');
+            text.Append(ReadU32(packet, HeaderSize + i * RecordSize).ToString(CultureInfo.InvariantCulture));
+        }
+        return text.ToString();
+    }
+
+    internal static string VariantName(int variant)
+    {
+        if (variant == VariantDrop) return "drop-member";
+        if (variant == VariantDuplicate) return "dup-member";
+        if (variant == VariantSealRelease) return "reorder-late";
+        if (variant == VariantLate) return "reorder-beyond";
+        return "clean";
+    }
+
+    internal static uint ReadU32(byte[] packet, int offset)
+    {
+        return (uint)(packet[offset] | (packet[offset + 1] << 8) | (packet[offset + 2] << 16) | (packet[offset + 3] << 24));
+    }
+
+    internal static void WriteU32(byte[] buffer, int offset, uint value)
+    {
+        buffer[offset] = (byte)(value & 0xFF);
+        buffer[offset + 1] = (byte)((value >> 8) & 0xFF);
+        buffer[offset + 2] = (byte)((value >> 16) & 0xFF);
+        buffer[offset + 3] = (byte)((value >> 24) & 0xFF);
+    }
+}
