@@ -136,7 +136,14 @@ function Build-And-Run([string]$name, [string]$treePath, [bool]$ExpectPass) {
             'EtgMultiplayerGoop.cs' = @('GoopPublishAllowed', 'GoopRecord',
                 'GoopCirclePostfix', 'GoopRingPostfix', 'GoopLinePostfix', 'GoopRectPostfix',
                 'GoopRemoveCirclePostfix', 'GoopTransformPostfix', 'GoopTransformLinePostfix',
-                'GoopTransformKind')
+                'GoopTransformKind',
+                # #254: the per-cell capture chain (C10 now expects the spread ignition to publish).
+                'GoopAppend', 'GoopRecordCell', 'GoopCellAuthorityHost', 'GoopCellCaptureGate',
+                'GoopPrimitivePrefix', 'GoopPrimitiveExit', 'GoopTransformPrefix', 'GoopTransformExit',
+                'GoopAddPointsPrefix', 'GoopAddPointsPostfix', 'GoopAddPositionPrefix',
+                'GoopAddPositionPostfix', 'GoopRemovePositionPrefix', 'GoopRemovePositionPostfix',
+                'GoopForceClearPrefix', 'GoopForceClearPostfix', 'GoopIgniteCellPrefix',
+                'GoopIgniteCellPostfix')
         }
     } catch { $extractRecord.error = $_.Exception.Message }
     $memberIdentity = $members + '.identity.json'

@@ -56,7 +56,7 @@ Check-Text 'currency-reject-mover' $currency '" mover="'
 Check-Text 'currency-accepted-line' $currency 'Coin claim accepted: coin='
 Check-Text 'currency-accepted-ring' $currency 'private readonly float[] coinClaimAcceptDistances = new float[32];'
 Check-Text 'claim-radius-unchanged' $currency 'private const float CoinClaimMaxDistanceSq = 16f;'
-Check-Text 'wire-revision-unchanged' $protocol 'Revision = 138'
+Check-Text 'wire-revision-unchanged' $protocol 'Revision = 139'
 # 10: probe scenario + the sweep contract columns.
 Check-Text 'sweep-probe-scenario' $sweepProbe 'private IEnumerator PickupSweepChecks()'
 Check-Text 'sweep-probe-request' $sweepProbe 'PickupSweepRequested'

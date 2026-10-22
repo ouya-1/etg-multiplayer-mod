@@ -24,7 +24,7 @@ $revisionText = [IO.File]::ReadAllText($protocol)
 $revisionMatch = [regex]::Match($revisionText, 'public const byte Revision = (\d+);')
 if (-not $revisionMatch.Success) { throw 'REVISION_BINDING: Revision constant not found' }
 $revision = [int]$revisionMatch.Groups[1].Value
-if ($revision -ne 138) { throw "REVISION_BINDING: expected 138, found $revision" }
+if ($revision -ne 139) { throw "REVISION_BINDING: expected 139, found $revision" }
 New-Item -ItemType Directory -Force $out | Out-Null
 
 $members = @{

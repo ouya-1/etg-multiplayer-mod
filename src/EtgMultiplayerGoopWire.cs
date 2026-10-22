@@ -42,7 +42,16 @@ namespace EtgMultiplayer
         public const byte OpIgniteLine = 8;
         public const byte OpFreezeLine = 9;
         public const byte OpElectrifyLine = 10;
-        public const byte OpKindMax = OpElectrifyLine;
+        // #254: per-cell native entries.  The 44-byte record is reused verbatim: ax/ay carry the
+        // native IntVector2 argument (integral floats, the m_goopedCells key for 11/12/13 and the
+        // call's own cellPos for 14), bx carries the add fraction on kind 11 only.  These kinds have
+        // no shape family, so their validation is its own branch (see ValidateOps) and every one of
+        // them travels with the eternal remainder sentinel (they describe an event, not terrain).
+        public const byte OpAddCell = 11;
+        public const byte OpRemoveCell = 12;
+        public const byte OpIgniteCell = 13;
+        public const byte OpForceClearCell = 14;
+        public const byte OpKindMax = OpForceClearCell;
 
         // ---- op source causality --------------------------------------------
         // `cause` is the native `sourceID` (not an owner).  The record's form byte at offset 43
@@ -199,6 +208,23 @@ namespace EtgMultiplayer
         {
             return kind == OpLine || kind == OpIgniteLine || kind == OpFreezeLine
                 || kind == OpElectrifyLine;
+        }
+
+        // A per-cell op has no shape family: its record carries a native IntVector2 argument in
+        // ax/ay (integral, within the same coordinate bound the shape kinds use).  Kind 11 also
+        // carries its radiusFraction in bx (the AddGoopPoints bitmap fraction, 0..1); 12/13/14 keep
+        // bx/by/cx zeroed.  This is checked before the shape branches, never through them.
+        public static bool IsCellKind(byte kind)
+        {
+            return kind == OpAddCell || kind == OpRemoveCell || kind == OpIgniteCell
+                || kind == OpForceClearCell;
+        }
+
+        public static bool CellCoordinateInRange(float value)
+        {
+            if (float.IsNaN(value) || float.IsInfinity(value)) return false;
+            if (value != (float)Math.Round((double)value)) return false;
+            return Math.Abs(value) <= 4096f;
         }
 
         public static bool RadiusInRange(float radius)
@@ -480,6 +506,23 @@ namespace EtgMultiplayer
                 {
                     float value = ReadSingle(data, at + 23 + f * 4);
                     if (float.IsNaN(value) || float.IsInfinity(value)) { error = GoopWireError.NonFinite; return false; }
+                }
+                if (IsCellKind(kind))
+                {
+                    // Same non-finite gate as every record ran above; here the values must also be
+                    // integral native cell coordinates inside the shape families' bound.
+                    if (!CellCoordinateInRange(ReadSingle(data, at + 23))
+                        || !CellCoordinateInRange(ReadSingle(data, at + 27)))
+                    { error = GoopWireError.AreaOutOfRange; return false; }
+                    float fraction = ReadSingle(data, at + 31);
+                    if (kind == OpAddCell)
+                    {
+                        if (!(fraction > 0f && fraction <= 1f)) { error = GoopWireError.RadiusOutOfRange; return false; }
+                    }
+                    else if (fraction != 0f) { error = GoopWireError.RadiusOutOfRange; return false; }
+                    if (ReadSingle(data, at + 35) != 0f || ReadSingle(data, at + 39) != 0f)
+                    { error = GoopWireError.AreaOutOfRange; return false; }
+                    continue;
                 }
                 if (IsCircleKind(kind))
                 {

@@ -270,7 +270,7 @@ Check ($text.Contains('accepted-removed pos=')) 'accepted-removed-log'
 Check ($text.Contains('removal-cap-exceeded')) 'removal-cap-reason'
 Check ($text.Contains('RemovedCap(')) 'removed-cap-helper'
 Check (-not [regex]::IsMatch($text, 'written >= seen')) 'no-written-gate'
-Check ([regex]::IsMatch($protocol, 'Revision\s*=\s*138')) 'revision-138'
+Check ([regex]::IsMatch($protocol, 'Revision\s*=\s*139')) 'revision-139'
 
 # T1 (#252b): re-anchor to this lane's base (a5c37ac).  The assertion keeps its meaning -
 # these files must not be touched by this ticket - it no longer fails just because #253
@@ -279,11 +279,12 @@ $base = 'a5c37aca853ce94b8431e1726f414aff3a6f7096'
 # #256 (2026-10-21): src/EtgMultiplayerGoop.cs left this list - it is this lane's write domain
 # (request outbox, definition-table cache, staged replay/settle build).  Goop.cs is re-anchored
 # positively by tests/test_goop_host_request_budget.ps1 instead of being pinned to a5c37ac.
+# #254 (2026-10-22): src/EtgMultiplayerGoopWire.cs and src/EtgMultiplayerProtocol.cs are that
+# ticket's write domain (per-cell op kinds 11-14, Revision 138 -> 139); the remaining files below
+# are still pinned to a5c37ac.
 $forbidden = @(
-    'src/EtgMultiplayerGoopWire.cs',
     'src/EtgMultiplayerMod.cs',
-    'src/EtgMultiplayerTickSections.cs',
-    'src/EtgMultiplayerProtocol.cs'
+    'src/EtgMultiplayerTickSections.cs'
 )
 $blobs = @()
 foreach ($rel in $forbidden) {

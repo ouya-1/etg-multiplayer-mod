@@ -556,7 +556,11 @@ namespace EtgMultiplayer
         // （不会误读半条），所以必须升版。形状真源 `CompanionsWire`（本段与它同步）。
         // 137（2026-10-21：#247 hybrid-player-linear）：0x77 稀疏保活/显式断代（24B 头/52B 记录/精确门形状逐字不变，仅记录 cadence 与收端续算语义；旧 136 端整包拒收；#250 后续再抬 138）。
         // 138（2026-10-21：#250 玩家弹 impact 音事件）：新增 0xC9（State/UnreliableNoDelay，12B 头/72B 记录/≤15 条）；#247 已 137，本票独立 138；旧 137 端握手/字节拒收。
-        public const byte Revision = 138;
+        // 139（2026-10-22：#254 Goop 捕获盲区）：0x48 GoopOps 的 kind 枚举由 0..10 扩到 0..14
+        // （11 AddCell / 12 RemoveCell / 13 IgniteCell / 14 ForceClearCell，44B 记录与 baseline 布局
+        // 逐字不变，新 kind 恒带 eternal 哨兵）；旧 138 端在 hello 分配席位前被 MsgReject 拒绝
+        // （Identity WireProtocol 门），不静默混跑。
+        public const byte Revision = 139;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

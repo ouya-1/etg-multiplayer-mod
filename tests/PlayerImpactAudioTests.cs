@@ -130,7 +130,7 @@ namespace EtgMultiplayer
         private bool HasManualPeer;
         private PeerHandle manualPeer;
         private const int MaxPeers = 3;
-        private const byte ProtocolRevision = 138;
+        private const byte ProtocolRevision = 139;
         private long pumpOverflow;
         private void LogBoth(string msg) { if (msg != null && msg.StartsWith("[impact-audio] ")) ImpactLines.Add(msg); }
         public readonly List<string> ImpactLines = new List<string>();
@@ -311,7 +311,7 @@ namespace PlayerImpactAudioFixture
             record.token = token;
             return EtgMultiplayer.PlayerImpactAudioWire.Encode(ownerSlot, generation,
                 new EtgMultiplayer.PlayerImpactAudioRecord[] { record }, 0, 1,
-                (byte)138);
+                (byte)139);
         }
 
         public static int Main()
@@ -361,12 +361,12 @@ namespace PlayerImpactAudioFixture
                 records[i].token = "impact" + i;
             }
             byte[] packet = EtgMultiplayer.PlayerImpactAudioWire.Encode(2, 9,
-                records, 0, records.Length, (byte)138);
+                records, 0, records.Length, (byte)139);
             Check(packet != null && packet.Length == 12 + 15 * 72, "wire/max-length",
                 packet == null ? "null" : packet.Length.ToString());
             EtgMultiplayer.PlayerImpactAudioPacket parsed;
             Check(EtgMultiplayer.PlayerImpactAudioWire.TryRead(packet,
-                (byte)138, out parsed), "wire/read-max", string.Empty);
+                (byte)139, out parsed), "wire/read-max", string.Empty);
             Check(parsed.ownerSlot == 2 && parsed.generation == 9 && parsed.records.Length == 15,
                 "wire/header-roundtrip", parsed.ownerSlot + "/" + parsed.generation);
             Check(parsed.records[14].shotId == 15 && parsed.records[14].ordinal == 15
@@ -375,20 +375,20 @@ namespace PlayerImpactAudioFixture
 
             byte[] badRevision = (byte[])packet.Clone();
             badRevision[7] = 137;
-            Check(!EtgMultiplayer.PlayerImpactAudioWire.Validate(badRevision, 138), "wire/reject-revision", string.Empty);
+            Check(!EtgMultiplayer.PlayerImpactAudioWire.Validate(badRevision, 139), "wire/reject-revision", string.Empty);
             byte[] badReserved = (byte[])packet.Clone();
             badReserved[10] = 1;
-            Check(!EtgMultiplayer.PlayerImpactAudioWire.Validate(badReserved, 138), "wire/reject-reserved", string.Empty);
+            Check(!EtgMultiplayer.PlayerImpactAudioWire.Validate(badReserved, 139), "wire/reject-reserved", string.Empty);
             byte[] badFlags = (byte[])packet.Clone();
             badFlags[12 + 7] = 1;
-            Check(!EtgMultiplayer.PlayerImpactAudioWire.Validate(badFlags, 138), "wire/reject-flags", string.Empty);
+            Check(!EtgMultiplayer.PlayerImpactAudioWire.Validate(badFlags, 139), "wire/reject-flags", string.Empty);
             byte[] badTail = (byte[])packet.Clone();
             badTail[12 + 24 + 20] = (byte)'X';
-            Check(!EtgMultiplayer.PlayerImpactAudioWire.Validate(badTail, 138), "wire/reject-token-tail", string.Empty);
+            Check(!EtgMultiplayer.PlayerImpactAudioWire.Validate(badTail, 139), "wire/reject-token-tail", string.Empty);
             byte[] shortPacket = new byte[packet.Length - 1];
             Array.Copy(packet, shortPacket, shortPacket.Length);
-            Check(!EtgMultiplayer.PlayerImpactAudioWire.Validate(shortPacket, 138), "wire/reject-length", string.Empty);
-            Check(!EtgMultiplayer.PlayerImpactAudioWire.Validate(null, 138), "wire/reject-null", string.Empty);
+            Check(!EtgMultiplayer.PlayerImpactAudioWire.Validate(shortPacket, 139), "wire/reject-length", string.Empty);
+            Check(!EtgMultiplayer.PlayerImpactAudioWire.Validate(null, 139), "wire/reject-null", string.Empty);
         }
 
         private static void TestCaptureReplay()
@@ -425,7 +425,7 @@ namespace PlayerImpactAudioFixture
             Check(Long(host, "playerImpactSent") == 1 && Long(host, "playerImpactPackets") == 1, "host/sent-count", string.Empty);
             byte[] packet = host.StubBroadcast[0];
             EtgMultiplayer.PlayerImpactAudioPacket parsed;
-            Check(EtgMultiplayer.PlayerImpactAudioWire.TryRead(packet, 138, out parsed)
+            Check(EtgMultiplayer.PlayerImpactAudioWire.TryRead(packet, 139, out parsed)
                 && parsed.ownerSlot == 0 && parsed.generation >= 1 && parsed.records.Length == 1
                 && parsed.records[0].token == "ak47" && parsed.records[0].ordinal == 1
                 && parsed.records[0].x == 3.5f && parsed.records[0].y == -2.25f,
@@ -536,7 +536,7 @@ namespace PlayerImpactAudioFixture
                 "queue/one-packet-per-tick-15", Long(host, "playerImpactPackets") + "/" + Long(host, "playerImpactSent"));
             EtgMultiplayer.PlayerImpactAudioPacket parsed;
             bool read = EtgMultiplayer.PlayerImpactAudioWire.TryRead(
-                host.StubBroadcast[host.StubBroadcast.Count - 1], 138, out parsed);
+                host.StubBroadcast[host.StubBroadcast.Count - 1], 139, out parsed);
             Check(read && parsed.records[0].ordinal == 7, "queue/drop-oldest-ordinal",
                 read ? parsed.records[0].ordinal.ToString() : "unreadable");
             int captured = Int(host, "playerImpactCaptured");

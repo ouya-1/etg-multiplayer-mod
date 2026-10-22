@@ -16,9 +16,10 @@ public class GoopDefinition { }
 namespace EtgMultiplayer
 {
     public struct PeerHandle { }
-    // Bound value: the runner checks the product's own revision is 138 before compiling, so the
-    // request builder here is called with exactly the revision the shipping wire uses.
-    static class WireProtocol { public const byte Revision = 138; }
+    // Bound value: the runner checks the product's own revision is 139 before compiling, so the
+    // request builder here is called with exactly the revision the shipping wire uses (#254 raised
+    // 138 -> 139 together with the per-cell op kinds).
+    static class WireProtocol { public const byte Revision = 139; }
 
     partial class EtgMultiplayerPlugin
     {

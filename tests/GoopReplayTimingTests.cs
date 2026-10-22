@@ -42,6 +42,18 @@ namespace UnityEngine
             }
         }
     }
+    // #254: the per-cell capture members take the native IntVector2 argument; this is the same
+    // two-int struct the shipping manager keys m_goopedCells by.
+    public struct IntVector2
+    {
+        public int x, y;
+        public IntVector2(int x, int y) { this.x = x; this.y = y; }
+        public override bool Equals(object other)
+        {
+            return other is IntVector2 && ((IntVector2)other).x == x && ((IntVector2)other).y == y;
+        }
+        public override int GetHashCode() { return x * 397 ^ y; }
+    }
     public static class Time
     {
         public static float unscaledTime;
@@ -193,25 +205,36 @@ public class DeadlyDeadlyGoopManager
     public void AddGoopedPosition(GoopCellKey pos, float radiusFraction, bool suppressSplashes,
         int sourceId, int sourceFrameCount)
     {
-        Enter("AddGoopedPosition", sourceId, suppressSplashes, sourceFrameCount, pos.x, pos.y, radiusFraction, 0f, 0f);
-        if (GameManager.Instance != null && GameManager.Instance.IsLoadingLevel) return;
-        int frame = sourceFrameCount == -1 ? Time.frameCount : sourceFrameCount;
-        GoopCell existing;
-        if (cells.TryGetValue(pos, out existing))
+        // #254: the per-cell add hook is driven exactly as Harmony drives it: prefix before the body,
+        // postfix after it, with the native arguments.
+        EtgMultiplayer.EtgMultiplayerPlugin.GoopAddPositionPrefix();
+        try
         {
-            if (existing.frameGooped > frame) { StampRefusals++; return; }
-            if (existing.eternal) { EternalRefusals++; return; }
-            bool wasOnFire = existing.IsOnFire;
-            cells.Remove(pos);
-            if (wasOnFire) { }
-            Replacements++;
+            Enter("AddGoopedPosition", sourceId, suppressSplashes, sourceFrameCount, pos.x, pos.y, radiusFraction, 0f, 0f);
+            if (GameManager.Instance != null && GameManager.Instance.IsLoadingLevel) return;
+            int frame = sourceFrameCount == -1 ? Time.frameCount : sourceFrameCount;
+            GoopCell existing;
+            if (cells.TryGetValue(pos, out existing))
+            {
+                if (existing.frameGooped > frame) { StampRefusals++; return; }
+                if (existing.eternal) { EternalRefusals++; return; }
+                bool wasOnFire = existing.IsOnFire;
+                cells.Remove(pos);
+                if (wasOnFire) { }
+                Replacements++;
+            }
+            else Creations++;
+            GoopCell cell = new GoopCell();
+            cell.frameGooped = sourceFrameCount == -1 ? Time.frameCount : sourceFrameCount;
+            cell.lastSourceID = sourceId;
+            cell.remainingLifespan = goopDefinition.GetLifespan(radiusFraction);
+            cells.Add(pos, cell);
         }
-        else Creations++;
-        GoopCell cell = new GoopCell();
-        cell.frameGooped = sourceFrameCount == -1 ? Time.frameCount : sourceFrameCount;
-        cell.lastSourceID = sourceId;
-        cell.remainingLifespan = goopDefinition.GetLifespan(radiusFraction);
-        cells.Add(pos, cell);
+        finally
+        {
+            EtgMultiplayer.EtgMultiplayerPlugin.GoopAddPositionPostfix(this, new IntVector2(pos.x, pos.y),
+                radiusFraction, suppressSplashes, sourceId, sourceFrameCount);
+        }
     }
 
     // IL: AddGoopCircle/AddGoopRing/AddGoopLine/AddGoopRect each call AddGoopedPosition once per
@@ -219,6 +242,7 @@ public class DeadlyDeadlyGoopManager
     public void AddGoopCircle(Vector2 center, float radius, int sourceID = -1,
         bool suppressSplashes = false, int sourceFrameCount = -1)
     {
+        EtgMultiplayer.EtgMultiplayerPlugin.GoopPrimitivePrefix();
         Enter("AddGoopCircle", sourceID, suppressSplashes, sourceFrameCount, center.x, center.y, radius, 0f, 0f);
         AddGoopedPosition(new GoopCellKey((int)center.x, (int)center.y), 1f, suppressSplashes, sourceID, sourceFrameCount);
         EtgMultiplayer.EtgMultiplayerPlugin.GoopCirclePostfix(this, center, radius, sourceID, suppressSplashes);
@@ -226,21 +250,25 @@ public class DeadlyDeadlyGoopManager
     public void AddGoopRing(Vector2 center, float minRadius, float maxRadius, int sourceID = -1,
         bool suppressSplashes = false, int sourceFrameCount = -1)
     {
+        EtgMultiplayer.EtgMultiplayerPlugin.GoopPrimitivePrefix();
         Enter("AddGoopRing", sourceID, suppressSplashes, sourceFrameCount, center.x, center.y, minRadius, maxRadius, 0f);
         EtgMultiplayer.EtgMultiplayerPlugin.GoopRingPostfix(this, center, minRadius, maxRadius, sourceID, suppressSplashes);
     }
     public void AddGoopLine(Vector2 p1, Vector2 p2, float radius)
     {
+        EtgMultiplayer.EtgMultiplayerPlugin.GoopPrimitivePrefix();
         Enter("AddGoopLine", -1, false, -1, p1.x, p1.y, p2.x, p2.y, radius);
         EtgMultiplayer.EtgMultiplayerPlugin.GoopLinePostfix(this, p1, p2, radius);
     }
     public void AddGoopRect(Vector2 min, Vector2 max)
     {
+        EtgMultiplayer.EtgMultiplayerPlugin.GoopPrimitivePrefix();
         Enter("AddGoopRect", -1, false, -1, min.x, min.y, max.x, max.y, 0f);
         EtgMultiplayer.EtgMultiplayerPlugin.GoopRectPostfix(this, min, max);
     }
     public void RemoveGoopCircle(Vector2 center, float radius)
     {
+        EtgMultiplayer.EtgMultiplayerPlugin.GoopPrimitivePrefix();
         Enter("RemoveGoopCircle", -1, false, -1, center.x, center.y, radius, 0f, 0f);
         EtgMultiplayer.EtgMultiplayerPlugin.GoopRemoveCirclePostfix(this, center, radius);
     }
@@ -251,14 +279,25 @@ public class DeadlyDeadlyGoopManager
     // alone (whole-module write scan in the evidence document).
     public void IgniteCell(GoopCellKey key)
     {
-        if (!goopDefinition.CanBeIgnited) return;
-        GoopCell cell = Cell(key.x, key.y);
-        cell.IsOnFire = true;
-        IgnitedCells.Add(key);
-        if (goopDefinition.ignitionChangesLifetime)
+        // #254: the product capture hooks run around the native body, exactly as the two Harmony
+        // patches do in the shipping build.
+        IntVector2 cellIndex = new IntVector2(key.x, key.y);
+        EtgMultiplayer.EtgMultiplayerPlugin.GoopIgniteCellPrefix(this, cellIndex);
+        try
         {
-            cell.remainingLifespan = Math.Min(cell.remainingLifespan, goopDefinition.ignitedLifetime);
-            cell.lifespanOverridden = true;
+            if (!goopDefinition.CanBeIgnited) return;
+            GoopCell cell = Cell(key.x, key.y);
+            cell.IsOnFire = true;
+            IgnitedCells.Add(key);
+            if (goopDefinition.ignitionChangesLifetime)
+            {
+                cell.remainingLifespan = Math.Min(cell.remainingLifespan, goopDefinition.ignitedLifetime);
+                cell.lifespanOverridden = true;
+            }
+        }
+        finally
+        {
+            EtgMultiplayer.EtgMultiplayerPlugin.GoopIgniteCellPostfix(this, cellIndex);
         }
     }
 
@@ -294,6 +333,7 @@ public class DeadlyDeadlyGoopManager
     // IL: IgniteGoopCircle iterates its box and calls IgniteCell once per cell.
     public void IgniteGoopCircle(Vector2 center, float radius)
     {
+        EtgMultiplayer.EtgMultiplayerPlugin.GoopTransformPrefix();
         CircleCalls++;
         Enter("IgniteGoopCircle", -1, false, -1, center.x, center.y, radius, 0f, 0f);
         IgniteCell(new GoopCellKey((int)center.x, (int)center.y));
@@ -302,6 +342,7 @@ public class DeadlyDeadlyGoopManager
     }
     public void FreezeGoopCircle(Vector2 center, float radius)
     {
+        EtgMultiplayer.EtgMultiplayerPlugin.GoopTransformPrefix();
         CircleCalls++;
         Enter("FreezeGoopCircle", -1, false, -1, center.x, center.y, radius, 0f, 0f);
         FreezeCell(new GoopCellKey((int)center.x, (int)center.y));
@@ -310,6 +351,7 @@ public class DeadlyDeadlyGoopManager
     }
     public void ElectrifyGoopCircle(Vector2 center, float radius)
     {
+        EtgMultiplayer.EtgMultiplayerPlugin.GoopTransformPrefix();
         CircleCalls++;
         Enter("ElectrifyGoopCircle", -1, false, -1, center.x, center.y, radius, 0f, 0f);
         ElectrifyCell(new GoopCellKey((int)center.x, (int)center.y));
@@ -323,6 +365,7 @@ public class DeadlyDeadlyGoopManager
     // is the double-capture mechanism this suite measures: both entries are patched.
     public void IgniteGoopLine(Vector2 p1, Vector2 p2, float radius)
     {
+        EtgMultiplayer.EtgMultiplayerPlugin.GoopTransformPrefix();
         LineCalls++;
         Enter("IgniteGoopLine", -1, false, -1, p1.x, p1.y, p2.x, p2.y, radius);
         WalkLine(p1, p2, radius, 0);
@@ -331,6 +374,7 @@ public class DeadlyDeadlyGoopManager
     }
     public void FreezeGoopLine(Vector2 p1, Vector2 p2, float radius)
     {
+        EtgMultiplayer.EtgMultiplayerPlugin.GoopTransformPrefix();
         LineCalls++;
         Enter("FreezeGoopLine", -1, false, -1, p1.x, p1.y, p2.x, p2.y, radius);
         WalkLine(p1, p2, radius, 1);
@@ -339,6 +383,7 @@ public class DeadlyDeadlyGoopManager
     }
     public void ElectrifyGoopLine(Vector2 p1, Vector2 p2, float radius)
     {
+        EtgMultiplayer.EtgMultiplayerPlugin.GoopTransformPrefix();
         LineCalls++;
         Enter("ElectrifyGoopLine", -1, false, -1, p1.x, p1.y, p2.x, p2.y, radius);
         WalkLine(p1, p2, radius, 2);
@@ -417,6 +462,41 @@ namespace EtgMultiplayer
         private long goopStamps, goopDefinitionOverflow, goopExpiredReplayRejects,
             goopSourceCauseZeroCaptured, goopLocalAuthorRejects, goopTransformUnknowns;
         private readonly List<string> log = new List<string>();
+
+        // #254: the per-cell capture members this suite now exercises.  The fixture supplies the
+        // symbols the extracted product code reads; the values are asserted through the helpers below.
+        private bool goopNativeInstalling;
+        private int goopPrimitiveDepth, goopTransformDepth, goopAddPointsDepth, goopAddPositionDepth,
+            goopForceClearDepth, goopCellReplayGuard;
+        private bool goopIgniteCellPublishable, goopRemoveCellPublishable, goopForceClearPublishable,
+            goopAddPointsAuthority;
+        private long goopCellPublishedAdd, goopCellPublishedRemove, goopCellPublishedIgnite,
+            goopCellPublishedForceClear;
+        private long goopCellNestedPrim, goopCellNestedTransform, goopCellNestedAddPos, goopCellRmReadd,
+            goopCellRmOp4, goopCellRmForceClear, goopCellRmAbsent, goopCellRmOther,
+            goopCellRmBulkSnapshot, goopCellApplySuppressed, goopCellInstallSuppressed,
+            goopCellAddArgs, goopCellAddDedup, goopCellAddDedupOverflow, goopCellDedupe,
+            goopCellNoDefinition, goopCellInjected, goopCellHookFailures;
+        private readonly Dictionary<IntVector2, int> goopCellAddFrame = new Dictionary<IntVector2, int>();
+        private int goopCellAddFrameStamp = -1;
+        private const int GoopCellAddDedupeCapacity = 512;
+        private long goopNativeCellAdds, goopNativeCellRemoves, goopNativeCellIgnites,
+            goopNativeCellForceClears, goopNativeCellAddPointsCalls;
+        private long goopNativeIgnitions, goopNativeIgnitionsDuringInstall;
+
+        // The adapter's pre-state read, against the fixture's own cell map.
+        private bool GoopNativeCellState(DeadlyDeadlyGoopManager manager, IntVector2 cell,
+            out bool exists, out bool onFire)
+        {
+            exists = false;
+            onFire = false;
+            if (manager == null) return false;
+            GoopCell data;
+            if (!manager.cells.TryGetValue(new GoopCellKey(cell.x, cell.y), out data)) return true;
+            exists = true;
+            onFire = data.IsOnFire;
+            return true;
+        }
 
         private ushort GoopDefinitionIndexFor(GoopDefinition definition) { return 0; }
         private void LogBoth(string text) { log.Add(text); }
@@ -858,9 +938,10 @@ public static class GoopReplayTimingTests
             "fire-refill-draws-two-ranges-and-subtracts-0.125: intro=" + a.LastIntroDraw
             + " outro=" + a.LastOutroDraw + " stored=" + stored);
 
-        // C10: the neighbour spread ignites through `IgniteCell` (IL_06D9), a native entry that no
-        // postfix sees, so the ignition really happens while nothing is recorded for it - the
-        // capture-side half of the "native ignition is not published" question.
+        // C10 (#254 flipped): the neighbour spread still ignites through `IgniteCell` (IL_06D9), but
+        // that entry now has its own capture hooks, so the ignition is published as one per-cell op -
+        // the question this case used to answer with "nothing is recorded" is answered with "exactly
+        // one OpIgniteCell is recorded".
         EtgMultiplayer.EtgMultiplayerPlugin plugin = Host();
         a = FreshManager();
         UnityEngine.Random.Draws = new float[] { 0.1f };
@@ -871,9 +952,12 @@ public static class GoopReplayTimingTests
         a.Neighbors.Add(neighbour);
         a.LateUpdateFireRefill(burning, 0.02f);
         Check(a.SpreadIgnitions == 1 && neighbour.IsOnFire
-            && EtgMultiplayer.EtgMultiplayerPlugin.BatchCount(plugin) == 0,
-            "native-fire-spread-ignites-without-recording-an-op: spread=" + a.SpreadIgnitions
-            + " neighbourFire=" + neighbour.IsOnFire + " ops=" + EtgMultiplayer.EtgMultiplayerPlugin.BatchCount(plugin));
+            && EtgMultiplayer.EtgMultiplayerPlugin.CountKind(plugin, EtgMultiplayer.GoopWire.OpIgniteCell) == 1
+            && EtgMultiplayer.EtgMultiplayerPlugin.BatchCount(plugin) == 1,
+            "native-fire-spread-records-one-per-cell-op: spread=" + a.SpreadIgnitions
+            + " neighbourFire=" + neighbour.IsOnFire
+            + " igniteOps=" + EtgMultiplayer.EtgMultiplayerPlugin.CountKind(plugin, EtgMultiplayer.GoopWire.OpIgniteCell)
+            + " ops=" + EtgMultiplayer.EtgMultiplayerPlugin.BatchCount(plugin));
     }
 
     private static bool Writes(MethodDefinition method, string field)

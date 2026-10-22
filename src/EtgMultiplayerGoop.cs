@@ -162,6 +162,63 @@ namespace EtgMultiplayer
         // `goopCauseFormUnknowns` counts records whose form byte is neither legacy nor exact, which
         // are read as legacy rather than guessed at.
         private long goopSourceCauseZeroCaptured, goopSourceCauseReplays, goopCauseFormUnknowns;
+
+        // ---- #254: per-cell capture (ticket: native ignite / decay removal / force-clear / beam add)
+        // Four native entries change goop one cell at a time and none of them enters the five
+        // primitives: `IgniteCell` (LateUpdate spread and self ignition), `RemoveGoopedPosition`
+        // (decay and every clear), the static `ForceClearGoopsInCell` (platforms/spawners/trapdoors)
+        // and `AddGoopPoints` (the beam floor, which iterates `AddGoopedPosition` itself).  Each is
+        // published as its own op kind so the receiver replays the same native entry it replays for
+        // every other goop primitive; the counters below are the per-class account the run table
+        // needs (`native_calls == published + excluded`, every exclusion bucket has a line here).
+        // Depth counters (prefix ++ / postfix --) keep one native change from being stamped twice:
+        // the five primitives and six transformations already publish an area op that replays their
+        // inner per-cell calls, so whatever they reach is excluded instead of re-recorded.
+        private int goopPrimitiveDepth, goopTransformDepth, goopAddPointsDepth, goopAddPositionDepth,
+            goopForceClearDepth;
+        // Adapter-initiated native writes (a baseline sweep removing a stale cell) are replays, not the
+        // client authoring goop: the capture gate skips them instead of counting them as :glc.
+        private int goopCellReplayGuard;
+        // Per-call decisions made in a prefix and consumed by the paired postfix (the pre-state has to
+        // be read before the native body runs).
+        private bool goopIgniteCellPublishable, goopRemoveCellPublishable, goopForceClearPublishable,
+            goopAddPointsAuthority;
+        private long goopCellPublishedAdd, goopCellPublishedRemove, goopCellPublishedIgnite,
+            goopCellPublishedForceClear;
+        private long goopCellNestedPrim, goopCellNestedTransform, goopCellNestedAddPos, goopCellRmReadd,
+            goopCellRmOp4, goopCellRmForceClear, goopCellRmAbsent, goopCellRmOther,
+            goopCellRmBulkSnapshot, goopCellApplySuppressed, goopCellInstallSuppressed,
+            goopCellAddArgs, goopCellAddDedup, goopCellAddDedupOverflow, goopCellDedupe,
+            goopCellNoDefinition, goopCellInjected, goopCellHookFailures;
+        private bool goopCellCaptureUnsupported;
+        // One cell can be re-added several times inside the same frame by one beam sweep and the
+        // native map keeps only the last state, so only the first add per cell per frame is published.
+        private readonly Dictionary<IntVector2, int> goopCellAddFrame = new Dictionary<IntVector2, int>();
+        private int goopCellAddFrameStamp = -1;
+        private const int GoopCellAddDedupeCapacity = 512;
+        // Receive side: parsed per kind, applied per kind, and the two refusal classes.
+        private long goopCellRecvAdd, goopCellRecvRemove, goopCellRecvIgnite, goopCellRecvForceClear;
+        private long goopCellAppliedAdd, goopCellAppliedRemove, goopCellAppliedIgnite,
+            goopCellAppliedForceClear;
+        private long goopCellRefused, goopCellFaults;
+        // Client-side effect verification of an applied cell op (the selftest samples are included;
+        // the host's own injection is counted separately as `:injected`).
+        private long goopCellInjectedIgniteVerified, goopCellInjectedRemoveVerified,
+            goopCellInjectedForceClearApplied;
+        // Default off: unset means the run behaves exactly like the shipped build (negative control).
+        private static readonly bool GoopCellSelfTestEnabled =
+            Environment.GetEnvironmentVariable("ETGM_GOOP_CAPTURE_SELFTEST") == "1";
+        private bool goopCellSelfTestDone;
+        // Epoch window (PREREG fixed口径: extend ClearGoopState rather than a log-diff script).
+        private long goopEpochStartCellPubAdd, goopEpochStartCellPubRemove, goopEpochStartCellPubIgnite,
+            goopEpochStartCellPubForceClear;
+        private long goopEpochStartCellNatAdd, goopEpochStartCellNatRemove, goopEpochStartCellNatIgnite,
+            goopEpochStartCellNatForceClear;
+        private long goopLastEpochCellPubAdd, goopLastEpochCellPubRemove, goopLastEpochCellPubIgnite,
+            goopLastEpochCellPubForceClear;
+        private long goopLastEpochCellNatAdd, goopLastEpochCellNatRemove, goopLastEpochCellNatIgnite,
+            goopLastEpochCellNatForceClear;
+
         private struct GoopDefinitionKey : IEquatable<GoopDefinitionKey>
         {
             public readonly string Name;
@@ -600,6 +657,92 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(igniteCell, postfix: new HarmonyMethod(GetType().GetMethod("GoopIgniteCellPostfix")));
             }
+            // #254: the four per-cell native entries and the nesting depths that keep them from being
+            // stamped twice.  Installed as prefix/postfix pairs; a missing target is counted
+            // (`:cellHooks`) and reported as UNCOVERED by the run table instead of half-installed.
+            InstallGoopCellHooks(harmony, igniteCell);
+        }
+
+        private void InstallGoopCellHooks(Harmony harmony, MethodInfo igniteCell)
+        {
+            Type manager = typeof(DeadlyDeadlyGoopManager);
+            int expected = 0, installed = 0;
+            // The five primitives and the six transformations already publish an area op; their
+            // prefixes only mark the depth so the per-cell hooks below exclude what they cause.
+            string[] primitives = new string[] { "AddGoopCircle", "AddGoopRing", "AddGoopLine",
+                "AddGoopRect", "RemoveGoopCircle" };
+            foreach (string name in primitives)
+            {
+                expected++;
+                if (PatchGoopCellHook(harmony, AccessTools.Method(manager, name), "GoopPrimitivePrefix", null))
+                    installed++;
+            }
+            Type[] circleArgs = new Type[] { typeof(Vector2), typeof(float) };
+            foreach (string name in new string[] { "IgniteGoopCircle", "FreezeGoopCircle", "ElectrifyGoopCircle" })
+            {
+                expected++;
+                if (PatchGoopCellHook(harmony, AccessTools.Method(manager, name, circleArgs), "GoopTransformPrefix", null))
+                    installed++;
+            }
+            Type[] lineArgs = new Type[] { typeof(Vector2), typeof(Vector2), typeof(float) };
+            foreach (string name in new string[] { "IgniteGoopLine", "FreezeGoopLine", "ElectrifyGoopLine" })
+            {
+                expected++;
+                if (PatchGoopCellHook(harmony, AccessTools.Method(manager, name, lineArgs), "GoopTransformPrefix", null))
+                    installed++;
+            }
+            MethodInfo addPoints = AccessTools.Method(manager, "AddGoopPoints",
+                new Type[] { typeof(List<Vector2>), typeof(float), typeof(Vector2), typeof(float) });
+            expected++;
+            if (PatchGoopCellHook(harmony, addPoints, "GoopAddPointsPrefix", "GoopAddPointsPostfix")) installed++;
+            MethodInfo addPosition = AccessTools.Method(manager, "AddGoopedPosition",
+                new Type[] { typeof(IntVector2), typeof(float), typeof(bool), typeof(int), typeof(int) });
+            expected++;
+            if (PatchGoopCellHook(harmony, addPosition, "GoopAddPositionPrefix", "GoopAddPositionPostfix")) installed++;
+            MethodInfo removePosition = AccessTools.Method(manager, "RemoveGoopedPosition",
+                new Type[] { typeof(IntVector2) });
+            expected++;
+            if (PatchGoopCellHook(harmony, removePosition, "GoopRemovePositionPrefix", "GoopRemovePositionPostfix"))
+                installed++;
+            MethodInfo forceClear = AccessTools.Method(manager, "ForceClearGoopsInCell",
+                new Type[] { typeof(IntVector2) });
+            expected++;
+            if (PatchGoopCellHook(harmony, forceClear, "GoopForceClearPrefix", "GoopForceClearPostfix")) installed++;
+            // The IgniteCell *postfix* is the one the original surface already installed; only the
+            // prefix (transition pre-state) is added here.
+            expected++;
+            if (PatchGoopCellHook(harmony, igniteCell, "GoopIgniteCellPrefix", null)) installed++;
+            goopCellCaptureUnsupported = installed != expected;
+            LogBoth("Goop cell capture hooks: " + installed + "/" + expected + " group(s) installed, failures="
+                + goopCellHookFailures + (goopCellCaptureUnsupported ? " (UNCOVERED)" : ""));
+        }
+
+        private bool PatchGoopCellHook(Harmony harmony, MethodBase target, string prefixName,
+            string postfixName)
+        {
+            if (target == null)
+            {
+                goopCellHookFailures++;
+                LogBoth("Goop cell hook: native entry missing (" + prefixName + ")");
+                return false;
+            }
+            try
+            {
+                BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+                HarmonyMethod prefix = prefixName == null ? null
+                    : new HarmonyMethod(GetType().GetMethod(prefixName, flags));
+                HarmonyMethod postfix = postfixName == null ? null
+                    : new HarmonyMethod(GetType().GetMethod(postfixName, flags));
+                harmony.Patch(target, prefix: prefix, postfix: postfix);
+                return true;
+            }
+            catch (Exception exception)
+            {
+                goopCellHookFailures++;
+                LogBoth("Goop cell hook failed: " + target.Name + " " + exception.GetType().Name
+                    + ": " + exception.Message);
+                return false;
+            }
         }
 
         private static bool GoopEffectAllowed(EtgMultiplayerPlugin plugin, GameActor actor)
@@ -682,12 +825,19 @@ namespace EtgMultiplayer
         // Every per-cell ignition is native dynamics (spread, self ignition, an enemy
         // attack), which is why the rebuild's fidelity is measured in-frame instead of
         // across them; the counter makes that attribution checkable in a run.
-        public static void GoopIgniteCellPostfix()
+        public static void GoopIgniteCellPostfix(DeadlyDeadlyGoopManager __instance, IntVector2 __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return;
             plugin.goopNativeIgnitions++;
             if (plugin.goopNativeInstalling) plugin.goopNativeIgnitionsDuringInstall++;
+            // #254: the transition itself, published as the native per-cell entry.  The prefix read
+            // the pre-state (absent/already burning is not a transition); the rest of the nesting
+            // matrix was decided there too.  Arguments are bound by index (__0) because the native
+            // parameter names are not part of what this ticket verified.
+            if (!plugin.goopIgniteCellPublishable) return;
+            plugin.goopIgniteCellPublishable = false;
+            GoopRecordCell(plugin, __instance, GoopWire.OpIgniteCell, __0.x, __0.y, 0f);
         }
 
         public static void GoopEffectPostfix()
@@ -750,16 +900,23 @@ namespace EtgMultiplayer
             // where the host stayed silent.
             record.suppressSplashes = suppressSplashes;
             record.ax = ax; record.ay = ay; record.bx = bx; record.by = by; record.cx = cx;
+            GoopAppend(plugin, manager, record);
+        }
+
+        // #254: the tail every published op shares.  Journaled the moment the id exists, not when its
+        // datagram happens to go out: the live flush is paced across frames (see TickGoop), so an id
+        // must already be replayable while the rest of its burst is still being sent - a peer that
+        // asks inside that window is answered from the journal instead of a fresh snapshot.  Pruning
+        // in runs keeps the List.RemoveAt(0) cost from being paid per captured op.  A per-cell op can
+        // come from a static native entry with no manager (ForceClear), hence the null guard.
+        private static void GoopAppend(EtgMultiplayerPlugin plugin, DeadlyDeadlyGoopManager manager,
+            GoopOp record)
+        {
             plugin.goopBatch.Add(record);
-            // Journaled the moment the id exists, not when its datagram happens to go out: the live
-            // flush is paced across frames (see TickGoop), so an id must already be replayable while
-            // the rest of its burst is still being sent - a peer that asks inside that window is
-            // answered from the journal instead of a fresh snapshot.  Pruning in runs keeps the
-            // List.RemoveAt(0) cost from being paid per captured op.
             plugin.goopJournal.Add(record);
             // #256: record which manager an op touched while a staged cut is reading it, so the cut
             // job can re-read a manager the world changed under it instead of pinning a torn snapshot.
-            if (plugin.goopCutCollecting) plugin.NoteGoopCutManagerOp(manager, record.opId);
+            if (plugin.goopCutCollecting && manager != null) plugin.NoteGoopCutManagerOp(manager, record.opId);
             if (plugin.goopJournal.Count > GoopJournalCapacity + GoopJournalPruneSlack)
             {
                 int trim = plugin.goopJournal.Count - GoopJournalCapacity;
@@ -770,9 +927,45 @@ namespace EtgMultiplayer
             if (plugin.goopFlushAt < 0f) plugin.goopFlushAt = Time.unscaledTime;
         }
 
+        // One per-cell op record.  These four kinds describe an *event* (a cell was added, removed,
+        // ignited or force-cleared), never terrain, so they travel with the eternal remainder
+        // sentinel: that keeps them out of the replay builder's settle-marker judgement without a
+        // second exemption there (the id is still journaled/replayable like any other op).  Kind 14
+        // comes from a static entry with no manager, so its definition index is 0 and the receiver
+        // applies it before resolving a definition.
+        private static void GoopRecordCell(EtgMultiplayerPlugin plugin, DeadlyDeadlyGoopManager manager,
+            byte op, int x, int y, float fraction)
+        {
+            ushort index = 0;
+            if (manager != null)
+            {
+                GoopDefinition definition = manager.goopDefinition;
+                if (definition == null) { plugin.goopCellNoDefinition++; return; }
+                index = plugin.GoopDefinitionIndexFor(definition);
+                if (index == 0xFFFF) { plugin.goopDefinitionOverflow++; return; }
+            }
+            GoopOp record = new GoopOp();
+            record.op = op;
+            record.definitionIndex = index;
+            record.opId = plugin.nextGoopOpId++;
+            if (plugin.nextGoopOpId == 0UL) plugin.nextGoopOpId = 1UL;
+            record.tick = plugin.goopHostTick;
+            record.recordedAt = Time.unscaledTime;
+            record.lifespanSeconds = float.MaxValue;
+            record.sourceCauseId = GoopWire.EncodeSourceCause(GoopWire.SourceCauseNone);
+            record.suppressSplashes = false;
+            record.ax = x; record.ay = y; record.bx = fraction; record.by = 0f; record.cx = 0f;
+            GoopAppend(plugin, manager, record);
+            if (op == GoopWire.OpAddCell) plugin.goopCellPublishedAdd++;
+            else if (op == GoopWire.OpRemoveCell) plugin.goopCellPublishedRemove++;
+            else if (op == GoopWire.OpIgniteCell) plugin.goopCellPublishedIgnite++;
+            else if (op == GoopWire.OpForceClearCell) plugin.goopCellPublishedForceClear++;
+        }
+
         public static void GoopCirclePostfix(DeadlyDeadlyGoopManager __instance,
             Vector2 center, float radius, int sourceID, bool suppressSplashes)
         {
+            GoopPrimitiveExit();
             EtgMultiplayerPlugin plugin = Instance;
             if (!GoopPublishAllowed(plugin, __instance)) return;
             GoopRecord(plugin, __instance, GoopWire.OpCircle, center.x, center.y, radius, 0f, 0f, sourceID,
@@ -782,6 +975,7 @@ namespace EtgMultiplayer
         public static void GoopRingPostfix(DeadlyDeadlyGoopManager __instance,
             Vector2 center, float minRadius, float maxRadius, int sourceID, bool suppressSplashes)
         {
+            GoopPrimitiveExit();
             EtgMultiplayerPlugin plugin = Instance;
             if (!GoopPublishAllowed(plugin, __instance)) return;
             GoopRecord(plugin, __instance, GoopWire.OpRing, center.x, center.y, minRadius, maxRadius, 0f,
@@ -795,6 +989,7 @@ namespace EtgMultiplayer
         public static void GoopLinePostfix(DeadlyDeadlyGoopManager __instance,
             Vector2 p1, Vector2 p2, float radius)
         {
+            GoopPrimitiveExit();
             EtgMultiplayerPlugin plugin = Instance;
             if (!GoopPublishAllowed(plugin, __instance)) return;
             GoopRecord(plugin, __instance, GoopWire.OpLine, p1.x, p1.y, p2.x, p2.y, radius, GoopWire.SourceCauseNone, false);
@@ -802,6 +997,7 @@ namespace EtgMultiplayer
 
         public static void GoopRectPostfix(DeadlyDeadlyGoopManager __instance, Vector2 min, Vector2 max)
         {
+            GoopPrimitiveExit();
             EtgMultiplayerPlugin plugin = Instance;
             if (!GoopPublishAllowed(plugin, __instance)) return;
             GoopRecord(plugin, __instance, GoopWire.OpRect, min.x, min.y, max.x, max.y, 0f, GoopWire.SourceCauseNone, false);
@@ -810,6 +1006,7 @@ namespace EtgMultiplayer
         public static void GoopRemoveCirclePostfix(DeadlyDeadlyGoopManager __instance,
             Vector2 center, float radius)
         {
+            GoopPrimitiveExit();
             EtgMultiplayerPlugin plugin = Instance;
             if (!GoopPublishAllowed(plugin, __instance)) return;
             GoopRecord(plugin, __instance, GoopWire.OpRemoveCircle, center.x, center.y, radius, 0f, 0f, GoopWire.SourceCauseNone, false);
@@ -821,6 +1018,7 @@ namespace EtgMultiplayer
         public static void GoopTransformPostfix(DeadlyDeadlyGoopManager __instance,
             Vector2 center, float radius, MethodBase __originalMethod)
         {
+            GoopTransformExit();
             EtgMultiplayerPlugin plugin = Instance;
             if (!GoopPublishAllowed(plugin, __instance)) return;
             byte kind;
@@ -837,6 +1035,7 @@ namespace EtgMultiplayer
         public static void GoopTransformLinePostfix(DeadlyDeadlyGoopManager __instance,
             Vector2 p1, Vector2 p2, float radius, MethodBase __originalMethod)
         {
+            GoopTransformExit();
             EtgMultiplayerPlugin plugin = Instance;
             if (!GoopPublishAllowed(plugin, __instance)) return;
             byte kind;
@@ -861,6 +1060,255 @@ namespace EtgMultiplayer
             return true;
         }
 
+        // ---- #254: per-cell capture ---------------------------------------------------------------
+
+        // True only on the end that owns world state and is not replaying/installing; the same
+        // predicate GoopPublishAllowed encodes, split out because the depth counters need it without
+        // a manager identity.
+        private static bool GoopCellAuthorityHost(EtgMultiplayerPlugin plugin)
+        {
+            return plugin != null && plugin.sessionStarted && plugin.hosting
+                && !plugin.applyingNetworkGoop && !plugin.goopNativeInstalling;
+        }
+
+        // The capture gate every per-cell hook passes through once per *native call* (not per cell it
+        // internally touches).  A client's own game asking to change goop is counted in the existing
+        // `:glc` bucket - the number that decides whether clients must stop mutating goop at all -
+        // while a replay or an install is expected work, not authorship, and is counted separately.
+        private static bool GoopCellCaptureGate(EtgMultiplayerPlugin plugin)
+        {
+            if (plugin == null || !plugin.sessionStarted) return false;
+            if (!plugin.hosting)
+            {
+                // Only a *top-level* client-authored change is that fact: an inner per-cell call
+                // belongs to the area entry whose postfix already counted it in `:glc`, and counting
+                // each of its cells would make one transform look like dozens of client mutations.
+                if (!plugin.applyingNetworkGoop && !plugin.goopNativeInstalling
+                    && plugin.goopCellReplayGuard == 0
+                    && plugin.goopPrimitiveDepth == 0 && plugin.goopTransformDepth == 0
+                    && plugin.goopAddPositionDepth == 0 && plugin.goopAddPointsDepth == 0
+                    && plugin.goopForceClearDepth == 0)
+                    plugin.goopLocalAuthorRejects++;
+                return false;
+            }
+            if (plugin.applyingNetworkGoop) { plugin.goopCellApplySuppressed++; return false; }
+            if (plugin.goopNativeInstalling) { plugin.goopCellInstallSuppressed++; return false; }
+            return true;
+        }
+
+        public static void GoopPrimitivePrefix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null) plugin.goopPrimitiveDepth++;
+        }
+
+        public static void GoopPrimitiveExit()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.goopPrimitiveDepth > 0) plugin.goopPrimitiveDepth--;
+        }
+
+        public static void GoopTransformPrefix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null) plugin.goopTransformDepth++;
+        }
+
+        public static void GoopTransformExit()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.goopTransformDepth > 0) plugin.goopTransformDepth--;
+        }
+
+        // ④ AddGoopPoints: the beam floor.  The depth it opens is what lets the AddGoopedPosition
+        // postfix publish the per-cell adds the bitmap produced; the gate runs once here, so a client
+        // replay of the same call does not count every inner add.
+        public static void GoopAddPointsPrefix(DeadlyDeadlyGoopManager __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            plugin.goopAddPointsDepth++;
+            plugin.goopAddPointsAuthority = GoopCellCaptureGate(plugin);
+            if (plugin.goopAddPointsAuthority) plugin.goopNativeCellAddPointsCalls++;
+        }
+
+        public static void GoopAddPointsPostfix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            if (plugin.goopAddPointsDepth > 0) plugin.goopAddPointsDepth--;
+            plugin.goopAddPointsAuthority = false;
+        }
+
+        public static void GoopAddPositionPrefix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null) plugin.goopAddPositionDepth++;
+        }
+
+        public static void GoopAddPositionPostfix(DeadlyDeadlyGoopManager __instance,
+            IntVector2 __0, float __1, bool __2, int __3, int __4)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            try
+            {
+                if (plugin.goopAddPointsDepth <= 0)
+                {
+                    // An add reached from one of the five primitives: the area op that made the call
+                    // already carries this cell, so it is excluded.  Counted only for the host's own
+                    // authoritative calls, so replaying an area op on a client does not inflate it.
+                    if (GoopCellAuthorityHost(plugin)) plugin.goopCellNestedAddPos++;
+                    return;
+                }
+                if (!plugin.goopAddPointsAuthority) return;
+                plugin.goopNativeCellAdds++;
+                // The module's only AddGoopPoints caller (BasicBeamController::HandleGoopFrame) hands
+                // the native entry the literal (fraction, false, -1, -1).  Anything else is not the
+                // shape this kind was defined for, so it is refused loudly instead of guessed at.
+                if (__2 || __3 != -1 || __4 != -1)
+                {
+                    plugin.goopCellAddArgs++;
+                    if (plugin.goopCellAddArgs <= 3 || plugin.goopCellAddArgs % 50 == 0)
+                        plugin.LogBoth("Goop AddCell refused: unexpected AddGoopedPosition arguments"
+                            + " fraction=" + __1 + " suppress=" + __2
+                            + " source=" + __3 + " frame=" + __4
+                            + " (n=" + plugin.goopCellAddArgs + ")");
+                    return;
+                }
+                if (!(__1 > 0f && __1 <= 1f))
+                {
+                    plugin.goopCellAddArgs++;
+                    return;
+                }
+                int frame = Time.frameCount;
+                if (plugin.goopCellAddFrameStamp != frame)
+                {
+                    plugin.goopCellAddFrame.Clear();
+                    plugin.goopCellAddFrameStamp = frame;
+                }
+                if (plugin.goopCellAddFrame.ContainsKey(__0))
+                {
+                    plugin.goopCellAddDedup++;
+                    return;
+                }
+                if (plugin.goopCellAddFrame.Count >= GoopCellAddDedupeCapacity)
+                    plugin.goopCellAddDedupOverflow++;
+                else
+                    plugin.goopCellAddFrame[__0] = frame;
+                GoopRecordCell(plugin, __instance, GoopWire.OpAddCell, __0.x, __0.y, __1);
+            }
+            finally
+            {
+                if (plugin.goopAddPositionDepth > 0) plugin.goopAddPositionDepth--;
+            }
+        }
+
+        // ② RemoveGoopedPosition: decay/expiry (LateUpdate removes through the List overload, which
+        // loops this single-cell one), plus everything else that clears cells.  The pre-state decides
+        // between "the host really dropped a cell" and "a parent entry this op family already covers".
+        public static void GoopRemovePositionPrefix(DeadlyDeadlyGoopManager __instance, IntVector2 __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            plugin.goopRemoveCellPublishable = false;
+            if (!GoopCellCaptureGate(plugin)) return;
+            plugin.goopNativeCellRemoves++;
+            if (plugin.goopAddPositionDepth > 0) { plugin.goopCellRmReadd++; return; }
+            if (plugin.goopPrimitiveDepth > 0) { plugin.goopCellRmOp4++; return; }
+            if (plugin.goopForceClearDepth > 0) { plugin.goopCellRmForceClear++; return; }
+            bool exists, onFire;
+            if (!plugin.GoopNativeCellState(__instance, __0, out exists, out onFire))
+            {
+                // The native map could not be read (adapter unsupported), so the removal cannot be
+                // attributed; it is still authoritative terrain news, published and counted here.
+                plugin.goopCellRmOther++;
+                plugin.goopRemoveCellPublishable = true;
+                return;
+            }
+            if (!exists) { plugin.goopCellRmAbsent++; return; }
+            plugin.goopRemoveCellPublishable = true;
+        }
+
+        public static void GoopRemovePositionPostfix(DeadlyDeadlyGoopManager __instance, IntVector2 __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.goopRemoveCellPublishable) return;
+            plugin.goopRemoveCellPublishable = false;
+            // A removal burst the journal cannot carry is the case the proactive snapshot offer exists
+            // for (TickGoop); counted here so the run table can name the exclusion instead of it
+            // looking like a missing publish.
+            if (plugin.goopJournal.Count >= GoopJournalCapacity + GoopJournalPruneSlack)
+                plugin.goopCellRmBulkSnapshot++;
+            GoopRecordCell(plugin, __instance, GoopWire.OpRemoveCell, __0.x, __0.y, 0f);
+        }
+
+        // ③ ForceClearGoopsInCell: a static entry that walks every manager and removes the cells its
+        // argument maps to (the shipping IL; the old adapter comment said "effect only" and is fixed
+        // with this ticket).  One native call is one op: replaying the same call reproduces the set.
+        public static void GoopForceClearPrefix(IntVector2 __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            plugin.goopForceClearDepth++;
+            plugin.goopForceClearPublishable = GoopCellCaptureGate(plugin);
+            if (plugin.goopForceClearPublishable) plugin.goopNativeCellForceClears++;
+        }
+
+        public static void GoopForceClearPostfix(IntVector2 __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            try
+            {
+                if (!plugin.goopForceClearPublishable) return;
+                plugin.goopForceClearPublishable = false;
+                GoopRecordCell(plugin, null, GoopWire.OpForceClearCell, __0.x, __0.y, 0f);
+            }
+            finally
+            {
+                if (plugin.goopForceClearDepth > 0) plugin.goopForceClearDepth--;
+            }
+        }
+
+        // ① IgniteCell: the per-cell entry (LateUpdate spread/self ignition and the re-add of a
+        // burning cell).  Only a real transition is published: a cell that is absent was not lit,
+        // and a cell already burning does not change.  The pre-state is read before the body runs;
+        // the postfix publishes if this call decided to.
+        public static void GoopIgniteCellPrefix(DeadlyDeadlyGoopManager __instance, IntVector2 __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            plugin.goopIgniteCellPublishable = false;
+            if (!GoopCellCaptureGate(plugin)) return;
+            plugin.goopNativeCellIgnites++;
+            if (plugin.goopPrimitiveDepth > 0) { plugin.goopCellNestedPrim++; return; }
+            if (plugin.goopTransformDepth > 0) { plugin.goopCellNestedTransform++; return; }
+            if (plugin.goopAddPositionDepth > 0) { plugin.goopCellNestedAddPos++; return; }
+            if (plugin.goopAddPointsDepth > 0) { plugin.goopCellNestedAddPos++; return; }
+            GoopDefinition definition = __instance == null ? null : __instance.goopDefinition;
+            if (definition != null && !definition.CanBeIgnited) return;
+            bool exists, onFire;
+            if (plugin.GoopNativeCellState(__instance, __0, out exists, out onFire))
+            {
+                if (!exists) return;
+                if (onFire) { plugin.goopCellDedupe++; return; }
+            }
+            plugin.goopIgniteCellPublishable = true;
+        }
+
+        // #254 PREREG §7: the positive control is a one-per-run injection on the host, gated by an
+        // env var read once at class load.  Unset means this method is never entered and the run is
+        // byte-for-byte the shipped behaviour (the negative control).
+        private void MaybeRunGoopCellCaptureSelfTest()
+        {
+            if (!GoopCellSelfTestEnabled || goopCellSelfTestDone) return;
+            if (!hosting || !sessionStarted || hostFloorCounter <= 0) return;
+            if (GameManager.Instance == null || GameManager.Instance.IsLoadingLevel) return;
+            goopCellSelfTestDone = true;
+            RunGoopCellCaptureSelfTest();
+        }
+
         // Flushed from the main tick: one datagram per frame at most, bounded.
         // Ops keep their capture order; a datagram is cut at 14 records, never
         // regrouped by definition.
@@ -870,6 +1318,7 @@ namespace EtgMultiplayer
             // #256: flush the bounded request-log ring outside the receive pump.
             FlushGoopPendingLogLines();
             CheckGoopRepairResidual();
+            MaybeRunGoopCellCaptureSelfTest();
             TickGoopDefinitions();
             bool flushDue = goopFlushAt >= 0f && Time.unscaledTime >= goopFlushAt;
             // A paced flush continues on the frames after it started: the batch's ids are already in
@@ -1025,6 +1474,13 @@ namespace EtgMultiplayer
                     }
                     RequestGoopReplay("gap");
                 }
+                if (GoopWire.IsCellKind(ops[i].kind))
+                {
+                    if (ops[i].kind == GoopWire.OpAddCell) goopCellRecvAdd++;
+                    else if (ops[i].kind == GoopWire.OpRemoveCell) goopCellRecvRemove++;
+                    else if (ops[i].kind == GoopWire.OpIgniteCell) goopCellRecvIgnite++;
+                    else goopCellRecvForceClear++;
+                }
                 bool repairable;
                 bool ok;
                 try
@@ -1127,6 +1583,48 @@ namespace EtgMultiplayer
                 repairable = true;
                 return false;
             }
+            // #254 ③: ForceClearGoopsInCell needs no definition or manager identity - the receiver
+            // replays the same static call, and the call's own conversion maps the argument to the
+            // manager-local cells on this end.  It is applied before definition resolution because its
+            // record carries definition index 0 (there is no manager to name).
+            if (op.kind == GoopWire.OpForceClearCell)
+            {
+                // The level-load window swallows native writes on the receiver, so a force-clear that
+                // arrives inside it is deferred exactly like the shape kinds are (the id stays
+                // unresolved and the repair loop asks again once the floor is live).
+                if (GameManager.Instance != null && GameManager.Instance.IsLoadingLevel)
+                {
+                    goopOpsDeferredWhileLoading++;
+                    goopDeferredPrompt = true;
+                    NoteGoopUnresolved(op.opId, true);
+                    repairable = true;
+                    return false;
+                }
+                bool previousForceClear = applyingNetworkGoop;
+                applyingNetworkGoop = true;
+                try
+                {
+                    if (!GoopReplayCellForceClear((int)op.ax, (int)op.ay))
+                    {
+                        goopCellFaults++;
+                        repairable = true;
+                        return false;
+                    }
+                }
+                catch (Exception exception)
+                {
+                    goopCellFaults++;
+                    LogBoth("Goop force-clear replay fault: " + exception.GetType().Name + ": "
+                        + exception.Message);
+                    repairable = true;
+                    return false;
+                }
+                finally { applyingNetworkGoop = previousForceClear; }
+                goopCellAppliedForceClear++;
+                goopCellInjectedForceClearApplied++;
+                MarkGoopOpApplied(op.opId);
+                return true;
+            }
             GoopDefinition definition = GoopDefinitionByIndex(op.definitionIndex);
             if (definition == null)
             {
@@ -1143,6 +1641,7 @@ namespace EtgMultiplayer
                     LogBoth("Unknown goop definition index " + op.definitionIndex
                         + " (total=" + goopUnknownDefinitions + ")");
                 }
+                if (GoopWire.IsCellKind(op.kind)) goopCellRefused++;
                 return false;
             }
             // The native entry discards every cell while the game is loading the level:
@@ -1173,6 +1672,7 @@ namespace EtgMultiplayer
                 // so a failure here means "not there yet" rather than "never": retry instead of
                 // dropping the op silently.
                 goopMissingManagerRejects++;
+                if (GoopWire.IsCellKind(op.kind)) goopCellRefused++;
                 repairable = true;
                 return false;
             }
@@ -1210,10 +1710,45 @@ namespace EtgMultiplayer
                     manager.FreezeGoopLine(new Vector2(op.ax, op.ay), new Vector2(op.bx, op.by), op.cx);
                 else if (op.kind == GoopWire.OpElectrifyLine)
                     manager.ElectrifyGoopLine(new Vector2(op.ax, op.ay), new Vector2(op.bx, op.by), op.cx);
+                // #254: the per-cell kinds replay the native single-cell entries.  Note the add carries
+                // the host's bitmap fraction (the fourth field the shape kinds do not have), so the
+                // replayed cell starts at the same share of its lifespan the host's cell did.
+                else if (op.kind == GoopWire.OpAddCell)
+                {
+                    if (!GoopReplayCellAdd(manager, new IntVector2((int)op.ax, (int)op.ay), op.bx))
+                    { goopCellFaults++; repairable = true; return false; }
+                }
+                else if (op.kind == GoopWire.OpRemoveCell)
+                {
+                    if (!GoopReplayCellRemove(manager, new IntVector2((int)op.ax, (int)op.ay)))
+                    { goopCellFaults++; repairable = true; return false; }
+                }
+                else if (op.kind == GoopWire.OpIgniteCell)
+                {
+                    if (!GoopReplayCellIgnite(manager, new IntVector2((int)op.ax, (int)op.ay)))
+                    { goopCellFaults++; repairable = true; return false; }
+                }
                 else { goopUnknownOpKindRejects++; return false; }
             }
             finally { applyingNetworkGoop = previous; }
             MarkGoopOpApplied(op.opId);
+            // #254: per-kind receive accounting, and the client-side effect check the run table uses
+            // as its "the receiver really changed state" evidence for the per-cell classes.
+            if (op.kind == GoopWire.OpAddCell) goopCellAppliedAdd++;
+            else if (op.kind == GoopWire.OpRemoveCell)
+            {
+                goopCellAppliedRemove++;
+                bool exists, onFire;
+                if (GoopNativeCellState(manager, new IntVector2((int)op.ax, (int)op.ay), out exists, out onFire)
+                    && !exists) goopCellInjectedRemoveVerified++;
+            }
+            else if (op.kind == GoopWire.OpIgniteCell)
+            {
+                goopCellAppliedIgnite++;
+                bool exists, onFire;
+                if (GoopNativeCellState(manager, new IntVector2((int)op.ax, (int)op.ay), out exists, out onFire)
+                    && exists && onFire) goopCellInjectedIgniteVerified++;
+            }
             if (replay) GoopAgeReplayedOp(definition, manager, op);
             return true;
         }
@@ -1229,7 +1764,10 @@ namespace EtgMultiplayer
         private void GoopAgeReplayedOp(GoopDefinition definition, DeadlyDeadlyGoopManager manager, GoopOpWire op)
         {
             if (definition == null || manager == null || !definition.usesLifespan) return;
-            if (op.kind == GoopWire.OpRemoveCircle || op.kind > GoopWire.OpRect) return;
+            // #254: a per-cell add (kind 11) creates a cell exactly like the shape kinds, so it takes
+            // the same age correction; the other three per-cell kinds only remove or flip state.
+            if (op.kind == GoopWire.OpRemoveCircle
+                || (op.kind > GoopWire.OpRect && op.kind != GoopWire.OpAddCell)) return;
             float total = definition.lifespan + definition.fadePeriod;
             float remaining = op.remainingTicks / (float)GoopWire.TicksPerSecond;
             float age = total - remaining;
@@ -1779,6 +2317,17 @@ namespace EtgMultiplayer
             goopLastEpochStamps = goopStamps - goopEpochStartStamps;
             goopLastEpochApplied = goopOpsApplied - goopEpochStartOpsApplied;
             goopLastEpochGap = goopGapDetected - goopEpochStartGap;
+            // #254: the per-cell classes are compared per floor epoch, so the four published and the
+            // four native counts close here with everything else and the new epoch's baselines are
+            // taken from the same instant.
+            goopLastEpochCellPubAdd = goopCellPublishedAdd - goopEpochStartCellPubAdd;
+            goopLastEpochCellPubRemove = goopCellPublishedRemove - goopEpochStartCellPubRemove;
+            goopLastEpochCellPubIgnite = goopCellPublishedIgnite - goopEpochStartCellPubIgnite;
+            goopLastEpochCellPubForceClear = goopCellPublishedForceClear - goopEpochStartCellPubForceClear;
+            goopLastEpochCellNatAdd = goopNativeCellAdds - goopEpochStartCellNatAdd;
+            goopLastEpochCellNatRemove = goopNativeCellRemoves - goopEpochStartCellNatRemove;
+            goopLastEpochCellNatIgnite = goopNativeCellIgnites - goopEpochStartCellNatIgnite;
+            goopLastEpochCellNatForceClear = goopNativeCellForceClears - goopEpochStartCellNatForceClear;
             goopEpochIndex++;
             goopEpochStartStamps = goopStamps;
             goopEpochStartOpsReceived = goopOpsReceived;
@@ -1787,6 +2336,14 @@ namespace EtgMultiplayer
             goopEpochStartReplayDuplicates = goopReplayDuplicates;
             goopEpochStartOpsDeferred = goopOpsDeferredWhileLoading;
             goopEpochStartGap = goopGapDetected;
+            goopEpochStartCellPubAdd = goopCellPublishedAdd;
+            goopEpochStartCellPubRemove = goopCellPublishedRemove;
+            goopEpochStartCellPubIgnite = goopCellPublishedIgnite;
+            goopEpochStartCellPubForceClear = goopCellPublishedForceClear;
+            goopEpochStartCellNatAdd = goopNativeCellAdds;
+            goopEpochStartCellNatRemove = goopNativeCellRemoves;
+            goopEpochStartCellNatIgnite = goopNativeCellIgnites;
+            goopEpochStartCellNatForceClear = goopNativeCellForceClears;
             goopEpochStartPumpFrames = pumpFramesWithLeftover;
             pumpLeftoverEpochPeak = 0;
             goopBatch.Clear();
@@ -1970,6 +2527,40 @@ namespace EtgMultiplayer
                 + ":epl" + pumpLeftoverEpochPeak + "f"
                 + (pumpFramesWithLeftover - goopEpochStartPumpFrames)
                 + ":eplast" + goopLastEpochStamps + "/" + goopLastEpochApplied + "/" + goopLastEpochGap
+                // #254: per-cell classes.  Published (host) and native entry counts per kind, the
+                // receive/apply/verify counts (client), then the exclusion buckets in the plan's
+                // matrix order, the selftest injection count, hook failures and the per-epoch deltas.
+                + ":gcpub" + goopCellPublishedAdd + "/" + goopCellPublishedRemove + "/"
+                + goopCellPublishedIgnite + "/" + goopCellPublishedForceClear
+                + ":gcnat" + goopNativeCellAdds + "/" + goopNativeCellRemoves + "/"
+                + goopNativeCellIgnites + "/" + goopNativeCellForceClears
+                + ":gcrecv" + goopCellRecvAdd + "/" + goopCellRecvRemove + "/"
+                + goopCellRecvIgnite + "/" + goopCellRecvForceClear
+                + ":gcapl" + goopCellAppliedAdd + "/" + goopCellAppliedRemove + "/"
+                + goopCellAppliedIgnite + "/" + goopCellAppliedForceClear
+                + ":gcvfy" + goopCellInjectedIgniteVerified + "/" + goopCellInjectedRemoveVerified
+                + "/" + goopCellInjectedForceClearApplied
+                + ":gcx" + goopCellFaults + "/" + goopCellRefused
+                + ":gcex" + goopCellNestedPrim + "/" + goopCellNestedTransform + "/"
+                + goopCellNestedAddPos + "/" + goopCellRmReadd + "/" + goopCellRmOp4 + "/"
+                + goopCellRmForceClear + "/" + goopCellRmAbsent + "/" + goopCellRmOther + "/"
+                + goopCellRmBulkSnapshot + "/" + goopCellApplySuppressed + "/"
+                + goopCellInstallSuppressed + "/" + goopCellAddArgs + "/" + goopCellAddDedup + "/"
+                + goopCellAddDedupOverflow + "/" + goopCellDedupe + "/" + goopCellNoDefinition
+                + ":injected" + goopCellInjected
+                + ":cellHooks" + goopCellHookFailures + "/" + (goopCellCaptureUnsupported ? 1 : 0)
+                + ":epgc" + (goopCellPublishedAdd - goopEpochStartCellPubAdd) + "/"
+                + (goopCellPublishedRemove - goopEpochStartCellPubRemove) + "/"
+                + (goopCellPublishedIgnite - goopEpochStartCellPubIgnite) + "/"
+                + (goopCellPublishedForceClear - goopEpochStartCellPubForceClear) + "n"
+                + (goopNativeCellAdds - goopEpochStartCellNatAdd) + "/"
+                + (goopNativeCellRemoves - goopEpochStartCellNatRemove) + "/"
+                + (goopNativeCellIgnites - goopEpochStartCellNatIgnite) + "/"
+                + (goopNativeCellForceClears - goopEpochStartCellNatForceClear)
+                + ":epgcL" + goopLastEpochCellPubAdd + "/" + goopLastEpochCellPubRemove + "/"
+                + goopLastEpochCellPubIgnite + "/" + goopLastEpochCellPubForceClear + "n"
+                + goopLastEpochCellNatAdd + "/" + goopLastEpochCellNatRemove + "/"
+                + goopLastEpochCellNatIgnite + "/" + goopLastEpochCellNatForceClear
                 + ", " + DescribeGoopNative()
                 + ", " + DescribeGoopBaseline()
                 + DescribeGoopBaselineAssembly()
