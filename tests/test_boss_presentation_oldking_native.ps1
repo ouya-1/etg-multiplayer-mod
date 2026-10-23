@@ -7,6 +7,11 @@
 # 本文件只做三件事：绑定身份（候选 DLL SHA + 实例记录 SHA + argv）、调用既有 runner、
 # 用 tests/analyze_old_king.py 离线复算收据。不改产品、不改夹具、不关票。
 #
+# 产品窗三旗（#78 a3）：本文件在 runner splat 处显式委派 LaunchGame/UserAuthorizedLive/
+# SaveProtectionWaived，并在 argv 里保留三旗字面量。缺 UserAuthorizedLive/SaveProtectionWaived
+# 会被 ProbeAuthorizedLive.ps1:5-9 挡回 NATIVE_STORAGE_ISOLATION_UNVERIFIED。
+# 离线门：-ValidateOnly 走到参数组装与路径解析之后才退出，输出 authorizationDelegated。
+#
 # 失败分类（不静默重跑、不刷样本）：
 #   INVALID(*)：夹具/收据/入口本身不成立（例如 arena 身份不符、prefab 未找到、收据缺失）；
 #   FAIL_NATIVE：收据成立但判据不成立。
@@ -23,6 +28,7 @@ param(
     [ValidateSet('Performance','Motion')][string]$Observation = 'Performance',
     [ValidateRange(120,1800)][int]$TimeoutSeconds = 480,
     [switch]$LaunchGame,
+    [switch]$ValidateOnly,
     [switch]$CompileOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -50,7 +56,9 @@ $buildRoot = [IO.Path]::GetFullPath((Join-Path $project 'build'))
 if (-not $outRoot.StartsWith($buildRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Use a fresh child of build/ for -Out.'
 }
-if (Test-Path -LiteralPath $outRoot) { throw 'Output directory already exists; use a fresh one.' }
+if (-not $ValidateOnly -and (Test-Path -LiteralPath $outRoot)) { throw 'Output directory already exists; use a fresh one.' }
+if ($ValidateOnly -and $CompileOnly) { throw 'Choose at most one of -ValidateOnly or -CompileOnly.' }
+# ValidateOnly 不调用 runner，但 $launch 仍按真实窗口计算：gate 用 -LaunchGame 验证三旗委派。
 $launch = $LaunchGame -and -not $CompileOnly
 # 这里不能预建 $outRoot：tests/run_real_play_probe.ps1:321-322 要求 OutputDirectory 是不存在的新 build
 # 子目录。目录由 runner 自己建；本 wrapper 只在 finally 里保证它存在后再写结果。
@@ -68,8 +76,10 @@ $result = [ordered]@{
     argv = @('-ProjectileInstance', $instance, '-ProjectileInstanceArena', 'true',
         '-ProjectileSeconds', $Seconds.ToString(), '-BossPresentationCases', $Cases,
         '-BossPresentationRepeats', $Repeats.ToString(), '-CameraView', 'room',
-        '-ProjectileObservation', $Observation)
-    launchRequested = $launch; compileOnly = [bool]$CompileOnly
+        '-ProjectileObservation', $Observation) +
+        $(if ($launch) { @('-LaunchGame', '-UserAuthorizedLive', '-SaveProtectionWaived') } else { @() })
+    launchRequested = $launch; compileOnly = [bool]$CompileOnly; validateOnly = [bool]$ValidateOnly
+    authorizationDelegated = $false
     status = 'INCOMPLETE'; classification = $null; analyzer = $null; receipts = 0
     out = $outRoot
 }
@@ -87,7 +97,32 @@ try {
         ProjectileObservation = $Observation
         TimeoutSeconds = $TimeoutSeconds
     }
-    if ($launch) { $runnerArgs.LaunchGame = $true }
+    # 三旗显式委派：与 argv 里的 -LaunchGame/-UserAuthorizedLive/-SaveProtectionWaived 字面量一一对应。
+    # 缺 UserAuthorizedLive/SaveProtectionWaived 会撞 ProbeRunRules.ps1:5-14 的 NATIVE_STORAGE_ISOLATION_UNVERIFIED。
+    if ($launch) {
+        $runnerArgs.LaunchGame = $true
+        $runnerArgs.UserAuthorizedLive = $true
+        $runnerArgs.SaveProtectionWaived = $true
+    }
+    if ($ValidateOnly) {
+        # 走到这里说明路径解析、实例记录校验、argv 与 runner splat 都已组装完毕；这里才允许离线退出。
+        if ($launch -and -not ($runnerArgs.LaunchGame -eq $true -and $runnerArgs.UserAuthorizedLive -eq $true -and
+                $runnerArgs.SaveProtectionWaived -eq $true)) {
+            throw 'Live window was assembled without the three authorization flags.'
+        }
+        $result.runnerArgKeys = @($runnerArgs.Keys | Sort-Object)
+        $result.authorizationFlags = [ordered]@{
+            LaunchGame = [bool]$runnerArgs.LaunchGame
+            UserAuthorizedLive = [bool]$runnerArgs.UserAuthorizedLive
+            SaveProtectionWaived = [bool]$runnerArgs.SaveProtectionWaived
+        }
+        $result.authorizationDelegated = [bool]($launch -and $runnerArgs.LaunchGame -and
+            $runnerArgs.UserAuthorizedLive -and $runnerArgs.SaveProtectionWaived)
+        $result.status = 'VALIDATION_OK'
+        $result.classification = 'offline-only'
+        return
+    }
+    $result.authorizationDelegated = [bool]$launch
     & (Join-Path $PSScriptRoot 'run_real_play_probe.ps1') @runnerArgs
     $runnerExit = $LASTEXITCODE
     $result.runnerExit = $runnerExit
@@ -145,5 +180,5 @@ finally {
     if (-not (Test-Path -LiteralPath $outRoot)) { New-Item -ItemType Directory -Path $outRoot | Out-Null }
     $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $outRoot 'wrapper-result.json') -Encoding utf8NoBOM
 }
-if ($result.status -eq 'NATIVE_OBSERVED_REVIEW_REQUIRED') { exit 0 }
+if ($result.status -in @('NATIVE_OBSERVED_REVIEW_REQUIRED', 'COMPILE_OK', 'VALIDATION_OK')) { exit 0 }
 exit 1
