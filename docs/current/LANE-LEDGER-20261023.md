@@ -482,6 +482,14 @@
 - **方案锚点（PENDING）**：`PLAN-302-PHASE-TRACE.md` **待 hephaestus-perf-b 交 SHA 后补**（现盘 glob 未找到该文件）。
 - `productAcceptance=false`；未做任何 git 写操作。
 
+### 19.26 atlas-c 回执（wpr 孤儿/不完整 etl / UAC 路线 + §19.25 入库）
+
+- **`deviation(wpr-orphan-cli-no-trace)`**：PID **8032** 为 prometheus 诊断 **pwsh 20344** 的子进程；`wpr -status` = **"WPR is not recording"**（现盘复核一致）；`-cancel` / `-stop` 返回 **0xc5583000**；**无 etl**；最终 **wpr=0**。
+- **`discard(incomplete-wpr-trace)`**：`build/lane-302/elevated-wpr-20261023-133416/wpr.etl` **不完整、弃用不当证据**，将删除并留记录。**实测 909,115,392 B（≈867 MiB / 约 0.9 GB）、SHA256 `1BC53ADB…C56322C955`**；同目录 `RESULT.txt` 记 `etlBytes=909115392; wrapperExit=64; wprStopExit=0`。消息里「约 1 MB」**与现盘不符**，按实测记 → **`CORRECTION(incomplete-etl-size)`**；该文件**目前仍在盘上（未删）**。
+- **UAC 路线**：Lead **批准一次**；prometheus 按四条修正（**引号** / **try-finally `wpr -stop`** / **兜底 `wpr -cancel`** / **`Test-Path` 自检**）后报 SHA，**由 Lead 触发 UAC**。
+- **入库**：`df10691`（台账 §19.25）**已 push**；**`main = origin/main = df10691`**（`git status -sb` = `## main...origin/main`，无领先/落后）。
+- `productAcceptance=false`；未做任何 git 写操作。
+
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
