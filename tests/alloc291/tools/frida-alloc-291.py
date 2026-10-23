@@ -388,6 +388,16 @@ def cmd_selftest(args):
         {"smoke": sm_checks.get("entriesNoProfilerGate"),
          "mock": {k: mock_checks.get(k) for k in ("S16.entries-no-profiler-install", "S16.entries-status-clean",
                                                    "S16.entries-selfproof")}})
+    # 18) driver start payload 接线（G19；传 entries / 漏传默认 profiler）
+    add("G19.start-track-wiring",
+        bool(sm_checks.get("startPayloadTrack")
+             and all(mock_checks.get(k) for k in (
+                 "S17.payload-entries-track", "S17.payload-entries-no-install", "S17.payload-logged",
+                 "S17.default-profiler-track", "S17.default-profiler-install", "S17.default-log-visible"))),
+        {"smoke": sm_checks.get("startPayloadTrack"),
+         "mock": {k: mock_checks.get(k) for k in ("S17.payload-entries-track", "S17.payload-entries-no-install",
+                                                   "S17.payload-logged", "S17.default-profiler-track",
+                                                   "S17.default-profiler-install", "S17.default-log-visible")}})
 
     failed = [c for c in checks if c["ok"] is False]
     blocked = [c for c in checks if c["ok"] is None]
@@ -892,7 +902,8 @@ def cmd_attach(args):
         "externalMonitoringLate": (os.path.abspath(args.external_json_late) if getattr(args, "external_json_late", None) else None),
         "externalMonitoringLateSource": (os.path.abspath(late_src) if late_src else None),
         "window": window_rec, "posctl": posctl_rec, "probeInstall": probe,
-        "track": track, "bucketsPath": buckets_path, "listenerKeepAlive": (track == "entries"),
+        "track": track, "startPayload": {"track": track},
+        "bucketsPath": buckets_path, "listenerKeepAlive": (track == "entries"),
         "selfProof": ((stop or {}).get("selfProof") or probe.get("selfProof") or {}),
         "statusStart": status, "statusStop": stop,
         "drops": define_drops(),
@@ -1276,6 +1287,8 @@ def cmd_attach_smoke(args):
     rec_b = load_receipt(bad_entries_dir)
     checks["entriesNegative"] = bool(rc_b == 4 and rec_b
                                      and rec_b.get("window", {}).get("skipReason") == "P1.entry-selfproof")
+    checks["startPayloadTrack"] = bool((rec_h or {}).get("startPayload", {}).get("track") == "profiler"
+                                        and (rec_e or {}).get("startPayload", {}).get("track") == "entries")
     checks["entriesNoProfilerGate"] = bool(rec_e
                                            and (rec_e.get("statusStart") or {}).get("status") not in
                                                ("BLOCKED(profiler-node-readback-failed)", "BLOCKED(profiler-install-silent)")

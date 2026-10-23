@@ -25,9 +25,9 @@
 ## 离线命令
 
 ```
-node mock-frida.mjs agent/alloc291.js        # 68/68（S13 类型、S14 entries、S15 节点读回、S16 entries 免读回）
+node mock-frida.mjs agent/alloc291.js        # 74/74（S13 类型、S14 entries、S15 读回、S16 免读回、S17 start 接线）
 py -3.13 tools/analyze_alloc_291.py --selftest   # 11/11
-py -3.13 tools/frida-alloc-291.py --selftest     # 19/19（G13 冒烟/G14 late/G15 events/G16 entries/G17 node readback/G18 entries 免读回）
+py -3.13 tools/frida-alloc-291.py --selftest     # 20/20（…/G17 readback/G18 entries 免读回/G19 start track 接线）
 ```
 
 ## 已知未覆盖

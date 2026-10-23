@@ -451,6 +451,22 @@ st = agent.start();
 check('S15.node-callback-negative',
   st.status === 'BLOCKED(profiler-node-readback-failed)' && !agent.probeInstall().nodeCallbackPtr, st.status);
 
+/* ---------- S17 driver payload wiring：传 track=entries / 漏传默认 profiler ---------- */
+host = makeRuntime({});
+agent = loadAgent(host, {});
+st = agent.start({ track: 'entries' });
+check('S17.payload-entries-track', st.track === 'entries', st.track);
+check('S17.payload-entries-no-install', host.__state.profilerInstallCalled !== true, host.__state.profilerInstallCalled);
+check('S17.payload-logged', st.trackSource === 'payload' && st.startPayload && st.startPayload.track === 'entries',
+  { trackSource: st.trackSource, startPayload: st.startPayload });
+host = makeRuntime({});
+agent = loadAgent(host, {});
+st = agent.start();
+check('S17.default-profiler-track', st.track === 'profiler', st.track);
+check('S17.default-profiler-install', host.__state.profilerInstallCalled === true, host.__state.profilerInstallCalled);
+check('S17.default-log-visible', st.trackSource === 'default' && st.startPayload === null,
+  { trackSource: st.trackSource, startPayload: st.startPayload });
+
 /* ---------- S16 entries 轨不依赖 profiler 安装/读回（Bug2） ---------- */
 host = makeRuntime({});
 agent = loadAgent(host, {});

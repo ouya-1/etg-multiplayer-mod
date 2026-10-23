@@ -709,8 +709,8 @@ function createAllocAgent(host, cfgIn) {
       listenerRefs: ST.entryListeners.length, selfProof: ST.selfProof, attachBaseMs: ST.attachBaseMs,
       nodePtr: ST.profilerNodePtr || null, nodeEventsByte: (ST.nodeEventsByte === null ? null : ST.nodeEventsByte),
       nodeCallbackPtr: ST.nodeCallbackPtr || null, callbackRefs: ST.profilerCallbackRefs.length,
-      profilerSkipped: ST.profilerSkipped || null,
-      profilerSkipped: ST.profilerSkipped || null
+      profilerSkipped: ST.profilerSkipped || null, startPayload: ST.startPayload,
+      trackSource: ST.trackSource || null, profilerInstallAttempted: ST.profilerInstallAttempted === true
     };
   }
 
@@ -736,8 +736,11 @@ function createAllocAgent(host, cfgIn) {
   }
 
   function start(opts) {
+    ST.startPayload = opts || null;
+    ST.trackSource = (opts && opts.track) ? 'payload' : 'default';
     if (opts && opts.track) cfg.track = opts.track;
     ST.track = cfg.track;
+    ST.profilerInstallAttempted = false;
     if (!setup()) return status();
     ST.attachBaseMs = nowMs();
     installEntryHooks();
@@ -750,6 +753,7 @@ function createAllocAgent(host, cfgIn) {
       selfProveEntries();
     }
     if (ST.track === 'profiler') {
+      ST.profilerInstallAttempted = true;
       var ok = installProfilerTrack();
       if (!ok && ST.status !== 'BLOCKED(profiler-install-silent)'
           && ST.status !== 'BLOCKED(profiler-node-readback-failed)') {
