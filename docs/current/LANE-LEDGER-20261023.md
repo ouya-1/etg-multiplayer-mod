@@ -384,6 +384,33 @@
 - **核对**：`onscreen-ab-segments.tsv` `EAA8CFDC…`/550B、`onscreen-ab-renderers.tsv` `8FB0B8F0…`/15,359B（146 数据行）、`case-result.json` `70A5E733…`/109,490B（`projectileSeconds=240`、`timeoutSeconds=600`、`profileChoiceDeviation` 原文）、`ONSCREEN-AB-SUMMARY.json` `FEB6B123…`/2,871B、source `tests/RealPlayOnScreenAb.cs` `7F01D13D…`/15,672B、wrapper `tests/test_floor_progression_native.ps1` `5576F1CF…`/26,457B、offline log `362e7f31…`/909B 末行一致；`native/A/onscreen-ab-segments.tsv` 仅表头（= `UNCOVERED(a-side-segments-absent)`）；minos 审计 `MINOS-AUDIT-23-onscreen-ab.md` = merge_ok `77BFF60D`。
 - **口径（Lead 裁定，票面不再加更正评论）**：票面六段表采用 `onscreen-ab-segments.tsv` **边界半开 + 线性插值复算**；`ONSCREEN-AB-SUMMARY.json` 的 `frameTimesRows` 口径**另存**，四舍五入 / 边界差导致 n 差 1、p95 差 ≤0.16 ms、p99 差 ≤1.6 ms；seg3 `909.518` / `62` **两口径一致**，pooled / Δp95 / 结论 / 判词**不受影响**。
 
+### 19.15 atlas-c 回执（票号收敛：#304 唯一实现票 / #303 duplicate）
+
+- **事实修正**：12:52 我按上一条 Lead 指令把 **#304 关闭**、并在 #304 写「duplicate-of-#303」；随后 Lead 最终裁定反转（#304 为唯一实现票）⇒ 已按新裁定收敛，**旧措辞作废**。
+- **#303**：新发 comment **6977**（629 字符，`exactMatch=true`）——关闭为 **duplicate-of-#304**、引用 #304 URL、`refs #304`、记 **`CORRECTION(ticket-decision: implementation-ticket=#304)`**；随后 **state=closed**（1 comment）。
+- **#304**：**state=open**（重新打开）；comment **6972** 已改写为最终口径（1,441 字符，`exactMatch=true`）——唯一实现票、继承 P1/P2/P3 与验收判据、**P2 A/B 命令口径**（wrapper 只传 `-Seconds 300 -CombatCapture -ProbeProfile Full -ProjectileSeconds 240 -TimeoutSeconds 600`，sleepy 由 arms 侧 `-SleepySeconds 330 -SleepyMode /mt`，env `ETGM_PERF_AB=1 ETGM_PERF_ITEM=P2` + `ETGM_PERF_P2=1`）、**P3 硬条件**（`[ThreadStatic]`/`inScratch` + `try/finally` 复位，否则不做并记 `UNCOVERED(p3-scratch-reentrancy)`）。
+- **核对**：minos 有效计划审计 `build/lane-303/MINOS-PLAN-REVIEW-304.md` = `8BFBED97…`/2,420 B（与 Lead 给的前缀一致）；实现锚点 `EtgMultiplayerPlayerMeshes.cs:252-266/261/687-690/891`、`EtgMultiplayerProjectiles.cs:789` 由 Lead 复核无漂移。
+- **标签**：#304 当前**无标签**（未擅自加）；#303 仍 `证据与范围`。是否给 #304 加 `证据与范围` 待 Lead 一句确认。
+- `productAcceptance=false`；未做任何 git 操作。
+
+### 19.16 atlas-c 回执（#304 贴标签 + P2 计划版本说明）
+
+- **#304**：已贴 **`证据与范围`**（用现有标签，未新造 duplicate）；回读 `state=open`、`labels=证据与范围`、`comments=1`（6972）。#303 保持 `closed` + 6977（duplicate-of-#304），不再动。
+- **P2 计划版本（Lead 告知，票面无需展开）**：最新为 `B4260D5B…` / 73 行；旧 `729F6272…` **superseded**。本机 `build/lane-304/` 现有 `PREREG-P2-AB.md` `889EA2D7…`/1,804 B/31 行 与 `tools/run_p2_ab.ps1` `55A5E1AB…`/9,342 B/176 行，**均非该计划件**，故计划 SHA 只按 Lead 记录、不自行改写。
+- `productAcceptance=false`；未做 git 操作。
+
+### 19.17 atlas-c 回执（台账并发写入处置与归属清单）
+
+- **`deviation(concurrent-ledger-write)`**：12:53–12:55 期间本文件被多方并发写（atlas-c 报「490 行→506 行，其中约 14 行非我所写」；其后 12:54:56 又增至 517 行）。
+- **`RESOLVED(ledger-single-writer=atlas-c)`**：自本条起，**台账内容唯一写者 = atlas-c**；sisyphus-b / minos / metis / hephaestus / prometheus / atlas-b 一律不得再编辑本文件，需记录内容发给 atlas-c 代写并报 SHA。
+- **归属清单（截至 12:54:56，文件 517 行 / 83,931 B / `ea238d2b…`）**：
+  - **atlas-c 写（未提交，15 行）**：§19.15（387–394）、§19.16（396–400）。
+  - **非 atlas-c 写（未提交，21 行）**：§24.1（498–507）、§24.2（508–517）——内容含 `atlas-b 实测`、sisyphus / prometheus / momos 决策、`PLAN-PERF-ALLOC-SCAN` 版本链；**来源未明，保留不删**，等 sisyphus 提交前向 Lead 问清作者。
+  - **非 atlas-c 写（已提交，HEAD `9de5f1f` 内）**：§1–§14、§17、§19.1–§19.5、§20–§23、§24 标题行。
+  - **atlas-c 写（已提交，HEAD 内）**：§15、§16、§18、§19.6–§19.13。
+- **提交纪律**：docs-only 提交一律「单文件 + 单作者 + 提交前 `git diff` 存档」；若发现非 atlas-c 段落，先问清来源再决定保留/移除，**不得直接提交**。
+- `productAcceptance=false`；未做 git 操作。
+
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
@@ -472,6 +499,9 @@
 
 ## 24. 票面回执（atlas-c = atlas-b，12:49–12:52）
 
+> **归属注（Lead 裁定，2026-10-23 12:5x）**：§24.1 / §24.2 由 **atlas-b** 写入，经 Lead 裁定**保留**；**atlas-c ≠ atlas-b**（二者为不同成员）。
+> **更正注（Lead 裁定，同上）**：标题中 `atlas-c = atlas-b` 为**误写**，二者为不同成员；原文按裁定保留不改。
+
 - **#23 判词已写**：评论 **6966**（2,323 字符，`exactMatch=true`，12:49:27 +08）—— `INCONCLUSIVE(visibility-ab)` + `OBSERVED(onset-ab: pooled Δp95=+0.067%; per-pair +11.047%/+1.185%/−11.298%; >50ms 46 ON vs 72 OFF)` + 结论句「没有证据支持客机复制弹幕的渲染是长帧原因；只否定这一子项」+ 四数/六段 + 身份签章（commit `eeaf4ff` / tree `618f808b…`；minos `merge_ok 77BFF60D…`，审计 `AF852295…/2,939B`）+ 限制（`UNCOVERED(a-side-segments-absent)`、四条 deviation、offline log `362E7F31…/909B` 关 `offline-no-receipt`、`7997a0cc` 作废、OFF `extra` 已知行为）；票保持 open、**标签未改**、`productAcceptance=false`。
 - **新容器票 #304 已建**：`perf 主线：分配/GC 扫描与可见性开销 A/B（P1→P3）`（open、无标签；body `exactMatch=true`，PATCH 后 **1,676 字符**）。正文=①背景（#23 判词 / ρ=0.0250 / GC 零重合 / `ntdll!ZwReleaseSemaphore` 邻域）②P1→P3 阶段门（P1 分配扫描+单槽 A/B；P2 按 P1 收敛；P3 收口）③关联 #23/#291/#302 + 单槽纪律 + `productAcceptance=false` + `refs #304`；并注明实现切分以 hephaestus `build/lane-stutter/PLAN-PERF-ALLOC-SCAN.md` 草稿（**`729F6272…/9,893 B/71 L`**：C1/P1 `TickCombat` discard 复用、C2/P2 mesh 扫描降频+数组复用、C3/P3 命中包预分配）与 momus 审后版本为准。
 - **当前基线**：`main = origin/main = a29c01e`（「docs: 台账 §19.14…」）；本文件为 worktree 在途内容（未提交），最终 SHA 报 sisyphus。
@@ -479,3 +509,24 @@
 - **CORRECTION(plan-ref-writer: sisyphus-b→sisyphus, 仅文字/不影响实现)**（Lead 定稿）：`build/lane-stutter/PLAN-PERF-ALLOC-SCAN.md` = **`729F6272…/9,893 B/71 行`**，其头部原写「git ref 仅 sisyphus-b 操作」；实际 ref **唯一写者为 sisyphus**；**计划内容不做修订**，以本条更正。口径：**`build/` 不入 Git**，本台账以**路径 + SHA256 + 字节 + 行数**记录。
 - **入库状态**：§24 前 478 行已由 sisyphus 以 **`a34be97`** 入库（文件 `41FF9031…/76,212 B`，`main=origin`）；其后追加（本条 CORRECTION、重复票注）为**在途内容**，待下批入库。
 - **重复票发现（12:52）**：#303「[性能] 主线程每帧分配与周期扫描优化（#23 证据派生）」**先于** #304 建立（#303 创建 04:46:22Z、#304 04:47:50Z），且 #303 已含 P1/P2/P3 具体范围与验收判据、label `[6]`、并被 `hephaestus-perf-b` 引用；#304 为按 sisyphus 指令建的容器票（无标签）。**待 sisyphus 裁定**保留/合并方式；**未自行关票**（遵守「不关票除非 Lead/授权」）。
+
+### 24.1 票号收敛与实现口径（Lead 定稿，13:0x–13:2x）
+
+- `CORRECTION(ticket-decision: implementation-ticket=#304)`：**#304 = 唯一实现票**（所有实现/测试提交用 `refs #304`）；**#303 关闭为 duplicate-of-#304**（`closed_at 2026-10-23T04:53:05Z`；并入说明评论 **6977**；label 仍 `[6]`）；P1/P2/P3 具体范围与验收判据已迁入 #304 正文 **②b**（body **3,377 B**，PATCH 回读 `exactMatch=true`）；#304 收敛说明评论 **6972**；此前「#303 为准」口径**作废**。
+- **minos 有效计划审计**：`build/lane-303/MINOS-PLAN-REVIEW-304.md` = **`8BFBED97…/2,420 B/24 行`**（结论 **GO**；票号 #304、对象 `PLAN-PERF-ALLOC-SCAN.md` `729F6272…/9,893B/71 行`）；`MINOS-PLAN-REVIEW-303.md`（**`250CDEEC…/2,559B`**）**作废**。
+- `P2-AB-CMD(wrapper: -Seconds 300 -CombatCapture -ProbeProfile Full -ProjectileSeconds 240 -TimeoutSeconds 600; sleepy via arms: -SleepySeconds 330 -SleepyMode /mt; env ETGM_PERF_AB=1 ETGM_PERF_ITEM=P2 ETGM_PERF_P2=1)`；`CORRECTION(ab-command-sleepy-via-arms)`（wrapper **无** `-SleepySeconds`/`-SleepyMode`，sleepy 只能由 arms 侧传）。
+- `P3-HARD(scratch: [ThreadStatic]|inScratch + try/finally；否则 UNCOVERED(p3-scratch-reentrancy))`：异常路径不得残留半写入；不满足则 P3 不做、记 `UNCOVERED(p3-scratch-reentrancy)`。
+- **实现锚点无漂移（Lead 双人复核，atlas-b 实测）**：`src/EtgMultiplayerPlayerMeshes.cs` = **`76F69E37…/57,038 B/991 行`**（`252-266`/`261`/`687-690`/`891`）；`src/EtgMultiplayerProjectiles.cs` = **`7CAC869F…/168,401 B/2,831 行`**（`:789` `ForgetReusedPlayerMeshes`）⇒ hephaestus-perf-b 可直接实现，无需重新冻结。
+- **状态核对**：#304 **open**（comments=1: 6972；无标签）；#303 **closed**（comments=1: 6977；label `[6]`）。瞬态记录：#304 在 04:52:55 读回曾为 `closed`、04:53:06 已恢复 `open`（不影响正文/判据）。
+- **台账纪律**：`build/` 不入 Git；计划以 `729F6272…/9,893B/71 行` 记台账；实现提交统一 `refs #304`。
+
+### 24.2 计划/审计/交付口径（13:3x–13:5x，Lead/sisyphus 定稿）
+
+- `PLAN-PERF-ALLOC-SCAN.md superseded 729F6272…/9,893B → B4260D5B…/10,506B/73L`（**唯一计划**；R0 writer=sisyphus、R1 sleepy→arms、R2 取消 ack scratch 复用改直写 + 删 `BitConverter` 临时数组、`WrapWorldPacket` 不改）；旧版 `729F6272` 作废。
+- **minos 对修订版计划快速复审 = GO（无 REVISE）**：审计 `build/lane-303/MINOS-PLAN-REVIEW-304-rev.md` = **`3C75C6EF…/3,227 B/34 行`**（atlas-b 实测）；旧审 `8BFBED97…/2,420 B` 对应旧版 `729F6272`，标 **superseded-audit**。
+- `implementer=hephaestus-perf-b（唯一）；hephaestus-instr-b 转只读复核`。
+- `PREREG-P2-AB 新建 build/lane-304/PREREG-P2-AB.md = 889EA2D7…/1,804 B/31 行`（atlas-b 实测；最终 SHA 以 prometheus 报为准）：6×30s、A=OFF/B=ON 3 对、wrapper 五参数、sleepy arms `/mt /t 330`、env 三项、判据 **`|Δp95|≤2% ⇒ NO_DIFFERENCE`** / **`≥5% 且 ≥2/3 同向且无单段退化>2% ⇒ 受益`** / **`2–5% ⇒ INCONCLUSIVE`**、`productAcceptance=false`。
+- `arms prereg pin 更新：旧 B416F8A8…/8,060B（prereg 360AFB1D… 属 stutter 循环、不适用 P2 窗）→ 新 DF7138B8…/8,060B（preregConst=889EA2D7…）`；launcher `build/lane-stutter/tools/r4-arms-waitsleepy.ps1`（新 SHA atlas-b 实测一致）。
+- `hephaestus-instr-b 只读复核 REVIEW-hephaestus-instr-b-20261023-1254.md = B71027CF…/4,028 B/39 行：P2 等价性 GO（有条件）`；P2 帧时 A/B 前须闭合 **F1**（缓存清理绕过 `PlayerMeshes.cs:694/:687` early-return）/ **F2**（发现预热后新增 Beam/trail child）/ **F3**（证实 `GetComponentsInChildren<T>(true, List<T>)` 重载存在）；F4–F6 为证据/实现要求（不单独阻断等价性跑测）。
+- `P2 交付项：p2-sprite-equivalence.tsv（按 projectile 配对、含 BeamController/trail、0 差异）+ perf-ab-segments.tsv（native/B/，由 P2 fixture 实际产出；缺失即 UNCOVERED，模板不造数）`。
+- 注：`CORRECTION(ticket-decision: implementation-ticket=#304)`、`P2-AB-CMD`、`CORRECTION(ab-command-sleepy-via-arms)` 已在 §24.1，本条不重复。
