@@ -522,6 +522,20 @@
 - **待补（PENDING）**：prometheus 的 **`WPR-CPU-LONGFRAME-SUMMARY`**（7.5 GB ETL 的**长帧 vs 普通帧 CPU 采样对比**）出来后由 sisyphus 报 atlas-c 补记；**#302 phase-trace 按 RULING-2 继续**（`tests/RealPlayFramePhase.cs` 已 **652 行**）。
 - `productAcceptance=false`；未做任何 git 写操作。
 
+### 19.30 atlas-c 回执（P2 A/B 首窗 BLOCKED + 模板偏差 + 修复排期）
+
+- **P2 A/B 首窗**：`build/lane-304/native-20261023-1406-p2-ab`（argv 六参数含 `-Floors 3`、arms `/t330 /mt`、env 六项、单槽、0.5 s 截图）——
+  - **B 端 = `BLOCKED(p2-unpatch-failed)`**（`native/B/perf-ab-receipt.json` 的 `state` 实读；`perf-ab-status.json`：**`patchFailures=1`、`segmentsWritten=0`、`equivPairs=0`**）⇒ **`UNCOVERED(perf-ab-segments-missing)`**：`native/B/perf-ab-segments.tsv` **仅表头（104 B / 0 数据行）**（现盘核）。
+  - A 端 `installed`、**0 段**。
+  - ⇒ **判 `BLOCKED(p2-unpatch-failed)`，不得写 `NO_DIFFERENCE` / 受益**（无 Δp95 / alloc / GC / scan 数据，**不伪造**）。
+- **`deviation(template-run_p2_ab-bug:manual-argv)`**：`run_p2_ab.ps1 -Execute` 先把 `P2-AB-ENV.json` 写到**未创建**的 Out 目录（path not found），且 `Start-Process` argv **未给含空格路径加引号** ⇒ prometheus 改用**手工等价六参数 + 六 env** 起窗（argv/env 与 PREREG 一致、**不影响判据**）；模板修复列为后续小任务。
+- **`native/result.json` = FAIL / `EXIT_CODE A: -1`**：**提前停窗所致，不作产品失败**（现盘实读一致；`installedHash=54EB31AA…` 即当前部署身份）。
+- **修复中**：hephaestus-perf-b 修 unpatch 缺陷（含 `productReceipt` / `blockedReason` 填充、**可重复 cycle 离线夹具正负控**）；修后 **instr-b 复审（只核修复点）** → **minos 出 P2 修复审计** → **重跑**。
+- **#304 票面口径**：「**实现阻塞待复跑**」，**不写产品结论**；`productAcceptance=false`。
+- **WPR CPU 长帧解析（PENDING 已交付）**：`build/lane-302/wprctl/WPR-CPU-LONGFRAME-SUMMARY.md` = **`6F3BBC29…/1,584 B`**、`.json` = `4057F3FD…/3,879 B`、`cpu-longframe-aggregate.tsv` = `0E2C5393…/207 B`、`cpu-samples-b-head.tsv` = `8A27E587…/5,039 B`（四项现盘核）。状态 **`UNCOVERED(no-long-frame-in-window)`**：B **2,252 帧**中 >100 ms **11 帧 = 6 帧 loading（26.37–28.95 s）+ 5 帧启动期（<10 s）**，**`loading=False 且 ≥10 s` = 0**；A 同。**描述性（不作因果）**：B 主线程 **20,960**、loading-long **1,009 samples**、`waitProxy` **57.0% vs 62.3%（0.91×，无等待升高）**、**leaf 无符号**。
+- **清理回执**：`build/lane-302/CLEANUP-elevated-wpr-134520.md` = **`AAC5516F…/1,198 B`**（释放 **12,134,937,417 B**；保留 summary / 回执 / `native/` / `wprctl`）。
+- 未做任何 git 写操作。
+
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
