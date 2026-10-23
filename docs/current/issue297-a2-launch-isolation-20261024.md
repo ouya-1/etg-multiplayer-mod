@@ -2,7 +2,7 @@
 
 - 日期：2026-10-24 (+08) | owner：hephaestus-297-a2 | 票：#297 | 任务板：task-21
 - worktree：`G:/SteamLibrary/steamapps/common/Enter the Gungeon/etgm-297-a2`（分支 `wt/297-a2`）
-- **交付 base = 9074ce2（当时 main）**；建 lane 时 main=da2ed44。`tests/run_room_snapshot_fixture.ps1`、`tests/RealPlayRoomSnapshotFixture.cs` 在 da2ed44..9074ce2 间未被改动，checkout -B 无冲突。
+- **attempt-1 交付 base = 9074ce2（当时 main，已合入 main，HEAD 507959b）**；**attempt-2 交付 base = 329ac58（当时 main）**。建 lane 时 main=da2ed44。`tests/run_room_snapshot_fixture.ps1`、`tests/RealPlayRoomSnapshotFixture.cs` 在 da2ed44..9074ce2、507959b..329ac58 两段间均未被 main 改动，rebase 零冲突。
 - 范围：只修「启动隔离」+ 新增 `-SanityLaunch`；不跑原生、不做产品窗、不改 src、不碰共享四文件。
 - 性质：tests-only 启动修复。`productAcceptance` 恒 `false`；sanity 通过 ≠ 产品通过。
 
@@ -110,6 +110,7 @@ C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\p
 2. **#298 缺的是同款早期门与 sanity**：`run_boss_restore_fixture.ps1:287-293` 只在 `fixture-error.txt`/`HasExited` 上等，启动后若 BepInEx 链断（同 w2）会一直空等到超时；建议照搬本 lane 的 `Wait-LaunchChain`（≤30s，缺 `Chainloader started`/`Loading [<298 夹具插件名>]` ⇒ `INVALID(launch-chain)` + 日志路径 + 末 20 行）与 `-SanityLaunch` 四判据形态。
 3. 树形状照旧（只 `BepInEx/`），`-WorkingDirectory <tree>`，`-FilePath <game>/EtG.exe`；不要往树里放 `winhttp.dll`/`EtG_Data`（惰性）。
 4. 把 `lane`/`sanityRunId` 换成 298 的值；`productAcceptance=false`、`uncovered[]` 必填不变。
+5. **握手死锁自查（两查，产品窗前必做）**：(i) ready 是否依赖「已进局/已在战斗房」——若依赖，B 永远起不来，A 就永远等不到满员（本例 297 attempt-1 就是这三方互锁）；(ii) runner 是否给 A 传 `-etgm-autohost -etgm-listen <port>`、给 B 传 `-etgm-connect 127.0.0.1:<port>`（本地 UDP）——不传则 lobby roster 永远不满，mod 门禁（`src/EtgMultiplayerFoyerGate.cs:87-111` + `:34-44`）不会开跑。两条任一不成立，产品窗必然 0 数据。
 
 ## 8. 边界 / UNCOVERED
 
@@ -119,8 +120,55 @@ C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\p
 - 若 sanity 中进程未自行退出：结果为 `SANITY_FAIL(missing:graceful-exit)`，只记录 `closeMainWindowRequested` 与 `aliveAfterWindow`，**不 Kill**，由 prometheus 按窗口规则处理残留进程。
 - 游戏目录部署件、存档、配置一律不改；`build/lane-297-a1/` 只读；本 lane 证据只写 `build/lane-297-a2/`。
 
-## 9. 提交
+## 9. 产品窗 attempt-1 死锁与 a2-2 修复（2026-10-24）
+
+- attempt-1 结果（prometheus，非产品失败）：`multiplayer_mod/build/lane-297-a2/receipt-product-native-20261024-297-a2-p1.json` = `INVALID(fixture-ready)`；`launch-chain-A.json` = `LAUNCH_CHAIN_OK`（chainloaderStarted/fixtureLoadingSeen @3.08s，候选 4B41B945… 与夹具都真加载）⇒ **隔离修复有效**，失败在握手/入场编排。
+- 事实链（file:line）：
+  - `player.log:353/357` `Doing startup foyer checks!` / `Attempting to generate flow: Foyer Flow`；`:82` mod 规则「Foyer front door waits for the full online party…」。
+  - `src/EtgMultiplayerFoyerGate.cs:34-44` prefix 拦原生 `FoyerGungeonDoor.OnTriggered`；`:87-111` `TickFoyerGate/EvaluateFoyerGate` 要求 lobby 成员全部在 party door `ExitGateRadius` 内（present/required，required>=2）才 `RequestLobbyStart()`。
+  - 旧夹具只在 `GameManager+PrimaryPlayer+room` 后写 ready（旧 `RealPlayRoomSnapshotFixture.cs:240-282`），旧 runner 只在 A ready 后起 B（旧 `run_room_snapshot_fixture.ps1:562-566`）⇒ 三方互锁：A 等 B 才离大厅 / B 等 A ready / ready 要求已在战斗房。
+  - 另：a1 runner 从未传 `-etgm-autohost`/`-etgm-listen`/`-etgm-connect`，即使 B 起了也不会入会话；主线 probe 的成熟写法见 `tests/run_real_play_probe.ps1:1006-1009`。
+- a2-2 修复（只动本 lane 的 runner+fixture；共享文件只读、未改）：
+  1. **会话参数**（runner `New-LaunchArguments -WithSession`，复刻 `tests/run_real_play_probe.ps1:1006-1009`）：A = `-etgm-autohost -etgm-listen <BasePort>`，B = `-etgm-listen <BasePort+1> -etgm-connect 127.0.0.1:<BasePort>`（BasePort 默认 19441；admission 先试绑 19441/19442）；`-SanityLaunch` 不传这些，隔离/启动形状不变。
+  2. **握手解耦**：A 在 `PrimaryPlayer` 就绪（大厅）即写 `fixture-ready-A.txt`（内容 `suiteRunId|pid|role|stage|lobby|frame`，日志 `room-snapshot ready written at lobby…`），runner 据此起 B；**case 仍在 `!IsFoyer` 且真进战斗房后才开始**。
+  3. **foyer 入场编排**（复刻 `tests/FourPlayerFoyerScenario.cs:119-136` 与 `tests/RealPlayProbe.cs:1566-1607` 的既有模式，不新造产品通道）：`EnterSharedRun()` = 等主菜单（`MainMenuFoyerController.Initialized` 反射）→ `NewGameInternal` → 选角（`FoyerCharacterSelectFlag.CanBeSelected` + `Foyer.Instance.OnSelectedCharacter`）→ 等 `PrimaryPlayer` → 等 mod 反射字段 `lobbyFoyerMask/lobbyMembers == (1<<roles)-1` → host `InitializeForRunWithSeed(seed)` → 双方 `WarpToPoint` 到 `foyerPartyDoor.specRigidbody.UnitCenter + down*1.5`（每 2s 重试）→ 等 `!IsFoyer`。mod 实例经 `Chainloader.PluginInfos["com.local.etg.multiplayer"].Instance` 反射取得（不引用产品 dll、不改 src）。
+  4. **新顺序**：A 起（autohost/listen）→ 主菜单/选角 → 大厅写 ready → runner 起 B（connect）→ B 同样入场 → roster 满 → host 播 seed → 双方 warp 到 party door → mod 门禁开跑 → `!IsFoyer` → 各自 `SeekCombatRoom` → 9 case/role → suite。**为什么不再死锁**：ready 只依赖大厅 player（不再依赖战斗房），B 在 A 等 roster 前就被拉起；会话走本地 UDP；门禁 assembly 由夹具主动 warp 满足；case 判据/收据形状/阈值全部未动。
+  5. **失败分类**：入场编排失败写 `INVALID(foyer:main-menu|new-game-hook|character-select|no-player|roster|departure-timeout)`（suite 收据照常写，非 `SNAPSHOT_OBSERVED`），**不算产品失败**；runner 侧原有 `INVALID(launch-chain)` 保留。
+
+## 10. attempt-2 交门前离线门与启动守卫（2026-10-24 05:41 +08，全部离线，未跑游戏）
+
+| 门 | 命令 / 产物 | 结果 |
+|---|---|---|
+| compile-only | `-CompileOnly -OutputDirectory build/lane-297-a2/compile2-20261023214149` | `COMPILE_ONLY_PASS exit=0 psParseErrors=0`；DLL sha256 `0490C57F07E2F94729ED6C01B5696422762738B6267AAAF142841BF5ED0E380E`、52,736 B；`compile-result.json` |
+| PS7 AST | `build/lane-297-a2/offline/ast-check.ps1` | `PS_AST_ERRORS=0` |
+| analyzer selftest | `python tests/analyze_room_snapshot.py --selftest` | `SELFTEST_PASS 8/8`，exit 0 |
+| PlanOnly | `-PlanOnly -Actions snapshot,rewind,respawn -Repeat 3 -Roles A,B` | `PLAN_ONLY cases=9 roles=A,B estimatedWindowSeconds=165`（9 case/role、18 total 不变） |
+| List | `-List` | exit 0，字段不变 |
+| ValidateOnly | `-ValidateOnly -Actions snapshot,rewind,respawn -Repeat 3 -Roles A,B` | `INPUT_VALIDATED_NOT_RUN`、`caseCountPerRole=9`、`nativeUnityExecution=false`、`productAcceptance=false` |
+| SanityLaunch DryRun | `-SanityLaunch -SanityRunId sanity-gate2-<ts> -SanityTimeoutSeconds 90 -FixtureDll <compile2 DLL> -DryRun` | `SANITY_DRY_RUN_NOT_LAUNCHED`、`timeoutSeconds=90`、`outputDirectoryExists=false`；四路径值仍带引号且含完整母串 |
+| LaunchGame DryRun | `-LaunchGame -DryRun -UserAuthorizedLive -SaveProtectionWaived ...`（完整 argv 见 §10.1） | `DRY_RUN_NOT_LAUNCHED`、`outputDirectoryExists=false`、`launchGuards` 见下表 |
+
+- 证据目录：`build/lane-297-a2/offline/{launchgame-dryrun.json, sanity-dry-run-a2-2.json, validate-only.json, planonly.json, list.json, analyzer-selftest.log, ast-check.ps1}`、`build/lane-297-a2/compile2-20261023214149/compile-result.json`。
+
+### 10.1 启动守卫表（Lead 硬门；取自 `launchgame-dryrun.json` 原文）
+
+| 键 | 值 |
+|---|---|
+| `launchGame` | `true` |
+| `dryRun` | `true` |
+| `userAuthorizedLive` | `true`（真实 LaunchGame 无此旗拒绝启动） |
+| `saveProtectionWaived` | `true`（真实 LaunchGame 无此旗拒绝启动；本 runner **不实现**存档备份/还原，waiver 即明示：产品窗会 `NewGameInternal` 起新 run，可能写 `%USERPROFILE%\AppData\LocalLow\Dodge Roll\Enter the Gungeon`；仓库根 `save_backup` 已有用户备份。若 Lead 要求备份模式，请在 GO 前说明） |
+| `saveBackup` | `none: this runner implements no save backup/restore; -SaveProtectionWaived records the waiver` |
+| `outputDirectory` | `G:\...\etgm-297-a2\build\lane-297-a2\dryrun-final-20261023214149`（显式绝对路径） |
+| `outputDirectoryExists` | `false`（fresh 检查通过） |
+| 候选/夹具 | `candidateSha256=0FB286FF…`（dry-run 用 a1 保留候选示例；attempt-2 GO 必须换成本轮保留候选）、`fixtureSha256=0490C57F…` |
+| A 末段 argv | `… -logFile "<abs>\root\A\player.log" -etgm-autohost -etgm-listen 19441` |
+| B 末段 argv | `… -logFile "<abs>\root\B\player.log" -etgm-listen 19442 -etgm-connect 127.0.0.1:19441` |
+
+## 11. 提交
 
 - 同批提交：`tests/run_room_snapshot_fixture.ps1`、`tests/RealPlayRoomSnapshotFixture.cs`、`docs/current/issue297-a2-launch-isolation-20261024.md`（docs 与实现同批，按 sisyphus 要求）。
-- 提交前 diff stat：2 个实现文件 +506/−28（runner +417/−26、fixture +89/−2）；本文档新增 126 行。
-- `patchHash` = `git diff --binary 9074ce2..HEAD -- src tests` 直写文件后的 sha256（byte-exact，不经 PowerShell 管道）。
+- attempt-1 提交：`507959b`（base 9074ce2，已合入 main）。
+- attempt-2 提交：rebase 后 base=当时 main（`329ac58` → `c783b0e` → `9cd7d1a`，每次 rebase 后重算）— `tests/run_room_snapshot_fixture.ps1`（引号化/会话参数/加载链早期门/`-SanityLaunch`/launchGuards）、`tests/RealPlayRoomSnapshotFixture.cs`（sanity 分支/foyer 入场/握手解耦/peer 屏障）、本文档。
+- 三个 base 下本 lane 的 2 个实现文件逐字节相同（#86/#90/#85 的 shared registration 未碰它们）⇒ `patchHash` 稳定：`63D2FB38D8C66B9E121E59DB698C537DEB541457EC8B216AC56A20CC00D7F896`、21,618 B。
+- `patchHash` = `git diff --binary <当时 main>..HEAD -- src tests` 直写文件后的 sha256（byte-exact，不经 PowerShell 管道）。

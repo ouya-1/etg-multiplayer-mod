@@ -17,6 +17,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using BepInEx;
+using BepInEx.Bootstrap;
 using Dungeonator;
 using EtgMultiplayer.Tests;
 using UnityEngine;
@@ -67,6 +68,11 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
     private float seconds = 8f;
     private bool active, finished, nativeUnityExecution, identityInvalid, sanityMode, sanityQuit;
     private int sanityFrames;
+    private readonly List<string> snapshotRoles = new List<string>();
+    private int snapshotSeed = 297297;
+    private object modInstance;
+    private bool lobbyReadyWritten;
+    private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
     private int stage;
     private string status = "STARTING", suiteStatus = "STARTING";
     private string suiteRunId, currentCaseId = "none", currentAction = "none";
@@ -102,6 +108,14 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         skipPath = Arg("-etgm-snapshot-skip");
         identityPath = Arg("-etgm-snapshot-identity");
         sanityRunId = Arg("-etgm-snapshot-sanity");
+        string rolesCsv = Arg("-etgm-snapshot-roles");
+        if (String.IsNullOrEmpty(rolesCsv)) rolesCsv = "A,B";
+        foreach (string item in rolesCsv.Split(new char[] { ',' }))
+        {
+            string value = item.Trim();
+            if (value.Length > 0 && !snapshotRoles.Contains(value)) snapshotRoles.Add(value);
+        }
+        snapshotSeed = ArgInt("-etgm-snapshot-seed", 297297);
         repeat = Math.Max(1, ArgInt("-etgm-snapshot-repeat", 3));
         midPhase = Math.Max(0, ArgInt("-etgm-snapshot-mid-phase", 2));
         seconds = Math.Max(1f, ArgFloat("-etgm-snapshot-seconds", 8f));
@@ -238,10 +252,11 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
             return;
         }
         if (!active || finished) return;
-        if (GameManager.Instance == null || GameManager.Instance.PrimaryPlayer == null) return;
-        if (GameManager.Instance.IsLoadingLevel) return;
         if (stage == 0)
         {
+            // #297-a2: the suite coroutine starts at boot and waits for the native main menu itself
+            // (EnterSharedRun). The old gate (GameManager+PrimaryPlayer) never held out of the
+            // lobby and, worse, would have begun the case pipeline inside the foyer.
             stage = 1;
             StartCoroutine(Run());
         }
@@ -255,6 +270,11 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
             FinishSuite("INVALID(identity)", "candidate sha256 missing or unreadable");
             yield break;
         }
+        // Ready handshake and case execution are decoupled (#297-a2): EnterSharedRun writes the
+        // lobby ready marker (so the runner launches B) and only returns after the shared run has
+        // actually started; the case pipeline below still waits for a real combat room.
+        yield return StartCoroutine(EnterSharedRun());
+        if (finished) yield break;
         trackedRoom = GameManager.Instance.PrimaryPlayer.CurrentRoom;
         if (trackedRoom == null)
         {
@@ -279,7 +299,7 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
             uncovered.Add("ROOM_SEEK_TELEPORT:" + trackedRoom.GetRoomName());
         }
         windowStartFrame = Time.frameCount;
-        WriteReadyMarker();
+        WriteReadyMarker("combat");
         if (actionList.Count == 1 && actionList[0] == "intro")
         {
             currentAction = "intro";
@@ -311,8 +331,31 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
                 }
             }
         }
+        // #297-a2: do not quit before the peer has finished its own cases. A is the host; if it
+        // quit first, the session would tear down under B's remaining cases (the probe runners
+        // use the same per-role barriers for this reason). The barrier only waits for a peer
+        // marker file inside the shared -etgm-snapshot-root; it changes no case criterion.
         windowEndFrame = Time.frameCount;
+        if (snapshotRoles.Count > 1)
+        {
+            string peerRole = role == "A" ? "B" : "A";
+            string peerMarker = Path.Combine(Path.Combine(root, peerRole), "fixture-cases-done-" + peerRole + ".txt");
+            WriteCasesDoneMarker();
+            float barrierDeadline = Time.realtimeSinceStartup + 120f;
+            while (!File.Exists(peerMarker) && Time.realtimeSinceStartup < barrierDeadline) yield return null;
+            if (!File.Exists(peerMarker)) suiteUncovered.Add("UNCOVERED(peer-barrier-timeout)");
+        }
         FinishSuite(StatusObserved, null);
+    }
+
+    private void WriteCasesDoneMarker()
+    {
+        try
+        {
+            File.WriteAllText(Path.Combine(output, "fixture-cases-done-" + role + ".txt"), suiteRunId,
+                new UTF8Encoding(false));
+        }
+        catch (Exception) { }
     }
 
     private IEnumerator RunOneCase(string actionName)
@@ -406,18 +449,196 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         currentCaseError = reason;
     }
 
-    private void WriteReadyMarker()
+    private void WriteReadyMarker(string stageTag)
     {
         try
         {
             Directory.CreateDirectory(output);
+            int processId = 0;
+            try { processId = Process.GetCurrentProcess().Id; }
+            catch (Exception) { }
             File.WriteAllText(Path.Combine(output, "fixture-ready-" + role + ".txt"),
-                suiteRunId + "|" + Time.frameCount.ToString(CultureInfo.InvariantCulture), new UTF8Encoding(false));
+                suiteRunId + "|" + processId.ToString(CultureInfo.InvariantCulture) + "|" + role + "|"
+                + stageTag + "|" + Time.frameCount.ToString(CultureInfo.InvariantCulture),
+                new UTF8Encoding(false));
         }
         catch (Exception readyError)
         {
             Logger.LogWarning("room-snapshot ready marker failed: " + readyError.Message);
         }
+    }
+
+    // #297-a2 product-path fix. The mod's own foyer gate intercepts the native party door
+    // (src/EtgMultiplayerFoyerGate.cs:34-44) and only starts the shared run once every lobby
+    // member has assembled at it (:87-111 EvaluateFoyerGate/ExitGateSatisfied; player.log:82
+    // logs the same rule). A single process therefore parks in the foyer forever, and a fixture
+    // that only waited for GameManager+PrimaryPlayer would either never write ready (runner
+    // never launches B) or start its case pipeline inside the foyer. This coroutine drives the
+    // same native menu/character-select/door sequence the other real-play fixtures use
+    // (tests/FourPlayerFoyerScenario.cs:119-136, tests/RealPlayProbe.cs:1566-1607). Ready is
+    // written as soon as the foyer player exists ("lobby"), which is what lets the runner launch
+    // B; the case pipeline still only starts after !IsFoyer and still requires a real combat
+    // room. Nothing here fabricates a receipt or relaxes a case criterion.
+    private IEnumerator EnterSharedRun()
+    {
+        float deadline = Time.realtimeSinceStartup + 90f;
+        MainMenuFoyerController menu = null;
+        while (Time.realtimeSinceStartup < deadline)
+        {
+            menu = UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>();
+            if (menu != null && GameManager.HasInstance && !GameManager.Instance.IsLoadingLevel
+                && MainMenuInitialized(menu)) break;
+            menu = null;
+            yield return null;
+        }
+        if (menu == null)
+        {
+            FinishSuite("INVALID(foyer:main-menu)", "native main menu did not initialize");
+            yield break;
+        }
+        MethodInfo newGame = typeof(MainMenuFoyerController).GetMethod("NewGameInternal", Hidden);
+        if (newGame == null)
+        {
+            FinishSuite("INVALID(foyer:new-game-hook)", "MainMenuFoyerController.NewGameInternal not found");
+            yield break;
+        }
+        newGame.Invoke(menu, null);
+        deadline = Time.realtimeSinceStartup + 30f;
+        while (Time.realtimeSinceStartup < deadline
+            && (Foyer.Instance == null || Foyer.Instance.CurrentSelectedCharacterFlag == null)) yield return null;
+        if (Foyer.Instance == null || Foyer.Instance.CurrentSelectedCharacterFlag == null)
+        {
+            FinishSuite("INVALID(foyer:character-select)", "native character selector did not open");
+            yield break;
+        }
+        FoyerCharacterSelectFlag chosen = FindSelectableCharacter();
+        if (chosen == null)
+        {
+            FinishSuite("INVALID(foyer:character-select)", "no selectable native character for role " + role);
+            yield break;
+        }
+        Foyer.Instance.StartCoroutine(Foyer.Instance.OnSelectedCharacter(0f, chosen));
+        deadline = Time.realtimeSinceStartup + 30f;
+        while (Time.realtimeSinceStartup < deadline
+            && (GameManager.Instance == null || GameManager.Instance.PrimaryPlayer == null
+                || GameManager.Instance.PrimaryPlayer.IsInputOverridden)) yield return null;
+        if (GameManager.Instance == null || GameManager.Instance.PrimaryPlayer == null)
+        {
+            FinishSuite("INVALID(foyer:no-player)", "native player did not spawn in the foyer");
+            yield break;
+        }
+        if (!lobbyReadyWritten)
+        {
+            lobbyReadyWritten = true;
+            WriteReadyMarker("lobby");
+            Logger.LogInfo("room-snapshot ready written at lobby (role=" + role
+                + "); the case pipeline waits for the shared run and a combat room");
+        }
+        int memberMask = (1 << snapshotRoles.Count) - 1;
+        deadline = Time.realtimeSinceStartup + 90f;
+        while (Time.realtimeSinceStartup < deadline && !RosterReady(memberMask)) yield return null;
+        if (!RosterReady(memberMask))
+        {
+            FinishSuite("INVALID(foyer:roster)", "shared lobby roster never reached mask "
+                + memberMask.ToString(CultureInfo.InvariantCulture));
+            yield break;
+        }
+        if (role == "A") GameManager.Instance.InitializeForRunWithSeed(snapshotSeed);
+        deadline = Time.realtimeSinceStartup + 90f;
+        while (GameManager.Instance.IsFoyer)
+        {
+            if (Time.realtimeSinceStartup > deadline)
+            {
+                FinishSuite("INVALID(foyer:departure-timeout)", "the party door never started the shared run");
+                yield break;
+            }
+            WarpToPartyDoor();
+            float slice = Time.realtimeSinceStartup + 2f;
+            while (GameManager.Instance.IsFoyer && Time.realtimeSinceStartup < slice) yield return null;
+        }
+        Logger.LogInfo("room-snapshot entered the shared run; the case pipeline waits for a combat room");
+    }
+
+    private static bool MainMenuInitialized(MainMenuFoyerController menu)
+    {
+        try
+        {
+            FieldInfo field = typeof(MainMenuFoyerController).GetField("Initialized", Hidden);
+            return field != null && Convert.ToBoolean(field.GetValue(menu), CultureInfo.InvariantCulture);
+        }
+        catch (Exception) { return false; }
+    }
+
+    private FoyerCharacterSelectFlag FindSelectableCharacter()
+    {
+        string[] preferred = new string[] { "PlayerRogue", "PlayerMarine", "PlayerConvict", "PlayerGuide" };
+        int index = snapshotRoles.IndexOf(role);
+        string wanted = preferred[Mathf.Clamp(index, 0, preferred.Length - 1)];
+        FoyerCharacterSelectFlag fallback = null;
+        foreach (FoyerCharacterSelectFlag flag in UnityEngine.Object.FindObjectsOfType<FoyerCharacterSelectFlag>())
+        {
+            if (flag == null || flag.IsAlternateCostume || !flag.CanBeSelected()) continue;
+            if (flag.CharacterPrefabPath == wanted) return flag;
+            if (fallback == null) fallback = flag;
+        }
+        return fallback;
+    }
+
+    private static object FindModPluginInstance()
+    {
+        try
+        {
+            foreach (KeyValuePair<string, PluginInfo> pair in Chainloader.PluginInfos)
+            {
+                if (pair.Value == null || pair.Value.Metadata == null) continue;
+                if (pair.Value.Metadata.GUID == "com.local.etg.multiplayer") return pair.Value.Instance;
+            }
+        }
+        catch (Exception) { }
+        return null;
+    }
+
+    private object ModField(string name)
+    {
+        if (modInstance == null) modInstance = FindModPluginInstance();
+        if (modInstance == null) return null;
+        try
+        {
+            FieldInfo field = modInstance.GetType().GetField(name, Hidden);
+            return field == null ? null : field.GetValue(modInstance);
+        }
+        catch (Exception) { return null; }
+    }
+
+    private bool RosterReady(int memberMask)
+    {
+        object foyerMask = ModField("lobbyFoyerMask");
+        object members = ModField("lobbyMembers");
+        if (foyerMask == null || members == null) return false;
+        try
+        {
+            return Convert.ToInt32(foyerMask, CultureInfo.InvariantCulture) == memberMask
+                && Convert.ToInt32(members, CultureInfo.InvariantCulture) == memberMask;
+        }
+        catch (Exception) { return false; }
+    }
+
+    private void WarpToPartyDoor()
+    {
+        FoyerGungeonDoor door = ModField("foyerPartyDoor") as FoyerGungeonDoor;
+        PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (door == null || door.specRigidbody == null || player == null) return;
+        int slot = 0;
+        object slotValue = ModField("mySlot");
+        if (slotValue != null)
+        {
+            try { slot = Convert.ToInt32(slotValue, CultureInfo.InvariantCulture); }
+            catch (Exception) { slot = 0; }
+        }
+        Vector2 point = door.specRigidbody.UnitCenter + Vector2.down * 1.5f
+            + new Vector2((slot % 2) - 0.5f, -(slot / 2));
+        try { player.WarpToPoint(point, false, true); }
+        catch (Exception) { }
     }
 
     private void WriteSanityMarker(string markerStatus)

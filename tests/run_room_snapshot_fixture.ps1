@@ -27,6 +27,7 @@ param(
     [ValidateRange(1,240)][int]$ObserveFrames = 30,
     [ValidateRange(1025,65533)][int]$BasePort = 19441,
     [ValidateRange(60,900)][int]$TimeoutSeconds = 300,
+    [int]$Seed = 297297,
     [string]$OutputDirectory,
     [string]$CandidateManifest,
     [string]$FixtureDll,
@@ -41,6 +42,8 @@ param(
     [switch]$CompileOnly,
     [switch]$PlanOnly,
     [switch]$LaunchGame,
+    [switch]$UserAuthorizedLive,
+    [switch]$SaveProtectionWaived,
     [switch]$SanityLaunch,
     [string]$SanityRunId,
     [ValidateRange(30,120)][int]$SanityTimeoutSeconds = 90,
@@ -135,7 +138,8 @@ function Read-SharedText([string]$Path) {
 }
 
 function New-LaunchArguments {
-    param([string]$Role, [string]$Tree, [string]$Root, [string]$IdentityPath, [string]$LogPath, [string[]]$Extra)
+    param([string]$Role, [string]$Tree, [string]$Root, [string]$IdentityPath, [string]$LogPath, [string[]]$Extra,
+        [switch]$WithSession)
     $bep = Join-Path $Tree 'BepInEx'
     $arguments = @('--doorstop-enable', 'true',
         '--doorstop-target', (Quote-Arg (Join-Path $bep 'core/BepInEx.Preloader.dll')),
@@ -146,9 +150,25 @@ function New-LaunchArguments {
         '-etgm-snapshot-actions', (Quote-Arg ($actionsList -join ',')),
         '-etgm-snapshot-repeat', ([string]$Repeat),
         '-etgm-snapshot-role-mode', (Quote-Arg $RoleMode),
+        '-etgm-snapshot-roles', (Quote-Arg $Roles),
+        '-etgm-snapshot-seed', ([string]$Seed),
         '-etgm-snapshot-identity', (Quote-Arg $IdentityPath),
         '-etgm-snapshot-observe-frames', ([string]$ObserveFrames),
         '-logFile', (Quote-Arg $LogPath))
+    if ($WithSession) {
+        # Local UDP session, mirroring the mature real-play probe argv
+        # (tests/run_real_play_probe.ps1:1006-1009): A opens the host session on -BasePort,
+        # B connects straight to 127.0.0.1. Without this nobody joins the lobby and the mod's
+        # foyer gate (src/EtgMultiplayerFoyerGate.cs:87-111) can never start the shared run.
+        if ($Role -ceq 'A') {
+            $arguments += @('-etgm-autohost', '-etgm-listen', ([string]$BasePort))
+        } else {
+            # The probe gives every role its own listen port (18177+slot) and points the client
+            # at the host port, so two processes on one machine never fight over one UDP port.
+            $arguments += @('-etgm-listen', ([string]($BasePort + 1)),
+                '-etgm-connect', ('127.0.0.1:' + ([string]$BasePort)))
+        }
+    }
     if ($null -ne $Extra -and $Extra.Count -gt 0) { $arguments += $Extra }
     return $arguments
 }
@@ -496,9 +516,23 @@ if ($LaunchGame) {
     if ([string]::IsNullOrEmpty($ExternalMonitoringRecord) -or -not (Test-Path -LiteralPath $ExternalMonitoringRecord)) {
         throw 'LaunchGame requires -ExternalMonitoringRecord (Lead hard order: native runs must record external monitoring).'
     }
+    if ($UserAuthorizedLive -and -not $LaunchGame) { throw 'UserAuthorizedLive requires LaunchGame.' }
+    if ($SaveProtectionWaived -and -not $UserAuthorizedLive) { throw 'Save protection waiver requires UserAuthorizedLive.' }
+    if (-not $DryRun -and -not $UserAuthorizedLive) {
+        throw 'Real LaunchGame requires -UserAuthorizedLive (native test authorization).'
+    }
+    if (-not $DryRun -and -not $SaveProtectionWaived) {
+        throw 'Real LaunchGame requires -SaveProtectionWaived: this runner implements no save backup/restore.'
+    }
     $rolesList = @($Roles.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     if ($rolesList.Count -eq 0 -or @($rolesList | Where-Object { $_ -notin @('A','B') }).Count -gt 0) {
         throw 'Roles must be a subset of A,B.'
+    }
+    foreach ($sessionPort in @($BasePort, ($BasePort + 1))) {
+        $portProbe = New-Object Net.Sockets.UdpClient
+        try { $portProbe.Client.Bind((New-Object Net.IPEndPoint([Net.IPAddress]::Any, $sessionPort))) }
+        catch { throw ('Session port is not free: ' + $sessionPort + ' (' + $_.Exception.Message + ')') }
+        finally { $portProbe.Dispose() }
     }
     $run = if (-not [string]::IsNullOrEmpty($OutputDirectory)) { [IO.Path]::GetFullPath($OutputDirectory) }
         else { Join-Path $project ("build/lane-297-a1/window-" + $NativeWindowId + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
@@ -529,6 +563,19 @@ if ($LaunchGame) {
         fixtureSha256 = $fixtureSha
         cameraView = 'room'
         timeoutSeconds = $TimeoutSeconds
+        launchGuards = [ordered]@{
+            launchGame = [bool]$LaunchGame
+            dryRun = [bool]$DryRun
+            userAuthorizedLive = [bool]$UserAuthorizedLive
+            saveProtectionWaived = [bool]$SaveProtectionWaived
+            saveBackup = 'none: this runner implements no save backup/restore; -SaveProtectionWaived records the waiver'
+            outputDirectory = $run
+            outputDirectoryExists = [bool](Test-Path -LiteralPath $run)
+        }
+        launchCommands = [ordered]@{
+            A = (New-LaunchArguments -Role 'A' -Tree (Join-Path $run 'root/A') -Root (Join-Path $run 'root') -IdentityPath (Join-Path $run 'root/A/input-identity.json') -LogPath (Join-Path $run 'root/A/player.log') -WithSession)
+            B = (New-LaunchArguments -Role 'B' -Tree (Join-Path $run 'root/B') -Root (Join-Path $run 'root') -IdentityPath (Join-Path $run 'root/B/input-identity.json') -LogPath (Join-Path $run 'root/B/player.log') -WithSession)
+        }
         externalMonitoringRecord = [ordered]@{ path = [IO.Path]::GetFullPath($ExternalMonitoringRecord); sha256 = (Get-FileSha256 $ExternalMonitoringRecord) }
         productAcceptance = $false
     }
@@ -549,7 +596,7 @@ if ($LaunchGame) {
             $tree = Join-Path $root $role
             $identityPath = New-RoleTree -Tree $tree -Role $role -Run $run -FixtureDll $FixtureDll -CandidatePath $manifest.retained.path -CandidateSha $candidateSha -DeployedSha $deployedSha -FixtureSha $fixtureSha -LaunchId $NativeWindowId
             $logPath = Join-Path $tree 'player.log'
-            $arguments = New-LaunchArguments -Role $role -Tree $tree -Root $root -IdentityPath $identityPath -LogPath $logPath
+            $arguments = New-LaunchArguments -Role $role -Tree $tree -Root $root -IdentityPath $identityPath -LogPath $logPath -WithSession
             $process = Start-Process -FilePath (Join-Path $game 'EtG.exe') -WorkingDirectory $tree -ArgumentList $arguments -PassThru -WindowStyle Hidden
             $owners += [pscustomobject]@{ role = $role; process = $process; tree = $tree; started = $process.StartTime }
             $launchRows += [ordered]@{ role = $role; pid = $process.Id; started = $process.StartTime.ToString('o'); argv = $arguments; identity = $identityPath }
