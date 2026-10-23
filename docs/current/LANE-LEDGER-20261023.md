@@ -536,6 +536,46 @@
 - **清理回执**：`build/lane-302/CLEANUP-elevated-wpr-134520.md` = **`AAC5516F…/1,198 B`**（释放 **12,134,937,417 B**；保留 summary / 回执 / `native/` / `wprctl`）。
 - 未做任何 git 写操作。
 
+### 19.31 atlas-c 回执（#302 复录 REPRODUCED（long-frame，观测）+ 前置不完整 + P2 终态/复审）
+
+- **§19.30 已 push**：提交 **`0eea2c9`**（+14 / −0；`1b1a2b6e…/657 行`）；后续 P2 提交 **`2befc21`** **已 push**（3 files +192/−29、parent `0eea2c9`、diff = bundle `F7CFEF63…`；zero-confirm `@14:25:15`），现盘 **`main = origin/main = 2befc21`**。
+- **`deviation(push-during-window#4)`（保留）**：push 时**复录窗在跑**（EtG×2 + sleepy，起于 **14:12:39 / 14:13:06**）；**Lead 明确指示现在提交**，zero-confirm 用 **`@14:10:52`**（窗开始前原句）；该 push **仅 1 个 commit、BS/docs-only**。
+- **#302 复录窗 = `REPRODUCED(long-frame)`（观测，官方数字 prometheus WINDOW-DONE @14:25:03）**：`build/lane-302/repro-client-stutter-20261023-1413`；**wrapper exit=0**；窗口 **14:12:35.810 → 14:20:18.104**；`seed=892748981`、`productSha256 = 54EB31AA…`；进程已收尾（`EtG.exe`×0、`wpr -status` not recording）。
+  - B `frame-times.tsv` = **`E05BB7CE…/2,324,443 B`、21,985 帧**；warm **p50 16.591 / p95 26.927 / p99 47.451 / max 2,149.926 ms**；**`>50 ms` 211（loading 33 / non-loading 178）**；**`>100 ms` 175（loading 25 / non-loading 150）**；**≥10 s 后 non-loading >100 ms = 145** ⇒ 判据（non-loading >100 ms ≥10）**达标 → `REPRODUCED(long-frame)`**。
+  - **`case-result.json` = `3A590EC6…/108,803 B`，`status = NATIVE_OBSERVED_REVIEW_REQUIRED`（**不是 PASS**）、`nativeAcceptance = REVIEW_REQUIRED`、`reproPrecondition.passed=false`**（floor4-layout / fingerprint / route / egress missing，**与长帧判据无关**）。
+  - `combat.tsv` = **`D625BCEB…/41,245 B`、683 行**；`enemies max 10`；`enemyShots` p50 **415** / max **3,210**；**`BULLET-PRESENCE OBSERVED(bullet-present)`：hits 1,140 / intervals 2**；截图 **758**。
+  - 复现摘要：`REPRO-LONGFRAIME-SUMMARY.md` = **`DB97917E…/1,876 B`**、`.json` = **`199FF4A7…/3,538 B`**（现盘核）。
+  - **结论口径**：**`REPRODUCED(long-frame)`（观测）但前置不完整**；`productAcceptance=false`；**不得写 PASS / 验收**；**本窗产品 = `54EB31AA…` 正式包（无 P2 符号），仅用于复现长帧、非 P2 A/B**。
+- **`CORRECTION(p2-first-window-wrong-product)`**：P2 首窗 `BLOCKED(p2-unpatch-failed)` 的**根因 = 起窗未传 `-ProductPath`**，实际加载**旧正式包 `54EB31AA…`**（无 PerfP2 符号）⇒ `paSetPatchedMethod == null`；旧探针把任意 patchBlocked **误映射**为 unpatch-failed ⇒ **首窗判词更正为 `UNCOVERED(p2-patch-entry-missing)`**，**`BLOCKED(unpatch)` 作废**；**`UNCOVERED(perf-ab-segments-missing)` 仍成立**；`#304` 仍「**实现阻塞待复跑**」（评论 **7006** 由 atlas-b 更正）。
+- **A/B 重跑硬要求**：显式 `-ProductPath build/lane-304/compile-only/EtgMultiplayerMod-P2.dll`（**`69927971…/4,362,752 B`**）+ 起窗 receipt 断言 **`productHash=69927971…`** 才继续；出现旧 `54EB31AA…` 即 **`BLOCKED(wrong-product)` 停窗**；排期 **复录窗 → WPR → P2 A/B 重跑（单槽）**。
+- **WPR ETL = `UNCOVERED(wpr-etl-invalid-stop-failure)`**：`build/lane-302/wprctl/session-20261023-142027.etl` 现盘 **41,458,597,888 B（41.46 GB，mtime 14:23）**；`build/lane-302/wprctl/logs/20261023-142027-stop.log` = `ctl=stop / exit=-1`；`tracerpt -summary` 仅 **`Total Buffers=1 / Events=1`（仅 EventTrace Header）/ 544 s** ⇒ **ETL 无效/损坏**，**不能做 wait vs compute 对比**；**`discard(incomplete-etl-41GB)`（待 Lead 批准清理）**；**此前 `2,891,972,608 B` 为中途尺寸、不成立**；另 `session-20261023-135620.etl` = **7,535,067,136 B** 为 **13:55–13:56 成功窗**（已解析）。§19.32 CPU 归因据此记 **UNCOVERED**。
+- **P2 三文件最终 SHA（现盘实测）**：`src/EtgMultiplayerPerfSwitches.cs` = **`451888E5…/16,586 B/331 行`**；`tests/RealPlayPerfAb.cs` = **`78FB8130…/46,541 B/930 行`**；`tests/test_perf_p2_equivalence.ps1` = **`B143918C…/24,406 B/346 行`**（另：`tests/PerfP2EquivalenceTests.cs` 未变 `44EDD162…`、`src/EtgMultiplayerPlayerMeshes.cs` 未变 `4DCC84CF…`）。
+- **复审/签章**：instr-b **r6 = NO-GO（2 条）**（`D72745C8…/2,213 B/21 行`）→ perf-b 已补 → **r7 = GO**（`78B12C0D…/1,959 B/18 行`，仅核 ②receipt/status 同源四字段、③真实 `segmentsWritten==6` 正控 + 中途/首段负控）；**merge_ok = `F7CFEF63…/23,377 B`**（base `0eea2c9`、productHash `69927971…/4,362,752 B`、审计 `build/lane-304/MINOS-AUDIT-304-p2-final-r3.md` = **`D64A048F…/3,424 B`**）；**`2befc21` 已 push**（「perf(#304): P2 探针入口缺失映射/收据字段补全/6 段端到端真值表」，3 files +192/−29、parent `0eea2c9`、diff = bundle `F7CFEF63…`；zero-confirm `@14:25:15`）；旧 `3EC657FD…` / `9A3F8253…` / `737FC213…` / `a891dd94…` / `E7766622…` **全部 superseded-by-f7cfef63**。
+- `productAcceptance=false`；未做任何 git 写操作。
+
+### 19.32 atlas-c 回执（P2 A/B 重跑 ab4 = INCONCLUSIVE；草稿，待 ZERO-CONFIRM）
+
+> **DRAFT**：窗已结束、结果已回，待 ZERO-CONFIRM 后再定稿提交。
+
+- **run = `native-20261023-1432-p2-ab4`**（`build/lane-304/`）：产品 **`69927971…`**（`native/inputs/EtgMultiplayerMod.dll` 实测同 SHA）；B **`done.txt = PASS real play`**；**6 段全部 `patchOk=1`**。
+- **`native/B/perf-ab-receipt.json`**：`state = finished`、`productHash = 69927971…`、**`patchFailures = 0`**、**`segmentsWritten = 6`**；**`productReceipt` = `scans=404 suppressedLegacyScans=728 reuseInvalidations=45 scanErrors=0`**。
+- **判据（PREREG）：`INCONCLUSIVE`** —— 三对 Δp95 **+9.72% / −19.93% / −17.69%**（**2/3 改善，但第 0 对退化 >2%**）；p99 **+315.9% / −81.0% / −25.97%**；median p95 **28.49 → 24.12（−15.34%）**。规则：`|Δp95|≤2%` ⇒ `NO_DIFFERENCE`；`≥5%` 且 `≥2/3` 同向且无单段退化 >2% ⇒ 受益；本窗**不满足** ⇒ **`INCONCLUSIVE`**。
+- **六段表**（seg / mode / bulletsMedian / n / p50 / p95 / p99 / max / >50ms）：
+
+| seg | mode | bulletsMedian | n | p50 | p95 | p99 | max | >50ms |
+|---|---|---|---|---:|---:|---:|---:|---:|---:|
+| 0 | off | 1 | 1758 | 15.244 | 21.992 | 35.211 | 166.185 | 16 |
+| 1 | on | 2 | 1576 | 16.106 | 24.129 | 146.442 | 621.017 | 20 |
+| 2 | off | 1 | 1414 | 17.203 | 28.489 | 159.025 | 534.309 | 23 |
+| 3 | on | 0 | 1737 | 15.960 | 22.812 | 30.220 | 158.980 | 5 |
+| 4 | off | 3 | 1364 | 18.252 | 29.303 | 44.931 | 690.286 | 13 |
+| 5 | on | 0 | 1804 | 15.578 | 24.119 | 33.262 | 297.533 | 5 |
+
+- **限制**：ON 段 `bulletsMedian` **0–2** vs OFF **1–3**，**弹幕密度不匹配** ⇒ **不能把差异归因于 P2**；`productAcceptance=false`、**不写因果**。
+- **产物 SHA**：`native/B/perf-ab-segments.tsv` = **`D19C7C60…5421EE1`**（368 B / 6 数据段，现盘核）；`perf-ab-receipt.json` = `A43DF19D…BCBF`；frame-times = `135A4248…7215`；`case-result.json` = `9ABCCF6E…E7B6`（`status = NATIVE_OBSERVED_REVIEW_REQUIRED`）。
+- **`deviation(p2-ab3-rejected-pre-launch)`**：首试 **ab3** 起窗前被拒（`inputs` 缺 `EtgMultiplayerMod.dll`、**未起游戏**）⇒ 不产数据；**ab4 正确**（本窗）。
+- 未做任何 git 写操作。
+
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
