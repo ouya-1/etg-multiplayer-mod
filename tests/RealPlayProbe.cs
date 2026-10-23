@@ -296,6 +296,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // #78: the Old King presentation entry's own diagnostic install (tests/RealPlayBossPresentationOldKing.cs).
         // It returns immediately unless this launch selected its instance id.
         InstallBossIntroOldKingDiagnostics(observation);
+        // #82: this entry's own diagnostic install; a no-op unless this launch selected it.
+        InstallBossPresentationBeholsterDiagnostics(observation);
         // #84: the Gorgun/Meduzi presentation entry's own diagnostic install (tests/RealPlayBossPresentationGorgun.cs).
         InstallBossPresentationGorgunDiagnostics(observation);
         // #74: this entry's own diagnostic install. It returns immediately unless
@@ -509,6 +511,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // #78: the Old King presentation entry's own per-frame sampler, a no-op unless
         // boss-presentation-old-king is the instance this launch selected.
         if (BossIntroOldKingMode) ObserveBossIntroOldKingFrame();
+        if (BossPresentationBeholsterMode) ObserveBossPresentationBeholsterFrame();
         // #83: the glitch beholster pair entry's own per-frame sampler, a no-op unless
         // bossintro-glitchbeholster is the instance this launch selected.
         if (BossIntroGlitchBeholsterMode) ObserveBossIntroGlitchBeholsterFrame();
@@ -1835,6 +1838,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 // #78: the Old King presentation entry runs its own case/cycle loop and writes one
                 // receipt per case.
                 else if (BossIntroOldKingMode) yield return BossPresentationOldKingChecks();
+                else if (BossPresentationBeholsterMode) yield return BossPresentationBeholsterChecks();
                 // #83: the glitch beholster pair entry runs its own case/cycle loop and writes one
                 // receipt per case.
                 else if (BossIntroGlitchBeholsterMode) yield return BossPresentationGlitchBeholsterChecks();

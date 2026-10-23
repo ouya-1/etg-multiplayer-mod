@@ -137,6 +137,9 @@ public static class ProjectileInstanceArenaPlan
     // the rest of the single-instance family; a different tile layout on either peer would crop the
     // entrance/fight/death differently, so the comparison would measure geometry instead of the product.
     public const string BossPresentationOldKingInstanceId = "boss-presentation-old-king";
+    // #82: the Beholster entrance/charge/laser/tentacle/death driver needs the same peer-identical,
+    // decoration-free arena room.
+    public const string BossPresentationBeholsterInstanceId = "boss-presentation-beholster-normal";
     // #83: the glitch beholster pair entry measures in the same peer-identical room; the ticket's
     // room-name predicate is applied by the driver on both peers per case, so no new layout is wired.
     public const string BossIntroGlitchBeholsterInstanceId = "bossintro-glitchbeholster";
@@ -576,6 +579,7 @@ public static class ProjectileInstanceArenaPlan
         // #78: the Old King entrance/fight/death sequence is staged at the room's centre, so the frozen
         // default 40x30 peer-identical room is what this entry measures in; no layout change is requested.
         new Admission(BossPresentationOldKingInstanceId, Default),
+        new Admission(BossPresentationBeholsterInstanceId, Default),
         new Admission(BossIntroGlitchBeholsterInstanceId, Default),
         new Admission(BossPresentationGorgunInstanceId, Default),
         // #79: the twins presentation entry stages both bodies at the same frozen default room centre.
