@@ -38,6 +38,19 @@ namespace UnityEngine
     public static class Time { public static float unscaledTime; }
 }
 namespace Dungeonator { public class RoomHandler { } }
+namespace EtgMultiplayer
+{
+    // #310 offline stubs: shipping code provides these from EtgMultiplayerMod.cs / EtgMultiplayerPerfArms.cs.
+    // The harness compiles only the obstacle and quarantine owners, so declare the referenced members here.
+    public partial class EtgMultiplayerPlugin
+    {
+        public static EtgMultiplayerPlugin Instance;
+        public string quarantineStats;
+        public void LogQuarantineStats(string stats) { quarantineStats = stats; }
+    }
+    // ETGM_PERF_ARMS unset means arm 0 baseline: Candidate is always false, so arm C never runs.
+    public static class PerfArms { public static bool Candidate(string item) { return false; } }
+}
 namespace HarmonyLib
 {
     public static class AccessTools
