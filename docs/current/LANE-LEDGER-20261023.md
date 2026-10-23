@@ -220,5 +220,196 @@
 - entries 轨窗（等 minilead-291-b1 新 driver SHA+gate 后由 sisyphus-b 发 GO）；#248 补窗（排循环后）；#23/#291 评论（atlas-c）；「mod 侧主线程阻塞/分配插桩」新票设计稿（Lead 审后派）。
 - 入库纪律不变：游戏运行期不 commit/push；台账 docs-only 在进程归零暂停点统一入库（refs #23）。本次 §14 为 docs-only 提交。
 
+## 15. atlas-c 票面回执（2026-10-23 10:4x；只写票面/台账，不改标签、不提交 Git）
 
+- **#23 循环汇总评论**：comment **6926**，3,722 字符 / 4,873 B（回读 `exactMatch=true`）。内容 = r3/r4/r5d/r6 四轮六数（106/129/129/124；859.680/952.110/695.490/1,145.472 ms；samples 164,599/165,204/164,808/149,422；coveredFrames 17,323/20,673/20,756/片窗并集 18,738；截图 713/683/795/727）、热点模块（ntdll+0x161e94 / +0x161dd4 / mono+0x39ec0 / UnityPlayer+0x1dd63b / +0x4c0d54，无我方 DLL）、`OBSERVED(thread-scope-consistent)`（/mt vs /mbt 前 4 热点同批）、UNCOVERED 六边界、`productAcceptance=false`、不写 GC 结论。
+- **#291 P1/P1b 证据评论**：comment **6921**，3,690 字符 / 4,602 B（`exactMatch=true`）。P1 `87d81e6`（patchHash `86c522d1…`、gate 16/16、审计 `F2A4962E…`）、P1b `59ce78e`（patchHash `35aa9b1e…`、mock 54/54、gate 16/16、审计 `9DABC876…`）；窗 #1/#2 INVALID 原因、窗 #3/#4 值、六条件门 **4/6** ⇒ `BLOCKED(profiler-callback-silent)`；票保持 open。
+- **#248 补记评论**：comment **6920**，1,060 字符（`exactMatch=true`）。analyzer `0d288c0` 已合（patchHash `f6abcec4…`、审计 `E3E58B7C…`）、src 件留 `wt/248-b1@6c6224b`（src +32/−2、tests 4 文件、合计 +841/−94）、门槛 = 两轴 native + Lead 放行；**不写「已合并」**。
+- **新票 #302**「[测量] mod 侧主线程阻塞/分配插桩（Phase 0 tests-only 影子计数）」：open，标签 `证据与范围`（现有名称，未造新标签）；Body 2,368 字符（回读 `bodyExact=true`）；Phase 0 只 `netMs`+`allocBytes`（`lockWaitMs` 暂不埋）、外围边界、同 run 30s 分段 A/B、<50 µs/帧、A/B ≤2%、`productAcceptance=false`。
+- **证据勘误（本轮核出，票面按证据写）**：TICKET-23-SUMMARY-DRAFT.md 的 r6「combatLong 109」应为 **104**（= 124 − 20，与片窗外 combat 20 一致；R6 分片表合计亦为 104）；**18,738** 已用 B `frame-times.tsv` 实算复现（落在 10 个片窗内的帧数）。
+- **身份口径澄清**：#248 analyzer 的 `BD7C4C65…` 是**内容 SHA256**（= 6905/6913 所用值），git blob SHA-1 为 `1AEE4A85…`（同一对象，206,464 B），两者不矛盾。
+
+## 16. atlas-c 票面回执（第二轮：#291 追加证据）
+
+- **#291 追加证据（第二轮）**：comment **6933**，2,791 字符 / 3,665 B（回读 `exactMatch=true`）；**未改标签**，票保持 open。内容 = ① profiler 最终结论 **`BLOCKED(profiler-callback-pointer-null)`**（`nodePtr 0x144f59ea660`、`nodeEventsByte=128`、`nodeCallbackPtr=null`、`callbackRefs=1`；反汇编 RVA `0x809D8` / `0x80AF8` / `0x80F6E`；历史 `install-silent` / `callback-silent` 保留；停止 P1 窗）② entries 三窗 INVALID：`1048 track-not-entries`、`1052 entry-selfproof-failed`（`readback: TypeError: not a function`；修复 `c80809b` / patchHash `6b8ccdb5…`）、`1104 track-wiring`（`PROFILER-START track=entries` 但 receipt `track=profiler`）③ main=origin/main=`c80809b`、arms 钉 driver `0912D52B…`。`productAcceptance=false`；不写产品通过、不写 GC 原因。
+
+
+
+## 17. entries 轨收口 + entries7 canonical + 撤回（sisyphus-b，11:00–11:50）
+
+### 17.1 提交栈（main=origin/main，逐次 minos 签）
+
+- `dcaa91d` start(track) 接线（startPayload/trackSource，G19），patchHash `a2591670…`，审计 `AA959873…`；
+- `0b731bb` selfProof 判据（!objNull && delta>=1，G21），patchHash `5aa36236…`，审计 `96D2854C…`；
+- `279e399` #302 Phase 0（6 files，refs #302），bundle patchHash **`1F17EE3A…`/125,431B**（recipe=bundle：tracked diff + 4 新文件按序拼接；产物 `build/lane-stutter/mod-instr-patch/mod-instr-patch.diff` 实算同值），审计 `A9103AF9…`；
+- `faee226` entries 跳过 profiler-only 门（G22，skippedGates/skippedByTrack），patchHash `841a8463…`（base 279e399），审计 `202BA8A8…`。
+- 说明：push 由 minilead 执行（我在 zero-confirm 纪律生效前未逐次引用原句；已把「push 前必须引用 prometheus ZERO-CONFIRM 原句」写入 §17.6）。
+
+### 17.2 entries 轨七窗结果（全部 productAcceptance=false）
+
+- 1048：`INVALID(arm-failed:track-not-entries)`，driver 0912D52B，track=profiler，exit 4，buckets 空；sleepy 有效 ⇒ r7。
+- 1052：`INVALID(entry-selfproof-failed)`，`readback: TypeError: not a function`（Memory API 误用），修复 `c80809b`。
+- 1104：`INVALID(track-wiring)`，PROFILER-START track=entries 但 agent 走 profiler 分支；sleepy 有效 ⇒ r8。
+- 1116：`INVALID(rpc-wiring)`，driver B0C7634D，receipt `startPayload=null`、`track=profiler`（rpc 包装层丢参）；sleepy 有效（未计入轮次）。
+- 1124：`INVALID(selfproof-strict)`，driver B7B11736，wiring 全对（startPayload/track=entries、selfProof delta=2 objNull=false），旧判据要求 delta==1 ⇒ abort；sleepy 有效 ⇒ r9。
+- 1132：`INVALID(entry-driver-profiler-gate-abort)`，driver AD7C8B6C，四项自检全过、buckets 0–200ms 两行（116/286），driver 仍跑 profiler-only P2/P3/P4/P5 门 ⇒ abort 0.231s。
+- 1138（entries7）：**窗口完整**，driver 跑满 300.461s；四项自检全过（track/startPayload/selfProof delta=2/blocks 2,980 行）；唯一失败 `E4.entries-buckets`（旧判据要求 3,000 连续，缺 21 个零桶）⇒ PROFILER_EXIT=4；数据完整。
+
+### 17.3 entries7 canonical（唯一口径，双方独立复跑一致）
+
+- 脚本 `build/lane-stutter/tools/analyze-entries7.py` **127ECACB…/8,253B**；输出 `native-20261023-1138-entries7/ENTRIES7-CANONICAL.json` **9B4260B9…/9,235B**。
+- totalCount **10,215,142**；totalBytes **null**（bytes 列全 null）；桶窗 **3,001**（present 2,980 / zero 21）；combatLongFrames **152**（落桶 80 / 窗外 72，均在 300.4s 之后）；零分配桶长帧 **0**；long p50 **2,431**/p95 7,553 vs nonLong p50 **2,175**/p95 10,944；Spearman **0.025013**。
+- 判词：`OBSERVED(entries-track)` + `OBSERVED(alloc-rate-vs-long-frames: no-correlation; Spearman=0.0250, n=2,980 buckets)`；限定 `UNCOVERED(entries-thread-scope)`、bytes=null、72 帧在桶窗之后。方向：100ms 分辨率下分配速率与长帧基本无关；不写 GC 因果。
+
+### 17.4 撤回 `CORRECTION(entries7-inflated-numbers)`
+
+先前报的 **29.85M 事件、11.03GB、p50 2,187、爆发后 3.5×、ρ=0.314 全部作废**：29.85M/11.03GB 来自 receipt site 事件/bytes（含非桶 TSV 的 site 累计与 count×size 外推）；ρ/3.5× 来自旧对齐（战斗区间不同、含窗外桶）。canonical 只认 `alloc-buckets.tsv` 的 count 列。材料 `build/lane-stutter/TICKET-ENTRIES7-CORRECTION.md` 已交 atlas-c（#291/#23 更正评论）。
+
+### 17.5 轮次六数（sleepy 有效；driver 无效窗标 INVALID）
+
+- r7（1048）：164,827 / 21,269 / 116 / 959.205ms / 718；
+- r8（1104）：164,602 / 19,677 / 112 / 671.019ms / 675；
+- r9（1124）：164,803 / 22,901 / 134 / 2,593.246ms / 801；
+- r10（1138 entries7）：164,931 / 13,837 / 152 / 1,863.337ms / 774 / 桶 2,980。
+（格式：samples / coveredFrames / combat>100ms / max / 截图；全部 productPass=false。）
+
+### 17.6 流程纪律（用户/Lead 硬要求）
+
+- **push 前必须引用 prometheus 的 zero-confirm 原句**：`ZERO-CONFIRM EtG=0 sleepy=0 py=0 frida=0 @hh:mm:ss, next-round=not-started`；无此句不 push。
+- 单槽：一次只有一个 native 窗；窗内不动 git；窗后 15s 清场；不 kill 正常自跑（除非明确 abort）。
+- 偏差记录：①prometheus 在 push/GO 前提前起窗（entries4 11:11、entries5 11:18、entries6 11:28），其中 entries4/5/6 均在授权前启动 ⇒ `DEVIATION(premature-window)`；②我未在每次 push 前引用 zero-confirm 原句（纪律后补）⇒ `DEVIATION(push-zero-confirm)`；③entries3 期间我在 invalid run 中做了 worktree commit（已记）。
+
+### 17.7 待办/挂起
+
+- E4 判据放宽（允许零桶省略、存在桶严格连续）离线 tests-only 交 minilead（G23），不跑 native；
+- 用户新假设两条离线线：客机侧受伤/命中判定代码调查（hephaestus-instr-b，产物 `EXPLORE-CLIENT-HIT-PATH.md`）、r3–r9 弹丸数 vs 长帧相关性（metis-instr-b，产物 `EXPLORE-BULLET-COUNT-CORRELATION.md`）；出结果我复核后报 Lead；
+- #302 native 短窗（env `ETGM_MOD_INSTR=1/ROLE=B/SEGMENT_SECONDS=30/STRIDE=1` + `ETGM_PROBE_FRAME_LEDGER=1` + `ETGM_ALLOC_HOOKS=1` + `ETGM_ALLOC_INTERVAL=2`，其余 ETGM_* 清空）暂缓到代码调查有结论；单槽；收口跑 `tests/summarize_mod_instr.ps1`；
+- 票面：#291 更正/定稿、#23 r7–r10 + 撤回、台账本 §17 docs-only 提交（refs #23）。
+
+## 18. atlas-c 票面回执（第三轮：entries7 定稿 + 撤回）
+
+- **#291 entries7 定稿/更正**：comment **6941**，2,579 字符 / 3,403 B（回读 `exactMatch=true`）；**未改标签**，票 open。内容 = ① `OBSERVED(entries-track)`（track/startPayload/selfProof.delta=2、buckets 2,980、桶窗 3,001 槽、六项 profiler 门按设计跳过）+ `OBSERVED(alloc-rate-vs-long-frames: no-correlation; Spearman=0.0250, n=2,980)`；profiler 线仍 `BLOCKED(profiler-callback-pointer-null)` ② 三条限定（`UNCOVERED(entries-thread-scope)`、`bytes=null` 不得报 11.03 GB、72 长帧在桶窗之后且零分配桶内长帧 0）③ `CORRECTION(entries7-inflated-numbers)`：29.85M / 11.03 GB / p50 2,187 / 3.5× / ρ=0.314 作废 ④ canonical 脚本 `127ECACB…`/8,253B、输出 `9B4260B9…`/9,235B、关键数（totalCount 10,215,142、152/80/72、long p50 2,431 vs nonLong 2,175）⑤ 七窗收口（六窗 INVALID）。
+- **#23 r7–r10 + 无相关**：comment **6943**，2,190 字符 / 2,957 B（回读 `exactMatch=true`）；**未改标签**，票 open。内容 = 四窗六数表（r7 164,827/21,269/116/959.205/718；r8 164,602/19,677/112/671.019/675；r9 164,803/22,901/134/2,593.246/801；r10 164,931/13,837/152/1,863.337/774/桶 2,980）、entries7 无相关结论与分位、限定、撤回、边界。
+- **核对与口径**：canonical 两件 SHA/大小与材料逐字一致；canonical 数（总计数、桶数、152/80/72、分位、ρ=0.025013）全部与 ENTRIES7-CANONICAL.json 实读一致；r10 `samples=164,931` 核自同窗 `SLEEPY-DONE.json`；**发现并已在票面写明**：同窗 `ROUND-EVAL-ENTRIES.json` 的 `combatOver100=109` 与 canonical `combatLongFrames=152` 属两套战斗区间判据（「落桶长帧 80」一致），票面以 canonical 为准。
+- **撤回范围核对**：29.85M / 11.03 GB / p50 2,187 / 3.5× / ρ=0.314 **未出现在任何既有票面评论**（#291 的 6921、6933 与 #23 的 6896–6926 已逐条扫描），故票面按「口径作废 + 说明未进历史评论」写，不改写旧评论。
+## 19. E4 稀疏判据入库 + canonical 更新 + 两条离线调查（sisyphus-b，11:44–11:50）
+
+### 19.1 E4 稀疏判据（commit，不新开窗）
+
+- 提交 `74a3509`（base faee226，`tests/alloc291/tools/frida-alloc-291.py` + README），patchHash **`9e9973b7…`**（minos merge_ok 同值，审计 `FE50B2B7…`），gate **24/24**（result `B1AF38AE…`、skeleton `6CF093BF…`，G23 含真断裂负控），mock 82/82。
+- 判据：缺桶允许（receipt 记 bucketsRows/bucketsMissing）、存在桶 100ms 严格连续、末桶 start<=300000；entries7 原始 receipt/buckets 不改。
+- push 已引用 prometheus zero-confirm 原句：`ZERO-CONFIRM EtG=0 sleepy=0 py=0 frida=0 @11:46:44, next-round=not-started`；main=origin=`74a3509`；driver 主树 `8B3376C4…/81,897B`。
+- 离线复判（按新判据、只读）：2,980 行全部 start%100==0/end-start==100、严格递增无重叠、缺 21 桶（10 段，无真断裂）、末桶 start=300000/end=300100 ⇒ **E4 稀疏 PASS**；旧 receipt 的 E4=false 保留不改。driver 判据行 `frida-alloc-291.py:587`，`comparedLastBucketField=bucketStartMs`。
+
+### 19.2 canonical 更新与口径
+
+- `ENTRIES7-CANONICAL.json` 更新为 **`65AEDC4B2D5BF9E67FC2A0C328E3C8E094FEDE6F6CEDF7816FC61D3AB8B0B976 / 10,336B`**（旧 9B4260B9…/9,235B 作废；差异为新增 longFrameBucketsDetail，数据值不变）；脚本仍 `127ECACB…/8,253B`。
+- 战斗计数：canonical `combatLongFrames=152`（全窗 combat 内 >100ms）、`combatLongInBucket=80`、`outside=72`；`ROUND-EVAL-ENTRIES.json` 的 `combatOver100=109` 是**另一套战斗区间判据**，票面保留两者、以 canonical 为准，不合并单数。
+- 时长：receipt 实际字段 **`durationSeconds=300.461`**（run 墙钟总时长，含 attach/收尾；早前写成 `runDurationSeconds` 系笔误，以票面 `durationSeconds` 为准）；`bucketWindowMs=[0,300100]`（分桶覆盖 300.1s，100ms 对齐取整）——两个不同量，勿写“矛盾”。
+
+### 19.3 两条离线调查（回答用户假设，均只读）
+
+- 报告（build/ 被 .gitignore 忽略，不入 Git）：合并件 **`EXPLORE-CLIENT-HIT-PATH-MERGED.md` `EAD21FEC4DAC9DD2FE028AEE7CA109656510F03CA92C6AF312D8C94B0D36F0A5/3,390B`**；分件 `EXPLORE-CLIENT-HIT-PATH.md` `8CBD4FAB…`、`EXPLORE-CLIENT-HIT-PATH-hephaestus-b.md` `06340CB2…`、`EXPLORE-BULLET-COUNT-CORRELATION.md` `1D1269F1…`。
+- **代码路径结论**：`OBSERVED` 命中判定由原生物理碰撞回调 `decompiled/Projectile.cs:1759 OnPreCollision` 驱动（每接触一次；`GetComponent<PlayerController>()` :1766/:1784/:1791/:1841），`Projectile.Update`（:1009-1123）每弹丸 O(1)，**无每帧 O(n²) 距离/命中循环**；mod 每弹每帧 prefix 仅 O(1) 字典查（`src/EtgMultiplayerProjectiles.cs:776-780`）；唯一明显点 = `src/EtgMultiplayerPlayerMeshes.cs:252-266` 每 0.05s（`src/EtgMultiplayerProjectiles.cs:23`）遍历 `StaticReferenceManager.AllProjectiles` + `GetComponentsInChildren<tk2dBaseSprite>(true)`（**周期性 O(n) 分配**）⇒ #23 候选整改项（先证据后改码）。
+- **数据相关性结论（canonical=metis 落盘报告，见 §19.7）**：`OBSERVED(correlation: weak)`；各轮 ρ(max 帧, 弹丸/秒)=0.154/0.159/0.083/0.062/0.071/0.016/0.101，median **0.083**，ρ(#>50ms)=**−0.071**（n=1,788），爆发后 pooled **0.95% vs 0.62%（1.47×）**、ρ(post,ms)=0.025；`enemyShots`=1s 累计差分（生成率），在飞数 `UNCOVERED(in-flight-bullet-count)`。
+- **`CORRECTION(metric-mismatch)`**：本文件早前写的「−0.204…+0.153 / none」作废（原始水平、>100ms、含 walk 段，指标不同）；结论方向不变：弹丸数不能解释长帧、不能倒推受伤链路是主因。
+- 合并方向：分配速率（entries7 canonical ρ=0.025）与弹丸数（ρ≈0）都不支持「弹幕数量/命中判定驱动长帧」的简单解释；剩余候选 = mod 周期分配点（可 A/B）+ OnPreCollision 计时缺口（#302 未覆盖）。
+- Lead 定稿五条：①`OBSERVED(not-per-bullet-frame-loop)`（原生物理回调 `decompiled/Projectile.cs:1759`，每接触一次；`Projectile.Update:1009-1123` 每弹丸 O(1)）②`OBSERVED(per-contact-allocations, not-per-frame)`（`ProjectileContactObservation` 1 个/次 `src/EtgMultiplayerVitals.cs:158-162`；弹丸碰撞销毁 ≥4 个 `Vitals:206-212`/`World:488-496`；玩家受伤 1 个 `Vitals:182`）③`OBSERVED(periodic-o-n-mesh-scan-allocation)`（`src/EtgMultiplayerPlayerMeshes.cs:252-266` 每 0.05s 扫全部弹幕 + `GetComponentsInChildren<tk2dBaseSprite>(true)`）④单列 `src/EtgMultiplayerCombat.cs:811` 每帧 `new List<uint>()`（与弹幕数无关）⑤单列 `UNCOVERED(native-physics-interior)`；票面明确「每接触分配」≠「每帧分配」，不写“受伤判断导致卡顿主因”。
+
+### 19.4 票面
+
+- #291 entries7 定稿：comment **6941**；#23 r7–r10：comment **6943**（atlas-c，均 exactMatch，未改标签、票 open）。
+- #291 更正/补充评论（canonical 65AEDC4B、E4 稀疏细节、口径两条、撤回载体）已交 atlas-c，待回 comment id。
+
+### 19.5 边界
+
+- 不再起 entries 窗（Lead 明令）；#302 native 窗暂缓（唯一 native 槽空闲，等 GO）；productAcceptance=false；不写 GC 因果。
+
+### 19.6 atlas-c 回执（#291 更正/补充评论）
+
+- **#291 更正/补充**：comment **6944**，2,050 字符 / 2,968 B（回读 `exactMatch=true`）；**未改标签**，票 open。内容 = ① canonical 更新 `65AEDC4B…`/10,336B（含 `longFrameBucketsDetail` 80 条；旧 `9B4260B9…`/9,235B 作废，脚本仍 `127ECACB…`/8,253B）② E4 稀疏 PASS：driver `8B3376C4…`/81,897B、判据 `entries_buckets_sparse_ok`（`:563`，判据体 `:585–:592`，`:587` gap 检查）、2,980 行全部 `start%100==0`/`end-start=100`、严格递增无重叠、缺 21 桶（10 段，最大段 6）、末桶 `start=300000`；旧 receipt `E4.entries-buckets=false` 保留不改 ③ 时长与计数口径：canonical `window=[0,300100]` = 300.1s/3,001 槽（分桶覆盖区间）vs receipt `durationSeconds=300.461`（run/driver 墙钟时长，含 attach/收尾）——两个不同量；combat 计数 canonical `152` 唯一权威 + `ROUND-EVAL` `109` 另一判据并列不合并、落桶 80 一致 ④ 撤回载体：29.85M / 11.03GB / p50 2,187 / 3.5× / ρ=0.314 **仅出现在 lane 工作汇报（协调消息）**，票面仅 6941/6943 以「作废」形式引用。
+- **核对**：canonical 现盘 `65aedc4b…`/10,336B 与 `window=[0,300100]`、`longFrameBucketsDetail` 长度 80 实读一致；driver `tests/alloc291/tools/frida-alloc-291.py` = `8B3376C4…`/81,897B 实读一致；`alloc-buckets.tsv` 2,980 行实算（对齐/end-start/严格递增/10 段缺 21/末桶 300000）与材料一致；receipt `E4.entries-buckets=false {"rows":2980}`、`durationSeconds=300.461`（receipt:52、attach.log）实读一致。
+- **#23 侧**：#6943 已并列 152/109 并注「以 canonical 为准、落桶 80 一致」，**与 Lead 口径无冲突**；其撤回句为「未进入本票评论（6926 及更早 6896/6899 均无，已扫描确认）」，未写载体名——如需在 #23 再补「lane 汇报/协调消息」一句，等 Lead 指示再加，避免同题重复评论。
+
+### 19.7 atlas-c 回执（#23 hit-path 只读结论评论 + ρ 口径更正）
+
+- **#23 hit-path 只读结论**：comment **6945**，3,194 字符 / 4,681 B（回读 `exactMatch=true`）；**未改标签**，票 open。内容 = 五条结论（`OBSERVED(not-per-bullet-frame-loop)` / `OBSERVED(per-contact-allocations, not-per-frame)` / `OBSERVED(periodic-o-n-mesh-scan-allocation)` / 每帧 `new List<uint>()` @ `src/EtgMultiplayerCombat.cs:811` / `UNCOVERED(native-physics-interior)`）+ 四条候选整改项（contact 复用、TickCombat List 复用、mesh 扫描降频/增量、命中包预分配）+ ρ 口径与边界。
+- **ρ 口径（Lead 定稿，以落盘报告为准）**：`EXPLORE-BULLET-COUNT-CORRELATION.md` = `0BA9EACB…DE611A` / 10,327 B；各轮 ρ(max,弹丸/秒)=0.154/0.159/0.083/0.062/0.071/0.016/0.101（r3–r9，范围 0.016–0.159）、median 0.083、ρ(max)=0.077（n=1,788）、ρ(#>50ms)=-0.071、post 0.95% vs 基线 0.62%（1.47×）、ρ(post,ms)=0.025 ⇒ **`OBSERVED(correlation: weak)`**；`enemyShots` 为 1 s 累计生成差分（生成率），在飞数 `UNCOVERED(in-flight-bullet-count)`。
+- **更正**：协调消息中的「ρ −0.204…+0.153、`OBSERVED(correlation: none)`」作废（`CORRECTION(bullet-count-correlation-numbers)`），票面已写明这些数字出自协调消息、非落盘报告，且未进入此前票面评论。
+- **核对**：五条结论涉及的 `文件:行号` 全部只读核对一致（`decompiled/Projectile.cs:1759`=OnPreCollision、`:1009`=`Update`、`src/EtgMultiplayerVitals.cs:158-162`=`new ProjectileContactObservation`、`:182`=`new PlayerDamageObservation`、`src/EtgMultiplayerCombat.cs:811`=`new List<uint>()`、`:495`=`new byte[32]`、`src/EtgMultiplayerPlayerMeshes.cs:252-266`=`AllProjectiles` 扫描 + `GetComponentsInChildren`、`src/EtgMultiplayerProjectiles.cs:776-780`=prefix 关更新、`:1184`=`remoteProjectiles` 单趟循环）。
+- **待办**：GC 轨（track=gc）结果出来后按 Lead 指示另发一条（GC 停顿是否与长帧重合），期间不自行加评论。
+
+### 19.8 atlas-c 回执（GC 轨两条评论）
+
+- **#23 GC 反证**：comment **6947**，1,766 字符 / 2,233 B（回读 `exactMatch=true`）；标签未动、票 open。内容 = `OBSERVED(gc-timeline + combat-long-frames: 0/95 overlap)`（窗 `native-20261023-1158-gc1`，300 s 窗；GC 8 次 / 513 ms / max 109 ms / p50 57 / p95 109）+ 六数（164,914 / 21,673 / 95 / 944.040 / 720 / 8）+ 8 条 GC 事件表 + 产物身份（`GC-TIMELINE-ALIGN.md` `D5FE4C92…`/866B、`.json` `42249F66…`/1,904B、receipt `F87E7E21…`/21,894B）+ 三假设合并（ρ=0.025 / weak / 0-95）+ 边界（不写 GC 因果、单帧归因 `UNCOVERED(per-instant-callstack)`、`productAcceptance=false`）。
+- **#291 GC 轨工具面**：comment **6948**，883 字符 / 1,079 B（回读 `exactMatch=true`）；标签未动、票 open。内容 = `OBSERVED(gc-track)`（`startPayload={"track":"gc"}`、`statusStart/Stop.track=gc`、`gcSelfProof={before:0,after:1,delta:1,ok:true}`、`gc-events.jsonl` 8 行、driver `35FFE11C…`/87,990B、gate 25/25、mock 85/85）+ 收口观察（六数与 0/95）+ `productAcceptance=false`、不写 GC 因果。
+- **核对**：`GC-TIMELINE-ALIGN.json` 实读（gcCount 8 / total 513 / max 109 / p50 57 / p95 109 / combatLongFrames 95 / gcOverlapFrames 0 / gcStartInsideFrames 0 / verdict 一致）；两产物 SHA/字节与 Lead、sisyphus-b 给的一致；receipt `F87E7E21…`/21,894B、`gc-events.jsonl` 8 行实读一致；`SLEEPY-DONE.json` = samples 164,914 / durationSeconds 330.047 / coveredFrames 21,673 / COVERED；B 帧表实算 combat 长帧 95、combat max 944.04；截图 PNG 720；driver `35FFE11C…`/87,990B、gate 25/25、mock 85/85 实读一致。
+- **口径裁定（Lead 2026-10-23 12:0x，采纳）**：票面用 receipt `windowSeconds=300`（`windowStartWall→windowEndWall`=300.002 s），sleepy `durationSeconds=330.047` 另列；**`300.264` 无字段来源，不出现在票面**——若日后要表达 run 墙钟，必须指到 `case-result.json` / `launch.json` 的具体字段名，否则删掉。两条评论 6947 / 6948 已由 Lead 收讫（标签未动、票 open）。
+
+### 19.9 atlas-c 回执（#23 主线程等待原语只读扫描）
+
+- **#23**：comment **6950**，1,940 字符 / 2,750 B（回读 `exactMatch=true`）；标签未动、票 open。内容 = ① `OBSERVED(mod-main-thread-no-blocking-wait-in-gameplay-and-network-paths)`（`WaitOne/.Wait/事件/信号量/Mutex/Task.Wait/Join/SpinWait/Monitor` 全 0；UDP `EtgMultiplayerUdpTransport.cs:190` 先 `Available<=0` 再 `ReceiveFrom`；Steam 非阻塞 `TryReceive`）② `OBSERVED(mod-main-thread-has-two-bounded-sleep-retries)`（`Clipboard.cs:77/108` 5×10ms=≤50ms、`SteamBridge.cs:2343` ≤2s，均不在战斗/网络泵路径）③ `OBSERVED(mod-locks-are-short-and-worker-io-outside-lock)`（`DiagnosticLog.cs:311/393/434/446/478` 只赋值；worker `:425-429` `IsBackground`、锁外 IO `:463-465`，无 Join）④ 归因边界：战斗帧无等待原语 ⇒ ntdll 两热点不能归因于 mod 等待代码，来源仍 `UNCOVERED(need-runtime-managed-stacks)`；DNS `FoyerLobby.cs:1202` 与 `AutoFlush` `EtgMultiplayerMod.cs:1301-1302` 停顿 `UNCOVERED` ⑤ `productAcceptance=false`。
+- **核对**：产物 `EXPLORE-MAINTHREAD-WAITS.md` = `D027AF3A…`/8,961B 实读一致；引用的代码行全部只读核对（`UdpTransport.cs:190`、`Clipboard.cs:15-16/77/108`、`SteamBridge.cs:2343`、`DiagnosticLog.cs:311-317/425-429` 五处 `lock`、`FoyerLobby.cs:1196-1207`、`EtgMultiplayerMod.cs:1302`）。
+- **未重复**：6947（GC 时间线）数据未复述，仅交叉引用；6926（会话/分片级热点）同样只引用。
+
+### 19.10 atlas-c 回执（#23 .sleepy 父帧归属）
+
+- **#23**：comment **6951**，1,951 字符 / 2,670 B（回读 `exactMatch=true`）；标签未动、票 open。内容 = `OBSERVED(main-thread-waits-inside-UnityPlayer)`：`ntdll+0x161e94`（ZwReleaseSemaphore）151 叶栈 / 1.2023 s（8.01%）→ 父 `KERNELBASE!0x24c0b ReleaseSemaphore` 100% → 祖父 UnityPlayer 100%（top `0x4a5317` 89.84%）；`ntdll+0x161dd4`（NtWaitForSingleObject）18 栈 / 0.3083 s（2.05%）→ 父 `KERNELBASE!0x1be9f WaitForSingleObjectEx` 100% → 祖父 UnityPlayer 100%（top `0xa9dc6a UnityMain` 84.40%）；depth ≤6 无 `mono.dll`/`EtG.exe`/我方 DLL；边界 `UNCOVERED(which-UnityPlayer-subsystem)`、不能映射具体长帧（无 per-sample/线程/帧号 ⇒ `UNCOVERED(per-instant-callstack)`）；`productAcceptance=false`。
+- **核对**：分析件 `EXPLORE-SLEEPY-PARENT-STACKS.md` = `6521D1B0…`/11,287B 实读一致；输入 `build/289-external-20261022-2024/boss-main.sleepy` 实算 SHA256 = `e6add3bc…bba054c`（197,543B）与材料一致。
+- **口径要点（票面已写明）**：该 `.sleepy` 是 **#289 外取证窗的 boss-main 捕获（Samples 7,487 / Duration 15.016 s）**，**不是** r3–r6 循环窗；8.01% / 2.05% 是**该 15 s 捕获内的权重占比**。重建口径：`Callstacks.txt` rows 5,733 / 权重合计 15.0184 s，`IPCounts.txt` rows 1,751 且合计一致（差 ≤3 µs）。
+
+### 19.11 atlas-c 回执（#23 边界收窄补充）
+
+- **#23**：comment **6952**，633 字符 / 857 B（回读 `exactMatch=true`）；标签未动、票 open。内容 = 把 6950 的 `UNCOVERED(need-runtime-managed-stacks)` **按 6951 父帧链结果收窄为 `UNCOVERED(which-UnityPlayer-subsystem)`**；补记 `depth ≤ 6` 未见 `mono.dll` / `ntdll.dll` / `EtG.exe` / 我方 DLL；仍存 `UNCOVERED(per-instant-callstack)`（不能映射具体长帧）；`productAcceptance=false`。
+- **缘由**：sisyphus-b 的定稿消息与已发的 **6951** 内容基本重合（含产物 `6521D1B0…`/11,287B、输入 sleepy `E6ADD3BC…`，均已核现盘），唯一实质增量为「need-runtime-managed-stacks → which-UnityPlayer-subsystem」的收窄表述，故只补 6952，未重复整篇。
+
+### 19.12 atlas-c 回执（#302 Phase 0 首窗 netMs）
+
+- **#302**：comment **6953**，2,576 字符 / 3,395 B（回读 `exactMatch=true`）；标签未动、票 open。内容 = 窗 `native-20261023-1210-modinstr`（300 s、role=B、segment=30 s、stride=1、env 7 项、`COLLECTED`、patches 3/3）+ 六数（165,064 / 20,707 / 78 / 640.429 / 732 / 10,953）+ netMs（p50 124.2 / p95 522.2 / p99 1,045.0 / max 14,355.6；>1ms 122=1.114%、>5ms 3、>10ms 1；分项 send/trySend/recv）+ 长帧组 vs 非长帧组（78 帧 594.5/2,169.1/2,945/33.333% vs 10,875 帧 123.7/497.8/0.883%；4.806×、37.76×）+ `OBSERVED(net-companion-signal, magnitude-insufficient, direction-undetermined)` + A/B `OVER_BUDGET`（|Δp95| 13.495%、p99 +11.244%；插桩自身开销；默认须 `STRIDE>=8` 或分段采样）+ 产物三件（summary `3AFF12B2…`/13,146B 有效；`011EE53F…`/4,012B 作废 `UNCOVERED(capture-missing)`；canonical 脚本 `E294EA19…`/4,348B、输出 `046FCE5A…`/1,711B）+ `productAcceptance=false`。
+- **核对**：canonical `native/MODINSTR-CANONICAL.json` 实读 = `046FCE5A…`/1,711B（netUs 124.2/522.2/1045/14355.6、thresholds 122/3/1、longFrames 78 / longNetUs 594.5/2169.1/2945/hit1ms 33.333%、nonLong 10,875 / 123.7/497.8/0.883%、ratio 4.806/37.76、script `E294EA19`/4,348B）；TSV 独立复算 on 帧 10,953、p50 124.2（p95/p99 与 canonical 差 ≤2.5µs，分位插值法差异）、>1ms 122；`SLEEPY-DONE` 165,064/20,707/COVERED；截图 PNG 732；`status.frames.onFrames=10,953`、patches installed 3 / failed []、env 5 键 + snapshot 7 项。
+- **两处口径备注**：①根目录 `MODINSTR-CANONICAL.json`（`733AC551…`/4,399B，较早版本）long p50 记 626.3，票面已声明**不作依据**，只认 `native/` 的 `046FCE5A…`；②若按 `BULLET-PRESENCE` 区间统计**全窗**（含 off 段）长帧 = 135、max 798.529 ms，与 canonical 的 **on 段 78** 非同口径——票面把 78 明确标为「on 段长帧」，避免误读为全窗 combat 长帧总数。
+
+### 19.13 atlas-c 回执（#23 300 s 父帧复核）
+
+- **#23**：comment **6954**，2,394 字符 / 3,074 B（回读 `exactMatch=true`）；标签未动、票 open。内容 = `OBSERVED(parent-stacks-reconstructed-300s)`：r10（`93ADF423…` / 164,931 samples / 330.032 s）与 gc1（`1776CECF…` / 164,914 / 330.047 s）；`ZwReleaseSemaphore` r10 8.842%（29.1824 s / 2,365 叶栈）、gc1 13.221%（43.6332 s / 3,182），两窗父 `KERNELBASE!0x24c0b` 100% → 祖父 UnityPlayer 100%（top `0x4a5317` 86.22%/86.86%）；`NtWaitForSingleObject` r10 1.196% / gc1 2.672%，父 99.75%/99.46%、祖父 UnityPlayer 92.10%/95.83%（非 100%，余 AkSoundEngine/AkFlanger/ntdll；本两窗 mono 0.00%）；两 IP 合计 85.5812 s / 660.07 s = **12.97%**；分母 = Callstacks 总权重（≈330 s，含 attach）；边界 `UNCOVERED(which-UnityPlayer-subsystem)` + `UNCOVERED(per-instant-callstack)`；与 6951（15 s 捕获）不同输入不可混用；`productAcceptance=false`。
+- **核对**：分析件现盘 = `648B4F8B…` / 11,015 B（**与 sisyphus-b 消息里的 `84C1FAE4…`/10,930 B 不同**：消息后文件被改版，票面按现盘写并在评论中注明差异）；两条 sleepy 现盘 SHA256 与文档一致（`93adf423…`、`1776cecf…`）；文档内两张祖父帧模块表确证 mono 0.00%。
+- **提示**：Lead 的消息把「mono」列入 `0x161dd4` 的少量残差，但文档两张模块表 mono 均为 **0.00%**，票面按文档写 0.00%；如需改写请示下。
+
+- **Lead 裁决（2026-10-23 12:2x，采纳）**：①产物以现盘 `648B4F8B…`/11,015 B 为准（`84C1FAE4…` 是改版前值）；②**后续文本不再提 mono 0.00%**，`0x161dd4` 残差只写 AkSoundEngine / AkFlanger / ntdll（6954 已发的提及保持原样、不补更正）；③「不同输入、数字不可混用」已足够，不用「初步 / 正式」字样；④**按不重复原则停发票面**，等 **ONSCREEN A/B** 结果后再动票面。
+
+## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
+
+### 20.1 GC 窗（唯一一次，不再重开）
+
+- run `native-20261023-1158-gc1`：track=gc、startPayload/statusStart.track=gc、gcSelfProof `{before:0,after:1,delta:1,ok:true}`、gc-events.jsonl 8 行；driver `35FFE11C…/87,990B`（gate 25/25、mock 85/85，minos `f2ed8d01…`，commit `cd26085`）。
+- gcCount **8**、gcTotalMs **513ms**、gcMaxMs **109ms**（p50 57/p95 109）；六数 samples **164,914** / coveredFrames **21,673** / combat>100 **95** / max **944.040ms** / 截图 **720**。
+- 对齐：95 个 combat 长帧与 GC `[startMs,endMs]` 重叠 **0（0.00%）**；起点落 GC 区间 **0** ⇒ 判 `OBSERVED(gc-timeline + combat-long-frames: 0/95)`；仅时间对齐观察、不写 GC 因果、单帧归因 `UNCOVERED(per-instant-callstack)`、productAcceptance=false。
+- 票面：#23 comment **6947**、#291 comment **6948**（atlas-c，exactMatch，标签未动）。GC 窗时长以 receipt `windowSeconds=300`/300.002s 为准（**不写 300.264**）。
+
+### 20.2 主线程等待原语与 sleepy 父帧归因
+
+- 代码扫描（`EXPLORE-MAINTHREAD-WAITS.md` `D027AF3A…/8,961B`）：`OBSERVED(mod-main-thread-no-blocking-wait-in-gameplay-and-network-paths)`（WaitOne/.Wait/事件/SemaphoreSlim/Mutex/Task.Wait|Result|GetAwaiter/Thread.Join/SpinWait/Monitor 全 0；UDP 先 `Available<=0` 再 ReceiveFrom `EtgMultiplayerUdpTransport.cs:190`、Steam TryReceive 非阻塞）；`OBSERVED(mod-main-thread-has-two-bounded-sleep-retries)`（剪贴板 `EtgMultiplayerClipboard.cs:77/108` 5×10ms、steam-probe 自环 `EtgMultiplayerSteamBridge.cs:2343` ≤2s，均不在战斗/网络泵路径）；`OBSERVED(mod-locks-are-short-and-worker-io-outside-lock)`（`DiagnosticLog.cs:311/393/434/446/478`，临界区只赋值；上传线程锁外 IO、无 Join；`FoyerLobby.cs:1202` DNS 与 `EtgMod.cs:1302` AutoFlush 属阻塞 IO，停顿 `UNCOVERED`）。票面 #23 comment **6950**。
+- `.sleepy` 父帧（`EXPLORE-SLEEPY-PARENT-STACKS.md` `6521D1B0…/11,287B`；输入 `boss-main.sleepy` `E6ADD3BC…/197,543B`、Samples 7,487/15.016s）：`ntdll+0x161e94`（ZwReleaseSemaphore）151 叶栈/1.2023s（8.01%）→ `KERNELBASE!0x24c0` 100% → `UnityPlayer` 100%（top `0x4a5317` 89.84%）；`ntdll+0x161dd4` 18 栈/0.3083s（2.05%）→ `KERNELBASE!0x1be9f` 100% → `UnityPlayer` 100%（top `0xa9dc6a UnityMain` 84.40%）；depth≤6 无 mono/ntdll/EtG.exe ⇒ `OBSERVED(main-thread-waits-inside-UnityPlayer)`，`UNCOVERED(need-runtime-managed-stacks)` 收窄为 `UNCOVERED(which-UnityPlayer-subsystem)`；不能映射具体长帧。票面 #23 **6951/6952**。
+
+### 20.3 #302 Phase 0 首窗（netMs）
+
+- run `native-20261023-1210-modinstr`（300s；env 7 项：MOD_INSTR=1/ROLE=B/SEGMENT_SECONDS=30/STRIDE=1/FRAME_LEDGER=1/ALLOC_HOOKS=1/ALLOC_INTERVAL=2；status COLLECTED；patches 3/3）。
+- **唯一有效 summary** = `native/mod-instr-summary.json` **`3AFF12B2…/13,146B`**（mtime 12:12）；根目录 `011EE53F…/4,012B` 是首次 `-Run` 传根目录的 `UNCOVERED(capture-missing)` 版本，**作废**（差在整份 netMs 段，非算法差异）。
+- canonical 脚本 `tools/analyze-modinstr-net.py` **`E294EA19…/4,348B`**，输出 `native/MODINSTR-CANONICAL.json` **`046FCE5A…`**（输入 frames `02665BB9…`、frame-times `8FE4F503…`）；prometheus 独立复跑同 SHA。
+- net（on 帧 10,953，send+trySend+recv）：p50 **124.2µs** / p95 **522.2µs** / p99 **1,045.0µs** / max **14,355.6µs**；>1ms **122（1.114%）**、>5ms 3、>10ms 1。
+- 长帧组（78）vs 非长帧组（10,875）：中位 **594.5 vs 123.7µs（4.806×）**、p95 **2,169.1 vs 497.8µs**、>1ms 命中 **33.333% vs 0.883%（37.76×）**、>5ms 0% vs 0.028%；但绝对量级 p95 2.2ms/max 14.4ms，**解释不了 100–2500ms 长帧**、方向未定 ⇒ `OBSERVED(net-companion-signal, magnitude-insufficient, direction-undetermined)`；不写网络/Steam 主因。
+- A/B 插桩开销：off p95 19.985ms vs on 22.682ms，**|Δp95|=13.495%（p99 +11.244%）⇒ OVER_BUDGET**（插桩自身开销、非产品回归）；结论：默认必须 **STRIDE>=8 或分段采样**；stride=1 仅诊断窗并标 OVER_BUDGET；productAcceptance=false。
+- 626µs 差异定因：旧实现 nearest-rank p50（78 长帧取第 39 个）vs canonical `statistics.median`（39/40 平均）；`longFrames50.netP95Us=2061.4` 是 >50ms 组，另一对齐；票面以 594.5 为准。
+
+### 20.4 下一步（Lead 定）
+
+- 等 momus 对 `PLAN-23-ONSCREEN-VS-OFFSCREEN.md`（`6069C80D…/9,278B`）GO ⇒ 单槽跑 6 段 A/B（只切复制弹丸 sprite `renderer.enabled`；OFF 是诊断臂，不是交付方案）。
+- PlayerMeshes A/B（`PLAN-23-PLAYERMESHES-AB.md`）按 momus R1–R5 改计划后复审，GO 前不实现；执行排在净测/可视性实验之后。
+- `wt/248-b1` src 两轴补窗仍排最后；#302 native 不再另开。
+## 21. #23 ONSCREEN A/B 窗关回执（atlas-b，12:40–12:42）
+
+- **窗**：`native-20261023-1235-onscreen-ab1`；**窗关 2026-10-23T12:40:19+08:00**；EtG / EnterTheGungeon / csc / sleepy 进程 = **0**（PID 21064/29948 已退出；atlas-b 用 `tasklist` 复核无匹配）。
+- **工作树还原**：`tests/RealPlayOnScreenAb.cs` = **`7F01D13D… / 15,672 B`**（atlas-b 实测）；与 `build/lane-stutter/native-20261023-1235-onscreen-ab1/native/inputs/RealPlayOnScreenAb.cs`、`build/lane-stutter/onscreen-compile-20261023-123303/inputs/RealPlayOnScreenAb.cs` **byte-identical**（三者同 SHA `7F01D13D…`）；该文件在 git 中为 **untracked（`??`）**，还原非 checkout 路径、以内容身份为证。
+- **限制（照录、不收敛）**：`UNCOVERED(a-side-segments-absent)`（A 侧 0 段）；`deviation(offline-no-receipt)`（29/29 无落盘收据）；OFF 段 `offSetEqual=0`（extra=33）为运行版无 prune 的已知行为。
+- **票面**：#23 **未写**（等证据齐 + sisyphus 放行）；本窗不产生产品通过结论，`productAcceptance=false`。
 
