@@ -469,3 +469,10 @@
 - **角色分派（Lead 明文，立即生效）**：`sisyphus`（本会话）**唯一**可 `commit`/`cherry-pick`/`push`，**已推送提交禁 `amend`/禁 `reset`**，每次 git 前后留 `git status` + `git log --oneline -3` 存档；`sisyphus-b` **停止一切 git ref 操作**，改为内容+协调+**待入库清单（路径+SHA256+字节）**报 sisyphus；`minos` 只写 `build/` 审计、不入 ref、报路径+SHA；`atlas-c`（= atlas-b）只写**票面/台账内容**、不提交、报台账 SHA。依据：12:43–12:45 的 `amend/reset` 抖动系**双写者**所致 ⇒ 即起**单一写者**。
 - **当刻基线**：`main = origin/main = a4186c9`（「docs: 台账 §21/§22 校号 refs #23」）；本节追加前文件 = **455 行 / 69,567 B / `A670183E…`**（worktree clean）。
 - **票面状态**：#23 open（ONSCREEN 结论**未写**，等 Lead 授权）、#291 open（6912，等 P1 签章后写）、#248 open + `lane-blocked`（6913，补窗待定）、#263 closed（6910/6915）；**未改标签**，`productAcceptance=false` 口径不变。
+
+## 24. 票面回执（atlas-c = atlas-b，12:49–12:52）
+
+- **#23 判词已写**：评论 **6966**（2,323 字符，`exactMatch=true`，12:49:27 +08）—— `INCONCLUSIVE(visibility-ab)` + `OBSERVED(onset-ab: pooled Δp95=+0.067%; per-pair +11.047%/+1.185%/−11.298%; >50ms 46 ON vs 72 OFF)` + 结论句「没有证据支持客机复制弹幕的渲染是长帧原因；只否定这一子项」+ 四数/六段 + 身份签章（commit `eeaf4ff` / tree `618f808b…`；minos `merge_ok 77BFF60D…`，审计 `AF852295…/2,939B`）+ 限制（`UNCOVERED(a-side-segments-absent)`、四条 deviation、offline log `362E7F31…/909B` 关 `offline-no-receipt`、`7997a0cc` 作废、OFF `extra` 已知行为）；票保持 open、**标签未改**、`productAcceptance=false`。
+- **新容器票 #304 已建**：`perf 主线：分配/GC 扫描与可见性开销 A/B（P1→P3）`（open、无标签；body `exactMatch=true`，PATCH 后 **1,676 字符**）。正文=①背景（#23 判词 / ρ=0.0250 / GC 零重合 / `ntdll!ZwReleaseSemaphore` 邻域）②P1→P3 阶段门（P1 分配扫描+单槽 A/B；P2 按 P1 收敛；P3 收口）③关联 #23/#291/#302 + 单槽纪律 + `productAcceptance=false` + `refs #304`；并注明实现切分以 hephaestus `build/lane-stutter/PLAN-PERF-ALLOC-SCAN.md` 草稿（**`729F6272…/9,893 B/71 L`**：C1/P1 `TickCombat` discard 复用、C2/P2 mesh 扫描降频+数组复用、C3/P3 命中包预分配）与 momus 审后版本为准。
+- **当前基线**：`main = origin/main = a29c01e`（「docs: 台账 §19.14…」）；本文件为 worktree 在途内容（未提交），最终 SHA 报 sisyphus。
+- 待：hephaestus 正式 plan → momus 审 → P1 实现 → 单槽 A/B → P2 → P3（均未启动）。
