@@ -615,18 +615,32 @@
 - **清理已完成（Lead 亲自执行，已删除）**：**释放 ≈ 36.27 GB** —— **ETL `session-20261023-150922.etl` = 27,826,061,312 B** + **其它 ≈ 8.44 GB**（`dxgi-43-162.csv` 181,336,652 B、80,042,608 B、1,103,876 B、314,468,458 B、276,903,485 B、63,995,954 B、1,085,333 B 等中间产物 + **旧 7,535,067,136 B ETL** + **112,669,696 B `.NGENPDB`**）；`build/lane-302/wprctl` **36,455,603,869 B → 112,805,849 B**（**现盘实测 112,805,849 B，一致**）；**G: 空闲 896,443,854,848 B**；**保留** `gpu-summary.txt`（98,198 B）、`WPR-CPU-LONGFRAME-SUMMARY.*` 与脚本；**残留** `session-20261023-150922.etl.NGENPDB` 目录（计入上述 112.8 MB，不作证据）。
 - **状态**：**GPU 归因待定**（本窗 ETL 受限已收口）；`productAcceptance=false`；未做任何 git 写操作。
 
-### 19.36 atlas-c 回执（#302 终窗终值：patches 4/4 + 长帧 preRender-dominant、update 排除）
+### 19.36 atlas-c 回执（#302 终窗 1540：patches 4/4 + 干净四值；长帧 preRender-dominant）
 
-- **窗**：`build/lane-302/native-20261023-1540-final-phase`（`FINAL-STARTING @15:39:33`，**窗停于 15:46**、`EtG.exe`=0）；口径 **`-Floors 3 -Seconds 300 -CombatCapture -ProbeProfile Full` + `ETGM_PHASE_TRACE=1`**；**`patches.installed = 4` / `failed = 0` / `faulted = false`**；targets = **`found:GameManager.Update()`、`found:EtgMultiplayerPlugin.Update()`、`fixedUpdate = missing`**；**overhead `nsPerMark 12.5` / 1.59 µs/帧**；**`status.state = probe-close`**；`case-result` = **`BB952279…/111,658 B`**、`status = NATIVE_OBSERVED_REVIEW_REQUIRED`。
-- **帧数据（终值）**：`frame-times.tsv` = **`37F2CB9E…/2,648,387 B`**、**n = 25,076**、span **4.8 → 374.9 s**、**非加载 24,884**、**`>50 ms` = 153**、**`>100 ms` = 129**；**p50 12.804 / p95 20.627 / p99 33.443 / max 2,019.827 / mean 14.508 ms**。
-- **phase 终值**：`phase-trace.tsv` = **`2815FC81…/3,476,659 B`**、**rows 25,076**、**longFrame 129**、**`avgTotal 222.1 ms`**；**长帧阶段均值 / 占比**：**preRender 120.2（54.1%）**、**probeLate 57.2（25.8%）**、**otherUpdate 28.8（13.0%）**、**modHook 15.0（6.8%）**、**unaccounted 15.4（6.9%）**、**update 0.2（0.1%）**、**renderCpu 0.0（0.0%）**。
-- **classify（129）**：**`compute-suspected 127` / `waiting-suspected 2`**；**TOP maxPhase：preRender 98 / probeLate 20 / otherUpdate 9 / unaccounted 2**。
-- **判词**：**`OBSERVED(phase-trace-full: long frames preRender-dominant; update excluded)`**；**`update` 占比 0.1% ⇒ 游戏自身 `Update` 逻辑排除**；**落点集中 `preRender`（渲染提交/呈现侧）**；**不写因果**。
-- **保留限制**：**`UNCOVERED(fixed-step-boundary)`**、**`UNCOVERED(frame-gap-not-separable)`**、**`UNCOVERED(render-cpu-not-separable)`**。
-- **身份 SHA（现盘核）**：frame-times `37F2CB9E…`、phase-trace `2815FC81…`、status `C2214F6A…/846 B`、case `BB952279…/111,658 B`。
+- **窗**：`build/lane-302/native-20261023-1540-final-phase`（`FINAL-STARTING @15:39:33`，**停于 15:46**、`EtG.exe`=0）；口径 **`-Floors 3 -Seconds 300 -CombatCapture -ProbeProfile Full` + `ETGM_PHASE_TRACE=1` / `STRIDE=1`**；产品 **`54EB31AA…`**；B **`done = PASS real play`**；`case-result` = **`BB952279…/111,658 B`**、`status = NATIVE_OBSERVED_REVIEW_REQUIRED`；**`patches.installed = 4` / `failed = 0` / `faulted = false`**；targets = `found:GameManager.Update()`、`found:EtgMultiplayerPlugin.Update()`、`fixedUpdate = missing`；**overhead `nsPerMark 12.5` / 1.59 µs/帧**；`status.state = probe-close`。
+- **帧数据（终值）**：`frame-times.tsv` = **`37F2CB9E…/2,648,387 B`**、**n = 25,076**、span **4.8 → 374.9 s（覆盖 370.1 s）**；**warm 24,884**（loading **192**）；**`>100 ms` = 129（≥10 ⇒ 复现成立）**、**`>50 ms` = 153**；**p50 12.804 / p95 20.627 / p99 33.443 / max 2,019.827 / mean 14.508 ms**。
+- **phase 终值**：`phase-trace.tsv` = **`2815FC81…/3,476,659 B`**、**rows 25,076**、**longFrame 129**、**avgTotal 222.1 ms**；**四值 classify：compute-suspected 127 / waiting-suspected 2**；**TOP maxPhase：preRender 98 / probeLate 20 / otherUpdate 9**；**`externalStallHint = 20`**。
+- **长帧阶段（中位）**：**preRender 110.364** / **otherUpdate 10.375** / **unaccounted 5.341** / **modHook 4.141** / **update 0.159** / **renderCpu 0.062** / **probeLate 0.078 ms**；**total 133.799 ms**、**phasesSum 128.08 ms**。占比（均值口径）：preRender **54.1%**、probeLate 25.8%、otherUpdate 13.0%、modHook 6.8%、unaccounted 6.9%、**update 0.1%**、renderCpu 0.0%。
+- **全量分位（p50 / p95 / max，ms）**：**preRender 5.638 / 6.802 / 437.988**；**probeLate 0.066 / 1.262 / 1,406.004**；**otherUpdate 3.147 / 6.581**；**total 12.804 / 20.627**。
+- **判词**：**`OBSERVED(phase-trace-4of4: 长帧 preRender-dominant / compute-suspected，waiting ≈ 0)`**（早期表述 `phase-trace-full` 同义，**以 `4of4` 为定稿写法**）；**`update` 0.1% ⇒ 游戏自身 `Update` 逻辑排除**；**落点集中 `preRender`（渲染提交/呈现侧）**；**不写等待因果**；与 **1438 旧窗（2/4；preRender 85/114）方向一致**，**此窗为干净替换**。
+- **限制**：**`UNCOVERED(fixed-step-boundary / frame-gap-not-separable / render-cpu-not-separable)`**；**analyzer `headerMatches=false` / `rowsHave25Columns=false`**（分析器期望 **25 列**含 `renderPresentMs` / `frameEndGapMs`，**探针只写 23 列**）⇒ **`UNCOVERED(render-present-boundary-not-emitted)`**（**注：FE 窗 25 列已补测，`renderPresent`/`frameEndGap` 的 `-1` 计数均为 0，该 UNCOVERED 在 FE 窗解除 ⇒ 见 §19.37；本窗历史事实不改写**）；**截图 677**。
+- **产物 SHA（现盘核四项）**：frame-times `37F2CB9E…`、phase-trace `2815FC81…`、status `C2214F6A…/846 B`、case `BB952279…/111,658 B`；summary.json `98CEED14…`、summary.md `E83B15AC…`（按报入）。
 - `productAcceptance=false`；未做任何 git 写操作。
 
 
+
+### 19.37 atlas-c 回执（#302 FE 窗：帧尾直接测量 renderPresent/frameEndGap；两 mark 全窗正常）
+
+- **窗**：`build/lane-302/native-20261023-1550-fe`（**15:49:36 起、窗停 15:56**、`EtG.exe`=0）；口径 **Full + `ETGM_PHASE_TRACE=1` / `STRIDE=1`**（**25 列探针**）；产品 **`54EB31AA…`**；**`patches.installed = 4` / `failed = 0` / `faulted = false`**；**`state = probe-close`**；`uncovered = [fixed-step-boundary, frame-gap-not-separable, render-cpu-not-separable]`；`case-result` = **`C287BE7F…/111,643 B`**、`status = NATIVE_OBSERVED_REVIEW_REQUIRED`。
+- **帧数据**：`frame-times.tsv` = **`1F1BEDB9…/3,168,703 B`**、**n = 29,780**、span **4.8 → 382.1 s**、**warm 29,587**（loading **193**）；**`>50 ms` = 154**、**`>100 ms` = 97**；**p50 11.176 / p95 17.262 / p99 28.259 / max 1,959.860 / mean 12.498 ms**。
+- **phase**：`phase-trace.tsv` = **`23CB9288…/4,477,145 B`**、**rows 29,780**、**表头 25 列**（现盘核，`headerMatches` 应 true）、**longFrame 97**、**avgTotal 228.0 ms**。
+- **长帧阶段均值 / 占比**：**preRender 106.77（46.8%）**、**probeLate 70.10（30.7%）**、**renderPresent 53.67（23.5%）**、otherUpdate 31.30（13.7%）、modHook 20.16（8.8%）、unaccounted 19.47（8.5%）、**frameEndGap 13.16（5.8%）**、**update 0.25（0.1%）**、renderCpu 0.04（0.0%）。
+- **中位 vs 均值（重尾证据）**：长帧中位 **total 124.624**、**preRender 99.182**、**probeLate 0.066**、**renderPresent 4.294**、**frameEndGap 2.027 ms** ⇒ **`probeLate` / `renderPresent` 由少数长帧拉高**（**23 个长帧 maxPhase=probeLate、60 个=preRender**）。
+- **`-1` 计数**：**`renderPresent` = 0**、**`frameEndGap` = 0** ⇒ **两处 mark 全窗正常**，`UNCOVERED(render-present-boundary-not-emitted)` **在本窗解除**（§19.36 只加注跨引、不改历史事实）。
+- **classify（97）**：**compute 93 / waiting 4**；**TOP maxPhase：preRender 60 / probeLate 23 / otherUpdate 10 / unaccounted 4**。
+- **判词**：**`OBSERVED(frame-end: renderPresent 23.5% < 门槛 ⇒ GPU 重试不触发；preRender 46.8% 最大；probeLate 30.7% 属探针开销、需减负复核)`**；**`frameEndGapAvg 5.8%`**；**不写因果**；**减负计划（关 chunk 采集）待执行**。
+- **产物 SHA（现盘核）**：FT `1F1BEDB9…/3,168,703 B`、PT `23CB9288…/4,477,145 B`、status `97C840F0…/864 B`、case `C287BE7F…/111,643 B`。
+- `productAcceptance=false`；未做任何 git 写操作。
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
