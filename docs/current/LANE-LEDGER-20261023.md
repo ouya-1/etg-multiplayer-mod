@@ -743,6 +743,7 @@
 
 - **IO 分布**：`ioReadKb` **p50 0 / p95 0 / p99 0 / max 328,138.6 KB**；`ioWriteKb` **p50 0 / p95 9.28 / p99 233.6 / max 519.7**（长帧中位 2.64）；**`ioReadKb > 1 MB` 的帧 34 个**，**集中在 5–7 s（启动/首层生成）、26–27 s、205.5 s 等少数时刻**；**峰值帧 t=5.0 s**（`total` **1,989.5 ms**、`ioRead` **328,139 KB**、`pageFaults` **398,315**）；另 f10 23,148 KB/984 ms、f13 23,537 KB/381 ms ⇒ **IO 峰值成簇出现**（**与房间/资源加载时点对齐的可能性待下窗用房间标记验证**，只报观测）。
 - **判词（只报相关）**：**`OBSERVED(io-storm-long-frames: 35 non-GC long frames read 10,946KB/frame (peak 328,138KB in a 1,989ms frame, pageFaults 398,315) vs GC-group 0KB/frame ⇒ asset-streaming/decompression class, engine-side)`**；**不写因果**。
+- **注（已由 §19.46 修正）**：本表 **B 群 35 帧以启动帧为主**（`t < 10 s`，`ioRead` 均值 **76,461 KB**）；**游戏内（`t ≥ 10 s`）长帧 `ioRead` 均值仅 8 KB、无 >1 MB 帧** ⇒ **游戏内卡顿属 GC 类**；原表保留，结论以 §19.46 `CORRECTION(io-group-composition: …)` 为准。
 - **两类卡顿分离**：**GC 群**（频繁、≈143 ms、**无 IO**，`ioReadKb` 0.0 KB/帧）vs **IO 群**（少、≈712 ms、**大量读盘**：B 群平均 **10.7 MB/帧**、**峰值 ≈320 MB 单帧**）。
 - **限制**：**`UNCOVERED(working-set-not-separable)`** —— `workingSetMb` **整列 31,080 行全 0** ⇒ **列无效、不得当数据用**（perf-b 修复另案）。
 - `productAcceptance=false`；未做任何 git 写操作。
@@ -753,6 +754,19 @@
 - **`decision(stop-allocation-pooling-line: further pooling not pursued; audit Top10 remains as reference)`** —— **池化线到此终止**、**不再追后续池化**；**Top10 审计（`docs/current/AUDIT-hot-alloc-top10-20261023.md` / build 原件 `92F5A75A…/5,213 B`）保留作参考**。
 - **回退方式与现盘哈希**：`git checkout -- src/EtgMultiplayerWorld.cs src/EtgMultiplayerProtocol.cs` ⇒ **`src` 干净**；现盘 **World.cs = `c63f6c49…/90,674 B`**、**Protocol.cs = `7b89deae…/94,883 B`**（**均为 HEAD 版本**，与 `815c901` 一致）；`tests/*` 的 `M` 属 perf-b（`workingSetMb` 修复批），与本回退无关。
 - **审计留档（`build/lane-305/`，不入库）**：`RESULT.json` = **`E0BC8D9A…/8,637 B`**、`REVERTED-diff.patch` = **`62D64ED2…/4,151 B`**、`ESTIMATE.md` = **`3E80F515…/4,162 B`**，另有 `DIFF-SUMMARY.md` / `OFFLINE-LOG.md` / `README.md`（现盘核）。
+- `productAcceptance=false`；未做任何 git 写操作。
+### 19.46 atlas-c 回执（IOALIGN 窗：`workingSetMb` 修复生效；IO 峰值集中在启动、游戏内长帧非 IO 类）
+
+- **窗**：`build/lane-302/native-20261023-1725-ioalign`（**38 列**）；**起止 17:25:17.762 → 17:32:37.854**、**`childExit = 0`**、case **`NATIVE_OBSERVED_REVIEW_REQUIRED`** = **`A070FEFF…/111,652 B`**（**本窗干净**）；`FT` = **`1408553B…/3,236,314 B`**、**30,625 行**、**non 30,432**、`>50` **154**、**`>100` = 96（`0.315%`）**、**p50 11.424 / p95 17.731 / p99 26.244 / max 1,871.113 ms**；`PT` = **`C9F7929F…/6,687,146 B`**、**30,625 行 / 38 列**、**long 96**、**classify compute 94 / waiting 2**、maxPhase **preRender 59 / otherUpdate 16 / probeLate 19 / unaccounted 2**；status = **`56A92A81…/1,066 B`**；combat **A 657 行 / 43 段、B 654 行 / 41 段（floors 1–2）**；截图 **715**（现盘核）。
+- **`CORRECTION(io-group-composition: the 35-frame 'IO group' in §19.44 is dominated by startup frames (t<10s, ioRead mean 76,461KB); in-game (t>=10s) long frames show ioRead mean 8KB and zero frames >1MB ⇒ in-game stutter is GC-class)`** —— §19.44 原表**保留并已加注「已由 §19.46 修正」**。
+- **修正的精确边界**：全窗 `ioReadKb > 1 MB` 共 **34 帧** = **25 帧 `loading=1`** + **9 帧 `loading=0`**；9 帧中 **7 帧在 4.98–7.39 s（启动）**、**2 帧在 222.47 / 222.49 s**（**1,613 / 1,763 KB**，`total` **81.8 / 22.2 ms，非长帧**）；**游戏内（`t ≥ 10 s`、`loading=0`）最大 `ioReadKb` = 1,762.85 KB**，**仅这 2 帧 > 1 MB（0.007%）**。
+- **`workingSetMb` 修复生效**：**`-1` = 0**；**min 1,023.934 / p50 1,653.078 / p95 1,859.961 / max 1,863.094 MB**（旧窗全 0 作废）⇒ 列有效、可作诊断量；**长帧中位 1,664.33 MB vs 正常帧 1,653.08 MB（+11 MB）⇒ 工作集稳定 ≈1.65 GB、不区分长帧**。
+- **IO 峰值分布**：`ioReadKb` **p50 0 / p95 0 / max 328,139.25 KB**；top 集中**启动段 5.0–7.1 s**（f2 328,139/1,871 ms、f13 23,538.7/380.4、f10 23,066.6/1,025.9、f12 6,072.2/174.9），另一簇 **t ≈ 222.5 s floor2 room15 walk（0 enemies / 281 shots）** f17098/99 ≈ **1,613–1,763 KB**（22–82 ms）⇒ **IO 峰值与房间/资源加载对齐（启动 + floor2/15 过渡）、非密集战斗**；`ioWriteKb` p50 0 / p95 9.21、长帧中位 1.47。
+- **对齐检验（只报观测）**：**±2 s 命中 2/9 = 22%**（随机基线 ≈19%）、**长帧 ±2 s 命中 17/96 = 18%** ⇒ **不构成「房间预载」证据**。
+- **缺页与读盘一致**：**Pearson(`ioReadKb`, `pageFaults`) = 0.960（全窗逐帧）** ⇒ 缺页风暴确实由读盘驱动；`workingSetMb` 随读盘上升（**1,024 → 1,846 MB**）。
+- **A/B `StackOverflowException` = 0 / 0**（本窗监控项干净；现盘核）。
+- **判词（只报相关）**：**`OBSERVED(working-set: steady ~1.65GB; long-frame median 1,664MB vs normal 1,653MB, non-discriminating)`** + **`OBSERVED(io-align: read peaks concentrate at startup and floor2-room15 walk, not dense combat; long-frame tail not explained by IO)`**；**不写因果**；`productAcceptance=false`。
+- **状态**：`UNCOVERED(working-set-not-separable)` **本窗解除**（列已有效，`-1` = 0）；`CORRECTION(io-group-composition…)` 见上。
 - `productAcceptance=false`；未做任何 git 写操作。
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
