@@ -137,6 +137,8 @@ public static class ProjectileInstanceArenaPlan
     // the rest of the single-instance family; a different tile layout on either peer would crop the
     // entrance/fight/death differently, so the comparison would measure geometry instead of the product.
     public const string BossPresentationOldKingInstanceId = "boss-presentation-old-king";
+    // #84: the Gorgun/Meduzi presentation entry measures in the same peer-identical decoration-free room.
+    public const string BossPresentationGorgunInstanceId = "boss-presentation-gorgun-normal";
     // #79: the Trigger Twins pair is spawned at the frozen default room's centre and both bodies must be
     // cropped identically on both peers; the layout itself is unchanged.
     public const string BossPresentationTwinsInstanceId = "boss-presentation-twins";
@@ -571,6 +573,7 @@ public static class ProjectileInstanceArenaPlan
         // #78: the Old King entrance/fight/death sequence is staged at the room's centre, so the frozen
         // default 40x30 peer-identical room is what this entry measures in; no layout change is requested.
         new Admission(BossPresentationOldKingInstanceId, Default),
+        new Admission(BossPresentationGorgunInstanceId, Default),
         // #79: the twins presentation entry stages both bodies at the same frozen default room centre.
         new Admission(BossPresentationTwinsInstanceId, Default),
         new Admission(BossPresentationBulletKingInstanceId, Default),

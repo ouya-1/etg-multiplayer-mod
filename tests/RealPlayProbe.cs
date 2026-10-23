@@ -296,6 +296,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // #78: the Old King presentation entry's own diagnostic install (tests/RealPlayBossPresentationOldKing.cs).
         // It returns immediately unless this launch selected its instance id.
         InstallBossIntroOldKingDiagnostics(observation);
+        // #84: the Gorgun/Meduzi presentation entry's own diagnostic install (tests/RealPlayBossPresentationGorgun.cs).
+        InstallBossPresentationGorgunDiagnostics(observation);
         // #74: this entry's own diagnostic install. It returns immediately unless
         // forge-flame-pipe-contact is the instance this launch selected.
         InstallForgeFlamePipeDiagnostics(observation);
@@ -507,6 +509,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // #78: the Old King presentation entry's own per-frame sampler, a no-op unless
         // boss-presentation-old-king is the instance this launch selected.
         if (BossIntroOldKingMode) ObserveBossIntroOldKingFrame();
+        if (BossPresentationGorgunMode) ObserveBossPresentationGorgunFrame();
         // #79: the twins presentation entry's own frame-step, a no-op unless boss-presentation-twins is
         // the instance this launch selected; it owns its plan/ready/kill barriers and its receipts.
         if (RealPlayBossPresentationTwinsCase.Mode) RealPlayBossPresentationTwinsCase.Step();
@@ -1829,6 +1832,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 // #78: the Old King presentation entry runs its own case/cycle loop and writes one
                 // receipt per case.
                 else if (BossIntroOldKingMode) yield return BossPresentationOldKingChecks();
+                else if (BossPresentationGorgunMode) yield return BossPresentationGorgunChecks();
                 else if (ChainGunnerMode) yield return ChainGunnerChecks();
                 else if (ChainGunnerLiveMode) yield return ChainGunnerLiveChecks();
                 // #72: the challenge modifier's own check group; every other entry keeps its branch.
