@@ -792,7 +792,7 @@
 - **相关（只报相关）**：**`Spearman(nearest, total) = −0.109`（越近越长）**、**`Spearman(within64, total) = 0.167`**。
 - **去混杂（Lead 算，按 ±50 ms 堆下降切分）**：**非 GC 邻域帧里 `nearest ≤ 64` 长帧率 0.983%（n = 1,730）vs 远距 0.075%（n = 2,657）vs 无弹 0.100%（n = 21,949）⇒ ≈10–13 倍**。
 - **长帧分群**：**GC 群 69 帧**（有弹 **23%**、`nearest` p50 **67.9 px**）；**非 GC 群 41 帧**（有弹 **46%**、`nearest` p50 **18.7 px**）。
-- **距离-帧时长剂量-反应（剔除 GC 邻域帧、仅有弹帧；我独立复算一致）**：
+- **距离-帧时长剂量-反应（剔除 GC 邻域帧、仅有弹帧；我独立复算一致）**： **（已由 §19.50 修正：距离与弹量混杂 —— 0–16px 平均 59.4 发 vs 128–256px 19.8 发；按弹量分层后 <32px 仍高约 7–10 ms，但 30–40× 梯度不成立；原表保留）**
 
 | 最近弹距(px) | n | total 均值 | p95 | preRender 均值 | >100 ms 占比 |
 |---|---:|---:|---:|---:|---:|
@@ -822,6 +822,25 @@
 - **局限**：①**机制未定** —— 非 GC 贴脸长帧均值 **`preRender` 145.9 ms / `renderPresent` 114.2 ms / `otherUpdate` 21.6 ms**，**仅描述相位分布、不写因果**；②**探针归属偏差** —— `probeLate` 在 **110 帧中 26 帧 > 50 ms（p95 317 ms）** ⇒ **GC 常落在探针 late 段、`total` 归属受影响**；③**命中样本极小且口径敏感**（4 秒/129 帧 vs ±0.5 s/6 秒/124 帧）；④`productAcceptance=false`。
 - **状态**：§19.48 的 **`INCONCLUSIVE(proximity: small sample; needs denser-bullet window)` 已由本节升级**（样本达 110 长帧、有弹长帧 35）。
 - 未做任何 git 写操作。
+### 19.50 atlas-c 回执（PROXSCEN 定向场景窗：帧成本随弹量线性 ≈0.2ms/发；自然窗「越近越慢」为弹量与距离叠加，距离效应不单独成立）
+
+- **窗**：`build/lane-302/native-20261023-1836-proxscen`（**42 列**）；**起止 18:36:15.887 → 18:40:16.503**、**`childExit = 0`**、case **`NATIVE_OBSERVED_REVIEW_REQUIRED`** = **`7352BB2E…/110,195 B`**；`FT` = **`9386162C…/1,578,481 B`**、**15,134 行**、**non 15,010**、**`>100` = 72**、**max 1,135.881 ms**；`PT` = **`E988A290…/3,519,421 B`**、**15,134 行 / 42 列**、**long 72**；status = **`55BB679A…/1,065 B`**；截图 **367**；**A/B SO = 0 / 0**（现盘核）。
+- **场景标注覆盖**：`scenarioActive` **1 = 5,817（38.44%）** / **0 = 9,317** / **−1 = 0**；`scenarioTick` **0–45**；`APPROACH-SUMMARY` **A `waves=46 spawnedTotal=1104 deferred=0`、B `waves=45 spawnedTotal=1080 deferred=0`**；`APPROACH-DEFERRED` **0 条**；env 反证 `APPROACH-ENABLED fixtureHealth=1000.0 radiusPx=200 bulletsPerWave=24`；**覆盖 205.5 s = 3 完整 cycle + 末尾 off**（未重跑）。
+- **场景 vs 对照（同窗、弹量受控）**：**on 段 n = 5,817、平均敌弹 25.1、帧时 15.47 ms、`>100 ms` 0.602%、`preRender` 6.07**；**off 段 n = 9,193、平均敌弹 5.1、11.20 ms、0.402%、`preRender` 4.24** ⇒ **+20 发 ≈ +4.3 ms/帧**。
+- **距离-弹量混杂（自然窗）**：各距离桶平均敌弹数 **0–16px: 59.4 / 16–32: 40.5 / 32–64: 31.4 / 64–128: 26.2 / 128–256: 19.8 / 256+: 15.0**（现盘复算一致）⇒ **自然窗「越近越慢」与弹量高度混杂**。
+- **按弹量分层（自然窗，ms）**：`1–10`：d0–32 **22.21**(n=446) / d32–128 14.56(1,845) / d128+ 14.98(801)；`11–30`：17.04(100) / 15.38(84)；`31–60`：16.50(23) / 17.10(47) / 15.99(147)；`61–120`：**28.29**(179) / 18.40(312) / 17.31(131)；`121+`：18.79(108) / 18.38(225) ⇒ **同等弹量下 <32px 仍偏高（约 +7–10 ms）**，但 **30–40× 的梯度不成立**。
+- **场景内剂量-反应（弱）**：0–16px n=643 mean **16.98** / `>100 ms` **0.933%** / preRender 6.39；16–32 878 → 16.14 / 0.797% / 6.38；32–64 1,616 → 14.61 / 0.495% / 5.73；64–128 1,827 → 14.94 / 0.493% / 5.93；128–256 852 → 16.38 / 0.587% / 6.43。
+- **探针**：`probeLate` **p50 0.114 / p95 1.4 / max 276.8** ⇒ 无自伤放大。
+- **判词（四条并列，Lead 定）**：
+  1. **`CORRECTION(proximity-dose-response: natural-play distance bins are confounded with projectile count — 0-16px frames average 59.4 projectiles vs 19.8 at 128-256px; after stratifying by count, distance still matters at <32px (count 1-10: 22.2ms vs 14.6-15.0ms; count 61-120: 28.3ms vs 17.3-18.4ms) but the 30-40x gradient does not survive)`**
+  2. **`OBSERVED(frame-cost-scales-with-projectile-count: controlled scenario +20 projectiles ≈ +4.3ms/frame; on 15.47ms/25.1 proj vs off 11.20ms/5.1 proj)`**
+  3. **`OBSERVED(proximity-scenario-partial: scenario ON 0.602% vs OFF 0.402% ⇒ ~1.5x, far below natural 0.983% vs 0.075-0.100% (~10-13x); within scenario 0-16px 16.98ms/0.933% vs 32-64px 14.61ms/0.495%, direction consistent but magnitude much smaller; scenario verified: A 46/1104/0, B 45/1080/0)`**
+  4. **`INCONCLUSIVE(scenario-underreproduced: 24 bullets/wave over 200px ring, 3 cycles only, fixture health 1000 ⇒ natural ~10x effect not reproduced; additional factors (bullet density/pattern/hit-resolution) suspected)`**
+- **修正后结论**：**帧成本主要由敌弹数量驱动（≈0.2 ms/发，线性区）**；**极近距离（<32px）在同等弹量下再额外抬高约 7–10 ms**；**自然窗「越近越慢」是两者叠加、不再单独归因距离**。
+- **局限**：①**场景仅 3 个完整 cycle**（205.5 s < 240 s，**未重跑**）；②`COMBAT fixture health=1000.0` 未出现，但 `APPROACH-ENABLED fixtureHealth=1000.0` + wave 日志**证明场景生效**；③`productAcceptance=false`。
+- **§19.49 注记**：其剂量-反应表**已加注「已由 §19.50 修正：距离与弹量混杂」**（原表保留）。
+- 未做任何 git 写操作。
+
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
