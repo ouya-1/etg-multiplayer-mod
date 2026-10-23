@@ -51,12 +51,24 @@ w3 窗候选：local/issue4-20261024-051812063-3b802902/EtgMultiplayerMod.dll sh
   永远静止、无法记录。该计数随收据发布，供复核。
 - productAcceptance=false、issueClosureEligible=false；性能只发布 p50/p95/p99/max 与 >50ms/>100ms 帧数，无阈值。
 
-## 4. 原生结果（Motion batch-3；产品未过，已分诊为夹具缺陷）
+## 4. 原生结果（Motion batch-4 产品 PASS；batch-3 为修复前诊断）
 
 | 轴 | 窗口目录 | GO | A status | B status | harness | analyzer verdict | 备注 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Motion | native-90-motion-20261024-w3 | 2026-10-24 batch-3 | FAIL_NATIVE | FAIL_NATIVE | PASS（launched=2，76s，failures=[]） | FAIL_NATIVE（旧收据） | 8/8 per-case FAIL，全部为夹具观测/期望 bug；修复后待重跑 |
-| Performance | — | 暂缓 | — | — | — | — | 功能未过不谈性能（sisyphus 2026-10-24） |
+| Motion | native-90-motion-20261024-w3 | 2026-10-24 batch-3 | FAIL_NATIVE | FAIL_NATIVE | PASS（launched=2，76s，failures=[]） | FAIL_NATIVE（旧收据） | 修复前诊断；11 条失败全为夹具观测/期望 bug（见下表） |
+| Motion | native-90-motion-20261024-w4 | 2026-10-24 batch-4 | NATIVE_OBSERVED_REVIEW_REQUIRED（passed=true） | NATIVE_OBSERVED_REVIEW_REQUIRED（passed=true） | PASS（launched=2，EtG=0） | **PASS failures=0**（窗后 analyzer） | 产品层 PASS；四 case 全 PASS |
+| Performance | — | 暂缓 | — | — | — | — | 功能通过后再开（sisyphus 2026-10-24） |
+
+w4 关键数字（原样来自两角色收据）：四阶段 four(levels 0/0/0/0) → three(1/1/1) → two(2/2) → last-kali(3)；
+A hostReady=4、B clientReady=4；A eyes maxSpritesBySlot=[2,2,2,2]，B eyes clientRows ids={0,1,2,3}；
+Kali seen=true level=3 transformClipSeen=true floorObserved=true health 150→225/300（max=300）、
+explosionChildren=2、fireworkChildren=2、spriteSet=true；退役 stage dead removedFrame AK47=6495 / Shotgun=6811 / Uzi=7117，
+ownerDrops actorRemoved/controllerRemoved=true；A/B failed checks=0；性能帧 A=2059、B=2064（p95≈16.8ms，本轴不判性能）。
+
+身份解析（w4 有效性的关键）：w4 实际加载的是 4B41B945（baseline 507959b 的候选），并非 GO 声明的 107D3B8E；
+但 `git diff --name-only 507959b a3c676b -- src` = 0，且两提交 src 子树 hash 同为 a97976ad…，即逐字节同一棵 src 树，
+故 w4 的产品证据对当前 main 仍有效，不重跑 w5。启动器已堵住该缺陷：`-Candidate` 必填（无默认）、`-CandidateSha256` 必填，
+启动前实测不符即 `NO-GO(sha-drift)` 退出、不启动游戏（正/负控见 §6）。
 
 w3 的实测数据（未修改，原样保留）：四阶段均到达（4→3→2→1）、A levels 0→1→2→3、
 B 眼帧四个 id 全部收到（sprites=2）、A last-kali 血量 225/300（floor 实际生效）、B 死亡副本 tombstone 正常。
@@ -82,7 +94,7 @@ B 眼帧四个 id 全部收到（sprites=2）、A last-kali 血量 225/300（flo
 不改变“必须观察到移除”这一实质：death 行与 stage dead 行都缺 removedFrame 时仍判 FAIL（见 §6 的 retirement-no-removed-frame 负控）。
 driver 回写 death 行的改动按 sisyphus 决定留到 Performance 窗前，避免改动后 w4 的 driver sha 与证据脱节。
 处置：driver 8 处 + analyzer 双布局已按上表修复（不改判据方向、不伪造值、不加豁免一切分支），
-新增 UNCOVERED(client-level-without-authored-trail) 登记到收据 unobserved；修复后需再跑一次 Motion 窗。
+新增 UNCOVERED(client-level-without-authored-trail) 登记到收据 unobserved；w4 用修复后 driver 重跑并 PASS。
 
 ## 5. 明确未覆盖（不折进通过）
 
@@ -100,8 +112,12 @@ driver 回写 death 行的改动按 sisyphus 决定留到 Performance 窗前，�
   另加 level-without-authored-trail(PASS)、eye-slot-uncovered、client-identity-short、trail-node-mismatch、
   retirement-empty、retirement-no-removed-frame（death 行与 stage dead 行都缺 removedFrame ⇒ FAIL）、
   kali-floor-missing、client-eye-short。
-- compile-only（不带 -LaunchGame）：compile-3 exit=0，token COMPILE-ONLY NOT LAUNCHED；编译输入
-  RealPlayBossPresentationKillpillars.cs sha256=8fb93315…f49d6803（与工作树一致），0 error。
+- compile-only（不带 -LaunchGame）：compile-5 exit=0，0 error，token COMPILE-ONLY NOT LAUNCHED；编译输入
+  RealPlayBossPresentationKillpillars.cs sha256=8fb93315…f49d6803（与工作树一致）。
+- 启动器（build/lane-90-a1/launch-native-90.ps1，现要求 -Candidate 必填 + -CandidateSha256 必填）：
+  正控 -CandidateSha256=4B41B945…1001 → ValidateOnly candidateSha256Match=true、splatKeyCount=15、missingKeys=""；
+  负控 -CandidateSha256=107D3B8E…（GO 声明值）→ 实测不符，抛 NO-GO(sha-drift) 且 EXIT=1、未启动游戏；
+  缺 -CandidateSha256 → 参数绑定失败、EXIT=1。
 - 收据结构：projectile-instance.json（role 汇总）+ receipts/cycle-1/<case>.json（每 case 每 role 一份，
   未选中写 SKIPPED(not-selected)）；身份新增 hostReady/clientReady，眼睛新增 maxSpritesBySlot，stage 行新增 levelKnown。
 
