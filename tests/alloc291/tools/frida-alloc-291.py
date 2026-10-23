@@ -163,6 +163,8 @@ def instrument_block(agent_sha, **kw):
         "coverageVerdict": kw.get("coverageVerdict", "UNCOVERED(no-coverage)"),
         "coverageSource": kw.get("coverage_source"),
         "classification": "diagnostic/instrumented", "productPass": False, "note": kw.get("note", ""),
+        "listenerRefs": kw.get("listener_refs", 0), "bucketsPath": kw.get("buckets_path"),
+        "listenerKeepAlive": kw.get("listener_keep_alive", False),
     }
     if kw.get("mono_dll") is not None:
         b["monoDll"] = kw["mono_dll"]
@@ -355,6 +357,19 @@ def cmd_selftest(args):
     # 14) profiler 安装事件位断言（G15；P1 根因回归：probeInstall.eventsFlag 必须 0x80）
     add("G15.profiler-events-flag", bool(sm_checks.get("probeEventsFlag")),
         {"probeEventsFlag": sm_checks.get("probeEventsFlag")})
+    # 15) entries 轨 100ms 分桶 + 自证 + 负控（G16）
+    good_rows = [{"bucketStartMs": 0, "bucketEndMs": 100, "count": 3, "bytes": None},
+                 {"bucketStartMs": 100, "bucketEndMs": 200, "count": 1, "bytes": 16}]
+    gap_rows = [{"bucketStartMs": 0, "bucketEndMs": 100, "count": 3, "bytes": None},
+                {"bucketStartMs": 200, "bucketEndMs": 300, "count": 1, "bytes": None}]
+    add("G16.entries-buckets",
+        bool(sm_checks.get("entriesExit0") and sm_checks.get("entriesTrack")
+             and sm_checks.get("entriesBucketsPath") and sm_checks.get("entriesSelfProof")
+             and sm_checks.get("entriesNegative")
+             and entries_buckets_ok(good_rows) and not entries_buckets_ok([]) and not entries_buckets_ok(gap_rows)),
+        {"exit0": sm_checks.get("entriesExit0"), "track": sm_checks.get("entriesTrack"),
+         "buckets": sm_checks.get("entriesBucketsPath"), "selfProof": sm_checks.get("entriesSelfProof"),
+         "negative": sm_checks.get("entriesNegative")})
 
     failed = [c for c in checks if c["ok"] is False]
     blocked = [c for c in checks if c["ok"] is None]
@@ -427,6 +442,27 @@ def cmd_dryrun(args):
     print(json.dumps({"mode": "dry-run", "outdir": os.path.abspath(outdir), "agentSha256": agent_sha,
                       "attach": False, "plan": plan}, ensure_ascii=False, indent=2))
     return 0
+
+
+def entries_buckets_ok(rows):
+    """entries 轨分桶合法性：非空、100ms 边界、严格递增、count>0（bytes 可为 null）。"""
+    if not rows or not isinstance(rows, list):
+        return False
+    prev = None
+    for r in rows:
+        if not isinstance(r, dict):
+            return False
+        start, end, count = r.get("bucketStartMs"), r.get("bucketEndMs"), r.get("count")
+        if not isinstance(start, int) or not isinstance(end, int) or not isinstance(count, int):
+            return False
+        if start % 100 != 0 or end - start != 100:
+            return False
+        if count <= 0:
+            return False
+        if prev is not None and start != prev + 100:
+            return False
+        prev = start
+    return True
 
 
 def p2_ok(p, expect_count=200, expect_size=1024):
@@ -723,14 +759,23 @@ def cmd_attach(args):
     script = session.create_script(source)
     script.on("message", on_message)
     script.load()
-    status = script.exports_sync.start()
-    probe = script.exports_sync.probe_install()
+    track = getattr(args, "track", "profiler")
+    status = script.exports_sync.start({"track": track})
     abort = None
     posctl = None
     pos_t0 = time.time()
-    if not probe.get("ok"):
-        abort = "P1.profiler-install"
+    if track == "entries":
+        sp = (status or {}).get("selfProof") or {}
+        probe = {"ok": bool(sp.get("ok")), "entriesTrack": True, "selfProof": sp,
+                 "listenerRefs": (status or {}).get("listenerRefs", 0),
+                 "verdict": "OBSERVED(entries-track)" if sp.get("ok") else "BLOCKED(entry-selfproof-failed)"}
+        if not probe["ok"]:
+            abort = "P1.entry-selfproof"
     else:
+        probe = script.exports_sync.probe_install()
+        if not probe.get("ok"):
+            abort = "P1.profiler-install"
+    if abort is None:
         posctl = script.exports_sync.posctl({"count": args.posctl_count, "size": args.posctl_size, "gcMid": True})
         if not p2_ok(posctl, args.posctl_count, args.posctl_size):
             abort = "P2.posctl"
@@ -742,6 +787,15 @@ def cmd_attach(args):
     else:
         win_start_wall = win_end_wall = None
     stop = script.exports_sync.stop()
+    buckets_path = None
+    if track == "entries":
+        rows = (stop or {}).get("allocBuckets") or []
+        buckets_path = os.path.join(outdir, "alloc-buckets.tsv")
+        with open(buckets_path, "w", encoding="utf-8") as f:
+            f.write("bucketStartMs\tbucketEndMs\tcount\tbytes\n")
+            for r in rows:
+                f.write("%d\t%d\t%d\t%s\n" % (r.get("bucketStartMs", 0), r.get("bucketEndMs", 0),
+                                              r.get("count", 0), "null" if r.get("bytes") is None else r.get("bytes")))
     late = None
     late_src = None
     if getattr(args, "external_json_late", None):
@@ -803,6 +857,8 @@ def cmd_attach(args):
                                              else "UNCOVERED(no-coverage)"),
                             coverage_source=cov_source,
                             note="coverageVerdict 只由外部采样覆盖 + 窗内样本支撑；attach 成功不算覆盖",
+                            listener_refs=(stop or {}).get("listenerRefs", 0),
+                            buckets_path=buckets_path, listener_keep_alive=(track == "entries"),
                             mono_dll=dict(mono_id, exportsFromAgent={
                                 "present": [k for k, v in (fin.get("exports") or {}).items() if v],
                                 "missing": fin.get("missing") or []}),
@@ -818,6 +874,8 @@ def cmd_attach(args):
         "externalMonitoringLate": (os.path.abspath(args.external_json_late) if getattr(args, "external_json_late", None) else None),
         "externalMonitoringLateSource": (os.path.abspath(late_src) if late_src else None),
         "window": window_rec, "posctl": posctl_rec, "probeInstall": probe,
+        "track": track, "bucketsPath": buckets_path, "listenerKeepAlive": (track == "entries"),
+        "selfProof": ((stop or {}).get("selfProof") or probe.get("selfProof") or {}),
         "statusStart": status, "statusStop": stop,
         "drops": define_drops(),
         "recompute": {
@@ -850,15 +908,24 @@ def cmd_attach(args):
 class _SmokeExports:
     """桩 rpc：走 start/probe/posctl/mark_window/stop 全路径，不接触真进程。"""
 
-    def __init__(self, probe_ok=True):
+    def __init__(self, probe_ok=True, entries_proof_ok=True):
         self.probe_ok = probe_ok
+        self.entries_proof_ok = entries_proof_ok
         self.marked = []
         self.stop_called = False
+        self.track = "profiler"
 
-    def start(self):
-        return {"schema": "etgm-alloc291/1", "status": "HOOKS-READY", "track": "profiler",
-                "module": {"name": "mono.dll", "base": "0x7ff00000", "size": 2633160},
-                "exports": {}, "missing": []}
+    def start(self, opts=None):
+        tr = ((opts or {}).get("track") or "profiler")
+        self.track = tr
+        out = {"schema": "etgm-alloc291/1", "status": "HOOKS-READY", "track": tr,
+               "module": {"name": "mono.dll", "base": "0x7ff00000", "size": 2633160},
+               "exports": {}, "missing": [], "listenerRefs": 15 if tr == "entries" else 0}
+        if tr == "entries":
+            out["selfProof"] = {"attempted": True, "ok": self.entries_proof_ok,
+                                "countBefore": 0, "countAfter": 1 if self.entries_proof_ok else 0,
+                                "delta": 1 if self.entries_proof_ok else 0}
+        return out
 
     def probe_install(self):
         return {"ok": self.probe_ok,
@@ -883,10 +950,18 @@ class _SmokeExports:
 
     def stop(self):
         self.stop_called = True
-        return {"schema": "etgm-alloc291/1", "status": "HOOKS-READY", "track": "profiler",
-                "module": {"name": "mono.dll"}, "exports": {}, "missing": [],
-                "events": 1234, "profilerBytes": 80000, "entryBytes": 0, "bytes": 80000,
-                "sampleEvents": 3, "sampleDropped": 0, "residualDropped": 0, "sites": 20, "sitesSkipped": 0}
+        out = {"schema": "etgm-alloc291/1", "status": "HOOKS-READY", "track": self.track,
+               "module": {"name": "mono.dll"}, "exports": {}, "missing": [],
+               "events": 1234, "profilerBytes": 80000, "entryBytes": 0, "bytes": 80000,
+               "sampleEvents": 3, "sampleDropped": 0, "residualDropped": 0, "sites": 20, "sitesSkipped": 0}
+        if self.track == "entries":
+            out["listenerRefs"] = 15
+            out["allocBuckets"] = [{"bucketStartMs": 0, "bucketEndMs": 100, "count": 40, "bytes": None},
+                                   {"bucketStartMs": 100, "bucketEndMs": 200, "count": 50, "bytes": None}]
+            out["selfProof"] = {"attempted": True, "ok": self.entries_proof_ok,
+                                "countBefore": 0, "countAfter": 1 if self.entries_proof_ok else 0,
+                                "delta": 1 if self.entries_proof_ok else 0}
+        return out
 
 
 class _SmokeScript:
@@ -1030,20 +1105,20 @@ def cmd_attach_smoke(args):
         json.dump(_smoke_external(), f, ensure_ascii=False)
     prereg_sha = sha256_file(PREREG)
 
-    def mk_args(outdir, external_json=None, probe_ok=True, external_json_late=None):
+    def mk_args(outdir, external_json=None, probe_ok=True, external_json_late=None, track="profiler"):
         return argparse.Namespace(attach=True, confirm_prereg=True, prereg_sha256=prereg_sha, prereg=PREREG,
                                   pid=4242, expect_process="EtG.exe", pre_roll=0.01, window_seconds=0.02,
                                   post_roll=0.0, posctl_count=200, posctl_size=1024, allow_custom_posctl=False,
                                   external_json=external_json, external_coverage="UNCOVERED(no-coverage)",
                                   covered_frames=0, external_samples=0, mono_dll=None, out=outdir,
-                                  external_json_late=external_json_late)
+                                  external_json_late=external_json_late, track=track)
 
-    def run_stub(outdir, exports, payloads, external_json, external_json_late=None):
+    def run_stub(outdir, exports, payloads, external_json, external_json_late=None, track="profiler"):
         saved = sys.modules.get("frida")
         sys.modules["frida"] = _SmokeFrida(exports, payloads)
         try:
             with contextlib.redirect_stdout(io.StringIO()):
-                return cmd_attach(mk_args(outdir, external_json, external_json_late=external_json_late))
+                return cmd_attach(mk_args(outdir, external_json, external_json_late=external_json_late, track=track))
         finally:
             if saved is None:
                 sys.modules.pop("frida", None)
@@ -1150,6 +1225,33 @@ def cmd_attach_smoke(args):
     checks["extJsonUnknownRejected"] = bad_json({"coverageVerdict": "COVERED", "coveredFrames": 1, "samples": 1, "bogus": 1}, "unknown") == 2
     checks["extJsonNonStringRejected"] = bad_json({"coverageVerdict": 1, "coveredFrames": 1, "samples": 1}, "nonstr") == 2
 
+    # 4b) entries 轨（100ms 分桶 + listener 保引用 + 自证；桩 frida 不接触进程）
+    def load_receipt(d):
+        try:
+            with open(os.path.join(d, "receipt.json"), "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return None
+
+    entries_dir = os.path.join(root, "entries")
+    ex_e = _SmokeExports(True)
+    rc_e = run_stub(entries_dir, ex_e, _smoke_payloads(), ext_path, track="entries")
+    rec_e = load_receipt(entries_dir)
+    checks["entriesExit0"] = (rc_e == 0)
+    checks["entriesTrack"] = bool(rec_e and rec_e.get("track") == "entries"
+                                  and rec_e.get("listenerKeepAlive") is True
+                                  and rec_e.get("instrument", {}).get("listenerRefs", 0) > 0)
+    checks["entriesBucketsPath"] = bool(rec_e and rec_e.get("bucketsPath")
+                                        and os.path.exists(rec_e.get("bucketsPath"))
+                                        and (rec_e.get("selfProof") or {}).get("ok") is True)
+    checks["entriesSelfProof"] = bool(rec_e and entries_buckets_ok(rec_e.get("statusStop", {}).get("allocBuckets") or []))
+    bad_entries_dir = os.path.join(root, "entries-negative")
+    ex_b = _SmokeExports(True, entries_proof_ok=False)
+    rc_b = run_stub(bad_entries_dir, ex_b, _smoke_payloads(), ext_path, track="entries")
+    rec_b = load_receipt(bad_entries_dir)
+    checks["entriesNegative"] = bool(rc_b == 4 and rec_b
+                                     and rec_b.get("window", {}).get("skipReason") == "P1.entry-selfproof")
+
     result = {"mode": "attach-smoke", "ok": all(checks.values()), "root": os.path.abspath(root),
               "wiringMissing": wiring.get("missing"), "checks": checks}
     print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -1165,6 +1267,8 @@ def main():
     ap.add_argument("--verify-window-identity", action="store_true")
     ap.add_argument("--mono-dll", default=None)
     ap.add_argument("--attach", action="store_true")
+    ap.add_argument("--track", choices=["profiler", "entries"], default="profiler",
+                    help="采集轨：profiler（legacy 回调）或 entries（Interceptor 入口 + 100ms 分桶 + 自证）")
     ap.add_argument("--pid", type=int)
     ap.add_argument("--process", default=None)
     ap.add_argument("--pre-roll", type=float, default=10.0)

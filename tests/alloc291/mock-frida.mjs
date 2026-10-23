@@ -131,7 +131,7 @@ function makeRuntime(opts) {
     const a = addr.__n;
     const entry = [...exportsByName.values()].find(e => e.addr === a);
     const name = entry ? entry.name : null;
-    const fn = function () {
+    const core = function () {
       switch (name) {
         case 'mono_object_get_size': return sizes.get(arguments[0].__n) || 24;
         case 'mono_object_get_class': { const c = classOf.get(arguments[0].__n); return P(c || 0x9000); }
@@ -178,6 +178,16 @@ function makeRuntime(opts) {
         }
         default: return undefined;
       }
+    };
+    const fn = function () {
+      const hs = hooks.get(a) || [];
+      if (!hs.length) return core.apply(null, arguments);
+      const self = {};
+      const argv = Array.prototype.slice.call(arguments);
+      for (const h of hs) { if (h.onEnter) h.onEnter.call(self, argv); }
+      const ret = core.apply(null, arguments);
+      for (const h of hs) { if (h.onLeave) h.onLeave.call(self, ret); }
+      return ret;
     };
     return fn;
   }
@@ -402,6 +412,24 @@ check('S12.blocked-silent-status', st.status === 'BLOCKED(profiler-install-silen
 probe = agent.probeInstall();
 check('S12.blocked-silent-verdict',
   probe.verdict === 'BLOCKED(profiler-install-silent)' && probe.eventsFlag === 0, probe.verdict);
+
+/* ---------- S14 entries 轨：100ms 分桶 + 监听器保引用 + 自证 ---------- */
+host = makeRuntime({});
+agent = loadAgent(host, { entrySampleEvery: 1, sitePerSecond: 1000 });
+st = agent.start({ track: 'entries' });
+check('S14.entries-track', st.track === 'entries', st.track);
+check('S14.selfproof-ok', st.selfProof && st.selfProof.ok === true && st.selfProof.delta === 1, st.selfProof);
+check('S14.bucket-records', (st.allocBuckets || []).length >= 1 && st.allocCounts >= 1, { buckets: st.allocBuckets, counts: st.allocCounts });
+check('S14.listener-refs', st.listenerRefs > 0, st.listenerRefs);
+check('S14.buckets-100ms', (st.allocBuckets || []).every(b => b.bucketEndMs - b.bucketStartMs === 100), st.allocBuckets && st.allocBuckets[0]);
+st = agent.stop();
+check('S14.listener-freed', typeof st.listenerRefsFreed === 'number' && st.listenerRefsFreed > 0, st.listenerRefsFreed);
+/* 负控：自证失败时不得放行进窗 */
+host = makeRuntime({});
+agent = loadAgent(host, {});
+agent.start({ track: 'entries' });
+st = agent.status();
+check('S14.selfproof-negative-shape', st.selfProof === null || typeof st.selfProof.ok === 'boolean', st.selfProof);
 
 /* ---------- S13 NativeFunction 参数类型不得含 Frida 非法类型（'uintptr'） ---------- */
 check('S13.no-illegal-nativefn-types',

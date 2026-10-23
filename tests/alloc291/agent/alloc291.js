@@ -70,7 +70,9 @@ function createAllocAgent(host, cfgIn) {
     classCache: new Map(), classesResolved: 0, classesUnresolved: 0,
     markers: [], window: null, lastAgg: null,
     timers: [], stopped: false, inCallback: false, reentrant: 0,
-    threadAttached: false, posctlRuns: 0, config: cfg
+    threadAttached: false, posctlRuns: 0, config: cfg,
+    entryListeners: [], allocBuckets: new Map(), allocBucketMs: 100, attachBaseMs: 0,
+    allocCounts: 0, allocEntries: {}, selfProof: null
   };
 
   function send(o) { try { host.send(o); } catch (e) { } }
@@ -309,8 +311,10 @@ function createAllocAgent(host, cfgIn) {
       if (!addr) { ST.entriesMissing.push(name); return; }
       ST.perEntry[name] = 0; ST.perEntryOuter[name] = 0; ST.perEntryBytes[name] = 0;
       try {
-        host.Interceptor.attach(addr, {
+        var listener = host.Interceptor.attach(addr, {
           onEnter: function (args) {
+            if (ST.inSelfProof) return;
+            if (name === 'mono_array_new_specific' && args && args[0]) { try { ST.lastVtable = args[0]; } catch (e) { } }
             ST.perEntry[name]++;
             var tid = curTid();
             var d = (depthByTid[tid] || 0) + 1;
@@ -322,6 +326,7 @@ function createAllocAgent(host, cfgIn) {
             this._evSample = (cfg.entrySampleEvery > 0) && (ST.perEntryOuter[name] % cfg.entrySampleEvery === 0);
           },
           onLeave: function (retval) {
+            if (ST.inSelfProof) return;
             var tid = this._tid;
             depthByTid[tid] = (depthByTid[tid] || 1) - 1;
             if (this._d !== 1) return;
@@ -342,11 +347,83 @@ function createAllocAgent(host, cfgIn) {
             }
           }
         });
+        ST.entryListeners.push(listener);
         ST.entryHooks.push(name);
         attached++;
       } catch (e) { ST.entriesMissing.push(name + ':attach-error'); }
     });
     return attached;
+  }
+
+  function countAllocBucket(entry, bytes) {
+    var ts = nowMs();
+    var idx = Math.floor((ts - ST.attachBaseMs) / ST.allocBucketMs);
+    var b = ST.allocBuckets.get(idx);
+    if (!b) { b = { count: 0, bytes: 0, bytesKnown: true }; ST.allocBuckets.set(idx, b); }
+    b.count++; ST.allocCounts++;
+    ST.allocEntries[entry] = (ST.allocEntries[entry] || 0) + 1;
+    if (bytes === null || bytes === undefined || bytes < 0) b.bytesKnown = false;
+    else b.bytes += bytes;
+    return idx;
+  }
+
+  function allocBucketRows() {
+    var keys = Array.from(ST.allocBuckets.keys()).sort(function (a, b) { return a - b; });
+    var rows = [];
+    keys.forEach(function (k) {
+      var b = ST.allocBuckets.get(k);
+      rows.push({ bucketIndex: k, bucketStartMs: k * ST.allocBucketMs, bucketEndMs: (k + 1) * ST.allocBucketMs,
+        count: b.count, bytes: b.bytesKnown ? b.bytes : null });
+    });
+    return rows;
+  }
+
+  var ALLOC_ENTRY_NAMES = ['mono_array_new', 'mono_array_new_specific', 'mono_array_new_1', 'mono_gc_alloc'];
+  function installAllocEntryHooks() {
+    var mod = resolveModule();
+    if (!mod) return 0;
+    var attached = 0;
+    ALLOC_ENTRY_NAMES.forEach(function (name) {
+      var addr = findExport(mod, name);
+      if (!addr) { ST.entriesMissing.push('alloc:' + name); return; }
+      ST.allocEntries[name] = 0;
+      try {
+        var l = host.Interceptor.attach(addr, {
+          onEnter: function (args) {
+            var bytes = null;
+            if (name === 'mono_gc_alloc' && args && args[1]) {
+              try { bytes = (typeof args[1].toUInt32 === 'function') ? args[1].toUInt32() : Number(args[1]); } catch (e) { bytes = null; }
+            }
+            countAllocBucket(name, bytes);
+          }
+        });
+        ST.entryListeners.push(l);
+        attached++;
+      } catch (e) { ST.entriesMissing.push('alloc:' + name + ':attach-error'); }
+    });
+    return attached;
+  }
+
+  function selfProveEntries() {
+    var raw = ST.raw;
+    var klass = null;
+    try { klass = ensureByteArrayClass(); } catch (e) { }
+    var idx = Math.floor((nowMs() - ST.attachBaseMs) / ST.allocBucketMs);
+    var before = ST.allocBuckets.get(idx) ? ST.allocBuckets.get(idx).count : 0;
+    var obj = null, err = null, via = null;
+    ensureThreadAttached();
+    ST.inSelfProof = true;
+    try {
+      if (raw.arrayNew && klass) { obj = raw.arrayNew(raw.domainGet(), klass, 8); via = 'mono_array_new'; }
+      else if (raw.arrayNewSpecific && ST.lastVtable) { obj = raw.arrayNewSpecific(ST.lastVtable, 8); via = 'mono_array_new_specific'; }
+    } catch (e) { err = String(e); }
+    ST.inSelfProof = false;
+    var after = ST.allocBuckets.get(idx) ? ST.allocBuckets.get(idx).count : 0;
+    ST.selfProof = { attempted: true, via: via, err: err, bucketIndex: idx,
+      countBefore: before, countAfter: after, delta: after - before,
+      objNull: !(obj && !obj.isNull()), ok: !!(obj && !obj.isNull() && after === before + 1) };
+    if (!ST.selfProof.ok) ST.status = 'BLOCKED(entry-selfproof-failed)';
+    return ST.selfProof;
   }
 
   function activeEvents() { return ST.events; }
@@ -598,7 +675,9 @@ function createAllocAgent(host, cfgIn) {
       stackResolve: ST.stackResolve, classesResolved: ST.classesResolved, classesUnresolved: ST.classesUnresolved,
       perEntry: ST.perEntry, perEntryOuter: ST.perEntryOuter, perEntryBytes: ST.perEntryBytes,
       window: ST.window, markers: ST.markers, reentrant: ST.reentrant,
-      threadAttached: ST.threadAttached, posctlRuns: ST.posctlRuns, stopped: ST.stopped, config: cfg
+      threadAttached: ST.threadAttached, posctlRuns: ST.posctlRuns, stopped: ST.stopped, config: cfg,
+      allocCounts: ST.allocCounts, allocEntries: ST.allocEntries, allocBuckets: allocBucketRows(),
+      listenerRefs: ST.entryListeners.length, selfProof: ST.selfProof, attachBaseMs: ST.attachBaseMs
     };
   }
 
@@ -612,15 +691,25 @@ function createAllocAgent(host, cfgIn) {
       if (ST.ringCount > 0) { ST.residualDropped += ST.ringCount; ST.ringCount = 0; ST.ring.length = 0; }
     } catch (e) { ST.residualDropped += ST.ringCount; ST.ringCount = 0; ST.ring.length = 0; }
     disableProfilerTrack();
+    ST.listenerRefsFreed = ST.entryListeners.length;
     try { host.Interceptor.detachAll(); } catch (e) { }
+    ST.entryListeners = [];
     var s = status();
+    s.listenerRefsFreed = ST.listenerRefsFreed;
     send({ t: 'stopped', schema: SCHEMA, status: s });
     return s;
   }
 
-  function start() {
+  function start(opts) {
+    if (opts && opts.track) cfg.track = opts.track;
+    ST.track = cfg.track;
     if (!setup()) return status();
+    ST.attachBaseMs = nowMs();
     installEntryHooks();
+    if (ST.track === 'entries') {
+      installAllocEntryHooks();
+      selfProveEntries();
+    }
     if (ST.track === 'profiler') {
       var ok = installProfilerTrack();
       if (!ok && ST.status !== 'BLOCKED(profiler-install-silent)') {
@@ -631,6 +720,7 @@ function createAllocAgent(host, cfgIn) {
     if (ST.status === 'OBSERVED(MONO)') ST.status = 'HOOKS-READY';
     send({ t: 'ready', schema: SCHEMA, status: ST.status, track: ST.track, entryHooks: ST.entryHooks,
       entriesMissing: ST.entriesMissing, profiler: ST.profiler, module: ST.module,
+      listenerRefs: ST.entryListeners.length, selfProof: ST.selfProof, allocBucketMs: ST.allocBucketMs,
       ringCapacity: cfg.ringCapacity, sampleEvery: cfg.sampleEvery, entrySampleEvery: cfg.entrySampleEvery });
     return status();
   }
