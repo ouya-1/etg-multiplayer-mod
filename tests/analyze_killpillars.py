@@ -166,9 +166,22 @@ def check_retirement(summary_a, summary_b, failures):
         failures.append("retirement: authority kept " + str(len(host_final)) + " identities after the deaths")
     if len(client_rows) > 4:
         failures.append("retirement: client identity table grew past four rows")
+    # The death row is written on the death frame; the removal frame is published in the stage dead rows
+    # (removedFrame 6495/6811/7117 in the batch-4 receipt). Accept either copy, but never invent one.
+    stage_removed = {}
+    for stage in summary_a.get("stages") or []:
+        for dead in stage.get("dead") or []:
+            name = dead.get("statue")
+            frame = dead.get("removedFrame")
+            if name and frame not in (None, -1):
+                stage_removed[name] = min(stage_removed.get(name, frame), frame)
     for row in deaths:
-        if row.get("removedFrame") in (None, -1):
-            failures.append("retirement: dead statue " + str(row.get("statue")) + " never recorded a removed frame")
+        name = row.get("statue")
+        frame = row.get("removedFrame")
+        if frame in (None, -1):
+            frame = stage_removed.get(name)
+        if frame in (None, -1):
+            failures.append("retirement: dead statue " + str(name) + " never recorded a removed frame")
 
 
 def check_kali(summary_a, summary_b, failures):
@@ -341,6 +354,13 @@ def self_test():
     def retire_empty(summary):
         summary["retirement"]["deaths"] = []
 
+    def retire_no_removed_frame(summary):
+        for row in summary["retirement"]["deaths"]:
+            row["removedFrame"] = -1
+        for stage in summary.get("stages") or []:
+            for dead in stage.get("dead") or []:
+                dead["removedFrame"] = -1
+
     def kali_no_floor(summary):
         summary["kali"]["transformClipSeen"] = False
         summary["kali"]["floorObserved"] = False
@@ -358,6 +378,7 @@ def self_test():
         ("client-identity-short", None, identity_short, "FAIL_NATIVE"),
         ("trail-node-mismatch", node_mismatch, node_mismatch, "FAIL_NATIVE"),
         ("retirement-empty", retire_empty, None, "FAIL_NATIVE"),
+        ("retirement-no-removed-frame", retire_no_removed_frame, None, "FAIL_NATIVE"),
         ("kali-floor-missing", kali_no_floor, None, "FAIL_NATIVE"),
         ("client-eye-short", None, client_eye_short, "FAIL_NATIVE"),
     )

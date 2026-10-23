@@ -76,6 +76,11 @@ B 眼帧四个 id 全部收到（sprites=2）、A last-kali 血量 225/300（flo
 | 10 | B three trails matched=2/expected=3 | 夹具期望 | Shotgun level1 EyeTrailVFX 为空，LevelUpCR 不实例化（decompiled :383-393） | 该级无视图，level 不可观测 |
 | 11 | B client identity table rows（同 7） | 夹具期望 | 同 7 | ready 快照 |
 
+判据口径（窗后修正，必须与 w4 数字一起读）：w4 的 PASS 是在「retirement 判据接受 death 行或 stage dead 行任一 removedFrame」
+版本下得出的。修正前同一收据有且只有 3 条失败（AK47/Shotgun/Uzi 的 removedFrame），原因是 death 行在死亡帧写入，
+当时不写 removedFrame，而移除帧只出现在后续 stage dead 行（6495/6811/7117）。修正只改变“从哪里读取已观测到的移除帧”，
+不改变“必须观察到移除”这一实质：death 行与 stage dead 行都缺 removedFrame 时仍判 FAIL（见 §6 的 retirement-no-removed-frame 负控）。
+driver 回写 death 行的改动按 sisyphus 决定留到 Performance 窗前，避免改动后 w4 的 driver sha 与证据脱节。
 处置：driver 8 处 + analyzer 双布局已按上表修复（不改判据方向、不伪造值、不加豁免一切分支），
 新增 UNCOVERED(client-level-without-authored-trail) 登记到收据 unobserved；修复后需再跑一次 Motion 窗。
 
@@ -91,9 +96,10 @@ B 眼帧四个 id 全部收到（sprites=2）、A last-kali 血量 225/300（flo
 
 ## 6. 离线门
 
-- analyzer 自测（2026-10-24）：11 个控制全过——pass/fail-floor/fail-resource/missing 四组静态夹具，
+- analyzer 自测（2026-10-24）：**12 个控制全过**——pass/fail-floor/fail-resource/missing 四组静态夹具，
   另加 level-without-authored-trail(PASS)、eye-slot-uncovered、client-identity-short、trail-node-mismatch、
-  retirement-empty、kali-floor-missing、client-eye-short（均 FAIL_NATIVE）。
+  retirement-empty、retirement-no-removed-frame（death 行与 stage dead 行都缺 removedFrame ⇒ FAIL）、
+  kali-floor-missing、client-eye-short。
 - compile-only（不带 -LaunchGame）：compile-3 exit=0，token COMPILE-ONLY NOT LAUNCHED；编译输入
   RealPlayBossPresentationKillpillars.cs sha256=8fb93315…f49d6803（与工作树一致），0 error。
 - 收据结构：projectile-instance.json（role 汇总）+ receipts/cycle-1/<case>.json（每 case 每 role 一份，
