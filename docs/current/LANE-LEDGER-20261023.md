@@ -490,6 +490,16 @@
 - **入库**：`df10691`（台账 §19.25）**已 push**；**`main = origin/main = df10691`**（`git status -sb` = `## main...origin/main`，无领先/落后）。
 - `productAcceptance=false`；未做任何 git 写操作。
 
+### 19.27 atlas-c 回执（etl 弃用/删除复核 + ZERO-CONFIRM + UAC 脚本 + 302 阶段追踪方案）
+
+- **`discard(incomplete-wpr-trace)` 复核（现盘实测）**：`build/lane-302/elevated-wpr-20261023-133416/wpr.etl` = **909,115,392 B / `1BC53ADB…`**（非 1 MB）**已删**；目录由 **909,120,806 B → 5,414 B**（释放 **909,115,392 B**）；**日志保留**。
+  - **残留更正**：`wpr.etl.NGENPDB` **不是 0 B 文件**，而是**目录**：**62,336,000 B / 17 个 `.ni.pdb`**，删除 **EPERM** 保留、**不作证据** → **`CORRECTION(etl-residue-size)`**；故该目录**现总占用 62,341,414 B**（除残留外 5,414 B）。
+  - **清理结果（Lead 批准一次，13:41）**：`takeown /F … /R /D Y` + `attrib -R -S -H` 后 `Remove-Item -Recurse -Force` **成功**——残留 **62,336,000 B / 17 文件已删**，目录现 **5,414 B**（仅日志等保留）；**未触发** `BLOCKED(EPERM-residue)`（删除成功）。
+- **`deviation(wpr-orphan-cli-no-trace)`**：**已在 §19.26 记录**（合并、不重复）；**ZERO-CONFIRM `@13:37:06` 含 wpr=0**。
+- **UAC 脚本最终身份（现盘实测）**：`build/lane-302/elevated-wpr-capture.ps1` = **`92B0061F…` / 9,280 B**；含**路径引号** / **try-finally stop** / **cancel 兜底** / **Test-Path 自检**；**DryRun + wrapper `-?` 自检 exit=0**；**selfElevate=False**、**未 RunAs**；**等 Lead 触发 UAC**。
+- **`PLAN-302-PHASE-TRACE.md`**（若与现盘一致）：**`9CB849B9…` / 16,789 B / 153 行**——现盘三处**同 SHA**（`build/lane-302/`、`build/lane-stutter/`、`build/lane-304/`）。内容：tests-only `RealPlayFramePhase.cs`、**默认关**、**10 阶段 + GC 检测点**、**7×GetTimestamp/帧 ≈1.4–2.0 µs**、`phase-trace.tsv` **23 列** + `summary.json`/`summary.md`、**compute vs waiting-suspected 判据**、**sleepy 对齐**；**已转 momus 审**。
+- `productAcceptance=false`；未做任何 git 写操作。
+
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
