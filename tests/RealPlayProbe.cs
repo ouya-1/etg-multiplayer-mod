@@ -300,6 +300,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallBossPresentationBeholsterDiagnostics(observation);
         // #84: the Gorgun/Meduzi presentation entry's own diagnostic install (tests/RealPlayBossPresentationGorgun.cs).
         InstallBossPresentationGorgunDiagnostics(observation);
+        // #91: the Wallmonger presentation entry own diagnostic install (tests/RealPlayBossPresentationWallmonger.cs).
+        InstallBossPresentationWallmongerDiagnostics(observation);
         // #87: the Mine Flayer presentation entry's own diagnostic install (tests/RealPlayBossPresentationMineflayer.cs).
         // It returns immediately unless this launch selected its instance id.
         InstallBossPresentationMineflayerDiagnostics(observation);
@@ -527,6 +529,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // bossintro-glitchbeholster is the instance this launch selected.
         if (BossIntroGlitchBeholsterMode) ObserveBossIntroGlitchBeholsterFrame();
         if (BossPresentationGorgunMode) ObserveBossPresentationGorgunFrame();
+        if (BossPresentationWallmongerMode) ObserveBossPresentationWallmongerFrame();
         // #87: the Mine Flayer presentation entry's own per-frame sampler, a no-op unless
         // boss-presentation-mineflayer is the instance this launch selected.
         if (MineflayerMode) ObserveBossPresentationMineflayerFrame();
@@ -1879,6 +1882,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 // receipt per case.
                 else if (BossIntroGlitchBeholsterMode) yield return BossPresentationGlitchBeholsterChecks();
                 else if (BossPresentationGorgunMode) yield return BossPresentationGorgunChecks();
+                else if (BossPresentationWallmongerMode) yield return BossPresentationWallmongerChecks();
                 // #87: the Mine Flayer presentation entry drives its own S1a/S1b/S2/S3 stages and writes one
                 // receipt per role.
                 else if (MineflayerMode) yield return BossPresentationMineflayerChecks();
