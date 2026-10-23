@@ -78,7 +78,8 @@ function createAllocAgent(host, cfgIn) {
     threadAttached: false, posctlRuns: 0, config: cfg,
     profilerCallbackRefs: [], profilerNodePtr: null, nodeEventsByte: null, nodeCallbackPtr: null,
     entryListeners: [], allocBuckets: new Map(), allocBucketMs: 100, attachBaseMs: 0,
-    allocCounts: 0, allocEntries: {}, selfProof: null
+    allocCounts: 0, allocEntries: {}, selfProof: null,
+    gcListeners: [], gcEvents: [], gcCount: 0, gcTotalMs: 0, gcMaxMs: 0, gcSelfProof: null, gcError: null
   };
 
   function send(o) { try { host.send(o); } catch (e) { } }
@@ -684,6 +685,43 @@ function createAllocAgent(host, cfgIn) {
     return out;
   }
 
+  function installGcHooks() {
+    var mod = resolveModule();
+    if (!mod) { ST.gcError = 'no-module'; return 0; }
+    var addr = findExport(mod, 'mono_gc_collect');
+    if (!addr) { ST.gcError = 'mono_gc_collect-missing'; return 0; }
+    try {
+      var listener = host.Interceptor.attach(addr, {
+        onEnter: function (args) {
+          this._start = nowMs();
+          this._gen = (args && args[0]) ? args[0].toInt32() : -1;
+        },
+        onLeave: function () {
+          var end = nowMs(), start = (this._start === undefined) ? end : this._start;
+          var dur = end - start; if (dur < 0) dur = 0;
+          if (ST.gcEvents.length < 20000) {
+            ST.gcEvents.push({ t: 'gc', startMs: start, endMs: end, durMs: dur, gen: this._gen });
+          }
+          ST.gcCount++; ST.gcTotalMs += dur; if (dur > ST.gcMaxMs) ST.gcMaxMs = dur;
+          ST.events++;
+        }
+      });
+      ST.gcListeners.push(listener);
+      return 1;
+    } catch (e) { ST.gcError = String(e); return 0; }
+  }
+
+  function selfProveGc() {
+    var before = ST.gcCount;
+    var r = forceGc(0);
+    var after = ST.gcCount;
+    var delta = after - before;
+    ST.gcSelfProof = { attempted: true, before: before, after: after, delta: delta,
+      err: (r && r.ok) ? null : ((r && r.error) || null), ok: !!(r && r.ok) && delta >= 1 };
+    if (!ST.gcSelfProof.ok) ST.status = 'BLOCKED(gc-selfproof-failed)';
+    return ST.gcSelfProof;
+  }
+
   function forceGc(gen) {
     ensureThreadAttached();
     if (!ST.raw.gcCollect) return { ok: false, error: 'mono_gc_collect-missing' };
@@ -714,7 +752,11 @@ function createAllocAgent(host, cfgIn) {
       nodePtr: ST.profilerNodePtr || null, nodeEventsByte: (ST.nodeEventsByte === null ? null : ST.nodeEventsByte),
       nodeCallbackPtr: ST.nodeCallbackPtr || null, callbackRefs: ST.profilerCallbackRefs.length,
       profilerSkipped: ST.profilerSkipped || null, startPayload: ST.startPayload,
-      trackSource: ST.trackSource || null, profilerInstallAttempted: ST.profilerInstallAttempted === true
+      trackSource: ST.trackSource || null, profilerInstallAttempted: ST.profilerInstallAttempted === true,
+      gc: { count: ST.gcCount, totalMs: ST.gcTotalMs, maxMs: ST.gcMaxMs,
+            listenerRefs: ST.gcListeners.length, selfProof: ST.gcSelfProof, error: ST.gcError || null },
+      gcEvents: ST.gcEvents, gcCount: ST.gcCount, gcTotalMs: ST.gcTotalMs, gcMaxMs: ST.gcMaxMs,
+      profilerInstalled: ST.profiler.installed === true
     };
   }
 
@@ -731,8 +773,10 @@ function createAllocAgent(host, cfgIn) {
     ST.profilerCallbackRefsFreed = ST.profilerCallbackRefs.length;
     ST.profilerCallbackRefs = [];
     ST.listenerRefsFreed = ST.entryListeners.length;
+    ST.gcListenerRefsFreed = ST.gcListeners.length;
     try { host.Interceptor.detachAll(); } catch (e) { }
     ST.entryListeners = [];
+    ST.gcListeners = [];
     var s = status();
     s.listenerRefsFreed = ST.listenerRefsFreed;
     send({ t: 'stopped', schema: SCHEMA, status: s });
@@ -747,21 +791,28 @@ function createAllocAgent(host, cfgIn) {
     ST.profilerInstallAttempted = false;
     if (!setup()) return status();
     ST.attachBaseMs = nowMs();
-    installEntryHooks();
-    if (ST.track === 'entries') {
-      ST.profilerSkipped = 'UNCOVERED(profiler-readback-skipped)';
-      if (ST.status === 'BLOCKED(profiler-node-readback-failed)' || ST.status === 'BLOCKED(profiler-install-silent)') {
-        ST.status = 'INIT';
+    if (ST.track === 'gc') {
+      /* gc 轨：不装 profiler，也不装 entries 入口钩子 */
+      ST.profilerSkipped = 'UNCOVERED(gc-track-no-profiler)';
+      installGcHooks();
+      selfProveGc();
+    } else {
+      installEntryHooks();
+      if (ST.track === 'entries') {
+        ST.profilerSkipped = 'UNCOVERED(profiler-readback-skipped)';
+        if (ST.status === 'BLOCKED(profiler-node-readback-failed)' || ST.status === 'BLOCKED(profiler-install-silent)') {
+          ST.status = 'INIT';
+        }
+        installAllocEntryHooks();
+        selfProveEntries();
       }
-      installAllocEntryHooks();
-      selfProveEntries();
-    }
-    if (ST.track === 'profiler') {
-      ST.profilerInstallAttempted = true;
-      var ok = installProfilerTrack();
-      if (!ok && ST.status !== 'BLOCKED(profiler-install-silent)'
-          && ST.status !== 'BLOCKED(profiler-node-readback-failed)') {
-        ST.track = 'entries'; ST.status = 'UNCOVERED(profiler-track-unavailable)';
+      if (ST.track === 'profiler') {
+        ST.profilerInstallAttempted = true;
+        var ok = installProfilerTrack();
+        if (!ok && ST.status !== 'BLOCKED(profiler-install-silent)'
+            && ST.status !== 'BLOCKED(profiler-node-readback-failed)') {
+          ST.track = 'entries'; ST.status = 'UNCOVERED(profiler-track-unavailable)';
+        }
       }
     }
     startTimers();

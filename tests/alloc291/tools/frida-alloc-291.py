@@ -426,6 +426,49 @@ def cmd_selftest(args):
         {"full": [ok_full, miss_full], "gap1": [ok_gap1, miss_gap1],
          "gap20": [ok_gap20, miss_gap20], "break": ok_break, "overlap": ok_overlap})
 
+    # 24) gc 轨：E5–E8 正控 + 无 selfProof / events 空负控（G24）
+    def _mk_gc_receipt(selfproof=True, events=None):
+        a = sha256_file(AGENT)
+        inst = instrument_block(a, track="gc", mono_dll={"matchesRegistered": True, "verdict": "MATCH"},
+                                window={"posctlBeforeWindow": False}, posctl={},
+                                probe={"ok": True, "verdict": "synthetic-gc"},
+                                agent_source_sha256=a, agent_copy_sha256=a,
+                                agent_path="synthetic/agent.js", execution_root="synthetic")
+        evs = [{"t": "gc", "startMs": 0, "endMs": 3, "durMs": 3, "gen": 0},
+               {"t": "gc", "startMs": 100, "endMs": 104, "durMs": 4, "gen": 2}] if events is None else events
+        gc = {"count": len(evs), "totalMs": sum(e["durMs"] for e in evs), "maxMs": 4,
+              "listenerRefs": 1, "error": None}
+        if selfproof:
+            gc["selfProof"] = {"attempted": True, "before": 0, "after": 1, "delta": 1, "ok": True}
+        return {"schema": "etgm-alloc291-receipt/1", "ticket": "#291", "lane": "291-b1", "mode": "attach",
+                "agentSha256": a, "productPass": False, "externalMonitoring": external_block(),
+                "instrument": inst, "statusStart": {"module": {"name": "mono.dll"}, "track": "gc"},
+                "statusStop": {"track": "gc"}, "probeInstall": {"ok": True}, "posctl": {}, "window": {},
+                "gc": gc, "gcEvents": evs, "gcCount": len(evs),
+                "gcTotalMs": gc["totalMs"], "gcMaxMs": 4, "gcEventsPath": "synthetic/gc-events.jsonl",
+                "startPayload": {"track": "gc"}, "track": "gc", "skippedByTrack": True,
+                "skippedGates": ["P2.posctl", "P3.pre-window-selfproof", "P3.window-events",
+                                  "P3.window-samples", "P4.stack-share", "P5.coverage"],
+                "skipReason": "profiler-gate-skipped:gc-track",
+                "drops": {}, "recompute": {"eventsSha256": "A" * 64, "analysisCmd": "synthetic"}}
+
+    rec_g = _mk_gc_receipt()
+    ev_g = evaluate_verdict(rec_g, None)
+    ev_g1 = evaluate_verdict(_mk_gc_receipt(selfproof=False), None)
+    ev_g2 = evaluate_verdict(_mk_gc_receipt(events=[]), None)
+    g_ids = [c["id"] for c in ev_g["checks"]]
+    add("G24.gc-track",
+        bool(ev_g["verdict"].startswith("OBSERVED")
+             and all(i in g_ids for i in ("E5.gc-start-payload", "E6.gc-status-track",
+                                          "E7.gc-selfproof", "E8.gc-events"))
+             and not any(i.startswith(("P2.", "P3.", "P4.", "P5.")) for i in g_ids)
+             and "E7.gc-selfproof" in ev_g1["failed"] and "E8.gc-events" in ev_g2["failed"]
+             and rec_g.get("skippedByTrack") is True
+             and mock_checks.get("S21.gc-track") and mock_checks.get("S21.gc-selfproof")
+             and mock_checks.get("S21.gc-events")),
+        {"gcChecks": g_ids, "noSelfProofFailed": ev_g1["failed"], "emptyEventsFailed": ev_g2["failed"],
+         "mock": {k: mock_checks.get(k) for k in ("S21.gc-track", "S21.gc-selfproof", "S21.gc-events")}})
+
     # 21) entries 轨跳过仅属 profiler 的门；profiler 仍强制（G22，负控证明未放宽）
     def _mk_verdict_receipt(track):
         a = sha256_file(AGENT)
@@ -624,6 +667,7 @@ def evaluate_verdict(receipt, analysis):
         {"monoDll": monodll.get("verdict"), "module": (st0.get("module") or {}).get("name")})
     track = receipt.get("track") or inst.get("track") or "profiler"
     entries_mode = (track == "entries")
+    gc_mode = (track == "gc")
     add("P1.profiler-install", probe.get("ok") is True, probe.get("verdict"))
     if entries_mode:
         # entries 轨：跳过仅属 profiler 的门（P2/P3×3/P4/P5），改用 entries 自证门
@@ -639,6 +683,40 @@ def evaluate_verdict(receipt, analysis):
             {"rows": len(rows), "missing": e4_missing})
         receipt["bucketsRows"] = len(rows)
         receipt["bucketsMissing"] = e4_missing
+        receipt["skippedGates"] = ["P2.posctl", "P3.pre-window-selfproof", "P3.window-events",
+                                   "P3.window-samples", "P4.stack-share", "P5.coverage"]
+        receipt["skippedByTrack"] = True
+    elif gc_mode:
+        # gc 轨：跳过 profiler/entries 专属门，改判 E5–E8
+        gc = receipt.get("gc") or {}
+        gsp = gc.get("selfProof") or {}
+        add("E5.gc-start-payload", (receipt.get("startPayload") or {}).get("track") == "gc",
+            receipt.get("startPayload"))
+        add("E6.gc-status-track", st0.get("track") == "gc"
+            and (receipt.get("statusStop") or {}).get("track") == "gc",
+            {"start": st0.get("track"), "stop": (receipt.get("statusStop") or {}).get("track")})
+        add("E7.gc-selfproof",
+            bool(gsp.get("ok") is True and (gsp.get("delta") if isinstance(gsp.get("delta"), int) else 0) >= 1),
+            gsp)
+        evs = receipt.get("gcEvents") or []
+        e8_ok = len(evs) >= 1
+        prev_start = None
+        for e in evs:
+            try:
+                s, en, d = int(e.get("startMs")), int(e.get("endMs")), int(e.get("durMs"))
+            except Exception:
+                e8_ok = False
+                break
+            if not (0 <= s <= en and d == en - s):
+                e8_ok = False
+                break
+            if prev_start is not None and s < prev_start:
+                e8_ok = False
+                break
+            prev_start = s
+        if e8_ok and isinstance(receipt.get("gcCount"), int):
+            e8_ok = (receipt["gcCount"] == len(evs))
+        add("E8.gc-events", bool(e8_ok), {"events": len(evs), "gcCount": receipt.get("gcCount")})
         receipt["skippedGates"] = ["P2.posctl", "P3.pre-window-selfproof", "P3.window-events",
                                    "P3.window-samples", "P4.stack-share", "P5.coverage"]
         receipt["skippedByTrack"] = True
@@ -658,7 +736,7 @@ def evaluate_verdict(receipt, analysis):
         receipt["skippedByTrack"] = False
     ext = receipt.get("externalMonitoring") or {}
     cov = str(ext.get("coverageVerdict") or "")
-    if not entries_mode:
+    if not entries_mode and not gc_mode:
         add("P5.coverage",
             cov.startswith("COVERED") and (ext.get("coveredFrames") or 0) > 0 and (ext.get("samples") or 0) > 0,
             {"coverageVerdict": cov, "coveredFrames": ext.get("coveredFrames"), "samples": ext.get("samples")})
@@ -918,16 +996,24 @@ def cmd_attach(args):
                  "verdict": "OBSERVED(entries-track)" if sp.get("ok") else "BLOCKED(entry-selfproof-failed)"}
         if not probe["ok"]:
             abort = "P1.entry-selfproof"
+    elif track == "gc":
+        g = (status or {}).get("gc") or {}
+        sp = g.get("selfProof") or {}
+        probe = {"ok": bool(sp.get("ok")), "gcTrack": True, "selfProof": sp,
+                 "listenerRefs": g.get("listenerRefs", 0),
+                 "verdict": "OBSERVED(gc-track)" if sp.get("ok") else "BLOCKED(gc-selfproof-failed)"}
+        if not probe["ok"]:
+            abort = "P1.gc-selfproof"
     else:
         probe = script.exports_sync.probe_install()
         if not probe.get("ok"):
             abort = "P1.profiler-install"
-    if abort is None and track != "entries":
+    if abort is None and track not in ("entries", "gc"):
         posctl = script.exports_sync.posctl({"count": args.posctl_count, "size": args.posctl_size, "gcMid": True})
         if not p2_ok(posctl, args.posctl_count, args.posctl_size):
             abort = "P2.posctl"
-    elif abort is None and track == "entries":
-        # entries 轨不跑 profiler-only P2.posctl，也不得因此 abort
+    elif abort is None and track in ("entries", "gc"):
+        # entries/gc 轨不跑 profiler-only P2.posctl，也不得因此 abort
         posctl = {}
     posctl_rec = dict(posctl or {})
     posctl_rec.update({"count": args.posctl_count, "size": args.posctl_size, "gcMid": True,
@@ -946,6 +1032,13 @@ def cmd_attach(args):
             for r in rows:
                 f.write("%d\t%d\t%d\t%s\n" % (r.get("bucketStartMs", 0), r.get("bucketEndMs", 0),
                                               r.get("count", 0), "null" if r.get("bytes") is None else r.get("bytes")))
+    gc_events_path = None
+    if track == "gc":
+        gc_events = (stop or {}).get("gcEvents") or []
+        gc_events_path = os.path.join(outdir, "gc-events.jsonl")
+        with open(gc_events_path, "w", encoding="utf-8") as f:
+            for e in gc_events:
+                f.write(json.dumps(e, ensure_ascii=False) + "\n")
     late = None
     late_src = None
     if getattr(args, "external_json_late", None):
@@ -1024,15 +1117,21 @@ def cmd_attach(args):
         "externalMonitoringLate": (os.path.abspath(args.external_json_late) if getattr(args, "external_json_late", None) else None),
         "externalMonitoringLateSource": (os.path.abspath(late_src) if late_src else None),
         "window": window_rec, "posctl": posctl_rec, "probeInstall": probe,
-        "track": track, "startPayload": {"track": track}, "skippedByTrack": (track == "entries"),
+        "track": track, "startPayload": {"track": track}, "skippedByTrack": (track in ("entries", "gc")),
         "skippedGates": (["P2.posctl", "P3.pre-window-selfproof", "P3.window-events", "P3.window-samples",
-                          "P4.stack-share", "P5.coverage"] if track == "entries" else []),
-        "skipReason": ("profiler-gate-skipped:entries-track" if track == "entries" else None),
+                          "P4.stack-share", "P5.coverage"] if track in ("entries", "gc") else []),
+        "skipReason": ("profiler-gate-skipped:%s-track" % track if track in ("entries", "gc") else None),
         "bucketsRows": (len((stop or {}).get("allocBuckets") or []) if track == "entries" else None),
         "bucketsMissing": (entries_buckets_sparse_ok((stop or {}).get("allocBuckets") or [])[1]
                            if track == "entries" else None),
         "bucketsPath": buckets_path, "listenerKeepAlive": (track == "entries"),
-        "selfProof": ((stop or {}).get("selfProof") or probe.get("selfProof") or {}),
+        "gc": ((stop or {}).get("gc") or {}), "gcEvents": ((stop or {}).get("gcEvents") or []),
+        "gcEventsPath": gc_events_path,
+        "gcCount": ((stop or {}).get("gcCount") if track == "gc" else None),
+        "gcTotalMs": ((stop or {}).get("gcTotalMs") if track == "gc" else None),
+        "gcMaxMs": ((stop or {}).get("gcMaxMs") if track == "gc" else None),
+        "selfProof": ((stop or {}).get("gc") or {}).get("selfProof") if track == "gc"
+                     else ((stop or {}).get("selfProof") or probe.get("selfProof") or {}),
         "statusStart": status, "statusStop": stop,
         "drops": define_drops(),
         "recompute": {
@@ -1438,7 +1537,7 @@ def main():
     ap.add_argument("--verify-window-identity", action="store_true")
     ap.add_argument("--mono-dll", default=None)
     ap.add_argument("--attach", action="store_true")
-    ap.add_argument("--track", choices=["profiler", "entries"], default="profiler",
+    ap.add_argument("--track", choices=["profiler", "entries", "gc"], default="profiler",
                     help="采集轨：profiler（legacy 回调）或 entries（Interceptor 入口 + 100ms 分桶 + 自证）")
     ap.add_argument("--pid", type=int)
     ap.add_argument("--process", default=None)

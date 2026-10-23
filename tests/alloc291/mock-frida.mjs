@@ -461,6 +461,22 @@ st = agent.start();
 check('S15.node-callback-negative',
   st.status === 'BLOCKED(profiler-node-readback-failed)' && !agent.probeInstall().nodeCallbackPtr, st.status);
 
+/* ---------- S21 gc 轨：跳过 profiler/entries，自证 + events ---------- */
+host = makeRuntime({});
+agent = loadAgent(host, {});
+st = agent.start({ track: 'gc' });
+check('S21.gc-track',
+  st.track === 'gc' && st.profilerInstallAttempted === false && host.__state.profilerInstallCalled !== true
+  && st.profilerInstalled === false && st.profilerSkipped === 'UNCOVERED(gc-track-no-profiler)',
+  { track: st.track, attempted: st.profilerInstallAttempted, installed: st.profilerInstalled });
+check('S21.gc-selfproof',
+  !!(st.gc && st.gc.selfProof && st.gc.selfProof.ok === true && st.gc.selfProof.delta >= 1),
+  st.gc && st.gc.selfProof);
+check('S21.gc-events',
+  Array.isArray(st.gcEvents) && st.gcEvents.length >= 1
+  && st.gcEvents.every(e => e.endMs >= e.startMs && e.durMs === e.endMs - e.startMs),
+  st.gcEvents && st.gcEvents.slice(0, 3));
+
 /* ---------- S20 entries/profiler start 字段（G22 正控） ---------- */
 host = makeRuntime({});
 agent = loadAgent(host, {});

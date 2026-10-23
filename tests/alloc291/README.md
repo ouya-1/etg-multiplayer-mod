@@ -25,9 +25,9 @@
 ## 离线命令
 
 ```
-node mock-frida.mjs agent/alloc291.js        # 82/82（…S19 delta=1/2/0、S20 start 字段）
+node mock-frida.mjs agent/alloc291.js        # 85/85（…S20 start 字段、S21 gc 轨）
 py -3.13 tools/analyze_alloc_291.py --selftest   # 11/11
-py -3.13 tools/frida-alloc-291.py --selftest     # 24/24（…/G22 entries 跳 profiler 门/G23 稀疏分桶）
+py -3.13 tools/frida-alloc-291.py --selftest     # 25/25（…/G23 稀疏分桶/G24 gc 轨）
 ```
 
 ## 已知未覆盖
