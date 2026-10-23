@@ -410,6 +410,22 @@ def cmd_selftest(args):
              and mock_checks.get("S19.delta0-negative") and mock_checks.get("S19.objnull-negative")),
         {k: mock_checks.get(k) for k in ("S19.delta1-pass", "S19.delta2-pass",
                                          "S19.delta0-negative", "S19.objnull-negative")})
+    # 22) entries 稀疏分桶：缺桶允许、真断裂失败（G23）
+    def _bucket_rows(starts):
+        return [{"bucketStartMs": s, "bucketEndMs": s + 100, "count": 1, "bytes": None} for s in starts]
+
+    ok_full, miss_full = entries_buckets_sparse_ok(_bucket_rows(range(0, 1000, 100)))
+    ok_gap1, miss_gap1 = entries_buckets_sparse_ok(_bucket_rows([0, 100, 300, 400]))
+    ok_gap20, miss_gap20 = entries_buckets_sparse_ok(_bucket_rows([0, 100] + list(range(2200, 2400, 100))))
+    ok_break, _ = entries_buckets_sparse_ok(_bucket_rows([0, 50]))
+    ok_overlap, _ = entries_buckets_sparse_ok(_bucket_rows([0, 100, 100]))
+    add("G23.entries-buckets-sparse",
+        bool(ok_full and not miss_full and ok_gap1 and miss_gap1 == [{"afterMs": 200, "count": 1}]
+             and ok_gap20 and miss_gap20 == [{"afterMs": 200, "count": 20}]
+             and not ok_break and not ok_overlap),
+        {"full": [ok_full, miss_full], "gap1": [ok_gap1, miss_gap1],
+         "gap20": [ok_gap20, miss_gap20], "break": ok_break, "overlap": ok_overlap})
+
     # 21) entries 轨跳过仅属 profiler 的门；profiler 仍强制（G22，负控证明未放宽）
     def _mk_verdict_receipt(track):
         a = sha256_file(AGENT)
@@ -544,6 +560,35 @@ def entries_buckets_ok(rows):
     return True
 
 
+def entries_buckets_sparse_ok(rows, max_last_start=300000):
+    """entries 稀疏分桶：零分配桶允许缺失；仅对存在的桶要求 100ms 边界与不重叠，
+    缺失间隔必须是 100ms 的整数倍；返回 (ok, missing[{afterMs,count}])。"""
+    if not rows or not isinstance(rows, list):
+        return False, []
+    missing = []
+    prev = None
+    for r in rows:
+        if not isinstance(r, dict):
+            return False, []
+        start, end, count = r.get("bucketStartMs"), r.get("bucketEndMs"), r.get("count")
+        if not isinstance(start, int) or not isinstance(end, int) or not isinstance(count, int):
+            return False, []
+        if start % 100 != 0 or end - start != 100:
+            return False, []
+        if count <= 0:
+            return False, []
+        if prev is not None:
+            gap = start - prev["bucketEndMs"]
+            if gap < 0 or gap % 100 != 0:
+                return False, []
+            if gap > 0:
+                missing.append({"afterMs": prev["bucketEndMs"], "count": gap // 100})
+        prev = r
+    if prev["bucketStartMs"] > max_last_start:
+        return False, []
+    return True, missing
+
+
 def p2_ok(p, expect_count=200, expect_size=1024):
     """P2 全部条件（早停与终判共用）：计数/错误/增量/唯一 size/头字节/严格单调/抽样零丢/GC。"""
     if not p:
@@ -589,7 +634,11 @@ def evaluate_verdict(receipt, analysis):
         add("E3.entries-selfproof",
             bool(sp.get("ok") is True and (sp.get("delta") if isinstance(sp.get("delta"), int) else 0) >= 1), sp)
         rows = (receipt.get("statusStop") or {}).get("allocBuckets") or []
-        add("E4.entries-buckets", entries_buckets_ok(rows) and len(rows) > 1, {"rows": len(rows)})
+        e4_ok, e4_missing = entries_buckets_sparse_ok(rows)
+        add("E4.entries-buckets", bool(e4_ok and len(rows) >= 1),
+            {"rows": len(rows), "missing": e4_missing})
+        receipt["bucketsRows"] = len(rows)
+        receipt["bucketsMissing"] = e4_missing
         receipt["skippedGates"] = ["P2.posctl", "P3.pre-window-selfproof", "P3.window-events",
                                    "P3.window-samples", "P4.stack-share", "P5.coverage"]
         receipt["skippedByTrack"] = True
@@ -979,6 +1028,9 @@ def cmd_attach(args):
         "skippedGates": (["P2.posctl", "P3.pre-window-selfproof", "P3.window-events", "P3.window-samples",
                           "P4.stack-share", "P5.coverage"] if track == "entries" else []),
         "skipReason": ("profiler-gate-skipped:entries-track" if track == "entries" else None),
+        "bucketsRows": (len((stop or {}).get("allocBuckets") or []) if track == "entries" else None),
+        "bucketsMissing": (entries_buckets_sparse_ok((stop or {}).get("allocBuckets") or [])[1]
+                           if track == "entries" else None),
         "bucketsPath": buckets_path, "listenerKeepAlive": (track == "entries"),
         "selfProof": ((stop or {}).get("selfProof") or probe.get("selfProof") or {}),
         "statusStart": status, "statusStop": stop,

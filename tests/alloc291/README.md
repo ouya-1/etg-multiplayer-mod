@@ -27,7 +27,7 @@
 ```
 node mock-frida.mjs agent/alloc291.js        # 82/82（…S19 delta=1/2/0、S20 start 字段）
 py -3.13 tools/analyze_alloc_291.py --selftest   # 11/11
-py -3.13 tools/frida-alloc-291.py --selftest     # 23/23（…/G21 selfProof delta/G22 entries 跳 profiler 门）
+py -3.13 tools/frida-alloc-291.py --selftest     # 24/24（…/G22 entries 跳 profiler 门/G23 稀疏分桶）
 ```
 
 ## 已知未覆盖
