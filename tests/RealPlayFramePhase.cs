@@ -17,14 +17,15 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using HarmonyLib;
 
 public static class RealPlayFramePhase
 {
     internal const string HarmonyId = "com.local.etg.realplay.phase";
-    internal const string TsvHeader = "frame\trealSeconds\ttotalMs\tupdateMs\tmodHookMs\tmodOverlapMs\totherUpdateMs\tprobeLateMs\tpreRenderMs\trenderCpuMs\tframeGapWaitMs\tpostRenderGapMs\tunaccountedMs\tphasesSumMs\tgc0Delta\tgcInPhase\tgc1Delta\theapBytes\tdeltaTimeMs\tloading\tlongFrame\tmaxPhase\tclassify\trenderPresentMs\tframeEndGapMs";
-    internal const int ColumnCount = 25;
+    internal const string TsvHeader = "frame\trealSeconds\ttotalMs\tupdateMs\tmodHookMs\tmodOverlapMs\totherUpdateMs\tprobeLateMs\tpreRenderMs\trenderCpuMs\tframeGapWaitMs\tpostRenderGapMs\tunaccountedMs\tphasesSumMs\tgc0Delta\tgcInPhase\tgc1Delta\theapBytes\tdeltaTimeMs\tloading\tlongFrame\tmaxPhase\tclassify\trenderPresentMs\tframeEndGapMs\tcpuUserMs\tcpuKernelMs\twallMinusCpuMs\tpageFaults\tmainCpuUserMs\tmainCpuKernelMs";
+    internal const int ColumnCount = 31;
     internal const double LongFrameMs = 100.0;
 
     private static bool installed;
@@ -56,6 +57,9 @@ public static class RealPlayFramePhase
     private static int patchesInstalled;
     private static int patchFailures;
     private static double nsPerMark;
+    private static double cpuSampleNs;
+    private static double pageSampleNs;
+    private static double mainSampleNs;
     private static double estimatedAddUsPerFrame;
     private static long markCalls;
     private static long gcReads;
@@ -87,6 +91,142 @@ public static class RealPlayFramePhase
     private static long postRender = -1;
     private static long beforeRender = -1;
     private static long frameEnd = -1;
+    // CPU 时间仪表（GetProcessTimes）：对比墙钟，区分外部 Stall 与引擎 CPU 工作。
+    private static long cpuUserPrev = -1;
+    private static long cpuKernelPrev = -1;
+    private static bool cpuPrevValid;
+    private static bool cpuForceUnavailable;
+    private static bool testCpuSampleValid;
+    private static long testCpuUser;
+    private static long testCpuKernel;
+    // FILETIME 是 8 字节（两个 DWORD）；直接按 long out 接收，与 Windows 布局一致。
+    // 句柄必须用 pseudo-handle GetCurrentProcess()（Mono 下 Process.Handle 不可靠/可能被关闭）。
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetProcessTimes(IntPtr process, out long creation, out long exit, out long kernel, out long user);
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessMemoryCounters
+    {
+        public uint Cb;
+        public uint PageFaultCount;
+        public UIntPtr PeakWorkingSetSize;
+        public UIntPtr WorkingSetSize;
+        public UIntPtr QuotaPeakPagedPoolUsage;
+        public UIntPtr QuotaPagedPoolUsage;
+        public UIntPtr QuotaPeakNonPagedPoolUsage;
+        public UIntPtr QuotaNonPagedPoolUsage;
+        public UIntPtr PagefileUsage;
+        public UIntPtr PeakPagefileUsage;
+    }
+    [DllImport("psapi.dll", SetLastError = true)]
+    private static extern bool GetProcessMemoryInfo(IntPtr process, out ProcessMemoryCounters counters, uint size);
+    private static IntPtr processHandle;
+    private static int cpuSampleError;
+    private static uint pageFaultPrev;
+    private static bool pageFaultPrevValid;
+    private static bool pageFaultForceUnavailable;
+    private static bool testPageSampleValid;
+    private static long testPageSample;
+    // 主线程 CPU（GetCurrentThread + GetThreadTimes）：区分主线程计算 vs 后台线程(GC/加载/音频)。
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetThreadTimes(IntPtr thread, out long creation, out long exit, out long kernel, out long user);
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentThread();
+    private static long mainCpuUserPrev = -1L;
+    private static long mainCpuKernelPrev = -1L;
+    private static bool mainCpuPrevValid;
+    private static bool mainCpuForceUnavailable;
+    private static bool testMainCpuSampleValid;
+    private static long testMainCpuUser;
+    private static long testMainCpuKernel;
+
+    private static bool TrySampleMainCpu(out long user, out long kernel)
+    {
+        user = 0L;
+        kernel = 0L;
+        if (mainCpuForceUnavailable) return false;
+        if (testMainCpuSampleValid)
+        {
+            user = testMainCpuUser;
+            kernel = testMainCpuKernel;
+            return true;
+        }
+        try
+        {
+            IntPtr thread = GetCurrentThread();
+            long ignoredCreation, ignoredExit;
+            if (!GetThreadTimes(thread, out ignoredCreation, out ignoredExit, out kernel, out user))
+            {
+                cpuSampleError = Marshal.GetLastWin32Error();
+                return false;
+            }
+            return true;
+        }
+        catch (Exception e)
+        {
+            cpuSampleError = Marshal.GetHRForException(e);
+            return false;
+        }
+    }
+
+    private static bool TrySamplePageFaults(out uint pageFaults)
+    {
+        pageFaults = 0u;
+        if (pageFaultForceUnavailable) return false;
+        if (testPageSampleValid)
+        {
+            pageFaults = (uint)testPageSample;
+            return true;
+        }
+        try
+        {
+            if (processHandle == IntPtr.Zero) processHandle = GetCurrentProcess();
+            ProcessMemoryCounters counters;
+            counters.Cb = (uint)Marshal.SizeOf(typeof(ProcessMemoryCounters));
+            if (!GetProcessMemoryInfo(processHandle, out counters, counters.Cb))
+            {
+                cpuSampleError = Marshal.GetLastWin32Error();
+                return false;
+            }
+            pageFaults = counters.PageFaultCount;
+            return true;
+        }
+        catch (Exception e)
+        {
+            cpuSampleError = Marshal.GetHRForException(e);
+            return false;
+        }
+    }
+
+    private static bool TrySampleCpu(out long user, out long kernel)
+    {
+        user = 0L;
+        kernel = 0L;
+        if (cpuForceUnavailable) return false;
+        if (testCpuSampleValid)
+        {
+            user = testCpuUser;
+            kernel = testCpuKernel;
+            return true;
+        }
+        try
+        {
+            if (processHandle == IntPtr.Zero) processHandle = GetCurrentProcess();
+            long ignoredCreation, ignoredExit;
+            if (!GetProcessTimes(processHandle, out ignoredCreation, out ignoredExit, out kernel, out user))
+            {
+                cpuSampleError = Marshal.GetLastWin32Error();
+                return false;
+            }
+            return true;
+        }
+        catch (Exception e)
+        {
+            cpuSampleError = Marshal.GetHRForException(e);
+            return false;
+        }
+    }
     private static int gcUpdateStart = -1;
     private static int gcUpdateEnd = -1;
     private static int gcLateStart = -1;
@@ -158,6 +298,10 @@ public static class RealPlayFramePhase
         AddUncovered("UNCOVERED(fixed-step-boundary)");
         AddUncovered("UNCOVERED(frame-gap-not-separable)");
         nsPerMark = MeasureMarkCost();
+        try { processHandle = GetCurrentProcess(); } catch (Exception) { processHandle = IntPtr.Zero; }
+        cpuSampleNs = MeasureCpuSampleCost();
+        pageSampleNs = MeasurePageSampleCost();
+        mainSampleNs = MeasureMainSampleCost();
         estimatedAddUsPerFrame = (9.0 * nsPerMark + 1500.0) / 1000.0;
         installed = true;
         on = true;
@@ -371,6 +515,51 @@ public static class RealPlayFramePhase
         catch (Exception) { return 0.0; }
     }
 
+    private static double MeasureMainSampleCost()
+    {
+        try
+        {
+            const int iterations = 2000;
+            long user, kernel;
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            for (int i = 0; i < iterations; i++) TrySampleMainCpu(out user, out kernel);
+            long end = System.Diagnostics.Stopwatch.GetTimestamp();
+            double ns = (1000.0 * (end - start) / System.Diagnostics.Stopwatch.Frequency) * 1000000.0 / iterations;
+            return ns > 0.0 ? ns : 0.0;
+        }
+        catch (Exception) { return 0.0; }
+    }
+
+    private static double MeasurePageSampleCost()
+    {
+        try
+        {
+            const int iterations = 2000;
+            uint faults;
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            for (int i = 0; i < iterations; i++) TrySamplePageFaults(out faults);
+            long end = System.Diagnostics.Stopwatch.GetTimestamp();
+            double ns = (1000.0 * (end - start) / System.Diagnostics.Stopwatch.Frequency) * 1000000.0 / iterations;
+            return ns > 0.0 ? ns : 0.0;
+        }
+        catch (Exception) { return 0.0; }
+    }
+
+    private static double MeasureCpuSampleCost()
+    {
+        try
+        {
+            const int iterations = 2000;
+            long user, kernel;
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            for (int i = 0; i < iterations; i++) TrySampleCpu(out user, out kernel);
+            long end = System.Diagnostics.Stopwatch.GetTimestamp();
+            double ns = (1000.0 * (end - start) / System.Diagnostics.Stopwatch.Frequency) * 1000000.0 / iterations;
+            return ns > 0.0 ? ns : 0.0;
+        }
+        catch (Exception) { return 0.0; }
+    }
+
     // ---------------------------------------------------------------- marks
 
     private static long Now() { markCalls++; return System.Diagnostics.Stopwatch.GetTimestamp(); }
@@ -441,11 +630,25 @@ public static class RealPlayFramePhase
         curDeltaTimeMs = deltaTimeMs;
         curLoading = loading;
         curHeapBytes = heapBytes;
+        long cpuUser, cpuKernel;
+        bool cpuNow = TrySampleCpu(out cpuUser, out cpuKernel);
+        uint pageNow;
+        bool pageNowValid = TrySamplePageFaults(out pageNow);
+        long mainUser, mainKernel;
+        bool mainNowValid = TrySampleMainCpu(out mainUser, out mainKernel);
         if (prevLateStart >= 0)
         {
-            WriteRow(tick);
+            WriteRow(tick, cpuUser, cpuKernel, cpuNow, pageNow, pageNowValid, mainUser, mainKernel, mainNowValid);
             framesSeen++;
         }
+        cpuPrevValid = cpuNow;
+        cpuUserPrev = cpuUser;
+        cpuKernelPrev = cpuKernel;
+        pageFaultPrevValid = pageNowValid;
+        pageFaultPrev = pageNow;
+        mainCpuPrevValid = mainNowValid;
+        mainCpuUserPrev = mainUser;
+        mainCpuKernelPrev = mainKernel;
         prevLateStart = tick;
         // lateEnd/preRender/postRender 在 MarkLateStart 时仍是上一帧的值（MarkLateEnd 与相机回调之后
         // 才被本帧覆盖/清零），所以闭合行直接读它们；不再另存 prev* 快照（否则会把上一帧 lateEnd 丢成 -1）。
@@ -499,7 +702,8 @@ public static class RealPlayFramePhase
         return value < 0.0 ? "-1" : value.ToString("F3", CultureInfo.InvariantCulture);
     }
 
-    private static void WriteRow(long nowTick)
+    private static void WriteRow(long nowTick, long cpuUserNow, long cpuKernelNow, bool cpuNowValid, uint pageFaultNow, bool pageNowValid,
+        long mainUserNow, long mainKernelNow, bool mainNowValid)
     {
         double total = Ms(nowTick - prevLateStart);
         double lateTail = ValidMs(lateEnd, prevLateStart);
@@ -543,6 +747,34 @@ public static class RealPlayFramePhase
             frameEndGap = Ms(updateStart - frameEnd);
         }
         else AddUncovered("UNCOVERED(render-present-not-separable)");
+        // 帧墙钟 vs 进程 CPU：cpua = cpu(N) - cpu(N-1)（100ns 单位 → ms）；wallMinusCpu 大即外部 Stall。
+        double cpuUserMs = -1.0;
+        double cpuKernelMs = -1.0;
+        double wallMinusCpu = -1.0;
+        bool cpuSeen = cpuNowValid && cpuPrevValid && cpuUserNow >= cpuUserPrev && cpuKernelNow >= cpuKernelPrev;
+        if (cpuSeen)
+        {
+            cpuUserMs = (cpuUserNow - cpuUserPrev) / 10000.0;
+            cpuKernelMs = (cpuKernelNow - cpuKernelPrev) / 10000.0;
+            wallMinusCpu = total - (cpuUserMs + cpuKernelMs);
+            if (wallMinusCpu < 0.0) wallMinusCpu = 0.0;
+        }
+        else AddUncovered("UNCOVERED(cpu-time-not-separable)");
+        // 本帧缺页次数：硬缺页与长帧同步 ⇒ 内存/IO 侧原因。
+        double pageFaults = -1.0;
+        bool pageSeen = pageNowValid && pageFaultPrevValid && pageFaultNow >= pageFaultPrev;
+        if (pageSeen) pageFaults = pageFaultNow - pageFaultPrev;
+        else AddUncovered("UNCOVERED(page-fault-not-separable)");
+        // 主线程 CPU（GetThreadTimes）：mainCpu≈total ⇒ 主线程真在算；mainCpu≪total ⇒ 后台线程/GC 抢占。
+        double mainCpuUserMs = -1.0;
+        double mainCpuKernelMs = -1.0;
+        bool mainSeen = mainNowValid && mainCpuPrevValid && mainUserNow >= mainCpuUserPrev && mainKernelNow >= mainCpuKernelPrev;
+        if (mainSeen)
+        {
+            mainCpuUserMs = (mainUserNow - mainCpuUserPrev) / 10000.0;
+            mainCpuKernelMs = (mainKernelNow - mainCpuKernelPrev) / 10000.0;
+        }
+        else AddUncovered("UNCOVERED(main-thread-cpu-not-separable)");
         double renderSubmit = 0.0;
         if (pre >= 0.0) renderSubmit += pre;
         if (render >= 0.0) renderSubmit += render;
@@ -594,7 +826,13 @@ public static class RealPlayFramePhase
             .Append(maxPhase).Append('\t')
             .Append(classify).Append('\t')
             .Append(MsText(renderPresent)).Append('\t')
-            .Append(MsText(frameEndGap));
+            .Append(MsText(frameEndGap)).Append('\t')
+            .Append(MsText(cpuUserMs)).Append('\t')
+            .Append(MsText(cpuKernelMs)).Append('\t')
+            .Append(MsText(wallMinusCpu)).Append('\t')
+            .Append(pageFaults.ToString("F0", CultureInfo.InvariantCulture)).Append('\t')
+            .Append(MsText(mainCpuUserMs)).Append('\t')
+            .Append(MsText(mainCpuKernelMs));
         string line = row.ToString();
         if (writer == null)
         {
@@ -688,6 +926,11 @@ public static class RealPlayFramePhase
             status.Append(",\"failed\":").Append(patchFailures.ToString(CultureInfo.InvariantCulture)).Append('}');
             status.Append(",\"overhead\":{\"nsPerMark\":").Append(nsPerMark.ToString("F1", CultureInfo.InvariantCulture));
             status.Append(",\"marksPerFrame\":9");
+            status.Append(",\"cpuSyscallsPerFrame\":3");
+            status.Append(",\"pageSampleNs\":").Append(pageSampleNs.ToString("F0", CultureInfo.InvariantCulture));
+            status.Append(",\"mainSampleNs\":").Append(mainSampleNs.ToString("F0", CultureInfo.InvariantCulture));
+            status.Append(",\"cpuSampleNs\":").Append(cpuSampleNs.ToString("F0", CultureInfo.InvariantCulture));
+            status.Append(",\"cpuLastError\":").Append(cpuSampleError.ToString(CultureInfo.InvariantCulture));
             status.Append(",\"estimatedAddUsPerFrame\":").Append(estimatedAddUsPerFrame.ToString("F2", CultureInfo.InvariantCulture)).Append('}');
             status.Append(", \"waitProxy\":\"unaccountedMs\"");
             status.Append(", \"maxPhaseBuckets\":\"update,otherUpdate,probeLate,preRender,renderCpu,unaccounted\"");
@@ -750,6 +993,26 @@ public static class RealPlayFramePhase
         curDeltaTimeMs = 0.0;
         curLoading = false;
         curHeapBytes = 0L;
+        cpuUserPrev = -1L;
+        cpuKernelPrev = -1L;
+        cpuPrevValid = false;
+        cpuForceUnavailable = false;
+        cpuSampleError = 0;
+        pageFaultPrev = 0u;
+        pageFaultPrevValid = false;
+        pageFaultForceUnavailable = false;
+        testPageSampleValid = false;
+        testPageSample = 0L;
+        mainCpuUserPrev = -1L;
+        mainCpuKernelPrev = -1L;
+        mainCpuPrevValid = false;
+        mainCpuForceUnavailable = false;
+        testMainCpuSampleValid = false;
+        testMainCpuUser = 0L;
+        testMainCpuKernel = 0L;
+        testCpuSampleValid = false;
+        testCpuUser = 0L;
+        testCpuKernel = 0L;
         uncovered.Clear();
         TestLastRow = null;
     }
@@ -768,6 +1031,7 @@ public static class RealPlayFramePhase
     internal static void TestOpen(string directory)
     {
         TestMode = true;
+        try { processHandle = GetCurrentProcess(); } catch (Exception) { processHandle = IntPtr.Zero; }
         outputDirectory = directory;
         statusPath = Path.Combine(directory, "phase-trace-status.json");
         writer = new StreamWriter(Path.Combine(directory, "phase-trace.tsv"), false, new UTF8Encoding(false));
@@ -792,6 +1056,15 @@ public static class RealPlayFramePhase
     internal static void MarkPostRenderTests(long tick) { postRender = tick; }
     internal static void MarkBeforeRenderTests(long tick) { beforeRender = tick; }
     internal static void MarkFrameEndTests(long tick) { frameEnd = tick; }
+    internal static void TestSetCpuPrevious(long user, long kernel) { cpuUserPrev = user; cpuKernelPrev = kernel; cpuPrevValid = true; }
+    internal static void TestSetCpuSample(long user, long kernel, bool valid) { testCpuSampleValid = valid; testCpuUser = user; testCpuKernel = kernel; }
+    internal static void TestSetCpuUnavailable(bool unavailable) { cpuForceUnavailable = unavailable; }
+    internal static void TestSetPagePrevious(long pageFaults) { pageFaultPrev = (uint)pageFaults; pageFaultPrevValid = true; }
+    internal static void TestSetPageSample(long pageFaults, bool valid) { testPageSampleValid = valid; testPageSample = pageFaults; }
+    internal static void TestSetPageUnavailable(bool unavailable) { pageFaultForceUnavailable = unavailable; }
+    internal static void TestSetMainCpuPrevious(long user, long kernel) { mainCpuUserPrev = user; mainCpuKernelPrev = kernel; mainCpuPrevValid = true; }
+    internal static void TestSetMainCpuSample(long user, long kernel, bool valid) { testMainCpuSampleValid = valid; testMainCpuUser = user; testMainCpuKernel = kernel; }
+    internal static void TestSetMainCpuUnavailable(bool unavailable) { mainCpuForceUnavailable = unavailable; }
     internal static void TestSetGc(int updateStartGc, int updateEndGc, int lateStartGc, int lateEndGc)
     {
         gcUpdateStart = updateStartGc;

@@ -67,6 +67,10 @@ public static class PhaseTraceTests
             TestUncoveredWhenUpdateMissing(Path.Combine(root, "noupdate"));
             TestRowMath(Path.Combine(root, "rows"));
             TestRenderPresentPaths(root);
+            TestCpuPaths(root);
+            TestPageFaultPaths(root);
+            TestMainCpuPaths(root);
+            TestRealCpuSample(Path.Combine(root, "cpu-real"));
             TestUnaccountedWaiting(Path.Combine(root, "wait"));
             TestRenderMissing(Path.Combine(root, "norender"));
         }
@@ -165,7 +169,7 @@ public static class PhaseTraceTests
         Check("on-tsv-created", File.Exists(Path.Combine(dir, "phase-trace.tsv")));
         RealPlayFramePhase.Close("on-test");
         string[] header = File.ReadAllLines(Path.Combine(dir, "phase-trace.tsv"))[0].Split('\t');
-        Check("on-tsv-25-columns", header.Length == 25);
+        Check("on-tsv-31-columns", header.Length == 31);
         Check("on-tsv-new-columns", header[23] == "renderPresentMs" && header[24] == "frameEndGapMs");
         Check("on-close-writes-status", File.Exists(Path.Combine(dir, "phase-trace-status.json")));
         string statusText = File.ReadAllText(Path.Combine(dir, "phase-trace-status.json"));
@@ -214,6 +218,9 @@ public static class PhaseTraceTests
         Directory.CreateDirectory(dir);
         RealPlayFramePhase.TestReset();
         RealPlayFramePhase.TestOpen(dir);
+        RealPlayFramePhase.TestSetCpuSample(0L, 0L, true);
+        RealPlayFramePhase.TestSetPageSample(0L, true);
+        RealPlayFramePhase.TestSetMainCpuSample(0L, 0L, true);
         // frame1（不写行）：late 0→10ms；之后 render 12→16。
         RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 1000L);
         RealPlayFramePhase.MarkLateEnd(T(10));
@@ -221,13 +228,19 @@ public static class PhaseTraceTests
         RealPlayFramePhase.MarkPostRenderTests(T(16));
         RealPlayFramePhase.MarkBeforeRenderTests(T(17));
         RealPlayFramePhase.MarkFrameEndTests(T(19));
-        // frame2：update 20→40，mod 25→30，lateStart 50 → 行 [0,50)。
+        // frame2：update 20→40，mod 25→30，lateStart 50 → 行 [0,50)。CPU 差 = 1.0ms user + 0.3ms kernel。
+        RealPlayFramePhase.TestSetCpuPrevious(10000L, 5000L);
+        RealPlayFramePhase.TestSetCpuSample(20000L, 8000L, true);
+        RealPlayFramePhase.TestSetPagePrevious(0L);
+        RealPlayFramePhase.TestSetPageSample(100L, true);
+        RealPlayFramePhase.TestSetMainCpuPrevious(0L, 0L);
+        RealPlayFramePhase.TestSetMainCpuSample(5000L, 1000L, true);
         RealPlayFramePhase.TestSetUpdate(T(20), T(40));
         RealPlayFramePhase.TestSetMod(T(25), T(30));
         RealPlayFramePhase.MarkLateStart(T(50), 2, 2.0f, 33f, false, 1100L);
         Check("row-math-one-row", RealPlayFramePhase.TestRows == 1);
         string[] c = LastRow();
-        Check("row-math-25-cols", c.Length == 25);
+        Check("row-math-31-cols", c.Length == 31);
         CheckNear("row-math-total", Num(c, 2), 50.0, 1.0);
         CheckNear("row-math-probeLate", Num(c, 7), 10.0, 1.0);
         CheckNear("row-math-preRender", Num(c, 8), 2.0, 1.0);
@@ -248,7 +261,16 @@ public static class PhaseTraceTests
         CheckNear("row-math-renderPresent", Num(c, 23), 2.0, 1.0);
         CheckNear("row-math-frameEndGap", Num(c, 24), 1.0, 1.0);
         Check("row-math-renderPresent-seen", c[23] != "-1" && c[24] != "-1");
-        // frame3：180ms 长帧（update 120ms）。
+        CheckNear("row-math-cpuUser", Num(c, 25), 1.0, 0.01);
+        CheckNear("row-math-cpuKernel", Num(c, 26), 0.3, 0.01);
+        CheckNear("row-math-wallMinusCpu", Num(c, 27), 48.7, 0.1);
+        CheckNear("row-math-pageFaults", Num(c, 28), 100.0, 0.001);
+        CheckNear("row-math-mainCpuUser", Num(c, 29), 0.5, 0.01);
+        CheckNear("row-math-mainCpuKernel", Num(c, 30), 0.1, 0.01);
+        // frame3：180ms 长帧（update 120ms）；CPU 采样失败 → 三列 -1 + uncovered。
+        RealPlayFramePhase.TestSetCpuUnavailable(true);
+        RealPlayFramePhase.TestSetPageUnavailable(true);
+        RealPlayFramePhase.TestSetMainCpuUnavailable(true);
         RealPlayFramePhase.MarkLateEnd(T(60));
         RealPlayFramePhase.MarkPreRenderTests(T(65));
         RealPlayFramePhase.MarkPostRenderTests(T(75));
@@ -262,6 +284,15 @@ public static class PhaseTraceTests
         CheckNear("row-math-missing-renderPresent", Num(c, 23), -1.0, 0.001);
         CheckNear("row-math-missing-frameEndGap", Num(c, 24), -1.0, 0.001);
         Check("row-math-render-present-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(render-present-not-separable)"));
+        CheckNear("row-math-missing-cpuUser", Num(c, 25), -1.0, 0.001);
+        CheckNear("row-math-missing-cpuKernel", Num(c, 26), -1.0, 0.001);
+        CheckNear("row-math-missing-wallMinusCpu", Num(c, 27), -1.0, 0.001);
+        Check("row-math-cpu-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(cpu-time-not-separable)"));
+        CheckNear("row-math-missing-pageFaults", Num(c, 28), -1.0, 0.001);
+        Check("row-math-page-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(page-fault-not-separable)"));
+        CheckNear("row-math-missing-mainCpuUser", Num(c, 29), -1.0, 0.001);
+        CheckNear("row-math-missing-mainCpuKernel", Num(c, 30), -1.0, 0.001);
+        Check("row-math-main-cpu-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(main-thread-cpu-not-separable)"));
         RealPlayFramePhase.Close("rows-test");
         string[] fileRows = ReadRows(dir);
         int frame1 = int.Parse(fileRows[0].Split('\t')[0], CultureInfo.InvariantCulture);
@@ -286,7 +317,7 @@ public static class PhaseTraceTests
         RealPlayFramePhase.TestSetUpdate(T(22), T(30));
         RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
         string[] c = LastRow();
-        Check("render-present-normal-25-cols", c.Length == 25);
+        Check("render-present-normal-31-cols", c.Length == 31);
         CheckNear("render-present-normal", Num(c, 23), 2.0, 1.0);
         CheckNear("render-present-frameEndGap", Num(c, 24), 2.0, 1.0);
         Check("render-present-normal-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(render-present-not-separable)"));
@@ -360,6 +391,208 @@ public static class PhaseTraceTests
         CheckNear("render-present-before-missing-gap--1", Num(c, 24), -1.0, 0.001);
         Check("render-present-before-missing-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(render-present-not-separable)"));
         RealPlayFramePhase.Close("render-present-before-missing");
+    }
+
+    private static void TestCpuPaths(string root)
+    {
+        // 路径 1：正常（两次采样同源且单调）→ 三列可分。
+        string normal = Path.Combine(root, "cpu-normal");
+        Directory.CreateDirectory(normal);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(normal);
+        RealPlayFramePhase.TestSetCpuSample(0L, 0L, true);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        RealPlayFramePhase.TestSetCpuPrevious(5000L, 2000L);
+        RealPlayFramePhase.TestSetCpuSample(15000L, 5000L, true);
+        RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
+        string[] c = LastRow();
+        Check("cpu-normal-31-cols", c.Length == 31);
+        CheckNear("cpu-normal-user", Num(c, 25), 1.0, 0.01);
+        CheckNear("cpu-normal-kernel", Num(c, 26), 0.3, 0.01);
+        CheckNear("cpu-normal-wallMinusCpu", Num(c, 27), 38.7, 0.1);
+        Check("cpu-normal-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(cpu-time-not-separable)"));
+        RealPlayFramePhase.Close("cpu-normal");
+        // 路径 2：负增量（当前 CPU < 上次）→ 三列 -1 + uncovered。
+        string negative = Path.Combine(root, "cpu-negative");
+        Directory.CreateDirectory(negative);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(negative);
+        RealPlayFramePhase.TestSetCpuSample(0L, 0L, true);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        RealPlayFramePhase.TestSetCpuPrevious(20000L, 8000L);
+        RealPlayFramePhase.TestSetCpuSample(10000L, 5000L, true);
+        RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
+        c = LastRow();
+        CheckNear("cpu-negative-user--1", Num(c, 25), -1.0, 0.001);
+        CheckNear("cpu-negative-kernel--1", Num(c, 26), -1.0, 0.001);
+        CheckNear("cpu-negative-wall--1", Num(c, 27), -1.0, 0.001);
+        Check("cpu-negative-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(cpu-time-not-separable)"));
+        RealPlayFramePhase.Close("cpu-negative");
+        // 路径 3：GetProcessTimes 调用失败 → 三列 -1 + uncovered。
+        string unavailable = Path.Combine(root, "cpu-unavailable");
+        Directory.CreateDirectory(unavailable);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(unavailable);
+        RealPlayFramePhase.TestSetCpuSample(0L, 0L, true);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        RealPlayFramePhase.TestSetCpuUnavailable(true);
+        RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
+        c = LastRow();
+        CheckNear("cpu-unavailable-user--1", Num(c, 25), -1.0, 0.001);
+        CheckNear("cpu-unavailable-kernel--1", Num(c, 26), -1.0, 0.001);
+        CheckNear("cpu-unavailable-wall--1", Num(c, 27), -1.0, 0.001);
+        Check("cpu-unavailable-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(cpu-time-not-separable)"));
+        RealPlayFramePhase.Close("cpu-unavailable");
+    }
+
+    private static void TestPageFaultPaths(string root)
+    {
+        // 路径 1：正常递增 → pageFaults=250。
+        string normal = Path.Combine(root, "page-normal");
+        Directory.CreateDirectory(normal);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(normal);
+        RealPlayFramePhase.TestSetCpuSample(0L, 0L, true);
+        RealPlayFramePhase.TestSetPageSample(0L, true);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        RealPlayFramePhase.TestSetCpuPrevious(0L, 0L);
+        RealPlayFramePhase.TestSetCpuSample(0L, 0L, true);
+        RealPlayFramePhase.TestSetPagePrevious(100L);
+        RealPlayFramePhase.TestSetPageSample(350L, true);
+        RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
+        string[] c = LastRow();
+        Check("page-normal-31-cols", c.Length == 31);
+        CheckNear("page-normal-value", Num(c, 28), 250.0, 0.001);
+        Check("page-normal-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(page-fault-not-separable)"));
+        RealPlayFramePhase.Close("page-normal");
+        // 路径 2：负增量 → -1 + uncovered。
+        string negative = Path.Combine(root, "page-negative");
+        Directory.CreateDirectory(negative);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(negative);
+        RealPlayFramePhase.TestSetCpuSample(0L, 0L, true);
+        RealPlayFramePhase.TestSetPageSample(0L, true);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        RealPlayFramePhase.TestSetCpuPrevious(0L, 0L);
+        RealPlayFramePhase.TestSetCpuSample(0L, 0L, true);
+        RealPlayFramePhase.TestSetPagePrevious(500L);
+        RealPlayFramePhase.TestSetPageSample(100L, true);
+        RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
+        c = LastRow();
+        CheckNear("page-negative--1", Num(c, 28), -1.0, 0.001);
+        Check("page-negative-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(page-fault-not-separable)"));
+        RealPlayFramePhase.Close("page-negative");
+        // 路径 3：GetProcessMemoryInfo 调用失败 → -1 + uncovered。
+        string unavailable = Path.Combine(root, "page-unavailable");
+        Directory.CreateDirectory(unavailable);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(unavailable);
+        RealPlayFramePhase.TestSetCpuSample(0L, 0L, true);
+        RealPlayFramePhase.TestSetPageSample(0L, true);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        RealPlayFramePhase.TestSetCpuPrevious(0L, 0L);
+        RealPlayFramePhase.TestSetCpuSample(0L, 0L, true);
+        RealPlayFramePhase.TestSetPageUnavailable(true);
+        RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
+        c = LastRow();
+        CheckNear("page-unavailable--1", Num(c, 28), -1.0, 0.001);
+        Check("page-unavailable-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(page-fault-not-separable)"));
+        RealPlayFramePhase.Close("page-unavailable");
+    }
+
+    private static void TestMainCpuPaths(string root)
+    {
+        // 路径 1：正常递增 → mainCpuUser=0.5ms、mainCpuKernel=0.1ms。
+        string normal = Path.Combine(root, "main-normal");
+        Directory.CreateDirectory(normal);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(normal);
+        RealPlayFramePhase.TestSetCpuSample(0L, 0L, true);
+        RealPlayFramePhase.TestSetPageSample(0L, true);
+        RealPlayFramePhase.TestSetMainCpuSample(0L, 0L, true);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        RealPlayFramePhase.TestSetCpuPrevious(0L, 0L);
+        RealPlayFramePhase.TestSetCpuSample(0L, 0L, true);
+        RealPlayFramePhase.TestSetPagePrevious(0L);
+        RealPlayFramePhase.TestSetPageSample(0L, true);
+        RealPlayFramePhase.TestSetMainCpuPrevious(0L, 0L);
+        RealPlayFramePhase.TestSetMainCpuSample(5000L, 1000L, true);
+        RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
+        string[] c = LastRow();
+        Check("main-normal-31-cols", c.Length == 31);
+        CheckNear("main-normal-user", Num(c, 29), 0.5, 0.01);
+        CheckNear("main-normal-kernel", Num(c, 30), 0.1, 0.01);
+        Check("main-normal-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(main-thread-cpu-not-separable)"));
+        RealPlayFramePhase.Close("main-normal");
+        // 路径 2：负增量 → 两列 -1 + uncovered。
+        string negative = Path.Combine(root, "main-negative");
+        Directory.CreateDirectory(negative);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(negative);
+        RealPlayFramePhase.TestSetCpuSample(0L, 0L, true);
+        RealPlayFramePhase.TestSetPageSample(0L, true);
+        RealPlayFramePhase.TestSetMainCpuSample(0L, 0L, true);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        RealPlayFramePhase.TestSetCpuPrevious(0L, 0L);
+        RealPlayFramePhase.TestSetCpuSample(0L, 0L, true);
+        RealPlayFramePhase.TestSetPagePrevious(0L);
+        RealPlayFramePhase.TestSetPageSample(0L, true);
+        RealPlayFramePhase.TestSetMainCpuPrevious(9000L, 3000L);
+        RealPlayFramePhase.TestSetMainCpuSample(1000L, 500L, true);
+        RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
+        c = LastRow();
+        CheckNear("main-negative-user--1", Num(c, 29), -1.0, 0.001);
+        CheckNear("main-negative-kernel--1", Num(c, 30), -1.0, 0.001);
+        Check("main-negative-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(main-thread-cpu-not-separable)"));
+        RealPlayFramePhase.Close("main-negative");
+        // 路径 3：GetThreadTimes 调用失败 → 两列 -1 + uncovered。
+        string unavailable = Path.Combine(root, "main-unavailable");
+        Directory.CreateDirectory(unavailable);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(unavailable);
+        RealPlayFramePhase.TestSetCpuSample(0L, 0L, true);
+        RealPlayFramePhase.TestSetPageSample(0L, true);
+        RealPlayFramePhase.TestSetMainCpuSample(0L, 0L, true);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        RealPlayFramePhase.TestSetCpuPrevious(0L, 0L);
+        RealPlayFramePhase.TestSetCpuSample(0L, 0L, true);
+        RealPlayFramePhase.TestSetPagePrevious(0L);
+        RealPlayFramePhase.TestSetPageSample(0L, true);
+        RealPlayFramePhase.TestSetMainCpuUnavailable(true);
+        RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
+        c = LastRow();
+        CheckNear("main-unavailable-user--1", Num(c, 29), -1.0, 0.001);
+        CheckNear("main-unavailable-kernel--1", Num(c, 30), -1.0, 0.001);
+        Check("main-unavailable-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(main-thread-cpu-not-separable)"));
+        RealPlayFramePhase.Close("main-unavailable");
+    }
+
+    private static void TestRealCpuSample(string dir)
+    {
+        // 真实调用自身进程（非 mock）：GetCurrentProcess()+GetProcessTimes 必须能取到 >0 的 CPU。
+        Directory.CreateDirectory(dir);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(dir);
+        RealPlayFramePhase.TestSetCpuSample(0L, 0L, false);
+        RealPlayFramePhase.TestSetPageSample(0L, false);
+        RealPlayFramePhase.TestSetMainCpuSample(0L, 0L, false);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        long spinStart = System.Diagnostics.Stopwatch.GetTimestamp();
+        long spinTicks = System.Diagnostics.Stopwatch.Frequency / 20; // 约 50ms CPU 旋转
+        while (System.Diagnostics.Stopwatch.GetTimestamp() - spinStart < spinTicks) { }
+        RealPlayFramePhase.MarkLateStart(T(60), 2, 2.0f, 33f, false, 0L);
+        string[] c = LastRow();
+        double realCpu = Num(c, 25) + Num(c, 26);
+        Check("cpu-real-self-process-positive", realCpu > 0.0);
+        Check("cpu-real-self-process-wall", Num(c, 27) > 0.0);
+        Check("cpu-real-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(cpu-time-not-separable)"));
+        Check("page-real-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(page-fault-not-separable)"));
+        Check("page-real-non-negative", Num(c, 28) >= 0.0);
+        Check("main-real-self-thread-positive", Num(c, 29) + Num(c, 30) > 0.0);
+        Check("main-real-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(main-thread-cpu-not-separable)"));
+        RealPlayFramePhase.Close("cpu-real");
+        string statusText = File.ReadAllText(Path.Combine(dir, "phase-trace-status.json"));
+        Check("cpu-real-status-last-error-zero", statusText.IndexOf("\"cpuLastError\":0") >= 0);
     }
 
     private static void TestUnaccountedWaiting(string dir)

@@ -24,13 +24,13 @@ if ($Out) { $outDir = [IO.Path]::GetFullPath($Out) } else {
 }
 $null = New-Item -ItemType Directory -Path $outDir -Force
 $phases = @('updateMs','modHookMs','modOverlapMs','otherUpdateMs','probeLateMs','preRenderMs','renderCpuMs','frameGapWaitMs','postRenderGapMs','unaccountedMs','phasesSumMs')
-$header = @('frame','realSeconds','totalMs','updateMs','modHookMs','modOverlapMs','otherUpdateMs','probeLateMs','preRenderMs','renderCpuMs','frameGapWaitMs','postRenderGapMs','unaccountedMs','phasesSumMs','gc0Delta','gcInPhase','gc1Delta','heapBytes','deltaTimeMs','loading','longFrame','maxPhase','classify','renderPresentMs','frameEndGapMs')
+$header = @('frame','realSeconds','totalMs','updateMs','modHookMs','modOverlapMs','otherUpdateMs','probeLateMs','preRenderMs','renderCpuMs','frameGapWaitMs','postRenderGapMs','unaccountedMs','phasesSumMs','gc0Delta','gcInPhase','gc1Delta','heapBytes','deltaTimeMs','loading','longFrame','maxPhase','classify','renderPresentMs','frameEndGapMs','cpuUserMs','cpuKernelMs','wallMinusCpuMs','pageFaults','mainCpuUserMs','mainCpuKernelMs')
 $summary = [ordered]@{
     schema = 1; ticket = '#302'; mode = 'phase-trace'; productAcceptance = $false; nativeExecution = $false
     sourceRun = $runPath; tsv = if (Test-Path -LiteralPath $tsv) { $tsv } else { $null }
     generatedAt = (Get-Date).ToString('o')
     rows = 0; gameplayRows = 0; loadingRows = 0; status = 'UNCOVERED(no-rows)'
-    phases = [ordered]@{}; longFrames = [ordered]@{}; checks = [ordered]@{}; gc = [ordered]@{}; noUpdateBoundary = $false
+    phases = [ordered]@{}; longFrames = [ordered]@{}; checks = [ordered]@{}; gc = [ordered]@{}; cpu = [ordered]@{}; noUpdateBoundary = $false
     uncovered = @(); statusFile = $null; sleepyAlignment = @()
 }
 function Get-Percentile([double[]]$Values, [double]$P) {
@@ -67,19 +67,31 @@ if (Test-Path -LiteralPath $tsv) {
         foreach ($name in $phases) { $values[$name] = [Collections.Generic.List[double]]::new() }
         $renderPresent = [Collections.Generic.List[double]]::new()
         $frameEndGap = [Collections.Generic.List[double]]::new()
+        $cpuUser = [Collections.Generic.List[double]]::new()
+        $cpuKernel = [Collections.Generic.List[double]]::new()
+        $wallMinusCpu = [Collections.Generic.List[double]]::new()
+        $pageFaults = [Collections.Generic.List[double]]::new()
+        $mainCpuUser = [Collections.Generic.List[double]]::new()
+        $mainCpuKernel = [Collections.Generic.List[double]]::new()
         $totals = [Collections.Generic.List[double]]::new()
         foreach ($row in $gameplay) {
             $unaccountedRaw.Add([double]::Parse($row[12], [Globalization.NumberStyles]::Float, $invariant))
-            if ($row.Count -ge 25) {
+            if ($row.Count -ge 28) {
                 $renderPresent.Add([double]::Parse($row[23], [Globalization.NumberStyles]::Float, $invariant))
                 $frameEndGap.Add([double]::Parse($row[24], [Globalization.NumberStyles]::Float, $invariant))
+                $cpuUser.Add([double]::Parse($row[25], [Globalization.NumberStyles]::Float, $invariant))
+                $cpuKernel.Add([double]::Parse($row[26], [Globalization.NumberStyles]::Float, $invariant))
+                $wallMinusCpu.Add([double]::Parse($row[27], [Globalization.NumberStyles]::Float, $invariant))
+                $pageFaults.Add([double]::Parse($row[28], [Globalization.NumberStyles]::Float, $invariant))
+                $mainCpuUser.Add([double]::Parse($row[29], [Globalization.NumberStyles]::Float, $invariant))
+                $mainCpuKernel.Add([double]::Parse($row[30], [Globalization.NumberStyles]::Float, $invariant))
             }
             $totals.Add([double]::Parse($row[2], [Globalization.NumberStyles]::Float, $invariant))
             for ($i = 0; $i -lt $phases.Count; $i++) {
                 $values[$phases[$i]].Add([double]::Parse($row[$i + 3], [Globalization.NumberStyles]::Float, $invariant))
             }
         }
-        $summary.checks.rowsHave25Columns = (@($gameplay | Where-Object { $_.Count -eq 25 }).Count -eq $gameplay.Count)
+        $summary.checks.rowsHave31Columns = (@($gameplay | Where-Object { $_.Count -eq 31 }).Count -eq $gameplay.Count)
         $summary.checks.frameGapAlwaysMinusOne = (@($gameplay | Where-Object { $_.Count -gt 10 -and $_[10] -ne '-1' }).Count -eq 0)
         $deltaMax = 0.0
         foreach ($row in $gameplay) {
@@ -96,6 +108,12 @@ if (Test-Path -LiteralPath $tsv) {
         foreach ($name in $phases) { $summary.phases[$name] = Get-PhaseStats ($values[$name].ToArray()) }
         if ($renderPresent.Count -gt 0) { $summary.phases['renderPresentMs'] = Get-PhaseStats ($renderPresent.ToArray()) }
         if ($frameEndGap.Count -gt 0) { $summary.phases['frameEndGapMs'] = Get-PhaseStats ($frameEndGap.ToArray()) }
+        if ($cpuUser.Count -gt 0) { $summary.phases['cpuUserMs'] = Get-PhaseStats ($cpuUser.ToArray()) }
+        if ($cpuKernel.Count -gt 0) { $summary.phases['cpuKernelMs'] = Get-PhaseStats ($cpuKernel.ToArray()) }
+        if ($wallMinusCpu.Count -gt 0) { $summary.phases['wallMinusCpuMs'] = Get-PhaseStats ($wallMinusCpu.ToArray()) }
+        if ($pageFaults.Count -gt 0) { $summary.phases['pageFaults'] = Get-PhaseStats ($pageFaults.ToArray()) }
+        if ($mainCpuUser.Count -gt 0) { $summary.phases['mainCpuUserMs'] = Get-PhaseStats ($mainCpuUser.ToArray()) }
+        if ($mainCpuKernel.Count -gt 0) { $summary.phases['mainCpuKernelMs'] = Get-PhaseStats ($mainCpuKernel.ToArray()) }
         $totalsStats = Get-PhaseStats ($totals.ToArray())
         $summary.phases['totalMs'] = $totalsStats
         $longRows = @($gameplay | Where-Object { $_[20] -eq '1' })
@@ -116,6 +134,24 @@ if (Test-Path -LiteralPath $tsv) {
         $top3 = @($phaseCounts.GetEnumerator() | Sort-Object -Property Value -Descending | Select-Object -First 3 |
             ForEach-Object { [ordered]@{ phase = $_.Key; count = $_.Value } })
         $summary.longFrames.topPhases = $top3
+        $cpuLong = @($longRows | Where-Object { $_.Count -ge 28 -and $_[27] -ne '-1' })
+        $stall = 0
+        $cpuSum = 0.0
+        $wallSum = 0.0
+        foreach ($row in $cpuLong) {
+            $wall = [double]::Parse($row[2], [Globalization.NumberStyles]::Float, $invariant)
+            $cpu = [double]::Parse($row[25], [Globalization.NumberStyles]::Float, $invariant) + [double]::Parse($row[26], [Globalization.NumberStyles]::Float, $invariant)
+            $gap = [double]::Parse($row[27], [Globalization.NumberStyles]::Float, $invariant)
+            $cpuSum += $cpu
+            $wallSum += $wall
+            if ($wall -gt 0 -and $gap -gt 0.5 * $wall) { $stall++ }
+        }
+        $summary.cpu = [ordered]@{
+            longFramesWithCpu = $cpuLong.Count
+            externalStallSuspected = $stall
+            longFrameCpuMeanMs = if ($cpuLong.Count -gt 0) { [Math]::Round($cpuSum / $cpuLong.Count, 2) } else { $null }
+            longFrameWallMeanMs = if ($cpuLong.Count -gt 0) { [Math]::Round($wallSum / $cpuLong.Count, 2) } else { $null }
+        }
         $summary.longFrames.externalStallHint = @($longRows | Where-Object {
             $total = [double]::Parse($_[2], [Globalization.NumberStyles]::Float, $invariant)
             $dt = [double]::Parse($_[18], [Globalization.NumberStyles]::Float, $invariant)
@@ -188,6 +224,12 @@ $md.Add('|---|---:|---:|---:|---:|---:|')
 $mdPhases = @('totalMs') + $phases
 if ($summary.phases.Contains('renderPresentMs')) { $mdPhases += 'renderPresentMs' }
 if ($summary.phases.Contains('frameEndGapMs')) { $mdPhases += 'frameEndGapMs' }
+if ($summary.phases.Contains('cpuUserMs')) { $mdPhases += 'cpuUserMs' }
+if ($summary.phases.Contains('cpuKernelMs')) { $mdPhases += 'cpuKernelMs' }
+if ($summary.phases.Contains('wallMinusCpuMs')) { $mdPhases += 'wallMinusCpuMs' }
+if ($summary.phases.Contains('pageFaults')) { $mdPhases += 'pageFaults' }
+if ($summary.phases.Contains('mainCpuUserMs')) { $mdPhases += 'mainCpuUserMs' }
+if ($summary.phases.Contains('mainCpuKernelMs')) { $mdPhases += 'mainCpuKernelMs' }
 if ($summary.phases.Contains('unaccountedNoUpdateBoundary')) { $mdPhases += 'unaccountedNoUpdateBoundary' }
 foreach ($name in $mdPhases) {
     $s = $summary.phases[$name]
@@ -208,6 +250,7 @@ if ($summary.longFrames.count -eq 0) {
     foreach ($t in $summary.longFrames.topPhases) { $md.Add('| ' + $rank + ' | ' + $t.phase + ' | ' + $t.count + ' |'); $rank++ }
     $md.Add('')
     $md.Add('分类：' + (($summary.longFrames.classifyCounts.GetEnumerator() | ForEach-Object { $_.Key + '=' + $_.Value }) -join ', '))
+    $md.Add('CPU 对照：长帧 wallMinusCpu>50% 墙钟 = ' + $summary.cpu.externalStallSuspected + '/' + $summary.longFrames.count + '（外部 Stall 候选）；cpuUser+cpuKernel 均值 ' + $summary.cpu.longFrameCpuMeanMs.ToString('F1', $invariant) + 'ms / 墙钟 ' + $summary.cpu.longFrameWallMeanMs.ToString('F1', $invariant) + 'ms')
 }
 $md.Add('')
 $md.Add('## GC')
@@ -223,7 +266,7 @@ foreach ($a in $summary.sleepyAlignment) { $md.Add('| ' + $a.sleepyHotspot + ' |
 $md.Add('')
 $md.Add('## 自检')
 $md.Add('')
-$md.Add(('- headerMatches=' + $summary.checks.headerMatches + '；rowsHave25Columns=' + $summary.checks.rowsHave25Columns))
+$md.Add(('- headerMatches=' + $summary.checks.headerMatches + '；rowsHave31Columns=' + $summary.checks.rowsHave31Columns))
 $md.Add(('- frameGapAlwaysMinusOne=' + $summary.checks.frameGapAlwaysMinusOne + '；maxPhaseSumDeltaMs=' + $summary.checks.maxPhaseSumDeltaMs))
 if ($summary.statusFileUncovered) { $md.Add('- status.uncovered：' + (@($summary.statusFileUncovered) -join ', ')) }
 $mdPath = Join-Path $outDir 'summary.md'
