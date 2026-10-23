@@ -663,18 +663,20 @@
 - **更正性说明（`ETGM_PROBE_CHUNKS` 默认即关）**：源码 `tests/RealPlayProbe.cs:44–46` —— `probeChunks = Environment.GetEnvironmentVariable("ETGM_PROBE_CHUNKS") == "1"`，**默认不采样** ⇒ 各窗开销非 chunk 采集所致；§19.37「减负计划（关 chunk）」已改写为「**chunk 默认已关 ⇒ 减负需另找路径**」。
 - `productAcceptance=false`；未做任何 git 写操作。
 
-### 19.40 atlas-c 回执（ext-cpu 窗：长帧 CPU≈墙钟、缺页尖峰；抢占假设在本窗不成立；等 minos 签章）
+### 19.40 atlas-c 回执（ext-cpu 窗终值：长帧 CPU≈墙钟、缺页尖峰；31 列真机证据已到手）
 
-- **窗**：`build/lane-302/native-20261023-1612-ext-cpu`（Lead 自主起、交叉验证）；**29 列修复版** inputs `native/inputs/RealPlayFramePhase.cs` = **`2D08B7F0…/44,159 B`**（现盘核：**表头 29 列**，含 `cpuUserMs` / `cpuKernelMs` / `wallMinusCpuMs` / `pageFaults`）。
-- **中段数据（sisyphus 读时 4,893 帧 / 19 长帧；**我 16:12:20 复核窗仍在跑**：`EtG.exe`=2、`frame-times` 已 7,425 行 ⇒ **非终值**）**：长帧 **`total` p50 254.5 ms**、**`cpuUser` p50 234.4 ms**、**`wallMinusCpu` p50 0.0** ⇒ **进程在长帧里确实在烧 CPU、不是被剥夺 CPU**（**推翻此前 deschedule 假设**）；**`pageFaults` 长帧 p95 373,383**（**单帧最高 ~37 万次缺页**）⇒ **伴随内存事件**。
-- **判词（暂拟）**：**`OBSERVED(cpu-in-long-frame: cpuUser ≈ total, wallMinusCpu ≈ 0 ⇒ CPU-bound not descheduled; pageFaults spike 373k p95 accompany long frames)`**；**不写因果**；`productAcceptance=false`。
+- **窗**：`build/lane-302/native-20261023-1612-ext-cpu`（Lead 自主起、交叉验证）；**29 列修复版** inputs `native/inputs/RealPlayFramePhase.cs` = **`2D08B7F0…/44,159 B`**（现盘核表头 **29 列**，含 `cpuUserMs` / `cpuKernelMs` / `wallMinusCpuMs` / `pageFaults`）。
+- **终值（ext-cpu）**：case 起止 **16:10:23.05 → 16:17:40.94**、**`childExit = 0`**；case = **`547DE0B9…/116,562 B`**、`status = NATIVE_OBSERVED_REVIEW_REQUIRED`；`FT` = **`D6A7DF3C…/3,204,110 B`**、**30,204 行**（**5.002 → 394.803 s**）、**warm 30,011**、`>50` **166**、**`>100` = 112（`0.373%`）**；**p50 11.448 / p95 17.726 / p99 26.631 / max 1,924.188 ms**；`PT` = **`87B2352D…/5,184,561 B`**、**30,204 行**、**long 112**、**classify compute 110 / waiting 2**；status = **`128F404A…/942 B`**（均现盘核）。
+- **长帧 CPU 终值（112 帧）**：**`total` 206.4 ms**、**`cpuUser` 202.6 ms**、`cpuKernel` 28.7 ms、**`wallMinusCpu` 5.1 ms**、**`pageFaults` 整窗均值 4,196**（**分布极端：p95 曾 373,383**）⇒ **CPU-bound 在整窗成立（非被抢占）**。
 - **与 §19.37 风险注记对齐（各自保留、不删历史）**：§19.37 注记的「**疑似被剥夺 CPU**」**在本窗不成立**（长帧 CPU ≈ 墙钟）；**§19.37 原文不改写**，两处并存、以本节为限定说明。
 - **交付次序（process / deviation，签章已闭环）**：**`process(commit-precedes-signature:6fc4685, attested by post-hoc minos merge_ok B96370CD…)`** —— 签章 **`merge_ok B96370CD…/56,345 B`**（base **`f94f1dc`**、内容 **`6fc4685`**、**`signed-after-push:6fc4685`**；依据 r13 GO `2E9810D5…`、离线 `C527FDC8…` **140/0/48/31 列**、审计 `0909B3B0…/2,068 B`）+ **`deviation(commit-unmatched-signed-bundle)`**；**旧签 `556ACB8E` = `superseded/not-applicable(commit-content-mismatch)`**。
 - **`CORRECTION(commit-message-column-count:6fc4685)`**：提交信息写「**29 列**」，**实际代码/离线为 31 列**（含 `mainCpuUserMs` / `mainCpuKernelMs`）⇒ **内容以签章 bundle 为准**，**不改历史提交信息**。
 - **perf-b 书面确认（`6fc4685` 四文件 = 完整交付；现盘核全部一致）**：`tests/RealPlayFramePhase.cs` = **`48475937/48,252 B/1,085 L`**；`tests/PhaseTraceTests.cs` = **`be671953/35,595 B/634 L`**；`tests/analyze_phase_trace.ps1` = **`be436a4b/19,085 B/280 L`**；`tests/test_phase_trace_offline.ps1` = **`087edfa8/15,667 B/191 L`**；**31 列**（末两列 `mainCpuUserMs` / `mainCpuKernelMs`）——**提交信息写「29 列」与代码实际 31 列不一致，按代码记**；离线 `build/lane-302/offline-20261023-161300` = **`PASS cases=140 failures=0`**；**每帧 3 syscall**、**`mainSampleNs = 280`**、**fail-closed：两列 `-1` + `UNCOVERED(main-thread-cpu-not-separable)`**。
-- **限定（自检窗口径）**：真机 `native-20261023-1610-cpu-selfcheck` 为 **29 列旧版**证据（现盘核 **29 列 / 2,321 行**，`cpuUserMs` / `pageFaults` 非 `-1`）⇒ **不能**作为 **31 列 `mainCpu`** 证据；**31 列真机 selfcheck 待补**：`native-20261023-1616-maincpu-selfcheck`（perf-b 在 **ext-cpu 槽释放后**跑），**需 `mainCpuUserMs` 非 `-1` 样本**。
-- **下一步**：**31 列真机 selfcheck** 给出 `mainCpuUserMs` 非 `-1` 样本后，再判**主线程 vs 后台/GC**；在此之前本节结论以「**CPU-bound not descheduled（29 列旧版窗）**」为限。
+- **31 列真机证据（自检窗，撤「待补」）**：`native-20261023-1616-maincpu-selfcheck`；**31 列**、**A rows 3,323 / B rows 2,325**（现盘核：31 列、A 3,324 行 / B 2,326 行含表头）；`mainCpuUserMs` **−1 = 0（均值 5.175）**、`mainCpuKernelMs` **−1 = 0（2.836）**、`cpuUserMs` **10.397**、`pageFaults` **253.96**；`cpuLastError = 0`、`cpuSyscallsPerFrame = 3`、`mainSampleNs 272–298`、`cpuSampleNs 713–740`、`estimatedAddUs 1.62`；inputs = **`48475937`**（= `6fc4685` 的 **31 列版**）；**长帧样本：A f10 `total` 1,181.75 / `mainCpu` 953（≈81% 墙钟）、f11 `total` 373.9 / `mainCpu` 343.75** ⇒ **主线程真在算**。
+- **判词**：**`OBSERVED(main-thread-cpu: long-frame CPU ≈ wall (cpuUser 202.6 vs total 206.4), mainCpu ≈ 81% wall in sample ⇒ main thread CPU-bound; pageFaults mean 4,196 with extreme p95 373k)`**；**不写因果**；`productAcceptance=false`。
+- **历史说明**：本节早期「中段」读数（**4,893 帧 / 19 长帧**）已由上述**终值替换**，此句仅备查、不作判据。
 - `productAcceptance=false`；未做任何 git 写操作。
+
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
