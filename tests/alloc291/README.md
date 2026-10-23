@@ -25,9 +25,9 @@
 ## 离线命令
 
 ```
-node mock-frida.mjs agent/alloc291.js        # 61/61（含 S13 非法类型/负控、S14 entries 分桶+自证）
+node mock-frida.mjs agent/alloc291.js        # 65/65（S13 类型、S14 entries 分桶、S15 节点读回+回调保活）
 py -3.13 tools/analyze_alloc_291.py --selftest   # 11/11
-py -3.13 tools/frida-alloc-291.py --selftest     # 17/17（含 mock/analyzer/收据/身份/判词/G13 冒烟/G14 late-json/G15 events/G16 entries 分桶）
+py -3.13 tools/frida-alloc-291.py --selftest     # 18/18（G13 冒烟/G14 late-json/G15 events/G16 entries/G17 node readback）
 ```
 
 ## 已知未覆盖

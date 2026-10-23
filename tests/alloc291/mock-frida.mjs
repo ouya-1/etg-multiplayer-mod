@@ -24,6 +24,7 @@ function check(id, ok, detail) { checks.push({ id, ok: !!ok, detail: detail === 
 function makeRuntime(opts) {
   opts = opts || {};
   const strings = new Map();
+  const mem = new Map();          // addr -> value（number/string/P），模拟 mono 内部结构
   const transcript = [];
   const hooks = new Map();       // addr -> [handlers]
   const exportsByName = new Map();
@@ -102,6 +103,9 @@ function makeRuntime(opts) {
   const Backtracer = { FUZZY: 'fuzzy', ACCURATE: 'accurate' };
   const Memory = {
     allocUtf8String(s) { return allocString(s); },
+    readPointer(p) { const v = mem.get(p.__n); return (v && typeof v === 'object') ? v : P(typeof v === 'number' ? v : 0); },
+    readU8(p) { const v = mem.get(p.__n); return (typeof v === 'number') ? (v & 0xff) : 0; },
+    readU64(p) { const v = mem.get(p.__n); return (v && typeof v === 'object') ? v : P(typeof v === 'number' ? v : 0); },
     alloc(n) {
       const a = state.nextAddr++;
       return { __n: a, isNull() { return false; }, writeByteArray() { },
@@ -145,9 +149,19 @@ function makeRuntime(opts) {
         case 'mono_profiler_install':
           state.profilerInstallCalled = true;
           state.profilerStructArg = (arguments[0] && typeof arguments[0].__n === 'number') ? arguments[0].__n : null;
+          state.nodeAddr = 0xE00000;
+          mem.set(0x80167ca8, P(state.nodeAddr));          /* mono.dll+0x267CA8：profiler 链表头 */
+          mem.set(state.nodeAddr + 0x10, 0);
+          mem.set(state.nodeAddr + 0xf0, P(0));
           return undefined;
-        case 'mono_profiler_install_allocation': profilerAllocCb = arguments[0]; state.profilerInstalled = true; return undefined;
-        case 'mono_profiler_set_events': state.lastEventsFlags = arguments[0]; return undefined;
+        case 'mono_profiler_install_allocation':
+          profilerAllocCb = arguments[0]; state.profilerInstalled = true;
+          if (state.nodeAddr) mem.set(state.nodeAddr + 0xf0, P(opts.nodeCallbackNull ? 0 : 0xCB0000));
+          return undefined;
+        case 'mono_profiler_set_events':
+          state.lastEventsFlags = arguments[0];
+          if (state.nodeAddr) mem.set(state.nodeAddr + 0x10, (opts.nodeEventsBad ? 0x40 : arguments[0]) & 0xff);
+          return undefined;
         case 'mono_profiler_get_events':
           return (state.eventsFlagOverride === undefined) ? (state.lastEventsFlags || 0) : state.eventsFlagOverride;
         case 'mono_get_corlib': return P(0xC0A1);
@@ -412,6 +426,27 @@ check('S12.blocked-silent-status', st.status === 'BLOCKED(profiler-install-silen
 probe = agent.probeInstall();
 check('S12.blocked-silent-verdict',
   probe.verdict === 'BLOCKED(profiler-install-silent)' && probe.eventsFlag === 0, probe.verdict);
+
+/* ---------- S15 profiler 节点读回 + 回调保活（P1 最后一窗） ---------- */
+host = makeRuntime({});
+agent = loadAgent(host, { sampleEvery: 1 });
+st = agent.start();
+probe = agent.probeInstall();
+check('S15.node-readback-ok',
+  probe.nodeEventsByte === 0x80 && !!probe.nodeCallbackPtr && !!probe.nodePtr, probe);
+check('S15.callback-refs', probe.callbackRefs >= 1, probe.callbackRefs);
+/* 负控①：node+0x10 事件 byte 非 0x80 */
+host = makeRuntime({ nodeEventsBad: true });
+agent = loadAgent(host, {});
+st = agent.start();
+check('S15.node-events-negative',
+  st.status === 'BLOCKED(profiler-node-readback-failed)' && agent.probeInstall().nodeEventsByte === 0x40, st.status);
+/* 负控②：node+0xF0 回调指针为空 */
+host = makeRuntime({ nodeCallbackNull: true });
+agent = loadAgent(host, {});
+st = agent.start();
+check('S15.node-callback-negative',
+  st.status === 'BLOCKED(profiler-node-readback-failed)' && !agent.probeInstall().nodeCallbackPtr, st.status);
 
 /* ---------- S14 entries 轨：100ms 分桶 + 监听器保引用 + 自证 ---------- */
 host = makeRuntime({});

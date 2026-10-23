@@ -17,6 +17,9 @@
 
 var SCHEMA = 'etgm-alloc291/1';
 var MONO_PROFILE_ALLOCATIONS = 0x80;
+var PROFILER_LIST_HEAD_RVA = 0x267ca8;   /* mono.dll 全局：profiler 链表头（install_allocation 与分派器共用） */
+var PROFILER_NODE_EVENTS_OFF = 0x10;     /* node+0x10 事件掩码 byte（分派器 test byte,0x80） */
+var PROFILER_NODE_CALLBACK_OFF = 0xf0;   /* node+0xf0 allocation 回调指针 */
 
 var ENTRY_NAMES = [
   'mono_object_new_alloc_specific', 'mono_object_new_specific', 'mono_object_new_fast', 'mono_object_new',
@@ -71,6 +74,7 @@ function createAllocAgent(host, cfgIn) {
     markers: [], window: null, lastAgg: null,
     timers: [], stopped: false, inCallback: false, reentrant: 0,
     threadAttached: false, posctlRuns: 0, config: cfg,
+    profilerCallbackRefs: [], profilerNodePtr: null, nodeEventsByte: null, nodeCallbackPtr: null,
     entryListeners: [], allocBuckets: new Map(), allocBucketMs: 100, attachBaseMs: 0,
     allocCounts: 0, allocEntries: {}, selfProof: null
   };
@@ -275,6 +279,7 @@ function createAllocAgent(host, cfgIn) {
       ST.profilerCb = new host.NativeCallback(function (profPtr, objPtr) {
         try { onProfilerAlloc(objPtr); } catch (e) { ST.profiler.lastErr = String(e); }
       }, 'void', ['pointer', 'pointer']);
+      ST.profilerCallbackRefs.push(ST.profilerCb);   /* 显式保活，防被 GC */
       raw.profilerInstallAlloc(ST.profilerCb);
       raw.profilerSetEvents(MONO_PROFILE_ALLOCATIONS);
       ST.profiler.installed = true;
@@ -285,6 +290,25 @@ function createAllocAgent(host, cfgIn) {
       if (ST.profiler.eventsFlag !== MONO_PROFILE_ALLOCATIONS) {
         ST.status = 'BLOCKED(profiler-install-silent)';
         send({ t: 'status', code: ST.status, eventsFlag: ST.profiler.eventsFlag, structNull: false });
+        return false;
+      }
+      /* 节点读回自证：链表头 → node+0x10 事件 byte、node+0xF0 回调指针 */
+      try {
+        var basePtr = host.ptr(ST.module.base);
+        var headSlot = basePtr.add(PROFILER_LIST_HEAD_RVA);
+        var node = host.Memory.readPointer(headSlot);
+        ST.profilerNodePtr = (node && !node.isNull()) ? ptrStr(node) : null;
+        if (node && !node.isNull()) {
+          ST.nodeEventsByte = host.Memory.readU8(node.add(PROFILER_NODE_EVENTS_OFF));
+          var cbPtr = host.Memory.readU64(node.add(PROFILER_NODE_CALLBACK_OFF));
+          ST.nodeCallbackPtr = (cbPtr && !cbPtr.isNull()) ? ptrStr(cbPtr) : null;
+        }
+      } catch (e) { ST.profiler.lastErr = 'readback: ' + String(e); }
+      if (ST.nodeEventsByte !== MONO_PROFILE_ALLOCATIONS || !ST.nodeCallbackPtr) {
+        ST.status = 'BLOCKED(profiler-node-readback-failed)';
+        send({ t: 'status', code: ST.status, nodePtr: ST.profilerNodePtr,
+          nodeEventsByte: ST.nodeEventsByte, nodeCallbackPtr: ST.nodeCallbackPtr,
+          callbackRefs: ST.profilerCallbackRefs.length });
         return false;
       }
       return true;
@@ -632,6 +656,9 @@ function createAllocAgent(host, cfgIn) {
       eventsFlag: (typeof ST.profiler.eventsFlag === 'number') ? ST.profiler.eventsFlag : null,
       structPtr: ST.profilerStruct ? ptrStr(ST.profilerStruct) : null,
       attachRet: ST.attachRet || null, domainAfter: ST.domainAfter || null,
+      nodePtr: ST.profilerNodePtr || null, nodeEventsByte: (ST.nodeEventsByte === null ? null : ST.nodeEventsByte),
+      nodeCallbackPtr: ST.nodeCallbackPtr || null,
+      callbackRefs: ST.profilerCallbackRefs.length,
       bindings: { arrayNew: !!raw.arrayNew, arrayNewSpecific: !!raw.arrayNewSpecific }
     };
     if (!ST.profiler.installed) { out.error = 'profiler-not-installed'; out.verdict = 'BLOCKED(profiler-not-installed)'; return out; }
@@ -677,7 +704,9 @@ function createAllocAgent(host, cfgIn) {
       window: ST.window, markers: ST.markers, reentrant: ST.reentrant,
       threadAttached: ST.threadAttached, posctlRuns: ST.posctlRuns, stopped: ST.stopped, config: cfg,
       allocCounts: ST.allocCounts, allocEntries: ST.allocEntries, allocBuckets: allocBucketRows(),
-      listenerRefs: ST.entryListeners.length, selfProof: ST.selfProof, attachBaseMs: ST.attachBaseMs
+      listenerRefs: ST.entryListeners.length, selfProof: ST.selfProof, attachBaseMs: ST.attachBaseMs,
+      nodePtr: ST.profilerNodePtr || null, nodeEventsByte: (ST.nodeEventsByte === null ? null : ST.nodeEventsByte),
+      nodeCallbackPtr: ST.nodeCallbackPtr || null, callbackRefs: ST.profilerCallbackRefs.length
     };
   }
 
@@ -691,6 +720,8 @@ function createAllocAgent(host, cfgIn) {
       if (ST.ringCount > 0) { ST.residualDropped += ST.ringCount; ST.ringCount = 0; ST.ring.length = 0; }
     } catch (e) { ST.residualDropped += ST.ringCount; ST.ringCount = 0; ST.ring.length = 0; }
     disableProfilerTrack();
+    ST.profilerCallbackRefsFreed = ST.profilerCallbackRefs.length;
+    ST.profilerCallbackRefs = [];
     ST.listenerRefsFreed = ST.entryListeners.length;
     try { host.Interceptor.detachAll(); } catch (e) { }
     ST.entryListeners = [];
@@ -712,7 +743,8 @@ function createAllocAgent(host, cfgIn) {
     }
     if (ST.track === 'profiler') {
       var ok = installProfilerTrack();
-      if (!ok && ST.status !== 'BLOCKED(profiler-install-silent)') {
+      if (!ok && ST.status !== 'BLOCKED(profiler-install-silent)'
+          && ST.status !== 'BLOCKED(profiler-node-readback-failed)') {
         ST.track = 'entries'; ST.status = 'UNCOVERED(profiler-track-unavailable)';
       }
     }

@@ -370,6 +370,15 @@ def cmd_selftest(args):
         {"exit0": sm_checks.get("entriesExit0"), "track": sm_checks.get("entriesTrack"),
          "buckets": sm_checks.get("entriesBucketsPath"), "selfProof": sm_checks.get("entriesSelfProof"),
          "negative": sm_checks.get("entriesNegative")})
+    # 16) profiler 节点读回 + 回调保活（G17；mock S15 正负控 + attach-smoke node 读回）
+    mock_checks = {c.get("id"): c.get("ok") for c in (g2 or {}).get("checks", [])}
+    add("G17.profiler-node-readback",
+        bool(sm_checks.get("probeNodeReadback")
+             and mock_checks.get("S15.node-readback-ok") and mock_checks.get("S15.callback-refs")
+             and mock_checks.get("S15.node-events-negative") and mock_checks.get("S15.node-callback-negative")),
+        {"smoke": sm_checks.get("probeNodeReadback"),
+         "mock": {k: mock_checks.get(k) for k in ("S15.node-readback-ok", "S15.callback-refs",
+                                                   "S15.node-events-negative", "S15.node-callback-negative")}})
 
     failed = [c for c in checks if c["ok"] is False]
     blocked = [c for c in checks if c["ok"] is None]
@@ -934,7 +943,11 @@ class _SmokeExports:
                 "structPtr": "0xdead0000" if self.probe_ok else None,
                 "attachRet": "0xbeef0000" if self.probe_ok else None,
                 "domainAfter": "0xdd00" if self.probe_ok else None,
-                "bindings": {"arrayNew": self.probe_ok, "arrayNewSpecific": self.probe_ok}}
+                "bindings": {"arrayNew": self.probe_ok, "arrayNewSpecific": self.probe_ok},
+                "nodePtr": "0x0e00000" if self.probe_ok else None,
+                "nodeEventsByte": 128 if self.probe_ok else None,
+                "nodeCallbackPtr": "0x00cb0000" if self.probe_ok else None,
+                "callbackRefs": 1 if self.probe_ok else 0}
 
     def posctl(self, o):
         return {"ok": True, "track": "profiler", "allocPath": "mono_array_new(domain,eclass,n)",
@@ -1147,6 +1160,9 @@ def cmd_attach_smoke(args):
     checks["probeEventsFlag"] = bool((rec_h or {}).get("probeInstall", {}).get("eventsFlag") == 128)
     checks["probeArrayBindings"] = bool((rec_h or {}).get("probeInstall", {}).get("bindings", {}).get("arrayNew") is True
                                         and (rec_h or {}).get("posctl", {}).get("allocPath") not in (None, "none"))
+    checks["probeNodeReadback"] = bool((rec_h or {}).get("probeInstall", {}).get("nodeEventsByte") == 128
+                                       and (rec_h or {}).get("probeInstall", {}).get("nodeCallbackPtr")
+                                       and (rec_h or {}).get("probeInstall", {}).get("nodePtr"))
     checks["happyCoverageConsistent"] = (ext_h.get("coverageVerdict") == "COVERED"
                                          and inst_h.get("coverageVerdict") == "COVERED(frida-window-events)"
                                          and inst_h.get("coverageSource") == "external-json")
