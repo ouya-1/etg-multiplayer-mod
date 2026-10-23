@@ -1661,6 +1661,12 @@ namespace EtgMultiplayer
             Environment.GetEnvironmentVariable("ETGM_REPLICA_NO_PROJECTILE") == "1";
         private static readonly bool auditNoReplicaAnimator =
             Environment.GetEnvironmentVariable("ETGM_REPLICA_NO_ANIMATOR") == "1";
+        // #311 测量门控：arm D 时等同 ETGM_REPLICA_NO_ANIMATOR=1；默认为 false，行为与改动前一致。
+        private static bool NoReplicaAnimator()
+        {
+            if (auditNoReplicaAnimator) return true;
+            return PerfArms.Candidate("D");
+        }
         // Measurement only: switches every Renderer on the replica off, so the render-phase allocation
         // can be attributed to "rendering the replica objects" vs "everything else".
         private static readonly bool auditNoReplicaRender =
@@ -1843,12 +1849,12 @@ namespace EtgMultiplayer
                     Renderer[] replicaRenderers = go.GetComponentsInChildren<Renderer>(true);
                     for (int i = 0; i < replicaRenderers.Length; i++) replicaRenderers[i].enabled = false;
                 }
-                if ((auditNoReplicaProjectile || auditNoReplicaAnimator || auditNoReplicaRender
+                if ((auditNoReplicaProjectile || NoReplicaAnimator() || auditNoReplicaRender
                     || auditNoReplicaRigidbody) && !auditLogged)
                 {
                     auditLogged = true;
                     LogBoth("REPLICA-AUDIT noProjectile=" + (auditNoReplicaProjectile ? 1 : 0)
-                        + " noAnimator=" + (auditNoReplicaAnimator ? 1 : 0)
+                        + " noAnimator=" + (NoReplicaAnimator() ? 1 : 0)
                         + " noRender=" + (auditNoReplicaRender ? 1 : 0)
                         + " noRigidbody=" + (auditNoReplicaRigidbody ? 1 : 0) + " applied to a client replica");
                 }
@@ -1865,7 +1871,7 @@ namespace EtgMultiplayer
                         behavior.enabled = false;
                         if (disabled != null) disabled.Add(behavior);
                     }
-                if (auditNoReplicaAnimator)
+                if (NoReplicaAnimator())
                     foreach (MonoBehaviour behavior in go.GetComponentsInChildren<MonoBehaviour>(true))
                         if (behavior is tk2dSpriteAnimator) behavior.enabled = false;
                 if (staged)
