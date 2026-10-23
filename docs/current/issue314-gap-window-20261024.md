@@ -36,11 +36,34 @@
 
 典型是 **140 ms 上下、`gc0=1`、堆下降 50–250 MB**。这些帧上探针 LateUpdate 是 0.1–1.5 ms。有一条 481 ms 也是探针（201 ms）。有一条回收帧把 166 ms 记在 `tk2dSpriteAnimator.LateUpdate`（343 次，GAP `gc=1`），另一条 116 ms 记在 `Minimap.LateUpdate`：回收发生时谁在栈上，时间就记在谁身上。
 
+## 接着查：250 ms 是 1000 血夹具的心形控件，不是弹丸
+
+相位表把客机非加载、`totalMs>200` 的 31 帧拆开（主机同期只有 1 帧）：
+
+- 22 帧 `probeLate>150`，主线程 CPU 约 250 ms，`wallMinusCpu≈0`，`gc0Delta=0`，堆 **上涨** 23–62 MB。
+- 8 帧探针本身接近 0，时间在探针返回之后、`onPreRender` 之前，同样是主线程 CPU。
+- 产品自己的 `FRAME-SPIKE` 写着 `pluginFrame` **1–16 ms**。`phaseFrame` 里 `projectiles` 不在峰值里。
+
+`realplay.log` 里同一时刻的两行把探针内部再切开。例如 95.52 的 `FRAME-SPIKE`（LateUpdate 前段）到 95.76 的 `FOCUS`（心跳，LateUpdate 后段）隔了 0.24 s，这段就是探针 LateUpdate 本体。
+
+这段里会走到 `InstanceApplyFixtureHealth`。楼层夹具默认把最大生命写成 **1000**，并且当前血低于 1000 就每帧再写一次（`tests/RealPlayProjectileInstance.cs` 第 41–44 行已经写明：每次写血，`GameUIHeartController.UpdateHealth` 按 `CeilToInt(maxHealth)` 铺大约 1000 个心形控件）。本窗 Harmony 也报了 `GameUIHeartController` 没有 `Update`/`LateUpdate`，所以方法计时点不到它，时间落在写血的调用栈上。
+
+血量日志：
+
+| 端 | `1000\|1000` | `3\|3` | `999.5\|1000` |
+|---|---:|---:|---:|
+| 客机 | 42 | 34 | 16 |
+| 主机 | 37 | 3 | 31 |
+
+客机被游戏打回 3 血 34 次，夹具再写回 1000，所以重铺控件的次数远多于主机。`999.5|1000` 是掉了 0.5 再被夹具补满。长帧上 `dfControl.Update` 约 2242 次，和「大约 1000 个心、每个两个控件」相符；这 2242 次本身只有 0.4 ms，贵的是**铺出来**的那一下。
+
+`ALLOC-ATTR` 的 10 秒窗（单帧 `preRenderKB` 因结算顺序被清成 n/a，10 秒累计还在）在战斗段客机 `preRenderKB/f` 是主机的大约 5–58 倍，`inRenderKB/f` 两侧差不多。多出来的字节也在「LateUpdate 开始 → 第一个 onPreRender」，和写血、铺控件是同一段。
+
 ## 判定
 
-- **时间**：客机这批 500 ms 级长帧里，点名得到的托管时间是测试探针 `RealPlayProbe.LateUpdate`，不是 `Projectile.Update`、物理或精灵动画器。
-- **字节**：`preRenderKB` 整列不可用；帧级 `heapDelta` 比 `modKB`+`otherKB` 大一个数量级。**+35～+62 MB 的分配者仍未点名。**
-- 不据此改产品弹丸路径，不关闭 #314。
+- 这窗客机 250–500 ms 的主线程时间是**测试夹具的 1000 血心形 UI**，不是 `Projectile.Update`、物理或精灵动画器。产品插件帧只有几毫秒到十几毫秒。
+- 正式对局里没有这 1000 血，不能把这窗的 250 ms 写成正式客户端卡顿。
+- 单帧 `preRenderKB` 仍是 n/a。不关闭 #314。
 
 ## 清理
 
