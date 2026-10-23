@@ -76,7 +76,7 @@ public sealed partial class RealPlayProbe
     private const int BossPresentationTreadnaughtReplicaRowsCap = 256;
     private const int BossPresentationTreadnaughtFrameDeltaCap = 20000;
     private const int BossPresentationTreadnaughtDeathRowsCap = 192;
-    private const int BossPresentationTreadnaughtScanRowsCap = 32;
+    private const int BossPresentationTreadnaughtScanRowsCap = 320;
 
     private sealed class BossPresentationTreadnaughtTurret
     {
@@ -210,7 +210,21 @@ public sealed partial class RealPlayProbe
     private int bossPresentationTreadnaughtRejectNoController, bossPresentationTreadnaughtRejectNoDeath;
     private int bossPresentationTreadnaughtRejectNoTurrets, bossPresentationTreadnaughtRejectNoExhaust;
     private int bossPresentationTreadnaughtRejectNoHealth, bossPresentationTreadnaughtRejectNotBoss;
+    private int bossPresentationTreadnaughtRejectNoPrefab;
     private int bossPresentationTreadnaughtRejectDuplicate;
+    // #88 discovery diagnostics: an empty candidate list must be locatable after the fact, so every
+    // scanned entry publishes its own rejection reason, and the environment the scan ran in (database
+    // size, floor, GUID lookup, loaded-actor fallback) is recorded next to it.
+    private string bossPresentationTreadnaughtDiscoverySource = "-";
+    private int bossPresentationTreadnaughtDatabaseCount, bossPresentationTreadnaughtResourcesScanned;
+    private int bossPresentationTreadnaughtResourcesMatches;
+    private int bossPresentationTreadnaughtFloorIndex;
+    private string bossPresentationTreadnaughtFloorTileset = "-";
+    private bool bossPresentationTreadnaughtGuidInDatabase;
+    private int bossPresentationTreadnaughtCandidatesWithoutTurrets;
+    private int bossPresentationTreadnaughtCandidatesWithoutExhaust;
+    private int bossPresentationTreadnaughtCandidatesWithoutGuyOrHatch;
+    private int bossPresentationTreadnaughtRejectRowsDropped;
     private readonly List<string> bossPresentationTreadnaughtScan = new List<string>();
     private RoomHandler bossPresentationTreadnaughtRoom;
     private PlayerController bossPresentationTreadnaughtPlayer;
@@ -423,49 +437,193 @@ public sealed partial class RealPlayProbe
     }
 
     // ---------------------------------------------------------------- discovery
+    private void BossPresentationTreadnaughtRecordScan(string row)
+    {
+        if (bossPresentationTreadnaughtScan.Count < BossPresentationTreadnaughtScanRowsCap)
+            bossPresentationTreadnaughtScan.Add(row);
+        else bossPresentationTreadnaughtRejectRowsDropped++;
+    }
+
+    private static string BossPresentationTreadnaughtTileset()
+    {
+        try
+        {
+            if (GameManager.Instance != null && GameManager.Instance.Dungeon != null && GameManager.Instance.Dungeon.tileIndices != null)
+                return Convert.ToString(GameManager.Instance.Dungeon.tileIndices.tilesetId, CultureInfo.InvariantCulture);
+        }
+        catch (Exception) { }
+        return "-";
+    }
+
+    private static bool BossPresentationTreadnaughtIsFamily(AIActor prefab)
+    {
+        if (prefab == null) return false;
+        if (prefab.GetComponent<GenericIntroDoer>() == null) return false;
+        if (prefab.GetComponent<TankTreaderIntroDoer>() == null) return false;
+        if (prefab.GetComponent<TankTreaderController>() == null) return false;
+        if (prefab.GetComponent<TankTreaderDeathController>() == null) return false;
+        HealthHaver health = prefab.healthHaver;
+        return health != null && health.IsBoss;
+    }
+
     private bool DiscoverBossPresentationTreadnaught(out string problem)
     {
         problem = null;
         bossPresentationTreadnaughtScanned = 0;
         bossPresentationTreadnaughtMatches = 0;
-        if (!EnemyDatabase.HasInstance)
-        {
-            problem = "EnemyDatabase is not available.";
-            return false;
-        }
+        bossPresentationTreadnaughtRejectNoIntro = 0;
+        bossPresentationTreadnaughtRejectNoSpecific = 0;
+        bossPresentationTreadnaughtRejectNoController = 0;
+        bossPresentationTreadnaughtRejectNoDeath = 0;
+        bossPresentationTreadnaughtRejectNoHealth = 0;
+        bossPresentationTreadnaughtRejectNotBoss = 0;
+        bossPresentationTreadnaughtRejectNoTurrets = 0;
+        bossPresentationTreadnaughtRejectNoExhaust = 0;
+        bossPresentationTreadnaughtRejectNoPrefab = 0;
+        bossPresentationTreadnaughtRejectDuplicate = 0;
+        bossPresentationTreadnaughtCandidatesWithoutTurrets = 0;
+        bossPresentationTreadnaughtCandidatesWithoutExhaust = 0;
+        bossPresentationTreadnaughtCandidatesWithoutGuyOrHatch = 0;
+        bossPresentationTreadnaughtRejectRowsDropped = 0;
+        bossPresentationTreadnaughtScan.Clear();
+        bossPresentationTreadnaughtDiscoverySource = "-";
+        bossPresentationTreadnaughtDatabaseCount = 0;
+        bossPresentationTreadnaughtResourcesScanned = 0;
+        bossPresentationTreadnaughtResourcesMatches = 0;
+        bossPresentationTreadnaughtGuidInDatabase = false;
+        bossPresentationTreadnaughtFloorIndex = -1;
+        try { if (GameManager.Instance != null) bossPresentationTreadnaughtFloorIndex = GameManager.Instance.CurrentFloor; }
+        catch (Exception) { bossPresentationTreadnaughtFloorIndex = -1; }
+        bossPresentationTreadnaughtFloorTileset = BossPresentationTreadnaughtTileset();
         List<KeyValuePair<string, AIActor>> candidates = new List<KeyValuePair<string, AIActor>>();
-        foreach (EnemyDatabaseEntry entry in EnemyDatabase.Instance.Entries)
+        // Identity is the component family only. The turret count, the exhaust systems and the guy/hatch
+        // references are product facts measured at runtime, never discovery gates: the prefab's exhaust
+        // ParticleSystems are created/populated by the controller at runtime, so a prefab-side
+        // GetComponentsInChildren<ParticleSystem> count of 0 is normal and must not hide the candidate.
+        if (EnemyDatabase.HasInstance)
         {
-            if (entry == null) continue;
-            bossPresentationTreadnaughtScanned++;
-            AIActor prefab;
-            try { prefab = entry.GetPrefab<AIActor>(); }
-            catch (Exception) { continue; }
-            if (prefab == null) continue;
-            if (prefab.GetComponent<GenericIntroDoer>() == null) { bossPresentationTreadnaughtRejectNoIntro++; continue; }
-            if (prefab.GetComponent<TankTreaderIntroDoer>() == null) { bossPresentationTreadnaughtRejectNoSpecific++; continue; }
-            if (prefab.GetComponent<TankTreaderController>() == null) { bossPresentationTreadnaughtRejectNoController++; continue; }
-            if (prefab.GetComponent<TankTreaderDeathController>() == null) { bossPresentationTreadnaughtRejectNoDeath++; continue; }
-            HealthHaver health = prefab.healthHaver;
-            if (health == null) { bossPresentationTreadnaughtRejectNoHealth++; continue; }
-            if (!health.IsBoss) { bossPresentationTreadnaughtRejectNotBoss++; continue; }
-            TankTreaderMiniTurretController[] turrets = prefab.GetComponentsInChildren<TankTreaderMiniTurretController>(true);
-            if (turrets == null || turrets.Length < 4) { bossPresentationTreadnaughtRejectNoTurrets++; continue; }
-            ParticleSystem[] systems = prefab.GetComponentsInChildren<ParticleSystem>(true);
-            if (systems == null || systems.Length < 1) { bossPresentationTreadnaughtRejectNoExhaust++; continue; }
-            TankTreaderController controller = prefab.GetComponent<TankTreaderController>();
-            if (controller.guy == null || controller.hatch == null) { bossPresentationTreadnaughtRejectNoSpecific++; continue; }
-            candidates.Add(new KeyValuePair<string, AIActor>(entry.name, prefab));
-            if (bossPresentationTreadnaughtScan.Count < BossPresentationTreadnaughtScanRowsCap)
-                bossPresentationTreadnaughtScan.Add("entry=" + entry.name + " prefab=" + prefab.name
-                    + " guid=" + prefab.EnemyGuid + " turrets=" + turrets.Length + " particles=" + systems.Length
-                    + " guy=" + controller.guy.name + " hatch=" + controller.hatch.name);
+            List<EnemyDatabaseEntry> entries = null;
+            try { entries = EnemyDatabase.Instance.Entries; }
+            catch (Exception) { }
+            bossPresentationTreadnaughtDatabaseCount = entries == null ? 0 : entries.Count;
+            try { bossPresentationTreadnaughtGuidInDatabase = EnemyDatabase.Instance.InternalGetByGuid(BossPresentationTreadnaughtGuid) != null; }
+            catch (Exception) { }
+            BossPresentationTreadnaughtRecordScan("database entries=" + bossPresentationTreadnaughtDatabaseCount
+                + " guidInDatabase=" + bossPresentationTreadnaughtGuidInDatabase
+                + " floor=" + bossPresentationTreadnaughtFloorIndex + "/" + bossPresentationTreadnaughtFloorTileset);
+            if (entries != null)
+            {
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    EnemyDatabaseEntry entry = entries[i];
+                    if (entry == null) continue;
+                    bossPresentationTreadnaughtScanned++;
+                    AIActor prefab = null;
+                    try { prefab = entry.GetPrefab<AIActor>(); }
+                    catch (Exception) { prefab = null; }
+                    if (prefab == null)
+                    {
+                        bossPresentationTreadnaughtRejectNoPrefab++;
+                        BossPresentationTreadnaughtRecordScan("reject entry=" + entry.name + " reason=no-prefab");
+                        continue;
+                    }
+                    if (prefab.GetComponent<GenericIntroDoer>() == null)
+                    {
+                        bossPresentationTreadnaughtRejectNoIntro++;
+                        BossPresentationTreadnaughtRecordScan("reject entry=" + entry.name + " prefab=" + prefab.name
+                            + " guid=" + prefab.EnemyGuid + " reason=no-generic-intro");
+                        continue;
+                    }
+                    if (prefab.GetComponent<TankTreaderIntroDoer>() == null)
+                    {
+                        bossPresentationTreadnaughtRejectNoSpecific++;
+                        BossPresentationTreadnaughtRecordScan("reject entry=" + entry.name + " prefab=" + prefab.name
+                            + " guid=" + prefab.EnemyGuid + " reason=no-tanktreader-intro");
+                        continue;
+                    }
+                    if (prefab.GetComponent<TankTreaderController>() == null)
+                    {
+                        bossPresentationTreadnaughtRejectNoController++;
+                        BossPresentationTreadnaughtRecordScan("reject entry=" + entry.name + " prefab=" + prefab.name
+                            + " guid=" + prefab.EnemyGuid + " reason=no-tanktreader-controller");
+                        continue;
+                    }
+                    if (prefab.GetComponent<TankTreaderDeathController>() == null)
+                    {
+                        bossPresentationTreadnaughtRejectNoDeath++;
+                        BossPresentationTreadnaughtRecordScan("reject entry=" + entry.name + " prefab=" + prefab.name
+                            + " guid=" + prefab.EnemyGuid + " reason=no-tanktreader-death");
+                        continue;
+                    }
+                    HealthHaver health = prefab.healthHaver;
+                    if (health == null)
+                    {
+                        bossPresentationTreadnaughtRejectNoHealth++;
+                        BossPresentationTreadnaughtRecordScan("reject entry=" + entry.name + " prefab=" + prefab.name
+                            + " guid=" + prefab.EnemyGuid + " reason=no-health-haver");
+                        continue;
+                    }
+                    if (!health.IsBoss)
+                    {
+                        bossPresentationTreadnaughtRejectNotBoss++;
+                        BossPresentationTreadnaughtRecordScan("reject entry=" + entry.name + " prefab=" + prefab.name
+                            + " guid=" + prefab.EnemyGuid + " reason=not-boss");
+                        continue;
+                    }
+                    TankTreaderController controller = prefab.GetComponent<TankTreaderController>();
+                    TankTreaderMiniTurretController[] turrets = prefab.GetComponentsInChildren<TankTreaderMiniTurretController>(true);
+                    ParticleSystem[] systems = prefab.GetComponentsInChildren<ParticleSystem>(true);
+                    int turretCount = turrets == null ? 0 : turrets.Length;
+                    int particleCount = systems == null ? 0 : systems.Length;
+                    if (turretCount < 4) bossPresentationTreadnaughtCandidatesWithoutTurrets++;
+                    if (particleCount < 1) bossPresentationTreadnaughtCandidatesWithoutExhaust++;
+                    if (controller.guy == null || controller.hatch == null) bossPresentationTreadnaughtCandidatesWithoutGuyOrHatch++;
+                    candidates.Add(new KeyValuePair<string, AIActor>(entry.name, prefab));
+                    BossPresentationTreadnaughtRecordScan("accept entry=" + entry.name + " prefab=" + prefab.name
+                        + " guid=" + prefab.EnemyGuid + " turrets=" + turretCount + " particles=" + particleCount
+                        + " guy=" + (controller.guy == null ? "-" : controller.guy.name)
+                        + " hatch=" + (controller.hatch == null ? "-" : controller.hatch.name));
+                }
+            }
         }
+        else
+        {
+            BossPresentationTreadnaughtRecordScan("database unavailable floor=" + bossPresentationTreadnaughtFloorIndex
+                + "/" + bossPresentationTreadnaughtFloorTileset);
+        }
+        // Fallback/diagnostic: a prefab that the current floor bundle already instantiated is visible to
+        // Resources even when EnemyDatabase does not list it. Only the same component family is accepted.
+        try
+        {
+            AIActor[] loaded = Resources.FindObjectsOfTypeAll<AIActor>();
+            bossPresentationTreadnaughtResourcesScanned = loaded == null ? 0 : loaded.Length;
+            if (loaded != null)
+            {
+                for (int i = 0; i < loaded.Length; i++)
+                {
+                    AIActor prefab = loaded[i];
+                    if (!BossPresentationTreadnaughtIsFamily(prefab)) continue;
+                    bossPresentationTreadnaughtResourcesMatches++;
+                    bool duplicate = false;
+                    for (int c = 0; c < candidates.Count; c++)
+                        if (ReferenceEquals(candidates[c].Value, prefab)) duplicate = true;
+                    if (!duplicate) candidates.Add(new KeyValuePair<string, AIActor>("resources:" + prefab.name, prefab));
+                    BossPresentationTreadnaughtRecordScan("accept source=resources prefab=" + prefab.name
+                        + " guid=" + prefab.EnemyGuid);
+                }
+            }
+            BossPresentationTreadnaughtRecordScan("resources scanned=" + bossPresentationTreadnaughtResourcesScanned
+                + " familyMatches=" + bossPresentationTreadnaughtResourcesMatches);
+        }
+        catch (Exception) { }
         bossPresentationTreadnaughtMatches = candidates.Count;
         if (candidates.Count == 0)
         {
-            problem = "No EnemyDatabase prefab carries the Treadnaught component family (scanned="
-                + bossPresentationTreadnaughtScanned + ").";
+            problem = "No AIActor prefab carries the Treadnaught component family (source=EnemyDatabase scanned="
+                + bossPresentationTreadnaughtScanned + " database=" + bossPresentationTreadnaughtDatabaseCount
+                + " guidInDatabase=" + bossPresentationTreadnaughtGuidInDatabase
+                + " floor=" + bossPresentationTreadnaughtFloorIndex + "/" + bossPresentationTreadnaughtFloorTileset
+                + " resourcesScanned=" + bossPresentationTreadnaughtResourcesScanned + ").";
             return false;
         }
         candidates.Sort(delegate(KeyValuePair<string, AIActor> a, KeyValuePair<string, AIActor> b) {
@@ -476,6 +634,8 @@ public sealed partial class RealPlayProbe
         bossPresentationTreadnaughtEntry = candidates[0].Key;
         bossPresentationTreadnaughtPrefabName = bossPresentationTreadnaughtPrefab.name;
         bossPresentationTreadnaughtEnemyGuid = bossPresentationTreadnaughtPrefab.EnemyGuid;
+        bool fromResources = bossPresentationTreadnaughtEntry.StartsWith("resources:", StringComparison.Ordinal);
+        bossPresentationTreadnaughtDiscoverySource = fromResources ? "Resources" : "EnemyDatabase";
         if (!string.Equals(bossPresentationTreadnaughtEnemyGuid, BossPresentationTreadnaughtGuid, StringComparison.Ordinal))
         {
             // Product identity is judged, not assumed into a harness failure: the actor is still the
@@ -483,6 +643,12 @@ public sealed partial class RealPlayProbe
             Log("TREADNAUGHT-DISCOVERY guid mismatch discovered=" + bossPresentationTreadnaughtEnemyGuid
                 + " expected=" + BossPresentationTreadnaughtGuid);
         }
+        Log("TREADNAUGHT-DISCOVERY source=" + bossPresentationTreadnaughtDiscoverySource
+            + " entry=" + bossPresentationTreadnaughtEntry + " prefab=" + bossPresentationTreadnaughtPrefabName
+            + " scanned=" + bossPresentationTreadnaughtScanned + " matches=" + bossPresentationTreadnaughtMatches
+            + " database=" + bossPresentationTreadnaughtDatabaseCount + " guidInDatabase=" + bossPresentationTreadnaughtGuidInDatabase
+            + " floor=" + bossPresentationTreadnaughtFloorIndex + "/" + bossPresentationTreadnaughtFloorTileset
+            + " resourcesScanned=" + bossPresentationTreadnaughtResourcesScanned);
         return true;
     }
 

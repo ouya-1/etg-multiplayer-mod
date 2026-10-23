@@ -13,7 +13,7 @@
   },
   "boss": {
     "name": "Treadnaught（坦克）",
-    "discovery": "runtime EnemyDatabase scan；组件族 GenericIntroDoer+TankTreaderIntroDoer+TankTreaderController+TankTreaderDeathController+IsBoss+≥4 MiniTurret+≥1 ParticleSystem；期望 GUID fa76c8cfdf1c4a88b55173666b4bc7fb",
+    "discovery": "runtime EnemyDatabase scan；身份只看组件族 GenericIntroDoer+TankTreaderIntroDoer+TankTreaderController+TankTreaderDeathController+HealthHaver.IsBoss（期望 GUID fa76c8cfdf1c4a88b55173666b4bc7fb）；炮塔数/排气 ParticleSystem/guy/hatch 只作运行期产品观测，不再作为发现门槛（prefab 上的排气系统可为 0，控制器运行期才填 m_exhaustParticleSystems）；EnemyDatabase 未命中时用 Resources.FindObjectsOfTypeAll<AIActor> 同族兜底并记录来源；每条扫描条目把 entry/prefab/guid/拒绝原因写入 binding.scan（cap 320），0 命中仍判 INVALID(fixture:empty-list)",
     "replica_parts_observed": "12 个 0xAD 部件：main cannon/gun、gun base、hatch、guy、turret1..4、small turret1..4（root 本体精灵排除）；见 build/native60-motion-20261019-202411Z/native/B/.../etgm_pid19204.log:341"
   },
   "expected_original_facts": {
