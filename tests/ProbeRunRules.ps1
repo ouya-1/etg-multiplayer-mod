@@ -1,4 +1,4 @@
-﻿# Fail closed after the verified native Analytics writes in real-play-20261002-112702-555.
+# Fail closed after the verified native Analytics writes in real-play-20261002-112702-555.
 # Managed SaveManager/platform patches do not isolate native startup storage.
 # There is deliberately no flag, environment switch or claimed receipt to bypass
 # this block. Replace it only with a reviewed startup-before-first-write boundary.
@@ -211,10 +211,44 @@ function Test-ProbeApplicationFault {
     return $true
 }
 
+# Exclusion entries are directory names or relative prefixes under the formal save root:
+# separators are normalized, comparisons are case-insensitive, and a single segment (e.g.
+# Analytics) matches at any depth because the formal root is above Unity\<profile>.
+# An excluded directory is never descended into.
+function ConvertTo-ProbeExclusionText {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return '' }
+    return $Path.Replace('\','/').Trim().Trim('/')
+}
+
+function Test-ProbeExcludedPath {
+    param([string]$Path, [string]$Root, [string[]]$ExcludeRelative)
+    if ($null -eq $ExcludeRelative -or $ExcludeRelative.Count -eq 0) { return $false }
+    $relative = [IO.Path]::GetRelativePath($Root, $Path)
+    if ($relative -eq '.' -or [string]::IsNullOrWhiteSpace($relative)) { return $false }
+    $relative = $relative.Replace('\','/').Trim('/')
+    $segments = $relative -split '/'
+    foreach ($prefix in $ExcludeRelative) {
+        $normalized = ConvertTo-ProbeExclusionText $prefix
+        if (-not $normalized) { continue }
+        if ($normalized.Contains('/')) {
+            if ([string]::Equals($relative, $normalized, [StringComparison]::OrdinalIgnoreCase) -or
+                $relative.StartsWith($normalized + '/', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        } else {
+            # A single segment matches that directory name at any depth: the formal root is
+            # ...\Enter the Gungeon while Analytics lives at Unity\<profile>\Analytics.
+            foreach ($segment in $segments) {
+                if ([string]::Equals($segment, $normalized, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+            }
+        }
+    }
+    return $false
+}
+
 # The safety boundary is the entire formal save tree, not just the Slot files
 # copied as isolated test inputs. Do not traverse links outside that boundary.
 function Get-ProbeSaveSnapshot {
-    param([string]$Directory)
+    param([string]$Directory, [string[]]$ExcludeRelative = @())
     $canonical = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Directory))
     $root = Get-Item -LiteralPath $canonical -Force -ErrorAction Stop
     if (-not $root.PSIsContainer -or ($root.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -225,6 +259,7 @@ function Get-ProbeSaveSnapshot {
     $pending.Enqueue($root.FullName)
     while ($pending.Count) {
         $path = $pending.Dequeue()
+        if (Test-ProbeExcludedPath -Path $path -Root $root.FullName -ExcludeRelative $ExcludeRelative) { continue }
         $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
             throw "Formal save tree contains a reparse point: $path"
@@ -314,17 +349,29 @@ function ConvertTo-ProbeSaveSnapshotIndex {
 # Audit only. A failed isolation check must preserve evidence, never overwrite,
 # recreate or move files in the user's formal save directory.
 function Get-ProbeSaveAudit {
-    param([string]$Directory, [object[]]$Before)
+    param([string]$Directory, [object[]]$Before, [string[]]$ExcludeRelative = @(),
+        [string]$ExcludedReason = 'unity-analytics-non-save')
     $issues = [Collections.Generic.List[string]]::new()
     $changed = [Collections.Generic.List[string]]::new()
     $missing = [Collections.Generic.List[string]]::new()
     $added = [Collections.Generic.List[string]]::new()
     $metadataChanged = [Collections.Generic.List[string]]::new()
+    $formalChanged = [Collections.Generic.List[string]]::new()
+    $formalMissing = [Collections.Generic.List[string]]::new()
+    $formalAdded = [Collections.Generic.List[string]]::new()
+    $formalMetadataChanged = [Collections.Generic.List[string]]::new()
+    $excludedChanged = [Collections.Generic.List[string]]::new()
+    $excludedMissing = [Collections.Generic.List[string]]::new()
+    $excludedAdded = [Collections.Generic.List[string]]::new()
+    $excludedMetadataChanged = [Collections.Generic.List[string]]::new()
+    $metadataDetails = [Collections.Generic.List[object]]::new()
     $entries = @()
     $files = @()
     $errorText = ''
     $failureStage = ''
     $stage = 'validate-baseline'
+    $excludedPaths = @($ExcludeRelative | ForEach-Object { ConvertTo-ProbeExclusionText $_ } |
+        Where-Object { $_ } | Sort-Object -Unique)
     try {
         $expected = ConvertTo-ProbeSaveSnapshotIndex -Entries $Before -Directory $Directory
         $stage = 'capture-current'
@@ -349,17 +396,60 @@ function Get-ProbeSaveAudit {
         foreach ($entry in $Before) {
             if (-not $actual.ContainsKey($entry.Path)) { $missing.Add($entry.Path) }
         }
-        if ($changed.Count) { $issues.Add('FORMAL_SAVE_CHANGED') }
-        if ($missing.Count) { $issues.Add('FORMAL_SAVE_MISSING') }
-        if ($added.Count) { $issues.Add('SAVE_FILE_SET_CHANGED') }
-        if ($metadataChanged.Count) { $issues.Add('FORMAL_SAVE_METADATA_CHANGED') }
+        # Raw diffs remain in the receipt as evidence; only non-excluded diffs may fail the audit.
+        foreach ($path in $changed) {
+            if (Test-ProbeExcludedPath -Path $path -Root $Directory -ExcludeRelative $excludedPaths) { $excludedChanged.Add($path) }
+            else { $formalChanged.Add($path) }
+        }
+        foreach ($path in $missing) {
+            if (Test-ProbeExcludedPath -Path $path -Root $Directory -ExcludeRelative $excludedPaths) { $excludedMissing.Add($path) }
+            else { $formalMissing.Add($path) }
+        }
+        foreach ($path in $added) {
+            if (Test-ProbeExcludedPath -Path $path -Root $Directory -ExcludeRelative $excludedPaths) { $excludedAdded.Add($path) }
+            else { $formalAdded.Add($path) }
+        }
+        foreach ($path in $metadataChanged) {
+            if (Test-ProbeExcludedPath -Path $path -Root $Directory -ExcludeRelative $excludedPaths) { $excludedMetadataChanged.Add($path) }
+            else { $formalMetadataChanged.Add($path) }
+        }
+        foreach ($path in $metadataChanged) {
+            if (-not $expected.ContainsKey($path) -or -not $actual.ContainsKey($path)) { continue }
+            $beforeEntry = $expected[$path]
+            $afterEntry = $actual[$path]
+            $metadataDetails.Add([pscustomobject]@{
+                path=$path
+                beforeHash=$beforeEntry.Hash; afterHash=$afterEntry.Hash
+                beforeLength=$beforeEntry.Length; afterLength=$afterEntry.Length
+                beforeCreationTimeUtcTicks=$beforeEntry.CreationTimeUtcTicks
+                afterCreationTimeUtcTicks=$afterEntry.CreationTimeUtcTicks
+                beforeLastWriteTimeUtcTicks=$beforeEntry.LastWriteTimeUtcTicks
+                afterLastWriteTimeUtcTicks=$afterEntry.LastWriteTimeUtcTicks
+            })
+        }
+        if ($formalChanged.Count) { $issues.Add('FORMAL_SAVE_CHANGED') }
+        if ($formalMissing.Count) { $issues.Add('FORMAL_SAVE_MISSING') }
+        if ($formalAdded.Count) { $issues.Add('SAVE_FILE_SET_CHANGED') }
+        if ($formalMetadataChanged.Count) { $issues.Add('FORMAL_SAVE_METADATA_CHANGED') }
     } catch {
         $issues.Add('FORMAL_SAVE_AUDIT_FAILED')
         $errorText = $_.Exception.Message
         $failureStage = $stage
     }
+    $formalDiffCount = $formalChanged.Count + $formalMissing.Count + $formalAdded.Count + $formalMetadataChanged.Count
+    # True means a non-excluded formal-save diff exists; excluded* never participates.
+    $formalSaveChanged = ($formalDiffCount -ne 0)
     return [pscustomobject]@{ snapshotVersion=2; failures=@($issues); files=$files; entries=$entries; changed=@($changed);
-        missing=@($missing); added=@($added); metadataChanged=@($metadataChanged); error=$errorText; failureStage=$failureStage; readOnly=$true
+        missing=@($missing); added=@($added); metadataChanged=@($metadataChanged);
+        formalChanged=@($formalChanged); formalMissing=@($formalMissing); formalAdded=@($formalAdded);
+        formalMetadataChanged=@($formalMetadataChanged);
+        excludedPaths=@($excludedPaths); excludedReason=$ExcludedReason;
+        excludedChanged=@($excludedChanged); excludedMissing=@($excludedMissing);
+        excludedAdded=@($excludedAdded); excludedMetadataChanged=@($excludedMetadataChanged);
+        formalSaveChanged=$formalSaveChanged;
+        formalSaveConclusion=$(if ($formalSaveChanged) { 'FORMAL_SAVE_CHANGED' } else { 'FORMAL_SAVE_UNCHANGED' });
+        metadataDetails=@($metadataDetails);
+        error=$errorText; failureStage=$failureStage; readOnly=$true
         scope='Default-stream SHA256, length, creation/write timestamps, attributes and directory topology; not write-history, ACL, alternate-stream, registry or OS isolation proof.' }
 }
 

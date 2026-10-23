@@ -341,10 +341,33 @@ public sealed partial class GunSyncFixture : BaseUnityPlugin
             foreach (string peer in new string[] { "A", "B" })
             {
                 string path = Path.Combine(root, peer + "-" + name + ".ok");
-                if (!File.Exists(path) || File.ReadAllText(path) != request.runId) return false;
+                if (!File.Exists(path)) return false;
+                if (ReadShared(path) != request.runId) return false;
             }
             return true;
         }, 60f);
+    }
+
+    // tests/GunSyncFixture.cs:344 Barrier: the peer process writes the .ok file, so a
+    // transient sharing violation is retried 20 x 25 ms (<=500 ms) and then surfaces
+    // as IOException -> Run() catch -> FIXTURE_ERROR; it never returns a silent false.
+    private static string ReadShared(string path)
+    {
+        for (int attempt = 1; attempt <= 20; attempt++)
+        {
+            try
+            {
+                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var reader = new StreamReader(stream))
+                    return reader.ReadToEnd();
+            }
+            catch (IOException)
+            {
+                if (attempt == 20) break;
+                System.Threading.Thread.Sleep(25);
+            }
+        }
+        throw new IOException("Barrier shared read failed after 20 attempts: " + path);
     }
 
     private void Note(string kind, string detail)

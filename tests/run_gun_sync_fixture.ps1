@@ -136,6 +136,10 @@ $failure = ''
 $nativeLaunched = $false
 $locked = $false
 $saveBefore = $null
+# Analytics is Unity telemetry, not formal save state; audit classifies it as excluded
+# evidence while the baseline snapshot stays complete so the raw diff remains visible.
+$saveAuditExclusions = @('Analytics')
+$saveAuditExcludedReason = 'unity-analytics-non-save'
 $formal = Join-Path $env:USERPROFILE 'AppData\LocalLow\Dodge Roll\Enter the Gungeon'
 $formalFiles = @()
 $started = Get-Date
@@ -389,7 +393,7 @@ try {
     }
     if (Test-Path -LiteralPath $run) {
         if ($null -ne $saveBefore) {
-            $audit = Get-ProbeSaveAudit -Directory $formal -Before $saveBefore
+            $audit = Get-ProbeSaveAudit -Directory $formal -Before $saveBefore -ExcludeRelative $saveAuditExclusions -ExcludedReason $saveAuditExcludedReason
             Write-GunFixtureJson (Join-Path $run 'save-after-audit.json') $audit
             if ($audit.failures.Count) { $cleanupFailures.Add('Formal save audit changed; backup retained, no automatic restore.') }
             else { $generatedDirectories.Add((Join-Path $run 'formal-save-backup')) }
