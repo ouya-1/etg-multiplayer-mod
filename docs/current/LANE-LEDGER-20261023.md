@@ -727,6 +727,25 @@
 - 未做任何 git 写操作。
 
 
+### 19.44 atlas-c 回执（38 列 IO 窗：长帧两类 —— GC 群 ≈143ms 无 IO / IO 群 ≈712ms 大量读盘；**A 侧运行时异常**已记）
+
+- **窗**：`build/lane-302/native-20261023-1708-bgroup`（**38 列**）；**起止 17:08:56.565 → 17:16:40.555**、ZERO @17:16:35；`FT` = **`7ADB2BC4…/3,283,887 B`**、**31,080 行**、**non 30,887**、`>50` **146**、**`>100` = 93（`0.301%`）**、**p50 11.353 / p95 17.936 / p99 27.286 / max 2,593.887 ms**；`PT` = **`C287CFAC…/6,694,214 B`**、**31,080 行 / 38 列**、**long 93**、**classify compute 90 / waiting 3**、**maxPhase preRender 60 / otherUpdate 16 / probeLate 14 / unaccounted 3**、**patches 4 / faulted false**、**`cpuLastError = 0`**、**`ioSamplesPerFrame = 1` / `workingSetReadsPerFrame = 1`**；status = **`ABFC5BE7…/1,066 B`**；case = **`3CDEAF83…/118,511 B`**（均现盘核）；截图 **746**。
+- **`ENV`/失败事实（必记，不得写成干净 PASS）**：**`case-result.status = FAIL_NATIVE`（不是 REVIEW）**、**`childExit = 1`**；`failureEvidence`：**class `UNKNOWN` / kind `""` / role `A`**；runner 尾部 **`REJECTED RUNTIME_EXCEPTION A`**（A 侧运行时异常，窗于 **17:16:40** 结束；A 端 `StackOverflowException`（`tk2dSpriteAnimator` delegate）反复出现、failedFloor 3）；**B 端 `done.txt = PASS real play` 仍成立** ⇒ 记 **`ENV(host-A-stackoverflow: tk2dSpriteAnimator delegate; failedFloor 3; case FAIL_NATIVE)`** + **`OBSERVED(window-fail-native: A runtime exception)`** + **`UNCOVERED(a-side-runtime-exception)`**；**本窗结论仅用 B 侧诊断量**（`total` / `pageFaults` / `ioReadKb` / `preRender` / `renderPresent`），**不作 case 级验收**。**A 侧栈已定位（现盘核）**：`native/A/player.log` 第 **11,351** / **12,355** 行 **`StackOverflowException`**（全文 **62** 次），栈为**递归 `tk2dSpriteAnimator` 动画回调委托**（`System.Action3<tk2dSpriteAnimator, tk2dSpriteAnimationClip, int>` wrapper 重复 N 层）；**11,351–11,550 行块内 `EtgMultiplayer|RealPlayProbe` 命中 0 次** ⇒ **纯引擎/tk2d 侧栈溢出，非产品/探针栈帧** ⇒ 记 **`deviation(case-FAIL_NATIVE: A stack overflow @tk2d sprite-animation delegate recursion, floor 3; engine-side; B data complete)`**（**非产品缺陷**）。 **Lead 裁**：**`deviation(case-FAIL_NATIVE-accepted-for-B-side-evidence-only)`** —— 接受 **B 侧数据为诊断证据**、**不作 case 级验收**（与本条 `ENV(host-A-stackoverflow…)` 并列）。
+- **长帧率口径（统一）**：**93 / 30,887 = `0.301%`** 为准；**早期口径以 30,669 为分母 → `0.303%`**（已作废），**以 30,887 / 0.301% 为准**。
+- **两群对照（ms / KB；全窗 n = 30,887）**：
+
+| 组 | n | total | pageFaults | ioReadKb | ioWriteKb | preRender | renderPresent | mainCpu |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 全窗 | 30,887 | 13.2 | 34 | 13.0 | 6.3 | 5.6 | 4.3 | 12.0 |
+| **GC 群** | **58** | **143.0** | 89 | **0.0** | 17.6 | 91.6 | 23.1 | 140.1 |
+| **B 群（非 GC）** | **35** | **712.2** | **14,016** | **10,946.3** | 21.7 | **533.9** | **492.1** | 203.1 |
+
+- **IO 分布**：`ioReadKb` **p50 0 / p95 0 / p99 0 / max 328,138.6 KB**；`ioWriteKb` **p50 0 / p95 9.28 / p99 233.6 / max 519.7**（长帧中位 2.64）；**`ioReadKb > 1 MB` 的帧 34 个**，**集中在 5–7 s（启动/首层生成）、26–27 s、205.5 s 等少数时刻**；**峰值帧 t=5.0 s**（`total` **1,989.5 ms**、`ioRead` **328,139 KB**、`pageFaults` **398,315**）；另 f10 23,148 KB/984 ms、f13 23,537 KB/381 ms ⇒ **IO 峰值成簇出现**（**与房间/资源加载时点对齐的可能性待下窗用房间标记验证**，只报观测）。
+- **判词（只报相关）**：**`OBSERVED(io-storm-long-frames: 35 non-GC long frames read 10,946KB/frame (peak 328,138KB in a 1,989ms frame, pageFaults 398,315) vs GC-group 0KB/frame ⇒ asset-streaming/decompression class, engine-side)`**；**不写因果**。
+- **两类卡顿分离**：**GC 群**（频繁、≈143 ms、**无 IO**，`ioReadKb` 0.0 KB/帧）vs **IO 群**（少、≈712 ms、**大量读盘**：B 群平均 **10.7 MB/帧**、**峰值 ≈320 MB 单帧**）。
+- **限制**：**`UNCOVERED(working-set-not-separable)`** —— `workingSetMb` **整列 31,080 行全 0** ⇒ **列无效、不得当数据用**（perf-b 修复另案）。
+- `productAcceptance=false`；未做任何 git 写操作。
+
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
