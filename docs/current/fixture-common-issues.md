@@ -40,4 +40,9 @@
 - 症状：native/inputs 冻结副本 `HelicopterLightningInstance.cs(1259,57): error CS0266: 无法将类型“float”隐式转换为“int”（是否缺少强制转换?）` → Probe 编译失败，native/ 下无 A/B projectile-instance.json、无两端读数，整轮落到 wrapper 层 FAIL_NATIVE。
 - 性质：共享 tests 树里他人/他票 WIP 文件导致本票 runner 编译失败；**非本票产品/夹具判据失败**（该文件属他票待提交内容，证据冻结在当时快照）。
 - 规避建议：跑前在槽内先做 `-CompileOnly` 自检；发现他票未完成/WIP 文件编译错误，先报 Lead（附文件:行+错误码），**不要重试硬跑**，也不要改他票文件。
-
+### FI-009 共享 runner live-authorization schema 缺三旗字段（#90 Performance w4/w5）
+- 位置：tests/run_real_play_probe.ps1:862-873 的 [ordered]@{mode='USER_AUTHORIZED_LIVE'; nativeIsolationVerified=$false; ... saveProtectionWaived=...} 固定字段表，未写 launchGame/userAuthorizedLive。
+- 症状：#90 Performance w4（lane 违规窗）与 w5（prometheus 合规窗）的 live-authorization.json 均只有 8 键 / 611B；GO 七门槛②「三旗全 true」字面失败。实际 launcher splat 三旗=true、checker 三 true、mode=USER_AUTHORIZED_LIVE、saveProtectionWaived=true。
+- 裁定：Lead 按 A（证据链）接受 w5 计入，但**不得写成“三旗齐备”**。修复排下一批 W-SHARED：在 :868 对象补 launchGame=[bool]$LaunchGame; userAuthorizedLive=[bool]$UserAuthorizedLive; 两个 bool（不改变行为、只补证），之后重跑窗口 gate2 才能字面通过。
+- 证据：build/lane-90-a1/native-90-performance-w5-goa91c/live-authorization.json sha256=84e8889b57523378ee617363557573b7661d06c9518f2e8963184e35e45b427f；receipt-native-90-performance-w5-goa91c.json sha256=1b8c7b79d85d1ef608f2f4c126d31860d11661dfecc0ed395ba9955accdcdac2；native-90-performance-20261024-w4 的 audit-90-performance-w4.json。
+- 规避建议：新票涉及 live-authorization 三旗时先查本清单；用 launcher splat + checker + mode + saveProtectionWaived 证据链并在收据注明 schema 缺口，不伪造字段、不宣称三旗齐备。
