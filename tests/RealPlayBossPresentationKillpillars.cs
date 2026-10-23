@@ -109,6 +109,7 @@ public sealed partial class RealPlayProbe
     }
 
     private bool killpillarsRunning, killpillarsWriting, killpillarsHarnessFailed, killpillarsProductFailed;
+    private bool killpillarsEvaluated;
     private string killpillarsStatus = "INCOMPLETE";
     private string killpillarsProblem;
     private string killpillarsStage = "setup";
@@ -1425,7 +1426,13 @@ public sealed partial class RealPlayProbe
                 KillpillarsCaptureOwnerDrops();
             }
             yield return Barrier("killpillars-three");
+            if (role != "A")
+                yield return KillpillarsWaitUntil("three-client-dead", delegate {
+                    KillpillarsStatue dead = KillpillarsStatueAt(0);
+                    return dead != null && (dead.replicaRemoved || KillpillarsTombstoned(dead.replicaId));
+                }, KillpillarsDeathTimeoutSeconds);
             KillpillarsRecordStage("three");
+            yield return Barrier("killpillars-three-recorded");
 
             killpillarsStage = "two";
             if (role == "A")
@@ -1444,7 +1451,13 @@ public sealed partial class RealPlayProbe
                 KillpillarsCaptureOwnerDrops();
             }
             yield return Barrier("killpillars-two");
+            if (role != "A")
+                yield return KillpillarsWaitUntil("two-client-dead", delegate {
+                    KillpillarsStatue dead = KillpillarsStatueAt(1);
+                    return dead != null && (dead.replicaRemoved || KillpillarsTombstoned(dead.replicaId));
+                }, KillpillarsDeathTimeoutSeconds);
             KillpillarsRecordStage("two");
+            yield return Barrier("killpillars-two-recorded");
 
             killpillarsStage = "last-kali";
             if (role == "A")
@@ -1498,7 +1511,18 @@ public sealed partial class RealPlayProbe
                 KillpillarsCaptureHostIdentity();
             }
             yield return Barrier("killpillars-last-kali");
+            if (role != "A")
+                yield return KillpillarsWaitUntil("kali-client-dead", delegate {
+                    int gone = 0;
+                    for (int i = 0; i < 3; i++)
+                    {
+                        KillpillarsStatue dead = KillpillarsStatueAt(i);
+                        if (dead != null && (dead.replicaRemoved || KillpillarsTombstoned(dead.replicaId))) gone++;
+                    }
+                    return gone >= 3;
+                }, KillpillarsDeathTimeoutSeconds);
             KillpillarsRecordStage("last-kali");
+            yield return Barrier("killpillars-last-kali-recorded");
             KillpillarsFinishRetirement();
             yield return Barrier("killpillars-done");
             killpillarsStage = "done";
@@ -1508,8 +1532,8 @@ public sealed partial class RealPlayProbe
         {
             killpillarsRunning = false;
             if (fixtureHealthArmed) fixtureHealthRestored = InstanceRestoreFixtureHealth();
-            if (killpillarsStatus == "INCOMPLETE" && !killpillarsHarnessFailed)
-                killpillarsStatus = killpillarsProductFailed ? "FAIL_PRODUCT" : "PASS";
+            if (killpillarsStatus == "INCOMPLETE")
+                killpillarsStatus = killpillarsHarnessFailed ? "FAIL_HARNESS" : "INVALID(incomplete)";
             WriteBossPresentationKillpillarsEvidence();
         }
     }
@@ -1897,6 +1921,7 @@ public sealed partial class RealPlayProbe
             : failures == 0 && killpillarsCompletedCases.Count >= killpillarsCases.Count
                 ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "FAIL_NATIVE";
         killpillarsProductFailed = !killpillarsHarnessFailed && failures > 0;
+        killpillarsEvaluated = true;
     }
 
     private bool KillpillarsPassed()
@@ -1914,9 +1939,10 @@ public sealed partial class RealPlayProbe
         killpillarsWriting = true;
         try
         {
-            if (killpillarsChecks.Count == 0) KillpillarsEvaluate();
+            if (!killpillarsEvaluated) KillpillarsEvaluate();
             string status = killpillarsHarnessFailed ? "INVALID(harness)"
-                : KillpillarsPassed() ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "FAIL_NATIVE";
+                : !killpillarsEvaluated ? "INVALID(incomplete)"
+                    : KillpillarsPassed() ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "FAIL_NATIVE";
             killpillarsStatus = status;
             string runId = Path.GetFileName(output.TrimEnd(Path.DirectorySeparatorChar));
             string[] argv = Environment.GetCommandLineArgs();
