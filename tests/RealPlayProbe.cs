@@ -533,6 +533,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // #88: the Treadnaught presentation entry's own per-frame sampler, a no-op unless
         // boss-presentation-treadnaught is the instance this launch selected.
         if (BossPresentationTreadnaughtMode) ObserveBossPresentationTreadnaughtFrame();
+        // #93: the Advanced Dragun presentation entry's own per-frame sampler, a no-op unless
+        // boss-presentation-advanced-dragun is the instance this launch selected.
+        if (BossPresentationAdvancedDragunMode) ObserveBossPresentationAdvancedDragunFrame();
         if (BossPresentationKillpillarsMode) ObserveBossPresentationKillpillarsFrame();
         // #80: the Gatling Gull presentation entry's own per-frame sampler, a no-op unless
         // bossintro-gull is the instance this launch selected.
@@ -1879,6 +1882,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 // #88: the Treadnaught presentation entry runs its own case/cycle loop and writes one
                 // receipt per cycle inside the same two-peer window.
                 else if (BossPresentationTreadnaughtMode) yield return BossPresentationTreadnaughtChecks();
+                // #93: the Advanced Dragun presentation entry owns its case loop, its barriers and receipts.
+                else if (BossPresentationAdvancedDragunMode) yield return BossPresentationAdvancedDragunChecks();
                 else if (BossPresentationKillpillarsMode) yield return BossPresentationKillpillarsChecks();
                 // #80: the Gatling Gull presentation entry owns its own check group and receipts.
                 else if (GullMode) yield return BossPresentationGullChecks();

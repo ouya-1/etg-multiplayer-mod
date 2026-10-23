@@ -150,6 +150,9 @@ public static class ProjectileInstanceArenaPlan
     // #88: the Treadnaught presentation entry measures in the same peer-identical decoration-free room;
     // its entrance is the original's explicit TriggerSequence because this arena is an entrance room.
     public const string BossPresentationTreadnaughtInstanceId = "boss-presentation-treadnaught";
+    // #93: Advanced Dragun (baby merge / gold body swap / independent death) measures in the same
+    // frozen peer-identical room; the advanced body spawns mid-fight at the room's centre.
+    public const string BossPresentationAdvancedDragunInstanceId = "boss-presentation-advanced-dragun";
     // #90: the Kill Pillars four-statue presentation entry needs the same peer-identical empty room, because the
     // four living counts are read from the same frozen geometry on both peers.
     public const string BossPresentationKillpillarsInstanceId = "boss-presentation-killpillars";
@@ -602,6 +605,8 @@ public static class ProjectileInstanceArenaPlan
         new Admission(BossPresentationMineflayerInstanceId, Default),
         // #88: the Treadnaught entrance/fight/death sequence is staged at the frozen room's centre.
         new Admission(BossPresentationTreadnaughtInstanceId, Default),
+        // #93: the Advanced Dragun entry stages baby merge, gold swap and advanced death at the centre.
+        new Admission(BossPresentationAdvancedDragunInstanceId, Default),
         new Admission(BossPresentationKillpillarsInstanceId, Default),
         new Admission(BossPresentationAmmocondaInstanceId, Default),
         // #79: the twins presentation entry stages both bodies at the same frozen default room centre.
