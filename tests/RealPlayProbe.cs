@@ -300,6 +300,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallBossPresentationBeholsterDiagnostics(observation);
         // #84: the Gorgun/Meduzi presentation entry's own diagnostic install (tests/RealPlayBossPresentationGorgun.cs).
         InstallBossPresentationGorgunDiagnostics(observation);
+        // #80: the Gatling Gull presentation entry's own diagnostic install (tests/RealPlayBossPresentationGull.cs).
+        // It returns immediately unless this launch selected its instance id.
+        InstallBossPresentationGullDiagnostics(observation);
         // #74: this entry's own diagnostic install. It returns immediately unless
         // forge-flame-pipe-contact is the instance this launch selected.
         InstallForgeFlamePipeDiagnostics(observation);
@@ -516,6 +519,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // bossintro-glitchbeholster is the instance this launch selected.
         if (BossIntroGlitchBeholsterMode) ObserveBossIntroGlitchBeholsterFrame();
         if (BossPresentationGorgunMode) ObserveBossPresentationGorgunFrame();
+        // #80: the Gatling Gull presentation entry's own per-frame sampler, a no-op unless
+        // bossintro-gull is the instance this launch selected.
+        if (GullMode) ObserveBossPresentationGullFrame();
         // #79: the twins presentation entry's own frame-step, a no-op unless boss-presentation-twins is
         // the instance this launch selected; it owns its plan/ready/kill barriers and its receipts.
         if (RealPlayBossPresentationTwinsCase.Mode) RealPlayBossPresentationTwinsCase.Step();
@@ -1843,6 +1849,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 // receipt per case.
                 else if (BossIntroGlitchBeholsterMode) yield return BossPresentationGlitchBeholsterChecks();
                 else if (BossPresentationGorgunMode) yield return BossPresentationGorgunChecks();
+                // #80: the Gatling Gull presentation entry owns its own check group and receipts.
+                else if (GullMode) yield return BossPresentationGullChecks();
                 else if (ChainGunnerMode) yield return ChainGunnerChecks();
                 else if (ChainGunnerLiveMode) yield return ChainGunnerLiveChecks();
                 // #72: the challenge modifier's own check group; every other entry keeps its branch.
