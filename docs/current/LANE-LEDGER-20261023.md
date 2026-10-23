@@ -411,6 +411,17 @@
 - **提交纪律**：docs-only 提交一律「单文件 + 单作者 + 提交前 `git diff` 存档」；若发现非 atlas-c 段落，先问清来源再决定保留/移除，**不得直接提交**。
 - `productAcceptance=false`；未做 git 操作。
 
+### 19.18 atlas-c 回执（台账单写者裁定 + 计划/预注册锚点）
+
+- **`RESOLVED(ledger-single-writer=atlas-c)`**：Lead 最终钉死——本文件**唯一写者 = atlas-c**；`atlas-b` 仅只读核对、不加注；`atlas-b` / `sisyphus-b` / `minos` / `metis` / `hephaestus` / `prometheus` **一律不得编辑**本文件；任何成员需记录内容，发给 atlas-c 代写并报 SHA。
+- **`deviation(concurrent-ledger-write)`**：12:53–12:56 本文件被多方并发写（490→506→517→529→532 行），§19.17 已留归属清单；现按单写者执行。
+- **更正注（针对 §19.17 表述，只加注不改原文）**：若 §19.17 任何措辞与「唯一写者 = atlas-c」冲突，**以本裁定为准**；§19.17 中「B 段（§24.1/§24.2）来源未明」现更正为 **作者 = atlas-b，经 Lead 裁定保留**；两处归属注（现 502–503 行）由 atlas-c 所写、时间线吻合、来源已确认。
+- **计划锚点（唯一计划）**：`build/lane-stutter/PLAN-PERF-ALLOC-SCAN.md` = **`B4260D5B…` / 10,506 B / 73 行**（唯一计划；旧 `729F6272…/9,893B/71 行` **superseded**）。momus 复审 = **GO**（无 REVISE）：`build/lane-303/MINOS-PLAN-REVIEW-304-rev.md` = **`3C75C6EF…` / 3,227 B / 34 行**；旧审 `8BFBED97…/2,420 B` 对应旧版计划，标 **superseded-audit**。
+- **PREREG-P2-AB**：`build/lane-304/PREREG-P2-AB.md` = **`889EA2D7…` / 1,804 B / 31 行**（6×30 s、A=OFF/B=ON 3 对、wrapper 五参数、sleepy 由 arms 侧 `/mt /t 330`、env 三项）。arms pin：旧 `B416F8A8…/8,060B` → 新 **`DF7138B8…/8,060B`**（`build/lane-stutter/tools/r4-arms-waitsleepy.ps1`，79 行；`preregConst=889EA2D7…`）。
+- **P2 交付项**：①`p2-sprite-equivalence.tsv`（按 projectile 配对、含 BeamController/trail、**0 差异**）；②`perf-ab-segments.tsv`（`native/B/`，由 P2 fixture **窗内 probe 实际产出**；缺失即 `UNCOVERED`，**模板不造数**）。
+- **核对（现盘实测）**：计划 `B4260D5B…/10,506 B/73L`、momus 复审 `3C75C6EF…/3,227 B/34L`、PREREG `889EA2D7…/1,804 B/31L`、arms runner `DF7138B8…/8,060 B/79L` —— 四项与本节所记一致。
+- `productAcceptance=false`；未做任何 git 操作。
+
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
