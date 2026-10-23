@@ -464,6 +464,16 @@
 - **P2 线**：instr-b **r4 = NOT READY**（仅 **B1 sticky + 异常原文**），**修复中**；minos **签章挂起**。
 - `productAcceptance=false`；未做任何 git 操作。
 
+### 19.24 atlas-c 回执（P2 终审 READY + 最终文件 SHA + 离线门 + minos 重签）
+
+- **P2 终审 READY（instr-b r5）**：`56EB9C64…` / **2,306 B** / **21 行**（B1-a sticky、B1-b 异常文本闭合；B2 维持 PASS）。**已核（Lead 定论，我复算一致）**：文件实存 `build/lane-303/REVIEW-hephaestus-instr-b-20261023-1322-r5.md`，**2,306 B / mtime 13:21 / SHA256 `56eb9c64…a27213b5`**——此前按 `build/lane-304` / `build/lane-stutter` 目录口径查找属**误判**，已更正。
+- **P2 最终文件 SHA（逐项现盘实测）**：`src/EtgMultiplayerPerfSwitches.cs` = `5778F947…` / 15,211 B / 306 行；`src/EtgMultiplayerPlayerMeshes.cs` = `4DCC84CF…` / 58,282 B / 1,006 行（未再变）；`src/EtgMultiplayerProjectiles.cs` = `7CAC869F…` / 168,401 B / 2,831 行（未改）；`tests/RealPlayPerfAb.cs` = `0646EF40…` / 41,412 B / 834 行；`tests/PerfP2EquivalenceTests.cs` = `44EDD162…` / 22,183 B / 486 行；`tests/test_perf_p2_equivalence.ps1` = `C402E7BE…` / 19,984 B / 304 行。**Probe `060C293D…` 与 runner `7A910845…` 已核（`git show HEAD:<path>` 口径）**：`git show HEAD:tests/RealPlayProbe.cs` = `060c293d…ba5359`（**209,452 B**）、`git show HEAD:tests/run_real_play_probe.ps1` = `7a910845…2daa0080`（**104,040 B**）。**三类产物不同、不必与 7 路径 SHA 对齐**：`build/lane-304/tools/run_p2_ab.ps1` = `3C90A0FF…`/9,660 B/181 行（A/B 模板）；`build/lane-304/probe-api/*.cs`（ApiProbe 源码，`201D2D61…`/`C3A92E21…`/`10746D5F…`）。
+- **离线门 `p2-equiv-20261023-132149-466-7b373dac`（`receipt.json` 实读）**：`compileBaselineExit=0`；**baseline rows=27 / diffs=0 / checks=15 / failures=0 / result=PASS**；**mutant diffs=10**（exit=1、result=FAIL ⇒ 负控有效）；**rules checks=33 / failures=0 / result=PASS**（含 **B1-a OFF 失败 / ON 成功仍 blocked** 负控）；**`productScanException.ok=true`**；`status=PASS(offline-equivalence)`、`nativeUnityExecution=false`、`harmonyExecution=false`、`gitOperation=false`、`productAcceptance=false`；固定 TSV `31E7F8AE…`/1,169 B。
+- **产品编译**：**exit=0**、`build/lane-304/compile-only/EtgMultiplayerMod-P2.dll` = **`C529849B…` / 4,362,240 B**（13:21，**dev 构建**、非部署）。**Probe COMPILE_ONLY launched=0（`ADF2037B…`）**：`ADF2037B…` **已核** = `build/lane-304/probe-compile-20261023-132228/RealPlayProbe.dll` 的 SHA256 前缀（**3,859,456 B**，Probe 编译产物）。
+- **minos 重签中**：旧 `a891dd94…` / `E7766622…` 将标 **superseded**；`E7766622…` 现盘对应 `build/lane-304/MINOS-AUDIT-304-p2-patch.md` = 3,340 B / 36 行。
+- **仓库状态**：`HEAD = 2aa4ed0`（P2 实现已在本地、**未 push**）；`origin/main = a440ba6`；**push 等 ZERO-CONFIRM**。
+- `productAcceptance=false`；未做任何 git 操作。
+
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
