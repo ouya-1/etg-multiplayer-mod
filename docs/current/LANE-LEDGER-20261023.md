@@ -476,5 +476,6 @@
 - **新容器票 #304 已建**：`perf 主线：分配/GC 扫描与可见性开销 A/B（P1→P3）`（open、无标签；body `exactMatch=true`，PATCH 后 **1,676 字符**）。正文=①背景（#23 判词 / ρ=0.0250 / GC 零重合 / `ntdll!ZwReleaseSemaphore` 邻域）②P1→P3 阶段门（P1 分配扫描+单槽 A/B；P2 按 P1 收敛；P3 收口）③关联 #23/#291/#302 + 单槽纪律 + `productAcceptance=false` + `refs #304`；并注明实现切分以 hephaestus `build/lane-stutter/PLAN-PERF-ALLOC-SCAN.md` 草稿（**`729F6272…/9,893 B/71 L`**：C1/P1 `TickCombat` discard 复用、C2/P2 mesh 扫描降频+数组复用、C3/P3 命中包预分配）与 momus 审后版本为准。
 - **当前基线**：`main = origin/main = a29c01e`（「docs: 台账 §19.14…」）；本文件为 worktree 在途内容（未提交），最终 SHA 报 sisyphus。
 - 待：hephaestus 正式 plan → momus 审 → P1 实现 → 单槽 A/B → P2 → P3（均未启动）。
-- **CORRECTION(plan-ref-writer: sisyphus-b→sisyphus, 仅文字/不影响实现)**（Lead 定稿）：`build/lane-stutter/PLAN-PERF-ALLOC-SCAN.md`（`729F6272…/9,893B`）头部原写「git ref 仅 sisyphus-b 操作」，实际 ref **唯一写者为 sisyphus**；**计划内容不做修订**，以本条更正。口径：`build/` **不入 Git**，本台账以**路径 + SHA256 + 字节**记录。
+- **CORRECTION(plan-ref-writer: sisyphus-b→sisyphus, 仅文字/不影响实现)**（Lead 定稿）：`build/lane-stutter/PLAN-PERF-ALLOC-SCAN.md` = **`729F6272…/9,893 B/71 行`**，其头部原写「git ref 仅 sisyphus-b 操作」；实际 ref **唯一写者为 sisyphus**；**计划内容不做修订**，以本条更正。口径：**`build/` 不入 Git**，本台账以**路径 + SHA256 + 字节 + 行数**记录。
+- **入库状态**：§24 前 478 行已由 sisyphus 以 **`a34be97`** 入库（文件 `41FF9031…/76,212 B`，`main=origin`）；其后追加（本条 CORRECTION、重复票注）为**在途内容**，待下批入库。
 - **重复票发现（12:52）**：#303「[性能] 主线程每帧分配与周期扫描优化（#23 证据派生）」**先于** #304 建立（#303 创建 04:46:22Z、#304 04:47:50Z），且 #303 已含 P1/P2/P3 具体范围与验收判据、label `[6]`、并被 `hephaestus-perf-b` 引用；#304 为按 sisyphus 指令建的容器票（无标签）。**待 sisyphus 裁定**保留/合并方式；**未自行关票**（遵守「不关票除非 Lead/授权」）。
