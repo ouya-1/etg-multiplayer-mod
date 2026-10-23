@@ -163,6 +163,8 @@ public static class ProjectileInstanceArenaPlan
     public const string BossIntroGullInstanceId = "bossintro-gull";
     // #86: Cannonbalrog presentation entry (intro/main/trail smoke, Mergo black room, independent eyes).
     public const string BossPresentationCannonbalrogInstanceId = "boss-presentation-cannonbalrog";
+    // #92: High Dragun presentation entry (entrance, combat head/limbs, near-death crackton, crack death).
+    public const string BossPresentationDragunInstanceId = "boss-presentation-dragun";
     // #51/#66/#67: these three wrappers request the arena the same way the entries above do; their
     // ids were simply never added to the admission list, so a launch was refused before any probe
     // work started ("The deterministic fixture arena is admitted only for instance ...").
@@ -606,6 +608,8 @@ public static class ProjectileInstanceArenaPlan
         new Admission(BossIntroGullInstanceId, Default),
         // #86: the Cannonbalrog entry measures in the same frozen peer-identical room.
         new Admission(BossPresentationCannonbalrogInstanceId, Default),
+        // #92: the High Dragun entry measures in the same frozen peer-identical room.
+        new Admission(BossPresentationDragunInstanceId, Default),
     };
 
     // The layout this launch measures in. It is a pure function of the instance id, so both peers
