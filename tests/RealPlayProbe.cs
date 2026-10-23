@@ -537,6 +537,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // boss-presentation-advanced-dragun is the instance this launch selected.
         if (BossPresentationAdvancedDragunMode) ObserveBossPresentationAdvancedDragunFrame();
         if (BossPresentationKillpillarsMode) ObserveBossPresentationKillpillarsFrame();
+        // #94: the Resourceful Rat presentation entry's own per-frame sampler, a no-op unless
+        // boss-presentation-rat is the instance this launch selected.
+        if (BossPresentationRatMode) ObserveBossPresentationRatFrame();
         // #80: the Gatling Gull presentation entry's own per-frame sampler, a no-op unless
         // bossintro-gull is the instance this launch selected.
         if (GullMode) ObserveBossPresentationGullFrame();
@@ -1885,6 +1888,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 // #93: the Advanced Dragun presentation entry owns its case loop, its barriers and receipts.
                 else if (BossPresentationAdvancedDragunMode) yield return BossPresentationAdvancedDragunChecks();
                 else if (BossPresentationKillpillarsMode) yield return BossPresentationKillpillarsChecks();
+                // #94: the Resourceful Rat presentation entry runs its own dialogue/burrow/mech-transition
+                // cases and writes one receipt per case inside the same two-peer window.
+                else if (BossPresentationRatMode) yield return BossPresentationRatChecks();
                 // #80: the Gatling Gull presentation entry owns its own check group and receipts.
                 else if (GullMode) yield return BossPresentationGullChecks();
                 else if (ChainGunnerMode) yield return ChainGunnerChecks();
