@@ -182,10 +182,10 @@ if ($IsolationOnly -and ($Combat -or $Response -or $Round2 -or $Tables -or $Prep
 }
 if ($Combat -and ($Round2 -or $Tables -or $PreplacedTables -or $FloorCount -ne 2)) { throw 'Combat is a distinct two-floor native gameplay mode.' }
 # The floor-progression entry is a separate two-peer native run with its own per-floor receipt.
-if ($FloorProgression -and ($Combat -or $FullRun -or $Round2 -or $Response -or $WaterFixture -or $Tables -or $PreplacedTables -or $IsolationOnly -or $PickupHotfix -or $RecoveryCompletion -or $RecoveryRestart -or $RecoveryFault -ne 'None' -or $HostContinuationFault -or $HostRestart -or $HostRestartWorldMutation -or $RelayRoot -or $RoleCount -ne 2)) {
+if ($FloorProgression -and ($FullRun -or $Round2 -or $Response -or $WaterFixture -or $Tables -or $PreplacedTables -or $IsolationOnly -or $PickupHotfix -or $RecoveryCompletion -or $RecoveryRestart -or $RecoveryFault -ne 'None' -or $HostContinuationFault -or $HostRestart -or $HostRestartWorldMutation -or $RelayRoot -or $RoleCount -ne 2)) {
     throw 'FloorProgression is a separate two-peer native progression run.'
 }
-if ($FloorProgression -and ($ProjectileCase -or $ProjectileInstance -or $ProjectileMotionTrace -or $ProjectileAllocationTrace -or $ProjectileCaseArena -or $ProjectileInstanceArena)) {
+if ($FloorProgression -and ($ProjectileCase -or $ProjectileInstance -or $ProjectileAllocationTrace -or $ProjectileCaseArena -or $ProjectileInstanceArena)) {
     throw 'FloorProgression is not a projectile observation.'
 }
 if (-not $FloorProgression -and ($ProgressionFloors -ne 5 -or $ProgressionSeconds -ne 300)) {

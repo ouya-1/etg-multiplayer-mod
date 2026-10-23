@@ -24,7 +24,10 @@ param(
     # #269b E1 (additive): pass the #270 probe capture profile through to the child runner.
     # Default Full keeps the argv below byte-for-byte; Performance/Motion only append
     # '-ProbeProfile <value>'. Performance refuses -TeammateCapture on (child runner guard).
-    [ValidateSet('Full','Performance','Motion')][string]$ProbeProfile = 'Full'
+    [ValidateSet('Full','Performance','Motion')][string]$ProbeProfile = 'Full',
+    # R4 additive: explicitly enable real combat + enemy projectiles on the child. Default off keeps
+    # the historical argv unchanged; Full is required because Performance refuses heavy capture.
+    [switch]$CombatCapture
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
@@ -32,6 +35,9 @@ if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 # a capture profile the child runner refuses (tests/run_real_play_probe.ps1 asserts this too).
 if ($ProbeProfile -eq 'Performance' -and $TeammateCapture -ne 'off') {
     throw 'ProbeProfile Performance requires -TeammateCapture off; the child runner refuses the combination.'
+}
+if ($CombatCapture -and $ProbeProfile -ne 'Full') {
+    throw 'CombatCapture requires -ProbeProfile Full; Performance refuses heavy capture (run_real_play_probe.ps1:76-80).'
 }
 $project = Split-Path -Parent $PSScriptRoot
 $Out = [IO.Path]::GetFullPath($Out)
@@ -256,6 +262,9 @@ try {
     # #269b E1: one additive line. With the default Full this is a no-op, so the argv above is
     # byte-for-byte the historical argv; only Performance/Motion append the profile switch.
     if ($ProbeProfile -ne 'Full') { $arguments += @('-ProbeProfile',$ProbeProfile) }
+    # R4: forward the two child switches the floor wrapper previously dropped; both are opt-in and
+    # add no argv unless -CombatCapture is present, so old launches stay byte-for-byte unchanged.
+    if ($CombatCapture) { $arguments += @('-Combat','-ProjectileMotionTrace') }
     & $pwsh @arguments 2>&1 | Tee-Object -FilePath (Join-Path $Out 'runner.log')
     $receipt.childExit = $LASTEXITCODE
     if ($LASTEXITCODE -ne 0) {
