@@ -48,6 +48,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     private static int probeChunkLines;
     // #272: 归因臂门控（默认关）。off 时下面三处新增都是死分支：不装组件、不开文件、不读产品字段、不打日志。
     private static readonly bool probeLedger = Environment.GetEnvironmentVariable("ETGM_PROBE_FRAME_LEDGER") == "1";
+    // #302 帧尾：复用的 WaitForEndOfFrame 实例（协程只在 ETGM_PHASE_TRACE=1 时启动）。
+    private static readonly WaitForEndOfFrame PhaseEndOfFrameWait = new WaitForEndOfFrame();
     private static readonly long[] probeChunkHeap = new long[10];
     private long ledgerInAt, ledgerInUsed, ledgerInCap;
     private static void ChunkStamp(int index)
@@ -241,6 +243,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         {
             Camera.onPreRender += PhaseCameraPreRender;
             Camera.onPostRender += PhaseCameraPostRender;
+            Application.onBeforeRender += PhaseApplicationBeforeRender;
+            StartCoroutine(PhaseTraceEndOfFrameLoop());
         }
         if (motionCapture) InstallProjectilePacketObservation(observation); else CaptureProfileRefuse("projectile-packet-observation");
         InstallProjectileInstanceDiagnostics(observation);
@@ -542,6 +546,24 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             RealPlayFramePhase.MarkPostRender();
         }
         catch (Exception) { }
+    }
+
+    // #302 帧尾：Application.onBeforeRender 每帧渲染前触发（不依赖相机对象）。
+    private static void PhaseApplicationBeforeRender()
+    {
+        if (!RealPlayFramePhase.On) return;
+        try { RealPlayFramePhase.MarkBeforeRender(); } catch (Exception) { }
+    }
+
+    // #302 帧尾：常驻协程仅在 ETGM_PHASE_TRACE=1 时启动；关闭后自然退出。复用同一
+    // WaitForEndOfFrame 实例避免每帧分配，渲染+Present 完成后恢复并记 frameEnd。
+    private System.Collections.IEnumerator PhaseTraceEndOfFrameLoop()
+    {
+        while (RealPlayFramePhase.On)
+        {
+            yield return PhaseEndOfFrameWait;
+            RealPlayFramePhase.MarkFrameEnd();
+        }
     }
 
     // 只统计数量，不改动控件；找不到就返回 -1。
@@ -1294,6 +1316,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         {
             Camera.onPreRender -= PhaseCameraPreRender;
             Camera.onPostRender -= PhaseCameraPostRender;
+            Application.onBeforeRender -= PhaseApplicationBeforeRender;
         }
         RealPlayFramePhase.Close("probe-close");
         if (RealPlayCoroAllocSweep.On) Log(RealPlayCoroAllocSweep.Receipt());

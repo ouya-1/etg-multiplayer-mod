@@ -23,8 +23,8 @@ using HarmonyLib;
 public static class RealPlayFramePhase
 {
     internal const string HarmonyId = "com.local.etg.realplay.phase";
-    internal const string TsvHeader = "frame\trealSeconds\ttotalMs\tupdateMs\tmodHookMs\tmodOverlapMs\totherUpdateMs\tprobeLateMs\tpreRenderMs\trenderCpuMs\tframeGapWaitMs\tpostRenderGapMs\tunaccountedMs\tphasesSumMs\tgc0Delta\tgcInPhase\tgc1Delta\theapBytes\tdeltaTimeMs\tloading\tlongFrame\tmaxPhase\tclassify";
-    internal const int ColumnCount = 23;
+    internal const string TsvHeader = "frame\trealSeconds\ttotalMs\tupdateMs\tmodHookMs\tmodOverlapMs\totherUpdateMs\tprobeLateMs\tpreRenderMs\trenderCpuMs\tframeGapWaitMs\tpostRenderGapMs\tunaccountedMs\tphasesSumMs\tgc0Delta\tgcInPhase\tgc1Delta\theapBytes\tdeltaTimeMs\tloading\tlongFrame\tmaxPhase\tclassify\trenderPresentMs\tframeEndGapMs";
+    internal const int ColumnCount = 25;
     internal const double LongFrameMs = 100.0;
 
     private static bool installed;
@@ -85,6 +85,8 @@ public static class RealPlayFramePhase
     private static long modEnd = -1;
     private static long preRender = -1;
     private static long postRender = -1;
+    private static long beforeRender = -1;
+    private static long frameEnd = -1;
     private static int gcUpdateStart = -1;
     private static int gcUpdateEnd = -1;
     private static int gcLateStart = -1;
@@ -156,7 +158,7 @@ public static class RealPlayFramePhase
         AddUncovered("UNCOVERED(fixed-step-boundary)");
         AddUncovered("UNCOVERED(frame-gap-not-separable)");
         nsPerMark = MeasureMarkCost();
-        estimatedAddUsPerFrame = (7.0 * nsPerMark + 1500.0) / 1000.0;
+        estimatedAddUsPerFrame = (9.0 * nsPerMark + 1500.0) / 1000.0;
         installed = true;
         on = true;
         WriteStatus("installed");
@@ -415,6 +417,20 @@ public static class RealPlayFramePhase
         gcPostRender = Gc();
     }
 
+    // Unity Application.onBeforeRender：本帧渲染开始前（LateUpdate/相机回调之后）。
+    public static void MarkBeforeRender()
+    {
+        if (!on) return;
+        beforeRender = Now();
+    }
+
+    // 常驻协程 WaitForEndOfFrame 恢复点：渲染+Present 之后、下一帧 Update 之前。
+    public static void MarkFrameEnd()
+    {
+        if (!on) return;
+        frameEnd = Now();
+    }
+
     // 探针 LateUpdate 入口：闭合上一帧区间并写行（tick 复用探针既有 Stopwatch 值）。
     public static void MarkLateStart(long tick, int frame, float seconds, float deltaTimeMs, bool loading, long heapBytes)
     {
@@ -439,6 +455,8 @@ public static class RealPlayFramePhase
         lateEnd = -1;
         preRender = -1;
         postRender = -1;
+        beforeRender = -1;
+        frameEnd = -1;
         updateStart = -1;
         updateEnd = -1;
         modStart = -1;
@@ -510,6 +528,21 @@ public static class RealPlayFramePhase
         }
         bool renderSeen = pre >= 0.0 && render >= 0.0;
         if (!renderSeen) AddUncovered("UNCOVERED(render-cpu-not-separable)");
+        // 帧尾直接测量：renderPresent = frameEnd-beforeRender（渲染+Present 等待）；
+        // frameEndGap = 下一帧 updateStart-frameEnd（引擎帧间空档）。不参与 unaccounted/compute 口径。
+        // frameEnd 与 beforeRender 必须构成同一帧的合法区间，两列共享该前置条件：任一缺失/乱序，
+        // 两列同时 -1（不允许 renderPresent=-1 而 frameEndGap 仍有效或反之）。
+        // 两列共享有效性：frameEnd/beforeRender 必须同帧有序，且 frameEnd <= nextUpdateStart；
+        // 任一缺失/乱序/负值（含 frameEnd<beforeRender、frameEnd>updateStart）⇒ 两列同时 -1。
+        double renderPresent = -1.0;
+        double frameEndGap = -1.0;
+        bool frameEndUsable = ValidMs(frameEnd, beforeRender) >= 0.0 && ValidMs(updateStart, frameEnd) >= 0.0;
+        if (frameEndUsable)
+        {
+            renderPresent = Ms(frameEnd - beforeRender);
+            frameEndGap = Ms(updateStart - frameEnd);
+        }
+        else AddUncovered("UNCOVERED(render-present-not-separable)");
         double renderSubmit = 0.0;
         if (pre >= 0.0) renderSubmit += pre;
         if (render >= 0.0) renderSubmit += render;
@@ -559,7 +592,9 @@ public static class RealPlayFramePhase
             .Append(curLoading ? "1" : "0").Append('\t')
             .Append(longFrame ? "1" : "0").Append('\t')
             .Append(maxPhase).Append('\t')
-            .Append(classify);
+            .Append(classify).Append('\t')
+            .Append(MsText(renderPresent)).Append('\t')
+            .Append(MsText(frameEndGap));
         string line = row.ToString();
         if (writer == null)
         {
@@ -652,6 +687,7 @@ public static class RealPlayFramePhase
             status.Append(",\"patches\":{\"installed\":").Append(patchesInstalled.ToString(CultureInfo.InvariantCulture));
             status.Append(",\"failed\":").Append(patchFailures.ToString(CultureInfo.InvariantCulture)).Append('}');
             status.Append(",\"overhead\":{\"nsPerMark\":").Append(nsPerMark.ToString("F1", CultureInfo.InvariantCulture));
+            status.Append(",\"marksPerFrame\":9");
             status.Append(",\"estimatedAddUsPerFrame\":").Append(estimatedAddUsPerFrame.ToString("F2", CultureInfo.InvariantCulture)).Append('}');
             status.Append(", \"waitProxy\":\"unaccountedMs\"");
             status.Append(", \"maxPhaseBuckets\":\"update,otherUpdate,probeLate,preRender,renderCpu,unaccounted\"");
@@ -701,10 +737,12 @@ public static class RealPlayFramePhase
         gcReads = 0;
         updateTarget = null;
         pluginUpdateTarget = null;
+        fixedTarget = null;
         updateTargetText = "unresolved";
         pluginTargetText = "unresolved";
+        fixedTargetText = "unresolved";
         prevLateStart = prevLateEnd = prevPreRender = prevPostRender = -1;
-        lateStart = lateEnd = updateStart = updateEnd = modStart = modEnd = preRender = postRender = -1;
+        lateStart = lateEnd = updateStart = updateEnd = modStart = modEnd = preRender = postRender = beforeRender = frameEnd = -1;
         gcUpdateStart = gcUpdateEnd = gcLateStart = gcLateEnd = gcPreRender = gcPostRender = gc1Late = -1;
         prevGc0Late = prevGc1Late = -1;
         curFrame = 0;
@@ -738,7 +776,7 @@ public static class RealPlayFramePhase
         installed = true;
         on = true;
         nsPerMark = 20.0;
-        estimatedAddUsPerFrame = 1.64;
+        estimatedAddUsPerFrame = 1.68;
     }
 
     internal static void TestSetPreviousFrame(long lateEndTick, long preRenderTick, long postRenderTick)
@@ -752,6 +790,8 @@ public static class RealPlayFramePhase
     internal static void TestSetMod(long startTick, long endTick) { modStart = startTick; modEnd = endTick; }
     internal static void MarkPreRenderTests(long tick) { preRender = tick; }
     internal static void MarkPostRenderTests(long tick) { postRender = tick; }
+    internal static void MarkBeforeRenderTests(long tick) { beforeRender = tick; }
+    internal static void MarkFrameEndTests(long tick) { frameEnd = tick; }
     internal static void TestSetGc(int updateStartGc, int updateEndGc, int lateStartGc, int lateEndGc)
     {
         gcUpdateStart = updateStartGc;

@@ -66,6 +66,7 @@ public static class PhaseTraceTests
             TestFallbackResolution();
             TestUncoveredWhenUpdateMissing(Path.Combine(root, "noupdate"));
             TestRowMath(Path.Combine(root, "rows"));
+            TestRenderPresentPaths(root);
             TestUnaccountedWaiting(Path.Combine(root, "wait"));
             TestRenderMissing(Path.Combine(root, "norender"));
         }
@@ -137,6 +138,8 @@ public static class PhaseTraceTests
         RealPlayFramePhase.MarkLateEnd(T(10));
         RealPlayFramePhase.MarkPreRender();
         RealPlayFramePhase.MarkPostRender();
+        RealPlayFramePhase.MarkBeforeRender();
+        RealPlayFramePhase.MarkFrameEnd();
         Check("off-marks-noop", RealPlayFramePhase.TestMarkCalls == 0);
         Check("off-no-row", RealPlayFramePhase.TestRows == 0);
         Check("off-no-files-after-marks", Directory.GetFiles(dir).Length == 0);
@@ -162,7 +165,8 @@ public static class PhaseTraceTests
         Check("on-tsv-created", File.Exists(Path.Combine(dir, "phase-trace.tsv")));
         RealPlayFramePhase.Close("on-test");
         string[] header = File.ReadAllLines(Path.Combine(dir, "phase-trace.tsv"))[0].Split('\t');
-        Check("on-tsv-23-columns", header.Length == 23);
+        Check("on-tsv-25-columns", header.Length == 25);
+        Check("on-tsv-new-columns", header[23] == "renderPresentMs" && header[24] == "frameEndGapMs");
         Check("on-close-writes-status", File.Exists(Path.Combine(dir, "phase-trace-status.json")));
         string statusText = File.ReadAllText(Path.Combine(dir, "phase-trace-status.json"));
         Check("on-status-has-targets", statusText.IndexOf("InvariantUpdate") >= 0);
@@ -215,13 +219,15 @@ public static class PhaseTraceTests
         RealPlayFramePhase.MarkLateEnd(T(10));
         RealPlayFramePhase.MarkPreRenderTests(T(12));
         RealPlayFramePhase.MarkPostRenderTests(T(16));
+        RealPlayFramePhase.MarkBeforeRenderTests(T(17));
+        RealPlayFramePhase.MarkFrameEndTests(T(19));
         // frame2：update 20→40，mod 25→30，lateStart 50 → 行 [0,50)。
         RealPlayFramePhase.TestSetUpdate(T(20), T(40));
         RealPlayFramePhase.TestSetMod(T(25), T(30));
         RealPlayFramePhase.MarkLateStart(T(50), 2, 2.0f, 33f, false, 1100L);
         Check("row-math-one-row", RealPlayFramePhase.TestRows == 1);
         string[] c = LastRow();
-        Check("row-math-23-cols", c.Length == 23);
+        Check("row-math-25-cols", c.Length == 25);
         CheckNear("row-math-total", Num(c, 2), 50.0, 1.0);
         CheckNear("row-math-probeLate", Num(c, 7), 10.0, 1.0);
         CheckNear("row-math-preRender", Num(c, 8), 2.0, 1.0);
@@ -239,6 +245,9 @@ public static class PhaseTraceTests
         Check("row-math-classify-compute", c[22] == "compute-suspected");
         Check("row-math-maxPhase", c[21] == "update");
         Check("row-math-longFrame-0", c[20] == "0");
+        CheckNear("row-math-renderPresent", Num(c, 23), 2.0, 1.0);
+        CheckNear("row-math-frameEndGap", Num(c, 24), 1.0, 1.0);
+        Check("row-math-renderPresent-seen", c[23] != "-1" && c[24] != "-1");
         // frame3：180ms 长帧（update 120ms）。
         RealPlayFramePhase.MarkLateEnd(T(60));
         RealPlayFramePhase.MarkPreRenderTests(T(65));
@@ -250,12 +259,107 @@ public static class PhaseTraceTests
         CheckNear("row-math-long-total", Num(c, 2), 180.0, 1.0);
         Check("row-math-longFrame-1", c[20] == "1");
         Check("row-math-long-classify", c[22] == "compute-suspected");
+        CheckNear("row-math-missing-renderPresent", Num(c, 23), -1.0, 0.001);
+        CheckNear("row-math-missing-frameEndGap", Num(c, 24), -1.0, 0.001);
+        Check("row-math-render-present-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(render-present-not-separable)"));
         RealPlayFramePhase.Close("rows-test");
         string[] fileRows = ReadRows(dir);
         int frame1 = int.Parse(fileRows[0].Split('\t')[0], CultureInfo.InvariantCulture);
         int frame2 = int.Parse(fileRows[1].Split('\t')[0], CultureInfo.InvariantCulture);
         Check("row-math-file-rows", fileRows.Length == 2);
         Check("row-math-order", frame1 < frame2);
+    }
+
+    private static void TestRenderPresentPaths(string root)
+    {
+        // 路径 1：正常（beforeRender + frameEnd 都存在）→ 两列可分。
+        string normal = Path.Combine(root, "render-present");
+        Directory.CreateDirectory(normal);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(normal);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        RealPlayFramePhase.MarkLateEnd(T(10));
+        RealPlayFramePhase.MarkPreRenderTests(T(12));
+        RealPlayFramePhase.MarkPostRenderTests(T(16));
+        RealPlayFramePhase.MarkBeforeRenderTests(T(18));
+        RealPlayFramePhase.MarkFrameEndTests(T(20));
+        RealPlayFramePhase.TestSetUpdate(T(22), T(30));
+        RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
+        string[] c = LastRow();
+        Check("render-present-normal-25-cols", c.Length == 25);
+        CheckNear("render-present-normal", Num(c, 23), 2.0, 1.0);
+        CheckNear("render-present-frameEndGap", Num(c, 24), 2.0, 1.0);
+        Check("render-present-normal-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(render-present-not-separable)"));
+        RealPlayFramePhase.Close("render-present-normal");
+        // 路径 2：协程未恢复（只有 beforeRender）→ 两列 -1 + uncovered。
+        string noRecover = Path.Combine(root, "render-present-no-recover");
+        Directory.CreateDirectory(noRecover);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(noRecover);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        RealPlayFramePhase.MarkLateEnd(T(10));
+        RealPlayFramePhase.MarkPreRenderTests(T(12));
+        RealPlayFramePhase.MarkPostRenderTests(T(16));
+        RealPlayFramePhase.MarkBeforeRenderTests(T(18));
+        RealPlayFramePhase.TestSetUpdate(T(22), T(30));
+        RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
+        c = LastRow();
+        CheckNear("render-present-no-recover--1", Num(c, 23), -1.0, 0.001);
+        CheckNear("render-present-no-recover-gap--1", Num(c, 24), -1.0, 0.001);
+        Check("render-present-no-recover-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(render-present-not-separable)"));
+        RealPlayFramePhase.Close("render-present-no-recover");
+        // 路径 3：onBeforeRender 未触发（只有 frameEnd）→ 两列 -1 + uncovered。
+        string noBefore = Path.Combine(root, "render-present-no-before");
+        Directory.CreateDirectory(noBefore);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(noBefore);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        RealPlayFramePhase.MarkLateEnd(T(10));
+        RealPlayFramePhase.MarkPreRenderTests(T(12));
+        RealPlayFramePhase.MarkPostRenderTests(T(16));
+        RealPlayFramePhase.MarkFrameEndTests(T(20));
+        RealPlayFramePhase.TestSetUpdate(T(22), T(30));
+        RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
+        c = LastRow();
+        CheckNear("render-present-no-before--1", Num(c, 23), -1.0, 0.001);
+        CheckNear("render-present-no-before-gap--1", Num(c, 24), -1.0, 0.001);
+        Check("render-present-no-before-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(render-present-not-separable)"));
+        RealPlayFramePhase.Close("render-present-no-before");
+        // 路径 4：frameEnd-out-of-order（frameEnd 晚于 nextUpdateStart）→ 两列必须同时 -1。
+        string lateEnd = Path.Combine(root, "render-present-frameEnd-late");
+        Directory.CreateDirectory(lateEnd);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(lateEnd);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        RealPlayFramePhase.MarkLateEnd(T(10));
+        RealPlayFramePhase.MarkPreRenderTests(T(12));
+        RealPlayFramePhase.MarkPostRenderTests(T(16));
+        RealPlayFramePhase.MarkBeforeRenderTests(T(17));
+        RealPlayFramePhase.MarkFrameEndTests(T(25));
+        RealPlayFramePhase.TestSetUpdate(T(22), T(30));
+        RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
+        c = LastRow();
+        CheckNear("render-present-frameEnd-late--1", Num(c, 23), -1.0, 0.001);
+        CheckNear("render-present-frameEnd-late-gap--1", Num(c, 24), -1.0, 0.001);
+        Check("render-present-frameEnd-late-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(render-present-not-separable)"));
+        RealPlayFramePhase.Close("render-present-frameEnd-late");
+        // 路径 5：beforeRender-missing-with-valid-frameEnd（frameEnd 有效、beforeRender 缺失）→ 两列均 -1。
+        string beforeMissing = Path.Combine(root, "render-present-before-missing");
+        Directory.CreateDirectory(beforeMissing);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(beforeMissing);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        RealPlayFramePhase.MarkLateEnd(T(10));
+        RealPlayFramePhase.MarkPreRenderTests(T(12));
+        RealPlayFramePhase.MarkPostRenderTests(T(16));
+        RealPlayFramePhase.MarkFrameEndTests(T(20));
+        RealPlayFramePhase.TestSetUpdate(T(22), T(30));
+        RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
+        c = LastRow();
+        CheckNear("render-present-before-missing--1", Num(c, 23), -1.0, 0.001);
+        CheckNear("render-present-before-missing-gap--1", Num(c, 24), -1.0, 0.001);
+        Check("render-present-before-missing-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(render-present-not-separable)"));
+        RealPlayFramePhase.Close("render-present-before-missing");
     }
 
     private static void TestUnaccountedWaiting(string dir)

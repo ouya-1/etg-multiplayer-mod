@@ -24,7 +24,7 @@ if ($Out) { $outDir = [IO.Path]::GetFullPath($Out) } else {
 }
 $null = New-Item -ItemType Directory -Path $outDir -Force
 $phases = @('updateMs','modHookMs','modOverlapMs','otherUpdateMs','probeLateMs','preRenderMs','renderCpuMs','frameGapWaitMs','postRenderGapMs','unaccountedMs','phasesSumMs')
-$header = @('frame','realSeconds','totalMs','updateMs','modHookMs','modOverlapMs','otherUpdateMs','probeLateMs','preRenderMs','renderCpuMs','frameGapWaitMs','postRenderGapMs','unaccountedMs','phasesSumMs','gc0Delta','gcInPhase','gc1Delta','heapBytes','deltaTimeMs','loading','longFrame','maxPhase','classify')
+$header = @('frame','realSeconds','totalMs','updateMs','modHookMs','modOverlapMs','otherUpdateMs','probeLateMs','preRenderMs','renderCpuMs','frameGapWaitMs','postRenderGapMs','unaccountedMs','phasesSumMs','gc0Delta','gcInPhase','gc1Delta','heapBytes','deltaTimeMs','loading','longFrame','maxPhase','classify','renderPresentMs','frameEndGapMs')
 $summary = [ordered]@{
     schema = 1; ticket = '#302'; mode = 'phase-trace'; productAcceptance = $false; nativeExecution = $false
     sourceRun = $runPath; tsv = if (Test-Path -LiteralPath $tsv) { $tsv } else { $null }
@@ -65,15 +65,21 @@ if (Test-Path -LiteralPath $tsv) {
         $summary.loadingRows = $rows.Count - $gameplay.Count
         $values = @{}
         foreach ($name in $phases) { $values[$name] = [Collections.Generic.List[double]]::new() }
+        $renderPresent = [Collections.Generic.List[double]]::new()
+        $frameEndGap = [Collections.Generic.List[double]]::new()
         $totals = [Collections.Generic.List[double]]::new()
         foreach ($row in $gameplay) {
             $unaccountedRaw.Add([double]::Parse($row[12], [Globalization.NumberStyles]::Float, $invariant))
+            if ($row.Count -ge 25) {
+                $renderPresent.Add([double]::Parse($row[23], [Globalization.NumberStyles]::Float, $invariant))
+                $frameEndGap.Add([double]::Parse($row[24], [Globalization.NumberStyles]::Float, $invariant))
+            }
             $totals.Add([double]::Parse($row[2], [Globalization.NumberStyles]::Float, $invariant))
             for ($i = 0; $i -lt $phases.Count; $i++) {
                 $values[$phases[$i]].Add([double]::Parse($row[$i + 3], [Globalization.NumberStyles]::Float, $invariant))
             }
         }
-        $summary.checks.rowsHave23Columns = (@($gameplay | Where-Object { $_.Count -eq 23 }).Count -eq $gameplay.Count)
+        $summary.checks.rowsHave25Columns = (@($gameplay | Where-Object { $_.Count -eq 25 }).Count -eq $gameplay.Count)
         $summary.checks.frameGapAlwaysMinusOne = (@($gameplay | Where-Object { $_.Count -gt 10 -and $_[10] -ne '-1' }).Count -eq 0)
         $deltaMax = 0.0
         foreach ($row in $gameplay) {
@@ -88,6 +94,8 @@ if (Test-Path -LiteralPath $tsv) {
         $summary.checks.maxPhaseSumDeltaMs = [Math]::Round($deltaMax, 3)
         $summary.checks.phasesSumWithin1ms = ($deltaMax -le 1.0)
         foreach ($name in $phases) { $summary.phases[$name] = Get-PhaseStats ($values[$name].ToArray()) }
+        if ($renderPresent.Count -gt 0) { $summary.phases['renderPresentMs'] = Get-PhaseStats ($renderPresent.ToArray()) }
+        if ($frameEndGap.Count -gt 0) { $summary.phases['frameEndGapMs'] = Get-PhaseStats ($frameEndGap.ToArray()) }
         $totalsStats = Get-PhaseStats ($totals.ToArray())
         $summary.phases['totalMs'] = $totalsStats
         $longRows = @($gameplay | Where-Object { $_[20] -eq '1' })
@@ -178,6 +186,8 @@ $md.Add('')
 $md.Add('| phase | count | p50 | p95 | max | missing |')
 $md.Add('|---|---:|---:|---:|---:|---:|')
 $mdPhases = @('totalMs') + $phases
+if ($summary.phases.Contains('renderPresentMs')) { $mdPhases += 'renderPresentMs' }
+if ($summary.phases.Contains('frameEndGapMs')) { $mdPhases += 'frameEndGapMs' }
 if ($summary.phases.Contains('unaccountedNoUpdateBoundary')) { $mdPhases += 'unaccountedNoUpdateBoundary' }
 foreach ($name in $mdPhases) {
     $s = $summary.phases[$name]
@@ -213,7 +223,7 @@ foreach ($a in $summary.sleepyAlignment) { $md.Add('| ' + $a.sleepyHotspot + ' |
 $md.Add('')
 $md.Add('## 自检')
 $md.Add('')
-$md.Add(('- headerMatches=' + $summary.checks.headerMatches + '；rowsHave23Columns=' + $summary.checks.rowsHave23Columns))
+$md.Add(('- headerMatches=' + $summary.checks.headerMatches + '；rowsHave25Columns=' + $summary.checks.rowsHave25Columns))
 $md.Add(('- frameGapAlwaysMinusOne=' + $summary.checks.frameGapAlwaysMinusOne + '；maxPhaseSumDeltaMs=' + $summary.checks.maxPhaseSumDeltaMs))
 if ($summary.statusFileUncovered) { $md.Add('- status.uncovered：' + (@($summary.statusFileUncovered) -join ', ')) }
 $mdPath = Join-Path $outDir 'summary.md'
