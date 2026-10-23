@@ -1,5 +1,5 @@
 #requires -Version 7.0
-# #298 Boss 房回卷/Intro/装饰恢复 夹具运行器（tests-only，attempt a2）。
+# #298 Boss 房回卷/Intro/装饰恢复 夹具运行器（tests-only，attempt a3：双进程会话编排）。
 # 模式：-List / -ValidateOnly / -CompileOnly / -SanityLaunch [-DryRun] / -LaunchGame [-DryRun] / -Analyze / -SelfTest。
 #
 # 本文件同时是 lane 的唯一启动入口（launcher == runner）：产品窗必须三旗齐全
@@ -13,6 +13,16 @@
 # 且每 5s 打诊断行（exited/logBytes/done/error/suite/lastSignal，lastSignal 带
 # menuFound/hasGameManager/isLoading/initialized/isFoyer/foyerMask/roster/currentRoom）；
 # 夹具侧每个 Wait >= 300s 且每 5s 打同一组诊断；失败串 INVALID(foyer:<step>:k=v,...) 带这些值。
+#
+# #298-a3 产品窗形态（FI-010 解法，与 #297-a3 同口径）：
+#   每 case 起 A（-etgm-autohost -etgm-listen <port>）与 B（-etgm-listen <port+1> -etgm-connect 127.0.0.1:<port>）
+#   两个进程；A 在 foyer 就绪（PrimaryPlayer 存在）后写 fixture-ready-A.txt，runner 见到 marker 才起 B
+#   （"先等 A 就绪再起 B"，不预置短 deadline）；双方等 roster 满（mod 反射 lobbyFoyerMask/lobbyMembers==0b11）
+#   → host InitializeForRunWithSeed → 双方 warp 到 party door → mod 的 Foyer 门开局
+#   （src/EtgMultiplayerFoyerGate.cs:87-111，required>=2）→ !IsFoyer → A 跑 case，B 等 A 终态后退出。
+#   每 case 两棵树 <out>/A、<out>/B；B 只是会话对端，不写产品收据（v1 roleB=null，B_SIDE_NOT_OBSERVED 不变）。
+#   候选路径收窄例外：只允许 manifest retained.path 指向主检出 local/issue4-*/EtgMultiplayerMod.dll
+#   且 sha 与 manifest 一致；其余写入仍严格限本 worktree 的 build/ 内、全路径禁重解析点。
 [CmdletBinding()]
 param(
     [string]$Case = 'all',
@@ -25,6 +35,7 @@ param(
     [string]$FixtureDll,
     [string]$DtoSource,
     [string]$NativeWindowId,
+    [ValidateRange(1024,65000)][int]$BasePort = 19441,
     [switch]$List,
     [switch]$ValidateOnly,
     [switch]$CompileOnly,
@@ -44,6 +55,11 @@ $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $game = Split-Path -Parent $project
 $build = Join-Path $project 'build'
+# The main checkout (multiplayer_mod) is the only place outside this lane worktree that may be
+# admitted as a candidate source: tools/build_review_candidate.ps1 -RetainCandidate keeps its
+# retained DLL under <main checkout>/local/issue4-<stamp>-<id>/. That is a narrow read exception
+# for manifest.retained.path, not a general write/read relaxation.
+$mainCheckout = Join-Path $game 'multiplayer_mod'
 $catalogPath = Join-Path $PSScriptRoot 'fixtures/boss-room-restore/cases.json'
 $contractPath = Join-Path $PSScriptRoot 'fixtures/boss-room-restore/receipt-contract.json'
 $fixtureSources = @('RealPlayBossRoomRestoreFixture.cs','RealPlayBossRoomRestoreObserve.cs')
@@ -51,7 +67,7 @@ $fixturePluginTitle = 'Boss Room Restore Fixture'
 $fixtureLoadingPattern = 'Loading \[Boss Room Restore Fixture'
 $analyzer = Join-Path $PSScriptRoot 'analyze_boss_restore.py'
 $expectedIssue = 298
-$lane = '298-a2'
+$lane = '298-a3'
 $modes = @($List,$ValidateOnly,$CompileOnly,$CatalogCheck,$SanityLaunch,$Analyze,$SelfTest,$LaunchGame | Where-Object { $_ })
 if ($modes.Count -gt 1) { throw 'Select exactly one mode: List, ValidateOnly, CompileOnly, CatalogCheck, SanityLaunch, Analyze, SelfTest or LaunchGame.' }
 if ($modes.Count -eq 0) { $ValidateOnly = $true }
@@ -81,11 +97,8 @@ function Write-BossRestoreJson([string]$Path, $Value) {
     $Value | ConvertTo-Json -Depth 40 | Set-Content -LiteralPath $Path -Encoding utf8NoBOM
 }
 function Get-BossRestoreHash([string]$Path) { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
-function Assert-BossRestorePath([string]$Path, [string]$Root) {
-    $full = [IO.Path]::GetFullPath($Path)
-    $prefix = [IO.Path]::GetFullPath($Root).TrimEnd('\') + '\'
-    if (-not $full.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { throw "Path is outside its output root: $full" }
-    $current = $full
+function Assert-BossRestoreNoReparse([string]$Full) {
+    $current = $Full
     while ($current) {
         if (Test-Path -LiteralPath $current) {
             $item = Get-Item -LiteralPath $current -Force
@@ -93,6 +106,34 @@ function Assert-BossRestorePath([string]$Path, [string]$Root) {
         }
         $current = [IO.Path]::GetDirectoryName($current)
     }
+}
+function Assert-BossRestorePath([string]$Path, [string]$Root) {
+    $full = [IO.Path]::GetFullPath($Path)
+    $prefix = [IO.Path]::GetFullPath($Root).TrimEnd('\') + '\'
+    if (-not $full.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { throw "Path is outside its output root: $full" }
+    Assert-BossRestoreNoReparse $full
+    return $full
+}
+# Candidate-source check (Lead rule 2026-10-24, #298-a3) — READ ONLY exception, narrowed:
+#   (a) inside this lane worktree (lane-local candidate), or
+#   (b) the retained path of a main-checkout build_review_candidate receipt:
+#       <game>/multiplayer_mod/local/issue4-<stamp>-<id>/EtgMultiplayerMod.dll
+# Both require the exact file name and no reparse point anywhere on the path; the caller still
+# asserts sha256 against manifest.retained.sha256 and manifest.candidate.sha256. Every write stays
+# restricted to this worktree's build/ (Assert-BossRestorePath above is unchanged for writes).
+function Assert-BossRestoreCandidatePath([string]$Path) {
+    $full = [IO.Path]::GetFullPath($Path)
+    $projectPrefix = [IO.Path]::GetFullPath($project).TrimEnd('\') + '\'
+    if ($full.StartsWith($projectPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        Assert-BossRestoreNoReparse $full
+        return $full
+    }
+    $mainLocal = [IO.Path]::GetFullPath($mainCheckout).TrimEnd('\') + '\local'
+    $mainPattern = '^' + [regex]::Escape($mainLocal) + '\\issue4-[A-Za-z0-9._-]+\\EtgMultiplayerMod\.dll$'
+    if ($full -notmatch $mainPattern) {
+        throw ('Candidate path is outside the admitted roots (lane worktree, or main-checkout retained local/issue4-*/EtgMultiplayerMod.dll): ' + $full)
+    }
+    Assert-BossRestoreNoReparse $full
     return $full
 }
 
@@ -126,13 +167,13 @@ function Get-LastLogSignal([string]$LogPath) {
     return '-'
 }
 function New-BossLaunchArguments {
-    param([string]$Tree, [string]$Root, [string]$CaseId, [int]$RepeatCount, [int]$RunSeed, [string]$View, [int]$RunTimeout, [string]$SuiteId, [string]$LogPath, [string]$SanityId)
+    param([string]$Tree, [string]$Root, [string]$CaseId, [int]$RepeatCount, [int]$RunSeed, [string]$View, [int]$RunTimeout, [string]$SuiteId, [string]$LogPath, [string]$SanityId, [string]$Role = 'A', [int]$SessionPort = 0)
     $bep = Join-Path $Tree 'BepInEx'
     $arguments = @('--doorstop-enable','true',
         '--doorstop-target',(Quote-Arg (Join-Path $bep 'core/BepInEx.Preloader.dll')),
         '-windowed','-screen-width','1280','-screen-height','720','-screen-fullscreen','0',
         '-etgm-boss-root',(Quote-Arg $Root),
-        '-etgm-tag','A',
+        '-etgm-tag',$Role,
         '-etgm-boss-cases',(Quote-Arg $catalogPath),
         '-etgm-boss-case',(Quote-Arg $CaseId),
         '-etgm-boss-repeats',([string]$RepeatCount),
@@ -143,6 +184,16 @@ function New-BossLaunchArguments {
         '-logFile',(Quote-Arg $LogPath))
     if (-not [string]::IsNullOrEmpty($SanityId)) {
         $arguments += @('-etgm-boss-sanity',(Quote-Arg $SanityId))
+    } elseif ($SessionPort -gt 0) {
+        # #298-a3 dual-process session (same argv shape as the mature real-play probe and #297-a2-2):
+        # A opens the host session on <port>; B listens on <port+1> and connects to 127.0.0.1:<port>.
+        # Without this a lone process never fills the lobby and the mod's foyer gate
+        # (src/EtgMultiplayerFoyerGate.cs:87-111) cannot start the shared run (FI-010).
+        if ($Role -ceq 'A') {
+            $arguments += @('-etgm-autohost','-etgm-listen',([string]$SessionPort))
+        } else {
+            $arguments += @('-etgm-listen',([string]($SessionPort + 1)),'-etgm-connect',('127.0.0.1:' + [string]$SessionPort))
+        }
     }
     return $arguments
 }
@@ -255,6 +306,117 @@ function Wait-BossLaunchCase {
     Add-Content -LiteralPath $DiagPath -Value $line -Encoding utf8NoBOM
 }
 
+# #298-a3 dual-process helpers. Every wait here is either bounded by -TimeoutSeconds (>= 300 by
+# validation) or by the fixed early launch-chain gate, and every iteration prints the eight Lead
+# diagnostic values through the fixture's own wait/heartbeat line (lastSignal): menuFound /
+# hasGameManager / isLoading / initialized / foyerMask / roster / hosting / peers.
+function Get-BossRoleState {
+    param($Process, [string]$Tree, [string]$Role, [double]$Elapsed)
+    return ($Role + '[' + (Get-BossLaunchState -Process $Process -Tree $Tree -Elapsed $Elapsed) + ']')
+}
+function Get-BossDualState {
+    param($Primary, [string]$PrimaryTree, $Companion, [string]$CompanionTree, [double]$Elapsed)
+    return (Get-BossRoleState -Process $Primary -Tree $PrimaryTree -Role 'A' -Elapsed $Elapsed) + ' ' + (Get-BossRoleState -Process $Companion -Tree $CompanionTree -Role 'B' -Elapsed $Elapsed)
+}
+function Reset-BossRoleTree {
+    param([string]$Tree)
+    foreach ($relative in @('BepInEx','save')) {
+        $target = Join-Path $Tree $relative
+        if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
+    }
+    foreach ($name in @('request.json','done.txt','fixture-error.txt','suite-result.json','fixture-ready-A.txt','fixture-ready-B.txt','companion-ready-B.json','companion-done-B.json','player.log','generation-probe-owned.txt')) {
+        $stalePath = Join-Path $Tree $name
+        if (Test-Path -LiteralPath $stalePath) { Remove-Item -LiteralPath $stalePath -Force }
+    }
+}
+function Wait-BossRoleReady {
+    param($Process, [string]$Tree, [string]$Role, [string]$MarkerName, [string]$CaseId, [int]$TimeoutSeconds, [string]$DiagPath)
+    $started = Get-Date
+    $deadline = $started.AddSeconds($TimeoutSeconds)
+    $nextDiag = $started
+    $markerPath = Join-Path $Tree $MarkerName
+    while ((Get-Date) -lt $deadline) {
+        $now = Get-Date
+        $elapsed = [math]::Round(($now - $started).TotalSeconds, 1)
+        if (Test-Path -LiteralPath $markerPath) {
+            $markerText = (Get-Content -LiteralPath $markerPath -Raw).Trim()
+            $line = 'READY case=' + $CaseId + ' role=' + $Role + ' marker=' + $markerText + ' ' + (Get-BossRoleState -Process $Process -Tree $Tree -Role $Role -Elapsed $elapsed)
+            Write-Output $line
+            Add-Content -LiteralPath $DiagPath -Value $line -Encoding utf8NoBOM
+            return
+        }
+        if ($Process.HasExited) {
+            throw ('INVALID(role-ready): case=' + $CaseId + ' role=' + $Role + ' process exited before ' + $MarkerName + ' ' +
+                (Get-BossRoleState -Process $Process -Tree $Tree -Role $Role -Elapsed $elapsed))
+        }
+        $errorPath = Join-Path $Tree 'fixture-error.txt'
+        if (Test-Path -LiteralPath $errorPath) {
+            $errorText = (Get-Content -LiteralPath $errorPath -Raw).Trim()
+            throw ('INVALID(role-ready:' + $Role + '): case=' + $CaseId + ' ' + $errorText + ' ' +
+                (Get-BossRoleState -Process $Process -Tree $Tree -Role $Role -Elapsed $elapsed))
+        }
+        if ($now -ge $nextDiag) {
+            $nextDiag = $now.AddSeconds(5)
+            $line = 'WAIT case=' + $CaseId + ' phase=role-ready role=' + $Role + ' ' + (Get-BossRoleState -Process $Process -Tree $Tree -Role $Role -Elapsed $elapsed)
+            Write-Output $line
+            Add-Content -LiteralPath $DiagPath -Value $line -Encoding utf8NoBOM
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    throw ('INVALID(role-ready-timeout): case=' + $CaseId + ' role=' + $Role + ' timeoutSeconds=' + $TimeoutSeconds + ' ' +
+        (Get-BossRoleState -Process $Process -Tree $Tree -Role $Role -Elapsed $TimeoutSeconds))
+}
+function Wait-BossDualCase {
+    param($Primary, [string]$PrimaryTree, $Companion, [string]$CompanionTree, [string]$CaseId, [int]$RunTimeout, [string]$DiagPath)
+    $started = Get-Date
+    $deadline = $started.AddSeconds($RunTimeout)
+    $nextDiag = $started
+    while (-not $Primary.HasExited) {
+        $now = Get-Date
+        $elapsed = [math]::Round(($now - $started).TotalSeconds, 1)
+        $dual = Get-BossDualState -Primary $Primary -PrimaryTree $PrimaryTree -Companion $Companion -CompanionTree $CompanionTree -Elapsed $elapsed
+        if ($now -gt $deadline) {
+            throw ('INVALID(harness-truncated): case=' + $CaseId + ' timeoutSeconds=' + $RunTimeout + ' ' + $dual)
+        }
+        if ($now -ge $nextDiag) {
+            $nextDiag = $now.AddSeconds(5)
+            $line = 'WAIT case=' + $CaseId + ' phase=run ' + $dual
+            Write-Output $line
+            Add-Content -LiteralPath $DiagPath -Value $line -Encoding utf8NoBOM
+        }
+        $primaryErrorPath = Join-Path $PrimaryTree 'fixture-error.txt'
+        if (Test-Path -LiteralPath $primaryErrorPath) {
+            $errorText = (Get-Content -LiteralPath $primaryErrorPath -Raw).Trim()
+            throw ($errorText + ' case=' + $CaseId + ' ' + $dual)
+        }
+        $companionErrorPath = Join-Path $CompanionTree 'fixture-error.txt'
+        if (Test-Path -LiteralPath $companionErrorPath) {
+            $errorText = (Get-Content -LiteralPath $companionErrorPath -Raw).Trim()
+            throw ('INVALID(companion): case=' + $CaseId + ' role=B ' + $errorText + ' ' + $dual)
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    $elapsed = [math]::Round(((Get-Date) - $started).TotalSeconds, 1)
+    $line = 'WAIT-DONE case=' + $CaseId + ' ' + (Get-BossDualState -Primary $Primary -PrimaryTree $PrimaryTree -Companion $Companion -CompanionTree $CompanionTree -Elapsed $elapsed)
+    Write-Output $line
+    Add-Content -LiteralPath $DiagPath -Value $line -Encoding utf8NoBOM
+}
+function Wait-BossCompanionExit {
+    param($Companion, [string]$CompanionTree, [string]$CaseId, [int]$Seconds = 120)
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while (-not $Companion.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+    if ($Companion.HasExited) {
+        try { $Companion.WaitForExit() } catch { }
+        return $Companion.ExitCode
+    }
+    # The companion is only a session peer; a stuck exit is a cleanup finding, not product data.
+    try { $null = $Companion.CloseMainWindow() } catch { }
+    $grace = (Get-Date).AddSeconds(15)
+    while (-not $Companion.HasExited -and (Get-Date) -lt $grace) { Start-Sleep -Milliseconds 500 }
+    if ($Companion.HasExited) { try { $Companion.WaitForExit() } catch { } }
+    return $null
+}
+
 if ($List) {
     $catalog.cases | Select-Object id, skipPath, midPhase, repeats
     return
@@ -303,7 +465,9 @@ if ($CandidateManifest) {
         throw 'Native execution requires a successful nonsynthetic build_review_candidate -RetainCandidate receipt.'
     }
     $candidatePath = [IO.Path]::GetFullPath($manifest.retained.path)
-    $null = Assert-BossRestorePath $candidatePath $project
+    # Narrowed read exception for manifest.retained.path (main-checkout local/issue4-*/...dll,
+    # sha asserted below); all writes still go through Assert-BossRestorePath under <build>.
+    $null = Assert-BossRestoreCandidatePath $candidatePath
     $candidateSha = Get-BossRestoreHash $candidatePath
     if ($candidateSha -cne $manifest.retained.sha256 -or $manifest.retained.sha256 -cne $manifest.candidate.sha256) { throw 'Candidate bytes differ from the build receipt.' }
 }
@@ -926,18 +1090,33 @@ $splat = @{
     CameraView = $CameraView
     TimeoutSeconds = $TimeoutSeconds
     NativeWindowId = $NativeWindowId
+    BasePort = $BasePort
 }
-# One runtime tree for the whole window (<run>/A), same shape the v1 analyzer resolves suite
-# receiptPath against (<root>/A/cycles) and the same shape attempt-a1 used for its 3 launches.
+# #298-a3: one A tree + one B tree for the whole window. The v1 analyzer still resolves A cycles
+# against <root>/A/cycles and suite parts against <root>/suites, so the receipt contract and the
+# analyzer stay unchanged; B is a session peer only and writes no product receipt. Each case
+# brings a fresh pair of trees up (BepInEx/save are removed and recreated).
 $productRoot = $run
-$productTree = Join-Path $run 'A'
+$productTreeA = Join-Path $run 'A'
+$productTreeB = Join-Path $run 'B'
 $argvByCase = @()
-foreach ($launchCase in $launchCases) {
+for ($caseIndex = 0; $caseIndex -lt $launchCases.Count; $caseIndex++) {
+    $launchCase = $launchCases[$caseIndex]
+    $sessionPort = $BasePort + (2 * $caseIndex)
     $argvByCase += [ordered]@{
         caseId = $launchCase
         root = $productRoot
-        tree = $productTree
-        argv = (New-BossLaunchArguments -Tree $productTree -Root $productRoot -CaseId $launchCase -RepeatCount $Repeats -RunSeed $Seed -View $CameraView -RunTimeout $TimeoutSeconds -SuiteId ($runId + '-' + $launchCase) -LogPath (Join-Path $productTree 'player.log') -SanityId '')
+        sessionPort = $sessionPort
+        roles = [ordered]@{
+            A = [ordered]@{
+                tree = $productTreeA
+                argv = (New-BossLaunchArguments -Tree $productTreeA -Root $productRoot -CaseId $launchCase -RepeatCount $Repeats -RunSeed $Seed -View $CameraView -RunTimeout $TimeoutSeconds -SuiteId ($runId + '-' + $launchCase) -LogPath (Join-Path $productTreeA 'player.log') -SanityId '' -Role 'A' -SessionPort $sessionPort)
+            }
+            B = [ordered]@{
+                tree = $productTreeB
+                argv = (New-BossLaunchArguments -Tree $productTreeB -Root $productRoot -CaseId $launchCase -RepeatCount $Repeats -RunSeed $Seed -View $CameraView -RunTimeout $TimeoutSeconds -SuiteId ($runId + '-' + $launchCase + '-B') -LogPath (Join-Path $productTreeB 'player.log') -SanityId '' -Role 'B' -SessionPort $sessionPort)
+            }
+        }
     }
 }
 $launchPlan = [ordered]@{
@@ -959,6 +1138,16 @@ $launchPlan = [ordered]@{
     cameraView = $CameraView
     timeoutSeconds = $TimeoutSeconds
     nativeWindowId = $NativeWindowId
+    mode = 'dual-process'
+    roles = @('A','B')
+    basePort = $BasePort
+    session = [ordered]@{
+        shape = 'A: -etgm-autohost -etgm-listen <port>; B: -etgm-listen <port+1> -etgm-connect 127.0.0.1:<port>'
+        basePort = $BasePort
+        perCasePorts = @($argvByCase | ForEach-Object { $_.sessionPort })
+        readyHandshake = 'A writes fixture-ready-A.txt once its foyer player exists; the runner launches B only after that marker (wait bounded by -TimeoutSeconds >= 300 with 5s diagnostics)'
+        note = 'B is a session peer only; the v1 receipt contract stays roleA=A / roleB=null and uncovered keeps B_SIDE_NOT_OBSERVED'
+    }
     candidateManifest = $CandidateManifest
     candidatePath = $candidatePath
     candidateSha256 = $candidateSha
@@ -1036,6 +1225,7 @@ $saveBefore = $null
 $saveBackupDir = $null
 $saveAudit = $null
 $launchRows = [Collections.Generic.List[object]]::new()
+$companions = [Collections.Generic.List[object]]::new()
 try {
     $null = New-Item -ItemType Directory -Path $run
     $fixtureDll = Compile-BossRestoreFixture $run
@@ -1080,57 +1270,92 @@ try {
     $diagPath = Join-Path $run 'wait-diagnostics.log'
     [IO.File]::WriteAllText($diagPath, '', [Text.UTF8Encoding]::new($false))
     $exe = Join-Path $game 'EtG.exe'
-    $runtime = $productTree
-    New-BossRoleTree -Tree $runtime -Run $run -FixturePath $fixtureDll -FixtureSha $script:fixtureSha -CandidatePathValue $frozenCandidate -CandidateSha $candidateSha -DeployedSha $deployedSha
-    Copy-Item -LiteralPath $patcher -Destination (Join-Path $runtime 'BepInEx/patchers') -Force
-    $null = New-Item -ItemType Directory -Path (Join-Path $runtime 'save') -Force
-    [IO.File]::WriteAllText((Join-Path $runtime 'BepInEx/config/com.local.etg.multiplayer.cfg'), '[Network]' + [Environment]::NewLine)
-    foreach ($launchCase in $launchCases) {
+    for ($caseIndex = 0; $caseIndex -lt $launchCases.Count; $caseIndex++) {
+        $launchCase = $launchCases[$caseIndex]
+        $sessionPort = $BasePort + (2 * $caseIndex)
         if (Get-Process -Name EtG -ErrorAction SilentlyContinue) { throw 'Unowned game appeared; no further process launched.' }
         $failureCase = $launchCase
-        foreach ($stale in @('done.txt','fixture-error.txt','suite-result.json')) {
-            $stalePath = Join-Path $runtime $stale
-            if (Test-Path -LiteralPath $stalePath) { Remove-Item -LiteralPath $stalePath -Force }
+        $suiteId = $runId + '-' + $launchCase
+        $treeA = Join-Path $run 'A'
+        $treeB = Join-Path $run 'B'
+        foreach ($roleName in @('A','B')) {
+            $roleTree = Join-Path $run $roleName
+            $null = Assert-BossRestorePath $roleTree $build
+            Reset-BossRoleTree -Tree $roleTree
+            New-BossRoleTree -Tree $roleTree -Run $run -FixturePath $fixtureDll -FixtureSha $script:fixtureSha -CandidatePathValue $frozenCandidate -CandidateSha $candidateSha -DeployedSha $deployedSha
+            Copy-Item -LiteralPath $patcher -Destination (Join-Path $roleTree 'BepInEx/patchers') -Force
+            $null = New-Item -ItemType Directory -Path (Join-Path $roleTree 'save') -Force
+            [IO.File]::WriteAllText((Join-Path $roleTree 'BepInEx/config/com.local.etg.multiplayer.cfg'), '[Network]' + [Environment]::NewLine)
+            Write-BossRestoreJson (Join-Path $roleTree 'request.json') ([ordered]@{
+                schema=1; suiteRunId=$runId; nativeWindowId=$NativeWindowId; caseFilter=$launchCase; repeats=$Repeats; cameraView=$CameraView
+                seed=$Seed; floorScene=$catalog.floorScene; timeoutSeconds=$TimeoutSeconds; mode='dual'
+                role=$roleName; peerRole=$(if ($roleName -ceq 'A') { 'B' } else { 'A' }); sessionPort=$sessionPort
+                candidateSha256=$candidateSha; deployedSha256=$deployedSha
+            })
         }
-        Write-BossRestoreJson (Join-Path $runtime 'request.json') ([ordered]@{
-            schema=1; suiteRunId=$runId; nativeWindowId=$NativeWindowId; caseFilter=$launchCase; repeats=$Repeats; cameraView=$CameraView
-            seed=$Seed; floorScene=$catalog.floorScene; timeoutSeconds=$TimeoutSeconds; mode='single'
-            candidateSha256=$candidateSha; deployedSha256=$deployedSha
-        })
-        $arguments = New-BossLaunchArguments -Tree $runtime -Root $run -CaseId $launchCase -RepeatCount $Repeats -RunSeed $Seed -View $CameraView -RunTimeout $TimeoutSeconds -SuiteId ($runId + '-' + $launchCase) -LogPath (Join-Path $runtime 'player.log') -SanityId ''
-        $process = Start-Process -FilePath $exe -WorkingDirectory $runtime -ArgumentList $arguments -WindowStyle Hidden -PassThru
-        $owners.Add([pscustomobject]@{role=('A-' + $launchCase); caseId=$launchCase; process=$process; pid=$process.Id; start=$process.StartTime; runtime=$runtime; executable=$exe})
+        # Role A first: autohost + listen. B is launched only after A's foyer-lobby ready marker.
+        $argumentsA = New-BossLaunchArguments -Tree $treeA -Root $run -CaseId $launchCase -RepeatCount $Repeats -RunSeed $Seed -View $CameraView -RunTimeout $TimeoutSeconds -SuiteId $suiteId -LogPath (Join-Path $treeA 'player.log') -SanityId '' -Role 'A' -SessionPort $sessionPort
+        $processA = Start-Process -FilePath $exe -WorkingDirectory $treeA -ArgumentList $argumentsA -WindowStyle Hidden -PassThru
+        $owners.Add([pscustomobject]@{role=('A-' + $launchCase); caseId=$launchCase; process=$processA; pid=$processA.Id; start=$processA.StartTime; runtime=$treeA; executable=$exe})
         $launched = $true
-        $launchRecord = [ordered]@{
-            caseId=$launchCase; nativeWindowId=$NativeWindowId; pid=$process.Id; started=$process.StartTime.ToString('o');
-            executable=$exe; workingDirectory=$runtime; arguments=$arguments; suiteRunId=($runId + '-' + $launchCase)
+        $launchRows.Add([ordered]@{
+            caseId=$launchCase; role='A'; nativeWindowId=$NativeWindowId; pid=$processA.Id; started=$processA.StartTime.ToString('o')
+            executable=$exe; workingDirectory=$treeA; arguments=$argumentsA; suiteRunId=$suiteId; sessionPort=$sessionPort
             candidateSha256=$candidateSha; fixtureSha256=$script:fixtureSha; dtoSha256=$dtoSha
+        })
+        $chainA = Wait-BossLaunchChain -Tree $treeA -Seconds 30
+        Write-BossRestoreJson (Join-Path $run ('launch-chain-' + $launchCase + '-A.json')) $chainA
+        if ($chainA.status -ne 'LAUNCH_CHAIN_OK') {
+            throw ('INVALID(launch-chain): case=' + $launchCase + ' role=A log=' + $chainA.log + ';logBytes=' + $chainA.logBytes + ';chainloaderStarted=' + $chainA.chainloaderStarted + ';fixtureLoadingSeen=' + $chainA.fixtureLoadingSeen + ';logExists=' + $chainA.logExists + ';lastSignal=' + $chainA.lastSignal + ';tail=' + (($chainA.logTail | Select-Object -Last 3) -join ' | '))
         }
-        $launchRows.Add($launchRecord)
-        $chain = Wait-BossLaunchChain -Tree $runtime -Seconds 30
-        Write-BossRestoreJson (Join-Path $run ('launch-chain-' + $launchCase + '.json')) $chain
-        if ($chain.status -ne 'LAUNCH_CHAIN_OK') {
-            throw ('INVALID(launch-chain): case=' + $launchCase + ' log=' + $chain.log + ';logBytes=' + $chain.logBytes + ';chainloaderStarted=' + $chain.chainloaderStarted + ';fixtureLoadingSeen=' + $chain.fixtureLoadingSeen + ';logExists=' + $chain.logExists + ';lastSignal=' + $chain.lastSignal + ';tail=' + (($chain.logTail | Select-Object -Last 3) -join ' | '))
+        Wait-BossRoleReady -Process $processA -Tree $treeA -Role 'A' -MarkerName 'fixture-ready-A.txt' -CaseId $launchCase -TimeoutSeconds $TimeoutSeconds -DiagPath $diagPath
+        # "先等 A 就绪再起 B" (#297-a2-2/#298-a3): B joins a live host lobby, never the other way round.
+        $argumentsB = New-BossLaunchArguments -Tree $treeB -Root $run -CaseId $launchCase -RepeatCount $Repeats -RunSeed $Seed -View $CameraView -RunTimeout $TimeoutSeconds -SuiteId ($suiteId + '-B') -LogPath (Join-Path $treeB 'player.log') -SanityId '' -Role 'B' -SessionPort $sessionPort
+        $processB = Start-Process -FilePath $exe -WorkingDirectory $treeB -ArgumentList $argumentsB -WindowStyle Hidden -PassThru
+        $owners.Add([pscustomobject]@{role=('B-' + $launchCase); caseId=$launchCase; process=$processB; pid=$processB.Id; start=$processB.StartTime; runtime=$treeB; executable=$exe})
+        $launchRows.Add([ordered]@{
+            caseId=$launchCase; role='B'; nativeWindowId=$NativeWindowId; pid=$processB.Id; started=$processB.StartTime.ToString('o')
+            executable=$exe; workingDirectory=$treeB; arguments=$argumentsB; suiteRunId=($suiteId + '-B'); sessionPort=$sessionPort
+            candidateSha256=$candidateSha; fixtureSha256=$script:fixtureSha; dtoSha256=$dtoSha
+        })
+        $chainB = Wait-BossLaunchChain -Tree $treeB -Seconds 30
+        Write-BossRestoreJson (Join-Path $run ('launch-chain-' + $launchCase + '-B.json')) $chainB
+        if ($chainB.status -ne 'LAUNCH_CHAIN_OK') {
+            throw ('INVALID(launch-chain): case=' + $launchCase + ' role=B log=' + $chainB.log + ';logBytes=' + $chainB.logBytes + ';chainloaderStarted=' + $chainB.chainloaderStarted + ';fixtureLoadingSeen=' + $chainB.fixtureLoadingSeen + ';logExists=' + $chainB.logExists + ';lastSignal=' + $chainB.lastSignal + ';tail=' + (($chainB.logTail | Select-Object -Last 3) -join ' | '))
         }
-        Wait-BossLaunchCase -Process $process -Tree $runtime -CaseId $launchCase -RunTimeout $TimeoutSeconds -DiagPath $diagPath
-        $process.Refresh()
-        if ($process.ExitCode -ne 0) {
-            throw ('INVALID(exit-code): case=' + $launchCase + ' exitCode=' + $process.ExitCode + ' ' + (Get-BossLaunchState -Process $process -Tree $runtime -Elapsed 0))
+        Wait-BossDualCase -Primary $processA -PrimaryTree $treeA -Companion $processB -CompanionTree $treeB -CaseId $launchCase -RunTimeout $TimeoutSeconds -DiagPath $diagPath
+        $companionExit = Wait-BossCompanionExit -Companion $processB -CompanionTree $treeB -CaseId $launchCase -Seconds 120
+        $companionDonePath = Join-Path $treeB 'companion-done-B.json'
+        $companions.Add([ordered]@{
+            caseId=$launchCase; role='B'; exited=($null -ne $companionExit); exitCode=$companionExit
+            graceful=($companionExit -eq 0); companionDone=[bool](Test-Path -LiteralPath $companionDonePath)
+        })
+        $processA.Refresh()
+        if ($processA.ExitCode -ne 0) {
+            throw ('INVALID(exit-code): case=' + $launchCase + ' role=A exitCode=' + $processA.ExitCode + ' ' + (Get-BossDualState -Primary $processA -PrimaryTree $treeA -Companion $processB -CompanionTree $treeB -Elapsed 0))
         }
-        $donePath = Join-Path $runtime 'done.txt'
+        $donePath = Join-Path $treeA 'done.txt'
         if (-not (Test-Path -LiteralPath $donePath)) {
-            throw ('INVALID(no-done): case=' + $launchCase + ' ' + (Get-BossLaunchState -Process $process -Tree $runtime -Elapsed 0))
+            throw ('INVALID(no-done): case=' + $launchCase + ' ' + (Get-BossDualState -Primary $processA -PrimaryTree $treeA -Companion $processB -CompanionTree $treeB -Elapsed 0))
         }
         $done = (Get-Content -LiteralPath $donePath -Raw).Trim()
         if ($done -notlike 'SNAPSHOT_OBSERVED*') { throw "Launch $launchCase status: $done" }
-        $suitePath = Join-Path $runtime 'suite-result.json'
+        $suitePath = Join-Path $treeA 'suite-result.json'
         if (-not (Test-Path -LiteralPath $suitePath)) { throw "Launch $launchCase wrote no suite-result.json." }
         $null = New-Item -ItemType Directory -Path (Join-Path $run 'suites') -Force
         Copy-Item -LiteralPath $suitePath -Destination (Join-Path $run ('suites/' + $launchCase + '.json')) -Force
-        $caseLog = Join-Path $runtime 'BepInEx/LogOutput.log'
-        if (Test-Path -LiteralPath $caseLog) {
-            $null = New-Item -ItemType Directory -Path (Join-Path $run 'logs') -Force
-            Copy-Item -LiteralPath $caseLog -Destination (Join-Path $run ('logs/' + $launchCase + '.LogOutput.log')) -Force
+        $null = New-Item -ItemType Directory -Path (Join-Path $run 'logs') -Force
+        foreach ($roleName in @('A','B')) {
+            $roleTree = Join-Path $run $roleName
+            $caseLog = Join-Path $roleTree 'BepInEx/LogOutput.log'
+            if (Test-Path -LiteralPath $caseLog) {
+                Copy-Item -LiteralPath $caseLog -Destination (Join-Path $run ('logs/' + $launchCase + '-' + $roleName + '.LogOutput.log')) -Force
+            }
+            $roleCompanionDone = Join-Path $roleTree 'companion-done-B.json'
+            if (Test-Path -LiteralPath $roleCompanionDone) {
+                $null = New-Item -ItemType Directory -Path (Join-Path $run 'companions') -Force
+                Copy-Item -LiteralPath $roleCompanionDone -Destination (Join-Path $run ('companions/' + $launchCase + '-B.json')) -Force
+            }
         }
         Start-Sleep -Milliseconds 200
     }
@@ -1175,7 +1400,7 @@ try {
         $treeLog = Join-Path $tree 'BepInEx/LogOutput.log'
         if (Test-Path -LiteralPath $treeLog) {
             $null = New-Item -ItemType Directory -Path $logs -Force
-            Copy-Item -LiteralPath $treeLog -Destination (Join-Path $logs ($ownerRecord.caseId + '.LogOutput.log')) -Force
+            Copy-Item -LiteralPath $treeLog -Destination (Join-Path $logs ($ownerRecord.role + '.LogOutput.log')) -Force
         }
         foreach ($relative in @('BepInEx','save')) {
             $target = Join-Path $tree $relative
@@ -1196,10 +1421,13 @@ try {
         candidateSha256=$candidateSha; deployedSha256=$deployedSha; dtoSha256=$dtoSha
         fixtureSha256=$script:fixtureSha; nativeUnityExecution=$launched; productAcceptance=$false
         timeoutSeconds=$TimeoutSeconds; startedAt=(Get-Date).ToString('o')
+        mode='dual-process'; roles=@('A','B'); basePort=$BasePort
+        session=[ordered]@{ basePort=$BasePort; perCasePorts=@($argvByCase | ForEach-Object { $_.sessionPort }) }
         launcherLock=$lockPath
         cleanup=$(if ($cleanupFailures.Count) { 'BLOCKED' } else { 'CLEANED' })
         cleanupFailures=@($cleanupFailures.ToArray())
         launches=@($launchRows.ToArray())
+        companions=@($companions.ToArray())
         save=[ordered]@{
             saveProtectionWaived=$true
             mode='full-copy-before-window'

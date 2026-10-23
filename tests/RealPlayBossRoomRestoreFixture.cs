@@ -1,5 +1,7 @@
 // #298 Boss 房回卷/Intro/装饰恢复 实机夹具（tests-only，独立 BepInEx 插件）。
-// Owner: lane 298-a1 (hephaestus-298-a1). 运行器：tests/run_boss_restore_fixture.ps1；分析器：tests/analyze_boss_restore.py。
+// Owner: lane 298-a3 (hephaestus-298-a3；a1/a2 遗留按当时 main 重放). 运行器：tests/run_boss_restore_fixture.ps1；分析器：tests/analyze_boss_restore.py。
+// #298-a3：产品窗改为双进程会话（A=host autohost/listen，B=companion connect）；B 只入局让 mod 的 Foyer 门开局，
+// 不写产品收据，客机观测仍如实记 UNCOVERED(B_SIDE_NOT_OBSERVED)。
 // 共享收据 DTO 归 #297（tests/RoomSnapshotReceipt.cs，namespace EtgMultiplayer.Tests）；本文件只 using 其类型，
 // 不复制、不改写 DTO。夹具自写，仅使用 vanilla API 与本仓库既有夹具形状；不复制 ETG-Gameplay-Dashboard
 // （GPL-3.0-only）的代码/二进制/资源，也不加载其运行时。
@@ -690,7 +692,9 @@ internal sealed class BossRestoreIntegrityV1
 public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
 {
     private const string OwnedMarker = "generation-probe-owned.txt";
-    private const string IssuedLane = "298-a1";
+    private const string IssuedLane = "298-a3";
+    // #298-a3 dual-process session: host slot 0 + companion slot 1.
+    private const int DualMemberMask = 3;
     private const string InputRestoredNote = "fixture-injects-no-input";
 
     private BossRestoreCaseCatalogV1 catalog;
@@ -700,6 +704,7 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
     private string role;
     private string catalogRaw;
     private bool sanityMode;
+    private bool companionMode;
     private string sanityRunId;
     private string status = "STARTING";
     private string errorText = "";
@@ -760,13 +765,22 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
     {
         rootPath = Arg("-etgm-boss-root");
         role = Arg("-etgm-tag");
-        if (String.IsNullOrEmpty(rootPath) || role != "A")
+        if (String.IsNullOrEmpty(rootPath) || (role != "A" && role != "B"))
         {
             enabled = false;
             return;
         }
         sanityRunId = Arg("-etgm-boss-sanity");
         sanityMode = !String.IsNullOrEmpty(sanityRunId);
+        if (sanityMode && role != "A")
+        {
+            enabled = false;
+            return;
+        }
+        // #298-a3 product shape: A is the session host and the only product observer; B is a
+        // companion peer that only enters the shared run (the mod's foyer gate needs a second
+        // lobby member) and exits after A's terminal marker. B writes no product receipt.
+        companionMode = !sanityMode && role == "B";
         rootPath = Path.GetFullPath(rootPath);
         outputPath = Path.GetFullPath(Path.Combine(Paths.BepInExRootPath, ".."));
         if (!String.Equals(outputPath, Path.Combine(rootPath, role), StringComparison.OrdinalIgnoreCase)
@@ -899,6 +913,19 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
             StartCoroutine(SanityQuit());
             return;
         }
+        if (companionMode)
+        {
+            suiteStartedUtc = DateTime.UtcNow;
+            launchStartUtc = suiteStartedUtc;
+            windowStartFrame = Time.frameCount;
+            Application.runInBackground = true;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = 60;
+            Logger.LogInfo("boss-room-restore companion start suite=" + suiteRunId + " role=" + role
+                + " peerRoot=" + Path.Combine(rootPath, "A") + " seed=" + seed + " floor=" + catalog.floorScene);
+            StartCoroutine(Drive());
+            return;
+        }
         globalUncovered.Add("B_SIDE_NOT_OBSERVED");
         globalUncovered.Add("DECORATION_RESTORE_FIDELITY_UNPROVEN");
         globalUncovered.Add("no-coverage");
@@ -965,6 +992,11 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
 
     private IEnumerator Run()
     {
+        if (companionMode)
+        {
+            yield return CompanionRun();
+            yield break;
+        }
         yield return Wait("native main menu", delegate
         {
             MainMenuFoyerController menu = UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>();
@@ -1033,24 +1065,223 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
             return GameManager.Instance.PrimaryPlayer != null;
         }, 300f);
         player = GameManager.Instance.PrimaryPlayer;
-        GameManager.Instance.InitializeForRunWithSeed(seed);
+        // #298-a3 ready handshake (same shape as #297-a2-2): the runner launches the companion
+        // only after this marker exists. Waiting for the roster before writing it is exactly the
+        // #297 attempt-1 deadlock (A waits for B, B is never launched). The case pipeline still
+        // only starts after !IsFoyer and a real floor, so ready != product coverage.
+        WriteRoleReadyMarker("lobby");
+        Logger.LogInfo("boss-room-restore ready written at lobby role=" + role
+            + " (runner starts the peer next; cases only start after !IsFoyer)");
+        yield return Wait("lobby roster", delegate
+        {
+            return RosterReady(DualMemberMask);
+        }, 300f);
+        if (role == "A")
+        {
+            // Mature foyer pattern (tests/FourPlayerFoyerScenario.cs:119-136): the host sets the
+            // run seed, both peers warp to the party door and the mod's own foyer gate
+            // (src/EtgMultiplayerFoyerGate.cs:87-111) starts the shared run. No fixture-side
+            // shortcut and no fake entry.
+            GameManager.Instance.InitializeForRunWithSeed(seed);
+        }
         FoyerGungeonDoor door = UnityEngine.Object.FindObjectOfType<FoyerGungeonDoor>();
         Require(door != null && door.specRigidbody != null, "INVALID(foyer:party-door-missing:" + DiagnosticsLine().Replace(';', ',') + ")");
-        player.WarpToPoint(door.specRigidbody.UnitCenter + Vector2.down * 1.5f, false, true);
-        yield return Wait("native floor", delegate
+        yield return WaitFoyerDeparture(door);
+        yield return WaitFloor();
+    }
+
+    private void WriteRoleReadyMarker(string stage)
+    {
+        try
+        {
+            Directory.CreateDirectory(outputPath);
+            int processId = 0;
+            try { processId = Process.GetCurrentProcess().Id; } catch (Exception) { }
+            string text = suiteRunId + "|" + processId.ToString(CultureInfo.InvariantCulture) + "|" + role + "|"
+                + stage + "|lobby|" + Time.frameCount.ToString(CultureInfo.InvariantCulture);
+            File.WriteAllText(Path.Combine(outputPath, "fixture-ready-" + role + ".txt"), text, new UTF8Encoding(false));
+        }
+        catch (Exception error)
+        {
+            Logger.LogWarning("boss-room-restore ready marker failed: " + error.Message);
+        }
+    }
+
+    private bool RosterReady(int mask)
+    {
+        object plugin = ModInstance();
+        if (plugin == null)
+        {
+            return false;
+        }
+        try
+        {
+            object foyerMask = Read(plugin, "lobbyFoyerMask");
+            object members = Read(plugin, "lobbyMembers");
+            if (foyerMask == null || members == null)
+            {
+                return false;
+            }
+            return Convert.ToInt32(foyerMask, CultureInfo.InvariantCulture) == mask
+                && Convert.ToInt32(members, CultureInfo.InvariantCulture) == mask;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private void WarpToPartyDoor(FoyerGungeonDoor door)
+    {
+        PlayerController current = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (door == null || door.specRigidbody == null || current == null)
+        {
+            return;
+        }
+        int slot = 0;
+        object slotValue = ModInstance() == null ? null : Read(ModInstance(), "mySlot");
+        if (slotValue != null)
+        {
+            try { slot = Convert.ToInt32(slotValue, CultureInfo.InvariantCulture); } catch (Exception) { slot = 0; }
+        }
+        Vector2 point = door.specRigidbody.UnitCenter + Vector2.down * 1.5f
+            + new Vector2((slot % 2) - 0.5f, -(slot / 2));
+        try { current.WarpToPoint(point, false, true); } catch (Exception) { }
+    }
+
+    // >=300s (Lead floor), 5s diagnostics: the mod gate needs both lobby members inside
+    // ExitGateRadius; if it never starts the shared run this is an orchestration INVALID,
+    // not a product failure.
+    private IEnumerator WaitFoyerDeparture(FoyerGungeonDoor door)
+    {
+        float started = Time.realtimeSinceStartup;
+        float deadline = started + 300f;
+        float nextLog = started;
+        float nextWarp = started;
+        while (Time.realtimeSinceStartup < deadline)
         {
             GameManager manager = GameManager.Instance;
-            return manager != null && !manager.IsFoyer && !manager.IsLoadingLevel
-                && manager.PrimaryPlayer != null && manager.PrimaryPlayer.CurrentRoom != null
-                && manager.Dungeon != null && manager.Dungeon.data != null
-                && manager.Dungeon.data.rooms != null && manager.Dungeon.data.rooms.Count > 0;
-        }, 300f, true);
-        if (!FloorReady())
+            if (manager != null && !manager.IsFoyer && !manager.IsLoadingLevel)
+            {
+                Logger.LogInfo("wait foyer departure satisfied after "
+                    + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture) + "s " + DiagnosticsLine());
+                yield break;
+            }
+            if (Time.realtimeSinceStartup >= nextWarp)
+            {
+                nextWarp = Time.realtimeSinceStartup + 2f;
+                WarpToPartyDoor(door);
+            }
+            if (Time.realtimeSinceStartup >= nextLog)
+            {
+                nextLog = Time.realtimeSinceStartup + 5f;
+                Logger.LogInfo("wait foyer departure "
+                    + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture) + "s " + DiagnosticsLine());
+            }
+            yield return null;
+        }
+        throw new InvalidOperationException("INVALID(foyer:departure-timeout:"
+            + DiagnosticsLine().Replace(';', ',') + ")");
+    }
+
+    // Companion (role B): enter the shared run, then wait for A's terminal marker and quit.
+    // It writes no SnapshotReceiptV1/SuiteReceiptV1: B-side observation stays
+    // UNCOVERED(B_SIDE_NOT_OBSERVED) in A's receipts.
+    private IEnumerator CompanionRun()
+    {
+        Application.runInBackground = true;
+        QualitySettings.vSyncCount = 0;
+        Application.targetFrameRate = 60;
+        yield return StartNewRun();
+        WriteCompanionMarker("companion-ready-B.json", "COMPANION_IN_RUN", "");
+        float started = Time.realtimeSinceStartup;
+        float deadline = started + timeoutSeconds;
+        float nextLog = started;
+        string finalStatus = "COMPANION_TIMEOUT";
+        string detail = "";
+        while (Time.realtimeSinceStartup < deadline)
         {
-            suiteFloorFallbackUsed = true;
-            suiteEntryPath = "load-custom-level";
-            GameManager.Instance.LoadCustomLevel(catalog.floorScene);
-            yield return WaitFloor();
+            string peerDone = ReadSharedTrim(Path.Combine(Path.Combine(rootPath, "A"), "done.txt"));
+            string peerError = ReadSharedTrim(Path.Combine(Path.Combine(rootPath, "A"), "fixture-error.txt"));
+            if (!String.IsNullOrEmpty(peerDone))
+            {
+                finalStatus = "COMPANION_DONE";
+                detail = peerDone;
+                break;
+            }
+            if (!String.IsNullOrEmpty(peerError))
+            {
+                finalStatus = "COMPANION_PEER_FAILED";
+                detail = peerError;
+                break;
+            }
+            if (Time.realtimeSinceStartup >= nextLog)
+            {
+                nextLog = Time.realtimeSinceStartup + 5f;
+                Logger.LogInfo("wait companion peer-done "
+                    + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture) + "s " + DiagnosticsLine());
+            }
+            yield return null;
+        }
+        WriteCompanionMarker("companion-done-B.json", finalStatus, detail);
+        Logger.LogInfo("boss-room-restore companion finish " + finalStatus + " detail=" + HeadOf(detail, 160));
+        exiting = true;
+        yield return new WaitForSecondsRealtime(0.5f);
+        Application.Quit();
+    }
+
+    private string ReadSharedTrim(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+            using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                using (StreamReader reader = new StreamReader(stream))
+                {
+                    return reader.ReadToEnd().Trim();
+                }
+            }
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private void WriteCompanionMarker(string fileName, string markerStatus, string detail)
+    {
+        try
+        {
+            StringBuilder json = new StringBuilder();
+            json.Append("{\n");
+            json.Append("  \"schema\": 1,\n");
+            json.Append("  \"kind\": \"companion\",\n");
+            json.Append("  \"issue\": 298,\n");
+            json.Append("  \"lane\": " + BossRestoreJson.Quote(IssuedLane) + ",\n");
+            json.Append("  \"status\": " + BossRestoreJson.Quote(markerStatus) + ",\n");
+            json.Append("  \"suiteRunId\": " + BossRestoreJson.Quote(suiteRunId) + ",\n");
+            json.Append("  \"pid\": " + Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture) + ",\n");
+            json.Append("  \"role\": " + BossRestoreJson.Quote(role) + ",\n");
+            json.Append("  \"peer\": \"A\",\n");
+            json.Append("  \"detail\": " + BossRestoreJson.Quote(detail) + ",\n");
+            json.Append("  \"root\": " + BossRestoreJson.Quote(rootPath) + ",\n");
+            json.Append("  \"output\": " + BossRestoreJson.Quote(outputPath) + ",\n");
+            json.Append("  \"frame\": " + Time.frameCount.ToString(CultureInfo.InvariantCulture) + ",\n");
+            json.Append("  \"utc\": " + BossRestoreJson.Quote(DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture)) + "\n}\n");
+            Directory.CreateDirectory(outputPath);
+            string path = Path.Combine(outputPath, fileName);
+            string temporary = path + ".tmp";
+            File.WriteAllText(temporary, json.ToString(), new UTF8Encoding(false));
+            if (File.Exists(path)) { File.Delete(path); }
+            File.Move(temporary, path);
+        }
+        catch (Exception error)
+        {
+            Logger.LogWarning("boss-room-restore companion marker failed: " + error.Message);
         }
     }
 
@@ -1384,6 +1615,8 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         bool isFoyer = false;
         string foyerMask = "n/a";
         string roster = "n/a";
+        string hosting = "n/a";
+        string peers = "n/a";
         string currentRoom = "n/a";
         try
         {
@@ -1423,16 +1656,30 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
             {
                 object mask = Read(plugin, "lobbyFoyerMask");
                 object members = Read(plugin, "lobbyMembers");
+                object hostingValue = Read(plugin, "hosting");
+                object peersValue = Read(plugin, "peers");
                 foyerMask = mask == null ? "n/a" : Convert.ToString(mask, CultureInfo.InvariantCulture);
                 roster = members == null ? "n/a" : Convert.ToString(members, CultureInfo.InvariantCulture);
+                hosting = hostingValue is bool ? BoolText((bool)hostingValue) : "n/a";
+                if (peersValue is System.Collections.ICollection)
+                {
+                    peers = ((System.Collections.ICollection)peersValue).Count.ToString(CultureInfo.InvariantCulture);
+                }
+                else if (peersValue != null)
+                {
+                    peers = "n/a";
+                }
             }
         }
         catch (Exception)
         {
         }
+        // Exactly the eight values Lead asked for in every wait diagnostic/failure string:
+        // menuFound / hasGameManager / isLoading / initialized / foyerMask / roster / hosting / peers.
         return "menuFound=" + BoolText(menuFound) + ";hasGameManager=" + BoolText(hasGameManager)
             + ";isLoading=" + BoolText(isLoading) + ";initialized=" + BoolText(initialized)
             + ";isFoyer=" + BoolText(isFoyer) + ";foyerMask=" + foyerMask + ";roster=" + roster
+            + ";hosting=" + hosting + ";peers=" + peers
             + ";currentRoom=" + currentRoom + ";frame=" + Time.frameCount.ToString(CultureInfo.InvariantCulture);
     }
 
@@ -1627,7 +1874,7 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
 
     private void Update()
     {
-        if (finished || exiting || sanityMode)
+        if (finished || exiting || sanityMode || companionMode)
         {
             return;
         }
@@ -1820,8 +2067,12 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         {
             WriteError(failureStatus);
             WriteDone(failureStatus);
-            WriteSuite(failureStatus);
-            WriteReceiptIntegrity();
+            // The companion peer never writes product receipts (v1 contract: roleA=A, roleB=null).
+            if (!companionMode)
+            {
+                WriteSuite(failureStatus);
+                WriteReceiptIntegrity();
+            }
         }
         catch (Exception error)
         {
