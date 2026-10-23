@@ -422,6 +422,25 @@
 - **核对（现盘实测）**：计划 `B4260D5B…/10,506 B/73L`、momus 复审 `3C75C6EF…/3,227 B/34L`、PREREG `889EA2D7…/1,804 B/31L`、arms runner `DF7138B8…/8,060 B/79L` —— 四项与本节所记一致。
 - `productAcceptance=false`；未做任何 git 操作。
 
+### 19.19 atlas-c 回执（P2 errata 批最新锚点 + 记录器 env 口径）
+
+- **`deviation(implement-before-plan-errata)`**：P2 WIP **先于** `PLAN-PERF-ERRATA-1` 落地（WIP = **新增** `src/EtgMultiplayerPerfSwitches.cs` + **改** `src/EtgMultiplayerPlayerMeshes.cs`；归属 **hephaestus-perf-b 的 P2 提交**，**不回退**）。观察时点 13:04 实测：`EtgMultiplayerPerfSwitches.cs` = `252C9AF0…` / 13,698 B / 277 行；`EtgMultiplayerPlayerMeshes.cs` = `4DCC84CF…` / 58,282 B / 1,006 行（原计划锚点 `76F69E37…/57,038 B/991 行` 已被改动）。
+- **`PLAN-PERF-ERRATA-1.md` 锚点（PENDING）**：路径 + SHA **待 hephaestus-perf-b 报**（现盘未找到该文件）。8 条 errata：①timeout **1200**；②副轴 env 实际开关；③P3 **8 处** `BitConverter` / 约 **220 B**；④P1 ≈ **72 B/帧**；⑤P2 等价性执行单**可执行**；⑥P3 wire **逐字节闸门**；⑦**30 fps cap 明写**；⑧**非阻塞 note**。
+- **PREREG-P2-AB 最新（取代旧版）**：`build/lane-304/PREREG-P2-AB.md` = **`5EFB82AF…` / 2,355 B / 36 行**；含 `-TimeoutSeconds 1200`、**env 六项**（`ETGM_PERF_AB=1` / `ETGM_PERF_ITEM=P2` / `ETGM_PERF_P2=1` / `ETGM_RECORDER_MODE=heavy` / `ETGM_ALLOC_HOOKS=1` / `ETGM_ALLOC_INTERVAL=2`；其余 `ETGM_*` 清空）、A/B receipt 记录实际**全量 `ETGM_*`** 快照、**30 fps cap 注记**。**旧 `889EA2D7…/1,804 B` 与 `96F180EF…` 被取代**。
+- **arms pin**：`build/lane-stutter/tools/r4-arms-waitsleepy.ps1` = **`7DE0A847…` / 8,060 B / 79 行**，`$preregConst=`**`5EFB82AF…`**（逐字一致）。旧 pin `44F84BB4…/8,060 B` 被取代；更早 `B416F8A8…` 亦作废。
+- **P2 A/B runner**：`build/lane-304/tools/run_p2_ab.ps1` = **`3C90A0FF…` / 9,660 B / 181 行**；**无 `-Execute` 自检 exit=0**，plan 显示 **1200 s** + env 六项 + 全量 `ETGM_*` 快照。
+- **`CORRECTION(alloc-recorder-env)`**：**`ETGM_ALLOC_RECORDER` 不存在**（`src` 全量 grep **0 命中**）⇒ 使用 **`ETGM_RECORDER_MODE=heavy` + `ETGM_ALLOC_HOOKS=1` + `ETGM_ALLOC_INTERVAL`**。实现位置：`EtgMultiplayerAllocRecorderMode.cs:17`（EnvName）、`EtgMultiplayerAllocHooks.cs:33`（`!= "1" return`）、`EtgMultiplayerAllocAttribution.cs:103`（读取 interval）。
+- **核对（现盘实测）**：PREREG `5EFB82AF…/2,355 B/36L`、arms `7DE0A847…/8,060 B/79L`（`preregConst` 一致）、runner `3C90A0FF…/9,660 B/181L`；errata 文件仍 **PENDING**。
+- `productAcceptance=false`；未做任何 git 操作。
+
+### 19.20 atlas-c 回执（#23 归因：用户授权 Profiler/RenderDoc + 采集口径 + 边界）
+
+- **用户授权（Lead 转达）**：**`用户授权(#23 归因)：Unity Profiler / RenderDoc 探测与采集`**——**探测不产正式证据**；**RenderDoc 优先**；release build 可能挂不上 Unity Profiler ⇒ 若失败记 **`UNCOVERED(no-development-build)`**。
+- **采集口径**：短窗 `-Floors 1 -Seconds 90 -CombatCapture -ProbeProfile Full`（`-ProjectileSeconds 90`、`timeout 420`）；**1 次维护 + 1 次重试**；目标 **1 个 >100ms 长帧**；未触发记 **`UNCOVERED(no-long-frame-in-window)`**。
+- **边界**：RenderDoc **注入改变时序**，**不得用于性能收益评估**；只作**归因观察**；**单槽独占**；`0.5 s` 截图与 sleepy **照旧**；`productAcceptance=false`。
+- **排期**：**P2 A/B 暂缓至归因之后**；**P2 实现 / 等价性修复继续**（不占槽）。
+- `productAcceptance=false`；未做任何 git 操作。
+
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
