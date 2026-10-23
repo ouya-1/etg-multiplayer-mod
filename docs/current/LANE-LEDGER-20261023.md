@@ -413,3 +413,43 @@
 - **限制（照录、不收敛）**：`UNCOVERED(a-side-segments-absent)`（A 侧 0 段）；`deviation(offline-no-receipt)`（29/29 无落盘收据）；OFF 段 `offSetEqual=0`（extra=33）为运行版无 prune 的已知行为。
 - **票面**：#23 **未写**（等证据齐 + sisyphus 放行）；本窗不产生产品通过结论，`productAcceptance=false`。
 
+## 22. ONSCREEN A/B 收口（sisyphus-b，12:24–12:45）
+
+### 22.1 运行身份与偏差
+
+- run `native-20261023-1235-onscreen-ab1`：6×30s ON/OFF 交替（ON 0/2/4、OFF 1/3/5）；env `ETGM_ONSCREEN_AB=1`；wrapper `5576F1CF…/26,457B`；`-ProjectileSeconds 240`、`-TimeoutSeconds 600`、`-ProbeProfile Full`、`-CombatCapture`；0.5s 截图；arms `/mt` sleepy 330。
+- **运行身份 = `inputs/RealPlayOnScreenAb.cs` `7F01D13D…/15,672B`**；窗口关闭后工作树已还原为该版本（commit `eeaf4ff`，7 文件 +427/−6；消息未含 refs，后续 docs 提交补 `refs #23`）。
+- 偏差：`deviation(source-changed-after-preflight)`（3656585E→7F01D13D）、`deviation(source-changed-between-window-create-and-input-copy)`（7F01D13D→21CC219A，未进入本窗）、`deviation(no-open-notice)`、`deviation(commit-restored-to-run-identity)`、`deviation(profile-choice: Full+CombatCapture instead of Performance+TeammateCapture-off)`；`CORRECTION(segment-fps-misread)`（frames/activeSeconds 不是帧率）；`CORRECTION(bundle-7997a0cc-computed-on-21CC219A)`（有效签章 77BFF60D）；`RESOLVED(offline-log-20261023-1242)`（`362E7F31…/909B`、exit0、29/29 PASS）。
+- `UNCOVERED(a-side-segments-absent)`（A 侧 host 无 remote id，设计如此）；OFF `extra` 13–45 为销毁残留（无 prune 修复），不判失败；候选补丁 `build/lane-stutter/candidate-onscreen-prune-21CC219A.diff` `486381A4…/1,296B`（15,672B→重建 21CC219A 16,303B，`git apply --check` exit=0），不入库。
+
+### 22.2 判词与四数（Lead 定稿）
+
+- 主判词 **`INCONCLUSIVE(visibility-ab)`**（预注册标签，不换）；描述性事实：`OBSERVED(onset-ab: pooled Δp95=+0.067%; per-pair +11.047%/+1.185%/−11.298% (2/3 OFF-better, 1 reversed); >50ms frames 46 ON vs 72 OFF)`。
+- pooled：p95 ON **25.579** vs OFF **25.562**；p99 **38.397** vs **39.316**；max **629.5** vs **723.0**；>50ms **46 vs 72**；每段长帧差 **{0,+45,−8}**。
+- 六段（seg/mode/active/frames/bulletsMedian/onScreenMean/offRendererCount/extra/offSetEqual/p95/p99/max/>50ms）：0/on/30.003/1874/8/1.0000/0/0/1/21.084/34.908/516.902/17；1/off/30.006/1588/8/0.9982/40/33/0/23.582/86.852/634.3/17；2/on/57.943/3073/5/1.0000/0/0/1/27.691/41.67/629.549/17；3/off/113.226/6276/14/0.9659/69/45/0/28.019/49.64/909.518/62；4/on/40.108/2361/6/1.0000/0/0/1/22.633/36.529/179.674/12；5/off/30.004/2098/1/1.0000/37/13/0/20.076/31.647/170.984/4。
+- 结论句（写死）：**没有证据支持客机复制弹幕的渲染是长帧原因；本实验只否定这一子项，不覆盖原生物理/音频/引擎作业系统或其它渲染项。**
+- 票面：#23 评论（atlas-c 发，含六段表+pooled+偏差+链表现状）、运行身份 7F01D13D、`productAcceptance=false`。
+
+### 22.3 证据链现状（收口）
+
+| 线索 | 结论 | 状态 |
+|---|---|---|
+| 症状（r3–r10 长帧） | combat>100ms 106/129/129/124/116/112/134/152；max 859.680/952.110/695.490/1,145.472/959.205/671.019/2,593.246/1,863.337ms | OBSERVED |
+| 分配速率（entries7） | ρ=0.0250（n=2,980 桶）；长帧桶 p50 2,431 vs 非长帧 2,175 | 否定「分配驱动」 |
+| GC 停顿 | 8 次/513ms/300s；长帧 ∩ GC = 0/95 | 否定「GC 停顿」 |
+| 等待原语（mod 代码） | 战斗/网络泵路径无 WaitOne/事件/Task.Wait/Sleep；仅两处有界 Sleep 重试（非战斗） | 否定「mod 等待代码」 |
+| 父帧归属（.sleepy） | ntdll 两热点父 KERNELBASE→祖父 UnityPlayer 100%/92–96%；两 IP 合计 12.97% | `OBSERVED(main-thread-waits-inside-UnityPlayer)`；`UNCOVERED(which-UnityPlayer-subsystem)` |
+| 网络 netMs（#302） | p50 124.2µs/p95 522.2µs/p99 1,045µs/max 14.4ms；长帧组中位 594.5µs vs 123.7µs（4.8×），但绝对量级不足、方向未定 | `OBSERVED(net-companion-signal, magnitude-insufficient, direction-undetermined)`；插桩 `OVER_BUDGET +13.495%`（须 STRIDE>=8） |
+| 可见性 A/B（ONSCREEN） | pooled Δp95 +0.067%，长帧 46 ON vs 72 OFF；三对方向混合 | `INCONCLUSIVE(visibility-ab)`；否定「复制弹幕精灵渲染」 |
+
+### 22.4 收口状态
+
+- 这条线到此收口：不再开渲染细分实验、不再加测量维度；#302 不再开 native 窗（Phase 0 目的已达成；后续按 STRIDE>=8 另立）；PlayerMeshes A/B 冻结待命（计划/momus 结论保留，不跑）。
+- 剩余方向需 Unity Profiler 级工具：原生物理 broadphase、引擎作业系统、音频初始化路径。
+
+### 22.5 收口事故与纪律（sisyphus-b 自查）
+
+- `deviation(amend-after-push)`：`eeaf4ff`（已 push 的 ONSCREEN commit）在 12:42:11 被 `git commit --amend` 改成 `eebefd1`（tree 相同、仅消息加 `refs #23`），导致本地与 origin 分叉。执行者：**sisyphus-b 本人**（错误：amend 前未核对 `git ls-remote`/`git log origin/main`，误以为该提交尚未 push）。
+- `deviation(second-amend-after-push)`：12:43:26 的另一次 docs amend 同样发生在 12:43:12 的 push 之后，产生重号 `## 21.`；**本提交**（parent `e024211`）以普通提交把本节改号为 §22，未再改写已 push 历史。
+- `RESOLVED(commit-tree-recovery, no-force-push)`：全程未强推；以 origin 为基线、`reset --hard` 后重建普通提交，保持 fast-forward。origin main 最终 = `e024211` + 本提交。
+- **纪律（加入所有 GO 消息模板）**：**已 push 的提交禁止 amend/rebase/reset**；改写历史前必须先 `git fetch origin` + `git log origin/main` 核对；只能用后续普通提交修正。
