@@ -342,6 +342,17 @@ def cmd_selftest(args):
         with open(os.path.join(outdir, "attach-smoke-result.json"), "w", encoding="utf-8") as f:
             json.dump(sm, f, ensure_ascii=False, indent=2)
 
+    # 13) late-json 覆盖门（G14）：happy 必须 COVERED+正数，负控必须 UNCOVERED+非零
+    sm2 = None
+    try:
+        with open(os.path.join(outdir, "attach-smoke-result.json"), "r", encoding="utf-8") as f:
+            sm2 = json.load(f)
+    except Exception:
+        sm2 = None
+    sm_checks = (sm2 or {}).get("checks") or {}
+    add("G14.late-external-json", bool(sm_checks.get("lateHappy") and sm_checks.get("lateNegative")),
+        {"lateHappy": sm_checks.get("lateHappy"), "lateNegative": sm_checks.get("lateNegative")})
+
     failed = [c for c in checks if c["ok"] is False]
     blocked = [c for c in checks if c["ok"] is None]
     result = {
@@ -569,6 +580,70 @@ def load_external_json(path):
     return data, None
 
 
+def load_late_external(out_path):
+    """stop 之后解析真实 sleepy 产物（.sleepy 的 Stats.txt 或 SLEEPY-DONE.json），派生覆盖三键。
+    返回 (ext, source_path|None)。缺失/解析失败 ⇒ UNCOVERED(no-coverage)/0/0。"""
+    import glob
+    import re
+    import zipfile
+    d = os.path.dirname(os.path.abspath(out_path)) or "."
+    cands = []
+    done = os.path.join(d, "SLEEPY-DONE.json")
+    if os.path.exists(done):
+        cands.append(done)
+    direct = os.path.join(d, "client-full.sleepy")
+    if os.path.exists(direct):
+        cands.append(direct)
+    if not cands:
+        sleepies = sorted(glob.glob(os.path.join(d, "*.sleepy")))
+        if sleepies:
+            cands.append(sleepies[-1])
+    for src in cands:
+        try:
+            if src.lower().endswith(".sleepy"):
+                z = zipfile.ZipFile(src)
+                names = [n for n in z.namelist() if n.lower().endswith("stats.txt")]
+                if not names:
+                    z.close()
+                    continue
+                txt = z.read(names[0]).decode("utf-8", "replace")
+                z.close()
+                samples = 0
+                dur = 0.0
+                for m in re.finditer(r"(?m)^\s*(Samples|Duration)\s*:\s*([0-9.]+)", txt):
+                    if m.group(1) == "Samples":
+                        samples = int(float(m.group(2)))
+                    else:
+                        dur = float(m.group(2))
+                ok = samples > 0 and dur > 0
+                return ({"coverageVerdict": "COVERED" if ok else "UNCOVERED(no-coverage)",
+                         "coveredFrames": samples, "samples": samples, "durationSeconds": dur,
+                         "note": "late-json: %s Stats.txt (coveredFrames=Stats.Samples)" % os.path.basename(src)},
+                        src)
+            with open(src, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                continue
+            samples = data.get("samples")
+            frames = data.get("coveredFrames")
+            if isinstance(samples, bool) or not isinstance(samples, int) or samples < 0:
+                samples = 0
+            if isinstance(frames, bool) or not isinstance(frames, int) or frames < 0:
+                frames = samples
+            cov = data.get("coverageVerdict")
+            cov = str(cov) if isinstance(cov, str) else ("COVERED" if samples > 0 and frames > 0 else "UNCOVERED(no-coverage)")
+            out = {"coverageVerdict": cov, "coveredFrames": frames, "samples": samples,
+                   "note": "late-json: %s" % os.path.basename(src)}
+            dur = data.get("durationSeconds")
+            if isinstance(dur, (int, float)) and not isinstance(dur, bool):
+                out["durationSeconds"] = float(dur)
+            return out, src
+        except Exception:
+            continue
+    return {"coverageVerdict": "UNCOVERED(no-coverage)", "coveredFrames": 0, "samples": 0,
+            "note": "late-json: missing/unparsable"}, None
+
+
 def cmd_attach(args):
     """真机 1 窗（本 lane 离线阶段不执行）。门控：PREREG sha 必填且匹配 + EtG.exe 进程核验 + mono.dll 身份 + posctl 精确自证。"""
     global PREREG
@@ -664,6 +739,10 @@ def cmd_attach(args):
     else:
         win_start_wall = win_end_wall = None
     stop = script.exports_sync.stop()
+    late = None
+    late_src = None
+    if getattr(args, "external_json_late", None):
+        late, late_src = load_late_external(args.external_json_late)
     try:
         session.detach()
     finally:
@@ -685,12 +764,26 @@ def cmd_attach(args):
         ext["coveredFrames"] = int(args.covered_frames)
     if args.external_samples:
         ext["samples"] = int(args.external_samples)
+    if late is not None:
+        ext.update({k: late[k] for k in ("coverageVerdict", "coveredFrames", "samples") if k in late})
+        if late.get("durationSeconds") is not None:
+            ext["durationSeconds"] = late["durationSeconds"]
+        ext["note"] = ((ext.get("note") or "") + " | " + (late.get("note") or "")).strip(" |")
+        try:
+            late_out = args.external_json_late
+            if late_out.lower().endswith(".sleepy"):
+                late_out = late_out + ".external.json"
+            with open(late_out, "w", encoding="utf-8") as f:
+                json.dump(dict(ext), f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
     # 残留②：P5 与 instrument 共用同一 cov_ok（startswith + frames>0 + samples>0）
     cov_ok = (str(ext.get("coverageVerdict") or "").startswith("COVERED")
               and (ext.get("coveredFrames") or 0) > 0 and (ext.get("samples") or 0) > 0)
-    cov_source = ("external-json" if getattr(args, "external_json", None)
-                  else ("flags" if (args.covered_frames or args.external_samples
-                                    or args.external_coverage != "UNCOVERED(no-coverage)") else "default"))
+    cov_source = ("late-json+stats" if late is not None
+                  else ("external-json" if getattr(args, "external_json", None)
+                        else ("flags" if (args.covered_frames or args.external_samples
+                                          or args.external_coverage != "UNCOVERED(no-coverage)") else "default")))
     # R2：instrument 一律取 stop() 后的终态快照（不是 start status）
     fin = stop or {}
     inst = instrument_block(agent_src_sha, frida_version=frida.__version__, attach_time=started, duration=duration,
@@ -718,6 +811,9 @@ def cmd_attach(args):
         "preregBytes": os.path.getsize(PREREG), "agentSha256": agent_src_sha,
         "agentCopySha256": agent_copy_sha, "agentCopyPath": agent_copy,
         "executionRoot": outdir, "externalMonitoring": ext, "instrument": inst,
+        "externalMonitoringSource": cov_source,
+        "externalMonitoringLate": (os.path.abspath(args.external_json_late) if getattr(args, "external_json_late", None) else None),
+        "externalMonitoringLateSource": (os.path.abspath(late_src) if late_src else None),
         "window": window_rec, "posctl": posctl_rec, "probeInstall": probe,
         "statusStart": status, "statusStop": stop,
         "drops": define_drops(),
@@ -926,19 +1022,20 @@ def cmd_attach_smoke(args):
         json.dump(_smoke_external(), f, ensure_ascii=False)
     prereg_sha = sha256_file(PREREG)
 
-    def mk_args(outdir, external_json=None, probe_ok=True):
+    def mk_args(outdir, external_json=None, probe_ok=True, external_json_late=None):
         return argparse.Namespace(attach=True, confirm_prereg=True, prereg_sha256=prereg_sha, prereg=PREREG,
                                   pid=4242, expect_process="EtG.exe", pre_roll=0.01, window_seconds=0.02,
                                   post_roll=0.0, posctl_count=200, posctl_size=1024, allow_custom_posctl=False,
                                   external_json=external_json, external_coverage="UNCOVERED(no-coverage)",
-                                  covered_frames=0, external_samples=0, mono_dll=None, out=outdir)
+                                  covered_frames=0, external_samples=0, mono_dll=None, out=outdir,
+                                  external_json_late=external_json_late)
 
-    def run_stub(outdir, exports, payloads, external_json):
+    def run_stub(outdir, exports, payloads, external_json, external_json_late=None):
         saved = sys.modules.get("frida")
         sys.modules["frida"] = _SmokeFrida(exports, payloads)
         try:
             with contextlib.redirect_stdout(io.StringIO()):
-                return cmd_attach(mk_args(outdir, external_json))
+                return cmd_attach(mk_args(outdir, external_json, external_json_late=external_json_late))
         finally:
             if saved is None:
                 sys.modules.pop("frida", None)
@@ -981,6 +1078,43 @@ def cmd_attach_smoke(args):
     checks["abortExit4"] = (rc_a == 4)
     checks["abortNoWindowMark"] = (ex_a.marked == [] and bool(((rec_a or {}).get("window") or {}).get("skipped")))
     checks["abortStopCalled"] = (ex_a.stop_called is True)
+
+    # 5b) late-json happy：真实 .sleepy Stats.txt ⇒ COVERED + 写盘
+    import zipfile
+    late_dir = os.path.join(root, "late")
+    os.makedirs(late_dir, exist_ok=True)
+
+    def make_sleepy(path, samples=100, dur=90.0):
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("Stats.txt", "Duration: %.3f\nSamples: %d\n" % (dur, samples))
+
+    make_sleepy(os.path.join(late_dir, "client-full.sleepy"))
+    late_path = os.path.join(late_dir, "late-external.json")
+    rc_l = run_stub(os.path.join(late_dir, "out"), _SmokeExports(True), _smoke_payloads(), None, late_path)
+    try:
+        with open(os.path.join(late_dir, "out", "receipt.json"), "r", encoding="utf-8") as f:
+            rec_l = json.load(f)
+    except Exception:
+        rec_l = None
+    checks["lateHappy"] = bool(rc_l == 0 and rec_l
+                               and rec_l["externalMonitoring"]["coverageVerdict"] == "COVERED"
+                               and rec_l.get("externalMonitoringSource") == "late-json+stats"
+                               and rec_l["externalMonitoring"]["samples"] == 100
+                               and rec_l["externalMonitoring"]["coveredFrames"] == 100
+                               and os.path.exists(late_path))
+    # 5c) late-json 负控：无 .sleepy/Stats ⇒ UNCOVERED、P5 不过、非零退出
+    neg_dir = os.path.join(root, "late-neg")
+    os.makedirs(neg_dir, exist_ok=True)
+    rc_n = run_stub(os.path.join(neg_dir, "out"), _SmokeExports(True), _smoke_payloads(), None,
+                    os.path.join(neg_dir, "late-external.json"))
+    try:
+        with open(os.path.join(neg_dir, "out", "receipt.json"), "r", encoding="utf-8") as f:
+            rec_n = json.load(f)
+    except Exception:
+        rec_n = None
+    checks["lateNegative"] = bool(rc_n == 4 and rec_n
+                                  and str(rec_n["externalMonitoring"]["coverageVerdict"]).startswith("UNCOVERED")
+                                  and rec_n.get("externalMonitoringSource") == "late-json+stats")
 
     # 6) coverage 四组（P5 与 instrument 同源）
     def cov_instrument(ext_cov, frames, samples, sample_events):
@@ -1030,6 +1164,8 @@ def main():
                     help="外部采样覆盖判词（如 COVERED）；attach 成功不自动算覆盖")
     ap.add_argument("--covered-frames", type=int, default=0, help="外部采样覆盖帧数（P5 需 >0）")
     ap.add_argument("--external-samples", type=int, default=0, help="外部采样样本数（P5 需 >0）")
+    ap.add_argument("--external-json-late", default=None,
+                    help="stop 后解析同目录真实 .sleepy/Stats.txt 或 SLEEPY-DONE.json，派生覆盖三键并写入该路径（缺失⇒UNCOVERED）")
     ap.add_argument("--external-json", default=None,
                     help="外部采样 16 字段 JSON（Very Sleepy 报表映射；键必须属于 EXTERNAL_FIELDS）")
     ap.add_argument("--posctl-count", type=int, default=200)

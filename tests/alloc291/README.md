@@ -27,7 +27,7 @@
 ```
 node mock-frida.mjs agent/alloc291.js        # 47/47
 py -3.13 tools/analyze_alloc_291.py --selftest   # 11/11
-py -3.13 tools/frida-alloc-291.py --selftest     # 14/14（含 mock/analyzer/收据/身份/判词/G13 attach 冒烟）
+py -3.13 tools/frida-alloc-291.py --selftest     # 15/15（含 mock/analyzer/收据/身份/判词/G13 attach 冒烟/G14 late-json）
 ```
 
 ## 已知未覆盖
