@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""#84 蛇发女妖 Gorgun/Meduzi 表现收据的离线复算器（不启动游戏、不联网）。
+
+输入：wrapper 输出目录，包含
+    cycle-<n>/native/A/projectile-instance.json
+    cycle-<n>/native/B/projectile-instance.json
+
+做四件事：
+  1) 校验收据公共头：schema/issue/case/instanceId/role/validated/status 与两份角色身份。
+  2) 独立复算每个结论组：从 checks 里重算组通过，而不是照抄 conclusions[].passed。
+  3) 跨端不变式：A 的玩家石化计时 > 0 时，B 的 ghost 平色必须出现石色窗口；
+     A 的碎裂必须由真实弹丸窗口观测到（shatterPulses > 0 而 shatterObserved=false 判产品失败）。
+  4) 输出 CSV 与 summary JSON；FAIL_NATIVE 与 INVALID(夹具/覆盖不足) 分开报。
+
+用法：python tests/analyze_gorgun.py <wrapper-out-dir> [--csv path] [--json path]
+退出码：0=PASS_OFFLINE，1=FAIL_NATIVE，2=INVALID。
+"""
+
+import argparse
+import csv
+import glob
+import json
+import os
+import sys
+
+ISSUE = 84
+CASE = "gorgun-normal"
+INSTANCE = "boss-presentation-gorgun-normal"
+GROUPS = ("objectExists", "screenVisible", "peersSync", "performance")
+
+
+def load(path):
+    with open(path, "r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def check_header(receipt, role, cycle, path, problems):
+    expected = {"schema": 1, "issue": ISSUE, "case": CASE, "instanceId": INSTANCE, "role": role}
+    for key, value in expected.items():
+        if receipt.get(key) != value:
+            problems.append("INVALID(header) %s cycle=%s field=%s expected=%r actual=%r"
+                            % (path, cycle, key, value, receipt.get(key)))
+    if receipt.get("validated") is not True:
+        problems.append("INVALID(not-validated) %s cycle=%s" % (path, cycle))
+
+
+def recompute_groups(receipt, path, cycle, problems, rows, role):
+    checks = receipt.get("checks") or []
+    for conclusion in receipt.get("conclusions") or []:
+        group = conclusion.get("group")
+        if group not in GROUPS:
+            problems.append("INVALID(group) %s cycle=%s group=%r" % (path, cycle, group))
+            continue
+        rows_in_group = [c for c in checks if c.get("group") == group]
+        recomputed = bool(rows_in_group) and all(c.get("passed") is True for c in rows_in_group)
+        declared = conclusion.get("passed")
+        if declared is not recomputed:
+            problems.append("FAIL_NATIVE(group-recompute) %s cycle=%s role=%s group=%s declared=%r recomputed=%r"
+                            % (path, cycle, role, group, declared, recomputed))
+        rows.append({"role": role, "cycle": cycle, "group": group, "check": "*group*",
+                     "passed": recomputed, "declared": declared,
+                     "observed": "%d checks" % len(rows_in_group), "receipt": os.path.relpath(path, path and os.path.dirname(os.path.dirname(os.path.dirname(path))) or ".").replace("\\", "/")})
+    for check in checks:
+        rows.append({"role": role, "cycle": cycle, "group": check.get("group"), "check": check.get("name"),
+                     "passed": check.get("passed") is True, "declared": check.get("passed"),
+                     "observed": str(check.get("observed"))[:240], "receipt": ""})
+
+
+def status_of(receipt, problems, path, cycle, role):
+    status = receipt.get("status")
+    if status == "FAIL_HARNESS" or receipt.get("harnessFailed") is True:
+        problems.append("INVALID(harness) %s cycle=%s role=%s status=%s" % (path, cycle, role, status))
+        return "INVALID"
+    if status == "FAIL_PRODUCT":
+        problems.append("FAIL_NATIVE(status) %s cycle=%s role=%s" % (path, cycle, role))
+        return "FAIL"
+    if status == "INCOMPLETE":
+        problems.append("INVALID(incomplete-unobserved) %s cycle=%s role=%s unobserved=%r"
+                        % (path, cycle, role, receipt.get("unobservedItems")))
+        return "INVALID"
+    if status != "PASS":
+        problems.append("INVALID(status) %s cycle=%s role=%s status=%r" % (path, cycle, role, status))
+        return "INVALID"
+    return "PASS"
+
+
+def main(argv):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("native_out")
+    parser.add_argument("--csv", default=None)
+    parser.add_argument("--json", default=None)
+    args = parser.parse_args(argv)
+
+    root = os.path.abspath(args.native_out)
+    cycles = sorted(glob.glob(os.path.join(root, "cycle-*")))
+    summary = {"schema": 1, "issue": ISSUE, "testId": "boss-presentation/gorgun-normal",
+               "nativeOut": root, "cycles": 0, "receipts": 0, "checks": 0,
+               "failed": 0, "incomplete": 0, "status": "INVALID(no-receipts)", "problems": []}
+    rows = []
+    problems = []
+    if not os.path.isdir(root) or not cycles:
+        print("INVALID no cycle-* directories under %s" % root)
+        return 2
+    for cycle_dir in cycles:
+        cycle_name = os.path.basename(cycle_dir)
+        cycle = int(cycle_name[len("cycle-"):]) if cycle_name[len("cycle-"):].isdigit() else 0
+        receipts = {}
+        for role in ("A", "B"):
+            path = os.path.join(cycle_dir, "native", role, "projectile-instance.json")
+            if not os.path.isfile(path):
+                problems.append("INVALID(missing-receipt) %s" % path)
+                continue
+            try:
+                receipt = load(path)
+            except Exception as error:  # noqa: BLE001 - concrete error is the evidence
+                problems.append("INVALID(unreadable-receipt) %s %s" % (path, error))
+                continue
+            summary["receipts"] += 1
+            check_header(receipt, role, cycle, path, problems)
+            recompute_groups(receipt, path, cycle, problems, rows, role)
+            summary["checks"] += len(receipt.get("checks") or [])
+            status_of(receipt, problems, path, cycle, role)
+            receipts[role] = receipt
+        summary["cycles"] += 1
+        if "A" not in receipts or "B" not in receipts:
+            continue
+        authority = receipts["A"]
+        client = receipts["B"]
+        stone = authority.get("stone") or {}
+        ghost = client.get("ghost") or {}
+        death = authority.get("death") or {}
+        if stone.get("playerTimerFrames", 0) and not ghost.get("stoneFrames", 0):
+            problems.append("FAIL_NATIVE(cross-peer-petrify) cycle=%s A.playerTimerFrames=%r B.ghost.stoneFrames=%r"
+                            % (cycle, stone.get("playerTimerFrames"), ghost.get("stoneFrames")))
+        if not bool((authority.get("binding") or {}).get("guidMatchesProduct", False)):
+            problems.append("FAIL_NATIVE(guid-binding) cycle=%s guid=%r"
+                            % (cycle, (authority.get("binding") or {}).get("enemyGuid")))
+        if bool(death.get("shatterPulses", 0)) and not bool(death.get("shatterObserved", False)):
+            problems.append("FAIL_NATIVE(corpse-shatter) cycle=%s pulses=%r burst=%r rigidbody=%r"
+                            % (cycle, death.get("shatterPulses"), death.get("shatterBurstPlayed"),
+                               death.get("shatterRigidbodyDisabled")))
+        if not bool((authority.get("entry") or {}).get("introCompleted", False)):
+            problems.append("FAIL_NATIVE(intro-incomplete) cycle=%s" % cycle)
+        if not bool((client.get("replica") or {}).get("seen", False)):
+            problems.append("FAIL_NATIVE(client-replica-missing) cycle=%s" % cycle)
+    fail = sum(1 for problem in problems if problem.startswith("FAIL_NATIVE"))
+    invalid = sum(1 for problem in problems if problem.startswith("INVALID"))
+    summary["failed"] = fail
+    summary["incomplete"] = invalid
+    summary["problems"] = problems
+    summary["status"] = "FAIL_NATIVE" if fail else "INVALID" if invalid else "PASS_OFFLINE"
+    if args.csv:
+        with open(args.csv, "w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=["role", "cycle", "group", "check", "passed",
+                                                        "declared", "observed", "receipt"])
+            writer.writeheader()
+            for row in rows:
+                writer.writerow(row)
+    if args.json:
+        with open(args.json, "w", encoding="utf-8") as handle:
+            json.dump(summary, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+    print(json.dumps({key: summary[key] for key in ("status", "cycles", "receipts", "checks", "failed", "incomplete")},
+                     ensure_ascii=False))
+    for problem in problems:
+        print(problem)
+    return 0 if summary["status"] == "PASS_OFFLINE" else 1 if summary["status"] == "FAIL_NATIVE" else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
