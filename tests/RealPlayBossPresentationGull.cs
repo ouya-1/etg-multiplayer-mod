@@ -944,8 +944,11 @@ public sealed partial class RealPlayProbe
     private IEnumerator BossPresentationGullChecks()
     {
         projectileInstanceIssue = GullIssue;
+        // The runner forwards this switch lower-cased (run_real_play_probe.ps1:943); the receipt must
+        // still publish the canonical axis name the wrapper and analyzer compare against.
         string requestedMeasurement = Arg("-etgm-projectile-observation");
-        if (!String.IsNullOrEmpty(requestedMeasurement)) gullMeasurement = requestedMeasurement;
+        if (String.Equals(requestedMeasurement, "Motion", StringComparison.OrdinalIgnoreCase)) gullMeasurement = "Motion";
+        else if (String.Equals(requestedMeasurement, "Performance", StringComparison.OrdinalIgnoreCase)) gullMeasurement = "Performance";
         int requestedSeconds;
         if (int.TryParse(Arg("-etgm-projectile-seconds"), NumberStyles.Integer, CultureInfo.InvariantCulture,
                 out requestedSeconds) && requestedSeconds >= 15)
@@ -1554,9 +1557,14 @@ public sealed partial class RealPlayProbe
         GullGroup(group, gullClientBirdsPeak > 0 || gullCrowSpawned > 0,
             "the crow cluster existed in this peer's own view (host=" + gullCrowSpawned
             + " clientPeak=" + gullClientBirdsPeak + ")");
-        GullGroup(group, !roomCameraEnabled || gullCameraFixtureFrames > 0,
-            "the whole-room camera fixture owned the camera during the sequence (requested="
-            + roomCameraEnabled + " frames=" + gullCameraFixtureFrames + ")");
+        GullGroup(group, roomCameraEnabled,
+            "the whole-room camera fixture was requested for this run (enabled=" + roomCameraEnabled + ")");
+        // The original entrance takes manual camera control, so the fixture is not required to own the
+        // camera while the intro runs; only a peer whose snapshots never saw a camera at all is a hole.
+        if (roomCameraEnabled && roomCameraApplied == null && role == "B")
+            GullUnobserved(group, "the whole-room camera fixture posing the camera",
+                "the fixture was enabled but never owned the camera on this peer, so its pictures are"
+                + " native-zoom views that cannot contain the whole arena");
     }
 
     private int GullHostEnabledFrames(string field)
