@@ -13,7 +13,7 @@
 | 2 | 复算 #309 基线 | 帧数与长帧总耗时**逐位一致**（A 15,385/18/6,174 ms；B 22,264/75/18,778 ms）；p50：B **121.35**（票面 120.7，**+0.54%**），A **6.23/6.27**（票面 5.9，**+5.6%~+6.3%，超出 ±5%**）。差异单列于 §2.3，不掩盖、不修正票面。 |
 | 3 | 三分法（B 的 73 个有效零弹长帧） | (i) GC 伴随 **57 帧 / 78.08%**；(ii) IO/缺页伴随 **2 帧 / 2.74%**；(iii) 其余 **14 帧 / 19.18%**。按 `preRenderMs` 成本占比：**68.0% / 3.2% / 28.9%**。 |
 | 4 | 120.7 ms 归到哪 | 73 帧中 **47 帧以 preRender 为主导**，其中 **46 帧（97.9%）在 GC 窗口内**，这 47 帧 `preRenderMs` p50 = **122.89**；票面 120.7 就是其中 **frame 17856 的 120.67**（同帧堆 **−244.2 MiB**、下一行 `gc0Delta=1`）。以正常帧 `preRenderMs` p50 5.37 ms 为基线，120.67 ms 中约 **115 ms** 可归为该次收集的停顿。 |
-| 5 | A/B 列级差额 | B 大的列：`preRenderMs` **+115.08**、`heapBytes` +218 MB、`workingSetMb` +266.27、`deltaTimeMs` +116.62。A 大的列：`modHookMs` **−107.55**、`otherUpdateMs` **−105.20**、`modAllocKb` −178,026 KB。**A 的 16 个有效长帧里 12 个同样有 160–220 MB 堆下降 + 下一行 `gc0=1`**，只是那 ~120 ms 记在 `modHookMs`/`otherUpdateMs`；B 记在 `preRenderMs`。 |
+| 5 | A/B 列级差额 | B 大的列：`preRenderMs` **+115.08**、`heapBytes` +218 MB、`workingSetMb` +266.27、`deltaTimeMs` +116.62。A 大的列：`modHookMs` **−107.55**、`otherUpdateMs` **−105.20**、`modAllocKb` −178,026 KB。**A 的 16 个有效长帧里 12 个同样有 160–220 MB 堆下降 + 下一行 `gc0=1`**；其中 10 个把 ~120 ms 记在 `modHookMs`/`otherUpdateMs`，2 个（28092/28094）记在 `renderPresentMs`/`preRenderMs`；B 的 45 帧记在 `preRenderMs`。 |
 | 6 | GAP 环归因 | **UNCOVERED(no-gap-ring-in-prox40b)**：A/B 两端日志均 `gapRing=disabled`、`heavy=disabled`，全窗 **0 条 GAP 行**（不是"GAP 环没细分 preRender"，是根本没开环）。 |
 
 ## 1. 前提核查
@@ -241,7 +241,7 @@ B zero=22264 long=75 rate=0.3369% totalLong=18778ms valid=73 p50_lower=121.353 p
 
 1. **B 比 A 大的列**：`preRenderMs`（+115.08）、`heapBytes`（+218 MB）、`workingSetMb`（+266.27）、`deltaTimeMs`（+116.62）、`cpuUserMs`（+23.44）、`mainCpuUserMs`（+7.81）、`postRenderGapMs`/`unaccountedMs`（+1.89）、`frameEndGapMs`（+1.66）、`totalMs`（+6.31）。
 2. **A 比 B 大的列**：`modHookMs`（+107.55）、`otherUpdateMs`（+105.20）、`modAllocKb`（+178,026 KB，但 A 的该列中位是**负值** = mod Update 窗口内堆净下降，与"GC 落在 mod hook 里"一致，不是"mod 分配多"）。
-3. A 的 ~120 ms 与 B 的 ~120 ms 是**同一量级、同一 GC 信号**（A 侧 16 个有效长帧中 12 个自身堆下降 160–220 MB、下一行 `gc0=1`），差额集中在"记到哪一列"。
+3. A 的 ~120 ms 与 B 的 ~120 ms 是**同一量级、同一 GC 信号**（A 侧 16 个有效长帧中 12 个自身堆下降 160–220 MB、下一行 `gc0=1`），差额集中在"记到哪一列"：A 的 10 帧记 `modHookMs`/`otherUpdateMs`、2 帧记 `renderPresentMs`/`preRenderMs`。
 4. `renderCpuMs`、`renderPresentMs` 两侧几乎相等（0.06–0.14 ms / 4 ms 级）⇒ 本窗数据不支持"客机渲染提交本身更贵"。
 
 ## 5. GAP 环归因：UNCOVERED
@@ -275,7 +275,7 @@ B zero=22264 long=75 rate=0.3369% totalLong=18778ms valid=73 p50_lower=121.353 p
 
 **A/B 的归因含义（假设，需新窗验证，不作为验收结论）**
 
-A 的 16 个有效长帧中 12 个（frame 16409…28094）也有 160–220 MB 堆下降与下一行 `gc0=1`，但那 ~120 ms 记在 `modHookMs`（113–126 ms）/ `otherUpdateMs`，`preRenderMs` 只有 5–7 ms；B 反之。**两侧的 120 ms 是同一类 GC 停顿落在不同段**，不是"客机引擎 preRender 固定工作 = 主机的 20 倍"。若成立，修复方向应是**削减托管分配/减少收集频次**，而不是优化 preRender 段本身。该句只在打开 GAP 环 + 分配采样的新窗里可证伪。
+A 的 16 个有效长帧中 12 个（frame 16409…28094）也有 160–220 MB 堆下降与下一行 `gc0=1`；其中 10 个把那 ~120 ms 记在 `modHookMs`（113–126 ms）/ `otherUpdateMs`（`preRenderMs` 只有 2–7 ms），另 2 个（28092/28094）记在 `renderPresentMs`（124.9/102.3 ms）与 `preRenderMs`（6.6/105.2 ms）；B 则 45 帧记在 `preRenderMs`。**两侧的 120 ms 是同一类 GC 停顿落在不同段**，不是"客机引擎 preRender 固定工作 = 主机的 20 倍"。若成立，修复方向应是**削减托管分配/减少收集频次**，而不是优化 preRender 段本身。该句只在打开 GAP 环 + 分配采样的新窗里可证伪。
 
 ## 7. UNCOVERED 清单
 
