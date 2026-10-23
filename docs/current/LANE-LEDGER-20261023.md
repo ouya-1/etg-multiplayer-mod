@@ -781,7 +781,46 @@
 - **窗**：`build/lane-302/native-20261023-1758-prox40`（**40 列**）；**起止 17:59:06.719 → 18:03:20.121**、**`childExit = 0`**、case **`NATIVE_OBSERVED_REVIEW_REQUIRED`** = **`3B4DCD6C…/110,191 B`**；`FT` = **`16321CE2…/1,784,994 B`**、**17,077 行**、**non 16,953**、`>50` **73**、**`>100` = 44（`0.260%`）**、**p50 11.535 / p95 17.664 / p99 25.150 / max 2,120.117 ms**；`PT` = **`1CEF0052…/3,873,043 B`**、**17,077 行 / 40 列**、**long 44**、**classify compute 42 / waiting 2**；status = **`99474523…/1,065 B`**；截图 **368**（现盘核）。
 - **距离列**：`nearestEnemyProjDistPx` **非 `-1` = 3,388 行**（`-1` = **13,689**），**max 531.089、p50 133.959**；`enemyProjWithin64px`：**1 = 231 行 / 0 = 16,506 / -1 = 0**。
 - **判读（不写因果）**：①**44 长帧中 31 个 `nearest = -1`（无敌方弹）** ⇒ **多数长帧仍是无弹时刻**；②**有弹的 13 个长帧 `nearest` p50 91.8 px vs 全窗 134.0 px** ⇒ **偏近但样本小**；**`Spearman(nearest, total) = 0.028`**；③**分桶长帧率**：`within64` 0 → **0.244%**、1–5 → **0.566%**、6–20 → **2.439%（n=41）**；**距离桶 0–64 → 0.701%**、64–128 → 0.290%、128–256 → 0.349%；④**`Spearman(within64, total) = 0.128`**；⑤`probeLate` **p50 0.108 / p95 1.261** ⇒ **无自伤放大**；⑥A/B SO **0 / 0**。
-- **判词**：**`OBSERVED(proximity-mixed: 31/44 long frames had no enemy projectiles (nearest=-1); among the 13 with bullets nearest p50 91.8px vs 134.0px overall; long-frame rate rises in <=64px bucket (0.701% vs 0.290-0.349%) and within64 6-20 (2.439%, n=41) but samples are small; Spearman(nearest,total)=0.028, (within64,total)=0.128)`** + **`INCONCLUSIVE(proximity: small sample; needs denser-bullet window)`**；**不写因果**；`productAcceptance=false`。
+- **判词**：**`OBSERVED(proximity-mixed: 31/44 long frames had no enemy projectiles (nearest=-1); among the 13 with bullets nearest p50 91.8px vs 134.0px overall; long-frame rate rises in <=64px bucket (0.701% vs 0.290-0.349%) and within64 6-20 (2.439%, n=41) but samples are small; Spearman(nearest,total)=0.028, (within64,total)=0.128)`** + **`INCONCLUSIVE(proximity: small sample; needs denser-bullet window)`**（**已由 §19.49 密集弹幕窗升级**）；**不写因果**；`productAcceptance=false`。
+- 未做任何 git 写操作。
+### 19.49 atlas-c 回执（密集弹幕窗 PROX40B：贴脸 64px 内长帧率升到 0.983% vs 远距/无弹 0.075–0.100%，≈10–13 倍；GC 仍为主类）
+
+- **窗**：`build/lane-302/native-20261023-1808-prox40b`（**40 列**）；**起止 18:08:14.135 → 18:15:33.963**、**`childExit = 0`**；`FT` = **`3CE34A9D…/2,852,322 B`**、**26,920 行**、**non 26,728**、`>50` **152**、**`>100` = 110**、**p50 12.896 / p95 20.861 / p99 32.563 / max 2,068.333 ms**；`PT` = **`6AB1DC88…/6,134,437 B`**、**26,920 行 / 40 列**（`loading=1` **192**）、**long 110**、**classify compute 106 / waiting 4**；status = **`74AF50CF…/1,067 B`**；case = **`7598E1C0…/111,651 B`**；截图 **368**；**A/B SO = 0 / 0**（A 12,424 行 / B 12,799 行）；`enemyProjWithin64px > 0` = **1,758**（现盘核）。
+- **规模与弹距主表**：**长帧有弹 35 / 无弹 75**；**有弹长帧 `nearest` p50 = 24.2 px**；**全窗有弹帧（n = 4,464）`nearest` p50 80.1 / p95 256.0 px**。
+- **`within64` 分桶长帧率**：**0 → 0.340%（n = 24,970）**、**1–5 → 1.084%（n = 1,292）**、**6–20 → 2.842%（n = 387）**、**21+ → 0.000%（n = 79）**。
+- **距离分桶长帧率**：**0–64 → 1.422%（n = 1,758）**、64–128 → 0.324%（n = 1,541）、128–256 → 0.319%（n = 941）、**256+ → 0.893%（n = 224）**。
+- **相关（只报相关）**：**`Spearman(nearest, total) = −0.109`（越近越长）**、**`Spearman(within64, total) = 0.167`**。
+- **去混杂（Lead 算，按 ±50 ms 堆下降切分）**：**非 GC 邻域帧里 `nearest ≤ 64` 长帧率 0.983%（n = 1,730）vs 远距 0.075%（n = 2,657）vs 无弹 0.100%（n = 21,949）⇒ ≈10–13 倍**。
+- **长帧分群**：**GC 群 69 帧**（有弹 **23%**、`nearest` p50 **67.9 px**）；**非 GC 群 41 帧**（有弹 **46%**、`nearest` p50 **18.7 px**）。
+- **距离-帧时长剂量-反应（剔除 GC 邻域帧、仅有弹帧；我独立复算一致）**：
+
+| 最近弹距(px) | n | total 均值 | p95 | preRender 均值 | >100 ms 占比 |
+|---|---:|---:|---:|---:|---:|
+| **0–16** | 275 | **25.29** | 30.6 | **10.52** | **2.909%** |
+| 16–32 | 477 | 19.46 | 25.9 | 8.33 | 1.468% |
+| 32–64 | 978 | 15.60 | 23.3 | 5.77 | 0.204% |
+| 64–128 | 1,515 | 14.97 | 22.3 | 5.76 | 0.066% |
+| 128–256 | 927 | 14.74 | 21.9 | 5.54 | 0.108% |
+| 256–512 | 215 | 15.62 | 23.1 | 5.87 | 0.000% |
+
+  （p95 我算 30.7/25.9/23.3/23.1，Lead 报 30.9/26.1/23.4/23.2 ⇒ **分位算法差异 ±0.3 ms**，以 Lead 值为准。）
+- **命中秒线索（只作线索、不作结论）**：Lead 口径（`combat.tsv` hp 下降秒，**4 秒 / 129 帧**）命中秒长帧率 **3.101%** vs 非命中 **0.399%**；**我方口径（±0.5 s，6 秒 / 124 帧）10.48% vs 0.365%** ⇒ **口径敏感、样本极小**，只写「**与命中处理方向一致但样本不足**」，**不写结论**。
+- **mod 自身开销随敌弹数增长（与距离无关；我独立复算一致，桶按 `enemyProjectiles` 计）**：
+
+| 敌弹数 | n | `modHookMs` 均值 | `totalMs` 均值 |
+|---|---:|---:|---:|
+| 0 | 22,264 | **1.215** | 13.60 |
+| 1–10 | 3,092 | 1.574 | 15.78 |
+| 11–30 | 198 | 1.888 | 18.06 |
+| 31–60 | 217 | 1.771 | 16.29 |
+| 61–120 | 622 | 1.976 | 21.01 |
+| 121+ | 335 | **2.130** | 18.52 |
+
+  **全窗 `modHook` 占总帧时 9.2%**（复算一致）；**在 11–60 敌弹区间按距离再切，`modHook` 基本不变**（0–64：**2.001**、64–128：**2.239**、128–256：**1.557**、256+：**1.579**；n = 63/121/167/64）⇒ **mod 开销随弹丸数量增长、与距离无关**，**距离效应来自游戏侧**。
+- **源码侧对应 4 处遍历**（`StaticReferenceManager.AllProjectiles`）：`src/EtgMultiplayerProjectiles.cs:1080`、`src/EtgMultiplayerActiveEffects.cs:2663`、`src/EtgMultiplayerPerfSwitches.cs:290`、`src/EtgMultiplayerPlayerMeshes.cs:263`。
+- **判词（Lead 定，原样）**：**`OBSERVED(proximity-effect: enemy bullets within 64px of the local player raise long-frame rate to 0.983% vs 0.075-0.100% among frames not adjacent to a >1MB heap drop (≈10-13x, n=1,730/2,657/21,949); long frames without GC adjacency have bullets in 46% (nearest p50 18.7px) vs 23% (67.9px) for GC-adjacent; Spearman(nearest,total)=-0.109, (within64,total)=0.167)`** + **`OBSERVED(proximity-not-sole-cause: 75/110 long frames had no enemy projectiles; GC remains the dominant class)`** + **`OBSERVED(proximity-dose-response: frame time rises monotonically as nearest enemy projectile closes — total mean 15.6ms at 32-64px → 19.5ms at 16-32px → 25.3ms at 0-16px; long-frame rate 0.204% → 1.468% → 2.909%; preRender 5.8ms → 10.5ms; GC-adjacent frames excluded)`** + **`UNCOVERED(proximity-mechanism: not established; hit-resolution suspected but hit-second sample only 4s/129 frames)`** + **`OBSERVED(mod-hook-scales-with-projectiles: modHookMs 1.215ms at 0 projectiles → 2.130ms at 121+; 9.2% of total frame time; distance-independent within 11-60 bullet band)`**（**只记账、不做优化决定**）。
+- **局限**：①**机制未定** —— 非 GC 贴脸长帧均值 **`preRender` 145.9 ms / `renderPresent` 114.2 ms / `otherUpdate` 21.6 ms**，**仅描述相位分布、不写因果**；②**探针归属偏差** —— `probeLate` 在 **110 帧中 26 帧 > 50 ms（p95 317 ms）** ⇒ **GC 常落在探针 late 段、`total` 归属受影响**；③**命中样本极小且口径敏感**（4 秒/129 帧 vs ±0.5 s/6 秒/124 帧）；④`productAcceptance=false`。
+- **状态**：§19.48 的 **`INCONCLUSIVE(proximity: small sample; needs denser-bullet window)` 已由本节升级**（样本达 110 长帧、有弹长帧 35）。
 - 未做任何 git 写操作。
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
