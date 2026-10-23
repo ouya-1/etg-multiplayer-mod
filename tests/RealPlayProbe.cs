@@ -525,6 +525,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // #79: the twins presentation entry's own frame-step, a no-op unless boss-presentation-twins is
         // the instance this launch selected; it owns its plan/ready/kill barriers and its receipts.
         if (RealPlayBossPresentationTwinsCase.Mode) RealPlayBossPresentationTwinsCase.Step();
+        // #86: the Cannonbalrog presentation entry's own per-frame sampler, a no-op unless
+        // boss-presentation-cannonbalrog is the instance this launch selected.
+        if (BossPresentationCannonbalrogMode) ObserveBossPresentationCannonbalrogFrame();
         if (ChainGunnerMode) ObserveChainGunnerFrame();
         // #72: this entry's own per-frame sampler, a no-op unless circleburst-challenge-links is the
         // instance this launch selected.
@@ -1869,6 +1872,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 else if (ReplicaHitMode) yield return ReplicaHitChecks();
                 // #79: the twins presentation entry owns its case loop, its barriers and one receipt per case.
                 else if (RealPlayBossPresentationTwinsCase.Mode) yield return RealPlayBossPresentationTwinsCase.RunChecks(output, role);
+                // #86: the Cannonbalrog presentation entry owns its case loop, its barriers and its receipts.
+                else if (BossPresentationCannonbalrogMode) yield return BossPresentationCannonbalrogChecks();
                 else yield return ProjectileInstanceChecks();
                 yield break;
             }

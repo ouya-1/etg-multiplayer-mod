@@ -153,6 +153,8 @@ public static class ProjectileInstanceArenaPlan
     // #80: the Gatling Gull entrance/fight/death/crow-outro sequence is staged at the frozen default
     // room's centre; the shared empty layout is what both peers compare, and no layout change is requested.
     public const string BossIntroGullInstanceId = "bossintro-gull";
+    // #86: Cannonbalrog presentation entry (intro/main/trail smoke, Mergo black room, independent eyes).
+    public const string BossPresentationCannonbalrogInstanceId = "boss-presentation-cannonbalrog";
     // #51/#66/#67: these three wrappers request the arena the same way the entries above do; their
     // ids were simply never added to the admission list, so a launch was refused before any probe
     // work started ("The deterministic fixture arena is admitted only for instance ...").
@@ -590,6 +592,8 @@ public static class ProjectileInstanceArenaPlan
         new Admission(BossPresentationBulletKingInstanceId, Default),
         // #80: the Gatling Gull presentation entry stages the entrance/death/outro at the same centre.
         new Admission(BossIntroGullInstanceId, Default),
+        // #86: the Cannonbalrog entry measures in the same frozen peer-identical room.
+        new Admission(BossPresentationCannonbalrogInstanceId, Default),
     };
 
     // The layout this launch measures in. It is a pure function of the instance id, so both peers
