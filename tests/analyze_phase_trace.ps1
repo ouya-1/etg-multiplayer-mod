@@ -24,7 +24,7 @@ if ($Out) { $outDir = [IO.Path]::GetFullPath($Out) } else {
 }
 $null = New-Item -ItemType Directory -Path $outDir -Force
 $phases = @('updateMs','modHookMs','modOverlapMs','otherUpdateMs','probeLateMs','preRenderMs','renderCpuMs','frameGapWaitMs','postRenderGapMs','unaccountedMs','phasesSumMs')
-$header = @('frame','realSeconds','totalMs','updateMs','modHookMs','modOverlapMs','otherUpdateMs','probeLateMs','preRenderMs','renderCpuMs','frameGapWaitMs','postRenderGapMs','unaccountedMs','phasesSumMs','gc0Delta','gcInPhase','gc1Delta','heapBytes','deltaTimeMs','loading','longFrame','maxPhase','classify','renderPresentMs','frameEndGapMs','cpuUserMs','cpuKernelMs','wallMinusCpuMs','pageFaults','mainCpuUserMs','mainCpuKernelMs','enemyProjectiles','playerProjectiles','otherProjectiles')
+$header = @('frame','realSeconds','totalMs','updateMs','modHookMs','modOverlapMs','otherUpdateMs','probeLateMs','preRenderMs','renderCpuMs','frameGapWaitMs','postRenderGapMs','unaccountedMs','phasesSumMs','gc0Delta','gcInPhase','gc1Delta','heapBytes','deltaTimeMs','loading','longFrame','maxPhase','classify','renderPresentMs','frameEndGapMs','cpuUserMs','cpuKernelMs','wallMinusCpuMs','pageFaults','mainCpuUserMs','mainCpuKernelMs','enemyProjectiles','playerProjectiles','otherProjectiles','modAllocKb')
 $summary = [ordered]@{
     schema = 1; ticket = '#302'; mode = 'phase-trace'; productAcceptance = $false; nativeExecution = $false
     sourceRun = $runPath; tsv = if (Test-Path -LiteralPath $tsv) { $tsv } else { $null }
@@ -76,6 +76,7 @@ if (Test-Path -LiteralPath $tsv) {
         $enemyProjectiles = [Collections.Generic.List[double]]::new()
         $playerProjectiles = [Collections.Generic.List[double]]::new()
         $otherProjectiles = [Collections.Generic.List[double]]::new()
+        $modAlloc = [Collections.Generic.List[double]]::new()
         $totals = [Collections.Generic.List[double]]::new()
         foreach ($row in $gameplay) {
             $unaccountedRaw.Add([double]::Parse($row[12], [Globalization.NumberStyles]::Float, $invariant))
@@ -91,13 +92,14 @@ if (Test-Path -LiteralPath $tsv) {
                 $enemyProjectiles.Add([double]::Parse($row[31], [Globalization.NumberStyles]::Float, $invariant))
                 $playerProjectiles.Add([double]::Parse($row[32], [Globalization.NumberStyles]::Float, $invariant))
                 $otherProjectiles.Add([double]::Parse($row[33], [Globalization.NumberStyles]::Float, $invariant))
+                $modAlloc.Add([double]::Parse($row[34], [Globalization.NumberStyles]::Float, $invariant))
             }
             $totals.Add([double]::Parse($row[2], [Globalization.NumberStyles]::Float, $invariant))
             for ($i = 0; $i -lt $phases.Count; $i++) {
                 $values[$phases[$i]].Add([double]::Parse($row[$i + 3], [Globalization.NumberStyles]::Float, $invariant))
             }
         }
-        $summary.checks.rowsHave34Columns = (@($gameplay | Where-Object { $_.Count -eq 34 }).Count -eq $gameplay.Count)
+        $summary.checks.rowsHave35Columns = (@($gameplay | Where-Object { $_.Count -eq 35 }).Count -eq $gameplay.Count)
         $summary.checks.frameGapAlwaysMinusOne = (@($gameplay | Where-Object { $_.Count -gt 10 -and $_[10] -ne '-1' }).Count -eq 0)
         $deltaMax = 0.0
         foreach ($row in $gameplay) {
@@ -123,6 +125,7 @@ if (Test-Path -LiteralPath $tsv) {
         if ($enemyProjectiles.Count -gt 0) { $summary.phases['enemyProjectiles'] = Get-PhaseStats ($enemyProjectiles.ToArray()) }
         if ($playerProjectiles.Count -gt 0) { $summary.phases['playerProjectiles'] = Get-PhaseStats ($playerProjectiles.ToArray()) }
         if ($otherProjectiles.Count -gt 0) { $summary.phases['otherProjectiles'] = Get-PhaseStats ($otherProjectiles.ToArray()) }
+        if ($modAlloc.Count -gt 0) { $summary.phases['modAllocKb'] = Get-PhaseStats ($modAlloc.ToArray()) }
         $totalsStats = Get-PhaseStats ($totals.ToArray())
         $summary.phases['totalMs'] = $totalsStats
         $longRows = @($gameplay | Where-Object { $_[20] -eq '1' })
@@ -242,6 +245,7 @@ if ($summary.phases.Contains('mainCpuKernelMs')) { $mdPhases += 'mainCpuKernelMs
 if ($summary.phases.Contains('enemyProjectiles')) { $mdPhases += 'enemyProjectiles' }
 if ($summary.phases.Contains('playerProjectiles')) { $mdPhases += 'playerProjectiles' }
 if ($summary.phases.Contains('otherProjectiles')) { $mdPhases += 'otherProjectiles' }
+if ($summary.phases.Contains('modAllocKb')) { $mdPhases += 'modAllocKb' }
 if ($summary.phases.Contains('unaccountedNoUpdateBoundary')) { $mdPhases += 'unaccountedNoUpdateBoundary' }
 foreach ($name in $mdPhases) {
     $s = $summary.phases[$name]
@@ -278,7 +282,7 @@ foreach ($a in $summary.sleepyAlignment) { $md.Add('| ' + $a.sleepyHotspot + ' |
 $md.Add('')
 $md.Add('## 自检')
 $md.Add('')
-$md.Add(('- headerMatches=' + $summary.checks.headerMatches + '；rowsHave34Columns=' + $summary.checks.rowsHave34Columns))
+$md.Add(('- headerMatches=' + $summary.checks.headerMatches + '；rowsHave35Columns=' + $summary.checks.rowsHave35Columns))
 $md.Add(('- frameGapAlwaysMinusOne=' + $summary.checks.frameGapAlwaysMinusOne + '；maxPhaseSumDeltaMs=' + $summary.checks.maxPhaseSumDeltaMs))
 if ($summary.statusFileUncovered) { $md.Add('- status.uncovered：' + (@($summary.statusFileUncovered) -join ', ')) }
 $mdPath = Join-Path $outDir 'summary.md'
