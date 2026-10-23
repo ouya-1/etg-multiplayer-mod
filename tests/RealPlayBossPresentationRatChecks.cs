@@ -1,0 +1,931 @@
+
+// ---------------------------------------------------------------- second half: window / cases / receipts
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using Dungeonator;
+using FullSerializer;
+using UnityEngine;
+
+public sealed partial class RealPlayProbe
+{
+    private bool ratArenaRequested, ratArenaIdentityOk, ratArenaEntrance;
+    private string ratArenaIdentity = "-", ratArenaLayoutHash = "-", ratArenaProblem = "-";
+    private int ratArenaRoomIndex = -1, ratArenaPrototypeIndex = -1;
+    private int ratPerfFrames, ratPerfOver50, ratPerfOver100;
+    private float ratPerfP50, ratPerfP95, ratPerfP99, ratPerfMax;
+
+    private bool RatHostRegistered(AIActor actor)
+    {
+        if (actor == null) return false;
+        IDictionary states = null;
+        try { states = Field<IDictionary>("enemyStates"); }
+        catch (Exception) { return false; }
+        if (states == null) return false;
+        foreach (DictionaryEntry entry in states)
+        {
+            AIActor candidate = null;
+            try { candidate = Member<AIActor>(entry.Value, "actor"); }
+            catch (Exception) { }
+            if (ReferenceEquals(candidate, actor)) return true;
+        }
+        return false;
+    }
+
+    private IEnumerator RatWaitUntil(string label, Func<bool> predicate, float seconds)
+    {
+        float deadline = Time.realtimeSinceStartup + seconds;
+        while (Time.realtimeSinceStartup < deadline)
+        {
+            bool done = false;
+            try { done = predicate(); }
+            catch (Exception error) { Log("RAT-WAIT " + label + " threw: " + error.Message); }
+            if (done) yield break;
+            yield return null;
+        }
+        Log("RAT-WAIT timeout label=" + label + " stage=" + ratStage);
+    }
+
+    private IEnumerator RatObserveWindow(float seconds)
+    {
+        float deadline = Time.realtimeSinceStartup + seconds;
+        while (Time.realtimeSinceStartup < deadline) yield return null;
+    }
+
+    private void RatCheck(string group, string caseName, bool passed, string name, string observed)
+    {
+        if (!ratGroups.ContainsKey(group))
+        { ratGroupsOrder.Add(group); ratGroups[group] = new List<string>(); }
+        if (ratChecks.Count >= RatCheckRowsCap) { ratCheckRowsDropped++; return; }
+        if (!ratGroups[group].Contains(name)) ratGroups[group].Add(name);
+        ratChecks.Add(ChancebulonObject("group", group, "case", caseName, "name", name,
+            "passed", passed, "observed", observed == null ? "-" : observed));
+        if (!passed && String.Equals(group, "harness", StringComparison.Ordinal)) ratHarnessFailed = true;
+    }
+
+    private void RatUnobserved(string group, string caseName, string name, string why)
+    {
+        string row = group + ":" + caseName + ":" + name + "=" + why;
+        if (!ratUnobserved.Contains(row) && ratUnobserved.Count < 64) ratUnobserved.Add(row);
+    }
+
+    private void RatAddUncovered(string row)
+    {
+        if (!ratUncovered.Contains(row) && ratUncovered.Count < 32) ratUncovered.Add(row);
+    }
+
+    private bool RatCaseSelected(string caseName)
+    {
+        for (int i = 0; i < ratCases.Count; i++)
+            if (String.Equals(ratCases[i], caseName, StringComparison.Ordinal)) return true;
+        return false;
+    }
+
+    private string[] RatParseCases(string argument, out string problem)
+    {
+        problem = null;
+        List<string> parsed = new List<string>();
+        if (String.IsNullOrEmpty(argument) || String.Equals(argument, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            for (int i = 0; i < RatCaseOrder.Length; i++) parsed.Add(RatCaseOrder[i]);
+            return parsed.ToArray();
+        }
+        string[] parts = argument.Split(',');
+        for (int i = 0; i < parts.Length; i++)
+        {
+            string one = parts[i].Trim();
+            bool known = false;
+            for (int k = 0; k < RatCaseOrder.Length; k++)
+                if (String.Equals(one, RatCaseOrder[k], StringComparison.OrdinalIgnoreCase)) known = true;
+            if (!known) { problem = "unknown case '" + one + "'"; return null; }
+            if (!parsed.Contains(one)) parsed.Add(one);
+        }
+        if (parsed.Count == 0) { problem = "no case selected"; return null; }
+        return parsed.ToArray();
+    }
+
+    // ---------------------------------------------------------------- the window
+    private IEnumerator BossPresentationRatChecks()
+    {
+        PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (player == null || player.healthHaver == null)
+        {
+            ratHarnessFailed = true;
+            InstanceFatal(false, "FAIL_HARNESS", "no primary player is available for the Resourceful Rat presentation entry");
+            yield break;
+        }
+        try
+        {
+            projectileInstanceIssue = RatIssue;
+            Application.targetFrameRate = int.Parse(Arg("-etgm-projectile-fps"), CultureInfo.InvariantCulture);
+            QualitySettings.vSyncCount = 0;
+            RoomHandler room = player.CurrentRoom;
+            ratArenaRequested = ProjectileInstanceArena.Enabled;
+            string problem = null;
+            ratArenaIdentityOk = ratArenaRequested && ProjectileInstanceArena.Validate(room, out problem,
+                out ratArenaRoomIndex, out ratArenaPrototypeIndex);
+            ratArenaProblem = problem == null ? "-" : problem;
+            if (!ratArenaIdentityOk)
+            {
+                ratHarnessFailed = true;
+                InstanceFatal(false, "FAIL_ARENA", "Resourceful Rat fixture arena is not established: " + ratArenaProblem);
+                yield break;
+            }
+            ratArenaEntrance = ProjectileInstanceArena.IsGeneratedEntrance(room);
+            ratArenaIdentity = ProjectileInstanceArena.DescribePrototype(ProjectileInstanceArena.Prototype);
+            ratArenaLayoutHash = Convert.ToUInt32(Call("LocalLayoutHash")).ToString("X8", CultureInfo.InvariantCulture);
+            if (player.healthHaver.PreventAllDamage)
+            {
+                ratHarnessFailed = true;
+                InstanceFatal(false, "NOT_OBSERVED", "normal damage must remain enabled");
+                yield break;
+            }
+            RequestFixtureHealth();
+            ratPlayer = player;
+            ratRoom = room;
+            ratCasesArgument = Arg("-etgm-boss-presentation-cases");
+            string caseProblem;
+            string[] cases = RatParseCases(ratCasesArgument, out caseProblem);
+            if (cases == null)
+            {
+                ratHarnessFailed = true;
+                InstanceFatal(false, "FAIL_HARNESS", "the Resourceful Rat case argument is invalid: " + caseProblem);
+                yield break;
+            }
+            for (int i = 0; i < cases.Length; i++) ratCases.Add(cases[i]);
+            ratBossArgument = Arg("-etgm-boss-presentation-boss");
+            if (String.IsNullOrEmpty(ratBossArgument)) ratBossArgument = "resourceful-rat";
+            if (!String.Equals(ratBossArgument, "resourceful-rat", StringComparison.OrdinalIgnoreCase))
+            {
+                ratHarnessFailed = true;
+                InstanceFatal(false, "FAIL_HARNESS", "this entry binds resourceful-rat only, got '"
+                    + ratBossArgument + "'");
+                yield break;
+            }
+            Log("RAT cases=" + String.Join(",", ratCases.ToArray()) + " boss=" + ratBossArgument);
+            ratRunning = true;
+            ratStartedFrame = Time.frameCount;
+            ratStartedSeconds = Time.realtimeSinceStartup;
+            Vector2 center = room.area.UnitCenter;
+            player.WarpToPoint(center + new Vector2(role == "A" ? RatPlayerStandoff : -RatPlayerStandoff, -6f), false, true);
+            RatHookInput();
+            if (!RatDiscover(out problem))
+            {
+                InstanceFatal(false, "FAIL_HARNESS", problem);
+                ratHarnessFailed = true;
+                yield break;
+            }
+            Log("RAT binding entry=" + ratEntryName + " prefab=" + ratPrefabName + " guid=" + ratGuid
+                + " scanned=" + ratScanned + " matches=" + ratMatches);
+            if (role == "A")
+            {
+                if (!RatSpawn(player, room, out problem))
+                {
+                    InstanceFatal(false, "FAIL_HARNESS", problem);
+                    ratHarnessFailed = true;
+                    yield break;
+                }
+                yield return RatWaitUntil("authority-rat-registered", delegate { return RatHostRegistered(ratActor); }, RatSpawnTimeoutSeconds);
+                if (!RatHostRegistered(ratActor))
+                {
+                    InstanceFatal(false, "FAIL_HARNESS", "the placed rat actor was not registered by the product.");
+                    ratHarnessFailed = true;
+                    yield break;
+                }
+            }
+            else
+            {
+                yield return RatWaitUntil("client-rat-replica", delegate
+                { return ratClientRat != null && ratClientRat.actor != null; }, RatReplicaWaitSeconds);
+            }
+            yield return Barrier("rat-ready");
+
+            bool mechSelected = RatCaseSelected("mech-transition");
+            if (mechSelected && role == "A")
+            {
+                if (!RatSpawnMech(player, room, out problem))
+                {
+                    ratMechProblem = problem;
+                    ratHarnessFailed = true;
+                    Log("RAT mech spawn failed: " + problem);
+                }
+                else
+                {
+                    yield return RatWaitUntil("authority-mech-registered", delegate { return RatHostRegistered(ratMechActor); }, RatSpawnTimeoutSeconds);
+                }
+            }
+            else if (mechSelected && role != "A")
+            {
+                yield return RatWaitUntil("client-mech-replica", delegate
+                { return ratClientMech != null && ratClientMech.actor != null; }, RatReplicaWaitSeconds);
+            }
+            yield return Barrier("rat-setup");
+
+            for (int i = 0; i < ratCases.Count; i++)
+            {
+                string caseName = ratCases[i];
+                if (!ratCompletedCases.Contains(caseName))
+                {
+                    ratStage = caseName;
+                    yield return StartCoroutine(RatRunCase(caseName));
+                    ratCompletedCases.Add(caseName);
+                    RatRecordStage(caseName);
+                }
+                yield return Barrier("rat-" + caseName + "-recorded");
+            }
+            RatEvaluate();
+        }
+        finally
+        {
+            ratRunning = false;
+            RatUnhookInput();
+            if (fixtureHealthArmed) fixtureHealthRestored = InstanceRestoreFixtureHealth();
+            WriteBossPresentationRatEvidence();
+        }
+    }
+
+    private IEnumerator RatRunCase(string caseName)
+    {
+        if (String.Equals(caseName, "dialogue", StringComparison.Ordinal))
+        {
+            yield return StartCoroutine(RatCaseDialogue());
+            yield break;
+        }
+        if (String.Equals(caseName, "burrow", StringComparison.Ordinal))
+        {
+            yield return StartCoroutine(RatCaseBurrow());
+            yield break;
+        }
+        if (String.Equals(caseName, "mech-transition", StringComparison.Ordinal))
+        {
+            yield return StartCoroutine(RatCaseMechTransition());
+            yield break;
+        }
+        RatCheck("harness", caseName, false, "known case", "unknown case '" + caseName + "'");
+    }
+
+    // ---------------------------------------------------------------- dialogue
+    private IEnumerator RatCaseDialogue()
+    {
+        ratStage = "dialogue";
+        if (role != "A")
+        {
+            float until = Time.realtimeSinceStartup + 8f;
+            while (Time.realtimeSinceStartup < until) yield return null;
+            RatCheck("harness", "dialogue", ratClientTextBoxSamples > 0,
+                "client sampled the dialogue window", "samples=" + ratClientTextBoxSamples
+                + " maxTextBoxes=" + ratClientTextboxMax);
+            yield break;
+        }
+        if (ratGeneric == null || ratIntro == null)
+        {
+            RatCheck("objectExists", "dialogue", false, "the rat intro components exist", "generic/intro=null");
+            yield break;
+        }
+        ratIntroTriggered = true;
+        ratIntroBeginFrame = Time.frameCount;
+        try { ratGeneric.TriggerSequence(ratPlayer); }
+        catch (Exception error)
+        {
+            RatCheck("screenVisible", "dialogue", false, "the native GenericIntroDoer.TriggerSequence ran",
+                "threw: " + error.Message);
+            yield break;
+        }
+        float deadline = Time.realtimeSinceStartup + RatIntroTimeoutSeconds;
+        int advanceRequests = 0;
+        int lastRequestFrame = -100;
+        bool finished = false;
+        while (Time.realtimeSinceStartup < deadline)
+        {
+            RatSampleTextboxes();
+            bool running = false;
+            try { running = Convert.ToBoolean(RatGenericRunningField.GetValue(ratGeneric), CultureInfo.InvariantCulture); }
+            catch (Exception) { }
+            try { finished = ratIntro.IsIntroFinished; }
+            catch (Exception) { finished = false; }
+            // ratTextBoxCount is reset to 0 by RatSampleTextboxes when no box is visible, so it means
+            // "a box is on screen now" and does not depend on which child transform the intro doer uses.
+            bool boxNow = ratTextBoxCount > 0;
+            if (boxNow && Time.frameCount - lastRequestFrame > 12)
+            {
+                RatRequestAdvance();
+                advanceRequests++;
+                lastRequestFrame = Time.frameCount;
+            }
+            if (finished && !running) break;
+            yield return null;
+        }
+        RatSampleTextboxes();
+        ratAdvancePresses = ratAdvanceCommits;
+        ratIntroCompleted = finished;
+        ratIntroEndFrame = Time.frameCount;
+        ratMouthObservable = false;
+        for (int i = 0; i < ratMouthClips.Count; i++)
+        {
+            string clip = ratMouthClips[i];
+            if (clip.IndexOf("talk", StringComparison.OrdinalIgnoreCase) >= 0
+                || clip.IndexOf("mouth", StringComparison.OrdinalIgnoreCase) >= 0
+                || clip.IndexOf("speak", StringComparison.OrdinalIgnoreCase) >= 0) ratMouthObservable = true;
+        }
+        RatCheck("objectExists", "dialogue", ratSpawned && ratIntro != null && ratGeneric != null && ratDeath != null,
+            "the original rat prefab carries controller/intro/generic/death",
+            "entry=" + ratEntryName + " prefab=" + ratPrefabName + " spawned=" + ratSpawned);
+        RatCheck("screenVisible", "dialogue", ratTextBoxSeen && ratTextBoxParentIsRat && ratTextBoxText != "-",
+            "the native intro showed a text box on the rat (speech text observable)",
+            "seen=" + ratTextBoxSeen + " parentIsRat=" + ratTextBoxParentIsRat + " text=" + ratTextBoxText);
+        RatCheck("screenVisible", "dialogue", ratIntroCompleted && ratPhasesSeen.Count >= 1,
+            "the native intro finished after the dialogue", "finished=" + ratIntroCompleted
+            + " phases=" + ratPhasesSeen.Count + " advanceRequests=" + advanceRequests);
+        RatCheck("peersSync", "dialogue", ratAdvancePresses >= 1,
+            "at least one native advance press was committed", "advancePresses=" + ratAdvancePresses);
+        if (!ratTextMatchedCandidate)
+            RatUnobserved("screenVisible", "dialogue", "text-table-match",
+                "the shown text did not compare equal to any #RATFIGHTINTRO_* string this process could resolve");
+        if (!ratMouthObservable)
+        {
+            RatUnobserved("screenVisible", "dialogue", "cell:mouth-animation",
+                "native TalkRaw only calls TextBoxManager.ShowTextBox/ClearTextBox (decompiled/ResourcefulRatIntroDoer.cs:96-106);"
+                + " SpecificIntroDoer.StartIntro is empty (:29-31); observed clips=" + String.Join(",", ratMouthClips.ToArray()));
+            RatAddUncovered("UNCOVERED(cell:rat-dialogue-mouth-animation): 原生对白协程没有嘴型/动画播放调用（decompiled/ResourcefulRatIntroDoer.cs:96-106；decompiled/SpecificIntroDoer.cs:29-31），"
+                + "嘴型不可观测；只发布发言文本与 intro animator 的 clip 名，不用文本出现代证嘴型。");
+        }
+        RatUnobserved("screenVisible", "dialogue", "fixture:rat-intro-writes-gamestats-flags",
+            "native SelectIntroString calls GameStatsManager.SetFlag (decompiled/ResourcefulRatIntroDoer.cs:30-75),"
+            + " so the chosen line depends on the runtime save's flags; the runner owns save backup/restore");
+        RatAddUncovered("UNCOVERED(fixture:rat-intro-writes-gamestats-flags): 原生 SelectIntroString 会写 GameStatsManager 标记"
+            + "（decompiled/ResourcefulRatIntroDoer.cs:30-75），重复窗口会选不同台词；只影响 runtime save，正式存档由 runner 备份/还原，"
+            + "夹具不改产品统计，也不假定固定台词。");
+    }
+
+    // ---------------------------------------------------------------- burrow
+    private IEnumerator RatCaseBurrow()
+    {
+        ratStage = "burrow";
+        if (role != "A")
+        {
+            yield return RatWaitUntil("client-burrow-removal", delegate
+            { return ratClientRat != null && ratClientRat.goneFrame >= 0; }, 15f);
+            string clips = ratClientRat == null ? "-" : (ratClientRat.firstClip + ".." + ratClientRat.lastClip);
+            // The client's replica values are gap evidence, not a product assertion: a missing replica must not
+            // turn the window into a harness failure. This check only proves the observation path ran.
+            RatCheck("harness", "burrow", ratFrameDeltas.Count > 0,
+                "client sampled frames during the burrow case",
+                "id=" + (ratClientRat == null ? -1 : ratClientRat.id) + " first..last=" + clips
+                + " goneFrame=" + (ratClientRat == null ? -1 : ratClientRat.goneFrame)
+                + " tombstoned=" + (ratClientRat != null && ratClientRat.tombstoned)
+                + " frames=" + ratFrameDeltas.Count);
+            RatAddUncovered("UNCOVERED(product-gap:rat-burrow-death-show): 主机死亡当帧 IsDead 即把实体移出 0x10 快照 alive 表"
+                + "（src/EtgMultiplayerMod.cs:3298-3303），客机收不到 move/dodge/pitfall；手动死亡演出白名单不含 ResourcefulRatDeathController"
+                + "（src/EtgMultiplayerBossDeath.cs:32-49；src/EtgMultiplayerMod.cs:3314）。客机实测 first..last=" + clips
+                + " goneFrame=" + (ratClientRat == null ? -1 : ratClientRat.goneFrame) + "，只作 gap 证据，不判 PASS。");
+            yield break;
+        }
+        if (ratActor == null || ratActor.healthHaver == null)
+        {
+            RatCheck("objectExists", "burrow", false, "the rat actor is alive before the scheduled death",
+                "actor/health=null");
+            yield break;
+        }
+        HealthHaver health = ratActor.healthHaver;
+        ratDeathPreconditions = health.ManualDeathHandling && health.OverrideKillCamTime.HasValue
+            && Math.Abs(health.OverrideKillCamTime.Value - 5f) < 0.001f && health.TrackDuringDeath;
+        RatCheck("objectExists", "burrow", ratDeathPreconditions,
+            "the native death controller installed ManualDeathHandling/OverrideKillCamTime=5/TrackDuringDeath",
+            "manual=" + health.ManualDeathHandling + " killCam=" + (health.OverrideKillCamTime.HasValue
+                ? health.OverrideKillCamTime.Value.ToString("0.###", CultureInfo.InvariantCulture) : "null")
+            + " track=" + health.TrackDuringDeath);
+        ratPitfallBefore = RatCountOpenPitfallCells();
+        string problem;
+        if (!RatAttachRoomController(out problem))
+        {
+            RatCheck("harness", "burrow", false, "the fixture rat room controller was attached", problem);
+            yield break;
+        }
+        yield return RatWaitUntil("room-controller-late-start", delegate
+        {
+            if (ratRoomController == null) return false;
+            RoomHandler wired = null;
+            try { wired = Member<RoomHandler>(ratRoomController, "m_ratRoom"); }
+            catch (Exception) { }
+            return wired != null;
+        }, 8f);
+        ratDeathFrame = Time.frameCount;
+        try
+        {
+            health.ApplyDamage(health.GetCurrentHealth() + health.Armor + 100000f, Vector2.right,
+                "etgm-rat-burrow-presentation", CoreDamageTypes.None, DamageCategory.Unstoppable, true, null, true);
+        }
+        catch (Exception error)
+        {
+            RatCheck("screenVisible", "burrow", false, "the real HealthHaver.ApplyDamage dispatched the death",
+                "threw: " + error.Message);
+            yield break;
+        }
+        ratDeathDispatched = true;
+        yield return RatWaitUntil("burrow-actor-destroyed", delegate { return ratActor == null; }, RatDeathTimeoutSeconds);
+        float pitDeadline = Time.realtimeSinceStartup + 6f;
+        while (Time.realtimeSinceStartup < pitDeadline)
+        {
+            int open = RatCountOpenPitfallCells();
+            if (open > ratPitfallBefore) break;
+            yield return null;
+        }
+        ratPitfallAfter = RatCountOpenPitfallCells();
+        yield return RatObserveWindow(1.5f);
+        string sequence = String.Join(">", ratClipSequence.ToArray());
+        ratBurrowSequence = sequence;
+        bool hasMove = ratClipSequence.Contains("move");
+        bool hasDodge = ratClipSequence.Contains("dodge");
+        bool hasPitfall = ratClipSequence.Contains("pitfall");
+        RatCheck("screenVisible", "burrow", hasMove && hasDodge && hasPitfall,
+            "the native burrow played move>dodge>pitfall", "clipSequence=" + sequence);
+        RatCheck("peersSync", "burrow", ratPitfallAfter > ratPitfallBefore,
+            "the room controller opened the authored 4x4 pitfall cells",
+            "before=" + ratPitfallBefore + " after=" + ratPitfallAfter + " cells=" + ratPitfallCells);
+        RatCheck("screenVisible", "burrow", ratKillCamSeen && ratKillCamCountdownSeen,
+            "BossKillCam accepted the native phase countdown 0.5",
+            "killCamSeen=" + ratKillCamSeen + " countdownMin=" + ratKillCamCountdown
+            + " countdownSeen=" + ratKillCamCountdownSeen);
+        RatCheck("peersSync", "burrow", ratActorGoneFrame >= 0,
+            "the native death sequence destroyed the rat actor", "goneFrame=" + ratActorGoneFrame);
+        RatUnobserved("screenVisible", "burrow", "fixture:grate-animation-not-authored",
+            "arena has no authored rat_grate resource; grateAnimator borrows the rat's own animator so OpenGrate"
+            + " does not throw, but the grate clip lookup fails and is recorded as grateClipPresent=false");
+        RatAddUncovered("UNCOVERED(fixture:grate-animation-not-authored): arena 无鼠王房 prefab 的原生格栅；夹具补同类型"
+            + " ResourcefulRatBossRoomController 并借用鼠王自己的 animator，rat_grate clip 不存在（只记录，不伪造格栅动画）。");
+        RatAddUncovered("UNCOVERED(fixture:pitfall-geometry-not-authored): EnablePitfalls 只翻 4x4 格的 fallingPrevented 标志；"
+            + "arena 没有 PIT 格，玩家不会真的坠落，坑洞物理不在本夹具。");
+    }
+
+    // ---------------------------------------------------------------- mech transition
+    private IEnumerator RatCaseMechTransition()
+    {
+        ratStage = "mech-transition";
+        if (role != "A")
+        {
+            float until = Time.realtimeSinceStartup + 14f;
+            while (Time.realtimeSinceStartup < until) yield return null;
+            RatCheck("harness", "mech-transition", ratFrameDeltas.Count > 0,
+                "client sampled frames during the mech-transition case", "id=" + (ratClientMech == null ? -1 : ratClientMech.id)
+                + " firstClip=" + (ratClientMech == null ? "-" : ratClientMech.firstClip)
+                + " zoomMax=" + ratClientZoomMax + " clientBossIntro=" + ratClientBossIntroSeen
+                + " frames=" + ratFrameDeltas.Count);
+            RatAddUncovered("UNCOVERED(product-gap:rat-mech-room-transition): 客机没有跨房执行器（src/EtgMultiplayerRooms.cs:13 只有 0x74 房间状态；"
+                + "src/EtgMultiplayerDungeonLayout.cs:332/:506 只静态带 TargetPitfallRoom/DarkSouls 依赖），客机实测 zoomMax="
+                + ratClientZoomMax + " clientBossIntro=" + ratClientBossIntroSeen
+                + "；不把 0x70 入场帧或合成入场当作房间接管。");
+            yield break;
+        }
+        string problem;
+        if (!ratMechSpawned)
+        {
+            RatCheck("objectExists", "mech-transition", false, "the metal gear rat prefab was discovered and spawned",
+                ratMechProblem == null ? "-" : ratMechProblem);
+            yield break;
+        }
+        if (!RatHostRegistered(ratMechActor))
+        {
+            RatCheck("harness", "mech-transition", false, "the metal gear rat actor registered in the product",
+                "actor=" + (ratMechActor == null ? "null" : ratMechActor.name));
+            yield break;
+        }
+        if (ratActor == null)
+        {
+            if (!RatSpawn(ratPlayer, ratRoom, out problem))
+            {
+                RatCheck("harness", "mech-transition", false, "a fresh rat actor for the transition case was placed", problem);
+                yield break;
+            }
+            yield return RatWaitUntil("authority-rat2-registered", delegate { return RatHostRegistered(ratActor); }, RatSpawnTimeoutSeconds);
+        }
+        if (ratActor == null || ratActor.healthHaver == null)
+        {
+            RatCheck("harness", "mech-transition", false, "a live rat actor exists before the transition death",
+                "actor/health=null");
+            yield break;
+        }
+        if (!RatAttachRoomController(out problem))
+        {
+            RatCheck("harness", "mech-transition", false, "the fixture rat room controller was attached", problem);
+            yield break;
+        }
+        yield return RatWaitUntil("room-controller-wiring", delegate
+        {
+            if (ratRoom == null) return false;
+            try { return ratRoom.TargetPitfallRoom != null && ratRoom.OnTargetPitfallRoom != null; }
+            catch (Exception) { return false; }
+        }, 10f);
+        ratMechWiring = ratRoom != null && ratRoom.TargetPitfallRoom != null
+            && ratRoom.OnTargetPitfallRoom != null;
+        ratMechWiringTargetSameRoom = ratRoom != null
+            && ReferenceEquals(ratRoom.TargetPitfallRoom, ratRoom);
+        ratMechWiringForcePitfall = ratRoom != null && ratRoom.ForcePitfallForFliers;
+        ratMechWiringFrame = Time.frameCount;
+        RatCheck("peersSync", "mech-transition", ratMechWiring,
+            "the native room controller wired TargetPitfallRoom + OnTargetPitfallRoom",
+            "wiring=" + ratMechWiring + " sameRoom=" + ratMechWiringTargetSameRoom
+            + " forcePitfallForFliers=" + ratMechWiringForcePitfall + " problem=" + ratMechProblem);
+        if (!ratMechWiring)
+        {
+            RatCheck("harness", "mech-transition", false, "the native room controller produced the pitfall callback",
+                "TargetPitfallRoom/OnTargetPitfallRoom stayed null; arena has only one room");
+            yield break;
+        }
+        yield return RatWaitUntil("mech-static-list", delegate
+        {
+            return ratMechActor != null && StaticReferenceManager.AllEnemies != null
+                && StaticReferenceManager.AllEnemies.Contains(ratMechActor);
+        }, 6f);
+        if (ratMechActor == null || StaticReferenceManager.AllEnemies == null
+            || !StaticReferenceManager.AllEnemies.Contains(ratMechActor))
+        {
+            RatCheck("harness", "mech-transition", false,
+                "the spawned metal gear rat reached StaticReferenceManager.AllEnemies",
+                "the native DoMetalGearPitfall lookup would fail for this actor");
+            yield break;
+        }
+        HealthHaver health = ratActor.healthHaver;
+        if (!health.IsDead)
+        {
+            try
+            {
+                health.ApplyDamage(health.GetCurrentHealth() + health.Armor + 100000f, Vector2.right,
+                    "etgm-rat-mech-transition", CoreDamageTypes.None, DamageCategory.Unstoppable, true, null, true);
+            }
+            catch (Exception error)
+            {
+                RatCheck("harness", "mech-transition", false, "the transition death was dispatched by real damage",
+                    "threw: " + error.Message);
+                yield break;
+            }
+        }
+        yield return RatWaitUntil("transition-rat-destroyed", delegate { return ratActor == null; }, RatDeathTimeoutSeconds);
+        ratMechCallbackCalled = true;
+        ratMechCallbackFrame = Time.frameCount;
+        try
+        {
+            ratRoom.OnTargetPitfallRoom();
+            ratMechCallbackInvoked = true;
+        }
+        catch (Exception error)
+        {
+            RatCheck("harness", "mech-transition", false, "the native room callback ran",
+                "threw: " + error.Message);
+            yield break;
+        }
+        yield return RatObserveWindow(9f);
+        RatCheck("screenVisible", "mech-transition", ratMechCameraLocked
+            && ratMechZoomAtCallback >= 0.55f && ratMechZoomAtCallback <= 0.8f,
+            "the native DoMetalGearPitfall set the 0.66 room camera", "zoomAtCallback=" + ratMechZoomAtCallback
+            + " zoomMax=" + ratMechZoomMax + " locked=" + ratMechCameraLocked);
+        RatCheck("harness", "mech-transition", ratMechInitSeen,
+            "MetalGearRatIntroDoer.Init ran in the arena (harness prerequisite for the mech intro)",
+            "init=" + ratMechInitSeen + " music=" + ratMechMusicSeen);
+        if (ratMechInitSeen)
+            RatCheck("screenVisible", "mech-transition", ratMechIntroTriggered || ratMechIntroPhaseSeen >= 1,
+                "the native metal gear rat intro was triggered by the pitfall chain",
+                "triggered=" + ratMechIntroTriggered + " phaseSeen=" + ratMechIntroPhaseSeen);
+        else
+            RatUnobserved("screenVisible", "mech-transition", "mech-intro",
+                "Init did not run, so the mech TriggerSequence half is not observable in this arena");
+        RatCheck("peersSync", "mech-transition", ratMechInputOverrideSeen && ratMechSpinfallSeen,
+            "the native chain overrode player input and spun the players down",
+            "inputOverride=" + ratMechInputOverrideSeen + " spinfall=" + ratMechSpinfallSeen);
+        RatUnobserved("screenVisible", "mech-transition", "fixture:staged-same-room",
+            "the arena has one room; the rat and metal gear rat share it, so TargetPitfallRoom points at the"
+            + " same room and no real cross-room pit fall happens");
+        RatAddUncovered("UNCOVERED(fixture:staged-same-room): arena 单房间，鼠王与机甲同房 staged；TargetPitfallRoom 指向同房，"
+            + "只触发原生 OnTargetPitfallRoom 回调后的导演链（镜头/输入覆盖/spinfall/机甲 intro），不冒充跨房衔接。");
+        RatAddUncovered("UNCOVERED(fixture:pitfall-physics): 玩家没有真的坠入 PIT 格（arena 无坑洞几何），"
+            + "PlayerController 的 pit respawn/warp 半段不在本夹具。");
+        RatAddUncovered("UNCOVERED(product-gap:rat-mech-room-transition): 客机没有跨房执行器/机甲房接管通道；本 case 只记录 A 端原生链与 B 端可观测副本，"
+            + "不把客机 0x70 入场帧或合成入场当作房间接管。");
+    }
+
+    // ---------------------------------------------------------------- stage / evaluate
+    private void RatRecordStage(string caseName)
+    {
+        Dictionary<string, object> dialogue = ChancebulonObject(
+            "triggered", ratIntroTriggered, "beginFrame", ratIntroBeginFrame, "endFrame", ratIntroEndFrame,
+            "completed", ratIntroCompleted, "phasesSeen", ratPhasesSeen.Count, "unknownPhases", ratUnknownPhases,
+            "textboxSeen", ratTextBoxSeen, "textboxParentIsRat", ratTextBoxParentIsRat,
+            "textboxText", ratTextBoxText, "textMatchedCandidate", ratTextMatchedCandidate,
+            "textboxFrames", ratTextBoxFrames, "advancePresses", ratAdvancePresses,
+            "mouthClips", ratMouthClips.ToArray(), "mouthObservable", ratMouthObservable,
+            "candidateKeys", RatIntroCandidateKeys.Length,
+            "textboxRows", ratTextboxRows.ToArray(), "rowsDropped", ratTextboxRowsDropped);
+        Dictionary<string, object> burrow = ChancebulonObject(
+            "preconditions", ratDeathPreconditions, "dispatched", ratDeathDispatched,
+            "deathFrame", ratDeathFrame, "actorGoneFrame", ratActorGoneFrame,
+            "clipSequence", ratBurrowSequence, "clipRows", ratClipRows.ToArray(),
+            "clipRowsDropped", ratClipRowsDropped,
+            "pitfallBefore", ratPitfallBefore, "pitfallAfter", ratPitfallAfter, "pitfallCells", ratPitfallCells,
+            "killCamSeen", ratKillCamSeen, "killCamCountdown", ratKillCamCountdown,
+            "killCamCountdownSeen", ratKillCamCountdownSeen);
+        Dictionary<string, object> transition = ChancebulonObject(
+            "mechEntry", ratMechEntryName, "mechGuid", ratMechGuid, "mechScanned", ratMechScanned,
+            "mechMatches", ratMechMatches, "mechReject", ratMechReject, "mechSpawned", ratMechSpawned,
+            "wiring", ratMechWiring, "wiringSameRoom", ratMechWiringTargetSameRoom,
+            "forcePitfallForFliers", ratMechWiringForcePitfall, "wiringFrame", ratMechWiringFrame,
+            "callbackInvoked", ratMechCallbackInvoked, "callbackFrame", ratMechCallbackFrame,
+            "cameraLocked", ratMechCameraLocked, "zoomMax", ratMechZoomMax, "zoomAtCallback", ratMechZoomAtCallback,
+            "inputOverrideSeen", ratMechInputOverrideSeen, "spinfallSeen", ratMechSpinfallSeen,
+            "mechIntroTriggered", ratMechIntroTriggered, "mechIntroPhaseSeen", ratMechIntroPhaseSeen,
+            "mechInitSeen", ratMechInitSeen, "mechMusicSeen", ratMechMusicSeen, "problem", ratMechProblem,
+            "rows", ratTransitionRows.ToArray(), "rowsDropped", ratTransitionRowsDropped);
+        Dictionary<string, object> client = ChancebulonObject(
+            "textboxMax", ratClientTextboxMax, "textboxSamples", ratClientTextBoxSamples,
+            "ratReplicaId", ratClientRat == null ? -1 : ratClientRat.id,
+            "ratFirstClip", ratClientRat == null ? "-" : ratClientRat.firstClip,
+            "ratLastClip", ratClientRat == null ? "-" : ratClientRat.lastClip,
+            "ratGoneFrame", ratClientRat == null ? -1 : ratClientRat.goneFrame,
+            "ratTombstoned", ratClientRat != null && ratClientRat.tombstoned,
+            "mechReplicaId", ratClientMech == null ? -1 : ratClientMech.id,
+            "mechFirstClip", ratClientMech == null ? "-" : ratClientMech.firstClip,
+            "clientBossIntro", ratClientBossIntroSeen, "bossFrameMax", ratClientBossFrameMax,
+            "cameraZoomMax", ratClientZoomMax, "rows", ratReplicaRows.ToArray());
+        Dictionary<string, object> stageRow = ChancebulonObject("case", caseName, "selected", true,
+            "role", role, "dialogue", dialogue, "burrow", burrow, "transition", transition, "client", client);
+        ratStages.Add(stageRow);
+    }
+
+    private void RatEvaluate()
+    {
+        ratPerfP50 = ProjectileCasePercentile(ratFrameDeltas, .5f) * 1000f;
+        ratPerfP95 = ProjectileCasePercentile(ratFrameDeltas, .95f) * 1000f;
+        ratPerfP99 = ProjectileCasePercentile(ratFrameDeltas, .99f) * 1000f;
+        ratPerfMax = 0f; ratPerfOver50 = 0; ratPerfOver100 = 0;
+        for (int i = 0; i < ratFrameDeltas.Count; i++)
+        {
+            float ms = ratFrameDeltas[i] * 1000f;
+            if (ms > ratPerfMax) ratPerfMax = ms;
+            if (ms > 50f) ratPerfOver50++;
+            if (ms > 100f) ratPerfOver100++;
+        }
+        ratPerfFrames = ratFrameDeltas.Count;
+        RatCheck("performance", "all", ratPerfFrames >= 100 && !Single.IsNaN(ratPerfP95) && ratPerfMax < 5000f,
+            "frame samples were collected (thresholds are published, never applied)",
+            "frames=" + ratPerfFrames + " p50=" + ratPerfP50 + " p95=" + ratPerfP95 + " p99=" + ratPerfP99
+            + " max=" + ratPerfMax + " over50=" + ratPerfOver50 + " over100=" + ratPerfOver100);
+        RatAddUncovered("UNCOVERED(product-gap:client-boss-intro-gull-only): 客机入场根精灵只对 Gatling Gull 放开"
+            + "（src/EtgMultiplayerBosses.cs:193-200/:588）。");
+        RatAddUncovered("UNCOVERED(product-gap:rat-intro-dialogue): 0x70 只发 Boss 状态（src/EtgMultiplayerBosses.cs:182-285），无 TextBox；"
+            + "客机副本组件全冻结（src/EtgMultiplayerMod.cs:2473-2498），客机不跑鼠王入场。");
+        RatAddUncovered("UNCOVERED(product-gap:rat-burrow-death-show): 死亡当帧 IsDead 即移出快照 alive 表"
+            + "（src/EtgMultiplayerMod.cs:3298-3303）；手动死亡白名单不含鼠王（src/EtgMultiplayerBossDeath.cs:32-49；:3314）。");
+        RatAddUncovered("UNCOVERED(cell:rat-dialogue-mouth-animation): 原生对白协程无嘴型/动画调用"
+            + "（decompiled/ResourcefulRatIntroDoer.cs:96-106；decompiled/SpecificIntroDoer.cs:29-31）。");
+        RatAddUncovered("UNCOVERED(fixture:grate-animation-not-authored): arena 无原生格栅资源，grateAnimator 借用鼠王 animator，"
+            + "rat_grate clip 不存在。");
+        RatAddUncovered("UNCOVERED(fixture:staged-same-room): arena 单房间，鼠王与机甲同房 staged；只触发原生回调后的导演链，不冒充跨房。");
+        RatAddUncovered("UNCOVERED(fixture:pitfall-physics): 玩家未真的坠入 PIT 格，pit respawn/warp 半段不在本夹具。");
+        ratConclusions.Clear();
+        for (int c = 0; c < ratCases.Count; c++)
+        {
+            string caseName = ratCases[c];
+            int total = 0, failed = 0;
+            for (int i = 0; i < ratChecks.Count; i++)
+            {
+                if (!String.Equals(Convert.ToString(ratChecks[i]["case"], CultureInfo.InvariantCulture), caseName, StringComparison.Ordinal)
+                    && !String.Equals(Convert.ToString(ratChecks[i]["case"], CultureInfo.InvariantCulture), "all", StringComparison.Ordinal)) continue;
+                total++;
+                if (!Convert.ToBoolean(ratChecks[i]["passed"], CultureInfo.InvariantCulture)) failed++;
+            }
+            string status = total == 0 ? "INVALID(incomplete)"
+                : failed == 0 ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "FAIL_NATIVE";
+            ratConclusions.Add(ChancebulonObject("case", caseName, "checks", total, "failed", failed, "status", status));
+        }
+        ratEvaluated = true;
+    }
+
+    private bool RatPassed()
+    {
+        bool any = false;
+        for (int i = 0; i < ratChecks.Count; i++)
+        {
+            any = true;
+            if (!Convert.ToBoolean(ratChecks[i]["passed"], CultureInfo.InvariantCulture)) return false;
+        }
+        return any && !ratHarnessFailed;
+    }
+
+    // ---------------------------------------------------------------- receipts
+    // #298 警告的硬规避：本文件的收据只用 FullSerializer 的托管 writer/reader，不用 Unity JsonUtility；
+    // 每次写收据都做「写入 N 条 -> 立刻读回 -> readCount==N && N>0」自检并落进收据。
+    private static int RatCountJsonList(string json, string key)
+    {
+        try
+        {
+            fsData root = fsJsonParser.Parse(json);
+            if (root == null || !root.IsDictionary) return -1;
+            Dictionary<string, fsData> fields = root.AsDictionary;
+            fsData node;
+            if (!fields.TryGetValue(key, out node) || node == null || !node.IsList) return -1;
+            return node.AsList.Count;
+        }
+        catch (Exception) { return -1; }
+    }
+
+    private void WriteBossPresentationRatEvidence()
+    {
+        if (ratWriting) return;
+        ratWriting = true;
+        try
+        {
+            if (!ratEvaluated) RatEvaluate();
+            string status = ratHarnessFailed ? "FAIL_HARNESS"
+                : RatPassed() ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "FAIL_NATIVE";
+            ratStatus = status;
+            string runId = Path.GetFileName(output.TrimEnd(Path.DirectorySeparatorChar));
+            string[] argv = Environment.GetCommandLineArgs();
+            Dictionary<string, object> binding = ChancebulonObject(
+                "discovery", "runtime EnemyDatabase scan: AIActorDummy realPrefab carries ResourcefulRatController +"
+                    + " ResourcefulRatIntroDoer + GenericIntroDoer + ResourcefulRatDeathController",
+                "entry", ratEntryName, "prefab", ratPrefabName, "guid", ratGuid,
+                "scanned", ratScanned, "matches", ratMatches, "rejectNotDummy", ratRejectNotDummy,
+                "rejectNoPrefab", ratRejectNoPrefab, "rejectComponents", ratRejectComponents,
+                "rejectDuplicate", ratRejectDuplicate, "scan", ratScan.ToArray(),
+                "introDoer", ratIntro == null ? "-" : ratIntro.GetType().Name,
+                "deathController", ratDeath == null ? "-" : ratDeath.GetType().Name,
+                "mechEntry", ratMechEntryName, "mechGuid", ratMechGuid, "mechMatches", ratMechMatches,
+                "mechScanned", ratMechScanned, "mechReject", ratMechReject);
+            Dictionary<string, object> spawn = ChancebulonObject("route",
+                "DungeonPlaceableUtility.InstantiateDungeonPlaceable (the rat dummy's realPrefab) + AIActor.Spawn"
+                    + " (metal gear rat), the same engine entries the probe's other presentation entries use",
+                "placed", ratSpawned, "configured", ratConfigured, "rigidbodyInit", ratRigidbodyInit,
+                "roomControllerAttached", ratRoomControllerAttached,
+                "mechSpawned", ratMechSpawned, "mechProblem", ratMechProblem);
+            Dictionary<string, object> arena = ChancebulonObject("requested", ratArenaRequested,
+                "identityOk", ratArenaIdentityOk, "entrance", ratArenaEntrance, "identity", ratArenaIdentity,
+                "layoutHash", ratArenaLayoutHash, "roomIndex", ratArenaRoomIndex,
+                "prototypeIndex", ratArenaPrototypeIndex, "problem", ratArenaProblem);
+            Dictionary<string, object> dialogue = ChancebulonObject(
+                "triggered", ratIntroTriggered, "completed", ratIntroCompleted,
+                "textboxSeen", ratTextBoxSeen, "textboxParentIsRat", ratTextBoxParentIsRat,
+                "textboxText", ratTextBoxText, "textMatchedCandidate", ratTextMatchedCandidate,
+                "advancePresses", ratAdvancePresses, "mouthClips", ratMouthClips.ToArray(),
+                "mouthObservable", ratMouthObservable, "rows", ratTextboxRows.ToArray(),
+                "rowsDropped", ratTextboxRowsDropped);
+            Dictionary<string, object> burrow = ChancebulonObject(
+                "preconditions", ratDeathPreconditions, "deathFrame", ratDeathFrame,
+                "actorGoneFrame", ratActorGoneFrame, "clipSequence", ratBurrowSequence,
+                "pitfallBefore", ratPitfallBefore, "pitfallAfter", ratPitfallAfter,
+                "pitfallCells", ratPitfallCells, "killCamCountdown", ratKillCamCountdown,
+                "clipRows", ratClipRows.ToArray(), "rowsDropped", ratClipRowsDropped);
+            Dictionary<string, object> transition = ChancebulonObject(
+                "wiring", ratMechWiring, "wiringSameRoom", ratMechWiringTargetSameRoom,
+                "forcePitfallForFliers", ratMechWiringForcePitfall, "callbackInvoked", ratMechCallbackInvoked,
+                "cameraLocked", ratMechCameraLocked, "zoomMax", ratMechZoomMax,
+                "zoomAtCallback", ratMechZoomAtCallback, "inputOverrideSeen", ratMechInputOverrideSeen,
+                "spinfallSeen", ratMechSpinfallSeen, "mechIntroTriggered", ratMechIntroTriggered,
+                "mechIntroPhaseSeen", ratMechIntroPhaseSeen, "mechInitSeen", ratMechInitSeen,
+                "mechMusicSeen", ratMechMusicSeen, "clientZoomMax", ratClientZoomMax,
+                "clientBossIntro", ratClientBossIntroSeen);
+            Dictionary<string, object> replica = ChancebulonObject("rows", ratReplicaRows.ToArray(),
+                "ratId", ratClientRat == null ? -1 : ratClientRat.id,
+                "ratGoneFrame", ratClientRat == null ? -1 : ratClientRat.goneFrame,
+                "ratLastClip", ratClientRat == null ? "-" : ratClientRat.lastClip,
+                "mechId", ratClientMech == null ? -1 : ratClientMech.id,
+                "textboxMax", ratClientTextboxMax, "textboxSamples", ratClientTextBoxSamples);
+            Dictionary<string, object> performance = ChancebulonObject("axis", Arg("-etgm-projectile-observation"),
+                "frames", ratPerfFrames, "p50", ratPerfP50, "p95", ratPerfP95, "p99", ratPerfP99,
+                "max", ratPerfMax, "over50", ratPerfOver50, "over100", ratPerfOver100,
+                "framesDropped", ratFrameDeltasDropped);
+            Dictionary<string, object> fixtureHealth = ChancebulonObject("rule",
+                "#314 唯一口径：上限 100、掉血不补，只走 RequestFixtureHealth/InstanceApplyFixtureHealth",
+                "armed", fixtureHealthArmed, "restored", fixtureHealthRestored,
+                "value", InstanceFixtureHealth, "noRefill", InstanceFixtureHealthNoRefill);
+            Dictionary<string, object> evidence = ChancebulonObject(
+                "schema", 1, "issue", RatIssue, "testId", RatTestId, "instanceId", projectileInstanceId,
+                "case", "rat-phase-one", "casesRequested", ratCasesArgument,
+                "cases", ratCases.ToArray(), "completedCases", new List<string>(ratCompletedCases).ToArray(),
+                "boss", ratBossArgument, "role", role, "runId", runId, "argv", String.Join(" ", argv),
+                "productSha256", Environment.GetEnvironmentVariable("ETGM_CANDIDATE_SHA") ?? "runner-report",
+                "productPath", Environment.GetEnvironmentVariable("ETGM_CANDIDATE_PATH") ?? "runner-report",
+                "cameraView", Arg("-etgm-camera-view"), "observationMode", Arg("-etgm-projectile-observation"),
+                "measurement", role == "A" ? "authority" : "client",
+                "validated", ratChecks.Count, "passed", RatPassed(), "status", status,
+                "harnessFailed", ratHarnessFailed, "productFailed", ratProductFailed,
+                "problem", ratProblem == null ? "-" : ratProblem,
+                "startedFrame", ratStartedFrame,
+                "durationSeconds", Time.realtimeSinceStartup - ratStartedSeconds,
+                "binding", binding, "spawn", spawn, "arena", arena, "dialogue", dialogue, "burrow", burrow,
+                "transition", transition, "stages", ratStages.ToArray(), "replica", replica,
+                "performance", performance, "fixtureHealth", fixtureHealth,
+                "checks", ratChecks.ToArray(), "conclusions", ratConclusions.ToArray(),
+                "unobserved", ratUnobserved.ToArray(), "uncovered", ratUncovered.ToArray(),
+                "drops", ChancebulonObject("textboxRows", ratTextboxRowsDropped,
+                    "clipRows", ratClipRowsDropped, "replicaRows", ratReplicaRowsDropped,
+                    "transitionRows", ratTransitionRowsDropped, "checkRows", ratCheckRowsDropped,
+                    "frameDeltas", ratFrameDeltasDropped),
+                "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
+                "productAcceptance", false, "issueClosureEligible", false,
+                "boundary", "A: the original rat dummy prefab placed in the frozen arena, the original"
+                    + " GenericIntroDoer entrance/dialogue, the real HealthHaver.ApplyDamage death and the original"
+                    + " room controller + OnTargetPitfallRoom callback; B: read-only product replica tables and"
+                    + " the product's own receipt-side observations. No src change, no prefab/asset mutation,"
+                    + " no collision/damage/VFX removal, no synthetic bullet, no fabricated presentation.");
+            fsData data;
+            fsResult result = new fsSerializer().TrySerialize(evidence, out data);
+            if (result.Failed) throw new InvalidDataException("Resourceful Rat presentation evidence serialization failed: "
+                + result.FormattedMessages);
+            string json = fsJsonPrinter.PrettyJson(ChancebulonPlainJson(data));
+            int checksWritten = ratChecks.Count;
+            int casesWritten = ratCases.Count;
+            int checksRead = RatCountJsonList(json, "checks");
+            int casesRead = RatCountJsonList(json, "cases");
+            bool roundTripOk = checksRead == checksWritten && casesRead == casesWritten
+                && checksWritten > 0 && casesWritten > 0;
+            evidence["writeReadBack"] = ChancebulonObject("jsonUtilUsed", false,
+                "writer", "FullSerializer fsSerializer + fsJsonPrinter (managed; tests/RealPlayBossPresentationRatChecks.cs)",
+                "checksWritten", checksWritten, "checksRead", checksRead,
+                "casesWritten", casesWritten, "casesRead", casesRead, "ok", roundTripOk);
+            if (!roundTripOk)
+            {
+                ratHarnessFailed = true;
+                evidence["status"] = "FAIL_HARNESS";
+                evidence["harnessFailed"] = true;
+                status = "FAIL_HARNESS";
+            }
+            fsData final;
+            fsResult finalResult = new fsSerializer().TrySerialize(evidence, out final);
+            if (finalResult.Failed) throw new InvalidDataException("Resourceful Rat presentation evidence reserialization failed: "
+                + finalResult.FormattedMessages);
+            File.WriteAllText(Path.Combine(output, "projectile-instance.json"),
+                fsJsonPrinter.PrettyJson(ChancebulonPlainJson(final)));
+            Log("RAT write-readback checks=" + checksRead + "/" + checksWritten
+                + " cases=" + casesRead + "/" + casesWritten + " ok=" + roundTripOk);
+            RatWriteCaseReceipts(status);
+            Log("RAT-PRESENTATION evidence role=" + role + " status=" + status
+                + " passed=" + RatPassed() + " checks=" + ratChecks.Count
+                + " stages=" + ratStages.Count + " unobserved=" + ratUnobserved.Count
+                + " uncovered=" + ratUncovered.Count);
+        }
+        catch (Exception error)
+        {
+            Log("RAT-PRESENTATION evidence write failed: " + error);
+        }
+        finally
+        {
+            ratWriting = false;
+        }
+    }
+
+    private void RatWriteCaseReceipts(string overallStatus)
+    {
+        string dir = Path.Combine(Path.Combine(output, "receipts"), "cycle-1");
+        Directory.CreateDirectory(dir);
+        for (int c = 0; c < RatCaseOrder.Length; c++)
+        {
+            string caseName = RatCaseOrder[c];
+            bool selected = RatCaseSelected(caseName);
+            List<Dictionary<string, object>> caseChecks = new List<Dictionary<string, object>>();
+            int failed = 0, total = 0;
+            for (int i = 0; i < ratChecks.Count; i++)
+            {
+                string checkCase = Convert.ToString(ratChecks[i]["case"], CultureInfo.InvariantCulture);
+                if (!String.Equals(checkCase, caseName, StringComparison.Ordinal)
+                    && !String.Equals(checkCase, "all", StringComparison.Ordinal)) continue;
+                caseChecks.Add(ratChecks[i]);
+                total++;
+                if (!Convert.ToBoolean(ratChecks[i]["passed"], CultureInfo.InvariantCulture)) failed++;
+            }
+            string status = !selected ? "SKIPPED(not-selected)"
+                : total == 0 ? "INVALID(incomplete)"
+                    : failed == 0 ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "FAIL_NATIVE";
+            Dictionary<string, object> stageRow = null;
+            for (int i = 0; i < ratStages.Count; i++)
+                if (String.Equals(Convert.ToString(ratStages[i]["case"], CultureInfo.InvariantCulture), caseName, StringComparison.Ordinal))
+                    stageRow = ratStages[i];
+            Dictionary<string, object> receipt = ChancebulonObject("schema", 1, "issue", RatIssue,
+                "testId", RatTestId, "instanceId", projectileInstanceId, "case", caseName, "cycle", 1,
+                "selected", selected, "status", status, "role", role, "stage", stageRow,
+                "checks", caseChecks.ToArray(), "caseFailed", failed, "caseChecks", total,
+                "unobserved", ratUnobserved.ToArray(), "uncovered", ratUncovered.ToArray(),
+                "overallStatus", overallStatus, "productAcceptance", false, "issueClosureEligible", false);
+            fsData data;
+            fsResult result = new fsSerializer().TrySerialize(receipt, out data);
+            if (result.Failed) throw new InvalidDataException("Resourceful Rat case receipt " + caseName
+                + " serialization failed: " + result.FormattedMessages);
+            string caseJson = fsJsonPrinter.PrettyJson(ChancebulonPlainJson(data));
+            int checksWritten = caseChecks.Count;
+            int checksRead = RatCountJsonList(caseJson, "checks");
+            bool roundTripOk = checksRead == checksWritten && (checksWritten > 0 || !selected);
+            receipt["writeReadBack"] = ChancebulonObject("jsonUtilUsed", false,
+                "checksWritten", checksWritten, "checksRead", checksRead, "ok", roundTripOk);
+            if (selected && !roundTripOk)
+            {
+                receipt["status"] = "INVALID(fixture:empty-list)";
+                ratHarnessFailed = true;
+            }
+            fsData final;
+            fsResult finalResult = new fsSerializer().TrySerialize(receipt, out final);
+            if (finalResult.Failed) throw new InvalidDataException("Resourceful Rat case receipt " + caseName
+                + " reserialization failed: " + finalResult.FormattedMessages);
+            File.WriteAllText(Path.Combine(dir, caseName + ".json"),
+                fsJsonPrinter.PrettyJson(ChancebulonPlainJson(final)));
+        }
+    }
+}

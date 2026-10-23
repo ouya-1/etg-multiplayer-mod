@@ -1,0 +1,801 @@
+// #94 资源丰富的鼠王 Resourceful Rat（一阶段）：对白 / 钻地 / 机甲房衔接 —— 原生观测用例主体。
+//
+// 票面口径（docs/current/boss-presentation-discovery-20261016.md:59,:1200-1227）：
+//   boss-presentation/rat-phase-one 的三个独立检查：
+//     * dialogue      —— N1 镜头/UI「入场对白框、继续输入与镜头」+ N1 音效；
+//     * burrow        —— N3 身体「战败后钻地，随后进入机甲房；不是同体动画续播」+ N3 附属格栅/坑洞；
+//     * mech-transition —— N3 镜头/UI「坠落/机甲房接管与玩家控制权」+ N5「同层房间衔接」。
+//
+// 原生机制（本地 decompiled 只读，不提交；本文件不复制其源码）：
+//   * 对白：ResourcefulRatIntroDoer.DoIntro -> DoRatTalk -> TalkRaw：TextBoxManager.ShowTextBox(
+//     transform.position+(2.25,7.5,0), transform, 5f, plaintext, "ratboss", instant:false)，每行等
+//     BraveInput.GetInstanceForPlayer(0/1).WasAdvanceDialoguePressed() 后 ClearTextBox（:20-28,:77-106）。
+//     该协程没有任何嘴型/动画播放调用；SpecificIntroDoer.StartIntro 是空实现（:29-31）。
+//   * 钻地：ResourcefulRatDeathController.Start 置 ManualDeathHandling/OverrideKillCamTime=5/TrackDuringDeath
+//     （:8-11）；BossDeathCR 等 0.66s -> OpenGrate -> 0.33s -> move/dodge -> pitfall -> EnablePitfalls(true)
+//     -> BossKillCam.SetPhaseCountdown(0.5) -> StealthDeath/DeathAnimationComplete/Destroy（:25-70）。
+//   * 机甲房衔接：ResourcefulRatBossRoomController.LateStart 把鼠王房 TargetPitfallRoom 指向机甲房、挂
+//     OnTargetPitfallRoom、ForcePitfallForFliers（:23-41）；玩家坠落后 PlayerController 调
+//     CurrentRoom.OnTargetPitfallRoom()（PlayerController.cs:6020-6023），DoMetalGearPitfall 做 0.66 镜头/
+//     锁房、"lich transition" 输入覆盖、spinfall、淡出、机甲 Init 与 TriggerSequence（:100-176）。
+//
+// 产品通道（src 冻结，只读；缺口只登记 UNCOVERED，不改 src）：
+//   * 0x70 只发 Boss 状态（EtgMultiplayerBosses.cs:182-285），无 TextBox；客机副本组件全冻结
+//     （EtgMultiplayerMod.cs:2473-2498），因此客机不跑鼠王入场；
+//   * 死亡当帧 IsDead 即移出快照 alive 表（EtgMultiplayerMod.cs:3298-3303），客机收不到 move/dodge/pitfall；
+//   * 手动死亡演出白名单不含鼠王（EtgMultiplayerBossDeath.cs:32-49 / EtgMultiplayerMod.cs:3314）；
+//   * 房间只有 0x74 状态（EtgMultiplayerRooms.cs:13），布局只静态带 TargetPitfallRoom/DarkSouls 依赖
+//     （EtgMultiplayerDungeonLayout.cs:332/:506），无运行期房间接管执行器；
+//   * 客机入场根精灵只对 Gatling Gull 放开（EtgMultiplayerBosses.cs:193-200/:588）。
+//
+// 边界：不改伤害/碰撞/权限/正式角色配置；不生成合成弹/演出；不部署正式插件；产品状态一律反射读。
+// productAcceptance=false、issueClosureEligible=false（原生通过后由 prometheus/atlas 另判）。
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using Dungeonator;
+using FullSerializer;
+using HarmonyLib;
+using InControl;
+using UnityEngine;
+
+public sealed partial class RealPlayProbe
+{
+    private const string RatInstanceId = "boss-presentation-rat";
+    private const string RatTestId = "boss-presentation/rat-phase-one";
+    private const int RatIssue = 94;
+    private static readonly string[] RatCaseOrder = new string[] { "dialogue", "burrow", "mech-transition" };
+
+    // 有界观察上限：每个溢出都计数并发布，不静默截断。
+    private const int RatClipRowsCap = 256;
+    private const int RatTextboxRowsCap = 32;
+    private const int RatReplicaRowsCap = 64;
+    private const int RatCheckRowsCap = 256;
+    private const int RatFrameDeltaCap = 20000;
+    private const int RatScanRowsCap = 24;
+    private const float RatSampleInterval = 0.05f;
+    private const float RatSpawnTimeoutSeconds = 20f;
+    private const float RatReplicaWaitSeconds = 40f;
+    private const float RatIntroTimeoutSeconds = 60f;
+    private const float RatDeathTimeoutSeconds = 20f;
+    private const float RatTransitionTimeoutSeconds = 25f;
+    private const float RatPlayerStandoff = 8f;
+
+    private static readonly string[] RatIntroCandidateKeys = new string[] {
+        "#RATFIGHTINTRO_START_POSTVICTORY",
+        "#RATFIGHTINTRO_REPEATED_ATTEMPTS",
+        "#RATFIGHTINTRO_6_NOTES_ATTEMPT_002",
+        "#RATFIGHTINTRO_6_NOTES_ATTEMPT_001",
+        "#RATFIGHTINTRO_5_NOTES",
+        "#RATFIGHTINTRO_4_NOTES",
+        "#RATFIGHTINTRO_3_OR_LESS_NOTES_01",
+        "#RATFIGHTINTRO_3_OR_LESS_NOTES_02",
+        "#RATFIGHTINTRO_3_OR_LESS_NOTES_03",
+        "#RATFIGHTINTRO_FOUND_ZERO_NOTES"
+    };
+
+    private static readonly FieldInfo RatTextBoxMapField = AccessTools.Field(typeof(TextBoxManager), "extantTextBoxMap");
+    private static readonly FieldInfo RatTextBoxMeshField = AccessTools.Field(typeof(TextBoxManager), "textMesh");
+    private static readonly FieldInfo RatGenericRunningField = AccessTools.Field(typeof(GenericIntroDoer), "m_isRunning");
+    private static readonly FieldInfo RatGenericPhaseField = AccessTools.Field(typeof(GenericIntroDoer), "m_currentPhase");
+
+    private bool BossPresentationRatMode
+    {
+        get { return String.Equals(projectileInstanceId, RatInstanceId, StringComparison.Ordinal); }
+    }
+
+    // ---------------------------------------------------------------- state
+    private sealed class RatReplicaRow
+    {
+        public int id = -1;
+        public string guid = "-";
+        public AIActor actor;
+        public string firstClip = "-";
+        public int firstSeenFrame = -1;
+        public string lastClip = "-";
+        public int goneFrame = -1;
+        public bool tombstoned;
+    }
+
+    private bool ratRunning, ratWriting, ratHarnessFailed, ratProductFailed, ratEvaluated;
+    private string ratStatus = "INCOMPLETE";
+    private string ratProblem;
+    private string ratStage = "setup";
+    private int ratStartedFrame = -1;
+    private float ratStartedSeconds;
+    private string ratCasesArgument = "-", ratBossArgument = "-";
+    private readonly List<string> ratCases = new List<string>();
+    private readonly HashSet<string> ratCompletedCases = new HashSet<string>();
+    private readonly List<Dictionary<string, object>> ratChecks = new List<Dictionary<string, object>>();
+    private readonly List<Dictionary<string, object>> ratConclusions = new List<Dictionary<string, object>>();
+    private readonly List<string> ratGroupsOrder = new List<string>();
+    private readonly Dictionary<string, List<string>> ratGroups = new Dictionary<string, List<string>>();
+    private readonly List<string> ratUnobserved = new List<string>();
+    private readonly List<string> ratUncovered = new List<string>();
+    private readonly List<Dictionary<string, object>> ratClipRows = new List<Dictionary<string, object>>();
+    private readonly List<string> ratClipSequence = new List<string>();
+    private readonly List<Dictionary<string, object>> ratTextboxRows = new List<Dictionary<string, object>>();
+    private readonly List<string> ratMouthClips = new List<string>();
+    private readonly List<Dictionary<string, object>> ratStages = new List<Dictionary<string, object>>();
+    private readonly List<Dictionary<string, object>> ratTransitionRows = new List<Dictionary<string, object>>();
+    private readonly List<Dictionary<string, object>> ratReplicaRows = new List<Dictionary<string, object>>();
+    private readonly List<float> ratFrameDeltas = new List<float>();
+    private int ratFrameDeltasDropped, ratClipRowsDropped, ratTextboxRowsDropped, ratCheckRowsDropped;
+    private int ratReplicaRowsDropped, ratTransitionRowsDropped;
+    private float ratLastSampleAt = -1000f;
+
+    // discovery / spawn
+    private AIActor ratTemplateActor;
+    private GameObject ratTemplate;
+    private AIActor ratPrefabActor;
+    private string ratEntryName = "-", ratPrefabName = "-", ratGuid = "-";
+    private int ratScanned, ratMatches, ratRejectNotDummy, ratRejectNoPrefab, ratRejectComponents, ratRejectDuplicate;
+    private readonly List<string> ratScan = new List<string>();
+    private GameObject ratRoot;
+    private AIActor ratActor;
+    private ResourcefulRatController ratControllerComponent;
+    private ResourcefulRatIntroDoer ratIntro;
+    private GenericIntroDoer ratGeneric;
+    private ResourcefulRatDeathController ratDeath;
+    private RoomHandler ratRoom;
+    private PlayerController ratPlayer;
+    private bool ratSpawned, ratConfigured, ratRigidbodyInit;
+    private bool ratIntroTriggered, ratIntroCompleted;
+    private int ratIntroBeginFrame = -1, ratIntroEndFrame = -1;
+    private readonly HashSet<int> ratPhasesSeen = new HashSet<int>();
+    private int ratUnknownPhases, ratSuppressSkippingFrames, ratAdvancePresses;
+    private string ratTextBoxText = "-";
+    private int ratTextBoxCount, ratTextBoxFrames;
+    private bool ratTextMatchedCandidate, ratTextBoxParentIsRat, ratTextBoxSeen;
+    private string ratCandidateSummary = "-";
+    private string ratLastClip = "-", ratMouthSummary = "-";
+    private bool ratMouthObservable;
+
+    // burrow
+    private bool ratDeathPreconditions, ratDeathDispatched, ratDeathObserved;
+    private int ratDeathFrame = -1, ratActorGoneFrame = -1;
+    private bool ratKillCamSeen, ratKillCamCountdownSeen;
+    private float ratKillCamCountdown = -1f;
+    private int ratPitfallBefore = -1, ratPitfallAfter = -1;
+    private string ratBurrowSequence = "-";
+    private int ratPitfallCells;
+    private bool ratRoomControllerAttached, ratRoomControllerLateStart;
+    private ResourcefulRatBossRoomController ratRoomController;
+
+    // mech-transition
+    private AIActor ratMechPrefab;
+    private string ratMechEntryName = "-", ratMechGuid = "-";
+    private int ratMechScanned, ratMechMatches, ratMechReject;
+    private GameObject ratMechRoot;
+    private AIActor ratMechActor;
+    private MetalGearRatIntroDoer ratMechIntro;
+    private GenericIntroDoer ratMechGeneric;
+    private bool ratMechSpawned, ratMechWiring, ratMechWiringTargetSameRoom, ratMechWiringForcePitfall;
+    private bool ratMechCallbackInvoked, ratMechCallbackCalled, ratMechIntroTriggered;
+    private int ratMechWiringFrame = -1, ratMechCallbackFrame = -1, ratMechIntroPhaseSeen = -1;
+    private float ratMechZoomMax = -1f, ratMechZoomAtCallback = -1f;
+    private bool ratMechCameraLocked, ratMechInputOverrideSeen, ratMechSpinfallSeen;
+    private bool ratMechInitSeen, ratMechMusicSeen;
+    private string ratMechProblem = "-";
+
+    // client observations (B 端只读产品副本表；期望 0/空是 gap 证据，不是 PASS)
+    private RatReplicaRow ratClientRat, ratClientMech;
+    private int ratClientTextboxMax = -1, ratClientTextBoxSamples;
+    private int ratClientBossFrameMax;
+    private bool ratClientBossIntroSeen;
+    private float ratClientZoomMax = -1f;
+    private int ratClientRoomEntries;
+
+    // input commit (native API, same shape as tests/FourPlayerFoyerInteractionScenario.cs:57-117)
+    private static OneAxisInputControl ratAdvanceControl;
+    private static bool ratAdvanceArmed, ratAdvanceRelease;
+    private static int ratAdvanceFrame = -1, ratAdvanceCommits;
+    private static bool ratInputHooked;
+
+    // ---------------------------------------------------------------- input hook
+    private static void RatCommitInput(ulong tick, float deltaTime)
+    {
+        if (ratAdvanceControl == null) return;
+        // OneAxisInputControl publishes WasPressed only on a false->true edge, and the rat intro waits for
+        // WasAdvanceDialoguePressed once per line, so every committed press is followed by a release.
+        if (ratAdvanceRelease)
+        {
+            ratAdvanceControl.CommitWithState(false, tick, deltaTime);
+            ratAdvanceRelease = false;
+            return;
+        }
+        if (!ratAdvanceArmed || Time.frameCount < ratAdvanceFrame) return;
+        ratAdvanceControl.CommitWithState(true, tick, deltaTime);
+        ratAdvanceArmed = false;
+        ratAdvanceRelease = true;
+        ratAdvanceCommits++;
+    }
+
+    private void RatHookInput()
+    {
+        ratAdvanceControl = null;
+        ratAdvanceArmed = false;
+        ratAdvanceRelease = false;
+        ratAdvanceFrame = -1;
+        ratAdvanceCommits = 0;
+        if (ratInputHooked) InputManager.OnUpdate -= RatCommitInput;
+        InputManager.OnUpdate += RatCommitInput;
+        ratInputHooked = true;
+        try
+        {
+            BraveInput input = BraveInput.GetInstanceForPlayer(0);
+            if (input != null && input.ActiveActions != null) ratAdvanceControl = input.ActiveActions.MenuSelectAction;
+        }
+        catch (Exception error) { ratProblem = "native advance input was unavailable: " + error.Message; }
+    }
+
+    private void RatUnhookInput()
+    {
+        if (ratInputHooked) InputManager.OnUpdate -= RatCommitInput;
+        ratInputHooked = false;
+        ratAdvanceArmed = false;
+        ratAdvanceRelease = false;
+    }
+
+    private void RatRequestAdvance()
+    {
+        if (ratAdvanceControl == null) return;
+        ratAdvanceArmed = true;
+        ratAdvanceFrame = Time.frameCount + 1;
+    }
+
+    // ---------------------------------------------------------------- discovery
+    private static T RatComponent<T>(GameObject root) where T : Component
+    {
+        if (root == null) return null;
+        T found = root.GetComponent<T>();
+        if (found == null) found = root.GetComponentInChildren<T>(true);
+        return found;
+    }
+
+    private bool RatDiscover(out string problem)
+    {
+        problem = null;
+        ratScanned = 0; ratMatches = 0;
+        ratTemplateActor = null; ratTemplate = null; ratPrefabActor = null;
+        if (!EnemyDatabase.HasInstance)
+        {
+            problem = "EnemyDatabase is not available.";
+            return false;
+        }
+        List<KeyValuePair<string, AIActor>> candidates = new List<KeyValuePair<string, AIActor>>();
+        foreach (EnemyDatabaseEntry entry in EnemyDatabase.Instance.Entries)
+        {
+            if (entry == null) continue;
+            ratScanned++;
+            AIActor prefab;
+            try { prefab = entry.GetPrefab<AIActor>(); }
+            catch (Exception) { continue; }
+            if (prefab == null) { ratRejectNoPrefab++; continue; }
+            AIActorDummy dummy = prefab as AIActorDummy;
+            GameObject real = dummy == null ? prefab.gameObject : dummy.realPrefab;
+            if (real == null) { ratRejectNoPrefab++; continue; }
+            ResourcefulRatController controller = RatComponent<ResourcefulRatController>(real);
+            ResourcefulRatIntroDoer intro = RatComponent<ResourcefulRatIntroDoer>(real);
+            GenericIntroDoer generic = RatComponent<GenericIntroDoer>(real);
+            ResourcefulRatDeathController death = RatComponent<ResourcefulRatDeathController>(real);
+            if (controller == null || intro == null || generic == null || death == null)
+            { ratRejectComponents++; continue; }
+            candidates.Add(new KeyValuePair<string, AIActor>(entry.name, prefab));
+            if (ratScan.Count < RatScanRowsCap)
+                ratScan.Add("entry=" + entry.name + " prefab=" + real.name + " guid=" + prefab.EnemyGuid
+                    + " dummy=" + (dummy != null)
+                    + " components=controller+intro+generic+death");
+        }
+        ratMatches = candidates.Count;
+        if (candidates.Count == 0)
+        {
+            problem = "No EnemyDatabase entry carries ResourcefulRatController + ResourcefulRatIntroDoer +"
+                + " GenericIntroDoer + ResourcefulRatDeathController (scanned=" + ratScanned + ").";
+            return false;
+        }
+        candidates.Sort(delegate(KeyValuePair<string, AIActor> a, KeyValuePair<string, AIActor> b)
+        { return String.CompareOrdinal(a.Key, b.Key); });
+        for (int i = 1; i < candidates.Count; i++) ratRejectDuplicate++;
+        ratTemplateActor = candidates[0].Value;
+        ratEntryName = ratTemplateActor.name;
+        AIActorDummy chosenDummy = ratTemplateActor as AIActorDummy;
+        ratTemplate = chosenDummy == null ? ratTemplateActor.gameObject : chosenDummy.realPrefab;
+        if (ratTemplate == null) { problem = "the discovered rat entry has no template GameObject."; return false; }
+        ratPrefabName = ratTemplate.name;
+        ratGuid = ratTemplateActor.EnemyGuid;
+        ratPrefabActor = ratTemplate.GetComponent<AIActor>();
+        return true;
+    }
+
+    private bool RatDiscoverMech(out string problem)
+    {
+        problem = null;
+        ratMechScanned = 0; ratMechMatches = 0; ratMechReject = 0;
+        ratMechPrefab = null;
+        if (!EnemyDatabase.HasInstance)
+        {
+            problem = "EnemyDatabase is not available.";
+            return false;
+        }
+        List<KeyValuePair<string, AIActor>> candidates = new List<KeyValuePair<string, AIActor>>();
+        foreach (EnemyDatabaseEntry entry in EnemyDatabase.Instance.Entries)
+        {
+            if (entry == null) continue;
+            ratMechScanned++;
+            AIActor prefab;
+            try { prefab = entry.GetPrefab<AIActor>(); }
+            catch (Exception) { continue; }
+            if (prefab == null) { ratMechReject++; continue; }
+            GameObject candidate = prefab.gameObject;
+            AIActor actor = prefab;
+            AIActorDummy dummy = prefab as AIActorDummy;
+            if (dummy != null)
+            {
+                if (dummy.realPrefab == null) { ratMechReject++; continue; }
+                candidate = dummy.realPrefab;
+                actor = dummy.realPrefab.GetComponent<AIActor>();
+                if (actor == null) actor = dummy.realPrefab.GetComponentInChildren<AIActor>(true);
+            }
+            if (actor == null) { ratMechReject++; continue; }
+            if (RatComponent<MetalGearRatIntroDoer>(candidate) == null
+                || RatComponent<MetalGearRatController>(candidate) == null
+                || RatComponent<GenericIntroDoer>(candidate) == null)
+            { ratMechReject++; continue; }
+            candidates.Add(new KeyValuePair<string, AIActor>(entry.name, actor));
+        }
+        ratMechMatches = candidates.Count;
+        if (candidates.Count == 0)
+        {
+            problem = "No EnemyDatabase prefab carries MetalGearRatIntroDoer + MetalGearRatController +"
+                + " GenericIntroDoer (scanned=" + ratMechScanned + ").";
+            return false;
+        }
+        candidates.Sort(delegate(KeyValuePair<string, AIActor> a, KeyValuePair<string, AIActor> b)
+        { return String.CompareOrdinal(a.Key, b.Key); });
+        ratMechEntryName = candidates[0].Key;
+        ratMechPrefab = candidates[0].Value;
+        ratMechGuid = ratMechPrefab.EnemyGuid;
+        return true;
+    }
+
+    // ---------------------------------------------------------------- spawn
+    private bool RatSpawn(PlayerController player, RoomHandler room, out string problem)
+    {
+        problem = null;
+        if (ratTemplate == null)
+        { problem = "the discovered rat entry has no template GameObject."; return false; }
+        try
+        {
+            Vector2 point = room.area.UnitCenter + new Vector2(0f, 1.5f);
+            IntVector2 cell = point.ToIntVector2(VectorConversions.Floor);
+            ratRoot = DungeonPlaceableUtility.InstantiateDungeonPlaceable(ratTemplate, room,
+                cell - room.area.basePosition, false);
+            if (ratRoot == null) { problem = "the original rat prefab could not be placed in the arena."; return false; }
+            if (!ratRoot.activeSelf) ratRoot.SetActive(true);
+            ratActor = ratRoot.GetComponent<AIActor>();
+            if (ratActor == null) ratActor = ratRoot.GetComponentInChildren<AIActor>(true);
+            if (ratActor == null) { problem = "the placed rat root has no AIActor."; return false; }
+            ratControllerComponent = RatComponent<ResourcefulRatController>(ratActor.gameObject);
+            ratIntro = RatComponent<ResourcefulRatIntroDoer>(ratActor.gameObject);
+            ratGeneric = RatComponent<GenericIntroDoer>(ratActor.gameObject);
+            ratDeath = RatComponent<ResourcefulRatDeathController>(ratActor.gameObject);
+            if (ratControllerComponent == null || ratIntro == null || ratGeneric == null || ratDeath == null)
+            { problem = "the placed rat actor lost one of controller/intro/generic/death."; return false; }
+            RoomHandler genericRoom = null;
+            try { genericRoom = Member<RoomHandler>(ratGeneric, "m_room"); }
+            catch (Exception) { }
+            if (!ReferenceEquals(genericRoom, room)) { ratGeneric.ConfigureOnPlacement(room); ratConfigured = true; }
+            if (!ReferenceEquals(ratActor.ParentRoom, room)) ratActor.ConfigureOnPlacement(room);
+            try { ratActor.specRigidbody.Initialize(); ratRigidbodyInit = true; }
+            catch (Exception error) { Log("RAT rigidbody init failed: " + error.Message); }
+            if (ratActor.behaviorSpeculator != null) ratActor.behaviorSpeculator.enabled = false;
+            if (ratActor.aiShooter != null) ratActor.aiShooter.enabled = false;
+            ratActor.PlayerTarget = player;
+            ratSpawned = true;
+        }
+        catch (Exception error)
+        { problem = "placing the original rat prefab threw: " + error; return false; }
+        return true;
+    }
+
+    private bool RatSpawnMech(PlayerController player, RoomHandler room, out string problem)
+    {
+        problem = null;
+        if (!RatDiscoverMech(out problem)) return false;
+        try
+        {
+            Vector2 point = room.area.UnitCenter + new Vector2(0f, -6f);
+            ratMechActor = AIActor.Spawn(ratMechPrefab, point, room, false,
+                AIActor.AwakenAnimationType.Default, false);
+            if (ratMechActor == null) { problem = "the metal gear rat actor could not be spawned."; return false; }
+            ratMechRoot = ratMechActor.gameObject;
+            ratMechIntro = RatComponent<MetalGearRatIntroDoer>(ratMechActor.gameObject);
+            ratMechGeneric = RatComponent<GenericIntroDoer>(ratMechActor.gameObject);
+            if (ratMechIntro == null || ratMechGeneric == null)
+            { problem = "the spawned metal gear rat has no intro/generic doer."; return false; }
+            if (ratMechActor.behaviorSpeculator != null) ratMechActor.behaviorSpeculator.enabled = false;
+            if (ratMechActor.aiShooter != null) ratMechActor.aiShooter.enabled = false;
+            ratMechActor.State = AIActor.ActorState.Normal;
+            ratMechActor.IsGone = false;
+            ratMechActor.PlayerTarget = player;
+            ratMechSpawned = true;
+        }
+        catch (Exception error)
+        { problem = "spawning the metal gear rat actor threw: " + error; return false; }
+        return true;
+    }
+
+    private tk2dSpriteAnimator RatBorrowedAnimator()
+    {
+        try
+        {
+            if (ratActor != null && ratActor.aiAnimator != null && ratActor.aiAnimator.spriteAnimator != null)
+                return ratActor.aiAnimator.spriteAnimator;
+            if (ratActor != null) return ratActor.GetComponentInChildren<tk2dSpriteAnimator>(true);
+        }
+        catch (Exception) { }
+        return null;
+    }
+
+    // arena 没有原生 ResourcefulRatBossRoomController（它挂在鼠王房 prefab 上）；夹具补一个同类型组件，
+    // grateAnimator 借用鼠王自己的 animator（真动画库没有 rat_grate clip，只记录 clipPresent=false）。
+    private bool RatAttachRoomController(out string problem)
+    {
+        problem = null;
+        if (ratRoomController != null) return true;
+        try
+        {
+            if (ratRoom == null || ratActor == null || ratActor.ParentRoom == null)
+            { problem = "the rat room/actor is unavailable before the room controller."; return false; }
+            GameObject go = new GameObject("EtgmRatBossRoomController");
+            go.transform.position = ratRoom.area.UnitCenter;
+            ratRoomController = go.AddComponent<ResourcefulRatBossRoomController>();
+            ratRoomController.grateAnimator = RatBorrowedAnimator();
+            ratRoomControllerAttached = true;
+        }
+        catch (Exception error)
+        { problem = "attaching ResourcefulRatBossRoomController threw: " + error; return false; }
+        return true;
+    }
+
+    // ---------------------------------------------------------------- per-frame observation
+    private void ObserveBossPresentationRatFrame()
+    {
+        if (!ratRunning) return;
+        if (ratFrameDeltas.Count < RatFrameDeltaCap) ratFrameDeltas.Add(Time.unscaledDeltaTime);
+        else ratFrameDeltasDropped++;
+        try
+        {
+            if (role == "A") RatObserveAuthority();
+            else RatObserveClient();
+        }
+        catch (Exception error)
+        {
+            if (ratProblem == null) ratProblem = "frame observation threw: " + error;
+        }
+    }
+
+    private void RatObserveAuthority()
+    {
+        // intro phase
+        if (ratGeneric != null)
+        {
+            int phase = -1;
+            try { phase = Convert.ToInt32(RatGenericPhaseField.GetValue(ratGeneric), CultureInfo.InvariantCulture); }
+            catch (Exception) { }
+            if (phase >= 0 && phase <= 5) ratPhasesSeen.Add(phase);
+            else if (phase > 5) { ratPhasesSeen.Add(5); ratUnknownPhases++; }
+            bool running = false;
+            try { running = Convert.ToBoolean(RatGenericRunningField.GetValue(ratGeneric), CultureInfo.InvariantCulture); }
+            catch (Exception) { }
+            if (running && ratIntroBeginFrame < 0) ratIntroBeginFrame = Time.frameCount;
+        }
+        if (ratIntro != null)
+        {
+            bool finished = false;
+            try { finished = ratIntro.IsIntroFinished; }
+            catch (Exception) { }
+            if (finished && ratIntroBeginFrame >= 0 && ratIntroEndFrame < 0) ratIntroEndFrame = Time.frameCount;
+        }
+        // dialogue textboxes (host)
+        RatSampleTextboxes();
+        // native clip + mouth evidence
+        string clip = RatClipName(ratActor);
+        if (clip != "-" && !String.Equals(clip, ratLastClip, StringComparison.Ordinal))
+        {
+            ratLastClip = clip;
+            RatRecordClip("host", clip);
+        }
+        if (ratTextBoxCount > 0)
+        {
+            ratTextBoxFrames++;
+            if (!ratMouthClips.Contains(clip) && clip != "-" && ratMouthClips.Count < 8) ratMouthClips.Add(clip);
+        }
+        // death / burrow
+        if (ratActor != null && ratActor.healthHaver != null && ratActor.healthHaver.IsDead && !ratDeathObserved)
+        {
+            ratDeathObserved = true;
+            if (ratDeathFrame < 0) ratDeathFrame = Time.frameCount;
+        }
+        if (ratDeath != null && !ratDeathDispatched)
+        {
+            HealthHaver health = ratActor == null ? null : ratActor.healthHaver;
+            if (health != null && health.IsDead) ratDeathDispatched = true;
+        }
+        if (ratActor == null && ratSpawned && ratActorGoneFrame < 0) ratActorGoneFrame = Time.frameCount;
+        BossKillCam cam = null;
+        try { cam = UnityEngine.Object.FindObjectOfType<BossKillCam>(); }
+        catch (Exception) { }
+        if (cam != null)
+        {
+            ratKillCamSeen = true;
+            float countdown = -1f;
+            try { countdown = Member<float>(cam, "m_phaseCountdown"); }
+            catch (Exception) { }
+            if (countdown >= 0f && (ratKillCamCountdown < 0f || countdown < ratKillCamCountdown))
+                ratKillCamCountdown = countdown;
+            if (countdown > 0f && countdown <= 0.75f) ratKillCamCountdownSeen = true;
+        }
+        // mech transition
+        if (ratMechActor != null)
+        {
+            if (ratMechGeneric != null)
+            {
+                int phase = -1;
+                try { phase = Convert.ToInt32(RatGenericPhaseField.GetValue(ratMechGeneric), CultureInfo.InvariantCulture); }
+                catch (Exception) { }
+                if (phase > ratMechIntroPhaseSeen) ratMechIntroPhaseSeen = phase;
+                bool running = false;
+                try { running = Convert.ToBoolean(RatGenericRunningField.GetValue(ratMechGeneric), CultureInfo.InvariantCulture); }
+                catch (Exception) { }
+                if (running) ratMechIntroTriggered = true;
+            }
+            if (ratMechIntro != null)
+            {
+                try
+                {
+                    if (Member<bool>(ratMechIntro, "m_initialized")) ratMechInitSeen = true;
+                    if (Member<bool>(ratMechIntro, "m_musicStarted")) ratMechMusicSeen = true;
+                }
+                catch (Exception) { }
+            }
+            CameraController camera = GameManager.Instance == null ? null : GameManager.Instance.MainCameraController;
+            if (camera != null && ratMechCallbackCalled)
+            {
+                // DoMetalGearPitfall drives SetZoomScaleImmediate(0.66f), i.e. CurrentZoomScale (not the
+                // manual OverrideZoomScale field), so the sampled value must come from the current scale.
+                float zoom = camera.CurrentZoomScale;
+                if (zoom > ratMechZoomMax) ratMechZoomMax = zoom;
+                if (ratMechZoomAtCallback < 0f && zoom > 0.5f && zoom < 0.8f) ratMechZoomAtCallback = zoom;
+                if (camera.LockToRoom) ratMechCameraLocked = true;
+            }
+            if (ratPlayer != null && ratPlayer.IsInputOverridden && ratMechCallbackCalled)
+                ratMechInputOverrideSeen = true;
+            if (ratPlayer != null && ratPlayer.IsFalling) ratMechSpinfallSeen = true;
+        }
+    }
+
+    private void RatObserveClient()
+    {
+        // client textbox: expected 0 — recorded as product-gap evidence, never a pass
+        int count = -1;
+        try { count = TextBoxManager.ExtantTextBoxCount; }
+        catch (Exception) { }
+        if (count >= 0)
+        {
+            ratClientTextBoxSamples++;
+            if (count > ratClientTextboxMax) ratClientTextboxMax = count;
+        }
+        try { if (Field<bool>("clientBossIntro")) ratClientBossIntroSeen = true; }
+        catch (Exception) { }
+        IDictionary states = null;
+        try { states = Field<IDictionary>("enemyStates"); }
+        catch (Exception) { }
+        if (states == null) return;
+        foreach (DictionaryEntry entry in states)
+        {
+            object state = entry.Value;
+            AIActor actor = null;
+            string guid = "-";
+            try { actor = Member<AIActor>(state, "actor"); }
+            catch (Exception) { }
+            try { guid = Convert.ToString(Member<object>(state, "guid"), CultureInfo.InvariantCulture); }
+            catch (Exception) { }
+            if (actor == null || String.IsNullOrEmpty(guid)) continue;
+            RatReplicaRow row = null;
+            if (String.Equals(guid, ratGuid, StringComparison.Ordinal)) row = ratClientRat;
+            else if (String.Equals(guid, ratMechGuid, StringComparison.Ordinal)) row = ratClientMech;
+            if (row == null && String.Equals(guid, ratGuid, StringComparison.Ordinal))
+            { row = new RatReplicaRow(); ratClientRat = row; ratReplicaRows.Add(ChancebulonObject("role", "client", "kind", "rat", "guid", guid)); }
+            else if (row == null && String.Equals(guid, ratMechGuid, StringComparison.Ordinal))
+            { row = new RatReplicaRow(); ratClientMech = row; ratReplicaRows.Add(ChancebulonObject("role", "client", "kind", "mech", "guid", guid)); }
+            // The product keys its replica by the spawned actor's own EnemyGuid; a dummy prefab's guid can
+            // differ from realPrefab's, so a name fallback keeps the client observation honest. "MetalGear"
+            // is checked first because it also contains "Rat".
+            if (row == null && actor.name != null)
+            {
+                string replicaName = actor.name;
+                bool mechName = replicaName.IndexOf("MetalGear", StringComparison.OrdinalIgnoreCase) >= 0
+                    || replicaName.IndexOf("Mech", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool ratName = !mechName && replicaName.IndexOf("Rat", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (ratName)
+                {
+                    row = new RatReplicaRow();
+                    ratClientRat = row;
+                    ratReplicaRows.Add(ChancebulonObject("role", "client", "kind", "rat",
+                        "guid", guid, "matchedBy", "name", "name", replicaName));
+                }
+                else if (mechName)
+                {
+                    row = new RatReplicaRow();
+                    ratClientMech = row;
+                    ratReplicaRows.Add(ChancebulonObject("role", "client", "kind", "mech",
+                        "guid", guid, "matchedBy", "name", "name", replicaName));
+                }
+            }
+            if (row == null) continue;
+            if (row.id < 0) { row.id = Convert.ToInt32(entry.Key, CultureInfo.InvariantCulture); row.firstSeenFrame = Time.frameCount; }
+            row.actor = actor;
+            string clip = RatClipName(actor);
+            if (String.Equals(row.firstClip, "-", StringComparison.Ordinal)) row.firstClip = clip;
+            row.lastClip = clip;
+        }
+        if (ratClientRat != null && ratClientRat.id >= 0)
+        {
+            bool tombstoned = false;
+            try { tombstoned = Convert.ToBoolean(Call("IsEnemyTombstoned", ratClientRat.id), CultureInfo.InvariantCulture); }
+            catch (Exception) { }
+            ratClientRat.tombstoned = tombstoned;
+            if (ratClientRat.goneFrame < 0 && (tombstoned || ratClientRat.actor == null))
+                ratClientRat.goneFrame = Time.frameCount;
+        }
+        if (ratClientMech != null && ratClientMech.id >= 0 && ratClientMech.goneFrame < 0 && ratClientMech.actor == null)
+            ratClientMech.goneFrame = Time.frameCount;
+        // client camera / boss frame counts
+        CameraController camera = GameManager.Instance == null ? null : GameManager.Instance.MainCameraController;
+        if (camera != null && camera.OverrideZoomScale > ratClientZoomMax) ratClientZoomMax = camera.OverrideZoomScale;
+        int frames = 0;
+        try
+        {
+            IDictionary bossFrames = Field<IDictionary>("bossFrames");
+            if (bossFrames != null) frames = bossFrames.Count;
+        }
+        catch (Exception) { }
+        if (frames > ratClientBossFrameMax) ratClientBossFrameMax = frames;
+    }
+
+    private static string RatClipName(AIActor actor)
+    {
+        if (actor == null) return "-";
+        try
+        {
+            tk2dSpriteAnimator animator = actor.spriteAnimator;
+            if (animator != null && animator.CurrentClip != null) return animator.CurrentClip.name;
+        }
+        catch (Exception) { }
+        return "-";
+    }
+
+    private void RatRecordClip(string peer, string clip)
+    {
+        if (ratClipRows.Count >= RatClipRowsCap) { ratClipRowsDropped++; return; }
+        ratClipRows.Add(ChancebulonObject("frame", Time.frameCount, "peer", peer, "clip", clip));
+        if (ratClipSequence.Count < 64 && !ratClipSequence.Contains(clip)) ratClipSequence.Add(clip);
+    }
+
+    private void RatSampleTextboxes()
+    {
+        if (ratActor == null) return;
+        IDictionary map = null;
+        try { map = RatTextBoxMapField == null ? null : (IDictionary)RatTextBoxMapField.GetValue(null); }
+        catch (Exception) { }
+        if (map == null) return;
+        int count = 0;
+        string text = "-";
+        bool parentIsRat = false;
+        foreach (DictionaryEntry entry in map)
+        {
+            count++;
+            Transform parent = entry.Key as Transform;
+            GameObject box = entry.Value as GameObject;
+            if (parent == null || box == null) continue;
+            bool isRat = parent == ratActor.transform || parent.IsChildOf(ratActor.transform);
+            if (isRat) parentIsRat = true;
+            if (box != null)
+            {
+                TextBoxManager manager = box.GetComponent<TextBoxManager>();
+                if (manager != null && RatTextBoxMeshField != null)
+                {
+                    tk2dTextMesh mesh = RatTextBoxMeshField.GetValue(manager) as tk2dTextMesh;
+                    if (mesh != null && !String.IsNullOrEmpty(mesh.text))
+                    {
+                        if (!isRat && count > 1) continue;
+                        text = mesh.text;
+                    }
+                }
+            }
+        }
+        if (count > 0)
+        {
+            ratTextBoxSeen = true;
+            if (parentIsRat) ratTextBoxParentIsRat = true;
+            if (ratTextBoxCount == 0) ratTextBoxCount = count;
+            if (ratTextboxRows.Count < RatTextboxRowsCap)
+            {
+                ratTextboxRows.Add(ChancebulonObject("frame", Time.frameCount, "count", count,
+                    "parentIsRat", parentIsRat, "text", text));
+            }
+            else ratTextboxRowsDropped++;
+            if (!String.Equals(text, "-", StringComparison.Ordinal))
+            {
+                ratTextBoxText = text;
+                ratTextMatchedCandidate = RatTextMatchesCandidate(text);
+            }
+        }
+        else ratTextBoxCount = 0;
+    }
+
+    private bool RatTextMatchesCandidate(string text)
+    {
+        for (int i = 0; i < RatIntroCandidateKeys.Length; i++)
+        {
+            string key = RatIntroCandidateKeys[i];
+            try
+            {
+                string plain = StringTableManager.GetString(key);
+                if (!String.IsNullOrEmpty(plain) && RatTextContains(text, plain)) return true;
+                int lines = StringTableManager.GetNumStrings(key);
+                for (int n = 0; n < lines; n++)
+                {
+                    string exact = StringTableManager.GetExactString(key, n);
+                    if (!String.IsNullOrEmpty(exact) && RatTextContains(text, exact)) return true;
+                }
+            }
+            catch (Exception) { }
+        }
+        return false;
+    }
+
+    private static bool RatTextContains(string shown, string candidate)
+    {
+        if (String.IsNullOrEmpty(shown) || String.IsNullOrEmpty(candidate)) return false;
+        if (String.Equals(shown.Trim(), candidate.Trim(), StringComparison.Ordinal)) return true;
+        if (shown.Length >= 8 && candidate.Length >= 8)
+        {
+            int probe = Math.Min(12, Math.Min(shown.Length, candidate.Length));
+            return shown.Trim().IndexOf(candidate.Trim().Substring(0, probe), StringComparison.Ordinal) >= 0
+                || candidate.Trim().IndexOf(shown.Trim().Substring(0, probe), StringComparison.Ordinal) >= 0;
+        }
+        return false;
+    }
+
+    private int RatCountOpenPitfallCells()
+    {
+        if (ratRoom == null) return -1;
+        try
+        {
+            IntVector2 origin = ratRoom.area.basePosition + new IntVector2(16, 10);
+            int open = 0;
+            ratPitfallCells = 0;
+            for (int x = 0; x < 4; x++)
+                for (int y = 0; y < 4; y++)
+                {
+                    CellData cell = GameManager.Instance.Dungeon.data[origin + new IntVector2(x, y)];
+                    if (cell == null) continue;
+                    ratPitfallCells++;
+                    if (!cell.fallingPrevented) open++;
+                }
+            return open;
+        }
+        catch (Exception error)
+        {
+            Log("RAT pitfall cell scan failed: " + error.Message);
+            return -1;
+        }
+    }
+}

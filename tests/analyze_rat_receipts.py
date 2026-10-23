@@ -1,0 +1,385 @@
+#!/usr/bin/env python3
+"""#94 Resourceful Rat (phase one) presentation analyzer.
+
+Reads the two role summaries and the per-case receipts produced by
+tests/RealPlayBossPresentationRatCase*.cs inside one native window and recomputes, without
+trusting the driver verdict:
+
+  * every selected case must carry one receipt per role with status
+    NATIVE_OBSERVED_REVIEW_REQUIRED and every recorded check passed;
+  * the A-side native facts of the ticket's three independent checks:
+      dialogue         -- text box shown on the rat, non-empty text, native advance consumed,
+                          the entrance finished;
+      burrow           -- ManualDeathHandling preconditions, move>dodge>pitfall, the authored
+                          4x4 pitfall cells flipped, BossKillCam phase countdown 0.5, actor gone;
+      mech-transition  -- room controller wiring, native OnTargetPitfallRoom callback, the 0.66
+                          camera, "lich transition" input override, spinfall, mech Intro Init;
+  * B-side "expected 0/empty" values (no text box, no burrow replay, no room takeover) are
+    published as UNCOVERED(product-gap:...) evidence. They are never a pass and never a fail.
+
+Usage:
+  python tests/analyze_rat_receipts.py --run <run-dir> [--json <out.json>]
+  python tests/analyze_rat_receipts.py --self-test
+  python tests/analyze_rat_receipts.py --offline
+Exit codes: 0 PASS, 1 FAIL_NATIVE, 2 INVALID (missing/malformed receipts/contract).
+"""
+import argparse
+import json
+import os
+import sys
+
+CASES = ["dialogue", "burrow", "mech-transition"]
+ROLES = ["A", "B"]
+PASS_STATUS = "NATIVE_OBSERVED_REVIEW_REQUIRED"
+SKIPPED = "SKIPPED(not-selected)"
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+
+
+def load_json(path):
+    with open(path, "r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def resolve_role_dir(run_dir, role):
+    direct = os.path.join(run_dir, role)
+    if os.path.isdir(direct):
+        return direct
+    return os.path.join(run_dir, "native", role)
+
+
+def selected_cases(summary):
+    text = summary.get("casesRequested")
+    if text in (None, "", "-", "all"):
+        return list(CASES)
+    return [part for part in str(text).split(",") if part]
+
+
+def find_receipts(run_dir):
+    found = {"summary": {}, "case": {}, "problems": []}
+    for role in ROLES:
+        role_dir = resolve_role_dir(run_dir, role)
+        summary = os.path.join(role_dir, "projectile-instance.json")
+        if not os.path.isfile(summary):
+            found["problems"].append("missing summary receipt: " + summary)
+        else:
+            try:
+                found["summary"][role] = load_json(summary)
+            except Exception as error:  # noqa: BLE001 - report, never guess
+                found["problems"].append("bad summary " + summary + ": " + str(error))
+        for case in CASES:
+            path = os.path.join(role_dir, "receipts", "cycle-1", case + ".json")
+            if not os.path.isfile(path):
+                found["problems"].append("missing case receipt: " + path)
+                continue
+            try:
+                found["case"][(role, case)] = load_json(path)
+            except Exception as error:  # noqa: BLE001
+                found["problems"].append("bad case " + path + ": " + str(error))
+    return found
+
+
+def check_checks(receipt, failures, label):
+    checks = receipt.get("checks") or []
+    if not checks:
+        failures.append(label + ": no checks were recorded")
+        return
+    for row in checks:
+        if not row.get("passed"):
+            failures.append(label + ": check failed: " + str(row.get("name")))
+
+
+def check_authority(summary, case_receipts, selected, failures):
+    if summary.get("status") != PASS_STATUS:
+        failures.append("A summary status=" + str(summary.get("status")))
+    if summary.get("harnessFailed"):
+        failures.append("A reported a harness failure")
+    for case in selected:
+        receipt = case_receipts.get(("A", case))
+        if not receipt:
+            failures.append("A: missing " + case + " receipt")
+            continue
+        if receipt.get("status") != PASS_STATUS:
+            failures.append("A " + case + ": status=" + str(receipt.get("status")))
+        check_checks(receipt, failures, "A " + case)
+
+
+def check_dialogue(summary, failures):
+    row = summary.get("dialogue") or {}
+    if not row.get("triggered"):
+        failures.append("dialogue: the native GenericIntroDoer trigger did not run")
+    if not row.get("textboxSeen") or not row.get("textboxParentIsRat"):
+        failures.append("dialogue: no TextBoxManager box was observed on the rat")
+    if str(row.get("textboxText") or "-") == "-":
+        failures.append("dialogue: the observed text box had no text")
+    if not row.get("completed"):
+        failures.append("dialogue: the native entrance did not finish")
+    if int(row.get("advancePresses") or 0) < 1:
+        failures.append("dialogue: no native advance press was consumed")
+
+
+def check_burrow(summary, failures):
+    row = summary.get("burrow") or {}
+    if not row.get("preconditions"):
+        failures.append("burrow: ManualDeathHandling/OverrideKillCamTime=5/TrackDuringDeath were not all set")
+    seq = [part for part in str(row.get("clipSequence") or "").split(">") if part]
+    for clip in ("move", "dodge", "pitfall"):
+        if clip not in seq:
+            failures.append("burrow: clip sequence is missing " + clip + " (observed " + str(row.get("clipSequence")) + ")")
+    before = row.get("pitfallBefore")
+    after = row.get("pitfallAfter")
+    if not isinstance(before, int) or not isinstance(after, int) or after <= before:
+        failures.append("burrow: the authored 4x4 pitfall cells did not flip (before=" + str(before)
+                        + " after=" + str(after) + ")")
+    if not row.get("killCamCountdownSeen"):
+        failures.append("burrow: BossKillCam phase countdown 0.5 was not observed")
+    if int(row.get("actorGoneFrame") or -1) < 0:
+        failures.append("burrow: the native death sequence did not destroy the rat actor")
+
+
+def check_transition(summary, failures):
+    row = summary.get("transition") or {}
+    if not row.get("wiring"):
+        failures.append("mech-transition: the native room controller did not wire TargetPitfallRoom/OnTargetPitfallRoom")
+    if not row.get("callbackInvoked"):
+        failures.append("mech-transition: the native room OnTargetPitfallRoom callback was not invoked")
+    zoom = row.get("zoomAtCallback")
+    if not isinstance(zoom, (int, float)) or not (0.55 <= float(zoom) <= 0.8):
+        failures.append("mech-transition: the 0.66 camera was not observed (zoomAtCallback=" + str(zoom) + ")")
+    if not row.get("inputOverrideSeen"):
+        failures.append("mech-transition: the lich-transition input override was not observed")
+    if not row.get("spinfallSeen"):
+        failures.append("mech-transition: the spinfall player state was not observed")
+    if not row.get("mechInitSeen"):
+        failures.append("mech-transition: MetalGearRatIntroDoer.Init was not observed")
+
+
+def check_client(summary_b, case_receipts, selected, failures, uncovered):
+    if summary_b.get("status") != PASS_STATUS:
+        failures.append("B summary status=" + str(summary_b.get("status")))
+    if summary_b.get("harnessFailed"):
+        failures.append("B reported a harness failure")
+    for case in selected:
+        receipt = case_receipts.get(("B", case))
+        if not receipt:
+            failures.append("B: missing " + case + " receipt")
+            continue
+        if receipt.get("status") != PASS_STATUS:
+            failures.append("B " + case + ": status=" + str(receipt.get("status")))
+        check_checks(receipt, failures, "B " + case)
+    replica = summary_b.get("replica") or {}
+    if "dialogue" in selected:
+        uncovered.append("UNCOVERED(product-gap:rat-intro-dialogue): client textboxMax="
+                         + str(replica.get("textboxMax")) + " (expected 0; evidence only)")
+    if "burrow" in selected:
+        uncovered.append("UNCOVERED(product-gap:rat-burrow-death-show): client ratGoneFrame="
+                         + str(replica.get("ratGoneFrame")) + " lastClip=" + str(replica.get("ratLastClip"))
+                         + " (no move/dodge/pitfall replay; evidence only)")
+    if "mech-transition" in selected:
+        uncovered.append("UNCOVERED(product-gap:rat-mech-room-transition): client mechId="
+                         + str(replica.get("mechId")) + " zoomMax=" + str(summary_b.get("transition", {}).get("clientZoomMax"))
+                         + " clientBossIntro=" + str(summary_b.get("transition", {}).get("clientBossIntro"))
+                         + " (no room takeover; evidence only)")
+
+
+def check_performance(summary_a, summary_b, failures):
+    for role, summary in (("A", summary_a), ("B", summary_b)):
+        perf = summary.get("performance") or {}
+        if int(perf.get("frames") or 0) < 100:
+            failures.append("performance: " + role + " frames=" + str(perf.get("frames")))
+        for key in ("p50", "p95", "p99", "max"):
+            value = perf.get(key)
+            if value is None or not isinstance(value, (int, float)):
+                failures.append("performance: " + role + " missing " + key)
+
+
+def analyze_receipts(summary_a, summary_b, case_receipts):
+    report = {"verdict": "INVALID", "failures": [], "cases": {}, "uncovered": [],
+              "problems": [], "selected": selected_cases(summary_a)}
+    selected = report["selected"]
+    failures = report["failures"]
+    uncovered = report["uncovered"]
+    for case in CASES:
+        report["cases"][case] = "SKIPPED" if case not in selected else "CHECKED"
+    if summary_a.get("harnessFailed") or summary_b.get("harnessFailed"):
+        report["problems"].append("a role reported a harness failure; the window is INVALID, not a product verdict")
+        report["verdict"] = "INVALID"
+        return report
+    check_authority(summary_a, case_receipts, selected, failures)
+    check_client(summary_b, case_receipts, selected, failures, uncovered)
+    if "dialogue" in selected:
+        check_dialogue(summary_a, failures)
+    if "burrow" in selected:
+        check_burrow(summary_a, failures)
+    if "mech-transition" in selected:
+        check_transition(summary_a, failures)
+    check_performance(summary_a, summary_b, failures)
+    declared = []
+    for summary in (summary_a, summary_b):
+        for row in summary.get("uncovered") or []:
+            if row not in declared:
+                declared.append(row)
+    report["uncovered"] = declared + [row for row in uncovered if row not in declared]
+    if not failures:
+        report["verdict"] = "PASS"
+        for case in selected:
+            report["cases"][case] = "PASS"
+    else:
+        report["verdict"] = "FAIL_NATIVE"
+    return report
+
+
+def analyze(run_dir):
+    receipts = find_receipts(run_dir)
+    if receipts["problems"]:
+        return {"runDir": run_dir, "verdict": "INVALID", "failures": [],
+                "cases": {}, "uncovered": [], "problems": receipts["problems"]}
+    return analyze_receipts(receipts["summary"]["A"], receipts["summary"]["B"], receipts["case"])
+
+
+# ---------------------------------------------------------------- self test
+def _summary(role):
+    empty_perf = {"frames": 120, "p50": 16.0, "p95": 20.0, "p99": 24.0, "max": 31.0}
+    return {
+        "schema": 1, "issue": 94, "testId": "boss-presentation/rat-phase-one",
+        "instanceId": "boss-presentation-rat", "case": "rat-phase-one",
+        "casesRequested": "all", "role": role, "status": PASS_STATUS,
+        "harnessFailed": False, "productFailed": False, "uncovered": [],
+        "performance": empty_perf,
+        "dialogue": {"triggered": True, "completed": True, "textboxSeen": True,
+                     "textboxParentIsRat": True, "textboxText": "You will never find my cheese!",
+                     "advancePresses": 2, "mouthObservable": False},
+        "burrow": {"preconditions": True, "clipSequence": "idle>move>dodge>pitfall",
+                   "pitfallBefore": 0, "pitfallAfter": 16, "killCamCountdownSeen": True,
+                   "actorGoneFrame": 1200},
+        "transition": {"wiring": True, "callbackInvoked": True, "zoomAtCallback": 0.66,
+                       "inputOverrideSeen": True, "spinfallSeen": True, "mechInitSeen": True,
+                       "clientZoomMax": 0.66, "clientBossIntro": False},
+        "replica": {"textboxMax": 0, "ratGoneFrame": 1210, "ratLastClip": "idle", "mechId": 42},
+    }
+
+
+def _receipts():
+    rows = {}
+    for role in ROLES:
+        for case in CASES:
+            rows[(role, case)] = {"schema": 1, "issue": 94, "testId": "boss-presentation/rat-phase-one",
+                                  "instanceId": "boss-presentation-rat", "case": case, "role": role,
+                                  "status": PASS_STATUS,
+                                  "checks": [{"group": "harness", "case": case, "name": "observed", "passed": True}]}
+    return rows
+
+
+def self_test():
+    controls = 0
+    ok = True
+
+    def control(label, expected, mutate):
+        nonlocal controls, ok
+        controls += 1
+        summary_a, summary_b = _summary("A"), _summary("B")
+        rows = _receipts()
+        mutate(summary_a, summary_b, rows)
+        report = analyze_receipts(summary_a, summary_b, rows)
+        print("selftest " + label + ": " + report["verdict"] + " (expected " + expected + ")")
+        if report["verdict"] != expected:
+            ok = False
+            for failure in report["failures"][:6]:
+                print("  " + failure)
+
+    control("pass", "PASS", lambda a, b, rows: None)
+    control("fail-dialogue", "FAIL_NATIVE", lambda a, b, rows: a["dialogue"].update({"textboxSeen": False}))
+    control("fail-burrow", "FAIL_NATIVE", lambda a, b, rows: a["burrow"].update({"clipSequence": "idle>pitfall"}))
+    control("fail-transition", "FAIL_NATIVE", lambda a, b, rows: a["transition"].update({"wiring": False}))
+
+    def drop_b_burrow(a, b, rows):
+        rows.pop(("B", "burrow"))
+        b["status"] = "NATIVE_OBSERVED_REVIEW_REQUIRED"
+    control("missing-case", "FAIL_NATIVE", drop_b_burrow)
+
+    # evidence-only rule: B's expected-zero values must not turn into a failure or a pass reason
+    def zero_client(a, b, rows):
+        a["status"] = PASS_STATUS
+        b["replica"] = {"textboxMax": 0, "ratGoneFrame": -1, "ratLastClip": "-", "mechId": -1}
+    control("client-zero-is-evidence", "PASS", zero_client)
+
+    print("RAT-ANALYZER-SELFTEST controls=" + str(controls) + " ok=" + str(ok))
+    return 0 if ok else 1
+
+
+# ---------------------------------------------------------------- offline contract
+def offline():
+    problems = []
+    instance_path = os.path.join(HERE, "projectile-instances", "boss-presentation-rat.json")
+    catalog_path = os.path.join(HERE, "fixtures", "boss-presentation", "rat", "catalog.json")
+    schema_path = os.path.join(HERE, "fixtures", "boss-presentation", "rat", "receipt.schema.json")
+    for path in (instance_path, catalog_path, schema_path):
+        if not os.path.isfile(path):
+            problems.append("missing " + path)
+    if problems:
+        return problems
+    instance = load_json(instance_path)
+    catalog = load_json(catalog_path)
+    schema = load_json(schema_path)
+    if instance.get("schema") != 1 or instance.get("issue_id") != 94:
+        problems.append("instance record schema/issue mismatch")
+    entry = instance.get("native_entry") or {}
+    if entry.get("admitted") is not True or entry.get("instance") != "boss-presentation-rat":
+        problems.append("instance record does not admit boss-presentation-rat")
+    if str(entry.get("mode_parameter") or "").find("boss-presentation-rat") < 0:
+        problems.append("instance mode parameter does not name the instance")
+    if catalog.get("issue_id") != 94 or catalog.get("test_id") != "boss-presentation/rat-phase-one":
+        problems.append("catalog issue/test id mismatch")
+    ids = [row.get("id") for row in catalog.get("cases") or []]
+    if ids != CASES:
+        problems.append("catalog cases " + str(ids))
+    uncovered = catalog.get("uncovered_declared") or []
+    for required in ("product-gap:rat-intro-dialogue", "product-gap:rat-burrow-death-show",
+                     "product-gap:rat-mech-room-transition", "product-gap:client-boss-intro-gull-only",
+                     "cell:rat-dialogue-mouth-animation"):
+        if not any(required in str(row) for row in uncovered):
+            problems.append("catalog is missing declared " + required)
+    for driver in catalog.get("driver") or []:
+        if not os.path.isfile(os.path.join(ROOT, driver)):
+            problems.append("catalog driver is missing on disk: " + driver)
+    required_fields = schema.get("required") or []
+    for field in ("schema", "issue", "testId", "instanceId", "case", "role", "status", "checks"):
+        if field not in required_fields:
+            problems.append("receipt schema is missing required field " + field)
+    if schema.get("properties", {}).get("issue", {}).get("const") != 94:
+        problems.append("receipt schema issue const mismatch")
+    print("RAT-OFFLINE problems=" + str(len(problems)))
+    for problem in problems:
+        print("  " + problem)
+    return problems
+
+
+def main(argv):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--run", help="native window run directory")
+    parser.add_argument("--json", help="write the report to this path")
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--offline", action="store_true")
+    args = parser.parse_args(argv)
+    if args.self_test:
+        return self_test()
+    if args.offline:
+        return 0 if not offline() else 2
+    if not args.run:
+        parser.error("--run, --self-test or --offline is required")
+    report = analyze(os.path.abspath(args.run))
+    text = json.dumps(report, indent=2, ensure_ascii=False)
+    if args.json:
+        with open(args.json, "w", encoding="utf-8") as handle:
+            handle.write(text + "\n")
+    print(text)
+    print("RAT-ANALYSIS verdict=" + report["verdict"] + " failures=" + str(len(report["failures"])))
+    if report["verdict"] == "PASS":
+        return 0
+    if report["verdict"] == "FAIL_NATIVE":
+        return 1
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
