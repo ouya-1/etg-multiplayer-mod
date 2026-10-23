@@ -27,6 +27,9 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [string]$ProjectileCase,
     [string]$ProjectileInstance,
     [switch]$ProjectileInstanceArena,
+    # #312 candidate arm: inject ETGM_REPLICA_NO_PROJECTILE=1 into the CLIENT process only (role B).
+    # The host launch never sees it, so both arms run the same fixture with one process-level switch.
+    [switch]$ReplicaNoProjectileClient,
     [switch]$ProjectileCaseArena,
     [ValidateRange(1,2048)][int]$ProjectileCount = 48,
     # The observation window one peer really measures. For an entry whose one sample is a whole
@@ -251,6 +254,9 @@ if ($ProjectileInstanceArena -and $ProjectileInstance -cne 'bashellisk-side-wave
 # and the gate runs before any output directory, save backup or process exists.
 if ($ProjectileCaseArena -and $ProjectileCase -cnotin @('enemy-ring','teammate-straight')) {
     throw 'The deterministic fixture arena is admitted only for the enemy-ring and teammate-straight projectile cases.'
+}
+if ($ReplicaNoProjectileClient -and $ProjectileInstance -cne 'replica-hit-regression') {
+    throw 'Replica-no-projectile client injection is admitted only for replica-hit-regression.'
 }
 if (-not $ProjectileInstance -and ($ProjectileActors -ne 1 -or $ProjectilePerActorAttacks -ne 0 -or
     $ProjectileStaggerSeconds -ne 0 -or $ProjectileClientMove)) {
@@ -986,7 +992,25 @@ try {
             $argsList += @('-etgm-real-character',@('PlayerGuide','PlayerConvict','PlayerRogue','PlayerMarine')[$slot])
         }
         if ($GenerationTrace) { $argsList += @('-etgm-gen-trace','true') }
-        $process = Start-Process -FilePath $exe -WorkingDirectory $runtime -ArgumentList $argsList -WindowStyle Hidden -PassThru
+        # #312: the candidate switch is process-scoped. It is set only around the client launch and
+        # removed again before the host launch and before this script's own environment is handed on.
+        # Without the new switch the runner keeps its previous behaviour: an inherited environment
+        # variable still reaches both children (the older attribution launches depend on that).
+        $savedReplicaNoProjectile = $env:ETGM_REPLICA_NO_PROJECTILE
+        if ($ReplicaNoProjectileClient) {
+            if ($role -ceq 'B') { $env:ETGM_REPLICA_NO_PROJECTILE = '1' }
+            else { Remove-Item Env:ETGM_REPLICA_NO_PROJECTILE -ErrorAction SilentlyContinue }
+        }
+        $childReplicaNoProjectile = $env:ETGM_REPLICA_NO_PROJECTILE
+        try {
+            $process = Start-Process -FilePath $exe -WorkingDirectory $runtime -ArgumentList $argsList -WindowStyle Hidden -PassThru
+        }
+        finally {
+            if ($ReplicaNoProjectileClient) {
+                if ($null -eq $savedReplicaNoProjectile) { Remove-Item Env:ETGM_REPLICA_NO_PROJECTILE -ErrorAction SilentlyContinue }
+                else { $env:ETGM_REPLICA_NO_PROJECTILE = $savedReplicaNoProjectile }
+            }
+        }
         $owner = [pscustomobject]@{ Role=$role; Process=$process; Start=$null; Pid=0; Runtime=$runtime; HangAt=$null;
             Capture=$null; CaptureStart=$null; CapturePath=$captureTool; Arguments=$argsList; Interrupted=$false;
             SelectedPath=(Join-Path $run "$role-selected.ok") }
@@ -996,7 +1020,8 @@ try {
         $owner.Start = $process.StartTime
         if ($owner.Start -isnot [datetime] -or $owner.Start -eq [datetime]::MinValue) { throw "GAME_LAUNCH_IDENTITY_MISSING $role" }
         [ordered]@{pid=$owner.Pid; start=$owner.Start.ToString('o'); executable=$exe; arguments=$argsList;
-            productHash=(Get-FileHash -LiteralPath $product).Hash; fixtureHash=$fixtureHash} |
+            productHash=(Get-FileHash -LiteralPath $product).Hash; fixtureHash=$fixtureHash;
+            replicaNoProjectile=$(if ($null -eq $childReplicaNoProjectile) { '' } else { $childReplicaNoProjectile })} |
             ConvertTo-Json | Set-Content -LiteralPath "$runtime\launch.json" -Encoding UTF8
         if ($ScreenshotCapture -ne 'unity') {
             $owner.Capture = Start-Process -FilePath $captureTool -ArgumentList "`"$runtime`" --watch" -WindowStyle Hidden `
@@ -1325,6 +1350,7 @@ try {
                 projectileCaseArena=[bool]$ProjectileCaseArena;
                 projectileInstance=$ProjectileInstance;
                 projectileInstanceArena=[bool]$ProjectileInstanceArena;
+                replicaNoProjectileClient=[bool]$ReplicaNoProjectileClient;
                 projectileInstanceIssue=$(if ($ProjectileInstance) { $instanceCase.issue_id } else { 0 });
                 projectileInstanceCase=$(if ($ProjectileInstance) { $instancePath } else { $null });
                 projectileInstanceCaseSha256=$(if ($ProjectileInstance) { $instanceCaseStartSha256 } else { $null });

@@ -1,12 +1,18 @@
 #requires -Version 7.0
 # #312 前置：客机侧敌方弹丸副本受击回归。
-# 一个 A/B 双端原生窗口；主机真实 AIActor + AIBulletBank 发弹，客机只观察
-# Projectile.HandleDamage 与本地 HealthHaver。该脚本只跑一次，不重试。
+# 一个 A/B 双端原生窗口；主机真实 AIActor + AIBulletBank 发 6 发近距（判据桶）+ 3 发远距
+# （coverage 行，不作判据），客机只观察 Projectile.HandleDamage 与本地 HealthHaver。
+# 该脚本只跑一次，不重试。
+#
+# -Candidate enabled-false 只把 ETGM_REPLICA_NO_PROJECTILE=1 注入客机进程（由 runner 在 B 角色
+# 启动时注入，主机启动不带），并用 tests/test_replica_hit_receipt.ps1 的只读回执判定；
+# 基线臂不设该变量。两臂使用同一份夹具、同一距离集合、同一窗口结构。
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$ProductPath,
     [Parameter(Mandatory)][string]$Out,
-    [ValidateRange(5,30)][int]$Seconds=12
+    [ValidateRange(5,30)][int]$Seconds=12,
+    [ValidateSet('baseline','enabled-false')][string]$Candidate='baseline'
 )
 $ErrorActionPreference='Stop'
 $project=Split-Path $PSScriptRoot -Parent
@@ -40,9 +46,12 @@ $env:ETGM_ALLOC_HOOKS='1'
 $env:ETGM_FIXTURE_HEALTH='1000'
 $env:ETGM_FIXTURE_HEALTH_ONESHOT='1'
 $env:ETGM_HIT_TRACE='1'
+# The candidate switch is process-scoped and injected by the runner into role B only. Clearing a
+# caller-side value here makes the baseline arm provably free of it.
+Remove-Item Env:ETGM_REPLICA_NO_PROJECTILE -ErrorAction SilentlyContinue
 $receipt=[ordered]@{
     schema=1;issue=312;parentIssue=23;projectileId='PRJ-ENEMY-REPLICA-HIT';case=$instance;
-    mode='Native';status='INCOMPLETE';seconds=$Seconds
+    candidate=$Candidate;mode='Native';status='INCOMPLETE';seconds=$Seconds
     head=$head;productPath=$ProductPath;productSha256=$productHash
     instanceCaseSha256=$recordHash;wrapperSha256=(Get-FileHash -LiteralPath $PSCommandPath).Hash
     runnerSha256=(Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'run_real_play_probe.ps1')).Hash
@@ -61,10 +70,11 @@ try{
     $arguments=@('-NoProfile','-File',(Join-Path $PSScriptRoot 'run_real_play_probe.ps1'),
         '-LaunchGame','-UserAuthorizedLive','-SaveProtectionWaived','-ProductPath',$ProductPath,
         '-ProjectileInstance',$instance,'-ProjectileInstanceArena','-ProjectileSeconds',$Seconds,
-        '-ProjectileCount',4,'-ProjectileObservation','Motion','-ProjectileFrameRate',60,
+        '-ProjectileCount',9,'-ProjectileObservation','Motion','-ProjectileFrameRate',60,
         '-OutputDirectory',$receipt.nativeRun,'-RoleCount',2,'-DifferentCharacters',
         '-ClockSource','product','-CameraView','native','-GraphicsBackend','native',
         '-GraphicsThreading','default','-ScreenshotCapture','unity','-TimeoutSeconds',360)
+    if($Candidate -eq 'enabled-false'){ $arguments += '-ReplicaNoProjectileClient' }
     & $pwsh @arguments 2>&1|Tee-Object -FilePath (Join-Path $Out 'runner.log')
     $receipt.childExit=$LASTEXITCODE
     if($LASTEXITCODE -ne 0){throw "Native runner exited $LASTEXITCODE; inspect original runner.log."}
@@ -72,13 +82,15 @@ try{
     if($native.projectileInstanceCaseSha256 -cne $recordHash -or
         (Get-FileHash -LiteralPath $recordPath).Hash -cne $recordHash -or
         (Get-FileHash -LiteralPath $ProductPath).Hash -cne $productHash){throw 'Frozen input changed.'}
+    if([bool]$native.replicaNoProjectileClient -ne ($Candidate -eq 'enabled-false')){
+        throw 'Runner did not carry the requested candidate switch.'
+    }
     $a=Get-Content -LiteralPath (Join-Path $receipt.nativeRun 'A\projectile-instance.json') -Raw|ConvertFrom-Json
     $b=Get-Content -LiteralPath (Join-Path $receipt.nativeRun 'B\projectile-instance.json') -Raw|ConvertFrom-Json
     foreach($peer in @($a,$b)){
         if($peer.issue -ne 312 -or $peer.instanceId -cne $instance -or -not $peer.validated -or
-            -not $peer.passed -or @($peer.checks).Count -eq 0 -or
-            @($peer.checks|Where-Object passed -ne $true).Count -ne 0){
-            throw 'Replica-hit native checks failed or are incomplete.'
+            @($peer.checks).Count -eq 0){
+            throw 'Replica-hit native window is structurally incomplete.'
         }
         if(-not($peer.arenaRequested -and $peer.arenaIdentityOk -and $peer.arenaEntrance)){
             throw 'Native fixture arena not established.'
@@ -96,17 +108,20 @@ try{
     if([int]$a.created -lt 1 -or @($a.hostWorldIds).Count -lt 1){
         throw 'The authority did not create/register a real enemy projectile.'
     }
+    if([int]$a.nearCreated -lt 6 -or [int]$a.farCreated -ne 3){
+        throw 'The host did not fire the six near-bucket and three far coverage projectiles.'
+    }
     if(@($b.remoteWorldIds).Count -lt 1){throw 'The client received no product remote projectile id.'}
-    if([int]$b.remoteHitEvents -lt 1 -or -not $b.damageObserved){
-        throw 'The replicated projectile did not produce a local-player damage event.'
-    }
-    if([double]$b.healthAfter -ge [double]$b.healthBefore){
-        throw 'The client health did not decrease after the replica hit.'
-    }
-    # The window receipt owns the recorder/evidence cross-check, so the wrapper and the
-    # offline verifier cannot drift into two different definitions of a pass.
+    [ordered]@{schema=1;issue=312;case=$instance;candidate=$Candidate;
+        switchName='ETGM_REPLICA_NO_PROJECTILE';
+        injectedRole=$(if($Candidate -eq 'enabled-false'){'B'}else{''});
+        switchValue=$(if($Candidate -eq 'enabled-false'){'1'}else{''});
+        writtenAt=(Get-Date).ToString('o')} |
+        ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $receipt.nativeRun 'arm.json') -Encoding utf8NoBOM
+    # The window receipt owns the hit/damage/switch verdict, so the wrapper and the offline verifier
+    # cannot drift into two different definitions of a pass.
     $verdictPath=Join-Path $Out 'window-verdict.json'
-    & $pwsh -NoProfile -File (Join-Path $PSScriptRoot 'test_replica_hit_receipt.ps1') -Window $receipt.nativeRun -Out $verdictPath 2>&1|Tee-Object -FilePath (Join-Path $Out 'receipt.log')
+    & $pwsh -NoProfile -File (Join-Path $PSScriptRoot 'test_replica_hit_receipt.ps1') -Window $receipt.nativeRun -Arm $Candidate -Out $verdictPath 2>&1|Tee-Object -FilePath (Join-Path $Out 'receipt.log')
     if($LASTEXITCODE -ne 0){throw "Receipt verification exited $LASTEXITCODE; inspect receipt.log."}
     $verdict=Get-Content -LiteralPath $verdictPath -Raw|ConvertFrom-Json
     $receipt.projectileRows=@($verdict.rows)
@@ -118,6 +133,9 @@ try{
     $receipt.clientProjectileMsMax=$verdict.clientProjectileMsMax
     $receipt.recorderReceipt=$verdict.recorder
     $receipt.windowVerdict=$verdict
+    $receipt.verdictStatus=$verdict.status
+    $receipt.hostNearCreated=[int]$a.nearCreated
+    $receipt.hostFarCreated=[int]$a.farCreated
     $receipt.hostEvidence=$a
     $receipt.clientEvidence=$b
     $receipt.status='NATIVE_OBSERVED_REVIEW_REQUIRED'

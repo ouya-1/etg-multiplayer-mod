@@ -2,17 +2,23 @@
 // #312 前置：客机侧“敌方弹丸副本是否打到本地玩家”的可重复观察夹具。
 //
 // 只做一件事：主机在确定性空场地里生成一个真实 AIActor，用它的真实 AIBulletBank 朝客机
-// 本地玩家所在的固定点生成四发真实敌方弹丸（一发近距离对照 + 三发常规距离）；客机侧用 Harmony 只读地记录
+// 本地玩家所在的固定点生成 6 发近距离弹丸（同一 (-1,0) 方向，每 8 帧 1 发）和 3 发常规
+// 距离弹丸（-3 距离，只作 coverage 行，不作判据）；客机侧用 Harmony 只读地记录
 // Projectile.HandleDamage 是否以副本身份打到本地 PlayerController，并在窗口结束时比较
 // 本地 HealthHaver 的实际血量。判据是“血量真的下降 + 命中对象是产品 remoteProjectileIds
 // 里的副本”，不是帧数，也不是弹丸可见。
+//
+// 候选形态：ETGM_REPLICA_NO_PROJECTILE=1（只在客机进程注入，由 wrapper 的
+// -Candidate enabled-false 选择）会让副本 Projectile.enabled=false、specRigidbody 保留。
+// 夹具在命中的那一刻同时记录 projectile.enabled / specRigidbody.enabled / activeInHierarchy，
+// 所以“命中时开关确实关着”和“是否仍然掉血”出现在同一份回执里，不需要另开窗口。
 //
 // 边界：
 //   * 不改 src/、不改产品伤害/碰撞/权限逻辑，不改正式角色配置；
 //   * 只为观察窗口把本进程 PlayerController 的血量一次性提高到 1000（ETGM_FIXTURE_HEALTH
 //     + ETGM_FIXTURE_HEALTH_ONESHOT=1，由 wrapper 设置），teardown 恢复；
-//   * 只生成自己拥有的一个 AIActor 和四发弹丸，teardown 销毁自己生成的对象；
-//   * 主机端也记录，但“客机受击成立”只由 B 端证据判定。
+//   * 只生成自己拥有的一个 AIActor 和九发弹丸，teardown 销毁自己生成的对象；
+//   * 主机端也记录，但“客机受击成立”只由 B 端证据判定；近距离桶是判据，远距离三发是 coverage。
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -33,7 +39,20 @@ public sealed partial class RealPlayProbe
     private const string ReplicaHitEnemyGuid = "01972dee89fc4404a5c408d50007dad5";
     private const float ReplicaHitClientOffsetX = 4f;
     private const float ReplicaHitSpawnOffsetX = -3f;
-    private const float ReplicaHitSpeed = 8f;
+    // Fixture projectile speed. The 2026-10-24 baseline window showed the client materialising the
+    // six point-blank replicas already past the player (first sighting x=36.24..39.04 vs player
+    // x=35.75, i.e. 0.19-0.54 s of travel before the first observation), so a speed-8 bullet fired
+    // one unit away can cross the player before its replica exists. 0.5 u/s makes the same one-unit
+    // near lane take 2 s and leaves the replica in front of the player even with that lag.
+    // Both arms, both buckets and both distances use this one value; no product value is touched.
+    private const float ReplicaHitSpeed = 0.5f;
+    // The verdict bucket: six point-blank shots on one axis, one every 8 frames. The three
+    // -3-unit shots stay as coverage rows only; they are never a pass/fail input.
+    private const int ReplicaHitNearShots = 6;
+    private const int ReplicaHitNearFrameGap = 8;
+    private const float ReplicaHitNearSpawnOffsetX = -1f;
+    private const int ReplicaHitFarShots = 3;
+    private const int ReplicaHitFarFrameGap = 8;
 
     private bool ReplicaHitMode { get { return projectileInstanceId == ReplicaHitInstanceId; } }
 
@@ -44,7 +63,12 @@ public sealed partial class RealPlayProbe
         public float seconds;
         public uint worldId;
         public bool replica;
+        // "near" / "far" come from the host's own world-id -> bucket table (A-replica-hit-buckets.tsv);
+        // "unknown" means the client saw a replica id the host never classified.
+        public string bucket;
         public string projectile, owner;
+        // Component state at the instant of the hit: this is the candidate-switch receipt.
+        public bool enabled, specRigidbodyEnabled, active;
         public float healthBefore, healthAfter;
     }
 
@@ -71,6 +95,12 @@ public sealed partial class RealPlayProbe
     private readonly List<uint> replicaHitRemoteIds = new List<uint>();
     private readonly List<uint> replicaHitExpectedIds = new List<uint>();
     private readonly List<ReplicaHitEvent> replicaHitEvents = new List<ReplicaHitEvent>();
+    private AIBulletBank replicaHitBank;
+    private int replicaHitNearCreated, replicaHitFarCreated;
+    private readonly List<Projectile> replicaHitNearProjectiles = new List<Projectile>();
+    private readonly List<Projectile> replicaHitFarProjectiles = new List<Projectile>();
+    private readonly Dictionary<uint, string> replicaHitHostBuckets = new Dictionary<uint, string>();
+    private readonly Dictionary<uint, string> replicaHitBuckets = new Dictionary<uint, string>();
 
     // Installed from InstallProjectileInstanceDiagnostics before any gameplay projectile exists.
     private void InstallReplicaHitDiagnostics(Harmony observation)
@@ -128,9 +158,13 @@ public sealed partial class RealPlayProbe
         row.seconds = Time.realtimeSinceStartup;
         row.worldId = worldId;
         row.replica = replica;
+        row.bucket = replica ? ReplicaHitBucketOf(worldId) : "-";
         row.projectile = projectile.name;
         try { row.owner = projectile.Owner == null ? "-" : projectile.Owner.name; }
         catch (Exception) { row.owner = "-"; }
+        row.enabled = projectile.enabled;
+        row.specRigidbodyEnabled = projectile.specRigidbody != null && projectile.specRigidbody.enabled;
+        row.active = projectile.gameObject.activeInHierarchy;
         row.healthBefore = player.healthHaver.GetCurrentHealth();
         row.healthAfter = row.healthBefore;
         replicaHitAllEvents++;
@@ -140,7 +174,9 @@ public sealed partial class RealPlayProbe
         if (replica)
             Log("REPLICA-HIT event role=" + role + " frame=" + row.frame.ToString(CultureInfo.InvariantCulture)
                 + " replica=1 worldId=" + worldId.ToString(CultureInfo.InvariantCulture)
-                + " projectile=" + row.projectile + " owner=" + row.owner
+                + " bucket=" + row.bucket + " projectile=" + row.projectile + " owner=" + row.owner
+                + " enabled=" + row.enabled + " srbEnabled=" + row.specRigidbodyEnabled
+                + " active=" + row.active
                 + " health=" + row.healthBefore.ToString("F3", CultureInfo.InvariantCulture));
         else
             Log("REPLICA-HIT event role=" + role + " frame=" + row.frame.ToString(CultureInfo.InvariantCulture)
@@ -162,6 +198,53 @@ public sealed partial class RealPlayProbe
         catch (Exception) { return false; }
     }
 
+    private string ReplicaHitBucketOf(uint worldId)
+    {
+        string bucket;
+        if (replicaHitBuckets.TryGetValue(worldId, out bucket)) return bucket;
+        if (replicaHitHostBuckets.TryGetValue(worldId, out bucket)) return bucket;
+        return "unknown";
+    }
+
+    private bool ReplicaHitIsNear(Projectile projectile)
+    {
+        for (int i = 0; i < replicaHitNearProjectiles.Count; i++)
+            if (ReferenceEquals(replicaHitNearProjectiles[i], projectile)) return true;
+        return false;
+    }
+
+    private bool ReplicaHitIsFar(Projectile projectile)
+    {
+        for (int i = 0; i < replicaHitFarProjectiles.Count; i++)
+            if (ReferenceEquals(replicaHitFarProjectiles[i], projectile)) return true;
+        return false;
+    }
+
+    private int ReplicaHitBucketHitCount(string bucket)
+    {
+        int count = 0;
+        for (int i = 0; i < replicaHitEvents.Count; i++)
+        {
+            ReplicaHitEvent row = replicaHitEvents[i];
+            if (row.replica && string.Equals(row.bucket, bucket, StringComparison.Ordinal)) count++;
+        }
+        return count;
+    }
+
+    private int ReplicaHitUnknownBucketHitCount()
+    {
+        return ReplicaHitBucketHitCount("unknown");
+    }
+
+    private uint[] ReplicaHitHitWorldIds()
+    {
+        List<uint> ids = new List<uint>();
+        for (int i = 0; i < replicaHitEvents.Count; i++)
+            if (replicaHitEvents[i].replica && !ids.Contains(replicaHitEvents[i].worldId))
+                ids.Add(replicaHitEvents[i].worldId);
+        return ids.ToArray();
+    }
+
     private void ReplicaHitSnapshotHostIds()
     {
         if (role != "A" || mod == null) return;
@@ -176,9 +259,26 @@ public sealed partial class RealPlayProbe
                 if (projectile == null || !ReplicaHitIsOurs(projectile)) continue;
                 uint id = Convert.ToUInt32(entry.Value, CultureInfo.InvariantCulture);
                 if (!replicaHitHostIds.Contains(id)) replicaHitHostIds.Add(id);
+                string bucket = ReplicaHitIsNear(projectile) ? "near" : (ReplicaHitIsFar(projectile) ? "far" : "unknown");
+                if (bucket != "unknown" || !replicaHitHostBuckets.ContainsKey(id))
+                    replicaHitHostBuckets[id] = bucket;
             }
         }
         catch (Exception) { }
+    }
+
+    private void ReplicaHitWriteBuckets()
+    {
+        if (role != "A") return;
+        string[] lines = new string[replicaHitHostIds.Count];
+        for (int i = 0; i < replicaHitHostIds.Count; i++)
+        {
+            uint id = replicaHitHostIds[i];
+            string bucket;
+            if (!replicaHitHostBuckets.TryGetValue(id, out bucket)) bucket = "unknown";
+            lines[i] = id.ToString(CultureInfo.InvariantCulture) + "\t" + bucket;
+        }
+        File.WriteAllLines(Path.Combine(root, "A-replica-hit-buckets.tsv"), lines);
     }
 
     private bool ReplicaHitIsOurs(Projectile projectile)
@@ -338,7 +438,7 @@ public sealed partial class RealPlayProbe
                 && (player.IsFalling || Vector2.Distance(player.specRigidbody.UnitCenter, spot) > 1.5f))
                 yield return null;
             yield return new WaitForSeconds(0.5f);
-            replicaHitClientCenter = player.specRigidbody.UnitCenter;
+            replicaHitClientCenter = ReplicaHitPlayerHitCenter(player);
             File.WriteAllText(Path.Combine(root, role + "-replica-hit-center.tsv"),
                 replicaHitClientCenter.x.ToString("R", CultureInfo.InvariantCulture) + "\t"
                 + replicaHitClientCenter.y.ToString("R", CultureInfo.InvariantCulture));
@@ -376,7 +476,7 @@ public sealed partial class RealPlayProbe
                 }
                 Check(replicaHitEnemyRegistered, "replica-hit enemy entered the product enemy table");
                 yield return new WaitForSeconds(0.5f);
-                ReplicaHitFireVolley();
+                yield return ReplicaHitFireVolley();
                 float idUntil = Time.realtimeSinceStartup + 1f;
                 while (replicaHitHostIds.Count == 0 && Time.realtimeSinceStartup < idUntil)
                 {
@@ -386,7 +486,10 @@ public sealed partial class RealPlayProbe
                 ReplicaHitSnapshotHostIds();
                 File.WriteAllLines(Path.Combine(root, "A-replica-hit-worldids.tsv"),
                     ReplicaHitHostIdsText(replicaHitHostIds));
+                ReplicaHitWriteBuckets();
                 Log("REPLICA-HIT fired created=" + replicaHitCreated.ToString(CultureInfo.InvariantCulture)
+                    + " nearCreated=" + replicaHitNearCreated.ToString(CultureInfo.InvariantCulture)
+                    + " farCreated=" + replicaHitFarCreated.ToString(CultureInfo.InvariantCulture)
                     + " hostIds=" + replicaHitHostIds.Count.ToString(CultureInfo.InvariantCulture));
             }
             yield return Barrier("replica-hit-fired");
@@ -404,15 +507,22 @@ public sealed partial class RealPlayProbe
             if (role == "A")
             {
                 InstanceCheck(replicaHitCreated >= 1, "replica-hit host created the real enemy volley", "NOT_OBSERVED");
+                InstanceCheck(replicaHitNearCreated >= ReplicaHitNearShots,
+                    "replica-hit host fired six near-bucket projectiles", "NOT_OBSERVED");
+                InstanceCheck(replicaHitFarCreated == ReplicaHitFarShots,
+                    "replica-hit host fired the three far coverage projectiles", "NOT_OBSERVED");
                 InstanceCheck(replicaHitHostIds.Count >= 1, "replica-hit host registered a product world id", "NOT_OBSERVED");
             }
             else
             {
                 InstanceCheck(replicaHitRemoteIds.Count >= 1, "replica-hit client received a product remote projectile", "NOT_OBSERVED");
-                InstanceCheck(replicaHitRemoteEvents >= 1, "replica projectile hit the local player", "FAIL_NO_REPLICA_HIT");
+                InstanceCheck(ReplicaHitBucketHitCount("near") >= 1,
+                    "near-bucket replica projectile hit the local player", "FAIL_NO_REPLICA_HIT");
                 InstanceCheck(replicaHitDamageObserved, "local player health actually decreased", "FAIL_NO_PLAYER_DAMAGE");
                 InstanceCheck(replicaHitEvents.Count > 0, "replica-hit evidence recorded at least one hit event", "NOT_OBSERVED");
             }
+            // The far bucket is recorded (coverage) but never checked: three misses are the known
+            // baseline behaviour and this fixture does not explain them.
             replicaHitValidated = replicaHitArenaOk && replicaHitDiagnosticsInstalled
                 && (role == "A" ? replicaHitEnemy != null : replicaHitPlayer != null);
             replicaHitPassed = instanceFailures == 0;
@@ -421,8 +531,10 @@ public sealed partial class RealPlayProbe
             WriteReplicaHitEvidence(instanceStatus);
             yield return Barrier("replica-hit-evidence");
             WriteReplicaHitEvidence(instanceStatus);
-            Check(instanceFailures == 0, "replica-hit native observation checks "
-                + (instanceFirstFailure == null ? string.Empty : instanceFirstFailure));
+            // A hit/damage check failure is a verdict input, not a broken window: the receipt decides
+            // PASS/FAIL/UNVERIFIABLE. Only the structural InstanceFatal paths abort the run earlier.
+            Log("REPLICA-HIT checks role=" + role + " failures=" + instanceFailures.ToString(CultureInfo.InvariantCulture)
+                + " first=" + (instanceFirstFailure == null ? "-" : instanceFirstFailure));
             yield return Barrier("replica-hit-complete");
         }
         finally
@@ -444,6 +556,42 @@ public sealed partial class RealPlayProbe
                 replicaHitCreatedProjectiles.Clear();
             }
         }
+    }
+
+    // The body's specRigidbody.UnitCenter is not the damageable box: in both 2026-10-24 baseline
+    // windows a y=0 lane at body center crossed the player without a hit, while the y=+0.2 lane hit.
+    // Aim the lane at the real PlayerHitBox collider center instead, and log every candidate collider
+    // so the aim is auditable from the same receipt. Read-only: no collider is moved or resized.
+    private Vector2 ReplicaHitPlayerHitCenter(PlayerController player)
+    {
+        if (player == null || player.specRigidbody == null) return Vector2.zero;
+        Vector2 fallback = player.specRigidbody.UnitCenter;
+        Vector2 hitCenter = fallback;
+        bool found = false;
+        try
+        {
+            if (player.specRigidbody.PixelColliders != null)
+            {
+                for (int i = 0; i < player.specRigidbody.PixelColliders.Count; i++)
+                {
+                    PixelCollider collider = player.specRigidbody.PixelColliders[i];
+                    if (collider == null) continue;
+                    Log("REPLICA-HIT player-collider role=" + role + " index=" + i.ToString(CultureInfo.InvariantCulture)
+                        + " layer=" + collider.CollisionLayer + " center=" + Vec(collider.UnitCenter)
+                        + " size=" + collider.Width.ToString(CultureInfo.InvariantCulture) + "x"
+                        + collider.Height.ToString(CultureInfo.InvariantCulture) + " enabled=" + collider.Enabled);
+                    if (!found && collider.CollisionLayer == CollisionLayer.PlayerHitBox)
+                    {
+                        hitCenter = collider.UnitCenter;
+                        found = true;
+                    }
+                }
+            }
+        }
+        catch (Exception e) { Log("REPLICA-HIT player-collider FAILED " + e.GetType().Name); }
+        Log("REPLICA-HIT aim-center role=" + role + " body=" + Vec(fallback) + " hit=" + Vec(hitCenter)
+            + " source=" + (found ? "player-hit-box" : "body-fallback"));
+        return found ? hitCenter : fallback;
     }
 
     private Vector2 ReplicaHitReadClientCenter()
@@ -507,9 +655,13 @@ public sealed partial class RealPlayProbe
         return false;
     }
 
-    private void ReplicaHitFireVolley()
+    // Near volley first (the verdict bucket), then the three far coverage shots. Every shot is a
+    // real AIBulletBank creation with the fixture's speed; only the spawn point and the frame gap
+    // differ, so the two arms run the same volley.
+    private IEnumerator ReplicaHitFireVolley()
     {
         AIBulletBank bank = replicaHitEnemy == null ? null : replicaHitEnemy.bulletBank;
+        replicaHitBank = bank;
         Check(bank != null && bank.Bullets != null && bank.Bullets.Count > 0,
             "replica-hit enemy bank has entries");
         string bulletName = null;
@@ -549,37 +701,67 @@ public sealed partial class RealPlayProbe
             + " collidesPlayer=" + replicaHitBulletHitsPlayers
             + " speed=" + replicaHitBulletPrefabSpeed.ToString("F3", CultureInfo.InvariantCulture)
             + " damage=" + replicaHitBulletDamage.ToString("F3", CultureInfo.InvariantCulture));
-        int spawned = 0;
-        for (int i = -2; i <= 1; i++)
+        for (int i = 0; i < ReplicaHitNearShots; i++)
         {
-            try
-            {
-                // i=-2 is a point-blank control at -1 unit; the other three start at -3 units.
-                float spawnOffset = i == -2 ? -1f : ReplicaHitSpawnOffsetX;
-                Vector2 spawn = replicaHitClientCenter
-                    + new Vector2(spawnOffset, i == -2 ? 0f : i * 0.2f);
-                float direction = BraveMathCollege.Atan2Degrees(replicaHitClientCenter - spawn);
-                GameObject go = bank.CreateProjectileFromBank(spawn, direction, bulletName, null, true, true, false);
-                if (go == null) continue;
-                Projectile projectile = go.GetComponent<Projectile>();
-                if (projectile == null) continue;
-                projectile.SetOwnerSafe(replicaHitEnemy, replicaHitEnemy.GetActorName());
-                projectile.Speed = ReplicaHitSpeed;
-                projectile.SendInDirection(new Vector2(1f, 0f), false, false);
-                replicaHitCreatedProjectiles.Add(projectile);
-                spawned++;
-                Log("REPLICA-HIT spawn ordinal=" + spawned.ToString(CultureInfo.InvariantCulture)
-                    + " at=" + Vec(spawn) + " collidesPlayer=" + projectile.collidesWithPlayer
-                    + " speed=" + projectile.Speed.ToString("F3", CultureInfo.InvariantCulture)
-                    + " vel=" + Vec(projectile.specRigidbody != null ? projectile.specRigidbody.Velocity : Vector2.zero));
-            }
-            catch (Exception e)
-            {
-                Log("REPLICA-HIT spawn-exception " + e.GetType().Name + ": " + e.Message);
-            }
+            Vector2 spawn = replicaHitClientCenter + new Vector2(ReplicaHitNearSpawnOffsetX, 0f);
+            ReplicaHitSpawnShot(spawn, "near", i);
+            yield return ReplicaHitFrames(ReplicaHitNearFrameGap);
         }
-        replicaHitCreated = spawned;
-        InstanceFatal(spawned >= 1, "NOT_OBSERVED", "replica-hit host spawned a real enemy projectile");
+        for (int i = 0; i < ReplicaHitFarShots; i++)
+        {
+            // Coverage only: the same three -3-unit lanes as the earlier baseline.
+            Vector2 spawn = replicaHitClientCenter + new Vector2(ReplicaHitSpawnOffsetX, (i - 1) * 0.2f);
+            ReplicaHitSpawnShot(spawn, "far", i);
+            yield return ReplicaHitFrames(ReplicaHitFarFrameGap);
+        }
+        replicaHitCreated = replicaHitNearCreated + replicaHitFarCreated;
+        Log("REPLICA-HIT volley nearCreated=" + replicaHitNearCreated.ToString(CultureInfo.InvariantCulture)
+            + " farCreated=" + replicaHitFarCreated.ToString(CultureInfo.InvariantCulture)
+            + " nearGap=" + ReplicaHitNearFrameGap.ToString(CultureInfo.InvariantCulture)
+            + " farGap=" + ReplicaHitFarFrameGap.ToString(CultureInfo.InvariantCulture));
+        InstanceFatal(replicaHitCreated >= 1, "NOT_OBSERVED", "replica-hit host spawned a real enemy projectile");
+    }
+
+    private IEnumerator ReplicaHitFrames(int count)
+    {
+        for (int i = 0; i < count; i++) yield return null;
+    }
+
+    private bool ReplicaHitSpawnShot(Vector2 spawn, string bucket, int ordinal)
+    {
+        try
+        {
+            float direction = BraveMathCollege.Atan2Degrees(replicaHitClientCenter - spawn);
+            GameObject go = replicaHitBank.CreateProjectileFromBank(spawn, direction, replicaHitBulletName, null, true, true, false);
+            if (go == null) return false;
+            Projectile projectile = go.GetComponent<Projectile>();
+            if (projectile == null) return false;
+            projectile.SetOwnerSafe(replicaHitEnemy, replicaHitEnemy.GetActorName());
+            projectile.Speed = ReplicaHitSpeed;
+            projectile.SendInDirection(new Vector2(1f, 0f), false, false);
+            replicaHitCreatedProjectiles.Add(projectile);
+            if (string.Equals(bucket, "near", StringComparison.Ordinal))
+            {
+                replicaHitNearCreated++;
+                replicaHitNearProjectiles.Add(projectile);
+            }
+            else
+            {
+                replicaHitFarCreated++;
+                replicaHitFarProjectiles.Add(projectile);
+            }
+            Log("REPLICA-HIT spawn bucket=" + bucket
+                + " ordinal=" + ordinal.ToString(CultureInfo.InvariantCulture)
+                + " at=" + Vec(spawn) + " collidesPlayer=" + projectile.collidesWithPlayer
+                + " speed=" + projectile.Speed.ToString("F3", CultureInfo.InvariantCulture)
+                + " vel=" + Vec(projectile.specRigidbody != null ? projectile.specRigidbody.Velocity : Vector2.zero));
+            return true;
+        }
+        catch (Exception e)
+        {
+            Log("REPLICA-HIT spawn-exception bucket=" + bucket + " " + e.GetType().Name + ": " + e.Message);
+            return false;
+        }
     }
 
     private string[] ReplicaHitHostIdsText(List<uint> ids)
@@ -602,6 +784,20 @@ public sealed partial class RealPlayProbe
                 && !replicaHitExpectedIds.Contains(id)) replicaHitExpectedIds.Add(id);
         }
         Log("REPLICA-HIT expectedIds=" + replicaHitExpectedIds.Count.ToString(CultureInfo.InvariantCulture));
+        string bucketPath = Path.Combine(root, "A-replica-hit-buckets.tsv");
+        if (File.Exists(bucketPath))
+        {
+            string[] bucketLines = File.ReadAllLines(bucketPath);
+            for (int i = 0; i < bucketLines.Length; i++)
+            {
+                string[] parts = bucketLines[i].Split('\t');
+                if (parts.Length != 2) continue;
+                uint id;
+                if (uint.TryParse(parts[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out id))
+                    replicaHitBuckets[id] = parts[1].Trim();
+            }
+        }
+        Log("REPLICA-HIT buckets=" + replicaHitBuckets.Count.ToString(CultureInfo.InvariantCulture));
     }
 
     private void WriteReplicaHitEvidence(string status)
@@ -645,10 +841,53 @@ public sealed partial class RealPlayProbe
             evidence["bulletPrefabSpeed"] = replicaHitBulletPrefabSpeed;
             evidence["bulletDamage"] = replicaHitBulletDamage;
             evidence["clientCenter"] = new float[] { replicaHitClientCenter.x, replicaHitClientCenter.y };
+            List<uint> allIds = new List<uint>(replicaHitHostIds);
+            for (int i = 0; i < replicaHitRemoteIds.Count; i++)
+                if (!allIds.Contains(replicaHitRemoteIds[i])) allIds.Add(replicaHitRemoteIds[i]);
+            List<uint> nearIds = new List<uint>();
+            List<uint> farIds = new List<uint>();
+            for (int i = 0; i < allIds.Count; i++)
+            {
+                string bucket = ReplicaHitBucketOf(allIds[i]);
+                if (bucket == "near") nearIds.Add(allIds[i]);
+                else if (bucket == "far") farIds.Add(allIds[i]);
+            }
+            int nearHits = ReplicaHitBucketHitCount("near");
+            int farHits = ReplicaHitBucketHitCount("far");
+            int disabledHits = 0, specEnabledHits = 0, inactiveHits = 0;
+            for (int i = 0; i < replicaHitEvents.Count; i++)
+            {
+                ReplicaHitEvent row = replicaHitEvents[i];
+                if (!row.replica) continue;
+                if (!row.enabled) disabledHits++;
+                if (row.specRigidbodyEnabled) specEnabledHits++;
+                if (!row.active) inactiveHits++;
+            }
             evidence["created"] = replicaHitCreated;
             evidence["hostWorldIds"] = replicaHitHostIds.ToArray();
             evidence["remoteWorldIds"] = replicaHitRemoteIds.ToArray();
             evidence["expectedWorldIds"] = replicaHitExpectedIds.ToArray();
+            evidence["fixtureSpeed"] = ReplicaHitSpeed;
+            evidence["nearSpawnOffsetX"] = ReplicaHitNearSpawnOffsetX;
+            evidence["nearShots"] = ReplicaHitNearShots;
+            evidence["nearFrameGap"] = ReplicaHitNearFrameGap;
+            evidence["farShots"] = ReplicaHitFarShots;
+            evidence["farFrameGap"] = ReplicaHitFarFrameGap;
+            evidence["nearCreated"] = replicaHitNearCreated;
+            evidence["farCreated"] = replicaHitFarCreated;
+            evidence["nearWorldIds"] = nearIds.ToArray();
+            evidence["farWorldIds"] = farIds.ToArray();
+            evidence["nearHitEvents"] = nearHits;
+            evidence["farHitEvents"] = farHits;
+            evidence["unknownBucketHitEvents"] = ReplicaHitUnknownBucketHitCount();
+            evidence["hitWorldIds"] = ReplicaHitHitWorldIds();
+            evidence["hitProjectileDisabledEvents"] = disabledHits;
+            evidence["hitSpecRigidbodyEnabledEvents"] = specEnabledHits;
+            evidence["hitInactiveEvents"] = inactiveHits;
+            evidence["replicaNoProjectileRequested"] =
+                Environment.GetEnvironmentVariable("ETGM_REPLICA_NO_PROJECTILE") == "1";
+            evidence["replicaNoProjectileEnvRaw"] =
+                Environment.GetEnvironmentVariable("ETGM_REPLICA_NO_PROJECTILE") ?? "";
             evidence["allHitEvents"] = replicaHitAllEvents;
             evidence["remoteHitEvents"] = replicaHitRemoteEvents;
             evidence["damageObserved"] = replicaHitDamageObserved;
@@ -659,10 +898,13 @@ public sealed partial class RealPlayProbe
             evidence["events"] = replicaHitEvents.ToArray();
             evidence["checks"] = instanceChecks.ToArray();
             evidence["boundary"] = "Observation fixture only. The host spawns one real AIActor and uses its real "
-                + "AIBulletBank to fire four real enemy projectiles at the client's fixed local-player center. "
-                + "The client records Projectile.HandleDamage calls and compares the local player's actual "
-                + "HealthHaver before/after the window; a replica is identified only by the product's own "
-                + "remoteProjectileIds table. No src/ file, collision layer, damage value, or authority path is changed.";
+                + "AIBulletBank to fire six near-bucket projectiles (same (-1,0) axis, one every 8 frames) and "
+                + "three far -3-unit coverage projectiles at the client's fixed local-player center. The far "
+                + "bucket is recorded but never judged. The client records Projectile.HandleDamage calls and "
+                + "compares the local player's actual HealthHaver before/after the window; a replica is "
+                + "identified only by the product's own remoteProjectileIds table. Every hit row also records "
+                + "projectile.enabled/specRigidbody.enabled so the ETGM_REPLICA_NO_PROJECTILE=1 arm is proven "
+                + "from the same receipt. No src/ file, collision layer, damage value, or authority path is changed.";
             fsData data;
             fsResult result = new fsSerializer().TrySerialize(evidence, out data);
             if (result.Failed) throw new InvalidDataException("replica-hit evidence serialization failed: " + result.FormattedMessages);
