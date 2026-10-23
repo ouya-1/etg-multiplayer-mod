@@ -553,14 +553,15 @@
 - **复审/签章**：instr-b **r6 = NO-GO（2 条）**（`D72745C8…/2,213 B/21 行`）→ perf-b 已补 → **r7 = GO**（`78B12C0D…/1,959 B/18 行`，仅核 ②receipt/status 同源四字段、③真实 `segmentsWritten==6` 正控 + 中途/首段负控）；**merge_ok = `F7CFEF63…/23,377 B`**（base `0eea2c9`、productHash `69927971…/4,362,752 B`、审计 `build/lane-304/MINOS-AUDIT-304-p2-final-r3.md` = **`D64A048F…/3,424 B`**）；**`2befc21` 已 push**（「perf(#304): P2 探针入口缺失映射/收据字段补全/6 段端到端真值表」，3 files +192/−29、parent `0eea2c9`、diff = bundle `F7CFEF63…`；zero-confirm `@14:25:15`）；旧 `3EC657FD…` / `9A3F8253…` / `737FC213…` / `a891dd94…` / `E7766622…` **全部 superseded-by-f7cfef63**。
 - `productAcceptance=false`；未做任何 git 写操作。
 
-### 19.32 atlas-c 回执（P2 A/B 重跑 ab4 = INCONCLUSIVE；草稿，待 ZERO-CONFIRM）
+### 19.32 atlas-c 回执（P2 A/B 判词 = `INCONCLUSIVE(p2-ab-density-confounded)`）
 
-> **DRAFT**：窗已结束、结果已回，待 ZERO-CONFIRM 后再定稿提交。
-
-- **run = `native-20261023-1432-p2-ab4`**（`build/lane-304/`）：产品 **`69927971…`**（`native/inputs/EtgMultiplayerMod.dll` 实测同 SHA）；B **`done.txt = PASS real play`**；**6 段全部 `patchOk=1`**。
-- **`native/B/perf-ab-receipt.json`**：`state = finished`、`productHash = 69927971…`、**`patchFailures = 0`**、**`segmentsWritten = 6`**；**`productReceipt` = `scans=404 suppressedLegacyScans=728 reuseInvalidations=45 scanErrors=0`**。
-- **判据（PREREG）：`INCONCLUSIVE`** —— 三对 Δp95 **+9.72% / −19.93% / −17.69%**（**2/3 改善，但第 0 对退化 >2%**）；p99 **+315.9% / −81.0% / −25.97%**；median p95 **28.49 → 24.12（−15.34%）**。规则：`|Δp95|≤2%` ⇒ `NO_DIFFERENCE`；`≥5%` 且 `≥2/3` 同向且无单段退化 >2% ⇒ 受益；本窗**不满足** ⇒ **`INCONCLUSIVE`**。
-- **六段表**（seg / mode / bulletsMedian / n / p50 / p95 / p99 / max / >50ms）：
+1. **判词 `INCONCLUSIVE(p2-ab-density-confounded)`** —— **不得写受益 / `NO_DIFFERENCE`**。理由：**ON/OFF 段密度不匹配**（`bulletsMedian/Max`：off **1/45、1/43、3/18**；on **2/13、0/10、0/33**）、**第 0 对反向**、**p99 波动极大**。
+2. **Δp95 符号约定（同一对数据、公式不同，两组并列，不取单数为定论）**：
+   - **Lead 口径**：`(ON−OFF)/OFF` ⇒ **+9.72% / −19.93% / −17.69%**（三对，ON 相对 OFF）。
+   - **prometheus 口径**：`(OFF−ON)/ON` ⇒ **−8.86% / +24.89% / +15.33%**；pooled **off 26.442 ms vs on 23.768 ms ⇒ +11.25%**。
+   - 判词 **INCONCLUSIVE 不变**：**2/3 同向**但**第 0 对退化 >2%**，不满足 PREREG 受益条件。
+3. **p95 方法差异（口径必写）**：本表按 **segment 区间且 `loading=False` 行**计算（例：seg5 p95 = **24.119 ms**）；prometheus 版**含 loading 行**（seg5 p95 = **25.409 ms**）。**本表以 `loading=False` 口径为准**；若 prometheus 有更完整收据，**以其 `state` 字段为准**。
+4. **六段表（`loading=False` 口径；seg / mode / bulletsMedian / n / p50 / p95 / p99 / max / >50ms）**：
 
 | seg | mode | bulletsMedian | n | p50 | p95 | p99 | max | >50ms |
 |---|---|---|---|---:|---:|---:|---:|---:|---:|
@@ -571,11 +572,26 @@
 | 4 | off | 3 | 1364 | 18.252 | 29.303 | 44.931 | 690.286 | 13 |
 | 5 | on | 0 | 1804 | 15.578 | 24.119 | 33.262 | 297.533 | 5 |
 
-- **限制**：ON 段 `bulletsMedian` **0–2** vs OFF **1–3**，**弹幕密度不匹配** ⇒ **不能把差异归因于 P2**；`productAcceptance=false`、**不写因果**。
-- **产物 SHA**：`native/B/perf-ab-segments.tsv` = **`D19C7C60…5421EE1`**（368 B / 6 数据段，现盘核）；`perf-ab-receipt.json` = `A43DF19D…BCBF`；frame-times = `135A4248…7215`；`case-result.json` = `9ABCCF6E…E7B6`（`status = NATIVE_OBSERVED_REVIEW_REQUIRED`）。
-- **`deviation(p2-ab3-rejected-pre-launch)`**：首试 **ab3** 起窗前被拒（`inputs` 缺 `EtgMultiplayerMod.dll`、**未起游戏**）⇒ 不产数据；**ab4 正确**（本窗）。
+   - **限制**：ON `bulletsMedian` **0–2** vs OFF **1–3**，**弹幕密度不匹配** ⇒ **不能把差异归因于 P2**；`productAcceptance=false`、**不写因果**。
+5. **身份（本窗产物）**：`build/lane-304/native-20261023-1432-p2-ab4/` —— `native/B/perf-ab-segments.tsv` = **`D19C7C60…/368 B`**（**B 6 行、A 0 行**：`role=host not-installed`）；`perf-ab-receipt.json` = `A43DF19D…`；`frame-times` = `135A4248…`；`case-result.json` = **`9ABCCF6E…/111,681 B`**；**`productHash = 69927971…/4,362,752 B`**；**`patchFailures = 0`**、**`segmentsWritten = 6`**、**`scans = 404`**、**`reuseInvalidations = 45`**；**`case status = NATIVE_OBSERVED_REVIEW_REQUIRED`（非 PASS）**；`B done.txt = PASS real play`、**6 段全 `patchOk=1`**。
+6. **`deviation(p2-product-filename-workaround:copy-same-sha)`**：runner 固定目标名 `inputs\EtgMultiplayerMod.dll`，用**同 SHA 副本** `p2-as/` 起窗。
+7. **`deviation(p2-ab3-rejected-pre-launch)`**：首试 **ab3** 起窗前被拒（`inputs` 缺 `EtgMultiplayerMod.dll`、**未起游戏**）⇒ 不产数据；**ab4 正确**（本窗）。
+8. **其它**：**`UNCOVERED(alloc-entries-not-captured)`**（P2 fixture **不输出 alloc entries**）；**GC0/1/2 69 → 196（+127）**（不计 P2 收益）；`productAcceptance=false`；**30 fps cap：`NO_DIFFERENCE` ≠ 无收益**。
+9. **不再排 P2 重跑**（P2 **默认关**、**无产品风险**）；**密度可控重跑留作未来可选项**，**不作阻塞**。
 - 未做任何 git 写操作。
 
+### 19.33 atlas-c 回执（#302 B 侧 phase-trace **第一窗**：`OBSERVED(phase-trace: long frames compute-suspected/preRender-dominant)`）
+
+- **run**：`build/lane-302/native-20261023-1438-phase-trace`；窗口 **14:38:39.96 → 14:46:04.94**、`childExit = 0`；产品 **`54EB31AA…`**；B **`done = PASS real play`**；`case-result` = **`9A111E63…/111,661 B`**、`status = NATIVE_OBSERVED_REVIEW_REQUIRED`；env = **`ETGM_PHASE_TRACE=1` / `ETGM_PHASE_TRACE_STRIDE=1` / `ETGM_PHASE_TRACE_ROW_LIMIT=200000`**。
+- **status**：`state = probe-close`、`patches.installed = 2`、`failed = 0`、`faulted = false`、**overhead 1.61 µs/帧**、`uncovered = [invariant-update-boundary, fixed-step-boundary, frame-gap-not-separable, render-cpu-not-separable]`。
+- **产物（现盘核）**：`native/B/phase-trace.tsv` = **`46D70CBC…/3,975,182 B`**；`phase-trace-status.json` = **`68A021E9…/839 B`**；`frame-times.tsv` = **`F8CEBA15…/3,223,180 B`**；`case-result.json` = **`9A111E63…/111,661 B`**；summary.json = `ECF9E211…/5,149 B`、summary.md = `D6B244DA…/2,783 B`（后两项按报入）。
+- **帧与复现**：frame-times **30,341 帧**（non-loading **30,148**，loading **193**）；**p50 11.421 / p95 17.916 / p99 29.243 / max 2,000.609 ms**；**non-loading >100 ms = `123`（≥10 判据达标）**、`>50 ms` = 175；loading 中 >50 25 / >100 20；**全量 >100 = 143**。**复现成立**。
+- **长帧分类（123）**：**raw `compute-suspected 114` / `waiting-suspected 9`**；**analyzer 新版映射 = `compute 114` / `waiting 0` / `unaccounted-no-boundary 9`**（缺 `InvariantUpdate` ⇒ `waitingSuppressed`）；**TOP3 maxPhase：preRender 85 / probeLate 29 / unaccounted 9**。
+- **阶段量级（长帧均值）**：preRender **113.6** / probeLate **66.5** / unaccounted **41.9** / modHook **14.5** / renderCpu **0.1** ms；**三可用段占比**：preRender **51.1%** / probeLate **30.0%** / renderCpu **0.0%** / unaccounted **18.9%**（**≥10 s 的 118 帧**：**58.2 / 29.0 / 0.0 / 12.8**）。
+- **判词**：**`OBSERVED(phase-trace: long frames compute-suspected / preRender-dominant)`** —— **不写等待因果**；`productAcceptance=false`。
+- **限制**：**`UNCOVERED(phase-trace-patches-2-of-4)`**；**`unaccounted` 含未测 `Update` 段，不得直接当等待**；**截图 0**（`UNCOVERED(screenshots-missing)`，`SHOTS-RECEIPT` 8 B）。
+- **备注**：本节为**第一窗**（旧探针）；**对照窗与第二窗结果稍后补**入本节后再一次性提交。
+- 未做任何 git 写操作。
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
