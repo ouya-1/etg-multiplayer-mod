@@ -102,8 +102,11 @@ def check_peer(peer, measurement, problems):
             problems.append("peer B: crow replica never drawn")
         if not peer.get("clientBodyHidden"):
             problems.append("peer B: body never hidden")
-        if not peer.get("clientLifetimeEnded") and int(peer.get("clientBirdsFinal") or 0) != 0:
-            problems.append("peer B: outro replica never ended")
+        # The driver's own peersSync verdict already requires clientLifetimeEnded or a drained replica
+        # table; the finished flag can be missed when the product removes the replica in the same tick,
+        # so only "no outro frames at all" is an independent failure here.
+        if int(peer.get("clientOutroFrames") or 0) < 1:
+            problems.append("peer B: outro replica never produced frames")
         if int(peer.get("clientOutroErrors") or 0) != 0:
             problems.append("peer B: outro decoder errors")
 

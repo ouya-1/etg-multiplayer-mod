@@ -170,8 +170,12 @@ function Assert-GullPairReceipts {
     if ([int]$B.clientBirdsPeak -lt 1 -or -not $B.clientBodyHidden) {
         throw "The client never drew the crow replica or never hid the body (peak=$($B.clientBirdsPeak) hidden=$($B.clientBodyHidden))."
     }
-    if (-not $B.clientLifetimeEnded -and [int]$B.clientBirdsFinal -ne 0) {
-        throw 'The client outro replica never ended inside the window.'
+    # Termination itself is part of the peer's own verdict (peersSync requires clientLifetimeEnded or
+    # a drained replica table). The product removes the replica when its lifetime finishes, so a probe
+    # sample can legitimately miss the finished flag; accepting the drained case here must not become
+    # an independent pass — the peer verdict above already failed if neither was observed.
+    if (-not $B.clientLifetimeEnded -and [int]$B.clientOutroFrames -lt 1) {
+        throw 'The client outro replica never produced frames inside the window.'
     }
     if ([int]$B.clientOutroErrors -ne 0) { throw "The client outro decoder reported $([int]$B.clientOutroErrors) error(s)." }
 }
