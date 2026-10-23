@@ -611,7 +611,14 @@
 - **B 侧帧数据**：`native/B/frame-times.tsv` = **`19134BB5…/2,940,962 B`**、**27,708 行**（现盘 27,709 行含表头），覆盖 **5.019 → 392.992 s**；**non-loading 27,515**：**p50 12.233 / p95 20.059 / p99 30.709 / max 1,984.584 ms**；**`>50 ms` = 152**、**`>100 ms` = 111（`0.40%`）**；loading 193（`>50` 28 / `>100` 23）；**全量 >100 = 134**；**截图 713**。
 - **口径（与前面窗一致）**：**`>100 ms` 111/27,515 = `0.40%`**，与 **v3 轻探针 0.283%**、**Full 1438 0.395%** **同量级** ⇒ **观测不改变「长帧存在」这一结论**。
 - **GPU ETL（受限）**：`build/lane-302/wprctl/session-20261023-150922.etl` = **27,826,061,312 B**（现盘核）；**仅覆盖窗内前约 2 分钟（15:06:40 → 15:09:22）**；解析**只取 DXGI/DxgKrnl** ⇒ **不作全程 GPU 归因**；**GPU 结论待报入后补本节一条**。
+- **GPU 归因收口 = `UNCOVERED(gpu-etl-no-dxgi-provider-events)`**：`gpu-summary.txt` = **433,994,831 events / 183 s**（现盘 `build/lane-302/wprctl/gpu-summary.txt` = 98,198 B）；**provider 统计中无 `Microsoft-Windows-DXGI` 的 Present/Flip 事件**，**只有 DxgKrnl 计数且无 duration 映射** ⇒ **不能做 GPU 提交 / 同步归因**；**不再深挖**；`productAcceptance=false`。
+- **清理（删除待执行/进行中，不宣称已删）**：该窗 **ETL `session-20261023-150922.etl` = 27,826,061,312 B（mtime 15:12）** + **`dxgi-43-162.csv` = 181,336,652 B** **仍在盘**；`build/lane-302/wprctl` 目录合计 **36,446,351,005 B**（15:36:59 实测；**15:37:16 复核为 36,455,603,869 B，仍在变化**）；**保留 summary**（`gpu-summary.txt` = 98,198 B）；**删除回执到后替换为「已删除 + 释放/剩余」**。
 - **状态**：**GPU 归因待定**；`productAcceptance=false`；未做任何 git 写操作。
+### 19.36 atlas-c 回执（#302 最后一窗：干净四值；结果待报入）
+
+- **预留**：最后一窗口径 **`-Floors 3 -Seconds 300 -CombatCapture -ProbeProfile Full` + `ETGM_PHASE_TRACE=1`**（**期望 patches 4/4**）；目标产出 **干净四值**（`update` / `otherUpdate` / `probeLate` / `preRender`）。
+- **状态**：**结果待 sisyphus 报入后补写本节**（不预填数值）。
+- `productAcceptance=false`；未做任何 git 写操作。
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
