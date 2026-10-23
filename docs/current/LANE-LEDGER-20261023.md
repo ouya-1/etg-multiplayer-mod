@@ -638,7 +638,7 @@
 - **中位 vs 均值（重尾证据）**：长帧中位 **total 124.624**、**preRender 99.182**、**probeLate 0.066**、**renderPresent 4.294**、**frameEndGap 2.027 ms** ⇒ **`probeLate` / `renderPresent` 由少数长帧拉高**（**23 个长帧 maxPhase=probeLate、60 个=preRender**）。
 - **`-1` 计数**：**`renderPresent` = 0**、**`frameEndGap` = 0** ⇒ **两处 mark 全窗正常**，`UNCOVERED(render-present-boundary-not-emitted)` **在本窗解除**（§19.36 只加注跨引、不改历史事实）。
 - **classify（97）**：**compute 93 / waiting 4**；**TOP maxPhase：preRender 60 / probeLate 23 / otherUpdate 10 / unaccounted 4**。
-- **判词**：**`OBSERVED(frame-end: renderPresent 23.5% < 门槛 ⇒ GPU 重试不触发；preRender 46.8% 最大；probeLate 30.7% 属探针开销、需减负复核)`**；**`frameEndGapAvg 5.8%`**；**不写因果**；**减负计划（关 chunk 采集）待执行**。
+- **判词**：**`OBSERVED(frame-end: renderPresent 23.5% < 门槛 ⇒ GPU 重试不触发；preRender 46.8% 最大；probeLate 30.7% 属探针开销、需减负复核)`**；**`frameEndGapAvg 5.8%`**；**不写因果**；**chunk 默认已关（`ETGM_PROBE_CHUNKS` 仅 `== "1"` 才采样，源码 `tests/RealPlayProbe.cs:44–46`）⇒ 减负需另找路径（见 §19.39）**。
 - **风险注记（不改数字、不改判词本体）**：FE 窗最长帧显示各阶段**同时膨胀**（如 `preRender 296.6 ms` + `probeLate 249.5 ms` + `renderPresent 287.0 ms` **同帧**）；**`probeLate` 为本项目探针代码，不可能自身耗时 250 ms** ⇒ 疑似**进程被剥夺 CPU**（deschedule / 抢占 / 页错 / 驱动阻塞）导致**墙钟整体拉长**；因此 **`preRender` 占比可能被高估**，结论待 **CPU 时间仪表（`cpuUserMs` / `cpuKernelMs` / `wallMinusCpuMs`）复核**，见 **§19.39**。**本窗数字与判词不改写**。
 - **产物 SHA（现盘核）**：FT `1F1BEDB9…/3,168,703 B`、PT `23CB9288…/4,477,145 B`、status `97C840F0…/864 B`、case `C287BE7F…/111,643 B`。
 - `productAcceptance=false`；未做任何 git 写操作。
@@ -651,6 +651,17 @@
 - **判词**：**`OBSERVED(bullet-density: weak/negative correlation with preRender; heavy-tail not explained by density)`**；**只报相关、不写因果**；`productAcceptance=false`。
 - **产物**：`build/lane-302/PRERENDER-VS-BULLETS.md` = **`CA1F1AF0…/3,347 B`**、`PRERENDER-VS-BULLETS.csv` = **`4D9CFB9A…/680 B`**（现盘核）。
 - 未做任何 git 写操作。
+### 19.39 atlas-c 回执（CPU 仪表/电源 A/B 待报入；probe-self-inflation 只解释 probeLate 离群）
+
+- **① CPU 仪表真机失败 ⇒ `UNCOVERED(cpu-time-not-separable)`**：HP 窗（**28 列**，`native/inputs/RealPlayFramePhase.cs` = **`DA21ACB6…/39,790 B`**）**18,337 行中 18,336 行 `cpuUserMs = -1` / `wallMinusCpuMs = -1`**（仅 1 行非 -1；**我 16:05 现盘复核：文件已 19,557 行、数据行全为 -1**）⇒ **整窗 CPU 时间不可分**；**fail-closed 生效但仪表不可用**，**待修复后补测**（Lead 疑 `Process.GetCurrentProcess().Handle` 在 Mono 下无效 → 改 `GetCurrentProcess()`；已令 perf-b 修 + 真机最小验证）。
+- **② 电源 A/B（终值，f）**：HP 窗**非加载 31,056 帧**、**`>50 ms` = 172**、**`>100 ms` = 113（`0.364%`）**；对照 **FE（平衡）0.328%**、**1540 0.518%** ⇒ **判词 `OBSERVED(power-plan-ab: no significant difference; high-performance 0.364% vs balanced 0.328%; single-run; 不写因果)`**（**不写 lower long-frame rate**）；环境 = `environment-change(power-plan: balanced→high-performance @15:59)`，**非产品改动、非通过条件**；数据窗与 ① 同窗（28 列 CPU 仪表窗）。
+- **③ probe-self-inflation（机制观察，仅限 probeLate）**：`realplay.log` 的 `AutoFlush` **同步刷盘**可解释**大部分 `probeLate` 离群** —— **FE 97 长帧 `probeLate` 中位 0.074 ms**、**72/97 < 0.1 ms**、**25 帧落在 200–250 ms**（来源 `build/lane-302/PROBELATE-BUDGET.md` = **`102F146E…/7,993 B`**）。**判词：`OBSERVED(probe-self-inflation: realplay.log AutoFlush synchronous flush explains most probeLate outliers; does not by itself explain non-probe segments; not product)`** —— **不能**用它解释 `preRender` / `renderPresent`。
+- **④ `environment-change(power-plan: balanced→high-performance @15:59)`**：`powercfg /setactive` **exit=0**；**不是产品改动、不是通过条件**；A/B 用途见 ②。
+- **⑤ 保留 `UNCOVERED`**：**`UNCOVERED(no-per-frame-bullet-count)`**（`enemyShots` ~0.5 s 采样）+ 三条既有 **`UNCOVERED(fixed-step-boundary)` / `UNCOVERED(frame-gap-not-separable)` / `UNCOVERED(render-cpu-not-separable)`**。
+- **`deviation(presentmon-task-triggered-before-hold)`**：prometheus **15:59:49** 触发 `EtgWprCapture`，**`LastTaskResult = 0x80070020`**，**已 Stop**；**无 PresentMon 进程 / 无 CSV**；**exe 保留**。
+- **更正性说明（`ETGM_PROBE_CHUNKS` 默认即关）**：源码 `tests/RealPlayProbe.cs:44–46` —— `probeChunks = Environment.GetEnvironmentVariable("ETGM_PROBE_CHUNKS") == "1"`，**默认不采样** ⇒ 各窗开销非 chunk 采集所致；§19.37「减负计划（关 chunk）」已改写为「**chunk 默认已关 ⇒ 减负需另找路径**」。
+- `productAcceptance=false`；未做任何 git 写操作。
+
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
