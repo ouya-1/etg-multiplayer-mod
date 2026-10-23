@@ -680,14 +680,14 @@
 ### 19.41 atlas-c 回执（MAINCPU 判定窗：主线程 CPU-bound，mainCpu/total p50 0.98）
 
 - **窗**：`build/lane-302/native-20261023-1619-maincpu`（**31 列**，inputs `native/inputs/RealPlayFramePhase.cs` = **`48475937`**）；`case-result` = **`F93EE7AE…/111,653 B`**、`status = NATIVE_OBSERVED_REVIEW_REQUIRED`（官方状态待 prometheus 补）；**floors 3 / seconds 300**。
-- **帧数据**：`FT` = **`EAE45413…/3,156,616 B`**、**29,688 行**（**5.0 → 376.0 s**）、**warm 29,495**、`>50` **141**、**`>100` = 85**；**p50 11.055 / p95 17.116 / p99 25.967 / max 1,949.894 / mean 12.338 ms**。
+- **帧数据**：`FT` = **`EAE45413…/3,156,616 B`**、**29,688 行**（**5.0 → 376.0 s**）、**warm 29,495**、`>50` **141**、**`>100` = 85**；**p50 11.055 / p95 17.122 / p99 25.987 / max 1,949.894 / mean 12.338 ms**。
 - **phase**：`PT` = **`BF5A339B…/5,467,229 B`**、**rows 29,688**、**long 85**、**classify：compute 83 / waiting 2**；status = **`D7C2FA2E…/961 B`**。
-- **长帧 CPU（n = 85，`-1` 计数全 0）**：`total` **mean 235.79 / p50 120.23 / p95 543.62 / max 1,949.89**；`cpuUser` **238.05 / 125.00 / 546.88 / 1,500.00**；`cpuKernel` **32.17 / 15.62 / 93.75 / 890.62**；**`wallMinusCpu` 3.42 / 0.00 / 18.73 / 37.05**；`mainCpuUser` **203.68 / 109.38 / 515.62 / 859.38**；`mainCpuKernel` **11.76 / 0.00 / 31.25 / 265.62**（ms）。
+- **长帧 CPU（n = 85，`-1` 计数全 0）**：`total` **mean 235.79 / p50 121.011 / p95 543.615 / max 1,949.89**；`cpuUser` **238.05 / 125.00 / 546.88 / 1,500.00**；`cpuKernel` **32.17 / 15.62 / 93.75 / 890.62**；**`wallMinusCpu` 3.42 / 0.00 / 18.73 / 37.05**；`mainCpuUser` **203.68 / 109.38 / 515.62 / 859.38**；`mainCpuKernel` **11.76 / 0.00 / 31.25 / 265.62**（ms）。
 - **主线程占比**：**`mainCpuUser + mainCpuKernel` 均值 215.44 ms**；**`mainCpu/total` p50 = 0.984 / p95 = 1.060 / max = 1.104** ⇒ **主线程几乎占满**。
-- **分段（长帧均值）**：**`preRender` 112.54**（p50 99.71 / p95 246.68）、**`renderPresent` 47.15**、**`probeLate` 73.31**（**p50 仅 0.09、属离群**）、**`otherUpdate` 32.16** ms；**`pageFaults` mean 5,611.74 / p50 2 / p95 3,409 / max 374,773**（**极重尾**）。
+- **分段（长帧均值）**：**`preRender` 109.87（官方值；p50 99.71 / p95 246.68）**、**`renderPresent` 47.15**、**`probeLate` 73.31**（**p50 仅 0.09、属离群**）、**`otherUpdate` 32.16** ms；**`pageFaults` mean 5,611.74 / p50 2 / p95 3,409 / max 374,773**（**极重尾**）。
 - **堆事件（只报相关）**：`heap > 1 MB` 下降 **102 次**，其中 **61 次落在长帧 ±300 ms**（**coincidence / correlation only，不写因果**）。
 - **判词**：**`OBSERVED(main-thread-cpu-bound: long frames mainCpu/total p50=0.98, wallMinusCpu 3.4ms ⇒ main thread CPU-bound; preRender 109.9ms dominant; heap-drop coincidence 61/102, correlation only)`** —— **不写因果**；`productAcceptance=false`。
-- **口径备注**：判词中 `preRender 109.9` 为 **Lead 版口径**；**本窗现盘复算为 112.54**（均值口径，长帧 85 帧），两者并列、**不改判词本体**；`UNCOVERED(main-thread-cpu-not-separable)` **不适用**（两列 `-1` 计数均 0）。
+- **口径备注（官方 vs 复算）**：`preRender` **官方 109.87** 与 Lead 判词 `109.9` 一致；**我复算 112.54 系把 2 个 `-1` 行**（85 帧中 83 个有效）**从分母剔除**，官方按 **85 帧分母**（`-1` 计 0）⇒ **112.54 × 83/85 ≈ 109.9**，**以官方 109.87 为准**；`total p95` 官方 543.615 与我按插值算的 540.644 属分位算法差异，**以官方为准**；`UNCOVERED(main-thread-cpu-not-separable)` **不适用**（六列 `-1` 计数均 0/29,688）。
 - 未做任何 git 写操作。
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
