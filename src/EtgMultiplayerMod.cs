@@ -2347,9 +2347,6 @@ namespace EtgMultiplayer
             catch (Exception e) { LogBoth("OnEnemyEnabled failed: " + e.Message); }
         }
 
-        // #310：NativeEnemyQuarantine 的诊断计数（30 s 节流）只借这里落一次日志，内容由调用方决定。
-        internal void LogQuarantineStats(string message) { LogBoth(message); }
-
         private void HandleEnemySpawn(byte[] data)
         {
             int id = BitConverter.ToUInt16(data, 6);
