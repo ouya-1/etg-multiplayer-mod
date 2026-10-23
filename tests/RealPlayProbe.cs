@@ -300,6 +300,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallBossPresentationBeholsterDiagnostics(observation);
         // #84: the Gorgun/Meduzi presentation entry's own diagnostic install (tests/RealPlayBossPresentationGorgun.cs).
         InstallBossPresentationGorgunDiagnostics(observation);
+        // #88: the Treadnaught presentation entry's own diagnostic install (tests/RealPlayBossPresentationTreadnaught.cs).
+        // It returns immediately unless this launch selected its instance id.
+        InstallBossPresentationTreadnaughtDiagnostics(observation);
         // #90: the Kill Pillars / Boss Statues presentation entry's own arming call (no patch inside).
         InstallBossPresentationKillpillarsDiagnostics(observation);
         // #80: the Gatling Gull presentation entry's own diagnostic install (tests/RealPlayBossPresentationGull.cs).
@@ -521,6 +524,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // bossintro-glitchbeholster is the instance this launch selected.
         if (BossIntroGlitchBeholsterMode) ObserveBossIntroGlitchBeholsterFrame();
         if (BossPresentationGorgunMode) ObserveBossPresentationGorgunFrame();
+        // #88: the Treadnaught presentation entry's own per-frame sampler, a no-op unless
+        // boss-presentation-treadnaught is the instance this launch selected.
+        if (BossPresentationTreadnaughtMode) ObserveBossPresentationTreadnaughtFrame();
         if (BossPresentationKillpillarsMode) ObserveBossPresentationKillpillarsFrame();
         // #80: the Gatling Gull presentation entry's own per-frame sampler, a no-op unless
         // bossintro-gull is the instance this launch selected.
@@ -1858,6 +1864,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 // receipt per case.
                 else if (BossIntroGlitchBeholsterMode) yield return BossPresentationGlitchBeholsterChecks();
                 else if (BossPresentationGorgunMode) yield return BossPresentationGorgunChecks();
+                // #88: the Treadnaught presentation entry runs its own case/cycle loop and writes one
+                // receipt per cycle inside the same two-peer window.
+                else if (BossPresentationTreadnaughtMode) yield return BossPresentationTreadnaughtChecks();
                 else if (BossPresentationKillpillarsMode) yield return BossPresentationKillpillarsChecks();
                 // #80: the Gatling Gull presentation entry owns its own check group and receipts.
                 else if (GullMode) yield return BossPresentationGullChecks();

@@ -145,6 +145,9 @@ public static class ProjectileInstanceArenaPlan
     public const string BossIntroGlitchBeholsterInstanceId = "bossintro-glitchbeholster";
     // #84: the Gorgun/Meduzi presentation entry measures in the same peer-identical decoration-free room.
     public const string BossPresentationGorgunInstanceId = "boss-presentation-gorgun-normal";
+    // #88: the Treadnaught presentation entry measures in the same peer-identical decoration-free room;
+    // its entrance is the original's explicit TriggerSequence because this arena is an entrance room.
+    public const string BossPresentationTreadnaughtInstanceId = "boss-presentation-treadnaught";
     // #90: the Kill Pillars four-statue presentation entry needs the same peer-identical empty room, because the
     // four living counts are read from the same frozen geometry on both peers.
     public const string BossPresentationKillpillarsInstanceId = "boss-presentation-killpillars";
@@ -592,6 +595,8 @@ public static class ProjectileInstanceArenaPlan
         new Admission(BossPresentationBeholsterInstanceId, Default),
         new Admission(BossIntroGlitchBeholsterInstanceId, Default),
         new Admission(BossPresentationGorgunInstanceId, Default),
+        // #88: the Treadnaught entrance/fight/death sequence is staged at the frozen room's centre.
+        new Admission(BossPresentationTreadnaughtInstanceId, Default),
         new Admission(BossPresentationKillpillarsInstanceId, Default),
         new Admission(BossPresentationAmmocondaInstanceId, Default),
         // #79: the twins presentation entry stages both bodies at the same frozen default room centre.
