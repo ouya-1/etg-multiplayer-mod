@@ -1,0 +1,415 @@
+// #87 驱动第二部分：阶段编排、原版脚本驱动与地雷/铃铛采样。
+// 与 tests/RealPlayBossPresentationMineflayer.cs 同属 RealPlayProbe 的 partial class；共享三文件只做
+// 三处调度注册（W-SHARED 窗口后 append），本文件不碰任何共享源。
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using Brave.BulletScript;
+using Dungeonator;
+using UnityEngine;
+
+public sealed partial class RealPlayProbe
+{
+    private bool mineflayerMotion;
+
+    private void InstallBossPresentationMineflayerDiagnostics(HarmonyLib.Harmony observation)
+    {
+        if (!MineflayerMode) return;
+        mineflayerMotion = string.Equals(Arg("-etgm-projectile-observation"), "Motion", StringComparison.OrdinalIgnoreCase);
+        // 本驱动不从 Harmony 钩子取数：铃铛/地雷/拖尾都读产品自己的表（enemyStates/bossChildren/
+        // mineFlayerTrailCaptures/mineFlayerTrailStreams）与原版行为/脚本自己的字段。
+        Log("MINEFLAYER-DIAGNOSTICS installed role=" + role + " motion=" + mineflayerMotion);
+    }
+
+    // ---------------------------------------------------------------- 原版脚本（真实 AIBulletBank）
+    private void MineflayerStartScript(Type scriptType, string label)
+    {
+        MineflayerStopScript();
+        if (mineflayerActor == null || mineflayerActor.bulletBank == null)
+        {
+            MineflayerHarness("脚本 " + label + " 启动前本体/bank 已不存在");
+            return;
+        }
+        try
+        {
+            GameObject obj = new GameObject("etgm-mineflayer-script-" + label);
+            obj.transform.position = mineflayerActor.transform.position;
+            BulletScriptSource source = obj.AddComponent<BulletScriptSource>();
+            source.BulletManager = mineflayerActor.bulletBank;
+            source.BulletScript = new BulletScriptSelector { scriptTypeName = scriptType.AssemblyQualifiedName };
+            mineflayerSubscribedBank = mineflayerActor.bulletBank;
+            mineflayerSubscribedBank.OnBulletSpawned += MineflayerOnBulletSpawned;
+            UnityEngine.Random.InitState(87000 + (label == "trail" ? 1 : 0));
+            source.Initialize();
+            mineflayerScriptSource = source;
+            if (label == "mines") mineflayerMineScriptFired = true; else mineflayerTrailScriptFired = true;
+            Log("MINEFLAYER-SCRIPT started " + label + " type=" + scriptType.Name
+                + " root=" + (source.RootBullet == null ? "null" : source.RootBullet.GetType().Name));
+        }
+        catch (Exception error)
+        {
+            MineflayerHarness("脚本 " + label + " 启动异常：" + error);
+            MineflayerStopScript();
+        }
+    }
+
+    private void MineflayerStopScript()
+    {
+        if (mineflayerSubscribedBank != null)
+        {
+            try { mineflayerSubscribedBank.OnBulletSpawned -= MineflayerOnBulletSpawned; } catch (Exception) { }
+            mineflayerSubscribedBank = null;
+        }
+        if (mineflayerScriptSource != null)
+        {
+            try { UnityEngine.Object.Destroy(mineflayerScriptSource.gameObject); } catch (Exception) { }
+            mineflayerScriptSource = null;
+        }
+    }
+
+    private void MineflayerOnBulletSpawned(Bullet bullet, Projectile projectile)
+    {
+        if (!mineflayerRunning || bullet == null) return;
+        string type = bullet.GetType().FullName ?? "-";
+        if (type.IndexOf("MineBullet", StringComparison.Ordinal) >= 0) mineflayerMineBullets++;
+        else mineflayerTrailBullets++;
+    }
+
+    // ---------------------------------------------------------------- 地雷 actor 采样（两端）
+    private void MineflayerObserveMines()
+    {
+        IDictionary enemies = Field<IDictionary>("enemyStates");
+        if (enemies == null) return;
+        HashSet<int> live = new HashSet<int>();
+        foreach (DictionaryEntry entry in enemies)
+        {
+            object state = entry.Value;
+            if (state == null) continue;
+            if (!string.Equals(MineflayerMember(state, "guid") as string, MineflayerMineGuid, StringComparison.Ordinal)) continue;
+            AIActor actor = MineflayerMember(state, "actor") as AIActor;
+            if (actor == null) continue;
+            int id = Convert.ToInt32(entry.Key, CultureInfo.InvariantCulture);
+            live.Add(id);
+            MineflayerMineRow row = null;
+            for (int i = 0; i < mineflayerMines.Count; i++)
+                if (mineflayerMines[i].id == id) { row = mineflayerMines[i]; break; }
+            if (row == null)
+            {
+                row = new MineflayerMineRow { id = id, firstFrame = Time.frameCount,
+                    firstX = actor.transform.position.x, firstY = actor.transform.position.y };
+                mineflayerMines.Add(row);
+            }
+            row.lastFrame = Time.frameCount;
+            row.lastX = actor.transform.position.x;
+            row.lastY = actor.transform.position.y;
+            if (actor.healthHaver != null && actor.healthHaver.IsAlive) row.aliveSeen = true;
+        }
+        for (int i = 0; i < mineflayerMines.Count; i++)
+        {
+            MineflayerMineRow row = mineflayerMines[i];
+            if (row.removedFrame >= 0 || live.Contains(row.id)) continue;
+            row.removedFrame = Time.frameCount;
+        }
+    }
+
+    // ---------------------------------------------------------------- 一轮 shell game
+    private IEnumerator MineflayerRunShellRound(string kind, bool earlyKill)
+    {
+        MineflayerShellRound round = new MineflayerShellRound { kind = kind };
+        mineflayerRounds.Add(round);
+        float deadline = Time.realtimeSinceStartup + MineflayerRoundSeconds;
+        while (round.endFrame < 0 && Time.realtimeSinceStartup < deadline)
+        {
+            MineflayerPumpShell(round);
+            MineflayerCaptureRoundBells(round);
+            if (earlyKill && round.bellsFrame >= 0 && !round.earlyKillTriggered)
+            {
+                if (!MineflayerKillSelectedBell(round))
+                    MineflayerHarness("提前击杀轮没有拿到原版自己的 m_myBell");
+            }
+            MineflayerRecordAnchor(round);
+            yield return null;
+        }
+        if (round.endFrame < 0)
+            MineflayerHarness("shell game 轮 '" + kind + "' 超时（states=" + round.states + " bells=" + round.bellCount + "）");
+        Log("MINEFLAYER-ROUND kind=" + kind + " update=" + round.updateFrame + " gone=" + round.goneFrame
+            + " bells=" + round.bellsFrame + " reappear=" + round.reappearFrame + " end=" + round.endFrame
+            + " goneFrames=" + round.goneFrames + " myBell=" + round.myBellId
+            + " anchor=" + round.anchorError + " correctBellHit=" + round.correctBellHit);
+        // 收尾窗：让原版自己的 Reappear 全体击杀与产品的 0x11 退役落到两端（3 秒，不重试、不刷样本）。
+        float cleanup = Time.realtimeSinceStartup + 3f;
+        while (Time.realtimeSinceStartup < cleanup) yield return null;
+    }
+
+    // 客机侧的轮同步：等到本端看见至少一只铃铛复制体、且它们全部退役（或超时）。
+    private IEnumerator MineflayerWaitClientRound(int firstFrameAtStart, float seconds)
+    {
+        float deadline = Time.realtimeSinceStartup + seconds;
+        bool seen = false;
+        while (Time.realtimeSinceStartup < deadline)
+        {
+            int live = 0, fresh = 0;
+            for (int i = 0; i < mineflayerBells.Count; i++)
+            {
+                if (mineflayerBells[i].firstFrame < firstFrameAtStart) continue;
+                fresh++;
+                if (mineflayerBells[i].removedFrame < 0) live++;
+            }
+            if (fresh > 0) seen = true;
+            if (seen && live == 0) break;
+            yield return null;
+        }
+        Log("MINEFLAYER-CLIENT-ROUND seen=" + seen + " bells=" + mineflayerBells.Count);
+    }
+
+    private bool MineflayerAllMinesRemoved()
+    {
+        if (mineflayerMines.Count == 0) return false;
+        for (int i = 0; i < mineflayerMines.Count; i++)
+            if (mineflayerMines[i].removedFrame < 0) return false;
+        return true;
+    }
+
+    private bool MineflayerAnyRing()
+    {
+        for (int i = 0; i < mineflayerRings.Count; i++)
+            if (mineflayerRings[i].samples > 0) return true;
+        return false;
+    }
+
+    private bool MineflayerAnyCaptureFrames()
+    {
+        for (int i = 0; i < mineflayerCaptures.Count; i++)
+            if (mineflayerCaptures[i].sequences.Count > 0) return true;
+        return false;
+    }
+
+    private bool MineflayerAnyClientDrawn()
+    {
+        for (int i = 0; i < mineflayerStreams.Count; i++)
+            if (mineflayerStreams[i].sequences.Count > 0 && mineflayerStreams[i].viewCreated) return true;
+        return false;
+    }
+
+    // ---------------------------------------------------------------- 主流程
+    private IEnumerator BossPresentationMineflayerChecks()
+    {
+        PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (player == null || player.healthHaver == null)
+        {
+            MineflayerHarness("没有主玩家可用于 Mine Flayer 表现入口");
+            InstanceFatal(false, "FAIL_HARNESS", "没有主玩家可用于 Mine Flayer 表现入口");
+            yield break;
+        }
+        string problem = null;
+        try
+        {
+            projectileInstanceIssue = MineflayerIssue;
+            int fps = MineflayerIntArg("-etgm-projectile-fps", 0);
+            if (fps > 0) Application.targetFrameRate = fps;
+            QualitySettings.vSyncCount = 0;
+            RoomHandler room = player.CurrentRoom;
+            instanceArenaRequested = ProjectileInstanceArena.Enabled;
+            instanceArenaIdentityOk = instanceArenaRequested && ProjectileInstanceArena.Validate(room, out problem,
+                out instanceArenaRoomIndex, out instanceArenaPrototypeIndex);
+            if (!instanceArenaIdentityOk)
+            {
+                MineflayerHarness("fixture arena 未建立：" + problem);
+                InstanceFatal(false, "FAIL_ARENA", "Mine Flayer fixture arena is not established: " + problem);
+                yield break;
+            }
+            instanceArenaEntrance = ProjectileInstanceArena.IsGeneratedEntrance(room);
+            instanceArenaIdentity = ProjectileInstanceArena.DescribePrototype(ProjectileInstanceArena.Prototype);
+            instanceArenaLayoutHash = Convert.ToUInt32(Call("LocalLayoutHash")).ToString("X8", CultureInfo.InvariantCulture);
+            if (player.healthHaver.PreventAllDamage)
+            {
+                MineflayerHarness("玩家的正常伤害被关掉了（NOT_OBSERVED）");
+                InstanceFatal(false, "NOT_OBSERVED", "normal damage must remain enabled");
+                yield break;
+            }
+            RequestFixtureHealth();
+            mineflayerPlayer = player;
+            mineflayerRoom = room;
+            mineflayerRunning = true;
+            Vector2 center = room.area.UnitCenter;
+            // 玩家站在 boss 的 (-x/ +x, +9)：不在铃铛出生点（中心 +1x）上，也不挡地雷落点圆。
+            Vector2 playerPoint = center + new Vector2(role == "A" ? 6f : -6f, 9f);
+            player.WarpToPoint(playerPoint, false, true);
+            if (!DiscoverMineflayer(out problem))
+            {
+                MineflayerHarness(problem + " scanned=" + mineflayerScanned);
+                InstanceFatal(false, "FAIL_HARNESS", problem);
+                yield break;
+            }
+            MineflayerUncovered("product-gap:client-boss-intro-gull-only",
+                "客机 Boss 入场 sprite/相位只对 Gatling Gull 放开（src/EtgMultiplayerBosses.cs:199-233/:588/:791）；本票 N1 行不判");
+            MineflayerUncovered("product-gap:replica-frozen-behaviour",
+                "客机敌人复制体的 MonoBehaviour 全被关掉（src/EtgMultiplayerMod.cs:2294-2309），铃铛自身行为表现不判");
+            MineflayerUncovered("channel-absent:bells-vfx-audio",
+                "铃铛受击/死亡 VFX 与音效没有专用通道（0xAD 只覆盖倒计时子对象）；不判");
+            MineflayerUncovered("product-gap:mineflayer-bell-selection-no-channel",
+                "m_myBell 是主机本地 RandomElement（decompiled/MineFlayerShellGameBehavior.cs:306,:312-325），线上没有选中字段；"
+                + "本票只按本体重现锚点与两端 id 集合间接判，显式选中身份不判");
+            MineflayerUncovered("#59-scope", "地雷转敌人归 #59；本驱动只把它当前置 preconditionMineActors，不重复判据");
+            if (role == "A")
+            {
+                mineflayerActor = AIActor.Spawn(mineflayerPrefab, center, room, false,
+                    AIActor.AwakenAnimationType.Default, false);
+                if (mineflayerActor == null)
+                {
+                    MineflayerHarness("匹配到的原版 Mine Flayer actor 无法生成");
+                    InstanceFatal(false, "FAIL_HARNESS", "Mine Flayer actor could not be spawned");
+                    yield break;
+                }
+                // 驱动按 BehaviorSpeculator 自己的顺序泵单个行为；本体 AI 的其它行为不参与。
+                if (mineflayerActor.behaviorSpeculator != null) mineflayerActor.behaviorSpeculator.enabled = false;
+                mineflayerActor.State = AIActor.ActorState.Normal;
+                mineflayerActor.IsGone = false;
+                mineflayerActor.PlayerTarget = player;
+                if (mineflayerActor.TargetRigidbody == null)
+                {
+                    MineflayerHarness("生成的本体没有接受 live player 作为目标");
+                    InstanceFatal(false, "FAIL_HARNESS", "spawned Mine Flayer actor did not accept the player target");
+                    yield break;
+                }
+                mineflayerShell = MineflayerShellOf(mineflayerActor);
+                if (mineflayerShell == null)
+                {
+                    MineflayerHarness("生成的本体上没有 MineFlayerShellGameBehavior");
+                    InstanceFatal(false, "FAIL_HARNESS", "MineFlayerShellGameBehavior missing on the spawned actor");
+                    yield break;
+                }
+                // 原版行为自己的 Init/Start（BehaviorBase.Init/Start 是 public）：之后由本驱动按
+                // BehaviorSpeculator 自己的顺序泵它；不自己生成铃铛、不写 m_myBell。
+                try
+                {
+                    mineflayerShell.Init(mineflayerActor.gameObject, mineflayerActor, mineflayerActor.aiShooter);
+                    mineflayerShell.Start();
+                }
+                catch (Exception error)
+                {
+                    MineflayerHarness("原版 shell game 的 Init/Start 抛出：" + error);
+                    InstanceFatal(false, "FAIL_HARNESS", "MineFlayerShellGameBehavior Init/Start threw");
+                    yield break;
+                }
+                if (mineflayerActor.ShadowObject == null)
+                {
+                    MineflayerHarness("原版 shell game 需要 ShadowObject，但生成的本体没有（INVALID(shadow-missing)）");
+                    InstanceFatal(false, "FAIL_HARNESS", "spawned Mine Flayer actor has no ShadowObject");
+                    yield break;
+                }
+                // D1（同 #59）：本体的伤害闸在采样窗内关一次，防止地雷/铃铛的爆炸把本体打死中断窗口；
+                // before/after 都发布，收尾恢复。
+                mineflayerBossHealthAtStart = mineflayerActor.healthHaver.GetCurrentHealth();
+                mineflayerBossDamageGateBefore = mineflayerActor.healthHaver.PreventAllDamage;
+                mineflayerActor.healthHaver.PreventAllDamage = true;
+                mineflayerBossImmune = mineflayerActor.healthHaver.PreventAllDamage;
+                Log("MINEFLAYER-SOURCE immune=" + mineflayerBossImmune + " prior=" + mineflayerBossDamageGateBefore
+                    + " health=" + mineflayerBossHealthAtStart);
+                yield return MineflayerWaitUntil("host-boss-registered", delegate {
+                    return MineflayerEnemyId(mineflayerActor) >= 0;
+                }, 10f);
+            }
+            yield return Barrier("mineflayer-ready");
+
+            // ---- S1a 自然轮：Gone 由 MaxGoneTime 自然计时结束
+            MineflayerEnterStage("shell-natural");
+            if (role == "A") { yield return StartCoroutine(MineflayerRunShellRound("natural", false)); }
+            else
+            {
+                yield return StartCoroutine(MineflayerWaitClientRound(mineflayerStageStartFrame, MineflayerRoundSeconds + 6f));
+            }
+            yield return Barrier("mineflayer-shell-natural-done");
+
+            // ---- S1b 提前击杀轮：只对原版自己选中的那只铃铛施加一次真实伤害
+            MineflayerEnterStage("shell-early");
+            if (role == "A") { yield return StartCoroutine(MineflayerRunShellRound("early", true)); }
+            else
+            {
+                yield return StartCoroutine(MineflayerWaitClientRound(mineflayerStageStartFrame, MineflayerRoundSeconds + 6f));
+            }
+            yield return Barrier("mineflayer-shell-early-done");
+
+            // ---- S2 倒计时：真实 MineFlayerMineSeeking1 落地出的地雷 actor（#59 只当前置）
+            MineflayerEnterStage("countdown-mines");
+            if (role == "A")
+            {
+                MineflayerStartScript(typeof(MineFlayerMineSeeking1), "mines");
+                yield return MineflayerWaitUntil("mines-landed", delegate {
+                    return mineflayerMines.Count > 0 && MineflayerAnyRing();
+                }, MineflayerMineSeconds);
+                float mineDeadline = Time.realtimeSinceStartup + MineflayerMineSeconds;
+                while (Time.realtimeSinceStartup < mineDeadline)
+                {
+                    if (mineflayerScriptSource == null) break;
+                    Bullet root = mineflayerScriptSource.RootBullet;
+                    if (root == null || root.Tick >= 723) break;
+                    yield return null;
+                }
+                MineflayerStopScript();
+            }
+            else
+            {
+                yield return MineflayerWaitUntil("client-mines", delegate {
+                    return mineflayerMines.Count > 0 && mineflayerRings.Count > 0;
+                }, MineflayerMineSeconds);
+                float clientMineDeadline = Time.realtimeSinceStartup + MineflayerMineSeconds;
+                while (Time.realtimeSinceStartup < clientMineDeadline)
+                {
+                    if (MineflayerAllMinesRemoved()) break;
+                    yield return null;
+                }
+            }
+            yield return Barrier("mineflayer-mines-done");
+
+            // ---- S3 原生拖尾：真实 MineFlayerSoundWaves1 的 "bounce" 弹（原版自己在首撞后停 trail）
+            MineflayerEnterStage("trail-waves");
+            if (role == "A")
+            {
+                MineflayerStartScript(typeof(MineFlayerSoundWaves1), "trail");
+                yield return MineflayerWaitUntil("trail-captured", delegate {
+                    return MineflayerAnyCaptureFrames();
+                }, MineflayerTrailSeconds);
+                float trailDeadline = Time.realtimeSinceStartup + 8f;
+                while (Time.realtimeSinceStartup < trailDeadline) yield return null;
+                MineflayerStopScript();
+            }
+            else
+            {
+                yield return MineflayerWaitUntil("client-trail", delegate {
+                    return MineflayerAnyClientDrawn();
+                }, MineflayerTrailSeconds);
+                float clientTrailDeadline = Time.realtimeSinceStartup + 6f;
+                while (Time.realtimeSinceStartup < clientTrailDeadline) yield return null;
+            }
+            yield return Barrier("mineflayer-trail-done");
+
+            mineflayerPlayerDown = player == null || player.healthHaver == null || !player.healthHaver.IsAlive;
+            if (mineflayerPlayerDown) MineflayerHarness("玩家在窗口内倒地（INVALID(player-down)）");
+            MineflayerEnterStage("evaluate");
+            MineflayerEvaluate();
+        }
+        finally
+        {
+            MineflayerStopScript();
+            if (mineflayerActor != null && mineflayerActor.healthHaver != null)
+            {
+                mineflayerBossHealthAtEnd = mineflayerActor.healthHaver.GetCurrentHealth();
+                mineflayerActor.healthHaver.PreventAllDamage = mineflayerBossDamageGateBefore;
+                mineflayerBossDamageGateRestored = mineflayerActor.healthHaver.PreventAllDamage == mineflayerBossDamageGateBefore;
+            }
+            mineflayerRunning = false;
+            if (mineflayerChecks.Count == 0 && !mineflayerHarnessFailed)
+            {
+                mineflayerHarnessFailed = true;
+                mineflayerStatus = "FAIL_HARNESS";
+                if (mineflayerProblem == null) mineflayerProblem = "没有跑出任何判据行";
+            }
+            if (mineflayerStatus == "INCOMPLETE" && !mineflayerHarnessFailed
+                && (mineflayerBellsCreateObserved || role != "A"))
+                mineflayerStatus = mineflayerProductFailed ? "FAIL_PRODUCT" : "PASS";
+            WriteMineflayerEvidence();
+        }
+    }
+}
