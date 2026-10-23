@@ -4,7 +4,7 @@ using System.Globalization;
 namespace EtgMultiplayer
 {
     // #308 离线用例（无 Unity / 无游戏进程）：ArmAt 边界、env 解析、Candidate/ActiveArm 真值表、
-    // Count=1 恒 0、Tick/Current/Ticks/Ready 集成。由 tests/test_perf_arms_offline.ps1 以 8 组
+    // Count=1 恒 0、Tick/Current/Ticks/Ready 集成。由 tests/test_perf_arms_offline.ps1 以 11 组
     // env 配置分别启动本 exe；每组都跑同一套用例，并核对静态配置确实是该组 env 解析出来的值。
     internal static class PerfArmsTests
     {
@@ -22,6 +22,9 @@ namespace EtgMultiplayer
                 case "default": wantArms = 1; wantSeconds = 14f; wantItem = "none"; break;
                 case "arms2a": wantArms = 2; wantSeconds = 5f; wantItem = "A"; break;
                 case "arms2b": wantArms = 2; wantSeconds = 5f; wantItem = "B"; break;
+                case "arms2c": wantArms = 2; wantSeconds = 5f; wantItem = "C"; break;
+                case "arms2d": wantArms = 2; wantSeconds = 5f; wantItem = "D"; break;
+                case "arms2e": wantArms = 2; wantSeconds = 5f; wantItem = "E"; break;
                 case "arms3b": wantArms = 3; wantSeconds = 5f; wantItem = "B"; break;
                 case "arms4b": wantArms = 4; wantSeconds = 5f; wantItem = "B"; break;
                 case "bounds-hi": wantArms = 4; wantSeconds = 120f; wantItem = "A"; break;
@@ -100,8 +103,12 @@ namespace EtgMultiplayer
             Check(PerfArms.ParseItem("none") == "none", "parse-item-none");
             Check(PerfArms.ParseItem("A") == "A", "parse-item-A");
             Check(PerfArms.ParseItem("B") == "B", "parse-item-B");
+            Check(PerfArms.ParseItem("C") == "C", "parse-item-C");
+            Check(PerfArms.ParseItem("D") == "D", "parse-item-D");
+            Check(PerfArms.ParseItem("E") == "E", "parse-item-E");
             Check(PerfArms.ParseItem("a") == "none", "parse-item-lowercase->none");
-            Check(PerfArms.ParseItem("C") == "none", "parse-item-other->none");
+            Check(PerfArms.ParseItem("c") == "none", "parse-item-lowercase-c->none");
+            Check(PerfArms.ParseItem("F") == "none", "parse-item-other->none");
             Check(PerfArms.ParseItem("") == "none", "parse-item-empty->none");
             Check(PerfArms.ParseItem(null) == "none", "parse-item-null->none");
         }
@@ -160,7 +167,10 @@ namespace EtgMultiplayer
             Check(PerfArms.ArmForItem("none") == -1, "arm-for-item-none");
             Check(PerfArms.ArmForItem("") == -1, "arm-for-item-empty");
             Check(PerfArms.ArmForItem("a") == -1, "arm-for-item-lowercase");
-            Check(PerfArms.ArmForItem("C") == -1, "arm-for-item-other");
+            Check(PerfArms.ArmForItem("C") == 1, "arm-for-item-C");
+            Check(PerfArms.ArmForItem("D") == 1, "arm-for-item-D");
+            Check(PerfArms.ArmForItem("E") == 1, "arm-for-item-E");
+            Check(PerfArms.ArmForItem("F") == -1, "arm-for-item-other");
             Check(PerfArms.ArmForItem(null) == -1, "arm-for-item-null");
         }
 
@@ -168,14 +178,17 @@ namespace EtgMultiplayer
         {
             if (item == "A") return 1;
             if (item == "B") return 1;
+            if (item == "C") return 1;
+            if (item == "D") return 1;
+            if (item == "E") return 1;
             return -1;
         }
 
-        // Candidate 真值表：configured(none/A/B/null) × item(none/A/B) × count(0..4) × current(-1..5)。
+        // Candidate 真值表：configured(none/A/B/C/D/E/null) × item(none/A/B/C/D/E) × count(0..4) × current(-1..5)。
         private static void CandidateTableTests()
         {
-            string[] items = new string[] { "none", "A", "B" };
-            string[] configured = new string[] { "none", "A", "B", null };
+            string[] items = new string[] { "none", "A", "B", "C", "D", "E" };
+            string[] configured = new string[] { "none", "A", "B", "C", "D", "E", null };
             int mismatches = 0;
             int cases = 0;
             for (int ci = 0; ci < configured.Length; ci++)
@@ -279,8 +292,14 @@ namespace EtgMultiplayer
                 Check(PerfArms.Current == arm, "gate-current-arm" + arm.ToString(CultureInfo.InvariantCulture));
                 bool wantA = count > 1 && item == "A" && arm == armA;
                 bool wantB = count > 1 && item == "B" && arm == armB;
+                bool wantC = count > 1 && item == "C" && arm == armA;
+                bool wantD = count > 1 && item == "D" && arm == armA;
+                bool wantE = count > 1 && item == "E" && arm == armA;
                 Check(PerfArms.Candidate("A") == wantA, "gate-A-arm" + arm.ToString(CultureInfo.InvariantCulture));
                 Check(PerfArms.Candidate("B") == wantB, "gate-B-arm" + arm.ToString(CultureInfo.InvariantCulture));
+                Check(PerfArms.Candidate("C") == wantC, "gate-C-arm" + arm.ToString(CultureInfo.InvariantCulture));
+                Check(PerfArms.Candidate("D") == wantD, "gate-D-arm" + arm.ToString(CultureInfo.InvariantCulture));
+                Check(PerfArms.Candidate("E") == wantE, "gate-E-arm" + arm.ToString(CultureInfo.InvariantCulture));
                 Check(PerfArms.ActiveArm(0) == (count > 1 && arm == 0),
                     "gate-active0-arm" + arm.ToString(CultureInfo.InvariantCulture));
                 Check(PerfArms.ActiveArm(arm) == (count > 1),
@@ -299,6 +318,9 @@ namespace EtgMultiplayer
                 PerfArms.Current = fake;
                 Check(!PerfArms.Candidate("A"), "count1-candidateA-current" + fake.ToString(CultureInfo.InvariantCulture));
                 Check(!PerfArms.Candidate("B"), "count1-candidateB-current" + fake.ToString(CultureInfo.InvariantCulture));
+                Check(!PerfArms.Candidate("C"), "count1-candidateC-current" + fake.ToString(CultureInfo.InvariantCulture));
+                Check(!PerfArms.Candidate("D"), "count1-candidateD-current" + fake.ToString(CultureInfo.InvariantCulture));
+                Check(!PerfArms.Candidate("E"), "count1-candidateE-current" + fake.ToString(CultureInfo.InvariantCulture));
                 Check(!PerfArms.ActiveArm(fake), "count1-activeArm-current" + fake.ToString(CultureInfo.InvariantCulture));
             }
             float[] nows = new float[] { 0f, 14f, 28f, 140f };

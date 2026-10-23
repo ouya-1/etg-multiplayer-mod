@@ -3,7 +3,7 @@ param(
 )
 # tests/test_perf_arms_offline.ps1
 # #308 产品侧离线门（不启动游戏/native）：编译 src/EtgMultiplayerPerfArms.cs + tests/PerfArmsTests.cs，
-# 用 8 组 env 配置分别启动 e2e 用例（ArmAt 边界 / env 解析 / Candidate·ActiveArm 真值表 /
+# 用 11 组 env 配置分别启动 e2e 用例（ArmAt 边界 / env 解析 / Candidate·ActiveArm 真值表 /
 # Count=1 恒 0 / Tick·Current·Ticks·Ready 集成），输出 offline-receipt.json。
 # 输出目录默认 build/lane-308/perf-arms-offline-<时间戳>，已存在则拒绝覆盖；本脚本不删除任何文件。
 $ErrorActionPreference = 'Stop'
@@ -77,6 +77,9 @@ try {
         [pscustomobject]@{ name = 'default';   arms = 1; seconds = '14';  item = 'none'; env = @{} },
         [pscustomobject]@{ name = 'arms2a';    arms = 2; seconds = '5';   item = 'A';    env = @{ ETGM_PERF_ARMS = '2'; ETGM_PERF_ARM_SECONDS = '5'; ETGM_PERF_ARM_ITEM = 'A' } },
         [pscustomobject]@{ name = 'arms2b';    arms = 2; seconds = '5';   item = 'B';    env = @{ ETGM_PERF_ARMS = '2'; ETGM_PERF_ARM_SECONDS = '5'; ETGM_PERF_ARM_ITEM = 'B' } },
+        [pscustomobject]@{ name = 'arms2c';    arms = 2; seconds = '5';   item = 'C';    env = @{ ETGM_PERF_ARMS = '2'; ETGM_PERF_ARM_SECONDS = '5'; ETGM_PERF_ARM_ITEM = 'C' } },
+        [pscustomobject]@{ name = 'arms2d';    arms = 2; seconds = '5';   item = 'D';    env = @{ ETGM_PERF_ARMS = '2'; ETGM_PERF_ARM_SECONDS = '5'; ETGM_PERF_ARM_ITEM = 'D' } },
+        [pscustomobject]@{ name = 'arms2e';    arms = 2; seconds = '5';   item = 'E';    env = @{ ETGM_PERF_ARMS = '2'; ETGM_PERF_ARM_SECONDS = '5'; ETGM_PERF_ARM_ITEM = 'E' } },
         [pscustomobject]@{ name = 'arms3b';    arms = 3; seconds = '5';   item = 'B';    env = @{ ETGM_PERF_ARMS = '3'; ETGM_PERF_ARM_SECONDS = '5'; ETGM_PERF_ARM_ITEM = 'B' } },
         [pscustomobject]@{ name = 'arms4b';    arms = 4; seconds = '5';   item = 'B';    env = @{ ETGM_PERF_ARMS = '4'; ETGM_PERF_ARM_SECONDS = '5'; ETGM_PERF_ARM_ITEM = 'B' } },
         [pscustomobject]@{ name = 'bounds-hi'; arms = 4; seconds = '120'; item = 'A';    env = @{ ETGM_PERF_ARMS = '4'; ETGM_PERF_ARM_SECONDS = '120'; ETGM_PERF_ARM_ITEM = 'A' } },
