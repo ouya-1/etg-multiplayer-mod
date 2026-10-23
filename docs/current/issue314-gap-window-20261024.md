@@ -65,6 +65,16 @@
 - 正式对局里没有这 1000 血，不能把这窗的 250 ms 写成正式客户端卡顿。
 - 单帧 `preRenderKB` 仍是 n/a。不关闭 #314。
 
+## 2026-10-24 实测：初始 100 血、不自动回血
+
+`ETGM_FIXTURE_HEALTH=100`、`ETGM_FIXTURE_HEALTH_ONESHOT=1`、`ETGM_PROBE_CHUNKS=1`、`ETGM_PHASE_TRACE=1`。两层战斗夹具，`-Floors 2 -Seconds 180 -CombatCapture`。目录 `build/lane-314/native-314-hp100-20261024-0325`。包装 exit 1：主机 `Combat bot downed; survival not passed`。未改产品。
+
+两端各写了一次 `100|100`，随后游戏改回 `3|3`，夹具没有再补。主机接着被打成 `2.5|3` … `0|3`。客机在 t=56.97 的 `PROBE-CHUNK` 上是 `hearts=3 maxHp=3 health=0.0`。开局那条慢分段里 `health` 是主机 0.1 ms、客机 9.2 ms，当时 `hearts=-1`（人还没出来）。没有一条 `health` 分段到 200 ms。
+
+进游戏 15 秒之后：主机 14,579 帧，超过 100 ms 的 0 帧，最大 91.5 ms。客机 12,902 帧，超过 100 ms 的 4 帧（101–104 ms），超过 200 ms 的 0 帧；p50 6.5 / p99 16.7。这 4 帧 `probeLate` 约 0.1 ms，时间在 `otherUpdate`。上一窗 1000 血的客机有 31 帧超过 200 ms。
+
+100 血没有保住：游戏把最大生命打回 3 之后，一次性开关不再写回 100，机器人按 3 血被打倒。这一窗没有「一直顶着 100 个心打完」的样本。截图 55 张 / 20,578,276 字节已删，目录剩 116,268,512 字节。
+
 ## 清理
 
 删除本窗 1,104 张 `.png`（332,650,890 字节）。目录 499,981,211 → 167,330,321 字节。日志、`phase-trace.tsv`、`result.json`、楼层回执和正式存档备份留下。
