@@ -828,7 +828,10 @@ public static class RealPlayFramePhase
         else AddUncovered("UNCOVERED(projectile-count-not-separable)");
         // mod 分配归因：mod Update 前后堆增量/1024（保留符号）；不可用 ⇒ -1 + uncovered。
         double modAllocKb = -1.0;
-        bool modAllocSeen = modInside && modAllocStartValid && modAllocEndValid;
+        // 真机插件 Update 不嵌在 GameManager.Update 内（modInside 恒 false），因此这里只要求
+        // mod marks 自身成对可用；嵌套关系由 modHookMs/modOverlapMs 列另行表达。
+        bool modAllocSeen = modAllocStartValid && modAllocEndValid
+            && modEnd >= 0 && modEnd >= modStart;
         if (modAllocSeen) modAllocKb = (modAllocEndBytes - modAllocStartBytes) / 1024.0;
         else AddUncovered("UNCOVERED(mod-alloc-not-separable)");
         double renderSubmit = 0.0;

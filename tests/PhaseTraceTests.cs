@@ -669,7 +669,35 @@ public static class PhaseTraceTests
         CheckNear("mod-alloc-negative-kb", Num(c, 34), -3.0, 0.01);
         Check("mod-alloc-negative-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(mod-alloc-not-separable)"));
         RealPlayFramePhase.Close("mod-alloc-negative");
-        // 路径 3：取样失败 → -1 + uncovered。
+        // 路径 3a：真机情形——mod 区间不与 update 嵌套（mod 100→110，update 20→40）仍写出真实值。
+        string nonNested = Path.Combine(root, "mod-alloc-non-nested");
+        Directory.CreateDirectory(nonNested);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(nonNested);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        RealPlayFramePhase.TestSetUpdate(T(20), T(40));
+        RealPlayFramePhase.TestSetMod(T(100), T(110));
+        RealPlayFramePhase.TestSetModAlloc(1024L, 3072L, true);
+        RealPlayFramePhase.MarkLateStart(T(50), 2, 2.0f, 33f, false, 0L);
+        c = LastRow();
+        CheckNear("mod-alloc-non-nested-kb", Num(c, 34), 2.0, 0.01);
+        Check("mod-alloc-non-nested-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(mod-alloc-not-separable)"));
+        RealPlayFramePhase.Close("mod-alloc-non-nested");
+        // 路径 3b：mod marks 缺失（modEnd<0）→ -1 + uncovered。
+        string noMarks = Path.Combine(root, "mod-alloc-no-marks");
+        Directory.CreateDirectory(noMarks);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(noMarks);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        RealPlayFramePhase.TestSetUpdate(T(20), T(40));
+        RealPlayFramePhase.TestSetMod(-1L, -1L);
+        RealPlayFramePhase.TestSetModAlloc(1024L, 3072L, true);
+        RealPlayFramePhase.MarkLateStart(T(50), 2, 2.0f, 33f, false, 0L);
+        c = LastRow();
+        CheckNear("mod-alloc-no-marks--1", Num(c, 34), -1.0, 0.001);
+        Check("mod-alloc-no-marks-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(mod-alloc-not-separable)"));
+        RealPlayFramePhase.Close("mod-alloc-no-marks");
+        // 路径 4：取样失败 → -1 + uncovered。
         string unavailable = Path.Combine(root, "mod-alloc-unavailable");
         Directory.CreateDirectory(unavailable);
         RealPlayFramePhase.TestReset();
