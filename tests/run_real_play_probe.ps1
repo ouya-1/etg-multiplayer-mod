@@ -237,7 +237,7 @@ if ($ProjectilePatternScenario -ne 'Natural' -and $ProjectileInstance -cne 'bull
     throw 'ProjectilePatternScenario Blank belongs only to the original HomingRing1 pattern.'
 }
 if ($ProjectileObservation -cne 'Performance' -and
-    $ProjectileInstance -cnotin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','chancebulon-ring','red-shotgun-spread','boomerang-return','input-guided-owner-aim','robotech-lock-countercurve','grenade-height-bounce','instant-room-damage','tachyon-endpoint-reverse','instant-single-target','replica-hit-regression','raiden-multitarget-beam','black-hole-base-field','trail-zone-delayed-hit','purple-wizard-knight','purple-wizard-mage-emitter','purple-wizard-bard-bounce','purple-wizard-rogue-teleport','dragun-negative-wiggle','dragun-negative-space-pattern','bossintro-blobulord','dragun-rocket1-burst','dragun-rocket1-shrapnel','shotgrub-grub-wiggle','tanktreader-area-denial-emitter','leadmaiden-wall-reaim','blue-shotgun-staggered-waves','gatlinggull-bigshot-death-ring','mineflayer-seeking-mine-convert','chaingunner-chain-spin','chaingunner-chain-spin-live','metalgearrat-laser-hold','demonwall-spew-wall','circleburst-challenge-links','meduzi-stone-eyes-wave','forge-flame-pipe-contact','helicopter-lightning-chain','projectiletrap-aimed-volley','snake-guy-parts-pose','dynamite-parts-pose','coal-parts-pose','mouser-parts-death','boss-presentation-old-king') -and
+    $ProjectileInstance -cnotin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','chancebulon-ring','red-shotgun-spread','boomerang-return','input-guided-owner-aim','robotech-lock-countercurve','grenade-height-bounce','instant-room-damage','tachyon-endpoint-reverse','instant-single-target','replica-hit-regression','raiden-multitarget-beam','black-hole-base-field','trail-zone-delayed-hit','purple-wizard-knight','purple-wizard-mage-emitter','purple-wizard-bard-bounce','purple-wizard-rogue-teleport','dragun-negative-wiggle','dragun-negative-space-pattern','bossintro-blobulord','dragun-rocket1-burst','dragun-rocket1-shrapnel','shotgrub-grub-wiggle','tanktreader-area-denial-emitter','leadmaiden-wall-reaim','blue-shotgun-staggered-waves','gatlinggull-bigshot-death-ring','mineflayer-seeking-mine-convert','chaingunner-chain-spin','chaingunner-chain-spin-live','metalgearrat-laser-hold','demonwall-spew-wall','circleburst-challenge-links','meduzi-stone-eyes-wave','forge-flame-pipe-contact','helicopter-lightning-chain','projectiletrap-aimed-volley','snake-guy-parts-pose','dynamite-parts-pose','coal-parts-pose','mouser-parts-death','boss-presentation-old-king','boss-presentation-twins') -and
     -not ($ProjectileInstance -ceq 'bashellisk-side-wave' -and $ProjectileWaveMode -ne 'legacy')) {
     throw 'ProjectileObservation requires bashellisk pressure or the original BulletKing instance.'
 }
@@ -250,7 +250,7 @@ if ($FullRun -and ($Combat -or $Response -or $Round2 -or $Tables -or $PreplacedT
 # side wave; both entries need the peer-identical room, and every other instance is still refused.
 if ($ProjectileInstanceArena -and $ProjectileInstance -cne 'bashellisk-side-wave' -and
     $ProjectileInstance -cne 'red-shotgun-spread' -and
-    $ProjectileInstance -cnotin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','chancebulon-ring','boomerang-return','input-guided-owner-aim','robotech-lock-countercurve','grenade-height-bounce','instant-room-damage','tachyon-endpoint-reverse','instant-single-target','replica-hit-regression','raiden-multitarget-beam','black-hole-base-field','trail-zone-delayed-hit','purple-wizard-knight','purple-wizard-mage-emitter','purple-wizard-bard-bounce','purple-wizard-rogue-teleport','dragun-negative-wiggle','dragun-negative-space-pattern','bossintro-blobulord','dragun-rocket1-burst','dragun-rocket1-shrapnel','shotgrub-grub-wiggle','tanktreader-area-denial-emitter','leadmaiden-wall-reaim','blue-shotgun-staggered-waves','gatlinggull-bigshot-death-ring','mineflayer-seeking-mine-convert','chaingunner-chain-spin','chaingunner-chain-spin-live','metalgearrat-laser-hold','demonwall-spew-wall','circleburst-challenge-links','meduzi-stone-eyes-wave','helicopter-lightning-chain','projectiletrap-aimed-volley','snake-guy-parts-pose','dynamite-parts-pose','coal-parts-pose','mouser-parts-death','boss-presentation-old-king')) {
+    $ProjectileInstance -cnotin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','chancebulon-ring','boomerang-return','input-guided-owner-aim','robotech-lock-countercurve','grenade-height-bounce','instant-room-damage','tachyon-endpoint-reverse','instant-single-target','replica-hit-regression','raiden-multitarget-beam','black-hole-base-field','trail-zone-delayed-hit','purple-wizard-knight','purple-wizard-mage-emitter','purple-wizard-bard-bounce','purple-wizard-rogue-teleport','dragun-negative-wiggle','dragun-negative-space-pattern','bossintro-blobulord','dragun-rocket1-burst','dragun-rocket1-shrapnel','shotgrub-grub-wiggle','tanktreader-area-denial-emitter','leadmaiden-wall-reaim','blue-shotgun-staggered-waves','gatlinggull-bigshot-death-ring','mineflayer-seeking-mine-convert','chaingunner-chain-spin','chaingunner-chain-spin-live','metalgearrat-laser-hold','demonwall-spew-wall','circleburst-challenge-links','meduzi-stone-eyes-wave','helicopter-lightning-chain','projectiletrap-aimed-volley','snake-guy-parts-pose','dynamite-parts-pose','coal-parts-pose','mouser-parts-death','boss-presentation-old-king','boss-presentation-twins')) {
     throw 'The deterministic fixture arena requires an admitted original projectile instance.'
 }
 # g190 (#25) / g193 (#23): the two projectile cases that really measure in the deterministic empty
@@ -626,7 +626,9 @@ try {
         'RealPlayHitTrace.cs',
         'RealPlayStallProbe.cs','RealPlayGunVisibilityProbe.cs','RealPlayBirthGroupFault.cs','RealPlayProjectileApproach.cs',
         'RealPlayStutterCapture.cs',
-        'BirthGroupFaultSelection.cs')) {
+        'BirthGroupFaultSelection.cs',
+        # #79: the twins presentation entry's two self-contained files (checks + case body).
+        'RealPlayBossPresentationTwinsChecks.cs','RealPlayBossPresentationTwinsCase.cs')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $inputs
         $sourceHashes[$name] = (Get-FileHash -LiteralPath (Join-Path $inputs $name)).Hash
     }
@@ -778,6 +780,8 @@ try {
         (Join-Path $inputs 'DemonWallSpewInstance.cs') `
         (Join-Path $inputs 'ProjectileTrapInstance.cs') `
         (Join-Path $inputs 'HelicopterLightningInstance.cs') `
+        (Join-Path $inputs 'RealPlayBossPresentationTwinsChecks.cs') `
+        (Join-Path $inputs 'RealPlayBossPresentationTwinsCase.cs') `
         (Join-Path $inputs 'BossIntroBlobulordInstance.cs') `
         (Join-Path $inputs 'RealPlayBossPresentationOldKing.cs') `
         (Join-Path $inputs 'ForgeFlamePipeInstance.cs') `
@@ -951,6 +955,13 @@ try {
                 $argsList += @('-etgm-boss-presentation-cases',$BossPresentationCases,
                     '-etgm-boss-presentation-repeats',$BossPresentationRepeats.ToString([Globalization.CultureInfo]::InvariantCulture),
                     '-etgm-boss-presentation-boss','old-king')
+            }
+            if ($ProjectileInstance -ceq 'boss-presentation-twins') {
+                # #79: the twins presentation entry reuses the same one-window case selection and repeat
+                # count; every other instance launch keeps exactly the argv it carried before.
+                $argsList += @('-etgm-boss-presentation-cases',$BossPresentationCases,
+                    '-etgm-boss-presentation-repeats',$BossPresentationRepeats.ToString([Globalization.CultureInfo]::InvariantCulture),
+                    '-etgm-boss-presentation-boss','twins')
             }
             if ($ProjectileInstance -ceq 'chaingunner-chain-spin-live') {
                 # Only the live entry carries these four switches; every old instance launch keeps

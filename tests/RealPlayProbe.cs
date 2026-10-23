@@ -505,6 +505,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // #78: the Old King presentation entry's own per-frame sampler, a no-op unless
         // boss-presentation-old-king is the instance this launch selected.
         if (BossIntroOldKingMode) ObserveBossIntroOldKingFrame();
+        // #79: the twins presentation entry's own frame-step, a no-op unless boss-presentation-twins is
+        // the instance this launch selected; it owns its plan/ready/kill barriers and its receipts.
+        if (RealPlayBossPresentationTwinsCase.Mode) RealPlayBossPresentationTwinsCase.Step();
         if (ChainGunnerMode) ObserveChainGunnerFrame();
         // #72: this entry's own per-frame sampler, a no-op unless circleburst-challenge-links is the
         // instance this launch selected.
@@ -1839,6 +1842,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 // #312: the replica-hit regression owns its own check group; it is an observation
                 // fixture only and never changes product collision/damage behavior.
                 else if (ReplicaHitMode) yield return ReplicaHitChecks();
+                // #79: the twins presentation entry owns its case loop, its barriers and one receipt per case.
+                else if (RealPlayBossPresentationTwinsCase.Mode) yield return RealPlayBossPresentationTwinsCase.RunChecks(output, role);
                 else yield return ProjectileInstanceChecks();
                 yield break;
             }

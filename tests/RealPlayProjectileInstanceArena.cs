@@ -137,6 +137,9 @@ public static class ProjectileInstanceArenaPlan
     // the rest of the single-instance family; a different tile layout on either peer would crop the
     // entrance/fight/death differently, so the comparison would measure geometry instead of the product.
     public const string BossPresentationOldKingInstanceId = "boss-presentation-old-king";
+    // #79: the Trigger Twins pair is spawned at the frozen default room's centre and both bodies must be
+    // cropped identically on both peers; the layout itself is unchanged.
+    public const string BossPresentationTwinsInstanceId = "boss-presentation-twins";
     // #51/#66/#67: these three wrappers request the arena the same way the entries above do; their
     // ids were simply never added to the admission list, so a launch was refused before any probe
     // work started ("The deterministic fixture arena is admitted only for instance ...").
@@ -566,6 +569,8 @@ public static class ProjectileInstanceArenaPlan
         // #78: the Old King entrance/fight/death sequence is staged at the room's centre, so the frozen
         // default 40x30 peer-identical room is what this entry measures in; no layout change is requested.
         new Admission(BossPresentationOldKingInstanceId, Default),
+        // #79: the twins presentation entry stages both bodies at the same frozen default room centre.
+        new Admission(BossPresentationTwinsInstanceId, Default),
     };
 
     // The layout this launch measures in. It is a pure function of the instance id, so both peers
