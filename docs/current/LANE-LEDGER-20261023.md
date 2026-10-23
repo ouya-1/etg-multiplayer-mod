@@ -59,6 +59,68 @@
 
 - 备注：Lead 曾对 #262 使用「票 open」措辞（仅指 #233），已澄清；以本节 8.2 为准。
 
+## 11. HEAD / 部署时点快照（2026-10-23 校正；本节优先于 §9.2 的历史值）
+
+- **`main = origin/main = 4f69e37`**（`f55f718` 是其父提交）；`4f69e37` = **#291 观测器工装合并**（`tests/alloc291/` **7 文件、+1,145 / −372**，ff 合并）。
+- **部署件**：`BepInEx/plugins/EtgMultiplayerMod.dll` = **4,356,608 B / `54EB31AA07A9F13DE8548F760EB3030B7102EDA30B3FD6792D80451566930341`**（= `build/epoch3-official/EtgMultiplayerMod.dll`，逐字节一致；**未变更**）。
+- **易混值澄清**：**4,356,096 B / `E013B76D…`** 是**epoch2 official / 备份件**，**不是**当前部署件；引用部署件时以 **4,356,608 B / `54EB31AA…`** 为准。
+- 票面状态同前：`lane-active` = 0；`#251`/`#255`/`#289` 卡住（`[10,6]`）；`#244`/`#248` open + `lane-blocked`；`#263`/`#291`/`#23` open（`#23` 定稿 = 评论 **6896 + 6899**；`#263` = **6900**；`#291` = **6880**）。
+- 说明：`#291` 冻结身份记录里写「`bdf5ad0` 未 push」，属**当时**事实；其**工装合并**已由 `4f69e37` 落地（`refs #291`）。
+
+## 13. 本批事实（2026-10-23 09:3x；atlas failed → atlas-b 接替）
+
+### 13.1 接替与身份
+
+- **atlas failed → atlas-b 接替**（职责：Gitea 票面与台账；**只读代码**，不写 `src/`、`tests/`、`build/` 证据文件；不开构建、不跑 native、不碰游戏）。
+- **main 已前进（本节优先于 §11 的 `4f69e37` 快照）**：**`main = origin/main = 0d288c0`（SYNCED）** —— `f0530be`（R4 tests `#23`，minos `031d6c0b` 签）→ `dca7c77`（#291 B）→ `5d8f5ec`（#263 tests）→ `0d288c0`（#248 analyzer-only，ff）；sisyphus 09:54 推送（`3 outgoing commits checked`）。
+- 部署件 **`54EB31AA… / 4,356,608 B`（epoch3）** 不变；**`E013B76D… / 4,356,096 B` = epoch2 备份件**，勿混。
+
+### 13.2 #248 改判：`lane-no-response` → **已交付待签**（评论 6905）
+
+- 分支 `wt/248-b1` tip **`6c6224b`**（该 commit 仅 `tests/analyze_birth_group_geometry.ps1`，**+141/−22**，base `be0046b`）；**未合 main**（`be0046b..origin/main -- src` 为空）。
+- **身份一致（以 commit blob 为准）**：`6c6224b:tests/analyze_birth_group_geometry.ps1` = **206,464 B / `bd7c4c65…`**；主树同名文件 **162,385 B / `36f58837…`** 是**旧副本**（ff 合并时被 commit 覆盖），**不构成身份不符**。
+- `patchHash(be0046b..6c6224b)` = **`4554f174…`**（全值 `4554f174551bbff1f1790e63cd1869e99e1f2defbf8b7dcc6e54e3f316378c4c`；atlas-b 复算一致）。
+- 门（lane 报，**0 fail**）：parser 0；SelfTest 24/24；policy 38/0；fault 64/0；248g replay **PARTIAL 38/0**；native 离线重分析 **PARTIAL 38/0**。三处 FAIL→PASS：**G2** `violations=0/centerSource=group/fitFallback=0`；**G4** native `240=240` / replay `239=239`、`boundary=1`；**G7** `violations=[]/source=counters-minus-m1-trace-boundary/counters=241`。UNCOVERED 维持三项（G2 coverage-missing、G4 vanish-window、G5 templateDeferred）。
+- P5：权威 B 端 `10.2568 / 10.2003`、pooled alternate `11.7978 / 11.666`，两口径均 within ⇒ **只写 `limit not pass`**。
+- 票面：新评论 **6905**（2,450 字符，回读 `exactMatch=true`）；**未改标签**（仍 `[10,6]`：`lane-blocked` + `证据与范围`）；**6903 判读由 6905 更新，6877/6903 原文不改**；票 **open + `lane-blocked`**；补窗排**客机卡顿无限轮循环之后**；**src 件不 push、不合并**（analyzer 件按拆分行先合；签名值后由 `f6abcec4…` 替代）。
+
+- **拆分（09:5x，Lead 裁定）**：**analyzer 件 tests-only 先合** —— 分支 `wt/248-b1-analyzer` head **`0d288c0`**（rebase 到 `5d8f5ec`，逻辑 base `f0530be`），单文件 +619/−90、blob `bd7c4c65…`/206,464 B；`patchHash(5d8f5ec..0d288c0)` = **`f6abcec4…`** = minos `merge_ok`（审计 `E3E58B7C…`/2,502 B）；**`4554f174…`、`2327a376…` 作废**；**src 件留 `wt/248-b1@6c6224b`** 等两轴 native + 放行。票面另发 **6906**（1,448 字符，回读 `exactMatch=true`，**未改标签**）。
+
+- **analyzer 已 ff 合并（09:54）**：`origin/main = 0d288c0` 含 `0d288c0`（parent `5d8f5ec`；单文件 +619/−90，blob `bd7c4c65…`/206,464 B，`patchHash(5d8f5ec..0d288c0)=f6abcec4…`）；票面补记 **6913**（523 字符，`exactMatch=true`，**未改标签**）。**src 件仍 `wt/248-b1@6c6224b`**。
+
+### 13.3 #263 关闭条件跟踪（已完成关闭）
+
+- **未提交状态已解除**：三件 tests 于 **`5d8f5ec`** 提交（parent `dca7c77`；恰 3 文件 **+276/−159**）；commit blob 实测 `GunSyncFixture.cs` **25,035 B / `68B2954B…`**、`ProbeRunRules.ps1` **31,487 B / `9B60DBF5…`**、`run_gun_sync_fixture.ps1` **27,201 B / `D7342DFA…`** —— 与票面 6900 所列一致。
+- **minos 已签**：`merge_ok 32ddc18e…`（`MINOS-AUDIT-263-tests.md` = **1,856 B / `7A97CCF3…`**；绑定 `5d8f5ec`、patch `32ddc18e…`/27,740 B；`patchHash(4f69e37..5d8f5ec -- 三路径)` atlas-b 复算一致）。
+- **已 push 并关闭（Lead 决定①，09:54-09:56）**：`origin/main = 0d288c0` 含 `5d8f5ec`；`origin/main` 三文件 blob SHA 实测 = `68B2954B…`/25,035 B、`9B60DBF5…`/31,487 B、`D7342DFA…`/27,201 B（与票面一致）；关闭评论 **6910**（1,666 字符，`exactMatch=true`）+ **PATCH state=closed**（回读 `closed_at=2026-10-23T01:55:58Z`）；**标签仍 `[6]`（未改）**。run 证据与 gate 表目录 `build/lane-263-b1/offline/20261023-0923/` 已在 **6900**。
+
+### 13.4 #291 (B) 已签、待 push（票面暂不写）
+
+- **B `--external-json-late`**：commit **`dca7c77`**（`refs #291`；`tests/alloc291/README.md` +1/−1、`tests/alloc291/tools/frida-alloc-291.py` +143/−7，合计 **+144/−8**；parent `f0530be`）。
+- 身份：driver **62,879 B / `0CB60786…`**、README **2,518 B / `F5631012…`**（atlas-b 从 commit blob 实测一致）。
+- 门实物（atlas-b 实测）：`offline-gate-20261023-093333/offline-gate-result.json` = **`0CF819D2…` / 5,079 B**、`receipt-skeleton.json` = **`C9C13FE5…` / 1,658 B**，**PASS 15/15、failed 0、blocked 0**；本树复跑 `offline-gate-20261023-093650` 同判（`ec54ec88…`）；mock **47/47**（`892247DE…`）、attach-smoke **19/19**（`CF6D3CA9…`，含 `wiringNegativeControl`、`extJson*Rejected`）；G14 late-json happy = `COVERED/100/100`、负控 = `UNCOVERED(no-coverage)/0/0`；`externalMonitoring` 仍 **16 字段**，收据新增 `externalMonitoringLate(-Source)`。
+- 审计实物：`MINOS-AUDIT-291-b1-B.md` = **1,362 B / `832165B3…`**；addendum-R2 = **1,771 B / `77302BA4…`**（均 atlas-b 实测）。
+- **`patchHash(f0530be..dca7c77)` = `ad03e6e6…`** = **minos `merge_ok` 签章值**；gate `093333` **15/15**、审计 `832165B3…`、addendum-R2 `77302BA4…`（Lead 报）。
+- **票面已写（09:56）**：评论 **6912**（1,937 字符，`exactMatch=true`）—— B 语义（**stop 后**从 Stats 解析 `coverageVerdict/coveredFrames(=Stats.Samples)/samples`；`externalMonitoringSource=late-json+stats`）、gate 15/15、mock 47/47、attach-smoke 19/19、G14 正负控、`externalMonitoring` 16 字段、`productAcceptance=false`；票**保持 open**（native 未跑），标签仍 `[6]`。
+
+### 13.5 结算（09:54-09:56）
+
+- **push 完成（09:54）**：`SYNCED: 0d288c0 (3 outgoing commits checked)`，local=origin=`0d288c0`；顺序 `dca7c77` → `5d8f5ec` → ff `0d288c0`，与 minos 签一致；native 窗运行期按纪律**推迟到进程清零**后才做 git 网络操作（09:48 曾暂缓）。
+- **票面结算**：#263 **closed**（评论 **6910** / `closed_at 2026-10-23T01:55:58Z`）；#291 评论 **6912**（票 open，native 未跑）；#248 评论 **6913**（票 open + `lane-blocked`）。
+- 三条评论均 `exactMatch=true`；**无标签变更**；三票均明写 `productAcceptance=false`、不写产品通过。
+
+### 13.6 纪律与回执
+
+- 本批票面动作**未改标签**；改写旧评论一律 PATCH + 回读 `exactMatch`（#248 本批为**新发**，不触 6877）。
+- 台账改动仅本文件（`docs/current/LANE-LEDGER-20261023.md`），**未提交**。
+
+## 12. #291 口径变更：改走 (B) `--external-json-late`（票面暂不写，等 B 落地）
+
+- **问题**：`external-json` 契约要求**attach 前**已知覆盖值，而真实 Stats **只有 stop 后**才有 ⇒ 直接填 `COVERED` **等于伪造**。
+- **决定（Lead）**：先落地 **(B)** —— driver 新增 `--external-json-late`（**stop 后**解析真实 Stats 再写入），**mock 正负控自证 + offline gate**，**tests-only 独立提交**（`refs #291`）；**之后 #291 native 才开窗**。
+- **本轮不开 #291 窗**；**#291 票面暂不写**（等 B 落地后再记）。
+- 部署件口径已统一：**`54EB31AA… / 4,356,608 B`（epoch3）**。
+
 ## 9. src 票合并硬约束（2026-10-23 Lead 定；#248 流程偏差已回滚）
 
 ### 9.1 规则
