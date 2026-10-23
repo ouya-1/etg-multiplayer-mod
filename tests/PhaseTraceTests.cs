@@ -76,6 +76,7 @@ public static class PhaseTraceTests
             TestIoMemoryPaths(root);
             TestProjectileProximityPaths(root);
             TestScenarioPaths(root);
+            TestHitTraceAndArmPaths(root);
             TestRealCpuSample(Path.Combine(root, "cpu-real"));
             TestUnaccountedWaiting(Path.Combine(root, "wait"));
             TestRenderMissing(Path.Combine(root, "norender"));
@@ -175,8 +176,11 @@ public static class PhaseTraceTests
         Check("on-tsv-created", File.Exists(Path.Combine(dir, "phase-trace.tsv")));
         RealPlayFramePhase.Close("on-test");
         string[] header = File.ReadAllLines(Path.Combine(dir, "phase-trace.tsv"))[0].Split('\t');
-        Check("on-tsv-42-columns", header.Length == 42);
+        Check("on-tsv-47-columns", header.Length == 47);
         Check("on-tsv-new-columns", header[23] == "renderPresentMs" && header[24] == "frameEndGapMs");
+        Check("on-tsv-tail-columns", header[42] == "armId" && header[43] == "hitDamageCalls" && header[44] == "hitEnemyDieInAir"
+            && header[45] == "hitEnemyDieInAirNear64" && header[46] == "hitPostEvents");
+        Check("on-tsv-columncount", RealPlayFramePhase.TestColumnCount() == 47 && header.Length == RealPlayFramePhase.ColumnCount);
         Check("on-close-writes-status", File.Exists(Path.Combine(dir, "phase-trace-status.json")));
         string statusText = File.ReadAllText(Path.Combine(dir, "phase-trace-status.json"));
         Check("on-status-has-targets", statusText.IndexOf("InvariantUpdate") >= 0);
@@ -239,6 +243,8 @@ public static class PhaseTraceTests
         RealPlayFramePhase.MarkProjectileCounts(7, 12, 3);
         RealPlayFramePhase.MarkProjectileProximityTests(45.5f, 2, true);
         RealPlayFramePhase.MarkScenarioFrameTests(1, 3);
+        RealPlayFramePhase.MarkArm(1);
+        RealPlayFramePhase.MarkHitTrace(3, 2, 1, 5);
         // frame2：update 20→40，mod 25→30，lateStart 50 → 行 [0,50)。CPU 差 = 1.0ms user + 0.3ms kernel。
         RealPlayFramePhase.TestSetCpuPrevious(10000L, 5000L);
         RealPlayFramePhase.TestSetCpuSample(20000L, 8000L, true);
@@ -255,7 +261,7 @@ public static class PhaseTraceTests
         RealPlayFramePhase.MarkLateStart(T(50), 2, 2.0f, 33f, false, 1100L);
         Check("row-math-one-row", RealPlayFramePhase.TestRows == 1);
         string[] c = LastRow();
-        Check("row-math-42-cols", c.Length == 42);
+        Check("row-math-47-cols", c.Length == 47);
         CheckNear("row-math-total", Num(c, 2), 50.0, 1.0);
         CheckNear("row-math-probeLate", Num(c, 7), 10.0, 1.0);
         CheckNear("row-math-preRender", Num(c, 8), 2.0, 1.0);
@@ -293,6 +299,13 @@ public static class PhaseTraceTests
         CheckNear("row-math-enemyProjWithin64px", Num(c, 39), 2.0, 0.001);
         CheckNear("row-math-scenarioActive", Num(c, 40), 1.0, 0.001);
         CheckNear("row-math-scenarioTick", Num(c, 41), 3.0, 0.001);
+        Check("row-math-armId", c[42] == "1");
+        Check("row-math-hitDamageCalls", c[43] == "3");
+        Check("row-math-hitEnemyDieInAir", c[44] == "2");
+        Check("row-math-hitEnemyDieInAirNear64", c[45] == "1");
+        Check("row-math-hitPostEvents", c[46] == "5");
+        Check("row-math-arm-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(arm-id-not-observable)"));
+        Check("row-math-hit-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(hit-trace-not-observable)"));
         // frame3：180ms 长帧（update 120ms）；CPU 采样失败 → 三列 -1 + uncovered。
         RealPlayFramePhase.TestSetCpuUnavailable(true);
         RealPlayFramePhase.TestSetPageUnavailable(true);
@@ -338,6 +351,13 @@ public static class PhaseTraceTests
         CheckNear("row-math-missing-scenarioActive", Num(c, 40), -1.0, 0.001);
         CheckNear("row-math-missing-scenarioTick", Num(c, 41), -1.0, 0.001);
         Check("row-math-scenario-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(scenario-not-separable)"));
+        CheckNear("row-math-missing-armId", Num(c, 42), -1.0, 0.001);
+        CheckNear("row-math-missing-hitDamageCalls", Num(c, 43), -1.0, 0.001);
+        CheckNear("row-math-missing-hitEnemyDieInAir", Num(c, 44), -1.0, 0.001);
+        CheckNear("row-math-missing-hitEnemyDieInAirNear64", Num(c, 45), -1.0, 0.001);
+        CheckNear("row-math-missing-hitPostEvents", Num(c, 46), -1.0, 0.001);
+        Check("row-math-arm-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(arm-id-not-observable)"));
+        Check("row-math-hit-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(hit-trace-not-observable)"));
         Check("row-math-working-set-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(working-set-not-separable)"));
         RealPlayFramePhase.Close("rows-test");
         string[] fileRows = ReadRows(dir);
@@ -363,7 +383,7 @@ public static class PhaseTraceTests
         RealPlayFramePhase.TestSetUpdate(T(22), T(30));
         RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
         string[] c = LastRow();
-        Check("render-present-normal-42-cols", c.Length == 42);
+        Check("render-present-normal-47-cols", c.Length == 47);
         CheckNear("render-present-normal", Num(c, 23), 2.0, 1.0);
         CheckNear("render-present-frameEndGap", Num(c, 24), 2.0, 1.0);
         Check("render-present-normal-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(render-present-not-separable)"));
@@ -452,7 +472,7 @@ public static class PhaseTraceTests
         RealPlayFramePhase.TestSetCpuSample(15000L, 5000L, true);
         RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
         string[] c = LastRow();
-        Check("cpu-normal-42-cols", c.Length == 42);
+        Check("cpu-normal-47-cols", c.Length == 47);
         CheckNear("cpu-normal-user", Num(c, 25), 1.0, 0.01);
         CheckNear("cpu-normal-kernel", Num(c, 26), 0.3, 0.01);
         CheckNear("cpu-normal-wallMinusCpu", Num(c, 27), 38.7, 0.1);
@@ -507,7 +527,7 @@ public static class PhaseTraceTests
         RealPlayFramePhase.TestSetPageSample(350L, true);
         RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
         string[] c = LastRow();
-        Check("page-normal-42-cols", c.Length == 42);
+        Check("page-normal-47-cols", c.Length == 47);
         CheckNear("page-normal-value", Num(c, 28), 250.0, 0.001);
         Check("page-normal-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(page-fault-not-separable)"));
         RealPlayFramePhase.Close("page-normal");
@@ -565,7 +585,7 @@ public static class PhaseTraceTests
         RealPlayFramePhase.TestSetMainCpuSample(5000L, 1000L, true);
         RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
         string[] c = LastRow();
-        Check("main-normal-42-cols", c.Length == 42);
+        Check("main-normal-47-cols", c.Length == 47);
         CheckNear("main-normal-user", Num(c, 29), 0.5, 0.01);
         CheckNear("main-normal-kernel", Num(c, 30), 0.1, 0.01);
         Check("main-normal-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(main-thread-cpu-not-separable)"));
@@ -645,7 +665,7 @@ public static class PhaseTraceTests
         RealPlayFramePhase.MarkProjectileCounts(7, 12, 3);
         RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
         string[] c = LastRow();
-        Check("proj-normal-42-cols", c.Length == 42);
+        Check("proj-normal-47-cols", c.Length == 47);
         CheckNear("proj-normal-enemy", Num(c, 31), 7.0, 0.001);
         CheckNear("proj-normal-player", Num(c, 32), 12.0, 0.001);
         CheckNear("proj-normal-other", Num(c, 33), 3.0, 0.001);
@@ -681,7 +701,7 @@ public static class PhaseTraceTests
         RealPlayFramePhase.TestSetModAlloc(1024L, 3072L, true);
         RealPlayFramePhase.MarkLateStart(T(50), 2, 2.0f, 33f, false, 0L);
         string[] c = LastRow();
-        Check("mod-alloc-normal-42-cols", c.Length == 42);
+        Check("mod-alloc-normal-47-cols", c.Length == 47);
         CheckNear("mod-alloc-normal-kb", Num(c, 34), 2.0, 0.01);
         Check("mod-alloc-normal-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(mod-alloc-not-separable)"));
         RealPlayFramePhase.Close("mod-alloc-normal");
@@ -759,7 +779,7 @@ public static class PhaseTraceTests
         RealPlayFramePhase.TestSetWorkingSet(2097152L, true);
         RealPlayFramePhase.MarkLateStart(T(50), 2, 2.0f, 33f, false, 0L);
         string[] c = LastRow();
-        Check("io-normal-42-cols", c.Length == 42);
+        Check("io-normal-47-cols", c.Length == 47);
         CheckNear("io-normal-readKb", Num(c, 35), 2.0, 0.01);
         CheckNear("io-normal-writeKb", Num(c, 36), 1.0, 0.01);
         CheckNear("io-normal-workingSetMb", Num(c, 37), 2.0, 0.01);
@@ -812,7 +832,7 @@ public static class PhaseTraceTests
         RealPlayFramePhase.MarkProjectileProximityTests(45.5f, 2, true);
         RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
         string[] c = LastRow();
-        Check("prox-normal-42-cols", c.Length == 42);
+        Check("prox-normal-47-cols", c.Length == 47);
         CheckNear("prox-normal-nearest", Num(c, 38), 45.5, 0.01);
         CheckNear("prox-normal-within64", Num(c, 39), 2.0, 0.001);
         Check("prox-normal-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(projectile-proximity-not-separable)"));
@@ -869,7 +889,7 @@ public static class PhaseTraceTests
         RealPlayFramePhase.MarkScenarioFrameTests(1, 4);
         RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
         string[] c = LastRow();
-        Check("scenario-active-42-cols", c.Length == 42);
+        Check("scenario-active-47-cols", c.Length == 47);
         CheckNear("scenario-active-flag", Num(c, 40), 1.0, 0.001);
         CheckNear("scenario-active-tick", Num(c, 41), 4.0, 0.001);
         Check("scenario-active-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(scenario-not-separable)"));
@@ -899,6 +919,70 @@ public static class PhaseTraceTests
         CheckNear("scenario-missing-tick--1", Num(c, 41), -1.0, 0.001);
         Check("scenario-missing-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(scenario-not-separable)"));
         RealPlayFramePhase.Close("scenario-missing");
+    }
+
+    // #308/#307 新增列语义：armId/命中计数 0 是有效值；-1 才是不可观测（并各自记 uncovered）；
+    // 另外守住行序：本帧 Marks 只影响下一次 MarkLateStart 写出的行（off-by-one 负控）。
+    private static void TestHitTraceAndArmPaths(string root)
+    {
+        // 路径 1：armId=0 与全 0 命中计数都是有效读数，不得当成缺失。
+        string zeros = Path.Combine(root, "hit-zeros");
+        Directory.CreateDirectory(zeros);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(zeros);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        RealPlayFramePhase.MarkArm(0);
+        RealPlayFramePhase.MarkHitTrace(0, 0, 0, 0);
+        RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
+        string[] c = LastRow();
+        Check("hit-zeros-47-cols", c.Length == 47);
+        Check("hit-zeros-armId", c[42] == "0");
+        Check("hit-zeros-damage", c[43] == "0");
+        Check("hit-zeros-dieInAir", c[44] == "0");
+        Check("hit-zeros-near64", c[45] == "0");
+        Check("hit-zeros-postEvents", c[46] == "0");
+        Check("hit-zeros-arm-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(arm-id-not-observable)"));
+        Check("hit-zeros-hit-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(hit-trace-not-observable)"));
+        RealPlayFramePhase.Close("hit-zeros");
+        // 路径 2：负 armId ⇒ -1 + uncovered(arm)；命中计数任一负 ⇒ 四列同时 -1 + uncovered(hit)。
+        string invalid = Path.Combine(root, "hit-invalid");
+        Directory.CreateDirectory(invalid);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(invalid);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        RealPlayFramePhase.MarkArm(-1);
+        RealPlayFramePhase.MarkHitTrace(4, -1, 0, 0);
+        RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
+        c = LastRow();
+        CheckNear("hit-invalid-armId--1", Num(c, 42), -1.0, 0.001);
+        CheckNear("hit-invalid-damage--1", Num(c, 43), -1.0, 0.001);
+        CheckNear("hit-invalid-dieInAir--1", Num(c, 44), -1.0, 0.001);
+        CheckNear("hit-invalid-near64--1", Num(c, 45), -1.0, 0.001);
+        CheckNear("hit-invalid-postEvents--1", Num(c, 46), -1.0, 0.001);
+        Check("hit-invalid-arm-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(arm-id-not-observable)"));
+        Check("hit-invalid-hit-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(hit-trace-not-observable)"));
+        RealPlayFramePhase.Close("hit-invalid");
+        // 路径 3：行序负控——本帧采样写进"本帧闭合时写出的那一行"，不是下一行。
+        string order = Path.Combine(root, "hit-order");
+        Directory.CreateDirectory(order);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(order);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        RealPlayFramePhase.MarkArm(0);
+        RealPlayFramePhase.MarkHitTrace(0, 0, 0, 0);
+        RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
+        RealPlayFramePhase.MarkArm(1);
+        RealPlayFramePhase.MarkHitTrace(7, 0, 0, 0);
+        RealPlayFramePhase.MarkLateStart(T(80), 3, 3.0f, 33f, false, 0L);
+        c = LastRow();
+        Check("hit-order-row2-armId", c[42] == "1");
+        Check("hit-order-row2-damage", c[43] == "7");
+        Check("hit-order-row2-postEvents", c[46] == "0");
+        RealPlayFramePhase.Close("hit-order");
+        string[] fileRows = ReadRows(order);
+        Check("hit-order-two-rows", fileRows.Length == 2);
+        Check("hit-order-first-row-arm0", fileRows[0].Split('\t')[42] == "0");
+        Check("hit-order-second-row-arm1", fileRows[1].Split('\t')[42] == "1");
     }
 
     private static void TestRealCpuSample(string dir)

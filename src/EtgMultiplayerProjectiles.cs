@@ -85,6 +85,13 @@ namespace EtgMultiplayer
         private readonly List<uint> scratchPendingProjectileIds = new List<uint>();
         private readonly List<uint> scratchExpiredProjectileIds = new List<uint>();
         private readonly List<NetworkProjectile> scratchRemoteProjectileStates = new List<NetworkProjectile>();
+        // #308 候选 B（arm 1 门控）：0x30 分包按 count 复用**精确长度**缓冲（索引=count）。
+        // 复用安全的前提：BroadcastWorldPacket -> WrapWorldPacket -> EnvelopeCodec.Write 会为
+        // 每个包新建 envelope 并 Array.Copy(inner)，inner 在发送返回后不再被引用；而包长度必须
+        // 精确（WrapWorldPacket/长度校验用 inner.Length），所以不能拿超长缓冲去发。
+        private readonly byte[][] perfArmsProjectileChunks = new byte[MaxProjectileSnapshotRecords + 1][];
+        // #308 候选 B：0x31 删除包固定 12B scratch；每次写满 12 字节（含 [5]/[7] 保留字节 0）。
+        private readonly byte[] perfArmsProjectileRemove = new byte[12];
         private bool remoteProjectileTickActive;
         private Comparison<uint> pendingProjectileOrder;
         private uint nextProjectileId;
@@ -954,10 +961,14 @@ namespace EtgMultiplayer
             RemoveMineFlayerTrailCapture(id);
             if (!ReferenceEquals(state.projectile, null)) hostProjectileIds.Remove(state.projectile);
             hostProjectiles.Remove(id);
-            byte[] packet = new byte[12];
+            byte[] packet;
+            if (PerfArms.Candidate("B")) packet = perfArmsProjectileRemove;
+            else packet = new byte[12];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
             packet[4] = MsgProjectileRemove;
+            packet[5] = 0;
             packet[6] = 1;
+            packet[7] = 0;
             Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
             BroadcastWorldPacket(packet);
         }
@@ -1291,7 +1302,9 @@ namespace EtgMultiplayer
         private void BroadcastProjectileChunk(List<NetworkProjectile> states, int start, int count,
             uint sourceMillis)
         {
-            byte[] packet = new byte[ProjectileHeaderSize + count * ProjectileRecordSize];
+            byte[] packet;
+            if (PerfArms.Candidate("B")) packet = PerfArmsProjectileChunkScratch(count);
+            else packet = new byte[ProjectileHeaderSize + count * ProjectileRecordSize];
             ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgProjectileSnapshot;
             packet[5] = ProtocolRevision;   // #246：版本字节（原来恒 0 的保留位）
@@ -1306,6 +1319,21 @@ namespace EtgMultiplayer
                 WriteProjectileRecord(packet, ProjectileHeaderSize + i * ProjectileRecordSize, state);
             }
             BroadcastWorldPacket(packet);
+        }
+
+        // #308 候选 B：index=count 的精确长度缓冲。count 越界（正常调用不会出现）时不缓存、照旧分配，
+        // 保持与原实现的包形状一致。
+        private byte[] PerfArmsProjectileChunkScratch(int count)
+        {
+            int length = ProjectileHeaderSize + count * ProjectileRecordSize;
+            if (count < 1 || count > MaxProjectileSnapshotRecords) return new byte[length];
+            byte[] packet = perfArmsProjectileChunks[count];
+            if (packet == null || packet.Length != length)
+            {
+                packet = new byte[length];
+                perfArmsProjectileChunks[count] = packet;
+            }
+            return packet;
         }
 
         // #248：48B 记录编码（原 BroadcastProjectileChunk 循环内联体抽取）；发送帧批在抓取时刻

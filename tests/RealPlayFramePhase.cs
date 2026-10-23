@@ -24,8 +24,9 @@ using HarmonyLib;
 public static class RealPlayFramePhase
 {
     internal const string HarmonyId = "com.local.etg.realplay.phase";
-    internal const string TsvHeader = "frame\trealSeconds\ttotalMs\tupdateMs\tmodHookMs\tmodOverlapMs\totherUpdateMs\tprobeLateMs\tpreRenderMs\trenderCpuMs\tframeGapWaitMs\tpostRenderGapMs\tunaccountedMs\tphasesSumMs\tgc0Delta\tgcInPhase\tgc1Delta\theapBytes\tdeltaTimeMs\tloading\tlongFrame\tmaxPhase\tclassify\trenderPresentMs\tframeEndGapMs\tcpuUserMs\tcpuKernelMs\twallMinusCpuMs\tpageFaults\tmainCpuUserMs\tmainCpuKernelMs\tenemyProjectiles\tplayerProjectiles\totherProjectiles\tmodAllocKb\tioReadKb\tioWriteKb\tworkingSetMb\tnearestEnemyProjDistPx\tenemyProjWithin64px\tscenarioActive\tscenarioTick";
-    internal const int ColumnCount = 42;
+    internal const string TsvHeader = "frame\trealSeconds\ttotalMs\tupdateMs\tmodHookMs\tmodOverlapMs\totherUpdateMs\tprobeLateMs\tpreRenderMs\trenderCpuMs\tframeGapWaitMs\tpostRenderGapMs\tunaccountedMs\tphasesSumMs\tgc0Delta\tgcInPhase\tgc1Delta\theapBytes\tdeltaTimeMs\tloading\tlongFrame\tmaxPhase\tclassify\trenderPresentMs\tframeEndGapMs\tcpuUserMs\tcpuKernelMs\twallMinusCpuMs\tpageFaults\tmainCpuUserMs\tmainCpuKernelMs\tenemyProjectiles\tplayerProjectiles\totherProjectiles\tmodAllocKb\tioReadKb\tioWriteKb\tworkingSetMb\tnearestEnemyProjDistPx\tenemyProjWithin64px\tscenarioActive\tscenarioTick\tarmId\thitDamageCalls\thitEnemyDieInAir\thitEnemyDieInAirNear64\thitPostEvents";
+    // #308/#307：42 → 47，尾部追加 armId + 三类命中计数；既有列名与顺序不变。
+    internal const int ColumnCount = 47;
     internal const double LongFrameMs = 100.0;
 
     private static bool installed;
@@ -213,6 +214,21 @@ public static class RealPlayFramePhase
     private static int pendingScenarioActive = -1;
     private static int pendingScenarioTick = -1;
     private static bool pendingScenarioValid;
+    // #308/#307：本帧产品实际 arm（armId）与三类命中计数（探针 Harmony 前缀，默认关）。
+    // 0 是有效值（空对照 arm0 / 本帧无命中事件）；缺失/不可读才写 -1 并记 UNCOVERED。
+    private static int pendingArmId = -1;
+    private static bool pendingArmValid;
+    private static int pendingHitDamageCalls = -1;
+    private static int pendingHitDieInAir = -1;
+    private static int pendingHitDieInAirNear64 = -1;
+    private static int pendingHitPostEvents = -1;
+    private static bool pendingHitValid;
+    // status 证据：最后一行的 arm/命中读数（-1 = 该行不可观测）。
+    private static int lastRowArmId = -1;
+    private static int lastRowHitDamageCalls = -1;
+    private static int lastRowHitDieInAir = -1;
+    private static int lastRowHitDieInAirNear64 = -1;
+    private static int lastRowHitPostEvents = -1;
 
     internal static void MarkScenarioFrame(int active, int tick)
     {
@@ -227,6 +243,43 @@ public static class RealPlayFramePhase
         pendingScenarioActive = active;
         pendingScenarioTick = tick;
         pendingScenarioValid = true;
+    }
+
+    // #308 armId：产品 EtgMultiplayer.PerfArms.Current 的当前值（探针经反射读出后传入）。
+    // 负值 = 解析失败/产品未提供；该行 armId 写 -1 并记 UNCOVERED(arm-id-not-observable)。
+    internal static void MarkArm(int armId)
+    {
+        if (!on) return;
+        if (armId < 0)
+        {
+            pendingArmId = -1;
+            pendingArmValid = false;
+            return;
+        }
+        pendingArmId = armId;
+        pendingArmValid = true;
+    }
+
+    // #307 命中计数：RealPlayHitTrace.TakeFrame 的逐帧值（命中结算 / 敌弹空中消失 /
+    // 近距消失 / Wwise PostEvent）。任一 -1 ⇒ 四列同时 -1 + UNCOVERED(hit-trace-not-observable)，
+    // 不用部分值冒充完整观测。
+    internal static void MarkHitTrace(int damageCalls, int dieInAir, int dieInAirNear64, int postEvents)
+    {
+        if (!on) return;
+        if (damageCalls < 0 || dieInAir < 0 || dieInAirNear64 < 0 || postEvents < 0)
+        {
+            pendingHitDamageCalls = -1;
+            pendingHitDieInAir = -1;
+            pendingHitDieInAirNear64 = -1;
+            pendingHitPostEvents = -1;
+            pendingHitValid = false;
+            return;
+        }
+        pendingHitDamageCalls = damageCalls;
+        pendingHitDieInAir = dieInAir;
+        pendingHitDieInAirNear64 = dieInAirNear64;
+        pendingHitPostEvents = postEvents;
+        pendingHitValid = true;
     }
 
     internal static void MarkProjectileProximity(float nearestPx, int within64, bool hasTarget)
@@ -815,6 +868,13 @@ public static class RealPlayFramePhase
         pendingScenarioActive = -1;
         pendingScenarioTick = -1;
         pendingScenarioValid = false;
+        pendingArmId = -1;
+        pendingArmValid = false;
+        pendingHitDamageCalls = -1;
+        pendingHitDieInAir = -1;
+        pendingHitDieInAirNear64 = -1;
+        pendingHitPostEvents = -1;
+        pendingHitValid = false;
         modAllocStartValid = false;
         modAllocEndValid = false;
         // lateEnd/preRender/postRender 在 MarkLateStart 时仍是上一帧的值（MarkLateEnd 与相机回调之后
@@ -975,6 +1035,27 @@ public static class RealPlayFramePhase
             scenarioTick = pendingScenarioTick;
         }
         else AddUncovered("UNCOVERED(scenario-not-separable)");
+        // #308 armId 与 #307 命中计数：不可观测 ⇒ 全 -1 + 各自的 uncovered；0 是有效读数。
+        double armId = -1.0;
+        if (pendingArmValid) armId = pendingArmId;
+        else AddUncovered("UNCOVERED(arm-id-not-observable)");
+        double hitDamageCalls = -1.0;
+        double hitDieInAir = -1.0;
+        double hitDieInAirNear64 = -1.0;
+        double hitPostEvents = -1.0;
+        if (pendingHitValid)
+        {
+            hitDamageCalls = pendingHitDamageCalls;
+            hitDieInAir = pendingHitDieInAir;
+            hitDieInAirNear64 = pendingHitDieInAirNear64;
+            hitPostEvents = pendingHitPostEvents;
+        }
+        else AddUncovered("UNCOVERED(hit-trace-not-observable)");
+        lastRowArmId = pendingArmValid ? pendingArmId : -1;
+        lastRowHitDamageCalls = pendingHitValid ? pendingHitDamageCalls : -1;
+        lastRowHitDieInAir = pendingHitValid ? pendingHitDieInAir : -1;
+        lastRowHitDieInAirNear64 = pendingHitValid ? pendingHitDieInAirNear64 : -1;
+        lastRowHitPostEvents = pendingHitValid ? pendingHitPostEvents : -1;
         double modAllocKb = -1.0;
         // 真机插件 Update 不嵌在 GameManager.Update 内（modInside 恒 false），因此这里只要求
         // mod marks 自身成对可用；嵌套关系由 modHookMs/modOverlapMs 列另行表达。
@@ -1063,7 +1144,12 @@ public static class RealPlayFramePhase
             .Append(nearestDistPx.ToString("F3", CultureInfo.InvariantCulture)).Append('\t')
             .Append(within64.ToString("F0", CultureInfo.InvariantCulture)).Append('\t')
             .Append(scenarioActive.ToString("F0", CultureInfo.InvariantCulture)).Append('\t')
-            .Append(scenarioTick.ToString("F0", CultureInfo.InvariantCulture));
+            .Append(scenarioTick.ToString("F0", CultureInfo.InvariantCulture)).Append('\t')
+            .Append(armId.ToString("F0", CultureInfo.InvariantCulture)).Append('\t')
+            .Append(hitDamageCalls.ToString("F0", CultureInfo.InvariantCulture)).Append('\t')
+            .Append(hitDieInAir.ToString("F0", CultureInfo.InvariantCulture)).Append('\t')
+            .Append(hitDieInAirNear64.ToString("F0", CultureInfo.InvariantCulture)).Append('\t')
+            .Append(hitPostEvents.ToString("F0", CultureInfo.InvariantCulture));
         string line = row.ToString();
         if (writer == null)
         {
@@ -1167,6 +1253,12 @@ public static class RealPlayFramePhase
             status.Append(",\"cpuSampleNs\":").Append(cpuSampleNs.ToString("F0", CultureInfo.InvariantCulture));
             status.Append(",\"cpuLastError\":").Append(cpuSampleError.ToString(CultureInfo.InvariantCulture));
             status.Append(",\"estimatedAddUsPerFrame\":").Append(estimatedAddUsPerFrame.ToString("F2", CultureInfo.InvariantCulture)).Append('}');
+            status.Append(",\"columns\":").Append(ColumnCount.ToString(CultureInfo.InvariantCulture));
+            status.Append(",\"armTrace\":{\"lastRowArmId\":").Append(lastRowArmId.ToString(CultureInfo.InvariantCulture)).Append('}');
+            status.Append(",\"hitTrace\":{\"lastRowDamageCalls\":").Append(lastRowHitDamageCalls.ToString(CultureInfo.InvariantCulture));
+            status.Append(",\"lastRowDieInAir\":").Append(lastRowHitDieInAir.ToString(CultureInfo.InvariantCulture));
+            status.Append(",\"lastRowDieInAirNear64\":").Append(lastRowHitDieInAirNear64.ToString(CultureInfo.InvariantCulture));
+            status.Append(",\"lastRowPostEvents\":").Append(lastRowHitPostEvents.ToString(CultureInfo.InvariantCulture)).Append('}');
             status.Append(", \"waitProxy\":\"unaccountedMs\"");
             status.Append(", \"maxPhaseBuckets\":\"update,otherUpdate,probeLate,preRender,renderCpu,unaccounted\"");
             status.Append(",\"faulted\":").Append(faulted ? "true" : "false");
@@ -1255,6 +1347,18 @@ public static class RealPlayFramePhase
         pendingScenarioActive = -1;
         pendingScenarioTick = -1;
         pendingScenarioValid = false;
+        pendingArmId = -1;
+        pendingArmValid = false;
+        pendingHitDamageCalls = -1;
+        pendingHitDieInAir = -1;
+        pendingHitDieInAirNear64 = -1;
+        pendingHitPostEvents = -1;
+        pendingHitValid = false;
+        lastRowArmId = -1;
+        lastRowHitDamageCalls = -1;
+        lastRowHitDieInAir = -1;
+        lastRowHitDieInAirNear64 = -1;
+        lastRowHitPostEvents = -1;
         modAllocStartBytes = -1L;
         modAllocEndBytes = -1L;
         modAllocStartValid = false;

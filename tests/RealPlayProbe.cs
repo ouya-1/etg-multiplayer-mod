@@ -239,6 +239,10 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         RealPlayModInstrumentation.Install(typeof(EtgMultiplayerPlugin), output, role, LogPublic);
         // #302 phase-trace：tests-only 阶段归因臂（默认关闭，ETGM_PHASE_TRACE=1 才安装）。
         RealPlayFramePhase.Install(typeof(EtgMultiplayerPlugin), typeof(GameManager), output, role, LogPublic);
+        // #307 命中插桩（默认关闭，ETGM_HIT_TRACE=1 才装任何 patch）。安装结果一行 receipt 进日志：
+        // patch 数/失败数与首个失败原因都写在这里，探针不因插桩失败退出，也不静默失败。
+        try { Log(RealPlayHitTrace.Install(LogPublic)); }
+        catch (Exception hitTraceError) { Log("PERF-HITTRACE install-call-failed " + hitTraceError.GetType().Name); }
         if (RealPlayFramePhase.On)
         {
             Camera.onPreRender += PhaseCameraPreRender;
@@ -363,7 +367,13 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         ChunkStamp(0);
         if (probeLedger) { ledgerInAt = System.Diagnostics.Stopwatch.GetTimestamp(); ledgerInUsed = GC.GetTotalMemory(false); ledgerInCap = ProbeHeapSize(); }
         long tick = System.Diagnostics.Stopwatch.GetTimestamp();
-        if (RealPlayFramePhase.On) PhaseTraceLateStart(tick);
+        // #307/#308：命中计数与 armId 必须在本帧写行之前取走（行 N 覆盖 [lateStart(N-1), lateStart(N))），
+        // 放在 PhaseTraceLateStart 之后会把本帧事件写进下一行（off-by-one）。
+        if (RealPlayFramePhase.On)
+        {
+            PhaseTraceHitAndArmTick();
+            PhaseTraceLateStart(tick);
+        }
         int gc0 = GC.CollectionCount(0);
         SampleProbeClock(DateTimeOffset.Now);
         // #241: the interval is computed once here and shared with the focus observation below, so the
@@ -528,6 +538,61 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         if (RealPlayMethodAllocSweep.On) { RealPlayMethodAllocSweep.Tick(); }
         if (RealPlayCoroAllocSweep.On) { RealPlayCoroAllocSweep.Tick(); }
         if (probeChunks) LogProbeChunks();
+    }
+
+    // #308：产品 EtgMultiplayer.PerfArms.Current（internal static 字段）的缓存反射句柄；
+    // 首次解析后缓存，之后每帧只是一次 GetValue。GetField（不是 GetProperty）。
+    private static Type perfArmsType;
+    private static FieldInfo perfArmsCurrentField;
+    private static bool perfArmsResolved;
+
+    // #307/#308：本帧命中事件计数 + 产品 arm。必须在 PhaseTraceLateStart（写行）之前调用。
+    private void PhaseTraceHitAndArmTick()
+    {
+        if (RealPlayHitTrace.On)
+        {
+            int damageCalls, dieInAir, dieInAirNear64, postEvents;
+            RealPlayHitTrace.TakeFrame(out damageCalls, out dieInAir, out dieInAirNear64, out postEvents);
+            RealPlayFramePhase.MarkHitTrace(damageCalls, dieInAir, dieInAirNear64, postEvents);
+        }
+        else RealPlayFramePhase.MarkHitTrace(-1, -1, -1, -1);
+        RealPlayFramePhase.MarkArm(PhaseTraceArmId());
+    }
+
+    // 读产品 PerfArms.Current；类型/字段缺失或异常一律 -1（MarkArm(-1) ⇒ 该行 armId=-1 且记
+    // UNCOVERED(arm-id-not-observable)），绝不返回一个编造的 arm。
+    private int PhaseTraceArmId()
+    {
+        if (!perfArmsResolved)
+        {
+            perfArmsResolved = true;
+            try
+            {
+                perfArmsType = typeof(EtgMultiplayerPlugin).Assembly.GetType("EtgMultiplayer.PerfArms");
+                if (perfArmsType != null)
+                    perfArmsCurrentField = perfArmsType.GetField("Current",
+                        BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            }
+            catch (Exception)
+            {
+                perfArmsType = null;
+                perfArmsCurrentField = null;
+            }
+            if (perfArmsCurrentField == null)
+                Log("PERF-ARMS unresolved type=" + (perfArmsType == null ? "EtgMultiplayer.PerfArms:missing" : "EtgMultiplayer.PerfArms")
+                    + " field=Current mode=missing armId=-1");
+            else
+                Log("PERF-ARMS resolved field=EtgMultiplayer.PerfArms.Current type="
+                    + perfArmsCurrentField.FieldType.Name + " mode=field");
+        }
+        if (perfArmsCurrentField == null) return -1;
+        try
+        {
+            object value = perfArmsCurrentField.GetValue(null);
+            if (value == null) return -1;
+            return Convert.ToInt32(value, CultureInfo.InvariantCulture);
+        }
+        catch (Exception) { return -1; }
     }
 
     // #302 phase-trace：LateUpdate 入口只有静态 bool 判断 + 一次调用（关闭时零开销）。

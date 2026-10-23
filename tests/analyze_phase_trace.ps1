@@ -24,7 +24,7 @@ if ($Out) { $outDir = [IO.Path]::GetFullPath($Out) } else {
 }
 $null = New-Item -ItemType Directory -Path $outDir -Force
 $phases = @('updateMs','modHookMs','modOverlapMs','otherUpdateMs','probeLateMs','preRenderMs','renderCpuMs','frameGapWaitMs','postRenderGapMs','unaccountedMs','phasesSumMs')
-$header = @('frame','realSeconds','totalMs','updateMs','modHookMs','modOverlapMs','otherUpdateMs','probeLateMs','preRenderMs','renderCpuMs','frameGapWaitMs','postRenderGapMs','unaccountedMs','phasesSumMs','gc0Delta','gcInPhase','gc1Delta','heapBytes','deltaTimeMs','loading','longFrame','maxPhase','classify','renderPresentMs','frameEndGapMs','cpuUserMs','cpuKernelMs','wallMinusCpuMs','pageFaults','mainCpuUserMs','mainCpuKernelMs','enemyProjectiles','playerProjectiles','otherProjectiles','modAllocKb','ioReadKb','ioWriteKb','workingSetMb','nearestEnemyProjDistPx','enemyProjWithin64px','scenarioActive','scenarioTick')
+$header = @('frame','realSeconds','totalMs','updateMs','modHookMs','modOverlapMs','otherUpdateMs','probeLateMs','preRenderMs','renderCpuMs','frameGapWaitMs','postRenderGapMs','unaccountedMs','phasesSumMs','gc0Delta','gcInPhase','gc1Delta','heapBytes','deltaTimeMs','loading','longFrame','maxPhase','classify','renderPresentMs','frameEndGapMs','cpuUserMs','cpuKernelMs','wallMinusCpuMs','pageFaults','mainCpuUserMs','mainCpuKernelMs','enemyProjectiles','playerProjectiles','otherProjectiles','modAllocKb','ioReadKb','ioWriteKb','workingSetMb','nearestEnemyProjDistPx','enemyProjWithin64px','scenarioActive','scenarioTick','armId','hitDamageCalls','hitEnemyDieInAir','hitEnemyDieInAirNear64','hitPostEvents')
 $summary = [ordered]@{
     schema = 1; ticket = '#302'; mode = 'phase-trace'; productAcceptance = $false; nativeExecution = $false
     sourceRun = $runPath; tsv = if (Test-Path -LiteralPath $tsv) { $tsv } else { $null }
@@ -84,6 +84,12 @@ if (Test-Path -LiteralPath $tsv) {
         $within64 = [Collections.Generic.List[double]]::new()
         $scenarioActive = [Collections.Generic.List[double]]::new()
         $scenarioTick = [Collections.Generic.List[double]]::new()
+        # #308/#307：armId 与三类命中计数（47 列尾部）；缺失/旧表则留空，不加假的 0。
+        $armId = [Collections.Generic.List[double]]::new()
+        $hitDamageCalls = [Collections.Generic.List[double]]::new()
+        $hitDieInAir = [Collections.Generic.List[double]]::new()
+        $hitDieInAirNear64 = [Collections.Generic.List[double]]::new()
+        $hitPostEvents = [Collections.Generic.List[double]]::new()
         $totals = [Collections.Generic.List[double]]::new()
         foreach ($row in $gameplay) {
             $unaccountedRaw.Add([double]::Parse($row[12], [Globalization.NumberStyles]::Float, $invariant))
@@ -108,12 +114,21 @@ if (Test-Path -LiteralPath $tsv) {
                 $scenarioActive.Add([double]::Parse($row[40], [Globalization.NumberStyles]::Float, $invariant))
                 $scenarioTick.Add([double]::Parse($row[41], [Globalization.NumberStyles]::Float, $invariant))
             }
+            if ($row.Count -ge 47) {
+                $armId.Add([double]::Parse($row[42], [Globalization.NumberStyles]::Float, $invariant))
+                $hitDamageCalls.Add([double]::Parse($row[43], [Globalization.NumberStyles]::Float, $invariant))
+                $hitDieInAir.Add([double]::Parse($row[44], [Globalization.NumberStyles]::Float, $invariant))
+                $hitDieInAirNear64.Add([double]::Parse($row[45], [Globalization.NumberStyles]::Float, $invariant))
+                $hitPostEvents.Add([double]::Parse($row[46], [Globalization.NumberStyles]::Float, $invariant))
+            }
             $totals.Add([double]::Parse($row[2], [Globalization.NumberStyles]::Float, $invariant))
             for ($i = 0; $i -lt $phases.Count; $i++) {
                 $values[$phases[$i]].Add([double]::Parse($row[$i + 3], [Globalization.NumberStyles]::Float, $invariant))
             }
         }
-        $summary.checks.rowsHave42Columns = (@($gameplay | Where-Object { $_.Count -eq 42 }).Count -eq $gameplay.Count)
+        # 列数口径改为"与表头一致"，不再硬编码 42：47 列表头下旧名 expected=42 会误报。
+        $summary.checks.headerColumns = $actualHeader.Count
+        $summary.checks.rowsHaveHeaderColumns = (@($gameplay | Where-Object { $_.Count -eq $actualHeader.Count }).Count -eq $gameplay.Count)
         $summary.checks.frameGapAlwaysMinusOne = (@($gameplay | Where-Object { $_.Count -gt 10 -and $_[10] -ne '-1' }).Count -eq 0)
         $deltaMax = 0.0
         foreach ($row in $gameplay) {
@@ -147,6 +162,11 @@ if (Test-Path -LiteralPath $tsv) {
         if ($within64.Count -gt 0) { $summary.phases['enemyProjWithin64px'] = Get-PhaseStats ($within64.ToArray()) }
         if ($scenarioActive.Count -gt 0) { $summary.phases['scenarioActive'] = Get-PhaseStats ($scenarioActive.ToArray()) }
         if ($scenarioTick.Count -gt 0) { $summary.phases['scenarioTick'] = Get-PhaseStats ($scenarioTick.ToArray()) }
+        if ($armId.Count -gt 0) { $summary.phases['armId'] = Get-PhaseStats ($armId.ToArray()) }
+        if ($hitDamageCalls.Count -gt 0) { $summary.phases['hitDamageCalls'] = Get-PhaseStats ($hitDamageCalls.ToArray()) }
+        if ($hitDieInAir.Count -gt 0) { $summary.phases['hitEnemyDieInAir'] = Get-PhaseStats ($hitDieInAir.ToArray()) }
+        if ($hitDieInAirNear64.Count -gt 0) { $summary.phases['hitEnemyDieInAirNear64'] = Get-PhaseStats ($hitDieInAirNear64.ToArray()) }
+        if ($hitPostEvents.Count -gt 0) { $summary.phases['hitPostEvents'] = Get-PhaseStats ($hitPostEvents.ToArray()) }
         $totalsStats = Get-PhaseStats ($totals.ToArray())
         $summary.phases['totalMs'] = $totalsStats
         $longRows = @($gameplay | Where-Object { $_[20] -eq '1' })
@@ -274,6 +294,11 @@ if ($summary.phases.Contains('nearestEnemyProjDistPx')) { $mdPhases += 'nearestE
 if ($summary.phases.Contains('enemyProjWithin64px')) { $mdPhases += 'enemyProjWithin64px' }
 if ($summary.phases.Contains('scenarioActive')) { $mdPhases += 'scenarioActive' }
 if ($summary.phases.Contains('scenarioTick')) { $mdPhases += 'scenarioTick' }
+if ($summary.phases.Contains('armId')) { $mdPhases += 'armId' }
+if ($summary.phases.Contains('hitDamageCalls')) { $mdPhases += 'hitDamageCalls' }
+if ($summary.phases.Contains('hitEnemyDieInAir')) { $mdPhases += 'hitEnemyDieInAir' }
+if ($summary.phases.Contains('hitEnemyDieInAirNear64')) { $mdPhases += 'hitEnemyDieInAirNear64' }
+if ($summary.phases.Contains('hitPostEvents')) { $mdPhases += 'hitPostEvents' }
 if ($summary.phases.Contains('unaccountedNoUpdateBoundary')) { $mdPhases += 'unaccountedNoUpdateBoundary' }
 foreach ($name in $mdPhases) {
     $s = $summary.phases[$name]
@@ -310,7 +335,7 @@ foreach ($a in $summary.sleepyAlignment) { $md.Add('| ' + $a.sleepyHotspot + ' |
 $md.Add('')
 $md.Add('## 自检')
 $md.Add('')
-$md.Add(('- headerMatches=' + $summary.checks.headerMatches + '；rowsHave42Columns=' + $summary.checks.rowsHave42Columns))
+$md.Add(('- headerMatches=' + $summary.checks.headerMatches + '；headerColumns=' + $summary.checks.headerColumns + '；rowsHaveHeaderColumns=' + $summary.checks.rowsHaveHeaderColumns))
 $md.Add(('- frameGapAlwaysMinusOne=' + $summary.checks.frameGapAlwaysMinusOne + '；maxPhaseSumDeltaMs=' + $summary.checks.maxPhaseSumDeltaMs))
 if ($summary.statusFileUncovered) { $md.Add('- status.uncovered：' + (@($summary.statusFileUncovered) -join ', ')) }
 $mdPath = Join-Path $outDir 'summary.md'

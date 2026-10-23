@@ -979,3 +979,50 @@
 - `hephaestus-instr-b 只读复核 REVIEW-hephaestus-instr-b-20261023-1254.md = B71027CF…/4,028 B/39 行：P2 等价性 GO（有条件）`；P2 帧时 A/B 前须闭合 **F1**（缓存清理绕过 `PlayerMeshes.cs:694/:687` early-return）/ **F2**（发现预热后新增 Beam/trail child）/ **F3**（证实 `GetComponentsInChildren<T>(true, List<T>)` 重载存在）；F4–F6 为证据/实现要求（不单独阻断等价性跑测）。
 - `P2 交付项：p2-sprite-equivalence.tsv（按 projectile 配对、含 BeamController/trail、0 差异）+ perf-ab-segments.tsv（native/B/，由 P2 fixture 实际产出；缺失即 UNCOVERED，模板不造数）`。
 - 注：`CORRECTION(ticket-decision: implementation-ticket=#304)`、`P2-AB-CMD`、`CORRECTION(ab-command-sleepy-via-arms)` 已在 §24.1，本条不重复。
+
+
+## 25. #308 低噪声测量台 / #307 命中机制 / #306 候选（2026-10-23 20:20–22:3x）
+
+### 25.1 建成物（本批新增/修改）
+
+- `src/EtgMultiplayerPerfArms.cs`（新，`1f436950…`）：`ETGM_PERF_ARMS`（1..4，默认 1）、`ETGM_PERF_ARM_SECONDS`（5..120，默认 14）、`ETGM_PERF_ARM_ITEM`（none|A|B，A/B 都门控 arm 1）；`Current/Ticks/Ready` 字段、`Tick(now)`、`ArmAt(now,count,seconds)`、`Candidate(name)`、`ConfigText()`；无分配。
+- `src/EtgMultiplayerMod.cs`：Update 入口 +3 行调用 `PerfArms.Tick`（+3/−0，BOM 保留）。
+- 候选 A：`src/EtgMultiplayerPlayerMeshes.cs` +39 行，`DiscoverLocalPlayerMeshes` 在 `PerfArms.Candidate("A")` 时走 `DiscoverLocalPlayerMeshesArmListReuse`（`GetComponentsInChildren<tk2dBaseSprite>(true, List<T>)` 复用 List；过滤/顺序/trail 与默认路径一致，不引入 P2 memo）。
+- 候选 B：`src/EtgMultiplayerProjectiles.cs` +32/−?，分包用 `PerfArmsProjectileChunkScratch(count)` 精确长度缓存数组（回退分配），移除包用 12B scratch；`packet[5]=0; packet[7]=0` 两路径显式写。
+- 探针 47 列：`tests/RealPlayFramePhase.cs`（+110）新增 `armId/hitDamageCalls/hitEnemyDieInAir/hitEnemyDieInAirNear64/hitPostEvents`，`MarkArm/MarkHitTrace`，行宽校验/status JSON；`tests/RealPlayHitTrace.cs`（新，`4d0ff36e…`）Harmony 计数钩子（HandleDamage/DieInAir/PostEvent 两重载），4/4 patch 才 on，failure fail-closed。
+- 场景：`tests/RealPlayProjectileApproach.cs`（+174/−12）参数化 bullets/radius/spawn/alt/seconds/travel/near-radius，保留旧缺省；新增 try/catch + 只挑有 prefab 的 bank（`spawnExceptions/skippedBanks` 计数）——第一次 N0 因夹具在 bank 过渡帧 NRE 被 runner 判 RUNTIME_EXCEPTION A，修复后窗口 0 异常。
+- 分析器：`tools/analyze_phase_arms.py`（v2，`31d418a6…`，自测 `tools/test_analyze_phase_arms_selftest.py` 8/8 通过）；`tools/analyze_hit_trace.py`（#307，`012f2499…`，含 per-counter 分组）。v1 的 PS 分析器已被证明损坏（重复/截断块，parse error），删除，v1 历史结果保留在 build/。
+- 预注册：v1 `docs/current/issue308-bench-prereg-20261023.md` `bdb0996b…`；v2 `docs/current/issue308-bench-prereg-v2-20261023.md` `6f8787e7…`。
+
+### 25.2 运行矩阵与结果（产品二进制 `8C8C7DF8…` 全程冻结）
+
+| 窗口 | 配置 | 桶 | Δ% | 95% CI | 状态 |
+|---|---|---|---|---|---|
+| N0d `native-null-3-20261023-2120` | 72/1s/0.4s/ALT7/arm5 | B0-10 | −5.54 | [−27.90, +7.27] | INCONCLUSIVE |
+| | | B61 | −1.60 | [−16.04, +23.61] | |
+| N1d `native-null-4-20261023-2126` | 同上 | B0-10 | −7.21 | [−22.15, +10.94] | INCONCLUSIVE |
+| | | B61 | +2.57 | [−15.80, +29.87] | |
+| CA `native-ca-20261023-2137` | item=A | B0-10 / B61 | +4.85 / +10.36 | [−5.6,+25.1] / [−11.2,+29.1] | INCONCLUSIVE（exploratory） |
+| CB `native-cb-20261023-2144` | item=B | B0-10 / B61 | +7.06 / +5.58 | [−7.5,+22.4] / [−21.7,+22.8] | INCONCLUSIVE（exploratory） |
+| pilot-v2a `native-pilot-v2a-20261023-2101` | 开发窗 | B0-10 / B61 | +3.09 / −0.17 | — | ZERO_WITHIN_BAND（不作判定） |
+| N0c `native-null-2-20261023-2115` | 开发窗 ALT14/arm14 | B0-10 / B61 | −4.24 / −1.69 | — | ZERO_WITHIN_BAND（不作判定） |
+| N0b `native-null-1b-…-2055` | v1 窗 exact-0/14s | B0 | −6.56（样本不足） | — | v1 失败记录 |
+
+- **台结论**：61+ 覆盖已解决（3000–5900 帧/臂）；0–10 桶 1900–3400 帧/臂；两官方空对照都 INCONCLUSIVE（0–10 点估计 −5.5/−7.2%），单窗 CI 半宽 ±17–23%。按 v2 §6 **台 not qualified；实测分辨率 ≳20%，5% 不可达**。
+- 候选：按 v2 §6 记 `NOT_EVALUATED(bench-not-qualified)`；CA/CB 均 CI 含 0，不得读方向。
+- exact-0 桶不可得：自然敌人开火地板 ~5 发；v2 按票面「0–10 弹桶」改低桶，exact-0 只作 exploratory 记 `UNCOVERED(exact-zero-ambient-floor)`。
+
+### 25.3 #307（H 窗，只加观测）
+
+- H1 `native-h-20261023-2152`（半径 20px、6 发/1s、hit trace 4/4）：9,650 有效帧，near(nearest<32px)&任一事件 1264 vs near&无事件 1212：totalMs p50 35.062 vs 33.795（+1.267）、modHook 0.994 vs 0.786（+0.208，~17%）、长帧率 4.59% vs 1.73%、p95 +14.6ms。
+- 分计数器：`hitPostEvents` 有/无 1238/1238 → +1.253ms（mod +0.206）；`hitDamageCalls` near 仅 94 帧、`hitEnemyDieInAir` 21、near64 1 → UNCOVERED。
+- 该窗在 521.5s 被 runner 判 `PROBE_FAILED(boss-assembly-timeout)`（floor2 boss 装配 gate，非 RUNTIME_EXCEPTION），只分析失败前数据。
+- H2 `native-h2-20261023-2203`（半径 8px、6 发/2s、ALT=14、血量 5000）复现：near&任一事件 1106 vs near&无事件 1271 → totalMs +1.133ms、modHook +0.229ms（~20%）、长帧率 4.43% vs 2.05%；`hitPostEvents` +1.101ms；`hitDamageCalls` 55 帧 UNCOVERED。H2 在 floor2 被判 `PROBE_FAILED B: combat-f2-room3`（11,465 行），同样按部分窗记录。两次 H 窗都因 hit trace + 贴脸弹幕使帧率降到 18–25fps、探针进度 gate 超时（非 RUNTIME_EXCEPTION）。
+- **判词**：<32px 慢帧与**音频事件（Wwise PostEvent）同帧**相关，mod 份额 ~0.2ms/17%，引擎/音频侧 ~1.05ms/83%；真正的伤害结算帧样本不足，不能归因。按票面规则：**记录机制、不修 mod 行为**。
+
+### 25.4 纪律与偏差
+
+- `productAcceptance=false` 全篇；无「通过/优化」措辞；台未 qualified 不写成「已建立有效台」。
+- 偏差：①N0 首跑 RUNTIME_EXCEPTION A（夹具 NRE）→ 夹具容错修复；②v1 PS 分析器损坏 → v2 改用 Python 分析器并自测；③H1 探针 gate 失败（数据仍可用，另跑 H2）；④v2 预注册在 N0c 启动后冻结（启动参数启动前已固定，冻结前未读 v2 数据）。
+- 证据目录：`build/lane-308/native-null-1b-20261023-2055`、`…/native-null-2-20261023-2115`、`…/native-null-3-20261023-2120`、`…/native-null-4-20261023-2126`、`…/native-ca-20261023-2137`、`…/native-cb-20261023-2144`、`…/native-h-20261023-2152`、`…/native-h2-20261023-2203`、`…/native-pilot-v2a-20261023-2101`；分析输出 `build/lane-308/phase-arms-v2/`、`build/lane-308/hit-trace/`。
+- 未做：不重建产品（二进制冻结）；不清理 build 运行记录（用户要求冻结）；不修改#307 行为。

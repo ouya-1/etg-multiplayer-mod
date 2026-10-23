@@ -1472,6 +1472,9 @@ namespace EtgMultiplayer
 
         private void Update()
         {
+            // #308：帧首 tick 一次 arm 轮换；本帧所有消费者（候选门控/探针）读同一个 Current。
+            // 默认 ETGM_PERF_ARMS 未设（Count=1）时 Current 恒 0、Candidate 恒 false，不分配。
+            PerfArms.Tick(Time.realtimeSinceStartup);
             TickCrestConversation();
             TickNpcResponses(false);
             TickNpcConversationLocks(false);
