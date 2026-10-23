@@ -500,6 +500,15 @@
 - **`PLAN-302-PHASE-TRACE.md`**（若与现盘一致）：**`9CB849B9…` / 16,789 B / 153 行**——现盘三处**同 SHA**（`build/lane-302/`、`build/lane-stutter/`、`build/lane-304/`）。内容：tests-only `RealPlayFramePhase.cs`、**默认关**、**10 阶段 + GC 检测点**、**7×GetTimestamp/帧 ≈1.4–2.0 µs**、`phase-trace.tsv` **23 列** + `summary.json`/`summary.md`、**compute vs waiting-suspected 判据**、**sleepy 对齐**；**已转 momus 审**。
 - `productAcceptance=false`；未做任何 git 写操作。
 
+### 19.28 atlas-c 回执（重启前最后一批：交接入库 + 计划更新 + 成员状态 + 302 实现进度）
+
+- **交接文档已入库**：`HANDOFF-20261023-ADMIN-RESTART.md`（+133 行 / 9,489 B）→ 提交 **`243ba3f`**；现盘 `HEAD = origin/main = 243ba3f`（`git rev-parse` 核）。
+- **P2 计划被 hephaestus-stutter-a2 更新**：`build/lane-stutter/PLAN-PERF-ALLOC-SCAN.md` = **`aee3f922… / 11,970 B / 82 行`**（含 §6「Lead 四条核对」），**supersede `B4260D5B…/10,506 B/73 行`**（旧版仍留档，不再作唯一计划）。
+- **成员落盘状态（重启后恢复依据）**——现盘逐项复核：prometheus `build/lane-302/PROMETHEUS-STATUS-ADMIN-RESTART.md` = `03DE2669…/2,416 B`；minos `build/lane-304/MINOS-STATUS-20261023-admin-restart.md` = `BFDF1CF7…/3,526 B`；instr-b `build/lane-303/STATUS-hephaestus-instr-b-20261023-1344.md` = `041FC20C…/1,342 B`；248 `build/lane-248-b1/HANDOFF-248-b1-ADMIN-RESTART.md` = `B2C5AF2D…/6,962 B/50 L`；stutter-a2 `build/lane-stutter/HEPHAESTUS-A2-STATE-20261023.json` = `FFD6C8D4…/2,415 B`；perf-b `build/lane-302/HEPHAESTUS-PERF-B-STATE-ADMIN-RESTART-20261023-1345.md` = `4E014ABD…/4,007 B/38 L`。**例外**：`build/lane-291-b1/HANDOFF-STATE-291-b1.md`（`D641FA5C…/2,605 B`）**现盘不存在**（该目录仅 `PREREG-291-b1.md` + 两个 `offline-gate-*`）→ **`UNCOVERED(291-handoff-absent)`**；atlas-b `%TEMP%\atlasb\HANDOFF-atlas-b-20261023.json`（`5759BD6F…/4,367 B`）在 TEMP、**未复核**。
+- **`deviation(transient-process-during-docs-push)`**：push 时 `procs=2` 瞬时（疑他方离线编译），随即归零；**docs-only** 提交、未涉游戏窗。
+- **#302 进度**：计划文本**仍是旧版 `9CB849B9…`**（**RULING-2 文本未写入计划**，待 momus 定稿）；perf-b 已实现 `tests/RealPlayFramePhase.cs` = **`818A87E4… / 27,440 B / 652 行`**（RULING-2 行模型/公式/分类已实现），离线 `csc` 编译 DLL `build/lane-302/compile-probe/RealPlayFramePhase.dll` = **`E12D475B… / 19,968 B`**（现盘复核）。**未做**：PhaseTraceTests / test 接线 / analyze / probe 接线 / runner。
+- `productAcceptance=false`；本批为**重启前最后一批**，之后不再开新实验；未做任何 git 写操作。
+
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
