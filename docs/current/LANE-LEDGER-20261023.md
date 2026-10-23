@@ -453,3 +453,11 @@
 - `deviation(second-amend-after-push)`：12:43:26 的另一次 docs amend 同样发生在 12:43:12 的 push 之后，产生重号 `## 21.`；**本提交**（parent `e024211`）以普通提交把本节改号为 §22，未再改写已 push 历史。
 - `RESOLVED(commit-tree-recovery, no-force-push)`：全程未强推；以 origin 为基线、`reset --hard` 后重建普通提交，保持 fast-forward。origin main 最终 = `e024211` + 本提交。
 - **纪律（加入所有 GO 消息模板）**：**已 push 的提交禁止 amend/rebase/reset**；改写历史前必须先 `git fetch origin` + `git log origin/main` 核对；只能用后续普通提交修正。
+
+## 23. ref 冻结令与交接口径（sisyphus，2026-10-23 12:5x，立即生效）
+
+- **背景**：12:43–12:45 `main` 被连续 `amend`/`reset`（`eeaf4ff→eebefd1→e024211→53d164c→e81b26b→e024211→71529aa→e024211`），本地与 origin 反复分叉，两次 push 被 `UNSYNCED` 拒绝；台账 455 行工作树内容**未丢**（详见 §22.5）。
+- **冻结令**：主工作树 `multiplayer_mod` 的 **git ref 只由 sisyphus 操作**；任何队友**不得** `git commit` / `commit --amend` / `git reset` / `git rebase` / `git cherry-pick` / `git push`；需入库内容**报文件 + SHA**，由 sisyphus 提交与推送。
+- **唯一例外**：**atlas-b** 可继续写本文件（`docs/current/LANE-LEDGER-20261023.md`）的**内容**（不提交），写完报**最终文件 SHA**。
+- **当刻基线**：`main = origin/main = a4186c9`（「docs: 台账 §21/§22 校号 refs #23」）；本节追加前文件 = **455 行 / 69,567 B / `A670183E…`**（worktree clean）。
+- **票面状态**：#23 open（ONSCREEN 结论**未写**，等 Lead 授权）、#291 open（6912，等 P1 签章后写）、#248 open + `lane-blocked`（6913，补窗待定）、#263 closed（6910/6915）；**未改标签**，`productAcceptance=false` 口径不变。
