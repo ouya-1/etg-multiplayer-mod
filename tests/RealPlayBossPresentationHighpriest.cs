@@ -496,6 +496,7 @@ public sealed partial class RealPlayProbe
     private void BossPresentationHighpriestObserveAuthority()
     {
         BossPresentationHighpriestSampleDarkness();
+        BossPresentationHighpriestLateResolveChildren();
         BossPresentationHighpriestTrackHeadAmuletState();
         if (bossPresentationHighpriestStage == "intro") BossPresentationHighpriestSampleIntro();
         else if (bossPresentationHighpriestStage == "mergo" || bossPresentationHighpriestStage == "mergo2")
@@ -591,6 +592,46 @@ public sealed partial class RealPlayProbe
     // The head and the amulet each run their own animator, so their frame identity is tracked over
     // the whole run (the client frame-set subset check compares against this run-wide set) while the
     // per-frame rows are only published during the entrance window.
+    // The prefab's head animator can be assigned after Awake (the same reason the original's own
+    // intro doer only shows the head once the "show_head" event fires), so a missing sprite is
+    // re-resolved once per frame instead of being frozen as absent at spawn time.
+    private void BossPresentationHighpriestLateResolveChildren()
+    {
+        if (role != "A") return;
+        if (bossPresentationHighpriestActor == null) return;
+        if (bossPresentationHighpriestHeadSprite == null && bossPresentationHighpriestSpecific != null
+            && bossPresentationHighpriestSpecific.head != null)
+        {
+            bossPresentationHighpriestHeadSprite = bossPresentationHighpriestSpecific.head.sprite;
+            bossPresentationHighpriestHeadAnimator = bossPresentationHighpriestSpecific.head.spriteAnimator;
+        }
+        if (bossPresentationHighpriestAmuletSprite == null)
+            bossPresentationHighpriestAmuletSprite = FindBossPresentationHighpriestAmulet(bossPresentationHighpriestActor);
+        if (bossPresentationHighpriestAmuletSprite != null && bossPresentationHighpriestAmuletAnimator == null)
+            bossPresentationHighpriestAmuletAnimator = bossPresentationHighpriestAmuletSprite.GetComponent<tk2dSpriteAnimator>();
+        if (bossPresentationHighpriestHeadSprite != null && !bossPresentationHighpriestHasHead
+            && bossPresentationHighpriestHeadAnimator != null)
+        {
+            bossPresentationHighpriestHasHead = true;
+            bossPresentationHighpriestHeadName = bossPresentationHighpriestHeadSprite.name;
+            bossPresentationHighpriestHeadCollection = bossPresentationHighpriestHeadSprite.Collection == null
+                ? "-" : bossPresentationHighpriestHeadSprite.Collection.name;
+        }
+        if (bossPresentationHighpriestAmuletSprite != null && !bossPresentationHighpriestHasAmulet)
+        {
+            bossPresentationHighpriestHasAmulet = true;
+            bossPresentationHighpriestAmuletName = bossPresentationHighpriestAmuletSprite.name;
+            bossPresentationHighpriestAmuletCollection = bossPresentationHighpriestAmuletSprite.Collection == null
+                ? "-" : bossPresentationHighpriestAmuletSprite.Collection.name;
+        }
+        bossPresentationHighpriestHeadAmuletSeparate = bossPresentationHighpriestHeadSprite != null
+            && bossPresentationHighpriestAmuletSprite != null
+            && bossPresentationHighpriestHeadSprite != bossPresentationHighpriestAmuletSprite
+            && bossPresentationHighpriestHeadName != bossPresentationHighpriestAmuletName
+            && Vector2.Distance(bossPresentationHighpriestHeadSprite.transform.position,
+                bossPresentationHighpriestAmuletSprite.transform.position) > .25f;
+    }
+
     private void BossPresentationHighpriestTrackHeadAmuletState()
     {
         tk2dBaseSprite head = bossPresentationHighpriestHeadSprite;
@@ -1599,6 +1640,86 @@ public sealed partial class RealPlayProbe
     }
 
     // ---------------------------------------------------------------- evidence
+    // The generator has no Unity JsonUtility anywhere: receipts go out through the product's own
+    // FullSerializer writer and are read back with FullSerializer's parser (managed), so a list can
+    // never silently collapse to zero entries between write and consume. The readback counts are
+    // published in the receipt itself; a mismatch is an explicit harness INVALID, never a pass.
+    private static void BossPresentationHighpriestWriteEvidence(Dictionary<string, object> evidence, string path)
+    {
+        fsData data;
+        fsResult result = new fsSerializer().TrySerialize(evidence, out data);
+        if (result.Failed)
+            throw new InvalidDataException("High Priest presentation evidence serialization failed: "
+                + result.FormattedMessages);
+        File.WriteAllText(path, fsJsonPrinter.PrettyJson(ChancebulonPlainJson(data)));
+    }
+
+    private static int BossPresentationHighpriestListCount(fsData document, params string[] path)
+    {
+        fsData current = document;
+        for (int i = 0; i < path.Length; i++)
+        {
+            fsData next;
+            if (!current.IsDictionary || !current.AsDictionary.TryGetValue(path[i], out next)) return -1;
+            current = next;
+        }
+        return current.IsList ? current.AsList.Count : -1;
+    }
+
+    private void BossPresentationHighpriestVerifyReceiptReadback(string path, Dictionary<string, object> evidence)
+    {
+        int checksWritten = bossPresentationHighpriestChecks.Count;
+        int callRowsWritten = bossPresentationHighpriestDarkCallRows.Count;
+        int pathsWritten = bossPresentationHighpriestChildPathsSeen.Count;
+        int headIdsWritten = bossPresentationHighpriestHeadSpriteIds.Count;
+        int amuletIdsWritten = bossPresentationHighpriestAmuletSpriteIds.Count;
+        int checksRead = -1, callRowsRead = -1, pathsRead = -1, headIdsRead = -1, amuletIdsRead = -1;
+        bool ok = false;
+        string detail = "-";
+        try
+        {
+            fsData document = fsJsonParser.Parse(File.ReadAllText(path));
+            checksRead = BossPresentationHighpriestListCount(document, "checks");
+            callRowsRead = BossPresentationHighpriestListCount(document, "darkness", "callRows");
+            pathsRead = BossPresentationHighpriestListCount(document, "children", "pathsSeen");
+            headIdsRead = BossPresentationHighpriestListCount(document, "head", "spriteIds");
+            amuletIdsRead = BossPresentationHighpriestListCount(document, "amulet", "spriteIds");
+            ok = checksRead == checksWritten && callRowsRead == callRowsWritten
+                && pathsRead == pathsWritten && headIdsRead == headIdsWritten && amuletIdsRead == amuletIdsWritten;
+            // The authority side owns every list here, so all of them must be non-empty. The client's
+            // children paths are product-dependent and are judged by the analyzer instead, so an empty
+            // client list stays a FAIL_NATIVE there and is not relabelled as a fixture INVALID.
+            if (role == "A")
+                ok = ok && checksWritten > 0 && callRowsWritten > 0 && headIdsWritten > 0 && amuletIdsWritten > 0;
+            else
+                ok = ok && checksWritten > 0;
+            if (!ok) detail = "written/read list mismatch or empty required list";
+        }
+        catch (Exception error)
+        {
+            detail = "receipt readback threw: " + error;
+        }
+        evidence["readback"] = ChancebulonObject(
+            "checksWritten", checksWritten, "checksRead", checksRead,
+            "darknessCallRowsWritten", callRowsWritten, "darknessCallRowsRead", callRowsRead,
+            "childPathsWritten", pathsWritten, "childPathsRead", pathsRead,
+            "headIdsWritten", headIdsWritten, "headIdsRead", headIdsRead,
+            "amuletIdsWritten", amuletIdsWritten, "amuletIdsRead", amuletIdsRead,
+            "listsOk", ok, "detail", detail);
+        if (!ok)
+        {
+            bossPresentationHighpriestHarnessFailed = true;
+            if (bossPresentationHighpriestProblem == null)
+                bossPresentationHighpriestProblem = "receipt readback failed: " + detail;
+        }
+        Log("HIGHPRIEST-READBACK role=" + role + " ok=" + ok
+            + " checks=" + checksWritten + "/" + checksRead
+            + " callRows=" + callRowsWritten + "/" + callRowsRead
+            + " paths=" + pathsWritten + "/" + pathsRead
+            + " headIds=" + headIdsWritten + "/" + headIdsRead
+            + " amuletIds=" + amuletIdsWritten + "/" + amuletIdsRead);
+    }
+
     private void WriteBossPresentationHighpriestEvidence()
     {
         if (bossPresentationHighpriestWriting) return;
@@ -1661,6 +1782,7 @@ public sealed partial class RealPlayProbe
                 "beginFrame", bossPresentationHighpriestIntroBeginFrame,
                 "endFrame", bossPresentationHighpriestIntroEndFrame,
                 "completed", bossPresentationHighpriestIntroCompleted,
+                "introCompleted", bossPresentationHighpriestIntroCompleted,
                 "isBossIntroSeen", bossPresentationHighpriestIsBossIntroSeen,
                 "phases", bossPresentationHighpriestPhaseRows, "phasesSeen", bossPresentationHighpriestPhasesSeen.Count,
                 "unknownPhases", bossPresentationHighpriestUnknownPhases,
@@ -1806,12 +1928,19 @@ public sealed partial class RealPlayProbe
                     + " black room and one room clear. Nothing in the prefab, behaviours, damage, collision, VFX"
                     + " rotation or timing is mutated; the client publishes only its own product tables and the"
                     + " lighting values the product applied.");
-            fsData data;
-            fsResult result = new fsSerializer().TrySerialize(evidence, out data);
-            if (result.Failed) throw new InvalidDataException("High Priest presentation evidence serialization failed: "
-                + result.FormattedMessages);
-            File.WriteAllText(Path.Combine(output, "projectile-instance.json"),
-                fsJsonPrinter.PrettyJson(ChancebulonPlainJson(data)));
+            string evidencePath = Path.Combine(output, "projectile-instance.json");
+            BossPresentationHighpriestWriteEvidence(evidence, evidencePath);
+            BossPresentationHighpriestVerifyReceiptReadback(evidencePath, evidence);
+            bool harnessNow = bossPresentationHighpriestHarnessFailed || bossPresentationHighpriestStatus == "FAIL_HARNESS";
+            if (harnessNow != harness)
+            {
+                harness = harnessNow;
+                evidence["harnessFailed"] = harness;
+                evidence["status"] = harness ? "FAIL_HARNESS"
+                    : (passedOverall ? "PASS" : (bossPresentationHighpriestProductFailed ? "FAIL_PRODUCT" : "INCOMPLETE"));
+                evidence["problem"] = bossPresentationHighpriestProblem ?? "-";
+            }
+            BossPresentationHighpriestWriteEvidence(evidence, evidencePath);
             Log("HIGHPRIEST-PRESENTATION evidence role=" + role
                 + " status=" + Convert.ToString(evidence["status"])
                 + " passed=" + passedOverall + " checks=" + bossPresentationHighpriestChecks.Count
