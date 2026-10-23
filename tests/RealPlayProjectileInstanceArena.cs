@@ -145,6 +145,8 @@ public static class ProjectileInstanceArenaPlan
     public const string BossIntroGlitchBeholsterInstanceId = "bossintro-glitchbeholster";
     // #84: the Gorgun/Meduzi presentation entry measures in the same peer-identical decoration-free room.
     public const string BossPresentationGorgunInstanceId = "boss-presentation-gorgun-normal";
+    // #87: the Mine Flayer presentation entry measures in the same peer-identical decoration-free room.
+    public const string BossPresentationMineflayerInstanceId = "boss-presentation-mineflayer";
     // #88: the Treadnaught presentation entry measures in the same peer-identical decoration-free room;
     // its entrance is the original's explicit TriggerSequence because this arena is an entrance room.
     public const string BossPresentationTreadnaughtInstanceId = "boss-presentation-treadnaught";
@@ -597,6 +599,7 @@ public static class ProjectileInstanceArenaPlan
         new Admission(BossPresentationBeholsterInstanceId, Default),
         new Admission(BossIntroGlitchBeholsterInstanceId, Default),
         new Admission(BossPresentationGorgunInstanceId, Default),
+        new Admission(BossPresentationMineflayerInstanceId, Default),
         // #88: the Treadnaught entrance/fight/death sequence is staged at the frozen room's centre.
         new Admission(BossPresentationTreadnaughtInstanceId, Default),
         new Admission(BossPresentationKillpillarsInstanceId, Default),

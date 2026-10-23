@@ -300,6 +300,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallBossPresentationBeholsterDiagnostics(observation);
         // #84: the Gorgun/Meduzi presentation entry's own diagnostic install (tests/RealPlayBossPresentationGorgun.cs).
         InstallBossPresentationGorgunDiagnostics(observation);
+        // #87: the Mine Flayer presentation entry's own diagnostic install (tests/RealPlayBossPresentationMineflayer.cs).
+        // It returns immediately unless this launch selected its instance id.
+        InstallBossPresentationMineflayerDiagnostics(observation);
         // #88: the Treadnaught presentation entry's own diagnostic install (tests/RealPlayBossPresentationTreadnaught.cs).
         // It returns immediately unless this launch selected its instance id.
         InstallBossPresentationTreadnaughtDiagnostics(observation);
@@ -524,6 +527,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // bossintro-glitchbeholster is the instance this launch selected.
         if (BossIntroGlitchBeholsterMode) ObserveBossIntroGlitchBeholsterFrame();
         if (BossPresentationGorgunMode) ObserveBossPresentationGorgunFrame();
+        // #87: the Mine Flayer presentation entry's own per-frame sampler, a no-op unless
+        // boss-presentation-mineflayer is the instance this launch selected.
+        if (MineflayerMode) ObserveBossPresentationMineflayerFrame();
         // #88: the Treadnaught presentation entry's own per-frame sampler, a no-op unless
         // boss-presentation-treadnaught is the instance this launch selected.
         if (BossPresentationTreadnaughtMode) ObserveBossPresentationTreadnaughtFrame();
@@ -1867,6 +1873,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 // receipt per case.
                 else if (BossIntroGlitchBeholsterMode) yield return BossPresentationGlitchBeholsterChecks();
                 else if (BossPresentationGorgunMode) yield return BossPresentationGorgunChecks();
+                // #87: the Mine Flayer presentation entry drives its own S1a/S1b/S2/S3 stages and writes one
+                // receipt per role.
+                else if (MineflayerMode) yield return BossPresentationMineflayerChecks();
                 // #88: the Treadnaught presentation entry runs its own case/cycle loop and writes one
                 // receipt per cycle inside the same two-peer window.
                 else if (BossPresentationTreadnaughtMode) yield return BossPresentationTreadnaughtChecks();
