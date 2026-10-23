@@ -1,0 +1,558 @@
+#!/usr/bin/env python3
+"""#91 墙魔 Wallmonger 表现收据的离线复算器（不启动游戏、不联网）。
+
+输入：wrapper 输出目录，包含
+    cycle-<n>/native/A/projectile-instance.json
+    cycle-<n>/native/B/projectile-instance.json
+
+做五件事：
+  1) 校验收据公共头：schema/issue/case/instanceId/role/validated 与两份角色身份。
+  2) 独立复算每个结论组：从 checks 重算组通过，而不是照抄 conclusions[].passed。
+  3) A/B 墙位置对齐：按各自 advance 窗口的归一化进度插值，发布 |ΔY| 的 median/max；
+     差值过大判 FAIL_NATIVE(cross-peer-wall-position)，不是只写“墙在动”。
+  4) 死亡眼睛与油分别校验：oil 必须晚于眼睛、两者都必须有独立 sprite 序列与结束帧；
+     B 侧 0xBE 回放的 DeathEyes/DeathOil 两个 part 分别要求出现。
+  5) 产品缺口登记：三处 product-gap 必须在 uncoveredItems 里按 id 出现，否则 INVALID。
+     镜头在客机侧的缺口只登记、不判“通过”（productAcceptance=false）。
+
+用法：python tests/analyze_wallmonger.py <wrapper-out-dir> [--csv path] [--json path] [--self-test]
+退出码：0=PASS_OFFLINE，1=FAIL_NATIVE，2=INVALID。
+"""
+
+import argparse
+import csv
+import glob
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+
+ISSUE = 91
+CASE = "boss-presentation/wallmonger-normal"
+INSTANCE = "boss-presentation-wallmonger"
+GROUPS = ("objectExists", "entry", "wallAdvance", "camera", "restriction",
+          "deathEyes", "deathOil", "deathBody", "retire", "replica", "performance")
+# Which groups each peer can actually own: the client has no native restriction/body/watchdog role,
+# so demanding those groups from B would turn a product gap into a missing row.
+REQUIRED_GROUPS = {
+    "A": ("objectExists", "entry", "wallAdvance", "camera", "restriction",
+          "deathEyes", "deathOil", "deathBody", "retire", "performance"),
+    "B": ("objectExists", "entry", "camera", "deathEyes", "deathOil", "retire", "replica", "performance"),
+}
+REQUIRED_GAPS = ("product-gap:wallmonger-combat-camera",
+                 "product-gap:client-boss-intro-animation",
+                 "product-gap:wallmonger-camera-release")
+WALL_DELTA_MAX = 2.0
+
+
+def load(path):
+    with open(path, "r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def check_header(receipt, role, cycle, path, problems):
+    expected = {"schema": 1, "issue": ISSUE, "case": CASE, "instanceId": INSTANCE, "role": role}
+    for key, value in expected.items():
+        if receipt.get(key) != value:
+            problems.append("INVALID(header) %s cycle=%s field=%s expected=%r actual=%r"
+                            % (path, cycle, key, value, receipt.get(key)))
+    if receipt.get("validated") is not True:
+        problems.append("INVALID(not-validated) %s cycle=%s" % (path, cycle))
+    if receipt.get("productAcceptance") is not False or receipt.get("issueClosureEligible") is not False:
+        problems.append("INVALID(boundary) %s cycle=%s productAcceptance=%r issueClosureEligible=%r"
+                        % (path, cycle, receipt.get("productAcceptance"), receipt.get("issueClosureEligible")))
+
+
+def recompute_groups(receipt, path, cycle, problems, rows, role):
+    checks = receipt.get("checks") or []
+    unobserved = receipt.get("unobservedItems") or []
+    for conclusion in receipt.get("conclusions") or []:
+        group = conclusion.get("group")
+        if group not in GROUPS:
+            problems.append("INVALID(group) %s cycle=%s group=%r" % (path, cycle, group))
+            continue
+        rows_in_group = [c for c in checks if c.get("group") == group]
+        blocked = any(str(item).startswith(group + ":") for item in unobserved)
+        recomputed = bool(rows_in_group) and all(c.get("passed") is True for c in rows_in_group) and not blocked
+        declared = conclusion.get("passed")
+        if declared is not recomputed:
+            problems.append("FAIL_NATIVE(group-recompute) %s cycle=%s role=%s group=%s declared=%r recomputed=%r"
+                            % (path, cycle, role, group, declared, recomputed))
+        rows.append({"role": role, "cycle": cycle, "group": group, "check": "*group*",
+                     "passed": recomputed, "declared": declared,
+                     "observed": "%d checks blocked=%s" % (len(rows_in_group), blocked), "receipt": ""})
+    for check in checks:
+        rows.append({"role": role, "cycle": cycle, "group": check.get("group"), "check": check.get("name"),
+                     "passed": check.get("passed") is True, "declared": check.get("passed"),
+                     "observed": str(check.get("observed"))[:240], "receipt": ""})
+    for group in REQUIRED_GROUPS.get(role, GROUPS):
+        if not any(c.get("group") == group for c in checks):
+            problems.append("INVALID(missing-group) %s cycle=%s role=%s group=%s" % (path, cycle, role, group))
+
+
+def check_write_read(receipt, role, cycle, path, problems):
+    """Unity JsonUtility drops List<T> in both directions; a receipt must prove its lists survived.
+
+    The driver writes the receipt with FullSerializer and re-reads it from disk, publishing the counts.
+    A PASS claim without matching non-zero counts is refused instead of being read as "no rows but fine".
+    """
+    section = receipt.get("writeRead")
+    if not isinstance(section, dict):
+        problems.append("INVALID(fixture:no-write-read) %s cycle=%s role=%s" % (path, cycle, role))
+        return
+    if section.get("ok") is not True:
+        problems.append("INVALID(fixture:write-read) %s cycle=%s role=%s ok=%r"
+                        % (path, cycle, role, section.get("ok")))
+    write_frames, read_frames = section.get("writeFrames"), section.get("readFrames")
+    write_checks, read_checks = section.get("writeChecks"), section.get("readChecks")
+    write_groups, read_groups = section.get("writeGroups"), section.get("readGroups")
+    for name, value in (("writeFrames", write_frames), ("readFrames", read_frames),
+                        ("writeChecks", write_checks), ("readChecks", read_checks)):
+        if not isinstance(value, int):
+            problems.append("INVALID(fixture:write-read-count) %s cycle=%s role=%s %s=%r"
+                            % (path, cycle, role, name, value))
+            return
+    if write_frames != read_frames or write_checks + (write_groups or 0) != read_checks:
+        problems.append("INVALID(fixture:write-read-mismatch) %s cycle=%s role=%s write=%d/%d groups=%r read=%d/%d"
+                        % (path, cycle, role, write_frames, write_checks, write_groups, read_frames, read_checks))
+    if receipt.get("status") == "PASS" and (write_frames <= 0 or write_checks <= 0):
+        problems.append("INVALID(fixture:empty-list) %s cycle=%s role=%s writeFrames=%d writeChecks=%d"
+                        % (path, cycle, role, write_frames, write_checks))
+
+
+def status_of(receipt, problems, path, cycle, role):
+    status = receipt.get("status")
+    if status == "FAIL_HARNESS" or receipt.get("harnessFailed") is True:
+        problems.append("INVALID(harness) %s cycle=%s role=%s status=%s problem=%r"
+                        % (path, cycle, role, status, receipt.get("problem")))
+        return "INVALID"
+    if status == "FAIL_PRODUCT":
+        problems.append("FAIL_NATIVE(status) %s cycle=%s role=%s" % (path, cycle, role))
+        return "FAIL"
+    if status == "INCOMPLETE":
+        problems.append("INVALID(incomplete-unobserved) %s cycle=%s role=%s unobserved=%r"
+                        % (path, cycle, role, receipt.get("unobservedItems")))
+        return "INVALID"
+    if status != "PASS":
+        problems.append("INVALID(status) %s cycle=%s role=%s status=%r" % (path, cycle, role, status))
+        return "INVALID"
+    return "PASS"
+
+
+def window_progress(row, first, last):
+    span = last - first
+    if span <= 0:
+        return 0.0
+    value = (row - first) / span
+    return min(1.0, max(0.0, value))
+
+
+def wall_series(rows, key):
+    series = []
+    for row in rows or []:
+        try:
+            x = float(row.get(key))
+            seconds = float(row.get("seconds"))
+        except (TypeError, ValueError):
+            continue
+        series.append((seconds, x))
+    series.sort(key=lambda item: item[0])
+    return series
+
+
+def interpolate(series, progress):
+    if not series:
+        return None
+    if len(series) == 1:
+        return series[0][1]
+    first, last = series[0][0], series[-1][0]
+    target = first + (last - first) * progress
+    previous = series[0]
+    for point in series[1:]:
+        if point[0] >= target:
+            span = point[0] - previous[0]
+            if span <= 0:
+                return point[1]
+            ratio = (target - previous[0]) / span
+            return previous[1] + (point[1] - previous[1]) * ratio
+        previous = point
+    return series[-1][1]
+
+
+def trim_stationary(series, slack=0.05):
+    """Drop the stationary head/tail so two peers are compared over the same descent.
+
+    The authority only samples while the wall advances, while the client's replica exists from before
+    the intro until it retires; without this trim the same normalised progress would point at different
+    parts of the motion on the two peers.
+    """
+    if len(series) < 3:
+        return series
+    start = 0
+    base = series[0][1]
+    while start + 2 < len(series) and abs(series[start + 1][1] - base) < slack:
+        start += 1
+    end = len(series) - 1
+    tail = series[end][1]
+    while end - 2 > start and abs(series[end - 1][1] - tail) < slack:
+        end -= 1
+    return series[start:end + 1]
+
+
+def relative(series):
+    """Both peers report relative displacement: a constant sprite-pivot offset is not a sync failure."""
+    if not series:
+        return series
+    base = series[0][1]
+    return [(seconds, value - base) for seconds, value in series]
+
+
+def cross_peer_wall(authority, client, cycle, problems, summary):
+    a_rows = (authority.get("wall") or {}).get("rows") or []
+    b_rows = (client.get("replica") or {}).get("rows") or []
+    a_series = relative(trim_stationary(wall_series(a_rows, "y")))
+    b_series = relative(trim_stationary(wall_series(b_rows, "y")))
+    if len(a_series) < 2 or len(b_series) < 2:
+        problems.append("INVALID(cross-peer-wall-rows) cycle=%s A=%d B=%d"
+                        % (cycle, len(a_series), len(b_series)))
+        return
+    samples = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+    deltas = []
+    for progress in samples:
+        a_value = interpolate(a_series, progress)
+        b_value = interpolate(b_series, progress)
+        if a_value is None or b_value is None:
+            continue
+        deltas.append(abs(a_value - b_value))
+    if not deltas:
+        problems.append("INVALID(cross-peer-wall-sample) cycle=%s" % cycle)
+        return
+    deltas.sort()
+    median = deltas[len(deltas) // 2]
+    summary["crossPeerWallDeltaMedian"] = round(median, 4)
+    summary["crossPeerWallDeltaMax"] = round(deltas[-1], 4)
+    if deltas[-1] > WALL_DELTA_MAX:
+        problems.append("FAIL_NATIVE(cross-peer-wall-position) cycle=%s median=%r max=%r budget=%r"
+                        % (cycle, median, deltas[-1], WALL_DELTA_MAX))
+
+
+def authority_invariants(authority, cycle, problems):
+    binding = authority.get("binding") or {}
+    if not bool(binding.get("guidMatchesProduct", False)):
+        problems.append("FAIL_NATIVE(guid-binding) cycle=%s guid=%r" % (cycle, binding.get("enemyGuid")))
+    entry = authority.get("entry") or {}
+    if not bool(entry.get("introCompleted", False)):
+        problems.append("FAIL_NATIVE(intro-incomplete) cycle=%s" % cycle)
+    if not bool(entry.get("cameraTakenByIntro", False)):
+        problems.append("FAIL_NATIVE(intro-camera) cycle=%s cameraTakenByIntro=false" % cycle)
+    wall = authority.get("wall") or {}
+    if float(wall.get("travelUnits") or 0.0) <= 0.0:
+        problems.append("FAIL_NATIVE(wall-travel) cycle=%s travel=%r" % (cycle, wall.get("travelUnits")))
+    if int(wall.get("formulaRows") or 0) <= 0:
+        problems.append("FAIL_NATIVE(wall-formula-rows) cycle=%s" % cycle)
+    if int(wall.get("formulaRowsBad") or 0) != 0:
+        problems.append("FAIL_NATIVE(wall-formula) cycle=%s bad=%r maxResidual=%r"
+                        % (cycle, wall.get("formulaRowsBad"), wall.get("formulaResidualMax")))
+    if float(wall.get("xDrift") or 0.0) > 0.05:
+        problems.append("FAIL_NATIVE(wall-x-drift) cycle=%s xDrift=%r" % (cycle, wall.get("xDrift")))
+    camera = authority.get("camera") or {}
+    if int(camera.get("fixtureFrames") or 0) != 0:
+        problems.append("INVALID(camera-fixture-takeover) cycle=%s fixtureFrames=%r (the native camera arm needs -CameraView native)"
+                        % (cycle, camera.get("fixtureFrames")))
+    if int(camera.get("manualRows") or 0) <= 0:
+        problems.append("FAIL_NATIVE(camera-manual) cycle=%s manualRows=%r" % (cycle, camera.get("manualRows")))
+    if int(camera.get("wallMatchRows") or 0) <= 0 or int(camera.get("wallMatchBadRows") or 0) != 0:
+        problems.append("FAIL_NATIVE(camera-follows-wall) cycle=%s rows=%r bad=%r maxResidual=%r"
+                        % (cycle, camera.get("wallMatchRows"), camera.get("wallMatchBadRows"),
+                           camera.get("wallMatchResidualMax")))
+    if not bool(camera.get("releaseSeen", False)):
+        problems.append("FAIL_NATIVE(camera-release) cycle=%s" % cycle)
+    restriction = authority.get("restriction") or {}
+    if not bool(restriction.get("installed", False)) or not bool(restriction.get("cleared", False)):
+        problems.append("FAIL_NATIVE(restriction) cycle=%s installed=%r cleared=%r"
+                        % (cycle, restriction.get("installed"), restriction.get("cleared")))
+    death = authority.get("death") or {}
+    eyes = death.get("eyes") or {}
+    oil = death.get("oil") or {}
+    body = death.get("body") or {}
+    if not bool(eyes.get("seen", False)):
+        problems.append("FAIL_NATIVE(death-eyes-missing) cycle=%s" % cycle)
+    if not bool(oil.get("eventSeen", False)):
+        problems.append("FAIL_NATIVE(death-oil-event-missing) cycle=%s" % cycle)
+    if not bool(oil.get("seen", False)):
+        problems.append("FAIL_NATIVE(death-oil-missing) cycle=%s" % cycle)
+    eyes_frame = eyes.get("activateFrame")
+    oil_frame = oil.get("activateFrame")
+    if isinstance(eyes_frame, int) and isinstance(oil_frame, int) and oil_frame <= eyes_frame:
+        problems.append("FAIL_NATIVE(death-oil-order) cycle=%s eyes=%r oil=%r" % (cycle, eyes_frame, oil_frame))
+    if not eyes.get("spriteIds") or not oil.get("spriteIds"):
+        problems.append("FAIL_NATIVE(death-sprite-sequences) cycle=%s eyes=%r oil=%r"
+                        % (cycle, eyes.get("spriteIds"), oil.get("spriteIds")))
+    for key in ("clipSeen", "sinkSeen", "stealthDeath", "persistsOnDeath", "collidersFlipped", "actorDestroyed"):
+        if not bool(body.get(key, False)):
+            problems.append("FAIL_NATIVE(death-body-%s) cycle=%s" % (key, cycle))
+    gaps = authority.get("uncoveredItems") or []
+    for gap in REQUIRED_GAPS:
+        if not any(gap in str(item) for item in gaps):
+            problems.append("INVALID(product-gap-declaration) cycle=%s missing=%s" % (cycle, gap))
+
+
+def client_invariants(client, cycle, problems):
+    replica = client.get("replica") or {}
+    if not bool(replica.get("seen", False)):
+        problems.append("FAIL_NATIVE(client-replica-missing) cycle=%s" % cycle)
+    rows = replica.get("rows") or []
+    if len(rows) < 30:
+        problems.append("FAIL_NATIVE(client-replica-rows) cycle=%s rows=%d" % (cycle, len(rows)))
+    ys = [float(row.get("y")) for row in rows if row.get("y") is not None]
+    if ys and (ys[0] - ys[-1]) < 0.5:
+        problems.append("FAIL_NATIVE(client-wall-moves) cycle=%s firstY=%r lastY=%r" % (cycle, ys[0], ys[-1]))
+    replay = client.get("replay") or {}
+    parts = replay.get("partsSeen") or []
+    seen = {int(part.get("part", -1)): bool(part.get("seen")) for part in parts}
+    if not seen.get(1, False):
+        problems.append("FAIL_NATIVE(replay-death-eyes) cycle=%s" % cycle)
+    if not seen.get(2, False):
+        problems.append("FAIL_NATIVE(replay-death-oil) cycle=%s" % cycle)
+    if not seen.get(0, False):
+        problems.append("FAIL_NATIVE(replay-body) cycle=%s" % cycle)
+    if not bool(replay.get("terminalSeen", False)):
+        problems.append("FAIL_NATIVE(replay-terminal) cycle=%s" % cycle)
+    if not bool(replay.get("ended", False)):
+        problems.append("FAIL_NATIVE(replay-ended) cycle=%s" % cycle)
+    if int(replay.get("errors") or 0) != 0:
+        problems.append("FAIL_NATIVE(replay-errors) cycle=%s errors=%r" % (cycle, replay.get("errors")))
+
+
+def classify(root):
+    cycles = sorted(glob.glob(os.path.join(root, "cycle-*")))
+    summary = {"schema": 1, "issue": ISSUE, "testId": CASE,
+               "nativeOut": root, "cycles": 0, "receipts": 0, "checks": 0,
+               "failed": 0, "incomplete": 0, "status": "INVALID(no-receipts)",
+               "crossPeerWallDeltaMedian": None, "crossPeerWallDeltaMax": None,
+               "problems": []}
+    rows = []
+    problems = []
+    if not os.path.isdir(root) or not cycles:
+        return summary, rows, problems, 2
+    for cycle_dir in cycles:
+        cycle_name = os.path.basename(cycle_dir)
+        cycle = int(cycle_name[len("cycle-"):]) if cycle_name[len("cycle-"):].isdigit() else 0
+        receipts = {}
+        for role in ("A", "B"):
+            path = os.path.join(cycle_dir, "native", role, "projectile-instance.json")
+            if not os.path.isfile(path):
+                problems.append("INVALID(missing-receipt) %s" % path)
+                continue
+            try:
+                receipt = load(path)
+            except Exception as error:  # noqa: BLE001 - the concrete error is the evidence
+                problems.append("INVALID(unreadable-receipt) %s %s" % (path, error))
+                continue
+            summary["receipts"] += 1
+            check_header(receipt, role, cycle, path, problems)
+            check_write_read(receipt, role, cycle, path, problems)
+            recompute_groups(receipt, path, cycle, problems, rows, role)
+            summary["checks"] += len(receipt.get("checks") or [])
+            status_of(receipt, problems, path, cycle, role)
+            receipts[role] = receipt
+        summary["cycles"] += 1
+        if "A" not in receipts or "B" not in receipts:
+            continue
+        authority_invariants(receipts["A"], cycle, problems)
+        client_invariants(receipts["B"], cycle, problems)
+        cross_peer_wall(receipts["A"], receipts["B"], cycle, problems, summary)
+    fail = sum(1 for problem in problems if problem.startswith("FAIL_NATIVE"))
+    invalid = sum(1 for problem in problems if problem.startswith("INVALID"))
+    summary["failed"] = fail
+    summary["incomplete"] = invalid
+    summary["problems"] = problems
+    summary["status"] = "FAIL_NATIVE" if fail else "INVALID" if invalid else "PASS_OFFLINE"
+    code = 0 if summary["status"] == "PASS_OFFLINE" else 1 if summary["status"] == "FAIL_NATIVE" else 2
+    return summary, rows, problems, code
+
+
+def write_outputs(args, summary, rows, problems):
+    if args.csv:
+        with open(args.csv, "w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=["role", "cycle", "group", "check", "passed",
+                                                        "declared", "observed", "receipt"])
+            writer.writeheader()
+            for row in rows:
+                writer.writerow(row)
+    if args.json:
+        with open(args.json, "w", encoding="utf-8") as handle:
+            json.dump(summary, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+    print(json.dumps({key: summary[key] for key in ("status", "cycles", "receipts", "checks", "failed", "incomplete")},
+                     ensure_ascii=False))
+    for problem in problems:
+        print(problem)
+
+
+# ---------------------------------------------------------------- self-test controls
+def _synthetic_receipt(role):
+    checks = []
+    for group in GROUPS:
+        checks.append({"group": group, "name": "synthetic", "passed": True, "observed": "synthetic"})
+    conclusions = [{"group": group, "passed": True, "checks": []} for group in GROUPS]
+    gaps = ["UNCOVERED(%s) = synthetic" % gap for gap in REQUIRED_GAPS]
+    a_rows = [{"frame": 100 + i, "seconds": i * 0.1, "y": 20.0 - i * 0.3, "residualY": 0.0} for i in range(40)]
+    b_rows = [{"frame": 200 + i, "seconds": i * 0.1, "y": 20.0 - i * 0.3, "clip": "idle"} for i in range(40)]
+    receipt = {
+        "schema": 1, "issue": ISSUE, "case": CASE, "instanceId": INSTANCE, "role": role,
+        "measurement": "Performance", "cameraView": "native", "validated": True, "passed": True,
+        "harnessFailed": False, "productFailed": False, "status": "PASS", "problem": None,
+        "binding": {"enemyGuid": "f3b04a067a65492f8b279130323b41f0", "guidMatchesProduct": True,
+                    "scanned": 100, "matches": 1},
+        "entry": {"introCompleted": True, "cameraTakenByIntro": True, "phases": [0, 1, 2, 3, 4],
+                  "clip": "intro", "trigger": "explicit-TriggerSequence"},
+        "wall": {"locked": True, "advanceStartFrame": 110, "startY": 20.0, "lastY": 8.0,
+                 "travelUnits": 12.0, "xDrift": 0.0, "formulaRows": 40, "formulaRowsBad": 0,
+                 "formulaResidualMax": 0.01, "tolerance": 0.05, "rows": a_rows, "rowsDropped": 0},
+        "camera": {"manualRows": 30, "releaseSeen": True, "fixtureFrames": 0, "wallMatchRows": 30,
+                   "wallMatchBadRows": 0, "rows": [], "rowsDropped": 0},
+        "restriction": {"staged": True, "installed": True, "cleared": True, "inaccessibleCellsMax": 20},
+        "death": {"eyes": {"seen": True, "activateFrame": 300, "clip": "death eyes", "finished": True,
+                           "spriteIds": [1, 2], "rows": []},
+                  "oil": {"eventSeen": True, "eventFrame": 340, "seen": True, "activateFrame": 345,
+                          "clip": "death oil", "finished": True, "spriteIds": [3, 4], "rows": []},
+                  "body": {"viaHealthHaver": True, "clipSeen": True, "sinkSeen": True, "stealthDeath": True,
+                           "persistsOnDeath": True, "collidersFlipped": True, "actorDestroyed": True}},
+        "replica": {"seen": True, "removed": True, "rows": b_rows},
+        "replay": {"seen": True, "ended": True, "terminalSeen": True, "errors": 0,
+                   "partsSeen": [{"part": i, "name": "part%d" % i, "seen": i in (0, 1, 2), "spriteIds": [i]}
+                                 for i in range(7)],
+                   "rows": []},
+        "checks": checks, "conclusions": conclusions,
+        "performance": {"p50Ms": 1.0, "p95Ms": 2.0, "p99Ms": 3.0, "maximumMs": 4.0, "frames": 600},
+        "unobserved": 0, "unobservedItems": [], "uncovered": len(gaps), "uncoveredItems": gaps,
+        "writeRead": {"tokenFrames": "\"frame\": ", "tokenGroups": "\"group\": ",
+                      "writeFrames": len(a_rows) + len(b_rows),
+                      "writeChecks": len(GROUPS), "writeGroups": len(GROUPS),
+                      "readFrames": len(a_rows) + len(b_rows),
+                      "readChecks": len(GROUPS) + len(GROUPS), "readGroups": len(GROUPS), "ok": True},
+        "productGapCandidates": [{"id": gap} for gap in REQUIRED_GAPS],
+        "arenaRequested": True, "arenaIdentityOk": True, "fixtureHealth": 100,
+        "collisionAndDamageUnmodified": True, "nativeEffectsUnmodified": True,
+        "productAcceptance": False, "issueClosureEligible": False,
+    }
+    return receipt
+
+
+def _write_cycle(root, authority, client):
+    for role, receipt in (("A", authority), ("B", client)):
+        directory = os.path.join(root, "cycle-1", "native", role)
+        os.makedirs(directory, exist_ok=True)
+        with open(os.path.join(directory, "projectile-instance.json"), "w", encoding="utf-8") as handle:
+            json.dump(receipt, handle, ensure_ascii=False)
+
+
+def self_test():
+    import copy
+    cases = []
+    base_a = _synthetic_receipt("A")
+    base_b = _synthetic_receipt("B")
+
+    def run(mutate_a=None, mutate_b=None, omit_b=False):
+        root = tempfile.mkdtemp(prefix="etgm-wallmonger-selftest-")
+        try:
+            authority = copy.deepcopy(base_a)
+            client = copy.deepcopy(base_b)
+            if mutate_a:
+                mutate_a(authority)
+            if mutate_b:
+                mutate_b(client)
+            _write_cycle(root, authority, client)
+            if omit_b:
+                shutil.rmtree(os.path.join(root, "cycle-1", "native", "B"))
+            summary, _rows, _problems, code = classify(root)
+            return summary["status"], code
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    cases.append(("pass", run(), ("PASS_OFFLINE", 0)))
+    cases.append(("formula",
+                  run(mutate_a=lambda receipt: receipt["wall"].__setitem__("formulaRowsBad", 1)),
+                  ("FAIL_NATIVE", 1)))
+    cases.append(("oil-missing",
+                  run(mutate_a=lambda receipt: receipt["death"]["oil"].__setitem__("seen", False)),
+                  ("FAIL_NATIVE", 1)))
+    cases.append(("oil-order",
+                  run(mutate_a=lambda receipt: receipt["death"]["oil"].__setitem__("activateFrame", 200)),
+                  ("FAIL_NATIVE", 1)))
+    cases.append(("camera-fixture",
+                  run(mutate_a=lambda receipt: receipt["camera"].__setitem__("fixtureFrames", 5)),
+                  ("INVALID", 2)))
+    cases.append(("client-replay-oil",
+                  run(mutate_b=lambda receipt: receipt["replay"]["partsSeen"][2].__setitem__("seen", False)),
+                  ("FAIL_NATIVE", 1)))
+    cases.append(("client-wall-static",
+                  run(mutate_b=lambda receipt: receipt["replica"].__setitem__("rows", [
+                      {"seconds": i * 0.1, "y": 20.0} for i in range(40)])),
+                  ("FAIL_NATIVE", 1)))
+    cases.append(("missing-receipt", run(omit_b=True), ("INVALID", 2)))
+
+    def drop_group(receipt, group):
+        receipt["checks"] = [c for c in receipt["checks"] if c.get("group") != group]
+        receipt["conclusions"] = [c for c in receipt["conclusions"] if c.get("group") != group]
+
+    def with_intro_prefix(receipt):
+        rows = receipt["replica"]["rows"]
+        prefix = [{"seconds": i * 0.1, "y": 20.0} for i in range(15)]
+        for row in rows:
+            row["seconds"] = row["seconds"] + 1.5
+        receipt["replica"]["rows"] = prefix + rows
+
+    # The client replica exists during the intro while the authority only samples the descent; the
+    # stationary prefix must be trimmed, not reported as a sync failure.
+    cases.append(("client-intro-prefix", run(mutate_b=with_intro_prefix), ("PASS_OFFLINE", 0)))
+
+    # The client may legitimately have no restriction/deathBody/wallAdvance group: dropping them from B
+    # must stay PASS, while dropping the same group from A must be INVALID.
+    cases.append(("client-group-free",
+                  run(mutate_b=lambda receipt: [drop_group(receipt, g)
+                                                for g in ("restriction", "deathBody", "wallAdvance")]),
+                  ("PASS_OFFLINE", 0)))
+    cases.append(("authority-missing-group",
+                  run(mutate_a=lambda receipt: drop_group(receipt, "restriction")),
+                  ("INVALID", 2)))
+    # Unity JsonUtility would silently turn the lists into zero rows; a receipt without the write-read
+    # evidence is refused rather than accepted as "no rows but passed".
+    cases.append(("no-write-read",
+                  run(mutate_a=lambda receipt: receipt.pop("writeRead", None)),
+                  ("INVALID", 2)))
+    cases.append(("empty-list-claimed-pass",
+                  run(mutate_a=lambda receipt: receipt["writeRead"].update(
+                      {"writeFrames": 0, "readFrames": 0})),
+                  ("INVALID", 2)))
+    failures = []
+    for name, observed, expected in cases:
+        if observed != expected:
+            failures.append("SELF-TEST %s expected=%r observed=%r" % (name, expected, observed))
+    for failure in failures:
+        print(failure)
+    print("SELF-TEST " + ("PASS" if not failures else "FAIL") + " cases=%d" % len(cases))
+    return 0 if not failures else 2
+
+
+def main(argv):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("native_out", nargs="?")
+    parser.add_argument("--csv", default=None)
+    parser.add_argument("--json", default=None)
+    parser.add_argument("--self-test", action="store_true")
+    args = parser.parse_args(argv)
+    if args.self_test:
+        return self_test()
+    if not args.native_out:
+        parser.error("native_out is required unless --self-test")
+    summary, rows, problems, code = classify(os.path.abspath(args.native_out))
+    write_outputs(args, summary, rows, problems)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

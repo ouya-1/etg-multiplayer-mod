@@ -1,0 +1,2204 @@
+// #91: the original Wallmonger (runtime actor "DemonWall") boss presentation across both peers -- the
+// moving room wall (advance + the camera it drags), the death eyes / death oil show and the camera's
+// lock/release -- observed from the native fixture arena (tests/RealPlayProjectileInstanceArena.cs) and
+// published as one bounded receipt per peer. The ticket is
+// docs/current/boss-presentation-discovery-20261016.md:988-1040 (matrix :1002-1008, native rows
+// :1011-1015); its independent test id is boss-presentation/wallmonger-normal and is
+// planned_not_implemented on the base commit.
+//
+// What is driven and what is only read:
+//   * The actor is bound at runtime from the live EnemyDatabase by the component family the originals
+//     dereference (GenericIntroDoer + DemonWallIntroDoer + DemonWallController + DemonWallMovementBehavior
+//     + DemonWallDeathController with its authored deathEyes/deathOil children, boss HealthHaver). No GUID
+//     is guessed; rejections are counted and a 0-match is FAIL_HARNESS.
+//   * The entrance is the original's own public GenericIntroDoer.TriggerSequence (the arena is an ENTRANCE
+//     room without a native boss trigger zone, so the trigger is explicitly recorded as explicit, exactly
+//     like the #81/#78/#84 precedents).
+//   * The wall's advance is the original DemonWallMovementBehavior running in the boss's own
+//     BehaviorSpeculator: this driver never writes BehaviorVelocity, the rigidbody velocity, the camera
+//     override or a timer. It only samples them, and re-evaluates the native formula
+//     (decompiled/DemonWallMovementBehavior.cs:33-59) from the behaviour's own m_timer/m_startY so the
+//     advance is comparable point by point instead of "the wall moved".
+//   * The death is the real HealthHaver.ApplyDamage -> OnPreDeath -> DemonWallDeathController.OnBossDeath
+//     chain (decompiled/DemonWallDeathController.cs:27-103); the "oil" animation event is observed through a
+//     read-only postfix on the controller's own AnimationEventTriggered (:105-113).
+//   * Movement restriction and room accessibility are the controller's own private methods
+//     (decompiled/DemonWallController.cs:126-129/:187-222/:239-262). The arena player enters before the boss
+//     exists, so the native room-entry path cannot fire; the driver invokes only the controller's own
+//     RestrictMotion(true) and records it as explicitly staged, then observes the real predicate installing
+//     and being removed. It never pretends to prove blocked movement.
+//   * Role B never runs the native intro/sequence: its numbers come only from the product's own replica
+//     tables (enemyStates, bossFrames) and from the 0xBE DemonWall death stream's own client objects
+//     (EtgmDemonWallDeath_<enemy>_<part>, src/EtgMultiplayerDemonWallDeathVisual.cs:45-79).
+//
+// Boundaries kept: no src change, no prefab/asset mutation, no collision/damage/VFX removal, no synthetic
+// child object, player health only through RequestFixtureHealth (maximum 100, no refill). Product gaps the
+// frozen src cannot close this round are registered by file:line, never inferred away.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using Dungeonator;
+using FullSerializer;
+using HarmonyLib;
+using UnityEngine;
+
+public sealed partial class RealPlayProbe
+{
+    private const string BossPresentationWallmongerInstanceId = "boss-presentation-wallmonger";
+    private const string BossPresentationWallmongerCaseId = "boss-presentation/wallmonger-normal";
+    private const int BossPresentationWallmongerIssue = 91;
+    // The product's own DemonWall identity (src/EtgMultiplayerDemonWallDeathSampler.cs:10-12).
+    private const string BossPresentationWallmongerGuid = "f3b04a067a65492f8b279130323b41f0";
+    private const string BossPresentationWallmongerCollection = "Boss_Demonwall_Collection";
+    private const string BossPresentationWallmongerDeathPrefix = "EtgmDemonWallDeath_";
+
+    // Native numbers this ticket's matrix cites (decompiled/DemonWallMovementBehavior.cs:8-12,
+    // :33-59; DemonWallDeathController.cs:54-113; DemonWallController.cs:7-12/:43-66/:131-140).
+    // They are the expected values, never written by this driver.
+    private const float BossPresentationWallmongerSpeed = 4f;
+    private const float BossPresentationWallmongerSinPeriod = 2f;
+    private const float BossPresentationWallmongerSinMagnitude = 1f;
+    private const float BossPresentationWallmongerSinkHeight = -1.5f;
+    private const float BossPresentationWallmongerWallTolerance = .05f;
+    private const float BossPresentationWallmongerCameraTolerance = .1f;
+    private const float BossPresentationWallmongerAdvanceKeepOut = 5f;
+    private const float BossPresentationWallmongerAdvanceTravelTarget = 8f;
+    private const float BossPresentationWallmongerAdvanceSeconds = 9f;
+    private const float BossPresentationWallmongerDeathOilClipSlack = 12f;
+    private const float BossPresentationWallmongerSteerInterval = .4f;
+    private const float BossPresentationWallmongerPlayerFloorMargin = 2.5f;
+
+    // Bounded observation caps: every overflow is counted and published as unobserved, none is silent.
+    private const int BossPresentationWallmongerPhaseRowsCap = 256;
+    private const int BossPresentationWallmongerIntroCameraRowsCap = 128;
+    private const int BossPresentationWallmongerWallRowsCap = 900;
+    private const int BossPresentationWallmongerCameraRowsCap = 1200;
+    private const int BossPresentationWallmongerDeathRowsCap = 512;
+    private const int BossPresentationWallmongerReplicaRowsCap = 900;
+    private const int BossPresentationWallmongerBossFrameRowsCap = 512;
+    private const int BossPresentationWallmongerReplayRowsCap = 512;
+    private const int BossPresentationWallmongerEventRowsCap = 64;
+    private const int BossPresentationWallmongerCheckRowsCap = 256;
+    private const int BossPresentationWallmongerFrameDeltaCap = 20000;
+    private const int BossPresentationWallmongerDeathPartCount = 7;
+
+    private const int BossPresentationWallmongerArenaTimeoutSeconds = 20;
+    private const int BossPresentationWallmongerIntroTimeoutSeconds = 40;
+    private const int BossPresentationWallmongerDeathTimeoutSeconds = 30;
+    private const int BossPresentationWallmongerRetireTimeoutSeconds = 25;
+    private const int BossPresentationWallmongerReplicaDeadlineSeconds = 20;
+
+    private static readonly FieldInfo BossPresentationWallmongerIntroRunningField =
+        AccessTools.Field(typeof(GenericIntroDoer), "m_isRunning");
+    private static readonly FieldInfo BossPresentationWallmongerIntroPhaseField =
+        AccessTools.Field(typeof(GenericIntroDoer), "m_currentPhase");
+    private static readonly FieldInfo BossPresentationWallmongerControllerStateField =
+        AccessTools.Field(typeof(DemonWallController), "m_state");
+    private static readonly FieldInfo BossPresentationWallmongerControllerRestrictedField =
+        AccessTools.Field(typeof(DemonWallController), "m_isMotionRestricted");
+    private static readonly FieldInfo BossPresentationWallmongerMovementTimerField =
+        AccessTools.Field(typeof(DemonWallMovementBehavior), "m_timer");
+    private static readonly FieldInfo BossPresentationWallmongerMovementStartYField =
+        AccessTools.Field(typeof(DemonWallMovementBehavior), "m_startY");
+    private static readonly FieldInfo BossPresentationWallmongerMovementStartCameraYField =
+        AccessTools.Field(typeof(DemonWallMovementBehavior), "m_startCameraY");
+    private static readonly FieldInfo BossPresentationWallmongerMovementLowestGoalField =
+        AccessTools.Field(typeof(DemonWallMovementBehavior), "lowestGoalY");
+    private static readonly FieldInfo BossPresentationWallmongerMovementInitializedField =
+        AccessTools.Field(typeof(DemonWallMovementBehavior), "m_initialized");
+    private static readonly FieldInfo BossPresentationWallmongerDeathDyingField =
+        AccessTools.Field(typeof(DemonWallDeathController), "m_isDying");
+
+    private bool BossPresentationWallmongerMode
+    {
+        get { return string.Equals(projectileInstanceId, BossPresentationWallmongerInstanceId, StringComparison.Ordinal); }
+    }
+
+    // ---------------------------------------------------------------- state
+    private bool bossPresentationWallmongerRunning, bossPresentationWallmongerWriting;
+    private bool bossPresentationWallmongerHarnessFailed, bossPresentationWallmongerProductFailed;
+    private string bossPresentationWallmongerStatus = "INCOMPLETE";
+    private string bossPresentationWallmongerProblem;
+
+    private AIActor bossPresentationWallmongerActor;
+    private AIActor bossPresentationWallmongerPrefab;
+    private GenericIntroDoer bossPresentationWallmongerGeneric;
+    private DemonWallIntroDoer bossPresentationWallmongerSpecific;
+    private DemonWallController bossPresentationWallmongerController;
+    private DemonWallMovementBehavior bossPresentationWallmongerMovement;
+    private DemonWallDeathController bossPresentationWallmongerDeath;
+    private GameObject bossPresentationWallmongerDeathEyes, bossPresentationWallmongerDeathOil;
+    private RoomHandler bossPresentationWallmongerRoom;
+    private PlayerController bossPresentationWallmongerPlayer;
+    private tk2dSpriteAnimator bossPresentationWallmongerAnimator;
+    private SpeculativeRigidbody bossPresentationWallmongerRigidbody;
+    private tk2dBaseSprite bossPresentationWallmongerSprite;
+    private int bossPresentationWallmongerSpawnFrame = -1;
+    private float bossPresentationWallmongerSpawnSeconds = -1f;
+    private bool bossPresentationWallmongerActorRegistered;
+
+    private string bossPresentationWallmongerEnemyGuid = "-", bossPresentationWallmongerEnemyName = "-";
+    private string bossPresentationWallmongerPrefabName = "-";
+    private int bossPresentationWallmongerBankScanned, bossPresentationWallmongerBankMatches;
+    private int bossPresentationWallmongerRejectNoIntro, bossPresentationWallmongerRejectNoSpecific;
+    private int bossPresentationWallmongerRejectNoController, bossPresentationWallmongerRejectNoMovement;
+    private int bossPresentationWallmongerRejectNoDeath, bossPresentationWallmongerRejectNoParts;
+    private int bossPresentationWallmongerRejectNoHealth, bossPresentationWallmongerRejectNotBoss;
+    private int bossPresentationWallmongerRejectDuplicate;
+    private readonly List<string> bossPresentationWallmongerScan = new List<string>();
+
+    private string bossPresentationWallmongerStage = "setup";
+    private int bossPresentationWallmongerStartedFrame = -1;
+    private float bossPresentationWallmongerStartedSeconds;
+    private int bossPresentationWallmongerWindowFrames;
+
+    private bool bossPresentationWallmongerTriggerExplicit, bossPresentationWallmongerIntroCompleted;
+    private bool bossPresentationWallmongerIntroRunningSeen, bossPresentationWallmongerIntroBossSeen;
+    private bool bossPresentationWallmongerIntroCameraTaken;
+    private int bossPresentationWallmongerTriggerFrame = -1, bossPresentationWallmongerIntroBeginFrame = -1;
+    private int bossPresentationWallmongerIntroEndFrame = -1, bossPresentationWallmongerLastPhase = -1;
+    private int bossPresentationWallmongerIntroRowsDropped, bossPresentationWallmongerIntroCameraRowsDropped;
+    private float bossPresentationWallmongerTriggerSeconds = -1f;
+    private string bossPresentationWallmongerIntroClip = "-";
+    private readonly HashSet<int> bossPresentationWallmongerPhasesSeen = new HashSet<int>();
+    private readonly HashSet<string> bossPresentationWallmongerIntroClips = new HashSet<string>();
+    private readonly List<Dictionary<string, object>> bossPresentationWallmongerPhaseRows =
+        new List<Dictionary<string, object>>();
+    private readonly List<Dictionary<string, object>> bossPresentationWallmongerIntroCameraRows =
+        new List<Dictionary<string, object>>();
+
+    private bool bossPresentationWallmongerLockSeen, bossPresentationWallmongerAdvanceSeen;
+    private bool bossPresentationWallmongerAdvanceFinished;
+    private int bossPresentationWallmongerLockFrame = -1, bossPresentationWallmongerAdvanceStartFrame = -1;
+    private int bossPresentationWallmongerAdvanceEndFrame = -1, bossPresentationWallmongerAdvanceRowsDropped;
+    private int bossPresentationWallmongerFormulaRows, bossPresentationWallmongerFormulaBad;
+    private int bossPresentationWallmongerVelocityRows;
+    private float bossPresentationWallmongerFormulaResidualMax = float.NaN;
+    private float bossPresentationWallmongerAdvanceStartSeconds = float.NaN;
+    private float bossPresentationWallmongerAdvanceEndSeconds = float.NaN;
+    private float bossPresentationWallmongerStartY = float.NaN, bossPresentationWallmongerStartX = float.NaN;
+    private float bossPresentationWallmongerLastY = float.NaN, bossPresentationWallmongerLastX = float.NaN;
+    private float bossPresentationWallmongerTravelUnits = float.NaN, bossPresentationWallmongerXDrift = float.NaN;
+    private float bossPresentationWallmongerLowestGoalY = float.NaN;
+    private float bossPresentationWallmongerControllerStateSeen = float.NaN;
+    private float bossPresentationWallmongerHitboxWidth = float.NaN, bossPresentationWallmongerHitboxHeight = float.NaN;
+    private float bossPresentationWallmongerRoomWidth = float.NaN, bossPresentationWallmongerRoomHeight = float.NaN;
+    private readonly List<Dictionary<string, object>> bossPresentationWallmongerWallRows =
+        new List<Dictionary<string, object>>();
+    private readonly List<Dictionary<string, object>> bossPresentationWallmongerCameraRows =
+        new List<Dictionary<string, object>>();
+    private int bossPresentationWallmongerCameraRowsDropped;
+    private int bossPresentationWallmongerCameraManualRows, bossPresentationWallmongerCameraNativeManualRows;
+    private bool bossPresentationWallmongerCameraReleaseSeen, bossPresentationWallmongerCameraTrackingRestored;
+    private int bossPresentationWallmongerCameraReleaseFrame = -1, bossPresentationWallmongerCameraReleaseRowsDropped;
+    private int bossPresentationWallmongerCameraFixtureFrames, bossPresentationWallmongerCameraNativeFrames;
+    private int bossPresentationWallmongerCameraWallMatchRows, bossPresentationWallmongerCameraWallBadRows;
+    private float bossPresentationWallmongerCameraWallResidualMax = float.NaN;
+
+    private bool bossPresentationWallmongerRestrictorInstalled, bossPresentationWallmongerRestrictorCleared;
+    private bool bossPresentationWallmongerRestrictorStaged;
+    private int bossPresentationWallmongerRestrictorFrame = -1, bossPresentationWallmongerRestrictorClearFrame = -1;
+    private int bossPresentationWallmongerInaccessibleCells, bossPresentationWallmongerInaccessibleClearedCells;
+
+    private bool bossPresentationWallmongerDeathViaHealthHaver, bossPresentationWallmongerPreDeathSeen;
+    private bool bossPresentationWallmongerDeathClipSeen, bossPresentationWallmongerDeathClipFinished;
+    private bool bossPresentationWallmongerSinkSeen, bossPresentationWallmongerStealthDeath;
+    private bool bossPresentationWallmongerPersistsOnDeath, bossPresentationWallmongerDeathAnimComplete;
+    private bool bossPresentationWallmongerActorDestroyed, bossPresentationWallmongerCollidersFlipped;
+    private int bossPresentationWallmongerDeathFrame = -1, bossPresentationWallmongerPreDeathFrame = -1;
+    private float bossPresentationWallmongerDeathSeconds = -1f;
+    private int bossPresentationWallmongerDeathRowsDropped, bossPresentationWallmongerDeathClipStartFrame = -1;
+    private int bossPresentationWallmongerDeathClipEndFrame = -1, bossPresentationWallmongerActorDestroyedFrame = -1;
+    private int bossPresentationWallmongerColliderFlipCount;
+    private string bossPresentationWallmongerDeathClip = "-";
+    private readonly List<Dictionary<string, object>> bossPresentationWallmongerDeathBodyRows =
+        new List<Dictionary<string, object>>();
+
+    private bool bossPresentationWallmongerEyesSeen, bossPresentationWallmongerEyesFinished;
+    private int bossPresentationWallmongerEyesActivateFrame = -1, bossPresentationWallmongerEyesDeactivateFrame = -1;
+    private int bossPresentationWallmongerEyesRowsDropped, bossPresentationWallmongerEyesVisibleRows;
+    private float bossPresentationWallmongerEyesActivateSeconds = float.NaN;
+    private string bossPresentationWallmongerEyesClip = "-";
+    private readonly HashSet<int> bossPresentationWallmongerEyesSprites = new HashSet<int>();
+    private readonly List<Dictionary<string, object>> bossPresentationWallmongerEyesRows =
+        new List<Dictionary<string, object>>();
+
+    private bool bossPresentationWallmongerOilEventSeen, bossPresentationWallmongerOilSeen;
+    private bool bossPresentationWallmongerOilFinished;
+    private int bossPresentationWallmongerOilEventFrame = -1, bossPresentationWallmongerOilActivateFrame = -1;
+    private int bossPresentationWallmongerOilDeactivateFrame = -1;
+    private int bossPresentationWallmongerOilRowsDropped, bossPresentationWallmongerOilVisibleRows;
+    private int bossPresentationWallmongerOilEventCount;
+    private float bossPresentationWallmongerOilEventSeconds = float.NaN;
+    private float bossPresentationWallmongerOilActivateSeconds = float.NaN;
+    private string bossPresentationWallmongerOilClip = "-", bossPresentationWallmongerOilEventClip = "-";
+    private readonly HashSet<int> bossPresentationWallmongerOilSprites = new HashSet<int>();
+    private readonly List<Dictionary<string, object>> bossPresentationWallmongerOilRows =
+        new List<Dictionary<string, object>>();
+    private readonly List<Dictionary<string, object>> bossPresentationWallmongerEventRows =
+        new List<Dictionary<string, object>>();
+
+    private bool bossPresentationWallmongerReplicaSeen, bossPresentationWallmongerReplicaRemoved;
+    private int bossPresentationWallmongerReplicaFirstFrame = -1, bossPresentationWallmongerReplicaLastFrame = -1;
+    private int bossPresentationWallmongerReplicaRemovedFrame = -1;
+    private int bossPresentationWallmongerReplicaRowsDropped, bossPresentationWallmongerReplicaSamples;
+    private int bossPresentationWallmongerReplicaOnScreen, bossPresentationWallmongerBossFrameRows;
+    private int bossPresentationWallmongerBossFrameRowsDropped;
+    private bool bossPresentationWallmongerReplicaControllerSeen, bossPresentationWallmongerReplicaCameraLocked;
+    private float bossPresentationWallmongerReplicaStateSeen = float.NaN;
+    private readonly List<Dictionary<string, object>> bossPresentationWallmongerReplicaRows =
+        new List<Dictionary<string, object>>();
+    private readonly List<Dictionary<string, object>> bossPresentationWallmongerBossFrameRowsList =
+        new List<Dictionary<string, object>>();
+
+    private bool bossPresentationWallmongerReplaySeen, bossPresentationWallmongerReplayEnded;
+    private int bossPresentationWallmongerReplayFirstFrame = -1, bossPresentationWallmongerReplayLastFrame = -1;
+    private int bossPresentationWallmongerReplayEndedFrame = -1, bossPresentationWallmongerReplayRowsDropped;
+    private int bossPresentationWallmongerReplayErrors;
+    private bool bossPresentationWallmongerReplayTerminalSeen;
+    private readonly bool[] bossPresentationWallmongerReplayPartSeen = new bool[BossPresentationWallmongerDeathPartCount];
+    private readonly HashSet<int>[] bossPresentationWallmongerReplayPartSprites =
+        new HashSet<int>[BossPresentationWallmongerDeathPartCount];
+    private readonly List<Dictionary<string, object>> bossPresentationWallmongerReplayRows =
+        new List<Dictionary<string, object>>();
+
+    private readonly List<Dictionary<string, object>> bossPresentationWallmongerChecks =
+        new List<Dictionary<string, object>>();
+    private readonly List<string> bossPresentationWallmongerUnobserved = new List<string>();
+    private readonly List<string> bossPresentationWallmongerUncovered = new List<string>();
+    private readonly List<string> bossPresentationWallmongerGroupsOrder = new List<string>();
+    private readonly Dictionary<string, List<string>> bossPresentationWallmongerGroups =
+        new Dictionary<string, List<string>>();
+    private int bossPresentationWallmongerCheckRowsDropped;
+
+    private readonly List<float> bossPresentationWallmongerFrameDeltas = new List<float>();
+    private int bossPresentationWallmongerFrameDeltasDropped;
+
+    private bool bossPresentationWallmongerArenaRequested, bossPresentationWallmongerArenaIdentityOk;
+    private bool bossPresentationWallmongerArenaEntrance;
+    private string bossPresentationWallmongerArenaIdentity = "-", bossPresentationWallmongerArenaProblem = "-";
+    private int bossPresentationWallmongerArenaRoomIndex = -1, bossPresentationWallmongerArenaPrototypeIndex = -1;
+    private string bossPresentationWallmongerArenaLayoutHash = "-";
+
+    // ---------------------------------------------------------------- read-only hooks
+    private void InstallBossPresentationWallmongerDiagnostics(Harmony observation)
+    {
+        if (!BossPresentationWallmongerMode) return;
+        try
+        {
+            MethodInfo oilEvent = AccessTools.Method(typeof(DemonWallDeathController), "AnimationEventTriggered");
+            if (oilEvent == null)
+            {
+                bossPresentationWallmongerStatus = "FAIL_HARNESS";
+                bossPresentationWallmongerProblem = "DemonWallDeathController.AnimationEventTriggered is missing";
+                Log("WALLMONGER presentation hook missing: " + bossPresentationWallmongerProblem);
+                return;
+            }
+            observation.Patch(oilEvent, postfix: new HarmonyMethod(
+                typeof(RealPlayProbe), "BossPresentationWallmongerDeathEventPostfix"));
+            MethodInfo preDeath = AccessTools.Method(typeof(DemonWallController), "OnPreDeath");
+            if (preDeath == null)
+            {
+                bossPresentationWallmongerStatus = "FAIL_HARNESS";
+                bossPresentationWallmongerProblem = "DemonWallController.OnPreDeath is missing";
+                Log("WALLMONGER presentation hook missing: " + bossPresentationWallmongerProblem);
+                return;
+            }
+            observation.Patch(preDeath, postfix: new HarmonyMethod(
+                typeof(RealPlayProbe), "BossPresentationWallmongerPreDeathPostfix"));
+            Log("WALLMONGER presentation hooks installed");
+        }
+        catch (Exception error)
+        {
+            bossPresentationWallmongerStatus = "FAIL_HARNESS";
+            bossPresentationWallmongerProblem = "hook installation threw: " + error;
+            Log("WALLMONGER presentation hook failed: " + error);
+        }
+    }
+
+    // Observes the original's own animation event (decompiled/DemonWallDeathController.cs:105-113);
+    // it never changes the event, its clip or the sprite it turns on.
+    private static void BossPresentationWallmongerDeathEventPostfix(DemonWallDeathController __instance,
+        tk2dSpriteAnimator __0, tk2dSpriteAnimationClip __1, int __2)
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null || !probe.BossPresentationWallmongerMode || !probe.bossPresentationWallmongerRunning) return;
+        try
+        {
+            if (__instance != probe.bossPresentationWallmongerDeath) return;
+            string clip = __1 == null ? "-" : __1.name;
+            string eventInfo = "-";
+            if (__1 != null && __1.frames != null && __2 >= 0 && __2 < __1.frames.Length
+                && __1.frames[__2] != null && __1.frames[__2].eventInfo != null)
+                eventInfo = __1.frames[__2].eventInfo;
+            probe.bossPresentationWallmongerOilEventCount++;
+            if (probe.bossPresentationWallmongerEventRows.Count < BossPresentationWallmongerEventRowsCap)
+                probe.bossPresentationWallmongerEventRows.Add(ChancebulonObject(
+                    "frame", Time.frameCount,
+                    "seconds", Time.realtimeSinceStartup - probe.bossPresentationWallmongerStartedSeconds,
+                    "clip", clip, "frameIndex", __2, "eventInfo", eventInfo));
+            if (eventInfo == "oil" && !probe.bossPresentationWallmongerOilEventSeen)
+            {
+                probe.bossPresentationWallmongerOilEventSeen = true;
+                probe.bossPresentationWallmongerOilEventFrame = Time.frameCount;
+                probe.bossPresentationWallmongerOilEventSeconds =
+                    Time.realtimeSinceStartup - probe.bossPresentationWallmongerStartedSeconds;
+                probe.bossPresentationWallmongerOilEventClip = clip;
+            }
+        }
+        catch (Exception) { }
+    }
+
+    // Records the original's own pre-death entry (decompiled/DemonWallController.cs:131-140) without
+    // touching its work: restriction release and room accessibility stay native.
+    private static void BossPresentationWallmongerPreDeathPostfix(DemonWallController __instance, Vector2 __0)
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null || !probe.BossPresentationWallmongerMode || !probe.bossPresentationWallmongerRunning) return;
+        try
+        {
+            if (__instance != probe.bossPresentationWallmongerController) return;
+            probe.bossPresentationWallmongerPreDeathSeen = true;
+            probe.bossPresentationWallmongerPreDeathFrame = Time.frameCount;
+        }
+        catch (Exception) { }
+    }
+
+    // ---------------------------------------------------------------- native field readers
+    private static bool BossPresentationWallmongerReadBool(FieldInfo field, object owner)
+    {
+        if (field == null || owner == null) return false;
+        try { return Convert.ToBoolean(field.GetValue(owner)); }
+        catch (Exception) { return false; }
+    }
+
+    private static int BossPresentationWallmongerReadInt(FieldInfo field, object owner)
+    {
+        if (field == null || owner == null) return -1;
+        try { return Convert.ToInt32(field.GetValue(owner), CultureInfo.InvariantCulture); }
+        catch (Exception) { return -1; }
+    }
+
+    private static float BossPresentationWallmongerReadFloat(FieldInfo field, object owner)
+    {
+        if (field == null || owner == null) return float.NaN;
+        try
+        {
+            float value = Convert.ToSingle(field.GetValue(owner), CultureInfo.InvariantCulture);
+            return BossPresentationWallmongerFinite(value) ? value : float.NaN;
+        }
+        catch (Exception) { return float.NaN; }
+    }
+
+    private static bool BossPresentationWallmongerFinite(float value)
+    {
+        return !float.IsNaN(value) && !float.IsInfinity(value);
+    }
+
+    private static bool BossPresentationWallmongerFinite(Vector2 value)
+    {
+        return BossPresentationWallmongerFinite(value.x) && BossPresentationWallmongerFinite(value.y);
+    }
+
+    private bool BossPresentationWallmongerReadIntroRunning()
+    {
+        return bossPresentationWallmongerGeneric != null
+            && BossPresentationWallmongerReadBool(BossPresentationWallmongerIntroRunningField,
+                bossPresentationWallmongerGeneric);
+    }
+
+    private int BossPresentationWallmongerReadIntroPhase()
+    {
+        return bossPresentationWallmongerGeneric == null ? -1
+            : BossPresentationWallmongerReadInt(BossPresentationWallmongerIntroPhaseField,
+                bossPresentationWallmongerGeneric);
+    }
+
+    private int BossPresentationWallmongerReadControllerState(DemonWallController controller)
+    {
+        return controller == null ? -1
+            : BossPresentationWallmongerReadInt(BossPresentationWallmongerControllerStateField, controller);
+    }
+
+    private static string BossPresentationWallmongerClip(tk2dSpriteAnimator animator)
+    {
+        if (animator == null) return "-";
+        try
+        {
+            tk2dSpriteAnimationClip clip = animator.CurrentClip;
+            return clip == null ? "-" : clip.name;
+        }
+        catch (Exception) { return "-"; }
+    }
+
+    private static int BossPresentationWallmongerSpriteId(tk2dBaseSprite sprite)
+    {
+        if (sprite == null) return -1;
+        try { return sprite.spriteId; }
+        catch (Exception) { return -1; }
+    }
+
+    private static bool BossPresentationWallmongerVisible(GameObject node)
+    {
+        if (node == null) return false;
+        tk2dBaseSprite sprite = node.GetComponent<tk2dBaseSprite>();
+        return node.activeInHierarchy && sprite != null && sprite.renderer != null && sprite.renderer.enabled;
+    }
+
+    private string BossPresentationWallmongerStageName(int index)
+    {
+        if (index == 0) return "setup";
+        if (index == 1) return "intro";
+        if (index == 2) return "advance";
+        if (index == 3) return "death";
+        if (index == 4) return "retire";
+        return "done";
+    }
+
+    private static int BossPresentationWallmongerStageIndex(string stage)
+    {
+        if (stage == "setup") return 0;
+        if (stage == "intro") return 1;
+        if (stage == "advance") return 2;
+        if (stage == "death") return 3;
+        if (stage == "retire") return 4;
+        return 5;
+    }
+
+    private void BossPresentationWallmongerEnterStage(string stage)
+    {
+        bossPresentationWallmongerStage = stage;
+        Log("WALLMONGER-STAGE " + stage + " frame=" + Time.frameCount
+            + " seconds=" + (Time.realtimeSinceStartup - bossPresentationWallmongerStartedSeconds)
+                .ToString("F3", CultureInfo.InvariantCulture));
+    }
+
+    private IEnumerator BossPresentationWallmongerWaitUntil(string label, Func<bool> predicate, float seconds)
+    {
+        float until = Time.realtimeSinceStartup + seconds;
+        while (!predicate())
+        {
+            if (Time.realtimeSinceStartup >= until)
+            {
+                Log("WALLMONGER-WAIT-TIMEOUT " + label);
+                yield break;
+            }
+            yield return null;
+        }
+        Log("WALLMONGER-WAIT-READY " + label);
+    }
+
+    // ---------------------------------------------------------------- discovery
+    private bool DiscoverBossPresentationWallmonger(out string problem)
+    {
+        problem = null;
+        bossPresentationWallmongerBankScanned = 0;
+        bossPresentationWallmongerBankMatches = 0;
+        if (!EnemyDatabase.HasInstance)
+        {
+            problem = "EnemyDatabase is not available.";
+            return false;
+        }
+        AIActor best = null;
+        string bestName = null;
+        List<KeyValuePair<string, AIActor>> candidates = new List<KeyValuePair<string, AIActor>>();
+        foreach (EnemyDatabaseEntry entry in EnemyDatabase.Instance.Entries)
+        {
+            if (entry == null) continue;
+            bossPresentationWallmongerBankScanned++;
+            AIActor prefab;
+            try { prefab = entry.GetPrefab<AIActor>(); }
+            catch (Exception) { continue; }
+            if (prefab == null) continue;
+            GenericIntroDoer generic = prefab.GetComponent<GenericIntroDoer>();
+            DemonWallIntroDoer specific = prefab.GetComponent<DemonWallIntroDoer>();
+            if (generic == null) { bossPresentationWallmongerRejectNoIntro++; continue; }
+            if (specific == null) { bossPresentationWallmongerRejectNoSpecific++; continue; }
+            DemonWallController controller = prefab.GetComponent<DemonWallController>();
+            if (controller == null) { bossPresentationWallmongerRejectNoController++; continue; }
+            HealthHaver health = prefab.healthHaver;
+            if (health == null) { bossPresentationWallmongerRejectNoHealth++; continue; }
+            if (!health.IsBoss) { bossPresentationWallmongerRejectNotBoss++; continue; }
+            DemonWallDeathController death = prefab.GetComponent<DemonWallDeathController>();
+            if (death == null) { bossPresentationWallmongerRejectNoDeath++; continue; }
+            if (death.deathEyes == null || death.deathOil == null) { bossPresentationWallmongerRejectNoParts++; continue; }
+            DemonWallMovementBehavior movement = FindBossPresentationWallmongerMovement(prefab);
+            if (movement == null) { bossPresentationWallmongerRejectNoMovement++; continue; }
+            candidates.Add(new KeyValuePair<string, AIActor>(entry.name, prefab));
+            if (bossPresentationWallmongerScan.Count < 32)
+                bossPresentationWallmongerScan.Add("entry=" + entry.name + " prefab=" + prefab.name
+                    + " guid=" + prefab.EnemyGuid + " generic=" + generic.GetType().Name
+                    + " specific=" + specific.GetType().Name + " controller=" + controller.GetType().Name
+                    + " death=" + death.GetType().Name + " movement=" + movement.GetType().Name);
+        }
+        bossPresentationWallmongerBankMatches = candidates.Count;
+        if (candidates.Count > 0)
+        {
+            candidates.Sort(delegate(KeyValuePair<string, AIActor> a, KeyValuePair<string, AIActor> b) {
+                return String.CompareOrdinal(a.Key, b.Key);
+            });
+            for (int i = 1; i < candidates.Count; i++) bossPresentationWallmongerRejectDuplicate++;
+            best = candidates[0].Value;
+            bestName = candidates[0].Key;
+        }
+        if (best == null)
+        {
+            problem = "No EnemyDatabase prefab carries the DemonWall component family (scanned="
+                + bossPresentationWallmongerBankScanned + ").";
+            return false;
+        }
+        bossPresentationWallmongerPrefab = best;
+        bossPresentationWallmongerEnemyName = bestName;
+        bossPresentationWallmongerPrefabName = best.name;
+        bossPresentationWallmongerEnemyGuid = best.EnemyGuid;
+        if (!string.Equals(best.EnemyGuid, BossPresentationWallmongerGuid, StringComparison.Ordinal))
+        {
+            problem = "The discovered DemonWall prefab GUID '" + best.EnemyGuid
+                + "' differs from the product's own DemonWall GUID " + BossPresentationWallmongerGuid + ".";
+            return false;
+        }
+        return true;
+    }
+
+    private static DemonWallMovementBehavior FindBossPresentationWallmongerMovement(AIActor actor)
+    {
+        if (actor == null || actor.behaviorSpeculator == null
+            || actor.behaviorSpeculator.MovementBehaviors == null) return null;
+        DemonWallMovementBehavior result = null;
+        List<MovementBehaviorBase> roots = actor.behaviorSpeculator.MovementBehaviors;
+        for (int i = 0; i < roots.Count; i++)
+        {
+            DemonWallMovementBehavior match = roots[i] as DemonWallMovementBehavior;
+            if (match == null) continue;
+            if (result != null) return null;
+            result = match;
+        }
+        return result;
+    }
+
+    // ---------------------------------------------------------------- per-frame observation
+    private void ObserveBossPresentationWallmongerFrame()
+    {
+        if (!BossPresentationWallmongerMode || !bossPresentationWallmongerRunning) return;
+        bossPresentationWallmongerWindowFrames++;
+        if (bossPresentationWallmongerFrameDeltas.Count < BossPresentationWallmongerFrameDeltaCap)
+            bossPresentationWallmongerFrameDeltas.Add(Time.unscaledDeltaTime);
+        else bossPresentationWallmongerFrameDeltasDropped++;
+        try
+        {
+            if (role == "A") BossPresentationWallmongerObserveAuthority();
+            else BossPresentationWallmongerObserveClient();
+            BossPresentationWallmongerSampleCamera(role == "A");
+        }
+        catch (Exception error)
+        {
+            bossPresentationWallmongerHarnessFailed = true;
+            bossPresentationWallmongerStatus = "FAIL_HARNESS";
+            if (bossPresentationWallmongerProblem == null) bossPresentationWallmongerProblem = "observer threw: " + error;
+        }
+    }
+
+    private float BossPresentationWallmongerSeconds()
+    {
+        return Time.realtimeSinceStartup - bossPresentationWallmongerStartedSeconds;
+    }
+
+    // ---------------------------------------------------------------- authority (A)
+    private void BossPresentationWallmongerObserveAuthority()
+    {
+        int stage = BossPresentationWallmongerStageIndex(bossPresentationWallmongerStage);
+        if (stage <= 1) BossPresentationWallmongerSampleIntro();
+        if (stage == 2) BossPresentationWallmongerSampleWall(stage);
+        if (stage >= 3) BossPresentationWallmongerSampleDeath();
+        if (stage >= 2) BossPresentationWallmongerSampleRestriction();
+    }
+
+    private void BossPresentationWallmongerSampleIntro()
+    {
+        if (bossPresentationWallmongerGeneric == null) return;
+        bool running = BossPresentationWallmongerReadIntroRunning();
+        int phase = BossPresentationWallmongerReadIntroPhase();
+        bool bossIntro = GameManager.IsBossIntro;
+        if (bossIntro) bossPresentationWallmongerIntroBossSeen = true;
+        if (running) bossPresentationWallmongerIntroRunningSeen = true;
+        if (running && bossPresentationWallmongerIntroBeginFrame < 0)
+            bossPresentationWallmongerIntroBeginFrame = Time.frameCount;
+        string clip = BossPresentationWallmongerClip(bossPresentationWallmongerAnimator);
+        if (clip != "-")
+        {
+            bossPresentationWallmongerIntroClip = clip;
+            bossPresentationWallmongerIntroClips.Add(clip);
+        }
+        if (phase != bossPresentationWallmongerLastPhase)
+        {
+            if (phase >= 0) bossPresentationWallmongerPhasesSeen.Add(phase);
+            bossPresentationWallmongerLastPhase = phase;
+            if (bossPresentationWallmongerPhaseRows.Count < BossPresentationWallmongerPhaseRowsCap)
+                bossPresentationWallmongerPhaseRows.Add(ChancebulonObject(
+                    "frame", Time.frameCount, "seconds", BossPresentationWallmongerSeconds(),
+                    "phase", phase, "running", running, "bossIntro", bossIntro, "clip", clip,
+                    "manualControl", bossPresentationWallmongerController != null
+                        && bossPresentationWallmongerController.IsCameraLocked));
+            else bossPresentationWallmongerIntroRowsDropped++;
+        }
+        if (bossPresentationWallmongerIntroRunningSeen && !running && !bossPresentationWallmongerIntroCompleted)
+        {
+            bossPresentationWallmongerIntroCompleted = true;
+            bossPresentationWallmongerIntroEndFrame = Time.frameCount;
+            bossPresentationWallmongerIntroCameraTaken = bossPresentationWallmongerController != null
+                && GameManager.HasInstance && GameManager.Instance.MainCameraController != null
+                && GameManager.Instance.MainCameraController.ManualControl;
+            Log("WALLMONGER-INTRO completed frame=" + bossPresentationWallmongerIntroEndFrame
+                + " cameraTaken=" + bossPresentationWallmongerIntroCameraTaken
+                + " phases=" + bossPresentationWallmongerPhasesSeen.Count);
+        }
+        if (bossPresentationWallmongerIntroCameraRows.Count < BossPresentationWallmongerIntroCameraRowsCap
+            && Time.frameCount % 6 == 0 && GameManager.HasInstance
+            && GameManager.Instance.MainCameraController != null)
+        {
+            CameraController controller = GameManager.Instance.MainCameraController;
+            Camera camera = controller.Camera;
+            bossPresentationWallmongerIntroCameraRows.Add(ChancebulonObject(
+                "frame", Time.frameCount, "seconds", BossPresentationWallmongerSeconds(),
+                "phase", phase, "running", running,
+                "manualControl", controller.ManualControl,
+                "overrideX", controller.OverridePosition.x, "overrideY", controller.OverridePosition.y,
+                "cameraX", camera == null ? 0f : camera.transform.position.x,
+                "cameraY", camera == null ? 0f : camera.transform.position.y,
+                "zoomTarget", controller.OverrideZoomScale, "zoomCurrent", controller.CurrentZoomScale,
+                "fixture", roomCameraEnabled && roomCameraApplied == controller));
+        }
+        else if (Time.frameCount % 6 == 0) bossPresentationWallmongerIntroCameraRowsDropped++;
+    }
+
+    private void BossPresentationWallmongerSampleWall(int stage)
+    {
+        if (bossPresentationWallmongerActor == null || bossPresentationWallmongerMovement == null) return;
+        DemonWallController controller = bossPresentationWallmongerController;
+        bool locked = controller != null && controller.IsCameraLocked;
+        int state = BossPresentationWallmongerReadControllerState(controller);
+        if (state >= 0) bossPresentationWallmongerControllerStateSeen = state;
+        if (locked && !bossPresentationWallmongerLockSeen)
+        {
+            bossPresentationWallmongerLockSeen = true;
+            bossPresentationWallmongerLockFrame = Time.frameCount;
+        }
+        Vector2 wallNow = bossPresentationWallmongerActor.specRigidbody == null
+            ? new Vector2(float.NaN, float.NaN)
+            : bossPresentationWallmongerActor.specRigidbody.Position.UnitPosition;
+        if (locked && bossPresentationWallmongerAdvanceStartFrame < 0)
+        {
+            bossPresentationWallmongerAdvanceStartFrame = Time.frameCount;
+            bossPresentationWallmongerAdvanceStartSeconds = BossPresentationWallmongerSeconds();
+            bossPresentationWallmongerStartY = wallNow.y;
+            bossPresentationWallmongerStartX = wallNow.x;
+        }
+        float timer = BossPresentationWallmongerReadFloat(
+            BossPresentationWallmongerMovementTimerField, bossPresentationWallmongerMovement);
+        float startY = BossPresentationWallmongerReadFloat(
+            BossPresentationWallmongerMovementStartYField, bossPresentationWallmongerMovement);
+        float lowest = BossPresentationWallmongerReadFloat(
+            BossPresentationWallmongerMovementLowestGoalField, bossPresentationWallmongerMovement);
+        bool initialized = BossPresentationWallmongerReadBool(
+            BossPresentationWallmongerMovementInitializedField, bossPresentationWallmongerMovement);
+        float expected = float.NaN, residual = float.NaN;
+        bool formula = initialized && BossPresentationWallmongerFinite(timer)
+            && BossPresentationWallmongerFinite(startY);
+        if (formula)
+        {
+            expected = startY - timer * BossPresentationWallmongerSpeed
+                + Mathf.Sin(timer / BossPresentationWallmongerSinPeriod * (float)Math.PI)
+                    * BossPresentationWallmongerSinMagnitude;
+            if (BossPresentationWallmongerFinite(wallNow.y)) residual = wallNow.y - expected;
+            bossPresentationWallmongerFormulaRows++;
+            if (BossPresentationWallmongerFinite(residual))
+            {
+                if (!BossPresentationWallmongerFinite(bossPresentationWallmongerFormulaResidualMax)
+                    || Mathf.Abs(residual) > bossPresentationWallmongerFormulaResidualMax)
+                    bossPresentationWallmongerFormulaResidualMax = Mathf.Abs(residual);
+                if (Mathf.Abs(residual) > BossPresentationWallmongerWallTolerance) bossPresentationWallmongerFormulaBad++;
+            }
+        }
+        if (BossPresentationWallmongerFinite(lowest)) bossPresentationWallmongerLowestGoalY = lowest;
+        if (bossPresentationWallmongerActor.BehaviorOverridesVelocity) bossPresentationWallmongerVelocityRows++;
+        if (BossPresentationWallmongerFinite(wallNow.y))
+        {
+            bossPresentationWallmongerLastY = wallNow.y;
+            bossPresentationWallmongerLastX = wallNow.x;
+            if (BossPresentationWallmongerFinite(bossPresentationWallmongerStartY))
+                bossPresentationWallmongerTravelUnits =
+                    Mathf.Abs(bossPresentationWallmongerStartY - bossPresentationWallmongerLastY);
+            if (BossPresentationWallmongerFinite(bossPresentationWallmongerStartX))
+                bossPresentationWallmongerXDrift =
+                    Mathf.Abs(bossPresentationWallmongerStartX - bossPresentationWallmongerLastX);
+            bossPresentationWallmongerAdvanceSeen = true;
+        }
+        if (bossPresentationWallmongerWallRows.Count < BossPresentationWallmongerWallRowsCap)
+        {
+            bossPresentationWallmongerWallRows.Add(ChancebulonObject(
+                "frame", Time.frameCount, "seconds", BossPresentationWallmongerSeconds(), "stage", stage,
+                "state", state, "locked", locked,
+                "x", wallNow.x, "y", wallNow.y,
+                "bottomY", bossPresentationWallmongerActor.specRigidbody == null ? float.NaN
+                    : bossPresentationWallmongerActor.specRigidbody.UnitBottomCenter.y,
+                "transformY", bossPresentationWallmongerActor.transform.position.y,
+                "timer", timer, "startY", startY, "initialized", initialized,
+                "expectedY", expected, "residualY", residual,
+                "velocityY", bossPresentationWallmongerActor.BehaviorVelocity.y,
+                "overridesVelocity", bossPresentationWallmongerActor.BehaviorOverridesVelocity,
+                "lowestGoalY", lowest,
+                "heightOffGround", bossPresentationWallmongerSprite == null ? float.NaN
+                    : bossPresentationWallmongerSprite.HeightOffGround));
+        }
+        else bossPresentationWallmongerAdvanceRowsDropped++;
+    }
+
+    private void BossPresentationWallmongerSampleCamera(bool authority)
+    {
+        if (!GameManager.HasInstance || GameManager.Instance.MainCameraController == null) return;
+        CameraController controller = GameManager.Instance.MainCameraController;
+        Camera camera = controller.Camera;
+        bool fixture = roomCameraEnabled && roomCameraApplied == controller;
+        if (fixture) bossPresentationWallmongerCameraFixtureFrames++;
+        else bossPresentationWallmongerCameraNativeFrames++;
+        int stage = BossPresentationWallmongerStageIndex(bossPresentationWallmongerStage);
+        float wallExpectedCameraY = float.NaN;
+        if (authority && bossPresentationWallmongerMovement != null)
+        {
+            float timer = BossPresentationWallmongerReadFloat(
+                BossPresentationWallmongerMovementTimerField, bossPresentationWallmongerMovement);
+            float startCameraY = BossPresentationWallmongerReadFloat(
+                BossPresentationWallmongerMovementStartCameraYField, bossPresentationWallmongerMovement);
+            bool initialized = BossPresentationWallmongerReadBool(
+                BossPresentationWallmongerMovementInitializedField, bossPresentationWallmongerMovement);
+            if (initialized && BossPresentationWallmongerFinite(timer)
+                && BossPresentationWallmongerFinite(startCameraY) && camera != null)
+            {
+                wallExpectedCameraY = startCameraY - timer * BossPresentationWallmongerSpeed;
+                wallExpectedCameraY = Mathf.Max(wallExpectedCameraY,
+                    bossPresentationWallmongerRoom == null ? wallExpectedCameraY
+                        : bossPresentationWallmongerRoom.area.basePosition.y + camera.orthographicSize);
+            }
+        }
+        if (controller.ManualControl)
+        {
+            bossPresentationWallmongerCameraManualRows++;
+            if (!authority) bossPresentationWallmongerCameraNativeManualRows++;
+        }
+        else if (authority && bossPresentationWallmongerStage == "retire"
+            && bossPresentationWallmongerActorDestroyed && !bossPresentationWallmongerCameraReleaseSeen)
+        {
+            bossPresentationWallmongerCameraReleaseSeen = true;
+            bossPresentationWallmongerCameraReleaseFrame = Time.frameCount;
+            Vector3 playerPoint = bossPresentationWallmongerPlayer == null
+                ? Vector3.zero : (Vector3)(bossPresentationWallmongerPlayer.specRigidbody == null ? Vector2.zero : bossPresentationWallmongerPlayer.specRigidbody.UnitCenter);
+            bossPresentationWallmongerCameraTrackingRestored = camera != null
+                && (camera.transform.position - playerPoint).magnitude <= 24f;
+            Log("WALLMONGER-CAMERA released frame=" + bossPresentationWallmongerCameraReleaseFrame
+                + " trackingPlausible=" + bossPresentationWallmongerCameraTrackingRestored);
+        }
+        if (authority && BossPresentationWallmongerFinite(wallExpectedCameraY)
+            && controller.ManualControl && camera != null)
+        {
+            float residual = controller.OverridePosition.y - wallExpectedCameraY;
+            bossPresentationWallmongerCameraWallMatchRows++;
+            if (Mathf.Abs(residual) > BossPresentationWallmongerCameraTolerance)
+                bossPresentationWallmongerCameraWallBadRows++;
+            if (!BossPresentationWallmongerFinite(bossPresentationWallmongerCameraWallResidualMax)
+                || Mathf.Abs(residual) > bossPresentationWallmongerCameraWallResidualMax)
+                bossPresentationWallmongerCameraWallResidualMax = Mathf.Abs(residual);
+        }
+        if (stage < 2)
+        {
+            return;
+        }
+        if (bossPresentationWallmongerCameraRows.Count >= BossPresentationWallmongerCameraRowsCap)
+        {
+            bossPresentationWallmongerCameraRowsDropped++;
+            return;
+        }
+        if (stage == 2 && Time.frameCount % 2 != 0) return;
+        bossPresentationWallmongerCameraRows.Add(ChancebulonObject(
+            "frame", Time.frameCount, "seconds", BossPresentationWallmongerSeconds(), "stage", stage,
+            "manualControl", controller.ManualControl,
+            "overrideX", controller.OverridePosition.x, "overrideY", controller.OverridePosition.y,
+            "cameraX", camera == null ? 0f : camera.transform.position.x,
+            "cameraY", camera == null ? 0f : camera.transform.position.y,
+            "orthoSize", camera == null ? 0f : camera.orthographicSize,
+            "zoomTarget", controller.OverrideZoomScale, "zoomCurrent", controller.CurrentZoomScale,
+            "fixture", fixture, "expectedWallCameraY", wallExpectedCameraY));
+    }
+
+    private void BossPresentationWallmongerSampleRestriction()
+    {
+        if (bossPresentationWallmongerController == null) return;
+        bool restricted = BossPresentationWallmongerReadBool(
+            BossPresentationWallmongerControllerRestrictedField, bossPresentationWallmongerController);
+        if (restricted && !bossPresentationWallmongerRestrictorInstalled)
+        {
+            bossPresentationWallmongerRestrictorInstalled = true;
+            bossPresentationWallmongerRestrictorFrame = Time.frameCount;
+        }
+        if (bossPresentationWallmongerPlayer != null && bossPresentationWallmongerPlayer.specRigidbody != null)
+        {
+            if (bossPresentationWallmongerPlayer.specRigidbody.MovementRestrictor != null
+                && !bossPresentationWallmongerRestrictorInstalled)
+            {
+                bossPresentationWallmongerRestrictorInstalled = true;
+                bossPresentationWallmongerRestrictorFrame = Time.frameCount;
+            }
+            if (!restricted && bossPresentationWallmongerRestrictorInstalled
+                && bossPresentationWallmongerPlayer.specRigidbody.MovementRestrictor == null
+                && !bossPresentationWallmongerRestrictorCleared && bossPresentationWallmongerPreDeathSeen)
+            {
+                bossPresentationWallmongerRestrictorCleared = true;
+                bossPresentationWallmongerRestrictorClearFrame = Time.frameCount;
+            }
+        }
+        if (bossPresentationWallmongerRoom != null && GameManager.HasInstance && GameManager.Instance.Dungeon != null)
+        {
+            int inaccessible = BossPresentationWallmongerCountInaccessible();
+            if (inaccessible > bossPresentationWallmongerInaccessibleCells)
+                bossPresentationWallmongerInaccessibleCells = inaccessible;
+            if (bossPresentationWallmongerRestrictorCleared && inaccessible == 0
+                && bossPresentationWallmongerInaccessibleClearedCells == 0)
+                bossPresentationWallmongerInaccessibleClearedCells = 1;
+        }
+    }
+
+    private int BossPresentationWallmongerCountInaccessible()
+    {
+        if (bossPresentationWallmongerRoom == null || !GameManager.HasInstance
+            || GameManager.Instance.Dungeon == null || GameManager.Instance.Dungeon.data == null) return 0;
+        DungeonData data = GameManager.Instance.Dungeon.data;
+        IntVector2 basePosition = bossPresentationWallmongerRoom.area.basePosition;
+        IntVector2 dimensions = bossPresentationWallmongerRoom.area.dimensions;
+        int count = 0;
+        for (int x = basePosition.x; x < basePosition.x + dimensions.x; x++)
+            for (int y = basePosition.y; y < basePosition.y + dimensions.y; y++)
+            {
+                IntVector2 cell = new IntVector2(x, y);
+                if (!data.CheckInBoundsAndValid(cell)) continue;
+                if (data[cell].IsPlayerInaccessible) count++;
+            }
+        return count;
+    }
+
+    private void BossPresentationWallmongerSampleDeath()
+    {
+        if (bossPresentationWallmongerActor == null && !bossPresentationWallmongerActorDestroyed)
+        {
+            bossPresentationWallmongerActorDestroyed = true;
+            bossPresentationWallmongerActorDestroyedFrame = Time.frameCount;
+            bossPresentationWallmongerDeathAnimComplete = true;
+            Log("WALLMONGER-ACTOR destroyed frame=" + bossPresentationWallmongerActorDestroyedFrame);
+        }
+        string clip = BossPresentationWallmongerClip(bossPresentationWallmongerAnimator);
+        if (clip == "death" && bossPresentationWallmongerDeathClipStartFrame < 0)
+        {
+            bossPresentationWallmongerDeathClipStartFrame = Time.frameCount;
+            bossPresentationWallmongerDeathClip = clip;
+        }
+        if (bossPresentationWallmongerAnimator != null && bossPresentationWallmongerAnimator.IsPlaying("death"))
+            bossPresentationWallmongerDeathClipSeen = true;
+        else if (bossPresentationWallmongerDeathClipStartFrame >= 0
+            && bossPresentationWallmongerDeathClipEndFrame < 0)
+        {
+            bossPresentationWallmongerDeathClipEndFrame = Time.frameCount;
+            bossPresentationWallmongerDeathClipFinished = true;
+        }
+        if (bossPresentationWallmongerActor != null)
+        {
+            HealthHaver health = bossPresentationWallmongerActor.healthHaver;
+            if (health != null)
+            {
+                if (health.persistsOnDeath) bossPresentationWallmongerPersistsOnDeath = true;
+                if (!health.IsAlive) bossPresentationWallmongerDeathViaHealthHaver = true;
+            }
+            if (bossPresentationWallmongerActor.StealthDeath) bossPresentationWallmongerStealthDeath = true;
+            if (bossPresentationWallmongerSprite != null
+                && Mathf.Abs(bossPresentationWallmongerSprite.HeightOffGround
+                    - BossPresentationWallmongerSinkHeight) <= .01f)
+                bossPresentationWallmongerSinkSeen = true;
+            if (bossPresentationWallmongerRigidbody != null && bossPresentationWallmongerRigidbody.PixelColliders != null)
+            {
+                int enabled = 0;
+                for (int i = 0; i < bossPresentationWallmongerRigidbody.PixelColliders.Count; i++)
+                    if (bossPresentationWallmongerRigidbody.PixelColliders[i] != null
+                        && bossPresentationWallmongerRigidbody.PixelColliders[i].Enabled) enabled++;
+                if (enabled == 0 && bossPresentationWallmongerRigidbody.PixelColliders.Count > 0)
+                {
+                    bossPresentationWallmongerCollidersFlipped = true;
+                    bossPresentationWallmongerColliderFlipCount = bossPresentationWallmongerRigidbody.PixelColliders.Count;
+                }
+            }
+        }
+        if (bossPresentationWallmongerDeathBodyRows.Count < BossPresentationWallmongerDeathRowsCap
+            && Time.frameCount % 2 == 0)
+            bossPresentationWallmongerDeathBodyRows.Add(ChancebulonObject(
+                "frame", Time.frameCount, "seconds", BossPresentationWallmongerSeconds(),
+                "stage", bossPresentationWallmongerStage, "clip", clip,
+                "eyesVisible", BossPresentationWallmongerVisible(bossPresentationWallmongerDeathEyes),
+                "oilVisible", BossPresentationWallmongerVisible(bossPresentationWallmongerDeathOil),
+                "heightOffGround", bossPresentationWallmongerSprite == null ? float.NaN
+                    : bossPresentationWallmongerSprite.HeightOffGround,
+                "stealthDeath", bossPresentationWallmongerActor != null && bossPresentationWallmongerActor.StealthDeath,
+                "persistsOnDeath", bossPresentationWallmongerActor != null
+                    && bossPresentationWallmongerActor.healthHaver != null
+                    && bossPresentationWallmongerActor.healthHaver.persistsOnDeath));
+        else if (Time.frameCount % 2 == 0) bossPresentationWallmongerDeathRowsDropped++;
+        BossPresentationWallmongerSampleDeathPart(true);
+        BossPresentationWallmongerSampleDeathPart(false);
+    }
+
+    private void BossPresentationWallmongerSampleDeathPart(bool eyes)
+    {
+        GameObject node = eyes ? bossPresentationWallmongerDeathEyes : bossPresentationWallmongerDeathOil;
+        tk2dSpriteAnimator animator = node == null ? null : node.GetComponent<tk2dSpriteAnimator>();
+        bool visible = BossPresentationWallmongerVisible(node);
+        tk2dBaseSprite sprite = node == null ? null : node.GetComponent<tk2dBaseSprite>();
+        int spriteId = BossPresentationWallmongerSpriteId(sprite);
+        string clip = BossPresentationWallmongerClip(animator);
+        int frame = Time.frameCount;
+        List<Dictionary<string, object>> rows = eyes
+            ? bossPresentationWallmongerEyesRows : bossPresentationWallmongerOilRows;
+        bool lastVisible = eyes ? bossPresentationWallmongerEyesSeen : bossPresentationWallmongerOilSeen;
+        if (eyes)
+        {
+            if (visible && !bossPresentationWallmongerEyesSeen)
+            {
+                bossPresentationWallmongerEyesSeen = true;
+                bossPresentationWallmongerEyesActivateFrame = frame;
+                bossPresentationWallmongerEyesActivateSeconds = BossPresentationWallmongerSeconds();
+                bossPresentationWallmongerEyesClip = clip;
+            }
+            if (visible) bossPresentationWallmongerEyesVisibleRows++;
+            if (spriteId >= 0) bossPresentationWallmongerEyesSprites.Add(spriteId);
+            if (lastVisible && !visible && bossPresentationWallmongerEyesDeactivateFrame < 0
+                && bossPresentationWallmongerEyesActivateFrame >= 0)
+            {
+                bossPresentationWallmongerEyesDeactivateFrame = frame;
+                bossPresentationWallmongerEyesFinished = true;
+            }
+        }
+        else
+        {
+            if (visible && !bossPresentationWallmongerOilSeen)
+            {
+                bossPresentationWallmongerOilSeen = true;
+                bossPresentationWallmongerOilActivateFrame = frame;
+                bossPresentationWallmongerOilActivateSeconds = BossPresentationWallmongerSeconds();
+                bossPresentationWallmongerOilClip = clip;
+            }
+            if (visible) bossPresentationWallmongerOilVisibleRows++;
+            if (spriteId >= 0) bossPresentationWallmongerOilSprites.Add(spriteId);
+            if (lastVisible && !visible && bossPresentationWallmongerOilDeactivateFrame < 0
+                && bossPresentationWallmongerOilActivateFrame >= 0)
+            {
+                bossPresentationWallmongerOilDeactivateFrame = frame;
+                bossPresentationWallmongerOilFinished = true;
+            }
+        }
+        if (node == null) return;
+        if (rows.Count >= BossPresentationWallmongerDeathRowsCap)
+        {
+            if (eyes) bossPresentationWallmongerEyesRowsDropped++;
+            else bossPresentationWallmongerOilRowsDropped++;
+            return;
+        }
+        // Before its own activation the oil subsection stays empty except for the event row: that is
+        // how "眼睛" and "油" stay separately accountable instead of collapsing into one verdict.
+        if (!eyes && !visible && !lastVisible && !bossPresentationWallmongerOilEventSeen) return;
+        rows.Add(ChancebulonObject("frame", frame, "seconds", BossPresentationWallmongerSeconds(),
+            "visible", visible, "spriteId", spriteId, "clip", clip,
+            "height", sprite == null ? float.NaN : sprite.HeightOffGround,
+            "active", node.activeSelf));
+    }
+
+    // ---------------------------------------------------------------- client (B)
+    private void BossPresentationWallmongerObserveClient()
+    {
+        BossPresentationWallmongerSampleReplica();
+        BossPresentationWallmongerSampleBossFrames();
+        BossPresentationWallmongerSampleReplay();
+    }
+
+    private void BossPresentationWallmongerSampleReplica()
+    {
+        IDictionary states;
+        try { states = Field<IDictionary>("enemyStates"); }
+        catch (Exception) { return; }
+        if (states == null) return;
+        object foundState = null;
+        AIActor found = null;
+        foreach (DictionaryEntry entry in states)
+        {
+            if (entry.Value == null) continue;
+            AIActor actor;
+            try { actor = Member<AIActor>(entry.Value, "actor"); }
+            catch (Exception) { continue; }
+            if (actor == null) continue;
+            if (string.IsNullOrEmpty(bossPresentationWallmongerEnemyGuid)
+                || actor.EnemyGuid != bossPresentationWallmongerEnemyGuid) continue;
+            found = actor;
+            foundState = entry.Value;
+            break;
+        }
+        bossPresentationWallmongerReplicaSamples++;
+        if (found == null)
+        {
+            if (bossPresentationWallmongerReplicaSeen && !bossPresentationWallmongerReplicaRemoved
+                && BossPresentationWallmongerStageIndex(bossPresentationWallmongerStage) >= 3)
+            {
+                bossPresentationWallmongerReplicaRemoved = true;
+                bossPresentationWallmongerReplicaRemovedFrame = Time.frameCount;
+                Log("WALLMONGER-REPLICA removed frame=" + bossPresentationWallmongerReplicaRemovedFrame);
+            }
+            return;
+        }
+        bossPresentationWallmongerReplicaSeen = true;
+        if (bossPresentationWallmongerReplicaFirstFrame < 0)
+            bossPresentationWallmongerReplicaFirstFrame = Time.frameCount;
+        bossPresentationWallmongerReplicaLastFrame = Time.frameCount;
+        byte clipIndex = 0, frameIndex = 0;
+        bool gone = false;
+        try { clipIndex = Convert.ToByte(Member<object>(foundState, "clipIndex"), CultureInfo.InvariantCulture); }
+        catch (Exception) { }
+        try { frameIndex = Convert.ToByte(Member<object>(foundState, "frameIndex"), CultureInfo.InvariantCulture); }
+        catch (Exception) { }
+        try { gone = Member<bool>(foundState, "gone"); }
+        catch (Exception) { }
+        string clipName = "-";
+        try
+        {
+            tk2dSpriteAnimator animator = found.aiAnimator == null ? null : found.aiAnimator.spriteAnimator;
+            if (animator != null && animator.Library != null && animator.Library.clips != null
+                && clipIndex < animator.Library.clips.Length && animator.Library.clips[clipIndex] != null)
+                clipName = animator.Library.clips[clipIndex].name;
+        }
+        catch (Exception) { }
+        if (found.sprite != null && found.sprite.renderer != null && found.sprite.renderer.enabled)
+            bossPresentationWallmongerReplicaOnScreen++;
+        DemonWallController replicaController = null;
+        try { replicaController = found.GetComponent<DemonWallController>(); }
+        catch (Exception) { }
+        if (replicaController != null)
+        {
+            bossPresentationWallmongerReplicaControllerSeen = true;
+            if (replicaController.IsCameraLocked) bossPresentationWallmongerReplicaCameraLocked = true;
+            int state = BossPresentationWallmongerReadControllerState(replicaController);
+            if (state >= 0) bossPresentationWallmongerReplicaStateSeen = state;
+        }
+        if (bossPresentationWallmongerReplicaRows.Count < BossPresentationWallmongerReplicaRowsCap)
+            bossPresentationWallmongerReplicaRows.Add(ChancebulonObject(
+                "frame", Time.frameCount, "seconds", BossPresentationWallmongerSeconds(),
+                "stage", bossPresentationWallmongerStage,
+                "clipIndex", clipIndex, "frameIndex", frameIndex, "clip", clipName, "gone", gone,
+                "controller", replicaController != null,
+                "cameraLocked", replicaController != null && replicaController.IsCameraLocked,
+                "renderer", found.sprite != null && found.sprite.renderer != null && found.sprite.renderer.enabled,
+                "x", found.transform.position.x, "y", found.transform.position.y,
+                "bottomY", found.specRigidbody == null ? float.NaN : found.specRigidbody.UnitBottomCenter.y));
+        else bossPresentationWallmongerReplicaRowsDropped++;
+    }
+
+    private void BossPresentationWallmongerSampleBossFrames()
+    {
+        IDictionary frames;
+        try { frames = Field<IDictionary>("bossFrames"); }
+        catch (Exception) { return; }
+        if (frames == null) return;
+        object found = null;
+        int id = -1;
+        foreach (DictionaryEntry entry in frames)
+        {
+            object frame = entry.Value;
+            if (frame == null) continue;
+            int frameId;
+            try { frameId = Convert.ToInt32(entry.Key, CultureInfo.InvariantCulture); }
+            catch (Exception) { continue; }
+            found = frame;
+            id = frameId;
+            break;
+        }
+        if (found == null) return;
+        Vector2 hostCamera;
+        try { hostCamera = Member<Vector2>(found, "camera"); }
+        catch (Exception) { hostCamera = Vector2.zero; }
+        float zoomTarget = 0f, zoomCurrent = 0f, height = 0f;
+        byte flags = 0;
+        try { zoomTarget = Member<float>(found, "zoomTarget"); } catch (Exception) { }
+        try { zoomCurrent = Member<float>(found, "zoomCurrent"); } catch (Exception) { }
+        try { height = Member<float>(found, "height"); } catch (Exception) { }
+        try { flags = Convert.ToByte(Member<object>(found, "flags"), CultureInfo.InvariantCulture); }
+        catch (Exception) { }
+        bool manual = GameManager.HasInstance && GameManager.Instance.MainCameraController != null
+            && GameManager.Instance.MainCameraController.ManualControl;
+        if (bossPresentationWallmongerBossFrameRowsList.Count < BossPresentationWallmongerBossFrameRowsCap)
+            bossPresentationWallmongerBossFrameRowsList.Add(ChancebulonObject(
+                "frame", Time.frameCount, "seconds", BossPresentationWallmongerSeconds(),
+                "id", id, "flags", flags, "hostCameraX", hostCamera.x, "hostCameraY", hostCamera.y,
+                "zoomTarget", zoomTarget, "zoomCurrent", zoomCurrent, "height", height,
+                "manualControl", manual));
+        else bossPresentationWallmongerBossFrameRowsDropped++;
+        bossPresentationWallmongerBossFrameRows++;
+    }
+
+    private void BossPresentationWallmongerSampleReplay()
+    {
+        IDictionary streams;
+        try { streams = Field<IDictionary>("demonWallDeathStreams"); }
+        catch (Exception) { streams = null; }
+        if (streams != null)
+        {
+            foreach (DictionaryEntry entry in streams)
+            {
+                if (entry.Value == null) continue;
+                bool terminal = false, closed = false;
+                try { terminal = Member<bool>(entry.Value, "Terminal"); } catch (Exception) { }
+                try { closed = Member<bool>(entry.Value, "Closed"); } catch (Exception) { }
+                if (terminal) bossPresentationWallmongerReplayTerminalSeen = true;
+                if (closed && bossPresentationWallmongerReplaySeen && !bossPresentationWallmongerReplayEnded)
+                {
+                    bossPresentationWallmongerReplayEnded = true;
+                    bossPresentationWallmongerReplayEndedFrame = Time.frameCount;
+                }
+            }
+        }
+        int errors = -1;
+        try { errors = Field<int>("demonWallDeathErrors"); }
+        catch (Exception) { }
+        if (errors >= 0) bossPresentationWallmongerReplayErrors = errors;
+        tk2dSprite[] sprites = UnityEngine.Object.FindObjectsOfType<tk2dSprite>();
+        int seenThisFrame = 0;
+        for (int i = 0; i < sprites.Length; i++)
+        {
+            tk2dSprite sprite = sprites[i];
+            if (sprite == null || sprite.name == null
+                || !sprite.name.StartsWith(BossPresentationWallmongerDeathPrefix, StringComparison.Ordinal)) continue;
+            int part = BossPresentationWallmongerReplayPart(sprite.name);
+            if (part < 0 || part >= BossPresentationWallmongerDeathPartCount) continue;
+            seenThisFrame++;
+            if (!bossPresentationWallmongerReplaySeen)
+            {
+                bossPresentationWallmongerReplaySeen = true;
+                bossPresentationWallmongerReplayFirstFrame = Time.frameCount;
+            }
+            bossPresentationWallmongerReplayLastFrame = Time.frameCount;
+            bossPresentationWallmongerReplayPartSeen[part] = true;
+            if (bossPresentationWallmongerReplayPartSprites[part] == null)
+                bossPresentationWallmongerReplayPartSprites[part] = new HashSet<int>();
+            bossPresentationWallmongerReplayPartSprites[part].Add(sprite.spriteId);
+            if (bossPresentationWallmongerReplayRows.Count < BossPresentationWallmongerReplayRowsCap)
+                bossPresentationWallmongerReplayRows.Add(ChancebulonObject(
+                    "frame", Time.frameCount, "seconds", BossPresentationWallmongerSeconds(),
+                    "part", part, "partName", BossPresentationWallmongerDeathPartName(part),
+                    "name", sprite.name, "spriteId", sprite.spriteId,
+                    "visible", sprite.renderer != null && sprite.renderer.enabled,
+                    "x", sprite.transform.position.x, "y", sprite.transform.position.y,
+                    "height", sprite.HeightOffGround));
+            else bossPresentationWallmongerReplayRowsDropped++;
+        }
+        if (seenThisFrame == 0 && bossPresentationWallmongerReplaySeen && !bossPresentationWallmongerReplayEnded
+            && BossPresentationWallmongerStageIndex(bossPresentationWallmongerStage) >= 4)
+        {
+            bossPresentationWallmongerReplayEnded = true;
+            bossPresentationWallmongerReplayEndedFrame = Time.frameCount;
+        }
+    }
+
+    private static int BossPresentationWallmongerReplayPart(string name)
+    {
+        if (name == null) return -1;
+        int mark = name.LastIndexOf('_');
+        if (mark < 0 || mark + 1 >= name.Length) return -1;
+        int part;
+        if (!int.TryParse(name.Substring(mark + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out part))
+            return -1;
+        return part;
+    }
+
+    private static string BossPresentationWallmongerDeathPartName(int part)
+    {
+        // Same order as the product's sampler enum (src/EtgMultiplayerDemonWallDeathSampler.cs:14).
+        if (part == 0) return "Body";
+        if (part == 1) return "DeathEyes";
+        if (part == 2) return "DeathOil";
+        if (part == 3) return "Eyes";
+        if (part == 4) return "Mouth";
+        if (part == 5) return "Spew";
+        if (part == 6) return "Shadow";
+        return "-";
+    }
+
+    // ---------------------------------------------------------------- staging helpers
+    private int bossPresentationWallmongerSteers;
+
+    private void BossPresentationWallmongerSteerPlayer()
+    {
+        if (bossPresentationWallmongerPlayer == null || bossPresentationWallmongerRoom == null
+            || bossPresentationWallmongerActor == null || bossPresentationWallmongerActor.specRigidbody == null) return;
+        Camera camera = GameManager.HasInstance && GameManager.Instance.MainCameraController != null
+            ? GameManager.Instance.MainCameraController.Camera : null;
+        float floor = bossPresentationWallmongerRoom.area.basePosition.y + BossPresentationWallmongerPlayerFloorMargin;
+        float ceiling = bossPresentationWallmongerRoom.area.basePosition.y
+            + bossPresentationWallmongerRoom.area.dimensions.y - 2f;
+        float wallBottom = bossPresentationWallmongerActor.specRigidbody.UnitBottomCenter.y;
+        float targetY = Mathf.Max(floor, Mathf.Min(wallBottom - BossPresentationWallmongerAdvanceKeepOut, ceiling));
+        if (camera != null) targetY = Mathf.Max(targetY, floor);
+        float centerX = bossPresentationWallmongerRoom.area.UnitCenter.x;
+        float targetX = centerX + (role == "A" ? 6f : -6f);
+        try
+        {
+            bossPresentationWallmongerPlayer.WarpToPoint(new Vector2(targetX, targetY), false, false);
+            bossPresentationWallmongerSteers++;
+        }
+        catch (Exception) { }
+    }
+
+    private bool BossPresentationWallmongerRestrictMotion(bool value)
+    {
+        if (bossPresentationWallmongerController == null) return false;
+        MethodInfo restrict = AccessTools.Method(typeof(DemonWallController), "RestrictMotion");
+        if (restrict == null) return false;
+        try
+        {
+            restrict.Invoke(bossPresentationWallmongerController, new object[] { value });
+            return true;
+        }
+        catch (Exception error)
+        {
+            Log("WALLMONGER restriction staging failed: " + error);
+            return false;
+        }
+    }
+
+    private IEnumerator BossPresentationWallmongerChecks()
+    {
+        PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (player == null || player.healthHaver == null)
+        {
+            InstanceFatal(false, "FAIL_HARNESS", "no primary player is available for the Wallmonger presentation entry");
+            yield break;
+        }
+        string problem = null;
+        try
+        {
+            projectileInstanceIssue = BossPresentationWallmongerIssue;
+            Application.targetFrameRate = int.Parse(Arg("-etgm-projectile-fps"), CultureInfo.InvariantCulture);
+            QualitySettings.vSyncCount = 0;
+            RoomHandler room = player.CurrentRoom;
+            instanceArenaRequested = ProjectileInstanceArena.Enabled;
+            instanceArenaIdentityOk = instanceArenaRequested && ProjectileInstanceArena.Validate(room, out problem,
+                out instanceArenaRoomIndex, out instanceArenaPrototypeIndex);
+            bossPresentationWallmongerArenaRequested = instanceArenaRequested;
+            bossPresentationWallmongerArenaIdentityOk = instanceArenaIdentityOk;
+            if (!instanceArenaIdentityOk)
+            {
+                InstanceFatal(false, "FAIL_ARENA", "Wallmonger fixture arena is not established: " + problem);
+                yield break;
+            }
+            instanceArenaEntrance = ProjectileInstanceArena.IsGeneratedEntrance(room);
+            instanceArenaIdentity = ProjectileInstanceArena.DescribePrototype(ProjectileInstanceArena.Prototype);
+            instanceArenaLayoutHash = Convert.ToUInt32(Call("LocalLayoutHash")).ToString("X8", CultureInfo.InvariantCulture);
+            bossPresentationWallmongerArenaEntrance = instanceArenaEntrance;
+            bossPresentationWallmongerArenaIdentity = instanceArenaIdentity;
+            bossPresentationWallmongerArenaLayoutHash = instanceArenaLayoutHash;
+            bossPresentationWallmongerArenaRoomIndex = instanceArenaRoomIndex;
+            bossPresentationWallmongerArenaPrototypeIndex = instanceArenaPrototypeIndex;
+            if (player.healthHaver.PreventAllDamage)
+            {
+                InstanceFatal(false, "NOT_OBSERVED", "normal damage must remain enabled");
+                yield break;
+            }
+            RequestFixtureHealth();
+            bossPresentationWallmongerPlayer = player;
+            bossPresentationWallmongerRoom = room;
+            bossPresentationWallmongerRoomWidth = room.area.dimensions.x;
+            bossPresentationWallmongerRoomHeight = room.area.dimensions.y;
+            bossPresentationWallmongerStartedFrame = Time.frameCount;
+            bossPresentationWallmongerStartedSeconds = Time.realtimeSinceStartup;
+            bossPresentationWallmongerRunning = true;
+            Vector2 center = room.area.UnitCenter;
+            // The wall is spawned above the room centre: it descends towards the player, exactly the
+            // direction its own movement behaviour pushes it. The point is published in the receipt.
+            Vector2 bossPoint = center + new Vector2(0f, 6f);
+            Vector2 playerPoint = center + new Vector2(role == "A" ? 7f : -7f, -9f);
+            player.WarpToPoint(playerPoint, false, true);
+            if (!DiscoverBossPresentationWallmonger(out problem))
+            {
+                InstanceFatal(false, "FAIL_HARNESS", problem + " scanned=" + bossPresentationWallmongerBankScanned);
+                bossPresentationWallmongerHarnessFailed = true;
+                WriteBossPresentationWallmongerEvidence();
+                yield break;
+            }
+            if (role == "A")
+            {
+                bossPresentationWallmongerActor = AIActor.Spawn(bossPresentationWallmongerPrefab, bossPoint, room,
+                    false, AIActor.AwakenAnimationType.Default, false);
+                if (bossPresentationWallmongerActor == null)
+                {
+                    InstanceFatal(false, "FAIL_HARNESS", "the matched original DemonWall actor could not be spawned");
+                    bossPresentationWallmongerHarnessFailed = true;
+                    WriteBossPresentationWallmongerEvidence();
+                    yield break;
+                }
+                bossPresentationWallmongerSpawnFrame = Time.frameCount;
+                bossPresentationWallmongerSpawnSeconds = Time.realtimeSinceStartup - bossPresentationWallmongerStartedSeconds;
+                bossPresentationWallmongerGeneric = bossPresentationWallmongerActor.GetComponent<GenericIntroDoer>();
+                bossPresentationWallmongerSpecific = bossPresentationWallmongerActor.GetComponent<DemonWallIntroDoer>();
+                bossPresentationWallmongerController = bossPresentationWallmongerActor.GetComponent<DemonWallController>();
+                bossPresentationWallmongerDeath = bossPresentationWallmongerActor.GetComponent<DemonWallDeathController>();
+                bossPresentationWallmongerMovement = FindBossPresentationWallmongerMovement(bossPresentationWallmongerActor);
+                bossPresentationWallmongerAnimator = bossPresentationWallmongerActor.spriteAnimator;
+                bossPresentationWallmongerRigidbody = bossPresentationWallmongerActor.specRigidbody;
+                bossPresentationWallmongerSprite = bossPresentationWallmongerActor.sprite;
+                bossPresentationWallmongerActor.PlayerTarget = player;
+                if (bossPresentationWallmongerDeath != null)
+                {
+                    bossPresentationWallmongerDeathEyes = bossPresentationWallmongerDeath.deathEyes;
+                    bossPresentationWallmongerDeathOil = bossPresentationWallmongerDeath.deathOil;
+                }
+                if (bossPresentationWallmongerRigidbody != null)
+                {
+                    Vector2 dims = bossPresentationWallmongerRigidbody.UnitDimensions;
+                    bossPresentationWallmongerHitboxWidth = dims.x;
+                    bossPresentationWallmongerHitboxHeight = dims.y;
+                }
+                yield return BossPresentationWallmongerWaitUntil("authority-actor-registered", delegate {
+                    try
+                    {
+                        foreach (DictionaryEntry entry in Field<IDictionary>("enemyStates"))
+                            if (Member<AIActor>(entry.Value, "actor") == bossPresentationWallmongerActor) return true;
+                    }
+                    catch (Exception) { }
+                    return false;
+                }, 10f);
+                bossPresentationWallmongerActorRegistered = true;
+            }
+            yield return Barrier("wallmonger-ready");
+            BossPresentationWallmongerEnterStage("intro");
+            if (role == "A")
+            {
+                if (bossPresentationWallmongerGeneric == null)
+                {
+                    InstanceFatal(false, "FAIL_HARNESS", "the spawned actor carries no GenericIntroDoer");
+                    bossPresentationWallmongerHarnessFailed = true;
+                    WriteBossPresentationWallmongerEvidence();
+                    yield break;
+                }
+                bossPresentationWallmongerTriggerExplicit = true;
+                bossPresentationWallmongerTriggerFrame = Time.frameCount;
+                bossPresentationWallmongerTriggerSeconds = BossPresentationWallmongerSeconds();
+                bossPresentationWallmongerIntroBeginFrame = Time.frameCount;
+                bossPresentationWallmongerGeneric.TriggerSequence(player);
+                Log("WALLMONGER-INTRO explicit TriggerSequence frame=" + bossPresentationWallmongerTriggerFrame);
+                yield return BossPresentationWallmongerWaitUntil("intro-complete", delegate {
+                    return bossPresentationWallmongerIntroCompleted;
+                }, BossPresentationWallmongerIntroTimeoutSeconds);
+                if (!bossPresentationWallmongerIntroCompleted) problem = "the original intro never finished";
+            }
+            yield return Barrier("wallmonger-intro-done");
+            BossPresentationWallmongerEnterStage("advance");
+            if (role == "A")
+            {
+                // The arena player entered before the boss existed, so the native PlayerEnteredRoom ->
+                // RestrictMotion(true) path cannot fire on its own; the controller's own private method is
+                // invoked instead and the staging source is published. The predicate itself stays native.
+                bossPresentationWallmongerRestrictorStaged = BossPresentationWallmongerRestrictMotion(true);
+                float deadline = Time.realtimeSinceStartup + BossPresentationWallmongerAdvanceSeconds;
+                float nextSteer = 0f;
+                while (Time.realtimeSinceStartup < deadline)
+                {
+                    float now = Time.realtimeSinceStartup;
+                    if (now >= nextSteer)
+                    {
+                        BossPresentationWallmongerSteerPlayer();
+                        nextSteer = now + BossPresentationWallmongerSteerInterval;
+                    }
+                    if (bossPresentationWallmongerAdvanceSeen
+                        && BossPresentationWallmongerFinite(bossPresentationWallmongerTravelUnits)
+                        && bossPresentationWallmongerTravelUnits >= BossPresentationWallmongerAdvanceTravelTarget)
+                        break;
+                    if (bossPresentationWallmongerActor != null && bossPresentationWallmongerActor.specRigidbody != null
+                        && bossPresentationWallmongerPlayer != null && bossPresentationWallmongerPlayer.specRigidbody != null
+                        && bossPresentationWallmongerActor.specRigidbody.UnitBottomCenter.y
+                            - bossPresentationWallmongerPlayer.specRigidbody.UnitCenter.y
+                            <= BossPresentationWallmongerAdvanceKeepOut * .75f)
+                        break;
+                    yield return null;
+                }
+                bossPresentationWallmongerAdvanceFinished = true;
+                bossPresentationWallmongerAdvanceEndFrame = Time.frameCount;
+                bossPresentationWallmongerAdvanceEndSeconds = BossPresentationWallmongerSeconds();
+                Log("WALLMONGER-ADVANCE done travel=" + bossPresentationWallmongerTravelUnits
+                    + " formulaRows=" + bossPresentationWallmongerFormulaRows
+                    + " formulaBad=" + bossPresentationWallmongerFormulaBad
+                    + " steers=" + bossPresentationWallmongerSteers);
+            }
+            yield return Barrier("wallmonger-advance-done");
+            BossPresentationWallmongerEnterStage("death");
+            if (role == "A")
+            {
+                HealthHaver health = bossPresentationWallmongerActor == null ? null : bossPresentationWallmongerActor.healthHaver;
+                if (health == null)
+                {
+                    InstanceFatal(false, "FAIL_HARNESS", "the spawned actor lost its health haver before the death");
+                    bossPresentationWallmongerHarnessFailed = true;
+                    WriteBossPresentationWallmongerEvidence();
+                    yield break;
+                }
+                bossPresentationWallmongerDeathViaHealthHaver = true;
+                bossPresentationWallmongerDeathFrame = Time.frameCount;
+                bossPresentationWallmongerDeathSeconds = BossPresentationWallmongerSeconds();
+                health.ApplyDamage(health.GetCurrentHealth() + health.Armor + 100000f, Vector2.right,
+                    "etgm-wallmonger-presentation", CoreDamageTypes.None, DamageCategory.Unstoppable, true, null, true);
+                yield return BossPresentationWallmongerWaitUntil("death-eyes", delegate {
+                    return bossPresentationWallmongerEyesSeen || bossPresentationWallmongerActor == null;
+                }, BossPresentationWallmongerDeathTimeoutSeconds);
+                yield return BossPresentationWallmongerWaitUntil("actor-destroyed", delegate {
+                    return bossPresentationWallmongerActor == null;
+                }, BossPresentationWallmongerDeathTimeoutSeconds);
+                yield return new WaitForSeconds(.75f);
+            }
+            yield return Barrier("wallmonger-death-done");
+            BossPresentationWallmongerEnterStage("retire");
+            if (role == "A")
+                yield return BossPresentationWallmongerWaitUntil("camera-release", delegate {
+                    return bossPresentationWallmongerCameraReleaseSeen;
+                }, BossPresentationWallmongerReplicaDeadlineSeconds);
+            else
+                yield return BossPresentationWallmongerWaitUntil("replay-ended", delegate {
+                    return bossPresentationWallmongerReplayEnded;
+                }, BossPresentationWallmongerReplicaDeadlineSeconds);
+            yield return Barrier("wallmonger-retire-done");
+            BossPresentationWallmongerEnterStage("done");
+            BossPresentationWallmongerEvaluate();
+        }
+        finally
+        {
+            bossPresentationWallmongerRunning = false;
+            if (bossPresentationWallmongerStatus == "INCOMPLETE" && !bossPresentationWallmongerHarnessFailed)
+                bossPresentationWallmongerStatus = bossPresentationWallmongerGroupsOrder.Count == 0 ? "FAIL_HARNESS" : (bossPresentationWallmongerProductFailed ? "FAIL_PRODUCT" : "PASS");
+            WriteBossPresentationWallmongerEvidence();
+        }
+    }
+
+    // ---------------------------------------------------------------- checks / conclusions
+    private void BossPresentationWallmongerCheck(string group, bool passed, string name, string observed)
+    {
+        if (!bossPresentationWallmongerGroups.ContainsKey(group))
+        {
+            bossPresentationWallmongerGroups[group] = new List<string>();
+            bossPresentationWallmongerGroupsOrder.Add(group);
+        }
+        List<string> names = bossPresentationWallmongerGroups[group];
+        if (!names.Contains(name)) names.Add(name);
+        if (!passed) bossPresentationWallmongerProductFailed = true;
+        if (bossPresentationWallmongerChecks.Count >= BossPresentationWallmongerCheckRowsCap)
+        {
+            bossPresentationWallmongerCheckRowsDropped++;
+            return;
+        }
+        bossPresentationWallmongerChecks.Add(ChancebulonObject("group", group, "name", name,
+            "passed", passed, "observed", observed));
+    }
+
+    private void BossPresentationWallmongerUnobserved(string group, string name, string why)
+    {
+        bossPresentationWallmongerUnobserved.Add(group + ":" + name + " = " + why);
+    }
+
+    private void BossPresentationWallmongerUncoveredItem(string name, string why)
+    {
+        bossPresentationWallmongerUncovered.Add(name + " = " + why);
+    }
+
+    private void BossPresentationWallmongerEvaluate()
+    {
+        bool host = role == "A";
+        // Coverage boundaries this fixture cannot reach are published by name and file:line; they are
+        // never folded into "passed".
+        BossPresentationWallmongerUncoveredItem("UNCOVERED(product-gap:wallmonger-combat-camera)",
+            "src/EtgMultiplayerBosses.cs:542-560 writes the client camera only while an intro frame is running;"
+            + " the combat lock/advance is native decompiled/DemonWallController.cs:43-66,:224-237 and"
+            + " decompiled/DemonWallMovementBehavior.cs:33-59 (src frozen, registered only)");
+        BossPresentationWallmongerUncoveredItem("UNCOVERED(product-gap:client-boss-intro-animation)",
+            "src/EtgMultiplayerBosses.cs:199-233,:588,:791 admit client boss intro animation for Gatling Gull only");
+        BossPresentationWallmongerUncoveredItem("UNCOVERED(product-gap:wallmonger-camera-release)",
+            "the client never takes the lock, so the native release/restore path"
+            + " (decompiled/DemonWallController.cs:68-87,:131-140) has no client counterpart to assert");
+        BossPresentationWallmongerUncoveredItem("UNCOVERED(arena-geometry-vs-native-hollow-room)",
+            "the fixture arena is the frozen 40x30 ENTRANCE room (tests/RealPlayProjectileInstanceArena.cs:225-243);"
+            + " the native Hollow boss room, its wall width and its final travel are not this room");
+        BossPresentationWallmongerUncoveredItem("UNCOVERED(arena-trigger-route)",
+            "the arena has no native boss trigger zone; the entrance is the original"
+            + " GenericIntroDoer.TriggerSequence called explicitly and published as explicit");
+        BossPresentationWallmongerUncoveredItem("UNCOVERED(restriction-blocked-movement-not-driven)",
+            "the restrictor install/remove and the inaccessible-cell counts are observed; real blocked movement"
+            + " needs live input and is not claimed here");
+        BossPresentationWallmongerUncoveredItem("UNCOVERED(n3-no-independent-form-change)",
+            "the controller has only Intro/LockCamera/Dead (decompiled/DemonWallController.cs:7-12); no independent"
+            + " phase change is invented or inferred from a similar boss");
+        BossPresentationWallmongerUncoveredItem("UNCOVERED(challenge-wallmonger-variant)",
+            "#118 challenge variant (two wall snipers, long laser) is a different ticket"
+            + " (docs/current/boss-presentation-discovery-20261016.md:2558-2610)");
+        BossPresentationWallmongerUncoveredItem("UNCOVERED(spew-goop-attacks)",
+            "the spew/goop attacks belong to #69 (tests/projectile-instances/demonwall-spew-wall.json); their"
+            + " trajectories are not re-closed here");
+
+        // objectExists
+        BossPresentationWallmongerCheck("objectExists",
+            string.Equals(bossPresentationWallmongerEnemyGuid, BossPresentationWallmongerGuid, StringComparison.Ordinal),
+            "binding-guid-matches", "guid=" + bossPresentationWallmongerEnemyGuid
+                + " matches=" + bossPresentationWallmongerBankMatches + " scanned=" + bossPresentationWallmongerBankScanned);
+        BossPresentationWallmongerCheck("objectExists", bossPresentationWallmongerArenaIdentityOk,
+            "arena-identity", bossPresentationWallmongerArenaIdentity + " entrance=" + bossPresentationWallmongerArenaEntrance
+                + " layout=" + bossPresentationWallmongerArenaLayoutHash);
+        if (host)
+        {
+            BossPresentationWallmongerCheck("objectExists", bossPresentationWallmongerSpawnFrame >= 0,
+                "actor-spawned", "spawnFrame=" + bossPresentationWallmongerSpawnFrame
+                    + " registered=" + bossPresentationWallmongerActorRegistered);
+            BossPresentationWallmongerCheck("objectExists", bossPresentationWallmongerGeneric != null
+                && bossPresentationWallmongerSpecific != null && bossPresentationWallmongerController != null
+                && bossPresentationWallmongerDeath != null && bossPresentationWallmongerMovement != null,
+                "component-family", "generic=" + (bossPresentationWallmongerGeneric != null)
+                    + " specific=" + (bossPresentationWallmongerSpecific != null)
+                    + " controller=" + (bossPresentationWallmongerController != null)
+                    + " death=" + (bossPresentationWallmongerDeath != null)
+                    + " movement=" + (bossPresentationWallmongerMovement != null));
+        }
+        else
+        {
+            BossPresentationWallmongerCheck("objectExists", bossPresentationWallmongerReplicaSeen, "replica-seen",
+                "firstFrame=" + bossPresentationWallmongerReplicaFirstFrame + " onScreen="
+                    + bossPresentationWallmongerReplicaOnScreen + " samples=" + bossPresentationWallmongerReplicaSamples);
+        }
+
+        // entry (N1)
+        if (host)
+        {
+            BossPresentationWallmongerCheck("entry", bossPresentationWallmongerTriggerExplicit && bossPresentationWallmongerIntroCompleted,
+                "intro-completed", "trigger=" + bossPresentationWallmongerTriggerFrame
+                    + " begin=" + bossPresentationWallmongerIntroBeginFrame
+                    + " end=" + bossPresentationWallmongerIntroEndFrame
+                    + " phases=" + bossPresentationWallmongerPhasesSeen.Count);
+            BossPresentationWallmongerCheck("entry", bossPresentationWallmongerPhasesSeen.Contains(0)
+                && bossPresentationWallmongerPhasesSeen.Contains(4), "intro-phases",
+                "seen=" + bossPresentationWallmongerPhasesSeen.Count + "[" + string.Join(",", BossPresentationWallmongerPhaseList().ConvertAll(delegate(int value) { return value.ToString(CultureInfo.InvariantCulture); }).ToArray()) + "]");
+            string expectedClip = bossPresentationWallmongerSpecific == null ? null : bossPresentationWallmongerSpecific.preIntro;
+            BossPresentationWallmongerCheck("entry", expectedClip != null
+                && bossPresentationWallmongerIntroClips.Contains(expectedClip), "intro-clip",
+                "preIntro=" + (expectedClip ?? "-") + " seen=" + string.Join("|", new List<string>(bossPresentationWallmongerIntroClips).ToArray()));
+            BossPresentationWallmongerCheck("entry", bossPresentationWallmongerIntroCameraTaken, "intro-camera-taken",
+                "manualControlAtEnd=" + bossPresentationWallmongerIntroCameraTaken
+                    + " isBossIntroSeen=" + bossPresentationWallmongerIntroBossSeen);
+        }
+        else
+        {
+            BossPresentationWallmongerCheck("entry", bossPresentationWallmongerReplicaSeen
+                && bossPresentationWallmongerReplicaRows.Count > 0, "replica-rows",
+                "rows=" + bossPresentationWallmongerReplicaRows.Count + " onScreen=" + bossPresentationWallmongerReplicaOnScreen);
+        }
+
+        // wall advance (N2 moving room wall)
+        if (host)
+        {
+            BossPresentationWallmongerCheck("wallAdvance", bossPresentationWallmongerLockSeen, "wall-lock-seen",
+                "lockFrame=" + bossPresentationWallmongerLockFrame + " state=" + bossPresentationWallmongerControllerStateSeen);
+            BossPresentationWallmongerCheck("wallAdvance", bossPresentationWallmongerAdvanceStartFrame >= 0,
+                "advance-started", "startFrame=" + bossPresentationWallmongerAdvanceStartFrame
+                    + " startY=" + BossPresentationWallmongerFormat(bossPresentationWallmongerStartY));
+            BossPresentationWallmongerCheck("wallAdvance", bossPresentationWallmongerFormulaRows >= 30
+                && bossPresentationWallmongerFormulaBad == 0, "advance-formula",
+                "rows=" + bossPresentationWallmongerFormulaRows + " bad=" + bossPresentationWallmongerFormulaBad
+                    + " maxResidual=" + BossPresentationWallmongerFormat(bossPresentationWallmongerFormulaResidualMax));
+            BossPresentationWallmongerCheck("wallAdvance", BossPresentationWallmongerFinite(bossPresentationWallmongerXDrift)
+                && bossPresentationWallmongerXDrift <= .05f, "advance-x-constant",
+                "xDrift=" + BossPresentationWallmongerFormat(bossPresentationWallmongerXDrift));
+            BossPresentationWallmongerCheck("wallAdvance", BossPresentationWallmongerFinite(bossPresentationWallmongerTravelUnits)
+                && bossPresentationWallmongerTravelUnits >= 1.5f, "advance-travel",
+                "travel=" + BossPresentationWallmongerFormat(bossPresentationWallmongerTravelUnits)
+                    + " seconds=" + BossPresentationWallmongerFormat(BossPresentationWallmongerAdvanceSecondsSpan())
+                    + " velocityRows=" + bossPresentationWallmongerVelocityRows);
+            BossPresentationWallmongerCheck("wallAdvance", bossPresentationWallmongerAdvanceRowsDropped == 0,
+                "advance-rows-complete", "rows=" + bossPresentationWallmongerWallRows.Count
+                    + " dropped=" + bossPresentationWallmongerAdvanceRowsDropped);
+        }
+        else
+        {
+            CheckReplicaWallMoves();
+        }
+
+        // camera (N2 / N4 / N5)
+        if (host)
+        {
+            BossPresentationWallmongerCheck("camera", bossPresentationWallmongerCameraWallMatchRows > 0
+                && bossPresentationWallmongerCameraWallBadRows == 0, "camera-follows-wall",
+                "rows=" + bossPresentationWallmongerCameraWallMatchRows + " bad=" + bossPresentationWallmongerCameraWallBadRows
+                    + " maxResidual=" + BossPresentationWallmongerFormat(bossPresentationWallmongerCameraWallResidualMax));
+            BossPresentationWallmongerCheck("camera", bossPresentationWallmongerCameraManualRows > 0, "camera-manual",
+                "manualRows=" + bossPresentationWallmongerCameraManualRows + " rows=" + bossPresentationWallmongerCameraRows.Count);
+            BossPresentationWallmongerCheck("camera", bossPresentationWallmongerCameraReleaseSeen, "camera-release",
+                "releaseFrame=" + bossPresentationWallmongerCameraReleaseFrame
+                    + " trackingPlausible=" + bossPresentationWallmongerCameraTrackingRestored);
+            BossPresentationWallmongerCheck("camera", bossPresentationWallmongerCameraFixtureFrames == 0,
+                "camera-no-fixture-takeover", "fixtureFrames=" + bossPresentationWallmongerCameraFixtureFrames
+                    + " nativeFrames=" + bossPresentationWallmongerCameraNativeFrames);
+        }
+        else
+        {
+            BossPresentationWallmongerCheck("camera", bossPresentationWallmongerCameraRows.Count > 0, "client-camera-rows",
+                "rows=" + bossPresentationWallmongerCameraRows.Count + " nativeManualRows="
+                    + bossPresentationWallmongerCameraNativeManualRows + " bossFrameRows=" + bossPresentationWallmongerBossFrameRows);
+            BossPresentationWallmongerCheck("camera", bossPresentationWallmongerBossFrameRows > 0, "client-boss-frames",
+                "rows=" + bossPresentationWallmongerBossFrameRows + " dropped=" + bossPresentationWallmongerBossFrameRowsDropped);
+        }
+
+        // restriction / accessibility (WA relation)
+        if (host)
+        {
+            BossPresentationWallmongerCheck("restriction", bossPresentationWallmongerRestrictorInstalled
+                && bossPresentationWallmongerRestrictorStaged, "restriction-installed",
+                "staged=" + bossPresentationWallmongerRestrictorStaged + " frame=" + bossPresentationWallmongerRestrictorFrame
+                    + " restrictedCells=" + bossPresentationWallmongerInaccessibleCells);
+            BossPresentationWallmongerCheck("restriction", bossPresentationWallmongerRestrictorCleared,
+                "restriction-cleared", "clearFrame=" + bossPresentationWallmongerRestrictorClearFrame
+                    + " inaccessibleCleared=" + bossPresentationWallmongerInaccessibleClearedCells);
+        }
+
+        // death eyes (N4)
+        if (host)
+        {
+            BossPresentationWallmongerCheck("deathEyes", bossPresentationWallmongerEyesSeen, "eyes-activated",
+                "frame=" + bossPresentationWallmongerEyesActivateFrame + " clip=" + bossPresentationWallmongerEyesClip
+                    + " spriteIds=" + bossPresentationWallmongerEyesSprites.Count);
+            BossPresentationWallmongerCheck("deathEyes", !bossPresentationWallmongerEyesSeen
+                || bossPresentationWallmongerDeathClipStartFrame < 0
+                || bossPresentationWallmongerEyesActivateFrame <= bossPresentationWallmongerDeathClipStartFrame,
+                "eyes-before-death-clip", "eyesFrame=" + bossPresentationWallmongerEyesActivateFrame
+                    + " deathClipFrame=" + bossPresentationWallmongerDeathClipStartFrame);
+            BossPresentationWallmongerCheck("deathEyes", bossPresentationWallmongerEyesFinished, "eyes-finished",
+                "deactivateFrame=" + bossPresentationWallmongerEyesDeactivateFrame
+                    + " visibleRows=" + bossPresentationWallmongerEyesVisibleRows);
+        }
+        else
+        {
+            BossPresentationWallmongerCheck("deathEyes", bossPresentationWallmongerReplayPartSeen[1], "replay-eyes",
+                "part1=DeathEyes rows=" + bossPresentationWallmongerReplayRows.Count);
+        }
+
+        // death oil (N4)
+        if (host)
+        {
+            BossPresentationWallmongerCheck("deathOil", bossPresentationWallmongerOilEventSeen, "oil-event",
+                "frame=" + bossPresentationWallmongerOilEventFrame + " clip=" + bossPresentationWallmongerOilEventClip
+                    + " events=" + bossPresentationWallmongerOilEventCount);
+            BossPresentationWallmongerCheck("deathOil", bossPresentationWallmongerOilSeen, "oil-activated",
+                "frame=" + bossPresentationWallmongerOilActivateFrame + " clip=" + bossPresentationWallmongerOilClip
+                    + " spriteIds=" + bossPresentationWallmongerOilSprites.Count);
+            BossPresentationWallmongerCheck("deathOil", !bossPresentationWallmongerOilSeen
+                || bossPresentationWallmongerOilActivateFrame > bossPresentationWallmongerEyesActivateFrame,
+                "oil-after-eyes", "oilFrame=" + bossPresentationWallmongerOilActivateFrame
+                    + " eyesFrame=" + bossPresentationWallmongerEyesActivateFrame);
+            BossPresentationWallmongerCheck("deathOil", bossPresentationWallmongerOilFinished, "oil-finished",
+                "deactivateFrame=" + bossPresentationWallmongerOilDeactivateFrame
+                    + " visibleRows=" + bossPresentationWallmongerOilVisibleRows);
+        }
+        else
+        {
+            BossPresentationWallmongerCheck("deathOil", bossPresentationWallmongerReplayPartSeen[2], "replay-oil",
+                "part2=DeathOil rows=" + bossPresentationWallmongerReplayRows.Count);
+        }
+
+        // death body (N4)
+        if (host)
+        {
+            BossPresentationWallmongerCheck("deathBody", bossPresentationWallmongerDeathViaHealthHaver,
+                "death-via-healthhaver", "deathFrame=" + bossPresentationWallmongerDeathFrame);
+            BossPresentationWallmongerCheck("deathBody", bossPresentationWallmongerPreDeathSeen, "death-predeath",
+                "preDeathFrame=" + bossPresentationWallmongerPreDeathFrame);
+            BossPresentationWallmongerCheck("deathBody", bossPresentationWallmongerDeathClipSeen, "death-clip",
+                "clip=" + bossPresentationWallmongerDeathClip + " start=" + bossPresentationWallmongerDeathClipStartFrame
+                    + " end=" + bossPresentationWallmongerDeathClipEndFrame);
+            BossPresentationWallmongerCheck("deathBody", bossPresentationWallmongerSinkSeen, "death-sink",
+                "targetHeight=" + BossPresentationWallmongerFormat(BossPresentationWallmongerSinkHeight));
+            BossPresentationWallmongerCheck("deathBody", bossPresentationWallmongerStealthDeath
+                && bossPresentationWallmongerPersistsOnDeath, "death-stealth-persists",
+                "stealth=" + bossPresentationWallmongerStealthDeath + " persists=" + bossPresentationWallmongerPersistsOnDeath);
+            BossPresentationWallmongerCheck("deathBody", bossPresentationWallmongerCollidersFlipped, "death-colliders",
+                "colliders=" + bossPresentationWallmongerColliderFlipCount);
+            BossPresentationWallmongerCheck("deathBody", bossPresentationWallmongerActorDestroyed
+                && bossPresentationWallmongerDeathAnimComplete, "death-actor-destroyed",
+                "frame=" + bossPresentationWallmongerActorDestroyedFrame);
+        }
+
+        // retire (N5)
+        if (!host)
+        {
+            BossPresentationWallmongerCheck("retire", bossPresentationWallmongerReplayTerminalSeen, "replay-terminal",
+                "terminal=" + bossPresentationWallmongerReplayTerminalSeen);
+            BossPresentationWallmongerCheck("retire", bossPresentationWallmongerReplayPartSeen[0], "replay-body",
+                "part0=Body seen=" + bossPresentationWallmongerReplayPartSeen[0]);
+            BossPresentationWallmongerCheck("retire", bossPresentationWallmongerReplayEnded, "replay-ended",
+                "endedFrame=" + bossPresentationWallmongerReplayEndedFrame + " errors=" + bossPresentationWallmongerReplayErrors);
+            BossPresentationWallmongerCheck("retire", bossPresentationWallmongerReplicaRemoved, "replica-retired",
+                "removedFrame=" + bossPresentationWallmongerReplicaRemovedFrame);
+        }
+        else
+        {
+            BossPresentationWallmongerCheck("retire", bossPresentationWallmongerActorDestroyed, "actor-retired",
+                "destroyedFrame=" + bossPresentationWallmongerActorDestroyedFrame);
+        }
+
+        // performance (measurement only, no threshold)
+        BossPresentationWallmongerCheck("performance", bossPresentationWallmongerFrameDeltas.Count >= 200,
+            "frames-sampled", "frames=" + bossPresentationWallmongerFrameDeltas.Count
+                + " dropped=" + bossPresentationWallmongerFrameDeltasDropped);
+
+        // unobserved: anything this window failed to obtain is named here instead of being assumed.
+        if (host && !bossPresentationWallmongerIntroCompleted)
+            BossPresentationWallmongerUnobserved("entry", "intro-completed", "the original intro never finished in the window");
+        if (host && !bossPresentationWallmongerLockSeen)
+            BossPresentationWallmongerUnobserved("wallAdvance", "wall-lock", "the controller never entered LockCamera");
+        if (host && bossPresentationWallmongerAdvanceRowsDropped != 0)
+            BossPresentationWallmongerUnobserved("wallAdvance", "rows", "advance rows were dropped by the cap");
+        if (host && !bossPresentationWallmongerEyesSeen)
+            BossPresentationWallmongerUnobserved("deathEyes", "eyes", "the death eyes object never became visible");
+        if (host && !bossPresentationWallmongerOilSeen)
+            BossPresentationWallmongerUnobserved("deathOil", "oil", "the death oil object never became visible");
+        if (host && !bossPresentationWallmongerCameraReleaseSeen)
+            BossPresentationWallmongerUnobserved("camera", "release", "the camera never left manual control after the destroy");
+        if (!host && !bossPresentationWallmongerReplicaSeen)
+            BossPresentationWallmongerUnobserved("objectExists", "replica", "the product never created the boss replica on this peer");
+        if (!host && !bossPresentationWallmongerReplaySeen)
+            BossPresentationWallmongerUnobserved("retire", "replay", "the 0xBE death stream never drew a client part");
+        if (!host && bossPresentationWallmongerReplayRowsDropped > 0)
+            BossPresentationWallmongerUnobserved("retire", "replay-rows", "replay rows were dropped by the cap");
+        if (bossPresentationWallmongerCameraFixtureFrames > 0)
+            BossPresentationWallmongerUnobserved("camera", "fixture-takeover",
+                "the room camera fixture owned frames; native camera behaviour is not asserted there");
+    }
+
+    private List<int> BossPresentationWallmongerPhaseList()
+    {
+        List<int> list = new List<int>(bossPresentationWallmongerPhasesSeen);
+        list.Sort();
+        return list;
+    }
+
+    private float BossPresentationWallmongerAdvanceSecondsSpan()
+    {
+        if (!BossPresentationWallmongerFinite(bossPresentationWallmongerAdvanceStartSeconds)
+            || !BossPresentationWallmongerFinite(bossPresentationWallmongerAdvanceEndSeconds)) return float.NaN;
+        return bossPresentationWallmongerAdvanceEndSeconds - bossPresentationWallmongerAdvanceStartSeconds;
+    }
+
+    private static string BossPresentationWallmongerFormat(float value)
+    {
+        if (!BossPresentationWallmongerFinite(value)) return "-";
+        return value.ToString("F3", CultureInfo.InvariantCulture);
+    }
+
+    private void CheckReplicaWallMoves()
+    {
+        float firstY = float.NaN, lastY = float.NaN;
+        int rows = bossPresentationWallmongerReplicaRows.Count;
+        for (int i = 0; i < rows; i++)
+        {
+            object value;
+            if (!bossPresentationWallmongerReplicaRows[i].TryGetValue("y", out value)) continue;
+            float y = Convert.ToSingle(value, CultureInfo.InvariantCulture);
+            if (!BossPresentationWallmongerFinite(y)) continue;
+            if (!BossPresentationWallmongerFinite(firstY)) firstY = y;
+            lastY = y;
+        }
+        float drop = BossPresentationWallmongerFinite(firstY) && BossPresentationWallmongerFinite(lastY)
+            ? firstY - lastY : float.NaN;
+        BossPresentationWallmongerCheck("replica", rows >= 30 && BossPresentationWallmongerFinite(drop) && drop >= .5f,
+            "replica-wall-moves", "rows=" + rows + " firstY=" + BossPresentationWallmongerFormat(firstY)
+                + " lastY=" + BossPresentationWallmongerFormat(lastY) + " drop=" + BossPresentationWallmongerFormat(drop)
+                + " controller=" + bossPresentationWallmongerReplicaControllerSeen
+                + " cameraLocked=" + bossPresentationWallmongerReplicaCameraLocked);
+    }
+
+    private Dictionary<string, object> BossPresentationWallmongerPerformance()
+    {
+        List<float> deltas = bossPresentationWallmongerFrameDeltas;
+        float p50 = ProjectileCasePercentile(deltas, .5f) * 1000f;
+        float p95 = ProjectileCasePercentile(deltas, .95f) * 1000f;
+        float p99 = ProjectileCasePercentile(deltas, .99f) * 1000f;
+        float maximum = 0f;
+        int over50 = 0, over100 = 0;
+        for (int i = 0; i < deltas.Count; i++)
+        {
+            float ms = deltas[i] * 1000f;
+            if (ms > maximum) maximum = ms;
+            if (ms > 50f) over50++;
+            if (ms > 100f) over100++;
+        }
+        return ChancebulonObject("p50Ms", p50, "p95Ms", p95, "p99Ms", p99, "maximumMs", maximum,
+            "framesOver50", over50, "framesOver100", over100,
+            "frames", deltas.Count, "framesDropped", bossPresentationWallmongerFrameDeltasDropped);
+    }
+
+    private void WriteBossPresentationWallmongerEvidence()
+    {
+        if (bossPresentationWallmongerWriting) return;
+        bossPresentationWallmongerWriting = true;
+        try
+        {
+            List<Dictionary<string, object>> groups = new List<Dictionary<string, object>>();
+            bool allPassed = true;
+            for (int g = 0; g < bossPresentationWallmongerGroupsOrder.Count; g++)
+            {
+                string group = bossPresentationWallmongerGroupsOrder[g];
+                List<string> names = bossPresentationWallmongerGroups[group];
+                List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
+                bool passed = true;
+                for (int i = 0; i < bossPresentationWallmongerChecks.Count; i++)
+                {
+                    Dictionary<string, object> row = bossPresentationWallmongerChecks[i];
+                    if (!string.Equals(Convert.ToString(row["group"]), group, StringComparison.Ordinal)) continue;
+                    rows.Add(row);
+                    if (!Convert.ToBoolean(row["passed"])) passed = false;
+                }
+                bool blocked = false;
+                for (int i = 0; i < bossPresentationWallmongerUnobserved.Count; i++)
+                    if (bossPresentationWallmongerUnobserved[i].StartsWith(group + ":", StringComparison.Ordinal)) blocked = true;
+                if (rows.Count == 0) passed = false;
+                if (blocked) passed = false;
+                for (int i = 0; i < names.Count; i++)
+                {
+                    bool seen = false;
+                    for (int r = 0; r < rows.Count; r++)
+                        if (string.Equals(Convert.ToString(rows[r]["name"]), names[i], StringComparison.Ordinal)) seen = true;
+                    if (!seen) { passed = false; blocked = true; }
+                }
+                if (!passed) allPassed = false;
+                groups.Add(ChancebulonObject("group", group, "passed", passed, "checks", rows, "unobserved", blocked));
+            }
+            bool incomplete = bossPresentationWallmongerGroupsOrder.Count == 0 || bossPresentationWallmongerChecks.Count == 0;
+            bool harness = bossPresentationWallmongerHarnessFailed || incomplete || (!string.Equals(bossPresentationWallmongerStatus, "PASS", StringComparison.Ordinal) && !string.Equals(bossPresentationWallmongerStatus, "FAIL_PRODUCT", StringComparison.Ordinal));
+            bool passedOverall = allPassed && !harness && bossPresentationWallmongerUnobserved.Count == 0;
+
+            Dictionary<string, object> binding = ChancebulonObject(
+                "enemyGuid", bossPresentationWallmongerEnemyGuid, "entry", bossPresentationWallmongerEnemyName,
+                "prefab", bossPresentationWallmongerPrefabName, "discovery", "EnemyDatabase",
+                "guidMatchesProduct", string.Equals(bossPresentationWallmongerEnemyGuid, BossPresentationWallmongerGuid,
+                    StringComparison.Ordinal),
+                "collection", BossPresentationWallmongerCollection,
+                "scanned", bossPresentationWallmongerBankScanned, "matches", bossPresentationWallmongerBankMatches,
+                "rejectNoIntro", bossPresentationWallmongerRejectNoIntro,
+                "rejectNoSpecificDoer", bossPresentationWallmongerRejectNoSpecific,
+                "rejectNoController", bossPresentationWallmongerRejectNoController,
+                "rejectNoMovement", bossPresentationWallmongerRejectNoMovement,
+                "rejectNoDeathController", bossPresentationWallmongerRejectNoDeath,
+                "rejectNoDeathParts", bossPresentationWallmongerRejectNoParts,
+                "rejectNoHealthHaver", bossPresentationWallmongerRejectNoHealth,
+                "rejectNotBoss", bossPresentationWallmongerRejectNotBoss,
+                "rejectDuplicate", bossPresentationWallmongerRejectDuplicate,
+                "scan", bossPresentationWallmongerScan);
+            Dictionary<string, object> entry = ChancebulonObject(
+                "trigger", bossPresentationWallmongerTriggerExplicit ? "explicit-TriggerSequence" : "none",
+                "triggerFrame", bossPresentationWallmongerTriggerFrame,
+                "triggerSeconds", bossPresentationWallmongerTriggerSeconds,
+                "introBeginFrame", bossPresentationWallmongerIntroBeginFrame,
+                "introEndFrame", bossPresentationWallmongerIntroEndFrame,
+                "introCompleted", bossPresentationWallmongerIntroCompleted,
+                "runningSeen", bossPresentationWallmongerIntroRunningSeen,
+                "isBossIntroSeen", bossPresentationWallmongerIntroBossSeen,
+                "phases", BossPresentationWallmongerPhaseList(),
+                "phaseRows", bossPresentationWallmongerPhaseRows, "phaseRowsDropped", bossPresentationWallmongerIntroRowsDropped,
+                "clip", bossPresentationWallmongerIntroClip,
+                "clips", new List<string>(bossPresentationWallmongerIntroClips),
+                "preIntro", bossPresentationWallmongerSpecific == null ? "-" : bossPresentationWallmongerSpecific.preIntro,
+                "cameraTakenByIntro", bossPresentationWallmongerIntroCameraTaken,
+                "cameraRows", bossPresentationWallmongerIntroCameraRows,
+                "cameraRowsDropped", bossPresentationWallmongerIntroCameraRowsDropped);
+            Dictionary<string, object> wall = ChancebulonObject(
+                "locked", bossPresentationWallmongerLockSeen, "lockFrame", bossPresentationWallmongerLockFrame,
+                "controllerState", bossPresentationWallmongerControllerStateSeen,
+                "advanceStartFrame", bossPresentationWallmongerAdvanceStartFrame,
+                "advanceEndFrame", bossPresentationWallmongerAdvanceEndFrame,
+                "advanceSeconds", BossPresentationWallmongerAdvanceSecondsSpan(),
+                "startX", bossPresentationWallmongerStartX, "startY", bossPresentationWallmongerStartY,
+                "lastX", bossPresentationWallmongerLastX, "lastY", bossPresentationWallmongerLastY,
+                "travelUnits", bossPresentationWallmongerTravelUnits, "xDrift", bossPresentationWallmongerXDrift,
+                "velocityRows", bossPresentationWallmongerVelocityRows,
+                "lowestGoalY", bossPresentationWallmongerLowestGoalY,
+                "hitboxWidth", bossPresentationWallmongerHitboxWidth, "hitboxHeight", bossPresentationWallmongerHitboxHeight,
+                "roomWidth", bossPresentationWallmongerRoomWidth, "roomHeight", bossPresentationWallmongerRoomHeight,
+                "speed", BossPresentationWallmongerSpeed, "sinPeriod", BossPresentationWallmongerSinPeriod,
+                "sinMagnitude", BossPresentationWallmongerSinMagnitude,
+                "formulaRows", bossPresentationWallmongerFormulaRows, "formulaRowsBad", bossPresentationWallmongerFormulaBad,
+                "formulaResidualMax", bossPresentationWallmongerFormulaResidualMax,
+                "tolerance", BossPresentationWallmongerWallTolerance,
+                "steers", bossPresentationWallmongerSteers,
+                "rows", bossPresentationWallmongerWallRows, "rowsDropped", bossPresentationWallmongerAdvanceRowsDropped);
+            Dictionary<string, object> camera = ChancebulonObject(
+                "manualRows", bossPresentationWallmongerCameraManualRows,
+                "releaseSeen", bossPresentationWallmongerCameraReleaseSeen,
+                "releaseFrame", bossPresentationWallmongerCameraReleaseFrame,
+                "trackingPlausible", bossPresentationWallmongerCameraTrackingRestored,
+                "releaseRowsDropped", bossPresentationWallmongerCameraReleaseRowsDropped,
+                "fixtureFrames", bossPresentationWallmongerCameraFixtureFrames,
+                "nativeFrames", bossPresentationWallmongerCameraNativeFrames,
+                "wallMatchRows", bossPresentationWallmongerCameraWallMatchRows,
+                "wallMatchBadRows", bossPresentationWallmongerCameraWallBadRows,
+                "wallMatchResidualMax", bossPresentationWallmongerCameraWallResidualMax,
+                "wallMatchTolerance", BossPresentationWallmongerCameraTolerance,
+                "clientNativeManualRows", bossPresentationWallmongerCameraNativeManualRows,
+                "rows", bossPresentationWallmongerCameraRows, "rowsDropped", bossPresentationWallmongerCameraRowsDropped);
+            Dictionary<string, object> restriction = ChancebulonObject(
+                "staged", bossPresentationWallmongerRestrictorStaged,
+                "source", bossPresentationWallmongerRestrictorStaged ? "explicit-native-RestrictMotion(true)" : "none",
+                "installed", bossPresentationWallmongerRestrictorInstalled,
+                "installedFrame", bossPresentationWallmongerRestrictorFrame,
+                "cleared", bossPresentationWallmongerRestrictorCleared,
+                "clearedFrame", bossPresentationWallmongerRestrictorClearFrame,
+                "inaccessibleCellsMax", bossPresentationWallmongerInaccessibleCells,
+                "inaccessibleCellsCleared", bossPresentationWallmongerInaccessibleClearedCells);
+            Dictionary<string, object> eyes = ChancebulonObject(
+                "seen", bossPresentationWallmongerEyesSeen, "activateFrame", bossPresentationWallmongerEyesActivateFrame,
+                "activateSeconds", bossPresentationWallmongerEyesActivateSeconds,
+                "clip", bossPresentationWallmongerEyesClip, "visibleRows", bossPresentationWallmongerEyesVisibleRows,
+                "finished", bossPresentationWallmongerEyesFinished,
+                "deactivateFrame", bossPresentationWallmongerEyesDeactivateFrame,
+                "spriteIds", new List<int>(bossPresentationWallmongerEyesSprites),
+                "rows", bossPresentationWallmongerEyesRows, "rowsDropped", bossPresentationWallmongerEyesRowsDropped);
+            Dictionary<string, object> oil = ChancebulonObject(
+                "eventSeen", bossPresentationWallmongerOilEventSeen,
+                "eventFrame", bossPresentationWallmongerOilEventFrame,
+                "eventSeconds", bossPresentationWallmongerOilEventSeconds,
+                "eventClip", bossPresentationWallmongerOilEventClip,
+                "eventCount", bossPresentationWallmongerOilEventCount,
+                "seen", bossPresentationWallmongerOilSeen, "activateFrame", bossPresentationWallmongerOilActivateFrame,
+                "activateSeconds", bossPresentationWallmongerOilActivateSeconds,
+                "clip", bossPresentationWallmongerOilClip, "visibleRows", bossPresentationWallmongerOilVisibleRows,
+                "finished", bossPresentationWallmongerOilFinished,
+                "deactivateFrame", bossPresentationWallmongerOilDeactivateFrame,
+                "spriteIds", new List<int>(bossPresentationWallmongerOilSprites),
+                "rows", bossPresentationWallmongerOilRows, "rowsDropped", bossPresentationWallmongerOilRowsDropped);
+            Dictionary<string, object> body = ChancebulonObject(
+                "viaHealthHaver", bossPresentationWallmongerDeathViaHealthHaver,
+                "deathFrame", bossPresentationWallmongerDeathFrame, "deathSeconds", bossPresentationWallmongerDeathSeconds,
+                "preDeathSeen", bossPresentationWallmongerPreDeathSeen, "preDeathFrame", bossPresentationWallmongerPreDeathFrame,
+                "clip", bossPresentationWallmongerDeathClip,
+                "clipSeen", bossPresentationWallmongerDeathClipSeen,
+                "clipStartFrame", bossPresentationWallmongerDeathClipStartFrame,
+                "clipEndFrame", bossPresentationWallmongerDeathClipEndFrame,
+                "sinkSeen", bossPresentationWallmongerSinkSeen,
+                "sinkHeight", BossPresentationWallmongerSinkHeight,
+                "stealthDeath", bossPresentationWallmongerStealthDeath,
+                "persistsOnDeath", bossPresentationWallmongerPersistsOnDeath,
+                "collidersFlipped", bossPresentationWallmongerCollidersFlipped,
+                "colliderCount", bossPresentationWallmongerColliderFlipCount,
+                "actorDestroyed", bossPresentationWallmongerActorDestroyed,
+                "actorDestroyedFrame", bossPresentationWallmongerActorDestroyedFrame,
+                "rows", bossPresentationWallmongerDeathBodyRows, "rowsDropped", bossPresentationWallmongerDeathRowsDropped);
+            Dictionary<string, object> death = ChancebulonObject(
+                "eyes", eyes, "oil", oil, "body", body,
+                "events", bossPresentationWallmongerEventRows,
+                "eventsDropped", Mathf.Max(0, bossPresentationWallmongerOilEventCount - bossPresentationWallmongerEventRows.Count));
+            Dictionary<string, object> replica = ChancebulonObject(
+                "seen", bossPresentationWallmongerReplicaSeen,
+                "firstFrame", bossPresentationWallmongerReplicaFirstFrame,
+                "lastFrame", bossPresentationWallmongerReplicaLastFrame,
+                "removed", bossPresentationWallmongerReplicaRemoved,
+                "removedFrame", bossPresentationWallmongerReplicaRemovedFrame,
+                "onScreenFrames", bossPresentationWallmongerReplicaOnScreen,
+                "samples", bossPresentationWallmongerReplicaSamples,
+                "controllerSeen", bossPresentationWallmongerReplicaControllerSeen,
+                "controllerState", bossPresentationWallmongerReplicaStateSeen,
+                "cameraLocked", bossPresentationWallmongerReplicaCameraLocked,
+                "rows", bossPresentationWallmongerReplicaRows, "rowsDropped", bossPresentationWallmongerReplicaRowsDropped);
+            Dictionary<string, object> replay = ChancebulonObject(
+                "seen", bossPresentationWallmongerReplaySeen,
+                "firstFrame", bossPresentationWallmongerReplayFirstFrame,
+                "lastFrame", bossPresentationWallmongerReplayLastFrame,
+                "ended", bossPresentationWallmongerReplayEnded,
+                "endedFrame", bossPresentationWallmongerReplayEndedFrame,
+                "terminalSeen", bossPresentationWallmongerReplayTerminalSeen,
+                "errors", bossPresentationWallmongerReplayErrors,
+                "partsSeen", BossPresentationWallmongerReplayPartRows(),
+                "rows", bossPresentationWallmongerReplayRows, "rowsDropped", bossPresentationWallmongerReplayRowsDropped);
+            Dictionary<string, object> performance = BossPresentationWallmongerPerformance();
+
+            List<Dictionary<string, object>> productGaps = new List<Dictionary<string, object>>();
+            productGaps.Add(ChancebulonObject("id", "product-gap:wallmonger-combat-camera",
+                "sources", new List<string> { "src/EtgMultiplayerBosses.cs:542-560", "src/EtgMultiplayerBosses.cs:408-415",
+                    "decompiled/DemonWallController.cs:43-66", "decompiled/DemonWallController.cs:224-237",
+                    "decompiled/DemonWallMovementBehavior.cs:33-59" },
+                "why", "client camera is written only while the intro frame flag is running; the combat lock and the"
+                    + " per-frame advance follow have no client path"));
+            productGaps.Add(ChancebulonObject("id", "product-gap:client-boss-intro-animation",
+                "sources", new List<string> { "src/EtgMultiplayerBosses.cs:199-233", "src/EtgMultiplayerBosses.cs:588",
+                    "src/EtgMultiplayerBosses.cs:791" },
+                "why", "client boss intro animation is admitted for Gatling Gull only"));
+            productGaps.Add(ChancebulonObject("id", "product-gap:wallmonger-camera-release",
+                "sources", new List<string> { "decompiled/DemonWallController.cs:68-87", "decompiled/DemonWallController.cs:131-140",
+                    "src/EtgMultiplayerBosses.cs:884-920" },
+                "why", "the client never takes the lock this boss releases on death/destroy"));
+
+            Dictionary<string, object> evidence = ChancebulonObject(
+                "schema", 1,
+                "issue", BossPresentationWallmongerIssue,
+                "case", BossPresentationWallmongerCaseId,
+                "instanceId", BossPresentationWallmongerInstanceId,
+                "role", role,
+                "measurement", Arg("-etgm-projectile-observation") ?? "Motion",
+                "cameraView", Arg("-etgm-camera-view") ?? "room",
+                "validated", true,
+                "passed", passedOverall,
+                "harnessFailed", harness,
+                "productFailed", bossPresentationWallmongerProductFailed,
+                "status", bossPresentationWallmongerStatus,
+                "problem", bossPresentationWallmongerProblem,
+                "windowFrames", bossPresentationWallmongerWindowFrames,
+                "startedFrame", bossPresentationWallmongerStartedFrame,
+                "seconds", BossPresentationWallmongerSeconds(),
+                "stage", bossPresentationWallmongerStage,
+                "binding", binding,
+                "entry", entry,
+                "wall", wall,
+                "camera", camera,
+                "restriction", restriction,
+                "death", death,
+                "replica", replica,
+                "replay", replay,
+                "checks", bossPresentationWallmongerChecks,
+                "checkRowsDropped", bossPresentationWallmongerCheckRowsDropped,
+                "conclusions", groups,
+                "performance", performance,
+                "unobserved", bossPresentationWallmongerUnobserved.Count,
+                "unobservedItems", bossPresentationWallmongerUnobserved,
+                "uncovered", bossPresentationWallmongerUncovered.Count,
+                "uncoveredItems", bossPresentationWallmongerUncovered,
+                "productGapCandidates", productGaps,
+                "arenaRequested", bossPresentationWallmongerArenaRequested,
+                "arenaIdentityOk", bossPresentationWallmongerArenaIdentityOk,
+                "arenaEntrance", bossPresentationWallmongerArenaEntrance,
+                "arenaIdentity", bossPresentationWallmongerArenaIdentity,
+                "arenaLayoutHash", bossPresentationWallmongerArenaLayoutHash,
+                "arenaRoomIndex", bossPresentationWallmongerArenaRoomIndex,
+                "arenaPrototypeIndex", bossPresentationWallmongerArenaPrototypeIndex,
+                "arenaProblem", bossPresentationWallmongerArenaProblem,
+                "fixtureHealth", InstanceFixtureHealth,
+                "fixtureHealthNoRefill", InstanceFixtureHealthNoRefill,
+                "collisionAndDamageUnmodified", true,
+                "nativeEffectsUnmodified", true,
+                "productAcceptance", false,
+                "issueClosureEligible", false,
+                "boundary", "fixture only: no src change, no prefab/asset mutation, no collision/damage/permission removal,"
+                    + " no deployment of the formal plugin; productAcceptance=false and issueClosureEligible=false."
+                    + " Player health is the single #314 line (maximum 100, no refill) through RequestFixtureHealth.");
+            // JsonUtility is not used anywhere in this receipt: it drops List<T> in both directions
+            // (write turns 3 cases into 131 bytes, read turns a non-empty list into 0), which would make an
+            // empty list look like "no rows but still passed". The receipt is serialized by FullSerializer and
+            // then read back from disk, and the counts are published in writeRead.
+            int writeFrames = BossPresentationWallmongerEvidenceFrames();
+            int writeChecks = bossPresentationWallmongerChecks.Count;
+            int writeGroups = groups.Count;
+            Dictionary<string, object> writeRead = ChancebulonObject(
+                "tokenFrames", "\"frame\": ", "tokenGroups", "\"group\": ",
+                "writeFrames", writeFrames, "writeChecks", writeChecks, "writeGroups", writeGroups,
+                "readFrames", -1, "readChecks", -1, "readGroups", -1, "ok", false);
+            evidence["writeRead"] = writeRead;
+            string receiptPath = Path.Combine(output, "projectile-instance.json");
+            fsData data;
+            fsResult result = new fsSerializer().TrySerialize(evidence, out data);
+            if (result.Failed)
+                throw new InvalidDataException("Wallmonger presentation evidence serialization failed: " + result.FormattedMessages);
+            File.WriteAllText(receiptPath, fsJsonPrinter.PrettyJson(ChancebulonPlainJson(data)));
+            string written = File.ReadAllText(receiptPath);
+            int readFrames = BossPresentationWallmongerCountToken(written, "\"frame\": ");
+            int readChecks = BossPresentationWallmongerCountToken(written, "\"group\": ");
+            bool passClaimed = string.Equals(Convert.ToString(evidence["status"]), "PASS", StringComparison.Ordinal);
+            bool requiredNonEmpty = !passClaimed || (role == "A"
+                ? writeFrames > 0 && bossPresentationWallmongerWallRows.Count > 0
+                    && bossPresentationWallmongerCameraRows.Count > 0 && writeChecks > 0
+                : writeFrames > 0 && bossPresentationWallmongerReplicaRows.Count > 0
+                    && bossPresentationWallmongerReplayRows.Count > 0 && writeChecks > 0);
+            bool ok = readFrames == writeFrames && readChecks == writeChecks + writeGroups && requiredNonEmpty;
+            writeRead["readFrames"] = readFrames;
+            writeRead["readChecks"] = readChecks;
+            writeRead["readGroups"] = writeGroups;
+            writeRead["ok"] = ok;
+            if (!ok)
+            {
+                evidence["status"] = "INVALID(fixture:empty-list)";
+                evidence["passed"] = false;
+                Log("WALLMONGER-PRESENTATION write-read FAILED write=" + writeFrames + "/" + writeChecks
+                    + "/" + writeGroups + " read=" + readFrames + "/" + readChecks
+                    + " requiredNonEmpty=" + requiredNonEmpty);
+            }
+            fsData finalData;
+            fsResult finalResult = new fsSerializer().TrySerialize(evidence, out finalData);
+            if (finalResult.Failed)
+                throw new InvalidDataException("Wallmonger presentation evidence re-serialization failed: " + finalResult.FormattedMessages);
+            File.WriteAllText(receiptPath, fsJsonPrinter.PrettyJson(ChancebulonPlainJson(finalData)));
+            string reread = File.ReadAllText(receiptPath);
+            Log("WALLMONGER-PRESENTATION evidence role=" + role + " status=" + Convert.ToString(evidence["status"])
+                + " passed=" + evidence["passed"] + " writeRead=" + ok
+                + " write=" + writeFrames + "/" + writeChecks + "/" + writeGroups
+                + " read=" + readFrames + "/" + readChecks
+                + " reread=" + BossPresentationWallmongerCountToken(reread, "\"frame\": ")
+                    + "/" + BossPresentationWallmongerCountToken(reread, "\"group\": ")
+                + " unobserved=" + bossPresentationWallmongerUnobserved.Count
+                + " uncovered=" + bossPresentationWallmongerUncovered.Count);
+        }
+        catch (Exception error)
+        {
+            Log("WALLMONGER-PRESENTATION evidence write failed: " + error);
+        }
+        finally
+        {
+            bossPresentationWallmongerWriting = false;
+        }
+    }
+
+    private int BossPresentationWallmongerEvidenceFrames()
+    {
+        return bossPresentationWallmongerPhaseRows.Count + bossPresentationWallmongerIntroCameraRows.Count
+            + bossPresentationWallmongerWallRows.Count + bossPresentationWallmongerCameraRows.Count
+            + bossPresentationWallmongerDeathBodyRows.Count + bossPresentationWallmongerEyesRows.Count
+            + bossPresentationWallmongerOilRows.Count + bossPresentationWallmongerEventRows.Count
+            + bossPresentationWallmongerReplicaRows.Count + bossPresentationWallmongerBossFrameRowsList.Count
+            + bossPresentationWallmongerReplayRows.Count;
+    }
+
+    private static int BossPresentationWallmongerCountToken(string text, string token)
+    {
+        if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(token)) return 0;
+        int count = 0;
+        int index = 0;
+        while (true)
+        {
+            index = text.IndexOf(token, index, StringComparison.Ordinal);
+            if (index < 0) break;
+            count++;
+            index += token.Length;
+        }
+        return count;
+    }
+
+    private List<Dictionary<string, object>> BossPresentationWallmongerReplayPartRows()
+    {
+        List<Dictionary<string, object>> parts = new List<Dictionary<string, object>>();
+        for (int i = 0; i < BossPresentationWallmongerDeathPartCount; i++)
+        {
+            List<int> ids = bossPresentationWallmongerReplayPartSprites[i] == null
+                ? new List<int>() : new List<int>(bossPresentationWallmongerReplayPartSprites[i]);
+            ids.Sort();
+            parts.Add(ChancebulonObject("part", i, "name", BossPresentationWallmongerDeathPartName(i),
+                "seen", bossPresentationWallmongerReplayPartSeen[i], "spriteIds", ids));
+        }
+        return parts;
+    }
+}
