@@ -15,7 +15,7 @@
 | 分析器 | tests/analyze_highpriest.py（含 `--expect-observation`，防 #84 的 Performance→Motion 事故） |
 | 实例记录 | tests/projectile-instances/boss-presentation-highpriest.json |
 | 夹具 | tests/fixtures/boss-presentation/highpriest/case.json + receipt.schema.json |
-| wrapper | tests/test_boss_presentation_highpriest_native.ps1（身份绑定 / Repeats / CompileOnly / analyzer） |
+| wrapper | tests/test_boss_presentation_highpriest_native.ps1（168 行；身份绑定 / Repeats / CompileOnly / ValidateOnly / analyzer；授权委派给 runner） |
 | 第一段提交 | `816c0c9`（已 ff 合并；patchHash `7565d911dd62cdb177ab988210abe95fd70b41f8e7239c835f4ddc9c9c423982` / 160072 B，base `6bb6385`） |
 | 第二段（登记） | 待 W-SHARED-12：patch `5bf5ef34ffbb0df54aac2503ee60efab3c9fc359bd32bd9e240915254e5c8cb1` / 98 行 / 20015 B（base `329ac58`，10 处插入，apply-check=0） |
 | 候选 DLL | `multiplayer_mod/build/EtgMultiplayerMod.dll`，sha256 `3A77179CF7A4192F73569C079C9C7E7E06D570AC9E9247BF81DE9D1EB5FB97A0` / 4365824 B（运行时窗口冻结值待回填） |
@@ -30,7 +30,8 @@
 | 夹具/实例记录契约 | JSON 解析 + 断言（schema/issue_id/native_entry.script/wrapper/test_id 交叉一致） | 0 |
 | 分析器正负控 | 合成 A/B 收据：PASS 形状 → 期望 0；B 端 measurement=Performance（A=Motion）→ 期望 1 | **PASS**：`PASS_OFFLINE` exit 0 / `FAIL_NATIVE(measurement-mismatch)` exit 1 |
 | 收据写读往返自检 | 驱动写 `projectile-instance.json` → 用同进程 FullSerializer 解析回来 → 逐列表比对 written/read 计数并落进收据 `readback`（A 侧要求 checks/darkness.callRows/head.spriteIds/amulet.spriteIds 全部非空且相等；不等 ⇒ `harnessFailed=true` ⇒ `FAIL_HARNESS`，绝不静默通过） | 实现于 tests/RealPlayBossPresentationHighpriest.cs（`BossPresentationHighpriestVerifyReceiptReadback`） |
-| wrapper 语法 | wrapper 实际执行（compile-only 路径）+ PowerShell 解析 | PASS（经实际执行）；bash 直接 `ParseFile` 因 `$` 被外层 shell 吃掉不作证据 |
+| wrapper 授权委派 | 补齐三旗（`LaunchGame` + `UserAuthorizedLive` + `SaveProtectionWaived`），形状同 tests/test_bossintro_gull_native.ps1:242-244；缺旗时 fail-closed 抛错（不落到 `NATIVE_STORAGE_ISOLATION_UNVERIFIED`）；`-ValidateOnly` 输出 `authorizationDelegated=true`；授权判据仍由 runner 的 `Assert-ProbeLaunchMode` 执行 | 静态解析 `PS-PARSE-OK`；compile-only 与原生由后续窗口复核 |
+| wrapper 语法/绑定 | PowerShell AST 解析 + `-ValidateOnly` 实跑 | PASS：`PS-PARSE-OK`，`VALIDATED_NOT_RUN` / `authorizationDelegated=true` / exit 0。**注意**：`Split-Path -LiteralPath … -Parent` 是非法组合（Split-Path 两参数分属互斥参数集，运行期报 AmbiguousParameterSet），已改为 `[IO.Path]::GetDirectoryName` |
 
 ## 3. 验收映射（票面 → 收据字段）
 

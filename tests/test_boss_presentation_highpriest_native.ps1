@@ -20,13 +20,18 @@ param(
     [ValidateSet('Performance','Motion')][string]$Observation = 'Performance',
     [ValidateRange(120,1800)][int]$TimeoutSeconds = 600,
     [switch]$LaunchGame,
-    [switch]$CompileOnly
+    [switch]$UserAuthorizedLive,
+    [switch]$SaveProtectionWaived,
+    [switch]$CompileOnly,
+    [switch]$ValidateOnly
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $instance = 'boss-presentation-highpriest'
 $issue = 89
-$project = Split-Path $PSScriptRoot -Parent
+# Split-Path's -LiteralPath and -Parent live in mutually exclusive parameter sets (combining them
+# throws AmbiguousParameterSet), so the parent is resolved through the .NET API instead.
+$project = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($PSScriptRoot))
 $recordPath = Join-Path $PSScriptRoot "projectile-instances\$instance.json"
 if (-not (Test-Path -LiteralPath $recordPath -PathType Leaf)) { throw 'High Priest instance record is missing.' }
 $recordHash = (Get-FileHash -LiteralPath $recordPath).Hash
@@ -42,6 +47,30 @@ if ([IO.Path]::GetFileName($ProductPath) -cne 'EtgMultiplayerMod.dll') {
     throw 'The runner admits only the basename EtgMultiplayerMod.dll (pre-launch check).'
 }
 $productSha = (Get-FileHash -LiteralPath $ProductPath).Hash
+# Authorization is delegated to the runner (tests/ProbeAuthorizedLive.ps1 Assert-ProbeLaunchMode): this
+# wrapper owns identity/argv/analysis only. A native window therefore has to carry all three literals
+# below; the runner then applies its own save-protection and storage gates. Compile-only never does.
+if ($ValidateOnly) {
+    [ordered]@{
+        schema = 1; issue = $issue; instance = $instance
+        wrapper = 'tests/test_boss_presentation_highpriest_native.ps1'
+        status = 'VALIDATED_NOT_RUN'
+        authorizationDelegated = $true
+        launchGame = [bool]$LaunchGame
+        userAuthorizedLive = [bool]$UserAuthorizedLive
+        saveProtectionWaived = [bool]$SaveProtectionWaived
+        compileOnly = [bool]$CompileOnly
+        productSha256 = $productSha
+        instanceRecordSha256 = $recordHash
+        argv = @('-ProjectileInstance', $instance, '-ProjectileInstanceArena', 'true',
+            '-ProjectileSeconds', $Seconds.ToString(), '-CameraView', 'room',
+            '-ProjectileObservation', $Observation)
+    } | ConvertTo-Json -Depth 6
+    return
+}
+if ($LaunchGame -and -not $CompileOnly -and (-not $UserAuthorizedLive -or -not $SaveProtectionWaived)) {
+    throw 'A native window needs -UserAuthorizedLive and -SaveProtectionWaived; the runner rejects a launch without them (NATIVE_STORAGE_ISOLATION_UNVERIFIED).'
+}
 $outRoot = [IO.Path]::GetFullPath($Out)
 $buildRoot = [IO.Path]::GetFullPath((Join-Path $project 'build'))
 if (-not $outRoot.StartsWith($buildRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
@@ -61,6 +90,8 @@ $result = [ordered]@{
         '-ProjectileSeconds', $Seconds.ToString(), '-CameraView', 'room',
         '-ProjectileObservation', $Observation)
     launchRequested = $launch; compileOnly = [bool]$CompileOnly
+    authorizationDelegated = $true
+    userAuthorizedLive = [bool]$UserAuthorizedLive; saveProtectionWaived = [bool]$SaveProtectionWaived
     status = 'INCOMPLETE'; classification = $null; analyzer = $null; cycles = @()
     out = $outRoot
 }
@@ -89,7 +120,11 @@ try {
         $runDir = Join-Path $outRoot ("cycle-" + $cycle)
         $runnerArgs = $runnerBase.Clone()
         $runnerArgs.OutputDirectory = $runDir
-        if ($launch) { $runnerArgs.LaunchGame = $true }
+        if ($launch) {
+            $runnerArgs.LaunchGame = $true
+            $runnerArgs.UserAuthorizedLive = $true
+            $runnerArgs.SaveProtectionWaived = $true
+        }
         & (Join-Path $PSScriptRoot 'run_real_play_probe.ps1') @runnerArgs
         $cycleRecord = [ordered]@{ cycle = $cycle; runnerExit = $LASTEXITCODE; receipts = @() }
         foreach ($role in @('A','B')) {
