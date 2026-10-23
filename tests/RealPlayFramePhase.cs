@@ -24,8 +24,8 @@ using HarmonyLib;
 public static class RealPlayFramePhase
 {
     internal const string HarmonyId = "com.local.etg.realplay.phase";
-    internal const string TsvHeader = "frame\trealSeconds\ttotalMs\tupdateMs\tmodHookMs\tmodOverlapMs\totherUpdateMs\tprobeLateMs\tpreRenderMs\trenderCpuMs\tframeGapWaitMs\tpostRenderGapMs\tunaccountedMs\tphasesSumMs\tgc0Delta\tgcInPhase\tgc1Delta\theapBytes\tdeltaTimeMs\tloading\tlongFrame\tmaxPhase\tclassify\trenderPresentMs\tframeEndGapMs\tcpuUserMs\tcpuKernelMs\twallMinusCpuMs\tpageFaults\tmainCpuUserMs\tmainCpuKernelMs\tenemyProjectiles\tplayerProjectiles\totherProjectiles\tmodAllocKb\tioReadKb\tioWriteKb\tworkingSetMb\tnearestEnemyProjDistPx\tenemyProjWithin64px";
-    internal const int ColumnCount = 40;
+    internal const string TsvHeader = "frame\trealSeconds\ttotalMs\tupdateMs\tmodHookMs\tmodOverlapMs\totherUpdateMs\tprobeLateMs\tpreRenderMs\trenderCpuMs\tframeGapWaitMs\tpostRenderGapMs\tunaccountedMs\tphasesSumMs\tgc0Delta\tgcInPhase\tgc1Delta\theapBytes\tdeltaTimeMs\tloading\tlongFrame\tmaxPhase\tclassify\trenderPresentMs\tframeEndGapMs\tcpuUserMs\tcpuKernelMs\twallMinusCpuMs\tpageFaults\tmainCpuUserMs\tmainCpuKernelMs\tenemyProjectiles\tplayerProjectiles\totherProjectiles\tmodAllocKb\tioReadKb\tioWriteKb\tworkingSetMb\tnearestEnemyProjDistPx\tenemyProjWithin64px\tscenarioActive\tscenarioTick";
+    internal const int ColumnCount = 42;
     internal const double LongFrameMs = 100.0;
 
     private static bool installed;
@@ -209,6 +209,25 @@ public static class RealPlayFramePhase
     private static float pendingNearestDistPx = -1f;
     private static int pendingWithin64 = -1;
     private static bool pendingProximityValid;
+    // 定向逼近场景（ETGM_PROJECTILE_APPROACH）：active 0/1、tick=最近一次成功生成波次（0=尚未生成）。
+    private static int pendingScenarioActive = -1;
+    private static int pendingScenarioTick = -1;
+    private static bool pendingScenarioValid;
+
+    internal static void MarkScenarioFrame(int active, int tick)
+    {
+        if (!on) return;
+        if (active < 0 || tick < 0)
+        {
+            pendingScenarioActive = -1;
+            pendingScenarioTick = -1;
+            pendingScenarioValid = false;
+            return;
+        }
+        pendingScenarioActive = active;
+        pendingScenarioTick = tick;
+        pendingScenarioValid = true;
+    }
 
     internal static void MarkProjectileProximity(float nearestPx, int within64, bool hasTarget)
     {
@@ -793,6 +812,9 @@ public static class RealPlayFramePhase
         pendingNearestDistPx = -1f;
         pendingWithin64 = -1;
         pendingProximityValid = false;
+        pendingScenarioActive = -1;
+        pendingScenarioTick = -1;
+        pendingScenarioValid = false;
         modAllocStartValid = false;
         modAllocEndValid = false;
         // lateEnd/preRender/postRender 在 MarkLateStart 时仍是上一帧的值（MarkLateEnd 与相机回调之后
@@ -944,6 +966,15 @@ public static class RealPlayFramePhase
             within64 = pendingWithin64;
         }
         else AddUncovered("UNCOVERED(projectile-proximity-not-separable)");
+        // 定向逼近场景：0/1 与波次；未采样 ⇒ -1 + uncovered（默认关时不写行）。
+        double scenarioActive = -1.0;
+        double scenarioTick = -1.0;
+        if (pendingScenarioValid)
+        {
+            scenarioActive = pendingScenarioActive;
+            scenarioTick = pendingScenarioTick;
+        }
+        else AddUncovered("UNCOVERED(scenario-not-separable)");
         double modAllocKb = -1.0;
         // 真机插件 Update 不嵌在 GameManager.Update 内（modInside 恒 false），因此这里只要求
         // mod marks 自身成对可用；嵌套关系由 modHookMs/modOverlapMs 列另行表达。
@@ -1030,7 +1061,9 @@ public static class RealPlayFramePhase
             .Append(ioSeen ? ioWriteKb.ToString("F3", CultureInfo.InvariantCulture) : "-1").Append('\t')
             .Append(workingSetNowValid ? workingSetMb.ToString("F3", CultureInfo.InvariantCulture) : "-1").Append('\t')
             .Append(nearestDistPx.ToString("F3", CultureInfo.InvariantCulture)).Append('\t')
-            .Append(within64.ToString("F0", CultureInfo.InvariantCulture));
+            .Append(within64.ToString("F0", CultureInfo.InvariantCulture)).Append('\t')
+            .Append(scenarioActive.ToString("F0", CultureInfo.InvariantCulture)).Append('\t')
+            .Append(scenarioTick.ToString("F0", CultureInfo.InvariantCulture));
         string line = row.ToString();
         if (writer == null)
         {
@@ -1219,6 +1252,9 @@ public static class RealPlayFramePhase
         pendingNearestDistPx = -1f;
         pendingWithin64 = -1;
         pendingProximityValid = false;
+        pendingScenarioActive = -1;
+        pendingScenarioTick = -1;
+        pendingScenarioValid = false;
         modAllocStartBytes = -1L;
         modAllocEndBytes = -1L;
         modAllocStartValid = false;
@@ -1282,6 +1318,7 @@ public static class RealPlayFramePhase
     internal static void TestSetWorkingSet(long bytes, bool valid) { testWorkingSetValid = valid; testWorkingSetBytes = bytes; }
     internal static void TestSetWorkingSetUnavailable(bool unavailable) { workingSetForceUnavailable = unavailable; }
     internal static void MarkProjectileProximityTests(float nearestPx, int within64, bool hasTarget) { MarkProjectileProximity(nearestPx, within64, hasTarget); }
+    internal static void MarkScenarioFrameTests(int active, int tick) { MarkScenarioFrame(active, tick); }
     internal static void MarkPreRenderTests(long tick) { preRender = tick; }
     internal static void MarkPostRenderTests(long tick) { postRender = tick; }
     internal static void MarkBeforeRenderTests(long tick) { beforeRender = tick; }

@@ -245,6 +245,14 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             Camera.onPostRender += PhaseCameraPostRender;
             Application.onBeforeRender += PhaseApplicationBeforeRender;
             StartCoroutine(PhaseTraceEndOfFrameLoop());
+            if (ApproachMode)
+            {
+                // 定向逼近场景：夹具内提高玩家血量（默认 1000），teardown 恢复；不改弹丸 baseData.damage。
+                RequestFixtureHealth();
+                Log("APPROACH-ENABLED fixtureHealth=" + InstanceFixtureHealth.ToString("F1", CultureInfo.InvariantCulture)
+                    + " radiusPx=" + ApproachRadiusPx.ToString("F0", CultureInfo.InvariantCulture)
+                    + " bulletsPerWave=" + ApproachBulletsPerWave.ToString(CultureInfo.InvariantCulture));
+            }
         }
         if (motionCapture) InstallProjectilePacketObservation(observation); else CaptureProfileRefuse("projectile-packet-observation");
         InstallProjectileInstanceDiagnostics(observation);
@@ -405,6 +413,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 out nearestEnemyDistPx, out enemyWithin64, out hasEnemyTarget);
             RealPlayFramePhase.MarkProjectileCounts(enemyProjectiles, playerProjectiles, otherProjectiles);
             RealPlayFramePhase.MarkProjectileProximity(nearestEnemyDistPx, enemyWithin64, hasEnemyTarget);
+            PhaseTraceApproachTick(Time.realtimeSinceStartup);
         }
         previousFrameTick = tick;
         ChunkStamp(1);
@@ -1394,6 +1403,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             Camera.onPostRender -= PhaseCameraPostRender;
             Application.onBeforeRender -= PhaseApplicationBeforeRender;
         }
+        PhaseTraceApproachClose();
         RealPlayFramePhase.Close("probe-close");
         if (RealPlayCoroAllocSweep.On) Log(RealPlayCoroAllocSweep.Receipt());
         List<string> captureProfileViolations = CaptureProfileViolations();

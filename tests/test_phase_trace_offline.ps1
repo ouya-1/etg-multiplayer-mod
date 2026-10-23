@@ -33,7 +33,7 @@ function New-Row([int]$Frame,[double]$Total,[double]$Update,[double]$Mod,[double
     [double]$ProbeLate,[double]$Pre,[double]$Render,[double]$PostGap,[double]$Unaccounted,[double]$Compute,
     [int]$Gc0,[string]$GcPhase,[int]$Gc1,[long]$Heap,[double]$Delta,[int]$Loading,[int]$Long,[string]$MaxPhase,[string]$Classify,
     [double]$RenderPresent,[double]$FrameEndGap,[double]$CpuUser,[double]$CpuKernel,[double]$WallMinusCpu,[int]$PageFaults,
-    [double]$MainUser,[double]$MainKernel,[int]$EnemyProj,[int]$PlayerProj,[int]$OtherProj,[double]$ModAllocKb,[double]$IoReadKb,[double]$IoWriteKb,[double]$WorkingSetMb,[double]$NearestPx,[int]$Within64) {
+    [double]$MainUser,[double]$MainKernel,[int]$EnemyProj,[int]$PlayerProj,[int]$OtherProj,[double]$ModAllocKb,[double]$IoReadKb,[double]$IoWriteKb,[double]$WorkingSetMb,[double]$NearestPx,[int]$Within64,[int]$ScenarioActive,[int]$ScenarioTick) {
     return @($Frame, $Total.ToString('F3',$invariant), $Total.ToString('F3',$invariant), $Update.ToString('F3',$invariant),
         $Mod.ToString('F3',$invariant), $ModOverlap.ToString('F3',$invariant), $Other.ToString('F3',$invariant),
         $ProbeLate.ToString('F3',$invariant), $Pre.ToString('F3',$invariant), $Render.ToString('F3',$invariant),
@@ -43,7 +43,7 @@ function New-Row([int]$Frame,[double]$Total,[double]$Update,[double]$Mod,[double
         $CpuUser.ToString('F3',$invariant), $CpuKernel.ToString('F3',$invariant), $WallMinusCpu.ToString('F3',$invariant), $PageFaults,
         $MainUser.ToString('F3',$invariant), $MainKernel.ToString('F3',$invariant), $EnemyProj, $PlayerProj, $OtherProj,
         $ModAllocKb.ToString('F3',$invariant), $IoReadKb.ToString('F3',$invariant), $IoWriteKb.ToString('F3',$invariant),
-        $WorkingSetMb.ToString('F3',$invariant), $NearestPx.ToString('F3',$invariant), $Within64) -join $tab
+        $WorkingSetMb.ToString('F3',$invariant), $NearestPx.ToString('F3',$invariant), $Within64, $ScenarioActive, $ScenarioTick) -join $tab
 }
 try {
     $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
@@ -99,7 +99,7 @@ try {
     Assert-True (Test-Path -LiteralPath $rowsTsv) 'row fixture tsv exists'
     $headerLine = (Get-Content -LiteralPath $rowsTsv -TotalCount 1)
     $header = $headerLine.Split([char]9)
-    Assert-True ($header.Count -eq 40) 'tsv header has 40 columns'
+    Assert-True ($header.Count -eq 42) 'tsv header has 42 columns'
     Assert-True (($header[23] -eq 'renderPresentMs') -and ($header[24] -eq 'frameEndGapMs')) 'tsv appends renderPresentMs/frameEndGapMs'
     Assert-True (($header[25] -eq 'cpuUserMs') -and ($header[26] -eq 'cpuKernelMs') -and ($header[27] -eq 'wallMinusCpuMs')) 'tsv appends cpuUser/cpuKernel/wallMinusCpu'
     Assert-True ($header[28] -eq 'pageFaults') 'tsv appends pageFaults'
@@ -108,17 +108,18 @@ try {
     Assert-True ($header[34] -eq 'modAllocKb') 'tsv appends modAllocKb'
     Assert-True (($header[35] -eq 'ioReadKb') -and ($header[36] -eq 'ioWriteKb') -and ($header[37] -eq 'workingSetMb')) 'tsv appends ioRead/ioWrite/workingSet'
     Assert-True (($header[38] -eq 'nearestEnemyProjDistPx') -and ($header[39] -eq 'enemyProjWithin64px')) 'tsv appends nearestEnemyProjDistPx/enemyProjWithin64px'
+    Assert-True (($header[40] -eq 'scenarioActive') -and ($header[41] -eq 'scenarioTick')) 'tsv appends scenarioActive/scenarioTick'
     Assert-True ($header -contains 'frameGapWaitMs') 'tsv header keeps frameGapWaitMs'
 
     $longDir = Join-Path $fixtures 'long'
     $null = New-Item -ItemType Directory -Path (Join-Path $longDir 'B') -Force
     $rows = [Collections.Generic.List[string]]::new()
     $rows.Add($headerLine)
-    $rows.Add((New-Row 10 33.3 20 0 0 8 2 1 0.5 0.5 1.8 31.5 0 '' 0 1000 33.0 0 0 'update' 'compute-suspected' 2.0 1.0 2.0 0.5 30.8 120 2.0 0.5 7 12 3 1.5 64 8 512 45.5 2))
-    $rows.Add((New-Row 11 150.0 120 0 0 15 5 4 3 1 3.0 147.0 1 'update' 0 1100 33.0 0 1 'update' 'compute-suspected' 3.0 2.0 20.0 5.0 125.0 800 20.0 5.0 30 45 5 12.5 128 16 768 120.0 0))
-    $rows.Add((New-Row 12 140.0 5 0 0 2 2 1 0.5 0 129.5 10.5 0 '' 0 1200 33.0 0 1 'unaccounted' 'waiting-suspected' 80.0 60.0 2.0 0.5 57.5 300 2.0 0.5 12 3 1 2.0 32 4 640 30.0 3))
-    $rows.Add((New-Row 13 130.0 10 0 0 3 2 60 40 5 15.0 115.0 0 '' 0 1300 33.0 0 1 'preRender' 'render-submit-suspected' 70.0 5.0 3.0 1.0 56.0 500 3.0 1.0 40 2 2 8.0 256 32 900 88.0 0))
-    $rows.Add((New-Row 9 500.0 0 0 0 0 0 0 0 0 500.0 0.0 0 '' 0 900 33.0 1 0 'unaccounted' 'waiting-suspected' -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1))
+    $rows.Add((New-Row 10 33.3 20 0 0 8 2 1 0.5 0.5 1.8 31.5 0 '' 0 1000 33.0 0 0 'update' 'compute-suspected' 2.0 1.0 2.0 0.5 30.8 120 2.0 0.5 7 12 3 1.5 64 8 512 45.5 2 1 3))
+    $rows.Add((New-Row 11 150.0 120 0 0 15 5 4 3 1 3.0 147.0 1 'update' 0 1100 33.0 0 1 'update' 'compute-suspected' 3.0 2.0 20.0 5.0 125.0 800 20.0 5.0 30 45 5 12.5 128 16 768 120.0 0 0 0))
+    $rows.Add((New-Row 12 140.0 5 0 0 2 2 1 0.5 0 129.5 10.5 0 '' 0 1200 33.0 0 1 'unaccounted' 'waiting-suspected' 80.0 60.0 2.0 0.5 57.5 300 2.0 0.5 12 3 1 2.0 32 4 640 30.0 3 0 0))
+    $rows.Add((New-Row 13 130.0 10 0 0 3 2 60 40 5 15.0 115.0 0 '' 0 1300 33.0 0 1 'preRender' 'render-submit-suspected' 70.0 5.0 3.0 1.0 56.0 500 3.0 1.0 40 2 2 8.0 256 32 900 88.0 0 0 0))
+    $rows.Add((New-Row 9 500.0 0 0 0 0 0 0 0 0 500.0 0.0 0 '' 0 900 33.0 1 0 'unaccounted' 'waiting-suspected' -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1))
     [IO.File]::WriteAllLines((Join-Path $longDir 'B/phase-trace.tsv'), $rows, [Text.UTF8Encoding]::new($false))
     $statusLong = @{ schema = 1; state = 'probe-close'; uncovered = @('UNCOVERED(frame-gap-not-separable)','UNCOVERED(fixed-step-boundary)'); env = @{ ETGM_PHASE_TRACE = '1' }; targets = @{ gameManagerUpdate = 'GameManager.InvariantUpdate()' } }
     $statusLong | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $longDir 'B/phase-trace-status.json') -Encoding utf8NoBOM
@@ -139,7 +140,7 @@ try {
     Assert-True (@($summary.longFrames.topPhases | Where-Object { $_.phase -eq 'update' }).Count -eq 1) 'TOP3 includes update'
     Assert-True ($summary.longFrames.classifyCounts.'render-submit-suspected' -ge 1) 'classify covers render-submit-suspected'
     Assert-True ($null -ne $summary.phases.updateMs.p50 -and $null -ne $summary.phases.updateMs.p95 -and $null -ne $summary.phases.updateMs.max) 'p50/p95/max present for updateMs'
-    Assert-True ($summary.checks.rowsHave40Columns -eq $true) 'rows have 40 columns'
+    Assert-True ($summary.checks.rowsHave42Columns -eq $true) 'rows have 42 columns'
     Assert-True ($null -ne $summary.phases.renderPresentMs.p50 -and $null -ne $summary.phases.frameEndGapMs.p50) 'p50 present for renderPresentMs/frameEndGapMs'
     Assert-True ($null -ne $summary.phases.cpuUserMs.p50 -and $null -ne $summary.phases.wallMinusCpuMs.p50) 'p50 present for cpuUserMs/wallMinusCpuMs'
     Assert-True ($null -ne $summary.phases.mainCpuUserMs.p50 -and $null -ne $summary.phases.mainCpuKernelMs.p50) 'p50 present for mainCpuUserMs/mainCpuKernelMs'
@@ -147,6 +148,7 @@ try {
     Assert-True ($null -ne $summary.phases.modAllocKb.p50) 'p50 present for modAllocKb'
     Assert-True ($null -ne $summary.phases.ioReadKb.p50 -and $null -ne $summary.phases.ioWriteKb.p50 -and $null -ne $summary.phases.workingSetMb.p50) 'p50 present for io/workingSet columns'
     Assert-True ($null -ne $summary.phases.nearestEnemyProjDistPx.p50 -and $null -ne $summary.phases.enemyProjWithin64px.p50) 'p50 present for proximity columns'
+    Assert-True ($null -ne $summary.phases.scenarioActive.p50 -and $null -ne $summary.phases.scenarioTick.p50) 'p50 present for scenario columns'
     Assert-True ($summary.cpu.externalStallSuspected -ge 1) 'long frames list external-stall-suspected'
     Assert-True ($summary.checks.frameGapAlwaysMinusOne -eq $true) 'frameGapWaitMs always -1'
     Assert-True ([double]$summary.checks.maxPhaseSumDeltaMs -le 1.0) 'phasesSum+unaccounted <= 1ms'
@@ -157,8 +159,8 @@ try {
     $null = New-Item -ItemType Directory -Path (Join-Path $shortDir 'B') -Force
     $shortRows = [Collections.Generic.List[string]]::new()
     $shortRows.Add($headerLine)
-    $shortRows.Add((New-Row 20 33.0 20 0 0 8 2 1 0.5 0.5 1.0 31.5 0 '' 0 1000 33.0 0 0 'update' 'compute-suspected' 1.0 0.5 5.0 1.0 24.0 50 5.0 1.0 4 8 2 0.5 16 2 480 12.0 4))
-    $shortRows.Add((New-Row 21 30.0 18 0 0 6 2 1 0.5 0.5 2.0 27.5 0 '' 0 1000 33.0 0 0 'update' 'compute-suspected' 1.0 0.5 5.0 1.0 24.0 50 5.0 1.0 4 8 2 0.5 16 2 480 12.0 4))
+    $shortRows.Add((New-Row 20 33.0 20 0 0 8 2 1 0.5 0.5 1.0 31.5 0 '' 0 1000 33.0 0 0 'update' 'compute-suspected' 1.0 0.5 5.0 1.0 24.0 50 5.0 1.0 4 8 2 0.5 16 2 480 12.0 4 0 0))
+    $shortRows.Add((New-Row 21 30.0 18 0 0 6 2 1 0.5 0.5 2.0 27.5 0 '' 0 1000 33.0 0 0 'update' 'compute-suspected' 1.0 0.5 5.0 1.0 24.0 50 5.0 1.0 4 8 2 0.5 16 2 480 12.0 4 0 0))
     [IO.File]::WriteAllLines((Join-Path $shortDir 'B/phase-trace.tsv'), $shortRows, [Text.UTF8Encoding]::new($false))
     $shortSummary = Join-Path $fixtures 'short-summary'
     $null = & $analyzer -Run (Join-Path $shortDir 'B') -Out $shortSummary 2>&1

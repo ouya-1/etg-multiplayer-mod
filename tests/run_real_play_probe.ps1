@@ -612,7 +612,7 @@ try {
         'RealPlayFrameLedger.cs','RealPlayMethodAllocSweep.cs','RealPlayCoroAllocSweep.cs',
         'RealPlayModInstrumentation.cs',
         'RealPlayFramePhase.cs',
-        'RealPlayStallProbe.cs','RealPlayGunVisibilityProbe.cs','RealPlayBirthGroupFault.cs',
+        'RealPlayStallProbe.cs','RealPlayGunVisibilityProbe.cs','RealPlayBirthGroupFault.cs','RealPlayProjectileApproach.cs',
         'RealPlayStutterCapture.cs',
         'BirthGroupFaultSelection.cs')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $inputs
@@ -693,6 +693,7 @@ try {
         (Join-Path $inputs 'RealPlayCoroAllocSweep.cs') `
         (Join-Path $inputs 'RealPlayModInstrumentation.cs') `
         (Join-Path $inputs 'RealPlayFramePhase.cs') `
+        (Join-Path $inputs 'RealPlayProjectileApproach.cs') `
         (Join-Path $inputs 'RealPlayPlayerShotModelTrace.cs') `
         (Join-Path $inputs 'ProbeIsolationEvidence.cs') (Join-Path $inputs 'DungeonGenerationTrace.cs') `
         (Join-Path $inputs 'ProbePlatformIsolation.cs') (Join-Path $inputs 'ProbePlatformPolicy.cs') `
