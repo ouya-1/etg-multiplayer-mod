@@ -605,6 +605,13 @@
 - **产物 SHA（现盘核）**：`native/B/frame-times.tsv` = **`009239AB…AA3F53F9` / 3,613,788 B**；`case-result.json` = **`A252A0D1…A20FCA33` / 111,664 B**（`status = NATIVE_OBSERVED_REVIEW_REQUIRED`）；`-capture/SHOTS-INDEX.jsonl` = **`9C96BA35…9FB43A8D` / 147,159 B**。
 - `productAcceptance=false`；未做任何 git 写操作。
 
+### 19.35 atlas-c 回执（#302 GPU 窗：长帧率同量级；GPU 归因待 ETL 解析结论）
+
+- **窗**：`build/lane-302/gpu-win-20261023-1508`；**15:07:29.40 → 15:14:43.05**、**`childExit = 0`**；`case-result` = **`C1B621C8…/111,638 B`**、`status = NATIVE_OBSERVED_REVIEW_REQUIRED`；**floors 3 / seconds 180**。
+- **B 侧帧数据**：`native/B/frame-times.tsv` = **`19134BB5…/2,940,962 B`**、**27,708 行**（现盘 27,709 行含表头），覆盖 **5.019 → 392.992 s**；**non-loading 27,515**：**p50 12.233 / p95 20.059 / p99 30.709 / max 1,984.584 ms**；**`>50 ms` = 152**、**`>100 ms` = 111（`0.40%`）**；loading 193（`>50` 28 / `>100` 23）；**全量 >100 = 134**；**截图 713**。
+- **口径（与前面窗一致）**：**`>100 ms` 111/27,515 = `0.40%`**，与 **v3 轻探针 0.283%**、**Full 1438 0.395%** **同量级** ⇒ **观测不改变「长帧存在」这一结论**。
+- **GPU ETL（受限）**：`build/lane-302/wprctl/session-20261023-150922.etl` = **27,826,061,312 B**（现盘核）；**仅覆盖窗内前约 2 分钟（15:06:40 → 15:09:22）**；解析**只取 DXGI/DxgKrnl** ⇒ **不作全程 GPU 归因**；**GPU 结论待报入后补本节一条**。
+- **状态**：**GPU 归因待定**；`productAcceptance=false`；未做任何 git 写操作。
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
