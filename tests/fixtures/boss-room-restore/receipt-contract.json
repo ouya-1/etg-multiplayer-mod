@@ -1,0 +1,242 @@
+{
+  "schema": 1,
+  "issue": 298,
+  "lane": "298-a1",
+  "contractSource": "shared DTO owner #297 tests/RoomSnapshotReceipt.cs sha256 36DC018F14699048636DDC2651B6495084EA1F45A2C80FD753E0DC07450CE7DF (namespace EtgMultiplayer.Tests); snapshot/receipt v1 field list from build/lane-236-a1/FEASIBILITY-236-297-298.md section 4",
+  "notes": [
+    "This file lists what this lane's runner/analyzer require; it never replaces the shared DTO (#297).",
+    "snapshotRefs[].path is relative to the receipt file's own directory; sha256 is over the snapshot file bytes.",
+    "productAcceptance must stay false in every receipt and in the suite receipt; analysis pass is not a product pass.",
+    "Path V preconditions, the instrumented Intro skip injection, the Intro trigger mode and the decoration damage precondition are recorded as SnapshotDiffV1 rows, so the frozen DTO needs no extra fields.",
+    "One native window runs three sequential launches (one per intro path). repeat 0 of each launch is a fresh run with the natural first boss-room entry and a pristine decoration baseline; repeat 1/2 replay the vanilla intro on the post-reset actor (fixture-replay) and are excluded from decoration fidelity.",
+    "action=rewind means restorePath V (vanilla ResetPredefinedRoomLikeDarkSouls); action=respawn would mean Path S (not used in v1)."
+  ],
+  "receiptRequired": [
+    "schema",
+    "issue",
+    "runId",
+    "suiteRunId",
+    "caseId",
+    "action",
+    "repeatIndex",
+    "repeatsRequested",
+    "observeFrames",
+    "status",
+    "argv",
+    "candidateSha256",
+    "fixtureSha256",
+    "deployedSha256",
+    "cameraView",
+    "cameraZoom",
+    "roleMode",
+    "roleA",
+    "roleB",
+    "launchStartUtc",
+    "launchEndUtc",
+    "launchSeconds",
+    "windowStartFrame",
+    "windowEndFrame",
+    "windowFrames",
+    "observationDrops",
+    "inputRestored",
+    "inputRestoredNote",
+    "nativeUnityExecution",
+    "productAcceptance",
+    "snapshots",
+    "diffs",
+    "negativeControls",
+    "externalMonitoring",
+    "uncovered"
+  ],
+  "suiteRequired": [
+    "schema",
+    "lane",
+    "issue",
+    "suiteRunId",
+    "status",
+    "argv",
+    "mode",
+    "roleMode",
+    "roleA",
+    "roleB",
+    "cameraView",
+    "candidateSha256",
+    "fixtureSha256",
+    "deployedSha256",
+    "launchStartUtc",
+    "launchEndUtc",
+    "launchSeconds",
+    "wallClockSeconds",
+    "windowStartFrame",
+    "windowEndFrame",
+    "windowFrames",
+    "repeatsRequested",
+    "observeFrames",
+    "inputRestored",
+    "inputRestoredNote",
+    "nativeUnityExecution",
+    "productAcceptance",
+    "externalMonitoring",
+    "cases",
+    "uncovered"
+  ],
+  "snapshotRequired": [
+    "schema",
+    "lane",
+    "issue",
+    "runId",
+    "suiteRunId",
+    "caseId",
+    "repeatIndex",
+    "mode",
+    "room",
+    "camera",
+    "entry",
+    "enemies",
+    "decorations",
+    "boss"
+  ],
+  "decorationRequired": [
+    "kind",
+    "name",
+    "cellX",
+    "cellY",
+    "posX",
+    "posY",
+    "present",
+    "visible",
+    "broken",
+    "materialState",
+    "note"
+  ],
+  "decorationKinds": [
+    "FlippableCover",
+    "MinorBreakable",
+    "TallGrassPatch",
+    "DecalObject",
+    "Light",
+    "Other",
+    "Door",
+    "BossTriggerZone"
+  ],
+  "diffRequired": [
+    "item",
+    "expected",
+    "observed",
+    "equal",
+    "reason"
+  ],
+  "diffReasons": [
+    "vanilla-reset-does-not-reinstantiate-nonenemy-placed-objects",
+    "light-state-reset",
+    "door-state-changed",
+    "position-mismatch",
+    "duplicate-after-reset",
+    "missing-after-reset",
+    "material-state-unknown",
+    "intro-trigger-mismatch",
+    "decoration-damage-precondition-failed",
+    "match"
+  ],
+  "snapshotKindsRequired": [
+    "baseline",
+    "after-rewind",
+    "intro"
+  ],
+  "introPaths": [
+    "off",
+    "on",
+    "mid"
+  ],
+  "introRequired": [
+    "introDoer",
+    "phases",
+    "phaseFrames",
+    "clips",
+    "musicEvents",
+    "bossCardSeen",
+    "skipPath"
+  ],
+  "actions": {
+    "rewind": "V",
+    "respawn": "S"
+  },
+  "instrumentItems": {
+    "injection": "intro-skip-injection",
+    "resetPreconditions": "reset-preconditions",
+    "bossSelection": "boss-room-selection",
+    "decorationDamage": "decoration-damage",
+    "introTrigger": "intro-trigger"
+  },
+  "negativeControlNames": [
+    "schema-missing-candidate-sha",
+    "schema-missing-run-id",
+    "diff-detects-perturbation"
+  ],
+  "invalidCategories": [
+    "no-floor",
+    "no-boss-room",
+    "no-exit",
+    "no-reentry",
+    "reset-gated",
+    "visibility",
+    "no-intro-doer",
+    "identity",
+    "schema",
+    "insufficient-repeats",
+    "player-downed",
+    "pristine-requires-new-run",
+    "no-pristine-sample",
+    "intro-trigger"
+  ],
+  "requiredUncovered": [
+    "B_SIDE_NOT_OBSERVED",
+    "DECORATION_RESTORE_FIDELITY_UNPROVEN"
+  ],
+  "minRepeats": 3,
+  "tolerances": {
+    "positionWorld": 1,
+    "introJumpFrames": 8
+  },
+  "fields": {
+    "roleA": "A in the v1 single-process window",
+    "roleB": "null in v1; when null uncovered must contain B_SIDE_NOT_OBSERVED",
+    "inputRestored": "constant NA; note must be fixture-injects-no-input",
+    "status": "SNAPSHOT_OBSERVED for analyzable receipts; INVALID(<category>) receipts are reported, never counted as pass",
+    "externalMonitoring": "always present; v1 reports tool=none/covered=false with uncovered(no-coverage) unless a sampler was attached",
+    "injection": "SnapshotDiffV1 item=intro-skip-injection; observed carries injectFrame=<n>;phaseAtInject=<n>;requested=<off|on|mid>",
+    "resetPreconditions": "SnapshotDiffV1 item=reset-preconditions; observed carries playerNotInRoom=..;visibility=..;hasGivenReward=.."
+  },
+  "introDoerAlternates": {
+    "GenericIntroDoer": "covered",
+    "GatlingGullIntroDoer": "gatling-gull-intro-uncovered",
+    "none": "intro-unavailable"
+  },
+  "singleProcessV1": true,
+  "windowShape": {
+    "launches": 3,
+    "launchCases": ["intro-off", "intro-on", "intro-mid"],
+    "sequential": true,
+    "suitePartsMin": 3,
+    "note": "one native window, three sequential game launches (one intro path each); no concurrency, no ReturnToFoyer"
+  },
+  "introTrigger": {
+    "repeat0": "natural",
+    "repeatN": "fixture-replay",
+    "unavailable": "fixture-replay-unavailable",
+    "instrumentItem": "intro-trigger",
+    "note": "repeat>0 replays the vanilla GenericIntroDoer.TriggerSequence on the post-reset actor; instrumented, never counted as a natural entry"
+  },
+  "pristine": {
+    "repeatIndex": 0,
+    "damageRequired": 1,
+    "uncoveredMarker": "decoration-baseline-not-pristine",
+    "rule": "only repeat 0 carries decoration restore fidelity; later repeats are recorded but excluded from the fidelity judgement"
+  },
+  "evidenceRates": {
+    "introPhases": "N=3 per path (1 natural + 2 fixture-replay)",
+    "decorationFidelity": "N=1 per path (repeat 0 only)",
+    "cycleReceipts": "9 (3 paths x 3 repeats)",
+    "suiteParts": 3
+  }
+}
