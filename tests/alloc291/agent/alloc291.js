@@ -21,6 +21,8 @@ var PROFILER_LIST_HEAD_RVA = 0x267ca8;   /* mono.dll 全局：profiler 链表头
 var PROFILER_NODE_EVENTS_OFF = 0x10;     /* node+0x10 事件掩码 byte（分派器 test byte,0x80） */
 var PROFILER_NODE_CALLBACK_OFF = 0xf0;   /* node+0xf0 allocation 回调指针 */
 
+function selfProofOk(objNull, delta) { return !objNull && delta >= 1; }   /* entries5：delta=2 也算成功 */
+
 var ENTRY_NAMES = [
   'mono_object_new_alloc_specific', 'mono_object_new_specific', 'mono_object_new_fast', 'mono_object_new',
   'mono_array_new_specific', 'mono_array_new_full', 'mono_array_new',
@@ -445,9 +447,11 @@ function createAllocAgent(host, cfgIn) {
     } catch (e) { err = String(e); }
     ST.inSelfProof = false;
     var after = ST.allocBuckets.get(idx) ? ST.allocBuckets.get(idx).count : 0;
+    var delta = after - before;
+    var objNull = !(obj && !obj.isNull());
     ST.selfProof = { attempted: true, via: via, err: err, bucketIndex: idx,
-      countBefore: before, countAfter: after, delta: after - before,
-      objNull: !(obj && !obj.isNull()), ok: !!(obj && !obj.isNull() && after === before + 1) };
+      countBefore: before, countAfter: after, delta: delta, objNull: objNull,
+      ok: selfProofOk(objNull, delta) };
     if (!ST.selfProof.ok) ST.status = 'BLOCKED(entry-selfproof-failed)';
     return ST.selfProof;
   }
@@ -816,4 +820,5 @@ if (typeof __ETGM291_TEST__ === 'undefined') {
   rpc.exports = makeRpcExports(AGENT);
 } else if (typeof globalThis !== 'undefined') {
   globalThis.__makeRpcExports = makeRpcExports;
+  globalThis.__selfProofOk = selfProofOk;
 }

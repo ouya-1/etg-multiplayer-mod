@@ -404,6 +404,12 @@ def cmd_selftest(args):
              and sm_checks.get("startPayloadTrack")),
         {"mock": {k: mock_checks.get(k) for k in ("S18.rpc-start-passthrough", "S18.rpc-start-missing-default")},
          "smoke": sm_checks.get("startPayloadTrack")})
+    # 20) selfProof 判据 delta>=1（G21；delta=1/2 过、delta=0 负控）
+    add("G21.selfproof-delta",
+        bool(mock_checks.get("S19.delta1-pass") and mock_checks.get("S19.delta2-pass")
+             and mock_checks.get("S19.delta0-negative") and mock_checks.get("S19.objnull-negative")),
+        {k: mock_checks.get(k) for k in ("S19.delta1-pass", "S19.delta2-pass",
+                                         "S19.delta0-negative", "S19.objnull-negative")})
 
     failed = [c for c in checks if c["ok"] is False]
     blocked = [c for c in checks if c["ok"] is None]

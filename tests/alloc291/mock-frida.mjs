@@ -204,6 +204,11 @@ function makeRuntime(opts) {
       for (const h of hs) { if (h.onEnter) h.onEnter.call(self, argv); }
       const ret = core.apply(null, arguments);
       for (const h of hs) { if (h.onLeave) h.onLeave.call(self, ret); }
+      if (opts.selfProofDouble && name === 'mono_array_new') {
+        /* 模拟一次分配命中两个桶（delta=2 自证正控） */
+        for (const h of hs) { if (h.onEnter) h.onEnter.call(self, argv); }
+        for (const h of hs) { if (h.onLeave) h.onLeave.call(self, ret); }
+      }
       return ret;
     };
     return fn;
@@ -274,6 +279,7 @@ function loadAgent(host, cfg) {
   /* 用真实 RPC 包装层（makeRpcExports）调用，覆盖 entries4 的丢参缺口 */
   const makeRpc = vm.runInContext('typeof globalThis.__makeRpcExports === "function" ? globalThis.__makeRpcExports : null', ctx);
   agent.__rpcTest = (typeof makeRpc === 'function') ? makeRpc(agent) : null;
+  agent.__selfProofOk = vm.runInContext('globalThis.__selfProofOk', ctx);
   return agent;
 }
 
@@ -454,6 +460,18 @@ agent = loadAgent(host, {});
 st = agent.start();
 check('S15.node-callback-negative',
   st.status === 'BLOCKED(profiler-node-readback-failed)' && !agent.probeInstall().nodeCallbackPtr, st.status);
+
+/* ---------- S19 selfProof 判据：delta>=1 过、delta=0 失败（entries5 delta=2 回归） ---------- */
+host = makeRuntime({});
+agent = loadAgent(host, {});
+st = agent.start({ track: 'entries' });
+check('S19.delta1-pass', st.selfProof && st.selfProof.ok === true && st.selfProof.delta === 1, st.selfProof);
+host = makeRuntime({ selfProofDouble: true });
+agent = loadAgent(host, {});
+st = agent.start({ track: 'entries' });
+check('S19.delta2-pass', st.selfProof && st.selfProof.ok === true && st.selfProof.delta === 2, st.selfProof);
+check('S19.delta0-negative', agent.__selfProofOk(false, 0) === false, 'delta0');
+check('S19.objnull-negative', agent.__selfProofOk(true, 1) === false, 'objNull');
 
 /* ---------- S18 从 RPC 包装入口调用：opts 必须到达 AGENT.start ---------- */
 host = makeRuntime({});
