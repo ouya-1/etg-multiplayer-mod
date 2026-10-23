@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""#78 旧王 Old King 表现收据的离线复算器（不启动游戏、不联网）。
+
+输入：一个 native 输出目录，例如 build/lane-78-a1/native-78-<ts>/，其中
+    native/A/receipts/cycle-<n>/<case>.json
+    native/B/receipts/cycle-<n>/<case>.json
+    native/A/projectile-instance.json（cycle 1 的规范证据，作为存在性检查）
+
+做三件事：
+  1) 校验每份收据的公共头字段齐全（票面/入口/身份/窗口/血量/输入恢复/drops/uncovered/cells）。
+  2) 对单元格独立复算 equal：按 RULES 里的规则从 observed 重算，而不是照抄收据里的 equal。
+  3) 输出 CSV（逐项 expected/observed/recomputed/reason）与 summary JSON；任何不一致 -> exit 1。
+
+用法：
+    python tests/analyze_old_king.py <native-out-dir> [--csv <path>] [--json <path>]
+失败分类：INVALID(夹具/收据本身不成立) 与 FAIL_NATIVE（收据成立但判据不成立）分开报。
+"""
+
+import argparse
+import csv
+import json
+import os
+import sys
+
+CASES = ("n1", "n2", "n4", "n5")
+REQUIRED = (
+    "schema", "issue", "testId", "instanceId", "case", "cycle", "repeatsPlanned",
+    "casesRequested", "boss", "selected", "status", "role", "runId", "argv",
+    "productSha256", "productPath", "cameraView", "observationMode", "window",
+    "fixtureHealth", "fixtureHealthNoRefill", "fixtureHealthArmed",
+    "fixtureHealthRestored", "inputRestored", "externalMonitoring", "drops",
+    "cells", "checks", "uncovered",
+)
+UNCOVERED_CELLS = {
+    ("n1", "client.introSpritePhase"): "product-gap:client-boss-intro-gull-only",
+    ("n1", "particles.lights"): "ticket-U",
+}
+
+
+def truth(observed):
+    if isinstance(observed, bool):
+        return observed
+    if isinstance(observed, (int, float)):
+        return observed > 0
+    if isinstance(observed, str):
+        low = observed.strip().lower()
+        if low in ("true", "1"):
+            return True
+        if low in ("false", "0", ""):
+            return False
+        if "/" in low:
+            left, right = low.split("/", 1)
+            return left.strip() == "true" and right.strip() == "true"
+    return None
+
+
+def recompute(cell):
+    case = cell.get("case") or cell.get("stage")
+    column = cell.get("column")
+    observed = cell.get("observed")
+    if (case, column) in UNCOVERED_CELLS:
+        return None, "UNCOVERED(%s)" % UNCOVERED_CELLS[(case, column)]
+    if cell.get("equal") is None:
+        reason = cell.get("reason") or "other-role"
+        return None, "not-asserted(%s)" % reason
+    if column in ("client.frames", "client.rxInvalid", "client.nativeIntro",
+                  "client.deathShow", "children.mirror", "bar",
+                  "death.explosions", "bar.retirement", "exit.actorGone",
+                  "exit.actorGoneFrame", "exit.corpse", "body.aiActor"):
+        value = truth(observed)
+        if value is None:
+            if isinstance(observed, str) and observed.startswith("authored="):
+                return None, "composite: see receipt checks"
+            return None, "unparseable observed=%r" % (observed,)
+        return value, "recomputed from observed"
+    value = truth(observed)
+    if value is None:
+        return None, "composite: see receipt checks"
+    return value, "recomputed from observed"
+
+
+def find_receipts(root):
+    found = []
+    for role in ("A", "B"):
+        base = os.path.join(root, "native", role, "receipts")
+        if not os.path.isdir(base):
+            continue
+        for cycle_dir in sorted(os.listdir(base)):
+            if not cycle_dir.startswith("cycle-"):
+                continue
+            cycle = cycle_dir[len("cycle-"):]
+            for name in sorted(os.listdir(os.path.join(base, cycle_dir))):
+                if not name.endswith(".json"):
+                    continue
+                case = name[:-5]
+                if case not in CASES:
+                    continue
+                path = os.path.join(base, cycle_dir, name)
+                found.append((role, cycle, case, path))
+    return found
+
+
+def main(argv):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("native_out")
+    parser.add_argument("--csv", default=None)
+    parser.add_argument("--json", default=None)
+    args = parser.parse_args(argv)
+
+    root = os.path.abspath(args.native_out)
+    rows = []
+    problems = []
+    summary = {"schema": 1, "issue": 78, "testId": "boss-presentation/old-king-abbey",
+               "nativeOut": root, "roles": {}, "receipts": 0, "cells": 0,
+               "failed": 0, "uncovered": 0, "invalid": [], "status": "INVALID(no-receipts)"}
+    if not os.path.isdir(root):
+        print("INVALID missing native output directory: %s" % root)
+        return 2
+    receipts = find_receipts(root)
+    if not receipts:
+        print("INVALID no receipts under %s/native/<role>/receipts/cycle-*/<case>.json" % root)
+        return 2
+    for role, cycle, case, path in receipts:
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                receipt = json.load(handle)
+        except Exception as error:  # noqa: BLE001 - report the concrete error
+            problems.append("INVALID(unreadable-receipt) %s %s" % (path, error))
+            continue
+        missing = [name for name in REQUIRED if name not in receipt]
+        if missing:
+            problems.append("INVALID(missing-fields) %s missing=%s" % (path, ",".join(missing)))
+        summary["receipts"] += 1
+        summary["roles"].setdefault(role, 0)
+        summary["roles"][role] += 1
+        for cell in receipt.get("cells") or []:
+            summary["cells"] += 1
+            recomputed, reason = recompute(cell)
+            declared = cell.get("equal")
+            if recomputed is None:
+                summary["uncovered"] += 1
+            elif declared is None or bool(declared) != recomputed:
+                summary["failed"] += 1
+                problems.append("FAIL_NATIVE(recompute-mismatch) %s %s/%s declared=%r recomputed=%r"
+                                % (path, cell.get("stage"), cell.get("column"), declared, recomputed))
+            rows.append({
+                "role": role, "cycle": cycle, "case": case,
+                "stage": cell.get("stage"), "column": cell.get("column"),
+                "expected": cell.get("expected"), "observed": cell.get("observed"),
+                "declared": declared, "recomputed": recomputed, "reason": reason,
+                "receipt": os.path.relpath(path, root).replace("\\", "/"),
+            })
+        for item in receipt.get("uncovered") or []:
+            rows.append({"role": role, "cycle": cycle, "case": case, "stage": "uncovered",
+                         "column": "", "expected": "", "observed": item, "declared": None,
+                         "recomputed": None, "reason": "declared-uncovered",
+                         "receipt": os.path.relpath(path, root).replace("\\", "/")})
+    for role in ("A", "B"):
+        canonical = os.path.join(root, "native", role, "projectile-instance.json")
+        if not os.path.isfile(canonical):
+            problems.append("INVALID(missing-canonical-evidence) %s" % canonical)
+    summary["invalid"] = problems
+    summary["status"] = ("FAIL_NATIVE" if any(p.startswith("FAIL_NATIVE") for p in problems)
+                         else "INVALID" if problems else "PASS_OFFLINE")
+    if args.csv:
+        with open(args.csv, "w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=list(rows[0].keys()) if rows else
+                                    ["role", "cycle", "case", "stage", "column", "expected",
+                                     "observed", "declared", "recomputed", "reason", "receipt"])
+            writer.writeheader()
+            for row in rows:
+                writer.writerow(row)
+    if args.json:
+        with open(args.json, "w", encoding="utf-8") as handle:
+            json.dump(summary, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+    print(json.dumps({k: summary[k] for k in ("status", "receipts", "cells", "failed", "uncovered")},
+                     ensure_ascii=False))
+    for problem in problems:
+        print(problem)
+    return 0 if summary["status"] == "PASS_OFFLINE" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

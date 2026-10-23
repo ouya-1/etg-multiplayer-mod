@@ -133,6 +133,10 @@ public static class ProjectileInstanceArenaPlan
     // doer's public TriggerSequence *because* this arena is an entrance room with no boss trigger
     // zone, and its own Validate/IsGeneratedEntrance gate fails the run with FAIL_ARENA without it.
     public const string BossIntroBlobulordInstanceId = "bossintro-blobulord";
+    // #78: the Old King presentation entry measures in the same peer-identical, decoration-free room as
+    // the rest of the single-instance family; a different tile layout on either peer would crop the
+    // entrance/fight/death differently, so the comparison would measure geometry instead of the product.
+    public const string BossPresentationOldKingInstanceId = "boss-presentation-old-king";
     // #51/#66/#67: these three wrappers request the arena the same way the entries above do; their
     // ids were simply never added to the admission list, so a launch was refused before any probe
     // work started ("The deterministic fixture arena is admitted only for instance ...").
@@ -559,6 +563,9 @@ public static class ProjectileInstanceArenaPlan
         new Admission(SnakeGuyPartsPoseInstanceId, Default),
         new Admission(DynamitePartsPoseInstanceId, Default),
         new Admission(ReplicaHitInstanceId, Default),
+        // #78: the Old King entrance/fight/death sequence is staged at the room's centre, so the frozen
+        // default 40x30 peer-identical room is what this entry measures in; no layout change is requested.
+        new Admission(BossPresentationOldKingInstanceId, Default),
     };
 
     // The layout this launch measures in. It is a pure function of the instance id, so both peers

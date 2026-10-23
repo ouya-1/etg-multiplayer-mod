@@ -292,6 +292,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallMineFlayerDiagnostics(observation);
         InstallDragunRocketDiagnostics(observation);
         InstallBossIntroBlobulordDiagnostics(observation);
+        // #78: the Old King presentation entry's own diagnostic install (tests/RealPlayBossPresentationOldKing.cs).
+        // It returns immediately unless this launch selected its instance id.
+        InstallBossIntroOldKingDiagnostics(observation);
         // #74: this entry's own diagnostic install. It returns immediately unless
         // forge-flame-pipe-contact is the instance this launch selected.
         InstallForgeFlamePipeDiagnostics(observation);
@@ -499,6 +502,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // no-op unless metalgearrat-laser-hold is the instance this launch selected.
         if (MetalGearRatLaserMode) ObserveMetalGearRatLaserFrame();
         if (BossIntroBlobulordMode) ObserveBossIntroBlobulordFrame();
+        // #78: the Old King presentation entry's own per-frame sampler, a no-op unless
+        // boss-presentation-old-king is the instance this launch selected.
+        if (BossIntroOldKingMode) ObserveBossIntroOldKingFrame();
         if (ChainGunnerMode) ObserveChainGunnerFrame();
         // #72: this entry's own per-frame sampler, a no-op unless circleburst-challenge-links is the
         // instance this launch selected.
@@ -1814,6 +1820,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 else if (SnakeGuyPartsPoseMode) yield return SnakeGuyPartsPoseChecks();
                 else if (MetalGearRatLaserMode) yield return MetalGearRatLaserChecks();
                 else if (BossIntroBlobulordMode) yield return BossIntroBlobulordChecks();
+                // #78: the Old King presentation entry runs its own case/cycle loop and writes one
+                // receipt per case.
+                else if (BossIntroOldKingMode) yield return BossPresentationOldKingChecks();
                 else if (ChainGunnerMode) yield return ChainGunnerChecks();
                 else if (ChainGunnerLiveMode) yield return ChainGunnerLiveChecks();
                 // #72: the challenge modifier's own check group; every other entry keeps its branch.
