@@ -5,7 +5,8 @@
 - 用户同意按 prox40b 同夹具开 heavy/gapRing。一窗 `build/lane-314/native-314-gap-20261024-0253`，包装 exit 0，`result.json` PASS，两端楼层回执 PASS。未改产品，未部署正式插件。候选 `3A77179C…97A0`。
 - 客机保留的 20 条 ALLOC-SPIKE 里 19 条第一名是 `RealPlayProbe.LateUpdate`（239–280 ms）。接着对相位表和 `changing health` 日志：这 250 ms 是楼层夹具把血写成 1000 时重铺约 1000 个心形控件。客机被打回 `3|3` 34 次，主机只有 3 次。产品插件帧只有 1–16 ms。正式局没有这 1000 血。
 - 2026-10-24 实测 `ETGM_FIXTURE_HEALTH=100` + `ONESHOT=1`：没有 200 ms 级 `health` 分段。游戏把血打回 3 后不再补，主机机器人倒地，包装 exit 1。进游戏后客机超过 200 ms 的帧是 0。
-- 同日改探针 `ETGM_FIXTURE_HEALTH_NO_REFILL=1` 后再测：上限保持 100，掉血不补回。包装 exit 0。客机进游戏后超过 100 ms 的帧是 0，`health` 段最大 0.2 ms。游戏仍会写 `3|3`，夹具再把池子设回 100。#314 保持 open。
+- 同日改探针 `ETGM_FIXTURE_HEALTH_NO_REFILL=1` 后再测：上限保持 100，掉血不补回。包装 exit 0。客机进游戏后超过 100 ms 的帧是 0，`health` 段最大 0.2 ms。游戏仍会写 `3|3`，夹具再把池子设回 100。
+- 该 250 ms 记为测试夹具干扰，不是正式角色血量。共享夹具入口改为只允许上限 100、掉血不补；`ETGM_FIXTURE_HEALTH` 不能再选 1000。#23 / #314 保持 open。
 - 详情见 [本窗记录](issue314-gap-window-20261024.md)。
 
 ## 2026-10-22 21:03：外部采样已实测，命令行参数重建是具体测试探针热点

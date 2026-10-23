@@ -38,25 +38,14 @@ public sealed partial class RealPlayProbe
     //     "changing health to: N|N") after a floor/session reset, which overwrites a single change made
     //     once at setup. So the value is re-asserted every observation frame, not only once.
     // The per-player originals are captured before the first change and restored at teardown.
-    // 2026-10-19 复核：1000 点血会让 GameUIHeartController.UpdateHealth 按
-    // CeilToInt(maxHealth) 生成约 1000 个心形控件（decompiled/GameUIHeartController.cs:342），
-    // 每次写血量都付这个代价，是夹具自带的强干扰源。默认值保持不变，
-    // 但允许 ETGM_FIXTURE_HEALTH 覆盖，用来做“原始血量 / 20 / 1000”的固定场景对照。
-    // fixture-only（#282v）：默认关；=1 时每个玩家只补一次血，ETGM_FIXTURE_HEALTH 的伤害才能真的打空并出现 DOWN。
+    // 只有这一档。1000 加逐帧回满会让 GameUIHeartController 按最大生命铺约 1000 个心，
+    // 客机探针 LateUpdate 出现约 250 ms。ETGM_FIXTURE_HEALTH 不再改变这个值。
+    // 游戏把上限打回角色原值时写回 100，并把当前血设到 100 一次。
+    // 上限已经是 100 时，不再把掉下去的当前血补满。
+    private const float InstanceFixtureHealth = 100f;
+    private const bool InstanceFixtureHealthNoRefill = true;
+    // 旧开关保留给回执读取。它不再让夹具只写一次，也不再逐帧回满。
     private static readonly bool InstanceFixtureHealthOneShot = Environment.GetEnvironmentVariable("ETGM_FIXTURE_HEALTH_ONESHOT") == "1";
-    // 最大生命被游戏打回角色原值时再写回夹具上限，并把当前血补到这个上限一次。
-    // 上限已经是夹具值时，不再把掉下去的当前血补满。
-    private static readonly bool InstanceFixtureHealthNoRefill = Environment.GetEnvironmentVariable("ETGM_FIXTURE_HEALTH_NO_REFILL") == "1";
-    private static readonly float InstanceFixtureHealth = FixtureHealthFromEnvironment();
-    private static float FixtureHealthFromEnvironment()
-    {
-        string raw = Environment.GetEnvironmentVariable("ETGM_FIXTURE_HEALTH");
-        float parsed;
-        if (raw != null && float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)
-            && parsed > 0f)
-            return parsed;
-        return 1000f;
-    }
     // 10x10 px 原版弹体 = 0.625 单位直径 → 半径为 0.3125；扫描按此半径加宽。
     private const float InstanceBulletRadius = 0.3125f;
     private const float InstanceScanStep = 0.5f;
@@ -1502,23 +1491,11 @@ public sealed partial class RealPlayProbe
         {
             PlayerController candidate = fixtureHealthPlayers[i];
             if (candidate == null || candidate.healthHaver == null || !candidate.healthHaver.IsAlive) continue;
-            if (InstanceFixtureHealthNoRefill)
-            {
-                if (candidate.healthHaver.GetMaxHealth() != InstanceFixtureHealth)
-                {
-                    candidate.healthHaver.SetHealthMaximum(InstanceFixtureHealth);
-                    candidate.healthHaver.ForceSetCurrentHealth(InstanceFixtureHealth);
-                }
-                fixtureHealthRaised[i] = true;
-                continue;
-            }
-            if (InstanceFixtureHealthOneShot && fixtureHealthRaised[i]) continue;
             if (candidate.healthHaver.GetMaxHealth() != InstanceFixtureHealth)
+            {
                 candidate.healthHaver.SetHealthMaximum(InstanceFixtureHealth);
-            // Keep the player topped up rather than only raising the ceiling: the ceiling alone still
-            // lets accumulated damage down them across a long load window.
-            if (candidate.healthHaver.GetCurrentHealth() < InstanceFixtureHealth)
                 candidate.healthHaver.ForceSetCurrentHealth(InstanceFixtureHealth);
+            }
             fixtureHealthRaised[i] = true;
         }
     }

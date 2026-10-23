@@ -2507,7 +2507,7 @@ public sealed partial class RealPlayProbe
             "arenaEntrance", instanceArenaEntrance, "arenaIdentity", instanceArenaIdentity,
             "arenaLayoutHash", instanceArenaLayoutHash, "arenaRoomIndex", instanceArenaRoomIndex,
             "arenaPrototypeIndex", instanceArenaPrototypeIndex,
-            "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
+            "fixtureHealth", InstanceFixtureHealth, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
             "boundary", "One complete original GatlingGullBigShot1 root execution per recorded seed: the "
                 + "root's own Top() fires exactly one BigBullet at Direction(0f, Aim) and Speed(10f) and "
                 + "returns null, and the parent's OWN OnBulletDestruction -- reached only through the "

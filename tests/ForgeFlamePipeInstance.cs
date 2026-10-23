@@ -1242,8 +1242,8 @@ public sealed partial class RealPlayProbe
             if (role == "A") ForgeFlamePipeArmPlayer();
             float maximum = forgeFlamePipePlayer.healthHaver.GetMaxHealth();
             float health = forgeFlamePipePlayer.healthHaver.GetCurrentHealth();
-            forgeFlamePipePlayer.healthHaver.SetHealthMaximum(1000f);
-            forgeFlamePipePlayer.healthHaver.ForceSetCurrentHealth(1000f);
+            forgeFlamePipePlayer.healthHaver.SetHealthMaximum(InstanceFixtureHealth);
+            forgeFlamePipePlayer.healthHaver.ForceSetCurrentHealth(InstanceFixtureHealth);
             adjusted = true;
             // The authority-only real bodies: one ordinary hittable enemy inside EVERY placed
             // pipe's own discovered trigger band (each pipe's own activation must damage a body in
@@ -1313,8 +1313,8 @@ public sealed partial class RealPlayProbe
                 Vector2 playerSpot = first.spawnPosition + firstDirection * ForgeFlamePipePlayerDistance
                     + firstPerpendicular * -0.25f;
                 forgeFlamePipePlayer.WarpToPoint(playerSpot, false, true);
-                forgeFlamePipePlayer.healthHaver.SetHealthMaximum(1000f);
-                forgeFlamePipePlayer.healthHaver.ForceSetCurrentHealth(1000f);
+                forgeFlamePipePlayer.healthHaver.SetHealthMaximum(InstanceFixtureHealth);
+                forgeFlamePipePlayer.healthHaver.ForceSetCurrentHealth(InstanceFixtureHealth);
                 Log("FORGEFLAMEPIPE-BODIES targets=" + forgeFlamePipeTargets.Count
                     + " player=" + Vec(playerSpot) + " direction=" + first.directionName);
             }
@@ -1323,8 +1323,8 @@ public sealed partial class RealPlayProbe
                 Vector2 direction = ForgeFlamePipeDirectionVector(forgeFlamePipeRecords[0].direction);
                 forgeFlamePipePlayer.WarpToPoint(
                     forgeFlamePipeRecords[0].spawnPosition + direction * ForgeFlamePipePlayerDistance, false, true);
-                forgeFlamePipePlayer.healthHaver.SetHealthMaximum(1000f);
-                forgeFlamePipePlayer.healthHaver.ForceSetCurrentHealth(1000f);
+                forgeFlamePipePlayer.healthHaver.SetHealthMaximum(InstanceFixtureHealth);
+                forgeFlamePipePlayer.healthHaver.ForceSetCurrentHealth(InstanceFixtureHealth);
             }
             yield return Barrier("forge-flame-pipe-ready");
             // The controllers connect their own delegates in Start(); wait for that frame rather than
@@ -2621,7 +2621,7 @@ public sealed partial class RealPlayProbe
             "targets", ForgeFlamePipeTargetRows(),
             "playerInsideBand", true,
             "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
-            "fixtureHealth", 1000f,
+            "fixtureHealth", InstanceFixtureHealth,
             "selectorSource", forgeFlamePipeSelectorSource,
             "boundary", "Original ForgeFlamePipeController only. The prefab, its serialized field"
                 + " values, its sprite and animation names, its ShootPoint and both of its pixel"

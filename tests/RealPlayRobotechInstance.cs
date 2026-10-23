@@ -1901,7 +1901,7 @@ public sealed partial class RealPlayProbe
             "laneCandidate", robotechLaneCandidate, "laneCandidates", robotechLaneCandidates,
             "laneScans", robotechLaneScans, "positiveClearance", robotechPositiveClearance,
             "negativeClearance", robotechNegativeClearance, "requiredClearance", robotechRequiredClearance,
-            "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
+            "fixtureHealth", InstanceFixtureHealth, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
             "boundary", "Original vanilla RobotechProjectile: the running PickupObjectDatabase is walked for a Gun whose own "
                 + "module projectile carries the original RobotechProjectile, that gun is equipped through the player's own inventory and "
                 + "fired through the player's own native input path, and the original component's own lock state machine and counter-curve are "

@@ -2388,7 +2388,7 @@ public sealed partial class RealPlayProbe
             "aimTargetOverrideFirstX", blueShotgunOverrideTargetX,
             "aimTargetOverrideFirstY", blueShotgunOverrideTargetY,
             "aimTargetPlayerRetargets", blueShotgunPlayerRetargeted,
-            "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
+            "fixtureHealth", InstanceFixtureHealth, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
             "boundary", "Three independently judged samples of the ORIGINAL BulletShotgunManBlueBasicAttack1 "
                 + "script, each one complete script run on the real actor's own AIBulletBank: the probe never "
                 + "constructs a Bullet and never calls Fire itself. The actor is discovered from the live "

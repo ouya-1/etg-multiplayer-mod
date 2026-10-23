@@ -251,7 +251,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             StartCoroutine(PhaseTraceEndOfFrameLoop());
             if (ApproachMode)
             {
-                // 定向逼近场景：夹具内提高玩家血量（默认 1000），teardown 恢复；不改弹丸 baseData.damage。
+                // 定向逼近场景：夹具上限 100、掉血不补，teardown 恢复；不改弹丸 baseData.damage。
                 RequestFixtureHealth();
                 Log("APPROACH-ENABLED fixtureHealth=" + InstanceFixtureHealth.ToString("F1", CultureInfo.InvariantCulture)
                     + " radiusPx=" + ApproachRadiusPx.ToString("F0", CultureInfo.InvariantCulture)

@@ -40,11 +40,12 @@ $ProductPath=(Resolve-Path -LiteralPath $ProductPath).Path
 $productHash=(Get-FileHash -LiteralPath $ProductPath).Hash
 $head=(git -C $project rev-parse HEAD)
 # The heavy recorder must be selected before either child starts; gapRing is installed only when
-# the hook timers are available, and the fixture-health one-shot keeps the observed HP decrease.
+# the hook timers are available. Fixture health is the shared 100 ceiling with no current-health refill.
 $env:ETGM_RECORDER_MODE='heavy'
 $env:ETGM_ALLOC_HOOKS='1'
-$env:ETGM_FIXTURE_HEALTH='1000'
-$env:ETGM_FIXTURE_HEALTH_ONESHOT='1'
+$env:ETGM_FIXTURE_HEALTH='100'
+$env:ETGM_FIXTURE_HEALTH_NO_REFILL='1'
+Remove-Item Env:ETGM_FIXTURE_HEALTH_ONESHOT -ErrorAction SilentlyContinue
 $env:ETGM_HIT_TRACE='1'
 # The candidate switch is process-scoped and injected by the runner into role B only. Clearing a
 # caller-side value here makes the baseline arm provably free of it.

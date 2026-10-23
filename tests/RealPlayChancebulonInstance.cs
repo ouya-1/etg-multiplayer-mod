@@ -539,7 +539,7 @@ public sealed partial class RealPlayProbe
             "gc0", firstGc < 0 ? 0 : lastGc - firstGc, "arenaRequested", instanceArenaRequested, "arenaIdentityOk", instanceArenaIdentityOk,
             "arenaEntrance", instanceArenaEntrance, "arenaIdentity", instanceArenaIdentity, "arenaLayoutHash", instanceArenaLayoutHash,
             "arenaRoomIndex", instanceArenaRoomIndex, "arenaPrototypeIndex", instanceArenaPrototypeIndex,
-            "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
+            "fixtureHealth", InstanceFixtureHealth, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
             "boundary", "Original full 20 ring plus one independently identified mouth. Motion compares actual native script positions until real collision/termination; shorter children do not prove later squish phases. Client IDs/first-seen timestamps and motion are retained for same-machine peer comparison. Performance never records per-projectile motion. This is #35 evidence only, not acceptance of #34.");
         if (ChancebulonRingMode)
         {

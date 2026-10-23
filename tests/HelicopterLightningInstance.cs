@@ -1172,8 +1172,8 @@ public sealed partial class RealPlayProbe
                 InstanceFatal(false, "NOT_OBSERVED", "normal damage must remain enabled");
                 yield break;
             }
-            player.healthHaver.SetHealthMaximum(1000f);
-            player.healthHaver.ForceSetCurrentHealth(1000f);
+            player.healthHaver.SetHealthMaximum(InstanceFixtureHealth);
+            player.healthHaver.ForceSetCurrentHealth(InstanceFixtureHealth);
             // The damage observation measures a real health DECREMENT, so the player must actually sit
             // at its maximum: ApplyDamageDirectional repairs an over-maximum health before any rejection
             // guard, and that repair would otherwise be read as a landed hit.
@@ -2105,7 +2105,7 @@ public sealed partial class RealPlayProbe
             "arenaEntrance", instanceArenaEntrance, "arenaIdentity", instanceArenaIdentity,
             "arenaLayoutHash", instanceArenaLayoutHash, "arenaRoomIndex", instanceArenaRoomIndex,
             "arenaPrototypeIndex", instanceArenaPrototypeIndex,
-            "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
+            "fixtureHealth", InstanceFixtureHealth, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
             // The driver's own teardown, published so the run's cleanup range is part of the record.
             "cleanupActorDestroyed", helicopterLightningActor != null,
             "cleanupSources", helicopterLightningSourceObjects.Count,

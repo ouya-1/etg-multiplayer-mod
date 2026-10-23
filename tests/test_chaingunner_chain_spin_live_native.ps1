@@ -58,7 +58,7 @@ if ($record.native_entry.admitted -ne $true -or $record.native_entry.instance -c
     $record.native_entry.options_test -cne 'tests/test_chaingunner_chain_spin_live_options.ps1') {
     throw 'Chain-gunner instance record is not admitted for this wrapper.'
 }
-if ([double]$record.native_entry.fixture_health -ne 20.0) { throw 'Chain-gunner fixture health must be frozen at 20.' }
+if ([double]$record.native_entry.fixture_health -ne 100.0) { throw 'Chain-gunner fixture health must be frozen at 100.' }
 if ([int]$record.native_entry.attacks -ne $Attacks -or [int]$record.native_entry.seconds -ne $Seconds) {
     throw 'The requested attack count/window does not match the frozen instance record.'
 }
@@ -175,7 +175,7 @@ $receipt = [ordered]@{
         frozenAt = (Get-Date).ToString('o')
         note = 'The rule was frozen before the first native run and must not be changed by a result.'
     }
-    fixtureHealth = @{ environmentVariable = 'ETGM_FIXTURE_HEALTH'; requested = 20 }
+    fixtureHealth = @{ environmentVariable = 'ETGM_FIXTURE_HEALTH'; requested = 100; noRefill = $true }
     startedAt = (Get-Date).ToString('o'); nativeRun = $nativeRun; issueClosureEligible = $false
 }
 $null = New-Item -ItemType Directory -Path $Out
@@ -470,13 +470,15 @@ try {
         '-ProjectileStaggerSeconds', 2.2, '-ProjectileClientMove', '-ProjectileFrameRate', 60,
         '-OutputDirectory', $nativeRun, '-RoleCount', 2, '-TimeoutSeconds', $TimeoutSeconds
     )
-    $env:ETGM_FIXTURE_HEALTH = '20'
+    $env:ETGM_FIXTURE_HEALTH = '100'
+    $env:ETGM_FIXTURE_HEALTH_NO_REFILL = '1'
     $receipt.fixtureHealth.processEnvironment = $env:ETGM_FIXTURE_HEALTH
     try {
         & $pwsh @arguments 2>&1 | Tee-Object -FilePath (Join-Path $Out 'runner.log')
         $receipt.childExit = $LASTEXITCODE
     } finally {
         Remove-Item Env:\ETGM_FIXTURE_HEALTH -ErrorAction SilentlyContinue
+        Remove-Item Env:\ETGM_FIXTURE_HEALTH_NO_REFILL -ErrorAction SilentlyContinue
     }
     if ($LASTEXITCODE -ne 0) { throw "Native runner exited $LASTEXITCODE; inspect the original runner.log." }
     if (-not (Test-Path -LiteralPath (Join-Path $nativeRun 'result.json') -PathType Leaf)) { throw 'Native runner wrote no result.json.' }

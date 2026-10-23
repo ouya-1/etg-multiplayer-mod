@@ -174,11 +174,8 @@ public sealed partial class RealPlayProbe
     private const int ProjectileTrapPerformanceTraps = 8;
     // The staged health of the damage observer. The prefab's own override damage is 0.5, so this is a
     // device margin and not a claim about the original; the per-hit DELTA is what is scored.
-    private const float ProjectileTrapPlayerHealthStaged = 1000f;
-    private const float ProjectileTrapBuddyHealthStaged = 1000f;
-    // Re-top floor for the staged observer. The prefab's own override damage is 0.5, so this floor only
-    // keeps the observation device alive; the per-hit delta is what the evidence scores.
-    private const float ProjectileTrapPlayerHealthFloor = 200f;
+    private const float ProjectileTrapPlayerHealthStaged = 100f;
+    private const float ProjectileTrapBuddyHealthStaged = 100f;
     // r2d (lead ruling 2026-10-20): both termination drains are bounded at 15s; the request drain runs
     // on a closed set (the trap is quiesced first), so a longer bound can actually reach zero alive.
     private const float ProjectileTrapDrainSeconds = 15f;
@@ -1288,10 +1285,6 @@ public sealed partial class RealPlayProbe
         if (health.GetMaxHealth() < ProjectileTrapPlayerHealthStaged - 0.001f)
         {
             health.SetHealthMaximum(ProjectileTrapPlayerHealthStaged);
-            retopped = true;
-        }
-        if (health.GetCurrentHealth() < ProjectileTrapPlayerHealthFloor)
-        {
             health.ForceSetCurrentHealth(ProjectileTrapPlayerHealthStaged);
             retopped = true;
         }

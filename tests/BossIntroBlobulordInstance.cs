@@ -2916,7 +2916,7 @@ public sealed partial class RealPlayProbe
             "arenaEntrance", instanceArenaEntrance, "arenaIdentity", instanceArenaIdentity,
             "arenaLayoutHash", instanceArenaLayoutHash, "arenaRoomIndex", instanceArenaRoomIndex,
             "arenaPrototypeIndex", instanceArenaPrototypeIndex,
-            "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
+            "fixtureHealth", InstanceFixtureHealth, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
             "bossBehaviorLeftEnabled", true, "bossDamageUnmodified", true,
             "boundary", "One original GenericIntroDoer + BlobulordIntroDoer entrance and one original"
                 + " BlobulordDeathController death show per run. The entrance is driven through the pair's"

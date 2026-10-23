@@ -740,8 +740,11 @@ public sealed partial class RealPlayProbe
         {
             if (player == null || player.healthHaver == null || player.IsGhost) continue;
             if (!player.healthHaver.IsAlive) continue;
-            if (player.healthHaver.GetMaxHealth() < 1000f) player.healthHaver.SetHealthMaximum(1000f);
-            if (player.healthHaver.GetCurrentHealth() < 1000f) player.healthHaver.ForceSetCurrentHealth(1000f);
+            if (player.healthHaver.GetMaxHealth() != InstanceFixtureHealth)
+            {
+                player.healthHaver.SetHealthMaximum(InstanceFixtureHealth);
+                player.healthHaver.ForceSetCurrentHealth(InstanceFixtureHealth);
+            }
         }
     }
 
@@ -1135,15 +1138,15 @@ public sealed partial class RealPlayProbe
                     restored.Add(other);
                     restoredMax.Add(other.healthHaver.GetMaxHealth());
                     restoredHealth.Add(other.healthHaver.GetCurrentHealth());
-                    other.healthHaver.SetHealthMaximum(1000f);
-                    other.healthHaver.ForceSetCurrentHealth(1000f);
+                    other.healthHaver.SetHealthMaximum(InstanceFixtureHealth);
+                    other.healthHaver.ForceSetCurrentHealth(InstanceFixtureHealth);
                     demonWallSpewHealthRows.Add(ChancebulonObject("role", other.name,
                         "oldMaximum", restoredMax[restoredMax.Count - 1],
                         "newMaximum", other.healthHaver.GetMaxHealth()));
                 }
             }
-            player.healthHaver.SetHealthMaximum(1000f);
-            player.healthHaver.ForceSetCurrentHealth(1000f);
+            player.healthHaver.SetHealthMaximum(InstanceFixtureHealth);
+            player.healthHaver.ForceSetCurrentHealth(InstanceFixtureHealth);
             if (player.healthHaver.GetCurrentHealth() > player.healthHaver.GetMaxHealth() + .0001f)
             {
                 InstanceFatal(false, "FAIL_HARNESS", "the player is above its health maximum, so the damage "
@@ -2052,7 +2055,7 @@ public sealed partial class RealPlayProbe
             "arenaEntrance", instanceArenaEntrance, "arenaIdentity", instanceArenaIdentity,
             "arenaLayoutHash", instanceArenaLayoutHash, "arenaRoomIndex", instanceArenaRoomIndex,
             "arenaPrototypeIndex", instanceArenaPrototypeIndex,
-            "fixtureHealth", 1000f, "fixtureHealthPlayers", demonWallSpewHealthRows,
+            "fixtureHealth", InstanceFixtureHealth, "fixtureHealthPlayers", demonWallSpewHealthRows,
             "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
             "boundary", "One complete original DemonWallSpew1 invocation per recorded seed: the 4 rounds of 110"
                 + " ticks, the 16 wall rows and the 12 wave groups are all fired by the original and all"

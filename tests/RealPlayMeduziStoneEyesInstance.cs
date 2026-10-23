@@ -2681,7 +2681,7 @@ public sealed partial class RealPlayProbe
                 "arenaLayoutHash", instanceArenaLayoutHash,
                 "arenaRoomIndex", instanceArenaRoomIndex,
                 "arenaPrototypeIndex", instanceArenaPrototypeIndex,
-                "fixtureHealth", 1000f,
+                "fixtureHealth", InstanceFixtureHealth,
                 "collisionAndDamageUnmodified", true,
                 "nativeEffectsUnmodified", true,
                 "boundary", "One complete original Meduzi stone-eyes invocation = one real Update()=RunContinuous,"

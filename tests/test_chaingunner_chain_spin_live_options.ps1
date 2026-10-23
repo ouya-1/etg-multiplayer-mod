@@ -83,7 +83,7 @@ Check ($record.native_entry.wrapper -ceq ('tests/test_' + $fileToken + '_native.
 Check ($record.native_entry.options_test -ceq ('tests/test_' + $fileToken + '_options.ps1')) 'native entry names these options'
 Check ($record.native_entry.runner -ceq 'tests/run_real_play_probe.ps1') 'native entry names the existing real-play runner'
 Check ($record.native_entry.mode_parameter -ceq ('-etgm-projectile-instance ' + $instance)) 'native entry names the exact launch switch'
-Check ([double]$record.native_entry.fixture_health -eq 20.0) 'native entry freezes the fixture health at 20'
+Check ([double]$record.native_entry.fixture_health -eq 100.0) 'native entry freezes the fixture health at 100'
 $groups = @($record.native_entry.groups)
 foreach ($group in @('objectExists', 'screenVisible', 'peersSync', 'performance')) {
     Check ($groups -contains $group) "native entry declares the $group conclusion group"
@@ -142,7 +142,7 @@ Check (@($realArgv | Where-Object { $_ -ceq '-ProjectileClientMove' }).Count -eq
 Check (@($realArgv | Where-Object { $_ -ceq '-LaunchGame' }).Count -eq 1 -and
     @($realArgv | Where-Object { $_ -ceq '-UserAuthorizedLive' }).Count -eq 1) 'the real argv is an authorized live launch'
 Check (@($realArgv | Where-Object { $_ -eq '-ProjectileMotionTrace' }).Count -eq 0) 'the wrapper does not enable motion tracing'
-Check ($wrapperText.Contains('ETGM_FIXTURE_HEALTH') -and $wrapperText.Contains("ETGM_FIXTURE_HEALTH = '20'")) 'the wrapper sets ETGM_FIXTURE_HEALTH=20 for the runner child'
+Check ($wrapperText.Contains('ETGM_FIXTURE_HEALTH') -and $wrapperText.Contains("ETGM_FIXTURE_HEALTH = '100'")) 'the wrapper sets ETGM_FIXTURE_HEALTH=100 for the runner child'
 
 # --- 3. Wrapper product manifest/frozen-input checks and the frozen measurement rule.
 foreach ($marker in @('$manifest.ok', '$manifest.stage', 'RETAINED', 'retained.sha256', 'identityFence.sources.digest', 'identityFence.sources.count')) {

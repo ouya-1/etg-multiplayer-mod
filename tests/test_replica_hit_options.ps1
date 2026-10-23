@@ -63,8 +63,8 @@ Check ($driver.Contains('Log("REPLICA-HIT checks role="')) 'behaviour failures n
 $wrapper=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'test_replica_hit_native.ps1') -Raw
 Check ($wrapper.Contains("ETGM_RECORDER_MODE='heavy'")) 'wrapper selects heavy recorder'
 Check ($wrapper.Contains("ETGM_ALLOC_HOOKS='1'")) 'wrapper enables gap ring hooks'
-Check ($wrapper.Contains("ETGM_FIXTURE_HEALTH_ONESHOT='1'")) 'wrapper one-shot fixture health'
-Check ($wrapper.Contains("ETGM_FIXTURE_HEALTH='1000'")) 'wrapper declares fixture health value'
+Check ($wrapper.Contains("ETGM_FIXTURE_HEALTH_NO_REFILL='1'")) 'wrapper keeps fixture health from refilling'
+Check ($wrapper.Contains("ETGM_FIXTURE_HEALTH='100'")) 'wrapper declares fixture health value'
 Check ($wrapper.Contains("'-LaunchGame','-UserAuthorizedLive','-SaveProtectionWaived'")) 'wrapper live authorization'
 Check ($wrapper.Contains("ValidateSet('baseline','enabled-false')") -and $wrapper.Contains('[string]$Candidate=''baseline''')) 'wrapper exposes the candidate arm'
 Check ($wrapper.Contains('if($Candidate -eq ''enabled-false''){ $arguments += ''-ReplicaNoProjectileClient'' }')) 'wrapper passes the candidate switch only for enabled-false'

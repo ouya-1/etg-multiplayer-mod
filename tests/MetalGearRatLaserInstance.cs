@@ -1710,8 +1710,8 @@ public sealed partial class RealPlayProbe
     // process has (a co-op client's own second seat is not PrimaryPlayer), it re-arms the value every
     // frame because the game re-applies real health through PlayerStats.RecalculateStats,
     // and every captured original is restored by InstanceRestoreFixtureHealth at teardown. The value
-    // stays the shared 1000-point fixture default (ETGM_FIXTURE_HEALTH can only lower/replace it within
-    // what the product's own vitals path accepts); the formal character configuration, damage,
+    // stays the shared 100-point fixture ceiling, and current health is not refilled after damage.
+    // The formal character configuration, damage,
     // collision and authority are untouched, and no player is ever made invulnerable.
     private void MetalGearRatLaserArmFixtureHealth()
     {

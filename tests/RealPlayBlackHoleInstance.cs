@@ -2404,7 +2404,7 @@ public sealed partial class RealPlayProbe
             "laneScans", blackHoleLaneScans, "positiveClearance", blackHolePositiveClearance,
             "negativeClearance", blackHoleNegativeClearance, "requiredClearance", blackHoleRequiredClearance,
             "targetGuid", blackHoleTargetGuid, "targetName", blackHoleTargetName,
-            "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
+            "fixtureHealth", InstanceFixtureHealth, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
             "notCovered", new List<string> {
                 "affectsPlayer / damageToPlayerPerSecond: declared on the component but never read in this build, so no native player-damage call exists to observe (the player is only pulled, as AdjustRigidbodyVelocity really does)",
                 "debris swallow (AdjustDebrisVelocity destroying debris inside damageRadius): real shell-casing debris are spawned by the fixture as the H-tier load and are walked by the component's own core loop; whether each one is destroyed depends on the field's own real damageRadius/pull and is published as debrisDestroyed, not asserted",

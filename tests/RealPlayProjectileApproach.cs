@@ -17,7 +17,7 @@
 //                                             （on 段序号 = floor(elapsed/(2*ALT))，段内半径恒定）
 //   解析失败/越界回缺省并计数，见首次 tick 的 APPROACH-CONFIG 行 fallbacks=。
 // 近距半径段仍按 SPAWN_SECONDS 每波生成 BULLETS 发；不改玩家位置、不改伤害。
-// 血量保护复用现有 RequestFixtureHealth()（ETGM_FIXTURE_HEALTH 默认 1000，teardown 恢复）。
+// 血量保护复用现有 RequestFixtureHealth()（上限固定 100、掉血不补，teardown 恢复）。
 using System;
 using System.Globalization;
 using UnityEngine;

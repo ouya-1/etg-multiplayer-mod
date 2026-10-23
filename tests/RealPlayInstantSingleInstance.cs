@@ -2396,7 +2396,7 @@ public sealed partial class RealPlayProbe
             "requiredClearance", instantSingleRequiredClearance,
             "targetGuid", instantSingleTargetGuid, "targetName", instantSingleTargetName,
             "targetOffset", InstantSingleTargetOffset,
-            "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
+            "fixtureHealth", InstanceFixtureHealth, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
             "inputPath", "PlayerController.forceAimPoint + forceFireDown/forceFire/forceFireUp, one stage per frame",
             "boundary", InstantSingleBoundary);
         // #44 g3: each peer publishes the load-window fields its own evidence can really carry.

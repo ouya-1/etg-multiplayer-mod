@@ -1,4 +1,4 @@
-﻿// #48 (parent #23 / #14): the original vanilla `ProjectileTrailDamageZone` — a zone that a
+// #48 (parent #23 / #14): the original vanilla `ProjectileTrailDamageZone` — a zone that a
 // projectile trail spawns along its own flight and that damages what it overlaps *after* a delay.
 //
 // What the original components really do (Assembly-CSharp.dll):
@@ -1719,7 +1719,7 @@ public sealed partial class RealPlayProbe
             "laneScans", trailZoneLaneScans, "positiveClearance", trailZonePositiveClearance,
             "negativeClearance", trailZoneNegativeClearance,
             "requiredClearance", trailZoneRequiredClearance, "zoneOffsetY", trailZoneZoneOffsetY,
-            "fixtureHealth", 1000f, "targetCount", trailZoneTargets.Count,
+            "fixtureHealth", InstanceFixtureHealth, "targetCount", trailZoneTargets.Count,
             "targetGuid", trailZoneTargetGuid, "targetName", trailZoneTargetName,
             "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
             "boundary", "Original vanilla ProjectileTrailDamageZone: the running PickupObjectDatabase is walked for a Gun whose own "

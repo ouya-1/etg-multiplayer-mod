@@ -433,7 +433,7 @@ public sealed partial class RealPlayProbe
             arenaRequested = instanceArenaRequested, arenaIdentityOk = instanceArenaIdentityOk, arenaEntrance = instanceArenaEntrance,
             arenaIdentity = instanceArenaIdentity, arenaLayoutHash = instanceArenaLayoutHash,
             arenaRoomIndex = instanceArenaRoomIndex, arenaPrototypeIndex = instanceArenaPrototypeIndex,
-            fixtureHealth = 1000f, collisionAndDamageUnmodified = true, nativeEffectsUnmodified = true,
+            fixtureHealth = InstanceFixtureHealth, collisionAndDamageUnmodified = true, nativeEffectsUnmodified = true,
             boundary = "Configured exact normal root and real default_novfx resources; original root handles every Fire/Wait. Performance has no detailed motion rows. Actual source/world backlog and native object endings, not root completion used as projectile death. Tester judges only #32 original conditions." };
         fsData data; new fsSerializer().TrySerialize(evidence, out data);
         File.WriteAllText(Path.Combine(output, "projectile-instance.json"), fsJsonPrinter.PrettyJson(data));

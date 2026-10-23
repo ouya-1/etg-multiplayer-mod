@@ -1528,7 +1528,7 @@ public sealed partial class RealPlayProbe
             "laneCandidate", grenadeLaneCandidate, "laneCandidates", grenadeLaneCandidates,
             "laneScans", grenadeLaneScans, "positiveClearance", grenadePositiveClearance,
             "negativeClearance", grenadeNegativeClearance, "requiredClearance", grenadeRequiredClearance,
-            "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
+            "fixtureHealth", InstanceFixtureHealth, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
             "boundary", "Original vanilla grenade: the running PickupObjectDatabase is walked for a Gun whose own module "
                 + "projectile carries the original GrenadeProjectile, and that gun is equipped through the player's own inventory "
                 + "and fired through the player's own native input path, one stage per real frame (press, hold, release), because the "

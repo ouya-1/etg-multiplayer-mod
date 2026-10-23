@@ -1634,7 +1634,7 @@ public sealed partial class RealPlayProbe
             "laneCandidate", tachyonLaneCandidate, "laneCandidates", tachyonLaneCandidates,
             "laneScans", tachyonLaneScans, "positiveClearance", tachyonPositiveClearance,
             "negativeClearance", tachyonNegativeClearance, "requiredClearance", tachyonRequiredClearance,
-            "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
+            "fixtureHealth", InstanceFixtureHealth, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
             "boundary", "Original vanilla TachyonProjectile: the running PickupObjectDatabase is walked for a Gun whose own "
                 + "module projectile carries the original TachyonProjectile, and that gun is equipped through the player's own inventory "
                 + "and fired through the player's own native input path. The endpoint scan (FindExpectedEndPoint), the transform teleport onto "

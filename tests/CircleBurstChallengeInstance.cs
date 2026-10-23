@@ -122,8 +122,7 @@ public sealed partial class RealPlayProbe
     // The original writes 0.5f in its own DamagesPlayers branch (ChainLightningModifier.cs:191); this is
     // the value the driver checks the live component against, never a value it writes itself.
     private const float CircleBurstExpectedDamagePerHit = 0.5f;
-    private const float CircleBurstPlayerHealthFloor = 200f;
-    private const float CircleBurstPlayerHealthStaged = 1000f;
+    private const float CircleBurstPlayerHealthStaged = 100f;
 
     private bool CircleBurstMode
     {
@@ -672,8 +671,9 @@ public sealed partial class RealPlayProbe
         {
             PlayerController player = GameManager.Instance.AllPlayers[i];
             if (player == null || player.healthHaver == null || !player.healthHaver.IsAlive) continue;
-            if (player.healthHaver.GetCurrentHealth() < CircleBurstPlayerHealthFloor)
+            if (player.healthHaver.GetMaxHealth() != CircleBurstPlayerHealthStaged)
             {
+                player.healthHaver.SetHealthMaximum(CircleBurstPlayerHealthStaged);
                 player.healthHaver.ForceSetCurrentHealth(CircleBurstPlayerHealthStaged);
                 circleBurstHealthRetops++;
             }

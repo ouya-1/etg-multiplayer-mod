@@ -130,7 +130,7 @@
     "每发链锤弹丸带真实 prefab、sprite、伤害、玩家碰撞与独立非零 worldId；worldId 列表随攻击发布",
     "客户端只观测 remoteProjectiles 复制体，按 worldId 绑定；不重跑脚本、不本地生成链锤弹丸",
     "fixed arena (ProjectileInstanceArena Default)、固定玩家站位与种子写入 evidence",
-    "fixture health 20（ETGM_FIXTURE_HEALTH=20，经 RequestFixtureHealth），发布 maximum/adjusted/restored/players/observed"
+    "fixture health 100（共享上限 100、掉血不补，经 RequestFixtureHealth），发布 maximum/adjusted/restored/players/observed"
   ],
   "performance_acceptance": [
     "两端各自写出全量 frame-times.tsv（探针自动）与驱动交叉表 chaingunner-frames.tsv（seconds 相对 phase2 起点，phase 1/2/3）",
@@ -151,7 +151,7 @@
     "options_test": "tests/test_chaingunner_chain_spin_live_options.ps1",
     "runner": "tests/run_real_play_probe.ps1",
     "mode_parameter": "-etgm-projectile-instance chaingunner-chain-spin-live",
-    "fixture_health": 20,
+    "fixture_health": 100,
     "groups": [
       "objectExists",
       "screenVisible",

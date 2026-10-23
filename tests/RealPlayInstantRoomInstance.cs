@@ -2806,7 +2806,7 @@ public sealed partial class RealPlayProbe
             "radiusNote", InstantRoomRadiusNote,
             "radiusWitnessOutOfRange", "none_placed; the arena's own extent is smaller than the "
                 + "original's own 100-unit radius, so no honest out-of-radius placement exists here",
-            "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
+            "fixtureHealth", InstanceFixtureHealth, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
             "inputPath", "PlayerController.forceAimPoint + forceFireDown/forceFire/forceFireUp, one stage per frame",
             "boundary", InstantRoomBoundary);
         fsData data;

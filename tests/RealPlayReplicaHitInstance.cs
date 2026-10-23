@@ -15,8 +15,7 @@
 //
 // 边界：
 //   * 不改 src/、不改产品伤害/碰撞/权限逻辑，不改正式角色配置；
-//   * 只为观察窗口把本进程 PlayerController 的血量一次性提高到 1000（ETGM_FIXTURE_HEALTH
-//     + ETGM_FIXTURE_HEALTH_ONESHOT=1，由 wrapper 设置），teardown 恢复；
+//   * 观察窗口使用共享夹具血量：上限 100、掉血不补，teardown 恢复；
 //   * 只生成自己拥有的一个 AIActor 和九发弹丸，teardown 销毁自己生成的对象；
 //   * 主机端也记录，但“客机受击成立”只由 B 端证据判定；近距离桶是判据，远距离三发是 coverage。
 using System;

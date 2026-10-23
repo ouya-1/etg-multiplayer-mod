@@ -2426,26 +2426,11 @@ public sealed partial class RealPlayProbe
         combatPlayer = GameManager.Instance.PrimaryPlayer;
         if (FullRunMode) EnsureFullRunBindings(combatPlayer, "floor-" + floor);
         Check(!combatPlayer.healthHaver.PreventAllDamage, "COMBAT no invulnerability");
-        // #21 C21-FIX2（fixture-only）：数值门控。旧门控写死 == "1"，而同一环境变量又被
-        // FixtureHealthFromEnvironment 解析为血量值 → 设 "1" 得 1.0 血、设 "100" 不触发门控。
-        // 仅抬高夹具观测期血量（parsed >= 100 才启用；本轮运行值 100），伤害/碰撞/权限不变；
-        // 逐帧回满与 teardown 恢复沿用共享路径（InstanceApplyFixtureHealth / Finish 内
-        // InstanceRestoreFixtureHealth）。不作为正常难度验收。
-        string fixtureHealthRaw = Environment.GetEnvironmentVariable("ETGM_FIXTURE_HEALTH");
-        float fixtureHealthRequested;
-        if (fixtureHealthRaw != null
-            && float.TryParse(fixtureHealthRaw, NumberStyles.Float, CultureInfo.InvariantCulture, out fixtureHealthRequested)
-            && fixtureHealthRequested >= 100f)
-        {
-            RequestFixtureHealth();
-            Log("COMBAT fixture health=" + InstanceFixtureHealth.ToString("0.0", CultureInfo.InvariantCulture)
-                + " damageAndCollisionUnmodified=True scope=all-players toppedUpPerFrame teardownRestore=True");
-        }
-        else
-        {
-            Log("COMBAT fixture health ignored raw=" + (fixtureHealthRaw ?? "<null>")
-                + " reason=numeric-ge-100-required");
-        }
+        // 观测期血量走共享夹具：上限 100，掉血不补，结束时恢复。伤害、碰撞、权限不变。
+        // 不作为正常难度验收。ETGM_FIXTURE_HEALTH 不再选择别的数值。
+        RequestFixtureHealth();
+        Log("COMBAT fixture health=" + InstanceFixtureHealth.ToString("0.0", CultureInfo.InvariantCulture)
+            + " damageAndCollisionUnmodified=True scope=all-players noRefill=True teardownRestore=True");
         combatPlayer.PostProcessProjectile += ObserveCombatPlayerShot;
         combatPlayer.specRigidbody.OnCollision += ObserveCombatCollision;
         combatActive = true; combatLastPosition = combatPlayer.CenterPosition;

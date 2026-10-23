@@ -510,7 +510,7 @@ public sealed partial class RealPlayProbe
             measurement = bulletKingMotion ? "Motion" : "Performance", groups = bulletKingGroups,
             requestedCount = bulletKingGroups * 24, peakCount = bulletKingPeak, worldIds = new List<uint>(bulletKingSeenIds),
             bullets = bullets, checks = bulletKingChecks, rows = bulletKingMotionRows.Count, rowDrops = bulletKingRowsDropped,
-            frameDrops = projectileCaseFrameDrops, fixtureHealth = 1000f,
+            frameDrops = projectileCaseFrameDrops, fixtureHealth = InstanceFixtureHealth,
             collisionAndDamageUnmodified = true, targetMotion = "normal forced input; initial placement only",
             arenaRequested = instanceArenaRequested, arenaIdentityOk = instanceArenaIdentityOk,
             arenaEntrance = instanceArenaEntrance, arenaIdentity = instanceArenaIdentity,

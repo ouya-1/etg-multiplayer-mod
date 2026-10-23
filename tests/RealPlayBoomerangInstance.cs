@@ -2274,7 +2274,7 @@ public sealed partial class RealPlayProbe
             "laneCandidate", boomerangLaneCandidate, "laneCandidates", boomerangLaneCandidates,
             "laneScans", boomerangLaneScans, "positiveClearance", boomerangPositiveClearance,
             "negativeClearance", boomerangNegativeClearance, "requiredClearance", boomerangRequiredClearance,
-            "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
+            "fixtureHealth", InstanceFixtureHealth, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
             "boundary", "Original vanilla boomerang throw: the running PickupObjectDatabase is walked for a Gun whose own "
                 + "module projectile carries the original BoomerangProjectile, and that gun is equipped through the player's own inventory "
                 + "and fired through the player's own native input path. The outbound flight, the real target queue built by the original "
