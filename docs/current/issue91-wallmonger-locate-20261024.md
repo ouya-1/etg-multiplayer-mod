@@ -2,7 +2,7 @@
 
 票：#91 [Boss表现] 墙魔 Wallmonger：移动房墙、死亡眼睛/油与镜头
 lane：hephaestus-91-a1；worktree：G:/SteamLibrary/steamapps/common/Enter the Gungeon/etgm-91-a1（分支 wt/91-a1）
-base：main = origin/main = 329ac58（#90 共享登记后；本 lane 于 2026-10-24 rebase 到该点，原起点 8d44586）；src epoch=1；产品/部署件未动；本文件为 PLAN-READY 稿的入库副本（worktree build/issue91/PLAN.md 为同一内容）。
+base：main = origin/main = 3edd1e3（窗口内 rebase 到该点；原起点 8d44586）；src epoch=1；产品/部署件未动；本文件为 PLAN-READY 稿的入库副本（worktree build/issue91/PLAN.md 为同一内容）。
 
 ## 交付状态（2026-10-24 补记）
 
@@ -24,13 +24,14 @@ base：main = origin/main = 329ac58（#90 共享登记后；本 lane 于 2026-10
   统计 `"frame": ` / `"group": ` 出现次数，与内存行数比对，结果落进收据 `writeRead` 段
   （writeFrames/readFrames/writeChecks/readChecks/writeGroups/readGroups/ok）；不相等或“声称 PASS 但列表为 0”
   时把状态改成 `INVALID(fixture:empty-list)` 并写回收据，不静默通过。
-- tests/test_wallmonger_native.ps1 -ValidateOnly：当前 INVALID(registration-or-record)，原因是 10 处共享登记
-  尚未入树（probe 3 处、arena 2 处、runner 5 处），符合“共享登记只在 W-SHARED 窗口提交”的纪律。
-- 共享登记补丁快照（在 329ac58 基线上生成，窗口内会按当时 main 重生成并替换）：98 行 / 20,008 B，
-  SHA256 feba4fc7…（旧值，仅留档），git apply --check 通过；
-  三处单行数组此时已含 #79/#80/#84/#90 等条目，脚本改为按行首 `$ProjectileInstance -cnotin/-cin @(`
-  定位并把本票 id 插到数组末尾（不再依赖 gorgun 在末尾）；排队位次 14，窗口内应用后再按当时 main 复核。
-- 依赖自检与 compile 槽（compile-only，不带 -LaunchGame）待 W-SHARED 窗口后执行。
+- 共享登记已在 W-SHARED-13 窗口内完成（append-only 11 处：probe 3、arena 2、runner 6），并以第二提交
+  `test(#91): shared registration for wallmonger instance refs #91` 入库；行号随当时 main 为
+  runner :240/:253/:958（三数组尾插）+:1010（argv 块）、probe :303/:304/:532/:1885、arena :149/:607。
+  Lead 硬门「allowlist×2 + `-cin` 转发 + argv 块，grep -c=4」已满足；argv 块注释写明本入口不消费 repeats。
+- wrapper `-ValidateOnly`：**VALID**（exit 0、registrationFailed=[]、八个登记点全 ok）。
+- compile-only（不带 -LaunchGame，全新 out `build/issue91/compile-w13b`）：exit 0、error CS 0、只有 CS0649/CS0414
+  警告；RealPlayProbe.dll sha256 `eff5938f…` / 5,041,664 B。
+- 依赖自检与窗口脚本：`build/issue91/{anchor_check_main.py, apply_shared_registration.py, window_run.py, dependency_check.py}`。
 
 
 ## 0. 定位结论（第一判）
@@ -78,7 +79,7 @@ base：main = origin/main = 329ac58（#90 共享登记后；本 lane 于 2026-10
 | tests/test_wallmonger_native.ps1 | wrapper：-ValidateOnly / -CompileOnly / -LaunchGame / -Repeats / -Seconds / -Observation / -CameraView；单 GO 内顺序 Repeats 次独立 runner 运行 | ~150 行 |
 | docs/current/issue91-wallmonger-locate-20261024.md | 本定位记录 + 七字段计划（PLAN-READY 通过后由 build/ 迁入并入库） | ~200 行 |
 
-共享登记（**不在本 lane 提交**；append-only，等 W-SHARED 窗口位次 14；patch 存 worktree build/issue91/shared-registration.patch）：
+共享登记（append-only；已在 W-SHARED-13 窗口按当时 main 应用并提交为第二提交；快照在 worktree build/issue91/shared-registration.patch）：
 1. tests/RealPlayProbe.cs：①:300 后 1 行 `InstallBossPresentationWallmongerDiagnostics(observation);`（+1 行注释）；②:512 后 1 行 `if (BossPresentationWallmongerMode) ObserveBossPresentationWallmongerFrame();`；③:1835 后 1 行 `else if (BossPresentationWallmongerMode) yield return BossPresentationWallmongerChecks();`
 2. tests/RealPlayProjectileInstanceArena.cs：④:141 后常量 `BossPresentationWallmongerInstanceId = "boss-presentation-wallmonger";`；⑤:576 后 `new Admission(BossPresentationWallmongerInstanceId, Default),`
 3. tests/run_real_play_probe.ps1：⑥:240 observation 白名单加 `'boss-presentation-wallmonger'`；⑦:253 arena 白名单加同 id；⑧:616 源清单加 `'RealPlayBossPresentationWallmonger.cs'`；⑨:788 csc 清单加 `(Join-Path $inputs 'RealPlayBossPresentationWallmonger.cs') `；⑩:941 参数转发 `-cin` 数组加同 id（#84 被拒的坑，必改）
@@ -116,7 +117,7 @@ base：main = origin/main = 329ac58（#90 共享登记后；本 lane 于 2026-10
 
 ## 6. 依赖自检
 
-- 共享登记逐处自查（apply 时按内容重新锚定，不按行号硬编码）：3 处 RealPlayProbe.cs、2 处 Arena、5 处 runner，**含 :941 `-cin` 数组**；runner 另有 2 个白名单(:240/:253) 必须同改，否则 `-etgm-projectile-observation` 不转发（#84 教训）。
+- 共享登记逐处自查（apply 时按内容重新锚定，不按行号硬编码）：3 处 RealPlayProbe.cs、2 处 Arena、6 处 runner（3 数组 + 源清单 + csc + argv 块），**含 `-cin` 转发数组与 argv 块**；runner 另有 2 个白名单(:240/:253) 必须同改，否则 `-etgm-projectile-observation` 不转发（#84 教训）。
 - 实例记录满足 runner 硬门：schema=1、issue_id=91、native_entry.admitted=true、id 匹配 `^[a-z0-9\-]{1,64}$`；wrapper 再断言 script/wrapper/instance 三个字段。
 - 复算器 `--self-test`：手工 PASS/FAIL 收据各一份，期望 0/1；负控覆盖（残差超限、油未激活、replay 缺 DeathOil、墙 X 漂移、B 行缺失）。
 - 驱动只用现有共享 helper：`Field<T>`(RealPlayProbe.cs:370)、`Call`(:793)、`Member<T>`(RealPlayRound2.cs:18)、`Barrier`(:1303)、`InstanceFatal`(RealPlayProjectileInstance.cs:659)、`ChancebulonObject/ChancebulonPlainJson`(RealPlayChancebulonInstance.cs:447/:453)、`ProjectileCasePercentile`(RealPlayProjectileCases.cs:189)。
