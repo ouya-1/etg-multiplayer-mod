@@ -357,6 +357,46 @@ namespace EtgMultiplayer
             return contentFingerprint;
         }
 
+        // #313：LocalContentFingerprint() 的第一次调用要 Touch 两个原生数据库，实测在
+        // 战斗帧里付掉 ≈1.1s（帧首可见卡顿）。预热把这一次调用提前到菜单/加载期付出：
+        // 指纹未就绪时节流重试，就绪后本方法每帧只读一个 bool 就返回。指纹的取值、缓存
+        // 条件和「未就绪返回 0 且不缓存」的语义全部仍然只由 LocalContentFingerprint()
+        // 决定，这里只观察它的返回值和耗时，不改写任何状态、不吞异常、不提前置位。
+        // 门控刻意用 GameManager.HasInstance 而不是 !sessionStarted：测试入口直接进层，
+        // sessionStarted 在层开始即为真，用它会让预热错过菜单/加载窗口。
+        private const float ContentPrewarmRetrySeconds = 1.75f;
+        private float contentPrewarmTimer;
+        private bool contentPrewarmRan;
+        private bool contentPrewarmFailureLogged;
+
+        private void TickContentPrewarm()
+        {
+            // 缓存已就绪：预热的活已经干完，之后每帧只有这一次 bool 读。
+            if (contentFingerprintReady) return;
+            // 原生入口可能每帧调到这里；GameManager 未就绪时连锁表入口都不碰。
+            if (!GameManager.HasInstance) return;
+            float now = Time.realtimeSinceStartup;
+            if (contentPrewarmRan && now - contentPrewarmTimer < ContentPrewarmRetrySeconds) return;
+            contentPrewarmRan = true;
+            contentPrewarmTimer = now;
+            // 直接读 Stopwatch 时间戳：一次预热不分配（Stopwatch.StartNew 会 new 一个实例）。
+            long startTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+            uint value = LocalContentFingerprint();
+            double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - startTicks) * 1000.0
+                / System.Diagnostics.Stopwatch.Frequency;
+            string elapsed = ms.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+            if (value != 0u)
+            {
+                LogBoth("CONTENT-PREWARM ready=1 value=0x" + value.ToString("X8")
+                    + " ms=" + elapsed + " detail=" + contentFingerprintDetail);
+                return;
+            }
+            // 未就绪（返回 0，语义与首次 Hello 时完全一致）：只留第一条，重试不刷日志。
+            if (contentPrewarmFailureLogged) return;
+            contentPrewarmFailureLogged = true;
+            LogBoth("CONTENT-PREWARM ready=0 ms=" + elapsed + " detail=" + contentFingerprintDetail);
+        }
+
         private void HandleParticipantHello(byte[] packet, PeerHandle endpoint)
         {
             if (IsClient || !hosting) return;

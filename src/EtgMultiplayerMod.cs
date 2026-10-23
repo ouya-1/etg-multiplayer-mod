@@ -1496,6 +1496,9 @@ namespace EtgMultiplayer
             ResetEnvironmentScanBudget();
             ResetHostHitBudget();
             ProfileBegin();
+            // #313：菜单/加载期的内容指纹预热（不占 TickSlot，不改 TickSections 的聚合口径）。
+            // 指纹就绪后它每帧只读一个 bool；未就绪时按 ContentPrewarmRetrySeconds 节流重试。
+            TickContentPrewarm();
             // R12（计划 14.3.3）：会话内的单调 tick。冻结结算要记下"这一次冻结发生在哪一拍"，
             // 而 `Time.unscaledTime` 会被读表的时刻带着漂；tick 是这一局自己的时间轴。
             sessionTick++;
