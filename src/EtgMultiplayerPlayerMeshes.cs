@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Net;
 using HarmonyLib;
@@ -162,12 +162,20 @@ namespace EtgMultiplayer
         {
             public Projectile projectile;
             public NetworkProjectile description;
+            // #304 P2: the only sprite memo P2 keeps. The optimized scan resolves the trail's
+            // tk2dBaseSprite once and reuses it while the component stays alive; a Unity fake-null
+            // (destroyed component) falls back to GetComponent on the next scan, exactly like the
+            // legacy pass. Cleared from ForgetReusedPlayerMeshes (before its early return, F1).
+            public tk2dBaseSprite trailSprite;
         }
 
         private void InstallPlayerMeshHooks(Harmony harmony)
         {
             harmony.Patch(AccessTools.Method(typeof(TrailController), "Start"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PlayerTrailStarted")));
+            // #304 P2: installs the 0.10 s scan prefixes only when ETGM_PERF_P2=1; with the
+            // switch unset this returns before touching Harmony (original path is not patched).
+            InstallPerfP2(harmony);
         }
 
         public static void PlayerTrailStarted(TrailController __instance)
@@ -683,6 +691,9 @@ namespace EtgMultiplayer
 
         private void ForgetLocalPlayerMesh(MeshFilter filter)
         {
+            // #304 P2 F1: counted before the TryGetValue early return. P2 keeps no per-MeshFilter
+            // state of its own; the MeshFilter cache cleared here is localPlayerMeshes itself.
+            if (perfP2Patched) PerfP2MeshForgets++;
             LocalPlayerMesh local;
             if (!localPlayerMeshes.TryGetValue(filter, out local)) return;
             pendingPlayerMeshEnds[local.frame.shot.id] = Time.unscaledTime + 1f;
@@ -691,6 +702,10 @@ namespace EtgMultiplayer
 
         private void ForgetReusedPlayerMeshes(Projectile projectile)
         {
+            // #304 P2 F1: the trail-sprite memo must be invalidated before ANY early return, so a
+            // pooled projectile that owns no registered local mesh still cannot keep a stale memo
+            // (counter: PerfP2ReuseInvalidations in PerfP2Receipt).
+            if (perfP2Patched) PerfP2ForgetTrailSprites(projectile);
             if (localPlayerMeshes.Count == 0) return;
             scratchMeshSnapshot.Clear();
             foreach (KeyValuePair<MeshFilter, LocalPlayerMesh> entry in localPlayerMeshes) scratchMeshSnapshot.Add(entry);
