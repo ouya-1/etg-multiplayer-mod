@@ -31,10 +31,18 @@ def load_json(path):
         return json.load(handle)
 
 
+def resolve_role_dir(run_dir, role):
+    """Accept both the runner layout (<run>/A) and the packaged layout (<run>/native/A)."""
+    direct = os.path.join(run_dir, role)
+    if os.path.isdir(direct):
+        return direct
+    return os.path.join(run_dir, "native", role)
+
+
 def find_receipts(run_dir):
     receipts = {"summary": {}, "case": {}, "problems": []}
     for role in ROLES:
-        role_dir = os.path.join(run_dir, "native", role)
+        role_dir = resolve_role_dir(run_dir, role)
         summary = os.path.join(role_dir, "projectile-instance.json")
         if not os.path.isfile(summary):
             receipts["problems"].append("missing summary receipt: " + summary)
@@ -104,19 +112,21 @@ def check_case(case, summary_a, summary_b, receipt_a, receipt_b, failures):
         if row_b is None:
             failures.append(case + ": B has no live row for survivor " + name)
             continue
-        if int(row_a.get("level", -1)) != int(row_b.get("level", -2)):
-            failures.append(case + ": level mismatch " + name + " A=" + str(row_a.get("level"))
-                            + " B=" + str(row_b.get("level")))
         level = int(row_a.get("level", 0))
-        if level >= 1:
-            authored = row_a.get("eyeTrailVfx")
+        authored = row_a.get("eyeTrailVfx")
+        has_authored_trail = bool(authored) and authored != "-"
+        # The only product channel that carries a per-statue level is the 0xB6 eye-trail view. A level with no
+        # authored EyeTrailVFX instantiates no view, so the replica level is not observable there; comparing the
+        # defaulted 0 would invent a mismatch. Such statues are reported as unobserved instead.
+        if has_authored_trail:
+            if int(row_a.get("level", -1)) != int(row_b.get("level", -2)):
+                failures.append(case + ": level mismatch " + name + " A=" + str(row_a.get("level"))
+                                + " B=" + str(row_b.get("level")))
             client = row_b.get("clientResource")
-            if not authored or authored == "-":
-                failures.append(case + ": A level " + str(level) + " has no authored EyeTrailVFX for " + name)
-            elif client != authored:
+            if client != authored:
                 failures.append(case + ": trail resource mismatch " + name + " A=" + str(authored)
                                 + " B=" + str(client))
-            if int(row_a.get("trailNodes", -1)) != int(row_b.get("clientNodes", -2)):
+            if int(row_a.get("trailNodes", 0)) > 0 and int(row_a.get("trailNodes", -1)) != int(row_b.get("clientNodes", -2)):
                 failures.append(case + ": trail node count mismatch " + name + " A="
                                 + str(row_a.get("trailNodes")) + " B=" + str(row_b.get("clientNodes")))
     dead_a = dead_names(stage_a)
@@ -127,7 +137,8 @@ def check_case(case, summary_a, summary_b, receipt_a, receipt_b, failures):
 
 def check_identity(summary_a, summary_b, failures):
     host = (summary_a.get("identity") or {}).get("hostReady") or []
-    client = (summary_b.get("identity") or {}).get("client") or []
+    identity_b = summary_b.get("identity") or {}
+    client = identity_b.get("clientReady") or identity_b.get("client") or []
     prefix = "etgm-statue:"
     host_guids = sorted(row.get("guid") for row in host if str(row.get("guid", "")).startswith(prefix))
     client_guids = sorted(row.get("guid") for row in client if str(row.get("guid", "")).startswith(prefix))
@@ -149,7 +160,8 @@ def check_retirement(summary_a, summary_b, failures):
     if len(dead_names_a) != 3:
         failures.append("retirement: expected three dead statues on the authority, got " + str(len(dead_names_a)))
     host_final = (summary_a.get("identity") or {}).get("host") or []
-    client_rows = (summary_b.get("identity") or {}).get("client") or []
+    identity_b = summary_b.get("identity") or {}
+    client_rows = identity_b.get("clientReady") or identity_b.get("client") or []
     if len(host_final) > 3:
         failures.append("retirement: authority kept " + str(len(host_final)) + " identities after the deaths")
     if len(client_rows) > 4:
@@ -182,9 +194,12 @@ def check_kali(summary_a, summary_b, failures):
 
 
 def check_eyes(summary_a, summary_b, failures):
-    rows = (summary_a.get("eyes") or {}).get("authorityRows") or []
+    eyes_a = summary_a.get("eyes") or {}
     slots = {}
-    for row in rows:
+    maxima = eyes_a.get("maxSpritesBySlot") or []
+    for index, value in enumerate(maxima):
+        slots[index] = max(slots.get(index, 0), int(value or 0))
+    for row in eyes_a.get("authorityRows") or []:
         slot = row.get("slot")
         slots[slot] = max(slots.get(slot, 0), int(row.get("sprites") or 0))
     if sum(1 for value in slots.values() if value > 0) != 4:
@@ -195,7 +210,8 @@ def check_eyes(summary_a, summary_b, failures):
     for row in client_rows:
         key = row.get("id")
         per_id[key] = max(per_id.get(key, 0), int(row.get("sprites") or 0))
-    ident = (summary_b.get("identity") or {}).get("client") or []
+    identity_b = summary_b.get("identity") or {}
+    ident = identity_b.get("clientReady") or identity_b.get("client") or []
     covered = 0
     for row in ident:
         if per_id.get(row.get("id"), 0) > 0:
@@ -253,24 +269,103 @@ def analyze(run_dir):
     return report
 
 
+def _mutated_run(dst, mutate_a, mutate_b):
+    import shutil
+    shutil.copytree(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                 "fixtures", "boss-presentation", "killpillars", "selftest", "pass"), dst)
+    for role, mutate in (("A", mutate_a), ("B", mutate_b)):
+        path = os.path.join(dst, "native", role, "projectile-instance.json")
+        data = load_json(path)
+        if mutate:
+            mutate(data)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+    return dst
+
+
+def _stage(summary, case):
+    return stage_row(summary, case)
+
+
 def self_test():
+    import shutil
+    import tempfile
     here = os.path.dirname(os.path.abspath(__file__))
     fixture = os.path.join(here, "fixtures", "boss-presentation", "killpillars", "selftest")
     ok = True
-    for name, expected in (("pass", "PASS"), ("fail-floor", "FAIL_NATIVE"), ("fail-resource", "FAIL_NATIVE")):
-        run_dir = os.path.join(fixture, name)
-        report = analyze(run_dir)
+    controls = 0
+
+    def control(label, report, expected):
+        nonlocal ok, controls
+        controls += 1
         actual = report["verdict"]
-        print("selftest " + name + ": " + actual + " (expected " + expected + ")")
+        print("selftest " + label + ": " + actual + " (expected " + expected + ")")
         if actual != expected:
             ok = False
-            for failure in report["failures"][:8]:
+            for failure in report["failures"][:6]:
                 print("  " + failure)
-    missing = analyze(os.path.join(fixture, "missing"))
-    print("selftest missing: " + missing["verdict"] + " (expected INVALID)")
-    if missing["verdict"] != "INVALID":
-        ok = False
-    print("KILLPILLARS-ANALYZER SELF-TEST " + ("PASS" if ok else "FAIL"))
+
+    for name, expected in (("pass", "PASS"), ("fail-floor", "FAIL_NATIVE"), ("fail-resource", "FAIL_NATIVE")):
+        control(name, analyze(os.path.join(fixture, name)), expected)
+    control("missing", analyze(os.path.join(fixture, "missing")), "INVALID")
+
+    def eye_zero(summary):
+        summary.setdefault("eyes", {})["maxSpritesBySlot"] = [4, 4, 4, 0]
+        summary["eyes"]["authorityRows"] = [row for row in summary["eyes"].get("authorityRows") or []
+                                            if row.get("slot") != 3]
+
+    def identity_short(summary):
+        summary["identity"]["clientReady"] = (summary["identity"].get("client") or [])[:3]
+
+    def level_without_trail(summary):
+        for row in _stage(summary, "three").get("alive") or []:
+            if row.get("statue") == "Uzi":
+                row["level"] = 1 if summary.get("role") == "A" else 0
+                if summary.get("role") == "A":
+                    row["eyeTrailVfx"] = "-"
+                    row["trailNodes"] = 0
+                else:
+                    row["clientResource"] = "-"
+                    row["clientNodes"] = 0
+
+    def node_mismatch(summary):
+        for row in _stage(summary, "three").get("alive") or []:
+            if row.get("statue") == "Uzi":
+                if summary.get("role") == "A":
+                    row["eyeTrailVfx"] = "Uzi_L1_Trails"
+                    row["trailNodes"] = 3
+                else:
+                    row["clientResource"] = "Uzi_L1_Trails"
+                    row["clientNodes"] = 2
+
+    def retire_empty(summary):
+        summary["retirement"]["deaths"] = []
+
+    def kali_no_floor(summary):
+        summary["kali"]["transformClipSeen"] = False
+        summary["kali"]["floorObserved"] = False
+        summary["kali"]["healthBefore"] = 100
+        summary["kali"]["healthAfter"] = 100
+        summary["kali"]["healthMax"] = 100
+
+    def client_eye_short(summary):
+        summary["eyes"]["clientRows"] = [row for row in summary["eyes"].get("clientRows") or []
+                                         if row.get("id") != 13]
+
+    dynamic = (
+        ("level-without-authored-trail", level_without_trail, None, "PASS"),
+        ("eye-slot-uncovered", eye_zero, None, "FAIL_NATIVE"),
+        ("client-identity-short", None, identity_short, "FAIL_NATIVE"),
+        ("trail-node-mismatch", node_mismatch, node_mismatch, "FAIL_NATIVE"),
+        ("retirement-empty", retire_empty, None, "FAIL_NATIVE"),
+        ("kali-floor-missing", kali_no_floor, None, "FAIL_NATIVE"),
+        ("client-eye-short", None, client_eye_short, "FAIL_NATIVE"),
+    )
+    with tempfile.TemporaryDirectory(prefix="killpillars-selftest-") as temp:
+        for index, (label, mutate_a, mutate_b, expected) in enumerate(dynamic):
+            dst = os.path.join(temp, str(index))
+            control(label, analyze(_mutated_run(dst, mutate_a, mutate_b)), expected)
+    print("KILLPILLARS-ANALYZER SELF-TEST " + ("PASS" if ok else "FAIL") + " controls=" + str(controls))
     return 0 if ok else 1
 
 

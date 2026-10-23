@@ -2,9 +2,9 @@
 
 票：#90 [Boss表现] 杀戮石柱 Kill Pillars：四体到最后 Kali 的级别与眼尾
 lane：hephaestus-90-a1；branch：wt/90-a1；worktree：G:/SteamLibrary/steamapps/common/Enter the Gungeon/etgm-90-a1
-base：6bb6385（本 lane 第一段 #90 合并后）；src epoch=1；src 冻结，未改产品代码；测试加载候选不部署正式插件。
+base：c783b0e（模板三文件合并后）；src epoch=1；src 冻结，未改产品代码；测试加载候选不部署正式插件。
 
-本文件记录夹具与判据的**已提交**状态。原生实机结果必须由 prometheus 的两轴 GO 窗口回填到证据包
+本文件记录夹具与判据的**已提交**状态。原生实机结果由 prometheus 的 GO 窗口回填到证据包
 （build/lane-90-a1/native-90-<axis>-<UTC>/ 与 docs 更新），本 lane 不自行启动游戏，也不把离线通过当原生通过。
 
 ## 1. 夹具与窗口
@@ -12,7 +12,7 @@ base：6bb6385（本 lane 第一段 #90 合并后）；src epoch=1；src 冻结�
 驱动：tests/RealPlayBossPresentationKillpillars.cs（A=authority 生成并驱动原组件；B=client 只读产品表）。
 实例：tests/projectile-instances/boss-presentation-killpillars.json（arena 准入 + argv + 收据布局）。
 Case：tests/fixtures/boss-presentation/killpillars/killpillars.case.json；收据约束：同目录 receipt.schema.json。
-分析器：tests/analyze_killpillars.py（--run <窗口目录> / --self-test）。
+分析器：tests/analyze_killpillars.py（--run <窗口目录> / --self-test；支持 <run>/A 与 <run>/native/A 两种布局）。
 
 一盏窗口内顺序跑四阶段（不重开、不重复计数）；阶段间屏障：
 killpillars-ready → killpillars-intro → killpillars-four → killpillars-three → killpillars-three-recorded →
@@ -25,7 +25,7 @@ run_real_play_probe.ps1 -ProductPath <candidate> -OutputDirectory build/lane-90-
   -ProjectileObservation Motion|Performance -ProjectileSeconds 180 -TimeoutSeconds 1200 \
   -BossPresentationCases all -CameraView room
 ```
-候选：local/issue4-20261024-044240026-ccd56dc8/EtgMultiplayerMod.dll sha256=0fb286ff…f84c08 / 4,365,824B（compile 门同一候选）。
+w3 窗候选：local/issue4-20261024-051812063-3b802902/EtgMultiplayerMod.dll sha256=4b41b945…32481001。
 
 ## 2. 四阶段判据
 
@@ -35,9 +35,9 @@ run_real_play_probe.ps1 -ProductPath <candidate> -OutputDirectory build/lane-90-
   EyeTrailVFX 与节点/点数、死亡体 actor/controller 退休、owner 表移除、存活 id 不变；B 记三副本 level1 拖尾视图
   （level/resource/nodes）与死亡副本 tombstone/removal；analyzer 按雕像名跨端对齐 level/resource/nodes 与死亡集合。
 - two：击杀 allStatues[1]；同上，level2。
-- last-kali：先把 allStatues[3] 真实伤害压到 ~50%，再击杀 allStatues[2]；A 在击杀前后各取血量验证 LevelUpCR
-  的 75% floor（before<74% 且 after>=74%），单独记录 kaliTransformAnim、爆炸/烟花子物体、level3 EyeTrailVFX、
-  idleSprite、IsKali、ForceRegenerate、三体退休与最后一体现存 id；B 记 Kali 副本 level3 视图与三个 tombstone。
+- last-kali：先把 allStatues[3] 真实伤害压到 ~50%，再击杀 allStatues[2]；A 从击杀当帧起逐帧采 Kali LevelUpCR
+  （transform clip、75% floor、爆炸/烟花子物体、level3 资源、idleSprite/idleAnim、IsKali），B 记 Kali 副本
+  level3 视图与三个 tombstone。
 
 同拍保证：B 在 three/two/last-kali 落 stage 行之前，先等对应死亡副本 tombstone/removal（有上限、不阻塞 A），
 随后与 A 在 <stage>-recorded 屏障对齐，避免 B 的快照滞后把已对齐的窗口误判为跨端不一致。
@@ -51,20 +51,39 @@ run_real_play_probe.ps1 -ProductPath <candidate> -OutputDirectory build/lane-90-
   永远静止、无法记录。该计数随收据发布，供复核。
 - productAcceptance=false、issueClosureEligible=false；性能只发布 p50/p95/p99/max 与 >50ms/>100ms 帧数，无阈值。
 
-## 4. 原生结果（待回填）
+## 4. 原生结果（Motion batch-3；产品未过，已分诊为夹具缺陷）
 
-| 轴 | 窗口目录 | GO 时间戳 | A status | B status | analyzer verdict | 备注 |
-| --- | --- | --- | --- | --- | --- | --- |
-| Motion | 待 prometheus | 待 | 待 | 待 | 待 | |
-| Performance | 待 prometheus | 待 | 待 | 待 | 待 | |
+| 轴 | 窗口目录 | GO | A status | B status | harness | analyzer verdict | 备注 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Motion | native-90-motion-20261024-w3 | 2026-10-24 batch-3 | FAIL_NATIVE | FAIL_NATIVE | PASS（launched=2，76s，failures=[]） | FAIL_NATIVE（旧收据） | 8/8 per-case FAIL，全部为夹具观测/期望 bug；修复后待重跑 |
+| Performance | — | 暂缓 | — | — | — | — | 功能未过不谈性能（sisyphus 2026-10-24） |
 
-回填时必须给出：两轴收据路径、analyzer 全文输出、四阶段 stage 行（级别/资源/节点数/死亡集合）、Kali 段
-（floor before/after/max、transform clip、VFX 子物体、idleSprite）、UNCOVERED 清单原样、以及清理范围与前后占用。
+w3 的实测数据（未修改，原样保留）：四阶段均到达（4→3→2→1）、A levels 0→1→2→3、
+B 眼帧四个 id 全部收到（sprites=2）、A last-kali 血量 225/300（floor 实际生效）、B 死亡副本 tombstone 正常。
+11 条失败项的分诊（只分析、未改产品；每条都有 file:line 与反证）：
+
+| # | 失败项 | 类别 | 证据 | 结论 |
+| --- | --- | --- | --- | --- |
+| 1 | A intro eye slotsWithEyeSprites=0（4 case） | 夹具观测 | 驱动按 GetComponentInParent 归属 VFX；B 收据 eyes.clientRows 四个 id sprites=2 | 产品 0xB6 通道正常 |
+| 2 | A survivor eye trail trails=False | 夹具期望 | liveEyeTrail=Uzi_L1_Trails(Clone) vs authored=Uzi_L1_Trails（Unity 实例名） | 比较缺 Clone 归一 |
+| 3 | Kali transformClip=False frame=-1 | 夹具观测 | 采样循环在 SurvivorsAtLevel(3) 后才启动；clipRows 只有 statue_kali_idle | 采样窗口错过 transform |
+| 4 | Kali floor before=150 after=150 max=300 | 夹具观测 | after 在击杀后 1 帧读取；同收据 stage 行 health=225/300 | floor 已生效 |
+| 5 | Kali explosion/firework children=0 | 夹具观测 | 采样点在 transform 完成后；VFX 在 transform 中生成并回收 | host 生成未被否定；客机回放缺口仍 UNCOVERED |
+| 6 | Kali level-3 idle sprite 未替换 | 夹具期望 | level3 LevelData.idleSprite 为空、idleAnim=statue_kali_idle | Kali 分支走 idleAnim |
+| 7 | B client identity rows=1 | 夹具期望 | B 每 stage 重建 identity，末态只剩 1 行；four 时 replicas=4 | 应用 ready 快照 |
+| 8 | A configureCalls=0 / activatedInactiveTemplate=False | 夹具期望 | prefab active；InstantiateDungeonPlaceable(deferConfiguration:false) 已配置（decompiled/DungeonPlaceableUtility.cs:36-46） | 守卫正确跳过 |
+| 9 | B levelDataRows 递减但 parity=True | 夹具期望 | 同 7 | ready 快照 |
+| 10 | B three trails matched=2/expected=3 | 夹具期望 | Shotgun level1 EyeTrailVFX 为空，LevelUpCR 不实例化（decompiled :383-393） | 该级无视图，level 不可观测 |
+| 11 | B client identity table rows（同 7） | 夹具期望 | 同 7 | ready 快照 |
+
+处置：driver 8 处 + analyzer 双布局已按上表修复（不改判据方向、不伪造值、不加豁免一切分支），
+新增 UNCOVERED(client-level-without-authored-trail) 登记到收据 unobserved；修复后需再跑一次 Motion 窗。
 
 ## 5. 明确未覆盖（不折进通过）
 
 - product-gap:client-boss-intro-gull-only（src/EtgMultiplayerBosses.cs:193-200/:588/:791）
 - product-gap:statue-kali-transform-vfx（decompiled/BossStatueController.cs:322-355 vs src/EtgMultiplayerBossChildren.cs:235-238/:262-268）
+- client-level-without-authored-trail（某级 LevelData.EyeTrailVFX 为空时产品不发 0xB6 视图，该级客机 level 不可观测）
 - fixture-client-intro-eye-draw（arena 无客机本地 Boss 根，只测接收帧）
 - arena-trigger-route（arena 无原生触发区，入场为显式 TriggerSequence）
 - level-up-screenshake/lighting/audio（不在本夹具通道）
@@ -72,11 +91,13 @@ run_real_play_probe.ps1 -ProductPath <candidate> -OutputDirectory build/lane-90-
 
 ## 6. 离线门
 
-- analyzer 自测（2026-10-24）：pass→PASS、fail-floor→FAIL_NATIVE、fail-resource→FAIL_NATIVE、missing→INVALID。
-- compile-only（不带 -LaunchGame）：compile-1 与 compile-2 均 exit=0，token "COMPILE-ONLY NOT-LAUNCHED"；
-  compile-2 时 driver 2,092 行 / 120,264B，ProbeAssembly 0 error（仅旧文件警告）。
+- analyzer 自测（2026-10-24）：11 个控制全过——pass/fail-floor/fail-resource/missing 四组静态夹具，
+  另加 level-without-authored-trail(PASS)、eye-slot-uncovered、client-identity-short、trail-node-mismatch、
+  retirement-empty、kali-floor-missing、client-eye-short（均 FAIL_NATIVE）。
+- compile-only（不带 -LaunchGame）：compile-3 exit=0，token COMPILE-ONLY NOT LAUNCHED；编译输入
+  RealPlayBossPresentationKillpillars.cs sha256=8fb93315…f49d6803（与工作树一致），0 error。
 - 收据结构：projectile-instance.json（role 汇总）+ receipts/cycle-1/<case>.json（每 case 每 role 一份，
-  未选中写 SKIPPED(not-selected)）；字段与 receipt.schema.json 对齐。
+  未选中写 SKIPPED(not-selected)）；身份新增 hostReady/clientReady，眼睛新增 maxSpritesBySlot，stage 行新增 levelKnown。
 
 ## 7. 清理
 

@@ -83,7 +83,15 @@
         "recomputable",
         "host",
         "client"
-      ]
+      ],
+      "properties": {
+        "hostReady": {
+          "type": "array"
+        },
+        "clientReady": {
+          "type": "array"
+        }
+      }
     },
     "retirement": {
       "type": "object",
@@ -114,7 +122,12 @@
       ]
     },
     "eyes": {
-      "type": "object"
+      "type": "object",
+      "properties": {
+        "maxSpritesBySlot": {
+          "type": "array"
+        }
+      }
     },
     "trails": {
       "type": "object"

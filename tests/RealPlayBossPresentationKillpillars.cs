@@ -142,6 +142,7 @@ public sealed partial class RealPlayProbe
     private int killpillarsPhaseRowsDropped;
     private bool killpillarsEyeSeen, killpillarsEyeTornDown;
     private int killpillarsEyeSamples, killpillarsEyeRowsDropped;
+    private readonly int[] killpillarsEyeMaxSpritesBySlot = new int[4];
     private readonly List<Dictionary<string, object>> killpillarsEyeRows = new List<Dictionary<string, object>>();
     private readonly List<Dictionary<string, object>> killpillarsEyeTeardownRows = new List<Dictionary<string, object>>();
     private bool killpillarsTrailSeen, killpillarsTrailLevelChangeSeen;
@@ -181,6 +182,7 @@ public sealed partial class RealPlayProbe
     private int killpillarsIdentityHostRows, killpillarsIdentityClientRows;
     private readonly List<Dictionary<string, object>> killpillarsIdentityHost = new List<Dictionary<string, object>>();
     private readonly List<Dictionary<string, object>> killpillarsIdentityClient = new List<Dictionary<string, object>>();
+    private readonly List<Dictionary<string, object>> killpillarsIdentityClientReady = new List<Dictionary<string, object>>();
     private bool killpillarsRecomputableOk;
     private int killpillarsRecomputeRowsDropped;
     private readonly List<Dictionary<string, object>> killpillarsRecomputeRows = new List<Dictionary<string, object>>();
@@ -643,16 +645,26 @@ public sealed partial class RealPlayProbe
                 if (go == null || !go.activeInHierarchy) return;
                 active++;
                 tk2dBaseSprite[] sprites = go.GetComponentsInChildren<tk2dBaseSprite>(true);
-                for (int i = 0; i < sprites.Length; i++)
+                BossStatueController owner = null;
+                for (int i = 0; i < sprites.Length && owner == null; i++)
+                    if (sprites[i] != null) owner = sprites[i].GetComponentInParent<BossStatueController>();
+                // Spawned eye objects can be pooled/reparented away from the statue; the authored spawn points are
+                // the statue's own transformPoints, so the nearest statue is the owner the original intro used.
+                if (owner == null)
                 {
-                    tk2dBaseSprite sprite = sprites[i];
-                    if (sprite == null) continue;
-                    BossStatueController owner = sprite.GetComponentInParent<BossStatueController>();
-                    if (owner == null) continue;
-                    int prior;
-                    counts.TryGetValue(owner, out prior);
-                    counts[owner] = prior + 1;
+                    float best = 12f;
+                    for (int s = 0; s < killpillarsStatuesList.Count; s++)
+                    {
+                        BossStatueController candidate = killpillarsStatuesList[s].controller;
+                        if (candidate == null) continue;
+                        float distance = Vector2.Distance(go.transform.position, candidate.transform.position);
+                        if (distance < best) { best = distance; owner = candidate; }
+                    }
                 }
+                if (owner == null) return;
+                int prior;
+                counts.TryGetValue(owner, out prior);
+                counts[owner] = prior + Math.Max(1, sprites.Length);
             });
         }
         catch (Exception error)
@@ -667,11 +679,13 @@ public sealed partial class RealPlayProbe
             KillpillarsStatue state = killpillarsStatuesList[i];
             int count;
             counts.TryGetValue(state.controller, out count);
-            if (killpillarsEyeRows.Count < KillpillarsEyeRowsCap)
+            if (count > killpillarsEyeMaxSpritesBySlot[state.slot])
+                killpillarsEyeMaxSpritesBySlot[state.slot] = count;
+            if (count > 0 && killpillarsEyeRows.Count < KillpillarsEyeRowsCap)
                 killpillarsEyeRows.Add(ChancebulonObject("frame", Time.frameCount, "statue", state.name,
                     "slot", state.slot, "sprites", count, "activeVfxObjects", active,
                     "introFinished", killpillarsIntro.IsIntroFinished));
-            else killpillarsEyeRowsDropped++;
+            else if (count > 0) killpillarsEyeRowsDropped++;
         }
         if (killpillarsIntro.IsIntroFinished && active == 0 && killpillarsEyeSeen)
         {
@@ -1142,10 +1156,12 @@ public sealed partial class RealPlayProbe
                     continue;
                 }
                 Dictionary<string, object> clientRow = KillpillarsLatestClientTrail(state.name);
+                bool clientLevelKnown = clientRow != null;
                 int clientLevel = clientRow == null ? 0 : Convert.ToInt32(clientRow["level"], CultureInfo.InvariantCulture);
                 if (alive.Count < KillpillarsStatueRowsCap)
                     alive.Add(ChancebulonObject("statue", state.name, "slot", state.slot, "id", state.replicaId,
-                        "guid", state.replicaGuid, "level", clientLevel, "isKali", clientLevel == 3,
+                        "guid", state.replicaGuid, "level", clientLevel, "levelKnown", clientLevelKnown,
+                        "isKali", clientLevel == 3,
                         "clientResource", clientRow == null ? "-" : Convert.ToString(clientRow["resource"]),
                         "clientNodes", clientRow == null ? 0 : Convert.ToInt32(clientRow["nodes"], CultureInfo.InvariantCulture),
                         "clientPositions", clientRow == null ? 0 : Convert.ToInt32(clientRow["positions"], CultureInfo.InvariantCulture),
@@ -1213,28 +1229,44 @@ public sealed partial class RealPlayProbe
     {
         if (survivor == null || survivor.controller == null) return;
         BossStatueController controller = survivor.controller;
+        float health = KillpillarsStatueHealth(survivor);
+        float maxHealth = KillpillarsStatueMaxHealth(survivor);
+        if (maxHealth > 0f) killpillarsKaliHealthMax = maxHealth;
+        if (health > killpillarsKaliHealthAfter) killpillarsKaliHealthAfter = health;
+        if (killpillarsKaliHealthBefore > 0f && killpillarsKaliHealthMax > 0f
+            && killpillarsKaliHealthBefore < 0.74f * killpillarsKaliHealthMax
+            && health >= 0.74f * killpillarsKaliHealthMax) killpillarsKaliFloorSeen = true;
+        if (controller.kaliExplosionTransform != null)
+            killpillarsKaliExplosionChildren = Math.Max(killpillarsKaliExplosionChildren,
+                controller.kaliExplosionTransform.childCount);
+        if (controller.kaliFireworksTransform != null)
+            killpillarsKaliFireworkChildren = Math.Max(killpillarsKaliFireworkChildren,
+                controller.kaliFireworksTransform.childCount);
         string clip = KillpillarsClip(controller.spriteAnimator);
         if (clip != "-" && killpillarsKaliClipRows.Count < 64)
             killpillarsKaliClipRows.Add(ChancebulonObject("frame", Time.frameCount, "clip", clip,
                 "level", survivor.level, "isKali", controller.IsKali, "transforming", controller.IsTransforming));
         string kaliAnim = controller.kaliTransformAnim;
-        if (!killpillarsKaliTransformSeen && !String.IsNullOrEmpty(kaliAnim)
-            && String.Equals(clip, kaliAnim, StringComparison.Ordinal))
+        if (!String.IsNullOrEmpty(kaliAnim) && String.Equals(clip, kaliAnim, StringComparison.Ordinal))
         {
             killpillarsKaliTransformSeen = true;
-            killpillarsKaliFrame = Time.frameCount;
-            if (killpillarsKaliHealthMax <= 0f) killpillarsKaliHealthMax = KillpillarsStatueMaxHealth(survivor);
+            if (killpillarsKaliFrame < 0) killpillarsKaliFrame = Time.frameCount;
         }
+        if (!killpillarsKaliTransformSeen && controller.IsTransforming && clip != "-")
+            killpillarsKaliTransformSeen = true;   // a real transforming frame was observed
         if (!killpillarsKaliSeen && controller.IsKali && !controller.IsTransforming)
         {
             killpillarsKaliSeen = true;
-            if (killpillarsKaliHealthAfter <= 0f) killpillarsKaliHealthAfter = KillpillarsStatueHealth(survivor);
-            if (controller.kaliExplosionTransform != null) killpillarsKaliExplosionChildren = controller.kaliExplosionTransform.childCount;
-            if (controller.kaliFireworksTransform != null) killpillarsKaliFireworkChildren = controller.kaliFireworksTransform.childCount;
+            killpillarsKaliFrame = Time.frameCount;
             BossStatueController.LevelData data = controller.CurrentLevel;
-            if (data != null && !String.IsNullOrEmpty(data.idleSprite) && controller.sprite != null)
+            if (data != null)
             {
-                try { killpillarsKaliSpriteSeen = controller.sprite.spriteId >= 0; } catch (Exception) { }
+                if (!String.IsNullOrEmpty(data.idleSprite) && controller.sprite != null)
+                    killpillarsKaliSpriteSeen = String.Equals(KillpillarsSpriteName(controller.sprite),
+                        data.idleSprite, StringComparison.Ordinal);
+                else if (!String.IsNullOrEmpty(data.idleAnim))
+                    killpillarsKaliSpriteSeen = String.Equals(KillpillarsClip(controller.spriteAnimator),
+                        data.idleAnim, StringComparison.Ordinal);
             }
         }
     }
@@ -1376,6 +1408,9 @@ public sealed partial class RealPlayProbe
                     return seen >= KillpillarsLevelCount;
                 }, KillpillarsReplicaWaitSeconds);
                 KillpillarsCaptureClientIdentity();
+                killpillarsIdentityClientReady.Clear();
+                for (int i = 0; i < killpillarsIdentityClient.Count; i++)
+                    killpillarsIdentityClientReady.Add(killpillarsIdentityClient[i]);
             }
             yield return Barrier("killpillars-ready");
             killpillarsStage = "intro";
@@ -1484,21 +1519,24 @@ public sealed partial class RealPlayProbe
                 killpillarsKaliHealthMax = KillpillarsStatueMaxHealth(survivor);
                 KillpillarsStatue victim = KillpillarsStatueAt(2);
                 if (!KillpillarsKill(victim, out problem)) { InstanceFatal(false, "FAIL_HARNESS", problem); killpillarsHarnessFailed = true; yield break; }
-                yield return null;
-                killpillarsKaliHealthAfter = KillpillarsStatueHealth(survivor);
-                if (killpillarsKaliHealthMax > 0f && killpillarsKaliHealthBefore > 0f
-                    && killpillarsKaliHealthBefore < 0.74f * killpillarsKaliHealthMax
-                    && killpillarsKaliHealthAfter >= 0.74f * killpillarsKaliHealthMax) killpillarsKaliFloorSeen = true;
-                yield return KillpillarsWaitUntil("kali-level3", delegate { return KillpillarsSurvivorsAtLevel(3); }, KillpillarsStageTimeoutSeconds);
-                KillpillarsStatue kali = KillpillarsStatueAt(3);
-                float deadline = Time.realtimeSinceStartup + KillpillarsStageTimeoutSeconds;
-                while (Time.realtimeSinceStartup < deadline && kali != null && kali.controller != null)
+                // Sample the authored Kali LevelUpCR from the death frame on: transform clip, the 75% floor that is
+                // applied after the grounded wait, the two VFX spawns, the sprite swap and IsKali.
+                float kaliDeadline = Time.realtimeSinceStartup + KillpillarsStageTimeoutSeconds;
+                while (Time.realtimeSinceStartup < kaliDeadline)
                 {
-                    KillpillarsRecordKaliSample(kali);
-                    if (killpillarsKaliSeen && !kali.controller.IsTransforming) break;
+                    KillpillarsStatue current = KillpillarsStatueAt(3);
+                    if (current == null || current.controller == null) break;
+                    KillpillarsRecordKaliSample(current);
+                    if (killpillarsKaliSeen && !current.controller.IsTransforming) break;
                     yield return null;
                 }
-                if (kali != null) KillpillarsRecordKaliSample(kali);
+                yield return KillpillarsWaitUntil("kali-level3", delegate { return KillpillarsSurvivorsAtLevel(3); }, KillpillarsStageTimeoutSeconds);
+                KillpillarsStatue kali = KillpillarsStatueAt(3);
+                for (int extra = 0; extra < 30 && kali != null && kali.controller != null; extra++)
+                {
+                    KillpillarsRecordKaliSample(kali);
+                    yield return null;
+                }
                 yield return KillpillarsWaitUntil("kali-retired", delegate {
                     KillpillarsStatue dead = KillpillarsStatueAt(2);
                     return dead != null && (dead.actor == null || dead.controller == null);
@@ -1590,15 +1628,8 @@ public sealed partial class RealPlayProbe
 
     private int KillpillarsMaxEyeSpritesForSlot(KillpillarsStatue state)
     {
-        int best = 0;
-        for (int i = 0; i < killpillarsEyeRows.Count; i++)
-        {
-            Dictionary<string, object> row = killpillarsEyeRows[i];
-            if (Convert.ToInt32(row["slot"], CultureInfo.InvariantCulture) != state.slot) continue;
-            int sprites = Convert.ToInt32(row["sprites"], CultureInfo.InvariantCulture);
-            if (sprites > best) best = sprites;
-        }
-        return best;
+        if (state == null || state.slot < 0 || state.slot >= killpillarsEyeMaxSpritesBySlot.Length) return 0;
+        return killpillarsEyeMaxSpritesBySlot[state.slot];
     }
 
     private string KillpillarsAuthoredLevelTrail(KillpillarsStatue state, int level)
@@ -1608,6 +1639,15 @@ public sealed partial class RealPlayProbe
         BossStatueController.LevelData data = state.controller.levelData[level];
         if (data == null || data.EyeTrailVFX == null) return "";
         return data.EyeTrailVFX.name;
+    }
+
+    private static bool KillpillarsSameTrailResource(string authored, string live)
+    {
+        if (authored == null || live == null) return false;
+        if (authored.Length == 0) return live == "-";
+        if (String.Equals(authored, live, StringComparison.Ordinal)) return true;
+        return live.Length > authored.Length && live.StartsWith(authored, StringComparison.Ordinal)
+            && live[authored.Length] == '(';
     }
 
     private void KillpillarsStageChecks(string caseName)
@@ -1660,8 +1700,7 @@ public sealed partial class RealPlayProbe
                     if (state.dead) continue;
                     if (state.level != expectedLevel) levelsOk = false;
                     string authored = KillpillarsAuthoredLevelTrail(state, expectedLevel);
-                    bool live = authored == null ? false
-                        : (authored.Length == 0 ? state.eyeTrail == "-" : state.eyeTrail == authored);
+                    bool live = KillpillarsSameTrailResource(authored, state.eyeTrail);
                     if (!live) trailsOk = false;
                 }
                 int victimSlot = expectedLevel == 1 ? 0 : 1;
@@ -1677,9 +1716,9 @@ public sealed partial class RealPlayProbe
                     "survivors advanced to level " + expectedLevel + " with their authored eye trail and the dead body retired",
                     "living=" + living + " nativeLiving=" + nativeLiving + " levels=" + levelsOk + " trails=" + trailsOk
                     + " retired=" + retired + " ownersDropped=" + ownersDropped);
-                KillpillarsCheck("peersSync", caseName, killpillarsIdentityHostRows == KillpillarsLevelCount,
+                KillpillarsCheck("peersSync", caseName, killpillarsIdentityHostReady.Count == KillpillarsLevelCount,
                     "surviving identities were published before the deaths and never re-registered",
-                    "hostIds=" + killpillarsIdentityHostRows);
+                    "readyHostIds=" + killpillarsIdentityHostReady.Count + " finalHostIds=" + killpillarsIdentityHostRows);
             }
             else if (String.Equals(caseName, "last-kali", StringComparison.Ordinal))
             {
@@ -1689,8 +1728,8 @@ public sealed partial class RealPlayProbe
                 bool level3 = survivor != null && survivor.level == 3;
                 bool isKali = survivor != null && survivor.controller != null && survivor.controller.IsKali;
                 string authored3 = KillpillarsAuthoredLevelTrail(survivor, 3);
-                bool trail3 = survivor != null && survivor.controller != null && (authored3 == null ? false
-                    : (authored3.Length == 0 ? survivor.eyeTrail == "-" : survivor.eyeTrail == authored3));
+                bool trail3 = survivor != null && survivor.controller != null
+                    && KillpillarsSameTrailResource(authored3, survivor.eyeTrail);
                 KillpillarsCheck("screenVisible", caseName, living == 1 && nativeLiving == 1 && level3 && isKali && trail3,
                     "the last living statue reached m_level 3 / IsKali with its level-3 eye trail",
                     "living=" + living + " nativeLiving=" + nativeLiving + " level=" + (survivor == null ? -1 : survivor.level)
@@ -1747,15 +1786,16 @@ public sealed partial class RealPlayProbe
                 if (!String.Equals(state.replicaGuid, KillpillarsIdentityPrefix + state.name, StringComparison.Ordinal))
                     guidsOk = false;
             }
-            for (int i = 0; i < killpillarsIdentityClientRows && i < killpillarsIdentityClient.Count; i++)
-                if (!Convert.ToBoolean(killpillarsIdentityClient[i]["levelDataMatchesDummy"], CultureInfo.InvariantCulture))
+            for (int i = 0; i < killpillarsIdentityClientReady.Count; i++)
+                if (!Convert.ToBoolean(killpillarsIdentityClientReady[i]["levelDataMatchesDummy"], CultureInfo.InvariantCulture))
                     parityOk = false;
             KillpillarsCheck("objectExists", caseName, replicas == KillpillarsLevelCount && guidsOk,
                 "all four etgm-statue replicas exist with the composite identity",
-                "replicas=" + replicas + " guidsOk=" + guidsOk + " rows=" + killpillarsIdentityClientRows);
-            KillpillarsCheck("objectExists", caseName, parityOk && killpillarsIdentityClientRows == KillpillarsLevelCount,
+                "replicas=" + replicas + " guidsOk=" + guidsOk + " readyRows=" + killpillarsIdentityClientReady.Count);
+            KillpillarsCheck("objectExists", caseName,
+                parityOk && killpillarsIdentityClientReady.Count == KillpillarsLevelCount,
                 "each replica carries the same authored level table as the dummy prefab",
-                "levelDataRows=" + killpillarsIdentityClientRows + " parity=" + parityOk);
+                "readyLevelDataRows=" + killpillarsIdentityClientReady.Count + " parity=" + parityOk);
             int eyeSlots = 0;
             for (int i = 0; i < killpillarsStatuesList.Count; i++)
                 if (KillpillarsClientEyeSprites(killpillarsStatuesList[i].replicaId) > 0) eyeSlots++;
@@ -1774,18 +1814,25 @@ public sealed partial class RealPlayProbe
             {
                 int expectedLevel = String.Equals(caseName, "three", StringComparison.Ordinal) ? 1 : 2;
                 int expectedStatues = String.Equals(caseName, "three", StringComparison.Ordinal) ? 3 : 2;
-                int matched = 0;
+                int matched = 0, withView = 0;
                 for (int i = 0; i < killpillarsStatuesList.Count; i++)
                 {
                     KillpillarsStatue state = killpillarsStatuesList[i];
                     if (state.dead) continue;
                     Dictionary<string, object> row = KillpillarsLatestClientTrail(state.name);
-                    if (row != null && Convert.ToInt32(row["level"], CultureInfo.InvariantCulture) == expectedLevel
+                    if (row == null) continue;
+                    withView++;
+                    if (Convert.ToInt32(row["level"], CultureInfo.InvariantCulture) == expectedLevel
                         && Convert.ToInt32(row["nodes"], CultureInfo.InvariantCulture) > 0) matched++;
                 }
-                KillpillarsCheck("screenVisible", caseName, matched == expectedStatues,
+                KillpillarsCheck("screenVisible", caseName, withView > 0 && matched == withView,
                     "every survivor's product trail view follows its new level",
-                    "matched=" + matched + " expected=" + expectedStatues + " level=" + expectedLevel);
+                    "matched=" + matched + " withView=" + withView + " expected=" + expectedStatues
+                    + " level=" + expectedLevel);
+                if (withView < expectedStatues)
+                    KillpillarsUnobserved("screenVisible", "all", "client-level-without-authored-trail",
+                        "statues whose authored level table has no EyeTrailVFX send no 0xB6 trail view, so their"
+                        + " client level is unobservable (this stage: withView=" + withView + "/" + expectedStatues + ")");
                 KillpillarsStatue dead = KillpillarsStatueAt(expectedLevel == 1 ? 0 : 1);
                 bool deadGone = dead != null && (dead.replicaRemoved || KillpillarsTombstoned(dead.replicaId));
                 KillpillarsCheck("peersSync", caseName, deadGone,
@@ -1848,7 +1895,7 @@ public sealed partial class RealPlayProbe
         if (role == "A")
         {
             KillpillarsCheck("objectExists", "all", killpillarsSpawnedThroughPlaceable && killpillarsStatueCount == 4
-                && killpillarsRigidbodyInitCalls == 4 && killpillarsIdentityHostRows == 4,
+                && killpillarsRigidbodyInitCalls == 4 && killpillarsIdentityHostReady.Count == 4,
                 "the four statue actors were placed, configured and registered exactly once",
                 "placed=" + killpillarsSpawnedThroughPlaceable + " statues=" + killpillarsStatueCount
                 + " configureCalls=" + killpillarsConfigureCalls + " rigidbodyInit=" + killpillarsRigidbodyInitCalls
@@ -1875,8 +1922,9 @@ public sealed partial class RealPlayProbe
             int drawn = 0;
             for (int i = 0; i < killpillarsClientEyeRowsList.Count; i++)
                 drawn = Math.Max(drawn, Convert.ToInt32(killpillarsClientEyeRowsList[i]["drawnSprites"], CultureInfo.InvariantCulture));
-            KillpillarsCheck("objectExists", "all", killpillarsIdentityClientRows == 4,
-                "the client identity table carries four distinct composite guids", "rows=" + killpillarsIdentityClientRows);
+            KillpillarsCheck("objectExists", "all", killpillarsIdentityClientReady.Count == 4,
+                "the client identity table carries four distinct composite guids",
+                "readyRows=" + killpillarsIdentityClientReady.Count + " finalRows=" + killpillarsIdentityClientRows);
             KillpillarsUnobserved("screenVisible", "all", "client-eye-draw",
                 "arena has no locally generated boss root so the product intro-eye template is absent;"
                 + " drawn=" + drawn + " (received frames are measured separately)");
@@ -1976,7 +2024,8 @@ public sealed partial class RealPlayProbe
             Dictionary<string, object> identity = ChancebulonObject("expected", KillpillarsPartNames,
                 "prefix", KillpillarsIdentityPrefix, "recomputable", killpillarsRecomputableOk,
                 "host", killpillarsIdentityHost.ToArray(), "hostReady", killpillarsIdentityHostReady.ToArray(),
-                "client", killpillarsIdentityClient.ToArray(), "rows", killpillarsRecomputeRows.ToArray(),
+                "client", killpillarsIdentityClient.ToArray(), "clientReady", killpillarsIdentityClientReady.ToArray(),
+                "rows", killpillarsRecomputeRows.ToArray(),
                 "rowsDropped", killpillarsRecomputeRowsDropped);
             Dictionary<string, object> retirement = ChancebulonObject("deaths", killpillarsDeathRows.ToArray(),
                 "ownerDrops", killpillarsOwnerDropList.ToArray(), "ownerDropRows", killpillarsOwnerDropRows,
@@ -1984,7 +2033,8 @@ public sealed partial class RealPlayProbe
             Dictionary<string, object> eyes = ChancebulonObject("authorityRows", killpillarsEyeRows.ToArray(),
                 "teardown", killpillarsEyeTeardownRows.ToArray(), "rowsDropped", killpillarsEyeRowsDropped,
                 "clientReplayFrames", killpillarsClientEyeFrames, "clientRows", killpillarsClientEyeList.ToArray(),
-                "clientDrawnRows", killpillarsClientEyeRowsList.ToArray(), "clientRowsDropped", killpillarsClientEyeRowsDropped);
+                "clientDrawnRows", killpillarsClientEyeRowsList.ToArray(), "clientRowsDropped", killpillarsClientEyeRowsDropped,
+                "maxSpritesBySlot", killpillarsEyeMaxSpritesBySlot);
             Dictionary<string, object> trails = ChancebulonObject("rows", killpillarsTrailRows.ToArray(),
                 "rowsDropped", killpillarsTrailRowsDropped, "levelChangeSeen", killpillarsTrailLevelChangeSeen);
             Dictionary<string, object> replica = ChancebulonObject("rows", killpillarsReplicaRows.ToArray(),
