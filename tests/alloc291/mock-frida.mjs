@@ -461,6 +461,20 @@ st = agent.start();
 check('S15.node-callback-negative',
   st.status === 'BLOCKED(profiler-node-readback-failed)' && !agent.probeInstall().nodeCallbackPtr, st.status);
 
+/* ---------- S20 entries/profiler start 字段（G22 正控） ---------- */
+host = makeRuntime({});
+agent = loadAgent(host, {});
+st = agent.start({ track: 'entries' });
+check('S20.entries-start-fields',
+  st.track === 'entries' && st.startPayload && st.startPayload.track === 'entries' && st.trackSource === 'payload',
+  { track: st.track, startPayload: st.startPayload });
+host = makeRuntime({});
+agent = loadAgent(host, {});
+st = agent.__rpcTest.start({ track: 'profiler' });
+check('S20.profiler-start-fields',
+  st.track === 'profiler' && st.startPayload && st.startPayload.track === 'profiler',
+  { track: st.track, startPayload: st.startPayload });
+
 /* ---------- S19 selfProof 判据：delta>=1 过、delta=0 失败（entries5 delta=2 回归） ---------- */
 host = makeRuntime({});
 agent = loadAgent(host, {});
