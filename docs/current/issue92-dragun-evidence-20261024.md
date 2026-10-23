@@ -51,19 +51,30 @@
 - 裂纹材质：逐帧读**实时**实例材质（`DragunCracktonMap` 与死亡 ramp 都用 `renderer.material` 新建实例，缓存引用会僵死）；死亡段取 DeathDummy 材质、濒死段取本体材质、客机取 0xAD 每个 part 的 `material` 最大值。
 - 客户端的裂纹/模型数字都取自客机自己的副本对象，不用宿主数字冒名。
 - `renderer.enabled`、材质浮点都是 Unity 组件事实，不作为「像素到达屏幕」的截图证据。
+- 入场镜头：arena 初始 zoom=1.0，原生 `ModifyCamera(true)` 把它拉到 0.75，所以判据是**窗口内最小 zoom**（0.7–0.8），不是最大值（w1 的 `cameraZoomMax=1.0` 误报由此修正）。
+- 客户端 replica 识别：产品用 `Instantiate(real prefab)` 造复制体（src/EtgMultiplayerMod.cs:2440-2462），所以夹具按 `DraGunIntroDoer`/`DraGunController`/Dragun sprite collection 认，而不是靠客机端不存在的 `EnemyGuid` 发现结果。
+- Spawn 时序：产品只在 `AIActor.OnEnemyEnabled` 捕获一次并广播（src/EtgMultiplayerMod.cs:2260-2345），若客户端尚未加载完就广播，客机永远收不到（w1 的 `enemyStates=0`）；夹具改为两端先过 `ready` barrier 再由权威端 spawn，然后两端过 `spawned` barrier。
 
 ## 6. 未覆盖（原样发布，不折进通过）
 
 - `UNCOVERED(product-gap:client-boss-intro-gull-only)`：src/EtgMultiplayerBosses.cs:199-233/:588/:791（客机入场只对 Gatling Gull 放开）。
-- `UNCOVERED(fixture-no-dragun-room-placeable)`：decompiled/DraGunIntroDoer.cs:70、decompiled/DraGunDeathController.cs:121 —— 冻结 arena 无 `DraGunRoomPlaceable`，入场余烬 route、死亡尾声（DraGunKilled/ExtendDeathBridge/DeathAnimationComplete）、实体退休、0xAF 客机死亡视图、kind=7 死亡桥**不可达**；驱动不造 placeable/桥替身。
+- `UNCOVERED(fixture:dragun-death-bridge-not-simulated)`：冻结 arena 原生没有 `DraGunRoomPlaceable`，而 `DraGunIntroDoer.RunEmbers`（decompiled/DraGunIntroDoer.cs:70）与 `DraGunDeathController.OnDeathExplosionsCR`（decompiled/DraGunDeathController.cs:121）都按 `[0]` 索引它。夹具**只补一个原生 `DraGunRoomPlaceable` 组件**（`AddComponent`，不克隆 prefab、不复制任何视觉字段、不加 `MovingPlatform` 子物体），并用夹具房间调用 `ConfigureOnPlacement`；因此 `RunEmbers` 的 `UseInvariantTime` 与死亡 `DraGunKilled` 变为**可达且被断言**。`ExtendDeathBridge` 仍需要 `MovingPlatform` 子物体（decompiled/DraGunRoomPlaceable.cs:95-101），桥延伸、kind=7 复放、实体退休流仍不可达，只声明不判。
 - `UNCOVERED(near-death-phase-not-a-wire)`、`UNCOVERED(native-audio)`、`UNCOVERED(lighting-and-screenshake)`、`UNCOVERED(arena-trigger-route)`、`UNCOVERED(performance-axis-not-required-by-ticket)`、`UNCOVERED(steam-four-peer)`。
 
-## 7. 原生（待 prometheus，未跑）
+## 7. 原生
 
-本文件写就时，本 lane 未启动游戏、未跑原生。原生窗口计划（wrapper 固定 argv）：
+### 7.1 窗口 w1（#92 Motion，nonce gob3d4，2026-10-24 07:39-07:46，executor=prometheus）
+
+- 裁定：`INVALID(fixture:arena-missing-DraGunRoomPlaceable:native-ArgumentOutOfRangeException)`；analyzer exit=2；wrapper 记 `INVALID(missing-receipt)`（`repeatsRun=0`），原因是 wrapper 当时按 `<cycle>/native/{A,B}` 找收据，而 runner 实际写在 `<cycle>/{A,B}`。
+- 产品链：hostDeath 8 条全 True、`done.txt=PASS real play`（产品本体死亡链成立，不被夹具缺口否定）。
+- 夹具缺口：A/B `player.log` 的 `DraGunIntroDoer+<RunEmbers>c__Iterator0.MoveNext()`（A L1532-1539）与 `DraGunDeathController+<OnDeathExplosionsCR>c__Iterator2.MoveNext()`（A L2945-2948）各抛 `ArgumentOutOfRangeException`，因为 arena 无 `DraGunRoomPlaceable`。
+- 客机侧：`enemyStates=0` ⇒ `replicaSeen=false`，0x70/0xAD 全 0；0xBB 通道本身正常（`streams=1`），0xAF 在 w1 已到达（`deathViewSeen=1`），说明客机死亡视图不依赖 placeable。
+- 修法（本次 CR）：§6 的 placeable 声明 + spawn 时序 + 客户端识别 + `-ValidateOnly` 不写目标 out（改用 `%TEMP%/dragun-validate-<guid>`）。
+
+### 7.2 后续窗口计划（wrapper 固定 argv）
 `-ProjectileInstance boss-presentation-dragun -ProjectileInstanceArena true -ProjectileSeconds 120 -ProjectileFrameRate 60 -CameraView room -RoleCount 2 -DifferentCharacters -ClockSource product -GraphicsBackend native -GraphicsThreading default -ScreenshotCapture unity -TimeoutSeconds 900 -BossPresentationCases all -BossPresentationRepeats 1`；
 wrapper：`-Seconds 120 -Cases all -Repeats 2 -Observation Motion|Performance -BudgetSeconds 1200`。
-产物期望：`native-r<k>/native/{A,B}/dragun-evidence.json`、`receipts/receipt-<case>.json`、`dragun-{host,client}-frames.tsv`、`analysis/summary.json|csv`。
+产物期望：`native-r<k>/{A,B}/dragun-evidence.json`、`receipts/receipt-<case>.json`、`dragun-{host,client}-frames.tsv`、`analysis/summary.json|csv`（端目录直接在 cycle 下；analyzer 两种布局都接受）。
 
 **原生结果回来后补**：每 case 的 A/B verdict、exit code、证据路径与文件 sha、原生窗口实际 argv、失败首条原文、清理结果；在此之前 `productAcceptance=false`、`issueClosureEligible=false`。
 

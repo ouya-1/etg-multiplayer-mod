@@ -25,11 +25,15 @@
         "bodyHiddenFrames",
         "limbsHiddenFrames",
         "cameraZoomMax",
+        "cameraZoomMin",
         "cameraZoomAfter",
         "bossIntroFlagFrames",
         "endBodyOn",
         "endLimbsOn",
-        "roomPlaceableCount"
+        "roomPlaceableCount",
+        "placeableSpawnedByDriver",
+        "placeableInvariantSeen",
+        "placeableInvariantAfter"
       ],
       "client_cells": [
         "streams",
@@ -39,6 +43,7 @@
         "runningFrames",
         "bodyFrames",
         "zoomMax",
+        "zoomMin",
         "childrenMax"
       ],
       "host_rules": [
@@ -50,12 +55,15 @@
         "transitionIdleSeen",
         "bodyHiddenFrames>0",
         "limbsHiddenFrames>0",
-        "0.7<=cameraZoomMax<=0.8",
+        "0.7<=cameraZoomMin<=0.8",
         "bossIntroFlagFrames>0",
         "endBodyOn==1",
         "endLimbsOn==4",
         "abs(cameraZoomAfter-0.75)<=0.05",
-        "roomPlaceableCount==0"
+        "placeableSpawnedByDriver",
+        "roomPlaceableCount>=1",
+        "placeableInvariantSeen",
+        "placeableInvariantAfter==false"
       ],
       "client_rules": [
         "streams>0",
@@ -64,7 +72,7 @@
         "particleMax>0",
         "runningFrames>0",
         "bodyFrames>0",
-        "0.7<=zoomMax<=0.8",
+        "0.7<=zoomMin<=0.8 or absent",
         "childrenMax>0"
       ]
     },
@@ -159,6 +167,7 @@
         "fadeMin",
         "cameraRestored",
         "draGunKilled",
+        "crackColorMax",
         "bridgeExtended",
         "pitCells"
       ],
@@ -176,19 +185,19 @@
         "crackAmountMax>=100",
         "fadeMin<=0.25",
         "cameraRestored",
-        "not draGunKilled",
+        "draGunKilled",
+        "crackColorMax>=0.9",
         "not bridgeExtended"
       ],
       "client_rules": [
         "bodyFrames>0",
-        "deathViewSeen==0",
-        "retirementSeen==0"
+        "deathViewSeen>=1"
       ]
     }
   ],
   "uncovered_required": [
     "UNCOVERED(product-gap:client-boss-intro-gull-only)",
-    "UNCOVERED(fixture-no-dragun-room-placeable)"
+    "UNCOVERED(fixture:dragun-death-bridge-not-simulated)"
   ],
   "invariants": [
     "issue == 92 and testId == boss-presentation/dragun-normal",

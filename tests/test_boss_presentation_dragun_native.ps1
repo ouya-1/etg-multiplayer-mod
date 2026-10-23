@@ -14,7 +14,9 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$ProductPath,
-    [Parameter(Mandatory)][string]$Out,
+    # -Out is required for compile-only and launch runs. -ValidateOnly never writes the target out:
+    # it uses a scratch directory under %TEMP% so a validation pass cannot collide with the fresh-out guard.
+    [string]$Out = '',
     [ValidateRange(5,240)][int]$Seconds = 120,
     [string]$Cases = 'all',
     [ValidateRange(1,5)][int]$Repeats = 2,
@@ -53,12 +55,22 @@ if ([IO.Path]::GetFileName($ProductPath) -cne 'EtgMultiplayerMod.dll') {
 }
 $productPath = [IO.Path]::GetFullPath($ProductPath)
 $productSha = (Get-FileHash -LiteralPath $productPath).Hash
-$outRoot = [IO.Path]::GetFullPath($Out)
 $buildRoot = [IO.Path]::GetFullPath((Join-Path $project 'build'))
-if (-not $outRoot.StartsWith($buildRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-    throw 'Use a fresh child of build/ for -Out.'
+$requestedOut = if ([string]::IsNullOrEmpty($Out)) { $null } else { [IO.Path]::GetFullPath($Out) }
+$resultRoot = $null
+if ($ValidateOnly) {
+    $resultRoot = Join-Path ([IO.Path]::GetTempPath()) ('dragun-validate-' + [guid]::NewGuid().ToString('N'))
+    $null = New-Item -ItemType Directory -Path $resultRoot -Force
 }
-if (-not $ValidateOnly -and (Test-Path -LiteralPath $outRoot)) { throw 'Output directory already exists; use a fresh one.' }
+else {
+    if ($null -eq $requestedOut) { throw '-Out is required unless -ValidateOnly is used.' }
+    $resultRoot = $requestedOut
+    if (-not $resultRoot.StartsWith($buildRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Use a fresh child of build/ for -Out.'
+    }
+    if (Test-Path -LiteralPath $resultRoot) { throw 'Output directory already exists; use a fresh one.' }
+}
+$outRoot = $resultRoot
 $launch = (-not $CompileOnly) -and (-not $ValidateOnly)
 $caseSet = @('intro', 'combat', 'near-death', 'death')
 if ($Cases -cne 'all') {
@@ -90,8 +102,8 @@ function Assert-BarrierGuard {
         $depth += ([regex]::Matches($line, '\{').Count - [regex]::Matches($line, '\}').Count)
         if ($roleDepth -ge 0 -and $depth -le $roleDepth) { $roleDepth = -1 }
     }
-    if ($barriers -ne 6) { throw ('Expected exactly 6 stage barriers, found ' + $barriers) }
-    foreach ($label in @('ready', 'intro', 'combat', 'near-death', 'death', 'done')) {
+    if ($barriers -ne 7) { throw ('Expected exactly 7 stage barriers, found ' + $barriers) }
+    foreach ($label in @('ready', 'spawned', 'intro', 'combat', 'near-death', 'death', 'done')) {
         if (-not $labels.Contains($label)) { throw ('Stage barrier label is missing: ' + $label) }
     }
     return $barriers
@@ -110,12 +122,16 @@ function Assert-NativeEntryGuard {
     $required = @(
         'ConfigureOnPlacement(', 'TriggerSequence(', 'ApplyDamage(',
         'RequestFixtureHealth()', 'GetComponentsAbsoluteInRoom<DraGunRoomPlaceable>()',
-        'UNCOVERED(fixture-no-dragun-room-placeable)', 'UNCOVERED(product-gap:client-boss-intro-gull-only)',
+        'AddComponent<DraGunRoomPlaceable>()', 'UseInvariantTime',
+        'UNCOVERED(fixture:dragun-death-bridge-not-simulated)', 'UNCOVERED(product-gap:client-boss-intro-gull-only)',
         'HealthHaver', 'DraGunNearDeathBehavior', 'DragunCracktonMap', 'DraGunDeathController'
     )
     foreach ($needle in $required) {
         if (-not $text.Contains($needle)) { throw ('The driver lost a required native entry: ' + $needle) }
     }
+    # The one component the fixture is allowed to add is the native DraGunRoomPlaceable itself; any
+    # other AddComponent, clone, spark emitter or camera write stays forbidden.
+    $code = $code.Replace('AddComponent<DraGunRoomPlaceable>()', '')
     $forbidden = @(
         'ForceSetCurrentHealth(', 'SetHealthMaximum(', 'IsVulnerable =', 'NearDeathTriggerHealth =',
         'AddComponent<', 'Instantiate(', 'GlobalSparksDoer', 'SpawnManager.SpawnVFX(', 'PlayVFX(',
@@ -157,7 +173,7 @@ $result = [ordered]@{
         '-BossPresentationCases', ($caseSet -join ','), '-BossPresentationRepeats', '1')
     launchRequested = $launch; compileOnly = [bool]$CompileOnly; validateOnly = [bool]$ValidateOnly
     status = 'INCOMPLETE'; classification = $null; repeatsRun = 0; truncated = $false
-    receipts = @(); analyzerRun = $null; out = $outRoot
+    receipts = @(); analyzerRun = $null; out = $requestedOut; scratch = if ($ValidateOnly) { $outRoot } else { $null }
 }
 $previousSha = $env:ETGM_CANDIDATE_SHA
 $previousPath = $env:ETGM_CANDIDATE_PATH
@@ -235,7 +251,9 @@ try {
             $missing = @()
             foreach ($peer in @('A', 'B')) {
                 foreach ($name in $caseSet) {
-                    $receipt = Join-Path $cycleOut ('native\' + $peer + '\receipts\receipt-' + $name + '.json')
+                    # The runner writes each peer's evidence directly under the cycle directory
+                    # (<cycle>/A/..., <cycle>/B/...); window w1 showed there is no native/ level.
+                    $receipt = Join-Path $cycleOut ($peer + '\receipts\receipt-' + $name + '.json')
                     if (-not (Test-Path -LiteralPath $receipt -PathType Leaf)) { $missing += ($peer + '/' + $name) }
                 }
             }
@@ -280,9 +298,11 @@ finally {
     $env:ETGM_CANDIDATE_PATH = $previousPath
     $jsonOut = Join-Path $outRoot 'result.json'
     try {
-        $parent = Split-Path $jsonOut -Parent
+        # Split-Path -Parent does not belong to the -LiteralPath parameter set in PS7; use the .NET API.
+        $parent = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($jsonOut))
         if (-not (Test-Path -LiteralPath $parent)) { $null = New-Item -ItemType Directory -Path $parent -Force }
         $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $jsonOut -Encoding utf8
+        if ($ValidateOnly) { Write-Host ('VALIDATION_RESULT ' + $jsonOut) }
     }
     catch { Write-Warning ('Could not write result.json: ' + $_.Exception.Message) }
 }

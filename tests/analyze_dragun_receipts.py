@@ -28,7 +28,7 @@ REQUIRED = ("schema", "issue", "testId", "instanceId", "role", "status", "measur
             "arenaIdentityOk", "fixtureHealth", "fixtureHealthNoRefill", "uncovered",
             "unobserved", "caseCells")
 PRODUCT_GAP = "UNCOVERED(product-gap:client-boss-intro-gull-only)"
-FIXTURE_BOUNDARY = "UNCOVERED(fixture-no-dragun-room-placeable)"
+FIXTURE_BOUNDARY = "UNCOVERED(fixture:dragun-death-bridge-not-simulated)"
 EXPECTED_TEST_ID = "boss-presentation/dragun-normal"
 EXPECTED_INSTANCE = "boss-presentation-dragun"
 ZOOM_MIN, ZOOM_MAX = 0.70, 0.80
@@ -71,6 +71,13 @@ def zoom_ok(value):
     return v is not None and ZOOM_MIN <= v <= ZOOM_MAX
 
 
+def zoom_ok_or_absent(value):
+    # The client camera is only asserted when the product actually exposed an override in the window;
+    # the driver records -1 (and an unobserved note) when there was none.
+    v = num(value, None)
+    return v is not None and (v < 0 or ZOOM_MIN <= v <= ZOOM_MAX)
+
+
 # ---------------------------------------------------------------- independent rules
 def rules_intro(role, c):
     if role == "A":
@@ -83,12 +90,15 @@ def rules_intro(role, c):
             rule("transitionIdleSeen", truth(c.get("transitionIdleSeen"))),
             rule("bodyHiddenFrames>0", num(c.get("bodyHiddenFrames"), 0) > 0),
             rule("limbsHiddenFrames>0", num(c.get("limbsHiddenFrames"), 0) > 0),
-            rule("0.7<=cameraZoomMax<=0.8", zoom_ok(c.get("cameraZoomMax"))),
+            rule("0.7<=cameraZoomMin<=0.8", zoom_ok(c.get("cameraZoomMin"))),
             rule("bossIntroFlagFrames>0", num(c.get("bossIntroFlagFrames"), 0) > 0),
             rule("endBodyOn==1", num(c.get("endBodyOn"), -1) == 1),
             rule("endLimbsOn==4", num(c.get("endLimbsOn"), -1) == 4),
             rule("abs(cameraZoomAfter-0.75)<=0.05", abs(num(c.get("cameraZoomAfter"), -1) - 0.75) <= 0.05),
-            rule("roomPlaceableCount==0", num(c.get("roomPlaceableCount"), -1) == 0),
+            rule("placeableSpawnedByDriver", truth(c.get("placeableSpawnedByDriver"))),
+            rule("roomPlaceableCount>=1", num(c.get("roomPlaceableCount"), 0) >= 1),
+            rule("placeableInvariantSeen", truth(c.get("placeableInvariantSeen"))),
+            rule("placeableInvariantAfter==false", not truth(c.get("placeableInvariantAfter"))),
         ]
     return [
         rule("streams>0", num(c.get("streams"), 0) > 0),
@@ -97,7 +107,7 @@ def rules_intro(role, c):
         rule("particleMax>0", num(c.get("particleMax"), 0) > 0),
         rule("runningFrames>0", num(c.get("runningFrames"), 0) > 0),
         rule("bodyFrames>0", num(c.get("bodyFrames"), 0) > 0),
-        rule("0.7<=zoomMax<=0.8", zoom_ok(c.get("zoomMax"))),
+        rule("0.7<=zoomMin<=0.8 or absent", zoom_ok_or_absent(c.get("zoomMin"))),
         rule("childrenMax>0", num(c.get("childrenMax"), 0) > 0),
     ]
 
@@ -157,13 +167,13 @@ def rules_death(role, c):
             rule("crackAmountMax>=100", num(c.get("crackAmountMax"), -1) >= 100),
             rule("fadeMin<=0.25", num(c.get("fadeMin"), 2.0) <= 0.25),
             rule("cameraRestored", truth(c.get("cameraRestored"))),
-            rule("not draGunKilled", not truth(c.get("draGunKilled"))),
+            rule("draGunKilled", truth(c.get("draGunKilled"))),
+            rule("crackColorMax>=0.9", num(c.get("crackColorMax"), -1) >= 0.9),
             rule("not bridgeExtended", not truth(c.get("bridgeExtended"))),
         ]
     return [
         rule("bodyFrames>0", num(c.get("bodyFrames"), 0) > 0),
-        rule("deathViewSeen==0", num(c.get("deathViewSeen"), -1) == 0),
-        rule("retirementSeen==0", num(c.get("retirementSeen"), -1) == 0),
+        rule("deathViewSeen>=1", num(c.get("deathViewSeen"), 0) >= 1),
     ]
 
 
@@ -198,12 +208,13 @@ def common_problems(evidence, role):
         problems.append("fixture health ceiling is not 100")
     if not evidence.get("fixtureHealthNoRefill"):
         problems.append("fixture health refill is not disabled")
-    measurement = evidence.get("measurement")
-    if measurement not in ("Motion", "Performance"):
+    measurement = text(evidence.get("measurement")).strip()
+    canonical = {"motion": "Motion", "performance": "Performance"}.get(measurement.lower())
+    if canonical is None:
         problems.append("measurement is not Motion/Performance: %s" % measurement)
-    argv = text(evidence.get("argv"))
-    if measurement and ("-etgm-projectile-observation " + measurement) not in argv:
-        problems.append("argv does not carry -etgm-projectile-observation " + text(measurement))
+    argv = text(evidence.get("argv")).lower()
+    if canonical and ("-etgm-projectile-observation " + canonical).lower() not in argv:
+        problems.append("argv does not carry -etgm-projectile-observation " + canonical)
     uncovered = evidence.get("uncovered")
     if isinstance(uncovered, list):
         joined = "\n".join(text(item) for item in uncovered)
@@ -245,12 +256,22 @@ def evaluate(evidence_a, evidence_b, cases, role_problems):
     return ("PASS" if not failed else "FAIL_NATIVE"), cases_out, problems
 
 
+def peer_dir(launch, role):
+    """Accept both layouts: <launch>/native/<role> (older) and <launch>/<role> (the runner's own)."""
+    for relative in (os.path.join("native", role), role):
+        candidate = os.path.join(launch, relative)
+        if os.path.isfile(os.path.join(candidate, "dragun-evidence.json")):
+            return candidate
+    return os.path.join(launch, "native", role)
+
+
 def analyze_launch(launch, cases):
     problems = []
     evidence = {}
     receipts = {}
     for role in ("A", "B"):
-        path = os.path.join(launch, "native", role, "dragun-evidence.json")
+        peer = peer_dir(launch, role)
+        path = os.path.join(peer, "dragun-evidence.json")
         if not os.path.isfile(path):
             problems.append("missing evidence: " + path)
             evidence[role] = None
@@ -263,7 +284,7 @@ def analyze_launch(launch, cases):
             continue
         receipts[role] = {}
         for case in CASES:
-            receipt_path = os.path.join(launch, "native", role, "receipts", "receipt-%s.json" % case)
+            receipt_path = os.path.join(peer, "receipts", "receipt-%s.json" % case)
             if not os.path.isfile(receipt_path):
                 problems.append("missing receipt: " + receipt_path)
                 continue

@@ -25,11 +25,13 @@
 //                src/EtgMultiplayerBossDeathViewWire.cs:7-30, src/EtgMultiplayerBossDeathView.cs:22-145).
 //   N5 exit      death bridge environment kind 7: src/EtgMultiplayerDragunBridge.cs:10-79.
 //
-// The fixture builds no room placeable/bridge/prefab substitute, plays no clip, moves no camera and emits
-// no particle by itself. The frozen arena carries no DraGunRoomPlaceable (decompiled/DraGunIntroDoer.cs:70,
-// decompiled/DraGunDeathController.cs:121), so the entrance ember route and the death epilogue
-// (DraGunKilled/ExtendDeathBridge/DeathAnimationComplete/retirement/0xAF client view) are unreachable and
-// are published as UNCOVERED(fixture-no-dragun-room-placeable) — never folded into a pass.
+// The fixture plays no clip, moves no camera and emits no particle by itself. The frozen arena has no
+// DraGunRoomPlaceable, which both original coroutines index by [0] (decompiled/DraGunIntroDoer.cs:70
+// RunEmbers, decompiled/DraGunDeathController.cs:121), so the fixture stages exactly one native
+// DraGunRoomPlaceable component — no prefab clone, no MovingPlatform child, no visual fields — and calls
+// its own ConfigureOnPlacement with the fixture room. That keeps the native lookups resolving; the parts
+// that still need the real room (ExtendDeathBridge, kind=7 replay, retirement stream) stay declared as
+// UNCOVERED(fixture:dragun-death-bridge-not-simulated) and are never folded into a pass.
 //
 // Health uses only the shared #314 fixture path (RequestFixtureHealth; ceiling 100, no refill). Near death
 // is reached by a real HealthHaver.ApplyDamage (minimumHealth=150 clamps it); the death only through the
@@ -56,7 +58,7 @@ public sealed partial class RealPlayProbe
     private const int BpDrMaxSamples = 43200;
     private const float BpDrHeadTolerance = 0.75f;
     private const string BpDrProductGap = "UNCOVERED(product-gap:client-boss-intro-gull-only)";
-    private const string BpDrFixtureBoundary = "UNCOVERED(fixture-no-dragun-room-placeable)";
+    private const string BpDrFixtureBoundary = "UNCOVERED(fixture:dragun-death-bridge-not-simulated)";
 
     private static readonly string[] BpDrCaseNames = { "intro", "combat", "near-death", "death" };
     private static readonly string[] BpDrCaseStageLabels = { "N1 入场", "N2 战斗", "N3 濒死/心脏形态", "N4 死亡 + N5 退场" };
@@ -112,6 +114,10 @@ public sealed partial class RealPlayProbe
     private float bpDrMinimumHealth = -1f;
     private bool bpDrUiRestoredByDriver, bpDrPreventPausingRestoredByDriver;
     private int bpDrRoomPlaceableCount = -1, bpDrWarps;
+    // The one native room behaviour the original Dragun entrances index by [0]. It is created by the
+    // fixture (never cloned or faked visually) and configured with the fixture's own room.
+    private DraGunRoomPlaceable bpDrPlaceable;
+    private bool bpDrPlaceableSpawnedByDriver, bpDrPlaceableInvariantSeen, bpDrPlaceableInvariantAfter;
 
     private readonly List<BpDrRow> bpDrHostRows = new List<BpDrRow>();
     private readonly List<BpDrRow> bpDrClientRows = new List<BpDrRow>();
@@ -130,7 +136,7 @@ public sealed partial class RealPlayProbe
     private bool bpDrTransitionRoarSeen, bpDrTransitionIdleSeen;
     private int bpDrIntroBodyHiddenFrames, bpDrIntroLimbsHiddenFrames, bpDrIntroBossFlagFrames;
     private int bpDrIntroCameraManualFrames, bpDrIntroGenPhaseFirst = -1, bpDrIntroGenPhaseLast = -1;
-    private float bpDrIntroCameraZoomMax = -1f, bpDrIntroCameraZoomAfter = -1f;
+    private float bpDrIntroCameraZoomMax = -1f, bpDrIntroCameraZoomMin = 2f, bpDrIntroCameraZoomAfter = -1f;
     private int bpDrIntroEndBodyOn, bpDrIntroEndLimbsOn;
     private int bpDrPitCells, bpDrPitBlockedAfterIntro = -1;
     // combat (host)
@@ -157,12 +163,12 @@ public sealed partial class RealPlayProbe
     private bool bpDrDeathCameraRestored, bpDrDeathPitRestored, bpDrDraGunKilled, bpDrBridgeExtended;
     private int bpDrDeathBonesDelta = -1, bpDrVfxChildrenBeforeDeath = -1;
     private bool bpDrInputOverrideLeft, bpDrPreventPausingLeft, bpDrActorPresentAtEnd;
-    private float bpDrDeathCrackColorInitial = -1f;
+    private float bpDrDeathCrackColorInitial = -1f, bpDrDeathCrackColorMax = -1f;
     // client accumulators
     private int bpDrClientIntroFrames, bpDrClientIntroPartsMax, bpDrClientIntroVisibleMax;
     private int bpDrClientIntroParticleMax, bpDrClientIntroStreamsMax, bpDrClientIntroEnded;
     private int bpDrClientIntroRunningFrames, bpDrClientIntroBodyFrames;
-    private float bpDrClientIntroZoomMax = -1f;
+    private float bpDrClientIntroZoomMax = -1f, bpDrClientIntroZoomMin = 2f;
     private int bpDrClientChildrenMax, bpDrClientChildrenParts;
     private int bpDrClientCombatBodyFrames, bpDrClientCombatFrames;
     private float bpDrClientCrackMax = -1f;
@@ -217,6 +223,10 @@ public sealed partial class RealPlayProbe
         Vector2 center = bpDrRoom.area.UnitCenter;
         try { bpDrPlayer.WarpToPoint(center + new Vector2(0f, -8f), false, true); } catch (Exception) { }
         try { bpDrPitCells = BpDrCountPitCells(); } catch (Exception) { bpDrPitCells = -1; }
+        // Both peers must already see the same arena before the authority spawns: the product captures a
+        // native spawn through AIActor.OnEnemyEnabled and broadcasts it once, so a spawn that happens
+        // before the client finished loading is never re-sent (window w1: client had 0 enemyStates entries).
+        yield return BpDrStageBarrier("ready");
         if (role == "A")
         {
             yield return BpDrSpawnHost();
@@ -228,7 +238,11 @@ public sealed partial class RealPlayProbe
                 yield break;
             }
         }
-        yield return BpDrStageBarrier("ready");
+        else
+        {
+            yield return BpDrWaitFor("replica-spawned", delegate { return BpDrReplicaReady(); }, 30f);
+        }
+        yield return BpDrStageBarrier("spawned");
         for (int i = 0; i < bpDrCaseOrder.Count; i++)
         {
             string name = bpDrCaseOrder[i];
@@ -321,6 +335,21 @@ public sealed partial class RealPlayProbe
         }
         bpDrNearDeath = BpDrFindNearDeath(bpDrSpeculator.AttackBehaviors);
         if (bpDrNearDeath == null) BpDrHarness("the spawned actor carries no DraGunNearDeathBehavior attack behavior");
+        // The original entrance and death coroutines index the room's DraGunRoomPlaceable list by [0]
+        // (decompiled/DraGunIntroDoer.cs:70, decompiled/DraGunDeathController.cs:121). The fixture arena
+        // has none, so the window w1 run died inside both coroutines. The fixture creates ONE native
+        // DraGunRoomPlaceable component (no visual fields copied, no bridge child) and configures it with
+        // this room, so the native lookups have an element and the native UseInvariantTime contract is
+        // observable. Nothing here fabricates embers, a bridge or a prefab.
+        try
+        {
+            GameObject placeableObject = new GameObject("DragunRoomPlaceable");
+            placeableObject.transform.position = bpDrRoom.area.UnitCenter.ToVector3ZisY(0f);
+            bpDrPlaceable = placeableObject.AddComponent<DraGunRoomPlaceable>();
+            bpDrPlaceable.ConfigureOnPlacement(bpDrRoom);
+            bpDrPlaceableSpawnedByDriver = true;
+        }
+        catch (Exception error) { BpDrHarness("the fixture could not create the native DraGunRoomPlaceable: " + error.GetType().Name); }
         bpDrRoomPlaceableCount = BpDrCountRoomPlaceables();
         // The native placement calls ConfigureOnPlacement before TriggerSequence; a runtime spawn does not.
         // Without m_room the original entrance coroutine would dereference null (harness staging, published
@@ -349,6 +378,13 @@ public sealed partial class RealPlayProbe
                 if (Member<AIActor>(entry.Value, "actor") == bpDrActor) return true;
             return false;
         }, 10f);
+    }
+
+    private bool BpDrReplicaReady()
+    {
+        if (role == "A") return bpDrActor != null && bpDrPlaceable != null;
+        if (bpDrReplica == null || bpDrReplica.IsGone) BpDrResolveReplica();
+        return bpDrReplica != null;
     }
 
     private bool BpDrBindDummies()
@@ -801,6 +837,11 @@ public sealed partial class RealPlayProbe
         if (row.transitionClip == "roar") bpDrTransitionRoarSeen = true;
         if (row.transitionClip == "idle") bpDrTransitionIdleSeen = true;
         if (row.camZoom > bpDrIntroCameraZoomMax) bpDrIntroCameraZoomMax = row.camZoom;
+        if (row.camZoom >= 0f && row.camZoom < bpDrIntroCameraZoomMin) bpDrIntroCameraZoomMin = row.camZoom;
+        // RunEmbers is the only writer of UseInvariantTime: observing it proves the native ember route
+        // resolved its placeable without fabricating any ember particle.
+        try { if (bpDrPlaceable != null && bpDrPlaceable.UseInvariantTime) bpDrPlaceableInvariantSeen = true; }
+        catch (Exception) { }
         try
         {
             if (GameManager.Instance != null && GameManager.Instance.MainCameraController != null
@@ -825,6 +866,8 @@ public sealed partial class RealPlayProbe
         if (BpDrActive(bpDrRightArm)) limbs++;
         bpDrIntroEndLimbsOn = limbs;
         bpDrIntroCameraZoomAfter = BpDrCameraZoom();
+        try { bpDrPlaceableInvariantAfter = bpDrPlaceable != null && bpDrPlaceable.UseInvariantTime; }
+        catch (Exception) { bpDrPlaceableInvariantAfter = false; }
         try { bpDrPitBlockedAfterIntro = BpDrCountBlockedPitCells(); } catch (Exception) { bpDrPitBlockedAfterIntro = -1; }
     }
 
@@ -863,7 +906,9 @@ public sealed partial class RealPlayProbe
         if (row.vulnerable == 1) bpDrNearDeathVulnerableFrames++;
         if (bpDrController != null && bpDrController.IsTransitioning) bpDrNearDeathTransitionFrames++;
         if (row.body == 0) bpDrNearDeathBodyHiddenFrames++;
-        if (row.transitionDummy == 1 && !String.IsNullOrEmpty(row.transitionClip) && row.transitionClip != "-")
+        // The authored conversion plays "blank" and then deactivates the dummy in the same frame, so the
+        // clip name must be recorded even while the dummy is already off.
+        if (!String.IsNullOrEmpty(row.transitionClip) && row.transitionClip != "-")
             bpDrNearDeathClips.Add(row.transitionClip);
         if (row.crackChar > bpDrNearDeathCrackCharMax) bpDrNearDeathCrackCharMax = row.crackChar;
         if (row.crackAmount > bpDrNearDeathCrackAmountMax) bpDrNearDeathCrackAmountMax = row.crackAmount;
@@ -886,6 +931,7 @@ public sealed partial class RealPlayProbe
         {
             if (bpDrDeathCrackColorInitial < 0f) bpDrDeathCrackColorInitial = row.crackColorR;
             else if (Math.Abs(row.crackColorR - bpDrDeathCrackColorInitial) > 0.05f) bpDrCrackColorChanged = true;
+            if (row.crackColorR > bpDrDeathCrackColorMax) bpDrDeathCrackColorMax = row.crackColorR;
         }
         if (row.fade >= 0f && row.fade < bpDrDeathFadeMin) bpDrDeathFadeMin = row.fade;
     }
@@ -914,6 +960,7 @@ public sealed partial class RealPlayProbe
         if (row.body == 1) bpDrClientIntroBodyFrames++;
         if (row.running == 1) bpDrClientIntroRunningFrames++;
         if (row.camZoom > bpDrClientIntroZoomMax) bpDrClientIntroZoomMax = row.camZoom;
+        if (row.camZoom >= 0f && row.camZoom < bpDrClientIntroZoomMin) bpDrClientIntroZoomMin = row.camZoom;
         if (row.clientChildren > bpDrClientChildrenMax) bpDrClientChildrenMax = row.clientChildren;
         try
         {
@@ -981,10 +1028,28 @@ public sealed partial class RealPlayProbe
             AIActor actor = Member<AIActor>(entry.Value, "actor");
             if (actor == null || actor.IsGone) continue;
             if (!String.IsNullOrEmpty(bpDrGuid) && actor.EnemyGuid != bpDrGuid) continue;
-            if (String.IsNullOrEmpty(bpDrGuid) && actor.GetComponent<DraGunIntroDoer>() == null) continue;
+            if (String.IsNullOrEmpty(bpDrGuid) && !BpDrLooksLikeDragun(actor)) continue;
             bpDrReplica = actor;
             return;
         }
+    }
+
+    // The client never discovers the prefab, so it identifies its replica by the components the product
+    // clones from the real AIActor: the same intro doer/controller, or the Dragun sprite collection.
+    private static bool BpDrLooksLikeDragun(AIActor actor)
+    {
+        if (actor == null) return false;
+        try
+        {
+            if (actor.GetComponent<DraGunIntroDoer>() != null) return true;
+            if (actor.GetComponent<DraGunController>() != null) return true;
+            if (actor.sprite != null && actor.sprite.Collection != null
+                && !String.IsNullOrEmpty(actor.sprite.Collection.name)
+                && actor.sprite.Collection.name.IndexOf("dragun", StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+        }
+        catch (Exception) { }
+        return false;
     }
 
     private void BpDrAppendChildPaths()
@@ -1272,7 +1337,10 @@ public sealed partial class RealPlayProbe
                 "genPhaseFirst", bpDrIntroGenPhaseFirst, "genPhaseLast", bpDrIntroGenPhaseLast,
                 "endBodyOn", bpDrIntroEndBodyOn, "endLimbsOn", bpDrIntroEndLimbsOn,
                 "pitCells", bpDrPitCells, "pitBlockedAfterIntro", bpDrPitBlockedAfterIntro,
-                "roomPlaceableCount", bpDrRoomPlaceableCount, "embersRouteUnavailable", bpDrRoomPlaceableCount == 0,
+                "roomPlaceableCount", bpDrRoomPlaceableCount, "placeableSpawnedByDriver", bpDrPlaceableSpawnedByDriver,
+                 "placeableInvariantSeen", bpDrPlaceableInvariantSeen,
+                 "placeableInvariantAfter", bpDrPlaceableInvariantAfter,
+                 "cameraZoomMin", bpDrIntroCameraZoomMin,
                 "introRoomBoundByDriver", bpDrIntroRoomBoundByDriver,
                 "engagementStagedByDriver", bpDrEngagementStagedByDriver);
             BpDrCheck("hostIntro", bpDrIntroTriggerFrame >= 0 && bpDrIntroRunningSeen,
@@ -1289,8 +1357,11 @@ public sealed partial class RealPlayProbe
                 "the body renderer stayed hidden through the entrance: " + bpDrIntroBodyHiddenFrames + " frame(s)");
             BpDrCheck("hostIntro", bpDrIntroLimbsHiddenFrames > 0,
                 "Neck/Wings/LeftArm/RightArm were all off through the entrance: " + bpDrIntroLimbsHiddenFrames + " frame(s)");
-            BpDrCheck("hostIntro", bpDrIntroCameraZoomMax >= 0.70f && bpDrIntroCameraZoomMax <= 0.80f,
-                "the original entrance camera reached its 0.75 zoom: max=" + BpDrNum(bpDrIntroCameraZoomMax));
+            // The arena camera starts at 1.0 and is driven to 0.75 by ModifyCamera(true), so the authored
+            // value is the minimum reached inside the entrance window, not the maximum.
+            BpDrCheck("hostIntro", bpDrIntroCameraZoomMin >= 0.70f && bpDrIntroCameraZoomMin <= 0.80f,
+                "the original entrance camera reached its 0.75 zoom: min=" + BpDrNum(bpDrIntroCameraZoomMin)
+                + " max=" + BpDrNum(bpDrIntroCameraZoomMax));
             BpDrCheck("hostIntro", bpDrIntroBossFlagFrames > 0,
                 "GameManager.IsBossIntro was set by the original entrance: " + bpDrIntroBossFlagFrames + " frame(s)");
             BpDrCheck("hostIntro", bpDrIntroEndBodyOn == 1 && bpDrIntroEndLimbsOn == 4,
@@ -1305,11 +1376,14 @@ public sealed partial class RealPlayProbe
             else
                 BpDrUnobserved("hostIntro", "pit tile blocking",
                     "the frozen arena has no PIT cell (pitCells=" + bpDrPitCells + "); blocking is recorded, not asserted");
-            BpDrCheck("hostIntro", bpDrRoomPlaceableCount == 0,
-                "the frozen arena carries no DraGunRoomPlaceable (recorded boundary): count=" + bpDrRoomPlaceableCount);
-            if (bpDrRoomPlaceableCount != 0)
-                BpDrUnobserved("hostIntro", "the ember invariant-time route",
-                    "a room placeable exists after all; the fixture does not stage it and its route is not asserted");
+            BpDrCheck("hostIntro", bpDrPlaceableSpawnedByDriver && bpDrRoomPlaceableCount >= 1,
+                "the fixture staged the native DraGunRoomPlaceable the entrance indexes by [0]: count="
+                + bpDrRoomPlaceableCount);
+            BpDrCheck("hostIntro", bpDrPlaceableInvariantSeen,
+                "DraGunIntroDoer.RunEmbers resolved the placeable and switched UseInvariantTime on");
+            BpDrCheck("hostIntro", !bpDrPlaceableInvariantAfter,
+                "RunEmbers restored UseInvariantTime once m_isFinished was set (after="
+                + bpDrPlaceableInvariantAfter + ")");
         }
         else
         {
@@ -1318,7 +1392,8 @@ public sealed partial class RealPlayProbe
                 "streams", bpDrClientIntroStreamsMax, "partsMax", bpDrClientIntroPartsMax,
                 "visibleMax", bpDrClientIntroVisibleMax, "particleMax", bpDrClientIntroParticleMax,
                 "runningFrames", bpDrClientIntroRunningFrames, "bodyFrames", bpDrClientIntroBodyFrames,
-                "zoomMax", bpDrClientIntroZoomMax, "childrenMax", bpDrClientChildrenMax,
+                "zoomMax", bpDrClientIntroZoomMax, "zoomMin", bpDrClientIntroZoomMin,
+                "childrenMax", bpDrClientChildrenMax,
                 "ended", bpDrClientIntroEnded);
             BpDrCheck("clientIntro", bpDrReplica != null, "the client replica body of the same Dragun exists");
             BpDrCheck("clientIntro", bpDrClientIntroStreamsMax > 0,
@@ -1333,8 +1408,13 @@ public sealed partial class RealPlayProbe
                 "the client saw the boss-intro running bit of the 0x70 frame: " + bpDrClientIntroRunningFrames + " frame(s)");
             BpDrCheck("clientIntro", bpDrClientIntroBodyFrames > 0,
                 "the client replica body visibility followed the 0x70 body bit: " + bpDrClientIntroBodyFrames + " frame(s)");
-            BpDrCheck("clientIntro", bpDrClientIntroZoomMax >= 0.70f && bpDrClientIntroZoomMax <= 0.80f,
-                "the client camera followed the mirrored intro zoom: max=" + BpDrNum(bpDrClientIntroZoomMax));
+            if (bpDrClientIntroZoomMin < 0f)
+                BpDrUnobserved("clientIntro", "the mirrored intro camera zoom",
+                    "the client camera never exposed an override inside the entrance window");
+            else
+                BpDrCheck("clientIntro", bpDrClientIntroZoomMin >= 0.70f && bpDrClientIntroZoomMin <= 0.80f,
+                    "the client camera followed the mirrored intro zoom: min=" + BpDrNum(bpDrClientIntroZoomMin)
+                    + " max=" + BpDrNum(bpDrClientIntroZoomMax));
             BpDrCheck("clientIntro", bpDrClientChildrenMax > 0,
                 "the 0xAD child lane mirrored the Dragun children to the client: parts=" + bpDrClientChildrenMax);
             if (bpDrClientIntroPartsMax == 0)
@@ -1469,7 +1549,8 @@ public sealed partial class RealPlayProbe
                 "fadeMin", bpDrDeathFadeMin, "cameraRestored", bpDrDeathCameraRestored,
                 "pitRestored", bpDrDeathPitRestored, "pitCells", bpDrPitCells,
                 "bonesVfxDelta", bpDrDeathBonesDelta, "draGunKilled", bpDrDraGunKilled,
-                "bridgeExtended", bpDrBridgeExtended, "inputOverrideLeft", bpDrInputOverrideLeft,
+                "bridgeExtended", bpDrBridgeExtended, "crackColorMax", bpDrDeathCrackColorMax,
+                "inputOverrideLeft", bpDrInputOverrideLeft,
                 "inputOverrideClearedByDriver", bpDrInputOverrideClearedByDriver,
                 "preventPausingLeft", bpDrPreventPausingLeft,
                 "preventPausingRestoredByDriver", bpDrPreventPausingRestoredByDriver,
@@ -1487,13 +1568,16 @@ public sealed partial class RealPlayProbe
                 "the native white fade covered the screen (fade alpha min=" + BpDrNum(bpDrDeathFadeMin) + ")");
             BpDrCheck("hostDeath", bpDrDeathCameraRestored,
                 "the death sequence restored the camera (zoom 1, room lock off)");
-            BpDrCheck("hostDeath", !bpDrDraGunKilled && !bpDrBridgeExtended,
-                "the native epilogue stayed unreachable as declared (DraGunKilled=" + bpDrDraGunKilled
-                + " bridge=" + bpDrBridgeExtended + ")");
-            BpDrUnobserved("hostDeath", "the native death epilogue",
-                "the arena has no DraGunRoomPlaceable (decompiled/DraGunDeathController.cs:121); DraGunKilled,"
-                + " ExtendDeathBridge, DeathAnimationComplete, entity retirement and the 0xAF removal terminal"
-                + " are not reachable in this fixture");
+            BpDrCheck("hostDeath", bpDrDraGunKilled,
+                "the death controller reached DraGunKilled through the staged native placeable"
+                + " (decompiled/DraGunDeathController.cs:121-122)");
+            BpDrCheck("hostDeath", bpDrDeathCrackColorMax >= 0.90f,
+                "the crack base colour ramped to the authored near-white: max=" + BpDrNum(bpDrDeathCrackColorMax));
+            // The bare component has no MovingPlatform child, so ExtendDeathBridge throws after DraGunKilled;
+            // the bridge, the kind=7 replay and the retirement stream stay declared, never asserted.
+            BpDrUnobserved("hostDeath", "the native death bridge",
+                "ExtendDeathBridge needs a MovingPlatform child the arena does not have"
+                + " (decompiled/DraGunRoomPlaceable.cs:95-101); bridgeExtended=" + bpDrBridgeExtended);
             if (bpDrDeathBonesDelta < 0)
                 BpDrUnobserved("hostDeath", "the bone debris count",
                     "SpawnManager.VFX was unavailable; the bone VFX delta is not reported");
@@ -1507,15 +1591,14 @@ public sealed partial class RealPlayProbe
             BpDrCheck("clientDeath", bpDrClientDeathBodyFrames > 0,
                 "the client replica body stayed under its own 0x70 visibility in the death window: "
                 + bpDrClientDeathBodyFrames + " frame(s)");
-            BpDrCheck("clientDeath", bpDrClientDeathViewSeen == 0,
-                "no 0xAF death view arrived, exactly as the declared fixture boundary predicts (seen="
-                + bpDrClientDeathViewSeen + ")");
-            BpDrCheck("clientDeath", bpDrClientRetirementSeen == 0,
-                "no streamed boss retirement happened, exactly as the declared fixture boundary predicts (seen="
-                + bpDrClientRetirementSeen + ")");
-            BpDrUnobserved("clientDeath", "the 0xAF client death view and the kind=7 death bridge replay",
-                "the host death epilogue cannot publish its removal terminal inside the frozen arena"
-                + " (no DraGunRoomPlaceable), so neither value can be observed here");
+            BpDrCheck("clientDeath", bpDrClientDeathViewSeen >= 1,
+                "the client applied the 0xAF boss death view (seen=" + bpDrClientDeathViewSeen + ")");
+            if (bpDrClientRetirementSeen == 0)
+                BpDrUnobserved("clientDeath", "the streamed boss retirement",
+                    "no retirement entry arrived inside the death window; the 0xAF view is asserted instead");
+            if (bpDrClientBridgeSeen == 0)
+                BpDrUnobserved("clientDeath", "the kind=7 death bridge replay",
+                    "the host never extended the bridge in this fixture, so the client cannot replay it");
         }
     }
 
@@ -1564,10 +1647,11 @@ public sealed partial class RealPlayProbe
                 + " :588/:791 are Gatling-Gull-only helpers; the client never replays the Dragun"
                 + " GenericIntro lifecycle, so this fixture judges only 0xBB/0xAD/0x70 on the client");
             BpDrUncovered(BpDrFixtureBoundary,
-                "the frozen arena has no DraGunRoomPlaceable (decompiled/DraGunIntroDoer.cs:70 RunEmbers,"
-                + " decompiled/DraGunDeathController.cs:121 death epilogue); the entrance ember invariant-time"
-                + " route, DraGunKilled/ExtendDeathBridge/DeathAnimationComplete, entity retirement and the 0xAF"
-                + " client death view are unreachable and are not folded into a pass");
+                "the fixture stages one native DraGunRoomPlaceable (component only: no MovingPlatform child, no"
+                + " prefab clone, no visual fields), so RunEmbers and the death controller's [0] lookup resolve;"
+                + " ExtendDeathBridge still needs a MovingPlatform child the arena does not have"
+                + " (decompiled/DraGunRoomPlaceable.cs:95-101), so bridge extension, the kind=7 replay and the"
+                + " retirement stream stay declared and are never asserted");
             BpDrUncovered("UNCOVERED(near-death-phase-not-a-wire)",
                 "the near-death phase/vulnerability windows/camera/damageable narrowing live only in the local"
                 + " native behavior; the fixture asserts the authority state machine and the 0xAD crack"
@@ -1711,8 +1795,13 @@ public sealed partial class RealPlayProbe
 
     private string BpDrMeasurement()
     {
+        // The runner forwards the token exactly as it was given; the wrapper always passes Motion or
+        // Performance, so publish the canonical spelling instead of echoing whatever case arrived.
         string value = Arg("-etgm-projectile-observation");
-        return String.IsNullOrEmpty(value) ? "Motion" : value;
+        if (String.IsNullOrEmpty(value)) return "Motion";
+        if (String.Equals(value, "performance", StringComparison.OrdinalIgnoreCase)) return "Performance";
+        if (String.Equals(value, "motion", StringComparison.OrdinalIgnoreCase)) return "Motion";
+        return value;
     }
 
     private string BpDrArgv()

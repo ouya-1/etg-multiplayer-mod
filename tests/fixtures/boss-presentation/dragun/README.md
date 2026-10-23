@@ -17,13 +17,15 @@
 ## 收据契约
 
 - 每端每 launch 一份 `dragun-evidence.json`（见 `receipt.schema.json`）＋每 case 一份 `receipts/receipt-<case>.json`。
+- runner 的端目录是 `<launch>/A`、`<launch>/B`（没有 `native/` 一层）；analyzer 同时接受 `<launch>/native/<peer>` 旧布局。
 - `cases.json` 列出每 case 的 A/B cells 与判据；analyzer 从 cells **独立重算**，不照抄驱动 conclusions。
-- `measurement` 必须等于 argv 的 `-etgm-projectile-observation`；缺 `-cin` 转发时一律 INVALID（#84 教训）。
+- `measurement` 必须等于 argv 的 `-etgm-projectile-observation`（大小写不敏感；驱动发布 `Motion`/`Performance` 规范拼写）；缺 `-cin` 转发时一律 INVALID（#84 教训）。
+- 客户端 replica 由产品 `Instantiate(real prefab)` 得到，靠 `DraGunIntroDoer`/`DraGunController`/Dragun sprite collection 识别；权威端必须等两端都进 ready barrier 后再 spawn，否则一次性的 spawn 广播会在客户端加载完成前丢失（window w1 的 `enemyStates=0` 成因）。
 
 ## 未覆盖（原样发布，不折进通过）
 
 - `UNCOVERED(product-gap:client-boss-intro-gull-only)`：`src/EtgMultiplayerBosses.cs:199-233/:588/:791`。
-- `UNCOVERED(fixture-no-dragun-room-placeable)`：`decompiled/DraGunIntroDoer.cs:70`、`decompiled/DraGunDeathController.cs:121` —— 冻结 arena 无 `DraGunRoomPlaceable`，入场余烬 route、死亡尾声（DraGunKilled/ExtendDeathBridge/DeathAnimationComplete）、实体退休与 0xAF 客机死亡视图**不可达**；驱动不构造 placeable/桥替身。
+- `UNCOVERED(fixture:dragun-death-bridge-not-simulated)`：冻结 arena 原生没有 `DraGunRoomPlaceable`，而入场与死亡协程都按 `[0]` 索引它（`decompiled/DraGunIntroDoer.cs:70`、`decompiled/DraGunDeathController.cs:121`）。夹具**只补**一个原生 `DraGunRoomPlaceable` 组件（不克隆 prefab、不复制任何视觉字段、不加 `MovingPlatform` 子物体），并用夹具自己的房间调用 `ConfigureOnPlacement`：入场 `RunEmbers`/死亡 `DraGunKilled` 因此可达并断言；`ExtendDeathBridge` 仍需要 `MovingPlatform` 子物体（`decompiled/DraGunRoomPlaceable.cs:95-101`），所以桥延伸、kind=7 复放与实体退休流**仍然不可达**，只声明不判。
 - `UNCOVERED(near-death-phase-not-a-wire)`、`UNCOVERED(native-audio)`、`UNCOVERED(lighting-and-screenshake)`、`UNCOVERED(arena-trigger-route)`、`UNCOVERED(performance-axis-not-required-by-ticket)`、`UNCOVERED(steam-four-peer)`。
 
 ## 离线门
@@ -31,4 +33,5 @@
 ```
 python tests/analyze_dragun_receipts.py --self-test
 pwsh -NoProfile -File tests/test_boss_presentation_dragun_native.ps1 -ProductPath <candidate>\EtgMultiplayerMod.dll -Out build/lane-92-a1/compile-1 -CompileOnly
+pwsh -NoProfile -File tests/test_boss_presentation_dragun_native.ps1 -ProductPath <candidate>\EtgMultiplayerMod.dll -ValidateOnly   # scratch 目录，不建目标 out
 ```

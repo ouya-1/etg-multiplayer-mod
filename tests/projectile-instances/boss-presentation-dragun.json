@@ -62,12 +62,12 @@
       "case": "death",
       "stage": "N4 死亡 + N5 退场",
       "window": "Weak 内真实 ApplyDamage -> 死亡序列",
-      "assertions": "heart_burst / DeathDummy 'die' / 身体隐藏 / _CrackAmount>=100 / 白闪覆盖屏幕（Pixelator.fade 降至 <=0.25）/ 镜头与坑复原 / 客机无 0xAF、无 retirement（声明边界）；死亡尾声/桥/退休 = UNCOVERED(fixture-no-dragun-room-placeable)"
+      "assertions": "heart_burst / DeathDummy 'die' / 身体隐藏 / _CrackAmount>=100 / 白闪覆盖屏幕（Pixelator.fade 降至 <=0.25）/ 镜头与坑复原 / DraGunKilled=true（夹具补的原生 DraGunRoomPlaceable 让 [0] 可解析）/ _CrackBaseColor 升至>=0.9 / 客机 0xAF 死亡视图到达；桥延伸与 retirement 仍不可达 = UNCOVERED(fixture:dragun-death-bridge-not-simulated)"
     }
   ],
   "uncovered_declared": [
     "UNCOVERED(product-gap:client-boss-intro-gull-only): src/EtgMultiplayerBosses.cs:199-233/:588/:791（客机入场叠加/相位只对 Gatling Gull 放开）",
-    "UNCOVERED(fixture-no-dragun-room-placeable): decompiled/DraGunIntroDoer.cs:70、decompiled/DraGunDeathController.cs:121（arena 无 DraGunRoomPlaceable；入场余烬与死亡尾声/桥/0xAF 客机视图/实体退休不可达）",
+    "UNCOVERED(fixture:dragun-death-bridge-not-simulated): 冻结 arena 原生无 DraGunRoomPlaceable（decompiled/DraGunIntroDoer.cs:70、decompiled/DraGunDeathController.cs:121）；夹具只补一个原生 DraGunRoomPlaceable 组件并 ConfigureOnPlacement，使 RunEmbers/DraGunKilled 可达；ExtendDeathBridge 仍需 MovingPlatform 子物体（decompiled/DraGunRoomPlaceable.cs:95-101），桥/kind=7/retirement 不可达",
     "UNCOVERED(near-death-phase-not-a-wire): 濒死相位/可变窗口/镜头/可伤害区域收窄只在本地原生",
     "UNCOVERED(native-audio): Play_BOSS_dragun_thunder_01 与转阶段音乐直发链不在判据",
     "UNCOVERED(lighting-and-screenshake): spotlight / 坑 caustics 只记录，不作为同步通过",

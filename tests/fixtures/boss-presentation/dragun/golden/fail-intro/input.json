@@ -15,7 +15,7 @@
     "arenaIdentityOk": true,
     "uncovered": [
       "UNCOVERED(product-gap:client-boss-intro-gull-only) -- golden",
-      "UNCOVERED(fixture-no-dragun-room-placeable) -- golden"
+      "UNCOVERED(fixture:dragun-death-bridge-not-simulated) -- golden"
     ],
     "unobserved": [],
     "caseCells": {
@@ -41,10 +41,13 @@
         "endLimbsOn": 4,
         "pitCells": 0,
         "pitBlockedAfterIntro": 0,
-        "roomPlaceableCount": 0,
-        "embersRouteUnavailable": true,
+        "roomPlaceableCount": 1,
         "introRoomBoundByDriver": true,
-        "engagementStagedByDriver": false
+        "engagementStagedByDriver": false,
+        "placeableSpawnedByDriver": true,
+        "placeableInvariantSeen": true,
+        "placeableInvariantAfter": false,
+        "cameraZoomMin": 1.0
       },
       "combat": {
         "bodyFrames": 600,
@@ -97,7 +100,7 @@
         "pitRestored": true,
         "pitCells": 0,
         "bonesVfxDelta": 4,
-        "draGunKilled": false,
+        "draGunKilled": true,
         "bridgeExtended": false,
         "inputOverrideLeft": true,
         "inputOverrideClearedByDriver": true,
@@ -105,8 +108,9 @@
         "preventPausingRestoredByDriver": true,
         "uiRestoredByDriver": true,
         "actorPresentAtEnd": true,
-        "roomPlaceableCount": 0,
-        "fadeMin": 0.05
+        "roomPlaceableCount": 1,
+        "fadeMin": 0.05,
+        "crackColorMax": 1.0
       }
     }
   },
@@ -126,7 +130,7 @@
     "arenaIdentityOk": true,
     "uncovered": [
       "UNCOVERED(product-gap:client-boss-intro-gull-only) -- golden",
-      "UNCOVERED(fixture-no-dragun-room-placeable) -- golden"
+      "UNCOVERED(fixture:dragun-death-bridge-not-simulated) -- golden"
     ],
     "unobserved": [],
     "caseCells": {
@@ -141,7 +145,8 @@
         "bodyFrames": 900,
         "zoomMax": 0.75,
         "childrenMax": 24,
-        "ended": 0
+        "ended": 0,
+        "zoomMin": 0.75
       },
       "combat": {
         "frameCount": 600,
@@ -162,10 +167,10 @@
         "replicaSeen": true,
         "bodyFrames": 400,
         "childrenMax": 24,
-        "deathViewSeen": 0,
+        "deathViewSeen": 1,
         "bridgeSeen": 0,
         "retirementSeen": 0
       }
     }
   }
-}
+}
