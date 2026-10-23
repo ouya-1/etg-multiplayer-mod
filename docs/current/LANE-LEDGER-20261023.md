@@ -605,20 +605,28 @@
 - **产物 SHA（现盘核）**：`native/B/frame-times.tsv` = **`009239AB…AA3F53F9` / 3,613,788 B**；`case-result.json` = **`A252A0D1…A20FCA33` / 111,664 B**（`status = NATIVE_OBSERVED_REVIEW_REQUIRED`）；`-capture/SHOTS-INDEX.jsonl` = **`9C96BA35…9FB43A8D` / 147,159 B**。
 - `productAcceptance=false`；未做任何 git 写操作。
 
-### 19.35 atlas-c 回执（#302 GPU 窗：长帧率同量级；GPU 归因待 ETL 解析结论）
+### 19.35 atlas-c 回执（#302 GPU 窗：长帧率同量级；GPU 归因 UNCOVERED + 清理已完成）
 
 - **窗**：`build/lane-302/gpu-win-20261023-1508`；**15:07:29.40 → 15:14:43.05**、**`childExit = 0`**；`case-result` = **`C1B621C8…/111,638 B`**、`status = NATIVE_OBSERVED_REVIEW_REQUIRED`；**floors 3 / seconds 180**。
 - **B 侧帧数据**：`native/B/frame-times.tsv` = **`19134BB5…/2,940,962 B`**、**27,708 行**（现盘 27,709 行含表头），覆盖 **5.019 → 392.992 s**；**non-loading 27,515**：**p50 12.233 / p95 20.059 / p99 30.709 / max 1,984.584 ms**；**`>50 ms` = 152**、**`>100 ms` = 111（`0.40%`）**；loading 193（`>50` 28 / `>100` 23）；**全量 >100 = 134**；**截图 713**。
 - **口径（与前面窗一致）**：**`>100 ms` 111/27,515 = `0.40%`**，与 **v3 轻探针 0.283%**、**Full 1438 0.395%** **同量级** ⇒ **观测不改变「长帧存在」这一结论**。
 - **GPU ETL（受限）**：`build/lane-302/wprctl/session-20261023-150922.etl` = **27,826,061,312 B**（现盘核）；**仅覆盖窗内前约 2 分钟（15:06:40 → 15:09:22）**；解析**只取 DXGI/DxgKrnl** ⇒ **不作全程 GPU 归因**；**GPU 结论待报入后补本节一条**。
 - **GPU 归因收口 = `UNCOVERED(gpu-etl-no-dxgi-provider-events)`**：`gpu-summary.txt` = **433,994,831 events / 183 s**（现盘 `build/lane-302/wprctl/gpu-summary.txt` = 98,198 B）；**provider 统计中无 `Microsoft-Windows-DXGI` 的 Present/Flip 事件**，**只有 DxgKrnl 计数且无 duration 映射** ⇒ **不能做 GPU 提交 / 同步归因**；**不再深挖**；`productAcceptance=false`。
-- **清理（删除待执行/进行中，不宣称已删）**：该窗 **ETL `session-20261023-150922.etl` = 27,826,061,312 B（mtime 15:12）** + **`dxgi-43-162.csv` = 181,336,652 B** **仍在盘**；`build/lane-302/wprctl` 目录合计 **36,446,351,005 B**（15:36:59 实测；**15:37:16 复核为 36,455,603,869 B，仍在变化**）；**保留 summary**（`gpu-summary.txt` = 98,198 B）；**删除回执到后替换为「已删除 + 释放/剩余」**。
-- **状态**：**GPU 归因待定**；`productAcceptance=false`；未做任何 git 写操作。
-### 19.36 atlas-c 回执（#302 最后一窗：干净四值；结果待报入）
+- **清理已完成（Lead 亲自执行，已删除）**：**释放 ≈ 36.27 GB** —— **ETL `session-20261023-150922.etl` = 27,826,061,312 B** + **其它 ≈ 8.44 GB**（`dxgi-43-162.csv` 181,336,652 B、80,042,608 B、1,103,876 B、314,468,458 B、276,903,485 B、63,995,954 B、1,085,333 B 等中间产物 + **旧 7,535,067,136 B ETL** + **112,669,696 B `.NGENPDB`**）；`build/lane-302/wprctl` **36,455,603,869 B → 112,805,849 B**（**现盘实测 112,805,849 B，一致**）；**G: 空闲 896,443,854,848 B**；**保留** `gpu-summary.txt`（98,198 B）、`WPR-CPU-LONGFRAME-SUMMARY.*` 与脚本；**残留** `session-20261023-150922.etl.NGENPDB` 目录（计入上述 112.8 MB，不作证据）。
+- **状态**：**GPU 归因待定**（本窗 ETL 受限已收口）；`productAcceptance=false`；未做任何 git 写操作。
 
-- **预留**：最后一窗口径 **`-Floors 3 -Seconds 300 -CombatCapture -ProbeProfile Full` + `ETGM_PHASE_TRACE=1`**（**期望 patches 4/4**）；目标产出 **干净四值**（`update` / `otherUpdate` / `probeLate` / `preRender`）。
-- **状态**：**结果待 sisyphus 报入后补写本节**（不预填数值）。
+### 19.36 atlas-c 回执（#302 终窗终值：patches 4/4 + 长帧 preRender-dominant、update 排除）
+
+- **窗**：`build/lane-302/native-20261023-1540-final-phase`（`FINAL-STARTING @15:39:33`，**窗停于 15:46**、`EtG.exe`=0）；口径 **`-Floors 3 -Seconds 300 -CombatCapture -ProbeProfile Full` + `ETGM_PHASE_TRACE=1`**；**`patches.installed = 4` / `failed = 0` / `faulted = false`**；targets = **`found:GameManager.Update()`、`found:EtgMultiplayerPlugin.Update()`、`fixedUpdate = missing`**；**overhead `nsPerMark 12.5` / 1.59 µs/帧**；**`status.state = probe-close`**；`case-result` = **`BB952279…/111,658 B`**、`status = NATIVE_OBSERVED_REVIEW_REQUIRED`。
+- **帧数据（终值）**：`frame-times.tsv` = **`37F2CB9E…/2,648,387 B`**、**n = 25,076**、span **4.8 → 374.9 s**、**非加载 24,884**、**`>50 ms` = 153**、**`>100 ms` = 129**；**p50 12.804 / p95 20.627 / p99 33.443 / max 2,019.827 / mean 14.508 ms**。
+- **phase 终值**：`phase-trace.tsv` = **`2815FC81…/3,476,659 B`**、**rows 25,076**、**longFrame 129**、**`avgTotal 222.1 ms`**；**长帧阶段均值 / 占比**：**preRender 120.2（54.1%）**、**probeLate 57.2（25.8%）**、**otherUpdate 28.8（13.0%）**、**modHook 15.0（6.8%）**、**unaccounted 15.4（6.9%）**、**update 0.2（0.1%）**、**renderCpu 0.0（0.0%）**。
+- **classify（129）**：**`compute-suspected 127` / `waiting-suspected 2`**；**TOP maxPhase：preRender 98 / probeLate 20 / otherUpdate 9 / unaccounted 2**。
+- **判词**：**`OBSERVED(phase-trace-full: long frames preRender-dominant; update excluded)`**；**`update` 占比 0.1% ⇒ 游戏自身 `Update` 逻辑排除**；**落点集中 `preRender`（渲染提交/呈现侧）**；**不写因果**。
+- **保留限制**：**`UNCOVERED(fixed-step-boundary)`**、**`UNCOVERED(frame-gap-not-separable)`**、**`UNCOVERED(render-cpu-not-separable)`**。
+- **身份 SHA（现盘核）**：frame-times `37F2CB9E…`、phase-trace `2815FC81…`、status `C2214F6A…/846 B`、case `BB952279…/111,658 B`。
 - `productAcceptance=false`；未做任何 git 写操作。
+
+
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
