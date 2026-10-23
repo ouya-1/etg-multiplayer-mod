@@ -95,6 +95,7 @@ $legacyText = Get-MethodText (Join-Path $inputs 'EtgMultiplayerPlayerMeshes.cs')
 $optimizedText = Get-MethodText (Join-Path $inputs 'EtgMultiplayerPerfSwitches.cs') 'EtgMultiplayerPlugin' 'DiscoverLocalPlayerMeshesListReuse'
 $forgetText = Get-MethodText (Join-Path $inputs 'EtgMultiplayerPerfSwitches.cs') 'EtgMultiplayerPlugin' 'PerfP2ForgetTrailSprites'
 $rulesText = Get-TypeText (Join-Path $inputs 'RealPlayPerfAb.cs') 'PerfEqRules'
+$abRulesText = Get-TypeText (Join-Path $inputs 'RealPlayPerfAb.cs') 'PerfAbRules'
 
 $product = [IO.File]::ReadAllText((Join-Path $inputs 'PerfP2EquivalenceTests.cs'))
 $markers = @(
@@ -207,6 +208,7 @@ try {
     # PerfEqRules truth table extracted verbatim from tests/RealPlayPerfAb.cs.
     $rulesTest = @(
         $rulesText,
+        $abRulesText,
         'public static class PerfEqRulesTest',
         '{',
         '    private static int checks;',
@@ -256,6 +258,24 @@ try {
         '        Check("B2-blocked-json-reason", blockedJson.IndexOf("\"state\":\"BLOCKED(empty-snapshot)\"", System.StringComparison.Ordinal) >= 0);',
         '        Check("B2-blocked-json-not-zero-diff", blockedJson.IndexOf("\"zeroDifference\":false", System.StringComparison.Ordinal) >= 0);',
         '        Check("B2-blocked-json-keeps-exception", blockedJson.IndexOf("NullReferenceException: x", System.StringComparison.Ordinal) >= 0);',
+        '        // P2-AB cycle/blocked truth table (offline, no Unity).',
+        '        Check("ab-entry-missing-reason", PerfAbRules.PatchFailureReason(true, false, null) == "UNCOVERED(p2-patch-entry-missing)");',
+        '        Check("ab-unpatch-failure-reason", PerfAbRules.PatchFailureReason(false, false, "x BLOCKED(p2-unpatch-failed) y") == "BLOCKED(p2-unpatch-failed)");',
+        '        Check("ab-install-failure-reason", PerfAbRules.PatchFailureReason(false, false, "ok") == "UNCOVERED(p2-install-failed)");',
+        '        Check("ab-success-clears", PerfAbRules.PatchFailureReason(false, true, "BLOCKED(p2-unpatch-failed)") == null);',
+        '        Check("ab-blocked-no-segments", !PerfAbRules.SegmentsWritable(false, "BLOCKED(p2-unpatch-failed)"));',
+        '        Check("ab-ok-writes-segments", PerfAbRules.SegmentsWritable(true, null));',
+        '        Check("ab-cycle-ok", PerfAbRules.CycleOk(7, 0));',
+        '        Check("ab-cycle-failure-blocks", !PerfAbRules.CycleOk(7, 1));',
+        '        Check("ab-final-blocked-reason", PerfAbRules.FinalBlockedReason(false, null, true, "BLOCKED(p2-unpatch-failed)") == "BLOCKED(p2-unpatch-failed)");',
+        '        Check("ab-final-success", PerfAbRules.FinalBlockedReason(false, null, false, null) == null);',
+        '        Check("ab-entry-missing-blocks", PerfAbRules.FinalBlockedReason(false, null, true, "UNCOVERED(p2-patch-entry-missing)") == "UNCOVERED(p2-patch-entry-missing)");',
+        '        Check("ab-entry-missing-no-segments", !PerfAbRules.SegmentsWritable(false, "UNCOVERED(p2-patch-entry-missing)"));',
+        '        int cycleWritten = PerfAbRules.SimulateSegments(6, -1);',
+        '        Check("ab-cycle-six-segments", cycleWritten == 6);',
+        '        System.Console.WriteLine("P2-AB-CYCLE segmentsRequested=6 segmentsWritten=" + cycleWritten);',
+        '        Check("ab-cycle-stop-mid", PerfAbRules.SimulateSegments(6, 2) == 2);',
+        '        Check("ab-cycle-fail-first", PerfAbRules.SimulateSegments(6, 0) == 0);',
         '        System.Console.WriteLine("P2-EQ-RULES-SUMMARY checks=" + checks + " failures=" + failures + " result=" + (failures == 0 ? "PASS" : "FAIL"));',
         '        return failures == 0 ? 0 : 1;',
         '    }',
@@ -280,6 +300,28 @@ try {
         ($switchText.IndexOf('scanErrors=', [StringComparison]::Ordinal) -ge 0)
     $result.checks.productScanException = [ordered]@{ ok = $scanCatchOk }
     if (-not $scanCatchOk) { throw 'B1-b: product scan catch must keep type/message/stackFirstLine in PerfP2Receipt.' }
+    # P2 A/B unpatch guard: idempotent both ways, failure text recorded, receipt exposes lastUnpatchException.
+    $unpatchOk = ($switchText.IndexOf('perfP2LastUnpatchException', [StringComparison]::Ordinal) -ge 0) -and
+        ($switchText.IndexOf('lastUnpatchException=', [StringComparison]::Ordinal) -ge 0) -and
+        ($switchText.IndexOf('!RemovePerfP2Patches()', [StringComparison]::Ordinal) -ge 0) -and
+        ($switchText.IndexOf('if (!PerfP2PatchesPresent()) { perfP2Patched = false; return true; }', [StringComparison]::Ordinal) -ge 0)
+    $result.checks.productUnpatchException = [ordered]@{ ok = $unpatchOk }
+    if (-not $unpatchOk) { throw 'P2-AB: product unpatch must be idempotent and record lastUnpatchException.' }
+    # Probe A/B receipt must carry the blocked reason and product receipt even when reflection entries are missing.
+    $probeText = [IO.File]::ReadAllText($abSource)
+    $abReceiptOk = ($probeText.IndexOf('paPatchBlockedReason', [StringComparison]::Ordinal) -ge 0) -and
+        ($probeText.IndexOf('productReceiptMissing', [StringComparison]::Ordinal) -ge 0) -and
+        ($probeText.IndexOf('PerfAbRules.FinalBlockedReason(pxBlocked', [StringComparison]::Ordinal) -ge 0) -and
+        ($probeText.IndexOf('PerfAbRules.PatchFailureReason(true, false, null)', [StringComparison]::Ordinal) -ge 0) -and
+        ($probeText.IndexOf('if (paPatchBlocked) { PerfAbFinish(); return; }', [StringComparison]::Ordinal) -ge 0) -and
+        ($probeText.IndexOf('PerfAbProductHash', [StringComparison]::Ordinal) -ge 0) -and
+        ($probeText.IndexOf('missing:EtgMultiplayerPlugin.PerfP2Receipt', [StringComparison]::Ordinal) -ge 0) -and
+        ($probeText.IndexOf('\"productHash\":\"', [StringComparison]::Ordinal) -ge 0) -and
+        ($probeText.IndexOf('\"blockedReason\":\"', [StringComparison]::Ordinal) -ge 0) -and
+        ([regex]::Matches($probeText, [regex]::Escape('\"productReceipt\":\"')).Count -ge 2) -and
+        ([regex]::Matches($probeText, [regex]::Escape('\"productReceiptMissing\"')).Count -ge 2)
+    $result.checks.productAbReceipt = [ordered]@{ ok = $abReceiptOk }
+    if (-not $abReceiptOk) { throw 'P2-AB: probe receipt must keep blockedReason/productReceipt/productReceiptMissing and stop writing segment rows once blocked.' }
     if ($rulesRun.exit -ne 0) { throw ('Rules truth table failed: ' + $rulesSummary[0]) }
 
     # Fixed evidence path required by the plan/scheduling notes: only a 0-difference run may publish it.

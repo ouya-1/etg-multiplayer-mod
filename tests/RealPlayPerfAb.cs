@@ -54,6 +54,8 @@ public sealed partial class RealPlayProbe
     private int paSegment, paFrames;
     private float paReadySince = -1f, paSegmentStart;
     private bool paOn, paPatchOk = true, paPatchBlocked;
+    private string paPatchBlockedReason = "", paLastProductReceipt = "";
+    private bool paProductReceiptMissing;
     private string paItem = "P2";
     private readonly List<int> paBulletCounts = new List<int>();
     private int paSegmentsWritten, paPatchFailures;
@@ -493,43 +495,49 @@ public sealed partial class RealPlayProbe
             + (paPatchOk ? "1" : "0") + " start=" + now.ToString("F3", CultureInfo.InvariantCulture));
     }
 
+    // Applies one toggle. Returns true only when the product confirms the requested mode AND no
+    // blocked reason exists. Every failure keeps type/message in paPatchBlockedReason and is
+    // surfaced in the receipt/status; blocked means no further segment rows may be written.
     private bool PerfAbApplyPatch(bool on)
     {
         if (paSetPatchedMethod == null)
         {
             paPatchBlocked = true;
-            WritePerfAbStatus("UNCOVERED(p2-patch-entry-missing)");
+            paPatchBlockedReason = PerfAbRules.PatchFailureReason(true, false, null);
+            WritePerfAbStatus(paPatchBlockedReason);
             return false;
         }
         try
         {
             object result = paSetPatchedMethod.Invoke(null, new object[] { on });
             bool ok = result is bool && (bool)result;
-            if (!ok)
+            paLastProductReceipt = PerfAbReceiptLine() ?? "";
+            paProductReceiptMissing = paReceiptMethod == null;
+            if (ok)
             {
-                string receipt = PerfAbReceiptLine();
-                if (receipt != null && receipt.IndexOf("BLOCKED(p2-unpatch-failed)", StringComparison.Ordinal) >= 0)
-                {
-                    paPatchBlocked = true;
-                    WritePerfAbStatus("BLOCKED(p2-unpatch-failed)");
-                }
-                else
-                {
-                    WritePerfAbStatus("UNCOVERED(p2-install-failed)");
-                }
+                paPatchBlockedReason = "";
+                return true;
             }
-            return ok;
+            string reason = PerfAbRules.PatchFailureReason(false, false, paLastProductReceipt);
+            paPatchBlocked = true;
+            paPatchBlockedReason = reason;
+            WritePerfAbStatus(reason);
+            return false;
         }
         catch (Exception e)
         {
             Log("PERF-AB patch-failure " + e);
-            WritePerfAbStatus("UNCOVERED(p2-patch-invoke-failed)");
+            paPatchBlocked = true;
+            paPatchBlockedReason = "UNCOVERED(p2-patch-invoke-failed)";
+            paLastProductReceipt = (paLastProductReceipt ?? "") + " invokeException=" + PerfAbEscape(e.GetType().Name + ": " + e.Message);
+            WritePerfAbStatus(paPatchBlockedReason);
             return false;
         }
     }
 
     private void PerfAbEndSegment(float now)
     {
+        if (paPatchBlocked) { PerfAbFinish(); return; }
         float active = now - paSegmentStart;
         int bulletsMedian = PerfAbMedian(paBulletCounts);
         int bulletsMax = PerfAbMax(paBulletCounts);
@@ -562,8 +570,7 @@ public sealed partial class RealPlayProbe
     {
         if (paFinished) return;
         paFinished = true;
-        string blocked = pxBlocked ? pxBlockedReason
-            : paPatchBlocked ? "BLOCKED(p2-unpatch-failed)" : null;
+        string blocked = PerfAbRules.FinalBlockedReason(pxBlocked, pxBlockedReason, paPatchBlocked, paPatchBlockedReason);
         try
         {
             if ((paInstalled || pxInstalled || !string.IsNullOrEmpty(blocked)) && paSetPatchedMethod != null)
@@ -638,6 +645,29 @@ public sealed partial class RealPlayProbe
         return string.Join(",", parts.ToArray());
     }
 
+    // Actual loaded product identity, independent of the launcher receipt: SHA256 of the assembly
+    // file that supplied EtgMultiplayerPlugin. Empty entry methods are then attributable to a wrong DLL.
+    private static string paProductHash;
+    private static string PerfAbProductHash()
+    {
+        if (paProductHash != null) return paProductHash;
+        try
+        {
+            string path = typeof(EtgMultiplayerPlugin).Assembly.Location;
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) { paProductHash = "unknown:no-assembly-path"; return paProductHash; }
+            using (FileStream stream = File.OpenRead(path))
+            using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(stream);
+                System.Text.StringBuilder text = new System.Text.StringBuilder(hash.Length * 2);
+                for (int i = 0; i < hash.Length; i++) text.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
+                paProductHash = text.ToString();
+            }
+        }
+        catch (Exception e) { paProductHash = "unknown:" + e.GetType().Name; }
+        return paProductHash;
+    }
+
     private static string PerfAbEscape(string value)
     {
         if (value == null) return "";
@@ -699,12 +729,23 @@ public sealed partial class RealPlayProbe
         catch (Exception e) { Log("PERF-EQUIV summary-failure " + e); }
     }
 
+    private string PerfAbProductReceiptText()
+    {
+        string receipt = !string.IsNullOrEmpty(paLastProductReceipt) ? paLastProductReceipt : PerfAbReceiptLine();
+        if (receipt == null) receipt = paReceiptMethod == null ? "missing:EtgMultiplayerPlugin.PerfP2Receipt" : "unavailable";
+        return receipt;
+    }
+
+    private bool PerfAbProductReceiptMissing()
+    {
+        return paProductReceiptMissing || paReceiptMethod == null;
+    }
+
     private void WritePerfAbReceipt(string state)
     {
         try
         {
-            string receipt = PerfAbReceiptLine();
-            string escaped = receipt == null ? "" : receipt.Replace("\\", "\\\\").Replace("\"", "\\\"");
+            string escaped = PerfAbEscape(PerfAbProductReceiptText());
             File.WriteAllText(Path.Combine(output, "perf-ab-receipt.json"),
                 "{\"schema\":1,\"state\":\"" + state + "\""
                 + ",\"enabled\":" + (perfAbEnabled ? "true" : "false")
@@ -720,10 +761,12 @@ public sealed partial class RealPlayProbe
                 + ",\"equivPairs\":" + pxPairsDone.ToString(CultureInfo.InvariantCulture)
                 + ",\"equivRows\":" + pxRowsWritten.ToString(CultureInfo.InvariantCulture)
                 + ",\"equivDiffRows\":" + pxDiffRows.ToString(CultureInfo.InvariantCulture)
-                + ",\"blockedReason\":\"" + PerfAbEscape(pxBlockedReason) + "\""
+                + ",\"blockedReason\":\"" + PerfAbEscape(PerfAbRules.FinalBlockedReason(pxBlocked, pxBlockedReason, paPatchBlocked, paPatchBlockedReason)) + "\""
                 + ",\"snapshotFailure\":\"" + PerfAbEscape(pxSnapshotFailure) + "\""
                 + ",\"missingEvidence\":\"" + PerfAbEscape(PerfAbMissingEvidence()) + "\""
                 + ",\"productReceipt\":\"" + escaped + "\""
+                + ",\"productReceiptMissing\":" + (PerfAbProductReceiptMissing() ? "true" : "false")
+                + ",\"productHash\":\"" + PerfAbEscape(PerfAbProductHash()) + "\""
                 + ",\"role\":\"" + (role ?? "") + "\"}");
         }
         catch (Exception e) { Log("PERF-AB receipt-failure " + e); }
@@ -734,7 +777,8 @@ public sealed partial class RealPlayProbe
         try
         {
             // B2: a blocked state is sticky; no later write may turn it into "finished".
-            if (!string.IsNullOrEmpty(pxBlockedReason)) state = pxBlockedReason;
+            string blockReason = PerfAbRules.FinalBlockedReason(pxBlocked, pxBlockedReason, paPatchBlocked, paPatchBlockedReason);
+            if (!string.IsNullOrEmpty(blockReason)) state = blockReason;
             File.WriteAllText(Path.Combine(output, "perf-ab-status.json"),
                 "{\"schema\":1,\"state\":\"" + state + "\""
                 + ",\"enabled\":" + (perfAbEnabled ? "true" : "false")
@@ -748,6 +792,10 @@ public sealed partial class RealPlayProbe
                 + ",\"equivBlockedReason\":\"" + PerfAbEscape(pxBlockedReason) + "\""
                 + ",\"equivEmptyPairs\":" + pxEmptyPairs.ToString(CultureInfo.InvariantCulture)
                 + ",\"snapshotFailure\":\"" + PerfAbEscape(pxSnapshotFailure) + "\""
+                + ",\"blockedReason\":\"" + PerfAbEscape(blockReason) + "\""
+                + ",\"productHash\":\"" + PerfAbEscape(PerfAbProductHash()) + "\""
+                + ",\"productReceipt\":\"" + PerfAbEscape(PerfAbProductReceiptText()) + "\""
+                + ",\"productReceiptMissing\":" + (PerfAbProductReceiptMissing() ? "true" : "false")
                 + ",\"missingEvidence\":\"" + PerfAbEscape(PerfAbMissingEvidence()) + "\""
                 + ",\"finishedWithBlocked\":" + (pxBlocked || paPatchBlocked ? "true" : "false") + "}");
         }
@@ -773,6 +821,54 @@ public sealed partial class RealPlayProbe
 // direction/pair-count/summary truth table in one small class makes 0-row, direction and equal-field
 // mistakes testable without Unity: even window index = OFF (A), odd = ON (B), a pair closes only on
 // the ON window, and zero rows / empty pairs / missing scans can never be a pass.
+// Pure P2 A/B decision rules (no Unity types) so the offline gate can prove the blocked/cycle
+// semantics without a game: unpatch failure must block with a typed reason and no segment rows.
+internal static class PerfAbRules
+{
+    internal static string PatchFailureReason(bool entryMissing, bool productReturnedOk, string productReceipt)
+    {
+        if (productReturnedOk) return null;
+        if (entryMissing) return "UNCOVERED(p2-patch-entry-missing)";
+        if (!string.IsNullOrEmpty(productReceipt) &&
+            productReceipt.IndexOf("BLOCKED(p2-unpatch-failed)", System.StringComparison.Ordinal) >= 0)
+            return "BLOCKED(p2-unpatch-failed)";
+        return "UNCOVERED(p2-install-failed)";
+    }
+
+    internal static string FinalBlockedReason(bool equivBlocked, string equivReason, bool patchBlocked, string patchReason)
+    {
+        if (equivBlocked) return string.IsNullOrEmpty(equivReason) ? "BLOCKED(p2-equiv)" : equivReason;
+        if (patchBlocked) return string.IsNullOrEmpty(patchReason) ? "BLOCKED(p2-patch-blocked)" : patchReason;
+        return null;
+    }
+
+    internal static bool SegmentsWritable(bool patchOk, string blockedReason)
+    {
+        return patchOk && string.IsNullOrEmpty(blockedReason);
+    }
+
+    // 6 segments need 7 toggles (install/off/on/off/on/off/on at boundaries); 0 failures = cycle ok.
+    internal static bool CycleOk(int boundaries, int failures)
+    {
+        return boundaries == 7 && failures == 0;
+    }
+
+    // End-to-end segment accounting: a blocked/failed toggle stops the cycle and later boundaries
+    // write no rows. failAtSegment = -1 means every toggle succeeds.
+    internal static int SimulateSegments(int segments, int failAtSegment)
+    {
+        int written = 0;
+        for (int i = 0; i < segments; i++)
+        {
+            bool ok = i != failAtSegment;
+            string reason = PatchFailureReason(false, ok, ok ? null : "BLOCKED(p2-unpatch-failed)");
+            if (!SegmentsWritable(ok, reason)) break;
+            written++;
+        }
+        return written;
+    }
+}
+
 internal static class PerfEqRules
 {
     internal static bool OffWindow(int windowIndex) { return (windowIndex % 2) == 0; }

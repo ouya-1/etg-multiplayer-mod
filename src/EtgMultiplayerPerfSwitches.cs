@@ -57,6 +57,7 @@ namespace EtgMultiplayer
         private static long perfP2ScanErrors;
         private static string perfP2LastScanException = "";
         private static string perfP2LastInstallException = "";
+        private static string perfP2LastUnpatchException = "";
 
         // Only read/written by the patched scan pass (and the equivalence sampler).
         private float playerMeshScanTimer;
@@ -130,13 +131,34 @@ namespace EtgMultiplayer
             perfP2Harmony.Patch(PerfP2DiscoverTarget(), prefix: new HarmonyMethod(discoverPrefix));
         }
 
-        private static void RemovePerfP2Patches()
+        // Idempotent unpatch: returns true only when none of our prefixes remain. Every failure keeps
+        // type+message+stack-first-line in perfP2LastUnpatchException so the probe receipt can show it.
+        private static bool RemovePerfP2Patches()
         {
-            if (perfP2Harmony == null) return;
+            if (perfP2Harmony == null) return true;
+            string error = "";
             MethodInfo tick = PerfP2TickTarget();
             MethodInfo discover = PerfP2DiscoverTarget();
-            if (tick != null) perfP2Harmony.Unpatch(tick, HarmonyPatchType.Prefix, perfP2Harmony.Id);
-            if (discover != null) perfP2Harmony.Unpatch(discover, HarmonyPatchType.Prefix, perfP2Harmony.Id);
+            try
+            {
+                if (tick != null) perfP2Harmony.Unpatch(tick, HarmonyPatchType.Prefix, perfP2Harmony.Id);
+            }
+            catch (Exception e) { error = PerfP2ExceptionText(e); }
+            try
+            {
+                if (discover != null) perfP2Harmony.Unpatch(discover, HarmonyPatchType.Prefix, perfP2Harmony.Id);
+            }
+            catch (Exception e) { if (error.Length == 0) error = PerfP2ExceptionText(e); }
+            bool present;
+            try { present = PerfP2PatchesPresent(); }
+            catch (Exception e) { present = true; if (error.Length == 0) error = PerfP2ExceptionText(e); }
+            if (present)
+            {
+                perfP2LastUnpatchException = error.Length > 0 ? error : "patches-still-present";
+                return false;
+            }
+            if (error.Length > 0) perfP2LastUnpatchException = "warning: " + error;
+            return true;
         }
 
         // F4 startup entry: called once from InstallPlayerMeshHooks. Unset switch = no patch.
@@ -157,8 +179,9 @@ namespace EtgMultiplayer
                 perfP2InstallFailures++;
                 perfP2InstallFailed = true;
                 perfP2Patched = false;
+                perfP2LastInstallException = PerfP2ExceptionText(e);
                 try { RemovePerfP2Patches(); } catch (Exception) { }
-                LogPerfP2("installFailed failClosed=true error=" + e.GetType().Name);
+                LogPerfP2("installFailed failClosed=true error=" + perfP2LastInstallException);
             }
         }
 
@@ -172,17 +195,18 @@ namespace EtgMultiplayer
             {
                 if (enabled)
                 {
+                    if (PerfP2PatchesPresent()) { perfP2Patched = true; return true; }
                     ApplyPerfP2Patches();
                     perfP2Patched = true;
                 }
                 else
                 {
-                    RemovePerfP2Patches();
-                    if (PerfP2PatchesPresent())
+                    if (!PerfP2PatchesPresent()) { perfP2Patched = false; return true; }
+                    if (!RemovePerfP2Patches())
                     {
                         perfP2UnpatchBlocked = true;
                         perfP2Patched = true;
-                        LogPerfP2("BLOCKED(p2-unpatch-failed)");
+                        LogPerfP2("BLOCKED(p2-unpatch-failed) " + perfP2LastUnpatchException);
                         return false;
                     }
                     perfP2Patched = false;
@@ -222,7 +246,8 @@ namespace EtgMultiplayer
                 + " meshForgets=" + PerfP2MeshForgets.ToString(CultureInfo.InvariantCulture)
                 + " scanErrors=" + perfP2ScanErrors.ToString(CultureInfo.InvariantCulture)
                 + " lastScanException=\"" + PerfP2Escape(perfP2LastScanException) + "\""
-                + " lastInstallException=\"" + PerfP2Escape(perfP2LastInstallException) + "\"";
+                + " lastInstallException=\"" + PerfP2Escape(perfP2LastInstallException) + "\""
+                + " lastUnpatchException=\"" + PerfP2Escape(perfP2LastUnpatchException) + "\"";
         }
 
         // Runs before TickPlayerMeshes. The original body still executes (sends/ends stay on
