@@ -82,6 +82,13 @@ def check_peer(peer, measurement, problems):
             problems.append("peer A: crowSpawned=%r != 100" % peer.get("crowSpawned"))
         if not peer.get("outroTriggered") or not peer.get("outroPresent"):
             problems.append("peer A: original outro entry/corpse not observed")
+        source = peer.get("outroTriggerSource")
+        if source not in ("native-killcam", "explicit"):
+            problems.append("peer A: outroTriggerSource=%r is not native-killcam/explicit" % source)
+        if peer.get("outroTriggeredByNative") and peer.get("outroTriggerExplicit"):
+            problems.append("peer A: outro was triggered twice (native + explicit)")
+        if len(peer.get("phases") or []) != 15:
+            problems.append("peer A: %d entrance phase rows (expected 15)" % len(peer.get("phases") or []))
         if not peer.get("outroEnded") or not peer.get("outroBodyHidden"):
             problems.append("peer A: outro did not end with a hidden body")
         if not peer.get("landingShakeSeen") or not peer.get("featherShakeSeen"):
@@ -112,8 +119,9 @@ def check_peer(peer, measurement, problems):
 
 
 def check_run(run_dir, problems):
-    a_path = os.path.join(run_dir, "native", "A", "projectile-instance.json")
-    b_path = os.path.join(run_dir, "native", "B", "projectile-instance.json")
+    # Runner layout: <run_dir>/A, <run_dir>/B, <run_dir>/result.json, <run_dir>/inputs.
+    a_path = os.path.join(run_dir, "A", "projectile-instance.json")
+    b_path = os.path.join(run_dir, "B", "projectile-instance.json")
     case_path = os.path.join(run_dir, "case-result.json")
     for path in (a_path, b_path, case_path):
         if not os.path.isfile(path):
@@ -151,10 +159,19 @@ def analyze(receipt_path, problems):
     if not instrumented or not any("not product behavior" in str(item) for item in instrumented):
         problems.append("wrapper receipt does not publish its harness-side instrumented ledger")
     expected = int(receipt.get("repeats") or 0) + int(receipt.get("motionRepeats") or 0)
-    if len(runs) != expected:
-        problems.append("wrapper published %d run(s), expected %d" % (len(runs), expected))
     if not runs:
         problems.append("no repeat receipts")
+    elif receipt.get("status") != "NATIVE_OBSERVED_REVIEW_REQUIRED":
+        # An aborted window legitimately has fewer runs than planned; it still fails, but the message
+        # must not read as missing data.
+        problems.append("window ended with status %r after %d of %d planned run(s)"
+                        % (receipt.get("status"), len(runs), expected))
+    elif len(runs) != expected:
+        problems.append("wrapper published %d run(s), expected %d" % (len(runs), expected))
+    if int(receipt.get("repeats") or 0) == 0:
+        uncovered = " ".join(receipt.get("uncovered") or [])
+        if "UNCOVERED(performance-axis:not-run-this-batch)" not in uncovered:
+            problems.append("Motion-only window does not publish the missing performance axis")
     summary = []
     for run in runs:
         run_problems = []
@@ -166,6 +183,9 @@ def analyze(receipt_path, problems):
             run_problems.append("drops %r" % run.get("drops"))
         if run.get("inputRestored") is not True:
             run_problems.append("inputRestored=%r" % run.get("inputRestored"))
+        read_back = run.get("readBack") or {}
+        if int(read_back.get("peerSummaries") or 0) != 2:
+            run_problems.append("readBack.peerSummaries=%r (expected 2)" % read_back.get("peerSummaries"))
         run_dir = os.path.dirname(os.path.abspath(receipt_path))
         # The wrapper writes repeat dirs next to its receipt under runs/.
         candidate = os.path.join(run_dir, "runs")
@@ -195,7 +215,7 @@ def analyze(receipt_path, problems):
     return {"schema": 1, "issue": 80, "runs": summary, "passed": not problems, "problems": problems}
 
 
-def synthetic_peer(role):
+def synthetic_peer(role, measurement="Performance"):
     def group(ok=True):
         return {"passed": ok, "checks": [{"name": "synthetic", "passed": ok}]}
     peer = {
@@ -207,7 +227,7 @@ def synthetic_peer(role):
         "captures": [{"file": "synthetic.png", "landed": True, "bytes": 10}],
         "introPhaseRowsDropped": 0, "introUnknownPhase": 0,
         "uncovered": ["product-gap:gull-landing-shake", "product-gap:gull-script-direct-audio", "the ticket's N3 phases"],
-        "performance": {"measurement": "Performance", "frameDrops": 0, "p95": 18.0, "max": 30.0},
+        "performance": {"measurement": measurement, "frameDrops": 0, "p95": 18.0, "max": 30.0},
         "arenaLayoutHash": "ABCD1234", "arenaIdentity": "synthetic", "arenaRoomIndex": 1,
         "clientNativeRunningFrames": 0, "clientBirdsPeak": 100, "clientBirdsFinal": 0,
         "clientBodyHidden": True, "clientLifetimeEnded": True, "clientOutroErrors": 0,
@@ -215,6 +235,7 @@ def synthetic_peer(role):
         "introPhaseMax": 14, "phases": [{"phase": i, "frames": 3} for i in range(15)],
         "triggerExplicit": True, "deathSeen": True, "deathViaHealthHaver": True,
         "crowSpawned": 100, "outroTriggered": True, "outroPresent": True,
+        "outroTriggerSource": "explicit", "outroTriggerExplicit": True, "outroTriggeredByNative": False,
         "outroEnded": True, "outroBodyHidden": True,
         "landingShakeSeen": True, "featherShakeSeen": True,
         "audio": [{"event": "Play_ANM_Gull_Outro_01"}],
@@ -232,25 +253,28 @@ def self_test():
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w", encoding="utf-8") as handle:
                 json.dump(value, handle)
-        def build(name, mutate_a=None, mutate_b=None, mutate_run=None):
+        def build(name, mutate_a=None, mutate_b=None, mutate_run=None, measurement="Performance",
+                  repeats=1, motion_repeats=0, uncovered=None):
             out = os.path.join(root, name)
-            run = os.path.join(out, "runs", "r01-performance")
-            a = synthetic_peer("A")
-            b = synthetic_peer("B")
+            run = os.path.join(out, "runs", "r01-" + measurement.lower())
+            a = synthetic_peer("A", measurement)
+            b = synthetic_peer("B", measurement)
             if mutate_a:
                 mutate_a(a)
             if mutate_b:
                 mutate_b(b)
-            write(os.path.join(run, "native", "A", "projectile-instance.json"), a)
-            write(os.path.join(run, "native", "B", "projectile-instance.json"), b)
-            case = {"runId": "synthetic-run", "measurement": "Performance",
+            write(os.path.join(run, "A", "projectile-instance.json"), a)
+            write(os.path.join(run, "B", "projectile-instance.json"), b)
+            case = {"runId": "synthetic-run", "measurement": measurement,
                     "status": "NATIVE_OBSERVED_REVIEW_REQUIRED"}
             write(os.path.join(run, "case-result.json"), case)
-            receipt = {"schema": 1, "issue": 80, "case": "bossintro-gull", "repeats": 1, "motionRepeats": 0,
+            receipt = {"schema": 1, "issue": 80, "case": "bossintro-gull", "repeats": repeats, "motionRepeats": motion_repeats,
                        "status": "NATIVE_OBSERVED_REVIEW_REQUIRED",
                        "instrumented": ["synthetic harness accommodation; not product behavior"],
-                       "runs": [{"runId": "synthetic-run", "measurement": "Performance",
+                       "uncovered": list(uncovered or []),
+                       "runs": [{"runId": "synthetic-run", "measurement": measurement,
                                  "inputRestored": True, "drops": {"A": 0, "B": 0},
+                                 "readBack": {"peerSummaries": 2},
                                  "peerSummaries": [{"role": "A"}, {"role": "B"}]}]}
             if mutate_run:
                 mutate_run(receipt)
@@ -261,6 +285,10 @@ def self_test():
         positive = build("positive")
         if positive[1]:
             failures.append("positive control rejected: %r" % positive[1])
+        motion = build("motion-only", measurement="Motion", repeats=0, motion_repeats=1,
+                      uncovered=["UNCOVERED(performance-axis:not-run-this-batch)"])
+        if motion[1]:
+            failures.append("Motion-only positive rejected: %r" % motion[1])
         negatives = [
             build("no-crow", mutate_a=lambda p: p.update(crowSpawned=99)),
             build("landing-shake", mutate_a=lambda p: p.update(landingShakeSeen=False)),
@@ -269,6 +297,10 @@ def self_test():
             build("frame-drops", mutate_a=lambda p: p["performance"].update(frameDrops=4)),
             build("uncovered", mutate_a=lambda p: p.update(uncovered=[])),
             build("bad-status", mutate_run=lambda r: r.update(status="INVALID")),
+            build("no-trigger-source", mutate_a=lambda p: p.update(outroTriggerSource=None)),
+            build("double-trigger", mutate_a=lambda p: p.update(outroTriggeredByNative=True)),
+            build("missing-summaries", mutate_run=lambda r: r["runs"][0].pop("peerSummaries")),
+            build("motion-no-axis-token", measurement="Motion", repeats=0, motion_repeats=1),
         ]
         for name, problems in negatives:
             if not problems:
@@ -277,7 +309,7 @@ def self_test():
         for failure in failures:
             print("SELFTEST-FAIL " + failure)
         return False
-    print("SELFTEST-PASS positives=1 negatives=%d" % len(negatives))
+    print("SELFTEST-PASS positives=2 negatives=%d" % len(negatives))
     return True
 
 

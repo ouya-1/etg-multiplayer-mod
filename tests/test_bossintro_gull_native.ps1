@@ -22,7 +22,7 @@ param(
     [string]$ProductPath,
     [string]$Out,
     [ValidateRange(15,90)][int]$Seconds = 90,
-    [ValidateRange(1,8)][int]$Repeats = 3,
+    [ValidateRange(0,8)][int]$Repeats = 3,
     [ValidateRange(0,4)][int]$MotionRepeats = 1,
     [ValidateRange(5,30)][int]$MaxMinutes = 30,
     [ValidateRange(60,900)][int]$TimeoutSeconds = 600,
@@ -63,6 +63,9 @@ if ($ValidateOnly) {
     $static | ConvertTo-Json -Depth 8
     return
 }
+if (-not $ValidateOnly -and -not $CompileOnly -and ([int]$Repeats + [int]$MotionRepeats) -lt 1) {
+    throw 'A native window needs at least one repeat (Performance or Motion).'
+}
 if ([string]::IsNullOrEmpty($ProductPath) -or [string]::IsNullOrEmpty($Out)) {
     throw 'ProductPath and Out are required for a compile or launch window.'
 }
@@ -96,9 +99,14 @@ $receipt = [ordered]@{
     runnerSha256 = $static.runnerSha256; driverSha256 = $static.driverSha256
     startedAt = (Get-Date).ToString('o'); deadline = $deadline.ToString('o')
     instrumented = $instrumented
+    uncovered = @()
     externalMonitoring = [ordered]@{ mode = 'none'; started = $false
         note = 'No WPR / PresentMon / sampler process is started by this wrapper; the runner receipts carry no external monitoring.' }
     runs = @()
+}
+if ([int]$Repeats -eq 0) {
+    # A Motion-only window cannot stand in for the ticket's performance axis.
+    $receipt.uncovered += 'UNCOVERED(performance-axis:not-run-this-batch)'
 }
 function Test-GullPeerReceipt {
     param($Peer, [string]$Measurement)
@@ -143,8 +151,22 @@ function Assert-GullPairReceipts {
         throw 'The authority did not record the explicit entrance trigger and the real HealthHaver death.'
     }
     if ([int]$A.introPhaseMax -lt 14) { throw "The native entrance did not reach phase 14 (max=$($A.introPhaseMax))." }
-    if ([int]$A.crowSpawned -ne 100 -or -not $A.outroPresent -or -not $A.outroTriggered) {
-        throw "The original outro did not spawn its 100 crows from a real corpse (spawned=$($A.crowSpawned))."
+    if (-not $A.outroPresent) {
+        throw 'The authority never found the native corpse carrying GatlingGullOutroDoer.'
+    }
+    # Exactly one trigger: the original kill cam may already have entered the doer, in which case the
+    # fixture must not call it again. A second call would spawn 200 crows and replay the audio.
+    if ($A.outroTriggerSource -notin @('native-killcam', 'explicit')) {
+        throw "The authority published no valid outro trigger source ('$($A.outroTriggerSource)')."
+    }
+    if ($A.outroTriggeredByNative -and $A.outroTriggerExplicit) {
+        throw 'The fixture triggered the outro after the original kill cam had already done so.'
+    }
+    if ([int]$A.crowSpawned -ne 100 -or -not $A.outroTriggered) {
+        throw "The original outro did not hold exactly 100 crows from a real corpse (spawned=$($A.crowSpawned), source=$($A.outroTriggerSource))."
+    }
+    if (@($A.phases).Count -ne 15) {
+        throw "The authority published $(@($A.phases).Count) entrance phase row(s), expected 15."
     }
     if (-not $A.outroEnded -or -not $A.outroBodyHidden) {
         throw 'The authority outro did not end with a hidden body inside the window.'
@@ -178,6 +200,22 @@ function Assert-GullPairReceipts {
         throw 'The client outro replica never produced frames inside the window.'
     }
     if ([int]$B.clientOutroErrors -ne 0) { throw "The client outro decoder reported $([int]$B.clientOutroErrors) error(s)." }
+}
+function Get-GullPeerSummary {
+    param($Peer)
+    if ($Peer.role -eq 'A') {
+        return [ordered]@{ role = 'A'; status = $Peer.status; phaseMax = [int]$Peer.introPhaseMax
+            crowSpawned = [int]$Peer.crowSpawned; outroTriggerSource = $Peer.outroTriggerSource
+            outroTriggeredByNative = $Peer.outroTriggeredByNative
+            outroTriggerExplicit = $Peer.outroTriggerExplicit
+            p95 = [double]$Peer.performance.p95; max = [double]$Peer.performance.max
+            landingShake = $Peer.landingShakeSeen; featherShake = $Peer.featherShakeSeen
+            captures = @(@($Peer.captures | Where-Object landed).Count) }
+    }
+    return [ordered]@{ role = 'B'; status = $Peer.status; clientPhaseSeen = [int]$Peer.clientPhaseSeen
+        birdsPeak = [int]$Peer.clientBirdsPeak; bodyHidden = $Peer.clientBodyHidden
+        lifetimeEnded = $Peer.clientLifetimeEnded; outroErrors = [int]$Peer.clientOutroErrors
+        clientOutroFrames = [int]$Peer.clientOutroFrames }
 }
 function Invoke-GullRunner {
     param([string]$RunDir, [string]$Measurement)
@@ -246,26 +284,23 @@ try {
             $runDir = Join-Path (Join-Path $outRoot 'runs') $tag
             $run = [ordered]@{
                 runId = [guid]::NewGuid().ToString('N'); index = $repeatIndex; measurement = $plan.Measurement
-                startedAt = (Get-Date).ToString('o'); status = 'RUNNING'; nativeRun = (Join-Path $runDir 'native')
+                startedAt = (Get-Date).ToString('o'); status = 'RUNNING'; runRoot = $runDir
                 seconds = $Seconds; candidateSha256 = $productSha; deployedSha256 = $null
                 cameraView = 'room'; roles = @('A','B'); drops = $null; inputRestored = $null
                 externalMonitoring = $receipt.externalMonitoring; instrumented = $receipt.instrumented
-                uncovered = @(); peerSummaries = $null; runnerExit = $null; error = $null
+                uncovered = @(); peerSummaries = @(); readBack = $null; runnerExit = $null; error = $null
             }
             $receipt.runs += $run
             Invoke-GullRunner -RunDir $runDir -Measurement $plan.Measurement
-            $runnerExit = $LASTEXITCODE
-            $run.runnerExit = $runnerExit
-            # $LASTEXITCODE is recorded only for the ledger; the runner's own result.json is the gate
-            # because an in-process script call reports failures as terminating errors, not exit codes.
-            $nativePath = Join-Path $run.nativeRun 'result.json'
+            $run.runnerExit = $LASTEXITCODE
+            # $LASTEXITCODE is ledger-only: an in-process script call reports failures as terminating
+            # errors, so the runner's own result.json is the gate.
+            $nativePath = Join-Path $runDir 'result.json'
             if (-not (Test-Path -LiteralPath $nativePath)) {
                 $run.status = 'INVALID(runner-result-missing)'
                 throw "Native runner left no result.json in $tag."
             }
             $native = Get-Content -LiteralPath $nativePath -Raw | ConvertFrom-Json
-            # Programmatic exit codes are not trustworthy across an in-process script call (a throw in
-            # the runner propagates here instead), so the runner's own receipt is the gate.
             if ($native.status -ne 'PASS') {
                 $run.status = 'INVALID(runner-status)'
                 throw "Native runner reported status '$($native.status)' in $tag; inspect its result.json."
@@ -273,35 +308,51 @@ try {
             $run.cameraView = $native.cameraView
             $run.deployedSha256 = $native.installedHash
             $run.roles = @($native.roles)
-            $frozenCase = Join-Path $run.nativeRun 'inputs\projectile-instance.json'
+            $frozenCase = Join-Path $runDir 'inputs\projectile-instance.json'
             if (-not (Test-Path -LiteralPath $frozenCase) -or
                 (Get-FileHash -LiteralPath $frozenCase).Hash -cne $recordHash -or
                 (Get-FileHash -LiteralPath $ProductPath).Hash -cne $productSha) {
                 $run.status = 'INVALID(input-drift)'
                 throw 'Frozen input changed between the wrapper and the runner.'
             }
-            $a = Get-Content -LiteralPath (Join-Path $run.nativeRun 'A\projectile-instance.json') -Raw | ConvertFrom-Json
-            $b = Get-Content -LiteralPath (Join-Path $run.nativeRun 'B\projectile-instance.json') -Raw | ConvertFrom-Json
-            Assert-GullPairReceipts -A $a -B $b -Measurement $plan.Measurement
-            $run.crowPeakHost = [int]$a.crowSpawned
-            $run.crowPeakClient = [int]$b.clientBirdsPeak
-            $run.crowPositionRows = @{ host = @($a.crows).Count; client = @($b.clientCrowSamples).Count }
+            # Runner layout: <runDir>/A, <runDir>/B, <runDir>/result.json, <runDir>/inputs. There is no
+            # native/ child; the first window's missing-receipt alarms came from assuming one.
+            $aPath = Join-Path $runDir 'A\projectile-instance.json'
+            $bPath = Join-Path $runDir 'B\projectile-instance.json'
+            if (-not (Test-Path -LiteralPath $aPath) -or -not (Test-Path -LiteralPath $bPath)) {
+                $run.status = 'INVALID(peer-receipt-missing)'
+                throw "Peer receipts are missing in $tag (A=$aPath B=$bPath)."
+            }
+            $a = Get-Content -LiteralPath $aPath -Raw | ConvertFrom-Json
+            $b = Get-Content -LiteralPath $bPath -Raw | ConvertFrom-Json
+            # Structured failure receipts: summary and process facts are filled before any assertion so an
+            # aborted repeat still publishes the same shape as a passing one.
             $run.drops = @{ A = [int]$a.performance.frameDrops; B = [int]$b.performance.frameDrops }
             $run.inputRestored = (@(Get-Process -Name EtG -ErrorAction SilentlyContinue).Count -eq 0)
             $run.uncovered = @((@($a.uncovered) + @($b.uncovered)) | Select-Object -Unique)
-            $run.peerSummaries = @(
-                [ordered]@{ role = 'A'; status = $a.status; phaseMax = [int]$a.introPhaseMax
-                    crowSpawned = [int]$a.crowSpawned; p95 = [double]$a.performance.p95
-                    max = [double]$a.performance.max; landingShake = $a.landingShakeSeen
-                    featherShake = $a.featherShakeSeen
-                    captures = @(@($a.captures | Where-Object landed).Count) }
-                [ordered]@{ role = 'B'; status = $b.status; clientPhaseSeen = [int]$b.clientPhaseSeen
-                    birdsPeak = [int]$b.clientBirdsPeak; bodyHidden = $b.clientBodyHidden
-                    lifetimeEnded = $b.clientLifetimeEnded; outroErrors = [int]$b.clientOutroErrors }
-            )
+            $run.peerSummaries = @(Get-GullPeerSummary -Peer $a; Get-GullPeerSummary -Peer $b)
+            $run.crowPeakHost = [int]$a.crowSpawned
+            $run.crowPeakClient = [int]$b.clientBirdsPeak
+            try {
+                Assert-GullPairReceipts -A $a -B $b -Measurement $plan.Measurement
+            } catch {
+                $run.status = if ($a.harnessFailed -or $b.harnessFailed) { 'INVALID(peer-harness)' }
+                    elseif (-not $a.passed -or -not $b.passed) { 'FAIL_NATIVE' } else { 'INVALID(assertion)' }
+                throw
+            }
             $run.status = 'NATIVE_OBSERVED_REVIEW_REQUIRED'
             $run.completedAt = (Get-Date).ToString('o')
-            $run | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $runDir 'case-result.json') -Encoding utf8NoBOM
+            $caseResult = Join-Path $runDir 'case-result.json'
+            $run | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $caseResult -Encoding utf8NoBOM
+            $caseBack = Get-Content -LiteralPath $caseResult -Raw | ConvertFrom-Json
+            $backPeer = @($caseBack.peerSummaries).Count
+            $backUncovered = @($caseBack.uncovered).Count
+            $run.readBack = [ordered]@{ peerSummaries = $backPeer; uncovered = $backUncovered
+                expectedPeerSummaries = 2; expectedUncovered = @($run.uncovered).Count }
+            if ($backPeer -ne 2 -or $backUncovered -ne @($run.uncovered).Count) {
+                $run.status = 'INVALID(fixture:empty-list)'
+                throw "Read-back of $caseResult lost list rows (peers=$backPeer uncovered=$backUncovered)."
+            }
         }
         if ($receipt.status -eq 'INVALID(truncated)') { break }
     }
@@ -310,18 +361,68 @@ try {
     if ($receipt.status -eq 'INCOMPLETE') { $receipt.status = 'INVALID' }
     $receipt.error = $_.Exception.ToString()
     if ($null -ne $run) {
-        $run.status = 'INVALID'
+        if ($run.status -eq 'RUNNING') { $run.status = 'INVALID' }
         $run.error = $_.Exception.Message
-        $casePath = Join-Path (Join-Path $outRoot 'runs') ('r{0:D2}-{1}' -f $run.index, $run.measurement.ToLowerInvariant())
-        if (Test-Path -LiteralPath $casePath) {
-            $run | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $casePath 'case-result.json') -Encoding utf8NoBOM -ErrorAction SilentlyContinue
+        $runDir = $run.runRoot
+        if ($null -ne $runDir -and (Test-Path -LiteralPath $runDir)) {
+            # A failed repeat still publishes the structured receipt: fill what the runner left behind
+            # instead of only the error string.
+            if (@($run.peerSummaries).Count -eq 0) {
+                try {
+                    $aPath = Join-Path $runDir 'A\projectile-instance.json'
+                    $bPath = Join-Path $runDir 'B\projectile-instance.json'
+                    if ((Test-Path -LiteralPath $aPath) -and (Test-Path -LiteralPath $bPath)) {
+                        $a = Get-Content -LiteralPath $aPath -Raw | ConvertFrom-Json
+                        $b = Get-Content -LiteralPath $bPath -Raw | ConvertFrom-Json
+                        $run.peerSummaries = @(Get-GullPeerSummary -Peer $a; Get-GullPeerSummary -Peer $b)
+                        $run.drops = @{ A = [int]$a.performance.frameDrops; B = [int]$b.performance.frameDrops }
+                        $run.uncovered = @((@($a.uncovered) + @($b.uncovered)) | Select-Object -Unique)
+                    }
+                } catch { }
+            }
+            if ($null -eq $run.inputRestored) {
+                $run.inputRestored = (@(Get-Process -Name EtG -ErrorAction SilentlyContinue).Count -eq 0)
+            }
+            $casePath = Join-Path $runDir 'case-result.json'
+            $run | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $casePath -Encoding utf8NoBOM -ErrorAction SilentlyContinue
+            try {
+                $caseBack = Get-Content -LiteralPath $casePath -Raw | ConvertFrom-Json
+                $run.readBack = [ordered]@{ peerSummaries = @($caseBack.peerSummaries).Count
+                    uncovered = @($caseBack.uncovered).Count
+                    expectedPeerSummaries = 2; expectedUncovered = @($run.uncovered).Count }
+            } catch { }
         }
     }
 } finally {
     $receipt.remainingGamePids = @(Get-Process -Name EtG -ErrorAction SilentlyContinue | ForEach-Object Id)
     $receipt.completedAt = (Get-Date).ToString('o')
     if (Test-Path -LiteralPath $outRoot) {
-        $receipt | ConvertTo-Json -Depth 22 | Set-Content -LiteralPath (Join-Path $outRoot 'receipt.json') -Encoding utf8NoBOM
+        $receiptPath = Join-Path $outRoot 'receipt.json'
+        $writtenRuns = @($receipt.runs).Count
+        $writtenInstrumented = @($receipt.instrumented).Count
+        $writtenUncovered = @($receipt.uncovered).Count
+        $receipt | ConvertTo-Json -Depth 22 | Set-Content -LiteralPath $receiptPath -Encoding utf8NoBOM
+        # Managed writer/reader round-trip: a receipt that loses its list rows must fail loudly instead
+        # of looking like "no data, therefore fine".
+        try {
+            $back = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
+            $backRuns = @($back.runs).Count
+            $backInstrumented = @($back.instrumented).Count
+            $backUncovered = @($back.uncovered).Count
+            $receipt.readBack = [ordered]@{ runs = $backRuns; instrumented = $backInstrumented
+                uncovered = $backUncovered; expectedRuns = $writtenRuns
+                expectedInstrumented = $writtenInstrumented; expectedUncovered = $writtenUncovered }
+            if ($backRuns -ne $writtenRuns -or $backInstrumented -ne $writtenInstrumented -or
+                $backUncovered -ne $writtenUncovered) {
+                $receipt.status = 'INVALID(fixture:empty-list)'
+                $receipt.error = "Read-back of receipt.json lost list rows (runs=$backRuns/$writtenRuns, instrumented=$backInstrumented/$writtenInstrumented, uncovered=$backUncovered/$writtenUncovered)."
+                $receipt | ConvertTo-Json -Depth 22 | Set-Content -LiteralPath $receiptPath -Encoding utf8NoBOM
+            }
+        } catch {
+            $receipt.status = 'INVALID(fixture:receipt-unreadable)'
+            $receipt.error = $_.Exception.ToString()
+            $receipt | ConvertTo-Json -Depth 22 | Set-Content -LiteralPath $receiptPath -Encoding utf8NoBOM
+        }
     }
 }
 if ($receipt.status -eq 'NATIVE_OBSERVED_REVIEW_REQUIRED') { exit 0 }

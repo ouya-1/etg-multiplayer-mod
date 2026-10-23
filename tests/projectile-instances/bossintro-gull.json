@@ -159,7 +159,7 @@
     "trigger_route": "Explicit, recorded TriggerSequence. Published as triggerExplicit/triggerFrame/triggerSeconds and never presented as a room boss-trigger firing. The room Entered route belongs to #298.",
     "clock": "FrameDelayedTriggerSequence registers a 0f time-scale multiplier on the boss object (:216) and the entrance runs in TimeInvariantMonoBehaviour.InvariantUpdate; the driver reads Time.realtimeSinceStartup and live objects directly.",
     "death": "HealthHaver.ApplyDamage with ignoreInvulnerabilityFrames and ignoreDamageCaps -> HealthHaver.Die(Vector2) (decompiled/HealthHaver.cs:847) -> OnPreDeath (:864) -> AIActor.ForceDeath (:3022) -> CorpseObject SpawnDebris (:3065) -> StaticReferenceManager.AllCorpses (:3075). The driver never calls GatlingGullDeathController directly.",
-    "outro": "GatlingGullOutroDoer.TriggerSequence() (decompiled/GatlingGullOutroDoer.cs:16-48) is the same entry BossKillCam.EndSequence calls (decompiled/BossKillCam.cs:132-136). The arena has no kill cam, so the call is explicit and recorded.",
+    "outro": "GatlingGullOutroDoer.TriggerSequence() (decompiled/GatlingGullOutroDoer.cs:16-48) is the same entry BossKillCam.EndSequence calls (decompiled/BossKillCam.cs:132-136). The original kill cam may already run it in this arena (observed in the first native window: the product saw crows=100 without a fixture call), so the driver waits for the kill cam, records outroTriggerSource=native-killcam and does not call it again; only when the original did not trigger it does the fixture call TriggerSequence itself (outroTriggerSource=explicit). Exactly one trigger is required, so crowSpawned must be exactly 100.",
     "roles": "Role A (authority) spawns the discovered prefab, drives the original entrance/death/outro and reads live originals; Role B (client) must not run the native entrance itself and is judged only from the product's own bossIntro*/gullOutro*/enemyStates tables and its visible replica objects."
   },
   "native_acceptance": [
@@ -171,7 +171,7 @@
     "Camera/UI: GameManager.IsBossIntro/PreventPausing, minimap temporarily prevented, camera OverridePosition and OverrideZoomScale/CurrentZoomScale sampled once a second on both peers; portrait TriggerBossPortraitCR observed on the authority at phase 12 and on the client at its replicated phase 12",
     "Audio identity: every AkSoundEngine.PostEvent(string,GameObject) name observed from the real callsites on the authority (shadow/intro/lift/descend/flex/boss card/boss music/outro); the client only receives the product's authored-audio callsites and the script-direct gap is published as UNCOVERED",
     "Death: real HealthHaver.ApplyDamage path only (no direct controller call), corpse object carrying GatlingGullOutroDoer observed, boss health bar active before death",
-    "Crow outro: GatlingGullOutroDoer.TriggerSequence called explicitly, m_extantCrows holds 100 crows, the 8 s hold and 3 s shrink are sampled (body scale/sprite rows), body hidden, shadow destroyed, crows switched to escape (destroyOnArrival, target height 50) and the authority's outro ends inside the window",
+    "Crow outro: the original GatlingGullOutroDoer.TriggerSequence ran exactly once (outroTriggerSource=native-killcam when the original kill cam entered it, otherwise explicit), m_extantCrows holds exactly 100 crows, the 8 s hold and 3 s shrink are sampled (body scale/sprite rows), body hidden, shadow destroyed, crows switched to escape (destroyOnArrival, target height 50) and the authority's outro ends inside the window",
     "Client outro presentation: the client's own gullOutroReplicas table must show drawn crow parts (non-zero peak), body hidden, decoder errors zero, and the replica must end (lifetime finished or table drained) inside the window; positions are sampled at peak for the wrapper's cross-peer delta",
     "Minimal combat reading (N2): boss health/max and bar active on both peers before the kill; weapon/summoned-object and independent lighting cells stay U/U and are published as uncovered",
     "Both peers share one time base: seconds are measured from the same arm point on both peers; barriers order the explicit trigger, death and outro; every required observation that was not taken goes to unobserved and fails the verdict",
@@ -209,7 +209,7 @@
     "groups_motion": 1,
     "seconds": 90,
     "fixture_health": 100,
-    "implementation_note": "已实现可执行原生入口（tests-only）。形状镜像同族 boss 表现票（arena 相机夹具、objectExists/screenVisible/peersSync/performance 四组结论、unobserved/uncovered 清单、序列存活期间两端截图）。入场经 GatlingGullIntroDoer.TriggerSequence 显式进入（场地是 ENTRANCE 房无 boss 触发区），死亡只经真实 HealthHaver.ApplyDamage/Die/OnPreDeath，退场经 GatlingGullOutroDoer.TriggerSequence（BossKillCam 的同一入口）。相位、替身/枪/影子、羽毛/碎屑 SpawnVFX/SpawnDebris、震屏设置、音频事件、死亡尸体与 100 只乌鸦全部读自活体原件；客机只读产品自己的 bossIntro*/gullOutro*/enemyStates 表与可见复制对象。夹具血量统一 100、掉血不补。尚未运行游戏，没有原生结果，不得读作通过。",
+    "implementation_note": "已实现可执行原生入口（tests-only）。形状镜像同族 boss 表现票（arena 相机夹具、objectExists/screenVisible/peersSync/performance 四组结论、unobserved/uncovered 清单、序列存活期间两端截图）。入场经 GatlingGullIntroDoer.TriggerSequence 显式进入（场地是 ENTRANCE 房无 boss 触发区），死亡只经真实 HealthHaver.ApplyDamage/Die/OnPreDeath，退场经 GatlingGullOutroDoer.TriggerSequence（BossKillCam 的同一入口；原版 kill cam 若已触发则不重复调用，outroTriggerSource 记录来源，乌鸦必须恰为 100）。相位、替身/枪/影子、羽毛/碎屑 SpawnVFX/SpawnDebris、震屏设置、音频事件、死亡尸体与 100 只乌鸦全部读自活体原件；客机只读产品自己的 bossIntro*/gullOutro*/enemyStates 表与可见复制对象。夹具血量统一 100、掉血不补。尚未运行游戏，没有原生结果，不得读作通过。",
     "status": "wired_not_run"
   },
   "native_status_detail": "已接线未运行：驱动、实例记录与包装脚本将在 W-SHARED-7 窗口落地后自洽。窗口内需要五处共享登记（append-only）：(1) tests/RealPlayProbe.cs 的 InstallBossPresentationGullDiagnostics(observation)；(2) 同文件逐帧采样 ObserveBossPresentationGullFrame()；(3) 同文件派发 else if (BossPresentationGullMode) yield return BossPresentationGullChecks(); (4) tests/run_real_play_probe.ps1 的源复制清单与 csc 输入清单各含 RealPlayBossPresentationGull.cs，以及两处 id 白名单（观察门禁、arena 门禁）含 bossintro-gull；(5) tests/RealPlayProjectileInstanceArena.cs 的常量与 admission 行。缺任何一处都不会静默通过：runner 在 preflight 就拒绝未受理实例。窗口上限 30 分钟；3×Performance + 1×Motion 逐次独立收据，任一次 INVALID 即停、不自动重跑。",
@@ -224,6 +224,7 @@
     "N4/N5 的环境灯光/后处理复位与淡出格子为 U/U，由房间/灯光票负责",
     "羽毛粒子系统自身的活体粒子数：夹具发布 prefab 身份与 ParticleSystem 对象存在性（有界场景扫描），不声明 particleCount 阈值",
     "Steam/异地四端逐层记录与整体终验由 #15 追踪，本票不覆盖",
+    "原版 kill cam 的触发路径与时机不由夹具控制：夹具只等待并记录 outroTriggerSource，不能强制或计时相机路径；显式路径才是夹具可控输入",
     "不覆盖关闭 issue 本身：原生与性能两轴都要有真实结果"
   ],
   "performance_status": "not_run",
@@ -238,7 +239,7 @@
   "instrumented": [
     "explicit GatlingGullIntroDoer.TriggerSequence entry (arena is an ENTRANCE room with no boss trigger zone)",
     "the fixture supplies the native coop landing spots (m_idealStartingPositions) because the arena has no connected neighbour; no room graph, exit definition or trigger zone is fabricated",
-    "explicit GatlingGullOutroDoer.TriggerSequence entry (arena has no kill cam)",
+    "GatlingGullOutroDoer.TriggerSequence entry when the original kill cam did not trigger it; the first native window showed the kill cam can run here, so the source is recorded (native-killcam/explicit) and never triggered twice",
     "the boss is killed only through HealthHaver.ApplyDamage(allowCorpse: true)",
     "fixture health is exactly 100, never refilled, and is restored at teardown",
     "these are harness-side accommodations, not product behavior; the product channel itself is observed, never driven"

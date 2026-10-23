@@ -3,7 +3,7 @@
 //
 // 只做一件事：在一个可重复、参数化的双端小场景里，直接触发 Gatling Gull 的原生入场
 // （GatlingGullIntroDoer.TriggerSequence）、原生死亡（HealthHaver.ApplyDamage）和原生群鸦退场
-// （GatlingGullOutroDoer.TriggerSequence，BossKillCam.cs:132-136 用的同一入口），
+// （GatlingGullOutroDoer.TriggerSequence，BossKillCam.cs:132-136 用的同一入口；原版 kill cam 若已触发则不重复调用，来源记录为 native-killcam/explicit），
 // 按票面矩阵 N1/N2/N4/N5 的适用格，用同一时间基准比较：
 //   主机原生触发 -> 网络生产 -> 接收 -> 客机实际呈现 -> 终止。
 //
@@ -134,6 +134,11 @@ public sealed partial class RealPlayProbe
     private GatlingGullOutroDoer gullOutro;
     private bool gullCorpseSeen, gullOutroPresent;
     private bool gullOutroTriggered;
+    // The original kill cam (BossKillCam.EndSequence) may already have run TriggerSequence before the
+    // fixture reaches the corpse; the source is recorded instead of assuming the arena has no kill cam.
+    private bool gullOutroTriggerExplicit, gullOutroTriggeredByNative;
+    private string gullOutroTriggerSource;
+    private int gullOutroScanCorpses;
     private int gullOutroTriggerFrame = -1;
     private float gullOutroTriggerSeconds = -1f;
     private int gullCrowSpawned;
@@ -700,24 +705,51 @@ public sealed partial class RealPlayProbe
 
     private void FindGullCorpse()
     {
-        if (gullActor == null) return;
+        // The real death chain destroys the AIActor's GameObject. A liveness guard on gullActor would be
+        // true through Unity's fake-null from that frame on, which is exactly what made the first native
+        // window stop before it ever scanned AllCorpses: the corpse is independent of the dead actor.
+        int scanned = 0;
         try
         {
-            foreach (GameObject corpse in StaticReferenceManager.AllCorpses)
+            List<GameObject> corpses = StaticReferenceManager.AllCorpses;
+            for (int i = 0; corpses != null && i < corpses.Count; i++)
             {
+                GameObject corpse = corpses[i];
                 if (corpse == null) continue;
-                GatlingGullOutroDoer outro = corpse.GetComponent<GatlingGullOutroDoer>();
+                scanned++;
+                GatlingGullOutroDoer outro = null;
+                try { outro = corpse.GetComponent<GatlingGullOutroDoer>(); }
+                catch (Exception) { continue; }
                 if (outro == null) continue;
                 gullCorpse = corpse;
                 gullOutro = outro;
                 gullCorpseSeen = true;
                 gullOutroPresent = true;
                 gullCorpseName = corpse.name;
-                Log("GULL-CORPSE name=" + gullCorpseName + " frame=" + Time.frameCount);
+                gullOutroScanCorpses = scanned;
+                gullOutroTriggeredByNative = GullOutroHasCrows(outro);
+                Log("GULL-CORPSE name=" + gullCorpseName + " frame=" + Time.frameCount
+                    + " scanned=" + scanned + " nativeTriggered=" + gullOutroTriggeredByNative);
                 return;
             }
         }
         catch (Exception) { }
+        gullOutroScanCorpses = scanned;
+    }
+
+    private static bool GullOutroHasCrows(GatlingGullOutroDoer outro)
+    {
+        if (outro == null) return false;
+        try
+        {
+            FieldInfo field = GullOutroCrowsField;
+            if (field == null)
+                field = typeof(GatlingGullOutroDoer).GetField("m_extantCrows",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+            if (field == null) return false;
+            return field.GetValue(outro) as List<GatlingGullCrowController> != null;
+        }
+        catch (Exception) { return false; }
     }
 
     private void ObserveGullOutroHost(float now)
@@ -1182,17 +1214,51 @@ public sealed partial class RealPlayProbe
 
             if (role == "A")
             {
+                // The original kill cam starts on the boss death and ends a few seconds later; it triggers
+                // the very same doer (decompiled/BossKillCam.cs:132-136). Wait for it when it is running so
+                // the fixture never calls TriggerSequence a second time after the original already did.
+                float camUntil = Time.realtimeSinceStartup + 20f;
+                float camGraceUntil = Time.realtimeSinceStartup + 2f;
+                while (Time.realtimeSinceStartup < camUntil)
+                {
+                    if (GullOutroHasCrows(gullOutro)) { gullOutroTriggeredByNative = true; break; }
+                    // Give the original kill cam two seconds to start even when the flag is still false,
+                    // so a delayed kill cam cannot be raced by an explicit TriggerSequence.
+                    if (!BossKillCam.BossDeathCamRunning && Time.realtimeSinceStartup >= camGraceUntil) break;
+                    yield return null;
+                }
+                if (GullOutroHasCrows(gullOutro)) gullOutroTriggeredByNative = true;
+            }
+
+            if (role == "A")
+            {
                 yield return GullCapture("death");
                 InstanceFatal(gullOutro != null, "NOT_OBSERVED",
-                    "native corpse with GatlingGullOutroDoer exists after the real death chain");
-                // The original's own outro entry point: BossKillCam.EndSequence calls exactly this
-                // (decompiled/BossKillCam.cs:132-136). The arena has no kill cam, so it is published as
-                // triggerExplicit instead of being inferred from a camera that never ran here.
-                gullOutro.TriggerSequence();
-                gullOutroTriggered = true;
-                gullOutroTriggerFrame = Time.frameCount;
-                gullOutroTriggerSeconds = SecondsSinceArm();
-                Log("GULL-OUTRO-TRIGGER frame=" + gullOutroTriggerFrame);
+                    "the corpse must carry GatlingGullOutroDoer after the real death chain (corpse="
+                    + (gullCorpseName ?? "<none>") + " scanned=" + gullOutroScanCorpses + ")");
+                if (gullOutroTriggeredByNative)
+                {
+                    // The original kill cam already entered the doer: record that path and do not call it
+                    // again (a second TriggerSequence would spawn another 100 crows and replay the audio).
+                    gullOutroTriggerSource = "native-killcam";
+                    gullOutroTriggered = true;
+                    gullOutroTriggerFrame = -1;
+                    gullOutroTriggerSeconds = SecondsSinceArm();
+                    Log("GULL-OUTRO-NATIVE-TRIGGER frame=" + Time.frameCount);
+                }
+                else
+                {
+                    // The original's own outro entry point: BossKillCam.EndSequence calls exactly this
+                    // (decompiled/BossKillCam.cs:132-136). When the kill cam did not run in this arena the
+                    // fixture enters it explicitly and publishes the source instead of inferring it.
+                    gullOutro.TriggerSequence();
+                    gullOutroTriggerSource = "explicit";
+                    gullOutroTriggerExplicit = true;
+                    gullOutroTriggered = true;
+                    gullOutroTriggerFrame = Time.frameCount;
+                    gullOutroTriggerSeconds = SecondsSinceArm();
+                    Log("GULL-OUTRO-TRIGGER frame=" + gullOutroTriggerFrame);
+                }
             }
             yield return Barrier("gull-outro-triggered");
 
@@ -1421,6 +1487,10 @@ public sealed partial class RealPlayProbe
             "the ticket's N4/N5 lighting and fade cells are U/U and belong to the room/lighting tickets");
         GullUncovered("Steam and remote four-end layering",
             "tracked by #15; this lane observes one local two-peer window only");
+        GullUncovered("the original kill cam trigger path and its timing",
+            "the boss death chain may run BossKillCam in this arena (it already did in the first native"
+            + " window); the fixture waits for it and records outroTriggerSource, but cannot force or time"
+            + " the camera path itself, so only the explicit path is under fixture control");
         GullUncovered("product-gap:gull-landing-shake",
             "the client replays only phase 11 featherShakeSettings (src/EtgMultiplayerBosses.cs:803-847);"
             + " the native phase 9 landingShakeSettings (decompiled/GatlingGullIntroDoer.cs:510) is never"
@@ -1594,7 +1664,9 @@ public sealed partial class RealPlayProbe
             GullGroup(group, GullHostCorpseBound(), "the product bound the native gull corpse");
             GullGroup(group, GullHostOutroSources() > 0, "the product registered a gull outro source ("
                 + GullHostOutroSources() + ")");
-            GullGroup(group, gullOutroTriggered, "the original outro sequence ran (frame " + gullOutroTriggerFrame + ")");
+            GullGroup(group, gullOutroTriggered && gullOutroTriggerSource != null,
+                "the original outro sequence ran (source=" + (gullOutroTriggerSource ?? "<none>")
+                + ", native=" + gullOutroTriggeredByNative + ", explicit=" + gullOutroTriggerExplicit + ")");
             GullGroup(group, gullCrowSpawned == GullExpectedCrows, "the authority's alive crow list held 100 crows");
             GullGroup(group, (gullHostOutroSequenceEnd - gullHostOutroSequenceStart) > 0,
                 "the authority produced gull outro frames (" + (gullHostOutroSequenceEnd - gullHostOutroSequenceStart) + ")");
@@ -1779,6 +1851,11 @@ public sealed partial class RealPlayProbe
                 "deathFrame", gullDeathFrame, "deathSeconds", gullDeathSeconds,
                 "corpse", gullCorpseName, "corpseBound", GullHostCorpseBound(),
                 "outroPresent", gullOutroPresent, "outroTriggered", gullOutroTriggered,
+                "outroTriggerSource", gullOutroTriggerSource,
+                "outroTriggerExplicit", gullOutroTriggerExplicit,
+                "outroTriggeredByNative", gullOutroTriggeredByNative,
+                "outroScanCorpses", gullOutroScanCorpses,
+                "outroCrowsFieldBound", GullOutroCrowsField != null,
                 "outroTriggerFrame", gullOutroTriggerFrame, "outroTriggerSeconds", gullOutroTriggerSeconds,
                 "crowSpawned", gullCrowSpawned, "crowPeak", gullCrowPeak,
                 "crowRowsDropped", gullCrowRowsDropped,
@@ -1842,7 +1919,8 @@ public sealed partial class RealPlayProbe
                     + " the live EnemyDatabase in the generated fixture arena, enters the original entrance through"
                     + " GatlingGullIntroDoer.TriggerSequence, reaches death only through HealthHaver.ApplyDamage, and"
                     + " enters the original outro through GatlingGullOutroDoer.TriggerSequence (the same entry"
-                    + " BossKillCam.EndSequence calls). The client is judged from the product's own bossIntro*/"
+                    + " BossKillCam.EndSequence calls) only when the original kill cam did not already trigger it;"
+                    + " outroTriggerSource records native-killcam or explicit. The client is judged from the product's own bossIntro*/"
                     + " gullOutro* tables and from its visible replica objects, never from the authority's numbers."
                     + " No src/ file, time-scale timeline, damage value, collision layer or wire revision is changed.");
             fsData data;

@@ -2,7 +2,7 @@
 
 - 日期：2026-10-24
 - 票：#80 [Boss表现待核] 加特林鸥 Gatling Gull：入场羽毛、落地与群鸦退场
-- lane：hephaestus-80-a1 | attempt a1 | baseCommit 302f7c0（当前 main 6d5293b，提交前 rebase）
+- lane：hephaestus-80-a1 | attempt a1 | 起始 baseCommit 302f7c0；第一段已合 ab992a4，第二段 9f4cb83 已合，判据修复 9de3145 已合（当前 main 随队列前移，提交前 rebase）
 - worktree：`G:/SteamLibrary/steamapps/common/Enter the Gungeon/etgm-80-a1`（branch `wt/80-a1`）
 - 计划：`build/lane-80-a1/PLAN-80.md`（SHA256 `A3D9A74B6952010A54141CC935D629C476CF270F0F235BAE08F8BAA0FE956ACA`）
 
@@ -23,13 +23,13 @@
 | --- | --- |
 | `tests/RealPlayBossPresentationGull.cs` | #80 驱动（partial RealPlayProbe）：活体 EnemyDatabase 发现 Gull prefab；A 端显式 `GatlingGullIntroDoer.TriggerSequence` → 真实 `HealthHaver.ApplyDamage` → 显式 `GatlingGullOutroDoer.TriggerSequence`；双端逐帧采样与有界收集；四组结论与 rich 收据 |
 | `tests/projectile-instances/bossintro-gull.json` | 实例记录 schema 1：身份、入口绑定、原生/性能验收条、uncovered、verification（`planned_not_implemented`/未跑） |
-| `tests/test_bossintro_gull_native.ps1` | 单窗 wrapper：3×Performance + 1×Motion，逐 repeat 独立收据，30 分钟上限、INVALID 即停不重跑；`-ValidateOnly` 离线模式 |
+| `tests/test_bossintro_gull_native.ps1` | 单窗 wrapper：默认 3×Performance + 1×Motion；`-Repeats 0 -MotionRepeats 1` 支持 Motion-only 窗口并在 receipt 发布 `UNCOVERED(performance-axis:not-run-this-batch)`；逐 repeat 独立收据、30 分钟上限、INVALID 即停不重跑；`-CompileOnly`/`-ValidateOnly` 离线模式 |
 | `tests/analyze_gull_presentation.py` | 独立复算器：从收据重算判定，`--self-test` 合成 1 正控 + 7 负控 |
 | `docs/current/issue80-gull-presentation-fixture-20261024.md` | 本文件 |
 
 ## 3. 收据形状
 
-每个 peer 写 `native/A|B/projectile-instance.json`（schema 1，issue 80，instanceId `bossintro-gull`）：
+每个 repeat 的 runner 输出根即 `runs/rNN-<axis>/`：`A|B/projectile-instance.json`（schema 1，issue 80，instanceId `bossintro-gull`）、`result.json`、`inputs/`（**没有** `native/` 子目录，第一窗的缺收据告警就是这条路径假设造成的）：
 - 身份：entry/enemyGuid/prefab/featherPrefab/debrisPrefab/expectedFeathers/portraitSettings/landing&feather shake 名。
 - 入场：phases[0..14]（每相位 frames/首末帧/sprite/位置/高度/gun&shadow 帧）、附件行、audio 行、spawn 行、shake 行、1Hz 快照。
 - 死亡/退场：death 段、corpse/outro 身份、100 只 crow 行、shrink 行、outro 起止帧/秒、audio。
@@ -54,7 +54,7 @@
 1. 入场经显式 `GatlingGullIntroDoer.TriggerSequence`（arena 是 ENTRANCE 房、无 boss 触发区），房间 Entered 路线未走。
 2. 原生 `HandlePlayerWalkIn` 在无连通门时提前返回，`m_idealStartingPositions` 为空会让 phase 1 NRE；夹具反射供给两个 coop 落点，
    不伪造房间图、出口定义或触发区。
-3. 退场经显式 `GatlingGullOutroDoer.TriggerSequence`（arena 无 kill cam），与 `BossKillCam.EndSequence` 同一入口。
+3. 退场经 `GatlingGullOutroDoer.TriggerSequence`（与 `BossKillCam.EndSequence` 同一入口）。第一原生窗证明本 arena 的原版 kill cam **会**触发它（产品日志 `crows=100`，而 `m_extantCrows` 只在 TriggerSequence 里创建）；因此夹具先等待 kill cam、记录 `outroTriggerSource=native-killcam` 且不重复调用；只有原版没触发时才显式调用（`outroTriggerSource=explicit`）。两路都要求 `crowSpawned` 恰为 100（二次触发会 200/音频两次）。
 4. 死亡只经真实 `HealthHaver.ApplyDamage(allowCorpse: true)`；夹具血量 100、不补、teardown 还原。
 5. 产品通道（0x70/0xB7、客机呈现与终止）只被观察，夹具从不驱动产品代码路径。
 
@@ -67,7 +67,9 @@
 - N3 转阶段（票面 U/U、无原生来源）；N2 武器/召唤物与独立灯光/后处理（U/U）；N4/N5 环境灯光复位（U/U）。
 - 羽毛粒子系统活体粒子数：只发布 prefab 身份与 ParticleSystem 对象存在性（有界场景扫描），不声明 particleCount 阈值。
 - Steam/异地四端由 #15 追踪；本窗只本地双端。
-- 性能轴只发布 p50/p95/p99/max/over50/over100，不当作"性能通过"结论。
+- 性能轴只发布 p50/p95/p99/max/over50/over100，不当作"性能通过"结论；本批次 Motion-only 窗口在 receipt 发布 `UNCOVERED(performance-axis:not-run-this-batch)`。
+- 原版 kill cam 的触发路径/时机不由夹具控制，只等待并记录来源；显式路径才是夹具可控输入。
+- 第一原生窗（2026-10-24）为 `INVALID(case-observation:gull-outro-doer-absent-at-check)`：驱动 `FindGullCorpse` 的 `gullActor == null` guard 在真实死亡（AIActor 已销毁）后恒真，扫描从未执行；已修（去掉 guard、逐 corpse try/catch、触发来源判定、只触发一次、fatal 文案）。同窗 analyzer 的 5 条 problems 中 2 条是 `native/A|B` 路径口径错误、3 条是失败 repeat 收据形状问题，均已修。
 
 ## 6. 共享文件（W-SHARED-7，排队，不在本窗合并）
 
@@ -83,9 +85,11 @@ append-only：`tests/RealPlayProbe.cs` 三行 hook；`tests/run_real_play_probe.
 - [x] `tests/test_projectile_instance_arena.ps1`：本地临时应用共享登记后 145 PASS、12 变异负控按预期红；
   另有 2 条过期断言（`runner-arena-wrong-instance-rejected` 仍在找单实例 `-cne 'bashellisk-side-wave'` 写法、
   `runner-arena-argument-gated` 锚点过期）在 main 06711b9 上即已失败，与本票改动无关，未在本 lane 修改该合同。
-- [x] compile-only：`build/lane-80-a1/compile-80b` exit=0，`COMPILE-ONLY NOT-LAUNCHED`，
-  `RealPlayProbe.dll` sha256 `1bba673473a27f31432050020b91f1fee89e68a4305efb50e567e4a3a473d58b`；
-  首轮 `compile-80` exit=1（5 个编译错误）保留为证据。
-- [ ] 原生窗口（prometheus 单槽，本 lane 不跑）
+- [x] compile-only：第二段提交后 `build/lane-80-a1/compile-80d` exit=0，`COMPILE-ONLY NOT-LAUNCHED`，
+  `RealPlayProbe.dll` 4,478,464 B，sha256 `BD6A425B33594465363E8CE182AE046B01C24C4AFD46FA5D87534C8DFEB9E507`；
+  第一段 `compile-80b`（sha256 `1bba6734…`）与首轮失败 `compile-80`（5 个编译错误）保留为历史证据，`compile-80c` 已被 80d 取代并清理。
+- [x] 第一原生窗（2026-10-24，1/4 repeat）：`INVALID(case-observation:gull-outro-doer-absent-at-check)`；按 §6 修正驱动与收据路径，待 Motion 窗复跑。
+- [ ] Motion 窗（本批次仅 1 次；只验证夹具闭环与 Motion 判据）
+- [ ] Performance 轴（本批次不排；见 `UNCOVERED(performance-axis:not-run-this-batch)`）
 
-**状态：wired_not_run。** 未运行游戏，没有原生结果，不得读作通过。
+**状态：fixture fixed, awaiting Motion window。** 第一窗失败是夹具 bug（corpse finder guard）而非产品失败；产品侧 `crows=100`/`GULL OUTRO draw` 只是线索，不得读作通过。
