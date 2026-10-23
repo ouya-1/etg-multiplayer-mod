@@ -509,6 +509,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // #78: the Old King presentation entry's own per-frame sampler, a no-op unless
         // boss-presentation-old-king is the instance this launch selected.
         if (BossIntroOldKingMode) ObserveBossIntroOldKingFrame();
+        // #83: the glitch beholster pair entry's own per-frame sampler, a no-op unless
+        // bossintro-glitchbeholster is the instance this launch selected.
+        if (BossIntroGlitchBeholsterMode) ObserveBossIntroGlitchBeholsterFrame();
         if (BossPresentationGorgunMode) ObserveBossPresentationGorgunFrame();
         // #79: the twins presentation entry's own frame-step, a no-op unless boss-presentation-twins is
         // the instance this launch selected; it owns its plan/ready/kill barriers and its receipts.
@@ -1832,6 +1835,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 // #78: the Old King presentation entry runs its own case/cycle loop and writes one
                 // receipt per case.
                 else if (BossIntroOldKingMode) yield return BossPresentationOldKingChecks();
+                // #83: the glitch beholster pair entry runs its own case/cycle loop and writes one
+                // receipt per case.
+                else if (BossIntroGlitchBeholsterMode) yield return BossPresentationGlitchBeholsterChecks();
                 else if (BossPresentationGorgunMode) yield return BossPresentationGorgunChecks();
                 else if (ChainGunnerMode) yield return ChainGunnerChecks();
                 else if (ChainGunnerLiveMode) yield return ChainGunnerLiveChecks();
