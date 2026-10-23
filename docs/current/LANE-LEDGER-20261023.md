@@ -776,6 +776,13 @@
 - **理由**：A 侧 SO 堆栈**无 mod/probe 帧**（纯 `tk2d` 委托递归，见 §19.44 附记），**无语义证据**支持守卫改动。
 - **后续**：#305 **保持 open** 作**观测**项；**每窗 grep `StackOverflowException` 计数**（**基线 A/B = 0/0**），再现则按重入风险独立跟踪。
 - `productAcceptance=false`；未做任何 git 写操作。
+### 19.48 atlas-c 回执（PROX40 窗：40 列弹距 —— 多数长帧无弹；近距离桶长帧率偏高但样本小，判 INCONCLUSIVE）
+
+- **窗**：`build/lane-302/native-20261023-1758-prox40`（**40 列**）；**起止 17:59:06.719 → 18:03:20.121**、**`childExit = 0`**、case **`NATIVE_OBSERVED_REVIEW_REQUIRED`** = **`3B4DCD6C…/110,191 B`**；`FT` = **`16321CE2…/1,784,994 B`**、**17,077 行**、**non 16,953**、`>50` **73**、**`>100` = 44（`0.260%`）**、**p50 11.535 / p95 17.664 / p99 25.150 / max 2,120.117 ms**；`PT` = **`1CEF0052…/3,873,043 B`**、**17,077 行 / 40 列**、**long 44**、**classify compute 42 / waiting 2**；status = **`99474523…/1,065 B`**；截图 **368**（现盘核）。
+- **距离列**：`nearestEnemyProjDistPx` **非 `-1` = 3,388 行**（`-1` = **13,689**），**max 531.089、p50 133.959**；`enemyProjWithin64px`：**1 = 231 行 / 0 = 16,506 / -1 = 0**。
+- **判读（不写因果）**：①**44 长帧中 31 个 `nearest = -1`（无敌方弹）** ⇒ **多数长帧仍是无弹时刻**；②**有弹的 13 个长帧 `nearest` p50 91.8 px vs 全窗 134.0 px** ⇒ **偏近但样本小**；**`Spearman(nearest, total) = 0.028`**；③**分桶长帧率**：`within64` 0 → **0.244%**、1–5 → **0.566%**、6–20 → **2.439%（n=41）**；**距离桶 0–64 → 0.701%**、64–128 → 0.290%、128–256 → 0.349%；④**`Spearman(within64, total) = 0.128`**；⑤`probeLate` **p50 0.108 / p95 1.261** ⇒ **无自伤放大**；⑥A/B SO **0 / 0**。
+- **判词**：**`OBSERVED(proximity-mixed: 31/44 long frames had no enemy projectiles (nearest=-1); among the 13 with bullets nearest p50 91.8px vs 134.0px overall; long-frame rate rises in <=64px bucket (0.701% vs 0.290-0.349%) and within64 6-20 (2.439%, n=41) but samples are small; Spearman(nearest,total)=0.028, (within64,total)=0.128)`** + **`INCONCLUSIVE(proximity: small sample; needs denser-bullet window)`**；**不写因果**；`productAcceptance=false`。
+- 未做任何 git 写操作。
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
