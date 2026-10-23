@@ -357,6 +357,7 @@ public sealed class ProjectileCaseLoadComplete
         public string role;
         public bool wavesDispatched, lifetimeElapsed, drained;
         public int waves, expectedWaves, dispatched, peakAlive, staticAlive;
+        public float receiptSeconds;
         public long qpc;
     }
 
@@ -483,6 +484,7 @@ public static class ProjectileCaseReceiptExchange
             .Append("wavesDispatched=").Append(receipt.wavesDispatched ? "1" : "0").Append('\n')
             .Append("lifetimeElapsed=").Append(receipt.lifetimeElapsed ? "1" : "0").Append('\n')
             .Append("drained=").Append(receipt.drained ? "1" : "0").Append('\n')
+            .Append("receiptSeconds=").Append(receipt.receiptSeconds.ToString("R", CultureInfo.InvariantCulture)).Append('\n')
             .Append("qpc=").Append(receipt.qpc.ToString(CultureInfo.InvariantCulture)).Append('\n');
         File.WriteAllText(PathFor(root, receipt.role), text.ToString());
     }
@@ -522,6 +524,14 @@ public static class ProjectileCaseReceiptExchange
             parsed.peakAlive = Int(fields, "peakAlive", ref failure);
             parsed.staticAlive = Int(fields, "staticAlive", ref failure);
             parsed.qpc = Long(fields, "qpc", ref failure);
+            string receiptSecondsText;
+            float receiptSecondsValue;
+            if (fields.TryGetValue("receiptSeconds", out receiptSecondsText))
+            {
+                if (!float.TryParse(receiptSecondsText, NumberStyles.Float, CultureInfo.InvariantCulture, out receiptSecondsValue))
+                { failure = "receipt field 'receiptSeconds' is not a number"; return false; }
+                parsed.receiptSeconds = receiptSecondsValue;
+            }
             if (failure != null) return false;
             parsed.wavesDispatched = Flag(fields, "wavesDispatched", ref failure);
             parsed.lifetimeElapsed = Flag(fields, "lifetimeElapsed", ref failure);

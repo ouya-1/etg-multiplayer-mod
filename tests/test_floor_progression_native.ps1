@@ -11,6 +11,11 @@ param(
     [Parameter(Mandatory)][string]$Out,
     [ValidateRange(1,5)][int]$Floors = 5,
     [ValidateRange(30,900)][int]$Seconds = 300,
+    # Additive A/B knob: forwarded to the child runner; default 90 keeps ordinary floor runs unchanged.
+    [ValidateRange(5,240)][int]$ProjectileSeconds = 90,
+    # Additive A/B knob: explicit child timeout override; default 420 is only used when the caller
+    # passes this parameter (ordinary runs keep the derived Floors*Seconds+180 bound below).
+    [ValidateRange(60,1800)][int]$TimeoutSeconds = 420,
     [ValidateRange(0,60000)][int]$NetLatencyMs = 0,
     [ValidateRange(0,60000)][int]$NetJitterMs = 0,
     [ValidateRange(0,100)][int]$NetLossPct = 0,
@@ -57,6 +62,8 @@ $ProductPath = (Resolve-Path -LiteralPath $ProductPath).Path
 if (-not (Test-Path -LiteralPath $ProductPath -PathType Leaf)) { throw 'ProductPath is not a file.' }
 $productHash = (Get-FileHash -LiteralPath $ProductPath).Hash
 $runnerTimeout = [Math]::Min(1800, [Math]::Max(360, ($Floors * $Seconds) + 180 + (2 * $FoyerDwell)))
+$timeoutOverridden = $PSBoundParameters.ContainsKey('TimeoutSeconds')
+$effectiveTimeout = if ($timeoutOverridden) { $TimeoutSeconds } else { $runnerTimeout }
 $timeoutClamped = (($Floors * $Seconds) + 180 + (2 * $FoyerDwell)) -gt 1800
 $netNames = @('ETGM_NET_LATENCY_MS','ETGM_NET_JITTER_MS','ETGM_NET_LOSS_PCT','ETGM_NET_SEED')
 $netRequested = [ordered]@{
@@ -69,18 +76,20 @@ $netPrevious = @{}
 $receipt = [ordered]@{
     schema = 1; mode = 'NativeFloorProgression'; status = 'INCOMPLETE'
     floors = $Floors; seconds = $Seconds; foyerDwell = $FoyerDwell
+    projectileSeconds = $ProjectileSeconds; timeoutSeconds = $effectiveTimeout; timeoutOverride = $timeoutOverridden
     netLatencyMs = $NetLatencyMs; netJitterMs = $NetJitterMs
     netLossPct = $NetLossPct; netSeed = $NetSeed
     netEnvironment = [ordered]@{ contract = 'ETGM_NET_* inherited by both child processes'
         values = $netRequested; restored = $false }
     probeProfile = $ProbeProfile
+    profileChoiceDeviation = 'profile-choice: Full+CombatCapture instead of Performance+TeammateCapture-off; same-run A/B overhead is constant across arms, CombatCapture is the on-screen evidence source'
     head = (git -C $project rev-parse HEAD)
     productPath = $ProductPath; productSha256 = $productHash
     wrapperSha256 = (Get-FileHash -LiteralPath $PSCommandPath).Hash
     runnerSha256 = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'run_real_play_probe.ps1')).Hash
     startedAt = (Get-Date).ToString('o')
     nativeRun = (Join-Path $Out 'native')
-    runnerTimeoutSeconds = $runnerTimeout; runnerTimeoutClamped = $timeoutClamped
+    runnerTimeoutSeconds = $effectiveTimeout; runnerTimeoutDerived = $runnerTimeout; runnerTimeoutClamped = $timeoutClamped
     gameLaunched = $false; nativeAcceptance = 'REVIEW_REQUIRED'
     # #245: null on every PASS path; filled from the native logs before any failure throw below.
     failureEvidence = $null
@@ -258,7 +267,7 @@ try {
         '-OutputDirectory',$receipt.nativeRun,'-RoleCount',2,'-DifferentCharacters',
         '-ClockSource','product','-CameraView','room','-GraphicsBackend','native',
         '-GraphicsThreading','default','-ScreenshotCapture','unity',
-        '-TimeoutSeconds',$runnerTimeout,'-TeammateCapture',$TeammateCapture)
+        '-ProjectileSeconds',$ProjectileSeconds,'-TimeoutSeconds',$effectiveTimeout,'-TeammateCapture',$TeammateCapture)
     # #269b E1: one additive line. With the default Full this is a no-op, so the argv above is
     # byte-for-byte the historical argv; only Performance/Motion append the profile switch.
     if ($ProbeProfile -ne 'Full') { $arguments += @('-ProbeProfile',$ProbeProfile) }

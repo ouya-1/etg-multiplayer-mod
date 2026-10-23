@@ -371,6 +371,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             ObserveFrameSpike(frameMs, gc0, gc1, gc2, heapBytes);
             ObserveHeapSpike(heapBytes, frameMs);
         }
+        OnScreenAbTick(Time.frameCount, Time.realtimeSinceStartup);
         StallProbeObserveFrame();
         // #302 Phase 0：帧尾写 mod-instr 行并在 Tick 内切 on/off 段（仅 Installed 时执行）。
         if (RealPlayModInstrumentation.Installed)
@@ -1149,6 +1150,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     private IEnumerator Start()
     {
         mod = EtgMultiplayerPlugin.Instance;
+        OnScreenAbInstall();
         // #216/#217/#220/#236: the teammate-presentation recorder is started only for the
         // floor-progression entry. Its window is that entry's own bounded window plus the 30 s its
         // driver's deadline adds, sampled once per second (the recorder's default interval), so
@@ -1222,6 +1224,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         ProbePlatformIsolation.Record(output);
         // Fixture-owned arena (prototype + flow + this helper's own Harmony owner) is released here,
         // after the run is decided and before the probe quits. Native assets are never destroyed.
+        OnScreenAbFinish();
         if (ProjectileInstanceArena.Enabled) ProjectileInstanceArena.Uninstall();
         // #216/#217/#220/#236: the recorder's receipt is written here, i.e. after the floor-progression
         // driver has written its own per-floor receipt (RunFloorProgression runs inside Run) and while

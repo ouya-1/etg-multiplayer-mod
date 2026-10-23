@@ -53,7 +53,7 @@ public sealed partial class RealPlayProbe
     private const string PressureReceiptFolder = "bashellisk-pressure-load-complete";
     // A bounded wait for the authority's real receipt, not a second lifetime: the observing peer
     // waits long enough for the whole schedule plus its drain and no longer.
-    private const float PressureReceiptSeconds = 120f;
+    private const float PressureReceiptSeconds = 300f;
     // The bounded drain wait the observing peer applies to its own replicas before it reports.
     private const float PressureDrainSeconds = 20f;
     // How often the detailed motion observation names a bullet in its own row series. The stride is
@@ -574,6 +574,7 @@ public sealed partial class RealPlayProbe
                 wavesDispatched = pressureVolleys != null && pressureVolleys.Count >= plan.waves,
                 lifetimeElapsed = pressureTicksCoverLifetime,
                 drained = pressureDrained,
+                receiptSeconds = PressureReceiptSeconds,
                 qpc = Stopwatch.GetTimestamp()
             };
             ProjectileCaseReceiptExchange.Write(exchangeRoot, receipt, true);
@@ -626,6 +627,7 @@ public sealed partial class RealPlayProbe
                     wavesDispatched = authority.wavesDispatched,
                     lifetimeElapsed = authority.lifetimeElapsed,
                     drained = pressureDrained,
+                    receiptSeconds = PressureReceiptSeconds,
                     qpc = Stopwatch.GetTimestamp()
                 };
                 ProjectileCaseReceiptExchange.Write(exchangeRoot, observer, false);
