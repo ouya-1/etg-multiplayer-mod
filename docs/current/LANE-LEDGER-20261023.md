@@ -633,14 +633,24 @@
 
 - **窗**：`build/lane-302/native-20261023-1550-fe`（**15:49:36 起、窗停 15:56**、`EtG.exe`=0）；口径 **Full + `ETGM_PHASE_TRACE=1` / `STRIDE=1`**（**25 列探针**）；产品 **`54EB31AA…`**；**`patches.installed = 4` / `failed = 0` / `faulted = false`**；**`state = probe-close`**；`uncovered = [fixed-step-boundary, frame-gap-not-separable, render-cpu-not-separable]`；`case-result` = **`C287BE7F…/111,643 B`**、`status = NATIVE_OBSERVED_REVIEW_REQUIRED`。
 - **帧数据**：`frame-times.tsv` = **`1F1BEDB9…/3,168,703 B`**、**n = 29,780**、span **4.8 → 382.1 s**、**warm 29,587**（loading **193**）；**`>50 ms` = 154**、**`>100 ms` = 97**；**p50 11.176 / p95 17.262 / p99 28.259 / max 1,959.860 / mean 12.498 ms**。
-- **phase**：`phase-trace.tsv` = **`23CB9288…/4,477,145 B`**、**rows 29,780**、**表头 25 列**（现盘核，`headerMatches` 应 true）、**longFrame 97**、**avgTotal 228.0 ms**。
+- **phase**：`phase-trace.tsv` = **`23CB9288…/4,477,145 B`**、**rows 29,780**、**表头 25 列**（现盘核）；**analyzer checks 全 true：`headerColumns 25` / `headerMatches true` / `rowsHave25Columns true`**、**longFrame 97**、**avgTotal 228.0 ms**。
 - **长帧阶段均值 / 占比**：**preRender 106.77（46.8%）**、**probeLate 70.10（30.7%）**、**renderPresent 53.67（23.5%）**、otherUpdate 31.30（13.7%）、modHook 20.16（8.8%）、unaccounted 19.47（8.5%）、**frameEndGap 13.16（5.8%）**、**update 0.25（0.1%）**、renderCpu 0.04（0.0%）。
 - **中位 vs 均值（重尾证据）**：长帧中位 **total 124.624**、**preRender 99.182**、**probeLate 0.066**、**renderPresent 4.294**、**frameEndGap 2.027 ms** ⇒ **`probeLate` / `renderPresent` 由少数长帧拉高**（**23 个长帧 maxPhase=probeLate、60 个=preRender**）。
 - **`-1` 计数**：**`renderPresent` = 0**、**`frameEndGap` = 0** ⇒ **两处 mark 全窗正常**，`UNCOVERED(render-present-boundary-not-emitted)` **在本窗解除**（§19.36 只加注跨引、不改历史事实）。
 - **classify（97）**：**compute 93 / waiting 4**；**TOP maxPhase：preRender 60 / probeLate 23 / otherUpdate 10 / unaccounted 4**。
 - **判词**：**`OBSERVED(frame-end: renderPresent 23.5% < 门槛 ⇒ GPU 重试不触发；preRender 46.8% 最大；probeLate 30.7% 属探针开销、需减负复核)`**；**`frameEndGapAvg 5.8%`**；**不写因果**；**减负计划（关 chunk 采集）待执行**。
+- **风险注记（不改数字、不改判词本体）**：FE 窗最长帧显示各阶段**同时膨胀**（如 `preRender 296.6 ms` + `probeLate 249.5 ms` + `renderPresent 287.0 ms` **同帧**）；**`probeLate` 为本项目探针代码，不可能自身耗时 250 ms** ⇒ 疑似**进程被剥夺 CPU**（deschedule / 抢占 / 页错 / 驱动阻塞）导致**墙钟整体拉长**；因此 **`preRender` 占比可能被高估**，结论待 **CPU 时间仪表（`cpuUserMs` / `cpuKernelMs` / `wallMinusCpuMs`）复核**，见 **§19.39**。**本窗数字与判词不改写**。
 - **产物 SHA（现盘核）**：FT `1F1BEDB9…/3,168,703 B`、PT `23CB9288…/4,477,145 B`、status `97C840F0…/864 B`、case `C287BE7F…/111,643 B`。
 - `productAcceptance=false`；未做任何 git 写操作。
+
+### 19.38 atlas-c 回执（弹幕量与 preRender：弱/负相关，重尾不能由密度单独解释；不写因果）
+
+- **数据源**：FE 窗 `native-20261023-1550-fe`（**25 列 / 29,780 行**）+ 1540 终窗 `native-20261023-1540-final-phase`（**23 列 / 25,076 行**）+ `combat.tsv`；**`UNCOVERED(no-per-frame-bullet-count)`** —— `enemyShots` 为 **~0.5 s 采样快照**，最近样本**中位偏差 131 ms**（量化误差不可消除，桶值非逐帧真值）。
+- **Spearman ρ（`enemyShots` vs 阶段耗时）**：**FE 全窗** preRender **0.169**、probeLate **−0.328**、renderPresent **−0.203**；**FE 长帧（n = 91）** 0.178 / −0.323 / −0.275；**1540 全窗** preRender **0.237**、probeLate **−0.246**；**1540 长帧（n = 121）** preRender **0.450**、probeLate **−0.175**。
+- **分桶**：**`preRender > 50 ms` 占比在低弹幕桶更高**（FE 0 桶 **1.44%** vs **>1200 桶 0.09%**）；桶 **p95 6–8 ms**；⇒ **长 `preRender` 属重尾，弹幕量不能单独解释**。
+- **判词**：**`OBSERVED(bullet-density: weak/negative correlation with preRender; heavy-tail not explained by density)`**；**只报相关、不写因果**；`productAcceptance=false`。
+- **产物**：`build/lane-302/PRERENDER-VS-BULLETS.md` = **`CA1F1AF0…/3,347 B`**、`PRERENDER-VS-BULLETS.csv` = **`4D9CFB9A…/680 B`**（现盘核）。
+- 未做任何 git 写操作。
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
