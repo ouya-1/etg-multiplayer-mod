@@ -1,0 +1,47 @@
+# #314 客机长帧方法计时（heavy / gapRing，2026-10-24）
+
+一窗，不改产品。夹具对齐 prox40b：`tests/test_floor_progression_native.ps1 -Floors 3 -Seconds 600 -ProjectileSeconds 240 -CombatCapture -TeammateCapture on -ProbeProfile Full -CameraView room`。环境只多 `ETGM_RECORDER_MODE=heavy`、`ETGM_PHASE_TRACE=1`、`ETGM_PHASE_STRIDE=1`、`ETGM_PHASE_ROW_LIMIT=200000`。
+
+## 身份
+
+| 项 | 值 |
+|---|---|
+| 目录 | `build/lane-314/native-314-gap-20261024-0253` |
+| 包装 | exit 0，约 431 s |
+| `result.json` | `status=PASS`，`cameraView=room`，`probeProfile=Full`，`teammateCapture=on`，`projectileMotionTrace=true`，`projectileSeconds=240` |
+| 两端楼层回执 | `floorsRequested=3`，`seconds=600`，`status=PASS`，`stage=floor 3 peer exchange` |
+| 候选 | `build/EtgMultiplayerMod.dll` `3A77179C…97A0` / 4,365,824 B，未部署到正式插件 |
+| 记录器 | 两端 `player.log`：`mode=heavy heavy=enabled gapRing=1 methodTimers=551 methodTimersFailed=2215 beforeRender=1` |
+| 相位 | `captureEnv.ETGM_PHASE_TRACE=1`。`ETGM_RECORDER_MODE` 不在 captureEnv 白名单里，以 player.log 收据为准 |
+
+`productAcceptance=false`。方法计时包含被调的已挂钩方法，不是独占时间。`methodTimersFailed=2215`，没挂上的方法不会出现在 top 列表里。
+
+## 客机保留的 20 条 ALLOC-SPIKE
+
+19 条的第一名是 `RealPlayProbe.LateUpdate`，**239–280 ms**，调用 1 次。同帧：
+
+- GAP 最大段：`update-end → beforeRender-in`，**303–349 ms**，`gc=0`（非回收帧）
+- `PhysicsEngine.LateUpdate` ≤ 0.6 ms，`projectileMs=0`，`tk2dSpriteAnimator.LateUpdate` ≤ 0.3 ms
+- `dfGUIManager.LateUpdate` 7–12 ms（2 次）
+- 非回收帧 `heapDelta` 约 **+35～+62 MB**；`modKB` 8–320 KB；`otherKB`/`renderKB` 0.2–2.7 MB
+- `preRenderKB=n/a`（20/20）
+
+另外 2 条同时 `gc0=1`（堆 **−123 MB / −234 MB**），探针仍占约 245–251 ms。记录器按 wall 只留 20 条，不是全窗直方图。
+
+相位表：客机非加载帧 25,728，其中 `totalMs>200` 的 **35** 帧，`probeLate/total` 中位 **0.50**。
+
+同一批帧上，记录器的 `preRender`（`onBeforeRender → 第一个 Camera.onPreRender`）还有 **190–320 ms**。GAP 环的第二名只有约 1 ms，所以这 190–320 ms **没有落到某个 GAP 槽，也没有方法名**。
+
+## 主机对照（同样只保留 20 条）
+
+典型是 **140 ms 上下、`gc0=1`、堆下降 50–250 MB**。这些帧上探针 LateUpdate 是 0.1–1.5 ms。有一条 481 ms 也是探针（201 ms）。有一条回收帧把 166 ms 记在 `tk2dSpriteAnimator.LateUpdate`（343 次，GAP `gc=1`），另一条 116 ms 记在 `Minimap.LateUpdate`：回收发生时谁在栈上，时间就记在谁身上。
+
+## 判定
+
+- **时间**：客机这批 500 ms 级长帧里，点名得到的托管时间是测试探针 `RealPlayProbe.LateUpdate`，不是 `Projectile.Update`、物理或精灵动画器。
+- **字节**：`preRenderKB` 整列不可用；帧级 `heapDelta` 比 `modKB`+`otherKB` 大一个数量级。**+35～+62 MB 的分配者仍未点名。**
+- 不据此改产品弹丸路径，不关闭 #314。
+
+## 清理
+
+删除本窗 1,104 张 `.png`（332,650,890 字节）。目录 499,981,211 → 167,330,321 字节。日志、`phase-trace.tsv`、`result.json`、楼层回执和正式存档备份留下。

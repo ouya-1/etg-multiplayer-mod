@@ -1,5 +1,12 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-24：#314 一窗点名客机长帧时间，分配字节仍未点名
+
+- 用户同意按 prox40b 同夹具开 heavy/gapRing。一窗 `build/lane-314/native-314-gap-20261024-0253`，包装 exit 0，`result.json` PASS，两端楼层回执 PASS。未改产品，未部署正式插件。候选 `3A77179C…97A0`。
+- 客机保留的 20 条 ALLOC-SPIKE 里 19 条第一名是 `RealPlayProbe.LateUpdate`（239–280 ms）。物理、弹丸 Update、精灵动画器都在 1 ms 内。GAP 最大段是 `update-end → beforeRender-in`。
+- `preRenderKB` 全是 n/a。非回收帧堆增长 +35～+62 MB 对不上 mod/other 的 KB 桶，分配者未点名。#314 保持 open。
+- 详情见 [本窗记录](issue314-gap-window-20261024.md)。
+
 ## 2026-10-22 21:03：外部采样已实测，命令行参数重建是具体测试探针热点
 
 - 用户最新要求“你这边测测看？”；本轮实际尝试 #289，不改产品/现有测试源码、不正式部署。
