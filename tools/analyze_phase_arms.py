@@ -8,6 +8,12 @@ v2 与 v1 的差别（见预注册 §1）：
   * 低桶是 0-10（票面 modHook 0-10 弹桶），exact-0 只作 exploratory；
   * 场景 14s on/14s off、72 发/1s、0.4s 到达；
   * 本工具是 v2 的唯一分析器（v1 的 PowerShell 分析器已损坏，其历史结果保留在 build/ 内）。
+
+v5（只加指标开关，不改判据）：
+  * --metric 取 modHookMs（默认，历史行为）/ totalMs / preRenderMs / longFrameRate；
+  * longFrameRate 是段内 totalMs>50ms 的帧占比（百分数 0..100）；
+  * preRenderMs 的 -1 哨兵逐帧剔除，并在 coverage.excludedMetricSentinel 计数；
+  * 状态机仍只用 --mde / --min-* / --max-ci-halfwidth。
 """
 import argparse
 import json
@@ -39,6 +45,8 @@ def parse_args(argv=None):
     p.add_argument("--run", required=True)
     p.add_argument("--out", default="")
     p.add_argument("--buckets", default="0-10,61+")
+    p.add_argument("--metric", default="modHookMs",
+                   choices=["modHookMs", "totalMs", "preRenderMs", "longFrameRate"])
     p.add_argument("--mde", type=float, default=5.0)
     p.add_argument("--min-segments", type=int, default=5)
     p.add_argument("--min-frames", type=int, default=300)
@@ -105,6 +113,43 @@ def median(values):
     return statistics.median(values) if values else None
 
 
+LONG_FRAME_MS = 50.0
+
+
+def unit_for(metric):
+    return "%" if metric == "longFrameRate" else "ms"
+
+
+def format_value(value, metric):
+    if value is None:
+        return "n/a"
+    return "%.2f" % value if metric == "longFrameRate" else "%.3f" % value
+
+
+def metric_frame_value(row, metric):
+    """逐帧指标值 -> (value, sentinel)。sentinel=True 表示 -1 哨兵，整帧剔除。"""
+    if metric == "longFrameRate":
+        total = num(row, "totalMs")
+        if total is None or total < 0:
+            return None, False
+        return (1.0 if total > LONG_FRAME_MS else 0.0), False
+    value = num(row, metric)
+    if value is None:
+        return None, False
+    if metric == "preRenderMs" and value < 0:
+        return None, True
+    return value, False
+
+
+def metric_segment_value(values, metric):
+    """段内取值：ms 指标取中位数；longFrameRate 取 totalMs>50ms 帧占比（百分数）。"""
+    if not values:
+        return None
+    if metric == "longFrameRate":
+        return sum(values) / len(values) * 100.0
+    return statistics.median(values)
+
+
 def bootstrap_ci(arm0, arm1, iterations, seed):
     if not arm0 or not arm1:
         return None
@@ -145,10 +190,17 @@ def write_outputs(summary, out_dir, run_id):
     with open(json_path, "w", encoding="utf-8", newline="\n") as fh:
         json.dump(summary, fh, ensure_ascii=False, indent=1, sort_keys=False)
         fh.write("\n")
+    metric = summary.get("metric", "modHookMs")
+    unit = unit_for(metric)
+    label = "%s (%s)" % (metric, unit)
+    version = "v2" if metric == "modHookMs" else "v5"
     md = []
-    md.append("# #308 v2 相位-臂摘要" + (" — " + run_id if run_id else ""))
+    md.append("# #308 %s 相位-臂摘要" % version + (" — " + run_id if run_id else ""))
     md.append("")
     md.append("- state: **%s**" % summary["state"])
+    md.append("- metric: **%s**（单位 %s）" % (metric, unit))
+    if metric == "longFrameRate":
+        md.append("- 长帧阈值: totalMs > %.0f ms（段内占比，百分数）" % LONG_FRAME_MS)
     md.append("- productAcceptance: false")
     md.append("- prereg: %s" % summary["prereg"])
     md.append("- tsv: %s" % summary.get("tsv"))
@@ -157,16 +209,17 @@ def write_outputs(summary, out_dir, run_id):
     md.append("- window: %s" % summary.get("checks", {}).get("windowRule"))
     md.append("- reasons: %s" % ("; ".join(summary.get("reasons") or []) or "none"))
     md.append("")
-    md.append("| 桶 | arm0 段/帧 | arm0 中位 ms | arm1 段/帧 | arm1 中位 ms | Δ% | 95% CI | 达标 |")
+    md.append("| 桶 | arm0 段/帧 | arm0 中位 %s | arm1 段/帧 | arm1 中位 %s | Δ%% | 95%% CI | 达标 |" % (
+        label, label))
     md.append("|---|---|---|---|---|---|---|---|")
     for bid, b in summary.get("buckets", {}).items():
         ci = b.get("ci95")
         ci_text = "n/a" if ci is None else "[%.2f, %.2f]" % (ci[0], ci[1])
         md.append("| %s | %d/%d | %s | %d/%d | %s | %s | %s | %s |" % (
             bid, b["arm0"]["segments"], b["arm0"]["frames"],
-            "n/a" if b["arm0"]["medianMs"] is None else "%.3f" % b["arm0"]["medianMs"],
+            format_value(b["arm0"]["medianMs"], metric),
             b["arm1"]["segments"], b["arm1"]["frames"],
-            "n/a" if b["arm1"]["medianMs"] is None else "%.3f" % b["arm1"]["medianMs"],
+            format_value(b["arm1"]["medianMs"], metric),
             "n/a" if b["deltaPct"] is None else "%.2f" % b["deltaPct"],
             ci_text, "yes" if b["eligible"] else "no:" + ",".join(b["reasons"])))
     md.append("")
@@ -180,7 +233,7 @@ def write_outputs(summary, out_dir, run_id):
                 e["arm0"]["frames"], e["arm1"]["frames"], e.get("note", "")))
         if "bucket1to60" in ex:
             b = ex["bucket1to60"]
-            md.append("- 1–60 桶: arm0 %d 帧 (med %s ms), arm1 %d 帧 (med %s ms), Δ %s%%" % (
+            md.append("- 1–60 桶（modHookMs，exploratory）: arm0 %d 帧 (med %s ms), arm1 %d 帧 (med %s ms), Δ %s%%" % (
                 b["arm0"]["frames"], b["arm0"]["medianMs"], b["arm1"]["frames"],
                 b["arm1"]["medianMs"], "n/a" if b["deltaPct"] is None else "%.2f" % b["deltaPct"]))
         if "hitTrace" in ex:
@@ -202,7 +255,9 @@ def main(argv=None):
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "build", "lane-308", "phase-arms-v2", run_id)
     buckets = [b for b in (parse_bucket(s) for s in args.buckets.split(",")) if b]
     summary = {
-        "schema": 2, "ticket": "#308", "mode": "phase-arms-v2",
+        "schema": 2, "ticket": "#308",
+        "mode": "phase-arms-v2" if args.metric == "modHookMs" else "phase-arms-v5",
+        "metric": args.metric, "metricUnit": unit_for(args.metric),
         "productAcceptance": False, "nativeExecution": False,
         "prereg": args.prereg, "sourceRun": run_path, "tsv": None,
         "generatedAt": __import__("datetime").datetime.now().astimezone().isoformat(),
@@ -278,7 +333,8 @@ def main(argv=None):
         "totalRows": len(lines) - 1, "malformedRows": malformed,
         "rowsBeforeWindow": start, "windowRows": len(rows) - start,
         "validRows": 0, "excludedLoading": 0, "excludedTotalMsNegative": 0,
-        "excludedArmIdNegative": 0, "armValuesSeen": [], "framesPerArm": {"arm0": 0, "arm1": 0},
+        "excludedArmIdNegative": 0, "excludedMetricSentinel": 0,
+        "armValuesSeen": [], "framesPerArm": {"arm0": 0, "arm1": 0},
         "bucketFramesPerArm": {}, "segments": 0,
         "windowStartFrame": num(rows[start], "frame"), "windowStartSeconds": num(rows[start], "realSeconds"),
         "windowStartEnemy": num(rows[start], "enemyProjectiles"),
@@ -302,6 +358,9 @@ def main(argv=None):
         valid.append(row)
         summary["coverage"]["framesPerArm"]["arm1" if arm == 1.0 else "arm0"] += 1
     summary["coverage"]["validRows"] = len(valid)
+    if args.metric == "preRenderMs":
+        summary["coverage"]["excludedMetricSentinel"] = sum(
+            1 for r in valid if metric_frame_value(r, args.metric)[1])
     summary["coverage"]["armValuesSeen"] = sorted({num(r, "armId") for r in valid})
     if not valid:
         summary["state"] = "NOT_EVALUATED(no-window-frames)"
@@ -333,13 +392,17 @@ def main(argv=None):
         arm0_medians, arm1_medians = [], []
         frames0 = frames1 = 0
         for seg in qualified:
-            values = [num(r, "modHookMs") for r in seg["rows"]]
-            values = [v for v in values if v is not None]
-            enemies = [num(r, "enemyProjectiles") for r in seg["rows"]]
-            picked = [v for v, e in zip(values, enemies) if in_bucket(e, bucket)]
+            picked = []
+            for row in seg["rows"]:
+                if not in_bucket(num(row, "enemyProjectiles"), bucket):
+                    continue
+                value, sentinel = metric_frame_value(row, args.metric)
+                if sentinel or value is None:
+                    continue
+                picked.append(value)
             if not picked:
                 continue
-            med = statistics.median(picked)
+            med = metric_segment_value(picked, args.metric)
             if seg["arm"] == 0.0:
                 arm0_medians.append(med)
                 frames0 += len(picked)
@@ -347,7 +410,8 @@ def main(argv=None):
                 arm1_medians.append(med)
                 frames1 += len(picked)
         report = {
-            "id": bucket["id"], "spec": bucket["spec"],
+            "id": bucket["id"], "spec": bucket["spec"], "metric": args.metric,
+            "unit": unit_for(args.metric),
             "arm0": {"segments": len(arm0_medians), "frames": frames0,
                      "medianMs": median(arm0_medians)},
             "arm1": {"segments": len(arm1_medians), "frames": frames1,
