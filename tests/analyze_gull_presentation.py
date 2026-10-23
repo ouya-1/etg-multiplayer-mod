@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+"""#80 Gatling Gull presentation receipt analyzer (independent re-computation).
+
+Reads the wrapper-level receipt.json produced by tests/test_bossintro_gull_native.ps1 (or a single
+<Out>/runs/rNN-* dir with case-result.json) plus the two native peer receipts
+(A|B/projectile-instance.json) and re-computes the verdict from the receipts alone. It does not run
+the game, deploy anything, or trust the wrapper's own status field.
+
+Usage:
+  python tests/analyze_gull_presentation.py --run build/lane-80-a1/native-.../runs/r01-performance
+  python tests/analyze_gull_presentation.py --receipt build/lane-80-a1/native-.../receipt.json
+  python tests/analyze_gull_presentation.py --self-test
+
+Exit code 0 = all checked repeats pass; 1 = a repeat fails or is incomplete; 2 = input problem.
+"""
+import argparse
+import json
+import os
+import sys
+
+GROUPS = ("objectExists", "screenVisible", "peersSync", "performance")
+UNCOVERED_REQUIRED = (
+    "product-gap:gull-landing-shake",
+    "product-gap:gull-script-direct-audio",
+    "N3",
+)
+
+
+def load(path):
+    with open(path, "r", encoding="utf-8-sig") as handle:
+        return json.load(handle)
+
+
+def check_peer(peer, measurement, problems):
+    role = peer.get("role", "?")
+    if peer.get("schema") != 1 or peer.get("issue") != 80 or peer.get("instanceId") != "bossintro-gull":
+        problems.append("peer %s: unexpected receipt identity (%s/%s/%s)"
+                        % (role, peer.get("schema"), peer.get("issue"), peer.get("instanceId")))
+    perf = peer.get("performance") or {}
+    if perf.get("measurement") != measurement:
+        problems.append("peer %s: measurement %r != %r" % (role, perf.get("measurement"), measurement))
+    if not peer.get("validated") or not peer.get("passed") or peer.get("harnessFailed"):
+        problems.append("peer %s: validated=%r passed=%r harness=%r"
+                        % (role, peer.get("validated"), peer.get("passed"), peer.get("harnessFailed")))
+    if not (peer.get("arenaRequested") and peer.get("arenaIdentityOk") and peer.get("arenaEntrance")):
+        problems.append("peer %s: fixture arena identity is not established" % role)
+    groups = peer.get("groups") or {}
+    for name in GROUPS:
+        group = groups.get(name)
+        if group is None:
+            problems.append("peer %s: missing conclusion group %s" % (role, name))
+            continue
+        if not group.get("passed") or not group.get("checks"):
+            problems.append("peer %s: group %s passed=%r checks=%d"
+                            % (role, name, group.get("passed"), len(group.get("checks") or [])))
+    if peer.get("unobserved"):
+        problems.append("peer %s: unobserved=%r" % (role, peer.get("unobserved")))
+    if int(perf.get("frameDrops") or 0) != 0:
+        problems.append("peer %s: frameDrops=%s" % (role, perf.get("frameDrops")))
+    if peer.get("capturesTruncated"):
+        problems.append("peer %s: capture budget exhausted" % role)
+    landed = [row for row in (peer.get("captures") or []) if row.get("landed")]
+    if not landed:
+        problems.append("peer %s: no landed screenshot" % role)
+    if int(peer.get("introPhaseRowsDropped") or 0) != 0 or int(peer.get("introUnknownPhase") or 0) != 0:
+        problems.append("peer %s: phase rows dropped/unknown" % role)
+    uncovered = " ".join(peer.get("uncovered") or [])
+    for token in UNCOVERED_REQUIRED:
+        if token not in uncovered:
+            problems.append("peer %s: uncovered lacks %s" % (role, token))
+    if role == "A":
+        if not peer.get("triggerExplicit"):
+            problems.append("peer A: no explicit entrance trigger recorded")
+        if int(peer.get("introPhaseMax") if peer.get("introPhaseMax") is not None else -1) < 14:
+            problems.append("peer A: intro phase max %r < 14" % peer.get("introPhaseMax"))
+        phases = [int(row.get("phase", -1)) for row in (peer.get("phases") or [])]
+        if sorted(phases) != list(range(15)):
+            problems.append("peer A: phase rows %r are not 0..14" % sorted(phases))
+        if not peer.get("deathSeen") or not peer.get("deathViaHealthHaver"):
+            problems.append("peer A: real HealthHaver death not observed")
+        if int(peer.get("crowSpawned") or 0) != 100:
+            problems.append("peer A: crowSpawned=%r != 100" % peer.get("crowSpawned"))
+        if not peer.get("outroTriggered") or not peer.get("outroPresent"):
+            problems.append("peer A: original outro entry/corpse not observed")
+        if not peer.get("outroEnded") or not peer.get("outroBodyHidden"):
+            problems.append("peer A: outro did not end with a hidden body")
+        if not peer.get("landingShakeSeen") or not peer.get("featherShakeSeen"):
+            problems.append("peer A: landing/feather screen shake not both observed")
+        audio = " ".join(str(row.get("event")) for row in (peer.get("audio") or []))
+        if "Play_ANM_Gull_Outro_01" not in audio:
+            problems.append("peer A: outro audio event not observed")
+        if int(peer.get("hostBossFramesProduced") or 0) < 1:
+            problems.append("peer A: no boss state frames produced")
+        if int(peer.get("hostOutroFramesProduced") or 0) < 1:
+            problems.append("peer A: no gull outro frames produced")
+    else:
+        if int(peer.get("clientNativeRunningFrames") or 0) != 0:
+            problems.append("peer B: client ran the native intro itself")
+        if int(peer.get("clientBossFrames") or 0) < 1 or int(peer.get("clientOutroFrames") or 0) < 1:
+            problems.append("peer B: no client boss/outro frames")
+        if int(peer.get("clientBirdsPeak") or 0) < 1:
+            problems.append("peer B: crow replica never drawn")
+        if not peer.get("clientBodyHidden"):
+            problems.append("peer B: body never hidden")
+        if not peer.get("clientLifetimeEnded") and int(peer.get("clientBirdsFinal") or 0) != 0:
+            problems.append("peer B: outro replica never ended")
+        if int(peer.get("clientOutroErrors") or 0) != 0:
+            problems.append("peer B: outro decoder errors")
+
+
+def check_run(run_dir, problems):
+    a_path = os.path.join(run_dir, "native", "A", "projectile-instance.json")
+    b_path = os.path.join(run_dir, "native", "B", "projectile-instance.json")
+    case_path = os.path.join(run_dir, "case-result.json")
+    for path in (a_path, b_path, case_path):
+        if not os.path.isfile(path):
+            problems.append("missing receipt: %s" % path)
+            return None
+    case = load(case_path)
+    a = load(a_path)
+    b = load(b_path)
+    measurement = case.get("measurement")
+    if a.get("role") != "A" or b.get("role") != "B":
+        problems.append("peer roles are not A/B")
+    if a.get("arenaLayoutHash") != b.get("arenaLayoutHash") or a.get("arenaIdentity") != b.get("arenaIdentity") \
+            or a.get("arenaRoomIndex") != b.get("arenaRoomIndex"):
+        problems.append("peer arena identities differ")
+    check_peer(a, measurement, problems)
+    check_peer(b, measurement, problems)
+    try:
+        delta = abs(int(a.get("introPhaseMax", -1)) - int(b.get("clientPhaseSeen", -1)))
+        if delta > 1:
+            problems.append("client phase %r is more than one behind authority %r"
+                            % (b.get("clientPhaseSeen"), a.get("introPhaseMax")))
+    except (TypeError, ValueError):
+        problems.append("phase values are not integers")
+    return {"measurement": measurement, "case": case, "a": a, "b": b}
+
+
+def analyze(receipt_path, problems):
+    receipt = load(receipt_path)
+    runs = receipt.get("runs") or []
+    if receipt.get("issue") != 80 or receipt.get("case") != "bossintro-gull":
+        problems.append("wrapper receipt identity is wrong")
+    if receipt.get("status") != "NATIVE_OBSERVED_REVIEW_REQUIRED":
+        problems.append("wrapper status %r" % receipt.get("status"))
+    instrumented = receipt.get("instrumented") or []
+    if not instrumented or not any("not product behavior" in str(item) for item in instrumented):
+        problems.append("wrapper receipt does not publish its harness-side instrumented ledger")
+    expected = int(receipt.get("repeats") or 0) + int(receipt.get("motionRepeats") or 0)
+    if len(runs) != expected:
+        problems.append("wrapper published %d run(s), expected %d" % (len(runs), expected))
+    if not runs:
+        problems.append("no repeat receipts")
+    summary = []
+    for run in runs:
+        run_problems = []
+        peer_summaries = run.get("peerSummaries") or []
+        roles = {row.get("role") for row in peer_summaries}
+        if roles != {"A", "B"}:
+            run_problems.append("peerSummaries roles %r" % sorted(roles))
+        if int((run.get("drops") or {}).get("A") or 0) != 0 or int((run.get("drops") or {}).get("B") or 0) != 0:
+            run_problems.append("drops %r" % run.get("drops"))
+        if run.get("inputRestored") is not True:
+            run_problems.append("inputRestored=%r" % run.get("inputRestored"))
+        run_dir = os.path.dirname(os.path.abspath(receipt_path))
+        # The wrapper writes repeat dirs next to its receipt under runs/.
+        candidate = os.path.join(run_dir, "runs")
+        if not os.path.isdir(candidate):
+            candidate = run_dir
+        match = None
+        for name in sorted(os.listdir(candidate)) if os.path.isdir(candidate) else []:
+            path = os.path.join(candidate, name)
+            case_path = os.path.join(path, "case-result.json")
+            if not os.path.isfile(case_path):
+                continue
+            try:
+                case = load(case_path)
+            except ValueError:
+                continue
+            if case.get("runId") == run.get("runId"):
+                match = path
+                break
+        if match is None:
+            run_problems.append("no repeat directory matches runId %s" % run.get("runId"))
+        else:
+            check_run(match, run_problems)
+        if run_problems:
+            problems.extend("run %s: %s" % (run.get("runId", "?"), item) for item in run_problems)
+        summary.append({"runId": run.get("runId"), "measurement": run.get("measurement"),
+                        "ok": not run_problems, "problems": run_problems})
+    return {"schema": 1, "issue": 80, "runs": summary, "passed": not problems, "problems": problems}
+
+
+def synthetic_peer(role):
+    def group(ok=True):
+        return {"passed": ok, "checks": [{"name": "synthetic", "passed": ok}]}
+    peer = {
+        "schema": 1, "issue": 80, "instanceId": "bossintro-gull", "role": role,
+        "validated": True, "passed": True, "harnessFailed": False,
+        "arenaRequested": True, "arenaIdentityOk": True, "arenaEntrance": True,
+        "groups": {name: group() for name in GROUPS},
+        "unobserved": [], "capturesTruncated": False,
+        "captures": [{"file": "synthetic.png", "landed": True, "bytes": 10}],
+        "introPhaseRowsDropped": 0, "introUnknownPhase": 0,
+        "uncovered": ["product-gap:gull-landing-shake", "product-gap:gull-script-direct-audio", "the ticket's N3 phases"],
+        "performance": {"measurement": "Performance", "frameDrops": 0, "p95": 18.0, "max": 30.0},
+        "arenaLayoutHash": "ABCD1234", "arenaIdentity": "synthetic", "arenaRoomIndex": 1,
+        "clientNativeRunningFrames": 0, "clientBirdsPeak": 100, "clientBirdsFinal": 0,
+        "clientBodyHidden": True, "clientLifetimeEnded": True, "clientOutroErrors": 0,
+        "clientBossFrames": 90, "clientOutroFrames": 40, "clientPhaseSeen": 14,
+        "introPhaseMax": 14, "phases": [{"phase": i, "frames": 3} for i in range(15)],
+        "triggerExplicit": True, "deathSeen": True, "deathViaHealthHaver": True,
+        "crowSpawned": 100, "outroTriggered": True, "outroPresent": True,
+        "outroEnded": True, "outroBodyHidden": True,
+        "landingShakeSeen": True, "featherShakeSeen": True,
+        "audio": [{"event": "Play_ANM_Gull_Outro_01"}],
+        "hostBossFramesProduced": 10, "hostOutroFramesProduced": 12,
+        "clientIntroFrames": 30,
+    }
+    return peer
+
+
+def self_test():
+    import tempfile
+    failures = []
+    with tempfile.TemporaryDirectory() as root:
+        def write(path, value):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(value, handle)
+        def build(name, mutate_a=None, mutate_b=None, mutate_run=None):
+            out = os.path.join(root, name)
+            run = os.path.join(out, "runs", "r01-performance")
+            a = synthetic_peer("A")
+            b = synthetic_peer("B")
+            if mutate_a:
+                mutate_a(a)
+            if mutate_b:
+                mutate_b(b)
+            write(os.path.join(run, "native", "A", "projectile-instance.json"), a)
+            write(os.path.join(run, "native", "B", "projectile-instance.json"), b)
+            case = {"runId": "synthetic-run", "measurement": "Performance",
+                    "status": "NATIVE_OBSERVED_REVIEW_REQUIRED"}
+            write(os.path.join(run, "case-result.json"), case)
+            receipt = {"schema": 1, "issue": 80, "case": "bossintro-gull", "repeats": 1, "motionRepeats": 0,
+                       "status": "NATIVE_OBSERVED_REVIEW_REQUIRED",
+                       "instrumented": ["synthetic harness accommodation; not product behavior"],
+                       "runs": [{"runId": "synthetic-run", "measurement": "Performance",
+                                 "inputRestored": True, "drops": {"A": 0, "B": 0},
+                                 "peerSummaries": [{"role": "A"}, {"role": "B"}]}]}
+            if mutate_run:
+                mutate_run(receipt)
+            write(os.path.join(out, "receipt.json"), receipt)
+            problems = []
+            analyze(os.path.join(out, "receipt.json"), problems)
+            return name, problems
+        positive = build("positive")
+        if positive[1]:
+            failures.append("positive control rejected: %r" % positive[1])
+        negatives = [
+            build("no-crow", mutate_a=lambda p: p.update(crowSpawned=99)),
+            build("landing-shake", mutate_a=lambda p: p.update(landingShakeSeen=False)),
+            build("client-behind", mutate_b=lambda p: p.update(clientPhaseSeen=10)),
+            build("unobserved", mutate_b=lambda p: p.update(unobserved=["peersSync: x -- y"])),
+            build("frame-drops", mutate_a=lambda p: p["performance"].update(frameDrops=4)),
+            build("uncovered", mutate_a=lambda p: p.update(uncovered=[])),
+            build("bad-status", mutate_run=lambda r: r.update(status="INVALID")),
+        ]
+        for name, problems in negatives:
+            if not problems:
+                failures.append("negative control %s was accepted" % name)
+    if failures:
+        for failure in failures:
+            print("SELFTEST-FAIL " + failure)
+        return False
+    print("SELFTEST-PASS positives=1 negatives=%d" % len(negatives))
+    return True
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description="Recompute the #80 Gull presentation verdict from receipts.")
+    parser.add_argument("--run")
+    parser.add_argument("--receipt")
+    parser.add_argument("--self-test", action="store_true")
+    args = parser.parse_args(argv)
+    if args.self_test:
+        return 0 if self_test() else 1
+    problems = []
+    if args.run:
+        result = check_run(os.path.abspath(args.run), problems)
+        out = {"schema": 1, "issue": 80, "passed": not problems, "problems": problems,
+               "run": None if result is None else {"measurement": result["measurement"]}}
+        target = os.path.join(os.path.abspath(args.run), "analysis.json")
+    elif args.receipt:
+        out = analyze(os.path.abspath(args.receipt), problems)
+        target = os.path.join(os.path.dirname(os.path.abspath(args.receipt)), "analysis.json")
+    else:
+        parser.print_help()
+        return 2
+    with open(target, "w", encoding="utf-8") as handle:
+        json.dump(out, handle, indent=2)
+    print(json.dumps({"passed": out["passed"], "problems": problems}, indent=2))
+    return 0 if out["passed"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
