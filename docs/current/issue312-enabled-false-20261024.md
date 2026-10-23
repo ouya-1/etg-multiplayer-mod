@@ -117,7 +117,7 @@
 
 | 门 | 结果 | 证据 |
 | --- | --- | --- |
-| 本夹具 options | `REPLICA-HIT-OPTIONS PASS checks=52`，`exit 0` | `gates/options.txt` |
+| 本夹具 options | `REPLICA-HIT-OPTIONS PASS checks=53`，`exit 0` | `gates/options.txt` |
 | compile-only | `exit 0`，末行 `COMPILE-ONLY NOT-LAUNCHED` | `gates/compile-gate.txt` |
 | 旧 arena 合同 | `FAIL_CONTRACT checks=154 failed=3` | `gates/arena-old-summary.txt` |
 
