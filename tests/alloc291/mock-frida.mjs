@@ -35,6 +35,7 @@ function makeRuntime(opts) {
   let profilerAllocCb = null;
   let arrayNewCount = 0;
   const cfg = Object.assign({ exports: null, moduleName: 'mono.dll', noModule: false, classNames: true }, opts);
+  state.eventsFlagOverride = (opts.eventsFlagOverride === undefined) ? undefined : opts.eventsFlagOverride;
 
   function P(n) {
     if (typeof n === 'string') n = Number(n);   /* 模拟 Frida ptr('0x..') 解析 */
@@ -54,6 +55,7 @@ function makeRuntime(opts) {
     'mono_pmip', 'mono_object_get_size', 'mono_object_get_class', 'mono_class_get_name', 'mono_class_get_namespace',
     'mono_gc_collect', 'mono_gc_get_used_size', 'mono_get_root_domain', 'mono_thread_attach', 'mono_gc_enable_events',
     'mono_profiler_install', 'mono_profiler_install_allocation', 'mono_profiler_set_events',
+    'mono_profiler_get_events',
     'mono_get_corlib', 'mono_class_from_name', 'mono_array_class_get', 'mono_array_new_specific',
     'mono_array_new', 'mono_class_vtable', 'mono_domain_get',
     'mono_object_new_alloc_specific', 'mono_object_new_specific', 'mono_object_new_fast', 'mono_object_new',
@@ -98,7 +100,14 @@ function makeRuntime(opts) {
   };
 
   const Backtracer = { FUZZY: 'fuzzy', ACCURATE: 'accurate' };
-  const Memory = { allocUtf8String(s) { return allocString(s); } };
+  const Memory = {
+    allocUtf8String(s) { return allocString(s); },
+    alloc(n) {
+      const a = state.nextAddr++;
+      return { __n: a, isNull() { return false; }, writeByteArray() { },
+        toString() { return '0x' + a.toString(16); } };
+    }
+  };
   const DebugSymbol = {
     fromAddress(a) {
       const nm = pmipNames.get(a.__n);
@@ -113,6 +122,8 @@ function makeRuntime(opts) {
     classOf.set(objAddr, klassAddr === undefined ? 0x9300 : klassAddr);
     return P(objAddr);
   }
+
+  function num(v) { return (v && typeof v === 'object' && typeof v.__n === 'number') ? v.__n : Number(v); }
 
   function NativeFunction(addr, ret, args) {
     const a = addr.__n;
@@ -129,9 +140,14 @@ function makeRuntime(opts) {
         case 'mono_gc_get_used_size': return 12345678;
         case 'mono_get_root_domain': return P(0xABC000);
         case 'mono_thread_attach': state.attached = true; return P(0xABC000);
-        case 'mono_profiler_install': state.profilerInstallCalled = true; return undefined;
+        case 'mono_profiler_install':
+          state.profilerInstallCalled = true;
+          state.profilerStructArg = (arguments[0] && typeof arguments[0].__n === 'number') ? arguments[0].__n : null;
+          return undefined;
         case 'mono_profiler_install_allocation': profilerAllocCb = arguments[0]; state.profilerInstalled = true; return undefined;
         case 'mono_profiler_set_events': state.lastEventsFlags = arguments[0]; return undefined;
+        case 'mono_profiler_get_events':
+          return (state.eventsFlagOverride === undefined) ? (state.lastEventsFlags || 0) : state.eventsFlagOverride;
         case 'mono_get_corlib': return P(0xC0A1);
         case 'mono_class_from_name': {
           const ns = arguments[1].readUtf8String(), nm = arguments[2].readUtf8String();
@@ -143,7 +159,7 @@ function makeRuntime(opts) {
         case 'mono_array_new': {
           arrayNewCount++;
           const objAddr = state.nextObj++;
-          const len = arguments[2];
+          const len = num(arguments[2]);
           sizes.set(objAddr, 16 + len);
           classOf.set(objAddr, 0x9200);
           if (profilerAllocCb) profilerAllocCb(P(0), P(objAddr));
@@ -152,7 +168,7 @@ function makeRuntime(opts) {
         case 'mono_array_new_specific': {
           arrayNewCount++;
           const objAddr = state.nextObj++;
-          const len = arguments[1];
+          const len = num(arguments[1]);
           sizes.set(objAddr, 16 + len);           /* 头 16B + 长度，模拟 Mono 语义 */
           classOf.set(objAddr, 0x9200);
           if (profilerAllocCb) profilerAllocCb(P(0), P(objAddr));   /* 关键：分配即触发 profiler 回调 */
@@ -362,6 +378,28 @@ host.__trigger('mono_object_new_fast', [host.ptr(0x9400)], host.__makeObject(128
 st = agent.status();
 check('S11.profiler-track-entry-bytes-zero', st.entryBytes === 0 && st.perEntryBytes['mono_object_new_fast'] > 0,
   { entryBytes: st.entryBytes, perEntryBytes: st.perEntryBytes['mono_object_new_fast'] });
+
+/* ---------- S12 profiler 安装：非空 struct + eventsFlag 断言（P1 根因回归） ---------- */
+host = makeRuntime({});
+agent = loadAgent(host, { sampleEvery: 1 });
+agent.start();
+st = agent.status();
+check('S12.struct-nonnull', host.__state.profilerStructArg !== null && host.__state.profilerStructArg > 0,
+  host.__state.profilerStructArg);
+check('S12.events-flag-80', st.profiler.eventsFlag === 0x80, st.profiler.eventsFlag);
+probe = agent.probeInstall();
+check('S12.probe-ok', probe.ok === true && probe.verdict === 'OBSERVED(profiler-callback-fires)' && probe.eventsFlag === 0x80,
+  { ok: probe.ok, verdict: probe.verdict, eventsFlag: probe.eventsFlag });
+
+/* 负控：runtime 报 events=0（set_events 静默失败）⇒ BLOCKED(profiler-install-silent)，不得静默 UNCOVERED */
+host = makeRuntime({ eventsFlagOverride: 0 });
+agent = loadAgent(host, {});
+agent.start();
+st = agent.status();
+check('S12.blocked-silent-status', st.status === 'BLOCKED(profiler-install-silent)', st.status);
+probe = agent.probeInstall();
+check('S12.blocked-silent-verdict',
+  probe.verdict === 'BLOCKED(profiler-install-silent)' && probe.eventsFlag === 0, probe.verdict);
 
 /* ---------- 汇总 ---------- */
 const failed = checks.filter(c => !c.ok);

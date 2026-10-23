@@ -28,6 +28,7 @@ var EXPORT_NAMES = [
   'mono_pmip', 'mono_object_get_size', 'mono_object_get_class', 'mono_class_get_name', 'mono_class_get_namespace',
   'mono_gc_collect', 'mono_gc_get_used_size', 'mono_get_root_domain', 'mono_thread_attach', 'mono_gc_enable_events',
   'mono_profiler_install', 'mono_profiler_install_allocation', 'mono_profiler_set_events',
+  'mono_profiler_get_events',
   'mono_get_corlib', 'mono_class_from_name', 'mono_array_class_get', 'mono_array_new_specific',
   'mono_array_new', 'mono_class_vtable', 'mono_domain_get'
 ];
@@ -126,6 +127,7 @@ function createAllocAgent(host, cfgIn) {
       profilerInstall: nativeFn(fn.mono_profiler_install, 'void', ['pointer', 'pointer']),
       profilerInstallAlloc: nativeFn(fn.mono_profiler_install_allocation, 'void', ['pointer']),
       profilerSetEvents: nativeFn(fn.mono_profiler_set_events, 'void', ['int']),
+      profilerGetEvents: nativeFn(fn.mono_profiler_get_events, 'int', []),
       getCorlib: nativeFn(fn.mono_get_corlib, 'pointer', []),
       classFromName: nativeFn(fn.mono_class_from_name, 'pointer', ['pointer', 'pointer', 'pointer']),
       arrayClassGet: nativeFn(fn.mono_array_class_get, 'pointer', ['pointer', 'uint32']),
@@ -253,7 +255,15 @@ function createAllocAgent(host, cfgIn) {
       return false;
     }
     try {
-      if (raw.profilerInstall) { try { raw.profilerInstall(host.ptr(0), host.ptr(0)); ST.profiler.installCalled = true; } catch (e) { } }
+      if (raw.profilerInstall) {
+        /* 旧 Mono legacy profiler 要求非 NULL MonoProfiler*；传 NULL 会被 install_allocation/set_events 静默丢弃。
+           struct 由 runtime 内部写字段，应用只持有指针，4096B 零填充足够覆盖。 */
+        var profBuf = host.Memory.alloc(4096);
+        profBuf.writeByteArray(new Array(4096).fill(0));
+        ST.profilerStruct = profBuf;
+        raw.profilerInstall(profBuf, host.ptr(0));
+        ST.profiler.installCalled = true;
+      }
       ST.profilerCb = new host.NativeCallback(function (profPtr, objPtr) {
         try { onProfilerAlloc(objPtr); } catch (e) { ST.profiler.lastErr = String(e); }
       }, 'void', ['pointer', 'pointer']);
@@ -261,6 +271,14 @@ function createAllocAgent(host, cfgIn) {
       raw.profilerSetEvents(MONO_PROFILE_ALLOCATIONS);
       ST.profiler.installed = true;
       ST.profiler.flagsSet = true;
+      var evFlag = null;
+      try { if (raw.profilerGetEvents) evFlag = raw.profilerGetEvents(); } catch (e) { ST.profiler.lastErr = String(e); }
+      ST.profiler.eventsFlag = (typeof evFlag === 'number') ? evFlag : null;
+      if (ST.profiler.eventsFlag !== MONO_PROFILE_ALLOCATIONS) {
+        ST.status = 'BLOCKED(profiler-install-silent)';
+        send({ t: 'status', code: ST.status, eventsFlag: ST.profiler.eventsFlag, structNull: false });
+        return false;
+      }
       return true;
     } catch (e) {
       ST.profiler.lastErr = String(e);
@@ -420,19 +438,32 @@ function createAllocAgent(host, cfgIn) {
 
   function allocateByteArray(arrKlass, size) {
     var raw = ST.raw;
-    var domain = null;
-    try { if (raw.domainGet) domain = raw.domainGet(); } catch (e) { }
-    if (!domain || domain.isNull()) { try { if (raw.getRootDomain) domain = raw.getRootDomain(); } catch (e) { } }
+    var domain = null, errDomain = null, errArrayNew = null, errSpecific = null;
+    try { if (raw.domainGet) domain = raw.domainGet(); } catch (e) { errDomain = String(e); }
+    if (!domain || domain.isNull()) {
+      try { if (raw.getRootDomain) domain = raw.getRootDomain(); } catch (e) { if (!errDomain) errDomain = String(e); }
+    }
+    var sz = host.ptr(size);   /* uintptr 用 NativePointer，避免 JS number 转换异常被吞 */
     if (raw.arrayNew && domain && !domain.isNull()) {
-      try { return { obj: raw.arrayNew(domain, arrKlass, size), path: 'mono_array_new(domain,eclass,n)' }; } catch (e) { }
+      try {
+        var o1 = raw.arrayNew(domain, arrKlass, sz);
+        if (o1 && !o1.isNull()) return { obj: o1, path: 'mono_array_new(domain,eclass,n)' };
+        errArrayNew = 'null-return';
+      } catch (e) { errArrayNew = String(e); }
     }
     if (raw.classVtable && raw.arrayNewSpecific && domain && !domain.isNull()) {
       try {
         var vt = raw.classVtable(domain, arrKlass);
-        if (vt && !vt.isNull()) return { obj: raw.arrayNewSpecific(vt, size), path: 'mono_array_new_specific(vtable,n)' };
-      } catch (e) { }
+        if (vt && !vt.isNull()) {
+          var o2 = raw.arrayNewSpecific(vt, sz);
+          if (o2 && !o2.isNull()) return { obj: o2, path: 'mono_array_new_specific(vtable,n)' };
+          errSpecific = 'null-return';
+        } else { errSpecific = 'null-vtable'; }
+      } catch (e) { errSpecific = String(e); }
     }
-    return { obj: null, path: 'none', reason: 'array-abi-unavailable' };
+    return { obj: null, path: 'none', reason: 'array-abi-unavailable',
+      domainPtr: (domain && !domain.isNull()) ? ptrStr(domain) : null,
+      errArrayNew: errArrayNew, errSpecific: errSpecific, errDomain: errDomain };
   }
 
   function counters() {
@@ -450,10 +481,11 @@ function createAllocAgent(host, cfgIn) {
     if (!arrKlass) return { ok: false, error: 'posctl-class-unresolved' };
     var before = counters();
     var half = Math.floor(count / 2);
-    var made = 0, errs = 0, sizes = {}, gcRan = false, usedPath = null;
+    var made = 0, errs = 0, sizes = {}, gcRan = false, usedPath = null, lastAlloc = null;
     function loop(n) {
       for (var i = 0; i < n; i++) {
         var alloc = allocateByteArray(arrKlass, size);
+        lastAlloc = alloc;
         usedPath = alloc.path;
         var obj = alloc.obj;
         if (!obj || obj.isNull()) { errs++; continue; }
@@ -478,6 +510,11 @@ function createAllocAgent(host, cfgIn) {
     return {
       ok: made === count && errs === 0 && uniqueSizes.length === 1,
       track: ST.track, allocPath: usedPath,
+      allocReason: lastAlloc ? lastAlloc.reason || null : null,
+      domainPtr: lastAlloc ? lastAlloc.domainPtr || null : null,
+      errArrayNew: lastAlloc ? lastAlloc.errArrayNew || null : null,
+      errSpecific: lastAlloc ? lastAlloc.errSpecific || null : null,
+      errDomain: lastAlloc ? lastAlloc.errDomain || null : null,
       requested: count, created: made, errors: errs,
       requestedSize: size, sizeFromGetSize: uniqueSizes, headerBytes: reported > size ? reported - size : null,
       eventsDelta: after.events - before.events,
@@ -502,7 +539,9 @@ function createAllocAgent(host, cfgIn) {
       profilerInstallAlloc: !!(raw && raw.profilerInstallAlloc),
       profilerSetEvents: !!(raw && raw.profilerSetEvents),
       installCalled: ST.profiler.installCalled,
-      callbacksBefore: ST.profiler.callbacks, threadAttached: ST.threadAttached
+      callbacksBefore: ST.profiler.callbacks, threadAttached: ST.threadAttached,
+      eventsFlag: (typeof ST.profiler.eventsFlag === 'number') ? ST.profiler.eventsFlag : null,
+      structPtr: ST.profilerStruct ? ptrStr(ST.profilerStruct) : null
     };
     if (!ST.profiler.installed) { out.error = 'profiler-not-installed'; out.verdict = 'BLOCKED(profiler-not-installed)'; return out; }
     var p = posctl({ count: 4, size: 64 });
@@ -513,8 +552,11 @@ function createAllocAgent(host, cfgIn) {
     out.errors0 = p.errors === 0;
     out.callbacksDelta = p.callbacksDelta;
     out.eventsDelta = p.eventsDelta;
-    out.ok = !!(out.callbackFired && out.created4 && out.errors0 && p.callbacksDelta >= 4 && p.eventsDelta >= 4);
-    out.verdict = out.ok ? 'OBSERVED(profiler-callback-fires)' : 'UNCOVERED(profiler-callback-silent)';
+    out.ok = !!(out.callbackFired && out.created4 && out.errors0 && p.callbacksDelta >= 4 && p.eventsDelta >= 4
+                && out.eventsFlag === MONO_PROFILE_ALLOCATIONS);
+    if (out.ok) out.verdict = 'OBSERVED(profiler-callback-fires)';
+    else if (out.eventsFlag !== MONO_PROFILE_ALLOCATIONS) out.verdict = 'BLOCKED(profiler-install-silent)';
+    else out.verdict = 'UNCOVERED(profiler-callback-silent)';
     return out;
   }
 
@@ -567,7 +609,9 @@ function createAllocAgent(host, cfgIn) {
     installEntryHooks();
     if (ST.track === 'profiler') {
       var ok = installProfilerTrack();
-      if (!ok) { ST.track = 'entries'; ST.status = 'UNCOVERED(profiler-track-unavailable)'; }
+      if (!ok && ST.status !== 'BLOCKED(profiler-install-silent)') {
+        ST.track = 'entries'; ST.status = 'UNCOVERED(profiler-track-unavailable)';
+      }
     }
     startTimers();
     if (ST.status === 'OBSERVED(MONO)') ST.status = 'HOOKS-READY';

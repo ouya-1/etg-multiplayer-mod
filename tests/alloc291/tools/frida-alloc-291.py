@@ -352,6 +352,9 @@ def cmd_selftest(args):
     sm_checks = (sm2 or {}).get("checks") or {}
     add("G14.late-external-json", bool(sm_checks.get("lateHappy") and sm_checks.get("lateNegative")),
         {"lateHappy": sm_checks.get("lateHappy"), "lateNegative": sm_checks.get("lateNegative")})
+    # 14) profiler 安装事件位断言（G15；P1 根因回归：probeInstall.eventsFlag 必须 0x80）
+    add("G15.profiler-events-flag", bool(sm_checks.get("probeEventsFlag")),
+        {"probeEventsFlag": sm_checks.get("probeEventsFlag")})
 
     failed = [c for c in checks if c["ok"] is False]
     blocked = [c for c in checks if c["ok"] is None]
@@ -859,7 +862,9 @@ class _SmokeExports:
 
     def probe_install(self):
         return {"ok": self.probe_ok,
-                "verdict": "OBSERVED(profiler-callback-fires)" if self.probe_ok else "UNCOVERED(profiler-callback-silent)"}
+                "verdict": "OBSERVED(profiler-callback-fires)" if self.probe_ok else "UNCOVERED(profiler-callback-silent)",
+                "eventsFlag": 128 if self.probe_ok else 0,
+                "structPtr": "0xdead0000" if self.probe_ok else None}
 
     def posctl(self, o):
         return {"ok": True, "track": "profiler", "allocPath": "mono_array_new(domain,eclass,n)",
@@ -1061,6 +1066,7 @@ def cmd_attach_smoke(args):
     checks["happyVerdict"] = str(((rec_h or {}).get("verdict") or {}).get("verdict", "")).startswith("OBSERVED_REVIEW_REQUIRED")
     ext_h = (rec_h or {}).get("externalMonitoring") or {}
     inst_h = (rec_h or {}).get("instrument") or {}
+    checks["probeEventsFlag"] = bool((rec_h or {}).get("probeInstall", {}).get("eventsFlag") == 128)
     checks["happyCoverageConsistent"] = (ext_h.get("coverageVerdict") == "COVERED"
                                          and inst_h.get("coverageVerdict") == "COVERED(frida-window-events)"
                                          and inst_h.get("coverageSource") == "external-json")
