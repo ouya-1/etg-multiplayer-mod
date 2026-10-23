@@ -85,3 +85,11 @@
 - 影响：房间类/回卷类夹具在**单进程**形态下进不了地牢——#298 产品窗 0 cycle、0 suite part；#297 attempt2 同因失败（见上 sha）。sanity 的「隔离/加载链 PASS」不能当作产品覆盖。
 - 规避：房间类夹具必须走**双进程 + autohost/listen/connect + 会话编排**（host 让 lobby 达标、client 连入并在 party door 集合），由 mod 的 `RequestLobbyStart` 推进；若坚持单进程，则应事先声明「进不了局」，不得在夹具里伪造开局、跳过会话编排或把 Foyer 卡住写成通过。
 - 复现：按 #298 产品窗命令启动（`-LaunchGame -UserAuthorizedLive -SaveProtectionWaived -CandidateManifest ... -OutputDirectory <out>`），观察 `wait-diagnostics.log` 的 `wait floor ready` 行与上述诊断值。
+#### FI-010 修法（#297 lane a3，2026-10-24：双进程编排，取代单进程形态）
+
+- 会话参数（复刻 `tests/run_real_play_probe.ps1:1006-1009`）：A `-etgm-autohost -etgm-listen 19441`；B `-etgm-listen 19442 -etgm-connect 127.0.0.1:19441`。
+- 起 B 的锚点：A 的 `session-status-A.json` 报 `listening=true`（UDP 已绑定），**不是** A 到 lobby；两实例由同一 runner 串起，每 5 s 打印两端 7 项诊断（menuFound/hasGameManager/isLoading/initialized/foyerMask/roster/hosting/peers + stage/ready/exit），窗口单一 deadline `-TimeoutSeconds 600`（无 <300 s 一次性 deadline）。
+- 夹具启动：Awake 里 `Foyer.DoIntroSequence=false`（主线 `tests/RealPlayProbe.cs:165` / `tests/FourPlayerScenario.cs:147` 同款）+ `Application.runInBackground=true`；入场按「主菜单 initialized 或 角色选择已开」双锚点推进，roster 达标后 host `InitializeForRunWithSeed` + 双方 `WarpToPoint(partyDoor 中心)`，等门禁 `RequestLobbyStart`。
+- a2 attempt-2 补充事实：`build/lane-297-a2/attempt2-20261024-0520/` 的 `launch-chain-A.json` 为 `LAUNCH_CHAIN_OK`（候选与夹具都真加载），但 `suite-result.json`（sha256 `B31BAB63…B770B`）为 `INVALID(foyer:main-menu)`、cases=0、`roleB=""`；`player.log:344` `Doing startup foyer checks!`、`:348` `Attempting to generate flow: Foyer Flow`，90 s 内主菜单 `Initialized` 一直是 false；旧 runner 只在 A 写 lobby ready 之后才起 B ⇒ A 到不了 lobby 时 B 永不启动。
+- 收据：3 判据（intro-restored / decorations-restored / rewind-diff）逐条独立落 `criteria-<role>.json`；列表产物托管 writer + 写读计数（对齐本清单「native 收据强制自检」第 1–4 条）。
+- 实现与窗口命令：`docs/current/issue297-a3-two-process-20261024.md`；双进程实机结果见该文档 §9（含日志 sha）。若双进程仍 0 数据，该节记录「双进程也失败」本身，不再由后续 lane 重复尝试。

@@ -1,5 +1,5 @@
 #requires -Version 7.0
-# lane #297-a1 tests-only runner: room enemy snapshot / rewind / respawn fixture.
+# lane #297-a1/#297-a3 tests-only runner: room enemy snapshot / rewind / respawn fixture.
 # Implemented on the #236-a1 skeleton. Self-written; no code/resource from
 # ETG-Gameplay-Dashboard (GPL-3.0-only) is copied or loaded.
 # Modes (exclusive): -List | -ValidateOnly | -CompileOnly | -PlanOnly |
@@ -26,7 +26,9 @@ param(
     [ValidateRange(1,60)][single]$Seconds = 8,
     [ValidateRange(1,240)][int]$ObserveFrames = 30,
     [ValidateRange(1025,65533)][int]$BasePort = 19441,
-    [ValidateRange(60,900)][int]$TimeoutSeconds = 300,
+    # #297-a3 hard gate 2: no window wait may use a short fixed deadline. The single window
+    # deadline is >=300 s (default 600 s) and a diagnostic line is printed every 5 s.
+    [ValidateRange(300,900)][int]$TimeoutSeconds = 600,
     [int]$Seed = 297297,
     [string]$OutputDirectory,
     [string]$CandidateManifest,
@@ -239,6 +241,153 @@ function Wait-LaunchChain {
     }
 }
 
+# ---- #297-a3 two-process orchestration helpers -----------------------------------------------
+# The runner never guesses a peer's state from a log tail: the fixture republishes the seven
+# values the hard gate names (menuFound/hasGameManager/isLoading/initialized/foyerMask/roster/
+# hosting/peers) plus its stage, and the runner prints them every 5 s.
+function Read-SessionStatus {
+    param([string]$Tree, [string]$Role)
+    if ([string]::IsNullOrEmpty($Tree) -or [string]::IsNullOrEmpty($Role)) { return $null }
+    $path = Join-Path $Tree ('session-status-' + $Role + '.json')
+    if (-not (Test-Path -LiteralPath $path)) { return $null }
+    try {
+        $text = Read-SharedText $path
+        if ([string]::IsNullOrEmpty($text)) { return $null }
+        return ($text | ConvertFrom-Json -Depth 20)
+    } catch { return $null }
+}
+
+function Format-SessionStatus {
+    param($Status, [string]$Role)
+    if ($null -eq $Status) { return ($Role + '[missing]') }
+    $named = @('menuFound','hasGameManager','isLoading','initialized','foyerMask','roster','hosting','peers')
+    $parts = @()
+    foreach ($key in $named) {
+        $property = $Status.PSObject.Properties[$key]
+        if ($null -eq $property) { $parts += ($key + '=?') } else { $parts += ($key + '=' + [string]$property.Value) }
+    }
+    $fields = @(
+        ('state=' + [string]$Status.state)
+        ('stage=' + [string]$Status.stage)
+        ('isClient=' + [string]$Status.isClient)
+        ('mySlot=' + [string]$Status.mySlot)
+        ('sessionStarted=' + [string]$Status.sessionStarted)
+        ('isFoyer=' + [string]$Status.isFoyer)
+        ('listenPort=' + [string]$Status.listenPort)
+        ($parts -join ',')
+        ('history=' + [string]$Status.historyWriteCount + '/' + [string]$Status.historyReadCount)
+    )
+    return ($Role + '[' + ($fields -join ',') + ']')
+}
+
+function Get-RoleExitText {
+    param($Owner)
+    if ($null -eq $Owner) { return 'not-started' }
+    try {
+        if (-not $Owner.process.HasExited) { return 'running' }
+        return [string]$Owner.process.ExitCode
+    } catch { return 'unknown' }
+}
+
+function Get-RoleReadyText {
+    param($Owner, [string]$Role)
+    if ($null -eq $Owner) { return 'not-started' }
+    try {
+        if (Test-Path -LiteralPath (Join-Path $Owner.tree ('fixture-ready-' + $Role + '.txt'))) { return 'lobby' }
+        return '-'
+    } catch { return '?' }
+}
+
+# Failure strings must carry values (hard gate 2): this is the shared value suffix.
+function Get-FailureValues {
+    param($Owners)
+    $parts = @()
+    foreach ($role in @('A','B')) {
+        $owner = @($Owners | Where-Object { $_.role -eq $role }) | Select-Object -First 1
+        if ($null -eq $owner) { $parts += ($role + '[not-started]'); continue }
+        $status = Read-SessionStatus -Tree $owner.tree -Role $role
+        if ($null -eq $status) {
+            $parts += ($role + '[no-status,exit=' + (Get-RoleExitText -Owner $owner) + ',ready=' + (Get-RoleReadyText -Owner $owner -Role $role) + ']')
+            continue
+        }
+        $fields = @(
+            ('state=' + [string]$status.state)
+            ('stage=' + [string]$status.stage)
+            ('menuFound=' + [string]$status.menuFound)
+            ('initialized=' + [string]$status.initialized)
+            ('isFoyer=' + [string]$status.isFoyer)
+            ('foyerMask=' + [string]$status.foyerMask)
+            ('roster=' + [string]$status.roster)
+            ('hosting=' + [string]$status.hosting)
+            ('peers=' + [string]$status.peers)
+            ('mySlot=' + [string]$status.mySlot)
+            ('sessionStarted=' + [string]$status.sessionStarted)
+            ('partyDoor=' + [string]$status.partyDoor)
+            ('exit=' + (Get-RoleExitText -Owner $owner))
+            ('ready=' + (Get-RoleReadyText -Owner $owner -Role $role))
+        )
+        $parts += ($role + '[' + ($fields -join ',') + ']')
+    }
+    return ($parts -join ' ')
+}
+
+function Write-WindowDiag {
+    param([string]$Run, [datetime]$StartedAt, $Owners, [string]$Phase)
+    $seconds = [math]::Round(((Get-Date) - $StartedAt).TotalSeconds, 1)
+    $parts = @()
+    $ready = @()
+    $exits = @()
+    foreach ($role in @('A','B')) {
+        $owner = @($Owners | Where-Object { $_.role -eq $role }) | Select-Object -First 1
+        $status = $null
+        if ($null -ne $owner) { $status = Read-SessionStatus -Tree $owner.tree -Role $role }
+        $parts += (Format-SessionStatus -Status $status -Role $role)
+        $ready += ($role + ':' + (Get-RoleReadyText -Owner $owner -Role $role))
+        $exits += ($role + ':' + (Get-RoleExitText -Owner $owner))
+    }
+    $line = ('diag t={0}s phase={1} {2} {3} ready {4} exit {5}' -f $seconds, $Phase, $parts[0], $parts[1], ($ready -join ' '), ($exits -join ' '))
+    try { Add-Content -LiteralPath (Join-Path $Run 'window-diag.log') -Value $line -Encoding utf8NoBOM } catch { }
+    # Returned (not written) so the caller decides between printing and embedding it in a failure
+    # string; a swallowed diagnostic line would be no evidence at all.
+    return $line
+}
+
+function Start-RoleProcess {
+    param([string]$Role, [string]$Run, [string]$Root, [string]$FixtureDll, $Manifest,
+        [string]$CandidateSha, [string]$DeployedSha, [string]$FixtureSha, [string]$NativeWindowId)
+    $tree = Join-Path $Root $Role
+    $identityPath = New-RoleTree -Tree $tree -Role $Role -Run $Run -FixtureDll $FixtureDll -CandidatePath $Manifest.retained.path -CandidateSha $CandidateSha -DeployedSha $DeployedSha -FixtureSha $FixtureSha -LaunchId $NativeWindowId
+    $logPath = Join-Path $tree 'player.log'
+    $arguments = New-LaunchArguments -Role $Role -Tree $tree -Root $Root -IdentityPath $identityPath -LogPath $logPath -WithSession
+    $process = Start-Process -FilePath (Join-Path $game 'EtG.exe') -WorkingDirectory $tree -ArgumentList $arguments -PassThru -WindowStyle Hidden
+    return [pscustomobject]@{
+        role = $Role; process = $process; tree = $tree; argv = $arguments; identity = $identityPath
+        chain = $null; chainLogTail = @(); firstSeen = [DateTime]::UtcNow
+    }
+}
+
+function Update-LaunchChain {
+    param($Owner, [string]$Run)
+    if ($null -eq $Owner -or $null -ne $Owner.chain) { return $null }
+    $logPath = Join-Path $Owner.tree 'BepInEx/LogOutput.log'
+    $text = Read-SharedText $logPath
+    $chain = [bool]($text -and ($text -match 'Chainloader started'))
+    $fixture = [bool]($text -and ($text -match 'Loading \[Room Snapshot Fixture'))
+    if (-not ($chain -and $fixture)) { return $null }
+    $Owner.chain = 'LAUNCH_CHAIN_OK'
+    $tail = @()
+    if ($text) { $tail = @((@($text -split "\r?\n")) | Select-Object -Last 20) }
+    $row = [ordered]@{
+        schema = 1; lane = '297-a3'; role = $Owner.role; tree = $Owner.tree; log = $logPath
+        logBytes = $(if (Test-Path -LiteralPath $logPath) { (Get-Item -LiteralPath $logPath).Length } else { 0 })
+        chainloaderStarted = $true; fixtureLoadingSeen = $true
+        waitedSeconds = [math]::Round(((Get-Date) - $Owner.firstSeen).TotalSeconds, 2)
+        logTail = $tail; status = 'LAUNCH_CHAIN_OK'; timestamp = (Get-Date).ToString('o')
+    }
+    Write-JsonFile (Join-Path $Run ('launch-chain-' + $Owner.role + '.json')) $row
+    return ('LAUNCH_CHAIN_OK role=' + $Owner.role + ' waited=' + $row.waitedSeconds + 's logBytes=' + $row.logBytes)
+}
+
 $actionsList = Resolve-ActionList
 $catalog = Read-Cases
 $cases = @()
@@ -256,7 +405,7 @@ for ($repeatIndex = 0; $repeatIndex -lt $Repeat; $repeatIndex++) {
 
 if ($List) {
     [pscustomobject]@{
-        lane = '297-a1'
+        lane = '297-a3'
         fixture = 'RealPlayRoomSnapshotFixture.cs'
         dto = 'RoomSnapshotReceipt.cs'
         modes = @('snapshot','rewind','respawn','intro')
@@ -279,7 +428,7 @@ if ($ValidateOnly) {
     if (-not $schema.'$schema') { throw "Schema has no dollar-schema marker." }
     [pscustomobject]@{
         status = 'INPUT_VALIDATED_NOT_RUN'
-        lane = '297-a1'
+        lane = '297-a3'
         mode = $Mode
         actions = $actionsList
         repeats = $Repeat
@@ -299,7 +448,7 @@ if ($ValidateOnly) {
 
 if ($CompileOnly) {
     $run = if (-not [string]::IsNullOrEmpty($OutputDirectory)) { [IO.Path]::GetFullPath($OutputDirectory) }
-        else { Join-Path $project ("build/lane-297-a1/compile-" + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
+        else { Join-Path $project ("build/lane-297-a3/compile-" + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
     $run = Assert-UnderProject $run
     if (Test-Path -LiteralPath $run) { throw "OutputDirectory must be fresh: $run" }
     $inputs = Join-Path $run 'inputs'
@@ -329,7 +478,7 @@ if ($CompileOnly) {
     $parseErrorCount = @($parseErrors).Count
     $record = [ordered]@{
         schema = 1
-        lane = '297-a1'
+        lane = '297-a3'
         issue = 297
         status = $(if ($compileCode -eq 0 -and $parseErrorCount -eq 0) { 'COMPILE_ONLY_PASS' } else { 'COMPILE_ONLY_FAIL' })
         exitCode = $compileCode
@@ -356,7 +505,7 @@ if ($CompileOnly) {
 
 if ($PlanOnly) {
     $run = if (-not [string]::IsNullOrEmpty($OutputDirectory)) { [IO.Path]::GetFullPath($OutputDirectory) }
-        else { Join-Path $project ("build/lane-297-a1/plan-" + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
+        else { Join-Path $project ("build/lane-297-a3/plan-" + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
     $run = Assert-UnderProject $run
     $null = New-Item -ItemType Directory -Path $run -Force
     $rolesList = @($Roles.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -364,7 +513,7 @@ if ($PlanOnly) {
     $estimatedWindowSeconds = 60 + $perRoleSeconds + 60
     $plan = [ordered]@{
         schema = 1
-        lane = '297-a1'
+        lane = '297-a3'
         issue = 297
         nativeWindowPlan = [ordered]@{
             windowId = $NativeWindowId
@@ -480,9 +629,23 @@ if ($AggregateSuite) {
         $analysisLog = @(& $Python $analyzerPath --suite $path --out $analysisPath 2>&1)
         $analysisExit = $LASTEXITCODE
     }
+    # #297-a3 product-window criteria: three independent rows written by the fixture
+    # (root/<role>/criteria-<role>.json). Reported here per role; a row that cannot be evaluated
+    # carries passed=false with an UNCOVERED(reason) string instead of a silent pass.
+    $criteriaPath = Join-Path (Split-Path -Parent $path) ('criteria-' + $(if ($suite.roleA) { 'A' } else { 'B' }) + '.json')
+    $criteriaRows = @()
+    if (Test-Path -LiteralPath $criteriaPath) {
+        $criteriaDoc = (Read-SharedText $criteriaPath | ConvertFrom-Json -Depth 20)
+        foreach ($row in @($criteriaDoc.criteria)) {
+            $criteriaRows += [ordered]@{ id = [string]$row.id; repeatIndex = [int]$row.repeatIndex; passed = [bool]$row.passed; observed = [string]$row.observed; reason = [string]$row.reason }
+            Write-Output ('CRITERIA id=' + [string]$row.id + ' repeat=' + [string]$row.repeatIndex + ' passed=' + [string]$row.passed + ' observed=' + [string]$row.observed)
+        }
+    } else {
+        $criteriaRows += [ordered]@{ id = 'missing'; repeatIndex = -1; passed = $false; observed = 'criteria file absent'; reason = 'INVALID(fixture:empty-list)' }
+    }
     $aggregate = [ordered]@{
         schema = 1
-        lane = '297-a1'
+        lane = '297-a3'
         issue = 297
         status = $(if ($analysisExit -eq 0) { 'SUITE_AGGREGATED' } else { 'SUITE_ANALYSIS_FAILED' })
         suiteResult = $path
@@ -492,6 +655,8 @@ if ($AggregateSuite) {
         actions = $actionsList
         repeats = $Repeat
         analysis = [ordered]@{ exitCode = $analysisExit; output = $analysisPath; log = @($analysisLog | ForEach-Object { "$_" }) }
+        criteria = @($criteriaRows)
+        criteriaPath = $criteriaPath
         cameraView = 'room'
         nativeUnityExecution = [bool]$suite.nativeUnityExecution
         productAcceptance = $false
@@ -535,7 +700,7 @@ if ($LaunchGame) {
         finally { $portProbe.Dispose() }
     }
     $run = if (-not [string]::IsNullOrEmpty($OutputDirectory)) { [IO.Path]::GetFullPath($OutputDirectory) }
-        else { Join-Path $project ("build/lane-297-a1/window-" + $NativeWindowId + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
+        else { Join-Path $project ("build/lane-297-a3/window-" + $NativeWindowId + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
     $run = Assert-UnderProject $run
     if (Test-Path -LiteralPath $run) { throw "OutputDirectory must be fresh: $run" }
     $manifest = Get-Content -LiteralPath $CandidateManifest -Raw | ConvertFrom-Json -Depth 40
@@ -549,7 +714,7 @@ if ($LaunchGame) {
     $fixtureSha = Get-FileSha256 $FixtureDll
     $launchPlan = [ordered]@{
         schema = 1
-        lane = '297-a1'
+        lane = '297-a3'
         issue = 297
         nativeWindowId = $NativeWindowId
         roles = $rolesList
@@ -591,53 +756,194 @@ if ($LaunchGame) {
     $root = Join-Path $run 'root'
     $owners = @()
     $launchRows = @()
+    $results = @()
+    $criteriaSummary = @()
+    $windowFailure = $null
+    $startedAt = Get-Date
+    $deadline = $startedAt.AddSeconds($TimeoutSeconds)
+    $launchPlan['sessionPlan'] = [ordered]@{
+        roles = $rolesList
+        basePort = $BasePort
+        roleAListenPort = $BasePort
+        roleBListenPort = ($BasePort + 1)
+        roleAConnect = 'autohost (no -etgm-connect)'
+        roleBConnect = ('127.0.0.1:' + $BasePort)
+        roleAArgs = @('-etgm-autohost', '-etgm-listen', ([string]$BasePort))
+        roleBArgs = @('-etgm-listen', ([string]($BasePort + 1)), '-etgm-connect', ('127.0.0.1:' + $BasePort))
+        bStartAnchor = 'role A session-status listening=true (UDP port bound)'
+        roleOrder = @('A', 'B')
+        timeoutSeconds = $TimeoutSeconds
+        diagnosticIntervalSeconds = 5
+    }
+    Write-JsonFile (Join-Path $run 'launch-plan.json') ([pscustomobject]$launchPlan)
     try {
-        foreach ($role in $rolesList) {
-            $tree = Join-Path $root $role
-            $identityPath = New-RoleTree -Tree $tree -Role $role -Run $run -FixtureDll $FixtureDll -CandidatePath $manifest.retained.path -CandidateSha $candidateSha -DeployedSha $deployedSha -FixtureSha $fixtureSha -LaunchId $NativeWindowId
-            $logPath = Join-Path $tree 'player.log'
-            $arguments = New-LaunchArguments -Role $role -Tree $tree -Root $root -IdentityPath $identityPath -LogPath $logPath -WithSession
-            $process = Start-Process -FilePath (Join-Path $game 'EtG.exe') -WorkingDirectory $tree -ArgumentList $arguments -PassThru -WindowStyle Hidden
-            $owners += [pscustomobject]@{ role = $role; process = $process; tree = $tree; started = $process.StartTime }
-            $launchRows += [ordered]@{ role = $role; pid = $process.Id; started = $process.StartTime.ToString('o'); argv = $arguments; identity = $identityPath }
-            $chain = Wait-LaunchChain -Tree $tree -Role $role -Seconds 30
-            Write-JsonFile (Join-Path $run ('launch-chain-' + $role + '.json')) $chain
-            if ($chain.status -ne 'LAUNCH_CHAIN_OK') {
-                throw ('INVALID(launch-chain): role ' + $role + ' log=' + $chain.log + ' chainloaderStarted=' + $chain.chainloaderStarted + ' fixtureLoadingSeen=' + $chain.fixtureLoadingSeen + ' (see launch-chain-' + $role + '.json for the last 20 log lines)')
+        # A first, with -etgm-autohost -etgm-listen. B is launched only after A reports a bound UDP
+        # port, never after A reaches the lobby: the a2 window started B from A's lobby marker and
+        # burned the whole window when A never got there.
+        $ownerA = Start-RoleProcess -Role 'A' -Run $run -Root $root -FixtureDll $FixtureDll -Manifest $manifest -CandidateSha $candidateSha -DeployedSha $deployedSha -FixtureSha $fixtureSha -NativeWindowId $NativeWindowId
+        $owners += $ownerA
+        $launchRows += [ordered]@{ role = 'A'; pid = $ownerA.process.Id; started = (Get-Date).ToUniversalTime().ToString('o'); argv = $ownerA.argv; identity = $ownerA.identity }
+        Write-Output ('ROLE_STARTED role=A pid=' + $ownerA.process.Id + ' listen=' + $BasePort + ' autohost=true')
+        $lastDiag = [DateTime]::MinValue
+        $bStarted = $false
+        while ($true) {
+            $now = Get-Date
+            if (($rolesList -contains 'B') -and (-not $bStarted)) {
+                $aStatus = Read-SessionStatus -Tree $ownerA.tree -Role 'A'
+                if ($null -ne $aStatus -and [string]$aStatus.listening -eq 'True') {
+                    $ownerB = Start-RoleProcess -Role 'B' -Run $run -Root $root -FixtureDll $FixtureDll -Manifest $manifest -CandidateSha $candidateSha -DeployedSha $deployedSha -FixtureSha $fixtureSha -NativeWindowId $NativeWindowId
+                    $owners += $ownerB
+                    $launchRows += [ordered]@{ role = 'B'; pid = $ownerB.process.Id; started = (Get-Date).ToUniversalTime().ToString('o'); argv = $ownerB.argv; identity = $ownerB.identity }
+                    $bStarted = $true
+                    Write-Output ('ROLE_STARTED role=B pid=' + $ownerB.process.Id + ' listen=' + ($BasePort + 1) + ' connect=127.0.0.1:' + $BasePort + ' anchor=A.listening state=' + [string]$aStatus.state + ' listenPort=' + [string]$aStatus.listenPort + ' historyRead=' + [string]$aStatus.historyReadCount)
+                }
             }
-            if ($role -eq 'A' -and $rolesList -contains 'B') {
-                $ready = Join-Path $tree 'fixture-ready-A.txt'
-                $deadline = (Get-Date).AddSeconds(120)
-                while (-not (Test-Path -LiteralPath $ready) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
-                if (-not (Test-Path -LiteralPath $ready)) { throw 'A did not write fixture-ready-A.txt; B not launched.' }
+            foreach ($owner in @($owners)) {
+                $chainLine = Update-LaunchChain -Owner $owner -Run $run
+                if (-not [string]::IsNullOrEmpty([string]$chainLine)) { Write-Output ([string]$chainLine) }
             }
-        }
-        $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
-        while (@($owners | Where-Object { -not $_.process.HasExited }).Count) {
-            if ((Get-Date) -gt $deadline) { throw 'Room snapshot native run timed out.' }
+            $alive = @($owners | Where-Object { -not $_.process.HasExited })
+            if ($alive.Count -eq 0) { break }
+            if ($now -ge $deadline) {
+                # Printed, not swallowed: the deadline diagnosis is the evidence for the window.
+                Write-Output (Write-WindowDiag -Run $run -StartedAt $startedAt -Owners $owners -Phase 'deadline')
+                $windowFailure = 'INVALID(window-deadline): seconds=' + $TimeoutSeconds + ' ' + (Get-FailureValues -Owners $owners)
+                break
+            }
+            if (($now - $lastDiag).TotalSeconds -ge 5) {
+                $lastDiag = $now
+                Write-Output (Write-WindowDiag -Run $run -StartedAt $startedAt -Owners $owners -Phase 'running')
+            }
             Start-Sleep -Milliseconds 500
         }
-        $results = @()
-        foreach ($ownerRow in $owners) {
-            if ($ownerRow.process.ExitCode -ne 0) { throw ('Game exit code ' + $ownerRow.process.ExitCode + ': ' + $ownerRow.role) }
-            $suitePath = Join-Path $ownerRow.tree 'suite-result.json'
-            if (-not (Test-Path -LiteralPath $suitePath)) { throw ('Suite result missing: ' + $ownerRow.role) }
-            $aggregateLog = @(& $PSCommandPath -AggregateSuite $suitePath -Python $Python -Repeat $Repeat -Actions ($actionsList -join ',') 2>&1)
-            $aggregateCode = $LASTEXITCODE
-            $results += [ordered]@{ role = $ownerRow.role; suiteResult = $suitePath; aggregateExit = $aggregateCode; log = @($aggregateLog | ForEach-Object { "$_" }) }
-        }
-        $launchPlan['status'] = 'NATIVE_LAUNCHED'
-        $launchPlan['launches'] = $launchRows
-        $launchPlan['results'] = $results
-        Write-JsonFile (Join-Path $run 'run-result.json') $launchPlan
-        Write-Output ('NATIVE_LAUNCHED roles=' + ($rolesList -join ',') + ' out=' + $run)
-        if (@($results | Where-Object { $_.aggregateExit -ne 0 }).Count -gt 0) { throw 'One or more roles failed suite aggregation.' }
+        Write-Output (Write-WindowDiag -Run $run -StartedAt $startedAt -Owners $owners -Phase 'exited')
+    } catch {
+        $windowFailure = 'INVALID(runner-exception): ' + $_.Exception.Message + ' ' + (Get-FailureValues -Owners $owners)
+        Write-Output (Write-WindowDiag -Run $run -StartedAt $startedAt -Owners $owners -Phase 'exception')
     } finally {
-        foreach ($ownerRow in $owners) {
-            try { if (-not $ownerRow.process.HasExited) { $ownerRow.process.Kill($true) } } catch { }
-            $ownerRow.process.Dispose()
+        foreach ($owner in $owners) {
+            try { if (-not $owner.process.HasExited) { $owner.process.Kill($true) } } catch { }
         }
     }
+    foreach ($owner in $owners) {
+        if ($null -eq $owner.chain) {
+            $logPath = Join-Path $owner.tree 'BepInEx/LogOutput.log'
+            $text = Read-SharedText $logPath
+            $tail = @()
+            if ($text) { $tail = @((@($text -split "\r?\n")) | Select-Object -Last 20) }
+            $row = [ordered]@{
+                schema = 1; lane = '297-a3'; role = $owner.role; tree = $owner.tree; log = $logPath
+                logExists = [bool](Test-Path -LiteralPath $logPath)
+                logBytes = $(if (Test-Path -LiteralPath $logPath) { (Get-Item -LiteralPath $logPath).Length } else { 0 })
+                chainloaderStarted = [bool]($text -and $text -match 'Chainloader started')
+                fixtureLoadingSeen = [bool]($text -and $text -match 'Loading \[Room Snapshot Fixture')
+                waitedSeconds = [math]::Round(((Get-Date) - $owner.firstSeen).TotalSeconds, 2)
+                logTail = $tail; status = 'LAUNCH_CHAIN_MISSING'; timestamp = (Get-Date).ToString('o')
+            }
+            Write-JsonFile (Join-Path $run ('launch-chain-' + $owner.role + '.json')) $row
+            if ($null -eq $windowFailure) {
+                $windowFailure = 'INVALID(launch-chain): role=' + $owner.role + ' logBytes=' + $row.logBytes + ' chainloaderStarted=' + $row.chainloaderStarted + ' fixtureLoadingSeen=' + $row.fixtureLoadingSeen + ' ' + (Get-FailureValues -Owners $owners)
+            }
+        }
+        $exitText = Get-RoleExitText -Owner $owner
+        $status = Read-SessionStatus -Tree $owner.tree -Role $owner.role
+        $readyText = Get-RoleReadyText -Owner $owner -Role $owner.role
+        $suitePath = Join-Path $owner.tree 'suite-result.json'
+        $criteriaPath = Join-Path $owner.tree ('criteria-' + $owner.role + '.json')
+        $checkPath = Join-Path $owner.tree ('write-read-check-' + $owner.role + '.json')
+        $suiteInfo = $null
+        $suiteStatus = $null
+        $aggregateCode = $null
+        $aggregateLog = @()
+        if (Test-Path -LiteralPath $suitePath) {
+            try {
+                $suite = (Read-SharedText $suitePath | ConvertFrom-Json -Depth 40)
+                $suiteStatus = [string]$suite.status
+                $suiteInfo = [ordered]@{ path = ('root/' + $owner.role + '/suite-result.json'); sha256 = (Get-FileSha256 $suitePath); status = $suiteStatus; cases = @($suite.cases).Count }
+            } catch {
+                $suiteStatus = 'UNREADABLE'
+                $suiteInfo = [ordered]@{ path = ('root/' + $owner.role + '/suite-result.json'); sha256 = (Get-FileSha256 $suitePath); status = 'UNREADABLE'; cases = -1 }
+                $aggregateLog = @('SUITE_UNREADABLE: ' + $_.Exception.Message)
+                $aggregateCode = 1
+                if ($null -eq $windowFailure) { $windowFailure = 'INVALID(fixture:suite-unreadable): role=' + $owner.role + ' ' + $_.Exception.Message }
+            }
+            if ($null -eq $aggregateCode) {
+                try {
+                    $global:LASTEXITCODE = 1
+                    $aggregateLog = @(& $PSCommandPath -AggregateSuite $suitePath -Python $Python -Repeat $Repeat -Actions ($actionsList -join ',') 2>&1)
+                    $aggregateCode = if ($null -eq $LASTEXITCODE) { 0 } else { $LASTEXITCODE }
+                } catch {
+                    $aggregateLog = @('AGGREGATE_EXCEPTION: ' + $_.Exception.Message)
+                    $aggregateCode = 1
+                }
+            }
+        } elseif ($null -eq $windowFailure) {
+            $windowFailure = 'INVALID(fixture:no-suite): role=' + $owner.role + ' exit=' + $exitText + ' ' + (Get-FailureValues -Owners $owners)
+        }
+        $roleCriteria = @()
+        if (Test-Path -LiteralPath $criteriaPath) {
+            $criteriaDoc = (Read-SharedText $criteriaPath | ConvertFrom-Json -Depth 20)
+            foreach ($row in @($criteriaDoc.criteria)) {
+                $roleCriteria += [ordered]@{ id = [string]$row.id; repeatIndex = [int]$row.repeatIndex; passed = [bool]$row.passed; observed = [string]$row.observed; reason = [string]$row.reason }
+                Write-Output ('CRITERIA role=' + $owner.role + ' id=' + [string]$row.id + ' repeat=' + [string]$row.repeatIndex + ' passed=' + [string]$row.passed + ' observed=' + [string]$row.observed + ' reason=' + [string]$row.reason)
+            }
+        }
+        $criteriaSummary += [ordered]@{ role = $owner.role; path = ('root/' + $owner.role + '/criteria-' + $owner.role + '.json'); count = @($roleCriteria).Count; items = @($roleCriteria) }
+        $writeReadOk = $null
+        if (Test-Path -LiteralPath $checkPath) {
+            $checkDoc = (Read-SharedText $checkPath | ConvertFrom-Json -Depth 20)
+            $writeReadOk = -not [bool]$checkDoc.writeReadInvalid
+            if ((-not $writeReadOk) -and ($null -eq $windowFailure)) {
+                $windowFailure = 'INVALID(fixture:write-read): role=' + $owner.role + ' rows=' + [string]$checkDoc.rowsWriteCount + ' see root/' + $owner.role + '/write-read-check-' + $owner.role + '.json'
+            }
+            foreach ($checkRow in @($checkDoc.rows)) {
+                Write-Output ('WRITEREAD role=' + $owner.role + ' artifact=' + [string]$checkRow.artifact + ' field=' + [string]$checkRow.field + ' write=' + [string]$checkRow.writeCount + ' read=' + [string]$checkRow.readCount + ' ok=' + [string]$checkRow.ok)
+            }
+        }
+        if (($exitText -ne 'running') -and ($exitText -ne '0') -and ($null -eq $windowFailure)) {
+            $windowFailure = 'FAIL_NATIVE(exit:' + $owner.role + '=' + $exitText + ') ' + (Get-FailureValues -Owners $owners)
+        }
+        $results += [ordered]@{
+            role = $owner.role; pid = $owner.process.Id; exitCode = $exitText; ready = $readyText
+            state = $(if ($null -ne $status) { [string]$status.state } else { 'missing' })
+            isFoyer = $(if ($null -ne $status) { [string]$status.isFoyer } else { $null })
+            peers = $(if ($null -ne $status) { [string]$status.peers } else { $null })
+            mySlot = $(if ($null -ne $status) { [string]$status.mySlot } else { $null })
+            suite = $suiteInfo; suiteStatus = $suiteStatus; aggregateExit = $aggregateCode
+            criteria = @($roleCriteria); writeReadOk = $writeReadOk
+            aggregateLog = @($aggregateLog | ForEach-Object { "$_" })
+        }
+    }
+    $classification = if ($null -ne $windowFailure) { $windowFailure } elseif (@($results | Where-Object { $_.suiteStatus -ne 'SNAPSHOT_OBSERVED' }).Count -gt 0) { 'INVALID(suite-status)' } else { 'NATIVE_COMPLETED' }
+    $windowResult = [ordered]@{
+        schema = 1
+        kind = 'room-snapshot-two-process-window'
+        lane = '297-a3'
+        issue = 297
+        nativeWindowId = $NativeWindowId
+        status = $classification
+        launchStartUtc = $startedAt.ToUniversalTime().ToString('o')
+        launchEndUtc = (Get-Date).ToUniversalTime().ToString('o')
+        launchSeconds = [math]::Round(((Get-Date) - $startedAt).TotalSeconds, 2)
+        timeoutSeconds = $TimeoutSeconds
+        roles = $rolesList
+        sessionPlan = $launchPlan['sessionPlan']
+        candidateSha256 = $candidateSha
+        deployedSha256 = $deployedSha
+        fixtureSha256 = $fixtureSha
+        externalMonitoringRecord = [ordered]@{ path = [IO.Path]::GetFullPath($ExternalMonitoringRecord); sha256 = (Get-FileSha256 $ExternalMonitoringRecord) }
+        launches = @($launchRows)
+        results = @($results)
+        criteria = @($criteriaSummary)
+        windowFailure = $windowFailure
+        productAcceptance = $false
+        diagLog = (Join-Path $run 'window-diag.log')
+    }
+    Write-JsonFile (Join-Path $run 'window-result.json') ([pscustomobject]$windowResult)
+    Write-Output ('WINDOW_RESULT status=' + $classification + ' out=' + $run)
+    foreach ($owner in $owners) { try { $owner.process.Dispose() } catch { } }
+    if ($null -ne $windowFailure) { throw $windowFailure }
+    if (@($results | Where-Object { $_.aggregateExit -ne 0 }).Count -gt 0) { throw 'One or more roles failed suite aggregation.' }
     return
 }
 
@@ -683,7 +989,7 @@ if ($SanityLaunch) {
         targetAssembly = $targetAssembly
     }
     $run = if (-not [string]::IsNullOrEmpty($OutputDirectory)) { [IO.Path]::GetFullPath($OutputDirectory) }
-        else { Join-Path $project ('build/lane-297-a2/' + $sanityId) }
+        else { Join-Path $project ('build/lane-297-a3/' + $sanityId) }
     $run = Assert-UnderProject $run
     $root = Join-Path $run 'root'
     $tree = Join-Path $root 'A'
@@ -697,7 +1003,7 @@ if ($SanityLaunch) {
         schema = 1
         kind = 'sanity-launch-plan'
         issue = 297
-        lane = '297-a2'
+        lane = '297-a3'
         sanityRunId = $sanityId
         fixtureDll = [IO.Path]::GetFullPath($FixtureDll)
         fixtureSha256 = $fixtureSha
@@ -734,7 +1040,7 @@ if ($SanityLaunch) {
         schema = 1
         kind = 'sanity-launch-argv'
         issue = 297
-        lane = '297-a2'
+        lane = '297-a3'
         sanityRunId = $sanityId
         executable = $loader.executable
         workingDirectory = $tree

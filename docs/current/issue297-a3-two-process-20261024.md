@@ -1,0 +1,131 @@
+# #297 lane a3：双进程编排（FI-010 修法验证，tests-only 实现说明）
+
+- 日期：2026-10-24 (+08) | owner：hephaestus-297-a3 | 票：#297
+- worktree：`G:/SteamLibrary/steamapps/common/Enter the Gungeon/etgm-297-a3`（分支 `wt/297-a3`，base `620359b`）
+- 范围：**只做双进程编排 + FI-010 修法验证**。改 `tests/run_room_snapshot_fixture.ps1`、`tests/RealPlayRoomSnapshotFixture.cs`、本文档、`docs/current/fixture-common-issues.md` 的 FI-010 条目。不改 `src/`、不改 `tests/RoomSnapshotReceipt.cs`（#297-a1 的 v1 DTO）、不碰共享三文件、不做部署。
+- 性质：tests-only。`productAcceptance` 恒 `false`；sanity 通过 ≠ 产品通过。
+
+## 1. 事实链（a1/a2 共 6 次窗口 0 产品数据的根因）
+
+| 证据 | 内容 |
+|---|---|
+| `build/lane-297-a1/abort-native-20261024-297-a1-w1.json` | 起了 EtG 但树内/游戏目录都没有 BepInEx 日志（argv 路径未引号，a2 已修） |
+| `build/lane-297-a2/attempt2-20261024-0520/suite-result.json` | sha256 `B31BAB6315301498948E805A5F0C7F4B50005512CBFF4125BAEFE42EE33B770B`，`INVALID(foyer:main-menu)`，cases=0，roleB=空 |
+| `build/lane-297-a2/attempt2-20261024-0520/launch-chain-A.json` | `LAUNCH_CHAIN_OK`：候选与夹具都真加载（`Loading [Room Snapshot Fixture 1.0.0]`） |
+| `build/lane-297-a2/attempt2-20261024-0520/player.log:344/348` | `Doing startup foyer checks!` / `Attempting to generate flow: Foyer Flow`；90 s 内无主菜单初始化 |
+| `src/EtgMultiplayerFoyerGate.cs:34-44` | prefix 拦截原生 `FoyerGungeonDoor.OnTriggered`，门禁改由 roster 统一触发 |
+| `src/EtgMultiplayerFoyerGate.cs:87-111` | `TickFoyerGate` 只在 host 端评估；`required>=2` 且全员在 party door 半径内才 `RequestLobbyStart()` |
+| 旧 runner（a2）| A 写 lobby ready 后才起 B ⇒ A 到不了 lobby 时 B 永不启动（单进程耗完整窗） |
+
+**根因（FI-010）**：单进程夹具与 mod 的 Foyer 门结构不兼容——门禁要求「lobby 全员到 party door」才开跑，一个人永远等不到满员；a2 又把「起 B」锚在 A 的 lobby ready 上，形成「A 等 B / B 等 A 启动」的耦合。再叠加夹具缺 `Foyer.DoIntroSequence=false`（主线所有 real-play 夹具都有这一句），主菜单初始化门可能整窗不开。
+
+## 2. 修法（本 lane 实现）
+
+### 2.1 会话与起停顺序（`tests/run_room_snapshot_fixture.ps1`）
+
+- A：`-etgm-autohost -etgm-listen 19441`；B：`-etgm-listen 19442 -etgm-connect 127.0.0.1:19441`（复刻 `tests/run_real_play_probe.ps1:1006-1009`）。
+- 起停：起 A → 等 A 的 `session-status-A.json` 里 `listening=true`（UDP 已绑定）→ 错峰起 B。**不再等 A 到 lobby**（a2 的耦合点）。
+- 端口/角色/会话显式化：`-BasePort 19441`（预检 19441/19442 free，占用即 `NO-GO(port-in-use)`，不换端口）、`-Roles A,B`、`suiteRunId=<UTC>-<role>`。
+- 单一窗口 deadline：`-TimeoutSeconds`（范围 300–900，默认 600）；窗口内**没有任何 <300s 的一次性 deadline**；每 5 s 一行诊断（数据源 = 夹具每 2 s 写的 `session-status-<role>.json`）：
+  `diag t=<s> phase=<..> A[state,stage,isClient,mySlot,sessionStarted,isFoyer,listenPort,menuFound,hasGameManager,isLoading,initialized,foyerMask,roster,hosting,peers,history] B[...] ready A:..,B:.. exit A:..,B:..`
+- failure 串一律带值（`Get-FailureValues`：state/stage/menuFound/initialized/isFoyer/foyerMask/roster/hosting/peers/mySlot/sessionStarted/partyDoor/exit/ready）。
+- 结果落盘：`launch-plan.json`、`launch-chain-<role>.json`、`window-diag.log`、`window-result.json`（含 `sessionPlan`、两端收据 sha、criteria）。
+
+### 2.2 夹具入场状态机（`tests/RealPlayRoomSnapshotFixture.cs`）
+
+1. **Awake**：`Foyer.DoIntroSequence=false`（主线 `RealPlayProbe.cs:165`、`FourPlayerScenario.cs:147` 同款）+ `Application.runInBackground=true`（双窗口不抢焦点），立刻写首份 `session-status-<role>.json`（`stage=armed`）。
+2. **boot 双锚点**：`主菜单 `Initialized`` **或** `角色选择已开（`Foyer.Instance.CurrentSelectedCharacterFlag != null`）`二者任一即推进；主菜单就绪时才反射调原生 `MainMenuFoyerController.NewGameInternal`。
+3. 选角（原生 `FoyerCharacterSelectFlag`）→ 等 `PrimaryPlayer`；写 `fixture-ready-<role>.txt`（`stage=lobby`）。
+4. 等 roster：mod 反射字段 `lobbyFoyerMask == lobbyMembers == (1<<roles)-1`。
+5. host `InitializeForRunWithSeed(seed)`；双方 `WarpToPoint(partyDoor.specRigidbody.UnitCenter + down*1.5 + slot 偏移)`（与 `src/EtgMultiplayerFoyerGate.cs:46-50` 的 `FoyerAssemblyPoint` 同点、与 `tests/RealPlayProbe.cs:1633-1634` 同侧的横向偏移），每秒重试；门禁自己 `RequestLobbyStart()` 后等 `!IsFoyer`。
+6. 进战斗房 → 原 case 流程（未改判据/阈值/收据形状）。
+
+> 所有等待都是无限循环（由 runner 窗口 deadline 兜底），失败分类由 runner 依据 status 值写 `INVALID(foyer:<stage>)` / `INVALID(window-deadline)` 等，不再由夹具自己 90 s 超时。
+
+### 2.3 产品 3 判据（`criteria-<role>.json`，逐条独立）
+
+每个 rewind case 产 3 行，互不清零：
+
+| id | 判据 | 证据 |
+|---|---|---|
+| `intro-restored` | reset + 重进房后同一房间且 `visibilityCurrent=true`、`entry.frame` 前进、敌人 >0 | guid/visibility/entryFrame/敌人数 |
+| `decorations-restored` | 所有 `decor[]` diff 相等（kind+位置≤1、present/visible/broken/materialState） | `decorDiffs/equal` |
+| `rewind-diff` | 所有 diff 行相等（room/enemy/decor；位置≤0.25、血量≤0.5） | `diffRows/equal` |
+
+- 无法评估的行写 `passed=false` + `UNCOVERED(...)`，不静默通过；空列表按 `INVALID(fixture:empty-list)` 分类。
+- v1 收据保持 `RoomSnapshotReceipt.cs` 的形状（本 lane 不改 DTO），3 判据走独立文件。
+
+### 2.4 no-jsonutil 与写读往返（硬门 7）
+
+- 新增列表产物（`session-status` 的 `history[]`、`criteria` 的 `criteria[]`、`write-read-check` 的 `rows[]`）全部由夹具自写托管 writer（手写 JSON + 转义）生成。
+- 每份写盘后立即读回并计数：`history` 计 `"seq":`、`criteria` 计 `"id":`、`rows` 计 `"artifact":`；`writeCount>0 且 readCount=0 ⇒ INVALID(fixture:empty-list)`，`readCount≠writeCount ⇒ INVALID(fixture:write-read)`。session-status 第二写把测得的计数写回同一文件，runner 直接打印。
+- v1 收据仍由 `JsonUtility` 写（契约形状）：写后读回比对 `suite.cases` ↔ `"caseId":`/`"receiptPath":`、每份 case 收据 `snapshots` ↔ `"path":`、`diffs` ↔ `"item":`，结果落 `write-read-check-<role>.json`；不等即 `INVALID(fixture:empty-list|write-read)`。
+
+## 3. 离线门（本 lane 实跑，未跑游戏）
+
+| 门 | 命令 / 产物 | 结果 |
+|---|---|---|
+| compile-only（rebase 后 HEAD `7bc00c8` 重建） | `-CompileOnly -OutputDirectory build/lane-297-a3/compile-20261024084500` | `COMPILE_ONLY_PASS exit=0 psParseErrors=0`；`EtgRoomSnapshotFixture.dll` sha256 `85DC7092DDFE14D6DF213AF5082067F46DD6CAA972EE64DA42B981B640E92316`（69,120 B）；`compile-result.json`。csc 未加 `/deterministic`，每次编译 MVID 不同 ⇒ 窗口必须用当次编译产物 |
+| PS7 AST（runner） | `Parser::ParseFile` | `PS_AST_ERRORS=0` |
+| PS7 AST（窗口助手） | `save-backup.ps1` / `save-compare.ps1` / launcher | 三者 `PS_AST_ERRORS=0` |
+| analyzer selftest | `python tests/analyze_room_snapshot.py --selftest` | `SELFTEST_PASS 8/8` |
+| List | `-List` | exit 0 |
+| ValidateOnly | `-ValidateOnly -Actions snapshot,rewind,respawn -Repeat 3 -Roles A,B` | `INPUT_VALIDATED_NOT_RUN`、caseCountPerRole=9、fixture 源 sha `4BEDEEAE…` |
+| PlanOnly | `-PlanOnly -Actions snapshot,rewind,respawn -Repeat 3 -Roles A,B` | `PLAN_ONLY cases=9 roles=A,B` |
+| SanityLaunch DryRun | `-SanityLaunch -SanityRunId sanity-native-20261024-gob3d7 -SanityTimeoutSeconds 90 … -DryRun` | `SANITY_DRY_RUN_NOT_LAUNCHED`、timeoutSeconds=90、outputDirectoryExists=false（`build/lane-297-a3/sanity-dryrun-gob3d7.json`） |
+| 产品 launcher DryRun | `launch-product-native-20261024-297-a3-gob3d8.ps1 -DryRun` | `CHECKER_AUTHORITATIVE=PASS`、`OUT_HAS_NONCE=True`、`RUNNER_DRYRUN exit=0`（splatKeys=19、extraKeys=0、duplicates=0、三旗=true） |
+
+## 4. sanity 窗（nonce `gob3d7`，≤120 s，只 A 端，prometheus 执行）
+
+```
+C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe -NoProfile
+  -File "G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-297-a3\tests\run_room_snapshot_fixture.ps1"
+  -SanityLaunch -SanityRunId sanity-native-20261024-gob3d7 -SanityTimeoutSeconds 90
+  -FixtureDll "G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-297-a3\build\lane-297-a3\compile-20261024084500\EtgRoomSnapshotFixture.dll"
+  -CandidateManifest "G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue4-20261024-051812063-3b802902\result.json"
+  -OutputDirectory "G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-297-a3\build\lane-297-a3\sanity-native-20261024-gob3d7"
+```
+
+通过条件（4 条全过才放行产品窗）：①树内 `BepInEx/LogOutput.log` 含 `Chainloader started` + `Loading [Room Snapshot Fixture`；②BepInEx root=树内，且游戏目录 `BepInEx/LogOutput.log` sha 前后不变；③`sanity-ready-A.json` 的 `suiteRunId/pid/role` 匹配；④进程自退出 `exit=0`。
+
+## 5. 产品窗（nonce `gob3d8`，双进程，prometheus 执行）
+
+```
+C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe -NoProfile
+  -File "G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-297-a3\build\lane-297-a3\launch-product-native-20261024-297-a3-gob3d8.ps1"
+  -Candidate "G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue4-20261024-051812063-3b802902\EtgMultiplayerMod.dll"
+  -ExternalMonitoringRecord "G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-297-a3\build\lane-297-a3\extmon-native-20261024-297-a3-gob3d8.json"
+  -OutputDirectory "G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-297-a3\build\lane-297-a3\window-native-20261024-297-a3-gob3d8"
+```
+
+- launcher splat（19 键，全部在 runner 参数表内）：`LaunchGame/UserAuthorizedLive/SaveProtectionWaived=true`、`Mode=room`、`Actions=snapshot,rewind,respawn`、`Repeat=3`、`RoleMode=actor`、`Roles=A,B`、`CameraView=room`、`Seconds=8`、`ObserveFrames=30`、`BasePort=19441`、`TimeoutSeconds=600`、`Python=python`、`CandidateManifest`、`FixtureDll`、`ExternalMonitoringRecord`、`NativeWindowId`、`OutputDirectory`。
+- 准入断言：`-Candidate` 必填 + sha 冻结 `4B41B945…1001`；dep 冻结 `54EB31AA…0341`；fixture `85DC7092…2316`；candidate manifest `ok=true/drift=false` 且 retained.sha 一致；extmon 存在（prometheus 窗内落，`tool=none/covered=false`）；out 必须新且含 GO nonce；EtG=0；19441/19442 可绑；采样器 0（隔 3 s 两次）。
+- 存档：开窗前 `save-backup.ps1` 备份 `%USERPROFILE%\AppData\LocalLow\Dodge Roll\Enter the Gungeon` → `<out>/save-backup/` + `<out>/save-backup.manifest.json`；窗后 `save-compare.ps1` **只比对不还原**（`<out>/save-compare.json`，`restored=false`）。
+- 预计墙钟：A 启动 ~35 s、B 错峰 ~2 s + 启动 ~35 s（重叠）、入场 ~60–120 s、18 份 case ~160 s、退场 ~10 s ⇒ 约 300–420 s；budget 600 s。
+
+## 6. 失败分类与回退
+
+| 情况 | 分类 | 处置 |
+|---|---|---|
+| 端口被占 | `NO-GO(port-in-use)` | 不换端口、不重试 |
+| 加载链断 | `INVALID(launch-chain)` | 带 logBytes/chainloaderStarted/fixtureLoadingSeen |
+| A 状态文件始终缺失 | `INVALID(window-deadline)` / `INVALID(fixture:no-suite)` | 带两端 state/stage/peers/exit |
+| B 连不上（mySlot=0/peers=0） | `INVALID(window-deadline)`（窗口满时） | 带 hosting/peers/mySlot/isClient |
+| Foyer 门仍不开跑 | `INVALID(window-deadline)` + state=`departing` | 带 foyerMask/roster/partyDoor/sessionStarted |
+| 写读计数不符 | `INVALID(fixture:empty-list|write-read)` | 带 artifact/field/write/read |
+| 产品判据不相等 | 收据 `diffs[]` + `criteria[]`（`passed=false` + reason） | 视 reason 归 FAIL_NATIVE 或 UNCOVERED |
+
+- 产品窗若仍 0 数据：收口「卡住了」，把「双进程也失败」写进 `docs/current/fixture-common-issues.md` FI-010（带 file:line 与日志 sha），不重跑、不改 `src/`、不降判据。
+
+## 7. UNCOVERED（如实保留）
+
+1. 3/4 人、24 Boss 不覆盖；本 lane 只 2 端。
+2. `SeekCombatRoom` 的 teleport 寻房路径一旦被用到会记 `ROOM_SEEK_TELEPORT:<room>`（不假定与自然走位等价）。
+3. 外部监测：prometheus 窗内记录 `tool=none/covered=false` ⇒ `UNCOVERED(no-coverage)`。
+4. 音频/材质像素/粒子观感仍只到对象级记录。
+5. 本 lane 离线门通过 ≠ 实机行为通过；sanity 通过只证明加载链与隔离。
+
+## 8. 清理
+
+- 收 lane 时删除：`build/lane-297-a3/`（compile、dryrun、窗口证据副本、存档备份）、worktree、分支 `wt/297-a3`。
+- 证据保留：`window-result.json` + `window-diag.log` + `root/*/session-status-*.json` + `root/*/criteria-*.json` + `root/*/suite-result.json`（按窗口需要复制到 prometheus 证据目录后再删）。

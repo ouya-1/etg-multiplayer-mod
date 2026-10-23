@@ -72,6 +72,21 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
     private int snapshotSeed = 297297;
     private object modInstance;
     private bool lobbyReadyWritten;
+    // #297-a3 two-process orchestration state. The runner starts B as soon as A reports a bound
+    // UDP port, so the fixture publishes its own state instead of making the runner guess from
+    // log tails. Every field here is a value, not a verdict (the verdicts stay in the receipts).
+    private string sessionStatusPath, sessionState = "armed", sessionFailure;
+    private readonly List<string> stageHistory = new List<string>();
+    private readonly List<string> criteriaRows = new List<string>();
+    private int statusWrites, statusReads;
+    private bool statusRoundtripOk = true;
+    private string statusRoundtripDetail = "";
+    private float nextStatusWriteAt, nextDiagLogAt;
+    private bool writeReadInvalid;
+    private readonly List<string> writeReadRows = new List<string>();
+    private int listeningPort;
+    private bool reflectedHosting, reflectedClient, reflectedSessionStarted, reflectedListening;
+    private int reflectedPeers, reflectedMask, reflectedMembers, reflectedSlot;
     private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
     private int stage;
     private string status = "STARTING", suiteStatus = "STARTING";
@@ -182,8 +197,24 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         launchStartedRealtime = Time.realtimeSinceStartup;
         nativeUnityExecution = true;
         active = true;
+        // #297-a3: every mainline real-play fixture skips the boot intro cutscene before the foyer
+        // menu can initialize (tests/RealPlayProbe.cs:165, tests/FourPlayerScenario.cs:147,
+        // tests/GenerationProbe.cs:32). Without it the menu only appears after
+        // FinalIntroSequenceManager finishes, and the #297-a2 window proved that gate can stay
+        // closed for a whole window (player.log: "Doing startup foyer checks!" then no main menu
+        // for 90 s while the foyer scene itself was up).
+        Foyer.DoIntroSequence = false;
+        // Two instances run at once: an unfocused window must keep ticking or the peer barrier and
+        // the roster handshake stall until the other side times out.
+        Application.runInBackground = true;
+        sessionStatusPath = Path.Combine(output, "session-status-" + role + ".json");
+        listeningPort = ArgInt("-etgm-listen", 0);
+        AddStage("armed pid=" + Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture)
+            + " listen=" + listeningPort.ToString(CultureInfo.InvariantCulture));
+        WriteSessionStatus(true);
         Logger.LogInfo("room-snapshot fixture armed role=" + role + " mode=" + mode + " actions=" + actionsCsv
-            + " repeat=" + repeat.ToString(CultureInfo.InvariantCulture) + " roleMode=" + roleMode);
+            + " repeat=" + repeat.ToString(CultureInfo.InvariantCulture) + " roleMode=" + roleMode
+            + " introSkipped=true runInBackground=true listen=" + listeningPort.ToString(CultureInfo.InvariantCulture));
     }
 
     private bool BuildActionList(string csv)
@@ -260,6 +291,10 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
             stage = 1;
             StartCoroutine(Run());
         }
+        // #297-a3: publish the two-process state on a fixed cadence (the runner reads it every 5 s
+        // and prints one diagnostic line per side). Writing from Update keeps it alive while the
+        // suite coroutine waits inside the foyer for the peer.
+        TickSessionStatus();
     }
 
     private IEnumerator Run()
@@ -417,6 +452,7 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         RoomSnapshotV1 after = Capture("after-" + actionName);
         AddSnapshot("after-" + actionName, after);
         Diff(baseline, after);
+        if (actionName == "rewind") EvaluateRewindCriteria(baseline, after);
         RunNegativeControls(baseline);
     }
 
@@ -481,82 +517,122 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
     // room. Nothing here fabricates a receipt or relaxes a case criterion.
     private IEnumerator EnterSharedRun()
     {
-        float deadline = Time.realtimeSinceStartup + 90f;
-        MainMenuFoyerController menu = null;
-        while (Time.realtimeSinceStartup < deadline)
+        // #297-a3 two-process orchestration. The fixture owns no deadline here: the runner has a
+        // single window deadline (-TimeoutSeconds, >=300 s) and prints one diagnostic line every
+        // 5 s from session-status-<role>.json. #297-a2 died on a fixture-side 90 s deadline; a
+        // shorter deadline inside the fixture is exactly the failure mode the hard gate forbids.
+        bool newGameRequested = false;
+        while (true)
         {
-            menu = UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>();
-            if (menu != null && GameManager.HasInstance && !GameManager.Instance.IsLoadingLevel
-                && MainMenuInitialized(menu)) break;
-            menu = null;
+            RefreshReflectedState();
+            if (CharacterSelectOpen())
+            {
+                SetState("select");
+                break;
+            }
+            if (!newGameRequested && MainMenuReady())
+            {
+                MethodInfo newGame = typeof(MainMenuFoyerController).GetMethod("NewGameInternal", Hidden);
+                if (newGame == null)
+                {
+                    FailFoyer("INVALID(foyer:new-game-hook)", "MainMenuFoyerController.NewGameInternal not found");
+                    yield break;
+                }
+                MainMenuFoyerController menu = UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>();
+                if (menu == null)
+                {
+                    // The menu compacted between the predicate and the call; retry next frame.
+                    yield return null;
+                    continue;
+                }
+                newGameRequested = true;
+                newGame.Invoke(menu, null);
+                AddStage("new-game-invoked menuFound=true initialized=true");
+                Logger.LogInfo("room-snapshot foyer: native NewGameInternal invoked (role=" + role + ")");
+            }
+            else if (!newGameRequested)
+            {
+                SetState("boot");
+            }
             yield return null;
-        }
-        if (menu == null)
-        {
-            FinishSuite("INVALID(foyer:main-menu)", "native main menu did not initialize");
-            yield break;
-        }
-        MethodInfo newGame = typeof(MainMenuFoyerController).GetMethod("NewGameInternal", Hidden);
-        if (newGame == null)
-        {
-            FinishSuite("INVALID(foyer:new-game-hook)", "MainMenuFoyerController.NewGameInternal not found");
-            yield break;
-        }
-        newGame.Invoke(menu, null);
-        deadline = Time.realtimeSinceStartup + 30f;
-        while (Time.realtimeSinceStartup < deadline
-            && (Foyer.Instance == null || Foyer.Instance.CurrentSelectedCharacterFlag == null)) yield return null;
-        if (Foyer.Instance == null || Foyer.Instance.CurrentSelectedCharacterFlag == null)
-        {
-            FinishSuite("INVALID(foyer:character-select)", "native character selector did not open");
-            yield break;
         }
         FoyerCharacterSelectFlag chosen = FindSelectableCharacter();
         if (chosen == null)
         {
-            FinishSuite("INVALID(foyer:character-select)", "no selectable native character for role " + role);
+            FailFoyer("INVALID(foyer:character-select)", "no selectable native character for role " + role);
             yield break;
         }
         Foyer.Instance.StartCoroutine(Foyer.Instance.OnSelectedCharacter(0f, chosen));
-        deadline = Time.realtimeSinceStartup + 30f;
-        while (Time.realtimeSinceStartup < deadline
-            && (GameManager.Instance == null || GameManager.Instance.PrimaryPlayer == null
-                || GameManager.Instance.PrimaryPlayer.IsInputOverridden)) yield return null;
-        if (GameManager.Instance == null || GameManager.Instance.PrimaryPlayer == null)
+        AddStage("character-selected path=" + chosen.CharacterPrefabPath);
+        while (GameManager.Instance == null || GameManager.Instance.PrimaryPlayer == null
+            || GameManager.Instance.PrimaryPlayer.IsInputOverridden)
         {
-            FinishSuite("INVALID(foyer:no-player)", "native player did not spawn in the foyer");
-            yield break;
+            if (GameManager.Instance == null && GameManager.HasInstance == false)
+            {
+                // GameManager can be mid-swap while the foyer scene loads; keep waiting, but keep
+                // the state file current so the runner's diagnostic line shows it.
+                SetState("player");
+            }
+            RefreshReflectedState();
+            yield return null;
         }
+        SetState("player");
         if (!lobbyReadyWritten)
         {
             lobbyReadyWritten = true;
             WriteReadyMarker("lobby");
+            AddStage("lobby-ready pid=" + Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture));
             Logger.LogInfo("room-snapshot ready written at lobby (role=" + role
                 + "); the case pipeline waits for the shared run and a combat room");
         }
         int memberMask = (1 << snapshotRoles.Count) - 1;
-        deadline = Time.realtimeSinceStartup + 90f;
-        while (Time.realtimeSinceStartup < deadline && !RosterReady(memberMask)) yield return null;
-        if (!RosterReady(memberMask))
+        AddStage("roster-wait mask=" + memberMask.ToString(CultureInfo.InvariantCulture));
+        SetState("roster");
+        while (!RosterReady(memberMask))
         {
-            FinishSuite("INVALID(foyer:roster)", "shared lobby roster never reached mask "
-                + memberMask.ToString(CultureInfo.InvariantCulture));
-            yield break;
+            RefreshReflectedState();
+            yield return null;
         }
+        AddStage("roster-ready mask=" + memberMask.ToString(CultureInfo.InvariantCulture));
         if (role == "A") GameManager.Instance.InitializeForRunWithSeed(snapshotSeed);
-        deadline = Time.realtimeSinceStartup + 90f;
+        SetState("departing");
+        AddStage("host-seeded seed=" + snapshotSeed.ToString(CultureInfo.InvariantCulture) + " role=" + role);
+        float nextWarpAt = 0f;
         while (GameManager.Instance.IsFoyer)
         {
-            if (Time.realtimeSinceStartup > deadline)
+            if (Time.realtimeSinceStartup >= nextWarpAt)
             {
-                FinishSuite("INVALID(foyer:departure-timeout)", "the party door never started the shared run");
-                yield break;
+                nextWarpAt = Time.realtimeSinceStartup + 1f;
+                WarpToPartyDoor();
             }
-            WarpToPartyDoor();
-            float slice = Time.realtimeSinceStartup + 2f;
-            while (GameManager.Instance.IsFoyer && Time.realtimeSinceStartup < slice) yield return null;
+            RefreshReflectedState();
+            yield return null;
         }
+        SetState("combat");
+        AddStage("shared-run-started isFoyer=false");
         Logger.LogInfo("room-snapshot entered the shared run; the case pipeline waits for a combat room");
+    }
+
+    private void FailFoyer(string invalidStatus, string reason)
+    {
+        sessionState = "invalid:" + invalidStatus;
+        sessionFailure = reason;
+        AddStage("fail " + invalidStatus + " " + reason);
+        WriteSessionStatus(true);
+        FinishSuite(invalidStatus, reason);
+    }
+
+    private bool MainMenuReady()
+    {
+        if (!GameManager.HasInstance || GameManager.Instance.IsLoadingLevel) return false;
+        MainMenuFoyerController menu = UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>();
+        return menu != null && MainMenuInitialized(menu);
+    }
+
+    private static bool CharacterSelectOpen()
+    {
+        try { return Foyer.Instance != null && Foyer.Instance.CurrentSelectedCharacterFlag != null; }
+        catch (Exception) { return false; }
     }
 
     private static bool MainMenuInitialized(MainMenuFoyerController menu)
@@ -610,6 +686,22 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         catch (Exception) { return null; }
     }
 
+    // IsClient is a private property on the plugin (src/EtgMultiplayerMod.cs:904), not a field;
+    // every other reflected name used here is a field. Read-only in both cases.
+    private object ModMember(string name)
+    {
+        object value = ModField(name);
+        if (value != null) return value;
+        if (modInstance == null) modInstance = FindModPluginInstance();
+        if (modInstance == null) return null;
+        try
+        {
+            PropertyInfo property = modInstance.GetType().GetProperty(name, Hidden);
+            return property == null ? null : property.GetValue(modInstance, null);
+        }
+        catch (Exception) { return null; }
+    }
+
     private bool RosterReady(int memberMask)
     {
         object foyerMask = ModField("lobbyFoyerMask");
@@ -635,10 +727,493 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
             try { slot = Convert.ToInt32(slotValue, CultureInfo.InvariantCulture); }
             catch (Exception) { slot = 0; }
         }
+        // Same assembly point the product gate itself measures from
+        // (src/EtgMultiplayerFoyerGate.cs:46-50 FoyerAssemblyPoint = door centre + down * 1.5) and
+        // the same lateral spread the probe uses (tests/RealPlayProbe.cs:1633-1634), so two players
+        // do not overlap into one collider.
         Vector2 point = door.specRigidbody.UnitCenter + Vector2.down * 1.5f
-            + new Vector2((slot % 2) - 0.5f, -(slot / 2));
+            + new Vector2((slot % 2) - 0.5f, -(slot / 2)) + Vector2.right * (slot * 0.6f);
         try { player.WarpToPoint(point, false, true); }
         catch (Exception) { }
+    }
+
+    /// <summary>
+    /// Reflects the mod's own session fields every tick and republishes them in
+    /// session-status-&lt;role&gt;.json. Read-only: the fixture never writes a product field.
+    /// </summary>
+    private void RefreshReflectedState()
+    {
+        try
+        {
+            object hosting = ModField("hosting");
+            object client = ModMember("IsClient");
+            object started = ModField("sessionStarted");
+            object peers = ModField("peers");
+            object mask = ModField("lobbyFoyerMask");
+            object members = ModField("lobbyMembers");
+            object slot = ModField("mySlot");
+            object link = ModField("link");
+            object port = ModField("boundPort");
+            reflectedHosting = hosting != null && Convert.ToBoolean(hosting, CultureInfo.InvariantCulture);
+            reflectedClient = client != null && Convert.ToBoolean(client, CultureInfo.InvariantCulture);
+            reflectedSessionStarted = started != null && Convert.ToBoolean(started, CultureInfo.InvariantCulture);
+            reflectedPeers = CounterValue(peers);
+            reflectedMask = CounterValue(mask);
+            reflectedMembers = CounterValue(members);
+            reflectedSlot = CounterValue(slot);
+            string linkText = link == null ? "" : Convert.ToString(link, CultureInfo.InvariantCulture);
+            int bound = CounterValue(port);
+            if (bound > 0) listeningPort = bound;
+            // "listening" is the anchor the runner uses to launch B: the host session is open and its
+            // UDP port is bound (link=Listening, or a concrete boundPort). It must never be inferred
+            // from the lobby state, which is exactly the a2 coupling that cost a whole window.
+            reflectedListening = reflectedHosting && !reflectedClient
+                && (linkText.IndexOf("Listening", StringComparison.OrdinalIgnoreCase) >= 0 || bound > 0);
+        }
+        catch (Exception) { }
+    }
+
+    private static int CounterValue(object value)
+    {
+        if (value == null) return -1;
+        try
+        {
+            // C#5 (Unity 2017.4): no pattern matching; cast instead.
+            System.Collections.ICollection collection = value as System.Collections.ICollection;
+            if (collection != null) return collection.Count;
+            return Convert.ToInt32(value, CultureInfo.InvariantCulture);
+        }
+        catch (Exception) { return -1; }
+    }
+
+    private void AddStage(string detail)
+    {
+        if (stageHistory.Count >= 64) stageHistory.RemoveAt(0);
+        stageHistory.Add(DateTime.UtcNow.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture) + "|" + detail);
+    }
+
+    private void SetState(string value)
+    {
+        if (String.Equals(sessionState, value, StringComparison.Ordinal)) return;
+        sessionState = value;
+        AddStage("state=" + value);
+    }
+
+    private void TickSessionStatus()
+    {
+        if (String.IsNullOrEmpty(sessionStatusPath)) return;
+        if (Time.realtimeSinceStartup < nextStatusWriteAt) return;
+        nextStatusWriteAt = Time.realtimeSinceStartup + 2f;
+        RefreshReflectedState();
+        WriteSessionStatus(false);
+        if (Time.realtimeSinceStartup >= nextDiagLogAt)
+        {
+            nextDiagLogAt = Time.realtimeSinceStartup + 5f;
+            Logger.LogInfo("room-snapshot diag role=" + role + " " + DiagnosticFields());
+        }
+    }
+
+    private string DiagnosticFields()
+    {
+        return "stage=" + sessionState
+            + " menuFound=" + BoolText(UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>() != null)
+            + " hasGameManager=" + BoolText(GameManager.HasInstance)
+            + " isLoading=" + BoolText(GameManager.HasInstance && GameManager.Instance.IsLoadingLevel)
+            + " initialized=" + BoolText(MenuInitializedSafe())
+            + " foyerMask=" + reflectedMask.ToString(CultureInfo.InvariantCulture)
+            + " roster=" + reflectedMembers.ToString(CultureInfo.InvariantCulture)
+            + " hosting=" + BoolText(reflectedHosting)
+            + " peers=" + reflectedPeers.ToString(CultureInfo.InvariantCulture)
+            + " isClient=" + BoolText(reflectedClient)
+            + " mySlot=" + reflectedSlot.ToString(CultureInfo.InvariantCulture)
+            + " sessionStarted=" + BoolText(reflectedSessionStarted)
+            + " listening=" + BoolText(reflectedListening)
+            + " listen=" + listeningPort.ToString(CultureInfo.InvariantCulture)
+            + " isFoyer=" + BoolText(GameManager.HasInstance && GameManager.Instance.IsFoyer)
+            + " charSelect=" + BoolText(CharacterSelectOpen())
+            + " doIntroSequence=" + BoolText(Foyer.DoIntroSequence)
+            + " doMainMenu=" + BoolText(Foyer.DoMainMenu)
+            + " history=" + stageHistory.Count.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static bool MenuInitializedSafe()
+    {
+        MainMenuFoyerController menu = UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>();
+        return menu != null && MainMenuInitialized(menu);
+    }
+
+    private static string BoolText(bool value)
+    {
+        return value ? "True" : "False";
+    }
+
+    // JSON literals are lowercase; BoolText is for human/log/console fields only.
+    private static string JsonBool(bool value)
+    {
+        return value ? "true" : "false";
+    }
+
+    // ---- managed JSON writer (#297-a3 hard gate 7) -------------------------------------------
+    // Unity's JsonUtility silently drops List<T> on both directions in this engine build (FI-001),
+    // so every list-bearing artifact this lane adds is written by this hand-rolled writer and then
+    // read back: writeCount/readCount are compared and an empty readback is INVALID(fixture:empty-list),
+    // never a silent pass. The v1 receipts keep their contract shape (JsonUtility) but the same
+    // readback check runs over each list they contain.
+    private static string JsonStr(string value)
+    {
+        if (value == null) return "null";
+        StringBuilder text = new StringBuilder(value.Length + 2);
+        text.Append('"');
+        for (int i = 0; i < value.Length; i++)
+        {
+            char c = value[i];
+            switch (c)
+            {
+                case '"': text.Append("\\\""); break;
+                case '\\': text.Append("\\\\"); break;
+                case '\n': text.Append("\\n"); break;
+                case '\r': text.Append("\\r"); break;
+                case '\t': text.Append("\\t"); break;
+                default:
+                    if (c < 32) text.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+                    else text.Append(c);
+                    break;
+            }
+        }
+        text.Append('"');
+        return text.ToString();
+    }
+
+    private static void JsonField(StringBuilder text, string name, string rawValue, bool comma)
+    {
+        text.Append("  \"").Append(name).Append("\": ").Append(rawValue);
+        if (comma) text.Append(',');
+        text.Append('\n');
+    }
+
+    private static string ReadTextShared(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return null;
+            using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (StreamReader reader = new StreamReader(stream))
+            {
+                return reader.ReadToEnd();
+            }
+        }
+        catch (Exception) { return null; }
+    }
+
+    private static int CountToken(string text, string token)
+    {
+        if (String.IsNullOrEmpty(text) || String.IsNullOrEmpty(token)) return 0;
+        int count = 0, at = 0;
+        while (true)
+        {
+            int found = text.IndexOf(token, at, StringComparison.Ordinal);
+            if (found < 0) break;
+            count++;
+            at = found + token.Length;
+        }
+        return count;
+    }
+
+    private void WriteSessionStatus(bool force)
+    {
+        if (String.IsNullOrEmpty(sessionStatusPath)) return;
+        try
+        {
+            Directory.CreateDirectory(output);
+            StringBuilder history = new StringBuilder();
+            for (int i = 0; i < stageHistory.Count; i++)
+            {
+                if (i > 0) history.Append(',');
+                history.Append("{\"seq\":").Append(i.ToString(CultureInfo.InvariantCulture))
+                    .Append(",\"line\":").Append(JsonStr(stageHistory[i])).Append('}');
+            }
+            StringBuilder body = new StringBuilder();
+            body.Append("{\n");
+            JsonField(body, "schema", "1", true);
+            JsonField(body, "kind", JsonStr("room-snapshot-session-status"), true);
+            JsonField(body, "issue", issue.ToString(CultureInfo.InvariantCulture), true);
+            JsonField(body, "lane", JsonStr("297-a3"), true);
+            JsonField(body, "role", JsonStr(role), true);
+            JsonField(body, "mode", JsonStr(mode), true);
+            JsonField(body, "pid", Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture), true);
+            JsonField(body, "utc", JsonStr(DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture)), true);
+            JsonField(body, "frame", Time.frameCount.ToString(CultureInfo.InvariantCulture), true);
+            JsonField(body, "suiteRunId", JsonStr(suiteRunId), true);
+            JsonField(body, "state", JsonStr(sessionState), true);
+            JsonField(body, "failure", JsonStr(sessionFailure == null ? "" : sessionFailure), true);
+            JsonField(body, "stage", JsonStr(sessionState), true);
+            // JSON literals are lowercase (a "True" here would make the runner's
+            // ConvertFrom-Json fail and B would never be launched).
+            JsonField(body, "menuFound", JsonBool(UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>() != null), true);
+            JsonField(body, "hasGameManager", JsonBool(GameManager.HasInstance), true);
+            JsonField(body, "isLoading", JsonBool(GameManager.HasInstance && GameManager.Instance.IsLoadingLevel), true);
+            JsonField(body, "initialized", JsonBool(MenuInitializedSafe()), true);
+            JsonField(body, "foyerMask", reflectedMask.ToString(CultureInfo.InvariantCulture), true);
+            JsonField(body, "roster", reflectedMembers.ToString(CultureInfo.InvariantCulture), true);
+            JsonField(body, "hosting", JsonBool(reflectedHosting), true);
+            JsonField(body, "peers", reflectedPeers.ToString(CultureInfo.InvariantCulture), true);
+            JsonField(body, "isClient", JsonBool(reflectedClient), true);
+            JsonField(body, "mySlot", reflectedSlot.ToString(CultureInfo.InvariantCulture), true);
+            JsonField(body, "sessionStarted", JsonBool(reflectedSessionStarted), true);
+            JsonField(body, "listening", JsonBool(reflectedListening), true);
+            JsonField(body, "listenPort", listeningPort.ToString(CultureInfo.InvariantCulture), true);
+            JsonField(body, "isFoyer", JsonBool(GameManager.HasInstance && GameManager.Instance.IsFoyer), true);
+            JsonField(body, "charSelect", JsonBool(CharacterSelectOpen()), true);
+            JsonField(body, "doIntroSequence", JsonBool(Foyer.DoIntroSequence), true);
+            JsonField(body, "doMainMenu", JsonBool(Foyer.DoMainMenu), true);
+            JsonField(body, "primaryPlayer", JsonBool(GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null), true);
+            JsonField(body, "partyDoor", JsonBool(ModField("foyerPartyDoor") != null), true);
+            JsonField(body, "historyWriteCount", "-1", true);
+            JsonField(body, "historyReadCount", "-1", true);
+            JsonField(body, "roundtripOk", "false", true);
+            JsonField(body, "history", "[" + history.ToString() + "]", false);
+            body.Append("}\n");
+            File.WriteAllText(sessionStatusPath, body.ToString(), new UTF8Encoding(false));
+            string readBack = ReadTextShared(sessionStatusPath);
+            int writeCount = stageHistory.Count;
+            int readCount = CountToken(readBack, "\"seq\":");
+            statusWrites++;
+            statusReads = readCount;
+            statusRoundtripOk = readCount == writeCount && (writeCount == 0 || readCount > 0);
+            statusRoundtripDetail = "history writeCount=" + writeCount.ToString(CultureInfo.InvariantCulture)
+                + " readCount=" + readCount.ToString(CultureInfo.InvariantCulture)
+                + " ok=" + BoolText(statusRoundtripOk);
+            if (!statusRoundtripOk)
+            {
+                writeReadInvalid = true;
+                writeReadRows.Add("session-status-" + role + ".json|history|" + writeCount.ToString(CultureInfo.InvariantCulture)
+                    + "|" + readCount.ToString(CultureInfo.InvariantCulture) + "|false");
+                Logger.LogError("room-snapshot session status roundtrip failed: " + statusRoundtripDetail);
+            }
+            // Fill the measured counts into the same file (second write of the same content plus
+            // counts), so the runner can print write/read instead of a verdict it cannot see.
+            string finalized = readBack
+                .Replace("  \"historyWriteCount\": -1", "  \"historyWriteCount\": " + writeCount.ToString(CultureInfo.InvariantCulture))
+                .Replace("  \"historyReadCount\": -1", "  \"historyReadCount\": " + readCount.ToString(CultureInfo.InvariantCulture))
+                .Replace("  \"roundtripOk\": false", "  \"roundtripOk\": " + (statusRoundtripOk ? "true" : "false"));
+            if (!String.Equals(finalized, readBack, StringComparison.Ordinal))
+            {
+                File.WriteAllText(sessionStatusPath, finalized, new UTF8Encoding(false));
+            }
+            if (force) Logger.LogInfo("room-snapshot session status written " + statusRoundtripDetail + " state=" + sessionState);
+        }
+        catch (Exception statusError)
+        {
+            Logger.LogWarning("room-snapshot session status write failed: " + statusError.Message);
+        }
+    }
+
+    private void AppendCriterion(string id, int repeatIndex, bool passed, string expected, string observed, string reason)
+    {
+        StringBuilder row = new StringBuilder();
+        row.Append("{\"id\":").Append(JsonStr(id))
+            .Append(",\"repeatIndex\":").Append(repeatIndex.ToString(CultureInfo.InvariantCulture))
+            .Append(",\"passed\":").Append(passed ? "true" : "false")
+            .Append(",\"expected\":").Append(JsonStr(expected))
+            .Append(",\"observed\":").Append(JsonStr(observed))
+            .Append(",\"reason\":").Append(JsonStr(reason))
+            .Append('}');
+        criteriaRows.Add(row.ToString());
+        Logger.LogInfo("room-snapshot criterion id=" + id + " repeat=" + repeatIndex.ToString(CultureInfo.InvariantCulture)
+            + " passed=" + BoolText(passed) + " expected=" + expected + " observed=" + observed + " reason=" + reason);
+    }
+
+    // #297-a3 product-window criteria. Three rows, each evaluated from its own evidence and never
+    // short-circuited by the others: (1) the room intro/enemy layer came back after the vanilla
+    // reset, (2) every sampled decoration row came back equal, (3) every rewind diff row is equal.
+    private void EvaluateRewindCriteria(RoomSnapshotV1 baseline, RoomSnapshotV1 after)
+    {
+        string baseGuid = baseline == null || baseline.room == null ? null : baseline.room.guid;
+        string afterGuid = after == null || after.room == null ? null : after.room.guid;
+        int baseEnemies = baseline == null || baseline.enemies == null ? 0 : baseline.enemies.Count;
+        int afterEnemies = after == null || after.enemies == null ? 0 : after.enemies.Count;
+        bool sameRoom = !String.IsNullOrEmpty(baseGuid) && String.Equals(baseGuid, afterGuid, StringComparison.Ordinal);
+        bool current = after != null && after.room != null && after.room.visibilityCurrent;
+        bool advanced = baseline != null && after != null && baseline.entry != null && after.entry != null
+            && after.entry.frame > baseline.entry.frame;
+        bool introOk = sameRoom && current && advanced && afterEnemies > 0;
+        AppendCriterion("intro-restored", currentRepeatIndex, introOk,
+            "same room guid, visibilityCurrent=true, entry.frame advanced, enemies>0",
+            "baselineGuid=" + (baseGuid == null ? "null" : baseGuid) + " afterGuid=" + (afterGuid == null ? "null" : afterGuid)
+                + " visibilityCurrent=" + BoolText(current) + " entryFrame="
+                + (after != null && after.entry != null ? after.entry.frame.ToString(CultureInfo.InvariantCulture) : "null")
+                + " baselineEntryFrame=" + (baseline != null && baseline.entry != null ? baseline.entry.frame.ToString(CultureInfo.InvariantCulture) : "null")
+                + " baselineEnemies=" + baseEnemies.ToString(CultureInfo.InvariantCulture)
+                + " afterEnemies=" + afterEnemies.ToString(CultureInfo.InvariantCulture),
+            introOk ? "native reset + re-entry restored the room's intro/enemy layer"
+                : (afterEnemies == 0 ? "UNCOVERED(no-enemies-after-rewind)" : "room/intro state did not return after the vanilla reset"));
+        int decorTotal = 0, decorEqual = 0, total = 0, equal = 0;
+        for (int i = 0; i < diffs.Count; i++)
+        {
+            if (diffs[i] == null) continue;
+            total++;
+            if (diffs[i].equal) equal++;
+            if (diffs[i].item != null && diffs[i].item.StartsWith("decor[", StringComparison.Ordinal))
+            {
+                decorTotal++;
+                if (diffs[i].equal) decorEqual++;
+            }
+        }
+        bool decorOk = decorTotal > 0 && decorEqual == decorTotal;
+        AppendCriterion("decorations-restored", currentRepeatIndex, decorOk,
+            "every decor[] diff equal (kind+position<=1, present/visible/broken/materialState)",
+            "decorDiffs=" + decorTotal.ToString(CultureInfo.InvariantCulture)
+                + " equal=" + decorEqual.ToString(CultureInfo.InvariantCulture),
+            decorOk ? "all sampled decoration rows came back equal"
+                : (decorTotal == 0 ? "UNCOVERED(no-decorations-sampled)" : "decoration rows did not come back equal after the vanilla reset"));
+        bool allOk = total > 0 && equal == total;
+        AppendCriterion("rewind-diff", currentRepeatIndex, allOk,
+            "every diff row equal (room/enemy/decor)",
+            "diffRows=" + total.ToString(CultureInfo.InvariantCulture)
+                + " equal=" + equal.ToString(CultureInfo.InvariantCulture),
+            allOk ? "baseline vs after-rewind equal on every sampled row"
+                : (total == 0 ? "UNCOVERED(no-diff-rows)" : "rewind unequal on "
+                    + (total - equal).ToString(CultureInfo.InvariantCulture) + " row(s)"));
+    }
+
+    private void AddWriteReadRow(string artifact, string field, int writeCount, int readCount, bool ok)
+    {
+        writeReadRows.Add(artifact + "|" + field + "|" + writeCount.ToString(CultureInfo.InvariantCulture)
+            + "|" + readCount.ToString(CultureInfo.InvariantCulture) + "|" + BoolText(ok));
+        if (!ok)
+        {
+            writeReadInvalid = true;
+            string reason = writeCount > 0 && readCount == 0 ? "INVALID(fixture:empty-list)" : "INVALID(fixture:write-read)";
+            string token = reason + ":" + artifact + ":" + field;
+            if (!suiteUncovered.Contains(token)) suiteUncovered.Add(token);
+            Logger.LogError("room-snapshot write-read " + reason + " artifact=" + artifact + " field=" + field
+                + " writeCount=" + writeCount.ToString(CultureInfo.InvariantCulture)
+                + " readCount=" + readCount.ToString(CultureInfo.InvariantCulture));
+        }
+    }
+
+    private void WriteCriteriaFile()
+    {
+        if (String.IsNullOrEmpty(output)) return;
+        try
+        {
+            StringBuilder body = new StringBuilder();
+            body.Append("{\n");
+            JsonField(body, "schema", "1", true);
+            JsonField(body, "kind", JsonStr("room-snapshot-criteria"), true);
+            JsonField(body, "issue", issue.ToString(CultureInfo.InvariantCulture), true);
+            JsonField(body, "lane", JsonStr("297-a3"), true);
+            JsonField(body, "suiteRunId", JsonStr(suiteRunId), true);
+            JsonField(body, "role", JsonStr(role), true);
+            JsonField(body, "pid", Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture), true);
+            JsonField(body, "suiteStatus", JsonStr(suiteStatus), true);
+            JsonField(body, "utc", JsonStr(DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture)), true);
+            JsonField(body, "criteriaWriteCount", criteriaRows.Count.ToString(CultureInfo.InvariantCulture), true);
+            JsonField(body, "criteria", "[" + String.Join(",", criteriaRows.ToArray()) + "]", false);
+            body.Append("}\n");
+            string path = Path.Combine(output, "criteria-" + role + ".json");
+            File.WriteAllText(path, body.ToString(), new UTF8Encoding(false));
+            string readBack = ReadTextShared(path);
+            int writeCount = criteriaRows.Count;
+            int readCount = CountToken(readBack, "\"id\":");
+            if (writeCount == 0)
+            {
+                // An empty criteria list is a classified outcome, never a silent pass. When cases
+                // never ran the suite already carries its own INVALID; when the suite claims
+                // SNAPSHOT_OBSERVED with no criteria rows the fixture itself is broken.
+                string emptyState = String.Equals(suiteStatus, StatusObserved, StringComparison.Ordinal)
+                    ? "INVALID(fixture:empty-list)" : "N/A(no-cases)";
+                if (emptyState.StartsWith("INVALID", StringComparison.Ordinal))
+                {
+                    writeReadInvalid = true;
+                    suiteUncovered.Add(emptyState);
+                }
+                AddWriteReadRow("criteria-" + role + ".json", "id", 0, readCount, readCount == 0);
+                Logger.LogInfo("room-snapshot criteria empty state=" + emptyState + " readCount=" + readCount.ToString(CultureInfo.InvariantCulture));
+                return;
+            }
+            AddWriteReadRow("criteria-" + role + ".json", "id", writeCount, readCount, writeCount == readCount && readCount > 0);
+            Logger.LogInfo("room-snapshot criteria written count=" + writeCount.ToString(CultureInfo.InvariantCulture)
+                + " readCount=" + readCount.ToString(CultureInfo.InvariantCulture));
+        }
+        catch (Exception criteriaError)
+        {
+            Logger.LogError("room-snapshot criteria write failed: " + criteriaError.ToString());
+            AddWriteReadRow("criteria-" + role + ".json", "id", criteriaRows.Count, -1, false);
+        }
+    }
+
+    // The v1 receipts stay on JsonUtility (contract shape), so the dropped-list risk is closed by
+    // reading each written file back and comparing list lengths instead of trusting the writer.
+    private void VerifyWrittenJsonLists()
+    {
+        try
+        {
+            string suitePath = Path.Combine(output, "suite-result.json");
+            string suiteText = ReadTextShared(suitePath);
+            int suiteCasesWritten = suiteCases.Count;
+            AddWriteReadRow("suite-result.json", "caseId", suiteCasesWritten, CountToken(suiteText, "\"caseId\":"), suiteCasesWritten == CountToken(suiteText, "\"caseId\":"));
+            AddWriteReadRow("suite-result.json", "receiptPath", suiteCasesWritten, CountToken(suiteText, "\"receiptPath\":"), suiteCasesWritten == CountToken(suiteText, "\"receiptPath\":"));
+            for (int i = 0; i < suiteCases.Count; i++)
+            {
+                string relative = suiteCases[i].receiptPath;
+                if (String.IsNullOrEmpty(relative)) continue;
+                string text = ReadTextShared(Path.Combine(output, relative));
+                AddWriteReadRow(relative, "path", suiteCases[i].snapshotCount,
+                    CountToken(text, "\"path\":"), suiteCases[i].snapshotCount == CountToken(text, "\"path\":"));
+                AddWriteReadRow(relative, "item", suiteCases[i].diffCount,
+                    CountToken(text, "\"item\":"), suiteCases[i].diffCount == CountToken(text, "\"item\":"));
+            }
+        }
+        catch (Exception verifyError)
+        {
+            Logger.LogError("room-snapshot write-read verification failed: " + verifyError.ToString());
+            AddWriteReadRow("write-read-check", "exception", 1, 0, false);
+        }
+        WriteWriteReadCheckFile();
+    }
+
+    private void WriteWriteReadCheckFile()
+    {
+        try
+        {
+            Directory.CreateDirectory(output);
+            StringBuilder rows = new StringBuilder();
+            for (int i = 0; i < writeReadRows.Count; i++)
+            {
+                string[] parts = writeReadRows[i].Split('|');
+                if (i > 0) rows.Append(',');
+                rows.Append("{\"artifact\":").Append(JsonStr(parts[0]))
+                    .Append(",\"field\":").Append(JsonStr(parts.Length > 1 ? parts[1] : ""))
+                    .Append(",\"writeCount\":").Append(parts.Length > 2 ? parts[2] : "0")
+                    .Append(",\"readCount\":").Append(parts.Length > 3 ? parts[3] : "0")
+                    .Append(",\"ok\":").Append(parts.Length > 4 && parts[4] == "True" ? "true" : "false")
+                    .Append('}');
+            }
+            StringBuilder body = new StringBuilder();
+            body.Append("{\n");
+            JsonField(body, "schema", "1", true);
+            JsonField(body, "kind", JsonStr("room-snapshot-write-read-check"), true);
+            JsonField(body, "issue", issue.ToString(CultureInfo.InvariantCulture), true);
+            JsonField(body, "lane", JsonStr("297-a3"), true);
+            JsonField(body, "role", JsonStr(role), true);
+            JsonField(body, "suiteRunId", JsonStr(suiteRunId), true);
+            JsonField(body, "writeReadInvalid", JsonBool(writeReadInvalid), true);
+            JsonField(body, "rowsWriteCount", writeReadRows.Count.ToString(CultureInfo.InvariantCulture), true);
+            JsonField(body, "rows", "[" + rows.ToString() + "]", false);
+            body.Append("}\n");
+            string path = Path.Combine(output, "write-read-check-" + role + ".json");
+            File.WriteAllText(path, body.ToString(), new UTF8Encoding(false));
+            string readBack = ReadTextShared(path);
+            int readCount = CountToken(readBack, "\"artifact\":");
+            Logger.LogInfo("room-snapshot write-read-check rows=" + writeReadRows.Count.ToString(CultureInfo.InvariantCulture)
+                + " readCount=" + readCount.ToString(CultureInfo.InvariantCulture)
+                + " invalid=" + BoolText(writeReadInvalid));
+        }
+        catch (Exception checkError)
+        {
+            Logger.LogError("room-snapshot write-read-check write failed: " + checkError.ToString());
+        }
     }
 
     private void WriteSanityMarker(string markerStatus)
@@ -1555,11 +2130,25 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         {
             SuiteReceiptV1 suite = BuildSuiteReceipt(finalStatus, finalError);
             Directory.CreateDirectory(output);
-            File.WriteAllText(Path.Combine(output, "suite-result.json"), JsonUtility.ToJson(suite, true), new UTF8Encoding(false));
+            string suitePath = Path.Combine(output, "suite-result.json");
+            File.WriteAllText(suitePath, JsonUtility.ToJson(suite, true), new UTF8Encoding(false));
+            // #297-a3 hard gate 7: every list-bearing artifact is read back and counted; an empty
+            // readback of a non-empty in-memory list is a classified INVALID, never a silent pass.
+            WriteCriteriaFile();
+            VerifyWrittenJsonLists();
+            if (writeReadInvalid && suiteUncovered.Count != suite.uncovered.Count)
+            {
+                // The verification rows became uncovered items after the first write, so rewrite the
+                // suite once with them included (same shape, v1 unchanged).
+                SuiteReceiptV1 rewritten = BuildSuiteReceipt(finalStatus, finalError);
+                File.WriteAllText(suitePath, JsonUtility.ToJson(rewritten, true), new UTF8Encoding(false));
+            }
             File.WriteAllText(Path.Combine(output, "done.txt"), suiteStatus, new UTF8Encoding(false));
             if (!String.IsNullOrEmpty(error)) File.WriteAllText(Path.Combine(output, "fixture-error.txt"), error, new UTF8Encoding(false));
             Logger.LogInfo("room-snapshot fixture finished status=" + suiteStatus + " cases="
-                + suiteCases.Count.ToString(CultureInfo.InvariantCulture));
+                + suiteCases.Count.ToString(CultureInfo.InvariantCulture)
+                + " criteria=" + criteriaRows.Count.ToString(CultureInfo.InvariantCulture)
+                + " writeReadInvalid=" + BoolText(writeReadInvalid));
         }
         catch (Exception writeError)
         {
