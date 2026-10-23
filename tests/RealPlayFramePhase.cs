@@ -1,0 +1,772 @@
+// tests/RealPlayFramePhase.cs
+// #302 in-mod 仪表化短窗：长帧主线程阶段归因（tests-only，Unity-free）。
+//
+// 默认关闭：ETGM_PHASE_TRACE 不是 "1" 时 Install 首行返回，On=false；探针侧只有 3 个
+// 静态 bool 判断（Install/MarkLateStart/MarkLateEnd），不装 Harmony、不建文件、不读
+// GC.CollectionCount。开启后只做轻量 marks（每帧约 7 个 Stopwatch.GetTimestamp）。
+//
+// 行模型（与 frame-times.tsv 同口径：本帧 LateUpdate 入口与上一帧 LateUpdate 入口之间）：
+//   区间 [lateStart(N-1), lateStart(N)) 归到 frame N：
+//   lateTail(N-1) + preRender(N-1) + renderCpu(N-1) + postRenderGap(N-1)
+//   + update(N) + otherUpdate(N) + unaccounted = totalMs
+//   frameGapWaitMs 固定 -1（不可分离，status 记 UNCOVERED(frame-gap-not-separable)）；
+//   postRenderGapMs 是唯一真实“渲染后→本帧 Update 前”桶（present/GPU 等待候选）。
+// 缺 mark 一律写 -1；unaccounted 如实 = total − Σ(已知非重叠阶段)，不用 otherUpdate 填平。
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using HarmonyLib;
+
+public static class RealPlayFramePhase
+{
+    internal const string HarmonyId = "com.local.etg.realplay.phase";
+    internal const string TsvHeader = "frame\trealSeconds\ttotalMs\tupdateMs\tmodHookMs\tmodOverlapMs\totherUpdateMs\tprobeLateMs\tpreRenderMs\trenderCpuMs\tframeGapWaitMs\tpostRenderGapMs\tunaccountedMs\tphasesSumMs\tgc0Delta\tgcInPhase\tgc1Delta\theapBytes\tdeltaTimeMs\tloading\tlongFrame\tmaxPhase\tclassify";
+    internal const int ColumnCount = 23;
+    internal const double LongFrameMs = 100.0;
+
+    private static bool installed;
+    private static bool on;
+    private static bool closed;
+    private static bool faulted;
+    private static string outputDirectory;
+    private static string roleName = "-";
+    private static string statusPath;
+    private static Action<string> logSink;
+    private static StreamWriter writer;
+    private static Harmony harmony;
+    private static readonly List<string> uncovered = new List<string>();
+    private static readonly StringBuilder row = new StringBuilder(512);
+    private static readonly StringBuilder status = new StringBuilder(4096);
+
+    // 行/环境状态。
+    private static int rows;
+    private static int dropped;
+    private static int firstFrame = -1;
+    private static int lastFrame = -1;
+    private static int framesSeen;
+    private static int negativeUnaccounted;
+    private static int strideSkipped;
+    private static long stride = 1;
+    private static long rowLimit = 200000;
+    private static double flushSeconds = 2.0;
+    private static double lastFlushSeconds = -1.0;
+    private static int patchesInstalled;
+    private static int patchFailures;
+    private static double nsPerMark;
+    private static double estimatedAddUsPerFrame;
+    private static long markCalls;
+    private static long gcReads;
+
+    // 目标解析。
+    private static MethodInfo updateTarget;
+    private static MethodInfo pluginUpdateTarget;
+    private static MethodInfo fixedTarget;
+    private static string updateTargetText = "unresolved";
+    private static string pluginTargetText = "unresolved";
+    private static string fixedTargetText = "unresolved";
+
+    // 上一帧 marks（ticks；-1 缺失）。
+    private static long prevLateStart = -1;
+    private static long prevLateEnd = -1;
+    private static long prevPreRender = -1;
+    private static long prevPostRender = -1;
+    private static int prevGc0Late = -1;
+    private static int prevGc1Late = -1;
+
+    // 本帧 marks。
+    private static long lateStart = -1;
+    private static long lateEnd = -1;
+    private static long updateStart = -1;
+    private static long updateEnd = -1;
+    private static long modStart = -1;
+    private static long modEnd = -1;
+    private static long preRender = -1;
+    private static long postRender = -1;
+    private static int gcUpdateStart = -1;
+    private static int gcUpdateEnd = -1;
+    private static int gcLateStart = -1;
+    private static int gcLateEnd = -1;
+    private static int gcPreRender = -1;
+    private static int gcPostRender = -1;
+    private static int gc1Late = -1;
+    private static int curFrame;
+    private static double curSeconds;
+    private static double curDeltaTimeMs;
+    private static bool curLoading;
+    private static long curHeapBytes;
+
+    // 测试注入（仅 tests/PhaseTraceTests.cs 使用；产品运行路径不读写）。
+    internal static bool TestMode;
+    internal static long TestGcReads { get { return gcReads; } }
+    internal static long TestMarkCalls { get { return markCalls; } }
+    internal static int TestRows { get { return rows; } }
+    internal static int TestDropped { get { return dropped; } }
+    internal static bool TestOn { get { return on; } }
+    internal static string TestLastRow;
+    internal static int TestPatchesInstalled { get { return patchesInstalled; } }
+    internal static List<string> TestUncovered { get { return uncovered; } }
+
+    public static bool Installed { get { return installed; } }
+    public static bool On { get { return on; } }
+
+    // ---------------------------------------------------------------- install / close
+
+    public static void Install(Type pluginType, Type gameManagerType, string directory, string role, Action<string> log)
+    {
+        if (Environment.GetEnvironmentVariable("ETGM_PHASE_TRACE") != "1") return;
+        if (installed || closed) return;
+        roleName = role == null ? "-" : role;
+        outputDirectory = directory;
+        logSink = log;
+        stride = ReadLongEnv("ETGM_PHASE_STRIDE", 1L, 1L, 10L);
+        rowLimit = ReadLongEnv("ETGM_PHASE_ROW_LIMIT", 200000L, 1L, 2000000L);
+        flushSeconds = ReadLongEnv("ETGM_PHASE_FLUSH_SECONDS", 2L, 1L, 60L);
+        try
+        {
+            statusPath = Path.Combine(directory, "phase-trace-status.json");
+            writer = new StreamWriter(Path.Combine(directory, "phase-trace.tsv"), false, new UTF8Encoding(false));
+            writer.WriteLine(TsvHeader);
+            writer.Flush();
+        }
+        catch (Exception e)
+        {
+            faulted = true;
+            Log("PERF-PHASE install-failure " + e.GetType().Name + ": " + e.Message);
+            TryCloseWriter();
+            return;
+        }
+        try
+        {
+            harmony = new Harmony(HarmonyId);
+            ResolveTargets(pluginType, gameManagerType);
+            PatchTarget(ref updateTarget, "InvariantUpdate", "PhaseUpdateStart", "PhaseUpdateEnd");
+            PatchTarget(ref pluginUpdateTarget, "Update", "PhaseModStart", "PhaseModEnd");
+        }
+        catch (Exception e)
+        {
+            patchFailures++;
+            Log("PERF-PHASE patch-failure " + e.GetType().Name + ": " + e.Message);
+        }
+        if (updateTarget == null) AddUncovered("UNCOVERED(invariant-update-boundary)");
+        // fixed-step remains unresolved in the row model (kept as an explicit gap); the resolution
+        // text below proves whether the boundary exists, without fabricating a phase duration.
+        AddUncovered("UNCOVERED(fixed-step-boundary)");
+        AddUncovered("UNCOVERED(frame-gap-not-separable)");
+        nsPerMark = MeasureMarkCost();
+        estimatedAddUsPerFrame = (7.0 * nsPerMark + 1500.0) / 1000.0;
+        installed = true;
+        on = true;
+        WriteStatus("installed");
+        Log("PERF-PHASE installed role=" + roleName + " stride=" + stride.ToString(CultureInfo.InvariantCulture)
+            + " patches=" + patchesInstalled.ToString(CultureInfo.InvariantCulture)
+            + " targetUpdate=" + updateTargetText + " targetMod=" + pluginTargetText
+            + " estAddUsPerFrame=" + estimatedAddUsPerFrame.ToString("F2", CultureInfo.InvariantCulture));
+    }
+
+    // Target resolution is a fallback chain, not a single name: games/versions rename the frame
+    // entry point (InvariantUpdate -> Update -> DoUpdate/Tick), so a miss must not silently turn
+    // the update phase into unaccounted time. Fail-closed: when nothing matches, the text is
+    // missing:<list> and Install records UNCOVERED(invariant-update-boundary).
+    private static readonly string[] UpdateCandidateNames = { "InvariantUpdate", "Update", "DoUpdate", "Tick" };
+
+    private static void ResolveTargets(Type pluginType, Type gameManagerType)
+    {
+        updateTarget = FindUpdateBoundary(gameManagerType, out updateTargetText);
+        fixedTarget = FindFixedBoundary(gameManagerType, out fixedTargetText);
+        if (pluginType != null) pluginUpdateTarget = FindExactOrScan(pluginType, "Update", out pluginTargetText);
+    }
+
+    private static MethodInfo FindUpdateBoundary(Type type, out string text)
+    {
+        if (type == null) { text = "missing:type-null"; return null; }
+        for (int i = 0; i < UpdateCandidateNames.Length; i++)
+        {
+            MethodInfo exact = FindExactNoArg(type, UpdateCandidateNames[i]);
+            if (exact != null) { text = Describe(type, exact); return exact; }
+        }
+        MethodInfo[] methods = SafeMethods(type);
+        for (int i = 0; i < UpdateCandidateNames.Length; i++)
+        {
+            MethodInfo byName = FindByName(methods, UpdateCandidateNames[i]);
+            if (byName != null) { text = Describe(type, byName); return byName; }
+        }
+        // Last resort: frame-entry looking names (contains Update/Tick), excluding render/late/fixed.
+        for (int i = 0; i < methods.Length; i++)
+        {
+            MethodInfo m = methods[i];
+            if (m == null || m.IsAbstract || m.IsGenericMethodDefinition || m.ContainsGenericParameters) continue;
+            if (!IsFrameEntryCandidate(m.Name)) continue;
+            text = Describe(type, m);
+            return m;
+        }
+        text = "missing:" + string.Join(",", UpdateCandidateNames);
+        return null;
+    }
+
+    private static MethodInfo FindFixedBoundary(Type type, out string text)
+    {
+        if (type == null) { text = "missing:type-null"; return null; }
+        MethodInfo exact = FindExactNoArg(type, "FixedUpdate");
+        if (exact != null) { text = Describe(type, exact); return exact; }
+        MethodInfo[] methods = SafeMethods(type);
+        MethodInfo byName = FindByName(methods, "FixedUpdate");
+        if (byName != null) { text = Describe(type, byName); return byName; }
+        for (int i = 0; i < methods.Length; i++)
+        {
+            MethodInfo m = methods[i];
+            if (m == null || m.IsAbstract || m.ContainsGenericParameters) continue;
+            if (m.Name.IndexOf("FixedUpdate", StringComparison.OrdinalIgnoreCase) < 0) continue;
+            text = Describe(type, m);
+            return m;
+        }
+        text = "missing:FixedUpdate";
+        return null;
+    }
+
+    private static MethodInfo FindExactOrScan(Type type, string name, out string text)
+    {
+        MethodInfo exact = FindExactNoArg(type, name);
+        if (exact != null) { text = Describe(type, exact); return exact; }
+        MethodInfo[] methods = SafeMethods(type);
+        MethodInfo byName = FindByName(methods, name);
+        if (byName != null) { text = Describe(type, byName); return byName; }
+        text = "missing:" + name;
+        return null;
+    }
+
+    private static MethodInfo FindExactNoArg(Type type, string name)
+    {
+        try
+        {
+            MethodInfo method = AccessTools.Method(type, name, Type.EmptyTypes);
+            if (method == null || method.IsAbstract) return null;
+            return method;
+        }
+        catch (Exception) { return null; }
+    }
+
+    private static MethodInfo[] SafeMethods(Type type)
+    {
+        try
+        {
+            return type.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public
+                | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+        }
+        catch (Exception) { return new MethodInfo[0]; }
+    }
+
+    private static MethodInfo FindByName(MethodInfo[] methods, string name)
+    {
+        MethodInfo best = null;
+        for (int i = 0; i < methods.Length; i++)
+        {
+            MethodInfo m = methods[i];
+            if (m == null || m.IsAbstract || m.IsGenericMethodDefinition || m.ContainsGenericParameters) continue;
+            if (!string.Equals(m.Name, name, StringComparison.Ordinal)) continue;
+            if (best == null || m.GetParameters().Length < best.GetParameters().Length) best = m;
+        }
+        return best;
+    }
+
+    private static bool IsFrameEntryCandidate(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return false;
+        if (name.IndexOf("LateUpdate", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+        if (name.IndexOf("FixedUpdate", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+        if (name.IndexOf("PreUpdate", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+        if (name.IndexOf("PostUpdate", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+        return name.IndexOf("Update", StringComparison.OrdinalIgnoreCase) >= 0
+            || name.IndexOf("Tick", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    private static string Describe(Type type, MethodInfo method)
+    {
+        StringBuilder text = new StringBuilder("found:");
+        text.Append(type.Name).Append('.').Append(method.Name).Append('(');
+        ParameterInfo[] parameters = method.GetParameters();
+        for (int i = 0; i < parameters.Length; i++)
+        {
+            if (i > 0) text.Append(',');
+            text.Append(parameters[i].ParameterType.Name);
+        }
+        text.Append(')');
+        return text.ToString();
+    }
+
+    private static void PatchTarget(ref MethodInfo target, string label, string prefixName, string postfixName)
+    {
+        if (target == null) return;
+        try
+        {
+            MethodInfo prefix = typeof(RealPlayFramePhase).GetMethod(prefixName, BindingFlags.Static | BindingFlags.NonPublic);
+            MethodInfo postfix = typeof(RealPlayFramePhase).GetMethod(postfixName, BindingFlags.Static | BindingFlags.NonPublic);
+            harmony.Patch(target, prefix: new HarmonyMethod(prefix), postfix: new HarmonyMethod(postfix));
+            patchesInstalled += 2;
+        }
+        catch (Exception e)
+        {
+            patchFailures++;
+            Log("PERF-PHASE patch-failed " + label + " " + e.GetType().Name + ": " + e.Message);
+        }
+    }
+
+    public static void Close(string reason)
+    {
+        if (!installed && !on) return;
+        if (closed) return;
+        closed = true;
+        on = false;
+        try { if (harmony != null) harmony.UnpatchSelf(); } catch (Exception) { }
+        TryCloseWriter();
+        WriteStatus(reason == null ? "probe-close" : reason);
+        Log("PERF-PHASE closed reason=" + (reason ?? "probe-close") + " rows=" + rows.ToString(CultureInfo.InvariantCulture)
+            + " dropped=" + dropped.ToString(CultureInfo.InvariantCulture)
+            + " firstFrame=" + firstFrame.ToString(CultureInfo.InvariantCulture)
+            + " lastFrame=" + lastFrame.ToString(CultureInfo.InvariantCulture)
+            + " negativeUnaccounted=" + negativeUnaccounted.ToString(CultureInfo.InvariantCulture));
+        installed = false;
+    }
+
+    private static void TryCloseWriter()
+    {
+        try { if (writer != null) { writer.Flush(); writer.Close(); writer = null; } } catch (Exception) { }
+    }
+
+    private static long ReadLongEnv(string name, long fallback, long min, long max)
+    {
+        try
+        {
+            string raw = Environment.GetEnvironmentVariable(name);
+            long value;
+            if (string.IsNullOrEmpty(raw) || !long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out value))
+                return fallback;
+            if (value < min) return min;
+            if (value > max) return max;
+            return value;
+        }
+        catch (Exception) { return fallback; }
+    }
+
+    private static double MeasureMarkCost()
+    {
+        try
+        {
+            const int iterations = 2000;
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            for (int i = 0; i < iterations; i++)
+            {
+                long t = System.Diagnostics.Stopwatch.GetTimestamp();
+                int g = GC.CollectionCount(0);
+                if (t == 0L && g < 0) break;
+            }
+            long end = System.Diagnostics.Stopwatch.GetTimestamp();
+            double ns = (1000.0 * (end - start) / System.Diagnostics.Stopwatch.Frequency) * 1000000.0 / iterations / 2.0;
+            return ns > 0.0 ? ns : 0.0;
+        }
+        catch (Exception) { return 0.0; }
+    }
+
+    // ---------------------------------------------------------------- marks
+
+    private static long Now() { markCalls++; return System.Diagnostics.Stopwatch.GetTimestamp(); }
+    private static int Gc() { gcReads++; return GC.CollectionCount(0); }
+
+    private static void PhaseUpdateStart()
+    {
+        if (!on) return;
+        updateStart = Now();
+        gcUpdateStart = Gc();
+    }
+
+    private static void PhaseUpdateEnd()
+    {
+        if (!on) return;
+        updateEnd = Now();
+        gcUpdateEnd = Gc();
+    }
+
+    private static void PhaseModStart()
+    {
+        if (!on) return;
+        modStart = Now();
+    }
+
+    private static void PhaseModEnd()
+    {
+        if (!on) return;
+        modEnd = Now();
+    }
+
+    // 探针相机回调只对主相机调用（见 tests/RealPlayProbe.cs 接线）。
+    public static void MarkPreRender()
+    {
+        if (!on) return;
+        preRender = Now();
+        gcPreRender = Gc();
+    }
+
+    public static void MarkPostRender()
+    {
+        if (!on) return;
+        postRender = Now();
+        gcPostRender = Gc();
+    }
+
+    // 探针 LateUpdate 入口：闭合上一帧区间并写行（tick 复用探针既有 Stopwatch 值）。
+    public static void MarkLateStart(long tick, int frame, float seconds, float deltaTimeMs, bool loading, long heapBytes)
+    {
+        if (!on) return;
+        markCalls++;
+        curFrame = frame;
+        curSeconds = seconds;
+        curDeltaTimeMs = deltaTimeMs;
+        curLoading = loading;
+        curHeapBytes = heapBytes;
+        if (prevLateStart >= 0)
+        {
+            WriteRow(tick);
+            framesSeen++;
+        }
+        prevLateStart = tick;
+        // lateEnd/preRender/postRender 在 MarkLateStart 时仍是上一帧的值（MarkLateEnd 与相机回调之后
+        // 才被本帧覆盖/清零），所以闭合行直接读它们；不再另存 prev* 快照（否则会把上一帧 lateEnd 丢成 -1）。
+        prevGc0Late = gcLateStart;
+        prevGc1Late = gc1Late;
+        lateStart = tick;
+        lateEnd = -1;
+        preRender = -1;
+        postRender = -1;
+        updateStart = -1;
+        updateEnd = -1;
+        modStart = -1;
+        modEnd = -1;
+        gcUpdateStart = -1;
+        gcUpdateEnd = -1;
+        gcLateStart = -1;
+        gcLateEnd = -1;
+        gcPreRender = -1;
+        gcPostRender = -1;
+        gc1Late = -1;
+    }
+
+    // 探针 LateUpdate 返回前：记录本帧 late 结束（供下一行使用）。
+    public static void MarkLateEnd(long tick)
+    {
+        if (!on) return;
+        markCalls++;
+        lateEnd = tick;
+        gcLateEnd = Gc();
+        gcLateStart = gcLateEnd;
+        try { gc1Late = GC.CollectionCount(1); } catch (Exception) { gc1Late = -1; }
+    }
+
+    // ---------------------------------------------------------------- row
+
+    private static double Ms(long ticks)
+    {
+        return 1000.0 * (double)ticks / System.Diagnostics.Stopwatch.Frequency;
+    }
+
+    private static double ValidMs(long later, long earlier)
+    {
+        if (later < 0 || earlier < 0 || later < earlier) return -1.0;
+        return Ms(later - earlier);
+    }
+
+    private static string MsText(double value)
+    {
+        return value < 0.0 ? "-1" : value.ToString("F3", CultureInfo.InvariantCulture);
+    }
+
+    private static void WriteRow(long nowTick)
+    {
+        double total = Ms(nowTick - prevLateStart);
+        double lateTail = ValidMs(lateEnd, prevLateStart);
+        double pre = ValidMs(preRender, lateEnd);
+        double render = ValidMs(postRender, preRender);
+        double renderGap = ValidMs(updateStart, postRender);
+        double update = ValidMs(updateEnd, updateStart);
+        double mod = ValidMs(modEnd, modStart);
+        bool modInside = update >= 0.0 && modStart >= updateStart && modEnd <= updateEnd && modEnd >= modStart;
+        double modOverlap = modInside ? mod : 0.0;
+        double otherUpdate = ValidMs(nowTick, updateEnd);
+        // MOMUS RULING-2 ②：computeMs = probeLate + preRender + renderCpu + update + otherUpdate；
+        // unaccountedMs = totalMs - computeMs（postRenderGap 与残余都在其中，作为「等待」代理，
+        // status 明写 proxy；frameGapWait 不再单列，也不二次扣除）。
+        double compute = 0.0;
+        if (lateTail >= 0.0) compute += lateTail;
+        if (pre >= 0.0) compute += pre;
+        if (render >= 0.0) compute += render;
+        if (update >= 0.0) compute += update;
+        if (otherUpdate >= 0.0) compute += otherUpdate;
+        double unaccounted = total - compute;
+        if (unaccounted < 0.0)
+        {
+            negativeUnaccounted++;
+            unaccounted = 0.0;
+        }
+        bool renderSeen = pre >= 0.0 && render >= 0.0;
+        if (!renderSeen) AddUncovered("UNCOVERED(render-cpu-not-separable)");
+        double renderSubmit = 0.0;
+        if (pre >= 0.0) renderSubmit += pre;
+        if (render >= 0.0) renderSubmit += render;
+        double largestNonRender = update;
+        if (otherUpdate > largestNonRender) largestNonRender = otherUpdate;
+        if (lateTail > largestNonRender) largestNonRender = lateTail;
+        if (unaccounted > largestNonRender) largestNonRender = unaccounted;
+        string classify;
+        if (unaccounted >= 0.5 * total) classify = "waiting-suspected";
+        else if (compute >= 0.5 * total) classify = "compute-suspected";
+        else if (renderSubmit > 0.0 && renderSubmit >= largestNonRender) classify = "render-submit-suspected";
+        else classify = "mixed";
+        // TOP3/maxPhase 只用互不重叠桶（modHook 是 update 的子集，不参与比较）。
+        string maxPhase = "unaccounted";
+        double maxValue = unaccounted;
+        MaxPhase("update", update, ref maxPhase, ref maxValue);
+        MaxPhase("otherUpdate", otherUpdate, ref maxPhase, ref maxValue);
+        MaxPhase("probeLate", lateTail, ref maxPhase, ref maxValue);
+        MaxPhase("preRender", pre, ref maxPhase, ref maxValue);
+        MaxPhase("renderCpu", render, ref maxPhase, ref maxValue);
+        int gc0Delta = -1;
+        if (gcLateStart >= 0 && prevGc0Late >= 0) gc0Delta = gcLateStart - prevGc0Late;
+        int gc1Delta = -1;
+        if (gc1Late >= 0 && prevGc1Late >= 0) gc1Delta = gc1Late - prevGc1Late;
+        string gcInPhase = GcPhase();
+        bool longFrame = total > LongFrameMs;
+        row.Length = 0;
+        row.Append(curFrame.ToString(CultureInfo.InvariantCulture)).Append('\t')
+            .Append(curSeconds.ToString("F3", CultureInfo.InvariantCulture)).Append('\t')
+            .Append(MsText(total)).Append('\t')
+            .Append(MsText(update)).Append('\t')
+            .Append(MsText(mod)).Append('\t')
+            .Append(MsText(modOverlap)).Append('\t')
+            .Append(MsText(otherUpdate)).Append('\t')
+            .Append(MsText(lateTail)).Append('\t')
+            .Append(MsText(pre)).Append('\t')
+            .Append(MsText(render)).Append('\t')
+            .Append(MsText(-1.0)).Append('\t')
+            .Append(MsText(renderGap)).Append('\t')
+            .Append(MsText(unaccounted)).Append('\t')
+            .Append(MsText(compute)).Append('\t')
+            .Append(gc0Delta.ToString(CultureInfo.InvariantCulture)).Append('\t')
+            .Append(gcInPhase).Append('\t')
+            .Append(gc1Delta.ToString(CultureInfo.InvariantCulture)).Append('\t')
+            .Append(curHeapBytes.ToString(CultureInfo.InvariantCulture)).Append('\t')
+            .Append(curDeltaTimeMs.ToString("F3", CultureInfo.InvariantCulture)).Append('\t')
+            .Append(curLoading ? "1" : "0").Append('\t')
+            .Append(longFrame ? "1" : "0").Append('\t')
+            .Append(maxPhase).Append('\t')
+            .Append(classify);
+        string line = row.ToString();
+        if (writer == null)
+        {
+            dropped++;
+            return;
+        }
+        try
+        {
+            if (stride > 1 && (curFrame % (int)stride) != 0) { strideSkipped++; return; }
+            if (rows >= rowLimit) { dropped++; return; }
+            writer.WriteLine(line);
+            rows++;
+            if (firstFrame < 0) firstFrame = curFrame;
+            lastFrame = curFrame;
+            if (curSeconds - lastFlushSeconds >= flushSeconds)
+            {
+                writer.Flush();
+                lastFlushSeconds = curSeconds;
+                WriteStatus("heartbeat");
+            }
+            if (TestMode) { writer.Flush(); TestLastRow = line; }
+        }
+        catch (Exception e)
+        {
+            dropped++;
+            faulted = true;
+            Log("PERF-PHASE write-failure " + e.GetType().Name + ": " + e.Message);
+        }
+    }
+
+    private static void MaxPhase(string name, double value, ref string best, ref double bestValue)
+    {
+        if (value > bestValue) { best = name; bestValue = value; }
+    }
+
+    private static string GcPhase()
+    {
+        if (gcUpdateStart < 0 || gcUpdateEnd < 0) return "";
+        StringBuilder parts = new StringBuilder(32);
+        GcPart(parts, "update", gcUpdateEnd - gcUpdateStart);
+        if (gcLateEnd >= 0 && gcLateStart >= 0) GcPart(parts, "probeLate", gcLateEnd - gcLateStart);
+        if (gcPreRender >= 0 && gcPostRender >= 0) GcPart(parts, "renderCpu", gcPostRender - gcPreRender);
+        return parts.ToString();
+    }
+
+    private static void GcPart(StringBuilder parts, string name, int delta)
+    {
+        if (delta <= 0) return;
+        if (parts.Length > 0) parts.Append(',');
+        parts.Append(name);
+    }
+
+    // ---------------------------------------------------------------- uncovered / status
+
+    internal static void AddUncovered(string text)
+    {
+        if (string.IsNullOrEmpty(text) || uncovered.Contains(text)) return;
+        uncovered.Add(text);
+    }
+
+    private static void Log(string text)
+    {
+        try { if (logSink != null) logSink(text); } catch (Exception) { }
+    }
+
+    private static void WriteStatus(string state)
+    {
+        if (string.IsNullOrEmpty(statusPath)) return;
+        try
+        {
+            status.Length = 0;
+            status.Append("{\"schema\":1,\"ticket\":\"#302\",\"mode\":\"phase-trace\",\"productAcceptance\":false");
+            status.Append(",\"state\":\"").Append(Escape(state)).Append('"');
+            status.Append(",\"role\":\"").Append(Escape(roleName)).Append('"');
+            status.Append(",\"env\":{\"ETGM_PHASE_TRACE\":\"").Append(Escape(Environment.GetEnvironmentVariable("ETGM_PHASE_TRACE"))).Append("\"");
+            status.Append(",\"ETGM_PHASE_STRIDE\":\"").Append(Escape(Environment.GetEnvironmentVariable("ETGM_PHASE_STRIDE"))).Append("\"");
+            status.Append(",\"ETGM_PHASE_ROW_LIMIT\":\"").Append(Escape(Environment.GetEnvironmentVariable("ETGM_PHASE_ROW_LIMIT"))).Append("\"}");
+            status.Append(",\"rows\":").Append(rows.ToString(CultureInfo.InvariantCulture));
+            status.Append(",\"dropped\":").Append(dropped.ToString(CultureInfo.InvariantCulture));
+            status.Append(",\"strideSkipped\":").Append(strideSkipped.ToString(CultureInfo.InvariantCulture));
+            status.Append(",\"framesSeen\":").Append(framesSeen.ToString(CultureInfo.InvariantCulture));
+            status.Append(",\"firstFrame\":").Append(firstFrame.ToString(CultureInfo.InvariantCulture));
+            status.Append(",\"lastFrame\":").Append(lastFrame.ToString(CultureInfo.InvariantCulture));
+            status.Append(",\"negativeUnaccounted\":").Append(negativeUnaccounted.ToString(CultureInfo.InvariantCulture));
+            status.Append(",\"markCalls\":").Append(markCalls.ToString(CultureInfo.InvariantCulture));
+            status.Append(",\"gcReads\":").Append(gcReads.ToString(CultureInfo.InvariantCulture));
+            status.Append(",\"targets\":{\"gameManagerUpdate\":\"").Append(Escape(updateTargetText)).Append('"');
+            status.Append(",\"fixedUpdate\":\"").Append(Escape(fixedTargetText)).Append('"');
+            status.Append(",\"pluginUpdate\":\"").Append(Escape(pluginTargetText)).Append("\"}");
+            status.Append(",\"patches\":{\"installed\":").Append(patchesInstalled.ToString(CultureInfo.InvariantCulture));
+            status.Append(",\"failed\":").Append(patchFailures.ToString(CultureInfo.InvariantCulture)).Append('}');
+            status.Append(",\"overhead\":{\"nsPerMark\":").Append(nsPerMark.ToString("F1", CultureInfo.InvariantCulture));
+            status.Append(",\"estimatedAddUsPerFrame\":").Append(estimatedAddUsPerFrame.ToString("F2", CultureInfo.InvariantCulture)).Append('}');
+            status.Append(", \"waitProxy\":\"unaccountedMs\"");
+            status.Append(", \"maxPhaseBuckets\":\"update,otherUpdate,probeLate,preRender,renderCpu,unaccounted\"");
+            status.Append(",\"faulted\":").Append(faulted ? "true" : "false");
+            status.Append(",\"uncovered\":[");
+            for (int i = 0; i < uncovered.Count; i++)
+            {
+                if (i > 0) status.Append(',');
+                status.Append('"').Append(Escape(uncovered[i])).Append('"');
+            }
+            status.Append("]}");
+            File.WriteAllText(statusPath, status.ToString(), new UTF8Encoding(false));
+        }
+        catch (Exception) { }
+    }
+
+    private static string Escape(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return "";
+        return value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", " ").Replace("\n", " ");
+    }
+
+    // ---------------------------------------------------------------- test hooks (offline only)
+
+    internal static void TestReset()
+    {
+        TestMode = false;
+        installed = false;
+        on = false;
+        closed = false;
+        faulted = false;
+        writer = null;
+        harmony = null;
+        outputDirectory = null;
+        statusPath = null;
+        logSink = null;
+        rows = 0;
+        dropped = 0;
+        firstFrame = -1;
+        lastFrame = -1;
+        framesSeen = 0;
+        negativeUnaccounted = 0;
+        strideSkipped = 0;
+        patchesInstalled = 0;
+        patchFailures = 0;
+        markCalls = 0;
+        gcReads = 0;
+        updateTarget = null;
+        pluginUpdateTarget = null;
+        updateTargetText = "unresolved";
+        pluginTargetText = "unresolved";
+        prevLateStart = prevLateEnd = prevPreRender = prevPostRender = -1;
+        lateStart = lateEnd = updateStart = updateEnd = modStart = modEnd = preRender = postRender = -1;
+        gcUpdateStart = gcUpdateEnd = gcLateStart = gcLateEnd = gcPreRender = gcPostRender = gc1Late = -1;
+        prevGc0Late = prevGc1Late = -1;
+        curFrame = 0;
+        curSeconds = 0.0;
+        curDeltaTimeMs = 0.0;
+        curLoading = false;
+        curHeapBytes = 0L;
+        uncovered.Clear();
+        TestLastRow = null;
+    }
+
+    internal static void TestTargets(Type pluginType, Type gameManagerType, out string updateText, out string fixedText, out string pluginText)
+    {
+        updateTarget = null;
+        pluginUpdateTarget = null;
+        fixedTarget = null;
+        ResolveTargets(pluginType, gameManagerType);
+        updateText = updateTargetText;
+        fixedText = fixedTargetText;
+        pluginText = pluginTargetText;
+    }
+
+    internal static void TestOpen(string directory)
+    {
+        TestMode = true;
+        outputDirectory = directory;
+        statusPath = Path.Combine(directory, "phase-trace-status.json");
+        writer = new StreamWriter(Path.Combine(directory, "phase-trace.tsv"), false, new UTF8Encoding(false));
+        writer.WriteLine(TsvHeader);
+        writer.Flush();
+        installed = true;
+        on = true;
+        nsPerMark = 20.0;
+        estimatedAddUsPerFrame = 1.64;
+    }
+
+    internal static void TestSetPreviousFrame(long lateEndTick, long preRenderTick, long postRenderTick)
+    {
+        lateEnd = lateEndTick;
+        preRender = preRenderTick;
+        postRender = postRenderTick;
+    }
+
+    internal static void TestSetUpdate(long startTick, long endTick) { updateStart = startTick; updateEnd = endTick; }
+    internal static void TestSetMod(long startTick, long endTick) { modStart = startTick; modEnd = endTick; }
+    internal static void MarkPreRenderTests(long tick) { preRender = tick; }
+    internal static void MarkPostRenderTests(long tick) { postRender = tick; }
+    internal static void TestSetGc(int updateStartGc, int updateEndGc, int lateStartGc, int lateEndGc)
+    {
+        gcUpdateStart = updateStartGc;
+        gcUpdateEnd = updateEndGc;
+        gcLateStart = lateStartGc;
+        gcLateEnd = lateEndGc;
+        prevGc0Late = lateStartGc;
+        gc1Late = 0;
+        prevGc1Late = 0;
+    }
+
+    internal static void TestForceUncovered(string text) { AddUncovered(text); }
+
+    internal static int TestColumnCount()
+    {
+        return TsvHeader.Split('\t').Length;
+    }
+}

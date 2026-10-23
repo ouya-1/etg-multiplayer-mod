@@ -611,6 +611,7 @@ try {
         'RealPlaySteamRelay.cs','RealPlayRound2Environment.cs','DungeonAuthorityCodecChecks.cs',
         'RealPlayFrameLedger.cs','RealPlayMethodAllocSweep.cs','RealPlayCoroAllocSweep.cs',
         'RealPlayModInstrumentation.cs',
+        'RealPlayFramePhase.cs',
         'RealPlayStallProbe.cs','RealPlayGunVisibilityProbe.cs','RealPlayBirthGroupFault.cs',
         'RealPlayStutterCapture.cs',
         'BirthGroupFaultSelection.cs')) {
@@ -691,6 +692,7 @@ try {
         (Join-Path $inputs 'RealPlayMethodAllocSweep.cs') `
         (Join-Path $inputs 'RealPlayCoroAllocSweep.cs') `
         (Join-Path $inputs 'RealPlayModInstrumentation.cs') `
+        (Join-Path $inputs 'RealPlayFramePhase.cs') `
         (Join-Path $inputs 'RealPlayPlayerShotModelTrace.cs') `
         (Join-Path $inputs 'ProbeIsolationEvidence.cs') (Join-Path $inputs 'DungeonGenerationTrace.cs') `
         (Join-Path $inputs 'ProbePlatformIsolation.cs') (Join-Path $inputs 'ProbePlatformPolicy.cs') `
@@ -1312,7 +1314,7 @@ try {
                 probeProfile=$ProbeProfile; captureProfile=$ProbeProfile;
                 teammateCapture=$teammateCaptureEffective; requestedFrameTiming=$requestedFrameTiming;
                 diagnosticOnly=($ProbeProfile -eq 'Motion');
-                captureEnv=[ordered]@{ ETGM_SOURCE_CLOCK_TRACE=$env:ETGM_SOURCE_CLOCK_TRACE; ETGM_SOURCE_CLOCK_DIAG=$env:ETGM_SOURCE_CLOCK_DIAG; ETGM_SOURCE_CLOCK_LEGACY=$env:ETGM_SOURCE_CLOCK_LEGACY; ETGM_BIRTH_GROUP_TRACE=$env:ETGM_BIRTH_GROUP_TRACE; ETGM_BIRTH_GROUP_DIAG=$env:ETGM_BIRTH_GROUP_DIAG; ETGM_BIRTH_GROUP_OFF=$env:ETGM_BIRTH_GROUP_OFF; ETGM_BIRTH_GROUP_FAULT=$env:ETGM_BIRTH_GROUP_FAULT; ETGM_BIRTH_GROUP_FAULT_ROLE=$env:ETGM_BIRTH_GROUP_FAULT_ROLE; ETGM_STALL_PROBE_STRIDE=$env:ETGM_STALL_PROBE_STRIDE; ETGM_STALL_PROBE_RENDER=$env:ETGM_STALL_PROBE_RENDER; ETGM_PLAYER_SHOT_MODEL_TRACE=$env:ETGM_PLAYER_SHOT_MODEL_TRACE; ETGM_PLAYER_SHOT_MODEL_DIAG=$env:ETGM_PLAYER_SHOT_MODEL_DIAG; ETGM_STALL_PROBE=$env:ETGM_STALL_PROBE; ETGM_GUN_VIS_PROBE=$env:ETGM_GUN_VIS_PROBE; ETGM_PROBE_CHUNKS=$env:ETGM_PROBE_CHUNKS; ETGM_HEAP_SPIKE_MB=$env:ETGM_HEAP_SPIKE_MB; ETGM_MOD_INSTR=$env:ETGM_MOD_INSTR; ETGM_MOD_INSTR_ROLE=$env:ETGM_MOD_INSTR_ROLE; ETGM_MOD_INSTR_SEGMENT_SECONDS=$env:ETGM_MOD_INSTR_SEGMENT_SECONDS; ETGM_MOD_INSTR_STRIDE=$env:ETGM_MOD_INSTR_STRIDE; ETGM_ONSCREEN_AB=$env:ETGM_ONSCREEN_AB; ETGM_PERF_AB=$env:ETGM_PERF_AB; ETGM_PERF_ITEM=$env:ETGM_PERF_ITEM; ETGM_PERF_P2=$env:ETGM_PERF_P2; ETGM_PERF_P2_EQUIV=$env:ETGM_PERF_P2_EQUIV };
+                captureEnv=[ordered]@{ ETGM_SOURCE_CLOCK_TRACE=$env:ETGM_SOURCE_CLOCK_TRACE; ETGM_SOURCE_CLOCK_DIAG=$env:ETGM_SOURCE_CLOCK_DIAG; ETGM_SOURCE_CLOCK_LEGACY=$env:ETGM_SOURCE_CLOCK_LEGACY; ETGM_BIRTH_GROUP_TRACE=$env:ETGM_BIRTH_GROUP_TRACE; ETGM_BIRTH_GROUP_DIAG=$env:ETGM_BIRTH_GROUP_DIAG; ETGM_BIRTH_GROUP_OFF=$env:ETGM_BIRTH_GROUP_OFF; ETGM_BIRTH_GROUP_FAULT=$env:ETGM_BIRTH_GROUP_FAULT; ETGM_BIRTH_GROUP_FAULT_ROLE=$env:ETGM_BIRTH_GROUP_FAULT_ROLE; ETGM_STALL_PROBE_STRIDE=$env:ETGM_STALL_PROBE_STRIDE; ETGM_STALL_PROBE_RENDER=$env:ETGM_STALL_PROBE_RENDER; ETGM_PLAYER_SHOT_MODEL_TRACE=$env:ETGM_PLAYER_SHOT_MODEL_TRACE; ETGM_PLAYER_SHOT_MODEL_DIAG=$env:ETGM_PLAYER_SHOT_MODEL_DIAG; ETGM_STALL_PROBE=$env:ETGM_STALL_PROBE; ETGM_GUN_VIS_PROBE=$env:ETGM_GUN_VIS_PROBE; ETGM_PROBE_CHUNKS=$env:ETGM_PROBE_CHUNKS; ETGM_HEAP_SPIKE_MB=$env:ETGM_HEAP_SPIKE_MB; ETGM_MOD_INSTR=$env:ETGM_MOD_INSTR; ETGM_MOD_INSTR_ROLE=$env:ETGM_MOD_INSTR_ROLE; ETGM_MOD_INSTR_SEGMENT_SECONDS=$env:ETGM_MOD_INSTR_SEGMENT_SECONDS; ETGM_MOD_INSTR_STRIDE=$env:ETGM_MOD_INSTR_STRIDE; ETGM_ONSCREEN_AB=$env:ETGM_ONSCREEN_AB; ETGM_PERF_AB=$env:ETGM_PERF_AB; ETGM_PERF_ITEM=$env:ETGM_PERF_ITEM; ETGM_PERF_P2=$env:ETGM_PERF_P2; ETGM_PERF_P2_EQUIV=$env:ETGM_PERF_P2_EQUIV; ETGM_PHASE_TRACE=$env:ETGM_PHASE_TRACE; ETGM_PHASE_STRIDE=$env:ETGM_PHASE_STRIDE; ETGM_PHASE_ROW_LIMIT=$env:ETGM_PHASE_ROW_LIMIT };
                 captureProfileReceipt=[ordered]@{ A=$(if (Test-Path -LiteralPath (Join-Path (Join-Path $run 'A') 'capture-profile.json')) { (Get-FileHash -LiteralPath (Join-Path (Join-Path $run 'A') 'capture-profile.json')).Hash } else { $null }); B=$(if (Test-Path -LiteralPath (Join-Path (Join-Path $run 'B') 'capture-profile.json')) { (Get-FileHash -LiteralPath (Join-Path (Join-Path $run 'B') 'capture-profile.json')).Hash } else { $null }) };
                 projectilePatternScenario=$ProjectilePatternScenario;
                 projectileCaseArena=[bool]$ProjectileCaseArena;

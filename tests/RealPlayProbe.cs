@@ -235,6 +235,13 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallProjectileCaseDiagnostics(observation);
         // #302 Phase 0：tests-only 影子计数采集臂（默认关闭，ETGM_MOD_INSTR=1 才安装）。
         RealPlayModInstrumentation.Install(typeof(EtgMultiplayerPlugin), output, role, LogPublic);
+        // #302 phase-trace：tests-only 阶段归因臂（默认关闭，ETGM_PHASE_TRACE=1 才安装）。
+        RealPlayFramePhase.Install(typeof(EtgMultiplayerPlugin), typeof(GameManager), output, role, LogPublic);
+        if (RealPlayFramePhase.On)
+        {
+            Camera.onPreRender += PhaseCameraPreRender;
+            Camera.onPostRender += PhaseCameraPostRender;
+        }
         if (motionCapture) InstallProjectilePacketObservation(observation); else CaptureProfileRefuse("projectile-packet-observation");
         InstallProjectileInstanceDiagnostics(observation);
         InstallChancebulonMouthDiagnostics(observation);
@@ -344,6 +351,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         ChunkStamp(0);
         if (probeLedger) { ledgerInAt = System.Diagnostics.Stopwatch.GetTimestamp(); ledgerInUsed = GC.GetTotalMemory(false); ledgerInCap = ProbeHeapSize(); }
         long tick = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (RealPlayFramePhase.On) PhaseTraceLateStart(tick);
         int gc0 = GC.CollectionCount(0);
         SampleProbeClock(DateTimeOffset.Now);
         // #241: the interval is computed once here and shared with the focus observation below, so the
@@ -491,10 +499,49 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         if (tableTesting && GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null)
             GameManager.Instance.PrimaryPlayer.healthHaver.TriggerInvulnerabilityPeriod();
         ChunkStamp(8);
+        if (RealPlayFramePhase.On) RealPlayFramePhase.MarkLateEnd(System.Diagnostics.Stopwatch.GetTimestamp());
         if (probeLedger) { RealPlayFrameLedger.Capture(ledgerInAt, ledgerInUsed, ledgerInCap, System.Diagnostics.Stopwatch.GetTimestamp(), GC.GetTotalMemory(false), ProbeHeapSize(), probeChunkHeap); ChunkStamp(9); }
         if (RealPlayMethodAllocSweep.On) { RealPlayMethodAllocSweep.Tick(); }
         if (RealPlayCoroAllocSweep.On) { RealPlayCoroAllocSweep.Tick(); }
         if (probeChunks) LogProbeChunks();
+    }
+
+    // #302 phase-trace：LateUpdate 入口只有静态 bool 判断 + 一次调用（关闭时零开销）。
+    private void PhaseTraceLateStart(long tick)
+    {
+        bool loading = false;
+        long heap = -1L;
+        try
+        {
+            loading = GameManager.HasInstance && GameManager.Instance.IsLoadingLevel;
+            heap = GC.GetTotalMemory(false);
+        }
+        catch (Exception) { }
+        RealPlayFramePhase.MarkLateStart(tick, Time.frameCount, Time.realtimeSinceStartup, Time.deltaTime * 1000f, loading, heap);
+    }
+
+    private static void PhaseCameraPreRender(Camera camera)
+    {
+        if (!RealPlayFramePhase.On) return;
+        try
+        {
+            if (camera == null || !GameManager.HasInstance || GameManager.Instance.MainCameraController == null) return;
+            if (camera != GameManager.Instance.MainCameraController.Camera) return;
+            RealPlayFramePhase.MarkPreRender();
+        }
+        catch (Exception) { }
+    }
+
+    private static void PhaseCameraPostRender(Camera camera)
+    {
+        if (!RealPlayFramePhase.On) return;
+        try
+        {
+            if (camera == null || !GameManager.HasInstance || GameManager.Instance.MainCameraController == null) return;
+            if (camera != GameManager.Instance.MainCameraController.Camera) return;
+            RealPlayFramePhase.MarkPostRender();
+        }
+        catch (Exception) { }
     }
 
     // 只统计数量，不改动控件；找不到就返回 -1。
@@ -1243,6 +1290,12 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         WriteCaptureProfile("close");
         if (probeLedger) RealPlayFrameLedger.Close("probe-close");
         if (RealPlayModInstrumentation.Installed) RealPlayModInstrumentation.Close("probe-close");
+        if (RealPlayFramePhase.On)
+        {
+            Camera.onPreRender -= PhaseCameraPreRender;
+            Camera.onPostRender -= PhaseCameraPostRender;
+        }
+        RealPlayFramePhase.Close("probe-close");
         if (RealPlayCoroAllocSweep.On) Log(RealPlayCoroAllocSweep.Receipt());
         List<string> captureProfileViolations = CaptureProfileViolations();
         if (captureProfileViolations.Count > 0)

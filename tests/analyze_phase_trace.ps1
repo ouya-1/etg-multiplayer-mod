@@ -1,0 +1,227 @@
+param(
+    [Parameter(Mandatory)][string]$Run,
+    [string]$Out = ''
+)
+# tests/analyze_phase_trace.ps1
+# #302 phase-trace 离线分析器：读 <probeOut>/phase-trace.tsv + phase-trace-status.json，
+# 输出 build/lane-302/phase-trace/<runId>/summary.{json,md}（p50/p95/max、长帧阶段 TOP3、
+# wait/compute 计数、UNCOVERED(no-long-frame)、sleepy /mt 热点对齐表）。
+# 只观察，不评性能收益；productAcceptance=false；不启动游戏。
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
+$invariant = [Globalization.CultureInfo]::InvariantCulture
+$runPath = [IO.Path]::GetFullPath($Run)
+$tsv = Join-Path $runPath 'phase-trace.tsv'
+$statusPath = Join-Path $runPath 'phase-trace-status.json'
+if (-not (Test-Path -LiteralPath $tsv)) {
+    $alt = @('B','A') | ForEach-Object { Join-Path $runPath (Join-Path $_ 'phase-trace.tsv') } |
+        Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if ($alt) { $tsv = $alt; $statusPath = Join-Path (Split-Path $alt -Parent) 'phase-trace-status.json' }
+}
+if ($Out) { $outDir = [IO.Path]::GetFullPath($Out) } else {
+    $runId = Split-Path $runPath -Leaf
+    $outDir = Join-Path (Join-Path (Join-Path (Split-Path $PSScriptRoot -Parent) 'build') 'lane-302') (Join-Path 'phase-trace' $runId)
+}
+$null = New-Item -ItemType Directory -Path $outDir -Force
+$phases = @('updateMs','modHookMs','modOverlapMs','otherUpdateMs','probeLateMs','preRenderMs','renderCpuMs','frameGapWaitMs','postRenderGapMs','unaccountedMs','phasesSumMs')
+$header = @('frame','realSeconds','totalMs','updateMs','modHookMs','modOverlapMs','otherUpdateMs','probeLateMs','preRenderMs','renderCpuMs','frameGapWaitMs','postRenderGapMs','unaccountedMs','phasesSumMs','gc0Delta','gcInPhase','gc1Delta','heapBytes','deltaTimeMs','loading','longFrame','maxPhase','classify')
+$summary = [ordered]@{
+    schema = 1; ticket = '#302'; mode = 'phase-trace'; productAcceptance = $false; nativeExecution = $false
+    sourceRun = $runPath; tsv = if (Test-Path -LiteralPath $tsv) { $tsv } else { $null }
+    generatedAt = (Get-Date).ToString('o')
+    rows = 0; gameplayRows = 0; loadingRows = 0; status = 'UNCOVERED(no-rows)'
+    phases = [ordered]@{}; longFrames = [ordered]@{}; checks = [ordered]@{}; gc = [ordered]@{}; noUpdateBoundary = $false
+    uncovered = @(); statusFile = $null; sleepyAlignment = @()
+}
+function Get-Percentile([double[]]$Values, [double]$P) {
+    if (-not $Values -or $Values.Count -eq 0) { return $null }
+    $sorted = @($Values | Sort-Object)
+    $index = [Math]::Ceiling($P * $sorted.Count) - 1
+    if ($index -lt 0) { $index = 0 }
+    if ($index -ge $sorted.Count) { $index = $sorted.Count - 1 }
+    return [double]$sorted[$index]
+}
+function Get-PhaseStats([double[]]$Values) {
+    $valid = @($Values | Where-Object { $_ -ge 0.0 })
+    return [ordered]@{
+        count = $valid.Count
+        p50 = Get-Percentile $valid 0.50
+        p95 = Get-Percentile $valid 0.95
+        max = if ($valid.Count -gt 0) { [double](($valid | Measure-Object -Maximum).Maximum) } else { $null }
+        missing = $Values.Count - $valid.Count
+    }
+}
+$unaccountedRaw = [Collections.Generic.List[double]]::new()
+if (Test-Path -LiteralPath $tsv) {
+    $lines = @(Get-Content -LiteralPath $tsv | Where-Object { $_.Length -gt 0 })
+    if ($lines.Count -ge 1) {
+        $actualHeader = $lines[0].Split([char]9)
+        $summary.checks.headerColumns = $actualHeader.Count
+        $summary.checks.headerMatches = (($actualHeader -join '|') -eq ($header -join '|'))
+        $rows = @($lines | Select-Object -Skip 1 | ForEach-Object { , $_.Split([char]9) })
+        $summary.rows = $rows.Count
+        $gameplay = @($rows | Where-Object { $_[19] -eq '0' })
+        $summary.gameplayRows = $gameplay.Count
+        $summary.loadingRows = $rows.Count - $gameplay.Count
+        $values = @{}
+        foreach ($name in $phases) { $values[$name] = [Collections.Generic.List[double]]::new() }
+        $totals = [Collections.Generic.List[double]]::new()
+        foreach ($row in $gameplay) {
+            $unaccountedRaw.Add([double]::Parse($row[12], [Globalization.NumberStyles]::Float, $invariant))
+            $totals.Add([double]::Parse($row[2], [Globalization.NumberStyles]::Float, $invariant))
+            for ($i = 0; $i -lt $phases.Count; $i++) {
+                $values[$phases[$i]].Add([double]::Parse($row[$i + 3], [Globalization.NumberStyles]::Float, $invariant))
+            }
+        }
+        $summary.checks.rowsHave23Columns = (@($gameplay | Where-Object { $_.Count -eq 23 }).Count -eq $gameplay.Count)
+        $summary.checks.frameGapAlwaysMinusOne = (@($gameplay | Where-Object { $_.Count -gt 10 -and $_[10] -ne '-1' }).Count -eq 0)
+        $deltaMax = 0.0
+        foreach ($row in $gameplay) {
+            $total = [double]::Parse($row[2], [Globalization.NumberStyles]::Float, $invariant)
+            $sum = [double]::Parse($row[13], [Globalization.NumberStyles]::Float, $invariant)
+            $unacc = [double]::Parse($row[12], [Globalization.NumberStyles]::Float, $invariant)
+            if ($sum -ge 0.0 -and $unacc -ge 0.0) {
+                $delta = [Math]::Abs(($sum + $unacc) - $total)
+                if ($delta -gt $deltaMax) { $deltaMax = $delta }
+            }
+        }
+        $summary.checks.maxPhaseSumDeltaMs = [Math]::Round($deltaMax, 3)
+        $summary.checks.phasesSumWithin1ms = ($deltaMax -le 1.0)
+        foreach ($name in $phases) { $summary.phases[$name] = Get-PhaseStats ($values[$name].ToArray()) }
+        $totalsStats = Get-PhaseStats ($totals.ToArray())
+        $summary.phases['totalMs'] = $totalsStats
+        $longRows = @($gameplay | Where-Object { $_[20] -eq '1' })
+        $summary.longFrames.count = $longRows.Count
+        $summary.longFrames.thresholdMs = 100.0
+        $classifyCounts = [ordered]@{}
+        $phaseCounts = [ordered]@{}
+        foreach ($row in $longRows) {
+            $class = $row[22]
+            $phase = $row[21]
+            if (-not $classifyCounts.Contains($class)) { $classifyCounts[$class] = 0 }
+            $classifyCounts[$class]++
+            if ($class -eq 'waiting-suspected') { }
+            if (-not $phaseCounts.Contains($phase)) { $phaseCounts[$phase] = 0 }
+            $phaseCounts[$phase]++
+        }
+        $summary.longFrames.classifyCounts = $classifyCounts
+        $top3 = @($phaseCounts.GetEnumerator() | Sort-Object -Property Value -Descending | Select-Object -First 3 |
+            ForEach-Object { [ordered]@{ phase = $_.Key; count = $_.Value } })
+        $summary.longFrames.topPhases = $top3
+        $summary.longFrames.externalStallHint = @($longRows | Where-Object {
+            $total = [double]::Parse($_[2], [Globalization.NumberStyles]::Float, $invariant)
+            $dt = [double]::Parse($_[18], [Globalization.NumberStyles]::Float, $invariant)
+            $dt -gt 0 -and $total -ge 1.5 * $dt
+        }).Count
+        $gcFrames = @($gameplay | Where-Object { $_[14] -ne '-1' -and [double]::Parse($_[14], [Globalization.NumberStyles]::Float, $invariant) -gt 0 })
+        $summary.gc.framesWithGc0 = $gcFrames.Count
+        $summary.gc.longFramesWithGc0 = @($longRows | Where-Object { $_[14] -ne '-1' -and [double]::Parse($_[14], [Globalization.NumberStyles]::Float, $invariant) -gt 0 }).Count
+        $gcPhases = @($gcFrames | ForEach-Object { $_[15] } | Where-Object { $_ -ne '' } | Group-Object |
+            ForEach-Object { [ordered]@{ phase = $_.Name; count = $_.Count } })
+        $summary.gc.phases = $gcPhases
+        if ($longRows.Count -eq 0) { $summary.status = 'UNCOVERED(no-long-frame)' }
+        elseif (-not $summary.checks.phasesSumWithin1ms) { $summary.status = 'FAIL(phases-sum)' }
+        else { $summary.status = 'COLLECTED' }
+    }
+}
+if (Test-Path -LiteralPath $statusPath) {
+    $summary.statusFile = $statusPath
+    try {
+        $st = Get-Content -LiteralPath $statusPath -Raw | ConvertFrom-Json
+        $summary.statusFileState = $st.state
+        $summary.statusFileUncovered = @($st.uncovered)
+        $summary.statusFileEnv = $st.env
+        $summary.statusFileTargets = $st.targets
+    } catch { $summary.statusFileState = 'unparsable' }
+} else {
+    $summary.uncovered = @('UNCOVERED(status-file-missing)')
+}
+# If the frame-update boundary never resolved (status targets missing:InvariantUpdate/Update/...),
+# unaccountedMs is not separable wait: report it separately and never count it as waiting-suspected.
+$noBoundary = $false
+if ($summary.statusFileTargets -and $summary.statusFileTargets.gameManagerUpdate -like 'missing:*') { $noBoundary = $true }
+if (-not $noBoundary -and $summary.statusFileUncovered -and (@($summary.statusFileUncovered) -contains 'UNCOVERED(invariant-update-boundary)')) { $noBoundary = $true }
+$summary.noUpdateBoundary = $noBoundary
+if ($noBoundary) {
+    if ($unaccountedRaw.Count -gt 0) { $summary.phases['unaccountedNoUpdateBoundary'] = Get-PhaseStats ($unaccountedRaw.ToArray()) }
+    if ($summary.longFrames.classifyCounts) {
+        $wait = 0
+        if ($summary.longFrames.classifyCounts.Contains('waiting-suspected')) { $wait = [int]$summary.longFrames.classifyCounts['waiting-suspected'] }
+        $summary.longFrames.classifyCounts['unaccounted-no-boundary'] = $wait
+        $summary.longFrames.classifyCounts['waiting-suspected'] = 0
+    } else {
+        $summary.longFrames.classifyCounts = [ordered]@{ 'unaccounted-no-boundary' = 0; 'waiting-suspected' = 0 }
+    }
+    $summary.longFrames.waitingSuppressed = $true
+    $summary.uncovered = @($summary.uncovered) + 'UNCOVERED(invariant-update-boundary)'
+} else {
+    $summary.longFrames.waitingSuppressed = $false
+}
+$summary.sleepyAlignment = @(
+    [ordered]@{ sleepyHotspot = 'ntdll ZwDelayExecution / SleepEx（主线程帧间/呈现等待）'; mappedBucket = 'postRenderGapMs + unaccountedMs(wait proxy)'; note = '长帧中该桶占比 >=50% 记 waiting-suspected' },
+    [ordered]@{ sleepyHotspot = 'stage 同步 RtlQueryPerformanceCounter / ZwReleaseSemaphore（present 链）'; mappedBucket = 'postRenderGapMs'; note = 'present/GPU 等待候选，非 CPU 计算' },
+    [ordered]@{ sleepyHotspot = 'mono 元数据/反射（class_get/get_custom_attrs/signature）'; mappedBucket = 'updateMs/otherUpdateMs/modHookMs'; note = '若长帧 compute-suspected 且 update 份额高' },
+    [ordered]@{ sleepyHotspot = 'SteamAPI_IsSteamRunning 轮询'; mappedBucket = 'otherUpdateMs/frameGapWaitMs(= -1 不可分)'; note = 'otherUpdate 含 Update 末到 LateUpdate 前' },
+    [ordered]@{ sleepyHotspot = 'sleepy 3.016s 样本无 GC 入口（UNCOVERED(gc-pause-not-sampled)）'; mappedBucket = 'gc0Delta/gcInPhase 列'; note = '直接回答长帧是否含 GC、落在哪个阶段' }
+)
+$summaryPath = Join-Path $outDir 'summary.json'
+$summary | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $summaryPath -Encoding utf8NoBOM
+$md = [Collections.Generic.List[string]]::new()
+$md.Add('# #302 phase-trace summary — ' + (Split-Path $runPath -Leaf))
+$md.Add('')
+$md.Add(('- 状态：`' + $summary.status + '`；rows=' + $summary.rows + '（gameplay=' + $summary.gameplayRows + ', loading=' + $summary.loadingRows + '）；productAcceptance=false（只观察）'))
+$md.Add('- 帧闭合：`[lateStart(N-1), lateStart(N))`；`frameGapWaitMs` 恒 -1（UNCOVERED(frame-gap-not-separable)）；`unaccounted=total-compute` 为等待 proxy。')
+if ($summary.noUpdateBoundary) { $md.Add('- **UNCOVERED(invariant-update-boundary)**：frame-update 边界未解析，`unaccountedMs` 单列为 `unaccountedNoUpdateBoundary`，不计入 waiting-suspected。') }
+$md.Add('')
+$md.Add('## 阶段耗时（gameplay 行，ms；nearest-rank）')
+$md.Add('')
+$md.Add('| phase | count | p50 | p95 | max | missing |')
+$md.Add('|---|---:|---:|---:|---:|---:|')
+$mdPhases = @('totalMs') + $phases
+if ($summary.phases.Contains('unaccountedNoUpdateBoundary')) { $mdPhases += 'unaccountedNoUpdateBoundary' }
+foreach ($name in $mdPhases) {
+    $s = $summary.phases[$name]
+    $fmt = { param($v) if ($null -eq $v) { 'n/a' } else { ([double]$v).ToString('F2', $invariant) } }
+    $md.Add('| ' + $name + ' | ' + $s.count + ' | ' + (& $fmt $s.p50) + ' | ' + (& $fmt $s.p95) + ' | ' + (& $fmt $s.max) + ' | ' + $s.missing + ' |')
+}
+$md.Add('')
+$md.Add('## 长帧（>100ms）阶段 TOP3')
+$md.Add('')
+if ($summary.longFrames.count -eq 0) {
+    $md.Add('- `UNCOVERED(no-long-frame)`：本窗没有 >100ms 长帧，不缩阈值、不用短帧充数。')
+} else {
+    $md.Add(('- count=' + $summary.longFrames.count + '；external-stall-hint=' + $summary.longFrames.externalStallHint))
+    $md.Add('')
+    $md.Add('| rank | maxPhase | count |')
+    $md.Add('|---|---|---:|')
+    $rank = 1
+    foreach ($t in $summary.longFrames.topPhases) { $md.Add('| ' + $rank + ' | ' + $t.phase + ' | ' + $t.count + ' |'); $rank++ }
+    $md.Add('')
+    $md.Add('分类：' + (($summary.longFrames.classifyCounts.GetEnumerator() | ForEach-Object { $_.Key + '=' + $_.Value }) -join ', '))
+}
+$md.Add('')
+$md.Add('## GC')
+$md.Add('')
+$md.Add(('- gc0 增长帧：' + $summary.gc.framesWithGc0 + '；其中长帧：' + $summary.gc.longFramesWithGc0))
+if ($summary.gc.phases.Count -gt 0) { $md.Add('- gcInPhase：' + (($summary.gc.phases | ForEach-Object { $_.phase + '=' + $_.count }) -join ', ')) }
+$md.Add('')
+$md.Add('## 与 sleepy `/mt` 热点对齐（只读映射）')
+$md.Add('')
+$md.Add('| sleepy hotspot | phase-trace 桶 | 读法 |')
+$md.Add('|---|---|---|')
+foreach ($a in $summary.sleepyAlignment) { $md.Add('| ' + $a.sleepyHotspot + ' | ' + $a.mappedBucket + ' | ' + $a.note + ' |') }
+$md.Add('')
+$md.Add('## 自检')
+$md.Add('')
+$md.Add(('- headerMatches=' + $summary.checks.headerMatches + '；rowsHave23Columns=' + $summary.checks.rowsHave23Columns))
+$md.Add(('- frameGapAlwaysMinusOne=' + $summary.checks.frameGapAlwaysMinusOne + '；maxPhaseSumDeltaMs=' + $summary.checks.maxPhaseSumDeltaMs))
+if ($summary.statusFileUncovered) { $md.Add('- status.uncovered：' + (@($summary.statusFileUncovered) -join ', ')) }
+$mdPath = Join-Path $outDir 'summary.md'
+[IO.File]::WriteAllLines($mdPath, $md, [Text.UTF8Encoding]::new($false))
+$topText = (($summary.longFrames.topPhases | ForEach-Object { $_.phase + ':' + $_.count }) -join ',')
+$summaryText = 'PHASE-TRACE-SUMMARY status=' + $summary.status + ' rows=' + $summary.rows + ' gameplay=' + $summary.gameplayRows + ' longFrames=' + $summary.longFrames.count + ' top=' + $topText + ' out=' + $outDir
+Write-Output $summaryText
+Write-Output ('SUMMARY-JSON ' + $summaryPath)
+Write-Output ('SUMMARY-MD ' + $mdPath)
+
+exit 0

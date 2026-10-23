@@ -1,0 +1,297 @@
+// tests/PhaseTraceTests.cs
+// #302 phase-trace 离线单测：无游戏、无 Unity。
+// - 关态负控：ETGM_PHASE_TRACE 未设 → On=false、Installed=false、零 patch、零文件、零 GC 读。
+// - 开态：stub GameManager.InvariantUpdate / EtgMultiplayerPlugin.Update 被 Harmony 打点。
+// - 确定性合成时间戳的行数学：区间闭合、unaccounted=total-compute、phasesSum+unaccounted≈total（≤1ms）。
+// - 分类按序：unaccounted≥50%→waiting-suspected；compute≥50%→compute-suspected；render 最大→render-submit-suspected；否则 mixed。
+// - 缺 render 标记→renderCpu/postRenderGap=-1 且 UNCOVERED(render-cpu-not-separable)；frameGapWaitMs 恒 -1。
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+
+public class GameManager
+{
+    public void InvariantUpdate() { }
+    public void FixedUpdate() { }
+}
+
+public class LegacyManager
+{
+    public void Update() { }
+}
+
+public class ScannedManager
+{
+    private void DoUpdate(float dt) { }
+}
+
+public class NoUpdateManager
+{
+    public void Refresh() { }
+}
+
+public class FixedManager
+{
+    private void FixedUpdate() { }
+}
+
+public class NoUpdatePlugin
+{
+}
+
+public class EtgMultiplayerPlugin
+{
+    public void Update() { }
+}
+
+public static class PhaseTraceTests
+{
+    private static int cases;
+    private static int failures;
+    private static double ticksPerMs;
+
+    public static int Main(string[] args)
+    {
+        ticksPerMs = System.Diagnostics.Stopwatch.Frequency / 1000.0;
+        string root = args.Length > 0 ? args[0] : Path.Combine(Path.GetTempPath(), "phase-trace-tests");
+        if (Directory.Exists(root)) Directory.Delete(root, true);
+        Directory.CreateDirectory(root);
+        Console.WriteLine("PHASE-TRACE-TESTS-BEGIN root=" + root);
+        try
+        {
+            TestOffState(Path.Combine(root, "off"));
+            TestHarmonyWiring(Path.Combine(root, "on"));
+            TestFallbackResolution();
+            TestUncoveredWhenUpdateMissing(Path.Combine(root, "noupdate"));
+            TestRowMath(Path.Combine(root, "rows"));
+            TestUnaccountedWaiting(Path.Combine(root, "wait"));
+            TestRenderMissing(Path.Combine(root, "norender"));
+        }
+        catch (Exception e)
+        {
+            failures++;
+            Console.WriteLine("TEST-EXCEPTION " + e.GetType().Name + ": " + e.Message);
+        }
+        finally
+        {
+            try { Environment.SetEnvironmentVariable("ETGM_PHASE_TRACE", null); } catch (Exception) { }
+            try { RealPlayFramePhase.Close("tests-done"); } catch (Exception) { }
+        }
+        Console.WriteLine("PHASE-TRACE-TESTS cases=" + cases.ToString(CultureInfo.InvariantCulture)
+            + " failures=" + failures.ToString(CultureInfo.InvariantCulture));
+        return failures == 0 ? 0 : 1;
+    }
+
+    private static void Check(string name, bool condition)
+    {
+        cases++;
+        if (condition) Console.WriteLine("PASS " + name);
+        else { failures++; Console.WriteLine("FAIL " + name); }
+    }
+
+    private static void CheckNear(string name, double value, double expected, double tolerance)
+    {
+        Check(name + "(" + value.ToString("F3", CultureInfo.InvariantCulture) + "~"
+            + expected.ToString("F3", CultureInfo.InvariantCulture) + ")", Math.Abs(value - expected) <= tolerance);
+    }
+
+    private static long T(double ms) { return (long)Math.Round(ms * ticksPerMs); }
+
+    private static string[] ReadRows(string directory)
+    {
+        string path = Path.Combine(directory, "phase-trace.tsv");
+        if (!File.Exists(path)) return new string[0];
+        string[] lines = File.ReadAllLines(path);
+        List<string> rows = new List<string>();
+        for (int i = 1; i < lines.Length; i++) if (lines[i].Length > 0) rows.Add(lines[i]);
+        return rows.ToArray();
+    }
+
+    private static string[] LastRow()
+    {
+        string line = RealPlayFramePhase.TestLastRow;
+        return line == null ? new string[0] : line.Split('\t');
+    }
+
+    private static double Num(string[] cols, int index)
+    {
+        return double.Parse(cols[index], NumberStyles.Float, CultureInfo.InvariantCulture);
+    }
+
+    // ---------------------------------------------------------------- cases
+
+    private static void TestOffState(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        RealPlayFramePhase.TestReset();
+        Environment.SetEnvironmentVariable("ETGM_PHASE_TRACE", null);
+        RealPlayFramePhase.Install(typeof(EtgMultiplayerPlugin), typeof(GameManager), dir, "B", null);
+        Check("off-not-installed", !RealPlayFramePhase.Installed);
+        Check("off-on-false", !RealPlayFramePhase.On);
+        Check("off-zero-patches", RealPlayFramePhase.TestPatchesInstalled == 0);
+        Check("off-zero-gc-reads", RealPlayFramePhase.TestGcReads == 0);
+        Check("off-zero-files", Directory.GetFiles(dir).Length == 0);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1f, 33f, false, 0L);
+        RealPlayFramePhase.MarkLateEnd(T(10));
+        RealPlayFramePhase.MarkPreRender();
+        RealPlayFramePhase.MarkPostRender();
+        Check("off-marks-noop", RealPlayFramePhase.TestMarkCalls == 0);
+        Check("off-no-row", RealPlayFramePhase.TestRows == 0);
+        Check("off-no-files-after-marks", Directory.GetFiles(dir).Length == 0);
+    }
+
+    private static void TestHarmonyWiring(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        RealPlayFramePhase.TestReset();
+        Environment.SetEnvironmentVariable("ETGM_PHASE_TRACE", "1");
+        RealPlayFramePhase.Install(typeof(EtgMultiplayerPlugin), typeof(GameManager), dir, "B", null);
+        Check("on-installed", RealPlayFramePhase.Installed);
+        Check("on-on-true", RealPlayFramePhase.On);
+        Check("on-four-patches", RealPlayFramePhase.TestPatchesInstalled == 4);
+        global::HarmonyLib.Patches updatePatches = global::HarmonyLib.Harmony.GetPatchInfo(
+            global::HarmonyLib.AccessTools.Method(typeof(GameManager), "InvariantUpdate", Type.EmptyTypes));
+        Check("on-update-patch-registered", updatePatches != null && updatePatches.Prefixes.Count >= 1 && updatePatches.Postfixes.Count >= 1);
+        global::HarmonyLib.Patches modPatches = global::HarmonyLib.Harmony.GetPatchInfo(
+            global::HarmonyLib.AccessTools.Method(typeof(EtgMultiplayerPlugin), "Update", Type.EmptyTypes));
+        Check("on-mod-patch-registered", modPatches != null && modPatches.Prefixes.Count >= 1 && modPatches.Postfixes.Count >= 1);
+        new EtgMultiplayerPlugin().Update();
+        new GameManager().InvariantUpdate();
+        Check("on-tsv-created", File.Exists(Path.Combine(dir, "phase-trace.tsv")));
+        RealPlayFramePhase.Close("on-test");
+        string[] header = File.ReadAllLines(Path.Combine(dir, "phase-trace.tsv"))[0].Split('\t');
+        Check("on-tsv-23-columns", header.Length == 23);
+        Check("on-close-writes-status", File.Exists(Path.Combine(dir, "phase-trace-status.json")));
+        string statusText = File.ReadAllText(Path.Combine(dir, "phase-trace-status.json"));
+        Check("on-status-has-targets", statusText.IndexOf("InvariantUpdate") >= 0);
+        Check("on-status-wait-proxy", statusText.IndexOf("waitProxy") >= 0);
+        Check("on-status-frame-gap-uncovered", statusText.IndexOf("UNCOVERED(frame-gap-not-separable)") >= 0);
+        Check("on-status-patches", statusText.IndexOf("\"patches\"") >= 0);
+        Environment.SetEnvironmentVariable("ETGM_PHASE_TRACE", null);
+    }
+
+    private static void TestFallbackResolution()
+    {
+        RealPlayFramePhase.TestReset();
+        string update, fixedText, plugin;
+        RealPlayFramePhase.TestTargets(typeof(EtgMultiplayerPlugin), typeof(GameManager), out update, out fixedText, out plugin);
+        Check("fallback-normal-invariant", update == "found:GameManager.InvariantUpdate()");
+        Check("fallback-normal-fixed", fixedText == "found:GameManager.FixedUpdate()");
+        Check("fallback-plugin-update", plugin == "found:EtgMultiplayerPlugin.Update()");
+        RealPlayFramePhase.TestTargets(typeof(NoUpdatePlugin), typeof(LegacyManager), out update, out fixedText, out plugin);
+        Check("fallback-to-update", update == "found:LegacyManager.Update()");
+        Check("fallback-missing-plugin", plugin == "missing:Update");
+        RealPlayFramePhase.TestTargets(typeof(NoUpdatePlugin), typeof(ScannedManager), out update, out fixedText, out plugin);
+        Check("fallback-scanned-doupdate", update == "found:ScannedManager.DoUpdate(Single)");
+        RealPlayFramePhase.TestTargets(typeof(NoUpdatePlugin), typeof(NoUpdateManager), out update, out fixedText, out plugin);
+        Check("fallback-missing-list", update == "missing:InvariantUpdate,Update,DoUpdate,Tick");
+        RealPlayFramePhase.TestTargets(typeof(NoUpdatePlugin), typeof(FixedManager), out update, out fixedText, out plugin);
+        Check("fallback-fixed-scan", fixedText == "found:FixedManager.FixedUpdate()");
+    }
+
+    private static void TestUncoveredWhenUpdateMissing(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        RealPlayFramePhase.TestReset();
+        Environment.SetEnvironmentVariable("ETGM_PHASE_TRACE", "1");
+        RealPlayFramePhase.Install(typeof(NoUpdatePlugin), typeof(NoUpdateManager), dir, "B", null);
+        Check("noupdate-zero-patches", RealPlayFramePhase.TestPatchesInstalled == 0);
+        string statusText = File.ReadAllText(Path.Combine(dir, "phase-trace-status.json"));
+        Check("noupdate-uncovered", statusText.IndexOf("UNCOVERED(invariant-update-boundary)") >= 0);
+        Check("noupdate-targets-missing", statusText.IndexOf("missing:InvariantUpdate,Update,DoUpdate,Tick") >= 0);
+        RealPlayFramePhase.Close("noupdate-test");
+        Environment.SetEnvironmentVariable("ETGM_PHASE_TRACE", null);
+    }
+
+    private static void TestRowMath(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(dir);
+        // frame1（不写行）：late 0→10ms；之后 render 12→16。
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 1000L);
+        RealPlayFramePhase.MarkLateEnd(T(10));
+        RealPlayFramePhase.MarkPreRenderTests(T(12));
+        RealPlayFramePhase.MarkPostRenderTests(T(16));
+        // frame2：update 20→40，mod 25→30，lateStart 50 → 行 [0,50)。
+        RealPlayFramePhase.TestSetUpdate(T(20), T(40));
+        RealPlayFramePhase.TestSetMod(T(25), T(30));
+        RealPlayFramePhase.MarkLateStart(T(50), 2, 2.0f, 33f, false, 1100L);
+        Check("row-math-one-row", RealPlayFramePhase.TestRows == 1);
+        string[] c = LastRow();
+        Check("row-math-23-cols", c.Length == 23);
+        CheckNear("row-math-total", Num(c, 2), 50.0, 1.0);
+        CheckNear("row-math-probeLate", Num(c, 7), 10.0, 1.0);
+        CheckNear("row-math-preRender", Num(c, 8), 2.0, 1.0);
+        CheckNear("row-math-renderCpu", Num(c, 9), 4.0, 1.0);
+        CheckNear("row-math-frameGap-fixed-1", Num(c, 10), -1.0, 0.001);
+        CheckNear("row-math-postRenderGap", Num(c, 11), 4.0, 1.0);
+        CheckNear("row-math-update", Num(c, 3), 20.0, 1.0);
+        CheckNear("row-math-modHook", Num(c, 4), 5.0, 1.0);
+        CheckNear("row-math-modOverlap", Num(c, 5), 5.0, 1.0);
+        CheckNear("row-math-otherUpdate", Num(c, 6), 10.0, 1.0);
+        double compute = Num(c, 13);
+        double unaccounted = Num(c, 12);
+        CheckNear("row-math-compute", compute, 46.0, 1.0);
+        Check("row-math-sum-total", Math.Abs(compute + unaccounted - Num(c, 2)) <= 1.0);
+        Check("row-math-classify-compute", c[22] == "compute-suspected");
+        Check("row-math-maxPhase", c[21] == "update");
+        Check("row-math-longFrame-0", c[20] == "0");
+        // frame3：180ms 长帧（update 120ms）。
+        RealPlayFramePhase.MarkLateEnd(T(60));
+        RealPlayFramePhase.MarkPreRenderTests(T(65));
+        RealPlayFramePhase.MarkPostRenderTests(T(75));
+        RealPlayFramePhase.TestSetUpdate(T(80), T(200));
+        RealPlayFramePhase.MarkLateStart(T(230), 3, 3.0f, 33f, false, 1200L);
+        Check("row-math-two-rows", RealPlayFramePhase.TestRows == 2);
+        c = LastRow();
+        CheckNear("row-math-long-total", Num(c, 2), 180.0, 1.0);
+        Check("row-math-longFrame-1", c[20] == "1");
+        Check("row-math-long-classify", c[22] == "compute-suspected");
+        RealPlayFramePhase.Close("rows-test");
+        string[] fileRows = ReadRows(dir);
+        int frame1 = int.Parse(fileRows[0].Split('\t')[0], CultureInfo.InvariantCulture);
+        int frame2 = int.Parse(fileRows[1].Split('\t')[0], CultureInfo.InvariantCulture);
+        Check("row-math-file-rows", fileRows.Length == 2);
+        Check("row-math-order", frame1 < frame2);
+    }
+
+    private static void TestUnaccountedWaiting(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(dir);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        RealPlayFramePhase.MarkLateEnd(T(5));
+        // 无 render/update marks；间隔 500ms → compute 仅 lateTail=5 → unaccounted≈495 ≥50% → waiting。
+        RealPlayFramePhase.TestSetUpdate(-1, -1);
+        RealPlayFramePhase.MarkLateStart(T(500), 2, 2.0f, 33f, false, 0L);
+        Check("wait-one-row", RealPlayFramePhase.TestRows == 1);
+        string[] c = LastRow();
+        Check("wait-classify", c[22] == "waiting-suspected");
+        Check("wait-maxPhase-unaccounted", c[21] == "unaccounted");
+        Check("wait-postRenderGap--1", Num(c, 11) < 0.0);
+        Check("wait-render-missing-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(render-cpu-not-separable)"));
+        Check("wait-sum-total", Math.Abs(Num(c, 13) + Num(c, 12) - Num(c, 2)) <= 1.0);
+        RealPlayFramePhase.Close("wait-test");
+    }
+
+    private static void TestRenderMissing(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(dir);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        RealPlayFramePhase.MarkLateEnd(T(10));
+        RealPlayFramePhase.TestSetUpdate(T(20), T(30));
+        RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
+        string[] c = LastRow();
+        Check("norender-renderCpu--1", Num(c, 9) < 0.0);
+        Check("norender-postRenderGap--1", Num(c, 11) < 0.0);
+        Check("norender-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(render-cpu-not-separable)"));
+        Check("norender-sum-total", Math.Abs(Num(c, 13) + Num(c, 12) - Num(c, 2)) <= 1.0);
+        RealPlayFramePhase.Close("norender-test");
+    }
+}
