@@ -379,6 +379,15 @@ def cmd_selftest(args):
         {"smoke": sm_checks.get("probeNodeReadback"),
          "mock": {k: mock_checks.get(k) for k in ("S15.node-readback-ok", "S15.callback-refs",
                                                    "S15.node-events-negative", "S15.node-callback-negative")}})
+    # 17) entries 轨不依赖 profiler 安装/读回（G18；Bug2 回归）
+    add("G18.entries-no-profiler-gate",
+        bool(sm_checks.get("entriesNoProfilerGate")
+             and mock_checks.get("S16.entries-no-profiler-install")
+             and mock_checks.get("S16.entries-status-clean")
+             and mock_checks.get("S16.entries-selfproof")),
+        {"smoke": sm_checks.get("entriesNoProfilerGate"),
+         "mock": {k: mock_checks.get(k) for k in ("S16.entries-no-profiler-install", "S16.entries-status-clean",
+                                                   "S16.entries-selfproof")}})
 
     failed = [c for c in checks if c["ok"] is False]
     blocked = [c for c in checks if c["ok"] is None]
@@ -1267,6 +1276,11 @@ def cmd_attach_smoke(args):
     rec_b = load_receipt(bad_entries_dir)
     checks["entriesNegative"] = bool(rc_b == 4 and rec_b
                                      and rec_b.get("window", {}).get("skipReason") == "P1.entry-selfproof")
+    checks["entriesNoProfilerGate"] = bool(rec_e
+                                           and (rec_e.get("statusStart") or {}).get("status") not in
+                                               ("BLOCKED(profiler-node-readback-failed)", "BLOCKED(profiler-install-silent)")
+                                           and (rec_e.get("probeInstall") or {}).get("entriesTrack") is True
+                                           and (rec_e.get("selfProof") or {}).get("ok") is True)
 
     result = {"mode": "attach-smoke", "ok": all(checks.values()), "root": os.path.abspath(root),
               "wiringMissing": wiring.get("missing"), "checks": checks}

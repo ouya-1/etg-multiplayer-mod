@@ -45,6 +45,9 @@ function makeRuntime(opts) {
       isNull() { return n === 0; },
       toString() { return '0x' + (n >>> 0).toString(16); },
       readUtf8String() { return strings.get(n) || ('str@0x' + n.toString(16)); },
+      readPointer() { const v = mem.get(n); return (v && typeof v === 'object') ? v : P(typeof v === 'number' ? v : 0); },
+      readU8() { const v = mem.get(n); return (typeof v === 'number') ? (v & 0xff) : 0; },
+      readU64() { const v = mem.get(n); return (v && typeof v === 'object') ? v : P(typeof v === 'number' ? v : 0); },
       add(x) { return P(n + x); },
       equals(o) { return o && o.__n === n; }
     };
@@ -447,6 +450,15 @@ agent = loadAgent(host, {});
 st = agent.start();
 check('S15.node-callback-negative',
   st.status === 'BLOCKED(profiler-node-readback-failed)' && !agent.probeInstall().nodeCallbackPtr, st.status);
+
+/* ---------- S16 entries 轨不依赖 profiler 安装/读回（Bug2） ---------- */
+host = makeRuntime({});
+agent = loadAgent(host, {});
+st = agent.start({ track: 'entries' });
+check('S16.entries-no-profiler-install', !host.__state.profilerInstallCalled, host.__state.profilerInstallCalled);
+check('S16.entries-status-clean', st.status !== 'BLOCKED(profiler-node-readback-failed)'
+  && st.status !== 'BLOCKED(profiler-install-silent)' && !!st.profilerSkipped, st.status);
+check('S16.entries-selfproof', st.selfProof && st.selfProof.ok === true, st.selfProof);
 
 /* ---------- S14 entries 轨：100ms 分桶 + 监听器保引用 + 自证 ---------- */
 host = makeRuntime({});

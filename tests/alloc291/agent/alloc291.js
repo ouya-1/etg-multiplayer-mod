@@ -260,6 +260,7 @@ function createAllocAgent(host, cfgIn) {
   }
 
   function installProfilerTrack() {
+    if (ST.track !== 'profiler') { ST.profilerSkipped = 'UNCOVERED(profiler-readback-skipped)'; return true; }
     var raw = ST.raw;
     if (!raw.profilerInstallAlloc || !raw.profilerSetEvents) {
       ST.status = 'UNCOVERED(profiler-exports-missing)';
@@ -296,11 +297,12 @@ function createAllocAgent(host, cfgIn) {
       try {
         var basePtr = host.ptr(ST.module.base);
         var headSlot = basePtr.add(PROFILER_LIST_HEAD_RVA);
-        var node = host.Memory.readPointer(headSlot);
+        /* Frida 的 Memory 无 readPointer/readU8/readU64；这些是 NativePointer 方法（Bug1） */
+        var node = headSlot.readPointer();
         ST.profilerNodePtr = (node && !node.isNull()) ? ptrStr(node) : null;
         if (node && !node.isNull()) {
-          ST.nodeEventsByte = host.Memory.readU8(node.add(PROFILER_NODE_EVENTS_OFF));
-          var cbPtr = host.Memory.readU64(node.add(PROFILER_NODE_CALLBACK_OFF));
+          ST.nodeEventsByte = node.add(PROFILER_NODE_EVENTS_OFF).readU8();
+          var cbPtr = node.add(PROFILER_NODE_CALLBACK_OFF).readU64();
           ST.nodeCallbackPtr = (cbPtr && !cbPtr.isNull()) ? ptrStr(cbPtr) : null;
         }
       } catch (e) { ST.profiler.lastErr = 'readback: ' + String(e); }
@@ -706,7 +708,9 @@ function createAllocAgent(host, cfgIn) {
       allocCounts: ST.allocCounts, allocEntries: ST.allocEntries, allocBuckets: allocBucketRows(),
       listenerRefs: ST.entryListeners.length, selfProof: ST.selfProof, attachBaseMs: ST.attachBaseMs,
       nodePtr: ST.profilerNodePtr || null, nodeEventsByte: (ST.nodeEventsByte === null ? null : ST.nodeEventsByte),
-      nodeCallbackPtr: ST.nodeCallbackPtr || null, callbackRefs: ST.profilerCallbackRefs.length
+      nodeCallbackPtr: ST.nodeCallbackPtr || null, callbackRefs: ST.profilerCallbackRefs.length,
+      profilerSkipped: ST.profilerSkipped || null,
+      profilerSkipped: ST.profilerSkipped || null
     };
   }
 
@@ -738,6 +742,10 @@ function createAllocAgent(host, cfgIn) {
     ST.attachBaseMs = nowMs();
     installEntryHooks();
     if (ST.track === 'entries') {
+      ST.profilerSkipped = 'UNCOVERED(profiler-readback-skipped)';
+      if (ST.status === 'BLOCKED(profiler-node-readback-failed)' || ST.status === 'BLOCKED(profiler-install-silent)') {
+        ST.status = 'INIT';
+      }
       installAllocEntryHooks();
       selfProveEntries();
     }
