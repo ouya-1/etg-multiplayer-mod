@@ -81,6 +81,13 @@ tests/test_bossintro_blobulord_native.ps1 -ProductPath <候选DLL> -Out build/<f
 - 若客机未被触发重放（remove 包未带 boss 标志/走 streamedDeath），相关项进 `unobservedItems` 并判假，不当作通过。
 - 性能轴与正确性分开测：本票不改时间轴、不删特效；Performance 窗只取同 case 的 p50/p95/p99/max、>50ms/>100ms 帧与 GC。
 
+## 10. patchHash recipe（唯一口径，sisyphus 2026-10-24 裁定）
+
+- **唯一口径**：`git diff --binary <base>..HEAD -- src tests | sha256sum`（`--binary` 必须有；路径限定 `src tests` 必须有）。
+- 本轮值：`6163d322e6234475ebdd25f65842ec0eed0d9c7bf286719a5ddbd81bcf8393fc` / **64,998 B**（base `6d5293b`，代码提交 `5836943`）。
+- **不要**用 `git diff <base> HEAD`（无 `--binary`、无 `-- src tests`）：它把 `docs/**` 也算进去，本轮会得到 `c7e250c4…` / 75,000 B；两者不是等价写法，口径不同即错。
+- 推论：patchHash 只绑定 `src tests` 的字节 ⇒ 文档补充不改变 patchHash，但会改变 commit SHA。因此**报告类补充一律放单独 docs-only 提交**，不动已送签的代码提交对象。
+
 ## 9. 清理
 
 本轮 `build/lane-81-a1/` 下仅离线门临时产物（compile-only 运行目录、负控副本与日志），交付前删除；保留 `PLAN-81.md`（计划交付物）。
