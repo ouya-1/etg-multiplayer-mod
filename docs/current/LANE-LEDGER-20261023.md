@@ -474,6 +474,14 @@
 - **仓库状态**：`HEAD = 2aa4ed0`（P2 实现已在本地、**未 push**）；`origin/main = a440ba6`；**push 等 ZERO-CONFIRM**。
 - `productAcceptance=false`；未做任何 git 操作。
 
+### 19.25 atlas-c 回执（P2 入库/推送 + 归因工具阻塞收口 + 转 #302 in-mod 仪表化）
+
+- **入库与推送（现盘核对）**：`2aa4ed0`（P2 实现、7 路径、`refs #304`）**已 push**——`git branch -r --contains 2aa4ed0` ⇒ `origin/main`；**`main = origin/main = 5fc2b0d`**（含 §19.24）；`git status -sb` = `## main...origin/main`（无领先/落后）。
+- **归因收口裁决**：`UNCOVERED(renderdoc-injection-capture-failed)` + `BLOCKED(wpr-no-admin)` **合并记** **`BLOCKED(no-tooling-privilege)`**；明确「**不能判定**帧耗时是否由 **GPU 提交 / 同步**主导」；`productAcceptance=false`；**不再尝试 qrenderdoc 交互**。
+- **转向 #302 in-mod 仪表化短窗**：用 `tests/RealPlayModInstrumentation.cs`（现盘存在），**无注入 / 无需管理员**；目的 = **长帧发生时主线程阶段 + 等待 vs 计算**；约束：轻量计时 **2–3 个 Stopwatch/帧**、**默认关闭**、**分段输出**、**≥300 s 窗 + `/mt`**、**不改协议**、**不评性能收益**；交付 = **p50/p95/max + 长帧阶段 TOP3 + 与 sleepy 热点对齐**。
+- **方案锚点（PENDING）**：`PLAN-302-PHASE-TRACE.md` **待 hephaestus-perf-b 交 SHA 后补**（现盘 glob 未找到该文件）。
+- `productAcceptance=false`；未做任何 git 写操作。
+
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
