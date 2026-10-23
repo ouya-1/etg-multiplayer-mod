@@ -270,7 +270,11 @@ function loadAgent(host, cfg) {
   vm.runInContext(code + '\n;globalThis.__create = createAllocAgent;', ctx, { filename: agentPath });
   const factory = vm.runInContext('globalThis.__create', ctx);
   if (typeof factory !== 'function') throw new Error('createAllocAgent not found in agent');
-  return factory(host, cfg || {});
+  const agent = factory(host, cfg || {});
+  /* 用真实 RPC 包装层（makeRpcExports）调用，覆盖 entries4 的丢参缺口 */
+  const makeRpc = vm.runInContext('typeof globalThis.__makeRpcExports === "function" ? globalThis.__makeRpcExports : null', ctx);
+  agent.__rpcTest = (typeof makeRpc === 'function') ? makeRpc(agent) : null;
+  return agent;
 }
 
 /* ---------- 场景 1：正常加载 + start ---------- */
@@ -450,6 +454,23 @@ agent = loadAgent(host, {});
 st = agent.start();
 check('S15.node-callback-negative',
   st.status === 'BLOCKED(profiler-node-readback-failed)' && !agent.probeInstall().nodeCallbackPtr, st.status);
+
+/* ---------- S18 从 RPC 包装入口调用：opts 必须到达 AGENT.start ---------- */
+host = makeRuntime({});
+agent = loadAgent(host, {});
+st = agent.__rpcTest.start({ track: 'entries' });
+check('S18.rpc-start-passthrough',
+  st.track === 'entries' && st.startPayload && st.startPayload.track === 'entries'
+  && st.trackSource === 'payload' && host.__state.profilerInstallCalled !== true,
+  { track: st.track, startPayload: st.startPayload, trackSource: st.trackSource });
+/* 漏传负控：rpc start() 无参 ⇒ 默认 profiler，startPayload={} 且安装发生 */
+host = makeRuntime({});
+agent = loadAgent(host, {});
+st = agent.__rpcTest.start();
+check('S18.rpc-start-missing-default',
+  st.track === 'profiler' && st.startPayload && typeof st.startPayload === 'object'
+  && st.trackSource === 'default' && host.__state.profilerInstallCalled === true,
+  { track: st.track, startPayload: st.startPayload, trackSource: st.trackSource });
 
 /* ---------- S17 driver payload wiring：传 track=entries / 漏传默认 profiler ---------- */
 host = makeRuntime({});

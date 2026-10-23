@@ -794,10 +794,10 @@ function realHost() {
   };
 }
 
-if (typeof __ETGM291_TEST__ === 'undefined') {
-  var AGENT = createAllocAgent(realHost(), (typeof __ETGM291_CFG__ !== 'undefined') ? __ETGM291_CFG__ : null);
-  rpc.exports = {
-    start: function () { return AGENT.start(); },
+function makeRpcExports(AGENT) {
+  /* RPC 包装层必须透传参数（entries4 根因：start 丢 opts） */
+  return {
+    start: function (opts) { return AGENT.start(opts || {}); },
     stop: function () { return AGENT.stop(); },
     status: function () { return AGENT.status(); },
     flush: function () { return AGENT.flush(); },
@@ -809,4 +809,11 @@ if (typeof __ETGM291_TEST__ === 'undefined') {
     forceGc: function (g) { return AGENT.forceGc(g); },
     gcUsedSize: function () { return AGENT.gcUsedSize(); }
   };
+}
+
+if (typeof __ETGM291_TEST__ === 'undefined') {
+  var AGENT = createAllocAgent(realHost(), (typeof __ETGM291_CFG__ !== 'undefined') ? __ETGM291_CFG__ : null);
+  rpc.exports = makeRpcExports(AGENT);
+} else if (typeof globalThis !== 'undefined') {
+  globalThis.__makeRpcExports = makeRpcExports;
 }

@@ -398,6 +398,12 @@ def cmd_selftest(args):
          "mock": {k: mock_checks.get(k) for k in ("S17.payload-entries-track", "S17.payload-entries-no-install",
                                                    "S17.payload-logged", "S17.default-profiler-track",
                                                    "S17.default-profiler-install", "S17.default-log-visible")}})
+    # 19) RPC 包装层 start 必须透传 opts（G20；entries4 根因回归，含漏传负控）
+    add("G20.rpc-start-passthrough",
+        bool(mock_checks.get("S18.rpc-start-passthrough") and mock_checks.get("S18.rpc-start-missing-default")
+             and sm_checks.get("startPayloadTrack")),
+        {"mock": {k: mock_checks.get(k) for k in ("S18.rpc-start-passthrough", "S18.rpc-start-missing-default")},
+         "smoke": sm_checks.get("startPayloadTrack")})
 
     failed = [c for c in checks if c["ok"] is False]
     blocked = [c for c in checks if c["ok"] is None]
