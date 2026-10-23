@@ -1827,6 +1827,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 else if (TarnisherPartsMode) yield return TarnisherPartsPoseChecks();
                 // #193: the DynamiteGuy sub-object phase entry owns its own check group.
                 else if (DynamitePartsPoseMode) yield return DynamitePartsPoseChecks();
+                // #312: the replica-hit regression owns its own check group; it is an observation
+                // fixture only and never changes product collision/damage behavior.
+                else if (ReplicaHitMode) yield return ReplicaHitChecks();
                 else yield return ProjectileInstanceChecks();
                 yield break;
             }

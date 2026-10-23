@@ -137,6 +137,11 @@ public static class ProjectileInstanceArenaPlan
     // ids were simply never added to the admission list, so a launch was refused before any probe
     // work started ("The deterministic fixture arena is admitted only for instance ...").
     public const string ShotgrubGrubInstanceId = "shotgrub-grub-wiggle";
+    // #312: the replica-hit regression uses the same peer-identical empty room. The host spawns
+    // one real enemy bank projectile aimed at the client's fixed position; the client observes whether
+    // the replicated projectile damages its local player. This is an observation fixture, not a
+    // product arm: no product file or collision/damage setting is changed.
+    public const string ReplicaHitInstanceId = "replica-hit-regression";
 
     // #49: the vanilla LeadMaidenSustain1 / SpikeBullet wall-stop-and-re-aim entry needs the same
     // peer-identical, decoration-free room as the others: both peers must measure the same three waves
@@ -553,6 +558,7 @@ public static class ProjectileInstanceArenaPlan
         new Admission(MeduziStoneEyesInstanceId, Default),
         new Admission(SnakeGuyPartsPoseInstanceId, Default),
         new Admission(DynamitePartsPoseInstanceId, Default),
+        new Admission(ReplicaHitInstanceId, Default),
     };
 
     // The layout this launch measures in. It is a pure function of the instance id, so both peers

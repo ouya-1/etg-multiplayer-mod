@@ -181,6 +181,7 @@ public sealed partial class RealPlayProbe
         observation.Patch(AccessTools.Method(typeof(BulletScriptBehavior), "HandleBulletDestruction",
                 new Type[] { typeof(Bullet.DestroyType), typeof(SpeculativeRigidbody), typeof(bool) }),
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "InstanceBulletTermination"));
+        if (ReplicaHitMode) InstallReplicaHitDiagnostics(observation);
     }
 
     // The real original Vanish() path: Bullet.Vanish -> BulletManager.DestroyBullet.

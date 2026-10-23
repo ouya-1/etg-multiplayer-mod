@@ -1,0 +1,107 @@
+{
+  "schema": 1,
+  "projectile_id": "PRJ-ENEMY-REPLICA-HIT",
+  "issue_id": 312,
+  "parent_issue_id": 23,
+  "test_id": "replica-hit-regression",
+  "source_strings": [
+    "SpeculativeRigidbody.Velocity",
+    "PhysicsEngine.UpdatePosition",
+    "Projectile.HandleDamage",
+    "Projectile.Update",
+    "Projectile.UpdateCollisionMask",
+    "Projectile.Reinitialize",
+    "TickRemoteProjectiles"
+  ],
+  "source_members": [
+    {
+      "class": "PhysicsEngine",
+      "method": "LateUpdate",
+      "calls": ["UpdatePosition", "OnRigidbodyCollision"],
+      "numbers": [],
+      "for_loops": 0
+    },
+    {
+      "class": "Projectile",
+      "method": "HandleDamage",
+      "calls": ["HealthHaver.ApplyDamage", "PlayerController.OnHitByProjectile"],
+      "numbers": [],
+      "for_loops": 0
+    },
+    {
+      "class": "EtgMultiplayerProjectiles",
+      "method": "TickRemoteProjectiles",
+      "calls": ["specRigidbody.Velocity", "transform.position"],
+      "numbers": [],
+      "for_loops": 0
+    }
+  ],
+  "runtime_discovery_required": false,
+  "runtime_discovery_note": "The host resolves one live EnemyDatabase prefab with a real AIBulletBank (exact BulletKin GUID 01972dee89fc4404a5c408d50007dad5 first, then a live name fallback). The first bank entry with a real Projectile prefab and positive damage is used, preferring an entry whose prefab already reports collidesWithPlayer. No projectile prefab GUID, damage value, collision layer, or player character config is bound offline.",
+  "producer": {
+    "binding": "living-actor-bullet-bank",
+    "component": "AIBulletBank",
+    "producer_path": "AIActor.Spawn -> AIBulletBank.CreateProjectileFromBank -> Projectile.SetOwnerSafe",
+    "decompiled_lines": "decompiled/AIBulletBank.cs:319 (CreateProjectileFromBank), decompiled/Projectile.cs:1009 (Update), decompiled/Projectile.cs:2370 (HandleDamage)",
+    "why_this_path": "This is a real enemy projectile from a real enemy bank, not a client-side or fixture-authored projectile. The product captures it through its normal host enemy-projectile path and the client sees it through remoteProjectileIds.",
+    "rejected": "Hand-writing a Projectile prefab, setting damage or collidesWithPlayer, and spawning on the client are rejected."
+  },
+  "config_identity": {
+    "binding": "living-actor-bullet-bank",
+    "published_at_runtime": [
+      "enemy",
+      "enemyGuid",
+      "bullet",
+      "bulletPrefab",
+      "bulletHitsPlayers",
+      "bulletDamage",
+      "created",
+      "hostWorldIds",
+      "remoteWorldIds",
+      "expectedWorldIds",
+      "remoteHitEvents",
+      "damageObserved",
+      "healthBefore",
+      "healthAfter",
+      "fixtureHealth"
+    ]
+  },
+  "input_shape": {
+    "rule": "Host: one real AIActor at client center + (4,0); four real bank projectiles, one point-blank control from client center + (-1,0), and three from client center + (-3, y), y in {-0.2,0,0.2}, all aimed at the client center, Speed=8. Client: no input; local player is warped to room center + (4,0) and kept there. Both peers run the same fixture.",
+    "host_actions": ["spawn one AIActor", "create four AIBulletBank projectiles", "no damage/collision mutation"],
+    "client_actions": ["warp local player", "observe Projectile.HandleDamage", "compare HealthHaver before/after"],
+    "fixture_health": 1000,
+    "fixture_health_on_shot": true,
+    "fixture_health_scope": "every PlayerController in this process for this one observation window; restored at teardown; this is a diagnostic fixture, not normal-difficulty acceptance"
+  },
+  "native_entry": {
+    "admitted": true,
+    "issue_id": 312,
+    "parent_issue_id": 23,
+    "instance": "replica-hit-regression",
+    "entry_id": "PRJ-ENEMY-REPLICA-HIT",
+    "runner": "tests/run_real_play_probe.ps1",
+    "wrapper": "tests/test_replica_hit_native.ps1",
+    "options_test": "tests/test_replica_hit_options.ps1",
+    "source": "tests/RealPlayReplicaHitInstance.cs",
+    "roles": 2,
+    "measurements": ["Motion"],
+    "arena": "default",
+    "collisionAndDamageUnmodified": true,
+    "productBehaviorChanged": false
+  },
+  "native_acceptance": [
+    "Both peers report arenaIdentityOk=true and arenaEntrance=true.",
+    "Host creates at least one real enemy projectile (the fixture fires four) and registers at least one product host world id.",
+    "Client sees at least one product remote projectile id.",
+    "Client records at least one Projectile.HandleDamage call whose projectile is in remoteProjectileIds and whose target is the local PlayerController.",
+    "Client local HealthHaver current health after the window is strictly less than before the window."
+  ],
+  "performance_acceptance": [
+    "Diagnostic only: the same one native window records the heavy allocator receipt (mode=heavy, heavy=enabled, gapRing=1) and the emitted projectileMs/projectileCalls/ALLOC-SPIKE/GAP lines. No performance pass/fail is claimed by this fixture."
+  ],
+  "closure_requires": ["native"],
+  "native_status": "observed",
+  "performance_status": "not_run",
+  "close_eligible": false
+}
