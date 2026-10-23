@@ -509,6 +509,19 @@
 - **#302 进度**：计划文本**仍是旧版 `9CB849B9…`**（**RULING-2 文本未写入计划**，待 momus 定稿）；perf-b 已实现 `tests/RealPlayFramePhase.cs` = **`818A87E4… / 27,440 B / 652 行`**（RULING-2 行模型/公式/分类已实现），离线 `csc` 编译 DLL `build/lane-302/compile-probe/RealPlayFramePhase.dll` = **`E12D475B… / 19,968 B`**（现盘复核）。**未做**：PhaseTraceTests / test 接线 / analyze / probe 接线 / runner。
 - `productAcceptance=false`；本批为**重启前最后一批**，之后不再开新实验；未做任何 git 写操作。
 
+### 19.29 atlas-c 回执（WPR 采集链路打通 + Present 归因结论 + 清理 + 计划快照作废）
+
+- **`CORRECTION(no-admin-restart:wpr-via-scheduled-task+flag-protocol)`**：**不存在管理员重启**。实际 = **WPR 采集链路已打通**：计划任务 **`EtgWprCapture`**（现盘 `schtasks /query` ⇒ `\EtgWprCapture`、**Status=Ready**）+ **flag 协议**（`build/lane-302/wprctl/start.flag` / `stop.flag` + `schtasks /run`）；flag 模式解耦（任务只起/停 WPR，游戏由 prometheus 普通身份跑）；第二个 **7.5 GB CPU ETL** 即此法录制：`build/lane-302/wprctl/session-20261023-135620.etl` = **7,535,067,136 B**，覆盖 **13:55:04–13:56:00 成功窗**；**全程无管理员会话**。
+- **`HANDOFF-20261023-ADMIN-RESTART.md` 仅作快照保留**；其中「等管理员重启」表述**作废**（文件不改写，以本条为准）。
+- **WPR Present 归因结论**（`build/lane-302/elevated-wpr-20261023-134520/`）：`WPR-PRESENT-SUMMARY.md` = **`61341685…A0C5018` / 1,842 B**（现盘核）、`.json` = `33500642…`/2,292 B；ETL `463E3002…/9,544,138,752 B`、**204,034,257 events / 65 s、lost 0**。
+  - **A（PID 11836）Present**：**n=2,389**，p50 **408 µs** / p95 **770** / p99 **1,194** / max **6,959 µs**，**>100 ms = 0**。
+  - **A warm 帧（2,380）**：p50 **9.091** / p95 **11.299** / p99 **13.502** / max **56.259 ms**，**warm >100 ms = 0**；启动期 5 个长帧（**2,842 / 1,167 / 409 / 313 / 344 ms**，**5.3–7.8 s，非战斗**）。
+  - **B（PID 2104）无 Present（0）**：首次呈现前 **`0xC0000005` AV** 早退、无 B 帧数据 ⇒ **B 崩溃与 Present/GPU 无直接关联**。
+  - 结论：**`OBSERVED(wpr-present: 不能判定 GPU 提交/同步主导)`**；`productAcceptance=false`。
+- **清理（现盘复核）**：`wpr.etl` **9,544,138,752 B** + `perfinfo` **2,484,506,304 B** + `dxgi-dump` **106,292,361 B** 已删；该目录 **12,304,585,086 B → 169,647,669 B**（释放 **12,134,937,417 B**）；`discard(derived-etl-after-fail-window)`（**不可复析**）。残留：`build/lane-302/wprctl/session-20261023-135620.etl.NGENPDB` = **112,669,696 B**（未清、保留中）。
+- **待补（PENDING）**：prometheus 的 **`WPR-CPU-LONGFRAME-SUMMARY`**（7.5 GB ETL 的**长帧 vs 普通帧 CPU 采样对比**）出来后由 sisyphus 报 atlas-c 补记；**#302 phase-trace 按 RULING-2 继续**（`tests/RealPlayFramePhase.cs` 已 **652 行**）。
+- `productAcceptance=false`；未做任何 git 写操作。
+
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
