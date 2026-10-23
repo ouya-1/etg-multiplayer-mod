@@ -4,15 +4,18 @@
 # (tests/RealPlayBossPresentationBulletKing.cs) triggers the original components and reads their own
 # state; this wrapper only freezes inputs, composes the two native axes and validates the receipts.
 #
-# Offline gate:  -ValidateOnly  (no product, no save backup, no launch)
-# Native launch: only prometheus runs this with -LaunchGame via run_real_play_probe.ps1.
+# Offline gates: -ValidateOnly walks argv assembly + product/manifest path resolution (no product,
+# save backup, process or launch touched); -CompileOnly compiles the runner's probe without -LaunchGame.
+# Native launch: only prometheus runs this with -LaunchGame via run_real_play_probe.ps1. The three
+# authorization flags stay literal argv tokens in $authorizationFlags (explicit delegation, no switch).
 [CmdletBinding()]
 param(
     [string]$ProductPath,
     [string]$Out,
     [ValidateSet('Motion', 'Performance')][string]$Measurement = 'Motion',
     [ValidateRange(1, 5)][int]$Repeats = 3,
-    [switch]$ValidateOnly
+    [switch]$ValidateOnly,
+    [switch]$CompileOnly
 )
 $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot -Parent
@@ -88,16 +91,74 @@ $argv = @('-NoProfile', '-File', $runnerPath, '-ProjectileInstance', $instance,
 foreach ($token in @('-ProjectileInstanceArena', '-ProjectileCount', '3', '-ProjectileObservation', 'Motion')) {
     if (-not $axis.Contains($token)) { throw "The $Measurement axis disagrees with the frozen argv shape ($token)." }
 }
+# Explicit delegation: the native launch carries the three authorization flags as literal argv tokens.
+# They are assembled before the offline gates so -ValidateOnly can prove the delegation without launching.
+$authorizationFlags = @('-LaunchGame', '-UserAuthorizedLive', '-SaveProtectionWaived')
+if ($authorizationFlags.Count -ne 3) { throw 'The native delegation must carry exactly the three authorization flags.' }
+
+if (-not $ValidateOnly) {
+    if (-not $ProductPath) { throw 'ProductPath is required for a native launch or a compile-only run.' }
+    if (-not $Out) { throw 'Out is required for a native launch or a compile-only run.' }
+}
+$productPathSource = 'argument'
+if ($ProductPath) {
+    $ProductPath = (Resolve-Path -LiteralPath $ProductPath).Path
+    $productHash = (Get-FileHash -LiteralPath $ProductPath).Hash
+}
+else {
+    # -ValidateOnly without a product still executes the exact Split-Path binding that failed in the
+    # first native window (INVALID(wrapper:param-binding:117)) on a synthetic candidate path.
+    $productPathSource = 'validate-only-probe'
+    $ProductPath = Join-Path $project 'build\validate-only\EtgMultiplayerMod.dll'
+}
+$manifestPath = Join-Path (Split-Path -Path $ProductPath -Parent) 'result.json'
 if ($ValidateOnly) {
     [ordered]@{
         schema = 1; issue = 77; instance = $instance; checks = 'PASS'; measurement = $Measurement; repeats = $Repeats
         seconds = $seconds; instanceCaseSha256 = $recordHash; argv = $argv; fixtureHealth = 100
+        productPath = $ProductPath; productPathSource = $productPathSource
+        manifestPathResolved = $manifestPath; authorizationFlags = $authorizationFlags
+        delegation = 'literal-argv-tokens'; wrapperSha256 = (Get-FileHash -LiteralPath $PSCommandPath).Hash
         launch = 'not_requested'; note = 'offline gate only; no product, save backup, process or launch touched'
     } | ConvertTo-Json -Depth 6
     exit 0
 }
-if (-not $ProductPath) { throw 'ProductPath is required for a native launch.' }
-if (-not $Out) { throw 'Out is required for a native launch.' }
+$pwsh = 'C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe'
+if ($CompileOnly) {
+    $Out = [IO.Path]::GetFullPath($Out)
+    $build = [IO.Path]::GetFullPath((Join-Path $project 'build')) + '\'
+    if (-not $Out.StartsWith($build, [StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $Out)) {
+        throw 'Output must be a fresh build child.'
+    }
+    if (-not (Test-Path -LiteralPath $ProductPath -PathType Leaf)) { throw 'Candidate product DLL is missing.' }
+    if ([IO.Path]::GetFileName($ProductPath) -cne 'EtgMultiplayerMod.dll') {
+        throw 'The runner admits only the basename EtgMultiplayerMod.dll.'
+    }
+    $compileLog = Join-Path $Out 'compile.log'
+    $compileArguments = @($argv) + @('-ProductPath', $ProductPath, '-OutputDirectory', $Out)
+    # The runner requires a fresh -OutputDirectory and creates it itself; tee after the fact instead.
+    $compileText = & $pwsh @compileArguments 2>&1 | Out-String
+    $compileExit = $LASTEXITCODE
+    if (-not (Test-Path -LiteralPath $Out)) { $null = New-Item -ItemType Directory -Path $Out }
+    Set-Content -LiteralPath $compileLog -Value $compileText -Encoding utf8NoBOM
+    if (-not $compileText) { $compileText = '' }
+    $errorCount = ([regex]::Matches($compileText, 'error CS')).Count
+    $probeDll = Join-Path $Out 'RealPlayProbe.dll'
+    $compileOk = ($compileExit -eq 0) -and ($errorCount -eq 0) -and (Test-Path -LiteralPath $probeDll -PathType Leaf)
+    $compileResult = [ordered]@{
+        schema = 1; issue = 77; instance = $instance; mode = 'CompileOnly'
+        status = $(if ($compileOk) { 'COMPILE_OK' } else { 'INVALID(compile)' })
+        productPath = $ProductPath; productSha256 = $productHash
+        instanceCaseSha256 = $recordHash; argv = $argv; launch = 'not_requested'
+        compileExit = $compileExit; errorCount = $errorCount
+        probeDll = $probeDll; probeDllExists = (Test-Path -LiteralPath $probeDll -PathType Leaf)
+        note = 'runner invoked without -LaunchGame; no game, save backup or process touched'
+    }
+    $compileResult | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Out 'compile-result.json') -Encoding utf8NoBOM
+    $compileResult | ConvertTo-Json -Depth 6
+    if ($compileOk) { exit 0 }
+    exit 1
+}
 $Out = [IO.Path]::GetFullPath($Out)
 $build = [IO.Path]::GetFullPath((Join-Path $project 'build')) + '\'
 if (-not $Out.StartsWith($build, [StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $Out)) {
@@ -111,10 +172,6 @@ while ($null -ne $ancestor) {
     $ancestor = $ancestor.Parent
 }
 if (Get-Process -Name EtG -ErrorAction SilentlyContinue) { throw 'Existing game; nothing launched.' }
-$pwsh = 'C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe'
-$ProductPath = (Resolve-Path -LiteralPath $ProductPath).Path
-$productHash = (Get-FileHash -LiteralPath $ProductPath).Hash
-$manifestPath = Join-Path (Split-Path -LiteralPath $ProductPath -Parent) 'result.json'
 $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
 if (-not $manifest.ok -or $manifest.stage -cne 'compiled' -or $manifest.retained.state -cne 'RETAINED' -or
     $manifest.retained.path -ine $ProductPath -or $manifest.retained.sha256 -cne $productHash) {
@@ -134,8 +191,11 @@ $receipt = [ordered]@{
     cameraView = 'room'; roles = @('A', 'B'); argv = $argv
     startedAt = (Get-Date).ToString('o'); nativeRun = $nativeRun
 }
-$arguments = @($argv) + @('-LaunchGame', '-UserAuthorizedLive', '-SaveProtectionWaived', '-ProductPath', $ProductPath,
-    '-OutputDirectory', $nativeRun)
+# Explicit delegation: the three authorization flags stay literal argv tokens (assembled above).
+$arguments = @($argv) + $authorizationFlags + @('-ProductPath', $ProductPath, '-OutputDirectory', $nativeRun)
+foreach ($flag in $authorizationFlags) {
+    if ($arguments -cnotcontains $flag) { throw "The native launch argv lost the explicit $flag delegation." }
+}
 & $pwsh @arguments 2>&1 | Tee-Object -FilePath (Join-Path $Out 'runner.log')
 $receipt.childExit = $LASTEXITCODE
 if ($LASTEXITCODE -ne 0) { throw "Native runner exited $LASTEXITCODE; inspect runner.log." }
