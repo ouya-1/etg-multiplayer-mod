@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "projectile_id": "PRJ-BOSS-PRESENTATION-GLITCH-BEHOLSTERS",
+  "issue_id": 83,
+  "test_id": "bossintro-glitchbeholster",
+  "title": "故障宝箱双魔眼 Glitch Beholsters：双体与独立故障材质（boss-presentation/beholster-glitch-pair）",
+  "native_entry": {
+    "admitted": true,
+    "instance": "bossintro-glitchbeholster",
+    "issue": 83,
+    "script": "tests/RealPlayBossPresentationGlitchBeholster.cs",
+    "wrapper": "tests/test_glitchbeholster_native.ps1",
+    "mode_parameter": "-etgm-projectile-instance bossintro-glitchbeholster",
+    "arena": "-etgm-projectile-arena true（冻结双端同布局的 fixture arena，ENTRANCE 类房间；房间名由驱动在两端按 case 设置）",
+    "observation_parameter": "-etgm-projectile-observation Performance（默认）",
+    "cases_parameter": "-etgm-boss-presentation-cases control,single,pair|all（默认 all）",
+    "repeats_parameter": "-etgm-boss-presentation-repeats 1..5（默认 3）",
+    "boss_parameter": "-etgm-boss-presentation-boss glitch-beholsters（本入口只绑定 glitch-beholsters）",
+    "window_parameter": "-etgm-projectile-seconds（默认 90，runner 上限 240）",
+    "camera_view": "room",
+    "roles": "A=authority, B=client，两端同一窗口"
+  },
+  "runtime_discovery_required": true,
+  "runtime_discovery_note": "Glitch Beholsters 没有独立 GUID 常量，票面也不允许拿普通魔眼或 J 黑化效果替代。驱动绝不猜 GUID：枚举运行时 EnemyDatabase.Instance.Entries，要求 prefab 同时带 BeholsterController（原生 Start 的故障分支所在类型）、boss HealthHaver（healthHaver.IsBoss）与可读的 tk2dBaseSprite renderer；多条命中取字典序最小 entry 名，其余只登记；0 命中是 FAIL_HARNESS（票保持 open），不记作产品失败。每条拒绝原因分别计数并发布。",
+  "identity_binding": {
+    "body": "BeholsterController.Start（decompiled/BeholsterController.cs:70-77）：ParentRoom.area.PrototypeRoomName == DoubleBeholsterRoom01 -> Dungeon.IsGlitchDungeon=true、SetHealthMaximum(max*GlitchWorldHealthModifier)、ForceSetCurrentHealth(max)、sprite.usesOverrideMaterial=true、sprite.renderer.material.shader=ShaderCache.Acquire(\"Brave/Internal/Glitch\")",
+    "room": "隐藏 Glitch Chest -> InjectedFlowPath Core Game Flows/Secret_DoubleBeholster_Flow -> DoubleBeholsterRoom01（本夹具直接以两端同一房间名复现该判据，不伪造房间几何）",
+    "discriminator": "AIActor prefab 上的 BeholsterController 组件（不是名字/不是 GUID 猜测）",
+    "material": "每具身体自己的 material 实例；prefab sharedMaterial 与另一具身体的实例都必须不同（两个相同 GUID 也必须分开）",
+    "product_channel_b": "src/EtgMultiplayerBosses.cs 的 boss 帧/血条同步（本 lane 只观察，不改）",
+    "product_channel_c": "src/EtgMultiplayerBossChildren.cs:59-71 的 children 白名单无 Beholster（魔眼/触手/枪不在本 lane）",
+    "client_gap": "客机复制体 Instantiate 后禁用全部 MonoBehaviour（src/EtgMultiplayerMod.cs:2474-2499）；RestoreReplicaNativeVisuals 只恢复 outline/shadow（:2560-2563），BeholsterController.Start 不运行，故障材质不会到达客机"
+  },
+  "cases": [
+    {
+      "case": "control",
+      "stage": "负控",
+      "window": "房间名 etgm-glitch-control，2 具真实 prefab 身体",
+      "assertions": "原生/客机都不得出现 Glitch shader，Dungeon.IsGlitchDungeon 保持初始值"
+    },
+    {
+      "case": "single",
+      "stage": "单具",
+      "window": "房间名 DoubleBeholsterRoom01，1 具身体",
+      "assertions": "原生 shader/override/独立实例/IsGlitchDungeon；客机如实记录并登记产品缺口"
+    },
+    {
+      "case": "pair",
+      "stage": "双体",
+      "window": "房间名 DoubleBeholsterRoom01，2 具身体（cycle 奇偶交换 spawn 顺序）",
+      "assertions": "两具身体 id 独立、各自 material 实例互异且不同于 prefab shared；客机如实记录并登记产品缺口"
+    }
+  ],
+  "uncovered_declared": [
+    "UNCOVERED(product-gap:client-glitch-material): 客机复制体不携带原生 Glitch shader/IsGlitchDungeon（src/EtgMultiplayerMod.cs:2474-2499、:2560-2563；decompiled/BeholsterController.cs:70-77）",
+    "UNCOVERED(out-of-scope:boss-ui-bars): ENTRANCE arena 不把 Boss 血条 UI 可见性作为本夹具断言，留给 #82/UI 专项",
+    "UNCOVERED(out-of-scope:eyes-pupils-tentacles-gun): 魔眼/触手/枪的 child sprite 不在本 lane（src/EtgMultiplayerBossChildren.cs:59-71 白名单无 Beholster）",
+    "UNCOVERED(out-of-scope:n3-charge-laser): 票面 N3 为 U/U，驱动不造充能/激光相位",
+    "UNCOVERED(out-of-scope:n4-death-vfx-lighting): 死亡表演与房间灯光不做断言",
+    "UNCOVERED(out-of-scope:n5-rewards-exit-material-restore): 奖励/出口/材质恢复不做断言"
+  ],
+  "fixture_health": {
+    "rule": "#314 唯一口径：上限 100、掉血不补，只走 RequestFixtureHealth/InstanceApplyFixtureHealth；禁止 SetHealthMaximum(1000)/逐帧回满/ETGM_FIXTURE_HEALTH=1000"
+  },
+  "boundary": "夹具不改伤害、碰撞、权限与正式角色配置；死亡只经真实 HealthHaver.ApplyDamage；房间名只在夹具 arena 上按 case 设置并在周期结束/收尾恢复；不改平台/存档；不部署正式插件。"
+}
