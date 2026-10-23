@@ -398,8 +398,13 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         if (RealPlayFramePhase.On)
         {
             int enemyProjectiles, playerProjectiles, otherProjectiles;
-            PhaseTraceCountProjectiles(out enemyProjectiles, out playerProjectiles, out otherProjectiles);
+            float nearestEnemyDistPx;
+            int enemyWithin64;
+            bool hasEnemyTarget;
+            PhaseTraceCountProjectiles(out enemyProjectiles, out playerProjectiles, out otherProjectiles,
+                out nearestEnemyDistPx, out enemyWithin64, out hasEnemyTarget);
             RealPlayFramePhase.MarkProjectileCounts(enemyProjectiles, playerProjectiles, otherProjectiles);
+            RealPlayFramePhase.MarkProjectileProximity(nearestEnemyDistPx, enemyWithin64, hasEnemyTarget);
         }
         previousFrameTick = tick;
         ChunkStamp(1);
@@ -563,36 +568,66 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
 
     // #302 每帧弹丸数：只读遍历 StaticReferenceManager.AllProjectiles；Owner 为 PlayerController/AIActor 分类。
     // 开销：一次列表遍历 + Owner 类型判断，不创建/不修改任何对象；异常或列表不可用返回 -1。
-    private static void PhaseTraceCountProjectiles(out int enemy, out int player, out int other)
+    private static void PhaseTraceCountProjectiles(out int enemy, out int player, out int other,
+        out float nearestEnemyDistPx, out int enemyWithin64, out bool hasEnemyTarget)
     {
         enemy = -1;
         player = -1;
         other = -1;
+        nearestEnemyDistPx = -1f;
+        enemyWithin64 = -1;
+        hasEnemyTarget = true;
         try
         {
             System.Collections.ObjectModel.ReadOnlyCollection<Projectile> live = StaticReferenceManager.AllProjectiles;
             if (live == null) return;
             int total = live.Count;
             int enemyCount = 0, playerCount = 0;
+            PlayerController localPlayer = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            IntVector2 playerPixel = default(IntVector2);
+            bool havePlayer = localPlayer != null;
+            if (havePlayer) playerPixel = PhysicsEngine.UnitToPixel((Vector2)localPlayer.transform.position);
+            float nearest = -1f;
+            int within64 = 0;
+            bool sawEnemy = false;
             for (int i = 0; i < total; i++)
             {
                 Projectile projectile = live[i];
                 if (projectile == null) continue;
                 GameActor owner = projectile.Owner;
                 if (owner is PlayerController) playerCount++;
-                else if (owner is AIActor) enemyCount++;
+                else if (owner is AIActor)
+                {
+                    enemyCount++;
+                    if (havePlayer && projectile.transform != null)
+                    {
+                        IntVector2 projPixel = PhysicsEngine.UnitToPixel((Vector2)projectile.transform.position);
+                        float dx = projPixel.x - playerPixel.x;
+                        float dy = projPixel.y - playerPixel.y;
+                        float dist = (float)Math.Sqrt(dx * dx + dy * dy);
+                        sawEnemy = true;
+                        if (nearest < 0f || dist < nearest) nearest = dist;
+                        if (dist <= 64f) within64++;
+                    }
+                }
             }
             int otherCount = total - enemyCount - playerCount;
             if (otherCount < 0) return;
             enemy = enemyCount;
             player = playerCount;
             other = otherCount;
+            hasEnemyTarget = sawEnemy;
+            nearestEnemyDistPx = sawEnemy ? nearest : -1f;
+            enemyWithin64 = sawEnemy ? within64 : 0;
         }
         catch (Exception)
         {
             enemy = -1;
             player = -1;
             other = -1;
+            nearestEnemyDistPx = -1f;
+            enemyWithin64 = -1;
+            hasEnemyTarget = true;
         }
     }
 
