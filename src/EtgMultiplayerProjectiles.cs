@@ -811,21 +811,15 @@ namespace EtgMultiplayer
 
         private void CaptureEnemyProjectile(Projectile projectile)
         {
-            // #309 (a) 过滤前移：先做廉价字典/类型判断，最坏路径（本地玩家弹丸）不再触发
-            // Unity `GetComponent<BeamController>()`。这些判据都是纯谓词、且任一命中即 return，
-            // 所以通过集合与改前完全一致：玩家弹丸/非 AIActor owner 在 GetComponent 之前出局，
-            // 光束仍在 AIActor 之后排除。
-            if (projectile == null || hostProjectileIds.ContainsKey(projectile) || remoteProjectileIds.ContainsKey(projectile)) return;
+            if (projectile == null || hostProjectileIds.ContainsKey(projectile) || remoteProjectileIds.ContainsKey(projectile)
+                || projectile.GetComponent<BeamController>() != null) return;
             // 不变量：本地玩家弹道通道（`localPlayerShots`）已认领的对象属于 0x77 通道，敌方弹道通道
             // 不得再认领。否则会铸出新的敌方网络 id、写进 `hostProjectileIds`，随后池复用时的
             // `ForgetLocalPlayerShot` 又丢掉玩家通道条目，对象被两条通道各复制一次且都不落定。
             if (localPlayerShots.ContainsKey(projectile)) return;
             AIActor actor = projectile.Owner as AIActor;
-            // #309 (a)：owner 类型闸门同样前移；非 AIActor（玩家/其它 owner）在 GetComponent 之前出局。
-            if (actor == null) return;
-            if (projectile.GetComponent<BeamController>() != null) return;
             int owner;
-            if (!TryFindEnemyActor(actor, out owner) || actor.CompanionOwner != null) return;
+            if (actor == null || !TryFindEnemyActor(actor, out owner) || actor.CompanionOwner != null) return;
             AIBulletBank bank = actor.bulletBank;
             if (bank != null)
             {
