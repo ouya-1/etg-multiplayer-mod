@@ -140,6 +140,8 @@ public static class ProjectileInstanceArenaPlan
     // #79: the Trigger Twins pair is spawned at the frozen default room's centre and both bodies must be
     // cropped identically on both peers; the layout itself is unchanged.
     public const string BossPresentationTwinsInstanceId = "boss-presentation-twins";
+    // #77: the Bullet King presentation entry (throne / toadie / death lights).
+    public const string BossPresentationBulletKingInstanceId = "boss-presentation-bulletking";
     // #51/#66/#67: these three wrappers request the arena the same way the entries above do; their
     // ids were simply never added to the admission list, so a launch was refused before any probe
     // work started ("The deterministic fixture arena is admitted only for instance ...").
@@ -571,6 +573,7 @@ public static class ProjectileInstanceArenaPlan
         new Admission(BossPresentationOldKingInstanceId, Default),
         // #79: the twins presentation entry stages both bodies at the same frozen default room centre.
         new Admission(BossPresentationTwinsInstanceId, Default),
+        new Admission(BossPresentationBulletKingInstanceId, Default),
     };
 
     // The layout this launch measures in. It is a pure function of the instance id, so both peers

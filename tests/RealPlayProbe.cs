@@ -292,6 +292,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallMineFlayerDiagnostics(observation);
         InstallDragunRocketDiagnostics(observation);
         InstallBossIntroBlobulordDiagnostics(observation);
+        InstallBossPresentationBulletKingDiagnostics(observation);
         // #78: the Old King presentation entry's own diagnostic install (tests/RealPlayBossPresentationOldKing.cs).
         // It returns immediately unless this launch selected its instance id.
         InstallBossIntroOldKingDiagnostics(observation);
@@ -502,6 +503,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // no-op unless metalgearrat-laser-hold is the instance this launch selected.
         if (MetalGearRatLaserMode) ObserveMetalGearRatLaserFrame();
         if (BossIntroBlobulordMode) ObserveBossIntroBlobulordFrame();
+        if (BossPresentationBulletKingMode) ObserveBossPresentationBulletKingFrame();
         // #78: the Old King presentation entry's own per-frame sampler, a no-op unless
         // boss-presentation-old-king is the instance this launch selected.
         if (BossIntroOldKingMode) ObserveBossIntroOldKingFrame();
@@ -1823,6 +1825,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 else if (SnakeGuyPartsPoseMode) yield return SnakeGuyPartsPoseChecks();
                 else if (MetalGearRatLaserMode) yield return MetalGearRatLaserChecks();
                 else if (BossIntroBlobulordMode) yield return BossIntroBlobulordChecks();
+                else if (BossPresentationBulletKingMode) yield return BossPresentationBulletKingChecks();
                 // #78: the Old King presentation entry runs its own case/cycle loop and writes one
                 // receipt per case.
                 else if (BossIntroOldKingMode) yield return BossPresentationOldKingChecks();
