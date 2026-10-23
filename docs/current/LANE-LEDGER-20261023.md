@@ -377,6 +377,13 @@
 
 - **Lead 裁决（2026-10-23 12:2x，采纳）**：①产物以现盘 `648B4F8B…`/11,015 B 为准（`84C1FAE4…` 是改版前值）；②**后续文本不再提 mono 0.00%**，`0x161dd4` 残差只写 AkSoundEngine / AkFlanger / ntdll（6954 已发的提及保持原样、不补更正）；③「不同输入、数字不可混用」已足够，不用「初步 / 正式」字样；④**按不重复原则停发票面**，等 **ONSCREEN A/B** 结果后再动票面。
 
+### 19.14 atlas-c 回执（#23 ONSCREEN A/B 收口 + 新票 #303）
+
+- **#23**：comment **6961**，4,432 字符 / 5,824 B（回读 `exactMatch=true`）；标签未动、票 open。内容 = 主判词 **`INCONCLUSIVE(visibility-ab)`**（不判 RENDERING_SIGNIFICANT / NO_VISIBILITY_EFFECT）+ 描述性事实 `OBSERVED(onset-ab: pooled Δp95=+0.067%; per-pair +11.047%/+1.185%/−11.298% (2/3 OFF-better, 1 reversed); >50ms frames 46 ON vs 72 OFF)` + 六段表 + pooled（ON 25.579/38.397/629.549/46；OFF 25.562/39.316/722.997/72）+ 双条件判定（|Δp95|≤2% 满足、每段长帧差 {0,+45,−8} 不满足）+ 结论句原文 + 偏差/更正清单（`UNCOVERED(a-side-segments-absent)`、`RESOLVED(offline-log-20261023-1242)` `362E7F31…`/909B exit=0 末行原文、OFF extra 33/45/13 销毁残留、`deviation(profile-choice)`、四条 source/notice/restore 偏差、`CORRECTION(segment-fps-misread)`、`CORRECTION(bundle-7997a0cc)`）+ 产物四件 SHA + **证据链汇总表**（8 行：热点/分配/弹丸/GC/等待/父帧/网络/可见性，哪些否定、哪些 UNCOVERED）+ 需 Unity Profiler/RenderDoc 的边界声明 + `productAcceptance=false`。
+- **新票 #303**：标题 `[性能] 主线程每帧分配与周期扫描优化（#23 证据派生）`，标签 `证据与范围`，state open，body 1,990 字符 / `bodyExact=true`；含 P1（`Combat.cs:811`）P2（`PlayerMeshes.cs:252-266` 降频 0.10 s + 复用 + 失效钩子 `Projectiles.cs:789`/`PlayerMeshes.cs:687-690`，不得漏 BeamController/trail）P3（`Vitals.cs:158-162`/`:206-212`/`World.cs:488-496`/`Combat.cs:495`）+ 验收口径（每项独立提交、momus 计划审、同 run 30 s×6 A/B、`|Δp95|≤2%` 无差、`≥5% 且 ≥2/3 同向` 才算收益、两轴 native、Lead 放行、`productAcceptance=false`）。URL `issues/303`；建票后 PATCH 一次：把 `6954 / 6959` 更正为 `6954 / 6961`（6959 不存在），回读 `bodyExact=true`、标签仍 `证据与范围`。
+- **核对**：`onscreen-ab-segments.tsv` `EAA8CFDC…`/550B、`onscreen-ab-renderers.tsv` `8FB0B8F0…`/15,359B（146 数据行）、`case-result.json` `70A5E733…`/109,490B（`projectileSeconds=240`、`timeoutSeconds=600`、`profileChoiceDeviation` 原文）、`ONSCREEN-AB-SUMMARY.json` `FEB6B123…`/2,871B、source `tests/RealPlayOnScreenAb.cs` `7F01D13D…`/15,672B、wrapper `tests/test_floor_progression_native.ps1` `5576F1CF…`/26,457B、offline log `362e7f31…`/909B 末行一致；`native/A/onscreen-ab-segments.tsv` 仅表头（= `UNCOVERED(a-side-segments-absent)`）；minos 审计 `MINOS-AUDIT-23-onscreen-ab.md` = merge_ok `77BFF60D`。
+- **口径（Lead 裁定，票面不再加更正评论）**：票面六段表采用 `onscreen-ab-segments.tsv` **边界半开 + 线性插值复算**；`ONSCREEN-AB-SUMMARY.json` 的 `frameTimesRows` 口径**另存**，四舍五入 / 边界差导致 n 差 1、p95 差 ≤0.16 ms、p99 差 ≤1.6 ms；seg3 `909.518` / `62` **两口径一致**，pooled / Δp95 / 结论 / 判词**不受影响**。
+
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
@@ -459,5 +466,6 @@
 - **背景**：12:43–12:45 `main` 被连续 `amend`/`reset`（`eeaf4ff→eebefd1→e024211→53d164c→e81b26b→e024211→71529aa→e024211`），本地与 origin 反复分叉，两次 push 被 `UNSYNCED` 拒绝；台账 455 行工作树内容**未丢**（详见 §22.5）。
 - **冻结令**：主工作树 `multiplayer_mod` 的 **git ref 只由 sisyphus 操作**；任何队友**不得** `git commit` / `commit --amend` / `git reset` / `git rebase` / `git cherry-pick` / `git push`；需入库内容**报文件 + SHA**，由 sisyphus 提交与推送。
 - **唯一例外**：**atlas-b** 可继续写本文件（`docs/current/LANE-LEDGER-20261023.md`）的**内容**（不提交），写完报**最终文件 SHA**。
+- **角色分派（Lead 明文，立即生效）**：`sisyphus`（本会话）**唯一**可 `commit`/`cherry-pick`/`push`，**已推送提交禁 `amend`/禁 `reset`**，每次 git 前后留 `git status` + `git log --oneline -3` 存档；`sisyphus-b` **停止一切 git ref 操作**，改为内容+协调+**待入库清单（路径+SHA256+字节）**报 sisyphus；`minos` 只写 `build/` 审计、不入 ref、报路径+SHA；`atlas-c`（= atlas-b）只写**票面/台账内容**、不提交、报台账 SHA。依据：12:43–12:45 的 `amend/reset` 抖动系**双写者**所致 ⇒ 即起**单一写者**。
 - **当刻基线**：`main = origin/main = a4186c9`（「docs: 台账 §21/§22 校号 refs #23」）；本节追加前文件 = **455 行 / 69,567 B / `A670183E…`**（worktree clean）。
 - **票面状态**：#23 open（ONSCREEN 结论**未写**，等 Lead 授权）、#291 open（6912，等 P1 签章后写）、#248 open + `lane-blocked`（6913，补窗待定）、#263 closed（6910/6915）；**未改标签**，`productAcceptance=false` 口径不变。
