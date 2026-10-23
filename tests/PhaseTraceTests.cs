@@ -737,6 +737,7 @@ public static class PhaseTraceTests
         RealPlayFramePhase.TestReset();
         RealPlayFramePhase.TestOpen(normal);
         RealPlayFramePhase.TestSetIoSample(0L, 0L, true);
+        RealPlayFramePhase.TestSetPageSample(0L, true);
         RealPlayFramePhase.TestSetWorkingSet(1048576L, true);
         RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
         RealPlayFramePhase.TestSetIoPrevious(0L, 0L);
@@ -807,6 +808,8 @@ public static class PhaseTraceTests
         Check("cpu-real-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(cpu-time-not-separable)"));
         Check("page-real-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(page-fault-not-separable)"));
         Check("page-real-non-negative", Num(c, 28) >= 0.0);
+        Check("working-set-real-positive", Num(c, 37) > 0.0);
+        Check("working-set-real-plausible-mb", Num(c, 37) > 1.0 && Num(c, 37) < 1048576.0);
         Check("main-real-self-thread-positive", Num(c, 29) + Num(c, 30) > 0.0);
         Check("main-real-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(main-thread-cpu-not-separable)"));
         RealPlayFramePhase.Close("cpu-real");

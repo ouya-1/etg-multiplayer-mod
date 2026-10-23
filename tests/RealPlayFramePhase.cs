@@ -115,7 +115,6 @@ public static class RealPlayFramePhase
     private static bool workingSetForceUnavailable;
     private static bool testWorkingSetValid;
     private static long testWorkingSetBytes;
-    private static System.Diagnostics.Process cachedProcess;
 
     private static bool TrySampleIo(out long readBytes, out long writeBytes)
     {
@@ -148,27 +147,6 @@ public static class RealPlayFramePhase
         }
     }
 
-    private static bool TrySampleWorkingSet(out long bytes)
-    {
-        bytes = 0L;
-        if (workingSetForceUnavailable) return false;
-        if (testWorkingSetValid)
-        {
-            bytes = testWorkingSetBytes;
-            return true;
-        }
-        try
-        {
-            if (cachedProcess == null) cachedProcess = System.Diagnostics.Process.GetCurrentProcess();
-            bytes = cachedProcess.WorkingSet64;
-            return true;
-        }
-        catch (Exception e)
-        {
-            cpuSampleError = Marshal.GetHRForException(e);
-            return false;
-        }
-    }
     private static long preRender = -1;
     private static long postRender = -1;
     private static long beforeRender = -1;
@@ -274,13 +252,21 @@ public static class RealPlayFramePhase
         }
     }
 
-    private static bool TrySamplePageFaults(out uint pageFaults)
+    // 同一次 psapi 调用同时给出 PageFaultCount 与 WorkingSetSize（Mono 下 Process.WorkingSet64 返回 0，不可用）。
+    private static bool TrySamplePageFaults(out uint pageFaults, out long workingSetBytes, out bool workingSetValid)
     {
         pageFaults = 0u;
+        workingSetBytes = 0L;
+        workingSetValid = false;
         if (pageFaultForceUnavailable) return false;
-        if (testPageSampleValid)
+        if (testPageSampleValid || testWorkingSetValid)
         {
-            pageFaults = (uint)testPageSample;
+            pageFaults = testPageSampleValid ? (uint)testPageSample : 0u;
+            if (!workingSetForceUnavailable && testWorkingSetValid)
+            {
+                workingSetBytes = testWorkingSetBytes;
+                workingSetValid = true;
+            }
             return true;
         }
         try
@@ -294,6 +280,11 @@ public static class RealPlayFramePhase
                 return false;
             }
             pageFaults = counters.PageFaultCount;
+            if (!workingSetForceUnavailable)
+            {
+                workingSetBytes = (long)counters.WorkingSetSize.ToUInt64();
+                workingSetValid = workingSetBytes > 0L;
+            }
             return true;
         }
         catch (Exception e)
@@ -641,7 +632,9 @@ public static class RealPlayFramePhase
             const int iterations = 2000;
             uint faults;
             long start = System.Diagnostics.Stopwatch.GetTimestamp();
-            for (int i = 0; i < iterations; i++) TrySamplePageFaults(out faults);
+            long wsBytes;
+            bool wsValid;
+            for (int i = 0; i < iterations; i++) TrySamplePageFaults(out faults, out wsBytes, out wsValid);
             long end = System.Diagnostics.Stopwatch.GetTimestamp();
             double ns = (1000.0 * (end - start) / System.Diagnostics.Stopwatch.Frequency) * 1000000.0 / iterations;
             return ns > 0.0 ? ns : 0.0;
@@ -741,13 +734,13 @@ public static class RealPlayFramePhase
         long cpuUser, cpuKernel;
         bool cpuNow = TrySampleCpu(out cpuUser, out cpuKernel);
         uint pageNow;
-        bool pageNowValid = TrySamplePageFaults(out pageNow);
+        long workingSetNow;
+        bool workingSetNowValid;
+        bool pageNowValid = TrySamplePageFaults(out pageNow, out workingSetNow, out workingSetNowValid);
         long mainUser, mainKernel;
         bool mainNowValid = TrySampleMainCpu(out mainUser, out mainKernel);
         long ioReadNow, ioWriteNow;
         bool ioNowValid = TrySampleIo(out ioReadNow, out ioWriteNow);
-        long workingSetNow;
-        bool workingSetNowValid = TrySampleWorkingSet(out workingSetNow);
         if (prevLateStart >= 0)
         {
             WriteRow(tick, cpuUser, cpuKernel, cpuNow, pageNow, pageNowValid, mainUser, mainKernel, mainNowValid,
@@ -1197,7 +1190,6 @@ public static class RealPlayFramePhase
         workingSetForceUnavailable = false;
         testWorkingSetValid = false;
         testWorkingSetBytes = 0L;
-        cachedProcess = null;
         testCpuSampleValid = false;
         testCpuUser = 0L;
         testCpuKernel = 0L;
