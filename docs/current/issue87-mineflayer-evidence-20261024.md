@@ -15,17 +15,20 @@
 | 分析器 | tests/analyze_mineflayer.py（--selftest 合成正负控） |
 | 实例记录 | tests/projectile-instances/boss-presentation-mineflayer.json |
 | wrapper | tests/test_boss_presentation_mineflayer_native.ps1 |
-| 候选 DLL | 未绑定（原生窗口时才冻结；runner 只接受 basename `EtgMultiplayerMod.dll`） |
+| 候选 DLL | 原生候选未绑定（窗口时才冻结；runner 只接受 basename `EtgMultiplayerMod.dll`）；编译参考见第 2 节 |
 
-## 2. 离线门（待 WINDOW-CLOSED 后执行，此处先落位）
+## 2. 离线门（已执行；原生门仍未跑）
 
 | 门 | 命令 | 结果 |
 |---|---|---|
-| 判据自检正控 | `csc rules.cs rules-selftest.cs && rules-selftest.exe` | 待跑（期望 exit 0，`failures=0`） |
-| 判据自检负控 | 同命令，把 `AnchorTolerance` 变异成 100f | 待跑（期望 **exit≠0**，判据可被证伪） |
-| 分析器自检 | `python tests/analyze_mineflayer.py --selftest` | 待跑（9 个合成控制：baseline PASS + 6 个 FAIL + 2 个 INVALID） |
-| 真实 runner compile-only | `run_real_play_probe.ps1 ... -OutputDirectory <build 子目录>`（不带 -LaunchGame） | 待跑（期望 `COMPILE-ONLY NOT-LAUNCHED`、无 error CS；需先开 W-SHARED 窗口把实例登记进 runner） |
-| wrapper `-ValidateOnly` | `test_boss_presentation_mineflayer_native.ps1 -ValidateOnly` | 待跑（期望 `VALIDATE_OK`） |
+| 判据自检正控 | `csc /langversion:5 rules.cs rules-selftest.cs` + 运行 | **PASS**：`MINEFLAYER_RULES checks=39 failures=0` |
+| 判据自检负控 | 同命令，`AnchorTolerance 0.05f → 100f` | **PASS（判据可被证伪）**：exit=1，`FAIL anchor matches mutation rejected` |
+| 分析器自检 | `python tests/analyze_mineflayer.py --selftest` | **PASS**：`controls=11 failures=0`（baseline PASS_NATIVE；bell id set / host anchor / natural rounds not a death path / countdown sprite id / trail vertex count / ended retirement / mine id set → FAIL_NATIVE；unobserved gate / harness gate → INVALID；anchor repositioned escape → PASS_NATIVE） |
+| 真实 runner compile-only | 临时 apply 注册 patch 后 `run_real_play_probe.ps1 ... -CompileOnly 路径`（不带 -LaunchGame） | **PASS**：`COMPILE-ONLY NOT-LAUNCHED`，RealPlayProbe.dll **4594688 B**，sha256 `566aa289be3a9465ce9277dea83436418f89fa2712208d08ea2a19d15d2eed39` |
+| wrapper `-ValidateOnly` | `test_boss_presentation_mineflayer_native.ps1 -ValidateOnly` | **PASS**：`VALIDATE_OK`（analyzer/rules/变异负控三段都过） |
+
+- 编译期唯一一次失败（已修，死代码，未动共享/产品）：`RealPlayBossPresentationMineflayer.cs(413,41): error CS0246`（一个未被调用的 `NativeEnemyQuarantine` 判定小工具，删除）。
+- 编译用的参考产品 DLL：`multiplayer_mod/build/EtgMultiplayerMod.dll`，sha256 `3A77179CF7A4192F73569C079C9C7E7E06D570AC9E9247BF81DE9D1EB5FB97A0`（01:31，晚于 src 最后一次改动）。
 
 ## 3. 原生窗口（未跑；prometheus 执行）
 
