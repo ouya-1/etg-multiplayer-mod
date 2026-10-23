@@ -3,9 +3,15 @@
 # Implemented on the #236-a1 skeleton. Self-written; no code/resource from
 # ETG-Gameplay-Dashboard (GPL-3.0-only) is copied or loaded.
 # Modes (exclusive): -List | -ValidateOnly | -CompileOnly | -PlanOnly |
-#                    -AggregateResult <path> | -AggregateSuite <path> | -LaunchGame [-DryRun]
+#                    -AggregateResult <path> | -AggregateSuite <path> | -LaunchGame [-DryRun] |
+#                    -SanityLaunch [-DryRun]
 # This file never launches the game unless -LaunchGame is given together with a prometheus
-# native window id, a retained candidate manifest and an external-monitoring record.
+# native window id, a retained candidate manifest and an external-monitoring record, or
+# -SanityLaunch is given explicitly (isolation sanity window: A side only, no product receipts).
+# lane #297-a2: every path value on the child argv is quoted. Start-Process joins -ArgumentList
+# with single spaces and does not quote array items, so an unquoted path containing spaces
+# truncated --doorstop-target to "...\common\Enter" and silently ran the vanilla game without
+# BepInEx (exactly how native windows w1/w2 failed).
 [CmdletBinding()]
 param(
     [ValidateSet("room","boss")][string]$Mode = "room",
@@ -35,6 +41,9 @@ param(
     [switch]$CompileOnly,
     [switch]$PlanOnly,
     [switch]$LaunchGame,
+    [switch]$SanityLaunch,
+    [string]$SanityRunId,
+    [ValidateRange(30,120)][int]$SanityTimeoutSeconds = 90,
     [switch]$DryRun
 )
 
@@ -48,10 +57,10 @@ $catalogPath = Join-Path $PSScriptRoot "fixtures/room-snapshot/cases.json"
 $schemaPath = Join-Path $PSScriptRoot "fixtures/room-snapshot/room-snapshot.schema.json"
 $analyzerPath = Join-Path $PSScriptRoot "analyze_room_snapshot.py"
 
-$modeCount = @($List, $ValidateOnly, $CompileOnly, $PlanOnly, $LaunchGame,
+$modeCount = @($List, $ValidateOnly, $CompileOnly, $PlanOnly, $LaunchGame, $SanityLaunch,
     [bool]$AggregateResult, [bool]$AggregateSuite).Where({ $_ }).Count
 if ($modeCount -gt 1) {
-    throw "Select one mode: List, ValidateOnly, CompileOnly, PlanOnly, AggregateResult, AggregateSuite, LaunchGame."
+    throw "Select one mode: List, ValidateOnly, CompileOnly, PlanOnly, AggregateResult, AggregateSuite, LaunchGame, SanityLaunch."
 }
 if ($CameraView -cne "room") { throw "cameraView must be room for lane 297-a1 (Lead room-wide rule)." }
 if ($Mode -eq "room" -and $Action -eq "intro") { throw "intro is boss-side only (#298); use -Mode boss." }
@@ -104,6 +113,110 @@ function Read-Cases {
     if ([int]$catalog.issue -ne 297) { throw "Case catalog issue is not 297." }
     if ([string]$catalog.cameraView -cne 'room') { throw "Case catalog cameraView is not room." }
     return $catalog
+}
+
+function Quote-Arg([string]$Value) {
+    if ([string]::IsNullOrEmpty($Value)) { return '""' }
+    if ($Value.IndexOf(' ') -ge 0 -or $Value.IndexOf([char]9) -ge 0 -or $Value.IndexOf('"') -ge 0) {
+        return '"' + $Value + '"'
+    }
+    return $Value
+}
+
+function Read-SharedText([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    try {
+        $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+        try {
+            $reader = [IO.StreamReader]::new($stream)
+            return $reader.ReadToEnd()
+        } finally { $stream.Dispose() }
+    } catch { return $null }
+}
+
+function New-LaunchArguments {
+    param([string]$Role, [string]$Tree, [string]$Root, [string]$IdentityPath, [string]$LogPath, [string[]]$Extra)
+    $bep = Join-Path $Tree 'BepInEx'
+    $arguments = @('--doorstop-enable', 'true',
+        '--doorstop-target', (Quote-Arg (Join-Path $bep 'core/BepInEx.Preloader.dll')),
+        '-windowed', '-screen-width', '960', '-screen-height', '540', '-screen-fullscreen', '0',
+        '-etgm-snapshot-root', (Quote-Arg $Root),
+        '-etgm-tag', (Quote-Arg $Role),
+        '-etgm-snapshot-mode', (Quote-Arg $Mode),
+        '-etgm-snapshot-actions', (Quote-Arg ($actionsList -join ',')),
+        '-etgm-snapshot-repeat', ([string]$Repeat),
+        '-etgm-snapshot-role-mode', (Quote-Arg $RoleMode),
+        '-etgm-snapshot-identity', (Quote-Arg $IdentityPath),
+        '-etgm-snapshot-observe-frames', ([string]$ObserveFrames),
+        '-logFile', (Quote-Arg $LogPath))
+    if ($null -ne $Extra -and $Extra.Count -gt 0) { $arguments += $Extra }
+    return $arguments
+}
+
+function New-RoleTree {
+    param([string]$Tree, [string]$Role, [string]$Run, [string]$FixtureDll, [string]$CandidatePath,
+        [string]$CandidateSha, [string]$DeployedSha, [string]$FixtureSha, [string]$LaunchId)
+    $bep = Join-Path $Tree 'BepInEx'
+    $null = New-Item -ItemType Directory -Path (Join-Path $bep 'plugins'), (Join-Path $bep 'patchers'),
+        (Join-Path $bep 'config') -Force
+    Copy-Item -LiteralPath (Join-Path $game 'BepInEx/core') -Destination (Join-Path $bep 'core') -Recurse
+    Copy-Item -LiteralPath $FixtureDll -Destination (Join-Path $bep 'plugins')
+    Copy-Item -LiteralPath $CandidatePath -Destination (Join-Path $bep 'plugins/EtgMultiplayerMod.dll')
+    $treeFixture = Join-Path $bep 'plugins/EtgRoomSnapshotFixture.dll'
+    if ((Get-FileSha256 $treeFixture) -cne $FixtureSha) {
+        throw ('Deployed fixture differs from the compiled input: ' + $Role)
+    }
+    if ((Get-FileSha256 (Join-Path $bep 'plugins/EtgMultiplayerMod.dll')) -cne $CandidateSha) {
+        throw ('Deployed candidate differs from the manifest: ' + $Role)
+    }
+    $owned = Join-Path $Tree 'generation-probe-owned.txt'
+    [IO.File]::WriteAllText($owned, $Run)
+    $identityPath = Join-Path $Tree 'input-identity.json'
+    Write-JsonFile $identityPath ([ordered]@{
+        launchId = $LaunchId
+        candidateSha256 = $CandidateSha
+        deployedSha256 = $DeployedSha
+        fixtureSha256 = $FixtureSha
+    })
+    return $identityPath
+}
+
+function Wait-LaunchChain {
+    param([string]$Tree, [string]$Role, [int]$Seconds = 30)
+    $started = Get-Date
+    $deadline = $started.AddSeconds($Seconds)
+    $logPath = Join-Path $Tree 'BepInEx/LogOutput.log'
+    $chain = $false
+    $fixture = $false
+    while ((Get-Date) -lt $deadline) {
+        $text = Read-SharedText $logPath
+        if ($text) {
+            if (-not $chain -and $text -match 'Chainloader started') { $chain = $true }
+            if (-not $fixture -and $text -match 'Loading \[Room Snapshot Fixture') { $fixture = $true }
+            if ($chain -and $fixture) { break }
+        }
+        Start-Sleep -Milliseconds 200
+    }
+    $text = Read-SharedText $logPath
+    $tail = @()
+    if ($text) { $tail = @((@($text -split "\r?\n")) | Select-Object -Last 20) }
+    $bytes = 0
+    if (Test-Path -LiteralPath $logPath) { $bytes = (Get-Item -LiteralPath $logPath).Length }
+    return [ordered]@{
+        schema = 1
+        lane = '297-a2'
+        role = $Role
+        tree = $Tree
+        log = $logPath
+        logExists = [bool](Test-Path -LiteralPath $logPath)
+        logBytes = $bytes
+        chainloaderStarted = $chain
+        fixtureLoadingSeen = $fixture
+        waitedSeconds = [math]::Round(((Get-Date) - $started).TotalSeconds, 2)
+        logTail = $tail
+        status = $(if ($chain -and $fixture) { 'LAUNCH_CHAIN_OK' } else { 'LAUNCH_CHAIN_MISSING' })
+        timestamp = (Get-Date).ToString('o')
+    }
 }
 
 $actionsList = Resolve-ActionList
@@ -434,31 +547,17 @@ if ($LaunchGame) {
     try {
         foreach ($role in $rolesList) {
             $tree = Join-Path $root $role
-            $bep = Join-Path $tree 'BepInEx'
-            $null = New-Item -ItemType Directory -Path (Join-Path $bep 'plugins'), (Join-Path $bep 'patchers'), (Join-Path $bep 'config') -Force
-            Copy-Item -LiteralPath (Join-Path $game 'BepInEx/core') -Destination (Join-Path $bep 'core') -Recurse
-            Copy-Item -LiteralPath $FixtureDll -Destination (Join-Path $bep 'plugins')
-            Copy-Item -LiteralPath $manifest.retained.path -Destination (Join-Path $bep 'plugins/EtgMultiplayerMod.dll')
-            $owned = Join-Path $tree 'generation-probe-owned.txt'
-            [IO.File]::WriteAllText($owned, $run)
-            $identity = [ordered]@{
-                launchId = $NativeWindowId
-                candidateSha256 = $candidateSha
-                deployedSha256 = $deployedSha
-                fixtureSha256 = $fixtureSha
-            }
-            $identityPath = Join-Path $tree 'input-identity.json'
-            Write-JsonFile $identityPath $identity
+            $identityPath = New-RoleTree -Tree $tree -Role $role -Run $run -FixtureDll $FixtureDll -CandidatePath $manifest.retained.path -CandidateSha $candidateSha -DeployedSha $deployedSha -FixtureSha $fixtureSha -LaunchId $NativeWindowId
             $logPath = Join-Path $tree 'player.log'
-            $arguments = @('--doorstop-enable','true','--doorstop-target',(Join-Path $bep 'core/BepInEx.Preloader.dll'),
-                '-windowed','-screen-width','960','-screen-height','540','-screen-fullscreen','0',
-                '-etgm-snapshot-root', $root, '-etgm-tag', $role, '-etgm-snapshot-mode', $Mode,
-                '-etgm-snapshot-actions', ($actionsList -join ','), '-etgm-snapshot-repeat', ([string]$Repeat),
-                '-etgm-snapshot-role-mode', $RoleMode, '-etgm-snapshot-identity', $identityPath,
-                '-etgm-snapshot-observe-frames', ([string]$ObserveFrames), '-logFile', $logPath)
+            $arguments = New-LaunchArguments -Role $role -Tree $tree -Root $root -IdentityPath $identityPath -LogPath $logPath
             $process = Start-Process -FilePath (Join-Path $game 'EtG.exe') -WorkingDirectory $tree -ArgumentList $arguments -PassThru -WindowStyle Hidden
             $owners += [pscustomobject]@{ role = $role; process = $process; tree = $tree; started = $process.StartTime }
             $launchRows += [ordered]@{ role = $role; pid = $process.Id; started = $process.StartTime.ToString('o'); argv = $arguments; identity = $identityPath }
+            $chain = Wait-LaunchChain -Tree $tree -Role $role -Seconds 30
+            Write-JsonFile (Join-Path $run ('launch-chain-' + $role + '.json')) $chain
+            if ($chain.status -ne 'LAUNCH_CHAIN_OK') {
+                throw ('INVALID(launch-chain): role ' + $role + ' log=' + $chain.log + ' chainloaderStarted=' + $chain.chainloaderStarted + ' fixtureLoadingSeen=' + $chain.fixtureLoadingSeen + ' (see launch-chain-' + $role + '.json for the last 20 log lines)')
+            }
             if ($role -eq 'A' -and $rolesList -contains 'B') {
                 $ready = Join-Path $tree 'fixture-ready-A.txt'
                 $deadline = (Get-Date).AddSeconds(120)
@@ -495,4 +594,296 @@ if ($LaunchGame) {
     return
 }
 
-throw 'Select a mode: -List, -ValidateOnly, -CompileOnly, -PlanOnly, -AggregateResult <path>, -AggregateSuite <path> or -LaunchGame.'
+if ($SanityLaunch) {
+    if ([string]::IsNullOrEmpty($FixtureDll) -or -not (Test-Path -LiteralPath $FixtureDll)) {
+        throw 'SanityLaunch requires -FixtureDll from a -CompileOnly run.'
+    }
+    $sanityId = if ([string]::IsNullOrEmpty($SanityRunId)) { 'sanity-' + (Get-Date -Format 'yyyyMMdd-HHmmss') } else { $SanityRunId }
+    if ($sanityId -notmatch '^[A-Za-z0-9._-]+$') { throw 'SanityRunId must match [A-Za-z0-9._-]+.' }
+    $fixtureSha = Get-FileSha256 $FixtureDll
+    $deployedPath = Join-Path $game 'BepInEx/plugins/EtgMultiplayerMod.dll'
+    $deployedSha = Get-FileSha256 $deployedPath
+    $candidatePath = $deployedPath
+    $candidateSha = $deployedSha
+    $candidateSource = 'deployed'
+    if (-not [string]::IsNullOrEmpty($CandidateManifest)) {
+        if (-not (Test-Path -LiteralPath $CandidateManifest)) { throw ('Candidate manifest not found: ' + $CandidateManifest) }
+        $manifest = Get-Content -LiteralPath $CandidateManifest -Raw | ConvertFrom-Json -Depth 40
+        if ($manifest.ok -ne $true -or $manifest.drift -ne $false -or -not $manifest.retained.path) {
+            throw 'Candidate manifest is not a retained, drift-free build receipt.'
+        }
+        $candidateSha = ([string]$manifest.retained.sha256).ToUpperInvariant()
+        if ($candidateSha -notmatch '^[0-9A-F]{64}$') { throw 'Candidate manifest sha256 is invalid.' }
+        if ((Get-FileSha256 $manifest.retained.path) -ne $candidateSha) { throw 'Candidate bytes differ from manifest.' }
+        $candidatePath = [IO.Path]::GetFullPath([string]$manifest.retained.path)
+        $candidateSource = 'manifest'
+    }
+    if ([string]::IsNullOrEmpty($candidateSha) -or $candidateSha -notmatch '^[0-9A-F]{64}$') {
+        throw 'SanityLaunch needs a candidate DLL with a valid sha256 (deployed plugin or -CandidateManifest).'
+    }
+    $winhttpPath = Join-Path $game 'winhttp.dll'
+    $doorstopPath = Join-Path $game 'doorstop_config.ini'
+    $doorstopText = if (Test-Path -LiteralPath $doorstopPath) { Get-Content -LiteralPath $doorstopPath -Raw } else { '' }
+    $targetAssembly = $null
+    if ($doorstopText -match 'targetAssembly\s*=\s*([^\r\n]+)') { $targetAssembly = $Matches[1].Trim() }
+    $loader = [ordered]@{
+        schema = 1
+        game = $game
+        executable = (Join-Path $game 'EtG.exe')
+        winhttp = [bool](Test-Path -LiteralPath $winhttpPath)
+        doorstopConfig = [bool](Test-Path -LiteralPath $doorstopPath)
+        doorstopEnabled = [bool]($doorstopText -match 'enabled\s*=\s*true')
+        targetAssembly = $targetAssembly
+    }
+    $run = if (-not [string]::IsNullOrEmpty($OutputDirectory)) { [IO.Path]::GetFullPath($OutputDirectory) }
+        else { Join-Path $project ('build/lane-297-a2/' + $sanityId) }
+    $run = Assert-UnderProject $run
+    $root = Join-Path $run 'root'
+    $tree = Join-Path $root 'A'
+    $identityPath = Join-Path $tree 'input-identity.json'
+    $logPath = Join-Path $tree 'player.log'
+    $arguments = New-LaunchArguments -Role 'A' -Tree $tree -Root $root -IdentityPath $identityPath -LogPath $logPath -Extra @('-etgm-snapshot-sanity', (Quote-Arg $sanityId))
+    $treeLog = Join-Path $tree 'BepInEx/LogOutput.log'
+    $markerPath = Join-Path $tree 'sanity-ready-A.json'
+    $gameLog = Join-Path $game 'BepInEx/LogOutput.log'
+    $plan = [ordered]@{
+        schema = 1
+        kind = 'sanity-launch-plan'
+        issue = 297
+        lane = '297-a2'
+        sanityRunId = $sanityId
+        fixtureDll = [IO.Path]::GetFullPath($FixtureDll)
+        fixtureSha256 = $fixtureSha
+        candidate = [ordered]@{ path = $candidatePath; sha256 = $candidateSha; source = $candidateSource }
+        deployedPath = $deployedPath
+        deployedSha256 = $deployedSha
+        loader = $loader
+        outputDirectory = $run
+        tree = $tree
+        workingDirectory = $tree
+        argv = $arguments
+        timeoutSeconds = $SanityTimeoutSeconds
+        checksExpected = @('launch-chain', 'bepinex-root', 'fixture-ready', 'graceful-exit')
+        productAcceptance = $false
+        externalMonitoring = [ordered]@{ tool = 'none'; covered = $false; consequence = 'UNCOVERED(no-coverage)' }
+        timestamp = (Get-Date).ToString('o')
+    }
+    if ($DryRun) {
+        $plan['status'] = 'SANITY_DRY_RUN_NOT_LAUNCHED'
+        $plan['outputDirectoryExists'] = [bool](Test-Path -LiteralPath $run)
+        [pscustomobject]$plan | ConvertTo-Json -Depth 12
+        return
+    }
+    if (-not ($loader.winhttp -and $loader.doorstopConfig -and $loader.doorstopEnabled)) {
+        throw ('SanityLaunch aborted: game directory doorstop loader is not active: winhttp=' + $loader.winhttp + ' config=' + $loader.doorstopConfig + ' enabled=' + $loader.doorstopEnabled)
+    }
+    if (Get-Process -Name EtG -ErrorAction SilentlyContinue) { throw 'Existing EtG process detected; nothing stopped or launched.' }
+    if (Test-Path -LiteralPath $run) { throw "OutputDirectory must be fresh: $run" }
+    $null = New-Item -ItemType Directory -Path $run -Force
+    $identityPath = New-RoleTree -Tree $tree -Role 'A' -Run $run -FixtureDll $FixtureDll -CandidatePath $candidatePath -CandidateSha $candidateSha -DeployedSha $deployedSha -FixtureSha $fixtureSha -LaunchId $sanityId
+    $arguments = New-LaunchArguments -Role 'A' -Tree $tree -Root $root -IdentityPath $identityPath -LogPath $logPath -Extra @('-etgm-snapshot-sanity', (Quote-Arg $sanityId))
+    $plan['argv'] = $arguments
+    Write-JsonFile (Join-Path $run 'launch-argv.json') ([ordered]@{
+        schema = 1
+        kind = 'sanity-launch-argv'
+        issue = 297
+        lane = '297-a2'
+        sanityRunId = $sanityId
+        executable = $loader.executable
+        workingDirectory = $tree
+        argv = $arguments
+        fixtureSha256 = $fixtureSha
+        candidateSha256 = $candidateSha
+        candidateSource = $candidateSource
+        timestamp = (Get-Date).ToString('o')
+    })
+    $gameLogBefore = Get-FileSha256 $gameLog
+    $gameProcess = Start-Process -FilePath $loader.executable -WorkingDirectory $tree -ArgumentList $arguments -PassThru -WindowStyle Hidden
+    $started = Get-Date
+    $deadline = $started.AddSeconds($SanityTimeoutSeconds)
+    $chainSeen = $false
+    $fixtureLoadingSeen = $false
+    $chainSeenSeconds = $null
+    $fixtureSeenSeconds = $null
+    $marker = $null
+    $markerSeenSeconds = $null
+    $text = $null
+    while ((Get-Date) -lt $deadline) {
+        $text = Read-SharedText $treeLog
+        if ($text) {
+            if (-not $chainSeen -and $text -match 'Chainloader started') {
+                $chainSeen = $true
+                $chainSeenSeconds = [math]::Round(((Get-Date) - $started).TotalSeconds, 2)
+            }
+            if (-not $fixtureLoadingSeen -and $text -match 'Loading \[Room Snapshot Fixture') {
+                $fixtureLoadingSeen = $true
+                $fixtureSeenSeconds = [math]::Round(((Get-Date) - $started).TotalSeconds, 2)
+            }
+        }
+        if ($null -eq $marker -and (Test-Path -LiteralPath $markerPath)) {
+            try {
+                $marker = Get-Content -LiteralPath $markerPath -Raw | ConvertFrom-Json -Depth 20
+                $markerSeenSeconds = [math]::Round(((Get-Date) - $started).TotalSeconds, 2)
+            } catch { $marker = $null }
+        }
+        if ($gameProcess.HasExited) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    $closedWindow = $false
+    if (-not $gameProcess.HasExited) {
+        try { $closedWindow = $gameProcess.CloseMainWindow() } catch { $closedWindow = $false }
+        $graceEnd = $started.AddSeconds([math]::Min($SanityTimeoutSeconds + 10, 115))
+        while (-not $gameProcess.HasExited -and (Get-Date) -lt $graceEnd) { Start-Sleep -Milliseconds 200 }
+    }
+    $wallSeconds = [math]::Round(((Get-Date) - $started).TotalSeconds, 2)
+    $exitCode = $null
+    $exited = $false
+    if ($gameProcess.HasExited) {
+        $exited = $true
+        try { $gameProcess.WaitForExit() } catch { }
+        $exitCode = $gameProcess.ExitCode
+    }
+    $processId = $gameProcess.Id
+    $finalLog = Read-SharedText $treeLog
+    if (-not $finalLog) { $finalLog = '' }
+    $finalMarker = $null
+    if (Test-Path -LiteralPath $markerPath) {
+        try { $finalMarker = Get-Content -LiteralPath $markerPath -Raw | ConvertFrom-Json -Depth 20 } catch { $finalMarker = $null }
+    }
+    $gameLogAfter = Get-FileSha256 $gameLog
+    $treeLogPathFull = [IO.Path]::GetFullPath($treeLog)
+    $treeFull = [IO.Path]::GetFullPath($tree).TrimEnd([char]92)
+    $bepRootExpected = Join-Path $tree 'BepInEx'
+    $checks = @()
+    $chainFinal = [bool]($finalLog -match 'Chainloader started')
+    $fixtureFinal = [bool]($finalLog -match 'Loading \[Room Snapshot Fixture')
+    $treeLogBytes = 0
+    if (Test-Path -LiteralPath $treeLog) { $treeLogBytes = (Get-Item -LiteralPath $treeLog).Length }
+    $checks += [ordered]@{
+        id = 'launch-chain'
+        passed = [bool]($chainFinal -and $fixtureFinal)
+        detail = 'tree BepInEx log must contain "Chainloader started" and "Loading [Room Snapshot Fixture"'
+        evidence = [ordered]@{
+            log = $treeLogPathFull
+            logExists = [bool](Test-Path -LiteralPath $treeLog)
+            logBytes = $treeLogBytes
+            logSha256 = (Get-FileSha256 $treeLog)
+            chainloaderStarted = $chainFinal
+            fixtureLoadingSeen = $fixtureFinal
+            chainSeenSeconds = $chainSeenSeconds
+            fixtureSeenSeconds = $fixtureSeenSeconds
+            logTail = $(if ($finalLog) { @((@($finalLog -split "\r?\n")) | Select-Object -Last 20) } else { @() })
+        }
+    }
+    $markerBepRoot = if ($null -ne $finalMarker) { [string]$finalMarker.bepInExRoot } else { $null }
+    $rootMatch = $false
+    if (-not [string]::IsNullOrEmpty($markerBepRoot)) {
+        try {
+            $rootMatch = ([IO.Path]::GetFullPath($markerBepRoot).TrimEnd([char]92) -ieq [IO.Path]::GetFullPath($bepRootExpected).TrimEnd([char]92))
+        } catch { $rootMatch = $false }
+    }
+    $logInsideTree = $treeLogPathFull.StartsWith($treeFull + [char]92, [StringComparison]::OrdinalIgnoreCase)
+    $gameLogUnchanged = ($gameLogBefore -eq $gameLogAfter)
+    $checks += [ordered]@{
+        id = 'bepinex-root'
+        passed = [bool]($logInsideTree -and $rootMatch -and $gameLogUnchanged)
+        detail = 'BepInEx log is written inside the tree, the fixture-reported BepInEx root equals <tree>/BepInEx, and the game directory LogOutput.log is unchanged'
+        evidence = [ordered]@{
+            treeLog = $treeLogPathFull
+            logInsideTree = [bool]$logInsideTree
+            expectedBepInExRoot = [IO.Path]::GetFullPath($bepRootExpected)
+            fixtureReportedBepInExRoot = $markerBepRoot
+            rootMatch = [bool]$rootMatch
+            fixtureTreeGuard = 'fixture throws unless Paths.BepInExRootPath/.. equals <root>/A and generation-probe-owned.txt exists; the marker is only written after that guard'
+            gameDirLog = $gameLog
+            gameDirLogSha256Before = $gameLogBefore
+            gameDirLogSha256After = $gameLogAfter
+            gameDirLogUnchanged = [bool]$gameLogUnchanged
+        }
+    }
+    $markerPidOk = ($null -ne $finalMarker -and [int]$finalMarker.pid -eq [int]$processId)
+    $markerRunOk = ($null -ne $finalMarker -and [string]$finalMarker.suiteRunId -ceq $sanityId)
+    $markerRoleOk = ($null -ne $finalMarker -and [string]$finalMarker.role -ceq 'A')
+    $checks += [ordered]@{
+        id = 'fixture-ready'
+        passed = [bool]($null -ne $finalMarker -and $markerPidOk -and $markerRunOk -and $markerRoleOk)
+        detail = 'fixture-written sanity-ready-A.json inside the tree carries suiteRunId/pid/role matching this launch'
+        evidence = [ordered]@{
+            marker = $markerPath
+            markerExists = [bool](Test-Path -LiteralPath $markerPath)
+            markerSha256 = (Get-FileSha256 $markerPath)
+            markerSeenSeconds = $markerSeenSeconds
+            suiteRunId = $(if ($null -ne $finalMarker) { [string]$finalMarker.suiteRunId } else { $null })
+            expectedSuiteRunId = $sanityId
+            pid = $(if ($null -ne $finalMarker) { $finalMarker.pid } else { $null })
+            expectedPid = $processId
+            role = $(if ($null -ne $finalMarker) { [string]$finalMarker.role } else { $null })
+            status = $(if ($null -ne $finalMarker) { [string]$finalMarker.status } else { $null })
+        }
+    }
+    $selfExitOk = [bool]($exited -and (-not $closedWindow) -and $null -ne $exitCode -and [int]$exitCode -eq 0 -and $wallSeconds -le $SanityTimeoutSeconds)
+    $checks += [ordered]@{
+        id = 'graceful-exit'
+        passed = $selfExitOk
+        detail = 'process exited by itself inside the timeout with exit code 0; CloseMainWindow was the only fallback and Kill is never used'
+        evidence = [ordered]@{
+            exited = [bool]$exited
+            exitCode = $exitCode
+            wallSeconds = $wallSeconds
+            timeoutSeconds = $SanityTimeoutSeconds
+            closeMainWindowRequested = [bool]$closedWindow
+            selfExited = [bool]($exited -and -not $closedWindow)
+            forcedKill = $false
+        }
+    }
+    $failedChecks = @($checks | Where-Object { -not $_.passed } | ForEach-Object { $_.id })
+    $sanityStatus = if ($failedChecks.Count -eq 0) { 'SANITY_PASS' } else { 'SANITY_FAIL(missing:' + ($failedChecks -join ',') + ')' }
+    $sanityUncovered = @()
+    if (-not ($chainFinal -and $fixtureFinal)) { $sanityUncovered += 'UNCOVERED(sanity-load-chain:see-checks.launch-chain)' }
+    if (-not $selfExitOk) { $sanityUncovered += 'UNCOVERED(sanity-exit:see-checks.graceful-exit)' }
+    $sanityResult = [ordered]@{
+        schema = 1
+        kind = 'sanity-launch'
+        issue = 297
+        lane = '297-a2'
+        sanityRunId = $sanityId
+        status = $sanityStatus
+        checks = $checks
+        process = [ordered]@{
+            pid = $processId
+            exited = [bool]$exited
+            aliveAfterWindow = [bool](-not $exited)
+            exitCode = $exitCode
+            wallSeconds = $wallSeconds
+            selfExited = [bool]($exited -and -not $closedWindow)
+            closeMainWindowRequested = [bool]$closedWindow
+            forcedKill = $false
+        }
+        launch = [ordered]@{
+            executable = $loader.executable
+            workingDirectory = $tree
+            doorstopTarget = (Join-Path $tree 'BepInEx/core/BepInEx.Preloader.dll')
+            argv = $arguments
+            fixtureSha256 = $fixtureSha
+            candidateSha256 = $candidateSha
+            candidateSource = $candidateSource
+            deployedSha256 = $deployedSha
+            tree = $tree
+            log = $treeLogPathFull
+        }
+        loader = $loader
+        externalMonitoring = [ordered]@{ tool = 'none'; covered = $false; consequence = 'UNCOVERED(no-coverage)' }
+        uncovered = $sanityUncovered
+        productAcceptance = $false
+        nativeUnityExecution = $true
+        timestamp = (Get-Date).ToString('o')
+    }
+    Write-JsonFile (Join-Path $run 'sanity-result.json') $sanityResult
+    Write-Output ('SANITY ' + $sanityStatus + ' checks=' + (($checks | ForEach-Object { $_.id + ':' + [string]$_.passed }) -join ',') + ' exit=' + $exitCode + ' seconds=' + $wallSeconds + ' out=' + $run)
+    if ($failedChecks.Count -gt 0) {
+        throw ('SanityLaunch failed: ' + $sanityStatus + ' (see ' + (Join-Path $run 'sanity-result.json') + ')')
+    }
+    return
+}
+
+throw 'Select a mode: -List, -ValidateOnly, -CompileOnly, -PlanOnly, -AggregateResult <path>, -AggregateSuite <path>, -LaunchGame or -SanityLaunch.'

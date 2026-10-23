@@ -10,6 +10,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
@@ -29,6 +30,31 @@ public sealed class RoomSnapshotInputIdentity
     public string fixtureSha256;
 }
 
+// lane #297-a2: written by -etgm-snapshot-sanity only. A lightweight ready marker (not a product
+// receipt) that lets the runner prove the fixture really ran inside the isolated tree.
+[Serializable]
+public sealed class RoomSnapshotSanityMarker
+{
+    public int schema;
+    public string kind;
+    public int issue;
+    public string status;
+    public string suiteRunId;
+    public int pid;
+    public string role;
+    public string mode;
+    public string root;
+    public string output;
+    public string bepInExRoot;
+    public string fixtureSha256;
+    public string candidateSha256;
+    public string deployedSha256;
+    public string[] argv;
+    public int frame;
+    public bool gameManagerReady;
+    public string utc;
+}
+
 [BepInPlugin("com.local.etg.roomsnapshotfixture", "Room Snapshot Fixture", "1.0.0")]
 public sealed class RoomSnapshotFixture : BaseUnityPlugin
 {
@@ -36,10 +62,11 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
     private const string StatusObserved = "SNAPSHOT_OBSERVED";
 
     private string root, output, role, mode, action, actionsCsv, roleMode, skipPath, error;
-    private string identityPath, identityLaunchId;
+    private string identityPath, identityLaunchId, sanityRunId;
     private int repeat = 3, midPhase = 2, observeFrames = 30;
     private float seconds = 8f;
-    private bool active, finished, nativeUnityExecution, identityInvalid;
+    private bool active, finished, nativeUnityExecution, identityInvalid, sanityMode, sanityQuit;
+    private int sanityFrames;
     private int stage;
     private string status = "STARTING", suiteStatus = "STARTING";
     private string suiteRunId, currentCaseId = "none", currentAction = "none";
@@ -74,6 +101,7 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         roleMode = Arg("-etgm-snapshot-role-mode");
         skipPath = Arg("-etgm-snapshot-skip");
         identityPath = Arg("-etgm-snapshot-identity");
+        sanityRunId = Arg("-etgm-snapshot-sanity");
         repeat = Math.Max(1, ArgInt("-etgm-snapshot-repeat", 3));
         midPhase = Math.Max(0, ArgInt("-etgm-snapshot-mid-phase", 2));
         seconds = Math.Max(1f, ArgFloat("-etgm-snapshot-seconds", 8f));
@@ -122,6 +150,18 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         }
         fixtureSha256 = Sha256File(Path.Combine(Path.Combine(Paths.BepInExRootPath, "plugins"), "EtgRoomSnapshotFixture.dll"));
         LoadIdentity();
+        if (!String.IsNullOrEmpty(sanityRunId))
+        {
+            // -SanityLaunch: the tree guard above already ran (BepInEx root/.. == root/role and the
+            // owned marker exists). Write the ready marker, never run the case pipeline and never
+            // write a product receipt; Update() quits gracefully as soon as the game is up.
+            sanityMode = true;
+            suiteRunId = sanityRunId;
+            launchStartUtcString = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+            nativeUnityExecution = true;
+            WriteSanityMarker("ARMED");
+            return;
+        }
         if (!IsSha256(identityCandidateSha256)) identityInvalid = true;
         suiteRunId = DateTime.UtcNow.ToString("yyyyMMddTHHmmssfff", CultureInfo.InvariantCulture) + "-" + role;
         launchStartUtcString = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
@@ -185,6 +225,18 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
 
     private void Update()
     {
+        if (sanityMode)
+        {
+            if (sanityQuit) return;
+            sanityFrames++;
+            if (sanityFrames > 180 || GameManager.Instance != null)
+            {
+                sanityQuit = true;
+                WriteSanityMarker("READY_QUIT");
+                Application.Quit();
+            }
+            return;
+        }
         if (!active || finished) return;
         if (GameManager.Instance == null || GameManager.Instance.PrimaryPlayer == null) return;
         if (GameManager.Instance.IsLoadingLevel) return;
@@ -365,6 +417,41 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         catch (Exception readyError)
         {
             Logger.LogWarning("room-snapshot ready marker failed: " + readyError.Message);
+        }
+    }
+
+    private void WriteSanityMarker(string markerStatus)
+    {
+        try
+        {
+            RoomSnapshotSanityMarker marker = new RoomSnapshotSanityMarker();
+            marker.schema = 1;
+            marker.kind = "sanity-ready";
+            marker.issue = issue;
+            marker.status = markerStatus;
+            marker.suiteRunId = suiteRunId;
+            marker.pid = Process.GetCurrentProcess().Id;
+            marker.role = role;
+            marker.mode = mode;
+            marker.root = root;
+            marker.output = output;
+            marker.bepInExRoot = Paths.BepInExRootPath;
+            marker.fixtureSha256 = fixtureSha256;
+            marker.candidateSha256 = identityCandidateSha256;
+            marker.deployedSha256 = identityDeployedSha256;
+            marker.argv = argv;
+            marker.frame = Time.frameCount;
+            marker.gameManagerReady = GameManager.Instance != null;
+            marker.utc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+            Directory.CreateDirectory(output);
+            File.WriteAllText(Path.Combine(output, "sanity-ready-" + role + ".json"),
+                JsonUtility.ToJson(marker, true), new UTF8Encoding(false));
+            Logger.LogInfo("room-snapshot sanity marker " + markerStatus + " pid="
+                + marker.pid.ToString(CultureInfo.InvariantCulture));
+        }
+        catch (Exception markerError)
+        {
+            Logger.LogWarning("room-snapshot sanity marker failed: " + markerError.Message);
         }
     }
 
