@@ -28,7 +28,12 @@ base：main = origin/main = 3edd1e3（窗口内 rebase 到该点；原起点 8d4
   `test(#91): shared registration for wallmonger instance refs #91` 入库；行号随当时 main 为
   runner :240/:253/:958（三数组尾插）+:1010（argv 块）、probe :303/:304/:532/:1885、arena :149/:607。
   Lead 硬门「allowlist×2 + `-cin` 转发 + argv 块，grep -c=4」已满足；argv 块注释写明本入口不消费 repeats。
-- wrapper `-ValidateOnly`：**VALID**（exit 0、registrationFailed=[]、八个登记点全 ok）。
+- wrapper `-ValidateOnly`：**VALID**（exit 0、registrationFailed=[]、八个登记点全 ok），并输出
+  `authorizationDelegated=true` + `authorizationFlags{LaunchGame,UserAuthorizedLive,SaveProtectionWaived}=true`。
+- wrapper 原生三旗（gull 范本 tests/test_bossintro_gull_native.ps1:242-244）：真跑周期里
+  `LaunchGame/UserAuthorizedLive/SaveProtectionWaived` 三个字面量同时置 `$true`（compile-only 不带），
+  供 runner 的 Assert-ProbeLaunchMode/Assert-ProbeNativeStorageLaunch 通过；`Split-Path` 一律
+  `-Path` 显式（无 `-LiteralPath … -Parent` 组合，避开 PS7 参数集陷阱）。
 - compile-only（不带 -LaunchGame，全新 out `build/issue91/compile-w13b`）：exit 0、error CS 0、只有 CS0649/CS0414
   警告；RealPlayProbe.dll sha256 `eff5938f…` / 5,041,664 B。
 - 依赖自检与窗口脚本：`build/issue91/{anchor_check_main.py, apply_shared_registration.py, window_run.py, dependency_check.py}`。

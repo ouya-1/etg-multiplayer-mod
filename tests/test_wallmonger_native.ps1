@@ -33,7 +33,7 @@ $issue = 91
 $caseId = 'boss-presentation/wallmonger-normal'
 $driver = 'tests/RealPlayBossPresentationWallmonger.cs'
 $wrapperName = 'tests/test_wallmonger_native.ps1'
-$project = Split-Path $PSScriptRoot -Parent
+$project = Split-Path -Path $PSScriptRoot -Parent
 $recordPath = Join-Path $PSScriptRoot "projectile-instances/$instance.json"
 
 # ---- shared registration the runner really reads (append-only, W-SHARED queue) --------------
@@ -71,6 +71,8 @@ if ($ValidateOnly) {
     $result = [ordered]@{
         schema = 1; issue = $issue; testId = $caseId; instance = $instance; wrapper = $wrapperName; driver = $driver
         validateOnly = $true; recordOk = $recordOk; recordDetail = $recordDetail
+        authorizationDelegated = $true
+        authorizationFlags = [ordered]@{ LaunchGame = $true; UserAuthorizedLive = $true; SaveProtectionWaived = $true }
         registration = $registrationChecks; registrationFailed = @($registrationFailed)
         status = if ($recordOk -and $registrationFailed.Count -eq 0) { 'VALID' } else { 'INVALID(registration-or-record)' }
     }
@@ -115,6 +117,8 @@ $result = [ordered]@{
         '-ProjectileObservation', $Observation)
     registration = $registrationChecks
     launchRequested = $launch; compileOnly = [bool]$CompileOnly
+    authorizationDelegated = $true
+    authorizationFlags = [ordered]@{ LaunchGame = $true; UserAuthorizedLive = $true; SaveProtectionWaived = $true }
     status = 'INCOMPLETE'; classification = $null; analyzer = $null; cycles = @()
     out = $outRoot
 }
@@ -143,7 +147,14 @@ try {
         $runDir = Join-Path $outRoot ("cycle-" + $cycle)
         $runnerArgs = $runnerBase.Clone()
         $runnerArgs.OutputDirectory = $runDir
-        if ($launch) { $runnerArgs.LaunchGame = $true }
+        if ($launch) {
+            # The runner's Assert-ProbeLaunchMode/Assert-ProbeNativeStorageLaunch require all three flags:
+            # explicit live authorization, the save-protection waiver and the launch itself (gull template
+            # tests/test_bossintro_gull_native.ps1:242-244). Compile-only never carries them.
+            $runnerArgs.LaunchGame = $true
+            $runnerArgs.UserAuthorizedLive = $true
+            $runnerArgs.SaveProtectionWaived = $true
+        }
         & (Join-Path $PSScriptRoot 'run_real_play_probe.ps1') @runnerArgs
         $cycleRecord = [ordered]@{ cycle = $cycle; runnerExit = $LASTEXITCODE; receipts = @() }
         foreach ($role in @('A','B')) {
