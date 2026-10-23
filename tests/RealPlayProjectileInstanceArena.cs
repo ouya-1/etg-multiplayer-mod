@@ -145,6 +145,8 @@ public static class ProjectileInstanceArenaPlan
     public const string BossIntroGlitchBeholsterInstanceId = "bossintro-glitchbeholster";
     // #84: the Gorgun/Meduzi presentation entry measures in the same peer-identical decoration-free room.
     public const string BossPresentationGorgunInstanceId = "boss-presentation-gorgun-normal";
+    // #89: the High Priest presentation entry (independent head/amulet sub-objects and the Mergo black room).
+    public const string BossPresentationHighpriestInstanceId = "boss-presentation-highpriest";
     // #91: the Wallmonger presentation entry measures in the same peer-identical decoration-free room.
     public const string BossPresentationWallmongerInstanceId = "boss-presentation-wallmonger";
     // #87: the Mine Flayer presentation entry measures in the same peer-identical decoration-free room.
@@ -604,6 +606,7 @@ public static class ProjectileInstanceArenaPlan
         new Admission(BossPresentationBeholsterInstanceId, Default),
         new Admission(BossIntroGlitchBeholsterInstanceId, Default),
         new Admission(BossPresentationGorgunInstanceId, Default),
+        new Admission(BossPresentationHighpriestInstanceId, Default),
         new Admission(BossPresentationWallmongerInstanceId, Default),
         new Admission(BossPresentationMineflayerInstanceId, Default),
         // #88: the Treadnaught entrance/fight/death sequence is staged at the frozen room's centre.
