@@ -73,6 +73,7 @@ public static class PhaseTraceTests
             TestProjectileCountPaths(root);
             TestProjectileClassificationMirror(root);
             TestModAllocPaths(root);
+            TestIoMemoryPaths(root);
             TestRealCpuSample(Path.Combine(root, "cpu-real"));
             TestUnaccountedWaiting(Path.Combine(root, "wait"));
             TestRenderMissing(Path.Combine(root, "norender"));
@@ -172,7 +173,7 @@ public static class PhaseTraceTests
         Check("on-tsv-created", File.Exists(Path.Combine(dir, "phase-trace.tsv")));
         RealPlayFramePhase.Close("on-test");
         string[] header = File.ReadAllLines(Path.Combine(dir, "phase-trace.tsv"))[0].Split('\t');
-        Check("on-tsv-35-columns", header.Length == 35);
+        Check("on-tsv-38-columns", header.Length == 38);
         Check("on-tsv-new-columns", header[23] == "renderPresentMs" && header[24] == "frameEndGapMs");
         Check("on-close-writes-status", File.Exists(Path.Combine(dir, "phase-trace-status.json")));
         string statusText = File.ReadAllText(Path.Combine(dir, "phase-trace-status.json"));
@@ -224,6 +225,8 @@ public static class PhaseTraceTests
         RealPlayFramePhase.TestSetCpuSample(0L, 0L, true);
         RealPlayFramePhase.TestSetPageSample(0L, true);
         RealPlayFramePhase.TestSetMainCpuSample(0L, 0L, true);
+        RealPlayFramePhase.TestSetIoSample(0L, 0L, true);
+        RealPlayFramePhase.TestSetWorkingSet(1048576L, true);
         // frame1（不写行）：late 0→10ms；之后 render 12→16。
         RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 1000L);
         RealPlayFramePhase.MarkLateEnd(T(10));
@@ -239,13 +242,16 @@ public static class PhaseTraceTests
         RealPlayFramePhase.TestSetPageSample(100L, true);
         RealPlayFramePhase.TestSetMainCpuPrevious(0L, 0L);
         RealPlayFramePhase.TestSetMainCpuSample(5000L, 1000L, true);
+        RealPlayFramePhase.TestSetIoPrevious(0L, 0L);
+        RealPlayFramePhase.TestSetIoSample(2048L, 1024L, true);
+        RealPlayFramePhase.TestSetWorkingSet(2097152L, true);
         RealPlayFramePhase.TestSetUpdate(T(20), T(40));
         RealPlayFramePhase.TestSetMod(T(25), T(30));
         RealPlayFramePhase.TestSetModAlloc(1024L, 3072L, true);
         RealPlayFramePhase.MarkLateStart(T(50), 2, 2.0f, 33f, false, 1100L);
         Check("row-math-one-row", RealPlayFramePhase.TestRows == 1);
         string[] c = LastRow();
-        Check("row-math-35-cols", c.Length == 35);
+        Check("row-math-38-cols", c.Length == 38);
         CheckNear("row-math-total", Num(c, 2), 50.0, 1.0);
         CheckNear("row-math-probeLate", Num(c, 7), 10.0, 1.0);
         CheckNear("row-math-preRender", Num(c, 8), 2.0, 1.0);
@@ -276,11 +282,16 @@ public static class PhaseTraceTests
         CheckNear("row-math-playerProjectiles", Num(c, 32), 12.0, 0.001);
         CheckNear("row-math-otherProjectiles", Num(c, 33), 3.0, 0.001);
         CheckNear("row-math-modAllocKb", Num(c, 34), 2.0, 0.01);
+        CheckNear("row-math-ioReadKb", Num(c, 35), 2.0, 0.01);
+        CheckNear("row-math-ioWriteKb", Num(c, 36), 1.0, 0.01);
+        CheckNear("row-math-workingSetMb", Num(c, 37), 2.0, 0.01);
         // frame3：180ms 长帧（update 120ms）；CPU 采样失败 → 三列 -1 + uncovered。
         RealPlayFramePhase.TestSetCpuUnavailable(true);
         RealPlayFramePhase.TestSetPageUnavailable(true);
         RealPlayFramePhase.TestSetMainCpuUnavailable(true);
         RealPlayFramePhase.TestSetModAlloc(0L, 0L, false);
+        RealPlayFramePhase.TestSetIoUnavailable(true);
+        RealPlayFramePhase.TestSetWorkingSetUnavailable(true);
         RealPlayFramePhase.MarkLateEnd(T(60));
         RealPlayFramePhase.MarkPreRenderTests(T(65));
         RealPlayFramePhase.MarkPostRenderTests(T(75));
@@ -309,6 +320,11 @@ public static class PhaseTraceTests
         Check("row-math-projectile-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(projectile-count-not-separable)"));
         CheckNear("row-math-missing-modAllocKb", Num(c, 34), -1.0, 0.001);
         Check("row-math-mod-alloc-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(mod-alloc-not-separable)"));
+        CheckNear("row-math-missing-ioReadKb", Num(c, 35), -1.0, 0.001);
+        CheckNear("row-math-missing-ioWriteKb", Num(c, 36), -1.0, 0.001);
+        CheckNear("row-math-missing-workingSetMb", Num(c, 37), -1.0, 0.001);
+        Check("row-math-io-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(io-counters-not-separable)"));
+        Check("row-math-working-set-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(working-set-not-separable)"));
         RealPlayFramePhase.Close("rows-test");
         string[] fileRows = ReadRows(dir);
         int frame1 = int.Parse(fileRows[0].Split('\t')[0], CultureInfo.InvariantCulture);
@@ -333,7 +349,7 @@ public static class PhaseTraceTests
         RealPlayFramePhase.TestSetUpdate(T(22), T(30));
         RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
         string[] c = LastRow();
-        Check("render-present-normal-35-cols", c.Length == 35);
+        Check("render-present-normal-38-cols", c.Length == 38);
         CheckNear("render-present-normal", Num(c, 23), 2.0, 1.0);
         CheckNear("render-present-frameEndGap", Num(c, 24), 2.0, 1.0);
         Check("render-present-normal-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(render-present-not-separable)"));
@@ -422,7 +438,7 @@ public static class PhaseTraceTests
         RealPlayFramePhase.TestSetCpuSample(15000L, 5000L, true);
         RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
         string[] c = LastRow();
-        Check("cpu-normal-35-cols", c.Length == 35);
+        Check("cpu-normal-38-cols", c.Length == 38);
         CheckNear("cpu-normal-user", Num(c, 25), 1.0, 0.01);
         CheckNear("cpu-normal-kernel", Num(c, 26), 0.3, 0.01);
         CheckNear("cpu-normal-wallMinusCpu", Num(c, 27), 38.7, 0.1);
@@ -477,7 +493,7 @@ public static class PhaseTraceTests
         RealPlayFramePhase.TestSetPageSample(350L, true);
         RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
         string[] c = LastRow();
-        Check("page-normal-35-cols", c.Length == 35);
+        Check("page-normal-38-cols", c.Length == 38);
         CheckNear("page-normal-value", Num(c, 28), 250.0, 0.001);
         Check("page-normal-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(page-fault-not-separable)"));
         RealPlayFramePhase.Close("page-normal");
@@ -535,7 +551,7 @@ public static class PhaseTraceTests
         RealPlayFramePhase.TestSetMainCpuSample(5000L, 1000L, true);
         RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
         string[] c = LastRow();
-        Check("main-normal-35-cols", c.Length == 35);
+        Check("main-normal-38-cols", c.Length == 38);
         CheckNear("main-normal-user", Num(c, 29), 0.5, 0.01);
         CheckNear("main-normal-kernel", Num(c, 30), 0.1, 0.01);
         Check("main-normal-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(main-thread-cpu-not-separable)"));
@@ -615,7 +631,7 @@ public static class PhaseTraceTests
         RealPlayFramePhase.MarkProjectileCounts(7, 12, 3);
         RealPlayFramePhase.MarkLateStart(T(40), 2, 2.0f, 33f, false, 0L);
         string[] c = LastRow();
-        Check("proj-normal-35-cols", c.Length == 35);
+        Check("proj-normal-38-cols", c.Length == 38);
         CheckNear("proj-normal-enemy", Num(c, 31), 7.0, 0.001);
         CheckNear("proj-normal-player", Num(c, 32), 12.0, 0.001);
         CheckNear("proj-normal-other", Num(c, 33), 3.0, 0.001);
@@ -651,7 +667,7 @@ public static class PhaseTraceTests
         RealPlayFramePhase.TestSetModAlloc(1024L, 3072L, true);
         RealPlayFramePhase.MarkLateStart(T(50), 2, 2.0f, 33f, false, 0L);
         string[] c = LastRow();
-        Check("mod-alloc-normal-35-cols", c.Length == 35);
+        Check("mod-alloc-normal-38-cols", c.Length == 38);
         CheckNear("mod-alloc-normal-kb", Num(c, 34), 2.0, 0.01);
         Check("mod-alloc-normal-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(mod-alloc-not-separable)"));
         RealPlayFramePhase.Close("mod-alloc-normal");
@@ -711,6 +727,63 @@ public static class PhaseTraceTests
         CheckNear("mod-alloc-unavailable--1", Num(c, 34), -1.0, 0.001);
         Check("mod-alloc-unavailable-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(mod-alloc-not-separable)"));
         RealPlayFramePhase.Close("mod-alloc-unavailable");
+    }
+
+    private static void TestIoMemoryPaths(string root)
+    {
+        // 路径 1：正常差分 → ioRead=2KB、ioWrite=1KB、workingSet=2MB。
+        string normal = Path.Combine(root, "io-normal");
+        Directory.CreateDirectory(normal);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(normal);
+        RealPlayFramePhase.TestSetIoSample(0L, 0L, true);
+        RealPlayFramePhase.TestSetWorkingSet(1048576L, true);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        RealPlayFramePhase.TestSetIoPrevious(0L, 0L);
+        RealPlayFramePhase.TestSetIoSample(2048L, 1024L, true);
+        RealPlayFramePhase.TestSetWorkingSet(2097152L, true);
+        RealPlayFramePhase.MarkLateStart(T(50), 2, 2.0f, 33f, false, 0L);
+        string[] c = LastRow();
+        Check("io-normal-38-cols", c.Length == 38);
+        CheckNear("io-normal-readKb", Num(c, 35), 2.0, 0.01);
+        CheckNear("io-normal-writeKb", Num(c, 36), 1.0, 0.01);
+        CheckNear("io-normal-workingSetMb", Num(c, 37), 2.0, 0.01);
+        Check("io-normal-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(io-counters-not-separable)"));
+        RealPlayFramePhase.Close("io-normal");
+        // 路径 2：负增量保留符号（IO 重新计数/回绕）→ 不标 uncovered。
+        string negative = Path.Combine(root, "io-negative");
+        Directory.CreateDirectory(negative);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(negative);
+        RealPlayFramePhase.TestSetIoSample(0L, 0L, true);
+        RealPlayFramePhase.TestSetWorkingSet(1048576L, true);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        RealPlayFramePhase.TestSetIoPrevious(4096L, 2048L);
+        RealPlayFramePhase.TestSetIoSample(1024L, 512L, true);
+        RealPlayFramePhase.MarkLateStart(T(50), 2, 2.0f, 33f, false, 0L);
+        c = LastRow();
+        CheckNear("io-negative-readKb", Num(c, 35), -3.0, 0.01);
+        CheckNear("io-negative-writeKb", Num(c, 36), -1.5, 0.01);
+        Check("io-negative-not-uncovered", !RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(io-counters-not-separable)"));
+        RealPlayFramePhase.Close("io-negative");
+        // 路径 3：调用失败 → 三列 -1 + 两条 uncovered。
+        string unavailable = Path.Combine(root, "io-unavailable");
+        Directory.CreateDirectory(unavailable);
+        RealPlayFramePhase.TestReset();
+        RealPlayFramePhase.TestOpen(unavailable);
+        RealPlayFramePhase.TestSetIoSample(0L, 0L, true);
+        RealPlayFramePhase.TestSetWorkingSet(0L, true);
+        RealPlayFramePhase.MarkLateStart(T(0), 1, 1.0f, 33f, false, 0L);
+        RealPlayFramePhase.TestSetIoUnavailable(true);
+        RealPlayFramePhase.TestSetWorkingSetUnavailable(true);
+        RealPlayFramePhase.MarkLateStart(T(50), 2, 2.0f, 33f, false, 0L);
+        c = LastRow();
+        CheckNear("io-unavailable-readKb--1", Num(c, 35), -1.0, 0.001);
+        CheckNear("io-unavailable-writeKb--1", Num(c, 36), -1.0, 0.001);
+        CheckNear("io-unavailable-workingSetMb--1", Num(c, 37), -1.0, 0.001);
+        Check("io-unavailable-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(io-counters-not-separable)"));
+        Check("io-unavailable-ws-uncovered", RealPlayFramePhase.TestUncovered.Contains("UNCOVERED(working-set-not-separable)"));
+        RealPlayFramePhase.Close("io-unavailable");
     }
 
     private static void TestRealCpuSample(string dir)

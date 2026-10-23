@@ -24,8 +24,8 @@ using HarmonyLib;
 public static class RealPlayFramePhase
 {
     internal const string HarmonyId = "com.local.etg.realplay.phase";
-    internal const string TsvHeader = "frame\trealSeconds\ttotalMs\tupdateMs\tmodHookMs\tmodOverlapMs\totherUpdateMs\tprobeLateMs\tpreRenderMs\trenderCpuMs\tframeGapWaitMs\tpostRenderGapMs\tunaccountedMs\tphasesSumMs\tgc0Delta\tgcInPhase\tgc1Delta\theapBytes\tdeltaTimeMs\tloading\tlongFrame\tmaxPhase\tclassify\trenderPresentMs\tframeEndGapMs\tcpuUserMs\tcpuKernelMs\twallMinusCpuMs\tpageFaults\tmainCpuUserMs\tmainCpuKernelMs\tenemyProjectiles\tplayerProjectiles\totherProjectiles\tmodAllocKb";
-    internal const int ColumnCount = 35;
+    internal const string TsvHeader = "frame\trealSeconds\ttotalMs\tupdateMs\tmodHookMs\tmodOverlapMs\totherUpdateMs\tprobeLateMs\tpreRenderMs\trenderCpuMs\tframeGapWaitMs\tpostRenderGapMs\tunaccountedMs\tphasesSumMs\tgc0Delta\tgcInPhase\tgc1Delta\theapBytes\tdeltaTimeMs\tloading\tlongFrame\tmaxPhase\tclassify\trenderPresentMs\tframeEndGapMs\tcpuUserMs\tcpuKernelMs\twallMinusCpuMs\tpageFaults\tmainCpuUserMs\tmainCpuKernelMs\tenemyProjectiles\tplayerProjectiles\totherProjectiles\tmodAllocKb\tioReadKb\tioWriteKb\tworkingSetMb";
+    internal const int ColumnCount = 38;
     internal const double LongFrameMs = 100.0;
 
     private static bool installed;
@@ -92,6 +92,83 @@ public static class RealPlayFramePhase
     private static long modAllocEndBytes = -1L;
     private static bool modAllocStartValid;
     private static bool modAllocEndValid;
+    // IO/内存证据（B 群页错误风暴）：GetProcessIoCounters 差分 + 缓存 Process.WorkingSet64。
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IoCounters
+    {
+        public long ReadOperationCount;
+        public long WriteOperationCount;
+        public long OtherOperationCount;
+        public long ReadTransferCount;
+        public long WriteTransferCount;
+        public long OtherTransferCount;
+    }
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetProcessIoCounters(IntPtr process, out IoCounters counters);
+    private static long ioReadPrev = -1L;
+    private static long ioWritePrev = -1L;
+    private static bool ioPrevValid;
+    private static bool ioForceUnavailable;
+    private static bool testIoSampleValid;
+    private static long testIoRead;
+    private static long testIoWrite;
+    private static bool workingSetForceUnavailable;
+    private static bool testWorkingSetValid;
+    private static long testWorkingSetBytes;
+    private static System.Diagnostics.Process cachedProcess;
+
+    private static bool TrySampleIo(out long readBytes, out long writeBytes)
+    {
+        readBytes = 0L;
+        writeBytes = 0L;
+        if (ioForceUnavailable) return false;
+        if (testIoSampleValid)
+        {
+            readBytes = testIoRead;
+            writeBytes = testIoWrite;
+            return true;
+        }
+        try
+        {
+            if (processHandle == IntPtr.Zero) processHandle = GetCurrentProcess();
+            IoCounters counters;
+            if (!GetProcessIoCounters(processHandle, out counters))
+            {
+                cpuSampleError = Marshal.GetLastWin32Error();
+                return false;
+            }
+            readBytes = counters.ReadTransferCount;
+            writeBytes = counters.WriteTransferCount;
+            return true;
+        }
+        catch (Exception e)
+        {
+            cpuSampleError = Marshal.GetHRForException(e);
+            return false;
+        }
+    }
+
+    private static bool TrySampleWorkingSet(out long bytes)
+    {
+        bytes = 0L;
+        if (workingSetForceUnavailable) return false;
+        if (testWorkingSetValid)
+        {
+            bytes = testWorkingSetBytes;
+            return true;
+        }
+        try
+        {
+            if (cachedProcess == null) cachedProcess = System.Diagnostics.Process.GetCurrentProcess();
+            bytes = cachedProcess.WorkingSet64;
+            return true;
+        }
+        catch (Exception e)
+        {
+            cpuSampleError = Marshal.GetHRForException(e);
+            return false;
+        }
+    }
     private static long preRender = -1;
     private static long postRender = -1;
     private static long beforeRender = -1;
@@ -667,9 +744,14 @@ public static class RealPlayFramePhase
         bool pageNowValid = TrySamplePageFaults(out pageNow);
         long mainUser, mainKernel;
         bool mainNowValid = TrySampleMainCpu(out mainUser, out mainKernel);
+        long ioReadNow, ioWriteNow;
+        bool ioNowValid = TrySampleIo(out ioReadNow, out ioWriteNow);
+        long workingSetNow;
+        bool workingSetNowValid = TrySampleWorkingSet(out workingSetNow);
         if (prevLateStart >= 0)
         {
-            WriteRow(tick, cpuUser, cpuKernel, cpuNow, pageNow, pageNowValid, mainUser, mainKernel, mainNowValid);
+            WriteRow(tick, cpuUser, cpuKernel, cpuNow, pageNow, pageNowValid, mainUser, mainKernel, mainNowValid,
+                ioReadNow, ioWriteNow, ioNowValid, workingSetNow, workingSetNowValid);
             framesSeen++;
         }
         cpuPrevValid = cpuNow;
@@ -680,6 +762,9 @@ public static class RealPlayFramePhase
         mainCpuPrevValid = mainNowValid;
         mainCpuUserPrev = mainUser;
         mainCpuKernelPrev = mainKernel;
+        ioPrevValid = ioNowValid;
+        ioReadPrev = ioReadNow;
+        ioWritePrev = ioWriteNow;
         prevLateStart = tick;
         // 本帧弹丸数在 MarkLateStart 之后由探针采样；每行消费一次后重置。
         pendingProjectileValid = false;
@@ -741,7 +826,8 @@ public static class RealPlayFramePhase
     }
 
     private static void WriteRow(long nowTick, long cpuUserNow, long cpuKernelNow, bool cpuNowValid, uint pageFaultNow, bool pageNowValid,
-        long mainUserNow, long mainKernelNow, bool mainNowValid)
+        long mainUserNow, long mainKernelNow, bool mainNowValid,
+        long ioReadNow, long ioWriteNow, bool ioNowValid, long workingSetNow, bool workingSetNowValid)
     {
         double total = Ms(nowTick - prevLateStart);
         double lateTail = ValidMs(lateEnd, prevLateStart);
@@ -834,6 +920,19 @@ public static class RealPlayFramePhase
             && modEnd >= 0 && modEnd >= modStart;
         if (modAllocSeen) modAllocKb = (modAllocEndBytes - modAllocStartBytes) / 1024.0;
         else AddUncovered("UNCOVERED(mod-alloc-not-separable)");
+        // IO 差分（保留负值）+ working set：判定 B 群是磁盘读/写还是内存压力换页。
+        double ioReadKb = -1.0;
+        double ioWriteKb = -1.0;
+        bool ioSeen = ioNowValid && ioPrevValid;
+        if (ioSeen)
+        {
+            ioReadKb = (ioReadNow - ioReadPrev) / 1024.0;
+            ioWriteKb = (ioWriteNow - ioWritePrev) / 1024.0;
+        }
+        else AddUncovered("UNCOVERED(io-counters-not-separable)");
+        double workingSetMb = -1.0;
+        if (workingSetNowValid) workingSetMb = workingSetNow / 1048576.0;
+        else AddUncovered("UNCOVERED(working-set-not-separable)");
         double renderSubmit = 0.0;
         if (pre >= 0.0) renderSubmit += pre;
         if (render >= 0.0) renderSubmit += render;
@@ -895,7 +994,10 @@ public static class RealPlayFramePhase
             .Append(enemyProjectiles.ToString("F0", CultureInfo.InvariantCulture)).Append('\t')
             .Append(playerProjectiles.ToString("F0", CultureInfo.InvariantCulture)).Append('\t')
             .Append(otherProjectiles.ToString("F0", CultureInfo.InvariantCulture)).Append('\t')
-            .Append(modAllocSeen ? modAllocKb.ToString("F3", CultureInfo.InvariantCulture) : "-1");
+            .Append(modAllocSeen ? modAllocKb.ToString("F3", CultureInfo.InvariantCulture) : "-1").Append('\t')
+            .Append(ioSeen ? ioReadKb.ToString("F3", CultureInfo.InvariantCulture) : "-1").Append('\t')
+            .Append(ioSeen ? ioWriteKb.ToString("F3", CultureInfo.InvariantCulture) : "-1").Append('\t')
+            .Append(workingSetNowValid ? workingSetMb.ToString("F3", CultureInfo.InvariantCulture) : "-1");
         string line = row.ToString();
         if (writer == null)
         {
@@ -994,6 +1096,8 @@ public static class RealPlayFramePhase
             status.Append(",\"mainSampleNs\":").Append(mainSampleNs.ToString("F0", CultureInfo.InvariantCulture));
             status.Append(",\"projectileScanPerFrame\":1");
             status.Append(",\"modAllocSamplesPerFrame\":2");
+            status.Append(",\"ioSamplesPerFrame\":1");
+            status.Append(",\"workingSetReadsPerFrame\":1");
             status.Append(",\"cpuSampleNs\":").Append(cpuSampleNs.ToString("F0", CultureInfo.InvariantCulture));
             status.Append(",\"cpuLastError\":").Append(cpuSampleError.ToString(CultureInfo.InvariantCulture));
             status.Append(",\"estimatedAddUsPerFrame\":").Append(estimatedAddUsPerFrame.ToString("F2", CultureInfo.InvariantCulture)).Append('}');
@@ -1083,6 +1187,17 @@ public static class RealPlayFramePhase
         modAllocEndBytes = -1L;
         modAllocStartValid = false;
         modAllocEndValid = false;
+        ioReadPrev = -1L;
+        ioWritePrev = -1L;
+        ioPrevValid = false;
+        ioForceUnavailable = false;
+        testIoSampleValid = false;
+        testIoRead = 0L;
+        testIoWrite = 0L;
+        workingSetForceUnavailable = false;
+        testWorkingSetValid = false;
+        testWorkingSetBytes = 0L;
+        cachedProcess = null;
         testCpuSampleValid = false;
         testCpuUser = 0L;
         testCpuKernel = 0L;
@@ -1126,6 +1241,11 @@ public static class RealPlayFramePhase
     internal static void TestSetUpdate(long startTick, long endTick) { updateStart = startTick; updateEnd = endTick; }
     internal static void TestSetMod(long startTick, long endTick) { modStart = startTick; modEnd = endTick; }
     internal static void TestSetModAlloc(long startBytes, long endBytes, bool valid) { modAllocStartBytes = startBytes; modAllocEndBytes = endBytes; modAllocStartValid = valid; modAllocEndValid = valid; }
+    internal static void TestSetIoPrevious(long readBytes, long writeBytes) { ioReadPrev = readBytes; ioWritePrev = writeBytes; ioPrevValid = true; }
+    internal static void TestSetIoSample(long readBytes, long writeBytes, bool valid) { testIoSampleValid = valid; testIoRead = readBytes; testIoWrite = writeBytes; }
+    internal static void TestSetIoUnavailable(bool unavailable) { ioForceUnavailable = unavailable; }
+    internal static void TestSetWorkingSet(long bytes, bool valid) { testWorkingSetValid = valid; testWorkingSetBytes = bytes; }
+    internal static void TestSetWorkingSetUnavailable(bool unavailable) { workingSetForceUnavailable = unavailable; }
     internal static void MarkPreRenderTests(long tick) { preRender = tick; }
     internal static void MarkPostRenderTests(long tick) { postRender = tick; }
     internal static void MarkBeforeRenderTests(long tick) { beforeRender = tick; }
