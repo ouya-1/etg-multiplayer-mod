@@ -145,6 +145,9 @@ public static class ProjectileInstanceArenaPlan
     public const string BossIntroGlitchBeholsterInstanceId = "bossintro-glitchbeholster";
     // #84: the Gorgun/Meduzi presentation entry measures in the same peer-identical decoration-free room.
     public const string BossPresentationGorgunInstanceId = "boss-presentation-gorgun-normal";
+    // #90: the Kill Pillars four-statue presentation entry needs the same peer-identical empty room, because the
+    // four living counts are read from the same frozen geometry on both peers.
+    public const string BossPresentationKillpillarsInstanceId = "boss-presentation-killpillars";
     // #79: the Trigger Twins pair is spawned at the frozen default room's centre and both bodies must be
     // cropped identically on both peers; the layout itself is unchanged.
     public const string BossPresentationTwinsInstanceId = "boss-presentation-twins";
@@ -587,6 +590,7 @@ public static class ProjectileInstanceArenaPlan
         new Admission(BossPresentationBeholsterInstanceId, Default),
         new Admission(BossIntroGlitchBeholsterInstanceId, Default),
         new Admission(BossPresentationGorgunInstanceId, Default),
+        new Admission(BossPresentationKillpillarsInstanceId, Default),
         // #79: the twins presentation entry stages both bodies at the same frozen default room centre.
         new Admission(BossPresentationTwinsInstanceId, Default),
         new Admission(BossPresentationBulletKingInstanceId, Default),

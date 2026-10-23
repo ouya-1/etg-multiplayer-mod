@@ -300,6 +300,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallBossPresentationBeholsterDiagnostics(observation);
         // #84: the Gorgun/Meduzi presentation entry's own diagnostic install (tests/RealPlayBossPresentationGorgun.cs).
         InstallBossPresentationGorgunDiagnostics(observation);
+        // #90: the Kill Pillars / Boss Statues presentation entry's own arming call (no patch inside).
+        InstallBossPresentationKillpillarsDiagnostics(observation);
         // #80: the Gatling Gull presentation entry's own diagnostic install (tests/RealPlayBossPresentationGull.cs).
         // It returns immediately unless this launch selected its instance id.
         InstallBossPresentationGullDiagnostics(observation);
@@ -519,6 +521,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // bossintro-glitchbeholster is the instance this launch selected.
         if (BossIntroGlitchBeholsterMode) ObserveBossIntroGlitchBeholsterFrame();
         if (BossPresentationGorgunMode) ObserveBossPresentationGorgunFrame();
+        if (BossPresentationKillpillarsMode) ObserveBossPresentationKillpillarsFrame();
         // #80: the Gatling Gull presentation entry's own per-frame sampler, a no-op unless
         // bossintro-gull is the instance this launch selected.
         if (GullMode) ObserveBossPresentationGullFrame();
@@ -1852,6 +1855,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 // receipt per case.
                 else if (BossIntroGlitchBeholsterMode) yield return BossPresentationGlitchBeholsterChecks();
                 else if (BossPresentationGorgunMode) yield return BossPresentationGorgunChecks();
+                else if (BossPresentationKillpillarsMode) yield return BossPresentationKillpillarsChecks();
                 // #80: the Gatling Gull presentation entry owns its own check group and receipts.
                 else if (GullMode) yield return BossPresentationGullChecks();
                 else if (ChainGunnerMode) yield return ChainGunnerChecks();
