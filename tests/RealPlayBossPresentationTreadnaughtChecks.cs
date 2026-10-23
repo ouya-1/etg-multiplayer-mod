@@ -900,8 +900,16 @@ public sealed partial class RealPlayProbe
             if (items.Count > 0) anyUnobserved = true;
             if (Convert.ToBoolean(cycle["productFailed"])) anyProductFailed = true;
         }
-        if (bossPresentationTreadnaughtHarnessFailed) bossPresentationTreadnaughtStatus = "FAIL_HARNESS";
-        else if (anyUnobserved || bossPresentationTreadnaughtCycles.Count == 0) bossPresentationTreadnaughtStatus = "INCOMPLETE";
+        // #88: an empty list is never a silent pass. A launch that produced no cycle at all is an
+        // explicit INVALID(fixture:empty-list), independent of who failed.
+        if (bossPresentationTreadnaughtCycles.Count == 0)
+        {
+            bossPresentationTreadnaughtStatus = "INVALID";
+            bossPresentationTreadnaughtProblem = "INVALID(fixture:empty-list) the launch produced zero case cycles"
+                + (string.IsNullOrEmpty(bossPresentationTreadnaughtProblem) ? "" : "; " + bossPresentationTreadnaughtProblem);
+        }
+        else if (bossPresentationTreadnaughtHarnessFailed) bossPresentationTreadnaughtStatus = "FAIL_HARNESS";
+        else if (anyUnobserved) bossPresentationTreadnaughtStatus = "INCOMPLETE";
         else if (anyProductFailed) bossPresentationTreadnaughtStatus = "FAIL_PRODUCT";
         else bossPresentationTreadnaughtStatus = "PASS";
         WriteBossPresentationTreadnaughtEvidence();
@@ -994,6 +1002,7 @@ public sealed partial class RealPlayProbe
                 "windowSeconds", bossPresentationTreadnaughtWindowSeconds,
                 "repeats", bossPresentationTreadnaughtRepeats,
                 "validated", true, "passed", passedOverall, "harnessFailed", harness,
+                "writeCycleCount", bossPresentationTreadnaughtCycles.Count, "readCycleCount", 0,
                 "status", bossPresentationTreadnaughtStatus, "problem", bossPresentationTreadnaughtProblem,
                 "binding", binding, "cycles", bossPresentationTreadnaughtCycles,
                 "checks", checks, "conclusions", groups, "performance", performance,
@@ -1007,10 +1016,24 @@ public sealed partial class RealPlayProbe
                 "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
                 "productAcceptance", false, "issueClosureEligible", false,
                 "boundary", "Fixture-only observation of the original Treadnaught presentation: no prefab/asset change, no collision/damage/VFX removal, no synthetic bullet or child object, no formal plugin deployment. Client-side exhaust, flying hatch/pop VFX and the full client intro show are published as UNCOVERED product gaps, never folded into a pass.");
-            fsData data;
-            fsResult result = new fsSerializer().TrySerialize(evidence, out data);
-            if (result.Failed) throw new InvalidDataException("Treadnaught presentation evidence serialization failed: " + result.FormattedMessages);
-            File.WriteAllText(Path.Combine(output, "projectile-instance.json"), fsJsonPrinter.PrettyJson(ChancebulonPlainJson(data)));
+            string receiptPath = Path.Combine(output, "projectile-instance.json");
+            BossPresentationTreadnaughtWriteReceipt(receiptPath, evidence);
+            int readCycles = BossPresentationTreadnaughtCountKey(File.ReadAllText(receiptPath), "\"cycle\"");
+            evidence["readCycleCount"] = readCycles;
+            bool listRoundTrip = readCycles == bossPresentationTreadnaughtCycles.Count
+                && !(bossPresentationTreadnaughtCycles.Count > 0 && readCycles == 0);
+            if (!listRoundTrip)
+            {
+                evidence["status"] = "INVALID";
+                evidence["passed"] = false;
+                evidence["issueClosureEligible"] = false;
+                evidence["problem"] = "INVALID(fixture:empty-list) receipt round-trip wrote="
+                    + bossPresentationTreadnaughtCycles.Count + " read=" + readCycles;
+            }
+            BossPresentationTreadnaughtWriteReceipt(receiptPath, evidence);
+            int verifyCycles = BossPresentationTreadnaughtCountKey(File.ReadAllText(receiptPath), "\"cycle\"");
+            if (verifyCycles != readCycles)
+                throw new InvalidDataException("Treadnaught receipt round-trip is not stable: first=" + readCycles + " second=" + verifyCycles);
             Log("TREADNAUGHT-PRESENTATION evidence role=" + role + " status=" + bossPresentationTreadnaughtStatus
                 + " passed=" + passedOverall + " cycles=" + bossPresentationTreadnaughtCycles.Count);
         }
@@ -1021,6 +1044,30 @@ public sealed partial class RealPlayProbe
         finally
         {
             bossPresentationTreadnaughtWriting = false;
+        }
+    }
+
+    // #88: receipts are written by the managed FullSerializer, never by UnityEngine.JsonUtility (which
+    // drops List<T> in both directions). These two helpers keep the write/read round-trip check local:
+    // the receipt is written, the persisted text is counted again, and the count is stored in the same
+    // receipt before it is written a second time.
+    private static void BossPresentationTreadnaughtWriteReceipt(string path, Dictionary<string, object> evidence)
+    {
+        fsData data;
+        fsResult result = new fsSerializer().TrySerialize(evidence, out data);
+        if (result.Failed) throw new InvalidDataException("Treadnaught presentation evidence serialization failed: " + result.FormattedMessages);
+        File.WriteAllText(path, fsJsonPrinter.PrettyJson(ChancebulonPlainJson(data)));
+    }
+
+    private static int BossPresentationTreadnaughtCountKey(string text, string key)
+    {
+        int count = 0, at = 0;
+        while (true)
+        {
+            int found = text.IndexOf(key, at, StringComparison.Ordinal);
+            if (found < 0) return count;
+            count++;
+            at = found + key.Length;
         }
     }
 }
