@@ -1,0 +1,1735 @@
+// #92: High Dragun (枪龙) presentation entry — the ordinary body, the near-death heart/crackton state
+// and the crack death, driven and observed on one time base.
+//
+// Ticket matrix rows and their native owners (decompiled/, read-only reference):
+//   N1 entrance  decompiled/DraGunIntroDoer.cs:44-66 (dummy binding, body/limb hiding, SealRoom),
+//                :79-103 (intro -> roar -> idle, ModifyCamera), :105-120 (EndIntro restore, BlockPitTiles,
+//                HasDoneIntro); entry decompiled/GenericIntroDoer.cs:532-638 (m_room only wired by
+//                ConfigureOnPlacement :512-516). Channels: 0xBB DragunIntroWire
+//                (src/EtgMultiplayerDragunIntroWire.cs:10; capture ...DragunIntroCapture.cs:52-108, sampler
+//                ...DragunIntroSampler.cs:33-109, resources ...DragunIntroResources.cs:27-45, client view
+//                ...DragunIntroVisual.cs:48-155, transport ...DragunIntroTransport.cs:33-178); 0x70 boss
+//                frames (src/EtgMultiplayerBosses.cs:194-236 capture, :521-561 client apply); 0xAD child
+//                sprites (src/EtgMultiplayerBossChildren.cs:59-71, :281-320, :382-453, :492-577).
+//   N2 combat    decompiled/DraGunController.cs:178-264 (head track/spotlight/flap), :361-383 camera,
+//                :322-359 motion restriction, :385-405 pit blocking, :526-551 pit caustics.
+//   N3 near death decompiled/DraGunController.cs:204-207 + :417-472 ConvertToNearDeath (hit_react -> roar
+//                -> blank, crackton conversion, minimumHealth=0); decompiled/DraGunNearDeathBehavior.cs:67-149
+//                (Attacking -> WeakIntro -> Weak -> WeakOutro; IsVulnerable only in Weak :114);
+//                decompiled/DragunCracktonMap.cs:36-98 (_CharAmount/_CrackAmount + ambient).
+//   N4 death     decompiled/DraGunDeathController.cs:24-47 (ManualDeathHandling, OnPreDeath),
+//                :49-85 (crack 1 -> 250 -> 50000, _CrackBaseColor -> white), :78-181 (heart_burst,
+//                renderers off, DeathDummy die, fades, camera/pit restore, bones, DraGunKilled/bridge).
+//                Channel: DV streamed boss death (src/EtgMultiplayerWorld.cs:906 ->
+//                src/EtgMultiplayerMod.cs:3787 -> src/EtgMultiplayerBossChildren.cs:79-114; client 0xAF
+//                src/EtgMultiplayerBossDeathViewWire.cs:7-30, src/EtgMultiplayerBossDeathView.cs:22-145).
+//   N5 exit      death bridge environment kind 7: src/EtgMultiplayerDragunBridge.cs:10-79.
+//
+// The fixture builds no room placeable/bridge/prefab substitute, plays no clip, moves no camera and emits
+// no particle by itself. The frozen arena carries no DraGunRoomPlaceable (decompiled/DraGunIntroDoer.cs:70,
+// decompiled/DraGunDeathController.cs:121), so the entrance ember route and the death epilogue
+// (DraGunKilled/ExtendDeathBridge/DeathAnimationComplete/retirement/0xAF client view) are unreachable and
+// are published as UNCOVERED(fixture-no-dragun-room-placeable) — never folded into a pass.
+//
+// Health uses only the shared #314 fixture path (RequestFixtureHealth; ceiling 100, no refill). Near death
+// is reached by a real HealthHaver.ApplyDamage (minimumHealth=150 clamps it); the death only through the
+// real HealthHaver.ApplyDamage entry inside the behavior's own Weak (vulnerable) window.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using Dungeonator;
+using EtgMultiplayer;
+using FullSerializer;
+using HarmonyLib;
+using UnityEngine;
+
+public sealed partial class RealPlayProbe
+{
+    private const string BpDrInstanceId = "boss-presentation-dragun";
+    private const int BpDrIssue = 92;
+    private const string BpDrTestId = "boss-presentation/dragun-normal";
+    private const string BpDrProjectileId = "PRJ-BOSS-PRESENTATION-DRAGUN";
+    private const int BpDrMaxSamples = 43200;
+    private const float BpDrHeadTolerance = 0.75f;
+    private const string BpDrProductGap = "UNCOVERED(product-gap:client-boss-intro-gull-only)";
+    private const string BpDrFixtureBoundary = "UNCOVERED(fixture-no-dragun-room-placeable)";
+
+    private static readonly string[] BpDrCaseNames = { "intro", "combat", "near-death", "death" };
+    private static readonly string[] BpDrCaseStageLabels = { "N1 入场", "N2 战斗", "N3 濒死/心脏形态", "N4 死亡 + N5 退场" };
+
+    private static readonly FieldInfo BpDrIntroRunningField = AccessTools.Field(typeof(GenericIntroDoer), "m_isRunning");
+    private static readonly FieldInfo BpDrIntroRoomField = AccessTools.Field(typeof(GenericIntroDoer), "m_room");
+    private static readonly FieldInfo BpDrIntroPhaseField = AccessTools.Field(typeof(GenericIntroDoer), "m_currentPhase");
+    // DraGunController.Start assigns this exact field, so it doubles as "Start has run" in the fixture.
+    private static readonly FieldInfo BpDrTransitionDummyField = AccessTools.Field(typeof(DraGunController), "m_transitionDummy");
+    private static readonly FieldInfo BpDrNearDeathStateField = AccessTools.Field(typeof(DraGunNearDeathBehavior), "m_state");
+    private static readonly FieldInfo BpDrEnemyStatesField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "enemyStates");
+    private static readonly FieldInfo BpDrIntroStreamsField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "dragunIntroStreams");
+    private static readonly FieldInfo BpDrChildrenField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "bossChildren");
+    private static readonly FieldInfo BpDrRetirementsField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "bossChildrenRetirements");
+    private static readonly FieldInfo BpDrDeathViewField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "bossDeathView");
+    private static readonly FieldInfo BpDrEnvironmentField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "environmentStates");
+
+    private sealed class BpDrRow
+    {
+        public int frame;
+        public float seconds;
+        public string phase;
+        public int body, shadow, neck, wings, armLeft, armRight, introDummy, transitionDummy, deathDummy;
+        public string introClip = "-", transitionClip = "-", deathClip = "-";
+        public int running, bossIntro, nearDeath, vulnerable, state;
+        public float camZoom = -1f, fade = -1f, crackChar = -1f, crackAmount = -1f, crackColorR = -1f;
+        public int clientStreams, clientParts, clientChildren, clientDeathView, clientBridge;
+    }
+
+    private bool bpDrRunning, bpDrSampling, bpDrHarnessFailed, bpDrEvidenceWritten;
+    private string bpDrHarnessReason, bpDrPhase = "setup";
+    private float bpDrStartedAt, bpDrCaseStartedAt;
+
+    private RoomHandler bpDrRoom;
+    private PlayerController bpDrPlayer;
+    private AIActor bpDrActor;
+    private AIActor bpDrReplica;
+    private GenericIntroDoer bpDrIntro;
+    private DraGunIntroDoer bpDrSpecific;
+    private DraGunController bpDrController;
+    private DraGunHeadController bpDrHead;
+    private DraGunDeathController bpDrDeathController;
+    private DragunCracktonMap bpDrCrackMap;
+    private BehaviorSpeculator bpDrSpeculator;
+    private DraGunNearDeathBehavior bpDrNearDeath;
+    private HealthHaver bpDrHealth;
+    private tk2dSpriteAnimator bpDrIntroDummy, bpDrTransitionDummy, bpDrDeathDummy;
+    private GameObject bpDrNeck, bpDrWings, bpDrLeftArm, bpDrRightArm;
+
+    private string bpDrMatchedEntry = "-", bpDrGuid = "-";
+    private int bpDrScanScanned, bpDrScanMatches, bpDrScanWrongShape, bpDrScanWrongGuid;
+    private bool bpDrIntroRoomBoundByDriver, bpDrEngagementStagedByDriver, bpDrInputOverrideClearedByDriver;
+    private float bpDrMinimumHealth = -1f;
+    private bool bpDrUiRestoredByDriver, bpDrPreventPausingRestoredByDriver;
+    private int bpDrRoomPlaceableCount = -1, bpDrWarps;
+
+    private readonly List<BpDrRow> bpDrHostRows = new List<BpDrRow>();
+    private readonly List<BpDrRow> bpDrClientRows = new List<BpDrRow>();
+    private readonly List<Dictionary<string, object>> bpDrChecks = new List<Dictionary<string, object>>();
+    private readonly List<string> bpDrUncovered = new List<string>();
+    private readonly List<string> bpDrUnobserved = new List<string>();
+    private readonly Dictionary<string, Dictionary<string, object>> bpDrCaseCells =
+        new Dictionary<string, Dictionary<string, object>>();
+    private readonly List<string> bpDrCaseOrder = new List<string>();
+    private int bpDrSampleDrops;
+
+    // intro (host)
+    private int bpDrIntroTriggerFrame = -1, bpDrIntroEndFrame = -1;
+    private float bpDrIntroTriggerSeconds = -1f, bpDrIntroEndSeconds = -1f;
+    private bool bpDrIntroRunningSeen, bpDrIntroCompleted, bpDrIntroDummyIntroSeen;
+    private bool bpDrTransitionRoarSeen, bpDrTransitionIdleSeen;
+    private int bpDrIntroBodyHiddenFrames, bpDrIntroLimbsHiddenFrames, bpDrIntroBossFlagFrames;
+    private int bpDrIntroCameraManualFrames, bpDrIntroGenPhaseFirst = -1, bpDrIntroGenPhaseLast = -1;
+    private float bpDrIntroCameraZoomMax = -1f, bpDrIntroCameraZoomAfter = -1f;
+    private int bpDrIntroEndBodyOn, bpDrIntroEndLimbsOn;
+    private int bpDrPitCells, bpDrPitBlockedAfterIntro = -1;
+    // combat (host)
+    private int bpDrCombatBodyFrames, bpDrCombatLimbsFrames, bpDrCombatShadowFrames;
+    private int bpDrHeadTrackFrames, bpDrMotionRestrictorFrames;
+    private float bpDrHeadDeltaMax, bpDrCombatZoomMax = -1f;
+    private int bpDrSpotlightFrames, bpDrCombatChildParts;
+    private float bpDrCausticPower = -1f, bpDrCausticMax = -1f, bpDrCausticMin = -1f, bpDrCombatCrackAmount = -1f;
+    // near death (host)
+    private float bpDrNearDeathHealthBefore = -1f, bpDrNearDeathAmbientBefore = -1f, bpDrNearDeathAmbientAfter = -1f;
+    private bool bpDrNearDeathSeen, bpDrNearDeathDamaged, bpDrNearDeathKillWindow;
+    private int bpDrNearDeathTriggerFrame = -1, bpDrNearDeathStateMask, bpDrNearDeathWeakFrames;
+    private int bpDrNearDeathVulnerableFrames, bpDrNearDeathTransitionFrames, bpDrNearDeathBodyHiddenFrames;
+    private int bpDrNearDeathHeadOverrideFrames;
+    private readonly HashSet<string> bpDrNearDeathClips = new HashSet<string>();
+    private float bpDrNearDeathCrackCharMax = -1f, bpDrNearDeathCrackAmountMax = -1f;
+    private float bpDrNearDeathMinHealthAfter = -1f;
+    private int bpDrNearDeathCollidersAfter = -1;
+    // death (host)
+    private bool bpDrKilled, bpDrDeadSeen, bpDrHeartBurstSeen, bpDrDeathDummyDieSeen, bpDrCrackColorChanged;
+    private int bpDrDeathRenderersOffFrames, bpDrDeathTransitionFrames, bpDrDeathFrame = -1;
+    // Pixelator.fade is the screen-white fraction: 1 = clear, 0 = fully covered (Pixelator.cs:2651-2703).
+    private float bpDrDeathCrackAmountMax = -1f, bpDrDeathFadeMin = 2f;
+    private bool bpDrDeathCameraRestored, bpDrDeathPitRestored, bpDrDraGunKilled, bpDrBridgeExtended;
+    private int bpDrDeathBonesDelta = -1, bpDrVfxChildrenBeforeDeath = -1;
+    private bool bpDrInputOverrideLeft, bpDrPreventPausingLeft, bpDrActorPresentAtEnd;
+    private float bpDrDeathCrackColorInitial = -1f;
+    // client accumulators
+    private int bpDrClientIntroFrames, bpDrClientIntroPartsMax, bpDrClientIntroVisibleMax;
+    private int bpDrClientIntroParticleMax, bpDrClientIntroStreamsMax, bpDrClientIntroEnded;
+    private int bpDrClientIntroRunningFrames, bpDrClientIntroBodyFrames;
+    private float bpDrClientIntroZoomMax = -1f;
+    private int bpDrClientChildrenMax, bpDrClientChildrenParts;
+    private int bpDrClientCombatBodyFrames, bpDrClientCombatFrames;
+    private float bpDrClientCrackMax = -1f;
+    private int bpDrClientNearDeathBodyOffFrames, bpDrClientNearDeathDummyFrames;
+    private int bpDrClientDeathBodyFrames, bpDrClientDeathChildren, bpDrClientDeathViewSeen, bpDrClientBridgeSeen;
+    private int bpDrClientRetirementSeen;
+    private readonly StringBuilder bpDrClientPaths = new StringBuilder();
+
+    private bool BossPresentationDragunMode
+    {
+        get { return projectileInstanceId == BpDrInstanceId; }
+    }
+
+    // ---------------------------------------------------------------- entry
+    private IEnumerator BossPresentationDragunChecks()
+    {
+        bpDrRunning = true;
+        bpDrStartedAt = Time.realtimeSinceStartup;
+        bpDrPlayer = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (bpDrPlayer == null || bpDrPlayer.healthHaver == null || bpDrPlayer.CurrentRoom == null
+            || bpDrPlayer.CurrentRoom.area == null)
+        {
+            BpDrHarness("no primary player or current room");
+            BpDrWriteEvidence();
+            bpDrRunning = false;
+            yield break;
+        }
+        bpDrRoom = bpDrPlayer.CurrentRoom;
+        BpDrReadCases();
+        int oldFps = Application.targetFrameRate;
+        int oldVsync = QualitySettings.vSyncCount;
+        try { Application.targetFrameRate = 60; QualitySettings.vSyncCount = 0; } catch (Exception) { }
+        RequestFixtureHealth();
+        if (bpDrPlayer.healthHaver.GetMaxHealth() != 100f)
+            BpDrHarness("fixture health did not reach its own 100 ceiling");
+        instanceArenaRequested = ProjectileInstanceArena.Enabled;
+        if (instanceArenaRequested)
+        {
+            string problem;
+            instanceArenaIdentityOk = ProjectileInstanceArena.Validate(bpDrRoom, out problem,
+                out instanceArenaRoomIndex, out instanceArenaPrototypeIndex);
+            instanceArenaEntrance = ProjectileInstanceArena.IsGeneratedEntrance(bpDrRoom);
+            if (!instanceArenaIdentityOk) BpDrHarness("fixture arena is not established: " + (problem ?? "unknown"));
+        }
+        if (bpDrHarnessFailed)
+        {
+            BpDrWriteEvidence();
+            try { Application.targetFrameRate = oldFps; QualitySettings.vSyncCount = oldVsync; } catch (Exception) { }
+            bpDrRunning = false;
+            yield break;
+        }
+        Vector2 center = bpDrRoom.area.UnitCenter;
+        try { bpDrPlayer.WarpToPoint(center + new Vector2(0f, -8f), false, true); } catch (Exception) { }
+        try { bpDrPitCells = BpDrCountPitCells(); } catch (Exception) { bpDrPitCells = -1; }
+        if (role == "A")
+        {
+            yield return BpDrSpawnHost();
+            if (bpDrHarnessFailed)
+            {
+                BpDrWriteEvidence();
+                try { Application.targetFrameRate = oldFps; QualitySettings.vSyncCount = oldVsync; } catch (Exception) { }
+                bpDrRunning = false;
+                yield break;
+            }
+        }
+        yield return BpDrStageBarrier("ready");
+        for (int i = 0; i < bpDrCaseOrder.Count; i++)
+        {
+            string name = bpDrCaseOrder[i];
+            if (name == "intro") yield return BpDrCaseIntro();
+            else if (name == "combat") yield return BpDrCaseCombat();
+            else if (name == "near-death") yield return BpDrCaseNearDeath();
+            else if (name == "death") yield return BpDrCaseDeath();
+            if (bpDrHarnessFailed) break;
+        }
+        bpDrSampling = false;
+        if (!bpDrHarnessFailed) yield return BpDrStageBarrier("done");
+        BpDrWriteEvidence();
+        try { Application.targetFrameRate = oldFps; QualitySettings.vSyncCount = oldVsync; } catch (Exception) { }
+        bpDrRunning = false;
+    }
+
+    private void BpDrReadCases()
+    {
+        bpDrCaseOrder.Clear();
+        string requested = Arg("-etgm-boss-presentation-cases");
+        if (String.IsNullOrEmpty(requested) || requested == "all")
+        {
+            for (int i = 0; i < BpDrCaseNames.Length; i++) bpDrCaseOrder.Add(BpDrCaseNames[i]);
+            return;
+        }
+        string[] parts = requested.Split(',');
+        for (int i = 0; i < parts.Length; i++)
+        {
+            string name = parts[i].Trim();
+            if (name.Length == 0) continue;
+            bool known = false;
+            for (int k = 0; k < BpDrCaseNames.Length; k++) if (BpDrCaseNames[k] == name) known = true;
+            if (!known) { BpDrHarness("unknown case '" + name + "'"); return; }
+            if (!bpDrCaseOrder.Contains(name)) bpDrCaseOrder.Add(name);
+        }
+        if (bpDrCaseOrder.Count == 0) BpDrHarness("no case selected");
+    }
+
+    // ---------------------------------------------------------------- host spawn and binding
+    private IEnumerator BpDrSpawnHost()
+    {
+        AIActor prefab;
+        string problem;
+        if (!BpDrDiscoverPrefab(out prefab, out problem))
+        {
+            BpDrHarness(problem);
+            yield break;
+        }
+        Vector2 center = bpDrRoom.area.UnitCenter;
+        try
+        {
+            bpDrActor = AIActor.Spawn(prefab, center + new Vector2(0f, 2f), bpDrRoom, false,
+                AIActor.AwakenAnimationType.Default, false);
+        }
+        catch (Exception error)
+        {
+            BpDrHarness("the matched original Dragun actor could not be spawned: " + error.GetType().Name);
+            yield break;
+        }
+        if (bpDrActor == null)
+        {
+            BpDrHarness("the matched original Dragun actor could not be spawned");
+            yield break;
+        }
+        bpDrGuid = bpDrActor.EnemyGuid;
+        bpDrIntro = bpDrActor.GetComponent<GenericIntroDoer>();
+        bpDrSpecific = bpDrActor.GetComponent<DraGunIntroDoer>();
+        bpDrController = bpDrActor.GetComponent<DraGunController>();
+        bpDrDeathController = bpDrActor.GetComponent<DraGunDeathController>();
+        bpDrCrackMap = bpDrActor.GetComponent<DragunCracktonMap>();
+        bpDrSpeculator = bpDrActor.GetComponent<BehaviorSpeculator>();
+        bpDrHealth = bpDrActor.healthHaver;
+        if (bpDrIntro == null || bpDrSpecific == null || bpDrController == null || bpDrDeathController == null
+            || bpDrCrackMap == null || bpDrSpeculator == null || bpDrHealth == null
+            || bpDrActor.sprite == null || bpDrActor.aiAnimator == null)
+        {
+            BpDrHarness("the spawned actor lost its intro/controller/death/crackton resources");
+            yield break;
+        }
+        bpDrHead = bpDrController.head;
+        if (bpDrHead == null)
+        {
+            BpDrHarness("the spawned DraGunController carries no head");
+            yield break;
+        }
+        if (!BpDrBindDummies())
+        {
+            BpDrHarness("the spawned actor is missing one of the authored intro/transition/death dummies");
+            yield break;
+        }
+        bpDrNearDeath = BpDrFindNearDeath(bpDrSpeculator.AttackBehaviors);
+        if (bpDrNearDeath == null) BpDrHarness("the spawned actor carries no DraGunNearDeathBehavior attack behavior");
+        bpDrRoomPlaceableCount = BpDrCountRoomPlaceables();
+        // The native placement calls ConfigureOnPlacement before TriggerSequence; a runtime spawn does not.
+        // Without m_room the original entrance coroutine would dereference null (harness staging, published
+        // as introRoomBoundByDriver, never a product verdict).
+        try
+        {
+            if (BpDrIntroRoomField != null && BpDrIntroRoomField.GetValue(bpDrIntro) == null)
+            {
+                bpDrIntro.ConfigureOnPlacement(bpDrRoom);
+                bpDrIntroRoomBoundByDriver = true;
+            }
+        }
+        catch (Exception error) { BpDrHarness("GenericIntroDoer.ConfigureOnPlacement failed: " + error.GetType().Name); }
+        // The prefab's own Start binds the transition dummy, minimumHealth=150 and OnPreDeath; the fixture
+        // observes minimumHealth instead of asserting the staging.
+        yield return BpDrWaitFor("controller-start", delegate {
+            try { return BpDrTransitionDummyField != null && BpDrTransitionDummyField.GetValue(bpDrController) != null; }
+            catch (Exception) { return false; }
+        }, 10f);
+        try { bpDrMinimumHealth = bpDrHealth.minimumHealth; } catch (Exception) { }
+        try { bpDrActor.PlayerTarget = bpDrPlayer; } catch (Exception) { }
+        yield return BpDrWaitFor("actor-registered", delegate {
+            IDictionary states = BpDrEnemyStates();
+            if (states == null) return false;
+            foreach (DictionaryEntry entry in states)
+                if (Member<AIActor>(entry.Value, "actor") == bpDrActor) return true;
+            return false;
+        }, 10f);
+    }
+
+    private bool BpDrBindDummies()
+    {
+        Transform root = bpDrActor.transform;
+        Transform introDummy = root.Find("IntroDummy");
+        Transform transitionDummy = root.Find("TransitionDummy");
+        Transform deathDummy = root.Find("DeathDummy");
+        if (introDummy == null || transitionDummy == null || deathDummy == null) return false;
+        bpDrIntroDummy = introDummy.GetComponent<tk2dSpriteAnimator>();
+        bpDrTransitionDummy = transitionDummy.GetComponent<tk2dSpriteAnimator>();
+        bpDrDeathDummy = deathDummy.GetComponent<tk2dSpriteAnimator>();
+        Transform neck = root.Find("Neck");
+        Transform wings = root.Find("Wings");
+        Transform leftArm = root.Find("LeftArm");
+        Transform rightArm = root.Find("RightArm");
+        if (neck != null) bpDrNeck = neck.gameObject;
+        if (wings != null) bpDrWings = wings.gameObject;
+        if (leftArm != null) bpDrLeftArm = leftArm.gameObject;
+        if (rightArm != null) bpDrRightArm = rightArm.gameObject;
+        return bpDrIntroDummy != null && bpDrTransitionDummy != null && bpDrDeathDummy != null
+            && bpDrNeck != null && bpDrWings != null && bpDrLeftArm != null && bpDrRightArm != null;
+    }
+
+    private bool BpDrDiscoverPrefab(out AIActor prefab, out string problem)
+    {
+        prefab = null;
+        problem = null;
+        List<KeyValuePair<string, AIActor>> candidates = new List<KeyValuePair<string, AIActor>>();
+        if (!EnemyDatabase.HasInstance)
+        {
+            problem = "EnemyDatabase is not available";
+            return false;
+        }
+        foreach (EnemyDatabaseEntry entry in EnemyDatabase.Instance.Entries)
+        {
+            if (entry == null) continue;
+            bpDrScanScanned++;
+            AIActor candidate;
+            try { candidate = entry.GetPrefab<AIActor>(); }
+            catch (Exception) { continue; }
+            if (candidate == null) continue;
+            DraGunController controller = candidate.GetComponent<DraGunController>();
+            if (controller == null || controller.isAdvanced) { bpDrScanWrongGuid++; continue; }
+            if (candidate.healthHaver == null || !candidate.healthHaver.IsBoss) { bpDrScanWrongShape++; continue; }
+            if (candidate.GetComponent<GenericIntroDoer>() == null) { bpDrScanWrongShape++; continue; }
+            if (candidate.GetComponent<DraGunIntroDoer>() == null) { bpDrScanWrongShape++; continue; }
+            if (candidate.GetComponent<DraGunDeathController>() == null) { bpDrScanWrongShape++; continue; }
+            if (candidate.GetComponent<DragunCracktonMap>() == null) { bpDrScanWrongShape++; continue; }
+            BehaviorSpeculator speculator = candidate.GetComponent<BehaviorSpeculator>();
+            if (speculator == null || BpDrFindNearDeath(speculator.AttackBehaviors) == null) { bpDrScanWrongShape++; continue; }
+            if (controller.head == null || candidate.sprite == null || candidate.aiAnimator == null) { bpDrScanWrongShape++; continue; }
+            candidates.Add(new KeyValuePair<string, AIActor>(entry.name, candidate));
+        }
+        bpDrScanMatches = candidates.Count;
+        if (candidates.Count == 0)
+        {
+            problem = "no EnemyDatabase prefab carries a non-advanced DraGunController with a boss health haver,"
+                + " GenericIntroDoer, DraGunIntroDoer, DraGunDeathController, DragunCracktonMap and a"
+                + " DraGunNearDeathBehavior; scanned=" + bpDrScanScanned + " wrongGuid=" + bpDrScanWrongGuid
+                + " wrongShape=" + bpDrScanWrongShape;
+            return false;
+        }
+        candidates.Sort(delegate(KeyValuePair<string, AIActor> a, KeyValuePair<string, AIActor> b) {
+            return String.CompareOrdinal(a.Key, b.Key);
+        });
+        prefab = candidates[0].Value;
+        bpDrMatchedEntry = candidates[0].Key;
+        return true;
+    }
+
+    private static DraGunNearDeathBehavior BpDrFindNearDeath(List<AttackBehaviorBase> behaviors)
+    {
+        if (behaviors == null) return null;
+        for (int i = 0; i < behaviors.Count; i++)
+        {
+            DraGunNearDeathBehavior found = BpDrFindNearDeath(behaviors[i]);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private static DraGunNearDeathBehavior BpDrFindNearDeath(AttackBehaviorBase behavior)
+    {
+        if (behavior == null) return null;
+        DraGunNearDeathBehavior near = behavior as DraGunNearDeathBehavior;
+        if (near != null) return near;
+        AttackBehaviorGroup group = behavior as AttackBehaviorGroup;
+        if (group == null || group.AttackBehaviors == null) return null;
+        for (int i = 0; i < group.AttackBehaviors.Count; i++)
+        {
+            if (group.AttackBehaviors[i] == null) continue;
+            near = BpDrFindNearDeath(group.AttackBehaviors[i].Behavior);
+            if (near != null) return near;
+        }
+        return null;
+    }
+
+    // ---------------------------------------------------------------- cases
+    private float BpDrCaseClock() { return Time.realtimeSinceStartup - bpDrCaseStartedAt; }
+
+    private IEnumerator BpDrCaseIntro()
+    {
+        bpDrPhase = "intro";
+        bpDrCaseStartedAt = Time.realtimeSinceStartup;
+        bpDrSampling = true;
+        if (role == "A")
+        {
+            bpDrIntroTriggerFrame = Time.frameCount;
+            bpDrIntroTriggerSeconds = Time.realtimeSinceStartup - bpDrStartedAt;
+            try { bpDrIntro.TriggerSequence(bpDrPlayer); }
+            catch (Exception error) { BpDrHarness("GenericIntroDoer.TriggerSequence failed: " + error.GetType().Name); }
+            yield return BpDrWaitFor("intro-running", delegate { return BpDrIntroRunning(); }, 10f);
+            if (BpDrIntroRunning()) bpDrIntroRunningSeen = true;
+            yield return BpDrWaitFor("intro-finished", delegate { return !BpDrIntroRunning(); }, 60f);
+            if (!BpDrIntroRunning())
+            {
+                bpDrIntroCompleted = true;
+                bpDrIntroEndFrame = Time.frameCount;
+                bpDrIntroEndSeconds = Time.realtimeSinceStartup - bpDrStartedAt;
+            }
+            yield return BpDrWaitFor("intro-settle", delegate { return BpDrCaseClock() >= 1f; }, 5f);
+            BpDrSnapshotIntroEnd();
+        }
+        yield return BpDrStageBarrier("intro");
+        yield return BpDrCapture("intro");
+        bpDrSampling = false;
+        BpDrValidateIntro();
+    }
+
+    private IEnumerator BpDrCaseCombat()
+    {
+        bpDrPhase = "combat";
+        bpDrCaseStartedAt = Time.realtimeSinceStartup;
+        bpDrSampling = true;
+        if (role == "A")
+        {
+            // The arena has no native boss trigger zone: the boss is engaged explicitly once and the fact is
+            // published (engagementStagedByDriver). The player is warped between two spots only to give the
+            // native head controller something to track; no damage, collision or permission value is touched.
+            try
+            {
+                if (bpDrActor != null && !bpDrActor.HasBeenEngaged)
+                {
+                    bpDrActor.HasBeenEngaged = true;
+                    bpDrEngagementStagedByDriver = true;
+                }
+            }
+            catch (Exception) { }
+            try { if (bpDrActor != null) bpDrActor.PlayerTarget = bpDrPlayer; } catch (Exception) { }
+            Vector2 center = bpDrRoom.area.UnitCenter;
+            for (int i = 0; i < 4; i++)
+            {
+                Vector2 spot = center + new Vector2(i % 2 == 0 ? -3f : 3f, -6f);
+                try { bpDrPlayer.WarpToPoint(spot, false, true); bpDrWarps++; } catch (Exception) { }
+                float until = Time.realtimeSinceStartup + 2.2f;
+                while (Time.realtimeSinceStartup < until) yield return null;
+            }
+            yield return BpDrWaitFor("combat-settle", delegate { return BpDrCaseClock() >= 1f; }, 3f);
+        }
+        yield return BpDrStageBarrier("combat");
+        yield return BpDrCapture("combat");
+        bpDrSampling = false;
+        BpDrValidateCombat();
+    }
+
+    private IEnumerator BpDrCaseNearDeath()
+    {
+        bpDrPhase = "near-death";
+        bpDrCaseStartedAt = Time.realtimeSinceStartup;
+        bpDrSampling = true;
+        if (role == "A")
+        {
+            bpDrNearDeathHealthBefore = bpDrHealth.GetCurrentHealth();
+            try { bpDrNearDeathAmbientBefore = RenderSettings.ambientLight.r; } catch (Exception) { bpDrNearDeathAmbientBefore = -1f; }
+            if (!bpDrHealth.IsDead)
+            {
+                try
+                {
+                    float amount = bpDrHealth.GetCurrentHealth() + bpDrHealth.Armor + 1000f;
+                    bpDrHealth.ApplyDamage(amount, Vector2.right, "etgm-dragun-presentation",
+                        CoreDamageTypes.None, DamageCategory.Unstoppable, true);
+                    bpDrNearDeathDamaged = true;
+                }
+                catch (Exception error) { BpDrHarness("real HealthHaver.ApplyDamage (near death) failed: " + error.GetType().Name); }
+            }
+            yield return BpDrWaitFor("near-death-flag", delegate { return bpDrController != null && bpDrController.IsNearDeath; }, 20f);
+            if (bpDrController != null && bpDrController.IsNearDeath)
+            {
+                bpDrNearDeathSeen = true;
+                bpDrNearDeathTriggerFrame = Time.frameCount;
+            }
+            yield return BpDrWaitFor("near-death-transition", delegate {
+                return bpDrHealth != null && bpDrHealth.minimumHealth <= 0.001f
+                    && (bpDrController == null || !bpDrController.IsTransitioning);
+            }, 30f);
+            bpDrNearDeathMinHealthAfter = bpDrHealth == null ? -1f : bpDrHealth.minimumHealth;
+            bpDrNearDeathCollidersAfter = bpDrHealth == null || bpDrHealth.DamageableColliders == null
+                ? -1 : bpDrHealth.DamageableColliders.Count;
+            try { bpDrNearDeathAmbientAfter = RenderSettings.ambientLight.r; } catch (Exception) { bpDrNearDeathAmbientAfter = -1f; }
+            yield return BpDrWaitFor("near-death-weak", delegate {
+                return BpDrNearDeathState() == 3 && bpDrHealth != null && bpDrHealth.IsVulnerable;
+            }, 120f);
+            if (BpDrNearDeathState() == 3 && bpDrHealth != null && bpDrHealth.IsVulnerable)
+                bpDrNearDeathKillWindow = true;
+        }
+        yield return BpDrStageBarrier("near-death");
+        yield return BpDrCapture("near-death");
+        bpDrSampling = false;
+        BpDrValidateNearDeath();
+    }
+
+    private IEnumerator BpDrCaseDeath()
+    {
+        bpDrPhase = "death";
+        bpDrCaseStartedAt = Time.realtimeSinceStartup;
+        bpDrSampling = true;
+        if (role == "A")
+        {
+            try { bpDrVfxChildrenBeforeDeath = SpawnManager.Instance == null || SpawnManager.Instance.VFX == null ? -1 : SpawnManager.Instance.VFX.childCount; }
+            catch (Exception) { bpDrVfxChildrenBeforeDeath = -1; }
+            if (bpDrHealth != null && !bpDrHealth.IsDead)
+            {
+                yield return BpDrWaitFor("death-kill-window", delegate {
+                    return bpDrHealth != null && !bpDrHealth.IsDead
+                        && bpDrHealth.IsVulnerable && BpDrNearDeathState() == 3;
+                }, 180f);
+                if (bpDrHealth != null && !bpDrHealth.IsDead && bpDrHealth.IsVulnerable)
+                {
+                    try
+                    {
+                        float amount = bpDrHealth.GetCurrentHealth() + bpDrHealth.Armor + 100000f;
+                        bpDrHealth.ApplyDamage(amount, Vector2.right, "etgm-dragun-presentation",
+                            CoreDamageTypes.None, DamageCategory.Unstoppable, true);
+                        bpDrKilled = true;
+                        bpDrDeathFrame = Time.frameCount;
+                    }
+                    catch (Exception error) { BpDrHarness("real HealthHaver.ApplyDamage (death) failed: " + error.GetType().Name); }
+                }
+                else BpDrUnobserved("death", "the native Weak (vulnerable) window",
+                    "no HealthHaver-vulnerable Weak window opened inside 180 s; the death entry was not reached");
+            }
+            yield return BpDrWaitFor("death-dead", delegate { return bpDrHealth == null || bpDrHealth.IsDead; }, 20f);
+            if (bpDrHealth != null && bpDrHealth.IsDead) bpDrDeadSeen = true;
+            yield return BpDrWaitFor("death-show", delegate {
+                return BpDrCaseClock() >= 14f || bpDrActor == null || bpDrActor.gameObject == null
+                    || !bpDrActor.gameObject.activeInHierarchy;
+            }, 20f);
+            yield return BpDrWaitFor("death-settle", delegate { return BpDrCaseClock() >= 1f; }, 4f);
+            BpDrSnapshotDeathEnd();
+            BpDrRestoreDeathSideEffects();
+        }
+        yield return BpDrStageBarrier("death");
+        yield return BpDrCapture("death");
+        bpDrSampling = false;
+        BpDrValidateDeath();
+    }
+
+    private void BpDrRestoreDeathSideEffects()
+    {
+        // The native epilogue needs a DraGunRoomPlaceable the frozen arena does not carry
+        // (decompiled/DraGunDeathController.cs:121). It aborts before its own input/UI cleanup; the driver
+        // records the leftovers and restores them so the rest of the window and the peer barrier can finish.
+        // Nothing here is presented as product behaviour.
+        try { bpDrInputOverrideLeft = bpDrPlayer != null && bpDrPlayer.IsInputOverridden; } catch (Exception) { }
+        try { bpDrPreventPausingLeft = GameManager.Instance != null && GameManager.Instance.PreventPausing; } catch (Exception) { }
+        if (bpDrInputOverrideLeft)
+        {
+            try { bpDrPlayer.ClearInputOverride("DraGunDeathController"); bpDrInputOverrideClearedByDriver = true; } catch (Exception) { }
+        }
+        if (bpDrPreventPausingLeft)
+        {
+            try { GameManager.Instance.PreventPausing = false; bpDrPreventPausingRestoredByDriver = true; } catch (Exception) { }
+        }
+        try
+        {
+            if (GameUIRoot.Instance != null)
+            {
+                GameUIRoot.Instance.ShowCoreUI("dragun");
+                GameUIRoot.Instance.ToggleLowerPanels(true, false, "dragun");
+                bpDrUiRestoredByDriver = true;
+            }
+        }
+        catch (Exception) { }
+        bpDrDraGunKilled = BpDrRoomKilledFlag();
+        bpDrBridgeExtended = BpDrBridgeExtendedFlag();
+        bpDrActorPresentAtEnd = bpDrActor != null && bpDrActor.gameObject != null && bpDrActor.gameObject.activeInHierarchy;
+        try { bpDrDeathBonesDelta = bpDrVfxChildrenBeforeDeath < 0 || SpawnManager.Instance == null
+            || SpawnManager.Instance.VFX == null ? -1 : SpawnManager.Instance.VFX.childCount - bpDrVfxChildrenBeforeDeath; }
+        catch (Exception) { bpDrDeathBonesDelta = -1; }
+    }
+
+    // ---------------------------------------------------------------- waits, barriers, captures
+    private IEnumerator BpDrWaitFor(string label, Func<bool> predicate, float seconds)
+    {
+        float until = Time.realtimeSinceStartup + seconds;
+        while (!predicate())
+        {
+            if (Time.realtimeSinceStartup >= until)
+            {
+                BpDrUnobserved("harness", label, "bounded wait expired after "
+                    + seconds.ToString("0", CultureInfo.InvariantCulture) + " s");
+                yield break;
+            }
+            yield return null;
+        }
+    }
+
+    private IEnumerator BpDrStageBarrier(string label)
+    {
+        string line = role + "\t" + label + "\t" + Time.frameCount + "\t"
+            + Time.realtimeSinceStartup.ToString("R", CultureInfo.InvariantCulture) + "\n";
+        try { File.AppendAllText(Path.Combine(output, "dragun-stages.tsv"), line); } catch (Exception) { }
+        Log("DRAGUN-STAGE " + role + " " + label + " frame=" + Time.frameCount);
+        yield return Barrier("dragun-" + label);
+    }
+
+    private IEnumerator BpDrCapture(string name)
+    {
+        yield return WaitForPhotoFrame("dragun-" + name);
+        try { CaptureProbeScreenshot(Path.Combine(output, "dragun-" + name + ".png")); }
+        catch (Exception error) { BpDrUnobserved("harness", "screenshot " + name, error.GetType().Name); }
+    }
+
+    // ---------------------------------------------------------------- per-frame sampling
+    private void ObserveBossPresentationDragunFrame()
+    {
+        if (!bpDrRunning) return;
+        if (role == "A") BpDrSampleHost();
+        else BpDrSampleClient();
+    }
+
+    private void BpDrSampleHost()
+    {
+        BpDrRow row = new BpDrRow();
+        row.frame = Time.frameCount;
+        row.seconds = Time.realtimeSinceStartup - bpDrStartedAt;
+        row.phase = bpDrPhase;
+        if (bpDrActor != null)
+        {
+            row.body = BpDrBodyOn() ? 1 : 0;
+            row.shadow = BpDrShadowOn() ? 1 : 0;
+            row.neck = BpDrActive(bpDrNeck) ? 1 : 0;
+            row.wings = BpDrActive(bpDrWings) ? 1 : 0;
+            row.armLeft = BpDrActive(bpDrLeftArm) ? 1 : 0;
+            row.armRight = BpDrActive(bpDrRightArm) ? 1 : 0;
+            row.introDummy = BpDrAnimatorActive(bpDrIntroDummy) ? 1 : 0;
+            row.transitionDummy = BpDrAnimatorActive(bpDrTransitionDummy) ? 1 : 0;
+            row.deathDummy = BpDrAnimatorActive(bpDrDeathDummy) ? 1 : 0;
+            row.introClip = BpDrClipName(bpDrIntroDummy);
+            row.transitionClip = BpDrClipName(bpDrTransitionDummy);
+            row.deathClip = BpDrClipName(bpDrDeathDummy);
+            row.nearDeath = bpDrController != null && bpDrController.IsNearDeath ? 1 : 0;
+            row.vulnerable = bpDrHealth != null && bpDrHealth.IsVulnerable ? 1 : 0;
+            row.state = BpDrNearDeathState();
+            // Read the live materials each frame: DragunCracktonMap and the death ramp assign a new
+            // renderer.material instance, so a reference cached at bind time would never move again.
+            row.crackChar = BpDrMaterialFloat(BpDrSpriteMaterial(bpDrActor.sprite), "_CharAmount");
+            float bodyCrack = BpDrMaterialFloat(BpDrSpriteMaterial(bpDrActor.sprite), "_CrackAmount");
+            float deathCrack = bpDrDeathDummy == null ? -1f
+                : BpDrMaterialFloat(BpDrRendererMaterial(bpDrDeathDummy.GetComponent<Renderer>()), "_CrackAmount");
+            row.crackAmount = Math.Max(bodyCrack, deathCrack);
+            row.crackColorR = bpDrDeathDummy == null ? -1f
+                : BpDrMaterialColorR(BpDrRendererMaterial(bpDrDeathDummy.GetComponent<Renderer>()), "_CrackBaseColor");
+        }
+        row.running = BpDrIntroRunning() ? 1 : 0;
+        row.bossIntro = GameManager.HasInstance && GameManager.IsBossIntro ? 1 : 0;
+        row.camZoom = BpDrCameraZoom();
+        row.fade = BpDrFade();
+        if (bpDrHostRows.Count < BpDrMaxSamples) bpDrHostRows.Add(row);
+        else bpDrSampleDrops++;
+        if (!bpDrSampling) return;
+        string phase = bpDrPhase;
+        if (phase == "intro") BpDrAccumulateIntroHost(row);
+        else if (phase == "combat") BpDrAccumulateCombatHost(row);
+        else if (phase == "near-death") BpDrAccumulateNearDeathHost(row);
+        else if (phase == "death") BpDrAccumulateDeathHost(row);
+    }
+
+    private void BpDrSampleClient()
+    {
+        BpDrRow row = new BpDrRow();
+        row.frame = Time.frameCount;
+        row.seconds = Time.realtimeSinceStartup - bpDrStartedAt;
+        row.phase = bpDrPhase;
+        if (bpDrReplica == null || bpDrReplica.IsGone) BpDrResolveReplica();
+        if (bpDrReplica != null)
+        {
+            row.body = BpDrBodyOn(bpDrReplica) ? 1 : 0;
+        }
+        BpDrSampleClientChannels(row);
+        if (bpDrClientRows.Count < BpDrMaxSamples) bpDrClientRows.Add(row);
+        else bpDrSampleDrops++;
+        if (!bpDrSampling) return;
+        string phase = bpDrPhase;
+        if (phase == "intro") BpDrAccumulateIntroClient(row);
+        else if (phase == "combat") BpDrAccumulateCombatClient(row);
+        else if (phase == "near-death") BpDrAccumulateNearDeathClient(row);
+        else if (phase == "death") BpDrAccumulateDeathClient(row);
+    }
+
+    private void BpDrSampleClientChannels(BpDrRow row)
+    {
+        row.clientStreams = 0; row.clientParts = 0; row.clientChildren = 0;
+        row.clientDeathView = 0; row.clientBridge = 0;
+        try
+        {
+            IDictionary streams = BpDrFieldDictionary(BpDrIntroStreamsField);
+            if (streams != null)
+            {
+                row.clientStreams = streams.Count;
+                foreach (DictionaryEntry entry in streams)
+                {
+                    object frame = Member<object>(entry.Value, "Frame");
+                    if (frame == null) continue;
+                    Array parts = Member<Array>(frame, "Parts");
+                    if (parts == null) continue;
+                    row.clientParts = Math.Max(row.clientParts, parts.Length);
+                }
+            }
+        }
+        catch (Exception) { }
+        try
+        {
+            IDictionary children = BpDrFieldDictionary(BpDrChildrenField);
+            if (children != null && bpDrReplica != null)
+            {
+                foreach (DictionaryEntry entry in children)
+                {
+                    AIActor owner = Member<AIActor>(entry.Value, "actor");
+                    if (owner == null || owner != bpDrReplica) continue;
+                    IDictionary parts = Member<IDictionary>(entry.Value, "parts");
+                    if (parts != null) row.clientChildren = parts.Count;
+                }
+            }
+        }
+        catch (Exception) { }
+        try { row.clientDeathView = BpDrDeathViewPresent() ? 1 : 0; } catch (Exception) { }
+        try { row.clientBridge = BpDrBridgeTerminal() ? 1 : 0; } catch (Exception) { }
+    }
+
+    // ---------------------------------------------------------------- accumulators (host)
+    private void BpDrAccumulateIntroHost(BpDrRow row)
+    {
+        if (row.running == 1) bpDrIntroRunningSeen = true;
+        if (row.bossIntro == 1) bpDrIntroBossFlagFrames++;
+        if (row.body == 0) bpDrIntroBodyHiddenFrames++;
+        if (row.neck == 0 && row.wings == 0 && row.armLeft == 0 && row.armRight == 0) bpDrIntroLimbsHiddenFrames++;
+        if (row.introDummy == 1 && row.introClip == "intro") bpDrIntroDummyIntroSeen = true;
+        if (row.transitionClip == "roar") bpDrTransitionRoarSeen = true;
+        if (row.transitionClip == "idle") bpDrTransitionIdleSeen = true;
+        if (row.camZoom > bpDrIntroCameraZoomMax) bpDrIntroCameraZoomMax = row.camZoom;
+        try
+        {
+            if (GameManager.Instance != null && GameManager.Instance.MainCameraController != null
+                && GameManager.Instance.MainCameraController.ManualControl) bpDrIntroCameraManualFrames++;
+        }
+        catch (Exception) { }
+        int phase = BpDrIntroPhase();
+        if (phase >= 0)
+        {
+            if (bpDrIntroGenPhaseFirst < 0) bpDrIntroGenPhaseFirst = phase;
+            bpDrIntroGenPhaseLast = phase;
+        }
+    }
+
+    private void BpDrSnapshotIntroEnd()
+    {
+        bpDrIntroEndBodyOn = BpDrBodyOn() ? 1 : 0;
+        int limbs = 0;
+        if (BpDrActive(bpDrNeck)) limbs++;
+        if (BpDrActive(bpDrWings)) limbs++;
+        if (BpDrActive(bpDrLeftArm)) limbs++;
+        if (BpDrActive(bpDrRightArm)) limbs++;
+        bpDrIntroEndLimbsOn = limbs;
+        bpDrIntroCameraZoomAfter = BpDrCameraZoom();
+        try { bpDrPitBlockedAfterIntro = BpDrCountBlockedPitCells(); } catch (Exception) { bpDrPitBlockedAfterIntro = -1; }
+    }
+
+    private void BpDrAccumulateCombatHost(BpDrRow row)
+    {
+        if (row.body == 1) bpDrCombatBodyFrames++;
+        if (row.neck == 1 && row.wings == 1 && row.armLeft == 1 && row.armRight == 1) bpDrCombatLimbsFrames++;
+        if (row.shadow == 1) bpDrCombatShadowFrames++;
+        if (row.camZoom > bpDrCombatZoomMax) bpDrCombatZoomMax = row.camZoom;
+        if (bpDrHead != null && bpDrHead.TargetX.HasValue && bpDrPlayer != null)
+        {
+            float delta = Math.Abs(bpDrHead.TargetX.Value - bpDrPlayer.specRigidbody.UnitCenter.x);
+            if (delta > bpDrHeadDeltaMax) bpDrHeadDeltaMax = delta;
+            if (delta <= BpDrHeadTolerance) bpDrHeadTrackFrames++;
+        }
+        try
+        {
+            if (bpDrPlayer != null && bpDrPlayer.specRigidbody != null
+                && bpDrPlayer.specRigidbody.MovementRestrictor != null) bpDrMotionRestrictorFrames++;
+        }
+        catch (Exception) { }
+        if (bpDrController != null && bpDrController.SpotlightEnabled) bpDrSpotlightFrames++;
+        Material caustics = bpDrController == null ? null : bpDrController.PitCausticsMaterial;
+        bpDrCausticPower = BpDrMaterialFloat(caustics, "_LightCausticPower");
+        bpDrCausticMax = BpDrMaterialFloat(caustics, "_ValueMaximum");
+        bpDrCausticMin = BpDrMaterialFloat(caustics, "_ValueMinimum");
+        if (row.crackAmount >= 0f) bpDrCombatCrackAmount = row.crackAmount;
+        if (bpDrCombatChildParts == 0) bpDrCombatChildParts = BpDrHostChildParts();
+    }
+
+    private void BpDrAccumulateNearDeathHost(BpDrRow row)
+    {
+        if (row.nearDeath == 1) bpDrNearDeathSeen = true;
+        if (row.state >= 0) bpDrNearDeathStateMask |= 1 << Math.Min(8, row.state);
+        if (row.state == 3) bpDrNearDeathWeakFrames++;
+        if (row.vulnerable == 1) bpDrNearDeathVulnerableFrames++;
+        if (bpDrController != null && bpDrController.IsTransitioning) bpDrNearDeathTransitionFrames++;
+        if (row.body == 0) bpDrNearDeathBodyHiddenFrames++;
+        if (row.transitionDummy == 1 && !String.IsNullOrEmpty(row.transitionClip) && row.transitionClip != "-")
+            bpDrNearDeathClips.Add(row.transitionClip);
+        if (row.crackChar > bpDrNearDeathCrackCharMax) bpDrNearDeathCrackCharMax = row.crackChar;
+        if (row.crackAmount > bpDrNearDeathCrackAmountMax) bpDrNearDeathCrackAmountMax = row.crackAmount;
+        if (bpDrHead != null && bpDrHead.OverrideDesiredPosition.HasValue) bpDrNearDeathHeadOverrideFrames++;
+    }
+
+    private void BpDrAccumulateDeathHost(BpDrRow row)
+    {
+        if (row.deathClip == "die") bpDrDeathDummyDieSeen = true;
+        try
+        {
+            if (bpDrActor != null && bpDrActor.aiAnimator != null && bpDrActor.aiAnimator.IsPlaying("heart_burst"))
+                bpDrHeartBurstSeen = true;
+        }
+        catch (Exception) { }
+        if (row.body == 0) bpDrDeathRenderersOffFrames++;
+        if (bpDrController != null && bpDrController.IsTransitioning) bpDrDeathTransitionFrames++;
+        if (row.crackAmount > bpDrDeathCrackAmountMax) bpDrDeathCrackAmountMax = row.crackAmount;
+        if (row.crackColorR >= 0f)
+        {
+            if (bpDrDeathCrackColorInitial < 0f) bpDrDeathCrackColorInitial = row.crackColorR;
+            else if (Math.Abs(row.crackColorR - bpDrDeathCrackColorInitial) > 0.05f) bpDrCrackColorChanged = true;
+        }
+        if (row.fade >= 0f && row.fade < bpDrDeathFadeMin) bpDrDeathFadeMin = row.fade;
+    }
+
+    private void BpDrSnapshotDeathEnd()
+    {
+        float zoom = BpDrCameraZoom();
+        bool locked = false;
+        try
+        {
+            locked = GameManager.Instance != null && GameManager.Instance.MainCameraController != null
+                && GameManager.Instance.MainCameraController.LockToRoom;
+        }
+        catch (Exception) { }
+        bpDrDeathCameraRestored = zoom >= 0f && Math.Abs(zoom - 1f) <= 0.05f && !locked;
+        try { bpDrDeathPitRestored = bpDrPitCells <= 0 || BpDrCountBlockedPitCells() == 0; }
+        catch (Exception) { bpDrDeathPitRestored = false; }
+    }
+
+    // ---------------------------------------------------------------- accumulators (client)
+    private void BpDrAccumulateIntroClient(BpDrRow row)
+    {
+        bpDrClientIntroFrames++;
+        if (row.clientStreams > bpDrClientIntroStreamsMax) bpDrClientIntroStreamsMax = row.clientStreams;
+        if (row.clientParts > bpDrClientIntroPartsMax) bpDrClientIntroPartsMax = row.clientParts;
+        if (row.body == 1) bpDrClientIntroBodyFrames++;
+        if (row.running == 1) bpDrClientIntroRunningFrames++;
+        if (row.camZoom > bpDrClientIntroZoomMax) bpDrClientIntroZoomMax = row.camZoom;
+        if (row.clientChildren > bpDrClientChildrenMax) bpDrClientChildrenMax = row.clientChildren;
+        try
+        {
+            IDictionary streams = BpDrFieldDictionary(BpDrIntroStreamsField);
+            if (streams == null) return;
+            foreach (DictionaryEntry entry in streams)
+            {
+                object frame = Member<object>(entry.Value, "Frame");
+                if (frame == null) continue;
+                Array parts = Member<Array>(frame, "Parts");
+                if (parts == null) continue;
+                int visible = 0, particles = 0;
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    object part = parts.GetValue(i);
+                    if (part == null) continue;
+                    byte flags = Member<byte>(part, "Flags");
+                    byte kind = Member<byte>(part, "Kind");
+                    if ((flags & 1) != 0) visible++;
+                    if (kind == 1) particles++;
+                }
+                if (visible > bpDrClientIntroVisibleMax) bpDrClientIntroVisibleMax = visible;
+                if (particles > bpDrClientIntroParticleMax) bpDrClientIntroParticleMax = particles;
+                if (Member<bool>(frame, "Ended")) bpDrClientIntroEnded = 1;
+            }
+        }
+        catch (Exception) { }
+    }
+
+    private void BpDrAccumulateCombatClient(BpDrRow row)
+    {
+        bpDrClientCombatFrames++;
+        if (row.body == 1) bpDrClientCombatBodyFrames++;
+        if (row.clientChildren > bpDrClientChildrenMax) bpDrClientChildrenMax = row.clientChildren;
+        if (row.clientChildren > 0) bpDrClientChildrenParts = row.clientChildren;
+        float crack = BpDrReplicaCrack();
+        if (crack > bpDrClientCrackMax) bpDrClientCrackMax = crack;
+        if (bpDrClientPaths.Length < 2000) BpDrAppendChildPaths();
+    }
+
+    private void BpDrAccumulateNearDeathClient(BpDrRow row)
+    {
+        if (row.body == 0) bpDrClientNearDeathBodyOffFrames++;
+        if (row.clientParts > 0) bpDrClientNearDeathDummyFrames++;
+        float crack = BpDrReplicaCrack();
+        if (crack > bpDrClientCrackMax) bpDrClientCrackMax = crack;
+    }
+
+    private void BpDrAccumulateDeathClient(BpDrRow row)
+    {
+        if (row.body == 1) bpDrClientDeathBodyFrames++;
+        if (row.clientChildren > bpDrClientDeathChildren) bpDrClientDeathChildren = row.clientChildren;
+        if (row.clientDeathView == 1) bpDrClientDeathViewSeen = 1;
+        if (row.clientBridge == 1) bpDrClientBridgeSeen = 1;
+        try { if (BpDrRetirementPresent()) bpDrClientRetirementSeen = 1; } catch (Exception) { }
+    }
+
+    // ---------------------------------------------------------------- client replica helpers
+    private void BpDrResolveReplica()
+    {
+        IDictionary states = BpDrEnemyStates();
+        if (states == null) return;
+        foreach (DictionaryEntry entry in states)
+        {
+            AIActor actor = Member<AIActor>(entry.Value, "actor");
+            if (actor == null || actor.IsGone) continue;
+            if (!String.IsNullOrEmpty(bpDrGuid) && actor.EnemyGuid != bpDrGuid) continue;
+            if (String.IsNullOrEmpty(bpDrGuid) && actor.GetComponent<DraGunIntroDoer>() == null) continue;
+            bpDrReplica = actor;
+            return;
+        }
+    }
+
+    private void BpDrAppendChildPaths()
+    {
+        try
+        {
+            IDictionary children = BpDrFieldDictionary(BpDrChildrenField);
+            if (children == null || bpDrReplica == null) return;
+            foreach (DictionaryEntry entry in children)
+            {
+                AIActor owner = Member<AIActor>(entry.Value, "actor");
+                if (owner == null || owner != bpDrReplica) continue;
+                IDictionary parts = Member<IDictionary>(entry.Value, "parts");
+                if (parts == null) return;
+                int written = 0;
+                foreach (DictionaryEntry part in parts)
+                {
+                    string path = Member<string>(part.Value, "path");
+                    if (String.IsNullOrEmpty(path)) continue;
+                    bpDrClientPaths.Append(path).Append(';');
+                    if (++written >= 24) break;
+                }
+                return;
+            }
+        }
+        catch (Exception) { }
+    }
+
+    private int BpDrHostChildParts()
+    {
+        if (bpDrActor == null) return 0;
+        try { return bpDrActor.GetComponentsInChildren<tk2dBaseSprite>(true).Length; }
+        catch (Exception) { return 0; }
+    }
+
+    private float BpDrReplicaCrack()
+    {
+        // 0xAD mirrors the crackton material on the replica's child sprites; the body sprite is one of
+        // them, and the applied values live on each view's own material instance.
+        float best = bpDrReplica == null || bpDrReplica.sprite == null ? -1f
+            : BpDrMaterialFloat(BpDrSpriteMaterial(bpDrReplica.sprite), "_CrackAmount");
+        try
+        {
+            IDictionary children = BpDrFieldDictionary(BpDrChildrenField);
+            if (children == null || bpDrReplica == null) return best;
+            foreach (DictionaryEntry entry in children)
+            {
+                AIActor owner = Member<AIActor>(entry.Value, "actor");
+                if (owner == null || owner != bpDrReplica) continue;
+                IDictionary parts = Member<IDictionary>(entry.Value, "parts");
+                if (parts == null) return best;
+                foreach (DictionaryEntry part in parts)
+                {
+                    float value = BpDrMaterialFloat(Member<Material>(part.Value, "material"), "_CrackAmount");
+                    if (value > best) best = value;
+                }
+                return best;
+            }
+        }
+        catch (Exception) { }
+        return best;
+    }
+
+    // ---------------------------------------------------------------- channels through reflection
+    private IDictionary BpDrFieldDictionary(FieldInfo field)
+    {
+        if (field == null || mod == null) return null;
+        return field.GetValue(mod) as IDictionary;
+    }
+
+    private IDictionary BpDrEnemyStates() { return BpDrFieldDictionary(BpDrEnemyStatesField); }
+
+    private bool BpDrDeathViewPresent()
+    {
+        if (BpDrDeathViewField == null || mod == null) return false;
+        return BpDrDeathViewField.GetValue(mod) != null;
+    }
+
+    private bool BpDrBridgeTerminal()
+    {
+        IDictionary states = BpDrFieldDictionary(BpDrEnvironmentField);
+        if (states == null) return false;
+        foreach (DictionaryEntry entry in states)
+        {
+            try
+            {
+                byte kind = Member<byte>(entry.Value, "kind");
+                bool terminal = Member<bool>(entry.Value, "terminalTrigger");
+                if (kind == 7 && terminal) return true;
+            }
+            catch (Exception) { }
+        }
+        return false;
+    }
+
+    private bool BpDrRetirementPresent()
+    {
+        IDictionary retirements = BpDrFieldDictionary(BpDrRetirementsField);
+        if (retirements == null || bpDrReplica == null) return false;
+        foreach (DictionaryEntry entry in retirements)
+        {
+            AIActor actor = Member<AIActor>(entry.Value, "actor");
+            if (actor != null && actor == bpDrReplica) return true;
+        }
+        return false;
+    }
+
+    // ---------------------------------------------------------------- native field readers
+    private bool BpDrIntroRunning()
+    {
+        if (bpDrIntro == null || BpDrIntroRunningField == null) return false;
+        try { return Convert.ToBoolean(BpDrIntroRunningField.GetValue(bpDrIntro), CultureInfo.InvariantCulture); }
+        catch (Exception) { return false; }
+    }
+
+    private int BpDrIntroPhase()
+    {
+        if (bpDrIntro == null || BpDrIntroPhaseField == null) return -1;
+        try { return Convert.ToInt32(BpDrIntroPhaseField.GetValue(bpDrIntro), CultureInfo.InvariantCulture); }
+        catch (Exception) { return -1; }
+    }
+
+    private int BpDrNearDeathState()
+    {
+        if (bpDrNearDeath == null || BpDrNearDeathStateField == null) return -1;
+        try { return Convert.ToInt32(BpDrNearDeathStateField.GetValue(bpDrNearDeath), CultureInfo.InvariantCulture); }
+        catch (Exception) { return -1; }
+    }
+
+    private bool BpDrBodyOn() { return BpDrBodyOn(bpDrActor); }
+
+    private static bool BpDrBodyOn(AIActor actor)
+    {
+        return actor != null && actor.sprite != null && actor.sprite.renderer != null
+            && actor.sprite.renderer.enabled;
+    }
+
+    private bool BpDrShadowOn()
+    {
+        if (bpDrActor == null || bpDrActor.ShadowObject == null) return false;
+        tk2dSprite shadow = bpDrActor.ShadowObject.GetComponent<tk2dSprite>();
+        return shadow != null && shadow.renderer != null && shadow.renderer.enabled;
+    }
+
+    private static bool BpDrActive(GameObject target)
+    {
+        return target != null && target.activeInHierarchy;
+    }
+
+    private static bool BpDrAnimatorActive(tk2dSpriteAnimator animator)
+    {
+        return animator != null && animator.gameObject != null && animator.gameObject.activeInHierarchy;
+    }
+
+    private static string BpDrClipName(tk2dSpriteAnimator animator)
+    {
+        if (animator == null) return "-";
+        try { return animator.CurrentClip == null ? "-" : animator.CurrentClip.name; }
+        catch (Exception) { return "?"; }
+    }
+
+    private static float BpDrCameraZoom()
+    {
+        try
+        {
+            if (GameManager.Instance == null || GameManager.Instance.MainCameraController == null) return -1f;
+            return GameManager.Instance.MainCameraController.OverrideZoomScale;
+        }
+        catch (Exception) { return -1f; }
+    }
+
+    private static float BpDrFade()
+    {
+        try { return Pixelator.HasInstance ? Pixelator.Instance.fade : -1f; }
+        catch (Exception) { return -1f; }
+    }
+
+    private static Material BpDrSpriteMaterial(tk2dBaseSprite sprite)
+    {
+        if (sprite == null || sprite.renderer == null) return null;
+        return sprite.renderer.sharedMaterial;
+    }
+
+    private static Material BpDrRendererMaterial(Renderer renderer)
+    {
+        return renderer == null ? null : renderer.sharedMaterial;
+    }
+
+    private static float BpDrMaterialFloat(Material material, string name)
+    {
+        if (material == null || !material.HasProperty(name)) return -1f;
+        try { return material.GetFloat(name); }
+        catch (Exception) { return -1f; }
+    }
+
+    private static float BpDrMaterialColorR(Material material, string name)
+    {
+        if (material == null || !material.HasProperty(name)) return -1f;
+        try { return material.GetColor(name).r; }
+        catch (Exception) { return -1f; }
+    }
+
+    private int BpDrCountPitCells()
+    {
+        if (bpDrRoom == null || GameManager.Instance == null || GameManager.Instance.Dungeon == null
+            || GameManager.Instance.Dungeon.data == null) return -1;
+        IntVector2 min = bpDrRoom.area.basePosition;
+        IntVector2 max = min + bpDrRoom.area.dimensions - IntVector2.One;
+        int count = 0;
+        for (int x = min.x; x <= max.x; x++)
+            for (int y = min.y; y <= max.y; y++)
+            {
+                CellData cell = GameManager.Instance.Dungeon.data[x, y];
+                if (cell != null && cell.type == CellType.PIT) count++;
+            }
+        return count;
+    }
+
+    private int BpDrCountBlockedPitCells()
+    {
+        if (bpDrRoom == null || GameManager.Instance == null || GameManager.Instance.Dungeon == null
+            || GameManager.Instance.Dungeon.data == null) return -1;
+        IntVector2 min = bpDrRoom.area.basePosition;
+        IntVector2 max = min + bpDrRoom.area.dimensions - IntVector2.One;
+        int count = 0;
+        for (int x = min.x; x <= max.x; x++)
+            for (int y = min.y; y <= max.y; y++)
+            {
+                CellData cell = GameManager.Instance.Dungeon.data[x, y];
+                if (cell != null && cell.type == CellType.PIT && cell.IsPlayerInaccessible) count++;
+            }
+        return count;
+    }
+
+    private int BpDrCountRoomPlaceables()
+    {
+        try { return bpDrRoom == null ? -1 : bpDrRoom.GetComponentsAbsoluteInRoom<DraGunRoomPlaceable>().Count; }
+        catch (Exception) { return -1; }
+    }
+
+    private bool BpDrRoomKilledFlag()
+    {
+        try
+        {
+            List<DraGunRoomPlaceable> found = bpDrRoom == null
+                ? new List<DraGunRoomPlaceable>() : bpDrRoom.GetComponentsAbsoluteInRoom<DraGunRoomPlaceable>();
+            for (int i = 0; i < found.Count; i++) if (found[i] != null && found[i].DraGunKilled) return true;
+        }
+        catch (Exception) { }
+        return false;
+    }
+
+    private bool BpDrBridgeExtendedFlag()
+    {
+        try
+        {
+            List<DraGunRoomPlaceable> found = bpDrRoom == null
+                ? new List<DraGunRoomPlaceable>() : bpDrRoom.GetComponentsAbsoluteInRoom<DraGunRoomPlaceable>();
+            for (int i = 0; i < found.Count; i++)
+            {
+                if (found[i] == null) continue;
+                MovingPlatform bridge = found[i].GetComponentInChildren<MovingPlatform>();
+                if (bridge != null && bridge.specRigidbody != null && bridge.specRigidbody.enabled) return true;
+            }
+        }
+        catch (Exception) { }
+        return false;
+    }
+
+    // ---------------------------------------------------------------- validation
+    private void BpDrValidateIntro()
+    {
+        bool host = role == "A";
+        if (host)
+        {
+            bpDrCaseCells["intro"] = ChancebulonObject(
+                "triggerFrame", bpDrIntroTriggerFrame, "triggerSeconds", bpDrIntroTriggerSeconds,
+                "runningSeen", bpDrIntroRunningSeen, "completed", bpDrIntroCompleted,
+                "endFrame", bpDrIntroEndFrame, "endSeconds", bpDrIntroEndSeconds,
+                "introDummyIntroSeen", bpDrIntroDummyIntroSeen,
+                "transitionRoarSeen", bpDrTransitionRoarSeen, "transitionIdleSeen", bpDrTransitionIdleSeen,
+                "bodyHiddenFrames", bpDrIntroBodyHiddenFrames, "limbsHiddenFrames", bpDrIntroLimbsHiddenFrames,
+                "cameraZoomMax", bpDrIntroCameraZoomMax, "cameraZoomAfter", bpDrIntroCameraZoomAfter,
+                "cameraManualFrames", bpDrIntroCameraManualFrames, "bossIntroFlagFrames", bpDrIntroBossFlagFrames,
+                "genPhaseFirst", bpDrIntroGenPhaseFirst, "genPhaseLast", bpDrIntroGenPhaseLast,
+                "endBodyOn", bpDrIntroEndBodyOn, "endLimbsOn", bpDrIntroEndLimbsOn,
+                "pitCells", bpDrPitCells, "pitBlockedAfterIntro", bpDrPitBlockedAfterIntro,
+                "roomPlaceableCount", bpDrRoomPlaceableCount, "embersRouteUnavailable", bpDrRoomPlaceableCount == 0,
+                "introRoomBoundByDriver", bpDrIntroRoomBoundByDriver,
+                "engagementStagedByDriver", bpDrEngagementStagedByDriver);
+            BpDrCheck("hostIntro", bpDrIntroTriggerFrame >= 0 && bpDrIntroRunningSeen,
+                "the original GenericIntroDoer.TriggerSequence ran (frame " + bpDrIntroTriggerFrame + ")");
+            BpDrCheck("hostIntro", bpDrIntroCompleted && bpDrIntroEndFrame >= bpDrIntroTriggerFrame,
+                "the native entrance ran to completion (m_isRunning true -> false, frame " + bpDrIntroEndFrame + ")");
+            BpDrCheck("hostIntro", bpDrIntroDummyIntroSeen,
+                "the authored IntroDummy played its own 'intro' clip");
+            BpDrCheck("hostIntro", bpDrTransitionRoarSeen,
+                "the authored TransitionDummy played its own 'roar' clip");
+            BpDrCheck("hostIntro", bpDrTransitionIdleSeen,
+                "the authored TransitionDummy settled on its own 'idle' clip");
+            BpDrCheck("hostIntro", bpDrIntroBodyHiddenFrames > 0,
+                "the body renderer stayed hidden through the entrance: " + bpDrIntroBodyHiddenFrames + " frame(s)");
+            BpDrCheck("hostIntro", bpDrIntroLimbsHiddenFrames > 0,
+                "Neck/Wings/LeftArm/RightArm were all off through the entrance: " + bpDrIntroLimbsHiddenFrames + " frame(s)");
+            BpDrCheck("hostIntro", bpDrIntroCameraZoomMax >= 0.70f && bpDrIntroCameraZoomMax <= 0.80f,
+                "the original entrance camera reached its 0.75 zoom: max=" + BpDrNum(bpDrIntroCameraZoomMax));
+            BpDrCheck("hostIntro", bpDrIntroBossFlagFrames > 0,
+                "GameManager.IsBossIntro was set by the original entrance: " + bpDrIntroBossFlagFrames + " frame(s)");
+            BpDrCheck("hostIntro", bpDrIntroEndBodyOn == 1 && bpDrIntroEndLimbsOn == 4,
+                "EndIntro restored the body and all four limbs: body=" + bpDrIntroEndBodyOn + " limbs=" + bpDrIntroEndLimbsOn);
+            BpDrCheck("hostIntro", Math.Abs(bpDrIntroCameraZoomAfter - 0.75f) <= 0.05f,
+                "the combat camera stayed at the original 0.75 override after the entrance: "
+                + BpDrNum(bpDrIntroCameraZoomAfter));
+            if (bpDrPitCells > 0)
+                BpDrCheck("hostIntro", bpDrPitBlockedAfterIntro == bpDrPitCells,
+                    "the native pit-tile block covered every pit cell: blocked=" + bpDrPitBlockedAfterIntro
+                    + " of " + bpDrPitCells);
+            else
+                BpDrUnobserved("hostIntro", "pit tile blocking",
+                    "the frozen arena has no PIT cell (pitCells=" + bpDrPitCells + "); blocking is recorded, not asserted");
+            BpDrCheck("hostIntro", bpDrRoomPlaceableCount == 0,
+                "the frozen arena carries no DraGunRoomPlaceable (recorded boundary): count=" + bpDrRoomPlaceableCount);
+            if (bpDrRoomPlaceableCount != 0)
+                BpDrUnobserved("hostIntro", "the ember invariant-time route",
+                    "a room placeable exists after all; the fixture does not stage it and its route is not asserted");
+        }
+        else
+        {
+            bpDrCaseCells["intro"] = ChancebulonObject(
+                "replicaSeen", bpDrReplica != null, "frameCount", bpDrClientIntroFrames,
+                "streams", bpDrClientIntroStreamsMax, "partsMax", bpDrClientIntroPartsMax,
+                "visibleMax", bpDrClientIntroVisibleMax, "particleMax", bpDrClientIntroParticleMax,
+                "runningFrames", bpDrClientIntroRunningFrames, "bodyFrames", bpDrClientIntroBodyFrames,
+                "zoomMax", bpDrClientIntroZoomMax, "childrenMax", bpDrClientChildrenMax,
+                "ended", bpDrClientIntroEnded);
+            BpDrCheck("clientIntro", bpDrReplica != null, "the client replica body of the same Dragun exists");
+            BpDrCheck("clientIntro", bpDrClientIntroStreamsMax > 0,
+                "the client received the 0xBB Dragun entrance lane: streams=" + bpDrClientIntroStreamsMax);
+            BpDrCheck("clientIntro", bpDrClientIntroPartsMax > 0,
+                "the 0xBB frames carried the native hand-poof/particle parts: partsMax=" + bpDrClientIntroPartsMax);
+            BpDrCheck("clientIntro", bpDrClientIntroVisibleMax > 0,
+                "at least one 0xBB part was visible on the client: visibleMax=" + bpDrClientIntroVisibleMax);
+            BpDrCheck("clientIntro", bpDrClientIntroParticleMax > 0,
+                "the authored ThirdEye particle roots reached the client: particleMax=" + bpDrClientIntroParticleMax);
+            BpDrCheck("clientIntro", bpDrClientIntroRunningFrames > 0,
+                "the client saw the boss-intro running bit of the 0x70 frame: " + bpDrClientIntroRunningFrames + " frame(s)");
+            BpDrCheck("clientIntro", bpDrClientIntroBodyFrames > 0,
+                "the client replica body visibility followed the 0x70 body bit: " + bpDrClientIntroBodyFrames + " frame(s)");
+            BpDrCheck("clientIntro", bpDrClientIntroZoomMax >= 0.70f && bpDrClientIntroZoomMax <= 0.80f,
+                "the client camera followed the mirrored intro zoom: max=" + BpDrNum(bpDrClientIntroZoomMax));
+            BpDrCheck("clientIntro", bpDrClientChildrenMax > 0,
+                "the 0xAD child lane mirrored the Dragun children to the client: parts=" + bpDrClientChildrenMax);
+            if (bpDrClientIntroPartsMax == 0)
+                BpDrUnobserved("clientIntro", "the 0xBB entrance lane",
+                    "no assembled frame with parts arrived inside the entrance window");
+        }
+    }
+
+    private void BpDrValidateCombat()
+    {
+        bool host = role == "A";
+        if (host)
+        {
+            bpDrCaseCells["combat"] = ChancebulonObject(
+                "bodyFrames", bpDrCombatBodyFrames, "limbsFrames", bpDrCombatLimbsFrames,
+                "shadowFrames", bpDrCombatShadowFrames, "headTrackFrames", bpDrHeadTrackFrames,
+                "headDeltaMax", bpDrHeadDeltaMax, "playerWarps", bpDrWarps,
+                "motionRestrictorFrames", bpDrMotionRestrictorFrames, "cameraZoomMax", bpDrCombatZoomMax,
+                "spotlightFrames", bpDrSpotlightFrames, "causticPower", bpDrCausticPower,
+                "causticMax", bpDrCausticMax, "causticMin", bpDrCausticMin,
+                "childParts", bpDrCombatChildParts, "crackAmount", bpDrCombatCrackAmount,
+                "engagementStagedByDriver", bpDrEngagementStagedByDriver);
+            BpDrCheck("hostCombat", bpDrCombatBodyFrames > 0, "the original body renderer stayed on in combat");
+            BpDrCheck("hostCombat", bpDrCombatLimbsFrames > 0,
+                "all four authored limbs stayed on in combat: " + bpDrCombatLimbsFrames + " frame(s)");
+            BpDrCheck("hostCombat", bpDrHeadTrackFrames >= 30 && bpDrWarps >= 2,
+                "the native head controller tracked the real player: trackFrames=" + bpDrHeadTrackFrames
+                + " warps=" + bpDrWarps + " maxDelta=" + BpDrNum(bpDrHeadDeltaMax));
+            BpDrCheck("hostCombat", bpDrMotionRestrictorFrames > 0,
+                "the original motion restriction was installed by HasDoneIntro: " + bpDrMotionRestrictorFrames + " frame(s)");
+            BpDrCheck("hostCombat", bpDrCombatZoomMax >= 0.70f && bpDrCombatZoomMax <= 0.80f,
+                "the original combat camera stayed at 0.75: max=" + BpDrNum(bpDrCombatZoomMax));
+            BpDrCheck("hostCombat", bpDrCombatChildParts > 0,
+                "the authored child sprites exist on the original body: " + bpDrCombatChildParts);
+            if (bpDrSpotlightFrames == 0)
+                BpDrUnobserved("hostCombat", "the AdditionalBraveLight spotlight",
+                    "SpotlightEnabled never turned on in the window; only recorded, never asserted");
+        }
+        else
+        {
+            bpDrCaseCells["combat"] = ChancebulonObject(
+                "frameCount", bpDrClientCombatFrames, "bodyFrames", bpDrClientCombatBodyFrames,
+                "childrenMax", bpDrClientChildrenMax, "childrenParts", bpDrClientChildrenParts,
+                "crackMax", bpDrClientCrackMax, "pathSample", bpDrClientPaths.ToString());
+            BpDrCheck("clientCombat", bpDrClientCombatBodyFrames > 0,
+                "the client replica body stayed visible in combat: " + bpDrClientCombatBodyFrames + " frame(s)");
+            BpDrCheck("clientCombat", bpDrClientChildrenParts > 0,
+                "the 0xAD replica carried the Dragun children in combat: " + bpDrClientChildrenParts + " part(s)");
+            if (bpDrClientChildrenParts == 0)
+                BpDrUnobserved("clientCombat", "the 0xAD replica children",
+                    "no applied child map for this replica inside the combat window");
+        }
+    }
+
+    private void BpDrValidateNearDeath()
+    {
+        bool host = role == "A";
+        string clips = String.Join(",", new List<string>(bpDrNearDeathClips).ToArray());
+        if (host)
+        {
+            bpDrCaseCells["near-death"] = ChancebulonObject(
+                "healthBefore", bpDrNearDeathHealthBefore, "damaged", bpDrNearDeathDamaged,
+                "nearDeathSeen", bpDrNearDeathSeen, "triggerFrame", bpDrNearDeathTriggerFrame,
+                "stateMask", bpDrNearDeathStateMask, "weakFrames", bpDrNearDeathWeakFrames,
+                "vulnerableFrames", bpDrNearDeathVulnerableFrames,
+                "transitionFrames", bpDrNearDeathTransitionFrames,
+                "bodyHiddenFrames", bpDrNearDeathBodyHiddenFrames,
+                "headOverrideFrames", bpDrNearDeathHeadOverrideFrames, "clips", clips,
+                "crackCharMax", bpDrNearDeathCrackCharMax, "crackAmountMax", bpDrNearDeathCrackAmountMax,
+                "ambientBefore", bpDrNearDeathAmbientBefore, "ambientAfter", bpDrNearDeathAmbientAfter,
+                "minimumHealthAfter", bpDrNearDeathMinHealthAfter,
+                "damageableCollidersAfter", bpDrNearDeathCollidersAfter,
+                "killWindow", bpDrNearDeathKillWindow);
+            BpDrCheck("hostNearDeath", bpDrNearDeathDamaged && bpDrNearDeathSeen,
+                "the real HealthHaver.ApplyDamage drove the actor into the native near-death state");
+            BpDrCheck("hostNearDeath", bpDrNearDeathClips.Contains("hit_react") && bpDrNearDeathClips.Contains("roar")
+                && bpDrNearDeathClips.Contains("blank"),
+                "the transition dummy covered the authored hit_react -> roar -> blank sequence: " + clips);
+            BpDrCheck("hostNearDeath", bpDrNearDeathBodyHiddenFrames > 0,
+                "the body renderers were hidden during the near-death transition: "
+                + bpDrNearDeathBodyHiddenFrames + " frame(s)");
+            BpDrCheck("hostNearDeath", bpDrNearDeathCrackCharMax >= 0.5f && bpDrNearDeathCrackAmountMax >= 0.5f,
+                "DragunCracktonMap.ConvertToCrackton reached its authored material values: char="
+                + BpDrNum(bpDrNearDeathCrackCharMax) + " crack=" + BpDrNum(bpDrNearDeathCrackAmountMax));
+            BpDrCheck("hostNearDeath", bpDrNearDeathAmbientBefore >= 0f && bpDrNearDeathAmbientAfter > bpDrNearDeathAmbientBefore + 0.1f,
+                "the native conversion raised the room ambient light: before=" + BpDrNum(bpDrNearDeathAmbientBefore)
+                + " after=" + BpDrNum(bpDrNearDeathAmbientAfter));
+            BpDrCheck("hostNearDeath", bpDrNearDeathMinHealthAfter >= -0.5f && bpDrNearDeathMinHealthAfter <= 0.001f,
+                "ConvertToNearDeath zeroed minimumHealth after the transition: " + BpDrNum(bpDrNearDeathMinHealthAfter));
+            BpDrCheck("hostNearDeath", bpDrNearDeathWeakFrames > 0 && bpDrNearDeathVulnerableFrames > 0,
+                "DraGunNearDeathBehavior reached its Weak window and re-enabled vulnerability: weak="
+                + bpDrNearDeathWeakFrames + " vulnerable=" + bpDrNearDeathVulnerableFrames
+                + " stateMask=" + bpDrNearDeathStateMask);
+            BpDrCheck("hostNearDeath", bpDrNearDeathKillWindow,
+                "the native Weak (vulnerable) kill window opened");
+            if (bpDrNearDeathCollidersAfter < 0)
+                BpDrUnobserved("hostNearDeath", "the narrowed DamageableColliders",
+                    "the HealthHaver exposed no DamageableColliders list");
+            if (!bpDrNearDeathKillWindow)
+                BpDrUnobserved("hostNearDeath", "the Weak window",
+                    "no native Weak window opened inside 120 s; the death entry needs it");
+        }
+        else
+        {
+            bpDrCaseCells["near-death"] = ChancebulonObject(
+                "replicaSeen", bpDrReplica != null, "bodyOffFrames", bpDrClientNearDeathBodyOffFrames,
+                "crackMax", bpDrClientCrackMax, "dummyFrames", bpDrClientNearDeathDummyFrames,
+                "childrenMax", bpDrClientChildrenMax);
+            BpDrCheck("clientNearDeath", bpDrClientNearDeathBodyOffFrames > 0,
+                "the client replica body was hidden with the native transition: "
+                + bpDrClientNearDeathBodyOffFrames + " frame(s)");
+            BpDrCheck("clientNearDeath", bpDrClientCrackMax >= 0.5f,
+                "the crackton material reached the client replica through 0xAD: crackMax="
+                + BpDrNum(bpDrClientCrackMax));
+            if (bpDrClientCrackMax < 0.5f)
+                BpDrUnobserved("clientNearDeath", "the replicated crackton material",
+                    "the replica body material exposed no _CrackAmount >= 0.5");
+        }
+    }
+
+    private void BpDrValidateDeath()
+    {
+        bool host = role == "A";
+        if (host)
+        {
+            bpDrCaseCells["death"] = ChancebulonObject(
+                "killed", bpDrKilled, "deadSeen", bpDrDeadSeen, "deathFrame", bpDrDeathFrame,
+                "heartBurstSeen", bpDrHeartBurstSeen, "deathDummyDieSeen", bpDrDeathDummyDieSeen,
+                "renderersOffFrames", bpDrDeathRenderersOffFrames,
+                "transitionFrames", bpDrDeathTransitionFrames,
+                "crackAmountMax", bpDrDeathCrackAmountMax, "crackColorChanged", bpDrCrackColorChanged,
+                "fadeMin", bpDrDeathFadeMin, "cameraRestored", bpDrDeathCameraRestored,
+                "pitRestored", bpDrDeathPitRestored, "pitCells", bpDrPitCells,
+                "bonesVfxDelta", bpDrDeathBonesDelta, "draGunKilled", bpDrDraGunKilled,
+                "bridgeExtended", bpDrBridgeExtended, "inputOverrideLeft", bpDrInputOverrideLeft,
+                "inputOverrideClearedByDriver", bpDrInputOverrideClearedByDriver,
+                "preventPausingLeft", bpDrPreventPausingLeft,
+                "preventPausingRestoredByDriver", bpDrPreventPausingRestoredByDriver,
+                "uiRestoredByDriver", bpDrUiRestoredByDriver, "actorPresentAtEnd", bpDrActorPresentAtEnd,
+                "roomPlaceableCount", bpDrRoomPlaceableCount);
+            BpDrCheck("hostDeath", bpDrKilled && bpDrDeadSeen,
+                "the boss died through the real HealthHaver.ApplyDamage entry inside the native Weak window");
+            BpDrCheck("hostDeath", bpDrHeartBurstSeen, "the original 'heart_burst' animation played");
+            BpDrCheck("hostDeath", bpDrDeathDummyDieSeen, "the authored DeathDummy played its own 'die' clip");
+            BpDrCheck("hostDeath", bpDrDeathRenderersOffFrames > 0,
+                "the death controller hid the body renderers: " + bpDrDeathRenderersOffFrames + " frame(s)");
+            BpDrCheck("hostDeath", bpDrDeathCrackAmountMax >= 100f,
+                "the native crack ramp advanced past 100: max=" + BpDrNum(bpDrDeathCrackAmountMax));
+            BpDrCheck("hostDeath", bpDrDeathFadeMin <= 0.25f,
+                "the native white fade covered the screen (fade alpha min=" + BpDrNum(bpDrDeathFadeMin) + ")");
+            BpDrCheck("hostDeath", bpDrDeathCameraRestored,
+                "the death sequence restored the camera (zoom 1, room lock off)");
+            BpDrCheck("hostDeath", !bpDrDraGunKilled && !bpDrBridgeExtended,
+                "the native epilogue stayed unreachable as declared (DraGunKilled=" + bpDrDraGunKilled
+                + " bridge=" + bpDrBridgeExtended + ")");
+            BpDrUnobserved("hostDeath", "the native death epilogue",
+                "the arena has no DraGunRoomPlaceable (decompiled/DraGunDeathController.cs:121); DraGunKilled,"
+                + " ExtendDeathBridge, DeathAnimationComplete, entity retirement and the 0xAF removal terminal"
+                + " are not reachable in this fixture");
+            if (bpDrDeathBonesDelta < 0)
+                BpDrUnobserved("hostDeath", "the bone debris count",
+                    "SpawnManager.VFX was unavailable; the bone VFX delta is not reported");
+        }
+        else
+        {
+            bpDrCaseCells["death"] = ChancebulonObject(
+                "replicaSeen", bpDrReplica != null, "bodyFrames", bpDrClientDeathBodyFrames,
+                "childrenMax", bpDrClientDeathChildren, "deathViewSeen", bpDrClientDeathViewSeen,
+                "bridgeSeen", bpDrClientBridgeSeen, "retirementSeen", bpDrClientRetirementSeen);
+            BpDrCheck("clientDeath", bpDrClientDeathBodyFrames > 0,
+                "the client replica body stayed under its own 0x70 visibility in the death window: "
+                + bpDrClientDeathBodyFrames + " frame(s)");
+            BpDrCheck("clientDeath", bpDrClientDeathViewSeen == 0,
+                "no 0xAF death view arrived, exactly as the declared fixture boundary predicts (seen="
+                + bpDrClientDeathViewSeen + ")");
+            BpDrCheck("clientDeath", bpDrClientRetirementSeen == 0,
+                "no streamed boss retirement happened, exactly as the declared fixture boundary predicts (seen="
+                + bpDrClientRetirementSeen + ")");
+            BpDrUnobserved("clientDeath", "the 0xAF client death view and the kind=7 death bridge replay",
+                "the host death epilogue cannot publish its removal terminal inside the frozen arena"
+                + " (no DraGunRoomPlaceable), so neither value can be observed here");
+        }
+    }
+
+    // ---------------------------------------------------------------- checks and notes
+    private void BpDrCheck(string group, bool passed, string name)
+    {
+        bpDrChecks.Add(ChancebulonObject("name", name, "group", group, "passed", passed));
+        Log("DRAGUN-CHECK " + passed + " " + group + ": " + name);
+    }
+
+    private void BpDrUnobserved(string group, string name, string why)
+    {
+        bpDrUnobserved.Add(group + ": " + name + " -- " + why);
+        Log("DRAGUN-UNOBSERVED " + group + " " + name + " (" + why + ")");
+    }
+
+    private void BpDrUncovered(string name, string why)
+    {
+        bpDrUncovered.Add(name + " -- " + why);
+        Log("DRAGUN-UNCOVERED " + name + " (" + why + ")");
+    }
+
+    private void BpDrHarness(string reason)
+    {
+        if (bpDrHarnessFailed) return;
+        bpDrHarnessFailed = true;
+        bpDrHarnessReason = reason;
+        BpDrCheck("harness", false, "harness: " + reason);
+        Log("DRAGUN-HARNESS-FAILURE " + reason);
+    }
+
+    private static string BpDrNum(float value)
+    {
+        return value.ToString("R", CultureInfo.InvariantCulture);
+    }
+
+    // ---------------------------------------------------------------- evidence
+    private void BpDrWriteEvidence()
+    {
+        if (bpDrEvidenceWritten) return;
+        bpDrEvidenceWritten = true;
+        try
+        {
+            BpDrUncovered(BpDrProductGap,
+                "src/EtgMultiplayerBosses.cs:199-233 replays an entrance overlay only behind gull != null and"
+                + " :588/:791 are Gatling-Gull-only helpers; the client never replays the Dragun"
+                + " GenericIntro lifecycle, so this fixture judges only 0xBB/0xAD/0x70 on the client");
+            BpDrUncovered(BpDrFixtureBoundary,
+                "the frozen arena has no DraGunRoomPlaceable (decompiled/DraGunIntroDoer.cs:70 RunEmbers,"
+                + " decompiled/DraGunDeathController.cs:121 death epilogue); the entrance ember invariant-time"
+                + " route, DraGunKilled/ExtendDeathBridge/DeathAnimationComplete, entity retirement and the 0xAF"
+                + " client death view are unreachable and are not folded into a pass");
+            BpDrUncovered("UNCOVERED(near-death-phase-not-a-wire)",
+                "the near-death phase/vulnerability windows/camera/damageable narrowing live only in the local"
+                + " native behavior; the fixture asserts the authority state machine and the 0xAD crack"
+                + " material/pose mirror, never that the client replayed the phase");
+            BpDrUncovered("UNCOVERED(native-audio)",
+                "Play_BOSS_dragun_thunder_01 and the phase music switch are native one-shot events; no 0xBF/0xC0"
+                + " assertion is part of this fixture");
+            BpDrUncovered("UNCOVERED(lighting-and-screenshake)",
+                "the AdditionalBraveLight spotlight and the pit caustics are recorded on the authority only;"
+                + " they are not a room-lighting sync pass and are never asserted as one");
+            BpDrUncovered("UNCOVERED(arena-trigger-route)",
+                "the fixture arena is an ENTRANCE-category room with no native boss trigger zone, so the"
+                + " original sequence is entered by an explicit, recorded TriggerSequence call");
+            BpDrUncovered("UNCOVERED(performance-axis-not-required-by-ticket)",
+                "this presentation ticket asks for the native presentation facts on both axes; the wrapper"
+                + " still carries both -Observation values, but no performance conclusion is claimed here");
+            BpDrUncovered("UNCOVERED(steam-four-peer)",
+                "this fixture runs two local peers only; #15 tracks the remaining transports");
+            bool passed = !bpDrHarnessFailed;
+            for (int i = 0; i < bpDrChecks.Count; i++)
+                if (!Convert.ToBoolean(bpDrChecks[i]["passed"], CultureInfo.InvariantCulture)) passed = false;
+            string status = bpDrHarnessFailed ? "FAIL_HARNESS"
+                : (passed && bpDrCaseOrder.Count > 0 ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "FAIL_NATIVE");
+            Directory.CreateDirectory(Path.Combine(output, "receipts"));
+            for (int i = 0; i < bpDrCaseOrder.Count; i++) BpDrWriteReceipt(bpDrCaseOrder[i], status);
+            BpDrWriteRows(role == "A" ? bpDrHostRows : bpDrClientRows,
+                role == "A" ? "dragun-host-frames.tsv" : "dragun-client-frames.tsv");
+            Dictionary<string, object> evidence = ChancebulonObject(
+                "schema", 1, "issue", BpDrIssue, "testId", BpDrTestId, "instanceId", projectileInstanceId,
+                "projectileId", BpDrProjectileId, "role", role, "status", status, "passed", passed,
+                "harnessFailed", bpDrHarnessFailed, "harnessReason", bpDrHarnessReason,
+                "measurement", BpDrMeasurement(), "productSha256", BpDrEnv("ETGM_CANDIDATE_SHA"),
+                "productPath", BpDrEnv("ETGM_CANDIDATE_PATH"), "argv", BpDrArgv(),
+                "casesRequested", bpDrCaseOrder, "matchedEntry", bpDrMatchedEntry, "guid", bpDrGuid,
+                "scanScanned", bpDrScanScanned, "scanMatches", bpDrScanMatches,
+                "scanWrongShape", bpDrScanWrongShape, "scanWrongGuid", bpDrScanWrongGuid,
+                "roomPlaceableCount", bpDrRoomPlaceableCount,
+                "minimumHealthAfterStart", bpDrMinimumHealth,
+                "introRoomBoundByDriver", bpDrIntroRoomBoundByDriver,
+                "engagementStagedByDriver", bpDrEngagementStagedByDriver,
+                "inputOverrideClearedByDriver", bpDrInputOverrideClearedByDriver,
+                "preventPausingRestoredByDriver", bpDrPreventPausingRestoredByDriver,
+                "uiRestoredByDriver", bpDrUiRestoredByDriver, "playerWarps", bpDrWarps,
+                "hostRows", bpDrHostRows.Count, "clientRows", bpDrClientRows.Count,
+                "rowsDropped", bpDrSampleDrops, "rowLimit", BpDrMaxSamples,
+                "fixtureHealth", 100f, "fixtureHealthNoRefill", true,
+                "caseCells", bpDrCaseCells, "checks", bpDrChecks,
+                "uncovered", bpDrUncovered, "unobserved", bpDrUnobserved,
+                "arenaRequested", instanceArenaRequested, "arenaIdentityOk", instanceArenaIdentityOk,
+                "arenaEntrance", instanceArenaEntrance, "arenaIdentity", instanceArenaIdentity,
+                "arenaLayoutHash", instanceArenaLayoutHash, "arenaRoomIndex", instanceArenaRoomIndex,
+                "arenaPrototypeIndex", instanceArenaPrototypeIndex,
+                "productAcceptance", false, "issueClosureEligible", false,
+                "boundary", "One original non-advanced Dragun body per run, discovered at runtime from"
+                    + " EnemyDatabase. The entrance is the original GenericIntroDoer.TriggerSequence (explicit,"
+                    + " recorded; the arena has no boss trigger zone) after the native ConfigureOnPlacement the"
+                    + " placement would have called. Near death is reached by real HealthHaver.ApplyDamage with"
+                    + " the prefab's own minimumHealth=150 clamp; the death only through the real"
+                    + " HealthHaver.ApplyDamage entry inside the behavior's own Weak (vulnerable) window. No"
+                    + " prefab, placeable, bridge, clip, camera move or particle is constructed by the driver;"
+                    + " damage, collision and permission values are untouched; client numbers are the client's"
+                    + " own replica objects. renderer.enabled is Unity's component flag and is never presented"
+                    + " as proof that a pixel reached the screen.");
+            fsData data;
+            fsResult result = new fsSerializer().TrySerialize(evidence, out data);
+            if (result.Failed) throw new InvalidDataException("Dragun evidence serialization failed: " + result.FormattedMessages);
+            File.WriteAllText(Path.Combine(output, "dragun-evidence.json"),
+                fsJsonPrinter.PrettyJson(ChancebulonPlainJson(data)));
+        }
+        catch (Exception error) { Log("DRAGUN-EVIDENCE-FAILED " + error); }
+    }
+
+    private void BpDrWriteReceipt(string name, string status)
+    {
+        List<object> caseChecks = new List<object>();
+        List<string> groups = BpDrGroupsForCase(name);
+        for (int i = 0; i < bpDrChecks.Count; i++)
+        {
+            string group = Convert.ToString(bpDrChecks[i]["group"], CultureInfo.InvariantCulture);
+            if (group != "harness" && !groups.Contains(group)) continue;
+            caseChecks.Add(bpDrChecks[i]);
+        }
+        Dictionary<string, object> cells;
+        if (!bpDrCaseCells.TryGetValue(name, out cells)) cells = new Dictionary<string, object>();
+        bool passed = !bpDrHarnessFailed;
+        for (int i = 0; i < caseChecks.Count; i++)
+            if (!Convert.ToBoolean(((Dictionary<string, object>)caseChecks[i])["passed"], CultureInfo.InvariantCulture))
+                passed = false;
+        Dictionary<string, object> receipt = ChancebulonObject(
+            "schema", 1, "issue", BpDrIssue, "testId", BpDrTestId, "instanceId", projectileInstanceId,
+            "role", role, "case", name, "status", status, "passed", passed,
+            "measurement", BpDrMeasurement(), "productSha256", BpDrEnv("ETGM_CANDIDATE_SHA"),
+            "argv", BpDrArgv(), "cells", cells, "checks", caseChecks,
+            "uncovered", bpDrUncovered, "unobserved", bpDrUnobserved,
+            "fixtureHealth", 100f, "fixtureHealthNoRefill", true,
+            "arenaIdentityOk", instanceArenaIdentityOk);
+        fsData data;
+        fsResult result = new fsSerializer().TrySerialize(receipt, out data);
+        if (result.Failed) throw new InvalidDataException("Dragun receipt serialization failed: " + result.FormattedMessages);
+        File.WriteAllText(Path.Combine(Path.Combine(output, "receipts"), "receipt-" + name + ".json"),
+            fsJsonPrinter.PrettyJson(ChancebulonPlainJson(data)));
+    }
+
+    private static List<string> BpDrGroupsForCase(string name)
+    {
+        List<string> groups = new List<string>();
+        if (name == "intro") { groups.Add("hostIntro"); groups.Add("clientIntro"); }
+        else if (name == "combat") { groups.Add("hostCombat"); groups.Add("clientCombat"); }
+        else if (name == "near-death") { groups.Add("hostNearDeath"); groups.Add("clientNearDeath"); }
+        else if (name == "death") { groups.Add("hostDeath"); groups.Add("clientDeath"); }
+        return groups;
+    }
+
+    private void BpDrWriteRows(List<BpDrRow> rows, string file)
+    {
+        StringBuilder text = new StringBuilder();
+        text.Append("role\tframe\tseconds\tphase\tbody\tshadow\tneck\twings\tarmLeft\tarmRight\tintroDummy\ttransitionDummy\tdeathDummy\tintroClip\ttransitionClip\tdeathClip\trunning\tbossIntro\tnearDeath\tvulnerable\tstate\tcamZoom\tfade\tcrackChar\tcrackAmount\tcrackColorR\tclientStreams\tclientParts\tclientChildren\tclientDeathView\tclientBridge\n");
+        for (int i = 0; i < rows.Count; i++)
+        {
+            BpDrRow row = rows[i];
+            text.Append(role).Append('\t').Append(row.frame).Append('\t')
+                .Append(row.seconds.ToString("R", CultureInfo.InvariantCulture)).Append('\t')
+                .Append(row.phase ?? "").Append('\t').Append(row.body).Append('\t').Append(row.shadow).Append('\t')
+                .Append(row.neck).Append('\t').Append(row.wings).Append('\t')
+                .Append(row.armLeft).Append('\t').Append(row.armRight).Append('\t')
+                .Append(row.introDummy).Append('\t').Append(row.transitionDummy).Append('\t').Append(row.deathDummy).Append('\t')
+                .Append(row.introClip ?? "-").Append('\t').Append(row.transitionClip ?? "-").Append('\t')
+                .Append(row.deathClip ?? "-").Append('\t').Append(row.running).Append('\t').Append(row.bossIntro).Append('\t')
+                .Append(row.nearDeath).Append('\t').Append(row.vulnerable).Append('\t').Append(row.state).Append('\t')
+                .Append(row.camZoom.ToString("R", CultureInfo.InvariantCulture)).Append('\t')
+                .Append(row.fade.ToString("R", CultureInfo.InvariantCulture)).Append('\t')
+                .Append(row.crackChar.ToString("R", CultureInfo.InvariantCulture)).Append('\t')
+                .Append(row.crackAmount.ToString("R", CultureInfo.InvariantCulture)).Append('\t')
+                .Append(row.crackColorR.ToString("R", CultureInfo.InvariantCulture)).Append('\t')
+                .Append(row.clientStreams).Append('\t').Append(row.clientParts).Append('\t')
+                .Append(row.clientChildren).Append('\t').Append(row.clientDeathView).Append('\t')
+                .Append(row.clientBridge).Append('\n');
+        }
+        File.WriteAllText(Path.Combine(output, file), text.ToString());
+    }
+
+    private string BpDrMeasurement()
+    {
+        string value = Arg("-etgm-projectile-observation");
+        return String.IsNullOrEmpty(value) ? "Motion" : value;
+    }
+
+    private string BpDrArgv()
+    {
+        string[] args = Environment.GetCommandLineArgs();
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (i > 0) text.Append(' ');
+            text.Append(args[i]);
+        }
+        return text.ToString();
+    }
+
+    private static string BpDrEnv(string name)
+    {
+        string value = Environment.GetEnvironmentVariable(name);
+        return value == null ? "" : value;
+    }
+}
