@@ -44,6 +44,9 @@ public sealed partial class RealPlayProbe
     // 但允许 ETGM_FIXTURE_HEALTH 覆盖，用来做“原始血量 / 20 / 1000”的固定场景对照。
     // fixture-only（#282v）：默认关；=1 时每个玩家只补一次血，ETGM_FIXTURE_HEALTH 的伤害才能真的打空并出现 DOWN。
     private static readonly bool InstanceFixtureHealthOneShot = Environment.GetEnvironmentVariable("ETGM_FIXTURE_HEALTH_ONESHOT") == "1";
+    // 最大生命被游戏打回角色原值时再写回夹具上限，并把当前血补到这个上限一次。
+    // 上限已经是夹具值时，不再把掉下去的当前血补满。
+    private static readonly bool InstanceFixtureHealthNoRefill = Environment.GetEnvironmentVariable("ETGM_FIXTURE_HEALTH_NO_REFILL") == "1";
     private static readonly float InstanceFixtureHealth = FixtureHealthFromEnvironment();
     private static float FixtureHealthFromEnvironment()
     {
@@ -1482,6 +1485,7 @@ public sealed partial class RealPlayProbe
         InstanceApplyFixtureHealth();
         Log("PROJECTILE-INSTANCE fixture-health requested maximum="
             + InstanceFixtureHealth.ToString("F1", CultureInfo.InvariantCulture)
+            + " noRefill=" + (InstanceFixtureHealthNoRefill ? "1" : "0")
             + " players=" + fixtureHealthPlayers.Count);
     }
 
@@ -1498,6 +1502,16 @@ public sealed partial class RealPlayProbe
         {
             PlayerController candidate = fixtureHealthPlayers[i];
             if (candidate == null || candidate.healthHaver == null || !candidate.healthHaver.IsAlive) continue;
+            if (InstanceFixtureHealthNoRefill)
+            {
+                if (candidate.healthHaver.GetMaxHealth() != InstanceFixtureHealth)
+                {
+                    candidate.healthHaver.SetHealthMaximum(InstanceFixtureHealth);
+                    candidate.healthHaver.ForceSetCurrentHealth(InstanceFixtureHealth);
+                }
+                fixtureHealthRaised[i] = true;
+                continue;
+            }
             if (InstanceFixtureHealthOneShot && fixtureHealthRaised[i]) continue;
             if (candidate.healthHaver.GetMaxHealth() != InstanceFixtureHealth)
                 candidate.healthHaver.SetHealthMaximum(InstanceFixtureHealth);
