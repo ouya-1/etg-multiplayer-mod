@@ -131,8 +131,9 @@ function createAllocAgent(host, cfgIn) {
       getCorlib: nativeFn(fn.mono_get_corlib, 'pointer', []),
       classFromName: nativeFn(fn.mono_class_from_name, 'pointer', ['pointer', 'pointer', 'pointer']),
       arrayClassGet: nativeFn(fn.mono_array_class_get, 'pointer', ['pointer', 'uint32']),
-      arrayNew: nativeFn(fn.mono_array_new, 'pointer', ['pointer', 'pointer', 'uintptr']),
-      arrayNewSpecific: nativeFn(fn.mono_array_new_specific, 'pointer', ['pointer', 'uintptr']),
+      /* Frida 无 'uintptr' 类型；size 参数用 'size_t'，实参传 number（H1 修复） */
+      arrayNew: nativeFn(fn.mono_array_new, 'pointer', ['pointer', 'pointer', 'size_t']),
+      arrayNewSpecific: nativeFn(fn.mono_array_new_specific, 'pointer', ['pointer', 'size_t']),
       classVtable: nativeFn(fn.mono_class_vtable, 'pointer', ['pointer', 'pointer']),
       domainGet: nativeFn(fn.mono_domain_get, 'pointer', [])
     };
@@ -149,8 +150,13 @@ function createAllocAgent(host, cfgIn) {
     try {
       var dom = raw.getRootDomain();
       if (!dom || dom.isNull()) return false;
-      raw.threadAttach(dom);
+      var thr = raw.threadAttach(dom);
+      ST.attachRet = (thr && !thr.isNull()) ? ptrStr(thr) : null;
+      if (!thr || thr.isNull()) { ST.threadAttached = false; return false; }
       ST.threadAttached = true;
+      var domAfter = null;
+      try { if (raw.domainGet) domAfter = raw.domainGet(); } catch (e) { }
+      ST.domainAfter = (domAfter && !domAfter.isNull()) ? ptrStr(domAfter) : null;
       return true;
     } catch (e) { return false; }
   }
@@ -443,7 +449,7 @@ function createAllocAgent(host, cfgIn) {
     if (!domain || domain.isNull()) {
       try { if (raw.getRootDomain) domain = raw.getRootDomain(); } catch (e) { if (!errDomain) errDomain = String(e); }
     }
-    var sz = host.ptr(size);   /* uintptr 用 NativePointer，避免 JS number 转换异常被吞 */
+    var sz = size;   /* size_t 用 JS number（H1：'uintptr' 非法类型会让整个 NativeFunction 变 null） */
     if (raw.arrayNew && domain && !domain.isNull()) {
       try {
         var o1 = raw.arrayNew(domain, arrKlass, sz);
@@ -476,7 +482,11 @@ function createAllocAgent(host, cfgIn) {
     var size = Math.max(1, Math.min(65536, o.size || cfg.posctlDefaultSize));
     var gcMid = !!o.gcMid;
     ST.posctlRuns++;
-    if (!ensureThreadAttached()) return { ok: false, error: 'thread-attach-failed' };
+    var bindings = { arrayNew: !!ST.raw.arrayNew, arrayNewSpecific: !!ST.raw.arrayNewSpecific };
+    if (!bindings.arrayNew && !bindings.arrayNewSpecific) {
+      return { ok: false, error: 'array-bindings-null', bindings: bindings, attachRet: ST.attachRet || null };
+    }
+    if (!ensureThreadAttached()) return { ok: false, error: 'thread-attach-failed', attachRet: ST.attachRet || null };
     var arrKlass = ensureByteArrayClass();
     if (!arrKlass) return { ok: false, error: 'posctl-class-unresolved' };
     var before = counters();
@@ -511,6 +521,7 @@ function createAllocAgent(host, cfgIn) {
       ok: made === count && errs === 0 && uniqueSizes.length === 1,
       track: ST.track, allocPath: usedPath,
       allocReason: lastAlloc ? lastAlloc.reason || null : null,
+      bindings: bindings, attachRet: ST.attachRet || null, domainAfter: ST.domainAfter || null,
       domainPtr: lastAlloc ? lastAlloc.domainPtr || null : null,
       errArrayNew: lastAlloc ? lastAlloc.errArrayNew || null : null,
       errSpecific: lastAlloc ? lastAlloc.errSpecific || null : null,
@@ -533,6 +544,7 @@ function createAllocAgent(host, cfgIn) {
 
   function probeInstall() {
     var raw = ST.raw;
+    ensureThreadAttached();
     var out = {
       ok: false, module: ST.module, missing: ST.missing,
       profilerInstall: !!(raw && raw.profilerInstall),
@@ -541,7 +553,9 @@ function createAllocAgent(host, cfgIn) {
       installCalled: ST.profiler.installCalled,
       callbacksBefore: ST.profiler.callbacks, threadAttached: ST.threadAttached,
       eventsFlag: (typeof ST.profiler.eventsFlag === 'number') ? ST.profiler.eventsFlag : null,
-      structPtr: ST.profilerStruct ? ptrStr(ST.profilerStruct) : null
+      structPtr: ST.profilerStruct ? ptrStr(ST.profilerStruct) : null,
+      attachRet: ST.attachRet || null, domainAfter: ST.domainAfter || null,
+      bindings: { arrayNew: !!raw.arrayNew, arrayNewSpecific: !!raw.arrayNewSpecific }
     };
     if (!ST.profiler.installed) { out.error = 'profiler-not-installed'; out.verdict = 'BLOCKED(profiler-not-installed)'; return out; }
     var p = posctl({ count: 4, size: 64 });

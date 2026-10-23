@@ -864,7 +864,10 @@ class _SmokeExports:
         return {"ok": self.probe_ok,
                 "verdict": "OBSERVED(profiler-callback-fires)" if self.probe_ok else "UNCOVERED(profiler-callback-silent)",
                 "eventsFlag": 128 if self.probe_ok else 0,
-                "structPtr": "0xdead0000" if self.probe_ok else None}
+                "structPtr": "0xdead0000" if self.probe_ok else None,
+                "attachRet": "0xbeef0000" if self.probe_ok else None,
+                "domainAfter": "0xdd00" if self.probe_ok else None,
+                "bindings": {"arrayNew": self.probe_ok, "arrayNewSpecific": self.probe_ok}}
 
     def posctl(self, o):
         return {"ok": True, "track": "profiler", "allocPath": "mono_array_new(domain,eclass,n)",
@@ -1067,6 +1070,8 @@ def cmd_attach_smoke(args):
     ext_h = (rec_h or {}).get("externalMonitoring") or {}
     inst_h = (rec_h or {}).get("instrument") or {}
     checks["probeEventsFlag"] = bool((rec_h or {}).get("probeInstall", {}).get("eventsFlag") == 128)
+    checks["probeArrayBindings"] = bool((rec_h or {}).get("probeInstall", {}).get("bindings", {}).get("arrayNew") is True
+                                        and (rec_h or {}).get("posctl", {}).get("allocPath") not in (None, "none"))
     checks["happyCoverageConsistent"] = (ext_h.get("coverageVerdict") == "COVERED"
                                          and inst_h.get("coverageVerdict") == "COVERED(frida-window-events)"
                                          and inst_h.get("coverageSource") == "external-json")

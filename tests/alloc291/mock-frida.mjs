@@ -126,6 +126,8 @@ function makeRuntime(opts) {
   function num(v) { return (v && typeof v === 'object' && typeof v.__n === 'number') ? v.__n : Number(v); }
 
   function NativeFunction(addr, ret, args) {
+    if (!Array.isArray(state.nativeFnTypes)) state.nativeFnTypes = [];
+    state.nativeFnTypes.push(...(args || []));
     const a = addr.__n;
     const entry = [...exportsByName.values()].find(e => e.addr === a);
     const name = entry ? entry.name : null;
@@ -400,6 +402,14 @@ check('S12.blocked-silent-status', st.status === 'BLOCKED(profiler-install-silen
 probe = agent.probeInstall();
 check('S12.blocked-silent-verdict',
   probe.verdict === 'BLOCKED(profiler-install-silent)' && probe.eventsFlag === 0, probe.verdict);
+
+/* ---------- S13 NativeFunction 参数类型不得含 Frida 非法类型（'uintptr'） ---------- */
+check('S13.no-illegal-nativefn-types',
+  Array.isArray(host.__state.nativeFnTypes) && host.__state.nativeFnTypes.every(t => t !== 'uintptr'),
+  host.__state.nativeFnTypes ? Array.from(new Set(host.__state.nativeFnTypes)) : null);
+/* 负控：模拟旧 agent 的非法类型数组，断言该检查会 fail */
+const oldTypes = ['pointer', 'pointer', 'uintptr'];
+check('S13.negative-old-agent-detected', !oldTypes.every(t => t !== 'uintptr'), oldTypes);
 
 /* ---------- 汇总 ---------- */
 const failed = checks.filter(c => !c.ok);

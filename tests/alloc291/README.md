@@ -25,7 +25,7 @@
 ## 离线命令
 
 ```
-node mock-frida.mjs agent/alloc291.js        # 52/52
+node mock-frida.mjs agent/alloc291.js        # 54/54（含 S13 非法 NativeFunction 类型/负控）
 py -3.13 tools/analyze_alloc_291.py --selftest   # 11/11
 py -3.13 tools/frida-alloc-291.py --selftest     # 16/16（含 mock/analyzer/收据/身份/判词/G13 attach 冒烟/G14 late-json/G15 profiler events）
 ```
