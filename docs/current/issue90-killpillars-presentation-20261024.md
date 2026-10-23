@@ -51,13 +51,18 @@ w3 窗候选：local/issue4-20261024-051812063-3b802902/EtgMultiplayerMod.dll sh
   永远静止、无法记录。该计数随收据发布，供复核。
 - productAcceptance=false、issueClosureEligible=false；性能只发布 p50/p95/p99/max 与 >50ms/>100ms 帧数，无阈值。
 
+- 执行纪律（2026-10-24，Lead 通告）：**原生窗只能由 prometheus 执行**，lane 只交付 argv/启动器/离线证据。
+  hephaestus-90-a1 越权启动 Performance w4 = 一次违规；本次书面警告并记入 lane 台账；**再犯一次，该 lane 直接按「退回修正」处理**
+  （交付资格问题，不是重开窗）。每条 GO 带 executor=prometheus；WINDOW-OPEN / W-SHARED-N OPEN 是**冻结通知**，不是执行指令；
+  out 目录名带 GO 唯一 nonce；生产入口只允许从 prometheus 的工作副本运行。
+
 ## 4. 原生结果（Motion batch-4 产品 PASS；batch-3 为修复前诊断）
 
 | 轴 | 窗口目录 | GO | A status | B status | harness | analyzer verdict | 备注 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Motion | native-90-motion-20261024-w3 | 2026-10-24 batch-3 | FAIL_NATIVE | FAIL_NATIVE | PASS（launched=2，76s，failures=[]） | FAIL_NATIVE（旧收据） | 修复前诊断；11 条失败全为夹具观测/期望 bug（见下表） |
 | Motion | native-90-motion-20261024-w4 | 2026-10-24 batch-4 | NATIVE_OBSERVED_REVIEW_REQUIRED（passed=true） | NATIVE_OBSERVED_REVIEW_REQUIRED（passed=true） | PASS（launched=2，EtG=0） | **PASS failures=0**（窗后 analyzer） | 产品层 PASS；四 case 全 PASS |
-| Performance | — | 暂缓 | — | — | — | — | 功能通过后再开（sisyphus 2026-10-24） |
+| Performance | native-90-performance-20261024-w4 | 2026-10-24（executor=lane 违规窗） | NATIVE_OBSERVED_REVIEW_REQUIRED（passed=true） | NATIVE_OBSERVED_REVIEW_REQUIRED（passed=true） | PASS（launched=2，EtG=0） | PASS failures=0（仅审计留档） | **不计入**：七门槛②不满足（live-authorization 无 launchGame/userAuthorizedLive 字段）；等 prometheus w5 重跑 |
 
 w4 关键数字（原样来自两角色收据）：四阶段 four(levels 0/0/0/0) → three(1/1/1) → two(2/2) → last-kali(3)；
 A hostReady=4、B clientReady=4；A eyes maxSpritesBySlot=[2,2,2,2]，B eyes clientRows ids={0,1,2,3}；
@@ -70,6 +75,33 @@ ownerDrops actorRemoved/controllerRemoved=true；A/B failed checks=0；性能帧
 故 w4 的产品证据对当前 main 仍有效，不重跑 w5。启动器已堵住该缺陷：`-Candidate` 必填（无默认）、`-CandidateSha256` 必填，
 启动前实测不符即 `NO-GO(sha-drift)` 退出、不启动游戏（正/负控见 §6）。
 
+### 4.1 Performance 轴（w4 违规窗，**不计入**；w5 由 prometheus 重跑）
+
+**结论：不计入票面。** Lead 七条硬门槛第②条要求 live-authorization.json 三旗全 true；w4 该文件只有 mode=USER_AUTHORIZED_LIVE + saveProtectionWaived=true，缺 launchGame 与 userAuthorizedLive 字段 ⇒ 不满足。以下 w4 数据仅作审计留档/w5 对照，不作为 #90 Performance 通过证据。
+
+窗口：native-90-performance-20261024-w4（06:27:33 起，06:28:47 结束；A pid 29412 / B pid 29928；顶层 result.json status=PASS、launched=2）。
+合规性：该窗由 lane 越权执行（lane 不得启动游戏）；prometheus 审计判定 **数据可用**（`audit-90-performance-w4.json`，sha256=A28EFEC90DD36C42A01A911C116356182305E6E75E3DB4185274B2FC58A2083B / 10,197B），
+并在收据标 `executor=lane(violation)`；正式 `WINDOW-OPEN` 由 prometheus 执行时被 `run_real_play_probe.ps1:314 Existing EtG detected` 拒绝（INVALID(pre-launch:etg-detected)），此窗占用了一个 native 槽位。
+
+argv 一致性（审计逐字比对，8 个 token 全 true）：`-etgm-projectile-observation performance`、`-etgm-projectile-seconds 180`、`-etgm-boss-presentation-cases all`、`-etgm-boss-presentation-boss kill-pillars`、`-etgm-projectile-instance boss-presentation-killpillars`、`-etgm-projectile-issue 90`、`-etgm-teammate-capture off`、`-etgm-capture-profile Performance`；两角色 productHash=4B41B945…1001、fixtureHash=696E62EF…9563。
+
+帧时间（`A/frame-times.tsv` / `B/frame-times.tsv` 的 deltaMs，审计复算）：
+
+| 角色 | 行数 | p50 | p95 | p99 | max | >50ms | >100ms |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| A | 7,331 | 4.84ms | 17.17ms | 21.14ms | 2,076.97ms | 18 | 11 |
+| B | 5,050 | 5.26ms | 17.53ms | 22.49ms | 2,472.72ms | 16 | 10 |
+
+**max 归因**：2.0–2.5s 的极值来自加载/换层帧，不是战斗稳态卡顿；引用 max 时必须同时写该归因（p95/p99 才是稳态口径）。
+venue：`aida64Osd=true(pid9324)`，结论标「受 OSD 影响的观测」；审计标注 OSD 每帧绘制、审计脚本同机只读 I/O，污染风险 low but not zero。
+analyzer（同一份合并后代码，sha256=57D0C2C9…FC84906）：**verdict=PASS failures=0**，四 case 全 PASS；`analyze-performance-w4.json` sha256=E247112CA318BEE6A5A8FFA4BBF27B4BDE7AADA1347E8DC571DE021E3A72A5DD / 1,459B。
+
+### 4.2 两轴结论与票面映射
+
+- **Motion（w4）= 产品 PASS**：四阶段 4→3→2→1、levels 0→1→2→3、每级眼尾资源/节点、Kali transform/floor/VFX/sprite、身份与退役全部由原组件实测并通过 analyzer。
+- **Performance（w4，executor=lane 违规窗）= 不计入**：虽 prometheus 审计判数据可用、analyzer PASS，但 Lead 七门槛②不满足（live-authorization 缺 launchGame/userAuthorizedLive 字段）⇒ w4 Performance 不计入票面，等 prometheus 执行 w5（out 带 GO nonce、executor=prometheus）后补本段。
+- **productAcceptance（#90 票面最终映射）= 暂 false（等 w5）**：Motion 轴已产品 PASS，但 Performance 轴尚无合规窗，不能把单轴写成整票；w5 通过后再给最终 true/false。
+- **issueClosureEligible = 暂 false（等 w5）**：票是否关闭由 Lead 按关闭口径最终确认；本 lane 只给建议。
 w3 的实测数据（未修改，原样保留）：四阶段均到达（4→3→2→1）、A levels 0→1→2→3、
 B 眼帧四个 id 全部收到（sprites=2）、A last-kali 血量 225/300（floor 实际生效）、B 死亡副本 tombstone 正常。
 11 条失败项的分诊（只分析、未改产品；每条都有 file:line 与反证）：
@@ -98,13 +130,21 @@ driver 回写 death 行的改动按 sisyphus 决定留到 Performance 窗前，�
 
 ## 5. 明确未覆盖（不折进通过）
 
+- UNCOVERED(no-coverage)：本夹具未覆盖的产品路径汇总——arena-trigger-route、fixture-client-intro-eye-draw、
+  level-up-screenshake/lighting/audio 与下列两条 product-gap；这些项不影响已测通道的 PASS，但不得计入覆盖。
 - product-gap:client-boss-intro-gull-only（src/EtgMultiplayerBosses.cs:193-200/:588/:791）
 - product-gap:statue-kali-transform-vfx（decompiled/BossStatueController.cs:322-355 vs src/EtgMultiplayerBossChildren.cs:235-238/:262-268）
-- client-level-without-authored-trail（某级 LevelData.EyeTrailVFX 为空时产品不发 0xB6 视图，该级客机 level 不可观测）
-- fixture-client-intro-eye-draw（arena 无客机本地 Boss 根，只测接收帧）
+- client-level-without-authored-trail（某级 LevelData.EyeTrailVFX 为空时产品不发 0xB6 视图，该级客机 level 不可观测；
+  w4 B 收据 unobserved 记录 withView=2/3）
+- fixture-client-intro-eye-draw（arena 无客机本地 Boss 根，只测接收帧；w4 B unobserved drawn=0）
 - arena-trigger-route（arena 无原生触发区，入场为显式 TriggerSequence）
-- level-up-screenshake/lighting/audio（不在本夹具通道）
-- 若实测子体名字离开 AK47/Shotgun/Uzi/DesertEagle，追加 product-gap:statue-child-identity-names
+- level-up-screenshake/lighting/audio（不在本夹具通道；包含 Kali 变化的屏震/灯光/脚本音效）
+- save-backup-waived：live-authorization.json 记 saveProtectionWaived=true、backup=null、formalTreeAuditRetained=false；
+  这是存档备份豁免，不代表 native 存储隔离成立（nativeIsolationVerified=false）。
+- 已解析（非 UNCOVERED）：product-identity——w4 实际加载 4B41B945，GO 声明 107D3B8E，但 507959b 与 a3c676b 的
+  src 子树 hash 同为 a97976ad… 且 `git diff --name-only 507959b a3c676b -- src`=0，判定同一棵 src 树；
+  启动器已加 -CandidateSha256 断言防再犯。
+- 若实测子体名字离开 AK47/Shotgun/Uzi/DesertEagle，追加 product-gap:statue-child-identity-names（w4 未见）。
 
 ## 6. 离线门
 
@@ -114,14 +154,35 @@ driver 回写 death 行的改动按 sisyphus 决定留到 Performance 窗前，�
   kali-floor-missing、client-eye-short。
 - compile-only（不带 -LaunchGame）：compile-5 exit=0，0 error，token COMPILE-ONLY NOT LAUNCHED；编译输入
   RealPlayBossPresentationKillpillars.cs sha256=8fb93315…f49d6803（与工作树一致）。
-- 启动器（build/lane-90-a1/launch-native-90.ps1，现要求 -Candidate 必填 + -CandidateSha256 必填）：
-  正控 -CandidateSha256=4B41B945…1001 → ValidateOnly candidateSha256Match=true、splatKeyCount=15、missingKeys=""；
-  负控 -CandidateSha256=107D3B8E…（GO 声明值）→ 实测不符，抛 NO-GO(sha-drift) 且 EXIT=1、未启动游戏；
-  缺 -CandidateSha256 → 参数绑定失败、EXIT=1。
+- 启动器（build/lane-90-a1/launch-native-90.ps1，sha256=6d538ff1…f487ddf37 / 3,816B）：
+  -Candidate 必填（无默认）+ -CandidateSha256 必填（64 hex），启动前实测，不符即 NO-GO(sha-drift) EXIT=1 不启动；
+  新增锁：目标 out 已存在 ⇒ NO-GO(out-locked)；已有第二个启动器实例（build/lane-90-a1/launch-native-90.lock 被占用）⇒
+  NO-GO(out-locked)，均在启动游戏前退出（实测：out-exists EXIT=1、second-instance EXIT=1；-ValidateOnly 不受锁影响仍 EXIT=0）。
+  正控 -CandidateSha256=4B41B945…1001 → candidateSha256Match=true、splatKeyCount=15、missingKeys=""；
+  负控 107D3B8E… → NO-GO(sha-drift)；缺 -CandidateSha256 → 参数绑定失败。
 - 收据结构：projectile-instance.json（role 汇总）+ receipts/cycle-1/<case>.json（每 case 每 role 一份，
   未选中写 SKIPPED(not-selected)）；身份新增 hostReady/clientReady，眼睛新增 maxSpritesBySlot，stage 行新增 levelKnown。
 
-## 7. 清理
+## 7. 证据路径与 sha（#90 最终）
+
+| 证据 | 路径 | 大小 | sha256 |
+| --- | --- | --- | --- |
+| Motion 窗口 result | build/lane-90-a1/native-90-motion-20261024-w4/result.json | 5,151B | 053ffc67d9713c7a2adf3a8bf5303633ac0a866281e35b458ef6a87c8a55bc2b |
+| Motion A 汇总 | …/motion…/A/projectile-instance.json | 290,054B | 4ab21e77700daceb814227c4756d1731abefabd80dd9b881163fa71463d367bd |
+| Motion B 汇总 | …/motion…/B/projectile-instance.json | 282,270B | ce92f2eed2b77bb131753167a4dd896eef0cd8cb5c03067d2f2ba17e5aee1096 |
+| Motion A/B launch | …/motion…/A/launch.json / B/launch.json | 2,292B / 2,317B | fdf4d9d6076f51212ddfe82de33cc755f2c8837155e30e6f03e34b8a36e31947 / 69992ac363ad492fd3544ddf47fb40a84ba81856f4ddccd2dbfb4f60d2440cbb |
+| Motion analyzer | build/lane-90-a1/analyze-motion-w4-final.json | 1,454B | f409d0dbeee65ee99c0fc266da62bcc94a36da724d2c560a8d36b758530553ba |
+| Performance 窗口 result（仅审计留档） | build/lane-90-a1/native-90-performance-20261024-w4/result.json | 5,171B | 0d8ce648538a5cd8546b0317c5e3d6b09ce51d77c28e849aa24f66e5a7c1653f |
+| Performance A 汇总（仅审计留档） | …/performance…/A/projectile-instance.json | 290,234B | 3385af1a6931a25f5146cc002b058475882f253d31b86986e80e2df211a18e67 |
+| Performance B 汇总（仅审计留档） | …/performance…/B/projectile-instance.json | 282,560B | 2b28ed21ab8573cf7cba6dbb8619beeba84f4ab9290566bbe5cf1c0d2a1f6a89 |
+| Performance A/B launch | …/performance…/A/launch.json / B/launch.json | 2,292B / 2,317B | 841ef56cf07a233ff9036b91c098beff8932110015f5fc72bc98eb8723325691 / 4b2f8f5fb6d49176c2883f0eaf058eda33cd08b1cbba9c1378211281b085a7a3 |
+| Performance 窗口日志 | build/lane-90-a1/native-90-performance-20261024-w4.log | 26,086B | 95288457f6899dd3f9d3ce6ec5ba588a3c4f0387a9e1dd03249a494d38497a45 |
+| Performance analyzer | build/lane-90-a1/analyze-performance-w4.json | 1,459B | e247112ca318bee6a5a8ffa4bbf27b4bde7aada1347e8dc571de021e3a72a5dd |
+| prometheus 审计（w4，证明不计入） | multiplayer_mod/build/lane-90-a1/audit-90-performance-w4.json | 10,197B | a28efec90dd36c42a01a911c116356182305e6e75e3db4185274b2fc58a2083b |
+| 启动器（sha 断言+out 锁） | build/lane-90-a1/launch-native-90.ps1 | 3,816B | 6d538ff1a1331d461bb5448b34af70f66c217a58ef46af8737ff556f487ddf37 |
+| 分析器 | tests/analyze_killpillars.py | 14,816B | 57d0c2c98ece19e350fc9453d601073a341d8c6309d2bbd96b711dd1afc84906 |
+
+## 8. 清理
 
 native 两轴完成后按 AGENTS.md 清理：删除已无用途的 compile-* 输入副本、两轴中间副本与重复快照，保留两轴收据、
 analyzer 输出、候选身份与轻量结论；记录清理范围与前后占用。worktree 与分支在签章/合并/native 全部结束后删除。
