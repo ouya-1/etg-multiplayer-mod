@@ -747,6 +747,13 @@
 - **限制**：**`UNCOVERED(working-set-not-separable)`** —— `workingSetMb` **整列 31,080 行全 0** ⇒ **列无效、不得当数据用**（perf-b 修复另案）。
 - `productAcceptance=false`；未做任何 git 写操作。
 
+### 19.45 atlas-c 回执（lane A 池化线终止：Top1 预期收益噪声级、按裁定回退；审计留档）
+
+- **`OBSERVED(pooling-top1: expected benefit 0.9-1.2% of mod per-frame alloc (~0.1-0.5% of net heap growth) ⇒ noise-level; rejected to avoid scratch-buffer ownership risk)`** —— **Top1 池化预期收益落在噪声范围**，**为避免 scratch-buffer 所有权风险而否决**；**未起新窗**（lane A 未进入 300s 对比窗）。
+- **`decision(stop-allocation-pooling-line: further pooling not pursued; audit Top10 remains as reference)`** —— **池化线到此终止**、**不再追后续池化**；**Top10 审计（`docs/current/AUDIT-hot-alloc-top10-20261023.md` / build 原件 `92F5A75A…/5,213 B`）保留作参考**。
+- **回退方式与现盘哈希**：`git checkout -- src/EtgMultiplayerWorld.cs src/EtgMultiplayerProtocol.cs` ⇒ **`src` 干净**；现盘 **World.cs = `c63f6c49…/90,674 B`**、**Protocol.cs = `7b89deae…/94,883 B`**（**均为 HEAD 版本**，与 `815c901` 一致）；`tests/*` 的 `M` 属 perf-b（`workingSetMb` 修复批），与本回退无关。
+- **审计留档（`build/lane-305/`，不入库）**：`RESULT.json` = **`E0BC8D9A…/8,637 B`**、`REVERTED-diff.patch` = **`62D64ED2…/4,151 B`**、`ESTIMATE.md` = **`3E80F515…/4,162 B`**，另有 `DIFF-SUMMARY.md` / `OFFLINE-LOG.md` / `README.md`（现盘核）。
+- `productAcceptance=false`；未做任何 git 写操作。
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
