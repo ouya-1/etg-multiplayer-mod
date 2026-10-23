@@ -9,20 +9,58 @@
 # the client must not run the original entrance and is judged from its own replica tables only.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$ProductPath,
-    [Parameter(Mandatory)][string]$Out,
+    [string]$ProductPath,
+    [string]$Out,
     [ValidateSet('Motion','Performance')][string]$Measurement='Motion',
     [ValidateRange(1,64)][int]$Groups=1,
-    [ValidateRange(15,90)][int]$Seconds=90
+    [ValidateRange(15,90)][int]$Seconds=90,
+    # Offline gate only: validates the frozen instance record + the driver/wrapper contract and touches
+    # no game, no product DLL, no output directory and no save. A native run ignores both switches.
+    [switch]$ValidateOnly,
+    [string]$RecordPath
 )
 $ErrorActionPreference='Stop'
 $project=Split-Path $PSScriptRoot -Parent
 $instance='bossintro-blobulord'
-$recordPath=Join-Path $PSScriptRoot "projectile-instances\$instance.json"
+$recordPath=if([string]::IsNullOrEmpty($RecordPath)){Join-Path $PSScriptRoot "projectile-instances\$instance.json"}else{[IO.Path]::GetFullPath($RecordPath)}
 $recordHash=(Get-FileHash -LiteralPath $recordPath).Hash
 $record=Get-Content -LiteralPath $recordPath -Raw|ConvertFrom-Json
 if($record.issue_id -ne 81 -or $record.native_entry.admitted -ne $true -or $record.native_entry.instance -cne $instance){throw 'Blobulord presentation native entry is not admitted.'}
 if($record.native_entry.seconds -ne 90){throw 'The record and the wrapper disagree on the measured window.'}
+if($ValidateOnly){
+    if($record.schema -ne 1 -or @($record.native_entry.measurements).Count -lt 1){
+        throw 'The instance record lost its schema or measurement declaration.'}
+    if(@($record.closure_requires) -notcontains 'native' -or @($record.closure_requires) -notcontains 'performance'){
+        throw 'The instance record must still require both the native and the performance axis.'}
+    if($Groups -ne 1 -or [int]$Seconds -ne 90){
+        throw "This ticket's sequence happens once per run, so the window is fixed at groups=1 seconds=90 (asked groups=$Groups seconds=$Seconds)."}
+    if($record.native_entry.fixture_health -ne 1000){
+        throw 'The record fixture_health metadata was edited; it is published as metadata-stale instead of being changed in this round.'}
+    $acceptanceText=(@($record.native_acceptance) -join "`n")
+    foreach($needle in @('客户端实际呈现','clientShrinkSamples','clientCrawlerRows','notApplicable','entry/vfx','UNCOVERED(repeatability: one-shot-sequence)')){
+        if($acceptanceText -notmatch [regex]::Escape($needle)){throw "The instance record lost the client-presentation acceptance item '$needle'."}
+    }
+    $driverPath=Join-Path $PSScriptRoot 'BossIntroBlobulordInstance.cs'
+    $driverText=Get-Content -LiteralPath $driverPath -Raw
+    foreach($symbol in @('bossIntroBlobulordReplicaActor','ObserveBossIntroBlobulordClientScaler',
+        'ObserveBossIntroBlobulordClientCrawlers','bossIntroBlobulordClientVfxBursts',
+        'BossIntroBlobulordValidateClientPresentation','bossIntroBlobulordNotApplicable','bossIntroBlobulordProductGaps')){
+        if($driverText -notmatch [regex]::Escape($symbol)){throw "The driver no longer carries the client-presentation symbol '$symbol' the wrapper asserts."}
+    }
+    foreach($key in @('clientReplicaBound','clientScalerCreated','clientCrawlerRows','clientDeathVfxRows',
+        'notApplicable','repeatability','metadataStale','productGaps')){
+        if($driverText -notmatch [regex]::Escape('"'+$key+'"')){throw "The driver no longer publishes the receipt key '$key'."}
+    }
+    # The authority-side assertions must still be there verbatim: this gate refuses a wrapper that lost them.
+    $wrapperText=Get-Content -LiteralPath $PSCommandPath -Raw
+    foreach($needle in @('never built its own','scalerQuantizeBad','crawlerOutlivedRoot','deathBigVfxIsShowPrefab')){
+        if($wrapperText -notmatch [regex]::Escape($needle)){throw "The wrapper lost its authority-side assertion '$needle'."}
+    }
+    "VALIDATE-OK record=$recordPath sha256=$recordHash acceptance=$(@($record.native_acceptance).Count) wrapper=$((Get-FileHash -LiteralPath $PSCommandPath).Hash) driver=$((Get-FileHash -LiteralPath $driverPath).Hash)"
+    return
+}
+if([string]::IsNullOrEmpty($Out) -or [string]::IsNullOrEmpty($ProductPath)){
+    throw 'A native run needs both -ProductPath and -Out.'}
 $Out=[IO.Path]::GetFullPath($Out)
 $build=[IO.Path]::GetFullPath((Join-Path $project 'build'))+'\'
 if(-not $Out.StartsWith($build,[StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $Out)){throw 'Output must be a fresh build child.'}
@@ -188,6 +226,67 @@ try{
         throw "The client's lowest replicated entrance phase left the original machine's own 0..5 range (low=$($b.clientPhaseLow) max=$($b.clientPhaseSeen))."}
     if([int]$b.clientPhaseDistinct -lt 2){
         throw "The client's replicated entrance phase never advanced (distinct=$($b.clientPhaseDistinct) max=$($b.clientPhaseSeen) low=$($b.clientPhaseLow))."}
+    # The client half of the ticket's acceptance point 1: 客户端实际呈现. The product replays the prefab's
+    # own BlobulordDeathController on the replica (src/EtgMultiplayerBossDeath.cs:60-139, whitelist :40,
+    # triggered by the boss-death flag at src/EtgMultiplayerMod.cs:3805), so the client's own show, its own
+    # scale parent, its own crawler and its own explosions have to be observable from the client's objects.
+    if(-not $b.clientReplicaBound -or [string]::IsNullOrEmpty($b.clientReplicaEntry)){
+        throw 'The client never bound its own replica of the boss from its own enemyStates table.'}
+    if($b.clientReplicaController -ne $true){throw 'The client replica carries no BlobulordDeathController.'}
+    if([int]$b.clientReplicaCrawlerPrefabResolved -ne 1 -or [string]::IsNullOrEmpty($b.clientReplicaCrawlerEntry)){
+        throw "The client replica's own crawlerGuid did not resolve through the client's own EnemyDatabase."}
+    # Identity, not a name guess: the two peers must have discovered the same prefab and the replica must
+    # carry the same serialized show members the authority read from its own copy.
+    if([string]$a.enemyGuid -cne [string]$b.enemyGuid){throw 'The two peers discovered different boss GUIDs.'}
+    if([string]$a.crawlerGuid -cne [string]$b.clientReplicaCrawlerGuid){
+        throw 'The client replica controller carries a different crawlerGuid than the authority one.'}
+    if([math]::Abs([double]$a.deathFinalScale - [double]$b.clientReplicaFinalScale) -gt 0.0001){
+        throw "The client replica prefab carries a different finalScale ($($b.clientReplicaFinalScale) vs $($a.deathFinalScale))."}
+    if([int]$a.deathExplosionCount -ne [int]$b.clientReplicaExplosionCount){
+        throw 'The client replica prefab carries a different explosionCount.'}
+    # The client's own shrink: the show's own quantized Lerp read from the client's own scaling parent.
+    if($b.clientScalerCreated -ne $true -or $b.clientScalerActorReparented -ne $true){
+        throw "The client's own replay never built the '$($b.clientScalerName)' parent or never reparented the body into it."}
+    if([int]$b.clientScalerFrames -lt 1){throw 'The client scaling parent was never sampled.'}
+    if([math]::Abs([double]$b.clientScalerFirstScale - 1) -gt ([double]$b.clientScalerQuantize + 0.001)){
+        throw "The client scaling parent did not start at the original's own 1 (first=$($b.clientScalerFirstScale))."}
+    if([int]$b.clientScalerQuantizeBad -ne 0){
+        throw "A scale the client's own replay wrote left the original's own 0.04 grid ($($b.clientScalerQuantizeBad))."}
+    if($b.clientScalerMonotonic -ne $true){
+        throw 'The client shrink series increased; the show own Lerp is non-increasing.'}
+    if([math]::Abs([double]$b.clientScalerMinimum - [double]$b.clientReplicaFinalScale) -gt ([double]$b.clientScalerQuantize + 0.01)){
+        throw "The client scaling parent never reached the prefab own finalScale $($b.clientReplicaFinalScale) (min=$($b.clientScalerMinimum))."}
+    if(@($b.clientShrinkSamples).Count -lt 1){throw 'The client published no shrink sample.'}
+    # The client's own crawler: exactly one, alive, and outliving the replica root.
+    if(@($b.clientCrawlerRows).Count -ne 1){
+        throw "The client's own replay produced $(@($b.clientCrawlerRows).Count) crawler row(s) instead of 1; see the productGaps/uncovered entries."}
+    $clientCrawler=@($b.clientCrawlerRows)[0]
+    if(-not $clientCrawler.alive -or -not $clientCrawler.preventAutoKillOnBossDeath){
+        throw "The client crawler was not alive with PreventAutoKillOnBossDeath set (alive=$($clientCrawler.alive))."}
+    if([int]$clientCrawler.poseFrames -lt 1){throw 'The client crawler was never sampled as a live object.'}
+    if([int]$clientCrawler.onScreenSamples -lt 1){throw 'The client crawler was never projected inside the camera viewport.'}
+    if([int]$b.clientRootRetiredFrame -lt 0 -or $b.clientCrawlerOutlivedRoot -ne $true){
+        throw 'The client crawler did not outlive the replica root.'}
+    # The client's own explosions: the prefab's own count, and its closing bigExplosionVfx exactly once.
+    if([int]$b.clientVfxBursts -ne [int]$b.clientReplicaExplosionCount){
+        throw "The client replay spawned $($b.clientVfxBursts) burst(s) for an explosionCount of $($b.clientReplicaExplosionCount)."}
+    if([int]$b.clientVfxBig -ne 1){throw "The client replay spawned $($b.clientVfxBig) bigExplosionVfx instead of 1."}
+    if(@($b.clientDeathVfxRows).Count -lt 1){throw 'The client published no death-VFX row.'}
+    # The reasoned inapplicability the ticket allows, and the two boundaries this round has to publish.
+    $entryVfx=@($b.notApplicable|Where-Object { $_.cell -eq 'entry/vfx' })
+    if($entryVfx.Count -ne 1){throw 'The client published no entry/vfx inapplicability row.'}
+    if([string]$entryVfx[0].reason -cne 'no-native-particle-source'){
+        throw 'The entry/vfx inapplicability row carries the wrong reason.'}
+    if($entryVfx[0].passClaim -ne $false){throw 'The entry/vfx inapplicability row claims a pass.'}
+    if(@($entryVfx[0].sources).Count -lt 2){throw 'The entry/vfx inapplicability row carries fewer than two verifiable sources.'}
+    if([string]$b.repeatability -cne 'UNCOVERED(repeatability: one-shot-sequence)'){
+        throw "The receipt did not publish the one-shot repeatability boundary ('$($b.repeatability)')."}
+    if(@($b.metadataStale|Where-Object { $_ -match 'fixture_health' }).Count -lt 1){
+        throw 'The receipt did not publish the stale fixture_health metadata.'}
+    $wireScale=@($b.productGaps|Where-Object { $_.slug -eq 'wire-scale-not-scaler' })
+    if($wireScale.Count -ne 1){throw 'The receipt published no wire-scale-not-scaler product gap.'}
+    if([string]$wireScale[0].uncoveredTag -cne 'UNCOVERED(product-gap:wire-scale-not-scaler)'){
+        throw 'The wire-scale product gap carries the wrong uncovered tag.'}
     # The observation window must really have contained the live sequence: a window spent on an empty
     # arena is a harness shortfall and is never a pass.
     if([int]$a.windowFrames -lt 1 -or ([int]$a.windowIntroFrames -lt 1 -and [int]$a.windowDeathFrames -lt 1)){
@@ -207,7 +306,8 @@ try{
         if([int]$peer.frameDrops -ne 0){throw "Peer $($peer.role) dropped $($peer.frameDrops) sampled frame interval(s)."}
         if([int]$peer.nonFiniteMeasurements -ne 0){throw "Peer $($peer.role) produced $($peer.nonFiniteMeasurements) non-finite measurement(s)."}
         foreach($key in @('introPhaseRowsDropped','audioRowsDropped','scalerRowsDropped','deathVfxRowsDropped',
-            'crawlerRowsDropped','clientReplicaSnapshotsDropped')){
+            'crawlerRowsDropped','clientReplicaSnapshotsDropped','clientShrinkRowsDropped',
+            'clientCrawlerRowsDropped','clientVfxRowsDropped')){
             if($null -eq $peer.$key){throw "Peer $($peer.role) published no '$key' bound counter."}
             if([int]$peer.$key -ne 0){throw "Peer $($peer.role) dropped rows at '$key' ($($peer.$key)), so its series is truncated."}
         }
@@ -217,6 +317,12 @@ try{
     $receipt.phases=@($a.phases|ForEach-Object {[int]$_.phase}|Sort-Object)
     $receipt.crawlerGuid=$a.crawlerGuid;$receipt.crawlerEntry=$a.crawlerEntry
     $receipt.deathExplosionCount=$a.deathExplosionCount
+    $receipt.clientReplicaEntry=$b.clientReplicaEntry
+    $receipt.clientCrawlerGuid=$b.clientReplicaCrawlerGuid
+    $receipt.clientScalerFrames=$b.clientScalerFrames
+    $receipt.clientScalerMinimum=$b.clientScalerMinimum
+    $receipt.repeatability=$b.repeatability
+    $receipt.uncovered=@($b.uncoveredItems)
     $receipt.peakMs=[double]$a.maximumMs
     $receipt.peerSummaries=@($a,$b)
     $receipt.status='NATIVE_OBSERVED_REVIEW_REQUIRED'

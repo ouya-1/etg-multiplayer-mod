@@ -148,7 +148,11 @@
     "关联对象（crawler）：crawlerGuid 必须解析出真实 EnemyDatabase prefab，并且演出恰好生成 1 只 crawler（decompiled/BlobulordDeathController.cs:81-82）；该 crawler 必须带 PreventAutoKillOnBossDeath（第 85 行）、活着、有活体运动采样、出现在相机视口内，且在 boss 根销毁之后仍然活着——退场不是只把原 boss 根删除",
     "双端同一时间基准：A 端发布活体原件（相位行、clip、影子 alpha、facing、音频、缩放采样、VFX 行、crawler 行、死亡标志），B 端只发布自己复制表的数字（bossIntroSprites/bossIntroPhaseSeen/enemyStates）且客机不得自己跑原生 intro/序列",
     "有界收集的截断一律接通 uncovered/unobserved：相位行/每相位 clip 名/音频行/缩放采样/VFX 行/crawler 行/复制快照/截图预算，任一截断都会具名上榜并使判定为假",
-    "窗口必须真的包含活体序列帧（A 端入场或演出任一在窗口内）；否则记 harness 失败，绝不当作通过，也不把 B 端空窗口当通过条件"
+    "窗口必须真的包含活体序列帧（A 端入场或演出任一在窗口内）；否则记 harness 失败，绝不当作通过，也不把 B 端空窗口当通过条件",
+    "客机实际呈现（票面 acceptance[1]「按矩阵的适用格记录…客户端实际呈现」）：产品在客机侧重放 prefab 自己的 BlobulordDeathController（src/EtgMultiplayerBossDeath.cs:60-139，白名单 :40；由 boss 死亡标志触发 src/EtgMultiplayerMod.cs:3805 / src/EtgMultiplayerWorld.cs:902），因此客机必须从**自己的对象**上观测到：自建 'Blobulord Scaler' 父对象并把身体重挂（decompiled/BlobulordDeathController.cs:46-48）、scale 逐帧落在原生 0.04 量化栅格且单调不增地降到 prefab 自己的 finalScale、恰 1 只 crawler（第 82 行）且带 PreventAutoKillOnBossDeath（第 85 行）、活过 replica 根销毁（第 87 行）、出现在相机视口内；发布 clientScaler*/clientShrinkSamples[]/clientCrawlerRows[]/clientRootRetiredFrame/clientCrawlerOutlivedRoot",
+    "客机死亡特效身份：客机重放同一 prefab 自己的 explosionVfx/bigExplosionVfx，burst 数必须等于客机自己 replica 控制器的 explosionCount、bigExplosionVfx 恰 1 次；发布 clientDeathVfxRows[]/clientVfxBursts/clientVfxBig，并由包装脚本与 A 端 burst 数/身份逐项比对",
+    "entry/vfx 格的不适用理由（票面 acceptance[1]「未确定格须补证或给出有依据的不适用理由」）：原版入场分支不生成粒子（decompiled/BlobulordIntroDoer.cs 全 80 行仅 GetComponent/WithAlpha；decompiled/GenericIntroDoer.cs 对 SpawnVFX/ParticleSystem/curtain 0 命中），收据以 notApplicable[{cell:'entry/vfx',reason:'no-native-particle-source',sources:[...],passClaim:false}] 发布，既不算失败也不折进通过",
+    "边界登记（本轮不改 src）：repeatability 如实写 UNCOVERED(repeatability: one-shot-sequence)；记录里 fixture_health:1000 属滞后元数据，收据以 metadataStale 发布而不改文件；产品缺口按 UNCOVERED(product-gap:<slug>) 登记（本轮已知 wire-scale-not-scaler：src/EtgMultiplayerBosses.cs:219 发布的是 actor.transform.localScale，而演出缩放的是自建的 'Blobulord Scaler' 父对象），修复另排产品 lane"
   ],
   "performance_acceptance": [
     "性能与表现正确性分别测：帧耗时/丢弃帧来自 -etgm-projectile-observation Performance 的窗口，原生判定仍按同一份证据",

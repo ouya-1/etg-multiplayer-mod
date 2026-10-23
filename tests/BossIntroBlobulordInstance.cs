@@ -379,6 +379,56 @@ public sealed partial class RealPlayProbe
     private float bossIntroBlobulordLastSnapshotAt;
     private int bossIntroBlobulordSnapshotOrdinal;
 
+    // ---------------------------------------------------------- client presentation (acceptance point 1)
+    //
+    // The ticket's own acceptance point 1 asks for 客户端实际呈现 per applicable cell. For this boss the
+    // client's death show is produced by the product itself: the client never runs the original entrance,
+    // and it never receives the shrink through the boss-frame table (src/EtgMultiplayerBosses.cs:219
+    // publishes actor.transform.localScale, while the show scales the "Blobulord Scaler" parent it builds
+    // at decompiled/BlobulordDeathController.cs:46-48/68-69). The product therefore replays the prefab's
+    // own controller on the replica (src/EtgMultiplayerBossDeath.cs:60-139, whitelist :40) when the
+    // boss-death flag arrives (src/EtgMultiplayerMod.cs:3805, written at src/EtgMultiplayerWorld.cs:902).
+    // Every reading below is taken from the client's OWN objects: its replica, that replica's scale
+    // parent, the crawler the replay really spawned and the VFX instances it really made. Nothing here
+    // copies an authority number, and the A-side fields above are never written by this half.
+    private AIActor bossIntroBlobulordReplicaActor;
+    private BlobulordDeathController bossIntroBlobulordReplicaDeath;
+    private string bossIntroBlobulordReplicaEntry, bossIntroBlobulordReplicaCrawlerEntry;
+    private int bossIntroBlobulordReplicaBindFrame = -1;
+    private float bossIntroBlobulordReplicaBindSeconds;
+    private float bossIntroBlobulordReplicaFinalScale = float.NaN, bossIntroBlobulordReplicaMidDelay = float.NaN;
+    private int bossIntroBlobulordReplicaExplosionCount = -1, bossIntroBlobulordReplicaExplosionPrefabs;
+    private int bossIntroBlobulordReplicaCrawlerPrefabResolved = -1;
+    private string bossIntroBlobulordReplicaBigPrefab, bossIntroBlobulordReplicaCrawlerGuid;
+    private Transform bossIntroBlobulordClientScaler;
+    private bool bossIntroBlobulordClientScalerCreated, bossIntroBlobulordClientScalerReparented;
+    private bool bossIntroBlobulordClientScalerMonotonic = true;
+    private float bossIntroBlobulordClientScalerPrevious = float.NaN;
+    private float bossIntroBlobulordClientScalerFirstScale = float.NaN, bossIntroBlobulordClientScalerLastScale = float.NaN;
+    private float bossIntroBlobulordClientScalerMin = float.NaN, bossIntroBlobulordClientScalerMax = float.NaN;
+    private float bossIntroBlobulordClientScalerStartedAt = float.NaN;
+    private int bossIntroBlobulordClientScalerFrames, bossIntroBlobulordClientScalerQuantizeBad;
+    private readonly List<BossIntroBlobulordShrinkSample> bossIntroBlobulordClientShrinks =
+        new List<BossIntroBlobulordShrinkSample>();
+    private int bossIntroBlobulordClientShrinkRowsDropped;
+    private int bossIntroBlobulordClientRootGoneFrame = -1;
+    private float bossIntroBlobulordClientRootGoneSeconds;
+    private readonly List<BossIntroBlobulordCrawler> bossIntroBlobulordClientCrawlers =
+        new List<BossIntroBlobulordCrawler>();
+    private readonly HashSet<int> bossIntroBlobulordClientBaselineEnemyIds = new HashSet<int>();
+    private readonly HashSet<int> bossIntroBlobulordClientCrawlerIds = new HashSet<int>();
+    private int bossIntroBlobulordClientBaselineFrame = -1, bossIntroBlobulordClientCrawlerRowsDropped;
+    private bool bossIntroBlobulordClientCrawlerOutlivedRoot;
+    private readonly List<BossIntroBlobulordVfx> bossIntroBlobulordClientVfx = new List<BossIntroBlobulordVfx>();
+    private int bossIntroBlobulordClientVfxBursts, bossIntroBlobulordClientVfxBig, bossIntroBlobulordClientVfxRowsDropped;
+    // Ticket-level statements that are neither a check nor a pass: the reasoned inapplicability the
+    // ticket's own acceptance point 1 allows, the one-shot repeatability boundary, the record metadata
+    // that is known to be stale, and the product gaps this round registers without touching src.
+    private readonly List<Dictionary<string, object>> bossIntroBlobulordNotApplicable = new List<Dictionary<string, object>>();
+    private readonly List<Dictionary<string, object>> bossIntroBlobulordProductGaps = new List<Dictionary<string, object>>();
+    private readonly List<string> bossIntroBlobulordMetadataStale = new List<string>();
+    private string bossIntroBlobulordRepeatability;
+
     private static readonly FieldInfo BossIntroBlobulordRunningField = AccessTools.Field(typeof(GenericIntroDoer), "m_isRunning");
     private static readonly FieldInfo BossIntroBlobulordPhaseField = AccessTools.Field(typeof(GenericIntroDoer), "m_currentPhase");
     private static readonly FieldInfo BossIntroBlobulordMotionsField = AccessTools.Field(typeof(GenericIntroDoer), "activeMotions");
@@ -654,6 +704,13 @@ public sealed partial class RealPlayProbe
 
     private void RecordBossIntroBlobulordVfx(GameObject prefab, Vector3 position, GameObject result)
     {
+        // The client's own show spawns the same prefabs from the replica's own serialized references, so
+        // its rows are collected separately: an authority number is never mixed into client evidence.
+        if (role == "B")
+        {
+            RecordBossIntroBlobulordClientVfx(prefab, position, result);
+            return;
+        }
         // Only the death show's own prefabs are claimed, so the row is evidence about this ticket
         // rather than about the arena: explosionVfx is the list the show picks from and bigExplosionVfx
         // is its own closing effect.
@@ -1354,6 +1411,8 @@ public sealed partial class RealPlayProbe
             if (generic == null || BossIntroBlobulordRunningField == null) continue;
             if ((bool)BossIntroBlobulordRunningField.GetValue(generic)) bossIntroBlobulordClientNativeRunning++;
         }
+        // The client's own death show, read from the client's own objects (see the field block above).
+        ObserveBossIntroBlobulordClientShow();
     }
 
     // The phase the client really received for this boss, from its own boss-frame table. Each accepted
@@ -1411,6 +1470,270 @@ public sealed partial class RealPlayProbe
         else if (bossIntroBlobulordClientPhaseSource == null)
             bossIntroBlobulordClientPhaseSource = bossIntroBlobulordClientWireId >= 0
                 ? "bossFrames:no-running-frame" : "bossFrames:no-boss-entry";
+    }
+
+    // ------------------------------------------------ client presentation recorders (acceptance point 1)
+
+    // The client's own copy of the death show's VFX. The prefab identity is the replica controller's own
+    // serialized reference, never a name copied from the authority: the replica carries the same prefab
+    // object, so ReferenceEquals is a real identity test.
+    private void RecordBossIntroBlobulordClientVfx(GameObject prefab, Vector3 position, GameObject result)
+    {
+        if (bossIntroBlobulordReplicaDeath == null) BossIntroBlobulordBindReplica();
+        if (bossIntroBlobulordReplicaDeath == null) return;
+        bool isExplosion = bossIntroBlobulordReplicaDeath.explosionVfx != null
+            && bossIntroBlobulordReplicaDeath.explosionVfx.Contains(prefab);
+        bool isBig = bossIntroBlobulordReplicaDeath.bigExplosionVfx != null
+            && ReferenceEquals(prefab, bossIntroBlobulordReplicaDeath.bigExplosionVfx);
+        if (!isExplosion && !isBig) return;
+        if (isBig) bossIntroBlobulordClientVfxBig++;
+        else bossIntroBlobulordClientVfxBursts++;
+        if (bossIntroBlobulordClientVfx.Count >= BossIntroBlobulordMaximumDeathVfx)
+        {
+            bossIntroBlobulordClientVfxRowsDropped++;
+            return;
+        }
+        bossIntroBlobulordClientVfx.Add(new BossIntroBlobulordVfx {
+            ordinal = bossIntroBlobulordClientVfx.Count, frame = Time.frameCount,
+            seconds = Time.realtimeSinceStartup - bossIntroBlobulordStarted,
+            instance = result == null ? 0 : result.GetInstanceID(),
+            x = position.x, y = position.y, prefab = prefab.name,
+            isExplosionPrefab = isExplosion, isBigPrefab = isBig,
+            burstsBefore = bossIntroBlobulordClientVfxBursts });
+        Log("BLOBULORD client death-vfx frame=" + Time.frameCount + " prefab=" + prefab.name
+            + " big=" + isBig + " bursts=" + bossIntroBlobulordClientVfxBursts);
+    }
+
+    // The client's per-frame reading of its own show: the replica, the scale parent the replay built, the
+    // crawler the replay spawned and the moment the replica root itself was retired.
+    private void ObserveBossIntroBlobulordClientShow()
+    {
+        if (!bossIntroBlobulordRunning) return;
+        if (bossIntroBlobulordReplicaActor == null) BossIntroBlobulordBindReplica();
+        bool replicaAlive = bossIntroBlobulordReplicaActor != null && bossIntroBlobulordReplicaActor.gameObject != null;
+        if (bossIntroBlobulordReplicaDeath == null && replicaAlive)
+        {
+            bossIntroBlobulordReplicaDeath = bossIntroBlobulordReplicaActor.GetComponent<BlobulordDeathController>();
+            if (bossIntroBlobulordReplicaDeath != null) BossIntroBlobulordReadReplicaDeathMembers();
+        }
+        if (replicaAlive) ObserveBossIntroBlobulordClientScaler();
+        ObserveBossIntroBlobulordClientCrawlers();
+        BossIntroBlobulordObserveClientRootRetired();
+    }
+
+    // The replica is the entry of the client's OWN enemyStates table whose replicated actor carries the
+    // discovered prefab's GUID. It is never taken from the authority's numbers, and the discovery itself
+    // runs on both peers (DiscoverBossIntroBlobulord reads the local EnemyDatabase before the role gate).
+    private void BossIntroBlobulordBindReplica()
+    {
+        if (bossIntroBlobulordGuid == null) return;
+        IDictionary states = Field<IDictionary>("enemyStates");
+        if (states == null) return;
+        foreach (DictionaryEntry entry in states)
+        {
+            AIActor candidate = null;
+            try { candidate = Member<AIActor>(entry.Value, "actor"); }
+            catch (Exception) { continue; }
+            if (candidate == null || candidate.EnemyGuid != bossIntroBlobulordGuid) continue;
+            bossIntroBlobulordReplicaActor = candidate;
+            break;
+        }
+        if (bossIntroBlobulordReplicaActor == null) return;
+        bossIntroBlobulordReplicaBindFrame = Time.frameCount;
+        bossIntroBlobulordReplicaBindSeconds = Time.realtimeSinceStartup - bossIntroBlobulordStarted;
+        bossIntroBlobulordReplicaEntry = bossIntroBlobulordReplicaActor.name;
+        bossIntroBlobulordReplicaDeath = bossIntroBlobulordReplicaActor.GetComponent<BlobulordDeathController>();
+        BossIntroBlobulordReadReplicaDeathMembers();
+        Log("BLOBULORD client replica bound id=" + bossIntroBlobulordReplicaActor.GetInstanceID()
+            + " entry=" + bossIntroBlobulordReplicaEntry
+            + " controller=" + (bossIntroBlobulordReplicaDeath != null)
+            + " finalScale=" + bossIntroBlobulordReplicaFinalScale.ToString("R", CultureInfo.InvariantCulture)
+            + " explosions=" + bossIntroBlobulordReplicaExplosionCount
+            + " crawlerGuid=" + bossIntroBlobulordReplicaCrawlerGuid);
+    }
+
+    // The prefab's own serialized show members, read from the replica's component. They are the expected
+    // values the client's own series is scored against, so nothing is taken from the authority's run.
+    private void BossIntroBlobulordReadReplicaDeathMembers()
+    {
+        if (bossIntroBlobulordReplicaDeath == null) return;
+        bossIntroBlobulordReplicaFinalScale = bossIntroBlobulordReplicaDeath.finalScale;
+        bossIntroBlobulordReplicaMidDelay = bossIntroBlobulordReplicaDeath.explosionMidDelay;
+        bossIntroBlobulordReplicaExplosionCount = bossIntroBlobulordReplicaDeath.explosionCount;
+        bossIntroBlobulordReplicaExplosionPrefabs = bossIntroBlobulordReplicaDeath.explosionVfx == null
+            ? 0 : bossIntroBlobulordReplicaDeath.explosionVfx.Count;
+        bossIntroBlobulordReplicaBigPrefab = bossIntroBlobulordReplicaDeath.bigExplosionVfx == null
+            ? null : bossIntroBlobulordReplicaDeath.bigExplosionVfx.name;
+        bossIntroBlobulordReplicaCrawlerGuid = bossIntroBlobulordReplicaDeath.crawlerGuid;
+        bossIntroBlobulordReplicaCrawlerPrefabResolved = -1;
+        if (!String.IsNullOrEmpty(bossIntroBlobulordReplicaCrawlerGuid))
+        {
+            AIActor prefab = null;
+            try { prefab = EnemyDatabase.GetOrLoadByGuid(bossIntroBlobulordReplicaCrawlerGuid); }
+            catch (Exception) { }
+            bossIntroBlobulordReplicaCrawlerPrefabResolved = prefab != null ? 1 : 0;
+            if (prefab != null) bossIntroBlobulordReplicaCrawlerEntry = prefab.name;
+        }
+    }
+
+    // The show's own "Blobulord Scaler" parent, seen from the client: the replay builds it at
+    // decompiled/BlobulordDeathController.cs:46 and reparents the body into it at :48, so the replica's
+    // own parent IS that object. Every value written into it is scored against the prefab's own
+    // finalScale/explosionCount/explosionMidDelay with the original's own 0.04 quantization.
+    private void ObserveBossIntroBlobulordClientScaler()
+    {
+        if (bossIntroBlobulordClientScaler == null)
+        {
+            Transform parent = bossIntroBlobulordReplicaActor.transform.parent;
+            if (parent == null || parent.gameObject == null || parent.name != BossIntroBlobulordScalerName) return;
+            bossIntroBlobulordClientScaler = parent;
+            bossIntroBlobulordClientScalerCreated = true;
+            bossIntroBlobulordClientScalerReparented = true;
+            bossIntroBlobulordClientScalerFirstScale = parent.localScale.x;
+            bossIntroBlobulordClientScalerLastScale = bossIntroBlobulordClientScalerFirstScale;
+            bossIntroBlobulordClientScalerMin = bossIntroBlobulordClientScalerFirstScale;
+            bossIntroBlobulordClientScalerMax = bossIntroBlobulordClientScalerFirstScale;
+            bossIntroBlobulordClientScalerPrevious = bossIntroBlobulordClientScalerFirstScale;
+            bossIntroBlobulordClientScalerStartedAt = Time.realtimeSinceStartup;
+            Log("BLOBULORD client scaler found firstScale="
+                + bossIntroBlobulordClientScalerFirstScale.ToString("R", CultureInfo.InvariantCulture));
+        }
+        bossIntroBlobulordClientScalerFrames++;
+        float scale = bossIntroBlobulordClientScaler.localScale.x;
+        if (!BossIntroBlobulordFinite(scale)) return;
+        bossIntroBlobulordClientScalerLastScale = scale;
+        bossIntroBlobulordClientScalerMin = Mathf.Min(bossIntroBlobulordClientScalerMin, scale);
+        bossIntroBlobulordClientScalerMax = Mathf.Max(bossIntroBlobulordClientScalerMax, scale);
+        if (!float.IsNaN(bossIntroBlobulordClientScalerPrevious) && scale > bossIntroBlobulordClientScalerPrevious + 1e-4f)
+            bossIntroBlobulordClientScalerMonotonic = false;
+        bossIntroBlobulordClientScalerPrevious = scale;
+        float finalScale = bossIntroBlobulordReplicaFinalScale;
+        if (float.IsNaN(finalScale) || scale < finalScale - BossIntroBlobulordScalerQuantize - .001f
+            || scale > 1f + BossIntroBlobulordScalerQuantize + .001f) bossIntroBlobulordClientScalerQuantizeBad++;
+        if (bossIntroBlobulordClientShrinks.Count >= BossIntroBlobulordMaximumShrinkSamples)
+        {
+            bossIntroBlobulordClientShrinkRowsDropped++;
+            return;
+        }
+        float expectedDuration = (float)bossIntroBlobulordReplicaExplosionCount * bossIntroBlobulordReplicaMidDelay;
+        float elapsed = Time.realtimeSinceStartup - bossIntroBlobulordClientScalerStartedAt;
+        float expected = BraveMathCollege.QuantizeFloat(Mathf.Lerp(1f, finalScale,
+            expectedDuration <= 0f ? 1f : Mathf.Clamp01(elapsed / expectedDuration)), BossIntroBlobulordScalerQuantize);
+        float residual = Mathf.Abs(scale - expected);
+        if (residual > BossIntroBlobulordScalerQuantize + .001f) bossIntroBlobulordClientScalerQuantizeBad++;
+        bossIntroBlobulordClientShrinks.Add(new BossIntroBlobulordShrinkSample {
+            ordinal = bossIntroBlobulordClientShrinks.Count, frame = Time.frameCount,
+            seconds = Time.realtimeSinceStartup - bossIntroBlobulordStarted,
+            burst = bossIntroBlobulordClientShrinks.Count, scale = scale, expected = expected, residual = residual });
+    }
+
+    // The crawler the client's own replay spawns (decompiled/BlobulordDeathController.cs:81-85), read from
+    // the client's own live room: the actor has to appear during the replay, carry the replica controller's
+    // own crawlerGuid, and every later reading (alive, position, on-screen, destruction) is taken from the
+    // live object. The baseline set makes "appeared during the show" a real filter rather than a guess.
+    private void ObserveBossIntroBlobulordClientCrawlers()
+    {
+        if (bossIntroBlobulordClientScaler == null) return;
+        RoomHandler room = bossIntroBlobulordRoom;
+        if (room == null && bossIntroBlobulordReplicaActor != null && bossIntroBlobulordReplicaActor.gameObject != null)
+            room = bossIntroBlobulordReplicaActor.ParentRoom;
+        if (room == null) return;
+        List<AIActor> active = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+        if (active == null) return;
+        if (bossIntroBlobulordClientBaselineFrame < 0)
+        {
+            bossIntroBlobulordClientBaselineFrame = Time.frameCount;
+            for (int i = 0; i < active.Count; i++)
+                if (active[i] != null) bossIntroBlobulordClientBaselineEnemyIds.Add(active[i].GetInstanceID());
+            Log("BLOBULORD client crawler baseline frame=" + Time.frameCount + " actors="
+                + bossIntroBlobulordClientBaselineEnemyIds.Count);
+        }
+        for (int i = 0; i < active.Count; i++)
+        {
+            AIActor candidate = active[i];
+            if (candidate == null || ReferenceEquals(candidate, bossIntroBlobulordReplicaActor)) continue;
+            int id = candidate.GetInstanceID();
+            BossIntroBlobulordCrawler row = null;
+            foreach (BossIntroBlobulordCrawler existing in bossIntroBlobulordClientCrawlers)
+                if (existing.id == id) { row = existing; break; }
+            if (row == null)
+            {
+                string guid = candidate.EnemyGuid;
+                bool matches = !String.IsNullOrEmpty(bossIntroBlobulordReplicaCrawlerGuid)
+                    && guid == bossIntroBlobulordReplicaCrawlerGuid;
+                bool appearedDuringShow = !bossIntroBlobulordClientBaselineEnemyIds.Contains(id);
+                if (!matches || !appearedDuringShow) continue;
+                if (bossIntroBlobulordClientCrawlers.Count >= BossIntroBlobulordMaximumCrawlers)
+                {
+                    bossIntroBlobulordClientCrawlerRowsDropped++;
+                    continue;
+                }
+                row = new BossIntroBlobulordCrawler {
+                    id = id, frame = Time.frameCount, spawnFrame = Time.frameCount,
+                    seconds = Time.realtimeSinceStartup - bossIntroBlobulordStarted,
+                    spawnSeconds = Time.realtimeSinceStartup - bossIntroBlobulordStarted,
+                    guid = guid,
+                    entry = bossIntroBlobulordReplicaCrawlerEntry ?? candidate.name,
+                    actor = candidate, alive = true };
+                bossIntroBlobulordClientCrawlers.Add(row);
+                bossIntroBlobulordClientCrawlerIds.Add(id);
+                Log("BLOBULORD client crawler discovered id=" + id + " guid=" + guid + " entry=" + row.entry
+                    + " frame=" + Time.frameCount);
+            }
+            if (!bossIntroBlobulordClientCrawlerIds.Contains(id)) continue;
+            if (row.destroyed) continue;
+            row.actor = candidate;
+            row.alive = candidate.gameObject != null && candidate.gameObject.activeInHierarchy
+                && (candidate.healthHaver == null || candidate.healthHaver.IsAlive);
+            if (row.alive) row.poseFrames++;
+            row.x = candidate.transform.position.x;
+            row.y = candidate.transform.position.y;
+            row.preventAutoKill = candidate.PreventAutoKillOnBossDeath;
+            if (candidate.healthHaver != null) row.lastHp = candidate.healthHaver.GetCurrentHealth();
+            Camera camera = BossIntroBlobulordCamera();
+            row.screenSamples++;
+            if (camera != null)
+            {
+                Vector3 viewport = camera.WorldToViewportPoint(candidate.transform.position);
+                if (viewport.z > 0f && viewport.x >= 0f && viewport.x <= 1f && viewport.y >= 0f && viewport.y <= 1f)
+                    row.onScreenSamples++;
+            }
+            // The exit half of the ticket on the CLIENT: the associated body must still be alive on a frame
+            // strictly after the frame the replay retired the replica root.
+            if (bossIntroBlobulordClientRootGoneFrame >= 0 && Time.frameCount > bossIntroBlobulordClientRootGoneFrame
+                && row.alive)
+                bossIntroBlobulordClientCrawlerOutlivedRoot = true;
+        }
+        foreach (BossIntroBlobulordCrawler row in bossIntroBlobulordClientCrawlers)
+        {
+            if (row.destroyed || row.retireFrame >= 0) continue;
+            if (row.poseFrames <= 0) continue;
+            if (BossIntroBlobulordClientCrawlerAlive(row)) continue;
+            row.destroyed = true;
+            row.destroyedFrame = Time.frameCount;
+            row.destroyedSeconds = Time.realtimeSinceStartup - bossIntroBlobulordStarted;
+            Log("BLOBULORD client crawler destroyed id=" + row.id + " frame=" + Time.frameCount);
+        }
+    }
+
+    private bool BossIntroBlobulordClientCrawlerAlive(BossIntroBlobulordCrawler row)
+    {
+        if (row == null) return false;
+        AIActor actor = row.actor;
+        if (actor == null || actor.gameObject == null || !actor.gameObject.activeInHierarchy) return false;
+        return actor.healthHaver == null || actor.healthHaver.IsAlive;
+    }
+
+    // The replay's own tail destroys the replica root (decompiled/BlobulordDeathController.cs:87); this is
+    // the client-side frame the crawler's "outlived the root" claim is measured against.
+    private void BossIntroBlobulordObserveClientRootRetired()
+    {
+        if (bossIntroBlobulordClientRootGoneFrame >= 0) return;
+        if (bossIntroBlobulordClientScaler == null) return;
+        if (bossIntroBlobulordReplicaActor != null && bossIntroBlobulordReplicaActor.gameObject != null) return;
+        bossIntroBlobulordClientRootGoneFrame = Time.frameCount;
+        bossIntroBlobulordClientRootGoneSeconds = Time.realtimeSinceStartup - bossIntroBlobulordStarted;
+        Log("BLOBULORD client boss root retired frame=" + Time.frameCount);
     }
 
     private static Camera BossIntroBlobulordCamera()
@@ -1959,6 +2282,14 @@ public sealed partial class RealPlayProbe
                 if (row.alive && bossIntroBlobulordCrawlerActor != null) { }
             if (bossIntroBlobulordCrawlerActor != null) UnityEngine.Object.Destroy(bossIntroBlobulordCrawlerActor.gameObject);
             if (bossIntroBlobulordScaler != null) UnityEngine.Object.Destroy(bossIntroBlobulordScaler.gameObject);
+            // The client half owns the objects the product's own replay created in this fixture arena: the
+            // show's scale parent is never destroyed by the original itself (decompiled:46 creates it and
+            // only the boss root is destroyed at :87), so the fixture releases it here like its A-side twin.
+            foreach (BossIntroBlobulordCrawler clientRow in bossIntroBlobulordClientCrawlers)
+                if (clientRow.actor != null && clientRow.actor.gameObject != null)
+                    UnityEngine.Object.Destroy(clientRow.actor.gameObject);
+            if (bossIntroBlobulordClientScaler != null)
+                UnityEngine.Object.Destroy(bossIntroBlobulordClientScaler.gameObject);
             if (bossIntroBlobulordActor != null) UnityEngine.Object.Destroy(bossIntroBlobulordActor.gameObject);
             if (BossKillCam.BossDeathCamRunning) BossKillCam.ClearPerLevelData();
             Minimap minimap = Minimap.Instance;
@@ -2109,12 +2440,16 @@ public sealed partial class RealPlayProbe
             "reading a ParticleSystem's live count needs UnityEngine.ParticleSystemModule, which is"
             + " deliberately not in the fixture's reference set, so the VFX identity is published as the"
             + " prefab reference and the spawned object's instance id and never as a particle count");
+        // Ticket-level statements that are neither a pass nor a check (both peers publish them).
+        BossIntroBlobulordRegisterTicketBoundaries();
         if (role == "B")
         {
             // The client must not be running the original's own entrance.
             BossIntroBlobulordCheck(bossIntroBlobulordClientNativeRunning == 0,
                 "client does not run the original BlobulordIntroDoer/GenericIntroDoer sequence itself (nativeRunning="
                 + bossIntroBlobulordClientNativeRunning + " nativeDoers=" + bossIntroBlobulordClientNativeSpecific + ")");
+            // The client half of the ticket's acceptance point 1: 客户端实际呈现 of the same death show.
+            BossIntroBlobulordValidateClientPresentation();
             return;
         }
         BossIntroBlobulordValidateBinding();
@@ -2543,6 +2878,197 @@ public sealed partial class RealPlayProbe
 
     private bool bossIntroBlobulordCrawlerOutlivedRoot;
 
+    // The ticket's own rule for an unresolved cell ("未确定格须补证或给出有依据的不适用理由") plus the
+    // boundaries this round must publish: the one-shot repeatability limit, the record metadata that is
+    // known to be stale, and the product gaps that are registered here and NOT fixed (this round touches
+    // no src at all; a src change would raise the shared epoch for every active lane).
+    private void BossIntroBlobulordRegisterTicketBoundaries()
+    {
+        if (bossIntroBlobulordNotApplicable.Count == 0)
+            bossIntroBlobulordNotApplicable.Add(ChancebulonObject(
+                "cell", "entry/vfx",
+                "reason", "no-native-particle-source",
+                "ticketRule", "按矩阵的适用格记录主机原生触发、网络生产、接收、客户端实际呈现和终止；"
+                    + "未确定格须补证或给出有依据的不适用理由。",
+                "sources", new List<string> {
+                    "decompiled/BlobulordIntroDoer.cs:1-80 -- the whole doer calls only GetComponent/WithAlpha"
+                        + " (Update 18-25, PlayerWalkedIn 33-41, StartIntro 44-47, EndIntro 50-57); it starts no"
+                        + " coroutine that spawns a VFX and names no particle prefab",
+                    "decompiled/GenericIntroDoer.cs -- 0 matches for SpawnVFX / ParticleSystem / curtain: the"
+                        + " generic entrance machine hides the UI, takes the camera and plays the card, and"
+                        + " spawns no particle system either" },
+                "passClaim", false,
+                "note", "published as not-applicable, never as a pass; the ticket's only particle channel on"
+                    + " this boss is the death show's own explosionVfx/bigExplosionVfx, which is judged on both"
+                    + " peers by the deathVfx/clientDeathVfx rows"));
+        bossIntroBlobulordRepeatability = "UNCOVERED(repeatability: one-shot-sequence)";
+        bossIntroBlobulordMetadataStale.Clear();
+        bossIntroBlobulordMetadataStale.Add("metadata-stale(fixture_health): the instance record still says"
+            + " fixture_health=1000 (tests/projectile-instances/bossintro-blobulord.json) while the source"
+            + " path uses InstanceFixtureHealth=100 with no refill (tests/RealPlayProjectileInstance.cs); the"
+            + " record metadata is lagging and is published here instead of being edited");
+        bossIntroBlobulordProductGaps.Clear();
+        bossIntroBlobulordProductGaps.Add(ChancebulonObject(
+            "slug", "wire-scale-not-scaler",
+            "fileLine", "src/EtgMultiplayerBosses.cs:219 (publish) / :506 (apply)",
+            "now", "the boss-frame scale is actor.transform.localScale.y, while the death show scales the"
+                + " 'Blobulord Scaler' parent it builds (decompiled/BlobulordDeathController.cs:46-48/68-69),"
+                + " so that shrink can never be carried by the boss-frame wire",
+            "minimalFix", "publish the body's world scale, or the parent's localScale when the parent is the"
+                + " show's own scaler, in the same frame record",
+            "affects", "the client-visible shrink cell only if the client's own replay does not run",
+            "uncoveredTag", "UNCOVERED(product-gap:wire-scale-not-scaler)",
+            "status", "registered, not fixed: the product replays the prefab's own controller on the replica"
+                + " (src/EtgMultiplayerBossDeath.cs:60-139, whitelist :40), so this round's client judgement"
+                + " reads the client's local replay and stays valid without the wire"));
+    }
+
+    // The client half of the ticket's acceptance point 1. Every claim is answered from the client's own
+    // objects; a missing observation is published as unobserved (which makes the verdict false) instead of
+    // being absorbed into a pass, and the crawler-double-spawn product gap is registered rather than fixed.
+    private void BossIntroBlobulordValidateClientPresentation()
+    {
+        bossIntroBlobulordGroup = "objectExists";
+        BossIntroBlobulordCheck(bossIntroBlobulordReplicaActor != null,
+            "the client bound its own replica of the boss from its own enemyStates table (entry="
+            + (bossIntroBlobulordReplicaEntry ?? "-") + " frame=" + bossIntroBlobulordReplicaBindFrame + ")");
+        if (bossIntroBlobulordReplicaActor == null)
+            BossIntroBlobulordUnobserved("objectExists", "the client's own replica of the boss",
+                "no entry of the client's own enemyStates table carried an actor whose EnemyGuid is the"
+                + " discovered prefab's GUID (" + (bossIntroBlobulordGuid ?? "-") + "), so the client's own"
+                + " death show had no object to be observed on");
+        BossIntroBlobulordCheck(bossIntroBlobulordReplicaDeath != null,
+            "the client's replica carries the prefab's own BlobulordDeathController");
+        if (bossIntroBlobulordReplicaActor != null && bossIntroBlobulordReplicaDeath == null)
+            BossIntroBlobulordUnobserved("objectExists", "the client's own death controller",
+                "the replica carried no BlobulordDeathController, so the product could not have replayed the"
+                + " prefab's own death show on this peer");
+        BossIntroBlobulordCheck(bossIntroBlobulordReplicaCrawlerGuid != null
+            && bossIntroBlobulordReplicaCrawlerGuid.Length > 0 && bossIntroBlobulordReplicaCrawlerPrefabResolved == 1,
+            "the client's own controller crawlerGuid resolves to a real EnemyDatabase prefab: "
+            + (bossIntroBlobulordReplicaCrawlerEntry ?? "-"));
+        if (bossIntroBlobulordReplicaCrawlerPrefabResolved != 1)
+            BossIntroBlobulordUnobserved("objectExists", "the client's crawler prefab binding",
+                "the replica controller's own crawlerGuid did not resolve through the client's own"
+                + " EnemyDatabase, so the identity of the crawler the replay spawns was not established");
+        BossIntroBlobulordCheck(bossIntroBlobulordClientScalerCreated && bossIntroBlobulordClientScalerReparented,
+            "the client's own replay built the '" + BossIntroBlobulordScalerName + "' parent and reparented the"
+            + " body into it (decompiled/BlobulordDeathController.cs:46-48)");
+        if (!bossIntroBlobulordClientScalerCreated)
+            BossIntroBlobulordUnobserved("objectExists", "the client's own '" + BossIntroBlobulordScalerName + "' parent",
+                "no object with that name became the replica's parent inside the window, so the client never"
+                + " ran the show's own shrink (the death show is only replayed when the boss-death flag"
+                + " arrives: src/EtgMultiplayerMod.cs:3805)");
+        BossIntroBlobulordCheck(bossIntroBlobulordClientVfxRowsDropped == 0,
+            "the client's own death-VFX rows were not truncated (limit " + BossIntroBlobulordMaximumDeathVfx + ")");
+        if (bossIntroBlobulordClientVfxRowsDropped > 0)
+            BossIntroBlobulordUnobserved("objectExists", "a row for every VFX the client's own replay spawned",
+                bossIntroBlobulordClientVfxRowsDropped + " row(s) were discarded at the "
+                + BossIntroBlobulordMaximumDeathVfx + "-row bound, so the client's VFX series is truncated");
+        BossIntroBlobulordCheck(bossIntroBlobulordClientCrawlerRowsDropped == 0,
+            "the client's own crawler rows were not truncated (limit " + BossIntroBlobulordMaximumCrawlers + ")");
+        if (bossIntroBlobulordClientCrawlerRowsDropped > 0)
+            BossIntroBlobulordUnobserved("objectExists", "a row for every crawler the client's own replay spawned",
+                bossIntroBlobulordClientCrawlerRowsDropped + " row(s) were discarded at the "
+                + BossIntroBlobulordMaximumCrawlers + "-row bound (the show spawns exactly one)");
+        int clientAlive = 0, clientPrevent = 0, clientPosed = 0, clientOnScreen = 0;
+        foreach (BossIntroBlobulordCrawler row in bossIntroBlobulordClientCrawlers)
+        {
+            if (row.alive) clientAlive++;
+            if (row.preventAutoKill) clientPrevent++;
+            clientPosed += row.poseFrames;
+            clientOnScreen += row.onScreenSamples;
+        }
+        BossIntroBlobulordCheck(bossIntroBlobulordClientCrawlers.Count == 1,
+            "the client's own replay spawned exactly one crawler (decompiled/BlobulordDeathController.cs:82): "
+            + bossIntroBlobulordClientCrawlers.Count);
+        if (bossIntroBlobulordClientCrawlers.Count == 0)
+            BossIntroBlobulordUnobserved("objectExists", "the crawler the client's own replay spawns",
+                "no actor carrying the replica controller's own crawlerGuid ("
+                + (bossIntroBlobulordReplicaCrawlerGuid ?? "-") + ") appeared in the client's live room during"
+                + " the window, so the ticket's associated object was never observed on this peer");
+        if (bossIntroBlobulordClientCrawlers.Count > 1)
+            BossIntroBlobulordUncovered("crawler double spawn (product-gap:crawler-double-spawn)",
+                "the client's room held " + bossIntroBlobulordClientCrawlers.Count + " actors carrying the"
+                + " crawler GUID: the local replay spawns one (decompiled/BlobulordDeathController.cs:82) and"
+                + " src has no generic replica spawn for a newly spawned enemy (no AIActor.Spawn / replica"
+                + " spawner in src/), so a second body means the product replicated the crawler as well");
+        BossIntroBlobulordCheck(bossIntroBlobulordClientCrawlers.Count > 0
+            && clientAlive == bossIntroBlobulordClientCrawlers.Count,
+            "every crawler the client observed was alive in its own room: " + clientAlive + " of "
+            + bossIntroBlobulordClientCrawlers.Count);
+        BossIntroBlobulordCheck(bossIntroBlobulordClientCrawlers.Count > 0
+            && clientPrevent == bossIntroBlobulordClientCrawlers.Count,
+            "the client's own replay set PreventAutoKillOnBossDeath on every crawler (line 85): " + clientPrevent
+            + " of " + bossIntroBlobulordClientCrawlers.Count);
+
+        bossIntroBlobulordGroup = "screenVisible";
+        BossIntroBlobulordCheck(bossIntroBlobulordClientScalerFrames > 0
+            && BossIntroBlobulordFinite(bossIntroBlobulordClientScalerFirstScale)
+            && Mathf.Abs(bossIntroBlobulordClientScalerFirstScale - 1f)
+                <= BossIntroBlobulordScalerQuantize + .001f,
+            "the client's own scaling parent started at the original's own 1 (first="
+            + bossIntroBlobulordClientScalerFirstScale.ToString("R", CultureInfo.InvariantCulture) + ")");
+        BossIntroBlobulordCheck(bossIntroBlobulordClientShrinks.Count > 0
+            && bossIntroBlobulordClientScalerQuantizeBad == 0,
+            "every scale the client's own replay wrote stayed on the original's 0.04 grid inside [finalScale,1]"
+            + " (samples=" + bossIntroBlobulordClientShrinks.Count + " off-grid="
+            + bossIntroBlobulordClientScalerQuantizeBad + ")");
+        BossIntroBlobulordCheck(bossIntroBlobulordClientScalerMonotonic,
+            "the client's own shrink never increased (the show's own Lerp is non-increasing)");
+        BossIntroBlobulordCheck(BossIntroBlobulordFinite(bossIntroBlobulordClientScalerMin)
+            && BossIntroBlobulordFinite(bossIntroBlobulordReplicaFinalScale)
+            && Mathf.Abs(bossIntroBlobulordClientScalerMin - bossIntroBlobulordReplicaFinalScale)
+                <= BossIntroBlobulordScalerQuantize + .01f,
+            "the client's own scaling parent reached the prefab's own finalScale "
+            + bossIntroBlobulordReplicaFinalScale.ToString("R", CultureInfo.InvariantCulture) + " (min="
+            + bossIntroBlobulordClientScalerMin.ToString("R", CultureInfo.InvariantCulture) + ")");
+        if (bossIntroBlobulordClientScalerFrames == 0)
+            BossIntroBlobulordUnobserved("screenVisible", "the client's own shrink series",
+                "the scaling parent was never sampled on the client, so the ticket's death-shrink cell has no"
+                + " client-visible observation");
+        BossIntroBlobulordCheck(clientPosed > 0,
+            "the client observed its own crawler as a live moving object: " + clientPosed + " frame(s)");
+        if (clientPosed == 0)
+            BossIntroBlobulordUnobserved("screenVisible", "the client's own crawler as a live object",
+                "the crawler was never sampled in a client frame, so its motion and lifetime were not observed"
+                + " on the peer the ticket's presentation cell is about");
+        BossIntroBlobulordCheck(clientOnScreen > 0,
+            "the client's own crawler was projected inside the camera viewport: " + clientOnScreen + " sample(s)");
+        if (clientPosed > 0 && clientOnScreen == 0)
+            BossIntroBlobulordUnobserved("screenVisible", "the client's own crawler inside the camera viewport",
+                "no sampled client frame put the crawler's centre inside the viewport rectangle");
+        BossIntroBlobulordCheck(bossIntroBlobulordClientRootGoneFrame >= 0
+            && bossIntroBlobulordClientCrawlerOutlivedRoot,
+            "the client's own crawler was still alive after the replay retired the replica root (root retired"
+            + " frame=" + bossIntroBlobulordClientRootGoneFrame + ")");
+        if (bossIntroBlobulordClientRootGoneFrame < 0)
+            BossIntroBlobulordUnobserved("objectExists", "the client's own replica root retirement",
+                "the replay never retired the replica root inside the window, so the exit half of the ticket"
+                + " (the crawler is not lost with the boss tombstone) has no client-visible boundary");
+        else if (!bossIntroBlobulordClientCrawlerOutlivedRoot)
+            BossIntroBlobulordUnobserved("objectExists", "the client's own crawler outliving the replica root",
+                "the replica root was retired at frame " + bossIntroBlobulordClientRootGoneFrame + " and no"
+                + " client crawler sample was taken after it");
+
+        bossIntroBlobulordGroup = "objectExists";
+        BossIntroBlobulordCheck(bossIntroBlobulordReplicaExplosionCount > 0
+            && bossIntroBlobulordClientVfxBursts == bossIntroBlobulordReplicaExplosionCount,
+            "the client's own replay spawned the prefab's own explosionCount bursts ("
+            + bossIntroBlobulordClientVfxBursts + " of " + bossIntroBlobulordReplicaExplosionCount + ")");
+        BossIntroBlobulordCheck(bossIntroBlobulordClientVfxBig == 1,
+            "the client's own replay spawned its closing bigExplosionVfx exactly once: " + bossIntroBlobulordClientVfxBig);
+        if (bossIntroBlobulordClientVfx.Count == 0)
+            BossIntroBlobulordUnobserved("objectExists", "the client's own death-show explosions",
+                "no SpawnVFX call on the client carried the replica controller's own explosionVfx or"
+                + " bigExplosionVfx reference, so the ticket's death-VFX cell has no client-visible evidence");
+
+        bossIntroBlobulordGroup = "peersSync";
+        BossIntroBlobulordCheck(bossIntroBlobulordClientEnemies > 0,
+            "the client's own enemyStates table holds the replicated boss: " + bossIntroBlobulordClientEnemies);
+    }
+
+
     private BossIntroBlobulordPhase BossIntroBlobulordPhaseRow(int phase)
     {
         foreach (BossIntroBlobulordPhase row in bossIntroBlobulordPhases) if (row.phase == phase) return row;
@@ -2734,6 +3260,25 @@ public sealed partial class RealPlayProbe
                 "introSprites", row.introSprites, "enemies", row.enemies, "phaseSeen", row.phaseSeen,
                 "actorPresent", row.actorPresent, "actorGone", row.actorGone,
                 "actorX", row.actorX, "actorY", row.actorY, "health", row.health));
+        List<Dictionary<string, object>> clientShrinks = new List<Dictionary<string, object>>();
+        foreach (BossIntroBlobulordShrinkSample row in bossIntroBlobulordClientShrinks)
+            clientShrinks.Add(ChancebulonObject("ordinal", row.ordinal, "frame", row.frame, "burst", row.burst,
+                "seconds", row.seconds, "scale", row.scale, "expectedScale", row.expected, "residual", row.residual));
+        List<Dictionary<string, object>> clientVfx = new List<Dictionary<string, object>>();
+        foreach (BossIntroBlobulordVfx row in bossIntroBlobulordClientVfx)
+            clientVfx.Add(ChancebulonObject("ordinal", row.ordinal, "frame", row.frame, "instance", row.instance,
+                "seconds", row.seconds, "x", row.x, "y", row.y, "prefab", row.prefab,
+                "isExplosionPrefab", row.isExplosionPrefab, "isBigPrefab", row.isBigPrefab,
+                "burstsBefore", row.burstsBefore));
+        List<Dictionary<string, object>> clientCrawlers = new List<Dictionary<string, object>>();
+        foreach (BossIntroBlobulordCrawler row in bossIntroBlobulordClientCrawlers)
+            clientCrawlers.Add(ChancebulonObject("frame", row.frame, "seconds", row.seconds, "guid", row.guid,
+                "entry", row.entry, "instanceId", row.id, "spawnFrame", row.spawnFrame,
+                "spawnSeconds", row.spawnSeconds, "preventAutoKillOnBossDeath", row.preventAutoKill,
+                "x", row.x, "y", row.y, "alive", row.alive, "destroyed", row.destroyed,
+                "destroyedFrame", row.destroyedFrame, "destroyedSeconds", row.destroyedSeconds,
+                "poseFrames", row.poseFrames, "screenSamples", row.screenSamples,
+                "onScreenSamples", row.onScreenSamples, "lastHp", row.lastHp));
         List<float> times = new List<float>();
         int over50 = 0, over100 = 0, firstGc = -1, lastGc = 0;
         using (StreamWriter writer = new StreamWriter(Path.Combine(output, "blobulord-frames.tsv")))
@@ -2889,6 +3434,49 @@ public sealed partial class RealPlayProbe
             "clientReplicaSnapshots", snapshots,
             "clientReplicaSnapshotLimit", BossIntroBlobulordMaximumReplicaSnapshots,
             "clientReplicaSnapshotsDropped", bossIntroBlobulordReplicaSnapshotsDropped,
+            "clientReplicaBound", bossIntroBlobulordReplicaActor != null,
+            "clientReplicaEntry", bossIntroBlobulordReplicaEntry,
+            "clientReplicaBindFrame", bossIntroBlobulordReplicaBindFrame,
+            "clientReplicaBindSeconds", bossIntroBlobulordReplicaBindSeconds,
+            "clientReplicaController", bossIntroBlobulordReplicaDeath != null,
+            "clientReplicaFinalScale", bossIntroBlobulordReplicaFinalScale,
+            "clientReplicaExplosionCount", bossIntroBlobulordReplicaExplosionCount,
+            "clientReplicaExplosionPrefabs", bossIntroBlobulordReplicaExplosionPrefabs,
+            "clientReplicaBigPrefab", bossIntroBlobulordReplicaBigPrefab,
+            "clientReplicaCrawlerGuid", bossIntroBlobulordReplicaCrawlerGuid,
+            "clientReplicaCrawlerEntry", bossIntroBlobulordReplicaCrawlerEntry,
+            "clientReplicaCrawlerPrefabResolved", bossIntroBlobulordReplicaCrawlerPrefabResolved,
+            "clientScalerCreated", bossIntroBlobulordClientScalerCreated,
+            "clientScalerActorReparented", bossIntroBlobulordClientScalerReparented,
+            "clientScalerName", BossIntroBlobulordScalerName,
+            "clientScalerFrames", bossIntroBlobulordClientScalerFrames,
+            "clientScalerFirstScale", bossIntroBlobulordClientScalerFirstScale,
+            "clientScalerLastScale", bossIntroBlobulordClientScalerLastScale,
+            "clientScalerMinimum", bossIntroBlobulordClientScalerMin,
+            "clientScalerMaximum", bossIntroBlobulordClientScalerMax,
+            "clientScalerQuantize", BossIntroBlobulordScalerQuantize,
+            "clientScalerQuantizeBad", bossIntroBlobulordClientScalerQuantizeBad,
+            "clientScalerMonotonic", bossIntroBlobulordClientScalerMonotonic,
+            "clientShrinkRowsDropped", bossIntroBlobulordClientShrinkRowsDropped,
+            "clientShrinkSampleLimit", BossIntroBlobulordMaximumShrinkSamples,
+            "clientShrinkSamples", clientShrinks,
+            "clientRootRetiredFrame", bossIntroBlobulordClientRootGoneFrame,
+            "clientRootRetiredSeconds", bossIntroBlobulordClientRootGoneSeconds,
+            "clientCrawlerRows", clientCrawlers,
+            "clientCrawlerRowsDropped", bossIntroBlobulordClientCrawlerRowsDropped,
+            "clientCrawlerRowLimit", BossIntroBlobulordMaximumCrawlers,
+            "clientCrawlerBaselineFrame", bossIntroBlobulordClientBaselineFrame,
+            "clientCrawlerBaselineActors", bossIntroBlobulordClientBaselineEnemyIds.Count,
+            "clientCrawlerOutlivedRoot", bossIntroBlobulordClientCrawlerOutlivedRoot,
+            "clientDeathVfxRows", clientVfx,
+            "clientVfxBursts", bossIntroBlobulordClientVfxBursts,
+            "clientVfxBig", bossIntroBlobulordClientVfxBig,
+            "clientVfxRowsDropped", bossIntroBlobulordClientVfxRowsDropped,
+            "clientVfxRowLimit", BossIntroBlobulordMaximumDeathVfx,
+            "notApplicable", bossIntroBlobulordNotApplicable,
+            "repeatability", bossIntroBlobulordRepeatability,
+            "metadataStale", bossIntroBlobulordMetadataStale,
+            "productGaps", bossIntroBlobulordProductGaps,
             "conclusions", groups,
             "unobserved", bossIntroBlobulordUnobserved.Count > 0, "unobservedCount", bossIntroBlobulordUnobserved.Count,
             "unobservedItems", bossIntroBlobulordUnobserved,
