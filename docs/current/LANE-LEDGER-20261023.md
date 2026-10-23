@@ -768,6 +768,14 @@
 - **判词（只报相关）**：**`OBSERVED(working-set: steady ~1.65GB; long-frame median 1,664MB vs normal 1,653MB, non-discriminating)`** + **`OBSERVED(io-align: read peaks concentrate at startup and floor2-room15 walk, not dense combat; long-frame tail not explained by IO)`**；**不写因果**；`productAcceptance=false`。
 - **状态**：`UNCOVERED(working-set-not-separable)` **本窗解除**（列已有效，`-1` = 0）；`CORRECTION(io-group-composition…)` 见上。
 - `productAcceptance=false`；未做任何 git 写操作。
+### 19.47 atlas-c 回执（#305 音频重入守卫：不实施投机式改动、已回退；#305 保持 open 观测）
+
+- **`decision(no-speculative-audio-guard: reverted lane-306; no mod frames in SO stacks; #305 kept open as observation with repro plan)`**。
+- **两种守卫方案（均未采用）**：**A 全局**（`git diff -w` 实现 **+15/−0**，但需改写 **22 条 `order-*` 不变式**）；**B 收窄**（对 **host(A) 侧无效**）。
+- **处置**：**不实施、已回退** —— `src/EtgMultiplayerAuthoredAudioCapture.cs` 恢复为 **`48E5E744…/58,602 B`**（现盘核）；`build/lane-306/` 仅留 `DIFF-SUMMARY.md` / `ESTIMATE.md` / `OFFLINE-LOG.md` / `RESULT.json` 作审计留档。
+- **理由**：A 侧 SO 堆栈**无 mod/probe 帧**（纯 `tk2d` 委托递归，见 §19.44 附记），**无语义证据**支持守卫改动。
+- **后续**：#305 **保持 open** 作**观测**项；**每窗 grep `StackOverflowException` 计数**（**基线 A/B = 0/0**），再现则按重入风险独立跟踪。
+- `productAcceptance=false`；未做任何 git 写操作。
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
