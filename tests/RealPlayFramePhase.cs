@@ -24,8 +24,8 @@ using HarmonyLib;
 public static class RealPlayFramePhase
 {
     internal const string HarmonyId = "com.local.etg.realplay.phase";
-    internal const string TsvHeader = "frame\trealSeconds\ttotalMs\tupdateMs\tmodHookMs\tmodOverlapMs\totherUpdateMs\tprobeLateMs\tpreRenderMs\trenderCpuMs\tframeGapWaitMs\tpostRenderGapMs\tunaccountedMs\tphasesSumMs\tgc0Delta\tgcInPhase\tgc1Delta\theapBytes\tdeltaTimeMs\tloading\tlongFrame\tmaxPhase\tclassify\trenderPresentMs\tframeEndGapMs\tcpuUserMs\tcpuKernelMs\twallMinusCpuMs\tpageFaults\tmainCpuUserMs\tmainCpuKernelMs";
-    internal const int ColumnCount = 31;
+    internal const string TsvHeader = "frame\trealSeconds\ttotalMs\tupdateMs\tmodHookMs\tmodOverlapMs\totherUpdateMs\tprobeLateMs\tpreRenderMs\trenderCpuMs\tframeGapWaitMs\tpostRenderGapMs\tunaccountedMs\tphasesSumMs\tgc0Delta\tgcInPhase\tgc1Delta\theapBytes\tdeltaTimeMs\tloading\tlongFrame\tmaxPhase\tclassify\trenderPresentMs\tframeEndGapMs\tcpuUserMs\tcpuKernelMs\twallMinusCpuMs\tpageFaults\tmainCpuUserMs\tmainCpuKernelMs\tenemyProjectiles\tplayerProjectiles\totherProjectiles";
+    internal const int ColumnCount = 34;
     internal const double LongFrameMs = 100.0;
 
     private static bool installed;
@@ -140,6 +140,28 @@ public static class RealPlayFramePhase
     private static bool testMainCpuSampleValid;
     private static long testMainCpuUser;
     private static long testMainCpuKernel;
+    // 每帧弹丸数（探针只读遍历 StaticReferenceManager.AllProjectiles；-1=失败/不可用）。
+    private static int pendingEnemyProjectiles = -1;
+    private static int pendingPlayerProjectiles = -1;
+    private static int pendingOtherProjectiles = -1;
+    private static bool pendingProjectileValid;
+
+    internal static void MarkProjectileCounts(int enemy, int player, int other)
+    {
+        if (!on) return;
+        if (enemy < 0 || player < 0 || other < 0)
+        {
+            pendingEnemyProjectiles = -1;
+            pendingPlayerProjectiles = -1;
+            pendingOtherProjectiles = -1;
+            pendingProjectileValid = false;
+            return;
+        }
+        pendingEnemyProjectiles = enemy;
+        pendingPlayerProjectiles = player;
+        pendingOtherProjectiles = other;
+        pendingProjectileValid = true;
+    }
 
     private static bool TrySampleMainCpu(out long user, out long kernel)
     {
@@ -650,6 +672,11 @@ public static class RealPlayFramePhase
         mainCpuUserPrev = mainUser;
         mainCpuKernelPrev = mainKernel;
         prevLateStart = tick;
+        // 本帧弹丸数在 MarkLateStart 之后由探针采样；每行消费一次后重置。
+        pendingProjectileValid = false;
+        pendingEnemyProjectiles = -1;
+        pendingPlayerProjectiles = -1;
+        pendingOtherProjectiles = -1;
         // lateEnd/preRender/postRender 在 MarkLateStart 时仍是上一帧的值（MarkLateEnd 与相机回调之后
         // 才被本帧覆盖/清零），所以闭合行直接读它们；不再另存 prev* 快照（否则会把上一帧 lateEnd 丢成 -1）。
         prevGc0Late = gcLateStart;
@@ -775,6 +802,19 @@ public static class RealPlayFramePhase
             mainCpuKernelMs = (mainKernelNow - mainCpuKernelPrev) / 10000.0;
         }
         else AddUncovered("UNCOVERED(main-thread-cpu-not-separable)");
+        // 每帧弹丸数：未采样/负值 ⇒ 三列 -1 + uncovered；other = total - enemy - player 兜住 null/其他 owner。
+        double enemyProjectiles = -1.0;
+        double playerProjectiles = -1.0;
+        double otherProjectiles = -1.0;
+        bool projectileUsable = pendingProjectileValid && pendingEnemyProjectiles >= 0 && pendingPlayerProjectiles >= 0
+            && pendingOtherProjectiles >= 0;
+        if (projectileUsable)
+        {
+            enemyProjectiles = pendingEnemyProjectiles;
+            playerProjectiles = pendingPlayerProjectiles;
+            otherProjectiles = pendingOtherProjectiles;
+        }
+        else AddUncovered("UNCOVERED(projectile-count-not-separable)");
         double renderSubmit = 0.0;
         if (pre >= 0.0) renderSubmit += pre;
         if (render >= 0.0) renderSubmit += render;
@@ -832,7 +872,10 @@ public static class RealPlayFramePhase
             .Append(MsText(wallMinusCpu)).Append('\t')
             .Append(pageFaults.ToString("F0", CultureInfo.InvariantCulture)).Append('\t')
             .Append(MsText(mainCpuUserMs)).Append('\t')
-            .Append(MsText(mainCpuKernelMs));
+            .Append(MsText(mainCpuKernelMs)).Append('\t')
+            .Append(enemyProjectiles.ToString("F0", CultureInfo.InvariantCulture)).Append('\t')
+            .Append(playerProjectiles.ToString("F0", CultureInfo.InvariantCulture)).Append('\t')
+            .Append(otherProjectiles.ToString("F0", CultureInfo.InvariantCulture));
         string line = row.ToString();
         if (writer == null)
         {
@@ -929,6 +972,7 @@ public static class RealPlayFramePhase
             status.Append(",\"cpuSyscallsPerFrame\":3");
             status.Append(",\"pageSampleNs\":").Append(pageSampleNs.ToString("F0", CultureInfo.InvariantCulture));
             status.Append(",\"mainSampleNs\":").Append(mainSampleNs.ToString("F0", CultureInfo.InvariantCulture));
+            status.Append(",\"projectileScanPerFrame\":1");
             status.Append(",\"cpuSampleNs\":").Append(cpuSampleNs.ToString("F0", CultureInfo.InvariantCulture));
             status.Append(",\"cpuLastError\":").Append(cpuSampleError.ToString(CultureInfo.InvariantCulture));
             status.Append(",\"estimatedAddUsPerFrame\":").Append(estimatedAddUsPerFrame.ToString("F2", CultureInfo.InvariantCulture)).Append('}');
@@ -1010,6 +1054,10 @@ public static class RealPlayFramePhase
         testMainCpuSampleValid = false;
         testMainCpuUser = 0L;
         testMainCpuKernel = 0L;
+        pendingEnemyProjectiles = -1;
+        pendingPlayerProjectiles = -1;
+        pendingOtherProjectiles = -1;
+        pendingProjectileValid = false;
         testCpuSampleValid = false;
         testCpuUser = 0L;
         testCpuKernel = 0L;

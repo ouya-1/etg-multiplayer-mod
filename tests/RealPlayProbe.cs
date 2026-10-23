@@ -395,6 +395,12 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         }
         // #268 P0：本地持枪可见性逐帧采样/沿（默认零行为；与 frame-times.tsv 同帧同 real seconds 口径）。
         GunVisibilityObserveFrame();
+        if (RealPlayFramePhase.On)
+        {
+            int enemyProjectiles, playerProjectiles, otherProjectiles;
+            PhaseTraceCountProjectiles(out enemyProjectiles, out playerProjectiles, out otherProjectiles);
+            RealPlayFramePhase.MarkProjectileCounts(enemyProjectiles, playerProjectiles, otherProjectiles);
+        }
         previousFrameTick = tick;
         ChunkStamp(1);
         // #241: the stall detector runs every frame (it has to: the first frame after a stall is the
@@ -553,6 +559,41 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     {
         if (!RealPlayFramePhase.On) return;
         try { RealPlayFramePhase.MarkBeforeRender(); } catch (Exception) { }
+    }
+
+    // #302 每帧弹丸数：只读遍历 StaticReferenceManager.AllProjectiles；Owner 为 PlayerController/AIActor 分类。
+    // 开销：一次列表遍历 + Owner 类型判断，不创建/不修改任何对象；异常或列表不可用返回 -1。
+    private static void PhaseTraceCountProjectiles(out int enemy, out int player, out int other)
+    {
+        enemy = -1;
+        player = -1;
+        other = -1;
+        try
+        {
+            System.Collections.ObjectModel.ReadOnlyCollection<Projectile> live = StaticReferenceManager.AllProjectiles;
+            if (live == null) return;
+            int total = live.Count;
+            int enemyCount = 0, playerCount = 0;
+            for (int i = 0; i < total; i++)
+            {
+                Projectile projectile = live[i];
+                if (projectile == null) continue;
+                GameActor owner = projectile.Owner;
+                if (owner is PlayerController) playerCount++;
+                else if (owner is AIActor) enemyCount++;
+            }
+            int otherCount = total - enemyCount - playerCount;
+            if (otherCount < 0) return;
+            enemy = enemyCount;
+            player = playerCount;
+            other = otherCount;
+        }
+        catch (Exception)
+        {
+            enemy = -1;
+            player = -1;
+            other = -1;
+        }
     }
 
     // #302 帧尾：常驻协程仅在 ETGM_PHASE_TRACE=1 时启动；关闭后自然退出。复用同一
