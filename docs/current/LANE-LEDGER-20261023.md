@@ -710,6 +710,18 @@
 - **判词（次要证据）**：**`OBSERVED(projectile-density-excluded: Spearman(total projectiles, preRender) 0.233 overall but -0.018 within long frames; 70/97 long frames have zero enemy projectiles; GC-drop coincidence 65/97 reproduced)`**；结论句「**#23 的卡顿不是弹幕密度驱动**」；**只报相关、不写因果**；`productAcceptance=false`；与 §19.38 方向一致（弹幕密度非主因）。
 - `productAcceptance=false`；未做任何 git 写操作。
 
+### 19.43 atlas-c 回执（35 列 mod 分配归因：mod ≈9.3% 份额、与长帧无实质关联；含前序 INVALID 自检留档）
+
+- **前序 INVALID 自检（留档，不改写）**：`native-20261023-1649-selfcheck35`（16:49:06→16:50:02、childExit=0、case `7055C0FA…/108,694 B`；FT **2,409 行 / 25.57 s**、PT **2,409 行 / 35 列**；`modAllocKb` **−1 = 2,409（全不可用）**）⇒ **`INVALID(selfcheck-35: modAllocKb always -1 due to nesting precondition; sampling itself succeeded)`**；成因为 `modInside` 嵌套前置条件在真机恒 false（`tests/RealPlayFramePhase.cs:753`）。**r17（`272d812`）已修复，本节以下为修复后正向数据**。
+- **归因窗**：`build/lane-302/native-20261023-1654-modalloc`（**35 列**，产品 `54EB31AA…`、Full + phase env）；`FT` = **`6B005134…/3,152,072 B`**、**29,842 行**、**warm 29,649**、span 370.0 s、`>50` **130**、**`>100` = 77（`0.260%`）**；`PT` = **`88AE775B…/5,882,801 B`**、**29,842 行 / 35 列**、**long 77**、**classify compute 75 / waiting 2**、maxPhase **preRender 51 / probeLate 13 / otherUpdate 11 / unaccounted 2**；status = **`DB9BA317…/1,016 B`**；case = **`B6CB4937…/111,652 B`**、`NATIVE_OBSERVED_REVIEW_REQUIRED`；截图 **646**（现盘核）。
+- **分配份额（关键）**：全窗 `modAllocKb` **正分配合计 1,534.8 MB** vs 同窗**正向堆增量合计 16,521.4 MB** ⇒ **mod 占 ≈ 9.3%**；mod 正分配 **p50 20 KB/帧、p95 324 KB/帧**；另有**负数合计 −1,774.3 MB**，其中 **8 帧 < −1 MB**（**回收发生在 mod Update 括号内**）。
+- **相关性（只报相关）**：**`Spearman(modAllocKb, preRender) = 0.086`**、**`(total) = 0.136`**、**`(modHookMs) = 0.287`**；**长帧 `modAllocKb` 中位 8 KB**（均值被 8 个回收帧拉成 **−14,055 KB**）；**长帧 `modAllocKb` p50 8 KB vs 正常帧 20 KB**；**长帧中 `alloc > 1 MB` 仅 2/77**；**top alloc 帧（f7637 3,264 KB/31.9 ms、f8731 3,228/14.8、f9985 3,208/13.1、f26670 3,208/21.3）都不是长帧** ⇒ **帧分配与长帧无实质关联**。
+- **GC 群**：**59 / 77 长帧 ±50 ms 伴随堆下降（77%）**；**GC 群长帧 `modAllocKb` 均值 −18,892 KB** ⇒ **回收多发生在 mod Update 时间窗内，但触发回收的分配主体不是 mod**（mod 仅 9.3%）。
+- **判词（只报相关）**：**`OBSERVED(mod-alloc-share: mod accounts for ~9.3% of gross positive heap delta (1,534.8/16,521.4 MB); median 20KB/frame, p95 324KB/frame; GC-group long frames show negative modAllocKb (-18,892KB mean) i.e. collection inside mod update window)`** + **`OBSERVED(mod-alloc-correlation: Spearman(modAllocKb, preRender)=0.086, total=0.136, modHookMs=0.287; long-frame alloc p50 8KB vs normal 20KB; only 2/77 long frames >1MB; top-alloc frames are normal-length ⇒ no material association with long frames)`**。
+- **结论面**：**mod 不是分配主体（≈9%）**，**GC 暂停主要由游戏/引擎分配驱动**；**mod 侧池化只能边际改善（估计 ≤10% 回收频次）**，**不能消除卡顿**；与 §19.42 的 GC 相关结论并列（**#23 卡顿非弹幕驱动、亦非 mod 分配驱动**）；`productAcceptance=false`。
+- **口径备注（我的独立复算）**：`modAllocKb` **−1 = 0**（非加载帧）；**p50 20 / p95 308 / p99 548 / max 25,972 KB**（全有效值口径，含 8 个大负值）；**均值 −8.3 KB**（全有效值）vs **正分配口径均值 53.0 KB/帧**；**长帧 p50 8 / p95 483（插值口径）**、`>1 MB` **2/77**；与 Lead 的 **p95 324 / 长帧 p95 324** 及 **−1 仅 8 行** 的表述差异来自**分位算法与「负值/`-1`」命名口径**，**以判词所列官方值为准**。
+- 未做任何 git 写操作。
+
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
