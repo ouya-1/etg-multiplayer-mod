@@ -590,8 +590,21 @@
 - **阶段量级（长帧均值）**：preRender **113.6** / probeLate **66.5** / unaccounted **41.9** / modHook **14.5** / renderCpu **0.1** ms；**三可用段占比**：preRender **51.1%** / probeLate **30.0%** / renderCpu **0.0%** / unaccounted **18.9%**（**≥10 s 的 118 帧**：**58.2 / 29.0 / 0.0 / 12.8**）。
 - **判词**：**`OBSERVED(phase-trace: long frames compute-suspected / preRender-dominant)`** —— **不写等待因果**；`productAcceptance=false`。
 - **限制**：**`UNCOVERED(phase-trace-patches-2-of-4)`**；**`unaccounted` 含未测 `Update` 段，不得直接当等待**；**截图 0**（`UNCOVERED(screenshots-missing)`，`SHOTS-RECEIPT` 8 B）。
-- **备注**：本节为**第一窗**（旧探针）；**对照窗与第二窗结果稍后补**入本节后再一次性提交。
+- **备注**：本节为**第一窗**（旧探针）；**截图 0 的成因与轻/Full 探针对照见 §19.34**；第二窗（`native-20261023-1457-phase2`）数据待报入。
 - 未做任何 git 写操作。
+### 19.34 atlas-c 回执（#302 轻探针 v3 终值：长帧在轻探针下仍存在 ⇒ observer effect 不成立）
+
+- **v3 对照窗终值**：`build/lane-302/control-light-20261023-1459-v3`；**B `done = PASS real play`**、产品 **`54EB31AA…`**、**`probeProfile = Performance`（无 phase env）**；**span 415.3 s**、**warm 33,771 帧**（loading 193）、**截图 771**（`SHOTS-RECEIPT` = `SHOTS count=771 pid=28808` ⇒ **`deviation(shots-no-pid)` 在本窗已修复**）。
+- **对照（`t > 10 s` 去启动段口径）**：**v3 轻探针 `>100 ms` = 95 / 33,524 = `0.283%`**、`>50 ms` = 142（`0.424%`）、**max 675.7 ms**；**Full 1438 同口径 `>100 ms` = 118 / 29,877 = `0.395%`**、`>50 ms` = 168（`0.562%`）、max **583.2 ms**；两窗各有 **5 个启动期长帧（5–7 s）**。
+- **结论**：**长帧在轻探针下同样存在 ⇒ observer effect 不成立** —— **`OBSERVED(light-profile-long-frames: 0.283% vs Full 0.395%)`**；**Full ≈ 1.4×**，**相关不因果**。**`UNCOVERED(observer-effect-untested)` → `RESOLVED(observer-effect-excluded: long frames persist under light probe)`**。
+- **口径备注（两套数不混用）**：前次收口复算口径为「覆盖 408.2 s / 非加载 33,098 / `>100` 99（0.30%）/ `>50` 147 / mean 12.055 ms」；本节对照改用 **`t > 10 s` 去启动段**口径（33,524 / 95 / 0.283%）。两者**裁边方式不同**，**以本节「`t > 10 s` 同口径」对照为准**；现盘 raw（不裁边）B 侧 = 33,965 行 / 非加载 **33,771**（与 warm 一致）/ `>100` 100 / `>50` 149。
+- **保留**：**`CORRECTION(premature-truncation-judgment: mid-window snapshot)`**（27.6 s / 2,106 帧为中途快照）；**`CORRECTION(light-window-startup-only)`**（对 **1-floor 轻窗仍成立**）；**`UNCOVERED(small-sample:5)`** —— **仅作历史**（control v1/v2 的 5 帧），**对 v3（95 帧）不适用、撤销**。
+- **Full 窗与第一窗结论不变**：1438 窗 **123 / 30,148 = 0.41%**；第一窗四值（raw compute 114 / waiting 9 → 映射 compute 114 / waiting 0 / unaccounted 9；**preRender 51.1% / probeLate 30.0%**）保留，标 **`UNCOVERED(phase-trace-patches-2-of-4)`**。
+- **phase2 仅作参考**：`patches.installed = 4`、`overhead 1.59 µs/帧`、`fixedUpdate = missing`；~2,333 帧 / ~27 s、longFrame 5（全在 t≈5–13 s 启动段）⇒ **不作结论**。
+- **减负窗（Full + `ETGM_PROBE_CHUNKS=0`）不再需要**；**GPU-only WPR 窗（Lead 排）结果另记**。
+- **产物 SHA（现盘核）**：`native/B/frame-times.tsv` = **`009239AB…AA3F53F9` / 3,613,788 B**；`case-result.json` = **`A252A0D1…A20FCA33` / 111,664 B**（`status = NATIVE_OBSERVED_REVIEW_REQUIRED`）；`-capture/SHOTS-INDEX.jsonl` = **`9C96BA35…9FB43A8D` / 147,159 B**。
+- `productAcceptance=false`；未做任何 git 写操作。
+
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
