@@ -689,6 +689,27 @@
 - **判词**：**`OBSERVED(main-thread-cpu-bound: long frames mainCpu/total p50=0.98, wallMinusCpu 3.4ms ⇒ main thread CPU-bound; preRender 109.9ms dominant; heap-drop coincidence 61/102, correlation only)`** —— **不写因果**；`productAcceptance=false`。
 - **口径备注（官方 vs 复算）**：`preRender` **官方 109.87** 与 Lead 判词 `109.9` 一致；**我复算 112.54 系把 2 个 `-1` 行**（85 帧中 83 个有效）**从分母剔除**，官方按 **85 帧分母**（`-1` 计 0）⇒ **112.54 × 83/85 ≈ 109.9**，**以官方 109.87 为准**；`total p95` 官方 543.615 与我按插值算的 540.644 属分位算法差异，**以官方为准**；`UNCOVERED(main-thread-cpu-not-separable)` **不适用**（六列 `-1` 计数均 0/29,688）。
 - 未做任何 git 写操作。
+### 19.42 atlas-c 回执（GC 主证据 + 长帧双群分层：GC 关联群 vs 页错误暴风群；只报相关）
+
+- **数据源**：MAINCPU 窗 `build/lane-302/native-20261023-1619-maincpu`（**29,495 帧 / 85 长帧 / 371 s**，31 列）；`heapBytes` = **`GC.GetTotalMemory(false)`**（探针既有列，非新增）；`> 1 MB` 堆下降 **103 次**（视作回收事件）。
+- **主证据（富集）**：**59 / 85 长帧在 ±50 ms 内伴随一次堆下降**；**±100 ms 命中 59/103 = 57%**（**随机基线 ≈5%**）⇒ **富集 12.5×**；**±300 ms 富集 4.3×**；**长帧所在秒分配 96.6 MB/s vs 其它秒 42.2 MB/s（2.3×）**；全窗帧间 `heapBytes` 增量 **p95 2.5 MB/帧**，**29,357 / 29,494 帧有正分配**。
+- **分层①：GC 关联群（n = 59，占 59/85）**：**`total` 均值 162 ms**、`preRender` **109**、`renderPresent` **28**、`otherUpdate` **15**、`probeLate` **33**、**`pageFaults` 仅 137**；**时间分布 42–355 s（覆盖整窗）**。
+- **分层②：非 GC 群（n = 26）**：**`total` 均值 404 ms**（含 **1.95 s**、**1.04 s** 两个极值）、`preRender` **113**、`renderPresent` **92**、`otherUpdate` **72**、`probeLate` **165**、**`pageFaults` 均值 18,035（≈131× GC 群）**；**时间点集中在启动 5–7 s 与离散时刻**（30/31/64/65/91/97/104/110/171/208/236/242/243/248/260/266/330/331/349 s）。
+- **判词（两句，只报相关）**：
+  - **`OBSERVED(gc-pause-correlation: 59 long frames coincide with >=1MB heap drop within 50ms; pageFaults low (mean 137); total mean 162ms)`**
+  - **`OBSERVED(pagefault-storm-long-frames: 26 long frames without heap drop, pageFaults mean 18,035 (~131x), total mean 404ms incl. 1.95s/1.04s extremes; renderPresent 92/otherUpdate 72/probeLate 165)`**
+- **局限**：① **无 GC 暂停时长直采**（Boehm 回收暂停仍属**待验证机制**，不能据此认定 GC 暂停即主因）② 非 GC 群 **`probeLate` 165 ms 可能含探针自伤**（大日志事件）⇒ **见 `PROBELATE-BUDGET` 限定（`102F146E…/7,993 B`）** ③ `pageFaults` 为**计数口径**（非时长/带宽），跨群比较只作量级参考；**两句判词均不写因果**。④ **`UNCOVERED(mod-vs-game-allocation-attribution: vanilla+probe control not supported by current harness; would require stub plugin + single-end mode + probe decoupling)`** —— 依据 prometheus 可行性评估：`ProductPath` 为 **Mandatory**、探针 `[BepInDependency(EtgMultiplayerPlugin.PluginGuid)]` 且硬引用 `EtgMultiplayerPlugin.Instance` / `RealPlayInstrumentation.Install(typeof(EtgMultiplayerPlugin))`、`RoleCount` 校验 **2..4**、`FloorProgression` 要求双端 ⇒ **当前入口无法做「无产品 mod、仅探针」对照**（**不实现**）。
+- **口径备注（我的独立复算，方向一致）**：GC 群 59 / 非 GC 群 26（±50 ms 判定）；GC 群 total **161.5**、pageFaults **137.2**；非 GC 群 total **404.3**、renderPresent **91.7**、otherUpdate **71.7**、probeLate **165.3**、pageFaults **18,034.8** —— 与官方一致（preRender 非 GC 群我算 **122.0** vs 官方 **113**，差异来自 `-1` 剔除口径，**以官方为准**）。
+- **次要证据：弹丸密度（PROJ34 窗，34 列）** —— `build/lane-302/native-20261023-1635-proj34`；**起止 16:35:12.65 → 16:42:30.66**、`childExit = 0`；case **`6B8E0D44…/111,650 B`**、`NATIVE_OBSERVED_REVIEW_REQUIRED`；**FT 28,827 行 / non 28,634**、**p50 11.865 / p95 19.140 / p99 30.437 / max 1,856.816 ms**、`>50` **157**、**`>100` = 97**（loading 193）；**PT 28,827 行 / 34 列**、**long 97**、**classify compute 95 / waiting 2**；SHA：FT `5E372A8B…/3,060,966 B`、PT `8F7BAA83…/5,495,738 B`、status `C5118B44…/988 B`（现盘核）。
+- **弹丸列有效性**：`enemyProjectiles` **−1 = 0**、`>0` **5,089**、max **463**；`playerProjectiles` **−1 = 0**、`>0` **10,186**、max **15**；`otherProjectiles` **−1 = 0**、`>0` **0**、max **0**（本窗无 third-party owner）⇒ **计数样本真实、非全 0**。
+- **密度分布**：总弹丸 **p50 0 / p95 26 / max 467**；**长帧（`total > 100`）p50 1 / p95 31 / max 256** vs 正常帧 p50 0 / p95 26 ⇒ **长帧并不更密**；**97 长帧中 70 帧 `enemyProjectiles = 0`**（**绝大多数卡顿无任何敌弹**）。
+- **相关性**：**Spearman（总弹丸, `preRender`）= 0.2332（全窗）**、**（总弹丸, `total`）= 0.4511（全窗）**、**长帧子集（n=97）内 = −0.0175** ⇒ **长帧内部无正相关**。
+- **分桶**：`preRender` p95 随密度 **6.70 / 6.80 / 7.04 / 7.11 / 7.63 / 8.40 ms**（桶 0 / 1–10 / 11–50 / 51–100 / 101–200 / 201–500）；而 **`preRender > 50 ms` 占比低密度桶最高（0 桶 0.305%、1–10 桶 0.608%、11–50 桶 0.581%、≥51 桶全 0）**；**长帧率分桶 0.297% / 0.524% / 0.971% / 0.000% / 0.539%**（**非单调**）⇒ **重尾不能由高弹幕密度解释**。
+- **GC 相关性复现**：本窗 **113 次堆下降**（官方口径），**65 / 97 长帧 ±50 ms 内伴随回收（67%，与 MAINCPU 窗 69% 一致）**；**我按全行口径复算为 120 次下降、65/97 = 67%**（差异同前：是否排除 loading 帧，**以官方 113 为准**）。
+- **`probeLate` 自伤检查**：长帧 `probeLate` **中位 0.13 ms**（**均值 75.4 由离群拉高**）⇒ **遍历未放大自伤**，与 `PROBELATE-BUDGET` 的限定一致。
+- **判词（次要证据）**：**`OBSERVED(projectile-density-excluded: Spearman(total projectiles, preRender) 0.233 overall but -0.018 within long frames; 70/97 long frames have zero enemy projectiles; GC-drop coincidence 65/97 reproduced)`**；结论句「**#23 的卡顿不是弹幕密度驱动**」；**只报相关、不写因果**；`productAcceptance=false`；与 §19.38 方向一致（弹幕密度非主因）。
+- `productAcceptance=false`；未做任何 git 写操作。
+
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
