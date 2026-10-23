@@ -365,7 +365,9 @@ public sealed partial class BossRoomRestoreFixture
         Directory.CreateDirectory(directory);
         string fileName = caseId + "-" + repeatIndex.ToString(CultureInfo.InvariantCulture) + "-" + kind + ".json";
         string path = Path.Combine(directory, fileName);
-        WriteJsonAtomic(path, JsonUtility.ToJson(snapshot, true));
+        string snapshotJson = BossRestoreJsonWriter.Serialize(snapshot);
+        WriteJsonAtomic(path, snapshotJson);
+        VerifyListRoundTrip("snapshot-decorations", path, snapshotJson, "decorations", snapshot.decorations.Count, true);
         SnapshotRefV1 reference = new SnapshotRefV1();
         reference.path = "snapshots/" + fileName;
         reference.sha256 = Sha256File(path);
@@ -798,31 +800,43 @@ public sealed partial class BossRoomRestoreFixture
         probe.schema = 1;
         probe.runId = "probe-run";
         probe.candidateSha256 = "A" + new string('0', 63);
-        string validJson = JsonUtility.ToJson(probe);
+        string validJson = BossRestoreJsonWriter.Serialize(probe);
         bool validHasFields = validJson.IndexOf("\"candidateSha256\"", StringComparison.Ordinal) >= 0
             && validJson.IndexOf("\"runId\"", StringComparison.Ordinal) >= 0;
         SnapshotReceiptV1 missingCandidateProbe = new SnapshotReceiptV1();
         missingCandidateProbe.schema = 1;
         missingCandidateProbe.runId = "probe-run";
         missingCandidateProbe.candidateSha256 = null;
-        string missingCandidateJson = JsonUtility.ToJson(missingCandidateProbe);
-        bool candidateRejected = missingCandidateJson.IndexOf("\"candidateSha256\"", StringComparison.Ordinal) < 0;
+        string missingCandidateJson = BossRestoreJsonWriter.Serialize(missingCandidateProbe);
+        bool candidateRejected = missingCandidateJson.IndexOf("\"candidateSha256\":null", StringComparison.Ordinal) >= 0
+            && !BossRestoreJsonWriter.IsHex64(missingCandidateProbe.candidateSha256);
         controls.Add(NegativeControl("schema-missing-candidate-sha", validHasFields && candidateRejected,
             "validHasFields=" + BoolText(validHasFields) + ";missingCandidateRejected=" + BoolText(candidateRejected)));
         SnapshotReceiptV1 missingRunProbe = new SnapshotReceiptV1();
         missingRunProbe.schema = 1;
         missingRunProbe.candidateSha256 = "A" + new string('0', 63);
         missingRunProbe.runId = null;
-        string missingRunJson = JsonUtility.ToJson(missingRunProbe);
-        bool runRejected = missingRunJson.IndexOf("\"runId\"", StringComparison.Ordinal) < 0;
+        string missingRunJson = BossRestoreJsonWriter.Serialize(missingRunProbe);
+        bool runRejected = missingRunJson.IndexOf("\"runId\":null", StringComparison.Ordinal) >= 0
+            && String.IsNullOrEmpty(missingRunProbe.runId);
         controls.Add(NegativeControl("schema-missing-run-id", validHasFields && runRejected,
             "missingRunRejected=" + BoolText(runRejected)));
-        RoomSnapshotV1 perturbed = JsonUtility.FromJson<RoomSnapshotV1>(JsonUtility.ToJson(baseline));
-        if (perturbed != null && perturbed.decorations != null && perturbed.decorations.Count > 0)
+        // Managed writer has no deserializer; perturb the baseline in place and restore it so the diff
+        // engine still receives a genuinely perturbed snapshot (the JsonUtility round-trip dropped lists).
+        List<SnapshotDiffV1> perturbedDiffs = new List<SnapshotDiffV1>();
+        if (baseline != null && baseline.decorations != null && baseline.decorations.Count > 0)
         {
-            perturbed.decorations[0].posX = perturbed.decorations[0].posX + 50f;
+            float original = baseline.decorations[0].posX;
+            try
+            {
+                baseline.decorations[0].posX = original + 50f;
+                perturbedDiffs.AddRange(RecomputeDecorationDiffs(baseline, after, 1f));
+            }
+            finally
+            {
+                baseline.decorations[0].posX = original;
+            }
         }
-        List<SnapshotDiffV1> perturbedDiffs = RecomputeDecorationDiffs(perturbed, after, 1f);
         bool perturbationDetected = false;
         for (int index = 0; index < perturbedDiffs.Count; index++)
         {

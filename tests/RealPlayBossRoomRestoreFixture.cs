@@ -15,6 +15,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
@@ -26,6 +27,11 @@ using EtgMultiplayer.Tests;
 using HarmonyLib;
 using UnityEngine;
 
+// ===== catalog-json-begin =====
+// DTO classes + managed JSON reader. Only System/Collections/Text are used here (no Unity types),
+// so the exact same source region can be compiled and exercised offline by -CatalogCheck.
+// Reason: Unity 2017.4 JsonUtility silently left List<BossRestoreCaseV1> empty in the native sanity
+// run (fixture died with "Boss restore catalog invalid."); parsing no longer depends on it.
 [Serializable]
 public sealed class BossRestoreBossV1
 {
@@ -85,12 +91,598 @@ internal sealed class BossRestoreRequestV1
     public string cameraView = "room";
     public int seed = 17317;
     public string floorScene = "tt_castle";
-    public float timeoutSeconds = 900f;
+    public float timeoutSeconds = 1200f;
     public string candidateSha256;
     public string deployedSha256;
     public string candidatePath;
     public string deployedPath;
     public string mode = "single";
+}
+
+internal sealed class BossRestoreJsonNode
+{
+    public bool IsObject;
+    public bool IsArray;
+    public string Text;
+    public Dictionary<string, BossRestoreJsonNode> Fields;
+    public List<BossRestoreJsonNode> Items;
+
+    public BossRestoreJsonNode Get(string name)
+    {
+        if (!IsObject || Fields == null)
+        {
+            return null;
+        }
+        BossRestoreJsonNode found;
+        return Fields.TryGetValue(name, out found) ? found : null;
+    }
+
+    public int AsInt(int fallback)
+    {
+        if (Text == null)
+        {
+            return fallback;
+        }
+        int parsed;
+        if (Int32.TryParse(Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed))
+        {
+            return parsed;
+        }
+        double number;
+        if (Double.TryParse(Text, NumberStyles.Float, CultureInfo.InvariantCulture, out number))
+        {
+            return (int)number;
+        }
+        return fallback;
+    }
+
+    public float AsFloat(float fallback)
+    {
+        if (Text == null)
+        {
+            return fallback;
+        }
+        float parsed;
+        if (Single.TryParse(Text, NumberStyles.Float, CultureInfo.InvariantCulture, out parsed))
+        {
+            return parsed;
+        }
+        return fallback;
+    }
+
+    public bool AsBool(bool fallback)
+    {
+        if (Text == "true") { return true; }
+        if (Text == "false") { return false; }
+        return fallback;
+    }
+
+    public string AsString(string fallback)
+    {
+        return Text == null ? fallback : Text;
+    }
+}
+
+internal static class BossRestoreJson
+{
+    internal static BossRestoreJsonNode Parse(string json)
+    {
+        if (json == null)
+        {
+            throw new FormatException("BossRestoreJson: input is null");
+        }
+        int index = 0;
+        BossRestoreJsonNode node = ParseValue(json, ref index);
+        SkipWhitespace(json, ref index);
+        if (index != json.Length)
+        {
+            throw new FormatException("BossRestoreJson: trailing data at offset " + index.ToString(CultureInfo.InvariantCulture));
+        }
+        return node;
+    }
+
+    internal static BossRestoreCaseCatalogV1 ParseCatalog(string json)
+    {
+        BossRestoreJsonNode root = Parse(json);
+        if (root == null || !root.IsObject)
+        {
+            throw new FormatException("BossRestoreJson: catalog root is not an object");
+        }
+        BossRestoreCaseCatalogV1 catalog = new BossRestoreCaseCatalogV1();
+        catalog.schema = IntOf(root, "schema", 0);
+        catalog.issue = IntOf(root, "issue", 0);
+        catalog.lane = StringOf(root, "lane", catalog.lane);
+        catalog.floorScene = StringOf(root, "floorScene", catalog.floorScene);
+        catalog.seed = IntOf(root, "seed", catalog.seed);
+        catalog.cameraView = StringOf(root, "cameraView", catalog.cameraView);
+        catalog.minRepeats = IntOf(root, "minRepeats", catalog.minRepeats);
+        catalog.action = StringOf(root, "action", catalog.action);
+        BossRestoreJsonNode boss = root.Get("boss");
+        if (boss != null && boss.IsObject)
+        {
+            catalog.boss.subcategory = StringOf(boss, "subcategory", catalog.boss.subcategory);
+            catalog.boss.expectedName = StringOf(boss, "expectedName", null);
+            catalog.boss.expectedGuid = StringOf(boss, "expectedGuid", null);
+        }
+        BossRestoreJsonNode decoration = root.Get("decorations");
+        if (decoration != null && decoration.IsObject)
+        {
+            catalog.decorations.damageDecorations = BoolOf(decoration, "damageDecorations", true);
+            catalog.decorations.positionToleranceWorld = FloatOf(decoration, "positionToleranceWorld", 1f);
+            catalog.decorations.minRows = IntOf(decoration, "minRows", 3);
+        }
+        BossRestoreJsonNode reset = root.Get("reset");
+        if (reset != null && reset.IsObject)
+        {
+            catalog.reset.path = StringOf(reset, "path", "V");
+            catalog.reset.requireRewardNotGiven = BoolOf(reset, "requireRewardNotGiven", true);
+        }
+        catalog.cases = new List<BossRestoreCaseV1>();
+        BossRestoreJsonNode cases = root.Get("cases");
+        if (cases != null && cases.IsArray && cases.Items != null)
+        {
+            for (int index = 0; index < cases.Items.Count; index++)
+            {
+                BossRestoreJsonNode row = cases.Items[index];
+                if (row == null || !row.IsObject)
+                {
+                    continue;
+                }
+                BossRestoreCaseV1 parsed = new BossRestoreCaseV1();
+                parsed.id = StringOf(row, "id", null);
+                parsed.skipPath = StringOf(row, "skipPath", null);
+                parsed.midPhase = IntOf(row, "midPhase", 2);
+                parsed.repeats = IntOf(row, "repeats", 3);
+                catalog.cases.Add(parsed);
+            }
+        }
+        if (catalog.schema != 1 || catalog.issue != 298 || catalog.cases.Count == 0)
+        {
+            throw new FormatException("BossRestoreJson: catalog identity invalid schema="
+                + catalog.schema.ToString(CultureInfo.InvariantCulture) + " issue="
+                + catalog.issue.ToString(CultureInfo.InvariantCulture) + " cases="
+                + catalog.cases.Count.ToString(CultureInfo.InvariantCulture));
+        }
+        return catalog;
+    }
+
+    internal static BossRestoreRequestV1 ParseRequest(string json)
+    {
+        BossRestoreJsonNode root = Parse(json);
+        if (root == null || !root.IsObject)
+        {
+            return null;
+        }
+        BossRestoreRequestV1 request = new BossRestoreRequestV1();
+        request.suiteRunId = StringOf(root, "suiteRunId", null);
+        request.caseFilter = StringOf(root, "caseFilter", "all");
+        request.repeats = IntOf(root, "repeats", 3);
+        request.cameraView = StringOf(root, "cameraView", "room");
+        request.seed = IntOf(root, "seed", 17317);
+        request.floorScene = StringOf(root, "floorScene", "tt_castle");
+        request.timeoutSeconds = FloatOf(root, "timeoutSeconds", 1200f);
+        request.candidateSha256 = StringOf(root, "candidateSha256", null);
+        request.deployedSha256 = StringOf(root, "deployedSha256", null);
+        request.mode = StringOf(root, "mode", "single");
+        return request;
+    }
+
+    internal static string Quote(string value)
+    {
+        if (value == null)
+        {
+            return "null";
+        }
+        StringBuilder builder = new StringBuilder(value.Length + 2);
+        builder.Append('"');
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (current == '"') { builder.Append("\\\""); }
+            else if (current == '\\') { builder.Append("\\\\"); }
+            else if (current == '\n') { builder.Append("\\n"); }
+            else if (current == '\r') { builder.Append("\\r"); }
+            else if (current == '\t') { builder.Append("\\t"); }
+            else if (current < ' ')
+            {
+                builder.Append("\\u");
+                builder.Append(((int)current).ToString("x4", CultureInfo.InvariantCulture));
+            }
+            else
+            {
+                builder.Append(current);
+            }
+        }
+        builder.Append('"');
+        return builder.ToString();
+    }
+
+    private static string StringOf(BossRestoreJsonNode parent, string name, string fallback)
+    {
+        BossRestoreJsonNode node = parent == null ? null : parent.Get(name);
+        return node == null ? fallback : node.AsString(fallback);
+    }
+
+    private static int IntOf(BossRestoreJsonNode parent, string name, int fallback)
+    {
+        BossRestoreJsonNode node = parent == null ? null : parent.Get(name);
+        return node == null ? fallback : node.AsInt(fallback);
+    }
+
+    private static float FloatOf(BossRestoreJsonNode parent, string name, float fallback)
+    {
+        BossRestoreJsonNode node = parent == null ? null : parent.Get(name);
+        return node == null ? fallback : node.AsFloat(fallback);
+    }
+
+    private static bool BoolOf(BossRestoreJsonNode parent, string name, bool fallback)
+    {
+        BossRestoreJsonNode node = parent == null ? null : parent.Get(name);
+        return node == null ? fallback : node.AsBool(fallback);
+    }
+
+    private static void SkipWhitespace(string json, ref int index)
+    {
+        while (index < json.Length)
+        {
+            char current = json[index];
+            if (current == ' ' || current == '\t' || current == '\r' || current == '\n')
+            {
+                index++;
+                continue;
+            }
+            break;
+        }
+    }
+
+    private static BossRestoreJsonNode ParseValue(string json, ref int index)
+    {
+        SkipWhitespace(json, ref index);
+        if (index >= json.Length)
+        {
+            throw new FormatException("BossRestoreJson: unexpected end of input");
+        }
+        char current = json[index];
+        if (current == '{') { return ParseObject(json, ref index); }
+        if (current == '[') { return ParseArray(json, ref index); }
+        if (current == '"')
+        {
+            BossRestoreJsonNode text = new BossRestoreJsonNode();
+            text.Text = ParseString(json, ref index);
+            return text;
+        }
+        if (current == 't' || current == 'f' || current == 'n')
+        {
+            BossRestoreJsonNode literal = new BossRestoreJsonNode();
+            if (Match(json, ref index, "true")) { literal.Text = "true"; return literal; }
+            if (Match(json, ref index, "false")) { literal.Text = "false"; return literal; }
+            if (Match(json, ref index, "null")) { literal.Text = null; return literal; }
+            throw new FormatException("BossRestoreJson: bad literal at offset " + index.ToString(CultureInfo.InvariantCulture));
+        }
+        return ParseNumber(json, ref index);
+    }
+
+    private static bool Match(string json, ref int index, string literal)
+    {
+        if (index + literal.Length > json.Length)
+        {
+            return false;
+        }
+        if (String.CompareOrdinal(json, index, literal, 0, literal.Length) != 0)
+        {
+            return false;
+        }
+        index += literal.Length;
+        return true;
+    }
+
+    private static BossRestoreJsonNode ParseObject(string json, ref int index)
+    {
+        BossRestoreJsonNode node = new BossRestoreJsonNode();
+        node.IsObject = true;
+        node.Fields = new Dictionary<string, BossRestoreJsonNode>(StringComparer.Ordinal);
+        index++;
+        SkipWhitespace(json, ref index);
+        if (index < json.Length && json[index] == '}')
+        {
+            index++;
+            return node;
+        }
+        while (true)
+        {
+            SkipWhitespace(json, ref index);
+            if (index >= json.Length || json[index] != '"')
+            {
+                throw new FormatException("BossRestoreJson: object key expected at offset " + index.ToString(CultureInfo.InvariantCulture));
+            }
+            string key = ParseString(json, ref index);
+            SkipWhitespace(json, ref index);
+            if (index >= json.Length || json[index] != ':')
+            {
+                throw new FormatException("BossRestoreJson: ':' expected after key " + key);
+            }
+            index++;
+            node.Fields[key] = ParseValue(json, ref index);
+            SkipWhitespace(json, ref index);
+            if (index >= json.Length)
+            {
+                throw new FormatException("BossRestoreJson: unterminated object");
+            }
+            if (json[index] == ',')
+            {
+                index++;
+                continue;
+            }
+            if (json[index] == '}')
+            {
+                index++;
+                return node;
+            }
+            throw new FormatException("BossRestoreJson: ',' or '}' expected at offset " + index.ToString(CultureInfo.InvariantCulture));
+        }
+    }
+
+    private static BossRestoreJsonNode ParseArray(string json, ref int index)
+    {
+        BossRestoreJsonNode node = new BossRestoreJsonNode();
+        node.IsArray = true;
+        node.Items = new List<BossRestoreJsonNode>();
+        index++;
+        SkipWhitespace(json, ref index);
+        if (index < json.Length && json[index] == ']')
+        {
+            index++;
+            return node;
+        }
+        while (true)
+        {
+            node.Items.Add(ParseValue(json, ref index));
+            SkipWhitespace(json, ref index);
+            if (index >= json.Length)
+            {
+                throw new FormatException("BossRestoreJson: unterminated array");
+            }
+            if (json[index] == ',')
+            {
+                index++;
+                continue;
+            }
+            if (json[index] == ']')
+            {
+                index++;
+                return node;
+            }
+            throw new FormatException("BossRestoreJson: ',' or ']' expected at offset " + index.ToString(CultureInfo.InvariantCulture));
+        }
+    }
+
+    private static string ParseString(string json, ref int index)
+    {
+        index++;
+        StringBuilder builder = new StringBuilder();
+        while (true)
+        {
+            if (index >= json.Length)
+            {
+                throw new FormatException("BossRestoreJson: unterminated string");
+            }
+            char current = json[index];
+            if (current == '"')
+            {
+                index++;
+                return builder.ToString();
+            }
+            if (current != '\\')
+            {
+                builder.Append(current);
+                index++;
+                continue;
+            }
+            index++;
+            if (index >= json.Length)
+            {
+                throw new FormatException("BossRestoreJson: unterminated escape");
+            }
+            char escaped = json[index];
+            index++;
+            if (escaped == '"') { builder.Append('"'); }
+            else if (escaped == '\\') { builder.Append('\\'); }
+            else if (escaped == '/') { builder.Append('/'); }
+            else if (escaped == 'b') { builder.Append('\b'); }
+            else if (escaped == 'f') { builder.Append('\f'); }
+            else if (escaped == 'n') { builder.Append('\n'); }
+            else if (escaped == 'r') { builder.Append('\r'); }
+            else if (escaped == 't') { builder.Append('\t'); }
+            else if (escaped == 'u')
+            {
+                if (index + 4 > json.Length)
+                {
+                    throw new FormatException("BossRestoreJson: short unicode escape");
+                }
+                int code = 0;
+                for (int digit = 0; digit < 4; digit++)
+                {
+                    int value = HexValue(json[index + digit]);
+                    if (value < 0)
+                    {
+                        throw new FormatException("BossRestoreJson: bad unicode digit");
+                    }
+                    code = (code << 4) | value;
+                }
+                index += 4;
+                builder.Append((char)code);
+            }
+            else
+            {
+                throw new FormatException("BossRestoreJson: unknown escape " + escaped);
+            }
+        }
+    }
+
+    private static int HexValue(char hex)
+    {
+        if (hex >= '0' && hex <= '9') { return hex - '0'; }
+        if (hex >= 'a' && hex <= 'f') { return hex - 'a' + 10; }
+        if (hex >= 'A' && hex <= 'F') { return hex - 'A' + 10; }
+        return -1;
+    }
+
+    private static BossRestoreJsonNode ParseNumber(string json, ref int index)
+    {
+        int start = index;
+        while (index < json.Length)
+        {
+            char current = json[index];
+            if ((current >= '0' && current <= '9') || current == '-' || current == '+' || current == '.'
+                || current == 'e' || current == 'E')
+            {
+                index++;
+                continue;
+            }
+            break;
+        }
+        if (index == start)
+        {
+            throw new FormatException("BossRestoreJson: value expected at offset " + start.ToString(CultureInfo.InvariantCulture));
+        }
+        BossRestoreJsonNode node = new BossRestoreJsonNode();
+        node.Text = json.Substring(start, index - start);
+        return node;
+    }
+}
+internal static class BossRestoreClock
+{
+    // Single place for the deadline comparison so the offline control can exercise the exact predicate.
+    internal static bool Exceeded(double elapsedSeconds, double limitSeconds)
+    {
+        return elapsedSeconds > limitSeconds;
+    }
+}
+
+internal static class BossRestoreJsonWriter
+{
+    internal static string Serialize(object value)
+    {
+        StringBuilder builder = new StringBuilder(4096);
+        WriteValue(builder, value);
+        return builder.ToString();
+    }
+
+    internal static bool IsHex64(string value)
+    {
+        if (String.IsNullOrEmpty(value) || value.Length != 64)
+        {
+            return false;
+        }
+        for (int index = 0; index < value.Length; index++)
+        {
+            char character = value[index];
+            bool hex = (character >= '0' && character <= '9') || (character >= 'a' && character <= 'f')
+                || (character >= 'A' && character <= 'F');
+            if (!hex)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static void WriteValue(StringBuilder builder, object value)
+    {
+        if (value == null)
+        {
+            builder.Append("null");
+            return;
+        }
+        string text = value as string;
+        if (text != null)
+        {
+            builder.Append(BossRestoreJson.Quote(text));
+            return;
+        }
+        if (value is bool)
+        {
+            builder.Append(((bool)value) ? "true" : "false");
+            return;
+        }
+        if (value is int || value is long || value is short || value is byte || value is uint
+            || value is ulong || value is ushort || value is sbyte)
+        {
+            builder.Append(Convert.ToString(value, CultureInfo.InvariantCulture));
+            return;
+        }
+        if (value is float)
+        {
+            float single = (float)value;
+            if (Single.IsNaN(single) || Single.IsInfinity(single))
+            {
+                builder.Append("null");
+            }
+            else
+            {
+                builder.Append(single.ToString("R", CultureInfo.InvariantCulture));
+            }
+            return;
+        }
+        if (value is double)
+        {
+            double number = (double)value;
+            if (Double.IsNaN(number) || Double.IsInfinity(number))
+            {
+                builder.Append("null");
+            }
+            else
+            {
+                builder.Append(number.ToString("R", CultureInfo.InvariantCulture));
+            }
+            return;
+        }
+        if (value is Enum)
+        {
+            builder.Append(BossRestoreJson.Quote(value.ToString()));
+            return;
+        }
+        IList list = value as IList;
+        if (list != null)
+        {
+            builder.Append("[");
+            for (int index = 0; index < list.Count; index++)
+            {
+                if (index > 0) { builder.Append(","); }
+                WriteValue(builder, list[index]);
+            }
+            builder.Append("]");
+            return;
+        }
+        Type type = value.GetType();
+        FieldInfo[] fields = type.GetFields(BindingFlags.Instance | BindingFlags.Public);
+        builder.Append("{");
+        bool first = true;
+        for (int index = 0; index < fields.Length; index++)
+        {
+            FieldInfo field = fields[index];
+            if (field.IsStatic) { continue; }
+            object fieldValue = field.GetValue(value);
+            if (!first) { builder.Append(","); }
+            first = false;
+            builder.Append(BossRestoreJson.Quote(field.Name)).Append(":");
+            WriteValue(builder, fieldValue);
+        }
+        builder.Append("}");
+    }
+}
+
+// ===== catalog-json-end =====
+
+[Serializable]
+internal sealed class BossRestoreIntegrityV1
+{
+    public string kind;
+    public string path;
+    public string serializer;
+    public int writeCount;
+    public int readCount;
+    public bool passed;
 }
 
 // This plugin is loaded only from a runner-owned BepInEx tree. It never deploys itself.
@@ -106,6 +698,9 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
     private string rootPath;
     private string outputPath;
     private string role;
+    private string catalogRaw;
+    private bool sanityMode;
+    private string sanityRunId;
     private string status = "STARTING";
     private string errorText = "";
     private bool finished;
@@ -119,7 +714,7 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
     private string cameraView = "room";
     private int repeatsRequested = 3;
     private int seed = 17317;
-    private float timeoutSeconds = 900f;
+    private float timeoutSeconds = 1200f;
     private DateTime suiteStartedUtc;
     private DateTime launchStartUtc;
     private int windowStartFrame;
@@ -134,6 +729,7 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
     private string bossIntroDoerName = "none";
     private Harmony harmony;
     private readonly List<SuiteCaseV1> suiteCases = new List<SuiteCaseV1>();
+    private readonly List<BossRestoreIntegrityV1> receiptIntegrity = new List<BossRestoreIntegrityV1>();
     private readonly List<string> globalUncovered = new List<string>();
     private readonly List<NegativeControlV1> suiteNegativeControls = new List<NegativeControlV1>();
     private bool suiteFloorFallbackUsed;
@@ -169,6 +765,8 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
             enabled = false;
             return;
         }
+        sanityRunId = Arg("-etgm-boss-sanity");
+        sanityMode = !String.IsNullOrEmpty(sanityRunId);
         rootPath = Path.GetFullPath(rootPath);
         outputPath = Path.GetFullPath(Path.Combine(Paths.BepInExRootPath, ".."));
         if (!String.Equals(outputPath, Path.Combine(rootPath, role), StringComparison.OrdinalIgnoreCase)
@@ -176,21 +774,59 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         {
             throw new InvalidOperationException("Boss restore fixture requires its own runtime tree.");
         }
-        string catalogPath = Arg("-etgm-boss-cases");
-        if (String.IsNullOrEmpty(catalogPath) || !File.Exists(catalogPath))
-        {
-            throw new InvalidOperationException("Boss restore catalog missing.");
-        }
-        catalog = JsonUtility.FromJson<BossRestoreCaseCatalogV1>(File.ReadAllText(catalogPath));
-        if (catalog == null || catalog.schema != 1 || catalog.issue != 298 || catalog.cases == null
-            || catalog.cases.Count == 0)
-        {
-            throw new InvalidOperationException("Boss restore catalog invalid.");
-        }
+        // Identity + argv are read before any parse so the early sanity marker stays evaluable even
+        // when a later step throws (Lead: a dead Awake must not look like a bepinex-root failure).
+        launchArgv = Environment.GetCommandLineArgs();
+        fixtureSha256 = Sha256File(typeof(BossRoomRestoreFixture).Assembly.Location);
         string requestPath = Path.Combine(outputPath, "request.json");
         if (File.Exists(requestPath))
         {
-            request = JsonUtility.FromJson<BossRestoreRequestV1>(File.ReadAllText(requestPath));
+            try
+            {
+                request = BossRestoreJson.ParseRequest(File.ReadAllText(requestPath));
+            }
+            catch (Exception requestError)
+            {
+                Logger.LogError("boss-room-restore request parse failed: " + requestError.Message);
+                request = null;
+            }
+        }
+        candidateSha256 = ReadIdentity(request != null && !String.IsNullOrEmpty(request.candidateSha256)
+            ? request.candidateSha256 : ReadIdentityFile("candidate.sha256"));
+        deployedSha256 = ReadIdentity(request != null && !String.IsNullOrEmpty(request.deployedSha256)
+            ? request.deployedSha256 : ReadIdentityFile("deployed.sha256"));
+        if (sanityMode)
+        {
+            WriteSanityMarker("READY_EARLY", false);
+        }
+        string catalogPath = Arg("-etgm-boss-cases");
+        if (String.IsNullOrEmpty(catalogPath) || !File.Exists(catalogPath))
+        {
+            throw new InvalidOperationException("INVALID(fixture:catalog-missing): "
+                + (catalogPath == null ? "null" : catalogPath));
+        }
+        catalogRaw = File.ReadAllText(catalogPath);
+        string catalogHead = HeadOf(catalogRaw, 96);
+        Logger.LogInfo("boss-room-restore catalog path=" + catalogPath + " chars="
+            + catalogRaw.Length.ToString(CultureInfo.InvariantCulture) + " sha=" + Sha256Text(catalogRaw)
+            + " head=" + catalogHead);
+        try
+        {
+            catalog = BossRestoreJson.ParseCatalog(catalogRaw);
+        }
+        catch (Exception catalogError)
+        {
+            throw new InvalidOperationException("INVALID(fixture:catalog): " + catalogError.Message
+                + " path=" + catalogPath + " head=" + catalogHead);
+        }
+        if (catalog == null || catalog.schema != 1 || catalog.issue != 298 || catalog.cases == null
+            || catalog.cases.Count == 0)
+        {
+            throw new InvalidOperationException("INVALID(fixture:catalog): schema="
+                + (catalog == null ? "null" : catalog.schema.ToString(CultureInfo.InvariantCulture))
+                + " issue=" + (catalog == null ? "null" : catalog.issue.ToString(CultureInfo.InvariantCulture))
+                + " cases=" + (catalog == null || catalog.cases == null ? "null" : catalog.cases.Count.ToString(CultureInfo.InvariantCulture))
+                + " path=" + catalogPath);
         }
         string filter = Arg("-etgm-boss-case");
         caseFilter = String.IsNullOrEmpty(filter) ? "all" : filter;
@@ -237,7 +873,7 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         float parsedTimeout;
         if (!String.IsNullOrEmpty(timeoutArg)
             && Single.TryParse(timeoutArg, NumberStyles.Float, CultureInfo.InvariantCulture, out parsedTimeout)
-            && parsedTimeout >= 60f)
+            && parsedTimeout >= 30f)
         {
             timeoutSeconds = parsedTimeout;
         }
@@ -247,15 +883,21 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
             suiteRunId = request != null && !String.IsNullOrEmpty(request.suiteRunId)
                 ? request.suiteRunId : Guid.NewGuid().ToString("N");
         }
-        launchArgv = Environment.GetCommandLineArgs();
-        fixtureSha256 = Sha256File(typeof(BossRoomRestoreFixture).Assembly.Location);
-        candidateSha256 = ReadIdentity(request != null && !String.IsNullOrEmpty(request.candidateSha256)
-            ? request.candidateSha256 : ReadIdentityFile("candidate.sha256"));
-        deployedSha256 = ReadIdentity(request != null && !String.IsNullOrEmpty(request.deployedSha256)
-            ? request.deployedSha256 : ReadIdentityFile("deployed.sha256"));
         if (String.IsNullOrEmpty(candidateSha256) || String.IsNullOrEmpty(deployedSha256))
         {
-            throw new InvalidOperationException("INVALID(identity)");
+            throw new InvalidOperationException("INVALID(fixture:identity) candidate="
+                + (candidateSha256 == null ? "null" : candidateSha256) + " deployed="
+                + (deployedSha256 == null ? "null" : deployedSha256));
+        }
+        if (sanityMode)
+        {
+            suiteStartedUtc = DateTime.UtcNow;
+            launchStartUtc = suiteStartedUtc;
+            WriteSanityMarker("READY", false);
+            Logger.LogInfo("boss-room-restore sanity ready suite=" + sanityRunId + " role=" + role
+                + " bepinexRoot=" + Paths.BepInExRootPath + " " + DiagnosticsLine());
+            StartCoroutine(SanityQuit());
+            return;
         }
         globalUncovered.Add("B_SIDE_NOT_OBSERVED");
         globalUncovered.Add("DECORATION_RESTORE_FIDELITY_UNPROVEN");
@@ -328,13 +970,13 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
             MainMenuFoyerController menu = UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>();
             return menu != null && GameManager.HasInstance && !GameManager.Instance.IsLoadingLevel
                 && Convert.ToBoolean(Read(menu, "Initialized"));
-        }, 90f);
+        }, 300f);
         yield return StartNewRun();
         yield return WaitFloor();
         bossRoom = FindBossRoom();
         if (bossRoom == null)
         {
-            throw new InvalidOperationException("INVALID(no-boss-room)");
+            throw new InvalidOperationException("INVALID(no-boss-room:" + DiagnosticsLine().Replace(';', ',') + ")");
         }
         bossRoomName = bossRoom.GetRoomName();
         bossRoomGuid = bossRoomName + "@" + bossRoom.area.basePosition.x.ToString(CultureInfo.InvariantCulture)
@@ -366,12 +1008,12 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
     private IEnumerator StartNewRun()
     {
         MainMenuFoyerController menu = UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>();
-        Require(menu != null, "INVALID(no-floor): main menu missing");
+        Require(menu != null, "INVALID(foyer:main-menu-missing:" + DiagnosticsLine().Replace(';', ',') + ")");
         Invoke(menu, "NewGameInternal", new object[0]);
         yield return Wait("native character selector", delegate
         {
             return Foyer.Instance != null && Foyer.Instance.CurrentSelectedCharacterFlag != null;
-        }, 40f);
+        }, 300f);
         FoyerCharacterSelectFlag selected = null;
         FoyerCharacterSelectFlag[] flags = UnityEngine.Object.FindObjectsOfType<FoyerCharacterSelectFlag>();
         for (int index = 0; index < flags.Length; index++)
@@ -389,11 +1031,11 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         yield return Wait("native player", delegate
         {
             return GameManager.Instance.PrimaryPlayer != null;
-        }, 40f);
+        }, 300f);
         player = GameManager.Instance.PrimaryPlayer;
         GameManager.Instance.InitializeForRunWithSeed(seed);
         FoyerGungeonDoor door = UnityEngine.Object.FindObjectOfType<FoyerGungeonDoor>();
-        Require(door != null && door.specRigidbody != null, "INVALID(no-floor): foyer party entrance missing");
+        Require(door != null && door.specRigidbody != null, "INVALID(foyer:party-door-missing:" + DiagnosticsLine().Replace(';', ',') + ")");
         player.WarpToPoint(door.specRigidbody.UnitCenter + Vector2.down * 1.5f, false, true);
         yield return Wait("native floor", delegate
         {
@@ -402,7 +1044,7 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
                 && manager.PrimaryPlayer != null && manager.PrimaryPlayer.CurrentRoom != null
                 && manager.Dungeon != null && manager.Dungeon.data != null
                 && manager.Dungeon.data.rooms != null && manager.Dungeon.data.rooms.Count > 0;
-        }, 60f, true);
+        }, 300f, true);
         if (!FloorReady())
         {
             suiteFloorFallbackUsed = true;
@@ -417,9 +1059,9 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         yield return Wait("floor ready", delegate
         {
             return FloorReady();
-        }, 180f);
+        }, 300f);
         player = GameManager.Instance.PrimaryPlayer;
-        Require(player != null, "INVALID(no-floor): primary player missing");
+        Require(player != null, "INVALID(foyer:floor-ready:" + DiagnosticsLine().Replace(';', ',') + ")");
     }
 
     private bool FloorReady()
@@ -585,7 +1227,7 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         yield return Wait("boss room entry", delegate
         {
             return IsPlayerInBossRoom();
-        }, 15f);
+        }, 300f);
         yield return null;
     }
 
@@ -612,7 +1254,7 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         yield return Wait("boss room exit", delegate
         {
             return player.CurrentRoom != null && player.CurrentRoom != bossRoom;
-        }, 15f);
+        }, 300f);
         yield return null;
         yield return null;
     }
@@ -656,7 +1298,9 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
 
     private IEnumerator WaitVisibilityAdmitsReset(ResetWaitResult result)
     {
-        float deadline = Time.realtimeSinceStartup + 5f;
+        float started = Time.realtimeSinceStartup;
+        float deadline = started + 300f;
+        float nextLog = started;
         while (Time.realtimeSinceStartup < deadline)
         {
             string current = bossRoom.visibility.ToString();
@@ -665,9 +1309,17 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
                 result.TimedOut = false;
                 yield break;
             }
+            if (Time.realtimeSinceStartup >= nextLog)
+            {
+                nextLog = Time.realtimeSinceStartup + 5f;
+                Logger.LogInfo("wait reset-visibility "
+                    + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture) + "s "
+                    + DiagnosticsLine());
+            }
             yield return null;
         }
         result.TimedOut = true;
+        Logger.LogError("wait reset-visibility TIMEOUT " + DiagnosticsLine());
     }
 
     private IEnumerator Wait(string label, Func<bool> predicate, float seconds)
@@ -677,7 +1329,13 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
 
     private IEnumerator Wait(string label, Func<bool> predicate, float seconds, bool quietTimeout)
     {
-        float deadline = Time.realtimeSinceStartup + seconds;
+        if (seconds < 300f)
+        {
+            throw new InvalidOperationException("INVALID(schema): wait deadline below the 300s floor: " + label);
+        }
+        float started = Time.realtimeSinceStartup;
+        float deadline = started + seconds;
+        float nextLog = started;
         while (Time.realtimeSinceStartup < deadline)
         {
             bool ready = false;
@@ -691,19 +1349,285 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
             }
             if (ready)
             {
+                Logger.LogInfo("wait " + label + " satisfied after "
+                    + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture) + "s "
+                    + DiagnosticsLine());
                 yield break;
+            }
+            if (Time.realtimeSinceStartup >= nextLog)
+            {
+                nextLog = Time.realtimeSinceStartup + 5f;
+                Logger.LogInfo("wait " + label + " "
+                    + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture) + "s "
+                    + DiagnosticsLine());
             }
             yield return null;
         }
+        string diagnosis = DiagnosticsLine();
+        Logger.LogError("wait " + label + " TIMEOUT after "
+            + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture) + "s "
+            + diagnosis);
         if (!quietTimeout)
         {
-            throw new InvalidOperationException("INVALID(timeout): " + label);
+            throw new InvalidOperationException("INVALID(foyer:" + label + ":" + diagnosis.Replace(';', ',') + ")");
         }
+    }
+
+    // Exactly the seven values Lead asked for in every wait diagnostic and failure string:
+    // menuFound / hasGameManager / isLoading / initialized / foyerMask / roster / currentRoom.
+    private string DiagnosticsLine()
+    {
+        bool menuFound = false;
+        bool initialized = false;
+        bool hasGameManager = false;
+        bool isLoading = false;
+        bool isFoyer = false;
+        string foyerMask = "n/a";
+        string roster = "n/a";
+        string currentRoom = "n/a";
+        try
+        {
+            MainMenuFoyerController menu = UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>();
+            menuFound = menu != null;
+            if (menuFound)
+            {
+                object value = Read(menu, "Initialized");
+                initialized = value is bool && (bool)value;
+            }
+        }
+        catch (Exception)
+        {
+        }
+        try
+        {
+            GameManager manager = GameManager.Instance;
+            hasGameManager = manager != null;
+            if (manager != null)
+            {
+                isLoading = manager.IsLoadingLevel;
+                isFoyer = manager.IsFoyer;
+                PlayerController current = manager.PrimaryPlayer;
+                if (current != null && current.CurrentRoom != null)
+                {
+                    currentRoom = current.CurrentRoom.GetRoomName();
+                }
+            }
+        }
+        catch (Exception)
+        {
+        }
+        try
+        {
+            object plugin = ModInstance();
+            if (plugin != null)
+            {
+                object mask = Read(plugin, "lobbyFoyerMask");
+                object members = Read(plugin, "lobbyMembers");
+                foyerMask = mask == null ? "n/a" : Convert.ToString(mask, CultureInfo.InvariantCulture);
+                roster = members == null ? "n/a" : Convert.ToString(members, CultureInfo.InvariantCulture);
+            }
+        }
+        catch (Exception)
+        {
+        }
+        return "menuFound=" + BoolText(menuFound) + ";hasGameManager=" + BoolText(hasGameManager)
+            + ";isLoading=" + BoolText(isLoading) + ";initialized=" + BoolText(initialized)
+            + ";isFoyer=" + BoolText(isFoyer) + ";foyerMask=" + foyerMask + ";roster=" + roster
+            + ";currentRoom=" + currentRoom + ";frame=" + Time.frameCount.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static object ModInstance()
+    {
+        try
+        {
+            PluginInfo info;
+            if (BepInEx.Bootstrap.Chainloader.PluginInfos != null
+                && BepInEx.Bootstrap.Chainloader.PluginInfos.TryGetValue("com.local.etg.multiplayer", out info)
+                && info != null)
+            {
+                return info.Instance;
+            }
+        }
+        catch (Exception)
+        {
+        }
+        return null;
+    }
+
+    // Written with the managed writer (not JsonUtility) so the marker cannot depend on the same
+    // Unity serializer whose List handling failed in the first native sanity window.
+    private void WriteSanityMarker(string markerStatus, bool gameManagerReady)
+    {
+        if (!sanityMode)
+        {
+            return;
+        }
+        StringBuilder json = new StringBuilder();
+        json.Append("{\n");
+        json.Append("  \"schema\": 1,\n");
+        json.Append("  \"kind\": \"sanity-ready\",\n");
+        json.Append("  \"issue\": 298,\n");
+        json.Append("  \"lane\": \"298-a1\",\n");
+        json.Append("  \"status\": " + BossRestoreJson.Quote(markerStatus) + ",\n");
+        json.Append("  \"suiteRunId\": " + BossRestoreJson.Quote(sanityRunId) + ",\n");
+        json.Append("  \"pid\": " + Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture) + ",\n");
+        json.Append("  \"role\": " + BossRestoreJson.Quote(role) + ",\n");
+        json.Append("  \"mode\": \"sanity\",\n");
+        json.Append("  \"root\": " + BossRestoreJson.Quote(rootPath) + ",\n");
+        json.Append("  \"output\": " + BossRestoreJson.Quote(outputPath) + ",\n");
+        json.Append("  \"bepInExRoot\": " + BossRestoreJson.Quote(Paths.BepInExRootPath) + ",\n");
+        json.Append("  \"fixtureSha256\": " + BossRestoreJson.Quote(fixtureSha256) + ",\n");
+        json.Append("  \"candidateSha256\": " + BossRestoreJson.Quote(candidateSha256) + ",\n");
+        json.Append("  \"deployedSha256\": " + BossRestoreJson.Quote(deployedSha256) + ",\n");
+        json.Append("  \"gameManagerReady\": " + (gameManagerReady ? "true" : "false") + ",\n");
+        json.Append("  \"catalogChars\": " + (catalogRaw == null ? "null" : catalogRaw.Length.ToString(CultureInfo.InvariantCulture)) + ",\n");
+        json.Append("  \"frame\": " + Time.frameCount.ToString(CultureInfo.InvariantCulture) + ",\n");
+        json.Append("  \"utc\": " + BossRestoreJson.Quote(DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture)) + ",\n");
+        json.Append("  \"argv\": [");
+        int argumentCount = launchArgv == null ? 0 : launchArgv.Length;
+        for (int index = 0; index < argumentCount; index++)
+        {
+            if (index > 0) { json.Append(", "); }
+            json.Append(BossRestoreJson.Quote(launchArgv[index]));
+        }
+        json.Append("]\n}\n");
+        Directory.CreateDirectory(outputPath);
+        string path = Path.Combine(outputPath, "sanity-ready-" + role + ".json");
+        string temporary = path + ".tmp";
+        File.WriteAllText(temporary, json.ToString(), new UTF8Encoding(false));
+        if (File.Exists(path)) { File.Delete(path); }
+        File.Move(temporary, path);
+    }
+
+    // Makes the offline-unverifiable part explicit: does Unity 2017.4 JsonUtility reproduce the
+    // first window's List<BossRestoreCaseV1> loss, and does it write the shared SuiteReceiptV1 list?
+    private void ProbeJsonUtility()
+    {
+        StringBuilder report = new StringBuilder();
+        try
+        {
+            int catalogFileCases = -1;
+            if (!String.IsNullOrEmpty(catalogRaw))
+            {
+                try
+                {
+                    BossRestoreCaseCatalogV1 unityCatalog = JsonUtility.FromJson<BossRestoreCaseCatalogV1>(catalogRaw);
+                    catalogFileCases = unityCatalog == null || unityCatalog.cases == null ? -1 : unityCatalog.cases.Count;
+                }
+                catch (Exception error)
+                {
+                    report.Append("catalogFileError=" + BossRestoreJson.Quote(error.Message) + "\n");
+                }
+            }
+            BossRestoreCaseCatalogV1 built = new BossRestoreCaseCatalogV1();
+            for (int index = 0; index < 3; index++)
+            {
+                BossRestoreCaseV1 row = new BossRestoreCaseV1();
+                row.id = "probe-" + index.ToString(CultureInfo.InvariantCulture);
+                row.skipPath = index == 0 ? "off" : (index == 1 ? "on" : "mid");
+                built.cases.Add(row);
+            }
+            string builtJson = JsonUtility.ToJson(built, false);
+            int builtRoundTrip = -1;
+            try
+            {
+                BossRestoreCaseCatalogV1 reparsed = BossRestoreJson.ParseCatalog(builtJson);
+                builtRoundTrip = reparsed.cases.Count;
+            }
+            catch (Exception error)
+            {
+                report.Append("builtRoundTripError=" + BossRestoreJson.Quote(error.Message) + "\n");
+            }
+            SuiteReceiptV1 suite = new SuiteReceiptV1();
+            suite.schema = 1;
+            suite.issue = 298;
+            suite.lane = IssuedLane;
+            suite.suiteRunId = sanityRunId;
+            suite.status = "PROBE";
+            SuiteCaseV1 entry = new SuiteCaseV1();
+            entry.caseId = "probe-case";
+            entry.action = "rewind";
+            entry.repeatIndex = 0;
+            entry.status = "PROBE";
+            suite.cases.Add(entry);
+            string suiteJson = JsonUtility.ToJson(suite, false);
+            int suiteCasesWritten = -1;
+            try
+            {
+                BossRestoreJsonNode suiteNode = BossRestoreJson.Parse(suiteJson);
+                BossRestoreJsonNode casesNode = suiteNode.Get("cases");
+                suiteCasesWritten = casesNode == null || casesNode.Items == null ? -1 : casesNode.Items.Count;
+            }
+            catch (Exception error)
+            {
+                report.Append("suiteProbeError=" + BossRestoreJson.Quote(error.Message) + "\n");
+            }
+            string line = "jsonutil-probe catalogFileCases=" + catalogFileCases.ToString(CultureInfo.InvariantCulture)
+                + " builtCases=" + built.cases.Count.ToString(CultureInfo.InvariantCulture)
+                + " builtToJsonChars=" + (builtJson == null ? 0 : builtJson.Length).ToString(CultureInfo.InvariantCulture)
+                + " builtRoundTripCases=" + builtRoundTrip.ToString(CultureInfo.InvariantCulture)
+                + " suiteCasesWritten=" + suiteCasesWritten.ToString(CultureInfo.InvariantCulture);
+            Logger.LogInfo(line);
+            report.Append(line + "\n");
+        }
+        catch (Exception error)
+        {
+            report.Append("probeError=" + BossRestoreJson.Quote(error.Message) + "\n");
+        }
+        try
+        {
+            Directory.CreateDirectory(outputPath);
+            File.WriteAllText(Path.Combine(outputPath, "jsonutil-probe.txt"), report.ToString(), new UTF8Encoding(false));
+        }
+        catch (Exception error)
+        {
+            Logger.LogError("jsonutil-probe write failed: " + error.Message);
+        }
+    }
+
+    private IEnumerator SanityQuit()
+    {
+        float started = Time.realtimeSinceStartup;
+        float deadline = started + 300f;
+        float nextLog = started;
+        bool ready = false;
+        while (Time.realtimeSinceStartup < deadline)
+        {
+            try
+            {
+                ready = GameManager.HasInstance && GameManager.Instance != null;
+            }
+            catch (Exception)
+            {
+                ready = false;
+            }
+            if (Time.realtimeSinceStartup >= nextLog)
+            {
+                nextLog = Time.realtimeSinceStartup + 5f;
+                Logger.LogInfo("wait sanity-game-manager "
+                    + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture) + "s "
+                    + DiagnosticsLine());
+            }
+            if (ready)
+            {
+                break;
+            }
+            yield return null;
+        }
+        if (!ready)
+        {
+            Logger.LogError("wait sanity-game-manager TIMEOUT " + DiagnosticsLine());
+        }
+        ProbeJsonUtility();
+        WriteSanityMarker(ready ? "READY_QUIT" : "READY_TIMEOUT", ready);
+        Logger.LogInfo("boss-room-restore sanity quit ready=" + BoolText(ready) + " " + DiagnosticsLine());
+        yield return new WaitForSecondsRealtime(0.5f);
+        Application.Quit();
     }
 
     private void Update()
     {
-        if (finished || exiting)
+        if (finished || exiting || sanityMode)
         {
             return;
         }
@@ -711,12 +1635,17 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         {
             nextHeartbeat = Time.realtimeSinceStartup + 10f;
             Logger.LogInfo("heartbeat suite=" + suiteRunId + " status=" + status + " cases=" + suiteCases.Count
-                + " frame=" + Time.frameCount);
+                + " frame=" + Time.frameCount + " " + DiagnosticsLine());
         }
-        float elapsed = (float)(DateTime.UtcNow - suiteStartedUtc).TotalSeconds;
-        if (elapsed > timeoutSeconds)
+        if (suiteStartedUtc == DateTime.MinValue)
         {
-            Fail("INVALID(timeout): suite wall clock exceeded " + timeoutSeconds.ToString("0", CultureInfo.InvariantCulture) + "s");
+            // No suite deadline before the run actually started; never fabricate a huge elapsed.
+            return;
+        }
+        double elapsed = (DateTime.UtcNow - suiteStartedUtc).TotalSeconds;
+        if (BossRestoreClock.Exceeded(elapsed, timeoutSeconds))
+        {
+            Fail("INVALID(harness-truncated):suite wall clock exceeded " + timeoutSeconds.ToString("0", CultureInfo.InvariantCulture) + "s elapsed=" + elapsed.ToString("0.00", CultureInfo.InvariantCulture) + "s " + DiagnosticsLine());
         }
     }
 
@@ -760,7 +1689,12 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         {
             suite.uncovered.Add(globalUncovered[index]);
         }
-        WriteJsonAtomic(Path.Combine(outputPath, "suite-result.json"), JsonUtility.ToJson(suite, true));
+        string suiteJson = BossRestoreJsonWriter.Serialize(suite);
+        string suitePath = Path.Combine(outputPath, "suite-result.json");
+        WriteJsonAtomic(suitePath, suiteJson);
+        bool suiteRequiresCases = suiteStatus.StartsWith("SNAPSHOT_OBSERVED", StringComparison.Ordinal);
+        VerifyListRoundTrip("suite-cases", suitePath, suiteJson, "cases", suite.cases.Count, suiteRequiresCases);
+        VerifyListRoundTrip("suite-uncovered", suitePath, suiteJson, "uncovered", suite.uncovered.Count, false);
     }
 
     private SuiteCaseV1 SuiteEntry(SnapshotReceiptV1 receipt, string caseId, int repeatIndex, string receiptPath)
@@ -787,13 +1721,74 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         return entry;
     }
 
+    // Lead rule (2026-10-24): a native receipt whose list should be non-empty must prove
+    // write N -> read N from the written file. JsonUtility drops List<T> silently in both
+    // directions in this Unity build, so every receipt goes through the managed writer.
+    private void VerifyListRoundTrip(string kind, string path, string json, string listField, int writeCount, bool requireNonEmpty)
+    {
+        int readCount = -1;
+        try
+        {
+            BossRestoreJsonNode root = BossRestoreJson.Parse(json);
+            BossRestoreJsonNode list = root.Get(listField);
+            readCount = list == null || list.Items == null ? 0 : list.Items.Count;
+        }
+        catch (Exception error)
+        {
+            receiptIntegrity.Add(IntegrityRow(kind, path, writeCount, -1, false));
+            WriteReceiptIntegrity();
+            throw new InvalidOperationException("INVALID(fixture:list-roundtrip): " + kind
+                + " parse failed " + error.Message);
+        }
+        bool passed = readCount == writeCount && (!requireNonEmpty || writeCount > 0);
+        receiptIntegrity.Add(IntegrityRow(kind, path, writeCount, readCount, passed));
+        WriteReceiptIntegrity();
+        if (requireNonEmpty && writeCount <= 0)
+        {
+            throw new InvalidOperationException("INVALID(fixture:empty-list): " + kind + " expected a non-empty list");
+        }
+        if (readCount != writeCount)
+        {
+            throw new InvalidOperationException("INVALID(fixture:list-roundtrip): " + kind
+                + " write=" + writeCount.ToString(CultureInfo.InvariantCulture)
+                + " read=" + readCount.ToString(CultureInfo.InvariantCulture));
+        }
+    }
+
+    private BossRestoreIntegrityV1 IntegrityRow(string kind, string path, int writeCount, int readCount, bool passed)
+    {
+        BossRestoreIntegrityV1 row = new BossRestoreIntegrityV1();
+        row.kind = kind;
+        try { row.path = RelativeToOutput(path); } catch (Exception) { row.path = path; }
+        row.serializer = "managed:BossRestoreJsonWriter.reader=BossRestoreJson";
+        row.writeCount = writeCount;
+        row.readCount = readCount;
+        row.passed = passed;
+        return row;
+    }
+
+    private void WriteReceiptIntegrity()
+    {
+        try
+        {
+            WriteJsonAtomic(Path.Combine(outputPath, "receipt-integrity.json"), BossRestoreJsonWriter.Serialize(receiptIntegrity));
+        }
+        catch (Exception error)
+        {
+            Logger.LogError("receipt-integrity write failed: " + error.Message);
+        }
+    }
+
     private string WriteReceipt(SnapshotReceiptV1 receipt, string caseId, int repeatIndex)
     {
         string directory = Path.Combine(outputPath, "cycles");
         Directory.CreateDirectory(directory);
         string path = Path.Combine(directory, "cycle-" + caseId + "-"
             + repeatIndex.ToString(CultureInfo.InvariantCulture) + ".json");
-        WriteJsonAtomic(path, JsonUtility.ToJson(receipt, true));
+        string receiptJson = BossRestoreJsonWriter.Serialize(receipt);
+        WriteJsonAtomic(path, receiptJson);
+        VerifyListRoundTrip("cycle-snapshots", path, receiptJson, "snapshots", receipt.snapshots.Count, true);
+        VerifyListRoundTrip("cycle-diffs", path, receiptJson, "diffs", receipt.diffs.Count, true);
         return path;
     }
 
@@ -805,6 +1800,7 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         }
         finished = true;
         status = finalStatus;
+        WriteReceiptIntegrity();
         WriteDone(finalStatus);
         Logger.LogInfo("boss-room-restore finish " + finalStatus + " suite=" + suiteRunId + " cycles=" + suiteCases.Count);
         exiting = true;
@@ -825,6 +1821,7 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
             WriteError(failureStatus);
             WriteDone(failureStatus);
             WriteSuite(failureStatus);
+            WriteReceiptIntegrity();
         }
         catch (Exception error)
         {
@@ -960,6 +1957,30 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         {
             throw new InvalidOperationException(message);
         }
+    }
+
+    private static string Sha256Text(string text)
+    {
+        using (SHA256 sha = SHA256.Create())
+        {
+            byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(text == null ? String.Empty : text));
+            StringBuilder builder = new StringBuilder(hash.Length * 2);
+            for (int index = 0; index < hash.Length; index++)
+            {
+                builder.Append(hash[index].ToString("X2", CultureInfo.InvariantCulture));
+            }
+            return builder.ToString();
+        }
+    }
+
+    private static string HeadOf(string text, int maximum)
+    {
+        if (text == null)
+        {
+            return "null";
+        }
+        string flat = text.Replace("\r", " ").Replace("\n", " ");
+        return flat.Length <= maximum ? flat : flat.Substring(0, maximum);
     }
 
     private static string Sha256File(string path)

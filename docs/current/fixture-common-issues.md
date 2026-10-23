@@ -46,3 +46,42 @@
 - 裁定：Lead 按 A（证据链）接受 w5 计入，但**不得写成“三旗齐备”**。修复排下一批 W-SHARED：在 :868 对象补 launchGame=[bool]$LaunchGame; userAuthorizedLive=[bool]$UserAuthorizedLive; 两个 bool（不改变行为、只补证），之后重跑窗口 gate2 才能字面通过。
 - 证据：build/lane-90-a1/native-90-performance-w5-goa91c/live-authorization.json sha256=84e8889b57523378ee617363557573b7661d06c9518f2e8963184e35e45b427f；receipt-native-90-performance-w5-goa91c.json sha256=1b8c7b79d85d1ef608f2f4c126d31860d11661dfecc0ed395ba9955accdcdac2；native-90-performance-20261024-w4 的 audit-90-performance-w4.json。
 - 规避建议：新票涉及 live-authorization 三旗时先查本清单；用 launcher splat + checker + mode + saveProtectionWaived 证据链并在收据注明 schema 缺口，不伪造字段、不宣称三旗齐备。
+
+### FI-008 Unity 2017.4 `JsonUtility` 双向丢 `List<T>`，收据会「静默变空」（#298 sanity 第 2 窗）
+
+- 来源：run=#298 sanity 第 2 窗（`sanityRunId=sanity-298-a2-20261024-1050`，lane 工作树 `etgm-298-a2`）；直接证据 `build/lane-298-a2/sanity-20261024-1050/root/A/jsonutil-probe.txt`，203 B，sha256 `407CE962F4AE67BCB110A05FDF54492C25CF915E8CCADD8B55207F6FF977D3D2`。
+- 现象：catalog 1,334 B、3 个 case（`schema=1 issue=298`，`intro-off/intro-on/intro-mid`）→ `JsonUtility.FromJson<BossRestoreCaseCatalogV1>` 得 `cases=0`；托管侧构造 3 个 case → `ToJson` 只输出 131 字符；`ToJson→FromJson` 往返得到 `-1`（`cases == null`）。两个方向都不抛异常：文件在、`schema` 在、列表条数 0。
+- 根因：Unity 2017.4 的 `JsonUtility` 走引擎原生序列化入口，对本插件程序集里 `[Serializable]` 普通 C# 类的 `List<T>` 字段支持不完整（读丢元素、写整段省略）；离线进程调不动该入口，只能在窗内取证。sanity 第 1 窗的 `Boss restore catalog invalid.`（tests/RealPlayBossRoomRestoreFixture.cs 旧 :213-218）即 `cases==null||Count==0` 子句命中，同因。
+- 影响面：所有用 `JsonUtility` 读写列表型 DTO 的夹具/收据——catalog `cases`、suite `cases`、cycle `snapshots`/`diffs`/`negativeControls`、snapshot `decorations`/`enemies`/`uncovered`。下游可能报 empty-list，最坏被当「无数据但通过」。
+- 规避：①列表读写改托管实现（只用 `System`/`System.Collections`/`System.Text`）；#298 lane 实现在 `tests/RealPlayBossRoomRestoreFixture.cs` 的 `BossRestoreJson`（读）与 `BossRestoreJsonWriter`（写，反射遍历 public 实例字段）；②写读往返自检（见下）；③空列表必须显式 `INVALID(fixture:empty-list)`。
+- 复现命令（离线、不启动游戏）：
+  `pwsh.exe -NoProfile -File "<lane>/tests/run_boss_restore_fixture.ps1" -CatalogCheck -OutputDirectory "<lane>/build/lane-298-a3/catalog-check-<时间戳>"`
+  该模式把夹具源码 `// ===== catalog-json-begin/end =====` 之间的同一段 DTO + 托管读写器，连同只读 `tests/RoomSnapshotReceipt.cs` 编成 console 程序，跑三组控（时钟比较 / catalog 往返 / suite+cycle 收据列表写读往返），输出 `SELFTEST_CONTROLS ... writer=managed status=PASS` 与 `offline-controls.json`（含 region/shared DTO/exe sha256、compileExit/checkExit）。
+- 窗内原文（供复核）：
+  ```text
+  builtRoundTripError="BossRestoreJson: catalog identity invalid schema=1 issue=298 cases=0"
+  jsonutil-probe catalogFileCases=0 builtCases=3 builtToJsonChars=131 builtRoundTripCases=-1 suiteCasesWritten=-1
+  ```
+
+## native 收据强制自检（自 2026-10-24 起，产品窗与 sanity 收据都必须满足）
+
+| # | 强制项 | 判据 |
+| --- | --- | --- |
+| 1 | 列表非空 | 本应非空的列表（`cases`/`snapshots`/`diffs`/`decorations` 等）`count > 0` |
+| 2 | 读回条数 == 写入条数 | 从**落盘文件**用托管 reader 读回，`readCount == writeCount` |
+| 3 | 空列表显式失败 | 违反 1 时必须 `INVALID(fixture:empty-list)`，不得当作通过 |
+| 4 | 收据落字段 | 收据或同目录 `receipt-integrity.json` 记录 `writeCount`/`readCount`/`serializer` 名称（如 `managed:BossRestoreJsonWriter.reader=BossRestoreJson`）；写 `JsonUtility` 的收据不认 |
+
+- 分析器侧的「列表非空」检查不能替代第 2 项：分析器只看到落盘结果，看不到写入时写了几条。
+- 本清单只约束新增/重跑的 native 收据；历史收据不改写，按原结论保留。
+
+### FI-010 单进程夹具与 Foyer 门结构不兼容（#298 产品窗 / #297 attempt2）
+
+- 来源与证据：
+  - #298 产品窗 out `...\etgm-298-a2\build\lane-298-a2\window-298-w1-go4d2e`；`wait-diagnostics.log` 581 s、sha256 `236A3D5D C22F52F2 41F5786C D85E5B96 E8B1EF01 4EB0F0A5 08E4162F 251651F1`（连写）；回执 `build/lane-298-a2/receipt-window-298-w1-go4d2e.json` sha256 `A8E39410F0D11AEAA2748B424F7D58800B34D4FDDC70D2299C0430B8E7028615`。
+  - #297 attempt2：`build/lane-297-a2/attempt2-20261024-0520/suite-result.json` sha256 `B31BAB6315301498948E805A5F0C7F4B50005512CBFF4125BAEFE42EE33B770B`。
+- 现象：夹具卡在 `wait floor ready`（`wait-diagnostics.log` 中 37 行），诊断值恒为 `isFoyer=true;foyerMask=0;roster=0;currentRoom=Gungeon Entrance`；插件 `[diag]` 行 `link=Listening, listen=7777, hosting=False, mySlot=0, peers=0`；`gateFrames/gateRescue` 每帧 +1（例 `gateFrames:161118/gateRescue:161117` → `gateFrames:162692/gateRescue:162691`）。
+- 根因：`src/EtgMultiplayerFoyerGate.cs:34-44`（`FoyerPartyDoorPrefix` 只在 `hosting || IsClient` 且处于 Foyer 时拦截原生 `OnTriggered`）与 `src/EtgMultiplayerFoyerGate.cs:87-111`（`TickFoyerGate` 同样只在 `hosting || IsClient` 时推进，且 `required >= 2` 才 `RequestLobbyStart()`）。单进程下 `hosting=False` 且不是 client，大厅永不开局；夹具只做了「选角色 + 传送到门口」，没有触发门的转场入口；兜底 `GameManager.LoadCustomLevel` 后 `IsFoyer` 仍为 true，`FloorReady()` 的 `!IsFoyer` 永不满足。
+- 影响：房间类/回卷类夹具在**单进程**形态下进不了地牢——#298 产品窗 0 cycle、0 suite part；#297 attempt2 同因失败（见上 sha）。sanity 的「隔离/加载链 PASS」不能当作产品覆盖。
+- 规避：房间类夹具必须走**双进程 + autohost/listen/connect + 会话编排**（host 让 lobby 达标、client 连入并在 party door 集合），由 mod 的 `RequestLobbyStart` 推进；若坚持单进程，则应事先声明「进不了局」，不得在夹具里伪造开局、跳过会话编排或把 Foyer 卡住写成通过。
+- 复现：按 #298 产品窗命令启动（`-LaunchGame -UserAuthorizedLive -SaveProtectionWaived -CandidateManifest ... -OutputDirectory <out>`），观察 `wait-diagnostics.log` 的 `wait floor ready` 行与上述诊断值。
