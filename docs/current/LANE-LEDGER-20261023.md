@@ -1029,3 +1029,20 @@
 
 - **票面回执（2026-10-23 22:2x）**：#308 评论 **7086**、#307 评论 **7087**、#306 评论 **7088**；三票保持 open（#308 台 not qualified、#307 伤害结算仍 UNCOVERED、#306 候选 NOT_EVALUATED）。提交 `61b20e6` 已 push，`main = origin/main = 61b20e6`。
 - **台账追加后 SHA**：本节追加前 `578292df…/185,824 B/981 行` → 追加后以本次提交内容为准；`build/` 运行记录未清理（用户要求冻结）。
+
+
+### 25.5 v3/v4 标定与最终判定（2026-10-23 22:2x–23:0x）
+
+- **产品重建（唯一改动）**：`src/EtgMultiplayerPerfArms.cs` `MinSeconds` 5→1（`ETGM_PERF_ARM_SECONDS` 1..120），`tests/PerfArmsTests.cs` 两条断言同步；重建后 `build/EtgMultiplayerMod.dll` = **`4a5da4f9f4ba079c83ad67cb3bed2632fea1902599efffb54892a9ad9de40537a`/4,365,312 B**（`VerifyPerfArms` 全 PASS、CONFIG arms=2 seconds=1 item=B；探针 compile-only PASS，fixture `0c0461d0…`）。v1/v2 窗仍用旧 `8C8C7DF8…`，v3/v4 用新 `4A5DA4F9…`，账内已按窗标注。
+- **v3 预注册** `docs/current/issue308-bench-prereg-v3-20261023.md`（`16537e9b…`）：1s 臂、0.6s 段、≥80 段/臂。
+  - N0e `native-null-5-20261023-2225`：B0-10 **+1.46%**（78/73 段，CI [−8.38,+8.97]）、B61 **−3.41%**（107/112）。
+  - N1e `native-null-6-20261023-2232`：B0-10 **−2.91%**（77/73，CI [−8.15,+7.74]）、B61 **+4.23%**（112/115）。
+  - 四桶点估计全部在 ±5% 内、CI ±8–9%；但低桶段数差 2–7 段未达 ≥80 → 两窗 `NOT_EVALUATED(sample-insufficient)`。
+- **v4 预注册** `…-prereg-v4-20261023.md`（`297b1d16…`）：≥60 段/臂 + CI 半宽 ≤12%，MDE 5% 不变；分析器新增 `--max-ci-halfwidth`（默认 0 = 关闭，自测 8/8 仍 PASS）。
+  - N0f `native-null-7-20261023-2245`：floor2 boss-assembly-timeout 探针 gate 失败，部分窗（21,276 行），不作样本。
+  - N0g `native-null-8-20261023-2251`：B0-10 **+10.85%**（40/40 段，CI [−4.55,+18.93]）→ `NOT_EVALUATED(sample-insufficient)`；B61 −2.81%（126/129）。
+  - N1f `native-null-9-20261023-2301`：B0-10 **−3.31%**（63/61 段，CI [−12.74,+9.63]）、B61 **+3.19%**（120/115，CI [−2.48,+10.3]）→ **`ZERO_WITHIN_BAND`**（唯一完整达标的 v4 窗）。
+  - v4 要求 N0f/N1f 都成立：N0f 无效、N0g（替代窗）低桶 +10.85%、N1f 达标 → **v4 整体不成立**（1 ZERO / 1 无效 / 1 不达标）。
+- **最终判定**：台已建成、分辨率 **~±9–12%**，5% MDE 未认证；5% 点估计零结果在 N0e/N1e/N1f 三窗复现（低桶 +1.46/−2.91/−3.31%，高桶 −3.41/+4.23/+3.19%），但 N0g 低桶 +10.85% 越界；#306 候选 `NOT_EVALUATED(bench-not-qualified)`；#307 机制结论不受影响。结果文档 §6–§8 已写全。
+- **票面**：#308 追加评论记录 v3/v4（旧评论 7086 只到 v2）；三票保持 open。
+- **票面回执（2026-10-23 23:0x）**：#308 v3/v4 追加评论 **7092**；三票仍 open。

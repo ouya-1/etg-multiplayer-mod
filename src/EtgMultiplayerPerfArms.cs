@@ -9,7 +9,7 @@ namespace EtgMultiplayer
     // 候选 A/B 分支永不进入，行为与未引入本类时一致。
     //
     // 开启（ETGM_PERF_ARMS=2..4，进程内只读一次）：
-    //   ETGM_PERF_ARM_SECONDS=5..120（默认 14） 臂段长；
+    //   ETGM_PERF_ARM_SECONDS=1..120（默认 14） 臂段长；
     //   ETGM_PERF_ARM_ITEM=none|A|B（默认 none） 只在对应候选臂上启用该候选。
     //   armId = floor(Time.realtimeSinceStartup / ETGM_PERF_ARM_SECONDS) % Count，由 Update
     //   帧首的 Tick 写入字段 Current；一帧内所有消费者读同一个值。每窗只带一个候选，
@@ -21,7 +21,7 @@ namespace EtgMultiplayer
     {
         internal const int MaxArms = 4;
 
-        private const float MinSeconds = 5f;
+        private const float MinSeconds = 1f;
         private const float MaxSeconds = 120f;
         private const float DefaultSeconds = 14f;
 

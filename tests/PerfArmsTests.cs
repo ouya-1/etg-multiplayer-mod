@@ -83,11 +83,11 @@ namespace EtgMultiplayer
             Check(PerfArms.ParseCount(null) == 1, "parse-count-null->1");
 
             Check(PerfArms.ParseSeconds("14") == 14f, "parse-seconds-14");
-            Check(PerfArms.ParseSeconds("5") == 5f, "parse-seconds-min");
+            Check(PerfArms.ParseSeconds("1") == 1f, "parse-seconds-min");
             Check(PerfArms.ParseSeconds("120") == 120f, "parse-seconds-max");
             Check(PerfArms.ParseSeconds("14.5") == 14.5f, "parse-seconds-fraction");
             Check(PerfArms.ParseSeconds(" 6 ") == 6f, "parse-seconds-spaces");
-            Check(PerfArms.ParseSeconds("4.999") == 14f, "parse-seconds-below-min->14");
+            Check(PerfArms.ParseSeconds("0.999") == 14f, "parse-seconds-below-min->14");
             Check(PerfArms.ParseSeconds("121") == 14f, "parse-seconds-above-max->14");
             Check(PerfArms.ParseSeconds("0") == 14f, "parse-seconds-zero->14");
             Check(PerfArms.ParseSeconds("-5") == 14f, "parse-seconds-negative->14");

@@ -42,6 +42,7 @@ def parse_args(argv=None):
     p.add_argument("--mde", type=float, default=5.0)
     p.add_argument("--min-segments", type=int, default=5)
     p.add_argument("--min-frames", type=int, default=300)
+    p.add_argument("--max-ci-halfwidth", type=float, default=0.0)
     p.add_argument("--min-segment-seconds", type=float, default=12.0)
     p.add_argument("--prereg", default="docs/current/issue308-bench-prereg-v2-20261023.md")
     p.add_argument("--bootstrap", type=int, default=10000)
@@ -442,6 +443,12 @@ def main(argv=None):
                 effect_eligible.append(bid)
             else:
                 effect_unsigned.append(bid)
+    wide = []
+    if args.max_ci_halfwidth > 0:
+        for bid, b in bucket_reports.items():
+            ci = b.get("ci95")
+            if ci is not None and (ci[1] - ci[0]) / 2.0 > args.max_ci_halfwidth:
+                wide.append(bid)
     if effect_eligible:
         state = "OBSERVED_EFFECT"
         reasons.append("effect-buckets:" + "|".join(effect_eligible))
@@ -456,6 +463,9 @@ def main(argv=None):
     elif insufficient:
         state = "NOT_EVALUATED(sample-insufficient)"
         reasons.append("sample-insufficient:" + "|".join(insufficient))
+    elif wide:
+        state = "NOT_EVALUATED(ci-too-wide)"
+        reasons.append("ci-too-wide:" + "|".join(wide))
     elif len(zero_eligible) == len(bucket_reports):
         state = "ZERO_WITHIN_BAND"
     else:
