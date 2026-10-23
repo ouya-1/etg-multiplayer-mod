@@ -639,7 +639,7 @@
 - **`-1` 计数**：**`renderPresent` = 0**、**`frameEndGap` = 0** ⇒ **两处 mark 全窗正常**，`UNCOVERED(render-present-boundary-not-emitted)` **在本窗解除**（§19.36 只加注跨引、不改历史事实）。
 - **classify（97）**：**compute 93 / waiting 4**；**TOP maxPhase：preRender 60 / probeLate 23 / otherUpdate 10 / unaccounted 4**。
 - **判词**：**`OBSERVED(frame-end: renderPresent 23.5% < 门槛 ⇒ GPU 重试不触发；preRender 46.8% 最大；probeLate 30.7% 属探针开销、需减负复核)`**；**`frameEndGapAvg 5.8%`**；**不写因果**；**chunk 默认已关（`ETGM_PROBE_CHUNKS` 仅 `== "1"` 才采样，源码 `tests/RealPlayProbe.cs:44–46`）⇒ 减负需另找路径（见 §19.39）**。
-- **风险注记（不改数字、不改判词本体）**：FE 窗最长帧显示各阶段**同时膨胀**（如 `preRender 296.6 ms` + `probeLate 249.5 ms` + `renderPresent 287.0 ms` **同帧**）；**`probeLate` 为本项目探针代码，不可能自身耗时 250 ms** ⇒ 疑似**进程被剥夺 CPU**（deschedule / 抢占 / 页错 / 驱动阻塞）导致**墙钟整体拉长**；因此 **`preRender` 占比可能被高估**，结论待 **CPU 时间仪表（`cpuUserMs` / `cpuKernelMs` / `wallMinusCpuMs`）复核**，见 **§19.39**。**本窗数字与判词不改写**。
+- **风险注记（不改数字、不改判词本体）**：FE 窗最长帧显示各阶段**同时膨胀**（如 `preRender 296.6 ms` + `probeLate 249.5 ms` + `renderPresent 287.0 ms` **同帧**）；**`probeLate` 为本项目探针代码，不可能自身耗时 250 ms** ⇒ 疑似**进程被剥夺 CPU**（deschedule / 抢占 / 页错 / 驱动阻塞）导致**墙钟整体拉长**；因此 **`preRender` 占比可能被高估**，结论待 **CPU 时间仪表（`cpuUserMs` / `cpuKernelMs` / `wallMinusCpuMs`）复核**，见 **§19.39**。**本窗数字与判词不改写**；**补充限定（§19.40）：ext-cpu 窗实测长帧 `cpuUser ≈ total`、`wallMinusCpu ≈ 0` ⇒ 抢占/deschedule 假设在该窗不成立，两处记录并存**。
 - **产物 SHA（现盘核）**：FT `1F1BEDB9…/3,168,703 B`、PT `23CB9288…/4,477,145 B`、status `97C840F0…/864 B`、case `C287BE7F…/111,643 B`。
 - `productAcceptance=false`；未做任何 git 写操作。
 
@@ -663,6 +663,18 @@
 - **更正性说明（`ETGM_PROBE_CHUNKS` 默认即关）**：源码 `tests/RealPlayProbe.cs:44–46` —— `probeChunks = Environment.GetEnvironmentVariable("ETGM_PROBE_CHUNKS") == "1"`，**默认不采样** ⇒ 各窗开销非 chunk 采集所致；§19.37「减负计划（关 chunk）」已改写为「**chunk 默认已关 ⇒ 减负需另找路径**」。
 - `productAcceptance=false`；未做任何 git 写操作。
 
+### 19.40 atlas-c 回执（ext-cpu 窗：长帧 CPU≈墙钟、缺页尖峰；抢占假设在本窗不成立；等 minos 签章）
+
+- **窗**：`build/lane-302/native-20261023-1612-ext-cpu`（Lead 自主起、交叉验证）；**29 列修复版** inputs `native/inputs/RealPlayFramePhase.cs` = **`2D08B7F0…/44,159 B`**（现盘核：**表头 29 列**，含 `cpuUserMs` / `cpuKernelMs` / `wallMinusCpuMs` / `pageFaults`）。
+- **中段数据（sisyphus 读时 4,893 帧 / 19 长帧；**我 16:12:20 复核窗仍在跑**：`EtG.exe`=2、`frame-times` 已 7,425 行 ⇒ **非终值**）**：长帧 **`total` p50 254.5 ms**、**`cpuUser` p50 234.4 ms**、**`wallMinusCpu` p50 0.0** ⇒ **进程在长帧里确实在烧 CPU、不是被剥夺 CPU**（**推翻此前 deschedule 假设**）；**`pageFaults` 长帧 p95 373,383**（**单帧最高 ~37 万次缺页**）⇒ **伴随内存事件**。
+- **判词（暂拟）**：**`OBSERVED(cpu-in-long-frame: cpuUser ≈ total, wallMinusCpu ≈ 0 ⇒ CPU-bound not descheduled; pageFaults spike 373k p95 accompany long frames)`**；**不写因果**；`productAcceptance=false`。
+- **与 §19.37 风险注记对齐（各自保留、不删历史）**：§19.37 注记的「**疑似被剥夺 CPU**」**在本窗不成立**（长帧 CPU ≈ 墙钟）；**§19.37 原文不改写**，两处并存、以本节为限定说明。
+- **交付次序（process / deviation，签章已闭环）**：**`process(commit-precedes-signature:6fc4685, attested by post-hoc minos merge_ok B96370CD…)`** —— 签章 **`merge_ok B96370CD…/56,345 B`**（base **`f94f1dc`**、内容 **`6fc4685`**、**`signed-after-push:6fc4685`**；依据 r13 GO `2E9810D5…`、离线 `C527FDC8…` **140/0/48/31 列**、审计 `0909B3B0…/2,068 B`）+ **`deviation(commit-unmatched-signed-bundle)`**；**旧签 `556ACB8E` = `superseded/not-applicable(commit-content-mismatch)`**。
+- **`CORRECTION(commit-message-column-count:6fc4685)`**：提交信息写「**29 列**」，**实际代码/离线为 31 列**（含 `mainCpuUserMs` / `mainCpuKernelMs`）⇒ **内容以签章 bundle 为准**，**不改历史提交信息**。
+- **perf-b 书面确认（`6fc4685` 四文件 = 完整交付；现盘核全部一致）**：`tests/RealPlayFramePhase.cs` = **`48475937/48,252 B/1,085 L`**；`tests/PhaseTraceTests.cs` = **`be671953/35,595 B/634 L`**；`tests/analyze_phase_trace.ps1` = **`be436a4b/19,085 B/280 L`**；`tests/test_phase_trace_offline.ps1` = **`087edfa8/15,667 B/191 L`**；**31 列**（末两列 `mainCpuUserMs` / `mainCpuKernelMs`）——**提交信息写「29 列」与代码实际 31 列不一致，按代码记**；离线 `build/lane-302/offline-20261023-161300` = **`PASS cases=140 failures=0`**；**每帧 3 syscall**、**`mainSampleNs = 280`**、**fail-closed：两列 `-1` + `UNCOVERED(main-thread-cpu-not-separable)`**。
+- **限定（自检窗口径）**：真机 `native-20261023-1610-cpu-selfcheck` 为 **29 列旧版**证据（现盘核 **29 列 / 2,321 行**，`cpuUserMs` / `pageFaults` 非 `-1`）⇒ **不能**作为 **31 列 `mainCpu`** 证据；**31 列真机 selfcheck 待补**：`native-20261023-1616-maincpu-selfcheck`（perf-b 在 **ext-cpu 槽释放后**跑），**需 `mainCpuUserMs` 非 `-1` 样本**。
+- **下一步**：**31 列真机 selfcheck** 给出 `mainCpuUserMs` 非 `-1` 样本后，再判**主线程 vs 后台/GC**；在此之前本节结论以「**CPU-bound not descheduled（29 列旧版窗）**」为限。
+- `productAcceptance=false`；未做任何 git 写操作。
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
