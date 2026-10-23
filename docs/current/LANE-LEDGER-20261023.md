@@ -842,6 +842,16 @@
 - **§19.49 注记**：其剂量-反应表**已加注「已由 §19.50 修正：距离与弹量混杂」**（原表保留）。
 - 未做任何 git 写操作。
 
+### 19.51 atlas-c 回执（优化 lane：滤前移 opt2 窗 —— 0 桶 modHook 1.215→0.956ms（−21.3%）、11–30 桶 −20.0%；61+ 桶两窗均 0 样本不可评估）
+
+- **改动**：`src/EtgMultiplayerProjectiles.cs` **单文件**（**+9/−3**，commit **`72841d8`**，现盘 **`148B708E…/168,967 B/2,837 L`**）：`CaptureEnemyProjectile` **判据前移**（`localPlayerShots` / `Owner as AIActor` / `actor == null` **先于** `GetComponent<BeamController>`）；r25 GO `97F9F116…`、minos `merge_ok 6D2F2406…`、审计 `6300D949…/2,141 B`；**(b) 无远程闸门等 3 文件已回退**（Lead 裁：二人窗收益 0 + 清理路径需断开/重连专项验证）。
+- **无效窗（control-only）**：`native-20261023-1855-opt` 实际跑的是官方 **`54EB31AA`** ⇒ 记 **`deviation(opt-window-ran-official-product: treatment not applied; control-only)`**；其 **61+ 帧亦为 0**。
+- **有效窗**：`build/lane-302/native-20261023-1906-opt2`（**42 列**）；**起止 19:06:01.098 → 19:10:04.043**、**`childExit = 0`**、case **`807EEB4A…/110,209 B`**；**窗内产品 `productSha256 = 430370DB…`、4,362,752 B**（**`deviation(product-filename-workaround:copy-same-sha)`**：runner 只接受 basename，故用同 SHA 副本 `build/lane-309/opt2-input/EtgMultiplayerMod.dll`；**官方 DLL 未被覆盖**）。
+- **规模（现盘核）**：`PT` = **`637A25DA…/3,631,818 B`**、**15,744 行 / 42 列**（approach 未开、scenario 两列全 0）；`FT` = **`2CE1A779…/1,643,767 B`**；status = **`5F86CA7F…/1,065 B`**；**long 57**、**non 15,620**、**`>100` 57（`0.365%`）**、**p50 11.626 / p95 17.918 / p99 27.994 / max 1,949.613 ms**、`probeLate` **p50 0.179 / p95 283.512**；截图 **375**；**A/B SO = 0/0**。
+- **对照基线 `native-20261023-1808-prox40b`（非加载帧）**：**0 桶 `modHookMs` 1.215 → 0.956（−21.3%）**（n 22,264 → **12,903**）；1–10：1.574 → **1.543（−2.0%）**；11–30：1.888 → **1.510（−20.0%）**；31–60：1.771 → **2.063（+16.5%，n = 41 噪声）**；**61–120 与 121+ 两桶 opt2 均 0 帧**（基线 622/335；`maxProj` **177 → 45**）⇒ **`UNCOVERED(opt-no-61plus-frames)`**；**长帧率 0.365% vs 0.412% 不恶化**；`totalMs` 均值 **12.51 vs 14.14**（**战斗强度不同、不可直接比**）。
+- **判词（只报相关）**：**`OBSERVED(opt-filter-hoist: modHookMs 0-bucket 1.215→0.956ms (−21.3%), 11-30 bucket 1.888→1.510ms (−20.0%); 1-10 bucket flat (1.574→1.543); long-frame rate 0.412%→0.365% not worsened; context: maxProj 177→45, so buckets 61+ had zero samples)`** + **`UNCOVERED(opt-no-61plus-frames: acceptance criterion at 61+ projectiles could not be evaluated in either 2-player window)`** + **`deviation(candidate-dll-not-byte-reproducible: same-source rebuild yields different SHA; identity verified by size + IL)`**。
+- **表述约束**：**不写「已优化达标」**；**保留/回退待 Lead 裁**；`productAcceptance=false`。
+- 未做任何 git 写操作。
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
