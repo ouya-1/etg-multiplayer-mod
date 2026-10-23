@@ -441,6 +441,22 @@
 - **排期**：**P2 A/B 暂缓至归因之后**；**P2 实现 / 等价性修复继续**（不占槽）。
 - `productAcceptance=false`；未做任何 git 操作。
 
+### 19.21 atlas-c 回执（errata 落地 + P2 修复编译 + momus 复核中）
+
+- **`PLAN-PERF-ERRATA-1.md`** = `build/lane-stutter/PLAN-PERF-ERRATA-1.md` = **`28EF9656…` / 6,746 B / 60 行**（现盘实测）；§19.19 所记 **PENDING 解除**（原文不改）。8 条锚点摘要：①timeout **1200**；②env = `ETGM_RECORDER_MODE=heavy` + `ETGM_ALLOC_HOOKS` + `ETGM_ALLOC_INTERVAL=2`，且**删去 `ETGM_ALLOC_RECORDER`**；③P3 **8 处** ≈ **220 B**；④P1 ≈ **72 B/帧**；⑤P2 等价性执行单：`P2=1` + `EQUIV=1`、**1.5 s OFF→ON ×4**、ON 窗口 `scans≥2`、`equal` 含 **collection + renderer + active + mesh**、**0 行 = `UNCOVERED`**；⑥P3 wire **逐字节** + `FloatBits` union；⑦**30 fps cap 注记**；⑧`ApiProbe` + `Projectiles:789` + env 隔离 note。
+- **P2 修复中（src 编译）**：**exit=0**、**339 sources**；dev DLL `build/lane-304/compile-only/EtgMultiplayerMod-P2.dll` = **`1D2F652E…` / 4,361,216 B**（编译 13:02）。**注意：dev 构建 ≠ 部署官方**——部署插件仍 `54EB31AA…/4,356,608 B`（未变）。源码行数：`EtgMultiplayerPerfSwitches.cs` = 277 行、`EtgMultiplayerPlayerMeshes.cs` = 1,006 行。
+- **momus 正核 errata 与计划冲突**：待出 **GO / CONFLICT**（**PENDING**；未定论前不视为已放行）。→ **状态更新（Lead 终态）：`GO/已复核`、阻塞 0**；`build/lane-303/MOMUS-ERRATA-1-REVIEW.md` = **`08B6A4D4…` / 1,684 B / 18 行**（结论 **GO**：8 条均有、无未解决实现冲突）。
+- `productAcceptance=false`；未做任何 git 操作。
+
+### 19.22 atlas-c 回执（#23 归因探测结论：D3D11 OBSERVED / RenderDoc BLOCKED / Unity Profiler UNCOVERED / 可选 ETW 链路）
+
+- **`-force-d3d11` = `OBSERVED`**：EtG **启动成功**（PID **21308**），**仅探测**、未产正式证据。
+- **RenderDoc = `BLOCKED(renderdoc-missing)`**：`renderdoccmd` **不在 PATH**（现盘 `where renderdoccmd.exe` 为空）；已查 `Program Files` / `Program Files (x86)` / 用户目录 / `C:``D:``E:` 递归 / 卸载注册表，均无 ⇒ **无正式采集、不伪造**。
+- **Unity Profiler = `UNCOVERED(no-development-build)`**：`EtG_Data/Managed` **无 PlayerConnection**（现盘计数 **0**，属 release 包），按令**放弃**。
+- **可选替代链路（未执行，需 Lead 许可）**：`wpr.exe` 存在（`C:\Windows\System32\wpr.exe`）——ETW：CPU 采样 + DXGI/D3D11/DxgKrnl，可观察 **Present 等待**，且**不注入、不改时序**；`winget.exe` 存在（`C:\Users\17559\AppData\Local\Microsoft\WindowsApps\winget.exe`，若安装 RenderDoc 须 Lead 许可）。
+- **排期**：**P2 A/B 继续暂停**。
+- `productAcceptance=false`；未做任何 git 操作。
+
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
