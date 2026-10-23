@@ -233,6 +233,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // #247：0x77 逐帧 model trace（env 门内零行为；RF-1）。
         if (motionCapture) InstallPlayerShotModelTrace(observation); else CaptureProfileRefuse("player-shot-model-trace");
         InstallProjectileCaseDiagnostics(observation);
+        // #302 Phase 0：tests-only 影子计数采集臂（默认关闭，ETGM_MOD_INSTR=1 才安装）。
+        RealPlayModInstrumentation.Install(typeof(EtgMultiplayerPlugin), output, role, LogPublic);
         if (motionCapture) InstallProjectilePacketObservation(observation); else CaptureProfileRefuse("projectile-packet-observation");
         InstallProjectileInstanceDiagnostics(observation);
         InstallChancebulonMouthDiagnostics(observation);
@@ -370,6 +372,13 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             ObserveHeapSpike(heapBytes, frameMs);
         }
         StallProbeObserveFrame();
+        // #302 Phase 0：帧尾写 mod-instr 行并在 Tick 内切 on/off 段（仅 Installed 时执行）。
+        if (RealPlayModInstrumentation.Installed)
+        {
+            bool modInstrReady = false;
+            try { modInstrReady = GameManager.HasInstance && !GameManager.Instance.IsLoadingLevel; } catch (Exception) { }
+            RealPlayModInstrumentation.Tick(Time.frameCount, Time.realtimeSinceStartup, modInstrReady);
+        }
         // #268 P0：本地持枪可见性逐帧采样/沿（默认零行为；与 frame-times.tsv 同帧同 real seconds 口径）。
         GunVisibilityObserveFrame();
         previousFrameTick = tick;
@@ -1227,6 +1236,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // profile forbade can fail the run; the light frame table is never part of that predicate.
         WriteCaptureProfile("close");
         if (probeLedger) RealPlayFrameLedger.Close("probe-close");
+        if (RealPlayModInstrumentation.Installed) RealPlayModInstrumentation.Close("probe-close");
         if (RealPlayCoroAllocSweep.On) Log(RealPlayCoroAllocSweep.Receipt());
         List<string> captureProfileViolations = CaptureProfileViolations();
         if (captureProfileViolations.Count > 0)
