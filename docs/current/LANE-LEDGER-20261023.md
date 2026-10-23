@@ -457,6 +457,13 @@
 - **排期**：**P2 A/B 继续暂停**。
 - `productAcceptance=false`；未做任何 git 操作。
 
+### 19.23 atlas-c 回执（RenderDoc 误判更正 + #23 归因正式采集口径 + P2 线状态）
+
+- **`CORRECTION(renderdoc-missing-was-false-negative)`**：早前探测**漏搜含空格的安装目录** ⇒ 误判 `BLOCKED(renderdoc-missing)`。实测存在：`C:/Program Files/RenderDoc/renderdoccmd.exe` = **578,704 B**、mtime **2026-09-10 10:55:44**（现盘复核一致）。冒烟证据：`build/lane-stutter/tmp-renderdoc-smoke4_frame8048.rdc` = **`778E7A6B…` / 24,792,603 B / frame 8048**（现盘复核一致）。**规则**：工具探测必须覆盖**含空格路径**与 `Get-ChildItem -Path` 通配；**不追责**。
+- **#23 归因正式采集口径（Lead 定）**：**RenderDoc + wpr 同窗并行**、**单槽独占一个游戏实例**；命令行 `-Floors 1 -Seconds 90 -CombatCapture -ProbeProfile Full -ProjectileSeconds 90 -TimeoutSeconds 420`；**0.5 s 截图** + arms `/mt /t330`；**F12 ≥8 帧，且含 ≥1 帧在 >100ms 长帧附近**；**1 次维护 + 1 次重试**；未命中记 **`UNCOVERED(no-long-frame-in-window)`**。交付项：`.rdc` / 帧号 / GPU 时长 / drawcall 数与**最大单 draw** / `frame-actions.csv` / wpr `.etl` + **Present 等待摘要** / 「**是否 GPU 提交或同步主导**」的**能-不能判定**；`productAcceptance=false`。
+- **P2 线**：instr-b **r4 = NOT READY**（仅 **B1 sticky + 异常原文**），**修复中**；minos **签章挂起**。
+- `productAcceptance=false`；未做任何 git 操作。
+
 ## 20. GC 反证 + 主线程等待归因 + #302 Phase 0 首窗（sisyphus-b，11:50–12:15）
 
 ### 20.1 GC 窗（唯一一次，不再重开）
