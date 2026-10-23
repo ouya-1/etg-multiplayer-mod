@@ -72,7 +72,7 @@
 ### 13.1 接替与身份
 
 - **atlas failed → atlas-b 接替**（职责：Gitea 票面与台账；**只读代码**，不写 `src/`、`tests/`、`build/` 证据文件；不开构建、不跑 native、不碰游戏）。
-- **main 已前进（本节优先于 §11 的 `4f69e37` 快照）**：**`main = origin/main = 0d288c0`（SYNCED）** —— `f0530be`（R4 tests `#23`，minos `031d6c0b` 签）→ `dca7c77`（#291 B）→ `5d8f5ec`（#263 tests）→ `0d288c0`（#248 analyzer-only，ff）；sisyphus 09:54 推送（`3 outgoing commits checked`）。
+- **main 已前进（本节优先于 §11 的 `4f69e37` 快照）**：**`main = origin/main = 6059792`（SYNCED）** —— `f0530be`（R4 tests `#23`，minos `031d6c0b` 签）→ `dca7c77`（#291 B）→ `5d8f5ec`（#263 tests）→ `0d288c0`（#248 analyzer-only，ff）→ **`6059792`（docs-only：本节 §13 入库，+62 行）**；sisyphus 09:54 推送 `dca7c77`/`5d8f5ec`/`0d288c0`（`3 outgoing commits checked`），随后提交 `6059792`。
 - 部署件 **`54EB31AA… / 4,356,608 B`（epoch3）** 不变；**`E013B76D… / 4,356,096 B` = epoch2 备份件**，勿混。
 
 ### 13.2 #248 改判：`lane-no-response` → **已交付待签**（评论 6905）
@@ -86,15 +86,16 @@
 
 - **拆分（09:5x，Lead 裁定）**：**analyzer 件 tests-only 先合** —— 分支 `wt/248-b1-analyzer` head **`0d288c0`**（rebase 到 `5d8f5ec`，逻辑 base `f0530be`），单文件 +619/−90、blob `bd7c4c65…`/206,464 B；`patchHash(5d8f5ec..0d288c0)` = **`f6abcec4…`** = minos `merge_ok`（审计 `E3E58B7C…`/2,502 B）；**`4554f174…`、`2327a376…` 作废**；**src 件留 `wt/248-b1@6c6224b`** 等两轴 native + 放行。票面另发 **6906**（1,448 字符，回读 `exactMatch=true`，**未改标签**）。
 
-- **analyzer 已 ff 合并（09:54）**：`origin/main = 0d288c0` 含 `0d288c0`（parent `5d8f5ec`；单文件 +619/−90，blob `bd7c4c65…`/206,464 B，`patchHash(5d8f5ec..0d288c0)=f6abcec4…`）；票面补记 **6913**（523 字符，`exactMatch=true`，**未改标签**）。**src 件仍 `wt/248-b1@6c6224b`**。
+- **analyzer 已 ff 合并（09:54）**：`origin/main`（当时 `0d288c0`，现 `6059792`）含 `0d288c0`（parent `5d8f5ec`；单文件 +619/−90，blob `bd7c4c65…`/206,464 B，`patchHash(5d8f5ec..0d288c0)=f6abcec4…`）；票面补记 **6913**（523 字符，`exactMatch=true`，**未改标签**）。**src 件仍 `wt/248-b1@6c6224b`**。
 
 ### 13.3 #263 关闭条件跟踪（已完成关闭）
 
 - **未提交状态已解除**：三件 tests 于 **`5d8f5ec`** 提交（parent `dca7c77`；恰 3 文件 **+276/−159**）；commit blob 实测 `GunSyncFixture.cs` **25,035 B / `68B2954B…`**、`ProbeRunRules.ps1` **31,487 B / `9B60DBF5…`**、`run_gun_sync_fixture.ps1` **27,201 B / `D7342DFA…`** —— 与票面 6900 所列一致。
 - **minos 已签**：`merge_ok 32ddc18e…`（`MINOS-AUDIT-263-tests.md` = **1,856 B / `7A97CCF3…`**；绑定 `5d8f5ec`、patch `32ddc18e…`/27,740 B；`patchHash(4f69e37..5d8f5ec -- 三路径)` atlas-b 复算一致）。
-- **已 push 并关闭（Lead 决定①，09:54-09:56）**：`origin/main = 0d288c0` 含 `5d8f5ec`；`origin/main` 三文件 blob SHA 实测 = `68B2954B…`/25,035 B、`9B60DBF5…`/31,487 B、`D7342DFA…`/27,201 B（与票面一致）；关闭评论 **6910**（1,666 字符，`exactMatch=true`）+ **PATCH state=closed**（回读 `closed_at=2026-10-23T01:55:58Z`）；**标签仍 `[6]`（未改）**。run 证据与 gate 表目录 `build/lane-263-b1/offline/20261023-0923/` 已在 **6900**。
+- **证据精度更正（评论 6915 / 684 字符 / `exactMatch=true`，10:09）**：EXEC-SHEET 最终身份 = `48DA868A…`/4,974 B/47 L（`6D96DBFD…` 为成功前早期版本，6900 原文不改）；**清理** `build/lane-263-b1/` **66,420,508 B → 7,049,842 B（10.6%，释放 59,370,666 B**；`du -sb` 现值 7,050,541 B），记录 `CLEANUP-263-b1.md` = `A49D789F…`/4,117 B/36 L；首窗 `formal-save-backup` 实体（16,579,282 B）已删，**清单 / `SAVE-INTEGRITY` / 正式存档 0 变更记录保留**；未清理：补跑 `derived/` 356,037 B、首窗/补跑 A/B 保留子集。**关闭结论不变**，`productAcceptance=false`。
+- **已 push 并关闭（Lead 决定①，09:54-09:56）**：`origin/main`（`0d288c0`，现 `6059792`）含 `5d8f5ec`；`origin/main` 三文件 blob SHA 实测 = `68B2954B…`/25,035 B、`9B60DBF5…`/31,487 B、`D7342DFA…`/27,201 B（与票面一致）；关闭评论 **6910**（1,666 字符，`exactMatch=true`）+ **PATCH state=closed**（回读 `closed_at=2026-10-23T01:55:58Z`）；**标签仍 `[6]`（未改）**。run 证据与 gate 表目录 `build/lane-263-b1/offline/20261023-0923/` 已在 **6900**。
 
-### 13.4 #291 (B) 已签、待 push（票面暂不写）
+### 13.4 #291 (B) 已签、已合入、票面已写（票保持 open，native 未跑）
 
 - **B `--external-json-late`**：commit **`dca7c77`**（`refs #291`；`tests/alloc291/README.md` +1/−1、`tests/alloc291/tools/frida-alloc-291.py` +143/−7，合计 **+144/−8**；parent `f0530be`）。
 - 身份：driver **62,879 B / `0CB60786…`**、README **2,518 B / `F5631012…`**（atlas-b 从 commit blob 实测一致）。
@@ -105,14 +106,23 @@
 
 ### 13.5 结算（09:54-09:56）
 
-- **push 完成（09:54）**：`SYNCED: 0d288c0 (3 outgoing commits checked)`，local=origin=`0d288c0`；顺序 `dca7c77` → `5d8f5ec` → ff `0d288c0`，与 minos 签一致；native 窗运行期按纪律**推迟到进程清零**后才做 git 网络操作（09:48 曾暂缓）。
+- **push 完成（09:54）**：`SYNCED: 0d288c0 (3 outgoing commits checked)`，local=origin=`0d288c0`；**随后 docs 提交 `6059792`（§13 入库）**；顺序 `dca7c77` → `5d8f5ec` → ff `0d288c0`，与 minos 签一致；native 窗运行期按纪律**推迟到进程清零**后才做 git 网络操作（09:48 曾暂缓）。
 - **票面结算**：#263 **closed**（评论 **6910** / `closed_at 2026-10-23T01:55:58Z`）；#291 评论 **6912**（票 open，native 未跑）；#248 评论 **6913**（票 open + `lane-blocked`）。
 - 三条评论均 `exactMatch=true`；**无标签变更**；三票均明写 `productAcceptance=false`、不写产品通过。
 
-### 13.6 纪律与回执
+### 13.6 票面待写清单（sisyphus 放行后；不提前写）
+
+1. **#23 追 r3/r4 循环结果**：`OBSERVED(window-hotspots + combat-long-frames)`、两轮 6 数、模块归属、`UNCOVERED(timestamp-resolution/per-instant-callstack/symbol-names/managed-jit-attribution)`、`productAcceptance=false`，并**明确「不是 GC 结论」**（r3 产物已在 `build/lane-stutter/native-20261023-0958-loop-r3/`，r4 未齐）。
+2. **#291 等 P1 修复签章后**写：新 agent SHA + 门 **16/16** + 负控 + 下一窗门槛。
+3. **#248 补窗排期**仍待定（票面只记待定，不排期）。
+- 票现状：#23 open（定稿 6896+6899）、#291 open（6912）、#248 open + `lane-blocked`（6913）、#263 closed（6910）。
+- 入库纪律：**游戏运行期不 commit/push**；台账由 sisyphus 在进程归零的暂停点统一 docs-only 入库（`refs #23`）。
+
+### 13.7 纪律与回执
 
 - 本批票面动作**未改标签**；改写旧评论一律 PATCH + 回读 `exactMatch`（#248 本批为**新发**，不触 6877）。
-- 台账改动仅本文件（`docs/current/LANE-LEDGER-20261023.md`），**未提交**。
+- 台账 §13 已由 sisyphus 提交为 **`6059792`**（docs-only、仅本文件、+62 行）并入 main；**本条 main 指针更新为工作树改动，未提交**（等 Lead 指令）。
+- 后续票面新增（r3/r4 循环结果、#291 P1 根因等）**等对应证据齐后再写**，不提前写。
 
 ## 12. #291 口径变更：改走 (B) `--external-json-late`（票面暂不写，等 B 落地）
 
@@ -169,6 +179,46 @@
 - 顺序：**#244（首窗）→ #248（两轴）→ #263 → #245 → #291**。
 - 每条 native 前：候选经 `-ProductPath`（部署件保持 `54EB31AA…`）、16 字段 `externalMonitoring`、`productPass=false`、失败即停不重试。
 - 前置阻塞：**#299**（epoch2 四玩家 foyer 基线回归）。
+
+## 14. sisyphus-b 接任段（2026-10-23 10:06–，P1/P1b、循环 r5d/r6、#291 验证窗、entries 轨）
+
+### 14.1 身份与 P1/P1b 入库
+
+- 接手时 main=origin/main=**6059792**；**P1 commit 87d81e6**（上任 sisyphus 10:06:57 已提交，author minilead-291-b1；仅 tests/alloc291 4 文件；逐文件 SHA=agent 83F5961F…/29,924B、driver 04364D76…/63,354B、mock 4745E927…/21,162B、README 8C1D785D…/2,538B；**patchHash(6059792..87d81e6 -- src tests)=86c522d1…** = minos merge_ok；离线 gate **16/16**（result 19ECA056…/5,259B、skeleton 9A7BD99D…，failed=0/blocked=0））。10:15:23 push `6059792..87d81e6 main->main`；部署件 **54EB31AA…/4,356,608B 不变**。
+- **P1b commit 59ce78e**（minilead-291-b1；parent 87d81e6；tests/alloc291 4 文件 +37/−8；agent B4058D39…/30,970B、mock E0E0350F…/21,836B、driver **31C14C4F…/63,822B**、README D7A258BC…/2,587B；**patchHash(87d81e6..59ce78e -- src tests)=35aa9b1e…** = minos merge_ok（审计 9DABC876…）；mock **54/54**（S13 非法类型+负控）、gate **16/16**（result A1862317…/5,290B、skeleton 824D709B…）、attach-smoke `probeArrayBindings=true`）。ff 合+push `87d81e6..59ce78e` ⇒ **现 main=origin/main=59ce78e**。
+- follow-up 假设页 `build/lane-291-b1/FOLLOWUP-P1b-HYPOTHESIS.md`=081D8C19…/3,390B：H1 旧 agent 用非法 `'uintptr'` 作 NativeFunction 参数类型 ⇒ array 绑定 null ⇒ allocPath=none/array-abi-unavailable ⇒ created=0/errors=4/callbacks=0；修复 `size_t`+number 实参。
+
+### 14.2 客机卡顿循环 r5d / r6
+
+- **r5d**（native-20261023-1026-loop-r5d，/mbt、no-profiler）：combat>100ms=**129**、max=**695.490ms**、samples 164,808 / coveredFrames 20,756（330.031s COVERED）、截图 **795**、判词 `OBSERVED(window-hotspots + combat-long-frames)`；产物 ROUND-EVAL-R5.json（400A369F…/1,813B）、THREAD-MODE-COMPARE.md（476C176A…/1,002B）。
+- r5 系列臂失败不计轮次：1012 INVALID(arm-failed:param)、1016 INVALID(runner-abort:STARTUP_SELECTION_TIMEOUT B)、1022 INVALID(driver-sha)。
+- **/mt vs /mbt**：前 4 热点同批（ntdll!ZwReleaseSemaphore 42.303s、mono!mono_domain_finalize 8.771s、ntdll!NtWaitForSingleObject 7.822s、UnityPlayer+0x4c0d54 4.953s；第 5 名 amdenc64 基址不可靠 `UNCOVERED(module-base-inferred)`）⇒ `OBSERVED(thread-scope-consistent)`，无 divergence。
+- **r6**（native-20261023-1025-r6，10×30s 分片、/mt、r6-shards）：combat>100ms=**124**、max=**1,145.472ms**、10 片 samples 合计 **149,422**（每片 ~15k、30.02s、全 COVERED）、片窗并集 coveredFrames=18,738（sisyphus-b 复算）、截图 **727**；全部 >100ms=153；片窗外长帧 **24**（combat 20）⇒ `UNCOVERED(outside-chunk-window)`；判词 `OBSERVED(slice-level-hotspots + combat-long-frames)`；片级 top 同批（ntdll!0x161e94/0x151e94、mono!0x39ec0、UnityPlayer 两偏移；无我方 DLL）。产物 R6-SHARDED-ATTRIBUTION.json/.md。
+- 边界：`UNCOVERED(managed-jit-attribution / symbol-names / timestamp-resolution / per-instant-callstack / outside-chunk-window / gc-event-timeline)`；我方 DLL 不在 sleepy 模块表≠排除托管代码；不写 GC 结论；`productAcceptance=false`。
+
+### 14.3 #291 P1 验证窗 #1–#4
+
+- 窗#1 `native-20261023-1032-p1-window`：**INVALID(arm-failed:no-profiler-attach)** —— r4-arms 等 enemyShots>0，而 -Floors 1 的 run 50s 完成、combat.tsv 0 行 ⇒ profiler 未 attach；不计轮次。
+- 窗#2 `native-20261023-1018-p1verify2`：**INVALID(arm-failed)** —— run_capture_r1.ps1 两缺陷：(a) 启动前即查 capture-profile ⇒ GATE_FAIL(no-capture-profile)；(b) `py -3.13` 经 Start-Process+Quote-Args 传给 python.exe（capture.err/profiler.err=`Unknown option: -3`）⇒ 截图与 driver 均未起；不计轮次。
+- 窗#3 `native-20261023-1042-p1verify3`（P1 agent，r4-arms attach-without-combat）：GATE_PASS、attach B pid/EtG.exe、receipt **22,965B/D40984A5…**、PROFILER_EXIT=4、PREREG 360AFB1D 稳定；五值 eventsFlag=128、structPtr=0x218bdb90000、created=0、errors=4、callbacksDelta=0、eventsDelta=0；threadAttached=false；posctl allocPath=none/array-abi-unavailable、err* null ⇒ `BLOCKED(array-abi/install)`。
+- 窗#4 `native-20261023-1035-p1verify4`（P1b agent）：receipt **23,675B/94758F8A…**、PROFILER_EXIT=4；五值 eventsFlag=128、structPtr=0x1ff17bd0000、threadAttached=true（attachRet/domainAfter 非空、bindings 均 true）、created=**4**、errors=**0**、allocPath=**mono_array_new(domain,eclass,n)**（sizeFromGetSize=[552]、headerBytes=488）、callbacksBefore=After=**0**、callbacksDelta=**0**、eventsDelta=**0** ⇒ **BLOCKED(profiler-callback-silent)**；按 Lead 决定不再试 ulong/H2、不再开 P1 窗，回调分发留给 #291 后续，转 entries 轨。P1 进度：安装 ABI 6 项达标（eventsFlag/structPtr/installCalled/threadAttached/bindings/created+errors+allocPath），仅回调分发未达。
+- 偏差记录：`deviation(window-20-due-floors1-early-exit)`（Lead 批准）；`deviation(push-during-run)`——10:15:23 push 时窗#1 的 EtG 已于 10:15:17 起（push 不改工作树、未影响 run，如实记）。
+- 工具：`r4-arms-waitsleepy.ps1` 新增 `[switch]$SkipCombatWait`（GATE_PASS 后立即 attach），**$driverSha 已钉 31C14C4F…**（85D779ED…/7,958B，ParseFile 0）；run_capture_r1.ps1 两缺陷记录，不再用于需 driver 的窗。
+
+### 14.4 entries 轨（P1 回调静默后的替代测量）
+
+- Lead 决定：转 entries 轨——Frida Interceptor 挂 mono_array_new/mono_array_specific（存在则含 mono_gc_alloc），只计数+时间戳、**100ms 分桶**输出 alloc-buckets.tsv；监听器显式保引用防 GC；attach 后调一次自证 count+1；driver `--track entries`（P1 失败不 abort）；一次 native 窗 `-Floors 3 -Seconds 300 -CombatCapture` + 0.5s 截图 + /mt sleepy /t=330 + driver window 300s；收口后把 124–129 个 combat 长帧时刻与 alloc 桶对齐，得 `OBSERVED(alloc-rate-vs-long-frames)` 或 UNCOVERED，不写 GC 因果。
+- 状态：minilead-291-b1 离线实现中（tests/alloc291 内，含 gate/mock/attach-smoke 新门）；prometheus 原型三件（tests/alloc291/agent/alloc-buckets.js、tools/frida-alloc-buckets.py、build/lane-stutter/tools/r7-alloc-buckets.ps1）仅参考、不 commit；prometheus 自起 r7 原型窗已中止 `native-20261023-1045-r7-alloc/INVALID-aborted-deferred.json`，**不计轮次**。
+
+### 14.5 票面与材料
+
+- 三份票面材料（build/lane-stutter/）：TICKET-23-SUMMARY-DRAFT.md（r3/r4/r5d/r6 四轮+热点模块+UNCOVERED 边界+productAcceptance=false，不写 GC 结论）、TICKET-291-EVIDENCE-DRAFT.md（P1/P1b+窗#1–#4+BLOCKED(profiler-callback-silent)）、TICKET-248-ADDENDUM-DRAFT.md（analyzer 0d288c0 已合；src 分支 wt/248-b1@6c6224b 相对 be0046b src +32/−2 + 4 tests 未合；两轴 native+Lead 放行门槛；补窗排循环后）。atlas-c 接手写票，回 comment id。
+- 票现状：#23 open（6896/6899 定稿）、#291 open（6912 + 本批材料）、#248 open+lane-blocked（6913 + 补记）、#263 closed（6910/6915）。
+
+### 14.6 待办
+
+- entries 轨窗（等 minilead-291-b1 新 driver SHA+gate 后由 sisyphus-b 发 GO）；#248 补窗（排循环后）；#23/#291 评论（atlas-c）；「mod 侧主线程阻塞/分配插桩」新票设计稿（Lead 审后派）。
+- 入库纪律不变：游戏运行期不 commit/push；台账 docs-only 在进程归零暂停点统一入库（refs #23）。本次 §14 为 docs-only 提交。
 
 
 
