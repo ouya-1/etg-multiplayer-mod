@@ -1,13 +1,12 @@
-// lane #236-a1 tests-only fixture skeleton (coordinator-authored).
-// Scope: #297 room enemy snapshot/rewind/respawn and #298 boss-room decoration/intro snapshot.
-// This file is a skeleton: it is NOT compiled or deployed in this order. It must be reviewed,
-// compile-checked and gated by sisyphus before any native window.
-// Self-written; only vanilla game APIs and this repository fixture shapes are used. No code,
+// lane #297-a1 tests-only fixture: room enemy snapshot / rewind / respawn (implemented on the
+// #236-a1 skeleton that is already tracked in main). NOT product code: no src/, no wire change,
+// no deployment. It never raises player health and never touches shared fixtures.
+// Self-written; only vanilla game APIs and this repository's own fixture shapes are used. No code,
 // binary or resource from ETG-Gameplay-Dashboard (GPL-3.0-only) is copied or loaded.
 //
-// Receipt/snapshot fields follow build/lane-236-a1/FEASIBILITY-236-297-298.md section 4 and
-// build/lane-236-a1/metis-plan.md draft-2 (cookie: cameraView=room, inputRestored=null,
-// productAcceptance=false, uncovered[] mandatory).
+// Receipt/snapshot shape: tests/RoomSnapshotReceipt.cs (shared DTO v1, owned by lane #297-a1; #298
+// reads it only). Contract: docs/current/issue297-fixture-v1-contract-20261024.md.
+// Hard rules: cameraView=room, productAcceptance=false, uncovered[] mandatory, inputRestored="NA".
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -18,193 +17,51 @@ using System.Security.Cryptography;
 using System.Text;
 using BepInEx;
 using Dungeonator;
+using EtgMultiplayer.Tests;
 using UnityEngine;
 
 [Serializable]
-public sealed class RoomSnapshotV1
+public sealed class RoomSnapshotInputIdentity
 {
-    public int schema = 1;
-    public string lane = "236-a1";
-    public int issue;
-    public string runId;
-    public string mode;
-    public RoomScopeV1 room = new RoomScopeV1();
-    public CameraScopeV1 camera = new CameraScopeV1();
-    public EntryScopeV1 entry = new EntryScopeV1();
-    public List<EnemySnapshotV1> enemies = new List<EnemySnapshotV1>();
-    public List<DecorationSnapshotV1> decorations = new List<DecorationSnapshotV1>();
-    public BossIntroSnapshotV1 boss = new BossIntroSnapshotV1();
-}
-
-[Serializable]
-public sealed class RoomScopeV1
-{
-    public string name;
-    public string guid;
-    public string category;
-    public int baseX;
-    public int baseY;
-    public bool procedural;
-}
-
-[Serializable]
-public sealed class CameraScopeV1
-{
-    public string view;
-    public float zoom;
-    public float width;
-    public float height;
-}
-
-[Serializable]
-public sealed class EntryScopeV1
-{
-    public int frame;
-    public float seconds;
-    public string phase;
-}
-
-[Serializable]
-public sealed class EnemySnapshotV1
-{
-    public int slot;
-    public string enemyGuid;
-    public string name;
-    public int cellX;
-    public int cellY;
-    public float posX;
-    public float posY;
-    public float health;
-    public float maxHealth;
-    public string spawnGroup;
-    public int wave;
-    public string phase;
-    public string clip;
-    public bool rendererEnabled;
-    public List<string> vfx = new List<string>();
-}
-
-[Serializable]
-public sealed class DecorationSnapshotV1
-{
-    public string kind;
-    public string name;
-    public int cellX;
-    public int cellY;
-    public float posX;
-    public float posY;
-    public bool present;
-    public bool visible;
-    public bool broken;
-    public string materialState;
-    public string note;
-}
-
-[Serializable]
-public sealed class BossIntroSnapshotV1
-{
-    public string introDoer;
-    public List<string> phases = new List<string>();
-    public List<int> phaseFrames = new List<int>();
-    public List<string> clips = new List<string>();
-    public List<string> musicEvents = new List<string>();
-    public bool bossCardSeen;
-    public string skipPath;
-}
-
-[Serializable]
-public sealed class SnapshotRefV1
-{
-    public string path;
-    public string sha256;
-    public string kind;
-}
-
-[Serializable]
-public sealed class SnapshotDiffV1
-{
-    public string item;
-    public string expected;
-    public string observed;
-    public bool equal;
-    public string reason;
-}
-
-[Serializable]
-public sealed class ExternalMonitoringV1
-{
-    public string tool = "none";
-    public bool attached;
-    public bool startedBeforeTargetFrame;
-    public float durationSeconds;
-    public int samples;
-    public int coverageFrames;
-    public bool covered;
-    public string note = "offline skeleton; native later requires Very Sleepy attach and coverage record";
-}
-
-[Serializable]
-public sealed class NegativeControlV1
-{
-    public string name;
-    public bool passed;
-    public string detail;
-}
-
-[Serializable]
-public sealed class SnapshotReceiptV1
-{
-    public int schema = 1;
-    public int issue;
-    public string runId;
-    public string[] argv;
+    public string launchId;
     public string candidateSha256;
-    public string fixtureSha256;
     public string deployedSha256;
-    public string cameraView;
-    public float cameraZoom;
-    public string roleA, roleB;
-    public string launchStartUtc, launchEndUtc;
-    public float launchSeconds;
-    public int windowStartFrame, windowEndFrame, windowFrames;
-    public int observationDrops;
-    public string inputRestored = "NA";
-    public string inputRestoredNote = "fixture-injects-no-input";
-    public bool nativeUnityExecution;
-    public bool productAcceptance = false;
-    public List<SnapshotRefV1> snapshots = new List<SnapshotRefV1>();
-    public List<SnapshotDiffV1> diffs = new List<SnapshotDiffV1>();
-    public List<NegativeControlV1> negativeControls = new List<NegativeControlV1>();
-    public ExternalMonitoringV1 externalMonitoring = new ExternalMonitoringV1();
-    public List<string> uncovered = new List<string>();
+    public string fixtureSha256;
 }
 
-[BepInPlugin("com.local.etg.roomsnapshotfixture", "Room Snapshot Fixture", "0.0.0")]
+[BepInPlugin("com.local.etg.roomsnapshotfixture", "Room Snapshot Fixture", "1.0.0")]
 public sealed class RoomSnapshotFixture : BaseUnityPlugin
 {
     private const string OwnedMarker = "generation-probe-owned.txt";
-    private static readonly string[] RequiredArgs = new string[]
-    {
-        "-etgm-snapshot-root", "-etgm-tag", "-etgm-snapshot-mode", "-etgm-snapshot-action"
-    };
+    private const string StatusObserved = "SNAPSHOT_OBSERVED";
 
-    private string root, output, role, mode, action, skipPath, error;
-    private int repeat = 3, midPhase = 2;
+    private string root, output, role, mode, action, actionsCsv, roleMode, skipPath, error;
+    private string identityPath, identityLaunchId;
+    private int repeat = 3, midPhase = 2, observeFrames = 30;
     private float seconds = 8f;
-    private bool active, finished, nativeUnityExecution;
+    private bool active, finished, nativeUnityExecution, identityInvalid;
     private int stage;
-    private string status = "STARTING";
+    private string status = "STARTING", suiteStatus = "STARTING";
+    private string suiteRunId, currentCaseId = "none", currentAction = "none";
+    private int currentRepeatIndex = -1;
+    private string currentCaseStatus = StatusObserved, currentCaseError;
     private string[] argv;
-    private string runId;
     private int issue;
-    private string fixtureSha256;
+    private string fixtureSha256, identityCandidateSha256, identityDeployedSha256;
+    private string launchStartUtcString;
     private RoomHandler trackedRoom;
+    private readonly List<string> actionList = new List<string>();
     private readonly List<SnapshotRefV1> snapshots = new List<SnapshotRefV1>();
     private readonly List<SnapshotDiffV1> diffs = new List<SnapshotDiffV1>();
     private readonly List<NegativeControlV1> negativeControls = new List<NegativeControlV1>();
     private readonly List<string> uncovered = new List<string>();
-    private int windowStartFrame, windowEndFrame;
-    private float launchStartedUtcSeconds;
+    private readonly List<string> suiteUncovered = new List<string>();
+    private readonly List<SuiteCaseV1> suiteCases = new List<SuiteCaseV1>();
+    private readonly Dictionary<int, int> spawnFrames = new Dictionary<int, int>();
+    private readonly Dictionary<int, int> firstSeenFrames = new Dictionary<int, int>();
+    private int windowStartFrame, windowEndFrame, caseWindowStartFrame;
+    private float launchStartedRealtime, suiteStartedRealtime;
+    private int observationDrops;
 
     private void Awake()
     {
@@ -213,14 +70,22 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         role = Arg("-etgm-tag");
         mode = Arg("-etgm-snapshot-mode");
         action = Arg("-etgm-snapshot-action");
+        actionsCsv = Arg("-etgm-snapshot-actions");
+        roleMode = Arg("-etgm-snapshot-role-mode");
         skipPath = Arg("-etgm-snapshot-skip");
+        identityPath = Arg("-etgm-snapshot-identity");
         repeat = Math.Max(1, ArgInt("-etgm-snapshot-repeat", 3));
         midPhase = Math.Max(0, ArgInt("-etgm-snapshot-mid-phase", 2));
         seconds = Math.Max(1f, ArgFloat("-etgm-snapshot-seconds", 8f));
+        observeFrames = Math.Max(1, ArgInt("-etgm-snapshot-observe-frames", 30));
         if (String.IsNullOrEmpty(skipPath)) skipPath = "off";
-        if (String.IsNullOrEmpty(root) || (role != "A" && role != "B")
-            || (mode != "room" && mode != "boss")
-            || (action != "snapshot" && action != "rewind" && action != "respawn" && action != "intro"))
+        if (String.IsNullOrEmpty(roleMode)) roleMode = "actor";
+        if (String.IsNullOrEmpty(actionsCsv) && !String.IsNullOrEmpty(action)) actionsCsv = action;
+        bool argsOk = !String.IsNullOrEmpty(root) && (role == "A" || role == "B")
+            && (mode == "room" || mode == "boss")
+            && (roleMode == "actor" || roleMode == "observer")
+            && BuildActionList(actionsCsv);
+        if (!argsOk)
         {
             enabled = false;
             return;
@@ -233,11 +98,89 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
             throw new InvalidOperationException("Room snapshot fixture requires its own runtime tree.");
         }
         issue = mode == "boss" ? 298 : 297;
+        if (mode == "room")
+        {
+            for (int i = 0; i < actionList.Count; i++)
+            {
+                if (actionList[i] == "intro")
+                {
+                    enabled = false;
+                    return;
+                }
+            }
+        }
+        if (roleMode == "observer")
+        {
+            for (int i = 0; i < actionList.Count; i++)
+            {
+                if (actionList[i] != "snapshot")
+                {
+                    enabled = false;
+                    return;
+                }
+            }
+        }
         fixtureSha256 = Sha256File(Path.Combine(Path.Combine(Paths.BepInExRootPath, "plugins"), "EtgRoomSnapshotFixture.dll"));
-        runId = DateTime.UtcNow.ToString("yyyyMMddTHHmmssfff", CultureInfo.InvariantCulture) + "-" + role;
-        launchStartedUtcSeconds = Time.realtimeSinceStartup;
+        LoadIdentity();
+        if (!IsSha256(identityCandidateSha256)) identityInvalid = true;
+        suiteRunId = DateTime.UtcNow.ToString("yyyyMMddTHHmmssfff", CultureInfo.InvariantCulture) + "-" + role;
+        launchStartUtcString = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+        launchStartedRealtime = Time.realtimeSinceStartup;
+        nativeUnityExecution = true;
         active = true;
-        Logger.LogInfo("room-snapshot fixture armed role=" + role + " mode=" + mode + " action=" + action + " repeat=" + repeat.ToString(CultureInfo.InvariantCulture));
+        Logger.LogInfo("room-snapshot fixture armed role=" + role + " mode=" + mode + " actions=" + actionsCsv
+            + " repeat=" + repeat.ToString(CultureInfo.InvariantCulture) + " roleMode=" + roleMode);
+    }
+
+    private bool BuildActionList(string csv)
+    {
+        actionList.Clear();
+        if (String.IsNullOrEmpty(csv)) return false;
+        string[] parts = csv.Split(new char[] { ',' });
+        for (int i = 0; i < parts.Length; i++)
+        {
+            string value = parts[i].Trim().ToLowerInvariant();
+            if (value == "snapshot" || value == "rewind" || value == "respawn" || value == "intro")
+            {
+                if (!actionList.Contains(value)) actionList.Add(value);
+            }
+            else
+            {
+                return false;
+            }
+        }
+        return actionList.Count > 0;
+    }
+
+    private void LoadIdentity()
+    {
+        identityCandidateSha256 = null;
+        identityDeployedSha256 = null;
+        try
+        {
+            string plugin = Path.Combine(Path.Combine(Paths.BepInExRootPath, "plugins"), "EtgMultiplayerMod.dll");
+            if (File.Exists(plugin)) identityCandidateSha256 = Sha256File(plugin);
+        }
+        catch (Exception) { }
+        if (!String.IsNullOrEmpty(identityPath) && File.Exists(identityPath))
+        {
+            try
+            {
+                RoomSnapshotInputIdentity identity = JsonUtility.FromJson<RoomSnapshotInputIdentity>(File.ReadAllText(identityPath));
+                if (identity != null)
+                {
+                    if (!String.IsNullOrEmpty(identity.candidateSha256)) identityCandidateSha256 = identity.candidateSha256;
+                    identityDeployedSha256 = identity.deployedSha256;
+                    identityLaunchId = identity.launchId;
+                    if (!String.IsNullOrEmpty(identity.fixtureSha256)) fixtureSha256 = identity.fixtureSha256;
+                }
+            }
+            catch (Exception readError)
+            {
+                Logger.LogWarning("room-snapshot identity read failed: " + readError.Message);
+            }
+        }
+        if (String.IsNullOrEmpty(identityDeployedSha256)) identityDeployedSha256 = null;
     }
 
     private void Update()
@@ -254,68 +197,175 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
 
     private IEnumerator Run()
     {
-            trackedRoom = GameManager.Instance.PrimaryPlayer.CurrentRoom;
-            if (trackedRoom == null)
+        suiteStartedRealtime = Time.realtimeSinceStartup;
+        if (identityInvalid)
+        {
+            FinishSuite("INVALID(identity)", "candidate sha256 missing or unreadable");
+            yield break;
+        }
+        trackedRoom = GameManager.Instance.PrimaryPlayer.CurrentRoom;
+        if (trackedRoom == null)
+        {
+            FinishSuite("INVALID(no-room)", "player has no current room");
+            yield break;
+        }
+        if (!ModeMatchesRoom())
+        {
+            FinishSuite("INVALID(mode-room-mismatch)", "mode=" + mode + " category=" + RoomCategory());
+            yield break;
+        }
+        if (mode == "room" && ActiveEnemyCount() == 0)
+        {
+            bool sought = false;
+            yield return StartCoroutine(SeekCombatRoom(delegate(bool ok) { sought = ok; }));
+            if (!sought)
             {
-                Finish("INVALID(no-room)", "player has no current room");
+                FinishSuite("INVALID(no-combat-room)", "no combat room with active enemies reachable from "
+                    + trackedRoom.GetRoomName());
                 yield break;
             }
-            if (!ModeMatchesRoom())
+            uncovered.Add("ROOM_SEEK_TELEPORT:" + trackedRoom.GetRoomName());
+        }
+        windowStartFrame = Time.frameCount;
+        WriteReadyMarker();
+        if (actionList.Count == 1 && actionList[0] == "intro")
+        {
+            currentAction = "intro";
+            currentCaseId = "intro-r0";
+            BeginCase();
+            RoomSnapshotV1 introSnap = Capture("intro");
+            yield return StartCoroutine(ObserveIntro(introSnap));
+            AddSnapshot("intro", introSnap);
+            WriteCaseReceipt();
+        }
+        else
+        {
+            for (int a = 0; a < actionList.Count; a++)
             {
-                Finish("INVALID(mode-room-mismatch)", "mode=" + mode + " category=" + RoomCategory());
-                yield break;
-            }
-            windowStartFrame = Time.frameCount;
-            if (action == "intro")
-            {
-                RoomSnapshotV1 introSnap = Capture("intro");
-                yield return StartCoroutine(ObserveIntro(introSnap));
-                AddSnapshot("intro", introSnap);
-            }
-            else
-            {
+                currentAction = actionList[a];
                 for (int i = 0; i < repeat; i++)
                 {
-                    RoomSnapshotV1 baseline = Capture("baseline");
-                    AddSnapshot("baseline", baseline);
-                    if (action == "snapshot")
+                    currentCaseId = currentAction + "-r" + i.ToString(CultureInfo.InvariantCulture);
+                    currentRepeatIndex = i;
+                    BeginCase();
+                    caseWindowStartFrame = Time.frameCount;
+                    yield return StartCoroutine(RunOneCase(currentAction));
+                    WriteCaseReceipt();
+                    if (currentCaseStatus != StatusObserved)
                     {
-                        yield return null;
-                        continue;
+                        FinishSuite(currentCaseStatus, currentCaseError);
+                        yield break;
                     }
-                    if (action == "rewind")
-                    {
-                        bool left = false;
-                        yield return StartCoroutine(LeaveRoom(delegate(bool ok) { left = ok; }));
-                        if (!left)
-                        {
-                            Finish("INVALID(no-exit)", "could not leave room for vanilla reset");
-                            yield break;
-                        }
-                        trackedRoom.ResetPredefinedRoomLikeDarkSouls();
-                        yield return null;
-                        yield return null;
-                        bool returned = false;
-                        yield return StartCoroutine(EnterRoom(trackedRoom, delegate(bool ok) { returned = ok; }));
-                        if (!returned)
-                        {
-                            Finish("INVALID(no-reentry)", "could not re-enter room after vanilla reset");
-                            yield break;
-                        }
-                    }
-                    else if (action == "respawn")
-                    {
-                        yield return StartCoroutine(ClearActiveEnemies());
-                        yield return StartCoroutine(RespawnFromSnapshot(baseline));
-                    }
-                    RoomSnapshotV1 after = Capture("after-" + action);
-                    AddSnapshot("after-" + action, after);
-                    Diff(baseline, after);
                 }
             }
-            windowEndFrame = Time.frameCount;
-            RunNegativeControls();
-            Finish("SNAPSHOT_OBSERVED", null);
+        }
+        windowEndFrame = Time.frameCount;
+        FinishSuite(StatusObserved, null);
+    }
+
+    private IEnumerator RunOneCase(string actionName)
+    {
+        RoomSnapshotV1 baseline = Capture("baseline");
+        AddSnapshot("baseline", baseline);
+        if (actionName == "snapshot" || roleMode == "observer")
+        {
+            yield return null;
+            RunNegativeControls(baseline);
+            yield break;
+        }
+        if (actionName == "rewind")
+        {
+            bool left = false;
+            yield return StartCoroutine(LeaveRoom(delegate(bool ok) { left = ok; }));
+            if (!left)
+            {
+                SetInvalid("INVALID(no-exit)", "could not leave room for vanilla reset");
+                yield break;
+            }
+            string resetError = null;
+            try
+            {
+                trackedRoom.ResetPredefinedRoomLikeDarkSouls();
+            }
+            catch (Exception exception)
+            {
+                resetError = exception.GetType().Name;
+            }
+            if (resetError != null)
+            {
+                SetInvalid("INVALID(reset-exception:" + resetError + ")", "ResetPredefinedRoomLikeDarkSouls threw");
+                yield break;
+            }
+            yield return null;
+            yield return null;
+            bool returned = false;
+            yield return StartCoroutine(EnterRoom(trackedRoom, delegate(bool ok) { returned = ok; }));
+            if (!returned)
+            {
+                SetInvalid("INVALID(no-reentry)", "could not re-enter room after vanilla reset");
+                yield break;
+            }
+            if (ActiveEnemyCount() == 0)
+            {
+                uncovered.Add("UNCOVERED(reset-gated)");
+            }
+        }
+        else if (actionName == "respawn")
+        {
+            yield return StartCoroutine(ClearActiveEnemies());
+            yield return StartCoroutine(RespawnFromSnapshot(baseline));
+            yield return null;
+            RoomSnapshotV1 entered = Capture("after-respawn-enter");
+            AddSnapshot("after-respawn-enter", entered);
+            for (int f = 0; f < observeFrames; f++) yield return null;
+        }
+        RoomSnapshotV1 after = Capture("after-" + actionName);
+        AddSnapshot("after-" + actionName, after);
+        Diff(baseline, after);
+        RunNegativeControls(baseline);
+    }
+
+    private int ActiveEnemyCount()
+    {
+        try
+        {
+            List<AIActor> enemies = trackedRoom.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+            return enemies == null ? 0 : enemies.Count;
+        }
+        catch (Exception) { return 0; }
+    }
+
+    private void BeginCase()
+    {
+        snapshots.Clear();
+        diffs.Clear();
+        negativeControls.Clear();
+        uncovered.Clear();
+        spawnFrames.Clear();
+        firstSeenFrames.Clear();
+        currentCaseStatus = StatusObserved;
+        currentCaseError = null;
+        observationDrops = 0;
+    }
+
+    private void SetInvalid(string invalidStatus, string reason)
+    {
+        currentCaseStatus = invalidStatus;
+        currentCaseError = reason;
+    }
+
+    private void WriteReadyMarker()
+    {
+        try
+        {
+            Directory.CreateDirectory(output);
+            File.WriteAllText(Path.Combine(output, "fixture-ready-" + role + ".txt"),
+                suiteRunId + "|" + Time.frameCount.ToString(CultureInfo.InvariantCulture), new UTF8Encoding(false));
+        }
+        catch (Exception readyError)
+        {
+            Logger.LogWarning("room-snapshot ready marker failed: " + readyError.Message);
+        }
     }
 
     private bool ModeMatchesRoom()
@@ -336,21 +386,100 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         catch (Exception) { return false; }
     }
 
+    private IEnumerator SeekCombatRoom(Action<bool> done)
+    {
+        List<RoomHandler> rooms = null;
+        try { rooms = GameManager.Instance.Dungeon.data.rooms; }
+        catch (Exception) { }
+        if (rooms == null)
+        {
+            done(false);
+            yield break;
+        }
+        List<RoomHandler> candidates = new List<RoomHandler>();
+        for (int i = 0; i < rooms.Count; i++)
+        {
+            RoomHandler room = rooms[i];
+            if (room == null || room == trackedRoom) continue;
+            try
+            {
+                if (room.area.PrototypeRoomCategory != PrototypeDungeonRoom.RoomCategory.NORMAL) continue;
+                if (room.area.PrototypeRoomNormalSubcategory != PrototypeDungeonRoom.RoomNormalSubCategory.COMBAT) continue;
+            }
+            catch (Exception) { continue; }
+            candidates.Add(room);
+        }
+        candidates.Sort(CompareRooms);
+        int limit = Math.Min(3, candidates.Count);
+        PlayerController player = GameManager.Instance.PrimaryPlayer;
+        for (int i = 0; i < limit; i++)
+        {
+            RoomHandler candidate = candidates[i];
+            try { player.AttemptTeleportToRoom(candidate, true, true); }
+            catch (Exception) { continue; }
+            int frames = 0;
+            while (player.CurrentRoom != candidate && frames < 300)
+            {
+                frames++;
+                yield return null;
+            }
+            if (player.CurrentRoom != candidate) continue;
+            yield return null;
+            yield return null;
+            if (ActiveEnemyCountFor(candidate) > 0)
+            {
+                trackedRoom = candidate;
+                done(true);
+                yield break;
+            }
+        }
+        done(false);
+    }
+
+    private int ActiveEnemyCountFor(RoomHandler room)
+    {
+        try
+        {
+            List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+            return enemies == null ? 0 : enemies.Count;
+        }
+        catch (Exception) { return 0; }
+    }
+
+    private static int CompareRooms(RoomHandler left, RoomHandler right)
+    {
+        string a = left != null ? left.GetRoomName() : null;
+        string b = right != null ? right.GetRoomName() : null;
+        return String.CompareOrdinal(a, b);
+    }
+
     private RoomSnapshotV1 Capture(string kind)
     {
         RoomSnapshotV1 snap = new RoomSnapshotV1();
         snap.issue = issue;
-        snap.runId = runId;
-        snap.mode = action;
+        snap.runId = suiteRunId + "-" + currentCaseId;
+        snap.suiteRunId = suiteRunId;
+        snap.caseId = currentCaseId;
+        snap.repeatIndex = currentRepeatIndex;
+        snap.mode = currentAction;
         snap.room = new RoomScopeV1();
         snap.room.name = trackedRoom.GetRoomName();
         snap.room.guid = RoomGuid();
         snap.room.category = RoomCategory();
         snap.room.baseX = trackedRoom.area.basePosition.x;
         snap.room.baseY = trackedRoom.area.basePosition.y;
+        snap.room.width = trackedRoom.area.dimensions.x;
+        snap.room.height = trackedRoom.area.dimensions.y;
         snap.room.procedural = trackedRoom.area.IsProceduralRoom;
+        try
+        {
+            snap.room.visibility = trackedRoom.visibility.ToString();
+            snap.room.visibilityCurrent = trackedRoom.visibility == RoomHandler.VisibilityStatus.CURRENT;
+        }
+        catch (Exception) { }
         snap.camera = new CameraScopeV1();
         snap.camera.view = "room";
+        snap.camera.zoom = CameraZoom();
         snap.entry = new EntryScopeV1();
         snap.entry.frame = Time.frameCount;
         snap.entry.seconds = Time.time;
@@ -359,6 +488,16 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         snap.decorations = CaptureDecorations();
         snap.boss = CaptureBossIntro();
         return snap;
+    }
+
+    private float CameraZoom()
+    {
+        try
+        {
+            if (Camera.main != null) return Camera.main.orthographicSize;
+        }
+        catch (Exception) { }
+        return 0f;
     }
 
     private string RoomGuid()
@@ -385,6 +524,7 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
             if (actor == null) continue;
             EnemySnapshotV1 row = new EnemySnapshotV1();
             row.slot = i;
+            int instanceId = actor.GetInstanceID();
             row.enemyGuid = SafeGuid(actor);
             row.name = actor.name;
             Vector2 position = actor.transform.position;
@@ -393,16 +533,53 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
             row.cellY = cell.y;
             row.posX = position.x;
             row.posY = position.y;
-            row.health = actor.healthHaver != null ? actor.healthHaver.GetCurrentHealth() : 0f;
-            row.maxHealth = actor.healthHaver != null ? actor.healthHaver.GetMaxHealth() : 0f;
-            row.spawnGroup = "initial";
+            try
+            {
+                row.health = actor.healthHaver != null ? actor.healthHaver.GetCurrentHealth() : 0f;
+                row.maxHealth = actor.healthHaver != null ? actor.healthHaver.GetMaxHealth() : 0f;
+            }
+            catch (Exception) { }
+            row.spawnGroup = "active-enemies";
             row.wave = 0;
-            row.phase = actor.IsGone ? "exit" : "combat";
+            int spawnFrame;
+            if (spawnFrames.TryGetValue(instanceId, out spawnFrame))
+            {
+                row.spawnFrame = spawnFrame;
+                row.phase = Time.frameCount - spawnFrame <= 2 ? "enter" : (actor.IsGone ? "exit" : "combat");
+            }
+            else
+            {
+                row.spawnFrame = -1;
+                row.phase = actor.IsGone ? "exit" : "combat";
+            }
+            int firstSeen;
+            if (!firstSeenFrames.TryGetValue(instanceId, out firstSeen))
+            {
+                firstSeen = Time.frameCount;
+                firstSeenFrames[instanceId] = firstSeen;
+            }
+            row.firstSeenFrame = firstSeen;
             row.clip = CurrentClip(actor);
             row.rendererEnabled = RendererEnabled(actor);
+            row.vfx = CaptureVfxNames(actor);
             result.Add(row);
         }
         return result;
+    }
+
+    private static List<string> CaptureVfxNames(AIActor actor)
+    {
+        List<string> names = new List<string>();
+        try
+        {
+            ParticleSystem[] systems = actor.GetComponentsInChildren<ParticleSystem>(true);
+            for (int i = 0; i < systems.Length && names.Count < 16; i++)
+            {
+                if (systems[i] != null && !String.IsNullOrEmpty(systems[i].name)) names.Add(systems[i].name);
+            }
+        }
+        catch (Exception) { }
+        return names;
     }
 
     private static int CompareActors(AIActor left, AIActor right)
@@ -444,12 +621,33 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
     private List<DecorationSnapshotV1> CaptureDecorations()
     {
         List<DecorationSnapshotV1> result = new List<DecorationSnapshotV1>();
+        try
+        {
+            List<DungeonDoorController> doors = trackedRoom.connectedDoors;
+            if (doors != null)
+            {
+                for (int i = 0; i < doors.Count; i++)
+                {
+                    DungeonDoorController door = doors[i];
+                    if (door == null) continue;
+                    DecorationSnapshotV1 row = NewDecoration("Door", door.name, door.transform.position, false);
+                    row.visible = door.gameObject.activeInHierarchy;
+                    row.materialState = (door.IsOpen ? "open" : "closed") + ";locked=" + door.isLocked.ToString()
+                        + ";mode=" + door.Mode.ToString();
+                    result.Add(row);
+                }
+            }
+        }
+        catch (Exception doorError)
+        {
+            uncovered.Add("DOOR_SCAN_FAILED:" + doorError.GetType().Name);
+        }
         MinorBreakable[] minors = UnityEngine.Object.FindObjectsOfType<MinorBreakable>();
         for (int i = 0; i < minors.Length; i++)
         {
             MinorBreakable minor = minors[i];
             if (minor == null || !InRoom(minor.transform.position)) continue;
-            DecorationSnapshotV1 row = NewDecoration("MinorBreakable", minor.name, minor.transform.position);
+            DecorationSnapshotV1 row = NewDecoration("MinorBreakable", minor.name, minor.transform.position, true);
             row.broken = minor.IsBroken;
             row.visible = minor.gameObject.activeInHierarchy;
             result.Add(row);
@@ -459,7 +657,7 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         {
             FlippableCover cover = covers[i];
             if (cover == null || !InRoom(cover.transform.position)) continue;
-            DecorationSnapshotV1 row = NewDecoration("FlippableCover", cover.name, cover.transform.position);
+            DecorationSnapshotV1 row = NewDecoration("FlippableCover", cover.name, cover.transform.position, true);
             row.visible = cover.gameObject.activeInHierarchy;
             result.Add(row);
         }
@@ -468,7 +666,7 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         {
             TallGrassPatch grass = grasses[i];
             if (grass == null || !InRoom(grass.transform.position)) continue;
-            DecorationSnapshotV1 row = NewDecoration("TallGrassPatch", grass.name, grass.transform.position);
+            DecorationSnapshotV1 row = NewDecoration("TallGrassPatch", grass.name, grass.transform.position, true);
             row.visible = grass.gameObject.activeInHierarchy;
             result.Add(row);
         }
@@ -477,7 +675,7 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         {
             DecalObject decal = decals[i];
             if (decal == null || !InRoom(decal.transform.position)) continue;
-            DecorationSnapshotV1 row = NewDecoration("DecalObject", decal.name, decal.transform.position);
+            DecorationSnapshotV1 row = NewDecoration("DecalObject", decal.name, decal.transform.position, true);
             row.visible = decal.gameObject.activeInHierarchy;
             result.Add(row);
         }
@@ -486,9 +684,9 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         {
             Light light = lights[i];
             if (light == null || !InRoom(light.transform.position)) continue;
-            DecorationSnapshotV1 row = NewDecoration("Light", light.name, light.transform.position);
+            DecorationSnapshotV1 row = NewDecoration("Light", light.name, light.transform.position, true);
             row.visible = light.enabled;
-            row.materialState = light.intensity.ToString("0.###", CultureInfo.InvariantCulture);
+            row.materialState = "intensity=" + light.intensity.ToString("0.###", CultureInfo.InvariantCulture);
             result.Add(row);
         }
         return result;
@@ -502,7 +700,7 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         return cell.x >= origin.x && cell.y >= origin.y && cell.x < origin.x + size.x && cell.y < origin.y + size.y;
     }
 
-    private static DecorationSnapshotV1 NewDecoration(string kind, string name, Vector2 position)
+    private static DecorationSnapshotV1 NewDecoration(string kind, string name, Vector2 position, bool roomBoundsOnly)
     {
         DecorationSnapshotV1 row = new DecorationSnapshotV1();
         row.kind = kind;
@@ -514,6 +712,7 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         row.posY = position.y;
         row.present = true;
         row.visible = true;
+        if (!roomBoundsOnly) row.note = "outside-room-bounds";
         return row;
     }
 
@@ -618,11 +817,14 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         RoomHandler destination = null;
         try
         {
-            for (int i = 0; i < trackedRoom.connectedRooms.Count; i++)
+            for (int pass = 0; pass < 2 && destination == null; pass++)
             {
-                if (trackedRoom.connectedRooms[i] != null && trackedRoom.connectedRooms[i] != trackedRoom)
+                for (int i = 0; i < trackedRoom.connectedRooms.Count; i++)
                 {
-                    destination = trackedRoom.connectedRooms[i];
+                    RoomHandler candidate = trackedRoom.connectedRooms[i];
+                    if (candidate == null || candidate == trackedRoom) continue;
+                    if (pass == 0 && candidate.visibility != RoomHandler.VisibilityStatus.VISITED) continue;
+                    destination = candidate;
                     break;
                 }
             }
@@ -633,7 +835,12 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
             done(false);
             yield break;
         }
-        player.AttemptTeleportToRoom(destination, true, true);
+        try { player.AttemptTeleportToRoom(destination, true, true); }
+        catch (Exception)
+        {
+            done(false);
+            yield break;
+        }
         int frames = 0;
         while (player.CurrentRoom == trackedRoom && frames < 300)
         {
@@ -646,7 +853,12 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
     private IEnumerator EnterRoom(RoomHandler room, Action<bool> done)
     {
         PlayerController player = GameManager.Instance.PrimaryPlayer;
-        player.AttemptTeleportToRoom(room, true, true);
+        try { player.AttemptTeleportToRoom(room, true, true); }
+        catch (Exception)
+        {
+            done(false);
+            yield break;
+        }
         int frames = 0;
         while (player.CurrentRoom != room && frames < 300)
         {
@@ -663,10 +875,13 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         List<AIActor> copy = new List<AIActor>(enemies);
         for (int i = 0; i < copy.Count; i++)
         {
-            if (copy[i] != null) UnityEngine.Object.Destroy(copy[i].gameObject);
+            AIActor actor = copy[i];
+            if (actor == null) continue;
+            try { trackedRoom.DeregisterEnemy(actor, true); }
+            catch (Exception deregisterError) { uncovered.Add("RESPAWN_DEREGISTER_FAILED:" + deregisterError.GetType().Name); }
+            UnityEngine.Object.Destroy(actor.gameObject);
             yield return null;
         }
-        uncovered.Add("RESPAWN_CLEAR_USES_DESTROY_WITHOUT_DEREGISTER");
     }
 
     private IEnumerator RespawnFromSnapshot(RoomSnapshotV1 snapshot)
@@ -685,19 +900,20 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
                 uncovered.Add("RESPAWN_PREFAB_MISSING:" + row.enemyGuid);
                 continue;
             }
-            AIActor.Spawn(prefab, new Vector2(row.posX, row.posY), trackedRoom, true);
+            AIActor spawned = null;
+            try { spawned = AIActor.Spawn(prefab, new Vector2(row.posX, row.posY), trackedRoom, true); }
+            catch (Exception spawnError)
+            {
+                uncovered.Add("RESPAWN_SPAWN_FAILED:" + row.enemyGuid + ":" + spawnError.GetType().Name);
+            }
+            if (spawned != null) spawnFrames[spawned.GetInstanceID()] = Time.frameCount;
             yield return null;
         }
     }
 
     private AIActor LoadEnemyPrefab(string enemyGuid)
     {
-        try
-        {
-            DungeonPlaceableBehaviour behaviour = EnemyDatabase.GetOrLoadByGuid(enemyGuid);
-            if (behaviour == null) return null;
-            return behaviour.GetComponent<AIActor>();
-        }
+        try { return EnemyDatabase.GetOrLoadByGuid(enemyGuid); }
         catch (Exception) { return null; }
     }
 
@@ -733,13 +949,20 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
             }
             SnapshotDiffV1 row = new SnapshotDiffV1();
             row.item = "enemy[" + want.slot.ToString(CultureInfo.InvariantCulture) + "]:" + want.enemyGuid;
-            row.expected = want.posX.ToString("0.###", CultureInfo.InvariantCulture) + "," + want.posY.ToString("0.###", CultureInfo.InvariantCulture);
+            row.expected = want.posX.ToString("0.###", CultureInfo.InvariantCulture) + ","
+                + want.posY.ToString("0.###", CultureInfo.InvariantCulture) + ",hp="
+                + want.health.ToString("0.##", CultureInfo.InvariantCulture);
             if (found >= 0)
             {
                 matched[found] = true;
                 EnemySnapshotV1 have = observed.enemies[found];
-                row.observed = have.posX.ToString("0.###", CultureInfo.InvariantCulture) + "," + have.posY.ToString("0.###", CultureInfo.InvariantCulture);
-                row.equal = true;
+                row.observed = have.posX.ToString("0.###", CultureInfo.InvariantCulture) + ","
+                    + have.posY.ToString("0.###", CultureInfo.InvariantCulture) + ",hp="
+                    + have.health.ToString("0.##", CultureInfo.InvariantCulture);
+                bool healthEqual = Math.Abs(have.health - want.health) <= 0.5f;
+                bool phaseKnown = have.phase != null;
+                row.equal = healthEqual && phaseKnown;
+                row.reason = row.equal ? null : (phaseKnown ? "health differs" : "phase-not-observed");
             }
             else
             {
@@ -756,7 +979,8 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
             SnapshotDiffV1 row = new SnapshotDiffV1();
             row.item = "enemy-extra[" + have.slot.ToString(CultureInfo.InvariantCulture) + "]:" + have.enemyGuid;
             row.expected = "absent";
-            row.observed = have.posX.ToString("0.###", CultureInfo.InvariantCulture) + "," + have.posY.ToString("0.###", CultureInfo.InvariantCulture);
+            row.observed = have.posX.ToString("0.###", CultureInfo.InvariantCulture) + ","
+                + have.posY.ToString("0.###", CultureInfo.InvariantCulture);
             row.equal = false;
             row.reason = "enemy not present in baseline";
             diffs.Add(row);
@@ -782,13 +1006,16 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
             }
             SnapshotDiffV1 row = new SnapshotDiffV1();
             row.item = "decor[" + want.kind + "]:" + want.name;
-            row.expected = "present=" + want.present + " visible=" + want.visible + " broken=" + want.broken;
+            row.expected = "present=" + want.present + " visible=" + want.visible + " broken=" + want.broken
+                + (want.materialState == null ? "" : " state=" + want.materialState);
             if (found >= 0)
             {
                 matched[found] = true;
                 DecorationSnapshotV1 have = observed.decorations[found];
-                row.observed = "present=" + have.present + " visible=" + have.visible + " broken=" + have.broken;
-                row.equal = want.present == have.present && want.visible == have.visible && want.broken == have.broken;
+                row.observed = "present=" + have.present + " visible=" + have.visible + " broken=" + have.broken
+                    + (have.materialState == null ? "" : " state=" + have.materialState);
+                row.equal = want.present == have.present && want.visible == have.visible && want.broken == have.broken
+                    && (want.materialState == null || want.materialState == have.materialState);
                 row.reason = row.equal ? null : "decoration state not restored";
             }
             else
@@ -803,49 +1030,69 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
 
     private void AddSnapshot(string kind, RoomSnapshotV1 snapshot)
     {
-        string directory = Path.Combine(output, "snapshots");
+        string relativeDir = "snapshots/" + SafeName(currentCaseId);
+        string directory = Path.Combine(output, relativeDir);
         Directory.CreateDirectory(directory);
-        string file = Path.Combine(directory, "snap-");
-        file += kind + "-" + (snapshots.Count + 1).ToString(CultureInfo.InvariantCulture) + ".json";
+        string fileName = kind + "-" + (snapshots.Count + 1).ToString(CultureInfo.InvariantCulture) + ".json";
+        string file = Path.Combine(directory, fileName);
         string json = JsonUtility.ToJson(snapshot, true);
         File.WriteAllText(file, json, new UTF8Encoding(false));
         SnapshotRefV1 reference = new SnapshotRefV1();
-        reference.path = file;
+        reference.path = relativeDir + "/" + fileName;
         reference.sha256 = Sha256Text(json);
         reference.kind = kind;
         snapshots.Add(reference);
     }
 
-    private void RunNegativeControls()
+    private void RunNegativeControls(RoomSnapshotV1 baseline)
     {
-        SnapshotReceiptV1 probe = BuildReceipt();
+        SnapshotReceiptV1 probe = BuildReceipt(StatusObserved, null);
         probe.candidateSha256 = "";
         negativeControls.Add(Negative("schema-missing-candidate-sha", !ValidateReceipt(probe)));
-        SnapshotReceiptV1 probe2 = BuildReceipt();
-        probe2.runId = "";
-        negativeControls.Add(Negative("schema-missing-run-id", !ValidateReceipt(probe2)));
-        if (snapshots.Count > 0)
+        SnapshotReceiptV1 probeRunId = BuildReceipt(StatusObserved, null);
+        probeRunId.runId = "";
+        negativeControls.Add(Negative("schema-missing-run-id", !ValidateReceipt(probeRunId)));
+        SnapshotReceiptV1 probeArgv = BuildReceipt(StatusObserved, null);
+        probeArgv.argv = new string[0];
+        negativeControls.Add(Negative("schema-missing-argv", !ValidateReceipt(probeArgv)));
+        SnapshotReceiptV1 probeCamera = BuildReceipt(StatusObserved, null);
+        probeCamera.cameraView = "native";
+        negativeControls.Add(Negative("schema-native-camera-view-rejected", !ValidateReceipt(probeCamera)));
+        SnapshotReceiptV1 probeAcceptance = BuildReceipt(StatusObserved, null);
+        probeAcceptance.productAcceptance = true;
+        negativeControls.Add(Negative("schema-product-acceptance-true-rejected", !ValidateReceipt(probeAcceptance)));
+        if (baseline != null && baseline.enemies.Count > 0)
         {
-            RoomSnapshotV1 baseline = JsonUtility.FromJson<RoomSnapshotV1>(File.ReadAllText(snapshots[0].path));
-            RoomSnapshotV1 perturbed = JsonUtility.FromJson<RoomSnapshotV1>(JsonUtility.ToJson(baseline));
-            if (perturbed.enemies.Count > 0)
-            {
-                perturbed.enemies[0].posX += 1f;
-                int before = diffs.Count;
-                Diff(baseline, perturbed);
-                bool detected = false;
-                for (int i = before; i < diffs.Count; i++) if (!diffs[i].equal) detected = true;
-                negativeControls.Add(Negative("diff-detects-perturbation", detected));
-            }
-            else
-            {
-                uncovered.Add("NEGATIVE_CONTROL_DIFF_SKIPPED:no-enemies");
-            }
+            RoomSnapshotV1 perturbed = CloneSnapshot(baseline);
+            perturbed.enemies[0].posX = perturbed.enemies[0].posX + 1f;
+            int before = diffs.Count;
+            Diff(baseline, perturbed);
+            bool detected = false;
+            for (int i = before; i < diffs.Count; i++) if (!diffs[i].equal) detected = true;
+            diffs.RemoveRange(before, diffs.Count - before);
+            negativeControls.Add(Negative("diff-detects-position-perturbation", detected));
+            RoomSnapshotV1 missing = CloneSnapshot(baseline);
+            missing.enemies.RemoveAt(0);
+            before = diffs.Count;
+            Diff(baseline, missing);
+            detected = false;
+            for (int i = before; i < diffs.Count; i++) if (!diffs[i].equal) detected = true;
+            diffs.RemoveRange(before, diffs.Count - before);
+            negativeControls.Add(Negative("diff-detects-missing-enemy", detected));
+        }
+        else
+        {
+            uncovered.Add("NEGATIVE_CONTROL_DIFF_SKIPPED:no-enemies");
         }
         for (int i = 0; i < negativeControls.Count; i++)
         {
             if (!negativeControls[i].passed) uncovered.Add("NEGATIVE_CONTROL_FAILED:" + negativeControls[i].name);
         }
+    }
+
+    private static RoomSnapshotV1 CloneSnapshot(RoomSnapshotV1 snapshot)
+    {
+        return JsonUtility.FromJson<RoomSnapshotV1>(JsonUtility.ToJson(snapshot));
     }
 
     private static NegativeControlV1 Negative(string name, bool passed)
@@ -864,7 +1111,8 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         if (receipt.argv == null || receipt.argv.Length == 0) return false;
         if (!IsSha256(receipt.candidateSha256)) return false;
         if (!IsSha256(receipt.fixtureSha256)) return false;
-        if (String.IsNullOrEmpty(receipt.cameraView)) return false;
+        if (receipt.cameraView != "room") return false;
+        if (receipt.productAcceptance) return false;
         if (receipt.snapshots == null || receipt.snapshots.Count == 0) return false;
         return true;
     }
@@ -881,71 +1129,149 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         return true;
     }
 
-    private SnapshotReceiptV1 BuildReceipt()
+    private SnapshotReceiptV1 BuildReceipt(string receiptStatus, string receiptError)
     {
         SnapshotReceiptV1 receipt = new SnapshotReceiptV1();
         receipt.issue = issue;
-        receipt.runId = runId;
+        receipt.runId = suiteRunId + "-" + currentCaseId;
+        receipt.suiteRunId = suiteRunId;
+        receipt.caseId = currentCaseId;
+        receipt.action = currentAction;
+        receipt.repeatIndex = currentRepeatIndex;
+        receipt.repeatsRequested = repeat;
+        receipt.observeFrames = observeFrames;
+        receipt.status = receiptStatus;
+        receipt.error = receiptError;
         receipt.argv = argv;
-        receipt.candidateSha256 = candidateSha256();
+        receipt.candidateSha256 = identityCandidateSha256;
         receipt.fixtureSha256 = fixtureSha256;
-        receipt.deployedSha256 = deployedSha256();
+        receipt.deployedSha256 = identityDeployedSha256;
         receipt.cameraView = "room";
+        receipt.cameraZoom = CameraZoom();
+        receipt.roleMode = roleMode;
         receipt.roleA = role == "A" ? role : null;
         receipt.roleB = role == "B" ? role : null;
-        receipt.launchStartUtc = launchStartedUtcSeconds.ToString("0.000", CultureInfo.InvariantCulture);
-        receipt.launchEndUtc = Time.realtimeSinceStartup.ToString("0.000", CultureInfo.InvariantCulture);
-        receipt.launchSeconds = Time.realtimeSinceStartup - launchStartedUtcSeconds;
+        receipt.launchStartUtc = launchStartUtcString;
+        receipt.launchEndUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+        receipt.launchSeconds = Time.realtimeSinceStartup - launchStartedRealtime;
         receipt.windowStartFrame = windowStartFrame;
         receipt.windowEndFrame = windowEndFrame;
         receipt.windowFrames = Math.Max(0, windowEndFrame - windowStartFrame);
-        receipt.observationDrops = 0;
+        receipt.observationDrops = observationDrops;
         receipt.nativeUnityExecution = nativeUnityExecution;
         receipt.productAcceptance = false;
-        receipt.snapshots = snapshots;
-        receipt.diffs = diffs;
-        receipt.negativeControls = negativeControls;
-        receipt.uncovered = uncovered;
+        receipt.snapshots = new List<SnapshotRefV1>(snapshots);
+        receipt.diffs = new List<SnapshotDiffV1>(diffs);
+        receipt.negativeControls = new List<NegativeControlV1>(negativeControls);
+        receipt.uncovered = new List<string>(uncovered);
         return receipt;
     }
 
-    private string candidateSha256()
-    {
-        return deployedSha256();
-    }
-
-    private string deployedSha256()
+    private void WriteCaseReceipt()
     {
         try
         {
-            string plugin = Path.Combine(Path.Combine(Paths.BepInExRootPath, "plugins"), "EtgMultiplayerMod.dll");
-            if (File.Exists(plugin)) return Sha256File(plugin);
+            SnapshotReceiptV1 receipt = BuildReceipt(currentCaseStatus, currentCaseError);
+            Directory.CreateDirectory(output);
+            string fileName = "result-" + SafeName(currentCaseId) + ".json";
+            string path = Path.Combine(output, fileName);
+            string json = JsonUtility.ToJson(receipt, true);
+            File.WriteAllText(path, json, new UTF8Encoding(false));
+            SuiteCaseV1 row = new SuiteCaseV1();
+            row.caseId = currentCaseId;
+            row.action = currentAction;
+            row.repeatIndex = currentRepeatIndex;
+            row.status = currentCaseStatus;
+            row.receiptPath = fileName;
+            row.receiptSha256 = Sha256Text(json);
+            row.snapshotCount = snapshots.Count;
+            row.diffCount = diffs.Count;
+            int unequal = 0;
+            for (int i = 0; i < diffs.Count; i++) if (!diffs[i].equal) unequal++;
+            row.unequalDiffs = unequal;
+            row.uncoveredCount = uncovered.Count;
+            suiteCases.Add(row);
+            for (int i = 0; i < uncovered.Count; i++)
+            {
+                if (!suiteUncovered.Contains(uncovered[i])) suiteUncovered.Add(uncovered[i]);
+            }
         }
-        catch (Exception) { }
-        return null;
+        catch (Exception receiptError)
+        {
+            Logger.LogError("room-snapshot case receipt failed: " + receiptError.ToString());
+            suiteUncovered.Add("CASE_RECEIPT_WRITE_FAILED:" + currentCaseId + ":" + receiptError.GetType().Name);
+        }
     }
 
-    private void Finish(string finalStatus, string finalError)
+    private SuiteReceiptV1 BuildSuiteReceipt(string finalStatus, string finalError)
+    {
+        SuiteReceiptV1 suite = new SuiteReceiptV1();
+        suite.issue = issue;
+        suite.suiteRunId = suiteRunId;
+        suite.status = finalStatus;
+        suite.error = finalError;
+        suite.argv = argv;
+        suite.mode = mode;
+        suite.roleMode = roleMode;
+        suite.roleA = role == "A" ? role : null;
+        suite.roleB = role == "B" ? role : null;
+        suite.cameraView = "room";
+        suite.candidateSha256 = identityCandidateSha256;
+        suite.fixtureSha256 = fixtureSha256;
+        suite.deployedSha256 = identityDeployedSha256;
+        suite.launchStartUtc = launchStartUtcString;
+        suite.launchEndUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+        suite.launchSeconds = Time.realtimeSinceStartup - launchStartedRealtime;
+        suite.wallClockSeconds = Time.realtimeSinceStartup - suiteStartedRealtime;
+        suite.windowStartFrame = windowStartFrame;
+        suite.windowEndFrame = windowEndFrame;
+        suite.windowFrames = Math.Max(0, windowEndFrame - windowStartFrame);
+        suite.repeatsRequested = repeat;
+        suite.observeFrames = observeFrames;
+        suite.nativeUnityExecution = nativeUnityExecution;
+        suite.productAcceptance = false;
+        suite.cases = new List<SuiteCaseV1>(suiteCases);
+        suite.uncovered = new List<string>(suiteUncovered);
+        return suite;
+    }
+
+    private void FinishSuite(string finalStatus, string finalError)
     {
         if (finished) return;
         finished = true;
         active = false;
+        suiteStatus = finalStatus;
         status = finalStatus;
         error = finalError;
         try
         {
-            SnapshotReceiptV1 receipt = BuildReceipt();
+            SuiteReceiptV1 suite = BuildSuiteReceipt(finalStatus, finalError);
             Directory.CreateDirectory(output);
-            File.WriteAllText(Path.Combine(output, "result.json"), JsonUtility.ToJson(receipt, true), new UTF8Encoding(false));
-            File.WriteAllText(Path.Combine(output, "done.txt"), status, new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(output, "suite-result.json"), JsonUtility.ToJson(suite, true), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(output, "done.txt"), suiteStatus, new UTF8Encoding(false));
             if (!String.IsNullOrEmpty(error)) File.WriteAllText(Path.Combine(output, "fixture-error.txt"), error, new UTF8Encoding(false));
-            Logger.LogInfo("room-snapshot fixture finished status=" + status);
+            Logger.LogInfo("room-snapshot fixture finished status=" + suiteStatus + " cases="
+                + suiteCases.Count.ToString(CultureInfo.InvariantCulture));
         }
         catch (Exception writeError)
         {
-            Logger.LogError("room-snapshot receipt write failed: " + writeError.ToString());
+            Logger.LogError("room-snapshot suite receipt write failed: " + writeError.ToString());
         }
         Application.Quit();
+    }
+
+    private static string SafeName(string value)
+    {
+        if (String.IsNullOrEmpty(value)) return "case";
+        StringBuilder text = new StringBuilder(value.Length);
+        for (int i = 0; i < value.Length; i++)
+        {
+            char c = value[i];
+            bool keep = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+                || c == 45 || c == 46 || c == 95;
+            text.Append(keep ? c : '_');
+        }
+        return text.ToString();
     }
 
     private static string Sha256File(string path)
