@@ -106,9 +106,9 @@ grep 自证（本 worktree，main @ `69bcc85`，命令与原始输出）：
 
 | 字段 | 用途 | 现状 | 缺什么 |
 |---|---|---|---|
-| `bossGuid`（32 hex） | `new_fixture.ps1 -BossGuid`、route step 1 `expect.bossGuid`、双端 `roomEntry.room.bossGuid` | `UNVERIFIED(asset:bossGuid)` | 表里 High Priest 的 32 位 GUID 原文 |
-| `expectedRoomName` | `-ExpectedRoomName`、双端 `roomEntry.room.roomName` | `UNVERIFIED(asset:room)` | 第 4 层 Hollow 原生 BOSS 房名（如 `HighPriestRoom0x`）原文 |
-| `targetFloor` | `-TargetFloor`（route step 0/1 `expect.floor`） | **已核（表行）**：`4` | 行 `docs/current/boss-asset-table-20261025.md:60` |
+| `bossGuid`（32 hex） | `new_fixture.ps1 -BossGuid`、route step 1 `expect.bossGuid`、双端 `roomEntry.room.bossGuid` | **已交付**：`6c43fddfd401456c916089fdd1c99b1c` | 来源：#80 UnityPy 只读实读 `enemies_base_001` GameObject `HighPriest`（pathId 8522427445561518482）→ `AIActor` 组件（pathId -8879347754254379803）→ 字段 `EnemyGuid`；经 sisyphus 2026-10-25 转达。表回填在 #80 的 `578d5b6`（合入后自动生效） |
+| `expectedRoomName` | `-ExpectedRoomName`、双端 `roomEntry.room.roomName` | **已交付**：`HighPriestRoom01` | 来源：#80 实读 `shared_auto_001` `PrototypeDungeonRoom`（pathId -3728733765924547173，category=3=BOSS），被 `GenericRoomTable BossTable_02a_HighPriest`（pathId -314566538152979770）`includedRooms[0]` 引用。**注**：`02a` 不是层号（#80 已改表 §1.2）；层判定以 `BossFloorData` 为准 = 4 |
+| `targetFloor` | `-TargetFloor`（route step 0/1 `expect.floor`） | **已核**：`4` | 表行 `:60` + `AAA_BOSS_MANAGER`（pathId 5974075702160152746）`BossFloorData[3]` `Annotation=Cataclombs`、`AssociatedTilesets=32`（CATACOMBGEON） |
 | `tileset` | route 校验器接受（`tests/ProbeBossRoutePlan.ps1:140-145` 白名单） | **已核（表行）**：`CATACOMBGEON` | 同上；生成器不写 tileset，本轮只用它做一致性核对，未经表批准不写入 route |
 | `BossType`（观察器类名） | `-BossType` → `RealPlayBossPresentation<BossType>.cs` | `HighPriest`（取自原生类型 `HighPriestIntroDoer` / `HighPriestMergoBehavior`，**非** GUID 猜测） | 无需表；若表里给了不同命名以表为准 |
 
@@ -148,8 +148,8 @@ grep 自证（本 worktree，main @ `69bcc85`，命令与原始输出）：
 
 ```powershell
 & tests/fixtures/boss-presentation-template/new_fixture.ps1 `
-    -BossSlug highpriest -Issue 89 -BossGuid <表:bossGuid> -TargetFloor <表:floor> `
-    -ExpectedRoomName <表:roomName> -BossType HighPriest
+    -BossSlug highpriest -Issue 89 -BossGuid 6c43fddfd401456c916089fdd1c99b1c -TargetFloor 4 `
+    -ExpectedRoomName HighPriestRoom01 -BossType HighPriest -PinBossRoom
 ```
 
 生成器硬约束（不可绕过）：`new_fixture.ps1:12-16`（目录名 = `boss-presentation-<slug>-room`、已存在即拒绝）、`:34-38`（`FloorCount = 2` 静态契约，runner `ValidateRange`）、`:19-27`（route/config 形状）。
@@ -442,5 +442,40 @@ SUMMARY pass=19 fail=0 temp=C:\Users\17559\AppData\Local\Temp\boss-route-9beb731
   `| #89 | High Priest / \`HighPriest\` | 4 | \`CATACOMBGEON\` | UNVERIFIED（缺 guid；该票按运行时扫描身份，不硬编码） | UNVERIFIED（缺房名） | ... | unverified | 只有 Boss 表选择行（\`BossTable_04_HighPriest\` 之类，md:242），无 guid、无房名 | **给 lane 的硬约束**：不得猜 guid；需窗口用 \`GenericIntroDoer+HighPriestIntroDoer+healthHaver.IsBoss\` 反查后再回填本表 |`
 - 同表 `:105`：「只有 Boss 表选择行、无 guid → #89 High Priest → 原生窗口按 `GenericIntroDoer+HighPriestIntroDoer+healthHaver.IsBoss` 反查 actor guid 后回填（issue89:115 已定此口径）」。
 - 现状：**floor=4 与 tileset=CATACOMBGEON 已核**；**bossGuid 与 expectedRoomName 仍 UNVERIFIED**。
-- 结论：`new_fixture.ps1` 的 `-BossGuid`（32hex 必填）与 `-ExpectedRoomName`（必填）**拿不到表源值** ⇒ 夹具仍不能生成（§6.3 依赖之外的第二处硬阻塞；见本轮交付报告的 BLOCKED 一条：需要一条反查通道把 guid/房名回填进表）。
+- 现状（2026-10-25 晚）：两条值已由 #80 离线反查并经 sisyphus 转达（见 §4 出处）；表回填位于 #80 的 `578d5b6`，**尚未合入 main**（本轮 base `b0992c5` 的表行仍为 UNVERIFIED）。本 lane 按 sisyphus 明示口径先用该两值生成夹具，并在 §17 记录表合入前的这一临时不一致。
 
+---
+
+## 17. 本轮交付结果（夹具 + 四门；2026-10-25，零原生）
+
+### 17.1 夹具（模板生成，**一次**）
+
+- 目录：`tests/fixtures/boss-presentation-highpriest-room/`
+- 生成命令（原文，exit 0）：
+  ```powershell
+  pwsh -NoProfile -File ./tests/fixtures/boss-presentation-template/new_fixture.ps1 -BossSlug highpriest -Issue 89 -BossGuid 6c43fddfd401456c916089fdd1c99b1c -TargetFloor 4 -ExpectedRoomName HighPriestRoom01 -BossType HighPriest -PinBossRoom
+  ```
+- `fixture.json` 关键字段（实读）：`bossGuid=6c43fddfd401456c916089fdd1c99b1c`、`targetFloor=4`、`expectedRoom.name=HighPriestRoom01`、`mode=native-elevator-direct-boss-room`、`pinBossRoom=true`、`seed=0`、`fixtureHealthMaximum=100`、`driverFiles=[tests/fixtures/boss-presentation-highpriest-room/RealPlayBossPresentationHighPriest.cs]`
+- 观察器：生成骨架 + 采样面合并（`using System.Collections.Generic;` 由合并步骤补入）；状态常量 `INCOMPLETE(read-only-sample-only)`，无 PASS 分支。
+
+### 17.2 四门（原始读数）
+
+| 门 | 命令 | 原始结果 |
+|---|---|---|
+| 静态合规门 | `pwsh -NoProfile -File ./tests/fixtures/boss-presentation-highpriest-room/static-gate.ps1 -Root . -Out ./build/lane-89-a1/offline-gates/real-static` | exit **0**；`status=PASS / checks=35 / failures=[]`；`routePlanSha256=c9557d47c30ef7f3acfba473954342afbdca09dbf81935a7787a4791f9654e5a` |
+| 编译门 + 自证 | `pwsh -NoProfile -File ./tests/fixtures/boss-presentation-highpriest-room/compile-gate.ps1 -Root . -Out ./build/lane-89-a1/offline-gates/real-compile` | exit **0**；`status=PASS / errorCS=0 / dllBytes=17920`；`selfCheck.checked=59 / selfCheck.failed=[]` |
+| 共享 route 校验器 | `pwsh -NoProfile -File ./tests/test_boss_route_plan.ps1` | exit **0**；`SUMMARY pass=19 fail=0` |
+| main runner `-CompileOnly`（带 `-RoutePlan`） | `pwsh -NoProfile -File ./tests/run_real_play_probe.ps1 -CompileOnly -ProductPath <BepInEx/plugins/EtgMultiplayerMod.dll> -OutputDirectory ./build/lane-89-a1/offline-gates/compile-only -BossPresentationFixtureSource <fixture>/RealPlayBossPresentationHighPriest.cs -BossPresentationFixtureId boss-presentation-highpriest-room -RoutePlan <fixture>/route.json` | exit **0**；`COMPILE_ONLY_SOURCES=133`、`COMPILE_ONLY_FIXTURE_INCLUDED=True`、`COMPILE_ONLY_FIXTURE_SOURCE=<fixture>/RealPlayBossPresentationHighPriest.cs`；无 `COMPILE_ONLY_FAIL`（失败即抛，见 `tests/run_real_play_probe.ps1:487`）⇒ csc 退出码 0 |
+
+### 17.3 观察器自证（真实夹具内，随编译门）
+
+```
+python tests/fixtures/boss-presentation-highpriest-room/self-check.py --self-test --json
+=> {"schema":1,"mode":"self-test","checked":59,"failed":[],"status":"PASS"}
+```
+
+### 17.4 边界
+
+- 零原生结论：未启动 EtG、未开窗、未跑原生；本夹具**未被 prometheus 使用过**。
+- 资产表临时不一致：表回填在 #80 的 `578d5b6`（未合入）；合入后本 lane 的 §4 出处自动变为表源，无需再改夹具值。
+- 未做：PR/合入、Issue 评论、任何产品判定。
