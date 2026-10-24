@@ -1993,7 +1993,8 @@ public sealed partial class RealPlayProbe
                 + " guid=" + BossFixtureRoomGuid);
             yield break;
         }
-        if (!string.Equals(BossFixtureBossGuidSeen, "-", StringComparison.Ordinal)
+        if (!string.IsNullOrEmpty(BossFixtureBossGuid)
+            && !string.Equals(BossFixtureBossGuidSeen, "-", StringComparison.Ordinal)
             && !string.Equals(BossFixtureBossGuidSeen, BossFixtureBossGuid, StringComparison.Ordinal))
         {
             // Room matched but the Boss inside is not the expected one: a distinct code from the room check.

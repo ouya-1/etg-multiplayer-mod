@@ -51,8 +51,8 @@ $arguments = [ordered]@{
     BossPresentationFixtureRoomName = $config.expectedRoom.name
     BossPresentationFixtureRoomAllowed = $(
         if ($null -ne $config.expectedRoom.PSObject.Properties['allowed']) { (@($config.expectedRoom.allowed) -join ',') } else { '' })
-    BossPresentationFixtureRoomPattern = $(
-        if ($null -ne $config.expectedRoom.PSObject.Properties['namePattern']) { [string]$config.expectedRoom.namePattern } else { '' })
+    # namePattern is deliberately not forwarded: a free prefix would accept Room06..99 (#80 review).
+    BossPresentationFixtureRoomPattern = ''
     BossPresentationFixtureObservationSeconds = [int]$config.observationSeconds
     RoutePlan = $(if (-not [string]::IsNullOrWhiteSpace($RoutePlan)) { [IO.Path]::GetFullPath($RoutePlan) } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'route.json') -PathType Leaf) { (Join-Path $PSScriptRoot 'route.json') } else { '' })
     CameraView = $CameraView
@@ -147,7 +147,21 @@ try {
         if ($transport -and -not $ObserveOnly) {
             $transport = @($receipts.Values | Where-Object { $_.transportPassed -eq $true }).Count -eq 2
         }
-        $presentation = $transport -and @($receipts.Values | Where-Object { $_.observation.status -eq 'PASS' }).Count -eq 2
+# #80: presentation is derived from the observed fields, never from observation.status (the sample-only
+# observer never writes PASS).  A field row counts as measured unless it is an explicit phase/gauge gap.
+function Test-GullFieldObserved($receipt) {
+    if ($null -eq $receipt -or $null -eq $receipt.observation) { return $false }
+    $seconds = 0
+    try { $seconds = [int]$receipt.observation.observedSeconds } catch { return $false }
+    if ($seconds -le 0) { return $false }
+    foreach ($name in @('N1', 'N2', 'N3', 'N4', 'N5')) {
+        $text = [string]$receipt.observation.$name
+        if ([string]::IsNullOrWhiteSpace($text)) { return $false }
+        if ($text.StartsWith('unobserved(phase-absent:') -or $text.StartsWith('unobserved(gauge-missing:')) { return $false }
+    }
+    return $true
+}
+        $presentation = $transport -and @($receipts.Values | Where-Object { Test-GullFieldObserved $_ }).Count -eq 2
         $status = if ($runnerError) { 'INCOMPLETE(compile-or-runner-error)' } elseif (-not $LaunchGame) { 'COMPILE_OK_NOT_LAUNCHED' } elseif ($transport -and $presentation) { 'NATIVE_OBSERVED_REVIEW_REQUIRED' } elseif ($ObserveOnly) { 'INCOMPLETE(observe-only)' } elseif ($transport) { 'INCOMPLETE(native-presentation-not-implemented)' } else { 'INCOMPLETE(native-transport-or-runner)' }
         $result = [ordered]@{
             schema = 1; test_id = $id; issue = [int]$config.issue; status = $status

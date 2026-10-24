@@ -12,6 +12,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Reflection;
 using Dungeonator;
 using UnityEngine;
 
@@ -35,6 +36,8 @@ public sealed partial class RealPlayProbe
         public bool phaseComplete;      // GatlingGullIntroDoer.m_phaseComplete
         public int feathersExpected;    // -1 = not readable
         public int animatorCount;       // -1 = not readable
+        public int introHeight;         // -1 = not readable (intro sprite pixel height)
+        public int replicaTableCount;   // -1 = product replica sprite table not readable
         public bool gullAnimatorEnabled;
         public bool shadowEnabled;
         public bool gunActive;
@@ -56,6 +59,8 @@ public sealed partial class RealPlayProbe
         public bool endedSeen;
         public int feathersExpected;
         public int animatorCount;
+        public int introHeight;
+        public int replicaTableCount;
         public bool gullAnimatorEnabled;
         public bool shadowEnabled;
         public bool gunActive;
@@ -79,6 +84,8 @@ public sealed partial class RealPlayProbe
         internal bool EndedSeen;
         internal int FeathersExpected = -1;
         internal int AnimatorCount = -1;
+        internal int IntroHeight = -1;
+        internal int ReplicaTableCount = -1;
         internal bool GullAnimatorEnabled;
         internal bool ShadowEnabled;
         internal bool GunActive;
@@ -121,6 +128,8 @@ public sealed partial class RealPlayProbe
             }
             if (sample.feathersExpected >= 0 && FeathersExpected < 0) FeathersExpected = sample.feathersExpected;
             if (sample.animatorCount >= 0 && sample.animatorCount > AnimatorCount) AnimatorCount = sample.animatorCount;
+            if (sample.introHeight > IntroHeight) IntroHeight = sample.introHeight;
+            if (sample.replicaTableCount >= 0 && sample.replicaTableCount > ReplicaTableCount) ReplicaTableCount = sample.replicaTableCount;
             if (sample.gullAnimatorEnabled) GullAnimatorEnabled = true;
             if (sample.shadowEnabled) ShadowEnabled = true;
             if (sample.gunActive) GunActive = true;
@@ -151,6 +160,8 @@ public sealed partial class RealPlayProbe
             facts.endedSeen = EndedSeen;
             facts.feathersExpected = FeathersExpected;
             facts.animatorCount = AnimatorCount;
+            facts.introHeight = IntroHeight;
+            facts.replicaTableCount = ReplicaTableCount;
             facts.gullAnimatorEnabled = GullAnimatorEnabled;
             facts.shadowEnabled = ShadowEnabled;
             facts.gunActive = GunActive;
@@ -214,6 +225,10 @@ public sealed partial class RealPlayProbe
                 + " debris=" + f.featherDebris
                 + " clip=" + f.gullClip
                 + " animators=" + f.animatorCount
+                + " introHeight=" + f.introHeight
+                + " heightSource=" + (f.introHeight >= 0 ? "gullAnimator.GetBounds" : "MISSING(introHeight)")
+                + " gaugeTarget=" + (f.replicaTableCount >= 0 ? "replicaTable" : "doer")
+                + " replicaTable=" + f.replicaTableCount
                 + " animatorEnabled=" + GullRoomText.Bit(f.gullAnimatorEnabled)
                 + " shadowEnabled=" + GullRoomText.Bit(f.shadowEnabled)
                 + " gunActive=" + GullRoomText.Bit(f.gunActive);
@@ -382,6 +397,36 @@ public sealed partial class RealPlayProbe
         SummarizeGatlingGullRoomObservation((int)(Time.realtimeSinceStartup - started), exitReason, true);
     }
 
+    // #80/#316: how many entries the product's replica intro-sprite table holds on this peer.  Read by
+    // reflection only (never written); -1 means the table is not reachable, which is itself a reading.
+    private static int GullReplicaIntroCount()
+    {
+        try
+        {
+            Type type = null;
+            Assembly[] assemblies = AppDomain.CurrentDomain.GetAssemblies();
+            for (int a = 0; a < assemblies.Length && type == null; a++)
+            {
+                Type[] types;
+                try { types = assemblies[a].GetTypes(); }
+                catch (Exception) { continue; }
+                for (int i = 0; i < types.Length; i++)
+                {
+                    if (types[i] != null && types[i].Name == "EtgMultiplayerBosses") { type = types[i]; break; }
+                }
+            }
+            if (type == null) return -1;
+            PropertyInfo instance = type.GetProperty("Instance", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            object manager = instance == null ? null : instance.GetValue(null, null);
+            if (manager == null) return -1;
+            FieldInfo field = type.GetField("bossIntroSprites", BindingFlags.Instance | BindingFlags.NonPublic);
+            if (field == null) return -1;
+            IDictionary table = field.GetValue(manager) as IDictionary;
+            return table == null ? -1 : table.Count;
+        }
+        catch (Exception) { return -1; }
+    }
+
     // Reads only native component state; never mutates the boss, room, camera or UI.
     private GullRoomSample SampleGullRoomFrame(RoomHandler room, AIActor boss)
     {
@@ -389,6 +434,8 @@ public sealed partial class RealPlayProbe
         sample.phase = -1;
         sample.feathersExpected = -1;
         sample.animatorCount = -1;
+        sample.introHeight = -1;
+        sample.replicaTableCount = -1;
         sample.crowCount = -1;
         sample.featherVfx = "-";
         sample.featherDebris = "-";
@@ -396,6 +443,7 @@ public sealed partial class RealPlayProbe
         sample.crowVfx = "-";
         if (boss == null) return sample;
         sample.bossPresent = true;
+        sample.replicaTableCount = GullReplicaIntroCount();
         GatlingGullIntroDoer intro = boss.GetComponent<GatlingGullIntroDoer>();
         if (intro != null)
         {
@@ -407,6 +455,15 @@ public sealed partial class RealPlayProbe
             if (intro.feathersDebris != null) sample.featherDebris = intro.feathersDebris.name;
             IList animators = BossFixtureMemberValue(intro, "m_animators") as IList;
             if (animators != null) sample.animatorCount = animators.Count;
+            // #80: the client's visible intro is drawn from the product's replica sprite table, while this
+            // doer stays undriven there.  Height is read off the intro sprite so both endpoints report one
+            // comparable number instead of a boolean.
+            try
+            {
+                if (intro.gullAnimator != null && intro.gullAnimator.Sprite != null)
+                    sample.introHeight = (int)Math.Round(intro.gullAnimator.Sprite.GetBounds().size.y * 16f);
+            }
+            catch (Exception) { sample.introHeight = -1; }
             if (intro.gullAnimator != null)
             {
                 sample.gullAnimatorEnabled = intro.gullAnimator.enabled;

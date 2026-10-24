@@ -163,13 +163,19 @@ function Test-BossRoutePlanShape {
 # #84 real window: default seed 892748981 generated MeduziRoom01 on floor 2.
 $script:BossSeedRoomBaselines = @{
     '2:892748981' = 'MeduziRoom01'
-    # #80 Gull, floor 1. Empty-save/FreshHost mode: same seed yields a different dungeon than the fully
-    # unlocked profile, so this baseline is explicitly the fresh-save one (unlocked run: Room05, rooms=23).
-    '1:892756900' = 'GatlingGullRoom02'
+    # #80 Gull, floor 1. The room variant depends on the save mode, so the key carries it: the same seed
+    # is GatlingGullRoom02 on a fresh/empty save and GatlingGullRoom05 on the fully unlocked profile.
+    # A run without a matching mode must fall through to baseline=unknown instead of a false green.
+    '1:892756900:fresh' = 'GatlingGullRoom02'
+    '1:892756900:unlocked' = 'GatlingGullRoom05'
 }
 
 function Get-BossSeedRoomBaseline {
-    param([int]$Floor, [int]$Seed)
+    param([int]$Floor, [int]$Seed, [string]$Mode = '')
+    if (-not [string]::IsNullOrWhiteSpace($Mode)) {
+        $modeKey = ([string]$Floor + ':' + [string]$Seed + ':' + $Mode)
+        if ($script:BossSeedRoomBaselines.ContainsKey($modeKey)) { return [string]$script:BossSeedRoomBaselines[$modeKey] }
+    }
     $key = ([string]$Floor + ':' + [string]$Seed)
     if ($script:BossSeedRoomBaselines.ContainsKey($key)) { return [string]$script:BossSeedRoomBaselines[$key] }
     return $null
@@ -201,7 +207,9 @@ function Get-BossRoutePlan {
     $seedBaseline = 'unset'
     $seedRoom = $null
     if ($seed -gt 0) {
-        $seedRoom = Get-BossSeedRoomBaseline -Floor ([int]$fixture.targetFloor) -Seed $seed
+        $saveMode = ''
+        if ($null -ne $fixture.PSObject.Properties['saveMode']) { $saveMode = [string]$fixture.saveMode }
+        $seedRoom = Get-BossSeedRoomBaseline -Floor ([int]$fixture.targetFloor) -Seed $seed -Mode $saveMode
         if ($pinBossRoom) {
             $seedBaseline = if ($null -eq $seedRoom) { 'unknown' } elseif ($seedRoom -ne $expectedRoom) { 'diverged' } else { 'matches' }
         } else {

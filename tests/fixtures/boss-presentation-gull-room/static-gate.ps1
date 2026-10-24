@@ -65,7 +65,9 @@ Check 'wrapper-binds-room-name' ($wrapper.Contains('BossPresentationFixtureRoomN
 Check 'wrapper-fresh-host' ($wrapper.Contains('FreshHost = $true')) 'FreshHost = $true: A never copies a real Slot*.save'
 # GO-80g: seed is pinned and the room expectation is a variant set (same Boss, five room variants).
 Check 'fixture-seed-pinned' ([int]$config.seed -eq 892756900) ('seed=' + $config.seed)
-Check 'fixture-expected-room-variants' ([string]$config.expectedRoom.namePattern -eq 'GatlingGullRoom' -and @($config.expectedRoom.allowed).Count -eq 5) ('pattern=' + $config.expectedRoom.namePattern + ' allowed=' + (@($config.expectedRoom.allowed) -join ','))
+# #80 review: the free-prefix namePattern was removed; the exact allowed set is the only room expectation.
+Check 'fixture-expected-room-variants' (@($config.expectedRoom.allowed).Count -eq 5 -and $null -eq $config.expectedRoom.PSObject.Properties['namePattern']) ('allowed=' + (@($config.expectedRoom.allowed) -join ',') + ' namePattern=' + $(if ($null -ne $config.expectedRoom.PSObject.Properties['namePattern']) { [string]$config.expectedRoom.namePattern } else { 'absent' }))
+Check 'fixture-room06-rejected' (-not (@($config.expectedRoom.allowed) -contains 'GatlingGullRoom06') -and -not ([string]$config.expectedRoom.name).StartsWith('GatlingGullRoom06')) 'Room06..99 must not be accepted by the exact allowed set'
 Check 'wrapper-passes-seed' ($wrapper.Contains('Seed = $(if ($null -ne $config.PSObject.Properties[''seed''])')) 'pinned seed is forwarded to the runner'
 Check 'wrapper-passes-room-variants' ($wrapper.Contains('BossPresentationFixtureRoomAllowed') -and $wrapper.Contains('BossPresentationFixtureRoomPattern')) 'variant expectation forwarded as allowed+pattern'
 Check 'wrapper-declares-save-dir-params' ($wrapper.Contains('[string]$ClientSaveDirectory') -and $wrapper.Contains('[string]$HostSaveDirectory')) 'param() declares -ClientSaveDirectory and -HostSaveDirectory'
