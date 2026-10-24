@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 . (Join-Path $PSScriptRoot 'ProbeWindowLayout.ps1')
 $checks = 0
@@ -14,10 +15,51 @@ $primary = Display 'primary' $true 0 40 2560 1400
 $portrait = Display 'secondary' $false -1440 -448 1440 2560
 $chosen = Select-ProbeWindowGrid -Displays @($primary,$portrait) -RoleCount 2 -PrimaryDisplay
 Check ($chosen.primary -and $chosen.device -eq 'primary' -and $chosen.originX -eq 0) 'explicit primary overrides attached secondary'
+Check ($chosen.displayCount -eq 2 -and $chosen.layout -eq 'multi' -and -not $chosen.sideBySide -and $chosen.clientWidth -eq 960 -and $chosen.cellWidth -eq 976) 'multi-screen path keeps the legacy 960x540 cell logic'
+Write-Output ('MULTI-SCREEN displayCount=' + $chosen.displayCount + ' layout=' + $chosen.layout + ' sideBySide=' + $chosen.sideBySide + ' cell=' + $chosen.cellWidth + 'x' + $chosen.cellHeight + ' client=' + $chosen.clientWidth + 'x' + $chosen.clientHeight + ' origin=' + $chosen.originX + ',' + $chosen.originY)
+# A sole display is the only possible host: use it explicitly even when Windows did not flag it primary.
+# This is the SCREENS=1 path that previously reached the multi-screen .Count probe and crashed.
+$single = Select-ProbeWindowGrid -Displays @($primary) -RoleCount 2
+Check ($single.displayCount -eq 1 -and $single.screenCount -eq 1 -and $single.layout -eq 'single' -and $single.sideBySide) 'sole display uses explicit single-screen side-by-side branch'
+Check ($single.clientWidth -eq 960 -and $single.clientHeight -eq 540 -and $single.cellWidth -eq 976 -and $single.cellHeight -eq 579 -and $single.originX -eq 0 -and $single.originY -eq 40) 'left window is a 960x540 client at x=0'
+$right = Get-ProbeWindowCell -Index 1 -Grid $single
+Check ($right.x -eq 976 -and ($right.x + $single.cellWidth) -eq 1952) 'right window starts at x=cellWidth and keeps the same 960x540 client'
+$side = Display 'side' $false 1440 0 1280 720
 $rejected = $false
-try { Select-ProbeWindowGrid -Displays @($portrait) -RoleCount 2 -PrimaryDisplay | Out-Null }
+try { Select-ProbeWindowGrid -Displays @($portrait,$side) -RoleCount 2 -PrimaryDisplay | Out-Null }
 catch { $rejected = $_.Exception.Message -like 'Selected test displays cannot fit*' }
-Check $rejected 'explicit primary cannot silently fall back to secondary'
+Check $rejected 'explicit primary still refuses a multi-display host with no primary'
+# Negative 1: null/empty displays must use the measured fallback and the side-by-side branch,
+# never $null.Count under StrictMode.
+$fallbacks = @()
+foreach ($candidate in @($null, @(), @($null))) {
+    $fallback = Select-ProbeWindowGrid -Displays $candidate -RoleCount 2
+    $fallbacks += $fallback
+}
+Check ($fallbacks.Count -eq 3 -and @($fallbacks | Where-Object { $_.screenCount -ne 0 -or $_.displaySource -ne 'fallback-2560x1440' -or $_.layout -ne 'single' -or -not $_.sideBySide }).Count -eq 0) 'null/empty displays use StrictMode-safe 2560x1440 fallback'
+Write-Output 'NEGATIVE displays=null -> layout=single sideBySide=True screenCount=0 (3/3, no StrictMode error)'
+# Negative 2: a screen too narrow for two 960x540-client windows is a named stop, not a crash or a launch.
+$narrow = Display 'narrow' $true 0 0 1920 1080
+$layoutFailure = ''
+try { Select-ProbeWindowGrid -Displays @($narrow) -RoleCount 2 | Out-Null }
+catch { $layoutFailure = $_.Exception.Message }
+Check ($layoutFailure -eq 'INVALID(layout-preflight:single-screen-layout-failed)') 'undersized single screen stops before launch with the named layout code'
+Write-Output 'NEGATIVE single-screen-too-narrow -> INVALID(layout-preflight:single-screen-layout-failed)'
+function Window([string]$role, [int]$x, [int]$y, [int]$width, [int]$height) {
+    [pscustomobject]@{role=$role;pid=1;hwnd=100;visible=$true;minimized=$false;
+        left=$x;top=$y;right=($x+$width);bottom=($y+$height);width=$width;height=$height;
+        clientWidth=$width;clientHeight=$height}
+}
+$layoutGrid = [pscustomobject]@{screenCount=1;displayCount=1;displaySource='enumerated';layout='single';sideBySide=$true;
+    workLeft=0;workTop=0;workWidth=2560;workHeight=1440}
+$okWindows = @((Window 'A' 0 0 982 596), (Window 'B' 982 0 982 596))
+$okSummary = Get-ProbeWindowLayoutSummary -Windows $okWindows -ExpectedCount 2 -Grid $layoutGrid
+Check ($okSummary.passed -and $okSummary.windowCount -eq 2 -and -not $okSummary.overlap -and $okSummary.allOnScreen -and $okSummary.allVisible) 'two visible non-overlapping on-screen windows pass'
+Check ($okSummary.layoutPreflight -eq $true -and $okSummary.productAcceptance -eq $false -and $okSummary.ticketAcceptance -eq $false) 'layout receipt is preflight-only, not product or ticket acceptance'
+$overlapWindows = @((Window 'A' 0 0 982 596), (Window 'B' 900 0 982 596))
+$overlapSummary = Get-ProbeWindowLayoutSummary -Windows $overlapWindows -ExpectedCount 2 -Grid $layoutGrid
+Check (-not $overlapSummary.passed -and $overlapSummary.overlap -and $overlapSummary.code -eq 'INVALID(layout-preflight:single-screen-layout-failed)') 'overlapping windows stop with the named layout code'
+Write-Output 'NEGATIVE two-window-overlap -> overlap=True INVALID(layout-preflight:single-screen-layout-failed)'
 foreach ($count in 1..4) {
     $grid = Select-ProbeWindowGrid -Displays @($primary,$portrait) -RoleCount $count
     Check ($grid.device -eq 'secondary' -and $grid.columns -eq 1 -and $grid.rows -eq $count) 'portrait secondary selected'
@@ -74,6 +116,12 @@ foreach ($arguments in @(@(),@('-etgm-pos'),@('-etgm-pos','bad'),@('-etgm-pos','
     Check (-not $fixture.Place) 'missing or invalid position does not move window'
 }
 $actual = Get-ProbeWindowGrid -RoleCount 2
-Check ($actual.roleCount -eq 2 -and $actual.clientWidth -eq 960 -and $actual.clientHeight -eq 540) 'actual monitor read-only layout'
+Check ($actual.roleCount -eq 2 -and $actual.clientWidth -eq 960 -and $actual.clientHeight -eq 540) 'actual monitor read-only layout keeps the 960x540 client contract'
+Check ($actual.displayCount -ge 1 -and $actual.layout -in @('single','multi')) 'actual layout records displayCount and layout'
+if ($actual.sideBySide) {
+    Check ($actual.displayCount -eq 1 -and $actual.screenCount -eq 1 -and $actual.originX -eq 0 -and $actual.originY -eq 0) 'actual single screen starts both windows at the work-area origin'
+    Check ($actual.cellWidth -eq (960 + $actual.frameWidth) -and $actual.cellHeight -eq (540 + $actual.frameHeight)) 'actual outer cells are client plus the measured frame'
+}
+Write-Output ('ACTUAL SCREENS=' + $actual.screenCount + ' displayCount=' + $actual.displayCount + ' layout=' + $actual.layout + ' device=' + $actual.device + ' cell=' + $actual.cellWidth + 'x' + $actual.cellHeight + ' client=' + $actual.clientWidth + 'x' + $actual.clientHeight)
 "PASS window-layout checks=$checks; no windows launched or moved"
 $actual | ConvertTo-Json

@@ -499,6 +499,7 @@ if ($RelayRoot) {
     }
 }
 $owners = @()
+$windowLayoutSummary = $null
 $restartInterrupted = $false
 $restartLaunched = $false
 $hostRestartInterrupted = $false
@@ -644,6 +645,47 @@ function Assert-ProbeHealth {
         } elseif (((Get-Date) - $owner.Start).TotalSeconds -ge 30) {
             throw "STARTUP_NO_FRAME_HEARTBEAT $($owner.Role)"
         }
+    }
+}
+function Wait-ProbeWindowLayout {
+    # #85 M3: after both windows exist, require exactly two candidate HWNDs, no overlap, and both
+    # inside the Lead's (0,0)-(2560,1440) acceptance rectangle.  The preflight already wrote the
+    # requested outer/client geometry; this is the measured half of the receipt.
+    $deadline = (Get-Date).AddSeconds(90)
+    while ($true) {
+        $states = @()
+        foreach ($owner in $owners) {
+            $owner.Process.Refresh()
+            if ($owner.Process.HasExited) { Assert-ProbeHealth }
+            $state = Get-ProbeWindowState -Process $owner.Process
+            if ($null -ne $state) {
+                $states += [pscustomobject]@{
+                    role=$owner.Role; pid=$state.pid; hwnd=$state.handle
+                    visible=$state.visible; minimized=$state.minimized
+                    left=[int]$state.left; top=[int]$state.top
+                    right=[int]$state.right; bottom=[int]$state.bottom
+                    width=([int]$state.right - [int]$state.left)
+                    height=([int]$state.bottom - [int]$state.top)
+                    clientWidth=[int]$state.clientWidth; clientHeight=[int]$state.clientHeight
+                }
+            }
+        }
+        $summary = Get-ProbeWindowLayoutSummary -Windows $states -ExpectedCount $RoleCount -Grid $windowGrid
+        if ($summary.passed -or (Get-Date) -ge $deadline) {
+            if (-not $summary.passed) { $summary.failure = 'INVALID(layout-preflight:single-screen-layout-failed)' }
+            $summary | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $run 'window-layout-summary.json') -Encoding UTF8
+            $parts = @()
+            foreach ($window in @($summary.windows)) {
+                $parts += ('role=' + $window.role + ' hwnd=' + $window.hwnd + ' rect=' +
+                    $window.left + ',' + $window.top + ',' + $window.width + ',' + $window.height)
+            }
+            Write-Host ('WINDOW-LAYOUT SCREENS=' + $summary.screenCount + ' windowCount=' + $summary.windowCount +
+                ' ' + ($parts -join ' ') + ' overlap=' + $summary.overlap + ' allOnScreen=' + $summary.allOnScreen +
+                ' code=' + $summary.code)
+            if (-not $summary.passed) { throw 'INVALID(layout-preflight:single-screen-layout-failed)' }
+            return $summary
+        }
+        Start-Sleep -Milliseconds 250
     }
 }
 function Update-ProbeRecoveryRestart {
@@ -1081,6 +1123,7 @@ try {
     $explicitSaveInputs | ConvertTo-Json -Depth 4 |
         Set-Content -LiteralPath (Join-Path $run 'explicit-save-inputs.json') -Encoding utf8
     Write-Output "RUN $run"
+    $windowGrid | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $run 'window-layout-preflight.json') -Encoding UTF8
     Assert-ProbeLaunchMode -LaunchRequested ([bool]$LaunchGame) -UserAuthorizedLive ([bool]$UserAuthorizedLive) -SaveProtectionWaived ([bool]$SaveProtectionWaived)
     if ($UserAuthorizedLive) {
         [ordered]@{mode='USER_AUTHORIZED_LIVE'; nativeIsolationVerified=$false;
@@ -1399,6 +1442,7 @@ try {
             Start-Sleep -Milliseconds 250
         }
     }
+    if ($windowGrid.sideBySide) { $windowLayoutSummary = Wait-ProbeWindowLayout }
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     while (@($owners | Where-Object { -not $_.Process.HasExited }).Count) {
         Update-ProbeRecoveryRestart
@@ -1772,7 +1816,8 @@ try {
                 stallProbe=$(if ($env:ETGM_STALL_PROBE) { [string]$env:ETGM_STALL_PROBE } else { '0' });
                 productHash=(Get-FileHash -LiteralPath $product).Hash;
                 fixtureHash=$fixtureHash;
-                faultCheckCompleted=$faultCheckCompleted; faultCheckError=$faultCheckError; windowGrid=$windowGrid} |
+                faultCheckCompleted=$faultCheckCompleted; faultCheckError=$faultCheckError; windowGrid=$windowGrid;
+                windowLayoutSummary=$windowLayoutSummary} |
                 ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding UTF8
             try {
                 $analysis = Join-Path $run 'inputs/analyze_probe_experience.ps1'

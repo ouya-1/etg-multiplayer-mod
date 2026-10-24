@@ -362,3 +362,38 @@ tests\run_real_play_probe.ps1 -LaunchGame -UserAuthorizedLive -SaveProtectionWai
 - 记录项 a：反编译路径更正为 `decompiled/Dungeonator/RoomHandler.cs:774`。
 - 未改：driver 逻辑、§12 判据/阈值/两轴/UNCOVERED、`fixture.json` 的 a–g 字段。
 未定项（窗口前必须清）：① ~~布局修复合并提交 sha~~ = `9f6ab46`（已合入 main）；② ~~候选 sha256/字节数~~ = `ed7fb0ce…` / 4,412,416 B（G1 主线构建事实）；③ ~~minos 签章~~ = PASS 并已随 `9f6ab46` 入 main；④ GO 编号（等 sisyphus 发 GO-85-M / GO-85-P）；⑤ 两窗 `-OutputDirectory` 实际时间戳。
+
+## 14. 单屏双窗布局前置（#86，离线门；原生实测待 prometheus）
+
+### 14.1 契约（以 #84 原生收据为准，不改写）
+
+- `tests/fixtures/boss-presentation-gorgun-room/evidence/native-template-01/result.json` 的 `windowGrid` 为 `cellWidth=982`、`cellHeight=596`、`clientWidth=960`、`clientHeight=540`、`columns=1`、`workWidth=2160`、`workHeight=3840`（竖屏 4K）。由此冻结：**客户区固定 960×540**；外框 cell = 960+frameW、540+frameH，frame 由 `AdjustWindowRectExForDpi` 实测；列数 = `min(RoleCount, min(2, floor(屏宽/cellW)))`，不写死。
+- 本机（Windows Forms 读数）：SCREENS=1、`\\.\DISPLAY1`、2560×1440、primary=True、144 dpi。单屏 2 角色契约：client 960×540、cell=client+DPI frame、columns=2、左窗 x=0、右窗 x=cellWidth、y=工作区顶部；两窗外框互不重叠且都在 (0,0)-(2560,1440) 验收矩形内。
+
+### 14.2 代码范围（tests-only）
+
+- `tests/ProbeWindowLayout.ps1`：仅在 `Select-ProbeWindowGrid` 的 **单屏分支**（`$displayCount -eq 1 -and $RoleCount -eq 2`）新增上述 960×540 计算；multi-screen 仍走原 `960+frame` 通用分支，仅追加只读字段名（`screenCount`、`displaySource`、`sideBySide`、`windowCount`、frame/work 字段）。
+- 单屏几何不满足（屏宽不足以放两列、屏高不足、frame 为零）统一抛出 `INVALID(layout-preflight:single-screen-layout-failed)`；`$Displays=null/@()/@($null)` 走 `fallback-2560x1440` 分支（`screenCount=0`、`displaySource='fallback-2560x1440'`），不触发 StrictMode 属性错误。
+- `tests/run_real_play_probe.ps1`：在启动完成、窗口选择后调用 `Wait-ProbeWindowLayout`，**只在 `$windowGrid.sideBySide` 为真时执行**；写 `window-layout-preflight.json` 与 `window-layout-summary.json`，并输出 `WINDOW-LAYOUT SCREENS=… windowCount=… role=… hwnd=… rect=… overlap=… allOnScreen=… code=…`。multi-screen 不进入该函数。
+- 收据字段：`layoutPreflight=true`、`productAcceptance=false`、`ticketAcceptance=false`、`screenCount`、`displayCount`、`displaySource`、`layout`、`sideBySide`、`screenBounds`、`physicalScreenBounds`、`expectedWindowCount`、`windowCount`、`allVisible`、`allNonZero`、`overlap`、`allOnScreen`、`passed`、`code`、`failure`、`capturedUtc`、`windows[]`（role/pid/hwnd/visible/minimized/left/top/right/bottom/width/height/clientWidth/clientHeight）。
+
+### 14.3 离线门读数（2026-10-25，本 lane）
+
+- 布局测试：`pwsh -NoProfile -File tests/test_probe_window_layout.ps1` → `PASS window-layout checks=55; no windows launched or moved`；本机只读枚举行：`ACTUAL SCREENS=1 displayCount=1 layout=single device=\\.\DISPLAY1`。该行是**离线选择器+本机屏幕枚举**读数，不含原生窗口启动。
+- 负控原始行：
+  - `NEGATIVE displays=null -> layout=single sideBySide=True screenCount=0 (3/3, no StrictMode error)`
+  - `NEGATIVE single-screen-too-narrow -> INVALID(layout-preflight:single-screen-layout-failed)`
+  - `NEGATIVE two-window-overlap -> overlap=True INVALID(layout-preflight:single-screen-layout-failed)`
+- 五夹具 `-CompileOnly` 回归（每个都 `EXIT=0`、`STATUS=COMPILE_OK`、`cscExit=0`、`sources=133`、`fixtureIncluded=True`）：`gorgun`、`ammoconda`、`beholster`、`bulletking`、`gull`；原始行均为 `COMPILE_ONLY_SOURCES=133` / `COMPILE_ONLY_FIXTURE_INCLUDED=True`。
+- 共用离线路线门：`tests/test_boss_route_plan.ps1` → `SUMMARY pass=16 fail=0`。
+- gorgun 共享层离线 compliance：`tests/test_boss_presentation_fixture.ps1 -Root <gate>` → `status=FAIL`、`checks=27`、`failures=@('unchanged-attack:BossFixtureKillBoss','unchanged-attack:BossFixtureObserveClientFight')`。这是 §12.6 已登记的 **基线红**（27 项固定 2 项），本补丁未触碰 `tests/RealPlayBossPresentationFixture.cs`、`tests/RealPlayBossPresentationGorgun.cs` 或 gorgun 夹具文件，`git diff --name-only` 只有三个布局文件；不把它伪装成绿，也不据此扩大本补丁范围。
+- multi-screen 未变物证：在 84ee874 的 base `ProbeWindowLayout.ps1` 与本补丁上，对同一组 synthetic primary+portrait 显示器跑 RoleCount=1..4 及 `-PrimaryDisplay` 共 8 个 case，共同字段（device/primary/cellWidth/cellHeight/clientWidth/clientHeight/columns/rows/originX/originY）逐项相同：`MULTI-SCREEN-BASE-VS-CURRENT cases=8 identicalCommonFields=True`。新增的 `displayCount` 等只是附加只读字段。
+
+### 14.4 原生实测（未由本 lane 执行）
+
+- 按 Lead 纪律，本 lane **不启动 EtG**；原生窗口布局实测由 prometheus 在 `GO-LAYOUT-01` 下单槽执行，收据须含：`SCREENS`、两个候选 `HWND`、每个 `GetWindowRect` 的 `left/top/right/bottom`（并派生 width/height）、client 均 `960×540`、`overlap`、`allOnScreen`、`layout=single`、`sideBySide=true`、`columns=2`、`windowCount`、`layoutPreflight`/`productAcceptance`/`ticketAcceptance`，失败码固定为 `INVALID(layout-preflight:single-screen-layout-failed)`。
+- 契约（由 prometheus 在 GO-LAYOUT-01 中产出真实读数）：client 均 960×540；cell=client+DPI frame；左 `x=0`、右 `x=cellWidth`；`y=0`；两矩形不相交；`allOnScreen=True`；均在 (0,0)-(2560,1440) 内。本 lane 不产出原生结论。
+
+### 14.5 基线
+
+- `base=84ee8745ff6af6dc2d8a2b2f601451a9f2c239da`（epoch 19）；本补丁提交见 #86 报告（提交后冻结，不 amend）。

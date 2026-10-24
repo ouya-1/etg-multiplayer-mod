@@ -55,11 +55,73 @@ public static class ProbeWindowNative {
     }
 }
 '@
+function New-ProbeSingleScreenFallback {
+    # The Lead's measured host (SCREENS=1) is 2560x1440 at 144 dpi. This is only a geometry
+    # fallback for a null/empty enumeration; it is labelled as such in the receipt.
+    return [pscustomobject]@{device='fallback-2560x1440'; primary=$true; left=0; top=0;
+        width=2560; height=1440; frameWidth=16; frameHeight=39; dpi=144}
+}
+function Test-ProbeWindowOverlap {
+    param($A, $B)
+    return -not ($A.right -le $B.left -or $B.right -le $A.left -or
+        $A.bottom -le $B.top -or $B.bottom -le $A.top)
+}
 function Select-ProbeWindowGrid {
-    param([Parameter(Mandatory)]$Displays, [ValidateRange(1,4)][int]$RoleCount = 4, [switch]$PrimaryDisplay)
-    $candidates = if ($PrimaryDisplay) { @($Displays | Where-Object primary) }
-        else { @($Displays | Where-Object { -not $_.primary } | Sort-Object device) }
-    if (-not $PrimaryDisplay -and -not $candidates.Count) { $candidates = @($Displays | Where-Object primary) }
+    param([Parameter(Mandatory)][AllowNull()][AllowEmptyCollection()]$Displays, [ValidateRange(1,4)][int]$RoleCount = 4, [switch]$PrimaryDisplay)
+    # PowerShell unwraps a one-element C# array into a scalar. Normalize first, then branch
+    # explicitly so a single-screen host never reaches the multi-screen .Count probe.
+    $displayList = @($Displays | Where-Object { $null -ne $_ })
+    $screenCount = $displayList.Count
+    $displaySource = 'enumerated'
+    if ($screenCount -eq 0) {
+        # StrictMode-safe fallback: a null/empty enumeration must still exercise the side-by-side
+        # branch, not crash on $null.Count. The receipt keeps screenCount=0 and displaySource.
+        $displayList = @(New-ProbeSingleScreenFallback)
+        $displaySource = 'fallback-2560x1440'
+    }
+    $displayCount = $displayList.Count
+    $layout = if ($displayCount -eq 1) { 'single' } else { 'multi' }
+    if ($displayCount -eq 1 -and $RoleCount -eq 2) {
+        # #85 M3: keep the #84 contract exactly -- client 960x540, outer cell is client plus the
+        # DPI-measured frame, columns are computed from the real screen width (never hard-coded).
+        # On the Lead's 2560x1440 host this is 982x596 cells: left x=0, right x=982, y=work top.
+        $display = $displayList[0]
+        $frameWidth = [int]$display.frameWidth
+        $frameHeight = [int]$display.frameHeight
+        $clientWidth = 960
+        $clientHeight = 540
+        $cellWidth = $clientWidth + $frameWidth
+        $cellHeight = $clientHeight + $frameHeight
+        if ($frameWidth -lt 1 -or $frameHeight -lt 1 -or
+            $cellWidth -le $frameWidth -or $cellHeight -le $frameHeight -or
+            $display.width -lt ($cellWidth * 2) -or $display.height -lt $cellHeight) {
+            throw 'INVALID(layout-preflight:single-screen-layout-failed)'
+        }
+        $columns = [int][Math]::Min($RoleCount, [Math]::Min(2, [Math]::Floor($display.width / $cellWidth)))
+        if ($columns -lt 2) { throw 'INVALID(layout-preflight:single-screen-layout-failed)' }
+        $rows = [int][Math]::Ceiling($RoleCount / [double]$columns)
+        if ($rows * $cellHeight -gt $display.height) { throw 'INVALID(layout-preflight:single-screen-layout-failed)' }
+        $originX = [int]$display.left
+        $originY = [int]$display.top
+        return [pscustomobject]@{cellWidth=$cellWidth; cellHeight=$cellHeight;
+            clientWidth=$clientWidth; clientHeight=$clientHeight;
+            dpi=$display.dpi; originX=$originX; originY=$originY; columns=$columns; rows=$rows;
+            roleCount=$RoleCount; device=$display.device; primary=$display.primary;
+            displayCount=$displayCount; screenCount=$screenCount; displaySource=$displaySource;
+            layout='single'; sideBySide=$true; windowCount=2;
+            windowOuterWidth=$cellWidth; windowOuterHeight=$cellHeight;
+            frameWidth=$frameWidth; frameHeight=$frameHeight;
+            workLeft=[int]$display.left; workTop=[int]$display.top;
+            workWidth=$display.width; workHeight=$display.height}
+    }
+    if ($displayCount -eq 1) {
+        # A sole display is the only possible host, whether or not Windows flags it primary.
+        $candidates = $displayList
+    } else {
+        $candidates = if ($PrimaryDisplay) { @($displayList | Where-Object primary) }
+            else { @($displayList | Where-Object { -not $_.primary } | Sort-Object device) }
+        if (-not $PrimaryDisplay -and -not $candidates.Count) { $candidates = @($displayList | Where-Object primary) }
+    }
     foreach ($display in $candidates) {
         $cellW = 960 + $display.frameWidth
         $cellH = 540 + $display.frameHeight
@@ -71,9 +133,73 @@ function Select-ProbeWindowGrid {
         return [pscustomobject]@{cellWidth=$cellW; cellHeight=$cellH; clientWidth=960; clientHeight=540;
             dpi=$display.dpi; originX=[int]$display.left; originY=[int]$display.top; columns=$columns; rows=$rows;
             roleCount=$RoleCount; device=$display.device; primary=$display.primary;
+            displayCount=$displayCount; screenCount=$screenCount; displaySource=$displaySource;
+            layout=$layout; sideBySide=$false; windowCount=$RoleCount;
+            windowOuterWidth=$cellW; windowOuterHeight=$cellH;
+            frameWidth=[int]$display.frameWidth; frameHeight=[int]$display.frameHeight;
+            workLeft=[int]$display.left; workTop=[int]$display.top;
             workWidth=$display.width; workHeight=$display.height}
     }
     throw 'Selected test displays cannot fit all 960x540 windows including borders; no fallback from the selected display policy.'
+}
+function Get-ProbeWindowLayoutSummary {
+    param([AllowNull()][AllowEmptyCollection()]$Windows, [int]$ExpectedCount = 2, $Grid, [string]$Failure = '')
+    $entries = @($Windows | Where-Object { $null -ne $_ })
+    $screenLeft = if ($null -ne $Grid -and $null -ne $Grid.PSObject.Properties['workLeft']) { [int]$Grid.workLeft } else { 0 }
+    $screenTop = if ($null -ne $Grid -and $null -ne $Grid.PSObject.Properties['workTop']) { [int]$Grid.workTop } else { 0 }
+    $screenWidth = if ($null -ne $Grid -and $null -ne $Grid.PSObject.Properties['workWidth']) { [int]$Grid.workWidth } else { 0 }
+    $screenHeight = if ($null -ne $Grid -and $null -ne $Grid.PSObject.Properties['workHeight']) { [int]$Grid.workHeight } else { 0 }
+    if ($screenWidth -le 0) { $screenWidth = 2560 }
+    if ($screenHeight -le 0) { $screenHeight = 1440 }
+    $isSideBySide = $null -ne $Grid -and $null -ne $Grid.PSObject.Properties['sideBySide'] -and [bool]$Grid.sideBySide
+    # The Lead's acceptance rectangle for the SCREENS=1 path is (0,0)-(2560,1440), independent
+    # of the physical-pixel size that EnumDisplayMonitors reports at 144 dpi.  Keep both.
+    $boundsLeft = if ($isSideBySide) { 0 } else { $screenLeft }
+    $boundsTop = if ($isSideBySide) { 0 } else { $screenTop }
+    $boundsWidth = if ($isSideBySide) { 2560 } else { $screenWidth }
+    $boundsHeight = if ($isSideBySide) { 1440 } else { $screenHeight }
+    $overlap = $false
+    for ($i = 0; $i -lt $entries.Count; $i++) {
+        for ($j = $i + 1; $j -lt $entries.Count; $j++) {
+            if (Test-ProbeWindowOverlap $entries[$i] $entries[$j]) { $overlap = $true }
+        }
+    }
+    $allVisible = $entries.Count -eq $ExpectedCount -and @($entries | Where-Object { $_.visible -ne $true }).Count -eq 0
+    $allNonZero = $entries.Count -eq $ExpectedCount -and @($entries | Where-Object {
+        ([int]$_.right - [int]$_.left) -le 0 -or ([int]$_.bottom - [int]$_.top) -le 0
+    }).Count -eq 0
+    $allOnScreen = $entries.Count -eq $ExpectedCount -and @($entries | Where-Object {
+        [int]$_.left -lt $boundsLeft -or [int]$_.top -lt $boundsTop -or
+        [int]$_.right -gt ($boundsLeft + $boundsWidth) -or [int]$_.bottom -gt ($boundsTop + $boundsHeight)
+    }).Count -eq 0
+    $windowCount = $entries.Count
+    $code = if ($windowCount -ne $ExpectedCount -or -not $allVisible -or -not $allNonZero -or
+        $overlap -or -not $allOnScreen) { 'INVALID(layout-preflight:single-screen-layout-failed)' } else { '' }
+    if (-not [string]::IsNullOrEmpty($Failure)) { $code = $Failure }
+    return [pscustomobject]@{
+        schema = 1
+        layoutPreflight = $true
+        productAcceptance = $false
+        ticketAcceptance = $false
+        screenCount = if ($null -ne $Grid -and $null -ne $Grid.PSObject.Properties['screenCount']) { [int]$Grid.screenCount } else { 0 }
+        displayCount = if ($null -ne $Grid -and $null -ne $Grid.PSObject.Properties['displayCount']) { [int]$Grid.displayCount } else { 0 }
+        displaySource = if ($null -ne $Grid -and $null -ne $Grid.PSObject.Properties['displaySource']) { [string]$Grid.displaySource } else { 'unknown' }
+        layout = if ($null -ne $Grid -and $null -ne $Grid.PSObject.Properties['layout']) { [string]$Grid.layout } else { 'unknown' }
+        sideBySide = $isSideBySide
+        screenBounds = [ordered]@{left=$boundsLeft; top=$boundsTop; right=($boundsLeft + $boundsWidth); bottom=($boundsTop + $boundsHeight)}
+        physicalScreenBounds = [ordered]@{left=$screenLeft; top=$screenTop; right=($screenLeft + $screenWidth); bottom=($screenTop + $screenHeight)}
+        expectedWindowCount = $ExpectedCount
+        windowCount = $windowCount
+        allVisible = $allVisible
+        allNonZero = $allNonZero
+        overlap = $overlap
+        allOnScreen = $allOnScreen
+        passed = [string]::IsNullOrEmpty($code)
+        code = $code
+        failure = $Failure
+        capturedUtc = [DateTime]::UtcNow.ToString('o')
+        windows = @($entries)
+    }
 }
 function Get-ProbeWindowGrid {
     param([ValidateRange(1,4)][int]$RoleCount = 4, [switch]$PrimaryDisplay)
