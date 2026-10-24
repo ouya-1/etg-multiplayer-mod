@@ -98,15 +98,18 @@ N/A 说明：**无 N/A 格**。四项全部是 `UNCOVERED(entry-capability)`（�
 
 | 段 | 内容 | 状态 | 依据 |
 | --- | --- | --- | --- |
-| E1 | 二层秘密门 + 钥匙 | UNCOVERED(segment:secret-door-key-not-instrumented) | `run_real_play_probe.ps1:851`；`ProbeBossRoutePlan.ps1:116`；`RealPlayBossRoutePlan.cs:3` |
+| E1 | 鼠王巢穴入口（二层秘密门/钥匙；**位置来自调度指令，未在仓库绑定**） | UNCOVERED(segment:secret-door-location-not-bound-in-repo) | `run_real_play_probe.ps1:851`；`ProbeBossRoutePlan.ps1:116`；`RealPlayBossRoutePlan.cs:3`；仓库内无该入口位置的行号证据（#101 纪律：字符串相邻不算绑定） |
 | E2 | 鼠王迷宫 | UNCOVERED(segment:rat-maze-navigation-not-instrumented) | 具名夹具通道无房间导航能力；`RealPlayBossPresentationFixture.cs:1933/:1970` |
 | E3 | 一阶段 ResourcefulRat | UNCOVERED(segment:phase-one-boss-not-instrumented) | `issue94-resourceful-rat-locate-20261024.md:40/:49` |
 | E4 | 坑道 `DoMetalGearPitfall` | UNCOVERED(segment:pitfall-transition-driver-required) | `ResourcefulRatBossRoomController.cs:110,126,130,144,149` |
 | E5 | 机甲房 `MetalGearRatRoom01` | BOUND_UNOBSERVED(native) | 本文件 §0 + identity-binding.json（asset `CAB-fd8a04dc3f857eaf443ecef04a043a93` pathId `-6970797982886637866`、route `Base_ResourcefulRat`、category BOSS/floor-boss） |
 
+- **入口位置口径（更正）**：E1 的"二层秘密门"位置**来自调度指令，未在仓库绑定**，故状态降级为 `UNCOVERED(segment:secret-door-location-not-bound-in-repo)`；不补伪证据，也不拿字符串相邻当绑定（与 #101 同纪律）。
+- **禁止误用**：`tt_nakatomi` 属 OFFICEGEON（`decompiled/GameManager.cs:1620`），`PlayerController.cs:5653` 的 pitfall 目标是**墓穴商店**坑道；二者都**不是**鼠王巢穴。鼠王巢穴 tileset 记 `RATGEON` / `ss_resourcefulrat`（`GameManager.cs:1617`），但入口楼层/房间仍未观测。
+
 ### 3. 需要 route 能力清单（交给 #86 后续能力建设）
 
-- R1 **secret-floor 入口执行器**：原生走到二层秘密门、取/用钥匙，并记录 `door` step；driver 不出现 `Spawn`/`WarpToPoint`/`Teleport`。
+- R1 **secret-floor 入口执行器**：原生走到鼠王巢穴入口（门/钥匙位置待本能力票在仓库绑定），取/用钥匙，并记录 `door` step；driver 不出现 `Spawn`/`WarpToPoint`/`Teleport`。
 - R2 **鼠王迷宫导航**：有界的原生房间间移动，每房间一行收据；非 Boss 房 `roomsCleared` 保持 0。
 - R3 **一阶段门控**：原生打完/观察 ResourcefulRat 一阶段，再标 transition step。
 - R4 **坑道执行器**：由原生房间事件驱动 `ResourcefulRatBossRoomController.DoMetalGearPitfall`，并标 transition step。
@@ -161,4 +164,29 @@ New-Item -ItemType Directory -Force -Path (Join-Path $gate 'build') | Out-Null  
 - rebase 后观察到的新增约束（仅记录，不改变本 lane 判定）：带 `-BossPresentationFixtureSource` 时 runner 现在要求同目录 `fixture.json` 并通过 `Get-BossRoutePlan`（`tests/run_real_play_probe.ps1:861-863`）；本 lane 仍不产夹具，故不触发。
 - §5 的读数是 rebase 前（base 69bcc85）的历史值；最终以本节为准。
 - 最终 HEAD：本刷新提交（base=bd075dc），patch 三字段在交付报文重报。
+
+### 8. 收单形态自评（按 Lead 2026-10-25 收单政策）
+
+**结论：本票收单形态 = `卡住了`（`BLOCKED(entry-capability)`），保持 open；不属于"通过关闭"，也不属于"退回修正"（没有任何原生窗口失败读数）。**
+
+| 充分条件 | 本票自评 |
+| --- | --- |
+| ① 票面 P0/主判据全部有真实原生读数且 PASS | **不满足**：本票 0 条原生读数（未开游戏、无原生窗口）；入口能力缺失使 P0 无法采样；且依赖客机入场的项在 `#317` 落地前也不可能满足。不允许用推算、也不允许用主机侧读数替代客机侧。 |
+| ② 每条 `UNCOVERED(...)` 有明确归属 | 满足（归属见下） |
+| ③ 每条 `INCOMPLETE(...)` 写明类别 | 本票没有 `INCOMPLETE(...)` 读数（无原生窗口）；不把 `UNOBSERVED` 写成 `INCOMPLETE`，不把"没实现"写成"没发生"。 |
+
+**UNCOVERED 归属清单**：
+
+- E1 `UNCOVERED(segment:secret-door-location-not-bound-in-repo)` → route v3 能力需求（承接 `#86`；需求见 §3；与 `docs/current/issue78-route-v3-requirements.md` 互补）
+- E2 `UNCOVERED(segment:rat-maze-navigation-not-instrumented)` → route v3 能力需求（`#86`）
+- E3 `UNCOVERED(segment:phase-one-boss-not-instrumented)` → route v3 能力需求（`#86`）
+- E4 `UNCOVERED(segment:pitfall-transition-driver-required)` → route v3 能力需求（`#86`）
+- E5 与表现四项（环境灯、机甲部件、死亡→Punchout、退场归零）的 `UNOBSERVED(entry-capability)` → route v3 能力需求（`#86`）；其中**客机入场泛化**挂 `#317`，**客机侧表现通道**（专属音频/骨屑碎屑/房间 ambient/黑化血条/复制体部件等，若后续审计出 `product-gap`）挂 `#318`
+- **归属口径（2026-10-25 伞票更新）**：本票 PREREG **没有登记任何 `UNCOVERED(product-gap:*)`**（tests-only lane 未做产品通道审计），因此不存在「改挂 `#318`」的条目；文中出现的 `UNCOVERED(product-gap:rat-mech-room-transition)` 是 **#94 的登记引用**，承接票以 #94 为准。后续若本票补审产品表现通道，`product-gap:*` 一律按 `#318` 登记（`product-gap:client-boss-intro-gull-only` 仍归 `#317`）。
+- 本票**未使用**「超出本票范围」作为任何 `UNCOVERED` 的归属替代（入口能力属本票判据本身）。
+
+**依赖声明**：本票 P0 中凡需要客机侧读数的项，在 `#317`（客机入场泛化）未落地前**不可能满足条件①**；即使 route v3 能力先落地，也只能给 A 端读数，B 端仍需 `#317`；若后续审计出客机表现通道缺口，其修复归 `#318`，同样会阻塞「通过关闭」的条件②归属。
+
+**收单动作**：打 `BLOCKED(entry-capability)` 标签、保持 open、把本票作为 route v3 能力需求（`#86` / `issue78-route-v3-requirements.md`）、`#317`（客机入场）与 `#318`（客机表现通道，若后续补审出 `product-gap`）的下游验收输入。
+
 
