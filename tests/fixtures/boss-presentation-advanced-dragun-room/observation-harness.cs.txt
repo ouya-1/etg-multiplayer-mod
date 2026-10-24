@@ -1,0 +1,69 @@
+public static class ObservationHarness
+{
+    private static int checkedCount;
+    private static readonly List<string> failures = new List<string>();
+
+    private static void Check(string name, bool pass, string detail)
+    {
+        checkedCount++;
+        if (!pass) failures.Add(name + '(' + detail + ')');
+    }
+
+    private static bool Has(string row, string token) { return row != null && row.IndexOf(token, StringComparison.Ordinal) >= 0; }
+
+    public static int Main()
+    {
+        RealPlayProbeStub.AdvPureFacts full = new RealPlayProbeStub.AdvPureFacts();
+        full.hostSeen = true;
+        full.normalBodySeen = true;
+        full.convertedBaby = true;
+        full.advancedSeen = true;
+        full.oldBodyGone = true;
+        full.advancedIntroEnded = true;
+        full.advancedDeathPresent = true;
+        full.advancedAlive = false;
+        full.advancedDeathView = true;
+        full.advancedRetired = true;
+        full.clientSeen = true;
+        full.clientBodySeen = true;
+        full.clientRetired = true;
+        full.samples = 120;
+        full.clientBodyOnFrames = 90;
+        full.clientChildrenParts = 5;
+        full.advancedClip = "idle_advanced";
+        full.deathClip = "advanced_death";
+        full.crackChar = "0.75";
+        full.crackAmount = "0.40";
+        string[] rows = RealPlayProbeStub.AdvPureObserver.Summarize(full);
+        Check("row-count", rows.Length == 7, "rows=" + rows.Length);
+        Check("n1-normal-body", Has(rows[0], "normalBodySeen=1"), rows[0]);
+        Check("n1-converted-baby", Has(rows[0], "convertedBaby=1"), rows[0]);
+        Check("n1-advanced-clip", Has(rows[0], "advancedClip=idle_advanced"), rows[0]);
+        Check("n2-advanced-seen", Has(rows[1], "advancedSeen=1"), rows[1]);
+        Check("n2-old-body-gone", Has(rows[1], "oldBodyGone=1"), rows[1]);
+        Check("n2-crack-char", Has(rows[1], "crackChar=0.75"), rows[1]);
+        Check("n2-crack-amount", Has(rows[1], "crackAmount=0.40"), rows[1]);
+        Check("n3-death-present", Has(rows[2], "advancedDeathPresent=1"), rows[2]);
+        Check("n3-death-clip", Has(rows[2], "deathClip=advanced_death"), rows[2]);
+        Check("n4-retired", Has(rows[3], "advancedRetired=1"), rows[3]);
+        Check("n4-client-parts", Has(rows[3], "clientChildrenParts=5"), rows[3]);
+        Check("n5-client-body", Has(rows[4], "clientBodySeen=1"), rows[4]);
+        Check("status-incomplete", Has(rows[5], "INCOMPLETE("), rows[5]);
+        Check("status-no-pass", !Has(rows[5], "PASS"), rows[5]);
+        RealPlayProbeStub.AdvPureFacts thin = new RealPlayProbeStub.AdvPureFacts();
+        thin.samples = 1;
+        string[] negative = RealPlayProbeStub.AdvPureObserver.Summarize(thin);
+        Check("neg-missing-clip", Has(negative[0], "MISSING(field-absent)"), negative[0]);
+        Check("neg-missing-crack", Has(negative[1], "MISSING(field-absent)"), negative[1]);
+        Check("neg-missing-death-clip", Has(negative[2], "MISSING(field-absent)"), negative[2]);
+        Check("neg-host-not-seen", Has(negative[0], "normalBodySeen=0"), negative[0]);
+        Check("neg-not-observed-status", !Has(negative[4], "PASS"), negative[4]);
+        if (failures.Count == 0)
+        {
+            Console.WriteLine("OBSERVATION-GATE-PASS checked=" + checkedCount + " failed=[]");
+            return 0;
+        }
+        Console.WriteLine("OBSERVATION-GATE-FAIL checked=" + checkedCount + " failed=[" + String.Join(",", failures.ToArray()) + "]");
+        return 1;
+    }
+}
