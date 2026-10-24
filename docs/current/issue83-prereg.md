@@ -268,7 +268,14 @@ public static class GlitchBeholsterRules   // 无 UnityEngine 依赖 ⇒ 可被 
 - 复核方法：重跑 `git log --oneline de8a41c..89bf7d2 -- src tests`、`git diff --stat`，并按 §2 的锚点逐条 `grep -n` 重读；结果：§2 全部锚点仍命中（BeholsterController.cs 只读、不在树内，天然不变）。
 - patchHash 口径变更：本票提交后改用 **merge-base**：`git diff --binary $(git merge-base main HEAD)..HEAD -- src tests` 的 sha256（只含本 lane 自己那条提交的 delta）。
 
+### 13.3 实施记录（2026-10-25，epoch 5）
+- 提交：`8181706a`（父 `89bf7d2`），`refs #83`；5 files changed, 715 insertions（src 2 新文件 + tests 2 新文件 + 本 PREREG）。
+- patchHash：`507dcfa0bcf7077917dd5c56496e666f6e7e9b5957e184a849685ae669165bf2`（**patchHash8=507dcfa0**，27308 bytes；`git diff --stat 89bf7d2..HEAD -- src tests` = 4 files, 441 insertions）。
+- 离线门：`OFFLINE_PASS items=26 failed=0`；单测 `passes=16 failures=0`；5 突变全部拒绝（详见 `docs/current/issue83-evidence.md` §2）。
+- G1' 编译门：gate worktree `<游戏根>\etgm-83-gate` @8181706a，`BUILD_EXIT=0`、error CS=0、warning CS=72、DLL sha256 `6c2b26db…e569` / 4423680 bytes、src 349 files；已 remove+prune（evidence §3）。
+- 状态：Mod.cs 1 行仍未落（#93 排队）⇒ `call-site=queued`；原生按 `NEEDS_NATIVE(route:glitch-chest-pending-route-infra)` 记账。
+
 ---
 
 ## 14. 状态短句（当前）
-`L83 | 实施(离线门) | <patchHash8 待提交后填> | 需要:人工/无 | epoch_ack:5 | 阻塞:Mod.cs 1 行排队 #93；原生=NEEDS_NATIVE(route:glitch-chest-pending-route-infra) | rebaselined:a6b820f→de8a41c→89bf7d2, plan-updated:yes`
+`L83 | 实施完成(离线门+G1') | 507dcfa0 | 需要:合并 | epoch_ack:5 | 阻塞:Mod.cs 1 行排队 #93；原生=NEEDS_NATIVE(route:glitch-chest-pending-route-infra) | rebaselined:a6b820f→de8a41c→89bf7d2, plan-updated:yes`
