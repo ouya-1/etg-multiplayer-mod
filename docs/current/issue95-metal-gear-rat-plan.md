@@ -4,7 +4,7 @@
 状态：**BLOCKED(entry-capability)**；**NEEDS_NATIVE(route:rat-lair-entry-not-instrumented)**；票保持 open。
 Lane：hephaestus-95-a1，tests-only，**不写 src**；本轮**不产可启动夹具**；零原生结论。
 
-- 基线：base=**69bcc85abcaf588f54cb05083f6b56a875ce2f55**（交付时实测 main HEAD=origin/main，epoch 22）。
+- 基线：base=**bd075dce482968dfefa02cd562b94d02f0a11010**（刷新时实测 main HEAD=origin/main，epoch 24；原 lane base 为 69bcc85…，刷新记录见 PREREG §7）。
 - Lane worktree：`G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-95-a1`（分支 `wt/95-a1`）。
 - 本轮交付只有三件：`identity-binding.json`、`tests/analyze_metal_gear_rat_presentation.py`、本文件。
 - patchHash 口径：`git diff --binary <base>..HEAD -- src tests` 的 SHA256；docs 不计入。
@@ -40,8 +40,8 @@ Lane：hephaestus-95-a1，tests-only，**不写 src**；本轮**不产可启动�
 - `docs/current/enemy-presentation-discovery-20261016-resources.json` / `...-matrix.json` / `...-source-signals.json`（本地未入 git，哈希已 pin）
 - `src/EtgMultiplayerEnemyBeamHold.cs`（:23 是 myGuid 的唯一已入 git 交叉核对点；#281 光束保持）
 - `decompiled/MetalGearRatIntroDoer.cs`、`MetalGearRatDeathController.cs`、`MetalGearRatRoomController.cs`、`MetalGearRatController.cs`、`ResourcefulRatBossRoomController.cs`、`GameManager.cs`、`PlayerController.cs`
-- `tests/run_real_play_probe.ps1`（:354 `EtG.exe` 解析、:435/:439 compile-only 打印、:832 具名夹具约束）
-- `tests/RealPlayBossPresentationFixture.cs`（:67 楼层 1..8、:77 注册、:1743/:1780 共享层只标 elevator/boss-door）
+- `tests/run_real_play_probe.ps1`（:356 `EtG.exe` 解析、:448/:452 compile-only 打印、:851 具名夹具约束）
+- `tests/RealPlayBossPresentationFixture.cs`（:67 楼层 1..8、:77 注册、:1933/:1970 共享层只标 elevator/boss-door）
 - `tests/RealPlayBossRoutePlan.cs`（:3 记录器边界）、`tests/ProbeBossRoutePlan.ps1`（:116 route kind、:143 RATGEON）
 
 ## ④ 验收映射（票面四项 → 应有原生观察 → 本轮状态）
@@ -62,8 +62,8 @@ N/A 说明：**无 N/A 格**。四项全部是 `UNCOVERED(entry-capability)`（�
 **是：本轮不排原生窗口，也不申请原生槽位。** 理由：
 
 1. `route: not-declarable (entry capability missing)`——入口链五段没有一段有可执行的 route 能力（PREREG §3）。
-2. 现行具名夹具通道（`-BossPresentationFixtureSource`）只到楼层电梯 + BOSS 门：`tests/run_real_play_probe.ps1:832`（test_id / Issue / target floor 0..8）与 `tests/RealPlayBossPresentationFixture.cs:67`（identity targetFloor 1..8）。
-3. 共享层只标 elevator / boss-door（`:1743`、`:1780`）；其余 door / gate / level-load 步骤必须由 lane driver 做，而 driver 静态扫描禁止直接生成/瞬移（`tests/ProbeBossRoutePlan.ps1:80-113`）。
+2. 现行具名夹具通道（`-BossPresentationFixtureSource`）只到楼层电梯 + BOSS 门：`tests/run_real_play_probe.ps1:851`（test_id / Issue / target floor 0..8）与 `tests/RealPlayBossPresentationFixture.cs:67`（identity targetFloor 1..8）。
+3. 共享层只标 elevator / boss-door（`:1933`、`:1970`）；其余 door / gate / level-load 步骤必须由 lane driver 做，而 driver 静态扫描禁止直接生成/瞬移（`tests/ProbeBossRoutePlan.ps1:80-113`）。
 4. 结论交回 sisyphus/prometheus：等 route 能力落地后另立 lane 或新票，本票保持 open。
 
 ## ⑥ 依赖自检
@@ -71,9 +71,9 @@ N/A 说明：**无 N/A 格**。四项全部是 `UNCOVERED(entry-capability)`（�
 **共享注册点（不可改，只能读）**
 
 - `tests/RealPlayBossPresentationFixture.cs:67` identity targetFloor 必须在 1..8；`:77-88` 注册与 test_id/Issue/target floor/bossGuid/expectedRoom 全等校验。
-- `tests/run_real_play_probe.ps1:832` 具名夹具约束；`:640-651`（带 named source 时的目录/登记校验）；`:435/:439` compile-only 打印；`:354` `$game\EtG.exe` 解析。
+- `tests/run_real_play_probe.ps1:851` 具名夹具约束；`:849-863`（带 named source 时的目录/登记/route 校验）；`:448/:452` compile-only 打印；`:356` `$game\EtG.exe` 解析。
 - route v2：`tests/ProbeBossRoutePlan.ps1:116` 允许 `crest-door-secret-floor` 等 kind 的**形状**，`:143` 允许 `RATGEON` tileset；但 `tests/RealPlayBossRoutePlan.cs:3` 明写只记录、不加载/不传送/不生成，故形状 ≠ 能力。
-- `tests/RealPlayBossPresentationFixture.cs:1743/:1780` 只标 elevator / boss-door；driver 侧扫描禁止 `AIActor.Spawn`/`WarpToPoint`/`Teleport`。
+- `tests/RealPlayBossPresentationFixture.cs:1933/:1970` 只标 elevator / boss-door；driver 侧扫描禁止 `AIActor.Spawn`/`WarpToPoint`/`Teleport`。
 
 **不确定点 / 未绑定项（不得猜）**
 
@@ -98,8 +98,8 @@ N/A 说明：**无 N/A 格**。四项全部是 `UNCOVERED(entry-capability)`（�
 
 | 段 | 内容 | 状态 | 依据 |
 | --- | --- | --- | --- |
-| E1 | 二层秘密门 + 钥匙 | UNCOVERED(segment:secret-door-key-not-instrumented) | `run_real_play_probe.ps1:832`；`ProbeBossRoutePlan.ps1:116`；`RealPlayBossRoutePlan.cs:3` |
-| E2 | 鼠王迷宫 | UNCOVERED(segment:rat-maze-navigation-not-instrumented) | 具名夹具通道无房间导航能力；`RealPlayBossPresentationFixture.cs:1743/:1780` |
+| E1 | 二层秘密门 + 钥匙 | UNCOVERED(segment:secret-door-key-not-instrumented) | `run_real_play_probe.ps1:851`；`ProbeBossRoutePlan.ps1:116`；`RealPlayBossRoutePlan.cs:3` |
+| E2 | 鼠王迷宫 | UNCOVERED(segment:rat-maze-navigation-not-instrumented) | 具名夹具通道无房间导航能力；`RealPlayBossPresentationFixture.cs:1933/:1970` |
 | E3 | 一阶段 ResourcefulRat | UNCOVERED(segment:phase-one-boss-not-instrumented) | `issue94-resourceful-rat-locate-20261024.md:40/:49` |
 | E4 | 坑道 `DoMetalGearPitfall` | UNCOVERED(segment:pitfall-transition-driver-required) | `ResourcefulRatBossRoomController.cs:110,126,130,144,149` |
 | E5 | 机甲房 `MetalGearRatRoom01` | BOUND_UNOBSERVED(native) | 本文件 §0 + identity-binding.json（asset `CAB-fd8a04dc3f857eaf443ecef04a043a93` pathId `-6970797982886637866`、route `Base_ResourcefulRat`、category BOSS/floor-boss） |
@@ -116,7 +116,7 @@ N/A 说明：**无 N/A 格**。四项全部是 `UNCOVERED(entry-capability)`（�
 
 ### 4. 可执行前置：compile-only 必须在游戏根 gate 跑
 
-`tests/run_real_play_probe.ps1:354` 用 `$game\EtG.exe` 解析游戏根（`$game` = tests 目录向上两级），所以 **repo 内的 `.claude/worktrees` 或 `multiplayer_mod` 自身都不能跑 compile-only**。正确形状：
+`tests/run_real_play_probe.ps1:356` 用 `$game\EtG.exe` 解析游戏根（`$game` = tests 目录向上两级），所以 **repo 内的 `.claude/worktrees` 或 `multiplayer_mod` 自身都不能跑 compile-only**。正确形状：
 
 ```powershell
 $gate = 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-95-a1'
@@ -127,7 +127,7 @@ New-Item -ItemType Directory -Force -Path (Join-Path $gate 'build') | Out-Null  
   -OutputDirectory (Join-Path $gate 'build/compile-only-baseline')
 ```
 
-### 5. 离线门读数（本轮实测，gate=`etgm-95-a1`，HEAD=69bcc85）
+### 5. 离线门读数（base 69bcc85 实测，rebase 前；rebase 后读数见 §7）
 
 **G1'（`build_and_run.ps1 -BuildOnly`）**
 
@@ -149,3 +149,16 @@ New-Item -ItemType Directory -Force -Path (Join-Path $gate 'build') | Out-Null  
 - 本轮状态：`NEEDS_NATIVE`；票保持 open；`productAcceptance=false`；`issueClosureEligible=false`。
 - 零原生结论：没有开游戏、没有原生窗口、没有任何"原生表现一致"的断言。
 - 清理：gate 的 `build/g1-build.log`、`build/co-baseline.stdout.log`、`build/compile-only-baseline/`、`build/EtgMultiplayerMod.dll`、`build/product-compile.rsp` 在收单后按 AGENTS 清理；`local/` 无新增。
+
+### 7. 刷新记录（2026-10-25，base 69bcc85 → bd075dc）
+
+- 原因：合入前 base 前进（main=`bd075dce482968dfefa02cd562b94d02f0a11010`，epoch 24，较 69bcc85 多 18 个提交）；`tests/run_real_play_probe.ps1`、`tests/RealPlayBossPresentationFixture.cs`、`tests/ProbeBossRoutePlan.ps1` 三个共享测试文件在 69bcc85..bd075dc 变更，导致 identity-binding.json 的 6 条行号证据漂移（354→356、832→851、435→448、439→452、1743→1933、1780→1970）。**刷新原因：base 前进导致的 source 行号漂移；语义与判定未变。**
+- 刷新范围（只做这些）：上述 6 条 `lineChecks` 行号 + 本文件对应行号引用；identity-binding.json 的 claims、结构、`sources` 清单、判定字段均未改（三个测试文件此前不在 `sources` 清单里，故不存在 source 哈希需要更新——本轮也未新增条目）。
+- 语义复核（逐条，均未变）：compile-only 仍在（`:89` 参数 / `:384` 分支）；named fixture 仍 0..8（`:851`）；identity 仍 1..8（`tests/RealPlayBossPresentationFixture.cs:67`）；共享层仍只标 elevator/boss-door（`:1933/:1970`）；route kind 与 RATGEON 仍在（`tests/ProbeBossRoutePlan.ps1:116/:143`）；`tests/RealPlayBossRoutePlan.cs:3` 的记录器边界未变。判定仍为 `BLOCKED(entry-capability)` / `NEEDS_NATIVE(route:rat-lair-entry-not-instrumented)`。
+- rebase 后复测（gate=`etgm-95-a1`，base=bd075dc）：
+  - G1'：BUILD_EXIT=0；BUILD_MS=1461；ERROR_CS=0；WARNING_CS=72；DLL_SHA256=`058af7b96dc5800436501ae8dd99bdff1062da1b9abfac079c3558a18384b72b`；DLL_BYTES=4468736；RSP_SHA256=`2d9e166217dc39ff5afc2ab809a9fb0dccae2aa99ea1d346c9005b9b5275ee74`；RSP_BYTES=48550；SRC_CS_COUNT=354；BUILT_AT=2026-10-25T04:59:19.6275345+08:00。
+  - 无夹具 `-CompileOnly`：CO_EXIT=0；STATUS=COMPILE_OK；CSC_EXIT=0；COMPILE_ONLY_SOURCES=132；COMPILE_ONLY_FIXTURE_INCLUDED=false；RealPlayProbe.dll 5307392B / sha256 `0b88323a1bddb548cb7ae6e5243ed47c266ec0516da08164e52a0add47863939`。
+- rebase 后观察到的新增约束（仅记录，不改变本 lane 判定）：带 `-BossPresentationFixtureSource` 时 runner 现在要求同目录 `fixture.json` 并通过 `Get-BossRoutePlan`（`tests/run_real_play_probe.ps1:861-863`）；本 lane 仍不产夹具，故不触发。
+- §5 的读数是 rebase 前（base 69bcc85）的历史值；最终以本节为准。
+- 最终 HEAD：本刷新提交（base=bd075dc），patch 三字段在交付报文重报。
+

@@ -421,25 +421,25 @@
     },
     {
       "path": "tests/run_real_play_probe.ps1",
-      "line": 354,
+      "line": 356,
       "contains": "EtG.exe",
       "note": "compile-only requires the game root gate"
     },
     {
       "path": "tests/run_real_play_probe.ps1",
-      "line": 832,
+      "line": 851,
       "contains": "Named fixture must bind exact test_id",
       "note": "named fixture channel constraint"
     },
     {
       "path": "tests/run_real_play_probe.ps1",
-      "line": 435,
+      "line": 448,
       "contains": "COMPILE_ONLY_SOURCES=",
       "note": "compile-only source count print"
     },
     {
       "path": "tests/run_real_play_probe.ps1",
-      "line": 439,
+      "line": 452,
       "contains": "COMPILE_ONLY_FIXTURE_INCLUDED=",
       "note": "compile-only fixture inclusion print"
     },
@@ -451,13 +451,13 @@
     },
     {
       "path": "tests/RealPlayBossPresentationFixture.cs",
-      "line": 1743,
+      "line": 1933,
       "contains": "MarkFirst(role, \"elevator\"",
       "note": "shared layer marks only elevator"
     },
     {
       "path": "tests/RealPlayBossPresentationFixture.cs",
-      "line": 1780,
+      "line": 1970,
       "contains": "MarkBossDoor(",
       "note": "shared layer marks boss-door"
     },
