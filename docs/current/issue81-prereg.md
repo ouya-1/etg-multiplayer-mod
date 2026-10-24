@@ -63,6 +63,14 @@ L81 | 表现代码已写 + G1' 编译门通过（路线待 #86） | aa23df19 | �
 
 矩阵使用规则：所有 U 必须在原生 receipt 中有数值/序列证据；没有就写 UNCOVERED(route:hidden-oubliette)，不得补写 PASS。P 项若观测失败，按产品缺陷处理，不因“代码已有”豁免。
 
+### 客机入场回放入口自证（Lead 判据，2026-10-25）
+
+- **结论：B** —— 本 Boss 的客机入场**不走** GatlingGull 的 `introSprite/introPosition/introHeight` 通用路径；由专属 shadow 补丁 + 既有 boss body 帧回放组合实现。
+- **入口归属证据（grep，不猜）**：`grep -n "frame.introSprite = sprite.spriteId" src/EtgMultiplayerBosses.cs` 唯一命中 :226，位于 `gull != null` 分支 :223-229；`grep -n "introSprite" src/EtgMultiplayerBlobulordPresentation.cs` 0 命中；`grep -n "gull\.gullAnimator" src/EtgMultiplayerBosses.cs` 命中 :223/:225/:760/:762（仅 Gull 分支与 Gull 采样回退）。`src/EtgMultiplayerBlobulordPresentation.cs` 只有 shadow replay（:112-124 的 hook、:145-216 的 alpha 重放）。
+- **原生入场素材**：`decompiled/BlobulordIntroDoer.cs:33-48,59-79` 的入场只有 body animator 的 `preintro`/`intro` + shadow alpha 0→1，没有独立 intro actor；因此 Gull 的 intro-actor 分支不适用。
+- **客机实现**：body 由 `src/EtgMultiplayerMod.cs:4065-4155` 的 `ApplyEnemyBodyFrame` 按 EnemyState 回放（含 clip/frame，启用副本 animator）；shadow 由 `src/EtgMultiplayerBlobulordPresentation.cs:145-216` 专属重放，`:112-124` 挂 Draw/End postfix。
+- **Gull-only 边界**：`src/EtgMultiplayerBosses.cs:599` 的 `(frame.flags & 9) != 9` 会早退并只服务 Gull intro actor；本 Boss 不经过该分支。故本票**不记** `UNCOVERED(product-gap:client-boss-intro-gull-only)`；入场判据仍按 N1 矩阵，由原生 receipt 判 PASS/FAIL。
+
 ## ⑤ 原生豁免 / 路线
 
 不申请豁免。本票必须原生；当前记为：
