@@ -361,4 +361,37 @@ tests\run_real_play_probe.ps1 -LaunchGame -UserAuthorizedLive -SaveProtectionWai
 - 退回点 2（读数与留档不一致）：§13.4 已改为并列写两次运行，并指明**随窗采用** `compile-gate-m3-final/compile-gate.json`（dll 18,944 B / `114669C4B7AB4CD4…` / 03:11:13），首次 `compile-gate-m3/`（`D39AD315…` / 03:10:33）仅作历史。
 - 记录项 a：反编译路径更正为 `decompiled/Dungeonator/RoomHandler.cs:774`。
 - 未改：driver 逻辑、§12 判据/阈值/两轴/UNCOVERED、`fixture.json` 的 a–g 字段。
+## 14. 载体映射（等价复现类；PREREG v2，2026-10-25）
+
+裁定来源：sisyphus 2026-10-25 复核（14 条中 12 条直接批准 + M4 改差值式 + M6 补逐组配对 + M8/M3 限定），Lead 生效前复核批准原话要点：Z 段阈值原文完整、§12.4 行 317/318 原样、M4 差值式且留 v1 误植修正记录、M6 有 `∀(case,cycle): |A|=1 ∧ |B|=1` + `Σ×2==|receipts|` + `dungeonSha` 相等、M8/M3 限定在位、4 项 NOT-REPRODUCIBLE 与更弱类明确排除。
+边界：**只用于复判已存在收据**（不重开窗）；**阈值一个不动**；未列入条款仍记 `INCOMPLETE(...)`，票保持 open。
+
+| M1 | §4.1 行 95 N2 主机节段 | A 收据 `hostBodyFirst>=1` | `observation.N2` 的 `hostSegments first`（`BsHostSegmentsFirst`，首次采样时 `BashelliskHeadController.Body` 的节点数） | 同一观测对象（`Body` 链表节点数）、同一时点（首次采样）、同一比较（`>=1`）；只是字段名从旧驱动的 `hostBodyFirst` 换成新观察器汇总串的同义项 |
+| M2 | §4.2 行 109 N3 主机吞食链（3 项） | `hostPickupPeak>=1` 且 `hostGrowDelta>=1` 且 `hostBiteOpenSeen=true` | `observation.N3`：`pickupMax`（`head.AvailablePickups.Count` 全程峰值）、`grows`（`Grow()` 事件计数，段数上升 +1/次）、`feedCompleted`（`head.IsMidPickup` 1→0 的完成边沿） | 三项一一对应同一引擎状态源：`AvailablePickups.Count` 峰值 ↔ `hostPickupPeak`；`Grow()` 次数 ↔ `hostGrowDelta`；`IsMidPickup` 完成边沿 ↔ `hostBiteOpenSeen`（旧驱动同名语义）。判据比较式（`>=1`/`true`）不变 |
+| M3 | §4.2 行 111 N3 服务端权威动作（**记录项，不判**） | 记录 `hostHealthAfterFeed/hostMaxHealth` | `observation.notes`：`hpFirst/hpLast/hpMax` | 同为「记录不设阈值」；血量三项仍是同一 `healthHaver` 读数，仅字段名/时点表述变化。**说明：本项为记录项、不设任何阈值（原文 §4.2 行 111「只记录不设阈值」），本映射保留该性质，故不参与任何 PASS/FAIL 判定。** |
+| M4 | §4.1 行 98 N4 主机终态 | `hostSegmentTotal>=1` 且 `hostSegmentGone>=1` 且 `hostActorGone=true` | `observation.N2.hostSegments max>=1`（= `hostSegmentTotal`，同一 `BashelliskHeadController.Body` 全程峰值）+ **`observation.N2.hostSegments max − observation.N4.deathSegments >= 1`**（= `hostSegmentGone`：消失段数 = 全程峰值 − 死亡态剩余段峰值，与 `hostSegmentTotal` **同源**）+ `observation.N5.hostRetired=1`（`BossFixtureFindBoss` 返回 null = `hostActorGone`） | 三项一一同源：`SegmentTotal` ↔ `hostSegments max`；`SegmentGone`（**消失段数**）↔ **`hostSegments max − deathSegments`**（方向一致：都是「少掉的段数」，`BsHostDeathSegments` 记录的是死亡态**剩余**段峰值，故必须做差而非直接引用）；`ActorGone` ↔ `hostRetired`。比较式仍为 `>=1` / `=true`，阈值不动。**修正记录：草案 v1 误把 `deathSegments>=1`（剩余段）当 `SegmentGone`（消失段），方向相反，已按差值式改正。** |
+| M5 | §4.1 行 100 N5 主机 | `hostActorGone=true` | `observation.N5.hostRetired=1` | 同一判据（Boss 主机侧 AIActor 消失），仅字段名变化 |
+| M6 | §4.1 行 102 跨端收据配对 + §3 布局断言 | 「每个 (case,cycle) 都有 A/B 两份」（`JudgeReceipts` ⇒ `PASS(receipts=N)`，§3 布局断言 `PASS(keys=N)`） | **逐 (case,cycle) 配对计数断言（必须显式判定，不得只看总数）**：对收据集合按 `(case,cycle)` 分组，要求 **每一组恰好有 A 一份 + B 一份**，即 `∀(case,cycle): |A∩group|=1 ∧ |B∩group|=1`；并由 `Σ_pairs(case,cycle) × 2 == |receipts|` 交叉校验；再叠加 `A.roomEntry.room.dungeonSha == B.roomEntry.room.dungeonSha`（同一次生成）+ 证据行 `layout=<run>/<role>`（direct-first 发现）+ 布局读数（`windowCount=2 / overlap=false / allOnScreen=true / sideBySide=true`） | 旧判据实质是「**每个 (case,cycle) 都成对**且同一生成」，故新判据必须逐组配对计数（`∀ group: A=1 ∧ B=1`），而不是仅 `receipts.Count==2`；`Σ×2 == |receipts|` 消除漏组/多组，`dungeonSha` 相等保证同源（粒度不降，反增 sha 级证明） |
+| M7 | §9-1 身份四元组 | 候选 sha 与收据 `candidateSha256` 一致 | wrapper `productSha256` + 双端 `BASHELLISK-BEGIN product=<sha8>(<bytes>B)` | 同一事实（候选 DLL 的 sha256）在两个独立产出点校验；旧 `candidateSha256` 与新 `productSha256` 同源（均由 `-ProductPath` 现算，wrapper 修 D2 后注入） |
+| M8 | §9-2 `result.json status=PASS` | 同 | runner `<run>/result.json.status` | 文件名与层级未变（runner 自身产物），判据字面不变。**限定：`result.json.status` 属 harness 握手字段（Lead 裁定握手字段可引用），此处仅作「runner 正常收尾」判据，不作产品验收结论。** |
+| M9 | §9-3 布局 preflight 双端 PASS | `ammoconda-layout-preflight-A/B.tsv` = `PASS(keys=N receipts=2N)` + 两端 `LAYOUT-PREFLIGHT PASS` 日志 | runner `ProbeWindowLayout` 读数（`window-layout-preflight.json` + `window-layout-summary.json` + 日志行）+ 双端 `window-layout.json`（M3 attempt 1 被误删，M3b 保留） | 同一目的（双窗并排、无重叠、全在屏内、可截图）；新载体把「keys=N receipts=2N」换成等价的窗口几何断言（`overlap=false`、`allOnScreen=true`、`windowCount=2`），判据意图不变 |
+| M10 | §9-6 收据齐 | 旧 `ammoconda-plan.tsv` / `-ready.ok` / `-A.json` / `-B.json` / `-frames.tsv` / `-facts.tsv` | 双端 `projectile-instance.json`（direct-first）+ `roomEntry`（transport/room/gather/intro/kill/fourLines）+ `observation` + `BASHELLISK-*` 行 + runner `result.json`/`formal-files-before|after.json`/`process-finalization.json`/`save-before.json` | 「成对且可判」这一实质不变；文件集合按 §12.4 换代为合规 harness 的输出集合，不减少任一端证据 |
+| M11 | §9-8 存档补偿 | `Slot*` 窗前后一致 | 本 lane `save-fingerprint-<ts>-prewindow.tsv` / 窗后 tsv + runner `save-before.json` + `save-backup/` | 同一事实（存档集合逐文件 sha256 一致），载体从旧 tsv 换成同名同格式 tsv（本 lane 继续用 `Get-FileHash`） |
+| M12 | §9-9 正式插件未改 | `result.json.installedHash` == 窗口前插件 sha256，`formal-files-after` == before | 同（本窗已实测 `installedHash=54EB31AA…` 与窗前后插件文件一致；`formal-files-before/after.json` 逐文件比对） | 判据字面不变；只是本票把「窗口前插件 sha256」固定为开窗前快照 `54EB31AA…` / 4,356,608 B |
+| M13 | §9-10 无异常/无二次启动 | 两端 `player.log`/`realplay.log` 无未捕获异常；`process-finalization.json` 正常 | `<run>/<role>/player.log` 异常行扫描 + `<run>/process-finalization.json` + runner `result.json.launched` | 同一判据（无未捕获异常、单次启动），载体沿用 runner 原生产物 |
+| M14 | §9-11 布局修复在 HEAD 祖先 | — | `git merge-base --is-ancestor e65b445 <HEAD>`、`bc11046 <HEAD>` | 纯 git 事实，与旧判据同义 |
+
+### 14.1 使用约束
+
+1. 仅用于复判**已存在收据**；不重开窗、不复用旧窗结论。
+2. 不新增阈值、不改阈值；所有比较式沿用 §4 原文（`>=1`、`=true`、`=0` 等）。
+3. 未列入本表的条款（速率类 6 项、`clientDeathPartPeak`、分析器 exit 0、`fixtureHealth`）不得以本表替代，记 `INCOMPLETE(...)`。
+4. 「更弱类」候选（`introPhasePeak→clientPhases`、`clientPartFirst→parts>=1`、客机增长镜像、`clientResidue→clientRetired`）**不在本表**，需 Lead 逐条批准，未批准前一律 `INCOMPLETE`。
+
+## 15. 修订记录（PREREG v2）
+
+| 日期 | 版本 | 内容 | 载体/判据影响 |
+| --- | --- | --- | --- |
+| 2026-10-25 | v2 | 新增 §14 载体映射 14 条（等价复现类，M1–M14）；M4 采用 `hostSegments max − deathSegments >= 1` 差值式；M6 采用逐 (case,cycle) 配对计数 + `Σ_pairs×2 == |receipts|`；M8 限定 `result.json.status` 仅判 runner 正常收尾；M3 保留记录项不设阈值 | 判据、阈值、两轴、UNCOVERED 均**不变**；仅新增载体说明 |
+| 2026-10-25 | v1 | §13 driver 离线编译门（csc 同 runner 参数 + harness API stub + 自动派生漂移检查 44/44） | 门增强，不改判据 |
 未定项（窗口前必须清）：① ~~布局修复合并提交 sha~~ = `9f6ab46`（已合入 main）；② ~~候选 sha256/字节数~~ = `ed7fb0ce…` / 4,412,416 B（G1 主线构建事实）；③ ~~minos 签章~~ = PASS 并已随 `9f6ab46` 入 main；④ GO 编号（等 sisyphus 发 GO-85-M / GO-85-P）；⑤ 两窗 `-OutputDirectory` 实际时间戳。
