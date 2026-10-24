@@ -56,6 +56,8 @@ $keepPatterns = @(
   '(?i)^(.*/)?case-result\.json$'                  # old wrappers: per-run verdict
   '(?i)^(.*/)?[^/]*boss-assembly[^/]*\.json$'      # #91 pilot / #298 C8: gather + boarding evidence
   '(?i)^(.*/)?cleanup-(dryrun|apply)[^/]*\.(txt|json)$'  # cleanup evidence itself (dry-run gate exposed this gap)
+  '(?i)^(.*/)?[^/]*-progression-floor[^/]*\.json$'   # per-floor A/B fingerprint evidence (pilot)
+  '(?i)^(.*/)?[^/]*floor-progression[^/]*\.(json|tsv)$'
 )
 function Test-Keep([string]$norm) {
   if ($norm -match '(^|/)inputs/') { return $false }
