@@ -1097,6 +1097,125 @@ namespace EtgMultiplayer
             FinishGullIntroPresentation(id);
         }
 
+        // ── #316 只读量具：入场替身表的字段级快照（纯值拷贝）────────────────────────────
+        // 背景：客机真正绘制入场走的是本类的 bossIntroSprites（:786-792 写入、:796-805 枪、
+        // :717-723 / :1086-1098 回收、:1266 全清），而客机复刻体上的 GatlingGullIntroDoer 从未被驱动
+        // ⇒ 夹具读 doer 的 animators/gullAnimator/gunObject 恒为 0/静止。这里给夹具一条**只读**通道，
+        // 让它量到「表里有几条 / 取到哪一项 / 该项的 spriteId、renderer.enabled、相位」。
+        // 送签约束（#316 PREREG §11.12）：
+        //   1) 返回值全部为值类型/值数组拷贝，绝不返回 Dictionary / tk2dSprite / GameObject 或其它活引用；
+        //      「只读」由值拷贝保证（约定），不是语言级强制；
+        //   2) 不改 bossIntroSprites / bossIntroGuns 的写入与清空时机（本区只读，无副作用）；
+        //   3) 每帧可用的方法零分配：无 new 数组 / 无装箱 / 无 LINQ / 无 foreach；
+        //   4) ids 数组只在低频调用点取（夹具 0.25 s 发布，≤1 Hz），每帧只走 SnapshotBossIntroCount()。
+        private struct BossIntroSpriteSnapshot
+        {
+            public bool found;
+            public int id;
+            public int spriteId;
+            public bool rendererReadable;
+            public bool rendererEnabled;
+            public int phase;
+            public bool phaseTracked;
+            public int height;
+        }
+
+        private struct BossIntroTableSnapshot
+        {
+            public int count;
+            public int[] ids;
+        }
+
+        private static BossIntroSpriteSnapshot EmptyBossIntroSnapshot()
+        {
+            BossIntroSpriteSnapshot snapshot = new BossIntroSpriteSnapshot();
+            snapshot.id = -1;
+            snapshot.spriteId = -1;
+            snapshot.height = -1;
+            snapshot.phase = -1;
+            return snapshot;
+        }
+
+        // 只读：把一项 tk2dSprite 的**值**拷进快照。sprite 仅作入参，不出现在返回值里。
+        private static BossIntroSpriteSnapshot FillBossIntroSnapshot(BossIntroSpriteSnapshot snapshot, int id, tk2dSprite sprite)
+        {
+            snapshot.found = true;
+            snapshot.id = id;
+            if (sprite == null) return snapshot;
+            snapshot.spriteId = sprite.spriteId;
+            if (sprite.renderer != null)
+            {
+                snapshot.rendererReadable = true;
+                snapshot.rendererEnabled = sprite.renderer.enabled;
+            }
+            // 高度口径与夹具原有读数一致（像素高度 = bounds.size.y * 16 取整）。
+            snapshot.height = (int)Math.Round(sprite.GetBounds().size.y * 16f);
+            return snapshot;
+        }
+
+        private int SnapshotBossIntroCount()
+        {
+            return bossIntroSprites.Count;
+        }
+
+        private BossIntroTableSnapshot SnapshotBossIntroTable()
+        {
+            BossIntroTableSnapshot snapshot = new BossIntroTableSnapshot();
+            int count = bossIntroSprites.Count;
+            snapshot.count = count;
+            int[] ids = new int[count];
+            int index = 0;
+            Dictionary<int, tk2dSprite>.KeyCollection.Enumerator entries = bossIntroSprites.Keys.GetEnumerator();
+            while (entries.MoveNext())
+            {
+                ids[index] = entries.Current;
+                index++;
+            }
+            snapshot.ids = ids;
+            return snapshot;
+        }
+
+        private int SnapshotBossIntroIdForActor(AIActor actor)
+        {
+            if (actor == null) return -1;
+            Dictionary<int, EnemyState>.Enumerator entries = enemyStates.GetEnumerator();
+            while (entries.MoveNext())
+            {
+                EnemyState state = entries.Current.Value;
+                if (state != null && object.ReferenceEquals(state.actor, actor)) return entries.Current.Key;
+            }
+            return -1;
+        }
+
+        private BossIntroSpriteSnapshot SnapshotBossIntroSprite(int id)
+        {
+            BossIntroSpriteSnapshot snapshot = EmptyBossIntroSnapshot();
+            tk2dSprite sprite;
+            if (!bossIntroSprites.TryGetValue(id, out sprite)) return snapshot;
+            snapshot = FillBossIntroSnapshot(snapshot, id, sprite);
+            byte phase;
+            if (bossIntroPhaseSeen.TryGetValue(id, out phase))
+            {
+                snapshot.phase = phase;
+                snapshot.phaseTracked = true;
+            }
+            return snapshot;
+        }
+
+        private BossIntroSpriteSnapshot SnapshotBossIntroSpriteForActor(AIActor actor)
+        {
+            return SnapshotBossIntroSprite(SnapshotBossIntroIdForActor(actor));
+        }
+
+        // bossIntroGuns 同构：枪表没有独立相位跟踪 ⇒ phase 恒 -1 / phaseTracked=false（显式不可达）。
+        private BossIntroSpriteSnapshot SnapshotBossIntroGunForActor(AIActor actor)
+        {
+            int id = SnapshotBossIntroIdForActor(actor);
+            tk2dSprite gun;
+            if (!bossIntroGuns.TryGetValue(id, out gun)) return EmptyBossIntroSnapshot();
+            return FillBossIntroSnapshot(EmptyBossIntroSnapshot(), id, gun);
+        }
+
         private bool clientMeduziIntroStarted;
 
         // Meduzi's opening is a real authored `intro` clip on the boss animator.  The client

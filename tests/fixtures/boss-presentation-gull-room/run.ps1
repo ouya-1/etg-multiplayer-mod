@@ -158,6 +158,9 @@ function Test-GullFieldObserved($receipt) {
         $text = [string]$receipt.observation.$name
         if ([string]::IsNullOrWhiteSpace($text)) { return $false }
         if ($text.StartsWith('unobserved(phase-absent:') -or $text.StartsWith('unobserved(gauge-missing:')) { return $false }
+        # #316: 收据层也要拒两种「假实测」——封闭枚举域外值，以及不可达档（表不可达却被写成实测行）。
+        if ($text.Contains('replicaTableFields=INVALID(')) { return $false }
+        if ($text.Contains('gaugeTarget=MISSING')) { return $false }
     }
     return $true
 }

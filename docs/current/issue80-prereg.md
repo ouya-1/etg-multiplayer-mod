@@ -843,3 +843,193 @@ Lead 的 7 条 gate 要求原生证据只能来自"自建 `tests/fixtures/boss-p
 **F. 送签补充（minos 2026-10-25 二次要求）**
 - 判据变更的**受影响方**已登记进 `docs/current/baseline-red-gates.md`「判据变更登记」段：历史收据（GO-80d/e/f/g/h/j）、把 `INCOMPLETE(native-transport-or-runner)` 当产品失败的下游判断、把 `presentation=false` 读成「客机没入场」的结论。
 - 新判据的离线正控 token（`static-gate.ps1`）：`presentation-predicate-extractable` / `presentation-accepts-measured` / `presentation-rejects-phase-absent` / `presentation-rejects-gauge-missing`；`static-gate` 现为 `checks=51`、`literal=52`。
+
+### 11.12 #316 量具接线：替身表字段级只读读数（src 改动，本票写域）
+
+> 基线：`996fe34c`（= main）。分支 `wt/316-a1` / worktree `.claude/worktrees/316-a1`。
+> 本节先于代码写入（送签纪律：**先 PREREG 后代码**）。
+
+**A. 允许路径点名（送签即此清单）**
+
+| 类型 | 路径 | 允许的改动 |
+| --- | --- | --- |
+| 产品 | `src/EtgMultiplayerBosses.cs`（唯一产品文件） | 只**新增**只读成员（2 个私有 struct + 6 个 `...Snapshot...`/`...SnapshotId...` 方法），插在 `DestroyBossIntroActors`（base `:1086-1098`）之后、`clientMeduziIntroStarted` 之前；**零删除行、单 hunk** |
+| 夹具 | `tests/fixtures/boss-presentation-gull-room/RealPlayBossPresentationGatlingGull.cs` | 消费快照、N1 新增 gauge 字段、`GULL-SUMMARY` try/finally |
+| 夹具 | `tests/fixtures/boss-presentation-gull-room/observation-harness.cs.txt` | 三条 `gauge-target-*` 离线正控 + 掩码封闭枚举正负控 |
+| 夹具 | `tests/fixtures/boss-presentation-gull-room/static-gate.ps1` | 产品块不变量断言、`driver-no-stale-type-name`（含负控）、谓词新分支 token |
+| 夹具 | `tests/fixtures/boss-presentation-gull-room/run.ps1` | `Test-GullFieldObserved` 扩两个 reject 分支 + 对应正例 |
+| 文档 | 本文件、`docs/current/baseline-red-gates.md`（判据变更登记） | 口径与受影响读数 |
+
+- **明确不碰** `tests/RealPlayBossPresentationFixture.cs`（单一 owner #86）：`GULL-SUMMARY` 与 `N1` 全部在夹具自有 driver 内，本票**不需要**改共享 harness，因此不产生 `intro_wiring` / `launcher-binding` / `conformance` 三门口读数。若后续确需改动，先向 sisyphus 声明改动点并附三读数再动。
+- 不动 `bossIntroSprites` / `bossIntroGuns` 的写入与清空时机；不动绘制判据；不改 wire；不开原生窗（原生槽由 sisyphus/prometheus 在 GO 下执行）。
+
+**B. 访问器签名（原文，C# 5）**
+
+```csharp
+private struct BossIntroSpriteSnapshot
+{
+    public bool found;             // 该 id 是否在表里
+    public int id;                 // 命中的网络 id；found=false ⇒ -1
+    public int spriteId;           // sprite==null ⇒ -1（不可读，不是 0）
+    public bool rendererReadable;  // sprite != null && sprite.renderer != null
+    public bool rendererEnabled;   // 仅 rendererReadable=true 时有意义；否则 false
+    public int phase;              // 该 id 最近一次被跟踪到的入场相位；未跟踪 ⇒ -1
+    public bool phaseTracked;      // phase 是否有独立跟踪（false ⇒ phase 恒 -1）
+    public int height;             // sprite.GetBounds().size.y * 16 取整；不可读 ⇒ -1
+}
+private struct BossIntroTableSnapshot { public int count; public int[] ids; } // ids 不可读 ⇒ null
+
+private int SnapshotBossIntroCount();                                    // 每帧可用：只读 Count，零分配
+private BossIntroTableSnapshot SnapshotBossIntroTable();                 // 低频（夹具 ≤1 Hz）
+private BossIntroSpriteSnapshot SnapshotBossIntroSprite(int id);         // 每帧可用：返回 struct
+private BossIntroSpriteSnapshot SnapshotBossIntroSpriteForActor(AIActor actor); // 每帧可用：内部 enemyStates 反查 id
+private BossIntroSpriteSnapshot SnapshotBossIntroGunForActor(AIActor actor);    // bossIntroGuns 同构；phase 恒 -1
+private int SnapshotBossIntroIdForActor(AIActor actor);                  // -1 = 不在表里
+```
+
+- **空值语义**：表不可达（成员缺失 / `Instance` 为空 / 调用抛异常）⇒ 驱动侧 `replicaTable=-1` = **MISSING**；表可达 0 条 ⇒ `replicaTable=0` = **真 0**；表可达但无目标 id ⇒ `found=false` ⇒ `replicaTableHit=0`；条目在但 sprite 已销毁 ⇒ `spriteId=-1 / rendererReadable=false`（sprite/renderer 两位不置，**不升档**）。
+
+- **签名扩展（超出 v1 批准范围，标记 `PENDING-LEAD-ACK`）**：`BossIntroSpriteSnapshot.height` 与 `FillBossIntroSnapshot` 里那一行 `sprite.GetBounds().size.y * 16` 是送签前新增的**第 8 个字段**（v1 批准的是 `found/id/spriteId/rendererReadable/rendererEnabled/phase/phaseTracked`）。理由：`introHeight` 是 §11.11-C 的客机五字段之一，不取它客机身高只能永久 `unobserved(gauge-missing:introHeight)`。取不到时 `-1` + `heightSource=MISSING(introHeight)`，取到时 `heightSource=replicaTable.GetBounds`。**若 Lead 不收**：删 `height` 字段 + 两处赋值，驱动不再读该字段，客机 N1 写 `unobserved(gauge-missing:introHeight)`；最小回退补丁见送签包（**未提交**）。
+- **phase 口径**：值来自既有 `bossIntroPhaseSeen`（值是 wire `frame.phase` 的拷贝，**不是 flags 派生**；只在 `flags&9==9` 的入场期更新、离场即 `Remove`）。无跟踪 ⇒ `phase=-1` + `phaseTracked=false` ⇒ 报告写 `phaseSource=MISSING(phase)`，**禁止用 flags 反推相位**。
+- **每帧零分配**：`SnapshotBossIntroSprite*` / `SnapshotBossIntroGunForActor` / `SnapshotBossIntroIdForActor` / `SnapshotBossIntroCount` 方法体内**不出现** `new int[` / `new List` / `ToArray` / `ToList` / `foreach`（枚举用 `GetEnumerator()` + `while`，Dictionary 枚举器是 struct，不分配）。`SnapshotBossIntroTable()` 是**唯一**允许 `new int[count]` 的方法，调用点仅限 0.25 s 发布/收据（≤1 Hz，理由：ids 数组只在写收据时需要，per-frame 只用 `Count`）。
+
+**C. 只读＝约定（收据必写）**
+
+返回值全部是值类型/值数组拷贝，不含 `Dictionary`、`tk2dSprite`、`GameObject` 或任何活引用。C# 无法阻止调用方修改**返回结构体**的字段（结构体是拷贝，改了不回写产品状态），因此「只读」是**约定 + 值拷贝**保证，**不是语言级强制**；收据按此注明。
+
+**D. 五处不动 = 机械断言（不靠人读 diff）**
+
+对下列源码块各取**逐字节文本**，在 base `996fe34c` 与 HEAD 两侧分别记 `bytes` + `sha256`，**必须完全相同**；任一块变化即红（token 见 J）。块按**内容锚点**取（票面行号来自更早版本，base 现行号见括注）：
+
+| token | 块（内容锚点） | base 行 |
+| --- | --- | --- |
+| `product-block-declarations` | `private readonly Dictionary<int, tk2dSprite> bossIntroSprites` 与 `...bossIntroGuns` 两行 | `:21-22` |
+| `product-block-sprite-write` | `if (!bossIntroSprites.TryGetValue(frame.id, out sprite) ...` → `sprite.renderer.enabled = (frame.flags & 16) != 0;` | `:786-792` |
+| `product-block-gun-write` | `if ((frame.flags & 32) != 0 && (!bossIntroGuns.TryGetValue(...` → `gun.UpdateZDepth();` | `:796-805` |
+| `product-block-recycle` | `if (bossIntroSprites.Count > 0)` 回收循环 + `DestroyBossIntroActors` 全体 | `:717-723`、`:1086-1098` |
+| `product-block-clear-all` | `foreach (int id in new List<int>(bossIntroSprites.Keys)) DestroyBossIntroActors(id);` | `:1266` |
+| `product-block-draw-gate` | `SelectBossIntroDrawState` 全体 + `introSpr=/introOn=` 两行（票面 `:751/:771/:781-782`，base 实为 `:778-784` / `:1006-1007`） | `:229-237`、`:1006-1007` |
+
+**核对方法（送签包附读数）**：
+1. `git diff --numstat <base> -- src/EtgMultiplayerBosses.cs` ⇒ 必须 `+N\t0`（**零删除行**）；
+2. `git diff -U3 <base> -- src/EtgMultiplayerBosses.cs | Select-String '^@@'` ⇒ **恰好 1 个 hunk**，且落在 `DestroyBossIntroActors` 之后；
+3. 上表 6 个块：`git show <base>:src/...` 与工作树各截同一段文本，`SHA256` 与字节数两两相等（`static-gate.ps1` 里跑，token 见 J）。
+
+**E. 档位判据（驱动不得运行时自升档）**
+
+`gaugeTarget` 只由**已读到的字段**推导，纯函数 `GullRoomGauge.Tier(table, hit, fields)`：
+
+| 档 | 条件 | 含义 |
+| --- | --- | --- |
+| `MISSING` | `table < 0` | 表不可达（访问器缺失/Instance 空/调用抛） |
+| `doer` | `table >= 0` 且未满足下一档 | 只拿到条目数（客机此时仍量在**未驱动**的复刻 doer 上） |
+| `replicaTable` | `table >= 0` **且** `hit >= 1` **且** `(fields & 12) == 12` | 取到某 id 的 sprite 且 `rendererEnabled` 可读 |
+
+- `replicaTable=0`（空表）与 `replicaTableHit=0`（有表无该 id）**都停留在 `doer`**，不得升级。
+
+**F. 缺失三态不互替**
+
+| 读数 | 写法 | 含义 |
+| --- | --- | --- |
+| 不可达 | `replicaTable=-1` / `MISSING(...)` / `phaseSource=MISSING(phase)` | 拿不到（不是 0） |
+| 真零 | `replicaTable=0`、`replicaTableHit=0`、`animatorEnabled=0` | 真读到 0 |
+| 有槽位没测到 | `unobserved(gauge-missing:<field>)` | 该字段本轮无读数（客机 doer 未驱动时的五字段一律走这条） |
+
+`MISSING` 只表示**访问器不可达**（成员缺失 / `Instance` 为空 / 调用抛异常），**不**用来表示「表里没有条目」：表存在但 0 条 = **空表 = 真 0**（`replicaTable=0`，落 `doer`）；有表但无目标 id = `replicaTableHit=0`（同样落 `doer`）。非 Gull 的客机若表里没有该 boss 的条目，属于「空表/无命中」，**不得**写成 `MISSING`；`MISSING` 仅在 `-1` 时出现。
+
+**G. `replicaTableFields` 封闭枚举（4 位掩码，固定位序）**
+
+`count=1 | ids=2 | sprite=4 | renderer=8`，域 `0..15`；报告写 `replicaTableFields=<mask> (<name>)`，如 `=15 (count|ids|sprite|renderer)`、`=3 (count|ids)`、`=0 (none)`。
+- **掩码与枚举名必须自洽**：名字由掩码按固定位序生成，不手写。
+- **域外/自相矛盾**一律输出 `INVALID(field:unknown)`，且该字符串由**代码路径** `GullRoomGauge.FieldsText` 真抛（负控：`mask=16`、`mask=-1`、以及 `table<0` 却带 `count` 位、`hit=0` 却带 `sprite` 位），不是断言里手写的常量。
+
+**H. 历史语义更正（GO-80g…80j）**
+
+- **根因**：GO-80 收尾批的驱动 `GullReplicaIntroCount()` 反射找的类型名 `EtgMultiplayerBosses` **在产品里不存在**（产品 229 个 partial 文件全部是 `public partial class EtgMultiplayerPlugin`，`grep -rn "class EtgMultiplayerBosses" src/` 无命中），且它按 **property** 取 `Instance`，而 `Instance` 是 `src/EtgMultiplayerMod.cs:916` 的 **public static field** ⇒ 该函数**恒返回 -1**。
+- 因此历史 `replicaTable=-1` 一律记作 **`MISSING(replicaTable)`（表不可达）**，**不得**读成「表空(0)」；历史 `gaugeTarget=doer` 是**缺省值而非读数**（当时 Tier 只按 `count>=0` 二选一，且计数恒 -1）。
+- 受影响读数：GO-80g / GO-80h / GO-80i / GO-80j 的 `N1 gaugeTarget=` 与 `replicaTable=`；已同步登记到 `docs/current/baseline-red-gates.md`「判据变更登记」；#80 票面另贴一条更正评论（正文由 #316 提供、atlas 代贴）。
+
+**I. `GULL-SUMMARY` 收尾（try/finally + windowFull）**
+
+- 观察协程的循环体包在 `try/finally` 里：**无论**正常到点、`StopCoroutine`/场景切换导致迭代器被 Dispose，`finally` 里**必发一次** `GULL-SUMMARY` + `N1..N5` + `GULL-OBSERVER exit`（旧实现把收尾写在循环之后，协程被停就整份收据丢失）。
+- `GULL-SUMMARY` 增 `windowFull=0|1`，口径**两个条件都要**：`observedSeconds >= 240 && exitReason == 'deadline'`（只判时长会把 `death-chain` 早退误标成满窗）。报告必须同时给 `observedSeconds` / `exitReason` / `windowFull` 三个值。
+- 被外部停掉的窗口 `exitReason=disposed`（不是 `deadline`），因此 `windowFull=0`。
+
+**J. 离线正控 token 清单（每个都有可拒负例；各自可独立失败）**
+
+离线 harness（`observation-harness.cs.txt`，csc 编译、无游戏）：
+- `gauge-target-missing`：正例 `table=-1` ⇒ `MISSING`；负例 `table=0`（真 0）必须**不**为 MISSING。
+- `gauge-target-doer`：正例 `table=1,hit=0,fields=3` 与 `table=0,hit=0,fields=3` ⇒ `doer`；负例 `table=1,hit=1,fields=15` 必须**不**为 doer。
+- `gauge-target-replica-table`：正例 `table=1,hit=1,fields=15` ⇒ `replicaTable`；负例 ①`table=0`（空表）②`table=1,hit=0`（有表无该 id）③`table=1,hit=1,fields=7`（renderer 不可读）都**不**得升级。
+- `replica-table-fields-closed-enum`：正例 16 个掩码全部自洽；负例 `16` / `-1` / 自相矛盾组合 ⇒ `INVALID(field:unknown)`。
+- `summary-window-full`：正例 `observed=240,exitReason=deadline` ⇒ 1；负例 `239/deadline`、`240/death-chain`、`240/disposed` ⇒ 0。
+
+`static-gate.ps1`（静态 + 谓词现场抽取）：
+- `production-block-*`（上表 6 条，base/HEAD 逐块 bytes+sha256 相等）
+- `product-readonly-no-allocation`（每帧方法体内无 `new int[`/`ToArray`/`ToList`/`foreach`；`SnapshotBossIntroTable` 是唯一允许 `new int[` 的方法）
+- `driver-no-stale-type-name`：驱动内**不得**再出现 `EtgMultiplayerBosses` 字面量，且 `Instance` 必须按 static field 语义取；**负控** `driver-no-stale-type-name-negative-control`：把该字面量注入临时副本后断言必须为假。
+- `presentation-accepts-measured`（旧正例）/ `presentation-rejects-phase-absent` / `presentation-rejects-gauge-missing`（旧负例）
+- `presentation-accepts-replica-table`（新正例：N1 含 `gaugeTarget=replicaTable` + `replicaTableFields=15`）
+- `presentation-rejects-replica-fields-invalid`（新负例：含 `replicaTableFields=INVALID(field:unknown)`）
+- `presentation-accepts-gauge-target-doer`（新正例：主机 N1 `gaugeTarget=doer` + `replicaTable=0`）
+- `presentation-rejects-gauge-target-missing`（新负例：含 `gaugeTarget=MISSING`）
+
+**K. 验收门**
+
+1. 产品离线正控：`observation-gate.ps1`（harness 全绿）+ `static-gate.ps1`（全绿，含上表 token）。
+2. G1' 编译门：游戏根同级 detached worktree `..\etgm-316-gate` 跑 `build_and_run.ps1 -BuildOnly`，要求 `BUILD_EXIT=0`、`error CS=0`、`warning CS=72` 未增；贴 DLL bytes+sha256、rsp sha256、构建时刻；跑完 `worktree remove --force` + `prune`。
+3. 五夹具 `-CompileOnly` 回归（gorgun / ammoconda / beholster / bulletking / gull）全绿。
+4. 送签包：允许路径点名 + 签名原文 + 三 token + 掩码定义 + 6 块不变量的 base/HEAD 读数 + 六项身份 + cumulative/incremental 两数 + `overlapFiles`。
+**L. 第一批送签读数（2026-10-25，本机离线；未开原生窗）**
+
+- **六项身份**
+  1. `base` = `996fe34cefbbaf56a39fe170d65fadfa1a60a490`（`git merge-base main HEAD`；本地 main 未前进，送签前 `git merge main` = `Already up to date`）
+  2. `HEAD` = `979886e03ac400f24013a50f46d26cae36b4ef44`（分支 `wt/316-a1`）
+  3. `patchHash` = `7ddec02268c09bba62f48faaec9182adde7e9d147ca3d6ef0efab0c3fb0e4dcf`（`git diff --binary <base>..HEAD -- src tests | sha256sum`）⇒ 8 位 `7ddec022`
+  4. `patchBytes` = `61,617`（同一管道 `wc -c`）
+  5. `patchFiles` = `5`（`src/EtgMultiplayerBosses.cs` + gull 夹具 4 件；docs 不计）
+  6. `plan`（本文件）= **以送签包为准**：本节追加前为 `sha256=b665fa0fe4d3b26a30d2388cf20716a316ac9afdb76a243c6fdc714b3fae5932`（8 位 `b665fa0f`）/ `979 行` / `96,801 B`；追加本节后的最终三字段由报告行给出（自指文件无法在自身内冻结最终值）
+
+- **增量 / 累积 patch 双数**（本轮两数相同，原因见右列）
+  - 累积：`7ddec022` / 61,617 B / 5 文件（base `996fe34c`）
+  - 增量：`7ddec022` / 61,617 B / 5 文件（新 main `996fe34c`；本地 main 未前进 ⇒ 与累积逐字节相同，未丢失改动）
+  - `overlapFiles`（`git diff --name-only <base>..HEAD -- <共享 harness>`）：**0** —— `tests/RealPlayBossPresentationFixture.cs` 未改，故不需要 `intro_wiring` / `launcher-binding` / `conformance` 三门口读数。
+
+- **G1' 编译门**（游戏根同级 detached worktree `..\etgm-316-gate`，`build_and_run.ps1 -BuildOnly`，`-langversion:5`）
+
+| 构建 | rev | BUILD_EXIT | error CS | warning CS | DLL bytes | DLL sha256 | rsp sha256 | 构建时刻 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| base | `996fe34c` | `0` | `0` | `72` | `4,476,416` | `7D55A0E97863A46244B856D528A6EBECAD4A57C6CC810440753A5E062465EC58` | `FEF5FB22B6940FCDE70210A099964B0FE6899626B48447408899FD513E9E74C7` | `2026-10-25T07:36:32+08:00` |
+| head | `979886e0` | `0` | `0` | `72` | `4,477,952` | `CF722628106A780EA60B7F11C05CC365F2F2DE187AC9E3815C3CBFA66944C4C9` | `FEF5FB22B6940FCDE70210A099964B0FE6899626B48447408899FD513E9E74C7` | `2026-10-25T07:36:35+08:00` |
+
+> `warning CS=72` **未增**（两侧相同，逐条不在本轮改动范围）；DLL 增大 `1,536 B` 对应新增的 119 行只读访问器。rsp 两侧相同（同一文件清单/路径/引用），DLL 内容不同 ⇒ 差异来自源码。
+> 跑完已执行 `git worktree remove --force` + `git worktree prune`；`..\etgm-316-gate` 已不存在（`GATE_GONE`），`git worktree list | grep 316` 仅剩本 lane 的 `316-a1`。
+
+- **五夹具 `-CompileOnly` 回归**（`tests/check-fixture-conformance.ps1 -Only gorgun,ammoconda,beholster,bulletking,gull -ProductPath <gate>\build\EtgMultiplayerMod.dll`）
+
+| fixture | compile | precheck | launch | keyset | argv | freshHost | 原始行 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| gorgun | PASS | PASS | PASS | PASS | PASS | false | `COMPILE_ONLY_SOURCES=133` / `COMPILE_ONLY_FIXTURE_INCLUDED=True` |
+| ammoconda | PASS | PASS | PASS | PASS | PASS | false | `COMPILE_ONLY_SOURCES=133` / `COMPILE_ONLY_FIXTURE_INCLUDED=True` |
+| beholster | PASS | PASS | PASS | PASS | PASS | false | `COMPILE_ONLY_SOURCES=133` / `COMPILE_ONLY_FIXTURE_INCLUDED=True` |
+| bulletking | PASS | PASS | PASS | PASS | PASS | false | `COMPILE_ONLY_SOURCES=133` / `COMPILE_ONLY_FIXTURE_INCLUDED=True` |
+| gull | PASS | PASS | PASS | PASS | PASS | true | `COMPILE_ONLY_SOURCES=133` / `COMPILE_ONLY_FIXTURE_INCLUDED=True` |
+
+> 5/5 行 PASS，`assertions=35`；五个夹具各 133 源（本轮未增删 `.cs`，`ExpectedSources=133` 未变）。
+
+- **离线正控读数**
+  - `observation-gate.ps1`：`OBSERVATION-GATE-PASS checked=25 failed=[]`，gate 自检 `checks=20 failed=[]`（新增 8 条：`gauge-target-missing` / `gauge-target-doer` / `gauge-target-replica-table` / `replica-table-fields-closed-enum` / `summary-window-full` / `n1-client-gauge-missing` / `n1-client-replica-table` / `n1-host-gauge-doer`）。
+  - `static-gate.ps1`：`status=PASS` / `checks=70`（原 51，+19）/ `failures=[]`。新增 19 条：`presentation-accepts-replica-table` / `presentation-accepts-gauge-target-doer` / `presentation-rejects-replica-fields-invalid` / `presentation-rejects-gauge-target-missing`；`driver-no-stale-type-name` / `driver-no-stale-type-name-negative-control` / `driver-no-private-table-reflection`；`product-base-available` + 9 条 `product-block-*`（逐块 bytes+sha256 两侧相等）+ `product-readonly-no-allocation` + `product-table-ids-single-allocation`。
+  - `product-block-*` 实测（base/HEAD 逐块相同）：declarations `202 B/f5b9d929…`、sprite-write `423 B/d8e1798e…`、gun-write `571 B/a1449bc9…`、recycle `346 B/0a2cd7a9…`、destroy `828 B/172bb488…`、clear-all `84 B/a919a473…`、draw-gate `338 B/8d1263f4…`、shadow-write `999 B/427f3037…`、intro-on `198 B/dba05739…`。
+
+- **产品侧 diff 形态**：`src/EtgMultiplayerBosses.cs` = `+119 / -0`、**单 hunk**（插在 `DestroyBossIntroActors` 之后），即「只增不改」；六处写入/清空/绘制代码块的 sha256 与 base 逐块相同（上表）。
+
+- **原生窗**：本批**未开**（产品与夹具都已就绪，`N1` 的客机三档读数要等 prometheus 在 GO 下的原生窗口）。本批可拆为「仅产品侧」先入 main（驱动消费已在同一提交内，但产品侧能力可独立合并）；如需拆，本收据 §11.12-L 的 patch 只含产品 `src/EtgMultiplayerBosses.cs` 部分为 119 行。
+
+- **清理记录**（本轮，测试前明确输出目录 `<worktree>\build\` 与 `%TEMP%`）
+  - 删除：`build/fixture-conformance-20261025-073654-709/`（309,872 KB）、`build/compile-preflight-*`（10 项，26,840 KB）、`%TEMP%/gull-observation-gate-*`（3 项，193 KB）、gate worktree `..\etgm-316-gate`（119,391 KB，已 remove+prune）、`%TEMP%/g1_316_gate.ps1`。
+  - 占用：worktree `451,675 KB → 114,967 KB`（−336,708 KB），另回收 gate worktree `119,391 KB`；合计约 `456 MB`。
+  - 保留：本 lane 源码/夹具/文档、`build/` 空目录；未删除 `.codegraph`、正式插件、游戏资源、存档或配置。
+
+- **未覆盖 / 已知边界**：①本轮无原生窗口 ⇒ `N1` 客机的 `replicaTable`/`replicaTableHit`/`replicaTableFields`/五字段**尚无原生读数**，只有离线合成正控；②`phase` 依赖产品既有 `bossIntroPhaseSeen`（只在 `flags&9==9` 时更新），离场后必然 `-1`，报告按 `phaseSource=MISSING(phase)` 记账；③`introHeight` 由快照从替身 sprite 的 `GetBounds()` 取（值拷贝），若 Lead 认为该字段超出已批准签名，可降级为 `unobserved(gauge-missing:introHeight)`（代码上只需把 `height` 字段的读取删掉）。
+
