@@ -163,9 +163,13 @@ sisyphus 细化范围（最高优先）：**客机侧同伴环绕体（`PlayerOr
 **客机入场回放入口自证（A/B 二选一 → 本条判 A：走通用路径，Gull-only）**
 
 - **结论**：本 Boss 的客机入场**依赖通用 Boss 入场回放路径**，而该路径当前只对 `GatlingGullIntroDoer` 成立（素材门与客机闸门都是 Gull 专属）⇒ **入场段不可判 PASS**；窗口判据里**强制**记 `UNCOVERED(product-gap:client-boss-intro-gull-only)`。
+  ※ 注：`UNCOVERED(product-gap:client-boss-intro-gull-only)` 的 token 名沿用历史命名 `gull-only`；实际语义 = 该 Boss 无专属客机入场通道、通用回放仅对 GatlingGull 生效。
+  ※ 现有客机入场通道实为**两条**：Meduzi（`src/EtgMultiplayerBosses.cs:598` 调 `:880-886` `TryStartClientMeduziIntro`，门槛 `MeduziIntroDoer`）与 GatlingGull（`:199` bit3 仅 gull 置位、`:223-229` 只有 `gullAnimator` 填 `introSprite/introPosition/introHeight`、`:599` `(flags & 9) != 9` 早退）。
+  ※ Gorgun 在 `src/EtgMultiplayerBosses.cs` 无专属入口（`grep -n Gorgun` = 0 命中）。
 - **grep 证据（不猜）**：① 素材门 `src/EtgMultiplayerBosses.cs:200` —— `frame.flags` 的 bit3（`8`）只在 `gull != null` 时置位；同文件 `:223-229` —— 只有 `gull.gullAnimator != null` 才填 `frame.introSprite/introPosition/introHeight`。② 客机闸门 `src/EtgMultiplayerBosses.cs:599` —— `if ((frame.flags & 9) != 9) { DestroyBossIntroActors(frame.id); return; }`，非 Gull 永远拿不到 `9`。③ 本 Boss **无专属**入场回放：`grep -rn "AdvancedDraGunIntro" src/` 只命中 `src/EtgMultiplayerBossChildren.cs:68-73`，那是把 `AdvancedDraGunIntroDoer` 加进 **0xAD 子精灵镜像白名单**（子部件镜像），**不是** Boss intro 回放；其余 0 命中。④ 专用 Dragun intro 通道只覆盖**普通**枪龙：`src/EtgMultiplayerDragunIntro{Capture,Transport,Wire,Visual,Sampler,Resources}.cs` ↔ 0xBB `MsgDragunIntro`（`src/EtgMultiplayerMod.cs:5485` / `:5973` / `:6209`；`src/EtgMultiplayerTransportPolicy.cs:336`），且 `grep -rn "advanced\|isAdvanced" src/EtgMultiplayerDragunIntro*.cs` = **0 命中**。
 - **判据影响**：gold 窗里任何「客机看到 intro 精灵/入场姿态」的判据一律降级为 `UNCOVERED`、不得判 PASS；主机侧 `AdvancedDraGunIntroDoer` 状态照常记录（`introRunningSeen` / `introCompleted` / `intro_baby` / `intro_vfx`），**只作主机侧证据**。
 - **夹具一致性**：`tests/fixtures/boss-presentation/advanced-dragun/cases.json` 的 `uncovered_required` 已列同一码（`:143` 亦写明 `introDummiesSeen==false (declared gap: client-boss-intro-gull-only)`）⇒ 本条不新增运行时码、不改夹具。
+  ※ **已知不精确引用（不得当事实引用）**：`tests/fixtures/boss-presentation/advanced-dragun/README.md:28` 现指向 `src/EtgMultiplayerMod.cs:2473-2499` 与 `src/EtgMultiplayerBosses.cs:861-925`（实测是副本组件清理与 `DestroyBossIntroActors`/相机 UI，不是 Gull-only 素材门）；**正确引用**为 `src/EtgMultiplayerBosses.cs:200` / `:223-229` / `:599`（+ Meduzi `:598` / `:880-886`）。按 sisyphus 裁定 (b) 只留本 PREREG 脚注作权威口径，README 待以后有 `tests/**` 批次时再修。
 - **复评触发**：Lead 已让 atlas 开「Gull-only 泛化」产品票；落地后本票按新能力复评，从 A 改判并按真实收据更新。
 
 ### ⑤ 原生免除与否及理由
@@ -317,7 +321,7 @@ EXIT=3
 
 ### 10.3 排期
 
-- 原生窗前置＝§10.5 的 `BLOCKED(entry-capability)` 解除（#86 route v2 能力就绪）；#86 的 runner 扩展已随 `ae8ab8a` 进 main，不再是前置。
+- 原生窗前置＝§10.5 的「`BLOCKED(entry-capability) 待验`」解除：需先按 (b) 重建 **floor-5 真实门**入口并跑出双端集结收据；#86 的 runner 扩展已进 main，**>5 层链式能力不再**是本票前置。
 - 本线在排期前只做离线门与实现，不排构建、不自造 runner 改动。
 
 ### 10.4 票面
@@ -326,17 +330,25 @@ EXIT=3
 
 ### 10.5 真实准入要求与入口能力阻塞（Lead 裁决）
 
-**真实准入要求（硬性，不放宽）**：放宽的只有层号/通道，**入口方式没有放宽** —— 必须走「电梯到 Forge(5) → 真实 High Dragun 战斗 → 骷髅口下 Bullet Hell(6) → 走到 Advanced Dragun 的真实门/入口 → **双端在门口集结** → 进门 → 完整战斗」。用户原话：「这类票放宽通道，但是也必须是从门口集结进入完整战斗」。
+**真实准入要求（硬性，不放宽）**：放宽的只有层号/通道，**入口方式没有放宽** —— 必须「从门口集结进入完整战斗」。用户原话：「这类票放宽通道，但是也必须是从门口集结进入完整战斗」。
+
+**本票的正确路线（2026-10-25 更正，原稿作废）**：电梯到 Forge(5) → 真实 High Dragun 门 → **双端在门口集结** → 进门 → 完整战斗（幼龙在身）→ 近死 `MaybeConvertToGold` → 金化换体 → 独立死亡。**原稿「骷髅口下 Bullet Hell(6) → 真实门」整段作废**：高级体的合体/金化只发生在普通体所在的**同一房间**，Bullet Hell 的高级体是直接放置、永不触发该路径。
+
+**证据链（decompiled 逐行，2026-10-25 复核）**：
+- 合体只发生在普通体：`decompiled/DraGunController.cs:249` `if (isAdvanced || !HasBeenEngaged || HasConvertedBaby) return;` → `:260-261` `babyDragunController.BecomeEnemy(this); HasConvertedBaby = true;`。
+- 金化仅当已合体：`:407-412` `MaybeConvertToGold()` 仅 `HasConvertedBaby` 时 `StartCoroutine(ConvertToGold())`；调用点在近死阶段 `decompiled/DraGunNearDeathBehavior.cs:117`。
+- 高级体生在**同一个 `ParentRoom`**：`:506` `AIActor.Spawn(AdvancedDraGunPrefab, …, base.aiActor.ParentRoom, …)`；`:510` 销毁旧体；`:514-516` `GenericIntroDoer.TriggerSequence` + `DragunCracktonMap.PreGold()`；`:516-522` 销毁幼龙。
+- 高级体自己永不走该路径：`:117-122` 仅 `!isAdvanced` 才设 `minimumHealth = NearDeathTriggerHealth` 与 `OnPreDeath += OnPreDeath`；`:204` 血量 ≤ 阈值才 `ConvertToNearDeath()`。
+- 资产表（epoch 24 `bd075dc`，`docs/current/boss-asset-table-20261025.md`）：#93 行「层 5（同 Dragun 房转体）/ `FORGEGEON` / guid `05b8afe0b6cc4fffa9dc6036fa24c8ec`（原生 target-dropped 行）/ 房名 UNVERIFIED」；#92 行房名 `DraGunRoom01`（verified）+ 普通体 guid `465da2bb086a4a88a803f79fe3a27677` ⇒ 高级体房间即 `DraGunRoom01`（`ParentRoom` 继承）。
+- ⇒ 目标层 = **5**（`FORGEGEON`），不是 6；`elevator-direct`（1..5）即可表达，**不需要** #86 的 >5 层链式能力。
 
 **现状不合规（引当前收据字段，不美化）**：现入口 `boss-presentation-advanced-dragun` 是 frozen instance arena（`tests/projectile-instances/boss-presentation-advanced-dragun.json`）。收据含 `engagementStagedByDriver=true`、`goldTriggerSource=driver`、`introRoomBoundByDriver`，driver 自身发出 `UNCOVERED(arena-trigger-route)`（`tests/RealPlayBossPresentationAdvancedDragun.cs:1717-1719`；字段见 `:1748-1752`）⇒ 本入口**不得**作为原生准入证据，**不得**写成「真实进门」；它只证明产品逻辑（原生 `ConvertToGold` 真 Spawn 高级体、`HealthHaver` 真死亡、幼龙合体/金化换体/独立死亡三条表现接线）。
 
-**阻塞登记**：`BLOCKED(entry-capability)` —— 票 #93 保持 **open**。结构上缺两项能力：① 真实门/入口触发点的双端复现；② Bullet Hell(6) 下的**双端门口集结**可验证证据。不得用 arena 触发或 driver staged engagement 冒充放宽通道。
+**阻塞登记（待验，不直接解除）**：`BLOCKED(entry-capability) 待验` —— 票 #93 保持 **open**。更正后「第 5 层可由 elevator-direct 表达」只是**降低**了能力门槛，**不等于已解除**：仍需按下面的重建方案跑出「真实门 + 双端集结」的收据后才能改判。任何情况下不得用 arena 触发或 driver staged engagement 冒充放宽通道。
 
-**route v2 能力依赖（main `ae8ab8a` 实测缺口，已转 #86）**：
-- 当前只有 `elevator` 与 `boss-door` 被夹具真正验证（`tests/RealPlayBossPresentationFixture.cs:1743` / `:1780`）；链式下落步（`portal` / `door` 等）在 `tests/RealPlayBossRoutePlan.cs:166-168` 只记录、不校验。
-- `-RoutePlan` 必须配 `-BossPresentationFixtureSource`（`tests/run_real_play_probe.ps1:171`）⇒ 现 instance-record 入口消费不到 route v2。
-- `boss-door` 的 `expect.bossGuid` 须等于 `fixture.bossGuid`（#86 契约），而 Advanced Dragun 无 EnemyGuid ⇒ 第 6 层房间缺「roomName / 预制体身份」绑定写法。
-- 需 #86 提供：(a) 真实下落步的验证器（不只是记录）；(b) floor≥6 双端门口集结的证据字段；(c) 第 6 层 boss 房允许无 EnemyGuid 的 roomName/预制体绑定；(d) instance-record 入口能否消费 `-RoutePlan`，或明确写死「必须走 room 夹具」。能力就绪后按 route v2 重建入口，**driver 只做观测、不 stage engagement**；已合入 main 的产品代码（4 个 `src/**` + `src/EtgMultiplayerMod.cs` 2 行）**不动**。
+**重建方案（sisyphus 有条件批准，2026-10-25）**：`boss-presentation-advanced-dragun-room` —— `targetFloor=5`、`bossType=AdvancedDragun`、`bossGuid=465da2bb086a4a88a803f79fe3a27677`（**普通体 guid**，boss-door 门 identity 用它）、`expectedRoom.name=DraGunRoom01`；入口 = **真实电梯 + 真实 Boss 门 + 双端集结**，**不许**任何 spawn/瞬移；高级体身份用**预制体 / `isAdvanced`** 判（`05b8afe0…` 只作**观测**用，不进 route identity）；**幼龙物品前置**：若无法在合规路线内以**真实 pickup** 获得，记 `UNCOVERED(route:advanced-dragun-baby-item-precondition)`，**绝不许**夹具 spawn 幼龙或改存档注入。落盘后重跑离线门并重报 patch 三字段 + 双签。
+
+**route v2 缺口清单（历史记录，已不再是本票前置）**：`elevator` / `boss-door` 两步的验证位置（`tests/RealPlayBossPresentationFixture.cs:1743` / `:1780`）、链式步只记录不校验（`tests/RealPlayBossRoutePlan.cs:166-168`）、`-RoutePlan` 需配 `-BossPresentationFixtureSource`（`tests/run_real_play_probe.ps1:171`）、`boss-door.expect.bossGuid == fixture.bossGuid`（#86 契约）—— 更正到第 5 层后本票只用 `elevator + boss-door`，这四条不再阻塞。已合入 main 的产品代码（4 个 `src/**` + `src/EtgMultiplayerMod.cs` 2 行）**不动**；driver 只做观测、不 stage engagement。
 
 ## 11. 变更记录（min 六项签章口径）
 
@@ -352,6 +364,7 @@ EXIT=3
 | v6 | 本条 | 删掉 v1 顺手加过但全仓无引用的 `prefabIdentityRegistrations` / `prefabIdentityResolveMisses` 两个字段 —— 它们在 G1' 门里表现为 2 条新增 CS0169，删掉后告警数与 base 持平 | 是（src，仅清理） |
 | v7 | 本条（docs-only） | 新增 §10.5：真实准入要求（门 + 集结**硬性**、入口方式不放宽）、现状不合规（frozen arena / `engagementStagedByDriver` / `goldTriggerSource:driver` 一律不作原生证据）、`BLOCKED(entry-capability)`、route v2 四项缺口与 #86 能力依赖；产品代码不改 | 否 |
 | v8 | 本条（docs-only） | 按 Lead 裁定在 §2④ 判据表后新增「客机入场回放入口自证（判 **A**：走通用路径，Gull-only）」：强制记 `UNCOVERED(product-gap:client-boss-intro-gull-only)`；grep 证据（`src/EtgMultiplayerBosses.cs:200`/`:223-229`/`:599`、`src/EtgMultiplayerBossChildren.cs:68-73` 仅 0xAD 子精灵、0xBB 只覆盖普通枪龙）；客机入场判据一律降级，运行时码与夹具不改 | 否 |
+| v9 | 本条（docs-only） | **路线更正**：删「骷髅口 → Bullet Hell(6) → 真实门」整段，改为「电梯 Forge(5) → 真实 High Dragun 门 → 双端门口集结 → 进门 → 完整战斗（幼龙在身）→ 近死 `MaybeConvertToGold` → 金化换体 → 独立死亡」；补 decompiled 证据链（`DraGunController.cs:249`/`:260-261`/`:407-412`/`:506`/`:510`/`:514-516`/`:516-522`/`:117-122`/`:204`、`DraGunNearDeathBehavior.cs:117`）与资产表 #93/#92 行；`BLOCKED(entry-capability)` 改**待验**并写重建方案（floor-5 room 夹具 + 幼龙真实 pickup 前置）；§2④ 增 P1 脚注（`gull-only` 语义/两条通道/Gorgun 无专属）与 P2「README 旧引用不精确，不得当事实引用」备案 | 否 |
 
 **goldens 修订的批准口径（以本节为准）**：sisyphus/Lead 批准，范围只有三件 ——
 ①删掉四条**已被产品代码闭合**的缺口声明（`baby-dragun-merge-not-wired` / `advanced-dragun-children-not-mirrored` /
