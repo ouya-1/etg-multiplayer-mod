@@ -239,7 +239,7 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 
 ## 当前离线证据
 
-- `tests/test_boss_route_plan.ps1`：16/16 通过（2 正控 + 14 负控；含 tileset-mismatch、precondition-unmet）。
+- `tests/test_boss_route_plan.ps1`：**19/19** 通过（新增三例 `positive-seed-baseline-match`、`negative-seed-baseline-diverged`、`positive-pin-overrides-seed-baseline`；旧 16 项布局轮次见 14.3 历史）。
 - gorgun 合同自检：`legacy=false, required=true, driverClean=true, checks=1, steps=2, bossDoorStep=1`；fixture.route 与 route.json 逐字段相等。
 - wrapper 预检：gorgun 与生成的 floor1 夹具均 `COMPILE_OK`、`sources=133`、`fixtureIncluded=true`（见上节；wrapper 本身没有 `-ValidateOnly` 参数，不伪造该读数）。
 - G1' 合并前编译门（epoch 11 历史）：gate `3708182`，BUILD-OK / 0 error CS / 72 warning / DLL 4,442,112 bytes / src 351 files（未含 #80；最终源由主线 compile 覆盖）。
@@ -339,6 +339,14 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 **原生收据断言（M3b 产出，不在本 lane 开窗）**：
 - Ammoconda / floor2 / seed=892748981 / pin=true / expectedRoom=BashelliskRoom01 ⇒ 收据必须 `pinUsed=true`、`armWrites>0`、`AuditFloor` 的 roomName=BashelliskRoom01、bossGuid 匹配、placed>0。
 - 若 pin 未生效（仍出 MeduziRoom01 或 `pin-*` 码），该窗作废，原样交 `pin.resolve.how` / `armWrites` / AuditFloor 读数；不写产品 PASS。
+
+### 15.5.1 M3b 实测：pin 成功、wrapper 误判（本 lane 修复）
+
+- M3b 收据（外部 gate `etgm-85-m3b/build/native-85-m3b-20261025-044727/wrapper-result.json`）：A/B 都是 `pinUsed=true`、`pinAuditMatched=true`、`roomName=BashelliskRoom01`、`placed=1`（armWrites A=498 / B=1145），但旧 wrapper 因 `template/run.ps1:96` 的 `pinUsed -ne $false` 判 `transportPassed=False`，status=`INCOMPLETE(native-transport-or-runner)`。
+- 修复：template 与 ammoconda wrapper 都改为 `pinUsed -ne [bool]$config.pinBossRoom`（期望 vs 实际）；同时补上 FullSerializer 把第二份 `fourLines` 写成 `{"$ref":"1"}` 的 fallback，避免修完 pin 仍被 fourLines 判 false。
+- `go_precheck -Argv` 现按 config 追加 `-Seed`（仅 seed>0）与 `-BossPresentationFixturePinBossRoom`（仅 pin=true）；template/ammoconda wrapper 均声明对应参数。
+- 离线正控：`tests/test_template_pin_generation.ps1 -M3bResult <上面的收据>` → `status=PASS checks=13 failures=[]`，其中 `m3b-pin-window-transport-fixed=True`；该收据只是离线复算，不是新产品验收。
+- 负控：同一门把 template 的 `pinUsed` 判定临时改回 `-ne $false`，生成器抛 `TEMPLATE_PIN_ARGV_INVALID`（门红）；另把 `$precheckArgv += '-BossPresentationFixturePinBossRoom'` 删掉，同样门红。两次都在临时 copy 上执行，未改交付模板。
 
 ### 15.6 gorgun pin=false 逐字段不变证据
 

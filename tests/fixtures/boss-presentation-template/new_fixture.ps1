@@ -34,6 +34,15 @@ $observer = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'observer.cs.txt'))
 $observer = $observer.Replace('__ISSUE__', "$Issue").Replace('__TEST_ID__', $testId).Replace('__BOSS_GUID__', $BossGuid).Replace('__TARGET_FLOOR__', "$TargetFloor").Replace('__ROOM_NAME__', $ExpectedRoomName).Replace('__BOSS_TYPE__', $BossType).Replace('__OBSERVE_SECONDS__', "$ObservationSeconds")
 [IO.File]::WriteAllText((Join-Path $destination $observerName), $observer, [Text.UTF8Encoding]::new($false))
 $runner = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'run.ps1') -Raw).Replace('boss-presentation-template', $testId)
+# Static contract: a generated wrapper must compare pinUsed against fixture.json and advertise
+# both pin/seed switches in go_precheck -Argv; otherwise a pin fixture is silently judged false.
+$pinDecision = $runner -match 'pinUsed\s+-ne\s+\[bool\]\$config\.pinBossRoom'
+$pinArgv = $runner.Contains("`$precheckArgv += '-BossPresentationFixturePinBossRoom'")
+$seedArgv = $runner.Contains("`$precheckArgv += '-Seed'")
+$legacyPinFalse = $runner -match 'pinUsed\s+-ne\s+\$false'
+if (-not $pinDecision -or -not $pinArgv -or -not $seedArgv -or $legacyPinFalse) {
+    throw 'TEMPLATE_PIN_ARGV_INVALID'
+}
 # Static contract: boss-room-entry requires FloorCount exactly 2 regardless of targetFloor.
 # This keeps a floor-1 boss (Bullet King) from failing runner ValidateRange(2,5) before compile.
 if ($runner -notmatch '(?m)^\s*FloorCount\s*=\s*2\s*(?:#.*)?$' -or $runner -match 'FloorCount\s*=\s*\[int\]\$config\.targetFloor') {
