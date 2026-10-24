@@ -1,8 +1,8 @@
 # #85 弹药巨蛇 Ammoconda/Bashellisk 原生双端终验 —— 冻结预注册（PREREG）
 
 - 票：Gitea #85「[Boss表现] 弹药巨蛇 Ammoconda/Bashellisk」；两个独立测试 ID：`boss-presentation/ammoconda-normal`、`boss-presentation/ammoconda-fed`。
-- lane：`hephaestus-85-a2` | attempt=a2 | **src epoch=2（epoch_ack=2；2026-10-25 main 连续两次 ff 前进后升 epoch：`62a41bc` 入 #84 WIP、`34d2ad1` 入 build 脚本 AnimationModule 引用）** | 证据 lane（不改 src、不部署、不合并）
-- worktree：`.claude/worktrees/85-a2`；branch `wt/85-a2`；baseCommit `34d2ad1ab8caf96f4e9156040168afa97424fe3a`（2026-10-25 两次快进：`a6b820f` → `62a41bc79d43170e0b8a6f28b740cdc65ad7f065`（main 合入 #84 未验收 WIP 旁支 `wip/84-scream2`，用户授权，**不等于 #84 验收**，本票判据与 #84 无关）→ `34d2ad1`（`build_and_run.ps1` 补 AnimationModule 引用，已 push/ SYNCED））
+- lane：`hephaestus-85-a2` | attempt=a2 | **src epoch=3（epoch_ack=3；2026-10-25 main 三次 ff 前进：`62a41bc` 入 #84 WIP、`34d2ad1` 入 build 脚本 AnimationModule 引用、`9f6ab46` 入本票 3 文件）** | 证据 lane（不改 src、不部署、不合并）
+- worktree：`.claude/worktrees/85-a2`；branch `wt/85-a2`；baseCommit `9f6ab467924ed2494645a65e6e4d4d7e5f3b7215`（2026-10-25 三次快进：`a6b820f` → `62a41bc`（main 合入 #84 未验收 WIP 旁支 `wip/84-scream2`，用户授权，**不等于 #84 验收**，本票判据与 #84 无关）→ `34d2ad1`（`build_and_run.ps1` 补 AnimationModule 引用，已 push/ SYNCED）→ `9f6ab46`（**本票 3 文件 ff 合入 main**：驱动布局修复 + analyzer docstring + 本 PREREG；本 lane 工作树 HEAD == main））
 - 本文件唯一 docs 写路径：`docs/current/issue85-bashellisk-native-prereg.md`
 - 冻结声明：本文件在本票任何原生窗口开始**之前**冻结。冻结后不改判据、不改阈值、不改 UNCOVERED 清单、不改执行参数；确需改动必须重冻并在 §11 写明理由与旧记录（不改写历史、不美化失败）。
 - 执行分工：原生窗口只由 **prometheus** 执行（一窗一 GO、独占游戏进程）；本 lane 负责冻结判据、离线门、证据装配与判定建议。本 lane 不启动游戏、不跑原生、不部署、不合并、不写票面文本。
@@ -12,7 +12,7 @@
 ### ① 允许路径
 
 - 全部写入限制在 worktree `.claude/worktrees/85-a2` 内；不改主工作树、不改其他 worktree。
-- 允许：`docs/current/issue85-bashellisk-native-prereg.md`（本文件）；`tests/RealPlayBossPresentationAmmocondaCase.cs`（仅 §3 布局修复，sisyphus 2026-10-25 批准）；`tests/analyze_ammoconda_receipts.py`（仅 docstring 三行）；`build/lane-85-a2/**`（离线门日志、候选身份、证据包、清理记录）；`build/EtgMultiplayerMod.dll`（基线候选，由本 lane 在编译槽内产出，不部署）。
+- 允许：`docs/current/issue85-bashellisk-native-prereg.md`（本文件）；`tests/RealPlayBossPresentationAmmocondaCase.cs`（仅 §3 布局修复，sisyphus 2026-10-25 批准）；`tests/analyze_ammoconda_receipts.py`（仅 docstring 三行）；`build/lane-85-a2/**`（离线门日志、候选身份、证据包、清理记录）；`build/EtgMultiplayerMod.dll`（G1 主线构建产物；本 lane 不构建、不部署）。
 - 禁止：`src/**`、其它 `tests/**`（尤其共享三件 `tests/run_real_play_probe.ps1`、`tests/RealPlayProbe.cs`、`tests/RealPlayProjectileInstanceArena.cs`）、`docs/**` 其它文件、Gitea 票面/评论、`local/**` 直接删除、`BepInEx/plugins` 永久部署、任何 merge/push/force-push。
 
 ### ② write_files
@@ -172,22 +172,25 @@
 ### 8.1 前置链（顺序不可换）
 
 1. 布局修复合并进 main（ff-only，只动 `tests/` 与 docs），离线门全绿（§5）。
-2. 候选构建（**G1：主线、合并后、交付 GO 前**）：`git rev-parse HEAD`=`34d2ad1…`、`git status --porcelain src` 为空，然后 `build_and_run.ps1 -BuildOnly` ⇒ `BUILD-OK NOT-DEPLOYED`；报告 sha256/字节数/src 文件数+总字节/`error CS=` 计数（必须 0）。sisyphus 2026-10-25 已按 G1 在主线跑过一次 compile-only（base `34d2ad1`）：exit 0 / error CS=0 / warning 72 / 346 源文件 / DLL sha256 `fa03c254…4f5a` / 4,412,416 B / rsp sha `58f00210…`，与 `build_and_run.ps1` sha256 `b9a55214…` 一同记档；**产品候选仍须在合并我的 patch 后重跑一次**，并以那次的值为准。
-   本 lane 在旧 base `a6b820f` 上产出过的候选（sha256 `9CD80978…6DFE` / 4,365,824 B）因 main 已快进到 `62a41bc`（`#84` WIP 进 main、`src` 变化）**作废**：从未跑过任何窗口，不得作为本票候选，也不得作为任何判定输入。
+2. 候选构建（**G1：主线、合并后、交付 GO 前**）：`git rev-parse HEAD`=`9f6ab46…`、`git status --porcelain src` 为空，然后 `build_and_run.ps1 -BuildOnly` ⇒ `BUILD-OK NOT-DEPLOYED`；报告 sha256/字节数/src 文件数+总字节/`error CS=` 计数（必须 0）。
+   **已发生（sisyphus，2026-10-25，G1 主线）**：合并本票 3 文件后的 compile-only = exit 0 / `BUILD-OK NOT-DEPLOYED` / error CS=0 / warning CS=72 / 346 源文件 / DLL sha256 `ed7fb0ce424e9c2cd2f2b6071ad0703308cc016d35f01f30fc4a9a2b0a07ddf5` / 4,412,416 B / rsp sha `58f00210a3a599eada868d38fb808fabedcf7bd3dc4c9c44dd737509fb283078` / 构建 HEAD=`9f6ab46`。
+   **构建不可复现（必须记住的事实）**：同一份 `src` 在 `34d2ad1` 与 `9f6ab46` 两次构建，DLL 字节数相同（4,412,416）但 sha256 不同（`fa03c254…` → `ed7fb0ce…`）。因此本票**不声称任何「同一候选 sha256」「可复现构建」**；候选身份一律写成「**本次构建事实**」三元组：构建 HEAD + 构建时刻 + rsp sha，外加该次产出的 DLL sha256/bytes。
+   本 lane 在旧 base `a6b820f` 上产出过的候选（sha256 `9CD80978…6DFE` / 4,365,824 B）**作废**：从未跑过任何窗口，不得作为本票候选，也不得作为任何判定输入（原因为 base 前进 + 构建不可复现）。
 3. minos 签章（PREREG + 修复 diff + 离线门日志）。
 4. `tools/go_precheck.ps1` `GO-PRECHECK PASS`。
 5. GO 下达（prometheus 独占游戏进程；同一时间只有一票在 native）。
 
 ### 8.2 身份四元组（每个窗口都必须齐）
 
-| 项 | 取值来源 |
+| 项 | 字面值（2026-10-25，G1 主线构建事实） |
 | --- | --- |
-| HEAD | `git rev-parse HEAD`（worktree 干净） |
-| 部署件 SHA | 候选 DLL 的 sha256（同时由 runner `:884` 在每端 plugins 内复核） |
-| 候选 SHA | `ETGM_CANDIDATE_SHA`（收据 `candidateSha256`、窗口 token `<sha8>`） |
-| wire Rev | `src/EtgMultiplayerProtocol.cs:563` ⇒ `139`；候选须由该 HEAD 构建 |
+| HEAD | `9f6ab467924ed2494645a65e6e4d4d7e5f3b7215`（主线 == 本 lane 工作树；窗口时若 main 再前进，必须在窗口记录里同时写「窗口时 HEAD」并说明本次候选构建时的 HEAD） |
+| 部署件 SHA | `ed7fb0ce424e9c2cd2f2b6071ad0703308cc016d35f01f30fc4a9a2b0a07ddf5`（4,412,416 B；runner `:884` 每端复核） |
+| 候选 SHA | 同上 `ed7fb0ce…`（sha8=`ed7fb0ce`；收据 `candidateSha256` 与窗口 token `<sha8>` 取此值 ⇒ 收据目录 `run-ed7fb0ce-s<秒>-r<重复>`） |
+| wire Rev | `139`；候选由上述 HEAD 构建 |
+| 构建三元组 | HEAD `9f6ab46` + 构建时刻（sisyphus 记录）+ rsp sha `58f00210a3a599eada868d38fb808fabedcf7bd3dc4c9c44dd737509fb283078`；`build_and_run.ps1` sha256 `b9a55214…`；**不声称可复现** |
 
-候选路径：主线 `build/EtgMultiplayerMod.dll`（**G1 产物**）；`ETGM_CANDIDATE_PATH` 指同一文件。四元组任一缺失/不一致 ⇒ `INVALID(identity-unbound)`。
+候选路径：主线 `build/EtgMultiplayerMod.dll`（**G1 产物**）；`ETGM_CANDIDATE_PATH` 指同一文件。四元组任一缺失/不一致 ⇒ `INVALID(identity-unbound)`。若窗口内实测 `candidateSha256` 与 `ed7fb0ce…` 不同 ⇒ `INVALID(candidate-mismatch)` 并停窗上报（不得现场改值凑合）。
 
 ### 8.3 两轴命令（逐字；相对仓库根执行）
 
@@ -268,12 +271,14 @@ tests\run_real_play_probe.ps1 -LaunchGame -UserAuthorizedLive -SaveProtectionWai
 | 2026-10-25 | §8.3 追加 G1/G2 路径口径；新增 §11.1 非判据补充（P0-8 存档指纹落点、G1/G2 路径口径、minos 记录项） | sisyphus 2026-10-25 批准：只补落点/方向/记录，不改判据、阈值、UNCOVERED 清单、执行参数；minos #85 PASS 附记录项 |
 | 2026-10-25 | base `a6b820f` → `62a41bc` → `34d2ad1ab8caf96f4e9156040168afa97424fe3a`（header/§2 祖先关系/§8.1 候选构建/§8.2 候选路径/§1② 产物来源），旧 base 候选作废说明；`epoch` 0→1→**2**；记录 G1 首轮主线 compile-only 读数 | main 连续两次 ff 前进（#84 WIP 入 main、build 脚本补 AnimationModule 引用，均已 push/ SYNCED，用户授权，≠ #84 验收）；G1 要求候选只在主线构建。判据、阈值、UNCOVERED 清单、执行参数均不变 |
 
+| 2026-10-25 | base → `9f6ab46`（本票 3 文件已 ff 合入 main）；`epoch` 2→**3**；§8.2 四元组填字面值（候选 `ed7fb0ce…` / 4,412,416 B / rsp `58f00210…` / HEAD `9f6ab46` / wire `139`）；新增「构建不可复现」事实与「本次构建事实」三元组口径；worktree 旧候选 `9CD80978…` 标作废 | main ff 合入本票 patch 后按 G1 重跑 compile-only（exit 0 / error CS=0 / warning 72 / 346 源文件）；**同一 `src` 两 base 构建字节相同但 sha 不同**（`fa03c254…` → `ed7fb0ce…`）⇒ 以后只写本次构建事实、不得声称可复现。判据、阈值、UNCOVERED 清单、执行参数均不变 |
+
 ### 11.1 非判据补充说明（2026-10-25，sisyphus 批准；只补落点/方向/记录，不改判据）
 
 - **P0-8 存档指纹落点**：存档根 = `%USERPROFILE%\AppData\LocalLow\Dodge Roll\Enter the Gungeon`（`run_real_play_probe.ps1:356`）；指纹对象 = 该目录下 `Slot*.save`（与 `run_real_play_probe.ps1:906` 同一 glob）；补偿快照 = 起窗前 / 收窗后各一次 `Get-FileHash -Algorithm SHA256`；两次集合不一致 ⇒ `INVALID(window-save-drift)` 并立即上报。§9 第 8 条的判据文字不变。
 - **G1/G2 路径口径**：G1 = 所有候选的产品编译只在主线做（合并后、交付 GO 前）；G2 = 原生窗口一律在主线跑（worktree 只放代码与离线门）。因此 §8.3 的「相对仓库根执行」= 主线仓库根；证据包一律落主线 `build\lane-85-a2\native-85-*`。§8.3 的命令与参数不变。
 - **minos #85 = PASS 记录项**：diffHash `04BF925E…DAC3`（11,799 B）、越界 0（3/3 在允许清单、0 src）、需修点 0；minos 只覆盖「范围 + 计划一致性」，**不代替** BUILD / 离线门 / 原生门。实际净变更 **+92/−7**（tests 1 个文件），§1② 原写「+89/−7 量级」是量级描述，以本行为准；判据不变。
 - **NO-OP 说明（无效尝试，未参与任何判定）**：2026-10-25 曾尝试 driver+checks+arena 的隔离编译以提前抓 C# 错误，因传参写法错误（CS2005 / `-out:` 规格）失败，未产出候选 DLL、未参与任何判定；中间件（`build/lane-85-a2/three-file-check.rsp` 等）在收窗清理时删除并在清理记录里列名。
-- **文件身份（不改写历史）**：本补充前 sha256 = `FC6E06BDBD5A360C949A9D164611235E525B83A6010EB028BDF0990F078C49C7`（266 行 / 27,742 B）；补充后 sha256 与行数记于 `build/lane-85-a2/prereg-identity.tsv`（同一处留档：旧→新、时间、理由）。
+- **文件身份（不改写历史）**：本文件三次已记录版本 —— `FC6E06BDBD5A360C949A9D164611235E525B83A6010EB028BDF0990F078C49C7`（266 行 / 27,742 B，初版冻结）→ `9E91D3A80B5556C65EC39D4101ABFCD1DE470C75BC90C8A7DBD4501A0406E5DE`（277 行 / 30,306 B，§11.1 补充）→ `12744DE698B6A08CB9CC3FF14887A3884841BE616E8B60BEDCC4FE7D6A159925`（279 行 / 31,992 B，base 34d2ad1 迁移）→ 本版（四元组字面值 + 构建不可复现，sha256/行数记于 `build/lane-85-a2/prereg-identity.tsv`，旧→新逐条留档）。
 
-未定项（窗口前必须清）：① 布局修复合并提交 sha；② 候选 sha256/字节数；③ minos 签章（已 PASS，待合并）；④ GO 编号；⑤ 两窗 `-OutputDirectory` 实际时间戳。
+未定项（窗口前必须清）：① ~~布局修复合并提交 sha~~ = `9f6ab46`（已合入 main）；② ~~候选 sha256/字节数~~ = `ed7fb0ce…` / 4,412,416 B（G1 主线构建事实）；③ ~~minos 签章~~ = PASS 并已随 `9f6ab46` 入 main；④ GO 编号（等 sisyphus 发 GO-85-M / GO-85-P）；⑤ 两窗 `-OutputDirectory` 实际时间戳。
