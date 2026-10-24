@@ -17,6 +17,7 @@ param(
   [string]$Wrapper,
   [string[]]$Argv = @(),
   [string]$ArgvPreviewFile,
+  [switch]$AllowDualMode,
   [string]$CaseScope,
   [int]$SuiteParts = 0,
   [string]$AnalysisDir,
@@ -79,10 +80,14 @@ if ($ArgvPreviewFile) {
   if (-not (Test-Path -LiteralPath $ArgvPreviewFile -PathType Leaf)) { Add-Fail 'argv-preview' "not-found=$ArgvPreviewFile" }
   else {
     $pv = Get-Content -LiteralPath $ArgvPreviewFile -Raw
-    $hasRoom = $pv -match 'etgm-boss-room-entry'
-    $hasProg = $pv -match 'etgm-floor-progression'
+    # accept wrapper-level preview as well: -BossRoomEntry <room> plus explicit "floorProgressionSwitches=(none)"
+    $hasRoom = ($pv -match 'etgm-boss-room-entry') -or (($pv -match '(?i)-BossRoomEntry') -and ($pv -match 'floorProgressionSwitches=\(none\)'))
+    $hasProg = ($pv -match 'etgm-floor-progression') -and -not ($pv -match 'floorProgressionSwitches=\(none\)')
     $info.argvMode = "bossRoomEntry=$hasRoom floorProgression=$hasProg"
-    if ($hasRoom -and $hasProg) { Add-Fail 'argv-mode-conflict' 'etgm-boss-room-entry and etgm-floor-progression are both present' }
+    if ($hasRoom -and $hasProg) {
+      if ($AllowDualMode) { $info.dualModeAllowed = 'explicit -AllowDualMode (pilot: independent gates)' }
+      else { Add-Fail 'argv-mode-conflict' 'etgm-boss-room-entry and etgm-floor-progression are both present (pass -AllowDualMode only for the pilot fixture, with the reason recorded)' }
+    }
     if (-not ($hasRoom -or $hasProg)) { Add-Fail 'argv-mode' 'no scenario mode found in argv preview' }
     if ($Argv -contains 'BossRoomEntry' -and -not $hasRoom) { Add-Fail 'argv-mode' '-BossRoomEntry declared but argv preview has no etgm-boss-room-entry' }
   }
