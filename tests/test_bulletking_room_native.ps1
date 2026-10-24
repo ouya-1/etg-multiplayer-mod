@@ -130,7 +130,11 @@ Assert ($observerText.Contains('ObserveBulletKingPresentation')) 'observer corou
 Assert (-not $observerText.Contains('native-presentation-not-implemented')) 'observer must not keep the template stub text'
 # 桩串只允许作为「禁止值」的常量声明出现在判据文件里；driver 与任何输出路径都不得出现它，
 # 运行期由离线自证的 AssertNoStub（BulletKingObservationVerdictsTests）逐字段证明。
-Assert (-not $observerText.Contains('unobserved(not-implemented)')) 'driver never emits unobserved(not-implemented) (Lead ruling)'
+# driver 里内联的判据块会**声明**这个禁止值（= 文档用途）；排除该块后，driver 自身不得出现它。
+$bkBlock = '(?s)BK-VERDICT-BEGIN[^\n]*\n(.*?)// <<< BK-VERDICT-END'
+$observerBody = [regex]::Replace($observerText, $bkBlock, '')
+Assert (-not $observerBody.Contains('unobserved(not-implemented)')) 'driver never emits unobserved(not-implemented) (Lead ruling)'
+Assert ($observerText.Contains('BK-VERDICT-BEGIN')) 'driver carries the mirrored verdict block'
 Assert ($verdictsText.Contains('NotImplemented = "unobserved(not-implemented)"')) 'verdict logic names the forbidden stub value once'
 Assert ($verdictsText.Contains('unobserved(phase-absent)')) 'phase-absent is a named, allowed empty state'
 Assert ($verdictsText.Contains('MISSING(input-dropped)')) 'dropped input is explicitly marked, never silent zero'
