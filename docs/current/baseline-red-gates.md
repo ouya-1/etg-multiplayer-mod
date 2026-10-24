@@ -1,23 +1,35 @@
 # 基线红门台账（baseline-red gates）
 
-用途：记录“在干净 main 上曾经/仍然必红”的门，防止把红门当绿用。任何报告写“门 PASS”时，必须同时写 **基线 = <commit> 起为绿**；不能只写孤立 PASS。
+用途：记录“在干净 main 上曾经/仍然必红”的门，防止把红门当绿用。
 
-| 门名 | 何时红（commit/日期） | 何时绿（commit） | 谁修的 | 红期间被谁当依据用过（票号+收据） | 现状 |
-|---|---|---|---|---|---|
-| `tests/test_jammed_visual.ps1` | `1f8d6c4` / 2026-10-11（导入基线即红；缺 `ReapplyEnemyHealthMirror` fixture stub，csc CS0103） | — | 未修（#116） | #116 lane 的门记录；待补具体收据 | `pre-existing-red` |
-| `tests/test_boss_child_coverage.ps1` | `1f8d6c4` / 2026-10-11（导入基线即红；`BossChildrenCoverageTests.cs` 缺 `AdvancedDraGunIntroDoer` stub，csc CS0246） | — | 未修（#116） | #116 lane 的门记录；待补具体收据 | `pre-existing-red` |
-| `tests/fixtures/boss-presentation-ammoconda-room/static-gate.ps1` | `00b9b31` / 2026-10-25：`status=FAIL / checks=44`（`driver-compiles-offline` 红） | `2b7d421` / 2026-10-25：`status=PASS / checks=46` | #85 / `wt/85-a2` | #85 的 M3b/M3c 前置静态收据 | fixed（当前 main 绿） |
+**硬规则**：任何报告写「门 PASS」必须附 `gate-base=<commit>[; lane-local|main]`；写不出 gate-base 的 PASS 一律不可引用。新红门必须当场登记，不得攒批。
 
-## 本轮审计
+| 门名 | status | checks | gate-base=<commit>[; lane-local\|main] | 引入提交（谁把门弄红的） | 绿为 commit（谁修的） | 红期间是否被当过依据（票号+判据） | 现状 |
+|---|---|---|---|---|---|---|---|
+| `tests/test_jammed_visual.ps1` | PASS | 29 | `2538fe0; main` | `1f8d6c4`（导入基线缺 `ReapplyEnemyHealthMirror` stub，CS0103） | `2538fe0`（#116） | #116 离线门；判据 `ReapplyEnemyHealthMirror` | 已修，干净 main e999d69 绿 |
+| `tests/test_boss_child_coverage.ps1` | PASS | 14 | `2538fe0; main` | `1f8d6c4`（导入基线缺 `AdvancedDraGunIntroDoer` stub，CS0246） | `2538fe0`（#116） | #116 离线门；判据 `AdvancedDraGunIntroDoer` | 已修，干净 main e999d69 绿 |
+| `tests/fixtures/boss-presentation-ammoconda-room/static-gate.ps1` | PASS | 46（红时 44） | `291b383; main` | `55281f5`（hephaestus-86-a3 批1：共享 fixture 新增 `BossFixtureProvideFixtureHealth`/`InstanceFixtureHealth*`，ammoconda 离线 stub 未跟；红基线 `00b9b31`，唯一红项 `driver-compiles-offline`，4×CS0103） | `291b383`（#85，修复者不是引入者） | #85 M3b/M3c 前置；判据 `driver-compiles-offline` | 单例，已闭环 |
+| `tests/test_boss_presentation_fixture.ps1` | FAIL | 27（failures=2：`unchanged-attack:BossFixtureKillBoss`、`unchanged-attack:BossFixtureObserveClientFight`） | —（无绿基线） | `c535c15`（#84 模板门） | — | #84/#85 夹具模板门；判据 `unchanged-attack` | `pre-existing-red`（干净 main e999d69 实测） |
+| `tests/test_boss_intro_minimap.ps1` | FAIL（compile） | — | — | `1f8d6c4`（导入基线） | — | 未被已提交收据引用 | `pre-existing-red`（干净 main，CS0103 `clientMeduziIntroStarted`/`LogBoth`/`Time`/`enemyStates`） |
+| `tests/test_boss_children_retirement.ps1` | FAIL（compile） | — | — | `1f8d6c4`（导入基线） | — | 未被已提交收据引用 | `pre-existing-red`（干净 main，CS0246 `AdvancedDraGunDeathController` + `phantomMaterial`） |
+| `tests/test_boss_statue_identity.ps1` | FAIL（extraction） | baseline 35 / failures=0，随后 extraction mismatch | — | `1f8d6c4`（导入基线） | — | 未被已提交收据引用 | `pre-existing-red`（干净 main，`FindMeduziCrawl` 提取失配） |
+| `tests/test_boss_route_plan.ps1` | PASS | 19 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 |
+| `tests/test_probe_window_layout.ps1` | PASS | 58 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 |
+| `tests/test_analysis_missing_fields.ps1` | PASS | 4 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 |
+| `tests/test_boss_children_wire.ps1` | PASS | 668 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 |
+| `tests/test_boss_parts_wire.ps1` | PASS | 68 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 |
+| `tests/test_boss_death_diagnostics.ps1` | PASS | 9 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 |
 
-- 复跑 `test_jammed_visual.ps1`（当前 worktree）：`EXIT=1`，`Generated.cs(116,21): error CS0103: ReapplyEnemyHealthMirror`。
-- 复跑 `test_boss_child_coverage.ps1`（当前 worktree）：`EXIT=1`，`Coverage.cs(15,39): error CS0246: AdvancedDraGunIntroDoer`。
-- `static-gate.ps1` 在 `00b9b31` 的 FAIL/44 与 `2b7d421` 的 PASS/46 由 #85 修复；本表只登记门基线，不把修复前的 44 当通过。
-- 已 grep `tests/*.ps1` 中 `ReapplyEnemyHealthMirror` / `AdvancedDraGunIntroDoer` 的引用；确认上述两处为 pre-existing-red。其余 csc 门未在本轮全量执行，不能据此声称全绿。
+## 扫描范围与不可引用项
 
-## 声明规则
+- 干净 worktree 固定在 `e999d69`（main）；游戏程序集/`decompiled/` 只作本地只读依赖，不改源码。
+- `tests/test_*.ps1` 共 476 个；本轮对 28 个 `test_boss_*.ps1` 做无参数离线实跑，13 个 native/参数门标记为 `skipped-native-or-args`，不当作绿或红。
+- minos 的 `compile-gate-harness-api.cs.txt` 全仓静态扫描：仅 ammoconda（调用 1/声明 1，已修）、highpriest（0/0）、treadnaught（0/0）三处夹具；没有第二处 stub 漂移。
+- 直接因缺少本地 `decompiled/` 或 `build/EtG_Data` 布局而失败的门（如 `test_boss_bars.ps1`、`test_boss_walls.ps1`、若干 `*_native_il.ps1`、`test_boss_pin_offline.ps1` 在该 worktree 深度下）标记为 `environment-unavailable`，不写入红门结论；不能在缺环境时声称绿。
+- **未全量执行全部 476 个门**。本表只登记本轮实跑/静态确认的红门和绿锚点；未扫描的门不得引用为 PASS。
 
-1. 门 PASS 必须写成：`门名 PASS；基线 = <commit> 起为绿`。若该门在近期曾红，同时列红 commit 和修复 commit。
-2. 红期间产生的任何“绿”读数不得作为验收依据；必须标 `pre-existing-red` 或 `baseline-red:<commit>`。
-3. 只跑过种子/局部 mutation 不等于门全绿；不得用“次数够多”替代基线。
-4. 新门必须在干净 main 上先跑一次，记录红/绿状态；否则不得写 PASS。
+## 发现即登记
+
+1. 任何门变红，当场在本表加一行；先写 `pre-existing-red` 或 `gate-base:<commit>`，再继续其他工作。
+2. 任何 PASS 报告必须附 `gate-base=<commit>[; lane-local|main]`；lane-local 绿不等于 main 绿。
+3. 红期间读数不得作为验收依据；修复后必须写红 commit、修复 commit 和修复者。

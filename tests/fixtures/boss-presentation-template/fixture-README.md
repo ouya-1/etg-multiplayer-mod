@@ -29,7 +29,7 @@
 
 ## 门 PASS 声明与基线
 
-- **禁止孤立写“门 PASS”**。任何报告必须写成 `门名 PASS；基线 = <commit> 起为绿`；若该门近期曾红，同时列红 commit 与修复 commit。
-- 新门先在干净 main 上跑一次，记录红/绿；红期间读数标 `pre-existing-red` / `baseline-red:<commit>`，不得当验收依据。
-- 台账见 `docs/current/baseline-red-gates.md`；已知 `test_jammed_visual.ps1`、`test_boss_child_coverage.ps1` 为 pre-existing-red，Ammoconda `static-gate.ps1` 在 `00b9b31` 上为 FAIL/44、`2b7d421` 起为 PASS/46。
+- **禁止孤立写“门 PASS”**。任何报告必须写成 `门名 PASS；gate-base=<commit>[; lane-local|main]`；写不出 gate-base 的 PASS 一律不可引用。若该门近期曾红，同时列红 commit 与修复 commit。
+- 新门先在干净 main 上跑一次，记录红/绿；红期间读数标 `pre-existing-red` / `baseline-red:<commit>`，不得当验收依据。lane-local 绿不自动等于 main 绿。
+- 台账见 `docs/current/baseline-red-gates.md`；已知 `test_jammed_visual.ps1`、`test_boss_child_coverage.ps1` 已于 `2538fe0; main` 修绿，Ammoconda `static-gate.ps1` 在 `00b9b31` 上为 FAIL/44、`291b383; main` 起为 PASS/46。
 - driver 必须 **C# 5**：禁止 `out var`、tuple、字符串插值（runner 使用 `-langversion:5`）。
