@@ -278,7 +278,7 @@ $ sha256sum build/gate-build.log
 ### 9.3 纯函数/静态门
 
 ```
-SUMMARY PASS failures=0 run=...\build\boss-intro-replay-20261025-065154-278
+SUMMARY PASS failures=0 run=...\build\boss-intro-replay-20261025-065307-556
 PASS baseline summary SUMMARY checks=40 failures=0
 PASS STATIC_FROZEN gull-material-block sha=561FFD... bytes=822
 PASS STATIC_FROZEN meduzi-intro-method sha=9C7AFC... bytes=1267
