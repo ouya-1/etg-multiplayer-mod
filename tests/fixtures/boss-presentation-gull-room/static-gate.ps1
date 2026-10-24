@@ -117,6 +117,31 @@ if ($predicateMatch.Success) {
     Check 'presentation-rejects-gauge-target-missing' ((Test-GullFieldObserved $rejectTargetMissing) -eq $false) 'gaugeTarget=MISSING must reject even without an unobserved(...) prefix'
 }
 
+# #316/minos：身高口径对称判定从 wrapper 现场抽取后用合成收据驱动（正例 + 两条负例，各自可独立失败）。
+$heightSourceMatch = [regex]::Match($runText, '(?sm)^function Get-GullHeightSourceText\(\$receipt\) \{.*?^\}$')
+$heightVerdictMatch = [regex]::Match($runText, '(?sm)^function Test-GullHeightSourceSymmetric\(\$receiptA, \$receiptB\) \{.*?^\}$')
+Check 'height-source-predicate-extractable' ($heightSourceMatch.Success -and $heightVerdictMatch.Success) 'both height-source helpers are top-level functions in run.ps1'
+if ($heightSourceMatch.Success -and $heightVerdictMatch.Success) {
+    Invoke-Expression $heightSourceMatch.Value
+    Invoke-Expression $heightVerdictMatch.Value
+    function New-GullHeightSample([string]$n1) {
+        return [pscustomobject]@{ observation = [pscustomobject]@{
+            observedSeconds = 47
+            N1 = $n1
+            N2 = 'sampled(combat): x'
+            N3 = 'sampled(transition): native=none(GatlingGullIntroDoer has no phase transition; ticket cell N/A)'
+            N4 = 'sampled(death): x'
+            N5 = 'sampled(retirement): x' } }
+    }
+    $hsHost = New-GullHeightSample 'sampled(intro): introHeight=48 heightSource=gullAnimator.GetBounds'
+    $hsClient = New-GullHeightSample 'sampled(intro): introHeight=48 heightSource=replicaTable.GetBounds'
+    $hsField = New-GullHeightSample 'sampled(intro): introHeight=48 heightSource=gullDoer.boundsField'
+    $hsMissing = New-GullHeightSample 'sampled(intro): introHeight=-1 heightSource=MISSING(introHeight)'
+    Check 'height-source-symmetric' ((Test-GullHeightSourceSymmetric $hsHost $hsClient) -eq 'same-source') 'both ends derive from .GetBounds => judgeable'
+    Check 'height-source-mismatch-negative' ((Test-GullHeightSourceSymmetric $hsHost $hsField) -eq 'unobserved(gauge-method-mismatch:introHeight)') 'a non-GetBounds source => gauge-method-mismatch'
+    Check 'height-source-incomplete-negative' ((Test-GullHeightSourceSymmetric $hsHost $hsMissing) -eq 'incomplete') 'an unreachable end is incomplete, not mismatch'
+}
+
 Check 'room-variant-matcher-gate-present' ((Test-Path -LiteralPath (Join-Path $fixtureDir 'room-variant-gate.ps1')) -and (Test-Path -LiteralPath (Join-Path $fixtureDir 'room-variant-tests.cs.txt'))) 'offline room-variant matcher gate (6 positive + 1 negative control) exists'
 # #316: 驱动不得再用陈旧类型名 / 私表反射（旧实现找的类型名在产品里不存在，Instance 也不是 property）。
 # 负控：把陈旧字面量注入副本后，同一断言必须为假 —— 证明这条 token 真能变红。
@@ -126,7 +151,26 @@ function Test-GullDriverFreshTypeName([string]$text) {
 }
 Check 'driver-no-stale-type-name' (Test-GullDriverFreshTypeName $observer) 'driver resolves EtgMultiplayerPlugin.Instance as a static field'
 Check 'driver-no-stale-type-name-negative-control' (-not (Test-GullDriverFreshTypeName ($observer + [string][char]10 + '// EtgMultiplayerBosses'))) 'injecting the stale literal turns the same token false (negative control)'
-Check 'driver-no-private-table-reflection' (-not $observer.Contains('GetField("bossIntroSprites"')) 'driver reads snapshot accessors only, never the private dictionary'
+# #316/minos 收紧：正文（注释除外）**完全不出现**私表标识符，并且 GetField/GetFields 都不得取私表。
+function Get-GullDriverCode([string]$text) {
+    if ([string]::IsNullOrEmpty($text)) { return '' }
+    $lines = $text.Split([char[]]@([char]13, [char]10), [StringSplitOptions]::RemoveEmptyEntries)
+    $kept = @()
+    foreach ($line in $lines) { if (-not $line.TrimStart().StartsWith('//')) { $kept += $line } }
+    return ($kept -join [string][char]10)
+}
+function Test-GullNoPrivateTable([string]$code) {
+    if ([string]::IsNullOrEmpty($code)) { return $false }
+    $hits = @('bossIntroSprites', 'bossIntroGuns' | Where-Object { $code.Contains($_) })
+    $reflection = [regex]::Matches($code, 'GetFields?\s*\(\s*"(bossIntroSprites|bossIntroGuns)"').Count
+    return ($hits.Count -eq 0 -and $reflection -eq 0)
+}
+$driverCode = Get-GullDriverCode $observer
+Check 'driver-no-private-table-reflection' (Test-GullNoPrivateTable $driverCode) ('正文（注释除外）不含私表标识符、也不含 GetField(s) 取私表；codeBytes=' + $driverCode.Length)
+$mutatedDriver = $driverCode + [string][char]10 + 'FieldInfo f = type.GetField("bossIntroSprites", BindingFlags.Instance | BindingFlags.NonPublic);' + [string][char]10 + 'FieldInfo[] all = type.GetFields();' + [string][char]10
+Check 'driver-no-private-table-reflection-negative-control' (-not (Test-GullNoPrivateTable $mutatedDriver)) 'injecting the private-table identifier or GetFields() turns the same token red'
+Check 'driver-window-threshold-from-fixture' ($observer.Contains('GatlingGullIdentity.observationSeconds') -and -not ($observer -match 'WindowFull\([^)]*240')) 'budget comes from the fixture identity (observationSeconds), never a literal in WindowFull'
+Check 'driver-height-source-getbounds' ($observer.Contains('gullAnimator.GetBounds') -and $observer.Contains('replicaTable.GetBounds') -and $observer.Contains('gauge-method-mismatch:introHeight')) 'both ends label <member>.GetBounds and the method-mismatch marker exists'
 
 # #316: 产品侧「五处不动」= 机械断言：base 与 HEAD 逐块 bytes + sha256 必须完全相同（行尾归一化为 LF 后比较）。
 $productPath = Join-Path $root 'src/EtgMultiplayerBosses.cs'
