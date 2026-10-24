@@ -81,6 +81,7 @@ Check 'wrapper-receipt-carries-transport-verdict' ($wrapper.Contains('transportV
 Check 'wrapper-preview-waiver-policy' ($wrapper.Contains('SaveProtectionWaived=true (fixture policy, ammoconda-aligned)')) 'preview/trace states the fixture save waiver policy'
 Check 'transport-judgement-present' (Test-Path -LiteralPath (Join-Path $fixtureDir 'transport-judgement.ps1')) 'fixture-local judgement exists'
 Check 'transport-controls-present' (Test-Path -LiteralPath (Join-Path $fixtureDir 'transport-gate.ps1')) 'offline positive/negative controls exist'
+Check 'room-variant-matcher-gate-present' ((Test-Path -LiteralPath (Join-Path $fixtureDir 'room-variant-gate.ps1')) -and (Test-Path -LiteralPath (Join-Path $fixtureDir 'room-variant-tests.cs.txt'))) 'offline room-variant matcher gate (6 positive + 1 negative control) exists'
 # 4) driver must stay observation-only: default INCOMPLETE and no PASS branch
 Check 'observer-defaults-incomplete' ($observer.Contains('INCOMPLETE(read-only-sample-only)') -and -not $observer.Contains('status = "PASS"')) 'no auto PASS'
 # GO-80e return: the attach line must be emitted BEFORE the first sample line, else "attached but no
