@@ -111,22 +111,23 @@ public static class GlitchBeholsterRules   // 无 UnityEngine 依赖 ⇒ 可被 
   6. 计数器 `glitchBeholsterBodies/glitchBeholsterRooms/glitchBeholsterFailures` + 有界日志（≤8），整体 `try/catch`。
 - **不做**：`SetHealthMaximum/ForceSetCurrentHealth`（§2.4）、outline/shadow（已有 :2638-2736）、眼/瞳孔注册（`BeholsterController.cs:78-80` 属 #82 范围）、任何协议/消息改动。
 
-### 4.3 唯一共享文件改动：`src/EtgMultiplayerMod.cs` 插入 1 行（**排队中，#93 令牌**）
-- sisyphus 2026-10-25 裁决：该行**排队**，令牌在 #93（候选 90618cb 合入后立即放行）；放行前**不落 Mod.cs**。
-- 精确待插入 1 行（方法内部自带 `IsClient` 判定，故行本身不再包 `if`；插入在 `:2560` 之后、`:2563` 之前）：
+### 4.3 唯一共享文件改动：`src/EtgMultiplayerMod.cs` 插入 1 行（**已落，epoch 6**）
+- #93 已合入 main `0522972`，sisyphus 2026-10-25 放行；该行已落在 `src/EtgMultiplayerMod.cs:2563`（diff 仅 +1 行，无其它改动）。
+- 实际插入 1 行（方法内部自带 `IsClient` 判定，故行本身不再包 `if`）：
   ```csharp
               RestoreReplicaGlitchBeholsterVisuals(st);
   ```
-- 3 行上下文（`src/EtgMultiplayerMod.cs:2559-2563`，插入后行号 +1）：
+- 当前上下文（`src/EtgMultiplayerMod.cs:2561-2566`，含 #93 合入后的行号偏移）：
   ```csharp
-  2559            ConfigureEnemyHitCollider(st);
-  2560            RestoreReplicaNativeVisuals(st);
-  2561            // 多部件 Boss（Ammoconda 等）：身体节是运行时由头控制器 `Instantiate` 出来的，复制体不跑
-  2562            // 原生控制器 ⇒ 客户端只剩头。这里排一次"纯视觉补件"（见 `EtgMultiplayerReplicaParts.cs`）。
-  2563            if (IsClient) ScheduleReplicaBodyParts(st.actor);
+  2561            ConfigureEnemyHitCollider(st);
+  2562            RestoreReplicaNativeVisuals(st);
+  2563            RestoreReplicaGlitchBeholsterVisuals(st);
+  2564            // 多部件 Boss（Ammoconda 等）：身体节是运行时由头控制器 `Instantiate` 出来的，复制体不跑
+  2565            // 原生控制器 ⇒ 客户端只剩头。这里排一次"纯视觉补件"（见 `EtgMultiplayerReplicaParts.cs`）。
+  2566            if (IsClient) ScheduleReplicaBodyParts(st.actor);
   ```
 - 插入位置在 `RestoreReplicaNativeVisuals` 之后：轮廓/影子先按原生补完，故障材质再覆盖身体 renderer，顺序与原生 Start 的 :75-76 一致（outline 走子 renderer，不受影响）。
-- **非追加型共享文件改动**：diff 仅此 1 行 + 2 个新文件；执行前把精确侧写报 sisyphus。未接线期间 `RestoreReplicaGlitchBeholsterVisuals` 是"未接线的实现"，不改变任何现行行为（离线门据此报 `call-site=queued`）。
+- **非追加型共享文件改动**：diff 仅此 1 行 + 2 个新文件；侧写已报 sisyphus 并放行。接线已完成，离线门报 `call-site=wired`（wired 版本 26/26 全绿）。
 - 幂等：重复 spawn/重建复制体会再跑一次；同一 renderer 的 `.material` 返回同一实例、再赋同一 shader ⇒ 无副作用。不注册 tick、不加 Harmony patch（本票 **0 个新 Hook**）。
 
 ### 4.4 测试补强（tests/；冻结令后改为 offline-only）
@@ -153,7 +154,7 @@ public static class GlitchBeholsterRules   // 无 UnityEngine 依赖 ⇒ 可被 
 | 1 | `docs/current/issue83-prereg.md` | 改（本文件） | 计划定稿；重排/实施后追加变更记录 |
 | 2 | `src/EtgMultiplayerGlitchBeholsterRules.cs` | 新 | Unity-free 纯规则（§4.1） |
 | 3 | `src/EtgMultiplayerGlitchBeholster.cs` | 新 | 客机复制体故障段（§4.2） |
-| 4 | `src/EtgMultiplayerMod.cs` | 改 **1 行（排队 #93）** | :2560 后调用（§4.3）；非追加型共享文件，侧写报备；#93 候选 90618cb 合入后才落 |
+| 4 | `src/EtgMultiplayerMod.cs` | 改 **1 行（已落 :2563）** | 已插 `RestoreReplicaGlitchBeholsterVisuals(st);`（§4.3）；#93 合入 0522972 后由 sisyphus 放行；diff 仅 +1 行 |
 | 5 | ~~`tests/RealPlayBossPresentationGlitchBeholster.cs`~~ | **不改** | 冻结令下 arena 自造夹具判 `INVALID(fixture-noncompliant)`（§8.0），只作历史仪器；原生改走 `native-secret-flow`（§8.0），观察器待 #86 route 机制落地后再写 |
 | 6 | `tests/GlitchBeholsterMaterialRulesTests.cs` | 新 | 规则单测（真值表 + 变异） |
 | 7 | `tests/test_glitchbeholster_material_offline.ps1` | 新 | 新离线门（csc v4 + 变异 + 文本门） |
@@ -235,7 +236,7 @@ public static class GlitchBeholsterRules   // 无 UnityEngine 依赖 ⇒ 可被 
 ---
 
 ## 10. 实施顺序与门禁（本 lane）
-0. **epoch 5**：worktree ff-only 前移到 main `89bf7d2`（无 reset/stash/force）；逐条重核引用行号；patchHash 改 **merge-base 口径**。
+0. **epoch 5**：worktree ff-only 前移到 main `89bf7d2`；**epoch 6**：`git rebase 0522972`（#93 已合入），接线 1 行已落（§13.3）；patchHash 用 **merge-base 口径**。
 1. 扩权已获（Rules.cs / GlitchBeholster.cs / 2 个 tests）；**Mod.cs 1 行排队 #93**。
 2. 写 §6 的 2/3/6/7 四项（Mod.cs 不落）；每次编辑后 `git diff --stat` 自检越界=0。
 3. 离线门：`tests/test_glitchbeholster_material_offline.ps1`：冻结期 `-NoCompile` 记 `SYNTAX_OK_COMPILE_DEFERRED`，窗解除后跑全量（csc v4 编译 + 5 突变）必须 `OFFLINE_PASS`；输出只落 `build/`，记输入 SHA256。
@@ -268,14 +269,15 @@ public static class GlitchBeholsterRules   // 无 UnityEngine 依赖 ⇒ 可被 
 - 复核方法：重跑 `git log --oneline de8a41c..89bf7d2 -- src tests`、`git diff --stat`，并按 §2 的锚点逐条 `grep -n` 重读；结果：§2 全部锚点仍命中（BeholsterController.cs 只读、不在树内，天然不变）。
 - patchHash 口径变更：本票提交后改用 **merge-base**：`git diff --binary $(git merge-base main HEAD)..HEAD -- src tests` 的 sha256（只含本 lane 自己那条提交的 delta）。
 
-### 13.3 实施记录（2026-10-25，epoch 5）
-- 提交：`8181706a`（父 `89bf7d2`），`refs #83`；5 files changed, 715 insertions（src 2 新文件 + tests 2 新文件 + 本 PREREG）。
-- patchHash：`507dcfa0bcf7077917dd5c56496e666f6e7e9b5957e184a849685ae669165bf2`（**patchHash8=507dcfa0**，27308 bytes；`git diff --stat 89bf7d2..HEAD -- src tests` = 4 files, 441 insertions）。
-- 离线门：`OFFLINE_PASS items=26 failed=0`；单测 `passes=16 failures=0`；5 突变全部拒绝（详见 `docs/current/issue83-evidence.md` §2）。
-- G1' 编译门：gate worktree `<游戏根>\etgm-83-gate` @8181706a，`BUILD_EXIT=0`、error CS=0、warning CS=72、DLL sha256 `6c2b26db…e569` / 4423680 bytes、src 349 files；已 remove+prune（evidence §3）。
-- 状态：Mod.cs 1 行仍未落（#93 排队）⇒ `call-site=queued`；原生按 `NEEDS_NATIVE(route:glitch-chest-pending-route-infra)` 记账。
+### 13.3 实施记录（2026-10-25，epoch 5→6）
+- epoch 5（已被取代）：提交 `8181706a`（父 `89bf7d2`），patchHash8 `507dcfa0`（27308 bytes，4 files/441 insertions），`call-site=queued`。
+- epoch 6（当前）：`git rebase 0522972`（#82/#93 已进基线）→ 代码提交 `3497d26` + 接线提交 `4e23915`（Mod.cs 仅 +1 行，落 :2563），`refs #83`。
+- patchHash（merge-base=0522972）：`e0413711eee986473edbbdabfe258d44ec0d801224f7a2ec65211473e376c024`（**patchHash8=e0413711**，**28000 bytes**；`git diff --stat 0522972..HEAD -- src tests` = **5 files, 442 insertions**）。
+- 离线门（wired）：`OFFLINE_PASS items=26 failed=0`，`call-site=wired count=1`；单测 `passes=16 failures=0`；5 突变全部拒绝；结果 `build/issue83-material-offline-wired-4e239155/offline-result.json` sha256 `255ae8f2…4765`（3759 bytes）。
+- G1' 编译门（wired）：gate worktree `<游戏根>\etgm-83-gate` @`4e2391553da97ea0816d3fc99b7cf7f94ce2d3fa`，`BUILD_EXIT=0`、error CS=0、warning CS=72、DLL sha256 `0a6bfe1f…b5a4` / **4430336 bytes**、src 349 files、gate 内 status=0；已 remove+prune。
+- 状态：接线已生效；原生按 `NEEDS_NATIVE(route:glitch-chest-pending-route-infra)` 记账（等 #86 route 机制）。
 
 ---
 
 ## 14. 状态短句（当前）
-`L83 | 实施完成(离线门+G1') | 507dcfa0 | 需要:合并 | epoch_ack:5 | 阻塞:Mod.cs 1 行排队 #93；原生=NEEDS_NATIVE(route:glitch-chest-pending-route-infra) | rebaselined:a6b820f→de8a41c→89bf7d2, plan-updated:yes`
+`L83 | 实施完成(wired 离线门+G1') | e0413711 | 需要:合并 | epoch_ack:6 | 阻塞:原生=NEEDS_NATIVE(route:glitch-chest-pending-route-infra) | rebaselined:a6b820f→de8a41c→89bf7d2→0522972, plan-updated:yes`

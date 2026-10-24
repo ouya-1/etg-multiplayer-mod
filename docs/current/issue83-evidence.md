@@ -1,17 +1,19 @@
-# #83 故障宝箱双魔眼 —— 证据台账（epoch 5）
+# #83 故障宝箱双魔眼 —— 证据台账（epoch 6）
 
 - 票：Gitea #83（状态 **open**；本台账不声称票已关闭）
 - lane：hephaestus-83-a2；分支 `wt/83-a2`
-- 基线：main `89bf7d2ba4f7c9dd87936801f4e8b5c7bdc9cbd0`（BUILD-OK，含未验收 #84 WIP；#84 票仍 open）
-- 本票提交：`8181706a`（单个提交，`refs #83`）
-- patchHash（merge-base 口径）：`git diff --binary 89bf7d2..HEAD -- src tests` 的 sha256
-  = `507dcfa0bcf7077917dd5c56496e666f6e7e9b5957e184a849685ae669165bf2`（**patchHash8 = 507dcfa0**，27308 bytes；docs 不计）
-- 改动面（src tests）：4 files changed, 441 insertions(+), 0 deletions（`git diff --stat 89bf7d2..HEAD -- src tests`）
-  - `src/EtgMultiplayerGlitchBeholsterRules.cs` +47
-  - `src/EtgMultiplayerGlitchBeholster.cs` +132
-  - `tests/GlitchBeholsterMaterialRulesTests.cs` +79
-  - `tests/test_glitchbeholster_material_offline.ps1` +183
-- 共享文件 `src/EtgMultiplayerMod.cs`：**本提交 0 改动**（1 行接线排队 #93；候选 90618cb 合入后由 sisyphus 放行）
+- 基线：main `0522972b76b557430890bbfa4f0066d5cf138231`（#93 已合入基线，BUILD-OK）
+- 本票提交：`3497d26`（rebase 后的代码提交）+ `4e23915`（接线 1 行）+ 文档提交（均 `refs #83`）
+- patchHash（merge-base 口径）：`git diff --binary 0522972..HEAD -- src tests` 的 sha256
+  = `e0413711eee986473edbbdabfe258d44ec0d801224f7a2ec65211473e376c024`（**patchHash8 = e0413711**，28000 bytes；docs 不计）
+- 改动面（src tests）：5 files changed, 442 insertions(+), 0 deletions（`git diff --stat 0522972..HEAD -- src tests`）
+  - `src/EtgMultiplayerGlitchBeholsterRules.cs` +47（新）
+  - `src/EtgMultiplayerGlitchBeholster.cs` +132（新）
+  - `src/EtgMultiplayerMod.cs` **+1**（接线，落在 :2563）
+  - `tests/GlitchBeholsterMaterialRulesTests.cs` +79（新）
+  - `tests/test_glitchbeholster_material_offline.ps1` +183（新）
+- 历史（epoch 5，已被本页取代）：HEAD `8181706a`、patchHash8 `507dcfa0`、`call-site=queued`；
+  epoch 6 因 #93 合入 + 接线 1 行，patchHash 必然变化（不是同版复算误差）。
 
 ## 1. 实现语义（逐条对原生真源）
 
@@ -36,8 +38,9 @@
   不新增 Harmony Hook、不新增消息/opcode（`Protocol.cs:563 Revision=139` 不变）、
   不改 `src/EtgMultiplayerBeholsterCharge.cs`（主树版本为权威）、不引用旁支 `wip/84-scream2`。
 
-**未接线状态**：`src/EtgMultiplayerMod.cs` 的 1 行尚未落（#93 令牌），因此该实现当前是
-"未接线的实现"，**不改变任何现行产品行为**；离线门据此报 `call-site=queued`。
+**接线状态（epoch 6）**：#93 已合入 main 0522972、写域放行，1 行已落在 `src/EtgMultiplayerMod.cs:2563`
+（`RestoreReplicaNativeVisuals(st);` 之后），离线门报 `call-site=wired`；即合并后行为即生效，
+不再存在"合了但不生效"的模糊状态。
 
 ## 2. 离线门（可复跑）
 
@@ -45,18 +48,19 @@
 
 ```
 pwsh -NoProfile -File tests/test_glitchbeholster_material_offline.ps1 \
-  -Out build/issue83-material-offline-de8a41c-89bf7d2
+  -Out build/issue83-material-offline-wired-4e239155
 ```
 
 结果：`MATERIAL-OFFLINE PASS status=OFFLINE_PASS items=26 failed=0`（exit 0）
 
 - AST：1 项；文件存在：1 项；规则常量：2 项；实现锚点：8 项；禁项：6 项；接线点：1 项；
   csc 编译+运行：2 项；5 条突变：5 项。
+- **接线点：`PASS call-site: wired=True count=1`**（wired 版本；queued 版本已作废）。
 - 单测：`SUMMARY passes=16 failures=0`（16 条断言：2 常量 + 9 房名 + 5 ShouldApply 真值表）。
 - 5 条突变全部被拒绝（编译通过但运行 exit≠0 且有 `FAIL` 行）：
   drop-client-gate / drop-controller-gate / contains-room-name / shader-name-drift / null-room-accepted。
-- 输出身份：`build/issue83-material-offline-de8a41c-89bf7d2/offline-result.json`
-  sha256=`a4ee87d790dc4eee99c231a904d14745ac397e3833ac63cb1ef9890f05e68110`（3817 bytes）。
+- 输出身份：`build/issue83-material-offline-wired-4e239155/offline-result.json`
+  sha256=`255ae8f2015d837d8353ae1baf5947de7e36f3c1c0d73bef6160fb0a4a6c4765`（3759 bytes，26 items）；同目录另有本轮原始日志 `build/lane-83-a2/material-gate-4e239155.log`。
 - 输入身份（sha256 / bytes）：
   - `src/EtgMultiplayerGlitchBeholsterRules.cs` `b48e68b711784d6a7e3023280e20054a504c87f7153ff9c019b03ad503558ca4` / 2811
   - `src/EtgMultiplayerGlitchBeholster.cs` `3acab26b85929ddd2ad5e52ec4d873c418a3ba036da6fba5c2821528e9abb7d9` / 7325
@@ -66,16 +70,16 @@ pwsh -NoProfile -File tests/test_glitchbeholster_material_offline.ps1 \
 ## 3. G1' 合并前编译门（sisyphus 2026-10-25 要求）
 
 - gate worktree：`G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-83-gate`
-  （`git worktree add --detach … 8181706a`；先 `New-Item -ItemType Directory -Force <gate>\build`）
+  （`git worktree add --detach … 4e2391553da97ea0816d3fc99b7cf7f94ce2d3fa`；先 `New-Item -ItemType Directory -Force <gate>\build`）
 - 命令：`pwsh -NoProfile -File <gate>/build_and_run.ps1 -BuildOnly`
 - 读数：
   - **BUILD_EXIT = 0**，`BUILD-OK NOT-DEPLOYED`
   - error CS = **0**
   - warning CS = **72**（均为既有未使用字段/未赋值字段类，本票新增文件 0 warning）
-  - DLL：`<gate>\build\EtgMultiplayerMod.dll`，sha256=`6c2b26db3c71bc8adcac538fd03fe9e052f0eaab5bd4bb7df47cf43939ece569`，**4423680 bytes**
-  - src 文件数 = **349**（main 89bf7d2 为 347，本票 +2）
-  - gate HEAD=`8181706a`，构建后 `git status --porcelain` = 0 项
-- 日志已归档：`build/lane-83-a2/g1-build-8181706a.log`（11515 bytes）。
+  - DLL：`<gate>\build\EtgMultiplayerMod.dll`，sha256=`0a6bfe1f1c5ea06a1fe0cb03be21a97944d64f8f8e948a63ab2556896ec7b5a4`，**4430336 bytes**
+  - src 文件数 = **349**（main 0522972 为 347，本票 +2）
+  - gate HEAD=`4e23915`，构建后 `git status --porcelain` = 0 项
+- 日志已归档：`build/lane-83-a2/g1-build-4e239155.log`。
 - gate worktree 已 `git worktree remove --force` + `git worktree prune`（已从 `git worktree list` 消失）。
 
 ## 4. 原生状态（本台账不写原生 PASS）
@@ -93,5 +97,5 @@ pwsh -NoProfile -File tests/test_glitchbeholster_material_offline.ps1 \
 
 - 证明：实现与原生三句表现逐字同构；不触碰血量/协议/旁支；两具走 `renderer.material` 实例因而互不串；
   规则真值表在 5 类常见退化下会被离线门拒绝；候选在干净 gate worktree 可 0 error 编译。
-- **不证明**：未实机验证客机画面（接线未落 + 原生冻结）；未验证真实隐藏路线；未验证眼/触手/音效（#82）。
+- **不证明**：未实机验证客机画面（原生全量冻结 + #86 route 未落地；接线虽已落但未跑原生）；未验证真实隐藏路线；未验证眼/触手/音效（#82）。
   因此本票不能据此判 PASS，只能作为"代码与离线门证据"，等待 Mod.cs 放行 + #86 route 机制后补原生。
