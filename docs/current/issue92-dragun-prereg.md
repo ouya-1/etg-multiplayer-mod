@@ -9,7 +9,7 @@
 | 基线状态 | main 含 #84 的 20 个 src WIP（用户授权合入，**#84 未验收、票仍 open**）与 #82 的 `src/EtgMultiplayerBeholsterChildren.cs`（BUILD-OK） |
 | 上游 | sisyphus（计划/签章/合入协调），minos（tests 签章），prometheus（原生执行，独占窗口） |
 | 本 lane 边界 | 定位 + 计划 → 产品实现 + 离线测试 + 合规夹具规划；不部署、不启动游戏、不跑原生、不合并、不改票面、不联系他人 |
-| 状态行 | `L92 | minos PASS(已按 7 条做文本修正)+G1'通过 | patchHash8 6091bc6a / 55,124 B / 12 文件 | 需要:签章/原生 | epoch_ack:10 | 阻塞:原生冻结 + #86 -CompileOnly 门` |
+| 状态行 | `L92 | 候选待签章(pin 夹具 + N1–N5 绑定) | patchHash8 efa5bb0e / 35,990 B / src+tests 6 文件(+1 docs) | 需要:minos 签章 | epoch_ack:23 | 阻塞:无（报后冻结）` |
 
 > **基线声明（随证据保留）**：本计划基线含未验收的 #84 WIP（票仍 open）。若 #84 被判失败/回退，本计划中引用 `src/EtgMultiplayerBosses.cs`/`src/EtgMultiplayerMod.cs` 现状的行号需按当时 main 重新核对；产品改动只依赖 Dragun 原生组件与既有 0x70/0xAD/0xBB/0xAF 通道，不依赖 #84 的 Meduzi 专用分支。
 >
@@ -77,6 +77,10 @@
 **缺口事实（本 lane 选定路径）**：`grep -n "FadeToColor|ambientLight|customAmbient" src/**` 在 HEAD **0 命中**（`EtgMultiplayerBossDeathView` 只直写 `Pixelator.fade/FadeColor`，不调 `FadeToColor`，也不碰环境光）。因此普通枪龙 **N3 濒死转场的白闪**（`DraGunController.cs:421,439`）与 **环境光抬升**（`DragunCracktonMap.cs:42-58`）在客机不会发生：客机不闪白、房间保持原亮度。死亡段的两次白闪已由 0xAF 覆盖，不重复实现。
 
 **同时确认的“非缺口”**（不得再声明为缺口）：`UNCOVERED(product-gap:client-boss-intro-gull-only)` 这一既有声明与 HEAD 不符——0x70 的 body/color/zoom/位置/血条对**所有** boss 都写（`Bosses.cs:462-506,545-564`），Gull 专属仅是入场替身 sprite+gun+羽毛；probe 之所以读到 `clientBodyFrames=0`，是因为它读的是 `EnemyState.visible`（姿态车道字段）而不是复制体的真实 renderer。
+
+> **脚注（token 名沿用历史命名）**：`UNCOVERED(product-gap:client-boss-intro-gull-only)` 的 token 名沿用历史命名 `gull-only`；**实际语义 = 该 Boss 无专属客机入场通道、通用回放仅对 GatlingGull 生效**。
+> **实测：现有两条客机入场通道**——Meduzi（`src/EtgMultiplayerBosses.cs:880-886` `TryStartClientMeduziIntro`，门槛 `MeduziIntroDoer`，调用点 `:598`）与 GatlingGull（`:199` bit3 仅 `gull != null` 置位、`:223-229` 只有 `gullAnimator` 填 `introSprite/introPosition/introHeight`、`:599` `(flags & 9) != 9` 早退）；**High Dragun 走第三条：0xBB 专属车道（§3.5）**。
+> **更正**：若任何票/文档写「专属只有 Gorgun」，那是错的（专属入口是 **Meduzi**）；`grep -c Gorgun src/EtgMultiplayerBosses.cs` = **0**，Gorgun 在 `Bosses.cs` 无专属入口。
 
 ### 1.5 本 lane 选择与不做项
 
@@ -231,6 +235,38 @@
 
 ---
 
+### 3.5 客机入场回放入口自证（**B 类：本 Boss 有专属实现**）
+
+Lead 裁定：所有 Boss 票必须在 PREREG 就近判据表写清「客机入场回放入口」，二选一（A 通用 Gull-only / B 专属实现）。**本票为 B**，自证如下（全部来自 grep，不猜）。
+
+**先证 0x70 通用回放只对 GatlingGull 成立**（`src/EtgMultiplayerBosses.cs`）；另有 **Meduzi 专属入口** `TryStartClientMeduziIntro`（`:880-886`，门槛 `MeduziIntroDoer`，调用点 `:598`），与本票无关：
+
+| 行号 | 摘录 | 含义 |
+| --- | --- | --- |
+| `:195` | `: gull != null && (bool)GullIntroRunning.GetValue(gull);` | 入场「正在播」判定只在拿到 Gull 组件时成立 |
+| `:200` | `\| (actor.sprite.renderer.enabled ? 4 : 0) \| (gull != null ? 8 : 0));` | flags **bit3（8）只在 `gull != null` 置位** |
+| `:223-229` | `if (gull != null && gull.gullAnimator != null) { … frame.introSprite = sprite.spriteId; frame.introPosition = …; frame.introHeight = …; }` | `introSprite/introPosition/introHeight` **只有 Gull 才填** |
+| `:599` | `if ((frame.flags & 9) != 9) { DestroyBossIntroActors(frame.id); return; }` | 客机入场回放**要求 bit0+bit3 同时置位**（Gull 专属） |
+| `:802` | 同名 `(frame.flags & 9) != 9` 早退 | phase 映射同属 Gull 专属 |
+
+⇒ 走 0x70 通用路径的 Boss，客机入场段**没有素材**（这正是 A 类票要记 `UNCOVERED(product-gap:client-boss-intro-gull-only)` 的原因）。
+
+**本 Boss（High Dragun）有自己的客机入场实现：独立 0xBB 车道，不走 0x70 flags 分支**：
+
+| 文件:行号 | 摘录 | 作用 |
+| --- | --- | --- |
+| `src/EtgMultiplayerDragunIntroWire.cs:10` | `public const byte Message = 0xBB;` | 专属消息（与 `Bosses.cs` 的 0x70 flags bit3 无关） |
+| `src/EtgMultiplayerDragunIntroWire.cs:24,26` | `KindAmbient = 2, KindFade = 3` / `ScreenAmbientId = 1, ScreenFadeId = 2` | 入场/濒死的精灵、粒子与屏幕记录 |
+| `src/EtgMultiplayerDragunIntroWire.cs:120-141` | kind 白名单 + 按 kind 的保留位校验 | 0xBB 记录的合法性 |
+| `src/EtgMultiplayerDragunIntroCapture.cs:108` | `DragunIntroWire.Part[] screen = capture.sampler.SampleScreen(capture.actor);` | 主机侧采集 IntrDummy/TransitionDummy/DeathDummy 与屏幕状态 |
+| `src/EtgMultiplayerDragunIntroTransport.cs:158` | `stream.View.YieldToDeathView = delegate { return bossDeathView != null; };` | 客机重放让路 0xAF |
+| `src/EtgMultiplayerDragunIntroVisual.cs:90,96` | `ApplyScreenAmbient(part); … ApplyScreenFade(part);` | 客机应用环境光/淡入 |
+| `src/EtgMultiplayerDragunIntroVisual.cs:116-117,155-162` | `RestoreScreenAmbient/RestoreScreenFade` | 记录消失或 dispose 时复原 |
+| `src/EtgMultiplayerWorld.cs:343` | `\|\| type == DragunIntroWire.Message` | 世界层把 0xBB 路由到 DragunIntro 车道的客机重放 |
+
+**结论（B）**：High Dragun 的客机入场由上述 `DragunIntroWire/Capture/Transport/Visual` 四个文件实现的 **0xBB 专属车道**回放，**不依赖** `Bosses.cs` 的 `gull != null` 分支；因此本票窗判据**不**记 `UNCOVERED(product-gap:client-boss-intro-gull-only)`，入场段可按 0xBB 收据判读。**本自证交 minos 核。**
+
+---
 ## 4. 三处断言改动（改前/改后判据差异 + 为什么不是放宽）
 
 ### 4.1 删除三眼断言（`tests/RealPlayBossPresentationDragun.cs:1450-1451`）
@@ -436,4 +472,90 @@ new_fixture.ps1 -BossSlug dragun -Issue 92 -BossGuid 465da2bb086a4a88a803f79fe3a
 
 ---
 
-`rebaselined:a6b820f→de8a41c→89bf7d2→a081604, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation, §9.8 minos text fixes, §9.9 fixture + compile-only precheck)`
+### 9.10 main 链路预检与 N1–N5 只读绑定（2026-10-25，base = main 69bcc85）
+
+**基线**：`git rebase 69bcc85` 后 HEAD **`4462d8c`**（只 rebase，无内容改动）；构建在 game-root 临时 worktree `etgm-92-run`@4462d8c，`build/` 预建。
+
+| 构建读数 | 值 |
+| --- | --- |
+| `build_and_run.ps1 -BuildOnly` | `BUILD-OK NOT-DEPLOYED` |
+| 产品 DLL | 4,468,736 B，sha256 `da940e10f0d37e1ff566f51f31c52113922ea7507c06af12f6422e48897f3ce3`，构建时刻 `2026-10-25T04:34:20+08:00` |
+| `product-compile.rsp` | sha256 `7dbe8c2840bd5f717ff27683184cf8d61b19a164cdee9433a96b1d6cabbc7411`，354 个 `.cs` 条目 |
+
+**用 main 的 `tests/run_real_play_probe.ps1 -CompileOnly` 实测**（`compile-only-result.json` 原始字段）：
+
+| 场景 | 结果 |
+| --- | --- |
+| 仅 probe | `COMPILE_ONLY_SOURCES=132`、`COMPILE_ONLY_FIXTURE_INCLUDED=False`、`status=COMPILE_OK`、`cscExit=0`，输出 5,301,760 B / sha256 `a17ade40aa71e511dad1455a629e8077d40301647d0b81ee7cffb46d7b1062e3` |
+| probe + 夹具 driver（模板 stub） | `COMPILE_ONLY_SOURCES=133`、`COMPILE_ONLY_FIXTURE_INCLUDED=True`、`status=COMPILE_OK`、`cscExit=0`，5,303,296 B / `69374ea6…5df9` |
+| probe + 夹具 driver（N1–N5 绑定，首次） | `COMPILE_FAILED`、`cscExit=1`、`sources=133`：`CS1061 Dungeonator.CellArea 不含 name`（我误用 `room.area.name`） |
+| probe + 夹具 driver（改 `room.GetRoomName()` 后） | **`COMPILE_ONLY_SOURCES=133`**、**`COMPILE_ONLY_FIXTURE_INCLUDED=True`**、**`status=COMPILE_OK`**、**`cscExit=0`**，输出 5,314,048 B / sha256 `c864b18e56225980b48fbcc7a7668c11cad4b980d3fe503c41c99b62e87a44c0`（`decompiled/Dungeonator/RoomHandler.cs:774` 提供 `GetRoomName()`） |
+
+→ **`UNCOVERED(route:probe-offline-compile)` 在 main runner 上关闭**（上表末行即关闭依据）；首次失败读数一并留档，不隐藏。
+
+### 9.10.1 濒死/心脏/裂纹：观测量与阈值出处（引用原生行号）
+
+| 观测量 | 原生实现（行号） | 本 lane 的读取方式（只读） |
+| --- | --- | --- |
+| 濒死触发 | `NearDeathTriggerHealth = 150f`（`decompiled/DraGunController.cs:23`）；`if (!isAdvanced && !IsNearDeath && healthHaver.GetCurrentHealth() <= NearDeathTriggerHealth)`（`:204`） | 记录 `bpDrController.IsNearDeath`、`hpFirst/hpLast/hpMax`；不写玩法状态 |
+| 濒死白闪（两段） | `IsNearDeath = true`（`:420`）→ `Pixelator.Instance.FadeToColor(0.01f, Color.white)`（`:421`）→ `FadeToColor(1f, Color.white, reverse: true)`（`:439`） | 读 `Pixelator.Instance.fade` 与 `FadeColor`（get/set 见 `decompiled/Pixelator.cs:75,351-357`；shader 每帧写入 `:1926-1936`），记 `whiteFlashMin`；**不写 fade** |
+| 心脏转场（hit_react→roar） | `m_transitionDummy.Play("hit_react")`（`:443`）→ `Play("roar")`（`:450`），期间 `IsTransitioning=true`；`m_transitionDummy` 取自 `transform.Find("TransitionDummy")`（`:119`） | 记 host `transitionClip`/`transitionDummyId`、`transitionFrames`、`IsTransitioning` 帧数；client 从 0xAD child view 读同名 dummy 的 `spriteId` |
+| 裂纹切换（crackton） | `aiActor.GetComponent<DragunCracktonMap>().ConvertToCrackton()`（`:451`）；实现 `decompiled/DragunCracktonMap.cs:36`（换 crack 贴图/材质） | 逐帧读身体 sprite 材质 `_CharAmount`/`_CrackAmount`（crackton 与死亡 ramp 都会替换 renderer.material，故每帧现取，不缓存） |
+| 音乐切换（G2 音频，本 lane 不覆盖） | `DungeonMusicController.SwitchToDragunTwo()`（`:440`，另见 `:503`） | 不采样、不声称覆盖（§8 保留边界） |
+| 裂纹死亡段 | `DraGunDeathController`：`LerpCrackEmission`（`decompiled/DraGunDeathController.cs:49`）、`LerpCrackColor`（`:63`）、`OnDeathExplosionsCR`（`:78`） | 记 `hostDead`、`deathClip`（DeathDummy 片段）、`crackMax`、`deathFadeMin`、0xAF `deathView`、`bridgeTerminal` |
+| 复原/退役 | 产品侧复原在 `EtgMultiplayerDragunIntroVisual.ApplyScreenAmbient/ApplyScreenFade` 的 dispose 路径 | 记 `ambientRestoredDelta`（末-首）、`fadeLast`、`hostRetired`/`clientRetired`、`barVisible` |
+
+**N1–N5 绑定（`tests/fixtures/boss-presentation-dragun-room/RealPlayBossPresentationDragun.cs`，319 行，未提交）**：
+
+| 单元 | 记录内容 |
+| --- | --- |
+| N1 入场 | `BossFixtureIntroSeen` 及起止帧、host `introClip`/`introDummyId`、`hostBodyOffFrames`、client phase/intro sprite 数、client `introDummyId`/`introFrames` |
+| N2 普通形态 | host 身体片段名与 `bodyOn` 帧数、`_CrackAmount`/`_CharAmount` 最大、shadow、client `bodyOn` 帧数与 replica crack 最大 |
+| N3 濒死/心脏 | `nearDeathSeen/nearDeathFrames`、`transitionFrames`、`transitionClip`/`transitionDummyId`、`whiteFlashMin`、`ambientFirst/Max`、client 对应读数 |
+| N4 裂纹死亡 | `hostDead`、`deathClip`/`deathDummyId`、`crackMax`、`deathFadeMin`、`deathView`、`bridgeTerminal`、hp 首末、client 退役 |
+| N5 退役/复原 | host/client 退役、`ambientRestoredDelta`、`clientAmbientRestoredDelta`、`fadeLast`、`barVisible`、样本数 |
+
+- **约束**：driver 只读；不生成/不瞬移/不传送/不清普通房/不跑 `RunFloorProgression`；`status` 恒为 `INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)`，**无 PASS 分支**。
+- **尚未提交**：等 #86 的 `pinBossRoom`/`seed` 合入 main 后，用 main 生成器给夹具补这两字段 → 重跑 `-CompileOnly` → 一次提交并报六项（报前冻结）。
+
+---
+
+### 9.11 pin 落地后的最终预检（2026-10-25，base = main `32ed5e5`）
+
+- rebase 到 **`32ed5e5`**（epoch 23，pin 提交 `4451644` 已在 main 历史），HEAD 变为 `46d4707`（仅 rebase，无内容改动）。
+- 夹具用 **main 的** `new_fixture.ps1`（含 `-Seed` / `-PinBossRoom`）重生成：`… -Seed 892748981 -PinBossRoom`；实测 `fixture.json`：`seed=892748981`、`pinBossRoom=true`、`targetFloor=5`、`expectedRoom.name=DraGunRoom01`、`bossGuid=465da2bb086a4a88a803f79fe3a27677`；`run.ps1` 仍 `FloorCount = 2`。
+
+**pin 与第 5 层交互（必报项）**——直接调用 main 的 `Get-BossRoutePlan`（只读，不启动游戏）：
+
+| 字段 | 值 |
+| --- | --- |
+| `PinBossRoom` | **True** |
+| `Seed` | 892748981 |
+| `SeedBaseline` | **unknown**（确认种子表当前仅 `2:892748981 = MeduziRoom01`，第 5 层无确认项；`pinBossRoom=true` 时按设计**不阻断**） |
+| `SeedRoom` | 空 |
+| `RoutePlanSha256` | `47631c24683408d6b80562e5085c19e94c58adf9a74c0ba3361a73f5bbe2e05c` |
+| `Route.steps` | 2（`elevator@5` → `boss-door@5`） |
+
+- **未出现** `INVALID(fixture:pin-unsupported-floor)` / `pin-resolve-failed` / `pin-audit-failed`：夹具与 route 在 5 层通过静态校验；**第 5 层 tileset 的实际解析由原生 `GetNextTileset`/`GetTargetLevelIndexFromSavedTileset` 链在窗内发生**，本 lane 不预判、不做原生结论。
+- `-RoutePlan` 传夹具自身 `route.json`（`Get-BossRoutePlan` 要求其与 `fixture.route` 逐字段相等，实测通过）。
+
+**构建（新身份，gate worktree @`12843ad`（最终提交），`build/` 预建）**：
+
+| 项 | 值 |
+| --- | --- |
+| `build_and_run.ps1 -BuildOnly` | `BUILD-OK NOT-DEPLOYED`（error CS=0，warning CS=72） |
+| 产品 DLL | **4,468,736 B**，sha256 `7b911846354929a0b7694197029a8819f05f7fbbf0224e4bb04312fab1b84e53`，构建时刻 `2026-10-25T04:51:48+08:00` |
+| `product-compile.rsp` | **48,968 B**，sha256 `7dbe8c2840bd5f717ff27683184cf8d61b19a164cdee9433a96b1d6cabbc7411`，354 个 `.cs` 条目 |
+
+**main runner `-CompileOnly` 重跑（最终 HEAD，含 N1–N5 driver + pin 夹具 + `-RoutePlan`）**：
+
+| 场景 | 原始读数 |
+| --- | --- |
+| 仅 probe | `COMPILE_ONLY_SOURCES=132`、`COMPILE_ONLY_FIXTURE_INCLUDED=False`、`cscExit=0`；5,307,392 B / `7a8b143122555cd77d28d01595225a826555a05cceba571910294116a44bc140` |
+| probe + pin 夹具 driver + `-RoutePlan` | **`COMPILE_ONLY_SOURCES=133`**、**`COMPILE_ONLY_FIXTURE_INCLUDED=True`**、**`cscExit=0`**（`status=COMPILE_OK`）；5,319,168 B / `7674af8b229bff53ad33aed01ad79e0d30c06cf1a0772d5f2fe4e71d34cd0ab5`；product sha256 `7b911846…4e53` |
+
+- 提交后**冻结**：不再 amend/rebase/提交，等 minos 签章与 sisyphus 合入。
+
+---
+
+`rebaselined:a6b820f→de8a41c→89bf7d2→a081604→ae8ab8a→69bcc85→32ed5e5, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation closed, §9.8 minos text fixes, §9.9 fixture, §9.10 main-runner precheck + N1-N5 bindings, §9.11 pin + final precheck)`

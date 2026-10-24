@@ -5,6 +5,8 @@
   "bossType": "Dragun",
   "bossGuid": "465da2bb086a4a88a803f79fe3a27677",
   "targetFloor": 5,
+  "seed": 892748981,
+  "pinBossRoom": true,
   "expectedRoom": {
     "name": "DraGunRoom01",
     "guid": null
