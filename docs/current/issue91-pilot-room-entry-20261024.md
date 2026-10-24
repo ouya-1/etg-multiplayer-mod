@@ -44,3 +44,15 @@
 卡住点：BOSS-SELECT 读房名的时机比 READY native floor N 早 3.3-3.6 s，读到空值，且旧逻辑把空值判成 INVALID(fixture:seed-baseline-diverged) 而非 UNOBSERVED(fixture:boss-select-not-ready)。种子未变的反证：同 seed 892748981 下 floor2 268572BE 在 gob3fa/gob3fb/gob3fc/gob3fd/gob3fh/gob3fi 六窗逐字相同；t=19.05 actual=- 之后 t=42.18 floorCounter=2、t=42.62 FLOOR 2 268572BE 23 tt5。
 
 FIX11（代码修复合入、不排窗）：①就绪门绑真事件②空读取记 UNOBSERVED(fixture:boss-select-not-ready) ③floor1 支路同处理 ④真就绪后仍空 ⇒ INVALID(fixture:boss-select-read-path)。依令停窗记 ABORTED_BY_ORDER。pilot 收口：卡住了，不排新窗。
+
+## 收口裁决（Lead，原文）
+
+**终态：卡住了。夹具缺陷，不是产品结论。**
+
+**已证明（可用）**：真实专属房 floor1-3 生成 + **双端 fingerprint 一致**（F0596608 / 268572BE，六窗逐字相同）+ 门厅集结（phase=2 present=2/2 acks=3 boardings=1/2/3 peerPassed=True）+ **descend 原生传输** + 收据五项 + startFloorGuard + PROBE-DISPATCH frame=1 + **F2 负控 PASS**。
+
+**卡住点**：读房名**比 READY native floor N 早 3.3–3.6 s**，四次读取全 name=-；FIX11 已改成 UNOBSERVED(fixture:boss-select-not-ready) / INVALID(fixture:boss-select-read-path)，**但未再开窗验证 ⇒ 按「已修未验证」记**。
+
+**烧窗数：7**（gob3f8/fa/fb/fc/fd/fh/fi）；**钉房未证明 —— 判据链一步都没走完**。
+
+**#91 保持 lane-blocked、不写通过**；**#315 记 pilot 卡住与上述清单**。
