@@ -51,6 +51,11 @@ $arguments = [ordered]@{
 }
 if ($Seed -gt 0 -and [int]$config.seed -ne $Seed) { throw 'Seed argument contradicts fixture.json.' }
 if ($BossPresentationFixturePinBossRoom -and -not [bool]$config.pinBossRoom) { throw 'Pin switch contradicts fixture.json.' }
+if ($null -ne $config.PSObject.Properties['postKillHoldSeconds']) {
+    $postKillHold = [int]$config.postKillHoldSeconds
+    if ($postKillHold -lt 1 -or $postKillHold -gt 120) { throw 'INVALID(fixture:post-kill-hold-invalid)' }
+    $arguments.BossPresentationFixturePostKillHoldSeconds = $postKillHold
+}
 if ($null -ne $config.PSObject.Properties['seed'] -and [int]$config.seed -gt 0) { $arguments.Seed = [int]$config.seed }
 $env:ETGM_BOSS_PRESENTATION_OBSERVE_ONLY = if ($ObserveOnly) { "1" } else { "0" }
 $files = @(

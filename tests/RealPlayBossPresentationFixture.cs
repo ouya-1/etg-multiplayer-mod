@@ -137,7 +137,23 @@ public sealed partial class RealPlayProbe
     private const float BossFixtureIntroBudget = 150f;
     private const float BossFixtureKillBudget = 180f;
     private const float BossFixtureOverallBudget = 600f;
-    private const float BossFixturePostKillHold = 4f;
+    private const float BossFixturePostKillHoldDefault = 4f;
+    private float BossFixturePostKillHoldSeconds
+    {
+        get
+        {
+            string raw = Arg("-etgm-boss-post-kill-hold-seconds");
+            int parsed;
+            if (string.IsNullOrEmpty(raw)) return BossFixturePostKillHoldDefault;
+            return int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed)
+                ? (float)parsed : -1f;
+        }
+    }
+    private bool BossFixturePostKillHoldValid()
+    {
+        float seconds = BossFixturePostKillHoldSeconds;
+        return seconds >= 1f && seconds <= 120f;
+    }
     private const int BossFixtureShotHz = 10;
     private bool BossPresentationFixtureObservationMode;
     private float BossFixtureObserveUntil;
@@ -204,6 +220,9 @@ public sealed partial class RealPlayProbe
     private int BossFixtureX70Flags;
     private bool BossFixtureHealthZero;
     private string BossFixtureHealthZeroSource = "-";
+    private string BossFixtureFixtureHealth = "MISSING(fixtureHealth)";
+    private string BossFixtureFixtureHealthRequested = "MISSING(fixtureHealthRequested)";
+    private string BossFixtureFixtureHealthNoRefill = "MISSING(fixtureHealthNoRefill)";
     private int BossFixtureHealthZeroFrame = -1;
     private bool BossFixtureDeathChain;
     private bool BossFixtureKillCam;
@@ -364,6 +383,16 @@ public sealed partial class RealPlayProbe
     {
         Log("BOSS-FIXTURE " + line);
         Logger.LogInfo("BOSS-FIXTURE " + line);
+    }
+
+    // #85/#86 capability: the driver supplies the fixture-health triple explicitly; a missing
+    // call keeps MISSING(<field>) in the receipt instead of inventing 0/false. This is the
+    // collection channel only, not #316's per-frame instrumentation.
+    private void BossFixtureProvideFixtureHealth(float health, float requested, bool noRefill)
+    {
+        BossFixtureFixtureHealth = health.ToString("0.0", CultureInfo.InvariantCulture);
+        BossFixtureFixtureHealthRequested = requested.ToString("0.0", CultureInfo.InvariantCulture);
+        BossFixtureFixtureHealthNoRefill = noRefill ? "true" : "false";
     }
 
     private void BossFixtureFail(string status, string detail)
@@ -1247,8 +1276,8 @@ public sealed partial class RealPlayProbe
         // stream still has to be broadcast and consumed by the client. The hold changes no gameplay
         // (the room is already clear), it only keeps the authority process alive as a normal session.
         BossFixtureLogBoth("post-kill hold role=A seconds="
-            + BossFixturePostKillHold.ToString("0", CultureInfo.InvariantCulture));
-        float holdUntil = Time.realtimeSinceStartup + BossFixturePostKillHold;
+            + BossFixturePostKillHoldSeconds.ToString("0", CultureInfo.InvariantCulture));
+        float holdUntil = Time.realtimeSinceStartup + BossFixturePostKillHoldSeconds;
         while (Time.realtimeSinceStartup < holdUntil)
         {
             BossShotsTick(BossFixtureRoom,
@@ -1475,7 +1504,7 @@ public sealed partial class RealPlayProbe
         CombatTrigger(false);
         // The terminal event and its shatter can arrive in the same frame the loop ends.  Hold the
         // screenshot series open briefly so the death pixels are actually captured before cleanup.
-        float clientShotHoldUntil = Time.realtimeSinceStartup + BossFixturePostKillHold;
+        float clientShotHoldUntil = Time.realtimeSinceStartup + BossFixturePostKillHoldSeconds;
         while (Time.realtimeSinceStartup < clientShotHoldUntil)
         {
             BossShotsTick(BossFixtureRoom,
@@ -1667,6 +1696,9 @@ public sealed partial class RealPlayProbe
                         "fingerprint", BossFixturePinAuditFingerprint,
                         "placed", BossFixturePinAuditPlaced,
                         "how", BossFixturePinAuditHow)),
+                "fixtureHealth", BossFixtureFixtureHealth,
+                "fixtureHealthRequested", BossFixtureFixtureHealthRequested,
+                "fixtureHealthNoRefill", BossFixtureFixtureHealthNoRefill,
                 "dungeonSha", BossFixtureDungeonShaState);
             Dictionary<string, object> transportInfo = ChancebulonObject(
                 "transport", BossFixtureTransport,
@@ -1821,7 +1853,14 @@ public sealed partial class RealPlayProbe
             + " cameraView=" + BossFixtureCameraView
             + " slot=" + BossFixtureSlot
             + " budget=" + BossFixtureOverallBudget.ToString("0", CultureInfo.InvariantCulture)
-            + " pin=" + (BossFixturePinBossRoom ? "on seed=" + BossFixtureSeed + " seedBaseline=" + BossFixtureSeedBaseline : "none"));
+            + " pin=" + (BossFixturePinBossRoom ? "on seed=" + BossFixtureSeed + " seedBaseline=" + BossFixtureSeedBaseline : "none")
+            + " postKillHold=" + BossFixturePostKillHoldSeconds.ToString("0", CultureInfo.InvariantCulture));
+        if (!BossFixturePostKillHoldValid())
+        {
+            BossFixtureFail("INVALID(fixture:post-kill-hold-invalid)",
+                "-etgm-boss-post-kill-hold-seconds must be 1..120; got " + (Arg("-etgm-boss-post-kill-hold-seconds") ?? "<missing>"));
+            yield break;
+        }
         yield return BossFixtureFlow();
         BossFixtureEvidence();
         BossFixtureLogBoth("done role=" + role
