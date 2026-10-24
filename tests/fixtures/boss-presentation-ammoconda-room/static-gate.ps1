@@ -1,0 +1,44 @@
+#Requires -Version 7.0
+# One-off static compliance gate for a named boss fixture (issue 85).
+# Scans ONLY the fixture-local driverFiles: direct-spawn / warp shortcuts must not exist there.
+param([string]$Root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path, [string]$Out = '')
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path -LiteralPath $Root).Path
+$fixtureDir = $PSScriptRoot
+$id = Split-Path -Leaf $fixtureDir
+$config = Get-Content -LiteralPath (Join-Path $fixtureDir 'fixture.json') -Raw | ConvertFrom-Json
+$checks = [Collections.Generic.List[object]]::new()
+$failed = [Collections.Generic.List[string]]::new()
+function Check([string]$Name, [bool]$Pass, [string]$Detail = '') {
+    $checks.Add([ordered]@{name=$Name;pass=$Pass;detail=$Detail})
+    if (-not $Pass) { $failed.Add($Name) }
+}
+Check 'test-id-matches-directory' ($config.testId -eq $id) ("fixture=" + $config.testId + " dir=" + $id)
+Check 'mode-native-elevator' ($config.mode -eq 'native-elevator-direct-boss-room') ([string]$config.mode)
+Check 'target-floor-native' ([int]$config.targetFloor -ge 1 -and [int]$config.targetFloor -le 5) ([string]$config.targetFloor)
+$driverFiles = @($config.driverFiles)
+Check 'driver-files-declared' ($driverFiles.Count -gt 0) ("count=" + $driverFiles.Count)
+Check 'legacy-direct-spawn-driver-excluded' (-not ($driverFiles -match 'RealPlayBossPresentationAmmocondaCase')) ($driverFiles -join ',')
+$forbidden = 'AIActor\.Spawn|WarpToPoint|Teleport'
+foreach ($relative in $driverFiles) {
+    $path = [IO.Path]::GetFullPath((Join-Path $root $relative))
+    Check ('driver-file-exists:' + $relative) (Test-Path -LiteralPath $path)
+    if (-not (Test-Path -LiteralPath $path)) { continue }
+    $text = [IO.File]::ReadAllText($path)
+    $hit = [regex]::Matches($text, $forbidden)
+    Check ('no-direct-transport:' + $relative) ($hit.Count -eq 0) ("hits=" + $hit.Count)
+}
+$wrapper = [IO.File]::ReadAllText((Join-Path $fixtureDir 'run.ps1'))
+Check 'wrapper-binds-fixture-floor' ($wrapper.Contains('BossRoomTargetFloor = [int]$config.targetFloor')) 'run.ps1:26'
+Check 'wrapper-binds-room-name' ($wrapper.Contains('BossPresentationFixtureRoomName = $config.expectedRoom.name')) 'run.ps1:34'
+Check 'wrapper-native-mode' ($wrapper.Contains("BossRoomMode = 'native'")) 'run.ps1:28'
+Check 'wrapper-forces-mode' ($wrapper.Contains('if ($config.mode -ne ''native-elevator-direct-boss-room'') { throw ''Native elevator transport required.'' }')) 'run.ps1:15'
+Check 'wrapper-preview-boundary' ($wrapper.Contains('transport=descend:warp-elevator') -and $wrapper.Contains('floorProgressionSwitches=(none)') -and $wrapper.Contains('normal-room-combat=false') -and $wrapper.Contains('characterAttack=unchanged')) 'preview'
+Check 'wrapper-candidate-sha-from-product' ($wrapper.Contains('(Get-FileHash -LiteralPath $productFull -Algorithm SHA256)') -and $wrapper.Contains('$env:ETGM_CANDIDATE_SHA = $productSha')) 'identity'
+$observer = [IO.File]::ReadAllText((Join-Path $fixtureDir ('RealPlayBossPresentation' + $config.bossType + '.cs')))
+Check 'observer-default-incomplete' (-not $observer.Contains('status = "PASS"')) 'no auto PASS'
+Check 'observer-reads-replica-parts' ($observer.Contains('replicaBodyFrames') -and $observer.Contains('bashelliskDeathStreams')) 'read-only product channels'
+$result = [ordered]@{schema=1;status=$(if($failed.Count){'FAIL'}else{'PASS'});testId=$id;checks=$checks.Count;failures=@($failed);nativeExecution=$false;rows=$checks}
+if ($Out) { New-Item -ItemType Directory -Path $Out -Force | Out-Null; $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Out 'static-gate.json') -Encoding utf8NoBOM }
+[pscustomobject]$result | ConvertTo-Json -Depth 4
+if ($failed.Count) { exit 1 }

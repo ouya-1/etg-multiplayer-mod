@@ -285,4 +285,46 @@ tests\run_real_play_probe.ps1 -LaunchGame -UserAuthorizedLive -SaveProtectionWai
 - **NO-OP 说明（无效尝试，未参与任何判定）**：2026-10-25 曾尝试 driver+checks+arena 的隔离编译以提前抓 C# 错误，因传参写法错误（CS2005 / `-out:` 规格）失败，未产出候选 DLL、未参与任何判定；中间件（`build/lane-85-a2/three-file-check.rsp` 等）在收窗清理时删除并在清理记录里列名。
 - **文件身份（不改写历史）**：本文件三次已记录版本 —— `FC6E06BDBD5A360C949A9D164611235E525B83A6010EB028BDF0990F078C49C7`（266 行 / 27,742 B，初版冻结）→ `9E91D3A80B5556C65EC39D4101ABFCD1DE470C75BC90C8A7DBD4501A0406E5DE`（277 行 / 30,306 B，§11.1 补充）→ `12744DE698B6A08CB9CC3FF14887A3884841BE616E8B60BEDCC4FE7D6A159925`（279 行 / 31,992 B，base 34d2ad1 迁移）→ 本版（四元组字面值 + 构建不可复现，sha256/行数记于 `build/lane-85-a2/prereg-identity.tsv`，旧→新逐条留档）。
 
+## 12. 合规夹具改造（2026-10-25 全量冻结令 + Lead 裁定；未开窗）
+
+裁定：所有原生窗冻结至夹具合规门通过；本票原「AIActor.Spawn 直生成 Boss」的原生路径作废，GO-85-M 改判 **INVALID(fixture-noncompliant:direct-spawn)**，证据保留但不计产品 PASS/FAIL。合规路径唯一范例 = `tests/fixtures/boss-presentation-gorgun-room/`，门内驱动 = `tests/RealPlayBossRoomEntry.cs`。
+
+### 12.1 路线与房间名证据（不许猜）
+
+- **房名 `BashelliskRoom01`**：`docs/current/enemy-presentation-discovery-20261016-matrix.json:1`（单行 JSON）中 Bashellisk 记录（`AIActor` `EnemyGuid` componentRef = `da797878d215453abba824ff902e21b4`、`prefab=Assets/Data/Enemies/Bosses/Bashellisk.prefab`、`registryIndex=131`）的 `placements[0]`：`{"class":"PrototypeDungeonRoom","name":"BashelliskRoom01","asset":"CAB-c08bb01b886a371577487435434d15c0","pathId":"-4511638257533273086","field":"$.placedObjects[0].enemyBehaviourGuid","conditions":{"category":3,...}}`。
+- 该字段确为 Boss 放置点：`decompiled/PrototypeDungeonRoom.cs:79` `public List<PrototypePlacedObjectData> placedObjects;`；`decompiled/RoomHandler.cs:2419-2449` 用 `prototypePlacedObjectData.enemyBehaviourGuid` 生成 AIActor ⇒ 该房型原型放置的就是本 Boss。
+- 该房是 BOSS 房：`decompiled/PrototypeDungeonRoom.cs:10-21` `enum RoomCategory { CONNECTOR, HUB, NORMAL, BOSS, REWARD, SPECIAL, SECRET, ENTRANCE, EXIT }` ⇒ `category:3` = **BOSS**。
+- **楼层 2**：票面路线「普通二层」`docs/current/boss-presentation-discovery-20261016.md:587`；matrix 同条 `reachabilityUnconfirmed:true` ⇒ 静态探索未确认可达性，楼层由窗口硬门决定：双端 `roomEntry.transport.floorAfter==2` 且 `room.roomName==BashelliskRoom01`，不满足即 `INVALID(route)`（→ `NEEDS_NATIVE/UNCOVERED(route:*)`），不得改判、不得放宽。
+
+### 12.2 落地物（`tests/fixtures/boss-presentation-ammoconda-room/`，tests-only）
+
+| 文件 | 作用 |
+| --- | --- |
+| `fixture.json` | testId `boss-presentation-ammoconda-room` / issue 85 / bossType `Bashellisk` / bossGuid `da797878…` / targetFloor 2 / expectedRoom `BashelliskRoom01` / observationSeconds 240 / mode `native-elevator-direct-boss-room` / **`driverFiles[]`（仅本夹具驱动+wrapper，显式排除旧 direct-spawn 驱动）** |
+| `run.ps1` | 模板 wrapper：强制 native-elevator mode、`-BossRoomEntry <testId>`、`-BossRoomMode native`、`-BossPresentationFixtureSource <observer>`、preview 边界串；并**从 `-ProductPath` 现算 SHA256 注入 `ETGM_CANDIDATE_SHA/ ETGM_CANDIDATE_PATH`**（修 D2 身份缺陷） |
+| `RealPlayBossPresentationBashellisk.cs` | 只读观察器：P0-1 身份（插件程序集 SHA256 现算 + env 覆盖）、host `BashelliskHeadController.Body` 逐节 sprite/pos/clip/broken、`AvailablePickups`/`IsMidPickup` 吞食边沿、`BashelliskDeathController` 死亡序列；client `replicaBodyFrames`（0xAC 帧/部件/颜色/位置）、`bashelliskDeathStreams`（0xB9 closed/terminal/view）；N1–N5 汇总，默认 `INCOMPLETE(...)`，不得自动 PASS |
+| `static-gate.ps1` | 一次性静态门：只扫 `driverFiles`，出现 `AIActor.Spawn|WarpToPoint|Teleport` 即 FAIL；并校验 testId/目录、mode、floor 绑定、preview 边界串、身份修复存在 |
+| `issue-registration.md` / `README.md` | 模板生成登记与说明 |
+
+### 12.3 原生路径改造
+
+- 原生窗路径改为：`run.ps1` → `tests/run_real_play_probe.ps1 -BossRoomEntry boss-presentation-ammoconda-room -BossRoomMode native` → `RealPlayBossRoomEntry`（电梯直达 2 层 → 双端集合 → 真实 Boss 门 → 原生战斗）→ 本夹具观察器（经 `-BossPresentationFixtureSource` 编译为 `RealPlayNamedBossFixture.cs`）。**不 Spawn Boss、不 WarpToPoint 进房、不清普通房、不跑 RunFloorProgression。**
+- 旧 `tests/RealPlayBossPresentationAmmocondaCase.cs`（`AIActor.Spawn`，:361）**退役为单元/离线证据**，不进 `driverFiles`、不进任何原生窗编译路径；其 `ETGM_CANDIDATE_*`/窗口 token 逻辑不再承判。
+
+### 12.4 判据是否变化：**零变化**（阈值/两轴/UNCOVERED 全保留）
+
+- 两轴仍是「节段/入场（normal）」+「吞食强化（fed）」+「逐节死亡终态」；阈值沿用 §4（位置 1.0 / 颜色 8 / 匹配率 0.99 / 时间 0.06 / warmup 1.0 s）；UNCOVERED 12 条不删不缩。
+- 仅**判定载体**换成合规 harness 的回执：`A|B/projectile-instance.json` 的 `roomEntry`（transport/room/gather/intro/kill/fourLines）+ `observation.N1..N5` + `BASHELLISK-*` 日志行；`tests/analyze_ammoconda_receipts.py` 与旧 `ammoconda-*.json/plan.tsv` 载体随旧驱动一并退役（阈值常量先迁入 §4 表再删）。
+- 旧窗 `build/lane-85-a2/native-85-motion-20261025-023852` 记 `INVALID(fixture-noncompliant:direct-spawn)`（Lead 裁定），其中暴露的 D1（`get_Instance` 只查属性而产品是 `public static` 字段 `src/EtgMultiplayerMod.cs:916`）/D2（runner 从不设置 `ETGM_CANDIDATE_SHA` ⇒ `product=-`、`run-nohash`）已在新路径消除：D1 = 换用 `Field<T>`（`tests/RealPlayProbe.cs:388` 字段读取）+ 门内驱动；D2 = wrapper 现算注入。
+
+### 12.5 M2 前置（冻结解除后按序）
+
+① 本夹具 + PREREG §12 经 sisyphus 批准 → ② minos 签章（tests-only）→ ③ sisyphus ff 主线 → ④ 主线 compile-only（G1）→ ⑤ 发 GO-85-M2（新候选 sha 必须由主线重建后重新登记进 §8.1/§8.2）→ ⑥ 开窗。窗口内硬门：BEGIN 行 `product=<sha8>(...)`、双端 `roomEntry` 四线一致、`normalRoomsCleared=0`、`pinUsed=false`、`forbidden=none`；任一不满足即 INVALID，不判产品。
+### 12.6 口径与门读数（2026-10-25，sisyphus 裁定后补齐）
+
+- **收据目录口径（Lead/ sisyphus 裁定）**：冻结令 g 条本意 = 双端收据都在同一个 `<run>` 根下、可被 direct-first 发现，**不要求同一子目录**；保持 `<run>/<role>/projectile-instance.json`，由 wrapper/analyzer 做 direct-first 发现（`root/<role>` 优先、回退 `root/native/<role>`）+ layout preflight，证据里写 `layout=<run>/<role>`。**不改共享驱动。**
+- **runner 统一注入 `ETGM_CANDIDATE_SHA`：暂不批**（归 #86 infra 提交统一做）；本票保留 wrapper-local 现算 + 观察器 env 优先 + 程序集 SHA256 兜底。
+- **基线红（不是本票引入）**：`tests/test_boss_presentation_fixture.ps1 -Root <gate worktree @de8a41c>` → 27 项 **FAIL 2**：`unchanged-attack:BossFixtureKillBoss`、`unchanged-attack:BossFixtureObserveClientFight`（比较 `tests/RealPlayBossPresentationGorgun.cs` 与共享 harness `RealPlayBossPresentationFixture.cs`）。主线段 detached 快照与 worktree 结果一致 ⇒ **基线红**，记入 PREREG、不作本票证据、不据此改判；待 #84/#91 处置。
+- **G1' 合并前编译门（新规则）读数**：detached worktree `G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-85-gate`（`git worktree add --detach … de8a41c`；用完删除），执行 `build_and_run.ps1 -BuildOnly`：`BUILD_EXIT=0`、`BUILD-OK NOT-DEPLOYED`、`error CS=0`（仅既有 CS0649 警告）、`src` 346 个 `.cs`、产物 `build/EtgMultiplayerMod.dll` sha256 `F37F93A738261069D3840033F2E1CE22DFA808138B962CD3D93239F3C309BE1C` / 4,412,416 B。**这是第 4 次构建事实（不可复现）**，只作「基线可编译」门读数，不与窗口候选身份（§8.1 `8c0b1c00…` 或 M2 新候选）混用。
+- **epoch**：4（base `de8a41c`）。
 未定项（窗口前必须清）：① ~~布局修复合并提交 sha~~ = `9f6ab46`（已合入 main）；② ~~候选 sha256/字节数~~ = `ed7fb0ce…` / 4,412,416 B（G1 主线构建事实）；③ ~~minos 签章~~ = PASS 并已随 `9f6ab46` 入 main；④ GO 编号（等 sisyphus 发 GO-85-M / GO-85-P）；⑤ 两窗 `-OutputDirectory` 实际时间戳。
