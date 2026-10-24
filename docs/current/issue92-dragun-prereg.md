@@ -412,4 +412,28 @@ minos 判定 **PASS**（候选 6091bc6a / 55,124 B / 12 文件；代码侧：线
 
 ---
 
-`rebaselined:a6b820f→de8a41c→89bf7d2→a081604, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation, §9.8 minos text fixes)`
+### 9.9 合规夹具与 `-CompileOnly` 预检（2026-10-25，**预检，不作验收**）
+
+**夹具来源声明（按 sisyphus 要求原文保留）**：夹具由 **#86 worktree 的 `new_fixture.ps1`（worktree `86-a3` @ `ae8ab8a`，文件 sha256 `9C84167179997015AF646E40D54F3FD81A04E0399D53DDAD4C9F1E7B8543FD16`）**生成，**main 的生成器尚未合入**（main 版仍有 F1 缺陷：`FloorCount = [int]$config.targetFloor`，与 runner 的 boss-room-entry 要求「恰好 2 层」冲突）；#86 合入后我会用 main 的生成器复演并 diff 复核。生成命令：
+
+```
+new_fixture.ps1 -BossSlug dragun -Issue 92 -BossGuid 465da2bb086a4a88a803f79fe3a27677 -TargetFloor 5 \
+  -ExpectedRoomName DraGunRoom01 -BossType Dragun -ObservationSeconds 180
+```
+
+- 产物：`tests/fixtures/boss-presentation-dragun-room/{fixture.json,route.json,run.ps1,issue-registration.md,README.md,RealPlayBossPresentationDragun.cs}`；`run.ps1` 实测含 `FloorCount = 2`（F1 修复已生效）；`fixture.json` 实测 `mode=native-elevator-direct-boss-room`、`targetFloor=5`、`expectedRoom.name=DraGunRoom01`、`bossGuid=465da2bb086a4a88a803f79fe3a27677`、`observationSeconds=180`、`driverFiles=[tests/fixtures/boss-presentation-dragun-room/RealPlayBossPresentationDragun.cs]`；route 两步（elevator@5 → boss-door@5）。
+- driver 是模板原生骨架（`partial class RealPlayProbe` + `RegisterBossFixtureObserver` + `ObserveDragunPresentation`），默认只打印 `observer INCOMPLETE; native presentation bindings required`，不构成任何 PASS。
+
+**预检读数**（临时 worktree `etgm-92-precheck` @ `dc96827`，只读复用 #86 的 `tests/run_real_play_probe.ps1` 与其 `ProbeBossRoutePlan.ps1`/`RealPlayBossRoutePlan.cs`，未启动游戏；**脚本不是 main 的 runner，不作验收**）：
+
+| 场景 | 命令 | 结果 |
+| --- | --- | --- |
+| 仅 probe（无夹具 driver） | `run_real_play_probe.ps1 -CompileOnly` | `status=COMPILE_OK`，`cscExit=0`，`sources=132`，`fixtureIncluded=false`（run `real-play-20261025-033232-099`） |
+| probe + 本夹具 driver | `… -CompileOnly -BossPresentationFixtureSource tests/fixtures/boss-presentation-dragun-room/RealPlayBossPresentationDragun.cs` | `status=COMPILE_OK`，`cscExit=0`，**`sources=133`**，**`fixtureIncluded=true`**；`RealPlayProbe.dll` 5,298,176 B / sha256 `4d8247be199c5a444fc26ad5022762125d28485a8849da3f2d5ef92811ab5c43`（run `real-play-20261025-033251-374`） |
+
+- 结论：`UNCOVERED(route:probe-offline-compile)` 在**预检层面已关闭**——本票 probe 与本夹具 driver 均能编过；但**正式关闭仍以 #86 合入 main 后用 main 的 runner 重跑**（期望 `sources=133 fixtureIncluded=true`）为准，该残留义务保留。
+- 原生窗仍未申请：窗口只有 prometheus 在 sisyphus 的 GO 下开；本 lane 不启动游戏、不排窗。
+
+---
+
+`rebaselined:a6b820f→de8a41c→89bf7d2→a081604, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation, §9.8 minos text fixes, §9.9 fixture + compile-only precheck)`
