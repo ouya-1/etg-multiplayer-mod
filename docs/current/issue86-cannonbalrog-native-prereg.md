@@ -358,7 +358,7 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 
 ### 15.7 清理与边界
 
-- 本 lane 未启动 EtG；`Get-Process EtG` 计数 0。未创建原生窗口目录。
+- 本 lane 未启动 EtG；2026-10-25T05:45 外部 lane 有 EtG 进程 2 个（PID 3140/28532），本 lane 不管理、不终止。未创建原生窗口目录。
 - 离线测试输出只写 `build/` 临时目录，报告后删除；不提交二进制、日志或缓存。
 - 原生段由 prometheus 在 GO-85-M3b 一窗执行；本 lane 不自行开窗，不把离线 exit 0 当产品验收。
 
@@ -411,7 +411,7 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 
 ## 20. 基线红门台账与 gate-base 规则
 
-- 台账：`docs/current/baseline-red-gates.md`，八列（门名/status/checks/gate-base/引入提交/绿为 commit/红期间依据/现状）；当前 41 行、5,931 B、sha256 `ebcf827310eace16ca27be4a06da01e81c5160fc04b39402c04bd333cc6c1af5`；含 Pedestal 第 4 例（引入 `ee55a41`，绿 `e48cd1c; lane-local`）。
+- 台账：`docs/current/baseline-red-gates.md`，八列（门名/status/checks/gate-base/引入提交/绿为 commit/红期间依据/现状）；当前 42 行、5,931 B、sha256 `ebcf827310eace16ca27be4a06da01e81c5160fc04b39402c04bd333cc6c1af5`；含 Pedestal 第 4 例（引入 `ee55a41`，绿 `e48cd1c; lane-local`）。
 - **硬规则**：任何 PASS 必须附 `gate-base=<commit>[; lane-local|main]`；写不出 gate-base 的 PASS 不可引用。lane-local 绿不等于 main 绿。
 - #116 两门：`test_jammed_visual.ps1` / `test_boss_child_coverage.ps1` 在 `2538fe0; main` 修绿（checks 29 / 14）。
 - Ammoconda `static-gate.ps1`：红基线 `00b9b31`（FAIL/44，唯一红项 `driver-compiles-offline`，4×CS0103 `BossFixtureProvideFixtureHealth`/`InstanceFixtureHealth*`），绿 `291b383; main`（PASS/46）；**红因是本 lane 批1 `55281f5` 的 stub 漂移，#85 是修复者**。
