@@ -17,6 +17,7 @@ public sealed partial class RealPlayProbe
     private void BossFixtureLogBoth(string line) { }
     private void BossFixtureSamplePhase(string phase) { }
     private AIActor BossFixtureFindBoss(RoomHandler room) { return null; }
+    private bool BossFixtureRoomCleared(RoomHandler room) { return false; }
     private AIActor BossFixtureFindReplicaBoss() { return null; }
     private bool BossFixtureBarVisible() { return false; }
     private bool BossFixtureIntroSeen;
