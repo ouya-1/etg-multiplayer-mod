@@ -218,6 +218,8 @@ tests\run_real_play_probe.ps1 -LaunchGame -UserAuthorizedLive -SaveProtectionWai
 
 `-OutputDirectory` 必须是 `build` 下**不存在**的新目录（`run_real_play_probe.ps1:346-355`），命名用语义时间戳，不用随机数；不预设 `-installedHash`（由 runner 读实际部署值）。
 
+> **G1/G2 路径口径（sisyphus 2026-10-25）**：G1 = 所有候选的产品编译只在主线做（合并后、交付 GO 前）；G2 = 原生窗口一律在主线跑。故上面两条命令的「相对仓库根」= **主线仓库根**；证据包一律落主线 `build\lane-85-a2\native-85-*`，不落 worktree。命令与参数本身不变。
+
 ### 8.4 批次与顺序（声明的限制）
 
 - 一个窗口内分 2 个交替批次，**只用同一份 A/B 收据，只交替判定分析顺序**：批 1 以 A 为主读、B 为镜像（覆盖 cycle 1..2），批 2 以 B 为主读、A 为镜像（覆盖 cycle 3；性能窗为 cycle 2）。判据/阈值两批完全相同。
@@ -262,5 +264,14 @@ tests\run_real_play_probe.ps1 -LaunchGame -UserAuthorizedLive -SaveProtectionWai
 | 日期 | 变更 | 理由 |
 | --- | --- | --- |
 | 2026-10-25 | 初版冻结（a2） | 票面要求先冻结再开窗；布局缺陷修复后重排窗口 |
+| 2026-10-25 | §8.3 追加 G1/G2 路径口径；新增 §11.1 非判据补充（P0-8 存档指纹落点、G1/G2 路径口径、minos 记录项） | sisyphus 2026-10-25 批准：只补落点/方向/记录，不改判据、阈值、UNCOVERED 清单、执行参数；minos #85 PASS 附记录项 |
 
-未定项（窗口前必须清）：① 布局修复合并提交 sha；② 候选 sha256/字节数；③ minos 签章；④ GO 编号；⑤ 两窗 `-OutputDirectory` 实际时间戳。
+### 11.1 非判据补充说明（2026-10-25，sisyphus 批准；只补落点/方向/记录，不改判据）
+
+- **P0-8 存档指纹落点**：存档根 = `%USERPROFILE%\AppData\LocalLow\Dodge Roll\Enter the Gungeon`（`run_real_play_probe.ps1:356`）；指纹对象 = 该目录下 `Slot*.save`（与 `run_real_play_probe.ps1:906` 同一 glob）；补偿快照 = 起窗前 / 收窗后各一次 `Get-FileHash -Algorithm SHA256`；两次集合不一致 ⇒ `INVALID(window-save-drift)` 并立即上报。§9 第 8 条的判据文字不变。
+- **G1/G2 路径口径**：G1 = 所有候选的产品编译只在主线做（合并后、交付 GO 前）；G2 = 原生窗口一律在主线跑（worktree 只放代码与离线门）。因此 §8.3 的「相对仓库根执行」= 主线仓库根；证据包一律落主线 `build\lane-85-a2\native-85-*`。§8.3 的命令与参数不变。
+- **minos #85 = PASS 记录项**：diffHash `04BF925E…DAC3`（11,799 B）、越界 0（3/3 在允许清单、0 src）、需修点 0；minos 只覆盖「范围 + 计划一致性」，**不代替** BUILD / 离线门 / 原生门。实际净变更 **+92/−7**（tests 1 个文件），§1② 原写「+89/−7 量级」是量级描述，以本行为准；判据不变。
+- **NO-OP 说明（无效尝试，未参与任何判定）**：2026-10-25 曾尝试 driver+checks+arena 的隔离编译以提前抓 C# 错误，因传参写法错误（CS2005 / `-out:` 规格）失败，未产出候选 DLL、未参与任何判定；中间件（`build/lane-85-a2/three-file-check.rsp` 等）在收窗清理时删除并在清理记录里列名。
+- **文件身份（不改写历史）**：本补充前 sha256 = `FC6E06BDBD5A360C949A9D164611235E525B83A6010EB028BDF0990F078C49C7`（266 行 / 27,742 B）；补充后 sha256 与行数记于 `build/lane-85-a2/prereg-identity.tsv`（同一处留档：旧→新、时间、理由）。
+
+未定项（窗口前必须清）：① 布局修复合并提交 sha；② 候选 sha256/字节数；③ minos 签章（已 PASS，待合并）；④ GO 编号；⑤ 两窗 `-OutputDirectory` 实际时间戳。
