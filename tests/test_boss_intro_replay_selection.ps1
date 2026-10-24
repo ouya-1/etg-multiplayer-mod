@@ -4,6 +4,10 @@
 # requires the expected FAIL (mutation negative control). Also pins the four byte-frozen source
 # blocks (Gull material block / Meduzi method / TrackGullFeatherPhase / Gull bit3 term) by SHA256
 # AND byte length so an accidentally widened extraction range cannot pass unnoticed.
+#
+# Token policy (Lead 2026-10-25): every boolean token names its exact scope and has a negative
+# control; STATIC_* tokens are re-evaluated on the mutated source, PIN_* tokens tamper the pinned
+# block text (a pin without a tamper test is only a report, not an assertion).
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
@@ -84,6 +88,55 @@ function Invoke-Csc {
     if ($LASTEXITCODE -ne 0) { throw ('csc failed: ' + $Log) }
 }
 
+# ---- static tokens: each value is re-evaluated on mutated text by a negative control ----------
+function Get-StaticChecks {
+    param([string]$Text)
+    $checks = [Collections.Generic.List[object]]::new()
+    $gullBlock = Get-SourceBlock -Text $Text -StartNeedle '                if (gull != null && gull.gullAnimator != null)' -EndNeedle "`n                }"
+    $meduziBlock = Get-SourceBlock -Text $Text -StartNeedle '        private void TryStartClientMeduziIntro(BossFrame frame, AIActor actor)' -EndNeedle "`n        }"
+    $featherBlock = Get-SourceBlock -Text $Text -StartNeedle '        private void TrackGullFeatherPhase(BossFrame frame, AIActor actor)' -EndNeedle "`n        }"
+    # 从文本抽取 bit3 置位项（不能硬编码原文，否则 pin 篡改负控永远命中旧常量）。
+    $bitStart = $Text.IndexOf('| (gull != null ?', [StringComparison]::Ordinal)
+    $bitTerm = ''
+    if ($bitStart -ge 0) {
+        $bitEnd = $Text.IndexOf(')', $bitStart, [StringComparison]::Ordinal)
+        if ($bitEnd -gt $bitStart) { $bitTerm = $Text.Substring($bitStart, $bitEnd - $bitStart + 1) }
+    }
+    $pins = @(
+        @{ Name = 'gull-material-block'; Block = $gullBlock; Bytes = 822; Sha = '561FFD6BE142C8E200FD66F5F1EC649B7B7470E41E2D56AB436353BB3A55997F' },
+        @{ Name = 'meduzi-intro-method'; Block = $meduziBlock; Bytes = 1267; Sha = '9C7AFC258D1E18163725EDBC793D1D9445666330FB74100DD391F6919AF2C2D7' },
+        @{ Name = 'gull-feather-method'; Block = $featherBlock; Bytes = 482; Sha = 'D9CCC89B47F1F03BEC3BFAB9BF5850D23B33EA31016E5FA6F475001BE5EEE925' },
+        @{ Name = 'gull-bit3-term'; Block = $bitTerm; Bytes = 24; Sha = '20D103AB5B0714A981486E8F4B2DBFC09C2292EDCE263093768304C760DE20FC' }
+    )
+    foreach ($pin in $pins) {
+        $actualSha = Get-Sha256 -Text $pin.Block
+        $actualBytes = Get-ByteCount -Text $pin.Block
+        $checks.Add([pscustomobject]@{ Value = ($actualSha -eq $pin.Sha -and $actualBytes -eq $pin.Bytes); Name = 'STATIC_FROZEN ' + $pin.Name; Detail = 'sha=' + $actualSha + ' bytes=' + $actualBytes })
+    }
+    $wiring = @(
+        @{ Name = 'generic-material-call'; Needle = 'SelectBossIntroMaterial(true, false,' },
+        @{ Name = 'draw-state-call'; Needle = 'SelectBossIntroDrawState(frame.flags)' },
+        @{ Name = 'wire-contract-call'; Needle = 'BossIntroFieldsValid(frame.flags, frame.introSprite, frame.gunSprite)' },
+        @{ Name = 'missing-record-call'; Needle = 'RecordBossIntroMaterialMissing(frame, actor)' },
+        @{ Name = 'meduzi-exclusion'; Needle = 'running && gull == null && actor.GetComponent<MeduziIntroDoer>() == null' },
+        @{ Name = 'gull-legacy-restore'; Needle = 'if (frame.introSprite < 0) frame.introSprite = 0;' }
+    )
+    foreach ($item in $wiring) {
+        $checks.Add([pscustomobject]@{ Value = $Text.Contains($item.Needle); Name = 'STATIC_WIRING ' + $item.Name; Detail = 'present=' + $Text.Contains($item.Needle) })
+    }
+    $oldGate = 'if ((frame.flags & 9) != 9) { DestroyBossIntroActors(frame.id); return; }'
+    $checks.Add([pscustomobject]@{ Value = (-not $Text.Contains($oldGate)); Name = 'STATIC_OLD_GULL_GATE'; Detail = 'absent=' + (-not $Text.Contains($oldGate)) })
+    $genericStart = $Text.IndexOf('// #317 E2：', [StringComparison]::Ordinal)
+    $genericEnd = if ($genericStart -ge 0) { $Text.IndexOf('tk2dSprite shadow =', $genericStart, [StringComparison]::Ordinal) } else { -1 }
+    $located = ($genericStart -ge 0 -and $genericEnd -gt $genericStart)
+    $checks.Add([pscustomobject]@{ Value = $located; Name = 'STATIC_GENERIC_BLOCK'; Detail = 'located=' + $located })
+    $genericBlock = if ($located) { $Text.Substring($genericStart, $genericEnd - $genericStart) } else { '' }
+    $checks.Add([pscustomobject]@{ Value = ($located -and -not $genericBlock.Contains('gullAnimator')); Name = 'STATIC_GENERIC_BLOCK gull-animator'; Detail = 'absent=' + ($located -and -not $genericBlock.Contains('gullAnimator')) })
+    $checks.Add([pscustomobject]@{ Value = ($located -and $genericBlock.Contains('actor.sprite.spriteId')); Name = 'STATIC_GENERIC_BLOCK sprite-id-sample'; Detail = 'present=' + ($located -and $genericBlock.Contains('actor.sprite.spriteId')) })
+    $checks.Add([pscustomobject]@{ Value = ($located -and $genericBlock.Contains('HeightOffGround')); Name = 'STATIC_GENERIC_BLOCK height-sample'; Detail = 'present=' + ($located -and $genericBlock.Contains('HeightOffGround')) })
+    return $checks
+}
+
 # ---- baseline -------------------------------------------------------------------------------
 $extracted = Join-Path $run 'BossIntroPureFunctions.cs'
 Build-Extracted -Text $source -OutFile $extracted
@@ -97,47 +150,11 @@ Write-Check ($baselineExit -eq 0) 'baseline exit' ('exit=' + $baselineExit)
 Write-Check ($summary.Count -eq 1 -and $summary[0] -eq 'SUMMARY checks=39 failures=0') 'baseline summary' ($summary -join ';')
 Write-Check (@($baselineLog | Where-Object { $_.StartsWith('FAIL ') }).Count -eq 0) 'baseline has no FAIL'
 
-# ---- frozen dedicated-path source blocks -----------------------------------------------------
-$gullBlock = Get-SourceBlock -Text $source -StartNeedle '                if (gull != null && gull.gullAnimator != null)' -EndNeedle "`n                }"
-$meduziBlock = Get-SourceBlock -Text $source -StartNeedle '        private void TryStartClientMeduziIntro(BossFrame frame, AIActor actor)' -EndNeedle "`n        }"
-$featherBlock = Get-SourceBlock -Text $source -StartNeedle '        private void TrackGullFeatherPhase(BossFrame frame, AIActor actor)' -EndNeedle "`n        }"
-$bitTerm = '| (gull != null ? 8 : 0)'
-$pins = @(
-    @{ Name = 'gull-material-block'; Block = $gullBlock; Bytes = 822; Sha = '561FFD6BE142C8E200FD66F5F1EC649B7B7470E41E2D56AB436353BB3A55997F' },
-    @{ Name = 'meduzi-intro-method'; Block = $meduziBlock; Bytes = 1267; Sha = '9C7AFC258D1E18163725EDBC793D1D9445666330FB74100DD391F6919AF2C2D7' },
-    @{ Name = 'gull-feather-method'; Block = $featherBlock; Bytes = 482; Sha = 'D9CCC89B47F1F03BEC3BFAB9BF5850D23B33EA31016E5FA6F475001BE5EEE925' },
-    @{ Name = 'gull-bit3-term'; Block = $bitTerm; Bytes = 24; Sha = '20D103AB5B0714A981486E8F4B2DBFC09C2292EDCE263093768304C760DE20FC' }
-)
-foreach ($pin in $pins) {
-    $actualSha = Get-Sha256 -Text $pin.Block
-    $actualBytes = Get-ByteCount -Text $pin.Block
-    Write-Check ($actualSha -eq $pin.Sha -and $actualBytes -eq $pin.Bytes) ('frozen ' + $pin.Name) ('sha=' + $actualSha + ' bytes=' + $actualBytes)
+foreach ($check in Get-StaticChecks -Text $source) {
+    Write-Check $check.Value $check.Name $check.Detail
 }
 
-# ---- wiring statics (the pure functions must actually be used) --------------------------------
-$wiring = @(
-    @{ Name = 'generic-material-call'; Needle = 'SelectBossIntroMaterial(true, false,' },
-    @{ Name = 'draw-state-call'; Needle = 'SelectBossIntroDrawState(frame.flags)' },
-    @{ Name = 'wire-contract-call'; Needle = 'BossIntroFieldsValid(frame.flags, frame.introSprite, frame.gunSprite)' },
-    @{ Name = 'missing-record-call'; Needle = 'RecordBossIntroMaterialMissing(frame, actor)' },
-    @{ Name = 'meduzi-exclusion'; Needle = 'actor.GetComponent<MeduziIntroDoer>() == null' },
-    @{ Name = 'gull-legacy-restore'; Needle = 'if (frame.introSprite < 0) frame.introSprite = 0;' }
-)
-foreach ($item in $wiring) {
-    Write-Check ($source.Contains($item.Needle)) ('wired ' + $item.Name)
-}
-Write-Check (-not $source.Contains('if ((frame.flags & 9) != 9) { DestroyBossIntroActors(frame.id); return; }')) 'gull-only draw gate removed'
-$genericStart = $source.IndexOf('// #317 E2：', [StringComparison]::Ordinal)
-$genericEnd = $source.IndexOf('tk2dSprite shadow =', $genericStart, [StringComparison]::Ordinal)
-Write-Check ($genericStart -ge 0 -and $genericEnd -gt $genericStart) 'generic block located'
-if ($genericStart -ge 0 -and $genericEnd -gt $genericStart) {
-    $genericBlock = $source.Substring($genericStart, $genericEnd - $genericStart)
-    Write-Check (-not $genericBlock.Contains('gullAnimator')) 'generic block never reuses the gull animator'
-    Write-Check ($genericBlock.Contains('actor.sprite.spriteId')) 'generic block samples the boss own sprite id'
-    Write-Check ($genericBlock.Contains('HeightOffGround')) 'generic block samples the boss own height'
-}
-
-# ---- mutation negative control ---------------------------------------------------------------
+# ---- pure-function mutation negative control -------------------------------------------------
 $mutations = @(
     @{ Name = 'missing-never-records'; Before = 'selection.recordMissing = true;'; After = 'selection.recordMissing = false;';
        Expected = 'FAIL missing sprite records an explicit missing event' },
@@ -166,6 +183,33 @@ foreach ($mutation in $mutations) {
     $mutExit = $LASTEXITCODE
     $caught = $mutExit -ne 0 -and (@(Get-Content -LiteralPath (Join-Path $mutDir 'result.log')) -contains $mutation.Expected)
     Write-Check $caught ('mutation ' + $mutation.Name) ('exit=' + $mutExit + ' expected=' + $mutation.Expected)
+}
+
+# ---- static-token negative controls (tamper the pinned text / wiring needle) ------------------
+$staticMutations = @(
+    @{ Name = 'pin-gull-block-changed'; Before = 'tk2dBaseSprite sprite = gull.gullAnimator.Sprite;'; After = 'tk2dBaseSprite sprite =  gull.gullAnimator.Sprite;'; Expected = 'STATIC_FROZEN gull-material-block' },
+    @{ Name = 'pin-meduzi-method-changed'; Before = 'private void TryStartClientMeduziIntro(BossFrame frame, AIActor actor)'; After = 'private void TryStartClientMeduziIntro(BossFrame frame, AIActor actor) '; Expected = 'STATIC_FROZEN meduzi-intro-method' },
+    @{ Name = 'pin-feather-method-changed'; Before = 'private void TrackGullFeatherPhase(BossFrame frame, AIActor actor)'; After = 'private void TrackGullFeatherPhase(BossFrame frame, AIActor actor) '; Expected = 'STATIC_FROZEN gull-feather-method' },
+    @{ Name = 'pin-bit3-term-changed'; Before = '| (gull != null ? 8 : 0)'; After = '| (gull != null ? 9 : 0)'; Expected = 'STATIC_FROZEN gull-bit3-term' },
+    @{ Name = 'wiring-generic-material-call'; Before = 'SelectBossIntroMaterial(true, false,'; After = 'SelectBossIntroMaterial(false, false,'; Expected = 'STATIC_WIRING generic-material-call' },
+    @{ Name = 'wiring-draw-state-call'; Before = 'SelectBossIntroDrawState(frame.flags)'; After = 'SelectBossIntroDrawState(frame.phase)'; Expected = 'STATIC_WIRING draw-state-call' },
+    @{ Name = 'wiring-wire-contract-call'; Before = 'BossIntroFieldsValid(frame.flags, frame.introSprite, frame.gunSprite)'; After = 'BossIntroFieldsValid(frame.flags, frame.introSprite, 0)'; Expected = 'STATIC_WIRING wire-contract-call' },
+    @{ Name = 'wiring-missing-record-call'; Before = 'RecordBossIntroMaterialMissing(frame, actor)'; After = 'RecordBossIntroMaterialMissing(frame, null)'; Expected = 'STATIC_WIRING missing-record-call' },
+    @{ Name = 'wiring-meduzi-exclusion'; Before = 'running && gull == null && actor.GetComponent<MeduziIntroDoer>() == null'; After = 'running && gull == null && actor.GetComponent<MeduziIntroDoer>() != null'; Expected = 'STATIC_WIRING meduzi-exclusion' },
+    @{ Name = 'wiring-gull-legacy-restore'; Before = 'if (frame.introSprite < 0) frame.introSprite = 0;'; After = 'if (frame.introSprite < -1) frame.introSprite = 0;'; Expected = 'STATIC_WIRING gull-legacy-restore' },
+    @{ Name = 'wiring-old-gate-restored'; Before = 'BossIntroDrawState drawState = SelectBossIntroDrawState(frame.flags);'; After = 'if ((frame.flags & 9) != 9) { DestroyBossIntroActors(frame.id); return; } BossIntroDrawState drawState = SelectBossIntroDrawState(frame.flags);'; Expected = 'STATIC_OLD_GULL_GATE' },
+    @{ Name = 'wiring-generic-block-missing'; Before = '// #317 E2：'; After = '// #317 E2-mutated：'; Expected = 'STATIC_GENERIC_BLOCK' },
+    @{ Name = 'wiring-gull-animator-leak'; Before = '// #317 E2：'; After = '// #317 E2： gullAnimator'; Expected = 'STATIC_GENERIC_BLOCK gull-animator' },
+    @{ Name = 'wiring-sprite-sample-missing'; Before = 'actor.sprite != null ? actor.sprite.spriteId : -1,'; After = 'actor.sprite != null ? -1 : -1,'; Expected = 'STATIC_GENERIC_BLOCK sprite-id-sample' },
+    @{ Name = 'wiring-height-sample-missing'; Before = 'actor.sprite != null ? actor.sprite.HeightOffGround : 0f,'; After = 'actor.sprite != null ? 0f : 0f,'; Expected = 'STATIC_GENERIC_BLOCK height-sample' }
+)
+foreach ($mutation in $staticMutations) {
+    $count = ([regex]::Matches($source, [regex]::Escape($mutation.Before))).Count
+    if ($count -ne 1) { throw ('static mutation anchor count != 1: ' + $mutation.Name + ' count=' + $count) }
+    $mutated = $source.Replace($mutation.Before, $mutation.After)
+    $checks = Get-StaticChecks -Text $mutated
+    $hit = @($checks | Where-Object { $_.Name -eq $mutation.Expected -and -not $_.Value })
+    Write-Check ($hit.Count -eq 1) ('mutation ' + $mutation.Name) ('static-expected=' + $mutation.Expected + ' false-count=' + $hit.Count)
 }
 
 $failed = $script:failures -ne 0
