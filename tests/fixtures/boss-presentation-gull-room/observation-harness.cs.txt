@@ -1,0 +1,162 @@
+// Offline harness for the #80 Gull room observer. Compiled by observation-gate.ps1 against the
+// Unity-free block extracted from RealPlayBossPresentationGatlingGull.cs, wrapped in class
+// RealPlayProbeStub. Drives synthetic frame sequences (no game, no native) and asserts one minimum
+// case per field plus three negative controls. Exit 0 = every check green.
+public static class GullRoomObservationHarness
+{
+    private static int checks;
+    private static int failures;
+
+    private static void Check(string name, bool ok, string detail)
+    {
+        checks++;
+        if (ok) Console.WriteLine("field-ok " + name + " | " + detail);
+        else { failures++; Console.WriteLine("field-FAIL " + name + " | " + detail); }
+    }
+
+    private static string Row(string[] rows, int index)
+    {
+        return (rows != null && index >= 0 && index < rows.Length && rows[index] != null) ? rows[index] : "";
+    }
+
+    private static bool Has(string text, string token)
+    {
+        return text != null && text.IndexOf(token, StringComparison.Ordinal) >= 0;
+    }
+
+    private static RealPlayProbeStub.GullRoomSample Sample()
+    {
+        RealPlayProbeStub.GullRoomSample sample = new RealPlayProbeStub.GullRoomSample();
+        sample.bossPresent = true;
+        sample.phase = -1;
+        sample.feathersExpected = -1;
+        sample.animatorCount = -1;
+        sample.crowCount = -1;
+        sample.featherVfx = "-";
+        sample.featherDebris = "-";
+        sample.gullClip = "-";
+        sample.crowVfx = "-";
+        return sample;
+    }
+
+    private static RealPlayProbeStub.GullRoomAccumulator FullWindow()
+    {
+        RealPlayProbeStub.GullRoomAccumulator acc = new RealPlayProbeStub.GullRoomAccumulator();
+        for (int phase = 0; phase <= 14; phase++)
+        {
+            RealPlayProbeStub.GullRoomSample sample = Sample();
+            sample.phase = phase;
+            sample.running = phase >= 1 && phase <= 13;
+            sample.phaseComplete = phase >= 13;
+            sample.feathersExpected = 15;
+            sample.animatorCount = 4;
+            sample.gullAnimatorEnabled = true;
+            sample.shadowEnabled = true;
+            sample.gunActive = phase >= 4;
+            sample.featherVfx = "GullFeathersVFX";
+            sample.featherDebris = "GullFeatherDebris";
+            sample.gullClip = "fly";
+            acc.Accept(sample);
+            acc.Accept(sample);
+        }
+        for (int i = 0; i < 3; i++)
+        {
+            RealPlayProbeStub.GullRoomSample crow = Sample();
+            crow.phase = 14;
+            crow.phaseComplete = true;
+            crow.feathersExpected = 15;
+            crow.animatorCount = 4;
+            crow.gullAnimatorEnabled = true;
+            crow.gunActive = true;
+            crow.outroPresent = true;
+            crow.crowCount = 100;
+            crow.crowVfx = "GullCrowVFX";
+            acc.Accept(crow);
+        }
+        RealPlayProbeStub.GullRoomSample gone = Sample();
+        gone.bossPresent = false;
+        acc.Accept(gone);
+        return acc;
+    }
+
+    public static int Main()
+    {
+        // ---- minimum synthetic case: one per ticket column N1..N5 ----
+        RealPlayProbeStub.GullRoomAccumulator full = FullWindow();
+        RealPlayProbeStub.GullRoomFacts facts = full.Snapshot();
+        string[] rows = RealPlayProbeStub.GullRoomObservationComposer.Rows(facts);
+        Check("N1-intro", Has(Row(rows, 0), "sampled(intro)")
+            && Has(Row(rows, 0), "phases=0..14")
+            && Has(Row(rows, 0), "feathersExpected=15")
+            && Has(Row(rows, 0), "running=1")
+            && Has(Row(rows, 0), "ended=1")
+            && Has(Row(rows, 0), "vfx=GullFeathersVFX")
+            && Has(Row(rows, 0), "debris=GullFeatherDebris")
+            && Has(Row(rows, 0), "gunActive=1"), Row(rows, 0));
+        Check("N2-combat", Has(Row(rows, 1), "sampled(combat)")
+            && Has(Row(rows, 1), "samples=33")
+            && Has(Row(rows, 1), "gunActive=1")
+            && Has(Row(rows, 1), "damage=shared-harness"), Row(rows, 1));
+        Check("N3-transition", Has(Row(rows, 2), "sampled(transition)")
+            && Has(Row(rows, 2), "phases=0..14")
+            && Has(Row(rows, 2), "native=none"), Row(rows, 2));
+        Check("N4-death", Has(Row(rows, 3), "sampled(death)")
+            && Has(Row(rows, 3), "bossRetired=1"), Row(rows, 3));
+        Check("N5-retirement", Has(Row(rows, 4), "sampled(retirement)")
+            && Has(Row(rows, 4), "crowMax=100")
+            && Has(Row(rows, 4), "crowVfx=GullCrowVFX"), Row(rows, 4));
+        bool anyStub = false;
+        for (int i = 0; i < rows.Length; i++) if (Has(rows[i], "unobserved(not-implemented)")) anyStub = true;
+        Check("no-not-implemented-marker", !anyStub, "rows=" + rows.Length);
+        Check("accumulator-problems-empty", full.Problems.Count == 0, "problems=" + full.Problems.Count);
+        Check("phase-regressions-none", facts.phaseRegressions == 0, "regressions=" + facts.phaseRegressions);
+
+        // ---- negative control 1: no samples at all => every field says phase-absent, never the stub marker ----
+        RealPlayProbeStub.GullRoomFacts emptyFacts = new RealPlayProbeStub.GullRoomAccumulator().Snapshot();
+        string[] emptyRows = RealPlayProbeStub.GullRoomObservationComposer.Rows(emptyFacts);
+        bool emptyExplicit = true;
+        for (int i = 0; i < emptyRows.Length; i++)
+            if (!Has(emptyRows[i], "unobserved(phase-absent:no-samples)")) emptyExplicit = false;
+        Check("neg-no-samples-explicit", emptyExplicit, "N1=" + Row(emptyRows, 0));
+
+        // ---- negative control 2: retirement reached but crow/outro input removed => N5 explicitly phase-absent ----
+        RealPlayProbeStub.GullRoomAccumulator noCrow = new RealPlayProbeStub.GullRoomAccumulator();
+        RealPlayProbeStub.GullRoomSample introOnly = Sample();
+        introOnly.phase = 3;
+        introOnly.feathersExpected = 15;
+        noCrow.Accept(introOnly);
+        noCrow.Retire();
+        string[] noCrowRows = RealPlayProbeStub.GullRoomObservationComposer.Rows(noCrow.Snapshot());
+        Check("neg-no-crow-data", Has(Row(noCrowRows, 3), "bossRetired=1")
+            && Has(Row(noCrowRows, 4), "unobserved(phase-absent:no-crow-data)"), Row(noCrowRows, 4));
+
+        // ---- negative control 3: a frame after retirement must surface an explicit problem ----
+        RealPlayProbeStub.GullRoomAccumulator broken = new RealPlayProbeStub.GullRoomAccumulator();
+        RealPlayProbeStub.GullRoomSample first = Sample();
+        first.phase = 5;
+        broken.Accept(first);
+        broken.Retire();
+        RealPlayProbeStub.GullRoomSample late = Sample();
+        late.phase = 6;
+        broken.Accept(late);
+        Check("neg-sample-after-retire", broken.Problems.Count == 1
+            && broken.Problems[0] == "sample-after-retire", "problems=" + broken.Problems.Count);
+
+        // ---- negative control 4: a frame without a boss before any sample is reported, not silently counted ----
+        RealPlayProbeStub.GullRoomAccumulator orphan = new RealPlayProbeStub.GullRoomAccumulator();
+        RealPlayProbeStub.GullRoomSample noBoss = Sample();
+        noBoss.bossPresent = false;
+        orphan.Accept(noBoss);
+        Check("neg-sample-without-boss", orphan.Problems.Count == 1
+            && orphan.Problems[0] == "sample-without-boss" && orphan.Samples == 0,
+            "samples=" + orphan.Samples + " problems=" + orphan.Problems.Count);
+
+        if (failures == 0)
+        {
+            Console.WriteLine("OBSERVATION-GATE-PASS checked=" + checks + " failed=[]");
+            return 0;
+        }
+        Console.WriteLine("OBSERVATION-GATE-FAIL checked=" + checks + " failed=" + failures);
+        return 1;
+    }
+}

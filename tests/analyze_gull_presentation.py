@@ -35,6 +35,43 @@ BOSS_MUSIC_EVENT = "Play_MUS_Boss_Theme_Gull"
 BOSS_MUSIC_STOP = "Stop_MUS_Boss_Theme"
 
 
+OBSERVATION_FIELDS = ("N1", "N2", "N3", "N4", "N5")
+
+
+def check_observation(peer, problems):
+    """Named-fixture observation block (roomEntry.observation). Arena receipts carry none, so a
+    missing roomEntry stays silent; once the block exists every field must hold a measured value or
+    an explicit phase-absent marker, and a sample-only status can never count as a pass."""
+    role = peer.get("role", "?")
+    room_entry = peer.get("roomEntry")
+    if not isinstance(room_entry, dict):
+        return
+    observation = room_entry.get("observation")
+    if not isinstance(observation, dict):
+        problems.append("peer %s: roomEntry.observation missing -> INCOMPLETE" % role)
+        return
+    status = str(observation.get("status") or "")
+    missing = []
+    stubbed = []
+    for field in OBSERVATION_FIELDS:
+        value = str(observation.get(field) or "")
+        if not value or value.startswith("unobserved"):
+            missing.append("%s=%s" % (field, value or "<empty>"))
+        if "not-implemented" in value:
+            stubbed.append(field)
+    if missing:
+        problems.append("peer %s: observation %s -> INCOMPLETE" % (role, ", ".join(missing)))
+    if stubbed:
+        problems.append("peer %s: observation %s is the template stub (not-implemented)"
+                        % (role, ",".join(stubbed)))
+    if not status or status.startswith("unobserved"):
+        problems.append("peer %s: observation status=%r -> INCOMPLETE" % (role, status))
+    elif status.startswith("INCOMPLETE"):
+        problems.append("peer %s: observation status=%r is sample-only, not a pass" % (role, status))
+    elif not status.startswith("PASS"):
+        problems.append("peer %s: observation status=%r is not a verdict" % (role, status))
+
+
 def audio_events(peer):
     return [str(row.get("event")) for row in (peer.get("audio") or [])]
 
@@ -81,6 +118,7 @@ def check_peer(peer, measurement, problems):
     for token in UNCOVERED_REQUIRED:
         if token not in uncovered:
             problems.append("peer %s: uncovered lacks %s" % (role, token))
+    check_observation(peer, problems)
     if role == "A":
         if not peer.get("triggerExplicit"):
             problems.append("peer A: no explicit entrance trigger recorded")
@@ -344,6 +382,22 @@ def self_test():
             build("landing-shake", mutate_a=lambda p: p.update(landingShakeSeen=False)),
             build("client-behind", mutate_b=lambda p: p.update(clientPhaseSeen=10)),
             build("unobserved", mutate_b=lambda p: p.update(unobserved=["peersSync: x -- y"])),
+            build("observation-unobserved", mutate_a=lambda p: p.update(roomEntry={"observation": {
+                "status": "INCOMPLETE(read-only-sample-only)",
+                "N1": "unobserved(phase-absent:no-samples)", "N2": "sampled(combat): samples=3",
+                "N3": "sampled(transition): phases=0..2",
+                "N4": "unobserved(phase-absent:retirement-not-reached)",
+                "N5": "unobserved(phase-absent:no-crow-data)"}})),
+            build("observation-sample-only-status", mutate_b=lambda p: p.update(roomEntry={"observation": {
+                "status": "INCOMPLETE(read-only-sample-only)",
+                "N1": "sampled(intro): phases=0..14", "N2": "sampled(combat): samples=3",
+                "N3": "sampled(transition): phases=0..14", "N4": "sampled(death): bossRetired=1",
+                "N5": "sampled(retirement): crowMax=100"}})),
+            build("observation-stub-marker", mutate_a=lambda p: p.update(roomEntry={"observation": {
+                "status": "PASS(issue-80-window)",
+                "N1": "unobserved(not-implemented)", "N2": "sampled(combat): samples=3",
+                "N3": "sampled(transition): phases=0..14", "N4": "sampled(death): bossRetired=1",
+                "N5": "sampled(retirement): crowMax=100"}})),
             build("frame-drops", mutate_a=lambda p: p["performance"].update(frameDrops=4)),
             build("uncovered", mutate_a=lambda p: p.update(uncovered=[])),
             build("client-landing-shake", mutate_b=lambda p: p.update(landingShakeSeen=False)),
