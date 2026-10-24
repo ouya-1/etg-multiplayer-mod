@@ -199,7 +199,7 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 
 - `tests/test_boss_route_plan.ps1`：16/16 通过（2 正控 + 14 负控；含 tileset-mismatch、precondition-unmet）。
 - gorgun 合同自检：`legacy=false, required=true, driverClean=true, checks=1, steps=2, bossDoorStep=1`；fixture.route 与 route.json 逐字段相等。
-- wrapper `-ValidateOnly`：`VALIDATION_OK`，analyzer self-test 4/4。
+- wrapper 预检：gorgun 与生成的 floor1 夹具均 `COMPILE_OK`、`sources=133`、`fixtureIncluded=true`（见上节；wrapper 本身没有 `-ValidateOnly` 参数，不伪造该读数）。
 - G1' 合并前编译门：rebase 后 gate `3708182`（源=最终 HEAD），BUILD-OK / 0 error CS / 72 warning / DLL 4,442,112 bytes / src 351 files（读数见上节）。
 - `RealPlayBossRoutePlan.cs` 单独 csc 编译通过；完整 probe driver 已在游戏根 gate 以 `-CompileOnly` 真编译到 0 error（见上节）。
 - **Cannonbalrog 真实房间名/GUID/种子/pin 仍未由原生证据确认**；不伪造，未开窗。
