@@ -367,6 +367,7 @@ EXIT=3
 | v9 | 本条（docs-only） | **路线更正**：删「骷髅口 → Bullet Hell(6) → 真实门」整段，改为「电梯 Forge(5) → 真实 High Dragun 门 → 双端门口集结 → 进门 → 完整战斗（幼龙在身）→ 近死 `MaybeConvertToGold` → 金化换体 → 独立死亡」；补 decompiled 证据链（`DraGunController.cs:249`/`:260-261`/`:407-412`/`:506`/`:510`/`:514-516`/`:516-522`/`:117-122`/`:204`、`DraGunNearDeathBehavior.cs:117`）与资产表 #93/#92 行；`BLOCKED(entry-capability)` 改**待验**并写重建方案（floor-5 room 夹具 + 幼龙真实 pickup 前置）；§2④ 增 P1 脚注（`gull-only` 语义/两条通道/Gorgun 无专属）与 P2「README 旧引用不精确，不得当事实引用」备案 | 否 |
 | v10 | 本条（docs-only） | 对齐 Lead 第 3/4 条：阻塞登记加 `NEEDS_NATIVE(route:dragun-floor5)`（真实窗证明前不解除）；「幼龙在身」改为**真实 pickup（宝箱/掉落/NPC）**口径，拿不到记 `UNCOVERED(route:advanced-dragun-baby-item-precondition)`、只能控制台/改存档注入则记 `UNCOVERED(route:baby-dragun-item-not-native)` 且不许开窗冒充 | 否 |
 | v11 | 本条 | **wrapper 切换**：`tests/test_boss_presentation_advanced_dragun_native.ps1` 改走夹具 `boss-presentation-advanced-dragun-room/run.ps1`（真实门 + 2/2 集结），旧 instance 入口标 `retired`（保留 + 回退命令 `git checkout 5d847be -- …`）；新增 §12（新旧收据字段对照 / analyzer 退出码口径 / `BossFloorData` 层判定纪律 / 身份基准纪律 / 收单形态自评） | 是（tests：wrapper 1 文件 + docs） |
+| v12 | 本条（docs-only） | §12.5 条件 2 承接票更新（#318 伞票建立后）：`product-gap:*` → **#318**、`client-boss-intro-gull-only` → **#317**、route 类 → **#86 route v3**、`fixture:*` 明示为夹具边界（非产品缺口）、`steam-four-peer` → **#15**；取消「超出本票范围」作为归属替代 | 否 |
 
 **goldens 修订的批准口径（以本节为准）**：sisyphus/Lead 批准，范围只有三件 ——
 ①删掉四条**已被产品代码闭合**的缺口声明（`baby-dragun-merge-not-wired` / `advanced-dragun-children-not-mirrored` /
@@ -433,7 +434,13 @@ patchHash8 因此从 `82c02058` 变成新值，需 minos 重签。
 
 **充分条件核对（逐条）**：
 - **条件 1（P0/主判据全部真实原生读数且 PASS）**：**当前不满足**。三 case 里 ①客机不崩（产品件已在 main）与 ②幼龙合体、③金化换体、④独立死亡都需要真实双端窗口读数；本票 native 分支在对照表钉死前只能是 `INCOMPLETE(window-not-judged)`。**并且**：P0 中依赖「客机入场回放」的判据在 `#317`（Gull-only 泛化）落地前**不可能满足条件 1** —— 本票判 A（`UNCOVERED(product-gap:client-boss-intro-gull-only)`），客机入场段明确不可判 PASS。
-- **条件 2（每条 `UNCOVERED` 有归属）**：`UNCOVERED(product-gap:client-boss-intro-gull-only)` → 归属 **#317**（客机入场泛化）；`UNCOVERED(product-gap:advanced-dragun-*〔children/death-show/swap/merge〕)` → 归属 **#316**（帧级采样）或本票已闭合项（v2 已删四条闭合声明）；`UNCOVERED(route:advanced-dragun-baby-item-precondition)` / `UNCOVERED(route:baby-dragun-item-not-native)` → 归属 **route 能力票**（真实 pickup 前置，非本票产品范围）；`UNCOVERED(fixture:dragun-death-bridge-not-simulated)` / `UNCOVERED(fixture:dragun-room-placeables-absent)` → **超出本票范围**（夹具桥/占位物），需 Lead 批准保留；`UNCOVERED(native-audio)` / `UNCOVERED(lighting-and-screenshake)` / `UNCOVERED(steam-four-peer)` → 超出本票范围（音视频/四端），需 Lead 批准保留。
+- **条件 2（每条 `UNCOVERED` 有归属；2026-10-25 按承接伞票更新）**：
+  - `UNCOVERED(product-gap:client-boss-intro-gull-only)` → **#317**（客机入场泛化）。
+  - 所有其他 `UNCOVERED(product-gap:…)` → **#318**（[product] 客机 Boss 剩余表现通道）：动态项 `product-gap:advanced-dragun-swap-not-replicated` / `product-gap:baby-dragun-orbital-not-replicated`；运行期项 `UNCOVERED(native-audio)`→`product-gap:g2-direct-audio`、`UNCOVERED(lighting-and-screenshake)`→`product-gap:room-customAmbient`（含屏幕震动口径）。
+  - `UNCOVERED(product-gap:advanced-dragun-{children-not-mirrored,death-show-not-replayed,baby-dragun-merge-not-wired,companion-orbital-proxy-ondestroy-nre})` → **本票已闭合**（v2 已删四条闭合声明，不在当前清单）。
+  - `UNCOVERED(route:advanced-dragun-baby-item-precondition)` / `UNCOVERED(route:baby-dragun-item-not-native)` → **route 能力票（#86 route v3 需求）**（真实 pickup 前置属路线能力，不是产品表现通道）。
+  - `UNCOVERED(fixture:dragun-death-bridge-not-simulated)` / `UNCOVERED(fixture:dragun-room-placeables-absent)` → **夹具边界（`fixture:` 前缀，非产品缺口）**：由 §3 已知边界与 §10.5 明示，不需要承接票；判据按 fail-closed 处理。
+  - `UNCOVERED(steam-four-peer)` → **#15**（四端传输既有票）。
 - **条件 3（每条 `INCOMPLETE` 注明类别）**：`INCOMPLETE(window-not-judged: fixture receipts await analyzer mapping)` = **量具缺陷**（收据映射未钉死，非产品问题）；`INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)` = **相位未发生/待判**（观察器只记录、不判 PASS）；`retired` 的旧 instance 入口 = **载体退役**。
 
 **收单形态**：本票当前只能维持 **「卡住了」** 的一种前置态 —— `BLOCKED(entry-capability) 待验` + `NEEDS_NATIVE(route:dragun-floor5)`；**不得**按 `通过关闭` 收单，也**不**属于「窗口有失败读数」的 `退回修正`（尚未开窗）。窗出真实读数后再按三形态之一收单。
