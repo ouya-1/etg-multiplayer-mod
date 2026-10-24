@@ -19,11 +19,24 @@ import os
 import sys
 
 GROUPS = ("objectExists", "screenVisible", "peersSync", "performance")
-UNCOVERED_REQUIRED = (
-    "product-gap:gull-landing-shake",
-    "product-gap:gull-script-direct-audio",
-    "N3",
+# The two former product gaps (gull-landing-shake / gull-script-direct-audio) are replayed by the
+# product now and are asserted below instead of disclosed. Only the ticket's own U/U cell remains.
+UNCOVERED_REQUIRED = ("N3",)
+# Script-direct PostEvents inside decompiled/GatlingGullIntroDoer.cs (449, 461, 474, 501, 517, 542).
+SCRIPT_AUDIO_EVENTS = (
+    "Play_ANM_Gull_Shadow_01",
+    "Play_ANM_Gull_Intro_01",
+    "Play_ANM_Gull_Lift_01",
+    "Play_ANM_Gull_Descend_01",
+    "Play_ANM_Gull_Flex_01",
+    "Play_UI_boss_intro_01",
 )
+BOSS_MUSIC_EVENT = "Play_MUS_Boss_Theme_Gull"
+BOSS_MUSIC_STOP = "Stop_MUS_Boss_Theme"
+
+
+def audio_events(peer):
+    return [str(row.get("event")) for row in (peer.get("audio") or [])]
 
 
 def load(path):
@@ -93,9 +106,14 @@ def check_peer(peer, measurement, problems):
             problems.append("peer A: outro did not end with a hidden body")
         if not peer.get("landingShakeSeen") or not peer.get("featherShakeSeen"):
             problems.append("peer A: landing/feather screen shake not both observed")
-        audio = " ".join(str(row.get("event")) for row in (peer.get("audio") or []))
+        audio = " ".join(audio_events(peer))
         if "Play_ANM_Gull_Outro_01" not in audio:
             problems.append("peer A: outro audio event not observed")
+        for event in SCRIPT_AUDIO_EVENTS:
+            if event not in audio:
+                problems.append("peer A: script-direct entrance audio %s not observed" % event)
+        if BOSS_MUSIC_EVENT not in audio:
+            problems.append("peer A: boss theme %s not started" % BOSS_MUSIC_EVENT)
         if int(peer.get("hostBossFramesProduced") or 0) < 1:
             problems.append("peer A: no boss state frames produced")
         if int(peer.get("hostOutroFramesProduced") or 0) < 1:
@@ -116,6 +134,25 @@ def check_peer(peer, measurement, problems):
             problems.append("peer B: outro replica never produced frames")
         if int(peer.get("clientOutroErrors") or 0) != 0:
             problems.append("peer B: outro decoder errors")
+        # #80 client replay: the phase 9 landing shake, the six script-direct PostEvents, the boss
+        # theme start/end and the feather burst are replayed from the replicated phase stream.
+        if not peer.get("clientReplayBound"):
+            problems.append("peer B: the client replica's own GatlingGullIntroDoer was never bound")
+        if not peer.get("landingShakeSeen") or not peer.get("featherShakeSeen"):
+            problems.append("peer B: client landing/feather screen shake not both replayed")
+        missing = [str(item) for item in (peer.get("scriptAudioMissing") or [])]
+        if missing:
+            problems.append("peer B: script-direct audio not replayed: %r" % missing)
+        if not peer.get("musicStartSeen") or not peer.get("musicEndSeen"):
+            problems.append("peer B: boss theme start/end not both replayed")
+        expected_feathers = int(peer.get("expectedFeathers") or 0)
+        if int(peer.get("featherSpawnCount") or 0) < 1:
+            problems.append("peer B: feather VFX was never replayed")
+        if expected_feathers <= 0:
+            problems.append("peer B: expectedFeathers=%r (the replica's numFeathersToSpawn)" % expected_feathers)
+        elif int(peer.get("debrisSpawnCount") or 0) < expected_feathers:
+            problems.append("peer B: debris replayed %r < expected %r"
+                            % (peer.get("debrisSpawnCount"), expected_feathers))
 
 
 def check_run(run_dir, problems):
@@ -138,6 +175,15 @@ def check_run(run_dir, problems):
         problems.append("peer arena identities differ")
     check_peer(a, measurement, problems)
     check_peer(b, measurement, problems)
+    # Cross-peer set check: every script-direct entrance event the authority actually posted in this
+    # window must be present in the client's own audio rows (both peers hook AkSoundEngine.PostEvent).
+    a_audio = set(audio_events(a))
+    b_audio = set(audio_events(b))
+    absent = [event for event in SCRIPT_AUDIO_EVENTS if event in a_audio and event not in b_audio]
+    if absent:
+        problems.append("client is missing authority script-direct audio: %r" % absent)
+    if BOSS_MUSIC_EVENT in a_audio and BOSS_MUSIC_EVENT not in b_audio:
+        problems.append("client is missing the authority's boss theme start")
     try:
         delta = abs(int(a.get("introPhaseMax", -1)) - int(b.get("clientPhaseSeen", -1)))
         if delta > 1:
@@ -226,7 +272,7 @@ def synthetic_peer(role, measurement="Performance"):
         "unobserved": [], "capturesTruncated": False,
         "captures": [{"file": "synthetic.png", "landed": True, "bytes": 10}],
         "introPhaseRowsDropped": 0, "introUnknownPhase": 0,
-        "uncovered": ["product-gap:gull-landing-shake", "product-gap:gull-script-direct-audio", "the ticket's N3 phases"],
+        "uncovered": ["the ticket's N3 phases"],
         "performance": {"measurement": measurement, "frameDrops": 0, "p95": 18.0, "max": 30.0},
         "arenaLayoutHash": "ABCD1234", "arenaIdentity": "synthetic", "arenaRoomIndex": 1,
         "clientNativeRunningFrames": 0, "clientBirdsPeak": 100, "clientBirdsFinal": 0,
@@ -238,7 +284,11 @@ def synthetic_peer(role, measurement="Performance"):
         "outroTriggerSource": "explicit", "outroTriggerExplicit": True, "outroTriggeredByNative": False,
         "outroEnded": True, "outroBodyHidden": True,
         "landingShakeSeen": True, "featherShakeSeen": True,
-        "audio": [{"event": "Play_ANM_Gull_Outro_01"}],
+        "clientReplayBound": True, "musicStartSeen": True, "musicEndSeen": True,
+        "scriptAudioMissing": [], "featherSpawnCount": 1, "debrisSpawnCount": 15, "expectedFeathers": 15,
+        "audio": [{"event": event} for event in SCRIPT_AUDIO_EVENTS]
+                 + [{"event": BOSS_MUSIC_EVENT}, {"event": BOSS_MUSIC_STOP},
+                    {"event": "Play_ANM_Gull_Outro_01"}],
         "hostBossFramesProduced": 10, "hostOutroFramesProduced": 12,
         "clientIntroFrames": 30,
     }
@@ -296,6 +346,12 @@ def self_test():
             build("unobserved", mutate_b=lambda p: p.update(unobserved=["peersSync: x -- y"])),
             build("frame-drops", mutate_a=lambda p: p["performance"].update(frameDrops=4)),
             build("uncovered", mutate_a=lambda p: p.update(uncovered=[])),
+            build("client-landing-shake", mutate_b=lambda p: p.update(landingShakeSeen=False)),
+            build("client-script-audio", mutate_b=lambda p: p.update(scriptAudioMissing=["Play_ANM_Gull_Lift_01"])),
+            build("client-music-end", mutate_b=lambda p: p.update(musicEndSeen=False)),
+            build("client-feathers", mutate_b=lambda p: p.update(debrisSpawnCount=0)),
+            build("client-replay-unbound", mutate_b=lambda p: p.update(clientReplayBound=False)),
+            build("client-audio-rows", mutate_b=lambda p: p.update(audio=[{"event": "Play_ANM_Gull_Outro_01"}])),
             build("bad-status", mutate_run=lambda r: r.update(status="INVALID")),
             build("no-trigger-source", mutate_a=lambda p: p.update(outroTriggerSource=None)),
             build("double-trigger", mutate_a=lambda p: p.update(outroTriggeredByNative=True)),

@@ -508,6 +508,8 @@ namespace EtgMultiplayer
                     DrawBossIntroActors(frame, actor);
                     ApplyMeduziVisual(frame.id, actor);
                     TrackGullFeatherPhase(frame, actor);
+                    // #80：入场脚本音效/落地震动/Boss 音乐/入场动画流（见 EtgMultiplayerGullIntroPresentation.cs）。
+                    TrackGullIntroPresentation(frame, actor);
                     // 采样点在主循环里 ⇒ 非 Gatling Gull 的 boss 也进观测（用户报的 2 层 boss 此前从未被采样）。
                     BossAnimSample(frame, actor, state);
                     extant.Add(frame.id);
@@ -563,8 +565,13 @@ namespace EtgMultiplayer
             }
             else EndClientBossIntro();
             if (clientBossIntro)
+            {
                 foreach (ParticleSystem system in bossIntroFeathers.Values)
                     if (system != null) system.Simulate(dt, true, false);
+                // 原生用 `realDeltaTime` 手动泵入场动画器（decompiled/GatlingGullIntroDoer.cs:354-357），
+                // 客机入场期间时间缩放为 0，必须走未缩放增量（函数内部自取）。
+                PumpGullIntroVoices();
+            }
         }
 
         private void DrawBossIntroActors(BossFrame frame, AIActor actor)
@@ -860,6 +867,8 @@ namespace EtgMultiplayer
             bossIntroSprites.Remove(id);
             bossIntroGuns.Remove(id);
             bossIntroFeathers.Remove(id);
+            // #80：取消勾选 bit3/bit0 的那一帧就是原生相位 14 的 Destroy 点（decompiled/GatlingGullIntroDoer.cs:563）。
+            FinishGullIntroPresentation(id);
         }
 
         private bool clientMeduziIntroStarted;
@@ -1025,6 +1034,7 @@ namespace EtgMultiplayer
             EndClientBossIntro();
             ClearBossChildren();
             ClearMeduziVisuals();
+            ClearGullIntroPresentation();
             foreach (int id in new List<int>(bossIntroSprites.Keys)) DestroyBossIntroActors(id);
             if (IsClient && bossBarSignature != "") ClearBossBars();
             bossBarSignature = "";

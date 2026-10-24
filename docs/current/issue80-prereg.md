@@ -1,0 +1,567 @@
+# #80 加特林鸥（Gatling Gull）入场/落地与群鸦退场 —— 预注册（a2 lane）
+
+> 当前状态行（发给 sisyphus 的原文）：
+> `L80 | 实现 | dae705f4 | 需要:签章 | epoch_ack:5 | 阻塞:无 | rebaselined:a6b820f→dc96827, plan-updated:yes`
+
+本文件是本 lane 的**预注册**：先写清范围、基线、原生链路（file:line）、缺口、实现方案与验收判据，
+再动产品代码。任何实现偏差必须回到本文件补充"偏差登记"，不得事后改写已写下的判据。
+
+---
+
+## 0 身份与基线
+
+| 项 | 值 |
+| --- | --- |
+| 票 | #80 加特林鸥 Gatling Gull（普通一层）入场羽毛、落地、群鸦退场；实例 `bossintro-gull` |
+| lane | `hephaestus-80-a2`（a1 已 tombstone，本 lane 唯一执行者） |
+| worktree | `G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\.claude\worktrees\80-a2` |
+| 分支 | `wt/80-a2` |
+| baseCommit | `dc968279ba7821d7ed40c61ab7939049a60afdb3`（epoch 5 起 rebase 到最新 main；见 §0.2） |
+| 远端 | `origin/main` = 同一提交（本 lane fetch 后核对） |
+| epoch | 5（实现期按 epoch 5 重放定位/接线；见 §0.2） |
+| 入口 | 定位 → 计划 → 实现（本文件同时承载三者） |
+
+### 0.1 候选身份 = 本次构建事实（不作可复现声明）
+
+同一个 `src` 在不同次构建得到过不同 `dll` 的 sha256（历史实测：34d2ad1 与 9f6ab46 两次构建的
+`build/EtgMultiplayerMod.dll` 哈希不同），因此**不声明"同源码必得同哈希"**。候选身份只登记"这一次构建的
+事实"三元组，且随候选一起报告：
+
+1. `HEAD`（= baseCommit 或本 lane 提交；本 lane 提交前为 baseCommit）；
+2. 构建时刻（ISO8601，本机时区）+ 编译器 `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`；
+3. `build/product-compile.rsp` 的 sha256（响应文件逐行记录了全部 `-r:` 引用、全部 `src/*.cs` 顺序与
+   `-resource:` 素材，见 `build_and_run.ps1:47-53`）；
+   另附 `build/EtgMultiplayerMod.dll` 的 sha256 与 `src` 文件数，便于事后核对"是不是这一份"。
+
+> 结论句（写进证据回执）：**"候选 = 本次构建事实：HEAD/deployed-at/rsp-sha256/dll-sha256 见附表；
+> 不声称可由同源码复现同一 SHA256。"**
+
+### 0.2 rebaseline 记录
+
+- 起始基线 `a6b820f`（本 lane 建 worktree 时的 main）。
+- 定位过程中 main 前移三次（用户授权的 #84 WIP 合并进来）：`62a41bc → 34d2ad1 → 9f6ab46 → de8a41c`；
+  每次都做了 ff 合并并重放定位，报告过 `REPLAN_DONE | patchHash8=-（无提交）| epoch_ack:N`。
+- 本 lane 定位时的基线复核表（`de8a41c` 时点；现基线已前移到 `dc96827`，本票 5 个文件未被后续提交改动）：
+
+| 文件 | 变化 | 复核结论 |
+| --- | --- | --- |
+| `src/EtgMultiplayerBosses.cs` | +53 行（Meduzi 视觉通道） | `:182` 广播、`:440-568` 客户端应用、`:570-614` 替身绘制、`:793-851` 羽毛重放、`:853` 销毁、`:895-977` 客户端演出起止、`:1022-1038` 清理，语义与定位时一致 |
+| `src/EtgMultiplayerAuthoredAudioCapture.cs` | +14 行（#220 uplift lane） | `:842-901 PostAuthoredAudio`、`:939-947` owner 解析、`:991-1013 ObserveAuthoredAudio` 语义未变 |
+| `src/EtgMultiplayerMod.cs` | +20 行 | `:1235 InstallNativeCorpseHooks`、`:1274 InstallBossAssemblyHooks`、`:1651 TickGullOutro`、`:5476/:5966/:6198` 路由未变 |
+| `src/EtgMultiplayerBossAssembly.cs` / `GullOutro.cs` / `GullOutroWire.cs` / `Corpses.cs` | 未变 | 行号可直接引用 |
+| `tests/*`（Gull 夹具/包装/分析器/runner/arena 注册） | 未变 | 行号可直接引用 |
+
+- epoch 5：main 前移到 `89bf7d2`（#82），本 lane 先 `git merge --ff-only` 跟进；随后 main 继续前移
+  `0522972`（#93）→ `52fc407`（#85 合入）→ `dc96827`（#92），本 lane 把**单条提交** rebase 跟进
+  （**未 reset**；#82/#93/#85/#92 都没有触碰本票的 5 个文件，零冲突）。每次 rebase 后
+  `git diff --binary $(git merge-base main HEAD)..HEAD -- src tests` 的 sha256 不变（= `dae705f4…`），
+  说明本票 delta 未变。现基线 = `dc96827`。
+- 本 lane 自己的 W3 接线会使 `src/EtgMultiplayerBosses.cs` 的后续行号漂移 ≤ +5，引用该文件时以本提交为准。
+- **patchHash 口径（epoch 5 起）**：`sha256(git diff --binary $(git merge-base main HEAD)..HEAD -- src tests)`，
+  即**只含本 lane 那条提交自身的 delta**；docs（含本文件）不计入。
+- **提审前的 G1' 合并前编译门**（epoch 5 要求）：在游戏根 `etgm-80-gate` 建 detached worktree 指向候选 sha →
+  先 `New-Item -ItemType Directory -Force <gate>/build`（新 worktree 无 `build/`，否则 rsp 写入失败）→
+  在该 gate 跑 `build_and_run.ps1 -BuildOnly` → 报 BUILD_EXIT/error CS/warning/DLL sha+bytes/src 文件数 →
+  `git worktree remove --force` + prune。本 lane 仍不启动游戏、不部署、不碰主线工作区。
+
+- **基线含未验收的 #84 WIP**（#84 票仍 open）。本票新增代码**不调用** #84 的 Meduzi/AuthoredAudio 路径
+  （不 Patch、不改其文件），但基线本身包含它；若 #84 日后被判失败，本票证据可能需要重跑。
+  原文写进证据回执：**"基线含未验收 #84 WIP（#84 票仍 open），若 #84 日后被判失败，依赖它的证据可能作废。"**
+
+---
+
+## 1 六项强制申报
+
+### ① 允许路径（读）
+
+- `decompiled/**`（原生事实来源；只读）
+- 当前 `src/**`、`tests/**`、`tools/**`、`docs/current/**`、`build_and_run.ps1`
+- Git 元数据（`git log/show/diff/status/worktree`；不改写历史、不 reset、不 rebase 他人工作）
+
+**禁止**：读上一会话的 issue 文档/旧计划/旧证据/旧候选分支；cherry-pick 旧提交；checkout/merge/cherry-pick
+`wip/84-scream2`（及其派生分支）；触碰主工作区 WIP。原生链路只从 `decompiled/` + 当前 `src/**` + 票面范围推导。
+
+### ② write_files（需签章批准后才动 `src/`、`tests/`）
+
+| # | 路径 | 性质 | 预算 |
+| --- | --- | --- | --- |
+| W1 | `docs/current/issue80-prereg.md` | 本文件（唯一已批准写路径） | — |
+| W2 | `src/EtgMultiplayerGullIntroPresentation.cs` | 新增：客机侧 Gull 入场演出重放（音效/音乐/落地震动/入场 clip 事件） | 预算 360 / 实测 431（超 71，见 §4.5 D7；51 行为逐相位→原生行号注释，删除后行为不变） |
+| W3 | `src/EtgMultiplayerBosses.cs` | 3 处接线（调用/销毁/清理），不改既有语义 | ≤ 12 行净增 |
+| W4 | `src/EtgMultiplayerGullOutro.cs` | 1 处接线（客机收到退场复制体时结束 Boss 音乐） | ≤ 6 行净增 |
+| W5 | `tests/RealPlayBossPresentationGull.cs` | 夹具：删 2 条已失效 product-gap 声明；新增客机侧断言（震动/音效/羽毛） | 净增 ≤ 90 行 |
+| W6 | `tests/analyze_gull_presentation.py` | 分析器：`UNCOVERED_REQUIRED` 去掉 2 个 token；新增跨端音效集合核对；自检同步 | 净增 ≤ 60 行 |
+
+> 预算实测见 §4.5 D7/D8：W2 实测 431 行（超预算 71 行，已登记）；W3/W4/W5/W6 均在预算内。
+
+**不计划改**：`tests/test_bossintro_gull_native.ps1`（wrapper 的 record 准入/静态身份/INVALID 分类一律不动）、
+`tests/run_real_play_probe.ps1`、`tests/RealPlayProjectileInstanceArena.cs`、
+`tests/projectile-instances/bossintro-gull.json`、`src/EtgMultiplayerMod.cs`（含 #93 独占 token）、
+`src/EtgMultiplayerAuthoredAudio*.cs`、`src/EtgMultiplayerMeduzi*.cs`、`src/EtgMultiplayerBossDeath*.cs`、
+`src/EtgMultiplayerBossChildren.cs`、`src/EtgMultiplayerCorpses.cs`（仅在 `GullOutro.cs` 内加钩子）。
+
+### ③ watch_files（只读监视；若发现别人改了要停下重放定位）
+
+`src/EtgMultiplayerMod.cs`、`src/EtgMultiplayerBossAssembly.cs`、`src/EtgMultiplayerAuthoredAudioCapture.cs`、
+`src/EtgMultiplayerAuthoredAudioPlayback.cs`、`src/EtgMultiplayerCorpses.cs`、`src/EtgMultiplayerBossDeathView.cs`、
+`src/EtgMultiplayerRoomMusic.cs`、`src/EtgMultiplayerWorld.cs`、`src/EtgMultiplayerGullOutroWire.cs`、
+`tests/test_bossintro_gull_native.ps1`、`tests/run_real_play_probe.ps1`、`tests/RealPlayProjectileInstanceArena.cs`、
+`tests/projectile-instances/bossintro-gull.json`、`docs/current/**`（main 上的状态文档）。
+
+### ④ 验收映射（详见 §6）
+
+| 票面验收点 | 本票判据 | 证据来源 |
+| --- | --- | --- |
+| N1 入场：客机看到同一段入场（替身/枪/影子/镜头/UI/Boss 卡） | 夹具既有 A/B 断言（不改） | 两端 receipt 的 phases/phaseRows/captures |
+| N1 落地：客机重放 phase 9 落地屏幕震动（同一 `ScreenShakeSettings` 身份） | 新增 B 侧 `landingShakeSeen` + 震动行 `matched=landing` | 两端口回执 `screenshakes` 行 |
+| N1 音效：客机听到 6 处脚本直呼 + 入场 clip 的动画事件音 | 新增 B 侧脚本直呼集合齐全 + 分析器跨端 `A ⊆ B` 集合核对 | 两端口 `audio` 行 |
+| N1 音乐：客机播 `Play_MUS_Boss_Theme_Gull`，在死亡/退场处结束 | 新增 B 侧音乐开始/结束行 | `audio` 行 + 分析器 |
+| N1 入场羽毛：客机在 phase 11 生成同一 feathers VFX + `numFeathersToSpawn` 羽毛碎片 | 新增 B 侧 `featherSpawnCount`/`debrisSpawnCount` 断言 | 两端口 `spawns` 行 + 截图 |
+| N4 死亡：主机死亡链（HealthHaver→EndBossState→killcam→EndBossMusic），客机收到尸体/隐藏本体 | 既有 A 侧断言 + 新增 B 侧音乐结束断言 | 两端口 `deaths`/`outro`/`audio` 行 |
+| N5 退场：100 只乌鸦、本体收缩/隐藏、影子销毁、乌鸦飞散；客机复刻并播退场音 | 既有 A/B 断言 + 既有 `Play_ANM_Gull_Outro_01` 行 | 两端口 `outro`/`audio` 行 + 截图 |
+| N2 战斗 / N3 转阶段 | 见 §4 矩阵：N3 原生无转阶段（N/A）；N2 只引用既有通道，不重验 | 引用 `src`/`decompiled` 行号 |
+| N4/N5 灯光、环境恢复 | 票面标 U/U ⇒ N/A，归灯光/房间票；本票不声称 | `GatlingGullOutroDoer`/`IntroDoer` 全文件无灯光调用 |
+
+### ⑤ 原生豁免：**不豁免**
+
+- 本票的验收对象是"两只真实 peer 上同时看得见/听得见的演出"，只能由原生两 peer 窗口证明；
+  不申请任何原生豁免。
+- 本 lane **不得自己启动游戏**（协调硬约束）；原生窗口由 prometheus 执行，两轴都跑，`cameraView=room`。
+- 唯一可离线完成的是编译门与夹具静态自检（`-CompileOnly`/`-ValidateOnly`/`--self-test`），它们**不能**代替原生证据。
+
+### ⑥ 依赖自检：**无**
+
+- 无 `blocked_by`；不等待其它票、不依赖其它 lane 的未合并分支。
+- 不 cherry-pick、不 merge `wip/84-scream2`；基线里已有 #84 WIP（用户授权合并），仅作为**既有基线事实**，
+  本票实现不调用其路径。
+- 与 #298（房间 Entered 路由）的关系：本票沿用夹具的"显式 `TriggerSequence`"入口，房间事件路由仍由
+  #298 的 harness 覆盖（`GullUncovered` 内保留该条声明，不删除）。
+
+---
+
+## 2 定位：原生链路（file:line）
+
+### 2.1 触发入口
+
+```text
+房间进入：RoomHandler.PlayerEnter            decompiled/Dungeonator/RoomHandler.cs:779-786
+          └─ DungeonMusicController.NotifyEnteredNewRoom            同文件 :786
+          └─ RoomHandler.Entered.Invoke（OnEntered 绑定）           RoomHandler.cs:500, :557-559
+放置配置：RoomHandler.ForceConfigure(room)   RoomHandler.cs:2306-2314（遍历 GetComponentsInChildren<IPlaceConfigurable>()）
+          └─ ForceConfigure(gameObject2)                          RoomHandler.cs:2425
+Gull doer：GatlingGullIntroDoer.ConfigureOnPlacement   decompiled/GatlingGullIntroDoer.cs:68-72
+          └─ room.Entered += TriggerSequence                        :72
+          └─ TriggerSequence(enterer)                               :189-192
+             └─ StartCoroutine(FrameDelayedTriggerSequence)         :191, :194-253
+```
+
+- **`GatlingGullIntroDoer` 不是 `GenericIntroDoer`**（`class GatlingGullIntroDoer : TimeInvariantMonoBehaviour, IPlaceConfigurable`），
+  绑定必须按类型找，不能套 GenericIntroDoer 的字段/相位。
+- 客机侧这条链**整体不执行**：`src/EtgMultiplayerBossAssembly.cs:165-173 BossAssemblyIntroPrefix` 对
+  `plugin.IsClient` 直接 `return false`，`TriggerSequence` 前缀被吞 ⇒ 客机没有原生入场、没有原生音乐/音效。
+- 主机侧入场可被"编队闸门"接管：`src/EtgMultiplayerBossAssembly.cs:423-466 FindAssembledBossIntro`
+  会在房间里找 `GatlingGullIntroDoer`（:452），`:468-488 StartAssembledBossIntro` 在 ack 齐后调用
+  `gull.TriggerSequence(...)`（:477-478）；`:564` 是 ack 汇总点。这条不影响客机侧缺失事实。
+
+### 2.2 调用层
+
+| 层 | 位置 | 说明 |
+| --- | --- | --- |
+| 房间事件 | `GatlingGullIntroDoer.cs:72, :189-192` | `room.Entered` → `TriggerSequence` |
+| 协程入口（首帧延迟 2 帧） | `:194-253` | 音乐/暂停/UI/相机/替身/枪/影子都在这里建立；`:252 m_isRunning=true` |
+| 每帧驱动 | `:338-357 InvariantUpdate` | `m_animators[i].UpdateAnimation(realDeltaTime)`（**手动泵**，所以 `:247` 关渲染器、`:463` 关 animator 都不影响推进） |
+| 相位机 | `:422-566`（switch 0..14） | 每相设置 `m_phaseComplete/m_phaseCountdown`，`InvariantUpdate` 里推进 |
+| 动画事件 | `:255-265 HandleAnimationEvent` | `eventTag == frame.eventInfo` 时 `PostEvent(animationAudioEvents[i].eventName, base.gameObject)` |
+| 结束 | `:267-317 EndSequence` | 相机/UI/渲染器/影子恢复，`:289-290 IsGone=false, State=Normal`，`:317 m_isRunning=false` |
+| 羽毛系统推进 | `:583-586` | `feathersSystem.Simulate(realDeltaTime, ...)`（时间倍率为 0 时靠这里动） |
+| 销毁 | `:600-607 OnDestroy` | 解绑、销毁替身/枪 |
+
+### 2.3 N1 入场（相位 0–14，含落地）
+
+| 相位 | 原生行为 | 行 |
+| --- | --- | --- |
+| 0 | 起手/等待 | `:424` |
+| 1 | 走位/等待玩家 | `:434` |
+| 2 | 影子动画器入列 + 影子 clip + 音效 `Play_ANM_Gull_Shadow_01` | `:442-452`（`:444-446`，`:449`） |
+| 3 | 初始延迟计数 | `:453-456` |
+| 4 | 替身渲染器开、描边开、影子 `shadow_out`、音效 `Play_ANM_Gull_Intro_01`、`gullAnimator.enabled=false`、播 `fly` | `:457-470`（`:459-464`） |
+| 5 | 销毁枪、播 `pick_up`、音效 `Play_ANM_Gull_Lift_01` | `:471-478` |
+| 6 | 影子 `shadow_in`、播 `fly_pick_up`、抬高 3 | `:479-489` |
+| 7 | 播 `land_feathered` 后立即 `Stop()` | `:490-496` |
+| 8 | `ToggleShadowVisiblity(true)`、影子 `shadow_out`、音效 `Play_ANM_Gull_Descend_01`、0.8s 后播 `land_feathered`、下降运动 | `:497-508` |
+| 9 | **落地屏幕震动** `m_camera.DoScreenShake(landingShakeSettings, null)` + 1.5s | `:509-513` |
+| 10 | 影子动画器出列、播 `awaken_feathered`、音效 `Play_ANM_Gull_Flex_01` | `:514-520` |
+| 11 | 羽毛 VFX + `numFeathersToSpawn` 个碎片 + **羽毛震动** `featherShakeSettings` + 播 `awaken_plucked` | `:521-540` |
+| 12 | 音效 `Play_UI_boss_intro_01` + `WaitForBossCard`（`:331-336`） | `:541-546` |
+| 13 | `gullAnimator.enabled=true`、出列、`ForceUpdateControllerCameraState(RoomLock)`、相机移动 | `:547-557` |
+| 14 | 销毁枪/替身 → `EndSequence` | `:558-566` |
+| 资源 | `gullAnimator`（`:232-242`：`new GameObject("gull_placeholder")` + `tk2dSprite.AddComponent(base.sprite.Collection, spriteId)` + `tk2dSpriteAnimator.AddComponent(base.spriteAnimator.Library, DefaultClipId)` + 描边）、`gunObject`（`:243-246`，贴图 `gatling_gun_stationary`）、影子动画器（`:444`） |  |
+| 生命周期 | 替身/枪在 `:563`/`:472`/`:560-562` 销毁；`OnDestroy` 兜底 |  |
+
+### 2.4 N2 战斗
+
+- 主体动画/移动：`AIActor` 原生 AI + `tk2dSpriteAnimator`；客机走产品既有"敌人身体帧"通道
+  `src/EtgMultiplayerMod.cs:4086-4146`（`:4131 liveAnim.Play(clip, startTime, 0f)`，`:4134-4141` 相位漂移纠偏）。
+- Boss 血条：客机 `src/EtgMultiplayerBosses.cs:979-1011 UpdateClientBossBars`（`:528` 起 flags bit1 才允许写血量）。
+- 音效/音乐：音乐在入场已切（`:215`），战斗期不切换；战斗音效走既有 authored-audio
+  （`src/EtgMultiplayerAuthoredAudioCapture.cs:145-156` 四处呼叫点、`:842-901 PostAuthoredAudio`）。
+
+### 2.5 N3 转阶段
+
+**原生不存在转阶段。** 依据：
+
+- `decompiled/GatlingGullDeathController.cs:5-31`：只挂 `healthHaver.OnPreDeath`（`:7`）并在死亡时清 `SkyRocket`（`:19-30`），
+  没有血量阈值/相位回调。
+- `decompiled/GatlingGullIntroDoer.cs` 全文只有入场相位（0–14），`m_currentPhase` 属于入场协程，不是战斗转阶段。
+- 票面 N3 三格本身标 U/U（无已确认原生来源）⇒ N/A，不发明相位边界。
+
+### 2.6 N4 死亡
+
+```text
+HealthHaver 死亡：死亡 clip 选择/播放            decompiled/HealthHaver.cs:932-953
+HealthHaver.EndBossState                         HealthHaver.cs:965-1008
+  ├─ TriggerBossKillCam                          :989
+  ├─ killcam 情形 → EndBossMusic()               :1001   （DungeonFloorMusicController.cs:195-201：Stop_MUS_Boss_Theme + Play_MUS_Victory_Theme_01）
+  └─ 否则 → EndBossMusicNoVictory()              :1006
+BossKillCam.TriggerSequence                      decompiled/BossKillCam.cs:61-104（:87 targetTimeScale=0.2，:89 停跟随，:90 手动相机）
+BossKillCam.EndSequence                          BossKillCam.cs:111-136
+  └─ hackGatlingGullOutroDoer.TriggerSequence()  :132-136（静态钩子字段 BossKillCam.cs:35，:106-109 每层清理）
+GatlingGullOutroDoer.Start → 注册 killcam 钩子    decompiled/GatlingGullOutroDoer.cs:11-14
+```
+
+- 客机侧既有：`src/EtgMultiplayerBossDeathView.cs:22-41`（死亡演出视图流）、`src/EtgMultiplayerCorpses.cs:133`
+  （尸体登记 → `RegisterGullOutroReplica`）、`src/EtgMultiplayerEnemyDeathProfiles.cs:171`（死亡 clip 复刻）。
+- **缺口**：客机没有 `EndBossMusic`（产品全文 `grep EndBossMusic` 无命中），Boss 音乐在客机永远停在入场曲上。
+
+### 2.7 N5 退场
+
+| 原生行为 | 行 |
+| --- | --- |
+| `Start` 把 doer 交给 `BossKillCam.hackGatlingGullOutroDoer` | `GatlingGullOutroDoer.cs:11-14` |
+| `TriggerSequence`：**退场音 `Play_ANM_Gull_Outro_01`**、`usesOverrideMaterial=true`、`IsPerpendicular=false`、100 只乌鸦 `SpawnVFX(CrowVFX, ..., ignoresPools:true)` | `:16-48`（`:18`、`:19-20`、`:22-46`） |
+| `HandleSequence`：8s 等待 → 3s 收缩 → 死亡贴图 → 渲染器关 → 影子销毁 → 乌鸦 `destroyOnArrival` 飞散 | `:50-98`（`:77`、`:78`、`:82`、`:86-97`） |
+| 乌鸦运动/销毁 | `GatlingGullCrowController.cs:24-73`（`:24` 随机 fps、`:67-70` `destroyOnArrival`） |
+
+- 客机侧既有：`src/EtgMultiplayerGullOutro.cs:69-88` 注册复制体、`:107-262` 逐帧吃 `0xB7` 帧、
+  `:255-259` 一次性重放退场音；wire 常量 `src/EtgMultiplayerGullOutroWire.cs:9 Message = 0xB7`；
+  路由 `src/EtgMultiplayerMod.cs:5476/:5966/:6198`、`src/EtgMultiplayerWorld.cs:339`。
+- **缺口**：客机退场结束后 Boss 音乐不收（同上 §2.6），且入场音效/音乐整段缺失（§2.8）。
+
+### 2.8 客机回放缺口（本票要补的只有这四处）
+
+| # | 缺口 | 原生依据 | 客机现状 | 本票动作 |
+| --- | --- | --- | --- | --- |
+| G1 | phase 9 **落地屏幕震动** `landingShakeSettings` | `:509-513` | 只有 phase 11 羽毛震动（`Bosses.cs:843-844`）；`grep landingShake src` 无命中 | 新增重放，使用**本端**复制体 doer 的 `landingShakeSettings`（同一 prefab ⇒ 同一序列化值；夹具用引用相等匹配） |
+| G2 | **6 处脚本直呼音效**（Shadow_01/Intro_01/Lift_01/Descend_01/Flex_01/Play_UI_boss_intro_01） | `:449/:462/:475/:501/:517/:542` | `grep Play_ANM_Gull src` 只有退场 `GullOutro.cs:258` | 按相位补发；宿主只发一次、客机一次，不重复 |
+| G3 | **Boss 音乐** `Play_MUS_Boss_Theme_Gull` 开始 + 死亡处 `EndBossMusic` | `:215`；`HealthHaver.cs:1001` | 产品全文无 `SwitchToBossMusic`/`EndBossMusic` 调用 | 客机首帧入场（flags bit0+bit3）调 `DungeonFloorMusicController.SwitchToBossMusic`；退场复制体登记时 `EndBossMusic()`；清理兜底 |
+| G4 | **入场 clip 的动画事件音**（`fly`/`pick_up`/`fly_pick_up`/`land_feathered`/`awaken_feathered`/`awaken_plucked` 上 `frame.eventInfo` 命中的 `AIActor.animationAudioEvents`） | `:232-242` 替身 + `:255-265`；`AIActor.cs:248, :2126, :2155-2165` | 客机替身是 `tk2dSprite` 贴图，**没有 animator**，事件永不触发；产品 `grep animationAudioEvents` 只在音频捕获处出现 | 客机建一个**隐藏替身动画器**（与原生 `:234-237` 同构造：`CreateRocketSprite` + `tk2dSpriteAnimator.AddComponent`），按相位播同名 clip，事件回调里按原生 `:258-264` 的规则补发 |
+
+> 说明：客机仍**不执行**原生入场协程（`BossAssemblyIntroPrefix` 的 client 分支保持原样），本票只补"看得见/听得见"的
+> 表现，不动权威性：镜头/替身/影子/血量仍由 `0x70 BossFrame` 逐帧驱动。
+
+---
+
+## 3 六列矩阵（本票定位结论）
+
+图例：**C** = 现状已覆盖（不改，引用既有通道/断言）；**N** = 本票新增；**N/A** = 原生无此行为（给依据）；
+**R** = 票外既有通道，本票只引用不重验。
+
+| 列 \ 行 | N1 入场（含落地） | N2 战斗 | N3 转阶段 | N4 死亡 | N5 退场 |
+| --- | --- | --- | --- | --- | --- |
+| 身体动画 | **C** 主机替身 `GatlingGullIntroDoer.cs:232-242, :464,:474,:482,:494,:502,:516,:536`；客机 `Bosses.cs:592-613` 按帧画替身/枪 | **C** 敌人身体帧通道 `Mod.cs:4086-4146` | **N/A** 原生无转阶段（`GatlingGullDeathController.cs:5-31`；票面 U/U） | **C** 死亡 clip `HealthHaver.cs:932-953` + 客机死亡档 `EnemyDeathProfiles.cs:171` | **C** `GatlingGullOutroDoer.cs:19-20, :50-98`（收缩/死亡贴图/隐藏）；客机 `GullOutro.cs:107-262` |
+| 附属对象 | **C** 影子（`:444-446, :499, :281`）/枪（`:243-246, :472`）；客机影子 `Bosses.cs:576-589`、枪 `:604-613` | **R** Boss 子物体通道 `src/EtgMultiplayerBossChildren.cs` | **N/A** | **C** 尸体 + killcam 钩子（`BossKillCam.cs:35, :132-136`）；客机 `Corpses.cs:133` → `GullOutro.cs:69-88` | **C** 100 乌鸦 `GatlingGullOutroDoer.cs:22-46`、影子销毁 `:82`；客机 bird 复制体 `GullOutro.cs:200-253` |
+| 粒子拖尾材质 | **C** 羽毛 VFX/碎片 `:521-540`；客机重放 `Bosses.cs:807-851` + `:565-567 Simulate` | **R** 既有投射物/特效通道（本票不重验） | **N/A** | **R** 既有死亡特效通道 | **C** 乌鸦即 `SpawnVFX`（`:37`），客机按 sprite 状态复刻 |
+| 灯光屏幕 | **N/A** 入场不改灯光/后处理（全文只在 `:216` 动时间倍率、`:219-220` UI、`:227-231` 相机） | **N/A**（Gull 无独立战斗灯光；票面 U/U） | **N/A** | **N/A**（票面 U/U，归灯光/房间票） | **N/A**（同上） |
+| 镜头UI | **C+N** 相机 `:227-231, :447, :465, :484, :504, :552`；UI `:219-220`；小地图 `:251`；Boss 卡 `:541-543` + `:331-336`；客机 `Bosses.cs:895-929, :545-563, :931-977`。**N**：phase 9 落地震动 | **C** Boss 血条 `Bosses.cs:979-1011` | **N/A** | **R** killcam 慢动作 `BossKillCam.cs:87` + 客机 `BossDeathView.cs:22-41` | **C** 镜头恢复（`:270-271`；客机 `:963-970`）+ killcam 结束 `BossKillCam.cs:111-136` |
+| 音效音乐 | **N** 音乐 `:215`、6 处脚本直呼、clip 动画事件（`:232-242, :255-265`） | **R** 既有 authored-audio 四呼叫点（`AuthoredAudioCapture.cs:145-156`）+ 音乐延续 | **N/A** | **N** 音乐结束（`HealthHaver.cs:1001`）；死亡 clip 事件音走既有 site 3 捕获（引用） | **C** 退场音 `GatlingGullOutroDoer.cs:18` / 客机 `GullOutro.cs:255-259`；**N** 音乐结束 |
+
+**结论**：本票真正需要动的产品面只有 §2.8 的 G1–G4；其余格子要么已有通道（引用），要么原生无此行为（N/A，附依据）。
+
+---
+
+## 4 实现方案
+
+### 4.1 新增 `src/EtgMultiplayerGullIntroPresentation.cs`（W2）
+
+```text
+partial class EtgMultiplayerPlugin
+  // 常量
+  GullBossMusicEvent = "Play_MUS_Boss_Theme_Gull"
+  GulIntroScriptEvents: phase -> event   // 2:Play_ANM_Gull_Shadow_01 4:Play_ANM_Gull_Intro_01
+                                        // 5:Play_ANM_Gull_Lift_01 8:Play_ANM_Gull_Descend_01
+                                        // 10:Play_ANM_Gull_Flex_01 12:Play_UI_boss_intro_01
+  GullIntroClips: phase -> clip           // 4:fly 5:pick_up 6:fly_pick_up 7:land_feathered+Stop
+                                        // 8:(0.8s 后)land_feathered 10:awaken_feathered 11:awaken_plucked
+  // 状态（按 boss id）
+  sealed class GullIntroVoice { GameObject go; tk2dSpriteAnimator animator; int lastPhase; float delayedAt; bool delayedPlayed; bool stopped; }
+  Dictionary<int, GullIntroVoice> gullIntroVoices
+  bool gullBossMusicStarted; float gullBossMusicStartedAt; int gullIntroAudioPosts, gullLandingShakes, gullMusicEnds;
+  // 入口
+  void TrackGullIntroPresentation(BossFrame frame, AIActor actor)
+  void PumpGullIntroVoice(int id, float dt)          // 逐帧 UpdateAnimation（等价 :354-357）
+  void FinishGullIntroPresentation(int id)           // 销毁隐藏替身
+  void ClearGullIntroPresentation()                  // 会话/换层兜底（含音乐）
+  void StartGullBossMusic(AIActor actor) / void StopGullBossMusic(string why)
+  void PostGullIntroEvent(string eventName, AIActor actor)  // 统一日志/计数
+```
+
+规则（逐条对应原生行）：
+
+1. **只对 Gull 生效**：`(frame.flags & 8) == 0` 直接返回（bit3 = isGull，`Bosses.cs:199-200`）。
+2. **相位推进**：记录 `lastPhase`，从 `lastPhase+1` 到 `frame.phase` 依次执行（10Hz 可能一次跨多相）：
+   发脚本音效、播 clip、触发落地震动；`phase < lastPhase` 视为新演出（重置）。
+3. **音乐**：首帧 `flags & 1`（入场运行）且 room 匹配（沿用现有 `roomMatch` 之后的调用位置，见 4.2）
+   → `GameManager.Instance.DungeonMusicController.SwitchToBossMusic(GullBossMusicEvent, actor.gameObject)`
+   （原生 `:215`，同样传 actor 根对象）。只发一次，`gullBossMusicStarted` 置位。
+4. **脚本直呼**：`AkSoundEngine.PostEvent(name, actor.gameObject)`（原生同 `base.gameObject`）。
+5. **落地震动**：`gm.MainCameraController.DoScreenShake(intro.landingShakeSettings, null)`
+   （原生 `:510`；`intro` = `actor.GetComponent<GatlingGullIntroDoer>()`，用**本端**实例，保证引用相等可被夹具匹配）。
+6. **隐藏替身动画器**（G4）：
+   - `tk2dSprite voiceSprite = CreateRocketSprite(actor.sprite, "EtgmGullIntroVoice_" + id)`
+     （等价原生 `:234-236` 的 collection/spriteId 来源）；
+   - `tk2dSpriteAnimator animator = tk2dSpriteAnimator.AddComponent(go, actor.spriteAnimator.Library, actor.spriteAnimator.DefaultClipId)`
+     （原生 `:237`），`animator.AudioBaseObject = actor.gameObject`（原生事件用 `base.gameObject`）；
+   - `voiceSprite.renderer.enabled = false`（原生 `:247` 只关渲染器）；
+   - `animator.AnimationEventTriggered += (a, clip, frameNo) => GullIntroClipEvent(actor, clip, frameNo)`（原生 `:240-241`）；
+     回调体按原生 `:255-265`：`if (tag == clip.GetFrame(frameNo).eventInfo && GameManager.AUDIO_ENABLED) PostEvent(eventName, actor.gameObject)`；
+   - `animator.enabled` 保持 true 直到首次看到 `phase >= 4` 再置 false（原生 `:463`），逐帧仍由 `PumpGullIntroVoice` 推进
+     —— 与原生 `:354-357` 的手动泵一致（相位 0–3 原生确实是"LateUpdate + 手动泵"双推进，这里保持一致，不再自己发明）。
+7. **清理**：`DestroyBossIntroActors(id)` / 收到 `(flags & 9) != 9` / `ClearBossState()` → 销毁隐藏对象并清 phase 状态。
+8. **音乐结束**：`StopGullBossMusic` 只在 `gullBossMusicStarted` 为真时调 `DungeonMusicController.EndBossMusic()`
+   （原生 `:1001`，含 `Stop_MUS_Boss_Theme` + 胜利主题），并计数/打日志；重复调用无副作用。
+
+### 4.2 接线（W3：`src/EtgMultiplayerBosses.cs`，3 处）
+
+| 位置 | 改动 |
+| --- | --- |
+| `:508-512` 附近（`DrawBossIntroActors(frame, actor); ApplyMeduziVisual(...); TrackGullFeatherPhase(frame, actor);`） | 追加一行 `TrackGullIntroPresentation(frame, actor);`。**放在 room 闸门之前**，与 `TrackGullFeatherPhase` 同层：Boss 音乐按原生是全局 2D 音乐，不应被"玩家在不在这个房间"挡住；替身/镜头仍由后面的 room 闸门决定 |
+| `:853-863 DestroyBossIntroActors(int id)` | 追加 `FinishGullIntroPresentation(id);` |
+| `:1022-1038 ClearBossState()` | 追加 `ClearGullIntroPresentation();` |
+| `:565-567`（`if (clientBossIntro) foreach feathers Simulate(dt)`） | 追加 `foreach (int id in gullIntroVoices.Keys) PumpGullIntroVoice(id, dt);` 或等价循环 |
+
+> 不改 `:440-455` 的应用逻辑、不改 `:182-250` 的广播、不改 wire 布局/协议版本。
+
+### 4.3 接线（W4：`src/EtgMultiplayerGullOutro.cs`，1 处）
+
+- `RegisterGullOutroReplica(int id, GameObject corpse)`（`:69-88`，仅 client 分支有效）末尾追加 `StopGullBossMusic("outro-replica");`
+  —— 这是客机**唯一可靠**的"Gull 已死并进入退场"信号（尸体复制体登记），对应主机 `HealthHaver.EndBossState`
+  的 `EndBossMusic`；两者相差"死亡→尸体登记"的网络延迟（≤ 一个往返，通常 < 200ms），在证据里如实登记。
+- `ClearGullOutro()`（`:278-283`）追加 `StopGullBossMusic("clear");` 作换层/会话兜底。
+
+### 4.4 时间基与权威性
+
+- 相位粒度 10Hz：一帧跨多相时按顺序补齐（音效各发一次、震动各触发一次、clip 以最后一相为准——与原生最终状态一致）。
+- 不新增任何权威数据；不改 `BossFrame` 字段；不改 `ProtocolRevision`。
+- **客机在入场期间的确会被冻结时间**：`BeginClientBossIntro` 注册了
+  `BraveTime.RegisterTimeScaleMultiplier(0f, …)`（`src/EtgMultiplayerBosses.cs:359-366` 的注释即为此事），
+  因此 `Time.deltaTime == 0`。原生泵用的是 `realDeltaTime`（`decompiled/GatlingGullIntroDoer.cs:338`、
+  `:354-357`，`TimeInvariantMonoBehaviour` 的未缩放增量）⇒ **隐藏替身动画器必须用
+  `Time.unscaledDeltaTime` 泵**，否则入场窗口里动画一帧都不走。这是对计划 §4.4 初稿（"客机不缩放时间"）的修正，
+  按"偏差登记"处理。
+
+### 4.5 实现结果（与 4.1–4.3 计划的偏差登记）
+
+已实现文件：`src/EtgMultiplayerGullIntroPresentation.cs`（W2，共 431 行；超预算 71 行，见 D7；
+其中 `7-57` 共 51 行是"逐相位→原生行号"注释，删除后行为不变、验收面未改）、
+`src/EtgMultiplayerBosses.cs`（W3，净 +10 行 ≤ 12）、`src/EtgMultiplayerGullOutro.cs`（W4，净 +6 行 ≤ 6）。
+
+| # | 计划 | 实际 | 原因 |
+| --- | --- | --- | --- |
+| D1 | `animator.AudioBaseObject = actor.gameObject` | **不设置**，保持默认（= voice 自己的 GameObject） | 原生 `tk2dSpriteAnimator.ProcessEvents` 用 `AudioBaseObject` 发 `frame.eventAudio`（`decompiled/tk2dSpriteAnimator.cs:1020-1025`），而原生占位对象的该属性解析到自己（`decompiled/tk2dSpriteAnimator.cs:232-247`）⇒ 照原生即为"不设置"。`animationAudioEvents` 那条仍按原生 `:258-264` 发到 `actor.gameObject` |
+| D2 | 动画器"保持 enabled 直到 phase >= 4" | 更精确：**相位 2 起开始手动泵**、相位 4 `enabled=false`、相位 13 恢复 `enabled=true` 并停止手动泵 | 原生 `m_animators` 是 `:445-446`（相位 2）加入、`:515`/`:550` 移除、`:549` 恢复 enabled ⇒ 相位 0–1 只自动推进、2–12 手动泵、13 起恢复自动推进 |
+| D3 | 泵签名 `PumpGullIntroVoice(id, dt)` | 单函数 `PumpGullIntroVoices()`，内部自取 `Time.unscaledDeltaTime` | 见 §4.4 的时间基修正；避免把缩放后的 `dt` 传进来 |
+| D4 | 未计划 | 增加 40 s 看门狗（`voice.createdAt`）与 `phase < voice.phase` 重置 | 主机相位流若中断，voice 不能永久泄漏；同 id 重开入场时把本地动画流拉回起点 |
+| D5 | 音乐在"首帧 flags bit0+bit3 且 room 匹配"时起播 | 在 **voice 创建时**（首帧 bit0+bit3，room 闸门之前）起播 | 与 `TrackGullFeatherPhase` 同层；原生音乐是全局 2D 音乐（`SwitchToBossMusic` 会置 `m_overrideMusic`），不该被"玩家在不在这个房间"挡住 |
+| D6 | 音乐结束用 `EndBossMusic()` | 同；并只在 `gullBossMusicStarted` 为真时调用（幂等） | 反复调用会重复发 `Stop_MUS_Boss_Theme` + 胜利主题 |
+| D7 | W2 预算 "≤ 360 行" | **实测 431 行（超 71 行）**，其中 `7-57` 共 51 行是"逐相位→原生行号"的文档注释 | 该注释是评审只读 `src/` 时唯一的原生映射（与 §2.3/§4.1 同源）；若判为超预算，可整段删除注释把文件压到 380 行，行为不变。**未改变任何验收面** |
+| D8 | 其余预算 | W3 +10（≤12）、W4 +6（≤6）、W5 +109/−20 = 净 +89（≤90）、W6 +63/−7 = 净 +56（≤60），均在预算内 | — |
+
+---
+
+## 5 夹具与分析器改动（W5/W6，需签章）
+
+### 5.1 `tests/RealPlayBossPresentationGull.cs`
+
+1. **删除两条已失效的 product-gap 声明**（`:1635-1638`、`:1639-1642`）——它们断言"客机没重放落地震动/脚本音效"，
+   产品修好后继续保留就是**假证据**。
+   - 不删除其它 `GullUncovered`：`:1613-1617`（走位落点）、`:1618-1621`（房间 Entered 路由，归 #298）、
+     `:1622-1623`（N3）、`:1624-1626`（N2 武器/召唤/独立灯光）、`:1627-1628`（N4/N5 灯光/淡入）、
+     `:1629-1630`（Steam 四端，归 #15）、`:1631-1634`（killcam 触发路径）、`:1643-1645`（粒子计数）全部**保留**。
+2. **B 侧震动匹配**：`RecordGullShake`（`:347-368`）现在只在 `role == "A"` 时匹配 landing/feather。
+   改为：客户端拿到复制体时把 `replica.GetComponent<GatlingGullIntroDoer>()` 的
+   `landingShakeSettings/featherShakeSettings/numFeathersToSpawn` 记进 `gullLandingSettings/gullFeatherSettings/gullExpectedFeathers`
+   （`:1189-1196` 的 client 分支），并让 `:354` 的匹配对 B 也生效（引用相等；同一 prefab ⇒ 同一序列化设置，
+   若不等会**显式失败**而不是悄悄放过）。
+3. **B 侧新增断言**（`GullGroupSync` 的 else 分支 `:1822-1836`）：
+   - `gullLandingShakeSeen`（客机 phase 9 落地震动）；
+   - `gullFeatherShakeSeen`（客机 phase 11 羽毛震动，现有产品已具备）；
+   - `gullIntroAudioCovered`：客机 `audio` 行里 6 个脚本直呼事件名齐全，且 `Play_MUS_Boss_Theme_Gull` 出现、
+     `Stop_MUS_Boss_Theme` 或 `Play_MUS_Victory_Theme_01` 在退场/死亡窗口出现（音乐结束）；
+   - `gullFeatherSpawnCount > 0 && gullDebrisSpawnCount == 期望碎片数`（客机入场羽毛）。
+   - 这些是**新增**断言；A 侧既有断言（`:1798-1821`）一行不改。
+4. **证据 JSON** 追加字段（实际命名）：`clientReplayBound`、`scriptAudioEvents`、`scriptAudioSeen`、
+   `scriptAudioMissing`、`musicStartSeen`、`musicEndSeen`；`landingShakeSeen`/`featherShakeSeen` 现在对**两端**
+   都填（B 端由复制体引用匹配得出）；羽毛计数沿用既有 `featherSpawnCount`/`debrisSpawnCount`/`expectedFeathers`。
+   `uncovered` 只剩真实未覆盖项。
+5. **实现备注**：`RecordGullSpawn` 的期望 prefab 名改为**每端自己**的 doer 实例（A 从 prefab 发现、B 从复制体
+   捕获），并按名字前缀匹配 `feathersVFX`/`feathersDebris`；这样 B 端羽毛碎片计数才有确定来源。
+
+### 5.2 `tests/analyze_gull_presentation.py`
+
+1. `UNCOVERED_REQUIRED` 删掉两个 `product-gap:*`，只保留 `("N3",)`（票面本身 U/U）。
+2. `check_run` 新增**跨端音效核对**：`SCRIPT_AUDIO_EVENTS` 里凡 A 的 `audio` 行出现过的事件，
+   必须同样出现在 B 的 `audio` 行；`Play_MUS_Boss_Theme_Gull` 同理。
+3. `check_peer` **role B 分支**追加：`clientReplayBound` 为真、`landingShakeSeen`/`featherShakeSeen` 双真、
+   `scriptAudioMissing` 为空、`musicStartSeen`/`musicEndSeen` 双真、
+   `featherSpawnCount >= 1` 且 `debrisSpawnCount >= expectedFeathers`（`expectedFeathers` 取复制体的
+   `numFeathersToSpawn`）；role A 既有判据一行不改，并新增"A 端 6 个脚本直呼 + Boss 主题起播"检查。
+4. `synthetic_peer`/`self_test` 同步：合成 peer 的 `audio` 行含 6 个脚本直呼 + `Play_MUS_Boss_Theme_Gull` +
+   `Stop_MUS_Boss_Theme`，并携带上述全部新字段；负控扩到 17 条（含"客户端少一条脚本音效"、
+   "客户端只删 audio 行 ⇒ 必须被跨端集合抓到"、"音乐结束缺失"、"羽毛碎片为 0"、"复制体未绑定"）。
+   实测：`SELFTEST-PASS positives=2 negatives=17`（exit 0）。
+5. **判据不降级**：只删除"产品缺口声明"（修复后不再成立），并用**更严格**的正面断言替代；不调低任何阈值、
+   不改相位容差（`:141-147` 的 ±1 相位差）、不放宽截图/丢弃帧/预算类判据。
+
+### 5.3 工具链约束（F-01 家族）
+
+回执布局的已知缺陷（runner 写 `<cycle>/<role>`，个别读取方找 `<cycle>/native/<role>`）**不在本票修**：
+wrapper 与分析器当前都按 `runDir/A|B` 直接读（`analyze_gull_presentation.py:123-125`、
+`test_bossintro_gull_native.ps1:152-160`），本票**不新增**任何读取布局的包装/分析器，也就不引入新的 F-01 面。
+
+---
+
+## 6 编译与验证（本 lane 内可做）
+
+0. **结构性约束（先记录，避免把工具缺陷当产品失败）**：`build_and_run.ps1:12` 用
+   `$root = Split-Path -Parent $PSScriptRoot` 求游戏根，所以**只能在主线仓根运行**；在本 lane 的 worktree 里
+   `$PSScriptRoot` 是 `.../multiplayer_mod`，父目录是 `.claude/worktrees` ⇒ `$managed` 指向不存在的路径。
+   同一约束也出现在 `tests/run_real_play_probe.ps1:343`（#85 lane 已把它登记为 G1/G2 门禁：候选产品编译只在主线、
+   原生窗口一律主线）。因此：
+   - 本 lane 的**离线编译门**：用同一个 `csc.exe`（`C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`），
+     按 `build_and_run.ps1:14-55` 的同一份引用列表 / `-langversion:5` / `-optimize+` / 同一份 `-resource:` 素材，
+     生成自己的 `build/lane-80-a2/compile-check/check.rsp`（`src/*.cs` 排序一致、游戏根用绝对路径），
+     `-out` 指到 `build/lane-80-a2/compile-check/`，**不部署、不碰主线**；临时物收尾清掉、不入库。
+     实测（epoch 5 基线）：`csc_exit=0`，`src=348` 文件、`18` 个 `-r:` 引用、0 个 error CS（只有既有 warning）。
+   - **提审前的 G1' 合并前编译门**（epoch 5 硬要求，替代"主线 compile-only"）：在游戏根建
+     `etgm-80-gate` detached worktree 指向候选 sha，先建 `<gate>/build`，再在 gate 里跑
+     `build_and_run.ps1 -BuildOnly`，报 BUILD_EXIT / error CS / warning / DLL sha256+bytes / src 文件数，
+     最后 `git worktree remove --force` + `prune`。本 lane 仍不在主线构建、不部署、不启动游戏。
+1. 编译门：要求 `exit 0` 且 `error CS` 计数为 0；失败即修，不改 `-langversion:5`、不改引用列表。
+2. 夹具静态自检：`powershell -File tests/test_bossintro_gull_native.ps1 -CompileOnly`、
+   `-ValidateOnly`（wrapper 的 record 准入/静态身份哈希）。
+3. 分析器自检：`python tests/analyze_gull_presentation.py --self-test`（含新增负控）。
+4. 本 lane **不跑原生**（协调硬约束；#85 原生窗口占位）。原生窗口由 prometheus 执行：
+   `tests/test_bossintro_gull_native.ps1` 两轴（Performance + Motion），`CameraView=room`，
+   每轮 A/B 两 peer，落地与退场各要一张 `cameraView=room` 的真实截图（夹具已按 `gullLandingCaptureDone/gullFeatherCaptureDone`
+   的时机抓图，`Bosses.cs` 侧不需要额外截图钩子）。
+
+---
+
+## 7 证据与汇报格式
+
+- 发给 sisyphus 的计划回执（本文件即附件）：
+  ```text
+  L80 | 实现 | <patchHash8> | 需要:签章 | epoch_ack:5 | 阻塞:无 | rebaselined:a6b820f→dc96827, plan-updated:yes
+  patchHash = sha256(git diff --binary $(git merge-base main HEAD)..HEAD -- src tests)
+  G1' = BUILD_EXIT/error CS/warning/DLL sha256+bytes/src 文件数（etgm-80-gate detached worktree）
+  ticket=#80 instance=bossintro-gull
+  worktree=G:\...\worktrees\80-a2 branch=wt/80-a2 base=de8a41ccd0db3ae606a7c2310bee6e102eaed8da
+  plan=docs/current/issue80-prereg.md（六项申报齐备：①允许路径 ②write_files ③watch_files ④验收映射 ⑤不豁免原生 ⑥依赖无）
+  申请：批准 W2-W6 写范围（src/EtgMultiplayerGullIntroPresentation.cs 新增、Bosses.cs 3 行接线、GullOutro.cs 1 行接线、
+        RealPlayBossPresentationGull.cs 与 analyze_gull_presentation.py 的缺口→正面断言替换）
+  ```
+- 实现完成后的候选回执必须含：ticket / worktree 绝对路径 / branch / baseCommit / patchHash8
+  （= sha256(`git diff --binary <base>..HEAD -- src tests`)，docs 不计入）/ 本次构建事实三元组 / 编译结果。
+- 证据包只放轻量回执（`receipt.json`、`analysis.json`、`A|B/*.json`、必要截图），不复制原始日志库。
+
+---
+
+## 8 风险 / 回退 / 清理
+
+| 风险 | 处置 |
+| --- | --- |
+| 10Hz 相位跳变导致某相音效/震动晚 ≤100ms | 按 `lastPhase+1..phase` 顺序补齐；日志记录 `from/to`；不作为失败判据 |
+| 隐藏替身动画器与原生"双推进"细节不一致 | 严格照原生 `:234-247, :463` 构造（enabled 在 phase≥4 关），并在日志里记 `enabled` 切换 |
+| 音乐生命周期（客机没收到退场复制体 ⇒ 曲子不停） | `ClearGullOutro`/`ClearBossState` 兜底 + 计数日志；不引入新的超时阈值 |
+| 客机重复发声（既有机制已发过一次） | 实现前已 `grep` 确认客机侧无入场音效/音乐路径（只有羽毛震动与退场音）；实现后日志断言"每事件每相位一次" |
+| 夹具 B 侧震动匹配不到（设置引用不同实例） | 用**本端** doer 的设置实例重放 ⇒ 引用相等必然成立；若不成立，B 侧断言显式失败（不静默通过） |
+| 夹具/分析器改动被视为"放宽判据" | 只删已失效缺口声明；新增正面断言；A 侧判据与阈值零改动；改造点逐条列在 §5 |
+| 回退 | 删除 W2、撤销 W3/W4 的各 1–3 行接线即回到现状；夹具/分析器改动可单独回退；不动协议、不动 #84 文件 |
+
+清理：`build/` 下的编译产物与临时测试目录在收尾时清；`local/` 只用 `tools/prune_local.ps1`；
+收尾前确认本 lane 无在飞任务，再发 `LANE_IDLE`。
+
+---
+
+## 9 不做清单（防越界）
+
+- 不读旧会话 issue 文档/旧计划/旧证据/旧候选分支；不 cherry-pick；不 checkout/merge `wip/84-scream2`。
+- 不改 `src/EtgMultiplayerMod.cs`（含 #93 独占 token）、不改 `EtgMultiplayerBossAssembly.cs`（客户端分支保持
+  "客机不跑原生入场"）、不改 AuthoredAudio/Meduzi/BossDeath/BossChildren/Corpses 文件（除 W4 的 2 处钩子：
+  `RegisterGullOutroReplica` 末尾 + `ClearGullOutro` 末尾）。
+- 不改 wire 布局/协议版本/消息号；不改 `tests/run_real_play_probe.ps1` 与 `test_bossintro_gull_native.ps1`。
+- 不启动游戏、不做原生、不合并、不 push main、不碰 Gitea 写操作。
+- 不与 Lead/user/atlas/minos/prometheus/其它 hephaestus 通信；只与 sisyphus 往来。
+- 不用 UNCOVERED 逃票：G1–G4 必须落地为产品行为 + 客机断言，而不是"声明未覆盖"。
+
+---
+
+## 10 合规夹具改造（冻结解除的前置条件；本 lane 只规划，不实现）
+
+Lead 的 7 条 gate 要求原生证据只能来自"自建 `tests/fixtures/boss-presentation-<slug>-room/` +
+`mode=native-elevator-direct-boss-room` + 原生电梯下行 + 双方在真实 Boss 门前汇合"，并**禁止** `AIActor.Spawn` 直呼。
+现有 `tests/RealPlayBossPresentationGull.cs` 是 **arena 夹具**（`tests/RealPlayBossPresentationGull.cs:1155` 直呼
+`AIActor.Spawn`），因此它的原生收据**不计入** 7 条 gate；本票的原生窗必须换到合规夹具。
+
+### 10.1 身份证据（BossGuid / ExpectedRoomName）
+
+- **BossGuid = `ec6b674e0acd4553b47ee94493d66422`**
+  - 来源 A（当前身份清单）：`docs/current/enemy-native-presence-inventory-20261019.json` 的 `table1` 条目
+    `{"entity":"GatlingGull","guid":"ec6b674e0acd4553b47ee94493d66422","guidCount":1,"floors":[1],"rooms":["GatlingGullRoom05"],…}`
+    （22 个 run、floor 1；同一 guid 也出现在客机副本占位名 `EtgmEnemy_39` 行）。这是**当前**身份清单，不是旧结论；
+    本票只引用它的 id 字段，不引用任何行为判定。
+  - 来源 B（游戏数据交叉核对）：`EtG_Data/StreamingAssets/Assets/shared_auto_001` 里 `GatlingGullRoom01`
+    （偏移 9,351,646）附近即出现该 32 hex 串；同一 bundle 还有 `GatlingGullRoom03`（7,442,419）、
+    `GatlingGullRoom04`（5,633,227）与 `GatlingGullNest…`（1,184,857）等名字 ⇒ 房间原型确实以该 guid 引用 Gull prefab。
+  - 反面证据：`enemies_base_001` 偏移 356,311 一带 `GatlingGullOutroDo…` 旁的 `c08bb01b886a371577487435434d15c0`
+    等 32 hex 是 AssetBundle/CAB 名字，**不是** enemy guid，不得混用。
+- **ExpectedRoomName = `GatlingGullRoom05`（暂定；必须用"非判定窗口"的收据钉死）**
+  - 依据：同一份 `docs/current` 清单里 floor 1 的 Gull actor 观测房名恒为 `GatlingGullRoom05`（22 run）；
+    同一 bundle 里另有 01/03/04 三个变体（02/05 未在该 bundle 命中，名字表跨 bundle）。
+  - 风险：`tests/RealPlayBossPresentationFixture.cs` 的 room-identity 阶段要求"生成的 FLOOR_BOSS 房名
+    **精确等于** `expectedRoom`"（不等即 `INVALID(fixture:seed-baseline-diverged)`），且要求该房间
+    真摆了 Gull prefab（`placed > 0`，否则 `INVALID(fixture:boss-not-placed)`）。多 variant + 种子决定 ⇒
+    **不能**在冻结期凭空写死。
+  - 处理：先跑一次**非判定**窗口（只读收据、不判定成败）钉死 `roomName` + `placed` + `bossGuid`，再写进
+    `fixture.json`；若首个窗口显示 `placed == 0`，该 fixture 对本 Boss 不成立，立即上报
+    （`INVALID(fixture:boss-not-placed)`），不伪造房间。
+
+### 10.2 夹具结构与驱动
+
+- 目录用 `tests/fixtures/boss-presentation-template/new_fixture.ps1` 生成：
+  `-BossSlug gull -Issue 80 -BossGuid ec6b674e0acd4553b47ee94493d66422 -TargetFloor 1 -ExpectedRoomName GatlingGullRoom05 -BossType GatlingGull -ObservationSeconds 120`；
+  生成物 `tests/fixtures/boss-presentation-gull-room/{README.md,fixture.json,RealPlayBossPresentationGullRoom.cs,run.ps1,issue-registration.md}`
+  （范式：`tests/fixtures/boss-presentation-gorgun-room/`）。
+- `run.ps1` 必须保持模板的合规预览串：`transport=descend:warp-elevator`、`floorProgressionSwitches=(none)`、
+  `normal-room-combat=false`、`characterAttack=unchanged`；`mode=native-elevator-direct-boss-room` 由 `run.ps1` 强制；
+  不产出 `floor-progression.json`。
+- 驱动：observer 只在 `RegisterBossFixtureObserver` 注册（模板 `observer.cs.txt` 的 39 行骨架），房间由
+  `tests/RealPlayBossRoomEntry.cs` 的 `Resolve/Arm/Gather` 负责；**禁止** `AIActor.Spawn` 直呼、禁止
+  `RunFloorProgression`、禁止直接 warp 到 Boss 门。
+- 观测内容：把 arena 夹具里与本票验收直接相关的部分（B 侧震动/脚本音效/音乐/羽毛计数、A 侧同名事件、
+  `cameraView=room` 截图时机）搬进新 observer；arena 夹具保留为**内测/回归**用，不作为原生证据。
+
+### 10.3 文件清单与判据影响（提审前先报 sisyphus，再动 tests）
+
+| 项 | 内容 | 判据是否变化 |
+| --- | --- | --- |
+| 新增 | `tests/fixtures/boss-presentation-gull-room/`（模板生成的 5 个文件） | 否：判据仍是本文件 §1④ 的 G1–G4 正面断言 |
+| 复用 | `tests/RealPlayBossRoomEntry.cs`、`tests/RealPlayBossPresentationFixture.cs`（**不改**共享夹具） | 否 |
+| 复用 | `tests/run_real_play_probe.ps1 -BossRoomEntry/-BossPresentationFixture*` 既有参数 | 否 |
+| 不改 | `tests/test_bossintro_gull_native.ps1`、`tests/analyze_gull_presentation.py` 的判据阈值 | 否 |
+
+- 若合规 observer 需要新增观测字段，只能加在**新 observer 自己的**文件里；共享
+  `RealPlayBossPresentationFixture.cs` 的字段/预算/身份校验一律不动（它同时服务 #84/#85）。
+- 依赖顺序：本 lane 先交付 G1–G4 产品修复 + arena 夹具判据（离线可验）→ 等 #86 的 route 基础设施稳定 →
+  建合规 fixture → 非判定窗口钉身份 → 判定窗口（`cameraView=room`，落地 + 群鸦退场两张图）→ 证据回执。
+- **冻结期一律不开窗**；本节只是计划，本 lane 未生成任何 fixture 文件。

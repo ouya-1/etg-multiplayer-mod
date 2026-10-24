@@ -85,6 +85,10 @@ namespace EtgMultiplayer
                 replica.crow = GullTemplate(outro.CrowVFX == null ? null : outro.CrowVFX.GetComponent<tk2dSprite>());
             }
             catch (Exception error) { FinishGullOutro(id); GullOutroFailed(error); }
+            // #80：鸦群退场复制出现 ⇒ 主机侧 Boss 确实死了，且原生死亡链路已在同一时刻收尾 Boss 音乐
+            // （decompiled/HealthHaver.cs:1001 → dungeon music EndBossMusic）。客机原来没有这条路径，
+            // 会一直停在 Play_MUS_Boss_Theme_Gull 上。
+            StopGullBossMusic("outro-replica");
         }
         private void GullOutroFailed(Exception error)
         { if (++gullOutroErrors <= 8) LogBoth("GULL OUTRO failed: " + error); }
@@ -280,6 +284,8 @@ namespace EtgMultiplayer
             if (gullOutroReplicas.Count != 0)
                 foreach (int id in new List<int>(gullOutroReplicas.Keys)) FinishGullOutro(id);
             gullOutroSources.Clear(); gullOutroPending.Clear(); gullOutroFinished.Clear(); gullOutroAt = 0f;
+            // 换层/断线兜底：Boss 音乐若是本端起的，跟着一起收，避免带到下一层。
+            StopGullBossMusic("clear");
         }
     }
 }

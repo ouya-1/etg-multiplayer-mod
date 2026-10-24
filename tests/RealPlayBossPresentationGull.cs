@@ -325,11 +325,11 @@ public sealed partial class RealPlayProbe
         if (gullSpawnRows.Count >= GullMaximumSpawnRows) { gullSpawnRowsDropped++; return; }
         string name = prefab.name ?? "";
         string match = "other";
-        if (role == "A" && gullIntro != null)
-        {
-            if (gullIntro.feathersVFX != null && name.StartsWith(gullIntro.feathersVFX.name, StringComparison.Ordinal)) match = "feathers";
-            else if (gullIntro.feathersDebris != null && name.StartsWith(gullIntro.feathersDebris.name, StringComparison.Ordinal)) match = "debris";
-        }
+        // #80: the expected prefab names come from this peer's own GatlingGullIntroDoer instance --
+        // discovered from the prefab on A, captured from the client replica on B. Matching by name is
+        // the only cross-peer identity available (the prefab GameObjects are per-process clones).
+        if (gullFeatherVfxName != null && name.StartsWith(gullFeatherVfxName, StringComparison.Ordinal)) match = "feathers";
+        else if (gullFeatherDebrisName != null && name.StartsWith(gullFeatherDebrisName, StringComparison.Ordinal)) match = "debris";
         if (match == "other")
         {
             if (name.IndexOf("feather", StringComparison.OrdinalIgnoreCase) >= 0) match = kind == "debris" ? "debris" : "feathers";
@@ -351,13 +351,13 @@ public sealed partial class RealPlayProbe
         // set before the row budget so a full table can never hide the landing/feather shake facts.
         string name = GullShakeIdentity(shakesettings);
         string matched = "other";
-        if (role == "A")
-        {
-            if (ReferenceEquals(shakesettings, gullLandingSettings)) matched = "landing";
-            else if (ReferenceEquals(shakesettings, gullFeatherSettings)) matched = "feather";
-            else if (gullLandingSettings == null && gullLandingShake != null && name == gullLandingShake) matched = "landing";
-            else if (gullFeatherSettings == null && gullFeatherShake != null && name == gullFeatherShake) matched = "feather";
-        }
+        // #80: the references are captured per peer -- from the authority doer on A, from the client
+        // replica's own doer on B. The product replays with the replica's own instance, so the same
+        // in-peer reference comparison proves the client shook with the landing/feather settings.
+        if (ReferenceEquals(shakesettings, gullLandingSettings)) matched = "landing";
+        else if (ReferenceEquals(shakesettings, gullFeatherSettings)) matched = "feather";
+        else if (gullLandingSettings == null && gullLandingShake != null && name == gullLandingShake) matched = "landing";
+        else if (gullFeatherSettings == null && gullFeatherShake != null && name == gullFeatherShake) matched = "feather";
         if (matched == "landing") gullLandingShakeSeen = true;
         if (matched == "feather") gullFeatherShakeSeen = true;
         if (gullShakeRows.Count >= GullMaximumShakeRows) { gullShakeRowsDropped++; return; }
@@ -1192,6 +1192,28 @@ public sealed partial class RealPlayProbe
                 InstanceFatal(replica != null, "NOT_OBSERVED",
                     "client replica of the gull boss exists in the product's own enemy table");
                 gullClientActorSeen = replica != null;
+                // #80: the replica carries its own GatlingGullIntroDoer instance. Capture its shake
+                // settings, feather prefabs and feather count so the client-side replay can be judged
+                // against the very same instances (ShakeSettings/ScreenShakeSettings are plain
+                // [Serializable] classes: each peer holds its own deserialized copy).
+                if (replica != null)
+                {
+                    GatlingGullIntroDoer clientIntro = replica.GetComponent<GatlingGullIntroDoer>();
+                    if (clientIntro != null)
+                    {
+                        gullLandingSettings = clientIntro.landingShakeSettings;
+                        gullFeatherSettings = clientIntro.featherShakeSettings;
+                        gullLandingShake = GullShakeIdentity(gullLandingSettings);
+                        gullFeatherShake = GullShakeIdentity(gullFeatherSettings);
+                        if (clientIntro.feathersVFX != null) gullFeatherVfxName = clientIntro.feathersVFX.name;
+                        if (clientIntro.feathersDebris != null) gullFeatherDebrisName = clientIntro.feathersDebris.name;
+                        gullExpectedFeathers = clientIntro.numFeathersToSpawn;
+                        gullClientReplayBound = true;
+                        Log("GULL-CLIENT-REPLAY bound landing=" + gullLandingShake + " feather=" + gullFeatherShake
+                            + " vfx=" + (gullFeatherVfxName ?? "-") + " debris=" + (gullFeatherDebrisName ?? "-")
+                            + " feathers=" + gullExpectedFeathers);
+                    }
+                }
                 gullIntroWireId = GullClientWireId(Field<System.Collections.IDictionary>("bossIntroPhaseSeen"));
             }
             yield return Barrier("gull-spawned");
@@ -1603,6 +1625,54 @@ public sealed partial class RealPlayProbe
     private bool gullClientIntroSeen;
     private int gullClientNativeRunningFrames;
 
+    // ------------------------------------------------------------------ client replay facts (#80)
+
+    // The six script-direct `AkSoundEngine.PostEvent` calls inside
+    // `decompiled/GatlingGullIntroDoer.cs` (449, 461, 474, 501, 517, 542). They bypass both the
+    // generic intro prefix and the product's authored-audio callsites, so the client used to lose
+    // every one of them; the product now replays them from the replicated phase.
+    private static readonly string[] GullScriptAudioEvents = new string[] {
+        "Play_ANM_Gull_Shadow_01", "Play_ANM_Gull_Intro_01", "Play_ANM_Gull_Lift_01",
+        "Play_ANM_Gull_Descend_01", "Play_ANM_Gull_Flex_01", "Play_UI_boss_intro_01" };
+    private const string GullBossMusicEventName = "Play_MUS_Boss_Theme_Gull";
+    private const string GullBossMusicStopEventName = "Stop_MUS_Boss_Theme";
+    private bool gullClientReplayBound;
+    private bool gullMusicStartSeen, gullMusicEndSeen;
+    private readonly List<string> gullScriptAudioSeen = new List<string>();
+    private readonly List<string> gullScriptAudioMissing = new List<string>();
+
+    private bool GullAudioEventSeen(string eventName)
+    {
+        for (int i = 0; i < gullAudioRows.Count; i++)
+        {
+            object value;
+            if (!gullAudioRows[i].TryGetValue("event", out value)) continue;
+            if (string.Equals(value as string, eventName, StringComparison.Ordinal)) return true;
+        }
+        return false;
+    }
+
+    private void GullComputeClientReplay()
+    {
+        gullScriptAudioSeen.Clear();
+        gullScriptAudioMissing.Clear();
+        for (int i = 0; i < GullScriptAudioEvents.Length; i++)
+        {
+            if (GullAudioEventSeen(GullScriptAudioEvents[i])) gullScriptAudioSeen.Add(GullScriptAudioEvents[i]);
+            else gullScriptAudioMissing.Add(GullScriptAudioEvents[i]);
+        }
+        gullMusicStartSeen = GullAudioEventSeen(GullBossMusicEventName);
+        // `EndBossMusic` posts `Stop_MUS_Boss_Theme` before the victory theme
+        // (`decompiled/DungeonFloorMusicController.cs:195-201`); the stop event is the one the
+        // product's outro hook is responsible for on the client.
+        gullMusicEndSeen = GullAudioEventSeen(GullBossMusicStopEventName);
+        Log("GULL-REPLAY role=" + role + " scriptAudio=" + gullScriptAudioSeen.Count + "/"
+            + GullScriptAudioEvents.Length + " missing=" + string.Join(",", gullScriptAudioMissing.ToArray())
+            + " musicStart=" + gullMusicStartSeen + " musicEnd=" + gullMusicEndSeen
+            + " feathers=" + gullFeatherSpawnCount + " debris=" + gullDebrisSpawnCount
+            + " expectedFeathers=" + gullExpectedFeathers);
+    }
+
     // ------------------------------------------------------------------ validation
 
     private void ValidateGullPresentation()
@@ -1610,6 +1680,7 @@ public sealed partial class RealPlayProbe
         gullValidated = true;
         gullHostBossSequenceEnd = GullCounter("bossSequence");
         gullHostOutroSequenceEnd = GullCounter("gullOutroSequence");
+        GullComputeClientReplay();
         GullUncovered("the native walk-in coop landing spots",
             "the fixture arena has no connected neighbour, so HandlePlayerWalkIn returns before it fills"
             + " m_idealStartingPositions and phase 1 would dereference null; the fixture supplies the two"
@@ -1632,14 +1703,10 @@ public sealed partial class RealPlayProbe
             "the boss death chain may run BossKillCam in this arena (it already did in the first native"
             + " window); the fixture waits for it and records outroTriggerSource, but cannot force or time"
             + " the camera path itself, so only the explicit path is under fixture control");
-        GullUncovered("product-gap:gull-landing-shake",
-            "the client replays only phase 11 featherShakeSettings (src/EtgMultiplayerBosses.cs:803-847);"
-            + " the native phase 9 landingShakeSettings (decompiled/GatlingGullIntroDoer.cs:510) is never"
-            + " replayed on the client. Not changed in this lane (T3)");
-        GullUncovered("product-gap:gull-script-direct-audio",
-            "the client does not deliver the script-direct AkSoundEngine.PostEvent calls of"
-            + " GatlingGullIntroDoer or its boss music; product authored-audio covers four callsites only."
-            + " Not changed in this lane (T3)");
+        // Both former product gaps are closed in this lane and are asserted instead of disclosed:
+        // the phase 9 landing shake is replayed from the phase frame with the replica's own settings,
+        // and the six script-direct PostEvent calls plus the boss theme start/stop are replayed from
+        // the same phase stream (src/EtgMultiplayerGullIntroPresentation.cs). See GullGroupSync.
         GullUncovered("live particle counts of the feather systems",
             "the fixture reads the feather prefab identity and the live ParticleSystem object presence"
             + " (bounded scene scan), not particleCount, so no particle-count threshold is claimed");
@@ -1816,6 +1883,11 @@ public sealed partial class RealPlayProbe
             GullGroup(group, gullLandingShakeSeen, "the authority's own phase 9 landing shake ran");
             GullGroup(group, gullFeatherShakeSeen, "the authority's own phase 11 feather shake ran");
             GullGroup(group, gullOutroAudioSeen, "the outro audio event was posted by the original");
+            GullGroup(group, gullScriptAudioMissing.Count == 0,
+                "the original posted all 6 script-direct entrance audio events (missing="
+                + string.Join(",", gullScriptAudioMissing.ToArray()) + ")");
+            GullGroup(group, gullMusicStartSeen, "the original started " + GullBossMusicEventName);
+            GullGroup(group, gullMusicEndSeen, "the original ended the boss theme through EndBossMusic");
             if (!gullLandingShakeSeen)
                 GullUnobserved(group, "the native landing screen shake", "DoScreenShake was never recorded for the landing settings");
         }
@@ -1828,6 +1900,18 @@ public sealed partial class RealPlayProbe
             GullGroup(group, gullClientOutroFrames > 0, "the client accepted gull outro frames (" + gullClientOutroFrames + ")");
             GullGroup(group, gullClientOutroErrors == 0, "the client decoder reported no errors");
             GullGroup(group, gullClientBodyHidden, "the client hid the corpse body at the end of the outro");
+            // #80 client replay: every fact below is read from this peer's own hooks and tables.
+            GullGroup(group, gullLandingShakeSeen && gullFeatherShakeSeen,
+                "the client replayed both the phase 9 landing shake and the phase 11 feather shake");
+            GullGroup(group, gullScriptAudioMissing.Count == 0,
+                "the client replayed all 6 script-direct entrance audio events (missing="
+                + string.Join(",", gullScriptAudioMissing.ToArray()) + ")");
+            GullGroup(group, gullMusicStartSeen, "the client started " + GullBossMusicEventName);
+            GullGroup(group, gullMusicEndSeen,
+                "the client ended the boss theme (" + GullBossMusicStopEventName + ") at the replicated death");
+            GullGroup(group, gullFeatherSpawnCount > 0 && gullDebrisSpawnCount >= gullExpectedFeathers,
+                "the client replayed the feather burst (vfx=" + gullFeatherSpawnCount + " debris="
+                + gullDebrisSpawnCount + " expectedDebris=" + gullExpectedFeathers + ")");
             GullGroup(group, gullClientLifetimeEnded || GullClientOutroDrained(),
                 "the client's outro replica ended inside the window");
             if (!gullClientLifetimeEnded && !GullClientOutroDrained())
@@ -1985,6 +2069,11 @@ public sealed partial class RealPlayProbe
                 "introEndFrame", gullIntroEndFrame, "introEndSeconds", gullIntroEndSeconds,
                 "portraitHostSeen", gullPortraitHostSeen, "portraitClientSeen", gullPortraitClientSeen,
                 "landingShakeSeen", gullLandingShakeSeen, "featherShakeSeen", gullFeatherShakeSeen,
+                "clientReplayBound", gullClientReplayBound,
+                "scriptAudioEvents", GullScriptAudioEvents,
+                "scriptAudioSeen", gullScriptAudioSeen.ToArray(),
+                "scriptAudioMissing", gullScriptAudioMissing.ToArray(),
+                "musicStartSeen", gullMusicStartSeen, "musicEndSeen", gullMusicEndSeen,
                 "featherSpawnCount", gullFeatherSpawnCount, "debrisSpawnCount", gullDebrisSpawnCount,
                 "audioRowsDropped", gullAudioRowsDropped,
                 "spawnRowsDropped", gullSpawnRowsDropped,
