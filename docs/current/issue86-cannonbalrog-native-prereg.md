@@ -411,7 +411,7 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 
 ## 20. 基线红门台账与 gate-base 规则
 
-- 台账：`docs/current/baseline-red-gates.md`，八列（门名/status/checks/gate-base/引入提交/绿为 commit/红期间依据/现状）；当前 42 行、5,931 B、sha256 `ebcf827310eace16ca27be4a06da01e81c5160fc04b39402c04bd333cc6c1af5`；含 Pedestal 第 4 例（引入 `ee55a41`，绿 `e48cd1c; lane-local`）。
+- 台账：`docs/current/baseline-red-gates.md`，八列（门名/status/checks/gate-base/引入提交/绿为 commit/红期间依据/现状）；当前 44 行、6,621 B、sha256 `ac9f2d2fd277a0cfe73fc1b2106240e4442cd145da5a7d5f464294cff6b618ec`；含 Pedestal 第 4 例（引入 `ee55a41`，绿 `e48cd1c; lane-local`）。
 - **硬规则**：任何 PASS 必须附 `gate-base=<commit>[; lane-local|main]`；写不出 gate-base 的 PASS 不可引用。lane-local 绿不等于 main 绿。
 - #116 两门：`test_jammed_visual.ps1` / `test_boss_child_coverage.ps1` 在 `2538fe0; main` 修绿（checks 29 / 14）。
 - Ammoconda `static-gate.ps1`：红基线 `00b9b31`（FAIL/44，唯一红项 `driver-compiles-offline`，4×CS0103 `BossFixtureProvideFixtureHealth`/`InstanceFixtureHealth*`），绿 `291b383; main`（PASS/46）；**红因是本 lane 批1 `55281f5` 的 stub 漂移，#85 是修复者**。
@@ -423,4 +423,7 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 1. token 名精确描述断言范围：只覆盖某方法/分支的 token 必须带范围（如 `STATIC_RETIRE_NO_CATCH`，不能写 `STATIC_NO_CATCH`）；数量型写 `STATIC_STAGES=0,1,2,3,4,5,6`，不能写 `1..6`。
 2. 每个布尔 token 必须有负控：把被断言对象改坏后 token 必须变假；做不到的 token 不准进 PASS 条件；只报告不判定不算断言。
 3. 数量型 token 两边都有读数：文件级 `catch=2` 要列具体行号；`methods=4`/`files=4` 要能对上清单。
-4. 自查现有门：`test_template_pin_generation.ps1` 的布尔 token 有 `negative-pin-argv-gate-red` / `negative-old-pin-predicate-gate-red` 负控；`test_boss_pin_offline.ps1` 的 pin 失败码/零写有对应断言。未发现需改名的 token；后续新门按本规范执行。
+4. token 必须绑定 `throw`/非零退出，并与断言一一映射；结果 JSON 给 `assertions=[{token,kind,expect,source}]`。
+5. 改名样板（#85 已执行）：`observer-default-incomplete → OBSERVER_FILE_NO_AUTO_PASS`、`wrapper-binds-fixture-floor → WRAPPER_RUN_PS1_BINDS_FIXTURE_FLOOR`、`driver-compiles-offline → DRIVER_SOURCES_COMPILE_CSC`、`observer-selfcheck → SELFCHECK_SCRIPT_EXIT0_STATUS_PASS`、`harness-api:<name> → HARNESS_API:<name>`。
+6. 自查现有门：`test_template_pin_generation.ps1` 的布尔 token 有 `negative-pin-argv-gate-red` / `negative-old-pin-predicate-gate-red` 负控；`test_boss_pin_offline.ps1` 的 pin 失败码/零写有对应断言。未发现需改名的 token；后续新门按本规范执行。
+7. **legacy token 名仍存在于 `gull`/`highpriest` 的 `static-gate.ps1`（如 `wrapper-binds-room-name`），待模板统一；本 lane 不跨写域修改。**

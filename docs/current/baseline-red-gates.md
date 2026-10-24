@@ -40,3 +40,6 @@
 1. **token 名精确描述断言范围**：只覆盖某方法/某分支的 token 必须带范围，例如 `STATIC_RETIRE_NO_CATCH`，不能写成 `STATIC_NO_CATCH`；数量型写 `STATIC_STAGES=0,1,2,3,4,5,6`，不能写 `1..6`。
 2. **每个布尔 token 必须有负控**：把被断言对象改坏后 token 必须为假；做不到变假的 token 不得进入 PASS 条件；只报告不判定的 `acceptIntact` 式 token 不算断言。
 3. **数量型 token 两边都有读数**：如文件级 `catch=2` 必须列具体行号（`:180`/`:267`）；`methods=4`/`files=4` 必须能对上清单。
+4. **token 必须绑定 `throw`/非零退出**，并与断言一一映射；结果 JSON 必须给 `assertions=[{token,kind,expect,source}]`，不能只有日志文本。
+5. **改名样板**（#85 已在其夹具执行）：`observer-default-incomplete → OBSERVER_FILE_NO_AUTO_PASS`、`wrapper-binds-fixture-floor → WRAPPER_RUN_PS1_BINDS_FIXTURE_FLOOR`、`driver-compiles-offline → DRIVER_SOURCES_COMPILE_CSC`、`observer-selfcheck → SELFCHECK_SCRIPT_EXIT0_STATUS_PASS`、`harness-api:<name> → HARNESS_API:<name>`。
+6. **legacy token 名仍存在于 `gull`/`highpriest` 的 `static-gate.ps1`（如 `wrapper-binds-room-name`），待模板统一；本 lane 不跨写域修改。**

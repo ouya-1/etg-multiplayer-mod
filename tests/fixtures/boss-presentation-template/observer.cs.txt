@@ -2,6 +2,10 @@
 // Declare out variables separately before passing them (example: int parsed; int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed);).
 // Pitfall: #77 `out string triple` produced 11 errors at once.
 // Gate token rules: token names must state the exact asserted scope; every boolean token needs a negative control; quantity tokens need both readings.
+// Name examples: STATIC_RETIRE_NO_CATCH (not STATIC_NO_CATCH); STATIC_STAGES=0,1,2,3,4,5,6 (not 1..6).
+// Negative sample: acceptIntact only reports, never asserts, so it must not enter PASS conditions.
+// Every token must bind to throw/non-zero exit and one-to-one assertion; result JSON: assertions=[{token,kind,expect,source}].
+// Legacy token names still exist in gull/highpriest static-gate.ps1 (e.g. wrapper-binds-room-name); do not edit other lanes.
 // Generated Boss-specific native presentation observer. Shared native attack is NOT edited.
 using System;
 using System.Collections;
