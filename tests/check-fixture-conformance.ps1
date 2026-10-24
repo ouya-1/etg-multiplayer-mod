@@ -68,7 +68,7 @@ $routeWrappers = @(
     @{name='dragun';path='boss-presentation-dragun-room/run.ps1';shape='A'},
     @{name='highpriest';path='boss-presentation-highpriest-room/run.ps1';shape='A'},
     @{name='treadnaught';path='boss-presentation-treadnaught-room/run.ps1';shape='A'},
-    @{name='advanced-dragun';path='boss-presentation-advanced-dragun-room/run.ps1';shape='C'}
+    @{name='advanced-dragun';path='boss-presentation-advanced-dragun-room/run.ps1';shape='B'}
 )
 foreach($rw in $routeWrappers){
     $full = Join-Path $Root $rw.path
@@ -83,7 +83,7 @@ foreach($rw in $routeWrappers){
     $argvBodies = @([regex]::Matches($t,'(?m)-Argv\s+@\((?<b>[^\r\n]*)\)')|%{$_.Groups['b'].Value})
     $argvHasRoutePlan = (($argvBodies -join ' ') -match "'-RoutePlan'")
     $consistent = ($hasParam -eq $argvHasRoutePlan)
-    $actual = if($rw.shape -eq 'C') { ($shape -eq 'C') -and $consistent } else { $shape -eq $rw.shape }
+    $actual = ($shape -eq $rw.shape) -and $consistent
     Add-A ("ROUTE_PLAN_SHAPE_" + $rw.name.ToUpperInvariant()) (Src $full 'RoutePlan =') $actual
 }
 function Compile-One([string]$wrapper,[string]$name) {
