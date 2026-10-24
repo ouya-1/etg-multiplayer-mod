@@ -22,6 +22,12 @@ TEST_ID = "boss-presentation-bulletking-room"
 ISSUE = 77
 BULLET_KING_GUID = "ffca09398635467da3b1f4a54bcfda80"
 ROOM_NAME = "BulletKingRoom01"
+# Lead 2026-10-25 裁定：客机入场回放只对 GatlingGull 成立（Bosses.cs:199 bit3 仅 gull!=null、:223-229
+# 仅 gullAnimator 填 introSprite/introPosition/introHeight、:599 客机要求 (flags & 9) == 9）。
+# #77 属 A 类（无专属入场实现，见 PREREG §4.0.1）⇒ 入场段必须无条件记为 UNCOVERED。
+INTRO_UNCOVERED = "product-gap:client-boss-intro-gull-only"
+# 窗口判据里必须原样出现的字面量（合规门逐字校验它，别改成拼接）。
+INTRO_UNCOVERED_LABEL = "UNCOVERED(product-gap:client-boss-intro-gull-only)"
 
 
 def load(path):
@@ -120,10 +126,14 @@ def main(argv):
         status = "NATIVE_OBSERVED_REVIEW_REQUIRED"
     else:
         status = "INCOMPLETE(presentation-not-earned)"
+    notes.append("intro segment: " + INTRO_UNCOVERED_LABEL
+                 + " - client boss intro replay is GatlingGull-only in the shared harness;"
+                 + " #77 BulletKing has no dedicated client intro replay")
     summary = {
         "test_id": TEST_ID,
         "issue": ISSUE,
         "status": status,
+        "introSegment": INTRO_UNCOVERED_LABEL,
         "receipts": sorted(receipts),
         "problems": problems,
         "notes": notes,

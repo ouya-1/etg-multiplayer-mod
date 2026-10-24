@@ -100,10 +100,35 @@ C-14. src/EtgMultiplayerTransportPolicy.cs（**改 +5/−0**）：策略表追�
 
 > **R1（已裁定：合规，见 §0.1-1）**：第 1 层没有「电梯下降」这一步（原生开局即在 1 层），仍满足 a–c：原生生成、该层真实 FLOOR_BOSS 房、真实 Boss 门、无 spawn / 无传送 / 无 pin。路线按统一步骤表落地（start-floor floor:1 → boss-door roomName/bossGuid + gather=true），等 #86 的 route 机制合入后写进夹具；**不硬造传送**。
 
+### 4.0.1 客机入场回放入口自证（Lead 裁定 2026-10-25，二选一 ⇒ 本票选 **A**）
+
+**判定：A（走通用路径）。本票没有专属的客机入场回放实现 ⇒ 入场段判 `UNCOVERED(product-gap:client-boss-intro-gull-only)`，不可判 PASS。**
+
+grep 证据（逐条可复核，未猜）：
+
+| 证据 | 位置 | 事实 |
+| --- | --- | --- |
+| 通用回放的素材来源只认 Gull | `src/EtgMultiplayerBosses.cs:199` | `frame.flags` 的 bit3（8）= `(gull != null ? 8 : 0)`，`gull = actor.GetComponent<GatlingGullIntroDoer>()` ⇒ 非 Gull 的 Boss 这个 bit 永远是 0 |
+| intro 三字段只在 Gull 分支填 | `src/EtgMultiplayerBosses.cs:223-229` | `frame.introSprite / introPosition / introHeight` 全在 `if (gull != null && gull.gullAnimator != null)` 内，非 Gull 的 Boss 发出去的值恒为默认 0 |
+| 客机闸门要求 Gull 位 | `src/EtgMultiplayerBosses.cs:599` | `if ((frame.flags & 9) != 9) { DestroyBossIntroActors(frame.id); return; }` ⇒ bit3 为 0 时客机直接销毁入场演员并返回 |
+| 子弹王的 intro doer 不驱动客机回放 | `decompiled/BulletKingIntroDoer.cs:5,12-22` | `public class BulletKingIntroDoer : SpecificIntroDoer`；`StartIntro(List<tk2dSpriteAnimator>)` 只把侍从的 `spriteAnimator`（与 `scepterAnimator`）**加进主机侧的 animator 列表**，不产生任何跨端回放入口 |
+| 本票文件没有入场代码 | `src/EtgMultiplayerBulletKingPresentation.cs` | `grep -c IntroDoer` = **1**（仅注释里引用 `GenericIntroDoer.EndSequence` 说明接管后的状态）；`grep -c 'spriteAnimator.Play'` = **0** ⇒ 本票只管**死亡演出**与**侍从一次性事件**（0xCE），不碰入场 |
+| 全库唯一的 Boss 专属客机入场先例是美杜莎 | `src/EtgMultiplayerBosses.cs:880` | `TryStartClientMeduziIntro(...)`（`MeduziIntroDoer` + `actor.spriteAnimator.Play("intro")`）。`grep -rn 'TryStartClient' src/` 只有这一处，**没有** BulletKing 版本 |
+
+客机在入场窗口里实际会跑的只有**编排层**：`BeginClientBossIntro()`（由 flags bit0 驱动）做镜头接管、暂停、UI 隐藏、输入 override；这与「把主机的入场**素材/动画**放出来」是两件事，不能当入场回放的证据。
+
+**因此本票窗口判据的强制项**：
+
+1. 窗口收据里**必须**出现 `UNCOVERED(product-gap:client-boss-intro-gull-only)`——已做成常驻字段而不是靠人记得填：`tests/analyze_bulletking_receipts.py` 的 `INTRO_UNCOVERED_LABEL` 常量与输出字段 `introSegment`，任何收据判读都会打印它；
+2. `tests/test_bulletking_room_native.ps1` 逐字校验该字面量存在（缺了就红）；
+3. §4.1 的 **N1 入场行不得判 PASS**：主机有原生入场序列、客机没有素材回放入口，最多只能记「编排层一致」；N2/N3/N4/N5 的判据不受影响。
+
+> 改判条件：atlas 的产品票「Gull-only 泛化」落地（客机通用入场回放不再依赖 `GatlingGullIntroDoer`）后，本票重跑 grep；若那时通用路径已覆盖子弹王，则本节改判 **B** 并把 N1 恢复为可判；在那之前不得把入场写成已覆盖。
+
 ### 4.1 四行证据（N1–N5）
 | 项 | 票面要求 | 主机（A）观测 | 客机（B）观测 | 判据 |
 | --- | --- | --- | --- | --- |
-| N1 入场 | 王座下降/唤醒、侍从与权杖相位、国王入场动画与主机一致 | 原生 GenericIntroDoer 阶段序列 + 根/子 clip+frame 采样（10Hz） | **同一时机**的根 clip+frame = 主机值；ToadieScepter 部件 clip+frame = 主机值 | 同一 phase 窗口内逐拍**相等**（clip 名与 frame 全等；丢拍按 seq 判为丢包而非不等） |
+| N1 入场 | 王座下降/唤醒、侍从与权杖相位、国王入场动画与主机一致 | 原生 GenericIntroDoer 阶段序列 + 根/子 clip+frame 采样（10Hz） | **同一时机**的根 clip+frame = 主机值；ToadieScepter 部件 clip+frame = 主机值 | 同一 phase 窗口内逐拍**相等**（clip 名与 frame 全等；丢拍按 seq 判为丢包而非不等）。**但入场段整体判 UNCOVERED(product-gap:client-boss-intro-gull-only)，见 4.0.1 ⇒ N1 不得判 PASS** |
 | N2 战斗 | 王座/国王/侍从/权杖/帽子在战斗中的表现一致 | 同上 + 侍从 scepter_idle 循环 | 同上 | 同上 |
 | N3 阶段/形态切换 | 若有阶段则一致 | **主体无阶段**（附录 A.5）；侍从「crazed」形态由 LoseHat + toadie_crazed 表达 | 客机必须出现：帽子 VFX 一次 + crazed clip 出现（经 0x10 镜像） | 帽子 VFX 出现次数 = 主机 = 1；crazed clip 名相等 |
 | N4 死亡 | 死亡动画、王座下坠、死亡灯光、王座落地、国王子体隐藏顺序与主机一致 | 原生链每一步的**顺序**与 occurrence 次数 | 客机同一链：death(throne_idle) → throne_fall(throne_death) → 灯光对象 ≥1 且颜色/强度/半径 = 主机 → BulletKingThrone 例化 → 原生销毁收尾 | 顺序单调一致；reason=ClipDone（非 watchdog 超时）；灯光三元组（LightColor, LightIntensity, LightRadius）逐字段相等；王座存在 = 1 |
@@ -474,6 +499,60 @@ $ pwsh -NoProfile -File tests/fixtures/boss-presentation-bulletking-room/run.ps1
 注：DLL sha 与 §7.10（`ffb4dcfa…`）不同是**基线变了**（epoch 13→15 的 main 内容），rsp sha 与条数（354）逐字节相同说明编译文件集合没变；差异来自源码内容而非本票新增文件。
 
 **验收边界（请 sisyphus 原样写进合入说明）**：minos 签的是**范围合规，不是行为验收**。本票当前状态 = 实现 + 接线 + 离线门 + 编译前置门全绿，**没有任何原生证据**（观察器仍是模板 INCOMPLETE 桩，未开窗），因此不得据此关闭 #77 或宣称客户端表现已与主机原生一致。
+
+### 7.12 Lead 裁定：客机入场回放入口自证 ⇒ 本票判 **A**（覆盖 sisyphus 转述的 B 归类）
+
+Lead 要求每张 Boss 票在 PREREG 里二选一声明客机入场回放入口。**sisyphus 的名单把 #77 归进 B（已有专属实现），grep 结果是 A**：#77 的专属实现是**死亡演出接管 + 侍从一次性事件（0xCE）+ 权杖相位（0xC3 part2）**，**不含入场回放**。证据表见 §4.0.1（`Bosses.cs:199 / :223-229 / :599` 的 Gull-only 三连、`decompiled/BulletKingIntroDoer.cs:5,12-22`、本票文件 `grep -c IntroDoer`=1、`grep -c 'spriteAnimator.Play'`=0、全库唯一专属先例是 `TryStartClientMeduziIntro`）。
+
+**落地（写进判据，不只写散文）**
+
+1. §4.0.1 紧贴 §4.0 判据表，声明 **A** + 三处强制项；
+2. §4.1 的 N1（入场）行末尾标 `UNCOVERED(product-gap:client-boss-intro-gull-only)`，并写明**不得判 PASS**；
+3. `tests/analyze_bulletking_receipts.py` 新增常量 `INTRO_UNCOVERED_LABEL = "UNCOVERED(product-gap:client-boss-intro-gull-only)"` 与输出字段 `introSegment`（每次判读必打印，不依赖人记得填）；
+4. `tests/test_bulletking_room_native.ps1` 第 94 条断言逐字校验该字面量。**负控实测**：把字面量改成 `UNCOVERED(x)` → 门红并打印 `ASSERT FAILED: analyzer stamps the Gull-only intro gap as UNCOVERED ...`；`git checkout` 还原 → 94 PASS。
+
+**改判条件**：atlas 的产品票「Gull-only 泛化」落地后重跑 grep；若通用路径已覆盖子弹王，本节与 §4.0.1 改判 B、N1 恢复可判。在此之前入场段一律 UNCOVERED。
+
+**身份（本次）**
+
+| 项 | 值 |
+| --- | --- |
+| src/tests 身份提交 | `d56d88f` |
+| merge-base | `6c9ce4d502af6fd1755ef86d1861bfbba66941a0` |
+| patchHash8 | **dbd3e275**（sha256 `dbd3e2759fd7100f97aad4ca77c137b892767eb46e2cf8d3255692e991637e7a`） |
+| 补丁体量 | **126,415 B**；**18 文件**；+1929 −4 |
+| 合规门 | `PASS bulletking fixture compliance: 94 checks`（93 → 94） |
+| 表现离线门 | 71 + 33 checks（src 未变，与 §7.11 同值） |
+
+### 7.13 epoch 23：补丁口径校正（增量只算未合入部分）+ 前置门重跑
+
+**为什么改口径**：本 lane 的产品提交已在 `d4855a9`（`Merge commit '8e1abe135293547765779af3b1e12a073de5205f'`，`--no-ff`）合入 main，`src` 的 8 个文件**已经属于 main**。因此 §7.11 / §7.12 里用「提前基线」算出的 `+1929 −4 / 18 文件 / 126,415 B` 会把**已合入的产品码重复计一遍**，不能当增量口径。以本节为准。
+
+**新基线**：main = `32ed5e5e475b65048b11aa8ab0a0760ea52652d7`（epoch 23，pin 已合入）；本分支 rebase 到它（2 个提交重放，无冲突）；`MB = 32ed5e5`。
+
+**增量（校正后）**
+
+| 项 | 值 |
+| --- | --- |
+| 变更文件 | **2 个**：`tests/analyze_bulletking_receipts.py`、`tests/test_bulletking_room_native.ps1` |
+| `-- src` 增量 | **0 个文件**（`git diff --name-only $MB..HEAD -- src` 为空 ⇒ 本分支 src 与 main 完全相同，没有悬空改动） |
+| 体量 | 2,493 B；+12 −0 |
+| patchHash8 | **d3a0d35c**（sha256 `d3a0d35cc9e6b08bd678c23a6d7653ff33aafb0acdfd261256a512d928979755`） |
+
+**门读数（rebase 后重跑，全部本轮新读）**
+
+| 门 | 读数 |
+| --- | --- |
+| presentation offline | `PASS bulletking presentation offline: 71 checks` |
+| presentation statics | `PASS bulletking presentation statics: 33 checks` |
+| fixture compliance | `PASS bulletking fixture compliance: 94 checks` |
+| analyzer 强制戳 | `"introSegment": "UNCOVERED(product-gap:client-boss-intro-gull-only)"` |
+| 产品构建（etgm-77-gate，`--detach` 到本 HEAD） | BUILD_EXIT=0 / error CS=0 / warning CS=72 / DLL 4,468,736 B / `f1f995d415907de6edf88320f78aefcb25d481281d4a9d8b49ce3a48375abbbf` / rsp 49,386 B / `a4d6e2dc37c36a426e5d4b17bc1990a311fa3fca43b76439998b02b2d55a89ad`（354 条）/ 04:48:59 +08:00 |
+| main runner `-CompileOnly` | exit 0 / `COMPILE_ONLY_SOURCES=133` / `COMPILE_ONLY_FIXTURE_INCLUDED=True` / error CS=0 |
+
+**前置门命令现在必须带 `-RoutePlan`**：main 的 runner 在 `tests/ProbeBossRoutePlan.ps1:238` 对「有 route 的夹具但没给 `-RoutePlan`」直接 `throw 'INVALID(route-plan-missing)'`。本轮实测：不带 → `COMPILE_ONLY_EXIT=1`；补上 `-RoutePlan tests/fixtures/boss-presentation-bulletking-room/route.json` → exit 0、133/True。这是 #86 pin/route 的既有行为，不是本票回归；本夹具的 `run.ps1` 本来就传 `RoutePlan`，不受影响。
+
+**仍不闭合项**：① 入场段 `UNCOVERED(product-gap:client-boss-intro-gull-only)`（依赖 atlas 的 Gull-only 泛化，见 §4.0.1）；② 观察器仍是模板 `INCOMPLETE` 桩；③ **零原生证据**、窗口未开；④ 因此本票不得关闭、不得宣称客户端表现与主机一致。
 
 ## 附录 D：风险与降级
 
