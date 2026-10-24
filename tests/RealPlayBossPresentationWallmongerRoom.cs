@@ -273,7 +273,16 @@ public sealed partial class RealPlayProbe
                 {
                     bossPresentationWallmongerRoomPinned = pinned;
                     bossPresentationWallmongerRoomResolveHow = how;
-                    Log("WALLMONGER-ROOM resolve " + how);
+                    BossPresentationWallmongerRoomLogBoth("resolve " + how);
+                    if (how.IndexOf("resolveBasis=none", StringComparison.Ordinal) >= 0)
+                    {
+                        // Both tiers empty: never arm a room we could not attribute (FIX8 stage B).
+                        BossPresentationWallmongerRoomUncovered("UNOBSERVED(fixture:room-not-resolvable)", how);
+                        bossPresentationWallmongerRoomProblem = "UNOBSERVED(fixture:room-not-resolvable)";
+                        BossPresentationWallmongerRoomEvidence();
+                        bossPresentationWallmongerRoomFinished = true;
+                        yield break;
+                    }
                 }
             }
             // Arm from the floor BEFORE the target and during the target's generation window. The old
