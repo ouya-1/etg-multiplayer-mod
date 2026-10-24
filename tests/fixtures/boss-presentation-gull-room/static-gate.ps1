@@ -60,6 +60,8 @@ Check 'wrapper-binds-route-plan' ($wrapper.Contains('[string]::IsNullOrWhiteSpac
 # argv declares the wrapper's own parameters (go_precheck rejects unknown names), so it must stay equal to param().
 Check 'wrapper-argv-matches-param' ($wrapper.Contains("-Argv @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-RoutePlan','-LaunchGame','-ObserveOnly')")) 'argv keyset == param keyset incl. -RoutePlan'
 Check 'wrapper-binds-room-name' ($wrapper.Contains('BossPresentationFixtureRoomName = $config.expectedRoom.name')) 'run.ps1 room name'
+# The runner's fail-closed launch assertion needs an explicit true waiver; saveAdvance is audit metadata.
+Check 'wrapper-save-protection-waived' ($wrapper.Contains('$arguments.SaveProtectionWaived = $true') -and -not $wrapper.Contains('SaveProtectionWaived = ($config.route.saveAdvance')) 'SaveProtectionWaived = $true (aligned with ammoconda, not derived from saveAdvance)'
 Check 'wrapper-floorcount-contract' ($wrapper -match '(?m)^\s*FloorCount\s*=\s*2\s*(?:#.*)?$') 'FloorCount = 2 (runner ValidateRange(2,8))'
 Check 'wrapper-preview-boundary' ($wrapper.Contains('transport=descend:warp-elevator') -and $wrapper.Contains('floorProgressionSwitches=(none)') -and $wrapper.Contains('normal-room-combat=false') -and $wrapper.Contains('characterAttack=unchanged')) 'preview'
 Check 'wrapper-no-floor-progression-json' (-not (Test-Path -LiteralPath (Join-Path $fixtureDir 'floor-progression.json'))) 'no floor-progression.json'
