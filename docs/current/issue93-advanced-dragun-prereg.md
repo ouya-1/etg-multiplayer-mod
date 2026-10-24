@@ -366,6 +366,7 @@ EXIT=3
 | v8 | 本条（docs-only） | 按 Lead 裁定在 §2④ 判据表后新增「客机入场回放入口自证（判 **A**：走通用路径，Gull-only）」：强制记 `UNCOVERED(product-gap:client-boss-intro-gull-only)`；grep 证据（`src/EtgMultiplayerBosses.cs:200`/`:223-229`/`:599`、`src/EtgMultiplayerBossChildren.cs:68-73` 仅 0xAD 子精灵、0xBB 只覆盖普通枪龙）；客机入场判据一律降级，运行时码与夹具不改 | 否 |
 | v9 | 本条（docs-only） | **路线更正**：删「骷髅口 → Bullet Hell(6) → 真实门」整段，改为「电梯 Forge(5) → 真实 High Dragun 门 → 双端门口集结 → 进门 → 完整战斗（幼龙在身）→ 近死 `MaybeConvertToGold` → 金化换体 → 独立死亡」；补 decompiled 证据链（`DraGunController.cs:249`/`:260-261`/`:407-412`/`:506`/`:510`/`:514-516`/`:516-522`/`:117-122`/`:204`、`DraGunNearDeathBehavior.cs:117`）与资产表 #93/#92 行；`BLOCKED(entry-capability)` 改**待验**并写重建方案（floor-5 room 夹具 + 幼龙真实 pickup 前置）；§2④ 增 P1 脚注（`gull-only` 语义/两条通道/Gorgun 无专属）与 P2「README 旧引用不精确，不得当事实引用」备案 | 否 |
 | v10 | 本条（docs-only） | 对齐 Lead 第 3/4 条：阻塞登记加 `NEEDS_NATIVE(route:dragun-floor5)`（真实窗证明前不解除）；「幼龙在身」改为**真实 pickup（宝箱/掉落/NPC）**口径，拿不到记 `UNCOVERED(route:advanced-dragun-baby-item-precondition)`、只能控制台/改存档注入则记 `UNCOVERED(route:baby-dragun-item-not-native)` 且不许开窗冒充 | 否 |
+| v11 | 本条 | **wrapper 切换**：`tests/test_boss_presentation_advanced_dragun_native.ps1` 改走夹具 `boss-presentation-advanced-dragun-room/run.ps1`（真实门 + 2/2 集结），旧 instance 入口标 `retired`（保留 + 回退命令 `git checkout 5d847be -- …`）；新增 §12（新旧收据字段对照 / analyzer 退出码口径 / `BossFloorData` 层判定纪律 / 身份基准纪律 / 收单形态自评） | 是（tests：wrapper 1 文件 + docs） |
 
 **goldens 修订的批准口径（以本节为准）**：sisyphus/Lead 批准，范围只有三件 ——
 ①删掉四条**已被产品代码闭合**的缺口声明（`baby-dragun-merge-not-wired` / `advanced-dragun-children-not-mirrored` /
@@ -395,3 +396,45 @@ EXIT=3
 
 **明确一条**：`src/tests` 自 `v5` 起再次变更（仅 `src/EtgMultiplayerEnemyResources.cs` 一个文件）；
 patchHash8 因此从 `82c02058` 变成新值，需 minos 重签。
+
+## 12. wrapper 切换（2026-10-25）与收单形态自评
+
+### 12.1 wrapper 切换与旧路径 retired
+
+- **切换**：`tests/test_boss_presentation_advanced_dragun_native.ps1` 从 instance-record/frozen-arena 入口切到夹具 `tests/fixtures/boss-presentation-advanced-dragun-room/run.ps1`（真实电梯 → Forge(5) 真实 Boss 门 → 2/2 门口集结 → 进门 → 完整战斗）。
+- **原因**：M3b 已证明 pin（`pinBossRoom=true` / `seedRoom=MeduziRoom01` 口径）可用；Lead 裁定 wrapper 必须走真实门，不得静默换窗口身份。
+- **旧路径保留可回退（不删，历史证据链）**：`tests/projectile-instances/boss-presentation-advanced-dragun.json`（旧 instance 记录）与 `tests/RealPlayBossPresentationAdvancedDragun.cs`（旧 driver）仍是历史身份凭据，wrapper 结果里记录两者 sha256；**不再**产生原生准入证据。
+- **回退命令**：`git checkout 5d847be -- tests/test_boss_presentation_advanced_dragun_native.ps1`（`5d847be` = 切换前最后一个已签快照）。
+- **旧 `UNCOVERED(arena:instance-record)` 行不删**：该历史登记保留原行，只在本次切换说明里标注 `retired`；新窗口不再产生该码。
+
+### 12.2 新旧收据字段对照（旧 instance receipt ↔ 夹具收据）
+
+| 旧 instance receipt 字段（`<out>/<role>/receipts/receipt-<case>.json`） | 夹具侧对应（`<out>/<role>/projectile-instance.json` + 共享夹具收据） | 状态 |
+| --- | --- | --- |
+| `caseCells.<case>.*`（A/B 观测格） | 新夹具 observer 的 `N1..N5`（`AdvancedDragunObservation`）+ 共享夹具 `intro/client phases` | 映射待首窗真实收据钉死 |
+| `engagementStagedByDriver` / `introRoomBoundByDriver` / `goldTriggerSource` | 夹具不再 stage 交战：对应字段由 `route.*.gather` / `boss-door` 收据替代；`goldTriggerSource` 由原生 `HasConvertedBaby`+`ConvertToGold` 取代 | 语义替换（待钉死字段名） |
+| `arenaRequested/arenaIdentityOk/arenaRoomIndex/arenaPrototypeIndex/arenaEntrance` | 改为 `route` 步收据（elevator/boss-door 的 floor/tileset/roomName/bossGuid/gather） | 语义替换（待钉死字段名） |
+| `UNCOVERED(arena-trigger-route)` | 不再产生（真实门路线） | retired |
+| `UNCOVERED(product-gap:client-boss-intro-gull-only)` | 保留（§2④ 判 A 口径） | 不变 |
+| `fixtureHealth*` / `health` 上限 100 不补血 | 共享夹具同口径 | 不变 |
+
+在对照表钉死之前，native 分支状态一律 `INCOMPLETE(window-not-judged: fixture receipts await analyzer mapping)`，**不得**判 PASS。
+
+### 12.3 analyzer 退出码口径（防止 exit≠0 被当红）
+
+- `0` = 全绿；`1` = 结构失败；**`3` = 正控未被覆盖（`positive-control=NOT-COVERED`），不是失败**（当前自检即为此码，刻意保持）。
+
+### 12.4 层判定与身份基准纪律
+
+- **层判定一律以 `BossFloorData`（`AAA_BOSS_MANAGER.BossFloorData`，UnityPy 只读实读）为准**，不得用 `BossTable_XX` 表名前缀推层（`02a_HighPriest` 属 4 层、`01a_Blobulord` 属隐藏 Sewers、`04_OldKing` 属隐藏 Cathedral）。本票 Advanced Dragun 不是 room-table boss（由 `ConvertToGold` 在同房 Spawn），其房名继承 `DraGunRoom01`，与表名前缀无关。
+- **身份基准**：已合入票复核用**固定 base**（本票 `e5481b1..5d847be` = `31ec84e1… / 37,784 B`，不跟 main 漂）；**新提交**用提交当时的 main 作 base（本次 = `edfaf71`）。
+
+### 12.5 收单形态自评（Lead 收单政策）
+
+**充分条件核对（逐条）**：
+- **条件 1（P0/主判据全部真实原生读数且 PASS）**：**当前不满足**。三 case 里 ①客机不崩（产品件已在 main）与 ②幼龙合体、③金化换体、④独立死亡都需要真实双端窗口读数；本票 native 分支在对照表钉死前只能是 `INCOMPLETE(window-not-judged)`。**并且**：P0 中依赖「客机入场回放」的判据在 `#317`（Gull-only 泛化）落地前**不可能满足条件 1** —— 本票判 A（`UNCOVERED(product-gap:client-boss-intro-gull-only)`），客机入场段明确不可判 PASS。
+- **条件 2（每条 `UNCOVERED` 有归属）**：`UNCOVERED(product-gap:client-boss-intro-gull-only)` → 归属 **#317**（客机入场泛化）；`UNCOVERED(product-gap:advanced-dragun-*〔children/death-show/swap/merge〕)` → 归属 **#316**（帧级采样）或本票已闭合项（v2 已删四条闭合声明）；`UNCOVERED(route:advanced-dragun-baby-item-precondition)` / `UNCOVERED(route:baby-dragun-item-not-native)` → 归属 **route 能力票**（真实 pickup 前置，非本票产品范围）；`UNCOVERED(fixture:dragun-death-bridge-not-simulated)` / `UNCOVERED(fixture:dragun-room-placeables-absent)` → **超出本票范围**（夹具桥/占位物），需 Lead 批准保留；`UNCOVERED(native-audio)` / `UNCOVERED(lighting-and-screenshake)` / `UNCOVERED(steam-four-peer)` → 超出本票范围（音视频/四端），需 Lead 批准保留。
+- **条件 3（每条 `INCOMPLETE` 注明类别）**：`INCOMPLETE(window-not-judged: fixture receipts await analyzer mapping)` = **量具缺陷**（收据映射未钉死，非产品问题）；`INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)` = **相位未发生/待判**（观察器只记录、不判 PASS）；`retired` 的旧 instance 入口 = **载体退役**。
+
+**收单形态**：本票当前只能维持 **「卡住了」** 的一种前置态 —— `BLOCKED(entry-capability) 待验` + `NEEDS_NATIVE(route:dragun-floor5)`；**不得**按 `通过关闭` 收单，也**不**属于「窗口有失败读数」的 `退回修正`（尚未开窗）。窗出真实读数后再按三形态之一收单。
+
