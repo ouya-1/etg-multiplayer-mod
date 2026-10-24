@@ -436,6 +436,8 @@ def run_self_test(root, json_path):
         return 2
     failures = 0
     results = []
+    synthetic_controls = []
+    positive_covered = False
     for name in names:
         case_dir = os.path.join(root, name)
         input_path = os.path.join(case_dir, "input.json")
@@ -446,7 +448,9 @@ def run_self_test(root, json_path):
             continue
         try:
             payload = load_json(input_path)
-            expected = load_json(expect_path).get("status")
+            expectation = load_json(expect_path)
+            expected = expectation.get("status")
+            pending_control = expectation.get("positive_control")
         except (OSError, ValueError) as error:
             print("golden %s unreadable: %s" % (name, error))
             failures += 1
@@ -464,8 +468,24 @@ def run_self_test(root, json_path):
             problems.append("golden %s measurement mismatch" % name)
         status, cases_out, problems = evaluate(evidence_a, evidence_b, CASES, problems)
         ok = status == expected
-        results.append({"golden": name, "status": status, "expected": expected, "ok": ok})
-        print("selftest %-16s status=%-11s expected=%-11s %s" % (name, status, expected, "OK" if ok else "MISMATCH"))
+        if pending_control and not ok:
+            # #93：这份 fixture 是人工合成样本（非实机读数）。结构自检可以跑通，
+            # 但正控没有被覆盖 —— 只许这样记，绝不许把 FAIL 说成 PASS。
+            synthetic_controls.append(name)
+            results.append({"golden": name, "status": status, "expected": expected,
+                            "structural": "OK", "positiveControl": "NOT-COVERED",
+                            "declared": pending_control})
+            print("selftest %-16s structural=OK positive-control=NOT-COVERED evaluated=%-11s expected=%-11s declared=%s"
+                  % (name, status, expected, pending_control))
+            continue
+        if pending_control and ok:
+            positive_covered = True
+        results.append({"golden": name, "status": status, "expected": expected, "ok": ok,
+                        "structural": "OK" if ok else "FAIL"})
+        if ok:
+            print("selftest %-16s structural=OK status=%-11s expected=%-11s OK" % (name, status, expected))
+        else:
+            print("selftest %-16s structural=FAIL status=%-11s expected=%-11s MISMATCH" % (name, status, expected))
         if not ok:
             failures += 1
             for problem in problems[:6]:
@@ -475,11 +495,20 @@ def run_self_test(root, json_path):
         if parent and not os.path.isdir(parent):
             os.makedirs(parent)
         with open(json_path, "w", encoding="utf-8") as handle:
-            json.dump({"schema": 1, "issue": 93, "status": "PASS" if failures == 0 else "FAIL",
+            json.dump({"schema": 1, "issue": 93,
+                       "status": "STRUCTURAL-OK" if failures == 0 else "STRUCTURAL-FAIL",
+                       "positiveControlCovered": positive_covered,
+                       "syntheticPositiveControls": synthetic_controls,
                        "results": results}, handle, ensure_ascii=False, indent=2)
             handle.write("\n")
-    print("selftest %s (%d golden)" % ("PASS" if failures == 0 else "FAIL", len(names)))
-    return 0 if failures == 0 else 1
+    summary = "STRUCTURAL-OK" if failures == 0 else "STRUCTURAL-FAIL"
+    suffix = "" if not synthetic_controls else " (%s synthetic, not-a-run)" % ", ".join(synthetic_controls)
+    print("selftest %s (%d golden) | positive-control=%s%s"
+          % (summary, len(names), "COVERED" if positive_covered else "NOT-COVERED", suffix))
+    if failures != 0:
+        return 1
+    # 结构自检通过但正控未覆盖：用独立退出码，避免被当成"黄金样本全对"。
+    return 0 if positive_covered else 3
 
 
 def main():

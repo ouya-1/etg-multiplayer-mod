@@ -220,3 +220,68 @@ sisyphus 细化范围（最高优先）：**客机侧同伴环绕体（`PlayerOr
 - 离线门：`python tests/analyze_advanced_dragun.py --self-test`（读数贴给 sisyphus，若黄金样本状态翻转立即上报而不是改 golden）、
   `python -m py_compile`（analyzer 语法）、`git diff --check`（空白错误）。
 - 之后：提交（`refs #93`）→ patchHash → sisyphus → minos 六项签章 → sisyphus ff 合并 → 主线 compile-only（**等 #85 原生窗收**）→ GO-93-M/GO-93-P → 证据包 → 清理 → `LANE_IDLE`。
+
+## 8. goldens 修订逐条证据（sisyphus 口径 §11）
+
+只删四条已闭合缺口，保留 `UNCOVERED(product-gap:client-boss-intro-gull-only)` 与 `UNCOVERED(fixture:dragun-death-bridge-not-simulated)`；expected 状态未动。
+每删一条，先在产品代码里证明确实闭合（行号对应 3e88544 候选）：
+
+| 删掉的缺口声明 | 产品侧闭合证据（file:line） | 分析器里守住它的判据 | 自检控制 |
+| --- | --- | --- | --- |
+| `product-gap:baby-dragun-merge-not-wired` | 合体登记链：`src/EtgMultiplayerCompanions.cs:1008` `CompanionBabyBecomeEnemyPostfix` → `:1011` → `:1017` `RegisterConvertedBabyEnemy`（主机把转换后的幼龙写进 `enemyStates` 并广播 definition，身份 `etgm-orbital-item:<id>`，见 `src/EtgMultiplayerEnemyResources.cs:24`、`:176`） | `rules_baby` 客机分支硬判据 `tests/analyze_advanced_dragun.py:125-130`（`proxySeen`/`proxyFrames>0`/`proxyRetiredAfterDecouple`） | `pass`（正控） |
+| `product-gap:advanced-dragun-children-not-mirrored` | `src/EtgMultiplayerBossChildren.cs:73` `HasMirroredBossChildren` 增 `AdvancedDraGunIntroDoer`（0xAD 子件镜像资格） | `tests/analyze_advanced_dragun.py:162` `advancedChildrenParts>0`（原 `==0` 已翻） | `pass`（正控） |
+| `product-gap:advanced-dragun-death-show-not-replayed` | `src/EtgMultiplayerBossChildren.cs:88` `HasStreamedBossDeath` 收 `AdvancedDraGunDeathController`（走既有 DV 通道 0x02+0xAD+0xAF），`:125` 保留日志带 `advanced=` | `tests/analyze_advanced_dragun.py:191` `deathViewSeen>=1`、`:192` `retirementSeen>=1`（原 `>=0` 已收紧） | `pass`（正控） |
+| `product-gap:companion-orbital-proxy-ondestroy-nre` | `src/EtgMultiplayerCompanions.cs:932` `EnsureCompanionReplicaHooks`（惰性安装）→ `:968` `CompanionOrbitalDestroyPrefix`：仅当 `__instance.Owner == null`（复制体）时跳过原生 `OnDestroy` 体；原生真路径 `decompiled/PlayerOrbital.cs:180-194` 不经过该前缀 | 同上 `rules_baby` 客机分支（不再允许缺口顶替观测） | `pass` + `forbidden-closed-gap`（负控） |
+
+换体身份（支撑 gold 分支不再是缺口）：`src/EtgMultiplayerEnemyResources.cs:74` 身份优先判高级体、`:87` `ResolveAdvancedDragunPrefab`、
+`:154` `MarkReplacedDragunBodiesSilentRetired`，配合 `src/EtgMultiplayerMod.cs:2315-2316` 的 2 行调用。
+
+**负控（硬约束 3）**：新增 `tests/fixtures/boss-presentation/advanced-dragun/golden/forbidden-closed-gap/`，
+输入 = `pass` 的输入再往 A/B 两侧 `uncovered` 各加一条 `UNCOVERED(product-gap:baby-dragun-merge-not-wired)`，
+`expect.json` = `{"status": "INVALID"}`。由 `tests/analyze_advanced_dragun.py:44` `FORBIDDEN_GAPS` + `:239` 禁声明检查驱动，
+证明"声明已闭合缺口仍被拒"，且 **未** 把 `FORBIDDEN_GAPS` 降级成 schema 门。
+
+**观测值红线（Lead 裁定，优先于任何先前口径）**：**观测值必须是真实运行读数，一律不得手改**。`pass` 正控的三处客机观测格保持原值
+`advancedChildrenParts=0`、`deathViewSeen=0`、`retirementSeen=0` —— 曾经为让正控变绿而把它们改成 3/2/2 的许可已被撤回，工作区里也已**回滚为原值**（未提交、未入库）。
+
+**正控标记为 SYNTHETIC(not-a-run)**：`golden/pass/expect.json` 显式写 `"synthetic": true`、
+`"not_a_run": "人工合成样本，非实机读数；仅用于分析器结构自检，不构成正控通过"`、
+`"positive_control": "UNCOVERED(positive-control:pending-real-run)"`；`status` 字段保持原值不动。
+`golden/pass/input.json` 的 A/B `uncovered` 各追加同一条 `UNCOVERED(positive-control:pending-real-run)`（声明项，不是观测量）。
+
+**分析器必须把两类结论分开**（`tests/analyze_advanced_dragun.py` 的 `run_self_test`）：声明了 `positive_control` 且评估结果与 `status` 不等的样本，
+只输出 `structural=OK positive-control=NOT-COVERED evaluated=… expected=… declared=…`，不计入失败、也**不打印 PASS**；
+末尾汇总 `selftest STRUCTURAL-OK (N golden) | positive-control=NOT-COVERED (<样本> synthetic, not-a-run)`，
+并以**独立退出码 3**（结构通过但正控未覆盖）结束 —— 0 只留给"结构通过且正控真的被覆盖"。
+这样"结构自检通过"与"正控未覆盖"是两条不同的结论，不存在把 FAIL 洗成 PASS 的路径。
+
+**后续**：等真实合规收据出来（通道问题见 §10）后，用真实读数**版本化重生成** golden（旧合成样本留档），届时 `positive_control` 声明才可删除。
+
+## 9. 离线门实时读数（逐轮追加）
+
+- 只改 analyzer（未动 goldens）后：`invalid-missing` OK，其余 5 个 MISMATCH（全部由 `FORBIDDEN_GAPS` 命中旧缺口声明），末行 `selftest FAIL (6 golden)`。
+- 删完四条已闭合缺口（未动 `pass` 观测格）：`selftest fail-baby/fail-death/fail-gold/fail-no-placeable` OK，
+  `forbidden-closed-gap` OK（`status=INVALID expected=INVALID`），`invalid-missing` OK，
+  `pass` MISMATCH（`status=FAIL_NATIVE expected=PASS`，命中的三条规则：`advancedChildrenParts>0`、`0xAF death view streamed`、`retirement count recorded>0`），末行 `selftest FAIL (7 golden)`，EXIT=1。此状态不提交，等 sisyphus 对正控观测格的裁定。
+- 观测值回滚为原值 + `pass` 标 SYNTHETIC + 分析器分两类结论后（**当前最终读数，逐字原样**）：
+```
+selftest fail-baby        structural=OK status=FAIL_NATIVE expected=FAIL_NATIVE OK
+selftest fail-death       structural=OK status=FAIL_NATIVE expected=FAIL_NATIVE OK
+selftest fail-gold        structural=OK status=FAIL_NATIVE expected=FAIL_NATIVE OK
+selftest fail-no-placeable structural=OK status=FAIL_NATIVE expected=FAIL_NATIVE OK
+selftest forbidden-closed-gap structural=OK status=INVALID     expected=INVALID     OK
+selftest invalid-missing  structural=OK status=INVALID     expected=INVALID     OK
+selftest pass             structural=OK positive-control=NOT-COVERED evaluated=FAIL_NATIVE expected=PASS        declared=UNCOVERED(positive-control:pending-real-run)
+selftest STRUCTURAL-OK (7 golden) | positive-control=NOT-COVERED (pass synthetic, not-a-run)
+EXIT=3
+```
+  说明：EXIT=3 是刻意的独立退出码（结构通过 / 正控未覆盖），不是 0 —— 不把"正控没做到"伪装成通过。
+
+## 10. 通道未定（sisyphus/Lead 记账，本线不私造）
+
+- 记账项：`UNCOVERED(route:no-elevator-path)`。Advanced Dragun 位于 Bullet Hell（第 6 层），
+  而共享 runner 与 fixtures 的层号硬界是 1–5，且高级体由 `decompiled/DraGunController.cs:506` 的 `AIActor.Spawn(AdvancedDraGunPrefab, …)` 直接生成
+  （旧体 `:510` `Destroy`）—— 按用户新标准这属于"通道不合规"，需要用户批准把 runner 层号上限放到 6 才谈得上原生。
+- 本线纪律：**不私造通道、不改 runner/fixtures 硬界、不绕路**；在用户答复前，原生 PREREG 与 golden 一律按「通道未定」处理。
+- 影响：GO-93-M / GO-93-P 排期后移（#85 原生窗已冻结重做，也在排队）；本线这段时间只做离线门与实现，不排构建。
+- 票面：`UNCOVERED(route:no-elevator-path)` 与 `UNCOVERED(positive-control:pending-real-run)` 一起，意味着**票 #93 保持 open**。
