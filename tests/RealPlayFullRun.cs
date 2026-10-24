@@ -3780,8 +3780,14 @@ public sealed partial class RealPlayProbe
     {
         Check(fullRunBossExit == null && route.Count > 0, "FULLRUN boss exit has an unconsumed native route");
         DungeonData data = GameManager.Instance.Dungeon.data;
-        Check(combatPlayer.CurrentRoom == boss && FullRunPositionInRoom(combatPlayer, data, boss),
-            "FULLRUN boss exit starts physically inside the defeated boss room");
+        // #91 pilot whitelist: the floor-progression instance is only the floor ADVANCE driver here; the
+        // pilot owns boss-room pinning/entry/combat, so the FULLRUN egress precondition (player standing
+        // inside the defeated boss room) is not part of this mode and must not kill the window.
+        if (!BossPresentationWallmongerRoomMode)
+        {
+            Check(combatPlayer.CurrentRoom == boss && FullRunPositionInRoom(combatPlayer, data, boss),
+                "FULLRUN boss exit starts physically inside the defeated boss room");
+        }
         List<AIActor> egressEnemies = CombatEnemies(boss);
         string egressBlocker = FullRunBossExitConnectionBlocker(boss, route[0], egressEnemies.Count);
         Log("FULLRUN boss-egress ENTRY from=" + boss.GetRoomName() + " to=" + route[0].GetRoomName()

@@ -114,9 +114,13 @@ if ($ValidateOnly) {
         }
     }
     $argvPreview = $(if ($BossRoomEntry) { @('-BossRoomEntry', $BossRoomEntry, '-CameraView', $CameraView, '-StartFloor', $StartFloor.ToString(), '-Seconds', $Seconds.ToString(), '-Repeats', $Repeats.ToString(), '-Observation', $Observation, '-etgm-floor-progression', 'true', '-etgm-progression-floors', '4', '-etgm-progression-seconds', '120', 'dualMode=whitelisted(pilot)') } else { @('-ProjectileInstance', $instance, '-ProjectileInstanceArena', 'true', '-ProjectileSeconds', $Seconds.ToString(), '-CameraView', $CameraView, '-ProjectileObservation', $Observation) })
+    $driverText = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'RealPlayBossPresentationWallmongerRoom.cs') -Raw
     $result = [ordered]@{
         schema = 1; issue = $issue; testId = $caseId; instance = $instance; wrapper = $wrapperName; driver = $driver
         validateOnly = $true; recordOk = $recordOk; recordDetail = $recordDetail
+        fullrunAssertBypassed = [bool]($driverText.Contains('fullrunAssertBypassed'))
+        targetFloor4 = [bool]($driverText.Contains('BossPresentationWallmongerRoomTargetFloor = 4'))
+        skippedNotTargetFloor = [bool]($driverText.Contains('not-target-floor'))
         bossRoomEntry = $BossRoomEntry; startFloor = $StartFloor; outCreated = 'no'; argvPreview = $argvPreview; pilotLayout = $pilotLayout; modeConflict = [bool]($argvPreview -contains '-etgm-floor-progression' -and -not $BossRoomEntry); dualModeAllowed = [bool]($BossRoomEntry -and ($argvPreview -contains '-etgm-floor-progression')); authorizationDelegated = $true
         authorizationFlags = [ordered]@{ LaunchGame = $true; UserAuthorizedLive = $true; SaveProtectionWaived = $true }
         registration = $registrationChecks; registrationFailed = @($registrationFailed)

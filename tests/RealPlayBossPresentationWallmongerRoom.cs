@@ -79,6 +79,11 @@ public sealed partial class RealPlayProbe
         bossPresentationWallmongerRoomStarted = Time.realtimeSinceStartup;
         Log("WALLMONGER-ROOM start role=" + role + " instance=" + BossPresentationWallmongerRoomInstance
             + " tileset=CATACOMBGEON guid=" + BossPresentationWallmongerRoomBossGuid);
+        Log("WALLMONGER-ROOM plan targetFloor=" + BossPresentationWallmongerRoomTargetFloor
+            + " skipped=not-target-floor(floors<4) gatherBudget=" + BossPresentationWallmongerRoomGatherBudget
+            + " introBudget=" + BossPresentationWallmongerRoomIntroBudget
+            + " killBudget=" + BossPresentationWallmongerRoomKillBudget
+            + " overall=" + BossPresentationWallmongerRoomOverallBudget);
         StartCoroutine(BossPresentationWallmongerRoomFlow());
     }
 
@@ -403,6 +408,12 @@ public sealed partial class RealPlayProbe
                 "case", BossPresentationWallmongerRoomCase,
                 "role", role,
                 "targetFloor", BossPresentationWallmongerRoomTargetFloor,
+                // Whitelist trace (Lead FIX4): the FULLRUN egress precondition is bypassed only in pilot
+                // mode because the C8 gather warps both peers to the door meeting, so "player physically
+                // inside the defeated boss room" is mutually exclusive with the pilot design.
+                "fullrunAssertBypassed", true,
+                "bypassedAssert", "fullrun-boss-exit-route",
+                "bypassReason", "FULLRUN boss exit starts physically inside the defeated boss room",
                 "skipped", "not-target-floor(floors<4: progression instance advances, pilot does not gather over them)",
                 "pinned", bossPresentationWallmongerRoomPinned != null,
                 "pinnedGuid", bossPresentationWallmongerRoomPinned == null ? "-" : bossPresentationWallmongerRoomPinned.GUID,
