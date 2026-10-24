@@ -147,7 +147,9 @@ public static class RealPlayBossRoomEntry
                         hits = placedHits;
                         room = candidate;
                     }
-                    if (room == null && hintHit && candidate.category == PrototypeDungeonRoom.RoomCategory.BOSS)
+                    // FI-022: a name hit without a placed boss guid is not a pin candidate (gob3fd:
+                    // BeholsterRoom01 matched by name with bestPlacedHits=0 -> game fell back to Bashellisk).
+                    if (room == null && hintHit && placedHits > 0 && candidate.category == PrototypeDungeonRoom.RoomCategory.BOSS)
                     {
                         room = candidate;
                     }

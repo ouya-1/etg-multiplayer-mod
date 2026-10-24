@@ -11,6 +11,7 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [ValidateRange(1,5)][int]$BossRoomTargetFloor = 4,
     [string]$BossRoomBossHint = '',
     [ValidateRange(60,1800)][int]$BossRoomBudget = 600,
+    [ValidateSet('pin','baseline')][string]$BossRoomMode = 'pin',
     [switch]$FloorProgression, [ValidateRange(1,5)][int]$ProgressionFloors = 5,
     [ValidateRange(30,900)][int]$ProgressionSeconds = 300,
     # Test-only: hold both ends in the foyer for N seconds before the run starts and again before the
@@ -44,7 +45,7 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     # 12.5-13.7 s at 60 fps) this is the cap on ONE window, not on the launch: such an entry runs the requested
     # samples as serial windows inside the same two peers, each window judged on its own and the
     # verdict being their sum. The 90 s bound is deliberately not raised to fit a sample count.
-    [ValidateRange(5,240)][int]$ProjectileSeconds = 15,
+    [ValidateRange(5,1800)][int]$ProjectileSeconds = 15,
     [ValidateRange(30,240)][int]$ProjectileFrameRate = 60,
     [ValidateSet('legacy','script-overlap')][string]$ProjectileWaveMode = 'legacy',
     [ValidateRange(1,4096)][int]$ProjectileWaveCount = 256,
@@ -1115,6 +1116,7 @@ try {
                 '-etgm-boss-room-entry-target-floor',$BossRoomTargetFloor.ToString(),
                 '-etgm-boss-room-entry-boss-hint',$BossRoomBossHint,
                 '-etgm-boss-room-entry-budget',$BossRoomBudget.ToString(),
+                '-etgm-boss-room-entry-mode',$BossRoomMode,
                 '-etgm-floor-progression','true','-etgm-progression-floors',$BossRoomTargetFloor.ToString(),
                 '-etgm-progression-seconds','120','-etgm-godmode','false')
         }

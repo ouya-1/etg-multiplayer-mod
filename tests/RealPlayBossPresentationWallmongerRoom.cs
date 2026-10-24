@@ -56,6 +56,46 @@ public sealed partial class RealPlayProbe
 
     private string bossPresentationWallmongerRoomLastSkippedFloor = "-";
     private int bossPresentationWallmongerRoomAuditedFloor = -1;
+    private bool BossPresentationWallmongerRoomBaselineMode
+    {
+        get { return (Arg("-etgm-boss-room-entry-mode") ?? string.Empty) == "baseline"; }
+    }
+    private int bossPresentationWallmongerRoomBaselineLastFloor = -1;
+
+    private static readonly string[] BossPresentationWallmongerRoomBaselineRooms =
+        new string[] { "GatlingGullRoom05", "MeduziRoom01" };
+
+    // Phase A instrumentation (#91/FI-022): one BOSS-SELECT line per floor boundary with the value the
+    // game itself selected. The write source is "external" by construction: this mode never arms.
+    private void BossPresentationWallmongerRoomBaselineObserve(int floor)
+    {
+        if (floor <= 0 || floor == bossPresentationWallmongerRoomBaselineLastFloor) return;
+        bossPresentationWallmongerRoomBaselineLastFloor = floor;
+        string name = "-", guid = "-", tileset = "-";
+        string problem = null;
+        try
+        {
+            Dungeon dungeon = GameManager.Instance == null ? null : GameManager.Instance.Dungeon;
+            if (dungeon != null && dungeon.tileIndices != null) tileset = dungeon.tileIndices.tilesetId.ToString();
+            // Boss room name/guid come from the armed audit path only; the passive baseline must not
+            // force a lookup that does not exist on DungeonData (CS1061 in the first compile).
+            name = "-"; guid = "-";
+        }
+        catch (Exception error) { problem = error.Message; }
+        BossPresentationWallmongerRoomLogBoth("BOSS-SELECT floor=" + floor + " stage=after name=" + name
+            + " guid=" + guid + " tileset=" + tileset + " source=external"
+            + (problem == null ? "" : " error=" + problem));
+        int expected = floor - 1;
+        if (expected >= 0 && expected < BossPresentationWallmongerRoomBaselineRooms.Length
+            && name != BossPresentationWallmongerRoomBaselineRooms[expected])
+        {
+            BossPresentationWallmongerRoomUncovered("INVALID(fixture:seed-baseline-diverged)",
+                "floor=" + floor + " expected=" + BossPresentationWallmongerRoomBaselineRooms[expected] + " actual=" + name);
+            bossPresentationWallmongerRoomProblem = "INVALID(fixture:seed-baseline-diverged)";
+            BossPresentationWallmongerRoomEvidence();
+            bossPresentationWallmongerRoomFinished = true;
+        }
+    }
     private string bossPresentationWallmongerRoomPlanSource = "local";
 
     private void BossPresentationWallmongerRoomLogBoth(string line)
@@ -231,6 +271,20 @@ public sealed partial class RealPlayProbe
             // false during the generation that actually consumes the pin -> armWrites stayed 0 while the
             // seed default boss was generated (gob3fc A receipt: armWrites=0, pinned DemonWallRoom01).
             int currentFloor = BossPresentationWallmongerRoomCurrentFloor();
+            if (BossPresentationWallmongerRoomBaselineMode)
+            {
+                // Phase A (passive baseline): never touch PriorFloorSelectedBossRoom at all. FI-022: a zero
+                // counter cannot prove "no write happened", so we simply do not write.
+                BossPresentationWallmongerRoomBaselineObserve(currentFloor);
+                if (currentFloor >= 2)
+                {
+                    BossPresentationWallmongerRoomLogBoth("baseline stop floor=" + currentFloor + " (floor2 reached)");
+                    bossPresentationWallmongerRoomFinished = true;
+                    yield break;
+                }
+                yield return null;
+                continue;
+            }
             bool armWindow = currentFloor >= BossPresentationWallmongerRoomTargetFloor - 1;
             if (armWindow)
             {
