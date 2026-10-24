@@ -736,3 +736,14 @@ Lead 的 7 条 gate 要求原生证据只能来自"自建 `tests/fixtures/boss-p
 | runner `:353`（已存在 EtG 进程即拒） | 运行期条件：窗时要求无 EtG 进程 | 由执行方保证 |
 | runner `:1159`（`Assert-ProbeLaunchMode`） | 见上三条 | 放行 |
 | runner `:1168`（`-not LaunchGame` ⇒ `COMPILE-ONLY NOT LAUNCHED`） | 窗时 `LaunchGame=true` | 继续启动 |
+
+### 11.7 `exitReason` 取值域（GO-80e 退回记录项）
+
+观察器/receipt 里的 `exitReason` 只允许以下四个值，越界即视为量具缺陷：
+
+| 值 | 何时出现 | 当前观察器是否产生 |
+| --- | --- | --- |
+| `running` | 0.25 s 覆盖发布时的中途值（收据任意时刻都可读） | 是 |
+| `deadline` | `boundedSeconds`（240 s）到期 | 是 |
+| `death-chain` | `BossRetired && OutroSeen`（A 端）或 `BossRetired && clientReplicaSeen`（B 端） | 是 |
+| `flow-complete` | **仅供离线 harness 的合成值**：验证 `GULL-SUMMARY` 格式化能携带该原因。当前观察器**不产生**它（流程完成不提前 return）；若将来新增「流程完成即退出」分支，必须使用该值并同步 `static-gate` 的顺序/形状断言 | 否（harness-only） |

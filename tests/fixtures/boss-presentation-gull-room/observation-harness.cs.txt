@@ -154,7 +154,7 @@ public static class GullRoomObservationHarness
         // ---- structured log lines: a window must always be able to say "attached" and "which phase",
         // even when the entrance phase already finished before the window opened (GO-80d lesson: zero
         // GULL- lines could not distinguish "phase never happened" from "sampling never ran"). ----
-        Check("log-attach-before-samples",
+        Check("log-attach-line-shape",
             RealPlayProbeStub.GullRoomLog.Attach("A", -1, 0) == "GULL-OBSERVER attach role=A phase=-1 samples=0",
             RealPlayProbeStub.GullRoomLog.Attach("A", -1, 0));
         Check("log-phase-change",

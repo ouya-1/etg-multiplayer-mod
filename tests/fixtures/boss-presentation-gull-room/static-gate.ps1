@@ -74,6 +74,11 @@ Check 'transport-judgement-present' (Test-Path -LiteralPath (Join-Path $fixtureD
 Check 'transport-controls-present' (Test-Path -LiteralPath (Join-Path $fixtureDir 'transport-gate.ps1')) 'offline positive/negative controls exist'
 # 4) driver must stay observation-only: default INCOMPLETE and no PASS branch
 Check 'observer-defaults-incomplete' ($observer.Contains('INCOMPLETE(read-only-sample-only)') -and -not $observer.Contains('status = "PASS"')) 'no auto PASS'
+# GO-80e return: the attach line must be emitted BEFORE the first sample line, else "attached but no
+# phase yet" is indistinguishable from "never attached" (the whole point of the attach evidence).
+$attachNeedle = $observer.IndexOf('GullRoomLog.Attach(', [StringComparison]::Ordinal)
+$sampleNeedle = $observer.IndexOf('GullRoomLog.Sample(', [StringComparison]::Ordinal)
+Check 'observer-attach-before-sample' ($attachNeedle -ge 0 -and $sampleNeedle -ge 0 -and $attachNeedle -lt $sampleNeedle) ('attachAt=' + $attachNeedle + ' sampleAt=' + $sampleNeedle)
 Check 'observer-reads-native-gull-parts' ($observer.Contains('GatlingGullIntroDoer') -and $observer.Contains('GatlingGullOutroDoer') -and $observer.Contains('numFeathersToSpawn')) 'read-only native objects'
 Check 'observer-no-transport-tokens' (($observer -notmatch 'AIActor\s*\.\s*Spawn\s*\(') -and ($observer -notmatch '\.\s*WarpToPoint\s*\(') -and ($observer -notmatch 'Teleport\s*\(')) 'no direct transport'
 $result = [ordered]@{
