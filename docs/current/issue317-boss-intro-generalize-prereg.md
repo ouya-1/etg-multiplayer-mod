@@ -55,13 +55,14 @@
 3. `private struct BossIntroDrawState` + `private static BossIntroDrawState SelectBossIntroDrawState(byte flags)`
    契约：`draw = bit0 && bit3`；`recordMissing = bit0 && !bit3`（收尾的 Gull 帧 bit3=1/bit0=0 ⇒ 不画、不记录）。
 4. `private static bool BossIntroFieldsValid(byte flags, int introSprite, int gunSprite)`
-   契约（sisyphus 批准的精确组合）：
-   - `bit3=1 ⇒ introSprite >= 0`；
-   - `bit5=1 ⇒ gunSprite >= 0`；
-   - `bit3=0 ∧ bit5=0 ⇒ introSprite == -1 ∧ gunSprite == -1`（不许"没置位却带真值"）；
+   契约（sisyphus 2026-10-25 裁定的精确组合，方案 B）：
+   - ① `bit0=1 ∧ bit3=1 ⇒ introSprite >= 0`（Gull 收尾 bit0=0/bit3=1 豁免）；
+   - ② `bit5=1 ⇒ gunSprite >= 0`；
+   - ③ `bit3=0 ⇒ introSprite == -1`；
+   - ④ `bit5=0 ⇒ gunSprite == -1`（③④ 保证"没置位却带真值"被拒）；
    - 任何 `< -1` 的值均非法。
 
-以上四个函数只收发 `bool/int/float/byte`，**不引用任何 Unity 类型**；离线单测直接抽取编译。
+以上三个纯函数 + 两个纯结构只收发 `bool/int/float/byte`，**不引用任何 Unity 类型**；离线单测直接抽取编译。
 
 ### 2.2 flags 位语义（wire 不变长：仍 104B/记录、仍 0x70、ProtocolRevision 不升）
 
@@ -79,6 +80,10 @@
 Gull 收尾帧 `phase=14`（`GatlingGullIntroDoer.m_currentPhase` 上限 14，`:400/:568-571`）继续通过 `:329` 的
 `phase > ((flags & 8) != 0 ? 14 : 6)` 校验；**不这样做会让 Gull 收尾后的整包被拒、血条/帧同步全断**。
 
+**E3 已撤销（sisyphus 2026-10-25 裁定方案 B）**：发送侧 Gull/Meduzi 的 wire 字段值**一个字节都不改**；
+只在接收侧把 `bit3 ⇒ introSprite>=0` 限定为 `bit0=1 && bit3=1`。Gull 收尾帧（`bit0=0/bit3=1/introSprite=-1`）
+继续被接受；bit3 的语义仍是「本帧有可回放素材」，Gull 在入场期由专属块填素材、收尾期由 `bit0=0` 豁免。
+
 ### 2.3 发送侧（`BroadcastBossState`，10Hz）
 
 - **E1**：`BossFrame frame = new BossFrame();` 之后初始化 `frame.introSprite = -1; frame.gunSprite = -1;`
@@ -86,10 +91,8 @@ Gull 收尾帧 `phase=14`（`GatlingGullIntroDoer.m_currentPhase` 上限 14，`:
 - **E2**：Gull 专属块（`:223-237`）**字节不动**；其后新增通用块：
   `if (running && gull == null && actor.GetComponent<MeduziIntroDoer>() == null) { … SelectBossIntroMaterial(true, false, actor.sprite != null, actor.sprite.spriteId, actor.sprite.transform.position.x/y/z, actor.sprite.HeightOffGround, actor.sprite.renderer.enabled, false, -1, false); frame.flags |= sel.flags; frame.introSprite/pos/height/gunSprite = sel…; }`
   理由：用**该 Boss 自己的** `actor.sprite` 采样；Gull/Meduzi 被显式排除；`accessoryConfirmed=false` ⇒ 非 Gull 不发枪。
-- **E3**：Gull 专属块未填素材时（`gull != null && frame.introSprite < 0`，即入场前/收尾），用同一 `actor.sprite` 兜底填
-  `introSprite/introPosition/introHeight`。理由：让 **bit3=1 ⇒ introSprite>=0** 对 Gull 收尾帧也成立（否则校验会拒整包）；
-  专属块本身 0 字节改动；客机在 `bit0=0` 时仍不建/不画，故既有 Gull **可见**路径不变（wire 字段值变化如实登记：
-  入场前/收尾帧 `introSprite` 0→真实 spriteId）。
+- **E3（不做，sisyphus 裁定方案 B）**：不引入 Gull 兜底填充。Gull 专属块未填素材的帧保持 wire 原值（`introSprite=0`），
+  由接收侧规则 `bit0=1 && bit3=1 ⇒ introSprite>=0` 豁免；这样 Gull/Meduzi 的发送字节不变，改动只发生在接收侧校验。
 - **E4**：新增主机侧有界日志/计数：首次为某 id 发通用素材时打一条 `BOSS-INTRO-MATERIAL id= sprite= phase= flags=`
   （每进程每 id 最多 1 条）；收据字段 `[diag] introMat:<frames>/<bosses>`。理由：逐 Boss 覆盖与原生窗对齐需要可核对的收据。
 - **E5**：`BossAnimSample`（`:737-793`）在 Gull 兜底块之后补一行：`if (introSprite == null && (frame.flags & 8) != 0 && actor.sprite != null) introSprite = actor.sprite;`
@@ -97,10 +100,12 @@ Gull 收尾帧 `phase=14`（`GatlingGullIntroDoer.m_currentPhase` 上限 14，`:
 
 ### 2.4 接收侧（`HandleBossState`）
 
-- **E6**：把 `:333` 的 `frame.introSprite < 0 || frame.gunSprite < 0` 换成 `!BossIntroFieldsValid(frame.flags, frame.introSprite, frame.gunSprite)`；
+- **E6**：把 `:333` 的 `frame.introSprite < 0 || frame.gunSprite < 0` 换成 `!BossIntroFieldsValid(frame.flags, frame.introSprite, frame.gunSprite)`。
+  判据（sisyphus 裁定的精确组合）：
+  ① `bit0=1 && bit3=1 ⇒ introSprite>=0`；② `bit5=1 ⇒ gunSprite>=0`；③ `bit3=0 ⇒ introSprite==-1`；④ `bit5=0 ⇒ gunSprite==-1`；
+  ⑤ 其余既有校验（`flags & ~127`、phase 上限、血量、zoom、shadowSprite、重复 id）**全不动**。
   违规单独计 `bossRxIntroInvalid++` 并显式打 `BOSS-RX-REJECT INVALID(boss-intro-frame) id= flags= phase= introSprite= gunSprite=`
   （有界 8 条；收据 `[diag] introBad:<n>`）。理由：允许无素材帧的 -1；负控要求拒收可见、不静默、不崩。
-  其余既有校验（`flags & ~127`、phase 上限、血量、zoom、shadowSprite、重复 id）**不动**。
 
 ### 2.5 客机绘制（`DrawBossIntroActors` + `TickBossSync`）
 
@@ -124,6 +129,8 @@ Gull 收尾帧 `phase=14`（`GatlingGullIntroDoer.m_currentPhase` 上限 14，`:
 
 > 风险 A（sisyphus 已接受，不重构）：bit3 语义变化后 `TrackGullFeatherPhase(flags & 9)` 会对非 Gull 入场帧暂时成立；
 > `GenericIntroDoer` 相位上限 5/6，永不触发 `GullFeatherPhase=11`，故无行为影响。该函数字节不动。
+>
+> **改动后复测**：上表四块的 SHA256 与字节数仍与 base 完全一致（离线测试硬断言；原始输出见 §8.1 的 `frozen ...` 行）。
 
 ## 3. 允许路径 / write_files / watch_files
 
@@ -142,7 +149,7 @@ Gull 收尾帧 `phase=14`（`GatlingGullIntroDoer.m_currentPhase` 上限 14，`:
 
 ### 3.2 write_files（sisyphus 已批准）
 
-1. `src/EtgMultiplayerBosses.cs` —— 唯一产品码，改动点 E1–E8（§2）。
+1. `src/EtgMultiplayerBosses.cs` —— 唯一产品码，改动点 E1/E2/E4–E8（E3 已按裁定撤销，§2）。
 2. `tests/BossIntroReplaySelectionTests.cs` —— 新；纯函数正/负控（无 Unity 类型）。
 3. `tests/test_boss_intro_replay_selection.ps1` —— 新；抽取产品纯函数 + 冻结块哈希静态断言 + 变异负控。
 4. `docs/current/issue317-boss-intro-generalize-prereg.md` —— 本文件（唯一 PREREG/收据）。
@@ -161,7 +168,7 @@ Gull 收尾帧 `phase=14`（`GatlingGullIntroDoer.m_currentPhase` 上限 14，`:
 | 票面条目 | 产品改动 | 检查方式 | 失败码 |
 | --- | --- | --- | --- |
 | 1) 入场期用该 Boss 自己的 `actor.sprite` 取 spriteId/世界坐标/HeightOffGround；枪不确证则 -1，禁止 Gull animator 冒充 | E2（通用块）+ 纯函数 A | 离线单测（有/无 sprite、有/无 accessory）；静态断言 Gull animator 只出现在冻结块；原生窗 `BOSS-ANIM fIntroSpr>=0` 且 `introSpr` 客机同帧匹配（非 Gull） | `INVALID(unit:material-selection)` / `INVALID(pin:gull-block-changed)` |
-| 2) bit3 语义改为「有素材」；Gull/Meduzi 专属路径保持 | E3 + §2.6 冻结 | 单测 bit3 语义；四个冻结块 SHA256；Gull 收尾 phase=14 帧仍被接受（单测 `BossIntroFieldsValid` + 校验顺序静态断言） | `INVALID(pin:*)` / `INVALID(wire:bit3-intro-contract)` |
+| 2) bit3 语义改为「有素材」；Gull/Meduzi 专属路径保持 | E6 + §2.6 冻结（不做 E3；Gull 发送字节不变） | 单测 bit3 语义；四个冻结块 SHA256+bytes；`bit0=0/bit3=1/introSprite=-1`（Gull 收尾典型值）必须被接受（单测 `BossIntroFieldsValid`） | `INVALID(pin:*)` / `INVALID(wire:bit3-intro-contract)` |
 | 3) 客机去掉 Gull 前置，改为 bit0+bit3；无素材显式记录（日志+收据字段） | E7 + E8 + 计数 | 单测 draw-state（bit0/bit3 四组合）；负控 bit0&!bit3 ⇒ recordMissing=true 且不是静默；原生客机日志 `BOSS-INTRO-NOMAT`（Meduzi 每入场 1 条）与 `[diag] introNoMat=` | `INVALID(unit:draw-state)` / `INVALID(unit:missing-record)` |
 | 4) 逐 Boss：Cannonbalrog/Beholster/BulletKing/Ammoconda/MineFlayer/HighPriest/Treadnaught/Blobulord/OldKing/AdvancedDragun 拿到非 -1 `introSprite` | E2 | 静态覆盖表（§5）+ 单测覆盖"只被 Gull/Meduzi 排除"的两个谓词；原生窗至少 1 个非 Gull Boss 的 `fIntroSpr>=0` 且 `bit3=1`（P0） | `INVALID(native:P0-not-observed)` |
 | 硬约束：不改主机入场/血量/子弹/时序 | 无主机改动：只读 `running/phase` 既有值、只写客机侧字典/精灵 | diff 审查：无 `AIActor.Spawn`/传送/楼层/房间写入；`BroadcastBossState` 对主机状态的写入集合不变（只新增 frame 字段） | `INVALID(scope:host-behavior-change)` |
@@ -214,35 +221,127 @@ Gull 收尾帧 `phase=14`（`GatlingGullIntroDoer.m_currentPhase` 上限 14，`:
 - `INVALID(native:P0-not-observed)` / `INVALID(native:receipt-cannot-distinguish-clone-vs-body)`
 - `UNCOVERED(product-gap:boss-intro-accessory-sprite)` 等见 §6（不是失败，但必须随窗口收据披露）
 
-## 8. 离线门（计划命令；原始输出在交付时逐字回填）
+## 8. 离线门（已执行；原始输出逐字回填）
 
-1. **产品构建门**（gate worktree `..\etgm-317-gate`，detached 到本 lane HEAD，预建 `build/`）：
-   `pwsh -NoProfile -File <gate>\build_and_run.ps1 -BuildOnly`；要求 `BUILD-EXIT=0`、`error CS=0`、`warning CS=72`；
-   记录 DLL bytes+sha256、`build/product-compile.rsp` bytes+sha256、构建时刻（+08:00）；跑完 `git worktree remove --force` + `git worktree prune`。
-2. **纯函数单测**：`pwsh -NoProfile -File tests/test_boss_intro_replay_selection.ps1`；要求 baseline 全 PASS、变异负控全部被捕获、
-   四个冻结块 SHA256 命中 §2.6；编译 `csc -langversion:5`。
-3. **五夹具 `-CompileOnly` 回归**：对 gorgun/ammoconda/beholster/bulletking/gull 五个 fixture 分别跑
-   `tests/run_real_play_probe.ps1 -CompileOnly -ProductPath <gate DLL> -OutputDirectory build/... -BossPresentationFixtureSource <fixture driver> -BossPresentationFixtureId <id> -BossPresentationFixtureIssue <n> -BossPresentationFixtureBossGuid <guid> -BossPresentationFixtureTargetFloor <n> -BossPresentationFixtureRoomName <room> -RoutePlan <fixture route.json>`；
-   要求每份 `status=COMPILE_OK`、`COMPILE_ONLY_SOURCES=133`、`COMPILE_ONLY_FIXTURE_INCLUDED=True`、`cscExit=0`。
-4. `pwsh -NoProfile -File tests/test_boss_route_plan.ps1` → `SUMMARY pass=19 fail=0`。
-5. `git diff --check`（空白错误）。
+### 8.1 纯函数离线单测（csc `-langversion:5`；无 Unity、无游戏）
 
-## 9. 编译门（待填原始输出）
+命令：`pwsh -NoProfile -File tests/test_boss_intro_replay_selection.ps1`
+原始日志：`build/evidence317/unit.log`；脚本/产品源码快照与 sha 清单在 run 目录的 `inputs/source-manifest.json`。
 
-- 构建树：`<工程根>\..\etgm-317-gate`（detached `<HEAD>`，预建 `build/`）；构建时刻待填。
-- 待填：`BUILD_EXIT`、`error CS` 计数、`warning CS` 计数、DLL bytes/sha256、rsp bytes/sha256。
-- 清理：`git worktree remove --force <gate>` + `git worktree prune`；删除 gate 的 `build/` 后记录前后占用。
+原始输出（逐字节；这次运行的 run 目录以最后一行 `run=` 为准）：
 
-## 10. 六项身份（base 已知；其余 PENDING，提交后回填并给出原始命令/输出）
+~~~
+SUMMARY checks=35 failures=0
+PASS baseline exit exit=0
+PASS baseline summary SUMMARY checks=35 failures=0
+PASS baseline has no FAIL
+PASS frozen gull-material-block sha=561FFD6BE142C8E200FD66F5F1EC649B7B7470E41E2D56AB436353BB3A55997F bytes=822
+PASS frozen meduzi-intro-method sha=9C7AFC258D1E18163725EDBC793D1D9445666330FB74100DD391F6919AF2C2D7 bytes=1267
+PASS frozen gull-feather-method sha=D9CCC89B47F1F03BEC3BFAB9BF5850D23B33EA31016E5FA6F475001BE5EEE925 bytes=482
+PASS frozen gull-bit3-term sha=20D103AB5B0714A981486E8F4B2DBFC09C2292EDCE263093768304C760DE20FC bytes=24
+PASS wired generic-material-call
+PASS wired draw-state-call
+PASS wired wire-contract-call
+PASS wired missing-record-call
+PASS wired meduzi-exclusion
+PASS gull-only draw gate removed
+PASS generic block located
+PASS generic block never reuses the gull animator
+PASS generic block samples the boss own sprite id
+PASS generic block samples the boss own height
+PASS mutation missing-never-records exit=1 expected=FAIL missing sprite records an explicit missing event
+PASS mutation material-no-bit3 exit=1 expected=FAIL running with sprite sets bit3 (has replayable material)
+PASS mutation draw-silent-missing exit=1 expected=FAIL running without material is an explicit missing record
+PASS mutation draw-without-running exit=1 expected=FAIL gull tail (bit3 only) is not drawn and is not a missing record
+PASS mutation contract-allows-negative-intro exit=1 expected=FAIL bit3 with introSprite=-1 is rejected
+PASS mutation contract-allows-unset-intro exit=1 expected=FAIL unset bit3 with nonnegative introSprite is rejected
+SUMMARY PASS failures=0 run=G:\...\317-a1\build\boss-intro-replay-20261025-053419-848
+~~~
+
+覆盖的负控（与 sisyphus 裁定一一对应）：
+`bit0=1 ∧ bit3=1 ∧ introSprite=-1` 拒收（`FAIL bit3 with introSprite=-1 is rejected`）；
+`bit3=0 ∧ introSprite=5` 拒收（`FAIL unset bit3 with nonnegative introSprite is rejected`）；
+`bit5=1 ∧ gunSprite=-1` 拒收；
+`bit0=0 ∧ bit3=1 ∧ introSprite=0`（Gull 收尾典型值）**必须接受**（`PASS gull tail frame with introSprite=0 is accepted`）。
+「无素材必须显式记录」的负控：`PASS missing sprite records an explicit missing event` + `PASS running without material is an explicit missing record`；
+把 `recordMissing=true` 改成 `false` 的变异被 `FAIL missing sprite records an explicit missing event` 捕获。
+
+### 8.2 产品构建门（游戏根同级 detached gate worktree）
+
+构建树：`<游戏根>\etgm-317-gate`（git worktree --detach 到 `245b008d8dbf2c7cb4a8361f597cac37b0ee7320`，预建 `build/`）。
+命令：`pwsh -NoProfile -File build/run-gate.ps1`（内部调 `build_and_run.ps1 -BuildOnly` 并记录退出码与起止时刻）。
+原始日志：`build/gate-build-245b008.log`（此副本 sha256 `72c83aaead598a897ca6d49ac18d698b31d4a542e91712f21a289ca9bb7ae11d`）。
+
+原始输出（逐字）：
+~~~
+GATE_STARTED=2026-10-25 05:32:07 +08:00
+BUILD-OK NOT-DEPLOYED
+GATE_FINISHED=2026-10-25 05:32:09 +08:00
+BUILD_EXIT=0
+$ grep -c 'error CS' build/gate-build.log
+0
+$ grep -c 'warning CS' build/gate-build.log
+72
+$ sha256sum build/EtgMultiplayerMod.dll
+e4bf959ee26f24b0879c3757ca21156ab11588adf44c57466a941388d521c58e *build/EtgMultiplayerMod.dll
+$ stat -c '%s' build/EtgMultiplayerMod.dll
+4475904
+$ ls -l --time-style=full-iso build/EtgMultiplayerMod.dll
+-rwxr-xr-x 1 17559 197121 4475904 2026-10-25 05:32:09.316335200 +0800 build/EtgMultiplayerMod.dll
+$ sha256sum build/product-compile.rsp
+f80b99a7567f8181ac1776facc7c29d81018d801ab6f42dd1ac9586a1f70fe7d *build/product-compile.rsp
+$ stat -c '%s' build/product-compile.rsp
+49804
+~~~
+构建事实（三元组，不声称可复现）：构建时刻 `2026-10-25 05:32:07 → 05:32:09 +08:00`；gate HEAD `245b008`；
+rsp sha256 `f80b99a7567f8181ac1776facc7c29d81018d801ab6f42dd1ac9586a1f70fe7d`（49,804 B）。
+清理原始输出：`REMOVE_EXIT=0`、`PRUNE_EXIT=0`、`GATE_GONE`、`git worktree list | grep -c etgm-317-gate` = `0`。
+
+### 8.3 五夹具 `-CompileOnly` 回归（gate DLL 为 ProductPath）
+
+统一命令（每个夹具一个全新 OutputDirectory）：
+~~~
+pwsh -NoProfile -File tests/run_real_play_probe.ps1 -CompileOnly   -ProductPath <gate>/build/EtgMultiplayerMod.dll -OutputDirectory build/compile317-<name>   -BossPresentationFixtureSource tests/fixtures/<id>/<driver>.cs -BossPresentationFixtureId <id>   [-RoutePlan tests/fixtures/<id>/route.json]
+~~~
+（gorgun/beholster/bulletking/gull 有 `route.json` 并传入；ammoconda 夹具无 `route.json`，按夹具实况不传，已在此声明。）
+
+| 夹具 | driver | 退出码 | result.json `status` | `sources` | `fixtureIncluded` | `cscExit` | 日志 error CS |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| boss-presentation-gorgun-room | RealPlayBossPresentationGorgun.cs | 0 | COMPILE_OK | 133 | True | 0 | 0 |
+| boss-presentation-ammoconda-room | RealPlayBossPresentationBashellisk.cs | 0 | COMPILE_OK | 133 | True | 0 | 0 |
+| boss-presentation-beholster-room | RealPlayBossPresentationBeholster.cs | 0 | COMPILE_OK | 133 | True | 0 | 0 |
+| boss-presentation-bulletking-room | RealPlayBossPresentationBulletKing.cs | 0 | COMPILE_OK | 133 | True | 0 | 0 |
+| boss-presentation-gull-room | RealPlayBossPresentationGatlingGull.cs | 0 | COMPILE_OK | 133 | True | 0 | 0 |
+
+原始汇总行：`COMPILE_ONLY_SOURCES=133` ×5、`COMPILE_ONLY_FIXTURE_INCLUDED=True` ×5（`build/compile317-*.log`）；
+每份 `build/compile317-<name>/compile-only-result.json` 的 `{"status":"COMPILE_OK","cscExit":0,"sources":133,"fixtureIncluded":true}` 已逐份读取。
+
+### 8.4 其它离线门
+
+~~~
+$ pwsh -NoProfile -File tests/test_boss_route_plan.ps1
+SUMMARY pass=19 fail=0 temp=C:\Users\17559\AppData\Local\Temp\boss-route-7230d0f7408b40c89793d02cb1637a94
+$ git diff --check
+(exit 0，无输出)
+~~~
+
+## 9. 编译门（已执行；见 §8.2）
+
+- 构建树：`<游戏根>\etgm-317-gate`（detached `245b008`，预建 `build/`）。
+- `BUILD_EXIT=0`；`error CS` = 0；`warning CS` = 72；`BUILD-OK NOT-DEPLOYED` = 1 行。
+- 产物：DLL 4,475,904 B / `e4bf959e...c58e`；rsp 49,804 B / `f80b99a7...fe7d`；构建时刻 `2026-10-25 05:32:07→05:32:09 +08:00`。
+- 清理：`git worktree remove --force` → `REMOVE_EXIT=0`；`git worktree prune` → `PRUNE_EXIT=0`；gate 目录已不存在（`GATE_GONE`）。
+
+## 10. 六项身份（已回填；原始命令/输出见 §8 与交付报告）
 
 | 项 | 值 |
 | --- | --- |
 | base | `9897d2909f056c4a0c2b2576d6642ada5e865b8e`（`git merge-base main HEAD`，固定） |
-| HEAD(40) | PENDING |
-| patchHash（`git diff --binary $(git merge-base main HEAD)..HEAD -- src tests \| sha256sum`） | PENDING（sha256 / bytes / 文件数） |
-| 文件数 | PENDING |
-| plan（本 PREREG） | PENDING（行数 / 字节 / sha256，交付报告给原始命令与输出） |
-| 构建事实 | PENDING（构建时刻 + gate HEAD + rsp sha 三元组；不声称可复现） |
+| HEAD(40) | `245b008d8dbf2c7cb4a8361f597cac37b0ee7320`（代码提交；构建门构建于此；其后只有本 PREREG 回填的 docs 提交） |
+| patchHash（`git diff --binary $(git merge-base main HEAD)..HEAD -- src tests \| sha256sum`） | `b9629f6738636268b3fba1967adf561c656ec7c6e59d2a13cae1e4285bb7056f` / `38,384 B` / `3 文件` |
+| 文件数 | 3（`src/EtgMultiplayerBosses.cs` + 2 个 tests 文件；docs 不计入 `-- src tests`） |
+| plan（本 PREREG） | 格式门版本：291 行 / 27,204 B / `82311304ee5817dc08ceaab0ecce2365dc88b08dc417f75898ae10b55f29c5fb`；回填后最终版本的行数/字节/sha256 由交付报告给出（文件无法内嵌自身哈希） |
+| 构建事实 | `2026-10-25 05:32:07→05:32:09 +08:00` + gate HEAD `245b008` + rsp `f80b99a7567f8181ac1776facc7c29d81018d801ab6f42dd1ac9586a1f70fe7d`；不声称可复现 |
 
 ## 11. 原生窗（prometheus 执行，本 lane 不启动 EtG）
 
@@ -272,15 +371,15 @@ Gull 收尾帧 `phase=14`（`GatlingGullIntroDoer.m_currentPhase` 上限 14，`:
 
 | 项 | 状态 |
 | --- | --- |
-| 产品码 + 离线单测 | 本 PREREG 批准后实施；离线门全绿才有资格提交 |
-| 编译门（BUILD_EXIT=0 / error CS=0 / warning CS=72） | 待跑 |
-| 五夹具 `-CompileOnly` | 待跑 |
+| 产品码 + 离线单测 | 已实施：纯函数单测 baseline 35 checks / 0 failures；6 个变异全部被捕获；四块冻结 SHA+bytes 命中 |
+| 编译门（BUILD_EXIT=0 / error CS=0 / warning CS=72） | **已通过**：`BUILD_EXIT=0`、`error CS`=0、`warning CS`=72、`BUILD-OK NOT-DEPLOYED` |
+| 五夹具 `-CompileOnly` | **已通过 ×5**：全部 `COMPILE_OK / sources=133 / fixtureIncluded=True / cscExit=0 / error CS=0` |
 | P0 原生窗 | **未跑（本 lane 不启动 EtG）** ⇒ 当前**不可收单**；形态 = `BLOCKED(native-window:P0-not-run)`，等 prometheus GO |
 | 诚实自评 | 离线通过 ≠ 功能通过；若 P0 没看到非 Gull 入场素材，本票不得关闭，转「退回修正」并保留真实读数 |
 
 ## 15. 风险与停手条件
 
-1. **Gull 收尾帧校验**：若 E3 兜底不生效（`bit3=1` 但 `introSprite=-1`），整包被拒 ⇒ 停手，先修 Gull 兼容再谈泛化。
+1. **Gull 收尾帧校验**：接收侧规则若被写成「`bit3=1` 无条件要求 `introSprite>=0`」，Gull 收尾帧（`bit0=0/bit3=1/introSprite=-1`）会让整包被拒 ⇒ 单测 `gull tail frame...` / `bit0=0...` 会先 FAIL，立停。
 2. **肖像相位**：若 E8 未生效，非 Gull Boss 肖像不弹 ⇒ 立停（回归）。
 3. **同点叠放**（风险 B）：P0 窗口若只见本体 idle / 替身被遮 ⇒ 按 UNCOVERED 披露，不静默判过；另票处理。
 4. **任一冻结块哈希不匹配**：立停，先解释再继续。
@@ -289,3 +388,4 @@ Gull 收尾帧 `phase=14`（`GatlingGullIntroDoer.m_currentPhase` 上限 14，`:
 ## 16. 版本记录
 
 - epoch 1（2026-10-25）：PREREG 初稿，供 sisyphus 格式门。base 固定 `9897d29`；main 已前进到 `e999d69`（#85 tests/docs），本 lane 不 rebase。
+- epoch 2（2026-10-25）：sisyphus `VALID 0 reviewed hits:1`；按裁定撤销 E3、接收侧改方案 B（①只在 `bit0=1 && bit3=1` 时要求 `introSprite>=0`；③④ 未置位必须 -1）。产品码/两个 tests/PREREG 落盘并提交 `245b008`；离线门、构建门、五夹具 `-CompileOnly`、route plan 19/19 全绿，原始输出见 §8。P0 原生窗仍未跑。
