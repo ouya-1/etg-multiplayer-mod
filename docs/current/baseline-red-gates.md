@@ -64,3 +64,11 @@
 5. **改名样板**（#85 已在其夹具执行）：`observer-default-incomplete → OBSERVER_FILE_NO_AUTO_PASS`、`wrapper-binds-fixture-floor → WRAPPER_RUN_PS1_BINDS_FIXTURE_FLOOR`、`driver-compiles-offline → DRIVER_SOURCES_COMPILE_CSC`、`observer-selfcheck → SELFCHECK_SCRIPT_EXIT0_STATUS_PASS`、`harness-api:<name> → HARNESS_API:<name>`。
 6. **legacy token 名仍存在于 `gull`/`highpriest` 的 `static-gate.ps1`（如 `wrapper-binds-room-name`），待模板统一；本 lane 不跨写域修改。**
 7. **compile-only 预检必须与真实启动同带路线的 `RoutePlan`**：`ProbeBossRoutePlan.ps1:236-238` 在 `route.steps.Count > 1` 且无 `-RoutePlan` 时，会在建 `-Out` 前抛 `INVALID(route-plan-missing)`；模板及 beholster/bulletking/dragun/gorgun 五个 wrapper 已修。负控：省略 `-RoutePlan` ⇒ exit 1 且 `OUT_EXISTS=0`；正控：四个夹具及模板生成夹具均 `COMPILE_OK_NOT_LAUNCHED`。
+
+## 判据变更登记（非红门，但改变历史读数的判据口径）
+
+- **判据**：`tests/fixtures/boss-presentation-gull-room/run.ps1` 的 `$presentation`（原为 `@(receipts | ? { $_.observation.status -eq 'PASS' }).Count -eq 2`）。
+  - `gate-base=a5db317b; lane-local`（#80 收尾批 6 文件之一，PREREG §11.11-A1）
+  - **旧判据不可达**：观察器按设计恒写 `INCOMPLETE(read-only-sample-only)`（驱动 `RealPlayBossPresentationGatlingGull.cs:442`），故 `$presentation` 在任何窗口都不可能为真 ⇒ 历史 gull `$presentation=false` / `wrapperResult=INCOMPLETE(native-transport-or-runner)` 属**判据伪红**，不是产品失败。
+  - **新判据**：两端 `observation.observedSeconds > 0` 且 `N1..N5` 非空、且不以 `unobserved(phase-absent:` / `unobserved(gauge-missing:` 开头（`Test-GullFieldObserved`）；`observation.status` 降级为记录字段。
+  - 历史 FAIL 记录（GO-80d/e/f/g/h/j）引用时必须带此说明，禁止当产品缺陷引用。
