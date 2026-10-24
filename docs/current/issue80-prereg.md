@@ -764,3 +764,11 @@ Lead 的 7 条 gate 要求原生证据只能来自"自建 `tests/fixtures/boss-p
 - 方案 A（需 Lead 确认风险）：只用 `-FreshHost`（`useProgression = role -ne 'A'` ⇒ A 不复制、B 复制真实档到隔离 `B\save`，真实档只读；由 runner 的 `formal-files-after.json` 审计兜底）。
 
 两方案都要在开窗前记录真实存档 6 件 sha256 基线并在窗后复核（见 ②）。在 Lead 裁定前，本 fixture 的 `-ClientSaveDirectory` 保持**可选且不默认传**（传了就必须带 `SlotA.save`）。
+
+### 11.9 已知限制：空档新局可能没有全解锁武器（GO-80f，Lead/ sis 口径）
+
+`FreshHost` + 显式临时档会让主机以**空档新局**起。GO-80d 里 A 侧出现的 `five-floor gun equip id=338 Mask_Gun acquired=1` 来自全解锁正式档；**空档下可能 `acquired=0`**，combat 段可能起不来。
+
+- 本票 P0 ＝「进 boss room + `GULL-OBSERVER attach` + N1 五字段」，**不要求**补授予枪（补枪会额外引入变量，且属于「制造前提」）。
+- 若空档导致 combat 段报问题 ⇒ 收据记 `INCOMPLETE(fixture:loadout-absent-on-fresh-save)`，**不判产品失败**。
+- 若因此进不了 boss room（连 attach 都没发生）⇒ 报 `BLOCKED(fixture:fresh-save-cannot-enter-boss-room)`，等 Lead 再定。
