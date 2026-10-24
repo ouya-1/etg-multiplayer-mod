@@ -170,8 +170,15 @@ def main(argv):
         if not os.path.isfile(canonical):
             problems.append("INVALID(missing-canonical-evidence) %s" % canonical)
     summary["invalid"] = problems
-    summary["status"] = ("FAIL_NATIVE" if any(p.startswith("FAIL_NATIVE") for p in problems)
-                         else "INVALID" if problems else "PASS_OFFLINE")
+    # Lead 统一口径：聚合状态由 invalid / failed 计数决定，不再拿问题字符串的先后顺序碰运气。
+    #   INVALID 优先（证据/夹具本身不成立时不许被 FAIL_NATIVE 盖掉）> failed>0 才是 FAIL_NATIVE > PASS_OFFLINE。
+    invalid_problems = [problem for problem in problems if problem.startswith("INVALID")]
+    if invalid_problems:
+        summary["status"] = "INVALID"
+    elif summary["failed"] > 0:
+        summary["status"] = "FAIL_NATIVE"
+    else:
+        summary["status"] = "PASS_OFFLINE"
     if args.csv:
         with open(args.csv, "w", newline="", encoding="utf-8") as handle:
             writer = csv.DictWriter(handle, fieldnames=list(rows[0].keys()) if rows else
@@ -188,12 +195,12 @@ def main(argv):
                      ensure_ascii=False))
     for problem in problems:
         print(problem)
-    # Exit codes keep INVALID and FAIL_NATIVE apart (the wrapper classifies on them).
-    if any(not problem.startswith("FAIL_NATIVE") for problem in problems):
-        return 2
-    if summary["status"] != "PASS_OFFLINE":
+    # Exit codes follow the aggregate status (0=PASS_OFFLINE, 1=FAIL_NATIVE, 2=INVALID).
+    if summary["status"] == "PASS_OFFLINE":
+        return 0
+    if summary["status"] == "FAIL_NATIVE":
         return 1
-    return 0
+    return 2
 
 
 if __name__ == "__main__":
