@@ -132,6 +132,28 @@ public sealed partial class RealPlayProbe
         catch (Exception) { return ""; }
     }
     private string BossFixtureRoomName { get { return Arg("-etgm-boss-room-entry-room-name") ?? ""; } }
+    private string BossFixtureRoomAllowed { get { return Arg("-etgm-boss-room-entry-room-allowed") ?? ""; } }
+    private string BossFixtureRoomPattern { get { return Arg("-etgm-boss-room-entry-room-pattern") ?? ""; } }
+
+    // Room-variant match (#80): the single-name path stays the historical Ordinal compare; the optional
+    // allowed list / name pattern are additive and only consulted when the caller supplies them.
+    private bool BossFixtureRoomNameAccepted(string actual)
+    {
+        if (string.IsNullOrEmpty(actual)) return false;
+        if (string.Equals(actual, BossFixtureRoomName, StringComparison.Ordinal)) return true;
+        string pattern = BossFixtureRoomPattern;
+        if (!string.IsNullOrEmpty(pattern) && actual.StartsWith(pattern, StringComparison.Ordinal)) return true;
+        string allowed = BossFixtureRoomAllowed;
+        if (!string.IsNullOrEmpty(allowed))
+        {
+            string[] parts = allowed.Split(new char[] { ',' });
+            for (int i = 0; i < parts.Length; i++)
+            {
+                if (string.Equals(actual, parts[i].Trim(), StringComparison.Ordinal)) return true;
+            }
+        }
+        return false;
+    }
     private const float BossFixtureKillFraction = 0.05f;
     private const float BossFixtureGatherBudget = 180f;
     private const float BossFixtureIntroBudget = 150f;
@@ -1592,7 +1614,7 @@ public sealed partial class RealPlayProbe
 
     private bool BossFixtureRoomLine()
     {
-        return string.Equals(BossFixtureRoomNameState, BossFixtureRoomName, StringComparison.Ordinal)
+        return BossFixtureRoomNameAccepted(BossFixtureRoomNameState)
             && BossFixtureBossPlacedCount > 0;
     }
 
@@ -1956,11 +1978,21 @@ public sealed partial class RealPlayProbe
                 "native target floor ready but the boss room name stayed empty");
             yield break;
         }
-        if (!string.Equals(roomName, BossFixtureRoomName, StringComparison.Ordinal))
+        if (!BossFixtureRoomNameAccepted(roomName))
         {
+            // Room does not match the expectation -> room/seeding problem, never a Boss-identity problem.
             BossFixtureFail("INVALID(fixture:seed-baseline-diverged)",
-                "expected=" + BossFixtureRoomName + " actual=" + roomName
+                "expected=" + BossFixtureRoomName + " allowed=" + BossFixtureRoomAllowed
+                + " pattern=" + BossFixtureRoomPattern + " actual=" + roomName
                 + " guid=" + BossFixtureRoomGuid);
+            yield break;
+        }
+        if (!string.Equals(BossFixtureBossGuidSeen, "-", StringComparison.Ordinal)
+            && !string.Equals(BossFixtureBossGuidSeen, BossFixtureBossGuid, StringComparison.Ordinal))
+        {
+            // Room matched but the Boss inside is not the expected one: a distinct code from the room check.
+            BossFixtureFail("INVALID(fixture:boss-guid-mismatch)",
+                "room=" + roomName + " expected=" + BossFixtureBossGuid + " seen=" + BossFixtureBossGuidSeen);
             yield break;
         }
         if (placed <= 0)

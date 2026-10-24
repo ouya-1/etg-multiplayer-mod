@@ -30,7 +30,8 @@ Check 'issue-is-80' ([int]$config.issue -eq 80) ([string]$config.issue)
 Check 'boss-guid-native' ($config.bossGuid -eq 'ec6b674e0acd4553b47ee94493d66422') ([string]$config.bossGuid)
 Check 'boss-type-observes-gull' ($config.bossType -eq 'GatlingGull') ([string]$config.bossType)
 Check 'target-floor-1' ([int]$config.targetFloor -eq 1) ([string]$config.targetFloor)
-Check 'expected-room-gull' ($config.expectedRoom.name -eq 'GatlingGullRoom05') ([string]$config.expectedRoom.name)
+# GO-80g: the pinned fresh-save seed (892756900) selects the Room02 variant; all five Gull variants are allowed.
+Check 'expected-room-gull' ($config.expectedRoom.name -eq 'GatlingGullRoom02' -and @($config.expectedRoom.allowed) -contains [string]$config.expectedRoom.name) ([string]$config.expectedRoom.name)
 Check 'mode-native-elevator' ($config.mode -eq 'native-elevator-direct-boss-room') ([string]$config.mode)
 # 2) route v2 shape: shared validator (shape + route.json equality + direct-spawn scan)
 $planResult = $null
@@ -62,6 +63,11 @@ Check 'wrapper-argv-matches-param' ($wrapper.Contains("-Argv @('-ProductPath','-
 Check 'wrapper-binds-room-name' ($wrapper.Contains('BossPresentationFixtureRoomName = $config.expectedRoom.name')) 'run.ps1 room name'
 # The runner's fail-closed launch assertion needs an explicit true waiver; saveAdvance is audit metadata.
 Check 'wrapper-fresh-host' ($wrapper.Contains('FreshHost = $true')) 'FreshHost = $true: A never copies a real Slot*.save'
+# GO-80g: seed is pinned and the room expectation is a variant set (same Boss, five room variants).
+Check 'fixture-seed-pinned' ([int]$config.seed -eq 892756900) ('seed=' + $config.seed)
+Check 'fixture-expected-room-variants' ([string]$config.expectedRoom.namePattern -eq 'GatlingGullRoom' -and @($config.expectedRoom.allowed).Count -eq 5) ('pattern=' + $config.expectedRoom.namePattern + ' allowed=' + (@($config.expectedRoom.allowed) -join ','))
+Check 'wrapper-passes-seed' ($wrapper.Contains('Seed = $(if ($null -ne $config.PSObject.Properties[''seed''])')) 'pinned seed is forwarded to the runner'
+Check 'wrapper-passes-room-variants' ($wrapper.Contains('BossPresentationFixtureRoomAllowed') -and $wrapper.Contains('BossPresentationFixtureRoomPattern')) 'variant expectation forwarded as allowed+pattern'
 Check 'wrapper-declares-save-dir-params' ($wrapper.Contains('[string]$ClientSaveDirectory') -and $wrapper.Contains('[string]$HostSaveDirectory')) 'param() declares -ClientSaveDirectory and -HostSaveDirectory'
 Check 'wrapper-passes-client-save-dir' ($wrapper.Contains('$arguments.ClientSaveDirectory =') -and $wrapper.Contains('IsNullOrWhiteSpace($ClientSaveDirectory)')) 'ClientSaveDirectory is passed through only when supplied (empty keeps the historical argv)'
 Check 'wrapper-save-protection-waived' ($wrapper.Contains('$arguments.SaveProtectionWaived = $true') -and -not $wrapper.Contains('SaveProtectionWaived = ($config.route.saveAdvance')) 'SaveProtectionWaived = $true (aligned with ammoconda, not derived from saveAdvance)'
@@ -75,6 +81,7 @@ Check 'wrapper-receipt-carries-transport-verdict' ($wrapper.Contains('transportV
 Check 'wrapper-preview-waiver-policy' ($wrapper.Contains('SaveProtectionWaived=true (fixture policy, ammoconda-aligned)')) 'preview/trace states the fixture save waiver policy'
 Check 'transport-judgement-present' (Test-Path -LiteralPath (Join-Path $fixtureDir 'transport-judgement.ps1')) 'fixture-local judgement exists'
 Check 'transport-controls-present' (Test-Path -LiteralPath (Join-Path $fixtureDir 'transport-gate.ps1')) 'offline positive/negative controls exist'
+Check 'room-variant-matcher-gate-present' ((Test-Path -LiteralPath (Join-Path $fixtureDir 'room-variant-gate.ps1')) -and (Test-Path -LiteralPath (Join-Path $fixtureDir 'room-variant-tests.cs.txt'))) 'offline room-variant matcher gate (6 positive + 1 negative control) exists'
 # 4) driver must stay observation-only: default INCOMPLETE and no PASS branch
 Check 'observer-defaults-incomplete' ($observer.Contains('INCOMPLETE(read-only-sample-only)') -and -not $observer.Contains('status = "PASS"')) 'no auto PASS'
 # GO-80e return: the attach line must be emitted BEFORE the first sample line, else "attached but no

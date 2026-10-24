@@ -13,6 +13,9 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [ValidatePattern('^$|^[a-f0-9]{32}$')][string]$BossPresentationFixtureBossGuid = '',
     [ValidateRange(0,8)][int]$BossPresentationFixtureTargetFloor = 0,
     [string]$BossPresentationFixtureRoomName = '',
+    # Optional room-variant expectation (#80): empty keeps the historical single-name path byte-identical.
+    [string]$BossPresentationFixtureRoomAllowed = '',
+    [string]$BossPresentationFixtureRoomPattern = '',
     # #86 opt-in pin: default false keeps the accepted gorgun fixture behavior byte-for-byte.
     [switch]$BossPresentationFixturePinBossRoom,
     [ValidateRange(1,600)][int]$BossPresentationFixtureObservationSeconds = 120,
@@ -1376,6 +1379,8 @@ try {
                 '-etgm-boss-seed-baseline',$(if ($bossRoutePlan) { [string]$bossRoutePlan.SeedBaseline } else { '-' }),
                 '-etgm-boss-room-entry-boss-guid',$BossPresentationFixtureBossGuid,
                 '-etgm-boss-room-entry-room-name',$BossPresentationFixtureRoomName,
+                '-etgm-boss-room-entry-room-allowed',$BossPresentationFixtureRoomAllowed,
+                '-etgm-boss-room-entry-room-pattern',$BossPresentationFixtureRoomPattern,
                 '-etgm-boss-presentation-seconds',$BossPresentationFixtureObservationSeconds.ToString())
             if ($BossPresentationFixturePostKillHoldSeconds -ne 4) {
                 $argsList += @('-etgm-boss-post-kill-hold-seconds',$BossPresentationFixturePostKillHoldSeconds.ToString())

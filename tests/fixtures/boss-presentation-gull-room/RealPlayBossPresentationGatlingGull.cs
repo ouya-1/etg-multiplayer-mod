@@ -294,7 +294,7 @@ public sealed partial class RealPlayProbe
     {
         RegisterBossPresentationFixture(new BossPresentationFixtureIdentity {
             testId = "boss-presentation-gull-room", issue = 80, bossGuid = "ec6b674e0acd4553b47ee94493d66422",
-            targetFloor = 1, expectedRoom = "GatlingGullRoom05",
+            targetFloor = 1, expectedRoom = "GatlingGullRoom02",
             observationSeconds = 240f
         },
         delegate(RealPlayProbe probe, RoomHandler room) {

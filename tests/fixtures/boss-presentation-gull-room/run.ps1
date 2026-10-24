@@ -21,6 +21,9 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
 $transportJudgementPath = Join-Path $PSScriptRoot 'transport-judgement.ps1'
 if (-not (Test-Path -LiteralPath $transportJudgementPath -PathType Leaf)) { throw 'transport-judgement.ps1 missing.' }
 . $transportJudgementPath
+# -HostSaveDirectory is declared for argv parity only; this fixture never forwards it, so a caller that
+# supplies it must fail closed instead of silently getting the default behaviour.
+if (-not [string]::IsNullOrWhiteSpace($HostSaveDirectory)) { throw 'INVALID(host-save-dir:not-wired)' }
 $config = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fixture.json') -Raw | ConvertFrom-Json
 $id = [string]$config.testId
 if ($id -ne (Split-Path -Leaf $PSScriptRoot)) { throw 'Fixture directory must equal test_id.' }
@@ -37,6 +40,8 @@ $arguments = [ordered]@{
     ProgressionStartFloor = 1
     BossRoomTargetFloor = [int]$config.targetFloor
     BossRoomBudget = $Seconds
+    # Pinned seed: with FreshHost the unlock state is fixed, so the same seed reproduces the same room variant.
+    Seed = $(if ($null -ne $config.PSObject.Properties['seed']) { [int]$config.seed } else { 0 })
     BossRoomMode = 'native'
     BossPresentationFixtureSource = $driver
     BossPresentationFixtureId = $id
@@ -44,6 +49,10 @@ $arguments = [ordered]@{
     BossPresentationFixtureBossGuid = $config.bossGuid
     BossPresentationFixtureTargetFloor = [int]$config.targetFloor
     BossPresentationFixtureRoomName = $config.expectedRoom.name
+    BossPresentationFixtureRoomAllowed = $(
+        if ($null -ne $config.expectedRoom.PSObject.Properties['allowed']) { (@($config.expectedRoom.allowed) -join ',') } else { '' })
+    BossPresentationFixtureRoomPattern = $(
+        if ($null -ne $config.expectedRoom.PSObject.Properties['namePattern']) { [string]$config.expectedRoom.namePattern } else { '' })
     BossPresentationFixtureObservationSeconds = [int]$config.observationSeconds
     RoutePlan = $(if (-not [string]::IsNullOrWhiteSpace($RoutePlan)) { [IO.Path]::GetFullPath($RoutePlan) } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'route.json') -PathType Leaf) { (Join-Path $PSScriptRoot 'route.json') } else { '' })
     CameraView = $CameraView

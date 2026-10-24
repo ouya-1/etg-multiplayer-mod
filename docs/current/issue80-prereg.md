@@ -772,3 +772,35 @@ Lead 的 7 条 gate 要求原生证据只能来自"自建 `tests/fixtures/boss-p
 - 本票 P0 ＝「进 boss room + `GULL-OBSERVER attach` + N1 五字段」，**不要求**补授予枪（补枪会额外引入变量，且属于「制造前提」）。
 - 若空档导致 combat 段报问题 ⇒ 收据记 `INCOMPLETE(fixture:loadout-absent-on-fresh-save)`，**不判产品失败**。
 - 若因此进不了 boss room（连 attach 都没发生）⇒ 报 `BLOCKED(fixture:fresh-save-cannot-enter-boss-room)`，等 Lead 再定。
+
+### 11.10 GO-80f 复盘（房间变体、freshHost 语义、存档 6 件、loadout 限制）
+
+**A. 房间变体与身份（关键校正）**：`GatlingGullRoom01..05` 是同一 Boss 的**房间变体**：GO-80d = `Room05`/房间实例 `guid=ee3e72b5…`，GO-80f = `Room02`/`guid=aaecab43-…` ⇒ **房间实例 guid 每局不同，不能当身份**；身份判据必须是 **boss guid `ec6b674e0acd4553b47ee94493d66422` + `bossPlacedCount=1`**。
+
+**B. 为什么现在还不能「只改期望」**：房间名比较在**共享 harness** 里是**精确相等**，且三处都要求字面一致：
+- `tests/RealPlayBossPresentationFixture.cs:87`：`BossFixtureRegistrationIdentity.expectedRoom != BossFixtureRoomName` ⇒ 抛 `Named fixture identity does not match Issue/config arguments`
+- `:1566`：`string.Equals(BossFixtureRoomNameState, BossFixtureRoomName, Ordinal)`
+- `:1920`：`!string.Equals(roomName, BossFixtureRoomName, Ordinal)` ⇒ 本窗的 `INVALID(fixture:seed-baseline-diverged) expected=GatlingGullRoom05 actual=GatlingGullRoom02`
+而 `BossFixtureRoomName` 来自 argv（`-etgm-boss-room-entry-room-name`，`:134`），由 wrapper 的 `BossPresentationFixtureRoomName` 单值传入。**`fixture.json` 无论怎么写变体集合，都传不出第二个值** ⇒ 「变体集合」必须由**共享文件**支持（`tests/RealPlayBossPresentationFixture.cs` + `tests/run_real_play_probe.ps1` 各加一个参数/分支），两者都不在本票写域。
+- 待裁方案 V1（推荐，#86 或 Lead 授权）：harness 增 `-etgm-boss-room-entry-room-variants`（逗号分隔），`:87/:1566/:1920` 改为「精确名 **或** 变体集合命中」，wrapper 从 `fixture.json.expectedRoom.allowed` 传全部变体；身份仍要求 `bossGuidSeen == ec6b674e…` 且 `bossPlacedCount=1`。
+- 待裁方案 V2：`fixture.json` 增加 `expectedRoom.variants[]` 且 wrapper 传 `expectedRoom.name` 的最坏情况值——**不可行**（变体随局变化，`seed` 不固定）。
+- 待裁方案 V3：固定 `seed` 让变体确定（需 runner 支持 `-Seed` 且属「制造确定性」）——需 Lead 明确授权后才可考虑。
+
+**C. `freshHost` 配置项真实语义（实测）**：不传 `-FreshHost` ⇒ `useProgression = role -eq 'A'`（`run_real_play_probe.ps1:1134`）⇒ A 复制真实存档 6 件、楼层随机（GO-80e 落到 2 层，干等 180 s）；`FreshHost=true` ⇒ `useProgression = role -ne 'A'` ⇒ A 不复制任何 `Slot*.save`、新局从 **1 层**起（GO-80f：`READY native floor 1 seconds=14.5`）。
+
+**D. 真实存档 6 件（开窗前/后逐字节比对，glob 仅说明轮转、不作比对依据）**：
+
+| # | 文件名（固定） | 开窗前 sha256 | 开窗后 sha256 |
+| --- | --- | --- | --- |
+| 1 | `SlotA.save` | `<待填>` | `<待填>` |
+| 2 | `SlotA.options` | `<待填>` | `<待填>` |
+| 3 | `SlotA.backup.000` | `<待填>` | `<待填>` |
+| 4 | `SlotA.backup.001` | `<待填>` | `<待填>` |
+| 5 | `SlotA.backup.002` | `<待填>` | `<待填>` |
+| 6 | `SlotA.save.before-fullunlock-<stamp>` | `<待填>` | `<待填>` |
+
+（备份轮转会改编号/时间戳，因此**每次开窗前重新列举实际文件名并逐个记录 sha256**，窗后逐个复核；任一件变化 ⇒ STOP + `BLOCKED(save-risk)`。）
+
+**E. 实测拒绝原文（留档）**：`CAUGHT: ClientSaveDirectory must contain SlotA.save.`，出处 `tests/run_real_play_probe.ps1:544-549`（`if (-not (Test-Path (Join-Path $ClientSaveDirectory 'SlotA.save') -PathType Leaf)) { throw 'ClientSaveDirectory must contain SlotA.save.' }`）。
+
+**F. loadout 限制（已知限制，补记）**：空档新局没有全解锁武器（GO-80d 的 `Mask_Gun acquired=1` 来自正式档）⇒ 战斗推进可能慢。收据记 `INCOMPLETE(fixture:loadout-absent-on-fresh-save)`，**不判产品失败**；**N1 判据不依赖击杀**（N1 只看入场相位/羽毛/枪/影子采样）。
