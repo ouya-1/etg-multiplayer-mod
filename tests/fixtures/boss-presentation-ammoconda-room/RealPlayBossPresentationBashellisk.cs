@@ -55,6 +55,10 @@ public sealed partial class RealPlayProbe
     private bool BsHostSeen, BsHostHeadSeen, BsHostDeathSeen, BsHostRetired;
     private int BsHostSegmentsFirst = -1, BsHostSegmentsMax, BsHostSegmentsLast;
     private int BsHostGrowEvents, BsHostPickupMax, BsHostMidPickupEdges, BsHostDeathSegments;
+    // minos 2026-10-25: post-death MAX equals the first post-death sample and can equal the pre-death
+    // total, which would make "gone >= 1" a false negative. The gone measure is the MINIMUM observed
+    // after the death edge (segments are destroyed one by one by BashelliskDeathController.OnDeathCR).
+    private int BsHostDeathSegmentsMin = -1;
     private bool BsHostFeedSeen, BsMidPickupWas;
     private float BsHostHpFirst = -1f, BsHostHpLast = -1f, BsHostHpMax = -1f;
     private int BsClientFramesMax, BsClientPartsMax, BsClientPartsFirst = -1;
@@ -177,8 +181,10 @@ public sealed partial class RealPlayProbe
         if (BsHostDeathSeen)
         {
             if (BsHostDeathSegments < segments) BsHostDeathSegments = segments;
+            if (BsHostDeathSegmentsMin < 0 || segments < BsHostDeathSegmentsMin) BsHostDeathSegmentsMin = segments;
             BossFixtureLogBoth("BASHELLISK-DEATH-HOST phase=" + phase + " deathController=" + (death == null ? "0" : "1")
-                + " remainingSegments=" + segments + " hp=" + BsHostHpLast.ToString("0.0", CultureInfo.InvariantCulture)
+                + " remainingSegments=" + segments + " remainingSegmentsMin=" + BsHostDeathSegmentsMin
+                + " hp=" + BsHostHpLast.ToString("0.0", CultureInfo.InvariantCulture)
                 + " bossNull=0");
         }
     }
@@ -276,6 +282,7 @@ public sealed partial class RealPlayProbe
             + " feedCompleted=" + (BsHostFeedSeen ? 1 : 0) + " grows=" + BsHostGrowEvents
             + " clientPartsGrowth=" + (BsClientGrowthSeen ? 1 : 0);
         BashelliskObservation.N4 = "hostDeath=" + (BsHostDeathSeen ? 1 : 0) + " deathSegments=" + BsHostDeathSegments
+            + " deathSegmentsMin=" + BsHostDeathSegmentsMin
             + " clientDeathStreams=" + BsClientDeathStreamsMax + " closed=" + BsClientDeathClosed
             + " views=" + BsClientDeathViews + " terminal=" + (BsClientDeathTerminalSeen ? 1 : 0);
         BashelliskObservation.N5 = "hostRetired=" + (BsHostRetired ? 1 : 0) + " clientRetired=" + (BsClientRetired ? 1 : 0)
