@@ -55,7 +55,10 @@ Check 'route-budget-bounded' ([int]$route.budgetSeconds -ge 60 -and [int]$route.
 # 3) wrapper must express the same route and never advance the save / clear normal rooms
 Check 'wrapper-forces-native-mode' ($wrapper.Contains("if (`$config.mode -ne 'native-elevator-direct-boss-room') { throw 'Native elevator transport required.' }")) 'run.ps1 mode guard'
 Check 'wrapper-binds-target-floor' ($wrapper.Contains('BossRoomTargetFloor = [int]$config.targetFloor')) 'run.ps1 target floor'
-Check 'wrapper-binds-route-plan' ($wrapper.Contains('RoutePlan = $(if (Test-Path -LiteralPath (Join-Path $PSScriptRoot ''route.json'') -PathType Leaf)')) 'run.ps1 route plan'
+Check 'wrapper-declares-route-plan-param' ($wrapper.Contains("[string]`$RoutePlan = ''")) 'param [string]$RoutePlan (optional, explicit plan wins)'
+Check 'wrapper-binds-route-plan' ($wrapper.Contains('[string]::IsNullOrWhiteSpace($RoutePlan)') -and $wrapper.Contains('elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot ''route.json'') -PathType Leaf)')) 'run.ps1 route plan: explicit param wins, else fixture route.json'
+# argv declares the wrapper's own parameters (go_precheck rejects unknown names), so it must stay equal to param().
+Check 'wrapper-argv-matches-param' ($wrapper.Contains("-Argv @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-RoutePlan','-LaunchGame','-ObserveOnly')")) 'argv keyset == param keyset incl. -RoutePlan'
 Check 'wrapper-binds-room-name' ($wrapper.Contains('BossPresentationFixtureRoomName = $config.expectedRoom.name')) 'run.ps1 room name'
 Check 'wrapper-floorcount-contract' ($wrapper -match '(?m)^\s*FloorCount\s*=\s*2\s*(?:#.*)?$') 'FloorCount = 2 (runner ValidateRange(2,8))'
 Check 'wrapper-preview-boundary' ($wrapper.Contains('transport=descend:warp-elevator') -and $wrapper.Contains('floorProgressionSwitches=(none)') -and $wrapper.Contains('normal-room-combat=false') -and $wrapper.Contains('characterAttack=unchanged')) 'preview'
