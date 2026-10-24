@@ -37,6 +37,34 @@
 - 修复后 wrapper：SHA256 `BFB25A5FA48DE9D794F956A8C88210CF50FCA2F0EFD885C0EBF510B83A6A6FBF` / 17,023 B / 272 行。
 - 本 lane 未跑 native；Motion 窗由 prometheus 执行，`native_status=not_run` 与 `close_eligible=false` 不变。
 
+## 产品缺口候选：boss 未登记 enemyStates（a3 只读复核，2026-10-24）
+
+统一 token：`UNCOVERED(product-gap:boss-not-registered-in-enemy-states)`（供 #77/#88/#92 关联跟踪）。
+
+**#77 结论：此缺口不成立** —— 产品已把 Bullet King 登记为 `enemyStates[0]`，本窗失败来自夹具把合法 wire id 0 当作“未登记”哨兵，不是产品注册缺失。
+
+### 产品注册链（file:line）
+
+- 表与状态：`src/EtgMultiplayerMod.cs:897` `Dictionary<int, EnemyState> enemyStates`；`EnemyState.actor` :689-691；写入口 :2260-2345，写入点 :2335-2343。
+- 入口 hook：`src/EtgMultiplayerMod.cs:1081-1085`（Harmony prefix 挂 `AIActor.OnEnable`）→ `EnemyEnableHook` :2252-2258 → `OnEnemyEnabled` :2260。
+- 判据顺序（全在 `OnEnemyEnabled`）：`spawningDummy` :2262；`SuperReaperController` :2270；`DeferCompanionAdmission` :2276 / `CompanionAdmission.ActorIsCompanion` :2277；`IsClient` 流放 :2282；`EnemyResourceIdentity(actor)` 为空 :2315-2316（`src/EtgMultiplayerEnemyResources.cs:33-41`，读 `actor.EnemyGuid`；雕像部件除外）；同层去重 :2317-2322；id 分配 :2335-2339。**此路径没有 `isBoss` / `HealthHaver` / spawn-event / 房间类型过滤**，boss 不会被类型判据排除。
+- id 语义：`src/EtgMultiplayerEntityIds.cs:12-13` 明写 “enemy ids start at 0, so 0 is a live id, never a sentinel”；计数器初值 `src/EtgMultiplayerMod.cs:597`，清层归零 :4706，首只敌人 id=0。
+- 缺省值对照：`EnemyIdForActor` 不存在返回 -1（`src/EtgMultiplayerMod.cs:2186-2192`）；`TombstoneLedger` 接受 0（`src/EtgMultiplayerTombstoneLedger.cs:19-31`）；核心 snap 解码注释 :3613-3621 明确 0 为 live。
+
+### 本窗硬证据（id=0 就是 king，不是“未注册”）
+
+- A `player.log:1528`：`boss children mapped id=0 guid=ffca09398635467da3b1f4a54bcfda80 count=1 valid=True`（产品自己的日志）。
+- B `player.log:1097/1100/1436`：`dummy[0] tree guid=ffca…`、`replica silhouette id=0 guid=ffca…`、`replica visuals … last=id=0|guid=ffca…` ⇒ 客机已收到并建立 id 0 复制体。
+- A `realplay.log:162`：`enemyStates=1 registeredId=0`；arena 无 AIActor（`tests/RealPlayProjectileInstanceArena.cs` 全文件 `AIActor|Spawn|Instantiate` = 0 命中），本窗唯一 AIActor 是 driver 生成的 king（`tests/RealPlayBossPresentationBulletKing.cs:1269-1270`），toadie 尚未 spawn；首只分配 = 0。`enemyStatus sent=1` 与之互证。
+- 夹具缺陷：`tests/RealPlayBossPresentationBulletKing.cs:1198-1209` 的 `BossPresentationKingRegistered` 以 `id=0` 起始并 `return id != 0`，把合法 id 0 当“未登记”；A `native/A/projectile-instance.json` 的 `INVALID(registration-precondition)` 由该检查产生（非产品）。
+- 正确判据（描述，不改代码）：应判断“字典中存在 `actor` 引用”；不存在用 -1 / 显式 bool，不占用合法 id 0（产品侧 `EnemyIdForActor` 已用 -1 的同一约定）。本票夹具缺陷登记：`UNCOVERED(fixture:registration-check-zero-id)`。
+
+### 与 #88/#92 的关联（候选，不是本票裁定）
+
+- 本票证明“0 是合法 id”且核心注册/复制路径接受 0；因此 #88 `deathShows=0`、#92 `replicaSeen=false` **不能**再用“boss 未注册”解释。
+- 但产品内仍存在“0 当哨兵”的其它通道，若该实体恰是楼层首只敌人（id=0）会被静默丢弃：`src/EtgMultiplayerEnemyShardFx.cs:165` `… wireId == 0) return;`、`:213 if (wireId == 0) return;`；`src/EtgMultiplayerMineFlayerTrailCapture.cs:83` `return id != 0 && …`。这些是 #88/#92 应各自对照自己观测通道的候选检查点（本票不代裁）。
+- `UNCOVERED(product-gap:boss-not-registered-in-enemy-states)`：**#77 撤回**；保留为 #88/#92 关联 token 时须注明 #77 已证伪。
+
 ## Native 结果（待填）
 
 - Motion 窗：runId=⋯ / candidate SHA=⋯ / childExit=⋯ / A/B cases=3×Repeats / 失败项=⋯
