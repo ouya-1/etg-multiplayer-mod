@@ -1,0 +1,55 @@
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
+$project = Split-Path -Parent $PSScriptRoot
+$run = Join-Path $project ('build\beholster-children-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$null = New-Item -ItemType Directory -Path $run
+$sourcePath = Join-Path $project 'src\EtgMultiplayerBeholsterChildren.cs'
+$text = [IO.File]::ReadAllText($sourcePath)
+$gate = [regex]::Matches($text, '(?ms)^        private static bool IsBeholsterChildActor\(AIActor actor\).*?^        \}')
+$path = [regex]::Matches($text, '(?ms)^        private static string BeholsterChildPath\(int kind, int index\).*?^        \}')
+if ($gate.Count -ne 1 -or $path.Count -ne 1) { throw 'Beholster method extraction mismatch' }
+$code = 'public partial class EtgMultiplayerPlugin {' + $gate[0].Value + $path[0].Value + '}'
+$extracted = Join-Path $run 'BeholsterChildrenExtracted.cs'
+[IO.File]::WriteAllText($extracted, $code)
+$fixture = Join-Path $PSScriptRoot 'BeholsterChildrenPathTests.cs'
+$csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+$exe = Join-Path $run 'BeholsterChildrenPathTests.exe'
+& $csc -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted $fixture
+if ($LASTEXITCODE -ne 0) { throw 'Beholster children test compilation failed' }
+$output = & $exe 2>&1 | Out-String
+[IO.File]::WriteAllText((Join-Path $run 'result.log'), $output)
+if ($LASTEXITCODE -ne 0 -or -not $output.Contains('BEHOLSTER_CHILDREN PATH PASS')) { throw 'Beholster children path test failed' }
+Write-Output $output.Trim()
+
+$required = @(
+    'RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)',
+    'BEHOLSTER-CHILDREN installed=0',
+    'UnpatchSelf()',
+    '4b992de5b4274168a8878ef9bf7ea36b',
+    'valid = false',
+    'beholsterChildSets',
+    'beholsterClientGuns',
+    'installed=1'
+)
+foreach ($needle in $required) {
+    if (-not $text.Contains($needle)) { throw "Missing contract marker: $needle" }
+}
+foreach ($hook in @('HasMirroredBossChildren','BossChildSources','BossChildSourcePath','GetBossChildren','DropBossChildren','ClearBossChildren')) {
+    if (-not $text.Contains($hook)) { throw "Missing hook target: $hook" }
+}
+$patchCount = ([regex]::Matches($text, '\.Patch\(')).Count
+if ($patchCount -lt 6) { throw "Expected at least six Harmony patches, got $patchCount" }
+$prefixCount = ([regex]::Matches($text, 'ref (bool|List<tk2dBaseSprite>|string|BossChildren) __result')).Count
+if ($prefixCount -lt 4) { throw "Expected four __result prefixes, got $prefixCount" }
+if ($text -match 'static EtgMultiplayerPlugin\s*\(') { throw 'static constructor is forbidden by the self-install rule' }
+
+$sharedPath = Join-Path $project 'src\EtgMultiplayerBossChildren.cs'
+$shared = [IO.File]::ReadAllText($sharedPath)
+foreach ($forbidden in @('Beholster','4b992de5')) {
+    if ($shared.Contains($forbidden)) { throw "Shared BossChildren file changed for Beholster: $forbidden" }
+}
+Write-Output 'BEHOLSTER-CHILDREN STATIC CONTRACT PASS'
+
+@($sourcePath, $sharedPath, $fixture, $PSCommandPath, $extracted) | ForEach-Object { Get-FileHash -LiteralPath $_ } |
+    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'source-manifest.json') -Encoding utf8
+Write-Output "BEHOLSTER-CHILDREN-EVIDENCE $run"
