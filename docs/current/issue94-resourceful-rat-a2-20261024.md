@@ -114,3 +114,43 @@ w2 另加的两项运行时正控（sisyphus 允许留批后，已实现且可�
 ## 8. 边界
 
 不改 `src/`、不改产品/夹具语义、不生成合成弹/演出、不部署正式插件、不提交凭据；共享文件只交 W-SHARED patch（已由 `7718bc9` 落地）。
+
+## 9. w2 窗口结果（`gob3f4`，prometheus 执行，本 lane 只读复核）
+
+- 窗口：`<main>/build/lane-94-a2/native-w2-motion-gob3f4`，canonical direct 布局 `A/`、`B/`；
+  `wrapper-result.status=NATIVE_OBSERVED_REVIEW_REQUIRED`、`runnerExit=0`、`launchRequested=true`、`compileOnly=false`、
+  `analyzerRun.exit=0`；`result.json.status=PASS`；`rat-analysis.txt` 原文 `RAT-ANALYSIS verdict=PASS failures=0`（`problems=[]`，`mech-transition=SKIPPED`）。
+- 身份/授权：`live-authorization.json` `mode=USER_AUTHORIZED_LIVE`、`nativeIsolationVerified=false`、`saveProtectionWaived=true`（**豁免≠隔离**）；
+  `source-hashes.json` `EtgMultiplayerMod.dll=4B41B945…1001`、`run_real_play_probe.ps1=21B8E1C2…FD22`；
+  `process-finalization.json` 双进程 `disposed=true`、`failures=[]`；`network-result.json` cleanup `failures=[]`。
+- 收据：A 端 10 checks / B 端 3 checks 全 True；双角色 `writeReadBack.ok=true` 且 **`okBasis` 已落盘**
+  （`ok=(checksRead==checksWritten)&&(casesRead==casesWritten)&&checksWritten>0&&casesWritten>0`，公式未放宽）。
+- **w1 的 11 项 failure 全部消失**，逐项对账：
+  - dialogue：`textboxText` 非空，原文 **`我刚刚热了身，现在我要融化你！`**（15 字符；`sourceLang=CHINESE`，原生 key `#RATFIGHTINTRO_START_POSTVICTORY`，因存档已有击杀标记）；
+    `textboxSeen=True parentIsRat=True completed=True advancePresses=1 phasesSeen=5`；宿主正控 `textboxPositiveControl=True`、`controlText=ETGM-RAT-TEXTBOX-CONTROL`；`textSourceResolvedEmpty=false`；`textboxRows=15`。
+  - burrow：`clipSequence=idle_left>intro_idle>idle_front>idle_right>run_left>dodge_left>pitfall`（move/dodge 别名命中）；
+    `pitfallBefore=0 → pitfallAfter=16 cells=16`；`killCamSeen=True countdownSeen=True staged=True`；`actorGoneFrame=5681`。
+  - B（证据，不判 PASS）：`textboxMax=0`、`textboxPositiveControlSeen=True max=1`（仪器能动）、`ratGoneFrame=3312 ratLastClip=idle_left`、`replicaInstrumentMoved=True`；
+    产品缺口仍由 `UNCOVERED(product-gap:rat-intro-dialogue)`/`UNCOVERED(product-gap:rat-burrow-death-show)` 承载。
+- 口径注意（不重开窗口）：burrow 的 `killCamCountdown` 字段是**最大值聚合**（4.983913），来自原生 killcam 的
+  `OverrideKillCamTime=5`（`decompiled/BossKillCam.cs:237-243`）；「0.5 被接受」的判据是 `killCamCountdownSeen=True`
+  （采样到 `0<v<=0.75`），不是该字段本身；下次该字段应拆 min/max 两列。
+
+### 四行裁定（供 sisyphus 终审）
+
+1. **机器层：健康**。180s 单窗，A/B 各 811/813 帧；`runnerExit=0`、analyzer exit 0、双进程 disposed、无 network cleanup 失败；
+   收据 direct 布局、双角色 `writeReadBack.ok=true` 且 `okBasis` 在；无 exit 86 / startup-failure。
+2. **产品层：本票 A 端原生事实全部通过**（10/10；别名、pitfall 0→16、对白非空、BossKillCam 0.5 见证、actor 消亡全部闭合）。
+   B 端仍是产品缺口证据（0x70 无对话、死亡当帧移出 alive 表导致无 move/dodge/pitfall 回放），只记 UNCOVERED，既不作 PASS 也不作 FAIL。
+3. **性能轴：只发布不裁定**。Motion 单窗 A/B p50≈16.567/16.567 ms、p95≈16.567/17.446 ms、max=1314.89 ms（over50=1/over100=1，单个长帧）；
+   按「轨迹/表现与性能分开测量」，本窗不足以给性能结论，下一批若要性能轴另开窗。
+4. **部署：未部署、未 merge、未碰 Gitea**。候选 `4B41…1001` 仅经 runner 测试加载；`productAcceptance=false`、`issueClosureEligible=false`；
+   清理已过 `tools/cleanup_gate.ps1` 干跑：`GATE=PASS expected=16 matched=16`、`DELETE_FILES=341 DELETE_BYTES=51123866`、`KEEP_FILES=16 KEEP_BYTES=170515`（等 sisyphus 点头才 `-Apply`）。
+
+### 本窗保留/清理清单
+
+- 保留（16 文件 / 170,515 B）：A/B 的 `projectile-instance.json`、`receipts/cycle-1/{dialogue,burrow,mech-transition}.json`、`wrapper-result.json`、
+  `live-authorization.json`、`result.json`、`source-hashes.json`、`network-result.json`、`process-finalization.json`、`rat-analysis.json`、`rat-analysis.txt`。
+- 待删（341 文件 / 51,123,866 B）：A/B 运行时副本（BepInEx/plugins、日志、截图、experience 报告等）与 `inputs/` 运行副本；命令：
+  `pwsh -NoProfile -File tools/cleanup_gate.ps1 -Out <out> -Expect <16 项> -Apply`（**需 sisyphus 批准**）。
+
