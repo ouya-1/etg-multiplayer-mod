@@ -252,6 +252,64 @@ tests 断言
 - **有界陈旧清理（N = 2.5s）**：客机若连续 N 秒收不到该权杖记录且 parent 已不是 actor 根（或实体已退场），清掉视图与已应用 seq，只清引用、不销毁对象，并记一条 ENEMY-SUB-PARTS toadie-scepter stale-cleared。
 - 实测体量（提交时）：EtgMultiplayerEnemySubPartsWire.cs +22/−3；EtgMultiplayerEnemySubParts.cs +323/−1（3 处纯插入 13 行 + 6 个新方法 + 日志追加 6 行）。比 PREREG 初版估的 +25/+10 大得多，已当面报 sisyphus。
 
+### 7.6 接线后（第二笔提交）的身份与读数
+
+本节**替代 §7.5** 作为当前候选身份：§7.5 记的是接线前的 e3ce100 / 476b2f1a，接线后全部重算。
+
+**身份（本次构建事实，不是“可复现”声明）**
+
+| 项 | 值 |
+| --- | --- |
+| 分支 / worktree | wt/77-a2 / .claude/worktrees/77-a2 |
+| HEAD | 9b37104（接线提交）← 5dea92e（文档）← f2d35d9（实现） |
+| merge-base（epoch 9 基线） | 3f7bde5（#83 收尾已合入） |
+| patchHash8 | c4090285（sha256 c4090285f469…f51cd6f7；120064 B；18 文件；+2115/−4） |
+| 构建树 | <游戏根>/etgm-77-gate（git worktree --detach 到 9b37104） |
+| BUILD_EXIT | 0；error CS = 0；warning CS = 72（无一条来自本票文件） |
+| 产物 DLL | 4,454,912 B / 51bf869b8690421e7977d505e484ffaeb9276c1cc33072bd3bd830a8999e704d |
+| 编译响应文件 | build/product-compile.rsp 49,166 B / a9b8f45590227d89f76afe24022c20b30e1187537529e857837a2a5974ef7270；352 条 .cs |
+| 构建时刻 | 2026-10-25 03:14:43 +08:00 |
+
+**离线门（全部 0 失败）**
+
+- 形状/静态门：pwsh -NoProfile -File tests/test_bulletking_presentation.ps1 → PASS bulletking presentation offline: 71 checks ＋ PASS bulletking presentation statics: 33 checks（接线后由 23 条增到 33 条）。
+- 新增的 10 条接线读数（只读源码文本，不含注释匹配）：dispatch 分支存在、分支落在 HandleWorldPacket 内、分支调用 HandleBulletKingToadieEvents(data)、IsCompletePacket 有 case BulletKingToadieWire.Message 且委托 Unity-free 校验器、InstallBulletKingHooks(h) 被调用、IsWorldPayload 白名单含 0xCE、策略表有 Row(0xCE, ChannelId.Event, DeliveryKind.ReliableNoNagle…)、禁号 0xC5 未被占用。
+- 夹具合规门：pwsh -NoProfile -File tests/test_bulletking_room_native.ps1 → PASS 81 checks。
+
+**夹具 driver 的离线真编译（#85 事故后 sisyphus 新增硬门）**
+
+命令（不带 -LaunchGame ⇒ 只编译、不启动）：
+
+~~~
+pwsh -NoProfile -File tests/run_real_play_probe.ps1 -ProductPath build/EtgMultiplayerMod.dll -OutputDirectory build/bk77-compile-only -BossRoomEntry boss-presentation-bulletking-room -ProgressionStartFloor 1 -BossRoomTargetFloor 1 -BossRoomBudget 600 -BossRoomMode native -BossPresentationFixtureSource tests/fixtures/boss-presentation-bulletking-room/RealPlayBossPresentationBulletKing.cs -BossPresentationFixtureId boss-presentation-bulletking-room -BossPresentationFixtureIssue 77 -BossPresentationFixtureBossGuid ffca09398635467da3b1f4a54bcfda80 -BossPresentationFixtureTargetFloor 1 -BossPresentationFixtureRoomName BulletKingRoom01 -BossPresentationFixtureObservationSeconds 120 -CameraView room -RoleCount 2 -FloorCount 2 -TimeoutSeconds 1200
+~~~
+
+原始输出尾三行（exit 0）：
+
+~~~
+RUN G:\...\etgm-77-gateuildk77-compile-only
+COMPILE-ONLY NOT-LAUNCHED
+EXPERIENCE_REPORT G:\...uildk77-compile-only\experience-20261025-031630-759
+~~~
+
+- error CS 计数 = 0；warning CS = 157，全部来自其它 lane 的既有 driver，本票 stub 一条也没有。
+- 输入通道证明：driver 被拷成 inputs/RealPlayNamedBossFixture.cs（1737 B，sha256 acc10657851676439a167523c2f0970b047f3e0dfe0938e36af057923c889d22，与 fixture 目录里同一文件一致），与共享 harness 一起经同一条 csc 编出 RealPlayProbe.dll。
+
+**两条必须同时报的事实（不夸大、不隐瞒）**
+
+1. 夹具包装脚本自身有缺陷（不是 driver 的）：tests/fixtures/boss-presentation-bulletking-room/run.ps1 把 FloorCount 传成 $config.targetFloor；本 Boss 在第 1 层 ⇒ FloorCount=1，而 run_real_play_probe.ps1 的 FloorCount 是 ValidateRange(2,5)。包装脚本因此在**编译前**就退出（exit 1、零输出、拿不到 COMPILE_OK），窗口期同样会失败。证据：run_real_play_probe.ps1: Cannot validate argument on parameter 'FloorCount'. The 1 argument is less than the minimum allowed range of 2.
+   - 本轮用 -FloorCount 2 直接调 runner 取到 driver 的编译证据；**没有擅自改共享模板**（tests/fixtures/boss-presentation-template/run.ps1 属夹具基建，不归本票）。等裁决：A) 授权本 lane 改模板一行 FloorCount = [Math]::Max(2, [int]$config.targetFloor)；B) 只在 #77 夹具内改（与模板分叉）；C) 由夹具基建持有人统一修。
+2. 共享 harness 第 831 行仍把旧的 tests/RealPlayBossPresentationBulletKing.cs（145,374 B，旧竞技场驱动）编进 RealPlayProbe.dll，对所有夹具一视同仁。本 lane 未读取、未引用其符号（fixture.json 的 excludedDriverFiles 里点名它，合规门另有禁用标记断言）。若复核认为必须从源清单剔除，属 harness 拥有方改动，不在本票写域。
+
+**tests/test_opcode_reachability.ps1 在 main 上本来就是红的（非本票引入）**
+
+- main（3f7bde5）实跑 exit 1：OPCODE_REACHABILITY_POLICY_FAIL policy-delta-list 0xc9 moved from Event to State without being added to the audit list。
+- 接线后实跑：同一族既有 delta（0xc4 / 0xc6 / 0xc9 / 0xca / 0xcd）照旧报；**0xCE 不在 delta/FAIL 任何一行里**（本票这条是 Event→Event 无迁移，grep 计数 0）。
+- 结论：该门红是既有状态，与本票无关；本票不修 audit 名单（超出写域，且会动到别的 lane 钉住的集合）。
+- tests/test_r2_contracts.ps1 需要 -CandidateManifest（“Unknown candidate 51BF869B8690: supply -CandidateManifest for a non-frozen product”），本 lane 没有该清单 ⇒ 记为未跑；tests/test_r3_contracts.ps1 要求 Windows PowerShell 5.1。
+
+**仍然不闭合**：GO-77-M1 未到；#86 route v2 未合；观察器仍是 stub（observer INCOMPLETE; native presentation bindings required）；无任何原生证据。候选说明保留历史中间态表述，并改成“#93 接线已完成（第二笔提交）、尚未实机验证”。
+
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |
@@ -260,7 +318,7 @@ tests 断言
 | R2 | 0xC3 两文件写域 | 权杖相位 | **已批准、不降级**（§0.1-5 四条细则 + §7.2/7.3）；若 minos 复核否决 → 回切「残差方案」：保持现状 + 候选说明列「已知残差」，N2 去掉权杖相位项 |
 | R3 | 权杖子体名/层级与假设不符 | 部件解析失败 | 主解析走序列化字段（不靠名字）；名字只做 childHash 校验；解析失败只记账 |
 | R4 | 打开 AIAnimator 引起非预期侧效（额外朝向/基动画覆盖） | 客机死亡表现与主机不同步 | 只对 BulletKingDeathController 生效；打开前记录原状态；收尾复原表回滚 |
-| R5 | #93 未合入前客机收不到 0xCE | G3 在客机上不可验收 | 先落地「发送 + 接管」；候选说明写清中间态；等 #93 后独立小提交开接收 |
+| R5 | #93 未合入前客机收不到 0xCE | G3 在客机上不可验收 | **已消解**：第二笔提交（refs #77 接线）已把信封白名单 / 形状校验 / dispatch / hook 安装 / 策略表行五处接上，§7.6 有静态读数；仍缺实机证据 |
 | R6 | 原生窗冻结（夹具合规门） | 本票暂无原生证据 | 本 lane 只做实现 + 离线门；PREREG 已按 a–g 准备合规夹具；不排期 |
 
 ## 附录 E：证据与离线门形态
