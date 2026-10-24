@@ -56,6 +56,105 @@ public sealed partial class RealPlayProbe
 
     private string bossPresentationWallmongerRoomLastSkippedFloor = "-";
 
+    // ---- 1a: native descend (ported, pilot-private; the stutter/routes classes are not touched) ----
+    private bool bossRoomElevatorDiagLogged;
+
+    private ElevatorDepartureController BossPresentationWallmongerRoomFindElevator()
+    {
+        GameManager gm = GameManager.Instance;
+        if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return null;
+        ElevatorDepartureController[] found = Resources.FindObjectsOfTypeAll<ElevatorDepartureController>();
+        if (!bossRoomElevatorDiagLogged)
+        {
+            bossRoomElevatorDiagLogged = true;
+            BossPresentationWallmongerRoomLogBoth("descend scan elevators=" + (found == null ? 0 : found.Length));
+        }
+        ElevatorDepartureController best = null;
+        if (found == null) return null;
+        for (int i = 0; i < found.Length; i++)
+        {
+            ElevatorDepartureController elevator = found[i];
+            if (elevator == null || elevator.spawnTransform == null || !elevator.gameObject.scene.IsValid()) continue;
+            IntVector2 cell = new IntVector2(Mathf.FloorToInt(elevator.spawnTransform.position.x),
+                Mathf.FloorToInt(elevator.spawnTransform.position.y));
+            if (!gm.Dungeon.data.CheckInBoundsAndValid(cell.x, cell.y)) continue;
+            RoomHandler home = gm.Dungeon.data.GetAbsoluteRoomFromPosition(cell);
+            if (home == null || !home.IsSecretRoom)
+                if (best == null || (!best.gameObject.activeInHierarchy && elevator.gameObject.activeInHierarchy))
+                    best = elevator;
+        }
+        return best;
+    }
+
+    private int BossPresentationWallmongerRoomFloorCounter()
+    {
+        try { return Field<int>(role == "A" ? "hostFloorCounter" : "myFloor"); }
+        catch (Exception) { return -1; }
+    }
+
+    private IEnumerator BossPresentationWallmongerRoomDescend()
+    {
+        PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (player == null)
+        {
+            BossPresentationWallmongerRoomFail("INVALID(fixture:transport-not-native:no-player)");
+            bossPresentationWallmongerRoomFinished = true;
+            yield break;
+        }
+        ElevatorDepartureController elevator = null;
+        float findUntil = Time.realtimeSinceStartup + 20f;
+        while (elevator == null && Time.realtimeSinceStartup < findUntil)
+        {
+            elevator = BossPresentationWallmongerRoomFindElevator();
+            if (elevator != null && elevator.spawnTransform != null) break;
+            elevator = null;
+            if (BossPresentationWallmongerRoomArmWanted()) RealPlayBossRoomEntry.Arm(bossPresentationWallmongerRoomPinned, ref bossPresentationWallmongerRoomArmWrites);
+            BossPresentationWallmongerRoomBaselineObserve(BossPresentationWallmongerRoomCurrentFloor());
+            yield return null;
+        }
+        if (elevator == null || elevator.spawnTransform == null)
+        {
+            BossPresentationWallmongerRoomLogBoth("transport=descend:warp-elevator result=no-elevator");
+            BossPresentationWallmongerRoomFail("INVALID(fixture:transport-not-native:elevator-missing)");
+            bossPresentationWallmongerRoomFinished = true;
+            BossPresentationWallmongerRoomEvidence();
+            yield break;
+        }
+        int before = BossPresentationWallmongerRoomFloorCounter();
+        int slot = 0;
+        try { slot = (int)Field<byte>("mySlot"); } catch (Exception) { slot = 0; }
+        Vector2 offset = new Vector2((slot % 2) * 0.8f - 0.4f, (slot / 2) * 0.6f - 0.3f);
+        player.ClearInputOverride("etgm-wallmonger-room");
+        player.WarpToPoint((Vector2)elevator.spawnTransform.position + offset, false, true);
+        player.specRigidbody.Velocity = Vector2.zero;
+        float until = Time.realtimeSinceStartup + 75f;
+        while (Time.realtimeSinceStartup < until)
+        {
+            if (BossPresentationWallmongerRoomArmWanted()) RealPlayBossRoomEntry.Arm(bossPresentationWallmongerRoomPinned, ref bossPresentationWallmongerRoomArmWrites);
+            BossPresentationWallmongerRoomBaselineObserve(BossPresentationWallmongerRoomCurrentFloor());
+            if (!GameManager.Instance.IsLoadingLevel && BossPresentationWallmongerRoomFloorCounter() > before) break;
+            yield return null;
+        }
+        int after = BossPresentationWallmongerRoomFloorCounter();
+        BossPresentationWallmongerRoomLogBoth("transport=descend:warp-elevator before=" + before + " after=" + after
+            + " elevator=" + (elevator != null ? "found" : "missing"));
+        if (after <= before)
+        {
+            BossPresentationWallmongerRoomFail("INVALID(fixture:transport-not-native:descend-not-counted)");
+            bossPresentationWallmongerRoomFinished = true;
+            BossPresentationWallmongerRoomEvidence();
+            yield break;
+        }
+        bossPresentationWallmongerRoomTransport = "descend:warp-elevator";
+    }
+
+    private bool BossPresentationWallmongerRoomArmWanted()
+    {
+        return !BossPresentationWallmongerRoomBaselineMode && bossPresentationWallmongerRoomPinned != null;
+    }
+
+    private string bossPresentationWallmongerRoomTransport = "floor-progression";
+
     private static string ResolveBasisOf(string resolveHow)
     {
         if (string.IsNullOrEmpty(resolveHow)) return "none";
@@ -659,6 +758,7 @@ public sealed partial class RealPlayProbe
                 "cameraView", BossPresentationWallmongerRoomCameraView,
                 "cameraRows", bossPresentationWallmongerRoomCameraRows,
                 "roomPlanSource", bossPresentationWallmongerRoomPlanSource,
+                "transport", bossPresentationWallmongerRoomTransport,
                 "resolveBasis", ResolveBasisOf(bossPresentationWallmongerRoomResolveHow),
                 "screenshots", "screenshots/<phase>.png (gather-done/intro-start/intro-end/combat/death)",
                 "targetFloor", BossPresentationWallmongerRoomTargetFloor,
