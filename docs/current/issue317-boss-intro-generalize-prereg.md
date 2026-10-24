@@ -9,7 +9,8 @@
 
 ## 0. 基线与范围
 
-- **base（固定，本 lane 创建时）** = `9897d2909f056c4a0c2b2576d6642ada5e865b8e` = 当时的 `main`。
+- **base**：本 lane 创建时 `9897d2909f056c4a0c2b2576d6642ada5e865b8e`；2026-10-25 sisyphus 要求 rebase 到 main `f1f89dff8f80eb688fccf1727cde5eaf8874d750`（epoch 51，#86 量具接线已合），
+  rebase 后 `git merge-base main HEAD` = `f1f89dff`。patch 三字段不变（`06239a3e…` / 47,527 B / 3 文件），`overlapFiles`（三个本票文件在 `9897d29..f1f89dff` 内的改动）= 空。
 - 本 lane 期间 `main` 前进到 `e999d69fc3daf09c47affc35dfe161a432cd57f5`（#85 tests/docs，无 src 改动）；**本 lane 不 rebase、不移动 base**，
   patch 一律用 `git merge-base main HEAD`（= 上述 base）计算，符合 sisyphus「patchHash 用固定 base」纪律。
 - 范围：**只动客机侧绘制与发送侧素材采集**。不改主机入场行为/血量/子弹/演出时序；不改楼层/房间；不 `AIActor.Spawn`；不传送。
@@ -243,25 +244,25 @@ if (running && !gullIntroFilled && actor.GetComponent<MeduziIntroDoer>() == null
 
 ## 9. 离线门（v3 已执行；原始输出逐字回填）
 
-### 9.1 产品构建门（gate worktree @ `91459ed`）
+### 9.1 产品构建门（gate worktree @ `307b9e58`，rebase 后 HEAD）
 
 ~~~
-GATE_STARTED=2026-10-25 06:51:22 +08:00
+GATE_STARTED=2026-10-25 06:54:32 +08:00
 BUILD-OK NOT-DEPLOYED
-GATE_FINISHED=2026-10-25 06:51:23 +08:00
+GATE_FINISHED=2026-10-25 06:54:34 +08:00
 BUILD_EXIT=0
 $ grep -c 'error CS' build/gate-build.log        → 0
 $ grep -c 'warning CS' build/gate-build.log      → 72
 $ sha256sum build/EtgMultiplayerMod.dll
-df1207e80af9b62524fd0aa1e9e3cade0cf9b19d554b190321e4a8d42e1125b8 *build/EtgMultiplayerMod.dll
-$ stat -c '%s' build/EtgMultiplayerMod.dll        → 4475904
+b35a3ef9487d4f896163957f75aba1b1e4a75a5f0a3b72c0f57cb05360e3dea0 *build/EtgMultiplayerMod.dll
+$ stat -c '%s' build/EtgMultiplayerMod.dll        → 4476416
 $ sha256sum build/product-compile.rsp
 f80b99a7567f8181ac1776facc7c29d81018d801ab6f42dd1ac9586a1f70fe7d *build/product-compile.rsp
 $ stat -c '%s' build/product-compile.rsp          → 49804
 $ sha256sum build/gate-build.log
-7d3be394718964484afa1a401e3274b5ed88bbf78d9ebc2d022abf8db903d469 *build/gate-build-91459ed.log
+72101943f1539ba9c85b84fdcf9d82ae215368016614e22171f06d2debabb777 *build/gate-build-307b9e5.log
 ~~~
-清理：`REMOVE_EXIT=0`、`PRUNE_EXIT=0`、`GATE_GONE`；gate 目录 114,618,826 B 已释放。
+清理：`REMOVE_EXIT=0`、`PRUNE_EXIT=0`、`GATE_GONE`；gate 目录 114,823,926 B 已释放。
 
 ### 9.2 五夹具 `-CompileOnly`（gate DLL 为 ProductPath）
 
@@ -278,7 +279,7 @@ $ sha256sum build/gate-build.log
 ### 9.3 纯函数/静态门
 
 ```
-SUMMARY PASS failures=0 run=...\build\boss-intro-replay-20261025-065307-556
+SUMMARY PASS failures=0 run=...\build\boss-intro-replay-20261025-065513-843
 PASS baseline summary SUMMARY checks=40 failures=0
 PASS STATIC_FROZEN gull-material-block sha=561FFD... bytes=822
 PASS STATIC_FROZEN meduzi-intro-method sha=9C7AFC... bytes=1267
@@ -318,18 +319,19 @@ $ git diff --check
 
 ## 10. 六项身份
 
-> **v3 说明**：`base` 固定不变；`HEAD / patchHash / 文件数` 是 v3 代码提交 `91459ed` 的读数。
-> 本文件回填后还会产生一个仅含 docs 的提交（最终 HEAD 在交付报告给出）。
+> **v3 说明**：2026-10-25 按 sisyphus 要求 rebase 到 main `f1f89dff`（#86 已合）；`base` 改为 `f1f89dff`，
+> `patchHash / 文件数` 与 rebase 前完全一致（`06239a3e…` / 47,527 B / 3 文件），`overlapFiles` 空。
+> `HEAD(40)` 是 rebase 后的 v3 代码提交 `61712ca4`；构建门构建于 rebase 后的最终 docs HEAD `307b9e58`（src 与代码提交相同）。
 > 上一轮（v2）身份仅作历史留档：HEAD `7b20327`、patchHash `b9629f67…`（38,384 B / 3 文件）——**作废**。
 
 | 项 | 值 |
 | --- | --- |
-| base | `9897d2909f056c4a0c2b2576d6642ada5e865b8e`（`git merge-base main HEAD`，固定） |
-| HEAD(40) | `91459edbdf6617ccfbb78a4d7f6e6e8547b97965`（v3 代码提交；构建门构建于此） |
+| base | `f1f89dff8f80eb688fccf1727cde5eaf8874d750`（rebase 后 `git merge-base main HEAD`；原 base `9897d29`） |
+| HEAD(40) | `61712ca49af4210d21f8211a2da4355ca8cbaaad`（rebase 后 v3 代码提交；构建门构建于 docs HEAD `307b9e58`，src 相同） |
 | patchHash（`git diff --binary $(git merge-base main HEAD)..HEAD -- src tests \| sha256sum`） | `06239a3e44022baa1e3e97f65992360b453b52d987739dc007ea786ea386958b` / `47,527 B` / `3 文件` |
 | 文件数 | 3（`src/EtgMultiplayerBosses.cs` + 2 个 tests 文件；docs 不计入 `-- src tests`） |
 | plan（本 PREREG v3） | 回填前：321 行 / 31,088 B / `b94f845f78f8fcc59bdb6e1c8a94f05fa5f1722521848995c5e1930bcb629fe3`；回填后最终版三字段由交付报告给出 |
-| 构建事实 | `2026-10-25 06:51:22→06:51:23 +08:00` + gate HEAD `91459ed` + rsp `f80b99a7567f8181ac1776facc7c29d81018d801ab6f42dd1ac9586a1f70fe7d`；不声称可复现 |
+| 构建事实 | `2026-10-25 06:54:32→06:54:34 +08:00` + gate HEAD `307b9e58` + rsp `f80b99a7567f8181ac1776facc7c29d81018d801ab6f42dd1ac9586a1f70fe7d`；不声称可复现 |
 
 ## 11. 原生窗（prometheus 执行，本 lane 不启动 EtG）
 
@@ -380,3 +382,4 @@ $ git diff --check
 - epoch 3（2026-10-25）：按 sisyphus 复核加 E1b（Gull-only legacy 还原，wire 与 base 零差异）与 legacy 0 白名单；提交 `7b20327`，v2 离线门/构建门/五夹具全绿（原始输出仅留档）。
 - epoch 4（2026-10-25）：**GO-80g 修正**。`x70Flags` 量具未接线，不能假定 Gull 已通；本 PREREG v3 把「情形 A：先让 Gull 自己通」与「情形 B：非 Gull 泛化」各写成判据，并要求 Gull 在新逻辑下拿到非 -1 `introSprite`。只改 PREREG，未动 src。
 - epoch 5（2026-10-25）：sisyphus 批准 v3 实施。`src` 落盘 E1b（`gullIntroFilled`/`genericMaterialFilled` + 无素材清 bit3）与 E2 泛化（Gull 运行中无专属素材时用自身 `actor.sprite`），冻结四块仍 822/1267/482/24 B；提交 `91459ed`。构建门 `BUILD_EXIT=0 / error CS=0 / warning CS=72`、五夹具 `-CompileOnly` ×5 全 `COMPILE_OK`、单测 `checks=40 failures=0`（23 个负控）、route 19/19、`git diff --check` 0。P0 原生窗仍未跑；等 #86 量具先合、v3 合入后由 prometheus 跑 GO-80i（报告须标明情形 A/B）。
+- epoch 6（2026-10-25）：按 sisyphus 要求 `git rebase f1f89dff`（#86 已合），rebase 干净无冲突；新 `merge-base=f1f89dff`、新 HEAD `307b9e58`、代码提交 `61712ca4`。patch 三字段不变（`06239a3e…` / 47,527 B / 3 文件），`overlapFiles` 空。rebase 后重跑：构建门 `BUILD_EXIT=0 / error CS=0 / warning CS=72`（DLL 4,476,416 B / `b35a3ef9…`）、五夹具 `sources=133` 全 `COMPILE_OK`、单测 `checks=40 failures=0`、route 19/19；gate 已删（114,823,926 B 释放）。
