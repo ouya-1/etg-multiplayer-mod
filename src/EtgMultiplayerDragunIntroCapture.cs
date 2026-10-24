@@ -103,8 +103,11 @@ namespace EtgMultiplayer
         {
             if (capture.id < 0 || capture.id > ushort.MaxValue)
                 throw new InvalidOperationException("Dragun capture owner out of range");
+            // Screen records only exist inside the Dragun near-death window; outside it the
+            // sampler returns null and the frame stays byte-identical to the pre-#92 lane.
+            DragunIntroWire.Part[] screen = capture.sampler.SampleScreen(capture.actor);
             capture.frame = capture.sampler.Sample((ushort)capture.id,
-                capture.resources.LiveRoots(), false);
+                capture.resources.LiveRoots(), false, screen);
         }
 
         private void ClearDragunIntroCaptures()

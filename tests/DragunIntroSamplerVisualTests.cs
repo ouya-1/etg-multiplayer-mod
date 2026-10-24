@@ -103,6 +103,22 @@ namespace UnityEngine
         public void Stop(bool withChildren) { calls.Add("stop"); }
         public void Clear(bool withChildren) { calls.Add("clear"); }
     }
+    public struct Color
+    {
+        public float r, g, b, a;
+        public Color(float r, float g, float b, float a) { this.r = r; this.g = g; this.b = b; this.a = a; }
+        public Color(float r, float g, float b) : this(r, g, b, 1f) { }
+        public static Color white { get { return new Color(1f, 1f, 1f, 1f); } }
+    }
+    public static class RenderSettings { public static Color ambientLight; }
+    // Only the fade surface the Dragun near-death lane touches: the material plus the
+    // colour it stores, mirroring Pixelator.FadeMaterial/FadeColor.
+    public class Material
+    {
+        public Dictionary<string, Color> colors = new Dictionary<string, Color>();
+        public Color GetColor(string name) { Color value; return colors.TryGetValue(name, out value) ? value : new Color(0f, 0f, 0f, 0f); }
+        public void SetColor(string name, Color value) { colors[name] = value; }
+    }
     public class MonoBehaviour : Component { public bool enabled = true; }
     public class SpeculativeRigidbody : MonoBehaviour { }
     public class ParticleKiller : MonoBehaviour { }
@@ -142,9 +158,9 @@ public class tk2dSpriteAnimation { public tk2dSpriteAnimationClip[] clips; }
 public class tk2dSpriteAnimator { public tk2dSpriteAnimation Library; }
 public class NamedVFXPool { public string name; public VFXPool vfxPool; public Transform anchorTransform; }
 public class AIAnimator : Component { public List<NamedVFXPool> OtherVFX = new List<NamedVFXPool>(); }
-public partial class AIActor : Component { public string EnemyGuid; }
+public partial class AIActor : Component { public string EnemyGuid; public Dungeonator.RoomHandler ParentRoom; }
 public class DraGunIntroDoer : Component { }
-public class DraGunController : Component { }
+public class DraGunController : Component { public bool IsNearDeath; public bool IsTransitioning; }
 public class DraGunThirdEyeController : Component { public List<ParticleSystem> particleSystems = new List<ParticleSystem>(); }
 public class DraGunDeathController : Component { public List<GameObject> explosionVfx = new List<GameObject>(); }
 public class VFXPool
@@ -155,6 +171,34 @@ public class VFXPool
 }
 public class VFXComplex { public VFXObject[] effects; }
 public class VFXObject { public GameObject effect; }
+
+// Native singleton the near-death lane reads/writes (#92 G1). HasInstance/FadeMaterial are
+// the exact liveness gates the product code uses.
+public class Pixelator
+{
+    public static Pixelator m_instance = new Pixelator();
+    public float fade = 1f;
+    public Material fadeMaterial = new Material();
+    public static Pixelator Instance
+    {
+        get { return m_instance; }
+        set { m_instance = value; }
+    }
+    public static bool HasInstance { get { return m_instance != null; } }
+    public Material FadeMaterial { get { return fadeMaterial; } }
+    public Color FadeColor
+    {
+        get { return fadeMaterial.GetColor("_FadeColor"); }
+        set { fadeMaterial.SetColor("_FadeColor", value); }
+    }
+}
+
+namespace Dungeonator
+{
+    public class RoomHandler { public CellArea area; }
+    public class CellArea { public RuntimePrototypeRoomData runtimePrototypeData; }
+    public class RuntimePrototypeRoomData { public bool usesCustomAmbient; }
+}
 
 public static class DragunIntroSamplerVisualTests
 {
@@ -287,8 +331,90 @@ public static class DragunIntroSamplerVisualTests
         visual.Dispose();
         visual.Dispose();
         ParticleRoundtrip();
+        ScreenWindow();
 
         Console.WriteLine("DRAGUN-INTRO-SAMPLER-VISUAL PASS checks=" + checks + " nativeNetworkExecution=False");
+    }
+
+    // #92 G1: the native near-death screen state (white flash + crackton ambient) has no
+    // other lane. It must ride the existing 0xBB records, appear only inside the window, and
+    // leave the client's own light exactly as it found it.
+    static void ScreenWindow()
+    {
+        var actor = Prefab();
+        var controller = actor.gameObject.AddComponent<DraGunController>();
+        var resources = new DragunIntroResources(actor);
+        var sampler = new DragunIntroSampler(resources.DeclaredParticles);
+        RenderSettings.ambientLight = new Color(.9f, .9f, .9f, 1f);
+        Pixelator.Instance.fade = .4f;
+        Pixelator.Instance.FadeColor = Color.white;
+        Check(sampler.SampleScreen(actor) == null, "screen records exist only inside the near-death window");
+        controller.IsNearDeath = true;
+        var screen = sampler.SampleScreen(actor);
+        Check(screen != null && screen.Length == 2, "near-death snapshot carries ambient and fade");
+        Check(screen[0].Kind == DragunIntroWire.KindAmbient && screen[0].Id == DragunIntroWire.ScreenAmbientId
+            && Math.Abs(screen[0].X - .9f) < 1e-4f, "ambient record carries host ambient light");
+        Check(screen[1].Kind == DragunIntroWire.KindFade && screen[1].Id == DragunIntroWire.ScreenFadeId
+            && Math.Abs(screen[1].X - .4f) < 1e-4f, "fade record carries host fade");
+        controller.IsNearDeath = false;
+        controller.IsTransitioning = true;
+        Check(sampler.SampleScreen(actor) != null, "transitioning conversion also opens the window");
+        controller.IsTransitioning = false;
+
+        var frame = sampler.Sample(7, resources.LiveRoots(), false, screen);
+        bool sawAmbient = false, sawFade = false;
+        foreach (DragunIntroWire.Part part in frame.Parts)
+        {
+            if (part.Kind == DragunIntroWire.KindAmbient) sawAmbient = true;
+            if (part.Kind == DragunIntroWire.KindFade) sawFade = true;
+        }
+        Check(sawAmbient && sawFade, "screen records ride the ordinary frame");
+        Check(DragunIntroWire.Encode(frame, WireProtocol.Revision) != null, "screen frame is representable");
+        var assembled = new DragunIntroWire.Assembler(7).Accept(
+            DragunIntroWire.Encode(frame, WireProtocol.Revision)[0], WireProtocol.Revision);
+        Check(assembled != null && assembled.Parts.Length == frame.Parts.Length, "screen frame assembles");
+
+        // Client replay writes the host's native values...
+        var visual = new DragunIntroVisual(7, resources);
+        RenderSettings.ambientLight = new Color(.5f, .5f, .5f, 1f);
+        Pixelator.Instance.fade = 1f;
+        Pixelator.Instance.FadeColor = Color.white;
+        visual.Apply(assembled);
+        Check(Math.Abs(RenderSettings.ambientLight.r - .9f) < 1e-4f, "client ambient follows the host ambient");
+        Check(Math.Abs(Pixelator.Instance.fade - .4f) < 1e-4f, "client fade follows the host fade");
+        // ...and a window without screen records puts the client's own light back.
+        var plain = sampler.Sample(7, null, false);
+        visual.Apply(new DragunIntroWire.Assembler(7).Accept(
+            DragunIntroWire.Encode(plain, WireProtocol.Revision)[0], WireProtocol.Revision));
+        Check(Math.Abs(RenderSettings.ambientLight.r - .5f) < 1e-4f, "window close restores the client ambient");
+        Check(Math.Abs(Pixelator.Instance.fade - 1f) < 1e-4f, "window close restores the client fade");
+
+        // The authoritative 0xAF death view owns Pixelator: the near-death lane yields.
+        controller.IsNearDeath = true;
+        var yielded = sampler.Sample(7, null, false, sampler.SampleScreen(actor));
+        controller.IsNearDeath = false;
+        Pixelator.Instance.fade = .25f;
+        visual.YieldToDeathView = delegate { return true; };
+        visual.Apply(new DragunIntroWire.Assembler(7).Accept(
+            DragunIntroWire.Encode(yielded, WireProtocol.Revision)[0], WireProtocol.Revision));
+        Check(Math.Abs(Pixelator.Instance.fade - .25f) < 1e-4f, "near-death lane yields the fade to the death view");
+        // Dispose must not put a saved fade back on top of a death view either.
+        var visual2 = new DragunIntroVisual(7, resources);
+        controller.IsNearDeath = true;
+        Pixelator.Instance.fade = .1f;
+        var shipped = sampler.Sample(7, null, false, sampler.SampleScreen(actor));
+        controller.IsNearDeath = false;
+        Pixelator.Instance.fade = .7f;
+        visual2.Apply(new DragunIntroWire.Assembler(7).Accept(
+            DragunIntroWire.Encode(shipped, WireProtocol.Revision)[0], WireProtocol.Revision));
+        Check(Math.Abs(Pixelator.Instance.fade - .1f) < 1e-4f, "client fade takes the shipped value");
+        visual2.YieldToDeathView = delegate { return true; };
+        visual2.Dispose();
+        Check(Math.Abs(Pixelator.Instance.fade - .1f) < 1e-4f, "dispose never restores over a death view");
+        visual.Dispose();
+        RenderSettings.ambientLight = new Color(.5f, .5f, .5f, 1f);
+        Pixelator.Instance.fade = 1f;
+        Pixelator.Instance.FadeColor = Color.white;
     }
 
     static void ParticleRoundtrip()

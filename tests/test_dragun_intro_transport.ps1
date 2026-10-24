@@ -31,10 +31,19 @@ foreach ($contract in @('TickDragunIntroCaptures();','TickDragunIntroStreams();'
 $world = Get-Content -LiteralPath (Join-Path $out 'EtgMultiplayerWorld.cs') -Raw
 $policy = Get-Content -LiteralPath (Join-Path $out 'EtgMultiplayerTransportPolicy.cs') -Raw
 if (-not $world.Contains('|| type == DragunIntroWire.Message')) { throw 'Dragun world envelope integration missing' }
-if (-not $policy.Contains('Row(0xBB, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited)')) {
+# The audited row gained an optional message label after this check was written. Keep the stable
+# prefix and add explicit assertions for the label and the audited tail, so coverage stays the same
+# or stronger than the original whole-literal compare (never weaker).
+if (-not ($policy -match 'Row\(0xBB, ChannelId\.State, DeliveryKind\.UnreliableNoDelay, TransportPolicySource\.Audited')) {
     throw 'Dragun transport policy integration missing'
 }
-'DRAGUN-INTEGRATION checks=9' | Tee-Object -FilePath (Join-Path $out 'integration.txt')
+if (-not ($policy -match 'Row\(0xBB, ChannelId\.State, DeliveryKind\.UnreliableNoDelay, TransportPolicySource\.Audited, "MsgDragunIntro"\)')) {
+    throw 'Dragun transport policy message label missing'
+}
+if (-not ($policy -match 'TransportPolicySource\.Audited[,)]')) {
+    throw 'Dragun transport policy audited tail missing'
+}
+'DRAGUN-INTEGRATION checks=10' | Tee-Object -FilePath (Join-Path $out 'integration.txt')
 $exe = Join-Path $out 'test.exe'
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo -langversion:5 "-out:$exe" @($inputs.snapshot)
 if ($LASTEXITCODE -ne 0) { throw 'Dragun intro transport compile failed' }

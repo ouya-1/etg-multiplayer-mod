@@ -35,6 +35,16 @@ namespace EtgMultiplayer
         private readonly Dictionary<ushort, Effect> effects = new Dictionary<ushort, Effect>();
         private uint sequence;
         private bool disposed;
+        // Screen state saved the first time this view writes it (#92 G1) so dispose can put
+        // the client's own values back even if the window ended mid-flash.
+        private bool screenAmbientApplied;
+        private Color screenSavedAmbient;
+        private bool screenFadeApplied;
+        private float screenSavedFade = 1f;
+        private Color screenSavedFadeColor = Color.white;
+        // Set by the transport: while the authoritative 0xAF death view owns Pixelator, this
+        // lane must not write the fade at all (it only keeps its saved value for restore).
+        public Func<bool> YieldToDeathView;
 
         public DragunIntroVisual(ushort enemy, DragunIntroResources resources)
         {
@@ -55,21 +65,37 @@ namespace EtgMultiplayer
             if (DragunIntroWire.Encode(frame, WireProtocol.Revision) == null)
                 throw new InvalidOperationException("Dragun frame not representable");
 
-            // Resolve every part to an authored resource BEFORE touching any renderer.
+            // Resolve every authored part BEFORE touching any renderer. Screen records are
+            // not authored resources: they are host-native state snapshots applied last so a
+            // dropped sprite can never leave the client on a half-applied light.
             DragunIntroResources.Resource[] resolved = new DragunIntroResources.Resource[frame.Parts.Length];
             bool[] visible = new bool[frame.Parts.Length];
             for (int i = 0; i < frame.Parts.Length; i++)
             {
                 DragunIntroWire.Part part = frame.Parts[i];
+                if (part.Kind == DragunIntroWire.KindAmbient || part.Kind == DragunIntroWire.KindFade) continue;
                 resolved[i] = resources.Resolve(part);
                 visible[i] = (part.Flags & 1) != 0;
             }
 
             HashSet<ushort> seen = new HashSet<ushort>();
+            bool sawAmbient = false, sawFade = false;
             for (int i = 0; i < frame.Parts.Length; i++)
             {
                 DragunIntroWire.Part part = frame.Parts[i];
                 seen.Add(part.Id);
+                if (part.Kind == DragunIntroWire.KindAmbient)
+                {
+                    sawAmbient = true;
+                    ApplyScreenAmbient(part);
+                    continue;
+                }
+                if (part.Kind == DragunIntroWire.KindFade)
+                {
+                    sawFade = true;
+                    ApplyScreenFade(part);
+                    continue;
+                }
                 if (part.Kind == DragunIntroWire.KindParticle)
                 {
                     SpriteView old;
@@ -85,7 +111,63 @@ namespace EtgMultiplayer
             }
             Prune(sprites, seen);
             Prune(effects, seen);
+            // The near-death window ended on the host: put the client's own light back instead
+            // of leaving it on the last sampled flash/ambient value.
+            if (!sawAmbient) RestoreScreenAmbient();
+            if (!sawFade) RestoreScreenFade();
             sequence = frame.Sequence;
+        }
+
+        private void ApplyScreenAmbient(DragunIntroWire.Part part)
+        {
+            if (!screenAmbientApplied)
+            {
+                screenSavedAmbient = RenderSettings.ambientLight;
+                screenAmbientApplied = true;
+            }
+            RenderSettings.ambientLight = new Color(part.X, part.Y, part.Z);
+        }
+
+        private void ApplyScreenFade(DragunIntroWire.Part part)
+        {
+            Pixelator pixelator = UsablePixelator();
+            if (pixelator == null) return;
+            if (YieldToDeathView != null && YieldToDeathView()) return;
+            if (!screenFadeApplied)
+            {
+                screenSavedFade = pixelator.fade;
+                screenSavedFadeColor = pixelator.FadeColor;
+                screenFadeApplied = true;
+            }
+            pixelator.fade = part.X;
+            pixelator.FadeColor = new Color(part.Y, part.Z, part.Angle, part.ScaleX);
+        }
+
+        // The fade material is what both the shader write and the FadeColor getter need; a low
+        // shader-quality client legitimately has none, in which case the lane stays silent.
+        private static Pixelator UsablePixelator()
+        {
+            if (!Pixelator.HasInstance) return null;
+            Pixelator pixelator = Pixelator.Instance;
+            return pixelator == null || pixelator.FadeMaterial == null ? null : pixelator;
+        }
+
+        private void RestoreScreenAmbient()
+        {
+            if (!screenAmbientApplied) return;
+            screenAmbientApplied = false;
+            RenderSettings.ambientLight = screenSavedAmbient;
+        }
+
+        private void RestoreScreenFade()
+        {
+            if (!screenFadeApplied) return;
+            screenFadeApplied = false;
+            Pixelator pixelator = UsablePixelator();
+            if (pixelator == null) return;
+            if (YieldToDeathView != null && YieldToDeathView()) return;
+            pixelator.fade = screenSavedFade;
+            pixelator.FadeColor = screenSavedFadeColor;
         }
 
         private void ApplySprite(DragunIntroWire.Part part, DragunIntroResources.Resource resource, bool shown)
@@ -243,6 +325,8 @@ namespace EtgMultiplayer
         {
             if (disposed) return;
             disposed = true;
+            RestoreScreenAmbient();
+            RestoreScreenFade();
             foreach (SpriteView view in sprites.Values) DestroySprite(view);
             foreach (Effect effect in effects.Values) DisposeEffect(effect);
             sprites.Clear();

@@ -55,6 +55,14 @@ namespace EtgMultiplayer
         public DragunIntroSampler(IEnumerable<GameObject> particles) { }
         public DragunIntroWire.Frame Sample(ushort id, IEnumerable<GameObject> roots, bool ended)
         {
+            return Sample(id, roots, ended, null);
+        }
+        // #92 G1: the capture asks for the near-death screen snapshot and passes it with the
+        // frame; the transport stub keeps the lane's shape without inventing screen records.
+        public DragunIntroWire.Part[] SampleScreen(AIActor actor) { return null; }
+        public DragunIntroWire.Frame Sample(ushort id, IEnumerable<GameObject> roots, bool ended,
+            DragunIntroWire.Part[] screen)
+        {
             if (DragunIntroResources.fail && !ended) throw new InvalidOperationException("sample failure");
             return new DragunIntroWire.Frame { Enemy = id, Sequence = ++sequence, Ended = ended,
                 Parts = ended ? new DragunIntroWire.Part[0] : new[] { new DragunIntroWire.Part { Id = 1, Collection = 1 } } };
@@ -65,6 +73,7 @@ namespace EtgMultiplayer
         public bool disposed;
         public int applied;
         public uint lastSequence;
+        public Func<bool> YieldToDeathView;
         public static bool fail;
         public DragunIntroVisual(ushort id, DragunIntroResources resources) { }
         public void Apply(DragunIntroWire.Frame frame)
@@ -89,6 +98,8 @@ namespace EtgMultiplayer
         void Bind(int id, AIActor actor) { stubActors[id] = actor; enemyStates[id] = new EnemyState { actor = actor }; }
         bool TryGetBossChildrenActor(int id, out AIActor actor) { return stubActors.TryGetValue(id, out actor); }
         void LogBoth(string text) { }
+        // #92 G1: the near-death lane yields the fade while the 0xAF death view owns Pixelator.
+        object bossDeathView;
         static int checks;
         static void Check(bool ok, string name) { checks++; if (!ok) throw new Exception(name); }
         static DragunIntroWire.Frame Frame(uint seq, ushort id = 0, bool end = false, int count = 0)

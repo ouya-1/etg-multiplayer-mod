@@ -153,6 +153,9 @@ namespace EtgMultiplayer
                 try { resources = new DragunIntroResources(prefab); }
                 catch (InvalidOperationException) { return false; }
                 stream.View = new DragunIntroVisual(stream.Frame.Enemy, resources);
+                // #92 G1: the authoritative 0xAF death view owns Pixelator during the death
+                // sequence; the near-death lane yields instead of fighting it for the fade.
+                stream.View.YieldToDeathView = delegate { return bossDeathView != null; };
             }
             try
             {

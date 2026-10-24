@@ -167,7 +167,7 @@ public static class DragunIntroWireTests
         negativeAge[26] = negativeAge[27] = 0;
         Array.Copy(BitConverter.GetBytes(-1f), 0, negativeAge, DragunIntroWire.HeaderSize + 36, 4);
         Check(!DragunIntroWire.Valid(negativeAge, revision), "particle negative age rejected");
-        byte[] unknownKind = Encode(1)[0]; unknownKind[23] = 2;
+        byte[] unknownKind = Encode(1)[0]; unknownKind[23] = 4;
         Check(!DragunIntroWire.Valid(unknownKind, revision), "unknown part kind rejected");
         byte[] legacyKind = Encode(1)[0]; legacyKind[23] = 0;
         Check(DragunIntroWire.Valid(legacyKind, revision), "legacy kind byte still reads as a sprite");
@@ -175,6 +175,44 @@ public static class DragunIntroWireTests
         wrongResource[23] = DragunIntroWire.KindParticle;
         Array.Copy(BitConverter.GetBytes((ushort)9), 0, wrongResource, DragunIntroWire.HeaderSize + 4, 2);
         Check(!DragunIntroWire.Valid(wrongResource, revision), "particle naming a sprite frame rejected");
+        // #92 G1 adds two screen kinds to the same records: the near-death white flash and
+        // the crackton ambient lift have no other lane. They must stay bounded, id-fixed and
+        // free of any sprite identity.
+        Check(DragunIntroWire.KindAmbient == 2 && DragunIntroWire.KindFade == 3
+            && DragunIntroWire.ScreenAmbientId == 1 && DragunIntroWire.ScreenFadeId == 2,
+            "screen record kinds and fixed ids");
+        var screenFrame = new DragunIntroWire.Frame { Enemy = 0, Sequence = 13, Parts = new[] {
+            new DragunIntroWire.Part { Id = DragunIntroWire.ScreenAmbientId, Kind = DragunIntroWire.KindAmbient,
+                Collection = 1, Flags = 1, X = .92f, Y = .5f, Z = .25f, Angle = 1 },
+            new DragunIntroWire.Part { Id = DragunIntroWire.ScreenFadeId, Kind = DragunIntroWire.KindFade,
+                Collection = 1, Flags = 1, X = .4f, Y = 1, Z = 1, Angle = 1, ScaleX = 1 } } };
+        byte[][] screenPacket = DragunIntroWire.Encode(screenFrame, revision);
+        Check(screenPacket != null && DragunIntroWire.Valid(screenPacket[0], revision), "screen records encode");
+        DragunIntroWire.Frame screenRound = new DragunIntroWire.Assembler(0).Accept(screenPacket[0], revision);
+        Check(screenRound != null && screenRound.Parts.Length == 2
+            && screenRound.Parts[0].Kind == DragunIntroWire.KindAmbient
+            && screenRound.Parts[0].Id == DragunIntroWire.ScreenAmbientId
+            && screenRound.Parts[0].X == .92f && screenRound.Parts[0].Y == .5f
+            && screenRound.Parts[0].Z == .25f && screenRound.Parts[0].Angle == 1,
+            "ambient record roundtrips");
+        Check(screenRound.Parts[1].Kind == DragunIntroWire.KindFade
+            && screenRound.Parts[1].Id == DragunIntroWire.ScreenFadeId
+            && screenRound.Parts[1].X == .4f && screenRound.Parts[1].Y == 1f
+            && screenRound.Parts[1].ScaleX == 1f, "fade record roundtrips");
+        byte[] ambientSprite = (byte[])screenPacket[0].Clone();
+        ambientSprite[DragunIntroWire.HeaderSize + 4] = 3;
+        Check(!DragunIntroWire.Valid(ambientSprite, revision), "screen record cannot name a sprite frame");
+        byte[] ambientStray = (byte[])screenPacket[0].Clone();
+        Array.Copy(BitConverter.GetBytes(1f), 0, ambientStray, DragunIntroWire.HeaderSize + 28, 4);
+        Check(!DragunIntroWire.Valid(ambientStray, revision), "ambient record reserves its scale slots");
+        byte[] fadeStray = (byte[])screenPacket[0].Clone();
+        Array.Copy(BitConverter.GetBytes(1f), 0, fadeStray,
+            DragunIntroWire.HeaderSize + DragunIntroWire.RecordSize + 36, 4);
+        Check(!DragunIntroWire.Valid(fadeStray, revision), "fade record reserves its sprite scale slots");
+        byte[] fadeTail = (byte[])screenPacket[0].Clone();
+        Array.Copy(BitConverter.GetBytes(1f), 0, fadeTail,
+            DragunIntroWire.HeaderSize + DragunIntroWire.RecordSize + 52, 4);
+        Check(!DragunIntroWire.Valid(fadeTail, revision), "screen record reserves the orientation tail");
         Check(DragunIntroWire.Message == 0xBB, "opcode is 0xBB");
         Console.WriteLine("DRAGUN-INTRO-WIRE PASS checks=" + checks + " nativeNetworkExecution=False");
     }

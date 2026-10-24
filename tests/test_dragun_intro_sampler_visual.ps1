@@ -18,7 +18,19 @@ $exe = Join-Path $out 'test.exe'
 if ($LASTEXITCODE -ne 0) { throw 'Dragun intro sampler/visual compilation failed' }
 & $exe | Tee-Object -FilePath (Join-Path $out 'output.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Dragun intro sampler/visual checks failed' }
+# Worktrees live under <game root>\multiplayer_mod\.claude\worktrees\<lane>, so the game
+# root is not the project's parent there; walk up until the managed folder is found.
 $managed = Join-Path (Split-Path -Parent $project) 'EtG_Data\Managed'
+if (!(Test-Path (Join-Path $managed 'mscorlib.dll'))) {
+    $candidate = $project
+    while ($candidate -and !(Test-Path (Join-Path $candidate 'EtG_Data\Managed\mscorlib.dll'))) {
+        $next = Split-Path -Parent $candidate
+        if ($next -eq $candidate) { $candidate = $null; break }
+        $candidate = $next
+    }
+    if (!$candidate) { throw 'EtG_Data\Managed not found above the project' }
+    $managed = Join-Path $candidate 'EtG_Data\Managed'
+}
 $engineReferences = @('mscorlib.dll', 'System.dll', 'System.Core.dll', 'Assembly-CSharp.dll',
     'Assembly-CSharp-firstpass.dll', 'UnityEngine.dll', 'UnityEngine.CoreModule.dll',
     'UnityEngine.PhysicsModule.dll', 'UnityEngine.Physics2DModule.dll', 'UnityEngine.ParticleSystemModule.dll') |

@@ -85,6 +85,13 @@ public sealed partial class RealPlayProbe
         public string introClip = "-", transitionClip = "-", deathClip = "-";
         public int running, bossIntro, nearDeath, vulnerable, state;
         public float camZoom = -1f, fade = -1f, crackChar = -1f, crackAmount = -1f, crackColorR = -1f;
+        // Ambient light is sampled on both peers so the crackton lift can be compared end to end.
+        public float ambient = -1f;
+        // Sprite identity of the authored intro/transition dummies, so both ends can be compared by
+        // value instead of by "something exists there".
+        public int introDummyId = -1, transitionDummyId = -1;
+        // Diagnostic only: EnemyState.visible is the pose-lane field, not the replica body renderer.
+        public int entryVisible = -1;
         public int clientStreams, clientParts, clientChildren, clientDeathView, clientBridge;
     }
 
@@ -169,6 +176,11 @@ public sealed partial class RealPlayProbe
     private bool bpDrInputOverrideLeft, bpDrPreventPausingLeft, bpDrActorPresentAtEnd;
     private float bpDrDeathCrackColorInitial = -1f, bpDrDeathCrackColorMax = -1f;
     // client accumulators
+    // IntroDummy identity parity: the host set is authoritative, the client set must be a subset of it.
+    private readonly HashSet<int> bpDrIntroDummyIds = new HashSet<int>();
+    private readonly HashSet<int> bpDrClientIntroDummyIds = new HashSet<int>();
+    private int bpDrIntroDummyOnFrames, bpDrClientIntroDummyOnFrames, bpDrClientIntroBodyOffFrames;
+    private float bpDrClientNearDeathFadeMin = 2f, bpDrClientAmbientMin = -1f, bpDrClientAmbientMax = -1f;
     private int bpDrClientIntroFrames, bpDrClientIntroPartsMax, bpDrClientIntroVisibleMax;
     private int bpDrClientIntroParticleMax, bpDrClientIntroStreamsMax, bpDrClientIntroEnded;
     private int bpDrClientIntroRunningFrames, bpDrClientIntroBodyFrames;
@@ -741,6 +753,8 @@ public sealed partial class RealPlayProbe
             row.introClip = BpDrClipName(bpDrIntroDummy);
             row.transitionClip = BpDrClipName(bpDrTransitionDummy);
             row.deathClip = BpDrClipName(bpDrDeathDummy);
+            row.introDummyId = BpDrAnimatorSpriteId(bpDrIntroDummy);
+            row.transitionDummyId = BpDrAnimatorSpriteId(bpDrTransitionDummy);
             row.nearDeath = bpDrController != null && bpDrController.IsNearDeath ? 1 : 0;
             row.vulnerable = bpDrHealth != null && bpDrHealth.IsVulnerable ? 1 : 0;
             row.state = BpDrNearDeathState();
@@ -758,6 +772,7 @@ public sealed partial class RealPlayProbe
         row.bossIntro = GameManager.HasInstance && GameManager.IsBossIntro ? 1 : 0;
         row.camZoom = BpDrCameraZoom();
         row.fade = BpDrFade();
+        row.ambient = BpDrAmbientLight();
         if (bpDrHostRows.Count < BpDrMaxSamples) bpDrHostRows.Add(row);
         else bpDrSampleDrops++;
         if (!bpDrSampling) return;
@@ -784,13 +799,17 @@ public sealed partial class RealPlayProbe
                 bpDrClientActorSeen = true;
                 if (bpDrReplica == null || bpDrReplica.IsGone) bpDrReplica = entryActor;
             }
-            try { row.body = Member<bool>(clientEntry, "visible") ? 1 : 0; } catch (Exception) { row.body = 0; }
+            try { row.entryVisible = Member<bool>(clientEntry, "visible") ? 1 : 0; } catch (Exception) { row.entryVisible = -1; }
             try { row.running = Member<bool>(clientEntry, "inactive") ? 0 : 1; } catch (Exception) { }
         }
-        else if (bpDrReplica != null && !bpDrReplica.IsGone)
-        {
-            row.body = BpDrBodyOn(bpDrReplica) ? 1 : 0;
-        }
+        // The replica body renderer is the exact surface 0x70 writes (src/EtgMultiplayerBosses.cs:465); the
+        // EnemyState.visible field belongs to the pose lane and never carries the boss body bit.
+        row.body = bpDrReplica != null && !bpDrReplica.IsGone && BpDrBodyOn(bpDrReplica) ? 1 : 0;
+        row.introDummyId = BpDrClientChildSpriteId("IntroDummy");
+        row.transitionDummyId = BpDrClientChildSpriteId("TransitionDummy");
+        row.camZoom = BpDrCameraZoom();
+        row.fade = BpDrFade();
+        row.ambient = BpDrAmbientLight();
         BpDrSampleClientChannels(row);
         if (bpDrClientRows.Count < BpDrMaxSamples) bpDrClientRows.Add(row);
         else bpDrSampleDrops++;
@@ -843,6 +862,11 @@ public sealed partial class RealPlayProbe
         if (row.body == 0) bpDrIntroBodyHiddenFrames++;
         if (row.neck == 0 && row.wings == 0 && row.armLeft == 0 && row.armRight == 0) bpDrIntroLimbsHiddenFrames++;
         if (row.introDummy == 1 && row.introClip == "intro") bpDrIntroDummyIntroSeen = true;
+        if (row.introDummy == 1)
+        {
+            bpDrIntroDummyOnFrames++;
+            if (row.introDummyId >= 0) bpDrIntroDummyIds.Add(row.introDummyId);
+        }
         if (row.transitionClip == "roar") bpDrTransitionRoarSeen = true;
         if (row.transitionClip == "idle") bpDrTransitionIdleSeen = true;
         if (row.camZoom > bpDrIntroCameraZoomMax) bpDrIntroCameraZoomMax = row.camZoom;
@@ -967,6 +991,12 @@ public sealed partial class RealPlayProbe
         if (row.clientStreams > bpDrClientIntroStreamsMax) bpDrClientIntroStreamsMax = row.clientStreams;
         if (row.clientParts > bpDrClientIntroPartsMax) bpDrClientIntroPartsMax = row.clientParts;
         if (row.body == 1) bpDrClientIntroBodyFrames++;
+        if (row.body == 0 && bpDrReplica != null && !bpDrReplica.IsGone) bpDrClientIntroBodyOffFrames++;
+        if (row.introDummyId >= 0)
+        {
+            bpDrClientIntroDummyOnFrames++;
+            bpDrClientIntroDummyIds.Add(row.introDummyId);
+        }
         if (row.running == 1) bpDrClientIntroRunningFrames++;
         if (row.camZoom > bpDrClientIntroZoomMax) bpDrClientIntroZoomMax = row.camZoom;
         if (row.camZoom >= 0f && row.camZoom < bpDrClientIntroZoomMin) bpDrClientIntroZoomMin = row.camZoom;
@@ -1016,6 +1046,13 @@ public sealed partial class RealPlayProbe
         if (row.clientParts > 0) bpDrClientNearDeathDummyFrames++;
         float crack = BpDrReplicaCrack();
         if (crack > bpDrClientCrackMax) bpDrClientCrackMax = crack;
+        // #92 G1: the near-death white flash and the crackton ambient lift ride 0xBB KindFade/KindAmbient.
+        if (row.fade >= 0f && row.fade < bpDrClientNearDeathFadeMin) bpDrClientNearDeathFadeMin = row.fade;
+        if (row.ambient >= 0f)
+        {
+            if (bpDrClientAmbientMin < 0f || row.ambient < bpDrClientAmbientMin) bpDrClientAmbientMin = row.ambient;
+            if (row.ambient > bpDrClientAmbientMax) bpDrClientAmbientMax = row.ambient;
+        }
     }
 
     private void BpDrAccumulateDeathClient(BpDrRow row)
@@ -1129,6 +1166,56 @@ public sealed partial class RealPlayProbe
         if (bpDrActor == null) return 0;
         try { return bpDrActor.GetComponentsInChildren<tk2dBaseSprite>(true).Length; }
         catch (Exception) { return 0; }
+    }
+
+    // The 0xAD child map is keyed by wire id and carries one view per authored child, so the client can
+    // report the exact sprite id its own IntroDummy/TransitionDummy view shows.
+    private int BpDrClientChildSpriteId(string pathNeedle)
+    {
+        try
+        {
+            IDictionary children = BpDrFieldDictionary(BpDrChildrenField);
+            if (children == null) return -1;
+            int id = bpDrClientEntryId >= 0 ? bpDrClientEntryId : BpDrClientId();
+            if (id < 0 || !children.Contains(id)) return -1;
+            IDictionary parts = Member<IDictionary>(children[id], "parts");
+            if (parts == null) return -1;
+            foreach (DictionaryEntry part in parts)
+            {
+                string path = Member<string>(part.Value, "path");
+                if (String.IsNullOrEmpty(path)) continue;
+                if (path.IndexOf(pathNeedle, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                tk2dBaseSprite sprite = Member<tk2dBaseSprite>(part.Value, "sprite");
+                if (sprite != null) return sprite.spriteId;
+                return Member<int>(part.Value, "spriteId");
+            }
+        }
+        catch (Exception) { }
+        return -1;
+    }
+
+    private static string BpDrIds(HashSet<int> ids)
+    {
+        List<int> sorted = new List<int>(ids);
+        sorted.Sort();
+        return String.Join(",", sorted.ConvertAll(v => v.ToString(CultureInfo.InvariantCulture)).ToArray());
+    }
+
+    private static int BpDrAnimatorSpriteId(tk2dSpriteAnimator animator)
+    {
+        try
+        {
+            if (animator == null) return -1;
+            tk2dBaseSprite sprite = animator.GetComponent<tk2dBaseSprite>();
+            return sprite == null ? -1 : sprite.spriteId;
+        }
+        catch (Exception) { return -1; }
+    }
+
+    private static float BpDrAmbientLight()
+    {
+        try { return RenderSettings.ambientLight.r; }
+        catch (Exception) { return -1f; }
     }
 
     private float BpDrReplicaCrack()
@@ -1383,6 +1470,7 @@ public sealed partial class RealPlayProbe
                  "placeableInvariantSeen", bpDrPlaceableInvariantSeen,
                  "placeableInvariantAfter", bpDrPlaceableInvariantAfter,
                  "cameraZoomMin", bpDrIntroCameraZoomMin,
+                "introDummyIds", BpDrIds(bpDrIntroDummyIds), "introDummyOnFrames", bpDrIntroDummyOnFrames,
                 "introRoomBoundByDriver", bpDrIntroRoomBoundByDriver,
                 "engagementStagedByDriver", bpDrEngagementStagedByDriver);
             BpDrCheck("hostIntro", bpDrIntroTriggerFrame >= 0 && bpDrIntroRunningSeen,
@@ -1395,6 +1483,8 @@ public sealed partial class RealPlayProbe
                 "the authored TransitionDummy played its own 'roar' clip");
             BpDrCheck("hostIntro", bpDrTransitionIdleSeen,
                 "the authored TransitionDummy settled on its own 'idle' clip");
+            BpDrCheck("hostIntro", bpDrIntroDummyIds.Count >= 2,
+                "the authored IntroDummy advanced through at least two sprite ids: ids=" + BpDrIds(bpDrIntroDummyIds));
             BpDrCheck("hostIntro", bpDrIntroBodyHiddenFrames > 0,
                 "the body renderer stayed hidden through the entrance: " + bpDrIntroBodyHiddenFrames + " frame(s)");
             BpDrCheck("hostIntro", bpDrIntroLimbsHiddenFrames > 0,
@@ -1434,7 +1524,10 @@ public sealed partial class RealPlayProbe
                 "streams", bpDrClientIntroStreamsMax, "partsMax", bpDrClientIntroPartsMax,
                 "visibleMax", bpDrClientIntroVisibleMax, "particleMax", bpDrClientIntroParticleMax,
                 "runningFrames", bpDrClientIntroRunningFrames, "bodyFrames", bpDrClientIntroBodyFrames,
+                "bodyOffFrames", bpDrClientIntroBodyOffFrames,
                 "zoomMax", bpDrClientIntroZoomMax, "zoomMin", bpDrClientIntroZoomMin,
+                "introDummyIds", BpDrIds(bpDrClientIntroDummyIds),
+                "introDummyOnFrames", bpDrClientIntroDummyOnFrames,
                 "childrenMax", bpDrClientChildrenMax,
                 "ended", bpDrClientIntroEnded, "entryId", bpDrClientEntryId,
                 "entrySeen", bpDrClientEntrySeen, "actorSeen", bpDrClientActorSeen);
@@ -1447,15 +1540,27 @@ public sealed partial class RealPlayProbe
                 "the 0xBB frames carried the native hand-poof/particle parts: partsMax=" + bpDrClientIntroPartsMax);
             BpDrCheck("clientIntro", bpDrClientIntroVisibleMax > 0,
                 "at least one 0xBB part was visible on the client: visibleMax=" + bpDrClientIntroVisibleMax);
-            BpDrCheck("clientIntro", bpDrClientIntroParticleMax > 0,
-                "the authored ThirdEye particle roots reached the client: particleMax=" + bpDrClientIntroParticleMax);
-            // 0x70 (running/body/zoom) is replayed by the product only for the Gull entrance
-            // (src/EtgMultiplayerBosses.cs:199-233); the Dragun client gets the 0xBB/0xAD channels instead.
-            BpDrUnobserved("clientIntro", "the 0x70 running/body/camera-mirror bits",
-                "UNCOVERED(product-gap:client-boss-intro-gull-only) -- the product does not replay the Dragun"
-                + " intro frame on clients; runningFrames=" + bpDrClientIntroRunningFrames
-                + " bodyFrames=" + bpDrClientIntroBodyFrames
-                + " zoomMin=" + BpDrNum(bpDrClientIntroZoomMin));
+            // The ThirdEye roots belong to the advanced Dragun: DraGunThirdEyeController only exists on
+            // AdvancedDraGun/GreenEye and the normal DraGun prefab carries no ParticleSystem at all, so
+            // this reading stays a #93 diagnostic and can never be an assertion of this ticket.
+            bpDrCaseCells["intro"]["thirdEyeParticleMax"] = bpDrClientIntroParticleMax;
+            // 0x70 writes the body bit, outline, height, colour, sprite offset and camera zoom for every
+            // boss (src/EtgMultiplayerBosses.cs:200 host sampling, :462-506 client apply, :545-564 zoom and
+            // health bar); only the stand-in entrance sprite, gun and feather burst are Gull-specific
+            // (:592-612, :793-851). The earlier "Gull-only" claim was a measurement error: the client
+            // sample read EnemyState.visible (the pose-lane field) instead of the replica body renderer.
+            BpDrCheck("clientIntro", bpDrClientIntroBodyOffFrames > 0,
+                "the client replica body renderer followed the 0x70 body bit (hidden through the entrance): "
+                + bpDrClientIntroBodyOffFrames + " frame(s)");
+            BpDrCheck("clientIntro", bpDrClientIntroZoomMin >= 0.70f && bpDrClientIntroZoomMin <= 0.80f,
+                "the client camera reached the mirrored 0.75 entrance zoom: min=" + BpDrNum(bpDrClientIntroZoomMin)
+                + " max=" + BpDrNum(bpDrClientIntroZoomMax));
+            BpDrCheck("clientIntro", bpDrClientIntroDummyIds.Count >= 2 && bpDrClientIntroDummyOnFrames > 0,
+                "the client IntroDummy advanced through its own sprite sequence: ids="
+                + BpDrIds(bpDrClientIntroDummyIds) + " frames=" + bpDrClientIntroDummyOnFrames);
+            if (bpDrClientIntroDummyIds.Count == 0)
+                BpDrUnobserved("clientIntro", "the client IntroDummy sprite id",
+                    "the 0xAD child map exposed no IntroDummy view for this replica");
             BpDrCheck("clientIntro", bpDrClientChildrenMax > 0,
                 "the 0xAD child lane mirrored the Dragun children to the client: parts=" + bpDrClientChildrenMax);
             if (bpDrClientIntroPartsMax == 0)
@@ -1502,9 +1607,11 @@ public sealed partial class RealPlayProbe
                 "crackMax", bpDrClientCrackMax, "pathSample", bpDrClientPaths.ToString());
             BpDrCheck("clientCombat", bpDrClientChildrenParts > 0,
                 "the 0xAD replica carried the Dragun children in combat: " + bpDrClientChildrenParts + " part(s)");
-            BpDrUnobserved("clientCombat", "the 0x70 replica body bit",
-                "UNCOVERED(product-gap:client-boss-intro-gull-only) -- no 0x70 body replay for Dragun clients;"
-                + " bodyFrames=" + bpDrClientCombatBodyFrames);
+            // Same 0x70 generic body bit as the entrance (src/EtgMultiplayerBosses.cs:465 applies it on the
+            // client for every boss); this is a positive replay check, not an uncovered gap.
+            BpDrCheck("clientCombat", bpDrClientCombatBodyFrames > 0,
+                "the client replica body renderer followed the 0x70 body bit in combat: "
+                + bpDrClientCombatBodyFrames + " frame(s)");
             if (bpDrClientChildrenParts == 0)
                 BpDrUnobserved("clientCombat", "the 0xAD replica children",
                     "no applied child map for this replica inside the combat window");
@@ -1564,10 +1671,27 @@ public sealed partial class RealPlayProbe
             bpDrCaseCells["near-death"] = ChancebulonObject(
                 "replicaSeen", bpDrReplica != null, "bodyOffFrames", bpDrClientNearDeathBodyOffFrames,
                 "crackMax", bpDrClientCrackMax, "dummyFrames", bpDrClientNearDeathDummyFrames,
-                "childrenMax", bpDrClientChildrenMax);
-            BpDrUnobserved("clientNearDeath", "the 0x70 body-hidden bit",
-                "UNCOVERED(product-gap:client-boss-intro-gull-only) -- no 0x70 replay for Dragun clients;"
-                + " bodyOffFrames=" + bpDrClientNearDeathBodyOffFrames);
+                "childrenMax", bpDrClientChildrenMax,
+                "fadeMin", bpDrClientNearDeathFadeMin,
+                "ambientMin", bpDrClientAmbientMin, "ambientMax", bpDrClientAmbientMax);
+            // Same generic 0x70 body bit as the entrance (src/EtgMultiplayerBosses.cs:465); this is a
+            // positive replay check, not an uncovered gap.
+            BpDrCheck("clientNearDeath", bpDrClientNearDeathBodyOffFrames > 0,
+                "the client replica body renderer followed the 0x70 body bit (hidden): "
+                + bpDrClientNearDeathBodyOffFrames + " frame(s)");
+            // #92 product work: the near-death white flash and the crackton ambient lift ride the 0xBB
+            // KindFade/KindAmbient records (src/EtgMultiplayerDragunIntroWire.cs, ...Visual.cs); before
+            // that lane existed the client kept Pixelator.fade and RenderSettings.ambientLight untouched.
+            BpDrCheck("clientNearDeath", bpDrClientNearDeathFadeMin >= 0f && bpDrClientNearDeathFadeMin <= 0.25f,
+                "the native near-death white flash reached the client: fadeMin="
+                + BpDrNum(bpDrClientNearDeathFadeMin));
+            BpDrCheck("clientNearDeath",
+                bpDrClientAmbientMin >= 0f && bpDrClientAmbientMax > bpDrClientAmbientMin + 0.1f,
+                "the crackton ambient lift reached the client: min=" + BpDrNum(bpDrClientAmbientMin)
+                + " max=" + BpDrNum(bpDrClientAmbientMax));
+            BpDrCheck("clientNearDeath", bpDrClientNearDeathDummyFrames > 0,
+                "the 0xBB lane stayed live on the client through the conversion: "
+                + bpDrClientNearDeathDummyFrames + " frame(s)");
             BpDrCheck("clientNearDeath", bpDrClientCrackMax >= 0.5f,
                 "the crackton material reached the client replica through 0xAD: crackMax="
                 + BpDrNum(bpDrClientCrackMax));

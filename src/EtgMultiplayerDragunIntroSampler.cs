@@ -32,6 +32,16 @@ namespace EtgMultiplayer
         // never the entire actor subtree already owned by B6.
         public DragunIntroWire.Frame Sample(ushort enemy, IEnumerable<GameObject> roots, bool completed)
         {
+            return Sample(enemy, roots, completed, null);
+        }
+
+        // `screen` carries the host-native near-death screen snapshot (0..2 records). It is
+        // only ever produced by SampleScreen inside the near-death window, so a caller that
+        // does not drive a Dragun conversion keeps passing null and the lane is byte-identical
+        // to the version without screen records.
+        public DragunIntroWire.Frame Sample(ushort enemy, IEnumerable<GameObject> roots, bool completed,
+            DragunIntroWire.Part[] screen)
+        {
             List<DragunIntroWire.Part> parts = new List<DragunIntroWire.Part>();
             var represented = new HashSet<Renderer>();
             var sampled = new HashSet<tk2dBaseSprite>();
@@ -94,6 +104,16 @@ namespace EtgMultiplayer
                 }
             }
 
+            if (!completed && screen != null)
+            {
+                for (int i = 0; i < screen.Length; i++)
+                {
+                    if (screen[i] == null) continue;
+                    parts.Add(screen[i]);
+                    alive = true;
+                }
+            }
+
             DragunIntroWire.Frame frame = new DragunIntroWire.Frame();
             frame.Enemy = enemy;
             if (++sequence == 0) ++sequence;
@@ -151,16 +171,66 @@ namespace EtgMultiplayer
             parts.Add(part);
         }
 
-        // Stable per-frame ids: sprite part id is its index into the identity list
-        // (appended on first sight) offset by one; particle ids share the same list so
-        // the two kinds never collide.
+        // Stable per-frame ids: ids 1/2 are reserved for the fixed screen records, so a
+        // sprite/particle identity starts at 3. Ids are otherwise the index into the
+        // identity list (appended on first sight); both kinds share the list so they never
+        // collide.
         private uint StableId(object owner)
         {
             for (int i = 0; i < identities.Count; i++)
-                if (object.ReferenceEquals(identities[i], owner)) return (uint)(i + 1);
-            if (identities.Count >= DragunIntroWire.MaxParts) return 0;
+                if (object.ReferenceEquals(identities[i], owner)) return (uint)(i + 3);
+            if (identities.Count + 2 >= DragunIntroWire.MaxParts) return 0;
             identities.Add(owner);
-            return (uint)identities.Count;
+            return (uint)(identities.Count + 2);
+        }
+
+        // Host: snapshot the native screen state that only the Dragun near-death conversion
+        // writes (decompiled/DraGunController.cs:421,439 white flashes;
+        // decompiled/DragunCracktonMap.cs:42-58 ambient lift). Outside the window this returns
+        // null so the lane never competes with the 0xAF death view or unrelated screen fades.
+        public DragunIntroWire.Part[] SampleScreen(AIActor actor)
+        {
+            if (actor == null) return null;
+            DraGunController controller = actor.GetComponent<DraGunController>();
+            if (controller == null || (!controller.IsNearDeath && !controller.IsTransitioning)) return null;
+            var parts = new List<DragunIntroWire.Part>(2);
+            Color ambient = RenderSettings.ambientLight;
+            DragunIntroWire.Part screenAmbient = new DragunIntroWire.Part();
+            screenAmbient.Kind = DragunIntroWire.KindAmbient;
+            screenAmbient.Id = DragunIntroWire.ScreenAmbientId;
+            screenAmbient.Flags = 1;
+            screenAmbient.Collection = 1u;
+            screenAmbient.X = ambient.r;
+            screenAmbient.Y = ambient.g;
+            screenAmbient.Z = ambient.b;
+            screenAmbient.Angle = 0f;
+            try
+            {
+                Dungeonator.RoomHandler room = actor.ParentRoom;
+                if (room != null && room.area != null && room.area.runtimePrototypeData != null
+                    && room.area.runtimePrototypeData.usesCustomAmbient) screenAmbient.Angle = 1f;
+            }
+            catch (Exception) { }
+            parts.Add(screenAmbient);
+            Pixelator pixelator = Pixelator.HasInstance ? Pixelator.Instance : null;
+            // FadeColor reads the fade material; a low shader-quality client has none, and the
+            // getter is unguarded, so the material is the liveness test for this record.
+            if (pixelator != null && pixelator.FadeMaterial != null)
+            {
+                DragunIntroWire.Part screenFade = new DragunIntroWire.Part();
+                screenFade.Kind = DragunIntroWire.KindFade;
+                screenFade.Id = DragunIntroWire.ScreenFadeId;
+                screenFade.Flags = 1;
+                screenFade.Collection = 1u;
+                screenFade.X = pixelator.fade;
+                Color fade = pixelator.FadeColor;
+                screenFade.Y = fade.r;
+                screenFade.Z = fade.g;
+                screenFade.Angle = fade.b;
+                screenFade.ScaleX = fade.a;
+                parts.Add(screenFade);
+            }
+            return parts.ToArray();
         }
     }
 }

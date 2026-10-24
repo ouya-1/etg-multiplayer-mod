@@ -14,6 +14,16 @@ namespace EtgMultiplayer
         public const int HeaderSize = 20, RecordSize = 64, PerPacket = 17, MaxParts = 255;
         public const byte End = 1;
         public const byte KindSprite = 0, KindParticle = 1;
+        // #92 G1: the near-death conversion's native screen state (white flash and the
+        // crackton ambient lift) is not carried by any other lane, so it rides this one.
+        // Both records are scalar snapshots of host-native state (no gameplay data):
+        //   KindAmbient: X/Y/Z = RenderSettings.ambientLight RGB, Angle = room usesCustomAmbient.
+        //   KindFade:    X = Pixelator.fade (1 clear .. 0 covered), Y/Z/Angle = Pixelator.FadeColor RGB,
+        //                ScaleX = its alpha. The client writes exactly those native fields, so the
+        //                replay is the same value stream Pixelator.OnRenderImage already consumes.
+        public const byte KindAmbient = 2, KindFade = 3;
+        // Fixed ids so a screen record never collides with a sprite/particle identity.
+        public const ushort ScreenAmbientId = 1, ScreenFadeId = 2;
         public const string ParticleKeyPrefix = "particle/";
         public sealed class Part
         {
@@ -107,7 +117,8 @@ namespace EtgMultiplayer
             {
                 int at = HeaderSize + i * RecordSize;
                 byte kind = packet[at + 3];
-                if (kind != KindSprite && kind != KindParticle) return false;
+                if (kind != KindSprite && kind != KindParticle && kind != KindAmbient && kind != KindFade)
+                    return false;
                 ushort sprite = BitConverter.ToUInt16(packet, at + 4);
                 if (!ids.Add(BitConverter.ToUInt16(packet, at)) || (packet[at + 2] & ~31) != 0
                     || BitConverter.ToUInt16(packet, at + 6) != 0
@@ -116,6 +127,18 @@ namespace EtgMultiplayer
                     && (sprite != 0 || !Finite(BitConverter.ToSingle(packet, at + 36))
                         || BitConverter.ToSingle(packet, at + 36) < 0f
                         || BitConverter.ToSingle(packet, at + 44) != 0f)) return false;
+                // Screen records carry no sprite identity and no stray tail bytes:
+                // KindAmbient keeps only X/Y/Z (ambient RGB) and Angle (usesCustomAmbient 0/1);
+                // KindFade keeps X (fade), Y/Z/Angle (colour RGB) and ScaleX (colour alpha).
+                if (kind == KindAmbient || kind == KindFade)
+                {
+                    if (sprite != 0 || BitConverter.ToSingle(packet, at + 44) != 0f) return false;
+                    if (kind == KindAmbient
+                        && (BitConverter.ToSingle(packet, at + 28) != 0f || BitConverter.ToSingle(packet, at + 32) != 0f)) return false;
+                    if (kind == KindFade
+                        && (BitConverter.ToSingle(packet, at + 32) != 0f || BitConverter.ToSingle(packet, at + 36) != 0f
+                            || BitConverter.ToSingle(packet, at + 40) != 0f)) return false;
+                }
                 for (int n = 12; n <= 44; n += 4)
                     if (!(kind == KindParticle && n == 40)
                         && !Finite(BitConverter.ToSingle(packet, at + n))) return false;

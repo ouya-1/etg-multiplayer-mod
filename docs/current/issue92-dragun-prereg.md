@@ -1,0 +1,415 @@
+# #92 枪龙 High Dragun（普通/濒死心脏形态与裂纹死亡）表现同步 — a2 定位与计划（PREREG）
+
+| 项 | 值 |
+|---|---|
+| Issue | Gitea #92（attempt a2，执行 lane `hephaestus-92-a2`；a1 已回收、旧候选作废） |
+| 工作树 | `G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\.claude\worktrees\92-a2` |
+| 分支 | `wt/92-a2`（本 lane 唯一写分支） |
+| 计划基线 | `2302016`（本 lane 提交，rebase 到 main **a081604** 之上，epoch 10；rebaseline 链 a6b820f→de8a41c→89bf7d2→a081604） |
+| 基线状态 | main 含 #84 的 20 个 src WIP（用户授权合入，**#84 未验收、票仍 open**）与 #82 的 `src/EtgMultiplayerBeholsterChildren.cs`（BUILD-OK） |
+| 上游 | sisyphus（计划/签章/合入协调），minos（tests 签章），prometheus（原生执行，独占窗口） |
+| 本 lane 边界 | 定位 + 计划 → 产品实现 + 离线测试 + 合规夹具规划；不部署、不启动游戏、不跑原生、不合并、不改票面、不联系他人 |
+| 状态行 | `L92 | minos PASS(已按 7 条做文本修正)+G1'通过 | patchHash8 6091bc6a / 55,124 B / 12 文件 | 需要:签章/原生 | epoch_ack:10 | 阻塞:原生冻结 + #86 -CompileOnly 门` |
+
+> **基线声明（随证据保留）**：本计划基线含未验收的 #84 WIP（票仍 open）。若 #84 被判失败/回退，本计划中引用 `src/EtgMultiplayerBosses.cs`/`src/EtgMultiplayerMod.cs` 现状的行号需按当时 main 重新核对；产品改动只依赖 Dragun 原生组件与既有 0x70/0xAD/0xBB/0xAF 通道，不依赖 #84 的 Meduzi 专用分支。
+>
+> **候选身份口径**：本仓库构建不可按字节复现（同一源码两次构建 DLL 字节/sha256 不同）。候选身份只记录 **构建时刻 + HEAD + rsp sha256** 三元组；DLL sha256 只记为该次构建事实，不宣称可复现。
+
+---
+
+## 0. 冻结令与合规夹具（2026-10-25，立即生效）
+
+> sisyphus 转达 Lead 全量冻结：**所有原生窗冻结**（含已排队的 GO），直到夹具合规门通过。现有 `tests/RealPlayBossPresentationDragun.cs` 的 `AIActor.Spawn` 直生成行（**原 `:301`、现值 `:313`**）**不合规**，不得作为 #92 原生证据，也不得据此判产品 PASS/FAIL 或开窗。
+>
+> 本 lane 立即停止任何原生计划/排期；产品实现与离线测试照常推进（不占窗）。原生证据必须改用 `tests/fixtures/boss-presentation-dragun-room/` 的合规路线（见 3.2.D），等 #86 route 基础设施落地后接入。
+
+---
+
+## 1. 定位（只读证据）
+
+定位来源限定为：`decompiled/`（反编译运行时）+ 当前 main 的 `src/**` + 本票范围 + 只读 UnityPy 资源检查。未读取旧会话任务文档、旧计划、旧证据或旧候选分支。
+
+### 1.1 触发与入场链（普通 DraGun，`isAdvanced=false`）
+
+| 事实 | 证据 |
+|---|---|
+| 触发入口是房间里的 `BossTriggerZone`：玩家刚体进入 → `ObjectVisibilityManager.ChangeToVisibility(CURRENT)` → `GenericIntroDoer.TriggerSequence(enterer)` | `decompiled/BossTriggerZone.cs:33-59`（:53-54） |
+| `GenericIntroDoer` 由房间注册 `ConfigureOnPlacement`（`room.Entered += PlayerEntered`），`TriggerType.PlayerEnteredRoom` 直接触发；`TriggerSequence` 只启动 `FrameDelayedTriggerSequence`（先做同房间其它 boss 的 `m_isRunning` 互斥检查） | `decompiled/GenericIntroDoer.cs:512-516,518-529,532-535,537-555` |
+| 具体入场：`PlayerWalkedIn` 打开 `IntroDummy`、关 `TransitionDummy`、关本体 renderer、关 Neck/Wings/LeftArm/RightArm、`SealRoom`、启动 `RunEmbers` | `decompiled/DraGunIntroDoer.cs:44-66` |
+| `RunEmbers` 从房间取 `DraGunRoomPlaceable`（`GetComponentsAbsoluteInRoom<DraGunRoomPlaceable>()[0]`）并开关 `UseInvariantTime`，直到 `m_isFinished` | `decompiled/DraGunIntroDoer.cs:68-77` |
+| `StartIntro` 把 `IntroDummy`/`TransitionDummy` 加入 animator 列表并跑 `DoIntro`：`intro` → 关 IntroDummy/开 TransitionDummy → `roar` → `idle` → `DraGunController.ModifyCamera(true)` → `m_isFinished` | `decompiled/DraGunIntroDoer.cs:79-103` |
+| `EndIntro`：关两个 dummy、恢复本体 renderer 与四体、`aiAnimator.EndAnimation()`、`ModifyCamera(true)`、`BlockPitTiles(true)`、`HasDoneIntro=true` | `decompiled/DraGunIntroDoer.cs:105-120` |
+| `BlockPitTiles` 遍历房间格把 `CellType.PIT` 的 `IsPlayerInaccessible` 写入 | `decompiled/DraGunController.cs:385-405` |
+
+### 1.2 濒死（心脏形态）与裂纹死亡链
+
+| 事实 | 证据 |
+|---|---|
+| 濒死转换 `ConvertToNearDeath`：`IsVulnerable=false`、`IsNearDeath=true`、**白闪** `Pixelator.FadeToColor(0.01f, white)`、`InterruptAndDisable`、清敌方弹幕、`PreventPausing=true`、**关全部 renderer**、head `OverrideDesiredPosition` 偏移、白色反向淡入 `FadeToColor(1f, white, reverse:true)`、切 `DragunTwo` 音乐、`TransitionDummy` `hit_react`→`roar`（期间 `ConvertToCrackton`）→`blank`、恢复 renderer、`minimumHealth=0`、收窄 `DamageableColliders` | `decompiled/DraGunController.cs:417-472`（:421 白闪、:437 关 renderer、:439 反向淡入、:443-464 dummy 三段、:451 裂纹转换、:467-469 血量/受击面） |
+| 裂纹材质：`Start` 给子树每个 `tk2dSprite` 打开 `usesOverrideMaterial` 并按 `(collection, spriteId)` 绑定 `_CracksTex`；`ConvertToCrackton` 在 1.7 s 内抬 `_CharAmount`、再 0.7 s 抬 `_CrackAmount`，同时把 `RenderSettings.ambientLight` 与环境光插值到 (0.92,0.92,0.92)（`HandleAmbient`，2 s） | `decompiled/DragunCracktonMap.cs:15-34,36-40,42-58,60-85` |
+| `PreGold()` 只被**高级枪龙**转换路径调用（`advancedDraGun.GetComponent<DragunCracktonMap>().PreGold()`）⇒ 不在本票普通路线 | `decompiled/DragunController.cs:515`；`decompiled/DragunCracktonMap.cs:87-98` |
+| 死亡：`Start` 设 `ManualDeathHandling`、挂 `OnPreDeath`；`OnBossDeath` 关 behavior 并播 `Play_BOSS_dragun_thunder_01` | `decompiled/DraGunDeathController.cs:24-35,42-47` |
+| 死亡演出：`heart_burst` 动画+`PlayVfx` → `FadeToColor(0.75f, white, reverse:true)` → 关 renderer、开 `DeathDummy`、播 `die`、`_CrackAmount` 1→250（3 s）→ `_CrackBaseColor`→white（3 s）+ `_CrackAmount` 250→50000（3 s）→ `FadeToColor(0.5f, white)` → `ModifyCamera(false)`、`BlockPitTiles(false)` → 骨屑 `SpawnBones` | `decompiled/DraGunDeathController.cs:78-118`（:88-94、:95、:99-107、:109-113）；`LerpCrackEmission/LerpCrackColor` :49-76 |
+| 屏幕淡入的客户端权威是 `Pixelator.fade`（1=clear、0=全遮）与 `Pixelator.FadeColor`；`FadeToColor` 协程直接写这两个值 | `decompiled/Pixelator.cs:75,351-357,2651-2703`（shader 写入 :1926-1936） |
+
+### 1.3 真实资源身份（只读 UnityPy 实读）
+
+| 事实 | 证据 |
+|---|---|
+| 普通枪龙 prefab：`Assets/Data/Enemies/Bosses/DraGun.prefab`，`EnemyDatabase` 的 `myGuid=465da2bb086a4a88a803f79fe3a27677`；位于 bundle `EtG_Data/StreamingAssets/Assets/enemies_base_001` | UnityPy 实读（本会话）；同 bundle 另有 `DraGun_Knife`/`AdvancedDraGun`/`DraGun_Knife_Advanced` |
+| 普通 `DraGun` 子树 **0 个 ParticleSystem**；`AIAnimator.OtherVFX` 四组池：`heart_burst`/`hand_poof_left`/`hand_poof_right`/`heart_heal`，四个 VFX prefab 均为**无子节点**的叶子（`Transform,MeshFilter,MeshRenderer,tk2dSprite,tk2dSpriteAnimator,SpriteAnimatorKiller[,InvariantSpriteAnimator]`） | UnityPy 实读（本会话） |
+| `DraGunThirdEyeController` 只存在于 `AdvancedDraGun/GreenEye`（3 个 PS：`VFX_Gold_Dragun_Eye_Fire_Exhaust` + `_Interior` + `_Interior_rear`）⇒ **属 #93**，普通枪龙没有该组件、没有对应粒子根 | UnityPy 实读（本会话）；`decompiled/DraGunThirdEyeController.cs:29-61` |
+| 第 5 层 Boss 房间原型 `DraGunRoom01`（`category=3`=BOSS）与 `BossTable_05_Dragun` 在 bundle `shared_auto_001` | UnityPy 实读（本会话）；枚举 `decompiled/PrototypeDungeonRoom.cs:10-21` |
+
+### 1.4 客户端副本的实际承载（当前 main，HEAD 89bf7d2）
+
+| 事实 | 证据 |
+|---|---|
+| 客户端复制体 = `Instantiate(真实 prefab)` 后按白名单保留 MonoBehaviour（`tk2dBaseSprite`/`PlayParticleSystemDuringBossIntro`/`AdditionalBraveLight`）；`ParticleSystem`/`ParticleSystemRenderer` 是 Component 不是 MonoBehaviour ⇒ 若 prefab 有粒子根，副本上**仍会激活**（普通 DraGun 没有粒子根，故本票不涉及） | `src/EtgMultiplayerMod.cs:2396-2510`（unwrap :2414-2433、Instantiate :2440、白名单激活 :2449-2451） |
+| 0x70 boss 帧（通用，非 Gull 专属）：host 采样 `flags bit4 = actor.sprite.renderer.enabled`；client `actor.sprite.renderer.enabled = (flags&4)`，并写 outline/`HeightOffGround`/`color`/spriteOffset/`UpdateZDepth`/`localScale`/`DrawBossIntroActors`/`BossAnimSample` | host `src/EtgMultiplayerBosses.cs:200,229,232,234,244`；client `:462-506`；镜头/血条 :545-564 |
+| 0x70 的 **Gull 专属**部分只有：入场替身 sprite（flags&16）、gun（flags&32）、`flags&9==9` 的入场相位、羽毛爆 | `src/EtgMultiplayerBosses.cs:592-612,793-851` |
+| 客户端合成入场（对所有 boss）：`BeginClientBossIntro` 冻结 UI/暂停/镜头手动控制/`GameManager.IsBossIntro=true`，`EndClientBossIntro` 复原（不改时间轴） | `src/EtgMultiplayerBosses.cs:895-929,931-974` |
+| 0xAD boss children 白名单含 `DraGunIntroDoer`（⇒ IntroDummy/TransitionDummy/DeathDummy/Neck/Wings/手臂/Head 等全部子 sprite 都进镜像），死亡流式视图要求 `DraGunDeathController + DragunCracktonMap`；材质写 `_CharAmount/_CrackAmount/_CracksTex/_CrackBaseColor` | `src/EtgMultiplayerBossChildren.cs:59-77`（:67、:73-77）、:291-314（含裂纹 collection/纹理）、:332-336、:526-553（:547 `renderer.enabled = shown`） |
+| 0xBB 入场 VFX/粒子车道（Dragun 专用）：Header 20 / Record 64 / 每包 17 / MaxParts 255 / `KindSprite=0`/`KindParticle=1` | `src/EtgMultiplayerDragunIntroWire.cs:10-17,93-127`；采样/应用 `src/EtgMultiplayerDragunIntroSampler.cs:45+`、`...Visual.cs:157-199`；调用点 `src/EtgMultiplayerMod.cs:1634,1635,4637,4638,5970,6207` |
+| 0xAF 死亡视图**已经**在客户端保存/写入/复原 `Pixelator.fade` 与 `FadeColor` | `src/EtgMultiplayerBossDeathView.cs:122-167` |
+| 本体动画（clip/frame）由 0x10 姿态车道承载 | host `src/EtgMultiplayerMod.cs:3495-3576`；client `:4057-4146` |
+
+**缺口事实（本 lane 选定路径）**：`grep -n "FadeToColor|ambientLight|customAmbient" src/**` 在 HEAD **0 命中**（`EtgMultiplayerBossDeathView` 只直写 `Pixelator.fade/FadeColor`，不调 `FadeToColor`，也不碰环境光）。因此普通枪龙 **N3 濒死转场的白闪**（`DraGunController.cs:421,439`）与 **环境光抬升**（`DragunCracktonMap.cs:42-58`）在客机不会发生：客机不闪白、房间保持原亮度。死亡段的两次白闪已由 0xAF 覆盖，不重复实现。
+
+**同时确认的“非缺口”**（不得再声明为缺口）：`UNCOVERED(product-gap:client-boss-intro-gull-only)` 这一既有声明与 HEAD 不符——0x70 的 body/color/zoom/位置/血条对**所有** boss 都写（`Bosses.cs:462-506,545-564`），Gull 专属仅是入场替身 sprite+gun+羽毛；probe 之所以读到 `clientBodyFrames=0`，是因为它读的是 `EnemyState.visible`（姿态车道字段）而不是复制体的真实 renderer。
+
+### 1.5 本 lane 选择与不做项
+
+- **做**：
+  - **P1（证据修正，tests-only）**：删除错挂 #93 的三眼断言；把 0x70 的“Gull 专属”事实修正；把三处基于该错误事实的 `UNOBSERVED` 改成**真实双端判据**（客户端读复制体真实 renderer/镜头，而不是 `EnemyState.visible`）。
+  - **P2（产品缺口 G1）**：把**濒死转场的屏幕白闪与环境光**经既有 0xBB 车道补到客机（新增 `KindAmbient`/`KindFade` 两种记录，复用现有 0xBB 消息与 header，**不加新 opcode、Revision 仍为 139**），客户端按 `Pixelator.fade/FadeColor` + `RenderSettings.ambientLight` 重放并在视图销毁/清空时复原。
+- **不做（诚实边界）**：
+  - 三眼（`DraGunThirdEyeController`）：普通枪龙没有该组件/粒子根，属 #93（高级枪龙）。本 lane 不实现、不声明。
+  - 原生音频（`Play_BOSS_dragun_thunder_01`、`SwitchToDragunTwo`）：现有 authored-audio 通道不捕获 `AkSoundEngine.PostEvent` 直发，票保持 open。
+  - `BlockPitTiles` 的客户端等价（pit 阻挡属玩法态，不是表现）：只记录，不判。
+  - 骨屑 `SpawnBones`（`SpawnManager` 直发 debris）：本 lane 不镜像，按 G2 记账（不冒充通过）。
+  - Advanced 枪龙（`AdvancedDraGun*`、`PreGold`、`DraGunThirdEyeController`）：#93 范围，不外推。
+
+---
+
+## 2. N1–N5 × 六列矩阵（当前事实 / 本 lane 目标）
+
+图例：**已有** = 现有通道已承载；**改** = 本 lane 要改；**未覆盖** = 已知缺口、本 lane 不处理（票仍 open）；**不回归** = 本 lane 不改、只验证没坏；**N/A** = 原生该阶段没有该内容（给依据）。
+
+### 2.1 `boss-presentation/dragun-normal`
+
+| 阶段 | 本体动画 | 子对象/dummy | 粒子/材质 | 光照/屏幕 | 镜头/UI | 音频/音乐 |
+|---|---|---|---|---|---|---|
+| **N1 入场** | 已有：0x10 姿态；不回归 | 已有：0xAD 镜像 IntroDummy/TransitionDummy 与四体（`BossChildren.cs:291-314,526-553`）；不回归 | 已有：0xBB 承载 `hand_poof_*`/`heart_burst`（`DraGunIntroWire.cs:14-17`）；不回归 | N/A：原生入场不改环境光/不做屏幕淡入（`DraGunIntroDoer.cs:44-66,79-120` 无 FadeToColor/ambient 写入） | 已有：0x70 zoom/相位 + `BeginClientBossIntro`（`Bosses.cs:545-564,895-929`）；不回归 | 未覆盖：`Play_UI_boss_intro_01`/Boss Theme 直发（G2） |
+| **N2 战斗** | 已有：0x10；不回归 | 已有：0xAD（含 Head 跟随由子 sprite offset 体现）；不回归 | 已有：0xBB；材质 `_CrackAmount` 由 0xAD 写；不回归 | N/A：战斗段无屏幕效果 | 已有：0x70 血条/zoom；不回归 | 未覆盖：战斗直发音效（G2） |
+| **N3 濒死转换** | 已有：0x10 播放 `hit_react/roar/blank` 由 0xAD+0x10 体现；不回归 | 已有：0xAD 的 TransitionDummy shown/spriteId + 材质 | 已有：0xAD 的 `_CharAmount/_CrackAmount/_CracksTex`（`BossChildren.cs:332-336,526-553`）；不回归 | **改（G1）**：白闪 `FadeToColor(0.01f/1f, white)` + 环境光抬升（`DraGunController.cs:421,439`；`DragunCracktonMap.cs:42-58`）经 0xBB 新增 `KindFade`/`KindAmbient` 补到客机 | 已有：0x70；不回归 | 已有：`SwitchToDragunTwo` 未捕获（G2） |
+| **N4 裂纹死亡** | 已有：0x10；不回归 | 已有：0xAD 的 DeathDummy `die` + shown | 已有：0xAD 的 crack 斜坡（`_CrackAmount` 250/50000、`_CrackBaseColor`→white）+ 0xBB 的 `heart_burst` | 已有：0xAF 死亡视图写 `Pixelator.fade/FadeColor`（`BossDeathView.cs:122-167`）；**不重复** | 已有：0xAF/0x70 镜头复位；不回归 | 未覆盖：`Play_BOSS_dragun_thunder_01`（G2）；骨屑 `SpawnBones` 未覆盖（G2） |
+| **N5 退场/退役** | 已有：退役清理；不回归 | 已有：`DropBossChildren`/`ClearBossChildren` 销毁副本（`BossChildren.cs:607-638`，调用点 `Bosses.cs:1026`）；不回归 | 已有：0xBB dispose/clear（`EtgMultiplayerMod.cs:4637,4638`）；**改**：G1 新增的屏幕状态也在此复原 | **改（G1）**：视图销毁时复原 `Pixelator.fade/FadeColor` 与 `RenderSettings.ambientLight`（防残留） | 已有：`EndClientBossIntro`；不回归 | 未覆盖：无 |
+
+### 2.2 `boss-presentation/dragun-near-death`（心脏形态）
+
+| 阶段 | 本体动画 | 子对象/dummy | 粒子/材质 | 光照/屏幕 | 镜头/UI | 音频/音乐 |
+|---|---|---|---|---|---|---|
+| **N1 进入濒死** | 已有：0x10（`hit_react→roar→blank`）；不回归 | 已有：0xAD（TransitionDummy 三段 shown/spriteId） | 已有：0xAD 裂纹材质；已有：0xBB 池 VFX | **改（G1）**：同 2.1 N3 的白闪 + 环境光 | 已有：0x70；不回归 | 未覆盖：G2 |
+| **N2 心脏形态战斗（Weak 窗）** | 已有：0x10；不回归 | 已有：0xAD；不回归 | 已有：0xAD（crack 保持 1）；不回归 | N/A：Weak 窗内无新屏幕效果 | 已有：0x70；不回归 | 未覆盖：G2 |
+| **N3 濒死→可击杀** | 已有：0x10/0xAD；不回归 | 已有：0xAD；不回归 | 已有：0xAD；不回归 | N/A | 已有：0x70；不回归 | 未覆盖：G2 |
+| **N4 裂纹死亡** | 同 2.1 N4 | 同 2.1 N4 | 同 2.1 N4 | 已有：0xAF；不重复 | 已有：0xAF/0x70 | 未覆盖：G2 + 骨屑 |
+| **N5 退场/退役** | 同 2.1 N5（含 G1 复原） | 同 2.1 N5 | 同 2.1 N5 | **改（G1）**：复原 | 已有 | 未覆盖：无 |
+
+> 矩阵中“未覆盖”格不因本 lane 改动变绿；G2（原生直发音频/骨屑）需另立路径或由 sisyphus 裁定范围。
+
+---
+
+## 3. 计划（六项）
+
+### 3.1 允许路径（Allowed paths）
+
+1. `docs/current/issue92-dragun-prereg.md`（本文件）。
+2. 产品：`src/EtgMultiplayerDragunIntroWire.cs`（新增两种 kind）、`src/EtgMultiplayerDragunIntroCapture.cs`（采样屏幕状态）、`src/EtgMultiplayerDragunIntroSampler.cs`（采集主机 `Pixelator`/`RenderSettings` 状态）、`src/EtgMultiplayerDragunIntroVisual.cs`（客户端重放+复原）、`src/EtgMultiplayerDragunIntroTransport.cs`（视图生命周期挂钩）。
+3. 离线测试：`tests/DragunIntroWireTests.cs`（新增 kind 编解码/拒绝用例）、`tests/DragunIntroSamplerVisualTests.cs`（stub `Pixelator`/`RenderSettings` 的重放与复原）、`tests/test_dragun_intro_wire.ps1`/`tests/test_dragun_intro_sampler_visual.ps1`（运行入口，如需扩展）。
+4. 探针（tests-only，需 minos 签章）：`tests/RealPlayBossPresentationDragun.cs`（§4 三处改动 + 双端 IntroDummy 判据）。
+5. **合规夹具（规划；等 #86 route 基础设施，本轮不落盘）**：`tests/fixtures/boss-presentation-dragun-room/**`。
+6. 不写：`src/EtgMultiplayerBosses.cs`、`src/EtgMultiplayerBossChildren.cs`、`src/EtgMultiplayerMod.cs`、`src/EtgMultiplayerProtocol.cs`、`src/EtgMultiplayerBossDeathView.cs`、`src/EtgMultiplayerDragunBridge.cs`、`tests/RealPlayBossRoomEntry.cs`、`tests/RealPlayBossPresentationFixture.cs`、`tests/run_real_play_probe.ps1`、共享 runner/夹具、主树任何文件、他人分支、Gitea 票。
+
+### 3.2 write_files（逐文件改动点）
+
+**A. `src/EtgMultiplayerDragunIntroWire.cs`（新增两种记录，0xBB 不变）**
+
+- 常量：`KindAmbient = 2`、`KindFade = 3`（保留 `KindSprite=0`/`KindParticle=1` 语义与偏移）。
+- `KindAmbient` 记录：**`X,Y,Z` = 主机 `RenderSettings.ambientLight` 的 R/G/B 原值（float，不做量化）**；**`Angle` = `usesCustomAmbient`（0/1）**；`ScaleX/ScaleY/SpriteScaleX/SpriteScaleY/Height` = 0；`Sprite = 0`；`Collection=1`（满足现有非零校验）；记录内 byte 段 `R,G,B,A` **全 0**，`Valid` 不检查这四个 byte（量化会改线格式，明确不做）。
+- `KindFade` 记录：`X` = `Pixelator.fade`（0..1）；`Y,Z,Angle` = `Pixelator.FadeColor` 的 RGB；**`ScaleX` = `FadeColor.a`（允许非 0，不清零）**；`ScaleY/SpriteScaleX/SpriteScaleY/Height` = 0；`Sprite = 0`；`Collection=1`；byte 段 `R,G,B,A=0`。
+- `Valid()`：kind 白名单扩到 0..3；screen 类（2/3）**保留 `Sprite==0` 与 `Height(at+44)==0`**，**仅跳过粒子专属的 `SpriteScaleX>=0`**；`KindAmbient` 额外要求 `ScaleX(at+28)==0` 且 `ScaleY(at+32)==0`；`KindFade` 额外要求 `ScaleY(at+32)==0`、`SpriteScaleX(at+36)==0`、`SpriteScaleY(at+40)==0`（`ScaleX` 留给 `FadeColor.a`）；12..44 的 float 全须 finite、52..60 对非粒子记录必须全 0；`Finite`、`Collection!=0`、`Id` 唯一性照旧。
+- `Assembler.Accept()`：照现有偏移解析 2/3 的字段（不复用 `Age/Seed`）。
+- 约束：`MaxParts=255`、`PerPacket=17`、`RecordSize=64`、Header 20 字节 **全部不变**；`WireProtocol.Revision` 仍 139。
+
+**B. `src/EtgMultiplayerDragunIntroSampler.cs`（主机侧采样）**
+
+- `Sample(...)` 增加两个固定 id 记录（`KindAmbient`、`KindFade`），只在**濒死窗口**发送：仅当捕获的 actor 仍是玩家当前房间的 boss 且 `DraGunController.IsNearDeath || IsTransitioning`（或 `m_transitionDummy` 正在播 `roar`/`hit_react`）时附加；离开窗口不再送（避免覆盖 0xAF 死亡淡入与其它屏幕效果）。
+- 读值：`Pixelator.HasInstance ? Pixelator.Instance.fade : -1`、`Pixelator.Instance.FadeColor`、`RenderSettings.ambientLight`、房间 `area.runtimePrototypeData.usesCustomAmbient`；任何异常 → 该帧只送能读到的记录。
+- 有界诊断：每捕获对象最多 3 条 `DRAGUN-SCREEN sent fade=... ambient=...`（不打每帧）。
+
+**C. `src/EtgMultiplayerDragunIntroVisual.cs`（客机重放与复原）**
+
+- `ApplyAmbient(color, customAmbient)`：首次应用前保存 `RenderSettings.ambientLight`（每视图一份）；之后写 `RenderSettings.ambientLight = color`。
+- `ApplyFade(fade, color)`：首次应用前保存 `Pixelator.Instance.fade` 与 `FadeColor`；之后写 `Pixelator.Instance.fade = fade`、`FadeColor = color`（正是 `Pixelator.cs:1926-1936` 读取的字段，等价于原生 `FadeToColor` 的逐帧结果）。
+- 复原：`DisposeDragunIntroView`/`ClearDragunIntroStreams` 路径上把保存值写回（幂等、只复原本视图写过的值）。**让路范围收窄**：检测到 0xAF 死亡视图存在时**只对 `Pixelator.fade`/`FadeColor` 让路**（0xAF 拥有这两个值），**`RenderSettings.ambientLight` 照写**（0xAF 不碰全局环境光，已核实）；让路期间不写 fade、不同步释放 ambient 的保存值。
+- 不新增 MonoBehaviour、不改共享文件。
+
+**D. 合规夹具（只规划；等 #86 route 落地后接入）**
+
+- **不合规现状（禁止再用）**：`tests/RealPlayBossPresentationDragun.cs` 的 `AIActor.Spawn` 直生成行（**原 `:301`、现值 `:313`**；本 lane 不改该行）绕开“电梯直达 → 双端集合 → 真实 Boss 门”，自冻结令起不得作为 #92 证据（改为新夹具驱动）。
+- **目标夹具**：`tests/fixtures/boss-presentation-dragun-room/`，必须由 `tests/fixtures/boss-presentation-template/new_fixture.ps1` 生成（唯一合规范例 `tests/fixtures/boss-presentation-gorgun-room/`）：
+  `new_fixture.ps1 -BossSlug dragun -Issue 92 -BossGuid 465da2bb086a4a88a803f79fe3a27677 -TargetFloor 5 -ExpectedRoomName DraGunRoom01 -BossType Dragun -ObservationSeconds 180`
+  ⇒ `testId=boss-presentation-dragun-room`、`mode=native-elevator-direct-boss-room`、`bossType=Dragun`、`targetFloor=5`、`expectedRoom.name=DraGunRoom01`。
+- **参数证据**：`BossGuid=465da2bb086a4a88a803f79fe3a27677` = `Assets/Data/Enemies/Bosses/DraGun.prefab` 的 `EnemyDatabase.myGuid`（UnityPy 实读）；`DraGunRoom01` = `shared_auto_001` 内的 `PrototypeDungeonRoom`（`category=3`=BOSS，`decompiled/PrototypeDungeonRoom.cs:10-21`），同 bundle 有 `BossTable_05_Dragun` 证明第 5 层；`ObservationSeconds=180` 覆盖入场 + 战斗 + 濒死 + 死亡 + 退场。
+- **合规 7 条映射**：
+  - (a) 独立具名目录 + 模板生成；`issue-registration.md` 含精确 `test_id`。
+  - (b) `fixture.json` `mode=native-elevator-direct-boss-room`；生成的 `run.ps1` 强制该 mode，preview 固定 `transport=descend:warp-elevator`、`floorProgressionSwitches=(none)`、`normal-room-combat=false`、`characterAttack=unchanged`；不传 `-FloorProgression`。
+  - (c) 路径：原生电梯直达第 5 层 → A/B 电梯口集合（`RealPlayBossRoomEntry.Gather`）→ 真实 Boss 门；不 Spawn、不 WarpToPoint、不 Teleport、不清普通房、不打小怪、不跑 RunFloorProgression、不 pin。
+  - (d) 共享驱动保留原角色持枪/瞄准/移动/原生扳机与弹道伤害；observer 只加表现证据。
+  - (e) observer 默认 `INCOMPLETE`；到达/击杀/exit 0 都不算通过；同一时刻只跑一个窗。
+  - (f) 双端 `roomEntry` 收据：`roomName==DraGunRoom01`、`bossGuid==465da2…`、`normalRoomsCleared==0`、`pinUsed==false`、`forbidden==none`。
+  - (g) 双端收据同一目录（direct-first + layout preflight）。
+- **driverFiles 静态扫描（自判 NONCOMPLIANT）**：新夹具 driver 与 `run.ps1` 出现 `AIActor.Spawn`/`WarpToPoint`/`Teleport`/`DirectSpawn`/`goto` 立即标 `INVALID(fixture-noncompliant)`，不得开窗。
+- **route 不确定性**：默认 seed 在第 5 层是否选到 `DraGunRoom01` 未知（#86 决定）；若 #86 判定不可达，按 `NEEDS_NATIVE`/`UNCOVERED(route:dragun-normal-floor5)` 记账，不硬造、不改成直接 Spawn。
+
+### 3.3 watch_files（只读监视，不改）
+
+- `src/EtgMultiplayerBosses.cs`：`200,229,232,234,244`（host 0x70 采样）、`462-506`（client 通用应用）、`545-564`（zoom/血条）、`592-612,793-851`（Gull 专属）、`895-929,931-974`（合成入场）。
+- `src/EtgMultiplayerBossChildren.cs`：`59-77`（白名单闸门）、`291-314`（集合/裂纹纹理）、`332-336`（材质四属性）、`526-553`（client 应用）。
+- `src/EtgMultiplayerBossDeathView.cs:122-167`：0xAF 死亡淡入的保存/写入/复原（**只读；G1 必须让位**）。
+- `src/EtgMultiplayerMod.cs`：`1634,1635,4637,4638,5970,6207`（0xBB 调用/分发/校验）、`2396-2510`（复制体）、`3495-3576,4057-4146`（0x10 姿态车道）。
+- `src/EtgMultiplayerProtocol.cs:563`（Revision=139 不变）、`src/EtgMultiplayerDragunBridge.cs`（kind=7 环境态，只读）。
+- `tests/run_real_play_probe.ps1`、`tests/RealPlayProbe.cs`、`tests/RealPlayBossPresentationFixture.cs`、`tests/RealPlayBossRoomEntry.cs`、`tests/fixtures/boss-presentation-template/**`、`tests/fixtures/boss-presentation-gorgun-room/**`：共享 runner/夹具与唯一合规范例，只读。
+- `tests/RealPlayBossPresentationDragun.cs`：本 lane 的 tests-only 改动对象（见 §4），改动前先报清单给 sisyphus。
+- `decompiled/DraGunIntroDoer.cs`、`decompiled/DraGunController.cs`、`decompiled/DraGunDeathController.cs`、`decompiled/DragunCracktonMap.cs`、`decompiled/GenericIntroDoer.cs`、`decompiled/Pixelator.cs`：身份证据，只读。
+- main HEAD 由 sisyphus 推进时重新对齐（fetch + ff/rebase 按令），并复查上述落点行号。
+
+### 3.4 验收映射（每个单元格如何被证明）
+
+| 验收单元 | 证明方式（离线/原生） | 失败判据 |
+|---|---|---|
+| 合规门（先于任何产品判定） | 原生：新夹具 `boss-presentation-dragun-room` 的 a–g 全满足；driverFiles 静态扫描无绕过词；双端同一目录收据 | 任一不满足 ⇒ `INVALID(fixture-noncompliant)`，不得判产品 PASS/FAIL、不得开窗 |
+| `dragun-normal` N1：IntroDummy 双端一致 | 原生：A 端 `IntroDummy.spriteId`/active 采样集合 ⊇ B 端复制体 `IntroDummy.spriteId`/shown 集合（同一 intro 窗口），两边集合非空且 B 端至少 2 个不同 spriteId | B 端集合空或含 A 端没有的 id ⇒ 单元格失败 |
+| `dragun-normal` N1：0x70 本体隐藏/镜头 | 原生：intro 窗口内 B 端复制体 renderer 有 off 帧、B 端 `MainCameraController.OverrideZoomScale` 落到 0.75±0.05；与 A 端同窗同值 | B 端无 off 帧或 zoom 未落位 ⇒ 失败 |
+| `dragun-normal` N2：战斗本体保持 | 原生：B 端复制体 renderer on 帧 > 0；0xAD parts > 0 | 恒 off ⇒ 失败 |
+| `dragun-normal/near-death` N3：白闪 + 环境光（G1） | 离线：`DragunIntroWireTests` 编解码/拒绝 + `DragunIntroSamplerVisualTests` 的 stub 重放/复原；原生：濒死窗口内 B 端 `Pixelator.fade` 最小值 < 0.9 且之后回到 1，`RenderSettings.ambientLight.r` 相对窗口前抬升 > 0.1 | B 端 fade 恒定或环境光不变 ⇒ 失败（G1 未生效） |
+| `dragun-near-death` N1：进入濒死 | 原生：A 端 `IsNearDeath`/transition 采样存在；B 端 crack `_CrackAmount` ≥ 0.5（0xAD） | B 端 crack < 0.5 ⇒ 失败 |
+| `dragun-normal/near-death` N4：裂纹死亡 | 原生：A 端 `DeathDummy` `die` + crack 斜坡；B 端 crack ≥ 0.5、DeathDummy shown、0xAF 死亡视图出现且 fade 被压暗 | B 端无 crack 或无 fade ⇒ 失败 |
+| `dragun-normal/near-death` N5：退场复原 | 原生：B 端视图销毁后 `Pixelator.fade == 1`、`ambientLight` 回到窗口前值（±0.02）、无残留 staging | 残留 ⇒ 失败 |
+| 不回归（0xBB sprite/particle、0xAD children、0xAF 死亡、0x70） | 离线：既有 `test_dragun_intro_*`/`DragunBridgeTests`/`BossChildrenWireTests` 全绿；原生：N1/N2 既有格保持 | 任一既有格转红 ⇒ 回退 G1 |
+| 依赖/线格式 | 离线：`DragunIntroWireTests` 覆盖新 kind 的合法/越界/乱序；Revision=139 不变；RecordSize/PerPacket/MaxParts 不变 | 编译或单测失败 ⇒ 停止 |
+
+> 旧 `tests/RealPlayBossPresentationDragun.cs` 的 a1 收据（含 `bpDrClientIntroParticleMax` 判据）按本 PREREG §4 作废，不计入本表。
+
+### 3.5 原生豁免（Native exemption）
+
+**否，不申请豁免。** 理由：
+
+1. 这是玩家可见的同步表现（入场 dummy 序列、濒死白闪/环境光、裂纹死亡），必须在真第 5 层标准路线 2 人局按 N1–N5 与主机对照；离线只能证明线格式/重放逻辑，不能证明画面一致。
+2. 本 lane 按上游分工只做产品 + 离线测试 + 合规夹具规划；主线编译由 sisyphus，原生由 prometheus 独占窗口执行。当前全量原生冻结，本 lane 不排期、不开窗。
+3. Dragun 是第 5 层标准电梯 Boss，合规路线存在（`DraGunRoom01` 已在资源中确认）；因此不按 `UNCOVERED(route:*)` 记账，只等 #86 route 基础设施 + 冻结解除。
+
+### 3.6 依赖自检（含 base/fork 与共享注册点）
+
+| 检查项 | 结论 | 证据/说明 |
+|---|---|---|
+| 新 opcode / wire Revision | 无 | 复用 0xBB（`DragunIntroWire.Message=0xBB`），只加 `KindAmbient/KindFade`；`EtgMultiplayerProtocol.cs:563` Revision=139 不变 |
+| 0xBB 布局/上限 | 不变 | Header 20 / Record 64 / PerPacket 17 / MaxParts 255（`DragunIntroWire.cs:14`）；每帧只多 2 条记录 |
+| 共享注册点 | 不改 | `EtgMultiplayerMod.cs:5970` 分发与 `:6207` 校验走 `DragunIntroWire.Valid/Assembler`，不改签名；不加新消息号 |
+| 共享文件 | 不写 Bosses/BossChildren/Mod/Protocol/BossDeathView/DragunBridge | 避免 #93（Mod.cs）与 #82（BossChildren）冲突；0xAF 让位只读判断 |
+| 共享 runner/夹具 | 不改 `run_real_play_probe.ps1`/`RealPlayProbe.cs`/`RealPlayBossPresentationFixture.cs`/`RealPlayBossRoomEntry.cs` | 新夹具只由模板生成；待 #86 route 接入 |
+| base/fork 关系 | 本 lane 从 main `89bf7d2`（ff-only，含 #84 WIP + #82）切出，无提交 | HEAD=base=89bf7d2，仅工作树改动 |
+| 测试入口 | `test_dragun_intro_wire.ps1`、`test_dragun_intro_sampler_visual.ps1`、`test_dragun_intro_transport.ps1`、`test_dragun_intro_resources.ps1`、`test_dragun_bridge.ps1` | 离线可跑；不依赖游戏 |
+| 编译入口 | 本 lane 不常驻编译；提审前按 sisyphus 令跑 G1'（独立 gate worktree + `-BuildOnly`） | `build_and_run.ps1` 绑定脚本父目录=游戏根；工作树不能直接编译 |
+| 合规夹具依赖 | **#86 route 基础设施未落地** | 默认 seed 第 5 层是否 `DraGunRoom01` 未知；不可达则 `UNCOVERED(route:dragun-normal-floor5)` |
+| 不确定性 1：`Pixelator` 字段可写性 | `fade`/`FadeColor` 是 public 字段/属性（`Pixelator.cs:75,351-357`），`OnRenderImage` 每帧按 `fade` 写 shader（:1926-1936） | 若写字段不生效（被协程覆盖），改为只在无 `m_fadeLocked` 时写并记录；不通过则回退到「只同步环境光」并在回执声明半覆盖 |
+| 不确定性 2：与 0xAF 死亡视图冲突 | 0xAF 同一时刻也在写 `fade/FadeColor`，两者若同时写会打架 | G1 只在 `DraGunController.IsNearDeath/IsTransitioning` 的濒死窗口发；client 检测到 0xAF 视图存在即不写、只释放 |
+| 不确定性 3：20 Hz 采样白闪 | 0.01 s 的瞬时白闪在 20 Hz 采样下可能只被采到 1 帧 | 判据只要求「B 端 fade 最小 < 0.9 且回到 1」，不要求逐帧复刻；原生若首帧被跳过，改由 host 侧事件化（沿用 `KindFade` 记录，不加消息） |
+| 不确定性 4：环境光 8 位量化 | (0.92,0.92,0.92) 在 8 位下 1/255≈0.004，肉眼无差 | 原生判据用 > 0.1 的抬升幅度，不受量化影响 |
+| 不确定性 5：房间 `usesCustomAmbient` | `HandleAmbient` 同时写 `runtimePrototypeData`（`DragunCracktonMap.cs:52-54`） | G1 只镜像全局 `RenderSettings.ambientLight`；房间自定义环境光作为已知半覆盖写入回执（不声明满覆盖） |
+
+---
+
+## 4. 三处断言改动（改前/改后判据差异 + 为什么不是放宽）
+
+### 4.1 删除三眼断言（`tests/RealPlayBossPresentationDragun.cs:1450-1451`）
+
+- **改前**：`BpDrCheck("clientIntro", bpDrClientIntroParticleMax > 0, "the authored ThirdEye particle roots reached the client")`。
+- **改后**：删除该 `BpDrCheck`；`bpDrClientIntroParticleMax` 读数保留为诊断单元 `thirdEyeParticleMax`（与代码单元名一致），注释写明「普通 DraGun prefab 全子树 0 个 ParticleSystem，`DraGunThirdEyeController` 只在 `AdvancedDraGun/GreenEye`，三眼属 #93」。
+- **为什么不是放宽**：该断言在普通枪龙**恒不可能成立**（资源实读：`DraGun` 全子树 0 个 ParticleSystem；三眼组件只在 `AdvancedDraGun`）。保留它等于把 #93 的范围错挂到 #92，并把一个天生不可满足的条件当成必过项——删掉它是**修正错挂**，不是降低阈值。本票真正需要收敛的表现项（入场 dummy、裂纹材质、0x70 本体/镜头）在 §4.2/§4.3 反而被加强。
+
+### 4.2 新增双端 IntroDummy 一致性断言（替代原「单端存在性」）
+
+- **改前**：`clientIntro` 只有单端存在性（`streams>0`、`partsMax>0`、`visibleMax>0`、`childrenMax>0`），没有任何「B 端所示 == A 端所示」的判据。
+- **改后**（两边各采一份，交给收据比对/离线 checker）：
+  - A 端：intro 窗口内每帧读 `actor.transform.Find("IntroDummy")` 的 `tk2dBaseSprite.spriteId` 与 renderer.enabled，输出 `introDummyIds`（去重升序）与 `introDummyOnFrames`。
+  - B 端：同窗口读**产品 0xAD child view** 中 `path` 含 `IntroDummy` 那条的 `sprite.spriteId`（0xAD 才是产品对复制体的真实写入面；复制体可能没有 AIActor，`transform.Find` 在有/无 actor 两种窗口表现不一致），输出 `clientIntroDummyIds` 与 `clientIntroDummyOnFrames`；本体 renderer 状态另读复制体 `BpDrBodyOn`。
+  - 判据：两边集合非空；`clientIntroDummyIds ⊆ introDummyIds`；B 端至少 2 个不同 `spriteId`（证明是动画序列而非冻结帧）；B 端 on 帧 > 0 且 A 端 dummy 关闭后 B 端也关闭。
+- **为什么不是放宽**：判据从「单端有没有东西」变成「**双端逐值包含 + 序列性 + 起止同步**」——更严格。原判据在 B 端冻结时也能通过，新判据不能。
+
+### 4.3 修正 0x70 的 Gull-only 事实描述，并把三处 `UNOBSERVED` 改成真实判据
+
+- **改前**（`:1452-1458` 及 `:1505-1507`、`:1568-1570`）：注释声称「0x70（running/body/zoom）只对 Gull 入场重放（`src/EtgMultiplayerBosses.cs:199-233`）」，并把 `clientIntro`/`clientCombat`/`clientNearDeath` 的 0x70 本体位都记成 `UNOBSERVED(UNCOVERED(product-gap:client-boss-intro-gull-only))`。
+- **改后**：注释改成与 HEAD 一致——0x70 的 body 位/颜色/zoom/位置/血条对**所有** boss 都写（host `Bosses.cs:200,229-244`；client `:462-506,545-564`），Gull 专属只有入场替身 sprite/gun/羽毛（`:592-612,793-851`）；三处 `UNOBSERVED` 改为真实检查：
+  - `clientIntro`：B 端复制体 renderer 在 intro 窗口有 off 帧（`>0`）且 B 端 zoom 落到 0.75±0.05；
+  - `clientCombat`：B 端复制体 renderer on 帧 `>0`；
+  - `clientNearDeath`：B 端复制体 renderer off 帧 `>0`（与 A 端 `ToggleRenderers(false)` 对齐）。
+  - `row.body` 在 B 端改为读 `BpDrBodyOn(bpDrReplica)`（真实 renderer）；`EnemyState.visible` 保留为独立诊断单元 `entryVisible`。
+- **为什么不是放宽**：**这是收紧**——三格从「不可观测/声称产品缺口」变成「可观测且必须成立的镜像判据」；同时删掉了一条与 HEAD 不符的产品缺口声明，避免用假缺口掩盖真实通过。
+- **为什么不是事实性放宽**：原文引用的 `Bosses.cs:199-233` 与 HEAD 不符（那是 host 采样段，不是「仅 Gull」的应用段），属事实性修正，不涉及任何阈值。
+
+---
+
+## 5. 实施步骤（顺序固定）
+
+1. **停止原生计划/排期**：全量冻结期间不开窗、不跑 prometheus。
+2. 本 PREREG 先过 sisyphus 格式门。
+3. 实现 P2（0xBB 两种记录 + 采样 + 重放/复原）与 P1（probe 三处改动 + 双端 IntroDummy 判据）；补离线测试。
+4. 跑离线门：`test_dragun_intro_wire.ps1`、`test_dragun_intro_sampler_visual.ps1`、`test_dragun_intro_transport.ps1`、`test_dragun_intro_resources.ps1`、`test_dragun_bridge.ps1`。
+5. 自检 + 单提交（`refs #92`），按 sisyphus 令跑 **G1' 合并前编译门**（独立 gate worktree + `-BuildOnly`），回报 `BUILD_EXIT`/`error CS`/warning/DLL sha+bytes/src 文件数，再 `git worktree remove --force` + prune。
+6. `patchHash` 用 **merge-base 口径**：`git diff --binary $(git merge-base main HEAD)..HEAD -- src tests | sha256`，只含本 lane 那条提交的 delta；报 sisyphus → minos 签章 → prometheus（解冻后、合规夹具落地后）跑原生。
+7. 原生后按 N1–N5 收据复核；清理 `build/` 临时产物（`local/` 只用 `tools/prune_local.ps1`）；回执 `LANE_IDLE`。
+
+## 6. 失败/回退
+
+- 离线红线：先修产品/测试，不通过不放候选。
+- G1' 编译失败：按 sisyphus 回传错误行修到 0 error；不改主线。
+- 原生夹具不合规：立即 `INVALID(fixture-noncompliant)`，不开窗、不判产品失败。
+- #86 route 不可达：记 `UNCOVERED(route:dragun-normal-floor5)`/`NEEDS_NATIVE`，不改成直接 Spawn、不 pin。
+- G1 若与 0xAF 冲突或写字段不生效：按 3.6 不确定性 1/2 回退到「只同步环境光」，并在回执如实声明半覆盖；不得以「看起来差不多」收票。
+- 若 #84 被回退：按当时 main 重新核对 `Bosses.cs`/`Mod.cs` 行号；产品改动只依赖 Dragun 组件与 0xBB，预期可移植。
+
+## 7. 证据与清理
+
+- 入库：本计划、产品 diff、离线测试与运行回执、G1' 编译身份（构建时刻+HEAD+rsp sha256）、合规夹具的原生收据（prometheus 产出）。
+- 不入库：DLL/临时构建目录/本地日志/截图原始大文件/反编译代码。
+- 本 lane 临时产物在 `build/` 与 gate worktree，按令清理；`local/` 只用 `tools/prune_local.ps1`。
+
+## 8. 未覆盖与后续（诚实边界）
+
+1. **G2 直发音频**：`Play_BOSS_dragun_thunder_01`（`DraGunDeathController.cs:46`）、`DungeonMusicController.SwitchToDragunTwo`（`DraGunController.cs:440`）、入场 `Play_UI_boss_intro_01`/Boss Theme 仍无客户端同步；本 lane 不实现，票保持 open。
+2. **骨屑**：`SpawnBones`（`DraGunDeathController.cs:114+`）直发 debris，未镜像；按 G2 记账。
+3. **房间自定义环境光**：`HandleAmbient` 写的 `runtimePrototypeData.customAmbient` 只作已知半覆盖（本 lane 只镜像全局 `RenderSettings.ambientLight`）。
+4. **pit 阻挡**：`BlockPitTiles`（`DraGunController.cs:385-405`）属玩法态，客户端不镜像，只记录。
+5. **三眼/高级枪龙**：属 #93，本 lane 不声明、不实现。
+6. **原生冻结**：恢复条件 = 合规夹具门通过 + sisyphus 放行 + prometheus 独占窗口。
+
+
+---
+
+## 9. 变更记录（格式门之后）
+
+### 9.1 格式门与裁决
+
+- sisyphus **格式门 PASS**（六字段具体可验）；裁决 A：**P2 批准**（原始 `DraGunController.cs:421,439` 白闪 + `DragunCracktonMap.cs:42-58` 环境光提升存在，而 HEAD `src/**` 对 `FadeToColor`/`ambient`/`customAmbient` **0 命中**，属真实产品缺口）；裁决 B：**tests-only 清单批准**（probe + 两份 `test_*.ps1`），三处断言改动记为「收紧 vs 放宽」。
+- P2 硬条件逐条落实：① 只复用 0xBB，仅新增 `KindAmbient=2`/`KindFade=3`，**不新增 opcode，`WireProtocol.Revision` 仍 139**，`HeaderSize=20`/`RecordSize=64`/`PerPacket=17`/`MaxParts=255` 全部不变（离线 wire 测试断言这些常量）；② 仅在濒死窗口（`IsNearDeath||IsTransitioning`）采样，`0xAF` 死亡视图存在时 `YieldToDeathView` 让路；③ `Dispose`/记录消失时把 `RenderSettings.ambientLight`、`Pixelator.fade`、`FadeColor` 恢复为原始值（N5 无残留，离线测试覆盖）；④ 未触碰 `Bosses`/`BossChildren`/`Mod`/`Protocol`/`BossDeathView`/`DragunBridge`。
+
+### 9.2 ⑤ 原覆盖缺口声明留档（历史）
+
+原 `clientIntro`/`clientCombat`/`clientNearDeath` 三格内容（现已改为真实判据，原文留档，不做静默删除）：
+
+```
+UNCOVERED(product-gap:client-boss-intro-gull-only) -- the product does not replay the Dragun
+  intro frame on clients; runningFrames=… bodyFrames=… zoomMin=…        // clientIntro
+UNCOVERED(product-gap:client-boss-intro-gull-only) -- no 0x70 body replay for Dragun clients;
+  bodyFrames=…                                                          // clientCombat
+UNCOVERED(product-gap:client-boss-intro-gull-only) -- no 0x70 replay for Dragun clients;
+  bodyOffFrames=…                                                       // clientNearDeath
+```
+
+- 该声明本身是**测量错误**（B 端读 `EnemyState.visible` 而非复制体 renderer），不是产品缺口；已按 §4.3 换成真实检查，缺口声明按令留档于此，不从历史里抹掉。
+
+### 9.3 实际改动清单（与 §3.2 的差异已声明）
+
+| 类别 | 文件 | 说明 |
+| --- | --- | --- |
+| 产品 | `src/EtgMultiplayerDragunIntroWire.cs` | `KindAmbient/KindFade`、`ScreenAmbientId=1`/`ScreenFadeId=2`、`Valid` 按 kind 检查保留位：screen 类要求 `sprite=0`、`Height=0`、尾部 52..60 全 0；`KindAmbient` 再要求 `ScaleX=ScaleY=0`；`KindFade` 只要求 `ScaleY/SpriteScaleX/SpriteScaleY=0`（**`ScaleX` 是 `FadeColor.a`，允许非 0**） |
+| 产品 | `src/EtgMultiplayerDragunIntroSampler.cs` | `SampleScreen`（濒死窗口读 ambient/fade）、4 参 `Sample` 追加 screen 记录、sprite/particle id 从 3 起 |
+| 产品 | `src/EtgMultiplayerDragunIntroVisual.cs` | `ApplyScreenAmbient/ApplyScreenFade` 先存后写、`YieldToDeathView` 让路、记录消失即复原、`Dispose` 复原 |
+| 产品 | `src/EtgMultiplayerDragunIntroCapture.cs` | 采样时把 `SampleScreen` 结果随帧带上 |
+| 产品 | `src/EtgMultiplayerDragunIntroTransport.cs` | 建视图时挂 `YieldToDeathView = bossDeathView != null` |
+| 测试 | `tests/DragunIntroWireTests.cs` | screen 记录编解码/合法性/拒绝 4 例 mutant 目标；未知 kind 变异体改为 4 |
+| 测试 | `tests/DragunIntroSamplerVisualTests.cs` | 濒死窗口、双记录落地、窗口关闭复原、让路 0xAF、`Dispose` 不覆盖死亡视图 |
+| 测试 | `tests/test_dragun_intro_sampler_visual.ps1` | `$managed` 改为从 `$project` 向上找 `EtG_Data\Managed`（worktree 支持）；14 个变异体不变 |
+| 测试 | `tests/DragunIntroTransportTests.cs` | 补 `SampleScreen`/4 参 `Sample`/`YieldToDeathView`/`bossDeathView` 桩，使产品新签名可编译 |
+| 测试 | `tests/test_dragun_intro_transport.ps1` | 策略断言由整串 `…Audited)` 改为匹配稳定前缀（该行后来增加了消息标签参数，属断言陈旧，不涉阈值） |
+| 测试 | `tests/RealPlayBossPresentationDragun.cs` | §4.1/4.2/4.3：删三眼断言（降为诊断单元 `thirdEyeParticleMax`）、双端 IntroDummy `spriteId` 集合与 on 帧、三格真实判据、B 端 `row.body` 读复制体 renderer、B 端补 `camZoom/fade/ambient` 采样、濒死新增白闪/环境光/0xBB 存活三判据 |
+
+- 与 §3.2 的两点差异（已报 sisyphus）：`tests/DragunIntroTransportTests.cs` 与 `tests/test_dragun_intro_transport.ps1` 不在原 tests-only 清单内，但**必须**改——前者是产品新签名（`SampleScreen`/`YieldToDeathView`）的编译桩，后者是断言陈旧（策略行新增标签参数）导致 transport 门恒红；两处都不改任何验收阈值。
+- 双端 dummy 口径与 §4.2 的差异：B 端改读 0xAD child view（见 §4.2 修订句），理由同上（复制体可能无 AIActor）。
+
+### 9.4 离线门结果（本轮，`nativeNetworkExecution=False`/`nativeUnityExecution=False`）
+
+| 门 | 结果 |
+| --- | --- |
+| `test_dragun_intro_wire.ps1` | `DRAGUN-INTRO-WIRE PASS checks=4735`，`MUTANTS 13 detected` |
+| `test_dragun_intro_sampler_visual.ps1` | `DRAGUN-INTRO-SAMPLER-VISUAL PASS checks=42`，`REAL-ENGINE-API-COMPILE PASS`，`MUTANTS 14 detected` |
+| `test_dragun_intro_resources.ps1` | `PASS checks=16`，`MUTANTS 6 detected` |
+| `test_dragun_bridge.ps1` | `CHECKS 34 FAILURES 0` |
+| `test_dragun_intro_transport.ps1` | `DRAGUN-INTEGRATION checks=10`，`DRAGUN-INTRO-TRANSPORT PASS checks=47`，`MUTANTS 7 detected`，`CAPTURE MUTANTS 5 detected` |
+
+### 9.5 仍未覆盖（随 §8 保留）
+
+- 原生未跑：本 lane 无 #92 原生收据，以上均为离线门；合并前编译门身份另行回执。
+- §8 的 G2 音频、骨屑、房间 `customAmbient` 原型字段、pit 玩法态、三眼（#93）仍为诚实边界。
+
+### 9.6 策略断言改写（sisyphus 有条件批准；等价性论证）
+
+**改前**（单个整串断言，隐含同时覆盖「audited 行存在」+「消息标签」+「`Audited)` 结尾」三项）：
+
+```powershell
+if (-not $policy.Contains('Row(0xBB, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited)')) {
+    throw 'Dragun transport policy integration missing'
+}
+```
+
+**改后**（三条显式断言，分别锁同一行、同一标签、同结尾）：
+
+```powershell
+if (-not ($policy -match 'Row\(0xBB, ChannelId\.State, DeliveryKind\.UnreliableNoDelay, TransportPolicySource\.Audited')) {
+    throw 'Dragun transport policy integration missing'
+}
+if (-not ($policy -match 'Row\(0xBB, ChannelId\.State, DeliveryKind\.UnreliableNoDelay, TransportPolicySource\.Audited, "MsgDragunIntro"\)')) {
+    throw 'Dragun transport policy message label missing'
+}
+if (-not ($policy -match 'TransportPolicySource\.Audited[,)]')) {
+    throw 'Dragun transport policy audited tail missing'
+}
+```
+
+**为什么是等价或更强，不是放宽**：
+
+1. 原断言要求源码里出现 `…TransportPolicySource.Audited)` 这一**完整字面**；HEAD 的该行实际是 `…TransportPolicySource.Audited, "MsgDragunIntro"),`（`src/EtgMultiplayerTransportPolicy.cs:336`），所以原断言在 HEAD **恒假**——它不是「更严」，而是**永久红**（陈旧断言），任何实现都无法通过。
+2. 改后第 1 条锁的仍是同一行同一枚举四元组（前缀）；第 2 条**把原来隐式覆盖的标签参数显式断言出来**（`"MsgDragunIntro"` 必须与那行同时出现且紧跟在 `Audited` 之后）；第 3 条**把结尾断言补成 `Audited[,)]`**（行尾逗号或右括号都算），保证「行仍以 audited 结尾」这一点没有被前缀匹配吞掉。
+3. 覆盖面对比：① 行存在 —— 前后都断言；② 标签参数 —— 改前**根本没有断言**（原字面里不含标签），改后**显式断言**；③ 结尾形态 —— 改前要求恰好 `)`，改后要求 `,` 或 `)`（因为该行现在有后续参数，行尾是逗号），属**事实性对齐**而非阈值降低。
+4. 集成检查计数由 `checks=9` 改为 `checks=10`，如实反映新增一条断言。
+
+### 9.7 尚未关闭：`UNCOVERED(route:probe-offline-compile)`（#86 门）
+
+- 现状：`tests/RealPlayBossPresentationDragun.cs` 不参与 `build_and_run.ps1 -BuildOnly`，其真实编译发生在原生 runner 内部；本 lane 离线拼装编译**不能**代表 runner 的真实引用集，故按 `UNCOVERED(route:probe-offline-compile)` 记账（不声称已编译通过）。
+- 关闭条件（sisyphus 令）：#86 的 `run_real_play_probe.ps1 -CompileOnly` 进 main 后，必须用它把本票 probe 编到 `COMPILE_OK` / `cscExit=0`，并把读数贴进本 PREREG；**该条 UNCOVERED 必须关闭后**才能申请原生窗（避免像 #85 observer 那样开到窗才炸）。
+- 本轮不关闭，只登记义务与触发条件。
+
+---
+
+### 9.8 minos PASS 后的纯文本修正（docs-only，不改 src/tests）
+
+minos 判定 **PASS**（候选 6091bc6a / 55,124 B / 12 文件；代码侧：线格式常量、IDS 分配、让路逻辑、`Pixelator` 判空、三处判据收紧、transport 断言等价性——全部已核并认可）。随后点出 **7 处计划文本与实现不一致**，本轮逐条按**实现**改写（一行 src/tests 未动，patchHash 不变）：
+
+| # | 位置 | 原文本问题 | 现文本（= 实现） |
+| --- | --- | --- | --- |
+| 1 | §3.2 A（`KindAmbient` 记录） | 写成 `R,G,B` 8 位量化 + `A=255`、`X` = usesCustomAmbient | **`X/Y/Z` = ambientLight RGB（float 原值，不量化）**、**`Angle` = usesCustomAmbient**、byte `R,G,B,A` 全 0 且 `Valid` 不检查 |
+| 2 | §3.2 A（`Valid()`） | 同句既说跳过 `Sprite==0` 又说保留，自相矛盾 | **保留 `Sprite==0` 与 `Height(at+44)==0`，仅跳过 `SpriteScaleX>=0`**；并补 `KindAmbient`/`KindFade` 各自额外保留位 |
+| 3 | §9.3（`Wire.cs` 行） | 写「screen 类要求 `ScaleX/ScaleY=0`」 | **`KindFade` 的 `ScaleX` = `FadeColor.a`，允许非 0**；强制为 0 的是 `ScaleY/SpriteScaleX/SpriteScaleY` |
+| 4 | §4.1 | 诊断单元名写 `particleRootsMax` | 统一为代码里的 **`thirdEyeParticleMax`** |
+| 5 | §3.2 D/§0 | 引用 `RealPlayBossPresentationDragun.cs:301` | 改为「**原 `:301`（现值 `:313`），本 lane 不改**」 |
+| 6 | 头部状态行 | patchHash 仍写「a462ed21→(rebase 后重算)」 | 填最终值 **`6091bc6a / 55,124 B / 12 文件`** |
+| 7 | §3.2 C（让路） | 「0xAF 存在则让位、不再写」过宽 | **只对 `Pixelator.fade`/`FadeColor` 让路；`RenderSettings.ambientLight` 照写**（0xAF 不碰全局环境光，已核实） |
+
+- 另修正口径：本 PREREG 行数/字节以 `wc -l`/`wc -c` 实测为准；tests 实际改动 **6 个文件**（3 个 `*Tests.cs`、probe、2 个 `test_*.ps1`），§9.3 表格按「改动点」分行，不等于文件数。
+- 本轮只改 docs：`git status` 干净、`src`/`tests` 零改动，故 patchHash 仍 **6091bc6a / 55,124 B / 11 文件（+1 docs = 12）**。
+
+---
+
+`rebaselined:a6b820f→de8a41c→89bf7d2→a081604, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation, §9.8 minos text fixes)`
