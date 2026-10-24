@@ -22,6 +22,8 @@ param(
     [ValidateSet('Performance','Motion')][string]$Observation = 'Performance',
     [ValidateSet('native','room')][string]$CameraView = 'native',
     [ValidateRange(120,1800)][int]$TimeoutSeconds = 600,
+    # Pilot (#91): forward the real boss-room entry scenario to the runner.
+    [string]$BossRoomEntry = '',
     [switch]$LaunchGame,
     [switch]$CompileOnly,
     [switch]$ValidateOnly
@@ -99,10 +101,11 @@ if ($ValidateOnly) {
             $record.native_entry.script -ceq $driver -and $record.native_entry.wrapper -ceq $wrapperName)
         $recordDetail = "test_id=$($record.test_id) instance=$($record.native_entry.instance) script=$($record.native_entry.script)"
     }
+    $argvPreview = $(if ($BossRoomEntry) { @('-BossRoomEntry', $BossRoomEntry, '-CameraView', $CameraView) } else { @('-ProjectileInstance', $instance, '-ProjectileInstanceArena', 'true', '-ProjectileSeconds', $Seconds.ToString(), '-CameraView', $CameraView, '-ProjectileObservation', $Observation) })
     $result = [ordered]@{
         schema = 1; issue = $issue; testId = $caseId; instance = $instance; wrapper = $wrapperName; driver = $driver
         validateOnly = $true; recordOk = $recordOk; recordDetail = $recordDetail
-        authorizationDelegated = $true
+        bossRoomEntry = $BossRoomEntry; outCreated = 'no'; argvPreview = $argvPreview; authorizationDelegated = $true
         authorizationFlags = [ordered]@{ LaunchGame = $true; UserAuthorizedLive = $true; SaveProtectionWaived = $true }
         registration = $registrationChecks; registrationFailed = @($registrationFailed)
         layout = $layout
@@ -147,9 +150,7 @@ $result = [ordered]@{
     productPath = [IO.Path]::GetFullPath($ProductPath); productSha256 = $productSha
     instanceRecordSha256 = $recordHash
     repeats = $Repeats; seconds = $Seconds; cameraView = $CameraView; observation = $Observation
-    argv = @('-ProjectileInstance', $instance, '-ProjectileInstanceArena', 'true',
-        '-ProjectileSeconds', $Seconds.ToString(), '-CameraView', $CameraView,
-        '-ProjectileObservation', $Observation)
+    argv = $argvPreview; bossRoomEntry = $BossRoomEntry
     registration = $registrationChecks
     layout = $layout
     launchRequested = $launch; compileOnly = [bool]$CompileOnly
@@ -168,6 +169,11 @@ try {
         ProbeProfile = if ($Observation -eq 'Motion') { 'Motion' } else { 'Performance' }
         ProjectileObservation = $Observation
         TimeoutSeconds = $TimeoutSeconds
+    }
+    if ($BossRoomEntry) {
+        # Pilot (#91): its own runner scenario; the arena switches are mutually exclusive with it.
+        @('ProjectileInstance','ProjectileInstanceArena','ProjectileSeconds','ProjectileObservation') | ForEach-Object { $runnerBase.Remove($_) }
+        $runnerBase.BossRoomEntry = $BossRoomEntry
     }
     if ($CompileOnly) {
         $runnerArgs = $runnerBase.Clone()
