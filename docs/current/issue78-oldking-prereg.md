@@ -86,11 +86,25 @@
 
 | 阶段 | 票面要求 | 依赖通道/代码 | 本轮改动 | 判定（原生双端） |
 | --- | --- | --- | --- | --- |
-| N1 入场 | 王座升空、王儿子 `king_intro`(28帧@6fps)、旧王 Boss 卡、镜头/缩放 | 0x70 + 0xAD + 0x10 + 副本自身 `portraitSlideSettings`；`BossAssemblyIntroPrefix` 阻断原生 intro | P1 只输出身份自检 | 双端截屏/日志：入场起点、`king_intro` 帧、卡面三串+画面、镜头缩放；`OLDKING-BIND` 两端一致 |
+| N1 入场 | 王座升空、王儿子 `king_intro`(28帧@6fps)、旧王 Boss 卡、镜头/缩放 | 0x70 + 0xAD + 0x10 + 副本自身 `portraitSlideSettings`；`BossAssemblyIntroPrefix` 阻断原生 intro | P1 只输出身份自检 | 双端截屏/日志：入场起点、`king_intro` 帧、卡面三串+画面、镜头缩放；`OLDKING-BIND` 两端一致；**入场回放入口见 ④.1：`UNCOVERED(product-gap:client-boss-intro-gull-only)`，入场段不可判 PASS（token 语义脚注见 ※）** |
 | N2 战斗 | 王座+王动作、弹幕、slam 预警 | 0x10/0xAD/P | 无 | 同帧对比；**D3 记 UNCOVERED**，不作本轮通过条件 |
 | N3 转阶段 | 票面"尚未确认" | 无血量门控；开场 `InitialAttackDelayBehavior` 2s 王座升空 | 无（证据回写票面） | 实证"只有开场升空、无血量阶段"，证据=行为表阈值全空 |
 | N4 死亡 | `death`→15 爆炸→大爆炸→子隐藏→`throne_fall`→灯光→王座→销毁 | `BulletKingDeathController.OnDeathExplosionsCR` | **P2**（王儿子死亡姿客机可见）+观测 | 客机可见 `king_die` 7 帧；`OLDKING-DEATH` 阶段日志；王座/灯光出现（依赖 #77 通用修复） |
 | N5 退场 | 遗留旧王王座、侍从哭嚎、血条/音效收束 | 原生 coroutine + 0x10 + 0xAD | **P2**（幽灵收束） | 客机可见 `OldBulletKingThrone` 遗留与侍从 `toadie_cry_*` 帧一致；D1 部分标 `blocked-by-#77` |
+
+※ 脚注（token `client-boss-intro-gull-only`）：**码名沿用历史命名、不改名**；实际语义 =「该 Boss **无专属客机入场通道**，且通用回放仅对 **GatlingGull** 生效」；**Meduzi(=Gorgun) 另有专属通道** `TryStartClientMeduziIntro`（`src/EtgMultiplayerBosses.cs:880-886`，调用点 `:598`）。
+
+### ④.1 客机入场回放入口自证（Lead 裁定 2026-10-25；grep 取证，不猜）
+- **结论（两轴判定，避免自相矛盾）**：**轴 1（A/B 划分 = 是否有专属客机入场实现）＝无**；**轴 2（是否被通用回放覆盖）＝未覆盖**（通用回放只有 GatlingGull 有素材）。两轴合起来：本 Boss 归 **A 类**，N1 入场段记 `UNCOVERED(product-gap:client-boss-intro-gull-only)`，本轮不可判 PASS。
+- grep 证据（main `69bcc85` 口径）：
+  - `src/EtgMultiplayerBosses.cs:199`：`frame.flags` 的 bit3(8) 只在 `gull != null`（`GatlingGullIntroDoer`）时置位（bit0=intro running、bit1=血条、bit2=sprite 可见）。
+  - `src/EtgMultiplayerBosses.cs:223-229`：通用客机入场回放的素材 `introSprite/introPosition/introHeight` **只从 `gull.gullAnimator.Sprite` 取**。
+  - `src/EtgMultiplayerBosses.cs:599`：客机 `if ((frame.flags & 9) != 9) { DestroyBossIntroActors(frame.id); return; }` ⇒ 通用入场回放（`bossIntroSprites`）只对 GatlingGull 生效。
+  - **专属客机入场通道两条**：**Gorgun(=Meduzi)**（`src/EtgMultiplayerBosses.cs:880-886` `TryStartClientMeduziIntro`，门槛 `GetComponent<MeduziIntroDoer>()`，调用点 `:598`）与 **GatlingGull**（`:199` bit3 / `:223-229` `gullAnimator` 素材 / `:599` `flags & 9` 闸）；**旧王两条都不沾** ⇒ 缺口成立。
+  - 客机原生入场被阻断：`src/EtgMultiplayerBossAssembly.cs:165-172` `BossAssemblyIntroPrefix` 在 `IsClient` 时 `return false`。
+  - 我的文件 **无入场回放实现**：`src/EtgMultiplayerOldKingPresentation.cs` 里 `intro` 只出现在 :183-186（读 `GenericIntroDoer.portraitSlideSettings` 做 Boss 卡/身份日志），不驱动入场。
+- 因此 N1 的可用证据边界：客机入场可见画面来自 **0xAD 子件镜像（`king_intro` 等子精灵帧）+ 0x10 根精灵帧 + 0x70 镜头/缩放/血条/肖像**；这属于「入场视觉跟随」，**不等于**通用 `introSprite` 回放，不作 PASS 判据。
+- 待 atlas 的「Gull-only 泛化」产品票落地后（若把 `king_intro` 素材接进通用回放），本票可改判并补观测。
 
 ### ⑤ 原生免除与否及理由
 - 票面关闭要求「独立原生双端观察 + 真实加载表现」，本票**原本不申请免除**。
@@ -132,6 +146,13 @@
 - 旧资产**不可复用**：`tests/RealPlayBossPresentationOldKing.cs:1030` 是 `AIActor.Spawn(bossIntroOldKingPrefab, kingPoint, room, …)` 的直生路线（`tests/fixtures/boss-presentation/old-king/instance.json` 的 `route` 写的正是「隐藏路线 Abbey」），属冻结令点名的非合规路径；我不复用、不引用其证据、不改动它。
 - 若未来要合规：需协议层新增 mode（例 `native-crest-door-secret-floor`）：transport 认 `route:crest-altar→load:tt_cathedral`（原生 `DelayedLoadCustomLevel`，仍禁 `AIActor.Spawn`/直接传送）；楼层语义由 `targetFloor` 换成 `targetTileset=CATHEDRALGEON`；收据要求不变；并需先验证「冠在二层是否 100% 生成、受伤掉冠如何规避」。这属共用夹具改造（template + `run_real_play_probe.ps1` + 新驱动），须 sisyphus/lead 先批协议并走 minos 签章，不是我这一票能定的。
 - 同源受影响票：Oubliette(Blobulord)、Rat 等隐藏层 Boss 同样无电梯路径。
+
+### 7.1 epoch 14 复核账（main `69bcc85`，2026-10-25，可复核）
+- **main 实测**：`main`=`origin/main`=`HEAD`=`69bcc85abcaf588f54cb05083f6b56a875ce2f55`；本 lane 无 delta（`git diff --binary $(git merge-base main HEAD)..HEAD -- src tests` = 空，sha256 `e3b0c442…`、0 B、0 文件）。产品码已在 main：`git cat-file -e main:src/EtgMultiplayerOldKingPresentation.cs`=YES、`main:docs/current/issue78-oldking-prereg.md`=YES（rebase 时三条 lane 提交被识别为已上游并 drop，零冲突）。
+- **route v2 生成器实测**（`tests/fixtures/boss-presentation-template/new_fixture.ps1`，main 版）：`kind=elevator-direct`；`steps`=`elevator`(index 0，`expect.floor=TargetFloor`,`allowRoomClears=false`) → `boss-door`(index 1，`expect.floor=TargetFloor`,`expect.bossGuid`);`bossDoorStep=1`;`gatherRequired=true`;`budgetSeconds=900`;`saveAdvance=false`;`multiActor=false`；`TargetFloor` 为 `[ValidateRange(1,8)]`。**词表里没有 `level-load`/`door` 等入口方式**（入口不因放宽层号而放宽）。
+- **裁定（sisyphus，2026-10-25）**：本票 = **`BLOCKED(entry-capability)`**，与 #81（Oubliette）、#93（Bullet Hell）同类；记 `UNCOVERED(route:no-elevator-path)` + `NEEDS_NATIVE(route:secret-floor-abbey-pending-protocol)`，票保持 open。**`UNCOVERED` 是「能力缺口、可补」，不是「已尽力/不可达」**；**禁止**用 `TargetFloor=3` 等假路线凑夹具（第 3 层 Mines 无旧王）。
+- **判据不变**：本次记账不改 N1–N5 的验收判据，也不把任何离线/健康读数当验收。
+- **§9.4(a) 的证据态度**：`flows_base_001` 无 crest/abbey 注解 ⇒「生成保证只藏在注入数据」目前只是**待观测证伪/证实的假设**，不得当结论；将来用实机观测（多次进入统计生成率）判定。
 
 ## 9. 交给 #86 的 route 抽象清单（#78 只提需求，实现归 #86）
 
