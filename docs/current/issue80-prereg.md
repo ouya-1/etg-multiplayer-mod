@@ -1059,3 +1059,36 @@ private int SnapshotBossIntroIdForActor(AIActor actor);                  // -1 =
 
 > 本批其余读数（六项身份、G1'、五夹具、清理）见 §11.12-N。
 
+**N. 第二批送签读数（2026-10-25，本机离线；未开原生窗）**
+
+- **六项身份**
+  1. `base` = `c1da913817d268c25384b455f41cb5a993b20808`（= main，epoch 58；`git merge-base main HEAD` 同值）
+  2. `HEAD` = `b4d3b26349c14dcdeb1239a8e5e1bdc53d4bc2c1`（分支 `wt/316-a1`，base 之上 1 个提交）
+  3. `patchHash` = `b53be4f6d6582dfc223b9aa41691f40ce13f33f22799f187525551f16ca7ade2`（`git diff --binary c1da9138..HEAD -- src tests | sha256sum`）⇒ 8 位 `b53be4f6`
+  4. `patchBytes` = `39,649`
+  5. `patchFiles` = `5`（全部在 `tests/fixtures/boss-presentation-gull-room/`：驱动、`observation-gate.ps1`、`observation-harness.cs.txt`、`run.ps1`、`static-gate.ps1`；**产品 0 文件**）
+  6. `plan`（本文件）= **以送签包为准**：追加本节前为 `sha256=9c960ec32d716d27fde0c2ee8fcfede590f83bf0f4b9d98d3b584918245814bb`（8 位 `9c960ec3`）/ `1061 行` / `110,400 B`（自指文件无法在自身内冻结最终值）
+- **增量 / 累积双数**
+  - 累积（`996fe34c..HEAD`）：`41d0fe949ebd8036e626841a90237b20b31ca6b0482b5f60638ea14fb8176137` / `83,594 B` / `6 文件`（含第一批产品文件）
+  - 增量（`c1da9138..HEAD`）：`b53be4f6…` / `39,649 B` / `5 文件`（本轮只动夹具+文档）
+  - `overlapFiles`（`git diff --name-only main..HEAD -- tests/RealPlayBossPresentationFixture.cs tests/run_real_play_probe.ps1`）：**0** ⇒ 仍不需要 `intro_wiring` / `launcher-binding` / `conformance` 三门口读数。
+- **源码身份**：`git rev-parse c1da9138:src` = `git rev-parse HEAD:src` = `ea6c3e25951b543eaf11c24f94cb59fa5a34c02f`（产品树逐字节相同），与 epoch 58 首行 `src 树 ea6c3e25` 一致；**这是「产品未变」的判据，不靠 DLL sha**。
+- **G1' 编译门**（detached worktree `..\etgm-316-gate`，`build_and_run.ps1 -BuildOnly`，`-langversion:5`；跑完已 `remove --force` + `prune`）
+
+| 构建 | rev | BUILD_EXIT | error CS | warning CS | DLL bytes | DLL sha256 | rsp sha256 | 构建时刻 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| base | `c1da9138` | `0` | `0` | `72` | `4,477,952` | `AC67AD5FB5C83B747ECE4F05EC0675B54D09496087244EE68A606313538D08A9` | `FEF5FB22B6940FCDE70210A099964B0FE6899626B48447408899FD513E9E74C7` | `2026-10-25T07:47:10+08:00` |
+| head | `b4d3b263` | `0` | `0` | `72` | `4,477,952` | `CE27BA77515A1F92E0A95E0D9E833431A49155F2967B05CA0191EEA2B40CE47A` | `FEF5FB22B6940FCDE70210A099964B0FE6899626B48447408899FD513E9E74C7` | `2026-10-25T07:47:11+08:00` |
+
+> `warning CS=72` 未增；两侧 DLL **bytes 相同、sha 不同** —— 本仓库 `csc` 未开 `/deterministic`，PE 时间戳/MVID 每构建不同，因此 **DLL sha 只作当次构建身份**，「产品源码未变」用 `HEAD:src` 树哈希判定（两侧同为 `ea6c3e25`）。rsp 两侧同为 `FEF5FB22…`（文件清单/引用未变）。
+
+- **五夹具 `-CompileOnly` 回归**：`gorgun / ammoconda / beholster / bulletking / gull` = 5/5 行 `PASS`（compile/precheck/launch/keyset/argv 全 PASS，`freshHost` 仅 gull=true），`assertions=35`，每夹具 `COMPILE_ONLY_SOURCES=133` / `COMPILE_ONLY_FIXTURE_INCLUDED=True`（本轮未增删 `.cs`）。
+- **离线门读数（本批）**
+  - `observation-gate.ps1`：`OBSERVATION-GATE-PASS checked=29 failed=[]`（原 25；新增 `gauge-target-missing-reason`、`n1-client-accessor-missing`、`height-source-labels`、`height-source-verdict`，`summary-window-full` 改为夹具阈值）；gate 自检 `OBSERVATION-GATE-CHECKS checked=23 failed=[]`（+3：`fixture-observation-seconds-present`、`summary-window-full-budget-from-fixture` 及其负控）。
+  - `summary-window-full` 实参回显：`observed=240 required=240 (from fixture.json); boundary: 239=>0, 240=>1; death-chain=>0; 第二夹具 120/120=>1, 119=>0`。
+  - `static-gate.ps1`：`status=PASS` / `checks=77`（原 70，+7）/ `failures=[]`；新增 `driver-no-private-table-reflection-negative-control`、`driver-window-threshold-from-fixture`、`driver-height-source-getbounds`、`height-source-predicate-extractable`、`height-source-symmetric`、`height-source-mismatch-negative`、`height-source-incomplete-negative`。
+  - `product-block-*` 九块 base/HEAD 仍逐块相同（`src` 树未变，读数同 §11.12-L）。
+- **清理记录（本轮）**：gate worktree `..\etgm-316-gate` `119,419 KB` → `REMOVED` + `PRUNED`（`GATE_GONE`）；worktree `build/` `336,728 KB → 0`（`fixture-conformance-*` / `compile-preflight-*`）；`%TEMP%/gull-observation-gate-*` 与两个临时脚本删除；worktree `451,719 KB → 114,995 KB`（−336,724 KB），合计约 `456 MB`。未删除：源码/夹具/文档、`build/` 空目录、`.codegraph`、正式插件、游戏资源、存档、配置。
+- **未覆盖**：本批仍无原生窗口 ⇒ 客机 `gaugeTarget=replicaTable` / `replicaTableFields=15` / `gaugeAccessor=bound` 与 `heightSource` 两端同源**只有离线合成正控**；`GO-82b`（首查三档真读数）与 `GO-77`（bulletking，阈值 120 s）由 prometheus 在 GO 下开窗。
+
+
