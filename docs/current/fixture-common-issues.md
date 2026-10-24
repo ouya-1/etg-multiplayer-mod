@@ -155,3 +155,13 @@
 - 关联：`tests/analyze_boss_restore.py` 的 `--self-test` 已含 `intro-phases-reversed` 等负控并通过，但**真收据上的 `diff-detects-perturbation` 没检出**——说明离线负控与真收据的扰动样本不是同一形态，需要统一。
 - 剩余缺陷（本票收口清单，下批入口）：①`diff-detects-perturbation` 9/9（最高优先）②intro 重放未发生（repeat 1/2）③`introDoer 'none'` 未同时写 `uncovered(intro-unavailable)` ④`intro-on`/`intro-mid` 未记录 injection 行 ⑤日志把 prefab 名与 display name 分开打。
 - 存档基线（#298 收口时）：`SlotA.save=D7865F76…`、`SlotA.options=EF251FB7…`。
+
+## FI-015 空见证不得作判据（2026-10-24 Lead 通则，lane a3 收口新增）
+
+- 规则：任何判据的关键见证量，如果在权威端（主机/A 侧）也是 0 或缺失，就必须记 `UNOBSERVED`/`INCOMPLETE`，**严禁记 `FAIL_NATIVE`**。
+- 实例（#88）：判据 `replica.deathShowStarts` 客端计数为 0，但主机（权威端）同项**也是 0** ⇒ 空见证，推不出「客机没回放」；四项计数 25/25、6/6、10/10、1/1 全部相等（两端一致）；反证客机确实重放：B `player.log:2108` `boss death show started via TankTreaderDeathController.OnBossDeath`。
+- 修法：
+  1) analyzer 侧：跨端判据先查权威端见证量，`witness_authority == 0/缺失` ⇒ `UNOBSERVED(empty-witness:…)`（计入 uncovered、不判失败）；被判据但 `observed` 缺失 ⇒ `INCOMPLETE(missing-observed)`（exit 2）。
+  2) 收据侧：跨端收据必须带权威端见证量（主机帧数/生成行数/peak 等），不能只写客端的 0。
+- #78 落地：`tests/analyze_old_king.py` 新增 `CROSS_END_WITNESS`（client.frames ← A window.frames；client.rxInvalid/nativeIntro ← B client.frames；client.deathShow ← A death.explosions rows；children.mirror ← A attachments.animators peak）+ `--self-test` 负控「权威 0 / 客端 0 ⇒ PASS_OFFLINE、failed=0」通过。
+- 同类三陷阱：**0-哨兵、布局 direct、空见证**——共同点都是把仪器缺陷当产品结论。
