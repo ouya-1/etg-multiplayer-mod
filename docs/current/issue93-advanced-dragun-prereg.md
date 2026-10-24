@@ -200,6 +200,7 @@ sisyphus 细化范围（最高优先）：**客机侧同伴环绕体（`PlayerOr
 
 ## 5. 两个原生窗口
 
+- **排期前提**：等 **#86 的 runner 扩展合入**后排（路线见 §10，第 6 层放宽通道已获用户批准；`UNCOVERED(route:no-elevator-path)` 已撤销）。
 - **GO-93-M（Motion / 行为与表现）**：`tests/test_boss_presentation_advanced_dragun_native.ps1 -etgm-boss-presentation-boss advanced-dragun -cases all`（main 线，sisyphus 安排）。
   判据：三 case 收据非失败；客机侧 ①无 NRE ②`mergeReplicaSeen`（或 `BP93-BABY` 明确拒绝理由）③`advancedSpawnObserved`+`oldReplicaRemoved`+`childrenParts>0` ④`deathViewSeen>=1 && retirementSeen>=1`。
 - **GO-93-P（Performance / 独立窗口、独立判据）**：同入口的独立一轮，判据 = ①帧率不因新增复制体/镜像显著下降（对照上一轮同场景基线，跌幅 > 20% 即不过）②客机 `enemyStates`/`companionProxies` 不泄漏（退役后计数回落）③无重复 `NullReferenceException`/`BP93-` 刷屏（每类 ≤ 3 条）④弹幕数量与原生一致（**不得减弹/降特效换性能**）。
@@ -277,11 +278,37 @@ EXIT=3
 ```
   说明：EXIT=3 是刻意的独立退出码（结构通过 / 正控未覆盖），不是 0 —— 不把"正控没做到"伪装成通过。
 
-## 10. 通道未定（sisyphus/Lead 记账，本线不私造）
+## 10. 路线已批准（第 6 层放宽通道，合规门 v2）—— 原 `UNCOVERED(route:no-elevator-path)` 撤销
 
-- 记账项：`UNCOVERED(route:no-elevator-path)`。Advanced Dragun 位于 Bullet Hell（第 6 层），
-  而共享 runner 与 fixtures 的层号硬界是 1–5，且高级体由 `decompiled/DraGunController.cs:506` 的 `AIActor.Spawn(AdvancedDraGunPrefab, …)` 直接生成
-  （旧体 `:510` `Destroy`）—— 按用户新标准这属于"通道不合规"，需要用户批准把 runner 层号上限放到 6 才谈得上原生。
-- 本线纪律：**不私造通道、不改 runner/fixtures 硬界、不绕路**；在用户答复前，原生 PREREG 与 golden 一律按「通道未定」处理。
-- 影响：GO-93-M / GO-93-P 排期后移（#85 原生窗已冻结重做，也在排队）；本线这段时间只做离线门与实现，不排构建。
-- 票面：`UNCOVERED(route:no-elevator-path)` 与 `UNCOVERED(positive-control:pending-real-run)` 一起，意味着**票 #93 保持 open**。
+用户裁定（经 Lead 转达）：**主机存档 = 全解锁存档**，Bullet Hell / Rat's Lair / R&G 的前置全部满足 ⇒ **不存在「前置未解锁」**，
+第 6 层放宽通道在**合规门 v2** 下生效。之前那条 `UNCOVERED(route:no-elevator-path)` **作废**，改为下面的真实路线。
+
+### 10.1 路线草案（双端，逐步骤 + 失败码）
+
+| # | 步骤 | 通过判据（证据里必须有） | 失败码 |
+| --- | --- | --- | --- |
+| 1 | 电梯到 Forge（第 5 层） | 双端 room/floor = Forge，电梯过场结束时刻 | `INVALID(route-step:1:elevator-not-forge)` |
+| 2 | 真实 High Dragun 战（普通体，非 advanced） | 主机 `DraGunController` 存活 + 血量下降；客机普通枪龙复制体在场 | `INVALID(route-step:2:not-real-high-dragun)` |
+| 3 | 骷髅口进入 Bullet Hell（第 6 层） | 骷髅口交互事件 + 双端层号变 6 | `INVALID(route-step:3:no-skull-mouth)` |
+| 4 | Bullet Hell 真实门（非调试传送） | 门交互事件 + 下一房间为 Dragun 房 | `INVALID(route-step:4:no-real-door)` |
+| 5 | Advanced Dragun 门前双端集合 | 双端坐标在同一门前 ±2 tiles、时间差 ≤ 3 s | `INVALID(route-step:5:peers-not-assembled)` |
+| 6 | 进门 → 高级体入场（`AdvancedDraGunIntroDoer`/`DragunCracktonMap.PreGold`） | 主机 `IsAdvanced` + 客机 `advancedSpawnObserved=1` | `INVALID(route-step:6:no-advanced-intro)` |
+| 7 | 完整战斗（金化前 → 金化 → 独立死亡） | 三 case 收据全部非失败 | `INVALID(route-step:7:fight-not-completed)` |
+
+任何一步不满足，该窗口结果按对应失败码记 **INVALID**，不得降级成"观测缺失"、不得跳步或用调试传送替代真实路线。
+
+### 10.2 存档纪律（每窗强制）
+
+- 窗**前**：备份主机存档副本（`Slot*/` 目录 + `meta` 相关文件），逐文件记 `sha256` 与实际路径，**写入证据包**；备份保留到本票收单。
+- 窗**后**：对同一批文件做差分，**逐条解释**每个变化（哪个内容项、为什么变、是否可归因于本次推进）。
+- **未在允许清单里出现的变化一律判 `INVALID(save-drift:<file>)`**，不得解释成"游戏自动写入"糊过去。
+- 允许真实推进存档（这类事以后不再逐窗问用户），但上面三条纪律不放松：备份、逐条差分解释、备份保留到收单。
+
+### 10.3 排期
+
+- 原生窗仍**等 #86 的 runner 扩展合入后**再排（#85 原生窗已冻结重做，同队列）。
+- 本线在排期前只做离线门与实现，不排构建、不自造 runner 改动。
+
+### 10.4 票面
+
+- `UNCOVERED(route:no-elevator-path)` 已撤销；仍保留 `UNCOVERED(positive-control:pending-real-run)`，因此**票 #93 保持 open**，直到真实合规收据出来。
