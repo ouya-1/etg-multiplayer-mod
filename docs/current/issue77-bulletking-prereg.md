@@ -332,6 +332,76 @@ EXPERIENCE_REPORT G:\...\build\bk77-compile-only\experience-20261025-031630-759
 
 本节的夹具改动落在 tests 侧，patchHash 会随之变化，故统一在 rebase 后重算并记进 §7.8（本节不写会过期的哈希）。
 
+### 7.8 最终候选读数（epoch 11，rebase 到 dc96827 之后）
+
+本节**替代 §7.5 与 §7.6**，是送审的最终身份。
+
+**身份（本次构建事实，不是「可复现」声明）**
+
+| 项 | 值 |
+| --- | --- |
+| 分支 / worktree | wt/77-a2 / .claude/worktrees/77-a2 |
+| 候选 HEAD（rebase 后） | 7e707c1（夹具）← 4da3502（docs）← c0d35db（接线）← 415db1c（docs）← f969594（实现） |
+| merge-base（epoch 11） | dc968279ba7821d7ed40c61ab7939049a60afdb3（#81 a081604 与 #92 dc96827 已合入） |
+| patchHash8 | 66025fdd（sha256 66025fdd75a1e669586454e13fa61ffc50935c35e615eb30ba972f5d3c258a9f） |
+| 补丁体量 | 120,900 B；18 文件；+2201/−4 |
+| 构建树 | <游戏根>/etgm-77-gate（git worktree --detach 到 7e707c1） |
+| BUILD_EXIT | 0；error CS = 0；warning CS = 72（无一条涉及 BulletKing 文件） |
+| 产物 DLL | 4,461,056 B / 76ed3ed2ab7784d49ea6020a42362ca9104dc098f8e008b3a948b9a301935ba3 |
+| 编译响应文件 | build/product-compile.rsp 49,276 B / baff3259bf2e7c4576f7bbcc5ea843eea3cbcc7fa41f4990c3a13569cb763985；353 条 .cs |
+| 构建时刻 | 2026-10-25 03:28:11 +08:00 |
+
+**patch 命令原文（照抄可复算）**
+
+~~~
+cd .claude/worktrees/77-a2
+git diff --binary $(git merge-base dc968279ba7821d7ed40c61ab7939049a60afdb3 HEAD)..HEAD -- src tests > /tmp/77.patch
+stat -c %s /tmp/77.patch   # 120900
+sha256sum /tmp/77.patch    # 66025fdd75a1e669586454e13fa61ffc50935c35e615eb30ba972f5d3c258a9f
+~~~
+
+**离线门（0 失败）**
+
+~~~
+$ pwsh -NoProfile -File tests/test_bulletking_presentation.ps1
+PASS bulletking presentation offline: 71 checks
+PASS bulletking presentation statics: 33 checks
+$ pwsh -NoProfile -File tests/test_bulletking_room_native.ps1
+PASS bulletking fixture compliance: 83 checks (boss-presentation-bulletking-room)
+~~~
+
+**driver 离线真编译（0 error，未启动游戏）**
+
+~~~
+$ pwsh -NoProfile -File tests/run_real_play_probe.ps1 -ProductPath build/EtgMultiplayerMod.dll -OutputDirectory build/bk77-compile-only \
+    -BossRoomEntry boss-presentation-bulletking-room -ProgressionStartFloor 1 -BossRoomTargetFloor 1 -BossRoomBudget 600 -BossRoomMode native \
+    -BossPresentationFixtureSource tests/fixtures/boss-presentation-bulletking-room/RealPlayBossPresentationBulletKing.cs \
+    -BossPresentationFixtureId boss-presentation-bulletking-room -BossPresentationFixtureIssue 77 \
+    -BossPresentationFixtureBossGuid ffca09398635467da3b1f4a54bcfda80 -BossPresentationFixtureTargetFloor 1 \
+    -BossPresentationFixtureRoomName BulletKingRoom01 -BossPresentationFixtureObservationSeconds 120 \
+    -CameraView room -RoleCount 2 -FloorCount 2 -TimeoutSeconds 1200
+RUN G:\...\etgm-77-gate\build\bk77-compile-only
+COMPILE-ONLY NOT-LAUNCHED
+EXPERIENCE_REPORT G:\...\build\bk77-compile-only\experience-20261025-032821-541
+# exit 0；error CS = 0；warning CS = 157（全部来自其它 lane 既有 driver）
+~~~
+
+**F1 修复的端到端验证（夹具包装脚本本体）**
+
+~~~
+$ pwsh -NoProfile -File tests/fixtures/boss-presentation-bulletking-room/run.ps1 -ProductPath build/EtgMultiplayerMod.dll -Out build/bk77-wrapper-only
+"status": "COMPILE_OK_NOT_LAUNCHED"
+# exit 0。修复前：exit 1、零输出（FloorCount=1 在参数校验就被拒）。
+~~~
+
+**仍然不闭合（送审必须一并看）**
+
+- 无任何原生证据；观察器仍是 stub（observer INCOMPLETE; native presentation bindings required）；等 GO-77-M1。
+- 已知限制：tests/run_real_play_probe.ps1:831 无条件编入旧竞技场驱动（F2，见 §7.7）；test_opcode_reachability.ps1 在 main 上本来就红（0xc9 系列历史 delta，0xCE 不在其中）；test_r2_contracts.ps1 需 -CandidateManifest、test_r3_contracts.ps1 需 PS 5.1 ⇒ 均记为未跑。
+- #86 route v2 未合；若其改动 fixture schema，本夹具需再补一笔（sisyphus 已排好顺序）。
+
+**清理记录（本轮）**：gate worktree etgm-77-gate 用后即删（含 build/bk77-compile-only 与 bk77-wrapper-only 两次编译产物）；/tmp 的 5 个日志删除；本 worktree build/ 只留可再生的编译脚本占位，无提交二进制。
+
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |
