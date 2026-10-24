@@ -601,8 +601,13 @@ function Assert-ProbeRecoveryCompletionEvidence {
     }
 }
 try {
-    try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
-    if (-not $locked) { throw 'Another controlled probe is active.' }
+    # FIX9-F1: the generation probe lock is sometimes held transiently by the previous window's
+    # safety finalization, so a zero-wait refusal burns a nonce. Wait a bounded 30 s and log it.
+    $lockWait = [Diagnostics.Stopwatch]::StartNew()
+    try { $locked = $mutex.WaitOne(30000) } catch [Threading.AbandonedMutexException] { $locked = $true }
+    $lockWait.Stop()
+    if (-not $locked) { throw ('Another controlled probe is active. lock waited=' + $lockWait.ElapsedMilliseconds + 'ms lock held=1') }
+    if ($lockWait.ElapsedMilliseconds -gt 0) { Write-Host ('lock waited=' + $lockWait.ElapsedMilliseconds + 'ms') }
     $null = New-Item -ItemType Directory -Path $run
     if (-not $SaveProtectionWaived) {
         $null = New-Item -ItemType Directory -Path $backup

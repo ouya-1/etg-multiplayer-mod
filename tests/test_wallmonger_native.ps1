@@ -277,7 +277,9 @@ try {
     }
 }
 finally {
-    if (-not (Test-Path -LiteralPath $outRoot)) { New-Item -ItemType Directory -Path $outRoot | Out-Null }
+    # FIX9-F2: only create the output directory after every pre-launch check has passed; a refusal
+    # before launch must leave no directory and no receipt, so the same nonce stays reusable.
+    if ($launch -and -not (Test-Path -LiteralPath $outRoot)) { New-Item -ItemType Directory -Path $outRoot | Out-Null }
     $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $outRoot 'wrapper-result.json') -Encoding utf8NoBOM
 }
 if ($result.status -eq 'NATIVE_OBSERVED_REVIEW_REQUIRED') { exit 0 }
