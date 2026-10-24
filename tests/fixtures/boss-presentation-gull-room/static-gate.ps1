@@ -1,0 +1,82 @@
+#Requires -Version 7.0
+# Offline compliance gate for the #80 Gatling Gull named boss fixture (route v2 shape).
+# Reads the fixture + wrapper + observer only; never launches the game, never writes build output.
+param(
+    [string]$Root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path,
+    [string]$Out = ''
+)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $Root 'tests/ProbeBossRoutePlan.ps1')
+$root = (Resolve-Path -LiteralPath $Root).Path
+$fixtureDir = $PSScriptRoot
+$id = Split-Path -Leaf $fixtureDir
+$fixturePath = Join-Path $fixtureDir 'fixture.json'
+$routePath = Join-Path $fixtureDir 'route.json'
+$wrapperPath = Join-Path $fixtureDir 'run.ps1'
+$config = Get-Content -LiteralPath $fixturePath -Raw | ConvertFrom-Json
+$route = Get-Content -LiteralPath $routePath -Raw | ConvertFrom-Json
+$wrapper = [IO.File]::ReadAllText($wrapperPath)
+$observerName = 'RealPlayBossPresentation' + $config.bossType + '.cs'
+$observer = [IO.File]::ReadAllText((Join-Path $fixtureDir $observerName))
+$checks = [Collections.Generic.List[object]]::new()
+$failed = [Collections.Generic.List[string]]::new()
+function Check([string]$Name, [bool]$Pass, [string]$Detail = '') {
+    $checks.Add([ordered]@{ name = $Name; pass = $Pass; detail = $Detail })
+    if (-not $Pass) { $failed.Add($Name) }
+}
+# 1) the ticket identity this fixture was generated for
+Check 'test-id-matches-directory' ($config.testId -eq $id) ('fixture=' + $config.testId + ' dir=' + $id)
+Check 'issue-is-80' ([int]$config.issue -eq 80) ([string]$config.issue)
+Check 'boss-guid-native' ($config.bossGuid -eq 'ec6b674e0acd4553b47ee94493d66422') ([string]$config.bossGuid)
+Check 'boss-type-observes-gull' ($config.bossType -eq 'GatlingGull') ([string]$config.bossType)
+Check 'target-floor-1' ([int]$config.targetFloor -eq 1) ([string]$config.targetFloor)
+Check 'expected-room-gull' ($config.expectedRoom.name -eq 'GatlingGullRoom05') ([string]$config.expectedRoom.name)
+Check 'mode-native-elevator' ($config.mode -eq 'native-elevator-direct-boss-room') ([string]$config.mode)
+# 2) route v2 shape: shared validator (shape + route.json equality + direct-spawn scan)
+$planResult = $null
+try {
+    $planResult = Get-BossRoutePlan -FixturePath $fixturePath -RoutePlanPath $routePath -RepoRoot $root
+    Check 'shared-validator-accepts' $true ('routePlanSha256=' + $planResult.RoutePlanSha256)
+} catch {
+    Check 'shared-validator-accepts' $false ([string]$_.Exception.Message)
+}
+Check 'route-kind-elevator-direct' ($route.kind -eq 'elevator-direct') ([string]$route.kind)
+Check 'route-two-steps' (@($route.steps).Count -eq 2) ('count=' + @($route.steps).Count)
+if (@($route.steps).Count -eq 2) {
+    Check 'route-step-0-elevator' ($route.steps[0].kind -eq 'elevator' -and [int]$route.steps[0].expect.floor -eq 1) ([string]$route.steps[0].kind)
+    Check 'route-step-1-boss-door' ($route.steps[1].kind -eq 'boss-door' -and [string]$route.steps[1].expect.bossGuid -eq $config.bossGuid) ([string]$route.steps[1].kind)
+}
+Check 'route-no-room-clears' (@($route.steps | Where-Object { $_.allowRoomClears -ne $false }).Count -eq 0) 'allowRoomClears=false on every step'
+Check 'route-boss-door-step-1' ([int]$route.bossDoorStep -eq 1) ([string]$route.bossDoorStep)
+Check 'route-gather-required' ($route.gatherRequired -eq $true) ([string]$route.gatherRequired)
+Check 'route-save-advance-false' ($route.saveAdvance -eq $false) ([string]$route.saveAdvance)
+Check 'route-multi-actor-false' ($route.multiActor -eq $false) ([string]$route.multiActor)
+Check 'route-budget-bounded' ([int]$route.budgetSeconds -ge 60 -and [int]$route.budgetSeconds -le 3600) ([string]$route.budgetSeconds)
+# 3) wrapper must express the same route and never advance the save / clear normal rooms
+Check 'wrapper-forces-native-mode' ($wrapper.Contains("if (`$config.mode -ne 'native-elevator-direct-boss-room') { throw 'Native elevator transport required.' }")) 'run.ps1 mode guard'
+Check 'wrapper-binds-target-floor' ($wrapper.Contains('BossRoomTargetFloor = [int]$config.targetFloor')) 'run.ps1 target floor'
+Check 'wrapper-binds-route-plan' ($wrapper.Contains('RoutePlan = $(if (Test-Path -LiteralPath (Join-Path $PSScriptRoot ''route.json'') -PathType Leaf)')) 'run.ps1 route plan'
+Check 'wrapper-binds-room-name' ($wrapper.Contains('BossPresentationFixtureRoomName = $config.expectedRoom.name')) 'run.ps1 room name'
+Check 'wrapper-floorcount-contract' ($wrapper -match '(?m)^\s*FloorCount\s*=\s*2\s*(?:#.*)?$') 'FloorCount = 2 (runner ValidateRange(2,8))'
+Check 'wrapper-preview-boundary' ($wrapper.Contains('transport=descend:warp-elevator') -and $wrapper.Contains('floorProgressionSwitches=(none)') -and $wrapper.Contains('normal-room-combat=false') -and $wrapper.Contains('characterAttack=unchanged')) 'preview'
+Check 'wrapper-no-floor-progression-json' (-not (Test-Path -LiteralPath (Join-Path $fixtureDir 'floor-progression.json'))) 'no floor-progression.json'
+# 4) driver must stay observation-only: default INCOMPLETE and no PASS branch
+Check 'observer-defaults-incomplete' ($observer.Contains('INCOMPLETE(read-only-sample-only)') -and -not $observer.Contains('status = "PASS"')) 'no auto PASS'
+Check 'observer-reads-native-gull-parts' ($observer.Contains('GatlingGullIntroDoer') -and $observer.Contains('GatlingGullOutroDoer') -and $observer.Contains('numFeathersToSpawn')) 'read-only native objects'
+Check 'observer-no-transport-tokens' (($observer -notmatch 'AIActor\s*\.\s*Spawn\s*\(') -and ($observer -notmatch '\.\s*WarpToPoint\s*\(') -and ($observer -notmatch 'Teleport\s*\(')) 'no direct transport'
+$result = [ordered]@{
+    schema = 1
+    status = $(if ($failed.Count) { 'FAIL' } else { 'PASS' })
+    testId = $id
+    routePlanSha256 = $(if ($null -ne $planResult) { $planResult.RoutePlanSha256 } else { '' })
+    checks = $checks.Count
+    failures = @($failed)
+    nativeExecution = $false
+    rows = $checks
+}
+if ($Out) {
+    New-Item -ItemType Directory -Path $Out -Force | Out-Null
+    $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Out 'static-gate.json') -Encoding utf8NoBOM
+}
+[pscustomobject]$result | ConvertTo-Json -Depth 4
+if ($failed.Count) { exit 1 }
