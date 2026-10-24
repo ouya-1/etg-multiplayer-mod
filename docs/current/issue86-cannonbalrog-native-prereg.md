@@ -350,7 +350,7 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 - 离线正控：`tests/test_template_pin_generation.ps1 -M3bResult <上面的收据>` → `status=PASS checks=13 failures=[]`，其中 `m3b-pin-window-transport-fixed=True`；该收据只是离线复算，不是新产品验收。
 - 负控：同一门把 template 的 `pinUsed` 判定临时改回 `-ne $false`，生成器抛 `TEMPLATE_PIN_ARGV_INVALID`（门红）；另把 `$precheckArgv += '-BossPresentationFixturePinBossRoom'` 删掉，同样门红。两次都在临时 copy 上执行，未改交付模板。
 
-### 15.6 gorgun pin=false 逐字段不变证据
+### 15.6 gorgun pin=false 既有字段值不变证据（新增只读键另计）
 
 - 旧 #84 原生收据 `tests/fixtures/boss-presentation-gorgun-room/evidence/native-template-01/wrapper-result.json`：A 端 `transport.pinUsed=false`、`armWrites=0`、`priorFloorSelectedBossRoomTouched=false`；当前共享层 pin=false 时分别由 `BossFixturePinUsed`（false）、`BossFixturePinArmWrites`（0）、`BossFixturePinArmWrites > 0`（false）产出，表达式逐项对应。
 - 边界字符串在 pin=false 时仍为原文 `tests-only real dedicated boss room; native elevator; no pin; no src change; no deployment`（条件分支保留）；新增字段只追加，不覆盖既有字段。
@@ -368,7 +368,7 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 
 - `fixture.json` 可选 `postKillHoldSeconds`（1..120；缺省 4）。wrapper 校验后只在该字段存在时把 `BossPresentationFixturePostKillHoldSeconds` 传给 runner；runner 参数 `[ValidateRange(1,120)]`，只有非 4 才附 argv `-etgm-boss-post-kill-hold-seconds`。
 - 共享夹具 `BossFixturePostKillHoldSeconds` 从 argv 读取，缺省返回 4；非法值在 `BossFixtureChecks` 明确 `INVALID(fixture:post-kill-hold-invalid)`。默认路径不改变任何既有字段。
-- 负控：不写字段 ⇒ 不附 argv、C# 用 4（逐字段旧行为）；`120` ⇒ fixture.json/wrapper 携带 120；`999` ⇒ wrapper 显式拒绝（ValidateRange/INVALID）。
+- 负控：不写字段 ⇒ 不附 argv、C# 用 4（既有字段值不变；新增只读键另计）；`120` ⇒ fixture.json/wrapper 携带 120；`999` ⇒ wrapper 显式拒绝（ValidateRange/INVALID）。只接受整数秒：小数/非数字在 C# 解析为 -1，fail-closed。
 - 批 1 只改必要文件；`new_fixture.ps1` 的 `-PostKillHoldSeconds` 生成器参数属批 2，未合入本批。
 
 ### 16.2 fixtureHealth 三字段
@@ -378,7 +378,7 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 - 关系：#316 是**帧级 instrument 采样**；本项只是**采集通道**，不冒充 #316。
 - 负控：未调用 provider ⇒ 三字段 MISSING；调用 100/true ⇒ 原样进收据。批 1 用 `build/batch1-negative-controls.ps1` 跑 9/9（`BATCH1-NEGATIVE-CONTROLS checked=9 failed=[]`）；`tests/test_shared_fixture_capabilities.ps1` 属批 2。
 - **C# 5 硬约束**：共享/模板 driver 必须 C# 5（runner `-langversion:5`）；模板 observer 首行与 README 的提醒属批 2。
-- 尚未做：`fixture.extraCompileSources[]`（runner 编译清单硬编码的第二源问题）与 route v3，按排序留待后续。
+- 已做（批 2 第一段）：`fixture.extraCompileSources[]`，详见 §19；route v3 与 observer 模板化/生成器新参数/test_shared 仍按排序留待后续。
 
 ## 17. 批 1 合入记录（固定基准，不用实时 main）
 
@@ -387,7 +387,8 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 - patchHash：`b4fc8b738e2be0a1ae36792f4a3115bfb8a4c811c41c542962b18ae96204bea8`。
 - 字节/文件：`28,411 B`，`7` 个 tests 路径（`git diff --binary 8cb31e3..55281f5 -- src tests`；固定基准，未用实时 main）。
 - 门：五夹具 `-CompileOnly` 全绿（`COMPILE_OK`、`cscExit=0`、`sources=133`）；`test_boss_route_plan.ps1` `19/19`；`test_boss_pin_offline.ps1` `10/10`；批 1 负控 `BATCH1-NEGATIVE-CONTROLS checked=9 failed=[]`。
-- **pin 修复**：template/ammoconda `pinUsed -ne [bool]$config.pinBossRoom`；pin=true M3b 离线复算 `m3b-pin-window-transport-fixed=True`；pin=false gorgun 旧收据 `pinUsed=false / armWrites=0 / boundary 原文` 不变。两个新负控：缺省 postKillHold 不附 argv/C# 4；fixtureHealth 三字段缺值 `MISSING(...)`。
+- **pin 修复**：template/ammoconda `pinUsed -ne [bool]$config.pinBossRoom`；pin=true M3b 离线复算 `m3b-pin-window-transport-fixed=True`；pin=false gorgun 旧收据 `pinUsed=false / armWrites=0 / boundary 原文` 的既有值不变。两个新负控：缺省 postKillHold 不附 argv/C# 4；fixtureHealth 三字段缺值 `MISSING(...)`。
+- **口径更正（minos）**：不得说“逐字节/逐字段不变”。正确表述是「既有字段值不变 + 新增只读键 3 个 + argv ±1 对（仅提供非 4 值时）」。按此口径，gorgun 的旧值不变，但收据不是逐字节相同。
 - 层/表/guid 一律以 `docs/current/boss-asset-table-20261025.md` + `BossFloorData`（pathId 5974075702160152746）为准，**不按 `BossTable_XX` 前缀推层**。
 
 ## 18. 收单形态自评（Lead 2026-10-25 政策）
@@ -397,3 +398,13 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 - **INCOMPLETE 分类**：若后续窗出现 `INCOMPLETE(observe-only)` 属**相位未发生**；`INCOMPLETE(native-presentation-not-implemented)` 属**量具/实现缺陷**；`INCOMPLETE(native-transport-or-runner)` 属**载体/交通缺陷**；均不算通过。当前只有未开窗状态。
 - **客机入场依赖**：本票 A 类 P0 的入场段依赖通用客机入场通道；#317 未落地前不可能满足「P0 全部真实原生 PASS」条件 1。正确形态是保持 open，记 `BLOCKED(product-gap:client-boss-intro-gull-only)`，等 #317 落地后再开窗；不得用窗次数替代判据。
 - 本票当前不是「通过关闭」，也不是「退回修正」（没有产品失败读数），而是**卡住了（结构不可达：产品通道缺口；BLOCKED(product-gap:client-boss-intro-gull-only)）**，不宣称收单。
+
+## 19. 批 2 第一段：fixture 额外编译源 + C# 5 模板提醒
+
+- `fixture.extraCompileSources[]` 可选，缺省空 ⇒ 既有夹具仍编译 `sources=133`（gorgun 实跑）。
+- 声明解析：fixture 相对或 repo 相对；必须存在、必须是 `.cs`、必须落在 repo 内；绝对路径/缺失/越界/非 `.cs` 均在开窗前显式失败（`INVALID(fixture:extra-compile-source-*)`）。
+- 正控：临时 Ammoconda 派生夹具 + `ExtraCompileSource.cs` ⇒ `COMPILE_OK`、`cscExit=0`、`sources=134`；缺源 ⇒ `INVALID(fixture:extra-compile-source-missing:Missing.cs)`；绝对路径 ⇒ `INVALID(fixture:extra-compile-source-invalid)`。
+- 模板 `observer.cs.txt` 首行已写死：`// C# 5 only: no out-var, no tuple, no string interpolation.`（#77 的 11 条 CS 坑）。
+- 本段固定基准 `8e01993` → HEAD `a98f78d`：`2` 文件、`4,660 B`、sha256 `cf6d70612cda0901487bb187d0348e11ee45fc41c5c7756a470be5e6142fd14f`（`git diff --binary 8e01993..a98f78d -- tests`）。
+- post-kill-hold 只接受整数秒；小数/非数字在 C# 解析为 `-1` 并 fail-closed。
+- 口径：不得说「逐字节/逐字段不变」；正确说法是「既有字段值不变 + 新增只读键 3 个 + argv ±1 对」。
