@@ -244,6 +244,15 @@ if (running && !gullIntroFilled && actor.GetComponent<MeduziIntroDoer>() == null
 
 ## 9. 离线门（v3 已执行；原始输出逐字回填）
 
+### 9.0 计数口径与身份口径（minos 2026-10-25 记录项，已收）
+
+- **两套计数分开写**：C# fixture 断言 = **40** 条（`Check(` 41 次含 1 次定义）；门自身断言 = 3 条 baseline + 17 条静态 token + 23 条变异 = **43** 条。
+  不得混写成「40 条全绿」；报告分列为 `checks=40 failures=0`（C#）与「门 43 条断言全 PASS」。
+- **`checks=40` 是字面计数钉**：增/删 C# 用例必须同时改 `tests/test_boss_intro_replay_selection.ps1` 的 `$summary[0] -eq 'SUMMARY checks=40 failures=0'` 与本节数字，否则门会红。
+- **构建身份三元组**：`src 树 + rsp sha + base commit`；DLL sha（本次 `b35a3ef9…`）是单次构建读数，run-to-run 不稳，不当作可复现身份。
+- **GO-80i 收据**：必须带 `gate-base=f1f89dff; lane-local`；DLL 身份用上述三元组；口径与本 lane `BUILD-OK NOT-DEPLOYED` 一致。
+- `epoch_ack` 已从 38 更新为 **51**（main `f1f89dff`，#86 已合）。
+
 ### 9.1 产品构建门（gate worktree @ `307b9e58`，rebase 后 HEAD）
 
 ~~~
@@ -383,3 +392,4 @@ $ git diff --check
 - epoch 4（2026-10-25）：**GO-80g 修正**。`x70Flags` 量具未接线，不能假定 Gull 已通；本 PREREG v3 把「情形 A：先让 Gull 自己通」与「情形 B：非 Gull 泛化」各写成判据，并要求 Gull 在新逻辑下拿到非 -1 `introSprite`。只改 PREREG，未动 src。
 - epoch 5（2026-10-25）：sisyphus 批准 v3 实施。`src` 落盘 E1b（`gullIntroFilled`/`genericMaterialFilled` + 无素材清 bit3）与 E2 泛化（Gull 运行中无专属素材时用自身 `actor.sprite`），冻结四块仍 822/1267/482/24 B；提交 `91459ed`。构建门 `BUILD_EXIT=0 / error CS=0 / warning CS=72`、五夹具 `-CompileOnly` ×5 全 `COMPILE_OK`、单测 `checks=40 failures=0`（23 个负控）、route 19/19、`git diff --check` 0。P0 原生窗仍未跑；等 #86 量具先合、v3 合入后由 prometheus 跑 GO-80i（报告须标明情形 A/B）。
 - epoch 6（2026-10-25）：按 sisyphus 要求 `git rebase f1f89dff`（#86 已合），rebase 干净无冲突；新 `merge-base=f1f89dff`、新 HEAD `307b9e58`、代码提交 `61712ca4`。patch 三字段不变（`06239a3e…` / 47,527 B / 3 文件），`overlapFiles` 空。rebase 后重跑：构建门 `BUILD_EXIT=0 / error CS=0 / warning CS=72`（DLL 4,476,416 B / `b35a3ef9…`）、五夹具 `sources=133` 全 `COMPILE_OK`、单测 `checks=40 failures=0`、route 19/19；gate 已删（114,823,926 B 释放）。
+- epoch 7（2026-10-25）：minos `#317 v3 PASS` 戳 `merge_ok 06239a3e @ HEAD f10b46b / plan 7332f139`；按 minos 三条记录项补 §9.0：C# 40 与门 43 两套计数分开写、`checks=40` 字面钉的同步规则、构建身份三元组与 GO-80i 的 `gate-base=f1f89dff; lane-local` 口径；`epoch_ack` 更新为 51。本次仅改 PREREG（docs），patch 三字段不变。
