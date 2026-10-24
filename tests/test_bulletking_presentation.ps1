@@ -1,0 +1,71 @@
+$ErrorActionPreference = 'Stop'
+$project = Split-Path -Parent $PSScriptRoot
+$out = Join-Path $project 'build\BulletKingPresentationTests.exe'
+New-Item -ItemType Directory -Force (Split-Path -Parent $out) | Out-Null
+& 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' -nologo -codepage:65001 -langversion:5 "-out:$out" `
+    (Join-Path $project 'src\EtgMultiplayerProtocol.cs') `
+    (Join-Path $project 'src\EtgMultiplayerReliableStream.cs') `
+    (Join-Path $project 'src\EtgMultiplayerBossChildrenWire.cs') `
+    (Join-Path $project 'src\EtgMultiplayerEnemySubPartsWire.cs') `
+    (Join-Path $project 'src\EtgMultiplayerBulletKingWire.cs') `
+    (Join-Path $PSScriptRoot 'BulletKingPresentationTests.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Bullet king presentation offline test compilation failed.' }
+& $out
+if ($LASTEXITCODE -ne 0) { throw 'Bullet king presentation offline test failed.' }
+
+# --- 静态断言（只读源码文本；不算真机证据） ---
+$presentation = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerBulletKingPresentation.cs') -Raw
+$death = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerBossDeath.cs') -Raw
+$subParts = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerEnemySubParts.cs') -Raw
+$statics = 0
+function Assert-Static([bool]$condition, [string]$name) {
+    $script:statics++
+    if (-not $condition) { throw "STATIC ASSERT FAILED: $name" }
+}
+Assert-Static ($presentation.Contains('InstallBulletKingHooks')) 'hooks installer present'
+Assert-Static ($presentation.Contains('DropScepter')) 'native DropScepter invoked'
+Assert-Static ($presentation.Contains('LoseHat')) 'native LoseHat invoked'
+Assert-Static ($presentation.Contains('ToadieDropScepterMethod')) 'reflected DropScepter MethodInfo'
+Assert-Static ($presentation.Contains('ToadieLoseHatMethod')) 'reflected LoseHat MethodInfo'
+Assert-Static ($presentation.Contains('PrepareBulletKingNativeDeathShow')) 'native death show takeover present'
+Assert-Static ($presentation.Contains('RestoreBulletKingChildForNativeShow')) 'source renderer restore present'
+Assert-Static ($presentation.Contains('ReplayToadieCryDrops')) 'cry drops replay present'
+Assert-Static ($presentation.Contains('IsEnemyTombstoned')) 'tombstone gate present'
+Assert-Static ($presentation.Contains('ResendInterval')) 'bounded resend present'
+Assert-Static ((Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerBulletKingWire.cs') -Raw).Contains('0xCE')) '0xCE declared'
+Assert-Static (-not $presentation.Contains('0xC5')) 'forbidden 0xC5 unused'
+Assert-Static ($death.Contains('PrepareBulletKingNativeDeathShow(actor, controller, st);')) 'BossDeath calls takeover'
+Assert-Static ($death.Contains('LogBulletKingNativeShow(token, reason);')) 'BossDeath logs show result'
+Assert-Static ($subParts.Contains('ToadieScepterStaleSeconds')) 'bounded stale cleanup present'
+Assert-Static ($subParts.Contains('toadieScepterAppliedSeq')) 'independent applied-seq table present'
+$sampleIdx = $subParts.IndexOf('IsToadieGuid(state.guid)')
+$registeredIdx = $subParts.IndexOf('IsRegisteredGuid(state.guid)')
+Assert-Static ($sampleIdx -gt 0 -and $sampleIdx -lt $registeredIdx) 'toadie branch precedes the generic binding path'
+$acceptIdx = $subParts.IndexOf('AcceptToadieScepterRecord(record);')
+$keyIdx = $subParts.IndexOf('long key = ((long)record.id << 1) | record.part;')
+Assert-Static ($acceptIdx -gt 0 -and $acceptIdx -lt $keyIdx) 'part 2 is handled before the generic key packing'
+$tickIdx = $subParts.IndexOf('TickToadieScepterParts();')
+$earlyReturnIdx = $subParts.IndexOf('if (enemySubPartsPending.Count == 0) return;')
+Assert-Static ($tickIdx -gt 0 -and $tickIdx -lt $earlyReturnIdx) 'toadie tick runs before the generic early return'
+Assert-Static ($presentation.Contains('toadieEventsSent')) 'host-side dedupe mask present'
+Assert-Static ($presentation.Contains('toadieEventsReplayed')) 'client-side replay dedupe mask present'
+Assert-Static ($presentation.Contains('state.floor != hostFloorCounter')) 'floor scope gate present'
+Assert-Static ($presentation.Contains('IsClient || !hosting || !sessionStarted')) 'host-only send gate present'
+# --- call-site 接线读数（信封白名单 / 形状校验 / dispatch / hook 安装 / 策略表；只读源码文本） ---
+$modText = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerMod.cs') -Raw
+$worldText = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerWorld.cs') -Raw
+$policyText = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerTransportPolicy.cs') -Raw
+Assert-Static ($modText.Contains('type == BulletKingToadieWire.Message')) 'call-site: dispatch branch present'
+Assert-Static ($modText.Contains('HandleBulletKingToadieEvents(data)')) 'call-site: dispatch calls the client handler'
+$branchAt = $modText.IndexOf('type == BulletKingToadieWire.Message')
+$hostChainAt = $modText.LastIndexOf('private void HandleWorldPacket', $branchAt)
+$clientChainAt = $modText.IndexOf('private void HandleClientWorldPacket')
+Assert-Static ($branchAt -gt 0 -and $hostChainAt -gt 0 -and $hostChainAt -lt $branchAt) 'call-site: branch lives inside HandleWorldPacket'
+Assert-Static ($clientChainAt -lt 0 -or $branchAt -lt $clientChainAt) 'call-site: branch is on the host-to-client chain'
+Assert-Static ($modText.Contains('case BulletKingToadieWire.Message:')) 'call-site: IsCompletePacket shape case present'
+Assert-Static ($modText.Contains('return BulletKingToadieWire.Valid(data, ProtocolRevision);')) 'call-site: shape case delegates to the Unity-free validator'
+Assert-Static ($modText.Contains('InstallBulletKingHooks(h)')) 'call-site: harmony hook install called'
+Assert-Static ($worldText.Contains('type == BulletKingToadieWire.Message')) 'call-site: IsWorldPayload whitelist entry present'
+Assert-Static ($policyText.Contains('Row(0xCE, ChannelId.Event, DeliveryKind.ReliableNoNagle')) 'call-site: TransportPolicy row 0xCE present'
+Assert-Static (-not $policyText.Contains('Row(0xC5,')) 'call-site: forbidden opcode 0xC5 still unused'
+Write-Host "PASS bulletking presentation statics: $statics checks"

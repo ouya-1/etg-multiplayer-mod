@@ -96,6 +96,10 @@ namespace EtgMultiplayer
                 // show; the replica's frozen animator gets one last job.
                 if (actor.healthHaver != null) actor.healthHaver.ManualDeathHandling = true;
 
+                // #77 子弹王：它的原生 show 要推进作者级 King Sprite（0xAD 镜像把它藏了），
+                // 再由同一棵子树例化王座与死亡灯光。进入控制器之前把这套动画器还给原生链路。
+                PrepareBulletKingNativeDeathShow(actor, controller, st);
+
                 // Meduzi's native OnBossDeath starts HandlePostDeathExplosionCR, which destroys
                 // the body immediately when the replica's disabled animator cannot enter the
                 // "death" clip.  The client therefore saw the show start and the body disappear
@@ -232,6 +236,8 @@ namespace EtgMultiplayer
 
         private void RetireBossBody(AIActor actor, int token, RetiringVisualReason reason)
         {
+            // #77 N4 证据：原生 show 是否真的产出了王座/死亡灯光，以及子动画器是否被:57 隐藏。
+            LogBulletKingNativeShow(token, reason);
             if (actor != null && actor.gameObject != null)
                 try { UnityEngine.Object.Destroy(actor.gameObject); } catch { }
             retiringVisuals.Dispose(token, reason, Time.unscaledTime);

@@ -81,10 +81,18 @@ namespace EtgMultiplayer
         public const float PositionUnits = 16f;
         public const float RotationUnits = 16f;
         public const float ScaleUnits = 1000f;
-        // 本票唯一的注册项：Tarnisher 的 vfx / shadow 两个子物体（相对 AIActor 根的路径）。
+        // #203 的注册项：Tarnisher 的 vfx / shadow 两个子物体（相对 AIActor 根的路径）。
         public const string TarnisherGuid = "475c20c1fd474dfbad54954e7cba29c1";
         public const string VfxPath = "vfx";
         public const string ShadowPath = "shadow";
+        // #77 的**尾追加**第 3 个部件：子弹王侍从的权杖（scepter_idle 循环相位）。
+        // 只追加，不改既有部件 0/1 的语义、MaxRecords、RecordSize=26、头偏移与 10Hz 节拍。
+        // 取值走序列化字段 BulletKingToadieController.scepterAnimator（不猜路径），
+        // 名字只做客户端兜底核对；权杖被 DropScepter reparent 之后本通道立刻停采。
+        public const byte PartToadieScepter = 2;
+        public const string ToadieScepterPath = "ToadieScepter";
+        public const string ToadieGuid = "b5e699a0abb94666bda567ab23bd91c4";
+        public const string AngryToadieGuid = "d4dd2b2bbda64cc9bcec534b4e920518";
 
         // 组包/收包用的可变记录（调用方复用同一批对象，稳态不产生垃圾）。
         public sealed class Record
@@ -115,6 +123,15 @@ namespace EtgMultiplayer
                 && String.Equals(guid, TarnisherGuid, StringComparison.OrdinalIgnoreCase);
         }
 
+        // #77：侍从（普通 + 愤怒）走 part 2 的独立路径；**不**放进 IsRegisteredGuid，
+        // 否则它们会被既有的 vfx+shadow 绑定路径接住并每拍记 resolveFailed（裁定④）。
+        public static bool IsToadieGuid(string guid)
+        {
+            if (String.IsNullOrEmpty(guid)) return false;
+            return String.Equals(guid, ToadieGuid, StringComparison.OrdinalIgnoreCase)
+                || String.Equals(guid, AngryToadieGuid, StringComparison.OrdinalIgnoreCase);
+        }
+
         // 本票的固定 part → 子物体路径表。返回值 false 表示"这个 part 不在本票通道里"，
         // 调用方必须直接丢弃（不猜测挂点、不退化成根动画器）。
         public static bool TryGetPartPath(byte part, out string path)
@@ -122,6 +139,7 @@ namespace EtgMultiplayer
             path = null;
             if (part == PartVfx) { path = VfxPath; return true; }
             if (part == PartShadow) { path = ShadowPath; return true; }
+            if (part == PartToadieScepter) { path = ToadieScepterPath; return true; }
             return false;
         }
 
@@ -216,7 +234,8 @@ namespace EtgMultiplayer
             target.scaleY = BitConverter.ToUInt16(data, off + ScaleYOffset);
             target.seq = BitConverter.ToUInt32(data, off + SeqOffset);
             return (target.flags & ~KnownFlags) == 0
-                && (target.part == PartVfx || target.part == PartShadow);
+                && (target.part == PartVfx || target.part == PartShadow
+                    || target.part == PartToadieScepter);
         }
 
         // `IsCompletePacket` 的真源：magic/type/保留位/count/revision 与**严格长度**同时成立。
@@ -235,7 +254,7 @@ namespace EtgMultiplayer
             {
                 int off = HeaderSize + i * RecordSize;
                 byte part = data[off + PartOffset];
-                if (part != PartVfx && part != PartShadow) return false;
+                if (part != PartVfx && part != PartShadow && part != PartToadieScepter) return false;
                 if ((data[off + FlagsOffset] & ~KnownFlags) != 0) return false;
             }
             return true;

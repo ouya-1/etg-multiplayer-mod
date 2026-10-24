@@ -1,0 +1,496 @@
+# #77 子弹王 Bullet King：王座、侍从与死亡灯光 —— PREREG（客户端表现与主机原生一致，N1–N5 全链）
+
+- 执行者：**hephaestus-77-a2**（lane worktree .claude/worktrees/77-a2，分支 wt/77-a2）
+- 基线：**de8a41ccd0db3ae606a7c2310bee6e102eaed8da**（epoch 4；已 ff-merge 至 de8a41c；无提交 ⇒ patchHash8 = -）
+- 协议：ProtocolRevision = 139（src/EtgMultiplayerProtocol.cs:563）；**本票不升版**
+- 本文档地位：定位结论 + 实施/验收契约。按 sisyphus 方法规则，**不引用上一轮 #77 的计划、证据、PREREG**；本文所有事实均从 decompiled/**、主树 src/**、tests/** 与本票范围内的离线资产核对重新得出。
+- 构建事实：本票**当前未构建**。后续任何「本次构建事实」必须同时记录构建时刻、HEAD、rsp 的 SHA256 与 DLL SHA256，**不得**写成「可复现候选 SHA256」。
+
+## 0. 结论摘要
+
+1. 本票的工作面在**客户端表现层**：主机（权威端）的原生链路 BulletKingDeathController.OnDeathExplosionsCR 会依次产出「爆炸 → 大爆炸 → 隐藏 King 子体 → 王座下坠 → 死亡灯光 → 例化王座 → 原生销毁」，客户端的复制体组件全部被禁用（src/EtgMultiplayerMod.cs:2473-2499 的复制体策略），因此必须由 mod 提供等价驱动或**原生接管**；票面三个主体（王座 / 侍从 / 死亡灯光）分属三条不同的现状缺口。
+2. 逐条现状缺口（详见附录 A 事实链）：
+   - **G1 王座上的国王**：0xAD 子件镜像把作者级 King Sprite 渲染器隐藏（src/EtgMultiplayerBossChildren.cs:529）并另绘独立镜像（:535 CreateRocketSprite、:553 SetSprite）。死亡到账时 DropBossChildren(id, true)（src/EtgMultiplayerMod.cs:3785/3788）**销毁镜像但不恢复源 renderer**（:607-630），于是客户端从死亡瞬间起国王身体直接消失；即使不消失，原生 aiAnimator.ChildAnimator.PlayUntilFinished("death")（decompiled/BulletKingDeathController.cs:30-34）在客机也没人推进 ⇒ **客户端看不到 king_die，也拿不到 :57 的 SetActive(false) 原生隐藏时机**。
+   - **G2 侍从（权杖相位）**：侍从不在 HasMirroredBossChildren（src/EtgMultiplayerBossChildren.cs:59-71），其 ToadieScepter 的 tk2dSpriteAnimator 被复制体策略禁用 ⇒ 权杖停在 prefab 默认帧，scepter_idle（Loop, 4 帧 6fps）不循环；主机侧该 animator 在 GenericIntroDoer 的 m_animators 里被逐帧推进（decompiled/BulletKingIntroDoer.cs:18-20）。
+   - **G3 侍从（权杖落地 / 帽子飞出）**：DropScepter()（decompiled/BulletKingToadieController.cs:156-163）与 LoseHat(Vector2?)（:165-183）都是**一次性原生副作用**：scepterAnimator.Play("scepter_drop") + transform.parent = SpawnManager.Instance.VFX；SpawnManager.SpawnVFX(hatVfx, hatPoint.position) + DebrisObject（angularVelocity 270、bounceCount 3、Trigger(dir.normalized*10f, 1f)）。客机既没有对象也没有事件 ⇒ 权杖不掉、帽子不飞。
+   - **G4 死亡灯光 + 王座落地**：这一步**本来就是原生的**——只要死亡 show 在客机上能走到 BulletKingDeathController.cs:64-79，AdditionalBraveLight 复制体（该组件属复制体策略白名单，src/EtgMultiplayerMod.cs:2497）与 Instantiate(thronePrefab) 都会自然产生。关键前提是「show 能否走完」：throne_death 的 wrapMode 是 2 = Once（离线资产核对，见附录 A.4），Once 播完即清 Playing（decompiled/tk2dSpriteAnimator.cs:895-904），所以 :60-63 的 while (aiAnimator.IsPlaying("throne_fall")) **会退出**（本条纠正上一轮「协程挂死」的旧假设）。因此 G4 不需要新代码，只需要**证据**：证明客机 show 以原生销毁收尾（WatchBossDeathShow 记 reason=ClipDone）而不是 6s 看门狗超时。
+   - **G5 N5 王座墙开启**：已经由 src/EtgMultiplayerBossWall.cs 原生回放（BulletKingWallOpenDoer.OnBossKill 的 prefix/postfix 与 NativeBossWallClear），本票只需观测证据。
+3. 修复形状（不散点改行为，全部收敛到 #77 自己的两个新文件）：
+   - **原生接管（G1/G4）**：在 ReplayBossDeathShow 调用死亡控制器入口之前，对 BulletKingDeathController 这**一个**类型做「恢复作者级子体渲染器 + 启用根/子 AIAnimator 与 tk2dSpriteAnimator」的接管，让原生协程在客机真正把 king_die / throne_death / 灯光 / 王座 全部走完；收尾仍走既有 6s 看门狗与 RetireBossBody，非销毁路径负责复原。**只对本 Boss 生效**，不触碰其它 Boss 已验收的死亡表现。
+   - **侍从相位（G2）**：优先复用既有 0xC3 EnemySubParts 通道（已注册 GUID + 部件表，src/EtgMultiplayerEnemySubPartsWire.cs:85-87、:112-125），把侍从的权杖登记为第 3 个部件；**不新增 opcode**。
+   - **侍从一次性事件（G3）**：0xCE（主机捕获原生私有方法 → 客机在复制体控制器上调用同一私有方法），见附录 B 的线上下限与「加法型、不改 Revision 139」说明。
+
+### 0.1 sisyphus 裁决记录（本 lane 按此执行，2026-10-25）
+
+1. **R1 裁为「合规」**：第 1 层没有电梯下降段不影响夹具门 a–c，只要它仍是「原生开局楼层 + 该层真实生成的 FLOOR_BOSS 房 + 真实 Boss 门 + 无 spawn / 无传送 / 无 pin」。但路线**必须**写成统一步骤表（等 #86 的 route 机制合入后由夹具落地，本 lane 不新造机制）：
+
+   ~~~
+   steps = [ { index:1, kind:'start-floor', expect:{ floor:1 } },
+             { index:2, kind:'boss-door',  expect:{ roomName:'BulletKingRoom01',
+                                                   bossGuid:'ffca09398635467da3b1f4a54bcfda80' } } ]
+   bossDoorStep.gather = true
+   ~~~
+
+   「两端在电梯处集合」这一条由 boss-door 步骤承担，不再要求一次电梯下降；**不硬造传送**。
+2. **0xCE 批准，范围只到本票的两个一次性 spawn 事件**（ScepterDrop=1、HatLoss=2）。加法型，ProtocolRevision 保持 139；0xC5 仍禁用；不得借这条通道塞其它载荷；新 opcode 落三处（IsCompletePacket / IsWorldPayload / TransportPolicy.Row）随 #93 后的队列小提交。
+3. **0xC3 EnemySubParts（含 SensorWire）的加法型改动批准**，条件三条：① 只能在尾追加第 3 个部件，**不改**既有部件索引 / 上限 / 顺序；② 权杖落地（reparent 出 actor 根）后必须停采并留一条收尾记录；③ 提交前把 diff 摘要（新增行数、位置）先报 sisyphus。
+4. **Mod.cs 队列维持**：#93 合入 main 后由 sisyphus 放行，作为独立小提交；放行前不碰该文件本体。
+5. **（第二轮）0xC3 加法批准细则**：① 批准 ReadRecord / Validate 两处部件白名单追加 part 2，条件 = MaxRecords / RecordSize=26 / 头偏移 / 10Hz / seq 语义 / 部件 0/1 语义全部不变，并补一条**键冲突负控**（part=2 不得与 (id+1, part=0) 撞键，证明独立表生效）；② 批准「停采只打本地日志、不发线上收尾记录」（Visible=0 会抹掉 0xCE 刚落地的可见权杖）；③ 追加**有界陈旧清理**：客户端连续 **N = 2.5s** 收不到该权杖记录、且其 parent 已不是 actor 根时，清掉本端视图 + 记一条日志（已实现，未发现永久幽灵权杖）；④ IsToadieGuid 新增、IsRegisteredGuid 保持不动 = 批准。
+6. **（第二轮）tests 四项批准创建**；**不降级**（不走 R2 残差路线，继续加法型 0xC3）。
+7. **（第二轮）交付口径**：提交（refs #77）→ merge-base 口径 patchHash8 → G1' gate 读数（建 gate 后先 New-Item -Force <gate>\build）→ 由 sisyphus 转 minos。基线 epoch 5 / main = 89bf7d2（本 lane 提交前先 ff/rebase 到它）。
+
+## ① 允许路径
+
+- 只读：decompiled/**、src/**、tests/**、docs/current/PROJECT_STATUS.md、docs/current/NEXT_GOAL.md；离线资产核对使用只读加载（UnityPy，不写游戏目录）。
+- 只写：本文档 + ② 列出的文件（全部落在 .claude/worktrees/77-a2 内）。
+- 明令禁止：主树与其它 worktree 任何写入；wip/84-* 与任何旧候选的复制/还原；git add -A；local/ 除 tools/prune_local.ps1 之外的删除；任何 0xC5 使用；#93 队列文件（Mod.cs / BossChildren.cs）在放行前的任何改动。
+
+## ② write_files
+
+### A. 立即可写（sisyphus 已批准）—— **已完成（本次未编译，待窗）**
+1. docs/current/issue77-bulletking-prereg.md（**新增**，本文档）
+2. src/EtgMultiplayerBulletKingPresentation.cs（**新增 516 行**）：原生接管（PrepareBulletKingNativeDeathShow + 复原表）、侍从事件主机捕获/客机重放、哭泣落杖、有界诊断（BK- 前缀可 grep 记号 + 计数器）。
+3. src/EtgMultiplayerBossDeath.cs（**改 +6/−0 行**）：ReplayBossDeathShow 里 ManualDeathHandling=true 之后、控制器入口之前插入 PrepareBulletKingNativeDeathShow(actor, controller, st)（4 行）；RetireBossBody 首行插入 LogBulletKingNativeShow(token, reason)（2 行）。
+4. src/EtgMultiplayerBulletKingWire.cs（**新增 177 行**，0xCE 布局 + 校验 + 组包/收包；附录 B 是唯一真源）。
+
+> 实现事实：接管所需的「恢复源 renderer / 释放 0xAD 镜像」**已在本票新文件内完成**（BossChildren 的 bossChildren / bossChildrenFrames 表项与镜像对象都在 partial 类内直接释放，含已落地路径与未落地路径两种），因此 §②C-10 的 BossChildren.cs 新方法**不再必需**，队列只剩 Mod.cs 一处；若 minos 认为跨文件释放状态不可接受，再回退为 BossChildren.cs 增 helper 的排队小提交。
+
+### B. tests 侧（tests-only；改/新增前逐条报 sisyphus，并走 minos 签章）
+5. tests/fixtures/boss-presentation-bulletking-room/（**新增目录**，由 tests/fixtures/boss-presentation-template/new_fixture.ps1 生成）：
+   参数：-BossSlug bulletking -Issue 77 -BossGuid ffca09398635467da3b1f4a54bcfda80 -TargetFloor 1 -ExpectedRoomName BulletKingRoom01 -BossType BulletKing -ObservationSeconds 120
+   生成 **6 个文件**：fixture.json / route.json / RealPlayBossPresentationBulletKing.cs / run.ps1 / README.md / issue-registration.md（`route.json` 是 #86 route v2 才有的第 6 个产物，v1 模板不生成，见 §7.10）；随后只在**生成出的观察器**里补本 Boss 的表现证据绑定（判据不变式见 ④ 与附录 C）。
+6. tests/test_bulletking_presentation.ps1 + tests/BulletKingPresentationTests.cs（**新增**，离线门：0xC3 第 3 部件的注册/解析、0xCE 布局与校验/上限/方向量化/去重、接管决策与幂等、非销毁路径复原）。风格沿用 tests/test_enemy_beam_hold_tip_gate.ps1 的 csc /langversion:5 抽取 + 真值表。
+7. tests/test_bulletking_room_native.ps1（**新增**，夹具合规静态检查，参照 tests/test_gorgun_room_native.ps1：testId/mode/argv/transport/收据字段）。
+8. tests/analyze_bulletking_receipts.py（**新增**，双端收据等值复核：N1–N5 四行 + 观察器 items 的 host/client 逐项相等）。
+
+### C. 排队（#93 合入 main 之后，由 sisyphus 放行，作为**独立小提交**）
+9. src/EtgMultiplayerMod.cs：0xCE 的 dispatch（HandleBulletKingToadieEvents，+1 分支）、ValidateMessage（+1 分支）、IsCompletePacket 家族白名单（如需）、以及 InstallBulletKingHooks() 的安装调用（+1 行）。**放行前不碰文件本体**：hook 安装函数与 handler 都已写在 EtgMultiplayerBulletKingPresentation.cs 内，Mod.cs 只差一行调用 + 两个分支。
+10. ~~src/EtgMultiplayerBossChildren.cs：新增 RestoreBossChildrenSourcesForNativeDeath(int id)~~ → **取消**：接管侧自恢复已移入本票新文件（见 §②A 的实现事实）。此文件在队列中**没有**待办改动。
+C-13. src/EtgMultiplayerWorld.cs（**改 +3/−0**；编号沿用 sisyphus 复核口径）：`IsWorldPayload` 白名单追加 `type == BulletKingToadieWire.Message`，否则信封层 `IsCompleteWorldEnvelope` 直接丢（§7.7 表第 3 处）。**已随接线提交落地**。
+C-14. src/EtgMultiplayerTransportPolicy.cs（**改 +5/−0**）：策略表追加 `Row(0xCE, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgBulletKingToadie")`，否则 `TryGet` 返回 false、发送边界按未知 opcode 显式拒发（§7.7 表第 5 处）。**已随接线提交落地**。
+
+> **校正（epoch 15，minos 复核）**：本节此前只列 9/10，漏了实际被改的两个 src 文件（World.cs +3、TransportPolicy.cs +5），按 ② 的口径会被判定越界。现按全量 `git diff --numstat` 补齐 C-13/C-14；本票 src 侧实际改动共 **8 个文件**（BossDeath +6、BulletKingPresentation +516、BulletKingWire +177、EnemySubParts +323−1、EnemySubPartsWire +22−3、Mod +14、World +3、TransportPolicy +5）。
+
+### D. 0xC3 扩展（裁决 3：**已批准，加法型**，条件三条见 §0.1-3）
+11. src/EtgMultiplayerEnemySubParts.cs（+约 25 行：按**序列化字段** controller.scepterAnimator.transform 解析侍从权杖部件，落地后停采该部件）
+12. src/EtgMultiplayerEnemySubPartsWire.cs（+约 10 行：ToadieGuid = b5e699a0abb94666bda567ab23bd91c4、ScepterPath、**尾追加**部件索引 2）
+    - 条件①：既有部件索引 / 上限 / 顺序一个字都不改，只在尾追加；条件②：reparent 后停采 + 一条收尾记录；条件③：动笔前先报 diff 摘要（新增行数、位置）。
+
+## ③ watch_files（只读；本票不改）
+
+- 表现/驱动主链：src/EtgMultiplayerBosses.cs（boss 帧**应用块 462-507 只写渲染器/高度/颜色/偏移/缩放，从不 Play/clip/frame** ⇒ 逐帧只走 0x10，这条是本票所有判断的前提）、src/EtgMultiplayerWorld.cs（DeathFlagsBoss 发送）、src/EtgMultiplayerBossWall.cs（N5 已在）。
+- 协议：src/EtgMultiplayerProtocol.cs（ProtocolRevision = 139、IsCompletePacket、IsWorldPayload）、TransportPolicy 的 opcode Row（新 opcode 必须同时落三处，见 ⑥）。
+- 子件/镜像：src/EtgMultiplayerBossChildren.cs（排队文件，放行前只读）、src/EtgMultiplayerBossChildrenWire.cs、src/EtgMultiplayerEnemyChildPoseWire.cs（0xC6 家族头格式的真源）、src/EtgMultiplayerEnemySubPartsWire.cs。
+- 复制体策略：src/EtgMultiplayerMod.cs:2435-2560（spawn/启用策略）、:4057-4145（ApplyEnemyBodyFrame 与 #242 活体动画器块）。
+- tests 共享 harness（**属他人，不属本票**）：tests/RealPlayBossPresentationFixture.cs、tests/RealPlayBossRoomEntry.cs、tests/RealPlayProbe.cs、tests/run_real_play_probe.ps1、tests/RealPlayProjectileInstanceArena.cs、tests/fixtures/boss-presentation-template/*、tests/fixtures/boss-presentation-gorgun-room/*。
+- 既有**非合规**入口（本票**不使用**，也不修改）：tests/RealPlayBossPresentationBulletKing.cs（注释 :45 自称 boss-presentation-bulletking）、tests/test_boss_presentation_bulletking_native.ps1、tests/RealPlayProjectileInstanceArena.cs:173 的实例名。它们走「arena 里直接生成 Boss」，违反夹具合规门（下条）。
+
+## ④ 验收映射（票面每条 → 检查/观测）
+
+### 4.0 夹具合规（前置门，7 条逐条对应）
+| 规则 | 本票落点 |
+| --- | --- |
+| a 独立具名目录 + 生成器 | ②5：tests/fixtures/boss-presentation-bulletking-room/，由 new_fixture.ps1 生成；testId = boss-presentation-bulletking-room；bossGuid = ffca09398635467da3b1f4a54bcfda80；expectedRoomName = BulletKingRoom01；targetFloor = 1（= GO 的 -BossRoomTargetFloor） |
+| b mode 与 preview | fixture.json.mode = native-elevator-direct-boss-room；run.ps1 由模板生成并强制该校验（模板 run.ps1:15 的 if ($config.mode -ne ...) throw）；preview 断言 transport=descend:warp-elevator、floorProgressionSwitches=(none)、normal-room-combat=false、characterAttack=unchanged；**不使用** floor-progression.json |
+| c 路线 | 本票 Boss 在**第 1 层**：原生开局即 1 层（BossFixtureFlow 的 while (BossFixtureFloorCounter() < TargetFloor) 在 target=1 时为空转，不传送、不 pin），随后取该层**真实生成的 FLOOR_BOSS 房**、校验房名 BulletKingRoom01 与「房内已放置配置 Boss prefab」（placedBoss > 0），再在 Boss 门口集合走产品自己的 RealPlayBossRoomEntry.Gather 与真实 Boss 门。**不 Spawn Boss、不清普通房、不打小怪、不跑 RunFloorProgression** |
+| d 共享驱动保留原角色攻击 | 观察器**只加表现证据**，持枪/瞄准/移动/原生扳机/弹道伤害全部沿用共享驱动；不另写攻击 |
+| e 观察器默认 INCOMPLETE | 生成的 BossPresentationFixtureObservation.status 默认 INCOMPLETE(...)；「到达 / 击杀 / exit 0」**都不算通过**；同一时刻只跑本任务一个窗 |
+| f 双端 roomEntry 收据 | 断言 roomEntry.test_id == fixture.json.testId、roomName == BulletKingRoom01、bossGuid 一致、normalRoomsCleared=0、pinUsed=false、forbidden=none |
+| g 收据同目录 | 双端 Out 同一个 build/... 目录（run.ps1 已强制 Out 必须是 build/ 子目录且必须新鲜），A/B 两个 role 各自 room-entry/<role>-room-entry.json + screenshots/<phase>.png |
+
+> **R1（已裁定：合规，见 §0.1-1）**：第 1 层没有「电梯下降」这一步（原生开局即在 1 层），仍满足 a–c：原生生成、该层真实 FLOOR_BOSS 房、真实 Boss 门、无 spawn / 无传送 / 无 pin。路线按统一步骤表落地（start-floor floor:1 → boss-door roomName/bossGuid + gather=true），等 #86 的 route 机制合入后写进夹具；**不硬造传送**。
+
+### 4.1 四行证据（N1–N5）
+| 项 | 票面要求 | 主机（A）观测 | 客机（B）观测 | 判据 |
+| --- | --- | --- | --- | --- |
+| N1 入场 | 王座下降/唤醒、侍从与权杖相位、国王入场动画与主机一致 | 原生 GenericIntroDoer 阶段序列 + 根/子 clip+frame 采样（10Hz） | **同一时机**的根 clip+frame = 主机值；ToadieScepter 部件 clip+frame = 主机值 | 同一 phase 窗口内逐拍**相等**（clip 名与 frame 全等；丢拍按 seq 判为丢包而非不等） |
+| N2 战斗 | 王座/国王/侍从/权杖/帽子在战斗中的表现一致 | 同上 + 侍从 scepter_idle 循环 | 同上 | 同上 |
+| N3 阶段/形态切换 | 若有阶段则一致 | **主体无阶段**（附录 A.5）；侍从「crazed」形态由 LoseHat + toadie_crazed 表达 | 客机必须出现：帽子 VFX 一次 + crazed clip 出现（经 0x10 镜像） | 帽子 VFX 出现次数 = 主机 = 1；crazed clip 名相等 |
+| N4 死亡 | 死亡动画、王座下坠、死亡灯光、王座落地、国王子体隐藏顺序与主机一致 | 原生链每一步的**顺序**与 occurrence 次数 | 客机同一链：death(throne_idle) → throne_fall(throne_death) → 灯光对象 ≥1 且颜色/强度/半径 = 主机 → BulletKingThrone 例化 → 原生销毁收尾 | 顺序单调一致；reason=ClipDone（非 watchdog 超时）；灯光三元组（LightColor, LightIntensity, LightRadius）逐字段相等；王座存在 = 1 |
+| N5 清房/开墙 | 王座墙开启与主机一致 | NativeBossWallClear 的原生 flag | 客机同一 flag 置位 + 墙体碰撞器禁用 | 双端 flag 相等；墙体 PixelColliders[4]/[5] enabled=false |
+
+### 4.2 不得作为通过依据
+到达目标层、击杀 Boss、进程 exit 0、收据 transportPassed=true、fourLines 全绿、截图存在——**都不等于表现一致**；只有 4.1 的逐项判据（且观察器 status=PASS）才算通过。产品验收仍由 prometheus 在排窗后给结论，本 lane 不启动游戏。
+
+## ⑤ 原生免除与否及理由
+
+1. **不申请任何「表现层原生免除」。** 本票要求的是「客户端表现 = 主机原生」，因此 N1/N2/N4/N5 全部要**真机双端观测**；0xCE 的新增不是免除，是把主机原生副作用变成可回放事件。
+2. **N3 判定为「本 Boss 主体无阶段切换」**（这是范围判定，不是免除）：decompiled/ 下与 Bullet King 相关的 25 个文件里没有任何 phase 控制器/阶段方法（BulletKingPhase* 不存在；BulletKing*Controller 仅 Death/Toadie/WallOpen/Intro 四个），healthHaver 也只被 BulletKingDeathController 通过 ManualDeathHandling 接管。侍从的「crazed」形态属于**侍从自身状态**，已在 N3 行用 LoseHat + toadie_crazed 覆盖。
+3. **侍从的 gameplay 分支在客机不执行**（RunData.SpawnAngryToadie、ForceSetCurrentHealth(PostCrazeHealth)、DiesOnCollison、CollisionDamage、behaviorSpeculator.InterruptAndDisable()）：这些是权威端状态，客机写入违反既有原则；SpawnAngryToadie 已由主机检查点同步（src/EtgMultiplayerHostCheckpointState.cs:294/316/351、src/EtgMultiplayerHostContinuation.cs:437），下一房间的愤怒侍从由主机生成、客机收复制体。本票只回放**可见副作用**（权杖落地、帽子飞出）。
+4. **灯光不是免除**：AdditionalBraveLight 在复制体策略白名单内（src/EtgMultiplayerMod.cs:2497），死亡灯光由原生协程产生；但「客机真的产生了」必须观测（见 N4）。
+
+## ⑥ 依赖自检
+
+1. **#93 队列（硬依赖，实际只剩一处文件）**：src/EtgMultiplayerMod.cs 的令牌在 #93，且它已在改该文件；本票对它的改动（0xCE dispatch + ValidateMessage + IsCompletePacket + InstallBulletKingHooks 调用）**排在 #93 合入 main 之后**，作为独立小提交。src/EtgMultiplayerBossChildren.cs **不再需要改动**（接管自恢复已移入本票新文件，见 §②A 实现事实）。
+   - 后果（诚实披露）：在 #93 合入前，客机**收不到** 0xCE 事件（dispatch 在 Mod.cs），也收不到 0xC3 的 part 2（同一 handler）。缓解：发送端（hook + 组包）与接管逻辑全部落在本票新文件里，EtgMultiplayerBossDeath.cs 的插入点不依赖 Mod.cs；因此「原生接管（G1/G4）」与「主机发送」可以先落地并通过离线门，客机回放（G3）在排队小提交后开启。**中间态必须写进候选说明**，不得当成整票可验收。
+2. **0xC3 扩展（已批准，sisyphus 第二轮裁定；不降级）**：EtgMultiplayerEnemySubParts.cs / EtgMultiplayerEnemySubPartsWire.cs 两文件写域已批准，条件见 §0.1-5；**不**走 R2 残差降级。**不会**用根 0x10 顶替子相位（#193 失败条已明令）。
+3. **共享注册点**：新增 opcode 必须同时落 IsCompletePacket 家族白名单、IsWorldPayload（如属世界载荷）与 TransportPolicy 的 Row——这三处都在 Mod.cs / Protocol.cs 侧，随 ⑥1 的排队小提交一起；tests 侧要有线上尺寸断言（tests/BulletKingPresentationTests.cs）。
+4. **协议版本**：ProtocolRevision 保持 139（加法型；#84 Meduzi 的 0xCA–0xCD 是同一先例）。0xCE 与 0xCA–0xCD **不重叠**：EtgMultiplayerMeduziPresentationWire.cs:12-15 占用 0xCA/0xCB/0xCC/0xCD；本票只用 0xCE；0xC5 仍然禁用。
+5. **tests 共享 harness 不属本票**：RealPlayBossPresentationFixture.cs / RealPlayBossRoomEntry.cs / RealPlayProbe.cs / run_real_play_probe.ps1 / RealPlayProjectileInstanceArena.cs / 模板与 gorgun 夹具均不改；若实现中发现**必须**改（例如 floor-1 路线需要 target=1 的分支），先报 sisyphus 再动。
+6. **基线风险（照实记）**：基线含 #84 未验收 WIP（#84 票仍 open），若 #84 日后被判失败，依赖它的证据可能作废；本票不把 #84 的 WIP 当作已验收结论使用。
+7. **构建/编译（已放行，G1'）**：sisyphus 第二轮裁定允许本 lane 跑 gate —— git worktree add --detach <游戏根>\etgm-77-gate <候选 sha> → 先 New-Item -ItemType Directory -Force <gate>\build → build_and_run.ps1 -BuildOnly → 报 BUILD_EXIT / error CS / warning / DLL sha+bytes / src 文件数 → 用完删除。仍**不启动游戏**、不跑原生。
+
+## ⑦ 交付记录（sisyphus 裁定里说的「§11」；本文件用 ⑦ 表示）
+
+### 7.1 跨文件释放 0xAD 镜像：批准事实 + 幂等证明
+
+- **批准**：sisyphus 2026-10-25 明确允许「在自票新文件里恢复源 renderer + 释放 0xAD 镜像」，BossChildren.cs 队列项取消，只留 Mod.cs。三个硬条件逐条对应如下。
+- **条件 (a) 幂等**：
+  - 入口 PrepareBulletKingNativeDeathShow 自带 prepared 幂等门（bulletKingNativeShows[token].prepared == true 时直接 return true），同一具复制体不会二次接管；
+  - 释放本体独立幂等：bossChildren.TryGetValue 命中才逐 part 销毁镜像 / 材质，随后 bossChildren.Remove(id) + bossChildrenFrames.Remove(id)；第二次调用 TryGetValue 为 false ⇒ 不销毁任何对象、不抛异常；
+  - 兜底子树恢复（GetComponentsInChildren<tk2dBaseSprite>(true) 里把 renderer.enabled 置回 true、记录原值）可重复执行，不产生副作用对象。
+- **条件 (b) 静态表一致性**：释放后两张表里没有该 id 的条目；随后即使再走 DropBossChildren(id, true)（EtgMultiplayerBossChildren.cs:607-630），每一步都在缺项时安全（retirement 分支 TryGetValue、bossChildren.TryGetValue、Remove）⇒ 无 NRE、无双释放。另外死亡到账时该 id 已由 BuryEnemyId 记为 tombstoned，HandleBossChildren 的 :462 与 0xAD 晚到包因此被丢弃，不会重建镜像把 renderer 又藏回去。
+- **条件 (c) 回切路径**：§②C-10 原文保留（删除线 + 理由）；若 minos 复核否决，改回「BossChildren.cs 增 RestoreBossChildrenSourcesForNativeDeath 的排队小提交」，本文件只留调用。
+- **两条路径覆盖**：(i) DropBossChildren 已在 Mod.cs:3785/3788 跑过（常态：表空、镜像已销毁）⇒ 走兜底子树恢复；(ii) 未跑（例如流式死亡入口）⇒ 走表项释放 + 兜底恢复。
+
+### 7.2 0xC3 键冲突负控（裁定①）
+
+- 既有 pending 键 = ((long)id << 1) | part，part 只有 0/1；若把 part 2 塞进同一打包，则 (id<<1)|2 == ((id+1)<<1)|0，会与下一具敌人的 vfx 记录撞键并互相覆盖。
+- 因此 part 2 一律走三张独立表（toadieScepterViews / toadieScepterPending / toadieScepterAppliedSeq），既有键打包与既有表一行未动。
+- 离线门 tests/BulletKingPresentationTests.cs 断言：id=5 part=2 与 id=6 part=0 同时写入后，两张表各 1 条且互不覆盖；并断言 part=2 记录不会进入 (id<<1)|part 的通用路径。
+
+### 7.3 有界陈旧清理（裁定③，N = 2.5s）
+
+- 判据：客户端连续 2.5s 未收到某权杖的 part 2 记录，**且**该权杖 transform 的 parent 已不是 actor 根（或该实体已不在 enemyStates 里）⇒ 移除视图 + 已应用 seq。
+- 只清引用：不销毁、不改 renderer、不动 transform；落地后的权杖由 0xCE 通道负责显示，因此清理不会造成「刚落地就消失」。
+- 有界性：视图条数 ∝ 存活侍从数；清理时打一条 ENEMY-SUB-PARTS toadie-scepter stale-cleared id=… after=2.5（受既有日志上限约束）。
+
+### 7.4 实测体量（提交时口径）
+
+- src/EtgMultiplayerBulletKingWire.cs：新增 177 行。
+- src/EtgMultiplayerBulletKingPresentation.cs：新增 516 行。
+- src/EtgMultiplayerBossDeath.cs：+6/−0。
+- src/EtgMultiplayerEnemySubPartsWire.cs：+22/−3。
+- src/EtgMultiplayerEnemySubParts.cs：+323/−1（3 处纯插入共 13 行 + 6 个新方法 + 日志追加）。
+
+### 7.5 本次构建事实（G1' gate，sisyphus 2026-10-25 放行）
+
+- 候选 sha：**e3ce100**（分支 wt/77-a2；父提交 = main 52fc407）。
+- 基线说明：本 lane 工作期间 main 由 89bf7d2（epoch 5）前进到 52fc407（#85 合规夹具）；本提交已 rebase 到当前 main，**merge-base = 52fc4071fc82af264a1f3f7e9df39d391c60a1b7**。
+- patchHash8：**476b2f1a**（口径 git diff --binary <merge-base>..HEAD -- src tests；补丁 112100 字节，sha256 476b2f1a4fe5aa7e602af488d7c8d4075df5952f359fa2f5b4b961b1485bf9a4）。
+- gate 读数（<游戏根>/etgm-77-gate，detached at e3ce100，build_and_run.ps1 -BuildOnly）：**BUILD_EXIT=0**、error CS=0、warning CS=72（**无一条出自本票 6 个文件**）、DLL 4445184 字节 / sha256 deb254be27afa69c946f8aa3323e22384e9e3653cb87eb5559a9db3ab6ae1178、rsp 48845 字节 / sha256 f23da10e00902934edf38c13d09b44e3b50eaa60f72de93448b8a070855545ec（349 个 src 文件）、构建时间 2026-10-25 03:08 (+08:00)。
+- 离线门：tests/test_bulletking_presentation.ps1 = 71 运行时断言 + 23 静态断言；tests/test_bulletking_room_native.ps1 = 81 静态合规断言；tests/analyze_bulletking_receipts.py 已做正负控（缺收据 / 篡改 pinUsed+normalRoomsCleared / observer 未 PASS ⇒ INCOMPLETE(receipts)；双端 PASS ⇒ NATIVE_OBSERVED_REVIEW_REQUIRED 且 productAcceptance=false）。
+- **候选身份口径**：以上是「本次构建事实」（构建时间 + HEAD + rsp sha + DLL sha/字节），**不**声称可复现、也不声称与任何旧候选同一 SHA256。
+- 清理：gate worktree 已删除（etgm-77-gate 已不存在）、gate 构建日志与补丁临时文件已删、本 lane build/ 下离线门 exe 已删。
+
+## 附录 A：现状事实链（全部在基线 de8a41c 上重新核对）
+
+### A.1 死亡 show 的原生顺序（decompiled/BulletKingDeathController.cs，82 行）
+- :19-23 Start()：healthHaver.ManualDeathHandling = true + 订阅 healthHaver.OnPreDeath。
+- :30-34 OnBossDeath：aiAnimator.PlayUntilFinished("death", suppressHitStates:true) + StartCoroutine(OnDeathExplosionsCR())。
+- :36-81 协程：15 次 SpawnManager.SpawnVFX(explosionVfx)（explosionMidDelay=0.15，:44-56）→ bigExplosionVfx 在 collider.UnitCenter（:52-56）→ aiAnimator.ChildAnimator.gameObject.SetActive(false)（:57）→ WaitForSeconds(throneFallDelay=1f)（:58）→ PlayUntilFinished("throne_fall")（:59）→ while (IsPlaying("throne_fall")) yield return null（:60-63）→ 逐个 AdditionalBraveLight 复制成新 GO「bullet king light」+ Initialize()（:64-74）→ Instantiate(thronePrefab, transform.position, identity)（:75）→ RegisterOverlappingGhostCollisionExceptions（:76）→ StealthDeath=true（:77）→ persistsOnDeath=true（:78）→ DeathAnimationComplete(null,null)（:79）→ Object.Destroy(gameObject)（:80）。
+- 因此「王座落地 + 灯光」是**协程后半段**的产物：只要 show 能完成，客机就应有；反过来，客机 show 若走看门狗超时，则王座/灯光缺失——这正是 N4 要区分的两种结局。
+
+### A.2 客机 show 的现状
+- src/EtgMultiplayerBossDeath.cs:21 DeathFlagsBoss=0x01；:24-27 反射绑定 BossDeathCoroutine=OnDeathExplosionsCR、ControllerExplosions=explosionVfx；:32-49 HasManualDeathShow（含 BulletKingDeathController）；:58 BossShowDeadlineSeconds = 6f；:60 ReplayBossDeathShow（设 ManualDeathHandling=true，:104-108 Meduzi 分支，然后调控制器入口，:134 StartCoroutine(WatchBossDeathShow(actor, token))）；:217 WatchBossDeathShow；:233 RetireBossBody。
+- 关键：ReplayBossDeathShow **不启用任何动画器**（Meduzi 分支是特例，:152-214 里 :157-158 显式 aiAnimator.enabled = true / spriteAnimator.enabled = true）。对 Bullet King 而言，复制体的 AIAnimator 是禁用的，但 tk2dSpriteAnimator 会因 0x10 姿态通道被 #242 的活体动画器块打开（src/EtgMultiplayerMod.cs:4114-4142，:4118-4124 liveAnim.enabled = true）。这就是为什么**根**王座能播、**king 子体**（镜像）不能播。
+
+### A.3 子件镜像与死亡释放
+- HasMirroredBossChildren（src/EtgMultiplayerBossChildren.cs:59-71）用 BulletKingIntroDoer 与 GUID 列表判定「这具 Boss 有镜像子件」；侍从**不在**其中。
+- 逐拍镜像时把源渲染器关掉（:529 part.source.renderer.enabled = false），另建独立镜像（:535 CreateRocketSprite，:553 sprite.SetSprite(...)；:569 注释记录 king 在 throne 之后的 Z）。
+- DropBossChildren（:607-630）只销毁镜像/材质并移除表项，**不恢复 part.source.renderer**。
+- 调用点：src/EtgMultiplayerMod.cs:3785（wallDeath）、:3788（!streamedDeath && !bossChildrenRetirements.ContainsKey(id)）。两者都在 :3805 ReplayBossDeathShow **之前** ⇒ 客户端死亡瞬间国王身体失去可见性。
+
+### A.4 离线资产核对（UnityPy 1.22.5，enemies_base_001，只读）
+- BulletKingDeathController#1459512737431652：explosionVfx 1 条 = VFX_Orange_Circle_Impact_01；bigExplosionVfx = VFX_Ring_Explosion_001；thronePrefab = BulletKingThrone；explosionCount=15、explosionMidDelay=0.15、throneFallDelay=1.0。
+- AdditionalBraveLight#846283162252044793（根）：LightColor={0.875, 0.6389452, 0.3860294, 1}、LightIntensity=3.5、LightRadius=15。
+- BulletKingToadieController#2840231529272837963（BulletKingToadie，GUID b5e699a0abb94666bda567ab23bd91c4）：ShouldCry=1, CanReturnAngry=1, AutoCrazeTime=-1, PostCrazeHealth=1；hatVfx = VFX_BulletKingToadie_Hat；hatPoint = Transform HatPoint；scepterAnimator = GO ToadieScepter 上的 tk2dSpriteAnimator（defaultClipId=9=scepter_idle，playAutomatically=1）。BulletKingToadie_Angry GUID d4dd2b2bbda64cc9bcec534b4e920518（AutoCrazeTime=5, PostCrazeHealth=20）。
+- 关键 clip 的 wrapMode（TK2D 的序数：Loop=0, LoopSection=1, Once=2, PingPong=3, RandomFrame=4, RandomLoop=5, Single=6, LoopFidget=7，decompiled/tk2dSpriteAnimationClip.cs:7-17）：throne_death=**2/Once**（6fps, 4 帧）、king_die=1/LoopSection（10fps, 7 帧）、scepter_drop=**2/Once**（12fps, 14 帧）、scepter_idle=0/Loop（4 帧）、throne_throned=2/Once（1 帧）、toadie_crazed=0/Loop、toadie_cry_*=0/Loop（10 帧 5fps）。
+- 由此：throne_fall → throne_death 是 Once ⇒ Playing 会清 ⇒ 协程 :60-63 **会退出**（纠正旧假设）。
+
+### A.5 「无阶段」证据
+- decompiled/ 下 BulletKing*.cs 共 25 个文件：18 个是攻击行为（DirectedFire*/Slam*/QuadShot*/Spin*/Homing*/Suck/BigBulletUp*）、另有 BulletKingDeathController、BulletKingToadieController、BulletKingWallOpenDoer、BulletKingIntroDoer；**没有**任何 phase/stage 控制器。
+- 正则检索 BulletKing.*Phase|Phase.*BulletKing 在 decompiled/ 命中 0 条。
+
+## 附录 B：0xCE 线上契约（加法型，不改 Revision 139）
+
+~~~
+头 8 字节（与 0x10 / 0xC3 / 0xC4 / 0xC6 家族一致）
+  [0..3] magic | [4] 0xCE | [5] 保留(=0) | [6] count(≤ MaxRecords) | [7] ProtocolRevision(运行时值 139)
+记录 12 字节
+  id      u16  @0..1   实例级线上 id（复制体名 EtgmEnemy_<id> 里的数字）
+  kind    u8   @2      1 = ScepterDrop，2 = HatLoss
+  flags   u8   @3      bit0 = hasDirection（仅 HatLoss 置 1）；KnownFlags = 0x01
+  dirX    i16  @4..5   归一化方向 ×1000（-1000..1000）；ScepterDrop 必须为 0
+  dirY    i16  @6..7   同上
+  seq     u32  @8..11  逐实体递增的逻辑时钟（接收端只接受更大值；同一实体同 kind 只重放一次）
+上限
+  MaxRecords = (WireProtocol.MaxInnerPayload - 8) / 12 = 96；但按 room 内侍从数（1–2）实际 ≤ 3，
+  发送端另外硬限 MaxRecordsPerPacket = 8（8 + 12×8 = 104 ≤ 1164，留足余量）。
+语义
+  接收端解析后在复制体控制器上**调用同一原生私有方法**：kind=ScepterDrop → DropScepter()；
+  kind=HatLoss → LoseHat(dir)（dir 由 i16/1000 还原，原生内部再 normalized，故量化误差不影响结果）。
+  幂等：同一 (id, kind) 只回放一次；(id, seq) 单调，乱序/重复数据报不会二次回放。
+  丢失：与 0xC6 同策略——事件在 0.2s 内重发 3 次（seq 递增但 kind 相同），接收端按幂等表吸收。
+冲突检查
+  0xCA/0xCB/0xCC/0xCD = #84 Meduzi（已合入 main，src/EtgMultiplayerMeduziPresentationWire.cs:12-15）；
+  0xC5 作废禁用；0xC9 已被 AuthoredAudioPlayerImpactWire 使用；
+  0xCE 在基线内**无任何占用**（对 src/** 全量检索 Message = 0x 已核对）。
+旧端行为
+  旧端在 IsCompletePacket 的 default 分支、IsWorldPayload 白名单与 TransportPolicy.Row 三处静默丢弃，
+  行为退回到「侍从权杖不落、帽子不飞」的今日状态，不会错读。
+tests 断言
+  tests/BulletKingPresentationTests.cs 断言：HeaderSize=8、RecordSize=12、MaxRecords 由预算推出、
+  头字段偏移、kind 白名单、dir 范围、seq 单调去重、超限截断（不越界）。
+~~~
+
+## 附录 C：实现形状（关键调用点，不含代码）
+
+**C.1 原生接管（G1/G4，src/EtgMultiplayerBulletKingPresentation.cs）**
+1. 入口 PrepareBulletKingNativeDeathShow(AIActor actor, Component controller, EnemyState st)：controller.GetType().Name != "BulletKingDeathController" 时立即返回 false（不触碰别的 Boss）；id 取 st.wireId；token 取 actor.gameObject.GetInstanceID()（与 BossDeath 的 watch 同一个键）。
+2. 实际顺序（**跨文件释放已获 sisyphus 批准**，见 §11）：① 若 bossChildren[id] 仍在，逐个 part 恢复 part.source / outlines / outlineOwner / replicaOutlineChildren 的 renderer 并销毁镜像与材质，然后 bossChildren.Remove(id) + bossChildrenFrames.Remove(id)（幂等；DropBossChildren 已跑过一遍时为 no-op）→ ② 再对 aiAnimator.ChildAnimator 子树做一次 GetComponentsInChildren(true) 兜底恢复（镜像已被既有 DropBossChildren 释放时的主路径）→ ③ 打开根 sprite.renderer.enabled → ④ aiAnimator.enabled = true → ⑤ spriteAnimator.enabled = true → ⑥ ChildAnimator：gameObject.SetActive(true)（若被关）、enabled = true、其 spriteAnimator.enabled = true。全部先记复原表。
+3. 幂等：每 actor 只做一次（表 + prepared 标记）；重复调用无副作用。
+4. 收尾：WatchBossDeathShow 成功后身体被原生销毁（reason=ClipDone），无需复原；若走 6s 看门狗或提前失败，按复原表回滚（enabled 状态、子体 SetActive）。
+5. 有界诊断（可 grep）：BK-takeover id= token= root= child= lights0=（接管时一次）；BK-show reason=<ClipDone|Timeout|MissingEntry> lights0= lights= lightsAdded= throne=<0/1> childHidden=<0/1> lightColor= lightIntensity= lightRadius=（RetireBossBody 时一次，即 N4 的证据行）；BK-toadie publish/replay 各最多 8 行。
+
+**C.2 侍从一次性事件（G3，已实现）**
+- 主机：Harmony postfix 于 BulletKingToadieController.DropScepter（私有）与 LoseHat（私有，参数 Vector2?，用 __args 取值以免疫参数改名）；守卫 IsClient / hosting / sessionStarted + state.floor == hostFloorCounter + state.actor == actor；按 (id, 1<<kind) 幂等后发 0xCE，并由协程在 0.2s 内重发 3 次（BroadcastWorldPacket）。
+- 客机：enemyStates[id].actor → GetComponent<BulletKingToadieController>()（组件禁用但方法可调）→ 反射调用同一个原生私有方法；MethodInfo 静态缓存；失败只留位 + 记账（BK-toadie），不抛。ScepterDrop 前只把 scepterAnimator 这一支启用（+其 sprite renderer），让原生 scepter_drop 一次性 clip 能播完；侍从其它组件保持禁用。
+- 哭泣落杖（ShouldCry 分支，:62-66）不需要新事件：客机在**回放国王死亡 show 的同一次调用**里，对同房间每个 BulletKingToadieController（ShouldCry==true）走同一条 ApplyToadieEvent(ScepterDrop)，用同一张幂等表避免与 0xCE 重复。
+
+**C.3 侍从权杖相位（G2，0xC3 尾追加第 3 部件，**已批准并实现**）**
+- 部件号 PartToadieScepter = 2；记录字段与既有的 vfx 轨道同构（clipKey/frame/spriteId/局部 pos/angle/scale/flags），RecordSize=26、MaxRecords、头偏移、10Hz、seq 语义都不动。
+- 主机采样：解析优先**序列化字段** controller.scepterAnimator（不猜路径），兜底按名 ToadieScepter；一旦 transform.parent 不再是 actor 根（DropScepter 的 reparent），**立刻停采**并只打一条本地日志 ENEMY-SUB-PARTS toadie-scepter stopped id=… reason=reparent（**不发**线上收尾记录，理由见 §0.1-5②）。
+- 客机应用：只启用该子体的 tk2dSpriteAnimator，按 clipHash 反查同名 clip 后贴 clip/frame/spriteId/局部变换/可见性；**不运行 AIAnimator、不写 gameplay 状态**；若本端先收到 0xCE 已让权杖落地（parent 已变），直接丢弃该记录并计数（不把权杖拽回侍从身上）。
+- **独立表**：part 2 用 toadieScepterViews / toadieScepterPending / toadieScepterAppliedSeq，**不复用** (id<<1)|part 的既有键打包（part=2 会与 (id+1, part=0) 撞键）；离线门含这条负控。
+- **有界陈旧清理（N = 2.5s）**：客机若连续 N 秒收不到该权杖记录且 parent 已不是 actor 根（或实体已退场），清掉视图与已应用 seq，只清引用、不销毁对象，并记一条 ENEMY-SUB-PARTS toadie-scepter stale-cleared。
+- 实测体量（提交时）：EtgMultiplayerEnemySubPartsWire.cs +22/−3；EtgMultiplayerEnemySubParts.cs +323/−1（3 处纯插入 13 行 + 6 个新方法 + 日志追加 6 行）。比 PREREG 初版估的 +25/+10 大得多，已当面报 sisyphus。
+
+### 7.6 接线后（第二笔提交）的身份与读数
+
+本节**替代 §7.5** 作为当前候选身份：§7.5 记的是接线前的 e3ce100 / 476b2f1a，接线后全部重算。
+
+**身份（本次构建事实，不是“可复现”声明）**
+
+| 项 | 值 |
+| --- | --- |
+| 分支 / worktree | wt/77-a2 / .claude/worktrees/77-a2 |
+| HEAD | 9b37104（接线提交）← 5dea92e（文档）← f2d35d9（实现） |
+| merge-base（epoch 9 基线） | 3f7bde5（#83 收尾已合入） |
+| patchHash8 | c4090285（sha256 c4090285f469…f51cd6f7；120064 B；18 文件；+2115/−4） |
+| 构建树 | <游戏根>/etgm-77-gate（git worktree --detach 到 9b37104） |
+| BUILD_EXIT | 0；error CS = 0；warning CS = 72（无一条来自本票文件） |
+| 产物 DLL | 4,454,912 B / 51bf869b8690421e7977d505e484ffaeb9276c1cc33072bd3bd830a8999e704d |
+| 编译响应文件 | build/product-compile.rsp 49,166 B / a9b8f45590227d89f76afe24022c20b30e1187537529e857837a2a5974ef7270；352 条 .cs |
+| 构建时刻 | 2026-10-25 03:14:43 +08:00 |
+
+**离线门（全部 0 失败）**
+
+- 形状/静态门：pwsh -NoProfile -File tests/test_bulletking_presentation.ps1 → PASS bulletking presentation offline: 71 checks ＋ PASS bulletking presentation statics: 33 checks（接线后由 23 条增到 33 条）。
+- 新增的 10 条接线读数（只读源码文本，不含注释匹配）：dispatch 分支存在、分支落在 HandleWorldPacket 内、分支调用 HandleBulletKingToadieEvents(data)、IsCompletePacket 有 case BulletKingToadieWire.Message 且委托 Unity-free 校验器、InstallBulletKingHooks(h) 被调用、IsWorldPayload 白名单含 0xCE、策略表有 Row(0xCE, ChannelId.Event, DeliveryKind.ReliableNoNagle…)、禁号 0xC5 未被占用。
+- 夹具合规门：pwsh -NoProfile -File tests/test_bulletking_room_native.ps1 → PASS 81 checks。
+
+**夹具 driver 的离线真编译（#85 事故后 sisyphus 新增硬门）**
+
+命令（不带 -LaunchGame ⇒ 只编译、不启动）：
+
+~~~
+pwsh -NoProfile -File tests/run_real_play_probe.ps1 -ProductPath build/EtgMultiplayerMod.dll -OutputDirectory build/bk77-compile-only -BossRoomEntry boss-presentation-bulletking-room -ProgressionStartFloor 1 -BossRoomTargetFloor 1 -BossRoomBudget 600 -BossRoomMode native -BossPresentationFixtureSource tests/fixtures/boss-presentation-bulletking-room/RealPlayBossPresentationBulletKing.cs -BossPresentationFixtureId boss-presentation-bulletking-room -BossPresentationFixtureIssue 77 -BossPresentationFixtureBossGuid ffca09398635467da3b1f4a54bcfda80 -BossPresentationFixtureTargetFloor 1 -BossPresentationFixtureRoomName BulletKingRoom01 -BossPresentationFixtureObservationSeconds 120 -CameraView room -RoleCount 2 -FloorCount 2 -TimeoutSeconds 1200
+~~~
+
+原始输出尾三行（exit 0）：
+
+~~~
+RUN G:\...\etgm-77-gate\build\bk77-compile-only
+COMPILE-ONLY NOT-LAUNCHED
+EXPERIENCE_REPORT G:\...\build\bk77-compile-only\experience-20261025-031630-759
+~~~
+
+- error CS 计数 = 0；warning CS = 157，全部来自其它 lane 的既有 driver，本票 stub 一条也没有。
+- 输入通道证明：driver 被拷成 inputs/RealPlayNamedBossFixture.cs（1737 B，sha256 acc10657851676439a167523c2f0970b047f3e0dfe0938e36af057923c889d22，与 fixture 目录里同一文件一致），与共享 harness 一起经同一条 csc 编出 RealPlayProbe.dll。
+
+**两条必须同时报的事实（不夸大、不隐瞒）**
+
+1. 夹具包装脚本自身有缺陷（不是 driver 的）：tests/fixtures/boss-presentation-bulletking-room/run.ps1 把 FloorCount 传成 $config.targetFloor；本 Boss 在第 1 层 ⇒ FloorCount=1，而 run_real_play_probe.ps1 的 FloorCount 是 ValidateRange(2,5)。包装脚本因此在**编译前**就退出（exit 1、零输出、拿不到 COMPILE_OK），窗口期同样会失败。证据：run_real_play_probe.ps1: Cannot validate argument on parameter 'FloorCount'. The 1 argument is less than the minimum allowed range of 2.
+   - 本轮用 -FloorCount 2 直接调 runner 取到 driver 的编译证据；**没有擅自改共享模板**（tests/fixtures/boss-presentation-template/run.ps1 属夹具基建，不归本票）。等裁决：A) 授权本 lane 改模板一行 FloorCount = [Math]::Max(2, [int]$config.targetFloor)；B) 只在 #77 夹具内改（与模板分叉）；C) 由夹具基建持有人统一修。
+2. 共享 harness 第 831 行仍把旧的 tests/RealPlayBossPresentationBulletKing.cs（145,374 B，旧竞技场驱动）编进 RealPlayProbe.dll，对所有夹具一视同仁。本 lane 未读取、未引用其符号（fixture.json 的 excludedDriverFiles 里点名它，合规门另有禁用标记断言）。若复核认为必须从源清单剔除，属 harness 拥有方改动，不在本票写域。
+
+**tests/test_opcode_reachability.ps1 在 main 上本来就是红的（非本票引入）**
+
+- main（3f7bde5）实跑 exit 1：OPCODE_REACHABILITY_POLICY_FAIL policy-delta-list 0xc9 moved from Event to State without being added to the audit list。
+- 接线后实跑：同一族既有 delta（0xc4 / 0xc6 / 0xc9 / 0xca / 0xcd）照旧报；**0xCE 不在 delta/FAIL 任何一行里**（本票这条是 Event→Event 无迁移，grep 计数 0）。
+- 结论：该门红是既有状态，与本票无关；本票不修 audit 名单（超出写域，且会动到别的 lane 钉住的集合）。
+- tests/test_r2_contracts.ps1 需要 -CandidateManifest（“Unknown candidate 51BF869B8690: supply -CandidateManifest for a non-frozen product”），本 lane 没有该清单 ⇒ 记为未跑；tests/test_r3_contracts.ps1 要求 Windows PowerShell 5.1。
+
+**仍然不闭合**：GO-77-M1 未到；#86 route v2 未合；观察器仍是 stub（observer INCOMPLETE; native presentation bindings required）；无任何原生证据。候选说明保留历史中间态表述，并改成“#93 接线已完成（第二笔提交）、尚未实机验证”。
+
+### 7.7 接线为什么是五处（不是四处）+ 两处裁决记账
+
+**ValidateMessage 与 IsCompletePacket 在本仓是同一个 switch。** src 全量 grep `ValidateMessage` 的计数是 0 —— 本仓不存在这个函数名。内层包的形状校验入口是 `EtgMultiplayerMod.cs` 里 `private static bool IsCompletePacket(byte[] data)`（0xCE 接线时在第 6064 行）；信封 `MsgWorldEnvelope` 的路径在 `EtgMultiplayerWorld.cs:471/481`：先 `!IsWorldPayload(innerType)` 丢弃，再 `return IsCompletePacket(inner)`。所以「ValidateMessage + IsCompletePacket」这四处里的两处，实际是同一个 switch 的一处 `case`。
+
+五处清单（接线提交；epoch 15 rebase 后哈希 = `6c56288`，早前轮次写的 9b37104 是同一提交 rebase 前的位置）：
+
+| # | 位置 | 改法 | 少了它会怎样 |
+| --- | --- | --- | --- |
+| 1 | Mod.cs:6026，HandleWorldPacket 的 `else if` 链 | `else if (type == BulletKingToadieWire.Message) { if (IsClient) HandleBulletKingToadieEvents(data); }` | 包过完闸门进了 dispatch 链却落空，静默丢 |
+| 2 | Mod.cs:6306，IsCompletePacket 的 switch | `case BulletKingToadieWire.Message: return BulletKingToadieWire.Valid(data, ProtocolRevision);` | 形状不校验，截断包会半解码成「权杖落在某个方向上」 |
+| 3 | World.cs:377，IsWorldPayload 白名单 | 追加一项 `type == BulletKingToadieWire.Message`（与既有各项同样用两个竖线连接） | 信封层 IsCompleteWorldEnvelope 直接丢，客机永远收不到 |
+| 4 | Mod.cs:1246，hooks 安装列表 | `try { InstallBulletKingHooks(h); } catch (Exception e) { LogBoth("Bullet king hooks failed: " + e); }` | 主机侧 DropScepter / LoseHat 的 postfix 一个都不装 |
+| 5 | TransportPolicy.cs:368，策略表 | `Row(0xCE, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgBulletKingToadie")` | TryGet 返回 false ⇒ 发送边界按 unknownOpcodes 显式拒发（0xB6 / 0xC3 / 0xCD 的注释同例） |
+
+`TransportPolicy.TryGet` 对未列表的 opcode 返回 false、由调用方显式拒发，所以第 5 处不是加戏而是接线的一部分；第 3 处同理（信封白名单）。0xC3 也没有独立的 IsCompletePacket 信封 case，本票与它同构。
+
+**F1（裁决 A 已落地）**：`tests/fixtures/boss-presentation-bulletking-room/run.ps1:38` 由 `FloorCount = [int]$config.targetFloor` 改为常量 `FloorCount = 2`，并加注释说明契约来源（`run_real_play_probe.ps1:222` 对 BossRoomEntry 要求 `$FloorCount -ne 2` 即 throw ⇒ boss-room-entry 是「恰好两层」，不是「≥2」）。夹具合规门新增 2 条断言（正向：必须有 `FloorCount = 2`；负控：不得再出现 `FloorCount = [int]$config.targetFloor`），计数由 81 变 83（**后被 §7.10 的白名单口径 90、§7.11 的 93 取代**）。共享模板 `tests/fixtures/boss-presentation-template/run.ps1` 属 #86 写域，本 lane 不动；与本夹具「同值不同步」不构成分叉。
+
+**F2（记为已知限制，不改；epoch 15 按 minos 复核改写为「四条实况」）**：`tests/run_real_play_probe.ps1` 的共享 harness 会把 `tests/RealPlayBossPresentationBulletKing.cs`（145,374 B，旧竞技场驱动）一并编进 `RealPlayProbe.dll`，对所有夹具一视同仁（`-CompileOnly` 实测 `COMPILE_ONLY_SOURCES=133`）。隔离**不是**靠 `excludedDriverFiles`——**v2 夹具里根本没有这个字段**（全目录 grep 0 命中），此前本节写它是错的；实际隔离是下面四条：
+
+1. **白名单**：`fixture.json.driverFiles` 恰好 1 条，且只能是 `tests/fixtures/<id>/RealPlayBossPresentationBulletKing.cs`（`test_bulletking_room_native.ps1:120-122`）；共享 harness 改由 `run.ps1` 的 `$files` 显式入列（`:123-125`）。
+2. **run.ps1 不含 arena 引用**：`:130` 断言 `run.ps1` 文本不含 `RealPlayProjectileInstanceArena`。
+3. **8 条禁用 token**：`:96-99` 断言 `run.ps1` 不含 `RunFloorProgression / Teleport / DirectSpawn / ForceSpawn / SpawnBoss / PinRoom / RealPlayProjectileInstanceArena / RealPlayBossPresentationBulletKing.cs`。
+4. **`excludedDriverFiles` 只在未来出现时校验**：`:127-129` 是 `if ($null -ne $config.excludedDriverFiles) { ... }`，对 v2 产物**恒不触发**。这在 minos 那边记为**记录项 b**：该断言目前是死分支，保留只为向后兼容旧形状夹具（gorgun 等），不构成本票任何隔离声明。
+
+**partial class 自证（minos 需修点 2，选 (a)）**：夹具 driver 与旧 arena driver 同为 `partial class RealPlayProbe`（驱动侧最外层就是 `public sealed partial class RealPlayProbe`），但夹具 driver **只**调 `RegisterBossPresentationFixture(` 登记观测结构（identity + expectedRoom + issue + bossGuid），**不**引用 arena 的任何成员：`bossPresentationKing` / `BossPresentationCase` / `bossPresentationToadie` 在该文件里 grep 计数全为 **0**。这条现在有断言兜底（`test_bulletking_room_native.ps1:132-136`，规则 f2）：正向要求文本含 `RegisterBossPresentationFixture(`、要求含 `partial class RealPlayProbe`；负向要求上述三个 arena 成员名一个都不出现（命中就把命中项拼进失败信息）。
+
+合起来的口径是：**编译进来 ≠ 被调用 ≠ 用到 arena 成员**；结构上由白名单 + `$files` + token + partial 成员三条独立断言约束，不再引用一个不存在的字段。
+
+本节的夹具改动落在 tests 侧，patchHash 会随之变化，故统一在 rebase 后重算并记进 §7.8（本节不写会过期的哈希）。
+
+### 7.8 最终候选读数（epoch 11，rebase 到 dc96827 之后）
+
+本节**替代 §7.5 与 §7.6**，是送审的最终身份。
+
+**身份（本次构建事实，不是「可复现」声明）**
+
+| 项 | 值 |
+| --- | --- |
+| 分支 / worktree | wt/77-a2 / .claude/worktrees/77-a2 |
+| 候选 HEAD（rebase 后） | 7e707c1（夹具）← 4da3502（docs）← c0d35db（接线）← 415db1c（docs）← f969594（实现） |
+| merge-base（epoch 11） | dc968279ba7821d7ed40c61ab7939049a60afdb3（#81 a081604 与 #92 dc96827 已合入） |
+| patchHash8 | 66025fdd（sha256 66025fdd75a1e669586454e13fa61ffc50935c35e615eb30ba972f5d3c258a9f） |
+| 补丁体量 | 120,900 B；口径 src+tests = 17 文件 / +1848−4（含本文档的整支 diff 是 18 文件 / +2201−4） |
+| 构建树 | <游戏根>/etgm-77-gate（git worktree --detach 到 7e707c1） |
+| BUILD_EXIT | 0；error CS = 0；warning CS = 72（无一条涉及 BulletKing 文件） |
+| 产物 DLL | 4,461,056 B / 76ed3ed2ab7784d49ea6020a42362ca9104dc098f8e008b3a948b9a301935ba3 |
+| 编译响应文件 | build/product-compile.rsp 49,276 B / baff3259bf2e7c4576f7bbcc5ea843eea3cbcc7fa41f4990c3a13569cb763985；353 条 .cs |
+| 构建时刻 | 2026-10-25 03:28:11 +08:00 |
+
+**patch 命令原文（照抄可复算）**
+
+~~~
+cd .claude/worktrees/77-a2
+git diff --binary $(git merge-base dc968279ba7821d7ed40c61ab7939049a60afdb3 HEAD)..HEAD -- src tests > /tmp/77.patch
+stat -c %s /tmp/77.patch   # 120900
+sha256sum /tmp/77.patch    # 66025fdd75a1e669586454e13fa61ffc50935c35e615eb30ba972f5d3c258a9f
+~~~
+
+**离线门（0 失败）**
+
+~~~
+$ pwsh -NoProfile -File tests/test_bulletking_presentation.ps1
+PASS bulletking presentation offline: 71 checks
+PASS bulletking presentation statics: 33 checks
+$ pwsh -NoProfile -File tests/test_bulletking_room_native.ps1
+PASS bulletking fixture compliance: 83 checks (boss-presentation-bulletking-room)
+~~~
+
+**driver 离线真编译（0 error，未启动游戏）**
+
+~~~
+$ pwsh -NoProfile -File tests/run_real_play_probe.ps1 -ProductPath build/EtgMultiplayerMod.dll -OutputDirectory build/bk77-compile-only \
+    -BossRoomEntry boss-presentation-bulletking-room -ProgressionStartFloor 1 -BossRoomTargetFloor 1 -BossRoomBudget 600 -BossRoomMode native \
+    -BossPresentationFixtureSource tests/fixtures/boss-presentation-bulletking-room/RealPlayBossPresentationBulletKing.cs \
+    -BossPresentationFixtureId boss-presentation-bulletking-room -BossPresentationFixtureIssue 77 \
+    -BossPresentationFixtureBossGuid ffca09398635467da3b1f4a54bcfda80 -BossPresentationFixtureTargetFloor 1 \
+    -BossPresentationFixtureRoomName BulletKingRoom01 -BossPresentationFixtureObservationSeconds 120 \
+    -CameraView room -RoleCount 2 -FloorCount 2 -TimeoutSeconds 1200
+RUN G:\...\etgm-77-gate\build\bk77-compile-only
+COMPILE-ONLY NOT-LAUNCHED
+EXPERIENCE_REPORT G:\...\build\bk77-compile-only\experience-20261025-032821-541
+# exit 0；error CS = 0；warning CS = 157（全部来自其它 lane 既有 driver）
+~~~
+
+**F1 修复的端到端验证（夹具包装脚本本体）**
+
+~~~
+$ pwsh -NoProfile -File tests/fixtures/boss-presentation-bulletking-room/run.ps1 -ProductPath build/EtgMultiplayerMod.dll -Out build/bk77-wrapper-only
+"status": "COMPILE_OK_NOT_LAUNCHED"
+# exit 0。修复前：exit 1、零输出（FloorCount=1 在参数校验就被拒）。
+~~~
+
+**仍然不闭合（送审必须一并看）**
+
+- 无任何原生证据；观察器仍是 stub（observer INCOMPLETE; native presentation bindings required）；等 GO-77-M1。
+- 已知限制：tests/run_real_play_probe.ps1:831 无条件编入旧竞技场驱动（F2，见 §7.7）；test_opcode_reachability.ps1 在 main 上本来就红（0xc9 系列历史 delta，0xCE 不在其中）；test_r2_contracts.ps1 需 -CandidateManifest、test_r3_contracts.ps1 需 PS 5.1 ⇒ 均记为未跑。
+- #86 route v2 未合；若其改动 fixture schema，本夹具需再补一笔（sisyphus 已排好顺序）。
+
+**清理记录（本轮）**：gate worktree etgm-77-gate 用后即删（含 build/bk77-compile-only 与 bk77-wrapper-only 两次编译产物）；/tmp 的 5 个日志删除；本 worktree build/ 只留可再生的编译脚本占位，无提交二进制。
+
+### 7.9 epoch 12 再基线（rebase 到 58d8c54 之后，src/tests 字节未变）
+
+- 新基线：**58d8c5461ccc2eee9a030af4ff97791e6e92c75f**（#80 Gull 表现合入：`src/EtgMultiplayerBosses.cs` +10、新文件 `src/EtgMultiplayerGullIntroPresentation.cs` 431 行、3 个 tests）。
+- patchHash **不变**：66025fdd / 120,900 B / 17 文件（src+tests 口径），rebase 后实测。
+- 零字节证明：`git diff 82f9627369a0edbc1be75382fda87a7e1d0ddd48..<新 HEAD> -- <本票碰过的 17 个路径>` = **0 字节**（sha256 e3b0c44298fc1c14…，即空串摘要）。整树 diff 82f9627..新 HEAD 只有 #80 的 6 个文件 / +1186 −27 ⇒ 本票的 17 个文件字节级完全未变。
+- 未重跑离线门与 G1'（按 sisyphus 指示：src / tests 字节未变）。§7.8 的读数继续有效，且明确属 **epoch 11 的构建事实**：71 + 33 + 83 全绿；BUILD_EXIT=0 / error CS=0 / warning CS=72；DLL 4,461,056 B / 76ed3ed2…1935ba3；rsp 49,276 B / baff3259…763985（353 条）；构建时刻 2026-10-25 03:28:11 +08:00。
+- 本节只改文档，因此不改变 src/tests 身份，也不改变 patchHash。
+
+### 7.10 epoch 13：用 main 的生成器重生成 route v2 + 合规门转白名单（最终身份）
+
+- 基线：main = **ae8ab8a**（#86 的 route v2 与修好的生成器已合入）；本分支 rebase 到它，8 个提交重放、**无冲突**。
+- 生成器来源（按 sisyphus 回执要求原话）：夹具由 **main 的** `tests/fixtures/boss-presentation-template/new_fixture.ps1`（commit ae8ab8a，含 F1 修复 `FloorCount = 2` 与 route v2）生成，参数 `-BossSlug bulletking -Issue 77 -BossGuid ffca09398635467da3b1f4a54bcfda80 -TargetFloor 1 -ExpectedRoomName BulletKingRoom01 -BossType BulletKing -ObservationSeconds 120`；生成前把 v1 夹具副本留在 /tmp 用于 diff。
+- 与 v1（我手写那版）的差异**只有 3 处**：
+  1. `fixture.json`：route 段换成 `schema=1 / id / kind=elevator-direct / steps[{index,kind,expect{floor|bossGuid},allowRoomClears}] / bossDoorStep=1 / gatherRequired=true / budgetSeconds=900 / saveAdvance=false / multiActor=false`；`driverFiles` 收窄为「只列夹具自己的 driver」。
+  2. **新增 `route.json`**（sha256 661186cfe890d521582b95b2759e2a9cd9abcaa25b95aecb9ff67a7d096d0966）——v1 从来没有这个文件，因为那时的模板不生成它。
+  3. `run.ps1`：加 `RoutePlan` 参数、加编译前 preflight 硬闸（`COMPILE_PREFLIGHT_FIXTURE=` / `COMPILE_PREFLIGHT_FAILED`）、`SaveProtectionWaived` 改为 `$config.route.saveAdvance`、`$driver` 走 `Resolve-Path`、`$files` 增加 `tests/RealPlayBossRoutePlan.cs` 与 `tests/ProbeBossRoutePlan.ps1`。
+  `README.md` / `issue-registration.md` / `RealPlayBossPresentationBulletKing.cs` **逐字节未变**（说明 v1 手写与 #86 模板同源，不需要替换）。
+- 合规门转白名单（4 处，sisyphus 已批准）：
+  1. route 断言 v1→v2 形状（含 `steps[].expect`、`allowRoomClears=false`、`bossDoorStep`、`gatherRequired`、`budgetSeconds`、`saveAdvance=false`、`multiActor=false`）；
+  2. **新增**「`route.json` 与 `fixture.json` 的 route 段逐字段相等」——生成器两处独立写盘，这条能抓任何手改漂移；
+  3. `driverFiles` 从「≥4 且含 4 条共享 harness」改为「**恰好 1 条 = 夹具自己的 driver**」，共享 harness 入列改由 run.ps1 `$files` 文本断言（`RealPlayBossPresentationFixture.cs` / `RealPlayProbe.cs` / `run_real_play_probe.ps1`）；
+  4. `excludedDriverFiles` 改为「存在则必须含旧 arena 驱动」（向后兼容）+ 保留两条硬断言：`driverFiles` 不含 `tests/RealPlayBossPresentationBulletKing.cs`、禁用 token 一个都不出现。
+  这是**黑名单→白名单**，强度不降；检查数 83 → **90**。
+- 离线门（全 PASS，exit 0）：`presentation offline: 71 checks` + `presentation statics: 33 checks` + `fixture compliance: 90 checks`。
+- G1'（构建树 <游戏根>/etgm-77-gate，`--detach` 到 5cadb78）：BUILD_EXIT=0 / error CS=0 / warning CS=72 / DLL 4,468,736 B / ffb4dcfab196e15ea0c8a99bcc64ead6858ad44a9ef601676e61e8b0f2e59c6a / rsp 49,386 B / a4d6e2dc37c36a426e5d4b17bc1990a311fa3fca43b76439998b02b2d55a89ad（354 条 .cs）/ 构建时刻 2026-10-25 03:36:50 +08:00。
+- **main runner 的 `-CompileOnly`（真前置）**：`COMPILE_ONLY_SOURCES=133`、`COMPILE_ONLY_FIXTURE_INCLUDED=True`、exit 0、error CS=0。产品 DLL 先由 `build_and_run.ps1 -BuildOnly` 产出（-CompileOnly 现在要求候选 DLL 先存在）。
+- **新发现 F3（环境/共享 harness，本票不改，只报）**：本会话是**单显示器**（`SCREENS=1`，`\\.\DISPLAY1` 2560×1440 @144dpi）；包装脚本 preflight 之后的那次**非** `-CompileOnly` runner 调用在 `tests/ProbeWindowLayout.ps1:83` 抛 `The property 'Count' cannot be found on this object`（StrictMode 下 `$Displays` 为 $null），包装脚本因此 `$status` 未赋值、静默 `exit 1`。`-CompileOnly` 前置路径不受影响（它在此之前返回）。归属：`ProbeWindowLayout` / runner 属共享 harness（#86 写域），窗口冻结期不动；排窗时由 prometheus 侧在真实会话执行。
+- **身份**：本节提交前 HEAD = 5cadb78；patchHash8 = **7b842091**（sha256 7b842091ad2b6bc250c8f627825e2d47fd6f965a3e5dc53109bbd34c87c10757；**124,632 B**；src+tests **18 文件**；+1911−4；merge-base ae8ab8a）。
+
+### 7.11 epoch 15：minos 复核的三处修正 + 最终身份（冻结版）
+
+复基线：main = **6c9ce4d502af6fd1755ef86d1861bfbba66941a0（epoch 15）**，本分支 rebase 到它（11 个提交、无冲突）。epoch 13 之后 main 的变化与本票无交集。
+
+**修正 1（假隔离说法）**：§7.7 的 F2 原文写「以 `fixture.json` 的 `excludedDriverFiles` 点名 + 禁用 token 做隔离」，但 **v2 夹具没有这个字段**（minos 全目录 grep 0 命中，我复核 0 命中）——已改写为四条实况：①`driverFiles` 白名单恰好 1 条（`:120-122`）；②`run.ps1` 不含 arena 引用（`:130`）；③8 条禁用 token（`:96-99`）；④`excludedDriverFiles` 只在**未来出现时**校验（`:127-129`），对 v2 产物恒不触发 ⇒ **minos 记录项 b**（死分支，只为向后兼容旧形状夹具保留，不构成本票任何隔离声明）。
+
+**修正 2（partial class 自证缺失，选 (a)）**：§7.7 现在写明「夹具 driver 与旧 arena driver 同为 `partial class RealPlayProbe`；夹具 driver 只调 `RegisterBossPresentationFixture(` 登记观测结构，不引用 `bossPresentationKing` / `BossPresentationCase` / `bossPresentationToadie`」，并新增**规则 f2 三条断言**（`:132-136`）：positive 要求含 `partial class RealPlayProbe`、含 `RegisterBossPresentationFixture(`；negative 要求三个 arena 成员名一个都不出现（命中即把命中项拼进失败信息）。
+
+**负控实测（证明断言有牙齿）**：把 `// bossPresentationKing` 追加到 driver 副本 → `positive=True negative_clean=False hit=bossPresentationKing`（断言会红）；原文件 → `positive=True negative_clean=True`。
+
+**修正 3（§② 漏列两个真实被改文件）**：补 `C-13 src/EtgMultiplayerWorld.cs（+3，`IsWorldPayload` 信封白名单）` 与 `C-14 src/EtgMultiplayerTransportPolicy.cs（+5，策略表 `Row(0xCE, …)`）`；§② B5 的生成文件从 5 个补为 **6 个**（含 `route.json`）。src 侧实际改动共 **8 个文件**。
+
+**记录项**：a) §7.7 F1 的「81→83」已注明「后被 §7.10 的 90、§7.11 的 93 取代」；c) **93 checks 是运行时累加值**，minos 无法独立计数——按 sisyphus 指示记为「自述计数」，断言内容由 minos 逐条复核。
+
+**身份与读数（本次构建/运行事实，非「可复现」声明）**
+
+| 项 | 值 |
+| --- | --- |
+| src/tests 身份提交 | `b79f6aa`（本节文档提交不改变补丁口径：`src`+`tests` 不在本节 diff 内） |
+| merge-base | `6c9ce4d502af6fd1755ef86d1861bfbba66941a0` |
+| patchHash8 | **7e91ca38**（sha256 `7e91ca382132adf28cfc938b7811f452407afc03efa31c021f52b287dfd4bd9c`） |
+| 补丁体量 | **125,287 B**；**18 文件**；+1917 −4 |
+| 合规门 | `PASS bulletking fixture compliance: 93 checks`（exit 0） |
+| 表现离线门 | `PASS bulletking presentation offline: 71 checks` + `PASS bulletking presentation statics: 33 checks`（exit 0） |
+| G1'（构建树 etgm-77-gate --detach 到 b79f6aa） | BUILD_EXIT=0 / error CS=0 / warning CS=72 / DLL 4,468,736 B / `2637a0d550582e7bc946e98a256802a678fa0ad3ca2a4525ad218c3e2000cca7` / rsp 49,386 B / `a4d6e2dc37c36a426e5d4b17bc1990a311fa3fca43b76439998b02b2d55a89ad`（354 条 .cs）/ 构建时刻 2026-10-25 03:46:31 +08:00 |
+| main runner `-CompileOnly` | `COMPILE_ONLY_SOURCES=133` / `COMPILE_ONLY_FIXTURE_INCLUDED=True` / exit 0 / error CS=0 |
+
+注：DLL sha 与 §7.10（`ffb4dcfa…`）不同是**基线变了**（epoch 13→15 的 main 内容），rsp sha 与条数（354）逐字节相同说明编译文件集合没变；差异来自源码内容而非本票新增文件。
+
+**验收边界（请 sisyphus 原样写进合入说明）**：minos 签的是**范围合规，不是行为验收**。本票当前状态 = 实现 + 接线 + 离线门 + 编译前置门全绿，**没有任何原生证据**（观察器仍是模板 INCOMPLETE 桩，未开窗），因此不得据此关闭 #77 或宣称客户端表现已与主机原生一致。
+
+## 附录 D：风险与降级
+
+| 编号 | 风险 | 影响 | 降级/处置 |
+| --- | --- | --- | --- |
+| R1 | 第 1 层无电梯下降段 | 夹具合规性解释（4.0 c） | **已裁定合规**（§0.1-1）：按 steps[] 形状落地（start-floor → boss-door + gather=true），等 #86 route 机制；不硬造传送 |
+| R2 | 0xC3 两文件写域 | 权杖相位 | **已批准、不降级**（§0.1-5 四条细则 + §7.2/7.3）；若 minos 复核否决 → 回切「残差方案」：保持现状 + 候选说明列「已知残差」，N2 去掉权杖相位项 |
+| R3 | 权杖子体名/层级与假设不符 | 部件解析失败 | 主解析走序列化字段（不靠名字）；名字只做 childHash 校验；解析失败只记账 |
+| R4 | 打开 AIAnimator 引起非预期侧效（额外朝向/基动画覆盖） | 客机死亡表现与主机不同步 | 只对 BulletKingDeathController 生效；打开前记录原状态；收尾复原表回滚 |
+| R5 | #93 未合入前客机收不到 0xCE | G3 在客机上不可验收 | **已消解**：第二笔提交（refs #77 接线）已把信封白名单 / 形状校验 / dispatch / hook 安装 / 策略表行五处接上，§7.6 有静态读数；仍缺实机证据 |
+| R6 | 原生窗冻结（夹具合规门） | 本票暂无原生证据 | 本 lane 只做实现 + 离线门；PREREG 已按 a–g 准备合规夹具；不排期 |
+
+## 附录 E：证据与离线门形态
+
+- 离线门（窗开时跑）：pwsh -NoProfile -File tests/test_bulletking_presentation.ps1（csc /langversion:5，纯离线，不启动游戏）。
+- 夹具静态合规门：pwsh -NoProfile -File tests/test_bulletking_room_native.ps1（testId/mode/argv/transport/收据字段/观察器默认 INCOMPLETE）。
+- 原生（**由 sisyphus 排窗后由具备窗口权限的一端执行；本 lane 不启动游戏**）：
+  tests/fixtures/boss-presentation-bulletking-room/run.ps1 -ProductPath <候选 DLL> -Out build/<fresh>
+- 收据判据（A/B 两份）：roomEntry.test_id == boss-presentation-bulletking-room、roomName == BulletKingRoom01、bossGuid == ffca09398635467da3b1f4a54bcfda80、normalRoomsCleared=0、pinUsed=false、forbidden=none、transport=descend:warp-elevator、观察器 status 默认 INCOMPLETE（只有 N1–N5 逐项判据全绿才可置 PASS）。
+- 清理：窗后按 AGENTS.md 立即清理 build/ 临时产物；local/ 只经 tools/prune_local.ps1。
