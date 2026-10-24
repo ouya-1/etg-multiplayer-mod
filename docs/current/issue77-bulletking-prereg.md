@@ -159,6 +159,16 @@
 - src/EtgMultiplayerEnemySubPartsWire.cs：+22/−3。
 - src/EtgMultiplayerEnemySubParts.cs：+323/−1（3 处纯插入共 13 行 + 6 个新方法 + 日志追加）。
 
+### 7.5 本次构建事实（G1' gate，sisyphus 2026-10-25 放行）
+
+- 候选 sha：**e3ce100**（分支 wt/77-a2；父提交 = main 52fc407）。
+- 基线说明：本 lane 工作期间 main 由 89bf7d2（epoch 5）前进到 52fc407（#85 合规夹具）；本提交已 rebase 到当前 main，**merge-base = 52fc4071fc82af264a1f3f7e9df39d391c60a1b7**。
+- patchHash8：**476b2f1a**（口径 git diff --binary <merge-base>..HEAD -- src tests；补丁 112100 字节，sha256 476b2f1a4fe5aa7e602af488d7c8d4075df5952f359fa2f5b4b961b1485bf9a4）。
+- gate 读数（<游戏根>/etgm-77-gate，detached at e3ce100，build_and_run.ps1 -BuildOnly）：**BUILD_EXIT=0**、error CS=0、warning CS=72（**无一条出自本票 6 个文件**）、DLL 4445184 字节 / sha256 deb254be27afa69c946f8aa3323e22384e9e3653cb87eb5559a9db3ab6ae1178、rsp 48845 字节 / sha256 f23da10e00902934edf38c13d09b44e3b50eaa60f72de93448b8a070855545ec（349 个 src 文件）、构建时间 2026-10-25 03:08 (+08:00)。
+- 离线门：tests/test_bulletking_presentation.ps1 = 71 运行时断言 + 23 静态断言；tests/test_bulletking_room_native.ps1 = 81 静态合规断言；tests/analyze_bulletking_receipts.py 已做正负控（缺收据 / 篡改 pinUsed+normalRoomsCleared / observer 未 PASS ⇒ INCOMPLETE(receipts)；双端 PASS ⇒ NATIVE_OBSERVED_REVIEW_REQUIRED 且 productAcceptance=false）。
+- **候选身份口径**：以上是「本次构建事实」（构建时间 + HEAD + rsp sha + DLL sha/字节），**不**声称可复现、也不声称与任何旧候选同一 SHA256。
+- 清理：gate worktree 已删除（etgm-77-gate 已不存在）、gate 构建日志与补丁临时文件已删、本 lane build/ 下离线门 exe 已删。
+
 ## 附录 A：现状事实链（全部在基线 de8a41c 上重新核对）
 
 ### A.1 死亡 show 的原生顺序（decompiled/BulletKingDeathController.cs，82 行）
