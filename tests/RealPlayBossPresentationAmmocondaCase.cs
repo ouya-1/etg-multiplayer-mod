@@ -37,6 +37,8 @@ using UnityEngine;
 //   -etgm-boss-presentation-cases=<csv|all>（默认 all）
 //   -etgm-boss-presentation-repeats=<1..5>（默认 3；第 1 周期 normal，其余周期 fed）
 //   -etgm-projectile-seconds=<n>（窗口上限：驱动超时自己收尾，不静默重跑）
+//   -etgm-real-root=<runner run 根>（共享 windowDir 的唯一来源；runner 每端 output 是 <run>/<role>，
+//     而 plan/ready/done/finished 屏障与跨端收据判定要求两端同目录，缺这一条两端各写各的目录）
 public static class RealPlayBossPresentationAmmocondaCase
 {
     public const string InstanceId = "boss-presentation-ammoconda";
@@ -95,6 +97,8 @@ public static class RealPlayBossPresentationAmmocondaCase
     static string role = "A";
     static string outDir;
     static string windowDir;
+    static string sharedRoot = "-";
+    static string sharedRootSource = "-";
     static int repeats = 3;
     static readonly List<string> caseQueue = new List<string>();
     static bool queueFed;
@@ -166,13 +170,26 @@ public static class RealPlayBossPresentationAmmocondaCase
     {
         Begin(roleLetter, outputDirectory);
         while (!Finished) yield return null;
+        // 布局前置门已经失败（共享根不存在）时不再读目录，并且必须抛出让 probe 记成失败：
+        // 静默 return 会被上层读成「检查跑完了」。
+        if (string.IsNullOrEmpty(windowDir) || !Directory.Exists(windowDir))
+            throw new InvalidOperationException("ammoconda layout preflight failed: "
+                + (invalidReason == null ? "shared-root-unavailable" : invalidReason));
         // 等对端也写完收据再判：两端 finished 标记齐了才读目录，避免只看到半个周期的收据。
         string peerFinished = Path.Combine(windowDir, "ammoconda-finished-"
             + (string.Equals(role, "A", StringComparison.Ordinal) ? "B" : "A") + ".ok");
         float waitStart = Time.unscaledTime;
         while (!File.Exists(peerFinished) && Time.unscaledTime - waitStart < BarrierSeconds) yield return null;
-        string verdict = RealPlayBossPresentationAmmocondaChecks.JudgeReceipts(windowDir, queueFed);
-        RealPlayBossPresentationAmmocondaChecks.WriteCrossFile(windowDir);
+        // #85 布局断言：A/B 两份收据必须都落在同一个 windowDir 里（同一 token）。判据规则不动，
+        // 只把「布局不成立」与「产品判据不成立」分开记：前者 INVALID(layout-preflight:...)，后者照旧。
+        string layout = WriteLayoutPreflight();
+        Log("LAYOUT-PREFLIGHT " + layout);
+        string verdict = layout.StartsWith("FAIL", StringComparison.Ordinal)
+            ? "INVALID(layout-preflight:paired-receipts-missing)"
+            : RealPlayBossPresentationAmmocondaChecks.JudgeReceipts(windowDir, queueFed);
+        // 两端同写一份 ammoconda-cross.tsv 会互相抢句柄；只让 A 写（内容由共享目录里的收据算得）。
+        if (string.Equals(role, "A", StringComparison.Ordinal))
+            RealPlayBossPresentationAmmocondaChecks.WriteCrossFile(windowDir);
         Log("VERDICT " + verdict);
         if (!verdict.StartsWith("PASS", StringComparison.Ordinal))
             throw new InvalidOperationException("ammoconda presentation checks failed: " + verdict);
@@ -183,6 +200,21 @@ public static class RealPlayBossPresentationAmmocondaCase
     {
         role = string.IsNullOrEmpty(roleLetter) ? "A" : roleLetter;
         outDir = outputDirectory;
+        // #85 布局（F-01 族）：runner 给每一端独立的 output（<run>/<role>），而本入口的 plan/ready/done/
+        // finished 屏障和跨端收据判定都要求两端落在同一个 windowDir。共享根只认 runner 传入的
+        // -etgm-real-root（<run>）；缺省时退回本端 output（单进程复现用）。两种情况都必须是绝对且存在的目录，
+        // 不静默回退到「写一个谁都读不到」的目录。
+        string declaredRoot = CommandLineValue("-etgm-real-root");
+        sharedRoot = string.IsNullOrEmpty(declaredRoot) ? outputDirectory : declaredRoot;
+        sharedRootSource = string.IsNullOrEmpty(declaredRoot) ? "outputDirectory" : "-etgm-real-root";
+        if (string.IsNullOrEmpty(sharedRoot) || !Path.IsPathRooted(sharedRoot) || !Directory.Exists(sharedRoot))
+        {
+            windowDir = null;
+            Log("LAYOUT shared-root=" + (sharedRoot ?? "-") + " source=" + sharedRootSource + " status=missing");
+            Fail("INVALID(layout-preflight:shared-root-missing)");
+            return;
+        }
+        sharedRoot = Path.GetFullPath(sharedRoot);
         string repeatsText = CommandLineValue("-etgm-boss-presentation-repeats");
         int parsed;
         if (!string.IsNullOrEmpty(repeatsText)
@@ -194,8 +226,7 @@ public static class RealPlayBossPresentationAmmocondaCase
         string secondsText = CommandLineValue("-etgm-projectile-seconds") ?? "-";
         string token = "run-" + (productShaRaw().Length >= 8 ? productShaRaw().Substring(0, 8) : "nohash")
             + "-s" + secondsText + "-r" + repeats.ToString(CultureInfo.InvariantCulture);
-        windowDir = string.IsNullOrEmpty(outputDirectory) ? Directory.GetCurrentDirectory()
-            : Path.Combine(Path.Combine(outputDirectory, "ammoconda"), token);
+        windowDir = Path.Combine(Path.Combine(sharedRoot, "ammoconda"), token);
         Directory.CreateDirectory(windowDir);
         if (string.Equals(role, "A", StringComparison.Ordinal)) CleanStaleWindowFiles();
         BuildQueue(CommandLineValue("-etgm-boss-presentation-cases"));
@@ -203,7 +234,8 @@ public static class RealPlayBossPresentationAmmocondaCase
         productPath = Environment.GetEnvironmentVariable("ETGM_CANDIDATE_PATH") ?? "-";
         observation = CommandLineValue("-etgm-projectile-observation") ?? "motion";
         Log("BEGIN role=" + role + " repeats=" + repeats.ToString(CultureInfo.InvariantCulture)
-            + " queue=" + caseQueue.Count.ToString(CultureInfo.InvariantCulture) + " product=" + productSha);
+            + " queue=" + caseQueue.Count.ToString(CultureInfo.InvariantCulture) + " product=" + productSha
+            + " windowDir=" + windowDir + " sharedRoot=" + sharedRoot + "(" + sharedRootSource + ")");
         phase = PhasePlan;
         phaseSeconds = 0f;
     }
@@ -217,11 +249,14 @@ public static class RealPlayBossPresentationAmmocondaCase
     {
         // #85：上一窗若被中断，plan/ready/done 标记会让本窗的屏障误判；A 在写自己的 plan 前清掉
         // 旧标记（只清本 token 目录里的 ammoconda-* 文件，不碰其他目录）。
+        // 两端现在共用同一个 windowDir，所以不要删对端正在写的日志：只跳过 ammoconda-<peer>-log.txt。
+        string peerLog = "ammoconda-" + (string.Equals(role, "A", StringComparison.Ordinal) ? "B" : "A") + "-log.txt";
         try
         {
             string[] files = Directory.GetFiles(windowDir, "ammoconda-*");
             for (int i = 0; i < files.Length; i++)
             {
+                if (string.Equals(Path.GetFileName(files[i]), peerLog, StringComparison.Ordinal)) continue;
                 try { File.Delete(files[i]); } catch (Exception) { }
             }
         }
@@ -503,7 +538,8 @@ public static class RealPlayBossPresentationAmmocondaCase
 
     static void Finish()
     {
-        WriteAllTextAtomic(Path.Combine(windowDir, "ammoconda-finished-" + role + ".ok"), "finished\n");
+        if (!string.IsNullOrEmpty(windowDir))
+            WriteAllTextAtomic(Path.Combine(windowDir, "ammoconda-finished-" + role + ".ok"), "finished\n");
         phase = PhaseDone;
         Finished = true;
         LastResult = "ammoconda-presentation role=" + role + " cases="
@@ -518,6 +554,54 @@ public static class RealPlayBossPresentationAmmocondaCase
         Log("FAIL " + reason);
         if (current != null && current.frames > 0 && phase >= PhaseCaseRun && phase < PhaseCaseFinish) WriteReceipt();
         Finish();
+    }
+
+    // 布局断言（#85，F-01 族）：枚举本 token 目录里的收据，证明每个 (case,cycle) 都有 A/B 两份。
+    // 每一端各写一份 ammoconda-layout-preflight-<role>.tsv（不同名，不抢句柄），返回 PASS(...) 或 FAIL(...)。
+    static string WriteLayoutPreflight()
+    {
+        StringBuilder report = new StringBuilder();
+        report.Append("role\tkey\thasA\thasB\n");
+        Dictionary<string, bool[]> pairs = new Dictionary<string, bool[]>();
+        int files = 0;
+        try
+        {
+            string[] found = Directory.GetFiles(windowDir, "ammoconda-*-c*-*.json");
+            for (int i = 0; i < found.Length; i++)
+            {
+                string name = Path.GetFileName(found[i]);
+                string stem = name.Substring(0, name.Length - 5);
+                if (stem.Length < 2) continue;
+                char letter = stem[stem.Length - 1];
+                if (letter != 'A' && letter != 'B') continue;
+                string key = stem.Substring(0, stem.Length - 2);
+                bool[] flags;
+                if (!pairs.TryGetValue(key, out flags)) { flags = new bool[2]; pairs[key] = flags; }
+                flags[letter == 'A' ? 0 : 1] = true;
+                files++;
+            }
+        }
+        catch (Exception error) { return "FAIL(enumerate:" + error.GetType().Name + ")"; }
+        int paired = 0, missing = 0;
+        foreach (KeyValuePair<string, bool[]> pair in pairs)
+        {
+            bool complete = pair.Value[0] && pair.Value[1];
+            if (complete) paired++; else missing++;
+            report.Append(role).Append('\t').Append(pair.Key).Append('\t')
+                .Append(pair.Value[0] ? "1" : "0").Append('\t').Append(pair.Value[1] ? "1" : "0").Append('\n');
+        }
+        report.Append(role).Append("\tTOTAL\t").Append(paired.ToString(CultureInfo.InvariantCulture))
+            .Append('\t').Append(missing.ToString(CultureInfo.InvariantCulture)).Append('\n');
+        try
+        {
+            WriteAllTextAtomic(Path.Combine(windowDir, "ammoconda-layout-preflight-" + role + ".tsv"), report.ToString());
+        }
+        catch (Exception) { }
+        if (files == 0) return "FAIL(no-receipts window=" + windowDir + ")";
+        if (missing > 0) return "FAIL(paired=" + paired.ToString(CultureInfo.InvariantCulture)
+            + " missingPeer=" + missing.ToString(CultureInfo.InvariantCulture) + " window=" + windowDir + ")";
+        return "PASS(keys=" + paired.ToString(CultureInfo.InvariantCulture)
+            + " receipts=" + files.ToString(CultureInfo.InvariantCulture) + " window=" + windowDir + ")";
     }
 
     // ------------------------------------------------------------------ 采样

@@ -1,0 +1,266 @@
+# #85 弹药巨蛇 Ammoconda/Bashellisk 原生双端终验 —— 冻结预注册（PREREG）
+
+- 票：Gitea #85「[Boss表现] 弹药巨蛇 Ammoconda/Bashellisk」；两个独立测试 ID：`boss-presentation/ammoconda-normal`、`boss-presentation/ammoconda-fed`。
+- lane：`hephaestus-85-a2` | attempt=a2 | **src epoch=0（epoch_ack=0）** | 证据 lane（不改 src、不部署、不合并）
+- worktree：`.claude/worktrees/85-a2`；branch `wt/85-a2`；baseCommit `a6b820f75a6bb0f60c7b2434915ce81576df5e7f`
+- 本文件唯一 docs 写路径：`docs/current/issue85-bashellisk-native-prereg.md`
+- 冻结声明：本文件在本票任何原生窗口开始**之前**冻结。冻结后不改判据、不改阈值、不改 UNCOVERED 清单、不改执行参数；确需改动必须重冻并在 §11 写明理由与旧记录（不改写历史、不美化失败）。
+- 执行分工：原生窗口只由 **prometheus** 执行（一窗一 GO、独占游戏进程）；本 lane 负责冻结判据、离线门、证据装配与判定建议。本 lane 不启动游戏、不跑原生、不部署、不合并、不写票面文本。
+
+## 1. 六项格式门（sisyphus 计划门；缺一项即拒）
+
+### ① 允许路径
+
+- 全部写入限制在 worktree `.claude/worktrees/85-a2` 内；不改主工作树、不改其他 worktree。
+- 允许：`docs/current/issue85-bashellisk-native-prereg.md`（本文件）；`tests/RealPlayBossPresentationAmmocondaCase.cs`（仅 §3 布局修复，sisyphus 2026-10-25 批准）；`tests/analyze_ammoconda_receipts.py`（仅 docstring 三行）；`build/lane-85-a2/**`（离线门日志、候选身份、证据包、清理记录）；`build/EtgMultiplayerMod.dll`（基线候选，由本 lane 在编译槽内产出，不部署）。
+- 禁止：`src/**`、其它 `tests/**`（尤其共享三件 `tests/run_real_play_probe.ps1`、`tests/RealPlayProbe.cs`、`tests/RealPlayProjectileInstanceArena.cs`）、`docs/**` 其它文件、Gitea 票面/评论、`local/**` 直接删除、`BepInEx/plugins` 永久部署、任何 merge/push/force-push。
+
+### ② write_files
+
+| 路径 | 动作 | 依据 |
+| --- | --- | --- |
+| `docs/current/issue85-bashellisk-native-prereg.md` | 新建（本文件） | 本 lane write_scopes |
+| `tests/RealPlayBossPresentationAmmocondaCase.cs` | 改（+89/−7 量级）：共享根取 `-etgm-real-root`、布局前置门、A/B 收据配对断言、cross 表 A-only | sisyphus 2026-10-25 裁定 a) |
+| `tests/analyze_ammoconda_receipts.py` | 改 docstring 用法（`--root <run>/ammoconda/run-*`） | 同上 |
+| `build/lane-85-a2/**` | 新建：离线门日志、候选身份、证据包、清理记录 | 本 lane |
+| `build/EtgMultiplayerMod.dll` | 覆盖（`build_and_run.ps1 -BuildOnly` 产物，不部署） | sisyphus 2026-10-25 裁定 e) |
+
+### ③ watch_files（只读，不写）
+
+- 产品通道：`src/EtgMultiplayerBossPartsWire.cs`、`src/EtgMultiplayerReplicaParts.cs`、`src/EtgMultiplayerBosses.cs`、`src/EtgMultiplayerMod.cs`、`src/EtgMultiplayerTransportPolicy.cs`、`src/EtgMultiplayerProtocol.cs`、`src/EtgMultiplayerBashelliskDeathWire.cs`、`src/EtgMultiplayerBashelliskDeathCapture.cs`、`src/EtgMultiplayerBashelliskDeathVisual.cs`、`src/EtgMultiplayerWorld.cs`。
+- 夹具/入口：`tests/projectile-instances/boss-presentation-ammoconda.json`、`tests/fixtures/boss-presentation/ammoconda/{catalog,ammoconda-normal,ammoconda-fed}.json`、`tests/RealPlayBossPresentationAmmocondaCase.cs`、`tests/RealPlayBossPresentationAmmocondaChecks.cs`、`tests/analyze_ammoconda_receipts.py`。
+- 共享运行时（只读、不改）：`tests/run_real_play_probe.ps1`、`tests/RealPlayProbe.cs`、`tests/RealPlayProjectileInstanceArena.cs`、`tests/ProbeRunRules.ps1`、`tests/ProbeAuthorizedLive.ps1`、`tools/go_precheck.ps1`、`tools/measure_workspace_storage.ps1`。
+- 票面与历史：`docs/current/boss-presentation-discovery-20261016.md:590-641`（矩阵）、`docs/current/issue85-boss-presentation-plan-20261024.md`、`docs/current/issue85-boss-presentation-evidence-20261024.md`（a1；其 §4 的落盘位置按本 PREREG §3 更正）、`docs/current/NATIVE_TEST_AUTHORIZATION.md`、`docs/current/boss-analyzer-layout-audit-20261024.md`。
+
+### ④ 验收映射
+
+§4 逐条给出票面 2×5×6 格的判据（读数/阈值/角色）与 UNCOVERED 处置；§5 独立复算；§6 性能轴；§7 判定层级。
+
+### ⑤ 原生免除与否及理由
+
+**不免除，必须原生双端窗口。** 理由：票面关闭条件明文要求「独立原生双端观察 + 实际负载性能」；产品通道（0xAC 身体节段 / 0xB9 逐节死亡）在 main 已实现，但本票**从未跑过任何原生窗口**——`tests/projectile-instances/boss-presentation-ammoconda.json` 记 `native_status: not_run`，`build/` 无任何 `*ammoconda*` 产物，游戏根无 `ammoconda/` 目录。离线门（analyzer `--self-test` / `--offline`、runner compile-only）只能证明「入口可编译、判据可复算」，**不能**证明呈现同步。
+
+### ⑥ 依赖自检（共享注册点 / 拿不准项）
+
+| 项 | 事实（file:line） | 处置 |
+| --- | --- | --- |
+| runner 参数转发 | `tests/run_real_play_probe.ps1:1009` 的 `-cin` 数组含 `boss-presentation-ammoconda`，转发 `-etgm-projectile-observation` | 已核在册；两轴命令都显式写 `-ProjectileObservation` |
+| runner boss-presentation argv | `tests/run_real_play_probe.ps1:1074-1080` 转发 `-etgm-boss-presentation-cases/-repeats/-boss ammoconda` | 已核 |
+| arena 准入 | `tests/RealPlayProjectileInstanceArena.cs:163-164`（常量）、`:621`（准入） | 已核 |
+| probe 钩子 | `tests/RealPlayProbe.cs:1960-1961` 把 `output/role` 交给驱动；`:104-106` output=每端运行根；`:117` root=`-etgm-real-root` | §3 布局修复据此 |
+| 启动授权门 | `tests/ProbeRunRules.ps1:5-14`：无 `-SaveProtectionWaived` 时启动直接抛 `NATIVE_STORAGE_ISOLATION_UNVERIFIED`；`tests/ProbeAuthorizedLive.ps1:2-10` | 执行单固定三 flag（§8.3） |
+| go_precheck 必需 flags | `tools/go_precheck.ps1:39-42` 要求 `LaunchGame,UserAuthorizedLive,SaveProtectionWaived` | GO 前必须 `GO-PRECHECK PASS` |
+| 候选部署路径 | `tests/run_real_play_probe.ps1:361` 读已装插件 hash；`:628` 正式文件审计清单；`:655` 候选复制到 `<run>/inputs`；`:883-887` 复制进每端 `plugins` 并比 hash；`:1432` 收窗后比对已装 hash | P0 用它证明「跑的是候选、正式插件未被改」 |
+| 夹具健康 #314 | 收据 `fixtureHealth=100`、`fixtureHealthRequested=false`、`fixtureHealthNoRefill=true` | P0 逐条核（§9） |
+| **拿不准 1**：0xB9 死亡流是否同时驱动客机 boss 血条退休 | 驱动只记 `clientDeathSeen`（死亡终态），不记血条帧 | 票面 N4 的「镜头/UI」只判「客机观察到死亡终态」；血条退休记 `UNCOVERED(not-observed:boss-bar-retire)` |
+| **拿不准 2**：性能窗观察器开销 | 驱动场景扫描每 3 帧、残留每 5 帧（Motion/Performance 都付）；`-ProbeProfile Performance` 只关产品侧重型采集（`run_real_play_probe.ps1:110-121,1458-1487`） | 性能结论只对本夹具有效、不外推（§6） |
+| **拿不准 3**：两端同写同一 windowDir 的日志时序 | 修复后同目录；A 在 `Begin` 清 stale `ammoconda-*` | 已加 peer-log 豁免；窗内禁止人工干预 |
+
+## 2. 定位结论（实现已在 main；本票缺的是窗口，不是实现）
+
+| 面 | 事实（file:line） |
+| --- | --- |
+| 0xAC 协议 | `src/EtgMultiplayerBossPartsWire.cs:7` `MsgBossParts=0xAC`；HeaderSize 16 / RecordSize 32 / MaxParts 32；`Valid()` 校验 magic+revision+len+NaN |
+| 0xAC 生产 | `src/EtgMultiplayerReplicaParts.cs:95` `BroadcastBossParts`；发送节奏 `src/EtgMultiplayerBosses.cs:411`（`bossPartsSendTimer=0.05f`） |
+| 0xAC 接收 | `src/EtgMultiplayerReplicaParts.cs:142` `HandleBossParts`；只接 `BashelliskHeadController`（`:35-40`）；分派 `src/EtgMultiplayerMod.cs:5957`、校验 `:6174-6175`；传输策略行 `src/EtgMultiplayerTransportPolicy.cs:321` |
+| 0xB9 逐节死亡 | `src/EtgMultiplayerBashelliskDeathWire.cs:9` `Message=0xB9`；`:11` End；`:12` KindSprite/KindParticle/KindClippedSprite；`src/EtgMultiplayerBashelliskDeathCapture.cs:49`（`OnDeathCR` 迭代器）；客机重建 `src/EtgMultiplayerBashelliskDeathVisual.cs:135/:240`；分派 `src/EtgMultiplayerMod.cs:5964`、校验 `:6190-6191`、tick `:1629/:1633` |
+| wire 版本 | `src/EtgMultiplayerProtocol.cs:563` `Revision = 139`；`:442` 注释「Revision 74 adds bounded, host-authored Ammoconda body snapshots (0xAC)」 |
+| 夹具已合并 | 提交 `152b066`「test(#85): ammoconda boss-presentation entry (tests-only) refs #85」，是 `a6b820f` 的祖先 |
+| 从未跑过 | 实例记录 `native_status: not_run`、`closure_requires: [native, performance]`；`build/` 无 `*ammoconda*`；游戏根无 `ammoconda/` |
+
+## 3. 窗口前置：布局修复（F-01 族；未合并则不排原生 GO）
+
+**缺陷（静态可证）**：runner 给每一端独立运行根（`run_real_play_probe.ps1:958` `$runtime = <run>/<role>`；`:919` 把 ownership marker 写进该目录；`RealPlayProbe.cs:104-106` 断言 marker 就在 `output` 里 ⇒ `output=<run>/<role>`）。而驱动把 `windowDir` 建在 `output/ammoconda/run-<sha8>-s<sec>-r<rep>`，窗内**所有跨端文件屏障**都走这个目录：A 写 plan（驱动 `TickPlan`）、B 等 plan（超时 `PlanSeconds=60` ⇒ `INVALID(plan-timeout)`）、ready/done（`ReadyPath?/DonePath?`）、等对端 finished（`RunChecks`，`BarrierSeconds=45`）、`JudgeReceipts(windowDir)`、cross 表。判据侧要求每个 (case,cycle) 都有 A/B 两份（`RealPlayBossPresentationAmmocondaChecks.cs:229-257`），分析器只认单一扁平 root（`analyze_ammoconda_receipts.py:36-52`）。⇒ 未修时两端各写各的目录：B 必然 plan 超时，A 只判到自己半份（半窗假过风险），分析器只能看到一端。**本入口现状不能直接跑通。**
+
+**修复（本 lane 已改，待合并；只改 1 个测试文件 + 1 行 docstring，判据零改动）**：
+
+1. `Begin` 的共享根取 `-etgm-real-root`（runner 传入 `<run>`；`run_real_play_probe.ps1:967`），缺省回退本端 `output`；必须**绝对路径且存在**，否则 `INVALID(layout-preflight:shared-root-missing)`（不静默回退）。
+2. `windowDir = <sharedRoot>/ammoconda/run-<sha8>-s<sec>-r<rep>`：两端同目录，文件名仍带 `A`/`B` 后缀。
+3. 新增布局断言 `WriteLayoutPreflight()`：窗口结束枚举 `ammoconda-*-c*-*.json`，按 (case,cycle) 要求 A/B 双份，落 `ammoconda-layout-preflight-<role>.tsv` 与一行 `LAYOUT-PREFLIGHT ...` 日志；缺任一端 ⇒ 该端判 `INVALID(layout-preflight:paired-receipts-missing)`（与产品 FAIL 分开记）。
+4. `ammoconda-cross.tsv` 只由 A 写（两端同写会抢句柄）；A 的 stale 清理跳过对端日志 `ammoconda-<peer>-log.txt`。
+5. 布局前置失败时 `RunChecks` 必须抛出（静默 return 会被上层读成「检查跑完了」）。
+
+**前置门**：修复未合并（ff-only、只动 `tests/` 与 docs）或离线门未过 ⇒ 不排原生 GO；窗口按 `INVALID(layout-preflight:...)` 记录而不是产品 FAIL。
+
+## 4. 判据映射（票面 2 个测试 ID × 5 阶段 × 6 列）
+
+### 4.1 `boss-presentation/ammoconda-normal`（cycle 1；case n1/n2/n4/n5）
+
+| 阶段 | 观测面（票面列） | 判据与读数（来源） | 不成立时 |
+| --- | --- | --- | --- |
+| N1 入场 | 入场状态机 | A 收据 `introRunningSeen=true` 且 `introFinishedSeen=true` 且 `introPhasePeak>=2` | `FAIL(intro-machine)`（`Checks.RoleVerdict`） |
+| N1 | 客机头部件 | B 收据 `clientHeadSeen=true` 且 `clientPartFirst>=0` | `FAIL(intro-client)` |
+| N1 | 客机身体副本节奏 | 分析器 n1：`samples>=5`、`countRate>=0.99`、`posP95<=1.0`、`spriteRate/flipRate/colorRate>=0.99`（`frames.tsv` 复算；暖机 1.0 s、抖动 0.06 s、色差 8） | `FAIL(n1/c1:count-rate` 等 6 个 slug`)` |
+| N2 身体节段 | 主机节段 | A 收据 `hostBodyFirst>=1` | `FAIL(host-no-body)` |
+| N2 | 客机镜像 | B 收据 `clientPartFirst>=0` + 分析器 n2 同上 6 项 | `FAIL(n2/c1:...)` |
+| N3 吞食强化 | —— | normal 周期不产 n3（`BuildQueue` 只在 cycle>1 追加 n3） | 见表 4.2 / `UNCOVERED` |
+| N4 逐节死亡 | 主机终态 | A 收据 `hostSegmentTotal>=1` 且 `hostSegmentGone>=1` 且 `hostActorGone=true` | `FAIL(death-host)` |
+| N4 | 客机终态 | B 收据 `clientDeathSeen=true` 且 `clientDeathPartPeak>=1` | `FAIL(death-client)` / `n4/c1:client-no-death-parts` |
+| N5 退场 | 主机 | A 收据 `hostActorGone=true` | `FAIL(exit-host)` |
+| N5 | 客机残留 | B 收据 `clientResidue==0`（每 5 帧场景扫描） | `FAIL(exit-residue)` / `n5/c1:client-residue` |
+| 跨端 | 收据配对 | 每个 (case,cycle) 都有 A/B 两份（`JudgeReceipts` ⇒ `PASS(receipts=N)`）+ §3 布局断言 `PASS(keys=N)` | `INVALID(layout-preflight:paired-receipts-missing)` / `FAIL(missing-fed-receipts)` |
+
+### 4.2 `boss-presentation/ammoconda-fed`（cycles 2..3；case n1..n5，含 n3 吞食强化）
+
+| 阶段 | 观测面（票面列） | 判据与读数（来源） | 不成立时 |
+| --- | --- | --- | --- |
+| N1/N2 | 同 4.1 | 每周期各一份，判据同 4.1 | 同 |
+| N3 吞食强化（主轴 1） | 主机吞食链 | A 收据 `hostPickupPeak>=1` 且 `hostGrowDelta>=1` 且 `hostBiteOpenSeen=true` | `FAIL(feed-chain)` / `n3/c*:no-pickup|no-grow|no-bite-open` |
+| N3 | 客机增长镜像 | B 收据 `clientGrowFrames>=0` 且 `clientPartPeak>=max(1, hostBodyPeak-1)` | `n3/c*:client-no-grow|client-part-lag` |
+| N3 | 服务端权威动作 | `hostHealthAfterFeed/hostMaxHealth` 只记录不设阈值；权威判据是 `hostGrowDelta`（Grow 次数） | 记录项，不判 |
+| N4 逐节死亡（主轴 2） | 主机链 | 同 4.1 N4 主机 | `FAIL(death-host)` |
+| N4 | 客机链 | 同 4.1 N4 客机（含 `clientDeathParticlePeak`） | `FAIL(death-client)` |
+| N5 | 同 4.1 | 同 | 同 |
+
+阈值来源双实现：驱动 `RealPlayBossPresentationAmmocondaCase.cs`（`PosTolerance=1.0f`、`MatchRateMinimum=0.99f`）与独立分析器 `analyze_ammoconda_receipts.py:25-33`（`POS_TOLERANCE=1.0`、`MATCH_RATE_MINIMUM=0.99`、`COLOR_TOLERANCE=8`、`TIME_TOLERANCE=0.06`、`WARMUP_SECONDS=1.0`、`EXPECTED_CASES=n1..n5`、`REQUIRED_UNCOVERED` 2 条）。**两处都必须过**：驱动 PASS 但分析器 FAIL ⇒ 记 `TOOL_DISCREPANCY`（不判产品 PASS）。
+
+### 4.3 UNCOVERED 清单（必须原样声明，不得省略）
+
+| 票面格 / 面 | 处置 slug | 原因（证据） |
+| --- | --- | --- |
+| 入场：镜头 | `UNCOVERED(not-observed:intro-camera)` | 驱动不读相机；窗口固定 `-CameraView room`，原生入场镜头需 `native` 视角 |
+| 入场：UI（boss 名卡/血条出现） | `UNCOVERED(not-observed:boss-intro-ui-card)` | 驱动不读 UI 层级 |
+| 入场：音效 | `UNCOVERED(authored-audio-bite)` | 0xBF/0xC0 只挂 4 个动画 callsite（`Checks.cs:32`） |
+| 入场：灯光/屏幕 | `UNCOVERED(cell-U:lighting-screen)` | 产品无 Boss 专灯通道（`Checks.cs:28`） |
+| 身体节段：材质/形状 | `UNCOVERED(no-channel-battle-material)` | 0xAC 只带色值不带材质（`Checks.cs:35`） |
+| 入场：客机入场逻辑仅 Gull 分支 | `product-gap:client-boss-intro-gull-only` | `Checks.cs:27`；`src/EtgMultiplayerBosses.cs:193-200,588` |
+| 吞食：客机 PickupCR / buffEffect / 强化材质 | `product-gap:ammoconda-feed-pickupcr` | `Checks.cs:31`；`src/EtgMultiplayerReplicaParts.cs:35-40,95-99`、`src/EtgMultiplayerMod.cs:2320-2345,2384-2520` |
+| 死亡：死亡灯光/震屏/淡出 | `UNCOVERED(cell-U:death-light)` | `Checks.cs:37` |
+| 死亡：逐颗出血粒子轨迹 | `UNCOVERED(not-observed:particle-tracks)` | 0xB9 只发 anchor kind，粒子在客机本地生成；只判 `clientDeathParticlePeak>=1` |
+| 死亡：客机 boss 血条退休 | `UNCOVERED(not-observed:boss-bar-retire)` | 驱动不记血条帧（§1⑥ 拿不准 1） |
+| 角色互换（真 host/client 交换） | `UNCOVERED(order-bias-control:role-swap-unsupported)` | runner 固定 A=authority/B=client；互换需改共享 runner，本轮不做（§8.4 只用交替分析顺序，**不是**角色互换） |
+| 性能轴 | 见 §6 | 单候选单窗、无基线臂、不宣称提速 |
+
+## 5. 独立复算与离线门（窗口前必须全绿）
+
+| 门 | 命令 | 通过判据 |
+| --- | --- | --- |
+| 分析器自检 | `py -3 -B tests/analyze_ammoconda_receipts.py --self-test` | 打印 `SELF-TEST PASS`，exit 0（含 4 个反向控制被拒） |
+| 分析器离线契约 | `py -3 -B tests/analyze_ammoconda_receipts.py --offline` | 打印 `OFFLINE PASS`，exit 0 |
+| runner 编译门 | `tests/run_real_play_probe.ps1 ... -CompileOnly -OutputDirectory build/lane-85-a2/compile-<ts>` | 打印编译成功且 `COMPILE-ONLY NOT-LAUNCHED`；不产生任何启动 |
+| GO 前置 | `tools/go_precheck.ps1` | `GO-PRECHECK PASS`（含 `LaunchGame,UserAuthorizedLive,SaveProtectionWaived`、候选 sha、输出目录不存在） |
+| 布局修复合并 | `git merge-base --is-ancestor <fix-commit> HEAD` 于 main | 0 |
+
+窗口后复算：`py -3 -B tests/analyze_ammoconda_receipts.py --root <run>/ammoconda/run-<sha8>-s<sec>-r<rep> --write` ⇒ exit 0 (`PASS`)，并落 `ammoconda-analysis.tsv`（列：`case,cycle,hostFrames,clientFrames,hostBodyPeak,clientPartPeak,hostGrowDelta,clientGrowFrames,hostSegmentGone,clientDeathPartPeak,clientResidue,countRate,posP95,spriteRate,flipRate,colorRate,samples`）。exit 1 = FAIL；exit 2 = INVALID（输入/契约不成立）。
+
+## 6. 性能轴（独立窗口、独立判据；单候选、无基线臂）
+
+- 数据源：`-ProbeProfile Performance` 强制开帧表（`run_real_play_probe.ps1:111,117-119`），runner 逐端要求 `<run>/<role>/frame-times.tsv` 非空（`:1444-1457`），并要求 `capture-profile.json` `phase=close`、`closeReason=probe-close`、`profile=Performance`、且所有 heavy collector `installed=false` 且 `executed` 全 0（`:1458-1487`）。
+- 列（`tests/RealPlayProbe.cs:204`）：`seconds, deltaMs, frame, loading, wallClock, clockText, gc0, gc1, gc2, heapBytes, heapSizeBytes`；统计对象 = `deltaMs`，排除 `loading=1` 帧与首帧。
+- 发布量（逐端 + 合并）：`frames`、`p50Ms`、`p95Ms`、`p99Ms`、`maximumMs`、`framesOver50`、`framesOver100`、`gc0` 增量。
+- 冻结判据（只到「无新增长帧 / 无异常」，不宣称相对基线提速）：
+  - `PERF_INVALID`：任一角色 `frame-times.tsv` 缺失/0 数据行，或 `capture-profile.json` 不满足上条。
+  - `PERF_PASS`：两端 `framesOver100==0` 且 `p99Ms<=50` 且 `maximumMs<=250`。
+  - `PERF_ATTENTION`：`framesOver100>0` 但只出现在窗口前/收尾段（记录帧号与秒数，标注不可归因）；判 `PARTIAL(perf-spikes-unattributed)`，不据此判产品失败。
+  - `PERF_FAIL`：`framesOver100>0` 且落在 case 运行段，或 `maximumMs>250`；判 `FAIL(perf)` 并附帧号/秒数。
+- 声明限制：本窗口的帧表**包含观察器自身开销**（驱动每 3/5 帧场景扫描），只对本夹具有效，不外推到无观察器运行；不宣称相对基线提速（sisyphus 2026-10-25 裁定）。
+
+## 7. 判定层级与失败分类
+
+| 层级 | 记法 | 触发 |
+| --- | --- | --- |
+| 窗口无效 | `INVALID(<reason>)` | 身份未绑定、布局前置失败、缺收据配对、plan/ready/finished 屏障超时、进程超时/崩溃、`frame-times.tsv` 空、`capture-profile.json` 不合约、save 指纹变化 |
+| 产品不成立 | `FAIL(<slug>)` | 判据不成立（§4/§6 的任一格） |
+| 部分覆盖 | `PARTIAL(<slug>)` | 判据成立但有声明外的 UNCOVERED 面或不可归因尖峰 |
+| 覆盖不足 | `UNCOVERED(<slug>)` | §4.3 清单 |
+| 通过 | `PASS` | 全部判据成立 + 分析器 exit 0 + P0 全绿 + UNCOVERED 清单原样声明 |
+
+硬规则：**到达、启动成功、进程 exit 0、编译成功、离线门通过、`result.json status=PASS` 中的任何一项单独都不构成原生 PASS**；只有 §9 P0 全绿 + §4/§6 判据全绿 + 独立分析器 exit 0 才可判 PASS。任一 FAIL 记录不得以「重跑一次」覆盖；重跑须新窗口、新 GO、并在证据里保留旧窗口记录。
+
+## 8. 执行单（prometheus；一窗一 GO）
+
+### 8.1 前置链（顺序不可换）
+
+1. 布局修复合并进 main（ff-only，只动 `tests/` 与 docs），离线门全绿（§5）。
+2. 候选构建（本 lane，编译槽内）：`git rev-parse HEAD`=`a6b820f…`、`git status --porcelain src` 为空，然后 `build_and_run.ps1 -BuildOnly` ⇒ `BUILD-OK NOT-DEPLOYED`；报告 sha256/字节数/src 文件数+总字节/`error CS=` 计数（必须 0）。
+3. minos 签章（PREREG + 修复 diff + 离线门日志）。
+4. `tools/go_precheck.ps1` `GO-PRECHECK PASS`。
+5. GO 下达（prometheus 独占游戏进程；同一时间只有一票在 native）。
+
+### 8.2 身份四元组（每个窗口都必须齐）
+
+| 项 | 取值来源 |
+| --- | --- |
+| HEAD | `git rev-parse HEAD`（worktree 干净） |
+| 部署件 SHA | 候选 DLL 的 sha256（同时由 runner `:884` 在每端 plugins 内复核） |
+| 候选 SHA | `ETGM_CANDIDATE_SHA`（收据 `candidateSha256`、窗口 token `<sha8>`） |
+| wire Rev | `src/EtgMultiplayerProtocol.cs:563` ⇒ `139`；候选须由该 HEAD 构建 |
+
+候选路径：`build/EtgMultiplayerMod.dll`（本 lane worktree 产物）；`ETGM_CANDIDATE_PATH` 指同一文件。四元组任一缺失/不一致 ⇒ `INVALID(identity-unbound)`。
+
+### 8.3 两轴命令（逐字；相对仓库根执行）
+
+**Motion 窗（正确性：n1/n2/n4/n5 + 吞食强化 n3 + 逐节死亡；1 窗）**
+
+```
+tests\run_real_play_probe.ps1 -LaunchGame -UserAuthorizedLive -SaveProtectionWaived `
+  -ProjectileInstance boss-presentation-ammoconda -ProjectileInstanceArena `
+  -ProjectileSeconds 240 -BossPresentationCases all -BossPresentationRepeats 3 `
+  -ProjectileObservation Motion -ProbeProfile Motion -ProjectileFrameRate 60 `
+  -CameraView room -RoleCount 2 -DifferentCharacters -ClockSource product `
+  -GraphicsBackend native -GraphicsThreading default -ScreenshotCapture unity `
+  -TimeoutSeconds 900 -ProductPath build\EtgMultiplayerMod.dll `
+  -OutputDirectory build\lane-85-a2\native-85-motion-<yyyyMMdd-HHmmss>
+```
+
+**Performance 窗（性能轴；1 窗）**
+
+```
+tests\run_real_play_probe.ps1 -LaunchGame -UserAuthorizedLive -SaveProtectionWaived `
+  -ProjectileInstance boss-presentation-ammoconda -ProjectileInstanceArena `
+  -ProjectileSeconds 180 -BossPresentationCases all -BossPresentationRepeats 2 `
+  -ProjectileObservation Performance -ProbeProfile Performance -ProjectileFrameRate 60 `
+  -CameraView room -RoleCount 2 -DifferentCharacters -ClockSource product `
+  -GraphicsBackend native -GraphicsThreading default -ScreenshotCapture unity `
+  -TimeoutSeconds 900 -ProductPath build\EtgMultiplayerMod.dll `
+  -OutputDirectory build\lane-85-a2\native-85-perf-<yyyyMMdd-HHmmss>
+```
+
+`-OutputDirectory` 必须是 `build` 下**不存在**的新目录（`run_real_play_probe.ps1:346-355`），命名用语义时间戳，不用随机数；不预设 `-installedHash`（由 runner 读实际部署值）。
+
+### 8.4 批次与顺序（声明的限制）
+
+- 一个窗口内分 2 个交替批次，**只用同一份 A/B 收据，只交替判定分析顺序**：批 1 以 A 为主读、B 为镜像（覆盖 cycle 1..2），批 2 以 B 为主读、A 为镜像（覆盖 cycle 3；性能窗为 cycle 2）。判据/阈值两批完全相同。
+- 这**不是**角色互换验证：真 host/client 互换需要改共享 runner，本轮不做，原样声明 `UNCOVERED(order-bias-control:role-swap-unsupported)`。
+
+### 8.5 与 a1 计划的差异（逐字 argv diff）
+
+| 项 | a1（`issue85-boss-presentation-evidence-20261024.md`） | 本 PREREG | 理由 |
+| --- | --- | --- | --- |
+| 启动授权 | 只有 `-LaunchGame` | 增加 `-UserAuthorizedLive -SaveProtectionWaived` | 不加则 `NATIVE_STORAGE_ISOLATION_UNVERIFIED`（`ProbeRunRules.ps1:5-14`） |
+| 收据落盘 | 写「落盘在游戏根」 | `<run>/ammoconda/run-<sha8>-s<sec>-r<rep>/`（两端同目录） | 布局修复（§3） |
+| 角色差异 | 未声明 | `-DifferentCharacters` | 两端不同角色才会走到「客机呈现」路径 |
+| 性能 | 未给独立窗口 | §6 独立窗口 + 冻结判据 | 票面要求「实际负载性能」 |
+| 存档保护 | 未声明 | `-SaveProtectionWaived` + `Slot*` `Get-FileHash` 前后快照（补偿：豁免后 runner 跳过 `save-before.json`/`save-after-audit.json`，`run_real_play_probe.ps1:1417`） | 保存补偿不可省 |
+
+### 8.6 窗内禁止
+
+不改参数重跑、不中途 kill、不手工改/删收据、不复制上一窗文件进新窗、不并行跑第二张票、不动存档与正式插件。
+
+## 9. P0 窗口有效性（缺一条即 INVALID，不得记 PASS）
+
+1. 身份四元组齐（§8.2），候选 sha 与收据 `candidateSha256` 一致。
+2. `result.json` 存在且 `status=PASS`（`run_real_play_probe.ps1:1510-1530`；`:1598-1600` 是 FAIL 重写）。
+3. 布局：`ammoconda-layout-preflight-A.tsv`/`-B.tsv` 均 `PASS(keys=N receipts=2N)`，`LAYOUT-PREFLIGHT PASS` 日志两端各一行。
+4. 驱动 VERDICT：`PASS(receipts=N)`（`Checks.cs:229-257`），无 `INVALID(...)`。
+5. 独立分析器 exit 0（§5），`ammoconda-analysis.tsv` 全行无 `-` 关键列缺失。
+6. 收据齐：`ammoconda-plan.tsv`、两端 `-ready.ok`/`-A-done.ok`、`ammoconda-finished-A.ok`/`-finished-B.ok`、每个 case 的 `-A.json`/`-B.json` + `-frames.tsv` + `-facts.tsv`。
+7. 夹具健康：收据 `fixtureHealth=100`、`fixtureHealthRequested=false`、`fixtureHealthNoRefill=true`。
+8. 存档补偿：`Slot*` 的 `Get-FileHash` 前后快照集合完全一致（本 lane 在 prometheus 起窗前/收窗后各跑一次，落 `build/lane-85-a2/save-fingerprint-<ts>-{before,after}.tsv`）；不一致 ⇒ INVALID 并立即上报。
+9. 正式插件未被改：`result.json.installedHash` == 窗口前 `BepInEx/plugins/EtgMultiplayerMod.dll` 的 sha256（`run_real_play_probe.ps1:361,1432`），`formal-files-after.json` 与 before 一致。
+10. 无异常：两端 `player.log`/`realplay.log` 无未捕获异常行；`process-finalization.json` 正常；无二次启动。
+11. 布局修复提交在 `HEAD` 祖先内（§5）。
+
+## 10. 证据包与清理（AGENTS.md 存储规则）
+
+- 证据包（保留，轻量）：`build/lane-85-a2/<window>/` 下只留 `result.json`、`live-authorization.json`、`process-finalization.json`、`formal-files-before/after.json`、`save-fingerprint-*.tsv`、`ammoconda/run-*/`（收据 json + facts.tsv + plan.tsv + layout-preflight + cross.tsv + 分析器 tsv）、两端 `frame-times.tsv`（性能窗必需）、以及 `EVIDENCE.md`（身份四元组、P0 逐条、逐格读数、UNCOVERED、判定建议）。
+- 删除（每窗结束立即）：`build/lane-85-a2/<window>/<role>/` 的运行时副本（游戏目录镜像、BepInEx 拷贝、日志原文件、截图、存档副本）、重复快照、缓存；`build/lane-85-a2/compile-*` 仅留日志。
+- 记录：每窗在结论里写「清理范围 + 清理前后 `build/` 与 worktree 占用（`tools/measure_workspace_storage.ps1`）+ 未清理项及用途」；清理受阻记 `BLOCKED` 并列出残留，不宣称已清理。
+
+## 11. 冻结与变更记录
+
+| 日期 | 变更 | 理由 |
+| --- | --- | --- |
+| 2026-10-25 | 初版冻结（a2） | 票面要求先冻结再开窗；布局缺陷修复后重排窗口 |
+
+未定项（窗口前必须清）：① 布局修复合并提交 sha；② 候选 sha256/字节数；③ minos 签章；④ GO 编号；⑤ 两窗 `-OutputDirectory` 实际时间戳。

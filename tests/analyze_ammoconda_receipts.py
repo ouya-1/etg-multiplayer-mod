@@ -9,7 +9,8 @@
 用法：
   py -3 -B tests/analyze_ammoconda_receipts.py --self-test
   py -3 -B tests/analyze_ammoconda_receipts.py --offline
-  py -3 -B tests/analyze_ammoconda_receipts.py --root <run>/ammoconda --write
+  py -3 -B tests/analyze_ammoconda_receipts.py --root <run>/ammoconda/run-<cand8>-s<sec>-r<rep> --write
+  （收据根就是驱动两端共享的 windowDir：<run>/ammoconda/run-<cand8>-s<sec>-r<rep>；不是 <run>/ammoconda 本身）
 
 退出码：0 = PASS；1 = FAIL（判据不成立）；2 = INVALID（输入/契约不成立）。
 """
