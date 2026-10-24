@@ -457,3 +457,46 @@ tests\run_real_play_probe.ps1 -LaunchGame -UserAuthorizedLive -SaveProtectionWai
 | 2026-10-25 | v2.2 | 依 Lead 裁定新增 §4.4「客机入场回放自证」：本票选 **A**（Ammoconda 走通用路径、通用路径仅 Gull 有素材 ⇒ 入场段不可判 PASS），并写死判定时强制记 `UNCOVERED(product-gap:client-boss-intro-gull-only)`、不得以主机侧读数替代、改判需新修订+复签 | 判据、阈值、两轴、UNCOVERED 条数**不变**；仅把既有 UNCOVERED 的判定要求写实 |
 | 2026-10-25 | v2.3 | 依 sisyphus 口径补充：§4.3 入场行改为「客机入场回放通道仅 Meduzi + GatlingGull 两条，Ammoconda 两者皆无」+ token 脚注（历史命名 `gull-only`，语义=无专属通道）；§4.4 补两通道实测与 `BashelliskIntroDoer`（游戏侧存在、产品侧无回放入口） | 判据、阈值、UNCOVERED 条数与 token 名**均不变** |
 | 2026-10-25 | v2.4 | 真观察器落地：新增 §4.5 读数契约（`N1..N5`/`notes` 字段级定义、`unobserved(phase-absent:…)` 与 `MISSING(…)` 规则、禁止 `not-implemented`、每采样点回填、`stageSeconds={fight,death,retire}`、`fixtureHealth` 三字段、死亡链 60 s 有界超时 `INCOMPLETE(death-chain-timeout)`）；新增 §13.5 离线自证门（`selfcheck.ps1`，7 项断言 + 4 条负控，静态门 45/45） | 判据、阈值、两轴、UNCOVERED 条数**不变**；仅把观测量与门写实 |未定项（窗口前必须清）：① ~~布局修复合并提交 sha~~ = `9f6ab46`（已合入 main）；② ~~候选 sha256/字节数~~ = `ed7fb0ce…` / 4,412,416 B（G1 主线构建事实）；③ ~~minos 签章~~ = PASS 并已随 `9f6ab46` 入 main；④ GO 编号（等 sisyphus 发 GO-85-M / GO-85-P）；⑤ 两窗 `-OutputDirectory` 实际时间戳。
+
+| 2026-10-25 | v2.5 | 依 Lead 收单政策新增 §16「收单形态自评」：三条件逐条对照、P0-1…P0-13 逐条状态表、当前形态 **`卡住了` `BLOCKED(#317:client-boss-intro-泛化未落地)`**、禁止项四条自检 | 判据/阈值/UNCOVERED 条数**不变**；仅收单形态与归属写实 |
+## 16. 收单形态自评（Lead 政策 2026-10-25）
+
+### 16.1 三条充分条件逐条对照
+
+| 条件 | 本票现状（M3b 已收窗、M3c 未开） | 缺口 / 归属 |
+| --- | --- | --- |
+| 1) **P0/主判据全部有真实原生读数且 PASS**（不接受推算、不接受主机侧替代客机侧） | **未满足** | 路线类 P0-1…P0-6 已有 M3b 原生读数且 PASS（下表）；`N1..N5` 五组在 M3b 为默认值属**量具缺陷**（已于 `34d9ae5` 修，待 M3c 实测）；**客机入场回放**一条**结构不可达**（#317） |
+| 2) 每条 `UNCOVERED(...)` 有明确归属 | **已满足（文档层）** | 12 条 → 9 条挂 `#316`（帧级采样/分析器/`fixtureHealth`）、1 条挂 `#317`（`client-boss-intro-gull-only`）、1 条挂 route 能力票（`role-swap-unsupported`）、1 条「超出本票范围」并经 Lead 批准（性能轴，§6） |
+| 3) 每条 `INCOMPLETE(...)` 分类且不含「没实现却当没发生」 | **已满足（文档层）** | **载体退役**：速率类 6 项、分析器、`fixtureHealth` 旧口径（§14.1.3 逐条点名）；**相位未发生**：`unobserved(phase-absent:…)`；**量具缺陷**：M3b 的 `N1..N5` 默认值（已修）。`INCOMPLETE(no-death-edge-observed)`/`INCOMPLETE(death-chain-timeout)` 属**相位未发生/量具有界**，均在 §4.5 写死来源 |
+
+### 16.2 P0/主判据逐条（M3b 实测 / M3c 待测）
+
+| # | P0 判据 | M3b 原生读数 | 状态 |
+| --- | --- | --- | --- |
+| P0-1 | 候选身份（product / installed） | `productHash=1A02F823…`、`installedHash=54EB31AA… / 4,356,608 B`、saves 6/6 未变 | **PASS（原生）** |
+| P0-2 | pin 三件套翻转 | `pinUsed=true`、`armWrites=498/1145`、`AuditFloor matched` | **PASS（原生）** |
+| P0-3 | 房间身份 | `room=BashelliskRoom01`、`placed=1`、`bossGuid=da797878…` | **PASS（原生）** |
+| P0-4 | 原生路线 | 电梯直达 2 层 → 集结 2/2 → 真门 → 战斗 | **PASS（原生）** |
+| P0-5 | 击杀终态 | `healthZero=true`、`roomCleared=true` | **PASS（原生）** |
+| P0-6 | 双端同副本 | `dungeonSha=014BA287` 双端相同、`normalRoomsCleared=0` | **PASS（原生）** |
+| P0-7 | N1 入场（主机状态机 + **客机回放**） | 主机段 M3b 未读数（量具缺陷）；**客机回放结构不可达** | `PARTIAL` + `UNCOVERED(product-gap:client-boss-intro-gull-only)` ⇒ **不满足条件 1** |
+| P0-8 | N2 身体节段（host/client） | M3b `N2` 为默认值（量具缺陷，`34d9ae5` 已修） | 待 M3c |
+| P0-9 | N3 吞食（`hostPickupPeak`/`hostGrowDelta`/`hostBiteOpenSeen`） | 同上 | 待 M3c |
+| P0-10 | N4 逐节死亡（含 `clientDeathPartPeak`） | 同上；`BASHELLISK-DEATH-*` M3b 为 0 行 | 待 M3c |
+| P0-11 | N5 退役/残留 | 同上 | 待 M3c |
+| P0-12 | 四行视觉闸（`room/gather/introCardBar`） | M3b `fourLines` 三项 true | **PASS（原生）** |
+| P0-13 | 速率类 6 项（`samples/countRate/posP95/sprite|flip|colorRate`） | 无（`frames.tsv` 由分析器算，分析器为退役载体） | `INCOMPLETE(carrier-retired:rate-metrics)`，挂 `#316` |
+
+### 16.3 收单形态结论（当前 = `卡住了`）
+
+- **形态：`卡住了`**，码 `BLOCKED(#317:client-boss-intro-泛化未落地)`；票保持 **open**。
+- 理由：P0-7 的「客机入场回放」在**产品侧结构不可达**（实测仅 Meduzi + GatlingGull 两条客机入场通道，Ammoconda 皆无，§4.4）⇒ **只要 `#317` 未落地，条件 1 不可能满足**。
+- 因此本票**不可能**以「通过关闭」收单；也**不**以「退回修正」收单（M3b 无产品失败读数，`INVALID(fixture:seed-baseline-diverged)` 是夹具/seed 基线问题，非产品缺陷）。
+- 形态随读数变化：M3c 后若 `N1..N5` 全为真实读数且除入场面外全 PASS ⇒ 仍 `卡住了`（码不变）；若出现**产品失败读数**（如客机部件不跟随、死亡流缺失）⇒ 改 `退回修正`，码 `RETURN(product-failure:<clause>)`。
+
+### 16.4 禁止项自检
+
+1. **不把 UNCOVERED 当 PASS**：12 条 UNCOVERED 全部标「不可判 PASS」，入场面另加 §4.4 强制记录 + §4.5 分侧规则。
+2. **不把 INCOMPLETE 当通过**：wrapper 的 `INCOMPLETE(native-presentation-not-implemented)` 只是机器标记；产品判定逐格走 §4.5。
+3. **不用「次数够多」替代判据**：单候选单窗，不重复跑替代判据；分析器仅作复算。
+4. **不用主机侧冒充客机侧**：§4.4 第 2 条写死；`N1..N5` 的 host/client 分侧独立统计，`N2/N4` 客机字段只取 `replicaBodyFrames` / `bashelliskDeathStreams`。
