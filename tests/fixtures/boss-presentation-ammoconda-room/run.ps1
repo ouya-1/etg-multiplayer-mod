@@ -95,6 +95,8 @@ try {
         $transport = $LaunchGame -and -not $runnerError -and $receipts.Count -eq 2
         $presentation = $false
         if ($receipts.Count -eq 2 -and $receipts.A.roomEntry.room.dungeonSha -ne $receipts.B.roomEntry.room.dungeonSha) { $transport = $false }
+        $expectPin = $false
+        if ($config.PSObject.Properties.Name -contains 'pinBossRoom') { $expectPin = [bool]$config.pinBossRoom }
         foreach ($receipt in $receipts.Values) {
             $entry = $receipt.roomEntry
             # FullSerializer emits the second fourLines occurrence as {"$ref":...}; fall back
