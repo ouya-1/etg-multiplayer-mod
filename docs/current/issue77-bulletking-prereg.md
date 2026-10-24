@@ -410,6 +410,27 @@ $ pwsh -NoProfile -File tests/fixtures/boss-presentation-bulletking-room/run.ps1
 - 未重跑离线门与 G1'（按 sisyphus 指示：src / tests 字节未变）。§7.8 的读数继续有效，且明确属 **epoch 11 的构建事实**：71 + 33 + 83 全绿；BUILD_EXIT=0 / error CS=0 / warning CS=72；DLL 4,461,056 B / 76ed3ed2…1935ba3；rsp 49,276 B / baff3259…763985（353 条）；构建时刻 2026-10-25 03:28:11 +08:00。
 - 本节只改文档，因此不改变 src/tests 身份，也不改变 patchHash。
 
+### 7.10 epoch 13：用 main 的生成器重生成 route v2 + 合规门转白名单（最终身份）
+
+- 基线：main = **ae8ab8a**（#86 的 route v2 与修好的生成器已合入）；本分支 rebase 到它，8 个提交重放、**无冲突**。
+- 生成器来源（按 sisyphus 回执要求原话）：夹具由 **main 的** `tests/fixtures/boss-presentation-template/new_fixture.ps1`（commit ae8ab8a，含 F1 修复 `FloorCount = 2` 与 route v2）生成，参数 `-BossSlug bulletking -Issue 77 -BossGuid ffca09398635467da3b1f4a54bcfda80 -TargetFloor 1 -ExpectedRoomName BulletKingRoom01 -BossType BulletKing -ObservationSeconds 120`；生成前把 v1 夹具副本留在 /tmp 用于 diff。
+- 与 v1（我手写那版）的差异**只有 3 处**：
+  1. `fixture.json`：route 段换成 `schema=1 / id / kind=elevator-direct / steps[{index,kind,expect{floor|bossGuid},allowRoomClears}] / bossDoorStep=1 / gatherRequired=true / budgetSeconds=900 / saveAdvance=false / multiActor=false`；`driverFiles` 收窄为「只列夹具自己的 driver」。
+  2. **新增 `route.json`**（sha256 661186cfe890d521582b95b2759e2a9cd9abcaa25b95aecb9ff67a7d096d0966）——v1 从来没有这个文件，因为那时的模板不生成它。
+  3. `run.ps1`：加 `RoutePlan` 参数、加编译前 preflight 硬闸（`COMPILE_PREFLIGHT_FIXTURE=` / `COMPILE_PREFLIGHT_FAILED`）、`SaveProtectionWaived` 改为 `$config.route.saveAdvance`、`$driver` 走 `Resolve-Path`、`$files` 增加 `tests/RealPlayBossRoutePlan.cs` 与 `tests/ProbeBossRoutePlan.ps1`。
+  `README.md` / `issue-registration.md` / `RealPlayBossPresentationBulletKing.cs` **逐字节未变**（说明 v1 手写与 #86 模板同源，不需要替换）。
+- 合规门转白名单（4 处，sisyphus 已批准）：
+  1. route 断言 v1→v2 形状（含 `steps[].expect`、`allowRoomClears=false`、`bossDoorStep`、`gatherRequired`、`budgetSeconds`、`saveAdvance=false`、`multiActor=false`）；
+  2. **新增**「`route.json` 与 `fixture.json` 的 route 段逐字段相等」——生成器两处独立写盘，这条能抓任何手改漂移；
+  3. `driverFiles` 从「≥4 且含 4 条共享 harness」改为「**恰好 1 条 = 夹具自己的 driver**」，共享 harness 入列改由 run.ps1 `$files` 文本断言（`RealPlayBossPresentationFixture.cs` / `RealPlayProbe.cs` / `run_real_play_probe.ps1`）；
+  4. `excludedDriverFiles` 改为「存在则必须含旧 arena 驱动」（向后兼容）+ 保留两条硬断言：`driverFiles` 不含 `tests/RealPlayBossPresentationBulletKing.cs`、禁用 token 一个都不出现。
+  这是**黑名单→白名单**，强度不降；检查数 83 → **90**。
+- 离线门（全 PASS，exit 0）：`presentation offline: 71 checks` + `presentation statics: 33 checks` + `fixture compliance: 90 checks`。
+- G1'（构建树 <游戏根>/etgm-77-gate，`--detach` 到 5cadb78）：BUILD_EXIT=0 / error CS=0 / warning CS=72 / DLL 4,468,736 B / ffb4dcfab196e15ea0c8a99bcc64ead6858ad44a9ef601676e61e8b0f2e59c6a / rsp 49,386 B / a4d6e2dc37c36a426e5d4b17bc1990a311fa3fca43b76439998b02b2d55a89ad（354 条 .cs）/ 构建时刻 2026-10-25 03:36:50 +08:00。
+- **main runner 的 `-CompileOnly`（真前置）**：`COMPILE_ONLY_SOURCES=133`、`COMPILE_ONLY_FIXTURE_INCLUDED=True`、exit 0、error CS=0。产品 DLL 先由 `build_and_run.ps1 -BuildOnly` 产出（-CompileOnly 现在要求候选 DLL 先存在）。
+- **新发现 F3（环境/共享 harness，本票不改，只报）**：本会话是**单显示器**（`SCREENS=1`，`\\.\DISPLAY1` 2560×1440 @144dpi）；包装脚本 preflight 之后的那次**非** `-CompileOnly` runner 调用在 `tests/ProbeWindowLayout.ps1:83` 抛 `The property 'Count' cannot be found on this object`（StrictMode 下 `$Displays` 为 $null），包装脚本因此 `$status` 未赋值、静默 `exit 1`。`-CompileOnly` 前置路径不受影响（它在此之前返回）。归属：`ProbeWindowLayout` / runner 属共享 harness（#86 写域），窗口冻结期不动；排窗时由 prometheus 侧在真实会话执行。
+- **身份**：本节提交前 HEAD = 5cadb78；patchHash8 = **7b842091**（sha256 7b842091ad2b6bc250c8f627825e2d47fd6f965a3e5dc53109bbd34c87c10757；**124,632 B**；src+tests **18 文件**；+1911−4；merge-base ae8ab8a）。
+
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |
