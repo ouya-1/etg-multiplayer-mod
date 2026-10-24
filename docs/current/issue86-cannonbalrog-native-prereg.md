@@ -449,3 +449,8 @@ beholster PASS PASS FAIL PASS PASS
 EXIT=1
 ```
 - 恢复 `$true` 后九行全 PASS；原始日志现场已清理，按本段文本留证。
+
+## 24. RoutePlan 形态 C 的历史状态（防误修）
+
+- `tests/check-fixture-conformance.ps1` 的 `ROUTE_PLAN_SHAPE_*` 中，**C 形态（纯 `route.json` 自动发现、无 `$RoutePlan` 参数）当前零实例**；advanced-dragun 已从 C 改为 B（显式优先 + route.json 回退）并 honor `-RoutePlan`。
+- **C 仅作历史形态记录，不代表当前目标形态，也不得把任何 wrapper 修回「声明但不 honor」的 C 状态。** 当前 10 个 wrapper 的期望形态为 A（7 个）或 B（3 个：template/gull/advanced）；C 分支若将来重新启用，必须先证明显式 `-RoutePlan` 被实际 honor。
