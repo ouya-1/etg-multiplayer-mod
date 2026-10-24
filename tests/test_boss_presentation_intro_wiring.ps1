@@ -15,11 +15,28 @@ function Find-Line([string]$Pattern) {
     for($i=0;$i -lt $lines.Count;$i++){ if($lines[$i] -match $Pattern){ return ($i+1) } }
     return 0
 }
+function Line-At([int]$Index) {
+    if ($Index -lt 0) { return 0 }
+    $n = 1
+    for ($i = 0; $i -lt $Index; $i++) { if ($text[$i] -eq [char]10) { $n++ } }
+    return $n
+}
 $fixturePath = if ($FixturePath) { (Resolve-Path -LiteralPath $FixturePath).Path } else { Join-Path $root 'tests\RealPlayBossPresentationFixture.cs' }
 $text = [IO.File]::ReadAllText($fixturePath)
-$calls = [regex]::Matches($text, 'if \(role != "A"\) BossFixtureObserveClientIntro\(\);').Count
-Check 'client-attach-call' ($calls -ge 2) ($fixturePath + ':' + (Find-Line 'Client intro meter must attach'))
-Check 'client-role-guard' ($calls -ge 2 -and $text.Contains('if (role != "A") BossFixtureObserveClientIntro();')) ($fixturePath + ':' + (Find-Line 'if \(role != "A"\) BossFixtureObserveClientIntro'))
+$call = 'if (role != "A") BossFixtureObserveClientIntro();'
+$roomAnchor = $text.IndexOf('Client intro meter must attach', [StringComparison]::Ordinal)
+$roomIndex = if ($roomAnchor -ge 0) { $text.IndexOf($call, $roomAnchor, [StringComparison]::Ordinal) } else { -1 }
+$methodStart = $text.IndexOf('private IEnumerator BossFixtureIntroCardBar()', [StringComparison]::Ordinal)
+$whileStart = if ($methodStart -ge 0) { $text.IndexOf('while (Time.realtimeSinceStartup < until)', $methodStart, [StringComparison]::Ordinal) } else { -1 }
+$preIndex = if ($methodStart -ge 0) { $text.IndexOf($call, $methodStart, [StringComparison]::Ordinal) } else { -1 }
+$frameIndex = if ($whileStart -ge 0) { $text.IndexOf($call, $whileStart, [StringComparison]::Ordinal) } else { -1 }
+$frameEnd = if ($whileStart -ge 0) { $text.IndexOf('private ', $whileStart, [StringComparison]::Ordinal) } else { -1 }
+if ($frameEnd -lt 0) { $frameEnd = $text.Length }
+$observerIndex = $text.IndexOf('StartCoroutine(BossFixtureObserver(', [StringComparison]::Ordinal)
+Check 'client-attach-call:room-entry' ($roomAnchor -ge 0 -and $roomIndex -ge 0) ($fixturePath + ':' + (Line-At $roomIndex))
+Check 'client-attach-call:pre-loop' ($preIndex -ge 0 -and $whileStart -ge 0 -and $preIndex -lt $whileStart) ($fixturePath + ':' + (Line-At $preIndex))
+Check 'client-attach-call:per-frame' ($frameIndex -ge 0 -and $whileStart -ge 0 -and $frameIndex -gt $whileStart -and $frameIndex -lt $frameEnd) ($fixturePath + ':' + (Line-At $frameIndex))
+Check 'attach-before-observer' ($roomIndex -ge 0 -and $observerIndex -ge 0 -and $roomIndex -lt $observerIndex) ($fixturePath + ':' + (Line-At $roomIndex))
 Check 'raw-field' ($text.Contains('BossFixtureX70FlagsRaw')) ($fixturePath + ':' + (Find-Line 'BossFixtureX70FlagsRaw'))
 Check 'raw-record-call' ($text.Contains('BossFixtureIntroWiring.Record(')) ($fixturePath + ':' + (Find-Line 'BossFixtureIntroWiring.Record\('))
 Check 'aggregate-or-line' ($text.Contains('aggregate |= flags;')) ($fixturePath + ':' + (Find-Line 'aggregate \|= flags;'))
