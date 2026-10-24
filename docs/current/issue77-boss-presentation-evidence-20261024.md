@@ -65,11 +65,13 @@
 - 但产品内仍存在“0 当哨兵”的其它通道，若该实体恰是楼层首只敌人（id=0）会被静默丢弃：`src/EtgMultiplayerEnemyShardFx.cs:165` `… wireId == 0) return;`、`:213 if (wireId == 0) return;`；`src/EtgMultiplayerMineFlayerTrailCapture.cs:83` `return id != 0 && …`。这些是 #88/#92 应各自对照自己观测通道的候选检查点（本票不代裁）。
 - `UNCOVERED(product-gap:boss-not-registered-in-enemy-states)`：**#77 撤回**；保留为 #88/#92 关联 token 时须注明 #77 已证伪。
 
-## Native 结果（待填）
+## Native 结果（w2，2026-10-24）
 
-- Motion 窗：runId=⋯ / candidate SHA=⋯ / childExit=⋯ / A/B cases=3×Repeats / 失败项=⋯
-- Performance 窗：runId=⋯ / frame-times p50/p95/p99=⋯ / 失败项=⋯
-- 未覆盖：product-gap:boss-intro-sprite-gull-gate（src/EtgMultiplayerBosses.cs:199-233,588,791）；product-gap:toadie-child-presentation（src/EtgMultiplayerBossChildren.cs:59-71）；cell-U 各格；performance-axis-not-run（未跑前）。
+- **结论：`INVALID(fixture:registration-check-zero-id)`** —— wrapper 修复与双端启动均成立；产品已把 Bullet King 登记为 `enemyStates[0]`，是夹具 `BossPresentationKingRegistered` 把合法 id 0 当“未登记”，不是产品注册缺口（详见上节）。
+- 窗口：runId=`native-77-motion-w2-gob3dc`；A/B 双端启动；A 在 40.21s 写 `invalid:registration-precondition` 后收窗（jobSeconds=208）；`cases=[]`、wrapper receipts=0/3、`productVerdict=none`、`productAcceptance=false`。`probe 900s` 不适用本票：本票在 40.2s 判无效后收窗，没有 900s 观察段。
+- 产品侧 id=0 证据：A `player.log:1528` `boss children mapped id=0 guid=ffca09398635467da3b1f4a54bcfda80 count=1 valid=True`；B `player.log:1097/1100/1436` `replica silhouette id=0 guid=ffca…` / `replica visuals … last=id=0|guid=ffca…` ⇒ 客机已建立 id 0 复制体；A `realplay.log:162` `enemyStates=1 registeredId=0` 是同一事实。
+- 保留证据 SHA256：`bulletking-intro-events.tsv DD35448BB03F536C52340878C4F755B7B07F99A9AFFAE9AADC36DE8F4CE31D5C`；`frames 2628A02DF9AF20E36E58BD4C1377C30036C0DC427BCEAD0C89FAF1DD871AD24A`；`children 10B49F7523F44228B57BB363248CE1F33E00CE3CA99D14136CBC2E773D382F21`；`samples 1115724A85E420ABD9A8A0C07C735BA95065B6FA1818F5C6E7368D8DC06D718C`；`native/result.json BEE49D11738E061BE3A61490EC0B6A774160E4FDB02C712ABBB8B24398DA76B3`；`A/projectile-instance.json A830EB584F4AE8AB3B220D47C54F62C5DF9C5457DA04ED104957536D2CA61081`；`live-authorization 2B90F09B0ACD68B84A11305D32A63CC7DA565535EBEE84B460AD0288776FE226`；`process-finalization 1C28485C1836EB2315107F2A371CC3E698B121F8FA95FAFAE8C46D7809B6CAFA`。
+- 未覆盖：`UNCOVERED(no-receipts)`、`UNCOVERED(cases:0-of-3)`、`UNCOVERED(performance-axis:not-run-this-batch)`、`UNCOVERED(symptom:destroy-time-reads/nan-health/deathFrame-vs-outro/clientFrames-vs-accepted)`、`UNCOVERED(fi-009:launchGame-and-userAuthorizedLive-keys-absent)`；另有非本票项 `product-gap:boss-intro-sprite-gull-gate`、`product-gap:toadie-child-presentation`。
 
 ## 清理
 
