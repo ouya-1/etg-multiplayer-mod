@@ -1100,6 +1100,54 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         LogFoyerDoors(door);
         yield return WaitFoyerDeparture(door);
         yield return WaitFloor();
+        if (role == "A")
+        {
+            yield return PrimeBossRoom();
+        }
+    }
+
+    // C6 item 2 (Lead 2026-10-24): after floor ready the host must actually be in the boss room once, so
+    // the room leaves RoomVisibility.OBSCURED before the cycle's leave+reset step (the reset wait later
+    // runs with the player outside and only sees the persisted visibility). Same-frame evidence: the
+    // room/position before the warp, inside after one frame, and after leaving again.
+    private IEnumerator PrimeBossRoom()
+    {
+        if (bossRoom == null)
+        {
+            Logger.LogWarning("boss-room-restore boss-room prime skipped: bossRoom=null " + DiagnosticsLine());
+            yield break;
+        }
+        if (player == null)
+        {
+            player = GameManager.Instance.PrimaryPlayer;
+        }
+        string before = DescribeRoom(player == null ? null : player.CurrentRoom) + ";pos=" + PlayerPosition();
+        if (IsPlayerInBossRoom())
+        {
+            Logger.LogInfo("boss-room-restore boss-room prime already-inside " + ResetVisibilityDiagnostic() + ";before=" + before);
+            yield break;
+        }
+        player.WarpToPoint(bossRoom.area.UnitCenter, false, true);
+        yield return null;
+        Logger.LogInfo("boss-room-restore boss-room prime inside frame=" + Time.frameCount.ToString(CultureInfo.InvariantCulture)
+            + " room=" + DescribeRoom(player.CurrentRoom) + ";pos=" + PlayerPosition()
+            + ";visibility=" + bossRoom.visibility.ToString()
+            + ";inBossRoom=" + BoolText(IsPlayerInBossRoom())
+            + ";introPhases=" + introBossScratch.phases.Count.ToString(CultureInfo.InvariantCulture)
+            + ";before=" + before);
+        if (!IsPlayerInBossRoom())
+        {
+            Logger.LogWarning("boss-room-restore boss-room prime did not land in the boss room: " + ResetVisibilityDiagnostic());
+        }
+        RoomHandler exit = ConnectedRoom(bossRoom);
+        if (exit != null)
+        {
+            player.WarpToPoint(exit.area.UnitCenter, false, true);
+            yield return null;
+            Logger.LogInfo("boss-room-restore boss-room prime leave frame=" + Time.frameCount.ToString(CultureInfo.InvariantCulture)
+                + " room=" + DescribeRoom(player.CurrentRoom) + ";pos=" + PlayerPosition()
+                + ";visibility=" + bossRoom.visibility.ToString());
+        }
     }
 
     private void WriteRoleReadyMarker(string stage)
@@ -1556,6 +1604,57 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         return monitoring;
     }
 
+    private string DescribeRoom(RoomHandler room)
+    {
+        if (room == null)
+        {
+            return "none";
+        }
+        IntVector2 basePosition = room.area == null ? IntVector2.Zero : room.area.basePosition;
+        return room.GetRoomName() + "@" + basePosition.x.ToString(CultureInfo.InvariantCulture)
+            + "," + basePosition.y.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private string PlayerPosition()
+    {
+        PlayerController current = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (current == null)
+        {
+            return "none";
+        }
+        return current.CenterPosition.x.ToString("0.00", CultureInfo.InvariantCulture) + ","
+            + current.CenterPosition.y.ToString("0.00", CultureInfo.InvariantCulture);
+    }
+
+    // C6 (Lead 2026-10-24): the visibility failure must name both rooms and the player position, not just
+    // "obscured"; the product diagnostics already carry the coordinates (BOSS-HOST-ROOM ...).
+    private string ResetVisibilityDiagnostic()
+    {
+        PlayerController current = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        return "visibility=" + (bossRoom == null ? "none" : bossRoom.visibility.ToString())
+            + ";bossRoom=" + DescribeRoom(bossRoom)
+            + ";playerRoom=" + DescribeRoom(current == null ? null : current.CurrentRoom)
+            + ";playerInBossRoom=" + BoolText(IsPlayerInBossRoom())
+            + ";playerPos=" + PlayerPosition();
+    }
+
+    private RoomHandler ConnectedRoom(RoomHandler room)
+    {
+        if (room == null || room.connectedRooms == null)
+        {
+            return null;
+        }
+        for (int index = 0; index < room.connectedRooms.Count; index++)
+        {
+            RoomHandler candidate = room.connectedRooms[index];
+            if (candidate != null && candidate != room)
+            {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
     private IEnumerator EnterBossRoom()
     {
         if (player == null)
@@ -1570,11 +1669,20 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         {
             yield break;
         }
+        string entryBefore = DescribeRoom(player.CurrentRoom) + ";pos=" + PlayerPosition();
         player.WarpToPoint(bossRoom.area.UnitCenter, false, true);
+        Logger.LogInfo("boss-room-restore boss room entry warp frame=" + Time.frameCount.ToString(CultureInfo.InvariantCulture)
+            + " before=" + entryBefore
+            + " target=" + DescribeRoom(bossRoom)
+            + " targetCenter=" + bossRoom.area.UnitCenter.x.ToString("0.00", CultureInfo.InvariantCulture)
+            + "," + bossRoom.area.UnitCenter.y.ToString("0.00", CultureInfo.InvariantCulture));
         yield return Wait("boss room entry", delegate
         {
             return IsPlayerInBossRoom();
         }, 300f);
+        Logger.LogInfo("boss-room-restore boss room entry satisfied frame=" + Time.frameCount.ToString(CultureInfo.InvariantCulture)
+            + " room=" + DescribeRoom(player.CurrentRoom) + " visibility=" + bossRoom.visibility.ToString()
+            + " pos=" + PlayerPosition());
         yield return null;
     }
 
@@ -1618,7 +1726,9 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         if (resetVisibility == "OBSCURED" || wait.TimedOut)
         {
             cycleUncovered.Add("reset-gated:visibility-obscured");
-            throw new InvalidOperationException("INVALID(visibility): boss room obscured");
+            // C6: the failure must carry both rooms, positions and the observed visibility - the product
+            // diagnostic already had the coordinates, the error string was the only silent part.
+            throw new InvalidOperationException("INVALID(visibility:boss-room-obscured:" + ResetVisibilityDiagnostic() + ")");
         }
         if (resetHasGivenReward && catalog.reset.requireRewardNotGiven)
         {
@@ -1661,7 +1771,7 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
                 nextLog = Time.realtimeSinceStartup + 5f;
                 Logger.LogInfo("wait reset-visibility "
                     + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture) + "s "
-                    + DiagnosticsLine());
+                    + DiagnosticsLine() + "; " + ResetVisibilityDiagnostic());
             }
             yield return null;
         }

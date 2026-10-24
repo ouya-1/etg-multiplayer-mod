@@ -124,3 +124,19 @@
   5. client accepted（若 #82 也有同形）：产品字段唯一来源、每帧单调更新，禁止 checks 后补赋值。
 - 防复发：新增/重跑 native 收据必须满足本清单「native 收据强制自检」1–4 条；任何探针不得在可能销毁的 Unity 对象上做 live 读取，关键量必须快照；`finalized` 不得由 live 对象推导；hook 必须逐个安装并发布失败行。
 - 本轮验证状态：#80 w3（nonce `gob3da`）待跑；离线门（PS7 AST / analyzer `--self-test` / `-ValidateOnly` 不写 out / compile-only）与 w3 收据另行登记，未跑前不得引用本 FI 当通过。
+
+## FI-012 双进程房间类夹具的通用进场步骤（2026-10-24 lane a3 抽自 #298 gob3e1b）
+
+- 适用范围：任何需要"进到非 foyer 房间才开始观测"的 real-play 夹具（#297 房间快照、#298 Boss 房回卷、#80/#82 A 系表现窗同理）。
+- **通用步骤（顺序固定，缺一步都不算进场）**：
+  1. **选主门**：`FindMainFoyerDoor()` 按 `src/EtgMultiplayerFoyerGate.cs:28-32` 的四条谓词挑门（`!LoadsCustomLevel && !LoadsCharacterSelect && !ReturnToFoyerFromTutorial && !southernDoor` + `specRigidbody != null`）。**不要**用 `FindObjectOfType<FoyerGungeonDoor>()`——#298 gob3e1 就是这么把两人传到南门（`southern=true;charSelect=true`），roster 满、gate 在 tick，却 300s 不出发。
+  2. **等 roster 满**：`lobbyFoyerMask == lobbyMembers == (1<<roleCount)-1`（#298 用 `0b11`）；两端都要看到。
+  3. **触发 departure**：host 侧 mod 门禁自己 `RequestLobbyStart()`（`src/EtgMultiplayerFoyerGate.cs:87-111`），夹具侧只等 `!IsFoyer`，不要自己调 `LoadNextLevel`/`LoadCustomLevel`。
+  4. **等 FLOOR-TRANSITION 三阶段**：client 侧日志出现 `FLOOR-TRANSITION … stage=descriptor-accepted → snapshot-wait → …`，直到阶段推进完成；host 侧等到 `wait floor ready satisfied`（`!IsFoyer && !IsLoadingLevel && PrimaryPlayer.CurrentRoom != null && Dungeon.data.rooms.Count > 0`）。
+  5. **等 B 端 `entered <room>`**：client 观测行 `Remote slot <hostSlot> entered <room> (client observation)`（`src/EtgMultiplayerRooms.cs:509,703`）；建议同时收 `FLOOR-FINGERPRINT end=client floor=<n> scene=<scene> layout=<hash>` 证明两端同 floor。
+  6. **才进 case**：以上全部满足后才写 baseline 快照/收据。
+- **#298 实测行（gob3e1b，可作为接入对照）**：
+  - A：`LOBBY_EVENT P2 加入` → `LOBBY_EVENT 已发起出发` → `wait foyer departure satisfied after 8.1s … isFoyer=false` → `wait floor ready satisfied after 0.0s` → `wait boss room exit satisfied after 0.0s`。
+  - B：`Remote slot 0 entered Boss Foyer (client observation)`、`FLOOR-TRANSITION floor=1 epoch=44992234 wire=a2c89598 target=tt_castle stage=descriptor-accepted terminal=False frame=1356`、`FLOOR-FINGERPRINT end=client floor=1 scene=tt_castle seed=25236 index=1 foyer=1 loading=0 rooms=4 layout=B3415992`。
+- **失败分类**：没出发 = `INVALID(foyer:departure-timeout:…十项诊断…)`；出发了但 B 没进房 = `INVALID(fixture:floor-transition-timeout:party=departure;bEntered=false)`；卡在某 stage = 把最后一条 `FLOOR-TRANSITION … stage=<stage> terminal=False` 原样贴进失败串。所有等待 ≥300s + 每 5s 诊断。
+- 可复用代码与 runner 段：`docs/current/fixture-floor-transition-reusable-20261024.md`（#298-a3 抽取，供 #297-a3 直接粘贴）。

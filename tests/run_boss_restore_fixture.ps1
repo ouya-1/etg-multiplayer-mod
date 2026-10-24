@@ -1477,10 +1477,27 @@ try {
         $saveChanged = @($saveAudit.changed)
         $saveConclusion = [string]$saveAudit.formalSaveConclusion
     }
+    # Lead rule 2026-10-24 (#298-a3): a failed window must still leave a named criteria file per role
+    # (count=0 + reason), so the receipt set is never silently missing; a passing window keeps the
+    # cycle receipts as the criteria source.
+    if ($failure) {
+        foreach ($criteriaRole in @('A','B')) {
+            $criteriaPath = Join-Path $run ('criteria-' + $criteriaRole + '.json')
+            if (-not (Test-Path -LiteralPath $criteriaPath)) {
+                Write-BossRestoreJson $criteriaPath ([ordered]@{
+                    schema=1; issue=$expectedIssue; lane=$lane; role=$criteriaRole; caseId=$failureCase
+                    status='NOT_EVALUATED'; count=0
+                    reason=$(if ($criteriaRole -ceq 'B') { 'companion role writes no product criteria (v1 contract: roleB=null); window failed before any cycle' } else { $failure })
+                    capturedAt=(Get-Date).ToString('o')
+                })
+            }
+        }
+    }
+    $saveManifestPath = Join-Path $run 'save-before-manifest.json'
     Write-BossRestoreJson (Join-Path $run 'run-result.json') ([ordered]@{
         schema=1; issue=$expectedIssue; lane=$lane; status=$status; error=$failure; failureCase=$failureCase
         suiteRunId=$runId; nativeWindowId=$NativeWindowId
-        caseFilter=$Case; repeats=$Repeats; cameraView=$CameraView; seed=$Seed
+        caseFilter=$Case; caseFilterRaw=$Case; caseIds=@($caseIds); repeats=$Repeats; cameraView=$CameraView; seed=$Seed
         launchGame=[bool]$LaunchGame; userAuthorizedLive=[bool]$UserAuthorizedLive; saveProtectionWaived=[bool]$SaveProtectionWaived
         candidateSha256=$candidateSha; deployedSha256=$deployedSha; dtoSha256=$dtoSha
         fixtureSha256=$script:fixtureSha; nativeUnityExecution=$launched; productAcceptance=$false
@@ -1498,6 +1515,8 @@ try {
             backup=$saveBackupDir
             restore='never (compare only)'
             conclusion=$saveConclusion
+            changedCount=@($saveChanged).Count
+            beforeManifestSha256=$(if (Test-Path -LiteralPath $saveManifestPath) { Get-BossRestoreHash $saveManifestPath } else { '' })
             changed=$saveChanged
             formalChanged=$(if ($saveAudit) { @($saveAudit.formalChanged) } else { @() })
             formalAdded=$(if ($saveAudit) { @($saveAudit.formalAdded) } else { @() })

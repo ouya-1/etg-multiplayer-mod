@@ -183,3 +183,14 @@ pwsh.exe -NoProfile -File "<wt>/tests/run_boss_restore_fixture.ps1" `
 3. **case id 单字母 bug 修复**：`$launchCases = if (...) { @(...) } else { @(...) }` 单元素时被 PowerShell 展开成字符串，`$launchCases[$i]` 于是索引到**字符**——这就是 `launch-chain-i-*` / `failureCase=i` / `A-i.LogOutput.log` 的来源（DryRun 已复现 `argvByCase[0].caseId='i'`）；改成 `@(if (...) {...} else {...})` 后 DryRun 变回 `intro-off`。另把 `-Case` 原值写进 `request.json`（`caseFilterRaw` + `caseIds`）。
 - C5 离线门：AST `PS_AST_ERRORS=0`（12,111 tokens）；`-CompileOnly` exit 0 / `psParseErrors=0`、fixture DLL `C73C7866…` / 85,504 B（源码 fixture `37056147…`、runner `58C0F188…`）；smoke DryRun：`caseFilter=intro-off`、`cases=[intro-off]`、`argvByCase[0].caseId=intro-off`、`DRY_RUN_NOT_LAUNCHED / mode=dual-process / repeats=3 / perCasePorts=[19441] / etgProcesses=0`。
 
+### 10.4 C6（try-3 前的五项收口；Lead 2026-10-24 批准）
+
+1. **visibility 双值**：`INVALID(visibility:boss-room-obscured:visibility=…;bossRoom=<name>@<base>;playerRoom=<name>@<base>;playerInBossRoom=…;playerPos=<x,y>)`；`wait reset-visibility` 每 5s 诊断行追加同一串。
+2. **把房主玩家放进 boss 房**：`PrimeBossRoom()` 在 `WaitFloor()` 之后、任何 case 之前执行（仅 A）：同帧记 `before=<room;pos>` → `WarpToPoint(bossRoom.area.UnitCenter)` → 下一帧记 `room/pos/visibility/inBossRoom/introPhases` → `ConnectedRoom(bossRoom)` 传出门再记 `leave=room/visibility`。只用传送，无其它魔法；`EnterBossRoom()` 同时补 `boss room entry warp/satisfied` 两行证据。
+3. **逐门四谓词 INFO**：C5 起已是 Info（gob3e1b 实测 `foyer doors=3 selectedIndex=1` + `#0..#2` 每扇一行，含 `center/southern/tutorialReturn/custom/charSelect/gateMain/selected`）；本轮不改。
+4. **`caseFilterRaw/caseIds`**：`A/request.json` 里本来就是正确值，缺的是 `run-result.json`；C6 补 `caseFilterRaw=$Case`、`caseIds=@($caseIds)`。
+5. **失败也落 criteria**：`run-result` 之前对 A/B 各写 `criteria-<role>.json`（不存在才写，`status=NOT_EVALUATED, count=0, reason=<failure>`；B 注明 v1 `roleB=null`）。
+- 存档口径：`run-result.save` 增 `changedCount`、`beforeManifestSha256`（`save-before-manifest.json` 的 sha256）。
+- C6 离线门：AST `PS_AST_ERRORS=0`（12,275 tokens）；`-CompileOnly` exit 0 / `psParseErrors=0`、fixture DLL `4A8293D1…` / 89,600 B（源码 fixture `09AF3BAC…`、runner `BC207121…`）；smoke DryRun `DRY_RUN_NOT_LAUNCHED / mode=dual-process / repeats=3 / perCasePorts=[19441] / argvByCase[0].caseId=intro-off / etgProcesses=0`。
+- 本轮同时产出可复用形态：`docs/current/fixture-floor-transition-reusable-20261024.md` + `fixture-common-issues.md` 的 FI-012（供 #297-a3 接入）。
+
