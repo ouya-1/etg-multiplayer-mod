@@ -122,6 +122,33 @@
 | N2 战斗 / N3 转阶段 | 见 §4 矩阵：N3 原生无转阶段（N/A）；N2 只引用既有通道，不重验 | 引用 `src`/`decompiled` 行号 |
 | N4/N5 灯光、环境恢复 | 票面标 U/U ⇒ N/A，归灯光/房间票；本票不声称 | `GatlingGullOutroDoer`/`IntroDoer` 全文件无灯光调用 |
 
+### ④-bis 客机入场回放入口自证（Lead 裁定 2026-10-25；必须与 ④ 判据表同处）
+
+**结论：本票归 B 类（已有专属实现）**——Gull 的客机入场由 `src/EtgMultiplayerGullIntroPresentation.cs` 实现，
+不走「通用路径」当唯一入口；同时通用 0x70 帧的 **Gull 专属分支**仍在提供入场本体/替身素材（见下第 2 段），
+两者叠加，因此本票窗口 **不记** `UNCOVERED(product-gap:client-boss-intro-gull-only)`。
+
+1. **专属入口（B 类自证）**
+   - 接线：`src/EtgMultiplayerBosses.cs:512` 在主循环里调用 `TrackGullIntroPresentation(frame, actor)`（同处注释 `:511` 明确指向本文件）；
+     实现：`src/EtgMultiplayerGullIntroPresentation.cs:89` `TrackGullIntroPresentation(BossFrame, AIActor)`（431 行文件）。
+   - 覆盖项（每条都在本文件内，行号可核）：相位应用 `:191 ApplyGullIntroPhase`；脚本音效 `:253 PostGullIntroEvent`（6 处 `AkSoundEngine.PostEvent`，
+     `decompiled/GatlingGullIntroDoer.cs` 相位 2/4/5/7/8/10/12 处的 `Play_ANM_Gull_*`，见文件头注释 `:24-40`）；落地震动 `:283 ApplyGullLandingShake`；
+     动画帧事件音 `:304 GullIntroClipEvent`；相位泵 `:336 PumpGullIntroVoices`；Boss 音乐 `:357 StartGullBossMusic`。
+   - 为什么必须有它（原生不走通用挂点）：`GatlingGullIntroDoer` **不是** `GenericIntroDoer`（`decompiled/GatlingGullIntroDoer.cs:68-72` 自行 `room.Entered += TriggerSequence`），
+     6 处脚本音频直呼 `AkSoundEngine.PostEvent`、直接落震动、直接切音乐 ⇒ 既有两条通道都覆盖不到（本文件头 `:7-20` 有逐条推导，另见 `src/EtgMultiplayerBossAssembly.cs:165-173`、
+     `src/EtgMultiplayerAuthoredAudioCapture.cs:939-947`）。
+2. **通用路径在同一票上是什么角色（grep 复核：`grep -n "gull" src/EtgMultiplayerBosses.cs`）**
+   - `:199` `frame.flags = … | (gull != null ? 8 : 0)`：bit3 **只有 Gull 置位**（Lead 已核成立）；
+   - `:223-232` `introSprite/introPosition/introHeight`（+ `flags |= 16`）**只在 `if (gull != null && gull.gullAnimator != null)` 内**填；`:230-236` 枪 `flags |= 32` 同条件；
+   - `:599` `if ((frame.flags & 9) != 9) { DestroyBossIntroActors(frame.id); return; }` ⇒ 通用入场替身对非 Gull Boss 一律早退；
+   - 素材来源仍是原生 `GatlingGullIntroDoer`：`gullAnimator`（`decompiled/GatlingGullIntroDoer.cs:20`）、`gunObject`（同文件 `:54`）、影子 `actor.ShadowObject`（`src/EtgMultiplayerBosses.cs:238-245`）。
+   ⇒ 即：**通用路径只承载 Gull（替身/枪/影子），Gull 的入场演出细节由本票专属文件承载**；两者不是二选一，缺一都不完整。
+3. **判据落点（改的是窗口判定，不改 ④ 表里的正面断言）**
+   - N1 入场的判定必须同时满足：① A/B 两端 `0x70` 帧 `phase` 序列一致（既有断言）；② B 端出现 `GULL INTRO` 行——`script audio event=…`、
+     `landing shake replayed`、`boss music start`（本文件 `:261-262`、`:300-301`、`:370`）；③ B 端入场本体/枪/影子按通用帧就位（`src/EtgMultiplayerBosses.cs:599-616`）。
+   - 缺 ①②③ 任一 ⇒ 该窗口 **`INCOMPLETE`**，不得 PASS，也**不得**改判成 `UNCOVERED(product-gap:client-boss-intro-gull-only)`（本票素材存在）。
+4. **与 atlas 的「Gull-only 泛化」产品票的关系**：那是为 A 类票（如 #82/#85/#86）补通用素材；本票实现独立、不依赖泛化、
+   也不因泛化落地而回退。若泛化改动 `src/EtgMultiplayerBosses.cs` 的 Gull 分支（`:199/:223-232/:599`），本票必须重跑 `-CompileOnly` 并在窗口里复核上面 ①②③。
 ### ⑤ 原生豁免：**不豁免**
 
 - 本票的验收对象是"两只真实 peer 上同时看得见/听得见的演出"，只能由原生两 peer 窗口证明；
