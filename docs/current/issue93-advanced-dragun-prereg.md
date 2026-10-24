@@ -281,7 +281,7 @@ EXIT=3
 ```
   说明：EXIT=3 是刻意的独立退出码（结构通过 / 正控未覆盖），不是 0 —— 不把"正控没做到"伪装成通过。
 
-## 10. 路线已批准（第 6 层放宽通道，合规门 v2）—— 原 `UNCOVERED(route:no-elevator-path)` 撤销
+## 10. 路线已批准（第 6 层放宽通道，合规门 v2）；入口能力见 §10.5 —— 原 `UNCOVERED(route:no-elevator-path)` 撤销
 
 用户裁定（经 Lead 转达）：**主机存档 = 全解锁存档**，Bullet Hell / Rat's Lair / R&G 的前置全部满足 ⇒ **不存在「前置未解锁」**，
 第 6 层放宽通道在**合规门 v2** 下生效。之前那条 `UNCOVERED(route:no-elevator-path)` **作废**，改为下面的真实路线。
@@ -309,7 +309,7 @@ EXIT=3
 
 ### 10.3 排期
 
-- 原生窗仍**等 #86 的 runner 扩展合入后**再排（#85 原生窗已冻结重做，同队列）。
+- 原生窗前置＝§10.5 的 `BLOCKED(entry-capability)` 解除（#86 route v2 能力就绪）；#86 的 runner 扩展已随 `ae8ab8a` 进 main，不再是前置。
 - 本线在排期前只做离线门与实现，不排构建、不自造 runner 改动。
 
 ### 10.4 票面
