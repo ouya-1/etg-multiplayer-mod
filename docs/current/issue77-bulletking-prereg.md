@@ -605,9 +605,9 @@ Lead 要求每张 Boss 票在 PREREG 里二选一声明客机入场回放入口�
 | 目标层 | 1 | `01_BulletKing` 属 **1 层 Castle** | ✓ |
 | tileset | `CASTLEGEON`（=2） | 1 层 = Castle `CASTLEGEON`=2 | ✓ |
 | bossGuid | `ffca09398635467da3b1f4a54bcfda80` | `AIActor.EnemyGuid` 已证为身份 guid（同读法 11 个已知 Boss 全等） | ✓ |
-| 房名 | `BulletKingRoom01` | 仍 `UNVERIFIED`（表 :49 与 §7.14 记录一致：待窗口钉死） | 待窗 |
+| 房名 | `BulletKingRoom01` | 仍 `UNVERIFIED`（表 :68 与 §7.14 记录一致：待窗口钉死） | 待窗 |
 
-补充口径：本票是**第 1 层**，`BossFloorData` 的层判定与 §4.0 的「原生开局即 1 层、无需电梯下降」结论一致，因此 route 的 `steps[0].expect.floor = 1` 不动。前缀规则只影响他人票（#89/#81/#78），本票不受影响。该更正落在 `578d5b6`（资产表 §1.2，**尚未合入 main**，等签），本节按 sisyphus 转述记录，待其合入后再引 §1.2 行号。
+补充口径：本票是**第 1 层**，`BossFloorData` 的层判定与 §4.0 的「原生开局即 1 层、无需电梯下降」结论一致，因此 route 的 `steps[0].expect.floor = 1` 不动。前缀规则只影响他人票（#89/#81/#78），本票不受影响。该更正落在 `578d5b6`，现已随 `d6d4e27` 合入 main；权威行是 `docs/current/boss-asset-table-20261025.md:49`（`BossFloorData[0]` = `Castle` / `2` = `CASTLEGEON` / `BossTable_01_BulletBros` / `01_BulletKing` / `01_GatlingGull`），本票行现为同文件 `:68`（§1.2 插入后行号下移）。
 
 **交付状态（重要）**：本票的 `src`+`tests` 全部改动**已随 `ed16601`（`Merge commit 'dc703c63ab925d49fdea07aa643e3b627bd92ebb'`）进入 main**。因此本分支相对当前 main（`edfaf711c405715e22d1515587e99c7fa78ae5ff`）的**增量补丁为空**：`git diff $(git merge-base main HEAD)..HEAD -- src tests` = 0 文件 / 0 字节（空 diff 的 sha256 = `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`）。本 lane 后续只有文档改动，不再有代码增量。
 
@@ -647,7 +647,7 @@ Lead 要求每张 Boss 票在 PREREG 里二选一声明客机入场回放入口�
 | --- | --- | --- |
 | N2..N5 双端逐键相等 + N1 按 §4.0.1 盖章（#317 已落地或已获豁免） | **通过关闭** | 交 minos 签；附收据路径、分析器 JSON、productSha256 |
 | 任一 P0 出现失败读数且属产品问题 | **退回修正**（保持 open 回 lane 修） | 不改判据、不放宽阈值；把失败读数与对应 N* 字段原样贴回票里 |
-| 结构不可达（房名始终不符 ⇒ `INVALID(fixture:seed-baseline-diverged)`，或窗口拿不到干净启动） | **卡住了** | 打标签 + 写 `BLOCKED(<具体码>)`，保持 open，并同步更新资产表 :49 的 `UNVERIFIED(asset:bulletking-room-name)` |
+| 结构不可达（房名始终不符 ⇒ `INVALID(fixture:seed-baseline-diverged)`，或窗口拿不到干净启动） | **卡住了** | 打标签 + 写 `BLOCKED(<具体码>)`，保持 open，并同步更新资产表 :68 的 `UNVERIFIED(asset:bulletking-room-name)` |
 
 **禁止项自检（政策第三条）**
 
