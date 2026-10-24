@@ -26,7 +26,8 @@ instance：`boss-presentation-advanced-dragun`
 - `UNCOVERED(product-gap:advanced-dragun-children-not-mirrored)`：`src/EtgMultiplayerBossChildren.cs:59-71`。
 - `UNCOVERED(product-gap:advanced-dragun-death-show-not-replayed)`：`src/EtgMultiplayerBossChildren.cs:73-77`；`src/EtgMultiplayerBossDeath.cs:32-49`；`src/EtgMultiplayerMod.cs:3800-3822`。
 - `UNCOVERED(product-gap:client-boss-intro-gull-only)`：`src/EtgMultiplayerMod.cs:2473-2499`；`src/EtgMultiplayerBosses.cs:861-925`。
-- `UNCOVERED(fixture-no-dragun-room-placeable)`：`decompiled/AdvancedDraGunIntroDoer.cs:63-72`；`decompiled/AdvancedDraGunDeathController.cs:145`。
+- `UNCOVERED(fixture:dragun-death-bridge-not-simulated)`：夹具补一个真实 `DraGunRoomPlaceable` 组件（`ConfigureOnPlacement(room)`）只为让原生协程索引 `[0]`（`decompiled/AdvancedDraGunIntroDoer.cs:63-72`；`decompiled/AdvancedDraGunDeathController.cs:145`），不造桥；`ExtendDeathBridge` 需要的 `MovingPlatform` 子物体不存在（`decompiled/DraGunRoomPlaceable.cs:95-101`），`DraGunKilled=true` 后的 bridge 步骤如实声明不可达。
+- `UNCOVERED(fixture:dragun-room-placeables-absent)`：仅当房间仍无 placeable 时发布；此时 gold intro / death epilogue 判据 **fail-closed**（`fail-no-placeable` golden 对照），不静默 PASS。
 - 动态缺口（只在观测确实缺席时发布）：`UNCOVERED(product-gap:advanced-dragun-swap-not-replicated)`、`UNCOVERED(product-gap:baby-dragun-orbital-not-replicated)`。
 - `UNCOVERED(native-audio)`、`UNCOVERED(lighting-and-screenshake)`、`UNCOVERED(arena-trigger-route)`、`UNCOVERED(steam-four-peer)`。
 

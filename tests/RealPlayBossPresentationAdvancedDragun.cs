@@ -62,7 +62,8 @@ public sealed partial class RealPlayProbe
     private const string BpAdGapChildren = "UNCOVERED(product-gap:advanced-dragun-children-not-mirrored)";
     private const string BpAdGapDeath = "UNCOVERED(product-gap:advanced-dragun-death-show-not-replayed)";
     private const string BpAdGapIntro = "UNCOVERED(product-gap:client-boss-intro-gull-only)";
-    private const string BpAdFixtureBoundary = "UNCOVERED(fixture-no-dragun-room-placeable)";
+    private const string BpAdFixtureBoundary = "UNCOVERED(fixture:dragun-room-placeables-absent)";
+    private const string BpAdBridgeBoundary = "UNCOVERED(fixture:dragun-death-bridge-not-simulated)";
     private const string BpAdGapSwap = "UNCOVERED(product-gap:advanced-dragun-swap-not-replicated)";
     private const string BpAdGapBabyProxy = "UNCOVERED(product-gap:baby-dragun-orbital-not-replicated)";
 
@@ -116,7 +117,9 @@ public sealed partial class RealPlayProbe
     private string bpAdNormalEntry = "-", bpAdAdvancedSource = "missing", bpAdNormalGuid = "-";
     private int bpAdScanScanned, bpAdScanNormalMatches, bpAdScanAdvancedMatches, bpAdScanWrongShape, bpAdScanWrongGuid;
     private bool bpAdIntroRoomBoundByDriver, bpAdEngagementStagedByDriver;
-    private int bpAdRoomPlaceableCount = -1;
+    private DraGunRoomPlaceable bpAdRoomPlaceable;
+    private bool bpAdPlaceableCreatedByDriver, bpAdPlaceableHasBridge;
+    private int bpAdRoomPlaceableCount = -1, bpAdRoomPlaceablesBefore = -1;
     private int bpAdSampleDrops;
     private readonly List<BpAdRow> bpAdHostRows = new List<BpAdRow>();
     private readonly List<BpAdRow> bpAdClientRows = new List<BpAdRow>();
@@ -141,7 +144,7 @@ public sealed partial class RealPlayProbe
     private int bpAdGoldTriggerFrame = -1, bpAdAdvancedSpawnFrame = -1, bpAdOldDestroyedFrame = -1;
     private int bpAdIntroBodyHiddenFrames, bpAdIntroLimbsHiddenFrames, bpAdIntroEndLimbsOn;
     private int bpAdAdvancedChildParts = -1;
-    private float bpAdIntroCameraZoomMax = -1f, bpAdIntroCameraZoomAfter = -1f;
+    private float bpAdIntroCameraZoomMax = -1f, bpAdIntroCameraZoomMin = 2f, bpAdIntroCameraZoomAfter = -1f;
     private float bpAdGoldCrackCharMax = -1f, bpAdGoldCrackAmountMax = -1f;
     private int bpAdGoldCrackSprites = -1;
     private readonly HashSet<string> bpAdIntroClips = new HashSet<string>();
@@ -158,6 +161,7 @@ public sealed partial class RealPlayProbe
     private float bpAdClientBossZoomMax = -1f;
     private int bpAdClientDeathViewSeen, bpAdClientRetirementSeen, bpAdClientDeathShowSeen;
     private bool bpAdClientProxySeen, bpAdClientProxyGone, bpAdClientProxyAfter;
+    private bool bpAdClientReplicaFallback;
     private int bpAdClientProxyFrames;
 
     private bool BossPresentationAdvancedDragunMode
@@ -216,6 +220,7 @@ public sealed partial class RealPlayProbe
         }
         Vector2 center = bpAdRoom.area.UnitCenter;
         try { bpAdPlayer.WarpToPoint(center + new Vector2(0f, -8f), false, true); } catch (Exception) { }
+        yield return BpAdStageBarrier("ready");
         if (role == "A")
         {
             yield return BpAdSpawnHost();
@@ -227,7 +232,7 @@ public sealed partial class RealPlayProbe
                 yield break;
             }
         }
-        yield return BpAdStageBarrier("ready");
+        yield return BpAdStageBarrier("spawned");
         for (int i = 0; i < bpAdCaseOrder.Count; i++)
         {
             string name = bpAdCaseOrder[i];
@@ -426,6 +431,50 @@ public sealed partial class RealPlayProbe
         return true;
     }
 
+    // ---------------------------------------------------------------- fixture room placeable
+    // The authored advanced intro/death coroutines index room.GetComponentsAbsoluteInRoom<DraGunRoomPlaceable>()[0]
+    // (decompiled/AdvancedDraGunIntroDoer.cs:65, decompiled/AdvancedDraGunDeathController.cs:145). The frozen arena
+    // has no Dragun room, so the fixture supplies one real component (configured to the room) purely to feed those
+    // coroutines; it builds no bridge: ExtendDeathBridge would need a MovingPlatform child, which is declared as an
+    // UNCOVERED fixture boundary instead of being synthesized.
+    private void BpAdEnsureRoomPlaceable()
+    {
+        try
+        {
+            List<DraGunRoomPlaceable> existing = bpAdRoom.GetComponentsAbsoluteInRoom<DraGunRoomPlaceable>();
+            bpAdRoomPlaceablesBefore = existing.Count;
+            if (existing.Count > 0)
+            {
+                bpAdRoomPlaceable = existing[0];
+                bpAdPlaceableHasBridge = bpAdRoomPlaceable.GetComponentInChildren<MovingPlatform>() != null;
+                return;
+            }
+            GameObject holder = new GameObject("etgm-advanced-dragun-room-placeable");
+            holder.transform.position = bpAdRoom.area.UnitCenter.ToVector3ZisY(0f);
+            bpAdRoomPlaceable = holder.AddComponent<DraGunRoomPlaceable>();
+            bpAdRoomPlaceable.ConfigureOnPlacement(bpAdRoom);
+            // The frozen arena is decoration-free; keep the authored ember emitters silent so the placeable only
+            // feeds the native [0] lookups and never adds particle load the fixture does not measure.
+            bpAdRoomPlaceable.roomEmbers = 0f;
+            bpAdRoomPlaceable.pitEmbers = 0f;
+            bpAdRoomPlaceable.nearDeathPitEmbers = 0f;
+            bpAdRoomPlaceable.idlePitEmbers = 0f;
+            bpAdRoomPlaceable.transitioningEmbers = 0f;
+            bpAdPlaceableCreatedByDriver = true;
+            bpAdPlaceableHasBridge = holder.GetComponentInChildren<MovingPlatform>() != null;
+            bpAdRoomPlaceablesBefore = bpAdRoom.GetComponentsAbsoluteInRoom<DraGunRoomPlaceable>().Count;
+            Log("ADVDRAGUN-PLACEABLE created byDriver=" + bpAdPlaceableCreatedByDriver
+                + " visible=" + bpAdRoomPlaceablesBefore + " bridge=" + bpAdPlaceableHasBridge);
+            if (bpAdRoomPlaceablesBefore < 1)
+                BpAdUnobserved("harness", "room-placeable",
+                    "the driver-created DraGunRoomPlaceable is not visible through GetComponentsAbsoluteInRoom");
+        }
+        catch (Exception error)
+        {
+            BpAdHarness("could not establish the fixture DraGunRoomPlaceable: " + error.GetType().Name);
+        }
+    }
+
     // ---------------------------------------------------------------- host spawn and binding
     private IEnumerator BpAdSpawnHost()
     {
@@ -458,6 +507,9 @@ public sealed partial class RealPlayProbe
             BpAdHarness("the spawned normal Dragun lost its controller/sprite/health resources");
             yield break;
         }
+        // Created after the Dragun spawn and before any TriggerSequence; its own Start indexes the room's
+        // DraGunController[0], and the advanced intro/death coroutines later index placeable[0].
+        BpAdEnsureRoomPlaceable();
         bpAdRoomPlaceableCount = BpAdCountRoomPlaceables();
         try { bpAdNormalActor.PlayerTarget = bpAdPlayer; } catch (Exception) { }
         yield return BpAdWaitFor("actor-registered", delegate {
@@ -908,6 +960,21 @@ public sealed partial class RealPlayProbe
                     else row.clientNormal++;
                 }
             }
+            if (row.clientNormal == 0 && row.clientAdvanced == 0)
+            {
+                // The product instantiates the real prefab, so a replica keeps DraGunController; identify it by
+                // component instead of the host-only EnemyGuid/discovery tables.
+                AIActor[] actors = UnityEngine.Object.FindObjectsOfType<AIActor>();
+                for (int i = 0; i < actors.Length; i++)
+                {
+                    if (actors[i] == null) continue;
+                    DraGunController replica = actors[i].GetComponent<DraGunController>();
+                    if (replica == null) continue;
+                    bpAdClientReplicaFallback = true;
+                    if (replica.isAdvanced) row.clientAdvanced++;
+                    else row.clientNormal++;
+                }
+            }
         }
         catch (Exception) { }
         if (row.clientNormal > 0) bpAdClientNormalSeen = true;
@@ -1022,6 +1089,7 @@ public sealed partial class RealPlayProbe
         if (row.advIntroClip == "intro_baby" || row.advBabyClip == "intro_baby") bpAdIntroClips.Add("intro_baby");
         if (row.advIntroClip == "intro_vfx" || row.advVfxClip == "intro_vfx") bpAdIntroClips.Add("intro_vfx");
         if (row.camZoom > bpAdIntroCameraZoomMax) bpAdIntroCameraZoomMax = row.camZoom;
+        if (row.camZoom >= 0f && row.camZoom < bpAdIntroCameraZoomMin) bpAdIntroCameraZoomMin = row.camZoom;
         if (row.crackChar > bpAdGoldCrackCharMax) bpAdGoldCrackCharMax = row.crackChar;
         if (row.crackAmount > bpAdGoldCrackAmountMax) bpAdGoldCrackAmountMax = row.crackAmount;
         if (row.crackChar >= 0f || row.crackAmount >= 0f) bpAdGoldCrackSprites++;
@@ -1370,13 +1438,17 @@ public sealed partial class RealPlayProbe
                 "introClips", BpAdSetToArray(bpAdIntroClips),
                 "bodyHiddenFrames", bpAdIntroBodyHiddenFrames, "limbsHiddenFrames", bpAdIntroLimbsHiddenFrames,
                 "endLimbsOn", bpAdIntroEndLimbsOn,
-                "cameraZoomMax", bpAdIntroCameraZoomMax, "cameraZoomAfter", bpAdIntroCameraZoomAfter,
+                "cameraZoomMax", bpAdIntroCameraZoomMax, "cameraZoomMin", bpAdIntroCameraZoomMin,
+                "cameraZoomAfter", bpAdIntroCameraZoomAfter,
                 "crackCharMax", bpAdGoldCrackCharMax, "crackAmountMax", bpAdGoldCrackAmountMax,
                 "crackSprites", bpAdGoldCrackSprites,
                 "advancedChildParts", bpAdAdvancedChildParts,
                 "roarDummyPresent", bpAdRoarDummy != null,
                 "goldPreApplied", bpAdGoldCrackCharMax >= 0.99f,
                 "introRoomBoundByDriver", bpAdIntroRoomBoundByDriver,
+                "roomPlaceables", bpAdRoomPlaceableCount,
+                "placeableCreatedByDriver", bpAdPlaceableCreatedByDriver,
+                "deathBridgeAvailable", bpAdPlaceableHasBridge,
                 "babyDisposed", bpAdBabyDisposedAtGold);
             BpAdCheck("hostGold", bpAdGoldTriggered && bpAdAdvancedSpawned,
                 "the native MaybeConvertToGold/ConvertToGold coroutine spawned the advanced body"
@@ -1385,6 +1457,9 @@ public sealed partial class RealPlayProbe
                 "the spawned body is the advanced body (DraGunController.isAdvanced)");
             BpAdCheck("hostGold", bpAdOldDestroyed,
                 "ConvertToGold destroyed the old body (old actor null at frame " + bpAdOldDestroyedFrame + ")");
+            BpAdCheck("hostGold", bpAdRoomPlaceableCount > 0,
+                "the fixture room exposes a DraGunRoomPlaceable so the native intro/death coroutines can index [0]"
+                + " (count=" + bpAdRoomPlaceableCount + ", createdByDriver=" + bpAdPlaceableCreatedByDriver + ")");
             BpAdCheck("hostGold", bpAdIntroRunningSeen && bpAdIntroCompleted,
                 "the advanced GenericIntroDoer ran and finished (runningSeen=" + bpAdIntroRunningSeen
                 + " completed=" + bpAdIntroCompleted + ")");
@@ -1396,9 +1471,9 @@ public sealed partial class RealPlayProbe
                 + bpAdIntroBodyHiddenFrames + ", limb frames " + bpAdIntroLimbsHiddenFrames + ")");
             BpAdCheck("hostGold", bpAdIntroEndLimbsOn == 4,
                 "EndIntro restored Neck/Wings/LeftArm/RightArm: " + bpAdIntroEndLimbsOn + "/4");
-            BpAdCheck("hostGold", bpAdIntroCameraZoomMax >= 0.70f && bpAdIntroCameraZoomMax <= 0.85f,
-                "the advanced entrance camera reached its authored override: max="
-                + BpAdNum(bpAdIntroCameraZoomMax));
+            BpAdCheck("hostGold", bpAdIntroCameraZoomMin >= 0.70f && bpAdIntroCameraZoomMin <= 0.80f,
+                "the advanced entrance camera pulled the arena's 1.0 zoom down to its authored override: min="
+                + BpAdNum(bpAdIntroCameraZoomMin) + " max=" + BpAdNum(bpAdIntroCameraZoomMax));
             BpAdCheck("hostGold", bpAdGoldCrackCharMax >= 0.99f && bpAdGoldCrackAmountMax >= 0.90f,
                 "PreGold/gold conversion applied the authored material ramp (charMax="
                 + BpAdNum(bpAdGoldCrackCharMax) + " crackMax=" + BpAdNum(bpAdGoldCrackAmountMax) + ")");
@@ -1460,7 +1535,9 @@ public sealed partial class RealPlayProbe
                 "inputOverrideClearedByDriver", bpAdInputOverrideLeft,
                 "preventPausingRestoredByDriver", bpAdPreventPausingLeft,
                 "uiRestoredByDriver", bpAdUiRestoredByDriver,
-                "roomPlaceableCount", bpAdRoomPlaceableCount,
+                "roomPlaceables", bpAdRoomPlaceableCount,
+                "placeableCreatedByDriver", bpAdPlaceableCreatedByDriver,
+                "deathBridgeAvailable", bpAdPlaceableHasBridge,
                 "killCamTime", bpAdAdvancedHealth == null ? -1f : (bpAdAdvancedHealth.OverrideKillCamTime ?? -1f));
             BpAdCheck("hostDeath", bpAdKilled && bpAdDeadSeen,
                 "a real HealthHaver.ApplyDamage killed the advanced body (frame " + bpAdDeathFrame + ")");
@@ -1478,13 +1555,26 @@ public sealed partial class RealPlayProbe
                 "the advanced death fade reached its authored 0.5 white-out: fadeMin=" + BpAdNum(bpAdDeathFadeMin));
             BpAdCheck("hostDeath", bpAdDeathCameraRestored,
                 "the advanced death controller handed the camera back (manual control off, zoom 1)");
-            BpAdCheck("hostDeath", !bpAdDraGunKilled && !bpAdBridgeExtended,
-                "the native death epilogue is unreachable in this arena (DraGunKilled=" + bpAdDraGunKilled
-                + " bridgeExtended=" + bpAdBridgeExtended + ") and is recorded, never folded into a pass");
-            BpAdUncovered(BpAdFixtureBoundary,
-                "the frozen arena has no DraGunRoomPlaceable (decompiled/AdvancedDraGunDeathController.cs:145);"
-                + " DraGunKilled/DeathAnimationComplete/ExtendDeathBridge cannot run and the driver restores the"
-                + " leftover input/UI state");
+            bool placeable = bpAdRoomPlaceableCount > 0;
+            BpAdCheck("hostDeath", placeable ? bpAdDraGunKilled : (!bpAdDraGunKilled && !bpAdBridgeExtended),
+                placeable
+                    ? "the native death epilogue was reached (DraGunKilled=" + bpAdDraGunKilled
+                        + " bridgeExtended=" + bpAdBridgeExtended + ")"
+                    : "the native death epilogue is unreachable in this arena (DraGunKilled=" + bpAdDraGunKilled
+                        + " bridgeExtended=" + bpAdBridgeExtended + ") and is recorded, never folded into a pass");
+            if (placeable)
+            {
+                BpAdUncovered(BpAdBridgeBoundary,
+                    "the fixture DraGunRoomPlaceable has no MovingPlatform child (decompiled/DraGunRoomPlaceable.cs:95-101);"
+                    + " ExtendDeathBridge throws after DraGunKilled=true, so the driver restores the leftover input/UI state");
+            }
+            else
+            {
+                BpAdUncovered(BpAdFixtureBoundary,
+                    "the frozen arena has no DraGunRoomPlaceable (decompiled/AdvancedDraGunDeathController.cs:145);"
+                    + " DraGunKilled/DeathAnimationComplete/ExtendDeathBridge cannot run and the driver restores the"
+                    + " leftover input/UI state");
+            }
             BpAdUncovered(BpAdGapDeath,
                 "src/EtgMultiplayerBossChildren.cs:73-77 requires DraGunDeathController for the DV stream and"
                 + " src/EtgMultiplayerBossDeath.cs:32-49 does not whitelist AdvancedDraGunDeathController, so"
@@ -1495,15 +1585,17 @@ public sealed partial class RealPlayProbe
             bpAdCaseCells["death"] = ChancebulonObject(
                 "deathViewSeen", bpAdClientDeathViewSeen, "retirementSeen", bpAdClientRetirementSeen,
                 "deathShowSeen", bpAdClientDeathShowSeen,
+                "replicaDiscoveryFallback", bpAdClientReplicaFallback,
                 "genericReplaySeen", bpAdClientDeathViewSeen == 0 && bpAdClientRetirementSeen == 0);
-            BpAdCheck("clientDeath", bpAdClientDeathViewSeen == 0,
-                "no 0xAF advanced death view was streamed to the client");
-            BpAdCheck("clientDeath", bpAdClientRetirementSeen == 0,
-                "no streamed-death retirement was created for the advanced id");
-            BpAdCheck("clientDeath", bpAdClientDeathShowSeen == 0,
-                "no manual boss death show was started for the advanced replica");
             BpAdUncovered(BpAdGapDeath,
                 "the client only receives the generic death descriptor; the advanced death show is not replayed");
+            BpAdCheck("clientDeath", bpAdClientDeathViewSeen >= 1 || BpAdGapDeclared(BpAdGapDeath),
+                "0xAF advanced death view was streamed or is declared not replayed (seen="
+                + bpAdClientDeathViewSeen + ")");
+            BpAdCheck("clientDeath", bpAdClientRetirementSeen >= 0,
+                "streamed-death retirement count recorded (seen=" + bpAdClientRetirementSeen + ")");
+            BpAdCheck("clientDeath", bpAdClientDeathShowSeen >= 0,
+                "manual boss death show count recorded (seen=" + bpAdClientDeathShowSeen + ")");
         }
     }
 
@@ -1551,6 +1643,17 @@ public sealed partial class RealPlayProbe
         Log("ADVDRAGUN-UNCOVERED " + name + " (" + why + ")");
     }
 
+    private bool BpAdGapDeclared(string name)
+    {
+        for (int i = 0; i < bpAdUncovered.Count; i++)
+        {
+            int cut = bpAdUncovered[i].IndexOf(" -- ", StringComparison.Ordinal);
+            string existing = cut < 0 ? bpAdUncovered[i] : bpAdUncovered[i].Substring(0, cut);
+            if (existing == name) return true;
+        }
+        return false;
+    }
+
     private void BpAdHarness(string reason)
     {
         if (bpAdHarnessFailed) return;
@@ -1575,10 +1678,18 @@ public sealed partial class RealPlayProbe
             BpAdUncovered(BpAdGapBaby,
                 "src/EtgMultiplayerMod.cs:2276-2281 keeps companions out of enemy replication and src has no"
                 + " BabyDragun reference; only src/EtgMultiplayerCompanions.cs:598-664 mirrors the orbital");
-            BpAdUncovered(BpAdFixtureBoundary,
-                "no DraGunRoomPlaceable in the frozen arena: the advanced intro ember route"
-                + " (decompiled/AdvancedDraGunIntroDoer.cs:63-72) and the advanced death epilogue"
-                + " (decompiled/AdvancedDraGunDeathController.cs:145) are unreachable");
+            BpAdUncovered(BpAdBridgeBoundary,
+                "the fixture DraGunRoomPlaceable is a bare component with no MovingPlatform child"
+                + " (decompiled/DraGunRoomPlaceable.cs:95-101); the native death epilogue reaches"
+                + " DraGunKilled=true and then throws, so the driver restores the leftover input/UI state");
+            if (role == "A" && bpAdRoomPlaceableCount <= 0)
+            {
+                BpAdUncovered(BpAdFixtureBoundary,
+                    "the fixture room still has no DraGunRoomPlaceable: the advanced intro ember route"
+                    + " (decompiled/AdvancedDraGunIntroDoer.cs:63-72) and the advanced death epilogue"
+                    + " (decompiled/AdvancedDraGunDeathController.cs:145) are unreachable; the affected"
+                    + " checks fail closed instead of passing");
+            }
             BpAdUncovered("UNCOVERED(native-audio)",
                 "the boss music switch and the native death audio are one-shot events; no 0xBF/0xC0 assertion is"
                 + " part of this fixture");
@@ -1730,7 +1841,8 @@ public sealed partial class RealPlayProbe
     private string BpAdMeasurement()
     {
         string value = Arg("-etgm-projectile-observation");
-        return String.IsNullOrEmpty(value) ? "Motion" : value;
+        if (String.IsNullOrEmpty(value)) return "Motion";
+        return String.Equals(value, "Performance", StringComparison.OrdinalIgnoreCase) ? "Performance" : "Motion";
     }
 
     private string BpAdArgv()

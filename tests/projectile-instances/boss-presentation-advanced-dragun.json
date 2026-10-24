@@ -64,11 +64,11 @@
     }
   ],
   "receipt_layout": {
-    "evidence": "native/{A,B}/advanced-dragun-evidence.json",
-    "receipts": "native/{A,B}/receipts/receipt-{baby,gold,death}.json",
-    "rows": "native/{A,B}/advanced-dragun-{host,client}-frames.tsv",
-    "stages": "native/{A,B}/advanced-dragun-stages.tsv",
-    "screenshots": "native/{A,B}/advanced-dragun-{baby,gold,death}.png",
+    "evidence": "{A,B}/advanced-dragun-evidence.json",
+    "receipts": "{A,B}/receipts/receipt-{baby,gold,death}.json",
+    "rows": "{A,B}/advanced-dragun-{host,client}-frames.tsv",
+    "stages": "{A,B}/advanced-dragun-stages.tsv",
+    "screenshots": "{A,B}/advanced-dragun-{baby,gold,death}.png",
     "analysis": "analysis/summary.json|summary.csv"
   },
   "offline_gates": [
@@ -81,8 +81,9 @@
     "UNCOVERED(product-gap:advanced-dragun-children-not-mirrored)",
     "UNCOVERED(product-gap:advanced-dragun-death-show-not-replayed)",
     "UNCOVERED(product-gap:client-boss-intro-gull-only)",
-    "UNCOVERED(fixture-no-dragun-room-placeable)"
+    "UNCOVERED(fixture:dragun-death-bridge-not-simulated)"
   ],
   "health_policy": "#314 唯一口径：RequestFixtureHealth，上限 100、掉血不补；不写 SetHealthMaximum、不逐帧回满；死亡只经真实 HealthHaver.ApplyDamage。",
-  "boundary": "两端本地；不构造 DraGunRoomPlaceable/MovingPlatform/幼龙替身；gold 触发由驱动直接调用公开 MaybeConvertToGold（濒死 Weak 触发点属 #92），receipt 记 goldTriggerSource=driver；产品缺口原样发布，productAcceptance=false/issueClosureEligible=false。"
+  "boundary": "两端本地；不构造 MovingPlatform 桥、不造幼龙替身、不改 src。夹具会补一个真实 DraGunRoomPlaceable 组件并 ConfigureOnPlacement(room)，仅用于喂饱原生 intro/death 协程的 [0] 索引；bridge 步骤声明为 UNCOVERED(fixture:dragun-death-bridge-not-simulated)。gold 触发由驱动直接调用公开 MaybeConvertToGold（濒死 Weak 触发点属 #92），receipt 记 goldTriggerSource=driver；产品缺口原样发布，productAcceptance=false/issueClosureEligible=false。",
+  "fixture_placeable_policy": "the fixture adds one real DraGunRoomPlaceable component configured to the room so the native intro/death coroutines can index [0]; it builds no bridge and the missing MovingPlatform is declared as UNCOVERED(fixture:dragun-death-bridge-not-simulated). If the room still exposes no placeable the fixture publishes UNCOVERED(fixture:dragun-room-placeables-absent) and the affected checks fail closed."
 }

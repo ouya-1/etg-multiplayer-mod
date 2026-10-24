@@ -94,11 +94,15 @@
         "limbsHiddenFrames",
         "endLimbsOn",
         "cameraZoomMax",
+        "cameraZoomMin",
         "cameraZoomAfter",
         "crackCharMax",
         "crackAmountMax",
         "crackSprites",
         "advancedChildParts",
+        "deathBridgeAvailable",
+        "placeableCreatedByDriver",
+        "roomPlaceables",
         "roarDummyPresent",
         "goldPreApplied",
         "introRoomBoundByDriver",
@@ -170,8 +174,10 @@
         "inputOverrideClearedByDriver",
         "preventPausingRestoredByDriver",
         "uiRestoredByDriver",
-        "roomPlaceableCount",
-        "killCamTime"
+        "killCamTime",
+        "roomPlaceables",
+        "placeableCreatedByDriver",
+        "deathBridgeAvailable"
       ],
       "client_cells": [
         "deathViewSeen",
@@ -206,7 +212,7 @@
     "UNCOVERED(product-gap:advanced-dragun-children-not-mirrored)",
     "UNCOVERED(product-gap:advanced-dragun-death-show-not-replayed)",
     "UNCOVERED(product-gap:client-boss-intro-gull-only)",
-    "UNCOVERED(fixture-no-dragun-room-placeable)"
+    "UNCOVERED(fixture:dragun-death-bridge-not-simulated)"
   ],
   "invariants": [
     "issue == 93 and testId == boss-presentation/advanced-dragun-gold",
@@ -226,5 +232,6 @@
     "observation": "-etgm-projectile-observation Motion|Performance",
     "cases": "-etgm-boss-presentation-cases all",
     "boss": "-etgm-boss-presentation-boss advanced-dragun"
-  }
+  },
+  "fixture_placeable_policy": "the fixture adds one real DraGunRoomPlaceable component configured to the room so the native intro/death coroutines can index [0]; it builds no bridge and the missing MovingPlatform is declared as UNCOVERED(fixture:dragun-death-bridge-not-simulated). If the room still exposes no placeable the fixture publishes UNCOVERED(fixture:dragun-room-placeables-absent) and the affected checks fail closed."
 }

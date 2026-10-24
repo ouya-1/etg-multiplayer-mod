@@ -136,8 +136,8 @@ function Assert-BarrierGuard {
         $depth += ([regex]::Matches($line, '\{').Count - [regex]::Matches($line, '\}').Count)
         if ($roleDepth -ge 0 -and $depth -le $roleDepth) { $roleDepth = -1 }
     }
-    if ($barriers -ne 5) { throw ('INVALID(barrier:count=' + $barriers + ')') }
-    foreach ($label in @('ready', 'baby', 'gold', 'death', 'done')) {
+    if ($barriers -ne 6) { throw ('INVALID(barrier:count=' + $barriers + ')') }
+    foreach ($label in @('ready', 'spawned', 'baby', 'gold', 'death', 'done')) {
         if (-not $labels.Contains($label)) { throw ('INVALID(barrier:missing=' + $label + ')') }
     }
     return $barriers
@@ -155,22 +155,27 @@ function Assert-NativeEntryGuard {
         'AcquirePassiveItemPrefabDirectly(', 'MaybeConvertToGold(', 'ApplyDamage(',
         'RequestFixtureHealth()', 'AdvancedDraGunIntroDoer', 'AdvancedDraGunDeathController',
         'DragunCracktonMap', 'BabyDragunController', 'AdvancedDraGunPrefab',
+        'DraGunRoomPlaceable', 'AddComponent<DraGunRoomPlaceable>',
         'UNCOVERED(product-gap:baby-dragun-merge-not-wired)',
         'UNCOVERED(product-gap:advanced-dragun-children-not-mirrored)',
         'UNCOVERED(product-gap:advanced-dragun-death-show-not-replayed)',
         'UNCOVERED(product-gap:client-boss-intro-gull-only)',
-        'UNCOVERED(fixture-no-dragun-room-placeable)'
+        'UNCOVERED(fixture:dragun-death-bridge-not-simulated)',
+        'UNCOVERED(fixture:dragun-room-placeables-absent)'
     )
     foreach ($needle in $required) {
         if (-not $text.Contains($needle)) { throw ('INVALID(native-entry:missing=' + $needle + ')') }
     }
+    # The one approved component construction is the fixture room placeable; strip that exact literal before
+    # the generic scans so any other AddComponent/Instantiate/visual forging still fails closed.
+    $scan = $code.Replace('AddComponent<DraGunRoomPlaceable>', '')
     $forbidden = @(
         'ForceSetCurrentHealth(', 'SetHealthMaximum(', 'IsVulnerable =', 'HasConvertedBaby =',
         'AddComponent<', 'Instantiate(', 'GlobalSparksDoer', 'SpawnManager.SpawnVFX(', 'PlayVFX(',
         'MainCameraController.OverrideZoomScale =', 'BlockPitTiles(', 'DraGunRoomPlaceable('
     )
     foreach ($needle in $forbidden) {
-        if ($code.Contains($needle)) { throw ('INVALID(native-entry:forbidden=' + $needle + ')') }
+        if ($scan.Contains($needle)) { throw ('INVALID(native-entry:forbidden=' + $needle + ')') }
     }
     return $required.Count
 }
@@ -333,7 +338,7 @@ try {
             $missing = @()
             foreach ($peer in @('A', 'B')) {
                 foreach ($name in $caseSet) {
-                    $receipt = Join-Path $cycleOut ('native\' + $peer + '\receipts\receipt-' + $name + '.json')
+                    $receipt = Join-Path $cycleOut ($peer + '\receipts\receipt-' + $name + '.json')
                     if (-not (Test-Path -LiteralPath $receipt -PathType Leaf)) { $missing += ($peer + '/' + $name) }
                 }
             }
@@ -370,11 +375,20 @@ catch {
 finally {
     $env:ETGM_CANDIDATE_SHA = $previousSha
     $env:ETGM_CANDIDATE_PATH = $previousPath
-    $jsonOut = Join-Path $outRoot 'result.json'
+    # ValidateOnly must never create the target out directory: #92 hit the fresh-out guard because a prior
+    # validate run left out/result.json behind. The validation receipt goes to a scratch temp file instead.
+    if ($ValidateOnly) {
+        $jsonOut = Join-Path ([IO.Path]::GetTempPath()) ('advanced-dragun-validate-' + [guid]::NewGuid().ToString('N') + '.json')
+        $result.validateResultPath = $jsonOut
+    }
+    else {
+        $jsonOut = Join-Path $outRoot 'result.json'
+    }
     try {
         $parent = Split-Path $jsonOut -Parent
         if (-not (Test-Path -LiteralPath $parent)) { $null = New-Item -ItemType Directory -Path $parent -Force }
         $result | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $jsonOut -Encoding utf8
+        if ($ValidateOnly) { Write-Output ('VALIDATE_RESULT ' + $jsonOut) }
     }
     catch { Write-Warning ('Could not write result.json: ' + $_.Exception.Message) }
 }

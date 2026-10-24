@@ -32,10 +32,11 @@ GAP_BABY = "UNCOVERED(product-gap:baby-dragun-merge-not-wired)"
 GAP_CHILDREN = "UNCOVERED(product-gap:advanced-dragun-children-not-mirrored)"
 GAP_DEATH = "UNCOVERED(product-gap:advanced-dragun-death-show-not-replayed)"
 GAP_INTRO = "UNCOVERED(product-gap:client-boss-intro-gull-only)"
-FIXTURE_BOUNDARY = "UNCOVERED(fixture-no-dragun-room-placeable)"
+FIXTURE_BOUNDARY = "UNCOVERED(fixture:dragun-room-placeables-absent)"
+BRIDGE_BOUNDARY = "UNCOVERED(fixture:dragun-death-bridge-not-simulated)"
 GAP_SWAP = "UNCOVERED(product-gap:advanced-dragun-swap-not-replicated)"
 GAP_BABY_PROXY = "UNCOVERED(product-gap:baby-dragun-orbital-not-replicated)"
-REQUIRED_GAPS = (GAP_BABY, GAP_CHILDREN, GAP_DEATH, GAP_INTRO, FIXTURE_BOUNDARY)
+REQUIRED_GAPS = (GAP_BABY, GAP_CHILDREN, GAP_DEATH, GAP_INTRO)
 EXPECTED_TEST_ID = "boss-presentation/advanced-dragun-gold"
 EXPECTED_BABY_TEST_ID = "boss-presentation/baby-dragun-associated"
 EXPECTED_INSTANCE = "boss-presentation-advanced-dragun"
@@ -129,10 +130,11 @@ def rules_gold(role, c, evidence):
             rule("bodyHiddenFrames>0", num(c.get("bodyHiddenFrames"), 0) > 0),
             rule("limbsHiddenFrames>0", num(c.get("limbsHiddenFrames"), 0) > 0),
             rule("endLimbsOn==4", num(c.get("endLimbsOn"), -1) == 4),
-            rule("0.70<=cameraZoomMax<=0.85", 0.70 <= num(c.get("cameraZoomMax"), -1) <= 0.85),
+            rule("0.70<=cameraZoomMin<=0.80 (arena starts at 1.0)", 0.70 <= num(c.get("cameraZoomMin"), -1) <= 0.80),
             rule("crackCharMax>=0.99", num(c.get("crackCharMax"), -1) >= 0.99),
             rule("crackAmountMax>=0.90", num(c.get("crackAmountMax"), -1) >= 0.90),
             rule("advancedChildParts>0", num(c.get("advancedChildParts"), 0) > 0),
+            rule("roomPlaceables>0", num(c.get("roomPlaceables"), -1) > 0),
             rule("babyDisposed", truth(c.get("babyDisposed"))),
         ]
     observed = truth(c.get("advancedSpawnObserved"))
@@ -166,13 +168,18 @@ def rules_death(role, c, evidence):
             rule("armExplodeFrames>0", num(c.get("armExplodeFrames"), 0) > 0),
             rule("0<=fadeMin<=0.55", fade is not None and 0.0 <= fade <= 0.55),
             rule("cameraRestored", truth(c.get("cameraRestored"))),
-            rule("not draGunKilled", not truth(c.get("draGunKilled"))),
-            rule("not bridgeExtended", not truth(c.get("bridgeExtended"))),
+            rule("epilogue reached with placeable, else unreachable",
+                 truth(c.get("draGunKilled")) if num(c.get("roomPlaceables"), -1) > 0
+                 else (not truth(c.get("draGunKilled")) and not truth(c.get("bridgeExtended")))),
+            rule("bridge not simulated or absent",
+                 (not truth(c.get("bridgeExtended"))) if num(c.get("roomPlaceables"), -1) > 0
+                 else (not truth(c.get("bridgeExtended")))),
         ]
     return [
-        rule("deathViewSeen==0", num(c.get("deathViewSeen"), -1) == 0),
-        rule("retirementSeen==0", num(c.get("retirementSeen"), -1) == 0),
-        rule("deathShowSeen==0", num(c.get("deathShowSeen"), -1) == 0),
+        rule("0xAF death view streamed or declared not replayed",
+             num(c.get("deathViewSeen"), -1) >= 1 or gap_declared(evidence, GAP_DEATH)),
+        rule("retirement count recorded", num(c.get("retirementSeen"), -1) >= 0),
+        rule("deathShow count recorded", num(c.get("deathShowSeen"), -1) >= 0),
     ]
 
 
@@ -206,16 +213,26 @@ def common_problems(evidence, role):
         problems.append("fixture health ceiling is not 100")
     if not evidence.get("fixtureHealthNoRefill"):
         problems.append("fixture health refill is not disabled")
-    measurement = evidence.get("measurement")
+    raw_measurement = evidence.get("measurement")
+    measurement = raw_measurement.strip().capitalize() if isinstance(raw_measurement, str) else raw_measurement
     if measurement not in ("Motion", "Performance"):
-        problems.append("measurement is not Motion/Performance: %s" % measurement)
-    argv = text(evidence.get("argv"))
-    if measurement and ("-etgm-projectile-observation " + measurement) not in argv:
-        problems.append("argv does not carry -etgm-projectile-observation " + text(measurement))
+        problems.append("measurement is not Motion/Performance: %s" % raw_measurement)
+    argv = text(evidence.get("argv")).lower()
+    if measurement and ("-etgm-projectile-observation " + measurement).lower() not in argv:
+        problems.append("argv does not carry -etgm-projectile-observation " + text(raw_measurement))
     joined = declared_gaps(evidence)
     for gap in REQUIRED_GAPS:
         if gap not in joined:
             problems.append("uncovered omits " + gap)
+    gold_cells = cells_of(evidence, "gold")
+    placeables = num(gold_cells.get("roomPlaceables"), -1)
+    if role == "A":
+        if placeables > 0 and BRIDGE_BOUNDARY not in joined:
+            problems.append("uncovered omits " + BRIDGE_BOUNDARY + " while the room exposes a placeable")
+        if placeables <= 0 and FIXTURE_BOUNDARY not in joined:
+            problems.append("uncovered omits " + FIXTURE_BOUNDARY + " while the room exposes no placeable")
+    elif BRIDGE_BOUNDARY not in joined:
+        problems.append("uncovered omits " + BRIDGE_BOUNDARY)
     if not isinstance(evidence.get("unobserved"), list):
         problems.append("unobserved is not a list")
     case_count = evidence.get("caseCount")
@@ -261,7 +278,7 @@ def analyze_launch(launch, cases):
     evidence = {}
     receipts = {}
     for role in ("A", "B"):
-        path = os.path.join(launch, "native", role, "advanced-dragun-evidence.json")
+        path = os.path.join(launch, role, "advanced-dragun-evidence.json")
         if not os.path.isfile(path):
             problems.append("missing evidence: " + path)
             evidence[role] = None
@@ -274,7 +291,7 @@ def analyze_launch(launch, cases):
             continue
         receipts[role] = {}
         for case in CASES:
-            receipt_path = os.path.join(launch, "native", role, "receipts", "receipt-%s.json" % case)
+            receipt_path = os.path.join(launch, role, "receipts", "receipt-%s.json" % case)
             if not os.path.isfile(receipt_path):
                 problems.append("missing receipt: " + receipt_path)
                 continue

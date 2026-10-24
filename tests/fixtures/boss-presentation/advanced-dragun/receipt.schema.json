@@ -167,7 +167,7 @@
     "issue == 93; baby receipt testId == boss-presentation/baby-dragun-associated; gold/death receipt testId == boss-presentation/advanced-dragun-gold",
     "instanceId == boss-presentation-advanced-dragun",
     "arenaIdentityOk == true on both peers when the arena switch was used",
-    "uncovered contains UNCOVERED(product-gap:baby-dragun-merge-not-wired), UNCOVERED(product-gap:advanced-dragun-children-not-mirrored), UNCOVERED(product-gap:advanced-dragun-death-show-not-replayed), UNCOVERED(product-gap:client-boss-intro-gull-only) and UNCOVERED(fixture-no-dragun-room-placeable)",
+    "uncovered contains UNCOVERED(product-gap:baby-dragun-merge-not-wired), UNCOVERED(product-gap:advanced-dragun-children-not-mirrored), UNCOVERED(product-gap:advanced-dragun-death-show-not-replayed), UNCOVERED(product-gap:client-boss-intro-gull-only) and UNCOVERED(fixture:dragun-death-bridge-not-simulated) (or UNCOVERED(fixture:dragun-room-placeables-absent) when the room exposes none)",
     "measurement equals the -etgm-projectile-observation argv token (never inferred from the default)",
     "goldTriggerSource == driver: the fixture calls the public MaybeConvertToGold after the native baby conversion; the near-death Weak trigger itself belongs to #92 and is not claimed here",
     "status == NATIVE_OBSERVED_REVIEW_REQUIRED only when every recomputed rule passed",

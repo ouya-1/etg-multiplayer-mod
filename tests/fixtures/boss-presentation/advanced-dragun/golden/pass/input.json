@@ -28,7 +28,7 @@
       "UNCOVERED(product-gap:advanced-dragun-children-not-mirrored) -- golden",
       "UNCOVERED(product-gap:advanced-dragun-death-show-not-replayed) -- golden",
       "UNCOVERED(product-gap:client-boss-intro-gull-only) -- golden",
-      "UNCOVERED(fixture-no-dragun-room-placeable) -- golden"
+      "UNCOVERED(fixture:dragun-death-bridge-not-simulated) -- golden"
     ],
     "unobserved": [],
     "caseCells": {
@@ -83,7 +83,11 @@
         "roarDummyPresent": true,
         "goldPreApplied": true,
         "introRoomBoundByDriver": false,
-        "babyDisposed": true
+        "babyDisposed": true,
+        "roomPlaceables": 1,
+        "placeableCreatedByDriver": true,
+        "deathBridgeAvailable": false,
+        "cameraZoomMin": 0.75
       },
       "death": {
         "killed": true,
@@ -101,13 +105,15 @@
         "cameraRestored": true,
         "pitRestored": true,
         "bonesVfxDelta": 6,
-        "draGunKilled": false,
+        "draGunKilled": true,
         "bridgeExtended": false,
         "inputOverrideClearedByDriver": true,
         "preventPausingRestoredByDriver": true,
         "uiRestoredByDriver": true,
-        "roomPlaceableCount": 0,
-        "killCamTime": 16.5
+        "killCamTime": 16.5,
+        "roomPlaceables": 1,
+        "placeableCreatedByDriver": true,
+        "deathBridgeAvailable": false
       }
     },
     "caseOrder": [
@@ -151,7 +157,7 @@
       "UNCOVERED(product-gap:advanced-dragun-children-not-mirrored) -- golden",
       "UNCOVERED(product-gap:advanced-dragun-death-show-not-replayed) -- golden",
       "UNCOVERED(product-gap:client-boss-intro-gull-only) -- golden",
-      "UNCOVERED(fixture-no-dragun-room-placeable) -- golden"
+      "UNCOVERED(fixture:dragun-death-bridge-not-simulated) -- golden"
     ],
     "unobserved": [],
     "caseCells": {
