@@ -143,7 +143,7 @@ w2 另加的两项运行时正控（sisyphus 允许留批后，已实现且可�
 2. **产品层：本票 A 端原生事实全部通过**（10/10；别名、pitfall 0→16、对白非空、BossKillCam 0.5 见证、actor 消亡全部闭合）。
    B 端仍是产品缺口证据（0x70 无对话、死亡当帧移出 alive 表导致无 move/dodge/pitfall 回放），只记 UNCOVERED，既不作 PASS 也不作 FAIL。
 3. **性能轴：只发布不裁定**。Motion 单窗 A/B p50≈16.567/16.567 ms、p95≈16.567/17.446 ms、max=1314.89 ms（over50=1/over100=1，单个长帧）；
-   按「轨迹/表现与性能分开测量」，本窗不足以给性能结论，下一批若要性能轴另开窗。
+   按「轨迹/表现与性能分开测量」，本窗不足以给性能结论，**记 `UNCOVERED(performance-axis)`，不得引申为「性能无回归」**；下批若要 Performance 轴另开单窗。
 4. **部署：未部署、未 merge、未碰 Gitea**。候选 `4B41…1001` 仅经 runner 测试加载；`productAcceptance=false`、`issueClosureEligible=false`；
    清理已过 `tools/cleanup_gate.ps1` 干跑：`GATE=PASS expected=16 matched=16`、`DELETE_FILES=341 DELETE_BYTES=51123866`、`KEEP_FILES=16 KEEP_BYTES=170515`（等 sisyphus 点头才 `-Apply`）。
 
