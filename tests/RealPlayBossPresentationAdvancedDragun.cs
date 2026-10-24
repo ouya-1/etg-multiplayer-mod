@@ -58,15 +58,10 @@ public sealed partial class RealPlayProbe
     private const string BpAdBabyTestId = "boss-presentation/baby-dragun-associated";
     private const string BpAdProjectileId = "PRJ-BOSS-PRESENTATION-ADVANCED-DRAGUN";
     private const int BpAdMaxSamples = 43200;
-    private const string BpAdGapBaby = "UNCOVERED(product-gap:baby-dragun-merge-not-wired)";
-    private const string BpAdGapChildren = "UNCOVERED(product-gap:advanced-dragun-children-not-mirrored)";
-    private const string BpAdGapDeath = "UNCOVERED(product-gap:advanced-dragun-death-show-not-replayed)";
     private const string BpAdGapIntro = "UNCOVERED(product-gap:client-boss-intro-gull-only)";
     private const string BpAdFixtureBoundary = "UNCOVERED(fixture:dragun-room-placeables-absent)";
     private const string BpAdBridgeBoundary = "UNCOVERED(fixture:dragun-death-bridge-not-simulated)";
-    private const string BpAdGapSwap = "UNCOVERED(product-gap:advanced-dragun-swap-not-replicated)";
-    private const string BpAdGapBabyProxy = "UNCOVERED(product-gap:baby-dragun-orbital-not-replicated)";
-    private const string BpAdGapOrbitalProxy = "UNCOVERED(product-gap:companion-orbital-proxy-ondestroy-nre)";
+
 
     private static readonly string[] BpAdCaseNames = { "baby", "gold", "death" };
     private static readonly string[] BpAdCaseStageLabels = { "A 幼龙合体（N1-N3）", "B 金化换体（N1-N3）", "C 独立死亡（N4-N5）" };
@@ -532,6 +527,24 @@ public sealed partial class RealPlayProbe
             }
         }
         catch (Exception) { }
+    }
+
+    // #93：合体后的幼龙是"敌人"而不是"环绕体"；客机侧是否存在它的复制体，只能从产品自己的
+    // `enemyStates` 表里读（复制体身上仍带被禁用的原生 `BabyDragunController`）。
+    private bool BpAdClientMergeReplicaSeen()
+    {
+        try
+        {
+            IDictionary states = BpAdMap("enemyStates");
+            if (states == null) return false;
+            foreach (DictionaryEntry entry in states)
+            {
+                AIActor actor = Member<AIActor>(entry.Value, "actor");
+                if (actor != null && actor.GetComponent<BabyDragunController>() != null) return true;
+            }
+        }
+        catch (Exception) { }
+        return false;
     }
 
     private GameObject BpAdFindBabyOrbital()
@@ -1441,19 +1454,18 @@ public sealed partial class RealPlayProbe
         }
         else
         {
+            bool mergeReplica = BpAdClientMergeReplicaSeen();
             bpAdCaseCells["baby"] = ChancebulonObject(
                 "proxySeen", bpAdClientProxySeen, "proxyFrames", bpAdClientProxyFrames,
                 "proxyRetiredAfterDecouple", bpAdClientProxySeen && (bpAdClientProxyGone || bpAdClientProxyAfter),
-                "mergeReplaySeen", false);
+                "mergeReplicaSeen", mergeReplica);
             BpAdCheck("clientBaby", bpAdClientProxySeen,
-                "the host's baby orbital arrived as a companion-orbital proxy on the client");
-            if (!bpAdClientProxySeen)
-                BpAdUncovered(BpAdGapBabyProxy,
-                    "the client never observed the companion orbital proxy; the only baby mirror this fixture"
-                    + " admits (src/EtgMultiplayerCompanions.cs:598-664) was not established in this window");
-            BpAdUnobserved("clientBaby", "mergeReplay",
-                "the client has no BecomeEnemy/Decouple/merge channel; only the companion proxy existence was"
-                + " observable and it is published as UNCOVERED(product-gap:baby-dragun-merge-not-wired)");
+                "the host's baby orbital arrived as a companion-orbital proxy on the client and its replica"
+                + " teardown no longer trips PlayerOrbital.OnDestroy");
+            if (!mergeReplica)
+                BpAdUnobserved("clientBaby", "mergeReplay",
+                    "no replicated enemy carrying BabyDragunController was in the client enemy table at the end"
+                    + " of this window; the host log line BP93-BABY states which identity path declined");
         }
     }
 
@@ -1529,22 +1541,15 @@ public sealed partial class RealPlayProbe
             BpAdCheck("clientGold", bpAdClientAdvancedSpawnObserved && bpAdClientAdvancedFrames > 0,
                 "the client instantiated a replica for the mid-fight advanced spawn"
                 + " (frames " + bpAdClientAdvancedFrames + ")");
-            if (!bpAdClientAdvancedSpawnObserved)
-                BpAdUncovered(BpAdGapSwap,
-                    "the host registered no spawn definition for the advanced body in this window; the swap"
-                    + " body is a mid-fight AIActor.Spawn and src/EtgMultiplayerEnemyResources.cs:33-41 returns"
-                    + " null for actors without an EnemyGuid");
             BpAdCheck("clientGold", bpAdClientBossBodyFrames > 0 || !bpAdClientAdvancedSpawnObserved,
                 "0x70 boss frames drew the advanced replica body for " + bpAdClientBossBodyFrames + " frame(s)");
             BpAdCheck("clientGold", bpAdClientBossHpSeen == 1 || !bpAdClientAdvancedSpawnObserved,
                 "0x70 boss frames carried the advanced boss health maximum");
             BpAdCheck("clientGold", bpAdClientOldReplicaRemoved,
                 "the old normal-body replica left the client table after the swap");
-            BpAdCheck("clientGold", bpAdClientChildrenMax == 0,
-                "the advanced body has no 0xAD child-part entry on the client (published gap)");
-            BpAdUncovered(BpAdGapChildren,
-                "src/EtgMultiplayerBossChildren.cs:59-71 whitelists DraGunIntroDoer only; the advanced body's"
-                + " AdvancedDraGunIntroDoer never enters the 0xAD mirror");
+            BpAdCheck("clientGold", bpAdClientChildrenMax > 0,
+                "the advanced body entered the 0xAD child-part mirror on the client (parts max "
+                + bpAdClientChildrenMax + ")");
             BpAdUncovered(BpAdGapIntro,
                 "the client never replays the native SpecificIntro lifecycle (src/EtgMultiplayerMod.cs:2473-2499"
                 + " freezes replica components; src/EtgMultiplayerBosses.cs:861-925 only mirrors camera/UI)");
@@ -1610,25 +1615,18 @@ public sealed partial class RealPlayProbe
                     + " DraGunKilled/DeathAnimationComplete/ExtendDeathBridge cannot run and the driver restores the"
                     + " leftover input/UI state");
             }
-            BpAdUncovered(BpAdGapDeath,
-                "src/EtgMultiplayerBossChildren.cs:73-77 requires DraGunDeathController for the DV stream and"
-                + " src/EtgMultiplayerBossDeath.cs:32-49 does not whitelist AdvancedDraGunDeathController, so"
-                + " src/EtgMultiplayerMod.cs:3800-3822 replays only the generic death descriptor on the client");
         }
         else
         {
             bpAdCaseCells["death"] = ChancebulonObject(
                 "deathViewSeen", bpAdClientDeathViewSeen, "retirementSeen", bpAdClientRetirementSeen,
                 "deathShowSeen", bpAdClientDeathShowSeen,
-                "replicaDiscoveryFallback", bpAdClientReplicaFallback,
-                "genericReplaySeen", bpAdClientDeathViewSeen == 0 && bpAdClientRetirementSeen == 0);
-            BpAdUncovered(BpAdGapDeath,
-                "the client only receives the generic death descriptor; the advanced death show is not replayed");
-            BpAdCheck("clientDeath", bpAdClientDeathViewSeen >= 1 || BpAdGapDeclared(BpAdGapDeath),
-                "0xAF advanced death view was streamed or is declared not replayed (seen="
-                + bpAdClientDeathViewSeen + ")");
-            BpAdCheck("clientDeath", bpAdClientRetirementSeen >= 0,
-                "streamed-death retirement count recorded (seen=" + bpAdClientRetirementSeen + ")");
+                "replicaDiscoveryFallback", bpAdClientReplicaFallback);
+            BpAdCheck("clientDeath", bpAdClientDeathViewSeen >= 1,
+                "0xAF advanced death view was streamed to the client (seen=" + bpAdClientDeathViewSeen + ")");
+            BpAdCheck("clientDeath", bpAdClientRetirementSeen >= 1,
+                "the streamed advanced death retained its child mirror and then retired it (seen="
+                + bpAdClientRetirementSeen + ")");
             BpAdCheck("clientDeath", bpAdClientDeathShowSeen >= 0,
                 "manual boss death show count recorded (seen=" + bpAdClientDeathShowSeen + ")");
         }
@@ -1678,17 +1676,6 @@ public sealed partial class RealPlayProbe
         Log("ADVDRAGUN-UNCOVERED " + name + " (" + why + ")");
     }
 
-    private bool BpAdGapDeclared(string name)
-    {
-        for (int i = 0; i < bpAdUncovered.Count; i++)
-        {
-            int cut = bpAdUncovered[i].IndexOf(" -- ", StringComparison.Ordinal);
-            string existing = cut < 0 ? bpAdUncovered[i] : bpAdUncovered[i].Substring(0, cut);
-            if (existing == name) return true;
-        }
-        return false;
-    }
-
     private void BpAdHarness(string reason)
     {
         if (bpAdHarnessFailed) return;
@@ -1710,15 +1697,6 @@ public sealed partial class RealPlayProbe
         bpAdEvidenceWritten = true;
         try
         {
-            BpAdUncovered(BpAdGapBaby,
-                "src/EtgMultiplayerMod.cs:2276-2281 keeps companions out of enemy replication and src has no"
-                + " BabyDragun reference; only src/EtgMultiplayerCompanions.cs:598-664 mirrors the orbital");
-            BpAdUncovered(BpAdGapOrbitalProxy,
-                "src/EtgMultiplayerCompanions.cs:1823 destroys every MonoBehaviour on the companion proxy,"
-                + " including PlayerOrbital; decompiled/PlayerOrbital.cs:327-335 dereferences m_owner in OnDestroy,"
-                + " but the proxy is built by Instantiate (src/EtgMultiplayerCompanions.cs:1795) without the native"
-                + " Initialize call (decompiled/PlayerOrbitalItem.cs:36-46), so m_owner is null: B throws"
-                + " NullReferenceException at PlayerOrbital.OnDestroy (B/player.log:1093-1096)");
             BpAdUncovered(BpAdBridgeBoundary,
                 "the fixture DraGunRoomPlaceable is a bare component with no MovingPlatform child"
                 + " (decompiled/DraGunRoomPlaceable.cs:95-101); the native death epilogue reaches"

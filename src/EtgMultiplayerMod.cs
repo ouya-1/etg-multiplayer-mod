@@ -2314,6 +2314,8 @@ namespace EtgMultiplayer
 
                 string guid = EnemyResourceIdentity(actor);
                 if (string.IsNullOrEmpty(guid)) return;
+                // #93：金化换体先 Spawn 高级体再 Destroy 旧体（decompiled/DraGunController.cs:506,510），旧体不是战死。
+                if (IsAdvancedDragunActor(actor)) MarkReplacedDragunBodiesSilentRetired(actor);
                 foreach (KeyValuePair<int, EnemyState> existing in enemyStates)
                     if (existing.Value.actor == actor && existing.Value.floor == hostFloorCounter)
                     {

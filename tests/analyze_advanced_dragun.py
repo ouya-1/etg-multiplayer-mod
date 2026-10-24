@@ -37,7 +37,11 @@ BRIDGE_BOUNDARY = "UNCOVERED(fixture:dragun-death-bridge-not-simulated)"
 GAP_SWAP = "UNCOVERED(product-gap:advanced-dragun-swap-not-replicated)"
 GAP_BABY_PROXY = "UNCOVERED(product-gap:baby-dragun-orbital-not-replicated)"
 GAP_ORBITAL_PROXY = "UNCOVERED(product-gap:companion-orbital-proxy-ondestroy-nre)"
-REQUIRED_GAPS = (GAP_BABY, GAP_CHILDREN, GAP_DEATH, GAP_INTRO, GAP_ORBITAL_PROXY)
+# #93：产品侧闭合了换体/子件镜像/死亡视图/环绕体拆除四条缺口后，分析器只许保留仍然成立的全局边界。
+# 入场回放（client-boss-intro-gull-only）不在本票范围内，因此它是唯一仍然必须出现的缺口声明；
+# 其余四个缺口一旦被声明，就说明产品侧回归（换体身份/子件镜像/DV 通道/OnDestroy 守卫），必须判为问题。
+REQUIRED_GAPS = (GAP_INTRO,)
+FORBIDDEN_GAPS = (GAP_BABY, GAP_CHILDREN, GAP_DEATH, GAP_ORBITAL_PROXY)
 EXPECTED_TEST_ID = "boss-presentation/advanced-dragun-gold"
 EXPECTED_BABY_TEST_ID = "boss-presentation/baby-dragun-associated"
 EXPECTED_INSTANCE = "boss-presentation-advanced-dragun"
@@ -117,9 +121,8 @@ def rules_baby(role, c, evidence):
             rule("parentHeartBound", truth(c.get("parentHeartBound"))),
             rule("enemyFrames>0", num(c.get("enemyFrames"), 0) > 0),
         ]
+    # #93：环绕体拆除的 NRE 已由产品守卫修掉，客机必须真的看到复制体，不允许再用"缺口声明"顶替观测。
     seen = truth(c.get("proxySeen"))
-    if not seen:
-        return [rule("client baby orbital proxy observed or declared gap", gap_declared(evidence, GAP_BABY_PROXY))]
     return [
         rule("proxySeen", seen),
         rule("proxyFrames>0", num(c.get("proxyFrames"), 0) > 0),
@@ -147,19 +150,16 @@ def rules_gold(role, c, evidence):
             rule("roomPlaceables>0", num(c.get("roomPlaceables"), -1) > 0),
             rule("babyDisposed", truth(c.get("babyDisposed"))),
         ]
+    # #93：高级体身份（etgm-dragun-advanced）与子件镜像（AdvancedDraGunIntroDoer）已接进产品，
+    # 客机必须真的建出高级体并让它进 0xAD，不允许缺口顶替。
     observed = truth(c.get("advancedSpawnObserved"))
-    if not observed:
-        return [
-            rule("oldReplicaRemoved", truth(c.get("oldReplicaRemoved"))),
-            rule("advanced spawn observed or declared gap", gap_declared(evidence, GAP_SWAP)),
-        ]
     return [
         rule("advancedSpawnObserved", observed),
         rule("newReplicaFrames>0", num(c.get("newReplicaFrames"), 0) > 0),
         rule("newReplicaBodyFrames>0", num(c.get("newReplicaBodyFrames"), 0) > 0),
         rule("newReplicaHpSeen", truth(c.get("newReplicaHpSeen"))),
         rule("oldReplicaRemoved", truth(c.get("oldReplicaRemoved"))),
-        rule("advancedChildrenParts==0 (declared gap)", num(c.get("advancedChildrenParts"), -1) == 0),
+        rule("advancedChildrenParts>0", num(c.get("advancedChildrenParts"), 0) > 0),
         rule("introDummiesSeen==false (declared gap)", truth(c.get("introDummiesSeen")) is False),
     ]
 
@@ -185,10 +185,11 @@ def rules_death(role, c, evidence):
                  (not truth(c.get("bridgeExtended"))) if num(c.get("roomPlaceables"), -1) > 0
                  else (not truth(c.get("bridgeExtended")))),
         ]
+    # #93：高级死亡走既有 DV 通道（0x02 + 0xAD 子件镜像 + 0xAF 死亡视图），
+    # 客机必须真的收到死亡视图并看到镜像保留/退休，不允许缺口顶替。
     return [
-        rule("0xAF death view streamed or declared not replayed",
-             num(c.get("deathViewSeen"), -1) >= 1 or gap_declared(evidence, GAP_DEATH)),
-        rule("retirement count recorded", num(c.get("retirementSeen"), -1) >= 0),
+        rule("0xAF death view streamed", num(c.get("deathViewSeen"), -1) >= 1),
+        rule("retirement count recorded>0", num(c.get("retirementSeen"), -1) >= 1),
         rule("deathShow count recorded", num(c.get("deathShowSeen"), -1) >= 0),
     ]
 
@@ -234,6 +235,10 @@ def common_problems(evidence, role):
     for gap in REQUIRED_GAPS:
         if gap not in joined:
             problems.append("uncovered omits " + gap)
+    # #93：已闭合的产品缺口再出现，说明产品侧回归，必须当成问题而不是"允许的缺口声明"。
+    for gap in FORBIDDEN_GAPS:
+        if gap in joined:
+            problems.append("uncovered declares a closed product gap: " + gap)
     gold_cells = cells_of(evidence, "gold")
     placeables = num(gold_cells.get("roomPlaceables"), -1)
     if role == "A":

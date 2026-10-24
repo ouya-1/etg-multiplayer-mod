@@ -65,15 +65,27 @@ namespace EtgMultiplayer
                 || actor.EnemyGuid == "5e0af7f7d9de4755a68d2fd3bbc15df4"
                 || actor.GetComponent<BossDoorMimicIntroDoer>() != null
                 || actor.GetComponent<DraGunIntroDoer>() != null
+                // #93：高级枪龙的入场/死亡控制器是另两个类型（`AdvancedDraGunIntroDoer` /
+                // `AdvancedDraGunDeathController`，`decompiled/AdvancedDraGunIntroDoer.cs:7`、
+                // `decompiled/AdvancedDraGunDeathController.cs`）。高级体的 RoarDummy、双臂、
+                // 头、IntroDummy(baby/vfx) 都是这些预制体上的子精灵，不纳入镜像的话客机从入场
+                // 起就缺这些子件，死亡演出也无精灵可放。
+                || actor.GetComponent<AdvancedDraGunIntroDoer>() != null
                 || actor.GetComponent<HighPriestIntroDoer>() != null
                 || actor.GetComponent<TankTreaderController>() != null
                 || actor.GetComponent<BossStatueController>() != null);
         }
 
+        // #93：高级体与普通体只差"预制体自带哪一个死亡控制器"——普通枪龙是
+        // `DraGunDeathController`，高级枪龙是 `AdvancedDraGunDeathController`；金化/裂纹材质
+        // 仍由同一个 `DragunCracktonMap` 提供（`decompiled/DragunCracktonMap.cs:100-154`）。
+        // 判据因此收紧成"有 crack 图集 + 有本族死亡控制器"，两条腿都取自预制体，不新增协议：
+        // 高级体走的是和普通枪龙同一条 0xAD 子件镜像 + 死亡视图/退休通道。
         private static bool HasStreamedBossDeath(AIActor actor)
         {
-            return actor != null && actor.GetComponent<DraGunDeathController>() != null
-                && actor.GetComponent<DragunCracktonMap>() != null;
+            if (actor == null || actor.GetComponent<DragunCracktonMap>() == null) return false;
+            return actor.GetComponent<DraGunDeathController>() != null
+                || actor.GetComponent<AdvancedDraGunDeathController>() != null;
         }
 
         private bool TryRetainStreamedBossTerminal(int id, AIActor actor, byte flags)
@@ -109,7 +121,8 @@ namespace EtgMultiplayer
             if (replica && bossChildrenFrames.TryGetValue(id, out frame)
                 && frame.packet != null && frame.packet[6] == 0)
                 retirement.lifetime.AcceptFrame(Time.unscaledTime, false);
-            LogBoth("boss children death retained id=" + id + " replica=" + replica);
+            LogBoth("boss children death retained id=" + id + " replica=" + replica
+                + " advanced=" + (actor.GetComponent<AdvancedDraGunDeathController>() != null ? 1 : 0));
             return true;
         }
 

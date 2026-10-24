@@ -65,14 +65,12 @@
         "enemyFrames>0"
       ],
       "client_rules": [
-        "client baby orbital proxy observed or declared gap",
+        "client baby orbital proxy observed (no gap substitution; the replica teardown guard is product code)",
         "proxySeen",
         "proxyFrames>0",
         "proxyRetiredAfterDecouple"
       ],
-      "uncovered_when_absent": [
-        "UNCOVERED(product-gap:baby-dragun-orbital-not-replicated)"
-      ]
+      "uncovered_when_absent": []
     },
     {
       "case": "gold",
@@ -141,13 +139,11 @@
         "newReplicaBodyFrames>0",
         "newReplicaHpSeen",
         "oldReplicaRemoved",
-        "advancedChildrenParts==0 (declared gap)",
-        "introDummiesSeen==false (declared gap)",
-        "advanced spawn observed or declared gap"
+        "advancedChildrenParts>0",
+        "introDummiesSeen==false (declared gap: client-boss-intro-gull-only)",
+        "advancedSpawnObserved (no gap substitution)"
       ],
-      "uncovered_when_absent": [
-        "UNCOVERED(product-gap:advanced-dragun-swap-not-replicated)"
-      ]
+      "uncovered_when_absent": []
     },
     {
       "case": "death",
@@ -200,19 +196,21 @@
         "not bridgeExtended"
       ],
       "client_rules": [
-        "deathViewSeen==0",
-        "retirementSeen==0",
-        "deathShowSeen==0"
+        "deathViewSeen>=1",
+        "retirementSeen>=1",
+        "deathShowSeen>=0"
       ],
       "uncovered_when_absent": []
     }
   ],
   "uncovered_required": [
+    "UNCOVERED(product-gap:client-boss-intro-gull-only)",
+    "UNCOVERED(fixture:dragun-death-bridge-not-simulated)"
+  ],
+  "uncovered_forbidden": [
     "UNCOVERED(product-gap:baby-dragun-merge-not-wired)",
     "UNCOVERED(product-gap:advanced-dragun-children-not-mirrored)",
     "UNCOVERED(product-gap:advanced-dragun-death-show-not-replayed)",
-    "UNCOVERED(product-gap:client-boss-intro-gull-only)",
-    "UNCOVERED(fixture:dragun-death-bridge-not-simulated)",
     "UNCOVERED(product-gap:companion-orbital-proxy-ondestroy-nre)"
   ],
   "invariants": [
@@ -222,7 +220,7 @@
     "arenaIdentityOk == true on both peers",
     "fixtureHealth == 100 and fixtureHealthNoRefill == true",
     "measurement(A) == measurement(B) and equals the -etgm-projectile-observation argv token",
-    "both evidence headers list the five required UNCOVERED declarations",
+    "both evidence headers list the required UNCOVERED declarations (only the intro and fixture boundaries remain; the four closed product gaps must not be declared)",
     "goldTriggerSource == driver (the near-death weak trigger belongs to #92)",
     "status == NATIVE_OBSERVED_REVIEW_REQUIRED only when every recomputed rule passes",
     "productAcceptance == false and issueClosureEligible == false"
