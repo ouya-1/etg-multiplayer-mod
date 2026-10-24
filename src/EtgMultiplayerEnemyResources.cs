@@ -24,9 +24,11 @@ namespace EtgMultiplayer
         private const string OrbitalItemResourcePrefix = "etgm-orbital-item:";
 
         // 解析缓存：预制体是全局资源，一局只解析一次；失败留计数与一次日志，不刷屏。
-        private AIActor advancedDragunPrefabResolved;
-        private int advancedDragunResolveAttempts;
-        private int advancedDragunResolveMisses;
+        // #93 修复 CS0120：解析入口由 static 的 ResolveEnemyResourcePrefab 调用，缓存字段必须是 static ——
+        // 预制体本身是进程级资源，'同一 prefab 只解析一次' 的语义不变。
+        private static AIActor advancedDragunPrefabResolved;
+        private static int advancedDragunResolveAttempts;
+        private static int advancedDragunResolveMisses;
         private int prefabIdentityRegistrations;
         private int prefabIdentityResolveMisses;
 
@@ -99,7 +101,7 @@ namespace EtgMultiplayer
         // `AdvancedDraGunPrefab` —— 这正是原生 spawn 高级体时用的同一个字段；复制体的组件只是被
         // 禁用（`EtgMultiplayerMod.cs` 的复制体循环 `mb.enabled = false`），序列化引用仍在。②兜底
         // 才枚举 EnemyDatabase 条目（首次会把敌人预制体全加载，只在 ① 失败时走一次）。
-        private AIActor ResolveAdvancedDragunPrefab()
+        private static AIActor ResolveAdvancedDragunPrefab()
         {
             if (advancedDragunPrefabResolved != null) return advancedDragunPrefabResolved;
             advancedDragunResolveAttempts++;
@@ -111,7 +113,7 @@ namespace EtgMultiplayer
                     DraGunController controller = live[i];
                     if (controller == null || controller.isAdvanced || controller.AdvancedDraGunPrefab == null) continue;
                     advancedDragunPrefabResolved = controller.AdvancedDraGunPrefab;
-                    LogBoth("advanced dragun prefab resolved from live body " + controller.gameObject.name
+                    LogAdvancedDragunResolve("advanced dragun prefab resolved from live body " + controller.gameObject.name
                         + " (attempt " + advancedDragunResolveAttempts + ")");
                     return advancedDragunPrefabResolved;
                 }
@@ -127,7 +129,7 @@ namespace EtgMultiplayer
                         DraGunController controller = prefab.GetComponent<DraGunController>();
                         if (controller == null || controller.isAdvanced || controller.AdvancedDraGunPrefab == null) continue;
                         advancedDragunPrefabResolved = controller.AdvancedDraGunPrefab;
-                        LogBoth("advanced dragun prefab resolved from EnemyDatabase entry " + entries[i].name
+                        LogAdvancedDragunResolve("advanced dragun prefab resolved from EnemyDatabase entry " + entries[i].name
                             + " (attempt " + advancedDragunResolveAttempts + ")");
                         return advancedDragunPrefabResolved;
                     }
@@ -135,13 +137,23 @@ namespace EtgMultiplayer
             }
             catch (Exception error)
             {
-                LogBoth("advanced dragun prefab resolve failed: " + error.Message);
+                LogAdvancedDragunResolve("advanced dragun prefab resolve failed: " + error.Message);
             }
             advancedDragunResolveMisses++;
             if (advancedDragunResolveMisses <= 3)
-                LogBoth("advanced dragun prefab unresolved (attempt " + advancedDragunResolveAttempts
+                LogAdvancedDragunResolve("advanced dragun prefab unresolved (attempt " + advancedDragunResolveAttempts
                     + " misses " + advancedDragunResolveMisses + ")");
             return null;
+        }
+
+        // #93：静态解析路径不能直接调实例方法 LogBoth。Instance 是同一个 partial class 的公开静态字段
+        // （EtgMultiplayerMod.cs:916），拿到它再走原有日志出口；实例还没建就静默，不新增日志通道、
+        // 不放宽原有刷屏策略（失败日志仍有 <=3 次上限）。
+        private static void LogAdvancedDragunResolve(string message)
+        {
+            EtgMultiplayerPlugin plugin = EtgMultiplayerPlugin.Instance;
+            if (plugin == null) return;
+            plugin.LogBoth(message);
         }
 
         // #93：原生 `ConvertToGold` 先 Spawn 高级体、再 `Object.Destroy` 旧体

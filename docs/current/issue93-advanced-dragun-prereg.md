@@ -325,7 +325,8 @@ EXIT=3
 | v1 | `3e88544` | 产品件 4 个 src（复制体拆除守卫 / 幼龙合体登记 / 换体身份 / DV 死亡通道 + Mod.cs 2 行）、`tests/RealPlayBossPresentationAdvancedDragun.cs`、★7 `analyze_advanced_dragun.py`、★8 `cases.json`、PREREG 初稿 | 是（进 patchHash） |
 | v2 | `90618cb` | **goldens 受控修订**：删四条已闭合缺口声明、新增 `golden/forbidden-closed-gap` 负控、`pass` 标 SYNTHETIC(not-a-run)；分析器把「结构自检」与「正控覆盖」分成两类结论（结构通过/正控未覆盖时退出码 3） | 是（fixtures + analyzer） |
 | v3 | `4d02466` | docs-only：路线已批准（第 6 层放宽通道，合规门 v2），撤销 `UNCOVERED(route:no-elevator-path)`，写入存档纪律 | 否 |
-| v4 | 本条 | docs-only：修 mino 审出的自相矛盾 —— §2②-8、§1③、§7 三处补「goldens 受控修改」指向；新增本节变更记录 | 否 |
+| v4 | `c09abd9` | docs-only：修 mino 审出的自相矛盾 —— §2②-8、§1③、§7 三处补「goldens 受控修改」指向；新增本节变更记录 | 否 |
+| v5 | 本条 | **修 compile 门失败 CS0120**（见下）：`ResolveAdvancedDragunPrefab` 及其三个缓存字段改 `static`，新增静态日志桥；主线索引进 `c09abd9` 后主线上 `build_and_run.ps1 -BuildOnly` 报错、由 Gate G1 抓出 | 是（src） |
 
 **goldens 修订的批准口径（以本节为准）**：sisyphus/Lead 批准，范围只有三件 ——
 ①删掉四条**已被产品代码闭合**的缺口声明（`baby-dragun-merge-not-wired` / `advanced-dragun-children-not-mirrored` /
@@ -335,5 +336,23 @@ EXIT=3
 **观测值零改动**：三处客机观测格保持原值 `advancedChildrenParts=0` / `deathViewSeen=0` / `retirementSeen=0`；
 先前"改成 3/2/2"的许可已由 Lead 撤回并已回滚，从未入库。
 
-**明确一条**：`src/tests` 自 `90618cb` 起**零改动**；v3/v4 只动 `docs/current/issue93-advanced-dragun-prereg.md`，
-所以 patchHash8 仍是 `82c02058`（patch 66002 B）。
+**v5 修复记录（编译门失败 CS0120）**
+
+- 现象：主线 `HEAD=c09abd9` 上 `build_and_run.ps1 -BuildOnly` 报
+  `src/EtgMultiplayerEnemyResources.cs(87,70): error CS0120: 非静态字段、方法或属性 EtgMultiplayer.EtgMultiplayerPlugin.ResolveAdvancedDragunPrefab() 要求对象引用`（关联位置 `:102`）。
+- 根因（诚实记）：实现阶段本线没有编译验证（冻结期 + G1 旧口径），`ResolveEnemyResourcePrefab` 是 `static`（`:82`），
+  却在 `:87` 调用了实例方法 `ResolveAdvancedDragunPrefab`（`:102`，依赖实例缓存字段 `:27-:29`）。同类里 `ResolveOrbitalItemPrefab`（`:176`）本来就是 `static`，
+  所以只有高级体这一支坏了 —— 这是**我漏做的静态/实例签名核对**，不是口径问题。
+- 修法：把 `ResolveAdvancedDragunPrefab()` 与三个缓存字段 `advancedDragunPrefabResolved` / `advancedDragunResolveAttempts` / `advancedDragunResolveMisses` 改为 `static`。
+  理由：解析入口本身就是 static（调用方含 Harmony 静态后缀，例如 `src/EtgMultiplayerRocketSync.cs:264` 所在的静态 `NetworkRocketDiePostfix`），
+  而预制体是**进程级资源**、本类实例是进程级单例（`public static EtgMultiplayerPlugin Instance`，`src/EtgMultiplayerMod.cs:916`），
+  所以缓存从实例级提到 static 后「同一 prefab 只解析一次、失败 ≤3 次日志」的语义**完全等价**；没有改 `:87` 的调用语义，也没有去掉 `EnemyDatabase` 兜底逻辑。
+- 附带：静态路径不能直接调实例方法 `LogBoth`，因此新增 `private static void LogAdvancedDragunResolve(string)`，经 `EtgMultiplayerPlugin.Instance` 走**原有日志出口**
+  （实例未建时静默），不新增日志通道、不放宽刷屏上限。
+- 自检：修完对 4 个改动文件做了静态/实例签名逐条核对（静态上下文里出现的成员：`Instance`(public static field)、`LogBoth`(经实例)、
+  `EnemyResourceIdentity`/`IsAdvancedDragunActor`/`FindStatueResourcePart`/`IsStatuePartName`/`ResolveOrbitalItemPrefab`/`LogAdvancedDragunResolve`(均 static)、
+  `EnemyDatabase.HasInstance`/`Entry.GetPrefab<T>`、`PickupObjectDatabase.GetById`(static)、`DraGunController.isAdvanced`/`AdvancedDraGunPrefab`(对象实例成员)），
+  并按 G1' 新规则在**游戏根同级** detached worktree 上跑合并前编译门（读数另附）。
+
+**明确一条**：`src/tests` 自 `v5` 起再次变更（仅 `src/EtgMultiplayerEnemyResources.cs` 一个文件）；
+patchHash8 因此从 `82c02058` 变成新值，需 minos 重签。
