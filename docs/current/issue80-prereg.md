@@ -692,3 +692,47 @@ Lead 的 7 条 gate 要求原生证据只能来自"自建 `tests/fixtures/boss-p
 - **收单形态：卡住了（BLOCKED）** —— `BLOCKED(native-window:frozen-until-GO)`。结构上可达（合规 fixture、route v2、离线门、观察器全在），缺的是**判定窗执行**与 `#317` 依赖。
 - 窗开后的两条出口：①P0 全 PASS + UNCOVERED 归属齐全 ⇒ 转「通过关闭」；②窗口出产品失败读数（属产品问题）⇒ 转「退回修正」，保持 open 回 lane 修。
 - 自检记录：本节写入前的离线门读数 = `OBSERVATION-GATE-CHECKS checked=20 failed=[]`、`OBSERVATION-GATE-PASS checked=12 failed=[]`、`static-gate PASS checks 28`、`SELFTEST-PASS positives=2 negatives=20`、`COMPILE_ONLY_SOURCES=133 / FIXTURE_INCLUDED=True / compile_errors=0`。
+
+### 11.4 存档保护豁免 vs 推进存档（语义区分，2026-10-25 窗中止复盘）
+
+- `SaveProtectionWaived` ＝「**本次运行是否豁免存档保护**」（隔离/保护开关）：真实启动必须显式 `$true`，且与 `UserAuthorizedLive=$true` 同真；否则 `Assert-ProbeLaunchMode` 落到 `Assert-ProbeNativeStorageLaunch` 并抛 `NATIVE_STORAGE_ISOLATION_UNVERIFIED`（gull 曾因把前者绑到后者而 0.6 s 中止）。
+- `route.saveAdvance` ＝「**该夹具是否推进存档**」（审计元数据）：本票 `false`，由 `static-gate` 的 `route-save-advance-false` 断言。
+- **不得互相推导**：wrapper 里写 `SaveProtectionWaived = ($config.route.saveAdvance -eq $true)` 是错的（会恒 false）。
+
+### 11.5 收据结论词表（sisyphus 2026-10-25 定，全线一致）
+
+1. 相位确实没发生 ⇒ `unobserved(phase-absent:<原因>)`。
+2. 相位发生了但**没有量具** ⇒ `unobserved(gauge-missing:<field>)`，并在报告末尾单列「量具缺陷清单」（字段 / 缺什么 / 由哪张票补）。
+3. `not-implemented` 字样 ⇒ **直接判红**（产品没实现冒充证据，与量具没做不是一类）。
+4. 布尔字段（如 `introSeen`）**永不单独支撑 `match`**，只作交叉核对。
+5. 若 N1 整条只剩布尔 ⇒ 整条记 `INCOMPLETE(量具缺陷:client-intro-per-field-gauge-missing)`，**不判红**（判红针对产品行为）。
+
+### 11.6 启动门前置断言逐条对照（gull wrapper，2026-10-25，逐条核过）
+
+| 断言（出处） | 本 wrapper 取值 | 结果 |
+| --- | --- | --- |
+| `go_precheck` flags（`tools/go_precheck.ps1:39-41`） | 不传 `-Flags`，用默认 `LaunchGame,UserAuthorizedLive,SaveProtectionWaived` | 放行 |
+| candidate（`:44-49`） | `-Candidate` = GO DLL，存在（4,472,832 B） | 放行 |
+| candidate-sha（`:50-52`） | 不传 `-CandidateSha` | 跳过 |
+| out-exists（`:55`） | `-Out` 由 wrapper 先判「必须不存在」 | 放行 |
+| wrapper（`:58-61`） | `$PSCommandPath` 存在 | 放行 |
+| argv-param（`:62-73`） | argv 8 名 = `param()` 8 名（含 `RoutePlan`） | 放行（本次修） |
+| argv-preview（`:79-81`） | 预览临时文件已写 | 放行 |
+| argv-mode-conflict（`:88-94`） | preview 含 `-BossRoomEntry` + `floorProgressionSwitches=(none)`、无 `etgm-floor-progression` | 放行（`bossRoomEntry=True floorProgression=False`） |
+| argv-mode（`:95`） | 场景模式存在 | 放行 |
+| argv-mode（`:96`） | `-Argv` 不含 `BossRoomEntry` | 跳过 |
+| case-scope（`:100-103`） | 不传 `-SuiteParts` | 跳过 |
+| layout（`:108-110`） | 不传 `-AnalysisDir` | 跳过 |
+| patch-diff / patch-hash / patch-bytes（`:118-129`） | 不传 `-PatchBase/-PatchHead` | 跳过 |
+| file-sha-map（`:133-134`） | 不传 `-FileShaMap` | 跳过 |
+| file-sha-format（`:144-146`） | 10 条 `path=sha256` | 放行 |
+| file-sha（`:148-152`） | 10 个文件存在且哈希一致；**已传 `-RepoRoot`** 消除 cwd 依赖 | 放行 |
+| `Assert-ProbeLaunchMode:4`（`tests/ProbeAuthorizedLive.ps1`） | `UserAuthorizedLive=true` 且 `LaunchRequested=true` | 放行（条件不成立） |
+| `Assert-ProbeLaunchMode:5-8` | `SaveProtectionWaived=true` + `LaunchRequested=true` + `UserAuthorizedLive=true` | **在 :7 `return`，不进 native-storage 断言** |
+| `Assert-ProbeNativeStorageLaunch`（`tests/ProbeRunRules.ps1:5-13`） | 因上一条 return 不执行；若曾执行则抛 `NATIVE_STORAGE_ISOLATION_UNVERIFIED` | 放行（本次修复点） |
+| runner `:167`（`UserAuthorizedLive` 需 `LaunchGame`） | 两者皆 true | 放行 |
+| runner `:170`（豁免需 `UserAuthorizedLive`） | true | 放行 |
+| runner `:174`（`AllowSaveAdvance` 需 fixture source） | 不传 `AllowSaveAdvance` | 跳过 |
+| runner `:353`（已存在 EtG 进程即拒） | 运行期条件：窗时要求无 EtG 进程 | 由执行方保证 |
+| runner `:1159`（`Assert-ProbeLaunchMode`） | 见上三条 | 放行 |
+| runner `:1168`（`-not LaunchGame` ⇒ `COMPILE-ONLY NOT LAUNCHED`） | 窗时 `LaunchGame=true` | 继续启动 |
