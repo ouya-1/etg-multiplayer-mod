@@ -203,5 +203,21 @@ gob3e1c 结论：`caseFilterRaw/caseIds`、失败 `criteria-A/B.json`、visibili
 3. **同帧验证进房**：`WarpToPoint(bossRoom.area.UnitCenter)` → 下一帧要求 `player.CurrentRoom==bossRoom` **且** `visibility != OBSCURED`，否则 `INVALID(visibility:prime-warp-failed:<frame/room/pos/visibility/inBossRoom/introPhases/before>)`；通过后仍走 `ConnectedRoom` 传出门并记 `prime leave`。
 4. **criteria 落角色树**：`<out>/A/criteria-A.json`、`<out>/B/criteria-B.json`（canonical direct 布局，不再写 out 根）。
 5. **analyzer `resolve_role_dir`**：`tests/analyze_boss_restore.py` 新增 `resolve_role_dir(root, role="A")`（direct 优先、`<root>/native/<role>` 兜底），`receipt_base` 与各 `cycles` 读取点改用它。
-- C7 离线门：AST `PS_AST_ERRORS=0`（12,307 tokens）；analyzer `--self-test SELFTEST OK contractSchema=1 cases=3 suitePartsMin=3`；`-CompileOnly exit=0 psParseErrors=0`、fixture DLL `A01129FE…` / 90,112 B（源码 fixture `BF206412…`、runner `D828B530…`、analyzer `51C3DE86…`）；DryRun `DRY_RUN_NOT_LAUNCHED / dual-process / repeats=3 / perCasePorts=[19441] / argvByCase[0].caseId=intro-off / etgProcesses=0`。
+
+### 10.6 C8（boss 门集合握手入场；Lead 2026-10-24 `C8-GO`）
+
+gob3e1c/gob3e1d 的 `visibility=OBSCURED` 不是夹具时序问题，而是**产品硬门**：
+- `src/EtgMultiplayerBossAssembly.cs` `BossRoomEntryPrefix`（:155-165）：`WarpToPoint` 只改 body，原生 PlayerEnter 后到的一帧要初始化 visibility/AI；`gate.phase != 2` 且 token 不匹配时前缀直接挡下 ⇒ 传送进 boss 房永远 `OBSCURED`。
+- `BossAssemblyDoorPrefix`（:197-211）：`phase < 2` 时 boss 门 proximity Update 被按住。
+- `EvaluateBossAssembly`（:228-245）：present 只统计 `gate.meeting` 半径 `ExitGateRadius` 内、且 `present == required` 才 commit；commit 后 :445-465 进 phase 2 起原生 intro，:347-368 把每个参与者传到自己 `gate.landing`。
+⇒ 双进程下"进 boss 房"= **集合握手**，单人"撞门即传送"已被产品替换。
+
+C8 实现（`tests/RealPlayBossRoomRestoreFixture.cs`，单独一提交）：
+1. **删除 `PrimeBossRoom()`**（C6/C7 的 WarpToPoint 硬闯）：无后门、无 `-AllowWarp` 开关。
+2. **新增 `GatherAtBossDoor()`（A/B 都调用）**：反射 `EtgMultiplayer.EtgMultiplayerPlugin.Instance` → 私有 `GetBossAssembly(room)`，读 `phase/present/required/token/meeting/landing[slot]`；两端 `WarpToPoint(gate.meeting)` → 等自身进 2.5 半径 → 等 `phase==2` → 等产品 boarding（`CurrentRoom==bossRoom && visibility!=OBSCURED`）→ 才进 case；每 5s 心跳、每段 ≥300s。
+3. **B 端**：`CompanionRun()` 自行 `FindBossRoom()` 后 gather；gate 读不到时 `indirect=true`，用 `DungeonDoorController`（`BOSS_DOOR_ONLY_UNSEALS`/`FINAL_BOSS_DOOR`）位置当 meeting 并只以 `IsPlayerInBossRoom()` 判 boarding（间接判据，不改产品）。
+4. **失败分类**：`INVALID(boss-assembly:gate-unavailable:role=…)`、`INVALID(boss-assembly:meeting-timeout:…distance/phase/present/required)`、`INVALID(boss-assembly:phase2-timeout:…)`、`INVALID(boss-assembly:landing-wrong-room:room/expected/pos/visibility)`。
+- C8 离线门：AST `PS_AST_ERRORS=0`（12,307 tokens）；`-CompileOnly exit=0 psParseErrors=0`、fixture DLL `5A18A56F…` / 95,744 B（源码 fixture `290CC323…`）；DryRun `DRY_RUN_NOT_LAUNCHED / dual-process / repeats=3 / perCasePorts=[19441] / argvByCase[0].caseId=intro-off / etgProcesses=0`。
+- 实测待验：gob3e1d 的 `boss-assembly gather role=B …` 行决定 B 端是走 gate 还是 indirect。
+- §10.5 收尾 — C7 离线门：AST `PS_AST_ERRORS=0`（12,307 tokens）；analyzer `--self-test SELFTEST OK contractSchema=1 cases=3 suitePartsMin=3`；`-CompileOnly exit=0 psParseErrors=0`、fixture DLL `A01129FE…` / 90,112 B（源码 fixture `BF206412…`、runner `D828B530…`、analyzer `51C3DE86…`）；DryRun `DRY_RUN_NOT_LAUNCHED / dual-process / repeats=3 / perCasePorts=[19441] / argvByCase[0].caseId=intro-off / etgProcesses=0`。
 

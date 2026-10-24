@@ -1027,12 +1027,9 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
             + " room=" + DescribeRoom(bossRoom) + " rooms="
             + (GameManager.Instance.Dungeon.data.rooms == null ? -1 : GameManager.Instance.Dungeon.data.rooms.Count).ToString(CultureInfo.InvariantCulture)
             + " category=" + (bossRoom.area == null ? "none" : bossRoom.area.PrototypeRoomCategory.ToString()));
-        if (role == "A")
-        {
-            // C7 item 1: prime only after the current floor is loaded and its boss room resolved
-            // (gob3e1c: primed at frame 3029 while bossRoom was still null, then silently skipped).
-            yield return PrimeBossRoom();
-        }
+        // C8: both roles gather at the product's boss-door meeting point and get boarded by the
+        // handshake; no role warps into the boss room itself.
+        yield return GatherAtBossDoor();
         int executed = 0;
         for (int caseIndex = 0; caseIndex < catalog.cases.Count; caseIndex++)
         {
@@ -1113,52 +1110,259 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         yield return WaitFloor();
     }
 
-    // C6 item 2 (Lead 2026-10-24): after floor ready the host must actually be in the boss room once, so
-    // the room leaves RoomVisibility.OBSCURED before the cycle's leave+reset step (the reset wait later
-    // runs with the player outside and only sees the persisted visibility). Same-frame evidence: the
-    // room/position before the warp, inside after one frame, and after leaving again.
-    private IEnumerator PrimeBossRoom()
+    // C8 (Lead 2026-10-24, replaces C6/C7's WarpToPoint prime): boss room entry belongs to the product.
+    // src/EtgMultiplayerBossAssembly.cs:155-165 refuses the native room entry unless the gate is at
+    // phase 2 (or the boarding token matches), :228-245 counts a slot only inside ExitGateRadius of
+    // gate.meeting and requires present == required, and :347-368 warps each participant to its own
+    // gate.landing after the commit. The fixture therefore gathers both roles at the meeting point and
+    // lets the product board them; it never warps into the boss room itself.
+    private const float BossAssemblyRadius = 2.5f;
+    private static Type pluginTypeCache;
+    private static bool pluginTypeResolved;
+
+    private object ReadStaticMember(Type type, string name)
     {
-        // C7 item 2 (Lead 2026-10-24): a skipped prime must fail immediately with values - gob3e1c
-        // burned the whole 295 s reset wait after a silent "prime skipped: bossRoom=null".
+        if (type == null)
+        {
+            return null;
+        }
+        FieldInfo field = type.GetField(name, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+        if (field != null)
+        {
+            return field.GetValue(null);
+        }
+        PropertyInfo property = type.GetProperty(name, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+        if (property != null && property.CanRead)
+        {
+            return property.GetValue(null, null);
+        }
+        return null;
+    }
+
+    private object TryInvokeMember(object target, string name, object[] arguments)
+    {
+        if (target == null)
+        {
+            return null;
+        }
+        MethodInfo method = target.GetType().GetMethod(name,
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        if (method == null)
+        {
+            Logger.LogWarning("boss-assembly reflection: method missing " + name);
+            return null;
+        }
+        try
+        {
+            return method.Invoke(target, arguments);
+        }
+        catch (TargetInvocationException error)
+        {
+            Logger.LogWarning("boss-assembly reflection: " + name + " threw "
+                + (error.InnerException != null ? error.InnerException.Message : error.Message));
+            return null;
+        }
+        catch (Exception error)
+        {
+            Logger.LogWarning("boss-assembly reflection: " + name + " failed " + error.Message);
+            return null;
+        }
+    }
+
+    private static int ReadInt(object target, string name)
+    {
+        object value = Read(target, name);
+        return value == null ? -1 : Convert.ToInt32(value, CultureInfo.InvariantCulture);
+    }
+
+    private static Vector2 ReadVector(object target, string name)
+    {
+        object value = Read(target, name);
+        return value is Vector2 ? (Vector2)value : Vector2.zero;
+    }
+
+    private static string VectorText(Vector2 point)
+    {
+        return point.x.ToString("0.00", CultureInfo.InvariantCulture) + ","
+            + point.y.ToString("0.00", CultureInfo.InvariantCulture);
+    }
+
+    private object PluginInstance()
+    {
+        if (!pluginTypeResolved)
+        {
+            pluginTypeResolved = true;
+            Assembly[] assemblies = AppDomain.CurrentDomain.GetAssemblies();
+            for (int index = 0; index < assemblies.Length && pluginTypeCache == null; index++)
+            {
+                try
+                {
+                    pluginTypeCache = assemblies[index].GetType("EtgMultiplayer.EtgMultiplayerPlugin", false);
+                }
+                catch (Exception)
+                {
+                }
+            }
+            Logger.LogInfo("boss-assembly plugin type=" + (pluginTypeCache == null ? "missing" : pluginTypeCache.FullName));
+        }
+        return ReadStaticMember(pluginTypeCache, "Instance");
+    }
+
+    private object BossAssemblyGate(RoomHandler room)
+    {
+        return TryInvokeMember(PluginInstance(), "GetBossAssembly", new object[] { room });
+    }
+
+    private Vector2 GateLanding(object gate, int slot)
+    {
+        Vector2[] landings = Read(gate, "landing") as Vector2[];
+        return landings != null && slot >= 0 && slot < landings.Length ? landings[slot] : Vector2.zero;
+    }
+
+    private int LocalSlot()
+    {
+        return role == "B" ? 1 : 0;
+    }
+
+    private string GateSummary(object gate)
+    {
+        if (gate == null)
+        {
+            return "gate=null";
+        }
+        return "phase=" + ReadInt(gate, "phase").ToString(CultureInfo.InvariantCulture)
+            + ";present=" + ReadInt(gate, "present").ToString(CultureInfo.InvariantCulture)
+            + ";required=" + ReadInt(gate, "required").ToString(CultureInfo.InvariantCulture)
+            + ";token=" + ReadInt(gate, "token").ToString(CultureInfo.InvariantCulture)
+            + ";meeting=" + VectorText(ReadVector(gate, "meeting"))
+            + ";landing=" + VectorText(GateLanding(gate, LocalSlot()))
+            + ";room=" + DescribeRoom(Read(gate, "room") as RoomHandler);
+    }
+
+    private IEnumerator GatherAtBossDoor()
+    {
         if (bossRoom == null)
         {
-            throw new InvalidOperationException("INVALID(visibility:prime-skipped:bossRoom=null;"
-                + ResetVisibilityDiagnostic() + ")");
+            throw new InvalidOperationException("INVALID(boss-assembly:gate-unavailable:role=" + role
+                + ";bossRoom=null;" + DiagnosticsLine().Replace(';', ',') + ")");
         }
         if (player == null)
         {
             player = GameManager.Instance.PrimaryPlayer;
         }
-        string before = DescribeRoom(player == null ? null : player.CurrentRoom) + ";pos=" + PlayerPosition();
-        if (IsPlayerInBossRoom())
+        object gate = BossAssemblyGate(bossRoom);
+        Logger.LogInfo("boss-assembly gather role=" + role + " plugin=" + BoolText(PluginInstance() != null)
+            + " " + GateSummary(gate) + ";currentRoom=" + DescribeRoom(player == null ? null : player.CurrentRoom));
+        // C8 constraint 2 (Lead): the client may not share the host's gate object. When the gate is
+        // unreadable the fallback is the product's own boss door position plus a room-entry wait -
+        // an indirect criterion, never a fixture-side bypass.
+        bool indirect = gate == null;
+        Vector2 meeting;
+        if (indirect)
         {
-            Logger.LogInfo("boss-room-restore boss-room prime already-inside " + ResetVisibilityDiagnostic() + ";before=" + before);
-            yield break;
+            DungeonDoorController door = FindBossDoor();
+            Logger.LogWarning("boss-assembly gate unavailable role=" + role + " indirect=true door="
+                + (door == null ? "null" : "found") + " " + DiagnosticsLine());
+            if (door == null)
+            {
+                throw new InvalidOperationException("INVALID(boss-assembly:gate-unavailable:role=" + role
+                    + ";gate=null;door=null;" + DiagnosticsLine().Replace(';', ',') + ")");
+            }
+            meeting = (Vector2)door.transform.position;
         }
-        player.WarpToPoint(bossRoom.area.UnitCenter, false, true);
+        else
+        {
+            meeting = ReadVector(gate, "meeting");
+        }
+        Logger.LogInfo("boss-assembly meeting role=" + role + " indirect=" + BoolText(indirect)
+            + " meeting=" + VectorText(meeting)
+            + " landing=" + VectorText(indirect ? Vector2.zero : GateLanding(gate, LocalSlot()))
+            + " radius=" + BossAssemblyRadius.ToString("0.0", CultureInfo.InvariantCulture)
+            + " room=" + DescribeRoom(bossRoom));
+        player.WarpToPoint(meeting, false, true);
         yield return null;
-        string inside = "frame=" + Time.frameCount.ToString(CultureInfo.InvariantCulture)
-            + " room=" + DescribeRoom(player.CurrentRoom) + ";pos=" + PlayerPosition()
-            + ";visibility=" + bossRoom.visibility.ToString()
-            + ";inBossRoom=" + BoolText(IsPlayerInBossRoom())
-            + ";introPhases=" + introBossScratch.phases.Count.ToString(CultureInfo.InvariantCulture)
-            + ";before=" + before;
-        Logger.LogInfo("boss-room-restore boss-room prime inside " + inside);
-        // C7 item 3: same-frame verification of both facts the reset later depends on.
-        if (!IsPlayerInBossRoom() || bossRoom.visibility.ToString() == "OBSCURED")
+        float started = Time.realtimeSinceStartup;
+        float nextLog = started;
+        while (true)
         {
-            throw new InvalidOperationException("INVALID(visibility:prime-warp-failed:" + inside + ")");
-        }
-        RoomHandler exit = ConnectedRoom(bossRoom);
-        if (exit != null)
-        {
-            player.WarpToPoint(exit.area.UnitCenter, false, true);
+            float distance = Vector2.Distance(player.CenterPosition, meeting);
+            if (distance <= BossAssemblyRadius)
+            {
+                break;
+            }
+            if (Time.realtimeSinceStartup - started > 300f)
+            {
+                throw new InvalidOperationException("INVALID(boss-assembly:meeting-timeout:role=" + role
+                    + ";distance=" + distance.ToString("0.00", CultureInfo.InvariantCulture)
+                    + ";" + GateSummary(BossAssemblyGate(bossRoom)) + ")");
+            }
+            if (Time.realtimeSinceStartup >= nextLog)
+            {
+                nextLog = Time.realtimeSinceStartup + 5f;
+                Logger.LogInfo("wait boss-assembly meeting role=" + role + " "
+                    + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture) + "s distance="
+                    + distance.ToString("0.00", CultureInfo.InvariantCulture) + " "
+                    + GateSummary(BossAssemblyGate(bossRoom)) + " " + DiagnosticsLine());
+            }
             yield return null;
-            Logger.LogInfo("boss-room-restore boss-room prime leave frame=" + Time.frameCount.ToString(CultureInfo.InvariantCulture)
-                + " room=" + DescribeRoom(player.CurrentRoom) + ";pos=" + PlayerPosition()
-                + ";visibility=" + bossRoom.visibility.ToString());
         }
+        Logger.LogInfo("boss-assembly meeting satisfied role=" + role + " seconds="
+            + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture) + " "
+            + GateSummary(BossAssemblyGate(bossRoom)));
+        float phaseStarted = Time.realtimeSinceStartup;
+        nextLog = phaseStarted;
+        while (!indirect)
+        {
+            gate = BossAssemblyGate(bossRoom);
+            if (ReadInt(gate, "phase") == 2)
+            {
+                break;
+            }
+            if (Time.realtimeSinceStartup - phaseStarted > 300f)
+            {
+                throw new InvalidOperationException("INVALID(boss-assembly:phase2-timeout:role=" + role
+                    + ";" + GateSummary(gate) + ")");
+            }
+            if (Time.realtimeSinceStartup >= nextLog)
+            {
+                nextLog = Time.realtimeSinceStartup + 5f;
+                Logger.LogInfo("wait boss-assembly phase2 role=" + role + " "
+                    + (Time.realtimeSinceStartup - phaseStarted).ToString("0.0", CultureInfo.InvariantCulture) + "s "
+                    + GateSummary(gate) + " " + DiagnosticsLine());
+            }
+            yield return null;
+        }
+        Logger.LogInfo("boss-assembly phase2 role=" + role + " indirect=" + BoolText(indirect)
+            + " frame=" + Time.frameCount.ToString(CultureInfo.InvariantCulture) + " " + GateSummary(gate));
+        float boardStarted = Time.realtimeSinceStartup;
+        nextLog = boardStarted;
+        while (true)
+        {
+            if (player != null && IsPlayerInBossRoom() && bossRoom.visibility.ToString() != "OBSCURED")
+            {
+                break;
+            }
+            if (Time.realtimeSinceStartup - boardStarted > 300f)
+            {
+                throw new InvalidOperationException("INVALID(boss-assembly:landing-wrong-room:role=" + role
+                    + ";room=" + DescribeRoom(player == null ? null : player.CurrentRoom)
+                    + ";expected=" + DescribeRoom(bossRoom) + ";pos=" + PlayerPosition()
+                    + ";visibility=" + bossRoom.visibility.ToString()
+                    + ";" + GateSummary(BossAssemblyGate(bossRoom)) + ")");
+            }
+            if (Time.realtimeSinceStartup >= nextLog)
+            {
+                nextLog = Time.realtimeSinceStartup + 5f;
+                Logger.LogInfo("wait boss-assembly boarding role=" + role + " "
+                    + (Time.realtimeSinceStartup - boardStarted).ToString("0.0", CultureInfo.InvariantCulture) + "s room="
+                    + DescribeRoom(player == null ? null : player.CurrentRoom) + " visibility=" + bossRoom.visibility.ToString()
+                    + " pos=" + PlayerPosition() + " " + GateSummary(BossAssemblyGate(bossRoom)) + " " + DiagnosticsLine());
+            }
+            yield return null;
+        }
+        Logger.LogInfo("boss-assembly boarded role=" + role + " frame=" + Time.frameCount.ToString(CultureInfo.InvariantCulture)
+            + " room=" + DescribeRoom(player.CurrentRoom) + " visibility=" + bossRoom.visibility.ToString()
+            + " pos=" + PlayerPosition());
     }
 
     private void WriteRoleReadyMarker(string stage)
@@ -1368,6 +1572,11 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
                 && Convert.ToBoolean(Read(menu, "Initialized"));
         }, 300f);
         yield return StartNewRun();
+        bossRoom = FindBossRoom();
+        Require(bossRoom != null, "INVALID(no-boss-room:" + DiagnosticsLine().Replace(';', ',') + ")");
+        Logger.LogInfo("boss-room-restore companion boss room source=" + bossRoomSource
+            + " room=" + DescribeRoom(bossRoom));
+        yield return GatherAtBossDoor();
         WriteCompanionMarker("companion-ready-B.json", "COMPANION_IN_RUN", "");
         float started = Time.realtimeSinceStartup;
         float deadline = started + timeoutSeconds;
@@ -1671,6 +1880,26 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
             if (candidate != null && candidate != room)
             {
                 return candidate;
+            }
+        }
+        return null;
+    }
+
+    // C8 fallback only: the product's own boss door, used when the gate object is unreadable.
+    private DungeonDoorController FindBossDoor()
+    {
+        DungeonDoorController[] doors = UnityEngine.Object.FindObjectsOfType<DungeonDoorController>();
+        for (int index = 0; index < doors.Length; index++)
+        {
+            DungeonDoorController door = doors[index];
+            if (door == null)
+            {
+                continue;
+            }
+            if (door.Mode == DungeonDoorController.DungeonDoorMode.BOSS_DOOR_ONLY_UNSEALS
+                || door.Mode == DungeonDoorController.DungeonDoorMode.FINAL_BOSS_DOOR)
+            {
+                return door;
             }
         }
         return null;
