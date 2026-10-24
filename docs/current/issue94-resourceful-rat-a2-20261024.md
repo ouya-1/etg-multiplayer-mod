@@ -54,8 +54,8 @@ a1 的 `compile-receipt-94-a1.json` 与 evidence 文档声称「fixture arena �
 | analyzer 契约 | `python tests/analyze_rat_receipts.py --offline` | `RAT-OFFLINE problems=0` |
 | wrapper ValidateOnly | `pwsh -NoProfile -File tests/test_boss_presentation_rat_native.ps1 -ProductPath <cand> -Out build/lane-94-a2/validate-only-a2-w2 -ValidateOnly` | exit 0，`VALIDATION_OK`；只写 `%TEMP%\\rat-validate-d41c0054e5904b92acc2c5664daac875.json`，**Out 未创建**；布局预演 runnerDirect/analyzerDirect/analyzerNativeFallback/driverWritesRoleOutput/probeOutputIsRoleDir 全 true；`fixtureGuard required=14 forbidden=7 id0SentinelOk=true`；`arenaAdmission.admitted=true` |
 | wrapper 静态守卫（fixture） | 同上 ValidateOnly 内 | 驱动文本 14 项必需串仍在（含 6 条 `UNCOVERED(...)` 与 `writeReadBack`），7 项禁用串 0 命中，id0 sentinel 规约未破 |
-| compile-only | 待 compile 槽（全新 out，不带 `-LaunchGame`） | 待跑 |
-| go_precheck | 提交后按 `tools/go_precheck.ps1`（三旗 / out 新鲜 / 候选 sha / patchHash+FileSha） | 待跑（结果写进 CR） |
+| compile-only | `pwsh -NoProfile -File tests/test_boss_presentation_rat_native.ps1 -ProductPath <cand> -Out build/lane-94-a2/compile-94-a2-w2-20261024034437 -CompileOnly -Cases dialogue,burrow -Observation Motion -Seconds 180 -TimeoutSeconds 900 -BudgetSeconds 1200` | exit 0，`status=COMPILE_OK`、`compileOnly=true`、`launchRequested=false`、`runnerExit=0`、`COMPILE-ONLY NOT-LAUNCHED`、**error CS=0**；`RealPlayProbe.dll` sha256 `C6D16AF44E4A9664FADF9D9E422D39BC0E196DA1164DAAA2BF177A5FFAE708D1`，5,157,376 B（A/B/根三份一致）。首跑在 `c62e16d` 上被 `CS1626`（client 正控的 `yield` 落在 try/catch 内）证伪，已由 `2f403d7` 修（wait 移出 try），复跑通过 |
+| go_precheck | `pwsh -NoProfile -File tools/go_precheck.ps1 -Out build/lane-94-a2/go-precheck-out-w2b -Candidate <cand> -CandidateSha 4B41…1001 -Wrapper tests/test_boss_presentation_rat_native.ps1 -PatchBase ecfa878 -PatchHead HEAD -PatchExpectSha A86834DE454E1315C2B412749F1B3EA8E6DC620B59C4D5314A1E76C87C3C666C -PatchExpectBytes 45636 -FileShaMap build/lane-94-a2/go-filesha-w2.json -Json` | `status=PASS failures=[]`；patchHash `A86834DE…C666C`/45,636 B；7 文件 sha 全 match；out 新鲜 |
 
 wrapper sha256：`16A8E5F3BE1AFEDAC20B7D0E817DC446EF96F8E47D7023E1D20A78E2C7098D09`（24822 B，本 lane 未改）。
 
