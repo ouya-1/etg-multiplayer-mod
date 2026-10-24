@@ -58,9 +58,12 @@ Check 'wrapper-binds-target-floor' ($wrapper.Contains('BossRoomTargetFloor = [in
 Check 'wrapper-declares-route-plan-param' ($wrapper.Contains("[string]`$RoutePlan = ''")) 'param [string]$RoutePlan (optional, explicit plan wins)'
 Check 'wrapper-binds-route-plan' ($wrapper.Contains('[string]::IsNullOrWhiteSpace($RoutePlan)') -and $wrapper.Contains('elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot ''route.json'') -PathType Leaf)')) 'run.ps1 route plan: explicit param wins, else fixture route.json'
 # argv declares the wrapper's own parameters (go_precheck rejects unknown names), so it must stay equal to param().
-Check 'wrapper-argv-matches-param' ($wrapper.Contains("-Argv @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-RoutePlan','-LaunchGame','-ObserveOnly')")) 'argv keyset == param keyset incl. -RoutePlan'
+Check 'wrapper-argv-matches-param' ($wrapper.Contains("-Argv @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-RoutePlan','-ClientSaveDirectory','-LaunchGame','-ObserveOnly')")) 'argv keyset == param keyset incl. -RoutePlan and -ClientSaveDirectory'
 Check 'wrapper-binds-room-name' ($wrapper.Contains('BossPresentationFixtureRoomName = $config.expectedRoom.name')) 'run.ps1 room name'
 # The runner's fail-closed launch assertion needs an explicit true waiver; saveAdvance is audit metadata.
+Check 'wrapper-fresh-host' ($wrapper.Contains('FreshHost = $true')) 'FreshHost = $true: A never copies a real Slot*.save'
+Check 'wrapper-declares-save-dir-params' ($wrapper.Contains('[string]$ClientSaveDirectory') -and $wrapper.Contains('[string]$HostSaveDirectory')) 'param() declares -ClientSaveDirectory and -HostSaveDirectory'
+Check 'wrapper-passes-client-save-dir' ($wrapper.Contains('$arguments.ClientSaveDirectory =') -and $wrapper.Contains('IsNullOrWhiteSpace($ClientSaveDirectory)')) 'ClientSaveDirectory is passed through only when supplied (empty keeps the historical argv)'
 Check 'wrapper-save-protection-waived' ($wrapper.Contains('$arguments.SaveProtectionWaived = $true') -and -not $wrapper.Contains('SaveProtectionWaived = ($config.route.saveAdvance')) 'SaveProtectionWaived = $true (aligned with ammoconda, not derived from saveAdvance)'
 Check 'wrapper-floorcount-contract' ($wrapper -match '(?m)^\s*FloorCount\s*=\s*2\s*(?:#.*)?$') 'FloorCount = 2 (runner ValidateRange(2,8))'
 Check 'wrapper-preview-boundary' ($wrapper.Contains('transport=descend:warp-elevator') -and $wrapper.Contains('floorProgressionSwitches=(none)') -and $wrapper.Contains('normal-room-combat=false') -and $wrapper.Contains('characterAttack=unchanged')) 'preview'

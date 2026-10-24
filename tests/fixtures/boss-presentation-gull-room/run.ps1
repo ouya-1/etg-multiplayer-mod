@@ -8,6 +8,11 @@ param(
     # Optional explicit route plan; empty means "use this fixture's route.json" so the argv keyset,
     # the real launch and the compile-preflight all stay identical.
     [string]$RoutePlan = '',
+    # GO-80f: explicit temporary save directories. This fixture passes only -ClientSaveDirectory, which makes
+    # B take the participantSaveDirectory branch (run_real_play_probe.ps1:1134) so useProgression=false for both
+    # roles: neither peer copies a real Slot*.save. -HostSaveDirectory is declared for parity and left unused.
+    [string]$ClientSaveDirectory = '',
+    [string]$HostSaveDirectory = '',
     [switch]$LaunchGame, [switch]$ObserveOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -43,10 +48,20 @@ $arguments = [ordered]@{
     RoutePlan = $(if (-not [string]::IsNullOrWhiteSpace($RoutePlan)) { [IO.Path]::GetFullPath($RoutePlan) } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'route.json') -PathType Leaf) { (Join-Path $PSScriptRoot 'route.json') } else { '' })
     CameraView = $CameraView
     RoleCount = 2
+    # GO-80f: FreshHost alone would move "use the progression save" from A to B, and this fixture runs with
+    # SaveProtectionWaived=true, so a B-side save could reach the real profile. It is therefore paired with
+    # -ClientSaveDirectory (see $arguments below): B takes the participantSaveDirectory branch, useProgression
+    # becomes false for both roles, and neither peer copies a real Slot*.save.
+    FreshHost = $true
     # Contract: tests/run_real_play_probe.ps1:222 requires boss-room-entry FloorCount exactly 2.
     # Never bind this to targetFloor; floor-1 bosses would fail ValidateRange(2,5).
     FloorCount = 2
     TimeoutSeconds = $TimeoutSeconds
+}
+# Only bind the key when the caller supplied a temporary client save directory; an empty value keeps the
+# historical argv (no key at all) instead of passing an empty string.
+if (-not [string]::IsNullOrWhiteSpace($ClientSaveDirectory)) {
+    $arguments.ClientSaveDirectory = [IO.Path]::GetFullPath($ClientSaveDirectory)
 }
 $env:ETGM_BOSS_PRESENTATION_OBSERVE_ONLY = if ($ObserveOnly) { "1" } else { "0" }
 $files = @(
@@ -86,7 +101,7 @@ try {
         # -Argv declares the wrapper's own parameters (go_precheck parses param() and rejects unknown names);
         # -RoutePlan is a real (optional) parameter now, so the argv keyset, the real launch and this preflight agree.
         # -RepoRoot keeps the -FileSha repo-relative paths resolvable even when the wrapper is started from another cwd.
-        $precheckText = (& (Join-Path $root 'tools/go_precheck.ps1') -Out $outFull -Candidate $arguments.ProductPath -Wrapper $PSCommandPath -RepoRoot $root -FileSha $fileSha -Argv @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-RoutePlan','-LaunchGame','-ObserveOnly') -ArgvPreviewFile $previewFile -Json | Out-String)
+        $precheckText = (& (Join-Path $root 'tools/go_precheck.ps1') -Out $outFull -Candidate $arguments.ProductPath -Wrapper $PSCommandPath -RepoRoot $root -FileSha $fileSha -Argv @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-RoutePlan','-ClientSaveDirectory','-LaunchGame','-ObserveOnly') -ArgvPreviewFile $previewFile -Json | Out-String)
         if ($LASTEXITCODE -ne 0) { throw 'Precheck refused; no native launch.' }
     }
     try { & (Join-Path $root 'tests/run_real_play_probe.ps1') @arguments *>&1 | Tee-Object -FilePath $traceFile } catch { $runnerError = $_.Exception.Message }
@@ -96,6 +111,11 @@ try {
         foreach ($role in @('A','B')) {
             $path = Join-Path (Join-Path $outFull $role) 'projectile-instance.json'
             if (Test-Path -LiteralPath $path) { $receipts[$role] = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json }
+        }
+        $runnerResult = $null
+        $runnerResultPath = Join-Path $outFull 'result.json'
+        if (Test-Path -LiteralPath $runnerResultPath -PathType Leaf) {
+            try { $runnerResult = Get-Content -LiteralPath $runnerResultPath -Raw | ConvertFrom-Json } catch { $runnerResult = $null }
         }
         $transport = $LaunchGame -and -not $runnerError -and $receipts.Count -eq 2
         $presentation = $false
@@ -128,6 +148,12 @@ try {
             transport = 'native-elevator-direct-boss-room'; normalRoomsCleared = 0
             transportVerdict = $transportVerdict
             saveProtectionWaivedPolicy = 'true (fixture policy, ammoconda-aligned)'
+            freshHost = if ($null -ne $runnerResult) { $runnerResult.freshHost } else { $null }
+            freshClient = if ($null -ne $runnerResult) { $runnerResult.freshClient } else { $null }
+            # run_real_play_probe.ps1:1134 is not echoed by the runner, so this receipt carries a derived copy.
+            useProgression = [ordered]@{ basis = 'derived; see run_real_play_probe.ps1:1134'; freshHostRequested = $true;
+                clientSaveDirectoryBound = (-not [string]::IsNullOrWhiteSpace($ClientSaveDirectory));
+                roleA = $false; roleB = (-not (-not [string]::IsNullOrWhiteSpace($ClientSaveDirectory))) }
             characterAttack = 'unchanged #84 native attack'; receipts = $receipts
             runnerError = $runnerError; productAcceptance = $false; issueClosureEligible = $false
             precheckStatus = if ($precheckText) { ($precheckText | ConvertFrom-Json).status } else { $null }
