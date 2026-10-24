@@ -474,36 +474,69 @@ public sealed partial class RealPlayProbe
 
     private void SummarizeBeholsterObservation()
     {
-        int introSeen = BossFixtureIntroSeen ? 1 : 0;
-        BeholsterObservation.N1 = "intro seen=" + introSeen + " start=" + BossFixtureIntroStartFrame
-            + " end=" + BossFixtureIntroEndFrame + " clientPhases=" + BossFixtureClientPhases.Count
-            + " clientIntroSprites=" + BossFixtureClientIntroSprites.Count
-            + " hostBodyClip=" + BhHostBodyClip + " clientBodyClip=" + BhClientBodyClip
-            + " hostEyeClip=" + BhHostEyeClip + " clientEyeClip=" + BhClientEyeClip
-            + " hostEyeSeen=" + BhHostEyeVisible + " hostPupilSeen=" + BhHostPupilVisible;
-        BeholsterObservation.N2 = "hostTentacles first=" + BhHostTentaclesFirst + " max=" + BhHostTentaclesMax
-            + " hostGuns=" + BhHostGunsMax + " hostGunsVisible=" + BhHostGunsVisibleMax
-            + " hostGunsAttached=" + BhHostGunsAttachedMax
-            + " clientParts first=" + BhClientPartsFirst + " max=" + BhClientPartsMax
-            + " clientTentacles=" + BhClientTentaclesMax + " clientBodyPaths=" + BhClientBodyPathsMax
-            + " clientGunPaths=" + BhClientGunPathsMax + " clientGunsAttached=" + BhClientGunsAttachedMax
-            + " clientGuns=" + BhClientGunsMax + " clientVisible=" + BhClientVisibleMax;
-        BeholsterObservation.N3 = "hostLaserStart=" + (BhHostLaserStartSeen ? 1 : 0)
-            + " hostLaserStop=" + (BhHostLaserStopSeen ? 1 : 0) + " hostBeam=" + (BhHostBeamSeen ? 1 : 0)
-            + " hostLaserEdges=" + BhHostLaserEdges
-            + " clientChargeStart=" + (BhClientChargeStartSeen ? 1 : 0)
-            + " clientChargeStop=" + (BhClientChargeStopSeen ? 1 : 0)
-            + " clientChargeEdges=" + BhClientChargeEdges + " clientChargeViews=" + BhClientChargeViewsMax
-            + " clientChargeParts=" + BhClientChargePartsMax + " clientChargeVisible=" + BhClientChargeVisibleMax;
-        BeholsterObservation.N4 = "hostDeath=" + (BhHostDeathSeen ? 1 : 0)
-            + " hostTentaclesAtDeath=" + BhHostDeathTentacles + " hostGunsAtDeath=" + BhHostDeathGuns
-            + " hostEyeAtDeath=" + BhHostDeathEye + " hostPupilAtDeath=" + BhHostDeathPupil
-            + " clientDeath=" + (BhClientDeathSeen ? 1 : 0) + " clientPartsAtDeath=" + BhClientDeathParts
-            + " clientVisibleAtDeath=" + BhClientDeathVisible;
-        BeholsterObservation.N5 = "hostRetired=" + (BhHostRetired ? 1 : 0)
-            + " clientRetired=" + (BhClientRetired ? 1 : 0) + " barVisible=" + (BossFixtureBarVisible() ? 1 : 0)
-            + " hostMapRetired=" + BhHostMapRetired + " clientMapRetired=" + BhClientMapRetired
-            + " samples=" + BhSamples;
+        BeholsterObservationSummaryValues values = new BeholsterObservationSummaryValues();
+        values.Implemented = true;
+        values.Complete = true;
+        values.IntroPhasePresent = BossFixtureIntroSeen;
+        values.IntroSeen = BossFixtureIntroSeen ? 1 : 0;
+        values.IntroStartFrame = BossFixtureIntroStartFrame;
+        values.IntroEndFrame = BossFixtureIntroEndFrame;
+        values.ClientPhases = BossFixtureClientPhases.Count;
+        values.ClientIntroSprites = BossFixtureClientIntroSprites.Count;
+        values.HostBodyClip = BhHostBodyClip;
+        values.ClientBodyClip = BhClientBodyClip;
+        values.HostEyeClip = BhHostEyeClip;
+        values.ClientEyeClip = BhClientEyeClip;
+        values.HostEyeSeen = BhHostEyeVisible;
+        values.HostPupilSeen = BhHostPupilVisible;
+        values.CombatPhasePresent = BhHostSeen || BhClientSeen;
+        values.HostTentaclesFirst = BhHostTentaclesFirst;
+        values.HostTentaclesMax = BhHostTentaclesMax;
+        values.HostGunsMax = BhHostGunsMax;
+        values.HostGunsVisibleMax = BhHostGunsVisibleMax;
+        values.HostGunsAttachedMax = BhHostGunsAttachedMax;
+        values.ClientPartsFirst = BhClientPartsFirst;
+        values.ClientPartsMax = BhClientPartsMax;
+        values.ClientTentaclesMax = BhClientTentaclesMax;
+        values.ClientBodyPathsMax = BhClientBodyPathsMax;
+        values.ClientGunPathsMax = BhClientGunPathsMax;
+        values.ClientGunsAttachedMax = BhClientGunsAttachedMax;
+        values.ClientGunsMax = BhClientGunsMax;
+        values.ClientVisibleMax = BhClientVisibleMax;
+        values.TransitionPhasePresent = BhHostLaserStartSeen || BhHostLaserStopSeen || BhHostBeamSeen
+            || BhClientChargeStartSeen || BhClientChargeStopSeen || BhClientChargeViewsMax > 0;
+        values.HostLaserStart = BhHostLaserStartSeen ? 1 : 0;
+        values.HostLaserStop = BhHostLaserStopSeen ? 1 : 0;
+        values.HostBeam = BhHostBeamSeen ? 1 : 0;
+        values.HostLaserEdges = BhHostLaserEdges;
+        values.ClientChargeStart = BhClientChargeStartSeen ? 1 : 0;
+        values.ClientChargeStop = BhClientChargeStopSeen ? 1 : 0;
+        values.ClientChargeEdges = BhClientChargeEdges;
+        values.ClientChargeViewsMax = BhClientChargeViewsMax;
+        values.ClientChargePartsMax = BhClientChargePartsMax;
+        values.ClientChargeVisibleMax = BhClientChargeVisibleMax;
+        values.DeathPhasePresent = BhHostDeathSeen || BhClientDeathSeen;
+        values.HostDeath = BhHostDeathSeen ? 1 : 0;
+        values.ClientDeath = BhClientDeathSeen ? 1 : 0;
+        values.HostTentaclesAtDeath = BhHostDeathTentacles;
+        values.HostGunsAtDeath = BhHostDeathGuns;
+        values.HostEyeAtDeath = BhHostDeathEye;
+        values.HostPupilAtDeath = BhHostDeathPupil;
+        values.ClientPartsAtDeath = BhClientDeathParts;
+        values.ClientVisibleAtDeath = BhClientDeathVisible;
+        values.ExitPhasePresent = BhHostRetired || BhClientRetired;
+        values.HostRetired = BhHostRetired ? 1 : 0;
+        values.ClientRetired = BhClientRetired ? 1 : 0;
+        values.BarVisible = BossFixtureBarVisible() ? 1 : 0;
+        values.HostMapRetired = BhHostMapRetired;
+        values.ClientMapRetired = BhClientMapRetired;
+        values.Samples = BhSamples;
+        string[] summary = BeholsterObservationSummary.Build(values);
+        BeholsterObservation.N1 = summary[0];
+        BeholsterObservation.N2 = summary[1];
+        BeholsterObservation.N3 = summary[2];
+        BeholsterObservation.N4 = summary[3];
+        BeholsterObservation.N5 = summary[4];
         BeholsterObservation.status = "INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)";
         BeholsterObservation.notes = "product=" + BhProduct + " role=" + role + " room=" + BhRoom
             + " hpFirst=" + BhHostHpFirst.ToString("0.0", CultureInfo.InvariantCulture)
@@ -520,3 +553,134 @@ public sealed partial class RealPlayProbe
         BossFixtureLogBoth("BEHOLSTER-N5 " + BeholsterObservation.N5);
     }
 }
+
+// BEGIN BEHOLSTER OBSERVATION SUMMARY CONTRACT
+internal sealed class BeholsterObservationSummaryValues
+{
+    public bool Implemented = true;
+    public bool Complete = true;
+    public bool IntroPhasePresent;
+    public int IntroSeen;
+    public int IntroStartFrame;
+    public int IntroEndFrame;
+    public int ClientPhases;
+    public int ClientIntroSprites;
+    public string HostBodyClip = "-";
+    public string ClientBodyClip = "-";
+    public string HostEyeClip = "-";
+    public string ClientEyeClip = "-";
+    public int HostEyeSeen;
+    public int HostPupilSeen;
+    public bool CombatPhasePresent;
+    public int HostTentaclesFirst = -1;
+    public int HostTentaclesMax;
+    public int HostGunsMax;
+    public int HostGunsVisibleMax;
+    public int HostGunsAttachedMax;
+    public int ClientPartsFirst = -1;
+    public int ClientPartsMax;
+    public int ClientTentaclesMax;
+    public int ClientBodyPathsMax;
+    public int ClientGunPathsMax;
+    public int ClientGunsAttachedMax;
+    public int ClientGunsMax;
+    public int ClientVisibleMax;
+    public bool TransitionPhasePresent;
+    public int HostLaserStart;
+    public int HostLaserStop;
+    public int HostBeam;
+    public int HostLaserEdges;
+    public int ClientChargeStart;
+    public int ClientChargeStop;
+    public int ClientChargeEdges;
+    public int ClientChargeViewsMax;
+    public int ClientChargePartsMax;
+    public int ClientChargeVisibleMax;
+    public bool DeathPhasePresent;
+    public int HostDeath;
+    public int ClientDeath;
+    public int HostTentaclesAtDeath = -1;
+    public int HostGunsAtDeath = -1;
+    public int HostEyeAtDeath = -1;
+    public int HostPupilAtDeath = -1;
+    public int ClientPartsAtDeath = -1;
+    public int ClientVisibleAtDeath = -1;
+    public bool ExitPhasePresent;
+    public int HostRetired;
+    public int ClientRetired;
+    public int BarVisible;
+    public string HostMapRetired = "-";
+    public string ClientMapRetired = "-";
+    public int Samples;
+}
+
+internal static class BeholsterObservationSummary
+{
+    internal static string[] Build(BeholsterObservationSummaryValues values)
+    {
+        if (values == null) throw new InvalidOperationException("missing observation values");
+        if (!values.Implemented) throw new InvalidOperationException("unobserved(not-implemented) is forbidden");
+        if (!values.Complete) throw new InvalidOperationException("missing observation fields");
+        string[] result = new string[5];
+        result[0] = values.IntroPhasePresent ? BuildN1(values) : "unobserved(phase-absent)";
+        result[1] = values.CombatPhasePresent ? BuildN2(values) : "unobserved(phase-absent)";
+        result[2] = values.TransitionPhasePresent ? BuildN3(values) : "unobserved(phase-absent)";
+        result[3] = values.DeathPhasePresent ? BuildN4(values) : "unobserved(phase-absent)";
+        result[4] = values.ExitPhasePresent ? BuildN5(values) : "unobserved(phase-absent)";
+        return result;
+    }
+
+    private static string BuildN1(BeholsterObservationSummaryValues v)
+    {
+        return "intro seen=" + v.IntroSeen + " start=" + v.IntroStartFrame + " end=" + v.IntroEndFrame
+            + " clientPhases=" + v.ClientPhases + " clientIntroSprites=" + v.ClientIntroSprites
+            + " hostBodyClip=" + Text(v.HostBodyClip, "N1.hostBodyClip")
+            + " clientBodyClip=" + Text(v.ClientBodyClip, "N1.clientBodyClip")
+            + " hostEyeClip=" + Text(v.HostEyeClip, "N1.hostEyeClip")
+            + " clientEyeClip=" + Text(v.ClientEyeClip, "N1.clientEyeClip")
+            + " hostEyeSeen=" + v.HostEyeSeen + " hostPupilSeen=" + v.HostPupilSeen;
+    }
+
+    private static string BuildN2(BeholsterObservationSummaryValues v)
+    {
+        return "hostTentacles first=" + v.HostTentaclesFirst + " max=" + v.HostTentaclesMax
+            + " hostGuns=" + v.HostGunsMax + " hostGunsVisible=" + v.HostGunsVisibleMax
+            + " hostGunsAttached=" + v.HostGunsAttachedMax
+            + " clientParts first=" + v.ClientPartsFirst + " max=" + v.ClientPartsMax
+            + " clientTentacles=" + v.ClientTentaclesMax + " clientBodyPaths=" + v.ClientBodyPathsMax
+            + " clientGunPaths=" + v.ClientGunPathsMax + " clientGunsAttached=" + v.ClientGunsAttachedMax
+            + " clientGuns=" + v.ClientGunsMax + " clientVisible=" + v.ClientVisibleMax;
+    }
+
+    private static string BuildN3(BeholsterObservationSummaryValues v)
+    {
+        return "hostLaserStart=" + v.HostLaserStart + " hostLaserStop=" + v.HostLaserStop
+            + " hostBeam=" + v.HostBeam + " hostLaserEdges=" + v.HostLaserEdges
+            + " clientChargeStart=" + v.ClientChargeStart + " clientChargeStop=" + v.ClientChargeStop
+            + " clientChargeEdges=" + v.ClientChargeEdges + " clientChargeViews=" + v.ClientChargeViewsMax
+            + " clientChargeParts=" + v.ClientChargePartsMax + " clientChargeVisible=" + v.ClientChargeVisibleMax;
+    }
+
+    private static string BuildN4(BeholsterObservationSummaryValues v)
+    {
+        return "hostDeath=" + v.HostDeath + " hostTentaclesAtDeath=" + v.HostTentaclesAtDeath
+            + " hostGunsAtDeath=" + v.HostGunsAtDeath + " hostEyeAtDeath=" + v.HostEyeAtDeath
+            + " hostPupilAtDeath=" + v.HostPupilAtDeath + " clientDeath=" + v.ClientDeath
+            + " clientPartsAtDeath=" + v.ClientPartsAtDeath + " clientVisibleAtDeath=" + v.ClientVisibleAtDeath;
+    }
+
+    private static string BuildN5(BeholsterObservationSummaryValues v)
+    {
+        return "hostRetired=" + v.HostRetired + " clientRetired=" + v.ClientRetired
+            + " barVisible=" + v.BarVisible + " hostMapRetired=" + Text(v.HostMapRetired, "N5.hostMapRetired")
+            + " clientMapRetired=" + Text(v.ClientMapRetired, "N5.clientMapRetired")
+            + " samples=" + v.Samples;
+    }
+
+    private static string Text(string value, string field)
+    {
+        if (string.IsNullOrEmpty(value)) throw new InvalidOperationException("missing observation field: " + field);
+        return value;
+    }
+}
+// END BEHOLSTER OBSERVATION SUMMARY CONTRACT

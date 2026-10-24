@@ -50,6 +50,11 @@ foreach ($forbidden in @('Beholster','4b992de5')) {
 }
 Write-Output 'BEHOLSTER-CHILDREN STATIC CONTRACT PASS'
 
+# Lead 2026-10-25 hard rule: the observer must self-prove every field offline before any window.
+$observerSelfCheck = Join-Path $PSScriptRoot 'test_beholster_observer_offline.ps1'
+& $observerSelfCheck
+if ($LASTEXITCODE -ne 0) { throw 'Beholster observer offline self-check failed.' }
+
 @($sourcePath, $sharedPath, $fixture, $PSCommandPath, $extracted) | ForEach-Object { Get-FileHash -LiteralPath $_ } |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'source-manifest.json') -Encoding utf8
 Write-Output "BEHOLSTER-CHILDREN-EVIDENCE $run"
