@@ -153,4 +153,12 @@ w2 另加的两项运行时正控（sisyphus 允许留批后，已实现且可�
   `live-authorization.json`、`result.json`、`source-hashes.json`、`network-result.json`、`process-finalization.json`、`rat-analysis.json`、`rat-analysis.txt`。
 - 待删（341 文件 / 51,123,866 B）：A/B 运行时副本（BepInEx/plugins、日志、截图、experience 报告等）与 `inputs/` 运行副本；命令：
   `pwsh -NoProfile -File tools/cleanup_gate.ps1 -Out <out> -Expect <16 项> -Apply`（**需 sisyphus 批准**）。
+- **执行结果（sisyphus 批准后）**：w2 out `GATE=PASS expected=16 matched=16`、`APPLIED=True`、`PRUNED_DIRS=28`、**`POSTCHECK=ok`**，
+  357 文件/51,294,381 B → 16 文件/170,515 B（释放 51,123,866 B）；compile 目录 `compile-94-a2-w2-20261024034407`
+  （32,487,644 → 24,745 B，释放 32,462,899 B）与 `…034437`（61,333,801 → 24,729 B，释放 61,309,072 B）同样 `GATE=PASS`/`POSTCHECK=ok`，
+  仅留 `wrapper-result.json` 等 5 个小文件。合计释放 **144,895,837 B**；复核时临时读取文本的 `_textbox_text.txt` 已删、无残留。
+- 追加（sisyphus 批准）：`compile-94-a2-20261024032233`（61,290,549 → 24,717 B，释放 61,265,832 B，`GATE=PASS`/`POSTCHECK=ok`）；
+  `save-backup-go94w1-1124` 与 `save-backup-go94w2-1146` 各 82 文件/18,026,312 B 的存档副本已按「保留 manifest、删副本」口径删除
+  （删除前核绝对路径/非重解析点/无 EtG 进程；两份 `.manifest.json` 保留），释放 36,052,624 B。main 树 `build/lane-94-a2` 由 36,350,956 B → **298,332 B**。
+  **本 lane 累计释放 242,214,293 B**。
 
