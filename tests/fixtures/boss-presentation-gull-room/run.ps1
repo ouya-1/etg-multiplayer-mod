@@ -12,6 +12,10 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
+# Fixture-local transport verdict (shared gates stay untouched). See transport-judgement.ps1.
+$transportJudgementPath = Join-Path $PSScriptRoot 'transport-judgement.ps1'
+if (-not (Test-Path -LiteralPath $transportJudgementPath -PathType Leaf)) { throw 'transport-judgement.ps1 missing.' }
+. $transportJudgementPath
 $config = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fixture.json') -Raw | ConvertFrom-Json
 $id = [string]$config.testId
 if ($id -ne (Split-Path -Leaf $PSScriptRoot)) { throw 'Fixture directory must equal test_id.' }
@@ -49,6 +53,7 @@ $files = @(
     "tests/fixtures/$id/fixture.json",
     "tests/fixtures/$id/route.json",
     "tests/fixtures/$id/RealPlayBossPresentation$($config.bossType).cs",
+    "tests/fixtures/$id/transport-judgement.ps1",
     "tests/fixtures/$id/issue-registration.md",
     'tests/RealPlayBossPresentationFixture.cs',
     'tests/RealPlayBossRoutePlan.cs',
@@ -64,7 +69,7 @@ Set-Content -LiteralPath $preflightLog -Value ("COMPILE_PREFLIGHT_FIXTURE=" + $d
 $preflightArgs = [ordered]@{ CompileOnly = $true; ProductPath = $arguments.ProductPath; OutputDirectory = $preflightOut; BossPresentationFixtureSource = $driver; BossPresentationFixtureId = $id; RoutePlan = $arguments.RoutePlan }
 & (Join-Path $root 'tests/run_real_play_probe.ps1') @preflightArgs *>&1 | Tee-Object -FilePath $preflightLog -Append
 if ($LASTEXITCODE -ne 0) { throw 'COMPILE_PREFLIGHT_FAILED' }
-$preview = @("-BossRoomEntry $id", "transport=descend:warp-elevator", "floorProgressionSwitches=(none)", "normal-room-combat=false", "characterAttack=unchanged") -join [Environment]::NewLine
+$preview = @("-BossRoomEntry $id", "transport=descend:warp-elevator", "floorProgressionSwitches=(none)", "normal-room-combat=false", "characterAttack=unchanged", "SaveProtectionWaived=true (fixture policy, ammoconda-aligned)") -join [Environment]::NewLine
 $previewFile = [IO.Path]::GetTempFileName()
 $traceFile = [IO.Path]::GetTempFileName()
 $runnerError = $null
@@ -94,11 +99,17 @@ try {
         }
         $transport = $LaunchGame -and -not $runnerError -and $receipts.Count -eq 2
         $presentation = $false
+        $transportVerdict = [ordered]@{ descendNeeded = $false; reason = 'no-receipts'; entryFloor = 1; targetFloor = [int]$config.targetFloor; peers = [ordered]@{} }
         if ($receipts.Count -eq 2 -and $receipts.A.roomEntry.room.dungeonSha -ne $receipts.B.roomEntry.room.dungeonSha) { $transport = $false }
-        foreach ($receipt in $receipts.Values) {
+        foreach ($role in @($receipts.Keys)) {
+            $receipt = $receipts[$role]
             $entry = $receipt.roomEntry
+            $verdict = Get-GullTransportVerdict -Receipt $receipt -TargetFloor ([int]$config.targetFloor) -EntryFloor 1 -ExpectedRoom ([string]$config.expectedRoom.name)
+            $transportVerdict.peers[$role] = $verdict
+            $transportVerdict.descendNeeded = [bool]$verdict.descendNeeded
+            $transportVerdict.reason = [string]$verdict.reason
             if ($null -eq $entry -or $receipt.test_id -ne $id -or $receipt.issue -ne [int]$config.issue -or
-                $entry.transport.floorAfter -ne [int]$config.targetFloor -or $entry.room.roomName -ne $config.expectedRoom.name -or
+                -not $verdict.passed -or
                 $entry.room.bossGuid -ne $config.bossGuid -or $entry.transport.normalRoomsCleared -ne 0 -or
                 $entry.transport.pinUsed -ne $false -or $entry.transport.forbidden -ne 'none' -or
                 $entry.problem -ne '-' -or $entry.fourLines.room -ne $true -or
@@ -115,6 +126,8 @@ try {
             productSha256 = (Get-FileHash -LiteralPath $arguments.ProductPath -Algorithm SHA256).Hash
             launchRequested = [bool]$LaunchGame; observeOnly = [bool]$ObserveOnly
             transport = 'native-elevator-direct-boss-room'; normalRoomsCleared = 0
+            transportVerdict = $transportVerdict
+            saveProtectionWaivedPolicy = 'true (fixture policy, ammoconda-aligned)'
             characterAttack = 'unchanged #84 native attack'; receipts = $receipts
             runnerError = $runnerError; productAcceptance = $false; issueClosureEligible = $false
             precheckStatus = if ($precheckText) { ($precheckText | ConvertFrom-Json).status } else { $null }

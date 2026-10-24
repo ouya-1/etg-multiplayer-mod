@@ -151,6 +151,32 @@ public static class GullRoomObservationHarness
             && orphan.Problems[0] == "sample-without-boss" && orphan.Samples == 0,
             "samples=" + orphan.Samples + " problems=" + orphan.Problems.Count);
 
+        // ---- structured log lines: a window must always be able to say "attached" and "which phase",
+        // even when the entrance phase already finished before the window opened (GO-80d lesson: zero
+        // GULL- lines could not distinguish "phase never happened" from "sampling never ran"). ----
+        Check("log-attach-line-shape",
+            RealPlayProbeStub.GullRoomLog.Attach("A", -1, 0) == "GULL-OBSERVER attach role=A phase=-1 samples=0",
+            RealPlayProbeStub.GullRoomLog.Attach("A", -1, 0));
+        Check("log-phase-change",
+            RealPlayProbeStub.GullRoomLog.Phase(7, 6, 1234) == "GULL-PHASE name=p7 phase=7 from=6 frame=1234",
+            RealPlayProbeStub.GullRoomLog.Phase(7, 6, 1234));
+        RealPlayProbeStub.GullRoomSample logSample = Sample();
+        logSample.phase = 3;
+        logSample.running = true;
+        logSample.feathersExpected = 15;
+        logSample.gunActive = true;
+        logSample.shadowEnabled = true;
+        string sampleLine = RealPlayProbeStub.GullRoomLog.Sample(1, logSample);
+        Check("log-first-sample", Has(sampleLine, "GULL-SAMPLE n=1 phase=3")
+            && Has(sampleLine, "boss=1") && Has(sampleLine, "gun=1") && Has(sampleLine, "shadow=1"), sampleLine);
+        string summaryLine = RealPlayProbeStub.GullRoomLog.Summary(facts, 102, "flow-complete");
+        Check("log-summary-carries-progress", Has(summaryLine, "observedSeconds=102")
+            && Has(summaryLine, "exitReason=flow-complete")
+            && Has(summaryLine, "samples=33"), summaryLine);
+        Check("log-exit-line",
+            RealPlayProbeStub.GullRoomLog.Exit(102, "death-chain", 33) == "GULL-OBSERVER exit observedSeconds=102 exitReason=death-chain samples=33",
+            RealPlayProbeStub.GullRoomLog.Exit(102, "death-chain", 33));
+
         if (failures == 0)
         {
             Console.WriteLine("OBSERVATION-GATE-PASS checked=" + checks + " failed=[]");

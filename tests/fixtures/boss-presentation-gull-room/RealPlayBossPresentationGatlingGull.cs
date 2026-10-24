@@ -235,6 +235,54 @@ public sealed partial class RealPlayProbe
             return rows;
         }
     }
+    // Structured, greppable evidence lines. The gate asserts these formats offline, so a native window
+    // can never again produce zero lines: attach fires before the first sample (distinguishing
+    // "attached but no phase yet" from "never attached"), one line per phase change, and the exit line
+    // carries observedSeconds + exitReason so a cut-short window is explicit instead of silent.
+    internal static class GullRoomLog
+    {
+        internal static string Attach(string role, int phase, int samples)
+        {
+            return "GULL-OBSERVER attach role=" + role + " phase=" + phase + " samples=" + samples;
+        }
+
+        internal static string Phase(int phase, int previous, int frame)
+        {
+            return "GULL-PHASE name=p" + phase + " phase=" + phase + " from=" + previous + " frame=" + frame;
+        }
+
+        internal static string Sample(int samples, GullRoomSample sample)
+        {
+            return "GULL-SAMPLE n=" + samples + " phase=" + sample.phase
+                + " boss=" + GullRoomText.Bit(sample.bossPresent)
+                + " running=" + GullRoomText.Bit(sample.running)
+                + " feathers=" + sample.feathersExpected
+                + " gun=" + GullRoomText.Bit(sample.gunActive)
+                + " shadow=" + GullRoomText.Bit(sample.shadowEnabled);
+        }
+
+        internal static string Heartbeat(int observedSeconds, int samples, int phase)
+        {
+            return "GULL-ALIVE observedSeconds=" + observedSeconds + " samples=" + samples + " phase=" + phase;
+        }
+
+        internal static string Summary(GullRoomFacts facts, int observedSeconds, string exitReason)
+        {
+            return "GULL-SUMMARY samples=" + facts.samples
+                + " phases=" + GullRoomText.PhaseText(facts)
+                + " runFrames=" + facts.runFrames
+                + " retired=" + GullRoomText.Bit(facts.bossRetired)
+                + " outroSeen=" + GullRoomText.Bit(facts.outroSeen)
+                + " crowMax=" + facts.crowMax
+                + " observedSeconds=" + observedSeconds
+                + " exitReason=" + exitReason;
+        }
+
+        internal static string Exit(int observedSeconds, string exitReason, int samples)
+        {
+            return "GULL-OBSERVER exit observedSeconds=" + observedSeconds + " exitReason=" + exitReason + " samples=" + samples;
+        }
+    }
     // ================= pure-observer:end =================
 
     private GullRoomAccumulator gullRoomAccumulator = new GullRoomAccumulator();
@@ -261,8 +309,20 @@ public sealed partial class RealPlayProbe
     {
         BossFixtureLogBoth(GullRoomTestId + " observer start role=" + role
             + " readOnly=1 boundedSeconds=" + GullRoomBudgetSeconds.ToString("0"));
-        float deadline = Time.realtimeSinceStartup + GullRoomBudgetSeconds;
+        float started = Time.realtimeSinceStartup;
+        float deadline = started + GullRoomBudgetSeconds;
         float nextReplicaPoll = 0f;
+        float nextPublish = started;
+        float nextHeartbeat = started + 5f;
+        int lastPhase = -1;
+        string exitReason = "deadline";
+        if (gullRoomBoss == null) gullRoomBoss = BossFixtureFindBoss(room);
+        // Attach evidence fires before the first sample and carries the phase already in flight, so a
+        // window that only catches the tail of the entrance is still distinguishable from no attach.
+        BossFixtureLogBoth(GullRoomLog.Attach(role, SampleGullRoomFrame(room, gullRoomBoss).phase, 0));
+        // Publish once immediately: N1..N5 in the receipt must never be empty just because the window
+        // ends before the loop's own summary line (the #85 CloseStages trap).
+        SummarizeGatlingGullRoomObservation(0, "running", false);
         while (Time.realtimeSinceStartup < deadline)
         {
             try
@@ -270,13 +330,43 @@ public sealed partial class RealPlayProbe
                 if (gullRoomBoss == null) gullRoomBoss = BossFixtureFindBoss(room);
                 GullRoomSample sample = SampleGullRoomFrame(room, gullRoomBoss);
                 gullRoomAccumulator.Accept(sample);
+                if (gullRoomAccumulator.Samples == 1)
+                {
+                    BossFixtureLogBoth(GullRoomLog.Sample(1, sample));
+                }
+                if (sample.phase >= 0 && sample.phase != lastPhase)
+                {
+                    BossFixtureLogBoth(GullRoomLog.Phase(sample.phase, lastPhase, Time.frameCount));
+                    lastPhase = sample.phase;
+                }
                 if (role != "A" && Time.realtimeSinceStartup >= nextReplicaPoll)
                 {
                     nextReplicaPoll = Time.realtimeSinceStartup + 0.5f;
                     if (BossFixtureFindReplicaBoss() != null) gullRoomClientReplicaSeen = true;
                 }
-                if (gullRoomAccumulator.BossRetired && gullRoomAccumulator.OutroSeen && role == "A") break;
-                if (gullRoomAccumulator.BossRetired && role != "A" && gullRoomClientReplicaSeen) break;
+                if (Time.realtimeSinceStartup >= nextPublish)
+                {
+                    nextPublish = Time.realtimeSinceStartup + 0.25f;
+                    SummarizeGatlingGullRoomObservation((int)(Time.realtimeSinceStartup - started), "running", false);
+                }
+                if (Time.realtimeSinceStartup >= nextHeartbeat)
+                {
+                    nextHeartbeat = Time.realtimeSinceStartup + 5f;
+                    BossFixtureLogBoth(GullRoomLog.Heartbeat((int)(Time.realtimeSinceStartup - started),
+                        gullRoomAccumulator.Samples, lastPhase));
+                }
+                // The only early exits are the death chain and the deadline; a completed flow never
+                // shortens the observation by itself.
+                if (gullRoomAccumulator.BossRetired && gullRoomAccumulator.OutroSeen && role == "A")
+                {
+                    exitReason = "death-chain";
+                    break;
+                }
+                if (gullRoomAccumulator.BossRetired && role != "A" && gullRoomClientReplicaSeen)
+                {
+                    exitReason = "death-chain";
+                    break;
+                }
             }
             catch (Exception error)
             {
@@ -289,7 +379,7 @@ public sealed partial class RealPlayProbe
             }
             yield return null;
         }
-        SummarizeGatlingGullRoomObservation();
+        SummarizeGatlingGullRoomObservation((int)(Time.realtimeSinceStartup - started), exitReason, true);
     }
 
     // Reads only native component state; never mutates the boss, room, camera or UI.
@@ -338,7 +428,9 @@ public sealed partial class RealPlayProbe
         return sample;
     }
 
-    private void SummarizeGatlingGullRoomObservation()
+    // Called every 0.25 s while sampling (emitRows=false: publish only) and once at exit
+    // (emitRows=true: publish + the N1..N5 / GULL-SUMMARY / GULL-OBSERVER exit lines).
+    private void SummarizeGatlingGullRoomObservation(int observedSeconds, string exitReason, bool emitRows)
     {
         GullRoomFacts facts = gullRoomAccumulator.Snapshot();
         string[] rows = GullRoomObservationComposer.Rows(facts);
@@ -357,14 +449,22 @@ public sealed partial class RealPlayProbe
             + " clientReplica=" + GullRoomText.Bit(gullRoomClientReplicaSeen)
             + " problems=" + gullRoomAccumulator.Problems.Count
             + " regressions=" + facts.phaseRegressions
+            + " observedSeconds=" + observedSeconds
+            + " exitReason=" + exitReason
             + " verdict=INCOMPLETE(sample-only;no-PASS)";
-        BossFixtureLogBoth(GullRoomTestId + " N1 " + rows[0]);
-        BossFixtureLogBoth(GullRoomTestId + " N2 " + rows[1]);
-        BossFixtureLogBoth(GullRoomTestId + " N3 " + rows[2]);
-        BossFixtureLogBoth(GullRoomTestId + " N4 " + rows[3]);
-        BossFixtureLogBoth(GullRoomTestId + " N5 " + rows[4]);
-        BossFixtureLogBoth(GullRoomTestId + " SUMMARY " + summary);
+        if (emitRows)
+        {
+            BossFixtureLogBoth(GullRoomTestId + " N1 " + rows[0]);
+            BossFixtureLogBoth(GullRoomTestId + " N2 " + rows[1]);
+            BossFixtureLogBoth(GullRoomTestId + " N3 " + rows[2]);
+            BossFixtureLogBoth(GullRoomTestId + " N4 " + rows[3]);
+            BossFixtureLogBoth(GullRoomTestId + " N5 " + rows[4]);
+            BossFixtureLogBoth(GullRoomTestId + " " + GullRoomLog.Summary(facts, observedSeconds, exitReason));
+            BossFixtureLogBoth(GullRoomTestId + " " + GullRoomLog.Exit(observedSeconds, exitReason, facts.samples));
+        }
         GatlingGullObservation.notes = "read-only bounded sample (no PASS): " + summary
+            + "; observedSeconds=" + observedSeconds
+            + " exitReason=" + exitReason
             + "; per-field criteria: PREREG section 1 clause 4-ter";
     }
 
