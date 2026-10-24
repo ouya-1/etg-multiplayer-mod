@@ -1557,7 +1557,8 @@ public sealed partial class RealPlayProbe
     private const float BossPresentationGorgunRoomEntryOverallBudget = 600f;
     // The authority must stay in the room after the kill long enough for the product's enemy-remove /
     // boss-death stream to reach the client; a same-frame process exit leaves the client replica alive.
-    private const float BossPresentationGorgunRoomEntryPostKillHold = 2f;
+    private const float BossPresentationGorgunRoomEntryPostKillHold = 4f;
+    private const int BossPresentationGorgunRoomEntryShotHz = 10;
 
     private bool BossPresentationGorgunRoomEntryMode
     {
@@ -2418,6 +2419,8 @@ public sealed partial class RealPlayProbe
             }
             if (health != null && health.GetCurrentHealth() <= 0f && bossPresentationGorgunRoomEntryHealthZeroFrame < 0)
                 bossPresentationGorgunRoomEntryHealthZeroFrame = Time.frameCount;
+            BossShotsTick(bossPresentationGorgunRoomEntryRoom,
+                BossPresentationGorgunRoomEntryKillBudget + 30f, BossPresentationGorgunRoomEntryShotHz);
             yield return null;
         }
         CombatTrigger(false);
@@ -2470,7 +2473,13 @@ public sealed partial class RealPlayProbe
         BossPresentationGorgunRoomEntryLogBoth("post-kill hold role=A seconds="
             + BossPresentationGorgunRoomEntryPostKillHold.ToString("0", CultureInfo.InvariantCulture));
         float holdUntil = Time.realtimeSinceStartup + BossPresentationGorgunRoomEntryPostKillHold;
-        while (Time.realtimeSinceStartup < holdUntil) yield return null;
+        while (Time.realtimeSinceStartup < holdUntil)
+        {
+            BossShotsTick(bossPresentationGorgunRoomEntryRoom,
+                BossPresentationGorgunRoomEntryKillBudget + 30f, BossPresentationGorgunRoomEntryShotHz);
+            yield return null;
+        }
+        BossShotsStop();
     }
 
     private IEnumerator BossPresentationGorgunRoomEntryObserveClientFight()
@@ -2666,9 +2675,21 @@ public sealed partial class RealPlayProbe
                 break;
             }
             if (bossPresentationGorgunRoomEntryDeathChain && boss == null) break;
+            BossShotsTick(bossPresentationGorgunRoomEntryRoom,
+                BossPresentationGorgunRoomEntryKillBudget + 30f, BossPresentationGorgunRoomEntryShotHz);
             yield return null;
         }
         CombatTrigger(false);
+        // The terminal event and its shatter can arrive in the same frame the loop ends.  Hold the
+        // screenshot series open briefly so the death pixels are actually captured before cleanup.
+        float clientShotHoldUntil = Time.realtimeSinceStartup + BossPresentationGorgunRoomEntryPostKillHold;
+        while (Time.realtimeSinceStartup < clientShotHoldUntil)
+        {
+            BossShotsTick(bossPresentationGorgunRoomEntryRoom,
+                BossPresentationGorgunRoomEntryKillBudget + 30f, BossPresentationGorgunRoomEntryShotHz);
+            yield return null;
+        }
+        BossShotsStop();
         if (clientPlayer != null)
         {
             clientPlayer.usingForcedInput = false;

@@ -202,3 +202,41 @@ BossRoomEntryPresentation（每个 boss 一个适配器）
 - 不改 src、不部署、不建 Team、不开新票。
 - 旧 Gorgun arena 的 `HealthHaver.ApplyDamage` 段不是本 room-entry 夹具；本驱动只通过原生枪械投射物造成伤害。
 - 客机 ④ 使用产品复制体 death/removal 作为权威事件等价；不是客机本地血条数字 0。
+
+## 9. 全程高频截图（2026-10-24 补充）
+
+按用户要求，不再只抓战斗前 12 秒，而是 **boss 战斗全程 10 Hz** 抓 A/B，死亡后额外保持 4 秒；分析完成后删除 PNG，只保留 `index.tsv` 与 `analyze.json`。
+
+实现：
+
+- `tests/RealPlayCapture.cs` 增加 `BossShotsTick(room, seconds, hz)` 与 `BossShotsStop()`；原 20 Hz / 12 s 调用保持不变。
+- room-entry 主机/客机战斗循环调用 `BossShotsTick(room, KillBudget+30, 10)`。
+- `BossShotActor` 优先取产品 `enemyStates` 中离房间中心最近的 boss 复制体；本地 `GetActiveEnemies` ghost 不再作为截图对象。
+- 客机终局循环结束后保持 4 秒抓图，覆盖 death/shatter 窗口。
+
+窗口 18（同一候选、10 Hz）：
+
+| 项 | A | B |
+| --- | --- | --- |
+| 帧数 | 298 | 298（1 缺失） |
+| 截图窗口 | 57.1–86.8 s | 47.3–77.0 s |
+| 最长相同 boss 裁剪 | 0 s | 0 s |
+
+A/B 四行仍为 `all=true`，`ANALYZE ... all=True`。
+
+截图分析发现：
+
+- B 在 73.0 s 出现 `boss death show started via MeduziDeathController.OnBossDeath`，但同一帧 `client replica boss gone`。
+- B 的 `index.tsv` 在 73.0 s 前仍是 `scream`/`idle_gun`，之后全部 `boss=none`；没有 `death` 或 `burst` 帧。
+- 因此客机 **死亡演出/碎裂没有被画面覆盖**，不能把四行 PASS 写成“客机死亡表现完成”。
+
+清理：
+
+- `build/lane-84-gorgun`：**1,591,021,475 B → 669,553,829 B**。
+- 删除 window 15/16/17/18 的 `boss-shots/**/*.png`；保留 `index.tsv`、`analyze.json`、A/B 收据与 realplay 日志。
+
+产品 shatter 试验：
+
+- 尝试在客机 `MeduziDeathController` 死亡回放中启用 animator 并在 death clip 后调用 `Shatter`；窗口 18 仍没有 `meduzi client shatter replay` 日志。
+- 该 WIP 补丁保存在 `build/lane-84-gorgun/wip-meduzi-shatter.patch`，**未提交、未作为修复结论**。
+- #84 的这一项仍开放：客机死亡演出与 corpse shatter 需要在产品层继续修，截图只能作为发现问题的辅助证据。

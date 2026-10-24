@@ -69,6 +69,8 @@ public sealed partial class RealPlayProbe
     private const float BossShotSeconds = 12f;
     private readonly float[] bossShotBox = new float[4];
     private float bossShotNextAt, bossShotStopAt;
+    private float bossShotSeconds = BossShotSeconds;
+    private int bossShotHz = BossShotHz;
     private int bossShotIndex, bossShotErrors;
     private bool bossShotArmed, bossShotFinished;
     private string bossShotDir;
@@ -80,7 +82,16 @@ public sealed partial class RealPlayProbe
 
     private void BossShotsTick(RoomHandler room)
     {
+        BossShotsTick(room, BossShotSeconds, BossShotHz);
+    }
+
+    // The room-entry fixture calls this with the full boss window and a lower cadence: the whole
+    // fight (not only the first 12 s) must be covered, and the caller stops it explicitly after the
+    // death hold.  The original 20 Hz / 12 s callers keep the one-argument form above.
+    private void BossShotsTick(RoomHandler room, float seconds, int hz)
+    {
         if (room == null || room.area == null) return;
+        if (seconds <= 0f || hz <= 0) return;
         if (room.area.PrototypeRoomCategory != PrototypeDungeonRoom.RoomCategory.BOSS) return;
         if (!ReferenceEquals(room, bossShotRoom))
         {
@@ -91,6 +102,8 @@ public sealed partial class RealPlayProbe
             bossShotErrors = 0;
             bossShotNextAt = 0f;
             bossShotStopAt = 0f;
+            bossShotSeconds = seconds;
+            bossShotHz = hz;
         }
         float now = Time.realtimeSinceStartup;
         if (!bossShotArmed)
@@ -106,18 +119,20 @@ public sealed partial class RealPlayProbe
             // Unity 2017.4's mscorlib has no 3-argument Path.Combine; the fixture compiles against it.
             bossShotDir = Path.Combine(Path.Combine(output, "boss-shots"), roomDir);
             Directory.CreateDirectory(bossShotDir);
-            bossShotStopAt = now + BossShotSeconds;
+            bossShotSeconds = seconds;
+            bossShotHz = hz;
+            bossShotStopAt = now + bossShotSeconds;
             bossShotNextAt = now;
             File.WriteAllText(Path.Combine(bossShotDir, "index.tsv"),
                 "index\tpng\trealtime\tframe\ttimeScale\tbraveDelta\tisBossIntro\tinputOverride"
                 + "\tbossId\tspriteId\tanimEnabled\tanimPlaying\tclip\tclipFrame\tlocalDelta"
                 + "\tsx\tsy\tsw\tsh\tlocalTimeScale\tbossName\tspriteName\tbossX\tbossY"
                 + "\tstateClipIndex\tstateFrameIndex\tortho\n");
-            Log("BOSS-SHOTS begin role=" + role + " room=" + room.GetRoomName() + " hz=" + BossShotHz
-                + " seconds=" + BossShotSeconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture));
+            Log("BOSS-SHOTS begin role=" + role + " room=" + room.GetRoomName() + " hz=" + bossShotHz
+                + " seconds=" + bossShotSeconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture));
         }
         if (bossShotFinished) return;
-        if (now >= bossShotStopAt || bossShotIndex >= BossShotHz * (int)BossShotSeconds)
+        if (now >= bossShotStopAt || bossShotIndex >= bossShotHz * (int)bossShotSeconds)
         {
             bossShotFinished = true;
             Log("BOSS-SHOTS end role=" + role + " frames=" + bossShotIndex + " errors=" + bossShotErrors
@@ -125,7 +140,7 @@ public sealed partial class RealPlayProbe
             return;
         }
         if (now < bossShotNextAt) return;
-        bossShotNextAt += 1f / BossShotHz;
+        bossShotNextAt += 1f / bossShotHz;
         if (bossShotNextAt < now) bossShotNextAt = now;
         try
         {
@@ -145,11 +160,46 @@ public sealed partial class RealPlayProbe
         }
     }
 
-    // The room's own live enemy list, not the product's replica map: the boss the client draws is the
-    // actor the room holds, and RoomHandler.GetActiveEnemies returns that list by reference (nothing
-    // allocated per call). Same lookup the Gull observation already uses (RealPlayBossGullObservation.cs:340).
+    private void BossShotsStop()
+    {
+        if (!bossShotArmed || bossShotFinished) return;
+        bossShotFinished = true;
+        Log("BOSS-SHOTS stop role=" + role + " frames=" + bossShotIndex + " errors=" + bossShotErrors
+            + " dir=" + bossShotDir);
+    }
+
+    // The product replica map is the actor the client actually draws.  The room's own live list can
+    // contain a generation ghost at a far host-space transform (the Gorgun/Meduzi window-1/15 ghost),
+    // which makes a screenshot crop measure the wrong object.  Prefer the nearest product boss replica
+    // to the room centre; keep the room list only as the authority fallback.
+    private AIActor BossShotReplicaActor(RoomHandler room)
+    {
+        if (room == null || room.area == null) return null;
+        try
+        {
+            System.Collections.IDictionary states = Field<System.Collections.IDictionary>("enemyStates");
+            if (states == null) return null;
+            AIActor best = null;
+            float bestDistance = float.MaxValue;
+            Vector2 center = room.area.UnitCenter;
+            foreach (DictionaryEntry entry in states)
+            {
+                AIActor candidate = Member<AIActor>(entry.Value, "actor");
+                if (candidate == null || candidate.gameObject == null || !candidate.gameObject.activeInHierarchy) continue;
+                if (candidate.healthHaver == null || !candidate.healthHaver.IsBoss) continue;
+                float distance = Vector2.Distance(candidate.CenterPosition, center);
+                if (best == null || distance < bestDistance) { best = candidate; bestDistance = distance; }
+            }
+            return best;
+        }
+        catch (Exception) { return null; }
+    }
+
     private AIActor BossShotActor(RoomHandler room)
     {
+        AIActor replica = BossShotReplicaActor(room);
+        if (replica != null) return replica;
+        if (role != "A") return null;
         List<AIActor> enemies = null;
         try { enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All); }
         catch (Exception) { return null; }
