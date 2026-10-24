@@ -344,7 +344,7 @@ EXPERIENCE_REPORT G:\...\build\bk77-compile-only\experience-20261025-031630-759
 | 候选 HEAD（rebase 后） | 7e707c1（夹具）← 4da3502（docs）← c0d35db（接线）← 415db1c（docs）← f969594（实现） |
 | merge-base（epoch 11） | dc968279ba7821d7ed40c61ab7939049a60afdb3（#81 a081604 与 #92 dc96827 已合入） |
 | patchHash8 | 66025fdd（sha256 66025fdd75a1e669586454e13fa61ffc50935c35e615eb30ba972f5d3c258a9f） |
-| 补丁体量 | 120,900 B；18 文件；+2201/−4 |
+| 补丁体量 | 120,900 B；口径 src+tests = 17 文件 / +1848−4（含本文档的整支 diff 是 18 文件 / +2201−4） |
 | 构建树 | <游戏根>/etgm-77-gate（git worktree --detach 到 7e707c1） |
 | BUILD_EXIT | 0；error CS = 0；warning CS = 72（无一条涉及 BulletKing 文件） |
 | 产物 DLL | 4,461,056 B / 76ed3ed2ab7784d49ea6020a42362ca9104dc098f8e008b3a948b9a301935ba3 |
