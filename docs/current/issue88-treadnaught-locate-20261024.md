@@ -16,11 +16,15 @@ base：建 worktree 时 main `8d44586`；src epoch=1；产品部署件未动。�
   turret1..turret4(94) 各带 small turret(93) / exhaust1、exhaust2 下各 `VFX_TankFart(Clone)` 粒子 /
   debris launcher / shadow(28) / BraveOutlineSprite(2)。⇒ 炮塔、驾驶员、舱盖都在 12 个 0xAD 部件里；
   排气是 **独立的 ParticleSystem 子对象**（不在部件表里，见 §3 缺口）。
-- 驱动不硬编码选择：枚举 `EnemyDatabase.Instance.Entries`，要求 prefab 同时具备
-  GenericIntroDoer + TankTreaderIntroDoer + TankTreaderController + TankTreaderDeathController +
-  `healthHaver.IsBoss` + ≥4 个 TankTreaderMiniTurretController + ≥1 个 ParticleSystem；
-  多条命中按 entry 名字典序取最小；GUID 不符 → `binding.guidMatchesProduct=false` 且 checks 失败（不静默替换）；
-  0 命中 = FAIL_HARNESS（不记产品失败）。
+- 驱动不硬编码选择：枚举 `EnemyDatabase.Instance.Entries`，**身份只看组件族**
+  GenericIntroDoer + TankTreaderIntroDoer + TankTreaderController + TankTreaderDeathController + `healthHaver.IsBoss`；
+  炮塔数 / 排气 ParticleSystem / guy+hatch 只作运行期产品观测（prefab 上的排气系统可为 0，控制器运行期才填
+  `m_exhaustParticleSystems`），不再作为发现门槛。多条命中按 entry 名字典序取最小；GUID 不符 →
+  `binding.guidMatchesProduct=false` 且 checks 失败（不静默替换）；EnemyDatabase 未命中时用
+  `Resources.FindObjectsOfTypeAll<AIActor>()` 同族兜底并记 `discovery=Resources`。
+  **每条扫描条目都写 entry/prefab/guid/拒绝原因**到 `binding.scan`（cap 320），并记
+  `databaseCount/floorIndex/floorTileset/guidInDatabase/resourcesScanned/resourcesMatches` 便于空命中定位；
+  0 命中 = FAIL_HARNESS / `INVALID(fixture:empty-list)`（不记产品失败，也不放宽成 PASS）。
 
 ## 2. 原生组件族与呈现元素（decompiled 只读）
 
@@ -96,3 +100,40 @@ base：建 worktree 时 main `8d44586`；src epoch=1；产品部署件未动。�
 - 产品通道：§3 的 src file:line（主树只读）。
 - 本 lane 交付收据由 `tests/analyze_treadnaught.py` 离线复算（组通过从 checks 重算 + 双端不变式 + golden/负控自检），
   不启动游戏、不联网。
+
+## 8. 原生 GO 的 argv 契约（执行者为 prometheus，lane 永不启动游戏）
+
+runner 直跑（本票**不用 wrapper**：实例记录 `native_entry.wrapper = null`），入口
+`tests/run_real_play_probe.ps1`。**三个开关缺一不可**：
+
+- `-LaunchGame`：真的启动游戏；
+- `-UserAuthorizedLive`：用户长期授权（项目级）；
+- `-SaveProtectionWaived`：存档豁免。**漏掉会被 5 秒内拦下**：2026-10-24 的 #88 Motion 窗
+  `gob3f1` 就是 argv 漏了它，runner 以 `NATIVE_STORAGE_ISOLATION_UNVERIFIED` 直接拒绝启动
+  （prometheus 随后用 `gob3f1b` 补上开关重开）。
+
+逐字 argv（Motion 轴；Performance 轴只把两个 `Motion` 换成 `Performance`，out 后缀换 `performance`）：
+
+```
+-ProjectileInstance boss-presentation-treadnaught
+-ProjectileInstanceArena
+-ProductPath <候选 EtgMultiplayerMod.dll>
+-ProjectileCount 1
+-ProjectileSeconds 90
+-ProjectileFrameRate 60
+-ProjectileObservation Motion
+-ProbeProfile Motion
+-CameraView room
+-BossPresentationCases treadnaught-normal
+-BossPresentationRepeats 1
+-TimeoutSeconds 300
+-OutputDirectory <检出>/build/lane-88-a1/native-88-motion-<nonce>
+-LaunchGame
+-UserAuthorizedLive
+-SaveProtectionWaived
+```
+
+- 输出目录必须是不存在的 `build` 子目录；每窗一个 out，不混写两轴。
+- 收据布局：`<out>/A/projectile-instance.json` 与 `<out>/B/projectile-instance.json`（直跑布局；
+  wrapper 布局 `<out>/native/A|B/...` 也兼容）。
+- lane 只读收据并跑 `tests/analyze_treadnaught.py <out>` 复算，不接触游戏进程与 out 目录写入。
