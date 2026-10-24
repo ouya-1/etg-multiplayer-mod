@@ -311,6 +311,19 @@ OBSERVER_SOURCE location=tests/fixtures/boss-presentation-beholster-room/RealPla
 - 本 lane 临时产物在 `build/`（编译产物、rsp、patch bin）由 sisyphus/本 lane 按需清理；`local/` 只用 `tools/prune_local.ps1`。
 - 完成后回执 `LANE_IDLE`，并确认无 in-flight 构建/进程。
 
+## 6.1 收单形态自评（Lead 2026-10-25 政策）
+
+> 本票票面没有单独标注 `P0`；按票面矩阵把 **N1–N5 视为主判据**。当前尚无原生读数，以下只是预检自评，不是收单结论。
+
+| 收单充分条件 | 当前自评 |
+|---|---|
+| 1) P0/主判据全部有真实原生读数且 PASS，不接受推算、不接受主机侧替代客机侧 | **不满足（0 条原生）**。N1–N5 都未取原生读数；N1 客机入场依赖 A 类通用路径 `UNCOVERED(product-gap:client-boss-intro-gull-only)`，且 #317 未落地 ⇒ **N1 不可能满足 PASS**；N2/N3/N4/N5 需要 host 与 client 各自真实读数，主机侧不能替代客机侧。 |
+| 2) 每条 `UNCOVERED(...)` 有明确归属 | **未完成**。`client-boss-intro-gull-only` → #317 客机入场泛化；G2 直发音频（`beholster-direct-postevent-audio`）尚未挂票，需 Lead 指定支撑票（如 #316 帧级采样）或批准“超出本票范围”，未批准前不能收单；`beholster-tentacle-children` 是本票 N2 产品/原生验证项，不挂 support 票；`UNCOVERED(route:...)` 仅在 route 能力失败时挂 route 能力票（#86）。 |
+| 3) 每条 `INCOMPLETE(...)` 写明载体退役 / 相位未发生 / 量具缺陷，且不含“没实现却当没发生” | **当前 observer 的 `INCOMPLETE(native-readings-recorded; ...)` 只是原生前占位，不能作为收单态**。原生后必须逐条判定：无相位 → `相位未发生`；actor/房间退役 → `载体退役`；观察器缺字段 → `量具缺陷`；不得把“没实现”写成“没发生”。 |
+
+- **当前尚未开窗，收单形态尚未触发**（不把预检当第四种收单形态）。原生 GO 后只允许三选一：`通过关闭`（N1–N5 主判据全 PASS + 所有 UNCOVERED 有归属）、`退回修正`（窗口有失败读数且属产品问题，保持 open 回 lane）、`卡住了`（结构不可达，打标签并写 `BLOCKED(<具体码>)`，保持 open）。
+- **#317 依赖**：本票 N1 客机入场依赖 `#317` 的客机入场泛化；在 #317 落地前，条件 1 不可能满足，**不得以任何方式判 PASS 或关闭本票**。
+- **禁止**：把 `UNCOVERED` 当 PASS、把 `INCOMPLETE` 当通过、用“次数够多”替代判据、用主机侧读数冒充客机侧读数。
 ## 7. 未覆盖与后续（诚实边界）
 
 1. **G2 直发音频**：`Play_ENM_beholster_charging_01`/`Play_ENM_deathray_charge_01`/`Play_ENM_deathray_shot_01`/`Stop_ENM_deathray_loop_01` 与入场 `Play_UI_boss_intro_01`/`Play_MUS_Boss_Theme_Beholster` 仍无客户端同步；本 lane 不实现，票保持 open。
