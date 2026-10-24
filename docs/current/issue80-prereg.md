@@ -889,7 +889,11 @@ private int SnapshotBossIntroIdForActor(AIActor actor);                  // -1 =
 
 - **空值语义**：表不可达（成员缺失 / `Instance` 为空 / 调用抛异常）⇒ 驱动侧 `replicaTable=-1` = **MISSING**；表可达 0 条 ⇒ `replicaTable=0` = **真 0**；表可达但无目标 id ⇒ `found=false` ⇒ `replicaTableHit=0`；条目在但 sprite 已销毁 ⇒ `spriteId=-1 / rendererReadable=false`（sprite/renderer 两位不置，**不升档**）。
 
-- **签名扩展（超出 v1 批准范围，标记 `PENDING-LEAD-ACK`）**：`BossIntroSpriteSnapshot.height` 与 `FillBossIntroSnapshot` 里那一行 `sprite.GetBounds().size.y * 16` 是送签前新增的**第 8 个字段**（v1 批准的是 `found/id/spriteId/rendererReadable/rendererEnabled/phase/phaseTracked`）。理由：`introHeight` 是 §11.11-C 的客机五字段之一，不取它客机身高只能永久 `unobserved(gauge-missing:introHeight)`。取不到时 `-1` + `heightSource=MISSING(introHeight)`，取到时 `heightSource=replicaTable.GetBounds`。**若 Lead 不收**：删 `height` 字段 + 两处赋值，驱动不再读该字段，客机 N1 写 `unobserved(gauge-missing:introHeight)`；最小回退补丁见送签包（**未提交**）。
+- **签名扩展：`height` 已获 Lead 批准（`PENDING-LEAD-ACK` → APPROVED，2026-10-25），带三条硬条件**（缺一不收）：
+  1. **两端同源派生**：主机侧必须用与客机**同一种派生方式**量同一个量 —— 两端都取 `sprite.GetBounds().size.y * 16`（主机 `gullAnimator.GetBounds`、客机 `replicaTable.GetBounds`），**禁止一端 doer 字段、一端 bounds**。
+  2. **收据必写 `heightSource=<gullAnimator|replicaTable>.GetBounds`**；**任一端出现非 `.GetBounds` 来源（如 doer 成员字段）⇒ `unobserved(gauge-method-mismatch:introHeight)`，不得判 mismatch**；任一端不可达 ⇒ `MISSING(introHeight)`，**不升档、不伪装成 0**。
+  3. **`height` 只作读数、不得进任何 PASS 条件**（`$presentation` 不引用它），直到一次真窗两端都有同源读数。
+  - 实现：`GullRoomHeight.Source(clientSide, height)` 给出标签；`GullRoomHeight.Verdict(...)`（wrapper 侧同名判定）给出 `same-source` / `unobserved(gauge-method-mismatch:introHeight)` / `incomplete`；收据字段 `heightSource={A,B,verdict}`。
 - **phase 口径**：值来自既有 `bossIntroPhaseSeen`（值是 wire `frame.phase` 的拷贝，**不是 flags 派生**；只在 `flags&9==9` 的入场期更新、离场即 `Remove`）。无跟踪 ⇒ `phase=-1` + `phaseTracked=false` ⇒ 报告写 `phaseSource=MISSING(phase)`，**禁止用 flags 反推相位**。
 - **每帧零分配**：`SnapshotBossIntroSprite*` / `SnapshotBossIntroGunForActor` / `SnapshotBossIntroIdForActor` / `SnapshotBossIntroCount` 方法体内**不出现** `new int[` / `new List` / `ToArray` / `ToList` / `foreach`（枚举用 `GetEnumerator()` + `while`，Dictionary 枚举器是 struct，不分配）。`SnapshotBossIntroTable()` 是**唯一**允许 `new int[count]` 的方法，调用点仅限 0.25 s 发布/收据（≤1 Hz，理由：ids 数组只在写收据时需要，per-frame 只用 `Count`）。
 
@@ -952,7 +956,7 @@ private int SnapshotBossIntroIdForActor(AIActor actor);                  // -1 =
 **I. `GULL-SUMMARY` 收尾（try/finally + windowFull）**
 
 - 观察协程的循环体包在 `try/finally` 里：**无论**正常到点、`StopCoroutine`/场景切换导致迭代器被 Dispose，`finally` 里**必发一次** `GULL-SUMMARY` + `N1..N5` + `GULL-OBSERVER exit`（旧实现把收尾写在循环之后，协程被停就整份收据丢失）。
-- `GULL-SUMMARY` 增 `windowFull=0|1`，口径**两个条件都要**：`observedSeconds >= 240 && exitReason == 'deadline'`（只判时长会把 `death-chain` 早退误标成满窗）。报告必须同时给 `observedSeconds` / `exitReason` / `windowFull` 三个值。
+- `GULL-SUMMARY` 增 `windowFull=0|1`，口径**两个条件都要**：`observedSeconds >= <该夹具自身 observationSeconds> && exitReason == 'deadline'`（只判时长会把 `death-chain` 早退误标成满窗）。**阈值来源＝夹具配置（`fixture.json.observationSeconds`），不得硬编码**：gull=240 s、bulletking=120 s —— 由 `observation-gate.ps1` 读配置后经 argv 传给离线 harness；驱动侧 `GullRoomBudgetSeconds` 也从夹具身份（`GatlingGullIdentity.observationSeconds`）派生，`WindowFull(observed, exitReason, budget)` 本身不含任何秒数。报告必须同时给 `observedSeconds` / `exitReason` / `windowFull` 三个值。
 - 被外部停掉的窗口 `exitReason=disposed`（不是 `deadline`），因此 `windowFull=0`。
 
 **J. 离线正控 token 清单（每个都有可拒负例；各自可独立失败）**
@@ -962,7 +966,10 @@ private int SnapshotBossIntroIdForActor(AIActor actor);                  // -1 =
 - `gauge-target-doer`：正例 `table=1,hit=0,fields=3` 与 `table=0,hit=0,fields=3` ⇒ `doer`；负例 `table=1,hit=1,fields=15` 必须**不**为 doer。
 - `gauge-target-replica-table`：正例 `table=1,hit=1,fields=15` ⇒ `replicaTable`；负例 ①`table=0`（空表）②`table=1,hit=0`（有表无该 id）③`table=1,hit=1,fields=7`（renderer 不可读）都**不**得升级。
 - `replica-table-fields-closed-enum`：正例 16 个掩码全部自洽；负例 `16` / `-1` / 自相矛盾组合 ⇒ `INVALID(field:unknown)`。
-- `summary-window-full`：正例 `observed=240,exitReason=deadline` ⇒ 1；负例 `239/deadline`、`240/death-chain`、`240/disposed` ⇒ 0。
+- `summary-window-full`：阈值来自夹具配置（`required=fixture.json.observationSeconds`）。gull 正例 `240/240+deadline` ⇒ 1；负例 `239/240+deadline` ⇒ 0、`240/240+death-chain` ⇒ 0、`240/240+disposed` ⇒ 0；**第二夹具**（bulletking 120 s）`120/120` ⇒ 1、`119/120` ⇒ 0。
+- `gauge-target-missing-reason`：正例 `MISSING(accessor-not-found)` 带原因、纯 `MISSING` 仍可用；负例 `replicaTable` 档不得被原因污染。
+- `n1-client-accessor-missing`：访问器缺失时 N1 以 `unobserved(gauge-missing:intro)` 开头 + `gaugeTarget=MISSING(accessor-not-found)` + `gaugeAccessor=missing` + `introHeight=-1 heightSource=MISSING(introHeight)`（身高不可达不得写 0）。
+- `height-source-labels` / `height-source-verdict`：两端标签为 `<gullAnimator|replicaTable>.GetBounds`；同为 `.GetBounds` ⇒ `same-source`，非 `.GetBounds` ⇒ `unobserved(gauge-method-mismatch:introHeight)`，不可达 ⇒ `incomplete`。
 
 `static-gate.ps1`（静态 + 谓词现场抽取）：
 - `production-block-*`（上表 6 条，base/HEAD 逐块 bytes+sha256 相等）
@@ -973,6 +980,11 @@ private int SnapshotBossIntroIdForActor(AIActor actor);                  // -1 =
 - `presentation-rejects-replica-fields-invalid`（新负例：含 `replicaTableFields=INVALID(field:unknown)`）
 - `presentation-accepts-gauge-target-doer`（新正例：主机 N1 `gaugeTarget=doer` + `replicaTable=0`）
 - `presentation-rejects-gauge-target-missing`（新负例：含 `gaugeTarget=MISSING`）
+- `summary-window-full-budget-from-fixture`（`observation-gate.ps1`）：观察器文本再出现字面 `>=240`、或 required 未从配置经 argv 传入 ⇒ 红；**负控** `summary-window-full-budget-from-fixture-negative-control`：把 `>= 240` 注入副本 ⇒ 必须红。
+- `driver-no-private-table-reflection`（收紧）：驱动**正文（注释除外）完全不出现** `bossIntroSprites` / `bossIntroGuns` 标识符，且 `GetField`/`GetFields` 都不得取私表；**负控** `driver-no-private-table-reflection-negative-control`：注入 `GetField("bossIntroSprites")` + `GetFields()` ⇒ 必须红。
+- `driver-window-threshold-from-fixture`：`GullRoomBudgetSeconds` 从 `GatlingGullIdentity.observationSeconds` 派生，`WindowFull(` 调用里不得出现字面 `240`。
+- `driver-height-source-getbounds`：驱动含 `gullAnimator.GetBounds` + `replicaTable.GetBounds` + `gauge-method-mismatch:introHeight` 三个标记。
+- `height-source-predicate-extractable` / `height-source-symmetric`（正例）/ `height-source-mismatch-negative`（非 GetBounds ⇒ mismatch）/ `height-source-incomplete-negative`（不可达 ⇒ incomplete）。
 
 **K. 验收门**
 
@@ -1032,4 +1044,51 @@ private int SnapshotBossIntroIdForActor(AIActor actor);                  // -1 =
   - 保留：本 lane 源码/夹具/文档、`build/` 空目录；未删除 `.codegraph`、正式插件、游戏资源、存档或配置。
 
 - **未覆盖 / 已知边界**：①本轮无原生窗口 ⇒ `N1` 客机的 `replicaTable`/`replicaTableHit`/`replicaTableFields`/五字段**尚无原生读数**，只有离线合成正控；②`phase` 依赖产品既有 `bossIntroPhaseSeen`（只在 `flags&9==9` 时更新），离场后必然 `-1`，报告按 `phaseSource=MISSING(phase)` 记账；③`introHeight` 由快照从替身 sprite 的 `GetBounds()` 取（值拷贝），若 Lead 认为该字段超出已批准签名，可降级为 `unobserved(gauge-missing:introHeight)`（代码上只需把 `height` 字段的读取删掉）。
+**M. 第二批（minos 两条必修 + height 对称派生；base = `c1da9138`）**
+
+- **基线更正**：第一批已合入 main（epoch 58 = `c1da9138`，main `src` 树 `ea6c3e25`，DLL `4,477,952 B` / `961ee5b0…`，构建时刻 `2026-10-25T07:41:16`，rsp `dbb1990d` 未变）⇒ 第二批 `base = c1da9138`，不再用 `996fe34c`。
+- **窗口身份纪律（新，明天起每窗适用）**：开窗前回显 `DLL sha + bytes + 构建时刻` 与 `rsp sha`；收据里的 `productHash` 必须与首行**逐字符相同**；主树前进时收据同时写 `window.baseMainTree` 与 `product.srcTree` 两个值。本文件 §11.12-L 的读数仍属第一批（`window.baseMainTree=996fe34c`），**不得**直接引用为第二批的窗口身份。
+
+本批六件（不再扩范围）：
+1. **静默降级修复**：`ReadGullReplica` 不再对「访问器缺失/实例为空/反射故障」静默 `return -1`。读数带显式原因：`accessor-not-found`（类型/成员/`Instance` 字段缺失）或 `instance-null`（`Instance` 存在但为空）或 `accessor-fault`（反射抛）或 `table-read-failed`（调用抛/返回空）。N1 写 `gaugeTarget=MISSING(accessor-not-found)` 等，并新增 `gaugeAccessor=bound|missing`（GO 收据必打）。
+2. **私表反射断言收紧**：`driver-no-private-table-reflection` 从「只挡 `GetField("bossIntroSprites"`」改为「驱动**正文（注释除外）完全不出现** `bossIntroSprites` / `bossIntroGuns` 标识符，且 `GetField`/`GetFields` 都不得取私表」，并配负控。
+3. **身高口径两端同源**：见 §11.12-B 批准段（标签 `<gullAnimator|replicaTable>.GetBounds`、非 `.GetBounds` ⇒ `unobserved(gauge-method-mismatch:introHeight)`、`height` 不进 PASS）。
+4. **窗口阈值参数化**：`windowFull` 阈值来自夹具配置（`fixture.json.observationSeconds`，gull=240 / bulletking=120），驱动从 `GatlingGullIdentity.observationSeconds` 派生，离线 harness 由 gate 读配置后经 argv 传入；观察器里再出现字面 `>=240` ⇒ 红。
+5. **新 token 与负控**：`summary-window-full-budget-from-fixture`（+负控）、`driver-no-private-table-reflection`（收紧+负控）、`driver-window-threshold-from-fixture`、`driver-height-source-getbounds`、`height-source-predicate-extractable` / `height-source-symmetric` / `height-source-mismatch-negative` / `height-source-incomplete-negative`、`gauge-target-missing-reason`、`n1-client-accessor-missing`、`height-source-labels` / `height-source-verdict`。
+6. **边界与两侧读数**：gull `required=240`（`240/240`⇒1、`239`⇒0）；bulletking `required=120`（`120/120`⇒1、`119`⇒0）；`death-chain`/`disposed` ⇒ 0。
+
+> 本批其余读数（六项身份、G1'、五夹具、清理）见 §11.12-N。
+
+**N. 第二批送签读数（2026-10-25，本机离线；未开原生窗）**
+
+- **六项身份**
+  1. `base` = `c1da913817d268c25384b455f41cb5a993b20808`（= main，epoch 58；`git merge-base main HEAD` 同值）
+  2. `HEAD` = `b4d3b26349c14dcdeb1239a8e5e1bdc53d4bc2c1`（分支 `wt/316-a1`，base 之上 1 个提交）
+  3. `patchHash` = `b53be4f6d6582dfc223b9aa41691f40ce13f33f22799f187525551f16ca7ade2`（`git diff --binary c1da9138..HEAD -- src tests | sha256sum`）⇒ 8 位 `b53be4f6`
+  4. `patchBytes` = `39,649`
+  5. `patchFiles` = `5`（全部在 `tests/fixtures/boss-presentation-gull-room/`：驱动、`observation-gate.ps1`、`observation-harness.cs.txt`、`run.ps1`、`static-gate.ps1`；**产品 0 文件**）
+  6. `plan`（本文件）= **以送签包为准**：追加本节前为 `sha256=9c960ec32d716d27fde0c2ee8fcfede590f83bf0f4b9d98d3b584918245814bb`（8 位 `9c960ec3`）/ `1061 行` / `110,400 B`（自指文件无法在自身内冻结最终值）
+- **增量 / 累积双数**
+  - 累积（`996fe34c..HEAD`）：`41d0fe949ebd8036e626841a90237b20b31ca6b0482b5f60638ea14fb8176137` / `83,594 B` / `6 文件`（含第一批产品文件）
+  - 增量（`c1da9138..HEAD`）：`b53be4f6…` / `39,649 B` / `5 文件`（本轮只动夹具+文档）
+  - `overlapFiles`（`git diff --name-only main..HEAD -- tests/RealPlayBossPresentationFixture.cs tests/run_real_play_probe.ps1`）：**0** ⇒ 仍不需要 `intro_wiring` / `launcher-binding` / `conformance` 三门口读数。
+- **源码身份**：`git rev-parse c1da9138:src` = `git rev-parse HEAD:src` = `ea6c3e25951b543eaf11c24f94cb59fa5a34c02f`（产品树逐字节相同），与 epoch 58 首行 `src 树 ea6c3e25` 一致；**这是「产品未变」的判据，不靠 DLL sha**。
+- **G1' 编译门**（detached worktree `..\etgm-316-gate`，`build_and_run.ps1 -BuildOnly`，`-langversion:5`；跑完已 `remove --force` + `prune`）
+
+| 构建 | rev | BUILD_EXIT | error CS | warning CS | DLL bytes | DLL sha256 | rsp sha256 | 构建时刻 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| base | `c1da9138` | `0` | `0` | `72` | `4,477,952` | `AC67AD5FB5C83B747ECE4F05EC0675B54D09496087244EE68A606313538D08A9` | `FEF5FB22B6940FCDE70210A099964B0FE6899626B48447408899FD513E9E74C7` | `2026-10-25T07:47:10+08:00` |
+| head | `b4d3b263` | `0` | `0` | `72` | `4,477,952` | `CE27BA77515A1F92E0A95E0D9E833431A49155F2967B05CA0191EEA2B40CE47A` | `FEF5FB22B6940FCDE70210A099964B0FE6899626B48447408899FD513E9E74C7` | `2026-10-25T07:47:11+08:00` |
+
+> `warning CS=72` 未增；两侧 DLL **bytes 相同、sha 不同** —— 本仓库 `csc` 未开 `/deterministic`，PE 时间戳/MVID 每构建不同，因此 **DLL sha 只作当次构建身份**，「产品源码未变」用 `HEAD:src` 树哈希判定（两侧同为 `ea6c3e25`）。rsp 两侧同为 `FEF5FB22…`（文件清单/引用未变）。
+
+- **五夹具 `-CompileOnly` 回归**：`gorgun / ammoconda / beholster / bulletking / gull` = 5/5 行 `PASS`（compile/precheck/launch/keyset/argv 全 PASS，`freshHost` 仅 gull=true），`assertions=35`，每夹具 `COMPILE_ONLY_SOURCES=133` / `COMPILE_ONLY_FIXTURE_INCLUDED=True`（本轮未增删 `.cs`）。
+- **离线门读数（本批）**
+  - `observation-gate.ps1`：`OBSERVATION-GATE-PASS checked=29 failed=[]`（原 25；新增 `gauge-target-missing-reason`、`n1-client-accessor-missing`、`height-source-labels`、`height-source-verdict`，`summary-window-full` 改为夹具阈值）；gate 自检 `OBSERVATION-GATE-CHECKS checked=23 failed=[]`（+3：`fixture-observation-seconds-present`、`summary-window-full-budget-from-fixture` 及其负控）。
+  - `summary-window-full` 实参回显：`observed=240 required=240 (from fixture.json); boundary: 239=>0, 240=>1; death-chain=>0; 第二夹具 120/120=>1, 119=>0`。
+  - `static-gate.ps1`：`status=PASS` / `checks=77`（原 70，+7）/ `failures=[]`；新增 `driver-no-private-table-reflection-negative-control`、`driver-window-threshold-from-fixture`、`driver-height-source-getbounds`、`height-source-predicate-extractable`、`height-source-symmetric`、`height-source-mismatch-negative`、`height-source-incomplete-negative`。
+  - `product-block-*` 九块 base/HEAD 仍逐块相同（`src` 树未变，读数同 §11.12-L）。
+- **清理记录（本轮）**：gate worktree `..\etgm-316-gate` `119,419 KB` → `REMOVED` + `PRUNED`（`GATE_GONE`）；worktree `build/` `336,728 KB → 0`（`fixture-conformance-*` / `compile-preflight-*`）；`%TEMP%/gull-observation-gate-*` 与两个临时脚本删除；worktree `451,719 KB → 114,995 KB`（−336,724 KB），合计约 `456 MB`。未删除：源码/夹具/文档、`build/` 空目录、`.codegraph`、正式插件、游戏资源、存档、配置。
+- **未覆盖**：本批仍无原生窗口 ⇒ 客机 `gaugeTarget=replicaTable` / `replicaTableFields=15` / `gaugeAccessor=bound` 与 `heightSource` 两端同源**只有离线合成正控**；`GO-82b`（首查三档真读数）与 `GO-77`（bulletking，阈值 120 s）由 prometheus 在 GO 下开窗。
+
 
