@@ -984,7 +984,7 @@ private int SnapshotBossIntroIdForActor(AIActor actor);                  // -1 =
   3. `patchHash` = `7ddec02268c09bba62f48faaec9182adde7e9d147ca3d6ef0efab0c3fb0e4dcf`（`git diff --binary <base>..HEAD -- src tests | sha256sum`）⇒ 8 位 `7ddec022`
   4. `patchBytes` = `61,617`（同一管道 `wc -c`）
   5. `patchFiles` = `5`（`src/EtgMultiplayerBosses.cs` + gull 夹具 4 件；docs 不计）
-  6. `plan`（本文件）= `sha256=b665fa0fe4d3b26a30d2388cf20716a316ac9afdb76a243c6fdc714b3fae5932`（8 位 `b665fa0f`）/ `979 行` / `96,801 B`
+  6. `plan`（本文件）= **以送签包为准**：本节追加前为 `sha256=b665fa0fe4d3b26a30d2388cf20716a316ac9afdb76a243c6fdc714b3fae5932`（8 位 `b665fa0f`）/ `979 行` / `96,801 B`；追加本节后的最终三字段由报告行给出（自指文件无法在自身内冻结最终值）
 
 - **增量 / 累积 patch 双数**（本轮两数相同，原因见右列）
   - 累积：`7ddec022` / 61,617 B / 5 文件（base `996fe34c`）
