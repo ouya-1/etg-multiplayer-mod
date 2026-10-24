@@ -173,7 +173,7 @@ namespace EtgMultiplayer
             }
         }
 
-        // 客机：0xCE 的入口（由 Mod.cs 的 dispatch 在排队放行后接上）。
+        // 客机：0xCE 的入口（Mod.cs 的 HandleWorldPacket 已接上分支；接线提交见 refs #77 第二笔）。
         private void HandleBulletKingToadieEvents(byte[] data)
         {
             if (!IsClient || !sessionStarted) return;

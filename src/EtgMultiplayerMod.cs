@@ -1240,6 +1240,11 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Meduzi presentation hooks failed: " + e); }
                                 try { InstallCannonbalrogEyeHooks(h); }
                 catch (Exception e) { LogBoth("Cannonbalrog eye hooks failed: " + e); }
+                // #77：子弹王侍从的两个一次性原生副作用（DropScepter / LoseHat）+ 死亡 show 接管。
+                // 装不上（MethodInfo 为 null）时 InstallBulletKingHooks 抛 MissingMemberException，
+                // 这里按既有口径记一条错误、不影响其它 hook。
+                try { InstallBulletKingHooks(h); }
+                catch (Exception e) { LogBoth("Bullet king hooks failed: " + e); }
                 try { InstallAuthoredAudioCaptureHooks(h); }
                 catch (Exception e) { LogBoth("Authored audio capture hooks failed: " + e); }
                 // #220：本机玩家枪/duck 的原生 PostEvent/SetSwitch 观察（只读参数，不替换调用）。
@@ -6015,6 +6020,10 @@ namespace EtgMultiplayer
             // #203：主机权威的 Tarnisher 独立子物体相位（vfx/shadow 路径/挂点 + clip 名 + frame
             // + 局部变换，独立于根 0x10；旧端在两处静默丢弃该 opcode）。
             else if (type == EnemySubPartsWire.Message) { if (IsClient) HandleEnemySubParts(data); }
+            // #77：子弹王侍从的一次性事件（权杖落地 / 掉帽子）。主机权威的原生副作用变成可回放事件；
+            // 客机只按事件重放，绝不自己发。旧端在 IsCompletePacket 的 default、IsWorldPayload 白名单与
+            // TransportPolicy 三处静默丢弃它（行为退回到今天：权杖不落、帽子不飞）。
+            else if (type == BulletKingToadieWire.Message) { if (IsClient) HandleBulletKingToadieEvents(data); }
             // #193：DynamiteGuy 的 vfx/spark 独立子物体相位（floor 作用域、加法型）。
             else if (type == EnemyChildPoseWire.Message) { if (IsClient) HandleEnemyChildPose(data); }
             // #196：CoalGuy 的 eyes 独立子物体相位（floor 作用域、加法型；票面唯一具名挂点）。
@@ -6291,6 +6300,11 @@ namespace EtgMultiplayer
                 // magic/type/保留位/count/revision + 严格长度（截断的包绝不半解码成"某几个子相位"）。
                 case EnemySubPartsWire.Message:
                     return EnemySubPartsWire.Validate(data, ProtocolRevision);
+                // #77：侍从一次性事件包。形状的真源是 BulletKingToadieWire（Unity-free）：
+                // magic/type/保留位/count/revision + 严格长度（8 + 12*count）+ kind 白名单 + flags 子集 +
+                // seq 非零 + 权杖落地的方向必须为空。截断的包绝不半解码成「权杖落在某个方向上」。
+                case BulletKingToadieWire.Message:
+                    return BulletKingToadieWire.Valid(data, ProtocolRevision);
                 // #193：DynamiteGuy vfx/spark 子物体相位包。形状的真源是 EnemyChildPoseWire（Unity-free）：
                 // magic/type/保留位/count/revision + 严格长度（截断的包绝不半解码成"某几个子相位"）。
                 case EnemyChildPoseWire.Message:

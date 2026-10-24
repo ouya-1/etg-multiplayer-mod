@@ -372,6 +372,9 @@ namespace EtgMultiplayer
                 // #203：Tarnisher 的 vfx/shadow 独立子物体相位（主机 → 全体）同样是楼层状态。
                 // 少了这一行，包会在 `IsCompleteWorldEnvelope` 这一关被静默丢掉。
                 || type == EnemySubPartsWire.Message
+                // #77：子弹王侍从的一次性事件（权杖落地 / 掉帽子，主机 → 全体）同为楼层状态。
+                // 少了这一行，包会在 IsCompleteWorldEnvelope 这一关被静默丢掉，客机永远看不到权杖落地。
+                || type == BulletKingToadieWire.Message
                 // #193：DynamiteGuy 的 vfx/spark 独立子物体相位（主机 → 全体）同样是楼层状态。
                 // 少了这一行，包会在 IsCompleteWorldEnvelope 这一关被静默丢掉。
                 || type == EnemyChildPoseWire.Message

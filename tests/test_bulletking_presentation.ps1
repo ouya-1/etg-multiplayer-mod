@@ -51,4 +51,21 @@ Assert-Static ($presentation.Contains('toadieEventsSent')) 'host-side dedupe mas
 Assert-Static ($presentation.Contains('toadieEventsReplayed')) 'client-side replay dedupe mask present'
 Assert-Static ($presentation.Contains('state.floor != hostFloorCounter')) 'floor scope gate present'
 Assert-Static ($presentation.Contains('IsClient || !hosting || !sessionStarted')) 'host-only send gate present'
+# --- call-site 接线读数（信封白名单 / 形状校验 / dispatch / hook 安装 / 策略表；只读源码文本） ---
+$modText = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerMod.cs') -Raw
+$worldText = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerWorld.cs') -Raw
+$policyText = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerTransportPolicy.cs') -Raw
+Assert-Static ($modText.Contains('type == BulletKingToadieWire.Message')) 'call-site: dispatch branch present'
+Assert-Static ($modText.Contains('HandleBulletKingToadieEvents(data)')) 'call-site: dispatch calls the client handler'
+$branchAt = $modText.IndexOf('type == BulletKingToadieWire.Message')
+$hostChainAt = $modText.LastIndexOf('private void HandleWorldPacket', $branchAt)
+$clientChainAt = $modText.IndexOf('private void HandleClientWorldPacket')
+Assert-Static ($branchAt -gt 0 -and $hostChainAt -gt 0 -and $hostChainAt -lt $branchAt) 'call-site: branch lives inside HandleWorldPacket'
+Assert-Static ($clientChainAt -lt 0 -or $branchAt -lt $clientChainAt) 'call-site: branch is on the host-to-client chain'
+Assert-Static ($modText.Contains('case BulletKingToadieWire.Message:')) 'call-site: IsCompletePacket shape case present'
+Assert-Static ($modText.Contains('return BulletKingToadieWire.Valid(data, ProtocolRevision);')) 'call-site: shape case delegates to the Unity-free validator'
+Assert-Static ($modText.Contains('InstallBulletKingHooks(h)')) 'call-site: harmony hook install called'
+Assert-Static ($worldText.Contains('type == BulletKingToadieWire.Message')) 'call-site: IsWorldPayload whitelist entry present'
+Assert-Static ($policyText.Contains('Row(0xCE, ChannelId.Event, DeliveryKind.ReliableNoNagle')) 'call-site: TransportPolicy row 0xCE present'
+Assert-Static (-not $policyText.Contains('Row(0xC5,')) 'call-site: forbidden opcode 0xC5 still unused'
 Write-Host "PASS bulletking presentation statics: $statics checks"
