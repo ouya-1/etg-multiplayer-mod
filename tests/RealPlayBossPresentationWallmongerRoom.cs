@@ -26,8 +26,35 @@ public sealed partial class RealPlayProbe
     private const float BossPresentationWallmongerRoomKillFraction = 0.05f;
     // Overall deadline and per-stage budgets (Lead option C): a stage timeout is recorded as
     // UNOBSERVED(stage-timeout:<stage>) and never turns the whole window red by itself.
-    private const int BossPresentationWallmongerRoomTargetFloor = 4;
-    private const float BossPresentationWallmongerRoomOverallBudget = 1500f;
+    // FIX6: target floor / boss room are launch parameters (default stays the Wallmonger floor).
+    private int BossPresentationWallmongerRoomTargetFloor
+    {
+        get { int value; return int.TryParse(Arg("-etgm-boss-room-entry-target-floor") ?? "4", out value) ? value : 4; }
+    }
+
+    private string BossPresentationWallmongerRoomBossHint
+    {
+        get { return Arg("-etgm-boss-room-entry-boss-hint") ?? string.Empty; }
+    }
+
+    private float BossPresentationWallmongerRoomOverallBudget
+    {
+        get { float value; return float.TryParse(Arg("-etgm-boss-room-entry-budget") ?? "600", out value) ? value : 600f; }
+    }
+
+    private GlobalDungeonData.ValidTilesets BossPresentationWallmongerRoomTargetTileset
+    {
+        get
+        {
+            int floor = BossPresentationWallmongerRoomTargetFloor;
+            if (floor <= 1) return GlobalDungeonData.ValidTilesets.CASTLEGEON;
+            if (floor == 2) return GlobalDungeonData.ValidTilesets.GUNGEON;
+            if (floor == 3) return GlobalDungeonData.ValidTilesets.MINEGEON;
+            return GlobalDungeonData.ValidTilesets.CATACOMBGEON;
+        }
+    }
+
+    private string bossPresentationWallmongerRoomLastSkippedFloor = "-";
     private const float BossPresentationWallmongerRoomGatherBudget = 180f;
     private const float BossPresentationWallmongerRoomIntroBudget = 120f;
     private const float BossPresentationWallmongerRoomKillBudget = 180f;
@@ -133,9 +160,10 @@ public sealed partial class RealPlayProbe
     {
         bossPresentationWallmongerRoomStarted = Time.realtimeSinceStartup;
         Log("WALLMONGER-ROOM start role=" + role + " instance=" + BossPresentationWallmongerRoomInstance
-            + " tileset=CATACOMBGEON guid=" + BossPresentationWallmongerRoomBossGuid);
+            + " targetFloor=" + BossPresentationWallmongerRoomTargetFloor
+            + " tileset=" + BossPresentationWallmongerRoomTargetTileset + " hint=" + BossPresentationWallmongerRoomBossHint);
         Log("WALLMONGER-ROOM plan targetFloor=" + BossPresentationWallmongerRoomTargetFloor
-            + " skipped=not-target-floor(floors<4) gatherBudget=" + BossPresentationWallmongerRoomGatherBudget
+            + " skipped=not-target-floor gatherBudget=" + BossPresentationWallmongerRoomGatherBudget
             + " introBudget=" + BossPresentationWallmongerRoomIntroBudget
             + " killBudget=" + BossPresentationWallmongerRoomKillBudget
             + " overall=" + BossPresentationWallmongerRoomOverallBudget);
@@ -164,25 +192,44 @@ public sealed partial class RealPlayProbe
             {
                 string how;
                 PrototypeDungeonRoom pinned;
-                if (RealPlayBossRoomEntry.Resolve(GlobalDungeonData.ValidTilesets.CATACOMBGEON,
-                        BossPresentationWallmongerRoomBossGuid, out pinned, out how))
+                if (RealPlayBossRoomEntry.Resolve(BossPresentationWallmongerRoomTargetTileset,
+                        BossPresentationWallmongerRoomBossGuid, BossPresentationWallmongerRoomBossHint, out pinned, out how))
                 {
                     bossPresentationWallmongerRoomPinned = pinned;
                     bossPresentationWallmongerRoomResolveHow = how;
                     Log("WALLMONGER-ROOM resolve " + how);
                 }
             }
-            bool hollowWindow = false;
+            bool targetWindow = false;
             try
             {
                 GameManager manager = GameManager.Instance;
-                hollowWindow = manager != null && manager.BestGenerationDungeonPrefab != null
+                targetWindow = manager != null && manager.BestGenerationDungeonPrefab != null
                     && manager.BestGenerationDungeonPrefab.tileIndices != null
-                    && manager.BestGenerationDungeonPrefab.tileIndices.tilesetId == GlobalDungeonData.ValidTilesets.CATACOMBGEON;
+                    && manager.BestGenerationDungeonPrefab.tileIndices.tilesetId == BossPresentationWallmongerRoomTargetTileset;
             }
-            catch (Exception) { hollowWindow = false; }
-            if (hollowWindow) RealPlayBossRoomEntry.Arm(bossPresentationWallmongerRoomPinned, ref bossPresentationWallmongerRoomArmWrites);
+            catch (Exception) { targetWindow = false; }
+            if (targetWindow) RealPlayBossRoomEntry.Arm(bossPresentationWallmongerRoomPinned, ref bossPresentationWallmongerRoomArmWrites);
             else RealPlayBossRoomEntry.Disarm();
+            // FIX6 hard marker: any non-target floor must be recorded as skipped, so a window without it
+            // proves the driver never took over.
+            try
+            {
+                Dungeon current = GameManager.Instance == null ? null : GameManager.Instance.Dungeon;
+                if (current != null && current.tileIndices != null)
+                {
+                    string currentTileset = current.tileIndices.tilesetId.ToString();
+                    if (current.tileIndices.tilesetId != BossPresentationWallmongerRoomTargetTileset
+                        && currentTileset != bossPresentationWallmongerRoomLastSkippedFloor)
+                    {
+                        bossPresentationWallmongerRoomLastSkippedFloor = currentTileset;
+                        Log("WALLMONGER-ROOM skipped=not-target-floor tileset=" + currentTileset
+                            + " target=" + BossPresentationWallmongerRoomTargetTileset
+                            + " targetFloor=" + BossPresentationWallmongerRoomTargetFloor);
+                    }
+                }
+            }
+            catch (Exception skipError) { Log("WALLMONGER-ROOM skipped-check failed: " + skipError.Message); }
             BossRoomFingerprint fp;
             string auditHow;
             RoomHandler audited = RealPlayBossRoomEntry.AuditFloor(bossPresentationWallmongerRoomPinned, out fp, out auditHow);

@@ -8,6 +8,9 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     # block below); the value is the instance id handed to the probe.
     [string]$BossRoomEntry = '',
     [ValidateRange(1,5)][int]$ProgressionStartFloor = 1,
+    [ValidateRange(1,5)][int]$BossRoomTargetFloor = 4,
+    [string]$BossRoomBossHint = '',
+    [ValidateRange(60,1800)][int]$BossRoomBudget = 600,
     [switch]$FloorProgression, [ValidateRange(1,5)][int]$ProgressionFloors = 5,
     [ValidateRange(30,900)][int]$ProgressionSeconds = 300,
     # Test-only: hold both ends in the foyer for N seconds before the run starts and again before the
@@ -1109,7 +1112,10 @@ try {
             # pinning/gathering/combat. Both gates are independent and do not mutate each other; this
             # pair is the single exception to the dual-mode NO-GO rule (tools/go_precheck.ps1 -AllowDualMode).
             $argsList += @('-etgm-boss-room-entry',$BossRoomEntry,'-etgm-progression-start-floor',$ProgressionStartFloor.ToString(),
-                '-etgm-floor-progression','true','-etgm-progression-floors','4',
+                '-etgm-boss-room-entry-target-floor',$BossRoomTargetFloor.ToString(),
+                '-etgm-boss-room-entry-boss-hint',$BossRoomBossHint,
+                '-etgm-boss-room-entry-budget',$BossRoomBudget.ToString(),
+                '-etgm-floor-progression','true','-etgm-progression-floors',$BossRoomTargetFloor.ToString(),
                 '-etgm-progression-seconds','120','-etgm-godmode','false')
         }
         if ($BossRushSkipPayment) { $argsList += @('-etgm-bossrush-skip-payment','true') }

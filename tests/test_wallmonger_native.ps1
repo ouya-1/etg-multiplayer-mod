@@ -25,6 +25,8 @@ param(
     # Pilot (#91): forward the real boss-room entry scenario to the runner.
     [string]$BossRoomEntry = '',
     [ValidateRange(1,5)][int]$StartFloor = 1,
+    [ValidateRange(1,5)][int]$TargetFloor = 2,
+    [string]$BossRoomHint = 'Beholster',
     [switch]$LaunchGame,
     [switch]$CompileOnly,
     [switch]$ValidateOnly
@@ -113,15 +115,15 @@ if ($ValidateOnly) {
             exists = 'run-proven'
         }
     }
-    $argvPreview = $(if ($BossRoomEntry) { @('-BossRoomEntry', $BossRoomEntry, '-CameraView', $CameraView, '-StartFloor', $StartFloor.ToString(), '-Seconds', $Seconds.ToString(), '-Repeats', $Repeats.ToString(), '-Observation', $Observation, '-etgm-floor-progression', 'true', '-etgm-progression-floors', '4', '-etgm-progression-seconds', '120', 'dualMode=whitelisted(pilot)') } else { @('-ProjectileInstance', $instance, '-ProjectileInstanceArena', 'true', '-ProjectileSeconds', $Seconds.ToString(), '-CameraView', $CameraView, '-ProjectileObservation', $Observation) })
+    $argvPreview = $(if ($BossRoomEntry) { @('-BossRoomEntry', $BossRoomEntry, '-CameraView', $CameraView, '-StartFloor', $StartFloor.ToString(), '-TargetFloor', $TargetFloor.ToString(), '-BossRoomHint', $BossRoomHint, '-Seconds', $Seconds.ToString(), '-Repeats', $Repeats.ToString(), '-Observation', $Observation, '-etgm-floor-progression', 'true', '-etgm-progression-floors', $TargetFloor.ToString(), '-etgm-progression-seconds', '120', 'dualMode=whitelisted(pilot)') } else { @('-ProjectileInstance', $instance, '-ProjectileInstanceArena', 'true', '-ProjectileSeconds', $Seconds.ToString(), '-CameraView', $CameraView, '-ProjectileObservation', $Observation) })
     $driverText = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'RealPlayBossPresentationWallmongerRoom.cs') -Raw
     $result = [ordered]@{
         schema = 1; issue = $issue; testId = $caseId; instance = $instance; wrapper = $wrapperName; driver = $driver
         validateOnly = $true; recordOk = $recordOk; recordDetail = $recordDetail
         fullrunAssertBypassed = [bool]($driverText.Contains('fullrunAssertBypassed'))
-        targetFloor4 = [bool]($driverText.Contains('BossPresentationWallmongerRoomTargetFloor = 4'))
+        targetFloor = $TargetFloor; targetFloorArg = [bool]($driverText.Contains('-etgm-boss-room-entry-target-floor'))
         skippedNotTargetFloor = [bool]($driverText.Contains('not-target-floor'))
-        cameraView = $CameraView;
+        cameraView = $CameraView; bossRoomHint = $BossRoomHint;
         bossRoomEntry = $BossRoomEntry; startFloor = $StartFloor; outCreated = 'no'; argvPreview = $argvPreview; pilotLayout = $pilotLayout; modeConflict = [bool]($argvPreview -contains '-etgm-floor-progression' -and -not $BossRoomEntry); dualModeAllowed = [bool]($BossRoomEntry -and ($argvPreview -contains '-etgm-floor-progression')); authorizationDelegated = $true
         authorizationFlags = [ordered]@{ LaunchGame = $true; UserAuthorizedLive = $true; SaveProtectionWaived = $true }
         registration = $registrationChecks; registrationFailed = @($registrationFailed)
@@ -192,6 +194,9 @@ try {
         @('ProjectileInstance','ProjectileInstanceArena','ProjectileSeconds','ProjectileObservation') | ForEach-Object { $runnerBase.Remove($_) }
         $runnerBase.BossRoomEntry = $BossRoomEntry
         $runnerBase.ProgressionStartFloor = $StartFloor
+        $runnerBase.BossRoomTargetFloor = $TargetFloor
+        $runnerBase.BossRoomBossHint = $BossRoomHint
+        $runnerBase.BossRoomBudget = $Seconds
     }
     if ($CompileOnly) {
         $runnerArgs = $runnerBase.Clone()

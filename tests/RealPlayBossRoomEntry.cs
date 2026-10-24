@@ -82,6 +82,13 @@ public static class RealPlayBossRoomEntry
     public static bool Resolve(GlobalDungeonData.ValidTilesets tileset, string bossGuid,
         out PrototypeDungeonRoom room, out string how)
     {
+        return Resolve(tileset, bossGuid, null, out room, out how);
+    }
+
+    // Room-hint fallback (#82: the Beholster room is picked by name when no guid is known yet).
+    public static bool Resolve(GlobalDungeonData.ValidTilesets tileset, string bossGuid, string roomHint,
+        out PrototypeDungeonRoom room, out string how)
+    {
         room = null;
         how = "BossManager unavailable";
         BossManager manager = null;
@@ -127,6 +134,8 @@ public static class RealPlayBossRoomEntry
                     if (candidate == null) continue;
                     rooms++;
                     int placedHits = PlacedGuidCount(candidate, bossGuid);
+                    bool hintHit = !string.IsNullOrEmpty(roomHint) && candidate.name != null
+                        && candidate.name.IndexOf(roomHint, StringComparison.OrdinalIgnoreCase) >= 0;
                     if (placedHits > 0)
                     {
                         if (scan.Length > 0) scan.Append(" | ");
@@ -136,6 +145,10 @@ public static class RealPlayBossRoomEntry
                     if (placedHits > hits && candidate.category == PrototypeDungeonRoom.RoomCategory.BOSS)
                     {
                         hits = placedHits;
+                        room = candidate;
+                    }
+                    if (room == null && hintHit && candidate.category == PrototypeDungeonRoom.RoomCategory.BOSS)
+                    {
                         room = candidate;
                     }
                 }

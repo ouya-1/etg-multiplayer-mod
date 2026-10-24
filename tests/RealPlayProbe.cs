@@ -1554,6 +1554,15 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     }
     private IEnumerator Run()
     {
+        // #91/#315: unconditional dispatch proof. This line is outside every if on purpose: it must be
+        // visible in any window so "the sidecar never started" can be told apart from "it started but
+        // returned", before any pilot branch is judged.
+        string dispatchEntry = Arg("-etgm-boss-room-entry") ?? "<none>";
+        Log("PROBE-DISPATCH bossRoomEntry=" + dispatchEntry
+            + " floorProgression=" + (Arg("-etgm-floor-progression") ?? "<none>")
+            + " probeReady=" + (this != null && !string.IsNullOrEmpty(output))
+            + " frame=" + Time.frameCount);
+        Logger.LogInfo("PROBE-DISPATCH bossRoomEntry=" + dispatchEntry + " frame=" + Time.frameCount);
         GraphicsEvidence graphics = new GraphicsEvidence {
             requested = Arg("-etgm-graphics-threading") ?? "default",
             backendRequested = Arg("-etgm-graphics-backend") ?? "native",
