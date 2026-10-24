@@ -326,7 +326,8 @@ EXIT=3
 | v2 | `90618cb` | **goldens 受控修订**：删四条已闭合缺口声明、新增 `golden/forbidden-closed-gap` 负控、`pass` 标 SYNTHETIC(not-a-run)；分析器把「结构自检」与「正控覆盖」分成两类结论（结构通过/正控未覆盖时退出码 3） | 是（fixtures + analyzer） |
 | v3 | `4d02466` | docs-only：路线已批准（第 6 层放宽通道，合规门 v2），撤销 `UNCOVERED(route:no-elevator-path)`，写入存档纪律 | 否 |
 | v4 | `c09abd9` | docs-only：修 mino 审出的自相矛盾 —— §2②-8、§1③、§7 三处补「goldens 受控修改」指向；新增本节变更记录 | 否 |
-| v5 | 本条 | **修 compile 门失败 CS0120**（见下）：`ResolveAdvancedDragunPrefab` 及其三个缓存字段改 `static`，新增静态日志桥；主线索引进 `c09abd9` 后主线上 `build_and_run.ps1 -BuildOnly` 报错、由 Gate G1 抓出 | 是（src） |
+| v5 | `de7898e` | **修 compile 门失败 CS0120**（见下）：`ResolveAdvancedDragunPrefab` 及其三个缓存字段改 `static`，新增静态日志桥；主线索引进 `c09abd9` 后主线上 `build_and_run.ps1 -BuildOnly` 报错、由 Gate G1 抓出 | 是（src） |
+| v6 | 本条 | 删掉 v1 顺手加过但全仓无引用的 `prefabIdentityRegistrations` / `prefabIdentityResolveMisses` 两个字段 —— 它们在 G1' 门里表现为 2 条新增 CS0169，删掉后告警数与 base 持平 | 是（src，仅清理） |
 
 **goldens 修订的批准口径（以本节为准）**：sisyphus/Lead 批准，范围只有三件 ——
 ①删掉四条**已被产品代码闭合**的缺口声明（`baby-dragun-merge-not-wired` / `advanced-dragun-children-not-mirrored` /

@@ -29,8 +29,8 @@ namespace EtgMultiplayer
         private static AIActor advancedDragunPrefabResolved;
         private static int advancedDragunResolveAttempts;
         private static int advancedDragunResolveMisses;
-        private int prefabIdentityRegistrations;
-        private int prefabIdentityResolveMisses;
+        // #93 清理：v1 里顺手加过的 prefabIdentityRegistrations / prefabIdentityResolveMisses 从未被引用，
+        // 会新增两条 CS0169 告警；本票不使用它们，直接删掉（告警数与 base 持平）。
 
         private static bool IsStatuePartName(string name)
         {
