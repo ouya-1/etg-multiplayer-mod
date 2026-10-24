@@ -1093,12 +1093,11 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
             GameManager.Instance.InitializeForRunWithSeed(seed);
         }
         FoyerGungeonDoor door = FindMainFoyerDoor();
-        Require(door != null && door.specRigidbody != null, "INVALID(foyer:party-door-missing:" + DiagnosticsLine().Replace(';', ',') + ")");
-        Logger.LogInfo("boss-room-restore party door center="
-            + door.specRigidbody.UnitCenter.x.ToString("0.00", CultureInfo.InvariantCulture) + ","
-            + door.specRigidbody.UnitCenter.y.ToString("0.00", CultureInfo.InvariantCulture)
-            + " southern=" + BoolText(door.southernDoor) + " tutorialReturn=" + BoolText(door.ReturnToFoyerFromTutorial)
-            + " custom=" + BoolText(door.LoadsCustomLevel) + " charSelect=" + BoolText(door.LoadsCharacterSelect));
+        // Lead/minos 2026-10-24: a missing main door must be a named INVALID carrying every door's
+        // predicate, not an NRE on door.specRigidbody.
+        Require(door != null, "INVALID(fixture:main-foyer-door-missing:" + FoyerDoorSummary() + ")");
+        Require(door.specRigidbody != null, "INVALID(foyer:party-door-missing:" + FoyerDoorSummary() + ")");
+        LogFoyerDoors(door);
         yield return WaitFoyerDeparture(door);
         yield return WaitFloor();
     }
@@ -1142,6 +1141,78 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         {
             return false;
         }
+    }
+
+    // Evidence for Lead rule 2026-10-24: print *every* FoyerGungeonDoor with its four gate flags and
+    // center, so a failed departure immediately shows whether the predicate picked the wrong door.
+    private static string FoyerDoorSummary()
+    {
+        FoyerGungeonDoor[] doors = UnityEngine.Object.FindObjectsOfType<FoyerGungeonDoor>();
+        StringBuilder text = new StringBuilder("doors=" + doors.Length.ToString(CultureInfo.InvariantCulture));
+        for (int index = 0; index < doors.Length; index++)
+        {
+            FoyerGungeonDoor door = doors[index];
+            text.Append(";#").Append(index.ToString(CultureInfo.InvariantCulture)).Append('{');
+            if (door == null)
+            {
+                text.Append("null}");
+                continue;
+            }
+            text.Append("center=");
+            text.Append(door.specRigidbody == null
+                ? "no-rigidbody"
+                : door.specRigidbody.UnitCenter.x.ToString("0.00", CultureInfo.InvariantCulture) + ","
+                    + door.specRigidbody.UnitCenter.y.ToString("0.00", CultureInfo.InvariantCulture));
+            text.Append(";southern=").Append(BoolText(door.southernDoor));
+            text.Append(";tutorialReturn=").Append(BoolText(door.ReturnToFoyerFromTutorial));
+            text.Append(";custom=").Append(BoolText(door.LoadsCustomLevel));
+            text.Append(";charSelect=").Append(BoolText(door.LoadsCharacterSelect));
+            text.Append(";gateMain=").Append(BoolText(!door.LoadsCustomLevel && !door.LoadsCharacterSelect
+                && !door.ReturnToFoyerFromTutorial && !door.southernDoor && door.specRigidbody != null));
+            text.Append('}');
+        }
+        return text.ToString();
+    }
+
+    private void LogFoyerDoors(FoyerGungeonDoor selected)
+    {
+        FoyerGungeonDoor[] doors = UnityEngine.Object.FindObjectsOfType<FoyerGungeonDoor>();
+        Logger.LogInfo("boss-room-restore foyer doors=" + doors.Length.ToString(CultureInfo.InvariantCulture)
+            + " selectedIndex=" + IndexOfDoor(doors, selected));
+        for (int index = 0; index < doors.Length; index++)
+        {
+            FoyerGungeonDoor door = doors[index];
+            if (door == null)
+            {
+                Logger.LogWarning("boss-room-restore foyer door #" + index + " = null");
+                continue;
+            }
+            string center = door.specRigidbody == null
+                ? "no-rigidbody"
+                : door.specRigidbody.UnitCenter.x.ToString("0.00", CultureInfo.InvariantCulture) + ","
+                    + door.specRigidbody.UnitCenter.y.ToString("0.00", CultureInfo.InvariantCulture);
+            Logger.LogInfo("boss-room-restore foyer door #" + index
+                + " center=" + center
+                + " southern=" + BoolText(door.southernDoor)
+                + " tutorialReturn=" + BoolText(door.ReturnToFoyerFromTutorial)
+                + " custom=" + BoolText(door.LoadsCustomLevel)
+                + " charSelect=" + BoolText(door.LoadsCharacterSelect)
+                + " gateMain=" + BoolText(!door.LoadsCustomLevel && !door.LoadsCharacterSelect
+                    && !door.ReturnToFoyerFromTutorial && !door.southernDoor && door.specRigidbody != null)
+                + " selected=" + BoolText(ReferenceEquals(door, selected)));
+        }
+    }
+
+    private static int IndexOfDoor(FoyerGungeonDoor[] doors, FoyerGungeonDoor selected)
+    {
+        for (int index = 0; index < doors.Length; index++)
+        {
+            if (ReferenceEquals(doors[index], selected))
+            {
+                return index;
+            }
+        }
+        return -1;
     }
 
     // Same predicate the mod's own gate uses (src/EtgMultiplayerFoyerGate.cs:28-32). Plain

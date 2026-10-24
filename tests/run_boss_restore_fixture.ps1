@@ -1120,7 +1120,10 @@ $loader = [ordered]@{
     targetAssembly = $targetAssembly
     isolationRoute = 'game-dir loader (winhttp.dll + doorstop_config.ini) + --doorstop-target pointed at the tree preloader; BepInEx root is the tree because that is where the preloader lives'
 }
-$launchCases = if ($Case -eq 'all') { @($caseIds) } else { @($Case -split ',' | ForEach-Object { $_.Trim() }) }
+# NOTE: keep the whole if-expression inside @(...): a bare "if" output of one element unrolls to a
+# plain string, and "$launchCases[$i]" then indexes a *character* — that is how window gob3e1 recorded
+# case id "i" (from intro-off) in launch-chain/failure/log names.
+$launchCases = @(if ($Case -eq 'all') { $caseIds } else { $Case -split ',' | ForEach-Object { $_.Trim() } })
 $splat = @{
     LaunchGame = $true
     UserAuthorizedLive = $true
@@ -1332,6 +1335,7 @@ try {
             [IO.File]::WriteAllText((Join-Path $roleTree 'BepInEx/config/com.local.etg.multiplayer.cfg'), '[Network]' + [Environment]::NewLine)
             Write-BossRestoreJson (Join-Path $roleTree 'request.json') ([ordered]@{
                 schema=1; suiteRunId=$runId; nativeWindowId=$NativeWindowId; caseFilter=$launchCase; repeats=$Repeats; cameraView=$CameraView
+                caseFilterRaw=$Case; caseIds=$caseIds
                 seed=$Seed; floorScene=$catalog.floorScene; timeoutSeconds=$TimeoutSeconds; mode='dual'
                 role=$roleName; peerRole=$(if ($roleName -ceq 'A') { 'B' } else { 'A' }); sessionPort=$sessionPort
                 candidateSha256=$candidateSha; deployedSha256=$deployedSha

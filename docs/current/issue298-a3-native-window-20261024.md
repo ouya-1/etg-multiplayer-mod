@@ -176,3 +176,10 @@ pwsh.exe -NoProfile -File "<wt>/tests/run_boss_restore_fixture.ps1" `
 - 修复（C4，只改夹具）：`FindMainFoyerDoor()` 按 mod 同款谓词挑主门（并要求 `specRigidbody != null`），替换那个 `FindObjectOfType`；并新增一行日志打印选中门的 `center`/`southern`/`tutorialReturn`/`custom`/`charSelect` 作为下一次 smoke 的直接证据。
 - C4 离线门：AST `PS_AST_ERRORS=0`；`-CompileOnly` exit 0 / `psParseErrors=0`、fixture DLL `1446590A…`（源码 `811BCEF…`）；smoke DryRun `DRY_RUN_NOT_LAUNCHED / mode=dual-process / perCasePorts=[19441] / etgProcesses=0`。
 
+### 10.3 C5（Lead/minos 三项补充，C4 合并后单提交）
+
+1. **缺主门改显式 INVALID**：`FindMainFoyerDoor()` 返回 null 时抛 `INVALID(fixture:main-foyer-door-missing:doors=<n>;#0{center=…;southern=…;tutorialReturn=…;custom=…;charSelect=…;gateMain=…}…)`，不再解引用 `door.specRigidbody`；仅 `specRigidbody` 缺失时仍报 `INVALID(foyer:party-door-missing:…)`。
+2. **每扇门都留证**：`LogFoyerDoors()` 先打 `foyer doors=<n> selectedIndex=<i>`，再逐扇打 `center/southern/tutorialReturn/custom/charSelect/gateMain/selected`（不只选中的那扇）。
+3. **case id 单字母 bug 修复**：`$launchCases = if (...) { @(...) } else { @(...) }` 单元素时被 PowerShell 展开成字符串，`$launchCases[$i]` 于是索引到**字符**——这就是 `launch-chain-i-*` / `failureCase=i` / `A-i.LogOutput.log` 的来源（DryRun 已复现 `argvByCase[0].caseId='i'`）；改成 `@(if (...) {...} else {...})` 后 DryRun 变回 `intro-off`。另把 `-Case` 原值写进 `request.json`（`caseFilterRaw` + `caseIds`）。
+- C5 离线门：AST `PS_AST_ERRORS=0`（12,111 tokens）；`-CompileOnly` exit 0 / `psParseErrors=0`、fixture DLL `C73C7866…` / 85,504 B（源码 fixture `37056147…`、runner `58C0F188…`）；smoke DryRun：`caseFilter=intro-off`、`cases=[intro-off]`、`argvByCase[0].caseId=intro-off`、`DRY_RUN_NOT_LAUNCHED / mode=dual-process / repeats=3 / perCasePorts=[19441] / etgProcesses=0`。
+
