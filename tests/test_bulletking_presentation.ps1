@@ -10,8 +10,26 @@ New-Item -ItemType Directory -Force (Split-Path -Parent $out) | Out-Null
     (Join-Path $project 'src\EtgMultiplayerBulletKingWire.cs') `
     (Join-Path $PSScriptRoot 'BulletKingPresentationTests.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Bullet king presentation offline test compilation failed.' }
-& $out
+$wireOutput = & $out
 if ($LASTEXITCODE -ne 0) { throw 'Bullet king presentation offline test failed.' }
+$wireOutput | Where-Object { $_ -match 'PASS|checked=' } | ForEach-Object { Write-Host $_ }
+
+# --- 观察器离线自证（Lead 2026-10-25 硬规则）：合成读数逐字段验证 N1..N5 有真实数值 ---
+$verdictOut = Join-Path $project 'buildBulletKingVerdictsTests.exe'
+& 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' -nologo -codepage:65001 -langversion:5 "-out:$verdictOut" `
+    (Join-Path $PSScriptRoot 'BulletKingObservationVerdicts.cs') `
+    (Join-Path $PSScriptRoot 'BulletKingObservationVerdictsTests.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Bullet king observer self-check compilation failed.' }
+$verdictOutput = (& $verdictOut) -join "`n"
+if ($LASTEXITCODE -ne 0) { throw ('Bullet king observer self-check failed: ' + $verdictOutput) }
+if ($verdictOutput -notmatch 'checked=(\d+) passed=(\d+) failed=\[\]') { throw ('Bullet king observer self-check produced no summary: ' + $verdictOutput) }
+Write-Host ('PASS bullet king observer self-check: ' + $Matches[0])
+
+# --- 分析器自检（合成收据跑交叉判定层，正反向都覆盖） ---
+$analyzerOutput = (& python (Join-Path $PSScriptRoot 'analyze_bulletking_receipts.py') --self-test) -join "`n"
+if ($LASTEXITCODE -ne 0) { throw ('Bullet king analyzer self-check failed: ' + $analyzerOutput) }
+if ($analyzerOutput -notmatch 'checked=(\d+) passed=(\d+) failed=\[\]') { throw ('Bullet king analyzer self-check produced no summary: ' + $analyzerOutput) }
+Write-Host ('PASS bullet king analyzer self-check: ' + $Matches[0])
 
 # --- 静态断言（只读源码文本；不算真机证据） ---
 $presentation = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerBulletKingPresentation.cs') -Raw
