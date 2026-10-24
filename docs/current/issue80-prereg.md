@@ -976,4 +976,56 @@ private int SnapshotBossIntroIdForActor(AIActor actor);                  // -1 =
 2. G1' 编译门：游戏根同级 detached worktree `..\etgm-316-gate` 跑 `build_and_run.ps1 -BuildOnly`，要求 `BUILD_EXIT=0`、`error CS=0`、`warning CS=72` 未增；贴 DLL bytes+sha256、rsp sha256、构建时刻；跑完 `worktree remove --force` + `prune`。
 3. 五夹具 `-CompileOnly` 回归（gorgun / ammoconda / beholster / bulletking / gull）全绿。
 4. 送签包：允许路径点名 + 签名原文 + 三 token + 掩码定义 + 6 块不变量的 base/HEAD 读数 + 六项身份 + cumulative/incremental 两数 + `overlapFiles`。
+**L. 第一批送签读数（2026-10-25，本机离线；未开原生窗）**
+
+- **六项身份**
+  1. `base` = `996fe34cefbbaf56a39fe170d65fadfa1a60a490`（`git merge-base main HEAD`；本地 main 未前进，送签前 `git merge main` = `Already up to date`）
+  2. `HEAD` = `979886e03ac400f24013a50f46d26cae36b4ef44`（分支 `wt/316-a1`）
+  3. `patchHash` = `7ddec02268c09bba62f48faaec9182adde7e9d147ca3d6ef0efab0c3fb0e4dcf`（`git diff --binary <base>..HEAD -- src tests | sha256sum`）⇒ 8 位 `7ddec022`
+  4. `patchBytes` = `61,617`（同一管道 `wc -c`）
+  5. `patchFiles` = `5`（`src/EtgMultiplayerBosses.cs` + gull 夹具 4 件；docs 不计）
+  6. `plan`（本文件）= `sha256=b665fa0fe4d3b26a30d2388cf20716a316ac9afdb76a243c6fdc714b3fae5932`（8 位 `b665fa0f`）/ `979 行` / `96,801 B`
+
+- **增量 / 累积 patch 双数**（本轮两数相同，原因见右列）
+  - 累积：`7ddec022` / 61,617 B / 5 文件（base `996fe34c`）
+  - 增量：`7ddec022` / 61,617 B / 5 文件（新 main `996fe34c`；本地 main 未前进 ⇒ 与累积逐字节相同，未丢失改动）
+  - `overlapFiles`（`git diff --name-only <base>..HEAD -- <共享 harness>`）：**0** —— `tests/RealPlayBossPresentationFixture.cs` 未改，故不需要 `intro_wiring` / `launcher-binding` / `conformance` 三门口读数。
+
+- **G1' 编译门**（游戏根同级 detached worktree `..\etgm-316-gate`，`build_and_run.ps1 -BuildOnly`，`-langversion:5`）
+
+| 构建 | rev | BUILD_EXIT | error CS | warning CS | DLL bytes | DLL sha256 | rsp sha256 | 构建时刻 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| base | `996fe34c` | `0` | `0` | `72` | `4,476,416` | `7D55A0E97863A46244B856D528A6EBECAD4A57C6CC810440753A5E062465EC58` | `FEF5FB22B6940FCDE70210A099964B0FE6899626B48447408899FD513E9E74C7` | `2026-10-25T07:36:32+08:00` |
+| head | `979886e0` | `0` | `0` | `72` | `4,477,952` | `CF722628106A780EA60B7F11C05CC365F2F2DE187AC9E3815C3CBFA66944C4C9` | `FEF5FB22B6940FCDE70210A099964B0FE6899626B48447408899FD513E9E74C7` | `2026-10-25T07:36:35+08:00` |
+
+> `warning CS=72` **未增**（两侧相同，逐条不在本轮改动范围）；DLL 增大 `1,536 B` 对应新增的 119 行只读访问器。rsp 两侧相同（同一文件清单/路径/引用），DLL 内容不同 ⇒ 差异来自源码。
+> 跑完已执行 `git worktree remove --force` + `git worktree prune`；`..\etgm-316-gate` 已不存在（`GATE_GONE`），`git worktree list | grep 316` 仅剩本 lane 的 `316-a1`。
+
+- **五夹具 `-CompileOnly` 回归**（`tests/check-fixture-conformance.ps1 -Only gorgun,ammoconda,beholster,bulletking,gull -ProductPath <gate>\build\EtgMultiplayerMod.dll`）
+
+| fixture | compile | precheck | launch | keyset | argv | freshHost | 原始行 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| gorgun | PASS | PASS | PASS | PASS | PASS | false | `COMPILE_ONLY_SOURCES=133` / `COMPILE_ONLY_FIXTURE_INCLUDED=True` |
+| ammoconda | PASS | PASS | PASS | PASS | PASS | false | `COMPILE_ONLY_SOURCES=133` / `COMPILE_ONLY_FIXTURE_INCLUDED=True` |
+| beholster | PASS | PASS | PASS | PASS | PASS | false | `COMPILE_ONLY_SOURCES=133` / `COMPILE_ONLY_FIXTURE_INCLUDED=True` |
+| bulletking | PASS | PASS | PASS | PASS | PASS | false | `COMPILE_ONLY_SOURCES=133` / `COMPILE_ONLY_FIXTURE_INCLUDED=True` |
+| gull | PASS | PASS | PASS | PASS | PASS | true | `COMPILE_ONLY_SOURCES=133` / `COMPILE_ONLY_FIXTURE_INCLUDED=True` |
+
+> 5/5 行 PASS，`assertions=35`；五个夹具各 133 源（本轮未增删 `.cs`，`ExpectedSources=133` 未变）。
+
+- **离线正控读数**
+  - `observation-gate.ps1`：`OBSERVATION-GATE-PASS checked=25 failed=[]`，gate 自检 `checks=20 failed=[]`（新增 8 条：`gauge-target-missing` / `gauge-target-doer` / `gauge-target-replica-table` / `replica-table-fields-closed-enum` / `summary-window-full` / `n1-client-gauge-missing` / `n1-client-replica-table` / `n1-host-gauge-doer`）。
+  - `static-gate.ps1`：`status=PASS` / `checks=70`（原 51，+19）/ `failures=[]`。新增 19 条：`presentation-accepts-replica-table` / `presentation-accepts-gauge-target-doer` / `presentation-rejects-replica-fields-invalid` / `presentation-rejects-gauge-target-missing`；`driver-no-stale-type-name` / `driver-no-stale-type-name-negative-control` / `driver-no-private-table-reflection`；`product-base-available` + 9 条 `product-block-*`（逐块 bytes+sha256 两侧相等）+ `product-readonly-no-allocation` + `product-table-ids-single-allocation`。
+  - `product-block-*` 实测（base/HEAD 逐块相同）：declarations `202 B/f5b9d929…`、sprite-write `423 B/d8e1798e…`、gun-write `571 B/a1449bc9…`、recycle `346 B/0a2cd7a9…`、destroy `828 B/172bb488…`、clear-all `84 B/a919a473…`、draw-gate `338 B/8d1263f4…`、shadow-write `999 B/427f3037…`、intro-on `198 B/dba05739…`。
+
+- **产品侧 diff 形态**：`src/EtgMultiplayerBosses.cs` = `+119 / -0`、**单 hunk**（插在 `DestroyBossIntroActors` 之后），即「只增不改」；六处写入/清空/绘制代码块的 sha256 与 base 逐块相同（上表）。
+
+- **原生窗**：本批**未开**（产品与夹具都已就绪，`N1` 的客机三档读数要等 prometheus 在 GO 下的原生窗口）。本批可拆为「仅产品侧」先入 main（驱动消费已在同一提交内，但产品侧能力可独立合并）；如需拆，本收据 §11.12-L 的 patch 只含产品 `src/EtgMultiplayerBosses.cs` 部分为 119 行。
+
+- **清理记录**（本轮，测试前明确输出目录 `<worktree>\build\` 与 `%TEMP%`）
+  - 删除：`build/fixture-conformance-20261025-073654-709/`（309,872 KB）、`build/compile-preflight-*`（10 项，26,840 KB）、`%TEMP%/gull-observation-gate-*`（3 项，193 KB）、gate worktree `..\etgm-316-gate`（119,391 KB，已 remove+prune）、`%TEMP%/g1_316_gate.ps1`。
+  - 占用：worktree `451,675 KB → 114,967 KB`（−336,708 KB），另回收 gate worktree `119,391 KB`；合计约 `456 MB`。
+  - 保留：本 lane 源码/夹具/文档、`build/` 空目录；未删除 `.codegraph`、正式插件、游戏资源、存档或配置。
+
+- **未覆盖 / 已知边界**：①本轮无原生窗口 ⇒ `N1` 客机的 `replicaTable`/`replicaTableHit`/`replicaTableFields`/五字段**尚无原生读数**，只有离线合成正控；②`phase` 依赖产品既有 `bossIntroPhaseSeen`（只在 `flags&9==9` 时更新），离场后必然 `-1`，报告按 `phaseSource=MISSING(phase)` 记账；③`introHeight` 由快照从替身 sprite 的 `GetBounds()` 取（值拷贝），若 Lead 认为该字段超出已批准签名，可降级为 `unobserved(gauge-missing:introHeight)`（代码上只需把 `height` 字段的读取删掉）。
 
