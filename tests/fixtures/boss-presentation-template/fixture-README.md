@@ -33,3 +33,11 @@
 - 新门先在干净 main 上跑一次，记录红/绿；红期间读数标 `pre-existing-red` / `baseline-red:<commit>`，不得当验收依据。lane-local 绿不自动等于 main 绿。
 - 台账见 `docs/current/baseline-red-gates.md`；已知 `test_jammed_visual.ps1`、`test_boss_child_coverage.ps1` 已于 `2538fe0; main` 修绿，Ammoconda `static-gate.ps1` 在 `00b9b31` 上为 FAIL/44、`291b383; main` 起为 PASS/46。
 - driver 必须 **C# 5**：禁止 `out var`、tuple、字符串插值（runner 使用 `-langversion:5`）。
+
+### token 规范（模板强制）
+
+- **token 名必须精确描述断言范围**：只覆盖方法/分支时写 `STATIC_RETIRE_NO_CATCH`，不能写 `STATIC_NO_CATCH`；数量型写 `STATIC_STAGES=0,1,2,3,4,5,6`，不能写 `1..6`。
+- **反例**：`acceptIntact` 只报告不判定，不算断言；任何布尔 token 必须能被负控改坏为假，否则不得进 PASS 条件。
+- **token 必须绑定 `throw`/非零退出**，并与断言一一映射；结果 JSON 给出 `assertions=[{token,kind,expect,source}]`，不能只有文字日志。
+- 改名示例（#85 已在其夹具执行）：`observer-default-incomplete → OBSERVER_FILE_NO_AUTO_PASS`、`wrapper-binds-fixture-floor → WRAPPER_RUN_PS1_BINDS_FIXTURE_FLOOR`、`driver-compiles-offline → DRIVER_SOURCES_COMPILE_CSC`、`observer-selfcheck → SELFCHECK_SCRIPT_EXIT0_STATUS_PASS`、`harness-api:<name> → HARNESS_API:<name>`。
+- **legacy token 名仍存在于 `gull`/`highpriest` 的 `static-gate.ps1`（如 `wrapper-binds-room-name`），待模板统一；本模板不跨写域修改它们。**
