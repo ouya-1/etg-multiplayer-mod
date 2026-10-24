@@ -48,6 +48,10 @@ $runText = Get-Content -LiteralPath $runPath -Raw
 Assert ($runText.Contains('native-elevator-direct-boss-room')) 'run.ps1 enforces mode literal'
 Assert ($runText.Contains("if (`$config.mode -ne 'native-elevator-direct-boss-room') { throw")) 'run.ps1 throws on non-native mode'
 Assert ($runText.Contains('$config.bossType')) 'run.ps1 derives driver from bossType'
+# 规则 b 追加（F1，sisyphus 2026-10-25 裁决 A）：boss-room-entry 的 floorCount 契约是「恰好两层」。
+# runner:222 对 $BossRoomEntry 要求 $FloorCount -ne 2 就 throw；本夹具在第 1 层，曾经传 targetFloor=1 而在编译前被拒。
+Assert ($runText.Contains('FloorCount = 2')) 'run.ps1 pins floorCount to the two-floor boss-room-entry contract'
+Assert (-not $runText.Contains('FloorCount = [int]$config.targetFloor')) 'run.ps1 must not derive floorCount from targetFloor; floor-1 bosses would be rejected before compiling'
 Assert ($runText.Contains('BossPresentationFixtureSource = $driver')) 'run.ps1 passes fixture-local driver'
 
 # --- 规则 c：路线形状（原生电梯直达 Boss 房 + 双端 gather） ---

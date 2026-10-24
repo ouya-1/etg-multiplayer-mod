@@ -287,9 +287,9 @@ pwsh -NoProfile -File tests/run_real_play_probe.ps1 -ProductPath build/EtgMultip
 原始输出尾三行（exit 0）：
 
 ~~~
-RUN G:\...\etgm-77-gateuildk77-compile-only
+RUN G:\...\etgm-77-gate\build\bk77-compile-only
 COMPILE-ONLY NOT-LAUNCHED
-EXPERIENCE_REPORT G:\...uildk77-compile-only\experience-20261025-031630-759
+EXPERIENCE_REPORT G:\...\build\bk77-compile-only\experience-20261025-031630-759
 ~~~
 
 - error CS 计数 = 0；warning CS = 157，全部来自其它 lane 的既有 driver，本票 stub 一条也没有。
@@ -309,6 +309,28 @@ EXPERIENCE_REPORT G:\...uildk77-compile-only\experience-20261025-031630-759
 - tests/test_r2_contracts.ps1 需要 -CandidateManifest（“Unknown candidate 51BF869B8690: supply -CandidateManifest for a non-frozen product”），本 lane 没有该清单 ⇒ 记为未跑；tests/test_r3_contracts.ps1 要求 Windows PowerShell 5.1。
 
 **仍然不闭合**：GO-77-M1 未到；#86 route v2 未合；观察器仍是 stub（observer INCOMPLETE; native presentation bindings required）；无任何原生证据。候选说明保留历史中间态表述，并改成“#93 接线已完成（第二笔提交）、尚未实机验证”。
+
+### 7.7 接线为什么是五处（不是四处）+ 两处裁决记账
+
+**ValidateMessage 与 IsCompletePacket 在本仓是同一个 switch。** src 全量 grep `ValidateMessage` 的计数是 0 —— 本仓不存在这个函数名。内层包的形状校验入口是 `EtgMultiplayerMod.cs` 里 `private static bool IsCompletePacket(byte[] data)`（0xCE 接线时在第 6064 行）；信封 `MsgWorldEnvelope` 的路径在 `EtgMultiplayerWorld.cs:471/481`：先 `!IsWorldPayload(innerType)` 丢弃，再 `return IsCompletePacket(inner)`。所以「ValidateMessage + IsCompletePacket」这四处里的两处，实际是同一个 switch 的一处 `case`。
+
+五处清单（接线提交 9b37104）：
+
+| # | 位置 | 改法 | 少了它会怎样 |
+| --- | --- | --- | --- |
+| 1 | Mod.cs:6026，HandleWorldPacket 的 `else if` 链 | `else if (type == BulletKingToadieWire.Message) { if (IsClient) HandleBulletKingToadieEvents(data); }` | 包过完闸门进了 dispatch 链却落空，静默丢 |
+| 2 | Mod.cs:6306，IsCompletePacket 的 switch | `case BulletKingToadieWire.Message: return BulletKingToadieWire.Valid(data, ProtocolRevision);` | 形状不校验，截断包会半解码成「权杖落在某个方向上」 |
+| 3 | World.cs:377，IsWorldPayload 白名单 | 追加一项 `type == BulletKingToadieWire.Message`（与既有各项同样用两个竖线连接） | 信封层 IsCompleteWorldEnvelope 直接丢，客机永远收不到 |
+| 4 | Mod.cs:1246，hooks 安装列表 | `try { InstallBulletKingHooks(h); } catch (Exception e) { LogBoth("Bullet king hooks failed: " + e); }` | 主机侧 DropScepter / LoseHat 的 postfix 一个都不装 |
+| 5 | TransportPolicy.cs:368，策略表 | `Row(0xCE, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgBulletKingToadie")` | TryGet 返回 false ⇒ 发送边界按 unknownOpcodes 显式拒发（0xB6 / 0xC3 / 0xCD 的注释同例） |
+
+`TransportPolicy.TryGet` 对未列表的 opcode 返回 false、由调用方显式拒发，所以第 5 处不是加戏而是接线的一部分；第 3 处同理（信封白名单）。0xC3 也没有独立的 IsCompletePacket 信封 case，本票与它同构。
+
+**F1（裁决 A 已落地）**：`tests/fixtures/boss-presentation-bulletking-room/run.ps1:38` 由 `FloorCount = [int]$config.targetFloor` 改为常量 `FloorCount = 2`，并加注释说明契约来源（`run_real_play_probe.ps1:222` 对 BossRoomEntry 要求 `$FloorCount -ne 2` 即 throw ⇒ boss-room-entry 是「恰好两层」，不是「≥2」）。夹具合规门新增 2 条断言（正向：必须有 `FloorCount = 2`；负控：不得再出现 `FloorCount = [int]$config.targetFloor`），计数由 81 变 83。共享模板 `tests/fixtures/boss-presentation-template/run.ps1` 属 #86 写域，本 lane 不动；与本夹具「同值不同步」不构成分叉。
+
+**F2（记为已知限制，不改）**：`tests/run_real_play_probe.ps1:831` 无条件把 `tests/RealPlayBossPresentationBulletKing.cs`（145,374 B，旧竞技场驱动）编进 `RealPlayProbe.dll`，对所有夹具一视同仁。本票以 fixture.json 的 `excludedDriverFiles` 点名 + 合规门的禁用 token 断言做隔离：**编译进来 ≠ 被调用**。是否按 excludedDriverFiles 过滤由 #86 在 route v2 里评估。
+
+本节的夹具改动落在 tests 侧，patchHash 会随之变化，故统一在 rebase 后重算并记进 §7.8（本节不写会过期的哈希）。
 
 ## 附录 D：风险与降级
 

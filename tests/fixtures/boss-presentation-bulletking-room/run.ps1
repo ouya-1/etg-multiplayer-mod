@@ -35,7 +35,9 @@ $arguments = [ordered]@{
     BossPresentationFixtureObservationSeconds = [int]$config.observationSeconds
     CameraView = $CameraView
     RoleCount = 2
-    FloorCount = [int]$config.targetFloor
+    # boss-room-entry 的契约是"恰好两层"（run_real_play_probe.ps1:222 对 $BossRoomEntry 要求 $FloorCount -ne 2 就 throw）：
+    # 第 1 层电梯直达目标层。这里**不能**传 $config.targetFloor —— 子弹王在第 1 层，传 1 会被 runner 的参数校验直接拒绝。
+    FloorCount = 2
     TimeoutSeconds = $TimeoutSeconds
 }
 $env:ETGM_BOSS_PRESENTATION_OBSERVE_ONLY = if ($ObserveOnly) { "1" } else { "0" }
