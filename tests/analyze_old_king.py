@@ -36,6 +36,11 @@ UNCOVERED_CELLS = {
     ("n1", "client.introSpritePhase"): "product-gap:client-boss-intro-gull-only",
     ("n1", "particles.lights"): "ticket-U",
 }
+# Zero-good counters: the receipt publishes equal=(count == 0) for these columns (driver
+# RealPlayBossPresentationOldKing.cs:2791-2796). truth() maps a count to count > 0, so the generic
+# branch would invert them; w2 produced exactly 6 false FAIL_NATIVE cells this way (B/n1 rxInvalid
+# and nativeIntro in all three cycles).
+ZERO_IS_PASS_COLUMNS = {"client.rxInvalid", "client.nativeIntro"}
 
 
 def truth(observed):
@@ -64,6 +69,11 @@ def recompute(cell):
     if cell.get("equal") is None:
         reason = cell.get("reason") or "other-role"
         return None, "not-asserted(%s)" % reason
+    if column in ZERO_IS_PASS_COLUMNS:
+        raw = truth(observed)
+        if raw is None:
+            return None, "unparseable observed=%r" % (observed,)
+        return (not raw), "recomputed: zero is the passing value for this column"
     if column in ("client.frames", "client.rxInvalid", "client.nativeIntro",
                   "client.deathShow", "children.mirror", "bar",
                   "death.explosions", "bar.retirement", "exit.actorGone",

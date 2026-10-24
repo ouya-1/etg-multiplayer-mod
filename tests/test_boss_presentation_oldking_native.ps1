@@ -69,18 +69,20 @@ $scratchOut = if ($ValidateOnly) {
 } else { $null }
 
 # C5-6：窗后最小证据白名单。保留收据/分析/授权/小日志/截图，删除几百 MB 的帧表、相机表与隔离运行副本。
+# 2026-10-24 w2 清理档 A：截图按 (role, phase) 只留 first/middle/last（24 张≈8.85MB）；canonical 只留 cycle1。
 function Test-OldKingEvidenceKeep {
-    param([string]$RelativePath)
+    param([string]$RelativePath, [Collections.Generic.HashSet[string]]$ScreenshotKeep)
     $rel = $RelativePath.Replace('\', '/')
     if ($rel -in @('wrapper-result.json', 'result.json', 'oldking-analysis.json', 'oldking-analysis.csv',
             'live-authorization.json', 'source-hashes.json', 'formal-files-before.json', 'formal-files-after.json',
             'process-finalization.json', 'network-result.json', 'capture-summary.json')) { return $true }
-    if ($rel -match '^[AB]/projectile-instance(-cycle[0-9]+)?\.json$') { return $true }
+    # 档 A：cycle2/3 的 projectile-instance-cycle*.json 与 receipts 冗余，只留 analyzer 要的 cycle1 canonical。
+    if ($rel -match '^[AB]/projectile-instance\.json$') { return $true }
     if ($rel -match '^[AB]/receipts/.+\.json$') { return $true }
     if ($rel -match '^[AB]/(capture-profile\.json|frame-times-status\.json|oldking-frames\.tsv|player\.log|realplay\.log|done\.txt)$') { return $true }
     # experience/ 只保留小的派生化摘要；*-frame-gc.csv 等几十 MB 的原始表在窗后删除。
     if ($rel -match '^experience-[^/]+/[^/]+-(profile-windows|combat-parts|link-samples|combat-windows)\.csv$') { return $true }
-    if ($rel -match '^[AB]/oldking-[^/]+\.png$') { return $true }
+    if ($null -ne $ScreenshotKeep -and $ScreenshotKeep.Contains($rel)) { return $true }
     if ($rel -eq 'inputs/projectile-instance.json') { return $true }
     return $false
 }
@@ -93,9 +95,33 @@ function Invoke-OldKingEvidenceCleanup {
     $errors = [Collections.Generic.List[string]]::new()
     $files = @(Get-ChildItem -LiteralPath $Root -Recurse -Force -File -ErrorAction SilentlyContinue)
     foreach ($file in $files) { $bytesBefore += $file.Length }
+    # 档 A 规则 1/3：截图按 (role, phase) 只留 first/middle/last。
+    $shotGroups = @{}
+    foreach ($file in $files) {
+        $rel = [IO.Path]::GetRelativePath($Root, $file.FullName).Replace('\', '/')
+        if ($rel -match '^([AB])/oldking-([^/]+)-([0-9]+)\.png$') {
+            $key = $Matches[1] + '/' + $Matches[2]
+            if (-not $shotGroups.ContainsKey($key)) { $shotGroups[$key] = [Collections.Generic.List[object]]::new() }
+            $shotGroups[$key].Add([pscustomobject]@{ Frame = [int]$Matches[3]; Rel = $rel })
+        }
+    }
+    $screenshotKeep = [Collections.Generic.HashSet[string]]::new()
+    foreach ($key in $shotGroups.Keys) {
+        $items = @($shotGroups[$key] | Sort-Object Frame)
+        $count = @($items).Count
+        $pickIndexes = [Collections.Generic.List[int]]::new()
+        $pickIndexes.Add(0)
+        if ($count -gt 1) {
+            $pickIndexes.Add([int][Math]::Floor(($count - 1) / 2.0))
+            $pickIndexes.Add($count - 1)
+        }
+        foreach ($index in @($pickIndexes | Select-Object -Unique)) {
+            [void]$screenshotKeep.Add($items[$index].Rel)
+        }
+    }
     foreach ($file in $files) {
         $rel = [IO.Path]::GetRelativePath($Root, $file.FullName)
-        if (Test-OldKingEvidenceKeep $rel) { $kept++; $bytesAfter += $file.Length; continue }
+        if (Test-OldKingEvidenceKeep $rel -ScreenshotKeep $screenshotKeep) { $kept++; $bytesAfter += $file.Length; continue }
         try { Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop; $deleted++ }
         catch { $errors.Add($rel + ': ' + $_.Exception.Message) }
     }
@@ -108,7 +134,7 @@ function Invoke-OldKingEvidenceCleanup {
         } catch { $errors.Add([IO.Path]::GetRelativePath($Root, $dir.FullName) + ': ' + $_.Exception.Message) }
     }
     return [ordered]@{
-        whitelist = 'result.json+wrapper-result.json+analysis{json,csv}+<role>/{receipts/**,projectile-instance*.json,capture-profile.json,frame-times-status.json,oldking-frames.tsv,player.log,done.txt,oldking-*.png}+activation/hash receipts+inputs/projectile-instance.json'
+        whitelist = 'result.json+wrapper-result.json+analysis{json,csv}+<role>/{receipts/**,projectile-instance.json(cycle1 only),capture-profile.json,frame-times-status.json,oldking-frames.tsv,player.log,done.txt,oldking-*.png(first/middle/last per role+phase)}+activation/hash receipts+inputs/projectile-instance.json'
         bytesBefore = $bytesBefore; bytesAfter = $bytesAfter; filesKept = $kept; filesDeleted = $deleted
         errors = @($errors)
     }
