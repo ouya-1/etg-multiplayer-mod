@@ -94,7 +94,7 @@ $baselineExit = $LASTEXITCODE
 $baselineLog = Get-Content -LiteralPath (Join-Path $run 'result.log')
 $summary = @($baselineLog | Where-Object { $_ -like 'SUMMARY checks=*' })
 Write-Check ($baselineExit -eq 0) 'baseline exit' ('exit=' + $baselineExit)
-Write-Check ($summary.Count -eq 1 -and $summary[0] -eq 'SUMMARY checks=35 failures=0') 'baseline summary' ($summary -join ';')
+Write-Check ($summary.Count -eq 1 -and $summary[0] -eq 'SUMMARY checks=39 failures=0') 'baseline summary' ($summary -join ';')
 Write-Check (@($baselineLog | Where-Object { $_.StartsWith('FAIL ') }).Count -eq 0) 'baseline has no FAIL'
 
 # ---- frozen dedicated-path source blocks -----------------------------------------------------
@@ -120,7 +120,8 @@ $wiring = @(
     @{ Name = 'draw-state-call'; Needle = 'SelectBossIntroDrawState(frame.flags)' },
     @{ Name = 'wire-contract-call'; Needle = 'BossIntroFieldsValid(frame.flags, frame.introSprite, frame.gunSprite)' },
     @{ Name = 'missing-record-call'; Needle = 'RecordBossIntroMaterialMissing(frame, actor)' },
-    @{ Name = 'meduzi-exclusion'; Needle = 'actor.GetComponent<MeduziIntroDoer>() == null' }
+    @{ Name = 'meduzi-exclusion'; Needle = 'actor.GetComponent<MeduziIntroDoer>() == null' },
+    @{ Name = 'gull-legacy-restore'; Needle = 'if (frame.introSprite < 0) frame.introSprite = 0;' }
 )
 foreach ($item in $wiring) {
     Write-Check ($source.Contains($item.Needle)) ('wired ' + $item.Name)
@@ -148,7 +149,7 @@ $mutations = @(
        Expected = 'FAIL gull tail (bit3 only) is not drawn and is not a missing record' },
     @{ Name = 'contract-allows-negative-intro'; Before = 'if (running && introSprite < 0) return false;'; After = 'if (running && introSprite < -2) return false;';
        Expected = 'FAIL bit3 with introSprite=-1 is rejected' },
-    @{ Name = 'contract-allows-unset-intro'; Before = 'else if (introSprite != -1) return false;'; After = 'else if (introSprite < -2) return false;';
+    @{ Name = 'contract-allows-unset-intro'; Before = 'else if (introSprite > 0) return false;'; After = 'else if (introSprite > 100) return false;';
        Expected = 'FAIL unset bit3 with nonnegative introSprite is rejected' }
 )
 foreach ($mutation in $mutations) {

@@ -163,13 +163,13 @@ namespace EtgMultiplayer
             public bool recordMissing;
         }
 
-        // #317：入场素材字段的 wire 契约（sisyphus 2026-10-25 裁定的精确组合）：
+        // #317：入场素材字段的 wire 契约（sisyphus 2026-10-25 裁定的精确组合 + Gull legacy 白名单）：
         //   ① bit0=1 && bit3=1 ⇒ introSprite >= 0
         //   ② bit5=1 ⇒ gunSprite >= 0
-        //   ③ bit3=0 ⇒ introSprite == -1
-        //   ④ bit5=0 ⇒ gunSprite == -1
-        // ③④ 同时覆盖「没置位却带真值」与 < -1 的非法值；Gull 收尾帧 bit0=0/bit3=1/introSprite=-1
-        // 必须继续被接受（否则 Gull 收尾后整包被拒，血条与帧同步全断）。
+        //   ③ bit3=0 ⇒ introSprite ∈ {-1, 0}（0 = Gull legacy 默认值，-1 = 通用「无素材」）
+        //   ④ bit5=0 ⇒ gunSprite ∈ {-1, 0}（同上）
+        // ③④ 拒绝「没置位却带真值」（> 0）与 < -1 的非法值；Gull 收尾帧 bit0=0/bit3=1/introSprite=0
+        // 与 bit0=0/bit3=1/introSprite=-1 都必须继续被接受（否则 Gull 收尾后整包被拒，血条与帧同步全断）。
         private static bool BossIntroFieldsValid(byte flags, int introSprite, int gunSprite)
         {
             bool running = (flags & 1) != 0;
@@ -180,12 +180,12 @@ namespace EtgMultiplayer
             {
                 if (running && introSprite < 0) return false;
             }
-            else if (introSprite != -1) return false;
+            else if (introSprite > 0) return false;
             if (gun)
             {
                 if (gunSprite < 0) return false;
             }
-            else if (gunSprite != -1) return false;
+            else if (gunSprite > 0) return false;
             return true;
         }
 
@@ -353,6 +353,14 @@ namespace EtgMultiplayer
                         frame.flags |= 32;
                         frame.gunSprite = gunSprite.spriteId;
                     }
+                }
+                // #317 E1b（Gull legacy 还原）：E1 的 -1 初始化不能让 Gull 的既有 wire 变化。
+                // 专属块没填的字段恢复 base 默认 0 ⇒ Gull 帧的 wire 与 base 完全一致；
+                // 通用帧仍用 -1 表达「无素材」，接收侧规则允许未置位时的 legacy 0（见 BossIntroFieldsValid）。
+                if (gull != null)
+                {
+                    if (frame.introSprite < 0) frame.introSprite = 0;
+                    if (frame.gunSprite < 0) frame.gunSprite = 0;
                 }
                 // #317 E2：通用入场素材。Gull 专属块（上面）与 Meduzi 专属 clip 通道保持原样；
                 // 其余 Boss 在入场期间用**它自己的** actor.sprite 采样，绝不复用 Gull 的 animator。

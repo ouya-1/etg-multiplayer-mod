@@ -55,12 +55,12 @@
 3. `private struct BossIntroDrawState` + `private static BossIntroDrawState SelectBossIntroDrawState(byte flags)`
    契约：`draw = bit0 && bit3`；`recordMissing = bit0 && !bit3`（收尾的 Gull 帧 bit3=1/bit0=0 ⇒ 不画、不记录）。
 4. `private static bool BossIntroFieldsValid(byte flags, int introSprite, int gunSprite)`
-   契约（sisyphus 2026-10-25 裁定的精确组合，方案 B）：
+   契约（sisyphus 2026-10-25 裁定的精确组合，方案 B + Gull legacy 白名单）：
    - ① `bit0=1 ∧ bit3=1 ⇒ introSprite >= 0`（Gull 收尾 bit0=0/bit3=1 豁免）；
    - ② `bit5=1 ⇒ gunSprite >= 0`；
-   - ③ `bit3=0 ⇒ introSprite == -1`；
-   - ④ `bit5=0 ⇒ gunSprite == -1`（③④ 保证"没置位却带真值"被拒）；
-   - 任何 `< -1` 的值均非法。
+   - ③ `bit3=0 ⇒ introSprite ∈ {-1, 0}`（-1 = 通用「无素材」；0 = Gull legacy 默认值）；
+   - ④ `bit5=0 ⇒ gunSprite ∈ {-1, 0}`（同上）；
+   - ③④ 拒绝 `> 0` 的「没置位却带真值」；任何 `< -1` 的值均非法。
 
 以上三个纯函数 + 两个纯结构只收发 `bool/int/float/byte`，**不引用任何 Unity 类型**；离线单测直接抽取编译。
 
@@ -84,17 +84,19 @@ Gull 收尾帧 `phase=14`（`GatlingGullIntroDoer.m_currentPhase` 上限 14，`:
 只在接收侧把 `bit3 ⇒ introSprite>=0` 限定为 `bit0=1 && bit3=1`。Gull 收尾帧（`bit0=0/bit3=1/introSprite=-1`）
 继续被接受；bit3 的语义仍是「本帧有可回放素材」，Gull 在入场期由专属块填素材、收尾期由 `bit0=0` 豁免。
 
-**如实登记的 1 处 Gull wire 默认值变化（E1 的直接后果，需 sisyphus 复核）**：E1 在 `new BossFrame()` 后把
-`introSprite/gunSprite` 初始化为 -1；Gull 专属块只在 `gullAnimator != null` 时覆盖 intro 三字段、只在
-bit5 置位时覆盖 gunSprite。因此 Gull 帧在专属块**未填**时，两字段由旧默认 0 变为 -1（`bit5=0 ⇒ gunSprite=-1`
-是规则④的直接要求）。客户端只在 `bit0&bit3` 时读这些字段（Gull 入场期专属块必填、收尾期 bit0=0），
-所以**可见路径与相位/血量/时序均不变**。若要求连这两个默认值也保持 0，则规则④必须对 Gull 例外
-（`bit5=0 ∧ bit3=1` 允许 gunSprite=0），这是与本条「字节不动」相冲突的唯一一处，已在此披露。
+**E1b（Gull legacy 还原，sisyphus 2026-10-25 复核要求）**：E1 的 -1 初始化之后，在 Gull 专属块**之后**加 4 行：
+`if (gull != null) { if (frame.introSprite < 0) frame.introSprite = 0; if (frame.gunSprite < 0) frame.gunSprite = 0; }`。
+理由：专属块只在 `gullAnimator != null` 时覆盖 intro 三字段、只在 bit5 置位时覆盖 gunSprite；专属块**未填**的字段
+必须回到 base 默认 0，这样 **Gull 帧的 wire 与 base 完全一致**（零差异，Gull 回归基线可直接前后对比）。
+通用帧仍用 -1 表达「无素材」；接收侧规则③④允许未置位时取 `{-1, 0}`（见 §2.1）。E1b 在冻结块之外，冻结块仍 0 字节改动。
 
 ### 2.3 发送侧（`BroadcastBossState`，10Hz）
 
 - **E1**：`BossFrame frame = new BossFrame();` 之后初始化 `frame.introSprite = -1; frame.gunSprite = -1;`
-  理由：落实「两位都=0 ⇒ 两字段都是 -1」的精确 wire 契约（旧默认 0 会违反）。
+  理由：通用帧用 -1 表达「本帧没有素材」；旧默认 0 会与 Gull legacy 混淆。
+- **E1b**：Gull 专属块之后加 Gull-only legacy 还原（`gull != null` 时把 `< 0` 的两字段恢复 0），
+  使 Gull 帧 wire 与 base 逐字节一致。理由：Lead 硬要求 Gull/Meduzi 既有专属路径逐字节保持；
+  Gull 收据要靠前后对比做回归基线，不能多出 0→-1 的差异。
 - **E2**：Gull 专属块（`:223-237`）**字节不动**；其后新增通用块：
   `if (running && gull == null && actor.GetComponent<MeduziIntroDoer>() == null) { … SelectBossIntroMaterial(true, false, actor.sprite != null, actor.sprite.spriteId, actor.sprite.transform.position.x/y/z, actor.sprite.HeightOffGround, actor.sprite.renderer.enabled, false, -1, false); frame.flags |= sel.flags; frame.introSprite/pos/height/gunSprite = sel…; }`
   理由：用**该 Boss 自己的** `actor.sprite` 采样；Gull/Meduzi 被显式排除；`accessoryConfirmed=false` ⇒ 非 Gull 不发枪。
@@ -109,7 +111,7 @@ bit5 置位时覆盖 gunSprite。因此 Gull 帧在专属块**未填**时，两�
 
 - **E6**：把 `:333` 的 `frame.introSprite < 0 || frame.gunSprite < 0` 换成 `!BossIntroFieldsValid(frame.flags, frame.introSprite, frame.gunSprite)`。
   判据（sisyphus 裁定的精确组合）：
-  ① `bit0=1 && bit3=1 ⇒ introSprite>=0`；② `bit5=1 ⇒ gunSprite>=0`；③ `bit3=0 ⇒ introSprite==-1`；④ `bit5=0 ⇒ gunSprite==-1`；
+  ① `bit0=1 && bit3=1 ⇒ introSprite>=0`；② `bit5=1 ⇒ gunSprite>=0`；③ `bit3=0 ⇒ introSprite ∈ {-1,0}`；④ `bit5=0 ⇒ gunSprite ∈ {-1,0}`；
   ⑤ 其余既有校验（`flags & ~127`、phase 上限、血量、zoom、shadowSprite、重复 id）**全不动**。
   违规单独计 `bossRxIntroInvalid++` 并显式打 `BOSS-RX-REJECT INVALID(boss-intro-frame) id= flags= phase= introSprite= gunSprite=`
   （有界 8 条；收据 `[diag] introBad:<n>`）。理由：允许无素材帧的 -1；负控要求拒收可见、不静默、不崩。
@@ -238,9 +240,9 @@ bit5 置位时覆盖 gunSprite。因此 Gull 帧在专属块**未填**时，两�
 原始输出（逐字节；这次运行的 run 目录以最后一行 `run=` 为准）：
 
 ~~~
-SUMMARY checks=35 failures=0
+SUMMARY checks=39 failures=0
 PASS baseline exit exit=0
-PASS baseline summary SUMMARY checks=35 failures=0
+PASS baseline summary SUMMARY checks=39 failures=0
 PASS baseline has no FAIL
 PASS frozen gull-material-block sha=561FFD6BE142C8E200FD66F5F1EC649B7B7470E41E2D56AB436353BB3A55997F bytes=822
 PASS frozen meduzi-intro-method sha=9C7AFC258D1E18163725EDBC793D1D9445666330FB74100DD391F6919AF2C2D7 bytes=1267
@@ -251,6 +253,7 @@ PASS wired draw-state-call
 PASS wired wire-contract-call
 PASS wired missing-record-call
 PASS wired meduzi-exclusion
+PASS wired gull-legacy-restore
 PASS gull-only draw gate removed
 PASS generic block located
 PASS generic block never reuses the gull animator
@@ -262,14 +265,16 @@ PASS mutation draw-silent-missing exit=1 expected=FAIL running without material 
 PASS mutation draw-without-running exit=1 expected=FAIL gull tail (bit3 only) is not drawn and is not a missing record
 PASS mutation contract-allows-negative-intro exit=1 expected=FAIL bit3 with introSprite=-1 is rejected
 PASS mutation contract-allows-unset-intro exit=1 expected=FAIL unset bit3 with nonnegative introSprite is rejected
-SUMMARY PASS failures=0 run=G:\...\317-a1\build\boss-intro-replay-20261025-053419-848
+SUMMARY PASS failures=0 run=G:\...\317-a1\build\boss-intro-replay-20261025-053840-278
 ~~~
 
 覆盖的负控（与 sisyphus 裁定一一对应）：
 `bit0=1 ∧ bit3=1 ∧ introSprite=-1` 拒收（`FAIL bit3 with introSprite=-1 is rejected`）；
 `bit3=0 ∧ introSprite=5` 拒收（`FAIL unset bit3 with nonnegative introSprite is rejected`）；
 `bit5=1 ∧ gunSprite=-1` 拒收；
-`bit0=0 ∧ bit3=1 ∧ introSprite=0`（Gull 收尾典型值）**必须接受**（`PASS gull tail frame with introSprite=0 is accepted`）。
+`bit0=0 ∧ bit3=1 ∧ introSprite=-1` / `introSprite=0`（Gull 收尾两种基线）**都必须接受**（`PASS gull tail frame with introSprite=-1/0 is accepted`）；
+`bit3=0 ∧ introSprite=0` 与 `bit5=0 ∧ gunSprite=0`（Gull legacy 默认值）**必须接受**（`PASS gull legacy zero fields are accepted`）；
+`bit0+bit5 无 bit3 ∧ introSprite=5` 拒收（`FAIL bit0+bit5 without bit3 rejects a non-legacy introSprite`）。
 「无素材必须显式记录」的负控：`PASS missing sprite records an explicit missing event` + `PASS running without material is an explicit missing record`；
 把 `recordMissing=true` 改成 `false` 的变异被 `FAIL missing sprite records an explicit missing event` 捕获。
 
@@ -378,7 +383,7 @@ $ git diff --check
 
 | 项 | 状态 |
 | --- | --- |
-| 产品码 + 离线单测 | 已实施：纯函数单测 baseline 35 checks / 0 failures；6 个变异全部被捕获；四块冻结 SHA+bytes 命中 |
+| 产品码 + 离线单测 | 已实施：纯函数单测 baseline 39 checks / 0 failures；6 个变异全部被捕获；四块冻结 SHA+bytes 命中 |
 | 编译门（BUILD_EXIT=0 / error CS=0 / warning CS=72） | **已通过**：`BUILD_EXIT=0`、`error CS`=0、`warning CS`=72、`BUILD-OK NOT-DEPLOYED` |
 | 五夹具 `-CompileOnly` | **已通过 ×5**：全部 `COMPILE_OK / sources=133 / fixtureIncluded=True / cscExit=0 / error CS=0` |
 | P0 原生窗 | **未跑（本 lane 不启动 EtG）** ⇒ 当前**不可收单**；形态 = `BLOCKED(native-window:P0-not-run)`，等 prometheus GO |

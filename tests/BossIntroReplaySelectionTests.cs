@@ -103,6 +103,10 @@ public partial class EtgMultiplayerPlugin
         Check(!BossIntroFieldsValid(0, -1, -2), "gunSprite below -1 is rejected");
         Check(!BossIntroFieldsValid(41, -1, 9), "bit5 with negative gunSprite is rejected");
         Check(BossIntroFieldsValid(41, 12, 9), "bit3+bit5 material frame is valid");
+        Check(BossIntroFieldsValid(0, 0, 0), "gull legacy zero fields are accepted");
+        Check(BossIntroFieldsValid(8, 0, 0), "gull tail legacy zero fields are accepted");
+        Check(BossIntroFieldsValid(1, 0, 0), "running without material may carry the legacy zero defaults");
+        Check(!BossIntroFieldsValid(33, 12, -1), "bit0+bit5 without bit3 rejects a non-legacy introSprite");
     }
 
     public static int Main(string[] args)
