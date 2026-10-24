@@ -140,13 +140,15 @@ sisyphus 细化范围（最高优先）：**客机侧同伴环绕体（`PlayerOr
    产品闭合后会让分析器报 "uncovered omits …"。需要：`REQUIRED_GAPS` 收缩为 `(GAP_INTRO,)`（入场回放仍未做，属全局边界），
    并把 :122/:154/:190 三处 `… or gap_declared(...)` 旁路改成硬判据。**只收紧，不放宽**。
 8. **（sisyphus 已批准 ★8）** `tests/fixtures/boss-presentation/advanced-dragun/cases.json`：`client_rules` 文案与 `uncovered_when_absent` 里已闭合缺口条目同步
-   （:74/:149/:211-216）。goldens 不改。
+   （:74/:149/:211-216）。**goldens 本轮不是"不改"，而是受控修改**（口径见 §11、逐条证据见 §8）：
+   只删四条已闭合缺口声明、新增 `forbidden-closed-gap` 负控、把 `pass` 标 SYNTHETIC(not-a-run)；**观测值零改动**。
 
-### ③ watch_files（只读观察，发现被改动即报 sisyphus 并停手）
+### ③ watch_files（默认只读观察，被改动即报 sisyphus 并停手；**goldens 本轮为受控修改，见 §11**）
 
 `src/EtgMultiplayerBossDeath.cs`、`src/EtgMultiplayerWorld.cs`、`src/EtgMultiplayerProtocol.cs`、`src/EtgMultiplayerCompanionAdmission.cs`、
 `src/EtgMultiplayerTombstoneLedger.cs`、`src/EtgMultiplayerBosses.cs`、`tests/test_boss_presentation_advanced_dragun_native.ps1`（**wrapper，未批准不改**）、
-`tests/fixtures/boss-presentation/advanced-dragun/golden/**`、`build_and_run.ps1`。
+`tests/fixtures/boss-presentation/advanced-dragun/golden/**`（**本条例外：受控修改** —— 删四条已闭合缺口声明 + 加 `forbidden-closed-gap` 负控 + `pass` 标 SYNTHETIC，
+观测值零改动，批准口径见 §11、逐条证据见 §8；其余 golden 内容与其它 watch 文件仍是只读）、`build_and_run.ps1`。
 
 ### ④ 验收映射（票面每条 → 具体检查/观测）
 
@@ -217,7 +219,8 @@ sisyphus 细化范围（最高优先）：**客机侧同伴环绕体（`PlayerOr
 
 - ★7/★8 已批准并落地：`REQUIRED_GAPS=(GAP_INTRO,)` + 新增 `FORBIDDEN_GAPS`（四个已闭合缺口重新出现即判问题）；
   `:122/:154/:190` 的"缺口顶替观测"旁路删除；客机 `advancedChildrenParts` 判据 `==0 → >0`；客机 `retirementSeen` `>=0 → >=1`。
-  `cases.json`：`client_rules` 文案与判据同步、`uncovered_when_absent` 清空、`uncovered_required` 收缩为 intro + bridge 边界并新增 `uncovered_forbidden`；goldens 未动。
+  `cases.json`：`client_rules` 文案与判据同步、`uncovered_when_absent` 清空、`uncovered_required` 收缩为 intro + bridge 边界并新增 `uncovered_forbidden`。
+  goldens 本轮**受控修改**（不是"未动"）：删四条已闭合缺口声明 + 加 `forbidden-closed-gap` 负控 + `pass` 标 SYNTHETIC，观测值零改动；批准口径见 §11，逐条证据见 §8。
 - 离线门：`python tests/analyze_advanced_dragun.py --self-test`（读数贴给 sisyphus，若黄金样本状态翻转立即上报而不是改 golden）、
   `python -m py_compile`（analyzer 语法）、`git diff --check`（空白错误）。
 - 之后：提交（`refs #93`）→ patchHash → sisyphus → minos 六项签章 → sisyphus ff 合并 → 主线 compile-only（**等 #85 原生窗收**）→ GO-93-M/GO-93-P → 证据包 → 清理 → `LANE_IDLE`。
@@ -312,3 +315,25 @@ EXIT=3
 ### 10.4 票面
 
 - `UNCOVERED(route:no-elevator-path)` 已撤销；仍保留 `UNCOVERED(positive-control:pending-real-run)`，因此**票 #93 保持 open**，直到真实合规收据出来。
+
+## 11. 变更记录（min 六项签章口径）
+
+按提交顺序逐版记本票实际改了什么；签章以「HEAD + plan sha256 + patchHash8」三元组为准。
+
+| 版本 | 提交 | 内容 | src/tests 影响 |
+| --- | --- | --- | --- |
+| v1 | `3e88544` | 产品件 4 个 src（复制体拆除守卫 / 幼龙合体登记 / 换体身份 / DV 死亡通道 + Mod.cs 2 行）、`tests/RealPlayBossPresentationAdvancedDragun.cs`、★7 `analyze_advanced_dragun.py`、★8 `cases.json`、PREREG 初稿 | 是（进 patchHash） |
+| v2 | `90618cb` | **goldens 受控修订**：删四条已闭合缺口声明、新增 `golden/forbidden-closed-gap` 负控、`pass` 标 SYNTHETIC(not-a-run)；分析器把「结构自检」与「正控覆盖」分成两类结论（结构通过/正控未覆盖时退出码 3） | 是（fixtures + analyzer） |
+| v3 | `4d02466` | docs-only：路线已批准（第 6 层放宽通道，合规门 v2），撤销 `UNCOVERED(route:no-elevator-path)`，写入存档纪律 | 否 |
+| v4 | 本条 | docs-only：修 mino 审出的自相矛盾 —— §2②-8、§1③、§7 三处补「goldens 受控修改」指向；新增本节变更记录 | 否 |
+
+**goldens 修订的批准口径（以本节为准）**：sisyphus/Lead 批准，范围只有三件 ——
+①删掉四条**已被产品代码闭合**的缺口声明（`baby-dragun-merge-not-wired` / `advanced-dragun-children-not-mirrored` /
+`advanced-dragun-death-show-not-replayed` / `companion-orbital-proxy-ondestroy-nre`），保留 intro 与 bridge 两条边界；
+②新增 `forbidden-closed-gap` 负控（声明已闭合缺口仍判 INVALID，`FORBIDDEN_GAPS` 未降级成 schema 门）；
+③`pass` 标 SYNTHETIC(not-a-run) 并记 `UNCOVERED(positive-control:pending-real-run)`。
+**观测值零改动**：三处客机观测格保持原值 `advancedChildrenParts=0` / `deathViewSeen=0` / `retirementSeen=0`；
+先前"改成 3/2/2"的许可已由 Lead 撤回并已回滚，从未入库。
+
+**明确一条**：`src/tests` 自 `90618cb` 起**零改动**；v3/v4 只动 `docs/current/issue93-advanced-dragun-prereg.md`，
+所以 patchHash8 仍是 `82c02058`（patch 66002 B）。
