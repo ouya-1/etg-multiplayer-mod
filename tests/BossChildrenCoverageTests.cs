@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 public sealed class BulletKingIntroDoer { }
 public sealed class DraGunIntroDoer { }
+// #116 pre-existing harness gap: HasMirroredBossChildren refers to the #93 type, which is on main.
+public sealed class AdvancedDraGunIntroDoer { }
 public sealed class HighPriestIntroDoer { }
 public sealed class TankTreaderController { }
 public sealed class BossStatueController { }
