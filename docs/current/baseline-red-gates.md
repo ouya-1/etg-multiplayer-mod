@@ -72,3 +72,5 @@
   - **旧判据不可达**：观察器按设计恒写 `INCOMPLETE(read-only-sample-only)`（驱动 `RealPlayBossPresentationGatlingGull.cs:442`），故 `$presentation` 在任何窗口都不可能为真 ⇒ 历史 gull `$presentation=false` / `wrapperResult=INCOMPLETE(native-transport-or-runner)` 属**判据伪红**，不是产品失败。
   - **新判据**：两端 `observation.observedSeconds > 0` 且 `N1..N5` 非空、且不以 `unobserved(phase-absent:` / `unobserved(gauge-missing:` 开头（`Test-GullFieldObserved`）；`observation.status` 降级为记录字段。
   - 历史 FAIL 记录（GO-80d/e/f/g/h/j）引用时必须带此说明，禁止当产品缺陷引用。
+  - **谁受影响**：①所有引用过 `$presentation` 的历史收据（GO-80d/e/f/g/h/j）；②任何把 `wrapperResult=INCOMPLETE(native-transport-or-runner)` 当产品失败的下游判断；③把 `presentation=false` 读成「客机没入场」的下游结论（应改看 `N1` 各字段与 `unobserved(gauge-missing:…)`）。
+  - **离线正控（`static-gate.ps1`，`gate-base=a5db317b; lane-local`）**：`presentation-predicate-extractable`、`presentation-accepts-measured`、`presentation-rejects-phase-absent`、`presentation-rejects-gauge-missing` —— 谓词从 `run.ps1` 现场抽取后喂合成收据，两条「不得以…开头」各有一条会被拒的样例。
