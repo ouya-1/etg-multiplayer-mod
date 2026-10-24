@@ -164,19 +164,21 @@ public static class RealPlayBossRoomEntry
     {
         BossRoomFingerprint fp = new BossRoomFingerprint();
         if (room == null || room.area == null) return fp;
-        PrototypeDungeonRoom proto = room.area.prototypeRoom != null
-            ? room.area.prototypeRoom : room.area.runtimePrototypeData;
+        PrototypeDungeonRoom proto = room.area.prototypeRoom;
         fp.tileset = room.area.PrototypeRoomCategory.ToString();
         fp.baseX = room.area.basePosition.x;
         fp.baseY = room.area.basePosition.y;
         fp.width = room.area.dimensions.x;
         fp.height = room.area.dimensions.y;
-        if (proto != null)
+        string guid = proto != null && !string.IsNullOrEmpty(proto.GUID) ? proto.GUID : null;
+        if (string.IsNullOrEmpty(guid))
         {
-            fp.guid = string.IsNullOrEmpty(proto.GUID) ? "-" : proto.GUID;
-            fp.name = string.IsNullOrEmpty(proto.name) ? "-" : proto.name;
-            fp.placed = PlacedGuids(proto);
+            RuntimePrototypeRoomData runtime = room.area.runtimePrototypeData;
+            if (runtime != null && !string.IsNullOrEmpty(runtime.GUID)) guid = runtime.GUID;
         }
+        fp.guid = string.IsNullOrEmpty(guid) ? "-" : guid;
+        fp.name = proto != null && !string.IsNullOrEmpty(proto.name) ? proto.name : "-";
+        if (proto != null) fp.placed = PlacedGuids(proto);
         return fp;
     }
 
@@ -196,12 +198,16 @@ public static class RealPlayBossRoomEntry
             if (room == null || room.area == null) continue;
             if (room.area.PrototypeRoomCategory != PrototypeDungeonRoom.RoomCategory.BOSS) continue;
             bossRooms++;
-            PrototypeDungeonRoom proto = room.area.prototypeRoom != null
-                ? room.area.prototypeRoom : room.area.runtimePrototypeData;
-            string guid = proto != null ? proto.GUID : "-";
-            string name = proto != null ? proto.name : "-";
-            bool match = pinned != null && proto != null
-                && string.Equals(proto.GUID, pinned.GUID, StringComparison.OrdinalIgnoreCase);
+            PrototypeDungeonRoom proto = room.area.prototypeRoom;
+            string guid = proto != null && !string.IsNullOrEmpty(proto.GUID) ? proto.GUID : null;
+            if (string.IsNullOrEmpty(guid))
+            {
+                RuntimePrototypeRoomData runtime = room.area.runtimePrototypeData;
+                if (runtime != null && !string.IsNullOrEmpty(runtime.GUID)) guid = runtime.GUID;
+            }
+            string name = proto != null && !string.IsNullOrEmpty(proto.name) ? proto.name : "-";
+            bool match = pinned != null && !string.IsNullOrEmpty(guid)
+                && string.Equals(guid, pinned.GUID, StringComparison.OrdinalIgnoreCase);
             if (scan.Length > 0) scan.Append(" | ");
             scan.Append("room=").Append(name).Append(" guid=").Append(guid)
                 .Append(" sub=").Append(room.area.PrototypeRoomBossSubcategory)

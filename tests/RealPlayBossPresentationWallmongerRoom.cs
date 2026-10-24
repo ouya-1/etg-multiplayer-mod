@@ -25,7 +25,7 @@ public sealed partial class RealPlayProbe
     private const string BossPresentationWallmongerRoomBossGuid = "f3b04a067a65492f8b279130323b41f0";
     private const float BossPresentationWallmongerRoomKillFraction = 0.05f;
 
-    private static bool BossPresentationWallmongerRoomMode
+    private bool BossPresentationWallmongerRoomMode
     {
         get { return string.Equals(Arg("-etgm-boss-room-entry"), BossPresentationWallmongerRoomInstance, StringComparison.Ordinal); }
     }
@@ -78,11 +78,11 @@ public sealed partial class RealPlayProbe
         // ① 钉房：只在 HOLLOW 的生成窗口里每帧重写（Dungeonator/Dungeon.cs:499 与 ClearPerLevelData 会清）。
         while (true)
         {
-            if (BossPresentationWallmongerRoomPinned == null)
+            if (bossPresentationWallmongerRoomPinned == null)
             {
                 string how;
                 PrototypeDungeonRoom pinned;
-                if (RealPlayBossRoomEntry.Resolve(GlobalDungeonData.ValidTilesets.HOLLOW,
+                if (RealPlayBossRoomEntry.Resolve(GlobalDungeonData.ValidTilesets.CATACOMBGEON,
                         BossPresentationWallmongerRoomBossGuid, out pinned, out how))
                 {
                     bossPresentationWallmongerRoomPinned = pinned;
@@ -96,7 +96,7 @@ public sealed partial class RealPlayProbe
                 GameManager manager = GameManager.Instance;
                 hollowWindow = manager != null && manager.BestGenerationDungeonPrefab != null
                     && manager.BestGenerationDungeonPrefab.tileIndices != null
-                    && manager.BestGenerationDungeonPrefab.tileIndices.tilesetId == GlobalDungeonData.ValidTilesets.HOLLOW;
+                    && manager.BestGenerationDungeonPrefab.tileIndices.tilesetId == GlobalDungeonData.ValidTilesets.CATACOMBGEON;
             }
             catch (Exception) { hollowWindow = false; }
             if (hollowWindow) RealPlayBossRoomEntry.Arm(bossPresentationWallmongerRoomPinned, ref bossPresentationWallmongerRoomArmWrites);
@@ -384,7 +384,7 @@ public sealed partial class RealPlayProbe
             fsResult result = new fsSerializer().TrySerialize(receipt, out data);
             if (result.Failed) throw new InvalidDataException("room-entry receipt serialization failed: " + result.FormattedMessages);
             Directory.CreateDirectory(Path.Combine(output, "room-entry"));
-            File.WriteAllText(Path.Combine(output, "room-entry", role + "-room-entry.json"),
+            File.WriteAllText(Path.Combine(Path.Combine(output, "room-entry"), role + "-room-entry.json"),
                 fsJsonPrinter.PrettyJson(ChancebulonPlainJson(data)));
         }
         catch (Exception error)
