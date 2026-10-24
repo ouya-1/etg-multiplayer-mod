@@ -133,6 +133,13 @@
 - 若未来要合规：需协议层新增 mode（例 `native-crest-door-secret-floor`）：transport 认 `route:crest-altar→load:tt_cathedral`（原生 `DelayedLoadCustomLevel`，仍禁 `AIActor.Spawn`/直接传送）；楼层语义由 `targetFloor` 换成 `targetTileset=CATHEDRALGEON`；收据要求不变；并需先验证「冠在二层是否 100% 生成、受伤掉冠如何规避」。这属共用夹具改造（template + `run_real_play_probe.ps1` + 新驱动），须 sisyphus/lead 先批协议并走 minos 签章，不是我这一票能定的。
 - 同源受影响票：Oubliette(Blobulord)、Rat 等隐藏层 Boss 同样无电梯路径。
 
+### 7.1 epoch 14 复核账（main `69bcc85`，2026-10-25，可复核）
+- **main 实测**：`main`=`origin/main`=`HEAD`=`69bcc85abcaf588f54cb05083f6b56a875ce2f55`；本 lane 无 delta（`git diff --binary $(git merge-base main HEAD)..HEAD -- src tests` = 空，sha256 `e3b0c442…`、0 B、0 文件）。产品码已在 main：`git cat-file -e main:src/EtgMultiplayerOldKingPresentation.cs`=YES、`main:docs/current/issue78-oldking-prereg.md`=YES（rebase 时三条 lane 提交被识别为已上游并 drop，零冲突）。
+- **route v2 生成器实测**（`tests/fixtures/boss-presentation-template/new_fixture.ps1`，main 版）：`kind=elevator-direct`；`steps`=`elevator`(index 0，`expect.floor=TargetFloor`,`allowRoomClears=false`) → `boss-door`(index 1，`expect.floor=TargetFloor`,`expect.bossGuid`);`bossDoorStep=1`;`gatherRequired=true`;`budgetSeconds=900`;`saveAdvance=false`;`multiActor=false`；`TargetFloor` 为 `[ValidateRange(1,8)]`。**词表里没有 `level-load`/`door` 等入口方式**（入口不因放宽层号而放宽）。
+- **裁定（sisyphus，2026-10-25）**：本票 = **`BLOCKED(entry-capability)`**，与 #81（Oubliette）、#93（Bullet Hell）同类；记 `UNCOVERED(route:no-elevator-path)` + `NEEDS_NATIVE(route:secret-floor-abbey-pending-protocol)`，票保持 open。**`UNCOVERED` 是「能力缺口、可补」，不是「已尽力/不可达」**；**禁止**用 `TargetFloor=3` 等假路线凑夹具（第 3 层 Mines 无旧王）。
+- **判据不变**：本次记账不改 N1–N5 的验收判据，也不把任何离线/健康读数当验收。
+- **§9.4(a) 的证据态度**：`flows_base_001` 无 crest/abbey 注解 ⇒「生成保证只藏在注入数据」目前只是**待观测证伪/证实的假设**，不得当结论；将来用实机观测（多次进入统计生成率）判定。
+
 ## 9. 交给 #86 的 route 抽象清单（#78 只提需求，实现归 #86）
 
 ### 9.1 新增文件
