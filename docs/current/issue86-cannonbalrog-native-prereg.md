@@ -2,6 +2,8 @@
 
 状态：**未开原生窗**。本文件记录 #86 原生证据 lane 的前置合同，不代表任何 PASS。
 
+> **资产身份更正（2026-10-25，sisyphus #80 实测）**：`Cannonbalrog` 是社区名；资产里的 prefab/表名是 **`GiantPowderskull`**（`BossTable_03_Powderskull` → **`GiantPowderskullRoom01`**，层 **3**/`MINEGEON`，guid **`5e0af7f7d9de4755a68d2fd3bbc15df4`**，prefab pathId `-2378767490298003649`，房 pathId `-211513616214956678`）。本 PREREG 的批 1 harness 能力与资产无关；将来原生窗按此真值取表/房/层，不按票面名 `Cannonbalrog` 搜资产。
+
 ## 基线
 
 - main：`58d8c5461ccc2eee9a030af4ff97791e6e92c75f`（epoch 12，含 #80 Gull 表现与 #92 Dragun）；lane `wt/86-a3` 已 rebase 到该基线。
