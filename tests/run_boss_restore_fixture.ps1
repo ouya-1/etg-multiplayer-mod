@@ -1482,7 +1482,13 @@ try {
     # cycle receipts as the criteria source.
     if ($failure) {
         foreach ($criteriaRole in @('A','B')) {
-            $criteriaPath = Join-Path $run ('criteria-' + $criteriaRole + '.json')
+            # C7 item 4 (Lead): the canonical role tree is the direct <out>/<role>/ layout - the
+            # criteria file lives inside it, never at the out root.
+            $criteriaDir = Join-Path $run $criteriaRole
+            if (-not (Test-Path -LiteralPath $criteriaDir)) {
+                $null = New-Item -ItemType Directory -Path $criteriaDir -Force
+            }
+            $criteriaPath = Join-Path $criteriaDir ('criteria-' + $criteriaRole + '.json')
             if (-not (Test-Path -LiteralPath $criteriaPath)) {
                 Write-BossRestoreJson $criteriaPath ([ordered]@{
                     schema=1; issue=$expectedIssue; lane=$lane; role=$criteriaRole; caseId=$failureCase

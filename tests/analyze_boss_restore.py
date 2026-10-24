@@ -36,6 +36,18 @@ ISSUE = 298
 
 # ----------------------------------------------------------------------------- helpers
 
+def resolve_role_dir(root, role="A"):
+    """角色树：canonical = `<root>/<role>`（Lead 2026-10-24 定）；旧窗 `<root>/native/<role>` 兜底。"""
+    base = Path(root)
+    direct = base / role
+    if direct.is_dir():
+        return direct
+    native = base / "native" / role
+    if native.is_dir():
+        return native
+    return direct
+
+
 def load_json(path):
     with open(path, "r", encoding="utf-8-sig") as handle:
         return json.load(handle)
@@ -628,7 +640,7 @@ def analyze(root, contract_path, cases_path, out_path, suite_path=None):
     tolerance = float(cases.get("decorations", {}).get("positionToleranceWorld", 1.0))
     min_rows = int(cases.get("decorations", {}).get("minRows", 1))
     pristine_index = int(contract.get("pristine", {}).get("repeatIndex", 0))
-    receipt_base = Path(root) / "A"
+    receipt_base = resolve_role_dir(root)
     receipt_paths = collect_receipts(root)
     if not receipt_paths:
         violations.append({"scope": "root", "detail": "no cycle-*.json receipts under %s" % root})
@@ -996,7 +1008,7 @@ def _violations(root, contract_path, cases_path):
 
 
 def _first_receipt(root, case):
-    return sorted((Path(root) / "A" / "cycles").glob("cycle-%s-*.json" % case["id"]))[0]
+    return sorted((resolve_role_dir(root) / "cycles").glob("cycle-%s-*.json" % case["id"]))[0]
 
 
 def _mutate_snapshot(snapshots, snap_dir, kind, mutate):
@@ -1063,7 +1075,7 @@ def self_test(contract_path, cases_path):
                               _receipt_mutation(lambda receipt: receipt.__setitem__("observationDrops", 2)))
 
         def _reverse_phases(root):
-            snap_dir = Path(root) / "A" / "cycles" / "snapshots"
+            snap_dir = resolve_role_dir(root) / "cycles" / "snapshots"
             path = snap_dir / ("%s-0-intro.json" % first_case["id"])
             data = load_json(path)
             data["boss"]["phases"] = ["4", "0"]
@@ -1078,7 +1090,7 @@ def self_test(contract_path, cases_path):
         ok = ok and _negative("intro-phases-reversed", _reverse_phases)
 
         def _perturb_after(root):
-            snap_dir = Path(root) / "A" / "cycles" / "snapshots"
+            snap_dir = resolve_role_dir(root) / "cycles" / "snapshots"
             path = snap_dir / ("%s-0-after-rewind.json" % first_case["id"])
             data = load_json(path)
             for row in data["decorations"]:
@@ -1100,7 +1112,7 @@ def self_test(contract_path, cases_path):
         ok = ok and _negative("pristine-missing-damage", _pristine_without_damage)
 
         def _replay_claimed_natural(root):
-            path = sorted((Path(root) / "A" / "cycles").glob("cycle-%s-*.json" % first_case["id"]))[1]
+            path = sorted((resolve_role_dir(root) / "cycles").glob("cycle-%s-*.json" % first_case["id"]))[1]
             receipt = load_json(path)
             for row in receipt["diffs"]:
                 if row["item"] == "intro-trigger":

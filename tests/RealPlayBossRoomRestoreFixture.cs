@@ -731,6 +731,7 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
     private RoomHandler bossRoom;
     private string bossRoomName = "unknown";
     private string bossRoomGuid = "unknown";
+    private string bossRoomSource = "none";
     private string bossIntroDoerName = "none";
     private Harmony harmony;
     private readonly List<SuiteCaseV1> suiteCases = new List<SuiteCaseV1>();
@@ -1022,6 +1023,16 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         bossRoomGuid = bossRoomName + "@" + bossRoom.area.basePosition.x.ToString(CultureInfo.InvariantCulture)
             + "," + bossRoom.area.basePosition.y.ToString(CultureInfo.InvariantCulture);
         bossIntroDoerName = FindIntroDoerName();
+        Logger.LogInfo("boss-room-restore boss room resolved source=" + bossRoomSource
+            + " room=" + DescribeRoom(bossRoom) + " rooms="
+            + (GameManager.Instance.Dungeon.data.rooms == null ? -1 : GameManager.Instance.Dungeon.data.rooms.Count).ToString(CultureInfo.InvariantCulture)
+            + " category=" + (bossRoom.area == null ? "none" : bossRoom.area.PrototypeRoomCategory.ToString()));
+        if (role == "A")
+        {
+            // C7 item 1: prime only after the current floor is loaded and its boss room resolved
+            // (gob3e1c: primed at frame 3029 while bossRoom was still null, then silently skipped).
+            yield return PrimeBossRoom();
+        }
         int executed = 0;
         for (int caseIndex = 0; caseIndex < catalog.cases.Count; caseIndex++)
         {
@@ -1100,10 +1111,6 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         LogFoyerDoors(door);
         yield return WaitFoyerDeparture(door);
         yield return WaitFloor();
-        if (role == "A")
-        {
-            yield return PrimeBossRoom();
-        }
     }
 
     // C6 item 2 (Lead 2026-10-24): after floor ready the host must actually be in the boss room once, so
@@ -1112,10 +1119,12 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
     // room/position before the warp, inside after one frame, and after leaving again.
     private IEnumerator PrimeBossRoom()
     {
+        // C7 item 2 (Lead 2026-10-24): a skipped prime must fail immediately with values - gob3e1c
+        // burned the whole 295 s reset wait after a silent "prime skipped: bossRoom=null".
         if (bossRoom == null)
         {
-            Logger.LogWarning("boss-room-restore boss-room prime skipped: bossRoom=null " + DiagnosticsLine());
-            yield break;
+            throw new InvalidOperationException("INVALID(visibility:prime-skipped:bossRoom=null;"
+                + ResetVisibilityDiagnostic() + ")");
         }
         if (player == null)
         {
@@ -1129,15 +1138,17 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         }
         player.WarpToPoint(bossRoom.area.UnitCenter, false, true);
         yield return null;
-        Logger.LogInfo("boss-room-restore boss-room prime inside frame=" + Time.frameCount.ToString(CultureInfo.InvariantCulture)
+        string inside = "frame=" + Time.frameCount.ToString(CultureInfo.InvariantCulture)
             + " room=" + DescribeRoom(player.CurrentRoom) + ";pos=" + PlayerPosition()
             + ";visibility=" + bossRoom.visibility.ToString()
             + ";inBossRoom=" + BoolText(IsPlayerInBossRoom())
             + ";introPhases=" + introBossScratch.phases.Count.ToString(CultureInfo.InvariantCulture)
-            + ";before=" + before);
-        if (!IsPlayerInBossRoom())
+            + ";before=" + before;
+        Logger.LogInfo("boss-room-restore boss-room prime inside " + inside);
+        // C7 item 3: same-frame verification of both facts the reset later depends on.
+        if (!IsPlayerInBossRoom() || bossRoom.visibility.ToString() == "OBSCURED")
         {
-            Logger.LogWarning("boss-room-restore boss-room prime did not land in the boss room: " + ResetVisibilityDiagnostic());
+            throw new InvalidOperationException("INVALID(visibility:prime-warp-failed:" + inside + ")");
         }
         RoomHandler exit = ConnectedRoom(bossRoom);
         if (exit != null)
@@ -1471,6 +1482,16 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
     private RoomHandler FindBossRoom()
     {
         DungeonData data = GameManager.Instance.Dungeon.data;
+        // C7 item 1: prefer the current floor's own boss pointer, then fall back to the generated
+        // room table (both are current-floor sources; gob3e1c resolved the right room, but the
+        // failure was that the prime ran before any of this existed).
+        RoomHandler authored = Read(data, "BossRoom") as RoomHandler;
+        if (authored != null && authored.area != null)
+        {
+            bossRoomSource = "dd.BossRoom";
+            return authored;
+        }
+        bossRoomSource = "category-scan";
         for (int index = 0; index < data.rooms.Count; index++)
         {
             RoomHandler room = data.rooms[index];

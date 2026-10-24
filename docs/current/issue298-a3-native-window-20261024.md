@@ -194,3 +194,14 @@ pwsh.exe -NoProfile -File "<wt>/tests/run_boss_restore_fixture.ps1" `
 - C6 离线门：AST `PS_AST_ERRORS=0`（12,275 tokens）；`-CompileOnly` exit 0 / `psParseErrors=0`、fixture DLL `4A8293D1…` / 89,600 B（源码 fixture `09AF3BAC…`、runner `BC207121…`）；smoke DryRun `DRY_RUN_NOT_LAUNCHED / mode=dual-process / repeats=3 / perCasePorts=[19441] / argvByCase[0].caseId=intro-off / etgProcesses=0`。
 - 本轮同时产出可复用形态：`docs/current/fixture-floor-transition-reusable-20261024.md` + `fixture-common-issues.md` 的 FI-012（供 #297-a3 接入）。
 
+### 10.5 C7（gob3e1d 前最后一轮修夹具；Lead 2026-10-24 清单）
+
+gob3e1c 结论：`caseFilterRaw/caseIds`、失败 `criteria-A/B.json`、visibility 双值三项已实测生效；失败仍是 `INVALID(visibility:boss-room-obscured:…playerInBossRoom=false;playerPos=127.25,113.13)`。根因：`PrimeBossRoom()` 跑在 `bossRoom` 赋值之前（frame 3029，`bossRoom=null`）→ `prime skipped`，随后 295s reset 等待必然超时。
+
+1. **prime 时机**：移到 `Run()` 里 `bossRoom = FindBossRoom()` + 名字/guid 解析**之后**（`WaitFloor()` 已成功、当前层已加载）。`FindBossRoom()` 先读当前层权威指针 `Dungeon.data.BossRoom`（反射，`source=dd.BossRoom`），缺失才回落到 `data.rooms` 的 `BOSS + FLOOR_BOSS` 扫描（`source=category-scan`），并打 `boss room resolved source=… room=… rooms=N category=…`。
+2. **prime 被跳过不再烧 295s**：`bossRoom==null` 立刻 `INVALID(visibility:prime-skipped:bossRoom=null;…)`。
+3. **同帧验证进房**：`WarpToPoint(bossRoom.area.UnitCenter)` → 下一帧要求 `player.CurrentRoom==bossRoom` **且** `visibility != OBSCURED`，否则 `INVALID(visibility:prime-warp-failed:<frame/room/pos/visibility/inBossRoom/introPhases/before>)`；通过后仍走 `ConnectedRoom` 传出门并记 `prime leave`。
+4. **criteria 落角色树**：`<out>/A/criteria-A.json`、`<out>/B/criteria-B.json`（canonical direct 布局，不再写 out 根）。
+5. **analyzer `resolve_role_dir`**：`tests/analyze_boss_restore.py` 新增 `resolve_role_dir(root, role="A")`（direct 优先、`<root>/native/<role>` 兜底），`receipt_base` 与各 `cycles` 读取点改用它。
+- C7 离线门：AST `PS_AST_ERRORS=0`（12,307 tokens）；analyzer `--self-test SELFTEST OK contractSchema=1 cases=3 suitePartsMin=3`；`-CompileOnly exit=0 psParseErrors=0`、fixture DLL `A01129FE…` / 90,112 B（源码 fixture `BF206412…`、runner `D828B530…`、analyzer `51C3DE86…`）；DryRun `DRY_RUN_NOT_LAUNCHED / dual-process / repeats=3 / perCasePorts=[19441] / argvByCase[0].caseId=intro-off / etgProcesses=0`。
+
