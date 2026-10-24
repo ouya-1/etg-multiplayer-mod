@@ -594,6 +594,25 @@ Lead 要求每张 Boss 票在 PREREG 里二选一声明客机入场回放入口�
 
 **仍不闭合**：① 零原生证据（窗未开）② 入场段 `UNCOVERED` ③ 房名 `UNVERIFIED(asset:…)` ④ 观察器已自证、已真编译，但**没在真机跑过**。
 
+### 7.15 层判定口径更正（`BossTable_XX` 前缀**不是**层号）+ 本票代码已合入
+
+**sisyphus 2026-10-25 更正**：#80 用 UnityPy 只读实读 `AAA_BOSS_MANAGER.BossFloorData`（pathId 5974075702160152746）得到 8 层权威映射；**不得用资产表前缀推层**（`02a_HighPriest` 属 4 层、`01a_Blobulord` 属隐藏 Sewers、`04_OldKing` 属隐藏 Cathedral）。
+
+**本票核对结果（无需改任何参数）**
+
+| 项 | 本票值 | BossFloorData 权威行 | 一致 |
+| --- | --- | --- | --- |
+| 目标层 | 1 | `01_BulletKing` 属 **1 层 Castle** | ✓ |
+| tileset | `CASTLEGEON`（=2） | 1 层 = Castle `CASTLEGEON`=2 | ✓ |
+| bossGuid | `ffca09398635467da3b1f4a54bcfda80` | `AIActor.EnemyGuid` 已证为身份 guid（同读法 11 个已知 Boss 全等） | ✓ |
+| 房名 | `BulletKingRoom01` | 仍 `UNVERIFIED`（表 :49 与 §7.14 记录一致：待窗口钉死） | 待窗 |
+
+补充口径：本票是**第 1 层**，`BossFloorData` 的层判定与 §4.0 的「原生开局即 1 层、无需电梯下降」结论一致，因此 route 的 `steps[0].expect.floor = 1` 不动。前缀规则只影响他人票（#89/#81/#78），本票不受影响。该更正落在 `578d5b6`（资产表 §1.2，**尚未合入 main**，等签），本节按 sisyphus 转述记录，待其合入后再引 §1.2 行号。
+
+**交付状态（重要）**：本票的 `src`+`tests` 全部改动**已随 `ed16601`（`Merge commit 'dc703c63ab925d49fdea07aa643e3b627bd92ebb'`）进入 main**。因此本分支相对当前 main（`edfaf711c405715e22d1515587e99c7fa78ae5ff`）的**增量补丁为空**：`git diff $(git merge-base main HEAD)..HEAD -- src tests` = 0 文件 / 0 字节（空 diff 的 sha256 = `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`）。本 lane 后续只有文档改动，不再有代码增量。
+
+**仍不闭合**：① 零原生证据（窗未开）② 入场段 `UNCOVERED(product-gap:client-boss-intro-gull-only)` ③ 房名 `UNVERIFIED(asset:bulletking-room-name)` ④ 观察器已自证并真编译，但未在真机运行。
+
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |
