@@ -6,6 +6,7 @@
 // Negative sample: acceptIntact only reports, never asserts, so it must not enter PASS conditions.
 // Every token must bind to throw/non-zero exit and one-to-one assertion; result JSON: assertions=[{token,kind,expect,source}].
 // Legacy token names still exist in gull/highpriest static-gate.ps1 (e.g. wrapper-binds-room-name); do not edit other lanes.
+// Optional fixtureHealth: supply all three values via BossFixtureProvideFixtureHealth; MISSING(...) is a valid contract, adoption is fixture-specific.
 // Generated Boss-specific native presentation observer. Shared native attack is NOT edited.
 using System;
 using System.Collections;

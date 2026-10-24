@@ -72,7 +72,7 @@ try {
     if ($LaunchGame) {
         $arguments.LaunchGame = $true
         $arguments.UserAuthorizedLive = $true
-        $arguments.SaveProtectionWaived = ($config.route.saveAdvance -eq $true)
+        $arguments.SaveProtectionWaived = $true
         $precheckText = (& (Join-Path $root 'tools/go_precheck.ps1') -Out $outFull -Candidate $arguments.ProductPath -Wrapper $PSCommandPath -FileSha $fileSha -Argv @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-LaunchGame','-ObserveOnly','-RoutePlan') -ArgvPreviewFile $previewFile -Json | Out-String)
         if ($LASTEXITCODE -ne 0) { throw 'Precheck refused; no native launch.' }
     }

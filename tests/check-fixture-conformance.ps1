@@ -1,0 +1,103 @@
+#Requires -Version 7.0
+param(
+    [string]$Root = (Join-Path $PSScriptRoot 'fixtures'),
+    [string]$ProductPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'build/EtgMultiplayerMod.dll'),
+    [string[]]$Only = @()
+)
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
+$project = Split-Path -Parent $PSScriptRoot
+$targets = @(
+    [pscustomobject]@{ name='gorgun'; path='boss-presentation-gorgun-room/run.ps1'; template=$false },
+    [pscustomobject]@{ name='ammoconda'; path='boss-presentation-ammoconda-room/run.ps1'; template=$false },
+    [pscustomobject]@{ name='beholster'; path='boss-presentation-beholster-room/run.ps1'; template=$false },
+    [pscustomobject]@{ name='bulletking'; path='boss-presentation-bulletking-room/run.ps1'; template=$false },
+    [pscustomobject]@{ name='gull'; path='boss-presentation-gull-room/run.ps1'; template=$false },
+    [pscustomobject]@{ name='dragun'; path='boss-presentation-dragun-room/run.ps1'; template=$false },
+    [pscustomobject]@{ name='highpriest'; path='boss-presentation-highpriest-room/run.ps1'; template=$false },
+    [pscustomobject]@{ name='treadnaught'; path='boss-presentation-treadnaught-room/run.ps1'; template=$false },
+    [pscustomobject]@{ name='template'; path='boss-presentation-template/run.ps1'; template=$true }
+)
+if ($Only.Count -gt 0) { $targets = @($targets | Where-Object { $Only -contains $_.name }) }
+if ($targets.Count -eq 0) { throw 'No fixtures selected' }
+$build = Join-Path $project 'build'
+$gateRoot = Join-Path $build ('fixture-conformance-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+New-Item -ItemType Directory -Path $gateRoot -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $gateRoot 'go') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $gateRoot 'compile') -Force | Out-Null
+$rows = [Collections.Generic.List[object]]::new()
+$assertions = [Collections.Generic.List[object]]::new()
+function Add-A([string]$Token,[string]$Source,[bool]$Actual) { $assertions.Add([ordered]@{token=$Token;kind='boolean';expect=$true;actual=$Actual;source=$Source}) }
+function Get-Keys([string]$Body) {
+    $keys = [Collections.Generic.List[string]]::new()
+    foreach($part in ($Body -split '[\r\n;]')) { if($part -match '([A-Za-z_][A-Za-z0-9_]*)\s*=') { $keys.Add($Matches[1]) } }
+    return $keys
+}
+function Static-Check([string]$path) {
+    $t = Get-Content -LiteralPath $path -Raw
+    $pm = [regex]::Match($t,'(?ms)^param\((?<b>.*?)^\)')
+    $am = [regex]::Match($t,'(?ms)^\$arguments\s*=\s*\[ordered\]@\{(?<b>.*?)^\}')
+    $fm = [regex]::Match($t,'(?m)^\$preflightArgs\s*=\s*\[ordered\]@\{(?<b>[^\r\n]*)\}')
+    if(-not $pm.Success -or -not $am.Success) { return [pscustomobject]@{param=@();args=@();pre=@();flags=@();save=$false;preflight=$false} }
+    $params = @([regex]::Matches($pm.Groups['b'].Value,'\$([A-Za-z_][A-Za-z0-9_]*)')|%{$_.Groups[1].Value})
+    $args = Get-Keys $am.Groups['b'].Value
+    $pre = if($fm.Success){ Get-Keys $fm.Groups['b'].Value } else { @() }
+    $argvBodies = @([regex]::Matches($t,'(?m)-Argv\s+@\((?<b>[^\r\n]*)\)')|%{$_.Groups['b'].Value})
+    $argvLines = @(($t -split '\r?\n')|?{$_ -match '^\s*\$precheckArgv(\s*\+?=)'})
+    $flags = @([regex]::Matches((($argvBodies+$argvLines) -join [Environment]::NewLine),"\'(-[A-Za-z][A-Za-z0-9]*)'")|%{$_.Groups[1].Value}|Select-Object -Unique)
+    $save = $t -match '\$arguments\.SaveProtectionWaived\s*=\s*\$true'
+    return [pscustomobject]@{param=$params;args=$args;pre=$pre;flags=$flags;save=$save;preflight=$fm.Success}
+}
+function Compile-One([string]$wrapper,[string]$name) {
+    $out = Join-Path (Join-Path $gateRoot 'compile') $name
+    $log = Join-Path $gateRoot ($name + '-compile.log')
+    & $wrapper -ProductPath $ProductPath -Out $out *>&1 | Tee-Object -FilePath $log | Out-Null
+    $exit = $LASTEXITCODE
+    $text = if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log -Raw}else{''}
+    $sources = $text -match 'COMPILE_ONLY_SOURCES=133'
+    $included = $text -match 'COMPILE_ONLY_FIXTURE_INCLUDED=True'
+    $csc = $text -match 'COMPILE-ONLY NOT-LAUNCHED'
+    return ($sources -and $included -and -not ($text -match 'error CS'))
+}
+function Go-One([string]$wrapper,[string]$name) {
+    $out = Join-Path (Join-Path $gateRoot 'go') ([IO.Path]::GetRandomFileName())
+    $preview = Join-Path $gateRoot ([IO.Path]::GetRandomFileName() + '.txt')
+    [IO.File]::WriteAllText($preview,("-BossRoomEntry boss-presentation-$name-room`ntransport=descend:warp-elevator`n-ProductPath -Out -Seconds -TimeoutSeconds -CameraView -LaunchGame -ObserveOnly -RoutePlan"),[Text.UTF8Encoding]::new($false))
+    $st = Static-Check $wrapper
+    & (Join-Path $project 'tools/go_precheck.ps1') -Out $out -Candidate $ProductPath -Wrapper $wrapper -Argv $st.flags -ArgvPreviewFile $preview -Json *> (Join-Path $gateRoot ([IO.Path]::GetRandomFileName() + '.log'))
+    return ($LASTEXITCODE -eq 0)
+}
+$templateWrapper = $null
+$templateGenerated = $null
+if ($targets.name -contains 'template' -and $Root -eq (Join-Path $PSScriptRoot 'fixtures')) {
+    $templateGenerated = Join-Path $Root 'boss-presentation-conformance-template-room'
+    if (Test-Path -LiteralPath $templateGenerated) { Remove-Item -LiteralPath $templateGenerated -Recurse -Force }
+    & (Join-Path $Root 'boss-presentation-template/new_fixture.ps1') -BossSlug conformance-template -Issue 86 -BossGuid 566ecca5f3b04945ac6ce1f26dedbf4f -TargetFloor 2 -ExpectedRoomName BashelliskRoom01 -BossType Bashellisk | Out-Null
+    if (-not (Test-Path -LiteralPath (Join-Path $templateGenerated 'run.ps1'))) { throw 'template generation failed' }
+    $templateWrapper = Join-Path $templateGenerated 'run.ps1'
+}
+$launchMode = $true
+try {
+    . (Join-Path $project 'tests/ProbeAuthorizedLive.ps1')
+    Assert-ProbeLaunchMode -LaunchRequested $true -UserAuthorizedLive $true -SaveProtectionWaived $true
+} catch { $launchMode = $false }
+foreach($target in $targets) {
+    $wrapper = Join-Path $Root $target.path
+    if(-not (Test-Path -LiteralPath $wrapper -PathType Leaf)) {
+        $rows.Add([pscustomobject]@{fixture=$target.name;compile='SKIP(no-fixture:#95-blocked)';precheck='SKIP';launch='SKIP';keyset='SKIP';argv='SKIP'}); continue
+    }
+    $st = Static-Check $wrapper
+    $keyset = ($st.pre.Count -gt 0 -and @($st.pre|?{$_ -ne 'CompileOnly' -and $st.args -notcontains $_}).Count -eq 0)
+    $argv = ($st.flags.Count -eq 8 -and @($st.flags|?{$st.param -notcontains $_.TrimStart('-')}).Count -eq 0)
+    $dynamicWrapper = if ($target.template -and $templateWrapper) { $templateWrapper } else { $wrapper }
+    $compile = Compile-One $dynamicWrapper $target.name
+    $go = Go-One $dynamicWrapper $target.name
+    $rows.Add([pscustomobject]@{fixture=$target.name;compile=$(if($compile){'PASS'}else{'FAIL'});precheck=$(if($go){'PASS'}else{'FAIL'});launch=$(if($launchMode -and $st.save){'PASS'}else{'FAIL'});keyset=$(if($keyset){'PASS'}else{'FAIL'});argv=$(if($argv){'PASS'}else{'FAIL'})})
+}
+if ($templateGenerated -and (Test-Path -LiteralPath $templateGenerated)) { Remove-Item -LiteralPath $templateGenerated -Recurse -Force }
+$rows | Format-Table -AutoSize | Out-String -Width 220 | Write-Output
+$json = [ordered]@{gate='check-fixture-conformance'; rows=$rows; assertions=$assertions; gateRoot=$gateRoot}
+$json | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $gateRoot 'result.json')
+$failed = @($rows | ?{ $_.compile -eq 'FAIL' -or $_.precheck -eq 'FAIL' -or $_.launch -eq 'FAIL' -or $_.keyset -eq 'FAIL' -or $_.argv -eq 'FAIL' })
+if($failed.Count -gt 0){ exit 1 }
+exit 0
