@@ -475,10 +475,10 @@ tests\run_real_play_probe.ps1 -LaunchGame -UserAuthorizedLive -SaveProtectionWai
 | 2026-10-25 | v2.2 | 依 Lead 裁定新增 §4.4「客机入场回放自证」：本票选 **A**（Ammoconda 走通用路径、通用路径仅 Gull 有素材 ⇒ 入场段不可判 PASS），并写死判定时强制记 `UNCOVERED(product-gap:client-boss-intro-gull-only)`、不得以主机侧读数替代、改判需新修订+复签 | 判据、阈值、两轴、UNCOVERED 条数**不变**；仅把既有 UNCOVERED 的判定要求写实 |
 | 2026-10-25 | v2.3 | 依 sisyphus 口径补充：§4.3 入场行改为「客机入场回放通道仅 Meduzi + GatlingGull 两条，Ammoconda 两者皆无」+ token 脚注（历史命名 `gull-only`，语义=无专属通道）；§4.4 补两通道实测与 `BashelliskIntroDoer`（游戏侧存在、产品侧无回放入口） | 判据、阈值、UNCOVERED 条数与 token 名**均不变** |
 | 2026-10-25 | v2.4 | 真观察器落地：新增 §4.5 读数契约（`N1..N5`/`notes` 字段级定义、`unobserved(phase-absent:…)` 与 `MISSING(…)` 规则、禁止 `not-implemented`、每采样点回填、`stageSeconds={fight,death,retire}`、`fixtureHealth` 三字段、死亡链 60 s 有界超时 `INCOMPLETE(death-chain-timeout)`）；新增 §13.5 离线自证门（`selfcheck.ps1`，7 项断言 + 4 条负控，静态门 45/45） | 判据、阈值、两轴、UNCOVERED 条数**不变**；仅把观测量与门写实 |未定项（窗口前必须清）：① ~~布局修复合并提交 sha~~ = `9f6ab46`（已合入 main）；② ~~候选 sha256/字节数~~ = `ed7fb0ce…` / 4,412,416 B（G1 主线构建事实）；③ ~~minos 签章~~ = PASS 并已随 `9f6ab46` 入 main；④ GO 编号（等 sisyphus 发 GO-85-M / GO-85-P）；⑤ 两窗 `-OutputDirectory` 实际时间戳。
-
 | 2026-10-25 | v2.5 | 依 Lead 收单政策新增 §16「收单形态自评」：三条件逐条对照、P0-1…P0-13 逐条状态表、当前形态 **`卡住了` `BLOCKED(#317:client-boss-intro-泛化未落地)`**、禁止项四条自检 | 判据/阈值/UNCOVERED 条数**不变**；仅收单形态与归属写实 |
+| 2026-10-25 | v2.6 | 依 Lead 伞票 `#318` 裁定新增 §4.3.1 `UNCOVERED` 承接票映射：产品侧通道类 8 条 → `#318`、帧级采样 2 条 → `#316`、客机入场 1 条 → `#317`、route 能力 2 条 → `#86` 需求；取消「超出本票范围」写法 | 判据/阈值/UNCOVERED 条数**不变**；仅归属写实 |
 
-| 2026-10-25 | v2.6 | 依 Lead 伞票 `#318` 裁定新增 §4.3.1 `UNCOVERED` 承接票映射：产品侧通道类 8 条 → `#318`、帧级采样 2 条 → `#316`、客机入场 1 条 → `#317`、route 能力 2 条 → `#86` 需求；取消「超出本票范围」写法 | 判据/阈值/UNCOVERED 条数**不变**；仅归属写实 |## 16. 收单形态自评（Lead 政策 2026-10-25）
+## 16. 收单形态自评（Lead 政策 2026-10-25）
 
 ### 16.1 三条充分条件逐条对照
 
