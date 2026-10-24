@@ -29,6 +29,12 @@ namespace EtgMultiplayer
         private const int EnemySubPartsLogCap = 24;
         // 票面容差：同 clip 内帧差 >2 才手工纠正；≤2 视为在容差内，避免每包重播动画事件。
         private const int EnemySubPartsFrameTolerance = 2;
+        // #77 尾巴：侍从权杖（part 2）。客户端超过这个秒数既收不到该权杖记录、其 parent 又已不是
+        // actor 根，就清掉本端视图（有界陈旧清理，避免丢包留下永久幽灵权杖）。
+        // N 与清理行为已写进 PREREG（§0.1-3 裁定③、§11 交付记录）。
+        private const float ToadieScepterStaleSeconds = 2.5f;
+        // part 2 的 pending 上限：侍从每房 1–2 个，留足余量且不无界增长。
+        private const int ToadieScepterPendingMax = 64;
 
         // 每具注册实体缓存一次子物体/组件；actor 身份变化（复制体重建）时重新绑定。
         private sealed class SubPartView
@@ -58,13 +64,32 @@ namespace EtgMultiplayer
             public float until;
         }
 
+        // #77：侍从权杖的独立视图。它与 SubPartView 分开，既有 vfx/shadow 绑定路径一个字都不改。
+        private sealed class ToadieScepterView
+        {
+            public AIActor actor;
+            public Transform scepter;
+            public tk2dSpriteAnimator animator;
+            public tk2dBaseSprite sprite;
+            public uint seq;
+            public float lastSeenAt;
+            public bool stopped;
+        }
+
         private readonly Dictionary<int, SubPartView> enemySubPartViews = new Dictionary<int, SubPartView>();
         private readonly Dictionary<long, PendingSubPart> enemySubPartsPending = new Dictionary<long, PendingSubPart>();
         private readonly Dictionary<long, uint> enemySubPartsAppliedSeq = new Dictionary<long, uint>();
+        // #77 part 2 的三张独立表：**绝不**复用 (id<<1)|part 的既有键（part=2 会与 id+1 的 part=0 撞键）。
+        private readonly Dictionary<int, ToadieScepterView> toadieScepterViews =
+            new Dictionary<int, ToadieScepterView>();
+        private readonly Dictionary<int, PendingSubPart> toadieScepterPending =
+            new Dictionary<int, PendingSubPart>();
+        private readonly Dictionary<int, uint> toadieScepterAppliedSeq = new Dictionary<int, uint>();
         private readonly List<EnemySubPartsWire.Record> enemySubPartsBatch = new List<EnemySubPartsWire.Record>();
         private readonly EnemySubPartsWire.Record enemySubPartsScratch = new EnemySubPartsWire.Record();
         private readonly List<int> enemySubPartsScratchIds = new List<int>();
         private readonly List<long> enemySubPartsScratchKeys = new List<long>();
+        private readonly List<int> enemySubPartsScratchKeysToadie = new List<int>();
         private float enemySubPartsLastSample;
         private float enemySubPartsPendingTimer;
         private float enemySubPartsLogTimer;
@@ -73,6 +98,8 @@ namespace EtgMultiplayer
         private long enemySubPartsInvalid, enemySubPartsStaleSeq, enemySubPartsMissing;
         private long enemySubPartsClipMissing, enemySubPartsAnimatorEnabled, enemySubPartsShadowApplied;
         private long enemySubPartsSpriteMismatch, enemySubPartsPendingDropped, enemySubPartsResolveFailed;
+        private long toadieSceptersSent, toadieSceptersApplied, toadieSceptersStopped;
+        private long toadieSceptersDetached, toadieSceptersStale, toadieSceptersClipMissing;
         private long enemySubPartsLogLines;
 
         private static Transform FindEnemySubPartChild(Transform root, string path)
@@ -173,6 +200,12 @@ namespace EtgMultiplayer
             {
                 EnemyState state = kv.Value;
                 if (state == null || state.actor == null) continue;
+                // #77：侍从权杖走独立的 part 2 轨道；不进既有 vfx/shadow 绑定路径（裁定④）。
+                if (EnemySubPartsWire.IsToadieGuid(state.guid))
+                {
+                    if (state.floor == hostFloorCounter) QueueToadieScepterRecord(kv.Key, state.actor);
+                    continue;
+                }
                 if (!EnemySubPartsWire.IsRegisteredGuid(state.guid)) continue;
                 if (state.floor != hostFloorCounter) continue;
                 SubPartView view;
@@ -298,6 +331,12 @@ namespace EtgMultiplayer
                     continue;
                 }
                 enemySubPartsReceived++;
+                // #77：part 2 走独立 pending 表，不参与既有的 (id<<1)|part 键打包。
+                if (record.part == EnemySubPartsWire.PartToadieScepter)
+                {
+                    AcceptToadieScepterRecord(record);
+                    continue;
+                }
                 long key = ((long)record.id << 1) | record.part;
                 uint lastApplied;
                 if (enemySubPartsAppliedSeq.TryGetValue(key, out lastApplied)
@@ -352,6 +391,7 @@ namespace EtgMultiplayer
                 enemySubPartsPendingTimer = 0f;
                 PruneEnemySubPartViews();
             }
+            TickToadieScepterParts();
             if (enemySubPartsPending.Count == 0) return;
             enemySubPartsScratchKeys.Clear();
             foreach (KeyValuePair<long, PendingSubPart> kv in enemySubPartsPending)
@@ -495,6 +535,282 @@ namespace EtgMultiplayer
             }
         }
 
+        // ===== #77 尾巴：子弹王侍从的权杖相位（0xC3 part 2）=====
+
+        // 解析/缓存权杖：优先序列化字段 BulletKingToadieController.scepterAnimator（两端同一来源，
+        // 不靠名字猜挂点），名字只做兜底核对；解析不到下一拍重试，不伪造挂点（#203 失败条）。
+        private bool BindToadieScepterView(int id, AIActor actor, out ToadieScepterView view)
+        {
+            view = null;
+            if (actor == null) return false;
+            ToadieScepterView cached;
+            if (toadieScepterViews.TryGetValue(id, out cached) && cached != null
+                && ReferenceEquals(cached.actor, actor) && cached.scepter != null
+                && cached.animator != null && cached.sprite != null)
+            {
+                view = cached;
+                return true;
+            }
+            ToadieScepterView fresh = new ToadieScepterView();
+            fresh.actor = actor;
+            tk2dSpriteAnimator animator = null;
+            try
+            {
+                BulletKingToadieController controller = actor.GetComponent<BulletKingToadieController>();
+                if (controller != null) animator = controller.scepterAnimator;
+            }
+            catch (Exception) { animator = null; }
+            if (animator == null)
+            {
+                Transform named = FindEnemySubPartChild(actor.transform, EnemySubPartsWire.ToadieScepterPath);
+                if (named != null)
+                {
+                    try { animator = named.GetComponent<tk2dSpriteAnimator>(); }
+                    catch (Exception) { animator = null; }
+                }
+            }
+            if (animator == null)
+            {
+                enemySubPartsResolveFailed++;
+                return false;
+            }
+            fresh.animator = animator;
+            fresh.scepter = animator.transform;
+            try { fresh.sprite = animator.sprite; }
+            catch (Exception) { fresh.sprite = null; }
+            if (fresh.sprite == null && fresh.scepter != null)
+            {
+                try { fresh.sprite = fresh.scepter.GetComponent<tk2dBaseSprite>(); }
+                catch (Exception) { fresh.sprite = null; }
+            }
+            if (fresh.scepter == null || fresh.sprite == null)
+            {
+                enemySubPartsResolveFailed++;
+                return false;
+            }
+            fresh.lastSeenAt = Time.unscaledTime;
+            toadieScepterViews[id] = fresh;
+            view = fresh;
+            return true;
+        }
+
+        // 主机：每拍发一条 part 2 记录（clip 名 hash + frame + spriteId + 局部变换 + 可见性）。
+        // 权杖一旦被 DropScepter reparent 到 SpawnManager.VFX，本轨道立刻停采——落地后的可见性
+        // 与 scepter_drop 由 0xCE 通道负责，两条通道不交叉（裁定②）。
+        private void QueueToadieScepterRecord(int id, AIActor actor)
+        {
+            ToadieScepterView view;
+            if (!BindToadieScepterView(id, actor, out view))
+            {
+                enemySubPartsMissing++;
+                return;
+            }
+            if (view.stopped || view.scepter == null) return;
+            if (view.scepter.parent != actor.transform)
+            {
+                view.stopped = true;
+                toadieSceptersStopped++;
+                if (enemySubPartsLogLines < EnemySubPartsLogCap)
+                    LogBoth("ENEMY-SUB-PARTS toadie-scepter stopped id=" + id + " reason=reparent");
+                return;
+            }
+            tk2dSpriteAnimator animator = view.animator;
+            if (animator == null) { enemySubPartsMissing++; return; }
+            if (enemySubPartsQueued >= EnemySubPartsWire.MaxRecords) FlushEnemySubPartsBatch();
+            EnemySubPartsWire.Record record = GetEnemySubPartRecord(enemySubPartsQueued);
+            record.id = (ushort)id;
+            record.part = EnemySubPartsWire.PartToadieScepter;
+            tk2dSpriteAnimationClip clip = animator.CurrentClip;
+            bool clipPresent = clip != null && clip.frames != null && clip.frames.Length > 0 && clip.name != null;
+            int frame = 0;
+            if (clipPresent) frame = Mathf.Clamp(animator.CurrentFrame, 0, clip.frames.Length - 1);
+            bool visible = false;
+            try
+            {
+                visible = view.sprite.renderer != null && view.sprite.renderer.enabled
+                    && view.sprite.gameObject.activeInHierarchy;
+            }
+            catch (Exception) { visible = false; }
+            record.flags = (byte)(EnemySubPartsWire.FlagSpritePresent
+                | (clipPresent ? EnemySubPartsWire.FlagClipPresent : 0)
+                | (clipPresent && animator.Playing ? EnemySubPartsWire.FlagPlaying : 0)
+                | (visible ? EnemySubPartsWire.FlagVisible : 0));
+            record.clipKey = clipPresent ? EnemySubPartsWire.Key(clip.name) : 0u;
+            record.frame = (ushort)frame;
+            record.spriteId = (ushort)Math.Max(0, Math.Min(65535, view.sprite.spriteId));
+            FillEnemySubPartTransform(record, view.scepter);
+            view.seq++;
+            record.seq = view.seq;
+            enemySubPartsQueued++;
+            toadieSceptersSent++;
+        }
+
+        // 客机：part 2 记录进独立的有界 pending（时间窗与既有 pending 一致）。
+        private void AcceptToadieScepterRecord(EnemySubPartsWire.Record record)
+        {
+            int id = record.id;
+            if (id <= 0 || record.seq == 0)
+            {
+                enemySubPartsInvalid++;
+                return;
+            }
+            uint lastApplied;
+            if (toadieScepterAppliedSeq.TryGetValue(id, out lastApplied)
+                && !IsEnemySampleNewer(record.seq, lastApplied))
+            {
+                enemySubPartsStaleSeq++;
+                return;
+            }
+            PendingSubPart existing;
+            if (toadieScepterPending.TryGetValue(id, out existing))
+            {
+                if (!IsEnemySampleNewer(record.seq, existing.seq))
+                {
+                    enemySubPartsStaleSeq++;
+                    return;
+                }
+            }
+            else if (toadieScepterPending.Count >= ToadieScepterPendingMax)
+            {
+                enemySubPartsPendingDropped++;
+                return;
+            }
+            PendingSubPart pending = new PendingSubPart();
+            pending.flags = record.flags;
+            pending.clipKey = record.clipKey;
+            pending.frame = record.frame;
+            pending.spriteId = record.spriteId;
+            pending.x = record.x;
+            pending.y = record.y;
+            pending.angle = record.angle;
+            pending.scaleX = record.scaleX;
+            pending.scaleY = record.scaleY;
+            pending.seq = record.seq;
+            pending.until = Time.unscaledTime + EnemySubPartsPendingSeconds;
+            toadieScepterPending[id] = pending;
+        }
+
+        private void TickToadieScepterParts()
+        {
+            if (!IsClient) return;
+            if (toadieScepterPending.Count > 0)
+            {
+                enemySubPartsScratchIds.Clear();
+                foreach (KeyValuePair<int, PendingSubPart> kv in toadieScepterPending)
+                    enemySubPartsScratchIds.Add(kv.Key);
+                for (int i = 0; i < enemySubPartsScratchIds.Count; i++)
+                {
+                    int id = enemySubPartsScratchIds[i];
+                    PendingSubPart pending;
+                    if (!toadieScepterPending.TryGetValue(id, out pending)) continue;
+                    if (ApplyToadieScepterPart(id, pending)) toadieScepterPending.Remove(id);
+                    else if (Time.unscaledTime >= pending.until)
+                    {
+                        toadieScepterPending.Remove(id);
+                        enemySubPartsPendingDropped++;
+                    }
+                }
+                enemySubPartsScratchIds.Clear();
+            }
+            PruneStaleToadieScepters();
+        }
+
+        private bool ApplyToadieScepterPart(int id, PendingSubPart pending)
+        {
+            EnemyState state;
+            if (!enemyStates.TryGetValue(id, out state) || state == null || state.actor == null) return false;
+            ToadieScepterView view;
+            if (!BindToadieScepterView(id, state.actor, out view)) return false;
+            if (view.scepter == null) return false;
+            // 本端已经先收到 0xCE 并让权杖落地：不再把它拽回侍从身上（两条通道不交叉）。
+            if (view.scepter.parent != state.actor.transform)
+            {
+                toadieSceptersDetached++;
+                toadieScepterAppliedSeq[id] = pending.seq;
+                return true;
+            }
+            bool clipPresent = (pending.flags & EnemySubPartsWire.FlagClipPresent) != 0;
+            if (clipPresent && view.animator != null)
+            {
+                tk2dSpriteAnimationClip clip = FindEnemySubPartClip(view.animator, pending.clipKey);
+                if (clip == null || clip.frames == null || clip.frames.Length == 0)
+                {
+                    toadieSceptersClipMissing++;
+                    enemySubPartsClipMissing++;
+                }
+                else
+                {
+                    if (!view.animator.enabled)
+                    {
+                        try { view.animator.enabled = true; enemySubPartsAnimatorEnabled++; }
+                        catch (Exception) { }
+                    }
+                    int frame = Mathf.Clamp((int)pending.frame, 0, clip.frames.Length - 1);
+                    try
+                    {
+                        // 与 vfx 轨道同一容差口径：换 clip 用 Play，同 clip 帧差 >2 才 SetFrame。
+                        if (view.animator.CurrentClip != clip)
+                            view.animator.Play(clip, frame / (clip.fps > 0f ? clip.fps : 1f), 0f);
+                        else if (Mathf.Abs(view.animator.CurrentFrame - frame) > EnemySubPartsFrameTolerance)
+                            view.animator.SetFrame(frame, false);
+                    }
+                    catch (Exception) { toadieSceptersClipMissing++; }
+                }
+            }
+            if (view.sprite.renderer != null)
+                view.sprite.renderer.enabled = (pending.flags & EnemySubPartsWire.FlagVisible) != 0;
+            ApplyEnemySubPartTransform(view.scepter, pending);
+            view.lastSeenAt = Time.unscaledTime;
+            toadieScepterAppliedSeq[id] = pending.seq;
+            toadieSceptersApplied++;
+            enemySubPartsApplied++;
+            return true;
+        }
+
+        // 有界陈旧清理（裁定③）：既收不到该权杖记录、parent 又已不是 actor 根（或实体已退场），
+        // 超过 ToadieScepterStaleSeconds 就清掉本端视图与已应用 seq；只清视图，不销毁任何对象，
+        // 因此落地后的权杖仍由 0xCE 通道负责显示。
+        private void PruneStaleToadieScepters()
+        {
+            if (toadieScepterViews.Count == 0 && toadieScepterAppliedSeq.Count == 0) return;
+            float now = Time.unscaledTime;
+            enemySubPartsScratchIds.Clear();
+            foreach (KeyValuePair<int, ToadieScepterView> kv in toadieScepterViews)
+            {
+                ToadieScepterView view = kv.Value;
+                if (view == null)
+                {
+                    enemySubPartsScratchIds.Add(kv.Key);
+                    continue;
+                }
+                AIActor actor = null;
+                EnemyState state;
+                if (enemyStates.TryGetValue(kv.Key, out state) && state != null) actor = state.actor;
+                bool detached = view.scepter == null || actor == null || view.scepter.parent != actor.transform;
+                if (detached && now - view.lastSeenAt >= ToadieScepterStaleSeconds)
+                    enemySubPartsScratchIds.Add(kv.Key);
+            }
+            for (int i = 0; i < enemySubPartsScratchIds.Count; i++)
+            {
+                int id = enemySubPartsScratchIds[i];
+                toadieScepterViews.Remove(id);
+                toadieScepterAppliedSeq.Remove(id);
+                toadieSceptersStale++;
+                if (enemySubPartsLogLines < EnemySubPartsLogCap)
+                    LogBoth("ENEMY-SUB-PARTS toadie-scepter stale-cleared id=" + id
+                        + " after=" + ToadieScepterStaleSeconds);
+            }
+            enemySubPartsScratchIds.Clear();
+            if (toadieScepterAppliedSeq.Count > enemyStates.Count * 2 + 16)
+            {
+                foreach (KeyValuePair<int, uint> kv in toadieScepterAppliedSeq)
+                    if (!enemyStates.ContainsKey(kv.Key)) enemySubPartsScratchKeysToadie.Add(kv.Key);
+                for (int i = 0; i < enemySubPartsScratchKeysToadie.Count; i++)
+                    toadieScepterAppliedSeq.Remove(enemySubPartsScratchKeysToadie[i]);
+                enemySubPartsScratchKeysToadie.Clear();
+            }
+        }
+
         private void LogEnemySubParts()
         {
             if (enemySubPartsLogLines >= EnemySubPartsLogCap) return;
@@ -511,7 +827,13 @@ namespace EtgMultiplayer
                 + " spriteMismatch=" + enemySubPartsSpriteMismatch
                 + " pending=" + enemySubPartsPending.Count
                 + " pendingDropped=" + enemySubPartsPendingDropped
-                + " resolveFailed=" + enemySubPartsResolveFailed);
+                + " resolveFailed=" + enemySubPartsResolveFailed
+                + " toadieScepterSent=" + toadieSceptersSent
+                + " toadieScepterApplied=" + toadieSceptersApplied
+                + " toadieScepterStopped=" + toadieSceptersStopped
+                + " toadieScepterDetached=" + toadieSceptersDetached
+                + " toadieScepterStale=" + toadieSceptersStale
+                + " toadieScepterClipMissing=" + toadieSceptersClipMissing);
         }
     }
 }
