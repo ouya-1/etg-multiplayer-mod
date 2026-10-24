@@ -54,24 +54,37 @@ Assert ($runText.Contains('FloorCount = 2')) 'run.ps1 pins floorCount to the two
 Assert (-not $runText.Contains('FloorCount = [int]$config.targetFloor')) 'run.ps1 must not derive floorCount from targetFloor; floor-1 bosses would be rejected before compiling'
 Assert ($runText.Contains('BossPresentationFixtureSource = $driver')) 'run.ps1 passes fixture-local driver'
 
-# --- 规则 c：路线形状（原生电梯直达 Boss 房 + 双端 gather） ---
+# --- 规则 c：路线形状（#86 route schema 1：elevator-direct + 双端 gather） ---
 Assert ($null -ne $config.route) 'route section present'
-Assert-Eq ([string]$config.route.mode) 'native-elevator-direct-boss-room' 'route.mode'
+Assert-Eq ([int]$config.route.schema) 1 'route.schema'
+Assert-Eq ([string]$config.route.id) $id 'route.id equals testId'
+Assert-Eq ([string]$config.route.kind) 'elevator-direct' 'route.kind'
 Assert ($null -ne $config.route.steps) 'route.steps present'
 Assert-Eq (@($config.route.steps).Count) 2 'route.steps count'
 $step0 = @($config.route.steps)[0]
 $step1 = @($config.route.steps)[1]
-Assert-Eq ([string]$step0.kind) 'start-floor' 'steps[0].kind'
-Assert-Eq ([int]$step0.floor) 1 'steps[0].floor (progression start, no elevator descend needed on floor 1)'
+Assert-Eq ([int]$step0.index) 0 'steps[0].index'
+Assert-Eq ([string]$step0.kind) 'elevator' 'steps[0].kind'
+Assert-Eq ([int]$step0.expect.floor) 1 'steps[0].expect.floor (progression start; a floor-1 boss needs no descend segment)'
+Assert ($step0.allowRoomClears -eq $false) 'steps[0].allowRoomClears false'
+Assert-Eq ([int]$step1.index) 1 'steps[1].index'
 Assert-Eq ([string]$step1.kind) 'boss-door' 'steps[1].kind'
-Assert-Eq ([int]$step1.targetFloor) 1 'steps[1].targetFloor'
-Assert-Eq ([string]$step1.roomName) $roomName 'steps[1].roomName'
-Assert-Eq ([string]$step1.bossGuid) $bossGuid 'steps[1].bossGuid'
-Assert ($step1.gather -eq $true) 'steps[1].gather true (both ends gather at the elevator)'
-Assert-Eq ([int]$config.route.normalRoomsCleared) 0 'route.normalRoomsCleared'
-Assert ($config.route.pinUsed -eq $false) 'route.pinUsed false'
-Assert-Eq ([string]$config.route.forbidden) 'none' 'route.forbidden'
-Assert-Eq ([string]$config.route.characterAttack) 'unchanged' 'route.characterAttack unchanged'
+Assert-Eq ([int]$step1.expect.floor) 1 'steps[1].expect.floor'
+Assert-Eq ([string]$step1.expect.bossGuid) $bossGuid 'steps[1].expect.bossGuid'
+Assert ($step1.allowRoomClears -eq $false) 'steps[1].allowRoomClears false'
+Assert-Eq ([int]$config.route.bossDoorStep) 1 'route.bossDoorStep'
+Assert ($config.route.gatherRequired -eq $true) 'route.gatherRequired true (both ends gather at the elevator)'
+Assert-Eq ([int]$config.route.budgetSeconds) 900 'route.budgetSeconds'
+Assert ($config.route.saveAdvance -eq $false) 'route.saveAdvance false (save protection is not waived)'
+Assert ($config.route.multiActor -eq $false) 'route.multiActor false'
+
+# --- 规则 c2：route.json 与 fixture.json 的 route 段逐字段相等（生成器两处写盘，手改必然漂移） ---
+$routePath = Join-Path $fixtureDir 'route.json'
+Assert (Test-Path -LiteralPath $routePath) 'route.json exists (route schema 1)'
+$routeJson = Get-Content -LiteralPath $routePath -Raw | ConvertFrom-Json
+$routeFromFixture = ConvertTo-Json -InputObject $config.route -Depth 12 -Compress
+$routeFromFile = ConvertTo-Json -InputObject $routeJson -Depth 12 -Compress
+Assert ($routeFromFixture -ceq $routeFromFile) 'route.json equals the fixture.json route section'
 
 # --- 规则 d：run.ps1 的收据判据（双端 roomEntry + 禁项 + 四行） ---
 foreach ($needle in @('roomEntry', 'normalRoomsCleared', 'pinUsed', 'forbidden', 'fourLines.room',
@@ -85,6 +98,14 @@ foreach ($banned in @('RunFloorProgression', 'Teleport', 'DirectSpawn', 'ForceSp
     Assert (-not $runText.Contains($banned)) "run.ps1 must not contain $banned"
 }
 
+# --- 规则 d2：#85 的编译前硬闸 —— 包装脚本必须先跑 -CompileOnly，route.json 要经 -RoutePlan 传下去 ---
+Assert ($runText.Contains('COMPILE_PREFLIGHT_FIXTURE=')) 'run.ps1 writes the compile-preflight marker'
+Assert ($runText.Contains('COMPILE_PREFLIGHT_FAILED')) 'run.ps1 refuses to continue when the preflight fails'
+Assert ($runText.Contains('CompileOnly = $true')) 'run.ps1 invokes the runner with -CompileOnly'
+Assert ($runText.Contains('tests/fixtures/$id/route.json')) 'run.ps1 lists route.json among the hashed inputs'
+Assert ($runText.Contains('RoutePlan = ')) 'run.ps1 passes route.json down as -RoutePlan'
+Assert ($runText.Contains('tests/RealPlayBossRoutePlan.cs')) 'run.ps1 lists the route-plan validator source'
+Assert ($runText.Contains('tests/ProbeBossRoutePlan.ps1')) 'run.ps1 lists the route-plan probe script'
 # --- 规则 e：观察器默认 INCOMPLETE，不得自证 PASS ---
 $observerText = Get-Content -LiteralPath $observerPath -Raw
 Assert ($observerText.Contains('INCOMPLETE')) 'observer defaults INCOMPLETE'
@@ -93,20 +114,20 @@ Assert ($observerText.Contains('bossGuid = "' + $bossGuid + '"')) 'observer bake
 Assert ($observerText.Contains('expectedRoom = "' + $roomName + '"')) 'observer baked roomName'
 Assert ($observerText.Contains('issue = 77')) 'observer baked issue'
 
-# --- 规则 f：driverFiles 显式列出，旧 arena 驱动不得入列 ---
+# --- 规则 f：白名单 —— driverFiles 只列夹具自己的 driver；共享 harness 由 run.ps1 的 $files 显式入列 ---
 Assert ($null -ne $config.driverFiles) 'fixture.json driverFiles present'
 $drivers = @($config.driverFiles)
-Assert ($drivers.Count -ge 4) 'driverFiles lists fixture driver + shared harness'
-foreach ($required in @("tests/fixtures/$id/RealPlayBossPresentationBulletKing.cs",
-        'tests/RealPlayBossPresentationFixture.cs', 'tests/RealPlayProbe.cs', 'tests/run_real_play_probe.ps1')) {
-    Assert ($drivers -contains $required) "driverFiles contains $required"
-    Assert (Test-Path -LiteralPath (Join-Path $project $required)) "driverFiles path exists: $required"
+Assert-Eq ($drivers.Count) 1 'driverFiles lists exactly the fixture driver (#86 v2 whitelist shape)'
+Assert-Eq ([string]$drivers[0]) "tests/fixtures/$id/RealPlayBossPresentationBulletKing.cs" 'driverFiles[0] is the fixture-local driver'
+Assert (Test-Path -LiteralPath (Join-Path $project ([string]$drivers[0]))) 'fixture-local driver path exists'
+foreach ($required in @('tests/RealPlayBossPresentationFixture.cs', 'tests/RealPlayProbe.cs', 'tests/run_real_play_probe.ps1')) {
+    Assert ($runText.Contains($required)) "run.ps1 lists shared harness $required"
 }
-Assert (-not ($drivers -contains 'tests/RealPlayBossPresentationBulletKing.cs')) 'old arena driver excluded from driverFiles'
-Assert (@($config.excludedDriverFiles) -contains 'tests/RealPlayBossPresentationBulletKing.cs') 'old arena driver explicitly excluded'
-foreach ($driver in $drivers) {
-    Assert (-not $driver.Contains('RealPlayProjectileInstanceArena')) "driver $driver is not the arena driver"
+Assert (-not ($drivers -contains 'tests/RealPlayBossPresentationBulletKing.cs')) 'old arena driver must not be in driverFiles'
+if ($null -ne $config.excludedDriverFiles) {
+    Assert (@($config.excludedDriverFiles) -contains 'tests/RealPlayBossPresentationBulletKing.cs') 'legacy excludedDriverFiles keeps naming the old arena driver'
 }
+Assert (-not $runText.Contains('RealPlayProjectileInstanceArena')) 'run.ps1 must not reference the arena driver'
 
 # --- 规则 g：双端收据进同一目录（包装脚本的既有形状） ---
 Assert ($runText.Contains("foreach (`$role in @('A','B'))")) 'run.ps1 collects A and B receipts'

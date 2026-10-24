@@ -13,7 +13,7 @@ $config = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fixture.json') -Raw
 $id = [string]$config.testId
 if ($id -ne (Split-Path -Leaf $PSScriptRoot)) { throw 'Fixture directory must equal test_id.' }
 if ($config.mode -ne 'native-elevator-direct-boss-room') { throw 'Native elevator transport required.' }
-$driver = Join-Path $PSScriptRoot ('RealPlayBossPresentation' + $config.bossType + '.cs')
+$driver = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot ('RealPlayBossPresentation' + $config.bossType + '.cs'))).Path
 $outFull = [IO.Path]::GetFullPath($Out)
 $buildRoot = [IO.Path]::GetFullPath((Join-Path $root 'build'))
 if (-not $outFull.StartsWith($buildRoot + '\',[StringComparison]::OrdinalIgnoreCase) -or $outFull -eq $buildRoot) { throw 'Out must be a child of repository build/.' }
@@ -33,23 +33,34 @@ $arguments = [ordered]@{
     BossPresentationFixtureTargetFloor = [int]$config.targetFloor
     BossPresentationFixtureRoomName = $config.expectedRoom.name
     BossPresentationFixtureObservationSeconds = [int]$config.observationSeconds
+    RoutePlan = $(if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'route.json') -PathType Leaf) { (Join-Path $PSScriptRoot 'route.json') } else { '' })
     CameraView = $CameraView
     RoleCount = 2
-    # boss-room-entry 的契约是"恰好两层"（run_real_play_probe.ps1:222 对 $BossRoomEntry 要求 $FloorCount -ne 2 就 throw）：
-    # 第 1 层电梯直达目标层。这里**不能**传 $config.targetFloor —— 子弹王在第 1 层，传 1 会被 runner 的参数校验直接拒绝。
+    # Contract: tests/run_real_play_probe.ps1:222 requires boss-room-entry FloorCount exactly 2.
+    # Never bind this to targetFloor; floor-1 bosses would fail ValidateRange(2,5).
     FloorCount = 2
     TimeoutSeconds = $TimeoutSeconds
 }
 $env:ETGM_BOSS_PRESENTATION_OBSERVE_ONLY = if ($ObserveOnly) { "1" } else { "0" }
 $files = @(
     "tests/fixtures/$id/fixture.json",
+    "tests/fixtures/$id/route.json",
     "tests/fixtures/$id/RealPlayBossPresentation$($config.bossType).cs",
     "tests/fixtures/$id/issue-registration.md",
     'tests/RealPlayBossPresentationFixture.cs',
+    'tests/RealPlayBossRoutePlan.cs',
+    'tests/ProbeBossRoutePlan.ps1',
     'tests/RealPlayProbe.cs',
     'tests/run_real_play_probe.ps1'
 )
 $fileSha = @($files | ForEach-Object { $_ + "=" + (Get-FileHash -LiteralPath (Join-Path $root $_) -Algorithm SHA256).Hash })
+# Hard gate after #85: every fixture compiles its exact driver sources before any native window.
+$preflightOut = Join-Path $buildRoot ('compile-preflight-' + $id + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$preflightLog = $preflightOut + '.log'
+Set-Content -LiteralPath $preflightLog -Value ("COMPILE_PREFLIGHT_FIXTURE=" + $driver) -Encoding UTF8
+$preflightArgs = [ordered]@{ CompileOnly = $true; ProductPath = $arguments.ProductPath; OutputDirectory = $preflightOut; BossPresentationFixtureSource = $driver; BossPresentationFixtureId = $id }
+& (Join-Path $root 'tests/run_real_play_probe.ps1') @preflightArgs *>&1 | Tee-Object -FilePath $preflightLog -Append
+if ($LASTEXITCODE -ne 0) { throw 'COMPILE_PREFLIGHT_FAILED' }
 $preview = @("-BossRoomEntry $id", "transport=descend:warp-elevator", "floorProgressionSwitches=(none)", "normal-room-combat=false", "characterAttack=unchanged") -join [Environment]::NewLine
 $previewFile = [IO.Path]::GetTempFileName()
 $traceFile = [IO.Path]::GetTempFileName()
@@ -60,8 +71,8 @@ try {
     if ($LaunchGame) {
         $arguments.LaunchGame = $true
         $arguments.UserAuthorizedLive = $true
-        $arguments.SaveProtectionWaived = $true
-        $precheckText = (& (Join-Path $root 'tools/go_precheck.ps1') -Out $outFull -Candidate $arguments.ProductPath -Wrapper $PSCommandPath -FileSha $fileSha -Argv @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-LaunchGame','-ObserveOnly') -ArgvPreviewFile $previewFile -Json | Out-String)
+        $arguments.SaveProtectionWaived = ($config.route.saveAdvance -eq $true)
+        $precheckText = (& (Join-Path $root 'tools/go_precheck.ps1') -Out $outFull -Candidate $arguments.ProductPath -Wrapper $PSCommandPath -FileSha $fileSha -Argv @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-LaunchGame','-ObserveOnly','-RoutePlan') -ArgvPreviewFile $previewFile -Json | Out-String)
         if ($LASTEXITCODE -ne 0) { throw 'Precheck refused; no native launch.' }
     }
     try { & (Join-Path $root 'tests/run_real_play_probe.ps1') @arguments *>&1 | Tee-Object -FilePath $traceFile } catch { $runnerError = $_.Exception.Message }

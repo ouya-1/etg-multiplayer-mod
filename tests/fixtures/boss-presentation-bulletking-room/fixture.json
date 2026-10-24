@@ -14,34 +14,36 @@
   "fixtureHealthMaximum": 100,
   "damageEnabled": true,
   "collisionEnabled": true,
+  "driverFiles": [
+    "tests/fixtures/boss-presentation-bulletking-room/RealPlayBossPresentationBulletKing.cs"
+  ],
   "route": {
-    "mode": "native-elevator-direct-boss-room",
+    "schema": 1,
+    "id": "boss-presentation-bulletking-room",
+    "kind": "elevator-direct",
     "steps": [
       {
-        "kind": "start-floor",
-        "floor": 1
+        "index": 0,
+        "kind": "elevator",
+        "expect": {
+          "floor": 1
+        },
+        "allowRoomClears": false
       },
       {
+        "index": 1,
         "kind": "boss-door",
-        "targetFloor": 1,
-        "roomName": "BulletKingRoom01",
-        "bossGuid": "ffca09398635467da3b1f4a54bcfda80",
-        "gather": true
+        "expect": {
+          "floor": 1,
+          "bossGuid": "ffca09398635467da3b1f4a54bcfda80"
+        },
+        "allowRoomClears": false
       }
     ],
-    "normalRoomsCleared": 0,
-    "pinUsed": false,
-    "forbidden": "none",
-    "characterAttack": "unchanged",
-    "note": "#77 第 1 层无下降电梯段：按 steps[] 形状落地，等 #86 route 词表落戳；不得硬造传送/直生成/清普通房。"
-  },
-  "driverFiles": [
-    "tests/fixtures/boss-presentation-bulletking-room/RealPlayBossPresentationBulletKing.cs",
-    "tests/RealPlayBossPresentationFixture.cs",
-    "tests/RealPlayProbe.cs",
-    "tests/run_real_play_probe.ps1"
-  ],
-  "excludedDriverFiles": [
-    "tests/RealPlayBossPresentationBulletKing.cs"
-  ]
+    "bossDoorStep": 1,
+    "gatherRequired": true,
+    "budgetSeconds": 900,
+    "saveAdvance": false,
+    "multiActor": false
+  }
 }
