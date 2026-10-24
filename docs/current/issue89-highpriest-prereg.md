@@ -2,7 +2,7 @@
 
 - 票：[#89](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/89) ｜ lane：hephaestus-89-a1 ｜ 分支：`wt/89-a1`
 - worktree：`<game>/multiplayer_mod/.claude/worktrees/89-a1`（与 #88 Treadnaught lane 的 `etgm-88-a1` / `wt/88-a1` **无关**，不碰）
-- base（main = origin/main）：`69bcc85abcaf588f54cb05083f6b56a875ce2f55`
+- base（main = origin/main）：`bd075dce482968dfefa02cd562b94d02f0a11010`（epoch 24；本轮由 `69bcc85` rebase 到 `bd075dc`，docs-only 无冲突）
 - 阶段：**PREREG 草稿 → 冻结后交付**。两项前置未就绪前**不生成夹具目录**：①#86 `pinBossRoom`/`seed` 合入；②`docs/current/boss-asset-table-20261025.md` 到货（§4）。
 - 本轮边界：**零原生结论**（不开游戏、不跑原生、不占 native 队列）；`src` 零改动（除非发现真缺口并先报批）；不碰他人 lane/主树；报告后不再 amend。
 
@@ -58,7 +58,7 @@
 
 ---
 
-## 3. 产品码只读核对（main @ `69bcc85`）
+## 3. 产品码只读核对（main @ `69bcc85`；rebase 到 `bd075dc` 后 `git diff --stat 69bcc85..bd075dc -- src` 为 **空**，引用的 `src/` 行号不变）
 
 ### 3.1 票面三条关闭条件 → 现有产品通道
 
@@ -102,14 +102,14 @@ grep 自证（本 worktree，main @ `69bcc85`，命令与原始输出）：
 
 ## 4. 资产值（**UNVERIFIED，不许猜、不填占位**）
 
-`docs/current/boss-asset-table-20261025.md`（#80 产出）**当前不存在**：`ls docs/current` 无此文件；`git ls-tree -r main docs/current | grep -i asset` 为空；`80-a2` worktree 的 `docs/current` 也无。
+`docs/current/boss-asset-table-20261025.md`（#80 产出）**已合入 main `bd075dc`**（本 lane 于 rebase 后实读）；High Priest 行（`:60`）给出：楼层 `4`、tileset `CATACOMBGEON`、**bossGuid 与房名仍 `UNVERIFIED`**，并附硬约束「不得猜 guid；需窗口用 `GenericIntroDoer+HighPriestIntroDoer+healthHaver.IsBoss` 反查后再回填本表」（`:105` 同口径）。
 
 | 字段 | 用途 | 现状 | 缺什么 |
 |---|---|---|---|
 | `bossGuid`（32 hex） | `new_fixture.ps1 -BossGuid`、route step 1 `expect.bossGuid`、双端 `roomEntry.room.bossGuid` | `UNVERIFIED(asset:bossGuid)` | 表里 High Priest 的 32 位 GUID 原文 |
 | `expectedRoomName` | `-ExpectedRoomName`、双端 `roomEntry.room.roomName` | `UNVERIFIED(asset:room)` | 第 4 层 Hollow 原生 BOSS 房名（如 `HighPriestRoom0x`）原文 |
-| `targetFloor` | `-TargetFloor`（route step 0/1 `expect.floor`） | `UNVERIFIED(asset:floor)`（票面写「四层」，仍以表为准） | 表里的楼层数值 |
-| `tileset` | route 校验器接受（`tests/ProbeBossRoutePlan.ps1:140-145` 白名单） | `UNVERIFIED(asset:tileset)` | 表里的 tileset 枚举名（生成器本身不写 tileset；本轮只用它做一致性核对，不写入 route 除非表批准） |
+| `targetFloor` | `-TargetFloor`（route step 0/1 `expect.floor`） | **已核（表行）**：`4` | 行 `docs/current/boss-asset-table-20261025.md:60` |
+| `tileset` | route 校验器接受（`tests/ProbeBossRoutePlan.ps1:140-145` 白名单） | **已核（表行）**：`CATACOMBGEON` | 同上；生成器不写 tileset，本轮只用它做一致性核对，未经表批准不写入 route |
 | `BossType`（观察器类名） | `-BossType` → `RealPlayBossPresentation<BossType>.cs` | `HighPriest`（取自原生类型 `HighPriestIntroDoer` / `HighPriestMergoBehavior`，**非** GUID 猜测） | 无需表；若表里给了不同命名以表为准 |
 
 > 表到货前：**不建 fixture 目录、不写 fixture.json、不跑 `new_fixture.ps1`**。
@@ -166,11 +166,12 @@ grep 自证（本 worktree，main @ `69bcc85`，命令与原始输出）：
 | f | 双端 `roomEntry` 字段精确匹配 | wrapper 逐字段比对 `test_id/issue/floorAfter/roomName/bossGuid/normalRoomsCleared/forbidden/problem/fourLines.*` | `run.ps1:91-96` |
 | g | 收据同目录 + direct-first + 布局 preflight | runner 收据 `<run>/<role>/projectile-instance.json`；窗口布局 `ProbeWindowLayout.ps1` 在 side-by-side 时前置 | `run_real_play_probe.ps1:895-898`（收据冻结身份）、`:1458`（`Wait-ProbeWindowLayout`）、`tests/ProbeWindowLayout.ps1:145-189` |
 
-### 6.3 `pinBossRoom`/`seed` 依赖（#86）
+### 6.3 `pinBossRoom`/`seed`（#86 **已合入 main**）
 
-- main 的模板 `new_fixture.ps1`（46 行）**无** `-Seed`/`-PinBossRoom` 参数，fixture 也无 `pinBossRoom`/`seed` 键 ⇒ 现在生成只能得到 `pin=false` 形状；`86-a3` worktree 里已有未合入的 pin 版本（`new_fixture.ps1:30`、`ProbeBossRoutePlan.ps1:162`、`fixture-README.md:20-23`）。
-- 决策（sisyphus 2026-10-25）：**等 #86 合入后一次生成**（`pin=true` + `seed`），避免报两次。合入前不落夹具目录。
-- 若 #86 迟迟未合且需要先出 `pin=false` 版本：必须在本节改记依赖并重报六项，不得只改一处。
+- main `bd075dc` 的模板已带参数：`-Seed`（`ValidateRange(0,2147483647)`，默认 0）与 `-PinBossRoom`（switch）——`tests/fixtures/boss-presentation-template/new_fixture.ps1:9-12`；配置键 `seed`/`pinBossRoom` 写在 `:30`。
+- 共享校验器新增 pin/seed 用例（19 条）：`positive-seed-baseline-match`、`negative-seed-baseline-diverged`（`INVALID(fixture:seed-baseline-diverged) seed=892748981 floor=2 expected=BashelliskRoom01 baseline=MeduziRoom01`）、`positive-pin-overrides-seed-baseline`（见附录 A 原文）。
+- 本票生成口径：`-PinBossRoom` 打开（pin 压过 seed 基线）；`-Seed` 先取 0，除非表/上游给出本票确认过的 seed 基线。**注意**：pin 只决定「选中哪间 Boss 房」，不改血量/弹幕/伤害/表现。
+- 生成仍**硬阻塞**于 §4 的 `bossGuid` 与 `expectedRoomName` 两项 `UNVERIFIED`（`new_fixture.ps1:5,7` 两者均为 Mandatory）⇒ 需先把这两项回填进表。
 
 ---
 
@@ -306,7 +307,7 @@ grep 自证（本 worktree，main @ `69bcc85`，命令与原始输出）：
 |---|---|---|---|
 | 1 | 真 `csc` 编译门 **+ 观察器离线自证** | `pwsh -NoProfile tests/fixtures/boss-presentation-highpriest-room/compile-gate.ps1`（csc 4.0.30319 + Managed 16 引用 + BepInEx/0Harmony 编观察器副本；随后跑 `python self-check.py --self-test --json`） | `error CS = 0`、`selfCheck.status=PASS`、产出 DLL、退出码 0 |
 | 2 | 静态合规门 | `pwsh -NoProfile tests/fixtures/boss-presentation-highpriest-room/static-gate.ps1 -Out build/lane-89-a1/static-gate.json` | 全 checks PASS（含 driverFiles/route/禁用 token/观察器只读/无 PASS 分支） |
-| 3 | 共享 route 校验器 | `pwsh -NoProfile tests/test_boss_route_plan.ps1` | `SUMMARY pass=16 fail=0`（2 正 + 14 负） |
+| 3 | 共享 route 校验器 | `pwsh -NoProfile tests/test_boss_route_plan.ps1` | `SUMMARY pass=19 fail=0`（含 #86 的 pin/seed 三条） |
 | 4 | main runner `-CompileOnly` 真读数 | 由包装 `run.ps1` 的 compile-preflight 调用（`run.ps1:57-63`），或直接 `tests/run_real_play_probe.ps1 -CompileOnly -BossPresentationFixtureSource <observer> -BossPresentationFixtureId <id>` | 原始行：`COMPILE_ONLY_SOURCES=<n>`、`COMPILE_ONLY_FIXTURE_INCLUDED=True`、`cscExit=0`（`run_real_play_probe.ps1:435-440` 输出，`:487` 失败码） |
 
 > 四门的**原始命令与原始输出**逐字贴进交付报告；不贴摘要代替。
@@ -405,9 +406,10 @@ grep 自证（本 worktree，main @ `69bcc85`，命令与原始输出）：
 
 ---
 
-## 附录 A：共享 route 校验器 16/16 原始输出（2026-10-25）
+## 附录 A：共享 route 校验器 19/19 原始输出（2026-10-25，rebase 到 `bd075dc` 后）
 
-- 命令：`pwsh -NoProfile -File ./tests/test_boss_route_plan.ps1`（worktree `.claude/worktrees/89-a1`，base `69bcc85`，exit **0**）
+- 命令：`pwsh -NoProfile -File ./tests/test_boss_route_plan.ps1`（worktree `.claude/worktrees/89-a1`，base `bd075dc`，exit **0**）
+- 说明：**数量由 16 变 19** —— #86 的 pin/seed 三条用例已随 main 合入（`positive-seed-baseline-match` / `negative-seed-baseline-diverged` / `positive-pin-overrides-seed-baseline`）。本文件早前报的 16/16 是 rebase 前基线，现按 19/19 重报。
 - 原始输出（逐字）：
 
 ```
@@ -427,15 +429,18 @@ PASS negative-player-died -> INVALID(route-step:1:player-died)
 PASS negative-gather-missing -> INVALID(route-gather-missing:A)
 PASS negative-bossdoor-missing -> INVALID(route-bossdoor-missing)
 PASS negative-save-drift -> INVALID(save-drift:SlotA.save)
-SUMMARY pass=16 fail=0 temp=C:\Users\17559\AppData\Local\Temp\boss-route-d8ed1c463c640da9e9df65e0a502d1e
+PASS positive-seed-baseline-match -> no error
+PASS negative-seed-baseline-diverged -> INVALID(fixture:seed-baseline-diverged) seed=892748981 floor=2 expected=BashelliskRoom01 baseline=MeduziRoom01
+PASS positive-pin-overrides-seed-baseline -> no error
+SUMMARY pass=19 fail=0 temp=C:\Users\17559\AppData\Local\Temp\boss-route-9beb731f9ba54a009ba2f9c1dac4ab18
 ```
 
-> 说明：`temp=` 路径为本次运行的 `%TEMP%` 目录（测试脚本自带，运行后已删除，不进仓库）。`SUMMARY pass=16 fail=0` 即 2 正 + 14 负全部通过。
+## 附录 B：资产表状态（**已合入 main `bd075dc`**）
 
-## 附录 B：资产表状态（#80 交付，待合入）
-
-- 表：`docs/current/boss-asset-table-20261025.md`（sisyphus 2026-10-25 通报：#80 已交付，**125 行 / 27,252 B / sha256 `b6610624…` / 45 票 / UNVERIFIED 38 / verified 8**，尚未合入 main；合入后 sisyphus ping 本 lane）。
-- 本票两项在该表中**仍为 UNVERIFIED**：High Priest 的 `bossGuid` 与 `expectedRoomName`。
-- 表要求：必须用 `GenericIntroDoer` + `HighPriestIntroDoer` + `healthHaver.IsBoss` 反查后再回填，**不许猜**。
-- 因此 §4 状态不变：四项仍为 `UNVERIFIED(asset:...)`；在表合入且回填完成前**不建夹具目录**。
+- 表：`docs/current/boss-asset-table-20261025.md`（#80 交付，125 行 / 27,252 B / `b6610624…`；已随 main `bd075dc` 合入）。
+- 本票行（`:60`，逐字）：
+  `| #89 | High Priest / \`HighPriest\` | 4 | \`CATACOMBGEON\` | UNVERIFIED（缺 guid；该票按运行时扫描身份，不硬编码） | UNVERIFIED（缺房名） | ... | unverified | 只有 Boss 表选择行（\`BossTable_04_HighPriest\` 之类，md:242），无 guid、无房名 | **给 lane 的硬约束**：不得猜 guid；需窗口用 \`GenericIntroDoer+HighPriestIntroDoer+healthHaver.IsBoss\` 反查后再回填本表 |`
+- 同表 `:105`：「只有 Boss 表选择行、无 guid → #89 High Priest → 原生窗口按 `GenericIntroDoer+HighPriestIntroDoer+healthHaver.IsBoss` 反查 actor guid 后回填（issue89:115 已定此口径）」。
+- 现状：**floor=4 与 tileset=CATACOMBGEON 已核**；**bossGuid 与 expectedRoomName 仍 UNVERIFIED**。
+- 结论：`new_fixture.ps1` 的 `-BossGuid`（32hex 必填）与 `-ExpectedRoomName`（必填）**拿不到表源值** ⇒ 夹具仍不能生成（§6.3 依赖之外的第二处硬阻塞；见本轮交付报告的 BLOCKED 一条：需要一条反查通道把 guid/房名回填进表）。
 
