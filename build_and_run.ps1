@@ -1,4 +1,4 @@
-﻿param(
+param(
     [switch]$BuildOnly,
     [switch]$DeployOnly
 )
@@ -32,6 +32,7 @@ $references = @(
     "$managed\UnityEngine.ImageConversionModule.dll",
     "$managed\UnityEngine.PhysicsModule.dll",
     "$managed\UnityEngine.Physics2DModule.dll",
+    "$managed\UnityEngine.AnimationModule.dll",
     "$managed\UnityEngine.IMGUIModule.dll"
     "$managed\UnityEngine.ParticleSystemModule.dll",
     "$managed\UnityEngine.TextRenderingModule.dll",
