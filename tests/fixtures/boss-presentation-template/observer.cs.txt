@@ -1,3 +1,4 @@
+// C# 5 only: no out-var, no tuple, no string interpolation.
 // Generated Boss-specific native presentation observer. Shared native attack is NOT edited.
 using System;
 using System.Collections;

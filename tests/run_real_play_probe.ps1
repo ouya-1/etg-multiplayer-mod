@@ -374,12 +374,37 @@ if ($OutputDirectory) {
 # any compile branch or native window can start. The compile-only block below parses it again for its
 # own inputs; this early call is what protects a real launch.
 $bossRoutePlan = $null
+$extraCompileSources = @()
 if ($BossPresentationFixtureSource) {
     $preflightFixture = (Resolve-Path -LiteralPath $BossPresentationFixtureSource).Path
     $preflightDirectory = Split-Path -Parent $preflightFixture
     $preflightJson = Join-Path $preflightDirectory 'fixture.json'
     if (-not (Test-Path -LiteralPath $preflightJson -PathType Leaf)) { throw 'INVALID(route-plan-invalid:fixture)' }
-    $bossRoutePlan = Get-BossRoutePlan -FixturePath $preflightJson -RoutePlanPath $RoutePlan -RepoRoot (Split-Path -Parent $PSScriptRoot)
+    $fixtureObject = ([IO.File]::ReadAllText($preflightJson) | ConvertFrom-Json)
+    $projectRoot = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
+    if ($null -ne $fixtureObject.PSObject.Properties['extraCompileSources']) {
+        foreach ($declared in @($fixtureObject.extraCompileSources)) {
+            if ($declared -isnot [string] -or [string]::IsNullOrWhiteSpace($declared)) {
+                throw 'INVALID(fixture:extra-compile-source-invalid)'
+            }
+            if ([IO.Path]::IsPathRooted($declared)) { throw 'INVALID(fixture:extra-compile-source-invalid)' }
+            $candidates = @(
+                (Join-Path $preflightDirectory $declared),
+                (Join-Path $projectRoot $declared)
+            )
+            $resolved = ''
+            foreach ($candidate in $candidates) {
+                if (Test-Path -LiteralPath $candidate -PathType Leaf) { $resolved = [IO.Path]::GetFullPath($candidate); break }
+            }
+            if (-not $resolved) { throw ('INVALID(fixture:extra-compile-source-missing:' + $declared + ')') }
+            if ([IO.Path]::GetExtension($resolved) -ne '.cs') { throw ('INVALID(fixture:extra-compile-source-invalid:' + $declared + ')') }
+            if (-not $resolved.StartsWith($projectRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+                throw ('INVALID(fixture:extra-compile-source-outside:' + $declared + ')')
+            }
+            if ($extraCompileSources -notcontains $resolved) { $extraCompileSources += $resolved }
+        }
+    }
+    $bossRoutePlan = Get-BossRoutePlan -FixturePath $preflightJson -RoutePlanPath $RoutePlan -RepoRoot $projectRoot
 }
 $formal = Join-Path $env:USERPROFILE 'AppData\LocalLow\Dodge Roll\Enter the Gungeon'
 $backup = Join-Path $run 'real-save-backup'
@@ -435,6 +460,10 @@ if ($CompileOnly) {
         if ($namedCompileSource) {
             if (-not (Test-Path -LiteralPath $namedCompileSource -PathType Leaf)) { throw 'COMPILE_ONLY_FIXTURE_NOT_COPIED' }
             if ($sources -notcontains $namedCompileSource) { $sources += $namedCompileSource }
+        }
+        foreach ($extraSource in $extraCompileSources) {
+            if (-not (Test-Path -LiteralPath $extraSource -PathType Leaf)) { throw ('COMPILE_ONLY_EXTRA_SOURCE_MISSING:' + $extraSource) }
+            if ($sources -notcontains $extraSource) { $sources += $extraSource }
         }
         if ($BossPresentationFixtureSource) {
             $fixtureIncluded = @($sources | Where-Object { (Split-Path -Leaf $_) -eq 'RealPlayNamedBossFixture.cs' }).Count -gt 0
@@ -1107,7 +1136,7 @@ try {
         (Join-Path $inputs 'RealPlayRoomCamera.cs') `
         (Join-Path $inputs 'RealPlaySteamRelay.cs') `
         (Join-Path $inputs 'RealPlayRound2Environment.cs') `
-        (Join-Path $inputs 'DungeonAuthorityCodecChecks.cs') $guard @refs
+        (Join-Path $inputs 'DungeonAuthorityCodecChecks.cs') $guard @refs $extraCompileSources
     if ($LASTEXITCODE -ne 0) { throw 'Probe compile failed.' }
     $fixtureHash = (Get-FileHash -LiteralPath $fixture).Hash
     $runtimeNames = @($roles)
