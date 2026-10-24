@@ -260,7 +260,7 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 
 ### 15.1 基线与范围
 
-- 本轮分支基于当前 `main` = `b7ee4efa8e4989ef7e9ebec38c04c85910c076c8`；只改 tests/fixtures/docs，不写 `src/`。
+- 本轮分支基于当时 `main` = `b7ee4efa8e4989ef7e9ebec38c04c85910c076c8`；交付前已 rebase 到当前 `main` = `69bcc85abcaf588f54cb05083f6b56a875ce2f55`。只改 tests/fixtures/docs，不写 `src/`。
 - `pinBossRoom` 是**共享夹具 opt-in**，默认 **false**；打开的夹具在目标层生成窗口内每帧 `Arm`，目标层 ready 后 `Clear` + `AuditFloor`，然后再走原有 Gather/门/进门流程。
 - pin 只决定“选哪一间房”，不改血量、弹幕、伤害、碰撞、相机或表现判据；gorgun 已验收夹具不 pin、不改其行为。
 
@@ -281,6 +281,7 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 
 ### 15.4 离线读数（本 lane，2026-10-25）
 
+- 交付 HEAD：以交付报告的冻结 40 位值为准；diffHash 以 `git diff --binary $(git merge-base main HEAD)..HEAD -- src tests` 为准（tests 15 文件，61,121 B）。
 - `tests/test_boss_route_plan.ps1`：**19/19 PASS**（含 `positive-seed-baseline-match`、`negative-seed-baseline-diverged`、`positive-pin-overrides-seed-baseline`）。
 - `tests/test_probe_window_layout.ps1`：**58/58 PASS**（含 grid-null → bounds=null、allOnScreen=unknown、passed=False，绝不伪造 2560x1440）。
 - `tests/test_analysis_missing_fields.ps1`：**4/4 PASS**（缺 `over50Ms` 显式 `<missing:over50Ms>`，不抛异常）。
