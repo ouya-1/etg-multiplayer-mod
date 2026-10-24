@@ -190,9 +190,12 @@
 
 1. **禁止**出现 `unobserved(not-implemented)`：无实现即视为未过门（自检与静态门都拦）；只允许 `unobserved(phase-absent:<具体原因>)`（该阶段确实未发生）与 `MISSING(<字段>)`（输入缺失，必须显式报错，**不得静默 0**）。
 2. `N1..N5` 与 `notes` 在**每个采样点**回填共享 `BossPresentationFixtureObservation`（不只结尾），因此即便运行被提前收尾也不会退回默认 `unobserved`。
-3. **观测终止条件**（与战斗时长解耦）：击杀 → 死亡链完成（`hostDeath=1 ∧ gone>=1 ∧ clientDeath=1 ∧ terminal=1`）→ 退役完成（`hostRetired=1 ∧ clientRetired=1`）→ 立即结束；死亡边沿之后最多再等 **60 s**，超时记 **`INCOMPLETE(death-chain-timeout)`**（**不是** PASS）；总预算仍受 `observationSeconds=240` 约束。
+3. **观测终止条件**（与战斗时长解耦）：击杀 → 死亡链完成（`hostDeath=1 ∧ gone>=1 ∧ clientDeath=1 ∧ terminal=1`）→ 退役完成（`hostRetired=1 ∧ clientRetired=1`）→ 立即结束；死亡边沿之后最多再等 **60 s**，超时记 **`INCOMPLETE(death-chain-timeout)`**（**不是** PASS）；总预算仍受 `observationSeconds=240` 约束。窗口期可用时长由 #86 新增能力保证：本夹具 `fixture.json` 设 **`postKillHoldSeconds=30`**（整数秒 1..120，runner 侧 `[ValidateRange(1,120)]`，非法值显式 `INVALID(fixture:post-kill-hold-invalid)`），因此击杀后至少还有 30 s 观测窗，与战斗长短无关。
 4. 日志读法：`BASHELLISK-BEGIN`（身份/角色/房间/预算）、`BASHELLISK-HEAD`（段/吞食状态，变化才打）、`BASHELLISK-REPLICA`（客机副本 frames/parts）、`BASHELLISK-DEATH-HOST`（死亡边沿剩余段）、`BASHELLISK-DEATH-CLIENT`（客机死亡流）、`BASHELLISK-TIMEOUT`（死亡链超时）、`BASHELLISK-RESULT`（`notes` 全量）、`BASHELLISK-N1..N5`（五组终值）。
-5. **收据结构限制（诚实边界）**：`roomEntry` 由共享 harness 生成，`fixtureHealth*` 与 `stageSeconds` 只能写在驱动可写的 `observation.notes`（本 lane 不改共享文件）；若判定要求它们成为收据顶层字段，须 #84/#91 在 harness 增字段——在此之前一律按 `notes` token 判读。
+5. **收据字段（#86 批 1 已合入，2026-10-25 起生效）**：
+   - `stageSeconds={fight,death,retire}` 仍写在驱动可写的 `observation.notes`（harness 未提供顶层字段）。
+   - `fixtureHealth` / `fixtureHealthRequested` / `fixtureHealthNoRefill` **已是收据顶层字段**：共享夹具无条件写，未提供时恒为 `MISSING(<field>)`。本驱动在观察开始即调用 `BossFixtureProvideFixtureHealth(100f, 0f, true)` ⇒ 顶层恒为 `100.0` / `0.0` / `true`（`0.0` 表示「未请求」，即 `Requested=false` 的数值写法，格式由共享夹具决定）。`notes` 内的 `fixtureHealthTopLevel=…` 仅作**同一次调用的回显**，判定以**顶层字段**为准。
+   - 这两类都是**采集通道**，不是 `#316` 的帧级采样。
 ## 5. 独立复算与离线门（窗口前必须全绿）
 
 | 门 | 命令 | 通过判据 |
@@ -426,9 +429,11 @@ tests\run_real_play_probe.ps1 -LaunchGame -UserAuthorizedLive -SaveProtectionWai
 
 | 门 | 命令 | 读数 |
 | --- | --- | --- |
-| 观察器编译门 | `pwsh -NoProfile -File tests/fixtures/boss-presentation-ammoconda-room/compile-gate.ps1 -Out <dir>` | `status=PASS` / `exitCode=0` / `errorCS=0` / `fixture-observer-gate.dll` **23,552 B** / sha256 `11B760B93D8C810A…` / `builtAt=2026-10-25T04:57:10+08:00` |
+| 观察器编译门 | `pwsh -NoProfile -File tests/fixtures/boss-presentation-ammoconda-room/compile-gate.ps1 -Out <dir>` | `status=PASS` / `exitCode=0` / `errorCS=0` / `fixture-observer-gate.dll` **23,552 B** / sha256 `2E493D9AED495C22…`（#86 批 1 rebase 后重跑） |
 | 观察器离线自证 | `pwsh -NoProfile -File tests/fixtures/boss-presentation-ammoconda-room/selfcheck.ps1 -Out <dir>` | `status=PASS`；正向 `OBSERVATION-GATE-CHECKS checked=7 failed=[]` + `SELFCHECK-PASS`；**4 条负控**（`--omit-pickups`/`--omit-segments`/`--omit-streams`/`--omit-fixture-health`）全部 `SELFCHECK-NEG-PASS`（缺输入 ⇒ 显式 `MISSING(...)`，非静默 0） |
-| 静态门（含自证） | `pwsh -NoProfile -File tests/fixtures/boss-presentation-ammoconda-room/static-gate.ps1` | `status=PASS` / **45/45**（17 原始 + `driver-compiles-offline` + 10 `harness-api:*` + 16 `harness-api-derived:*` + **`observer-selfcheck`**） |
+| 静态门（含自证） | `pwsh -NoProfile -File tests/fixtures/boss-presentation-ammoconda-room/static-gate.ps1` | `status=PASS` / **46/46**（#86 批 1 后 stub 多一条 `BossFixtureProvideFixtureHealth` ⇒ `harness-api-derived:*` 增 1） |
+| 路线计划门 | `pwsh -NoProfile -File tests/test_boss_route_plan.ps1` | `SUMMARY pass=19 fail=0` |
+| 五夹具编译门（G1'） | `pwsh -NoProfile -File tests/test_boss_presentation_fixture.ps1 -Root .` | 见 §13.6 读数 |
 | 产品编译（只编译不部署） | `<clean worktree @ main bd075dc>/build_and_run.ps1 -BuildOnly` | `BUILD-OK NOT-DEPLOYED` / exit 0 / `build/EtgMultiplayerMod.dll` **4,468,736 B** / sha256 `a904c7a659c0dfd8…`（main 源，无本 lane src 改动） |
 
 **自证口径**：`selfcheck.ps1` 按 `// >>> selfcheck-state` 标记从观察器**原样抽取**无 Unity 依赖的状态机（不是副本），编译成独立 exe 后喂合成帧序列：入场（seen/start/end/phases/sprites）→ 战斗（段 3→5、吞食 0→1→0、hp 100→0）→ 死亡（段 5→0）→ 客机（frames/parts、死亡流/terminal、退役）→ 退役；断言五组字段均产出真实数值 + `notes` 内含 `stageSeconds={fight,death,retire}` 与 `fixtureHealth=100.0`。

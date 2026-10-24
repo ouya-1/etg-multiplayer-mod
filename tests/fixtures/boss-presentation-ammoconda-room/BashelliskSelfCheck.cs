@@ -79,7 +79,7 @@ public static class BashelliskSelfCheck
                 && n3.Contains("pickupMax=1") && n3.Contains("feedCompleted=1")
                 && n4.Contains("hostDeath=1") && n4.Contains("gone=") && n4.Contains("terminal=1")
                 && n5.Contains("hostRetired=1") && n5.Contains("clientRetired=1")
-                && notes.Contains("stageSeconds={fight=") && notes.Contains("fixtureHealth=100");
+                && notes.Contains("stageSeconds={fight=") && notes.Contains("fixtureHealthTopLevel=100.0");
             string[] names = new string[] { "n1-intro", "n2-segments", "n3-feed", "n4-death", "n5-retire", "notes-stages", "notes-fixture-health" };
             bool[] values = new bool[] {
                 n1.Contains("seen=1") && n1.Contains("clientPhases=3"),
@@ -99,7 +99,7 @@ public static class BashelliskSelfCheck
             }
             Console.WriteLine("OBSERVATION-GATE-CHECKS checked=" + checkedCount + " failed=[" + failed + "]");
             Console.WriteLine(ok && failed.Length == 0 ? "SELFCHECK-PASS" : "SELFCHECK-FAIL");
-            return ok ? 0 : 1;
+            return (ok && failed.Length == 0) ? 0 : 1;
         }
         bool detected = (omitHealth && notes.Contains("MISSING(fixture-health)"))
             || (omitSegments && n2.Contains("MISSING(segments)"))
