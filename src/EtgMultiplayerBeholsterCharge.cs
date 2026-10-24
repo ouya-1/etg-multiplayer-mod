@@ -23,6 +23,7 @@ namespace EtgMultiplayer
             public AIActor actor;
             public uint nextId;
             public float sentAt = -1000f, visibleAt = -1000f;
+            public int meduziLastSprites = -1;
             public readonly List<ChargeSource> sources = new List<ChargeSource>();
         }
         private sealed class ChargeTemplate
@@ -169,6 +170,11 @@ namespace EtgMultiplayer
             byte[] packet = BeholsterChargeWire.Encode(new BeholsterChargeWire.Frame {
                 Enemy = (ushort)id, Sequence = chargeSequence, Sprites = sprites.ToArray() }, ProtocolRevision);
             if (packet != null && BroadcastWorldPacket(packet)) owner.sentAt = now;
+            if (owner.meduziPool != null && sprites.Count != owner.meduziLastSprites)
+            {
+                owner.meduziLastSprites = sprites.Count;
+                LogBoth("meduzi muzzle host id=" + id + " sprites=" + sprites.Count + " sequence=" + chargeSequence);
+            }
         }
         private void HandleBeholsterCharge(byte[] packet)
         {
@@ -186,12 +192,19 @@ namespace EtgMultiplayer
                 template.valid = false;
             else template.collections[key] = collection;
         }
+        private static GameObject SingleChargePrefab(VFXPool pool)
+        {
+            return pool != null && pool.effects != null && pool.effects.Length == 1
+                && pool.effects[0] != null && pool.effects[0].effects != null
+                && pool.effects[0].effects.Length == 1 && pool.effects[0].effects[0] != null
+                ? pool.effects[0].effects[0].effect : null;
+        }
         private ChargeTemplate GetChargeTemplate(ChargeView view, byte kind)
         {
             ChargeTemplate template;
             BeholsterController controller = view.actor.GetComponent<BeholsterController>();
             VFXPool pool = kind == BeholsterChargeWire.MeduziMuzzle
-                ? MeduziMuzzlePool(view.actor)
+                ? null
                 : (kind == BeholsterChargeWire.MimicIntro ? MimicIntroPool(view.actor)
                 : (kind == BeholsterChargeWire.CannonEyeFlash || kind == BeholsterChargeWire.CannonEyeLoop
                     ? CannonbalrogEyePool(view.actor, kind)
@@ -233,6 +246,7 @@ namespace EtgMultiplayer
             {
                 DestroyChargeView(id);
                 chargeViews[id] = view = new ChargeView { actor = actor };
+
             }
             if (view.sequence == frame.Sequence)
             {
@@ -314,7 +328,10 @@ namespace EtgMultiplayer
         {
             if (!sessionStarted || !CanCreateEnemyDummies())
             {
-                foreach (int id in chargeViews.Keys) HideChargeView(id);
+                foreach (int id in new List<int>(chargeViews.Keys))
+                {
+                    HideChargeView(id);
+                }
                 return;
             }
             if (!IsClient)

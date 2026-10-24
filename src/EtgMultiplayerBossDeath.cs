@@ -96,6 +96,17 @@ namespace EtgMultiplayer
                 // show; the replica's frozen animator gets one last job.
                 if (actor.healthHaver != null) actor.healthHaver.ManualDeathHandling = true;
 
+                // Meduzi's native OnBossDeath starts HandlePostDeathExplosionCR, which destroys
+                // the body immediately when the replica's disabled animator cannot enter the
+                // "death" clip.  The client therefore saw the show start and the body disappear
+                // in the same frame.  Stage the same authored clips here, but wait for the death
+                // clip and then invoke the original Shatter() before releasing the body.
+                if (controller.GetType().Name == "MeduziDeathController")
+                {
+                    actor.StartCoroutine(ReplayMeduziDeathShow(actor, controller, token));
+                    return;
+                }
+
                 // Fire the controller's staged entry: most use OnPreDeath
                 // (private, invoked by HealthHaver); find any zero-arg void
                 // method or coroutine named like the death entry.
@@ -136,6 +147,71 @@ namespace EtgMultiplayer
                 // record it, never leave the presentation pinned.
                 RetireBossBody(actor, token, RetiringVisualReason.MissingEntry);
             }
+        }
+
+        private IEnumerator ReplayMeduziDeathShow(AIActor actor, Component controller, int token)
+        {
+            bool deathStarted = false;
+            try
+            {
+                if (actor.aiAnimator != null) actor.aiAnimator.enabled = true;
+                if (actor.spriteAnimator != null) actor.spriteAnimator.enabled = true;
+                if (actor.aiAnimator != null) deathStarted = actor.aiAnimator.PlayUntilCancelled("death");
+                if (!deathStarted && actor.spriteAnimator != null) actor.spriteAnimator.Play("death");
+            }
+            catch (Exception error)
+            {
+                LogBoth("meduzi client death show: could not start death clip: " + error.Message);
+            }
+            LogBoth("meduzi client death show: started=" + (deathStarted ? 1 : 0));
+            bool deathSeen = false;
+            float startedAt = Time.unscaledTime;
+            while (actor != null && actor.gameObject != null && Time.unscaledTime - startedAt < BossShowDeadlineSeconds)
+            {
+                tk2dSpriteAnimator animator = actor.aiAnimator == null
+                    ? null : actor.aiAnimator.spriteAnimator;
+                if (animator == null) animator = actor.spriteAnimator;
+                string clip = "-";
+                try
+                {
+                    if (animator != null && animator.CurrentClip != null) clip = animator.CurrentClip.name;
+                }
+                catch (Exception) { }
+                if (clip == "death" || clip == "die") deathSeen = true;
+                else if (deathSeen) break;
+                // Meduzi's authored clip is `die`, not `death`, and its final frame stops
+                // naturally (`die_010`, Playing=false).  Shatter then, instead of burning the
+                // six-second watchdog while the corpse freezes.
+                if (deathSeen && animator != null && !animator.Playing) break;
+                else if (!deathSeen && Time.unscaledTime - startedAt > 2f) break;
+                yield return null;
+            }
+            if (actor == null || actor.gameObject == null)
+            {
+                RetireBossBody(actor, token, RetiringVisualReason.ClipDone);
+                yield break;
+            }
+            bool shattered = false;
+            try
+            {
+                MethodInfo shatter = controller.GetType().GetMethod("Shatter",
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (shatter != null)
+                {
+                    shatter.Invoke(controller, null);
+                    shattered = true;
+                }
+            }
+            catch (Exception error)
+            {
+                LogBoth("meduzi client death show: Shatter failed: " + error.Message);
+            }
+            LogBoth("meduzi client death show: deathSeen=" + (deathSeen ? 1 : 0)
+                + " shattered=" + (shattered ? 1 : 0));
+            float burstUntil = Time.unscaledTime + .75f;
+            while (Time.unscaledTime < burstUntil && actor != null && actor.gameObject != null)
+                yield return null;
+            RetireBossBody(actor, token, RetiringVisualReason.ClipDone);
         }
 
         private IEnumerator WatchBossDeathShow(AIActor actor, int token)

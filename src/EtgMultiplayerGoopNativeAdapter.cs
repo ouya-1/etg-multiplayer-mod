@@ -643,6 +643,8 @@ namespace EtgMultiplayer
             if (goopLens == null || !goopLens.supported || manager == null || goopLens.addPosition == null)
                 return false;
             goopLens.addPosition.Invoke(manager, new object[] { cell, fraction, false, -1, -1 });
+            // Native SetDirty owns chunk plus neighbor invalidation. Do not scan or
+            // rebuild the room's mesh here; loading is rejected before this replay.
             return true;
         }
 

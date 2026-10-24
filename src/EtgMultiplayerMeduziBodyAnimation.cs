@@ -1,0 +1,345 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private sealed class MeduziBodyReplay
+        {
+            public AIActor actor;
+            public AIAnimator animator;
+            public string name;
+            public bool cancelled, observed;
+            public float facing;
+            public bool facingKnown, lockFacing;
+            public float tracedAt = -100f;
+        }
+        private sealed class MeduziBodyCommand
+        {
+            public int kind, flags;
+            public float value;
+            public uint key;
+        }
+        private sealed class MeduziBodyFacing
+        {
+            public float angle = -1000f;
+            public bool locked;
+        }
+        private readonly Dictionary<int, MeduziBodyReplay> meduziBodyReplays = new Dictionary<int, MeduziBodyReplay>();
+        private readonly Dictionary<int, MeduziBodyFacing> meduziBodyFacings = new Dictionary<int, MeduziBodyFacing>();
+        private readonly Dictionary<int, List<MeduziBodyCommand>> meduziPendingBody = new Dictionary<int, List<MeduziBodyCommand>>();
+        private readonly HashSet<int> meduziBodyErrors = new HashSet<int>();
+
+        private void InstallMeduziBodyAnimationHooks(Harmony harmony)
+        {
+            harmony.Patch(AccessTools.Method(typeof(AIAnimator), "EndAnimationIf"),
+                postfix: new HarmonyMethod(GetType(), "MeduziBodyEndIfPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(AIAnimator), "EndAnimation"),
+                postfix: new HarmonyMethod(GetType(), "MeduziBodyEndAllPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(AIAnimator), "set_LockFacingDirection"),
+                postfix: new HarmonyMethod(GetType(), "MeduziBodyLockPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(AIAnimator), "set_OverrideIdleAnimation"),
+                postfix: new HarmonyMethod(GetType(), "MeduziBodyIdlePostfix"));
+            harmony.Patch(AccessTools.Method(typeof(AIAnimator), "set_OverrideMoveAnimation"),
+                postfix: new HarmonyMethod(GetType(), "MeduziBodyMovePostfix"));
+            harmony.Patch(AccessTools.Method(typeof(AIAnimator), "set_FacingDirection"),
+                postfix: new HarmonyMethod(GetType(), "MeduziBodyFacingPostfix"));
+            // Native attack selection AND ContinuousUpdate run inside this Update.
+            // Restricting to UpdateBehaviorClass would omit the outer group's later attacks.
+            harmony.Patch(AccessTools.Method(typeof(BehaviorSpeculator), "Update"),
+                prefix: new HarmonyMethod(GetType(), "MeduziBodyBehaviorPrefix"),
+                finalizer: new HarmonyMethod(GetType(), "MeduziBodyBehaviorFinalizer"));
+        }
+
+        public sealed class MeduziBodyBehaviorScope
+        {
+            public EtgMultiplayerPlugin plugin;
+            public int id;
+            public string behavior;
+        }
+        [ThreadStatic] private static MeduziBodyBehaviorScope meduziBodyBehaviorScope;
+        public static void MeduziBodyBehaviorPrefix(BehaviorSpeculator __instance,
+            out MeduziBodyBehaviorScope __state)
+        {
+            __state = meduziBodyBehaviorScope; meduziBodyBehaviorScope = null;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.hosting) return;
+            AIActor actor = __instance.GetComponent<AIActor>();
+            int id;
+            if (actor == null || actor.EnemyGuid != MeduziMuzzleGuid || !plugin.TryFindEnemyActor(actor, out id)) return;
+            string name = "AttackBehaviors";
+            BehaviorBase active = __instance.ActiveContinuousAttackBehavior;
+            AttackBehaviorGroup group = active as AttackBehaviorGroup;
+            if (group != null && group.CurrentBehavior != null) name = group.CurrentBehavior.GetType().Name;
+            else if (active != null) name = active.GetType().Name;
+            meduziBodyBehaviorScope = new MeduziBodyBehaviorScope { plugin = plugin, id = id, behavior = name };
+        }
+        public static Exception MeduziBodyBehaviorFinalizer(MeduziBodyBehaviorScope __state)
+        {
+            meduziBodyBehaviorScope = __state;
+            return null;
+        }
+        public static void MeduziBodyEndIfPostfix(AIAnimator __instance, string name, bool __result)
+        {
+            MeduziCaptureBodyEnd(__instance, name, __result);
+        }
+        public static void MeduziBodyEndAllPostfix(AIAnimator __instance)
+        {
+            MeduziCaptureBodyEnd(__instance, null, true);
+        }
+        public static void MeduziBodyLockPostfix(AIAnimator __instance)
+        {
+            MeduziCaptureBodyProperty(__instance, MeduziPresentationWire.BodyFacing, null);
+        }
+        public static void MeduziBodyFacingPostfix(AIAnimator __instance)
+        {
+            if (__instance != null && __instance.LockFacingDirection)
+                MeduziCaptureBodyProperty(__instance, MeduziPresentationWire.BodyFacing, null);
+        }
+        public static void MeduziBodyIdlePostfix(AIAnimator __instance, string value)
+        {
+            MeduziCaptureBodyProperty(__instance, MeduziPresentationWire.BodyIdleOverride, value);
+        }
+        public static void MeduziBodyMovePostfix(AIAnimator __instance, string value)
+        {
+            MeduziCaptureBodyProperty(__instance, MeduziPresentationWire.BodyMoveOverride, value);
+        }
+        private static void MeduziCaptureBodyEnd(AIAnimator animator, string name, bool result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (!result || plugin == null || !plugin.hosting || plugin.meduziAnimationReplayDepth > 0) return;
+            int id;
+            if (!plugin.TryGetMeduziBodyActor(animator, out id)) return;
+            plugin.SendMeduziAnimation(id, MeduziPresentationWire.BodyEnd, 0, 0f, name);
+        }
+        private static void MeduziCaptureBodyProperty(AIAnimator animator, int kind, string name)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.hosting || plugin.meduziAnimationReplayDepth > 0) return;
+            int id;
+            if (!plugin.TryGetMeduziBodyActor(animator, out id)) return;
+            if (kind == MeduziPresentationWire.BodyFacing)
+                plugin.SendMeduziAnimation(id, kind, animator.LockFacingDirection ? 1 : 0, animator.FacingDirection, null);
+            else plugin.SendMeduziAnimation(id, kind, 0, 0f, name);
+        }
+        private bool TryGetMeduziBodyActor(AIAnimator animator, out int id)
+        {
+            id = -1;
+            if (animator == null) return false;
+            AIActor actor = animator.GetComponent<AIActor>();
+            return actor != null && actor.EnemyGuid == MeduziMuzzleGuid && TryFindEnemyActor(actor, out id);
+        }
+
+        private void CaptureMeduziBodyAnimation(int id, AIAnimator animator, string name, bool cancelled,
+            bool suppressHitStates, bool played)
+        {
+            if (!played || animator == null || string.IsNullOrEmpty(name)) return;
+            AIActor actor = animator.GetComponent<AIActor>();
+            if (actor == null || actor.healthHaver == null || actor.healthHaver.IsDead) return;
+            MeduziBodyBehaviorScope scope = meduziBodyBehaviorScope;
+            if (scope == null || !object.ReferenceEquals(scope.plugin, this) || scope.id != id || !animator.enabled) return;
+            CaptureMeduziBodyAnimatorState(id, actor);
+            int kind = cancelled ? MeduziPresentationWire.BodyCancelled : MeduziPresentationWire.BodyFinished;
+            SendMeduziAnimation(id, kind, suppressHitStates ? 1 : 0, 0f, name);
+            MeduziBodyReplay replay;
+            if (!meduziBodyReplays.TryGetValue(id, out replay)) meduziBodyReplays[id] = replay = new MeduziBodyReplay();
+            replay.actor = actor; replay.animator = animator; replay.name = name; replay.cancelled = cancelled;
+            replay.observed = false;
+            LogBoth("meduzi body host call id=" + id + " kind=" + kind + " name=" + name
+                + " behavior=" + scope.behavior
+                + " facing=" + animator.FacingDirection.ToString("F3") + " locked=" + (animator.LockFacingDirection ? 1 : 0));
+        }
+
+        private void CaptureMeduziBodyAnimatorState(int id, AIActor actor)
+        {
+            if (!hosting || actor == null || actor.aiAnimator == null) return;
+            AIAnimator animator = actor.aiAnimator;
+            MeduziBodyFacing prior;
+            bool known = meduziBodyFacings.TryGetValue(id, out prior);
+            if (!known) meduziBodyFacings[id] = prior = new MeduziBodyFacing();
+            if (!known || prior.angle != animator.FacingDirection || prior.locked != animator.LockFacingDirection)
+            {
+                prior.angle = animator.FacingDirection; prior.locked = animator.LockFacingDirection;
+                SendMeduziAnimation(id, MeduziPresentationWire.BodyFacing, prior.locked ? 1 : 0, prior.angle, null);
+            }
+            MeduziBodyReplay replay;
+            if (meduziBodyReplays.TryGetValue(id, out replay) && replay.actor == actor
+                && Time.unscaledTime - replay.tracedAt >= .05f)
+            {
+                replay.tracedAt = Time.unscaledTime;
+                LogMeduziBodyFrame(id, actor, new MeduziAnimationSample { kind = 4, name = replay.name },
+                    animator.IsPlaying(replay.name));
+            }
+        }
+
+        private static string MeduziBodyLogicalName(AIAnimator animator, uint key)
+        {
+            if (animator == null || animator.OtherAnimations == null) return null;
+            for (int i = 0; i < animator.OtherAnimations.Count; i++)
+            {
+                AIAnimator.NamedDirectionalAnimation entry = animator.OtherAnimations[i];
+                if (entry != null && !string.IsNullOrEmpty(entry.name) && entry.anim != null
+                    && entry.anim.Type != DirectionalAnimation.DirectionType.None
+                    && BossChildrenWire.Key(entry.name) == key) return entry.name;
+            }
+            return null;
+        }
+        private static string MeduziBodyClip(AIAnimator animator, string logicalName, float facing)
+        {
+            if (animator == null || animator.spriteAnimator == null || animator.spriteAnimator.Library == null
+                || animator.spriteAnimator.Library.clips == null || string.IsNullOrEmpty(logicalName)) return null;
+            DirectionalAnimation direction = null;
+            for (int i = 0; i < animator.OtherAnimations.Count; i++)
+                if (animator.OtherAnimations[i] != null && animator.OtherAnimations[i].name == logicalName)
+                    direction = animator.OtherAnimations[i].anim;
+            string actualName = direction == null ? logicalName
+                : direction.GetInfo(facing, frameUpdate: false).name;
+            foreach (tk2dSpriteAnimationClip clip in animator.spriteAnimator.Library.clips)
+                if (clip != null && clip.name == actualName) return clip.name;
+            return null;
+        }
+        private MeduziBodyReplay MeduziBodyReplayFor(int id, AIActor actor)
+        {
+            MeduziBodyReplay replay;
+            if (!meduziBodyReplays.TryGetValue(id, out replay) || replay.actor != actor)
+                meduziBodyReplays[id] = replay = new MeduziBodyReplay { actor = actor };
+            replay.animator = actor.aiAnimator;
+            return replay;
+        }
+        private void HandleMeduziBodyAnimation(int id, int kind, int flags, float value, uint key)
+        {
+            AIActor actor;
+            if (!TryGetBossChildrenActor(id, out actor) || actor == null || actor.EnemyGuid != MeduziMuzzleGuid)
+            {
+                List<MeduziBodyCommand> pending;
+                if (!meduziPendingBody.TryGetValue(id, out pending)) meduziPendingBody[id] = pending = new List<MeduziBodyCommand>();
+                pending.RemoveAll(delegate(MeduziBodyCommand item) { return item.kind == kind; });
+                if (pending.Count < 16) pending.Add(new MeduziBodyCommand { kind = kind, flags = flags, value = value, key = key });
+                return;
+            }
+            ApplyMeduziBodyCommand(id, actor, kind, flags, value, key);
+        }
+        private void ApplyMeduziBodyCommand(int id, AIActor actor, int kind, int flags, float value, uint key)
+        {
+            if (actor.aiAnimator == null || actor.spriteAnimator == null) return;
+            MeduziBodyReplay replay = MeduziBodyReplayFor(id, actor);
+            AIAnimator animator = actor.aiAnimator;
+            if (kind == MeduziPresentationWire.VfxPlay || kind == MeduziPresentationWire.VfxStop)
+            {
+                string vfxName = null;
+                for (int i = 0; i < animator.OtherVFX.Count; i++)
+                    if (BossChildrenWire.Key(animator.OtherVFX[i].name) == key) vfxName = animator.OtherVFX[i].name;
+                if (vfxName == null) return;
+                meduziAnimationReplayDepth++;
+                try
+                {
+                    if (kind == MeduziPresentationWire.VfxPlay) animator.PlayVfx(vfxName);
+                    else animator.StopVfx(vfxName);
+                }
+                finally { meduziAnimationReplayDepth--; }
+                for (int i = 0; i < animator.OtherVFX.Count; i++)
+                    if (animator.OtherVFX[i].name == vfxName)
+                        LogBoth("meduzi vfx client id=" + id + " kind=" + kind + " name=" + vfxName
+                            + " live=" + MeduziVfxLiveCount(animator.OtherVFX[i].vfxPool));
+                return;
+            }
+            meduziAnimationReplayDepth++;
+            try
+            {
+                if (kind == MeduziPresentationWire.BodyFacing)
+                {
+                    replay.facing = value; replay.facingKnown = true; replay.lockFacing = (flags & 1) != 0;
+                    animator.FacingDirection = value; animator.LockFacingDirection = replay.lockFacing;
+                }
+                else if (kind == MeduziPresentationWire.BodyIdleOverride || kind == MeduziPresentationWire.BodyMoveOverride)
+                {
+                    string name = key == 0 ? null : MeduziBodyLogicalName(animator, key);
+                    if (key != 0 && name == null) { MeduziBodyMissing(id, kind, key); return; }
+                    if (kind == MeduziPresentationWire.BodyIdleOverride) animator.OverrideIdleAnimation = name;
+                    else animator.OverrideMoveAnimation = name;
+                }
+                else if (kind == MeduziPresentationWire.BodyEnd)
+                {
+                    if (key == 0) animator.EndAnimation();
+                    else
+                    {
+                        string name = MeduziBodyLogicalName(animator, key);
+                        if (name == null) { MeduziBodyMissing(id, kind, key); return; }
+                        animator.EndAnimationIf(name);
+                    }
+                    replay.observed = false;
+                    LogBoth("meduzi body client end id=" + id + " key=" + key);
+                }
+                else
+                {
+                    string name = MeduziBodyLogicalName(animator, key);
+                    if (name == null) { MeduziBodyMissing(id, kind, key); return; }
+                    if (replay.facingKnown) animator.FacingDirection = replay.facing;
+                    animator.LockFacingDirection = replay.lockFacing;
+                    animator.enabled = true; actor.spriteAnimator.enabled = true;
+                    bool suppress = (flags & 1) != 0;
+                    bool played = kind == MeduziPresentationWire.BodyFinished
+                        ? animator.PlayUntilFinished(name, suppress)
+                        : animator.PlayUntilCancelled(name, suppress);
+                    if (!played || MeduziBodyClip(animator, name, replay.facingKnown ? replay.facing : animator.FacingDirection) == null)
+                    { MeduziBodyMissing(id, kind, key); return; }
+                    replay.name = name; replay.cancelled = (flags & 2) == 0; replay.observed = false;
+                    LogBoth("meduzi body client call id=" + id + " kind=" + kind + " name=" + name
+                        + " facing=" + animator.FacingDirection.ToString("F3") + " locked=" + (animator.LockFacingDirection ? 1 : 0));
+                }
+            }
+            catch (Exception exception)
+            {
+                if (meduziBodyErrors.Add(id * 32 + kind)) LogBoth("meduzi body replay failed id=" + id + " " + exception);
+            }
+            finally { meduziAnimationReplayDepth--; }
+        }
+        private void MeduziBodyMissing(int id, int kind, uint key)
+        {
+            if (meduziBodyErrors.Add(id * 32 + kind))
+                LogBoth("meduzi body replay missing authored clip id=" + id + " kind=" + kind + " key=" + key);
+        }
+        private void TickMeduziBodyAnimations()
+        {
+            if (meduziPendingBody.Count != 0)
+            {
+                foreach (KeyValuePair<int, List<MeduziBodyCommand>> pending in meduziPendingBody)
+                {
+                    AIActor actor;
+                    if (!TryGetBossChildrenActor(pending.Key, out actor) || actor == null) continue;
+                    for (int i = 0; i < pending.Value.Count; i++)
+                    {
+                        MeduziBodyCommand command = pending.Value[i];
+                        ApplyMeduziBodyCommand(pending.Key, actor, command.kind, command.flags, command.value, command.key);
+                    }
+                    meduziAnimationExpired.Add(pending.Key);
+                }
+                for (int i = 0; i < meduziAnimationExpired.Count; i++) meduziPendingBody.Remove(meduziAnimationExpired[i]);
+                meduziAnimationExpired.Clear();
+            }
+            if (hosting) return;
+            foreach (KeyValuePair<int, MeduziBodyReplay> entry in meduziBodyReplays)
+            {
+                MeduziBodyReplay replay = entry.Value;
+                AIActor actor = replay.actor;
+                if (actor == null || replay.animator == null || string.IsNullOrEmpty(replay.name)) continue;
+                bool playing = replay.animator.IsPlaying(replay.name);
+                if (playing) replay.observed = true;
+                if (Time.unscaledTime - replay.tracedAt >= .05f)
+                {
+                    replay.tracedAt = Time.unscaledTime;
+                    LogMeduziBodyFrame(entry.Key, actor, new MeduziAnimationSample { kind = 4, name = replay.name }, playing);
+                }
+            }
+        }
+        private void ClearMeduziBodyAnimations()
+        {
+            meduziBodyReplays.Clear(); meduziBodyFacings.Clear(); meduziPendingBody.Clear(); meduziBodyErrors.Clear();
+            meduziBodyBehaviorScope = null;
+        }
+    }
+}

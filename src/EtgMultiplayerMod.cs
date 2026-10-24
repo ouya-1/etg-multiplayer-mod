@@ -1,4 +1,4 @@
-﻿// EtG Multiplayer Mod v0.7.0
+// EtG Multiplayer Mod v0.7.0
 // Transport: UDP direct connect, host-authoritative C/S model.
 //   - Only the HOST needs a reachable IP (public IP / port forward / DMZ).
 //   - Clients behind NAT send first; host replies keep their NAT mappings alive.
@@ -1236,9 +1236,9 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Native corpse hooks failed: " + e); }
                 try { InstallBeholsterChargeHooks(h); }
                 catch (Exception e) { LogBoth("Beholster charge hooks failed: " + e); }
-                try { InstallMeduziMuzzleHooks(h); }
-                catch (Exception e) { LogBoth("Meduzi muzzle hooks failed: " + e); }
-                try { InstallCannonbalrogEyeHooks(h); }
+                try { InstallMeduziPresentationHooks(h); }
+                catch (Exception e) { LogBoth("Meduzi presentation hooks failed: " + e); }
+                                try { InstallCannonbalrogEyeHooks(h); }
                 catch (Exception e) { LogBoth("Cannonbalrog eye hooks failed: " + e); }
                 try { InstallAuthoredAudioCaptureHooks(h); }
                 catch (Exception e) { LogBoth("Authored audio capture hooks failed: " + e); }
@@ -5956,6 +5956,10 @@ namespace EtgMultiplayer
             else if (type == MsgBossState) { if (IsClient) HandleBossState(data); }
             else if (type == BossPartsWire.MsgBossParts) { if (IsClient) HandleBossParts(data); }
             else if (type == BossChildrenWire.MsgBossChildren) { if (IsClient) HandleBossChildren(data); }
+            else if (type == MsgMeduziVisual) { if (IsClient) HandleMeduziVisual(data); }
+            else if (type == MsgMeduziProjectileVisual) { if (IsClient) HandleMeduziProjectileVisual(data); }
+            else if (type == MsgMeduziAnimation) { if (IsClient) HandleMeduziAnimation(data); }
+            else if (type == MsgMeduziEvent) { if (IsClient) HandleMeduziEvent(data); }
             else if (type == EnemyLaserWire.MsgEnemyLaser) { if (IsClient) HandleEnemyLaser(data); }
             else if (type == DaggerReticleWire.Message) { if (IsClient) HandleDaggerReticles(data); }
             else if (type == StatueEyeWire.Message) { if (IsClient) HandleStatueEye(data); }
@@ -6175,6 +6179,14 @@ namespace EtgMultiplayer
                     return BossPartsWire.Valid(data, ProtocolRevision);
                 case BossChildrenWire.MsgBossChildren:
                     return BossChildrenWire.Valid(data, ProtocolRevision);
+                case MeduziPresentationWire.StateMessage:
+                    return MeduziPresentationWire.ValidState(data, ProtocolRevision);
+                case MeduziPresentationWire.ProjectileMessage:
+                    return MeduziPresentationWire.ValidProjectile(data, ProtocolRevision);
+                case MeduziPresentationWire.AnimationMessage:
+                    return MeduziPresentationWire.ValidAnimation(data, ProtocolRevision);
+                case MeduziPresentationWire.EventMessage:
+                    return MeduziPresentationWire.ValidEvent(data, ProtocolRevision);
                 case BossDeathViewWire.MsgBossDeathView:
                     return BossDeathViewWire.Valid(data, ProtocolRevision);
                 case EnemyLaserWire.MsgEnemyLaser:

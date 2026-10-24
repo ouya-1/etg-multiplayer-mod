@@ -78,6 +78,7 @@ namespace EtgMultiplayer
                     // without tombstoning the id, and retire its trail/reflection
                     // identity the same way an explicit removal would.
                     RetireMineFlayerTrail(previous);
+                    ForgetMeduziProjectileVisual(previous);
                     RememberClientReflectionProjection(projectile, previous);
                     remoteProjectiles.Remove(previous);
                 }

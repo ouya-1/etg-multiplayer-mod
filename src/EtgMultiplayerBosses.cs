@@ -219,6 +219,7 @@ namespace EtgMultiplayer
                 frame.scale = actor.transform.localScale.y;
                 frame.spriteOffset = actor.sprite.transform.localPosition;
                 frame.color = actor.sprite.color;
+                BroadcastMeduziVisual(frame.id, actor);
                 if (gull != null && gull.gullAnimator != null)
                 {
                     tk2dBaseSprite sprite = gull.gullAnimator.Sprite;
@@ -505,6 +506,7 @@ namespace EtgMultiplayer
                     }
                     actor.transform.localScale = new Vector3(frame.scale, frame.scale, 1f);
                     DrawBossIntroActors(frame, actor);
+                    ApplyMeduziVisual(frame.id, actor);
                     TrackGullFeatherPhase(frame, actor);
                     // 采样点在主循环里 ⇒ 非 Gatling Gull 的 boss 也进观测（用户报的 2 层 boss 此前从未被采样）。
                     BossAnimSample(frame, actor, state);
@@ -532,6 +534,7 @@ namespace EtgMultiplayer
                 }
             ReportBossLoop(player, running, extant.Count);
             UpdateClientBossBars(visible, player != null ? player.CurrentRoom : null, signature.ToString());
+            TickMeduziVisuals();
             if (bossIntroSprites.Count > 0)
             {
                 List<int> introIds = bossScratchIntroIds; introIds.Clear();
@@ -585,6 +588,7 @@ namespace EtgMultiplayer
                 shadow.HeightOffGround = frame.shadowHeight;
                 shadow.UpdateZDepth();
             }
+            TryStartClientMeduziIntro(frame, actor);
             if ((frame.flags & 9) != 9) { DestroyBossIntroActors(frame.id); return; }
             tk2dSprite sprite;
             if (!bossIntroSprites.TryGetValue(frame.id, out sprite) || sprite == null)
@@ -858,9 +862,40 @@ namespace EtgMultiplayer
             bossIntroFeathers.Remove(id);
         }
 
+        private bool clientMeduziIntroStarted;
+
+        // Meduzi's opening is a real authored `intro` clip on the boss animator.  The client
+        // replica receives boss state but no generic intro playback, so it used to sit on
+        // idle/dive while the host played intro -> eye -> dive -> emerge.  Start the same
+        // authored clip locally once the host's intro flag is live; EndClientBossIntro stops it.
+        private void TryStartClientMeduziIntro(BossFrame frame, AIActor actor)
+        {
+            if (hosting || !clientBossIntro || clientMeduziIntroStarted || actor == null) return;
+            if ((frame.flags & 1) == 0) return;
+            try
+            {
+                if (actor.GetComponent<MeduziIntroDoer>() == null) return;
+                // The replica's local AI animator keeps writing idle/dive over the intro.
+                // Disable only that writer while the client-driven authored intro plays; the
+                // sprite animator is re-enabled and resumed at EndClientBossIntro.
+                if (actor.aiAnimator != null) actor.aiAnimator.enabled = false;
+                if (actor.spriteAnimator == null) return;
+                actor.spriteAnimator.enabled = true;
+                actor.spriteAnimator.Play("intro");
+                clientMeduziIntroStarted = true;
+                LogBoth("meduzi client intro clip started id=" + frame.id
+                    + " clip=" + (actor.spriteAnimator.CurrentClip == null ? "none" : actor.spriteAnimator.CurrentClip.name));
+            }
+            catch (Exception error)
+            {
+                LogBoth("meduzi client intro clip failed: " + error.Message);
+            }
+        }
+
         private void BeginClientBossIntro()
         {
             if (clientBossIntro) return;
+            clientMeduziIntroStarted = false;
             GameManager gm = GameManager.Instance;
             clientBossIntro = true;
             // 入场起点的唯一权威记录：客机这次 Begin 是主机 flags bit0 驱动的，时间要与主机
@@ -897,6 +932,23 @@ namespace EtgMultiplayer
         {
             if (!clientBossIntro) return;
             clientBossIntro = false;
+            if (clientMeduziIntroStarted)
+            {
+                clientMeduziIntroStarted = false;
+                try
+                {
+                    foreach (EnemyState state in enemyStates.Values)
+                    {
+                        AIActor actor = state.actor;
+                        if (actor == null || actor.GetComponent<MeduziIntroDoer>() == null) continue;
+                        if (actor.aiAnimator != null) actor.aiAnimator.enabled = true;
+                        if (actor.spriteAnimator != null && actor.spriteAnimator.CurrentClip != null
+                            && actor.spriteAnimator.CurrentClip.name == "intro")
+                            actor.spriteAnimator.Stop();
+                    }
+                }
+                catch (Exception) { }
+            }
             LogBoth("BOSS-CLIENT-INTRO-END t=" + Time.unscaledTime.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)
                 + " timeScale=" + Time.timeScale.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
             if (bossIntroMinimap != null)
@@ -972,6 +1024,7 @@ namespace EtgMultiplayer
             ClearBossDeathView();
             EndClientBossIntro();
             ClearBossChildren();
+            ClearMeduziVisuals();
             foreach (int id in new List<int>(bossIntroSprites.Keys)) DestroyBossIntroActors(id);
             if (IsClient && bossBarSignature != "") ClearBossBars();
             bossBarSignature = "";

@@ -905,21 +905,9 @@ namespace EtgMultiplayer
             record.tick = plugin.goopHostTick;
             record.recordedAt = Time.unscaledTime;
             record.lifespanSeconds = def.usesLifespan ? def.lifespan + def.fadePeriod : float.MaxValue;
-            // The native cause token, verbatim and signed - every int32, 0 included.
-            // What this fixes is a *dropped* non-zero cause, not a faked one: the replayed add used
-            // to be made through the two-argument AddGoopCircle/AddGoopRing overloads, whose native
-            // default is -1, so a host cause such as the random 1..999 of TimedAddGoopCircle_CR
-            // reached the receiver as "no known cause".  The native splash gate then took the
-            // *different* branch from the host: a second splash where the host suppressed one, and
-            // no suppression where the host suppressed.  The pre-fix capture also wrote 0 into the
-            // field, but 0 was inert - the old apply path never read it.  The marker byte in the
-            // record (GoopWire.CauseFormExact) is what lets a real 0 be told apart from that.
             if (sourceCause == 0) plugin.goopSourceCauseZeroCaptured++;
             record.sourceCauseId = GoopWire.EncodeSourceCause(sourceCause);
-            // The host's own splash suppression, carried verbatim: it is a real host-side argument,
-            // not a receiver choice.  SlaughterRoom passes true (IL_020D `ldc.i4.1`), and GoopDoer
-            // forwards its own serialized field, so a client that dropped this bit would splash
-            // where the host stayed silent.
+            // Preserve the host's native suppressSplashes argument for area replay.
             record.suppressSplashes = suppressSplashes;
             record.ax = ax; record.ay = ay; record.bx = bx; record.by = by; record.cx = cx;
             GoopAppend(plugin, manager, record);
@@ -1642,17 +1630,11 @@ namespace EtgMultiplayer
                 }
                 return false;
             }
-            // Native transforms are order-dependent. The journal retries later operations
-            // after their predecessors; a saturated gap needs a verified snapshot first.
-            //
-            // #254 fix2: the four per-cell kinds are *events*, not terrain: a snapshot has no way to
-            // carry "ignite this cell" or "clear this cell", so a cell op dropped by these gates is lost
-            // for good once the baseline commit moves the cut past it (measured: 8 AddCell received,
-            // 0 applied, 0 faults/refusals - the holes below were shape ops).  Cell events keep their
-            // relative order among themselves, and the next snapshot still owns the terrain, so they
-            // apply even while the shape stream has holes.  The definition/manager/loading gates below
-            // still apply to them.
-            if (!GoopWire.IsCellKind(op.kind))
+            // New terrain is independent: apply native circle/ring/line as it
+            // arrives, despite older holes or an in-flight baseline. Only
+            // transformations depend on prior terrain order; missed creations
+            // remain in the repair stream and cannot block the live trail.
+            if (op.kind >= GoopWire.OpIgniteCircle && op.kind <= GoopWire.OpElectrifyLine)
             {
                 if (goopSnapshotRequired || clientGoopBaselinePhase != GoopBaselinePhaseIdle)
                 {
@@ -1666,15 +1648,8 @@ namespace EtgMultiplayer
                     return false;
                 }
             }
-            // #254 ③: ForceClearGoopsInCell needs no definition or manager identity - the receiver
-            // replays the same static call, and the call's own conversion maps the argument to the
-            // manager-local cells on this end.  It is applied before definition resolution because its
-            // record carries definition index 0 (there is no manager to name).
             if (op.kind == GoopWire.OpForceClearCell)
             {
-                // The level-load window swallows native writes on the receiver, so a force-clear that
-                // arrives inside it is deferred exactly like the shape kinds are (the id stays
-                // unresolved and the repair loop asks again once the floor is live).
                 if (GameManager.Instance != null && GameManager.Instance.IsLoadingLevel)
                 {
                     goopOpsDeferredWhileLoading++;

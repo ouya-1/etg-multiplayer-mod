@@ -55,6 +55,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<uint, NetworkProjectile> hostProjectiles = new Dictionary<uint, NetworkProjectile>();
         private readonly Dictionary<uint, NetworkProjectile> remoteProjectiles = new Dictionary<uint, NetworkProjectile>();
         private readonly Dictionary<Projectile, uint> hostProjectileIds = new Dictionary<Projectile, uint>();
+        private readonly HashSet<int> meduziBankCaptureLogs = new HashSet<int>();
         private readonly Dictionary<Projectile, uint> remoteProjectileIds = new Dictionary<Projectile, uint>();
         private readonly Dictionary<uint, NetworkProjectile> pendingProjectiles = new Dictionary<uint, NetworkProjectile>();
         private readonly HashSet<uint> removedProjectileIds = new HashSet<uint>();
@@ -247,6 +248,9 @@ namespace EtgMultiplayer
             harmony.Patch(typeof(AIBulletBank).GetMethod("CreateProjectileFromBank", new Type[] {
                 typeof(Vector2), typeof(float), typeof(string), typeof(string), typeof(bool), typeof(bool), typeof(bool) }),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyBankProjectileCreated")));
+            harmony.Patch(AccessTools.Method(typeof(AIBulletBank), "BulletSpawnedHandler"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("MeduziBulletSpawned")));
+            InstallMeduziProjectileHooks(harmony);
             harmony.Patch(typeof(Projectile).GetMethod("Update"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("NetworkProjectileUpdate")));
             harmony.Patch(typeof(Projectile).GetMethod("OnSpawned"),
@@ -282,6 +286,34 @@ namespace EtgMultiplayer
                 + (turretUpdate != null ? "" : " [CartTurretController.Update missing]") + ".");
         }
 
+        // SpawnManager.SpawnBulletScript clones the authored bank into a temporary
+        // spawner, then BulletSpawnedHandler calls CreateProjectileFromBank.  Capture
+        // that same native callback too: Owner may later be cleared while the bullet
+        // script is still animating, so the generic Owner-based scan cannot recover it.
+        public static void MeduziBulletSpawned(AIBulletBank __instance, Brave.BulletScript.Bullet bullet)
+        {
+            Projectile projectile = bullet != null ? bullet.Projectile : null;
+            if (projectile == null || __instance == null || __instance.aiActor == null) return;
+            EnemyBankProjectileCreated(__instance, bullet.BankName, projectile.gameObject);
+        }
+
+        private static int MeduziBankProjectileIndex(AIBulletBank bank, string bulletName, Projectile projectile)
+        {
+            AIBulletBank original = bank != null && bank.aiActor != null ? bank.aiActor.bulletBank : null;
+            if (original == null || projectile == null) return -1;
+            // The authored bank, not the temporary copy, defines the client template.
+            // Match its exact prefab (including native pooled Clone### suffixes) so a
+            // missing requested bank entry cannot masquerade as GetBullet's default.
+            for (int i = 0; i < original.Bullets.Count; i++)
+            {
+                AIBulletBank.Entry entry = original.Bullets[i];
+                if (entry.BulletObject != null
+                    && ProjectileMatches(entry.BulletObject.GetComponent<Projectile>(), projectile, true))
+                    return i;
+            }
+            return -1;
+        }
+
         public static void EnemyBankProjectileCreated(AIBulletBank __instance, string bulletName, GameObject __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -309,6 +341,17 @@ namespace EtgMultiplayer
             int owner;
             if (!plugin.TryFindEnemyActor(__instance.aiActor, out owner)) return;
             int index = __instance.Bullets.IndexOf(__instance.GetBullet(bulletName));
+            if (__instance.aiActor.EnemyGuid == "c367f00240a64d5d9f3c26484dc35833")
+            {
+                // GetBullet can fall back to `default` when a requested name is missing.
+                // A temporary bank shares BulletObject with the authored bank: use that
+                // exact resource reference rather than silently using the fallback entry.
+                Projectile actual = __result.GetComponent<Projectile>();
+                index = MeduziBankProjectileIndex(__instance, bulletName, actual);
+                if (plugin.meduziBankCaptureLogs.Add(__instance.GetInstanceID()))
+                    plugin.LogBoth("meduzi bank projectile host bank=" + __instance.name + " aiActor=" + __instance.aiActor.name
+                        + " bullet=" + bulletName + " index=" + index + " owner=" + (actual != null && actual.Owner != null ? 1 : 0));
+            }
             if (index < 0 || index > ushort.MaxValue) return;
             plugin.RegisterHostProjectile(__result.GetComponent<Projectile>(), owner, 0, (ushort)index, 0, 0);
         }
@@ -961,6 +1004,7 @@ namespace EtgMultiplayer
             RemoveMineFlayerTrailCapture(id);
             if (!ReferenceEquals(state.projectile, null)) hostProjectileIds.Remove(state.projectile);
             hostProjectiles.Remove(id);
+            ForgetMeduziProjectileVisual(id);
             byte[] packet;
             if (PerfArms.Candidate("B")) packet = perfArmsProjectileRemove;
             else packet = new byte[12];
@@ -1128,6 +1172,7 @@ namespace EtgMultiplayer
 
         private void TickRemoteProjectiles()
         {
+            TickMeduziProjectileVisuals();
             if (!CanCreateEnemyDummies() || remoteProjectileTickActive) return;
             remoteProjectileTickActive = true;
             try
@@ -1955,6 +2000,8 @@ namespace EtgMultiplayer
                 projectile.UpdateCollisionMask();
             }
             ApplyProjectileReflectionComponents(state);
+            ApplyMeduziProjectileVisual(state.id, projectile);
+            if (hosting) CaptureMeduziProjectileVisual(state.id, projectile);
             if (projectile.sprite == null || projectile.sprite.Collection == null) return;
             projectile.transform.rotation = Quaternion.Euler(0f, 0f, state.angle);
             if (state.spriteId < projectile.sprite.Collection.spriteDefinitions.Length
@@ -1995,6 +2042,7 @@ namespace EtgMultiplayer
                 }
             }
             RetireMineFlayerTrail(id);
+            ForgetMeduziProjectileVisual(id);
             pendingProjectiles.Remove(id);
             if (!known || !remoteProjectiles.TryGetValue(id, out state)) return;
             if (state.createdAt > 0f) PerfDangerTerminal((Time.unscaledTime - state.createdAt) * 1000.0);
@@ -2199,12 +2247,18 @@ namespace EtgMultiplayer
                 if (entry.Key != null) entry.Key.PostProcessProjectile -= entry.Value;
             projectileShooterHooks.Clear();
             foreach (NetworkProjectile state in remoteProjectiles.Values)
-                if (state.projectile != null) UnityEngine.Object.Destroy(state.projectile.gameObject);
+                if (state.projectile != null)
+                {
+                    RetireMeduziArc(state.id, state.projectile);
+                    UnityEngine.Object.Destroy(state.projectile.gameObject);
+                }
             remoteProjectiles.Clear();
             remoteProjectileIds.Clear();
+            ClearMeduziProjectileVisuals();
             ClearPooledProjectileState();
             hostProjectiles.Clear();
             hostProjectileIds.Clear();
+            meduziBankCaptureLogs.Clear();
             pendingProjectiles.Clear();
             removedProjectileIds.Clear();
             ClearBirthGroupState();
@@ -2757,6 +2811,7 @@ namespace EtgMultiplayer
             if (projectile != null)
             {
                 AbandonPreparedHideState(state.id, projectile);
+                RetireMeduziArc(state.id, projectile);
                 RestoreReusedComponentState(projectile);
                 preparedProjectileIds.Remove(projectile);
             }

@@ -357,6 +357,10 @@ namespace EtgMultiplayer
             // 发送边界会按 "unknownOpcodes" 显式拒发，修复等于没接上。opcode 0xC6 是 2026-10-20 统一裁定给本票的号段。
             Row(0xC6, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyChildPose"),
             Row(0xC9, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgPlayerImpactAudio"),   // PlayerImpactAudioWire.Message
+            Row(0xCA, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgMeduziVisual"),
+            Row(0xCB, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgMeduziEvent"),
+            Row(0xCC, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgMeduziProjectileVisual"),
+            Row(0xCD, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgMeduziAnimation"),
         };
 
         // 计划 §9.2：把 lane 配置写进调用方给的定长数组（`EgmNetLaneConfigRequest` 的

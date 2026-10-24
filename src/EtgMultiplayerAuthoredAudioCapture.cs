@@ -942,6 +942,13 @@ namespace EtgMultiplayer
                 AudioAnimatorListener listener = source as AudioAnimatorListener;
                 return listener != null ? listener.aiActor : null;
             }
+            if (site == 4 && (source.GetType().Name == "AIBulletBank" || source.GetType().Name == "GenericIntroDoer"))
+            {
+                PropertyInfo property = source.GetType().GetProperty("aiActor", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (property != null && typeof(AIActor).IsAssignableFrom(property.PropertyType))
+                    return property.GetValue(source, null) as AIActor;
+                return null;
+            }
             tk2dSpriteAnimator animator = source as tk2dSpriteAnimator;
             return site >= 1 && site <= 2 && animator != null ? animator.aiActor : null;
         }
@@ -984,7 +991,7 @@ namespace EtgMultiplayer
 
         private void ObserveAuthoredAudio(AuthoredAudioOrigin origin, string eventName, GameObject emitter,
             UnityEngine.Object source, int site, uint playingId, AuthoredAudioEnemyOwner owner,
-            AuthoredAudioEmitterOwner emitterOwner, ulong sequence)
+            AuthoredAudioEmitterOwner emitterOwner, ulong sequence, byte frameKind = AuthoredAudioObservationEvent)
         {
             if (!object.ReferenceEquals(Instance, this) || !sessionStarted || IsClient || !hosting
                 || !object.ReferenceEquals(origin.lease, authoredAudioCaptureLease)
@@ -992,7 +999,8 @@ namespace EtgMultiplayer
                 || emitter == null || source == null || string.IsNullOrEmpty(eventName)
                 || eventName.Length > AuthoredAudioNameLimit || site < 1 || site > 4
                 || (site < 3 ? !(source is tk2dSpriteAnimator)
-                    : site == 3 ? !(source is AIActor) : !(source is AudioAnimatorListener))
+                    : site == 3 ? !(source is AIActor)
+                    : !(source is AudioAnimatorListener || (source.GetType().Name == "AIBulletBank" || source.GetType().Name == "GenericIntroDoer")))
                 || (owner.state != null && !AuthoredAudioEnemyOwnerCurrent(owner, source, site))
                 || (emitterOwner.lease != null && !AuthoredAudioEmitterOwnerCurrent(emitterOwner, emitter))
                 || sequence == 0)
@@ -1003,7 +1011,7 @@ namespace EtgMultiplayer
             AuthoredAudioObservation observation = new AuthoredAudioObservation { sequence = sequence,
                 site = (byte)site, playingId = playingId, epoch = origin.epoch, floor = origin.floor,
                 wire = origin.wire, eventName = eventName, source = source, emitter = emitter, owner = owner,
-                emitterOwner = emitterOwner, createdMs = origin.createdMs,
+                emitterOwner = emitterOwner, frameKind = frameKind, createdMs = origin.createdMs,
                 x = origin.x, y = origin.y, z = origin.z, positionKnown = origin.positionKnown };
             if (AuthoredAudioObservationAdmitted(observation))
                 authoredAudioJournal.Complete(sequence, observation);

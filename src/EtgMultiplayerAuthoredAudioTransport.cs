@@ -346,7 +346,7 @@ namespace EtgMultiplayer
         }
         private bool TryMakeAuthoredAudioDelivery(AuthoredAudioObservation observation, out AuthoredAudioDeliveryWire.Frame frame)
         {
-            frame = new AuthoredAudioDeliveryWire.Frame { Kind = AuthoredAudioDeliveryWire.Event,
+            frame = new AuthoredAudioDeliveryWire.Frame { Kind = observation.frameKind == AuthoredAudioDeliveryWire.Switch ? AuthoredAudioDeliveryWire.Switch : AuthoredAudioDeliveryWire.Event,
                 CaptureSequence = observation.sequence, OwnerId = (ushort)observation.owner.id, Site = observation.site,
                 CreatedMs = observation.createdMs, Guid = observation.owner.guid, Name = observation.eventName,
                 X = observation.x, Y = observation.y, Z = observation.z };

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Text;
@@ -331,6 +331,8 @@ namespace EtgMultiplayer
                 || type == MsgCoopLife || type == MsgRescuePulse
                 || type == MsgSettlementAck || type == MsgFinalStatsReady
                 || type == MsgBossState || type == BossPartsWire.MsgBossParts || type == BossChildrenWire.MsgBossChildren
+                || type == MeduziPresentationWire.StateMessage || type == MeduziPresentationWire.EventMessage
+                || type == MeduziPresentationWire.ProjectileMessage || type == MeduziPresentationWire.AnimationMessage
                 || type == BossDeathViewWire.MsgBossDeathView || type == EnemyLaserWire.MsgEnemyLaser
                 || type == DaggerReticleWire.Message
                 || type == BeholsterChargeWire.Message || type == EnemyExplosionWire.Message || type == StatueEyeWire.Message
