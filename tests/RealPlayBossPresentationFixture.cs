@@ -240,6 +240,8 @@ public sealed partial class RealPlayProbe
     private readonly List<int> BossFixtureClientIntroSprites = new List<int>();
     private readonly List<int> BossFixtureClientPhases = new List<int>();
     private int BossFixtureX70Flags;
+    private int BossFixtureX70FlagsRaw = -1;
+    private string BossFixtureX70FlagsState = "MISSING(x70Flags)";
     private bool BossFixtureHealthZero;
     private string BossFixtureHealthZeroSource = "-";
     private string BossFixtureFixtureHealth = "MISSING(fixtureHealth)";
@@ -787,11 +789,11 @@ public sealed partial class RealPlayProbe
                 {
                     object frame = enumerator.Value;
                     object flags = BossFixtureMemberValue(frame, "flags");
-                    int value = flags == null ? 0 : Convert.ToInt32(flags, CultureInfo.InvariantCulture);
-                    BossFixtureX70Flags |= value;
-                    int phase = value & 0x1F;
-                    if (!BossFixtureClientPhases.Contains(phase))
-                        BossFixtureClientPhases.Add(phase);
+                    if (flags == null) continue;
+                    int value = Convert.ToInt32(flags, CultureInfo.InvariantCulture);
+                    BossFixtureIntroWiring.Record(value, BossFixtureClientPhases,
+                        ref BossFixtureX70FlagsRaw, ref BossFixtureX70Flags);
+                    BossFixtureX70FlagsState = "x70Flags=" + value.ToString(CultureInfo.InvariantCulture);
                 }
             }
         }
@@ -802,10 +804,12 @@ public sealed partial class RealPlayProbe
     {
         BossFixtureStage = "intro";
         BossFixtureSamplePhase("intro-start");
+        if (role != "A") BossFixtureObserveClientIntro();
         float started = Time.realtimeSinceStartup;
         float until = started + BossFixtureIntroBudget;
         while (Time.realtimeSinceStartup < until)
         {
+            if (role != "A") BossFixtureObserveClientIntro();
             bool intro = BossFixtureIntroRunning();
             if (intro)
             {
@@ -1766,7 +1770,9 @@ public sealed partial class RealPlayProbe
                 "clientBossIntroFrames", BossFixtureClientIntroFrames,
                 "clientIntroSprites", new List<int>(BossFixtureClientIntroSprites),
                 "clientPhases", new List<int>(BossFixtureClientPhases),
-                "x70Flags", BossFixtureX70Flags);
+                "x70Flags", BossFixtureX70Flags,
+                "x70FlagsRaw", BossFixtureX70FlagsRaw >= 0 ? (object)BossFixtureX70FlagsRaw : "MISSING(x70Flags)",
+                "x70FlagsState", BossFixtureX70FlagsState);
             Dictionary<string, object> killInfo = ChancebulonObject(
                 "bossGuidSeen", BossFixtureBossGuidSeen,
                 "healthZero", BossFixtureHealthZero,
@@ -2005,6 +2011,8 @@ public sealed partial class RealPlayProbe
             BossFixtureRoomNameState, BossFixtureBossGuid, BossFixtureDungeonShaState, 0, false);
         // 5) gather at the product's boss-door meeting point and let the product's own gate board us.
         BossFixtureStage = "gather";
+        // Client intro meter must attach immediately after room entry, before the first intro frame.
+        if (role != "A") BossFixtureObserveClientIntro();
         // Begin the boss-specific observation before boarding/intro, not after its visible entrance.
         if (BossFixtureObserver != null) StartCoroutine(BossFixtureObserver(this, room));
         BossFixtureSamplePhase("gather-pre");
@@ -2064,6 +2072,21 @@ public sealed partial class RealPlayProbe
         if (role == "A") yield return BossFixtureKillBoss();
         else yield return BossFixtureObserveClientFight();
         BossFixtureSamplePhase("done");
+    }
+}
+
+// Pure helper: keeps the client-intro raw/phase bookkeeping testable without Unity.
+public static class BossFixtureIntroWiring
+{
+    public static int Raw(int flags) { return flags; }
+    public static int Phase(int flags) { return flags & 0x1F; }
+    public static int Record(int flags, List<int> phases, ref int raw, ref int aggregate)
+    {
+        raw = Raw(flags);
+        aggregate |= flags;
+        int phase = Phase(flags);
+        if (phases != null && !phases.Contains(phase)) phases.Add(phase);
+        return phase;
     }
 }
 
