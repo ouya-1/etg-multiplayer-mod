@@ -4,7 +4,8 @@
 
 ## 基线
 
-- main：`3f7bde5`（epoch 9，含 #78/#83）；lane `wt/86-a3` 已 rebase 到该基线。
+- main：`a081604`（epoch 9 之后，含 #81 `EtgMultiplayerBlobulordPresentation.cs`）；lane `wt/86-a3` 已 rebase 到该基线。
+- 注意：旧 gate `c459a9d` 不含 #81，因此 **不能**再用它的 G1 读数证明本候选；本文件 G1' 已在 `3708182`/最终 HEAD 的源上重跑。
 - 本轮提交只改 `tests/` 与 `docs/`，不改 `src/`。
 - patchHash 口径：`git diff --binary $(git merge-base main HEAD)..HEAD -- src tests` 的 SHA256。
 
@@ -41,11 +42,19 @@
 - 多目标：`bossGuids[]`（第一个为主目标）、`killOrder[]`、`primaryGuid`；击杀线改为“房间内无任何存活目标”，单目标时与原行为等价。
 - 存档：`saveBackup`、`saveAdvanceDiff`、`allowSaveAdvance`。
 
-## 编译硬门（#85 事故后）
+## 编译硬门（#85 事故后；#82 只读复核后修复）
 
-- `tests/run_real_play_probe.ps1` 新增 `-CompileOnly`：用与真实 launch 相同的 csc、引用集、源文件列表，把 driver 真编译到 `$OutputDirectory/RealPlayProbe.dll`，**在任何桌面/窗口/关卡/进程操作之前退出**。
+- `tests/run_real_play_probe.ps1` 的 `-CompileOnly`：用与真实 launch 相同的 csc、引用集、源文件列表，把 driver 真编译到 `$OutputDirectory/RealPlayProbe.dll`，**在任何桌面/窗口/关卡/进程操作之前退出**。
 - gorgun 与 template 的 `run.ps1` 在 `go_precheck`/launch 之前强制调用该预检；失败抛 `COMPILE_PREFLIGHT_FAILED`，不开窗。
-- 预检源文件 132 个，包含 `RealPlayBossPresentationFixture.cs`、`RealPlayBossRoutePlan.cs`、`RealPlayBossRoomEntry.cs` 及生成的 guard 前缀。
+- **带名夹具**：wrapper 必须显式传 `-BossPresentationFixtureSource <driver 绝对路径>`；`CompileOnly` 在源扫描**之前**把它复制成 `$run/inputs/RealPlayNamedBossFixture.cs`，源搜索同时覆盖 `$PSScriptRoot` 与 `$run/inputs`。不带夹具时共享源 132 个；带夹具时必须 **133** 且 `fixtureIncluded=true`。
+- 显式失败码：`COMPILE_ONLY_SOURCE_MISSING:<name>`、`COMPILE_ONLY_FIXTURE_NOT_COPIED`、`COMPILE_ONLY_FIXTURE_NOT_COMPILED`、`CSC_EXIT_<n>`、`COMPILE_ONLY_NO_SOURCES`、`COMPILE_ONLY_NO_FIXTURE_MARKER`、`COMPILE_ONLY_NO_SOURCE_BLOCK`、`COMPILE_ONLY_NO_END`；任何一项都 exit≠0，wrapper 抛 `COMPILE_PREFLIGHT_FAILED`。
+
+### 2026-10-25 #82 只读复核：真漏洞与修复记录
+
+- **漏洞由 #82 lane 独立只读发现、由 #86 修复**；#82 未改任何文件，贡献记入本 PREREG。
+- 原状：template 预检只传 `CompileOnly/ProductPath/OutputDirectory`，没传夹具源；`CompileOnly` 分支对自身脚本文本正则抓 `.cs` 名后只从 `$PSScriptRoot` 解析；而带名复制在 `$CompileOnly` 分支之后。于是 `RealPlayNamedBossFixture.cs` 被 `Test-Path` 静默跳过，`sources=132` 是 baseline，observer 语法错会漏过。
+- 修复：预检传 driver 绝对路径；编译分支先复制/映射到 `$run/inputs/RealPlayNamedBossFixture.cs`，再扫描（根含 `$inputs`）；任何缺失源直接 FAIL；有夹具时若 `$sources` 不含该文件名，报 `COMPILE_ONLY_FIXTURE_NOT_COMPILED`，**不以 132 当判据**。
+- 证明：结果 JSON 新增 `sourceList`、`fixtureSource`、`fixtureIncluded`；stdout 打印 `COMPILE_ONLY_SOURCES=<n>`、逐行 `COMPILE_ONLY_SOURCES_BEGIN/END` 清单、`COMPILE_ONLY_FIXTURE_INCLUDED=true/false` 与 `COMPILE_ONLY_FIXTURE_SOURCE=<path>`。
 
 ### 使用说明（可直接复制）
 
@@ -53,61 +62,119 @@
 
 ```powershell
 $gate = 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-<ticket>-gate'
+$fixture = Join-Path $gate 'tests/fixtures/<fixture-id>/RealPlayBossPresentation<Name>.cs'
 New-Item -ItemType Directory -Force -Path (Join-Path $gate 'build') | Out-Null
 & (Join-Path $gate 'tests/run_real_play_probe.ps1') -CompileOnly `
   -ProductPath 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\build\EtgMultiplayerMod.dll' `
-  -OutputDirectory (Join-Path $gate 'build/compile-only')
+  -OutputDirectory (Join-Path $gate 'build/compile-only') `
+  -BossPresentationFixtureSource $fixture
 Write-Output ('EXIT=' + $LASTEXITCODE)
 Get-Content (Join-Path $gate 'build/compile-only/compile-only-result.json') -Raw
 ```
 
-期望（0 error）：
+期望（0 error，带夹具）：
 ```json
-{"status":"COMPILE_OK","cscExit":0,"sources":132,"outputBytes":5296128,
- "outputSha256":"<candidate-specific>","productSha256":"<product-specific>"}
+{"status":"COMPILE_OK","cscExit":0,"sources":133,"fixtureIncluded":true,
+ "fixtureSource":"...\\RealPlayBossPresentation<Name>.cs",
+ "outputBytes":5297152,"outputSha256":"<candidate-specific>","productSha256":"<product-specific>"}
 ```
-同时存在 `<gate>\build\compile-only\RealPlayProbe.dll`。
+同时存在 `<gate>\build\compile-only\RealPlayProbe.dll`；stdout 必须出现 `COMPILE_ONLY_FIXTURE_INCLUDED=True` 以及 `inputs\RealPlayNamedBossFixture.cs`。
+不带夹具的共享源基线是 `sources=132 / fixtureIncluded=false`；带夹具若仍报 132，视为门失效。
 
 失败表现：
-- `csc` 返回非 0，`compile-only-result.json` 中 `status=COMPILE_FAILED`、`cscExit!=0`，并在 `compile-only.log` 中给出 `error CS...`；
-- wrapper 路径抛 `COMPILE_PREFLIGHT_FAILED`，**不得进入 go_precheck / launch**。
-- 若源文件列表为空报 `COMPILE_ONLY_NO_SOURCES`；若 fixture 编译标记缺失报 `COMPILE_ONLY_NO_FIXTURE_MARKER`。
+- `csc` 返回非 0：`status=COMPILE_FAILED`、`cscExit!=0`、`errorCode=CSC_EXIT_<n>`，`compile-only.log` 有 `error CS...`；
+- wrapper 路径抛 `COMPILE_PREFLIGHT_FAILED`，**不得进入 go_precheck / launch**；
+- 夹具源不存在：`COMPILE_ONLY_SOURCE_MISSING:<name>`；
+- 夹具已给但没进 sources：`COMPILE_ONLY_FIXTURE_NOT_COMPILED`（exit≠0）。
+
+### 负控（原始输出）
+
+**负控 1：语法错的假 driver 必须 FAIL**
+```
+bad-driver.cs: public sealed class BadDriver { this is not valid C# }
+BAD_EXIT=1
+{"status":"COMPILE_FAILED","cscExit":1,"sources":133,"fixtureIncluded":true,"errorCode":"CSC_EXIT_1"}
+inputs\RealPlayNamedBossFixture.cs(1,33): error CS1519: ... this ...
+inputs\RealPlayNamedBossFixture.cs(1,51): error CS1002: ... ; ...
+```
+
+**负控 2：夹具源存在但未进 sources 必须 FAIL**
+用临时 mutant（非交付物）：去掉显式 append，并把 csc 块里的带名源替换为已存在的 `RealPlayProbe.cs`；夹具源仍有效。
+```
+COMPILE_ONLY_FAIL=COMPILE_ONLY_FIXTURE_NOT_COMPILED
+NOTCOMPILED_EXIT=1
+{"status":"COMPILE_FAILED","cscExit":1,"sources":0,"errorCode":"COMPILE_ONLY_FIXTURE_NOT_COMPILED","fixtureSource":"RealPlayBossPresentationGorgun.cs"}
+```
 
 ### 强制顺序（制度化，任何启动路径不得绕过）
 
 ```
--CompileOnly（真实 csc，0 error）
+-BossPresentationFixtureSource=<abs driver> -> -CompileOnly（真实 csc，0 error；sources 含 fixture）
   -> go_precheck
   -> launch / native window
 ```
 
-gorgun 与 template 的 `run.ps1` 已按此顺序硬接；直接调用 `run_real_play_probe.ps1` 的启动路径仍会在 go_precheck/launch 前执行同一份 driver 编译。禁止用 `-SkipCompile`、缓存或手工复制 DLL 绕过；任何新 wrapper 必须复刻该顺序。
+gorgun 与 template 的 `run.ps1` 已按此顺序硬接，并把 `COMPILE_PREFLIGHT_FIXTURE=<abs driver>` 写到预检日志首行；任何新 wrapper 必须复刻该顺序。禁止用 `-SkipCompile`、缓存或手工复制 DLL 绕过。
 
-### 原始读数（游戏根 gate，candidate `c459a9d`）
+### 原始读数（游戏根 gate，candidate `3708182` + fixture 修复；product 为同 gate 的 G1 产物）
 
 命令（节选）：
 ```
 <gate>\tests\run_real_play_probe.ps1 -CompileOnly \
   -ProductPath <repo>\build\EtgMultiplayerMod.dll \
-  -OutputDirectory <gate>\build\compile-only-final
+  -OutputDirectory <gate>\build\compile-only-gorgun \
+  -BossPresentationFixtureSource <gate>\tests\fixtures\boss-presentation-gorgun-room\RealPlayBossPresentationGorgun.cs
 ```
 读数：
 ```
-status=COMPILE_OK cscExit=0 sources=132
-output=<gate>\build\compile-only-final\RealPlayProbe.dll
-outputBytes=5296128
-outputSha256=c13d9647cc7e9ade6c825de6e45d5236e0698ac1918b58dfa56b381c5ee0554f
-productSha256=20b8d6602366ef22ca49b0a4f8762c212ed7aadd6c0f44ba8ab27653c44a502a
+status=COMPILE_OK cscExit=0 sources=133
+fixtureIncluded=true
+fixtureSource=<gate>\tests\fixtures\boss-presentation-gorgun-room\RealPlayBossPresentationGorgun.cs
+output=<gate>\build\compile-only-gorgun\RealPlayProbe.dll
+outputBytes=5297152
+outputSha256=1e3ef03b7d9fde2f80ea152d5b423e80c12ac6802ce877c245abfb9dff2abed8
+productSha256=fe9a133d9d78a02ac4c00eb4c7c529cc29780206e5150b84fc459c7de087a4ee
 ```
-gorgun wrapper 预检：`compile-preflight-boss-presentation-gorgun-room-*` 产物 `status=COMPILE_OK cscExit=0 sources=132`，证明 wrapper 在开窗前强制编译。
+gorgun wrapper 预检：`compile-preflight-boss-presentation-gorgun-room-*` 首行 `COMPILE_PREFLIGHT_FIXTURE=<gate>\tests\fixtures\boss-presentation-gorgun-room\RealPlayBossPresentationGorgun.cs`，结果 `status=COMPILE_OK cscExit=0 sources=133 fixtureIncluded=true`。
+template 生成夹具（targetFloor=1）预检：首行 `COMPILE_PREFLIGHT_FIXTURE=<gate>\tests\fixtures\boss-presentation-test86-floor1-room\RealPlayBossPresentationTestBoss.cs`，结果 `status=COMPILE_OK cscExit=0 sources=133 fixtureIncluded=true`。
+（无夹具共享源基线仍是 `sources=132 fixtureIncluded=false`，仅用于证明差值不是硬编码。）
+
+## G1 模板 FloorCount 缺陷（#77 报的 F1，已修）
+
+- 根因：`tests/fixtures/boss-presentation-template/run.ps1` 曾写 `FloorCount = [int]$config.targetFloor`，而 `tests/run_real_play_probe.ps1:232` 对 `-BossRoomEntry` 要求 `FloorCount -ne 2` 即抛；`FloorCount` 参数 `ValidateRange(2,5)`，targetFloor=1（Bullet King）会在编译前抛 `Cannot validate argument on parameter 'FloorCount'`。gorgun/ammoconda 仅因 targetFloor 恰好 2 而侥幸未暴露。
+- 修复：template 与 gorgun 都改为 `FloorCount = 2`，并加注释“契约来源 runner:232；不得绑定 targetFloor”。
+- 生成器静态检查：`new_fixture.ps1` 生成 `run.ps1` 后检查必须匹配 `FloorCount\s*=\s*2` 且不得匹配 `FloorCount\s*=\s*\[int\]\$config\.targetFloor`，否则抛 `TEMPLATE_FLOORCOUNT_INVALID`。
+- 正控（targetFloor=1）：生成 `boss-presentation-test86-floor1-room` 后 `run.ps1` 读数为 `FloorCount = 2`，`targetFloor` 表达式不存在。
+- 负控：把 template 临时改成 `FloorCount = [int]$config.targetFloor` 再生成，生成器立即 `GEN_THROW=TEMPLATE_FLOORCOUNT_INVALID`（exit≠0，未生成夹具）；随后模板已还原。
+
+## G2 已知限制：旧 arena 驱动无条件编入
+
+- `tests/run_real_play_probe.ps1` 的共享源清单（约 :819）无条件包含 `tests/RealPlayBossPresentation<Name>.cs` 旧 arena 驱动（约 145 KB），对所有夹具一视同仁；这是既有 harness 行为，不是 route v2 新增。
+- 后果：`-CompileOnly` 的 `sources=133` 中包含旧 arena 驱动；它不影响“带名夹具是否真编入”的判定（named fixture 另有独立标记和清单），但会增加编译面。
+- 本票**记为已知限制**，不按 `excludedDriverFiles` 过滤，避免破坏 gorgun 已验证路径；后续若要收窄，须单独设计排除并重跑全部预检。
+
+## G3 模板参数表（第 N 层 / 秘密房）
+
+`new_fixture.ps1` 接受 `-TargetFloor 1..8`，生成的 `route.json` 只有 **elevator-direct + boss-door** 两类步骤；模板 wrapper 不传 `-FloorProgression`，由 `BossRoomEntry` 自己跑产品楼层推进。
+
+| 场景 | targetFloor | 模板可生成？ | 说明 / 失败码 |
+|---|---:|---|---|
+| 第 1 层（Bullet King） | 1 | 是 | `FloorCount=2` 修复后可通过参数校验；compile-only 可过。 |
+| 第 2 层（Ammoconda） | 2 | 是 | gorgun/ammoconda 已验证路径。 |
+| 第 3–5 层（Mine/Hollow/Forge） | 3–5 | 是（生成器） | 仍走原生电梯下降；`BossFixtureFlow` 循环到 targetFloor。未在本轮开真窗，不能声称原生 PASS。 |
+| 第 6–8 层 | 6–8 | 生成器接受，**但未证明** | 常规电梯/楼层推进未必到达；若电梯不可用会 `INVALID(fixture:elevator-unavailable)`，到层后无 boss 房会 `INVALID(fixture:room-not-ready)`。必须用自定义 route/driver 并单独原生验证后才能声称支持。 |
+| 秘密房/隐藏层（Glitch Chest、Rat、R&G、Bullet Hell） | 不适用 | **不支持** | 模板只生成 elevator-direct + boss-door，不生成 chest/portal/gate 入口；需自定义 fixture + `kind=chest|portal` route。若误用模板，运行时会在目标层失败：`INVALID(fixture:elevator-floor-not-ready)` 或 `INVALID(fixture:room-not-ready)`；route 校验阶段则可能 `INVALID(route-step:<n>:precondition-unmet)`。不要向生成方宣称可直接生成。 |
+
+- `route.saveAdvance` 默认 `false`；模板不生成 save-advance 路径。需要存档推进时必须显式改 route、wrapper 传 `-AllowSaveAdvance` 并做 pre-window 备份；未备份/未显式允许一律拒绝，不能把“能生成”当成“已允许”。
+- 结论：第 1–5 层可按模板生成并只做 compile-only；第 6–8 层与秘密房/隐藏层标记为不支持（或未证明），不得对外说“模板已支持”。
 
 ## G1' 合并前编译门（rebase 后）
 
-- gate：`<game root>\etgm-86-compile-gate`，detached `c459a9d`，预建 `build/`。
+- gate：`<game root>\etgm-86-compile-gate`，detached `3708182`（源与最终 HEAD 相同；本票只改 tests/docs），预建 `build/`。
 - 命令：`build_and_run.ps1 -BuildOnly`；`BUILD-OK NOT-DEPLOYED`，`BUILD_EXIT=0`。
-- `error CS=0`，`warning CS=72`，src `*.cs`=350。
-- DLL `4438016` bytes，sha256 `c9c57c1bd61fda8f605c953a9bbfc0bce9c9065bfda9bcc781401fbf09c42733`。
-- `build/product-compile.rsp` bytes 52264，sha256 `ba0d6a2f8327a8061865b11fe5fc06a47848bf47370cbb9548ba1857dab608a5`。
+- `error CS=0`，`warning CS=72`，src `*.cs`=351（含 #81 Blobulord）。
+- DLL `4442112` bytes，sha256 `fe9a133d9d78a02ac4c00eb4c7c529cc29780206e5150b84fc459c7de087a4ee`。
+- `build/product-compile.rsp` bytes 52382，sha256 `24da32c9fcda355d76fd41db39c702e7f282cfdd2947279146d1ea02f64980d9`。
 
 ## 旧 gate 绑定证明（sisyphus (a)）
 
@@ -117,14 +184,14 @@ docs/current/issue86-cannonbalrog-native-prereg.md
 $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 0
 ```
-因此旧 gate 2744eb0 的源/测试字节可绑定 a5a85a7；本轮已改用 rebase 后 gate c459a9d 的完整读数。
+因此旧 gate 2744eb0 的源/测试字节可绑定 a5a85a7；本轮 G1' 已改用 rebase 后、含 #81 的 gate `3708182` 的完整读数（旧 c459 仅作历史对照，不再作为本候选绑定）。
 
 ## 当前离线证据
 
 - `tests/test_boss_route_plan.ps1`：16/16 通过（2 正控 + 14 负控；含 tileset-mismatch、precondition-unmet）。
 - gorgun 合同自检：`legacy=false, required=true, driverClean=true, checks=1, steps=2, bossDoorStep=1`；fixture.route 与 route.json 逐字段相等。
 - wrapper `-ValidateOnly`：`VALIDATION_OK`，analyzer self-test 4/4。
-- G1' 合并前编译门：rebase 后 gate `c459a9d`，BUILD-OK / 0 error CS / 72 warning / DLL 4,428,288 bytes / src 347 files（读数见上节）。
+- G1' 合并前编译门：rebase 后 gate `3708182`（源=最终 HEAD），BUILD-OK / 0 error CS / 72 warning / DLL 4,442,112 bytes / src 351 files（读数见上节）。
 - `RealPlayBossRoutePlan.cs` 单独 csc 编译通过；完整 probe driver 已在游戏根 gate 以 `-CompileOnly` 真编译到 0 error（见上节）。
 - **Cannonbalrog 真实房间名/GUID/种子/pin 仍未由原生证据确认**；不伪造，未开窗。
 

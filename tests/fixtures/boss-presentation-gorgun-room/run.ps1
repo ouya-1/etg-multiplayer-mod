@@ -13,7 +13,7 @@ $config = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fixture.json') -Raw
 $id = [string]$config.testId
 if ($id -ne (Split-Path -Leaf $PSScriptRoot)) { throw 'Fixture directory must equal test_id.' }
 if ($config.mode -ne 'native-elevator-direct-boss-room') { throw 'Native elevator transport required.' }
-$driver = Join-Path $PSScriptRoot ('RealPlayBossPresentation' + $config.bossType + '.cs')
+$driver = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot ('RealPlayBossPresentation' + $config.bossType + '.cs'))).Path
 $outFull = [IO.Path]::GetFullPath($Out)
 $buildRoot = [IO.Path]::GetFullPath((Join-Path $root 'build'))
 if (-not $outFull.StartsWith($buildRoot + '\',[StringComparison]::OrdinalIgnoreCase) -or $outFull -eq $buildRoot) { throw 'Out must be a child of repository build/.' }
@@ -36,7 +36,9 @@ $arguments = [ordered]@{
     RoutePlan = (Join-Path $PSScriptRoot 'route.json')
     CameraView = $CameraView
     RoleCount = 2
-    FloorCount = [int]$config.targetFloor
+    # Contract: tests/run_real_play_probe.ps1:222 requires boss-room-entry FloorCount exactly 2.
+    # Never bind this to targetFloor; floor-1 bosses would fail ValidateRange(2,5).
+    FloorCount = 2
     TimeoutSeconds = $TimeoutSeconds
 }
 $env:ETGM_BOSS_PRESENTATION_OBSERVE_ONLY = if ($ObserveOnly) { "1" } else { "0" }
@@ -54,8 +56,10 @@ $files = @(
 $fileSha = @($files | ForEach-Object { $_ + "=" + (Get-FileHash -LiteralPath (Join-Path $root $_) -Algorithm SHA256).Hash })
 # Hard gate after #85: every fixture compiles its exact driver sources before any native window.
 $preflightOut = Join-Path $buildRoot ('compile-preflight-' + $id + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
-$preflightArgs = [ordered]@{ CompileOnly = $true; ProductPath = $arguments.ProductPath; OutputDirectory = $preflightOut }
-& (Join-Path $root 'tests/run_real_play_probe.ps1') @preflightArgs *>&1 | Tee-Object -FilePath ($preflightOut + '.log')
+$preflightLog = $preflightOut + '.log'
+Set-Content -LiteralPath $preflightLog -Value ("COMPILE_PREFLIGHT_FIXTURE=" + $driver) -Encoding UTF8
+$preflightArgs = [ordered]@{ CompileOnly = $true; ProductPath = $arguments.ProductPath; OutputDirectory = $preflightOut; BossPresentationFixtureSource = $driver; BossPresentationFixtureId = $id }
+& (Join-Path $root 'tests/run_real_play_probe.ps1') @preflightArgs *>&1 | Tee-Object -FilePath $preflightLog -Append
 if ($LASTEXITCODE -ne 0) { throw 'COMPILE_PREFLIGHT_FAILED' }
 $preview = @("-BossRoomEntry $id", "transport=descend:warp-elevator", "floorProgressionSwitches=(none)", "normal-room-combat=false", "characterAttack=unchanged") -join [Environment]::NewLine
 $previewFile = [IO.Path]::GetTempFileName()

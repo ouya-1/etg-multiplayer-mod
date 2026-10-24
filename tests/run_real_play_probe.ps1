@@ -370,59 +370,123 @@ $product = if ($ProductPath) { (Resolve-Path -LiteralPath $ProductPath).Path }
 if (-not (Test-Path -LiteralPath $product -PathType Leaf)) { throw 'Candidate product DLL is missing.' }
 if ($CompileOnly) {
     $null = New-Item -ItemType Directory -Path $run
-    $managed = Join-Path $game 'EtG_Data\Managed'
-    $refs = @('mscorlib.dll','System.dll','System.Core.dll','Assembly-CSharp.dll','Assembly-CSharp-firstpass.dll','PlayMaker.dll',
-        'UnityEngine.dll','UnityEngine.CoreModule.dll','UnityEngine.PhysicsModule.dll','UnityEngine.Physics2DModule.dll','UnityEngine.AnimationModule.dll',
-        'UnityEngine.ScreenCaptureModule.dll','UnityEngine.JSONSerializeModule.dll','UnityEngine.ParticleSystemModule.dll',
-        'UnityEngine.IMGUIModule.dll','UnityEngine.TextRenderingModule.dll') | ForEach-Object { "-r:$managed\$_" }
-    $refs += @("-r:$game\BepInEx\core\BepInEx.dll","-r:$game\BepInEx\core\0Harmony.dll","-r:$product")
-    $mainText = [IO.File]::ReadAllText($PSCommandPath)
-    $fixtureMarker = $mainText.LastIndexOf('$fixture = Join-Path $run')
-    if ($fixtureMarker -lt 0) { throw 'COMPILE_ONLY_NO_FIXTURE_MARKER' }
-    $start = $mainText.IndexOf('-target:library', $fixtureMarker)
-    if ($start -lt 0) { throw 'COMPILE_ONLY_NO_SOURCE_BLOCK' }
-    $finish = $mainText.IndexOf('if ($LASTEXITCODE -ne 0)', $start)
-    if ($finish -lt 0) { throw 'COMPILE_ONLY_NO_END' }
-    $block = $mainText.Substring($start, $finish - $start)
-    $names = [regex]::Matches($block, "'([A-Za-z0-9_]+\.cs)'") | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique
-    $sources = @()
-    foreach ($name in $names) {
-        $path = Join-Path $PSScriptRoot $name
-        if (Test-Path -LiteralPath $path) { $sources += $path }
-    }
-    $guardSource = Join-Path $PSScriptRoot 'TestDesktopGuard.cs'
-    if (Test-Path -LiteralPath $guardSource) {
-        $guardText = [IO.File]::ReadAllText($guardSource)
-        $scenarioMarker = $guardText.IndexOf('public sealed partial class FourPlayerScenario')
-        if ($scenarioMarker -ge 0) { $guardText = $guardText.Substring(0, $scenarioMarker) }
-        $guardOut = Join-Path $run 'TestDesktopGuard.cs'
-        [IO.File]::WriteAllText($guardOut, $guardText)
-        $sources += $guardOut
-    }
-    if ($sources.Count -eq 0) { throw 'COMPILE_ONLY_NO_SOURCES' }
+    $inputs = Join-Path $run 'inputs'
+    $null = New-Item -ItemType Directory -Path $inputs -Force
     $compileDll = Join-Path $run 'RealPlayProbe.dll'
-    $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-    $compileArgs = @('-nologo','-noconfig','-nostdlib+','-codepage:65001','-langversion:5','-target:library',("-out:$compileDll")) + $refs + $sources
     $compileLog = Join-Path $run 'compile-only.log'
-    & $csc @compileArgs *>&1 | Tee-Object -FilePath $compileLog
-    $compileExit = $LASTEXITCODE
-    $compileResult = [ordered]@{
-        schema = 1
-        compileOnly = $true
-        status = $(if ($compileExit -eq 0) { 'COMPILE_OK' } else { 'COMPILE_FAILED' })
-        cscExit = $compileExit
-        sources = $sources.Count
-        sourceNames = @($sources | ForEach-Object { Split-Path -Leaf $_ })
-        output = $compileDll
-        outputBytes = $(if (Test-Path -LiteralPath $compileDll) { (Get-Item -LiteralPath $compileDll).Length } else { 0 })
-        outputSha256 = $(if (Test-Path -LiteralPath $compileDll) { (Get-FileHash -LiteralPath $compileDll -Algorithm SHA256).Hash.ToLowerInvariant() } else { '' })
-        product = $product
-        productSha256 = (Get-FileHash -LiteralPath $product -Algorithm SHA256).Hash.ToLowerInvariant()
-        log = $compileLog
+    $namedSource = ''
+    $namedCompileSource = ''
+    $fixtureIncluded = $false
+    try {
+        if ($BossPresentationFixtureSource) {
+            if (-not (Test-Path -LiteralPath $BossPresentationFixtureSource -PathType Leaf)) {
+                throw ('COMPILE_ONLY_SOURCE_MISSING:' + (Split-Path -Leaf $BossPresentationFixtureSource))
+            }
+            $namedSource = (Resolve-Path -LiteralPath $BossPresentationFixtureSource).Path
+            $namedCompileSource = Join-Path $inputs 'RealPlayNamedBossFixture.cs'
+            Copy-Item -LiteralPath $namedSource -Destination $namedCompileSource -Force
+        }
+        $managed = Join-Path $game 'EtG_Data\Managed'
+        $refs = @('mscorlib.dll','System.dll','System.Core.dll','Assembly-CSharp.dll','Assembly-CSharp-firstpass.dll','PlayMaker.dll',
+            'UnityEngine.dll','UnityEngine.CoreModule.dll','UnityEngine.PhysicsModule.dll','UnityEngine.Physics2DModule.dll','UnityEngine.AnimationModule.dll',
+            'UnityEngine.ScreenCaptureModule.dll','UnityEngine.JSONSerializeModule.dll','UnityEngine.ParticleSystemModule.dll',
+            'UnityEngine.IMGUIModule.dll','UnityEngine.TextRenderingModule.dll') | ForEach-Object { "-r:$managed\$_" }
+        $refs += @("-r:$game\BepInEx\core\BepInEx.dll","-r:$game\BepInEx\core\0Harmony.dll","-r:$product")
+        $mainText = [IO.File]::ReadAllText($PSCommandPath)
+        $fixtureMarker = $mainText.LastIndexOf('$fixture = Join-Path $run')
+        if ($fixtureMarker -lt 0) { throw 'COMPILE_ONLY_NO_FIXTURE_MARKER' }
+        $start = $mainText.IndexOf('-target:library', $fixtureMarker)
+        if ($start -lt 0) { throw 'COMPILE_ONLY_NO_SOURCE_BLOCK' }
+        $finish = $mainText.IndexOf('if ($LASTEXITCODE -ne 0)', $start)
+        if ($finish -lt 0) { throw 'COMPILE_ONLY_NO_END' }
+        $block = $mainText.Substring($start, $finish - $start)
+        $names = [regex]::Matches($block, "'([A-Za-z0-9_]+\.cs)'") | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique
+        $searchRoots = @($PSScriptRoot)
+        $searchRoots += $inputs
+        $sources = @()
+        foreach ($name in $names) {
+            if ($name -eq 'RealPlayNamedBossFixture.cs' -and -not $BossPresentationFixtureSource) { continue }
+            $found = ''
+            foreach ($root in $searchRoots) {
+                $candidate = Join-Path $root $name
+                if (Test-Path -LiteralPath $candidate -PathType Leaf) { $found = $candidate; break }
+            }
+            if (-not $found) { throw ('COMPILE_ONLY_SOURCE_MISSING:' + $name) }
+            if ($sources -notcontains $found) { $sources += $found }
+        }
+        if ($namedCompileSource) {
+            if (-not (Test-Path -LiteralPath $namedCompileSource -PathType Leaf)) { throw 'COMPILE_ONLY_FIXTURE_NOT_COPIED' }
+            if ($sources -notcontains $namedCompileSource) { $sources += $namedCompileSource }
+        }
+        if ($BossPresentationFixtureSource) {
+            $fixtureIncluded = @($sources | Where-Object { (Split-Path -Leaf $_) -eq 'RealPlayNamedBossFixture.cs' }).Count -gt 0
+            if (-not $fixtureIncluded) { throw 'COMPILE_ONLY_FIXTURE_NOT_COMPILED' }
+        }
+        $guardSource = Join-Path $PSScriptRoot 'TestDesktopGuard.cs'
+        if (Test-Path -LiteralPath $guardSource) {
+            $guardText = [IO.File]::ReadAllText($guardSource)
+            $scenarioMarker = $guardText.IndexOf('public sealed partial class FourPlayerScenario')
+            if ($scenarioMarker -ge 0) { $guardText = $guardText.Substring(0, $scenarioMarker) }
+            $guardOut = Join-Path $run 'TestDesktopGuard.cs'
+            [IO.File]::WriteAllText($guardOut, $guardText)
+            $sources += $guardOut
+        }
+        if ($sources.Count -eq 0) { throw 'COMPILE_ONLY_NO_SOURCES' }
+        Write-Output ('COMPILE_ONLY_SOURCES=' + $sources.Count)
+        Write-Output 'COMPILE_ONLY_SOURCES_BEGIN'
+        foreach ($source in $sources) { Write-Output ('  ' + $source) }
+        Write-Output 'COMPILE_ONLY_SOURCES_END'
+        Write-Output ('COMPILE_ONLY_FIXTURE_INCLUDED=' + $fixtureIncluded)
+        if ($namedSource) { Write-Output ('COMPILE_ONLY_FIXTURE_SOURCE=' + $namedSource) }
+        $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+        $compileArgs = @('-nologo','-noconfig','-nostdlib+','-codepage:65001','-langversion:5','-target:library',("-out:$compileDll")) + $refs + $sources
+        & $csc @compileArgs *>&1 | Tee-Object -FilePath $compileLog
+        $compileExit = $LASTEXITCODE
+        $compileResult = [ordered]@{
+            schema = 2
+            compileOnly = $true
+            status = $(if ($compileExit -eq 0) { 'COMPILE_OK' } else { 'COMPILE_FAILED' })
+            cscExit = $compileExit
+            errorCode = $(if ($compileExit -eq 0) { '' } else { 'CSC_EXIT_' + $compileExit })
+            sources = $sources.Count
+            sourceNames = @($sources | ForEach-Object { Split-Path -Leaf $_ })
+            sourceList = @($sources)
+            fixtureSource = $namedSource
+            fixtureIncluded = $fixtureIncluded
+            output = $compileDll
+            outputBytes = $(if (Test-Path -LiteralPath $compileDll) { (Get-Item -LiteralPath $compileDll).Length } else { 0 })
+            outputSha256 = $(if (Test-Path -LiteralPath $compileDll) { (Get-FileHash -LiteralPath $compileDll -Algorithm SHA256).Hash.ToLowerInvariant() } else { '' })
+            product = $product
+            productSha256 = (Get-FileHash -LiteralPath $product -Algorithm SHA256).Hash.ToLowerInvariant()
+            log = $compileLog
+        }
+        $compileResult | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $run 'compile-only-result.json') -Encoding UTF8
+        if ($compileExit -ne 0) { exit $compileExit }
+        exit 0
+    } catch {
+        $errorCode = $_.Exception.Message
+        $compileFailure = [ordered]@{
+            schema = 2
+            compileOnly = $true
+            status = 'COMPILE_FAILED'
+            cscExit = 1
+            errorCode = $errorCode
+            sources = 0
+            sourceNames = @()
+            sourceList = @()
+            fixtureSource = $namedSource
+            fixtureIncluded = $false
+            output = $compileDll
+            outputBytes = $(if (Test-Path -LiteralPath $compileDll) { (Get-Item -LiteralPath $compileDll).Length } else { 0 })
+            outputSha256 = $(if (Test-Path -LiteralPath $compileDll) { (Get-FileHash -LiteralPath $compileDll -Algorithm SHA256).Hash.ToLowerInvariant() } else { '' })
+            product = $product
+            productSha256 = (Get-FileHash -LiteralPath $product -Algorithm SHA256).Hash.ToLowerInvariant()
+            log = $compileLog
+        }
+        $compileFailure | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $run 'compile-only-result.json') -Encoding UTF8
+        Write-Output ('COMPILE_ONLY_FAIL=' + $errorCode)
+        exit 1
     }
-    $compileResult | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $run 'compile-only-result.json') -Encoding UTF8
-    if ($compileExit -ne 0) { exit $compileExit }
-    exit 0
 }
 $installedHash = (Get-FileHash -LiteralPath (Join-Path $game 'BepInEx\plugins\EtgMultiplayerMod.dll')).Hash
 if ($RelayRoot) {

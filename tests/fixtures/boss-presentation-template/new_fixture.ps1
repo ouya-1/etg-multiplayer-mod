@@ -31,6 +31,11 @@ $observer = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'observer.cs.txt'))
 $observer = $observer.Replace('__ISSUE__', "$Issue").Replace('__TEST_ID__', $testId).Replace('__BOSS_GUID__', $BossGuid).Replace('__TARGET_FLOOR__', "$TargetFloor").Replace('__ROOM_NAME__', $ExpectedRoomName).Replace('__BOSS_TYPE__', $BossType).Replace('__OBSERVE_SECONDS__', "$ObservationSeconds")
 [IO.File]::WriteAllText((Join-Path $destination $observerName), $observer, [Text.UTF8Encoding]::new($false))
 $runner = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'run.ps1') -Raw).Replace('boss-presentation-template', $testId)
+# Static contract: boss-room-entry requires FloorCount exactly 2 regardless of targetFloor.
+# This keeps a floor-1 boss (Bullet King) from failing runner ValidateRange(2,5) before compile.
+if ($runner -notmatch '(?m)^\s*FloorCount\s*=\s*2\s*(?:#.*)?$' -or $runner -match 'FloorCount\s*=\s*\[int\]\$config\.targetFloor') {
+    throw 'TEMPLATE_FLOORCOUNT_INVALID'
+}
 Set-Content -LiteralPath (Join-Path $destination 'run.ps1') -Value $runner -Encoding utf8NoBOM
 $registration = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'issue-registration.md') -Raw
 $registration = $registration.Replace('<test-id>', $testId).Replace('<issue>', "$Issue").Replace('<boss-type>', $BossType).Replace('<floor>', "$TargetFloor").Replace('<guid>', $BossGuid).Replace('<room>', $ExpectedRoomName)
