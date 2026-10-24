@@ -132,6 +132,21 @@ base：main = origin/main = 3edd1e3（窗口内 rebase 到该点；原起点 8d4
   w1 out（`native-91-motion-w1-gob3e8`，49,799,996 B）在执行端清理中一并删除。
 - 保留：`build/issue91/compile-w13e`（编译身份 `dc1aa008…`/5,139,456 B）、回执、analysis、`PLAN.md`、`window_run.py`。
 
+### 7) 已知缺陷与证据损失（票面原样记录，不许改写）
+
+1. **4 份 cycle 收据已删**（`CCD98F10…`/`E99B0925…`/`E9C2FA75…`/`1EA4906B…`）：仅存 sha256 与对话留痕，
+   **文件不可复取、不可复算**；下一窗重收前，本票任何“收据已复核”的表述都不成立。
+2. **`build/issue91/` 整个目录被外部清空**：`compile-w13e/RealPlayProbe.dll` 的 `dc1aa008…`/5,139,456 B
+   与 `PLAN.md`、窗口脚本、shared-registration patch 同样只剩留痕 ⇒ **编译身份不可复取**。
+3. **回执字段与收据实读不符（已知缺陷，复核前不得引用）**：执行回执 `newReaders.deathBodyColliders.a` 记
+   `viaHealthHaver=false deathFrame=-1 preDeathSeen=false`，清理前实读 A 收据是
+   `viaHealthHaver=true deathFrame=6502/6429 body.rows=512`（疑似把 B 当 A）。下一窗须在保留收据前提下复核，
+   在此之前票面与后续结论**不得引用该字段**。
+
+### 8) `5cdad24` 编译身份（COMPILE-GO-91b，compile-only，全新 out `build/issue91/compile-w13f`）
+- exit=0、`error CS`=0、`COMPILE-ONLY NOT-LAUNCHED`；`RealPlayProbe.dll` sha256 `708d1904…` / 5,148,160 B。
+- `source-hashes.json` 与 `inputs/` 的 `RealPlayBossPresentationWallmonger.cs` 同为 `AF0E97DB…`（= 工作树）。
+
 ## 0. 定位结论（第一判）
 
 **票面 `wallmonger` 就是运行时的 `DemonWall`（EnemyDatabase 条目名）；本票要求的三类读数里，死亡眼睛/油已有产品实现，移动房墙与战斗锁镜头没有。**
