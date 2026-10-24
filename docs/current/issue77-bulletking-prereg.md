@@ -613,6 +613,51 @@ Lead 要求每张 Boss 票在 PREREG 里二选一声明客机入场回放入口�
 
 **仍不闭合**：① 零原生证据（窗未开）② 入场段 `UNCOVERED(product-gap:client-boss-intro-gull-only)` ③ 房名 `UNVERIFIED(asset:bulletking-room-name)` ④ 观察器已自证并真编译，但未在真机运行。
 
+### 7.16 收单形态自评（Lead 收单政策 2026-10-25；本票当前 = 卡住了）
+
+**政策逐条对照**
+
+| 政策条件 | 本票现状 | 结论 |
+| --- | --- | --- |
+| ① 票面 **P0/主判据**全部有真实原生读数且 PASS（不接受推算、不接受主机侧替代客机侧） | **一条都没有**：本票至今**零原生证据**（窗口未开）。现有读数全部是离线门（合成读数 49 条自证、静态断言 111+35）与编译前置门（`-CompileOnly 133/True`），**都不是原生读数** | **不满足** |
+| ② 每条 `UNCOVERED(...)` 有明确归属 | 只有一条：**N1 入场** = `UNCOVERED(product-gap:client-boss-intro-gull-only)` ⇒ 归属 **#317（客机 Boss 入场泛化）**，Lead 已按 A 类批准（§4.0.1）。除此之外本票**没有**其它 UNCOVERED | **满足** |
+| ③ 每条 `INCOMPLETE(...)` 写清类别，且不含「没实现却当没发生」 | 见下表逐条归类；**不含**「没实现当没发生」：`unobserved(not-implemented)` 被常量、门断言、自证三重禁止（负控实测） | **满足** |
+
+**`INCOMPLETE` / 空值逐条归类（本票可能出现的全部形态）**
+
+| 出现的字符串 | 出处 | 类别 | 说明 |
+| --- | --- | --- | --- |
+| `INCOMPLETE(native-readings-recorded; n1..n5 need per-end cross-check)` | 观察器 status | **量具状态（设计态）** | 观察器**永不**自证 PASS 是 Lead 硬规则；PASS 由分析器交叉判定授予。不是缺陷，也不是「没实现」 |
+| `INCOMPLETE(presentation-not-earned)` | 分析器 | **相位未发生 / 未达判据** | 双端 N2..N5 任一未 observed、或键值不等、或 N1 未按要求盖章 |
+| `INCOMPLETE(receipts)` | 分析器 | **量具缺陷（收据缺失/不一致）** | 收据缺失、productSha256 不一致、dungeonSha 不一致 |
+| `INCOMPLETE(four-lines)` | 共享夹具 | **载具/流程未满足四行** | room/gather/introCardBar 任一未达成 |
+| `unobserved(phase-absent)` | 判据层（N1..N5 任一） | **相位未发生** | 例：N4 没死、N5 墙没开、N1 主机没跑入场；数值仍然写出来（samples= 等），不是空白 |
+| `MISSING(input-dropped)` | 判据层 | **量具缺陷（输入被删/被破坏）** | 采样抛异常或字段为 null 时显式标缺；负控已验证（root=null / wall=null / lights=-1 / hatEvents=-1） |
+| `unobserved(not-implemented)` | —— | **禁止出现** | 常量 NotImplemented + 合规门断言 + 自证 AssertNoStub 三重拦截 |
+
+**本票当前收单形态（三选一）**：**卡住了**，`BLOCKED(native-window-not-scheduled)`。
+
+- 为什么不是「通过关闭」：条件 ① 零原生读数；且 **P0 里的 N1（入场）依赖客机入场回放** —— `#317` 未落地前 N1 不可能有客机侧真实读数 ⇒ **#317 落地（或 Lead 批准把 N1 记为超出本票范围）之前，条件 ① 结构上无法满足**。
+- 为什么不是「退回修正」：窗口还没跑过，没有任何失败读数，不存在可归因于产品的失败。
+- 解除条件：① prometheus 在 sisyphus 的 GO 下开窗并产出双端收据；② `#317` 落地或 Lead 批准 N1 范围豁免；③ 分析器交叉判定给 `NATIVE_OBSERVED_REVIEW_REQUIRED`。
+
+**如果窗口跑出读数，形态怎么转**
+
+| 窗口结果 | 形态 | 动作 |
+| --- | --- | --- |
+| N2..N5 双端逐键相等 + N1 按 §4.0.1 盖章（#317 已落地或已获豁免） | **通过关闭** | 交 minos 签；附收据路径、分析器 JSON、productSha256 |
+| 任一 P0 出现失败读数且属产品问题 | **退回修正**（保持 open 回 lane 修） | 不改判据、不放宽阈值；把失败读数与对应 N* 字段原样贴回票里 |
+| 结构不可达（房名始终不符 ⇒ `INVALID(fixture:seed-baseline-diverged)`，或窗口拿不到干净启动） | **卡住了** | 打标签 + 写 `BLOCKED(<具体码>)`，保持 open，并同步更新资产表 :49 的 `UNVERIFIED(asset:bulletking-room-name)` |
+
+**禁止项自检（政策第三条）**
+
+- 不把 UNCOVERED 当 PASS：N1 明文「不得判 PASS」，且只在双端都盖章或都 phase-absent 时才不被判不一致。
+- 不把 INCOMPLETE 当通过：PASS 只能由分析器授予（观察器写死 INCOMPLETE）。
+- 不用「次数够多」替代判据：N2..N5 判据是**逐键相等 / 有序序列相等**，没有任何计数阈值；samples 只作可复核上下文。
+- 不用主机侧读数冒充客机侧：N2..N5 必须**双端**都有 observed 且逐键相等；一端 observed 一端 absent 直接判不一致（分析器自检第 8 条负控即此情形）。
+
+**一处需要 Lead 定口径的边界（诚实列出）**：本票 N2/N3 采样频率是 4 Hz（`next = now + 0.25f`），判据是「采样窗口内共享同一 clip#spriteId 签名」。若 minos 要求**逐帧**逐拍相等，那属于 **#316（帧级采样）** 的能力，本票不自称已覆盖。
+
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |
