@@ -55,6 +55,8 @@ public sealed partial class RealPlayProbe
     }
 
     private string bossPresentationWallmongerRoomLastSkippedFloor = "-";
+    private int bossPresentationWallmongerRoomAuditedFloor = -1;
+    private string bossPresentationWallmongerRoomPlanSource = "local";
 
     private void BossPresentationWallmongerRoomLogBoth(string line)
     {
@@ -257,6 +259,20 @@ public sealed partial class RealPlayProbe
                 }
             }
             catch (Exception skipError) { Log("WALLMONGER-ROOM skipped-check failed: " + skipError.Message); }
+            // FIX7-2: AuditFloor alone happily returns the seed-default boss room of whatever floor is
+            // current (gob3fc: floor1 BulletKingRoom01 was published as "the" target). Gate it on the floor.
+            int auditFloor = BossPresentationWallmongerRoomCurrentFloor();
+            if (auditFloor != BossPresentationWallmongerRoomTargetFloor)
+            {
+                if (auditFloor != 0 && auditFloor != bossPresentationWallmongerRoomAuditedFloor)
+                {
+                    bossPresentationWallmongerRoomAuditedFloor = auditFloor;
+                    BossPresentationWallmongerRoomLogBoth("audit-skip floor=" + auditFloor
+                        + " targetFloor=" + BossPresentationWallmongerRoomTargetFloor);
+                }
+                yield return null;
+                continue;
+            }
             BossRoomFingerprint fp;
             string auditHow;
             RoomHandler audited = RealPlayBossRoomEntry.AuditFloor(bossPresentationWallmongerRoomPinned, out fp, out auditHow);
@@ -266,8 +282,15 @@ public sealed partial class RealPlayProbe
                 bossPresentationWallmongerRoomFingerprint = fp;
                 bossPresentationWallmongerRoomAuditHow = auditHow;
                 bossPresentationWallmongerRoomAudited = 1;
-                bossPresentationWallmongerRoomFingerprintEqual = 1;
-                Log("WALLMONGER-ROOM audit " + auditHow);
+                // FIX7-3: compare, do not assume. The generated room must be the pinned room by name.
+                string generatedName = null;
+                try { generatedName = audited.GetRoomName(); } catch (Exception) { generatedName = null; }
+                bossPresentationWallmongerRoomFingerprintEqual =
+                    generatedName != null && bossPresentationWallmongerRoomPinned != null
+                    && string.Equals(generatedName, bossPresentationWallmongerRoomPinned.name)? 1 : 0;
+                BossPresentationWallmongerRoomLogBoth("audit floor=" + auditFloor + " generated=" + generatedName
+                    + " pinned=" + (bossPresentationWallmongerRoomPinned == null ? "<none>" : bossPresentationWallmongerRoomPinned.name)
+                    + " fingerprintEqual=" + bossPresentationWallmongerRoomFingerprintEqual);
                 break;
             }
             if (Time.realtimeSinceStartup - bossPresentationWallmongerRoomStarted > 300f)
@@ -289,9 +312,21 @@ public sealed partial class RealPlayProbe
         }
         else
         {
+            // FIX7-4: B never saw A's plan because each role writes its own output directory, so B was
+            // doomed to INVALID(fixture:room-plan-missing). The plan now comes from the same per-cycle
+            // room-plan artifact the fingerprint exchange already produces (A publishes, B adopts).
+            string ownPlan = Path.Combine(output, "room-plan.json");
+            string peerPlan = Path.Combine(Path.Combine(Path.GetDirectoryName(output), "A"), "room-plan.json");
             float waitStarted = Time.realtimeSinceStartup;
-            while (!File.Exists(Path.Combine(output, "room-plan.json")))
+            while (!File.Exists(ownPlan))
             {
+                if (File.Exists(peerPlan))
+                {
+                    File.Copy(peerPlan, ownPlan, true);
+                    bossPresentationWallmongerRoomPlanSource = "peer";
+                    BossPresentationWallmongerRoomLogBoth("room-plan copied from peer " + peerPlan);
+                    break;
+                }
                 if (Time.realtimeSinceStartup - waitStarted > 120f)
                 {
                     BossPresentationWallmongerRoomFail("INVALID(fixture:room-plan-missing)");
@@ -299,14 +334,14 @@ public sealed partial class RealPlayProbe
                 }
                 yield return null;
             }
+            if (File.Exists(ownPlan)) bossPresentationWallmongerRoomPlanSource = "peer";
             string detail;
             if (!RealPlayBossRoomEntry.Adopt(bossPresentationWallmongerRoomFingerprint, output, out detail))
             {
                 BossPresentationWallmongerRoomFail("INVALID(boss-assembly:room-plan-adopt-failed:" + detail + ")");
                 yield break;
             }
-            bossPresentationWallmongerRoomFingerprintEqual = 1;
-            Log("WALLMONGER-ROOM plan adopted " + detail);
+            BossPresentationWallmongerRoomLogBoth("plan adopted source=" + bossPresentationWallmongerRoomPlanSource + " " + detail);
         }
 
         // ③ 门口集结 → 产品集合握手 → 进房（全程不传进 boss 房）。
@@ -550,6 +585,7 @@ public sealed partial class RealPlayProbe
                 "role", role,
                 "cameraView", BossPresentationWallmongerRoomCameraView,
                 "cameraRows", bossPresentationWallmongerRoomCameraRows,
+                "roomPlanSource", bossPresentationWallmongerRoomPlanSource,
                 "screenshots", "screenshots/<phase>.png (gather-done/intro-start/intro-end/combat/death)",
                 "targetFloor", BossPresentationWallmongerRoomTargetFloor,
                 // Whitelist trace (Lead FIX4): the FULLRUN egress precondition is bypassed only in pilot
