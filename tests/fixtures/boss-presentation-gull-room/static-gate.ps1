@@ -83,6 +83,25 @@ Check 'wrapper-receipt-carries-transport-verdict' ($wrapper.Contains('transportV
 Check 'wrapper-preview-waiver-policy' ($wrapper.Contains('SaveProtectionWaived=true (fixture policy, ammoconda-aligned)')) 'preview/trace states the fixture save waiver policy'
 Check 'transport-judgement-present' (Test-Path -LiteralPath (Join-Path $fixtureDir 'transport-judgement.ps1')) 'fixture-local judgement exists'
 Check 'transport-controls-present' (Test-Path -LiteralPath (Join-Path $fixtureDir 'transport-gate.ps1')) 'offline positive/negative controls exist'
+# #80: the field-derived presentation predicate must actually reject explicit phase/gauge gaps.
+# Extract the predicate from the wrapper (single source of truth) and drive it with synthetic receipts.
+$runText = Get-Content -LiteralPath (Join-Path $fixtureDir 'run.ps1') -Raw
+$predicateMatch = [regex]::Match($runText, '(?sm)^function Test-GullFieldObserved\(\$receipt\) \{.*?^\}$')
+Check 'presentation-predicate-extractable' ($predicateMatch.Success) 'Test-GullFieldObserved is a top-level function in run.ps1'
+if ($predicateMatch.Success) {
+    Invoke-Expression $predicateMatch.Value
+    function New-GullSample([string]$n1, [string]$n2, [string]$n3, [string]$n4, [string]$n5, [int]$seconds) {
+        return [pscustomobject]@{ observation = [pscustomobject]@{ observedSeconds = $seconds; N1 = $n1; N2 = $n2; N3 = $n3; N4 = $n4; N5 = $n5 } }
+    }
+    $transitionRow = 'sampled(transition): native=none(GatlingGullIntroDoer has no phase transition; ticket cell N/A)'
+    $allMeasured = New-GullSample 'sampled(intro): x' 'sampled(combat): x' $transitionRow 'sampled(death): x' 'sampled(retirement): x' 47
+    $phaseAbsent = New-GullSample 'sampled(intro): x' 'sampled(combat): x' $transitionRow 'unobserved(phase-absent:retirement-not-reached)' 'sampled(retirement): x' 47
+    $gaugeMissing = New-GullSample 'unobserved(gauge-missing:introHeight)' 'sampled(combat): x' $transitionRow 'sampled(death): x' 'sampled(retirement): x' 47
+    Check 'presentation-accepts-measured' ((Test-GullFieldObserved $allMeasured) -eq $true) 'all five rows measured => presentation true'
+    Check 'presentation-rejects-phase-absent' ((Test-GullFieldObserved $phaseAbsent) -eq $false) 'a row starting with unobserved(phase-absent: must reject'
+    Check 'presentation-rejects-gauge-missing' ((Test-GullFieldObserved $gaugeMissing) -eq $false) 'a row starting with unobserved(gauge-missing: must reject'
+}
+
 Check 'room-variant-matcher-gate-present' ((Test-Path -LiteralPath (Join-Path $fixtureDir 'room-variant-gate.ps1')) -and (Test-Path -LiteralPath (Join-Path $fixtureDir 'room-variant-tests.cs.txt'))) 'offline room-variant matcher gate (6 positive + 1 negative control) exists'
 # 4) driver must stay observation-only: default INCOMPLETE and no PASS branch
 Check 'observer-defaults-incomplete' ($observer.Contains('INCOMPLETE(read-only-sample-only)') -and -not $observer.Contains('status = "PASS"')) 'no auto PASS'

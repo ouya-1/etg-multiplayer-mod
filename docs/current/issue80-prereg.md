@@ -839,3 +839,7 @@ Lead 的 7 条 gate 要求原生证据只能来自"自建 `tests/fixtures/boss-p
 - **plan 三字段**（每次送签必给）：当前 PREREG `836 行 / 82,298 B / cd6ce6dd…`（本批追加 §11.11-E 后会变，以送签包为准）。
 - **两种重叠必须分写**：`overlapFiles = git diff --name-only <base>..HEAD -- <文件>`（base 已= main 时**恒空**）；`oldBaseOverlap = git diff --name-only <旧 base>..<新 base> -- <文件>`（历史重叠，本批 9/9）。两者数都对但口径不同，台账不得只写一个。
 - **patch 差异说明模板**：`66249525/31,966 B/9 文件` 是相对 **epoch48 `ac4ed4a2`** 的增量；`105739c9/16,308 B/6 文件` 是相对 **新 main `a5db317b`** 的净增量（+93/−11）；差额不是丢失改动，而是其中 3 个文件随 `17be3673` 已入 main（逐字节相同）。
+
+**F. 送签补充（minos 2026-10-25 二次要求）**
+- 判据变更的**受影响方**已登记进 `docs/current/baseline-red-gates.md`「判据变更登记」段：历史收据（GO-80d/e/f/g/h/j）、把 `INCOMPLETE(native-transport-or-runner)` 当产品失败的下游判断、把 `presentation=false` 读成「客机没入场」的结论。
+- 新判据的离线正控 token（`static-gate.ps1`）：`presentation-predicate-extractable` / `presentation-accepts-measured` / `presentation-rejects-phase-absent` / `presentation-rejects-gauge-missing`；`static-gate` 现为 `checks=51`、`literal=52`。
