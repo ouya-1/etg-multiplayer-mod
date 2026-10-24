@@ -21,8 +21,8 @@
 | `tests/test_boss_parts_wire.ps1` | PASS | 68 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 | 否（离线门） | green |
 | `tests/test_boss_death_diagnostics.ps1` | PASS | 9 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 | 否（离线门） | green |
 | `tests/fixtures/boss-presentation-gull-room/static-gate.ps1` | FAIL → PASS | — | `6edfdf59; main` | `628f0520`（epoch44；#80 本轮引入） | `6edfdf59`（epoch45；#80 修复） | `STALE-GATE(static-gate@628f0520)` | fixed | 是（#80 真实路径 static-gate） | introduced-then-fixed |
-| `tests/check-fixture-launcher-binding.ps1` | PASS | 60 | `597c962; lane-local` | `0a486bb`（#320 preflight/argv 缺 `RoutePlan`） | `597c962`（#320） | #320 自查；判据 `ARGV_FLAG_SET_EQ_EXPECTED`（字面 param 集合）+ `ARGV_FLAGS_DECLARED_IN_PARAM` + `PREFLIGHT_HAS_ROUTE_PLAN` | lane-local fixed | 是（9 个 fixture 静态+compile-preflight；`launchRequested=false`） | gate-new |
-| `tests/check-fixture-conformance.ps1` | PASS | 45（9×5；assertions 54） | `a5f7def; lane-local` | `300d080`（#320 夹具形状/route/save 分散） | `a5f7def`（#320） | #320 九行表；判据 compile/precheck/launch/keyset/argv | lane-local fixed | 是（9 行全 PASS，compile-preflight；`launchRequested=false`） | gate-new |
+| `tests/check-fixture-launcher-binding.ps1` | PASS | 60 | `7208ddb; lane-local` | `0a486bb`（#320 preflight/argv 缺 `RoutePlan`） | `7208ddb`（#320） | #320 自查；`ARGV_FLAG_SET_EQ_EXPECTED`（param 集合，`HostSaveDirectory` 为显式不转发例外）+ `ARGV_FLAGS_DECLARED_IN_PARAM` + `PREFLIGHT_HAS_ROUTE_PLAN` | lane-local fixed | 是（9 个 fixture 静态+compile-preflight；`launchRequested=false`） | gate-new |
+| `tests/check-fixture-conformance.ps1` | PASS | 45（9×5；assertions 63） | `7208ddb; lane-local` | `300d080`（#320 夹具形状/route/save 分散） | `7208ddb`（#320） | #320 九行表；判据 compile/precheck/launch/keyset/argv；`freshHost` 列（gull=true，其余=false）；`-ExpectedSources 133` | lane-local fixed | 是（9 行全 PASS，compile-preflight；`launchRequested=false`） | gate-new |
 | `go_precheck`（带 route wrapper） | PASS | — | `epoch45+; main` | — | — | #320 起真跑 | green | 是（epoch 45+ 起） | green |
 | `Assert-ProbeLaunchMode`（三 true） | PASS | — | `epoch45+; main` | — | — | #320 起真跑 | green | 是（epoch 45+ 起） | green |
 
@@ -33,6 +33,8 @@
 
 - **conformance 列口径**：`launch` 是 `Assert-ProbeLaunchMode` 的 predicate self-test（字面 three-true）× 夹具 `SaveProtectionWaived=$true`，不是原生 launch 证据；`compile` 已从硬编码 133 改为 `COMPILE_ONLY_SOURCES=\d+` + `-ExpectedSources 133` 参数比对。
 - **#320 负控原始行**：`beholster PASS PASS FAIL PASS PASS`，`EXIT=1`（临时改回旧 `SaveProtectionWaived = ($config.route.saveAdvance -eq $true)`）；证据文本也写入 PREREG §23。
+- **FreshHost 期望**：`gull=true`；template/gorgun/ammoconda/beholster/bulletking/dragun/highpriest/treadnaught=`false`；conformance 表直接打印 `freshHost`，`FRESH_HOST_DECLARED` + `FRESH_HOST_EXPECTED` 双断言。
+- **compile 源数**：九行均期望 `133`；`-ExpectedSources 133` 显式传入，门内用 `COMPILE_ONLY_SOURCES=(\d+)` 解析后比对。
 
 - **干净 main b89bcddd 复扫（2026-10-25T06:25）**：`test_boss_presentation_fixture` FAIL/27、`test_boss_intro_minimap` compile FAIL、`test_boss_children_retirement` compile FAIL、`test_boss_statue_identity` extraction FAIL、`test_pedestal` main FAIL（lane `e48cd1c` 修）；无新增红门。
 
