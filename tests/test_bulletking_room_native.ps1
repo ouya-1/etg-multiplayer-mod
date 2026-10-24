@@ -24,6 +24,8 @@ Assert (Test-Path -LiteralPath $runPath) 'run.ps1 exists'
 Assert (Test-Path -LiteralPath $observerPath) 'fixture-local observer exists'
 Assert (Test-Path -LiteralPath $configPath) 'fixture.json exists'
 Assert (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'analyze_bulletking_receipts.py')) 'receipt analyzer exists'
+$analyzerText = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'analyze_bulletking_receipts.py') -Raw
+Assert ($analyzerText.Contains('UNCOVERED(product-gap:client-boss-intro-gull-only)')) 'analyzer stamps the Gull-only intro gap as UNCOVERED (Lead ruling, PREREG 4.0.1)'
 
 $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
 
