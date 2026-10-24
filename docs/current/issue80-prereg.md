@@ -513,6 +513,14 @@ Lead 的 7 条 gate 要求原生证据只能来自"自建 `tests/fixtures/boss-p
 现有 `tests/RealPlayBossPresentationGull.cs` 是 **arena 夹具**（`tests/RealPlayBossPresentationGull.cs:1155` 直呼
 `AIActor.Spawn`），因此它的原生收据**不计入** 7 条 gate；本票的原生窗必须换到合规夹具。
 
+> **结论（本票 a1 阶段遗留的最重要一条，2026-10-25 由 sisyphus 要求固化）**：旧 arena 夹具挑的是 **ENTRANCE 房**
+> 做替身——它没有 boss 触发区、也没有 boss 门，所以"显式 `TriggerSequence`（arena 无 boss 触发区）"那套
+> instrumented 只能算内测，**不能**当作"真实房间入场"的证据。真实 `GatlingGullRoom05` 是标准 `FLOOR_BOSS` 房，
+> 双方经 boss 门进入：`tests/RealPlayBossRoomEntry.cs:394-405` 的 `BossDoor()` 只认
+> `BOSS_DOOR_ONLY_UNSEALS`/`FINAL_BOSS_DOOR`；`tests/fixtures/five-floor-repro/success-238/A/realplay.log.txt:1`
+> 有原生 `COMBAT-WALK-WARP room=GatlingGullRoom05` 的进出记录；`tests/RealPlayBossGullObservation.cs:200` 本身
+> 就挂在 `AssembleBossDoor` 前后的原生流程里。⇒ 合规窗口必须走真实房间 + boss 门集合路线。
+
 ### 10.1 身份证据（BossGuid / ExpectedRoomName）
 
 - **BossGuid = `ec6b674e0acd4553b47ee94493d66422`**
@@ -571,17 +579,19 @@ Lead 的 7 条 gate 要求原生证据只能来自"自建 `tests/fixtures/boss-p
   建合规 fixture → 非判定窗口钉身份 → 判定窗口（`cameraView=room`，落地 + 群鸦退场两张图）→ 证据回执。
 - **冻结期一律不开窗**：本段的夹具与门都在离线完成，没有启动游戏、没有写部署目录。
 
-### 10.4 本段实测（epoch 14 base `0bc7056`，离线）
+### 10.4 本段实测（epoch 16 base `dcfb193`，离线）
 
 | 门 | 命令 | 结果 |
 | --- | --- | --- |
 | 合规静态门 | `pwsh -File tests/fixtures/boss-presentation-gull-room/static-gate.ps1` | `status=PASS checks=28 failures=[]`；routePlan sha256 `899e748a82d32d1b10dc8564244f698357b0b915fecb0b9986e940351f75da3f` |
 | 共享校验器自检 | `pwsh -File tests/test_boss_route_plan.ps1` | `SUMMARY pass=16 fail=0` |
-| 候选编译（G1'） | gate worktree `build_and_run.ps1 -BuildOnly` | `BUILD_EXIT=0`、`BUILD-OK NOT-DEPLOYED`、0 error CS、72 warning CS、DLL `d9a84da456f1f85823f60422d97fe128734b0f1324b23532300e93723019583a` / 4,451,840 B、src 352 |
-| CompileOnly 真门 | `tests/run_real_play_probe.ps1 -CompileOnly -BossPresentationFixtureSource <gull fixture>` | `COMPILE_ONLY_SOURCES=133`、`COMPILE_ONLY_FIXTURE_INCLUDED=True`、`cscExit=0`、0 error CS |
+| 候选编译（G1'） | gate worktree `build_and_run.ps1 -BuildOnly`（绑定候选 HEAD `b71ebc3`） | `BUILD_EXIT=0`、`BUILD-OK NOT-DEPLOYED`、0 error CS、72 warning CS、DLL `166469ac81bd568e8dbae4fce5be740a6e03d210033a9462336f318e331b0581` / 4,451,840 B、src 352 |
+| CompileOnly 真门 | `tests/run_real_play_probe.ps1 -CompileOnly -BossPresentationFixtureSource <gull fixture>`（绑定候选 HEAD `b71ebc3`） | `COMPILE_ONLY_SOURCES=133`、`COMPILE_ONLY_FIXTURE_INCLUDED=True`、`cscExit=0`、0 error CS |
 | arena 票级门 | `tests/test_bossintro_gull_native.ps1 -ValidateOnly` | `status=VALIDATED_NOT_RUN`（离线身份校验通过，未跑原生） |
 | 分析器自检 | `python tests/analyze_gull_presentation.py --self-test` | `SELFTEST-PASS positives=2 negatives=17` |
 
+- **G1' 绑定声明**：候选编译与 CompileOnly 都绑定候选 HEAD `b71ebc3` 的 tests 树；此后若只追加 docs 提交，
+  必须 `git diff b71ebc3..HEAD -- src tests` 为空，上述读数才继续有效（本段提交前已用该命令自检）。
 - observer 行为：**只读**采样（`GatlingGullIntroDoer` 相位/羽毛期望数/VFX+debris 身份/动画器与影子/枪、`GatlingGullOutroDoer`
   的 `CrowVFX`+`m_extantCrows`），有界 240 s，失败只记一次；`status` 固定 `INCOMPLETE(read-only-sample-only)`，
   **不写 PASS、不触发入场/退场、不直呼 `AIActor.Spawn`、不 warp、不跑楼层推进**（静态门逐条断言）。
