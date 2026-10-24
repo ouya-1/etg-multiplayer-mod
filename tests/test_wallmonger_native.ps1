@@ -125,7 +125,7 @@ if ($ValidateOnly) {
         fullrunAssertBypassed = [bool]($driverText.Contains('fullrunAssertBypassed'))
         targetFloor = $TargetFloor; targetFloorArg = [bool]($driverText.Contains('-etgm-boss-room-entry-target-floor'))
         skippedNotTargetFloor = [bool]($driverText.Contains('not-target-floor'))
-        cameraView = $CameraView; bossRoomHint = $BossRoomHint; pilotMode = $(if ($NoArm) { 'baseline' } else { $PilotMode }); passiveBaseline = [bool]$NoArm; pilotMode = $PilotMode; roomPlanSourcePeer = [bool]($driverText.Contains('"peer"'));
+        cameraView = $CameraView; bossRoomHint = $BossRoomHint; pilotMode = $(if ($NoArm) { 'baseline' } else { $PilotMode }); passiveBaseline = [bool]$NoArm; roomPlanSourcePeer = [bool]($driverText.Contains('"peer"'));
         bossRoomEntry = $BossRoomEntry; startFloor = $StartFloor; outCreated = 'no'; argvPreview = $argvPreview; pilotLayout = $pilotLayout; modeConflict = [bool]($argvPreview -contains '-etgm-floor-progression' -and -not $BossRoomEntry); dualModeAllowed = [bool]($BossRoomEntry -and ($argvPreview -contains '-etgm-floor-progression')); authorizationDelegated = $true
         authorizationFlags = [ordered]@{ LaunchGame = $true; UserAuthorizedLive = $true; SaveProtectionWaived = $true }
         registration = $registrationChecks; registrationFailed = @($registrationFailed)
