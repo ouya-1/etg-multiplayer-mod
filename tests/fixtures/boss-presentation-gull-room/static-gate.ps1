@@ -3,7 +3,9 @@
 # Reads the fixture + wrapper + observer only; never launches the game, never writes build output.
 param(
     [string]$Root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path,
-    [string]$Out = ''
+    [string]$Out = '',
+    # #316: 产品侧「五处不动」不变量断言的基准提交（本票 base；只增不改的块的逐块 sha 比对）。
+    [string]$ProductBase = '996fe34c'
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $Root 'tests/ProbeBossRoutePlan.ps1')
@@ -100,9 +102,159 @@ if ($predicateMatch.Success) {
     Check 'presentation-accepts-measured' ((Test-GullFieldObserved $allMeasured) -eq $true) 'all five rows measured => presentation true'
     Check 'presentation-rejects-phase-absent' ((Test-GullFieldObserved $phaseAbsent) -eq $false) 'a row starting with unobserved(phase-absent: must reject'
     Check 'presentation-rejects-gauge-missing' ((Test-GullFieldObserved $gaugeMissing) -eq $false) 'a row starting with unobserved(gauge-missing: must reject'
+    # #316: 新分支各配一条正例 + 一条负例（每条都能独立变红）。
+    $replicaRow = 'sampled(intro): phases=0..14 gaugeTarget=replicaTable (from fields) replicaTable=1 (count) replicaTableHit=1 (hit) replicaTableFields=15 (count|ids|sprite|renderer)'
+    $doerRow = 'sampled(intro): phases=0..14 gaugeTarget=doer (from fields) replicaTable=0 (count) replicaTableHit=0 (hit) replicaTableFields=3 (count|ids)'
+    $invalidRow = 'sampled(intro): x gaugeTarget=replicaTable replicaTableFields=INVALID(field:unknown)'
+    $missingRow = 'sampled(intro): x gaugeTarget=MISSING (from fields) replicaTable=-1 (count)'
+    $acceptReplica = New-GullSample $replicaRow 'sampled(combat): x' $transitionRow 'sampled(death): x' 'sampled(retirement): x' 47
+    $acceptDoer = New-GullSample $doerRow 'sampled(combat): x' $transitionRow 'sampled(death): x' 'sampled(retirement): x' 47
+    $rejectInvalid = New-GullSample $invalidRow 'sampled(combat): x' $transitionRow 'sampled(death): x' 'sampled(retirement): x' 47
+    $rejectTargetMissing = New-GullSample $missingRow 'sampled(combat): x' $transitionRow 'sampled(death): x' 'sampled(retirement): x' 47
+    Check 'presentation-accepts-replica-table' ((Test-GullFieldObserved $acceptReplica) -eq $true) 'N1 with gaugeTarget=replicaTable + replicaTableFields=15 => presentation true (positive control)'
+    Check 'presentation-accepts-gauge-target-doer' ((Test-GullFieldObserved $acceptDoer) -eq $true) 'host N1 gaugeTarget=doer + replicaTable=0 => true (empty table is a real reading, not a rejection)'
+    Check 'presentation-rejects-replica-fields-invalid' ((Test-GullFieldObserved $rejectInvalid) -eq $false) 'replicaTableFields=INVALID(field:unknown) must reject'
+    Check 'presentation-rejects-gauge-target-missing' ((Test-GullFieldObserved $rejectTargetMissing) -eq $false) 'gaugeTarget=MISSING must reject even without an unobserved(...) prefix'
+}
+
+# #316/minos：身高口径对称判定从 wrapper 现场抽取后用合成收据驱动（正例 + 两条负例，各自可独立失败）。
+$heightSourceMatch = [regex]::Match($runText, '(?sm)^function Get-GullHeightSourceText\(\$receipt\) \{.*?^\}$')
+$heightVerdictMatch = [regex]::Match($runText, '(?sm)^function Test-GullHeightSourceSymmetric\(\$receiptA, \$receiptB\) \{.*?^\}$')
+Check 'height-source-predicate-extractable' ($heightSourceMatch.Success -and $heightVerdictMatch.Success) 'both height-source helpers are top-level functions in run.ps1'
+if ($heightSourceMatch.Success -and $heightVerdictMatch.Success) {
+    Invoke-Expression $heightSourceMatch.Value
+    Invoke-Expression $heightVerdictMatch.Value
+    function New-GullHeightSample([string]$n1) {
+        return [pscustomobject]@{ observation = [pscustomobject]@{
+            observedSeconds = 47
+            N1 = $n1
+            N2 = 'sampled(combat): x'
+            N3 = 'sampled(transition): native=none(GatlingGullIntroDoer has no phase transition; ticket cell N/A)'
+            N4 = 'sampled(death): x'
+            N5 = 'sampled(retirement): x' } }
+    }
+    $hsHost = New-GullHeightSample 'sampled(intro): introHeight=48 heightSource=gullAnimator.GetBounds'
+    $hsClient = New-GullHeightSample 'sampled(intro): introHeight=48 heightSource=replicaTable.GetBounds'
+    $hsField = New-GullHeightSample 'sampled(intro): introHeight=48 heightSource=gullDoer.boundsField'
+    $hsMissing = New-GullHeightSample 'sampled(intro): introHeight=-1 heightSource=MISSING(introHeight)'
+    Check 'height-source-symmetric' ((Test-GullHeightSourceSymmetric $hsHost $hsClient) -eq 'same-source') 'both ends derive from .GetBounds => judgeable'
+    Check 'height-source-mismatch-negative' ((Test-GullHeightSourceSymmetric $hsHost $hsField) -eq 'unobserved(gauge-method-mismatch:introHeight)') 'a non-GetBounds source => gauge-method-mismatch'
+    Check 'height-source-incomplete-negative' ((Test-GullHeightSourceSymmetric $hsHost $hsMissing) -eq 'incomplete') 'an unreachable end is incomplete, not mismatch'
 }
 
 Check 'room-variant-matcher-gate-present' ((Test-Path -LiteralPath (Join-Path $fixtureDir 'room-variant-gate.ps1')) -and (Test-Path -LiteralPath (Join-Path $fixtureDir 'room-variant-tests.cs.txt'))) 'offline room-variant matcher gate (6 positive + 1 negative control) exists'
+# #316: 驱动不得再用陈旧类型名 / 私表反射（旧实现找的类型名在产品里不存在，Instance 也不是 property）。
+# 负控：把陈旧字面量注入副本后，同一断言必须为假 —— 证明这条 token 真能变红。
+function Test-GullDriverFreshTypeName([string]$text) {
+    if ([string]::IsNullOrEmpty($text)) { return $false }
+    return (-not $text.Contains('EtgMultiplayerBosses')) -and $text.Contains('"EtgMultiplayerPlugin"') -and $text.Contains('GetField("Instance"')
+}
+Check 'driver-no-stale-type-name' (Test-GullDriverFreshTypeName $observer) 'driver resolves EtgMultiplayerPlugin.Instance as a static field'
+Check 'driver-no-stale-type-name-negative-control' (-not (Test-GullDriverFreshTypeName ($observer + [string][char]10 + '// EtgMultiplayerBosses'))) 'injecting the stale literal turns the same token false (negative control)'
+# #316/minos 收紧：正文（注释除外）**完全不出现**私表标识符，并且 GetField/GetFields 都不得取私表。
+function Get-GullDriverCode([string]$text) {
+    if ([string]::IsNullOrEmpty($text)) { return '' }
+    $lines = $text.Split([char[]]@([char]13, [char]10), [StringSplitOptions]::RemoveEmptyEntries)
+    $kept = @()
+    foreach ($line in $lines) { if (-not $line.TrimStart().StartsWith('//')) { $kept += $line } }
+    return ($kept -join [string][char]10)
+}
+function Test-GullNoPrivateTable([string]$code) {
+    if ([string]::IsNullOrEmpty($code)) { return $false }
+    $hits = @('bossIntroSprites', 'bossIntroGuns' | Where-Object { $code.Contains($_) })
+    $reflection = [regex]::Matches($code, 'GetFields?\s*\(\s*"(bossIntroSprites|bossIntroGuns)"').Count
+    return ($hits.Count -eq 0 -and $reflection -eq 0)
+}
+$driverCode = Get-GullDriverCode $observer
+Check 'driver-no-private-table-reflection' (Test-GullNoPrivateTable $driverCode) ('正文（注释除外）不含私表标识符、也不含 GetField(s) 取私表；codeBytes=' + $driverCode.Length)
+$mutatedDriver = $driverCode + [string][char]10 + 'FieldInfo f = type.GetField("bossIntroSprites", BindingFlags.Instance | BindingFlags.NonPublic);' + [string][char]10 + 'FieldInfo[] all = type.GetFields();' + [string][char]10
+Check 'driver-no-private-table-reflection-negative-control' (-not (Test-GullNoPrivateTable $mutatedDriver)) 'injecting the private-table identifier or GetFields() turns the same token red'
+Check 'driver-window-threshold-from-fixture' ($observer.Contains('GatlingGullIdentity.observationSeconds') -and -not ($observer -match 'WindowFull\([^)]*240')) 'budget comes from the fixture identity (observationSeconds), never a literal in WindowFull'
+Check 'driver-height-source-getbounds' ($observer.Contains('gullAnimator.GetBounds') -and $observer.Contains('replicaTable.GetBounds') -and $observer.Contains('gauge-method-mismatch:introHeight')) 'both ends label <member>.GetBounds and the method-mismatch marker exists'
+
+# #316: 产品侧「五处不动」= 机械断言：base 与 HEAD 逐块 bytes + sha256 必须完全相同（行尾归一化为 LF 后比较）。
+$productPath = Join-Path $root 'src/EtgMultiplayerBosses.cs'
+$productHeadText = if (Test-Path -LiteralPath $productPath) { [IO.File]::ReadAllText($productPath) } else { '' }
+$productBaseText = ''
+try {
+    $baseRevPath = $ProductBase + ':src/EtgMultiplayerBosses.cs'
+    $baseLines = & git -C $root show $baseRevPath
+    if ($null -ne $baseLines) { $productBaseText = [string]::Join([string][char]10, [string[]]$baseLines) }
+} catch { $productBaseText = '' }
+Check 'product-base-available' ($productBaseText.Length -gt 0 -and $productHeadText.Length -gt 0) ('base=' + $ProductBase + ' headBytes=' + $productHeadText.Length)
+function ConvertTo-GullLf([string]$text) {
+    if ([string]::IsNullOrEmpty($text)) { return '' }
+    return $text.Replace(([string][char]13 + [string][char]10), [string][char]10)
+}
+function Get-GullBlock([string]$text, [string]$startAnchor, [string]$endAnchor) {
+    $lf = ConvertTo-GullLf $text
+    $i = $lf.IndexOf($startAnchor, [StringComparison]::Ordinal)
+    if ($i -lt 0) { return $null }
+    $j = $lf.IndexOf($endAnchor, $i, [StringComparison]::Ordinal)
+    if ($j -lt 0) { return $null }
+    return $lf.Substring($i, $j - $i + $endAnchor.Length)
+}
+function Get-GullSha([string]$text) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes($text)
+        return (($sha.ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') }) -join '')
+    } finally { $sha.Dispose() }
+}
+$productBlocks = @(
+    @{ name = 'product-block-declarations'; start = 'private readonly Dictionary<int, tk2dSprite> bossIntroSprites'; end = 'private readonly Dictionary<int, tk2dSprite> bossIntroGuns = new Dictionary<int, tk2dSprite>();' }
+    @{ name = 'product-block-sprite-write'; start = 'if (!bossIntroSprites.TryGetValue(frame.id, out sprite) || sprite == null)'; end = 'sprite.renderer.enabled = (frame.flags & 16) != 0;' }
+    @{ name = 'product-block-gun-write'; start = 'if ((frame.flags & 32) != 0 && (!bossIntroGuns.TryGetValue(frame.id, out gun) || gun == null))'; end = 'gun.UpdateZDepth();' }
+    @{ name = 'product-block-recycle'; start = 'if (bossIntroSprites.Count > 0)'; end = 'if (!extant.Contains(introIds[i])) DestroyBossIntroActors(introIds[i]);' }
+    @{ name = 'product-block-destroy'; start = 'private void DestroyBossIntroActors(int id)'; end = 'FinishGullIntroPresentation(id);' }
+    @{ name = 'product-block-clear-all'; start = 'foreach (int id in new List<int>(bossIntroSprites.Keys)) DestroyBossIntroActors(id);'; end = 'foreach (int id in new List<int>(bossIntroSprites.Keys)) DestroyBossIntroActors(id);' }
+    @{ name = 'product-block-draw-gate'; start = 'private static BossIntroDrawState SelectBossIntroDrawState(byte flags)'; end = 'state.recordMissing = running && !material;' }
+    @{ name = 'product-block-shadow-write'; start = 'shadow.renderer.enabled = (frame.flags & 64) != 0;'; end = 'shadow.UpdateZDepth();' }
+    @{ name = 'product-block-intro-on'; start = '+ " introSpr=" + (introSprite == null ? -1 : introSprite.spriteId)'; end = '+ " introOn=" + (introSprite == null || introSprite.renderer == null ? -1 : (introSprite.renderer.enabled ? 1 : 0))' }
+)
+foreach ($block in $productBlocks) {
+    $baseBlock = Get-GullBlock $productBaseText $block.start $block.end
+    $headBlock = Get-GullBlock $productHeadText $block.start $block.end
+    $baseSha = if ($null -eq $baseBlock) { 'MISSING' } else { Get-GullSha $baseBlock }
+    $headSha = if ($null -eq $headBlock) { 'MISSING' } else { Get-GullSha $headBlock }
+    $headBytes = if ($null -eq $headBlock) { -1 } else { [Text.Encoding]::UTF8.GetByteCount($headBlock) }
+    $same = ($null -ne $baseBlock -and $null -ne $headBlock -and $baseBlock.Length -eq $headBlock.Length -and $baseSha -eq $headSha)
+    Check $block.name $same ('bytes=' + $headBytes + ' sha256=' + $headSha + ' baseSha256=' + $baseSha)
+}
+
+# #316: 每帧路径不得分配：per-frame 方法体内不得出现 new int[ / ToArray / ToList / foreach；
+# SnapshotBossIntroTable 是唯一允许 new int[ 的方法（低频、驱动侧 <=1 Hz）。
+function Get-GullMethodBody([string]$text, [string]$signature) {
+    $lf = ConvertTo-GullLf $text
+    $i = $lf.IndexOf($signature, [StringComparison]::Ordinal)
+    if ($i -lt 0) { return $null }
+    $close = [string][char]10 + '        }'
+    $j = $lf.IndexOf($close, $i, [StringComparison]::Ordinal)
+    if ($j -lt 0) { return $null }
+    return $lf.Substring($i, $j - $i + $close.Length)
+}
+$perFrameMethods = @(
+    'private int SnapshotBossIntroCount()',
+    'private BossIntroSpriteSnapshot SnapshotBossIntroSprite(int id)',
+    'private BossIntroSpriteSnapshot SnapshotBossIntroSpriteForActor(AIActor actor)',
+    'private BossIntroSpriteSnapshot SnapshotBossIntroGunForActor(AIActor actor)',
+    'private int SnapshotBossIntroIdForActor(AIActor actor)',
+    'private static BossIntroSpriteSnapshot EmptyBossIntroSnapshot()',
+    'private static BossIntroSpriteSnapshot FillBossIntroSnapshot('
+)
+$perFrameOffenders = @()
+foreach ($signature in $perFrameMethods) {
+    $body = Get-GullMethodBody $productHeadText $signature
+    if ($null -eq $body) { $perFrameOffenders += ($signature + ':missing'); continue }
+    foreach ($forbidden in @('new int[', 'ToArray', 'ToList', 'foreach')) {
+        if ($body.Contains($forbidden)) { $perFrameOffenders += ($signature + ':' + $forbidden) }
+    }
+}
+Check 'product-readonly-no-allocation' ($perFrameOffenders.Count -eq 0) ($perFrameOffenders -join ',')
+$tableBody = Get-GullMethodBody $productHeadText 'private BossIntroTableSnapshot SnapshotBossIntroTable()'
+$tableAllocs = if ($null -eq $tableBody) { -1 } else { $tableBody.Split([string[]]@('new int['), [StringSplitOptions]::None).Length - 1 }
+$tableClean = ($null -ne $tableBody) -and (-not $tableBody.Contains('ToArray')) -and (-not $tableBody.Contains('ToList')) -and (-not $tableBody.Contains('foreach'))
+Check 'product-table-ids-single-allocation' ($tableAllocs -eq 1 -and $tableClean) ('new int[ count=' + $tableAllocs)
 # 4) driver must stay observation-only: default INCOMPLETE and no PASS branch
 Check 'observer-defaults-incomplete' ($observer.Contains('INCOMPLETE(read-only-sample-only)') -and -not $observer.Contains('status = "PASS"')) 'no auto PASS'
 # GO-80e return: the attach line must be emitted BEFORE the first sample line, else "attached but no

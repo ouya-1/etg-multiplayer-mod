@@ -34,6 +34,18 @@ $end = $driver.IndexOf($endMarker)
 Check 'block-markers' ($begin -ge 0 -and $end -gt $begin) ('begin=' + $begin + ' end=' + $end)
 if ($begin -lt 0 -or $end -le $begin) { throw 'pure-observer markers missing' }
 $block = $driver.Substring($begin, $end - $begin)
+# #316/minos 必修：观察窗阈值必须从**夹具配置**来（gull=240 s / bulletking=120 s），不得在观察器里硬编码。
+$fixtureConfig = Get-Content -LiteralPath (Join-Path $fixtureDir 'fixture.json') -Raw | ConvertFrom-Json
+$fixtureSeconds = 0
+try { $fixtureSeconds = [int]$fixtureConfig.observationSeconds } catch { $fixtureSeconds = 0 }
+Check 'fixture-observation-seconds-present' ($fixtureSeconds -gt 0) ('observationSeconds=' + $fixtureSeconds + ' (from fixture.json)')
+function Test-GullWindowBudgetFromFixture([string]$harnessText) {
+    if ([string]::IsNullOrEmpty($harnessText)) { return $false }
+    if ($harnessText -match '>=\s*240') { return $false }
+    return $harnessText.Contains('string[] args') -and $harnessText.Contains('fixtureSeconds')
+}
+Check 'summary-window-full-budget-from-fixture' (Test-GullWindowBudgetFromFixture ([IO.File]::ReadAllText($harnessPath))) 'no literal >=240; required seconds arrive via argv from fixture.json'
+Check 'summary-window-full-budget-from-fixture-negative-control' (-not (Test-GullWindowBudgetFromFixture (([IO.File]::ReadAllText($harnessPath)) + [string][char]10 + '// threshold observed >= 240' + [string][char]10))) 're-introducing the hardcoded >=240 literal turns the token red'
 $blockCode = (($block -split "`r?`n") | Where-Object { $_ -notmatch '^\s*//' }) -join "`n"
 foreach ($forbidden in @('UnityEngine', 'Dungeonator', 'AIActor', 'MonoBehaviour', 'GameObject')) {
     Check ('block-pure-' + $forbidden) (-not $blockCode.Contains($forbidden)) 'no engine types inside the pure block (comments ignored)'
@@ -63,7 +75,7 @@ Check 'compile' ($compileCode -eq 0) ('exit=' + $compileCode + ' log=' + ($compi
 $runText = ''
 $runCode = -1
 if ($compileCode -eq 0) {
-    $runText = (& $exe 2>&1 | Out-String)
+    $runText = (& $exe $fixtureSeconds 2>&1 | Out-String)
     $runCode = $LASTEXITCODE
 }
 $passLine = ($runText -split "`n" | Where-Object { $_ -match '^OBSERVATION-GATE-(PASS|FAIL)' } | Select-Object -First 1)

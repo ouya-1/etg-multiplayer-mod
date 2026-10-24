@@ -158,8 +158,29 @@ function Test-GullFieldObserved($receipt) {
         $text = [string]$receipt.observation.$name
         if ([string]::IsNullOrWhiteSpace($text)) { return $false }
         if ($text.StartsWith('unobserved(phase-absent:') -or $text.StartsWith('unobserved(gauge-missing:')) { return $false }
+        # #316: 收据层也要拒两种「假实测」——封闭枚举域外值，以及不可达档（表不可达却被写成实测行）。
+        if ($text.Contains('replicaTableFields=INVALID(')) { return $false }
+        if ($text.Contains('gaugeTarget=MISSING')) { return $false }
     }
     return $true
+}
+# #316/minos：身高口径必须两端同源 —— 两端都用 sprite bounds（标签 <member>.GetBounds）。
+# 任一端出现非 GetBounds 来源（如 doer 成员字段）⇒ unobserved(gauge-method-mismatch:introHeight)，不得判 mismatch；
+# 任一端读不到 ⇒ incomplete。本判定**不进** $presentation：height 只作读数，直到一次真窗两端都有同源读数。
+function Get-GullHeightSourceText($receipt) {
+    if ($null -eq $receipt -or $null -eq $receipt.observation) { return '' }
+    $n1 = [string]$receipt.observation.N1
+    $m = [regex]::Match($n1, 'heightSource=([^\s]+)')
+    if (-not $m.Success) { return '' }
+    return $m.Groups[1].Value
+}
+function Test-GullHeightSourceSymmetric($receiptA, $receiptB) {
+    $a = Get-GullHeightSourceText $receiptA
+    $b = Get-GullHeightSourceText $receiptB
+    $missing = 'MISSING(introHeight)'
+    if ([string]::IsNullOrEmpty($a) -or [string]::IsNullOrEmpty($b) -or $a -eq $missing -or $b -eq $missing) { return 'incomplete' }
+    if (-not $a.EndsWith('.GetBounds') -or -not $b.EndsWith('.GetBounds')) { return 'unobserved(gauge-method-mismatch:introHeight)' }
+    return 'same-source'
 }
         $presentation = $transport -and @($receipts.Values | Where-Object { Test-GullFieldObserved $_ }).Count -eq 2
         $status = if ($runnerError) { 'INCOMPLETE(compile-or-runner-error)' } elseif (-not $LaunchGame) { 'COMPILE_OK_NOT_LAUNCHED' } elseif ($transport -and $presentation) { 'NATIVE_OBSERVED_REVIEW_REQUIRED' } elseif ($ObserveOnly) { 'INCOMPLETE(observe-only)' } elseif ($transport) { 'INCOMPLETE(native-presentation-not-implemented)' } else { 'INCOMPLETE(native-transport-or-runner)' }
@@ -170,6 +191,12 @@ function Test-GullFieldObserved($receipt) {
             launchRequested = [bool]$LaunchGame; observeOnly = [bool]$ObserveOnly
             transport = 'native-elevator-direct-boss-room'; normalRoomsCleared = 0
             transportVerdict = $transportVerdict
+            # #316：两端身高口径读数 + 对称判定（只作读数，不参与 presentation）。
+            heightSource = [ordered]@{
+                A = (Get-GullHeightSourceText $receipts.A)
+                B = (Get-GullHeightSourceText $receipts.B)
+                verdict = (Test-GullHeightSourceSymmetric $receipts.A $receipts.B)
+            }
             saveProtectionWaivedPolicy = 'true (fixture policy, ammoconda-aligned)'
             freshHost = if ($null -ne $runnerResult) { $runnerResult.freshHost } else { $null }
             freshClient = if ($null -ne $runnerResult) { $runnerResult.freshClient } else { $null }

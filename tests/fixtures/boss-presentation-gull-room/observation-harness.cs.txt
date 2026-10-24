@@ -32,6 +32,15 @@ public static class GullRoomObservationHarness
         sample.feathersExpected = -1;
         sample.animatorCount = -1;
         sample.crowCount = -1;
+        sample.replicaTableCount = -1;
+        sample.replicaHit = 0;
+        sample.replicaFields = 0;
+        sample.replicaPhase = -1;
+        sample.replicaHeight = -1;
+        sample.replicaAnimatorEnabled = -1;
+        sample.replicaGunActive = -1;
+        sample.replicaMissing = "";
+        sample.replicaAccessor = "bound";
         sample.featherVfx = "-";
         sample.featherDebris = "-";
         sample.gullClip = "-";
@@ -50,6 +59,8 @@ public static class GullRoomObservationHarness
             sample.phaseComplete = phase >= 13;
             sample.feathersExpected = 15;
             sample.animatorCount = 4;
+            sample.replicaTableCount = 0;
+            sample.replicaFields = 3;
             sample.gullAnimatorEnabled = true;
             sample.shadowEnabled = true;
             sample.gunActive = phase >= 4;
@@ -79,8 +90,22 @@ public static class GullRoomObservationHarness
         return acc;
     }
 
-    public static int Main()
+    // #316/minos 必修：观察窗阈值**从夹具配置来** —— observation-gate.ps1 读 fixture.json.observationSeconds
+    // 后经 argv 传入；本文件不得硬编码任何夹具的秒数（gull=240 / bulletking=120 都由配置给）。
+    private static int fixtureSeconds = -1;
+
+    private static int ParseFixtureSeconds(string[] args)
     {
+        if (args == null || args.Length == 0) return -1;
+        int parsed;
+        if (!int.TryParse(args[0], out parsed)) return -1;
+        return parsed;
+    }
+
+    public static int Main(string[] args)
+    {
+        fixtureSeconds = ParseFixtureSeconds(args);
+        int required = fixtureSeconds;
         // ---- minimum synthetic case: one per ticket column N1..N5 ----
         RealPlayProbeStub.GullRoomAccumulator full = FullWindow();
         RealPlayProbeStub.GullRoomFacts facts = full.Snapshot();
@@ -169,13 +194,142 @@ public static class GullRoomObservationHarness
         string sampleLine = RealPlayProbeStub.GullRoomLog.Sample(1, logSample);
         Check("log-first-sample", Has(sampleLine, "GULL-SAMPLE n=1 phase=3")
             && Has(sampleLine, "boss=1") && Has(sampleLine, "gun=1") && Has(sampleLine, "shadow=1"), sampleLine);
-        string summaryLine = RealPlayProbeStub.GullRoomLog.Summary(facts, 102, "flow-complete");
+        string summaryLine = RealPlayProbeStub.GullRoomLog.Summary(facts, 102, "flow-complete", required > 0 ? required : 1);
         Check("log-summary-carries-progress", Has(summaryLine, "observedSeconds=102")
             && Has(summaryLine, "exitReason=flow-complete")
+            && Has(summaryLine, "windowFull=0")
             && Has(summaryLine, "samples=33"), summaryLine);
         Check("log-exit-line",
             RealPlayProbeStub.GullRoomLog.Exit(102, "death-chain", 33) == "GULL-OBSERVER exit observedSeconds=102 exitReason=death-chain samples=33",
             RealPlayProbeStub.GullRoomLog.Exit(102, "death-chain", 33));
+
+        // ---- #316: 三档判据（每个 token 一条正例 + 一条可拒负例；三条可各自独立失败）----
+        Check("gauge-target-missing",
+            RealPlayProbeStub.GullRoomGauge.TargetName(RealPlayProbeStub.GullRoomGauge.Tier(-1, 0, 0)) == "MISSING"
+            && RealPlayProbeStub.GullRoomGauge.TargetName(RealPlayProbeStub.GullRoomGauge.Tier(0, 0, 3)) != "MISSING",
+            "table=-1 => MISSING; table=0 不得为 MISSING");
+        Check("gauge-target-doer",
+            RealPlayProbeStub.GullRoomGauge.TargetName(RealPlayProbeStub.GullRoomGauge.Tier(1, 0, 3)) == "doer"
+            && RealPlayProbeStub.GullRoomGauge.TargetName(RealPlayProbeStub.GullRoomGauge.Tier(0, 0, 3)) == "doer"
+            && RealPlayProbeStub.GullRoomGauge.TargetName(RealPlayProbeStub.GullRoomGauge.Tier(1, 1, 15)) != "doer",
+            "count-only => doer; hit+sprite+renderer 不得为 doer");
+        Check("gauge-target-replica-table",
+            RealPlayProbeStub.GullRoomGauge.TargetName(RealPlayProbeStub.GullRoomGauge.Tier(1, 1, 15)) == "replicaTable"
+            && RealPlayProbeStub.GullRoomGauge.TargetName(RealPlayProbeStub.GullRoomGauge.Tier(0, 0, 3)) != "replicaTable"
+            && RealPlayProbeStub.GullRoomGauge.TargetName(RealPlayProbeStub.GullRoomGauge.Tier(1, 0, 3)) != "replicaTable"
+            && RealPlayProbeStub.GullRoomGauge.TargetName(RealPlayProbeStub.GullRoomGauge.Tier(1, 1, 7)) != "replicaTable",
+            "空表(0)/有表无 id(0)/renderer 不可读 都不得升档");
+        Check("replica-table-fields-closed-enum",
+            RealPlayProbeStub.GullRoomGauge.FieldsText(-1, 0, 0) == "0 (none)"
+            && RealPlayProbeStub.GullRoomGauge.FieldsText(1, 0, 3) == "3 (count|ids)"
+            && RealPlayProbeStub.GullRoomGauge.FieldsText(1, 1, 15) == "15 (count|ids|sprite|renderer)"
+            && RealPlayProbeStub.GullRoomGauge.FieldsText(1, 1, 16) == RealPlayProbeStub.GullRoomGauge.InvalidField
+            && RealPlayProbeStub.GullRoomGauge.FieldsText(1, 1, -1) == RealPlayProbeStub.GullRoomGauge.InvalidField
+            && RealPlayProbeStub.GullRoomGauge.FieldsText(-1, 0, 1) == RealPlayProbeStub.GullRoomGauge.InvalidField
+            && RealPlayProbeStub.GullRoomGauge.FieldsText(1, 0, 4) == RealPlayProbeStub.GullRoomGauge.InvalidField,
+            "域外 16/-1 与自相矛盾(count 位 vs table<0、sprite 位 vs hit=0) 一律 INVALID(field:unknown)");
+        // 阈值来自**夹具配置**（required = fixture.json.observationSeconds，argv 传入），不是硬编码。
+        Check("summary-window-full",
+            required > 0
+            && RealPlayProbeStub.GullRoomLog.WindowFull(required, "deadline", required) == 1
+            && RealPlayProbeStub.GullRoomLog.WindowFull(required - 1, "deadline", required) == 0
+            && RealPlayProbeStub.GullRoomLog.WindowFull(required, "death-chain", required) == 0
+            && RealPlayProbeStub.GullRoomLog.WindowFull(required, "disposed", required) == 0
+            && RealPlayProbeStub.GullRoomLog.WindowFull(120, "deadline", 120) == 1
+            && RealPlayProbeStub.GullRoomLog.WindowFull(119, "deadline", 120) == 0,
+            "observed=" + required + " required=" + required + " (from fixture.json); boundary: " + (required - 1) + "=>0, " + required + "=>1; death-chain=>0; 第二夹具 120/120=>1, 119=>0");
+
+        // ---- #316: 客机 N1 只有到 replicaTable 档才给字段，否则显式 unobserved(gauge-missing:) ----
+        RealPlayProbeStub.GullRoomAccumulator clientMissing = new RealPlayProbeStub.GullRoomAccumulator();
+        clientMissing.ClientSide = true;
+        RealPlayProbeStub.GullRoomSample clientEmpty = Sample();
+        clientEmpty.replicaTableCount = 0;
+        clientEmpty.replicaFields = 3;
+        clientMissing.Accept(clientEmpty);
+        string clientMissingN1 = Row(RealPlayProbeStub.GullRoomObservationComposer.Rows(clientMissing.Snapshot()), 0);
+        Check("n1-client-gauge-missing",
+            clientMissingN1.StartsWith("unobserved(gauge-missing:intro)", StringComparison.Ordinal)
+            && Has(clientMissingN1, "gaugeTarget=doer")
+            && Has(clientMissingN1, "replicaTable=0 (count)")
+            && Has(clientMissingN1, "replicaTableHit=0 (hit)"), clientMissingN1);
+
+        RealPlayProbeStub.GullRoomAccumulator clientReplica = new RealPlayProbeStub.GullRoomAccumulator();
+        clientReplica.ClientSide = true;
+        RealPlayProbeStub.GullRoomSample clientHit = Sample();
+        clientHit.replicaTableCount = 1;
+        clientHit.replicaHit = 1;
+        clientHit.replicaFields = 15;
+        clientHit.replicaPhase = 7;
+        clientHit.replicaHeight = 32;
+        clientHit.replicaAnimatorEnabled = 1;
+        clientHit.replicaGunActive = 1;
+        clientHit.shadowEnabled = true;
+        clientReplica.Accept(clientHit);
+        string clientReplicaN1 = Row(RealPlayProbeStub.GullRoomObservationComposer.Rows(clientReplica.Snapshot()), 0);
+        Check("n1-client-replica-table",
+            Has(clientReplicaN1, "sampled(intro)")
+            && Has(clientReplicaN1, "gaugeTarget=replicaTable")
+            && Has(clientReplicaN1, "replicaTableHit=1 (hit)")
+            && Has(clientReplicaN1, "replicaTableFields=15 (count|ids|sprite|renderer)")
+            && Has(clientReplicaN1, "animators=1 (animatorsSource=replicaTable)")
+            && Has(clientReplicaN1, "heightSource=replicaTable.GetBounds")
+            && Has(clientReplicaN1, "gaugeAccessor=bound")
+            && Has(clientReplicaN1, "phaseSource=bossIntroPhaseSeen")
+            && Has(clientReplicaN1, "phases=7..7")
+            && Has(clientReplicaN1, "animatorEnabled=1")
+            && Has(clientReplicaN1, "gunActive=1"), clientReplicaN1);
+
+        RealPlayProbeStub.GullRoomAccumulator hostAcc = new RealPlayProbeStub.GullRoomAccumulator();
+        RealPlayProbeStub.GullRoomSample hostSample = Sample();
+        hostSample.phase = 3;
+        hostSample.animatorCount = 2;
+        hostSample.replicaTableCount = 0;
+        hostSample.replicaFields = 3;
+        hostSample.gullAnimatorEnabled = true;
+        hostSample.introHeight = 48;
+        hostAcc.Accept(hostSample);
+        string hostN1 = Row(RealPlayProbeStub.GullRoomObservationComposer.Rows(hostAcc.Snapshot()), 0);
+        Check("n1-host-gauge-doer",
+            Has(hostN1, "sampled(intro)")
+            && Has(hostN1, "gaugeTarget=doer")
+            && Has(hostN1, "replicaTable=0 (count)")
+            && Has(hostN1, "replicaTableHit=0 (hit)")
+            && Has(hostN1, "animators=2 (animatorsSource=gullDoer.m_animators)")
+            && Has(hostN1, "heightSource=gullAnimator.GetBounds"), hostN1);
+
+        // ---- #316/minos 第二批：显式 MISSING 原因 + 访问器状态 + 身高口径两端同源 ----
+        Check("gauge-target-missing-reason",
+            RealPlayProbeStub.GullRoomGauge.TargetName(RealPlayProbeStub.GullRoomGauge.TierMissing, "accessor-not-found") == "MISSING(accessor-not-found)"
+            && RealPlayProbeStub.GullRoomGauge.TargetName(RealPlayProbeStub.GullRoomGauge.TierMissing, "") == "MISSING"
+            && RealPlayProbeStub.GullRoomGauge.TargetName(RealPlayProbeStub.GullRoomGauge.TierReplicaTable, "accessor-not-found") == "replicaTable",
+            "MISSING 必须带原因；非 MISSING 档不得被原因污染");
+        // 访问器缺失：MISSING 必须带原因、gaugeAccessor=missing、身高显式不可达（不伪装成 0）。
+        RealPlayProbeStub.GullRoomAccumulator accessorGone = new RealPlayProbeStub.GullRoomAccumulator();
+        accessorGone.ClientSide = true;
+        RealPlayProbeStub.GullRoomSample goneSample = Sample();
+        goneSample.replicaAccessor = "missing";
+        goneSample.replicaMissing = "accessor-not-found";
+        accessorGone.Accept(goneSample);
+        string goneN1 = Row(RealPlayProbeStub.GullRoomObservationComposer.Rows(accessorGone.Snapshot()), 0);
+        Check("n1-client-accessor-missing",
+            goneN1.StartsWith("unobserved(gauge-missing:intro)", StringComparison.Ordinal)
+            && Has(goneN1, "gaugeTarget=MISSING(accessor-not-found)")
+            && Has(goneN1, "gaugeAccessor=missing")
+            && Has(goneN1, "introHeight=-1")
+            && Has(goneN1, "heightSource=MISSING(introHeight)"), goneN1);
+        // 身高口径：两端派生标签都以 .GetBounds 结尾（成员可不同），非 GetBounds 来源 ⇒ method-mismatch。
+        Check("height-source-labels",
+            RealPlayProbeStub.GullRoomHeight.ReplicaTableBounds == "replicaTable.GetBounds"
+            && RealPlayProbeStub.GullRoomHeight.GullAnimatorBounds == "gullAnimator.GetBounds"
+            && RealPlayProbeStub.GullRoomHeight.IsSpriteBounds("replicaTable.GetBounds")
+            && RealPlayProbeStub.GullRoomHeight.IsSpriteBounds("gullAnimator.GetBounds")
+            && !RealPlayProbeStub.GullRoomHeight.IsSpriteBounds("gullDoer.boundsField"),
+            "heightSource=<gullAnimator|replicaTable>.GetBounds；非 GetBounds 来源不得算同源");
+        Check("height-source-verdict",
+            RealPlayProbeStub.GullRoomHeight.Verdict(true, "gullAnimator.GetBounds", true, "replicaTable.GetBounds") == "same-source"
+            && RealPlayProbeStub.GullRoomHeight.Verdict(true, "gullAnimator.GetBounds", true, "gullDoer.boundsField") == RealPlayProbeStub.GullRoomHeight.MethodMismatch
+            && RealPlayProbeStub.GullRoomHeight.Verdict(false, "MISSING(introHeight)", true, "replicaTable.GetBounds") == "incomplete",
+            "两端同为 GetBounds ⇒ same-source；非 GetBounds ⇒ gauge-method-mismatch；不可达 ⇒ incomplete");
 
         if (failures == 0)
         {

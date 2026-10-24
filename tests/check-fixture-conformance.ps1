@@ -58,6 +58,34 @@ function Find-StateLine([string]$path,[string]$pattern) {
     return 0
 }
 function Src([string]$path,[string]$pattern) { return ($path + ':' + (Find-StateLine $path $pattern)) }
+$routeWrappers = @(
+    @{name='template';path='boss-presentation-template/run.ps1';shape='B'},
+    @{name='gorgun';path='boss-presentation-gorgun-room/run.ps1';shape='A'},
+    @{name='ammoconda';path='boss-presentation-ammoconda-room/run.ps1';shape='A'},
+    @{name='beholster';path='boss-presentation-beholster-room/run.ps1';shape='A'},
+    @{name='bulletking';path='boss-presentation-bulletking-room/run.ps1';shape='A'},
+    @{name='gull';path='boss-presentation-gull-room/run.ps1';shape='B'},
+    @{name='dragun';path='boss-presentation-dragun-room/run.ps1';shape='A'},
+    @{name='highpriest';path='boss-presentation-highpriest-room/run.ps1';shape='A'},
+    @{name='treadnaught';path='boss-presentation-treadnaught-room/run.ps1';shape='A'},
+    @{name='advanced-dragun';path='boss-presentation-advanced-dragun-room/run.ps1';shape='B'}
+)
+foreach($rw in $routeWrappers){
+    $full = Join-Path $Root $rw.path
+    if(-not (Test-Path -LiteralPath $full -PathType Leaf)){ Add-A ("ROUTE_PLAN_SHAPE_" + $rw.name.ToUpperInvariant()) $full $false; continue }
+    $t = Get-Content -LiteralPath $full -Raw
+    $line = [regex]::Match($t,'(?m)^\s*RoutePlan\s*=.*$').Value
+    $hasParam = $t -match '(?m)^\s*\[string\]\$RoutePlan\s*='
+    $shapeA = ($line -match 'if\s*\(\$RoutePlan\)') -and ($line -match 'elseif\s*\(Test-Path[^\r\n]*route\.json')
+    $shapeB = ($line -match 'IsNullOrWhiteSpace\(\$RoutePlan\)') -and ($line -match 'elseif\s*\(Test-Path[^\r\n]*route\.json')
+    $shapeC = $line -match 'RoutePlan\s*=\s*\$\(if\s*\(Test-Path[^\r\n]*route\.json'
+    $shape = if($shapeA){'A'} elseif($shapeB){'B'} elseif($shapeC){'C'} else {'UNKNOWN'}
+    $argvBodies = @([regex]::Matches($t,'(?m)-Argv\s+@\((?<b>[^\r\n]*)\)')|%{$_.Groups['b'].Value})
+    $argvHasRoutePlan = (($argvBodies -join ' ') -match "'-RoutePlan'")
+    $consistent = ($hasParam -eq $argvHasRoutePlan)
+    $actual = ($shape -eq $rw.shape) -and $consistent
+    Add-A ("ROUTE_PLAN_SHAPE_" + $rw.name.ToUpperInvariant()) (Src $full 'RoutePlan =') $actual
+}
 function Compile-One([string]$wrapper,[string]$name) {
     $out = Join-Path (Join-Path $gateRoot 'compile') $name
     $log = Join-Path $gateRoot ($name + '-compile.log')
