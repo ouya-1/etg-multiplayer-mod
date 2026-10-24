@@ -122,6 +122,17 @@ public sealed partial class RealPlayProbe
     private int bossPresentationHighpriestRejectNoAmulet, bossPresentationHighpriestRejectDuplicate;
     private string bossPresentationHighpriestEnemyName = "-", bossPresentationHighpriestPrefabName = "-";
     private string bossPresentationHighpriestEnemyGuid = "-";
+    // Mergo gating: the original behaviour is driven by its own readiness (health thresholds / cooldown),
+    // so the fixture records why it is not ready and advances the health thresholds it asks for.
+    private readonly List<Dictionary<string, object>> bossPresentationHighpriestMergoGateRows =
+        new List<Dictionary<string, object>>();
+    private int bossPresentationHighpriestMergoGateRowsDropped;
+    private string bossPresentationHighpriestMergoGateFirst = "-";
+    private string bossPresentationHighpriestMergoGateLast = "-";
+    private int bossPresentationHighpriestHealthGateDamageCount;
+    private float bossPresentationHighpriestHealthGateDamageTotal;
+    private float[] bossPresentationHighpriestMergoHealthThresholds = new float[0];
+    private bool bossPresentationHighpriestReplicaActorSeen, bossPresentationHighpriestReplicaShadow;
 
     // intro
     private readonly List<Dictionary<string, object>> bossPresentationHighpriestIntroHeadRows =
@@ -500,7 +511,12 @@ public sealed partial class RealPlayProbe
         BossPresentationHighpriestTrackHeadAmuletState();
         if (bossPresentationHighpriestStage == "intro") BossPresentationHighpriestSampleIntro();
         else if (bossPresentationHighpriestStage == "mergo" || bossPresentationHighpriestStage == "mergo2")
+        {
+            // The original behaviour is only driven while the fixture is in the Mergo window; without this
+            // call the state machine would never leave Idle (w1/w2 receipts: updates=0, statesSeen=[Idle]).
+            BossPresentationHighpriestPumpMergo();
             BossPresentationHighpriestSampleMergo();
+        }
         else if (bossPresentationHighpriestStage == "death" || bossPresentationHighpriestStage == "clear")
             BossPresentationHighpriestSampleDeathAndClear();
     }
@@ -609,6 +625,10 @@ public sealed partial class RealPlayProbe
             bossPresentationHighpriestAmuletSprite = FindBossPresentationHighpriestAmulet(bossPresentationHighpriestActor);
         if (bossPresentationHighpriestAmuletSprite != null && bossPresentationHighpriestAmuletAnimator == null)
             bossPresentationHighpriestAmuletAnimator = bossPresentationHighpriestAmuletSprite.GetComponent<tk2dSpriteAnimator>();
+        // GameActor.CreateShadow runs after Awake, so a spawn-time probe legitimately sees no shadow;
+        // the shadow is re-probed here and the binding is only claimed once it really exists.
+        if (bossPresentationHighpriestShadow == null) bossPresentationHighpriestShadow = BossPresentationHighpriestShadowSprite();
+        if (bossPresentationHighpriestShadow != null) bossPresentationHighpriestHasShadow = true;
         if (bossPresentationHighpriestHeadSprite != null && !bossPresentationHighpriestHasHead
             && bossPresentationHighpriestHeadAnimator != null)
         {
@@ -797,8 +817,10 @@ public sealed partial class RealPlayProbe
             }
         }
         bool dark = room != null && room.IsDarkAndTerrifying;
+        // "restored" only means something when the fixture actually saw the room become dark; a boss
+        // that never entered the black room must not publish a restore frame.
         if (!dark && bossPresentationHighpriestClearRestoreFrame < 0
-            && (bossPresentationHighpriestDeathFrame >= 0 || bossPresentationHighpriestDarkSeen))
+            && bossPresentationHighpriestDarkSeen && bossPresentationHighpriestCombatEnterFrame >= 0)
         {
             bossPresentationHighpriestClearRestoreFrame = Time.frameCount;
             Log("HIGHPRIEST-CLEAR darkness restored frame=" + Time.frameCount);
@@ -845,6 +867,29 @@ public sealed partial class RealPlayProbe
     }
 
     // ---------------------------------------------------------------- role B: product replica tables
+    // The client's replica actor is the product-created copy of the same prefab, so the native shadow it
+    // got from GameActor.CreateShadow is the client-side counterpart of the authority's shadow object.
+    private void BossPresentationHighpriestTrackReplicaShadow()
+    {
+        if (role != "B") return;
+        if (bossPresentationHighpriestEnemyGuid == "-" || bossPresentationHighpriestEnemyGuid.Length == 0) return;
+        try
+        {
+            foreach (DictionaryEntry entry in Field<IDictionary>("enemyStates"))
+            {
+                AIActor actor;
+                try { actor = Member<AIActor>(entry.Value, "actor"); }
+                catch (Exception) { continue; }
+                if (actor == null || actor.EnemyGuid != bossPresentationHighpriestEnemyGuid) continue;
+                bossPresentationHighpriestReplicaActorSeen = true;
+                bossPresentationHighpriestReplicaShadow = actor.ShadowObject != null;
+                bossPresentationHighpriestHasShadow = bossPresentationHighpriestReplicaShadow;
+                return;
+            }
+        }
+        catch (Exception) { }
+    }
+
     private void BossPresentationHighpriestObserveReplica()
     {
         if (Time.frameCount % 2 != 0) return;
@@ -852,6 +897,7 @@ public sealed partial class RealPlayProbe
         BossPresentationHighpriestSampleChildren();
         BossPresentationHighpriestSampleRoomState();
         BossPresentationHighpriestSampleDarkness();
+        BossPresentationHighpriestTrackReplicaShadow();
         if (!bossPresentationHighpriestReplicaDarkSeen && bossPresentationHighpriestLastDark)
         {
             bossPresentationHighpriestReplicaDarkSeen = true;
@@ -1027,6 +1073,104 @@ public sealed partial class RealPlayProbe
     }
 
     // ---------------------------------------------------------------- the engine's own pump
+    // ---------------------------------------------------------------- Mergo readiness gate
+    // decompiled/BasicAttackBehavior.cs:235 blocks on HealthThresholds credits; :310 blocks on the
+    // cooldown timer. The original behaviour is therefore health-phase driven for this boss, so the
+    // fixture records the gate and damages the boss down across the next authored threshold instead of
+    // guessing that "no attack = broken state machine".
+    private string BossPresentationHighpriestMergoGateSnapshot()
+    {
+        HighPriestMergoBehavior behavior = bossPresentationHighpriestMergo;
+        if (behavior == null) return "no-behavior";
+        try
+        {
+            float[] thresholds = Member<float[]>(behavior, "HealthThresholds");
+            bossPresentationHighpriestMergoHealthThresholds = thresholds == null ? new float[0] : thresholds;
+            int credits = Member<int>(behavior, "m_healthThresholdCredits");
+            float cooldown = Member<float>(behavior, "m_cooldownTimer");
+            int used = Member<int>(behavior, "m_numTimesUsed");
+            int maxUsages = Member<int>(behavior, "MaxUsages");
+            string group = Member<string>(behavior, "GroupName");
+            float maxEnemies = Member<float>(behavior, "MaxEnemiesInRoom");
+            bool requiresLos = Member<bool>(behavior, "RequiresLineOfSight");
+            float minRange = Member<float>(behavior, "MinRange");
+            float range = Member<float>(behavior, "Range");
+            float healthPct = bossPresentationHighpriestHealth == null
+                ? -1f : bossPresentationHighpriestHealth.GetCurrentHealthPercentage();
+            int enemies = bossPresentationHighpriestRoom == null
+                ? -1 : bossPresentationHighpriestRoom.GetActiveEnemiesCount(RoomHandler.ActiveEnemyType.All);
+            return "ready=" + behavior.IsReady()
+                + " cooldown=" + cooldown.ToString("F2", CultureInfo.InvariantCulture)
+                + " credits=" + credits
+                + " thresholds=" + (thresholds == null ? 0 : thresholds.Length)
+                + " health=" + healthPct.ToString("F3", CultureInfo.InvariantCulture)
+                + " enemies=" + enemies + " maxEnemies=" + maxEnemies.ToString("F0", CultureInfo.InvariantCulture)
+                + " requiresLos=" + requiresLos + " group=" + (string.IsNullOrEmpty(group) ? "-" : group)
+                + " used=" + used + "/" + maxUsages
+                + " minRange=" + minRange.ToString("F1", CultureInfo.InvariantCulture)
+                + " range=" + range.ToString("F1", CultureInfo.InvariantCulture);
+        }
+        catch (Exception error)
+        {
+            return "gate probe threw: " + error.Message;
+        }
+    }
+
+    private void BossPresentationHighpriestRecordMergoGate()
+    {
+        string snapshot = BossPresentationHighpriestMergoGateSnapshot();
+        if (bossPresentationHighpriestMergoGateFirst == "-") bossPresentationHighpriestMergoGateFirst = snapshot;
+        bossPresentationHighpriestMergoGateLast = snapshot;
+        if (bossPresentationHighpriestMergoGateRows.Count >= 32)
+        {
+            bossPresentationHighpriestMergoGateRowsDropped++;
+        }
+        else
+        {
+            bossPresentationHighpriestMergoGateRows.Add(ChancebulonObject("frame", Time.frameCount,
+                "attack", bossPresentationHighpriestAttackIndex, "gate", snapshot));
+        }
+        Log("HIGHPRIEST-MERGO-GATE " + snapshot);
+    }
+
+    private void BossPresentationHighpriestAdvanceMergoHealthGate()
+    {
+        HighPriestMergoBehavior behavior = bossPresentationHighpriestMergo;
+        HealthHaver health = bossPresentationHighpriestHealth;
+        if (behavior == null || health == null) return;
+        try
+        {
+            float[] thresholds = Member<float[]>(behavior, "HealthThresholds");
+            bossPresentationHighpriestMergoHealthThresholds = thresholds == null ? new float[0] : thresholds;
+            if (thresholds == null || thresholds.Length == 0) return;
+            int credits = Member<int>(behavior, "m_healthThresholdCredits");
+            if (credits > 0) return;
+            float highest = 0f;
+            for (int i = 0; i < thresholds.Length; i++) if (thresholds[i] > highest) highest = thresholds[i];
+            if (highest <= 0.01f) return;
+            float current = health.GetCurrentHealthPercentage();
+            float target = Mathf.Max(.02f, highest - .02f);
+            if (current <= target) return;
+            float maxHealth = health.GetMaxHealth();
+            float damage = (current - target) * maxHealth;
+            if (damage <= 0f) return;
+            health.ApplyDamage(damage, Vector2.right, "etgm-high-priest-health-gate",
+                CoreDamageTypes.None, DamageCategory.Unstoppable, true, null, true);
+            bossPresentationHighpriestHealthGateDamageCount++;
+            bossPresentationHighpriestHealthGateDamageTotal += damage;
+            Log("HIGHPRIEST-MERGO health-gate damage=" + damage.ToString("F1", CultureInfo.InvariantCulture)
+                + " from=" + current.ToString("F3", CultureInfo.InvariantCulture)
+                + " to=" + target.ToString("F3", CultureInfo.InvariantCulture)
+                + " thresholds=" + String.Join(",", new List<float>(thresholds).ConvertAll(
+                    delegate(float value) { return value.ToString("F2", CultureInfo.InvariantCulture); }).ToArray()));
+        }
+        catch (Exception error)
+        {
+            if (bossPresentationHighpriestProblem == null)
+                bossPresentationHighpriestProblem = "mergo health gate threw: " + error;
+        }
+    }
+
     private void BossPresentationHighpriestPumpMergo()
     {
         HighPriestMergoBehavior behavior = bossPresentationHighpriestMergo;
@@ -1059,24 +1203,33 @@ public sealed partial class RealPlayProbe
                         + " frame=" + Time.frameCount);
                 }
             }
-            else if (!bossPresentationHighpriestMergoFinished && behavior.IsReady())
+            else if (!bossPresentationHighpriestMergoFinished)
             {
-                BehaviorResult result = behavior.Update();
-                bossPresentationHighpriestMergoUpdates++;
-                if (result == BehaviorResult.RunContinuous)
+                // The original gate is health-threshold credit + cooldown, not a broken state machine.
+                BossPresentationHighpriestAdvanceMergoHealthGate();
+                if (behavior.IsReady())
                 {
-                    bossPresentationHighpriestMergoStarted = true;
-                    bossPresentationHighpriestAttackStarts++;
-                    bossPresentationHighpriestAttackIndex = bossPresentationHighpriestAttackStarts;
-                    if (bossPresentationHighpriestFirstAttackStartFrame < 0)
-                        bossPresentationHighpriestFirstAttackStartFrame = Time.frameCount;
-                    if (bossPresentationHighpriestAttackStarts == 2)
-                        bossPresentationHighpriestSecondAttackStartFrame = Time.frameCount;
-                    Log("HIGHPRIEST-MERGO Update()=RunContinuous attack=" + bossPresentationHighpriestAttackIndex
-                        + " frame=" + Time.frameCount);
+                    BehaviorResult result = behavior.Update();
+                    bossPresentationHighpriestMergoUpdates++;
+                    if (result == BehaviorResult.RunContinuous)
+                    {
+                        bossPresentationHighpriestMergoStarted = true;
+                        bossPresentationHighpriestAttackStarts++;
+                        bossPresentationHighpriestAttackIndex = bossPresentationHighpriestAttackStarts;
+                        if (bossPresentationHighpriestFirstAttackStartFrame < 0)
+                            bossPresentationHighpriestFirstAttackStartFrame = Time.frameCount;
+                        if (bossPresentationHighpriestAttackStarts == 2)
+                            bossPresentationHighpriestSecondAttackStartFrame = Time.frameCount;
+                        Log("HIGHPRIEST-MERGO Update()=RunContinuous attack=" + bossPresentationHighpriestAttackIndex
+                            + " frame=" + Time.frameCount);
+                    }
+                    else if (bossPresentationHighpriestProblem == null)
+                        bossPresentationHighpriestProblem = "mergo Update() returned " + result;
                 }
-                else if (bossPresentationHighpriestProblem == null)
-                    bossPresentationHighpriestProblem = "mergo Update() returned " + result;
+                else if (Time.frameCount % 60 == 0)
+                {
+                    BossPresentationHighpriestRecordMergoGate();
+                }
             }
         }
         catch (Exception error)
@@ -1240,7 +1393,9 @@ public sealed partial class RealPlayProbe
                 bossPresentationHighpriestHasMergo = true;
                 bossPresentationHighpriestHasHead = true;
                 bossPresentationHighpriestHasAmulet = true;
-                bossPresentationHighpriestHasShadow = true;
+                // The client's shadow is only claimed once the replica actor itself is observed
+                // (BossPresentationHighpriestTrackReplicaShadow), never assumed.
+                bossPresentationHighpriestHasShadow = false;
             }
             yield return Barrier("highpriest-ready");
             if (role == "A")
@@ -1436,6 +1591,26 @@ public sealed partial class RealPlayProbe
         Log("HIGHPRIEST-CHECK role=" + role + " group=" + group + " passed=" + passed + " name=" + name);
     }
 
+    // A Mergo-window criterion that never became reachable (the original gate never let the behaviour
+    // start) is a fixture coverage gap, not a product failure: it is recorded as UNCOVERED, never failed.
+    private void BossPresentationHighpriestCheckOrGate(string group, bool passed, string name, string observed)
+    {
+        if (passed)
+        {
+            BossPresentationHighpriestCheck(group, true, name, observed);
+            return;
+        }
+        bool reached = bossPresentationHighpriestAttackStarts > 0
+            || bossPresentationHighpriestMergoGateRows.Count > 0
+            || bossPresentationHighpriestCombatEnterFrame >= 0;
+        if (!reached)
+        {
+            BossPresentationHighpriestUnobserved(group, name, "fixture:mergo-gate-not-reached");
+            return;
+        }
+        BossPresentationHighpriestCheck(group, false, name, observed);
+    }
+
     private void BossPresentationHighpriestUnobserved(string group, string name, string why)
     {
         bossPresentationHighpriestUnobserved.Add(group + ": " + name + " -- " + why);
@@ -1509,12 +1684,12 @@ public sealed partial class RealPlayProbe
             bool allStates = bossPresentationHighpriestStatesSeen.Contains("OutAnim")
                 && bossPresentationHighpriestStatesSeen.Contains("Fading") && bossPresentationHighpriestStatesSeen.Contains("Firing")
                 && bossPresentationHighpriestStatesSeen.Contains("Unfading") && bossPresentationHighpriestStatesSeen.Contains("InAnim");
-            BossPresentationHighpriestCheck("screenVisible", allStates && bossPresentationHighpriestAttackStarts >= 2
+            BossPresentationHighpriestCheckOrGate("screenVisible", allStates && bossPresentationHighpriestAttackStarts >= 2
                 && bossPresentationHighpriestAttackEnds >= 1,
                 "original Mergo state machine ran OutAnim/Fading/Firing/Unfading/InAnim",
                 "states=" + string.Join(",", new List<string>(bossPresentationHighpriestStatesSeen).ToArray())
                 + " starts=" + bossPresentationHighpriestAttackStarts + " ends=" + bossPresentationHighpriestAttackEnds);
-            BossPresentationHighpriestCheck("screenVisible", bossPresentationHighpriestRenderersOffFrame >= 0
+            BossPresentationHighpriestCheckOrGate("screenVisible", bossPresentationHighpriestRenderersOffFrame >= 0
                 && bossPresentationHighpriestBodyHiddenFrames > 0
                 && !float.IsNaN(bossPresentationHighpriestShadowAlphaMin)
                 && bossPresentationHighpriestShadowAlphaMin < .12f
@@ -1524,7 +1699,7 @@ public sealed partial class RealPlayProbe
                 + " hiddenFrames=" + bossPresentationHighpriestBodyHiddenFrames
                 + " shadowMin=" + (float.IsNaN(bossPresentationHighpriestShadowAlphaMin) ? -1f : bossPresentationHighpriestShadowAlphaMin)
                 + " rigidbodyDisabled=" + bossPresentationHighpriestSpecDisabledFrame);
-            BossPresentationHighpriestCheck("screenVisible", bossPresentationHighpriestRenderersOnFrame >= 0
+            BossPresentationHighpriestCheckOrGate("screenVisible", bossPresentationHighpriestRenderersOnFrame >= 0
                 && bossPresentationHighpriestBodyVisibleAfterVanishFrames > 0
                 && !float.IsNaN(bossPresentationHighpriestShadowAlphaMax)
                 && bossPresentationHighpriestShadowAlphaMax > .9f && bossPresentationHighpriestSpecEnabledFrame >= 0,
@@ -1538,22 +1713,22 @@ public sealed partial class RealPlayProbe
                 "violationFrames=" + bossPresentationHighpriestMergoIntroViolationFrames
                 + " introPhases=" + string.Join(",", new List<int>(bossPresentationHighpriestMergoIntroPhases).ConvertAll(
                     delegate(int value) { return value.ToString(CultureInfo.InvariantCulture); }).ToArray()));
-            BossPresentationHighpriestCheck("peersSync", bossPresentationHighpriestCombatEnterFrame >= 0
+            BossPresentationHighpriestCheckOrGate("peersSync", bossPresentationHighpriestCombatEnterFrame >= 0
                 && bossPresentationHighpriestDarkSeen,
                 "Mergo black room: the fight's first darkness was recorded with its own call frame",
                 "frame=" + bossPresentationHighpriestCombatEnterFrame
                 + " ambient=" + bossPresentationHighpriestCombatEnterAmbient
                 + " point=" + bossPresentationHighpriestCombatEnterPointMultiplier);
-            BossPresentationHighpriestCheck("peersSync", bossPresentationHighpriestPhaseExitFrame >= 0,
+            BossPresentationHighpriestCheckOrGate("peersSync", bossPresentationHighpriestPhaseExitFrame >= 0,
                 "Mergo black room: the phase exit was recorded as its own native call frame",
                 "frame=" + bossPresentationHighpriestPhaseExitFrame
                 + " firstAttackEnd=" + bossPresentationHighpriestFirstAttackEndFrame);
-            BossPresentationHighpriestCheck("peersSync", bossPresentationHighpriestPhaseEnterFrame >= 0
+            BossPresentationHighpriestCheckOrGate("peersSync", bossPresentationHighpriestPhaseEnterFrame >= 0
                 && bossPresentationHighpriestSecondAttackStartFrame >= 0,
                 "Mergo black room: the phase re-entry was recorded as its own native call frame",
                 "frame=" + bossPresentationHighpriestPhaseEnterFrame
                 + " secondAttackStart=" + bossPresentationHighpriestSecondAttackStartFrame);
-            BossPresentationHighpriestCheck("peersSync", bossPresentationHighpriestDeathViaHealthHaver
+            BossPresentationHighpriestCheckOrGate("peersSync", bossPresentationHighpriestDeathViaHealthHaver
                 && bossPresentationHighpriestPreDeathEndFrame >= 0 && bossPresentationHighpriestClearRestoreFrame >= 0
                 && bossPresentationHighpriestRoomClearedFrame >= 0,
                 "clear-room darkness restore: death in the dark ended it and the room cleared light",
@@ -1563,10 +1738,27 @@ public sealed partial class RealPlayProbe
                 + " clearRestore=" + bossPresentationHighpriestClearRestoreFrame
                 + " roomCleared=" + bossPresentationHighpriestRoomClearedFrame
                 + " enemies=" + bossPresentationHighpriestActiveEnemiesAfterDeath);
-            BossPresentationHighpriestCheck("peersSync", bossPresentationHighpriestDarkRows.Count > 0
+            BossPresentationHighpriestCheckOrGate("peersSync", bossPresentationHighpriestDarkRows.Count > 0
                 && bossPresentationHighpriestDarkCallRows.Count > 0 && bossPresentationHighpriestHookInstalled,
                 "native darkness calls and lighting values were sampled on the authority",
                 "rows=" + bossPresentationHighpriestDarkRows.Count + " calls=" + bossPresentationHighpriestDarkCallRows.Count);
+            if (bossPresentationHighpriestMergoHealthThresholds.Length == 0)
+            {
+                BossPresentationHighpriestUnobserved("screenVisible",
+                    "Mergo readiness gate advanced across the authored health threshold",
+                    "product:mergo-has-no-health-thresholds");
+            }
+            else
+            {
+                BossPresentationHighpriestCheckOrGate("screenVisible",
+                    bossPresentationHighpriestHealthGateDamageCount >= 1
+                        && bossPresentationHighpriestHealthGateDamageTotal > 0f,
+                    "Mergo readiness gate advanced across the authored health threshold",
+                    "thresholds=" + bossPresentationHighpriestMergoHealthThresholds.Length
+                    + " damageCount=" + bossPresentationHighpriestHealthGateDamageCount
+                    + " damageTotal=" + bossPresentationHighpriestHealthGateDamageTotal.ToString("F1", CultureInfo.InvariantCulture)
+                    + " gateFirst=" + bossPresentationHighpriestMergoGateFirst);
+            }
         }
         else
         {
@@ -1654,6 +1846,19 @@ public sealed partial class RealPlayProbe
         File.WriteAllText(path, fsJsonPrinter.PrettyJson(ChancebulonPlainJson(data)));
     }
 
+    private static int BossPresentationHighpriestIntValue(fsData document, params string[] path)
+    {
+        fsData current = document;
+        for (int i = 0; i < path.Length; i++)
+        {
+            fsData next;
+            if (!current.IsDictionary || !current.AsDictionary.TryGetValue(path[i], out next)) return -1;
+            current = next;
+        }
+        int parsed;
+        return current.IsInt64 && int.TryParse(current.AsInt64.ToString(CultureInfo.InvariantCulture), out parsed) ? parsed : -1;
+    }
+
     private static int BossPresentationHighpriestListCount(fsData document, params string[] path)
     {
         fsData current = document;
@@ -1673,8 +1878,11 @@ public sealed partial class RealPlayProbe
         int pathsWritten = bossPresentationHighpriestChildPathsSeen.Count;
         int headIdsWritten = bossPresentationHighpriestHeadSpriteIds.Count;
         int amuletIdsWritten = bossPresentationHighpriestAmuletSpriteIds.Count;
+        int framesWritten = bossPresentationHighpriestFrameDeltas.Count;
+        int groupsWritten = bossPresentationHighpriestGroupsOrder.Count;
         int checksRead = -1, callRowsRead = -1, pathsRead = -1, headIdsRead = -1, amuletIdsRead = -1;
-        bool ok = false;
+        int framesRead = -1, groupsRead = -1;
+        bool ok = false, writeReadOk = false;
         string detail = "-";
         try
         {
@@ -1684,16 +1892,34 @@ public sealed partial class RealPlayProbe
             pathsRead = BossPresentationHighpriestListCount(document, "children", "pathsSeen");
             headIdsRead = BossPresentationHighpriestListCount(document, "head", "spriteIds");
             amuletIdsRead = BossPresentationHighpriestListCount(document, "amulet", "spriteIds");
+            framesRead = BossPresentationHighpriestIntValue(document, "performance", "frames");
+            groupsRead = BossPresentationHighpriestListCount(document, "groups");
+            // Frames/checks/groups are the three writer-owned collections every receipt must round-trip;
+            // a silent drop here would make the whole receipt unreadable evidence, so it is a fixture failure.
+            writeReadOk = framesRead == framesWritten && checksRead == checksWritten && groupsRead == groupsWritten
+                && framesWritten > 0 && checksWritten > 0 && groupsWritten > 0;
             ok = checksRead == checksWritten && callRowsRead == callRowsWritten
                 && pathsRead == pathsWritten && headIdsRead == headIdsWritten && amuletIdsRead == amuletIdsWritten;
-            // The authority side owns every list here, so all of them must be non-empty. The client's
-            // children paths are product-dependent and are judged by the analyzer instead, so an empty
-            // client list stays a FAIL_NATIVE there and is not relabelled as a fixture INVALID.
+            // Only writer-owned lists can be required to be non-empty here. darkness.callRows and the
+            // client's children paths depend on whether the fight actually reached that moment, so an
+            // empty one is a FAIL_NATIVE for the analyzer, never a readback (fixture) failure.
+            List<string> empty = new List<string>();
+            if (checksWritten == 0 || checksRead == 0) empty.Add("checks");
             if (role == "A")
-                ok = ok && checksWritten > 0 && callRowsWritten > 0 && headIdsWritten > 0 && amuletIdsWritten > 0;
-            else
-                ok = ok && checksWritten > 0;
-            if (!ok) detail = "written/read list mismatch or empty required list";
+            {
+                if (headIdsWritten == 0 || headIdsRead == 0) empty.Add("head.spriteIds");
+                if (amuletIdsWritten == 0 || amuletIdsRead == 0) empty.Add("amulet.spriteIds");
+            }
+            if (!ok || empty.Count > 0)
+            {
+                detail = "lists " + (empty.Count > 0 ? "empty(" + String.Join(",", empty.ToArray()) + ")" : "read-mismatch")
+                    + " checks=" + checksWritten + "/" + checksRead
+                    + " callRows=" + callRowsWritten + "/" + callRowsRead
+                    + " paths=" + pathsWritten + "/" + pathsRead
+                    + " headIds=" + headIdsWritten + "/" + headIdsRead
+                    + " amuletIds=" + amuletIdsWritten + "/" + amuletIdsRead;
+                ok = false;
+            }
         }
         catch (Exception error)
         {
@@ -1706,7 +1932,12 @@ public sealed partial class RealPlayProbe
             "headIdsWritten", headIdsWritten, "headIdsRead", headIdsRead,
             "amuletIdsWritten", amuletIdsWritten, "amuletIdsRead", amuletIdsRead,
             "listsOk", ok, "detail", detail);
-        if (!ok)
+        evidence["writeRead"] = ChancebulonObject(
+            "writeFrames", framesWritten, "readFrames", framesRead,
+            "writeChecks", checksWritten, "readChecks", checksRead,
+            "writeGroups", groupsWritten, "readGroups", groupsRead,
+            "ok", writeReadOk);
+        if (!ok || !writeReadOk)
         {
             bossPresentationHighpriestHarnessFailed = true;
             if (bossPresentationHighpriestProblem == null)
@@ -1717,7 +1948,10 @@ public sealed partial class RealPlayProbe
             + " callRows=" + callRowsWritten + "/" + callRowsRead
             + " paths=" + pathsWritten + "/" + pathsRead
             + " headIds=" + headIdsWritten + "/" + headIdsRead
-            + " amuletIds=" + amuletIdsWritten + "/" + amuletIdsRead);
+            + " amuletIds=" + amuletIdsWritten + "/" + amuletIdsRead
+            + " writeRead=" + writeReadOk
+            + " frames=" + framesWritten + "/" + framesRead
+            + " groups=" + groupsWritten + "/" + groupsRead);
     }
 
     private void WriteBossPresentationHighpriestEvidence()
@@ -1838,7 +2072,14 @@ public sealed partial class RealPlayProbe
                 "introPhasesDuring", new List<int>(bossPresentationHighpriestMergoIntroPhases),
                 "introViolationFrames", bossPresentationHighpriestMergoIntroViolationFrames,
                 "attackSubState", true,
-                "introReplayedOnVanish", bossPresentationHighpriestMergoIntroViolationFrames > 0);
+                "introReplayedOnVanish", bossPresentationHighpriestMergoIntroViolationFrames > 0,
+                "healthThresholds", new List<float>(bossPresentationHighpriestMergoHealthThresholds),
+                "healthGateDamageCount", bossPresentationHighpriestHealthGateDamageCount,
+                "healthGateDamageTotal", bossPresentationHighpriestHealthGateDamageTotal,
+                "gateFirst", bossPresentationHighpriestMergoGateFirst,
+                "gateLast", bossPresentationHighpriestMergoGateLast,
+                "gateRows", bossPresentationHighpriestMergoGateRows,
+                "gateRowsDropped", bossPresentationHighpriestMergoGateRowsDropped);
             Dictionary<string, object> darkness = ChancebulonObject(
                 "hookInstalled", bossPresentationHighpriestHookInstalled,
                 "combatEnterFrame", bossPresentationHighpriestCombatEnterFrame,
@@ -1873,6 +2114,8 @@ public sealed partial class RealPlayProbe
                 "darkFrame", bossPresentationHighpriestReplicaDarkFrame,
                 "darkCleared", bossPresentationHighpriestReplicaDarkCleared,
                 "clearFrame", bossPresentationHighpriestReplicaClearFrame,
+                "actorSeen", bossPresentationHighpriestReplicaActorSeen,
+                "shadow", bossPresentationHighpriestReplicaShadow,
                 "rows", bossPresentationHighpriestReplicaRows, "rowsDropped", bossPresentationHighpriestReplicaRowsDropped);
             Dictionary<string, object> children = ChancebulonObject(
                 "pathsSeen", new List<string>(bossPresentationHighpriestChildPathsSeen),
@@ -1907,7 +2150,8 @@ public sealed partial class RealPlayProbe
                 "mergo", mergo, "darkness", darkness, "death", death,
                 "replica", replica, "children", children, "roomState", roomState,
                 "checks", bossPresentationHighpriestChecks, "checkRowsDropped", bossPresentationHighpriestCheckRowsDropped,
-                "conclusions", groupRows, "performance", performance,
+                "conclusions", groupRows, "groups", new List<string>(bossPresentationHighpriestGroupsOrder),
+                "performance", performance,
                 "unobserved", bossPresentationHighpriestUnobserved.Count > 0,
                 "unobservedCount", bossPresentationHighpriestUnobserved.Count,
                 "unobservedItems", bossPresentationHighpriestUnobserved,

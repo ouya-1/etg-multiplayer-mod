@@ -60,6 +60,8 @@ if ($ValidateOnly) {
         userAuthorizedLive = [bool]$UserAuthorizedLive
         saveProtectionWaived = [bool]$SaveProtectionWaived
         compileOnly = [bool]$CompileOnly
+        # The native delegation is fixed: a launch always carries these three literals.
+        requiredLaunchArgv = @('-LaunchGame', '-UserAuthorizedLive', '-SaveProtectionWaived')
         productSha256 = $productSha
         instanceRecordSha256 = $recordHash
         argv = @('-ProjectileInstance', $instance, '-ProjectileInstanceArena', 'true',
@@ -89,6 +91,14 @@ $result = [ordered]@{
     argv = @('-ProjectileInstance', $instance, '-ProjectileInstanceArena', 'true',
         '-ProjectileSeconds', $Seconds.ToString(), '-CameraView', 'room',
         '-ProjectileObservation', $Observation)
+    # Grep-able delegation proof: the runner switches this wrapper hands over for a native window
+    # (empty under -CompileOnly/-ValidateOnly, where no launch is requested).
+    runnerArgv = if ($launch) {
+        @('-ProjectileInstance', $instance, '-ProjectileInstanceArena', 'true',
+          '-ProjectileSeconds', $Seconds.ToString(), '-CameraView', 'room',
+          '-ProjectileObservation', $Observation,
+          '-LaunchGame', '-UserAuthorizedLive', '-SaveProtectionWaived')
+    } else { @() }
     launchRequested = $launch; compileOnly = [bool]$CompileOnly
     authorizationDelegated = $true
     userAuthorizedLive = [bool]$UserAuthorizedLive; saveProtectionWaived = [bool]$SaveProtectionWaived
@@ -128,7 +138,12 @@ try {
         & (Join-Path $PSScriptRoot 'run_real_play_probe.ps1') @runnerArgs
         $cycleRecord = [ordered]@{ cycle = $cycle; runnerExit = $LASTEXITCODE; receipts = @() }
         foreach ($role in @('A','B')) {
-            $path = Join-Path $runDir ("native/$role/projectile-instance.json")
+            # F-family canonical layout is direct <run>/<role>; the older runner layout nests it under native/.
+            $path = Join-Path (Join-Path $runDir $role) 'projectile-instance.json'
+            $nested = Join-Path $runDir ("native/$role/projectile-instance.json")
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf) -and (Test-Path -LiteralPath $nested -PathType Leaf)) {
+                $path = $nested
+            }
             $cycleRecord.receipts += [ordered]@{ role = $role; path = $path; exists = (Test-Path -LiteralPath $path -PathType Leaf) }
         }
         $result.cycles += $cycleRecord

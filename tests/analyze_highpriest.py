@@ -38,6 +38,57 @@ AMULET_PATH = "$etgm-high-priest/amulet/"
 PRODUCT_GAP = "product-gap:client-boss-intro-gull-only"
 
 
+def gate_unreached(receipt):
+    """A Mergo-window criterion the original readiness gate never let start is a coverage gap."""
+    items = receipt.get("unobservedItems") or []
+    return any("mergo-gate-not-reached" in str(item) for item in items)
+
+
+def check_write_read(receipt, path, cycle, role, problems):
+    block = receipt.get("writeRead") or {}
+    if not block:
+        problems.append("INVALID(receipt-missing-writeRead) %s" % path)
+        return
+    keys = ["writeFrames", "readFrames", "writeChecks", "readChecks", "writeGroups", "readGroups"]
+    missing = [key for key in keys if block.get(key) is None]
+    if missing:
+        problems.append("INVALID(writeRead-missing-counts) %s %s" % (path, ",".join(missing)))
+        return
+    mismatch = []
+    for written, read in (("writeFrames", "readFrames"), ("writeChecks", "readChecks"),
+                          ("writeGroups", "readGroups")):
+        if block.get(written) != block.get(read):
+            mismatch.append("%s=%r/%r" % (written, block.get(written), block.get(read)))
+    if block.get("ok") is not True or mismatch or not block.get("writeChecks") or not block.get("writeGroups"):
+        problems.append("FAIL_HARNESS(writeRead) cycle=%s role=%s ok=%r mismatch=%s"
+                        % (cycle, role, block.get("ok"), ",".join(mismatch)))
+
+
+def check_health_gate(receipt, cycle, role, problems):
+    mergo = receipt.get("mergo") or {}
+    thresholds = mergo.get("healthThresholds") or []
+    if not thresholds or gate_unreached(receipt):
+        return
+    rows = mergo.get("gateRows") or []
+    blocked = any("credits=0" in str((row or {}).get("gate", "")) for row in rows)
+    if not blocked:
+        return
+    if (mergo.get("healthGateDamageCount") or 0) < 1 or (mergo.get("healthGateDamageTotal") or 0) <= 0:
+        problems.append("FAIL_NATIVE(mergo-health-gate-not-advanced) cycle=%s role=%s thresholds=%d"
+                        % (cycle, role, len(thresholds)))
+
+
+def resolve_role_dir(root, role):
+    """F-family canonical layout is direct <root>/<role>; the older runner layout is <root>/native/<role>."""
+    direct = os.path.join(root, role)
+    if os.path.isdir(direct):
+        return direct
+    nested = os.path.join(root, "native", role)
+    if os.path.isdir(nested):
+        return nested
+    return direct
+
+
 def load(path):
     with open(path, "r", encoding="utf-8") as handle:
         return json.load(handle)
@@ -140,6 +191,18 @@ def check_cross_peer(authority, client, cycle, problems, expect_observation):
                     if c.get("name") == "head and amulet are recorded as two independent sub-objects"]
         if not separate or separate[0].get("passed") is not True:
             problems.append("FAIL_NATIVE(head-amulet-not-separate) cycle=%s" % cycle)
+    # 1b) the native shadow object exists on both peers (GameActor.CreateShadow runs after Awake, so a
+    # spawn-time probe legitimately sees none; the receipts carry the late-resolved observation).
+    a_shadow = (authority.get("binding") or {}).get("shadow")
+    b_shadow = replica.get("shadow")
+    b_actor_seen = replica.get("actorSeen")
+    if a_shadow is not True:
+        problems.append("FAIL_NATIVE(authority-shadow-missing) cycle=%s shadow=%r" % (cycle, a_shadow))
+    if b_actor_seen is not True:
+        problems.append("FAIL_NATIVE(client-replica-actor-missing) cycle=%s actorSeen=%r" % (cycle, b_actor_seen))
+    elif b_shadow is not True:
+        problems.append("FAIL_NATIVE(client-shadow-missing) cycle=%s shadow=%r" % (cycle, b_shadow))
+
     stable = b_children.get("pathsSeen") or []
     if HEAD_PATH not in stable or AMULET_PATH not in stable:
         problems.append("FAIL_NATIVE(client-stable-paths) cycle=%s paths=%r" % (cycle, stable))
@@ -278,9 +341,14 @@ def main(argv):
 
     root = os.path.abspath(args.native_out)
     cycles = sorted(glob.glob(os.path.join(root, "cycle-*")))
+    if os.path.isdir(root) and not cycles:
+        # A direct (single) run root carries the role directories itself.
+        if os.path.isdir(resolve_role_dir(root, "A")) or os.path.isdir(resolve_role_dir(root, "B")):
+            cycles = [root]
     summary = {"schema": 1, "issue": ISSUE, "testId": CASE,
                "nativeOut": root, "cycles": 0, "receipts": 0, "checks": 0,
-               "failed": 0, "incomplete": 0, "status": "INVALID(no-receipts)", "problems": []}
+               "failed": 0, "incomplete": 0, "uncovered": 0,
+               "status": "INVALID(no-receipts)", "problems": []}
     rows = []
     problems = []
     if not os.path.isdir(root) or not cycles:
@@ -291,7 +359,7 @@ def main(argv):
         cycle = int(cycle_name[len("cycle-"):]) if cycle_name[len("cycle-"):].isdigit() else 0
         receipts = {}
         for role in ("A", "B"):
-            path = os.path.join(cycle_dir, "native", role, "projectile-instance.json")
+            path = os.path.join(resolve_role_dir(cycle_dir, role), "projectile-instance.json")
             if not os.path.isfile(path):
                 problems.append("INVALID(missing-receipt) %s" % path)
                 continue
@@ -301,6 +369,12 @@ def main(argv):
                 problems.append("INVALID(unreadable-receipt) %s %s" % (path, error))
                 continue
             summary["receipts"] += 1
+            if gate_unreached(receipt):
+                problems.append("UNCOVERED(fixture:mergo-gate-not-reached) cycle=%s role=%s" % (cycle, role))
+                summary["uncovered"] += 1
+                continue
+            check_write_read(receipt, path, cycle, role, problems)
+            check_health_gate(receipt, cycle, role, problems)
             check_header(receipt, role, cycle, path, problems)
             recompute_groups(receipt, path, cycle, problems, rows, role)
             summary["checks"] += len(receipt.get("checks") or [])
@@ -315,7 +389,8 @@ def main(argv):
     summary["failed"] = fail
     summary["incomplete"] = invalid
     summary["problems"] = problems
-    summary["status"] = "FAIL_NATIVE" if fail else "INVALID" if invalid else "PASS_OFFLINE"
+    summary["status"] = ("FAIL_NATIVE" if fail else "INVALID" if invalid
+                        else "INCOMPLETE_FIXTURE" if summary["uncovered"] else "PASS_OFFLINE")
     if args.csv:
         with open(args.csv, "w", newline="", encoding="utf-8") as handle:
             writer = csv.DictWriter(handle, fieldnames=["role", "cycle", "group", "check", "passed",

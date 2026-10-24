@@ -1,4 +1,4 @@
-# #89 大祭司 High Priest：证据回执（native_status=not_run，待原生窗口回填）
+# #89 大祭司 High Priest：证据回执（native_status=FAIL_NATIVE；票面判定：卡住了）
 
 - lane：hephaestus-89-a1 | worktree：`<game>/etgm-89-a1` | 分支 `wt/89-a1` | src epoch=1
 - 测试 ID：`boss-presentation/high-priest-normal` | 实例：`boss-presentation-highpriest`
@@ -11,14 +11,14 @@
 | 项 | 值 |
 |---|---|
 | 计划 | docs/current/issue89-highpriest-plan-20261024.md（blob sha256 `484ebaea125393b5b0cc48665a86b4d459e95e1a8e4ab070ef26922127086745` / 19046 B / 156 行） |
-| 驱动 | tests/RealPlayBossPresentationHighpriest.cs（1958 行；第二段含三处健壮性修正：`entry.introCompleted` 别名、head/amulet 晚解析、收据写读往返自检） |
-| 分析器 | tests/analyze_highpriest.py（含 `--expect-observation`，防 #84 的 Performance→Motion 事故） |
+| 驱动 | tests/RealPlayBossPresentationHighpriest.cs（**2202 行**，sha256 `c23bdf403bcc68ff935b30b40720dff6ae9d2f9800974a7379da0eda7333f24f`；含 introCompleted 别名、head/amulet/shadow 晚解析、`writeRead` 写读自检、Mergo 泵/血量 gate 诊断、gate 未触发 UNCOVERED 分支） |
+| 分析器 | tests/analyze_highpriest.py（**413 行**，sha256 `5299623162750db259e238456c6dc0f99929fa7f687092c4c9a73ecb4e281f5c`；`resolve_role_dir` 布局兜底、`writeRead` 断言、shadow 三方判据、gate/health 判据；含 `--expect-observation`） |
 | 实例记录 | tests/projectile-instances/boss-presentation-highpriest.json |
 | 夹具 | tests/fixtures/boss-presentation/highpriest/case.json + receipt.schema.json |
-| wrapper | tests/test_boss_presentation_highpriest_native.ps1（168 行；身份绑定 / Repeats / CompileOnly / ValidateOnly / analyzer；授权委派给 runner） |
+| wrapper | tests/test_boss_presentation_highpriest_native.ps1（**185 行**，sha256 `1757d355879888f9a4bf3155db70ed88994a53d3b1c687e9f841742c122d9c94`；身份绑定 / Repeats / CompileOnly / ValidateOnly / analyzer / `runnerArgv`+`requiredLaunchArgv`；授权委派给 runner） |
 | 第一段提交 | `816c0c9`（已 ff 合并；patchHash `7565d911dd62cdb177ab988210abe95fd70b41f8e7239c835f4ddc9c9c423982` / 160072 B，base `6bb6385`） |
 | 第二段（登记） | 待 W-SHARED-12：patch `5bf5ef34ffbb0df54aac2503ee60efab3c9fc359bd32bd9e240915254e5c8cb1` / 98 行 / 20015 B（base `329ac58`，10 处插入，apply-check=0） |
-| 候选 DLL | `multiplayer_mod/build/EtgMultiplayerMod.dll`，sha256 `3A77179CF7A4192F73569C079C9C7E7E06D570AC9E9247BF81DE9D1EB5FB97A0` / 4365824 B（运行时窗口冻结值待回填） |
+| 候选 DLL | 编译期 `multiplayer_mod/build/EtgMultiplayerMod.dll` sha256 `3A77179C…` / 4365824 B；**原生窗口**候选 `multiplayer_mod/local/issue4-20261024-051812063-3b802902/EtgMultiplayerMod.dll` sha256 `4B41B945E5175ACB078C41668A60F15AAC89FE8BB87C8788DA9E2B1A32481001` |
 
 ## 2. 离线门（已执行；原生门未跑）
 
@@ -31,6 +31,8 @@
 | 分析器正负控 | 合成 A/B 收据：PASS 形状 → 期望 0；B 端 measurement=Performance（A=Motion）→ 期望 1 | **PASS**：`PASS_OFFLINE` exit 0 / `FAIL_NATIVE(measurement-mismatch)` exit 1 |
 | 收据写读往返自检 | 驱动写 `projectile-instance.json` → 用同进程 FullSerializer 解析回来 → 逐列表比对 written/read 计数并落进收据 `readback`（A 侧要求 checks/darkness.callRows/head.spriteIds/amulet.spriteIds 全部非空且相等；不等 ⇒ `harnessFailed=true` ⇒ `FAIL_HARNESS`，绝不静默通过） | 实现于 tests/RealPlayBossPresentationHighpriest.cs（`BossPresentationHighpriestVerifyReceiptReadback`） |
 | wrapper 授权委派 | 补齐三旗（`LaunchGame` + `UserAuthorizedLive` + `SaveProtectionWaived`），形状同 tests/test_bossintro_gull_native.ps1:242-244；缺旗时 fail-closed 抛错（不落到 `NATIVE_STORAGE_ISOLATION_UNVERIFIED`）；`-ValidateOnly` 输出 `authorizationDelegated=true`；授权判据仍由 runner 的 `Assert-ProbeLaunchMode` 执行 | 静态解析 `PS-PARSE-OK`；compile-only 与原生由后续窗口复核 |
+| compile-only（收官） | `test_boss_presentation_highpriest_native.ps1 -ProductPath <cand> -Out build/lane-89-a1/compile-10 -CompileOnly`（不带 -LaunchGame） | **PASS**：exit 0、`error CS` 0、日志含 `COMPILE-ONLY NOT LAUNCHED`；RealPlayProbe.dll 5,112,320 B sha256 `1fbd1af4004573ff565ddd8b46ec53f2d084c94a26abc30a5357da8238ba91d5` |
+| `writeRead` 断言（收官） | 驱动逐列表写读回比 + analyzer 断言 | A 4781/4781 frames、17/17 checks、4/4 groups；B 4778/4778、10/10、4/4；`ok=true`（三 cycle 同） |
 | wrapper 语法/绑定 | PowerShell AST 解析 + `-ValidateOnly` 实跑 | PASS：`PS-PARSE-OK`，`VALIDATED_NOT_RUN` / `authorizationDelegated=true` / exit 0。**注意**：`Split-Path -LiteralPath … -Parent` 是非法组合（Split-Path 两参数分属互斥参数集，运行期报 AmbiguousParameterSet），已改为 `[IO.Path]::GetDirectoryName` |
 
 ## 3. 验收映射（票面 → 收据字段）
@@ -46,14 +48,76 @@
 | 「黑房恢复已存在」≠ 整演出通过 | `checks`/结论分组 + `uncovered` | 只有全部组通过且无 unobserved 才 PASS；`UNCOVERED(product-gap:client-boss-intro-gull-only)` 永不计入通过 |
 | 客机一致 | B 端 `replica`/`children`/`roomState` + 交叉校验 | B 看到复制体、头部/项链路径、黑房进入与复原；A/B `measurement` 一致（`--expect-observation`） |
 
-## 4. 原生窗口（未跑；prometheus 执行）
+## 4. 原生窗口（已跑：w1/w2/w3，逐窗见 §4b/§7；executor=prometheus）
 
 - 2 GO = 2 窗：Motion 与 Performance 各一窗，每窗 `-Repeats 3` 独立周期。
 - argv：`-ProjectileInstance boss-presentation-highpriest -ProjectileInstanceArena true -ProjectileSeconds 90 -CameraView room -ProjectileObservation <Motion|Performance> -TimeoutSeconds 600`。
 - 收据：`cycle-<n>/native/<role>/projectile-instance.json`；分析器：`python tests/analyze_highpriest.py <outRoot> --expect-observation <Motion|Performance> --csv ... --json ...`。
 - 期望 wall clock：3–6 min/窗。
 
-## 5. 跑完后必须回填的行（不要预先打勾）
+## 4b. w1（nonce `gob3e7`）诊断与修复
+
+窗口 `build/lane-89-a1/native-89-motion-w1-gob3e7` 三轮 A/B 均未通过；按 Lead 裁定记夹具缺陷，不记产品 FAIL_NATIVE。诊断与修复（全部在测试侧，src 零改动）：
+
+| 观察 | 根因 | 修复 |
+|---|---|---|
+| A `binding.shadow=false`、B `shadow=true` 不一致（同 prefab `6c43fddf…`） | `ShadowObject` 由 `GameActor.CreateShadow` 赋值（decompiled/GameActor.cs:1080-1145），晚于 Awake/Start；Spawn 帧读到 null 就冻结为 false；B 端原为无条件 `true`（未观测） | A 每帧晚解析 `ShadowObject`；B 从 `enemyStates` 的 replica actor 读真实 `ShadowObject`（收据 `replica.actorSeen`/`replica.shadow`）；analyzer 增 `FAIL_NATIVE(authority-shadow-missing / client-replica-actor-missing / client-shadow-missing)` |
+| A 三轮 `FAIL_HARNESS receipt readback failed`（A 1,057,341 B > B 931,846 B） | 必填口径把 `darkness.callRows>0` 当写读自检必填；callRows 只有在黑房触发后才非空，而本轮黑房从未触发（callRows=0）；实际写读完全一致（checks 17/17、headIds 21/21、amuletIds 21/21、paths 0/0） | 必填只保留 writer-owned 列表（`checks`、A 侧 `head.spriteIds`/`amulet.spriteIds`）；`callRows`/B 侧 paths 的空值交 analyzer 判 `FAIL_NATIVE`；`detail` 带列表名与 written/read 计数 |
+| `mergo.statesSeen=[Idle]`、`attackStarts=0`、`updates=0`、`combatEnter=-1`（60s 无攻击） | **血量阈值驱动**：`BasicAttackBehavior.IsReady` 在 `HealthThresholds.Length>0 && m_healthThresholdCredits<=0` 时 false（decompiled/BasicAttackBehavior.cs:235），credits 仅在 Upkeep 中血量跨阈值时累加（:179-188）；满血泵 Update 永远就绪不了 | 泵内 1Hz 记录 gate 快照（cooldown/credits/thresholds/health/enemies/LOS/group/usages）到 `mergo.gateRows/gateFirst/gateLast`；就绪前按下一授权阈值把 boss 打到阈值下方（`DamageCategory.Unstoppable`，记 `mergo.healthGateDamageCount/Total`）；`clearRestoreFrame` 仅在真见过黑房后发布 |
+| 布局争议（第五种约定） | 我的 `<out>/cycle-N/<role>` 中 `<run>=<out>/cycle-N`，收据位于 `<run>/<role>` | 即 canonical direct；analyzer `resolve_role_dir` direct→native 兜底并支持单 run 根；wrapper 收据检查 direct 优先；合成收据 direct-single / direct-cycles / nested-cycles 三布局均 `PASS_OFFLINE` |
+| argv 回显只有 7 token | 三旗未写进 wrapper-result | 增 `runnerArgv`（原生时含 `-LaunchGame -UserAuthorizedLive -SaveProtectionWaived`）与 `-ValidateOnly` 的 `requiredLaunchArgv` |
+
+### 4b-补记（w2，nonce gob3eb）
+
+w2 三轮 A/B：readback 全部 `listsOk=true`（口径修复生效）、A `binding.shadow=true` 且 B `replica.actorSeen/shadow=true`（shadow 修复生效）；但 `mergo.updates=0`、`statesSeen=[Idle]`、`gateRows` 为空、`healthGateDamageCount=0`、`combatEnter=-1`。
+
+**更正 w1 的根因判断**：`BossPresentationHighpriestPumpMergo()` 在 w1/w2 都没有任何调用点（`BossPresentationHighpriestObserveAuthority` 只调用了 `SampleMergo`），泵从未执行——不是（至少不只是）血量阈值阻塞。修复：在 stage=`mergo`/`mergo2` 分支先调 `PumpMergo()` 再 `SampleMergo()`（`tests/RealPlayBossPresentationHighpriest.cs`，泵调用点 1 处，驱动 2134 行 sha256 `3a674822281bd8a650c627c857fadc975181d04cda72d1d7b0f5602f21ae1d45`）。血量阈值推进与 gate 快照保留，作为泵运行后的就绪诊断；其真实性由下一轮 `mergo.gateRows` 决定，不预先宣称。
+
+修复后离线门：py_compile=0；wrapper `PS-PARSE-OK`；`-ValidateOnly` exit 0；compile-only（`build/lane-89-a1/compile-6`）**COMPILE_OK**、error CS 0、RealPlayProbe.dll 5,110,784 B sha256 `2382e1ee5a6e35e5f095168125977c320b2c98a89f1c73a890b67c5dee2556c3`；w1 的 A/B 收据仍作为失败记录保留在 `build/lane-89-a1/native-89-motion-w1-gob3e7`，不作为通过证据。
+
+## 7. 收官判定（w3，nonce gob3f2，executor=prometheus）
+
+- **票面判定：卡住了**（本批最后一窗已完成，不再追加窗口）。`productAcceptance=false`；`issueClosureEligible=false`。
+- 窗口：`build/lane-89-a1/native-89-motion-w3-gob3f2`；`-Observation Motion -Seconds 90 -Repeats 3 -TimeoutSeconds 600` + 三旗（`-LaunchGame -UserAuthorizedLive -SaveProtectionWaived`）；3 cycle `runnerExit=0`、6 份收据齐全。
+
+### 7.1 w1/w2 三个堵点全部解决
+
+| 项 | A（三 cycle 同形） | B |
+|---|---|---|
+| `writeRead` | 4781/4781 frames、17/17 checks、4/4 groups、`ok=true` | 4778/4778、10/10、4/4、`ok=true` |
+| `mergo` | `updates=2`、`starts=2`、`ends=1`、`statesSeen=[OutAnim,Fading,Firing,Unfading,InAnim,Idle]` 六态完整 | 全 0（客户端无独立证据） |
+| 黑暗 | `darkSeen=true`、`combatEnter=5978`、`phaseExit=6530`、`phaseEnter=7465`、`clearRestore=7577`、`preDeathEnd=7577`、`preDeathExplicitDispatch=true`、`clearRestoreForced=false` | `darkSeen=true` 但 phase 帧全 `-1` |
+
+### 7.2 剩余唯一产品形状症状
+
+A 侧 `death-clear`：三个 cycle 都有 boss 死亡帧（`7527`/`7487`/`7543`）但 `roomCleared=-1` ⇒ 6 条失败 = 3×`FAIL_NATIVE(death-clear)` + 3×配套 `FAIL_NATIVE(status)`；B 三 cycle 全 `PASS`。
+
+### 7.3 收据/存档身份
+
+| 项 | 值 |
+|---|---|
+| 回执 | `build/lane-89-a1/receipt-native-89-motion-w3.json` sha256 `CDC9B50D6750EFE67F91F5511F19EE255967F2C62F4A76CB613F04F3BDDBEAF57` |
+| wrapper-result | `5ACB08483E14B1251BB21AF8241E27D85F373315C1E63A9CC855C2343A321F5C`（3682 B） |
+| 分析器 json | `A27A0E764AAB940FC3E55348EB6B9735C40022CC0AE40B115EAC224A098F2A84`（1165 B） |
+| 6 份 cycle 收据 | A：`73EAD6CA…`(c1)、`44E38CF8…`(c2)、`6A2C382B…`(c3)；B：`2DF4B081…`(c1)、`C8C09D2D…`(c2)、`354FF48A…`(c3) |
+| 新存档基线 | `SlotA.save` sha256 `D7865F7682CE46484E79B50CBA620C0368A7C1A949923EFDEB6483F76F1CB533`（未变）；差分 unchanged 76 / changed 0 / added 6 / removed 6（仅 Unity Analytics ArchivedEvents 轮转） |
+
+### 7.4 产品缺口/症状清单
+
+- `UNCOVERED(product-gap:highpriest-death-room-not-cleared)`：A 侧 3/3 cycle `roomCleared=-1`；量具是 `room.GetActiveEnemiesCount(RoomHandler.ActiveEnemyType.All)==0`。**未在 `src/EtgMultiplayerBosses.cs` 定位到死亡→清房的具体行**（该文件只做 boss 血条注册：`src/EtgMultiplayerBosses.cs:52-58`、`:927-956`）。相关链：`decompiled/AIActor.cs:1456-1463` 里 `bool flag = !healthHaver.IsBoss;`，boss 为 false ⇒ 跳过 `ParentRoom.DeregisterEnemy(this)`；原生 boss 清房走 boss 专用路径，而本夹具以 `activeEnemies==0` 为量具 ⇒ **未排除「量具对 boss 不成立」**，需复验。
+- 待复验：health gate 未武装（`healthThresholds=[]`、`healthGateDamageCount=0`、`health=1.000`；`gateRows` 显示 cooldown 递减、`credits=0`、`used=1/2`）。
+- 待复验：B 侧 `mergo` 全 0、黑暗帧全 `-1`（客户端无独立证据，不据此判产品失败）。
+
+### 7.5 我要求但未实现的两条（如实记）
+
+- `UNCOVERED(fixture:mergo-gate-not-reached)` **未发射**：analyzer `uncovered=0`、`incomplete=0`；12 条 `gateRows` 只作为数据落收据。
+- `writeRead` 跨角色差异**未确认**：A 17 checks/cycle vs B 10 checks/cycle，各角色内部自洽 `ok=true`，跨角色差异未做判据。
+
+### 7.6 分析器原文
+
+`FAIL_NATIVE`，exit 1，cycles=3，receipts=6，checks=81，failed=6，incomplete=0，uncovered=0（problems 见 `highpriest-analysis.json`）。
+
+## 5. 回填清单（结果见 §7）
 
 - `native_status`：not_run → PASS_NATIVE / FAIL_NATIVE / INVALID(分类)（两窗分别记）。
 - 每周期 A/B 收据 SHA256、分析器 json 的 `checks/failed/incomplete`、实际 argv、运行时候选 DLL SHA256。
