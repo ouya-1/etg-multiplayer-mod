@@ -43,3 +43,4 @@
 4. **token 必须绑定 `throw`/非零退出**，并与断言一一映射；结果 JSON 必须给 `assertions=[{token,kind,expect,source}]`，不能只有日志文本。
 5. **改名样板**（#85 已在其夹具执行）：`observer-default-incomplete → OBSERVER_FILE_NO_AUTO_PASS`、`wrapper-binds-fixture-floor → WRAPPER_RUN_PS1_BINDS_FIXTURE_FLOOR`、`driver-compiles-offline → DRIVER_SOURCES_COMPILE_CSC`、`observer-selfcheck → SELFCHECK_SCRIPT_EXIT0_STATUS_PASS`、`harness-api:<name> → HARNESS_API:<name>`。
 6. **legacy token 名仍存在于 `gull`/`highpriest` 的 `static-gate.ps1`（如 `wrapper-binds-room-name`），待模板统一；本 lane 不跨写域修改。**
+7. **compile-only 预检必须与真实启动同带路线的 `RoutePlan`**：`ProbeBossRoutePlan.ps1:236-238` 在 `route.steps.Count > 1` 且无 `-RoutePlan` 时，会在建 `-Out` 前抛 `INVALID(route-plan-missing)`；模板及 beholster/bulletking/dragun/gorgun 五个 wrapper 已修。负控：省略 `-RoutePlan` ⇒ exit 1 且 `OUT_EXISTS=0`；正控：四个夹具及模板生成夹具均 `COMPILE_OK_NOT_LAUNCHED`。

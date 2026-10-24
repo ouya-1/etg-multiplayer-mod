@@ -411,7 +411,7 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 
 ## 20. 基线红门台账与 gate-base 规则
 
-- 台账：`docs/current/baseline-red-gates.md`，八列（门名/status/checks/gate-base/引入提交/绿为 commit/红期间依据/现状）；当前 44 行、6,621 B、sha256 `ac9f2d2fd277a0cfe73fc1b2106240e4442cd145da5a7d5f464294cff6b618ec`；含 Pedestal 第 4 例（引入 `ee55a41`，绿 `e48cd1c; lane-local`）。
+- 台账：`docs/current/baseline-red-gates.md`，八列（门名/status/checks/gate-base/引入提交/绿为 commit/红期间依据/现状）；当前 45 行、7,046 B、sha256 `9ac9a320822b0b51466b4db66469a2cce8385f37b836580d8af0f889e373afdc`；含 Pedestal 第 4 例（引入 `ee55a41`，绿 `e48cd1c; lane-local`）。
 - **硬规则**：任何 PASS 必须附 `gate-base=<commit>[; lane-local|main]`；写不出 gate-base 的 PASS 不可引用。lane-local 绿不等于 main 绿。
 - #116 两门：`test_jammed_visual.ps1` / `test_boss_child_coverage.ps1` 在 `2538fe0; main` 修绿（checks 29 / 14）。
 - Ammoconda `static-gate.ps1`：红基线 `00b9b31`（FAIL/44，唯一红项 `driver-compiles-offline`，4×CS0103 `BossFixtureProvideFixtureHealth`/`InstanceFixtureHealth*`），绿 `291b383; main`（PASS/46）；**红因是本 lane 批1 `55281f5` 的 stub 漂移，#85 是修复者**。
@@ -427,3 +427,10 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 5. 改名样板（#85 已执行）：`observer-default-incomplete → OBSERVER_FILE_NO_AUTO_PASS`、`wrapper-binds-fixture-floor → WRAPPER_RUN_PS1_BINDS_FIXTURE_FLOOR`、`driver-compiles-offline → DRIVER_SOURCES_COMPILE_CSC`、`observer-selfcheck → SELFCHECK_SCRIPT_EXIT0_STATUS_PASS`、`harness-api:<name> → HARNESS_API:<name>`。
 6. 自查现有门：`test_template_pin_generation.ps1` 的布尔 token 有 `negative-pin-argv-gate-red` / `negative-old-pin-predicate-gate-red` 负控；`test_boss_pin_offline.ps1` 的 pin 失败码/零写有对应断言。未发现需改名的 token；后续新门按本规范执行。
 7. **legacy token 名仍存在于 `gull`/`highpriest` 的 `static-gate.ps1`（如 `wrapper-binds-room-name`），待模板统一；本 lane 不跨写域修改。**
+
+## 22. compile-only 预检与真实启动同参（RoutePlan）
+
+- 缺陷：`ProbeBossRoutePlan.ps1:236-238` 在 `fixture.route.steps.Count > 1` 且无 `-RoutePlan` 时，会在建 `-Out` 之前抛 `INVALID(route-plan-missing)`；部分 wrapper 的 `$preflightArgs` 漏传。
+- 修复（本 lane 写域）：模板 + `beholster`/`bulletking`/`dragun`/`gorgun` 的 `$preflightArgs` 均带 `RoutePlan = $arguments.RoutePlan`；共享门脚本未改。
+- 负控（beholster，直接 runner 不带 `-RoutePlan`）：`EXIT=1`、含 `INVALID(route-plan-missing)`、`OUT_EXISTS=0`。
+- 正控（不 `-LaunchGame`）：四个夹具 + 模板生成夹具均 `COMPILE_ONLY_SOURCES=133`、`COMPILE_OK_NOT_LAUNCHED`、`INVALID(route-plan-missing)` 计数 0。
