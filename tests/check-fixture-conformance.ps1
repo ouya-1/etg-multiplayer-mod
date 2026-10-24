@@ -58,6 +58,30 @@ function Find-StateLine([string]$path,[string]$pattern) {
     return 0
 }
 function Src([string]$path,[string]$pattern) { return ($path + ':' + (Find-StateLine $path $pattern)) }
+$routeWrappers = @(
+    @{name='template';path='boss-presentation-template/run.ps1';shape='B'},
+    @{name='gorgun';path='boss-presentation-gorgun-room/run.ps1';shape='A'},
+    @{name='ammoconda';path='boss-presentation-ammoconda-room/run.ps1';shape='A'},
+    @{name='beholster';path='boss-presentation-beholster-room/run.ps1';shape='A'},
+    @{name='bulletking';path='boss-presentation-bulletking-room/run.ps1';shape='A'},
+    @{name='gull';path='boss-presentation-gull-room/run.ps1';shape='B'},
+    @{name='dragun';path='boss-presentation-dragun-room/run.ps1';shape='A'},
+    @{name='highpriest';path='boss-presentation-highpriest-room/run.ps1';shape='A'},
+    @{name='treadnaught';path='boss-presentation-treadnaught-room/run.ps1';shape='A'},
+    @{name='advanced-dragun';path='boss-presentation-advanced-dragun-room/run.ps1';shape='C'}
+)
+foreach($rw in $routeWrappers){
+    $full = Join-Path $Root $rw.path
+    if(-not (Test-Path -LiteralPath $full -PathType Leaf)){ Add-A ("ROUTE_PLAN_SHAPE_" + $rw.name.ToUpperInvariant()) $full $false; continue }
+    $t = Get-Content -LiteralPath $full -Raw
+    $line = [regex]::Match($t,'(?m)^\s*RoutePlan\s*=.*$').Value
+    $hasParam = $t -match '(?m)^\s*\[string\]\$RoutePlan\s*='
+    $shapeA = $line -match 'RoutePlan\s*=\s*\$\(if\s*\(\$RoutePlan\)'
+    $shapeB = $line -match 'RoutePlan\s*=\s*\$\(if\s*\(-not \[string\]::IsNullOrWhiteSpace\(\$RoutePlan\)\)'
+    $shapeC = $line -match 'RoutePlan\s*=\s*\$\(if\s*\(Test-Path -LiteralPath \(Join-Path \$PSScriptRoot ''route\.json''\)' -and -not $hasParam
+    $shape = if($hasParam -and $shapeA){'A'} elseif($hasParam -and $shapeB){'B'} elseif(-not $hasParam -and $shapeC){'C'} else {'UNKNOWN'}
+    Add-A ("ROUTE_PLAN_SHAPE_" + $rw.name.ToUpperInvariant()) (Src $full 'RoutePlan =') ($shape -eq $rw.shape)
+}
 function Compile-One([string]$wrapper,[string]$name) {
     $out = Join-Path (Join-Path $gateRoot 'compile') $name
     $log = Join-Path $gateRoot ($name + '-compile.log')
