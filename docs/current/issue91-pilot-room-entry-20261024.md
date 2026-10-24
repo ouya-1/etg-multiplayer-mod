@@ -37,3 +37,10 @@
 - 机器层：`INVALID(pilot:room-not-pinned | boss-assembly:gate-unavailable)`；产品层无评级；性能轴 `UNOBSERVED(performance-axis:not-run-this-batch)`。
 - `#91` 白名单例外：pilot 需要 floor-progression 作推进执行者，`etgm-boss-room-entry` 负责钉房/集结/入场/击杀；独立 gate、互不改状态，**仅对 pilot 生效**（FI-020）。
 - FI：FI-016 writeRead 口径、FI-017 cameraView 测试身份、FI-018 dungeonSha 禁跨窗、FI-019 patchHash vs 文件 sha、FI-020 白名单、FI-021 驱动日志双通道。
+# FIX9-FIX11 与最终卡点
+
+已证明：真实专属房 floor1-3 生成 + 双端 fingerprint 一致（F0596608/268572BE/5EC59177，六窗逐字相同）；门厅集结 boardingsApplied=1/2/3；descend 传输（transport=descend:warp-elevator，FindRunElevator+WarpToPoint 站台）；收据五项 transport/normalRoomsCleared=0/floor1BossDefeated=false/targetFloor=2/cameraView=room；startFloorGuard（>1 才判，==1 允许）；PROBE-DISPATCH frame=1；F2 负控 PASS（占锁 30009ms、无 out、无 wrapper-result.json、nonce 可复用）。
+
+卡住点：BOSS-SELECT 读房名的时机比 READY native floor N 早 3.3-3.6 s，读到空值，且旧逻辑把空值判成 INVALID(fixture:seed-baseline-diverged) 而非 UNOBSERVED(fixture:boss-select-not-ready)。种子未变的反证：同 seed 892748981 下 floor2 268572BE 在 gob3fa/gob3fb/gob3fc/gob3fd/gob3fh/gob3fi 六窗逐字相同；t=19.05 actual=- 之后 t=42.18 floorCounter=2、t=42.62 FLOOR 2 268572BE 23 tt5。
+
+FIX11（代码修复合入、不排窗）：①就绪门绑真事件②空读取记 UNOBSERVED(fixture:boss-select-not-ready) ③floor1 支路同处理 ④真就绪后仍空 ⇒ INVALID(fixture:boss-select-read-path)。依令停窗记 ABORTED_BY_ORDER。pilot 收口：卡住了，不排新窗。
