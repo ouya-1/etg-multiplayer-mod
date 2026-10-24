@@ -227,17 +227,58 @@ public sealed partial class RealPlayProbe
         get { return (Arg("-etgm-boss-room-entry-mode") ?? string.Empty) == "baseline"; }
     }
     private int bossPresentationWallmongerRoomBaselineLastFloor = -1;
+    private int bossPresentationWallmongerRoomBaselineWaitFloor = -1;
+    private bool bossPresentationWallmongerRoomAbortedByOrder;
 
     private static readonly string[] BossPresentationWallmongerRoomBaselineRooms =
         new string[] { "GatlingGullRoom05", "MeduziRoom01" };
 
     // Phase A instrumentation (#91/FI-022): one BOSS-SELECT line per floor boundary with the value the
     // game itself selected. The write source is "external" by construction: this mode never arms.
+    // FIX10: a boss room can only be read after the target floor has finished generating. The four
+    // earlier windows proved the floor fingerprint itself is stable (268572BE), so a read at t=19 s is a
+    // fixture defect, not seed drift.
+    private bool BossPresentationWallmongerRoomNativeFloorReady(int floor)
+    {
+        if (floor <= 0) return false;
+        if (BossPresentationWallmongerRoomFloorCounter() < floor) return false;
+        if (BossPresentationWallmongerRoomCurrentFloor() != floor) return false;
+        return BossPresentationWallmongerRoomBossRoomPlaced();
+    }
+
+    private string BossPresentationWallmongerRoomBossRoomName()
+    {
+        try
+        {
+            Dungeon dungeon = GameManager.Instance == null ? null : GameManager.Instance.Dungeon;
+            if (dungeon == null || dungeon.data == null) return null;
+            for (int i = 0; i < dungeon.data.rooms.Count; i++)
+            {
+                RoomHandler room = dungeon.data.rooms[i];
+                if (room == null || room.area == null) continue;
+                if (room.area.PrototypeRoomCategory != PrototypeDungeonRoom.RoomCategory.BOSS) continue;
+                return room.GetRoomName();
+            }
+        }
+        catch (Exception) { }
+        return null;
+    }
+
     private void BossPresentationWallmongerRoomBaselineObserve(int floor)
     {
         if (floor <= 0 || floor == bossPresentationWallmongerRoomBaselineLastFloor) return;
+        if (!BossPresentationWallmongerRoomNativeFloorReady(floor))
+        {
+            if (floor != bossPresentationWallmongerRoomBaselineWaitFloor)
+            {
+                bossPresentationWallmongerRoomBaselineWaitFloor = floor;
+                BossPresentationWallmongerRoomLogBoth("boss-select-wait floor=" + floor + " reason=floor-not-ready");
+            }
+            return;
+        }
         bossPresentationWallmongerRoomBaselineLastFloor = floor;
-        string name = "-", guid = "-", tileset = "-";
+        string name = BossPresentationWallmongerRoomBossRoomName();
+        string guid = "-", tileset = "-";
         string problem = null;
         try
         {
@@ -252,6 +293,14 @@ public sealed partial class RealPlayProbe
             + " guid=" + guid + " tileset=" + tileset + " source=external"
             + (problem == null ? "" : " error=" + problem));
         int expected = floor - 1;
+        if (string.IsNullOrEmpty(name))
+        {
+            BossPresentationWallmongerRoomUncovered("UNOBSERVED(fixture:boss-select-not-ready)", "floor=" + floor);
+            bossPresentationWallmongerRoomProblem = "UNOBSERVED(fixture:boss-select-not-ready)";
+            BossPresentationWallmongerRoomEvidence();
+            bossPresentationWallmongerRoomFinished = true;
+            return;
+        }
         if (expected >= 0 && expected < BossPresentationWallmongerRoomBaselineRooms.Length
             && name != BossPresentationWallmongerRoomBaselineRooms[expected])
         {
@@ -459,9 +508,10 @@ public sealed partial class RealPlayProbe
                 // Phase A (passive baseline): never touch PriorFloorSelectedBossRoom at all. FI-022: a zero
                 // counter cannot prove "no write happened", so we simply do not write.
                 BossPresentationWallmongerRoomBaselineObserve(currentFloor);
-                if (currentFloor >= 2)
+                if (BossPresentationWallmongerRoomNativeFloorReady(currentFloor) && currentFloor >= 2)
                 {
-                    BossPresentationWallmongerRoomLogBoth("baseline stop floor=" + currentFloor + " (floor2 reached)");
+                    bossPresentationWallmongerRoomAbortedByOrder = true;
+                    BossPresentationWallmongerRoomLogBoth("baseline stop floor=" + currentFloor + " (floor ready)");
                     bossPresentationWallmongerRoomFinished = true;
                     yield break;
                 }
@@ -831,6 +881,7 @@ public sealed partial class RealPlayProbe
                 // WarpToPoint is admitted only for the A/B platform hop on the same floor; any floor change
                 // through it (or through LoadLevel/LoadCustomFlowForDebug/-StartFloor) is a transport violation.
                 "transportForbidden", BossPresentationWallmongerRoomForbiddenTransport(),
+                "abortedByOrder", bossPresentationWallmongerRoomAbortedByOrder,
                 "resolveBasis", ResolveBasisOf(bossPresentationWallmongerRoomResolveHow),
                 "screenshots", "screenshots/<phase>.png (gather-done/intro-start/intro-end/combat/death)",
                 "targetFloor", BossPresentationWallmongerRoomTargetFloor,
