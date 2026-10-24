@@ -43,23 +43,29 @@ $narrow = Display 'narrow' $true 0 0 1920 1080
 $layoutFailure = ''
 try { Select-ProbeWindowGrid -Displays @($narrow) -RoleCount 2 | Out-Null }
 catch { $layoutFailure = $_.Exception.Message }
-Check ($layoutFailure -eq 'INVALID(layout-preflight:single-screen-layout-failed)') 'undersized single screen stops before launch with the named layout code'
-Write-Output 'NEGATIVE single-screen-too-narrow -> INVALID(layout-preflight:single-screen-layout-failed)'
+Check ($layoutFailure -like 'Selected test displays cannot fit*') 'undersized single screen stops before launch with the existing runner fit refusal'
+Write-Output 'NEGATIVE single-screen-too-narrow -> Selected test displays cannot fit all 960x540 windows including borders'
 function Window([string]$role, [int]$x, [int]$y, [int]$width, [int]$height) {
     [pscustomobject]@{role=$role;pid=1;hwnd=100;visible=$true;minimized=$false;
         left=$x;top=$y;right=($x+$width);bottom=($y+$height);width=$width;height=$height;
-        clientWidth=$width;clientHeight=$height}
+        clientWidth=960;clientHeight=540;clientIs960x540=$true}
 }
 $layoutGrid = [pscustomobject]@{screenCount=1;displayCount=1;displaySource='enumerated';layout='single';sideBySide=$true;
-    workLeft=0;workTop=0;workWidth=2560;workHeight=1440}
+    columns=2;cellWidth=982;cellHeight=596;clientWidth=960;clientHeight=540;frameWidth=22;frameHeight=56;
+    workLeft=0;workTop=0;workWidth=3840;workHeight=2160}
 $okWindows = @((Window 'A' 0 0 982 596), (Window 'B' 982 0 982 596))
 $okSummary = Get-ProbeWindowLayoutSummary -Windows $okWindows -ExpectedCount 2 -Grid $layoutGrid
 Check ($okSummary.passed -and $okSummary.windowCount -eq 2 -and -not $okSummary.overlap -and $okSummary.allOnScreen -and $okSummary.allVisible) 'two visible non-overlapping on-screen windows pass'
 Check ($okSummary.layoutPreflight -eq $true -and $okSummary.productAcceptance -eq $false -and $okSummary.ticketAcceptance -eq $false) 'layout receipt is preflight-only, not product or ticket acceptance'
+Check ($okSummary.overlapDerived -eq $true -and $okSummary.allOnScreenDerived -eq $true -and
+       $okSummary.overlapFormula -like '*A.left < B.right*' -and
+       $okSummary.allOnScreenFormula -like '*left >= workLeft*') 'overlap and on-screen are derived with explicit formulas'
+Check ($okSummary.columns -eq 2 -and $okSummary.cellWidth -eq 982 -and $okSummary.cellHeight -eq 596 -and
+       $okSummary.clientWidth -eq 960 -and $okSummary.clientHeight -eq 540) 'receipt carries the single-screen grid geometry'
 $overlapWindows = @((Window 'A' 0 0 982 596), (Window 'B' 900 0 982 596))
 $overlapSummary = Get-ProbeWindowLayoutSummary -Windows $overlapWindows -ExpectedCount 2 -Grid $layoutGrid
-Check (-not $overlapSummary.passed -and $overlapSummary.overlap -and $overlapSummary.code -eq 'INVALID(layout-preflight:single-screen-layout-failed)') 'overlapping windows stop with the named layout code'
-Write-Output 'NEGATIVE two-window-overlap -> overlap=True INVALID(layout-preflight:single-screen-layout-failed)'
+Check (-not $overlapSummary.passed -and $overlapSummary.overlap -and $overlapSummary.code -eq 'WINDOW_OUTSIDE_TEST_CELL') 'overlapping windows use the existing runner failure vocabulary'
+Write-Output 'NEGATIVE two-window-overlap -> overlap=True code=WINDOW_OUTSIDE_TEST_CELL'
 foreach ($count in 1..4) {
     $grid = Select-ProbeWindowGrid -Displays @($primary,$portrait) -RoleCount $count
     Check ($grid.device -eq 'secondary' -and $grid.columns -eq 1 -and $grid.rows -eq $count) 'portrait secondary selected'

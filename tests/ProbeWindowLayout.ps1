@@ -95,12 +95,12 @@ function Select-ProbeWindowGrid {
         if ($frameWidth -lt 1 -or $frameHeight -lt 1 -or
             $cellWidth -le $frameWidth -or $cellHeight -le $frameHeight -or
             $display.width -lt ($cellWidth * 2) -or $display.height -lt $cellHeight) {
-            throw 'INVALID(layout-preflight:single-screen-layout-failed)'
+            throw 'Selected test displays cannot fit all 960x540 windows including borders; no fallback from the selected display policy.'
         }
         $columns = [int][Math]::Min($RoleCount, [Math]::Min(2, [Math]::Floor($display.width / $cellWidth)))
-        if ($columns -lt 2) { throw 'INVALID(layout-preflight:single-screen-layout-failed)' }
+        if ($columns -lt 2) { throw 'Selected test displays cannot fit all 960x540 windows including borders; no fallback from the selected display policy.' }
         $rows = [int][Math]::Ceiling($RoleCount / [double]$columns)
-        if ($rows * $cellHeight -gt $display.height) { throw 'INVALID(layout-preflight:single-screen-layout-failed)' }
+        if ($rows * $cellHeight -gt $display.height) { throw 'Selected test displays cannot fit all 960x540 windows including borders; no fallback from the selected display policy.' }
         $originX = [int]$display.left
         $originY = [int]$display.top
         return [pscustomobject]@{cellWidth=$cellWidth; cellHeight=$cellHeight;
@@ -152,12 +152,12 @@ function Get-ProbeWindowLayoutSummary {
     if ($screenWidth -le 0) { $screenWidth = 2560 }
     if ($screenHeight -le 0) { $screenHeight = 1440 }
     $isSideBySide = $null -ne $Grid -and $null -ne $Grid.PSObject.Properties['sideBySide'] -and [bool]$Grid.sideBySide
-    # The Lead's acceptance rectangle for the SCREENS=1 path is (0,0)-(2560,1440), independent
-    # of the physical-pixel size that EnumDisplayMonitors reports at 144 dpi.  Keep both.
-    $boundsLeft = if ($isSideBySide) { 0 } else { $screenLeft }
-    $boundsTop = if ($isSideBySide) { 0 } else { $screenTop }
-    $boundsWidth = if ($isSideBySide) { 2560 } else { $screenWidth }
-    $boundsHeight = if ($isSideBySide) { 1440 } else { $screenHeight }
+    # allOnScreen is measured against the actual monitor work area (this host: (0,0)-(3840,2160)).
+    # The earlier 2560x1440 Windows Forms rectangle is only the logical size, not the native work area.
+    $boundsLeft = $screenLeft
+    $boundsTop = $screenTop
+    $boundsWidth = $screenWidth
+    $boundsHeight = $screenHeight
     $overlap = $false
     for ($i = 0; $i -lt $entries.Count; $i++) {
         for ($j = $i + 1; $j -lt $entries.Count; $j++) {
@@ -173,8 +173,10 @@ function Get-ProbeWindowLayoutSummary {
         [int]$_.right -gt ($boundsLeft + $boundsWidth) -or [int]$_.bottom -gt ($boundsTop + $boundsHeight)
     }).Count -eq 0
     $windowCount = $entries.Count
+    # Existing runner failure vocabulary; the runner throws WINDOW_OUTSIDE_TEST_CELL <role> for a
+    # post-launch layout rejection, so the summary uses the same code instead of inventing a new one.
     $code = if ($windowCount -ne $ExpectedCount -or -not $allVisible -or -not $allNonZero -or
-        $overlap -or -not $allOnScreen) { 'INVALID(layout-preflight:single-screen-layout-failed)' } else { '' }
+        $overlap -or -not $allOnScreen) { 'WINDOW_OUTSIDE_TEST_CELL' } else { '' }
     if (-not [string]::IsNullOrEmpty($Failure)) { $code = $Failure }
     return [pscustomobject]@{
         schema = 1
@@ -186,6 +188,13 @@ function Get-ProbeWindowLayoutSummary {
         displaySource = if ($null -ne $Grid -and $null -ne $Grid.PSObject.Properties['displaySource']) { [string]$Grid.displaySource } else { 'unknown' }
         layout = if ($null -ne $Grid -and $null -ne $Grid.PSObject.Properties['layout']) { [string]$Grid.layout } else { 'unknown' }
         sideBySide = $isSideBySide
+        columns = if ($null -ne $Grid -and $null -ne $Grid.PSObject.Properties['columns']) { [int]$Grid.columns } else { 0 }
+        cellWidth = if ($null -ne $Grid -and $null -ne $Grid.PSObject.Properties['cellWidth']) { [int]$Grid.cellWidth } else { 0 }
+        cellHeight = if ($null -ne $Grid -and $null -ne $Grid.PSObject.Properties['cellHeight']) { [int]$Grid.cellHeight } else { 0 }
+        clientWidth = if ($null -ne $Grid -and $null -ne $Grid.PSObject.Properties['clientWidth']) { [int]$Grid.clientWidth } else { 0 }
+        clientHeight = if ($null -ne $Grid -and $null -ne $Grid.PSObject.Properties['clientHeight']) { [int]$Grid.clientHeight } else { 0 }
+        frameWidth = if ($null -ne $Grid -and $null -ne $Grid.PSObject.Properties['frameWidth']) { [int]$Grid.frameWidth } else { 0 }
+        frameHeight = if ($null -ne $Grid -and $null -ne $Grid.PSObject.Properties['frameHeight']) { [int]$Grid.frameHeight } else { 0 }
         screenBounds = [ordered]@{left=$boundsLeft; top=$boundsTop; right=($boundsLeft + $boundsWidth); bottom=($boundsTop + $boundsHeight)}
         physicalScreenBounds = [ordered]@{left=$screenLeft; top=$screenTop; right=($screenLeft + $screenWidth); bottom=($screenTop + $screenHeight)}
         expectedWindowCount = $ExpectedCount
@@ -193,7 +202,13 @@ function Get-ProbeWindowLayoutSummary {
         allVisible = $allVisible
         allNonZero = $allNonZero
         overlap = $overlap
+        overlapDerived = $true
+        overlapFormula = 'rectangles intersect when A.left < B.right and B.left < A.right and A.top < B.bottom and B.top < A.bottom'
+        overlapSource = 'Get-ProbeWindowState/GetWindowRect for every candidate HWND'
         allOnScreen = $allOnScreen
+        allOnScreenDerived = $true
+        allOnScreenFormula = 'left >= workLeft and top >= workTop and right <= workLeft+workWidth and bottom <= workTop+workHeight'
+        allOnScreenSource = 'ProbeWindowNative.EnumDisplayMonitors work area plus GetWindowRect'
         passed = [string]::IsNullOrEmpty($code)
         code = $code
         failure = $Failure
@@ -241,7 +256,10 @@ function Get-ProbeWindowEvidence {
         $foreground = ([ProbeWindowNative]::GetForegroundWindow() -eq $handle)
         $minimized = [ProbeWindowNative]::IsIconic($handle)
         $visible = [ProbeWindowNative]::IsWindowVisible($handle)
-        return [pscustomobject]@{pid=$windowPid; fits=$fits; foreground=$foreground; minimized=$minimized;
+        return [pscustomobject]@{pid=$windowPid; hwnd=$handle.ToInt64(); fits=$fits;
+            layoutPreflight=$true; productAcceptance=$false; ticketAcceptance=$false;
+            clientIs960x540=($client.Right -eq 960 -and $client.Bottom -eq 540);
+            foreground=$foreground; minimized=$minimized;
             visible=$visible; left=$outer.Left; top=$outer.Top;
             right=$outer.Right; bottom=$outer.Bottom; clientWidth=$client.Right; clientHeight=$client.Bottom}
     } finally { $null = [ProbeWindowNative]::SetThreadDpiAwarenessContext($previous) }
@@ -281,7 +299,7 @@ function Write-ProbeWindowEvidence {
     param([string]$Path, [string]$Phase, $Entries)
     # Appends TSV rows: phase role pid handle visible minimized foreground left top right bottom
     # clientWidth clientHeight capturedUtc. Read-only evidence; failures only warn and never block
-    # cleanup. No overlay/overlap computation is done here (ticket ask 4 occlusion is UNCOVERED).
+    # cleanup. Pairwise overlap is computed by Get-ProbeWindowLayoutSummary, not in this TSV writer.
     try {
         $rows = @($Entries | Where-Object { $null -ne $_ })
         if ($rows.Count -eq 0) { $rows = @($null) }

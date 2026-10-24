@@ -672,7 +672,20 @@ function Wait-ProbeWindowLayout {
         }
         $summary = Get-ProbeWindowLayoutSummary -Windows $states -ExpectedCount $RoleCount -Grid $windowGrid
         if ($summary.passed -or (Get-Date) -ge $deadline) {
-            if (-not $summary.passed) { $summary.failure = 'INVALID(layout-preflight:single-screen-layout-failed)' }
+            $failedRole = 'A'
+            $workLeft = [int]$windowGrid.workLeft
+            $workTop = [int]$windowGrid.workTop
+            $workRight = $workLeft + [int]$windowGrid.workWidth
+            $workBottom = $workTop + [int]$windowGrid.workHeight
+            foreach ($window in @($summary.windows)) {
+                if ($window.visible -ne $true -or [int]$window.width -le 0 -or [int]$window.height -le 0 -or
+                    [int]$window.left -lt $workLeft -or [int]$window.top -lt $workTop -or
+                    [int]$window.right -gt $workRight -or [int]$window.bottom -gt $workBottom) {
+                    $failedRole = [string]$window.role
+                    break
+                }
+            }
+            if (-not $summary.passed) { $summary.failure = 'WINDOW_OUTSIDE_TEST_CELL ' + $failedRole }
             $summary | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $run 'window-layout-summary.json') -Encoding UTF8
             $parts = @()
             foreach ($window in @($summary.windows)) {
@@ -682,7 +695,7 @@ function Wait-ProbeWindowLayout {
             Write-Host ('WINDOW-LAYOUT SCREENS=' + $summary.screenCount + ' windowCount=' + $summary.windowCount +
                 ' ' + ($parts -join ' ') + ' overlap=' + $summary.overlap + ' allOnScreen=' + $summary.allOnScreen +
                 ' code=' + $summary.code)
-            if (-not $summary.passed) { throw 'INVALID(layout-preflight:single-screen-layout-failed)' }
+            if (-not $summary.passed) { throw $summary.failure }
             return $summary
         }
         Start-Sleep -Milliseconds 250
