@@ -26,3 +26,10 @@
 - 生成示例：`new_fixture.ps1 ... -Seed 892748981 -PinBossRoom`；wrapper 会把 seed/pin 传给 runner。未确认 seed 的夹具不要写 `seed`（或写 0），不要为了让门变绿伪造 seed 表。
 
 共享模板目录不是测试用例，不注册到原生实例。交通固定为 #84 的原生电梯直达目标 Boss 层，不打普通小怪；角色攻击逻辑和原生伤害不变。专属观察器只增加该 Boss 的真实表现证据，不另写角色战斗。
+
+## 门 PASS 声明与基线
+
+- **禁止孤立写“门 PASS”**。任何报告必须写成 `门名 PASS；基线 = <commit> 起为绿`；若该门近期曾红，同时列红 commit 与修复 commit。
+- 新门先在干净 main 上跑一次，记录红/绿；红期间读数标 `pre-existing-red` / `baseline-red:<commit>`，不得当验收依据。
+- 台账见 `docs/current/baseline-red-gates.md`；已知 `test_jammed_visual.ps1`、`test_boss_child_coverage.ps1` 为 pre-existing-red，Ammoconda `static-gate.ps1` 在 `00b9b31` 上为 FAIL/44、`2b7d421` 起为 PASS/46。
+- driver 必须 **C# 5**：禁止 `out var`、tuple、字符串插值（runner 使用 `-langversion:5`）。
