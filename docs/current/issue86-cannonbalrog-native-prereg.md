@@ -1,5 +1,11 @@
 # #86 Cannonbalrog 原生窗前置登记（route v2 / 编译硬门 / 证据合规）
 
+> **共享 runner 声明（标题级）**：`tests/run_real_play_probe.ps1` 是**共享 runner**，本批改动影响**所有夹具窗口的 argv 签名**：新增恒传参数 `-etgm-boss-room-entry-room-allowed ''` / `-etgm-boss-room-entry-room-pattern ''`。对无变体夹具是**语义空转但签名变化**；任何门读数必须带 `gate-base=<commit>`，不得假设旧 argv 签名。
+>
+> **FreshHost 期望（声明化，不强制全 false）**：`gull=true`（唯一需要存档隔离）；`template/gorgun/ammoconda/beholster/bulletking/dragun/highpriest/treadnaught=false`。conformance 表显示 `freshHost=<true|false>`；`FRESH_HOST_DECLARED` 只要求显式声明，`FRESH_HOST_EXPECTED` 再比期望值。
+>
+> **compile 期望源数**：九行均 `-ExpectedSources 133`；门用 `COMPILE_ONLY_SOURCES=(\d+)` 解析后与参数比对，不硬编码在正则字面量里。
+
 状态：**未开原生窗**。本文件记录 #86 原生证据 lane 的前置合同，不代表任何 PASS。
 
 > **资产身份更正（2026-10-25，sisyphus #80 实测）**：`Cannonbalrog` 是社区名；资产里的 prefab/表名是 **`GiantPowderskull`**（`BossTable_03_Powderskull` → **`GiantPowderskullRoom01`**，层 **3**/`MINEGEON`，guid **`5e0af7f7d9de4755a68d2fd3bbc15df4`**，prefab pathId `-2378767490298003649`，房 pathId `-211513616214956678`）。本 PREREG 的批 1 harness 能力与资产无关；将来原生窗按此真值取表/房/层，不按票面名 `Cannonbalrog` 搜资产。
@@ -350,7 +356,7 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 - 离线正控：`tests/test_template_pin_generation.ps1 -M3bResult <上面的收据>` → `status=PASS checks=13 failures=[]`，其中 `m3b-pin-window-transport-fixed=True`；该收据只是离线复算，不是新产品验收。
 - 负控：同一门把 template 的 `pinUsed` 判定临时改回 `-ne $false`，生成器抛 `TEMPLATE_PIN_ARGV_INVALID`（门红）；另把 `$precheckArgv += '-BossPresentationFixturePinBossRoom'` 删掉，同样门红。两次都在临时 copy 上执行，未改交付模板。
 
-### 15.6 gorgun pin=false 逐字段不变证据
+### 15.6 gorgun pin=false 既有字段值不变证据（新增只读键另计）
 
 - 旧 #84 原生收据 `tests/fixtures/boss-presentation-gorgun-room/evidence/native-template-01/wrapper-result.json`：A 端 `transport.pinUsed=false`、`armWrites=0`、`priorFloorSelectedBossRoomTouched=false`；当前共享层 pin=false 时分别由 `BossFixturePinUsed`（false）、`BossFixturePinArmWrites`（0）、`BossFixturePinArmWrites > 0`（false）产出，表达式逐项对应。
 - 边界字符串在 pin=false 时仍为原文 `tests-only real dedicated boss room; native elevator; no pin; no src change; no deployment`（条件分支保留）；新增字段只追加，不覆盖既有字段。
@@ -358,7 +364,7 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 
 ### 15.7 清理与边界
 
-- 本 lane 未启动 EtG；`Get-Process EtG` 计数 0。未创建原生窗口目录。
+- 本 lane 未启动 EtG；2026-10-25T05:45 外部 lane 有 EtG 进程 2 个（PID 3140/28532），本 lane 不管理、不终止。未创建原生窗口目录。
 - 离线测试输出只写 `build/` 临时目录，报告后删除；不提交二进制、日志或缓存。
 - 原生段由 prometheus 在 GO-85-M3b 一窗执行；本 lane 不自行开窗，不把离线 exit 0 当产品验收。
 
@@ -368,7 +374,7 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 
 - `fixture.json` 可选 `postKillHoldSeconds`（1..120；缺省 4）。wrapper 校验后只在该字段存在时把 `BossPresentationFixturePostKillHoldSeconds` 传给 runner；runner 参数 `[ValidateRange(1,120)]`，只有非 4 才附 argv `-etgm-boss-post-kill-hold-seconds`。
 - 共享夹具 `BossFixturePostKillHoldSeconds` 从 argv 读取，缺省返回 4；非法值在 `BossFixtureChecks` 明确 `INVALID(fixture:post-kill-hold-invalid)`。默认路径不改变任何既有字段。
-- 负控：不写字段 ⇒ 不附 argv、C# 用 4（逐字段旧行为）；`120` ⇒ fixture.json/wrapper 携带 120；`999` ⇒ wrapper 显式拒绝（ValidateRange/INVALID）。
+- 负控：不写字段 ⇒ 不附 argv、C# 用 4（既有字段值不变；新增只读键另计）；`120` ⇒ fixture.json/wrapper 携带 120；`999` ⇒ wrapper 显式拒绝（ValidateRange/INVALID）。只接受整数秒：小数/非数字在 C# 解析为 -1，fail-closed。
 - 批 1 只改必要文件；`new_fixture.ps1` 的 `-PostKillHoldSeconds` 生成器参数属批 2，未合入本批。
 
 ### 16.2 fixtureHealth 三字段
@@ -378,7 +384,7 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 - 关系：#316 是**帧级 instrument 采样**；本项只是**采集通道**，不冒充 #316。
 - 负控：未调用 provider ⇒ 三字段 MISSING；调用 100/true ⇒ 原样进收据。批 1 用 `build/batch1-negative-controls.ps1` 跑 9/9（`BATCH1-NEGATIVE-CONTROLS checked=9 failed=[]`）；`tests/test_shared_fixture_capabilities.ps1` 属批 2。
 - **C# 5 硬约束**：共享/模板 driver 必须 C# 5（runner `-langversion:5`）；模板 observer 首行与 README 的提醒属批 2。
-- 尚未做：`fixture.extraCompileSources[]`（runner 编译清单硬编码的第二源问题）与 route v3，按排序留待后续。
+- 已做（批 2 第一段）：`fixture.extraCompileSources[]`，详见 §19；route v3 与 observer 模板化/生成器新参数/test_shared 仍按排序留待后续。
 
 ## 17. 批 1 合入记录（固定基准，不用实时 main）
 
@@ -387,7 +393,8 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 - patchHash：`b4fc8b738e2be0a1ae36792f4a3115bfb8a4c811c41c542962b18ae96204bea8`。
 - 字节/文件：`28,411 B`，`7` 个 tests 路径（`git diff --binary 8cb31e3..55281f5 -- src tests`；固定基准，未用实时 main）。
 - 门：五夹具 `-CompileOnly` 全绿（`COMPILE_OK`、`cscExit=0`、`sources=133`）；`test_boss_route_plan.ps1` `19/19`；`test_boss_pin_offline.ps1` `10/10`；批 1 负控 `BATCH1-NEGATIVE-CONTROLS checked=9 failed=[]`。
-- **pin 修复**：template/ammoconda `pinUsed -ne [bool]$config.pinBossRoom`；pin=true M3b 离线复算 `m3b-pin-window-transport-fixed=True`；pin=false gorgun 旧收据 `pinUsed=false / armWrites=0 / boundary 原文` 不变。两个新负控：缺省 postKillHold 不附 argv/C# 4；fixtureHealth 三字段缺值 `MISSING(...)`。
+- **pin 修复**：template/ammoconda `pinUsed -ne [bool]$config.pinBossRoom`；pin=true M3b 离线复算 `m3b-pin-window-transport-fixed=True`；pin=false gorgun 旧收据 `pinUsed=false / armWrites=0 / boundary 原文` 的既有值不变。两个新负控：缺省 postKillHold 不附 argv/C# 4；fixtureHealth 三字段缺值 `MISSING(...)`。
+- **口径更正（minos）**：不得说“逐字节/逐字段不变”。正确表述是「既有字段值不变 + 新增只读键 3 个 + argv ±1 对（仅提供非 4 值时）」。按此口径，gorgun 的旧值不变，但收据不是逐字节相同。
 - 层/表/guid 一律以 `docs/current/boss-asset-table-20261025.md` + `BossFloorData`（pathId 5974075702160152746）为准，**不按 `BossTable_XX` 前缀推层**。
 
 ## 18. 收单形态自评（Lead 2026-10-25 政策）
@@ -397,3 +404,48 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 - **INCOMPLETE 分类**：若后续窗出现 `INCOMPLETE(observe-only)` 属**相位未发生**；`INCOMPLETE(native-presentation-not-implemented)` 属**量具/实现缺陷**；`INCOMPLETE(native-transport-or-runner)` 属**载体/交通缺陷**；均不算通过。当前只有未开窗状态。
 - **客机入场依赖**：本票 A 类 P0 的入场段依赖通用客机入场通道；#317 未落地前不可能满足「P0 全部真实原生 PASS」条件 1。正确形态是保持 open，记 `BLOCKED(product-gap:client-boss-intro-gull-only)`，等 #317 落地后再开窗；不得用窗次数替代判据。
 - 本票当前不是「通过关闭」，也不是「退回修正」（没有产品失败读数），而是**卡住了（结构不可达：产品通道缺口；BLOCKED(product-gap:client-boss-intro-gull-only)）**，不宣称收单。
+
+## 19. 批 2 第一段：fixture 额外编译源 + C# 5 模板提醒
+
+- `fixture.extraCompileSources[]` 可选，缺省空 ⇒ 既有夹具仍编译 `sources=133`（gorgun 实跑）。
+- 声明解析：fixture 相对或 repo 相对；必须存在、必须是 `.cs`、必须落在 repo 内；绝对路径/缺失/越界/非 `.cs` 均在开窗前显式失败（`INVALID(fixture:extra-compile-source-*)`）。
+- 正控：临时 Ammoconda 派生夹具 + `ExtraCompileSource.cs` ⇒ `COMPILE_OK`、`cscExit=0`、`sources=134`；缺源 ⇒ `INVALID(fixture:extra-compile-source-missing:Missing.cs)`；绝对路径 ⇒ `INVALID(fixture:extra-compile-source-invalid)`。
+- 模板 `observer.cs.txt` 首行已写死：`// C# 5 only: no out-var, no tuple, no string interpolation.`（#77 的 11 条 CS 坑）。
+- 本段固定基准 `8e01993` → HEAD `a98f78d`：`2` 文件、`4,660 B`、sha256 `cf6d70612cda0901487bb187d0348e11ee45fc41c5c7756a470be5e6142fd14f`（`git diff --binary 8e01993..a98f78d -- tests`）。
+- post-kill-hold 只接受整数秒；小数/非数字在 C# 解析为 `-1` 并 fail-closed。
+- 口径：不得说「逐字节/逐字段不变」；正确说法是「既有字段值不变 + 新增只读键 3 个 + argv ±1 对」。
+
+## 20. 基线红门台账与 gate-base 规则
+
+- 台账：`docs/current/baseline-red-gates.md`，十列（门名/status/checks/gate-base/引入提交/绿为 commit/红期间依据/现状/真实路径跑过/redKind）；当前 55 行、9,491 B、sha256 `13a2647b66256ab4e30455045ea9c384ae722798160595f2ae1ea76d79e1bc48`；含 Pedestal 第 4 例（引入 `ee55a41`，绿 `e48cd1c; lane-local`）与 gull static-gate 第 5 例（`628f0520 → 6edfdf59`，introduced-then-fixed）。
+- **硬规则**：任何 PASS 必须附 `gate-base=<commit>[; lane-local|main]`；写不出 gate-base 的 PASS 不可引用。lane-local 绿不等于 main 绿。
+- #116 两门：`test_jammed_visual.ps1` / `test_boss_child_coverage.ps1` 在 `2538fe0; main` 修绿（checks 29 / 14）。
+- Ammoconda `static-gate.ps1`：红基线 `00b9b31`（FAIL/44，唯一红项 `driver-compiles-offline`，4×CS0103 `BossFixtureProvideFixtureHealth`/`InstanceFixtureHealth*`），绿 `291b383; main`（PASS/46）；**红因是本 lane 批1 `55281f5` 的 stub 漂移，#85 是修复者**。
+- 本轮干净 main e999d69 扫描另发现 pre-existing-red：`test_boss_presentation_fixture.ps1`（FAIL/27，2 个 unchanged-attack）、`test_boss_intro_minimap.ps1`（compile）、`test_boss_children_retirement.ps1`（compile）、`test_boss_statue_identity.ps1`（extraction）。未全量执行 476 个门；缺 `decompiled/`/game 布局的门标 `environment-unavailable`，不得当红门或绿门。
+- 新红门必须当场登记，不得攒批；模板编写须知已同步。
+
+## 21. 门脚本规范（Lead 全 lane 强制）
+
+1. token 名精确描述断言范围：只覆盖某方法/分支的 token 必须带范围（如 `STATIC_RETIRE_NO_CATCH`，不能写 `STATIC_NO_CATCH`）；数量型写 `STATIC_STAGES=0,1,2,3,4,5,6`，不能写 `1..6`。
+2. 每个布尔 token 必须有负控：把被断言对象改坏后 token 必须变假；做不到的 token 不准进 PASS 条件；只报告不判定不算断言。
+3. 数量型 token 两边都有读数：文件级 `catch=2` 要列具体行号；`methods=4`/`files=4` 要能对上清单。
+4. token 必须绑定 `throw`/非零退出，并与断言一一映射；结果 JSON 给 `assertions=[{token,kind,expect,source}]`。
+5. 改名样板（#85 已执行）：`observer-default-incomplete → OBSERVER_FILE_NO_AUTO_PASS`、`wrapper-binds-fixture-floor → WRAPPER_RUN_PS1_BINDS_FIXTURE_FLOOR`、`driver-compiles-offline → DRIVER_SOURCES_COMPILE_CSC`、`observer-selfcheck → SELFCHECK_SCRIPT_EXIT0_STATUS_PASS`、`harness-api:<name> → HARNESS_API:<name>`。
+6. 自查现有门：`test_template_pin_generation.ps1` 的布尔 token 有 `negative-pin-argv-gate-red` / `negative-old-pin-predicate-gate-red` 负控；`test_boss_pin_offline.ps1` 的 pin 失败码/零写有对应断言。未发现需改名的 token；后续新门按本规范执行。
+7. **legacy token 名仍存在于 `gull`/`highpriest` 的 `static-gate.ps1`（如 `wrapper-binds-room-name`），待模板统一；本 lane 不跨写域修改。**
+
+## 22. compile-only 预检与真实启动同参（RoutePlan）
+
+- 缺陷：`ProbeBossRoutePlan.ps1:236-238` 在 `fixture.route.steps.Count > 1` 且无 `-RoutePlan` 时，会在建 `-Out` 之前抛 `INVALID(route-plan-missing)`；部分 wrapper 的 `$preflightArgs` 漏传。
+- 修复（本 lane 写域）：模板 + `beholster`/`bulletking`/`dragun`/`gorgun` 的 `$preflightArgs` 均带 `RoutePlan = $arguments.RoutePlan`；共享门脚本未改。
+- 负控（beholster，直接 runner 不带 `-RoutePlan`）：`EXIT=1`、含 `INVALID(route-plan-missing)`、`OUT_EXISTS=0`。
+- 正控（不 `-LaunchGame`）：四个夹具 + 模板生成夹具均 `COMPILE_ONLY_SOURCES=133`、`COMPILE_OK_NOT_LAUNCHED`、`INVALID(route-plan-missing)` 计数 0。
+
+## 23. conformance 负控原始输出
+
+- 临时把 beholster 的 `SaveProtectionWaived` 改回旧写法，再跑 `tests/check-fixture-conformance.ps1`：
+```text
+beholster PASS PASS FAIL PASS PASS
+EXIT=1
+```
+- 恢复 `$true` 后九行全 PASS；原始日志现场已清理，按本段文本留证。

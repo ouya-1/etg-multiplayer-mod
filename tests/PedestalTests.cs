@@ -237,6 +237,8 @@ namespace EtgMultiplayer
         private Dictionary<int,float> pickupSpawnRetryAt=new Dictionary<int,float>();
         private Dictionary<int,LocalDrop> pendingLocalDrops=new Dictionary<int,LocalDrop>();
         private Dictionary<int,PendingDrop> pendingDrops=new Dictionary<int,PendingDrop>();
+        private readonly List<KeyValuePair<int, LocalDrop>> scratchLocalDropSnapshot = new List<KeyValuePair<int, LocalDrop>>();
+        private readonly List<KeyValuePair<int, PendingDrop>> scratchPendingDropSnapshot = new List<KeyValuePair<int, PendingDrop>>();
         private Dictionary<int,PickupOutcome> pickupOutcomes=new Dictionary<int,PickupOutcome>();
         private int pickupSpawnCursor,grants,claims,commits,groundSpawns;
         private int nextPickupNetId=100,personalBossLootCreated,personalWorldLootCreated,personalLootBackfilled;

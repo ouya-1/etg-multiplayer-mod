@@ -1,0 +1,65 @@
+# 基线红门台账（baseline-red gates）
+
+用途：记录“在干净 main 上曾经/仍然必红”的门，防止把红门当绿用。
+
+**硬规则**：任何报告写「门 PASS」必须附 `gate-base=<commit>[; lane-local|main]`；写不出 gate-base 的 PASS 一律不可引用。新红门必须当场登记，不得攒批。
+
+| 门名 | status | checks | gate-base=<commit>[; lane-local\|main] | 引入提交（谁把门弄红的） | 绿为 commit（谁修的） | 红期间是否被当过依据（票号+判据） | 现状 | 该门是否在真实路径上被跑过 | redKind |
+|---|---|---|---|---|---|---|---|---|---|
+| `tests/test_jammed_visual.ps1` | PASS | 29 | `2538fe0; main` | `1f8d6c4`（导入基线缺 `ReapplyEnemyHealthMirror` stub，CS0103） | `2538fe0`（#116） | #116 离线门；判据 `ReapplyEnemyHealthMirror` | 已修，干净 main e999d69 绿 | 否（离线门；干净 main 实跑） | pre-existing-red |
+| `tests/test_boss_child_coverage.ps1` | PASS | 14 | `2538fe0; main` | `1f8d6c4`（导入基线缺 `AdvancedDraGunIntroDoer` stub，CS0246） | `2538fe0`（#116） | #116 离线门；判据 `AdvancedDraGunIntroDoer` | 已修，干净 main e999d69 绿 | 否（离线门；干净 main 实跑） | pre-existing-red |
+| `tests/fixtures/boss-presentation-ammoconda-room/static-gate.ps1` | PASS | 46（红时 44） | `291b383; main` | `55281f5`（hephaestus-86-a3 批1：共享 fixture 新增 `BossFixtureProvideFixtureHealth`/`InstanceFixtureHealth*`，ammoconda 离线 stub 未跟；红基线 `00b9b31`，唯一红项 `driver-compiles-offline`，4×CS0103） | `291b383`（#85，修复者不是引入者） | #85 M3b/M3c 前置；判据 `driver-compiles-offline` | 单例，已闭环 | 否（静态编译门；真实 go_precheck 从未在带 route 夹具上跑过） | introduced-then-fixed |
+| `tests/test_pedestal.ps1 -Mutation None` | FAIL → PASS | base FAIL（`CS0103 scratchLocalDropSnapshot`/`scratchPendingDropSnapshot`）→ green 116 | `e48cd1c; lane-local`（干净 main 需 cherry-pick 后转 main） | `ee55a41`（`src/EtgMultiplayerPickups.cs:116/118` 加 scratch 列表未同步 test 桩） | `e48cd1c`（hephaestus-86-a3，补两字段；不是 #319） | 未见引用（minos 签过的门集合里没有把 `test_pedestal.ps1` PASS 当依据的票） | `pre-existing-red → fixed` | 否（离线编译；clean main+stub 实跑） | introduced-then-fixed |
+| `tests/test_boss_presentation_fixture.ps1` | FAIL | 27（failures=2：`unchanged-attack:BossFixtureKillBoss`、`unchanged-attack:BossFixtureObserveClientFight`） | —（无锚点/无绿基线） | `c535c15`（#84 模板门） | — | #84/#85 夹具模板门；判据 `unchanged-attack` | `pre-existing-red`（干净 main e999d69 实测） | 否（离线门） | pre-existing-red |
+| `tests/test_boss_intro_minimap.ps1` | FAIL（compile） | — | — | `1f8d6c4`（导入基线） | — | 未被已提交收据引用 | `pre-existing-red`（干净 main，CS0103 `clientMeduziIntroStarted`/`LogBoth`/`Time`/`enemyStates`） | 否（离线编译） | pre-existing-red |
+| `tests/test_boss_children_retirement.ps1` | FAIL（compile） | — | — | `1f8d6c4`（导入基线） | — | 未被已提交收据引用 | `pre-existing-red`（干净 main，CS0246 `AdvancedDraGunDeathController` + `phantomMaterial`） | 否（离线编译） | pre-existing-red |
+| `tests/test_boss_statue_identity.ps1` | FAIL（extraction） | baseline 35 / failures=0，随后 extraction mismatch | — | `1f8d6c4`（导入基线） | — | 未被已提交收据引用 | `pre-existing-red`（干净 main，`FindMeduziCrawl` 提取失配） | 否（离线提取） | pre-existing-red |
+| `tests/test_boss_route_plan.ps1` | PASS | 19 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 | 否（离线门） | green |
+| `tests/test_probe_window_layout.ps1` | PASS | 58 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 | 否（离线门） | green |
+| `tests/test_analysis_missing_fields.ps1` | PASS | 4 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 | 否（离线门） | green |
+| `tests/test_boss_children_wire.ps1` | PASS | 668 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 | 否（离线门） | green |
+| `tests/test_boss_parts_wire.ps1` | PASS | 68 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 | 否（离线门） | green |
+| `tests/test_boss_death_diagnostics.ps1` | PASS | 9 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 | 否（离线门） | green |
+| `tests/fixtures/boss-presentation-gull-room/static-gate.ps1` | FAIL → PASS | — | `6edfdf59; main` | `628f0520`（epoch44；#80 本轮引入） | `6edfdf59`（epoch45；#80 修复） | `STALE-GATE(static-gate@628f0520)` | fixed | 是（#80 真实路径 static-gate） | introduced-then-fixed |
+| `tests/check-fixture-launcher-binding.ps1` | PASS | 60 | `7208ddb; lane-local` | `0a486bb`（#320 preflight/argv 缺 `RoutePlan`） | `7208ddb`（#320） | #320 自查；`ARGV_FLAG_SET_EQ_EXPECTED`（param 集合，`HostSaveDirectory` 为显式不转发例外）+ `ARGV_FLAGS_DECLARED_IN_PARAM` + `PREFLIGHT_HAS_ROUTE_PLAN` | lane-local fixed | 是（9 个 fixture 静态+compile-preflight；`launchRequested=false`） | gate-new |
+| `tests/check-fixture-conformance.ps1` | PASS | 45（9×5；assertions 63） | `7208ddb; lane-local` | `300d080`（#320 夹具形状/route/save 分散） | `7208ddb`（#320） | #320 九行表；判据 compile/precheck/launch/keyset/argv；`freshHost` 列（gull=true，其余=false）；`-ExpectedSources 133` | lane-local fixed | 是（9 行全 PASS，compile-preflight；`launchRequested=false`） | gate-new |
+| `go_precheck`（带 route wrapper） | PASS | — | `epoch45+; main` | — | — | #320 起真跑 | green | 是（epoch 45+ 起） | green |
+| `Assert-ProbeLaunchMode`（三 true） | PASS | — | `epoch45+; main` | — | — | #320 起真跑 | green | 是（epoch 45+ 起） | green |
+
+
+**第 9 列口径**：`是` = 门在真实 wrapper/runner 入口实际执行过（compile-preflight 或 native launch）；`否` = 只做离线/静态检查。`go_precheck` 带 route 的夹具此前没有真跑，故本列把 static-gate 等标 `否`。
+
+**第 10 列 `redKind`**：`introduced-then-fixed` = 红由本轮/近期提交引入且已修复（gull static-gate 628f0520→6edfdf59；ammoconda static-gate 55281f5→291b383；pedestal ee55a41→e48cd1c）；`pre-existing-red` = 导入即红；`green` = 无红窗；`gate-new` = 本轮新增门。`STALE-GATE(static-gate@628f0520)` 表示在红 commit 上产出的读数不可当 green。
+
+- **conformance 列口径**：`launch` 是 `Assert-ProbeLaunchMode` 的 predicate self-test（字面 three-true）× 夹具 `SaveProtectionWaived=$true`，不是原生 launch 证据；`compile` 已从硬编码 133 改为 `COMPILE_ONLY_SOURCES=\d+` + `-ExpectedSources 133` 参数比对。
+- **#320 负控原始行**：`beholster PASS PASS FAIL PASS PASS`，`EXIT=1`（临时改回旧 `SaveProtectionWaived = ($config.route.saveAdvance -eq $true)`）；证据文本也写入 PREREG §23。
+- **FreshHost 期望**：`gull=true`；template/gorgun/ammoconda/beholster/bulletking/dragun/highpriest/treadnaught=`false`；conformance 表直接打印 `freshHost`，`FRESH_HOST_DECLARED` + `FRESH_HOST_EXPECTED` 双断言。
+- **compile 源数**：九行均期望 `133`；`-ExpectedSources 133` 显式传入，门内用 `COMPILE_ONLY_SOURCES=(\d+)` 解析后比对。
+
+- **干净 main b89bcddd 复扫（2026-10-25T06:25）**：`test_boss_presentation_fixture` FAIL/27、`test_boss_intro_minimap` compile FAIL、`test_boss_children_retirement` compile FAIL、`test_boss_statue_identity` extraction FAIL、`test_pedestal` main FAIL（lane `e48cd1c` 修）；无新增红门。
+
+**根因是类，不是个例**：门断言里嵌了实现文本的长字面片段 ⇒ 改实现必然弄红门。修法三条：(a) 同批改断言（#80 本轮做到）(b) 断言窄且失败消息指向文件（本轮做到）(c) 能结构化的别用长字面量——`wrapper-argv-matches-param` 应解析两侧再比集合/顺序，而不是断 130 字符整串；重排/换引号不应误伤。
+
+## 扫描范围与不可引用项
+
+- 干净 worktree 固定在 `e999d69`（main）；游戏程序集/`decompiled/` 只作本地只读依赖，不改源码。
+- `tests/test_*.ps1` 共 476 个；本轮对 28 个 `test_boss_*.ps1` 做无参数离线实跑，13 个 native/参数门标记为 `skipped-native-or-args`，不当作绿或红。
+- minos 的 `compile-gate-harness-api.cs.txt` 全仓静态扫描：仅 ammoconda（调用 1/声明 1，已修）、highpriest（0/0）、treadnaught（0/0）三处夹具；没有第二处 stub 漂移。
+- 直接因缺少本地 `decompiled/` 或 `build/EtG_Data` 布局而失败的门（如 `test_boss_bars.ps1`、`test_boss_walls.ps1`、若干 `*_native_il.ps1`、`test_boss_pin_offline.ps1` 在该 worktree 深度下）标记为 `environment-unavailable`，不写入红门结论；不能在缺环境时声称绿。
+- **未全量执行全部 476 个门**。本表只登记本轮实跑/静态确认的红门和绿锚点；未扫描的门不得引用为 PASS。
+
+## 发现即登记
+
+1. 任何门变红，当场在本表加一行；先写 `pre-existing-red` 或 `gate-base:<commit>`，再继续其他工作。
+2. 任何 PASS 报告必须附 `gate-base=<commit>[; lane-local|main]`；lane-local 绿不等于 main 绿。
+3. 红期间读数不得作为验收依据；修复后必须写红 commit、修复 commit 和修复者。
+
+## 门脚本规范（Lead 全 lane 强制）
+
+1. **token 名精确描述断言范围**：只覆盖某方法/某分支的 token 必须带范围，例如 `STATIC_RETIRE_NO_CATCH`，不能写成 `STATIC_NO_CATCH`；数量型写 `STATIC_STAGES=0,1,2,3,4,5,6`，不能写 `1..6`。
+2. **每个布尔 token 必须有负控**：把被断言对象改坏后 token 必须为假；做不到变假的 token 不得进入 PASS 条件；只报告不判定的 `acceptIntact` 式 token 不算断言。
+3. **数量型 token 两边都有读数**：如文件级 `catch=2` 必须列具体行号（`:180`/`:267`）；`methods=4`/`files=4` 必须能对上清单。
+4. **token 必须绑定 `throw`/非零退出**，并与断言一一映射；结果 JSON 必须给 `assertions=[{token,kind,expect,source}]`，不能只有日志文本。
+5. **改名样板**（#85 已在其夹具执行）：`observer-default-incomplete → OBSERVER_FILE_NO_AUTO_PASS`、`wrapper-binds-fixture-floor → WRAPPER_RUN_PS1_BINDS_FIXTURE_FLOOR`、`driver-compiles-offline → DRIVER_SOURCES_COMPILE_CSC`、`observer-selfcheck → SELFCHECK_SCRIPT_EXIT0_STATUS_PASS`、`harness-api:<name> → HARNESS_API:<name>`。
+6. **legacy token 名仍存在于 `gull`/`highpriest` 的 `static-gate.ps1`（如 `wrapper-binds-room-name`），待模板统一；本 lane 不跨写域修改。**
+7. **compile-only 预检必须与真实启动同带路线的 `RoutePlan`**：`ProbeBossRoutePlan.ps1:236-238` 在 `route.steps.Count > 1` 且无 `-RoutePlan` 时，会在建 `-Out` 前抛 `INVALID(route-plan-missing)`；模板及 beholster/bulletking/dragun/gorgun 五个 wrapper 已修。负控：省略 `-RoutePlan` ⇒ exit 1 且 `OUT_EXISTS=0`；正控：四个夹具及模板生成夹具均 `COMPILE_OK_NOT_LAUNCHED`。
