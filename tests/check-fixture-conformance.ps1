@@ -76,11 +76,15 @@ foreach($rw in $routeWrappers){
     $t = Get-Content -LiteralPath $full -Raw
     $line = [regex]::Match($t,'(?m)^\s*RoutePlan\s*=.*$').Value
     $hasParam = $t -match '(?m)^\s*\[string\]\$RoutePlan\s*='
-    $shapeA = $line -match 'RoutePlan\s*=\s*\$\(if\s*\(\$RoutePlan\)'
-    $shapeB = $line -match 'RoutePlan\s*=\s*\$\(if\s*\(-not \[string\]::IsNullOrWhiteSpace\(\$RoutePlan\)\)'
-    $shapeC = $line -match 'RoutePlan\s*=\s*\$\(if\s*\(Test-Path -LiteralPath \(Join-Path \$PSScriptRoot ''route\.json''\)' -and -not $hasParam
-    $shape = if($hasParam -and $shapeA){'A'} elseif($hasParam -and $shapeB){'B'} elseif(-not $hasParam -and $shapeC){'C'} else {'UNKNOWN'}
-    Add-A ("ROUTE_PLAN_SHAPE_" + $rw.name.ToUpperInvariant()) (Src $full 'RoutePlan =') ($shape -eq $rw.shape)
+    $shapeA = ($line -match 'if\s*\(\$RoutePlan\)') -and ($line -match 'elseif\s*\(Test-Path[^\r\n]*route\.json')
+    $shapeB = ($line -match 'IsNullOrWhiteSpace\(\$RoutePlan\)') -and ($line -match 'elseif\s*\(Test-Path[^\r\n]*route\.json')
+    $shapeC = $line -match 'RoutePlan\s*=\s*\$\(if\s*\(Test-Path[^\r\n]*route\.json'
+    $shape = if($shapeA){'A'} elseif($shapeB){'B'} elseif($shapeC){'C'} else {'UNKNOWN'}
+    $argvBodies = @([regex]::Matches($t,'(?m)-Argv\s+@\((?<b>[^\r\n]*)\)')|%{$_.Groups['b'].Value})
+    $argvHasRoutePlan = (($argvBodies -join ' ') -match "'-RoutePlan'")
+    $consistent = ($hasParam -eq $argvHasRoutePlan)
+    $actual = if($rw.shape -eq 'C') { ($shape -eq 'C') -and $consistent } else { $shape -eq $rw.shape }
+    Add-A ("ROUTE_PLAN_SHAPE_" + $rw.name.ToUpperInvariant()) (Src $full 'RoutePlan =') $actual
 }
 function Compile-One([string]$wrapper,[string]$name) {
     $out = Join-Path (Join-Path $gateRoot 'compile') $name

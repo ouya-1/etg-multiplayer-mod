@@ -5,6 +5,8 @@ param(
     [ValidateRange(30,1800)][int]$Seconds = 600,
     [ValidateRange(120,2400)][int]$TimeoutSeconds = 1200,
     [ValidateSet('native','room')][string]$CameraView = 'room',
+    # Declared to keep the -Argv flag and param set consistent; route.json auto-discovery remains authoritative.
+    [string]$RoutePlan = '',
     [switch]$LaunchGame, [switch]$ObserveOnly
 )
 $ErrorActionPreference = 'Stop'
