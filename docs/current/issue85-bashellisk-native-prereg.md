@@ -328,4 +328,29 @@ tests\run_real_play_probe.ps1 -LaunchGame -UserAuthorizedLive -SaveProtectionWai
 - **基线红（不是本票引入）**：`tests/test_boss_presentation_fixture.ps1 -Root <gate worktree @de8a41c>` → 27 项 **FAIL 2**：`unchanged-attack:BossFixtureKillBoss`、`unchanged-attack:BossFixtureObserveClientFight`（比较 `tests/RealPlayBossPresentationGorgun.cs` 与共享 harness `RealPlayBossPresentationFixture.cs`）。主线段 detached 快照与 worktree 结果一致 ⇒ **基线红**，记入 PREREG、不作本票证据、不据此改判；待 #84/#91 处置。
 - **G1' 合并前编译门（新规则）读数**：detached worktree `G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-85-gate`（`git worktree add --detach … de8a41c`；用完删除），执行 `build_and_run.ps1 -BuildOnly`：`BUILD_EXIT=0`、`BUILD-OK NOT-DEPLOYED`、`error CS=0`（仅既有 CS0649 警告）、`src` 346 个 `.cs`、产物 `build/EtgMultiplayerMod.dll` sha256 `F37F93A738261069D3840033F2E1CE22DFA808138B962CD3D93239F3C309BE1C` / 4,412,416 B。**这是第 4 次构建事实（不可复现）**，只作「基线可编译」门读数，不与窗口候选身份（§8.1 `8c0b1c00…` 或 M2 新候选）混用。
 - **epoch**：4（base `de8a41c`）。
+## 13. driver 离线编译门（2026-10-25，GO-85-M2 窗未开后补）
+
+### 13.1 事件（诚实记录，不美化）
+
+- **GO-85-M2 实际未开窗**：执行人 prometheus 在 runner 的编译步骤失败，游戏从未启动、存档 6/6 unchanged。
+- 两处 C# 错误都在本票观察器 `tests/fixtures/boss-presentation-ammoconda-room/RealPlayBossPresentationBashellisk.cs`：① `CS1061`：`Dungeonator.CellArea` 不含 `name`（我写了 `room.area.name`）；② `CS0266`：`tk2dBaseSprite` 不能隐式转 `tk2dSprite`（`segment.sprite` 是基类）。
+- **根因（流程缺口，本 lane 责任）**：观察器从未被真正编译过 —— 原 `static-gate.ps1` 只做文本扫描、G1' 只编产品 `src`，错误直到开窗才暴露。
+- 处置标记：本窗记 `INVALID(fixture:driver-compile)`，不计产品 PASS/FAIL；prometheus 侧无责。
+
+### 13.2 修复
+
+- 房名改回真实成员：`room.GetRoomName()`（`decompiled/RoomHandler.cs:774` `public string GetRoomName()`）；`room.area` 是 `CellArea`，只用于 `basePosition`。
+- sprite 统一用基类 `tk2dBaseSprite`（`spriteId`/`color`/`GetComponent` 都在基类上），客户端部件用 `as tk2dBaseSprite` 并判空。
+
+### 13.3 新硬门（离线、可重复、无需游戏）
+
+- 新增 `tests/fixtures/boss-presentation-ammoconda-room/compile-gate.ps1`：用**与 runner 同一编译器与同款引用集**（`csc.exe -noconfig -nostdlib+ -codepage:65001 -langversion:5 -target:library`；18 个引用 = `EtG_Data/Managed` 16 项 + `BepInEx.dll` + `0Harmony.dll`）编译**观察器副本**（`RealPlayNamedBossFixture.cs`）+ `compile-gate-harness-api.cs.txt`（只镜像观察器消费的 harness API：`Field<T>`、`BossFixtureMemberValue`、`BossFixtureLogBoth`、`BossFixtureFindBoss`、`BossFixtureFindReplicaBoss`、`BossFixtureBarVisible`、`BossFixtureIntro*`、`BossFixtureClient*`、`RegisterBossPresentationFixture` 与两个 identity/observation 类）；`error CS == 0` 且退出码 0 才 `PASS`。
+- `static-gate.ps1` 现在每次调用编译门（检查项 `driver-compiles-offline`），并加 10 条 `harness-api:*` 漂移检查：stub 里的成员名必须仍出现在真实 `tests/RealPlayBossPresentationFixture.cs` / `tests/RealPlayProbe.cs`，防止 stub 与 harness 悄悄分叉。
+- **新规则**：任何夹具 driver 未过编译门 ⇒ 不得申请原生窗；窗内 evidence 必须附 `compile-gate.json`。
+
+### 13.4 本地读数（2026-10-25T03:10:33+08:00）
+
+- `compile-gate.ps1`：`status=PASS`、`exitCode=0`、`errorCS=0`、产物 `fixture-observer-gate.dll` 18,944 B / sha256 `D39AD315E4F9ECD2…`（18 引用）；读数留档 `build/lane-85-a2/offline-gates/compile-gate-m3/compile-gate.json`。
+- `static-gate.ps1`：**28/28 PASS**（原 17 项 + `driver-compiles-offline` + 10 条 harness-api 漂移检查）。
+- 判据、阈值、两轴、UNCOVERED 清单：**零变化**。
 未定项（窗口前必须清）：① ~~布局修复合并提交 sha~~ = `9f6ab46`（已合入 main）；② ~~候选 sha256/字节数~~ = `ed7fb0ce…` / 4,412,416 B（G1 主线构建事实）；③ ~~minos 签章~~ = PASS 并已随 `9f6ab46` 入 main；④ GO 编号（等 sisyphus 发 GO-85-M / GO-85-P）；⑤ 两窗 `-OutputDirectory` 实际时间戳。

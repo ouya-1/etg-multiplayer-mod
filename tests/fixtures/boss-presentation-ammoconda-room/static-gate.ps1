@@ -38,6 +38,28 @@ Check 'wrapper-candidate-sha-from-product' ($wrapper.Contains('(Get-FileHash -Li
 $observer = [IO.File]::ReadAllText((Join-Path $fixtureDir ('RealPlayBossPresentation' + $config.bossType + '.cs')))
 Check 'observer-default-incomplete' (-not $observer.Contains('status = "PASS"')) 'no auto PASS'
 Check 'observer-reads-replica-parts' ($observer.Contains('replicaBodyFrames') -and $observer.Contains('bashelliskDeathStreams')) 'read-only product channels'
+# Driver must really compile (csc, C# 5, real Managed references) before any native window.
+$compileDir = Join-Path ([IO.Path]::GetTempPath()) ('etgm-85-compile-gate-' + [Guid]::NewGuid().ToString('N'))
+$compileExit = 127
+try {
+    & (Join-Path $fixtureDir 'compile-gate.ps1') -Root $root -Out $compileDir *> $null
+    $compileExit = $LASTEXITCODE
+} catch { $compileExit = 127 }
+$compileJson = $null
+if (Test-Path -LiteralPath (Join-Path $compileDir 'compile-gate.json')) { $compileJson = Get-Content -LiteralPath (Join-Path $compileDir 'compile-gate.json') -Raw | ConvertFrom-Json }
+$compileErrorCount = '?'
+if ($null -ne $compileJson) { $compileErrorCount = [string]$compileJson.errorCS }
+Check 'driver-compiles-offline' ($compileExit -eq 0 -and $null -ne $compileJson -and $compileJson.status -eq 'PASS' -and $compileJson.errorCS -eq 0) ('cscExit=' + $compileExit + ' errorCS=' + $compileErrorCount)
+if (Test-Path -LiteralPath $compileDir) { Remove-Item -LiteralPath $compileDir -Recurse -Force -ErrorAction SilentlyContinue }
+# Drift guard: every harness member the observer consumes must still exist in the real harness.
+$harness = [IO.File]::ReadAllText((Join-Path $root 'tests/RealPlayBossPresentationFixture.cs'))
+$probe = [IO.File]::ReadAllText((Join-Path $root 'tests/RealPlayProbe.cs'))
+$required = [ordered]@{ 'Field<T>'='private T Field<T>(string name)'; 'role'=', role;'; 'BossFixtureMemberValue'='private object BossFixtureMemberValue(object target, string name)'; 'BossFixtureLogBoth'='private void BossFixtureLogBoth(string line)'; 'BossFixtureFindBoss'='private AIActor BossFixtureFindBoss(RoomHandler room)'; 'BossFixtureFindReplicaBoss'='private AIActor BossFixtureFindReplicaBoss()'; 'BossFixtureBarVisible'='private bool BossFixtureBarVisible()'; 'BossFixtureIntroSeen'='private bool BossFixtureIntroSeen'; 'BossFixtureClientPhases'='BossFixtureClientPhases'; 'RegisterBossPresentationFixture'='private static void RegisterBossPresentationFixture(' }
+foreach ($name in $required.Keys) {
+    $needle = $required[$name]
+    $present = $probe.Contains($needle) -or $harness.Contains($needle)
+    Check ('harness-api:' + $name) $present $needle
+}
 $result = [ordered]@{schema=1;status=$(if($failed.Count){'FAIL'}else{'PASS'});testId=$id;checks=$checks.Count;failures=@($failed);nativeExecution=$false;rows=$checks}
 if ($Out) { New-Item -ItemType Directory -Path $Out -Force | Out-Null; $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Out 'static-gate.json') -Encoding utf8NoBOM }
 [pscustomobject]$result | ConvertTo-Json -Depth 4

@@ -65,7 +65,7 @@ public sealed partial class RealPlayProbe
     private IEnumerator ObserveBashelliskPresentation(RoomHandler room)
     {
         BsProduct = BashelliskProductIdentity();
-        BsRoom = (room == null || room.area == null ? "no-room" : room.area.name + "@" + room.area.basePosition.ToString());
+        BsRoom = (room == null ? "no-room" : room.GetRoomName() + "@" + (room.area == null ? "no-area" : room.area.basePosition.ToString()));
         BossFixtureLogBoth("BASHELLISK-BEGIN role=" + role + " product=" + BsProduct + " room=" + BsRoom
             + " bossGuid=" + BossFixtureRegistrationIdentity.bossGuid + " targetFloor=" + BossFixtureRegistrationIdentity.targetFloor
             + " observationSeconds=" + BossFixtureRegistrationIdentity.observationSeconds.ToString("0", CultureInfo.InvariantCulture));
@@ -136,7 +136,7 @@ public sealed partial class RealPlayProbe
                 if (index < 6)
                 {
                     BashelliskBodyController bodyController = segment as BashelliskBodyController;
-                    tk2dSprite sprite = segment.sprite;
+                    tk2dBaseSprite sprite = segment.sprite;
                     string clip = "-";
                     tk2dSpriteAnimator animator = sprite == null ? null : sprite.GetComponent<tk2dSpriteAnimator>();
                     if (animator != null && animator.CurrentClip != null) clip = animator.CurrentClip.name;
@@ -206,7 +206,7 @@ public sealed partial class RealPlayProbe
                     {
                         object part = parts[i];
                         object spriteObject = BossFixtureMemberValue(part, "sprite");
-                        tk2dSprite partSprite = spriteObject as tk2dSprite;
+                        tk2dBaseSprite partSprite = spriteObject as tk2dBaseSprite;
                         partText += " part" + i + "(sprite=" + (partSprite == null ? "-" : partSprite.spriteId.ToString(CultureInfo.InvariantCulture))
                             + " prefab=" + (BossFixtureMemberValue(part, "prefab") ?? "-")
                             + " color=" + (partSprite == null ? "-" : partSprite.color.ToString())
