@@ -318,7 +318,7 @@ OBSERVER_SOURCE location=tests/fixtures/boss-presentation-beholster-room/RealPla
 | 收单充分条件 | 当前自评 |
 |---|---|
 | 1) P0/主判据全部有真实原生读数且 PASS，不接受推算、不接受主机侧替代客机侧 | **不满足（0 条原生）**。N1–N5 都未取原生读数；N1 客机入场依赖 A 类通用路径 `UNCOVERED(product-gap:client-boss-intro-gull-only)`，且 #317 未落地 ⇒ **N1 不可能满足 PASS**；N2/N3/N4/N5 需要 host 与 client 各自真实读数，主机侧不能替代客机侧。 |
-| 2) 每条 `UNCOVERED(...)` 有明确归属 | **未完成**。`client-boss-intro-gull-only` → #317 客机入场泛化；G2 直发音频（`beholster-direct-postevent-audio`）尚未挂票，需 Lead 指定支撑票（如 #316 帧级采样）或批准“超出本票范围”，未批准前不能收单；`beholster-tentacle-children` 是本票 N2 产品/原生验证项，不挂 support 票；`UNCOVERED(route:...)` 仅在 route 能力失败时挂 route 能力票（#86）。 |
+| 2) 每条 `UNCOVERED(...)` 有明确归属 | **未完成（原生前）**。`client-boss-intro-gull-only` → #317 客机入场泛化；G2 直发音频（`beholster-direct-postevent-audio`）→ **#318**（客机 Boss 剩余表现通道伞票）；其余 `UNCOVERED(product-gap:…)` 统一挂 **#318**，不再写“超出本票范围”；`beholster-tentacle-children` 是本票 N2 产品/原生验证项，不挂 support 票；`UNCOVERED(route:...)` 仅在 route 能力失败时挂 route 能力票（#86 / route v3）。 |
 | 3) 每条 `INCOMPLETE(...)` 写明载体退役 / 相位未发生 / 量具缺陷，且不含“没实现却当没发生” | **当前 observer 的 `INCOMPLETE(native-readings-recorded; ...)` 只是原生前占位，不能作为收单态**。原生后必须逐条判定：无相位 → `相位未发生`；actor/房间退役 → `载体退役`；观察器缺字段 → `量具缺陷`；不得把“没实现”写成“没发生”。 |
 
 - **当前尚未开窗，收单形态尚未触发**（不把预检当第四种收单形态）。原生 GO 后只允许三选一：`通过关闭`（N1–N5 主判据全 PASS + 所有 UNCOVERED 有归属）、`退回修正`（窗口有失败读数且属产品问题，保持 open 回 lane）、`卡住了`（结构不可达，打标签并写 `BLOCKED(<具体码>)`，保持 open）。
@@ -326,7 +326,7 @@ OBSERVER_SOURCE location=tests/fixtures/boss-presentation-beholster-room/RealPla
 - **禁止**：把 `UNCOVERED` 当 PASS、把 `INCOMPLETE` 当通过、用“次数够多”替代判据、用主机侧读数冒充客机侧读数。
 ## 7. 未覆盖与后续（诚实边界）
 
-1. **G2 直发音频**：`Play_ENM_beholster_charging_01`/`Play_ENM_deathray_charge_01`/`Play_ENM_deathray_shot_01`/`Stop_ENM_deathray_loop_01` 与入场 `Play_UI_boss_intro_01`/`Play_MUS_Boss_Theme_Beholster` 仍无客户端同步；本 lane 不实现，票保持 open。
+1. **G2 直发音频**：`Play_ENM_beholster_charging_01`/`Play_ENM_deathray_charge_01`/`Play_ENM_deathray_shot_01`/`Stop_ENM_deathray_loop_01` 与入场 `Play_UI_boss_intro_01`/`Play_MUS_Boss_Theme_Beholster` 仍无客户端同步；本 lane 不实现，承接票 **#318**，票保持 open。
 2. **N1 本体入场动画证据**：0x10 已在协议层承载，但当前 analyzer 的 `n1-body` 仍以“client intro sprite”判据记缺口；本 lane 不改该判据，若后续要闭合需另立证据单元（不得把本 lane 的附属物证据冒充本体证据）。
 3. **Glitch 双体 Beholster**：不在本票普通二层验收内；GUID 闸门只对齐普通 GUID，`DoubleBeholsterRoom01` 另案（#83）。
 4. **合规夹具/analyzer 接入**：等 #86 route 基础设施与收据 schema；本 lane 本轮只规划，不写 `tests/fixtures/boss-presentation-beholster-room/**`、不改 analyzer，避免无合规收据时伪造。
