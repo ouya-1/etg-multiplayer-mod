@@ -316,6 +316,20 @@ EXIT=3
 
 - `UNCOVERED(route:no-elevator-path)` 已撤销；仍保留 `UNCOVERED(positive-control:pending-real-run)`，因此**票 #93 保持 open**，直到真实合规收据出来。
 
+### 10.5 真实准入要求与入口能力阻塞（Lead 裁决）
+
+**真实准入要求（硬性，不放宽）**：放宽的只有层号/通道，**入口方式没有放宽** —— 必须走「电梯到 Forge(5) → 真实 High Dragun 战斗 → 骷髅口下 Bullet Hell(6) → 走到 Advanced Dragun 的真实门/入口 → **双端在门口集结** → 进门 → 完整战斗」。用户原话：「这类票放宽通道，但是也必须是从门口集结进入完整战斗」。
+
+**现状不合规（引当前收据字段，不美化）**：现入口 `boss-presentation-advanced-dragun` 是 frozen instance arena（`tests/projectile-instances/boss-presentation-advanced-dragun.json`）。收据含 `engagementStagedByDriver=true`、`goldTriggerSource=driver`、`introRoomBoundByDriver`，driver 自身发出 `UNCOVERED(arena-trigger-route)`（`tests/RealPlayBossPresentationAdvancedDragun.cs:1717-1719`；字段见 `:1748-1752`）⇒ 本入口**不得**作为原生准入证据，**不得**写成「真实进门」；它只证明产品逻辑（原生 `ConvertToGold` 真 Spawn 高级体、`HealthHaver` 真死亡、幼龙合体/金化换体/独立死亡三条表现接线）。
+
+**阻塞登记**：`BLOCKED(entry-capability)` —— 票 #93 保持 **open**。结构上缺两项能力：① 真实门/入口触发点的双端复现；② Bullet Hell(6) 下的**双端门口集结**可验证证据。不得用 arena 触发或 driver staged engagement 冒充放宽通道。
+
+**route v2 能力依赖（main `ae8ab8a` 实测缺口，已转 #86）**：
+- 当前只有 `elevator` 与 `boss-door` 被夹具真正验证（`tests/RealPlayBossPresentationFixture.cs:1743` / `:1780`）；链式下落步（`portal` / `door` 等）在 `tests/RealPlayBossRoutePlan.cs:166-168` 只记录、不校验。
+- `-RoutePlan` 必须配 `-BossPresentationFixtureSource`（`tests/run_real_play_probe.ps1:171`）⇒ 现 instance-record 入口消费不到 route v2。
+- `boss-door` 的 `expect.bossGuid` 须等于 `fixture.bossGuid`（#86 契约），而 Advanced Dragun 无 EnemyGuid ⇒ 第 6 层房间缺「roomName / 预制体身份」绑定写法。
+- 需 #86 提供：(a) 真实下落步的验证器（不只是记录）；(b) floor≥6 双端门口集结的证据字段；(c) 第 6 层 boss 房允许无 EnemyGuid 的 roomName/预制体绑定；(d) instance-record 入口能否消费 `-RoutePlan`，或明确写死「必须走 room 夹具」。能力就绪后按 route v2 重建入口，**driver 只做观测、不 stage engagement**；已合入 main 的产品代码（4 个 `src/**` + `src/EtgMultiplayerMod.cs` 2 行）**不动**。
+
 ## 11. 变更记录（min 六项签章口径）
 
 按提交顺序逐版记本票实际改了什么；签章以「HEAD + plan sha256 + patchHash8」三元组为准。
@@ -328,6 +342,7 @@ EXIT=3
 | v4 | `c09abd9` | docs-only：修 mino 审出的自相矛盾 —— §2②-8、§1③、§7 三处补「goldens 受控修改」指向；新增本节变更记录 | 否 |
 | v5 | `de7898e` | **修 compile 门失败 CS0120**（见下）：`ResolveAdvancedDragunPrefab` 及其三个缓存字段改 `static`，新增静态日志桥；主线索引进 `c09abd9` 后主线上 `build_and_run.ps1 -BuildOnly` 报错、由 Gate G1 抓出 | 是（src） |
 | v6 | 本条 | 删掉 v1 顺手加过但全仓无引用的 `prefabIdentityRegistrations` / `prefabIdentityResolveMisses` 两个字段 —— 它们在 G1' 门里表现为 2 条新增 CS0169，删掉后告警数与 base 持平 | 是（src，仅清理） |
+| v7 | 本条（docs-only） | 新增 §10.5：真实准入要求（门 + 集结**硬性**、入口方式不放宽）、现状不合规（frozen arena / `engagementStagedByDriver` / `goldTriggerSource:driver` 一律不作原生证据）、`BLOCKED(entry-capability)`、route v2 四项缺口与 #86 能力依赖；产品代码不改 | 否 |
 
 **goldens 修订的批准口径（以本节为准）**：sisyphus/Lead 批准，范围只有三件 ——
 ①删掉四条**已被产品代码闭合**的缺口声明（`baby-dragun-merge-not-wired` / `advanced-dragun-children-not-mirrored` /
