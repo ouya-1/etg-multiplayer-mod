@@ -173,6 +173,20 @@ public static class RealPlayBossRoomEntry
         return room != null;
     }
 
+    // Opt-in named-fixture entry point. It is deliberately only a thin, auditable wrapper around
+    // Resolve: the caller gets the exact prototype and the resolveBasis/how string for the receipt.
+    public static bool SelectBossRoom(GlobalDungeonData.ValidTilesets tileset, string bossGuid,
+        string roomHint, out PrototypeDungeonRoom room, out string how)
+    {
+        return Resolve(tileset, bossGuid, roomHint, out room, out how);
+    }
+
+    public static bool SelectBossRoom(GlobalDungeonData.ValidTilesets tileset, string bossGuid,
+        out PrototypeDungeonRoom room, out string how)
+    {
+        return Resolve(tileset, bossGuid, out room, out how);
+    }
+
     // 每帧钉住：Dungeonator/Dungeon.cs:499 与 GameManager.ClearPerLevelData() 都会把它清空。
     public static void Arm(PrototypeDungeonRoom room, ref int writes)
     {
@@ -184,6 +198,12 @@ public static class RealPlayBossRoomEntry
     public static void Disarm()
     {
         BossManager.PriorFloorSelectedBossRoom = null;
+    }
+
+    // Same operation as Disarm; the public name is used by the opt-in fixture flow and receipts.
+    public static void Clear()
+    {
+        Disarm();
     }
 
     public static BossRoomFingerprint Fingerprint(RoomHandler room)

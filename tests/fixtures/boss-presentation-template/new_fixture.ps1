@@ -6,7 +6,10 @@ param(
  [Parameter(Mandatory)][ValidateRange(1,8)][int]$TargetFloor,
  [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ExpectedRoomName,
  [Parameter(Mandatory)][ValidatePattern('^[A-Z][A-Za-z0-9]+$')][string]$BossType,
- [ValidateRange(1,600)][int]$ObservationSeconds = 120
+ [ValidateRange(1,600)][int]$ObservationSeconds = 120,
+ # 0 = no seed baseline (legacy); a positive value is checked against the confirmed seed table.
+ [ValidateRange(0,2147483647)][int]$Seed = 0,
+ [switch]$PinBossRoom
 )
 $ErrorActionPreference = 'Stop'
 $testId = "boss-presentation-$BossSlug-room"
@@ -24,7 +27,7 @@ $route = [ordered]@{
     )
     bossDoorStep = 1; gatherRequired = $true; budgetSeconds = 900; saveAdvance = $false; multiActor = $false
 }
-$config = [ordered]@{ schema=1; testId=$testId; issue=$Issue; bossType=$BossType; bossGuid=$BossGuid; targetFloor=$TargetFloor; expectedRoom=[ordered]@{name=$ExpectedRoomName;guid=$null}; observationSeconds=$ObservationSeconds; mode='native-elevator-direct-boss-room'; fixtureHealthMaximum=100; damageEnabled=$true; collisionEnabled=$true; driverFiles=@("tests/fixtures/$testId/RealPlayBossPresentation$BossType.cs"); route=$route }
+$config = [ordered]@{ schema=1; testId=$testId; issue=$Issue; bossType=$BossType; bossGuid=$BossGuid; targetFloor=$TargetFloor; seed=$Seed; pinBossRoom=[bool]$PinBossRoom; expectedRoom=[ordered]@{name=$ExpectedRoomName;guid=$null}; observationSeconds=$ObservationSeconds; mode='native-elevator-direct-boss-room'; fixtureHealthMaximum=100; damageEnabled=$true; collisionEnabled=$true; driverFiles=@("tests/fixtures/$testId/RealPlayBossPresentation$BossType.cs"); route=$route }
 $config | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $destination 'fixture.json') -Encoding utf8NoBOM
 $route | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $destination 'route.json') -Encoding utf8NoBOM
 $observer = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'observer.cs.txt'))

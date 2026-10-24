@@ -41,11 +41,13 @@ $arguments = [ordered]@{
     BossPresentationFixtureTargetFloor = [int]$config.targetFloor
     BossPresentationFixtureRoomName = $config.expectedRoom.name
     BossPresentationFixtureObservationSeconds = [int]$config.observationSeconds
+    BossPresentationFixturePinBossRoom = [bool]$config.pinBossRoom
     CameraView = $CameraView
     RoleCount = 2
     FloorCount = [int]$config.targetFloor
     TimeoutSeconds = $TimeoutSeconds
 }
+if ($null -ne $config.PSObject.Properties['seed'] -and [int]$config.seed -gt 0) { $arguments.Seed = [int]$config.seed }
 $env:ETGM_BOSS_PRESENTATION_OBSERVE_ONLY = if ($ObserveOnly) { "1" } else { "0" }
 $files = @(
     "tests/fixtures/$id/fixture.json",
@@ -86,7 +88,7 @@ try {
             if ($null -eq $entry -or $receipt.test_id -ne $id -or $receipt.issue -ne [int]$config.issue -or
                 $entry.transport.floorAfter -ne [int]$config.targetFloor -or $entry.room.roomName -ne $config.expectedRoom.name -or
                 $entry.room.bossGuid -ne $config.bossGuid -or $entry.transport.normalRoomsCleared -ne 0 -or
-                $entry.transport.pinUsed -ne $false -or $entry.transport.forbidden -ne 'none' -or
+                $entry.transport.pinUsed -ne [bool]$config.pinBossRoom -or $entry.transport.forbidden -ne 'none' -or
                 $entry.problem -ne '-' -or $entry.fourLines.room -ne $true -or
                 $entry.fourLines.gather -ne $true -or $entry.fourLines.introCardBar -ne $true) { $transport = $false }
         }
@@ -102,6 +104,7 @@ try {
             launchRequested = [bool]$LaunchGame; observeOnly = [bool]$ObserveOnly
             transport = 'native-elevator-direct-boss-room'; normalRoomsCleared = 0
             characterAttack = 'unchanged #84 native attack'; receipts = $receipts
+            seed = [int]$config.seed; pinBossRoom = [bool]$config.pinBossRoom
             runnerError = $runnerError; productAcceptance = $false; issueClosureEligible = $false
             precheckStatus = if ($precheckText) { ($precheckText | ConvertFrom-Json).status } else { $null }
             screenshotBoundary = 'fixture screenshots outside owned runtime are not presentation acceptance'

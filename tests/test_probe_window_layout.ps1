@@ -66,6 +66,12 @@ $overlapWindows = @((Window 'A' 0 0 982 596), (Window 'B' 900 0 982 596))
 $overlapSummary = Get-ProbeWindowLayoutSummary -Windows $overlapWindows -ExpectedCount 2 -Grid $layoutGrid
 Check (-not $overlapSummary.passed -and $overlapSummary.overlap -and $overlapSummary.code -eq 'WINDOW_OUTSIDE_TEST_CELL') 'overlapping windows use the existing runner failure vocabulary'
 Write-Output 'NEGATIVE two-window-overlap -> overlap=True code=WINDOW_OUTSIDE_TEST_CELL'
+$nullGridSummary = Get-ProbeWindowLayoutSummary -Windows $okWindows -ExpectedCount 2 -Grid $null
+Check (-not $nullGridSummary.boundsKnown -and $null -eq $nullGridSummary.screenBounds.left -and
+       $null -eq $nullGridSummary.screenBounds.right -and $null -eq $nullGridSummary.allOnScreen -and
+       -not $nullGridSummary.allOnScreenDerived -and $nullGridSummary.allOnScreenSource -like 'unavailable:*' -and
+       -not $nullGridSummary.passed) 'missing grid leaves bounds null and allOnScreen unknown, never 2560x1440 fake provenance'
+Write-Output 'NEGATIVE grid-null -> bounds=null allOnScreen=unknown passed=False'
 foreach ($count in 1..4) {
     $grid = Select-ProbeWindowGrid -Displays @($primary,$portrait) -RoleCount $count
     Check ($grid.device -eq 'secondary' -and $grid.columns -eq 1 -and $grid.rows -eq $count) 'portrait secondary selected'

@@ -12,11 +12,13 @@ $passes = 0
 $failures = 0
 
 function Write-Fixture {
-    param([string]$Name, $Route, [string[]]$Drivers, [int]$Floor = 2)
+    param([string]$Name, $Route, [string[]]$Drivers, [int]$Floor = 2,
+        [int]$Seed = 0, [bool]$PinBossRoom = $false, [string]$ExpectedRoom = 'TestRoom')
     $fixture = [ordered]@{
         schema = 1; testId = $Name; issue = 86; bossType = 'Cannonbalrog'
         bossGuid = '5e0af7f7d9de4755a68d2fd3bbc15df4'; targetFloor = $Floor
-        expectedRoom = @{ name = 'TestRoom'; guid = $null }; observationSeconds = 120
+        seed = $Seed; pinBossRoom = $PinBossRoom
+        expectedRoom = @{ name = $ExpectedRoom; guid = $null }; observationSeconds = 120
         mode = 'native-elevator-direct-boss-room'; driverFiles = @($Drivers)
     }
     if ($null -ne $Route) { $fixture.route = $Route }
@@ -139,6 +141,20 @@ Invoke-Case 'negative-bossdoor-missing' {
 Invoke-Case 'negative-save-drift' {
     Assert-Problem (Get-BossSaveAdvanceProblem -Diff @(@{ path = 'SlotA.save'; state = 'changed' }) -Allowed @{})
 } 'INVALID(save-drift:SlotA.save)'
+Invoke-Case 'positive-seed-baseline-match' {
+    $f = Write-Fixture -Name 'boss-presentation-seed-match-room' -Route $null -Drivers @('tests/driver-clean.cs') -Seed 892748981 -ExpectedRoom 'MeduziRoom01'
+    $plan = Get-BossRoutePlan -FixturePath $f -RepoRoot $temp
+    if ($plan.SeedBaseline -ne 'matches' -or $plan.Seed -ne 892748981) { throw ('seed baseline=' + $plan.SeedBaseline) }
+} ''
+Invoke-Case 'negative-seed-baseline-diverged' {
+    $f = Write-Fixture -Name 'boss-presentation-seed-wrong-room' -Route $null -Drivers @('tests/driver-clean.cs') -Seed 892748981 -ExpectedRoom 'BashelliskRoom01'
+    Get-BossRoutePlan -FixturePath $f -RepoRoot $temp
+} 'INVALID(fixture:seed-baseline-diverged)'
+Invoke-Case 'positive-pin-overrides-seed-baseline' {
+    $f = Write-Fixture -Name 'boss-presentation-seed-pin-room' -Route $null -Drivers @('tests/driver-clean.cs') -Seed 892748981 -PinBossRoom $true -ExpectedRoom 'BashelliskRoom01'
+    $plan = Get-BossRoutePlan -FixturePath $f -RepoRoot $temp
+    if (-not $plan.PinBossRoom -or $plan.SeedBaseline -ne 'diverged') { throw ('pin=' + $plan.PinBossRoom + ' baseline=' + $plan.SeedBaseline) }
+} ''
 
 Write-Output ("SUMMARY pass=" + $passes + " fail=" + $failures + " temp=" + $temp)
 if ($failures -ne 0) { exit 1 }

@@ -225,16 +225,17 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 - 开窗后布局不达标时，沿用 runner 既有 `WINDOW_OUTSIDE_TEST_CELL <role>`；**如实记录「布局失败发生在开窗之后」**，该窗判**窗口作废**（receipt 写 `code=WINDOW_OUTSIDE_TEST_CELL`、`failure=WINDOW_OUTSIDE_TEST_CELL <role>` 与原因），不把它写成产品 FAIL/PASS。runner 内部 `done.txt="PASS real play"`、`result.json status` 只是 harness 握手，可原样引用，永远不得作为产品验收证据（红线⑤）。
 - `tests/run_real_play_probe.ps1`：仅当 `$windowGrid.sideBySide` 为真时调用 `Wait-ProbeWindowLayout`；写 `window-layout-preflight.json` 与 `window-layout-summary.json`，并把每窗 `window-layout.json` 扩为含 `hwnd`、`clientWidth/clientHeight`、`clientIs960x540`、`layoutPreflight=true`、`productAcceptance=false`、`ticketAcceptance=false`。
 - 收据的 `overlap` 为**实算**：对每对窗口用 `A.left < B.right && B.left < A.right && A.top < B.bottom && B.top < A.bottom`，来源为 `Get-ProbeWindowState` 的 `GetWindowRect`；写入 `overlapDerived=true`、`overlapFormula`、`overlapSource`，并在离线测试中断言正例 `overlap=false`、重叠负例 `overlap=true`。`allOnScreen` 判据为**实际显示器工作区**（本机 (0,0)-(3840,2160)），同样写 `allOnScreenDerived=true`、公式和来源。
+- **行尾归一化（minos 记录项 d）**：该布局补丁 `git diff -w` 为 150/6、非 `-w` 为 245/101，其中 95 行为纯行尾变化（base CRLF+LF 混合、新文件纯 LF）。功能无害，但本补丁明确标注**含行尾归一化**，不要按非 `-w` 的 101 行删除反查行为。
 
 ### 14.3 离线门读数（2026-10-25，本 lane）
 
-- 布局测试：`pwsh -NoProfile -File tests/test_probe_window_layout.ps1` → `PASS window-layout checks=57; no windows launched or moved`；本机只读枚举行：`ACTUAL SCREENS=1 displayCount=1 layout=single device=\\.\DISPLAY1 cell=982x596 client=960x540`。这是离线选择器+本机枚举，不是原生窗口收据。
+- 布局测试：`pwsh -NoProfile -File tests/test_probe_window_layout.ps1` → `PASS window-layout checks=58; no windows launched or moved`；本机只读枚举行：`ACTUAL SCREENS=1 displayCount=1 layout=single device=\\.\DISPLAY1 cell=982x596 client=960x540`。这是离线选择器+本机枚举，不是原生窗口收据。
 - 负控原始行：
   - `NEGATIVE displays=null -> layout=single sideBySide=True screenCount=0 (3/3, no StrictMode error)`
   - `NEGATIVE two-window-overlap -> overlap=True code=WINDOW_OUTSIDE_TEST_CELL`
   - 额外 pre-launch fit 负例：`NEGATIVE single-screen-too-narrow -> Selected test displays cannot fit all 960x540 windows including borders`
 - 五夹具 `-CompileOnly` 回归（每个 `EXIT=0`、`STATUS=COMPILE_OK`、`cscExit=0`、`sources=133`、`fixtureIncluded=True`）：`gorgun`、`ammoconda`、`beholster`、`bulletking`、`gull`；原始行均为 `COMPILE_ONLY_SOURCES=133` / `COMPILE_ONLY_FIXTURE_INCLUDED=True`。
-- 共用离线路线门：`tests/test_boss_route_plan.ps1` → `SUMMARY pass=16 fail=0`。
+- 共用离线路线门：`tests/test_boss_route_plan.ps1` → `SUMMARY pass=19 fail=0`（pin/seed 轮次；原 16 项布局轮次见 14.3 历史）。
 - gorgun 共享层离线 compliance：`tests/test_boss_presentation_fixture.ps1 -Root <gate>` → `status=FAIL`、`checks=27`、`failures=@('unchanged-attack:BossFixtureKillBoss','unchanged-attack:BossFixtureObserveClientFight')`。这是 issue85 §12.6 已登记、84ee874 同样存在的**基线红**（27 项固定 2 项）；本补丁代码只动三个布局 tests 文件（另加本文档），不触碰 `RealPlayBossPresentationFixture.cs` / `RealPlayBossPresentationGorgun.cs` / gorgun 夹具，故不新增失败，也不把它伪装成绿。
 - multi-screen 未变物证：在 84ee874 的 base `ProbeWindowLayout.ps1` 与本补丁上，对同一组 synthetic primary+portrait 显示器跑 RoleCount=1..4 及 `-PrimaryDisplay` 共 8 个 case，共同字段（device/primary/cellWidth/cellHeight/clientWidth/clientHeight/columns/rows/originX/originY）逐项相同：`MULTI-SCREEN-BASE-VS-CURRENT cases=8 identicalCommonFields=True`。新增的 `displayCount` 等只是附加只读字段。
 
@@ -250,3 +251,61 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 ### 14.6 基线
 
 - `base=84ee8745ff6af6dc2d8a2b2f601451a9f2c239da`（epoch 19）；本补丁提交后冻结，不 amend。
+
+### 14.7 行尾归一化说明（minos 记录项 d）
+
+- 上一版布局补丁（patchHash `86796940`）的 `git diff -w` 为 **150/6**，非 `-w` 为 **245/101**：其中 **95 行是纯行尾变化**（base 该文件 CRLF+LF 混合，新文件纯 LF）。功能无害，但本 PREREG 明确记一句：**该布局补丁包含行尾归一化**，不要按非 `-w` 的 101 行删除去反查“删了什么行为”。本轮 pin 补丁再次触及这两个脚本：`ProbeWindowLayout.ps1` 为 36/24（-w 33/21，3/3 行尾差异）、`run_real_play_probe.ps1` 为 25/3（-w 25/3，无行尾差异）；同样按含行尾归一化记录。
+
+## 15. pinBossRoom / seed（#86，离线实现；原生段并入 GO-85-M3b）
+
+### 15.1 基线与范围
+
+- 本轮分支基于当前 `main` = `b7ee4efa8e4989ef7e9ebec38c04c85910c076c8`；只改 tests/fixtures/docs，不写 `src/`。
+- `pinBossRoom` 是**共享夹具 opt-in**，默认 **false**；打开的夹具在目标层生成窗口内每帧 `Arm`，目标层 ready 后 `Clear` + `AuditFloor`，然后再走原有 Gather/门/进门流程。
+- pin 只决定“选哪一间房”，不改血量、弹幕、伤害、碰撞、相机或表现判据；gorgun 已验收夹具不 pin、不改其行为。
+
+### 15.2 代码落点
+
+- `tests/RealPlayBossRoomEntry.cs`：新增 `SelectBossRoom`（Resolve 的薄封装）与 `Clear`。
+- `tests/RealPlayBossPresentationFixture.cs`：新增 `BossFixtureResolvePin` / `BossFixtureArmPin` / `BossFixtureFinishPin`；`BossFixtureWait` 与 descend 的等待循环逐帧 `Arm`；目标层 ready 后 `Clear` + `AuditFloor`，要求生成房 `roomName`、`bossGuid`、`placed>0` 三者同时成立。
+- 目标层 tileset 由 `GameManager.GetNextTileset` 与 `GetTargetLevelIndexFromSavedTileset` 的原生正常层链解析，**不硬编码 1–4**；解析不出才 `INVALID(fixture:pin-unsupported-floor)`。
+- 失败码：`INVALID(fixture:pin-resolve-failed)`（带 Resolve 的 how）、`INVALID(fixture:pin-audit-failed)`（带生成/钉住房名、guid、placed、fp、how）。`armWrites<=0` 或 AuditFloor 未跑一律失败，不允许“房间碰巧对”假绿。
+- `tests/fixtures/boss-presentation-template/new_fixture.ps1` 增 `-Seed` / `-PinBossRoom`，生成 `fixture.json` 的 `seed` / `pinBossRoom`；template 与 Ammoconda wrapper 把 seed/pin 传给 runner；Ammoconda 夹具为 `seed=892748981, pinBossRoom=true`。
+
+### 15.3 seed 语义与表
+
+- 已确认基线只有：`floor 2 + seed 892748981 -> MeduziRoom01`（#84 原生窗；默认 seed 恰好出 Gorgun）。**没有**为 Bashellisk 猜 seed；Bashellisk 由 pin 保证。
+- `pin=false`：`expectedRoom` 必须等于 seed+floor 推导值；否则 runner 在**编译/开窗前**（`Get-BossRoutePlan`）报 `INVALID(fixture:seed-baseline-diverged)`。未知 seed/floor 同样 fail-closed。
+- `pin=true`：只记录 `seedBaseline=matches|diverged|unknown`，不阻断；最终判据是 `AuditFloor` 的 roomName+guid+placed。Ammoconda 用默认 seed 时 `seedBaseline=diverged` 是预期读数，不是失败。
+- `seed` 只作复现/交叉核对；不得为了门变绿伪造 seed 表或把 seed 当 pin。
+
+### 15.4 离线读数（本 lane，2026-10-25）
+
+- `tests/test_boss_route_plan.ps1`：**19/19 PASS**（含 `positive-seed-baseline-match`、`negative-seed-baseline-diverged`、`positive-pin-overrides-seed-baseline`）。
+- `tests/test_probe_window_layout.ps1`：**58/58 PASS**（含 grid-null → bounds=null、allOnScreen=unknown、passed=False，绝不伪造 2560x1440）。
+- `tests/test_analysis_missing_fields.ps1`：**4/4 PASS**（缺 `over50Ms` 显式 `<missing:over50Ms>`，不抛异常）。
+- 五夹具 `-CompileOnly`：gorgun / ammoconda / beholster / bulletking / gull 均 `COMPILE_OK`、`cscExit=0`、`sources=133`；Ammoconda 带 pin + seed 也 `COMPILE_OK`。
+- `tests/test_boss_pin_offline.ps1`：**10/10 PASS**（编译、Arm(null) 零写、pin 失败码/零写守卫/原生层链源码断言、gorgun 旧收据 pin=false 三字段、边界串保留）。
+
+### 15.5 负控口径（必须分清两栏）
+
+**离线源码级断言（3 条）**：
+1. `pin=false` + 错 `expectedRoom` → `INVALID(fixture:seed-baseline-diverged)`，由 route gate 在开窗前拒绝。
+2. `pin=true` + Resolve 失败 → `INVALID(fixture:pin-resolve-failed)`；`test_boss_pin_offline.ps1` 检查共享代码路径与 Resolve 失败码，**不是原生执行**（C# 调 `SelectBossRoom` 会触发 Unity ECall）。
+3. `pin=true` + `armWrites<=0` 或 AuditFloor 未跑 → `INVALID(fixture:pin-audit-failed)`；同上为源码级断言。
+
+**原生收据断言（M3b 产出，不在本 lane 开窗）**：
+- Ammoconda / floor2 / seed=892748981 / pin=true / expectedRoom=BashelliskRoom01 ⇒ 收据必须 `pinUsed=true`、`armWrites>0`、`AuditFloor` 的 roomName=BashelliskRoom01、bossGuid 匹配、placed>0。
+- 若 pin 未生效（仍出 MeduziRoom01 或 `pin-*` 码），该窗作废，原样交 `pin.resolve.how` / `armWrites` / AuditFloor 读数；不写产品 PASS。
+
+### 15.6 gorgun pin=false 逐字段不变证据
+
+- 旧 #84 原生收据 `tests/fixtures/boss-presentation-gorgun-room/evidence/native-template-01/wrapper-result.json`：A 端 `transport.pinUsed=false`、`armWrites=0`、`priorFloorSelectedBossRoomTouched=false`；当前共享层 pin=false 时分别由 `BossFixturePinUsed`（false）、`BossFixturePinArmWrites`（0）、`BossFixturePinArmWrites > 0`（false）产出，表达式逐项对应。
+- 边界字符串在 pin=false 时仍为原文 `tests-only real dedicated boss room; native elevator; no pin; no src change; no deployment`（条件分支保留）；新增字段只追加，不覆盖既有字段。
+- gorgun 不传 `-etgm-boss-pin-room`，runner 不传 pin=true；`BossFixtureResolvePin` 第一行 `if (!BossFixturePinBossRoom) return true;`，后续 pin 代码全为 no-op。
+
+### 15.7 清理与边界
+
+- 本 lane 未启动 EtG；`Get-Process EtG` 计数 0。未创建原生窗口目录。
+- 离线测试输出只写 `build/` 临时目录，报告后删除；不提交二进制、日志或缓存。
+- 原生段由 prometheus 在 GO-85-M3b 一窗执行；本 lane 不自行开窗，不把离线 exit 0 当产品验收。

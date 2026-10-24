@@ -167,6 +167,26 @@ public sealed partial class RealPlayProbe
     private int BossFixtureRoomBossActors;
     private int BossFixtureBossGuidMatches;
     private string BossFixtureBossGuidSeen = "-";
+    private bool BossFixturePinBossRoom
+    {
+        get { return string.Equals(Arg("-etgm-boss-pin-room"), "true", StringComparison.OrdinalIgnoreCase); }
+    }
+    private int BossFixtureSeed
+    {
+        get { int value; return int.TryParse(Arg("-etgm-boss-seed"), out value) ? value : 0; }
+    }
+    private string BossFixtureSeedBaseline = "-";
+    private PrototypeDungeonRoom BossFixturePinnedRoom;
+    private string BossFixturePinResolveHow = "-";
+    private int BossFixturePinArmWrites;
+    private string BossFixturePinAuditHow = "-";
+    private string BossFixturePinAuditRoomName = "-";
+    private string BossFixturePinAuditGuid = "-";
+    private string BossFixturePinAuditFingerprint = "-";
+    private int BossFixturePinAuditPlaced = -1;
+    private bool BossFixturePinAuditRan;
+    private bool BossFixturePinAuditMatched;
+    private bool BossFixturePinUsed;
     private readonly List<string> BossFixtureKillOrder = new List<string>();
     private string BossFixtureDungeonShaState = "-";
     private string BossFixtureGatherFailure = "-";
@@ -354,6 +374,127 @@ public sealed partial class RealPlayProbe
         BossFixtureEvidence();
     }
 
+    // Resolve the target floor through the game's own normal-floor chain, not a guessed table.
+    // GetNextTileset/GetTargetLevelIndexFromSavedTileset are native GameManager data; if the
+    // chain cannot prove the requested floor, pinning stays off with an explicit failure code.
+    private bool BossFixtureTryTargetTileset(out GlobalDungeonData.ValidTilesets tileset)
+    {
+        tileset = GlobalDungeonData.ValidTilesets.CASTLEGEON;
+        GameManager gm = GameManager.Instance;
+        if (gm == null) return false;
+        if (BossFixtureTargetFloor < 1) return false;
+        for (int floor = 1; floor < BossFixtureTargetFloor; floor++)
+        {
+            tileset = gm.GetNextTileset(tileset);
+            if (gm.GetTargetLevelIndexFromSavedTileset(tileset) != floor + 1) return false;
+        }
+        return gm.GetTargetLevelIndexFromSavedTileset(tileset) == BossFixtureTargetFloor;
+    }
+
+    private bool BossFixtureResolvePin()
+    {
+        if (!BossFixturePinBossRoom) return true;
+        GlobalDungeonData.ValidTilesets tileset;
+        if (!BossFixtureTryTargetTileset(out tileset))
+        {
+            BossFixtureFail("INVALID(fixture:pin-unsupported-floor)",
+                "targetFloor=" + BossFixtureTargetFloor + " native chain did not resolve a tileset");
+            return false;
+        }
+        string how;
+        PrototypeDungeonRoom pinned;
+        if (!RealPlayBossRoomEntry.SelectBossRoom(tileset, BossFixtureBossGuid,
+                BossFixtureRoomName, out pinned, out how))
+        {
+            BossFixtureFail("INVALID(fixture:pin-resolve-failed)", how);
+            return false;
+        }
+        BossFixturePinnedRoom = pinned;
+        BossFixturePinResolveHow = how;
+        BossFixtureLogBoth("pin resolve " + how);
+        return true;
+    }
+
+    private void BossFixtureArmPin()
+    {
+        if (!BossFixturePinBossRoom || BossFixturePinnedRoom == null) return;
+        int current = BossFixtureCurrentFloor();
+        if (current < BossFixtureTargetFloor - 1) return;
+        int before = BossFixturePinArmWrites;
+        RealPlayBossRoomEntry.Arm(BossFixturePinnedRoom, ref BossFixturePinArmWrites);
+        if (before == 0 && BossFixturePinArmWrites == 1)
+        {
+            BossFixtureLogBoth("pin arm-first currentFloor=" + current
+                + " targetFloor=" + BossFixtureTargetFloor
+                + " pinned=" + BossFixturePinnedRoom.name + "/" + BossFixturePinnedRoom.GUID);
+        }
+    }
+
+    private bool BossFixtureFinishPin()
+    {
+        if (!BossFixturePinBossRoom) return true;
+        RealPlayBossRoomEntry.Clear();
+        if (BossFixturePinArmWrites <= 0)
+        {
+            // Do not let a room that merely happened to match pass as a pin result.
+            BossFixtureFail("INVALID(fixture:pin-audit-failed)",
+                "armWrites=0; PriorFloorSelectedBossRoom was never written");
+            return false;
+        }
+        BossRoomFingerprint fp;
+        string how;
+        RoomHandler audited = null;
+        try
+        {
+            audited = RealPlayBossRoomEntry.AuditFloor(BossFixturePinnedRoom, out fp, out how);
+            BossFixturePinAuditRan = true;
+        }
+        catch (Exception error)
+        {
+            BossFixtureFail("INVALID(fixture:pin-audit-failed)", "AuditFloor threw " + error.GetType().Name + ": " + error.Message);
+            return false;
+        }
+        BossFixturePinAuditHow = how;
+        if (!BossFixturePinAuditRan)
+        {
+            BossFixtureFail("INVALID(fixture:pin-audit-failed)", "AuditFloor did not run");
+            return false;
+        }
+        if (audited == null)
+        {
+            BossFixtureFail("INVALID(fixture:pin-audit-failed)", "no auditable FLOOR_BOSS room; " + how);
+            return false;
+        }
+        string name = BossFixtureName(audited);
+        BossFixturePinAuditRoomName = name ?? "-";
+        BossFixturePinAuditGuid = fp.guid ?? "-";
+        BossFixturePinAuditPlaced = BossFixturePlacedBossCount(audited);
+        BossFixturePinAuditFingerprint = fp.Describe();
+        BossFixturePinAuditMatched = !string.IsNullOrEmpty(name)
+            && BossFixturePinnedRoom != null
+            && BossFixturePinAuditPlaced > 0
+            && string.Equals(name, BossFixturePinnedRoom.name, StringComparison.Ordinal)
+            && string.Equals(fp.guid, BossFixturePinnedRoom.GUID, StringComparison.OrdinalIgnoreCase);
+        BossFixtureLogBoth("pin audit floor=" + BossFixtureCurrentFloor()
+            + " generated=" + (name ?? "-")
+            + " pinned=" + (BossFixturePinnedRoom == null ? "<none>" : BossFixturePinnedRoom.name)
+            + " guid=" + fp.guid
+            + " placed=" + BossFixturePinAuditPlaced
+            + " matched=" + (BossFixturePinAuditMatched ? 1 : 0)
+            + " armWrites=" + BossFixturePinArmWrites
+            + " how=" + how);
+        if (!BossFixturePinAuditMatched)
+        {
+            BossFixtureFail("INVALID(fixture:pin-audit-failed)",
+                "generated=" + (name ?? "<none>") + " pinned="
+                + (BossFixturePinnedRoom == null ? "<none>" : BossFixturePinnedRoom.name)
+                + " guid=" + fp.guid + " placed=" + BossFixturePinAuditPlaced + " fp=" + fp.Describe() + " how=" + how);
+            return false;
+        }
+        BossFixturePinUsed = true;
+        return true;
+    }
+
     private IEnumerator BossFixtureWait(string label, Func<bool> predicate, float seconds)
     {
         BossFixtureWaitLabel = label;
@@ -364,6 +505,7 @@ public sealed partial class RealPlayProbe
         float nextLog = started + 10f;
         while (true)
         {
+            BossFixtureArmPin();
             bool ok = false;
             try { ok = predicate(); }
             catch (Exception) { ok = false; }
@@ -455,6 +597,7 @@ public sealed partial class RealPlayProbe
         float findUntil = Time.realtimeSinceStartup + 30f;
         while (elevator == null && Time.realtimeSinceStartup < findUntil)
         {
+            BossFixtureArmPin();
             elevator = BossFixtureFindElevator(out scanned);
             if (elevator == null) yield return null;
         }
@@ -479,7 +622,10 @@ public sealed partial class RealPlayProbe
         while (Time.realtimeSinceStartup < arrivalUntil
             && BossFixtureElevatorState(elevator) != "Ready"
             && BossFixtureFloorCounter() <= BossFixtureFloorBefore)
+        {
+            BossFixtureArmPin();
             yield return null;
+        }
         BossFixtureDepartPath = "platform-trigger";
         int attempts = 0;
         float departUntil = Time.realtimeSinceStartup + 45f;
@@ -487,6 +633,7 @@ public sealed partial class RealPlayProbe
         while (Time.realtimeSinceStartup < departUntil
             && BossFixtureFloorCounter() <= BossFixtureFloorBefore)
         {
+            BossFixtureArmPin();
             if (Time.realtimeSinceStartup >= retryAt && attempts < 4)
             {
                 attempts++;
@@ -512,7 +659,10 @@ public sealed partial class RealPlayProbe
         float counterUntil = Time.realtimeSinceStartup + 60f;
         while (Time.realtimeSinceStartup < counterUntil
             && BossFixtureFloorCounter() <= BossFixtureFloorBefore)
+        {
+            BossFixtureArmPin();
             yield return null;
+        }
         BossFixtureFloorAfter = BossFixtureFloorCounter();
         if (BossFixtureFloorAfter <= BossFixtureFloorBefore)
         {
@@ -1493,6 +1643,30 @@ public sealed partial class RealPlayProbe
                 "bossActorsInRoom", BossFixtureRoomBossActors,
                 "bossGuidMatches", BossFixtureBossGuidMatches,
                 "floor", BossFixtureCurrentFloor(),
+                "seed", BossFixtureSeed,
+                "seedBaseline", BossFixtureSeedBaseline,
+                "pinBossRoom", BossFixturePinBossRoom,
+                "pinUsed", BossFixturePinUsed,
+                "pinResolveHow", BossFixturePinResolveHow,
+                "pinArmWrites", BossFixturePinArmWrites,
+                "pinAuditHow", BossFixturePinAuditHow,
+                "pinAuditRoomName", BossFixturePinAuditRoomName,
+                "pinAuditGuid", BossFixturePinAuditGuid,
+                "pinAuditFingerprint", BossFixturePinAuditFingerprint,
+                "pinAuditPlaced", BossFixturePinAuditPlaced,
+                "pinAuditRan", BossFixturePinAuditRan,
+                "pinAuditMatched", BossFixturePinAuditMatched,
+                "pin", ChancebulonObject(
+                    "used", BossFixturePinUsed,
+                    "resolve", ChancebulonObject("how", BossFixturePinResolveHow),
+                    "armWrites", BossFixturePinArmWrites,
+                    "audit", ChancebulonObject(
+                        "ran", BossFixturePinAuditRan,
+                        "roomName", BossFixturePinAuditRoomName,
+                        "guid", BossFixturePinAuditGuid,
+                        "fingerprint", BossFixturePinAuditFingerprint,
+                        "placed", BossFixturePinAuditPlaced,
+                        "how", BossFixturePinAuditHow)),
                 "dungeonSha", BossFixtureDungeonShaState);
             Dictionary<string, object> transportInfo = ChancebulonObject(
                 "transport", BossFixtureTransport,
@@ -1504,7 +1678,18 @@ public sealed partial class RealPlayProbe
                 "floor2ReadySeconds", BossFixtureFloor2ReadySeconds,
                 "normalRoomsCleared", 0, "floor1BossDefeated", false,
                 "forbidden", BossFixtureForbiddenTransport(),
-                "pinUsed", false, "armWrites", 0, "priorFloorSelectedBossRoomTouched", false);
+                "pinBossRoom", BossFixturePinBossRoom,
+                "pinUsed", BossFixturePinUsed, "armWrites", BossFixturePinArmWrites,
+                "priorFloorSelectedBossRoomTouched", (BossFixturePinArmWrites > 0),
+                "pinResolveHow", BossFixturePinResolveHow,
+                "pinAuditHow", BossFixturePinAuditHow,
+                "pinAuditRoomName", BossFixturePinAuditRoomName,
+                "pinAuditGuid", BossFixturePinAuditGuid,
+                "pinAuditFingerprint", BossFixturePinAuditFingerprint,
+                "pinAuditPlaced", BossFixturePinAuditPlaced,
+                "pinAuditRan", BossFixturePinAuditRan,
+                "pinAuditMatched", BossFixturePinAuditMatched,
+                "seed", BossFixtureSeed, "seedBaseline", BossFixtureSeedBaseline);
             Dictionary<string, object> gatherInfo = ChancebulonObject(
                 "gathered", BossFixtureGather.gathered,
                 "meetingSatisfied", BossFixtureGather.meetingSatisfied,
@@ -1576,7 +1761,9 @@ public sealed partial class RealPlayProbe
                 "stage", BossFixtureStage,
                 "problem", BossFixtureProblem ?? "-",
                 "screenshots", "screenshots/<phase>.png (floor1-ready/descend/floor2-ready/gather-pre/gather-done/intro-start/intro-end/combat/death)",
-                "boundary", "tests-only real dedicated boss room; native elevator; no pin; no src change; no deployment");
+                "boundary", BossFixturePinBossRoom
+                    ? "tests-only real dedicated boss room; native elevator; opt-in pin recorded per role; no src change; no deployment"
+                    : "tests-only real dedicated boss room; native elevator; no pin; no src change; no deployment");
             bool presentationPass = BossFixturePresentationObservation != null
                 && BossFixturePresentationObservation.status == "PASS";
             string statusText = BossFixtureProblem != null
@@ -1628,12 +1815,13 @@ public sealed partial class RealPlayProbe
         BossFixtureStarted = Time.realtimeSinceStartup;
         RequestFixtureHealth();
         BossFixtureSlot = BossFixtureReadSlot();
+        BossFixtureSeedBaseline = Arg("-etgm-boss-seed-baseline") ?? "-";
         BossFixtureLogBoth("start role=" + role
             + " instance=" + BossFixtureInstance
             + " cameraView=" + BossFixtureCameraView
             + " slot=" + BossFixtureSlot
             + " budget=" + BossFixtureOverallBudget.ToString("0", CultureInfo.InvariantCulture)
-            + " pin=none");
+            + " pin=" + (BossFixturePinBossRoom ? "on seed=" + BossFixtureSeed + " seedBaseline=" + BossFixtureSeedBaseline : "none"));
         yield return BossFixtureFlow();
         BossFixtureEvidence();
         BossFixtureLogBoth("done role=" + role
@@ -1661,6 +1849,7 @@ public sealed partial class RealPlayProbe
         }
         BossFixtureFloor1ReadySeconds = Time.realtimeSinceStartup - BossFixtureStarted;
         BossFixtureSamplePhase("floor1-ready");
+        if (!BossFixtureResolvePin()) yield break;
         // 2) ride the native elevator the game placed on this floor; wait for the floor counter native counter advance.
         while (BossFixtureFloorCounter() < BossFixtureTargetFloor)
         {
@@ -1686,6 +1875,7 @@ public sealed partial class RealPlayProbe
         }
         BossFixtureFloor2ReadySeconds = Time.realtimeSinceStartup - BossFixtureStarted;
         BossFixtureSamplePhase("floor2-ready");
+        if (!BossFixtureFinishPin()) yield break;
         // 4) generated room identity: FLOOR_BOSS room + readable name + the configured Boss prefab really placed.
         BossFixtureStage = "room-identity";
         RoomHandler room = null;

@@ -35,6 +35,27 @@ function Distribution($Values) {
         p95=$v[[Math]::Max(0,[Math]::Ceiling($v.Count*0.95)-1)]
         p99=$v[[Math]::Max(0,[Math]::Ceiling($v.Count*0.99)-1)]; max=$v[-1]; sum=$sum}
 }
+# #86: frame summaries are dictionaries; reading a missing key as a property used to abort the
+# whole analysis (EXPERIENCE_ANALYSIS_FAILED: over50Ms). Missing fields stay explicit strings, never
+# a fabricated zero and never an exception.
+$script:MissingFrameFields = [Collections.Generic.List[string]]::new()
+function FrameField($Frame, [string]$Name) {
+    if ($null -eq $Frame) { return $null }
+    if ($Frame -is [Collections.IDictionary]) {
+        if ($Frame.Contains($Name)) { return $Frame[$Name] }
+    } elseif ($null -ne $Frame.PSObject.Properties[$Name]) {
+        return $Frame.$Name
+    }
+    if (-not $script:MissingFrameFields.Contains($Name)) { $script:MissingFrameFields.Add($Name) }
+    return ('<missing:' + $Name + '>')
+}
+function FrameText($Frame, [string]$Name, [string]$Format) {
+    $value = FrameField $Frame $Name
+    if ($value -is [string] -and $value.StartsWith('<missing:', [StringComparison]::Ordinal)) { return $value }
+    if ($null -eq $value) { return 'null' }
+    if ($Format -eq 'int') { return [string]$value }
+    return [string]::Format($invariant, $Format, [double]$value)
+}
 function FrameSummary($Frames) {
     $f = @($Frames)
     $d = Distribution @($f | ForEach-Object deltaMs)
@@ -464,7 +485,7 @@ $frameTimingSummary = if (-not [bool]$result.frameTiming) {
     $headerOnly = @($frameTimingRoles | Where-Object { [int]$_.rows -eq 0 }).Count -gt 0
     [ordered]@{requested=$true; frameRows=$frameTimingRowsSum; status=$(if ($headerOnly) {'header-only'} else {'ok'}); roles=@($frameTimingRoles)}
 }
-$summary = [ordered]@{schema=8; run=$root; runStatus=$result.status; productHash=$result.productHash; frameTiming=$frameTimingSummary
+$summary = [ordered]@{schema=8; run=$root; runStatus=$result.status; productHash=$result.productHash; frameTiming=$frameTimingSummary; missingFrameFields=@()
     transportScope=$(if (-not ($result.launched -gt 0)) {'not exercised; no game launched'}
         elseif ($result.isolationOnly) {'startup isolation only; no multiplayer exercise'}
         elseif ($result.relayRoot) {'relay; verify relay receipts separately'}
@@ -528,8 +549,10 @@ foreach ($end in $ends) {
     foreach ($scope in $end.frames.Keys) {
         $f = $end.frames[$scope]
         if ($null -eq $f) { $md.Add("| $scope | 无数据 | | | | | | |"); continue }
-        $md.Add(('| {0} | {1} | {2:F2} | {3:F2} | {4:F2} | {5:F2} | {6} | {7} |' -f
-            $scope,$f.count,$f.fpsFromMeanInterval,$f.p95,$f.p99,$f.max,$f.over50Ms,$f.over100Ms))
+        $md.Add(('| {0} | {1} | {2} | {3} | {4} | {5} | {6} | {7} |' -f
+            $scope,(FrameText $f 'count' 'int'),(FrameText $f 'fpsFromMeanInterval' 'F2'),
+            (FrameText $f 'p95' 'F2'),(FrameText $f 'p99' 'F2'),(FrameText $f 'max' 'F2'),
+            (FrameText $f 'over50Ms' 'int'),(FrameText $f 'over100Ms' 'int')))
     }
     $coverage = $end.timingCoverage
     $md.Add("计时尾部：最后有效帧 $($coverage.lastRecordedFrame)，最后心跳帧 $($coverage.heartbeatFrame)，心跳领先帧数 $($coverage.heartbeatAheadOfRecordedFrames)；空值表示未知。帧号相等也不能证明末尾时间已完整采样。")
@@ -539,13 +562,13 @@ foreach ($end in $ends) {
     $gc = $end.frameGc.afterFirstFloorReadyNotLoading
     $md.Add("进层后非加载 GC 对齐：有效区间 $($gc.knownIntervals)，未知区间 $($gc.unknownIntervals)，观测到的 GC0 次数 $($gc.observedCollections)。")
     if ($gc.knownIntervals) {
-        $md.Add("区间内发生 GC / 未发生 GC 的 >50ms 帧数：$($gc.withCollection.over50Ms) / $($gc.withoutCollection.over50Ms)。空值表示该组无样本，不等于零；相关性不证明 GC 是原因，也不代表 GC 暂停时长。")
+        $md.Add("区间内发生 GC / 未发生 GC 的 >50ms 帧数：$(FrameText $gc.withCollection 'over50Ms' 'int') / $(FrameText $gc.withoutCollection 'over50Ms' 'int')。空值表示该组无样本，不等于零；相关性不证明 GC 是原因，也不代表 GC 暂停时长。")
     }
     $major = $end.frameGcMajor
     $md.Add("全帧代际/托管堆对齐：有效区间 $($major.knownIntervals)；gen1 递增区间 $($major.gen1Intervals)（合计 $($major.gen1Collections)），gen2 递增区间 $($major.gen2Intervals)（合计 $($major.gen2Collections)）；单帧托管堆最大净增 $($major.peakHeapGrowthBytes) 字节、最大净减 $($major.peakHeapShrinkBytes) 字节。空值表示未知；非分代运行时不产生 gen1/gen2 计数，恒零不能当作没有大代 GC 的证据。")
     $combatGc = $end.frameGc.bracketedCombatNotLoading
     $md.Add("Bracketed combat: $($end.combatTiming.windows) windows, maximum adjacent sample gap 0.75s; same room/floor and both endpoints fighting. Excludes loading, malformed sample boundaries and frame intervals crossing a window edge. This is a conservative subset, not every combat frame.")
-    $md.Add("Bracketed combat >50ms intervals with / without GC0: $($combatGc.withCollection.over50Ms) / $($combatGc.withoutCollection.over50Ms). Correlation is not allocation or pause-time attribution.")
+    $md.Add("Bracketed combat >50ms intervals with / without GC0: $(FrameText $combatGc.withCollection 'over50Ms' 'int') / $(FrameText $combatGc.withoutCollection 'over50Ms' 'int'). Correlation is not allocation or pause-time attribution.")
     $net=$end.network
     $md.Add("连接采样 $($net.linkSamples) 条，Connected $($net.connectedSamples) 条；首连后非连接采样 $($net.nonConnectedSamplesAfterFirstConnection) 条。")
     if ($net.rttMs) { $md.Add(('应用 RTT p50/p95/max：{0:F1}/{1:F1}/{2:F1} ms；接收年龄 max：{3} ms。' -f $net.rttMs.p50,$net.rttMs.p95,$net.rttMs.max,$net.rxAgeMs.max)) }
@@ -572,12 +595,23 @@ foreach ($end in $ends) {
     $md.Add("已落盘强化动作：$($end.response.recordedActions)；仅软件输入采样，不是硬件延迟，不补足失败轮缺失样本。")
     foreach ($gap in $end.gaps) { $md.Add("证据缺口：$gap") }
     $f=$end.frames.afterFirstFloorReadyNotLoading
-    if ($f -and $f.over50Ms -gt 0) { $md.Add('优化检查：对齐 floorTopSpikes 的原始帧和邻近事件，分辨加载收尾、截图、日志、首领出场与正常战斗；邻近事件不能直接认定为原因。') }
+    $over50 = FrameField $f 'over50Ms'
+    if ($over50 -isnot [string] -and $null -ne $over50 -and [double]$over50 -gt 0) {
+        $md.Add('优化检查：对齐 floorTopSpikes 的原始帧和邻近事件，分辨加载收尾、截图、日志、首领出场与正常战斗；邻近事件不能直接认定为原因。')
+    }
     if ($net.peakPumpHardStop -gt 0) { $md.Add('优化检查：核对接收预算与待收积压的时间关系，不能通过扩大预算把排队转移为主线程卡顿。') }
     if ($end.profiler.peakPluginBurstMs -gt 8) { $md.Add('优化检查：优先实测上述高耗时阶段及消息处理器；当前 CPU 数据不足，不将墙钟峰值直接解释为计算瓶颈。') }
 }
 $md.Add('')
 $md.Add('## 统计边界')
 foreach ($note in $summary.limitations) { $md.Add("- $note") }
+$missingFrameFields = @($script:MissingFrameFields | Sort-Object -Unique)
+if ($missingFrameFields.Count -gt 0) {
+    $md.Add('缺字段读数（显式未知，不补零）：' + ($missingFrameFields -join ', '))
+} else {
+    $md.Add('缺字段读数（显式未知，不补零）：none')
+}
+$summary['missingFrameFields'] = $missingFrameFields
+$summary | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $out 'summary.json') -Encoding utf8
 $md | Set-Content -LiteralPath (Join-Path $out 'report.md') -Encoding utf8
 Write-Output "EXPERIENCE_REPORT $out"

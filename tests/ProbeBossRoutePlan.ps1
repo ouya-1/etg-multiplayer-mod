@@ -158,6 +158,20 @@ function Test-BossRoutePlanShape {
     }
 }
 
+# Seed baselines are evidence, not a guessed generator. Only entries confirmed by a real window
+# are listed here; unknown seed/floor combinations fail closed unless pinBossRoom is explicitly on.
+# #84 real window: default seed 892748981 generated MeduziRoom01 on floor 2.
+$script:BossSeedRoomBaselines = @{
+    '2:892748981' = 'MeduziRoom01'
+}
+
+function Get-BossSeedRoomBaseline {
+    param([int]$Floor, [int]$Seed)
+    $key = ([string]$Floor + ':' + [string]$Seed)
+    if ($script:BossSeedRoomBaselines.ContainsKey($key)) { return [string]$script:BossSeedRoomBaselines[$key] }
+    return $null
+}
+
 function Get-BossRoutePlan {
     param(
         [Parameter(Mandatory)][string]$FixturePath,
@@ -168,6 +182,37 @@ function Get-BossRoutePlan {
     $testId = [string]$fixture.testId
     $bossGuid = [string]$fixture.bossGuid
     if ([string]::IsNullOrWhiteSpace($testId) -or [string]::IsNullOrWhiteSpace($bossGuid)) { throw 'INVALID(route-plan-invalid:fixture)' }
+    $seed = 0
+    if ($null -ne $fixture.PSObject.Properties['seed']) {
+        if (-not [int]::TryParse([string]$fixture.seed, [ref]$seed) -or $seed -lt 0 -or $seed -gt 2147483647) {
+            throw 'INVALID(fixture:seed-baseline-diverged) seed=unparsable'
+        }
+    }
+    $pinBossRoom = $false
+    if ($null -ne $fixture.PSObject.Properties['pinBossRoom'] -and $fixture.pinBossRoom -eq $true) { $pinBossRoom = $true }
+    $expectedRoom = ''
+    if ($null -ne $fixture.PSObject.Properties['expectedRoom'] -and
+        $null -ne $fixture.expectedRoom.PSObject.Properties['name']) {
+        $expectedRoom = [string]$fixture.expectedRoom.name
+    }
+    $seedBaseline = 'unset'
+    $seedRoom = $null
+    if ($seed -gt 0) {
+        $seedRoom = Get-BossSeedRoomBaseline -Floor ([int]$fixture.targetFloor) -Seed $seed
+        if ($pinBossRoom) {
+            $seedBaseline = if ($null -eq $seedRoom) { 'unknown' } elseif ($seedRoom -ne $expectedRoom) { 'diverged' } else { 'matches' }
+        } else {
+            if ($null -eq $seedRoom) {
+                throw ('INVALID(fixture:seed-baseline-diverged) seed=' + $seed + ' floor=' + $fixture.targetFloor +
+                    ' expected=' + $expectedRoom + ' baseline=unknown')
+            }
+            if ($seedRoom -ne $expectedRoom) {
+                throw ('INVALID(fixture:seed-baseline-diverged) seed=' + $seed + ' floor=' + $fixture.targetFloor +
+                    ' expected=' + $expectedRoom + ' baseline=' + $seedRoom)
+            }
+            $seedBaseline = 'matches'
+        }
+    }
     $driverFiles = @($fixture.driverFiles)
     if ($driverFiles.Count -eq 0) { throw 'INVALID(route-plan-invalid:driverFiles)' }
     $scan = Get-BossDriverScan -RepoRoot $RepoRoot -DriverFiles $driverFiles
@@ -206,6 +251,10 @@ function Get-BossRoutePlan {
         DriverScan = $scan
         FixturePath = $FixturePath
         Fixture = $fixture
+        Seed = $seed
+        PinBossRoom = $pinBossRoom
+        SeedBaseline = $seedBaseline
+        SeedRoom = $seedRoom
     }
 }
 
@@ -215,6 +264,10 @@ function Write-BossFixtureCompliance {
         schema = 1
         testId = [string]$Plan.Fixture.testId
         routePlanSha256 = $Plan.RoutePlanSha256
+        seed = [int]$Plan.Seed
+        pinBossRoom = [bool]$Plan.PinBossRoom
+        seedBaseline = [string]$Plan.SeedBaseline
+        seedRoom = $Plan.SeedRoom
         driverFiles = @($Plan.DriverScan.checked)
         hits = @($Plan.DriverScan.hits)
         clean = [bool]$Plan.DriverScan.clean

@@ -13,6 +13,8 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [ValidatePattern('^$|^[a-f0-9]{32}$')][string]$BossPresentationFixtureBossGuid = '',
     [ValidateRange(0,8)][int]$BossPresentationFixtureTargetFloor = 0,
     [string]$BossPresentationFixtureRoomName = '',
+    # #86 opt-in pin: default false keeps the accepted gorgun fixture behavior byte-for-byte.
+    [switch]$BossPresentationFixturePinBossRoom,
     [ValidateRange(1,600)][int]$BossPresentationFixtureObservationSeconds = 120,
     [ValidateRange(1,8)][int]$ProgressionStartFloor = 1,
     [ValidateRange(1,8)][int]$BossRoomTargetFloor = 4,
@@ -363,6 +365,17 @@ if ($OutputDirectory) {
         $ancestor = $ancestor.Parent
     }
 }
+# #86 fail-closed pre-launch gate: parse the named fixture (including seed/pin baseline) before
+# any compile branch or native window can start. The compile-only block below parses it again for its
+# own inputs; this early call is what protects a real launch.
+$bossRoutePlan = $null
+if ($BossPresentationFixtureSource) {
+    $preflightFixture = (Resolve-Path -LiteralPath $BossPresentationFixtureSource).Path
+    $preflightDirectory = Split-Path -Parent $preflightFixture
+    $preflightJson = Join-Path $preflightDirectory 'fixture.json'
+    if (-not (Test-Path -LiteralPath $preflightJson -PathType Leaf)) { throw 'INVALID(route-plan-invalid:fixture)' }
+    $bossRoutePlan = Get-BossRoutePlan -FixturePath $preflightJson -RoutePlanPath $RoutePlan -RepoRoot (Split-Path -Parent $PSScriptRoot)
+}
 $formal = Join-Path $env:USERPROFILE 'AppData\LocalLow\Dodge Roll\Enter the Gungeon'
 $backup = Join-Path $run 'real-save-backup'
 $product = if ($ProductPath) { (Resolve-Path -LiteralPath $ProductPath).Path }
@@ -649,8 +662,8 @@ function Assert-ProbeHealth {
 }
 function Wait-ProbeWindowLayout {
     # #85 M3: after both windows exist, require exactly two candidate HWNDs, no overlap, and both
-    # inside the Lead's (0,0)-(2560,1440) acceptance rectangle.  The preflight already wrote the
-    # requested outer/client geometry; this is the measured half of the receipt.
+    # inside the measured work area carried by the preflight grid (this host: 3840x2160). The
+    # preflight already wrote the requested outer/client geometry; this is the measured half.
     $deadline = (Get-Date).AddSeconds(90)
     while ($true) {
         $states = @()
@@ -685,7 +698,13 @@ function Wait-ProbeWindowLayout {
                     break
                 }
             }
-            if (-not $summary.passed) { $summary.failure = 'WINDOW_OUTSIDE_TEST_CELL ' + $failedRole }
+            if (-not $summary.passed) {
+                $summary.failure = 'WINDOW_OUTSIDE_TEST_CELL ' + $failedRole +
+                    ' overlap=' + [string]$summary.overlap +
+                    ' windowCount=' + [string]$summary.windowCount +
+                    ' allOnScreen=' + [string]$summary.allOnScreen +
+                    ' timeout=' + [string]((Get-Date) -ge $deadline)
+            }
             $summary | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $run 'window-layout-summary.json') -Encoding UTF8
             $parts = @()
             foreach ($window in @($summary.windows)) {
@@ -1351,9 +1370,12 @@ try {
         }
         if ($BossPresentationFixtureSource) {
             $argsList += @('-etgm-boss-presentation-fixture','true','-etgm-boss-room-entry-issue',$BossPresentationFixtureIssue.ToString(),
+                '-etgm-boss-seed',$Seed.ToString(),
+                '-etgm-boss-seed-baseline',$(if ($bossRoutePlan) { [string]$bossRoutePlan.SeedBaseline } else { '-' }),
                 '-etgm-boss-room-entry-boss-guid',$BossPresentationFixtureBossGuid,
                 '-etgm-boss-room-entry-room-name',$BossPresentationFixtureRoomName,
                 '-etgm-boss-presentation-seconds',$BossPresentationFixtureObservationSeconds.ToString())
+            if ($BossPresentationFixturePinBossRoom) { $argsList += @('-etgm-boss-pin-room','true') }
             if ($bossRoutePlan) {
                 $argsList += @('-etgm-boss-fixture-json', ('"' + $namedFixtureCopy + '"'),
                     '-etgm-fixture-compliance', ('"' + $bossCompliancePath + '"'))

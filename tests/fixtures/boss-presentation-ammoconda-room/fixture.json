@@ -5,6 +5,8 @@
   "bossType": "Bashellisk",
   "bossGuid": "da797878d215453abba824ff902e21b4",
   "targetFloor": 2,
+  "seed": 892748981,
+  "pinBossRoom": true,
   "expectedRoom": {
     "name": "BashelliskRoom01",
     "guid": null

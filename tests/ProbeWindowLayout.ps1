@@ -56,8 +56,9 @@ public static class ProbeWindowNative {
 }
 '@
 function New-ProbeSingleScreenFallback {
-    # The Lead's measured host (SCREENS=1) is 2560x1440 at 144 dpi. This is only a geometry
-    # fallback for a null/empty enumeration; it is labelled as such in the receipt.
+    # Fallback geometry ONLY for a null/empty monitor enumeration. It is not the measured host:
+    # the actual work area is carried by EnumDisplayMonitors when available, and this path is
+    # labelled device=fallback-2560x1440 / displaySource=fallback-2560x1440 in the receipt.
     return [pscustomobject]@{device='fallback-2560x1440'; primary=$true; left=0; top=0;
         width=2560; height=1440; frameWidth=16; frameHeight=39; dpi=144}
 }
@@ -84,7 +85,8 @@ function Select-ProbeWindowGrid {
     if ($displayCount -eq 1 -and $RoleCount -eq 2) {
         # #85 M3: keep the #84 contract exactly -- client 960x540, outer cell is client plus the
         # DPI-measured frame, columns are computed from the real screen width (never hard-coded).
-        # On the Lead's 2560x1440 host this is 982x596 cells: left x=0, right x=982, y=work top.
+        # The two cells are placed side by side at the measured work-area origin; exact width/height
+        # come from the enumerated display, not from the 2560x1440 fallback.
         $display = $displayList[0]
         $frameWidth = [int]$display.frameWidth
         $frameHeight = [int]$display.frameHeight
@@ -145,19 +147,21 @@ function Select-ProbeWindowGrid {
 function Get-ProbeWindowLayoutSummary {
     param([AllowNull()][AllowEmptyCollection()]$Windows, [int]$ExpectedCount = 2, $Grid, [string]$Failure = '')
     $entries = @($Windows | Where-Object { $null -ne $_ })
-    $screenLeft = if ($null -ne $Grid -and $null -ne $Grid.PSObject.Properties['workLeft']) { [int]$Grid.workLeft } else { 0 }
-    $screenTop = if ($null -ne $Grid -and $null -ne $Grid.PSObject.Properties['workTop']) { [int]$Grid.workTop } else { 0 }
-    $screenWidth = if ($null -ne $Grid -and $null -ne $Grid.PSObject.Properties['workWidth']) { [int]$Grid.workWidth } else { 0 }
-    $screenHeight = if ($null -ne $Grid -and $null -ne $Grid.PSObject.Properties['workHeight']) { [int]$Grid.workHeight } else { 0 }
-    if ($screenWidth -le 0) { $screenWidth = 2560 }
-    if ($screenHeight -le 0) { $screenHeight = 1440 }
-    $isSideBySide = $null -ne $Grid -and $null -ne $Grid.PSObject.Properties['sideBySide'] -and [bool]$Grid.sideBySide
-    # allOnScreen is measured against the actual monitor work area (this host: (0,0)-(3840,2160)).
-    # The earlier 2560x1440 Windows Forms rectangle is only the logical size, not the native work area.
-    $boundsLeft = $screenLeft
-    $boundsTop = $screenTop
-    $boundsWidth = $screenWidth
-    $boundsHeight = $screenHeight
+    $gridKnown = $null -ne $Grid
+    $screenLeft = if ($gridKnown -and $null -ne $Grid.PSObject.Properties['workLeft']) { [int]$Grid.workLeft } else { $null }
+    $screenTop = if ($gridKnown -and $null -ne $Grid.PSObject.Properties['workTop']) { [int]$Grid.workTop } else { $null }
+    $screenWidth = if ($gridKnown -and $null -ne $Grid.PSObject.Properties['workWidth']) { [int]$Grid.workWidth } else { $null }
+    $screenHeight = if ($gridKnown -and $null -ne $Grid.PSObject.Properties['workHeight']) { [int]$Grid.workHeight } else { $null }
+    $boundsKnown = $gridKnown -and $null -ne $screenLeft -and $null -ne $screenTop -and
+        $null -ne $screenWidth -and $null -ne $screenHeight -and $screenWidth -gt 0 -and $screenHeight -gt 0
+    $isSideBySide = $gridKnown -and $null -ne $Grid.PSObject.Properties['sideBySide'] -and [bool]$Grid.sideBySide
+    # allOnScreen is measured against the actual monitor work area carried by the preflight grid.
+    # When the grid is absent we keep bounds null and allOnScreen unknown; never fabricate a 2560x1440
+    # rectangle and then call the result "derived".
+    $boundsLeft = if ($boundsKnown) { $screenLeft } else { $null }
+    $boundsTop = if ($boundsKnown) { $screenTop } else { $null }
+    $boundsWidth = if ($boundsKnown) { $screenWidth } else { $null }
+    $boundsHeight = if ($boundsKnown) { $screenHeight } else { $null }
     $overlap = $false
     for ($i = 0; $i -lt $entries.Count; $i++) {
         for ($j = $i + 1; $j -lt $entries.Count; $j++) {
@@ -168,10 +172,12 @@ function Get-ProbeWindowLayoutSummary {
     $allNonZero = $entries.Count -eq $ExpectedCount -and @($entries | Where-Object {
         ([int]$_.right - [int]$_.left) -le 0 -or ([int]$_.bottom - [int]$_.top) -le 0
     }).Count -eq 0
-    $allOnScreen = $entries.Count -eq $ExpectedCount -and @($entries | Where-Object {
-        [int]$_.left -lt $boundsLeft -or [int]$_.top -lt $boundsTop -or
-        [int]$_.right -gt ($boundsLeft + $boundsWidth) -or [int]$_.bottom -gt ($boundsTop + $boundsHeight)
-    }).Count -eq 0
+    $allOnScreen = if ($boundsKnown) {
+        $entries.Count -eq $ExpectedCount -and @($entries | Where-Object {
+            [int]$_.left -lt $boundsLeft -or [int]$_.top -lt $boundsTop -or
+            [int]$_.right -gt ($boundsLeft + $boundsWidth) -or [int]$_.bottom -gt ($boundsTop + $boundsHeight)
+        }).Count -eq 0
+    } else { $null }
     $windowCount = $entries.Count
     # Existing runner failure vocabulary; the runner throws WINDOW_OUTSIDE_TEST_CELL <role> for a
     # post-launch layout rejection, so the summary uses the same code instead of inventing a new one.
@@ -195,8 +201,13 @@ function Get-ProbeWindowLayoutSummary {
         clientHeight = if ($null -ne $Grid -and $null -ne $Grid.PSObject.Properties['clientHeight']) { [int]$Grid.clientHeight } else { 0 }
         frameWidth = if ($null -ne $Grid -and $null -ne $Grid.PSObject.Properties['frameWidth']) { [int]$Grid.frameWidth } else { 0 }
         frameHeight = if ($null -ne $Grid -and $null -ne $Grid.PSObject.Properties['frameHeight']) { [int]$Grid.frameHeight } else { 0 }
-        screenBounds = [ordered]@{left=$boundsLeft; top=$boundsTop; right=($boundsLeft + $boundsWidth); bottom=($boundsTop + $boundsHeight)}
-        physicalScreenBounds = [ordered]@{left=$screenLeft; top=$screenTop; right=($screenLeft + $screenWidth); bottom=($screenTop + $screenHeight)}
+        boundsKnown = $boundsKnown
+        screenBounds = [ordered]@{left=$boundsLeft; top=$boundsTop
+            right=$(if ($boundsKnown) { $boundsLeft + $boundsWidth } else { $null })
+            bottom=$(if ($boundsKnown) { $boundsTop + $boundsHeight } else { $null })}
+        physicalScreenBounds = [ordered]@{left=$screenLeft; top=$screenTop
+            right=$(if ($boundsKnown) { $screenLeft + $screenWidth } else { $null })
+            bottom=$(if ($boundsKnown) { $screenTop + $screenHeight } else { $null })}
         expectedWindowCount = $ExpectedCount
         windowCount = $windowCount
         allVisible = $allVisible
@@ -206,9 +217,10 @@ function Get-ProbeWindowLayoutSummary {
         overlapFormula = 'rectangles intersect when A.left < B.right and B.left < A.right and A.top < B.bottom and B.top < A.bottom'
         overlapSource = 'Get-ProbeWindowState/GetWindowRect for every candidate HWND'
         allOnScreen = $allOnScreen
-        allOnScreenDerived = $true
+        allOnScreenDerived = $boundsKnown
         allOnScreenFormula = 'left >= workLeft and top >= workTop and right <= workLeft+workWidth and bottom <= workTop+workHeight'
-        allOnScreenSource = 'ProbeWindowNative.EnumDisplayMonitors work area plus GetWindowRect'
+        allOnScreenSource = if ($boundsKnown) { 'ProbeWindowNative.EnumDisplayMonitors work area plus GetWindowRect' }
+            else { 'unavailable: preflight grid/work area missing; bounds kept null, not a fabricated 2560x1440 rectangle' }
         passed = [string]::IsNullOrEmpty($code)
         code = $code
         failure = $Failure
