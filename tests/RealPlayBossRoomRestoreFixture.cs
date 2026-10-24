@@ -1092,8 +1092,13 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
             // shortcut and no fake entry.
             GameManager.Instance.InitializeForRunWithSeed(seed);
         }
-        FoyerGungeonDoor door = UnityEngine.Object.FindObjectOfType<FoyerGungeonDoor>();
+        FoyerGungeonDoor door = FindMainFoyerDoor();
         Require(door != null && door.specRigidbody != null, "INVALID(foyer:party-door-missing:" + DiagnosticsLine().Replace(';', ',') + ")");
+        Logger.LogInfo("boss-room-restore party door center="
+            + door.specRigidbody.UnitCenter.x.ToString("0.00", CultureInfo.InvariantCulture) + ","
+            + door.specRigidbody.UnitCenter.y.ToString("0.00", CultureInfo.InvariantCulture)
+            + " southern=" + BoolText(door.southernDoor) + " tutorialReturn=" + BoolText(door.ReturnToFoyerFromTutorial)
+            + " custom=" + BoolText(door.LoadsCustomLevel) + " charSelect=" + BoolText(door.LoadsCharacterSelect));
         yield return WaitFoyerDeparture(door);
         yield return WaitFloor();
     }
@@ -1137,6 +1142,27 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         {
             return false;
         }
+    }
+
+    // Same predicate the mod's own gate uses (src/EtgMultiplayerFoyerGate.cs:28-32). Plain
+    // FindObjectOfType returns an arbitrary foyer door (southern exit / character-select /
+    // tutorial return); warping there leaves the party door's assembly point empty, so
+    // TickFoyerGate's required>=2 check never passes and RequestLobbyStart never fires
+    // (window gob3e1: roster=0b11, peers=1, gate ticks running, never departed).
+    private static FoyerGungeonDoor FindMainFoyerDoor()
+    {
+        FoyerGungeonDoor[] doors = UnityEngine.Object.FindObjectsOfType<FoyerGungeonDoor>();
+        for (int index = 0; index < doors.Length; index++)
+        {
+            FoyerGungeonDoor door = doors[index];
+            if (door != null && !door.LoadsCustomLevel && !door.LoadsCharacterSelect
+                && !door.ReturnToFoyerFromTutorial && !door.southernDoor
+                && door.specRigidbody != null)
+            {
+                return door;
+            }
+        }
+        return null;
     }
 
     private void WarpToPartyDoor(FoyerGungeonDoor door)

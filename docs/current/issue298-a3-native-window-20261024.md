@@ -164,3 +164,15 @@ pwsh.exe -NoProfile -File "<wt>/tests/run_boss_restore_fixture.ps1" `
 - 裁决：Lead 按「夹具类原生失败不消耗产品重试预算」给重试窗 gob3e1 smoke → gob3e2 全量；gob3d6 作废不复用。
 - 未受影响：sanity gob3d5 `SANITY_PASS`（A 单条路径未改）；候选路径收窄例外在 gob3d6 中把主检出 retained DLL 正常冻结进 `inputs/`（`candidate.sha256` 4B41B945…）。
 
+### 10.2 attempt-2 smoke gob3e1（2026-10-24 08:16–08:21，entry 全通、卡在门不出发）
+
+- out：`multiplayer_mod/build/lane-298-a3/window-298-a3-gob3e1`（主检出；run-result/failure/两角色 launch-chain/logs/A、B 树）。
+- 结果：`status=FIXTURE_ERROR`，`error=INVALID(foyer:departure-timeout:menuFound=true,hasGameManager=true,isLoading=false,initialized=true,doIntroSequence=false,isFoyer=true,foyerMask=3,roster=3,hosting=true,peers=1,currentRoom=Gungeon_Foyer,frame=69535)`；`cleanup=CLEANED`、`save.conclusion=FORMAL_SAVE_UNCHANGED`；0 cycle、0 suite part。
+- **C3 三处修复在原生全部成立**：①intro 跳过——A 的 `wait native main menu` 秒级通过，`initialized=true;doIntroSequence=false` 在 ~2–3s 出现（gob3d6 为 96s）；②listener 锚——`LISTENING case=i role=A port=19441 seenSeconds=1.5`，runner 随即起 B；③companion 修复——B 写出 `fixture-ready-B.txt`、`link=Connected peers=1`、`lobbyFoyerMask=3`。
+- **B 真进 foyer、roster 满**：~40s 时 A 侧 `foyerMask=3;roster=3;hosting=true;peers=1;isFoyer=true;currentRoom=Gungeon_Foyer`；B 打出 `LOBBY_EVENT P2 加入`；双方进入 `wait foyer departure`。
+- **卡点**：A 的 `TICKS sess:TickFoyerGate n=2228` 持续在跑，但到 300s 也没出发，且没有 `Lobby depart refused` 行 ⇒ 根本没走到 `RequestLobbyStart`。
+- 根因（判断，待 §10.3 验证）：夹具用 `UnityEngine.Object.FindObjectOfType<FoyerGungeonDoor>()`（`tests/RealPlayBossRoomRestoreFixture.cs:1095`，任意第一扇门）取门；mod 门禁只认 `IsMainFoyerDoor`（`src/EtgMultiplayerFoyerGate.cs:28-32`：`!LoadsCustomLevel && !LoadsCharacterSelect && !ReturnToFoyerFromTutorial && !southernDoor`），集合点是那扇门的 `specRigidbody.UnitCenter + down*1.5`（`:46-50`）。foyer 有多扇 `FoyerGungeonDoor`，取到南门之类 ⇒ 两人被传到错的门 ⇒ 真集合点恒空 ⇒ `EvaluateFoyerGate` 的 `required>=2` 不过。
+- **Lead 规则已在原生验证**：`launches[0].deployed` = `{fixtureDll, fixtureSha256=C7DF9BFE…, fixtureBytes=83,456, candidateDll, candidateSha256=4B41B945…, candidateBytes=4,365,824}`，且在 cleanup 删树前写入 `run-result.json`。
+- 修复（C4，只改夹具）：`FindMainFoyerDoor()` 按 mod 同款谓词挑主门（并要求 `specRigidbody != null`），替换那个 `FindObjectOfType`；并新增一行日志打印选中门的 `center`/`southern`/`tutorialReturn`/`custom`/`charSelect` 作为下一次 smoke 的直接证据。
+- C4 离线门：AST `PS_AST_ERRORS=0`；`-CompileOnly` exit 0 / `psParseErrors=0`、fixture DLL `1446590A…`（源码 `811BCEF…`）；smoke DryRun `DRY_RUN_NOT_LAUNCHED / mode=dual-process / perCasePorts=[19441] / etgProcesses=0`。
+
