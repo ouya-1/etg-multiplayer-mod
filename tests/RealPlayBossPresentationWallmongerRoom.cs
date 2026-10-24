@@ -55,6 +55,30 @@ public sealed partial class RealPlayProbe
     }
 
     private string bossPresentationWallmongerRoomLastSkippedFloor = "-";
+
+    private void BossPresentationWallmongerRoomLogBoth(string line)
+    {
+        Log("WALLMONGER-ROOM " + line);
+        Logger.LogInfo("WALLMONGER-ROOM " + line);
+    }
+
+    private int BossPresentationWallmongerRoomCurrentFloor()
+    {
+        try
+        {
+            Dungeon dungeon = GameManager.Instance == null ? null : GameManager.Instance.Dungeon;
+            if (dungeon != null && dungeon.tileIndices != null)
+            {
+                GlobalDungeonData.ValidTilesets tileset = dungeon.tileIndices.tilesetId;
+                if (tileset == GlobalDungeonData.ValidTilesets.CASTLEGEON) return 1;
+                if (tileset == GlobalDungeonData.ValidTilesets.GUNGEON) return 2;
+                if (tileset == GlobalDungeonData.ValidTilesets.MINEGEON) return 3;
+                if (tileset == GlobalDungeonData.ValidTilesets.CATACOMBGEON) return 4;
+            }
+        }
+        catch (Exception) { }
+        return 0;
+    }
     private const float BossPresentationWallmongerRoomGatherBudget = 180f;
     private const float BossPresentationWallmongerRoomIntroBudget = 120f;
     private const float BossPresentationWallmongerRoomKillBudget = 180f;
@@ -200,16 +224,19 @@ public sealed partial class RealPlayProbe
                     Log("WALLMONGER-ROOM resolve " + how);
                 }
             }
-            bool targetWindow = false;
-            try
+            // Arm from the floor BEFORE the target and during the target's generation window. The old
+            // check required BestGenerationDungeonPrefab to already equal the target tileset, which is
+            // false during the generation that actually consumes the pin -> armWrites stayed 0 while the
+            // seed default boss was generated (gob3fc A receipt: armWrites=0, pinned DemonWallRoom01).
+            int currentFloor = BossPresentationWallmongerRoomCurrentFloor();
+            bool armWindow = currentFloor >= BossPresentationWallmongerRoomTargetFloor - 1;
+            if (armWindow)
             {
-                GameManager manager = GameManager.Instance;
-                targetWindow = manager != null && manager.BestGenerationDungeonPrefab != null
-                    && manager.BestGenerationDungeonPrefab.tileIndices != null
-                    && manager.BestGenerationDungeonPrefab.tileIndices.tilesetId == BossPresentationWallmongerRoomTargetTileset;
+                RealPlayBossRoomEntry.Arm(bossPresentationWallmongerRoomPinned, ref bossPresentationWallmongerRoomArmWrites);
+                if (bossPresentationWallmongerRoomArmWrites == 1)
+                    BossPresentationWallmongerRoomLogBoth("arm-first currentFloor=" + currentFloor
+                        + " targetFloor=" + BossPresentationWallmongerRoomTargetFloor);
             }
-            catch (Exception) { targetWindow = false; }
-            if (targetWindow) RealPlayBossRoomEntry.Arm(bossPresentationWallmongerRoomPinned, ref bossPresentationWallmongerRoomArmWrites);
             else RealPlayBossRoomEntry.Disarm();
             // FIX6 hard marker: any non-target floor must be recorded as skipped, so a window without it
             // proves the driver never took over.
@@ -289,6 +316,14 @@ public sealed partial class RealPlayProbe
             bossPresentationWallmongerRoomGather));
         if (!string.IsNullOrEmpty(bossPresentationWallmongerRoomGather.failure))
         {
+            if (BossPresentationWallmongerRoomCurrentFloor() != BossPresentationWallmongerRoomTargetFloor)
+            {
+                // Non-target floor: the product gate is expected absent, so this is a skip, not a problem.
+                BossPresentationWallmongerRoomLogBoth("skipped=not-target-floor reason=gate-unavailable floor="
+                    + BossPresentationWallmongerRoomCurrentFloor());
+                bossPresentationWallmongerRoomFinished = true;
+                yield break;
+            }
             if (bossPresentationWallmongerRoomGather.failure.Contains("timeout"))
             {
                 BossPresentationWallmongerRoomUncovered("UNOBSERVED(stage-timeout:gather)",
