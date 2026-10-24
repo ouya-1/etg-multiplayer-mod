@@ -1,8 +1,8 @@
 # #85 弹药巨蛇 Ammoconda/Bashellisk 原生双端终验 —— 冻结预注册（PREREG）
 
 - 票：Gitea #85「[Boss表现] 弹药巨蛇 Ammoconda/Bashellisk」；两个独立测试 ID：`boss-presentation/ammoconda-normal`、`boss-presentation/ammoconda-fed`。
-- lane：`hephaestus-85-a2` | attempt=a2 | **src epoch=0（epoch_ack=0）** | 证据 lane（不改 src、不部署、不合并）
-- worktree：`.claude/worktrees/85-a2`；branch `wt/85-a2`；baseCommit `a6b820f75a6bb0f60c7b2434915ce81576df5e7f`
+- lane：`hephaestus-85-a2` | attempt=a2 | **src epoch=2（epoch_ack=2；2026-10-25 main 连续两次 ff 前进后升 epoch：`62a41bc` 入 #84 WIP、`34d2ad1` 入 build 脚本 AnimationModule 引用）** | 证据 lane（不改 src、不部署、不合并）
+- worktree：`.claude/worktrees/85-a2`；branch `wt/85-a2`；baseCommit `34d2ad1ab8caf96f4e9156040168afa97424fe3a`（2026-10-25 两次快进：`a6b820f` → `62a41bc79d43170e0b8a6f28b740cdc65ad7f065`（main 合入 #84 未验收 WIP 旁支 `wip/84-scream2`，用户授权，**不等于 #84 验收**，本票判据与 #84 无关）→ `34d2ad1`（`build_and_run.ps1` 补 AnimationModule 引用，已 push/ SYNCED））
 - 本文件唯一 docs 写路径：`docs/current/issue85-bashellisk-native-prereg.md`
 - 冻结声明：本文件在本票任何原生窗口开始**之前**冻结。冻结后不改判据、不改阈值、不改 UNCOVERED 清单、不改执行参数；确需改动必须重冻并在 §11 写明理由与旧记录（不改写历史、不美化失败）。
 - 执行分工：原生窗口只由 **prometheus** 执行（一窗一 GO、独占游戏进程）；本 lane 负责冻结判据、离线门、证据装配与判定建议。本 lane 不启动游戏、不跑原生、不部署、不合并、不写票面文本。
@@ -23,7 +23,7 @@
 | `tests/RealPlayBossPresentationAmmocondaCase.cs` | 改（+89/−7 量级）：共享根取 `-etgm-real-root`、布局前置门、A/B 收据配对断言、cross 表 A-only | sisyphus 2026-10-25 裁定 a) |
 | `tests/analyze_ammoconda_receipts.py` | 改 docstring 用法（`--root <run>/ammoconda/run-*`） | 同上 |
 | `build/lane-85-a2/**` | 新建：离线门日志、候选身份、证据包、清理记录 | 本 lane |
-| `build/EtgMultiplayerMod.dll` | 覆盖（`build_and_run.ps1 -BuildOnly` 产物，不部署） | sisyphus 2026-10-25 裁定 e) |
+| `build/EtgMultiplayerMod.dll` | G1 主线 `build_and_run.ps1 -BuildOnly` 产物（不部署；本 lane 不再自行构建） | sisyphus 2026-10-25 裁定 e) + G1 门禁 |
 
 ### ③ watch_files（只读，不写）
 
@@ -65,7 +65,7 @@
 | 0xAC 接收 | `src/EtgMultiplayerReplicaParts.cs:142` `HandleBossParts`；只接 `BashelliskHeadController`（`:35-40`）；分派 `src/EtgMultiplayerMod.cs:5957`、校验 `:6174-6175`；传输策略行 `src/EtgMultiplayerTransportPolicy.cs:321` |
 | 0xB9 逐节死亡 | `src/EtgMultiplayerBashelliskDeathWire.cs:9` `Message=0xB9`；`:11` End；`:12` KindSprite/KindParticle/KindClippedSprite；`src/EtgMultiplayerBashelliskDeathCapture.cs:49`（`OnDeathCR` 迭代器）；客机重建 `src/EtgMultiplayerBashelliskDeathVisual.cs:135/:240`；分派 `src/EtgMultiplayerMod.cs:5964`、校验 `:6190-6191`、tick `:1629/:1633` |
 | wire 版本 | `src/EtgMultiplayerProtocol.cs:563` `Revision = 139`；`:442` 注释「Revision 74 adds bounded, host-authored Ammoconda body snapshots (0xAC)」 |
-| 夹具已合并 | 提交 `152b066`「test(#85): ammoconda boss-presentation entry (tests-only) refs #85」，是 `a6b820f` 的祖先 |
+| 夹具已合并 | 提交 `152b066`「test(#85): ammoconda boss-presentation entry (tests-only) refs #85」，是当前 base `62a41bc`（旧 base `a6b820f` 的后继）的祖先 |
 | 从未跑过 | 实例记录 `native_status: not_run`、`closure_requires: [native, performance]`；`build/` 无 `*ammoconda*`；游戏根无 `ammoconda/` |
 
 ## 3. 窗口前置：布局修复（F-01 族；未合并则不排原生 GO）
@@ -172,7 +172,8 @@
 ### 8.1 前置链（顺序不可换）
 
 1. 布局修复合并进 main（ff-only，只动 `tests/` 与 docs），离线门全绿（§5）。
-2. 候选构建（本 lane，编译槽内）：`git rev-parse HEAD`=`a6b820f…`、`git status --porcelain src` 为空，然后 `build_and_run.ps1 -BuildOnly` ⇒ `BUILD-OK NOT-DEPLOYED`；报告 sha256/字节数/src 文件数+总字节/`error CS=` 计数（必须 0）。
+2. 候选构建（**G1：主线、合并后、交付 GO 前**）：`git rev-parse HEAD`=`34d2ad1…`、`git status --porcelain src` 为空，然后 `build_and_run.ps1 -BuildOnly` ⇒ `BUILD-OK NOT-DEPLOYED`；报告 sha256/字节数/src 文件数+总字节/`error CS=` 计数（必须 0）。sisyphus 2026-10-25 已按 G1 在主线跑过一次 compile-only（base `34d2ad1`）：exit 0 / error CS=0 / warning 72 / 346 源文件 / DLL sha256 `fa03c254…4f5a` / 4,412,416 B / rsp sha `58f00210…`，与 `build_and_run.ps1` sha256 `b9a55214…` 一同记档；**产品候选仍须在合并我的 patch 后重跑一次**，并以那次的值为准。
+   本 lane 在旧 base `a6b820f` 上产出过的候选（sha256 `9CD80978…6DFE` / 4,365,824 B）因 main 已快进到 `62a41bc`（`#84` WIP 进 main、`src` 变化）**作废**：从未跑过任何窗口，不得作为本票候选，也不得作为任何判定输入。
 3. minos 签章（PREREG + 修复 diff + 离线门日志）。
 4. `tools/go_precheck.ps1` `GO-PRECHECK PASS`。
 5. GO 下达（prometheus 独占游戏进程；同一时间只有一票在 native）。
@@ -186,7 +187,7 @@
 | 候选 SHA | `ETGM_CANDIDATE_SHA`（收据 `candidateSha256`、窗口 token `<sha8>`） |
 | wire Rev | `src/EtgMultiplayerProtocol.cs:563` ⇒ `139`；候选须由该 HEAD 构建 |
 
-候选路径：`build/EtgMultiplayerMod.dll`（本 lane worktree 产物）；`ETGM_CANDIDATE_PATH` 指同一文件。四元组任一缺失/不一致 ⇒ `INVALID(identity-unbound)`。
+候选路径：主线 `build/EtgMultiplayerMod.dll`（**G1 产物**）；`ETGM_CANDIDATE_PATH` 指同一文件。四元组任一缺失/不一致 ⇒ `INVALID(identity-unbound)`。
 
 ### 8.3 两轴命令（逐字；相对仓库根执行）
 
@@ -265,6 +266,7 @@ tests\run_real_play_probe.ps1 -LaunchGame -UserAuthorizedLive -SaveProtectionWai
 | --- | --- | --- |
 | 2026-10-25 | 初版冻结（a2） | 票面要求先冻结再开窗；布局缺陷修复后重排窗口 |
 | 2026-10-25 | §8.3 追加 G1/G2 路径口径；新增 §11.1 非判据补充（P0-8 存档指纹落点、G1/G2 路径口径、minos 记录项） | sisyphus 2026-10-25 批准：只补落点/方向/记录，不改判据、阈值、UNCOVERED 清单、执行参数；minos #85 PASS 附记录项 |
+| 2026-10-25 | base `a6b820f` → `62a41bc` → `34d2ad1ab8caf96f4e9156040168afa97424fe3a`（header/§2 祖先关系/§8.1 候选构建/§8.2 候选路径/§1② 产物来源），旧 base 候选作废说明；`epoch` 0→1→**2**；记录 G1 首轮主线 compile-only 读数 | main 连续两次 ff 前进（#84 WIP 入 main、build 脚本补 AnimationModule 引用，均已 push/ SYNCED，用户授权，≠ #84 验收）；G1 要求候选只在主线构建。判据、阈值、UNCOVERED 清单、执行参数均不变 |
 
 ### 11.1 非判据补充说明（2026-10-25，sisyphus 批准；只补落点/方向/记录，不改判据）
 
