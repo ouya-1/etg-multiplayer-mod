@@ -12,7 +12,7 @@
 ### ① 允许路径
 
 - 全部写入限制在 worktree `.claude/worktrees/85-a2` 内；不改主工作树、不改其他 worktree。
-- 允许：`docs/current/issue85-bashellisk-native-prereg.md`（本文件）；`tests/RealPlayBossPresentationAmmocondaCase.cs`（仅 §3 布局修复，sisyphus 2026-10-25 批准）；`tests/analyze_ammoconda_receipts.py`（仅 docstring 三行）；`build/lane-85-a2/**`（离线门日志、候选身份、证据包、清理记录）；`build/EtgMultiplayerMod.dll`（G1 主线构建产物；本 lane 不构建、不部署）。
+- 允许：`docs/current/issue85-bashellisk-native-prereg.md`（本文件）；`tests/RealPlayBossPresentationAmmocondaCase.cs`（仅 §3 布局修复，sisyphus 2026-10-25 批准）；`tests/analyze_ammoconda_receipts.py`（仅 docstring 三行）；`build/lane-85-a2/**`（离线门日志、候选身份、证据包、清理记录）；`build/EtgMultiplayerMod.dll`（G1 主线构建产物；本 lane 不构建、不部署）；**§12 合规夹具改造新增 `tests/fixtures/boss-presentation-ammoconda-room/**` 6 文件（受控，见 §12.2；旧 `tests/RealPlayBossPresentationAmmocondaCase.cs` 只作单元证据、已退出原生路径）**。
 - 禁止：`src/**`、其它 `tests/**`（尤其共享三件 `tests/run_real_play_probe.ps1`、`tests/RealPlayProbe.cs`、`tests/RealPlayProjectileInstanceArena.cs`）、`docs/**` 其它文件、Gitea 票面/评论、`local/**` 直接删除、`BepInEx/plugins` 永久部署、任何 merge/push/force-push。
 
 ### ② write_files
@@ -24,6 +24,7 @@
 | `tests/analyze_ammoconda_receipts.py` | 改 docstring 用法（`--root <run>/ammoconda/run-*`） | 同上 |
 | `build/lane-85-a2/**` | 新建：离线门日志、候选身份、证据包、清理记录 | 本 lane |
 | `build/EtgMultiplayerMod.dll` | G1 主线 `build_and_run.ps1 -BuildOnly` 产物（不部署；本 lane 不再自行构建） | sisyphus 2026-10-25 裁定 e) + G1 门禁 |
+| `tests/fixtures/boss-presentation-ammoconda-room/**` | 新建 6 文件（`fixture.json`、`RealPlayBossPresentationBashellisk.cs`、`run.ps1`、`static-gate.ps1`、`issue-registration.md`、`README.md`） | §12.2 合规夹具改造；sisyphus 2026-10-25 批准（minos 2026-10-25 要求 §1① 字面授权） |
 
 ### ③ watch_files（只读，不写）
 
