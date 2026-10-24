@@ -1535,4 +1535,1111 @@ public sealed partial class RealPlayProbe
             bossPresentationGorgunWriting = false;
         }
     }
+
+    // ============================================================================================
+    // #84 real dedicated room entry: floor 2 (GUNGEON), generated room MeduziRoom01, boss Meduzi.
+    // A second, separate entry from the fixture arena above. The room is NOT pinned: this region never
+    // reads or writes the product's prior-floor boss selection (no Resolve/Arm), and its receipt publishes
+    // pinUsed=false / armWrites=0. The party descends with the native shortcut elevator that the game
+    // itself places on floor 1 (ElevatorDepartureController), gathers at the product's own boss-door
+    // meeting point, is boarded by the product gate, and the boss dies through the real HealthHaver
+    // damage chain. Forbidden by construction: LoadLevel, LoadCustomFlowForDebug, a WarpToPoint floor
+    // change, -StartFloor>1 and ClearFloorProgression. tests-only; no src change; no deployment.
+    // ============================================================================================
+    private const string BossPresentationGorgunRoomEntryInstance = "boss-presentation-gorgun-room";
+    private const string BossPresentationGorgunRoomEntryCase = "boss-presentation/gorgun-room";
+    private const string BossPresentationGorgunRoomEntryBossGuid = "c367f00240a64d5d9f3c26484dc35833";
+    private const string BossPresentationGorgunRoomEntryRoomName = "MeduziRoom01";
+    private const float BossPresentationGorgunRoomEntryKillFraction = 0.05f;
+    private const float BossPresentationGorgunRoomEntryGatherBudget = 180f;
+    private const float BossPresentationGorgunRoomEntryIntroBudget = 150f;
+    private const float BossPresentationGorgunRoomEntryKillBudget = 180f;
+    private const float BossPresentationGorgunRoomEntryOverallBudget = 600f;
+
+    private bool BossPresentationGorgunRoomEntryMode
+    {
+        get { return string.Equals(Arg("-etgm-boss-room-entry"), BossPresentationGorgunRoomEntryInstance, StringComparison.Ordinal); }
+    }
+
+    private string bossPresentationGorgunRoomEntryStage = "start";
+    private string bossPresentationGorgunRoomEntryProblem;
+    private bool bossPresentationGorgunRoomEntryEvidenceWritten;
+    private float bossPresentationGorgunRoomEntryStarted;
+    private string bossPresentationGorgunRoomEntryTransport = "none";
+    private string bossPresentationGorgunRoomEntryDepartPath = "none";
+    private int bossPresentationGorgunRoomEntryElevatorScanned;
+    private int bossPresentationGorgunRoomEntryFloorBefore = -1;
+    private int bossPresentationGorgunRoomEntryFloorAfter = -1;
+    private float bossPresentationGorgunRoomEntryFloor1ReadySeconds = -1f;
+    private float bossPresentationGorgunRoomEntryFloor2ReadySeconds = -1f;
+    private int bossPresentationGorgunRoomEntrySlot;
+    private RoomHandler bossPresentationGorgunRoomEntryRoom;
+    private string bossPresentationGorgunRoomEntryRoomName = "-";
+    private string bossPresentationGorgunRoomEntryRoomGuid = "-";
+    private string bossPresentationGorgunRoomEntryRoomFingerprint = "-";
+    private int bossPresentationGorgunRoomEntryBossPlacedCount = -1;
+    private int bossPresentationGorgunRoomEntryRoomBossActors;
+    private int bossPresentationGorgunRoomEntryBossGuidMatches;
+    private string bossPresentationGorgunRoomEntryBossGuidSeen = "-";
+    private string bossPresentationGorgunRoomEntryDungeonSha = "-";
+    private string bossPresentationGorgunRoomEntryGatherFailure = "-";
+    private BossRoomGatherResult bossPresentationGorgunRoomEntryGather = new BossRoomGatherResult();
+    private int bossPresentationGorgunRoomEntryBoardings;
+    private int bossPresentationGorgunRoomEntryIntroStartFrame = -1;
+    private int bossPresentationGorgunRoomEntryIntroEndFrame = -1;
+    private bool bossPresentationGorgunRoomEntryIntroSeen;
+    private bool bossPresentationGorgunRoomEntryCardSeen;
+    private bool bossPresentationGorgunRoomEntryBarSeen;
+    private float bossPresentationGorgunRoomEntryIntroSeconds = -1f;
+    private int bossPresentationGorgunRoomEntryClientIntroFrames;
+    private readonly List<int> bossPresentationGorgunRoomEntryClientIntroSprites = new List<int>();
+    private readonly List<int> bossPresentationGorgunRoomEntryClientPhases = new List<int>();
+    private int bossPresentationGorgunRoomEntryX70Flags;
+    private bool bossPresentationGorgunRoomEntryHealthZero;
+    private int bossPresentationGorgunRoomEntryHealthZeroFrame = -1;
+    private bool bossPresentationGorgunRoomEntryDeathChain;
+    private bool bossPresentationGorgunRoomEntryKillCam;
+    private bool bossPresentationGorgunRoomEntryRoomCleared;
+    private int bossPresentationGorgunRoomEntryDamageTicks;
+    private float bossPresentationGorgunRoomEntryFightSeconds = -1f;
+    private bool bossPresentationGorgunRoomEntryWaitOk;
+    private string bossPresentationGorgunRoomEntryWaitLabel = "-";
+    private readonly List<Dictionary<string, object>> bossPresentationGorgunRoomEntryCameraRows =
+        new List<Dictionary<string, object>>();
+
+    private string BossPresentationGorgunRoomEntryCameraView
+    {
+        get { return Arg("-etgm-camera-view") ?? "room"; }
+    }
+
+    private int BossPresentationGorgunRoomEntryReadSlot()
+    {
+        try { return (int)Field<byte>("mySlot"); }
+        catch (Exception) { return 0; }
+    }
+
+    private int BossPresentationGorgunRoomEntryFloorCounter()
+    {
+        try { return Field<int>(role == "A" ? "hostFloorCounter" : "myFloor"); }
+        catch (Exception) { return -1; }
+    }
+
+    private int BossPresentationGorgunRoomEntryCurrentFloor()
+    {
+        try
+        {
+            Dungeon dungeon = GameManager.Instance == null ? null : GameManager.Instance.Dungeon;
+            if (dungeon == null || dungeon.tileIndices == null) return 0;
+            GlobalDungeonData.ValidTilesets tileset = dungeon.tileIndices.tilesetId;
+            if (tileset == GlobalDungeonData.ValidTilesets.CASTLEGEON) return 1;
+            if (tileset == GlobalDungeonData.ValidTilesets.GUNGEON) return 2;
+            if (tileset == GlobalDungeonData.ValidTilesets.MINEGEON) return 3;
+            if (tileset == GlobalDungeonData.ValidTilesets.CATACOMBGEON) return 4;
+        }
+        catch (Exception) { }
+        return 0;
+    }
+
+    // Same compound readiness the main run uses for "native floor N": session started, floor counter,
+    // not loading/foyer, local player settled, native descriptor ready and the generation-authority floor
+    // applied. Reading a level object before this point is exactly the pilot's fixture read-timing defect.
+    private bool BossPresentationGorgunRoomEntryFloorReady(int expected)
+    {
+        try
+        {
+            GameManager gm = GameManager.Instance;
+            if (gm == null) return false;
+            return Field<bool>("sessionStarted")
+                && Field<int>(role == "A" ? "hostFloorCounter" : "myFloor") == expected
+                && !gm.IsFoyer && !gm.IsLoadingLevel && gm.PrimaryPlayer != null
+                && gm.Dungeon != null && gm.Dungeon.data != null
+                && gm.PrimaryPlayer.CurrentRoom != null && !gm.PrimaryPlayer.IsInputOverridden
+                && !gm.PrimaryPlayer.IsFalling
+                && Convert.ToBoolean(Call("NativeFloorReady", Field<object>("currentFloorDescriptor")))
+                && (role == "A" ? Field<int>("hostGenAuthorityFloor") == expected
+                    : Field<int>("lastFollowedFloor") == expected);
+        }
+        catch (Exception) { return false; }
+    }
+
+    private RoomHandler BossPresentationGorgunRoomEntryFindFloorBossRoom()
+    {
+        try
+        {
+            Dungeon dungeon = GameManager.Instance == null ? null : GameManager.Instance.Dungeon;
+            if (dungeon == null || dungeon.data == null || dungeon.data.rooms == null) return null;
+            for (int i = 0; i < dungeon.data.rooms.Count; i++)
+            {
+                RoomHandler room = dungeon.data.rooms[i];
+                if (room == null || room.area == null) continue;
+                if (room.area.PrototypeRoomCategory != PrototypeDungeonRoom.RoomCategory.BOSS) continue;
+                if (room.area.PrototypeRoomBossSubcategory != PrototypeDungeonRoom.RoomBossSubCategory.FLOOR_BOSS) continue;
+                return room;
+            }
+        }
+        catch (Exception) { }
+        return null;
+    }
+
+    private static string BossPresentationGorgunRoomEntryName(RoomHandler room)
+    {
+        if (room == null) return null;
+        try { return room.GetRoomName(); }
+        catch (Exception) { return null; }
+    }
+
+    private int BossPresentationGorgunRoomEntryPlacedBossCount(RoomHandler room)
+    {
+        int count = 0;
+        try
+        {
+            if (room == null || room.area == null) return -1;
+            RuntimePrototypeRoomData runtime = room.area.runtimePrototypeData;
+            if (runtime != null)
+            {
+                count += BossPresentationGorgunRoomEntryCountPlaced(runtime.placedObjects);
+                if (runtime.additionalObjectLayers != null)
+                {
+                    for (int i = 0; i < runtime.additionalObjectLayers.Count; i++)
+                    {
+                        PrototypeRoomObjectLayer layer = runtime.additionalObjectLayers[i];
+                        if (layer != null) count += BossPresentationGorgunRoomEntryCountPlaced(layer.placedObjects);
+                    }
+                }
+            }
+            PrototypeDungeonRoom proto = room.area.prototypeRoom;
+            if (count == 0 && proto != null)
+                count += RealPlayBossRoomEntry.PlacedGuidCount(proto, BossPresentationGorgunRoomEntryBossGuid);
+        }
+        catch (Exception) { }
+        return count;
+    }
+
+    private static int BossPresentationGorgunRoomEntryCountPlaced(List<PrototypePlacedObjectData> placed)
+    {
+        if (placed == null) return 0;
+        int count = 0;
+        for (int i = 0; i < placed.Count; i++)
+        {
+            PrototypePlacedObjectData entry = placed[i];
+            if (entry == null || string.IsNullOrEmpty(entry.enemyBehaviourGuid)) continue;
+            if (string.Equals(entry.enemyBehaviourGuid, BossPresentationGorgunRoomEntryBossGuid, StringComparison.OrdinalIgnoreCase))
+                count++;
+        }
+        return count;
+    }
+
+    private string BossPresentationGorgunRoomEntryDungeonSha()
+    {
+        try
+        {
+            uint value = Convert.ToUInt32(Call("LocalLayoutHash"));
+            return value.ToString("X8");
+        }
+        catch (Exception) { return "-"; }
+    }
+
+    private string BossPresentationGorgunRoomEntryForbiddenTransport()
+    {
+        string progression = Arg("-etgm-floor-progression");
+        string startFloor = Arg("-etgm-progression-start-floor");
+        int parsed;
+        bool jumped = startFloor != null && int.TryParse(startFloor, out parsed) && parsed > 1;
+        if (string.Equals(progression, "true", StringComparison.OrdinalIgnoreCase) || jumped)
+            return "INVALID(fixture:transport-not-native:floor-progression-or-start-floor)";
+        return "none";
+    }
+
+    private void BossPresentationGorgunRoomEntryLogBoth(string line)
+    {
+        Log("GORGUN-ROOM " + line);
+        Logger.LogInfo("GORGUN-ROOM " + line);
+    }
+
+    private void BossPresentationGorgunRoomEntryFail(string status, string detail)
+    {
+        bossPresentationGorgunRoomEntryProblem = status;
+        bossPresentationGorgunRoomEntryStage = "failed";
+        BossPresentationGorgunRoomEntryLogBoth("FAIL " + status + " detail=" + (detail ?? "-"));
+        BossPresentationGorgunRoomEntryEvidence();
+    }
+
+    private IEnumerator BossPresentationGorgunRoomEntryWait(string label, Func<bool> predicate, float seconds)
+    {
+        bossPresentationGorgunRoomEntryWaitLabel = label;
+        bossPresentationGorgunRoomEntryWaitOk = false;
+        BossPresentationGorgunRoomEntryLogBoth("WAIT " + label + " budget=" + seconds.ToString("0", CultureInfo.InvariantCulture));
+        float started = Time.realtimeSinceStartup;
+        float until = started + seconds;
+        float nextLog = started + 10f;
+        while (true)
+        {
+            bool ok = false;
+            try { ok = predicate(); }
+            catch (Exception) { ok = false; }
+            if (ok)
+            {
+                bossPresentationGorgunRoomEntryWaitOk = true;
+                BossPresentationGorgunRoomEntryLogBoth("READY " + label + " seconds="
+                    + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture));
+                yield break;
+            }
+            if (Time.realtimeSinceStartup >= until)
+            {
+                BossPresentationGorgunRoomEntryLogBoth("TIMEOUT " + label + " seconds="
+                    + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture));
+                yield break;
+            }
+            if (Time.realtimeSinceStartup >= nextLog)
+            {
+                nextLog += 10f;
+                BossPresentationGorgunRoomEntryLogBoth("wait " + label + " elapsed="
+                    + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture)
+                    + " floorCounter=" + BossPresentationGorgunRoomEntryFloorCounter()
+                    + " currentFloor=" + BossPresentationGorgunRoomEntryCurrentFloor());
+            }
+            yield return null;
+        }
+    }
+
+    private ElevatorDepartureController BossPresentationGorgunRoomEntryFindElevator(out int scanned)
+    {
+        scanned = 0;
+        GameManager gm = GameManager.Instance;
+        if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return null;
+        ElevatorDepartureController[] found = Resources.FindObjectsOfTypeAll<ElevatorDepartureController>();
+        if (found == null) return null;
+        ElevatorDepartureController best = null;
+        for (int i = 0; i < found.Length; i++)
+        {
+            ElevatorDepartureController elevator = found[i];
+            if (elevator == null || elevator.spawnTransform == null) continue;
+            if (!elevator.gameObject.scene.IsValid()) continue;
+            scanned++;
+            IntVector2 cell = new IntVector2(Mathf.FloorToInt(elevator.spawnTransform.position.x),
+                Mathf.FloorToInt(elevator.spawnTransform.position.y));
+            if (!gm.Dungeon.data.CheckInBoundsAndValid(cell.x, cell.y)) continue;
+            RoomHandler home = gm.Dungeon.data.GetAbsoluteRoomFromPosition(cell);
+            if (home == null || home.IsSecretRoom) continue;
+            if (best == null || (!best.gameObject.activeInHierarchy && elevator.gameObject.activeInHierarchy))
+                best = elevator;
+        }
+        return best;
+    }
+
+    private string BossPresentationGorgunRoomEntryElevatorState(ElevatorDepartureController elevator)
+    {
+        try
+        {
+            FieldInfo field = typeof(ElevatorDepartureController).GetField("m_isArrived",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (field == null) return "unknown";
+            object value = field.GetValue(elevator);
+            return value == null ? "null" : value.ToString();
+        }
+        catch (Exception) { return "unknown"; }
+    }
+
+    private object BossPresentationGorgunRoomEntryMemberValue(object target, string name)
+    {
+        if (target == null) return null;
+        Type type = target.GetType();
+        FieldInfo field = type.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        if (field != null) return field.GetValue(target);
+        PropertyInfo property = type.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        return property != null && property.CanRead ? property.GetValue(target, null) : null;
+    }
+
+    private IEnumerator BossPresentationGorgunRoomEntryDescend()
+    {
+        bossPresentationGorgunRoomEntryStage = "descend";
+        GameManager gm = GameManager.Instance;
+        PlayerController player = gm == null ? null : gm.PrimaryPlayer;
+        if (player == null)
+        {
+            BossPresentationGorgunRoomEntryFail("INVALID(fixture:elevator-unavailable)", "no-player");
+            yield break;
+        }
+        ElevatorDepartureController elevator = null;
+        int scanned = 0;
+        float findUntil = Time.realtimeSinceStartup + 30f;
+        while (elevator == null && Time.realtimeSinceStartup < findUntil)
+        {
+            elevator = BossPresentationGorgunRoomEntryFindElevator(out scanned);
+            if (elevator == null) yield return null;
+        }
+        bossPresentationGorgunRoomEntryElevatorScanned = scanned;
+        if (elevator == null || elevator.spawnTransform == null)
+        {
+            BossPresentationGorgunRoomEntryLogBoth("transport=descend:warp-elevator result=no-elevator scanned=" + scanned);
+            BossPresentationGorgunRoomEntryFail("INVALID(fixture:elevator-unavailable)", "no-elevator scanned=" + scanned);
+            yield break;
+        }
+        bossPresentationGorgunRoomEntryFloorBefore = BossPresentationGorgunRoomEntryFloorCounter();
+        Vector2 platform = (Vector2)elevator.spawnTransform.position;
+        Vector2 offset = new Vector2((bossPresentationGorgunRoomEntrySlot % 2) * 0.8f - 0.4f,
+            (bossPresentationGorgunRoomEntrySlot / 2) * 0.6f - 0.3f);
+        player.ClearInputOverride("etgm-gorgun-room");
+        player.WarpToPoint(platform + offset, false, true);
+        player.specRigidbody.Velocity = Vector2.zero;
+        BossPresentationGorgunRoomEntryLogBoth("elevator found scanned=" + scanned + " platform=" + platform
+            + " state=" + BossPresentationGorgunRoomEntryElevatorState(elevator)
+            + " floorBefore=" + bossPresentationGorgunRoomEntryFloorBefore);
+        float arrivalUntil = Time.realtimeSinceStartup + 15f;
+        while (Time.realtimeSinceStartup < arrivalUntil
+            && BossPresentationGorgunRoomEntryElevatorState(elevator) != "Ready"
+            && BossPresentationGorgunRoomEntryFloorCounter() <= bossPresentationGorgunRoomEntryFloorBefore)
+            yield return null;
+        bossPresentationGorgunRoomEntryDepartPath = "platform-trigger";
+        int attempts = 0;
+        float departUntil = Time.realtimeSinceStartup + 45f;
+        float retryAt = Time.realtimeSinceStartup + 6f;
+        while (Time.realtimeSinceStartup < departUntil
+            && BossPresentationGorgunRoomEntryFloorCounter() <= bossPresentationGorgunRoomEntryFloorBefore)
+        {
+            if (Time.realtimeSinceStartup >= retryAt && attempts < 4)
+            {
+                attempts++;
+                Vector2 away = platform + new Vector2(attempts % 2 == 0 ? 6.5f : -6.5f, 0f);
+                BossPresentationGorgunRoomEntryLogBoth("platform-trigger retry=" + attempts
+                    + " state=" + BossPresentationGorgunRoomEntryElevatorState(elevator));
+                player.WarpToPoint(away, false, true);
+                yield return null;
+                yield return null;
+                player.WarpToPoint(platform + offset, false, true);
+                retryAt = Time.realtimeSinceStartup + 6f;
+            }
+            yield return null;
+        }
+        if (BossPresentationGorgunRoomEntryFloorCounter() <= bossPresentationGorgunRoomEntryFloorBefore && role == "A")
+        {
+            // The native elevator's own public departure method: still the game elevator and its own
+            // DelayedLoadNextLevel, never a tests-only LoadLevel/LoadCustomFlowForDebug call.
+            bossPresentationGorgunRoomEntryDepartPath = "native-DoDeparture-fallback";
+            BossPresentationGorgunRoomEntryLogBoth("platform-trigger did not advance; calling the elevator's own DoDeparture()");
+            elevator.DoDeparture();
+        }
+        float counterUntil = Time.realtimeSinceStartup + 60f;
+        while (Time.realtimeSinceStartup < counterUntil
+            && BossPresentationGorgunRoomEntryFloorCounter() <= bossPresentationGorgunRoomEntryFloorBefore)
+            yield return null;
+        bossPresentationGorgunRoomEntryFloorAfter = BossPresentationGorgunRoomEntryFloorCounter();
+        if (bossPresentationGorgunRoomEntryFloorAfter <= bossPresentationGorgunRoomEntryFloorBefore)
+        {
+            BossPresentationGorgunRoomEntryFail("INVALID(fixture:elevator-unavailable)",
+                "counter-not-advanced before=" + bossPresentationGorgunRoomEntryFloorBefore
+                + " after=" + bossPresentationGorgunRoomEntryFloorAfter
+                + " departPath=" + bossPresentationGorgunRoomEntryDepartPath);
+            yield break;
+        }
+        bossPresentationGorgunRoomEntryTransport = "descend:warp-elevator";
+        BossPresentationGorgunRoomEntryLogBoth("transport=descend:warp-elevator before=" + bossPresentationGorgunRoomEntryFloorBefore
+            + " after=" + bossPresentationGorgunRoomEntryFloorAfter
+            + " departPath=" + bossPresentationGorgunRoomEntryDepartPath
+            + " elevatorScanned=" + scanned);
+    }
+
+    private bool BossPresentationGorgunRoomEntryIntroRunning()
+    {
+        try
+        {
+            if (role == "A") return GameManager.IsBossIntro;
+            return Field<bool>("clientBossIntro");
+        }
+        catch (Exception) { return false; }
+    }
+
+    private bool BossPresentationGorgunRoomEntryCardVisible()
+    {
+        try
+        {
+            GameUIRoot root = GameUIRoot.Instance;
+            if (root == null || root.bossController == null) return false;
+            BossCardUIController card = (BossCardUIController)typeof(GameUIBossHealthController)
+                .GetField("m_extantBosscard", Hidden).GetValue(root.bossController);
+            return card != null && card.bossSprite != null && card.bossSprite.IsVisible
+                && card.bossSprite.Texture != null;
+        }
+        catch (Exception) { return false; }
+    }
+
+    private bool BossPresentationGorgunRoomEntryBarVisible()
+    {
+        try { return GameUIRoot.Instance != null && GameUIRoot.Instance.BossHealthBarVisible; }
+        catch (Exception) { return false; }
+    }
+
+    private void BossPresentationGorgunRoomEntryObserveClientIntro()
+    {
+        try
+        {
+            if (Field<bool>("clientBossIntro")) bossPresentationGorgunRoomEntryClientIntroFrames++;
+            tk2dSpriteAnimator[] animators = UnityEngine.Object.FindObjectsOfType<tk2dSpriteAnimator>();
+            for (int i = 0; i < animators.Length; i++)
+            {
+                tk2dSpriteAnimator animator = animators[i];
+                if (animator == null || animator.Sprite == null) continue;
+                tk2dSpriteAnimationClip clip = animator.CurrentClip;
+                if (clip == null || string.IsNullOrEmpty(clip.name)) continue;
+                if (clip.name.IndexOf("intro", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                int id = animator.Sprite.spriteId;
+                if (!bossPresentationGorgunRoomEntryClientIntroSprites.Contains(id))
+                    bossPresentationGorgunRoomEntryClientIntroSprites.Add(id);
+            }
+            IDictionary frames = Field<IDictionary>("bossFrames");
+            if (frames != null)
+            {
+                IDictionaryEnumerator enumerator = frames.GetEnumerator();
+                while (enumerator.MoveNext())
+                {
+                    object frame = enumerator.Value;
+                    object flags = BossPresentationGorgunRoomEntryMemberValue(frame, "flags");
+                    int value = flags == null ? 0 : Convert.ToInt32(flags, CultureInfo.InvariantCulture);
+                    bossPresentationGorgunRoomEntryX70Flags |= value;
+                    int phase = value & 0x1F;
+                    if (!bossPresentationGorgunRoomEntryClientPhases.Contains(phase))
+                        bossPresentationGorgunRoomEntryClientPhases.Add(phase);
+                }
+            }
+        }
+        catch (Exception) { }
+    }
+
+    private IEnumerator BossPresentationGorgunRoomEntryIntroCardBar()
+    {
+        bossPresentationGorgunRoomEntryStage = "intro";
+        BossPresentationGorgunRoomEntrySamplePhase("intro-start");
+        float started = Time.realtimeSinceStartup;
+        float until = started + BossPresentationGorgunRoomEntryIntroBudget;
+        while (Time.realtimeSinceStartup < until)
+        {
+            bool intro = BossPresentationGorgunRoomEntryIntroRunning();
+            if (intro)
+            {
+                bossPresentationGorgunRoomEntryIntroSeen = true;
+                if (bossPresentationGorgunRoomEntryIntroStartFrame < 0)
+                    bossPresentationGorgunRoomEntryIntroStartFrame = Time.frameCount;
+            }
+            else if (bossPresentationGorgunRoomEntryIntroSeen && bossPresentationGorgunRoomEntryIntroEndFrame < 0)
+            {
+                bossPresentationGorgunRoomEntryIntroEndFrame = Time.frameCount;
+                bossPresentationGorgunRoomEntryIntroSeconds = Time.realtimeSinceStartup - started;
+            }
+            if (role != "A") BossPresentationGorgunRoomEntryObserveClientIntro();
+            if (!bossPresentationGorgunRoomEntryCardSeen && BossPresentationGorgunRoomEntryCardVisible())
+                bossPresentationGorgunRoomEntryCardSeen = true;
+            if (!bossPresentationGorgunRoomEntryBarSeen && BossPresentationGorgunRoomEntryBarVisible())
+                bossPresentationGorgunRoomEntryBarSeen = true;
+            if (bossPresentationGorgunRoomEntryIntroSeen && bossPresentationGorgunRoomEntryIntroEndFrame >= 0
+                && bossPresentationGorgunRoomEntryCardSeen && bossPresentationGorgunRoomEntryBarSeen)
+                break;
+            if (!bossPresentationGorgunRoomEntryIntroSeen
+                && Time.realtimeSinceStartup - started > 60f)
+                break;
+            yield return null;
+        }
+        float extraUntil = Time.realtimeSinceStartup + 25f;
+        while (Time.realtimeSinceStartup < extraUntil
+            && (!bossPresentationGorgunRoomEntryCardSeen || !bossPresentationGorgunRoomEntryBarSeen))
+        {
+            if (role != "A") BossPresentationGorgunRoomEntryObserveClientIntro();
+            if (!bossPresentationGorgunRoomEntryCardSeen && BossPresentationGorgunRoomEntryCardVisible())
+                bossPresentationGorgunRoomEntryCardSeen = true;
+            if (!bossPresentationGorgunRoomEntryBarSeen && BossPresentationGorgunRoomEntryBarVisible())
+                bossPresentationGorgunRoomEntryBarSeen = true;
+            yield return null;
+        }
+        BossPresentationGorgunRoomEntrySamplePhase("intro-end");
+        BossPresentationGorgunRoomEntryLogBoth("intro seen=" + (bossPresentationGorgunRoomEntryIntroSeen ? 1 : 0)
+            + " start=" + bossPresentationGorgunRoomEntryIntroStartFrame
+            + " end=" + bossPresentationGorgunRoomEntryIntroEndFrame
+            + " card=" + (bossPresentationGorgunRoomEntryCardSeen ? 1 : 0)
+            + " bar=" + (bossPresentationGorgunRoomEntryBarSeen ? 1 : 0)
+            + " clientFrames=" + bossPresentationGorgunRoomEntryClientIntroFrames
+            + " clientSprites=" + bossPresentationGorgunRoomEntryClientIntroSprites.Count
+            + " clientPhases=" + bossPresentationGorgunRoomEntryClientPhases.Count);
+    }
+
+    private AIActor BossPresentationGorgunRoomEntryFindBoss(RoomHandler room)
+    {
+        if (room == null) return null;
+        try
+        {
+            List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+            if (enemies == null) return null;
+            for (int i = 0; i < enemies.Count; i++)
+            {
+                AIActor enemy = enemies[i];
+                if (enemy == null || enemy.healthHaver == null) continue;
+                if (string.Equals(enemy.EnemyGuid, BossPresentationGorgunRoomEntryBossGuid, StringComparison.Ordinal))
+                    return enemy;
+            }
+        }
+        catch (Exception) { }
+        return null;
+    }
+
+    private int BossPresentationGorgunRoomEntryCountActiveBosses(RoomHandler room, out int matches)
+    {
+        matches = 0;
+        int actors = 0;
+        try
+        {
+            List<AIActor> enemies = room == null ? null : room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+            if (enemies == null) return 0;
+            for (int i = 0; i < enemies.Count; i++)
+            {
+                AIActor enemy = enemies[i];
+                if (enemy == null || enemy.healthHaver == null) continue;
+                actors++;
+                if (string.Equals(enemy.EnemyGuid, BossPresentationGorgunRoomEntryBossGuid, StringComparison.Ordinal))
+                {
+                    matches++;
+                    if (string.Equals(bossPresentationGorgunRoomEntryBossGuidSeen, "-", StringComparison.Ordinal))
+                        bossPresentationGorgunRoomEntryBossGuidSeen = enemy.EnemyGuid;
+                }
+            }
+        }
+        catch (Exception) { }
+        return actors;
+    }
+
+    private bool BossPresentationGorgunRoomEntryRoomCleared(RoomHandler room)
+    {
+        if (room == null) return false;
+        try
+        {
+            List<AIActor> left = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+            if (left == null) return true;
+            for (int i = 0; i < left.Count; i++)
+            {
+                AIActor enemy = left[i];
+                if (enemy != null && enemy.healthHaver != null && enemy.healthHaver.IsAlive) return false;
+            }
+            return true;
+        }
+        catch (Exception) { return false; }
+    }
+
+    private IEnumerator BossPresentationGorgunRoomEntryKillBoss()
+    {
+        bossPresentationGorgunRoomEntryStage = "combat";
+        BossPresentationGorgunRoomEntrySamplePhase("combat");
+        AIActor boss = null;
+        float findUntil = Time.realtimeSinceStartup + 60f;
+        while (boss == null && Time.realtimeSinceStartup < findUntil)
+        {
+            boss = BossPresentationGorgunRoomEntryFindBoss(bossPresentationGorgunRoomEntryRoom);
+            if (boss == null) yield return null;
+        }
+        if (boss == null)
+        {
+            BossPresentationGorgunRoomEntryFail("INVALID(fixture:boss-not-found)",
+                "no AIActor with guid " + BossPresentationGorgunRoomEntryBossGuid + " in the generated boss room");
+            yield break;
+        }
+        bossPresentationGorgunRoomEntryBossGuidSeen = boss.EnemyGuid;
+        HealthHaver health = boss.healthHaver;
+        float killStarted = Time.realtimeSinceStartup;
+        while (health != null && health.IsAlive)
+        {
+            if (Time.realtimeSinceStartup - killStarted > BossPresentationGorgunRoomEntryKillBudget)
+            {
+                BossPresentationGorgunRoomEntryFail("UNOBSERVED(stage-timeout:kill)",
+                    "health did not reach zero within the stage budget");
+                yield break;
+            }
+            float tick = Mathf.Max(1f, health.GetCurrentHealth() * BossPresentationGorgunRoomEntryKillFraction);
+            health.ApplyDamage(tick, Vector2.right, "etgm-gorgun-room-pilot", CoreDamageTypes.None,
+                DamageCategory.Unstoppable, true, null, false);
+            bossPresentationGorgunRoomEntryDamageTicks++;
+            if (health.GetCurrentHealth() <= 0f && bossPresentationGorgunRoomEntryHealthZeroFrame < 0)
+                bossPresentationGorgunRoomEntryHealthZeroFrame = Time.frameCount;
+            yield return null;
+        }
+        bossPresentationGorgunRoomEntryHealthZero = true;
+        if (bossPresentationGorgunRoomEntryHealthZeroFrame < 0)
+            bossPresentationGorgunRoomEntryHealthZeroFrame = Time.frameCount;
+        bossPresentationGorgunRoomEntryFightSeconds = Time.realtimeSinceStartup - killStarted;
+        BossPresentationGorgunRoomEntryLogBoth("boss health zero frame=" + bossPresentationGorgunRoomEntryHealthZeroFrame
+            + " ticks=" + bossPresentationGorgunRoomEntryDamageTicks
+            + " fightSeconds=" + bossPresentationGorgunRoomEntryFightSeconds.ToString("0.0", CultureInfo.InvariantCulture));
+        BossPresentationGorgunRoomEntrySamplePhase("death");
+        float after = Time.realtimeSinceStartup;
+        while (Time.realtimeSinceStartup - after < 8f)
+        {
+            AIActor current = BossPresentationGorgunRoomEntryFindBoss(bossPresentationGorgunRoomEntryRoom);
+            if (current == null || (current.healthHaver != null && !current.healthHaver.IsAlive))
+                bossPresentationGorgunRoomEntryDeathChain = true;
+            try
+            {
+                CameraController camera = GameManager.Instance == null ? null : GameManager.Instance.MainCameraController;
+                if (camera != null && camera.ManualControl) bossPresentationGorgunRoomEntryKillCam = true;
+            }
+            catch (Exception) { }
+            if (bossPresentationGorgunRoomEntryDeathChain
+                && BossPresentationGorgunRoomEntryRoomCleared(bossPresentationGorgunRoomEntryRoom))
+                break;
+            yield return null;
+        }
+        float clearUntil = Time.realtimeSinceStartup + 20f;
+        while (Time.realtimeSinceStartup < clearUntil)
+        {
+            if (BossPresentationGorgunRoomEntryRoomCleared(bossPresentationGorgunRoomEntryRoom))
+            {
+                bossPresentationGorgunRoomEntryRoomCleared = true;
+                break;
+            }
+            yield return null;
+        }
+    }
+
+    private IEnumerator BossPresentationGorgunRoomEntryObserveClientFight()
+    {
+        bossPresentationGorgunRoomEntryStage = "combat-client";
+        BossPresentationGorgunRoomEntrySamplePhase("combat");
+        float started = Time.realtimeSinceStartup;
+        float until = started + BossPresentationGorgunRoomEntryKillBudget + 60f;
+        while (Time.realtimeSinceStartup < until)
+        {
+            AIActor boss = BossPresentationGorgunRoomEntryFindBoss(bossPresentationGorgunRoomEntryRoom);
+            if (boss == null)
+            {
+                bossPresentationGorgunRoomEntryDeathChain = true;
+            }
+            else if (boss.healthHaver != null)
+            {
+                try
+                {
+                    if (!boss.healthHaver.IsAlive) bossPresentationGorgunRoomEntryDeathChain = true;
+                    if (boss.healthHaver.GetCurrentHealth() <= 0f
+                        && bossPresentationGorgunRoomEntryHealthZeroFrame < 0)
+                        bossPresentationGorgunRoomEntryHealthZeroFrame = Time.frameCount;
+                }
+                catch (Exception) { }
+            }
+            if (BossPresentationGorgunRoomEntryRoomCleared(bossPresentationGorgunRoomEntryRoom))
+            {
+                bossPresentationGorgunRoomEntryRoomCleared = true;
+                bossPresentationGorgunRoomEntryHealthZero = true;
+                break;
+            }
+            if (bossPresentationGorgunRoomEntryDeathChain && boss == null) break;
+            yield return null;
+        }
+        bossPresentationGorgunRoomEntryFightSeconds = Time.realtimeSinceStartup - started;
+        BossPresentationGorgunRoomEntrySamplePhase("death");
+        BossPresentationGorgunRoomEntryLogBoth("client fight observed bossGone="
+            + (bossPresentationGorgunRoomEntryDeathChain ? 1 : 0)
+            + " roomCleared=" + (bossPresentationGorgunRoomEntryRoomCleared ? 1 : 0)
+            + " healthZeroFrame=" + bossPresentationGorgunRoomEntryHealthZeroFrame
+            + " seconds=" + bossPresentationGorgunRoomEntryFightSeconds.ToString("0.0", CultureInfo.InvariantCulture));
+    }
+
+    private void BossPresentationGorgunRoomEntrySamplePhase(string phase)
+    {
+        try
+        {
+            string shotDir = Path.Combine(output, "screenshots");
+            Directory.CreateDirectory(shotDir);
+            CaptureProbeScreenshot(Path.Combine(shotDir, phase + ".png"));
+        }
+        catch (Exception shotError) { Log("GORGUN-ROOM screenshot " + phase + " failed: " + shotError.Message); }
+        bool roomAllowed = false;
+        string denied = "-";
+        int bossIn = 0, playersIn = 0, projectilesIn = 0, offscreen = 0;
+        try
+        {
+            CameraController controller = GameManager.Instance == null ? null : GameManager.Instance.MainCameraController;
+            roomAllowed = controller != null && ProbeRoomCameraAllowed(controller);
+            denied = controller != null && !roomAllowed ? ProbeRoomCameraDeniedReason(controller) : "-";
+            Camera camera = controller == null ? null : controller.Camera;
+            if (camera != null)
+            {
+                AIActor boss = BossPresentationGorgunRoomEntryFindBoss(bossPresentationGorgunRoomEntryRoom);
+                if (boss != null)
+                {
+                    if (BossPresentationGorgunRoomEntryInViewport(camera, boss.transform.position)) bossIn = 1;
+                    else offscreen++;
+                }
+                PlayerController[] players = GameManager.Instance.AllPlayers;
+                for (int i = 0; i < players.Length; i++)
+                {
+                    if (players[i] == null) continue;
+                    if (BossPresentationGorgunRoomEntryInViewport(camera, players[i].CenterPosition)) playersIn++;
+                    else offscreen++;
+                }
+                var shots = StaticReferenceManager.AllProjectiles;
+                if (shots != null)
+                {
+                    for (int i = 0; i < shots.Count; i++)
+                    {
+                        Projectile shot = shots[i];
+                        if (shot == null || !shot.isActiveAndEnabled) continue;
+                        if (BossPresentationGorgunRoomEntryInViewport(camera, shot.transform.position)) projectilesIn++;
+                        else offscreen++;
+                    }
+                }
+            }
+        }
+        catch (Exception) { }
+        bossPresentationGorgunRoomEntryCameraRows.Add(ChancebulonObject(
+            "phase", phase,
+            "cameraView", BossPresentationGorgunRoomEntryCameraView,
+            "cameraBasis", roomAllowed ? "room" : "product-native",
+            "cameraDeniedReason", denied,
+            "bossInViewport", bossIn, "playersInViewport", playersIn,
+            "projectilesInViewport", projectilesIn, "offscreenCount", offscreen));
+    }
+
+    private static bool BossPresentationGorgunRoomEntryInViewport(Camera camera, Vector3 world)
+    {
+        Vector3 point = camera.WorldToViewportPoint(world);
+        return point.z > 0f && point.x >= 0f && point.x <= 1f && point.y >= 0f && point.y <= 1f;
+    }
+
+    private bool BossPresentationGorgunRoomEntryRoomLine()
+    {
+        return string.Equals(bossPresentationGorgunRoomEntryRoomName, BossPresentationGorgunRoomEntryRoomName, StringComparison.Ordinal)
+            && bossPresentationGorgunRoomEntryBossPlacedCount > 0;
+    }
+
+    private bool BossPresentationGorgunRoomEntryGatherLine()
+    {
+        BossRoomGatherResult gather = bossPresentationGorgunRoomEntryGather;
+        if (gather == null) return false;
+        return gather.gathered && gather.meetingSatisfied && gather.phase2 && gather.boarded
+            && gather.present > 0 && gather.present == gather.required
+            && bossPresentationGorgunRoomEntryBoardings == 1;
+    }
+
+    private bool BossPresentationGorgunRoomEntryIntroLine()
+    {
+        return bossPresentationGorgunRoomEntryIntroSeen
+            && bossPresentationGorgunRoomEntryCardSeen && bossPresentationGorgunRoomEntryBarSeen;
+    }
+
+    private bool BossPresentationGorgunRoomEntryKillLine()
+    {
+        if (role == "A")
+            return bossPresentationGorgunRoomEntryHealthZero
+                && bossPresentationGorgunRoomEntryDeathChain && bossPresentationGorgunRoomEntryRoomCleared;
+        return bossPresentationGorgunRoomEntryRoomCleared && bossPresentationGorgunRoomEntryDeathChain;
+    }
+
+    private string BossPresentationGorgunRoomEntryCameraBasis()
+    {
+        for (int i = 0; i < bossPresentationGorgunRoomEntryCameraRows.Count; i++)
+        {
+            object value;
+            if (bossPresentationGorgunRoomEntryCameraRows[i].TryGetValue("cameraBasis", out value)
+                && string.Equals(Convert.ToString(value), "product-native", StringComparison.Ordinal))
+                return "product-native";
+        }
+        return bossPresentationGorgunRoomEntryCameraRows.Count == 0 ? "product-native" : "room";
+    }
+
+    private string BossPresentationGorgunRoomEntryCameraDeniedReason()
+    {
+        List<string> reasons = new List<string>();
+        for (int i = 0; i < bossPresentationGorgunRoomEntryCameraRows.Count; i++)
+        {
+            object value;
+            if (!bossPresentationGorgunRoomEntryCameraRows[i].TryGetValue("cameraDeniedReason", out value)) continue;
+            string text = Convert.ToString(value);
+            if (string.IsNullOrEmpty(text) || text == "-" || text == "None") continue;
+            if (!reasons.Contains(text)) reasons.Add(text);
+        }
+        return reasons.Count == 0 ? "-" : string.Join(";", reasons.ToArray());
+    }
+
+    private void BossPresentationGorgunRoomEntryEvidence()
+    {
+        if (bossPresentationGorgunRoomEntryEvidenceWritten) return;
+        bossPresentationGorgunRoomEntryEvidenceWritten = true;
+        try
+        {
+            bool roomLine = BossPresentationGorgunRoomEntryRoomLine();
+            bool gatherLine = BossPresentationGorgunRoomEntryGatherLine();
+            bool introLine = BossPresentationGorgunRoomEntryIntroLine();
+            bool killLine = BossPresentationGorgunRoomEntryKillLine();
+            bool all = roomLine && gatherLine && introLine && killLine;
+            Dictionary<string, object> roomInfo = ChancebulonObject(
+                "roomName", bossPresentationGorgunRoomEntryRoomName,
+                "roomGuid", bossPresentationGorgunRoomEntryRoomGuid,
+                "fingerprint", bossPresentationGorgunRoomEntryRoomFingerprint,
+                "expectedRoomName", BossPresentationGorgunRoomEntryRoomName,
+                "bossGuid", BossPresentationGorgunRoomEntryBossGuid,
+                "bossGuidSeen", bossPresentationGorgunRoomEntryBossGuidSeen,
+                "bossPlacedCount", bossPresentationGorgunRoomEntryBossPlacedCount,
+                "bossActorsInRoom", bossPresentationGorgunRoomEntryRoomBossActors,
+                "bossGuidMatches", bossPresentationGorgunRoomEntryBossGuidMatches,
+                "floor", BossPresentationGorgunRoomEntryCurrentFloor(),
+                "dungeonSha", bossPresentationGorgunRoomEntryDungeonSha);
+            Dictionary<string, object> transportInfo = ChancebulonObject(
+                "transport", bossPresentationGorgunRoomEntryTransport,
+                "departPath", bossPresentationGorgunRoomEntryDepartPath,
+                "elevatorScanned", bossPresentationGorgunRoomEntryElevatorScanned,
+                "floorBefore", bossPresentationGorgunRoomEntryFloorBefore,
+                "floorAfter", bossPresentationGorgunRoomEntryFloorAfter,
+                "floor1ReadySeconds", bossPresentationGorgunRoomEntryFloor1ReadySeconds,
+                "floor2ReadySeconds", bossPresentationGorgunRoomEntryFloor2ReadySeconds,
+                "normalRoomsCleared", 0, "floor1BossDefeated", false,
+                "forbidden", BossPresentationGorgunRoomEntryForbiddenTransport(),
+                "pinUsed", false, "armWrites", 0, "priorFloorSelectedBossRoomTouched", false);
+            Dictionary<string, object> gatherInfo = ChancebulonObject(
+                "gathered", bossPresentationGorgunRoomEntryGather.gathered,
+                "meetingSatisfied", bossPresentationGorgunRoomEntryGather.meetingSatisfied,
+                "present", bossPresentationGorgunRoomEntryGather.present,
+                "required", bossPresentationGorgunRoomEntryGather.required,
+                "phase2", bossPresentationGorgunRoomEntryGather.phase2,
+                "boarded", bossPresentationGorgunRoomEntryGather.boarded,
+                "boardings", bossPresentationGorgunRoomEntryBoardings,
+                "token", bossPresentationGorgunRoomEntryGather.token,
+                "visibility", bossPresentationGorgunRoomEntryGather.visibility,
+                "gatherSeconds", bossPresentationGorgunRoomEntryGather.gatherSeconds,
+                "failure", bossPresentationGorgunRoomEntryGatherFailure);
+            Dictionary<string, object> introInfo = ChancebulonObject(
+                "introSeen", bossPresentationGorgunRoomEntryIntroSeen,
+                "introStartFrame", bossPresentationGorgunRoomEntryIntroStartFrame,
+                "introEndFrame", bossPresentationGorgunRoomEntryIntroEndFrame,
+                "introSeconds", bossPresentationGorgunRoomEntryIntroSeconds,
+                "cardSeen", bossPresentationGorgunRoomEntryCardSeen,
+                "barSeen", bossPresentationGorgunRoomEntryBarSeen,
+                "clientBossIntroFrames", bossPresentationGorgunRoomEntryClientIntroFrames,
+                "clientIntroSprites", new List<int>(bossPresentationGorgunRoomEntryClientIntroSprites),
+                "clientPhases", new List<int>(bossPresentationGorgunRoomEntryClientPhases),
+                "x70Flags", bossPresentationGorgunRoomEntryX70Flags);
+            Dictionary<string, object> killInfo = ChancebulonObject(
+                "bossGuidSeen", bossPresentationGorgunRoomEntryBossGuidSeen,
+                "healthZero", bossPresentationGorgunRoomEntryHealthZero,
+                "healthZeroFrame", bossPresentationGorgunRoomEntryHealthZeroFrame,
+                "damageTicks", bossPresentationGorgunRoomEntryDamageTicks,
+                "deathChain", bossPresentationGorgunRoomEntryDeathChain,
+                "killCam", bossPresentationGorgunRoomEntryKillCam,
+                "roomCleared", bossPresentationGorgunRoomEntryRoomCleared,
+                "fightSeconds", bossPresentationGorgunRoomEntryFightSeconds);
+            Dictionary<string, object> cameraInfo = ChancebulonObject(
+                "cameraView", BossPresentationGorgunRoomEntryCameraView,
+                "cameraBasis", BossPresentationGorgunRoomEntryCameraBasis(),
+                "cameraDeniedReason", BossPresentationGorgunRoomEntryCameraDeniedReason(),
+                "rows", bossPresentationGorgunRoomEntryCameraRows);
+            Dictionary<string, object> lines = ChancebulonObject(
+                "room", roomLine, "gather", gatherLine, "introCardBar", introLine,
+                "kill", killLine, "all", all);
+            Dictionary<string, object> roomEntry = ChancebulonObject(
+                "instance", BossPresentationGorgunRoomEntryInstance,
+                "case", BossPresentationGorgunRoomEntryCase,
+                "role", role,
+                "targetFloor", 2,
+                "cameraView", BossPresentationGorgunRoomEntryCameraView,
+                "cameraBasis", BossPresentationGorgunRoomEntryCameraBasis(),
+                "cameraDeniedReason", BossPresentationGorgunRoomEntryCameraDeniedReason(),
+                "camera", cameraInfo,
+                "transport", transportInfo,
+                "room", roomInfo,
+                "gather", gatherInfo,
+                "intro", introInfo,
+                "kill", killInfo,
+                "fourLines", lines,
+                "stage", bossPresentationGorgunRoomEntryStage,
+                "problem", bossPresentationGorgunRoomEntryProblem ?? "-",
+                "screenshots", "screenshots/<phase>.png (floor1-ready/descend/floor2-ready/gather-pre/gather-done/intro-start/intro-end/combat/death)",
+                "boundary", "tests-only real dedicated boss room; native elevator; no pin; no src change; no deployment");
+            string statusText = bossPresentationGorgunRoomEntryProblem != null
+                ? bossPresentationGorgunRoomEntryProblem
+                : (all ? "PASS" : "INCOMPLETE(four-lines)");
+            Dictionary<string, object> receipt = ChancebulonObject(
+                "schema", 1, "issue", BossPresentationGorgunIssue,
+                "testId", BossPresentationGorgunRoomEntryCase,
+                "instanceId", BossPresentationGorgunRoomEntryInstance,
+                "role", role,
+                "measurement", "room-entry",
+                "cameraView", BossPresentationGorgunRoomEntryCameraView,
+                "status", statusText,
+                "fourLines", lines,
+                "roomEntry", roomEntry,
+                "validated", true, "passed", all,
+                "productAcceptance", false, "issueClosureEligible", false,
+                "boundary", "tests-only; real dedicated floor-2 boss room; no product acceptance");
+            fsData data;
+            fsResult result = new fsSerializer().TrySerialize(receipt, out data);
+            if (result.Failed)
+                throw new InvalidDataException("Gorgun room-entry receipt serialization failed: " + result.FormattedMessages);
+            string text = fsJsonPrinter.PrettyJson(ChancebulonPlainJson(data));
+            File.WriteAllText(Path.Combine(output, "projectile-instance.json"), text);
+            Directory.CreateDirectory(Path.Combine(output, "room-entry"));
+            File.WriteAllText(Path.Combine(Path.Combine(output, "room-entry"), role + "-room-entry.json"), text);
+            BossPresentationGorgunRoomEntryLogBoth("evidence role=" + role
+                + " line1Room=" + (roomLine ? 1 : 0)
+                + " line2Gather=" + (gatherLine ? 1 : 0)
+                + " line3IntroCardBar=" + (introLine ? 1 : 0)
+                + " line4Kill=" + (killLine ? 1 : 0)
+                + " all=" + (all ? 1 : 0)
+                + " status=" + statusText);
+        }
+        catch (Exception error)
+        {
+            Log("GORGUN-ROOM evidence write failed: " + error);
+        }
+    }
+
+    private IEnumerator BossPresentationGorgunRoomEntryChecks()
+    {
+        bossPresentationGorgunRoomEntryStarted = Time.realtimeSinceStartup;
+        bossPresentationGorgunRoomEntrySlot = BossPresentationGorgunRoomEntryReadSlot();
+        BossPresentationGorgunRoomEntryLogBoth("start role=" + role
+            + " instance=" + BossPresentationGorgunRoomEntryInstance
+            + " cameraView=" + BossPresentationGorgunRoomEntryCameraView
+            + " slot=" + bossPresentationGorgunRoomEntrySlot
+            + " budget=" + BossPresentationGorgunRoomEntryOverallBudget.ToString("0", CultureInfo.InvariantCulture)
+            + " pin=none");
+        yield return BossPresentationGorgunRoomEntryFlow();
+        BossPresentationGorgunRoomEntryEvidence();
+        BossPresentationGorgunRoomEntryLogBoth("done role=" + role
+            + " stage=" + bossPresentationGorgunRoomEntryStage
+            + " problem=" + (bossPresentationGorgunRoomEntryProblem ?? "-")
+            + " elapsed=" + (Time.realtimeSinceStartup - bossPresentationGorgunRoomEntryStarted).ToString("0.0", CultureInfo.InvariantCulture));
+    }
+
+    private IEnumerator BossPresentationGorgunRoomEntryFlow()
+    {
+        string forbidden = BossPresentationGorgunRoomEntryForbiddenTransport();
+        if (forbidden != "none")
+        {
+            BossPresentationGorgunRoomEntryFail(forbidden, "argv carries a forbidden transport flag");
+            yield break;
+        }
+        // 1) normal run reaches floor 1 ready; no room clearing, no floor-1 boss, no floor progression.
+        bossPresentationGorgunRoomEntryStage = "floor1-ready";
+        yield return BossPresentationGorgunRoomEntryWait("native floor 1",
+            delegate { return BossPresentationGorgunRoomEntryFloorReady(1); }, 180f);
+        if (!bossPresentationGorgunRoomEntryWaitOk)
+        {
+            BossPresentationGorgunRoomEntryFail("INVALID(fixture:floor1-not-ready)", "label=" + bossPresentationGorgunRoomEntryWaitLabel);
+            yield break;
+        }
+        bossPresentationGorgunRoomEntryFloor1ReadySeconds = Time.realtimeSinceStartup - bossPresentationGorgunRoomEntryStarted;
+        BossPresentationGorgunRoomEntrySamplePhase("floor1-ready");
+        // 2) ride the native elevator the game placed on this floor; wait for the floor counter 1 -> 2.
+        yield return BossPresentationGorgunRoomEntryDescend();
+        if (bossPresentationGorgunRoomEntryProblem != null) yield break;
+        BossPresentationGorgunRoomEntrySamplePhase("descend");
+        // 3) floor 2 ready (same compound native readiness the main run uses).
+        bossPresentationGorgunRoomEntryStage = "floor2-ready";
+        yield return BossPresentationGorgunRoomEntryWait("native floor 2",
+            delegate { return BossPresentationGorgunRoomEntryFloorReady(2); }, 150f);
+        if (!bossPresentationGorgunRoomEntryWaitOk)
+        {
+            BossPresentationGorgunRoomEntryFail("INVALID(fixture:floor2-not-ready)", "label=" + bossPresentationGorgunRoomEntryWaitLabel);
+            yield break;
+        }
+        bossPresentationGorgunRoomEntryFloor2ReadySeconds = Time.realtimeSinceStartup - bossPresentationGorgunRoomEntryStarted;
+        BossPresentationGorgunRoomEntrySamplePhase("floor2-ready");
+        // 4) generated room identity: FLOOR_BOSS room + readable name + the Meduzi prefab really placed.
+        bossPresentationGorgunRoomEntryStage = "room-identity";
+        RoomHandler room = null;
+        string roomName = null;
+        int placed = -1;
+        float roomUntil = Time.realtimeSinceStartup + 60f;
+        while (Time.realtimeSinceStartup < roomUntil)
+        {
+            room = BossPresentationGorgunRoomEntryFindFloorBossRoom();
+            if (room != null)
+            {
+                roomName = BossPresentationGorgunRoomEntryName(room);
+                placed = BossPresentationGorgunRoomEntryPlacedBossCount(room);
+                if (!string.IsNullOrEmpty(roomName) && placed > 0) break;
+            }
+            yield return null;
+        }
+        bossPresentationGorgunRoomEntryRoom = room;
+        bossPresentationGorgunRoomEntryRoomName = roomName ?? "-";
+        bossPresentationGorgunRoomEntryBossPlacedCount = placed;
+        if (room == null)
+        {
+            BossPresentationGorgunRoomEntryFail("INVALID(fixture:room-not-ready)", "no FLOOR_BOSS room on floor 2");
+            yield break;
+        }
+        BossRoomFingerprint fingerprint = RealPlayBossRoomEntry.Fingerprint(room);
+        bossPresentationGorgunRoomEntryRoomGuid = fingerprint.guid;
+        bossPresentationGorgunRoomEntryRoomFingerprint = fingerprint.Describe();
+        bossPresentationGorgunRoomEntryDungeonSha = BossPresentationGorgunRoomEntryDungeonSha();
+        BossPresentationGorgunRoomEntryLogBoth("room floor=" + BossPresentationGorgunRoomEntryCurrentFloor()
+            + " name=" + bossPresentationGorgunRoomEntryRoomName
+            + " guid=" + bossPresentationGorgunRoomEntryRoomGuid
+            + " placedBoss=" + bossPresentationGorgunRoomEntryBossPlacedCount
+            + " dungeonSha=" + bossPresentationGorgunRoomEntryDungeonSha
+            + " fingerprint=" + bossPresentationGorgunRoomEntryRoomFingerprint);
+        if (string.IsNullOrEmpty(roomName))
+        {
+            BossPresentationGorgunRoomEntryFail("INVALID(fixture:room-not-readable)",
+                "native floor 2 ready but the boss room name stayed empty");
+            yield break;
+        }
+        if (!string.Equals(roomName, BossPresentationGorgunRoomEntryRoomName, StringComparison.Ordinal))
+        {
+            BossPresentationGorgunRoomEntryFail("INVALID(fixture:seed-baseline-diverged)",
+                "expected=" + BossPresentationGorgunRoomEntryRoomName + " actual=" + roomName
+                + " guid=" + bossPresentationGorgunRoomEntryRoomGuid);
+            yield break;
+        }
+        if (placed <= 0)
+        {
+            BossPresentationGorgunRoomEntryFail("INVALID(fixture:boss-not-placed)",
+                "room " + roomName + " has no placed Meduzi prefab (placed=" + placed + ")");
+            yield break;
+        }
+        // 5) gather at the product's boss-door meeting point and let the product's own gate board us.
+        bossPresentationGorgunRoomEntryStage = "gather";
+        BossPresentationGorgunRoomEntrySamplePhase("gather-pre");
+        long boardingsBefore = 0;
+        try { boardingsBefore = Field<long>("bossBoardingsApplied"); } catch (Exception) { boardingsBefore = 0; }
+        bossPresentationGorgunRoomEntryGather = new BossRoomGatherResult();
+        yield return RealPlayBossRoomEntry.Gather(this, room, role, role == "A" ? 0 : 1,
+            BossPresentationGorgunRoomEntryGatherBudget,
+            delegate(string line) { BossPresentationGorgunRoomEntryLogBoth(line); },
+            bossPresentationGorgunRoomEntryGather);
+        bossPresentationGorgunRoomEntryGatherFailure = bossPresentationGorgunRoomEntryGather.failure ?? "-";
+        long boardingsAfter = boardingsBefore;
+        try { boardingsAfter = Field<long>("bossBoardingsApplied"); } catch (Exception) { boardingsAfter = boardingsBefore; }
+        long boardingsDelta = boardingsAfter - boardingsBefore;
+        bossPresentationGorgunRoomEntryBoardings = boardingsDelta <= 0 ? 0 : (boardingsDelta > int.MaxValue ? int.MaxValue : (int)boardingsDelta);
+        BossPresentationGorgunRoomEntryLogBoth("gather result=" + bossPresentationGorgunRoomEntryGatherFailure
+            + " present=" + bossPresentationGorgunRoomEntryGather.present
+            + " required=" + bossPresentationGorgunRoomEntryGather.required
+            + " phase2=" + (bossPresentationGorgunRoomEntryGather.phase2 ? 1 : 0)
+            + " boarded=" + (bossPresentationGorgunRoomEntryGather.boarded ? 1 : 0)
+            + " boardings=" + bossPresentationGorgunRoomEntryBoardings
+            + " visibility=" + bossPresentationGorgunRoomEntryGather.visibility);
+        if (!string.IsNullOrEmpty(bossPresentationGorgunRoomEntryGather.failure))
+        {
+            string failure = bossPresentationGorgunRoomEntryGather.failure;
+            if (failure.IndexOf("timeout", StringComparison.OrdinalIgnoreCase) >= 0)
+                BossPresentationGorgunRoomEntryFail("UNOBSERVED(stage-timeout:gather)", failure);
+            else if (failure.StartsWith("INVALID(", StringComparison.Ordinal))
+                BossPresentationGorgunRoomEntryFail(failure, "gather failure");
+            else
+                BossPresentationGorgunRoomEntryFail("INVALID(boss-assembly:" + failure + ")", "gather failure");
+            yield break;
+        }
+        int matches = 0;
+        bossPresentationGorgunRoomEntryRoomBossActors =
+            BossPresentationGorgunRoomEntryCountActiveBosses(room, out matches);
+        bossPresentationGorgunRoomEntryBossGuidMatches = matches;
+        BossPresentationGorgunRoomEntrySamplePhase("gather-done");
+        // 6) native intro + boss card + boss health bar on this end.
+        yield return BossPresentationGorgunRoomEntryIntroCardBar();
+        if (bossPresentationGorgunRoomEntryProblem != null) yield break;
+        // 7) real damage chain on the authority; the client only observes the replicated death/clear.
+        if (Time.realtimeSinceStartup - bossPresentationGorgunRoomEntryStarted > BossPresentationGorgunRoomEntryOverallBudget)
+        {
+            BossPresentationGorgunRoomEntryFail("UNOBSERVED(stage-timeout:overall)", "overall deadline reached before combat");
+            yield break;
+        }
+        if (role == "A") yield return BossPresentationGorgunRoomEntryKillBoss();
+        else yield return BossPresentationGorgunRoomEntryObserveClientFight();
+        BossPresentationGorgunRoomEntrySamplePhase("done");
+    }
+
 }

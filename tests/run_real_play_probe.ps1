@@ -11,7 +11,7 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [ValidateRange(1,5)][int]$BossRoomTargetFloor = 4,
     [string]$BossRoomBossHint = '',
     [ValidateRange(60,1800)][int]$BossRoomBudget = 600,
-    [ValidateSet('pin','baseline')][string]$BossRoomMode = 'pin',
+    [ValidateSet('pin','baseline','native')][string]$BossRoomMode = 'pin',
     [switch]$FloorProgression, [ValidateRange(1,5)][int]$ProgressionFloors = 5,
     [ValidateRange(30,900)][int]$ProgressionSeconds = 300,
     # Test-only: hold both ends in the foyer for N seconds before the run starts and again before the

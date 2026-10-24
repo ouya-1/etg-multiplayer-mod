@@ -1739,6 +1739,16 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         else GameManager.Instance.PrimaryPlayer.WarpToPoint(entranceGoal, false, true);
         }
         }
+        if (BossPresentationGorgunRoomEntryMode)
+        {
+            // #84 real dedicated floor-2 boss room (tests-only): this entry owns its own native elevator
+            // descend, room identity check, boss-door gather, product boarding, native intro and kill, so
+            // it replaces the ordinary run flow instead of running beside it.
+            yield return BossPresentationGorgunRoomEntryChecks();
+            if (bossPresentationGorgunRoomEntryProblem != null)
+                throw new InvalidOperationException("GORGUN-ROOM " + bossPresentationGorgunRoomEntryProblem);
+            yield break;
+        }
         if (BossPresentationWallmongerRoomMode)
         {
             // #91 pilot: the floor-progression driver below owns floor advance (whitelisted dual mode),
