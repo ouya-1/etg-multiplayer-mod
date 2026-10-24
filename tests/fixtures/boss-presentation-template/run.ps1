@@ -71,6 +71,9 @@ $preflightOut = Join-Path $buildRoot ('compile-preflight-' + $id + '-' + (Get-Da
 $preflightLog = $preflightOut + '.log'
 Set-Content -LiteralPath $preflightLog -Value ("COMPILE_PREFLIGHT_FIXTURE=" + $driver) -Encoding UTF8
 $preflightArgs = [ordered]@{ CompileOnly = $true; ProductPath = $arguments.ProductPath; OutputDirectory = $preflightOut; BossPresentationFixtureSource = $driver; BossPresentationFixtureId = $id }
+# Compile-only preflight and the real launch must carry the same route parameters. A stepped
+# fixture without -RoutePlan fails closed before -Out is created (ProbeBossRoutePlan.ps1:236-238).
+if ($arguments.RoutePlan) { $preflightArgs['RoutePlan'] = $arguments.RoutePlan }
 & (Join-Path $root 'tests/run_real_play_probe.ps1') @preflightArgs *>&1 | Tee-Object -FilePath $preflightLog -Append
 if ($LASTEXITCODE -ne 0) { throw 'COMPILE_PREFLIGHT_FAILED' }
 $preview = @("-BossRoomEntry $id", "transport=descend:warp-elevator", "floorProgressionSwitches=(none)", "normal-room-combat=false", "characterAttack=unchanged") -join [Environment]::NewLine
