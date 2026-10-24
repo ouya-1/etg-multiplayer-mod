@@ -55,6 +55,9 @@ namespace EtgMultiplayer
         // v4 F.232 诊断（有界计数，打在 [diag] 行）：Boss 帧收包 接受/过期/非法 与"根节点不再被 Boss 帧覆写"的次数。
         private long bossRxAccepted, bossRxStale, bossRxInvalid, bossRootPinsSkipped;
         private int bossRxInvalidLogged;
+        // #317：入场素材字段契约违规计数（与其它坏帧分开；违规必须显式记录，见 BOSS-RX-REJECT INVALID）。
+        private long bossRxIntroInvalid;
+        private int bossRxIntroInvalidLogged;
         private readonly List<HealthHaver> bossScratchVisible = new List<HealthHaver>();
         private readonly StringBuilder bossScratchSignature = new StringBuilder();
         private readonly HashSet<int> bossScratchExtant = new HashSet<int>();
@@ -76,6 +79,16 @@ namespace EtgMultiplayer
         private long bossAnimSamples;
         // #242：把 boss 副本从 ActorState.Inactive 推进到 Normal 的次数 / 清掉 IsGone 的次数。
         private long bossReplicaAwakened, bossReplicaGoneCleared;
+        // #317：入场素材通道收据（只读计数，打在 [diag] 行；不改行为）。
+        //   主机：通用素材已发帧数/已发 Boss 数（每进程每 id 最多 1 条 BOSS-INTRO-MATERIAL）、
+        //         入场在跑但 sprite 缺失的记录数（纯防御路径，正常应由 :189 的 actor.sprite 过滤挡住）。
+        //   客机：入场在跑但本帧无素材的帧数/已记录 Boss 数（Meduzi 专属 clip 通道属预期，每入场 1 条）。
+        private long bossIntroMaterialFrames, bossIntroMaterialBosses;
+        private readonly HashSet<int> bossIntroMaterialLogged = new HashSet<int>();
+        private long bossIntroMaterialUnavailableFrames, bossIntroMaterialUnavailableBosses;
+        private readonly HashSet<int> bossIntroMaterialUnavailableLogged = new HashSet<int>();
+        private long bossIntroNoMaterialFrames, bossIntroNoMaterialBosses;
+        private readonly HashSet<int> bossIntroNoMaterialLogged = new HashSet<int>();
 
         private string DescribeBossRx()
         {
@@ -86,7 +99,12 @@ namespace EtgMultiplayer
                 + "/loop:" + bossLoopFrames + "/actorNull:" + bossLoopActorNull
                 + "/roomOk:" + bossLoopRoomOk + "/roomBad:" + bossLoopRoomBad
                 + "/animSamples:" + bossAnimSamples
-                + "/awake:" + bossReplicaAwakened + "/goneClr:" + bossReplicaGoneCleared;
+                + "/awake:" + bossReplicaAwakened + "/goneClr:" + bossReplicaGoneCleared
+                // #317：入场素材通道收据（只读；不改行为）。
+                + "/introMat:" + bossIntroMaterialFrames + "/" + bossIntroMaterialBosses
+                + "/introMatMiss:" + bossIntroMaterialUnavailableFrames + "/" + bossIntroMaterialUnavailableBosses
+                + "/introNoMat:" + bossIntroNoMaterialFrames + "/" + bossIntroNoMaterialBosses
+                + "/introBad:" + bossRxIntroInvalid;
         }
 
         private sealed class BossFrame
@@ -119,6 +137,103 @@ namespace EtgMultiplayer
             // Boss 本体的 `sprite.color`（RGBA）。原生入场会把 Boss 从暗色**淡入**到常色；复制体不跑
             // 原生演出 ⇒ 颜色停在初始值（实测：主机 Boss 亮、客户端 Boss 暗）。逐帧镜像即同色。
             public Color color;
+        }
+
+        // ── #317：客机入场回放素材（纯函数，无 Unity 类型；离线单测直接抽取本块）──────────
+        // 这里只做「这一帧该发/该画什么」的判定，不做任何写入；Unity 侧读数由调用方作为入参传进来。
+        // 保持纯函数是为了能用合成输入离线覆盖：有 sprite⇒真值、无 sprite⇒必须显式记录（负控）。
+        private struct BossIntroMaterialSelection
+        {
+            public bool active;
+            public bool recordMissing;
+            public int introSprite;
+            public float x;
+            public float y;
+            public float z;
+            public float introHeight;
+            public bool visible;
+            public int gunSprite;
+            public byte flags;
+        }
+
+        // #317：客机绘制决策（纯函数，无 Unity 类型）。bit0=入场在跑、bit3=本帧有可回放素材。
+        private struct BossIntroDrawState
+        {
+            public bool draw;
+            public bool recordMissing;
+        }
+
+        // #317：入场素材字段的 wire 契约（sisyphus 2026-10-25 裁定的精确组合 + Gull legacy 白名单）：
+        //   ① bit0=1 && bit3=1 ⇒ introSprite >= 0
+        //   ② bit5=1 ⇒ gunSprite >= 0
+        //   ③ bit3=0 ⇒ introSprite ∈ {-1, 0}（0 = Gull legacy 默认值，-1 = 通用「无素材」）
+        //   ④ bit5=0 ⇒ gunSprite ∈ {-1, 0}（同上）
+        // ③④ 拒绝「没置位却带真值」（> 0）与 < -1 的非法值；Gull 收尾帧 bit0=0/bit3=1/introSprite=0
+        // 与 bit0=0/bit3=1/introSprite=-1 都必须继续被接受（否则 Gull 收尾后整包被拒，血条与帧同步全断）。
+        private static bool BossIntroFieldsValid(byte flags, int introSprite, int gunSprite)
+        {
+            bool running = (flags & 1) != 0;
+            bool material = (flags & 8) != 0;
+            bool gun = (flags & 32) != 0;
+            if (introSprite < -1 || gunSprite < -1) return false;
+            if (material)
+            {
+                if (running && introSprite < 0) return false;
+            }
+            else if (introSprite > 0) return false;
+            if (gun)
+            {
+                if (gunSprite < 0) return false;
+            }
+            else if (gunSprite > 0) return false;
+            return true;
+        }
+
+        // #317：非 Gull/非 Meduzi 的入场素材选择。
+        // dedicatedChannel=true 表示该 Boss 已有客机专属回放通道（Gull 的 gullAnimator / Meduzi 的 authored clip），
+        // 通用通道不得抢素材；accessoryConfirmed 只有能确证「是该 Boss 入场正在画的附属 sprite」时才允许发枪/附属
+        // （本票对所有非 Gull Boss 恒 false：aiShooter.CurrentGun 只能证明"装备的枪"，不能证明"入场正在画的附属"）。
+        private static BossIntroMaterialSelection SelectBossIntroMaterial(bool running, bool dedicatedChannel,
+            bool spriteAvailable, int spriteId, float x, float y, float z, float height, bool spriteVisible,
+            bool accessoryConfirmed, int accessorySpriteId, bool accessoryVisible)
+        {
+            BossIntroMaterialSelection selection = new BossIntroMaterialSelection();
+            selection.introSprite = -1;
+            selection.gunSprite = -1;
+            if (!running || dedicatedChannel) return selection;
+            if (!spriteAvailable)
+            {
+                // 负控：入场在跑却没有素材 ⇒ 调用方必须显式记录；不得静默跳过，也不得只发 -1 不记。
+                selection.recordMissing = true;
+                return selection;
+            }
+            selection.active = true;
+            selection.introSprite = spriteId;
+            selection.x = x;
+            selection.y = y;
+            selection.z = z;
+            selection.introHeight = height;
+            selection.visible = spriteVisible;
+            selection.flags = 8;
+            if (spriteVisible) selection.flags |= 16;
+            if (accessoryConfirmed && accessoryVisible)
+            {
+                selection.gunSprite = accessorySpriteId;
+                selection.flags |= 32;
+            }
+            return selection;
+        }
+
+        // #317：客机绘制决策。bit0=入场在跑、bit3=本帧有素材；只有两者同时成立才建/画替身。
+        // 入场在跑却没有素材（例如 Meduzi 的专属 clip 通道）必须显式记录，不能静默 return。
+        private static BossIntroDrawState SelectBossIntroDrawState(byte flags)
+        {
+            BossIntroDrawState state = new BossIntroDrawState();
+            bool running = (flags & 1) != 0;
+            bool material = (flags & 8) != 0;
+            state.draw = running && material;
+            state.recordMissing = running && !material;
+            return state;
         }
 
         private PortraitSlideSettings BossPortraitSettings(AIActor actor, RoomHandler room)
@@ -195,6 +310,10 @@ namespace EtgMultiplayer
                     : gull != null && (bool)GullIntroRunning.GetValue(gull);
                 GameUIBossHealthController ui = BossController(actor.healthHaver);
                 BossFrame frame = new BossFrame();
+                // #317 E1：先落 wire 契约「没有素材时这两个字段必须是 -1」；
+                // Gull 专属块/通用素材块只在确有素材时覆盖它们。
+                frame.introSprite = -1;
+                frame.gunSprite = -1;
                 frame.id = entry.Key;
                 frame.flags = (byte)((running ? 1 : 0) | (ui != null && ui.IsActive && actor.HasBeenEngaged ? 2 : 0)
                     | (actor.sprite.renderer.enabled ? 4 : 0) | (gull != null ? 8 : 0));
@@ -220,6 +339,10 @@ namespace EtgMultiplayer
                 frame.spriteOffset = actor.sprite.transform.localPosition;
                 frame.color = actor.sprite.color;
                 BroadcastMeduziVisual(frame.id, actor);
+                // #317 v3：Gull 运行中若取不到 gullAnimator，也要用自身 actor.sprite 进入通用素材通道；
+                // 两个局部量只用于 Gull legacy 还原，避免把兜底素材又清回 0。
+                bool gullIntroFilled = gull != null && gull.gullAnimator != null;
+                bool genericMaterialFilled = false;
                 if (gull != null && gull.gullAnimator != null)
                 {
                     tk2dBaseSprite sprite = gull.gullAnimator.Sprite;
@@ -234,6 +357,42 @@ namespace EtgMultiplayer
                         frame.flags |= 32;
                         frame.gunSprite = gunSprite.spriteId;
                     }
+                }
+                // #317 E2：通用入场素材。Gull 专属块（上面）与 Meduzi 专属 clip 通道保持原样；
+                // 其余 Boss 在入场期间用**它自己的** actor.sprite 采样，绝不复用 Gull 的 animator。
+                // v3：Gull 运行中取不到专属素材时也走本块（用自身 sprite），使 Gull 自己先通。
+                // 非 Gull 的枪/附属 sprite 没有可确证的谓词 ⇒ gunSprite=-1、bit5=0（客户端不建/不画枪）。
+                if (running && !gullIntroFilled && actor.GetComponent<MeduziIntroDoer>() == null)
+                {
+                    BossIntroMaterialSelection material = SelectBossIntroMaterial(true, false,
+                        actor.sprite != null, actor.sprite != null ? actor.sprite.spriteId : -1,
+                        actor.sprite != null ? actor.sprite.transform.position.x : 0f,
+                        actor.sprite != null ? actor.sprite.transform.position.y : 0f,
+                        actor.sprite != null ? actor.sprite.transform.position.z : 0f,
+                        actor.sprite != null ? actor.sprite.HeightOffGround : 0f,
+                        actor.sprite != null && actor.sprite.renderer != null && actor.sprite.renderer.enabled,
+                        false, -1, false);
+                    frame.flags |= material.flags;
+                    frame.introSprite = material.introSprite;
+                    frame.introPosition = new Vector3(material.x, material.y, material.z);
+                    frame.introHeight = material.introHeight;
+                    frame.gunSprite = material.gunSprite;
+                    genericMaterialFilled = material.active;
+                    if (material.active) RecordBossIntroMaterialSent(frame, actor);
+                    else if (material.recordMissing)
+                    {
+                        // v3：Gull 的 bit3 由冻结项 `gull != null` 预置；无素材时必须清掉，
+                        // 否则 `bit0=1&bit3=1&intro=-1` 会被接收侧 ① 拒收。
+                        if (gull != null) frame.flags &= unchecked((byte)~8);
+                        RecordBossIntroMaterialUnavailable(frame);
+                    }
+                }
+                // #317 E1b（Gull legacy 还原）：专属块/通用块都没填时恢复 base 默认 0 ⇒ Gull 的 wire 不变；
+                // 通用块已填的自有素材不会被清回 0（情形 A 的关键）。
+                if (gull != null)
+                {
+                    if (!gullIntroFilled && !genericMaterialFilled && frame.introSprite < 0) frame.introSprite = 0;
+                    if ((frame.flags & 32) == 0) frame.gunSprite = 0;
                 }
                 tk2dSprite shadow = actor.ShadowObject != null ? actor.ShadowObject.GetComponent<tk2dSprite>() : null;
                 if (shadow != null)
@@ -330,7 +489,7 @@ namespace EtgMultiplayer
                     || frame.maximum < frame.health || frame.maximum > 1e8f || Mathf.Abs(frame.scale) > 100f
                     || frame.zoomTarget < 0.01f || frame.zoomTarget > 16f
                     || frame.zoomCurrent < 0.01f || frame.zoomCurrent > 16f
-                    || frame.introSprite < 0 || frame.gunSprite < 0 || frame.shadowSprite < 0 || incoming.ContainsKey(frame.id))
+                    || frame.shadowSprite < 0 || incoming.ContainsKey(frame.id))
                 {
                     bossRxInvalid++;
                     if (bossRxInvalidLogged < 8)
@@ -339,6 +498,20 @@ namespace EtgMultiplayer
                         LogBoth("BOSS-RX-REJECT id=" + frame.id + " flags=" + frame.flags + " phase=" + frame.phase
                             + " hp=" + frame.health + "/" + frame.maximum + " scale=" + frame.scale
                             + " zoom=" + frame.zoomTarget + "/" + frame.zoomCurrent + " dup=" + (incoming.ContainsKey(frame.id) ? 1 : 0));
+                    }
+                    return;
+                }
+                // #317 E6：入场素材字段的精确契约（BossIntroFieldsValid）。Gull 收尾帧
+                // bit0=0/bit3=1/introSprite=-1 仍被接受（wire 未变）；违规单独计数并显式记录，不静默丢包。
+                if (!BossIntroFieldsValid(frame.flags, frame.introSprite, frame.gunSprite))
+                {
+                    bossRxIntroInvalid++;
+                    if (bossRxIntroInvalidLogged < 8)
+                    {
+                        bossRxIntroInvalidLogged++;
+                        LogBoth("BOSS-RX-REJECT INVALID(boss-intro-frame) id=" + frame.id + " flags=" + frame.flags
+                            + " phase=" + frame.phase + " introSprite=" + frame.introSprite
+                            + " gunSprite=" + frame.gunSprite);
                     }
                     return;
                 }
@@ -424,6 +597,9 @@ namespace EtgMultiplayer
             StringBuilder signature = bossScratchSignature; signature.Length = 0;
             BossFrame running = null;
             PortraitSlideSettings runningPortrait = null;
+            // #317 E8：肖像相位不能再用 bit3 判 Gull（bit3 语义改后非 Gull 入场期也会置位）；
+            // 用组件判定保持 Gull=12、其它=3 的既有行为。
+            bool runningGull = false;
             HashSet<int> extant = bossScratchExtant; extant.Clear();
             if (Time.unscaledTime - bossReceivedAt <= 3f)
                 foreach (BossFrame frame in bossFrames.Values)
@@ -526,6 +702,7 @@ namespace EtgMultiplayer
                     {
                         running = frame;
                         runningPortrait = BossPortraitSettings(actor, player.CurrentRoom);
+                        runningGull = actor.GetComponent<GatlingGullIntroDoer>() != null;
                     }
                     if ((frame.flags & 2) == 0 || actor.healthHaver == null) continue;
                     HealthHaver health = actor.healthHaver;
@@ -553,7 +730,7 @@ namespace EtgMultiplayer
                 // 主机的读数就够，像素质感随原生路径自动跟上）。
                 gm.MainCameraController.OverrideZoomScale = running.zoomTarget;
                 gm.MainCameraController.CurrentZoomScale = running.zoomCurrent;
-                int portraitPhase = (running.flags & 8) != 0 ? 12 : 3;
+                int portraitPhase = runningGull ? 12 : 3;
                 if (running.phase == portraitPhase && runningPortrait != null
                     && shownBossPortraits.Add(NetworkRoomKey(running.room)))
                 {
@@ -596,7 +773,15 @@ namespace EtgMultiplayer
                 shadow.UpdateZDepth();
             }
             TryStartClientMeduziIntro(frame, actor);
-            if ((frame.flags & 9) != 9) { DestroyBossIntroActors(frame.id); return; }
+            // #317 E7：去掉 Gull 专属前置条件，改为 bit0（入场在跑）+ bit3（本帧有可回放素材）。
+            // 入场在跑却没有素材时必须显式记录（日志 + [diag] 收据），不得静默跳过。
+            BossIntroDrawState drawState = SelectBossIntroDrawState(frame.flags);
+            if (!drawState.draw)
+            {
+                if (drawState.recordMissing) RecordBossIntroMaterialMissing(frame, actor);
+                DestroyBossIntroActors(frame.id);
+                return;
+            }
             tk2dSprite sprite;
             if (!bossIntroSprites.TryGetValue(frame.id, out sprite) || sprite == null)
             {
@@ -618,6 +803,44 @@ namespace EtgMultiplayer
                 gun.transform.position = actor.transform.position;
                 gun.UpdateZDepth();
             }
+        }
+
+        // #317：主机侧首次为某个 Boss 发通用入场素材（每进程每 id 最多 1 条；帧数走 [diag] introMat 精确计数）。
+        private void RecordBossIntroMaterialSent(BossFrame frame, AIActor actor)
+        {
+            bossIntroMaterialFrames++;
+            if (!bossIntroMaterialLogged.Add(frame.id)) return;
+            bossIntroMaterialBosses++;
+            LogBoth("BOSS-INTRO-MATERIAL id=" + frame.id + " sprite=" + frame.introSprite
+                + " phase=" + frame.phase + " flags=" + frame.flags
+                + " height=" + frame.introHeight.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                + " visible=" + ((frame.flags & 16) != 0 ? 1 : 0)
+                + " boss=" + (actor != null ? actor.GetActorName() : "null"));
+        }
+
+        // #317：主机侧防御路径——入场在跑却没有 sprite（正常被 :189 的 actor.sprite 过滤挡住）。
+        // 显式记录（不静默跳过），与客机侧的 BOSS-INTRO-NOMAT 对称。
+        private void RecordBossIntroMaterialUnavailable(BossFrame frame)
+        {
+            bossIntroMaterialUnavailableFrames++;
+            if (!bossIntroMaterialUnavailableLogged.Add(frame.id)) return;
+            bossIntroMaterialUnavailableBosses++;
+            LogBoth("BOSS-INTRO-NOMAT host id=" + frame.id + " flags=" + frame.flags
+                + " phase=" + frame.phase + " reason=sprite-missing");
+        }
+
+        // #317：客机入场在跑但本帧无素材的显式记录（Meduzi 专属 clip 通道 / 旧端帧）。
+        // 每次入场每个 Boss 只打 1 条（去重集合由 BeginClientBossIntro 在入场起点清空），
+        // 帧数走 [diag] introNoMat 的精确计数，所以同一入场内多次无素材帧不会刷屏。
+        private void RecordBossIntroMaterialMissing(BossFrame frame, AIActor actor)
+        {
+            bossIntroNoMaterialFrames++;
+            if (!bossIntroNoMaterialLogged.Add(frame.id)) return;
+            bossIntroNoMaterialBosses++;
+            string reason = "no-material";
+            if (actor != null && actor.GetComponent<MeduziIntroDoer>() != null) reason = "dedicated-meduzi-clip";
+            LogBoth("BOSS-INTRO-NOMAT id=" + frame.id + " flags=" + frame.flags + " phase=" + frame.phase
+                + " reason=" + reason);
         }
 
         // #242：room 判据的实际取值。状态翻转必打一条，其余每秒一条，单次装载最多 200 条；
@@ -767,6 +990,9 @@ namespace EtgMultiplayer
                     }
                 }
             }
+            // #317 E5：主机没有客户端替身表；通用入场帧用本体 sprite 作为同窗口对比读数。
+            // 只影响本诊断行的 introSpr/introOn，**不影响 wire、不改任何绘制**。
+            if (introSprite == null && (frame.flags & 8) != 0 && actor.sprite != null) introSprite = actor.sprite;
             int bodyOn = (actor.sprite != null && actor.sprite.renderer != null && actor.sprite.renderer.enabled) ? 1 : 0;
             LogBoth("BOSS-ANIM id=" + frame.id
                 + " timeScale=" + Time.timeScale.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
@@ -905,6 +1131,8 @@ namespace EtgMultiplayer
         {
             if (clientBossIntro) return;
             clientMeduziIntroStarted = false;
+            // #317：每次入场重新允许「每 id 1 条」的 no-material 记录（同一入场内仍由集合去重，不刷屏）。
+            bossIntroNoMaterialLogged.Clear();
             GameManager gm = GameManager.Instance;
             clientBossIntro = true;
             // 入场起点的唯一权威记录：客机这次 Begin 是主机 flags bit0 驱动的，时间要与主机
@@ -1036,6 +1264,9 @@ namespace EtgMultiplayer
             ClearMeduziVisuals();
             ClearGullIntroPresentation();
             foreach (int id in new List<int>(bossIntroSprites.Keys)) DestroyBossIntroActors(id);
+            bossIntroMaterialLogged.Clear();
+            bossIntroMaterialUnavailableLogged.Clear();
+            bossIntroNoMaterialLogged.Clear();
             if (IsClient && bossBarSignature != "") ClearBossBars();
             bossBarSignature = "";
             bossBarHealth.Clear();
