@@ -674,3 +674,21 @@ Lead 的 7 条 gate 要求原生证据只能来自"自建 `tests/fixtures/boss-p
 - **绑定声明（更新）**：上面所有读数都取自 HEAD `72c8ab6` 的 tests 树；此后若只追加 docs 提交，必须 `git diff 72c8ab6..<HEAD> -- src tests` 为空才继续有效。
 - 该段**没有开窗、没有部署、没有启动游戏**；原生判定窗仍等 sisyphus 的 GO 与候选（用 GO 指定的 DLL，不用本表的离线候选）。
 
+## 11. 收单形态自评（Lead 收单政策 2026-10-25，立即生效）
+
+### 11.1 三条充分条件逐条对照
+
+1. **P0/主判据要有真实原生读数且 PASS —— 目前未满足。** 本票（#80）尚未开原生判定窗（冻结中）；本分支的产出是离线门（observation-gate / static-gate / analyzer self-test）与文档，**不含任何原生读数**，因此不得写「通过关闭」。
+2. **每条 `UNCOVERED(...)` 要有归属 —— 当前无窗口读数，故暂无 UNCOVERED 条目**；若窗口出现，归属预登记为：N3/帧级采样类 → `#316`；客机入场泛化类 → `#317`；route 能力类 → 已在 #101 由 Lead 批准的 `BLOCKED(route:override-rng-1of75)` 口径（本票 route 为 elevator-direct，暂不涉及）。窗口后按实际条目逐条回填票号，不留裸 UNCOVERED。
+3. **每条 `INCOMPLETE(...)` 要分类** —— 现存的 `observation.status=INCOMPLETE(read-only-sample-only)` 属「**量具缺陷**」（观察器按 Lead 规则只做有界采样、不判定；判据未接线），**不是**「载体退役」，也**不是**「相位未发生」，更不是「没实现却当没发生」；N1–N5 的空值一律写成 `unobserved(phase-absent:<原因>)`（no-samples / retirement-not-reached / no-crow-data），`not-implemented` 由 observation-gate 与 analyzer 双门断言禁止。
+
+### 11.2 依赖客机入场的项（硬约束）
+
+- 本票 N1（客机入场回放，判据见 §1 ④-bis）与 N5（客机侧群鸦退场）**依赖 `#317` 客机入场泛化落地**；`#317` 未落地前，条件 1 对这两项**不可能满足**（政策明令：不接受推算、不接受主机侧读数冒充客机侧）。
+- ⇒ 本票在当前阶段**不能**以「通过关闭」收单；这不是实现缺口，是依赖票未落地。
+
+### 11.3 当前自评结论
+
+- **收单形态：卡住了（BLOCKED）** —— `BLOCKED(native-window:frozen-until-GO)`。结构上可达（合规 fixture、route v2、离线门、观察器全在），缺的是**判定窗执行**与 `#317` 依赖。
+- 窗开后的两条出口：①P0 全 PASS + UNCOVERED 归属齐全 ⇒ 转「通过关闭」；②窗口出产品失败读数（属产品问题）⇒ 转「退回修正」，保持 open 回 lane 修。
+- 自检记录：本节写入前的离线门读数 = `OBSERVATION-GATE-CHECKS checked=20 failed=[]`、`OBSERVATION-GATE-PASS checked=12 failed=[]`、`static-gate PASS checks 28`、`SELFTEST-PASS positives=2 negatives=20`、`COMPILE_ONLY_SOURCES=133 / FIXTURE_INCLUDED=True / compile_errors=0`。
