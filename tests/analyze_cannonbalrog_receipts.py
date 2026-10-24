@@ -2,9 +2,10 @@
 # -*- coding: utf-8 -*-
 """#86 加农巴尔罗格 Cannonbalrog 表现收据的离线复算器（不启动游戏、不联网）。
 
-输入：一个 launch 输出目录，例如 build/lane-86-a1/native-86-<ts>/native-r1/，其中
-    native/A/cannonbalrog-evidence.json + native/A/receipts/receipt-<case>.json
-    native/B/cannonbalrog-evidence.json + native/B/receipts/receipt-<case>.json
+输入：一个 launch 输出目录，例如 build/lane-86-a3/native-86-<ts>/native-r1/，其中
+    A/cannonbalrog-evidence.json + A/receipts/receipt-<case>.json（runner 直接布局，优先）
+    B/cannonbalrog-evidence.json + B/receipts/receipt-<case>.json
+    旧 staging 布局 native/<role>/ 仍可识别，仅作回退；路径解析不改变任何判据。
 做四件事：
   1) 校验公共头字段（schema/issue/testId/instance/role/arena/fixture health）；
   2) 按 RULES 独立复算 4 个阶段 case（intro/combat/mergo/clear）的单元格，不照抄驱动结论；
@@ -67,8 +68,25 @@ def load_json(path):
         return json.load(handle)
 
 
+def resolve_role_dir(launch, role):
+    """Return one peer's evidence root, direct writer layout first.
+
+    The runner writes each peer directly under the launch directory
+    (<launch>/<role>/...). The legacy <launch>/native/<role> staging shape is
+    still accepted as a fallback so wrappers that stage under native/ keep
+    working. This changes path resolution only, never a judgement rule.
+    """
+    direct = os.path.join(launch, role)
+    if os.path.isdir(direct):
+        return direct
+    staged = os.path.join(launch, "native", role)
+    if os.path.isdir(staged):
+        return staged
+    return direct
+
+
 def load_evidence(launch, role):
-    path = os.path.join(launch, "native", role, "cannonbalrog-evidence.json")
+    path = os.path.join(resolve_role_dir(launch, role), "cannonbalrog-evidence.json")
     if not os.path.isfile(path):
         return None, path
     try:
@@ -78,7 +96,7 @@ def load_evidence(launch, role):
 
 
 def load_receipt(launch, role, case):
-    path = os.path.join(launch, "native", role, "receipts", "receipt-%s.json" % case)
+    path = os.path.join(resolve_role_dir(launch, role), "receipts", "receipt-%s.json" % case)
     if not os.path.isfile(path):
         return None, path
     try:
@@ -108,7 +126,11 @@ def common_problems(evidence, role):
         problems.append("fixture health ceiling is not 100")
     if not evidence.get("fixtureHealthNoRefill"):
         problems.append("fixture health refill is not disabled")
-    if PRODUCT_GAP not in (evidence.get("uncovered") or []):
+    # The driver publishes each gap as "<name> -- <why>" (RealPlayBossPresentationCannonbalrog.cs
+    # BpCbUncovered). Require the declared gap at the start of a published element, not an exact
+    # whole-string match, so the rationale the driver appends is not read as a missing declaration.
+    uncovered = evidence.get("uncovered") or []
+    if not any(item == PRODUCT_GAP or item.startswith(PRODUCT_GAP + " -- ") for item in uncovered):
         problems.append("the declared product gap is not published in the evidence")
     return problems
 

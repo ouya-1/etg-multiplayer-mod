@@ -2,8 +2,8 @@
 # #86 [Boss表现] 加农巴尔罗格 Cannonbalrog：三类烟雾、黑房与眼睛 —— 原生 wrapper。
 #
 # 一个窗口 = 一次 GO：wrapper 内 Repeats 次独立 launch（每次 A=authority/B=client 两端、同一 argv、
-# 同一 fixture arena、同一观察窗）。每个 launch 的原始证据在 native-r<k>/native/{A,B}/，
-# analyzer 从该 launch 的 A/B 收据重算 4 个阶段 case（intro/combat/mergo/clear）。
+# 同一 fixture arena、同一观察窗）。runner 把每端直接写在 native-r<k>/{A,B}/（direct 布局优先，
+# native/<role> 仅作旧 staging 回退）；analyzer 从该 launch 的 A/B 收据重算 4 个阶段 case（intro/combat/mergo/clear）。
 # 本文件只做四件事：绑定身份（候选 DLL/记录/driver/analyzer SHA + argv）、静态 barrier 守卫、
 # 调用既有 runner（compile-only 不带 -LaunchGame）、调用 tests/analyze_cannonbalrog_receipts.py。
 # 不改产品、不改夹具、不关票；跑游戏只有 prometheus。
@@ -102,6 +102,93 @@ function Resolve-Python {
     return $null
 }
 
+# Single source of truth for the receipt/evidence paths the launch loop looks for. The runner writes
+# each peer directly under the cycle (<cycle>/<role>/...); the legacy <cycle>/native/<role> staging
+# shape is a fallback for wrappers that pick a native subroot themselves. Direct wins when both exist.
+# Layout only -- no judgement changes.
+function Get-RoleDir([string]$cycleOut, [string]$peer) {
+    $direct = Join-Path $cycleOut $peer
+    if (Test-Path -LiteralPath $direct -PathType Container) { return $direct }
+    $staged = Join-Path $cycleOut ('native\' + $peer)
+    if (Test-Path -LiteralPath $staged -PathType Container) { return $staged }
+    return $direct
+}
+
+function Get-EvidencePath([string]$cycleOut, [string]$peer) {
+    return (Join-Path (Get-RoleDir $cycleOut $peer) 'cannonbalrog-evidence.json')
+}
+
+function Get-ReceiptPath([string]$cycleOut, [string]$peer, [string]$name) {
+    return (Join-Path (Get-RoleDir $cycleOut $peer) ('receipts\receipt-' + $name + '.json'))
+}
+
+# 10-second offline preflight: exercise the wrapper/analyzer resolution against the runner's own
+# writer layout before a launch is allowed. A mismatch must fail as INVALID(layout-preflight) here
+# instead of burning a native window and reporting INVALID(missing-evidence) afterwards.
+function Invoke-LayoutPreflight([string]$python) {
+    $expected = '<cycle>/<role>/receipts/receipt-<case>.json'
+    $runnerPath = Join-Path $PSScriptRoot 'run_real_play_probe.ps1'
+    $runnerText = [IO.File]::ReadAllText($runnerPath)
+    if (-not [regex]::IsMatch($runnerText, '\$runtime\s*=\s*Join-Path\s+\$run\s+\$role')) {
+        throw ('INVALID(wrapper:layout-mismatch:expected=' + $expected + ',candidatePaths=runner-lacks:direct-run-role)')
+    }
+    $probe = Join-Path ([IO.Path]::GetTempPath()) ('cannonbalrog-layout-' + [guid]::NewGuid().ToString('N'))
+    try {
+        # Probe 1: the runner's direct writer layout (<cycle>/<role>/...).
+        $cycle = Join-Path $probe 'native-r1'
+        foreach ($peer in @('A', 'B')) {
+            $roleDir = Join-Path $cycle $peer
+            $receiptDir = Join-Path $roleDir 'receipts'
+            $null = New-Item -ItemType Directory -Path $receiptDir -Force
+            foreach ($name in $caseSet) {
+                Set-Content -LiteralPath (Join-Path $receiptDir ('receipt-' + $name + '.json')) -Value '{}' -Encoding utf8
+            }
+            Set-Content -LiteralPath (Join-Path $roleDir 'cannonbalrog-evidence.json') -Value '{}' -Encoding utf8
+        }
+        foreach ($peer in @('A', 'B')) {
+            if (-not (Test-Path -LiteralPath (Get-EvidencePath $cycle $peer) -PathType Leaf)) {
+                throw ('INVALID(wrapper:layout-mismatch:expected=' + $expected + ',resolved=' + (Get-EvidencePath $cycle $peer) + ')')
+            }
+            foreach ($name in $caseSet) {
+                $resolved = Get-ReceiptPath $cycle $peer $name
+                if (-not (Test-Path -LiteralPath $resolved -PathType Leaf)) {
+                    throw ('INVALID(wrapper:layout-mismatch:expected=' + $expected + ',resolved=' + $resolved + ')')
+                }
+            }
+        }
+        # Probe 2: the legacy staging shape (<cycle>/native/<role>/...) must still resolve.
+        $legacy = Join-Path $probe 'native-r2'
+        foreach ($peer in @('A', 'B')) {
+            $roleDir = Join-Path (Join-Path $legacy 'native') $peer
+            $receiptDir = Join-Path $roleDir 'receipts'
+            $null = New-Item -ItemType Directory -Path $receiptDir -Force
+            foreach ($name in $caseSet) {
+                Set-Content -LiteralPath (Join-Path $receiptDir ('receipt-' + $name + '.json')) -Value '{}' -Encoding utf8
+            }
+            Set-Content -LiteralPath (Join-Path $roleDir 'cannonbalrog-evidence.json') -Value '{}' -Encoding utf8
+            if ((Get-RoleDir $legacy $peer) -cne $roleDir) { throw ('INVALID(wrapper:layout-mismatch:legacy=' + (Get-RoleDir $legacy $peer) + ')') }
+            if (-not (Test-Path -LiteralPath (Get-EvidencePath $legacy $peer) -PathType Leaf)) { throw ('INVALID(wrapper:layout-mismatch:legacy-evidence=' + $peer + ')') }
+        }
+        if ($python) {
+            $probeScript = 'import sys; sys.path.insert(0, r"' + $PSScriptRoot + '"); import analyze_cannonbalrog_receipts as a; [print(a.resolve_role_dir(r"' + $cycle + '", r)) for r in ("A", "B")]; [print(a.resolve_role_dir(r"' + $legacy + '", r)) for r in ("A", "B")]'
+            $lines = @(& $python -c $probeScript)
+            if ($LASTEXITCODE -ne 0 -or $lines.Count -ne 4) { throw 'INVALID(layout-preflight:analyzer-resolver)' }
+            if ($lines[0] -cne (Join-Path $cycle 'A') -or $lines[1] -cne (Join-Path $cycle 'B')) {
+                throw ('INVALID(wrapper:layout-mismatch:analyzer=' + ($lines -join ';') + ')')
+            }
+            $legacyA = Join-Path (Join-Path $legacy 'native') 'A'
+            $legacyB = Join-Path (Join-Path $legacy 'native') 'B'
+            if ($lines[2] -cne $legacyA -or $lines[3] -cne $legacyB) {
+                throw ('INVALID(wrapper:layout-mismatch:analyzer-legacy=' + ($lines -join ';') + ')')
+            }
+        }
+        return $expected
+    }
+    finally {
+        Remove-Item -LiteralPath $probe -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 $result = [ordered]@{
     schema = 1; issue = $issue; testId = $testId; instance = $instance
     wrapper = 'tests/test_boss_presentation_cannonbalrog_native.ps1'
@@ -118,7 +205,7 @@ $result = [ordered]@{
         '-ScreenshotCapture', 'unity', '-TimeoutSeconds', $TimeoutSeconds.ToString(),
         '-BossPresentationCases', ($caseSet -join ','), '-BossPresentationRepeats', '1')
     launchRequested = $launch; compileOnly = [bool]$CompileOnly; validateOnly = [bool]$ValidateOnly
-    status = 'INCOMPLETE'; classification = $null; repeatsRun = 0; truncated = $false
+    status = 'INCOMPLETE'; classification = $null; repeatsRun = 0; truncated = $false; layoutPreflight = $null
     receipts = @(); analyzerRun = $null; out = $outRoot
 }
 $previousSha = $env:ETGM_CANDIDATE_SHA
@@ -128,16 +215,35 @@ try {
         $result.barriers = Assert-BarrierGuard
         $python = Resolve-Python
         if ($null -eq $python) { throw 'No python interpreter is available for the analyzer self-test.' }
-        $selfOut = Join-Path ([IO.Path]::GetTempPath()) ('cannonbalrog-selftest-' + [guid]::NewGuid().ToString('N') + '.json')
-        & $python $analyzerPath --self-test --json $selfOut
-        if ($LASTEXITCODE -ne 0) { throw ('Analyzer self-test failed with exit ' + $LASTEXITCODE) }
-        $result.analyzerSelfTest = Get-Content -LiteralPath $selfOut -Raw | ConvertFrom-Json
-        Remove-Item -LiteralPath $selfOut -Force -ErrorAction SilentlyContinue
-        $result.status = 'VALIDATION_OK'
-        $result.classification = 'offline-only'
+        try {
+            $result.layoutPreflight = Invoke-LayoutPreflight $python
+        }
+        catch {
+            $result.layoutPreflight = [string]$_.Exception.Message
+            $result.status = 'INVALID(layout-preflight)'
+            $result.classification = 'INVALID(layout-preflight)'
+        }
+        if ($result.status -ne 'INVALID(layout-preflight)') {
+            $selfOut = Join-Path ([IO.Path]::GetTempPath()) ('cannonbalrog-selftest-' + [guid]::NewGuid().ToString('N') + '.json')
+            & $python $analyzerPath --self-test --json $selfOut
+            if ($LASTEXITCODE -ne 0) { throw ('Analyzer self-test failed with exit ' + $LASTEXITCODE) }
+            $result.analyzerSelfTest = Get-Content -LiteralPath $selfOut -Raw | ConvertFrom-Json
+            Remove-Item -LiteralPath $selfOut -Force -ErrorAction SilentlyContinue
+            $result.status = 'VALIDATION_OK'
+            $result.classification = 'offline-only'
+        }
     }
     elseif ($CompileOnly) {
         $result.barriers = Assert-BarrierGuard
+        try {
+            $result.layoutPreflight = Invoke-LayoutPreflight (Resolve-Python)
+        }
+        catch {
+            $result.layoutPreflight = [string]$_.Exception.Message
+            $result.status = 'INVALID(layout-preflight)'
+            $result.classification = 'INVALID(layout-preflight)'
+        }
+        if ($result.status -eq 'INVALID(layout-preflight)') { throw ('Layout preflight failed: ' + $result.layoutPreflight) }
         $runnerArgs = @{
             ProductPath = $productPath; OutputDirectory = $outRoot
             ProjectileInstance = $instance; ProjectileInstanceArena = $true
@@ -165,6 +271,19 @@ try {
         $deadline = (Get-Date).AddSeconds($BudgetSeconds)
         $python = Resolve-Python
         if ($null -eq $python) { throw 'No python interpreter is available for the receipt analyzer.' }
+        # Fail before a single launch if the wrapper/analyzer cannot resolve the layout the runner
+        # writes. A mismatch here is INVALID(layout-preflight), not a burnt native window.
+        $layoutOk = $true
+        try {
+            $result.layoutPreflight = Invoke-LayoutPreflight $python
+        }
+        catch {
+            $result.layoutPreflight = [string]$_.Exception.Message
+            $result.status = 'INVALID(layout-preflight)'
+            $result.classification = 'INVALID(layout-preflight)'
+            $layoutOk = $false
+        }
+        if ($layoutOk) {
         for ($cycle = 1; $cycle -le $Repeats; $cycle++) {
             $remaining = [int][math]::Floor(($deadline - (Get-Date)).TotalSeconds)
             if ($remaining -lt 150) { $result.truncated = $true; break }
@@ -193,7 +312,7 @@ try {
             }
             $missing = @()
             foreach ($peer in @('A', 'B')) {
-                $peerEvidence = Join-Path $cycleOut ('native\' + $peer + '\cannonbalrog-evidence.json')
+                $peerEvidence = Get-EvidencePath $cycleOut $peer
                 if (-not (Test-Path -LiteralPath $peerEvidence -PathType Leaf)) { $missing += $peerEvidence }
             }
             if ($missing.Count -gt 0) {
@@ -221,6 +340,7 @@ try {
         elseif ($statuses -contains 'FAIL_NATIVE') { $result.status = 'FAIL_NATIVE' }
         elseif ($statuses.Count -gt 0 -and ($statuses | Where-Object { $_ -ne 'PASS' }).Count -eq 0) { $result.status = 'PASS' }
         $result.classification = $result.status
+        }
     }
 }
 finally {

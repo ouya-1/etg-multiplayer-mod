@@ -33,6 +33,7 @@ $arguments = [ordered]@{
     BossPresentationFixtureTargetFloor = [int]$config.targetFloor
     BossPresentationFixtureRoomName = $config.expectedRoom.name
     BossPresentationFixtureObservationSeconds = [int]$config.observationSeconds
+    RoutePlan = $(if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'route.json') -PathType Leaf) { (Join-Path $PSScriptRoot 'route.json') } else { '' })
     CameraView = $CameraView
     RoleCount = 2
     FloorCount = [int]$config.targetFloor
@@ -41,13 +42,21 @@ $arguments = [ordered]@{
 $env:ETGM_BOSS_PRESENTATION_OBSERVE_ONLY = if ($ObserveOnly) { "1" } else { "0" }
 $files = @(
     "tests/fixtures/$id/fixture.json",
+    "tests/fixtures/$id/route.json",
     "tests/fixtures/$id/RealPlayBossPresentation$($config.bossType).cs",
     "tests/fixtures/$id/issue-registration.md",
     'tests/RealPlayBossPresentationFixture.cs',
+    'tests/RealPlayBossRoutePlan.cs',
+    'tests/ProbeBossRoutePlan.ps1',
     'tests/RealPlayProbe.cs',
     'tests/run_real_play_probe.ps1'
 )
 $fileSha = @($files | ForEach-Object { $_ + "=" + (Get-FileHash -LiteralPath (Join-Path $root $_) -Algorithm SHA256).Hash })
+# Hard gate after #85: every fixture compiles its exact driver sources before any native window.
+$preflightOut = Join-Path $buildRoot ('compile-preflight-' + $id + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$preflightArgs = [ordered]@{ CompileOnly = $true; ProductPath = $arguments.ProductPath; OutputDirectory = $preflightOut }
+& (Join-Path $root 'tests/run_real_play_probe.ps1') @preflightArgs *>&1 | Tee-Object -FilePath ($preflightOut + '.log')
+if ($LASTEXITCODE -ne 0) { throw 'COMPILE_PREFLIGHT_FAILED' }
 $preview = @("-BossRoomEntry $id", "transport=descend:warp-elevator", "floorProgressionSwitches=(none)", "normal-room-combat=false", "characterAttack=unchanged") -join [Environment]::NewLine
 $previewFile = [IO.Path]::GetTempFileName()
 $traceFile = [IO.Path]::GetTempFileName()
@@ -58,8 +67,8 @@ try {
     if ($LaunchGame) {
         $arguments.LaunchGame = $true
         $arguments.UserAuthorizedLive = $true
-        $arguments.SaveProtectionWaived = $true
-        $precheckText = (& (Join-Path $root 'tools/go_precheck.ps1') -Out $outFull -Candidate $arguments.ProductPath -Wrapper $PSCommandPath -FileSha $fileSha -Argv @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-LaunchGame','-ObserveOnly') -ArgvPreviewFile $previewFile -Json | Out-String)
+        $arguments.SaveProtectionWaived = ($config.route.saveAdvance -eq $true)
+        $precheckText = (& (Join-Path $root 'tools/go_precheck.ps1') -Out $outFull -Candidate $arguments.ProductPath -Wrapper $PSCommandPath -FileSha $fileSha -Argv @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-LaunchGame','-ObserveOnly','-RoutePlan') -ArgvPreviewFile $previewFile -Json | Out-String)
         if ($LASTEXITCODE -ne 0) { throw 'Precheck refused; no native launch.' }
     }
     try { & (Join-Path $root 'tests/run_real_play_probe.ps1') @arguments *>&1 | Tee-Object -FilePath $traceFile } catch { $runnerError = $_.Exception.Message }

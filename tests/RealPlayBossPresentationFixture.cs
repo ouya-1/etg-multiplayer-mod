@@ -22,6 +22,9 @@ public sealed partial class RealPlayProbe
         public int targetFloor;
         public string expectedRoom;
         public float observationSeconds;
+        // Multi-actor extension: primary guid is bossGuid, bossGuids lists every target in kill order
+        // priority (first must equal bossGuid). Null/empty keeps the original single-target behaviour.
+        public string[] bossGuids;
     }
     [Serializable]
     public sealed class BossPresentationFixtureObservation
@@ -43,7 +46,7 @@ public sealed partial class RealPlayProbe
         {
             int value;
             return int.TryParse(Arg("-etgm-boss-room-entry-target-floor"), out value)
-                && value >= 1 && value <= 5 ? value : 0;
+                && value >= 1 && value <= 8 ? value : 0;
         }
     }
     private int BossFixtureIssue
@@ -61,9 +64,12 @@ public sealed partial class RealPlayProbe
                 "^boss-presentation-[a-z][a-z0-9]*(?:-[a-z0-9]+)*-room$")
             || identity.testId.Contains("template") || identity.issue <= 0
             || identity.bossGuid == null || identity.bossGuid.Length != 32
-            || identity.targetFloor < 1 || identity.targetFloor > 5
+            || identity.targetFloor < 1 || identity.targetFloor > 8
             || string.IsNullOrEmpty(identity.expectedRoom))
             throw new InvalidOperationException("Invalid named Boss fixture identity");
+        if (identity.bossGuids != null && identity.bossGuids.Length > 0
+            && !string.Equals(identity.bossGuids[0], identity.bossGuid, StringComparison.Ordinal))
+            throw new InvalidOperationException("The first multi-actor guid must be the primary bossGuid");
         BossFixtureRegistrationIdentity = identity;
         BossFixtureObserver = observer;
         BossFixturePresentationObservation = observation;
@@ -80,11 +86,51 @@ public sealed partial class RealPlayProbe
             || BossFixtureRegistrationIdentity.bossGuid != BossFixtureBossGuid
             || BossFixtureRegistrationIdentity.expectedRoom != BossFixtureRoomName)
             throw new InvalidOperationException("Named fixture identity does not match Issue/config arguments");
+        BossRoutePlan.Load(Arg("-etgm-route-plan"), Arg("-etgm-route-plan-sha256"),
+            BossFixtureTargetFloor, BossFixtureBossGuid);
     }
 
     private string BossFixtureInstance { get { return Arg("-etgm-boss-room-entry") ?? ""; } }
     private string BossFixtureCase { get { return BossFixtureInstance; } }
     private string BossFixtureBossGuid { get { return Arg("-etgm-boss-room-entry-boss-guid") ?? ""; } }
+    private List<string> BossFixtureTargetGuids()
+    {
+        List<string> guids = new List<string>();
+        if (BossFixtureRegistrationIdentity != null && BossFixtureRegistrationIdentity.bossGuids != null)
+        {
+            for (int i = 0; i < BossFixtureRegistrationIdentity.bossGuids.Length; i++)
+            {
+                string guid = BossFixtureRegistrationIdentity.bossGuids[i];
+                if (!string.IsNullOrEmpty(guid) && !guids.Contains(guid)) guids.Add(guid);
+            }
+        }
+        if (guids.Count == 0 && BossRoutePlan.Current != null && BossRoutePlan.Current.multiActor)
+        {
+            for (int i = 0; i < BossRoutePlan.Current.bossGuids.Count; i++)
+            {
+                string guid = BossRoutePlan.Current.bossGuids[i];
+                if (!string.IsNullOrEmpty(guid) && !guids.Contains(guid)) guids.Add(guid);
+            }
+        }
+        if (guids.Count == 0) guids.Add(BossFixtureBossGuid);
+        return guids;
+    }
+    private bool BossFixtureIsTargetGuid(string guid)
+    {
+        if (string.IsNullOrEmpty(guid)) return false;
+        List<string> guids = BossFixtureTargetGuids();
+        for (int i = 0; i < guids.Count; i++) if (string.Equals(guids[i], guid, StringComparison.Ordinal)) return true;
+        return false;
+    }
+    private string BossFixtureTilesetName()
+    {
+        try
+        {
+            Dungeon dungeon = GameManager.Instance == null ? null : GameManager.Instance.Dungeon;
+            return dungeon == null || dungeon.tileIndices == null ? "" : dungeon.tileIndices.tilesetId.ToString();
+        }
+        catch (Exception) { return ""; }
+    }
     private string BossFixtureRoomName { get { return Arg("-etgm-boss-room-entry-room-name") ?? ""; } }
     private const float BossFixtureKillFraction = 0.05f;
     private const float BossFixtureGatherBudget = 180f;
@@ -121,6 +167,7 @@ public sealed partial class RealPlayProbe
     private int BossFixtureRoomBossActors;
     private int BossFixtureBossGuidMatches;
     private string BossFixtureBossGuidSeen = "-";
+    private readonly List<string> BossFixtureKillOrder = new List<string>();
     private string BossFixtureDungeonShaState = "-";
     private string BossFixtureGatherFailure = "-";
     private BossRoomGatherResult BossFixtureGather = new BossRoomGatherResult();
@@ -603,6 +650,30 @@ public sealed partial class RealPlayProbe
             + " clientPhases=" + BossFixtureClientPhases.Count);
     }
 
+    private bool BossFixtureHasLivingTarget()
+    {
+        if (BossFixtureRoom == null) return false;
+        try
+        {
+            List<AIActor> enemies = BossFixtureRoom.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+            if (enemies == null) return false;
+            for (int i = 0; i < enemies.Count; i++)
+            {
+                AIActor enemy = enemies[i];
+                if (enemy != null && enemy.healthHaver != null && enemy.healthHaver.IsAlive
+                    && BossFixtureIsTargetGuid(enemy.EnemyGuid)) return true;
+            }
+        }
+        catch (Exception) { }
+        return false;
+    }
+
+    private void BossFixtureRecordKill(AIActor actor)
+    {
+        if (actor == null || string.IsNullOrEmpty(actor.EnemyGuid)) return;
+        if (!BossFixtureKillOrder.Contains(actor.EnemyGuid)) BossFixtureKillOrder.Add(actor.EnemyGuid);
+    }
+
     private AIActor BossFixtureFindBoss(RoomHandler room)
     {
         if (room == null) return null;
@@ -614,7 +685,7 @@ public sealed partial class RealPlayProbe
             {
                 AIActor enemy = enemies[i];
                 if (enemy == null || enemy.healthHaver == null) continue;
-                if (string.Equals(enemy.EnemyGuid, BossFixtureBossGuid, StringComparison.Ordinal))
+                if (BossFixtureIsTargetGuid(enemy.EnemyGuid) && enemy.healthHaver.IsAlive)
                     return enemy;
             }
         }
@@ -656,7 +727,7 @@ public sealed partial class RealPlayProbe
             {
                 AIActor enemy = enemies[i];
                 if (enemy == null || enemy.healthHaver == null) continue;
-                if (!string.Equals(enemy.EnemyGuid, BossFixtureBossGuid, StringComparison.Ordinal)) continue;
+                if (!BossFixtureIsTargetGuid(enemy.EnemyGuid) || !enemy.healthHaver.IsAlive) continue;
                 float distance = Vector2.Distance(enemy.CenterPosition, from);
                 if (distance < bestDistance) { bestDistance = distance; best = enemy; }
             }
@@ -678,7 +749,7 @@ public sealed partial class RealPlayProbe
                 AIActor enemy = enemies[i];
                 if (enemy == null || enemy.healthHaver == null) continue;
                 actors++;
-                if (string.Equals(enemy.EnemyGuid, BossFixtureBossGuid, StringComparison.Ordinal))
+                if (BossFixtureIsTargetGuid(enemy.EnemyGuid))
                 {
                     matches++;
                     if (string.Equals(BossFixtureBossGuidSeen, "-", StringComparison.Ordinal))
@@ -882,8 +953,9 @@ public sealed partial class RealPlayProbe
         float killStarted = Time.realtimeSinceStartup;
         bool aimLogged = false;
         float nextCombatLog = killStarted;
-        while (health != null && health.IsAlive && (!BossPresentationFixtureObservationMode || Time.realtimeSinceStartup < BossFixtureObserveUntil))
+        while (BossFixtureHasLivingTarget() && (!BossPresentationFixtureObservationMode || Time.realtimeSinceStartup < BossFixtureObserveUntil))
         {
+            if (boss != null && boss.healthHaver != null && !boss.healthHaver.IsAlive) BossFixtureRecordKill(boss);
             if (Time.realtimeSinceStartup - killStarted > BossFixtureKillBudget)
             {
                 CombatTrigger(false);
@@ -898,6 +970,16 @@ public sealed partial class RealPlayProbe
             if (current == null) break;
             boss = current;
             health = current.healthHaver;
+            if (player.healthHaver != null && !player.healthHaver.IsAlive)
+            {
+                CombatTrigger(false);
+                player.usingForcedInput = false;
+                player.forcedInput = Vector2.zero;
+                combatActive = false;
+                BossFixtureFail("INVALID(route-step:0:player-died)",
+                    "the probe character died during the native boss fight; no invincibility is used");
+                yield break;
+            }
             Gun activeGun = player.CurrentGun;
             Vector2 aim = BossFixtureAimPoint(current, BossFixtureRoom);
             player.forceAimPoint = aim;
@@ -965,8 +1047,9 @@ public sealed partial class RealPlayProbe
         player.forcedInput = Vector2.zero;
         player.forceAimPoint = null;
         combatActive = false;
-        BossFixtureHealthZero = health == null || !health.IsAlive || health.GetCurrentHealth() <= 0f;
-        if (BossFixtureHealthZero) BossFixtureHealthZeroSource = "health";
+        if (boss != null && boss.healthHaver != null && !boss.healthHaver.IsAlive) BossFixtureRecordKill(boss);
+        BossFixtureHealthZero = !BossFixtureHasLivingTarget();
+        if (BossFixtureHealthZero) BossFixtureHealthZeroSource = "no-living-target";
         if (BossFixtureHealthZeroFrame < 0 && BossFixtureHealthZero)
             BossFixtureHealthZeroFrame = Time.frameCount;
         BossFixtureFightSeconds = Time.realtimeSinceStartup - killStarted;
@@ -1387,6 +1470,13 @@ public sealed partial class RealPlayProbe
         BossFixtureEvidenceWritten = true;
         try
         {
+            if (BossFixtureProblem == null)
+            {
+                string routeProblem = BossRoutePlan.MissingCode(role);
+                if (routeProblem.Length == 0) routeProblem = BossRoutePlan.MismatchCode(role);
+                if (routeProblem.Length == 0) routeProblem = BossRoutePlan.GatherMissingCode(role);
+                if (routeProblem.Length > 0) BossFixtureProblem = routeProblem;
+            }
             bool roomLine = BossFixtureRoomLine();
             bool gatherLine = BossFixtureGatherLine();
             bool introLine = BossFixtureIntroLine();
@@ -1450,6 +1540,9 @@ public sealed partial class RealPlayProbe
                 "deathChain", BossFixtureDeathChain,
                 "killCam", BossFixtureKillCam,
                 "roomCleared", BossFixtureRoomClearedState,
+                "bossGuids", new List<string>(BossFixtureTargetGuids()),
+                "killOrder", new List<string>(BossFixtureKillOrder),
+                "primaryGuid", BossFixtureBossGuid,
                 "fightSeconds", BossFixtureFightSeconds);
             Dictionary<string, object> cameraInfo = ChancebulonObject(
                 "cameraView", BossFixtureCameraView,
@@ -1476,6 +1569,9 @@ public sealed partial class RealPlayProbe
                 "gather", gatherInfo,
                 "intro", introInfo,
                 "kill", killInfo,
+                "routePlan", BossRoutePlan.Summary(),
+                "routeSteps", BossRoutePlan.ReceiptRows(role),
+                "fixtureCompliance", (object)BossRoutePlan.ReadCompliance(Arg("-etgm-fixture-compliance")) ?? "-",
                 "fourLines", lines,
                 "stage", BossFixtureStage,
                 "problem", BossFixtureProblem ?? "-",
@@ -1497,6 +1593,9 @@ public sealed partial class RealPlayProbe
                 "status", statusText,
                 "fourLines", lines,
                 "roomEntry", roomEntry,
+                "routeSteps", BossRoutePlan.ReceiptRows(role),
+                "routePlan", BossRoutePlan.Summary(),
+                "fixtureCompliance", (object)BossRoutePlan.ReadCompliance(Arg("-etgm-fixture-compliance")) ?? "-",
                 "validated", true, "passed", all && presentationPass,
                 "transportPassed", all, "presentationPassed", presentationPass,
                 "productAcceptance", false, "issueClosureEligible", false,
@@ -1641,6 +1740,8 @@ public sealed partial class RealPlayProbe
                 "room " + roomName + " has no placed configured Boss prefab (placed=" + placed + ")");
             yield break;
         }
+        BossRoutePlan.MarkFirst(role, "elevator", BossFixtureCurrentFloor(), BossFixtureTilesetName(),
+            BossFixtureRoomNameState, BossFixtureBossGuid, BossFixtureDungeonShaState, 0, false);
         // 5) gather at the product's boss-door meeting point and let the product's own gate board us.
         BossFixtureStage = "gather";
         // Begin the boss-specific observation before boarding/intro, not after its visible entrance.
@@ -1676,6 +1777,10 @@ public sealed partial class RealPlayProbe
                 BossFixtureFail("INVALID(boss-assembly:" + failure + ")", "gather failure");
             yield break;
         }
+        BossRoutePlan.MarkBossDoor(role, BossFixtureCurrentFloor(), BossFixtureTilesetName(),
+            BossFixtureRoomNameState,
+            string.Equals(BossFixtureBossGuidSeen, "-", StringComparison.Ordinal) ? BossFixtureBossGuid : BossFixtureBossGuidSeen,
+            BossFixtureDungeonShaState, 0, true);
         int matches = 0;
         BossFixtureRoomBossActors =
             BossFixtureCountActiveBosses(room, out matches);

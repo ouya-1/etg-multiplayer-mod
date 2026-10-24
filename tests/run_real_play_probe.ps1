@@ -3,7 +3,7 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [ValidateSet('None','HealthCallback','InventoryAfterDestroy','InputRelease','Persistence')][string]$RecoveryFault = 'None',
     [switch]$HostContinuationFault, [switch]$HostRestart, [switch]$HostRestartWorldMutation,
     [ValidateRange(2,4)][int]$RoleCount = 2, [ValidateRange(1,2147483647)][int]$Seed = 892748981,
-    [ValidateRange(2,5)][int]$FloorCount = 2,
+    [ValidateRange(2,8)][int]$FloorCount = 2,
     # Pilot (#91): real dedicated boss room entry. Its own scenario mode (explicit mutual-exclusion
     # block below); the value is the instance id handed to the probe.
     [string]$BossRoomEntry = '',
@@ -11,15 +11,15 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [string]$BossPresentationFixtureSource = '', [string]$BossPresentationFixtureId = '',
     [ValidateRange(0,9999)][int]$BossPresentationFixtureIssue = 0,
     [ValidatePattern('^$|^[a-f0-9]{32}$')][string]$BossPresentationFixtureBossGuid = '',
-    [ValidateRange(0,5)][int]$BossPresentationFixtureTargetFloor = 0,
+    [ValidateRange(0,8)][int]$BossPresentationFixtureTargetFloor = 0,
     [string]$BossPresentationFixtureRoomName = '',
     [ValidateRange(1,600)][int]$BossPresentationFixtureObservationSeconds = 120,
-    [ValidateRange(1,5)][int]$ProgressionStartFloor = 1,
-    [ValidateRange(1,5)][int]$BossRoomTargetFloor = 4,
+    [ValidateRange(1,8)][int]$ProgressionStartFloor = 1,
+    [ValidateRange(1,8)][int]$BossRoomTargetFloor = 4,
     [string]$BossRoomBossHint = '',
     [ValidateRange(60,1800)][int]$BossRoomBudget = 600,
     [ValidateSet('pin','baseline','native')][string]$BossRoomMode = 'pin',
-    [switch]$FloorProgression, [ValidateRange(1,5)][int]$ProgressionFloors = 5,
+    [switch]$FloorProgression, [ValidateRange(1,8)][int]$ProgressionFloors = 5,
     [ValidateRange(30,900)][int]$ProgressionSeconds = 300,
     # Test-only: hold both ends in the foyer for N seconds before the run starts and again before the
     # party door walk, so the pre-run lobby phase can be measured. 0 (default) = previous behaviour.
@@ -82,14 +82,22 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     # Everything else - two peers, the same floor progression, the same window - is unchanged.
     [ValidateSet('default','on','off')][string]$TeammateCapture = 'default',
     [string]$OutputDirectory,
+    # Hard gate after #85: compile every driver source with the same csc/reference set as a real
+    # launch, then exit before any window/level/process work. Requires a game-root gate checkout.
+    [switch]$CompileOnly,
     [ValidateRange(60,1800)][int]$TimeoutSeconds = 360,
     [string]$ProductPath,
     # #78: the Old King presentation entry's own case selection and repeat count. Both defaults keep
     # every other launch's argv byte-for-byte unchanged (they are forwarded only for that one id).
     [string]$BossPresentationCases = 'all',
-    [ValidateRange(1,5)][int]$BossPresentationRepeats = 3)
+    [ValidateRange(1,5)][int]$BossPresentationRepeats = 3,
+    # Named-fixture route extension (tests-only): a frozen fixture.json route plus its identical
+    # RoutePlan file, and the opt-in save-advance audit. Both default off; no legacy launch changes.
+    [string]$RoutePlan = '',
+    [switch]$AllowSaveAdvance)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
+. (Join-Path $PSScriptRoot 'ProbeBossRoutePlan.ps1')
 if ($FrameTiming -and -not $ProjectileCase) { throw 'FrameTiming requires ProjectileCase.' }
 # #270: profile semantics live in two small top-level helpers so the offline gate can execute
 # the guard truth table and the argv plan without launching anything.
@@ -160,6 +168,8 @@ if ($SaveProtectionWaived -and $IsolationOnly) { throw 'Save protection waiver i
 if ($SaveProtectionWaived -and $LaunchGame -and -not $UserAuthorizedLive) {
     throw 'Save protection waiver requires authorized live testing.'
 }
+if ($RoutePlan -and -not $BossPresentationFixtureSource) { throw 'INVALID(route-plan-invalid:routePlan)' }
+if ($AllowSaveAdvance -and -not $BossPresentationFixtureSource) { throw 'INVALID(route-plan-invalid:saveAdvance)' }
 if ($PickupHotfix -and ($FullRun -or $Combat -or $Round2 -or $Response -or $IsolationOnly -or $RoleCount -ne 2)) { throw 'PickupHotfix is a separate controlled-setup two-peer regression, not FullRun acceptance.' }
 # #239 A: the coin sweep is its own controlled two-peer entry (one empty room, one pinned native death
 # reward, one claiming client).  It refuses every gameplay-completion or diagnostic mode for the same
@@ -338,7 +348,7 @@ if ($ProjectileInstance) {
         throw 'The live chain-gunner parameters belong only to the live instance.'
     }
 }
-if (Get-Process -Name EtG -ErrorAction SilentlyContinue) { throw 'Existing EtG detected; nothing stopped or launched.' }
+if (-not $CompileOnly -and (Get-Process -Name EtG -ErrorAction SilentlyContinue)) { throw 'Existing EtG detected; nothing stopped or launched.' }
 $project = Split-Path -Parent $PSScriptRoot
 $game = Split-Path -Parent $project
 $exe = (Resolve-Path -LiteralPath (Join-Path $game 'EtG.exe')).Path
@@ -358,6 +368,62 @@ $backup = Join-Path $run 'real-save-backup'
 $product = if ($ProductPath) { (Resolve-Path -LiteralPath $ProductPath).Path }
     else { Join-Path $project 'build\EtgMultiplayerMod.dll' }
 if (-not (Test-Path -LiteralPath $product -PathType Leaf)) { throw 'Candidate product DLL is missing.' }
+if ($CompileOnly) {
+    $null = New-Item -ItemType Directory -Path $run
+    $managed = Join-Path $game 'EtG_Data\Managed'
+    $refs = @('mscorlib.dll','System.dll','System.Core.dll','Assembly-CSharp.dll','Assembly-CSharp-firstpass.dll','PlayMaker.dll',
+        'UnityEngine.dll','UnityEngine.CoreModule.dll','UnityEngine.PhysicsModule.dll','UnityEngine.Physics2DModule.dll','UnityEngine.AnimationModule.dll',
+        'UnityEngine.ScreenCaptureModule.dll','UnityEngine.JSONSerializeModule.dll','UnityEngine.ParticleSystemModule.dll',
+        'UnityEngine.IMGUIModule.dll','UnityEngine.TextRenderingModule.dll') | ForEach-Object { "-r:$managed\$_" }
+    $refs += @("-r:$game\BepInEx\core\BepInEx.dll","-r:$game\BepInEx\core\0Harmony.dll","-r:$product")
+    $mainText = [IO.File]::ReadAllText($PSCommandPath)
+    $fixtureMarker = $mainText.LastIndexOf('$fixture = Join-Path $run')
+    if ($fixtureMarker -lt 0) { throw 'COMPILE_ONLY_NO_FIXTURE_MARKER' }
+    $start = $mainText.IndexOf('-target:library', $fixtureMarker)
+    if ($start -lt 0) { throw 'COMPILE_ONLY_NO_SOURCE_BLOCK' }
+    $finish = $mainText.IndexOf('if ($LASTEXITCODE -ne 0)', $start)
+    if ($finish -lt 0) { throw 'COMPILE_ONLY_NO_END' }
+    $block = $mainText.Substring($start, $finish - $start)
+    $names = [regex]::Matches($block, "'([A-Za-z0-9_]+\.cs)'") | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique
+    $sources = @()
+    foreach ($name in $names) {
+        $path = Join-Path $PSScriptRoot $name
+        if (Test-Path -LiteralPath $path) { $sources += $path }
+    }
+    $guardSource = Join-Path $PSScriptRoot 'TestDesktopGuard.cs'
+    if (Test-Path -LiteralPath $guardSource) {
+        $guardText = [IO.File]::ReadAllText($guardSource)
+        $scenarioMarker = $guardText.IndexOf('public sealed partial class FourPlayerScenario')
+        if ($scenarioMarker -ge 0) { $guardText = $guardText.Substring(0, $scenarioMarker) }
+        $guardOut = Join-Path $run 'TestDesktopGuard.cs'
+        [IO.File]::WriteAllText($guardOut, $guardText)
+        $sources += $guardOut
+    }
+    if ($sources.Count -eq 0) { throw 'COMPILE_ONLY_NO_SOURCES' }
+    $compileDll = Join-Path $run 'RealPlayProbe.dll'
+    $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    $compileArgs = @('-nologo','-noconfig','-nostdlib+','-codepage:65001','-langversion:5','-target:library',("-out:$compileDll")) + $refs + $sources
+    $compileLog = Join-Path $run 'compile-only.log'
+    & $csc @compileArgs *>&1 | Tee-Object -FilePath $compileLog
+    $compileExit = $LASTEXITCODE
+    $compileResult = [ordered]@{
+        schema = 1
+        compileOnly = $true
+        status = $(if ($compileExit -eq 0) { 'COMPILE_OK' } else { 'COMPILE_FAILED' })
+        cscExit = $compileExit
+        sources = $sources.Count
+        sourceNames = @($sources | ForEach-Object { Split-Path -Leaf $_ })
+        output = $compileDll
+        outputBytes = $(if (Test-Path -LiteralPath $compileDll) { (Get-Item -LiteralPath $compileDll).Length } else { 0 })
+        outputSha256 = $(if (Test-Path -LiteralPath $compileDll) { (Get-FileHash -LiteralPath $compileDll -Algorithm SHA256).Hash.ToLowerInvariant() } else { '' })
+        product = $product
+        productSha256 = (Get-FileHash -LiteralPath $product -Algorithm SHA256).Hash.ToLowerInvariant()
+        log = $compileLog
+    }
+    $compileResult | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $run 'compile-only-result.json') -Encoding UTF8
+    if ($compileExit -ne 0) { exit $compileExit }
+    exit 0
+}
 $installedHash = (Get-FileHash -LiteralPath (Join-Path $game 'BepInEx\plugins\EtgMultiplayerMod.dll')).Hash
 if ($RelayRoot) {
     $RelayRoot = (Resolve-Path -LiteralPath $RelayRoot).Path
@@ -387,6 +453,8 @@ $mutex = New-Object Threading.Mutex($false, 'Local\EtgmGenerationProbe')
 $locked = $false
 $saves = @()
 $saveBaselineTaken = $false
+$saveAdvanceManifest = $null
+$saveAdvanceDiff = @()
 $formalFilesBefore = @()
 $explicitSaveInputs = @()
 if ($HostSaveDirectory) {
@@ -637,9 +705,12 @@ try {
     $refs += @("-r:$game\BepInEx\core\BepInEx.dll","-r:$game\BepInEx\core\0Harmony.dll")
     $inputs = Join-Path $run 'inputs'
     $null = New-Item -ItemType Directory -Path $inputs
+    $bossRoutePlan = $null
+    $bossCompliancePath = ''
+    $namedRouteCopy = ''
     if ($BossPresentationFixtureSource) {
         if (-not $BossRoomEntry -or $BossRoomEntry -ne $BossPresentationFixtureId -or $FloorProgression) { throw 'Named fixture requires matching BossRoomEntry and no FloorProgression.' }
-        if ($BossPresentationFixtureId -notmatch '^boss-presentation-[a-z][a-z0-9]*(?:-[a-z0-9]+)*-room$' -or $BossPresentationFixtureId -eq 'boss-presentation-template-room' -or $BossPresentationFixtureIssue -le 0 -or $BossPresentationFixtureTargetFloor -lt 1 -or $BossPresentationFixtureTargetFloor -gt 5 -or $BossPresentationFixtureTargetFloor -ne $BossRoomTargetFloor) { throw 'Named fixture must bind exact test_id, Issue and target floor.' }
+        if ($BossPresentationFixtureId -notmatch '^boss-presentation-[a-z][a-z0-9]*(?:-[a-z0-9]+)*-room$' -or $BossPresentationFixtureId -eq 'boss-presentation-template-room' -or $BossPresentationFixtureIssue -le 0 -or $BossPresentationFixtureTargetFloor -lt 0 -or $BossPresentationFixtureTargetFloor -gt 8) { throw 'Named fixture must bind exact test_id and Issue; target floor is 0..8.' }
         $namedSource = (Resolve-Path -LiteralPath $BossPresentationFixtureSource).Path
         $namedDirectory = Split-Path -Parent $namedSource
         $namedExpected = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot ('fixtures/' + $BossPresentationFixtureId)))
@@ -648,6 +719,30 @@ try {
         if (-not (Test-Path -LiteralPath $namedRegistration) -or -not ([IO.File]::ReadAllText($namedRegistration).Contains($BossPresentationFixtureId))) { throw 'Issue registration must name this exact test_id.' }
         Copy-Item -LiteralPath $namedSource -Destination (Join-Path $inputs 'RealPlayNamedBossFixture.cs')
         Copy-Item -LiteralPath $namedRegistration -Destination (Join-Path $inputs 'named-fixture-issue-registration.md')
+        $namedFixtureJson = Join-Path $namedDirectory 'fixture.json'
+        if (-not (Test-Path -LiteralPath $namedFixtureJson -PathType Leaf)) { throw 'INVALID(route-plan-invalid:fixture)' }
+        $bossRoutePlan = Get-BossRoutePlan -FixturePath $namedFixtureJson -RoutePlanPath $RoutePlan -RepoRoot (Split-Path -Parent $PSScriptRoot)
+        $routeSaveAdvance = $false
+        if ($null -ne $bossRoutePlan.Route -and $null -ne $bossRoutePlan.Route.PSObject.Properties['saveAdvance']) {
+            $routeSaveAdvance = ($bossRoutePlan.Route.saveAdvance -eq $true)
+        }
+        if ($AllowSaveAdvance -and -not $routeSaveAdvance) {
+            throw 'INVALID(route-plan-invalid:saveAdvance)'
+        }
+        $namedFixtureCopy = Join-Path $inputs 'named-fixture.json'
+        Copy-Item -LiteralPath $namedFixtureJson -Destination $namedFixtureCopy
+        $namedRouteCopy = ''
+        if ($RoutePlan) {
+            $namedRouteCopy = Join-Path $inputs 'named-route-plan.json'
+            Copy-Item -LiteralPath $RoutePlan -Destination $namedRouteCopy
+        }
+        $bossCompliancePath = Join-Path $run 'fixture-compliance.json'
+        Write-BossFixtureCompliance -Plan $bossRoutePlan -Path $bossCompliancePath
+        if ($AllowSaveAdvance) {
+            $saveAdvanceManifest = Backup-BossSaveFiles -Directory $formal -Destination (Join-Path $run 'save-backup') -RunRoot $run
+            $saves = @(Get-ProbeSaveSnapshot -Directory $formal)
+            $saveBaselineTaken = $true
+        }
     }
     $sourceHashes = [ordered]@{}
     # One frozen product supplies compilation, every deployment, launch receipts and the final hash.
@@ -656,13 +751,13 @@ try {
     $product = Join-Path $inputs 'EtgMultiplayerMod.dll'
     $sourceHashes['EtgMultiplayerMod.dll'] = (Get-FileHash -LiteralPath $product).Hash
     $refs += "-r:$product"
-    foreach ($name in @('run_real_play_probe.ps1','analyze_probe_experience.ps1','analyze_fullrun_coverage.ps1','GoalAudit.ps1','goal-audit.json','ProbeRunRules.ps1','ProbeAuthorizedLive.ps1','ProbeRecoveryRestart.ps1','ProbeRecoveryFault.ps1','ProbeHostContinuationFault.ps1','ProbeHostRestart.ps1','ProbeHostRestartWorld.ps1','ProbeWindowLayout.ps1','TestDesktopGuard.cs','ProbeFailureDump.cs','ProbeDesktopCapture.cs','RealPlayCapture.cs',
+    foreach ($name in @('run_real_play_probe.ps1','ProbeBossRoutePlan.ps1','analyze_probe_experience.ps1','analyze_fullrun_coverage.ps1','GoalAudit.ps1','goal-audit.json','ProbeRunRules.ps1','ProbeAuthorizedLive.ps1','ProbeRecoveryRestart.ps1','ProbeRecoveryFault.ps1','ProbeHostContinuationFault.ps1','ProbeHostRestart.ps1','ProbeHostRestartWorld.ps1','ProbeWindowLayout.ps1','TestDesktopGuard.cs','ProbeFailureDump.cs','ProbeDesktopCapture.cs','RealPlayCapture.cs',
         'ProbeWindowCapture.cpp','build_probe_window_capture.ps1','RealPlayMusicTrace.cs','RealPlayClock.cs','RealPlayRoomCamera.cs','RealPlayProjectileVisuals.cs','RealPlayProjectileMotion.cs','RealPlayProjectileMotionHybrid.cs','RealPlayProjectileBirthGroup.cs','RealPlayPlayerShotModelTrace.cs','RealPlayProjectileCases.cs','RealPlayProjectileCaseDiagnostics.cs','ProjectileCaseWave.cs','RealPlayTeammateProjectileCase.cs','RealPlayProjectilePacketObservation.cs','RealPlayProjectileInstance.cs','RealPlayProjectileInstanceArena.cs','projectile-cases.json','RealPlayRedShotgunInstance.cs','RealPlayBashelliskPressure.cs','RealPlayOnScreenAb.cs','RealPlayPerfAb.cs','RealPlayBulletKingInstance.cs','RealPlayBulletKingPattern.cs','RealPlayBulletKingCrazySpin.cs','RealPlayChancebulonInstance.cs','RealPlayInstantRoomInstance.cs','RealPlayBoomerangInstance.cs','RealPlayInputGuidedInstance.cs','RealPlayRobotechInstance.cs','RealPlayGrenadeInstance.cs','RealPlayTachyonInstance.cs','RealPlayInstantSingleInstance.cs','RealPlayRaidenBeamInstance.cs','RealPlayBlackHoleInstance.cs','RealPlayTrailZoneInstance.cs','RealPlayPurpleWizardInstance.cs','RealPlayDraGunNegativeSpaceInstance.cs','RealPlayShotgrubManAttackInstance.cs','RealPlayTankTreaderInstance.cs','RealPlayLeadMaidenInstance.cs','RealPlayBlueShotgunInstance.cs','RealPlayGatlingGullBigShotInstance.cs','RealPlayDraGunRocketInstance.cs','MetalGearRatLaserInstance.cs','DemonWallSpewInstance.cs','HelicopterLightningInstance.cs','BossIntroBlobulordInstance.cs','RealPlayBossPresentationBulletKing.cs','RealPlayBossPresentationOldKing.cs','RealPlayBossPresentationGlitchBeholster.cs','RealPlayBossPresentationGorgun.cs','RealPlayBossPresentationHighpriest.cs','RealPlayBossPresentationWallmonger.cs','RealPlayBossRoomEntry.cs','RealPlayBossPresentationWallmongerRoom.cs','RealPlayBossPresentationMineflayer.cs','RealPlayBossPresentationMineflayerRules.cs','RealPlayBossPresentationMineflayerDrive.cs','RealPlayBossPresentationTreadnaught.cs','RealPlayBossPresentationTreadnaughtChecks.cs','RealPlayBossPresentationAdvancedDragun.cs','RealPlayBossPresentationAmmocondaChecks.cs','RealPlayBossPresentationAmmocondaCase.cs','RealPlayBossPresentationKillpillars.cs','RealPlayBossPresentationGull.cs','RealPlayEnemyVisuals.cs','RealPlayExplosionTrace.cs','RealPlayStatueVfxTrace.cs','RealPlayMineFlayerInstance.cs','RealPlayChainGunnerInstance.cs','CircleBurstChallengeInstance.cs','RealPlayMeduziStoneEyesInstance.cs','ForgeFlamePipeInstance.cs','ProjectileTrapInstance.cs','RealPlaySnakeGuyPartsPoseInstance.cs','RealPlayTarnisherPartsInstance.cs','DynamitePartsPoseInstance.cs','RealPlayBossPresentationBeholsterInstance.cs',
         'CoalPartsPoseInstance.cs',
         'RealPlayMouserPartsDeathInstance.cs',
         'RealPlayReplicaHitInstance.cs',
         'ProbeSaveIsolationPatcher.cs','ProbePlatformIsolationPatcher.cs','ProbePlatformPolicy.cs','ProbePlatformIsolation.cs',
-        'RealPlayBossPresentationFixture.cs','RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayPickupSweep.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','BossAssemblyHandshake.cs','RealPlayFloorProgressionInstance.cs','RealPlayBossGullObservation.cs','TeammatePresentationCapture.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
+        'RealPlayBossPresentationFixture.cs','RealPlayBossRoutePlan.cs','RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayPickupSweep.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','BossAssemblyHandshake.cs','RealPlayFloorProgressionInstance.cs','RealPlayBossGullObservation.cs','TeammatePresentationCapture.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
         'RealPlaySteamRelay.cs','RealPlayRound2Environment.cs','DungeonAuthorityCodecChecks.cs',
         'RealPlayFrameLedger.cs','RealPlayMethodAllocSweep.cs','RealPlayCoroAllocSweep.cs',
         'RealPlayModInstrumentation.cs',
@@ -837,6 +932,7 @@ try {
         (Join-Path $inputs 'RealPlayBossPresentationHighpriest.cs') `
         (Join-Path $inputs 'RealPlayBossPresentationWallmonger.cs') `
         (Join-Path $inputs 'RealPlayBossPresentationFixture.cs') `
+        (Join-Path $inputs 'RealPlayBossRoutePlan.cs') `
         $(if ($BossPresentationFixtureSource) { (Join-Path $inputs 'RealPlayNamedBossFixture.cs') }) `
         (Join-Path $inputs 'RealPlayBossRoomEntry.cs') `
         (Join-Path $inputs 'RealPlayBossPresentationWallmongerRoom.cs') `
@@ -1138,6 +1234,18 @@ try {
                 '-etgm-boss-room-entry-boss-guid',$BossPresentationFixtureBossGuid,
                 '-etgm-boss-room-entry-room-name',$BossPresentationFixtureRoomName,
                 '-etgm-boss-presentation-seconds',$BossPresentationFixtureObservationSeconds.ToString())
+            if ($bossRoutePlan) {
+                $argsList += @('-etgm-boss-fixture-json', ('"' + $namedFixtureCopy + '"'),
+                    '-etgm-fixture-compliance', ('"' + $bossCompliancePath + '"'))
+                if ($namedRouteCopy) {
+                    $argsList += @('-etgm-route-plan', ('"' + $namedRouteCopy + '"'),
+                        '-etgm-route-plan-sha256', $bossRoutePlan.RoutePlanSha256)
+                }
+                if ($null -ne $bossRoutePlan.Route -and $bossRoutePlan.Route.multiActor -eq $true) {
+                    $argsList += @('-etgm-route-multi-actor','true',
+                        '-etgm-route-boss-guids', (@($bossRoutePlan.Route.bossGuids) -join ','))
+                }
+            }
         }
         if ($BossRoomEntry) {
             # Pilot (#91) whitelist exception: the floor-progression instance is the ONLY floor advance
@@ -1414,8 +1522,27 @@ try {
             }
         }
     } -SaveAudit {
-        if ($SaveProtectionWaived -or -not $saveBaselineTaken) { return }
+        if (-not $saveBaselineTaken) { return }
+        if ($SaveProtectionWaived -and -not $AllowSaveAdvance) { return }
         if (Get-Process EtG -ErrorAction SilentlyContinue) { 'SAVE_AUDIT_GAME_RUNNING' }
+        if ($AllowSaveAdvance) {
+            if ($null -eq $saveAdvanceManifest) { return 'INVALID(save-drift:backup-manifest)' }
+            $saveAdvanceDiff = @(Get-BossSaveAdvanceDiff -Directory $formal -Manifest $saveAdvanceManifest)
+            $saveAdvanceDiff | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $run 'save-advance-diff.json') -Encoding UTF8
+            $allowed = @{}
+            if ($null -ne $bossRoutePlan.Route -and $null -ne $bossRoutePlan.Route.PSObject.Properties['saveAdvanceFiles']) {
+                foreach ($entry in @($bossRoutePlan.Route.saveAdvanceFiles)) { $allowed[[string]$entry.path] = [string]$entry.reason }
+            }
+            $failureCodes = [Collections.Generic.List[string]]::new()
+            foreach ($row in $saveAdvanceDiff) {
+                if (-not $allowed.ContainsKey([string]$row.path)) {
+                    $failureCodes.Add('INVALID(save-drift:' + [string]$row.path + ')')
+                }
+            }
+            if ($failureCodes.Count -gt 0) { return ($failureCodes -join ' ') }
+            'SAVE_ADVANCE_ALLOWED ' + @($saveAdvanceDiff).Count
+            return
+        }
         $safetyState.saveAudit = Get-ProbeSaveAudit -Directory $formal -Before $saves
         $safetyState.saveAudit | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $run 'save-after-audit.json') -Encoding UTF8
         $safetyState.saveAudit.failures
@@ -1551,6 +1678,13 @@ try {
                 screenshotCapture=$ScreenshotCapture;
                 isolationOnly=[bool]$IsolationOnly; platformIsolationVersion=1;
                 saveChangesAllowed=[bool]$SaveProtectionWaived;
+                allowSaveAdvance=[bool]$AllowSaveAdvance;
+                saveBackup=$(if ($null -ne $saveAdvanceManifest) { $saveAdvanceManifest } else { $null });
+                saveAdvanceDiff=@($saveAdvanceDiff);
+                routePlanSha256=$(if ($bossRoutePlan) { $bossRoutePlan.RoutePlanSha256 } else { $null });
+                routePlan=$(if ($bossRoutePlan -and $null -ne $bossRoutePlan.Route) { $bossRoutePlan.Route } else { $null });
+                driverFiles=$(if ($bossRoutePlan) { @($bossRoutePlan.DriverScan.checked) } else { @() });
+                driverScanHits=$(if ($bossRoutePlan) { @($bossRoutePlan.DriverScan.hits) } else { @() });
                 nativeIsolationVerified=$false;
                 isolationValidationSkipped=[bool]$SaveProtectionWaived;
                 goalAuditRequired=$true;

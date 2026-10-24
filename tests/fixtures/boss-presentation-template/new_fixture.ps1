@@ -3,7 +3,7 @@ param(
  [Parameter(Mandatory)][ValidatePattern('^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$')][string]$BossSlug,
  [Parameter(Mandatory)][ValidateRange(1,9999)][int]$Issue,
  [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{32}$')][string]$BossGuid,
- [Parameter(Mandatory)][ValidateRange(1,5)][int]$TargetFloor,
+ [Parameter(Mandatory)][ValidateRange(1,8)][int]$TargetFloor,
  [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ExpectedRoomName,
  [Parameter(Mandatory)][ValidatePattern('^[A-Z][A-Za-z0-9]+$')][string]$BossType,
  [ValidateRange(1,600)][int]$ObservationSeconds = 120
@@ -16,8 +16,17 @@ if ($destination -eq [IO.Path]::GetFullPath($PSScriptRoot)) { throw 'Refuse to o
 if (Test-Path -LiteralPath $destination) { throw "Fixture already exists: $destination" }
 $observerName = "RealPlayBossPresentation$BossType.cs"
 New-Item -ItemType Directory -Path $destination | Out-Null
-$config = [ordered]@{ schema=1; testId=$testId; issue=$Issue; bossType=$BossType; bossGuid=$BossGuid; targetFloor=$TargetFloor; expectedRoom=[ordered]@{name=$ExpectedRoomName;guid=$null}; observationSeconds=$ObservationSeconds; mode='native-elevator-direct-boss-room'; fixtureHealthMaximum=100; damageEnabled=$true; collisionEnabled=$true }
-$config | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $destination 'fixture.json') -Encoding utf8NoBOM
+$route = [ordered]@{
+    schema = 1; id = $testId; kind = 'elevator-direct'
+    steps = @(
+        [ordered]@{ index = 0; kind = 'elevator'; expect = [ordered]@{ floor = $TargetFloor }; allowRoomClears = $false },
+        [ordered]@{ index = 1; kind = 'boss-door'; expect = [ordered]@{ floor = $TargetFloor; bossGuid = $BossGuid }; allowRoomClears = $false }
+    )
+    bossDoorStep = 1; gatherRequired = $true; budgetSeconds = 900; saveAdvance = $false; multiActor = $false
+}
+$config = [ordered]@{ schema=1; testId=$testId; issue=$Issue; bossType=$BossType; bossGuid=$BossGuid; targetFloor=$TargetFloor; expectedRoom=[ordered]@{name=$ExpectedRoomName;guid=$null}; observationSeconds=$ObservationSeconds; mode='native-elevator-direct-boss-room'; fixtureHealthMaximum=100; damageEnabled=$true; collisionEnabled=$true; driverFiles=@("tests/fixtures/$testId/RealPlayBossPresentation$BossType.cs"); route=$route }
+$config | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $destination 'fixture.json') -Encoding utf8NoBOM
+$route | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $destination 'route.json') -Encoding utf8NoBOM
 $observer = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'observer.cs.txt'))
 $observer = $observer.Replace('__ISSUE__', "$Issue").Replace('__TEST_ID__', $testId).Replace('__BOSS_GUID__', $BossGuid).Replace('__TARGET_FLOOR__', "$TargetFloor").Replace('__ROOM_NAME__', $ExpectedRoomName).Replace('__BOSS_TYPE__', $BossType).Replace('__OBSERVE_SECONDS__', "$ObservationSeconds")
 [IO.File]::WriteAllText((Join-Path $destination $observerName), $observer, [Text.UTF8Encoding]::new($false))
