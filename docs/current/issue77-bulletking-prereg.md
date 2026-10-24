@@ -524,6 +524,36 @@ Lead 要求每张 Boss 票在 PREREG 里二选一声明客机入场回放入口�
 | 合规门 | `PASS bulletking fixture compliance: 94 checks`（93 → 94） |
 | 表现离线门 | 71 + 33 checks（src 未变，与 §7.11 同值） |
 
+### 7.13 epoch 23：补丁口径校正（增量只算未合入部分）+ 前置门重跑
+
+**为什么改口径**：本 lane 的产品提交已在 `d4855a9`（`Merge commit '8e1abe135293547765779af3b1e12a073de5205f'`，`--no-ff`）合入 main，`src` 的 8 个文件**已经属于 main**。因此 §7.11 / §7.12 里用「提前基线」算出的 `+1929 −4 / 18 文件 / 126,415 B` 会把**已合入的产品码重复计一遍**，不能当增量口径。以本节为准。
+
+**新基线**：main = `32ed5e5e475b65048b11aa8ab0a0760ea52652d7`（epoch 23，pin 已合入）；本分支 rebase 到它（2 个提交重放，无冲突）；`MB = 32ed5e5`。
+
+**增量（校正后）**
+
+| 项 | 值 |
+| --- | --- |
+| 变更文件 | **2 个**：`tests/analyze_bulletking_receipts.py`、`tests/test_bulletking_room_native.ps1` |
+| `-- src` 增量 | **0 个文件**（`git diff --name-only $MB..HEAD -- src` 为空 ⇒ 本分支 src 与 main 完全相同，没有悬空改动） |
+| 体量 | 2,493 B；+12 −0 |
+| patchHash8 | **d3a0d35c**（sha256 `d3a0d35cc9e6b08bd678c23a6d7653ff33aafb0acdfd261256a512d928979755`） |
+
+**门读数（rebase 后重跑，全部本轮新读）**
+
+| 门 | 读数 |
+| --- | --- |
+| presentation offline | `PASS bulletking presentation offline: 71 checks` |
+| presentation statics | `PASS bulletking presentation statics: 33 checks` |
+| fixture compliance | `PASS bulletking fixture compliance: 94 checks` |
+| analyzer 强制戳 | `"introSegment": "UNCOVERED(product-gap:client-boss-intro-gull-only)"` |
+| 产品构建（etgm-77-gate，`--detach` 到本 HEAD） | BUILD_EXIT=0 / error CS=0 / warning CS=72 / DLL 4,468,736 B / `f1f995d415907de6edf88320f78aefcb25d481281d4a9d8b49ce3a48375abbbf` / rsp 49,386 B / `a4d6e2dc37c36a426e5d4b17bc1990a311fa3fca43b76439998b02b2d55a89ad`（354 条）/ 04:48:59 +08:00 |
+| main runner `-CompileOnly` | exit 0 / `COMPILE_ONLY_SOURCES=133` / `COMPILE_ONLY_FIXTURE_INCLUDED=True` / error CS=0 |
+
+**前置门命令现在必须带 `-RoutePlan`**：main 的 runner 在 `tests/ProbeBossRoutePlan.ps1:238` 对「有 route 的夹具但没给 `-RoutePlan`」直接 `throw 'INVALID(route-plan-missing)'`。本轮实测：不带 → `COMPILE_ONLY_EXIT=1`；补上 `-RoutePlan tests/fixtures/boss-presentation-bulletking-room/route.json` → exit 0、133/True。这是 #86 pin/route 的既有行为，不是本票回归；本夹具的 `run.ps1` 本来就传 `RoutePlan`，不受影响。
+
+**仍不闭合项**：① 入场段 `UNCOVERED(product-gap:client-boss-intro-gull-only)`（依赖 atlas 的 Gull-only 泛化，见 §4.0.1）；② 观察器仍是模板 `INCOMPLETE` 桩；③ **零原生证据**、窗口未开；④ 因此本票不得关闭、不得宣称客户端表现与主机一致。
+
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |
