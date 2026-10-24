@@ -4,17 +4,18 @@
 
 ## 基线
 
-- main：`a081604`（epoch 9 之后，含 #81 `EtgMultiplayerBlobulordPresentation.cs`）；lane `wt/86-a3` 已 rebase 到该基线。
-- 注意：旧 gate `c459a9d` 不含 #81，因此 **不能**再用它的 G1 读数证明本候选；本文件 G1' 已在 `3708182`/代码提交 `fe1e459` 的源上重跑。
+- main：`58d8c5461ccc2eee9a030af4ff97791e6e92c75f`（epoch 12，含 #80 Gull 表现与 #92 Dragun）；lane `wt/86-a3` 已 rebase 到该基线。
+- 注意：G1' 是在 rebase 前的 `3708182`（epoch 11 源，未含 #80/#92）上跑的；epoch 12 的 src 已被 #80 改动，不能把旧 G1' 当作最终源绑定。按 sisyphus 指示不重跑 gate/负控，最终源由 ff 后的主线 compile 覆盖。
 - 本轮提交只改 `tests/` 与 `docs/`，不改 `src/`。
 - patchHash 口径：`git diff --binary $(git merge-base main HEAD)..HEAD -- src tests` 的 SHA256。
 
 ## patchHash（最终代码提交）
 
-- 代码提交：`fe1e45986246c8d254a3d763732ba24ac50c3189`（父 `3708182`，merge-base `a08160429bf7ae6d6394c2d656461b7421a6e50e`）。
+- 代码提交：`c166d50`（rebase 后；父 `f7d5cdd`，merge-base `58d8c5461ccc2eee9a030af4ff97791e6e92c75f`）。
 - patchHash：`901d4f47dbfe6d1ddadfa5f777a523c354cd504aa6d156719abab8f0da0b1123`
 - 字节数：`118496`；文件数：`12`（全部在 `tests/`；docs 不计入口径）。
-- 源绑定：`git diff --binary 3708182..fe1e459 -- src | wc -c` = `0`（`3708182..fe1e459` 只改 tests/docs），因此 G1' gate 的 src 与代码提交逐字节相同。
+- tests 绑定：rebase 后 12 个 tests 路径与 rebase 前逐字节相同（`git diff --binary 12ccc62..4caca27 -- <12 paths>` = 0）；patchHash 实测未变。
+- 注意：旧 G1' gate 不含 #80/#92 的 src；它只绑定 tests 字节，不绑定 epoch 12 最终源。
 - 本 PREREG 的后续提交只改 `docs/`，不改变上述 patchHash。
 
 ## 六项前置门
@@ -176,14 +177,14 @@ template 生成夹具（targetFloor=1）预检：首行 `COMPILE_PREFLIGHT_FIXTU
 - `route.saveAdvance` 默认 `false`；模板不生成 save-advance 路径。需要存档推进时必须显式改 route、wrapper 传 `-AllowSaveAdvance` 并做 pre-window 备份；未备份/未显式允许一律拒绝，不能把“能生成”当成“已允许”。
 - 结论：第 1–2 层已按模板生成并完成 compile-only；第 3–5 层生成器接受但未逐层验证；第 6–8 层与秘密房/隐藏层标记为不支持（或未证明），不得对外说“模板已支持”。
 
-## G1' 合并前编译门（rebase 后）
+## G1' 合并前编译门（epoch 11 历史读数；epoch 12 不重跑）
 
-- gate：`<game root>\etgm-86-compile-gate`，detached `3708182`（源与最终 HEAD 相同；本票只改 tests/docs），预建 `build/`。
+- gate：`<game root>\etgm-86-compile-gate`，detached `3708182`（rebase 前 epoch 11 源；**不含** #80/#92），预建 `build/`。
 - 命令：`build_and_run.ps1 -BuildOnly`；`BUILD-OK NOT-DEPLOYED`，`BUILD_EXIT=0`。
 - `error CS=0`，`warning CS=72`，src `*.cs`=351（含 #81 Blobulord）。
 - DLL `4442112` bytes，sha256 `fe9a133d9d78a02ac4c00eb4c7c529cc29780206e5150b84fc459c7de087a4ee`。
 - `build/product-compile.rsp` bytes 52382，sha256 `24da32c9fcda355d76fd41db39c702e7f282cfdd2947279146d1ea02f64980d9`。
-- 绑定：`git diff --binary 3708182..fe1e459 -- src | wc -c` = `0`；gate 源与代码提交一致。
+- 范围：该 G1' 只证明 lane 的 tests 改动不引入编译错误；epoch 12 的 #80 src 变更不在该 gate 中，最终源由 ff 后主线 compile 覆盖。按 sisyphus 指示**不重跑** gate/负控。
 
 ## 旧 gate 绑定证明（sisyphus (a)）
 
@@ -193,14 +194,14 @@ docs/current/issue86-cannonbalrog-native-prereg.md
 $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 0
 ```
-因此旧 gate 2744eb0 的源/测试字节可绑定 a5a85a7；本轮 G1' 已改用 rebase 后、含 #81 的 gate `3708182` 的完整读数（旧 c459 仅作历史对照，不再作为本候选绑定）。
+因此旧 gate 2744eb0 的源/测试字节可绑定 a5a85a7。本轮 G1' 是 epoch 11（`3708182`）历史读数；epoch 12 的最终源绑定由 ff 后主线 compile 负责，不用旧 gate 冒充。
 
 ## 当前离线证据
 
 - `tests/test_boss_route_plan.ps1`：16/16 通过（2 正控 + 14 负控；含 tileset-mismatch、precondition-unmet）。
 - gorgun 合同自检：`legacy=false, required=true, driverClean=true, checks=1, steps=2, bossDoorStep=1`；fixture.route 与 route.json 逐字段相等。
 - wrapper 预检：gorgun 与生成的 floor1 夹具均 `COMPILE_OK`、`sources=133`、`fixtureIncluded=true`（见上节；wrapper 本身没有 `-ValidateOnly` 参数，不伪造该读数）。
-- G1' 合并前编译门：rebase 后 gate `3708182`（源=最终 HEAD），BUILD-OK / 0 error CS / 72 warning / DLL 4,442,112 bytes / src 351 files（读数见上节）。
+- G1' 合并前编译门（epoch 11 历史）：gate `3708182`，BUILD-OK / 0 error CS / 72 warning / DLL 4,442,112 bytes / src 351 files（未含 #80；最终源由主线 compile 覆盖）。
 - `RealPlayBossRoutePlan.cs` 单独 csc 编译通过；完整 probe driver 已在游戏根 gate 以 `-CompileOnly` 真编译到 0 error（见上节）。
 - **Cannonbalrog 真实房间名/GUID/种子/pin 仍未由原生证据确认**；不伪造，未开窗。
 
