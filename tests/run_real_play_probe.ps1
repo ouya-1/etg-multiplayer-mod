@@ -1523,7 +1523,11 @@ try {
                 hostRestart=[bool]$HostRestart;
                 hostRestartWorldMutation=[bool]$HostRestartWorldMutation;
                 differentCharacters=[bool]$DifferentCharacters; pickupHotfix=[bool]$PickupHotfix; pickupSweep=[bool]$PickupSweep; recoveryCompletion=[bool]$RecoveryCompletion; floorCount=$FloorCount; round2=[bool]$Round2; combat=[bool]$Combat; fullRun=[bool]$FullRun; fullRunRoute=$FullRunRoute; bossRushSkipPayment=[bool]$BossRushSkipPayment; expectedWorldCount=$(if ($FloorProgression) { $ProgressionFloors } elseif ($FullRun -and $FullRunRoute -eq 'Abbey') { 7 } else { $FloorCount }); response=[bool]$Response; combatResponse=[bool]$CombatResponse; relayRoot=$RelayRoot;
-                floorProgression=[bool]$FloorProgression; progressionFloors=$ProgressionFloors; progressionSeconds=$ProgressionSeconds;
+                # Pilot (#91) whitelisted dual mode: the argv really carries floor progression, so the
+                # receipt must not claim the default 5/300 while launch.json says 4/120.
+                floorProgression=[bool]($FloorProgression -or $BossRoomEntry);
+                progressionFloors=$(if ($BossRoomEntry) { 4 } else { $ProgressionFloors });
+                progressionSeconds=$(if ($BossRoomEntry) { 120 } else { $ProgressionSeconds });
                 netLatencyMs=$(if ($env:ETGM_NET_LATENCY_MS) { [string]$env:ETGM_NET_LATENCY_MS } else { '0' });
                 netJitterMs=$(if ($env:ETGM_NET_JITTER_MS) { [string]$env:ETGM_NET_JITTER_MS } else { '0' });
                 netLossPct=$(if ($env:ETGM_NET_LOSS_PCT) { [string]$env:ETGM_NET_LOSS_PCT } else { '0' });

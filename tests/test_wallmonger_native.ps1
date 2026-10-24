@@ -20,7 +20,7 @@ param(
     [ValidateRange(5,1800)][int]$Seconds = 75,
     [ValidateRange(1,5)][int]$Repeats = 2,
     [ValidateSet('Performance','Motion')][string]$Observation = 'Performance',
-    [ValidateSet('native','room')][string]$CameraView = 'native',
+    [ValidateSet('native','room')][string]$CameraView = 'room',
     [ValidateRange(120,1800)][int]$TimeoutSeconds = 600,
     # Pilot (#91): forward the real boss-room entry scenario to the runner.
     [string]$BossRoomEntry = '',
@@ -121,6 +121,7 @@ if ($ValidateOnly) {
         fullrunAssertBypassed = [bool]($driverText.Contains('fullrunAssertBypassed'))
         targetFloor4 = [bool]($driverText.Contains('BossPresentationWallmongerRoomTargetFloor = 4'))
         skippedNotTargetFloor = [bool]($driverText.Contains('not-target-floor'))
+        cameraView = $CameraView;
         bossRoomEntry = $BossRoomEntry; startFloor = $StartFloor; outCreated = 'no'; argvPreview = $argvPreview; pilotLayout = $pilotLayout; modeConflict = [bool]($argvPreview -contains '-etgm-floor-progression' -and -not $BossRoomEntry); dualModeAllowed = [bool]($BossRoomEntry -and ($argvPreview -contains '-etgm-floor-progression')); authorizationDelegated = $true
         authorizationFlags = [ordered]@{ LaunchGame = $true; UserAuthorizedLive = $true; SaveProtectionWaived = $true }
         registration = $registrationChecks; registrationFailed = @($registrationFailed)
@@ -252,7 +253,7 @@ try {
         $result.classification = $result.status
         return
     }
-    & $python.Source (Join-Path $PSScriptRoot 'analyze_wallmonger.py') $outRoot --csv $csv --json $json
+    & $python.Source (Join-Path $PSScriptRoot 'analyze_wallmonger.py') $outRoot --csv $csv --json $json --expected-camera-view $CameraView
     $analyzerExit = $LASTEXITCODE
     $result.analyzer = [ordered]@{ exit = $analyzerExit; csv = $csv; json = $json }
     if ($analyzerExit -eq 0) {

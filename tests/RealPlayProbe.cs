@@ -1730,6 +1730,12 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         else GameManager.Instance.PrimaryPlayer.WarpToPoint(entranceGoal, false, true);
         }
         }
+        if (BossPresentationWallmongerRoomMode)
+        {
+            // #91 pilot: the floor-progression driver below owns floor advance (whitelisted dual mode),
+            // so the pilot runs as a sidecar coroutine instead of competing for this yield chain.
+            StartCoroutine(BossPresentationWallmongerRoomChecks());
+        }
         if (FloorProgressionMode)
         {
             // Test-only direct-boss fixture: skip normal room clearing, warp both peers to the
@@ -1844,13 +1850,6 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                     yield break;
                 }
                 yield return ProjectileCaseChecks();
-                yield break;
-            }
-            // #91 pilot: the real boss-room entry is its own scenario (no projectile instance), so it
-            // gets its own gate before the projectile-instance chain and never alters that chain.
-            if (BossPresentationWallmongerRoomMode)
-            {
-                yield return BossPresentationWallmongerRoomChecks();
                 yield break;
             }
             if (ProjectileInstanceMode)

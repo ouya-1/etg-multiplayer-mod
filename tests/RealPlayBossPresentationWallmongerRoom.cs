@@ -62,6 +62,61 @@ public sealed partial class RealPlayProbe
     private int bossPresentationWallmongerRoomKillCamSeen;
     private int bossPresentationWallmongerRoomBossDamageTicks;
     private int bossPresentationWallmongerRoomObscuredCount;
+    private readonly List<Dictionary<string, object>> bossPresentationWallmongerRoomCameraRows = new List<Dictionary<string, object>>();
+    private string BossPresentationWallmongerRoomCameraView
+    {
+        get { return Arg("-etgm-camera-view") ?? "room"; }
+    }
+
+    // FI-017: cameraView is the test identity; cameraBasis is the frame's real camera (room vs product-native);
+    // the two are never merged. Denied reason comes from the product fixture's own gate.
+    private void BossPresentationWallmongerRoomSamplePhase(string phase)
+    {
+        try
+        {
+            string shotDir = Path.Combine(output, "screenshots");
+            Directory.CreateDirectory(shotDir);
+            CaptureProbeScreenshot(Path.Combine(shotDir, phase + ".png"));
+        }
+        catch (Exception shotError) { Log("WALLMONGER-ROOM screenshot " + phase + " failed: " + shotError.Message); }
+        CameraController controller = GameManager.Instance == null ? null : GameManager.Instance.MainCameraController;
+        bool roomAllowed = controller != null && ProbeRoomCameraAllowed(controller);
+        string denied = controller != null && !roomAllowed ? ProbeRoomCameraDeniedReason(controller) : "-";
+        Camera camera = controller == null ? null : controller.Camera;
+        int bossIn = 0, playersIn = 0, projectilesIn = 0, offscreen = 0;
+        if (camera != null)
+        {
+            AIActor boss = BossPresentationWallmongerRoomFindBoss();
+            if (boss != null) { if (InViewport(camera, boss.transform.position)) bossIn = 1; else offscreen++; }
+            PlayerController[] players = GameManager.Instance.AllPlayers;
+            for (int i = 0; i < players.Length; i++)
+            {
+                if (players[i] == null) continue;
+                if (InViewport(camera, players[i].CenterPosition)) playersIn++; else offscreen++;
+            }
+            var shots = StaticReferenceManager.AllProjectiles;
+            if (shots != null)
+                for (int i = 0; i < shots.Count; i++)
+                {
+                    Projectile shot = shots[i];
+                    if (shot == null || !shot.isActiveAndEnabled) continue;
+                    if (InViewport(camera, shot.transform.position)) projectilesIn++; else offscreen++;
+                }
+        }
+        bossPresentationWallmongerRoomCameraRows.Add(ChancebulonObject(
+            "phase", phase,
+            "cameraView", BossPresentationWallmongerRoomCameraView,
+            "cameraBasis", roomAllowed ? "room" : "product-native",
+            "cameraDeniedReason", denied,
+            "bossInViewport", bossIn, "playersInViewport", playersIn,
+            "projectilesInViewport", projectilesIn, "offscreenCount", offscreen));
+    }
+
+    private static bool InViewport(Camera camera, Vector3 world)
+    {
+        Vector3 point = camera.WorldToViewportPoint(world);
+        return point.z > 0f && point.x >= 0f && point.x <= 1f && point.y >= 0f && point.y <= 1f;
+    }
     private int bossPresentationWallmongerRoomRoomCleared;
     private bool bossPresentationWallmongerRoomFinished;
     private string bossPresentationWallmongerRoomProblem;
@@ -201,9 +256,11 @@ public sealed partial class RealPlayProbe
             yield break;
         }
         bossPresentationWallmongerRoomBoardings++;
+        BossPresentationWallmongerRoomSamplePhase("gather-done");
         bossPresentationWallmongerRoomStage = "intro";
 
         // ④ 原生 intro（Boss 卡 / 血条 / 镜头接管由产品执行），只观测起止。
+        BossPresentationWallmongerRoomSamplePhase("intro-start");
         float introStarted = Time.realtimeSinceStartup;
         while (true)
         {
@@ -230,6 +287,7 @@ public sealed partial class RealPlayProbe
             yield return null;
         }
         bossPresentationWallmongerRoomStage = "combat";
+        BossPresentationWallmongerRoomSamplePhase("combat");
         if (Time.realtimeSinceStartup - bossPresentationWallmongerRoomStarted > BossPresentationWallmongerRoomOverallBudget)
         {
             BossPresentationWallmongerRoomUncovered("UNOBSERVED(stage-timeout:overall)",
@@ -300,6 +358,7 @@ public sealed partial class RealPlayProbe
         }
         bossPresentationWallmongerRoomBossHealthZeroFrame = bossPresentationWallmongerRoomBossHealthZeroFrame < 0
             ? Time.frameCount : bossPresentationWallmongerRoomBossHealthZeroFrame;
+        BossPresentationWallmongerRoomSamplePhase("death");
         float after = Time.realtimeSinceStartup;
         while (Time.realtimeSinceStartup - after < 5f)
         {
@@ -407,6 +466,9 @@ public sealed partial class RealPlayProbe
                 "instance", BossPresentationWallmongerRoomInstance,
                 "case", BossPresentationWallmongerRoomCase,
                 "role", role,
+                "cameraView", BossPresentationWallmongerRoomCameraView,
+                "cameraRows", bossPresentationWallmongerRoomCameraRows,
+                "screenshots", "screenshots/<phase>.png (gather-done/intro-start/intro-end/combat/death)",
                 "targetFloor", BossPresentationWallmongerRoomTargetFloor,
                 // Whitelist trace (Lead FIX4): the FULLRUN egress precondition is bypassed only in pilot
                 // mode because the C8 gather warps both peers to the door meeting, so "player physically

@@ -360,7 +360,7 @@ def resolve_role_dir(cycle_dir, role):
     return direct
 
 
-def pilot_report(root, cycles, summary):
+def pilot_report(root, cycles, summary, expected_camera_view="room"):
     """Pilot (#91) receipt branch: read roomEntry.* from the canonical per-role receipt and publish
     the four closing lines. No frame/group contract is invented for this mode."""
     problems = []
@@ -385,6 +385,12 @@ def pilot_report(root, cycles, summary):
                 continue
             entries[role] = entry
             summary["receipts"] += 1
+            # FI-017: cameraView is the test identity of the observation condition, not a product value.
+            observed_view = entry.get("cameraView")
+            summary["cameraView"] = expected_camera_view
+            if observed_view != expected_camera_view:
+                problems.append("INVALID(camera-view-mismatch) role=%s cameraView=%s expected=%s"
+                                % (role, observed_view, expected_camera_view))
             print("PILOT cycle=%s role=%s " % (cycle, role)
                   + "room=%s guid=%s name=%s pinnedGuid=%s pinned=%s audited=%s fingerprintEqual=%s placedBossCount=%s armWrites=%s "
                     % (entry.get("pinnedName"), entry.get("pinnedGuid"), entry.get("pinnedName"),
@@ -407,9 +413,11 @@ def pilot_report(root, cycles, summary):
     summary["problems"] = problems
     summary["status"] = "PILOT_ROOM_ENTRY" if len(entries) == 2 and not problems else "INVALID(pilot-receipts)"
     summary["mode"] = "pilot-room-entry"
+    summary["status"] = "INVALID(camera-view-mismatch)" if any(
+        problem.startswith("INVALID(camera-view-mismatch)") for problem in problems) else summary["status"]
     return summary, rows, problems, 0 if summary["status"] == "PILOT_ROOM_ENTRY" else 2
 
-def classify(root):
+def classify(root, expected_camera_view="room"):
     cycles = sorted(glob.glob(os.path.join(root, "cycle-*")))
     summary = {"schema": 1, "issue": ISSUE, "testId": CASE,
                "nativeOut": root, "cycles": 0, "receipts": 0, "checks": 0,
@@ -431,7 +439,7 @@ def classify(root):
                 continue
             if probe_receipt.get("roomEntry"):
                 # Pilot (#91): the real boss-room entry receipt has no frame/group contract.
-                return pilot_report(root, cycles, summary)
+                return pilot_report(root, cycles, summary, expected_camera_view)
     for cycle_dir in cycles:
         cycle_name = os.path.basename(cycle_dir)
         cycle = int(cycle_name[len("cycle-"):]) if cycle_name[len("cycle-"):].isdigit() else 0
@@ -665,12 +673,13 @@ def main(argv):
     parser.add_argument("--csv", default=None)
     parser.add_argument("--json", default=None)
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--expected-camera-view", default="room")
     args = parser.parse_args(argv)
     if args.self_test:
         return self_test()
     if not args.native_out:
         parser.error("native_out is required unless --self-test")
-    summary, rows, problems, code = classify(os.path.abspath(args.native_out))
+    summary, rows, problems, code = classify(os.path.abspath(args.native_out), args.expected_camera_view)
     write_outputs(args, summary, rows, problems)
     return code
 
