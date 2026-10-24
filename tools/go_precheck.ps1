@@ -15,6 +15,8 @@ param(
   [string]$CandidateSha,
   [string[]]$Flags = @('LaunchGame','UserAuthorizedLive','SaveProtectionWaived'),
   [string]$Wrapper,
+  [string[]]$Argv = @(),
+  [string]$ArgvPreviewFile,
   [string]$CaseScope,
   [int]$SuiteParts = 0,
   [string]$AnalysisDir,
@@ -54,7 +56,36 @@ $info.out = $Out
 
 if ($Wrapper) {
   if (-not (Test-Path -LiteralPath $Wrapper -PathType Leaf)) { Add-Fail 'wrapper' "not-found=$Wrapper" }
-  else { $info.wrapperSha256 = (Get-FileHash -LiteralPath $Wrapper -Algorithm SHA256).Hash }
+  else {
+    $info.wrapperSha256 = (Get-FileHash -LiteralPath $Wrapper -Algorithm SHA256).Hash
+    # static check: every argv parameter named in the GO must exist in the wrapper's param() block
+    if ($Argv.Count -gt 0) {
+      $tokens = $null; $errors = $null
+      $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $Wrapper).Path, [ref]$tokens, [ref]$errors)
+      $names = @()
+      foreach ($prm in $ast.ParamBlock.Parameters) { $names += ($prm.Name.VariablePath.UserPath) }
+      $info.wrapperParams = ($names -join ',')
+      $used = @($Argv | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().TrimStart('-') } | Where-Object { $_ })
+      $info.argvUsed = ($used -join ',')
+      foreach ($a in $used) {
+        if ($names -notcontains $a) { Add-Fail 'argv-param' "wrapper has no parameter -$a (params: $($names -join ','))" }
+      }
+    }
+  }
+}
+
+# argv mode exclusivity: a probe launch must carry exactly one scenario mode
+if ($ArgvPreviewFile) {
+  if (-not (Test-Path -LiteralPath $ArgvPreviewFile -PathType Leaf)) { Add-Fail 'argv-preview' "not-found=$ArgvPreviewFile" }
+  else {
+    $pv = Get-Content -LiteralPath $ArgvPreviewFile -Raw
+    $hasRoom = $pv -match 'etgm-boss-room-entry'
+    $hasProg = $pv -match 'etgm-floor-progression'
+    $info.argvMode = "bossRoomEntry=$hasRoom floorProgression=$hasProg"
+    if ($hasRoom -and $hasProg) { Add-Fail 'argv-mode-conflict' 'etgm-boss-room-entry and etgm-floor-progression are both present' }
+    if (-not ($hasRoom -or $hasProg)) { Add-Fail 'argv-mode' 'no scenario mode found in argv preview' }
+    if ($Argv -contains 'BossRoomEntry' -and -not $hasRoom) { Add-Fail 'argv-mode' '-BossRoomEntry declared but argv preview has no etgm-boss-room-entry' }
+  }
 }
 
 if ($SuiteParts -gt 0) {
