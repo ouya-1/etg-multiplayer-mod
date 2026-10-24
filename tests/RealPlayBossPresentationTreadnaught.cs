@@ -45,6 +45,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using EtgMultiplayer;
 using System.IO;
 using System.Reflection;
 using Dungeonator;
@@ -171,6 +172,9 @@ public sealed partial class RealPlayProbe
         public int replicaGuyFirstSpriteId = -1, replicaGuyLastSpriteId = -1;
         public float replicaTurretTravel;
         public bool replicaHatchOpenSeen, replicaGuyFireSeen;
+        public int replicaDeathFrame = -1;
+        public int deathShowLogLines;
+        public string deathShowLogLast = "-";
         public readonly List<string> replicaPartPaths = new List<string>();
         public readonly List<Dictionary<string, object>> replicaPoseRows = new List<Dictionary<string, object>>();
         public readonly List<Dictionary<string, object>> replicaExhaustRows = new List<Dictionary<string, object>>();
@@ -226,6 +230,14 @@ public sealed partial class RealPlayProbe
     private int bossPresentationTreadnaughtCandidatesWithoutGuyOrHatch;
     private int bossPresentationTreadnaughtRejectRowsDropped;
     private readonly List<string> bossPresentationTreadnaughtScan = new List<string>();
+    // #88: the product's own witness line. EtgMultiplayerBossDeath.cs:115 increments the private
+    // bossDeathShows counter and then logs "boss death show started via ..."; on both peers that log line
+    // is the direct proof the show started (the counter itself read back as 0 even on the host).
+    private static BossPresentationTreadnaughtCycleState bossPresentationTreadnaughtActiveState;
+    private static bool bossPresentationTreadnaughtWitnessArmed;
+    private static int bossPresentationTreadnaughtDeathShowLogTotal;
+    private static string bossPresentationTreadnaughtDeathShowLogLastLine = "-";
+    private static readonly List<string> bossPresentationTreadnaughtDeathShowLogLines = new List<string>();
     private RoomHandler bossPresentationTreadnaughtRoom;
     private PlayerController bossPresentationTreadnaughtPlayer;
     private Vector2 bossPresentationTreadnaughtBossPoint;
@@ -347,7 +359,10 @@ public sealed partial class RealPlayProbe
             observation.Patch(spawnVfx4, postfix: new HarmonyMethod(typeof(RealPlayProbe), "BossPresentationTreadnaughtSpawnVfx4Postfix"));
             observation.Patch(spawnDebris3, postfix: new HarmonyMethod(typeof(RealPlayProbe), "BossPresentationTreadnaughtSpawnDebrisPostfix"));
             observation.Patch(launcher, prefix: new HarmonyMethod(typeof(RealPlayProbe), "BossPresentationTreadnaughtLauncherPrefix"));
-            Log("TREADNAUGHT-PRESENTATION spawn hooks installed");
+            MethodInfo logBoth = AccessTools.Method(typeof(EtgMultiplayerPlugin), "LogBoth");
+            if (logBoth != null)
+                observation.Patch(logBoth, prefix: new HarmonyMethod(typeof(RealPlayProbe), "BossPresentationTreadnaughtLogBothPrefix"));
+            Log("TREADNAUGHT-PRESENTATION spawn hooks installed logBoth=" + (logBoth != null));
         }
         catch (Exception error)
         {
@@ -355,6 +370,25 @@ public sealed partial class RealPlayProbe
             bossPresentationTreadnaughtStatus = "FAIL_HARNESS";
             bossPresentationTreadnaughtProblem = "spawn hook installation threw: " + error;
             Log("TREADNAUGHT-PRESENTATION hook failed: " + error);
+        }
+    }
+
+    // The product logs its own witness line right after bossDeathShows++ (src/EtgMultiplayerBossDeath.cs:115-117).
+    // Reading the private counter back is not reliable on either peer, so the log line is the evidence and the
+    // counter is kept only as a secondary reading.
+    public static void BossPresentationTreadnaughtLogBothPrefix(string msg)
+    {
+        if (!bossPresentationTreadnaughtWitnessArmed || string.IsNullOrEmpty(msg)) return;
+        if (msg.IndexOf("boss death show started via ", StringComparison.Ordinal) < 0) return;
+        bossPresentationTreadnaughtDeathShowLogTotal++;
+        bossPresentationTreadnaughtDeathShowLogLastLine = msg;
+        if (bossPresentationTreadnaughtDeathShowLogLines.Count < 16)
+            bossPresentationTreadnaughtDeathShowLogLines.Add(msg);
+        BossPresentationTreadnaughtCycleState state = bossPresentationTreadnaughtActiveState;
+        if (state != null)
+        {
+            state.deathShowLogLines++;
+            state.deathShowLogLast = msg;
         }
     }
 
@@ -765,6 +799,11 @@ public sealed partial class RealPlayProbe
         state.replicaFirstFrame = -1;
         state.replicaLastFrame = -1;
         state.deathShowStartsAtBegin = Field<long>("bossDeathShows");
+        state.deathShowLogLines = 0;
+        state.deathShowLogLast = "-";
+        state.replicaDeathFrame = -1;
+        bossPresentationTreadnaughtActiveState = state;
+        bossPresentationTreadnaughtWitnessArmed = true;
         bossPresentationTreadnaughtReplica = null;
         bossPresentationTreadnaughtReplicaState = null;
         bossPresentationTreadnaughtReplicaController = null;

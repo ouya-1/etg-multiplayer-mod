@@ -137,3 +137,22 @@ runner 直跑（本票**不用 wrapper**：实例记录 `native_entry.wrapper = 
 - 收据布局：`<out>/A/projectile-instance.json` 与 `<out>/B/projectile-instance.json`（直跑布局；
   wrapper 布局 `<out>/native/A|B/...` 也兼容）。
 - lane 只读收据并跑 `tests/analyze_treadnaught.py <out>` 复算，不接触游戏进程与 out 目录写入。
+
+## 9. 死亡回放见证与 pop-hatch 入口（2026-10-24 收窗复盘）
+
+- **死亡回放见证**：产品在 `src/EtgMultiplayerBossDeath.cs:115-117` 先 `bossDeathShows++`，紧接着
+  `LogBoth("boss death show started via " + controller.GetType().Name + "." + method.Name)`。
+  本批 B 侧 `player.log:2108` 出现该行（客机自己启动了死亡秀），A 侧 0 条（正确）。但把私有的
+  `bossDeathShows` 字段回读出来，在**主机上也是 0** ⇒ 该计数器不能当见证。驱动已改为捕获该日志行：
+  `deathShowWitness.logTotal/logLines/logLast`（全局）+ 每 cycle `replica.deathShowLogLines`；
+  analyzer 的 `death-replay` 接受「日志行或计数器」作为见证，仍要求 B 的 death spawns/bigExplosions > 0。
+- **四项死亡计数两端逐个相等**（本批复核）：`explosionSpawns 25/25`、`bigExplosionSpawns 6/6`、
+  `debrisSpawns 10/10`、`launcherCalls 1/1`；B `deathShowStarts` 旧读数 0 属空见证。
+- **B 死亡帧**：旧收据 `replica.deathFrame=-1`；现在 replica 在 death stage 消失时记 `replicaDeathFrame`，
+  并入 `replica.deathFrame` 字段（仍保留 `deathShowStarts` 作次要读数）。
+- **pop-hatch 入口**：PopHatchCR 只能由 guy 动画回调命中 `guy_in_gun`/`guy_fire*` 触发，即需要**真实主炮开火**。
+  本窗 `drive=pumped` 没有产生主炮 shot/latch，记 `UNCOVERED(fixture:pop-hatch-not-driven)`（写进
+  `unobservedItems` 与 `uncoveredItems`，状态 INCOMPLETE）——因此 CR-5 的写读回环门在本窗**未被验证、
+  也不等于被证伪**；下一窗要么让 speculator 自然开火，要么在泵驱动里补记 shot 事件后再判。
+- **patchHash 口径（与团队 canonical 对齐）**：`git diff --binary <base>..HEAD -- src tests`（**docs 不进 hash**；
+  docs 仍写进本 lane 的允许写路径）。此前的 `a480a1c` 用了 `-- src tests docs`，下一批按 canonical 重算后再送签。

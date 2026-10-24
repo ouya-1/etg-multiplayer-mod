@@ -159,11 +159,14 @@ def cross_end(a_cycle, b_cycle, rows, problems):
             % (a_cycle.get("turretTravel"), a_cycle.get("turretSpriteIdChanges"),
                children.get("turretChanges"), children.get("turretTravel")))
     if (death.get("explosionSpawns") or 0) > 0:
-        ok = ((replica.get("deathShowStarts") or 0) > 0 and
-              ((replica.get("deathExplosions") or 0) > 0 or (replica.get("deathBigExplosions") or 0) > 0))
+        # The private bossDeathShows counter reads back as 0 even on the host, so the product's own witness
+        # line ("boss death show started via ...", src/EtgMultiplayerBossDeath.cs:115-117) is accepted as the
+        # primary proof that the client started the show; the counter stays a secondary reading.
+        witness = (replica.get("deathShowStarts") or 0) > 0 or (replica.get("deathShowLogLines") or 0) > 0
+        ok = witness and ((replica.get("deathExplosions") or 0) > 0 or (replica.get("deathBigExplosions") or 0) > 0)
         row("death-replay", ok,
-            "A explosions=%r B deathShows=%r explosions=%r bigExplosions=%r"
-            % (death.get("explosionSpawns"), replica.get("deathShowStarts"),
+            "A explosions=%r B deathShows=%r deathShowLogLines=%r explosions=%r bigExplosions=%r"
+            % (death.get("explosionSpawns"), replica.get("deathShowStarts"), replica.get("deathShowLogLines"),
                replica.get("deathExplosions"), replica.get("deathBigExplosions")))
 
 

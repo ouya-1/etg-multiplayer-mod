@@ -273,7 +273,10 @@ public sealed partial class RealPlayProbe
         if (replica == null)
         {
             if (state.replicaSeen && string.Equals(state.stage, "death", StringComparison.Ordinal))
+            {
                 state.replicaRetired = true;
+                if (state.replicaDeathFrame < 0) state.replicaDeathFrame = Time.frameCount;
+            }
             return;
         }
         if (!state.replicaSeen)
@@ -746,13 +749,19 @@ public sealed partial class RealPlayProbe
                 state.exhausts.Count >= 1,
                 "systems=" + state.exhausts.Count + " on=" + state.replicaExhaustOnFrames + " off=" + state.replicaExhaustOffFrames,
                 "the client's own replica ParticleSystems were observed (their state is published, not assumed synced)");
+            // The private bossDeathShows counter reads back as 0 even on the host, so the product's own
+            // witness line ("boss death show started via ...", EtgMultiplayerBossDeath.cs:115-117) is the
+            // primary evidence; the counter is kept only as a secondary reading.
             BossPresentationTreadnaughtCheck(state, "peersSync", "replica-death",
-                state.replicaDeathShowStarts > 0 && (state.explosionSpawns > 0 || state.bigExplosionSpawns > 0)
+                (state.replicaDeathShowStarts > 0 || state.deathShowLogLines > 0)
+                && (state.explosionSpawns > 0 || state.bigExplosionSpawns > 0)
                 && state.replicaRetired,
-                "deathShows=" + state.replicaDeathShowStarts + " explosions=" + state.explosionSpawns
+                "deathShows=" + state.replicaDeathShowStarts + " deathShowLogLines=" + state.deathShowLogLines
+                + " explosions=" + state.explosionSpawns
                 + " bigExplosions=" + state.bigExplosionSpawns + " debris=" + state.debrisSpawns
-                + " launcherDebris=" + state.launcherDebrisSpawns + " retired=" + state.replicaRetired,
-                "the client replayed the manual death show and retired the replica");
+                + " launcherDebris=" + state.launcherDebrisSpawns + " retired=" + state.replicaRetired
+                + " deathFrame=" + state.replicaDeathFrame,
+                "the client replayed the manual death show (witness log line or counter) and retired the replica");
         }
         float p95 = ProjectileCasePercentile(bossPresentationTreadnaughtFrameDeltas, .95f) * 1000f;
         BossPresentationTreadnaughtCheck(state, "performance", "frames",
@@ -842,6 +851,8 @@ public sealed partial class RealPlayProbe
             "firstFrame", state.replicaFirstFrame, "lastFrame", state.replicaLastFrame,
             "samples", state.replicaSamples, "onScreen", state.replicaOnScreen, "retired", state.replicaRetired,
             "deathShowStarts", state.replicaDeathShowStarts,
+            "deathShowLogLines", state.deathShowLogLines, "deathShowLogLast", state.deathShowLogLast,
+            "deathFrame", state.replicaDeathFrame,
             "deathExplosions", state.explosionSpawns, "deathBigExplosions", state.bigExplosionSpawns,
             "deathDebris", state.debrisSpawns, "deathLauncherDebris", state.launcherDebrisSpawns,
             "exhaustOnFrames", state.replicaExhaustOnFrames, "exhaustOffFrames", state.replicaExhaustOffFrames,
@@ -893,6 +904,7 @@ public sealed partial class RealPlayProbe
 
     private void BossPresentationTreadnaughtFinish()
     {
+        bossPresentationTreadnaughtWitnessArmed = false;
         bool anyUnobserved = false, anyProductFailed = false;
         for (int i = 0; i < bossPresentationTreadnaughtCycles.Count; i++)
         {
@@ -934,6 +946,12 @@ public sealed partial class RealPlayProbe
                 if (ms > 50f) over50++;
                 if (ms > 100f) over100++;
             }
+            Dictionary<string, object> deathShowWitness = ChancebulonObject(
+                "logTotal", bossPresentationTreadnaughtDeathShowLogTotal,
+                "logLast", bossPresentationTreadnaughtDeathShowLogLastLine,
+                "logLines", new List<string>(bossPresentationTreadnaughtDeathShowLogLines),
+                "counterReading", Field<long>("bossDeathShows"),
+                "witnessNote", "primary witness is the product log line 'boss death show started via ...' right after bossDeathShows++ (src/EtgMultiplayerBossDeath.cs:115-117); the private counter reads back as 0 even on the host");
             Dictionary<string, object> binding = ChancebulonObject("enemyGuid", bossPresentationTreadnaughtEnemyGuid,
                 "entry", bossPresentationTreadnaughtEntry, "prefab", bossPresentationTreadnaughtPrefabName,
                 "discovery", bossPresentationTreadnaughtDiscoverySource,
@@ -1029,7 +1047,7 @@ public sealed partial class RealPlayProbe
                 "cycleCountDefinition", "cycleWrites = cycle objects serialized into this receipt; cycleReads = entries in the persisted cycles[] list after parsing the written file back",
                 "fieldReadsDefinition", "fieldWrites = top-level receipt fields at write time; fieldReads = top-level fields parsed back from the persisted file",
                 "status", bossPresentationTreadnaughtStatus, "problem", bossPresentationTreadnaughtProblem,
-                "binding", binding, "cycles", bossPresentationTreadnaughtCycles,
+                "binding", binding, "deathShowWitness", deathShowWitness, "cycles", bossPresentationTreadnaughtCycles,
                 "checks", checks, "conclusions", groups, "performance", performance,
                 "unobservedItems", unobservedAll,
                 "uncoveredItems", uncovered,
