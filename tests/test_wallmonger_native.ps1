@@ -126,7 +126,7 @@ if ($ValidateOnly) {
         fullrunAssertBypassed = [bool]($driverText.Contains('fullrunAssertBypassed'))
         targetFloor = $TargetFloor; targetFloorArg = [bool]($driverText.Contains('-etgm-boss-room-entry-target-floor'))
         skippedNotTargetFloor = [bool]($driverText.Contains('not-target-floor'))
-        cameraView = $CameraView; bossRoomHint = $BossRoomHint; pilotMode = $(if ($NoArm) { 'baseline' } else { $PilotMode }); passiveBaseline = [bool]$NoArm; resolveBasisTiers = [bool]($helperText.Contains('placed-guid') -and $helperText.Contains('name+subtype') -and $driverText.Contains('room-not-resolvable')); roomPlanSourcePeer = [bool]($driverText.Contains('"peer"'));
+        cameraView = $CameraView; bossRoomHint = $BossRoomHint; pilotMode = $(if ($NoArm) { 'baseline' } else { $PilotMode }); passiveBaseline = [bool]$NoArm; transportNone = [bool]($driverText.Contains('transport = "none"')); transportDescend = [bool]($driverText.Contains('descend:warp-elevator')); transportInvalidGuard = [bool]($driverText.Contains('transport-not-native')); transportProof = 'static-literal-scan'; resolveBasisTiers = [bool]($helperText.Contains('placed-guid') -and $helperText.Contains('name+subtype') -and $driverText.Contains('room-not-resolvable')); roomPlanSourcePeer = [bool]($driverText.Contains('"peer"'));
         bossRoomEntry = $BossRoomEntry; startFloor = $StartFloor; outCreated = 'no'; argvPreview = $argvPreview; pilotLayout = $pilotLayout; modeConflict = [bool]($argvPreview -contains '-etgm-floor-progression' -and -not $BossRoomEntry); dualModeAllowed = [bool]($BossRoomEntry -and ($argvPreview -contains '-etgm-floor-progression')); authorizationDelegated = $true
         authorizationFlags = [ordered]@{ LaunchGame = $true; UserAuthorizedLive = $true; SaveProtectionWaived = $true }
         registration = $registrationChecks; registrationFailed = @($registrationFailed)
@@ -158,7 +158,43 @@ if (-not (Test-Path -LiteralPath $ProductPath -PathType Leaf)) { throw 'Candidat
 if ([IO.Path]::GetFileName($ProductPath) -cne 'EtgMultiplayerMod.dll') {
     throw 'The runner admits only the basename EtgMultiplayerMod.dll (pre-launch check).'
 }
+# FIX9 transport tiers: static self-proof (literal scan of the driver source; NOT a behavioural test).
+# A behavioural proof needs a real descend, which only a window can produce, so the receipt says
+# "static" whenever this gate is the evidence.
+function Test-BossRoomTransportTiers {
+    $driver = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'RealPlayBossPresentationWallmongerRoom.cs') -Raw
+    return [ordered]@{
+        transportNone = [bool]($driver.Contains('transport = "none"'))
+        transportDescend = [bool]($driver.Contains('descend:warp-elevator'))
+        transportInvalidGuard = [bool]($driver.Contains('transport-not-native'))
+        basis = 'static-literal-scan'
+    }
+}
+$transportTiers = Test-BossRoomTransportTiers
+# FIX9 transport tiers: static self-proof (literal scan of driver source; NOT behavioural).
+function Test-BossRoomTransportTiers {
+    $driver = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'RealPlayBossPresentationWallmongerRoom.cs') -Raw
+    return [ordered]@{
+        transportNone = [bool]($driver.Contains('transport = "none"'))
+        transportDescend = [bool]($driver.Contains('descend:warp-elevator'))
+        transportInvalidGuard = [bool]($driver.Contains('transport-not-native'))
+        basis = 'static-literal-scan'
+    }
+}
+$transportTiers = Test-BossRoomTransportTiers
 $productSha = (Get-FileHash -LiteralPath $ProductPath).Hash
+# FIX9 transport tiers: static self-proof (literal scan of the driver source; NOT behavioural).
+# A behavioural proof needs a real descend, which only a window can produce; the receipt says so.
+function Test-BossRoomTransportTiers {
+    $driver = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'RealPlayBossPresentationWallmongerRoom.cs') -Raw
+    return [ordered]@{
+        transportNone = [bool]($driver.Contains('transport = "none"'))
+        transportDescend = [bool]($driver.Contains('descend:warp-elevator'))
+        transportInvalidGuard = [bool]($driver.Contains('transport-not-native'))
+        basis = 'static-literal-scan'
+    }
+}
+$transportTiers = Test-BossRoomTransportTiers
 $outRoot = [IO.Path]::GetFullPath($Out)
 $buildRoot = [IO.Path]::GetFullPath((Join-Path $project 'build'))
 if (-not $outRoot.StartsWith($buildRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
