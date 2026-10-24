@@ -9,7 +9,7 @@
 | 基线状态 | main 含 #84 的 20 个 src WIP（用户授权合入，**#84 未验收、票仍 open**）与 #82 的 `src/EtgMultiplayerBeholsterChildren.cs`（BUILD-OK） |
 | 上游 | sisyphus（计划/签章/合入协调），minos（tests 签章），prometheus（原生执行，独占窗口） |
 | 本 lane 边界 | 定位 + 计划 → 产品实现 + 离线测试 + 合规夹具规划；不部署、不启动游戏、不跑原生、不合并、不改票面、不联系他人 |
-| 状态行 | `L92 | 候选待签章(pin 夹具 + N1–N5 绑定) | patchHash8 efa5bb0e / 35,990 B / src+tests 6 文件(+1 docs) | 需要:minos 签章 | epoch_ack:23 | 阻塞:无（报后冻结）` |
+| 状态行 | `L92 | 观察器离线自证已交，候选待签章 | patchHash8 29ddb63b / 30,306 B / src+tests 3 文件(+1 docs) | 需要:minos 签章 | epoch_ack:24 | 阻塞:无（报后冻结）` |
 
 > **基线声明（随证据保留）**：本计划基线含未验收的 #84 WIP（票仍 open）。若 #84 被判失败/回退，本计划中引用 `src/EtgMultiplayerBosses.cs`/`src/EtgMultiplayerMod.cs` 现状的行号需按当时 main 重新核对；产品改动只依赖 Dragun 原生组件与既有 0x70/0xAD/0xBB/0xAF 通道，不依赖 #84 的 Meduzi 专用分支。
 >
@@ -558,4 +558,58 @@ new_fixture.ps1 -BossSlug dragun -Issue 92 -BossGuid 465da2bb086a4a88a803f79fe3a
 
 ---
 
+### 9.12 观察器离线自证（Lead 新硬规则：开窗前必须交）
+
+**观察器实现位置（文件:行号）**：
+
+| 组件 | 位置 | 职责 |
+| --- | --- | --- |
+| 采样（host） | `tests/fixtures/boss-presentation-dragun-room/RealPlayBossPresentationDragun.cs:110` `SampleDragunHost` | 读 `DraGunController.IsNearDeath/IsTransitioning`、三个 dummy 的 clip/spriteId、身体材质 `_CrackAmount`/`_CharAmount`、`Pixelator.fade`、`RenderSettings.ambientLight`、hp、0xAF/桥接标志 |
+| 采样（client） | 同上 `:211` `SampleDragunClient` | 读复制体 `tk2dBaseSprite` renderer、0xAD child view 的 `IntroDummy/TransitionDummy` `spriteId`、replica 裂纹、fade/ambient |
+| 归纳（纯函数，无 Unity 依赖） | `tests/RealPlayBossPresentationDragun.cs:1992-2141`（`DragunObservationSummary`；`Build` 在 `:2065`） | 把快照映射成 N1–N5 与状态串，是**唯一字段组装点**；driver `:319` 调用 |
+| 接线 | driver `:263` `SummarizeDragunObservation` | 组装 `Host/Client/Inputs` → `Build` → 写 `BossPresentationFixtureObservation` |
+
+**每个字段的判据条件**：
+
+| 字段 | 相位存在判据 | 数值来源 | 缺失表现 |
+| --- | --- | --- | --- |
+| N1 入场 | `IntroSeen` 或 `hostBodyOffFrames>0` 或 `clientIntroFrames>0` | intro clip/dummyId、bodyOff 帧、client phase/introSprite 计数 | 相位不存在 → `unobserved(phase-absent)` |
+| N2 普通形态 | `hostBodyOn>=0` 或 `CrackMax` 非 NaN | body clip、bodyOn 帧、`_CrackAmount`/`_CharAmount`、client bodyOn/replica 裂纹 | 输入缺失 → `unobserved(input-missing:crack/char/…)` |
+| N3 濒死/心脏 | `NearDeathSeen` 或 `transitionFrames>0` 或 `clientNearDeath` | nearDeath/transition 帧、transition clip/dummyId、`whiteFlashMin`、ambient 首/峰、client 对应值 | 相位不存在 → `phase-absent`；fade/ambient NaN → `input-missing:fade/ambient` |
+| N4 裂纹死亡 | `Dead` 或 `DeathView` | death clip/dummyId、crackMax、`deathFadeMin`、deathView、bridgeTerminal、hp 首末 | 同上 |
+| N5 退役/复原 | `hostRetired` 或 `clientRetired` | ambient 复原 delta、samples、退役标志 | 相位不存在 → `phase-absent`；ambient NaN → `input-missing:ambient` |
+
+**离线自检门**：`tests/test_dragun_observation_summary.ps1`（纯 csc、无 Unity 引用、不启动游戏）。它按标记抽取 `DragunObservationSummary` **同一段源码字节**编译，再用合成快照驱动 4 组场景 + 1 组词表守卫。
+
+**原始输出（2026-10-25 实测）**：
+
+```
+DRAGUN-SUMMARY-SELFCHECK finished checks=41 failures=0 failed=[]
+DRAGUN-OBSERVATION-GATE-CHECKS checked=41 failed=[] nativeUnityExecution=False
+DRAGUN-SUMMARY-S1 intro seen=1 startFrame=10 endFrame=40 hostIntroClip=intro hostIntroDummyId=301 hostBodyOffFrames=30 clientPhases=3 clientIntroSprites=4 clientIntroFrames=24 clientIntroDummyId=401
+DRAGUN-SUMMARY-S1 nearDeathFrames=40 transitionFrames=12 transitionClip=roar transitionDummyId=302 whiteFlashMin=0.01 ambientFirst=0.45 ambientMax=0.92 …
+DRAGUN-SUMMARY-S4 hostDead=1 deathClip=death deathDummyId=303 crackMax=unobserved(input-missing:crack) deathFadeMin=0.02 deathView=1 bridgeTerminal=1 hpFirst=1200.0 hpLast=0.0 clientRetired=1
+DRAGUN-SUMMARY-STATUS full=INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment) negative=INCOMPLETE(input-missing)
+DRAGUN-SUMMARY-SELFCHECK PASS nativeUnityExecution=False
+```
+
+- **S1**（全相位合成帧）：`N1..N5` 全部真实数值；`Numeric()` 断言每行含数字且不含 `unobserved(`。
+- **S2**（只有入场）：`N1` 有数值，`N3/N4/N5` 恰为 `unobserved(phase-absent)`——区分「相位没发生」与「没实现」。
+- **S3**（只有濒死）：`N3` 有数值，`N4/N5` 为 `phase-absent`。
+- **S4 负控**：把死亡相位的 `CrackMax` 破坏成 `NaN` ⇒ 状态 `INCOMPLETE(input-missing)`，`N2/N4` 出现 `unobserved(input-missing:crack)`，并断言**不得**出现 `crackMax=0`（不静默 0、不崩）。
+- **S5 词表守卫**：任何状态出现 `not-implemented` 即失败（本票禁止该标记）。
+
+- 观察器已无桩路径：`status` 只可能 `INCOMPLETE(native-readings-recorded; …)` 或 `INCOMPLETE(input-missing)`，**无 PASS 分支、无 not-implemented 分支**。
+
+**本轮 gate 复跑（gate worktree @`fdc91e7`，`build/` 预建）**：`BUILD-OK NOT-DEPLOYED`、error CS=0、warning CS=72；产品 DLL **4,468,736 B** / sha256 `18cc0f76e7331ec8afc5b89e561a6bec90a123de9db315828a3bee50a26e95c0`，构建时刻 `2026-10-25T04:59:00+08:00`；`product-compile.rsp` **48,550 B** / sha256 `93f43afba80d2524367868fbb326bd84661e897e16649885188977967aa5b782` / 354 个 `.cs`；`-CompileOnly`（含 driver + pin 夹具 + `-RoutePlan`）= `COMPILE_ONLY_SOURCES=133`、`COMPILE_ONLY_FIXTURE_INCLUDED=True`、`cscExit=0`（输出 5,324,288 B）。
+
+### 9.13 资产表对齐（epoch 24，`boss-asset-table-20261025.md`）
+
+- 表文件：`docs/current/boss-asset-table-20261025.md`，125 行 / 27,252 B / sha256 `b6610624c16f3c1bc53cd46caeab141702ad2e925500f3e0e589ef60b366617e`（与 sisyphus 给的口径一致）。
+- 本票在表内行：**`:63`（`#92`，High Dragun / `DraGun`）** —— `层=5`、`tileset=FORGEGEON`、`bossGuid=465da2bb086a4a88a803f79fe3a27677`、`房名=DraGunRoom01`、`verified`。
+- 夹具与表逐项对齐：`targetFloor=5` ✔、`bossGuid=465da2bb086a4a88a803f79fe3a27677` ✔、`expectedRoom.name=DraGunRoom01` ✔。
+- **tileset 说明（不猜、不自造字段）**：main 生成器无 tileset 参数（`grep -n Tileset tests/fixtures/boss-presentation-template/new_fixture.ps1` = **0 命中**），故 route 仅用 `floor=5` 表达，`FORGEGEON` 由 pin 的原生层→tileset 链解析；本 PREREG 记录表值作为判据来源，但不注入路由字段。
+- 无 `UNVERIFIED` 行涉及本票（`:63` 为 verified）。
+
+---
 `rebaselined:a6b820f→de8a41c→89bf7d2→a081604→ae8ab8a→69bcc85→32ed5e5, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation closed, §9.8 minos text fixes, §9.9 fixture, §9.10 main-runner precheck + N1-N5 bindings, §9.11 pin + final precheck)`
