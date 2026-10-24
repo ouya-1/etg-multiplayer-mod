@@ -149,6 +149,41 @@
    - 缺 ①②③ 任一 ⇒ 该窗口 **`INCOMPLETE`**，不得 PASS，也**不得**改判成 `UNCOVERED(product-gap:client-boss-intro-gull-only)`（本票素材存在）。
 4. **与 atlas 的「Gull-only 泛化」产品票的关系**：那是为 A 类票（如 #82/#85/#86）补通用素材；本票实现独立、不依赖泛化、
    也不因泛化落地而回退。若泛化改动 `src/EtgMultiplayerBosses.cs` 的 Gull 分支（`:199/:223-232/:599`），本票必须重跑 `-CompileOnly` 并在窗口里复核上面 ①②③。
+### ④-ter 观察器离线自证（Lead 硬规则 2026-10-25；开窗前置）
+
+**结论：观察器不是桩。** 每个票面字段 N1–N5 都由同一段离线可跑的纯逻辑产出真实数值；空字段只允许是「该相位确实没发生」，
+且必须写成 `unobserved(phase-absent:<原因>)`；模板桩标记（gate 与 analyzer 里以 `not-implemented` 命名）**被两道门显式断言禁止**。
+
+1. **实现位置（Unity 侧 + 纯逻辑侧同一文件）**：`tests/fixtures/boss-presentation-gull-room/RealPlayBossPresentationGatlingGull.cs`
+   - 纯逻辑块（不含任何引擎类型，由门逐行截取编译）：`pure-observer:begin` `:26` … `pure-observer:end`；
+     累加器 `GullRoomAccumulator` `:72`（`Accept` `:97`、`Snapshot` `:143`）、字段文本 `GullRoomText` `:164`、合成器 `GullRoomObservationComposer.Rows` `:195`；
+   - Unity 采样（只读原生组件）：`SampleGullRoomFrame` `:296`（`GatlingGullIntroDoer.m_currentPhase/m_isRunning/m_phaseComplete/numFeathersToSpawn/feathersVFX/feathersDebris/m_animators/gullAnimator/gunObject/m_shadowAnimator`、`GatlingGullOutroDoer.CrowVFX/m_extantCrows`）；
+   - 回填共享结构：`SummarizeGatlingGullRoomObservation` `:341`，`:345-:349` 依次写 `GatlingGullObservation.N1..N5`，`:350` 状态固定 `INCOMPLETE(read-only-sample-only)`，逐字段日志 `:366-370`。
+2. **每字段判据（写进 observation 的内容）**
+
+| 字段 | 判据条件 | 合成最小用例（gate 实跑输出） | 相位缺失时的写法 |
+| --- | --- | --- | --- |
+| N1 入场 | phase 区间 + runFrames + running/ended + feathersExpected + vfx/debris/clip + animator/shadow/gun | `sampled(intro): phases=0..14 runFrames=26 running=1 ended=1 feathersExpected=15 vfx=GullFeathersVFX debris=GullFeatherDebris clip=fly animators=4 animatorEnabled=1 shadowEnabled=1 gunActive=1` | 无任何采样 ⇒ `unobserved(phase-absent:no-samples)` |
+| N2 战斗 | samples + phase 区间 + gun/animator/shadow + `damage=shared-harness`（伤害归共享夹具） | `sampled(combat): samples=33 phases=0..14 gunActive=1 animatorEnabled=1 shadowEnabled=1 damage=shared-harness` | 同上（全字段 no-samples） |
+| N3 转阶段 | phase 区间 + `native=none(...)`（原生 `GatlingGullIntroDoer` 无转阶段，票面 N/A） | `sampled(transition): phases=0..14 native=none(GatlingGullIntroDoer has no phase transition; ticket cell N/A)` | 同上 |
+| N4 死亡 | bossRetired + outroSeen + crowMax | `sampled(death): bossRetired=1 outroSeen=1 crowMax=100` | 未到退休 ⇒ `unobserved(phase-absent:retirement-not-reached)` |
+| N5 退场 | crowMax + crowVfx + outroSeen + bossRetired | `sampled(retirement): crowMax=100 crowVfx=GullCrowVFX outroSeen=1 bossRetired=1` | 无乌鸦读数 ⇒ `unobserved(phase-absent:no-crow-data)` |
+
+3. **负控（全部在离线门内，不静默 0、不崩）**
+   - 采样落在退休之后 ⇒ 累加器 `Problems` 出现 `sample-after-retire`（gate 断言 `problems=1`）；
+   - 首帧就没有 Boss 对象 ⇒ `sample-without-boss` 且 `samples=0`（gate 断言，不记 0 冒充观测）；
+   - 乌鸦/退场输入缺失 ⇒ N5 显式 `unobserved(phase-absent:no-crow-data)`（不是 0、不是通过）；
+   - 合成器任何一行出现桩标记 ⇒ gate `no-not-implemented-marker` 与 analyzer `observation ... is the template stub` 双门同时判红。
+4. **门与原始输出（离线；`pwsh -File tests/fixtures/boss-presentation-gull-room/observation-gate.ps1`，在 gate checkout `72c8ab6` 内跑）**
+   ```
+   OBSERVATION-GATE-CHECKS checked=20 failed=[]
+   OBSERVATION-GATE-PASS checked=12 failed=[]
+   status PASS checks 28 failures []           # 同 checkout 的 route 静态门
+   ```
+5. **分析器侧（防「unobserved 当通过」）**：`tests/analyze_gull_presentation.py` 新增 `check_observation`（`:41` 起）——
+   `roomEntry.observation` 存在时，任一 `Nx` 为空/`unobserved` ⇒ problem（→ INCOMPLETE）；`status` 为 `INCOMPLETE(...)` ⇒ **显式判「sample-only, not a pass」**；
+   出现桩标记 ⇒ problem；自检新增 3 条负控（unobserved / sample-only-status / stub-marker），当前 `SELFTEST-PASS positives=2 negatives=20`。
+
 ### ⑤ 原生豁免：**不豁免**
 
 - 本票的验收对象是"两只真实 peer 上同时看得见/听得见的演出"，只能由原生两 peer 窗口证明；
@@ -625,3 +660,17 @@ Lead 的 7 条 gate 要求原生证据只能来自"自建 `tests/fixtures/boss-p
   **不写 PASS、不触发入场/退场、不直呼 `AIActor.Spawn`、不 warp、不跑楼层推进**（静态门逐条断言）。
 - 待办（未闭合）：原生判定窗（`cameraView=room`：落地震动 + 群鸦退场两图）仍未开；`ExpectedRoomName`
   仍需非判定窗口用收据钉死（`seed-baseline-diverged`/`boss-not-placed` 两个 INVALID 码是停止条件）。
+
+### 10.5 观察器自证这一段（epoch 18 绑定候选 `72c8ab6`，全离线）
+
+| 门 | 命令 | 结果（原始行） |
+| --- | --- | --- |
+| 观察器离线自证 | `pwsh -File tests/fixtures/boss-presentation-gull-room/observation-gate.ps1` | `OBSERVATION-GATE-CHECKS checked=20 failed=[]`；`OBSERVATION-GATE-PASS checked=12 failed=[]` |
+| 合规静态门（route v2） | `pwsh -File tests/fixtures/boss-presentation-gull-room/static-gate.ps1` | `status PASS checks 28 failures []` |
+| 候选编译 | gate worktree（HEAD `72c8ab6`）`build_and_run.ps1 -BuildOnly` | `BUILD_EXIT=0`、`BUILD-OK NOT-DEPLOYED`、0 error CS、72 warning CS、DLL `40adc4a4de0adbf78c390d9706b72ed9a0e1f49dafa7cbf64ba88bfc3913a8c9` / 4,468,736 B、src 354 |
+| CompileOnly 真门 | 同上 checkout，`-BossPresentationFixtureSource tests/fixtures/boss-presentation-gull-room/RealPlayBossPresentationGatlingGull.cs` | `COMPILEONLY_EXIT=0`、`COMPILE_ONLY_SOURCES=133`、`COMPILE_ONLY_FIXTURE_INCLUDED=True`、`compile_errors=0` |
+| 分析器自检 | `python tests/analyze_gull_presentation.py --self-test` | `SELFTEST-PASS positives=2 negatives=20`（新增 3 条 observation 负控） |
+
+- **绑定声明（更新）**：上面所有读数都取自 HEAD `72c8ab6` 的 tests 树；此后若只追加 docs 提交，必须 `git diff 72c8ab6..<HEAD> -- src tests` 为空才继续有效。
+- 该段**没有开窗、没有部署、没有启动游戏**；原生判定窗仍等 sisyphus 的 GO 与候选（用 GO 指定的 DLL，不用本表的离线候选）。
+
