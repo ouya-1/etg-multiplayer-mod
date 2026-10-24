@@ -888,6 +888,8 @@ private int SnapshotBossIntroIdForActor(AIActor actor);                  // -1 =
 ```
 
 - **空值语义**：表不可达（成员缺失 / `Instance` 为空 / 调用抛异常）⇒ 驱动侧 `replicaTable=-1` = **MISSING**；表可达 0 条 ⇒ `replicaTable=0` = **真 0**；表可达但无目标 id ⇒ `found=false` ⇒ `replicaTableHit=0`；条目在但 sprite 已销毁 ⇒ `spriteId=-1 / rendererReadable=false`（sprite/renderer 两位不置，**不升档**）。
+
+- **签名扩展（超出 v1 批准范围，标记 `PENDING-LEAD-ACK`）**：`BossIntroSpriteSnapshot.height` 与 `FillBossIntroSnapshot` 里那一行 `sprite.GetBounds().size.y * 16` 是送签前新增的**第 8 个字段**（v1 批准的是 `found/id/spriteId/rendererReadable/rendererEnabled/phase/phaseTracked`）。理由：`introHeight` 是 §11.11-C 的客机五字段之一，不取它客机身高只能永久 `unobserved(gauge-missing:introHeight)`。取不到时 `-1` + `heightSource=MISSING(introHeight)`，取到时 `heightSource=replicaTable.GetBounds`。**若 Lead 不收**：删 `height` 字段 + 两处赋值，驱动不再读该字段，客机 N1 写 `unobserved(gauge-missing:introHeight)`；最小回退补丁见送签包（**未提交**）。
 - **phase 口径**：值来自既有 `bossIntroPhaseSeen`（值是 wire `frame.phase` 的拷贝，**不是 flags 派生**；只在 `flags&9==9` 的入场期更新、离场即 `Remove`）。无跟踪 ⇒ `phase=-1` + `phaseTracked=false` ⇒ 报告写 `phaseSource=MISSING(phase)`，**禁止用 flags 反推相位**。
 - **每帧零分配**：`SnapshotBossIntroSprite*` / `SnapshotBossIntroGunForActor` / `SnapshotBossIntroIdForActor` / `SnapshotBossIntroCount` 方法体内**不出现** `new int[` / `new List` / `ToArray` / `ToList` / `foreach`（枚举用 `GetEnumerator()` + `while`，Dictionary 枚举器是 struct，不分配）。`SnapshotBossIntroTable()` 是**唯一**允许 `new int[count]` 的方法，调用点仅限 0.25 s 发布/收据（≤1 Hz，理由：ids 数组只在写收据时需要，per-frame 只用 `Count`）。
 
@@ -932,6 +934,8 @@ private int SnapshotBossIntroIdForActor(AIActor actor);                  // -1 =
 | 不可达 | `replicaTable=-1` / `MISSING(...)` / `phaseSource=MISSING(phase)` | 拿不到（不是 0） |
 | 真零 | `replicaTable=0`、`replicaTableHit=0`、`animatorEnabled=0` | 真读到 0 |
 | 有槽位没测到 | `unobserved(gauge-missing:<field>)` | 该字段本轮无读数（客机 doer 未驱动时的五字段一律走这条） |
+
+`MISSING` 只表示**访问器不可达**（成员缺失 / `Instance` 为空 / 调用抛异常），**不**用来表示「表里没有条目」：表存在但 0 条 = **空表 = 真 0**（`replicaTable=0`，落 `doer`）；有表但无目标 id = `replicaTableHit=0`（同样落 `doer`）。非 Gull 的客机若表里没有该 boss 的条目，属于「空表/无命中」，**不得**写成 `MISSING`；`MISSING` 仅在 `-1` 时出现。
 
 **G. `replicaTableFields` 封闭枚举（4 位掩码，固定位序）**
 
