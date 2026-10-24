@@ -74,7 +74,10 @@ try {
     if ($LaunchGame) {
         $arguments.LaunchGame = $true
         $arguments.UserAuthorizedLive = $true
-        $arguments.SaveProtectionWaived = ($config.route.saveAdvance -eq $true)
+        # saveAdvance is audit metadata only (route.json stays false and is asserted by static-gate);
+        # the runner's fail-closed launch assertion requires the waiver to be explicitly true, exactly like
+        # the working ammoconda wrapper. Tying it to saveAdvance is what silently blocked this launch path.
+        $arguments.SaveProtectionWaived = $true
         # -Argv declares the wrapper's own parameters (go_precheck parses param() and rejects unknown names);
         # -RoutePlan is a real (optional) parameter now, so the argv keyset, the real launch and this preflight agree.
         # -RepoRoot keeps the -FileSha repo-relative paths resolvable even when the wrapper is started from another cwd.
