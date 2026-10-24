@@ -221,3 +221,64 @@ C8 实现（`tests/RealPlayBossRoomRestoreFixture.cs`，单独一提交）：
 - 实测待验：gob3e1d 的 `boss-assembly gather role=B …` 行决定 B 端是走 gate 还是 indirect。
 - §10.5 收尾 — C7 离线门：AST `PS_AST_ERRORS=0`（12,307 tokens）；analyzer `--self-test SELFTEST OK contractSchema=1 cases=3 suitePartsMin=3`；`-CompileOnly exit=0 psParseErrors=0`、fixture DLL `A01129FE…` / 90,112 B（源码 fixture `BF206412…`、runner `D828B530…`、analyzer `51C3DE86…`）；DryRun `DRY_RUN_NOT_LAUNCHED / dual-process / repeats=3 / perCasePorts=[19441] / argvByCase[0].caseId=intro-off / etgProcesses=0`。
 
+## 11. 收口（2026-10-24，Lead 判定 `卡住了`；产品验收 `false`）
+
+### 11.1 结论
+
+`#298` 的**产品判据未达成**：3 条判据（Intro 恢复 / 装饰恢复 / 回卷）在 attempt-5 全部 `UNCOVERED`，评级 0；analyzer 33 条仪器违规。按 Lead 收敛规则收口为 **`卡住了`**，不下"通过"结论。
+
+### 11.2 已达成的基础能力（attempt-4 = `window-298-a3-gob3e1d`，实测行）
+
+双进程 + 产品 `bossAssemblies` 集合握手全链走通，`OBSCURED` 零出现、四类 `INVALID(boss-assembly:*)` 零出现：
+
+```
+[Info :Boss Room Restore Fixture] boss room resolved source=category-scan room=GatlingGullRoom02@106,122 rooms=22 category=BOSS
+[Info :Boss Room Restore Fixture] boss-assembly gather role=A plugin=true phase=0;present=0;required=0;token=0;meeting=124.50,115.50;landing=0.00,0.00;room=GatlingGullRoom02@106,122;currentRoom=Gungeon Entrance@100,43
+[Info :Boss Room Restore Fixture] boss-assembly meeting satisfied role=A seconds=0.0 phase=0;present=1;required=2;...
+[Info :Boss Room Restore Fixture] boss-assembly phase2 role=A indirect=false frame=4743 phase=2;present=2;required=2;token=1;landing=124.50,124.50
+[Info :Boss Room Restore Fixture] boss-assembly boarded role=A frame=4743 room=GatlingGullRoom02@106,122 visibility=CURRENT pos=125.25,125.13
+[Info :Boss Room Restore Fixture] boss-room-restore boss room entry satisfied frame=4750 room=GatlingGullRoom02@106,122 visibility=CURRENT pos=125.75,136.13
+[Info :Boss Room Restore Fixture] boss-assembly phase2 role=B indirect=false frame=2955 phase=2;present=2;required=2;token=1;landing=124.50,122.50
+[Info :Boss Room Restore Fixture] boss-assembly boarded role=B frame=2955 room=GatlingGullRoom02@106,122 visibility=CURRENT pos=125.25,123.13
+```
+
+- 形态：`gather`（反射 `EtgMultiplayerPlugin.Instance → GetBossAssembly(room)` 读 `phase/present/required/token/meeting/landing[slot]/room`）→ 两端传送到 `gate.meeting` → `phase==2`（`present=2;required=2;token=1`）→ 产品把各端 board 到自己的 `landing`（A `124.50,124.50` / B `124.50,122.50`）→ `visibility=CURRENT`（不再是 `OBSCURED`）→ 才进 case。
+- 该能力已作为可复用形态写入 `docs/current/fixture-floor-transition-reusable-20261024.md` + FI-012，供 #297/#80/#82 等房间类夹具接入。
+
+### 11.3 attempt-5（`window-298-a3-gob3e1f`，`-Case all`）：范围已对、判据未过
+
+- 范围：3 发射 / 9 cycle，`suites/{intro-off,intro-on,intro-mid}.json` 各 1 份，suite 汇总 `SNAPSHOT_OBSERVED`，9 份 cycle 收据全 `SNAPSHOT_OBSERVED`（`pristineCoverage` 每路径 1）。
+- analyzer `analysis.json`：**33 条违规**，分类计数：`negative-control diff-detects-perturbation` **9/9**、`intro replay unavailable on repeat 1/2` 3×2 路径、`intro-trigger instrument row marked unequal` 若干、`introDoer 'none' recorded without uncovered(intro-unavailable)` 6、`mid path did not record an injection` 3、`path did not record an injection`（intro-on）3 ⇒ 3 判据 `UNCOVERED`、0 评级。
+
+### 11.4 剩余缺陷清单（下批入口，按 prometheus 优先级）
+
+1. **`negative-control diff-detects-perturbation` 9/9 失败**（仪器自检，最高优先）：说明 snapshot diff 对注入扰动不敏感，恢复保真度无法被独立证明。
+2. **intro 重放未发生**（repeat 1/2）：`intro replay unavailable on repeat 1`，重入 boss 房未触发原生 intro，故 Intro 三路径不可比对。
+3. **`introDoer none`**：`FindIntroDoerName()` 未解析到 `GenericIntroDoer`，且未同时写 `uncovered(intro-unavailable)` RFID 令牌。
+4. **`intro-on`/`intro-mid` 未记录 injection**：skip 注入行缺失（`InjectionRow` 未落）。
+5. **日志把 prefab 名与 display name 分开打**：现在 `room=` / `introDoer=` 混用，定位时需要两级映射。
+
+### 11.5 收据身份（本 lane 自算，逐文件 sha256）
+
+| 文件 | attempt-4 `gob3e1d` | attempt-5 `gob3e1f` |
+|---|---|---|
+| `run-result.json` | `f024dd3ff47ab83c6fe5…` | `0b72655086494f359aba…`（全文 sha256 见该文件） |
+| `analysis.json` | `a3b85fde046b611c1534…` | `4cc04f6b393b2e1c7500…` |
+| `A/suite-result.json` | `5d5eb8d92f7c065ed2662a9502bda1b4d94bd7f4135de38833aa60e319da8735` | `245fee3b07db56e2c65fe5bdfef376506c88fe4fdccde3e23db4915ea24f5765` |
+| `suites/intro-off.json` | `5d5eb8d92f7c065ed2662a9502bda1b4d94bd7f4135de38833aa60e319da8735` | `a49b3f151680e147dafbebeeed6e5e08367530112d2cba422eee2c256c21228a` |
+| `suites/intro-on.json` | —（单 case 窗） | `cbb2bf84f64f30ce26d81e2f15c85d61820df4de04b7754d60ce83161856e41e` |
+| `suites/intro-mid.json` | —（单 case 窗） | `245fee3b07db56e2c65fe5bdfef376506c88fe4fdccde3e23db4915ea24f5765` |
+| `launches.json` | `433750bda9e0057010f4770e93aec3ae0592278d2f38d0de293fef5742a76a2d` | `c448c19d89da4776b8f2c47b840702f90dd48ad832725c36293c950da92243d8` |
+
+- Lead 口报的 `attempt-4 988385AA…` / `attempt-5 14110B90…` 在以上两个 out 目录里**没有同名 sha 的文件**（可能是中间产物/别处记录）；票面请引用本表可复核值。
+
+### 11.6 存档与清理
+
+- 两窗均 `save.conclusion=FORMAL_SAVE_UNCHANGED`、`changedCount=0`；`save.beforeManifestSha256`：attempt-4 `5A168A1598DD16F2…`、attempt-5 `1AACEB2824865BBA…`（不同窗的 manifest 自身内容不同，非存档变更）。
+- 新存档基线：`SlotA.save=D7865F76…`、`SlotA.options=EF251FB7…`（按 Lead 口报记录，待 prometheus 复核独立确认）。
+- 清理：两窗 `cleanup=CLEANED`（按角色删除 `BepInEx/`、`save/` 子树）；`logs/`、收据、`analysis.json`、`launches.json`、`formal-save-backup/` 保留为证据：`window-298-a3-gob3e1d` 24 MB、`window-298-a3-gob3e1f` 25 MB（其中 save 备份各 18 MB），保留理由 = 复核 11.2/11.3 原始行与 sha。
+- **收口清理（2026-10-24 10:35，本 lane 执行）**：`build/lane-298-a3` **245 MB → 18 MB**。
+  - 保留：`evidence-298-a3/attempt-4|attempt-5/`（`run-result.json`、`analysis.json`、`criteria-A/B.json`、`launches.json`、`handshake-lines.txt`、`receipt-shas.txt`、attempt-5 另加 `violations.json`）、两窗目录（仅保留 `run-result.json`/`analysis.json`/`launches.json`）、7 份 `receipt-window-*.json` + `receipt-sanity-gob3d5.json`、**最近一份**存档备份 `save-backup-go298gob3e1f-1027`（18 MB，含 manifest）。
+  - 删除：`window-298-a3-gob3e1`/`-gob3e1b`/`-gob3e1c` 三个旧窗；两窗内的 `A/`、`B/`、`logs/`、`inputs/`、`compiled/`、`formal-save-backup/`；6 份旧存档备份及其 manifest；`compile-*` 中间产物；本 lane 一次性探测脚本（`probe-*/collect-*/precheck-*/preopen-*.ps1` 等）。
+  - `local/` 未改动（本轮无需，规则要求时只走 `tools/prune_local.ps1`）。
+

@@ -139,7 +139,19 @@
   5. **等 B 端 `entered <room>`**：client 观测行 `Remote slot <hostSlot> entered <room> (client observation)`（`src/EtgMultiplayerRooms.cs:509,703`）；建议同时收 `FLOOR-FINGERPRINT end=client floor=<n> scene=<scene> layout=<hash>` 证明两端同 floor。
   6. **才进 case**：以上全部满足后才写 baseline 快照/收据。
 - **#298 实测行（gob3e1b，可作为接入对照）**：
+
+
   - A：`LOBBY_EVENT P2 加入` → `LOBBY_EVENT 已发起出发` → `wait foyer departure satisfied after 8.1s … isFoyer=false` → `wait floor ready satisfied after 0.0s` → `wait boss room exit satisfied after 0.0s`。
   - B：`Remote slot 0 entered Boss Foyer (client observation)`、`FLOOR-TRANSITION floor=1 epoch=44992234 wire=a2c89598 target=tt_castle stage=descriptor-accepted terminal=False frame=1356`、`FLOOR-FINGERPRINT end=client floor=1 scene=tt_castle seed=25236 index=1 foyer=1 loading=0 rooms=4 layout=B3415992`。
 - **失败分类**：没出发 = `INVALID(foyer:departure-timeout:…十项诊断…)`；出发了但 B 没进房 = `INVALID(fixture:floor-transition-timeout:party=departure;bEntered=false)`；卡在某 stage = 把最后一条 `FLOOR-TRANSITION … stage=<stage> terminal=False` 原样贴进失败串。所有等待 ≥300s + 每 5s 诊断。
 - 可复用代码与 runner 段：`docs/current/fixture-floor-transition-reusable-20261024.md`（#298-a3 抽取，供 #297-a3 直接粘贴）。
+
+## FI-014 suite 仪器自检必须自证能检出扰动（2026-10-24 lane a3 收口新增）
+
+- 现象（#298 attempt-5 `window-298-a3-gob3e1f`，3 发射 / 9 cycle）：analyzer 33 条违规，其中 `negative-control not passed: diff-detects-perturbation` **9/9 全失败（含 pristine repeat 0）**。
+- 影响：**仪器不过 ⇒ 3 判据无从评级**。本票 3 判据（Intro 恢复 / 装饰恢复 / 回卷）全部 `UNCOVERED`、评级 0 的**直接原因就是这条**，不是产品没做（产品链已实测走通：`boss-assembly boarded … visibility=CURRENT`、`boss room entry satisfied frame=4750`）。
+- 修法方向：人为制造**已知扰动**（改一行装饰坐标 / 删一个 boss phase / 翻一个 reset 前置位），断言 instrument 报 `unequal`；再对未扰动样本断言相等。即"自证灵敏度"，而不是只跑一次负控打印失败。
+- 硬要求：**房间快照 / 回滚这一族（#297、#298）在开真窗口前必须先跑离线负控**（合成收据 + 注入扰动），不许拿真窗口试仪器。
+- 关联：`tests/analyze_boss_restore.py` 的 `--self-test` 已含 `intro-phases-reversed` 等负控并通过，但**真收据上的 `diff-detects-perturbation` 没检出**——说明离线负控与真收据的扰动样本不是同一形态，需要统一。
+- 剩余缺陷（本票收口清单，下批入口）：①`diff-detects-perturbation` 9/9（最高优先）②intro 重放未发生（repeat 1/2）③`introDoer 'none'` 未同时写 `uncovered(intro-unavailable)` ④`intro-on`/`intro-mid` 未记录 injection 行 ⑤日志把 prefab 名与 display name 分开打。
+- 存档基线（#298 收口时）：`SlotA.save=D7865F76…`、`SlotA.options=EF251FB7…`。
