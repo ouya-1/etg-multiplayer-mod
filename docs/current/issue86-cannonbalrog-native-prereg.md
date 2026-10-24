@@ -1,5 +1,7 @@
 # #86 Cannonbalrog 原生窗前置登记（route v2 / 编译硬门 / 证据合规）
 
+> **共享 runner 声明（标题级）**：`tests/run_real_play_probe.ps1` 是**共享 runner**，本批改动影响**所有夹具窗口的 argv 签名**：新增恒传参数 `-etgm-boss-room-entry-room-allowed ''` / `-etgm-boss-room-entry-room-pattern ''`。对无变体夹具是**语义空转但签名变化**；任何门读数必须带 `gate-base=<commit>`，不得假设旧 argv 签名。
+
 状态：**未开原生窗**。本文件记录 #86 原生证据 lane 的前置合同，不代表任何 PASS。
 
 > **资产身份更正（2026-10-25，sisyphus #80 实测）**：`Cannonbalrog` 是社区名；资产里的 prefab/表名是 **`GiantPowderskull`**（`BossTable_03_Powderskull` → **`GiantPowderskullRoom01`**，层 **3**/`MINEGEON`，guid **`5e0af7f7d9de4755a68d2fd3bbc15df4`**，prefab pathId `-2378767490298003649`，房 pathId `-211513616214956678`）。本 PREREG 的批 1 harness 能力与资产无关；将来原生窗按此真值取表/房/层，不按票面名 `Cannonbalrog` 搜资产。
