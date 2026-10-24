@@ -22,6 +22,7 @@ Check 'client-attach-call' ($calls -ge 2) ($fixturePath + ':' + (Find-Line 'Clie
 Check 'client-role-guard' ($calls -ge 2 -and $text.Contains('if (role != "A") BossFixtureObserveClientIntro();')) ($fixturePath + ':' + (Find-Line 'if \(role != "A"\) BossFixtureObserveClientIntro'))
 Check 'raw-field' ($text.Contains('BossFixtureX70FlagsRaw')) ($fixturePath + ':' + (Find-Line 'BossFixtureX70FlagsRaw'))
 Check 'raw-record-call' ($text.Contains('BossFixtureIntroWiring.Record(')) ($fixturePath + ':' + (Find-Line 'BossFixtureIntroWiring.Record\('))
+Check 'aggregate-or-line' ($text.Contains('aggregate |= flags;')) ($fixturePath + ':' + (Find-Line 'aggregate \|= flags;'))
 Check 'missing-state' ($text.Contains('MISSING(x70Flags)')) ($fixturePath + ':' + (Find-Line 'MISSING\(x70Flags\)'))
 Check 'raw-output' ($text.Contains('"x70FlagsRaw"') -and $text.Contains('"x70FlagsState"')) ($fixturePath + ':' + (Find-Line '"x70FlagsRaw"'))
 Check 'client-sprites-output' ($text.Contains('"clientIntroSprites"') -and $text.Contains('"clientPhases"') -and $text.Contains('"clientBossIntroFrames"')) ($fixturePath + ':' + (Find-Line '"clientIntroSprites"'))
@@ -63,7 +64,7 @@ Check 'helper-compile' $compileOk
 $runOk = $false
 if ($compileOk) { & $exe | Out-Null; $runOk = ($LASTEXITCODE -eq 0) }
 Check 'positive-flags-8-16-32-64' $runOk
-$negative = $text.Replace('BossFixtureIntroWiring.Record','')
+$negative = $text.Replace('BossFixtureIntroWiring.Record','').Replace('aggregate |= flags;','')
 $negativeOk = ($negative -notmatch 'BossFixtureIntroWiring\.Record\(')
 Check 'negative-record-line-removed' $negativeOk
 $result = [ordered]@{schema=1;status=$(if($failed.Count){'FAIL'}else{'PASS'});checks=$checks.Count;failures=@($failed);nativeExecution=$false;rows=$checks}
