@@ -264,6 +264,14 @@ try {
             $result.classification = $result.status
             return
         }
+        # FIX10-4: an executor stopping the window by order is not a runner failure.
+        foreach ($receipt in @($cycleRecord.receipts)) {
+            if ($receipt.exists -and (Get-Content -LiteralPath $receipt.path -Raw) -match '"abortedByOrder"\s*:\s*true') {
+                $result.status = 'ABORTED_BY_ORDER'
+                $result.classification = 'ABORTED_BY_ORDER'
+                return
+            }
+        }
         if ($cycleRecord.runnerExit -ne 0 -or $missing.Count -gt 0) {
             $result.status = 'INVALID(runner-exit-or-missing-receipt)'
             $result.classification = $result.status
