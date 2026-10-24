@@ -417,3 +417,10 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 - Ammoconda `static-gate.ps1`：红基线 `00b9b31`（FAIL/44，唯一红项 `driver-compiles-offline`，4×CS0103 `BossFixtureProvideFixtureHealth`/`InstanceFixtureHealth*`），绿 `291b383; main`（PASS/46）；**红因是本 lane 批1 `55281f5` 的 stub 漂移，#85 是修复者**。
 - 本轮干净 main e999d69 扫描另发现 pre-existing-red：`test_boss_presentation_fixture.ps1`（FAIL/27，2 个 unchanged-attack）、`test_boss_intro_minimap.ps1`（compile）、`test_boss_children_retirement.ps1`（compile）、`test_boss_statue_identity.ps1`（extraction）。未全量执行 476 个门；缺 `decompiled/`/game 布局的门标 `environment-unavailable`，不得当红门或绿门。
 - 新红门必须当场登记，不得攒批；模板编写须知已同步。
+
+## 21. 门脚本规范（Lead 全 lane 强制）
+
+1. token 名精确描述断言范围：只覆盖某方法/分支的 token 必须带范围（如 `STATIC_RETIRE_NO_CATCH`，不能写 `STATIC_NO_CATCH`）；数量型写 `STATIC_STAGES=0,1,2,3,4,5,6`，不能写 `1..6`。
+2. 每个布尔 token 必须有负控：把被断言对象改坏后 token 必须变假；做不到的 token 不准进 PASS 条件；只报告不判定不算断言。
+3. 数量型 token 两边都有读数：文件级 `catch=2` 要列具体行号；`methods=4`/`files=4` 要能对上清单。
+4. 自查现有门：`test_template_pin_generation.ps1` 的布尔 token 有 `negative-pin-argv-gate-red` / `negative-old-pin-predicate-gate-red` 负控；`test_boss_pin_offline.ps1` 的 pin 失败码/零写有对应断言。未发现需改名的 token；后续新门按本规范执行。

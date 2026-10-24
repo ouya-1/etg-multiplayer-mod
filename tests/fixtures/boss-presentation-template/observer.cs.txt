@@ -1,4 +1,7 @@
-// C# 5 only: no out-var, no tuple, no string interpolation.
+// C# 5 only: runner uses -langversion:5. Do not use string interpolation (C#6), expression-bodied members (C#6), out var (C#7), tuples/nameof (C#7).
+// Declare out variables separately before passing them (example: int parsed; int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed);).
+// Pitfall: #77 `out string triple` produced 11 errors at once.
+// Gate token rules: token names must state the exact asserted scope; every boolean token needs a negative control; quantity tokens need both readings.
 // Generated Boss-specific native presentation observer. Shared native attack is NOT edited.
 using System;
 using System.Collections;

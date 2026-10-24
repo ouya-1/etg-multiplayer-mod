@@ -9,7 +9,7 @@
 | `tests/test_jammed_visual.ps1` | PASS | 29 | `2538fe0; main` | `1f8d6c4`（导入基线缺 `ReapplyEnemyHealthMirror` stub，CS0103） | `2538fe0`（#116） | #116 离线门；判据 `ReapplyEnemyHealthMirror` | 已修，干净 main e999d69 绿 |
 | `tests/test_boss_child_coverage.ps1` | PASS | 14 | `2538fe0; main` | `1f8d6c4`（导入基线缺 `AdvancedDraGunIntroDoer` stub，CS0246） | `2538fe0`（#116） | #116 离线门；判据 `AdvancedDraGunIntroDoer` | 已修，干净 main e999d69 绿 |
 | `tests/fixtures/boss-presentation-ammoconda-room/static-gate.ps1` | PASS | 46（红时 44） | `291b383; main` | `55281f5`（hephaestus-86-a3 批1：共享 fixture 新增 `BossFixtureProvideFixtureHealth`/`InstanceFixtureHealth*`，ammoconda 离线 stub 未跟；红基线 `00b9b31`，唯一红项 `driver-compiles-offline`，4×CS0103） | `291b383`（#85，修复者不是引入者） | #85 M3b/M3c 前置；判据 `driver-compiles-offline` | 单例，已闭环 |
-| `tests/test_pedestal.ps1` | PASS | 116（`-Mutation None`） | `f2c3c5c; lane-local`（stub 修在 lane；干净 main 需 cherry-pick 后转 main） | `ee55a41`（`src/EtgMultiplayerPickups.cs:116/118` 引入 scratch 列表，`PedestalTests.cs` 自 `1f8d6c4` 未补 stub） | `f2c3c5c`（hephaestus-86-a3，补 `scratchLocalDropSnapshot`/`scratchPendingDropSnapshot` 两字段） | 未知（需扫） | lane-local 已绿；合并后为 main 绿 |
+| `tests/test_pedestal.ps1 -Mutation None` | FAIL → PASS | base FAIL（`CS0103 scratchLocalDropSnapshot`/`scratchPendingDropSnapshot`）→ green 116 | `e48cd1c; lane-local`（干净 main 需 cherry-pick 后转 main） | `ee55a41`（`src/EtgMultiplayerPickups.cs:116/118` 加 scratch 列表未同步 test 桩） | `e48cd1c`（hephaestus-86-a3，补两字段；不是 #319） | 未见引用（minos 签过的门集合里没有把 `test_pedestal.ps1` PASS 当依据的票） | `pre-existing-red → fixed` |
 | `tests/test_boss_presentation_fixture.ps1` | FAIL | 27（failures=2：`unchanged-attack:BossFixtureKillBoss`、`unchanged-attack:BossFixtureObserveClientFight`） | —（无绿基线） | `c535c15`（#84 模板门） | — | #84/#85 夹具模板门；判据 `unchanged-attack` | `pre-existing-red`（干净 main e999d69 实测） |
 | `tests/test_boss_intro_minimap.ps1` | FAIL（compile） | — | — | `1f8d6c4`（导入基线） | — | 未被已提交收据引用 | `pre-existing-red`（干净 main，CS0103 `clientMeduziIntroStarted`/`LogBoth`/`Time`/`enemyStates`） |
 | `tests/test_boss_children_retirement.ps1` | FAIL（compile） | — | — | `1f8d6c4`（导入基线） | — | 未被已提交收据引用 | `pre-existing-red`（干净 main，CS0246 `AdvancedDraGunDeathController` + `phantomMaterial`） |
@@ -34,3 +34,9 @@
 1. 任何门变红，当场在本表加一行；先写 `pre-existing-red` 或 `gate-base:<commit>`，再继续其他工作。
 2. 任何 PASS 报告必须附 `gate-base=<commit>[; lane-local|main]`；lane-local 绿不等于 main 绿。
 3. 红期间读数不得作为验收依据；修复后必须写红 commit、修复 commit 和修复者。
+
+## 门脚本规范（Lead 全 lane 强制）
+
+1. **token 名精确描述断言范围**：只覆盖某方法/某分支的 token 必须带范围，例如 `STATIC_RETIRE_NO_CATCH`，不能写成 `STATIC_NO_CATCH`；数量型写 `STATIC_STAGES=0,1,2,3,4,5,6`，不能写 `1..6`。
+2. **每个布尔 token 必须有负控**：把被断言对象改坏后 token 必须为假；做不到变假的 token 不得进入 PASS 条件；只报告不判定的 `acceptIntact` 式 token 不算断言。
+3. **数量型 token 两边都有读数**：如文件级 `catch=2` 必须列具体行号（`:180`/`:267`）；`methods=4`/`files=4` 必须能对上清单。
