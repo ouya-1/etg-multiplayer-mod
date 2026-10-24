@@ -339,18 +339,26 @@ tests\run_real_play_probe.ps1 -LaunchGame -UserAuthorizedLive -SaveProtectionWai
 
 ### 13.2 修复
 
-- 房名改回真实成员：`room.GetRoomName()`（`decompiled/RoomHandler.cs:774` `public string GetRoomName()`）；`room.area` 是 `CellArea`，只用于 `basePosition`。
+- 房名改回真实成员：`room.GetRoomName()`（`decompiled/Dungeonator/RoomHandler.cs:774` `public string GetRoomName()`）；`room.area` 是 `CellArea`，只用于 `basePosition`。
 - sprite 统一用基类 `tk2dBaseSprite`（`spriteId`/`color`/`GetComponent` 都在基类上），客户端部件用 `as tk2dBaseSprite` 并判空。
 
 ### 13.3 新硬门（离线、可重复、无需游戏）
 
 - 新增 `tests/fixtures/boss-presentation-ammoconda-room/compile-gate.ps1`：用**与 runner 同一编译器与同款引用集**（`csc.exe -noconfig -nostdlib+ -codepage:65001 -langversion:5 -target:library`；18 个引用 = `EtG_Data/Managed` 16 项 + `BepInEx.dll` + `0Harmony.dll`）编译**观察器副本**（`RealPlayNamedBossFixture.cs`）+ `compile-gate-harness-api.cs.txt`（只镜像观察器消费的 harness API：`Field<T>`、`BossFixtureMemberValue`、`BossFixtureLogBoth`、`BossFixtureFindBoss`、`BossFixtureFindReplicaBoss`、`BossFixtureBarVisible`、`BossFixtureIntro*`、`BossFixtureClient*`、`RegisterBossPresentationFixture` 与两个 identity/observation 类）；`error CS == 0` 且退出码 0 才 `PASS`。
-- `static-gate.ps1` 现在每次调用编译门（检查项 `driver-compiles-offline`），并加 10 条 `harness-api:*` 漂移检查：stub 里的成员名必须仍出现在真实 `tests/RealPlayBossPresentationFixture.cs` / `tests/RealPlayProbe.cs`，防止 stub 与 harness 悄悄分叉。
+- `static-gate.ps1` 现在每次调用编译门（检查项 `driver-compiles-offline`），并加**两层**漂移检查：① 10 条关键项 `harness-api:*`（手工清单）；② **从 stub 文件全量自动派生的 16 条** `harness-api-derived:*`（正则取 stub 里所有 `BossFixture*`、两个 identity/observation 类名、`RegisterBossPresentationFixture`、`Field`），逐个要求仍出现在真实 `tests/RealPlayBossPresentationFixture.cs` / `tests/RealPlayProbe.cs`。派生式清单保证以后 stub 新增成员不会漏检、任一侧改名立刻 FAIL。
 - **新规则**：任何夹具 driver 未过编译门 ⇒ 不得申请原生窗；窗内 evidence 必须附 `compile-gate.json`。
 
 ### 13.4 本地读数（2026-10-25T03:10:33+08:00）
 
-- `compile-gate.ps1`：`status=PASS`、`exitCode=0`、`errorCS=0`、产物 `fixture-observer-gate.dll` 18,944 B / sha256 `D39AD315E4F9ECD2…`（18 引用）；读数留档 `build/lane-85-a2/offline-gates/compile-gate-m3/compile-gate.json`。
-- `static-gate.ps1`：**28/28 PASS**（原 17 项 + `driver-compiles-offline` + 10 条 harness-api 漂移检查）。
+- `compile-gate.ps1` 跑过两次，**随窗提交的是第二次**：
+  - 随窗（本次采用）：`build/lane-85-a2/offline-gates/compile-gate-m3-final/compile-gate.json` → `status=PASS`、`exitCode=0`、`errorCS=0`、产物 `fixture-observer-gate.dll` 18,944 B / sha256 `114669C4B7AB4CD4…`、`builtAt=2026-10-25T03:11:13+08:00`、18 引用。
+  - 首次（已被后者取代，仅留历史）：`build/lane-85-a2/offline-gates/compile-gate-m3/compile-gate.json` → 同参数、dll 18,944 B / sha256 `D39AD315E4F9ECD2…`、`builtAt=2026-10-25T03:10:33+08:00`。
+- `static-gate.ps1`：**44/44 PASS**（17 项原始检查 + `driver-compiles-offline` + 10 条关键 `harness-api:*` + 16 条自动派生 `harness-api-derived:*`；2026-10-25 扩门后读数）。
 - 判据、阈值、两轴、UNCOVERED 清单：**零变化**。
+### 13.5 复核后补正（2026-10-25，minos 退回点）
+
+- 退回点 1（门太窄）：`$required` 只有 10 条手写名字，而 stub 有 16 个 harness 名（漏 `BossFixtureSamplePhase`、`BossFixtureIntroStartFrame`、`BossFixtureIntroEndFrame`、`BossFixtureClientIntroSprites` 及 identity/observation 字段）。已改为**从 stub 文本自动派生全量名字**（正则取 `BossFixture*` / 两个类名 / `RegisterBossPresentationFixture` / `Field`）叠加原 10 条关键项，任一侧改名即 FAIL；检查数 28 → **44**。
+- 退回点 2（读数与留档不一致）：§13.4 已改为并列写两次运行，并指明**随窗采用** `compile-gate-m3-final/compile-gate.json`（dll 18,944 B / `114669C4B7AB4CD4…` / 03:11:13），首次 `compile-gate-m3/`（`D39AD315…` / 03:10:33）仅作历史。
+- 记录项 a：反编译路径更正为 `decompiled/Dungeonator/RoomHandler.cs:774`。
+- 未改：driver 逻辑、§12 判据/阈值/两轴/UNCOVERED、`fixture.json` 的 a–g 字段。
 未定项（窗口前必须清）：① ~~布局修复合并提交 sha~~ = `9f6ab46`（已合入 main）；② ~~候选 sha256/字节数~~ = `ed7fb0ce…` / 4,412,416 B（G1 主线构建事实）；③ ~~minos 签章~~ = PASS 并已随 `9f6ab46` 入 main；④ GO 编号（等 sisyphus 发 GO-85-M / GO-85-P）；⑤ 两窗 `-OutputDirectory` 实际时间戳。

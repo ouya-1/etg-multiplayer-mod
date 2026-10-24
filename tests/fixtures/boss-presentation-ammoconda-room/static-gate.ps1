@@ -60,6 +60,16 @@ foreach ($name in $required.Keys) {
     $present = $probe.Contains($needle) -or $harness.Contains($needle)
     Check ('harness-api:' + $name) $present $needle
 }
+# Auto-derived: every harness name the stub declares must still exist in the real harness,
+# so a rename on either side fails here instead of inside a native window.
+$stubText = [IO.File]::ReadAllText((Join-Path $fixtureDir 'compile-gate-harness-api.cs.txt'))
+$autoNames = @([regex]::Matches($stubText, '\bBossFixture[A-Za-z0-9_]*|\bBossPresentationFixture(?:Identity|Observation)\b|\bRegisterBossPresentationFixture\b|\bField\b') | ForEach-Object { $_.Value } | Sort-Object -Unique)
+$realHarness = $harness + [Environment]::NewLine + $probe
+foreach ($name in $autoNames) {
+    $pattern = '\b' + [regex]::Escape($name) + '\b'
+    $present = [regex]::IsMatch($realHarness, $pattern)
+    Check ('harness-api-derived:' + $name) $present $name
+}
 $result = [ordered]@{schema=1;status=$(if($failed.Count){'FAIL'}else{'PASS'});testId=$id;checks=$checks.Count;failures=@($failed);nativeExecution=$false;rows=$checks}
 if ($Out) { New-Item -ItemType Directory -Path $Out -Force | Out-Null; $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Out 'static-gate.json') -Encoding utf8NoBOM }
 [pscustomobject]$result | ConvertTo-Json -Depth 4
