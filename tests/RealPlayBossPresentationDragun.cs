@@ -1988,3 +1988,154 @@ public sealed partial class RealPlayProbe
         return value == null ? "" : value;
     }
 }
+
+// <DRAGUN-SUMMARY-BEGIN>
+// Pure, Unity-free summarizer for the Dragun presentation observer (issue 92).
+// It maps a sampled snapshot to the N1..N5 receipt strings and is compiled on its own by
+// tests/test_dragun_observation_summary.ps1, which feeds synthetic snapshots and asserts that
+// every field yields a real value, that an absent phase is reported as unobserved(phase-absent),
+// and that a missing input is reported as unobserved(input-missing:<field>) instead of a silent 0.
+public static class DragunObservationSummary
+{
+    public sealed class Host
+    {
+        public string Role = "A";
+        public float HpFirst = float.NaN, HpLast = float.NaN, HpMax = float.NaN;
+        public float CrackMax = float.NaN, CharMax = float.NaN;
+        public float ZoomMin = float.NaN, FadeMin = float.NaN, FadeMinNearDeath = float.NaN;
+        public float AmbientFirst = float.NaN, AmbientMax = float.NaN, AmbientLast = float.NaN;
+        public int BodyOn = -1, BodyOff = -1, NearDeathFrames = -1, TransitionFrames = -1, Samples = -1;
+        public bool NearDeathSeen, TransitionSeen, Dead, DeathView, BridgeTerminal, Retired, Bound;
+        public string IntroClip = "-", TransitionClip = "-", DeathClip = "-", BodyClip = "-";
+        public int IntroDummyId = -1, TransitionDummyId = -1, DeathDummyId = -1;
+    }
+
+    public sealed class Client
+    {
+        public int BodyOn = -1, BodyOff = -1, IntroFrames = -1, TransitionFrames = -1, Samples = -1;
+        public float CrackMax = float.NaN, FadeMin = float.NaN;
+        public float AmbientFirst = float.NaN, AmbientMax = float.NaN, AmbientLast = float.NaN;
+        public bool NearDeathSeen, Retired, Seen;
+        public int IntroDummyId = -1, TransitionDummyId = -1;
+    }
+
+    public sealed class Inputs
+    {
+        public bool IntroSeen;
+        public int IntroStart = -1, IntroEnd = -1, ClientPhases = -1, ClientIntroSprites = -1;
+    }
+
+    public sealed class Result
+    {
+        public string[] N = new string[5];
+        public bool[] PhaseAbsent = new bool[5];
+        public string Status = "INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)";
+        public string Notes = "";
+        public bool AnyInputMissing;
+    }
+
+    private const string MissingAmbient = "ambient";
+    private const string MissingFade = "fade";
+    private const string MissingCrack = "crack";
+    private const string MissingCip = "intro-clip";
+
+    private static string Num(float value, string format, string field)
+    {
+        if (float.IsNaN(value)) return "unobserved(input-missing:" + field + ")";
+        return value.ToString(format, System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static string IntNum(int value, string field)
+    {
+        if (value < 0) return "unobserved(input-missing:" + field + ")";
+        return value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static string Clip(string value)
+    {
+        return string.IsNullOrEmpty(value) || value == "-"
+            ? "unobserved(input-missing:" + MissingCip + ")" : value;
+    }
+
+    private static bool Has(string text)
+    {
+        return !string.IsNullOrEmpty(text) && text.IndexOf("input-missing", System.StringComparison.Ordinal) < 0;
+    }
+
+    public static Result Build(Host host, Client client, Inputs inputs)
+    {
+        Result result = new Result();
+        bool introPhase = inputs.IntroSeen || (host.BodyOff >= 0 && host.BodyOff > 0)
+            || (client.IntroFrames >= 0 && client.IntroFrames > 0);
+        bool nearDeathPhase = host.NearDeathSeen || (host.TransitionFrames >= 0 && host.TransitionFrames > 0)
+            || client.NearDeathSeen;
+        bool deathPhase = host.Dead || host.DeathView;
+        bool retirePhase = host.Retired || client.Retired;
+        result.PhaseAbsent[0] = !introPhase;
+        result.PhaseAbsent[1] = host.BodyOn < 0 && float.IsNaN(host.CrackMax);
+        result.PhaseAbsent[2] = !nearDeathPhase;
+        result.PhaseAbsent[3] = !deathPhase;
+        result.PhaseAbsent[4] = !retirePhase;
+        const string PhaseAbsent = "unobserved(phase-absent)";
+        result.N[0] = result.PhaseAbsent[0] ? PhaseAbsent
+            : "intro seen=1 startFrame=" + IntNum(inputs.IntroStart, "intro-start-frame")
+                + " endFrame=" + IntNum(inputs.IntroEnd, "intro-end-frame")
+                + " hostIntroClip=" + Clip(host.IntroClip) + " hostIntroDummyId=" + IntNum(host.IntroDummyId, "intro-dummy-id")
+                + " hostBodyOffFrames=" + IntNum(host.BodyOff, "host-body-off-frames")
+                + " clientPhases=" + IntNum(inputs.ClientPhases, "client-phases")
+                + " clientIntroSprites=" + IntNum(inputs.ClientIntroSprites, "client-intro-sprites")
+                + " clientIntroFrames=" + IntNum(client.IntroFrames, "client-intro-frames")
+                + " clientIntroDummyId=" + IntNum(client.IntroDummyId, "client-intro-dummy-id");
+        result.N[1] = result.PhaseAbsent[1] ? PhaseAbsent
+            : "hostBodyClip=" + Clip(host.BodyClip) + " hostBodyOnFrames=" + IntNum(host.BodyOn, "host-body-on-frames")
+                + " crackMax=" + Num(host.CrackMax, "0.00", MissingCrack)
+                + " charMax=" + Num(host.CharMax, "0.00", "char")
+                + " clientBodyOnFrames=" + IntNum(client.BodyOn, "client-body-on-frames")
+                + " clientCrackMax=" + Num(client.CrackMax, "0.00", MissingCrack);
+        result.N[2] = result.PhaseAbsent[2] ? PhaseAbsent
+            : "nearDeathFrames=" + IntNum(host.NearDeathFrames, "near-death-frames")
+                + " transitionFrames=" + IntNum(host.TransitionFrames, "transition-frames")
+                + " transitionClip=" + Clip(host.TransitionClip)
+                + " transitionDummyId=" + IntNum(host.TransitionDummyId, "transition-dummy-id")
+                + " whiteFlashMin=" + Num(host.FadeMinNearDeath, "0.00", MissingFade)
+                + " ambientFirst=" + Num(host.AmbientFirst, "0.00", MissingAmbient)
+                + " ambientMax=" + Num(host.AmbientMax, "0.00", MissingAmbient)
+                + " clientTransitionFrames=" + IntNum(client.TransitionFrames, "client-transition-frames")
+                + " clientTransitionDummyId=" + IntNum(client.TransitionDummyId, "client-transition-dummy-id")
+                + " clientWhiteFlashMin=" + Num(client.FadeMin, "0.00", MissingFade)
+                + " clientAmbientMin=" + Num(client.AmbientFirst, "0.00", MissingAmbient)
+                + " clientAmbientMax=" + Num(client.AmbientMax, "0.00", MissingAmbient);
+        result.N[3] = result.PhaseAbsent[3] ? PhaseAbsent
+            : "hostDead=1 deathClip=" + Clip(host.DeathClip)
+                + " deathDummyId=" + IntNum(host.DeathDummyId, "death-dummy-id")
+                + " crackMax=" + Num(host.CrackMax, "0.00", MissingCrack)
+                + " deathFadeMin=" + Num(host.FadeMin, "0.00", MissingFade)
+                + " deathView=" + (host.DeathView ? 1 : 0) + " bridgeTerminal=" + (host.BridgeTerminal ? 1 : 0)
+                + " hpFirst=" + Num(host.HpFirst, "0.0", "hp") + " hpLast=" + Num(host.HpLast, "0.0", "hp")
+                + " clientRetired=" + (client.Retired ? 1 : 0);
+        string hostDelta = float.IsNaN(host.AmbientFirst) || float.IsNaN(host.AmbientLast)
+            ? "unobserved(input-missing:" + MissingAmbient + ")"
+            : (host.AmbientLast - host.AmbientFirst).ToString("0.000", System.Globalization.CultureInfo.InvariantCulture);
+        string clientDelta = float.IsNaN(client.AmbientFirst) || float.IsNaN(client.AmbientLast)
+            ? "unobserved(input-missing:" + MissingAmbient + ")"
+            : (client.AmbientLast - client.AmbientFirst).ToString("0.000", System.Globalization.CultureInfo.InvariantCulture);
+        result.N[4] = result.PhaseAbsent[4] ? PhaseAbsent
+            : "hostRetired=1 clientRetired=" + (client.Retired ? 1 : 0)
+                + " ambientRestoredDelta=" + hostDelta + " clientAmbientRestoredDelta=" + clientDelta
+                + " samples=" + IntNum(host.Samples, "samples");
+        for (int i = 0; i < 5; i++)
+        {
+            if (!Has(result.N[i]))
+            {
+                result.AnyInputMissing = true;
+                result.Status = "INCOMPLETE(input-missing)";
+            }
+        }
+        result.Notes = "role=" + (host.Role == null ? "-" : host.Role)
+            + " samples=" + IntNum(host.Samples, "samples")
+            + " phases(intro/near-death/death/retire)=" + (result.PhaseAbsent[0] ? 0 : 1)
+            + (result.PhaseAbsent[2] ? 0 : 1) + (result.PhaseAbsent[3] ? 0 : 1) + (result.PhaseAbsent[4] ? 0 : 1);
+        return result;
+    }
+}
+// <DRAGUN-SUMMARY-END>

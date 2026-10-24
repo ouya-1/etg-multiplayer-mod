@@ -258,61 +258,82 @@ public sealed partial class RealPlayProbe
             BossFixtureLogBoth(line);
         }
     }
+    private static float DrOrNaN(float value) { return value < 0f ? float.NaN : value; }
 
     private void SummarizeDragunObservation()
     {
-        int introSeen = BossFixtureIntroSeen ? 1 : 0;
-        DragunObservation.N1 = "intro seen=" + introSeen + " startFrame=" + BossFixtureIntroStartFrame
-            + " endFrame=" + BossFixtureIntroEndFrame
-            + " hostIntroClip=" + DrHostIntroClip + " hostIntroDummyId=" + DrHostIntroDummyId
-            + " hostBodyOffFrames=" + DrHostBodyOffFrames
-            + " clientPhases=" + BossFixtureClientPhases.Count + " clientIntroSprites=" + BossFixtureClientIntroSprites.Count
-            + " clientIntroFrames=" + DrClientIntroFrames + " clientIntroDummyId=" + DrClientIntroDummyId;
-        DragunObservation.N2 = "hostBodyClip=" + DrHostBodyClip + " hostBodyOnFrames=" + DrHostBodyOnFrames
-            + " crackMax=" + DrHostCrackMax.ToString("0.00", CultureInfo.InvariantCulture)
-            + " charMax=" + DrHostCharMax.ToString("0.00", CultureInfo.InvariantCulture)
-            + " shadowOn=" + (BpDrShadowOn() ? 1 : 0)
-            + " clientBodyOnFrames=" + DrClientBodyOnFrames
-            + " clientCrackMax=" + DrClientCrackMax.ToString("0.00", CultureInfo.InvariantCulture);
-        DragunObservation.N3 = "nearDeathSeen=" + (DrHostNearDeathSeen ? 1 : 0) + " nearDeathFrames=" + DrHostNearDeathFrames
-            + " transitionFrames=" + DrHostTransitionFrames
-            + " transitionClip=" + DrHostTransitionClip + " transitionDummyId=" + DrHostTransitionDummyId
-            + " whiteFlashMin=" + DrHostFadeMinNearDeath.ToString("0.00", CultureInfo.InvariantCulture)
-            + " ambientFirst=" + DrHostAmbientFirst.ToString("0.00", CultureInfo.InvariantCulture)
-            + " ambientMax=" + DrHostAmbientMax.ToString("0.00", CultureInfo.InvariantCulture)
-            + " clientTransitionFrames=" + DrClientTransitionFrames
-            + " clientTransitionDummyId=" + DrClientTransitionDummyId
-            + " clientWhiteFlashMin=" + DrClientFadeMin.ToString("0.00", CultureInfo.InvariantCulture)
-            + " clientAmbientMin=" + DrClientAmbientMin.ToString("0.00", CultureInfo.InvariantCulture)
-            + " clientAmbientMax=" + DrClientAmbientMax.ToString("0.00", CultureInfo.InvariantCulture)
-            + " clientNearDeathSeen=" + (DrClientNearDeathSeen ? 1 : 0);
-        DragunObservation.N4 = "hostDead=" + (DrHostDead ? 1 : 0) + " deathClip=" + DrHostDeathClip
-            + " deathDummyId=" + DrHostDeathDummyId
-            + " crackMax=" + DrHostCrackMax.ToString("0.00", CultureInfo.InvariantCulture)
-            + " deathFadeMin=" + DrHostFadeMin.ToString("0.00", CultureInfo.InvariantCulture)
-            + " deathView=" + (DrHostDeathViewSeen ? 1 : 0) + " bridgeTerminal=" + (DrHostBridgeTerminal ? 1 : 0)
-            + " hpFirst=" + DrHostHpFirst.ToString("0.0", CultureInfo.InvariantCulture)
-            + " hpLast=" + DrHostHpLast.ToString("0.0", CultureInfo.InvariantCulture) + " clientRetired=" + (DrClientRetired ? 1 : 0);
-        string hostAmbientDelta = DrHostAmbientFirst < 0f || DrHostAmbientLast < 0f ? "n/a"
-            : (DrHostAmbientLast - DrHostAmbientFirst).ToString("0.000", CultureInfo.InvariantCulture);
-        string clientAmbientDelta = DrClientAmbientFirst < 0f || DrClientAmbientLast < 0f ? "n/a"
-            : (DrClientAmbientLast - DrClientAmbientFirst).ToString("0.000", CultureInfo.InvariantCulture);
-        DragunObservation.N5 = "hostRetired=" + (DrHostRetired ? 1 : 0) + " clientRetired=" + (DrClientRetired ? 1 : 0)
-            + " ambientRestoredDelta=" + hostAmbientDelta + " clientAmbientRestoredDelta=" + clientAmbientDelta
-            + " fadeLast=" + BpDrFade().ToString("0.00", CultureInfo.InvariantCulture)
-            + " barVisible=" + (BossFixtureBarVisible() ? 1 : 0) + " samples=" + DrSamples;
-        DragunObservation.status = "INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)";
-        DragunObservation.notes = "product=" + DrProduct + " role=" + role + " room=" + DrRoom
-            + " hpFirst=" + DrHostHpFirst.ToString("0.0", CultureInfo.InvariantCulture)
-            + " hpLast=" + DrHostHpLast.ToString("0.0", CultureInfo.InvariantCulture)
-            + " hpMax=" + DrHostHpMax.ToString("0.0", CultureInfo.InvariantCulture)
-            + " zoomMin=" + DrHostZoomMin.ToString("0.00", CultureInfo.InvariantCulture)
-            + " samples=" + DrSamples;
+        DragunObservationSummary.Host host = new DragunObservationSummary.Host();
+        host.Role = role;
+        host.HpFirst = DrOrNaN(DrHostHpFirst);
+        host.HpLast = DrOrNaN(DrHostHpLast);
+        host.HpMax = DrOrNaN(DrHostHpMax);
+        host.CrackMax = DrOrNaN(DrHostCrackMax);
+        host.CharMax = DrOrNaN(DrHostCharMax);
+        host.ZoomMin = DrOrNaN(DrHostZoomMin);
+        host.FadeMin = DrOrNaN(DrHostFadeMin);
+        host.FadeMinNearDeath = DrOrNaN(DrHostFadeMinNearDeath);
+        host.AmbientFirst = DrOrNaN(DrHostAmbientFirst);
+        host.AmbientMax = DrOrNaN(DrHostAmbientMax);
+        host.AmbientLast = DrOrNaN(DrHostAmbientLast);
+        host.BodyOn = DrHostBodyOnFrames;
+        host.BodyOff = DrHostBodyOffFrames;
+        host.NearDeathFrames = DrHostNearDeathFrames;
+        host.TransitionFrames = DrHostTransitionFrames;
+        host.Samples = DrSamples;
+        host.NearDeathSeen = DrHostNearDeathSeen;
+        host.TransitionSeen = DrHostTransitionSeen;
+        host.Dead = DrHostDead;
+        host.DeathView = DrHostDeathViewSeen;
+        host.BridgeTerminal = DrHostBridgeTerminal;
+        host.Retired = DrHostRetired;
+        host.Bound = DrHostBound;
+        host.IntroClip = DrHostIntroClip;
+        host.TransitionClip = DrHostTransitionClip;
+        host.DeathClip = DrHostDeathClip;
+        host.BodyClip = DrHostBodyClip;
+        host.IntroDummyId = DrHostIntroDummyId;
+        host.TransitionDummyId = DrHostTransitionDummyId;
+        host.DeathDummyId = DrHostDeathDummyId;
+        DragunObservationSummary.Client client = new DragunObservationSummary.Client();
+        client.BodyOn = DrClientBodyOnFrames;
+        client.BodyOff = DrClientBodyOffFrames;
+        client.IntroFrames = DrClientIntroFrames;
+        client.TransitionFrames = DrClientTransitionFrames;
+        client.Samples = DrSamples;
+        client.CrackMax = DrOrNaN(DrClientCrackMax);
+        client.FadeMin = DrOrNaN(DrClientFadeMin);
+        client.AmbientFirst = DrOrNaN(DrClientAmbientFirst);
+        client.AmbientMax = DrOrNaN(DrClientAmbientMax);
+        client.AmbientLast = DrOrNaN(DrClientAmbientLast);
+        client.NearDeathSeen = DrClientNearDeathSeen;
+        client.Retired = DrClientRetired;
+        client.Seen = DrClientSeen;
+        client.IntroDummyId = DrClientIntroDummyId;
+        client.TransitionDummyId = DrClientTransitionDummyId;
+        DragunObservationSummary.Inputs inputs = new DragunObservationSummary.Inputs();
+        inputs.IntroSeen = BossFixtureIntroSeen;
+        inputs.IntroStart = BossFixtureIntroStartFrame;
+        inputs.IntroEnd = BossFixtureIntroEndFrame;
+        inputs.ClientPhases = BossFixtureClientPhases.Count;
+        inputs.ClientIntroSprites = BossFixtureClientIntroSprites.Count;
+        DragunObservationSummary.Result result = DragunObservationSummary.Build(host, client, inputs);
+        DragunObservation.N1 = result.N[0];
+        DragunObservation.N2 = result.N[1];
+        DragunObservation.N3 = result.N[2];
+        DragunObservation.N4 = result.N[3];
+        DragunObservation.N5 = result.N[4];
+        DragunObservation.status = result.Status;
+        DragunObservation.notes = result.Notes + " product=" + DrProduct + " room=" + DrRoom;
         BossFixtureLogBoth("DRAGUN-RESULT " + DragunObservation.notes);
         BossFixtureLogBoth("DRAGUN-N1 " + DragunObservation.N1);
         BossFixtureLogBoth("DRAGUN-N2 " + DragunObservation.N2);
         BossFixtureLogBoth("DRAGUN-N3 " + DragunObservation.N3);
         BossFixtureLogBoth("DRAGUN-N4 " + DragunObservation.N4);
         BossFixtureLogBoth("DRAGUN-N5 " + DragunObservation.N5);
+        BossFixtureLogBoth("DRAGUN-PHASE-ABSENT intro=" + (result.PhaseAbsent[0] ? 1 : 0)
+            + " body=" + (result.PhaseAbsent[1] ? 1 : 0)
+            + " nearDeath=" + (result.PhaseAbsent[2] ? 1 : 0)
+            + " death=" + (result.PhaseAbsent[3] ? 1 : 0)
+            + " retire=" + (result.PhaseAbsent[4] ? 1 : 0));
     }
 }
