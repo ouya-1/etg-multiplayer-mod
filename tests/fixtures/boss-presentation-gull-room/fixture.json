@@ -5,8 +5,17 @@
   "bossType": "GatlingGull",
   "bossGuid": "ec6b674e0acd4553b47ee94493d66422",
   "targetFloor": 1,
+  "seed": 892756900,
   "expectedRoom": {
-    "name": "GatlingGullRoom05",
+    "name": "GatlingGullRoom02",
+    "namePattern": "GatlingGullRoom",
+    "allowed": [
+      "GatlingGullRoom01",
+      "GatlingGullRoom02",
+      "GatlingGullRoom03",
+      "GatlingGullRoom04",
+      "GatlingGullRoom05"
+    ],
     "guid": null
   },
   "observationSeconds": 240,

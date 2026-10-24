@@ -163,6 +163,9 @@ function Test-BossRoutePlanShape {
 # #84 real window: default seed 892748981 generated MeduziRoom01 on floor 2.
 $script:BossSeedRoomBaselines = @{
     '2:892748981' = 'MeduziRoom01'
+    # #80 Gull, floor 1. Empty-save/FreshHost mode: same seed yields a different dungeon than the fully
+    # unlocked profile, so this baseline is explicitly the fresh-save one (unlocked run: Room05, rooms=23).
+    '1:892756900' = 'GatlingGullRoom02'
 }
 
 function Get-BossSeedRoomBaseline {
