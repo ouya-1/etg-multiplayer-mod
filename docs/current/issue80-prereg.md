@@ -506,7 +506,7 @@ wrapper 与分析器当前都按 `runDir/A|B` 直接读（`analyze_gull_presenta
 
 ---
 
-## 10 合规夹具改造（冻结解除的前置条件；本 lane 只规划，不实现）
+## 10 合规夹具改造（epoch 14 已实现：夹具 + 离线门；原生窗仍未开）
 
 Lead 的 7 条 gate 要求原生证据只能来自"自建 `tests/fixtures/boss-presentation-<slug>-room/` +
 `mode=native-elevator-direct-boss-room` + 原生电梯下行 + 双方在真实 Boss 门前汇合"，并**禁止** `AIActor.Spawn` 直呼。
@@ -532,16 +532,21 @@ Lead 的 7 条 gate 要求原生证据只能来自"自建 `tests/fixtures/boss-p
     **精确等于** `expectedRoom`"（不等即 `INVALID(fixture:seed-baseline-diverged)`），且要求该房间
     真摆了 Gull prefab（`placed > 0`，否则 `INVALID(fixture:boss-not-placed)`）。多 variant + 种子决定 ⇒
     **不能**在冻结期凭空写死。
-  - 处理：先跑一次**非判定**窗口（只读收据、不判定成败）钉死 `roomName` + `placed` + `bossGuid`，再写进
-    `fixture.json`；若首个窗口显示 `placed == 0`，该 fixture 对本 Boss 不成立，立即上报
-    （`INVALID(fixture:boss-not-placed)`），不伪造房间。
+  - 处理：`fixture.json` 已按清单写 `GatlingGullRoom05`（本段离线用）；**仍未钉死**——首个非判定窗口读回
+    `roomName`/`placed`/`bossGuid` 才算成立；若显示 `placed == 0` 或房名不等，该 fixture 对本 Boss 不成立，
+    立即上报（`INVALID(fixture:boss-not-placed)` / `INVALID(fixture:seed-baseline-diverged)`），不伪造房间。
 
 ### 10.2 夹具结构与驱动
 
-- 目录用 `tests/fixtures/boss-presentation-template/new_fixture.ps1` 生成：
-  `-BossSlug gull -Issue 80 -BossGuid ec6b674e0acd4553b47ee94493d66422 -TargetFloor 1 -ExpectedRoomName GatlingGullRoom05 -BossType GatlingGull -ObservationSeconds 120`；
-  生成物 `tests/fixtures/boss-presentation-gull-room/{README.md,fixture.json,RealPlayBossPresentationGullRoom.cs,run.ps1,issue-registration.md}`
-  （范式：`tests/fixtures/boss-presentation-gorgun-room/`）。
+- **已生成**（epoch 14 main 的生成器，含 F1 修复 + route v2）：
+  `tests/fixtures/boss-presentation-template/new_fixture.ps1 -BossSlug gull -Issue 80 -BossGuid ec6b674e0acd4553b47ee94493d66422 -TargetFloor 1 -ExpectedRoomName GatlingGullRoom05 -BossType GatlingGull -ObservationSeconds 240`
+- 生成物：`tests/fixtures/boss-presentation-gull-room/{README.md,fixture.json,RealPlayBossPresentationGatlingGull.cs,run.ps1,issue-registration.md}`
+  + 本 lane 新增的 `static-gate.ps1`（离线合规门，见 §10.4）。
+- route v2 形状（生成器输出，逐字段核对）：`kind=elevator-direct`；两步 `elevator(floor 1) → boss-door(floor 1, bossGuid)`；
+  每步 `allowRoomClears=false`；`bossDoorStep=1`；`gatherRequired=true`；`budgetSeconds=900`；`saveAdvance=false`；`multiActor=false`；
+  `route.json` 与 `fixture.json` 的 `route` 段**逐字段相等**（共享校验器 `Test-BossJsonEqual` 通过）。
+- `run.ps1` 的 `FloorCount` 由生成器钉成 **2**（runner `ValidateRange(2,8)` 的静态契约；`targetFloor` 仍为 1，用
+  `BossRoomTargetFloor`/`BossPresentationFixtureTargetFloor` 绑定），并绑定 `RoutePlan=route.json`。
 - `run.ps1` 必须保持模板的合规预览串：`transport=descend:warp-elevator`、`floorProgressionSwitches=(none)`、
   `normal-room-combat=false`、`characterAttack=unchanged`；`mode=native-elevator-direct-boss-room` 由 `run.ps1` 强制；
   不产出 `floor-progression.json`。
@@ -564,4 +569,21 @@ Lead 的 7 条 gate 要求原生证据只能来自"自建 `tests/fixtures/boss-p
   `RealPlayBossPresentationFixture.cs` 的字段/预算/身份校验一律不动（它同时服务 #84/#85）。
 - 依赖顺序：本 lane 先交付 G1–G4 产品修复 + arena 夹具判据（离线可验）→ 等 #86 的 route 基础设施稳定 →
   建合规 fixture → 非判定窗口钉身份 → 判定窗口（`cameraView=room`，落地 + 群鸦退场两张图）→ 证据回执。
-- **冻结期一律不开窗**；本节只是计划，本 lane 未生成任何 fixture 文件。
+- **冻结期一律不开窗**：本段的夹具与门都在离线完成，没有启动游戏、没有写部署目录。
+
+### 10.4 本段实测（epoch 14 base `0bc7056`，离线）
+
+| 门 | 命令 | 结果 |
+| --- | --- | --- |
+| 合规静态门 | `pwsh -File tests/fixtures/boss-presentation-gull-room/static-gate.ps1` | `status=PASS checks=28 failures=[]`；routePlan sha256 `899e748a82d32d1b10dc8564244f698357b0b915fecb0b9986e940351f75da3f` |
+| 共享校验器自检 | `pwsh -File tests/test_boss_route_plan.ps1` | `SUMMARY pass=16 fail=0` |
+| 候选编译（G1'） | gate worktree `build_and_run.ps1 -BuildOnly` | `BUILD_EXIT=0`、`BUILD-OK NOT-DEPLOYED`、0 error CS、72 warning CS、DLL `d9a84da456f1f85823f60422d97fe128734b0f1324b23532300e93723019583a` / 4,451,840 B、src 352 |
+| CompileOnly 真门 | `tests/run_real_play_probe.ps1 -CompileOnly -BossPresentationFixtureSource <gull fixture>` | `COMPILE_ONLY_SOURCES=133`、`COMPILE_ONLY_FIXTURE_INCLUDED=True`、`cscExit=0`、0 error CS |
+| arena 票级门 | `tests/test_bossintro_gull_native.ps1 -ValidateOnly` | `status=VALIDATED_NOT_RUN`（离线身份校验通过，未跑原生） |
+| 分析器自检 | `python tests/analyze_gull_presentation.py --self-test` | `SELFTEST-PASS positives=2 negatives=17` |
+
+- observer 行为：**只读**采样（`GatlingGullIntroDoer` 相位/羽毛期望数/VFX+debris 身份/动画器与影子/枪、`GatlingGullOutroDoer`
+  的 `CrowVFX`+`m_extantCrows`），有界 240 s，失败只记一次；`status` 固定 `INCOMPLETE(read-only-sample-only)`，
+  **不写 PASS、不触发入场/退场、不直呼 `AIActor.Spawn`、不 warp、不跑楼层推进**（静态门逐条断言）。
+- 待办（未闭合）：原生判定窗（`cameraView=room`：落地震动 + 群鸦退场两图）仍未开；`ExpectedRoomName`
+  仍需非判定窗口用收据钉死（`seed-baseline-diverged`/`boss-not-placed` 两个 INVALID 码是停止条件）。
