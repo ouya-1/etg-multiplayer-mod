@@ -2,7 +2,7 @@
 # #93 [Boss表现] 高级枪龙 Advanced Dragun：幼龙合体 / 金化换体 / 独立死亡 —— 原生 wrapper。
 #
 # 一个 GO = 一次 wrapper 调用：wrapper 内 Repeats 次独立 launch（每次 A=authority/B=client 两端、同一 argv、
-# 同一 fixture arena、同一观察窗）。每个 launch 的原始证据在 native-r<k>/native/{A,B}/，analyzer 从该 launch
+# 同一 fixture arena、同一观察窗）。每个 launch 的原始证据在 native-r<k>/{A,B}/，analyzer 从该 launch
 # 的 A/B 收据独立复算 3 个 case（baby/gold/death），三条关闭条件各自出 verdict。
 # 本文件只做四件事：绑定身份（候选 DLL/记录/driver/analyzer SHA + argv）、静态守卫（barrier 不在 A-only 块、
 # 无伪造入口/无血量写入）、按母版 tests/templates/launch-native-template.ps1 调用既有 runner（compile-only 不带
@@ -180,6 +180,47 @@ function Assert-NativeEntryGuard {
     return $required.Count
 }
 
+function Resolve-ArtifactPath {
+    param([string]$cycleOut, [string]$peer, [string]$relative)
+    $direct = Join-Path (Join-Path $cycleOut $peer) $relative
+    $legacy = Join-Path (Join-Path (Join-Path $cycleOut 'native') $peer) $relative
+    if (Test-Path -LiteralPath $direct -PathType Leaf) {
+        return [pscustomobject]@{ path = $direct; kind = 'direct'; exists = $true; candidates = @($direct, $legacy) }
+    }
+    if (Test-Path -LiteralPath $legacy -PathType Leaf) {
+        return [pscustomobject]@{ path = $legacy; kind = 'native'; exists = $true; candidates = @($direct, $legacy) }
+    }
+    return [pscustomobject]@{ path = $direct; kind = 'direct'; exists = $false; candidates = @($direct, $legacy) }
+}
+
+# Offline layout rehearsal (no game): canonical direct <run>/<role>, legacy <run>/native/<role> only as fallback.
+# It resolves the runner's real write pattern and the analyzer's read pattern, and reports both candidate paths.
+function Assert-LayoutProbe {
+    param([string]$cycleOut)
+    $expected = Join-Path (Join-Path $cycleOut 'A') 'receipts\receipt-baby.json'
+    $legacy = Join-Path (Join-Path (Join-Path $cycleOut 'native') 'A') 'receipts\receipt-baby.json'
+    $runnerText = [IO.File]::ReadAllText($runnerPath)
+    $analyzerText = [IO.File]::ReadAllText($analyzerPath)
+    $runnerDirect = [bool]($runnerText -match 'Join-Path\s+\$run\s+\$runtimeName')
+    $runnerNative = [bool]($runnerText -match "Join-Path\s+\$run\s+'native'")
+    $analyzerDirect = [bool]($analyzerText -match 'os\.path\.join\(launch, role')
+    $analyzerNative = [bool]($analyzerText -match 'os\.path\.join\(launch, "native", role')
+    $directExists = Test-Path -LiteralPath $expected -PathType Leaf
+    $nativeExists = Test-Path -LiteralPath $legacy -PathType Leaf
+    $resolved = if ($directExists) { $expected } elseif ($nativeExists) { $legacy } else { $expected }
+    $probe = [ordered]@{
+        expected = $expected; candidatePaths = @($expected, $legacy)
+        directExists = $directExists; nativeExists = $nativeExists; resolved = $resolved
+        runnerDirect = $runnerDirect; runnerNative = $runnerNative
+        analyzerDirect = $analyzerDirect; analyzerNativeFallback = $analyzerNative
+    }
+    if ((-not $runnerDirect) -or $runnerNative -or (-not $analyzerDirect) -or (-not $analyzerNative) -or
+        ($nativeExists -and (-not $directExists))) {
+        throw ('INVALID(wrapper:layout-mismatch:expected=' + $expected + ',candidatePaths=' + $legacy + ')')
+    }
+    return $probe
+}
+
 function Resolve-Python {
     $candidates = @()
     $cmd = Get-Command python -ErrorAction SilentlyContinue
@@ -258,6 +299,7 @@ try {
         Assert-PsAst -path $templatePath -label 'template'
         $result.barriers = Assert-BarrierGuard
         $result.nativeEntriesChecked = Assert-NativeEntryGuard
+        $result.layoutProbe = Assert-LayoutProbe -cycleOut (Join-Path $outRoot 'native-r1')
         $bindingJson = & $bindingPath -Launcher $PSCommandPath -Runner $runnerPath -OutputDirectory $outRoot -Candidate $productPath -DryRun
         if ($LASTEXITCODE -ne 0) { throw ('INVALID(binding:exit=' + $LASTEXITCODE + ')') }
         $binding = $bindingJson | ConvertFrom-Json
@@ -336,12 +378,15 @@ try {
                 break
             }
             $missing = @()
+            $resolvedKinds = @()
             foreach ($peer in @('A', 'B')) {
                 foreach ($name in $caseSet) {
-                    $receipt = Join-Path $cycleOut ($peer + '\receipts\receipt-' + $name + '.json')
-                    if (-not (Test-Path -LiteralPath $receipt -PathType Leaf)) { $missing += ($peer + '/' + $name) }
+                    $found = Resolve-ArtifactPath -cycleOut $cycleOut -peer $peer -relative ('receipts\receipt-' + $name + '.json')
+                    if ($found.kind -eq 'native') { $resolvedKinds += ($peer + '/' + $name + '=native') }
+                    if (-not $found.exists) { $missing += ($peer + '/' + $name) }
                 }
             }
+            if ($resolvedKinds.Count -gt 0) { $repeat.nativeFallback = @($resolvedKinds) }
             if ($missing.Count -gt 0) {
                 $repeat.status = ('INVALID(missing-receipt:' + ($missing -join '|') + ')')
                 $repeat.missing = $missing

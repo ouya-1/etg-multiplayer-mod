@@ -44,6 +44,15 @@ CASE_TEST_IDS = {"baby": EXPECTED_BABY_TEST_ID, "gold": EXPECTED_TEST_ID, "death
 INTRO_CLIPS = ("intro", "intro_baby", "intro_vfx")
 
 
+def launch_artifact(launch, role, *parts):
+    """Canonical direct <launch>/<role>; legacy <launch>/native/<role> is only a fallback."""
+    direct = os.path.join(launch, role, *parts)
+    legacy = os.path.join(launch, "native", role, *parts)
+    if os.path.exists(direct) or not os.path.exists(legacy):
+        return direct
+    return legacy
+
+
 def load_json(path):
     with open(path, "r", encoding="utf-8") as handle:
         return json.load(handle)
@@ -278,7 +287,7 @@ def analyze_launch(launch, cases):
     evidence = {}
     receipts = {}
     for role in ("A", "B"):
-        path = os.path.join(launch, role, "advanced-dragun-evidence.json")
+        path = launch_artifact(launch, role, "advanced-dragun-evidence.json")
         if not os.path.isfile(path):
             problems.append("missing evidence: " + path)
             evidence[role] = None
@@ -291,7 +300,7 @@ def analyze_launch(launch, cases):
             continue
         receipts[role] = {}
         for case in CASES:
-            receipt_path = os.path.join(launch, role, "receipts", "receipt-%s.json" % case)
+            receipt_path = launch_artifact(launch, role, "receipts", "receipt-%s.json" % case)
             if not os.path.isfile(receipt_path):
                 problems.append("missing receipt: " + receipt_path)
                 continue

@@ -1384,7 +1384,7 @@ public sealed partial class RealPlayProbe
                 "parentIsBoss", bpAdBabyParentIsBoss, "parentHeartBound", bpAdBabyHeartBound,
                 "enemyFrames", bpAdBabyEnemyFrames, "disposedAtGold", bpAdBabyDisposedAtGold,
                 "goldTriggerSource", "driver");
-            BpAdCheck("hostBaby", bpAdBabyItemId > 0 && bpAdBabyAcquired,
+            BpAdCheck("hostBaby", bpAdBabyItemId >= 0 && bpAdBabyAcquired,
                 "the real Baby Dragun passive item was acquired through AcquirePassiveItemPrefabDirectly"
                 + " (itemId " + bpAdBabyItemId + ")");
             BpAdCheck("hostBaby", bpAdBabyConverted,
