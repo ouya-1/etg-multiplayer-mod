@@ -81,7 +81,11 @@ if ($ArgvPreviewFile) {
   else {
     $pv = Get-Content -LiteralPath $ArgvPreviewFile -Raw
     # accept wrapper-level preview as well: -BossRoomEntry <room> plus explicit "floorProgressionSwitches=(none)"
-    $hasRoom = ($pv -match 'etgm-boss-room-entry') -or (($pv -match '(?i)-BossRoomEntry') -and ($pv -match 'floorProgressionSwitches=\(none\)'))
+    # FIX9 (#91) removed the floor-progression path, so a pilot preview now carries
+    # "-BossRoomEntry <room>" plus "transport=descend:warp-elevator" instead of the old marker.
+    $hasRoom = ($pv -match 'etgm-boss-room-entry') `
+      -or (($pv -match '(?i)-BossRoomEntry') -and ($pv -match 'floorProgressionSwitches=\(none\)')) `
+      -or (($pv -match '(?i)-BossRoomEntry') -and ($pv -match 'transport=descend:warp-elevator'))
     $hasProg = ($pv -match 'etgm-floor-progression') -and -not ($pv -match 'floorProgressionSwitches=\(none\)')
     $info.argvMode = "bossRoomEntry=$hasRoom floorProgression=$hasProg"
     if ($hasRoom -and $hasProg) {
