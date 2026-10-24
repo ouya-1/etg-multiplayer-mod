@@ -411,7 +411,7 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 
 ## 20. 基线红门台账与 gate-base 规则
 
-- 台账：`docs/current/baseline-red-gates.md`，八列（门名/status/checks/gate-base/引入提交/绿为 commit/红期间依据/现状）；当前 46 行、7,046 B、sha256 `9ac9a320822b0b51466b4db66469a2cce8385f37b836580d8af0f889e373afdc`；含 Pedestal 第 4 例（引入 `ee55a41`，绿 `e48cd1c; lane-local`）。
+- 台账：`docs/current/baseline-red-gates.md`，十列（门名/status/checks/gate-base/引入提交/绿为 commit/红期间依据/现状/真实路径跑过/redKind）；当前 54 行、9,491 B、sha256 `13a2647b66256ab4e30455045ea9c384ae722798160595f2ae1ea76d79e1bc48`；含 Pedestal 第 4 例（引入 `ee55a41`，绿 `e48cd1c; lane-local`）与 gull static-gate 第 5 例（`628f0520 → 6edfdf59`，introduced-then-fixed）。
 - **硬规则**：任何 PASS 必须附 `gate-base=<commit>[; lane-local|main]`；写不出 gate-base 的 PASS 不可引用。lane-local 绿不等于 main 绿。
 - #116 两门：`test_jammed_visual.ps1` / `test_boss_child_coverage.ps1` 在 `2538fe0; main` 修绿（checks 29 / 14）。
 - Ammoconda `static-gate.ps1`：红基线 `00b9b31`（FAIL/44，唯一红项 `driver-compiles-offline`，4×CS0103 `BossFixtureProvideFixtureHealth`/`InstanceFixtureHealth*`），绿 `291b383; main`（PASS/46）；**红因是本 lane 批1 `55281f5` 的 stub 漂移，#85 是修复者**。
