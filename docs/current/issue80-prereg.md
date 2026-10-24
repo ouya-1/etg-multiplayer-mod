@@ -747,3 +747,28 @@ Lead 的 7 条 gate 要求原生证据只能来自"自建 `tests/fixtures/boss-p
 | `deadline` | `boundedSeconds`（240 s）到期 | 是 |
 | `death-chain` | `BossRetired && OutroSeen`（A 端）或 `BossRetired && clientReplicaSeen`（B 端） | 是 |
 | `flow-complete` | **仅供离线 harness 的合成值**：验证 `GULL-SUMMARY` 格式化能携带该原因。当前观察器**不产生**它（流程完成不提前 return）；若将来新增「流程完成即退出」分支，必须使用该值并同步 `static-gate` 的顺序/形状断言 | 否（harness-only） |
+
+### 11.8 临时存档目录 + `FreshHost` 组合（GO-80f，Lead 最终口径）
+
+**① 为什么两条一起（不是二选一）**：`FreshHost=$true` 会把「用进度档」的角色从 A 换成 B（`run_real_play_probe.ps1:1134`：`useProgression = -not $participantSaveDirectory -and $(if ($FreshHost) { $role -ne 'A' } else { $role -eq 'A' })`），而本票 `SaveProtectionWaived=$true` ⇒ **B 若触发保存就会写真实档**。因此必须同时给 B 一个显式临时目录 `-ClientSaveDirectory <B 临时目录>`：B 走 `participantSaveDirectory` 分支 ⇒ 两端 `useProgression=false` ⇒ 都不复制真实 `Slot*.save`，游戏各自起新局（1 层）。
+
+**② 真实验收断言（开窗前/后各一次，逐字节）**：开窗前记录真实存档 6 件的 sha256 基线 —— `SlotA.save`、`SlotA.options`、`SlotA.backup.*`（3 件）、`SlotA.save.before-fullunlock-*`；开窗**后必须逐字节不变**。任一件变化 ⇒ 立即 **STOP** 并记 `BLOCKED(save-risk)`，不得继续、不得用备份覆盖真实档。
+
+**③ 楼层时限**：窗内 `floorCounter` 到 `1` 必须 **< 60 s**（实际观测点：`BOSS-FIXTURE wait native floor 1 elapsed=` 行）；超时 ⇒ stop 并按 `INCOMPLETE(env:floor1-not-ready)` 报，不重试。
+
+**④ 收据三回显**：`freshHost` / `freshClient`（来自 runner `result.json` 原文转发）+ `useProgression`（runner **不回显**，由 wrapper 按 `:1134` 推导并标注 `basis='derived'`：`roleA=false`；`roleB = -not ClientSaveDirectoryBound`）。
+
+**⑤ 已知阻塞（2026-10-25，需 Lead 裁）**：runner 对存档目录有硬校验 —— `run_real_play_probe.ps1:544-549`：`if (-not (Test-Path (Join-Path $ClientSaveDirectory 'SlotA.save') -PathType Leaf)) { throw 'ClientSaveDirectory must contain SlotA.save.' }`。**空临时目录会被直接拒绝**（实测 `CAUGHT: ClientSaveDirectory must contain SlotA.save.`），仓库内也没有可用的 fresh `SlotA.save` 模板。因此「两端空临时档位」需要**一个真实的新档种子**：
+
+- 方案 B（推荐）：先用 `-FreshHost` 单独跑一次（无 `-ClientSaveDirectory`），游戏会在隔离的 `<run>/A/save/` 里生成一个全新 `SlotA.save`；把该目录留作后续窗口的 `-ClientSaveDirectory` 种子（一次生成、多次复用，且可校验 sha）。
+- 方案 A（需 Lead 确认风险）：只用 `-FreshHost`（`useProgression = role -ne 'A'` ⇒ A 不复制、B 复制真实档到隔离 `B\save`，真实档只读；由 runner 的 `formal-files-after.json` 审计兜底）。
+
+两方案都要在开窗前记录真实存档 6 件 sha256 基线并在窗后复核（见 ②）。在 Lead 裁定前，本 fixture 的 `-ClientSaveDirectory` 保持**可选且不默认传**（传了就必须带 `SlotA.save`）。
+
+### 11.9 已知限制：空档新局可能没有全解锁武器（GO-80f，Lead/ sis 口径）
+
+`FreshHost` + 显式临时档会让主机以**空档新局**起。GO-80d 里 A 侧出现的 `five-floor gun equip id=338 Mask_Gun acquired=1` 来自全解锁正式档；**空档下可能 `acquired=0`**，combat 段可能起不来。
+
+- 本票 P0 ＝「进 boss room + `GULL-OBSERVER attach` + N1 五字段」，**不要求**补授予枪（补枪会额外引入变量，且属于「制造前提」）。
+- 若空档导致 combat 段报问题 ⇒ 收据记 `INCOMPLETE(fixture:loadout-absent-on-fresh-save)`，**不判产品失败**。
+- 若因此进不了 boss room（连 attach 都没发生）⇒ 报 `BLOCKED(fixture:fresh-save-cannot-enter-boss-room)`，等 Lead 再定。
