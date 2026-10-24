@@ -316,16 +316,16 @@ grep 自证（本 worktree，main @ `69bcc85`，命令与原始输出）：
 
 ## 11. UNCOVERED 清单（如实登记，不折进通过）
 
-| # | 代号 | 内容 | 依据 |
-|---|---|---|---|
-| 1 | `UNCOVERED(product-gap:client-boss-intro-gull-only)` | 本票 head/amulet 的客机入场生命周期不重播：专属客机入场通道只有 Meduzi(=Gorgun) 与 GatlingGull 两条，本 Boss 均不占（**码名为历史命名，语义见 §3.3 脚注**；A 类自证见 §3.4） | §3.3/§3.4（`src/EtgMultiplayerBosses.cs:598/880-886` 与 `:200/223-229/599/802`） |
-| 2 | `UNCOVERED(client-cleared-room-reconcile-not-attributed)` | 清房黑房复原的产品触发归属未验证：真实房间的 `ON_ENEMIES_CLEARED→END_TERRIFYING_AND_DARK` 不在本夹具判据内（本轮只记录观察到的复原行） | `src/EtgMultiplayerRoomDarkness.cs:7-25`；本 lane 不改 |
-| 3 | `UNCOVERED(route:pin-depends-on-86)` | `pinBossRoom`/`seed` 依赖 #86 合入；未合入前不得生成夹具 | §6.3 |
-| 4 | `UNCOVERED(asset-table-pending:80)` | 资产值未到货（§4），夹具与六项身份均无法冻结 | §4 |
-| 5 | `UNCOVERED(native-audio)` | 黑房/入场音乐与 Wwise 事件不在本夹具判据 | 沿用上一轮边界 |
-| 6 | `UNCOVERED(challenge-variant #119)` | 挑战大祭司变体（蜡烛/Goop 清理）不在 #89 范围 | 票面范围 |
-| 7 | `UNCOVERED(player-death)` | Mergo 弹幕可能打死玩家；玩家倒地只记录，不作失败判据 | #314 血量口径 |
-| 8 | `UNCOVERED(boss-death-gauge-history)` | 上一轮 `death-clear` 量具缺陷已按 §2 推翻，但正确量具需 harness 侧补（§13） | §1.2/§13 |
+| # | 代号 | 内容 | 依据 | 归属（收单政策条件 2） |
+|---|---|---|---|---|
+| 1 | `UNCOVERED(product-gap:client-boss-intro-gull-only)` | 本票 head/amulet 的客机入场生命周期不重播：专属客机入场通道只有 Meduzi(=Gorgun) 与 GatlingGull 两条，本 Boss 均不占（**码名为历史命名，语义见 §3.3 脚注**；A 类自证见 §3.4） | §3.3/§3.4（`src/EtgMultiplayerBosses.cs:598/880-886` 与 `:200/223-229/599/802`） | 挂 **#317**（客机入场泛化，atlas 已开） |
+| 2 | `UNCOVERED(client-cleared-room-reconcile-not-attributed)` | 清房黑房复原的产品触发归属未验证：真实房间的 `ON_ENEMIES_CLEARED→END_TERRIFYING_AND_DARK` 不在本夹具判据内（本轮只记录观察到的复原行） | `src/EtgMultiplayerRoomDarkness.cs:7-25`；本 lane 不改 | 挂 **#316**（帧级采样/量具） |
+| 3 | `UNCOVERED(route:pin-depends-on-86)` | `pinBossRoom`/`seed` 依赖 #86 合入；未合入前不得生成夹具 | §6.3 | **已解除**（#86 pin/seed 已合入；本夹具 pinBossRoom=true） |
+| 4 | `UNCOVERED(asset-table-pending:80)` | 资产值未到货（§4），夹具与六项身份均无法冻结 | §4 | **已解除**（两值已交付并经 UnityPy 实读；表回填在 #80 578d5b6） |
+| 5 | `UNCOVERED(native-audio)` | 黑房/入场音乐与 Wwise 事件不在本夹具判据 | 沿用上一轮边界 | **超出本票范围**（需 Lead 追认） |
+| 6 | `UNCOVERED(challenge-variant #119)` | 挑战大祭司变体（蜡烛/Goop 清理）不在 #89 范围 | 票面范围 | 挂 **#119** |
+| 7 | `UNCOVERED(player-death)` | Mergo 弹幕可能打死玩家；玩家倒地只记录，不作失败判据 | #314 血量口径 | **超出本票范围**（需 Lead 追认） |
+| 8 | `UNCOVERED(boss-death-gauge-history)` | 上一轮 `death-clear` 量具缺陷已按 §2 推翻，但正确量具需 harness 侧补（§13） | §1.2/§13 | 挂 **#316**（量具缺陷） |
 
 ---
 
@@ -479,3 +479,28 @@ python tests/fixtures/boss-presentation-highpriest-room/self-check.py --self-tes
 - 零原生结论：未启动 EtG、未开窗、未跑原生；本夹具**未被 prometheus 使用过**。
 - 资产表临时不一致：表回填在 #80 的 `578d5b6`（未合入）；合入后本 lane 的 §4 出处自动变为表源，无需再改夹具值。
 - 未做：PR/合入、Issue 评论、任何产品判定。
+
+---
+
+## 18. 收单形态自评（Lead 收单政策，2026-10-25）
+
+### 18.1 三条充分条件逐条对照
+
+| 条件 | 本 lane 现状 | 结论 |
+|---|---|---|
+| 1) P0/主判据全部**真实原生读数**且 PASS | 本轮**零原生**（无窗口）。夹具与观察器已就绪、四门 PASS，但 N1–N5 与票面三条**一条原生读数都没有** | **不满足**（属「未取数」，不是「取数 PASS」） |
+| 2) 每条 `UNCOVERED(...)` 有归属 | 见 §11 新增「归属」列：#317、#316、#119、两处「超出本票范围」、两条已解除（#86 pin、资产表） | 结构上**已满足**；两处「超出本票范围」仍需 Lead 追认 |
+| 3) 每条 `INCOMPLETE(...)` 归类（载体退役/相位未发生/量具缺陷），不得「没实现当没发生」 | 本轮**没有产生任何按三类归因的 INCOMPLETE**；观察器状态常量 `INCOMPLETE(read-only-sample-only)` 是**设计态**，不是收单依据。空字段由 §9.1 区分 `unobserved(phase-absent)`，而 `unobserved(not-implemented)` 在本实现里**不可表达** ⇒ 若窗口仍整列空，只能是量具缺陷，按 §13 报 #316 | **不适用/未产生**（设计上已堵住「没实现当没发生」） |
+
+### 18.2 收单形态
+
+- 本 lane 这次交付**不是收单**：它是「合规夹具 + 只读观察器 + 离线门」的 lane 交付物，票 #89 仍 **open**。
+- 三选一：**不能**判 `通过关闭`（条件 1 不满足）、**不能**判 `退回修正`（无任何原生失败读数，无产品问题证据）；也不属`卡住了`（阻塞已解除：pin 已合入、两值已交付、夹具已生成）⇒ 建议记 `WAITING_NATIVE` 并由 sisyphus 排窗；这不是长期悬置，而是缺一窗外不可补的读数。
+- **依赖客机入场的 P0 项**：票面 N1（head/amulet 入场生命周期）含客机入场，属 A 类（§3.4）⇒ **#317 未落地前，即便开窗也不可能满足条件 1**。开窗前二选一：①先落 #317；②开窗时把该子项从 P0 降为 `UNCOVERED(product-gap:client-boss-intro-gull-only)`（挂 #317），只以 A 端 + B 端 0xAD 子件镜像作**部分证据**，不得算 PASS。
+
+### 18.3 自我禁止项
+
+- 不把 `UNCOVERED` 当 PASS（§11 八条未折进任何通过口径）。
+- 不把 `INCOMPLETE` 当通过（状态常量仅设计态记录）。
+- 不用「次数够多」替代判据（本轮零窗口）。
+- 不用主机侧读数冒充客机侧（`HPROW|A|…` / `HPROW|B|…` 分列，§9.1 逐字段区分）。
