@@ -156,6 +156,75 @@ function Resolve-Python {
     return $null
 }
 
+# Single source of truth for the receipt path the launch loop looks for. The runner writes each peer
+# directly under the cycle directory (<cycle>/<role>/receipts/receipt-<case>.json); the legacy
+# <cycle>/native/<role> shape is only reported as a candidate in mismatch errors.
+function Get-ReceiptPath([string]$cycleOut, [string]$peer, [string]$name) {
+    return (Join-Path $cycleOut ($peer + '\receipts\receipt-' + $name + '.json'))
+}
+
+# 10-second offline preflight: exercise the real writer layout and the wrapper/analyzer resolution
+# against it, without launching the game. A mismatch reports INVALID(wrapper:layout-mismatch:...).
+function Invoke-LayoutPreflight([string]$python, [string]$existingOut) {
+    $expected = '<cycle>/<role>/receipts/receipt-<case>.json'
+    $probe = Join-Path ([IO.Path]::GetTempPath()) ('dragun-layout-' + [guid]::NewGuid().ToString('N'))
+    $reuse = $false
+    if (-not [string]::IsNullOrEmpty($existingOut) -and (Test-Path -LiteralPath (Join-Path $existingOut 'native-r1'))) {
+        # "out already exists": test existence against the real cycle instead of a simulated one.
+        $probe = Join-Path $existingOut 'native-r1'
+        $reuse = $true
+    }
+    $candidates = New-Object System.Collections.Generic.List[string]
+    # Cross-check against the runner's own writer, not just against the wrapper's copy of the rule.
+    $runnerPath = Join-Path $PSScriptRoot 'run_real_play_probe.ps1'
+    $runnerText = [IO.File]::ReadAllText($runnerPath)
+    if (-not [regex]::IsMatch($runnerText, '\$runtime\s*=\s*Join-Path\s+\$run\s+\$role')) {
+        throw ('INVALID(wrapper:layout-mismatch:expected=' + $expected + ',candidatePaths=runner-lacks:direct-run-role)')
+    }
+    try {
+        $cycle = if ($reuse) { $probe } else { Join-Path $probe 'native-r1' }
+        if (-not $reuse) {
+            foreach ($peer in @('A', 'B')) {
+                $receiptDir = Join-Path $cycle ($peer + '\receipts')
+                $null = New-Item -ItemType Directory -Path $receiptDir -Force
+                foreach ($name in @('intro', 'combat', 'near-death', 'death')) {
+                    Set-Content -LiteralPath (Join-Path $receiptDir ('receipt-' + $name + '.json')) -Value '{}' -Encoding utf8
+                }
+                Set-Content -LiteralPath (Join-Path $cycle ($peer + '\dragun-evidence.json')) -Value '{}' -Encoding utf8
+            }
+        }
+        foreach ($peer in @('A', 'B')) {
+            $candidates.Add((Join-Path $cycle ('native\' + $peer + '\receipts\receipt-<case>.json')))
+        }
+        foreach ($peer in @('A', 'B')) {
+            foreach ($name in @('intro', 'combat', 'near-death', 'death')) {
+                $resolved = Get-ReceiptPath $cycle $peer $name
+                if (-not (Test-Path -LiteralPath $resolved -PathType Leaf)) {
+                    throw ('INVALID(wrapper:layout-mismatch:expected=' + $expected + ',candidatePaths=' + ($candidates -join ';') + ',resolved=' + $resolved + ')')
+                }
+            }
+        }
+        if ($null -ne $python) {
+            $probeScript = 'import sys; sys.path.insert(0, r"' + $PSScriptRoot + '"); import analyze_dragun_receipts as a; print(a.resolve_role_dir(r"' + $cycle + '", "A")); print(a.resolve_role_dir(r"' + $cycle + '", "B"))'
+            $lines = & $python -c $probeScript
+            if ($LASTEXITCODE -ne 0) { throw ('INVALID(wrapper:layout-mismatch:analyzer-exit=' + $LASTEXITCODE + ')') }
+            $expectedDirs = @((Join-Path $cycle 'A'), (Join-Path $cycle 'B'))
+            for ($i = 0; $i -lt 2; $i++) {
+                $got = [string]$lines[$i]
+                if ([IO.Path]::GetFullPath($got) -ne [IO.Path]::GetFullPath($expectedDirs[$i])) {
+                    throw ('INVALID(wrapper:layout-mismatch:expected=' + $expectedDirs[$i] + ',candidatePaths=' + ($candidates -join ';') + ',analyzer=' + $got + ')')
+                }
+            }
+        }
+        return [ordered]@{ ok = $true; mode = 'direct'; expected = $expected; probe = $probe; candidates = @($candidates) }
+    }
+    finally {
+        # Never delete a real window output: cleanup only applies to the simulated TEMP probe.
+        if (-not $reuse -and (Test-Path -LiteralPath $probe)) {
+            Remove-Item -LiteralPath $probe -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
 $result = [ordered]@{
     schema = 1; issue = $issue; testId = $testId; instance = $instance
     wrapper = 'tests/test_boss_presentation_dragun_native.ps1'
@@ -188,12 +257,42 @@ try {
         if ($LASTEXITCODE -ne 0) { throw ('Analyzer self-test failed with exit ' + $LASTEXITCODE) }
         $result.analyzerSelfTest = Get-Content -LiteralPath $selfOut -Raw | ConvertFrom-Json
         Remove-Item -LiteralPath $selfOut -Force -ErrorAction SilentlyContinue
-        $result.status = 'VALIDATION_OK'
-        $result.classification = 'offline-only'
+        # 10-second offline path preflight: build the runner's real writer layout in %TEMP%, resolve it
+        # through Get-ReceiptPath and through the analyzer's resolve_role_dir, then report one line.
+        # No game is launched and no target -Out is touched.
+        try {
+            $layout = Invoke-LayoutPreflight $python $requestedOut
+            $result.layout = $layout
+            Write-Host ('LAYOUT_OK mode=direct expected=' + $layout.expected + ' analyzer=direct-first probe=' + $layout.probe)
+            $result.status = 'VALIDATION_OK'
+            $result.classification = 'offline-only'
+        }
+        catch {
+            $reason = $_.Exception.Message
+            $result.layout = [ordered]@{ ok = $false; error = $reason }
+            $result.status = 'INVALID(wrapper:layout-mismatch)'
+            $result.classification = 'INVALID(wrapper:layout-mismatch)'
+            Write-Host ('LAYOUT_INVALID ' + $reason)
+        }
     }
     elseif ($CompileOnly) {
         $result.barriers = Assert-BarrierGuard
         $result.nativeEntriesChecked = Assert-NativeEntryGuard
+        # Same offline preflight before any compile: a layout mismatch must not cost a compile slot.
+        $layoutPython = Resolve-Python
+        try {
+            $layout = Invoke-LayoutPreflight $layoutPython $requestedOut
+            $result.layout = $layout
+            Write-Host ('LAYOUT_OK mode=direct expected=' + $layout.expected + ' analyzer=direct-first probe=' + $layout.probe)
+        }
+        catch {
+            $reason = $_.Exception.Message
+            $result.layout = [ordered]@{ ok = $false; error = $reason }
+            $result.status = 'INVALID(wrapper:layout-mismatch)'
+            $result.classification = 'INVALID(wrapper:layout-mismatch)'
+            Write-Host ('LAYOUT_INVALID ' + $reason)
+            return
+        }
         $runnerArgs = @{
             ProductPath = $productPath; OutputDirectory = $outRoot
             ProjectileInstance = $instance; ProjectileInstanceArena = $true
@@ -266,9 +365,8 @@ try {
             $missing = @()
             foreach ($peer in @('A', 'B')) {
                 foreach ($name in $caseSet) {
-                    # The runner writes each peer's evidence directly under the cycle directory
-                    # (<cycle>/A/..., <cycle>/B/...); window w1 showed there is no native/ level.
-                    $receipt = Join-Path $cycleOut ($peer + '\receipts\receipt-' + $name + '.json')
+                    # Same helper the offline preflight exercises: runner writes <cycle>/<role>/...
+                    $receipt = Get-ReceiptPath $cycleOut $peer $name
                     if (-not (Test-Path -LiteralPath $receipt -PathType Leaf)) { $missing += ($peer + '/' + $name) }
                 }
             }
