@@ -1555,6 +1555,9 @@ public sealed partial class RealPlayProbe
     private const float BossPresentationGorgunRoomEntryIntroBudget = 150f;
     private const float BossPresentationGorgunRoomEntryKillBudget = 180f;
     private const float BossPresentationGorgunRoomEntryOverallBudget = 600f;
+    // The authority must stay in the room after the kill long enough for the product's enemy-remove /
+    // boss-death stream to reach the client; a same-frame process exit leaves the client replica alive.
+    private const float BossPresentationGorgunRoomEntryPostKillHold = 2f;
 
     private bool BossPresentationGorgunRoomEntryMode
     {
@@ -1596,11 +1599,15 @@ public sealed partial class RealPlayProbe
     private readonly List<int> bossPresentationGorgunRoomEntryClientPhases = new List<int>();
     private int bossPresentationGorgunRoomEntryX70Flags;
     private bool bossPresentationGorgunRoomEntryHealthZero;
+    private string bossPresentationGorgunRoomEntryHealthZeroSource = "-";
     private int bossPresentationGorgunRoomEntryHealthZeroFrame = -1;
     private bool bossPresentationGorgunRoomEntryDeathChain;
     private bool bossPresentationGorgunRoomEntryKillCam;
     private bool bossPresentationGorgunRoomEntryRoomCleared;
-    private int bossPresentationGorgunRoomEntryDamageTicks;
+    private string bossPresentationGorgunRoomEntryGunName = "-";
+    private int bossPresentationGorgunRoomEntryGunId = -1;
+    private int bossPresentationGorgunRoomEntryGunShots;
+    private int bossPresentationGorgunRoomEntryDodges;
     private float bossPresentationGorgunRoomEntryFightSeconds = -1f;
     private bool bossPresentationGorgunRoomEntryWaitOk;
     private string bossPresentationGorgunRoomEntryWaitLabel = "-";
@@ -2079,6 +2086,49 @@ public sealed partial class RealPlayProbe
         return null;
     }
 
+    private Vector2 BossPresentationGorgunRoomEntryAimPoint(AIActor boss, RoomHandler room)
+    {
+        Vector2 center = room == null ? Vector2.zero : room.area.UnitCenter;
+        if (boss == null) return center;
+        try
+        {
+            // Product ghosts can carry a far host-space transform while the actual Meduzi is in the
+            // generated room. Only trust the actor/sprite position when it lies inside this room;
+            // otherwise aim at the room centre so the client never shoots at an off-room corner.
+            if (boss.sprite != null)
+            {
+                Vector2 sprite = boss.sprite.WorldCenter;
+                if (room != null && room.area.Contains(sprite.ToIntVector2(VectorConversions.Floor))) return sprite;
+            }
+            Vector2 point = boss.CenterPosition;
+            if (room != null && room.area.Contains(point.ToIntVector2(VectorConversions.Floor))) return point;
+        }
+        catch (Exception) { }
+        return center;
+    }
+
+    private AIActor BossPresentationGorgunRoomEntryFindNearestBoss(RoomHandler room, Vector2 from)
+    {
+        if (room == null) return null;
+        AIActor best = null;
+        float bestDistance = float.MaxValue;
+        try
+        {
+            List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+            if (enemies == null) return null;
+            for (int i = 0; i < enemies.Count; i++)
+            {
+                AIActor enemy = enemies[i];
+                if (enemy == null || enemy.healthHaver == null) continue;
+                if (!string.Equals(enemy.EnemyGuid, BossPresentationGorgunRoomEntryBossGuid, StringComparison.Ordinal)) continue;
+                float distance = Vector2.Distance(enemy.CenterPosition, from);
+                if (distance < bestDistance) { bestDistance = distance; best = enemy; }
+            }
+        }
+        catch (Exception) { }
+        return best;
+    }
+
     private int BossPresentationGorgunRoomEntryCountActiveBosses(RoomHandler room, out int matches)
     {
         matches = 0;
@@ -2121,6 +2171,99 @@ public sealed partial class RealPlayProbe
         catch (Exception) { return false; }
     }
 
+    // Same native test gun as the five-floor real-play fixture: Mask_Gun 338 (A/S-tier, infinite
+    // ammo, non-charged projectile prefab). Equipped through the ordinary inventory API; every shot
+    // and every point of boss damage still comes from the gun's own projectile collision.
+    private Gun BossPresentationGorgunRoomEntryEquipFiveFloorGun(PlayerController player)
+    {
+        if (player == null || player.inventory == null || PickupObjectDatabase.Instance == null) return null;
+        Gun prefab = null;
+        int matches = 0;
+        foreach (PickupObject item in PickupObjectDatabase.Instance.Objects)
+        {
+            Gun candidate = item as Gun;
+            if (candidate == null) continue;
+            if (candidate.PickupObjectId != 338 || candidate.name != "Mask_Gun") continue;
+            prefab = candidate;
+            matches++;
+        }
+        if (matches != 1 || prefab == null)
+        {
+            BossPresentationGorgunRoomEntryLogBoth("five-floor gun missing matches=" + matches);
+            return null;
+        }
+        Gun acquired = player.inventory.AddGunToInventory(prefab, true);
+        BossPresentationGorgunRoomEntryLogBoth("five-floor gun equip id=" + prefab.PickupObjectId
+            + " name=" + prefab.name + " acquired=" + (acquired != null ? 1 : 0)
+            + " current=" + (player.CurrentGun == null ? -1 : player.CurrentGun.PickupObjectId));
+        return acquired;
+    }
+
+    private AIActor BossPresentationGorgunRoomEntryFindReplicaBoss()
+    {
+        try
+        {
+            System.Collections.IDictionary states = Field<System.Collections.IDictionary>("enemyStates");
+            if (states == null) return null;
+            AIActor best = null;
+            foreach (System.Collections.DictionaryEntry entry in states)
+            {
+                object state = entry.Value;
+                if (state == null) continue;
+                System.Reflection.FieldInfo actorField = state.GetType().GetField("actor",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+                AIActor actor = actorField == null ? null : actorField.GetValue(state) as AIActor;
+                if (actor == null || actor.healthHaver == null) continue;
+                if (!string.Equals(actor.EnemyGuid, BossPresentationGorgunRoomEntryBossGuid, StringComparison.Ordinal)) continue;
+                if (best == null || (actor.healthHaver.IsAlive && !best.healthHaver.IsAlive)) best = actor;
+            }
+            return best;
+        }
+        catch (Exception) { return null; }
+    }
+
+    private string BossPresentationGorgunRoomEntryReplicaBosses()
+    {
+        string text = "";
+        try
+        {
+            System.Collections.IDictionary states = Field<System.Collections.IDictionary>("enemyStates");
+            if (states == null) return "none";
+            foreach (System.Collections.DictionaryEntry entry in states)
+            {
+                object state = entry.Value;
+                if (state == null) continue;
+                System.Reflection.FieldInfo actorField = state.GetType().GetField("actor",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+                AIActor actor = actorField == null ? null : actorField.GetValue(state) as AIActor;
+                if (actor == null || actor.healthHaver == null || !actor.healthHaver.IsBoss) continue;
+                if (text.Length > 0) text += ";";
+                text += "id=" + entry.Key + " guid=" + actor.EnemyGuid
+                    + " hp=" + actor.healthHaver.GetCurrentHealth().ToString("0.0", CultureInfo.InvariantCulture)
+                    + " max=" + actor.healthHaver.GetMaxHealth().ToString("0.0", CultureInfo.InvariantCulture)
+                    + " alive=" + (actor.healthHaver.IsAlive ? 1 : 0)
+                    + " pos=" + actor.CenterPosition.ToString();
+            }
+        }
+        catch (Exception error) { text = "error:" + error.Message; }
+        return text.Length == 0 ? "none" : text;
+    }
+
+    private int BossPresentationGorgunRoomEntryPeerCount()
+    {
+        try
+        {
+            object peers = Field<object>("peers");
+            if (peers == null) return 0;
+            System.Collections.IEnumerable rows = peers as System.Collections.IEnumerable;
+            if (rows == null) return -1;
+            int count = 0;
+            foreach (object unused in rows) count++;
+            return count;
+        }
+        catch (Exception) { return -1; }
+    }
+
     private IEnumerator BossPresentationGorgunRoomEntryKillBoss()
     {
         bossPresentationGorgunRoomEntryStage = "combat";
@@ -2140,29 +2283,158 @@ public sealed partial class RealPlayProbe
         }
         bossPresentationGorgunRoomEntryBossGuidSeen = boss.EnemyGuid;
         HealthHaver health = boss.healthHaver;
+        PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (player == null)
+        {
+            BossPresentationGorgunRoomEntryFail("INVALID(fixture:player-missing)",
+                "the authority player is required for a normal-combat kill");
+            yield break;
+        }
+        Gun gun = BossPresentationGorgunRoomEntryEquipFiveFloorGun(player);
+        yield return null;
+        gun = player.CurrentGun;
+        if (gun == null || gun.PickupObjectId != 338)
+        {
+            BossPresentationGorgunRoomEntryFail("INVALID(fixture:five-floor-gun-not-equipped)",
+                "the five-floor Mask_Gun 338 must be the current weapon");
+            yield break;
+        }
+        bossPresentationGorgunRoomEntryGunId = gun.PickupObjectId;
+        bossPresentationGorgunRoomEntryGunName = string.IsNullOrEmpty(gun.DisplayName) ? gun.name : gun.DisplayName;
+        // Health is exclusively the shared #314 fixture path: maximum 100, no refill, restored at
+        // teardown. No driver-local SetHealthMaximum/ForceSetCurrentHealth is allowed here.
+        try
+        {
+            BossPresentationGorgunRoomEntryLogBoth("combat fixture-health maximum="
+                + player.healthHaver.GetMaxHealth().ToString("0.0", CultureInfo.InvariantCulture)
+                + " entry=RequestFixtureHealth");
+        }
+        catch (Exception healthError)
+        {
+            BossPresentationGorgunRoomEntryLogBoth("combat fixture-health read failed: " + healthError.Message);
+        }
+        // The boss is not damageable during its intro/awakening; wait for the product to hand it to the
+        // combat state before pulling the trigger.
+        float vulnerableUntil = Time.realtimeSinceStartup + 45f;
+        while (Time.realtimeSinceStartup < vulnerableUntil)
+        {
+            if (!GameManager.IsBossIntro && health != null && health.IsVulnerable
+                && !player.IsInputOverridden && player.CurrentInputState == PlayerInputState.AllInput
+                && player.AcceptingNonMotionInput) break;
+            yield return null;
+        }
+        BossPresentationGorgunRoomEntryLogBoth("combat begin vulnerable="
+            + (health != null && health.IsVulnerable ? 1 : 0)
+            + " bossIntro=" + (GameManager.IsBossIntro ? 1 : 0));
+        // Normal character combat: force the player's own shoot input and aim at the boss. The native
+        // PlayerController/Gun path fires this gun's bullets; damage reaches the boss through projectile
+        // collision, exactly as a player-held trigger would. No ApplyDamage call is made by the fixture.
+        // Same Mask_Gun 338 and native trigger as the five-floor fixture, but the walk is a
+        // deliberate orbit around the room centre: stay off the arena edge, keep circling, and keep
+        // the trigger held so the character is attacking at every frame it is not input-overridden.
+        combatPlayer = player;
+        combatActive = true;
+        combatLastPosition = player.CenterPosition;
+        combatHolding = false;
+        Vector2 roomCenter = bossPresentationGorgunRoomEntryRoom.area.UnitCenter;
+        float orbitDirection = role == "A" ? 1f : -1f;
+        player.forceAimPoint = boss.CenterPosition;
+        player.ForceIdleFacePoint(boss.CenterPosition - player.CenterPosition, false);
+        player.CurrentGun.HandleAimRotation(boss.CenterPosition);
         float killStarted = Time.realtimeSinceStartup;
+        bool aimLogged = false;
+        float nextCombatLog = killStarted;
         while (health != null && health.IsAlive)
         {
             if (Time.realtimeSinceStartup - killStarted > BossPresentationGorgunRoomEntryKillBudget)
             {
+                CombatTrigger(false);
+                player.usingForcedInput = false;
+                player.forcedInput = Vector2.zero;
+                combatActive = false;
                 BossPresentationGorgunRoomEntryFail("UNOBSERVED(stage-timeout:kill)",
-                    "health did not reach zero within the stage budget");
+                    "health did not reach zero within the stage budget of normal gun fire");
                 yield break;
             }
-            float tick = Mathf.Max(1f, health.GetCurrentHealth() * BossPresentationGorgunRoomEntryKillFraction);
-            health.ApplyDamage(tick, Vector2.right, "etgm-gorgun-room-pilot", CoreDamageTypes.None,
-                DamageCategory.Unstoppable, true, null, false);
-            bossPresentationGorgunRoomEntryDamageTicks++;
-            if (health.GetCurrentHealth() <= 0f && bossPresentationGorgunRoomEntryHealthZeroFrame < 0)
+            AIActor current = BossPresentationGorgunRoomEntryFindNearestBoss(bossPresentationGorgunRoomEntryRoom, player.CenterPosition);
+            if (current == null) break;
+            boss = current;
+            health = current.healthHaver;
+            Gun activeGun = player.CurrentGun;
+            Vector2 aim = BossPresentationGorgunRoomEntryAimPoint(current, bossPresentationGorgunRoomEntryRoom);
+            player.forceAimPoint = aim;
+            player.ForceIdleFacePoint(aim - player.CenterPosition, false);
+            if (activeGun != null) activeGun.HandleAimRotation(aim);
+            // Hold the native trigger: the gun's own cooldown controls the rate, exactly as a held
+            // five-floor trigger. No pulse gap and no direct Gun.Attack call.
+            if (activeGun != null && !player.IsInputOverridden)
+            {
+                if (!combatHolding)
+                {
+                    CombatTrigger(true);
+                    bossPresentationGorgunRoomEntryGunShots++;
+                }
+            }
+            // Circle the room centre, never the arena edge. Direct forced input is used because the
+            // boss room is open; native collision still handles walls and props.
+            if (!player.IsInputOverridden)
+            {
+                Vector2 here = player.CenterPosition;
+                Vector2 offset = here - roomCenter;
+                float radius = offset.magnitude;
+                Vector2 move;
+                if (radius > 9f)
+                {
+                    move = roomCenter - here;
+                }
+                else
+                {
+                    float angle = Mathf.Atan2(offset.y, offset.x);
+                    if (radius < 1f) angle = orbitDirection > 0f ? 0f : Mathf.PI;
+                    float step = Mathf.Min(1.4f, 35f * Time.deltaTime);
+                    Vector2 orbit = roomCenter + new Vector2(Mathf.Cos(angle + orbitDirection * step),
+                        Mathf.Sin(angle + orbitDirection * step)) * 5f;
+                    move = orbit - here;
+                }
+                player.usingForcedInput = true;
+                player.forcedInput = move.sqrMagnitude > .0001f ? move.normalized : Vector2.zero;
+            }
+            if (!aimLogged || Time.realtimeSinceStartup >= nextCombatLog)
+            {
+                aimLogged = true;
+                nextCombatLog = Time.realtimeSinceStartup + 2f;
+                float hp = -1f;
+                if (health != null) { try { hp = health.GetCurrentHealth(); } catch (Exception) { } }
+                float dist = Vector2.Distance(player.CenterPosition, current.CenterPosition);
+                string playerRoom = player.CurrentRoom == null ? "null" : player.CurrentRoom.area.basePosition.ToString();
+                string bossRoom = current.ParentRoom == null ? "null" : current.ParentRoom.area.basePosition.ToString();
+                BossPresentationGorgunRoomEntryLogBoth("gun combat gun=" + bossPresentationGorgunRoomEntryGunName
+                    + " hp=" + hp.ToString("0.0", CultureInfo.InvariantCulture)
+                    + " distance=" + dist.ToString("0.0", CultureInfo.InvariantCulture)
+                    + " ammo=" + gun.CurrentAmmo
+                    + " input=" + player.CurrentInputState
+                    + " playerRoom=" + playerRoom + " bossRoom=" + bossRoom
+                    + " seconds=" + (Time.realtimeSinceStartup - killStarted).ToString("0.0", CultureInfo.InvariantCulture));
+            }
+            if (health != null && health.GetCurrentHealth() <= 0f && bossPresentationGorgunRoomEntryHealthZeroFrame < 0)
                 bossPresentationGorgunRoomEntryHealthZeroFrame = Time.frameCount;
             yield return null;
         }
-        bossPresentationGorgunRoomEntryHealthZero = true;
-        if (bossPresentationGorgunRoomEntryHealthZeroFrame < 0)
+        CombatTrigger(false);
+        player.usingForcedInput = false;
+        player.forcedInput = Vector2.zero;
+        player.forceAimPoint = null;
+        combatActive = false;
+        bossPresentationGorgunRoomEntryHealthZero = health == null || !health.IsAlive || health.GetCurrentHealth() <= 0f;
+        if (bossPresentationGorgunRoomEntryHealthZero) bossPresentationGorgunRoomEntryHealthZeroSource = "health";
+        if (bossPresentationGorgunRoomEntryHealthZeroFrame < 0 && bossPresentationGorgunRoomEntryHealthZero)
             bossPresentationGorgunRoomEntryHealthZeroFrame = Time.frameCount;
         bossPresentationGorgunRoomEntryFightSeconds = Time.realtimeSinceStartup - killStarted;
         BossPresentationGorgunRoomEntryLogBoth("boss health zero frame=" + bossPresentationGorgunRoomEntryHealthZeroFrame
-            + " ticks=" + bossPresentationGorgunRoomEntryDamageTicks
+            + " gun=" + bossPresentationGorgunRoomEntryGunName
+            + " gunId=" + bossPresentationGorgunRoomEntryGunId
+            + " gunShots=" + bossPresentationGorgunRoomEntryGunShots
+            + " dodges=" + bossPresentationGorgunRoomEntryDodges
             + " fightSeconds=" + bossPresentationGorgunRoomEntryFightSeconds.ToString("0.0", CultureInfo.InvariantCulture));
         BossPresentationGorgunRoomEntrySamplePhase("death");
         float after = Time.realtimeSinceStartup;
@@ -2192,6 +2464,13 @@ public sealed partial class RealPlayProbe
             }
             yield return null;
         }
+        // Do not quit in the authority's kill frame: the product's enemy-remove and boss-death
+        // stream still has to be broadcast and consumed by the client. The hold changes no gameplay
+        // (the room is already clear), it only keeps the authority process alive as a normal session.
+        BossPresentationGorgunRoomEntryLogBoth("post-kill hold role=A seconds="
+            + BossPresentationGorgunRoomEntryPostKillHold.ToString("0", CultureInfo.InvariantCulture));
+        float holdUntil = Time.realtimeSinceStartup + BossPresentationGorgunRoomEntryPostKillHold;
+        while (Time.realtimeSinceStartup < holdUntil) yield return null;
     }
 
     private IEnumerator BossPresentationGorgunRoomEntryObserveClientFight()
@@ -2200,33 +2479,203 @@ public sealed partial class RealPlayProbe
         BossPresentationGorgunRoomEntrySamplePhase("combat");
         float started = Time.realtimeSinceStartup;
         float until = started + BossPresentationGorgunRoomEntryKillBudget + 60f;
+        float nextStatus = started;
+        PlayerController clientPlayer = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (clientPlayer != null)
+        {
+            Gun clientGun = BossPresentationGorgunRoomEntryEquipFiveFloorGun(clientPlayer);
+            if (clientPlayer.CurrentGun != null)
+            {
+                bossPresentationGorgunRoomEntryGunId = clientPlayer.CurrentGun.PickupObjectId;
+                bossPresentationGorgunRoomEntryGunName = string.IsNullOrEmpty(clientPlayer.CurrentGun.DisplayName)
+                    ? clientPlayer.CurrentGun.name : clientPlayer.CurrentGun.DisplayName;
+            }
+            BossPresentationGorgunRoomEntryLogBoth("client five-floor gun id="
+                + (clientPlayer.CurrentGun == null ? -1 : clientPlayer.CurrentGun.PickupObjectId)
+                + " acquired=" + (clientGun != null ? 1 : 0));
+            combatPlayer = clientPlayer;
+            combatActive = true;
+            combatLastPosition = clientPlayer.CenterPosition;
+            combatHolding = false;
+            BossPresentationGorgunRoomEntryLogBoth("client combat motion armed gun="
+                + (clientPlayer.CurrentGun == null ? -1 : clientPlayer.CurrentGun.PickupObjectId));
+        }
+        Vector2 clientCenter = bossPresentationGorgunRoomEntryRoom.area.UnitCenter;
+        float clientOrbitDirection = role == "A" ? 1f : -1f;
+        bool clientSawHost = false;
+        bool clientReplicaSeen = false;
+        float clientLostSince = 0f;
         while (Time.realtimeSinceStartup < until)
         {
-            AIActor boss = BossPresentationGorgunRoomEntryFindBoss(bossPresentationGorgunRoomEntryRoom);
+            // The product's own replica (enemyStates) is the actor whose health/death is streamed
+            // from the authority. The room's local AIActor is a generation ghost at a far host-space
+            // transform, so it must not drive the client acceptance lines.
+            AIActor boss = BossPresentationGorgunRoomEntryFindReplicaBoss();
+            if (boss != null) clientReplicaSeen = true;
+            if (boss == null && !clientReplicaSeen)
+                boss = BossPresentationGorgunRoomEntryFindNearestBoss(bossPresentationGorgunRoomEntryRoom,
+                    clientPlayer != null ? clientPlayer.CenterPosition : bossPresentationGorgunRoomEntryRoom.area.UnitCenter);
             if (boss == null)
             {
+                if (!bossPresentationGorgunRoomEntryDeathChain)
+                    BossPresentationGorgunRoomEntryLogBoth("client replica boss gone frame=" + Time.frameCount);
                 bossPresentationGorgunRoomEntryDeathChain = true;
+                if (!bossPresentationGorgunRoomEntryHealthZero)
+                {
+                    bossPresentationGorgunRoomEntryHealthZero = true;
+                    bossPresentationGorgunRoomEntryHealthZeroSource = "death-remove";
+                    bossPresentationGorgunRoomEntryHealthZeroFrame = Time.frameCount;
+                }
+                // The product replica only disappears after the authority's death/removal stream;
+                // the local generated ghost is not the room-clear authority.
+                if (clientReplicaSeen) bossPresentationGorgunRoomEntryRoomCleared = true;
             }
             else if (boss.healthHaver != null)
             {
                 try
                 {
                     if (!boss.healthHaver.IsAlive) bossPresentationGorgunRoomEntryDeathChain = true;
-                    if (boss.healthHaver.GetCurrentHealth() <= 0f
-                        && bossPresentationGorgunRoomEntryHealthZeroFrame < 0)
-                        bossPresentationGorgunRoomEntryHealthZeroFrame = Time.frameCount;
+                    if (boss.healthHaver.GetCurrentHealth() <= 0f)
+                    {
+                        if (!bossPresentationGorgunRoomEntryHealthZero)
+                        {
+                            bossPresentationGorgunRoomEntryHealthZero = true;
+                            bossPresentationGorgunRoomEntryHealthZeroSource = "health";
+                        }
+                        if (bossPresentationGorgunRoomEntryHealthZeroFrame < 0)
+                            bossPresentationGorgunRoomEntryHealthZeroFrame = Time.frameCount;
+                    }
                 }
                 catch (Exception) { }
+            }
+            // A closed host takes the product link down (mySlot back to 0, peers 0). At that point the
+            // client is just a local unconnected game and must not keep firing; leave the loop so the
+            // probe's normal Finish path quits this process instead of waiting out the whole budget.
+            try
+            {
+                if (!clientSawHost && Field<byte>("mySlot") > 0 && BossPresentationGorgunRoomEntryPeerCount() > 0)
+                    clientSawHost = true;
+            }
+            catch (Exception) { }
+            if (clientSawHost && BossPresentationGorgunRoomEntryPeerCount() == 0)
+            {
+                if (clientLostSince <= 0f) clientLostSince = Time.realtimeSinceStartup;
+                if (Time.realtimeSinceStartup - clientLostSince > 2f)
+                {
+                    CombatTrigger(false);
+                    if (clientPlayer != null)
+                    {
+                        clientPlayer.usingForcedInput = false;
+                        clientPlayer.forcedInput = Vector2.zero;
+                        clientPlayer.forceAimPoint = null;
+                    }
+                    bossPresentationGorgunRoomEntryProblem = "UNOBSERVED(stage-timeout:host-closed)";
+                    BossPresentationGorgunRoomEntryLogBoth("client host closed; quitting peer frame=" + Time.frameCount);
+                    break;
+                }
+            }
+            else clientLostSince = 0f;
+            bool clientBossDead = boss == null || bossPresentationGorgunRoomEntryDeathChain
+                || bossPresentationGorgunRoomEntryHealthZero
+                || (boss.healthHaver != null && !boss.healthHaver.IsAlive);
+            // The client character mirrors the authority: same Mask_Gun, trigger held, and a
+            // room-centre orbit so both peer views show a moving, attacking character. Once the
+            // product reports death/removal, release the trigger and stop the orbit immediately.
+            if (clientPlayer != null && boss != null && !clientBossDead && !clientPlayer.IsInputOverridden)
+            {
+                Gun clientGun = clientPlayer.CurrentGun;
+                // Aim at the product replica that carries the streamed boss state. The room's local
+                // AIActor can be a far host-space ghost; the helper falls back to the room centre only
+                // when the replica/sprite is genuinely outside this room.
+                Vector2 aim = BossPresentationGorgunRoomEntryAimPoint(boss, bossPresentationGorgunRoomEntryRoom);
+                clientPlayer.forceAimPoint = aim;
+                clientPlayer.ForceIdleFacePoint(aim - clientPlayer.CenterPosition, false);
+                if (clientGun != null)
+                {
+                    clientGun.HandleAimRotation(aim);
+                    if (!combatHolding)
+                    {
+                        CombatTrigger(true);
+                        bossPresentationGorgunRoomEntryGunShots++;
+                    }
+                }
+                Vector2 here = clientPlayer.CenterPosition;
+                Vector2 offset = here - clientCenter;
+                float radius = offset.magnitude;
+                Vector2 move;
+                if (radius > 9f)
+                {
+                    move = clientCenter - here;
+                }
+                else
+                {
+                    float angle = Mathf.Atan2(offset.y, offset.x);
+                    if (radius < 1f) angle = clientOrbitDirection > 0f ? 0f : Mathf.PI;
+                    float step = Mathf.Min(1.4f, 35f * Time.deltaTime);
+                    Vector2 orbit = clientCenter + new Vector2(Mathf.Cos(angle + clientOrbitDirection * step),
+                        Mathf.Sin(angle + clientOrbitDirection * step)) * 5f;
+                    move = orbit - here;
+                }
+                clientPlayer.usingForcedInput = true;
+                clientPlayer.forcedInput = move.sqrMagnitude > .0001f ? move.normalized : Vector2.zero;
+            }
+            else if (clientPlayer != null)
+            {
+                CombatTrigger(false);
+                clientPlayer.usingForcedInput = false;
+                clientPlayer.forcedInput = Vector2.zero;
+                clientPlayer.forceAimPoint = null;
+            }
+            if (Time.realtimeSinceStartup >= nextStatus)
+            {
+                nextStatus = Time.realtimeSinceStartup + 5f;
+                int alive = 0;
+                float hp = -1f;
+                if (boss != null && boss.healthHaver != null)
+                {
+                    try { alive = boss.healthHaver.IsAlive ? 1 : 0; hp = boss.healthHaver.GetCurrentHealth(); }
+                    catch (Exception) { }
+                }
+                BossPresentationGorgunRoomEntryLogBoth("client wait boss=" + (boss == null ? 0 : 1)
+                    + " alive=" + alive + " hp=" + hp.ToString("0.0", CultureInfo.InvariantCulture)
+                    + " roomCleared=" + (BossPresentationGorgunRoomEntryRoomCleared(bossPresentationGorgunRoomEntryRoom) ? 1 : 0)
+                    + " deathChain=" + (bossPresentationGorgunRoomEntryDeathChain ? 1 : 0)
+                    + " gun=" + (clientPlayer == null || clientPlayer.CurrentGun == null ? -1 : clientPlayer.CurrentGun.PickupObjectId)
+                    + " held=" + (combatHolding ? 1 : 0)
+                    + " forceFire=" + (clientPlayer != null && clientPlayer.forceFire ? 1 : 0)
+                    + " dist=" + (clientPlayer == null || boss == null ? -1f : Vector2.Distance(clientPlayer.CenterPosition, boss.CenterPosition)).ToString("0.0", CultureInfo.InvariantCulture)
+                    + " playerPos=" + (clientPlayer == null ? "none" : clientPlayer.CenterPosition.ToString())
+                    + " bossPos=" + (boss == null ? "none" : boss.CenterPosition.ToString())
+                    + " roomCenter=" + clientCenter.ToString()
+                    + " aim=" + (boss == null ? "none" : BossPresentationGorgunRoomEntryAimPoint(boss, bossPresentationGorgunRoomEntryRoom).ToString())
+                    + " replicaSeen=" + (clientReplicaSeen ? 1 : 0)
+                    + " replicas=" + BossPresentationGorgunRoomEntryReplicaBosses()
+                    + " seconds=" + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture));
             }
             if (BossPresentationGorgunRoomEntryRoomCleared(bossPresentationGorgunRoomEntryRoom))
             {
                 bossPresentationGorgunRoomEntryRoomCleared = true;
-                bossPresentationGorgunRoomEntryHealthZero = true;
+                if (!bossPresentationGorgunRoomEntryHealthZero)
+                {
+                    bossPresentationGorgunRoomEntryHealthZero = true;
+                    bossPresentationGorgunRoomEntryHealthZeroSource = "room-clear";
+                    if (bossPresentationGorgunRoomEntryHealthZeroFrame < 0)
+                        bossPresentationGorgunRoomEntryHealthZeroFrame = Time.frameCount;
+                }
+                BossPresentationGorgunRoomEntryLogBoth("client room clear frame=" + Time.frameCount);
                 break;
             }
             if (bossPresentationGorgunRoomEntryDeathChain && boss == null) break;
             yield return null;
         }
+        CombatTrigger(false);
+        if (clientPlayer != null)
+        {
+            clientPlayer.usingForcedInput = false;
+            clientPlayer.forcedInput = Vector2.zero;
+            clientPlayer.forceAimPoint = null;
+        }
+        combatActive = false;
         bossPresentationGorgunRoomEntryFightSeconds = Time.realtimeSinceStartup - started;
         BossPresentationGorgunRoomEntrySamplePhase("death");
         BossPresentationGorgunRoomEntryLogBoth("client fight observed bossGone="
@@ -2321,10 +2770,8 @@ public sealed partial class RealPlayProbe
 
     private bool BossPresentationGorgunRoomEntryKillLine()
     {
-        if (role == "A")
-            return bossPresentationGorgunRoomEntryHealthZero
-                && bossPresentationGorgunRoomEntryDeathChain && bossPresentationGorgunRoomEntryRoomCleared;
-        return bossPresentationGorgunRoomEntryRoomCleared && bossPresentationGorgunRoomEntryDeathChain;
+        return bossPresentationGorgunRoomEntryHealthZero
+            && bossPresentationGorgunRoomEntryDeathChain && bossPresentationGorgunRoomEntryRoomCleared;
     }
 
     private string BossPresentationGorgunRoomEntryCameraBasis()
@@ -2414,7 +2861,11 @@ public sealed partial class RealPlayProbe
                 "bossGuidSeen", bossPresentationGorgunRoomEntryBossGuidSeen,
                 "healthZero", bossPresentationGorgunRoomEntryHealthZero,
                 "healthZeroFrame", bossPresentationGorgunRoomEntryHealthZeroFrame,
-                "damageTicks", bossPresentationGorgunRoomEntryDamageTicks,
+                "healthZeroSource", bossPresentationGorgunRoomEntryHealthZeroSource,
+                "gun", bossPresentationGorgunRoomEntryGunName,
+                "gunId", bossPresentationGorgunRoomEntryGunId,
+                "gunShots", bossPresentationGorgunRoomEntryGunShots,
+                "dodges", bossPresentationGorgunRoomEntryDodges,
                 "deathChain", bossPresentationGorgunRoomEntryDeathChain,
                 "killCam", bossPresentationGorgunRoomEntryKillCam,
                 "roomCleared", bossPresentationGorgunRoomEntryRoomCleared,
@@ -2487,6 +2938,7 @@ public sealed partial class RealPlayProbe
     private IEnumerator BossPresentationGorgunRoomEntryChecks()
     {
         bossPresentationGorgunRoomEntryStarted = Time.realtimeSinceStartup;
+        RequestFixtureHealth();
         bossPresentationGorgunRoomEntrySlot = BossPresentationGorgunRoomEntryReadSlot();
         BossPresentationGorgunRoomEntryLogBoth("start role=" + role
             + " instance=" + BossPresentationGorgunRoomEntryInstance

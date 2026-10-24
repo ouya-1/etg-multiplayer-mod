@@ -92,14 +92,15 @@ function Invoke-GorgunRoomVerdict {
         ($gatherA.boardings -eq 1) -and ($gatherB.boardings -eq 1)
     $line3 = ($introA.introSeen -eq $true) -and ($introA.cardSeen -eq $true) -and ($introA.barSeen -eq $true) -and
         ($introB.introSeen -eq $true) -and ($introB.cardSeen -eq $true) -and ($introB.barSeen -eq $true)
-    $line4 = ($killA.healthZero -eq $true) -and ($killA.deathChain -eq $true) -and ($killA.roomCleared -eq $true)
+    $line4 = ($killA.healthZero -eq $true) -and ($killA.deathChain -eq $true) -and ($killA.roomCleared -eq $true) -and
+        ($killB.healthZero -eq $true) -and ($killB.deathChain -eq $true) -and ($killB.roomCleared -eq $true)
     $shaA = [string]$roomA.dungeonSha
     $shaB = [string]$roomB.dungeonSha
     $shaEqual = ($shaA -ne '-') -and ($shaA -eq $shaB)
     $verdict.fourLines = [ordered]@{
         line1Room = [bool]$line1; line2Gather = [bool]$line2; line3IntroCardBar = [bool]$line3; line4Kill = [bool]$line4
         all = [bool]($line1 -and $line2 -and $line3 -and $line4)
-        line4Basis = 'authority kill (A receipt): healthZero && deathChain && roomCleared'
+        line4Basis = 'both peers (A and B receipts): healthZero && deathChain && roomCleared'
         host = [ordered]@{ introSeen = $introA.introSeen; cardSeen = $introA.cardSeen; barSeen = $introA.barSeen
             healthZero = $killA.healthZero; deathChain = $killA.deathChain; roomCleared = $killA.roomCleared }
         client = [ordered]@{ introSeen = $introB.introSeen; cardSeen = $introB.cardSeen; barSeen = $introB.barSeen
