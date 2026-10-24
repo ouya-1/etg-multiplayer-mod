@@ -64,6 +64,9 @@ public sealed class Tests
     private int jammedReplayFailures, jammedLogged, jammedReplays, mySlot = 1;
     private readonly List<string> logs = new List<string>();
     private void LogBoth(string text) { logs.Add(text); }
+    // #116 pre-existing harness gap: the extracted ApplyJammedMirror calls this product method
+    // (src/EtgMultiplayerEnemyStatus.cs). Declare its signature only; no behavior is added here.
+    private void ReapplyEnemyHealthMirror(int id, AIActor actor) { }
     /* METHODS */
 
     private static int checks;

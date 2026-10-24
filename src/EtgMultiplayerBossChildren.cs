@@ -18,6 +18,9 @@ namespace EtgMultiplayer
             public tk2dSprite outlineOwner;
             public tk2dBaseSprite[] replicaOutlineChildren;
             public Material material;
+            // #116: owned phantom copy for this view while the host boss is jammed. Null means the
+            // view is showing its baseline material (the pre-#116 path).
+            public Material phantomMaterial;
         }
 
         private sealed class BossChildren
@@ -392,6 +395,83 @@ namespace EtgMultiplayer
                 BitConverter.ToSingle(packet, at + 68)));
         }
 
+        // #116: the host's phantom shader reaches every native bodySprite
+        // (`AIActor.UpdateBlackPhantomShaders`, decompiled/AIActor.cs:1304-1373), including the child
+        // animator sprite (`decompiled/AIAnimator.cs:368-370`) and TankTreader's hatch/guy
+        // (`decompiled/TankTreaderController.cs:38-39`). The replica never runs those Start
+        // registrations (its MonoBehaviours are disabled right after Instantiate,
+        // `src/EtgMultiplayerMod.cs:2474-2499`), so its `healthHaver.bodySprites` only carries the
+        // main sprite. These mirrored part views are the only client-visible copies of those child
+        // body sprites, so they receive the same shader/parameters themselves.
+        // Eligibility is replayed from the same serialized prefab fields the native registrations
+        // read; registering anything else would show a client-only phantom the host never draws.
+        private static bool BossChildIsNativeBodySprite(AIActor actor, BossChildView part)
+        {
+            if (actor == null || part == null || part.source == null) return false;
+            AIAnimator animator = actor.aiAnimator;
+            if (animator != null && animator.ChildAnimator != null && animator.ChildAnimator.IsBodySprite
+                && animator.ChildAnimator.sprite == part.source) return true;
+            TankTreaderController tank = actor.GetComponent<TankTreaderController>();
+            if (tank != null && ((tank.hatch != null && tank.hatch.sprite == part.source)
+                || (tank.guy != null && tank.guy.sprite == part.source))) return true;
+            return false;
+        }
+
+        // Native applies `_ApplyFade=0` to every non-main body sprite (`AIActor.cs:1331-1334`);
+        // the same parameters go to the mirrored view. Unjam/death restore the view's own material.
+        private static void ApplyBossChildJammedMaterial(AIActor actor, BossChildView part)
+        {
+            if (part == null || part.sprite == null || part.sprite.renderer == null) return;
+            Material baseline = part.material != null ? part.material
+                : (part.source != null && part.source.renderer != null
+                    ? part.source.renderer.sharedMaterial : null);
+            if (baseline == null) return;
+            bool jammed = actor != null && actor.IsBlackPhantom && BossChildIsNativeBodySprite(actor, part);
+            Shader desired = null;
+            if (jammed)
+            {
+                desired = actor.OverrideBlackPhantomShader != null ? actor.OverrideBlackPhantomShader
+                    : ShaderCache.Acquire("Brave/LitCutoutUberPhantom");
+                if (desired == null) jammed = false;
+                else if (actor.OverrideBlackPhantomShader == null && actor.BlackPhantomProperties == null)
+                    jammed = false;
+            }
+            if (!jammed)
+            {
+                if (part.phantomMaterial != null) part.sprite.renderer.sharedMaterial = baseline;
+                return;
+            }
+            if (part.phantomMaterial == null) part.phantomMaterial = new Material(baseline);
+            Material phantom = part.phantomMaterial;
+            phantom.shader = desired;
+            if (actor.OverrideBlackPhantomShader == null)
+            {
+                BlackPhantomProperties properties = actor.BlackPhantomProperties;
+                if (phantom.HasProperty("_PhantomGradientScale"))
+                    phantom.SetFloat("_PhantomGradientScale", properties.GradientScale);
+                if (phantom.HasProperty("_PhantomContrastPower"))
+                    phantom.SetFloat("_PhantomContrastPower", properties.ContrastPower);
+                if (phantom.HasProperty("_ApplyFade")) phantom.SetFloat("_ApplyFade", 0f);
+            }
+            // Native mutates one material per sprite: keep the crack/reflection values the view's
+            // own material currently carries (Dragun #93 / Meduzi crawl paths own these copies).
+            if (part.material != null)
+            {
+                if (phantom.HasProperty("_CracksTex") && part.material.HasProperty("_CracksTex"))
+                    phantom.SetTexture("_CracksTex", part.material.GetTexture("_CracksTex"));
+                if (phantom.HasProperty("_CharAmount") && part.material.HasProperty("_CharAmount"))
+                    phantom.SetFloat("_CharAmount", part.material.GetFloat("_CharAmount"));
+                if (phantom.HasProperty("_CrackAmount") && part.material.HasProperty("_CrackAmount"))
+                    phantom.SetFloat("_CrackAmount", part.material.GetFloat("_CrackAmount"));
+                if (phantom.HasProperty("_CrackBaseColor") && part.material.HasProperty("_CrackBaseColor"))
+                    phantom.SetColor("_CrackBaseColor", part.material.GetColor("_CrackBaseColor"));
+                if (phantom.HasProperty("_ReflectionYOffset") && part.material.HasProperty("_ReflectionYOffset"))
+                    phantom.SetFloat("_ReflectionYOffset", part.material.GetFloat("_ReflectionYOffset"));
+            }
+            part.sprite.usesOverrideMaterial = true;
+            part.sprite.renderer.sharedMaterial = phantom;
+        }
+
         private void BroadcastBossChildren()
         {
             if (IsClient || !hosting || !sessionStarted) return;
@@ -566,6 +646,7 @@ namespace EtgMultiplayer
                     sprite.SetSprite(children.collections[BitConverter.ToUInt32(packet, at + 4)],
                         BitConverter.ToUInt16(packet, at + 8));
                     ApplyMeduziCrawlMaterial(part);
+                    ApplyBossChildJammedMaterial(actor, part);
                     Vector3 position = actor.transform.position + new Vector3(
                         BitConverter.ToSingle(packet, at + 12), BitConverter.ToSingle(packet, at + 16),
                         BitConverter.ToSingle(packet, at + 20));
@@ -637,9 +718,29 @@ namespace EtgMultiplayer
                 {
                     if (part.sprite != null) UnityEngine.Object.Destroy(part.sprite.gameObject);
                     if (part.material != null) UnityEngine.Object.Destroy(part.material);
+                    if (part.phantomMaterial != null) UnityEngine.Object.Destroy(part.phantomMaterial);
                 }
             bossChildren.Remove(id);
             if (dropFrame) bossChildrenFrames.Remove(id);
+        }
+
+        // #116 evidence only (`ETGM_JAMMED_PROBE=1`): one bounded line per id describing how many
+        // mirrored parts exist, how many are native body sprites on the host, and how many actually
+        // carry the phantom copy. Never written unless the env switch is on.
+        internal string BossChildrenJammedProbe(int id)
+        {
+            BossChildren children;
+            if (!bossChildren.TryGetValue(id, out children) || children == null)
+                return "children=0";
+            AIActor actor = children.actor;
+            int parts = 0, eligible = 0, phantom = 0;
+            foreach (BossChildView part in children.parts.Values)
+            {
+                parts++;
+                if (BossChildIsNativeBodySprite(actor, part)) eligible++;
+                if (part.phantomMaterial != null) phantom++;
+            }
+            return "children=" + parts + " eligible=" + eligible + " phantom=" + phantom;
         }
 
         private void ClearBossChildren()

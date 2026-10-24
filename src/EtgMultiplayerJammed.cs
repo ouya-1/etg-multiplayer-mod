@@ -237,6 +237,14 @@ namespace EtgMultiplayer
         private const float JammedMirrorTtl = 10f;
         private const float JammedDecisionTtl = 5f;
 
+        // #116：证据专用诊断（默认关；`ETGM_JAMMED_PROBE=1` 打开）。只读采样，不改变判定、
+        // 发布包与宿主镜像语义；日志格式供后续合规原生窗逐端比对。
+        private static readonly bool JammedProbeEnabled =
+            Environment.GetEnvironmentVariable("ETGM_JAMMED_PROBE") == "1";
+        private float jammedProbeTimer;
+        private int jammedProbeLogs;
+        private int jammedProbeMirrors = -1;
+
         // 判定上下文（`jammedDecisions`）里"这个 actor 没有可用实例 id"的哨兵。
         // 选 `int.MinValue` 而不是 `-1`：Unity 对**运行时对象**发的实例 id 是负数、幅值随分配次数
         // 增长（实机读到 `-104118`，见 `JAMMED-NOTE-PROBE`），也就是说小的负数（含 `-1`）都可能
@@ -582,6 +590,7 @@ namespace EtgMultiplayer
                 return;
             }
             ApplyJammedRulesToActor(actor);
+            JammedProbe("become", actor);
             HealthHaver haver = actor.healthHaver;
             JammedDecisionContext context = null;
             int key = actor.gameObject != null ? actor.gameObject.GetInstanceID() : JammedNoInstanceKey;
@@ -1012,6 +1021,74 @@ namespace EtgMultiplayer
         // ------------------------------------------------------------------
         // 每帧
         // ------------------------------------------------------------------
+        // #116 evidence only. One bounded line per jammed actor plus up to 8 native body-sprite
+        // lines, so a later compliant window can compare host `bodySprites` with the client's
+        // mirrored part views. Never active unless `ETGM_JAMMED_PROBE=1`.
+        private void JammedProbe(string tag, AIActor actor)
+        {
+            if (!JammedProbeEnabled || actor == null) return;
+            int id = EnemyIdForActor(actor);
+            if (id < 0) return;
+            HealthHaver haver = actor.healthHaver;
+            string main = "-";
+            if (actor.sprite != null && actor.sprite.renderer != null
+                && actor.sprite.renderer.sharedMaterial != null
+                && actor.sprite.renderer.sharedMaterial.shader != null)
+                main = actor.sprite.renderer.sharedMaterial.shader.name;
+            int bodies = haver != null && haver.bodySprites != null ? haver.bodySprites.Count : -1;
+            if (jammedProbeLogs < 240)
+            {
+                jammedProbeLogs++;
+                LogBoth("JAMMED-PROBE: tag=" + tag + " role=" + (IsClient ? "B" : "A") + " slot=" + mySlot
+                    + " id=" + id + " phantom=" + (actor.IsBlackPhantom ? 1 : 0) + " main=" + main
+                    + " bodies=" + bodies + " " + BossChildrenJammedProbe(id));
+            }
+            if (haver == null || haver.bodySprites == null) return;
+            for (int i = 0; i < haver.bodySprites.Count && i < 8 && jammedProbeLogs < 240; i++)
+            {
+                tk2dBaseSprite body = haver.bodySprites[i];
+                if (body == null) continue;
+                string name = body.transform != null ? body.transform.name : "-";
+                string shader = body.renderer != null && body.renderer.sharedMaterial != null
+                    && body.renderer.sharedMaterial.shader != null
+                    ? body.renderer.sharedMaterial.shader.name : "-";
+                jammedProbeLogs++;
+                LogBoth("JAMMED-BODY: tag=" + tag + " id=" + id + " i=" + i + " sprite=" + name
+                    + " shader=" + shader + " override=" + (body.usesOverrideMaterial ? 1 : 0));
+            }
+        }
+
+        // Client-side periodic probe: mirror-table count changes (death prune / floor clear) and a
+        // bounded per-second sample of the mirrored actors' actual materials.
+        private void TickJammedProbe(float dt)
+        {
+            if (!JammedProbeEnabled) return;
+            if (jammedMirrors.Count != jammedProbeMirrors)
+            {
+                jammedProbeMirrors = jammedMirrors.Count;
+                if (jammedProbeLogs < 240)
+                {
+                    jammedProbeLogs++;
+                    LogBoth("JAMMED-PROBE: tag=mirrors role=" + (IsClient ? "B" : "A")
+                        + " count=" + jammedMirrors.Count);
+                }
+            }
+            jammedProbeTimer -= dt;
+            if (jammedProbeTimer > 0f) return;
+            jammedProbeTimer = 1f;
+            int budget = 4;
+            foreach (KeyValuePair<int, JammedMirror> entry in jammedMirrors)
+            {
+                if (budget <= 0 || jammedProbeLogs >= 240) break;
+                budget--;
+                AIActor actor = null;
+                EnemyState state;
+                if (enemyStates.TryGetValue(entry.Key, out state) && state != null) actor = state.actor;
+                if (actor == null) continue;
+                JammedProbe("tick", actor);
+            }
+        }
+
         private void TickJammed(float dt)
         {
             if (!sessionStarted)
@@ -1030,6 +1107,7 @@ namespace EtgMultiplayer
             PruneJammedDecisions();
             if (IsClient) TickJammedClient(dt);
             else TickJammedHost(dt);
+            TickJammedProbe(dt);
         }
 
         private void TickJammedHost(float dt)
