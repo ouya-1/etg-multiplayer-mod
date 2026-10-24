@@ -5,11 +5,11 @@
 | Issue | Gitea #82（attempt a2，执行 lane `hephaestus-82-a2`） |
 | 工作树 | `G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\.claude\worktrees\82-a2` |
 | 分支 | `wt/82-a2`（本 lane 唯一写分支） |
-| 计划基线 | `de8a41ccd0db3ae606a7c2310bee6e102eaed8da`（main，epoch 4；rebaseline 自 a6b820f） |
-| 基线状态 | main 含 #84 的 20 个 src WIP（用户授权合入，**#84 未验收、票仍 open**） |
+| 计划基线 | `6c9ce4d502af6fd1755ef86d1861bfbba66941a0`（main，epoch 15；#86 已合入） |
+| 基线状态 | main 含 #84 的 20 个 src WIP（用户授权合入，**#84 未验收、票仍 open**）；#82 产品源已合入 `89bf7d2`；本 lane 已 rebase 到 `6c9ce4d`，仅追加合规夹具与 observer |
 | 上游 | sisyphus（计划/签章/合入协调），minos（复核），prometheus（原生执行） |
 | 本 lane 边界 | 定位 + 计划 → 产品实现 + 离线测试 + 合规夹具规划；主线编译由 sisyphus 做；不部署、不启动游戏、不跑原生、不合并、不改 Gitea 票 |
-| 状态行 | `L82 | 实现 | - | 需要:无(原生冻结) | epoch_ack:4 | 阻塞:合规夹具/#86 route + 原生冻结` |
+| 状态行 | `L82 | 待签章/待原生 | - | 需要:签章/原生 | epoch_ack:15 | 阻塞:原生窗冻结(待 sisyphus GO)` |
 
 > **基线声明（必须随证据保留）**：本计划的基线包含未验收的 #84 WIP（#84 票仍 open）。若 #84 日后被判失败/回退，本计划中依赖该基线的证据（尤其 `src/EtgMultiplayerBeholsterCharge.cs`、`src/EtgMultiplayerBosses.cs` 的现状描述）可能作废，需要按当时 main 重新定位；产品实现本身只依赖 Beholster 原生组件与 0xAD 既有线格式，不依赖 #84 的 Meduzi 专用分支。
 >
@@ -160,6 +160,18 @@
 - **路线可行性**：默认 seed `892748981` 的二层 FLOOR_BOSS 是 `MeduziRoom01`（Gorgun 范例），不是 Beholster；合规路线必须由 #86 route 基础设施选到 `BeholsterRoom01`（seed/tileset/路线选择或等价机制），且 `pinUsed=false`、`normalRoomsCleared=0`。若 #86 判定不可达，按 `NEEDS_NATIVE` / `UNCOVERED(route:beholster-normal-floor2)` 记账，不硬造、不改成直接 Spawn。
 - **#83 边界**：Glitch 双体 `DoubleBeholsterRoom01` 不在本票；普通 GUID 闸门不向 Glitch 外推。
 
+**E. 本轮执行结果（2026-10-25，离线；原生仍冻结）**
+
+- **#86 已进 main**：main = `6c9ce4d502af6fd1755ef86d1861bfbba66941a0`（epoch 15），`new_fixture.ps1` 已含 F1 修复与 route v2；本 lane 已 rebase 到该 main。
+- **夹具生成**：夹具由 **main 的** `tests/fixtures/boss-presentation-template/new_fixture.ps1` 生成；以 main 生成器复演输出与 lane 夹具 `diff -ru` 为 0（main 已含 #86 全部内容）。#86 worktree `12ccc62` 只作历史记录，不再作为当前生成器身份比较。临时模板副本 `.template-86-a3`、`.beholster-fixture-from-86` 已删除，未入 commit。
+  命令：`new_fixture.ps1 -BossSlug beholster -Issue 82 -BossGuid 4b992de5b4274168a8878ef9bf7ea36b -TargetFloor 2 -ExpectedRoomName BeholsterRoom01 -BossType Beholster -ObservationSeconds 120`
+  产物：`testId=boss-presentation-beholster-room`、`bossType=Beholster`、`targetFloor=2`、`expectedRoom.name=BeholsterRoom01`、`mode=native-elevator-direct-boss-room`；`route.json` 的 2 步（elevator floor 2 + boss-door floor 2/Beholster GUID）与 `fixture.route` 完全一致；`run.ps1` 的 `FloorCount=2` 是硬编码契约，不绑定 targetFloor。
+- **observer 实现**：`tests/fixtures/boss-presentation-beholster-room/RealPlayBossPresentationBeholster.cs` 已替换骨架，只读采样：host 的六 `BeholsterTentacleController`/`Gun`/`GunId`/sprite、`eyeSprite`/`pupilSprite`、`LaserActive`/`FiringLaser`/`LaserBeam`、`HealthHaver`；client 的 `bossChildren` 14 part 路径（`$etgm-beholster/...`）、`beholsterClientGuns`、`chargeViews`、replica 根动画与 `BossFixtureBarVisible`；共享 intro/phase 字段。所有 N1–N5 只写读数，状态固定 `INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)`，不因到达/击杀/包到达自动 PASS。observer 本身不含 `AIActor.Spawn`/`WarpToPoint`/`Teleport`，不新增攻击路径。
+- **离线编译门（main 链路）**：工作树嵌套在 `.claude/worktrees`，main runner 的 `$game` 会解析错；因此在游戏根建立 detached gate `G:\...\etgm-82-a2-compile`（HEAD=`6c9ce4d`），复制夹具后运行 **main** `tests/run_real_play_probe.ps1 -CompileOnly`，`ProductPath=multiplayer_mod/build/EtgMultiplayerMod.dll`（当前 main 产物）：`COMPILE_OK`、`cscExit=0`、`sources=133`、`fixtureIncluded=true`、observer driver warning 0。gate 与输出只用于预检，**不是**原生验收，清理见收尾。
+- **路线门**：`Get-BossRoutePlan`（main `ProbeBossRoutePlan.ps1`）返回 `Legacy=false`、`Required=true`、`RoutePlanSha256=702b4b15daf6fafefc4cd886cfcb64db6c1d281292ed826c735ca71c915fc5fe`、driver scan `clean=true`；`tests/test_boss_route_plan.ps1` `pass=16 fail=0`。
+- **已知基线红（非本 lane 引起）**：`tests/test_boss_presentation_fixture.ps1` 在 main `ae8ab8a` 上 `checks=27`，失败 `unchanged-attack:BossFixtureKillBoss` 与 `unchanged-attack:BossFixtureObserveClientFight`；在 clean main gate 复现同一结果，未由本 lane 的夹具/observer 修改触发。已报 sisyphus，避免把它误记为 #82 回归。
+- **原生状态**：仍为冻结；本 lane 不启动游戏、不排窗、不写 Gitea、不把 #82 结论外推到 Glitch 双体（#83）。
+
 ### 3.3 watch_files（只读监视，不改）
 
 - `src/EtgMultiplayerMod.cs`：`2474-2499` 组件关闭、`2563` `ScheduleReplicaBodyParts` 调用、`3495-3576` host 采样、`4057-4146` client 播放、`3896+` ghost tick。
@@ -209,7 +221,7 @@
 | 共享 runner/夹具 | 不改 `run_real_play_probe.ps1`/`RealPlayProbe.cs`/`RealPlayBossPresentationFixture.cs`/`RealPlayBossRoomEntry.cs` | 新夹具只由模板生成；待 #86 route 接入；analyzer 暂不改 |
 | base/fork 关系 | 本 lane 从 main `de8a41c`（含 #84 WIP）切出，无提交；不 cherry-pick 旧分支 | HEAD=base，仅工作树改动 |
 | 测试入口 | `test_boss_child_coverage.ps1`、`test_beholster_children.ps1`、`BossChildrenWireTests`、`test_beholster_charge.ps1` | 离线可跑；不依赖游戏 |
-| 编译入口 | **不在工作树编译** | `build_and_run.ps1:12` 与 `run_real_play_probe.ps1:343` 硬绑定脚本父目录=游戏根；工作树编译会失败；由 sisyphus 在主线合并后编译并给读数 |
+| 编译入口 | **工作树嵌套不能直接跑 main runner；用游戏根 detached gate** | `build_and_run.ps1:12` 与 `run_real_play_probe.ps1:343` 硬绑定脚本父目录=游戏根；本轮在 `G:\...\etgm-82-a2-compile`（HEAD=`ae8ab8a`）以 main runner `-CompileOnly` 通过：`COMPILE_OK cscExit=0 sources=133 fixtureIncluded=true`；gate 不是原生验收，清理见收尾 |
 | 合规夹具依赖 | **#86 route 基础设施未落地** | 默认 seed `892748981` 二层是 `MeduziRoom01`；需 #86 选到 `BeholsterRoom01` 且不 pin；否则 `UNCOVERED(route:beholster-normal-floor2)` |
 | 不确定性 1：prefab 触手数量/命名 | 输入未知（来自实际 prefab） | `tentacles!=6` 或 `transform.Find("gun")==null` → 不就绪 + 有界日志，保留旧行为；原生显式记 `tentaclesFound` |
 | 不确定性 2：client `PickupObjectDatabase.GetById(GunId)` 可用性 | 6 把枪 GunId 来自 prefab 序列化字段；数据库开局已加载 | prefab/sprite null → 不就绪 + 日志；不半镜像 |
@@ -231,9 +243,9 @@
    - `pwsh -NoProfile -File tests/test_boss_child_coverage.ps1`（现有覆盖不回归）；
    - `pwsh -NoProfile -File tests/test_beholster_children.ps1`（路径 14 唯一 + 静态合同）；
    - `pwsh -NoProfile -File tests/test_beholster_charge.ps1`、`BossChildrenWireTests`（回归）。
-4. **不在工作树编译**；由 sisyphus 在主线合并后编译，回传 `BUILD_EXIT`、`error CS` 数、源文件数、rsp sha256、DLL sha256、构建时刻/HEAD。本 lane 不部署、不启动游戏。
+4. **编译门已过（gate）**：main `ae8ab8a` 的 runner 在游戏根 detached gate 以 `-CompileOnly` 得到 `COMPILE_OK`、`cscExit=0`、`sources=133`、`fixtureIncluded=true`，observer 0 warning。后续正式候选的 `BUILD_EXIT`、`error CS` 数、源文件数、rsp sha256、DLL sha256、构建时刻/HEAD 由 sisyphus 在主线上给读数；本 lane 不部署、不启动游戏。
 5. 整理工作树 diff（`src tests`，docs 不计）交 sisyphus；`patchHash` 按 sisyphus 指定口径计算（本 lane 不 commit、不 merge、不 push）。
-6. 合规夹具：#86 route 基础设施落地后，按 3.2.D 用模板生成 `boss-presentation-beholster-room`、实现 `RealPlayBossPresentationBeholster.cs` observer；先自检 driverFiles 无绕过词，再报 sisyphus 申请原生窗；由 prometheus 执行。
+6. 合规夹具：已由 main 生成器生成 `boss-presentation-beholster-room`、实现 `RealPlayBossPresentationBeholster.cs` observer；driverFiles 扫描 clean，route probe 通过，离线编译通过。原生窗仍冻结，等 sisyphus GO 后由 prometheus 执行；不开窗、不把离线结果当原生通过。
 7. 原生后按 N1–N5 收据复核；清理 `build/` 临时产物（`local/` 只用 `tools/prune_local.ps1`）；回执 `LANE_IDLE`，确认无 in-flight。
 
 ## 5. 失败/回退
