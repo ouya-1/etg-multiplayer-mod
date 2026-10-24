@@ -80,9 +80,16 @@
 Gull 收尾帧 `phase=14`（`GatlingGullIntroDoer.m_currentPhase` 上限 14，`:400/:568-571`）继续通过 `:329` 的
 `phase > ((flags & 8) != 0 ? 14 : 6)` 校验；**不这样做会让 Gull 收尾后的整包被拒、血条/帧同步全断**。
 
-**E3 已撤销（sisyphus 2026-10-25 裁定方案 B）**：发送侧 Gull/Meduzi 的 wire 字段值**一个字节都不改**；
+**E3 已撤销（sisyphus 2026-10-25 裁定方案 B）**：Gull 专属块 / Meduzi 方法**代码一个字节都不改**，专属块实际填写的字段值也不变；
 只在接收侧把 `bit3 ⇒ introSprite>=0` 限定为 `bit0=1 && bit3=1`。Gull 收尾帧（`bit0=0/bit3=1/introSprite=-1`）
 继续被接受；bit3 的语义仍是「本帧有可回放素材」，Gull 在入场期由专属块填素材、收尾期由 `bit0=0` 豁免。
+
+**如实登记的 1 处 Gull wire 默认值变化（E1 的直接后果，需 sisyphus 复核）**：E1 在 `new BossFrame()` 后把
+`introSprite/gunSprite` 初始化为 -1；Gull 专属块只在 `gullAnimator != null` 时覆盖 intro 三字段、只在
+bit5 置位时覆盖 gunSprite。因此 Gull 帧在专属块**未填**时，两字段由旧默认 0 变为 -1（`bit5=0 ⇒ gunSprite=-1`
+是规则④的直接要求）。客户端只在 `bit0&bit3` 时读这些字段（Gull 入场期专属块必填、收尾期 bit0=0），
+所以**可见路径与相位/血量/时序均不变**。若要求连这两个默认值也保持 0，则规则④必须对 Gull 例外
+（`bit5=0 ∧ bit3=1` 允许 gunSprite=0），这是与本条「字节不动」相冲突的唯一一处，已在此披露。
 
 ### 2.3 发送侧（`BroadcastBossState`，10Hz）
 
