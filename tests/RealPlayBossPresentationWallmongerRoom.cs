@@ -54,6 +54,8 @@ public sealed partial class RealPlayProbe
     private int bossPresentationWallmongerRoomDeathChainSeen;
     private int bossPresentationWallmongerRoomKillCamSeen;
     private int bossPresentationWallmongerRoomBossDamageTicks;
+    private int bossPresentationWallmongerRoomObscuredCount;
+    private int bossPresentationWallmongerRoomRoomCleared;
     private bool bossPresentationWallmongerRoomFinished;
     private string bossPresentationWallmongerRoomProblem;
 
@@ -69,12 +71,25 @@ public sealed partial class RealPlayProbe
     {
         bossPresentationWallmongerRoomStarted = Time.realtimeSinceStartup;
         Log("WALLMONGER-ROOM start role=" + role + " instance=" + BossPresentationWallmongerRoomInstance
-            + " tileset=HOLLOW guid=" + BossPresentationWallmongerRoomBossGuid);
+            + " tileset=CATACOMBGEON guid=" + BossPresentationWallmongerRoomBossGuid);
         StartCoroutine(BossPresentationWallmongerRoomFlow());
     }
 
     private IEnumerator BossPresentationWallmongerRoomFlow()
     {
+        int startFloor = 1;
+        int.TryParse(Arg("-etgm-progression-start-floor") ?? "1", out startFloor);
+        if (startFloor > 1)
+        {
+            // No tests-only floor jump exists (GameManager.LoadLevel is forbidden for this lane), so the
+            // request is recorded instead of being faked by walking four floors inside a 120 s window.
+            BossPresentationWallmongerRoomUncovered("UNOBSERVED(fixture:start-floor-unsupported)",
+                "startFloor=" + startFloor + " needs a supported in-game floor jump");
+            bossPresentationWallmongerRoomProblem = "UNOBSERVED(fixture:start-floor-unsupported)";
+            BossPresentationWallmongerRoomEvidence();
+            bossPresentationWallmongerRoomFinished = true;
+            yield break;
+        }
         // ① 钉房：只在 HOLLOW 的生成窗口里每帧重写（Dungeonator/Dungeon.cs:499 与 ClearPerLevelData 会清）。
         while (true)
         {
@@ -173,6 +188,10 @@ public sealed partial class RealPlayProbe
         {
             bool intro = false;
             try { intro = GameManager.IsBossIntro; } catch (Exception) { intro = false; }
+            if (role != "A") BossPresentationWallmongerRoomObserveClientIntro();
+            if (bossPresentationWallmongerRoomRoom != null
+                && bossPresentationWallmongerRoomRoom.visibility.ToString() == "OBSCURED")
+                bossPresentationWallmongerRoomObscuredCount++;
             if (intro && bossPresentationWallmongerRoomIntroStartFrame < 0)
                 bossPresentationWallmongerRoomIntroStartFrame = Time.frameCount;
             if (!intro && bossPresentationWallmongerRoomIntroStartFrame >= 0)
@@ -186,11 +205,22 @@ public sealed partial class RealPlayProbe
         bossPresentationWallmongerRoomStage = "combat";
         if (role != "A")
         {
-            BossPresentationWallmongerRoomObserveClientIntro();
+            float clientStarted = Time.realtimeSinceStartup;
+            while (Time.realtimeSinceStartup - clientStarted < 120f)
+            {
+                BossPresentationWallmongerRoomObserveClientIntro();
+                if (bossPresentationWallmongerRoomRoom != null
+                    && bossPresentationWallmongerRoomRoom.visibility.ToString() == "OBSCURED")
+                    bossPresentationWallmongerRoomObscuredCount++;
+                yield return null;
+            }
         }
         else
         {
             yield return StartCoroutine(BossPresentationWallmongerRoomKillBoss());
+            List<AIActor> left = bossPresentationWallmongerRoomRoom == null ? null
+                : bossPresentationWallmongerRoomRoom.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+            bossPresentationWallmongerRoomRoomCleared = left == null || left.Count == 0 ? 1 : 0;
         }
         BossPresentationWallmongerRoomEvidence();
         bossPresentationWallmongerRoomFinished = true;
@@ -354,6 +384,8 @@ public sealed partial class RealPlayProbe
                 "meetingSatisfied", bossPresentationWallmongerRoomGather.meetingSatisfied,
                 "phase2", bossPresentationWallmongerRoomGather.phase2,
                 "boarded", bossPresentationWallmongerRoomGather.boarded,
+                "obscuredCount", bossPresentationWallmongerRoomObscuredCount,
+                "roomCleared", bossPresentationWallmongerRoomRoomCleared == 1,
                 "entrySatisfied", bossPresentationWallmongerRoomGather.boarded,
                 "visibility", bossPresentationWallmongerRoomGather.visibility,
                 "obscured", bossPresentationWallmongerRoomObscuredFrames,

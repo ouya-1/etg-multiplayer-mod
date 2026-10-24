@@ -7,6 +7,7 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     # Pilot (#91): real dedicated boss room entry. Its own scenario mode (explicit mutual-exclusion
     # block below); the value is the instance id handed to the probe.
     [string]$BossRoomEntry = '',
+    [ValidateRange(1,5)][int]$ProgressionStartFloor = 1,
     [switch]$FloorProgression, [ValidateRange(1,5)][int]$ProgressionFloors = 5,
     [ValidateRange(30,900)][int]$ProgressionSeconds = 300,
     # Test-only: hold both ends in the foyer for N seconds before the run starts and again before the
@@ -1103,10 +1104,10 @@ try {
             if ($FoyerDwell -gt 0) { $argsList += @('-etgm-foyer-dwell',$FoyerDwell.ToString()) }
         }
         if ($BossRoomEntry) {
-            # The pilot rides the product's floor progression pipeline (never GameManager.LoadLevel);
-            # Wallmonger's boss room table lives on HOLLOW (floor 4), so the descent stops there.
-            $argsList += @('-etgm-boss-room-entry',$BossRoomEntry,'-etgm-floor-progression','true',
-                '-etgm-progression-floors','4','-etgm-progression-seconds','120','-etgm-godmode','false')
+            # Pilot (#91): one mode only. The boss-room entry is mutually exclusive with the floor
+            # progression pipeline, so this branch emits -etgm-boss-room-entry and nothing else that
+            # would claim another scenario.
+            $argsList += @('-etgm-boss-room-entry',$BossRoomEntry,'-etgm-progression-start-floor',$ProgressionStartFloor.ToString())
         }
         if ($BossRushSkipPayment) { $argsList += @('-etgm-bossrush-skip-payment','true') }
         if ($PickupHotfix) { $argsList += @('-etgm-pickup-hotfix','true') }

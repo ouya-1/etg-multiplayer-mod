@@ -24,6 +24,7 @@ param(
     [ValidateRange(120,1800)][int]$TimeoutSeconds = 600,
     # Pilot (#91): forward the real boss-room entry scenario to the runner.
     [string]$BossRoomEntry = '',
+    [ValidateRange(1,5)][int]$StartFloor = 1,
     [switch]$LaunchGame,
     [switch]$CompileOnly,
     [switch]$ValidateOnly
@@ -112,11 +113,11 @@ if ($ValidateOnly) {
             exists = 'run-proven'
         }
     }
-    $argvPreview = $(if ($BossRoomEntry) { @('-BossRoomEntry', $BossRoomEntry, '-CameraView', $CameraView) } else { @('-ProjectileInstance', $instance, '-ProjectileInstanceArena', 'true', '-ProjectileSeconds', $Seconds.ToString(), '-CameraView', $CameraView, '-ProjectileObservation', $Observation) })
+    $argvPreview = $(if ($BossRoomEntry) { @('-BossRoomEntry', $BossRoomEntry, '-CameraView', $CameraView, '-StartFloor', $StartFloor.ToString(), '-Seconds', $Seconds.ToString(), '-Repeats', $Repeats.ToString(), '-Observation', $Observation, 'floorProgressionSwitches=(none)') } else { @('-ProjectileInstance', $instance, '-ProjectileInstanceArena', 'true', '-ProjectileSeconds', $Seconds.ToString(), '-CameraView', $CameraView, '-ProjectileObservation', $Observation) })
     $result = [ordered]@{
         schema = 1; issue = $issue; testId = $caseId; instance = $instance; wrapper = $wrapperName; driver = $driver
         validateOnly = $true; recordOk = $recordOk; recordDetail = $recordDetail
-        bossRoomEntry = $BossRoomEntry; outCreated = 'no'; argvPreview = $argvPreview; pilotLayout = $pilotLayout; authorizationDelegated = $true
+        bossRoomEntry = $BossRoomEntry; startFloor = $StartFloor; outCreated = 'no'; argvPreview = $argvPreview; pilotLayout = $pilotLayout; modeConflict = [bool]($argvPreview -contains '-etgm-floor-progression'); authorizationDelegated = $true
         authorizationFlags = [ordered]@{ LaunchGame = $true; UserAuthorizedLive = $true; SaveProtectionWaived = $true }
         registration = $registrationChecks; registrationFailed = @($registrationFailed)
         layout = $layout
@@ -161,7 +162,7 @@ $result = [ordered]@{
     productPath = [IO.Path]::GetFullPath($ProductPath); productSha256 = $productSha
     instanceRecordSha256 = $recordHash
     repeats = $Repeats; seconds = $Seconds; cameraView = $CameraView; observation = $Observation
-    argv = $argvPreview; bossRoomEntry = $BossRoomEntry
+    argv = $argvPreview; bossRoomEntry = $BossRoomEntry; startFloor = $StartFloor
     registration = $registrationChecks
     layout = $layout
     launchRequested = $launch; compileOnly = [bool]$CompileOnly
@@ -185,6 +186,7 @@ try {
         # Pilot (#91): its own runner scenario; the arena switches are mutually exclusive with it.
         @('ProjectileInstance','ProjectileInstanceArena','ProjectileSeconds','ProjectileObservation') | ForEach-Object { $runnerBase.Remove($_) }
         $runnerBase.BossRoomEntry = $BossRoomEntry
+        $runnerBase.ProgressionStartFloor = $StartFloor
     }
     if ($CompileOnly) {
         $runnerArgs = $runnerBase.Clone()
@@ -226,8 +228,9 @@ try {
         if (-not $launch) { continue }
         $missing = @($cycleRecord.receipts | Where-Object { -not $_.exists })
         if ($cycleRecord.Contains('layoutMismatch')) {
-            $result.status = 'INVALID(wrapper:layout-mismatch:expected=' + $layout.expected
-                + ',candidatePaths=' + ($layout.candidates -join ';') + ')'
+            # Keep this a single string concat: a mixed -f/Int path here crashed the first pilot window.
+            $result.status = [string]::Concat('INVALID(wrapper:layout-mismatch:expected=', $layout.expected,
+                ',candidatePaths=', ($layout.candidates -join ';'), ')')
             $result.classification = $result.status
             return
         }

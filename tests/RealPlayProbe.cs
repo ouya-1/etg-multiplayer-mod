@@ -1846,6 +1846,13 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 yield return ProjectileCaseChecks();
                 yield break;
             }
+            // #91 pilot: the real boss-room entry is its own scenario (no projectile instance), so it
+            // gets its own gate before the projectile-instance chain and never alters that chain.
+            if (BossPresentationWallmongerRoomMode)
+            {
+                yield return BossPresentationWallmongerRoomChecks();
+                yield break;
+            }
             if (ProjectileInstanceMode)
             {
                 if (RobotechMode) yield return RobotechLockCounterCurveChecks();
