@@ -71,6 +71,12 @@
 - 客机侧：`enemyStates=0` ⇒ `replicaSeen=false`，0x70/0xAD 全 0；0xBB 通道本身正常（`streams=1`），0xAF 在 w1 已到达（`deathViewSeen=1`），说明客机死亡视图不依赖 placeable。
 - 修法（本次 CR）：§6 的 placeable 声明 + spawn 时序 + 客户端识别 + `-ValidateOnly` 不写目标 out（改用 `%TEMP%/dragun-validate-<guid>`）。
 
+### 7.3 窗口 w2（#92 Motion，nonce gob3db，2026-10-24 08:10-08:13，executor=prometheus）
+
+- prometheus 裁定 `INVALID(probe:runtime-exception-B:RobotechProjectile.Start-NRE)`；wrapper result.json 停在 `INCOMPLETE`（runner 终止性错误绕过记录；CR-2 已把该路径落成 `INVALID(runner-exception)`）。
+- 权威端 A：intro/combat/near-death/death **4/4 PASS**（analyzer 独立复算）；A/player.log 异常数 0，w1 的两处 `ArgumentOutOfRangeException` 消失；`roomPlaceableCount=1`、`placeableInvariantSeen=true`、`cameraZoomMin=0.75`、`draGunKilled=true`、`crackColorMax=1.0`。
+- 客机 B：产品建的是剪影/视图复制体（B etgm log：`replica silhouette id=0 ... dummy=n intro=0`、`boss children mapped id=0 ... count=29 valid=True`），`enemyStates` 里没有可用 AIActor ⇒ 0x70 的 running/body/zoom 对该 Boss 不生效（与 `UNCOVERED(product-gap:client-boss-intro-gull-only)` 一致）；0xBB（streams=1）、0xAD（children=29）、0xAF（deathViewSeen=1）实际都在。
+- 产品侧信号（本票只记录、不判、不折进通过）：B/player.log **15 处 NullReferenceException**，首处 **L1182**；栈 **L1183 RobotechProjectile.Start** ← L1189 `CreateRemoteProjectileCore` ← L1191 `TickRemoteProjectiles`（完整栈见 prometheus 收据 `receipt-native-92-motion-w2-gob3db.json`）。已由 sisyphus 另立票上报。
 ### 7.2 后续窗口计划（wrapper 固定 argv）
 `-ProjectileInstance boss-presentation-dragun -ProjectileInstanceArena true -ProjectileSeconds 120 -ProjectileFrameRate 60 -CameraView room -RoleCount 2 -DifferentCharacters -ClockSource product -GraphicsBackend native -GraphicsThreading default -ScreenshotCapture unity -TimeoutSeconds 900 -BossPresentationCases all -BossPresentationRepeats 1`；
 wrapper：`-Seconds 120 -Cases all -Repeats 2 -Observation Motion|Performance -BudgetSeconds 1200`。
@@ -78,6 +84,11 @@ wrapper：`-Seconds 120 -Cases all -Repeats 2 -Observation Motion|Performance -B
 
 **原生结果回来后补**：每 case 的 A/B verdict、exit code、证据路径与文件 sha、原生窗口实际 argv、失败首条原文、清理结果；在此之前 `productAcceptance=false`、`issueClosureEligible=false`。
 
+## 8. CR-2（客机判据收敛 + runner 异常落账）
+
+- 客机采样不再依赖 AIActor：用 `dragunIntroStreams`/`bossChildren` 的 wire id 取 `enemyStates[id]`；children 计数与 `_CrackAmount` 从 `bossChildren[id].parts` 的实时材质读。
+- 客机判据只保留产品实际会做的通道：0xBB（streams/parts/visible/particle）、0xAD（childrenMax/childrenParts/crackMax）、0xAF（deathViewSeen>=1）；0x70 的 running/body/zoom 与 bodyOffFrames 记 UNOBSERVED 并引用 `UNCOVERED(product-gap:client-boss-intro-gull-only)`。
+- wrapper：`& run_real_play_probe.ps1` 包 try/catch，异常落 `INVALID(runner-exception)`（w2 的 INCOMPLETE 成因）。
 ## 8. 清理记录
 
 - 已删：`build/lane-92-a1/compile-1`（58 MB，编译产物与 inputs 副本；dll 身份已记录）、临时 python 辅助脚本保留在 `build/lane-92-a1/` 供复算。

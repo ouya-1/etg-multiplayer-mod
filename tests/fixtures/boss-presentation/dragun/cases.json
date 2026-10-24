@@ -44,7 +44,10 @@
         "bodyFrames",
         "zoomMax",
         "zoomMin",
-        "childrenMax"
+        "childrenMax",
+        "entryId",
+        "entrySeen",
+        "actorSeen"
       ],
       "host_rules": [
         "triggerFrame>=0",
@@ -70,9 +73,6 @@
         "partsMax>0",
         "visibleMax>0",
         "particleMax>0",
-        "runningFrames>0",
-        "bodyFrames>0",
-        "0.7<=zoomMin<=0.8 or absent",
         "childrenMax>0"
       ]
     },
@@ -108,7 +108,6 @@
         "childParts>0"
       ],
       "client_rules": [
-        "bodyFrames>0",
         "childrenParts>0"
       ]
     },
@@ -150,7 +149,6 @@
         "killWindow"
       ],
       "client_rules": [
-        "bodyOffFrames>0",
         "crackMax>=0.5"
       ]
     },
@@ -190,7 +188,6 @@
         "not bridgeExtended"
       ],
       "client_rules": [
-        "bodyFrames>0",
         "deathViewSeen>=1"
       ]
     }

@@ -204,8 +204,11 @@ try {
             BossPresentationCases = ($caseSet -join ','); BossPresentationRepeats = 1
         }
         if ($Observation -eq 'Motion') { $runnerArgs.ProbeProfile = 'Motion' } else { $runnerArgs.ProbeProfile = 'Performance' }
-        & (Join-Path $PSScriptRoot 'run_real_play_probe.ps1') @runnerArgs
-        $result.runnerExit = $LASTEXITCODE
+        $compileError = $null
+        try { & (Join-Path $PSScriptRoot 'run_real_play_probe.ps1') @runnerArgs }
+        catch { $compileError = $_.Exception.Message }
+        $result.runnerExit = if ($null -ne $compileError) { -1 } else { $LASTEXITCODE }
+        if ($null -ne $compileError) { $result.runnerError = $compileError }
         $compiled = Join-Path $outRoot 'RealPlayProbe.dll'
         $result.compile = [ordered]@{ expected = $compiled; exists = (Test-Path -LiteralPath $compiled -PathType Leaf) }
         if (Test-Path -LiteralPath $compiled -PathType Leaf) {
@@ -238,10 +241,22 @@ try {
                 BossPresentationCases = ($caseSet -join ','); BossPresentationRepeats = 1
             }
             if ($Observation -eq 'Motion') { $runnerArgs.ProbeProfile = 'Motion' } else { $runnerArgs.ProbeProfile = 'Performance' }
-            & (Join-Path $PSScriptRoot 'run_real_play_probe.ps1') @runnerArgs
-            $runnerExit = $LASTEXITCODE
+            # A runner that rejects a window throws a terminating error; without this catch the wrapper
+            # left result.json at INCOMPLETE and the rejection reason never reached the receipt (window w2).
+            $runnerError = $null
+            try { & (Join-Path $PSScriptRoot 'run_real_play_probe.ps1') @runnerArgs }
+            catch { $runnerError = $_.Exception.Message }
+            $runnerExit = if ($null -ne $runnerError) { -1 } else { $LASTEXITCODE }
             $repeat = [ordered]@{ cycle = $cycle; out = $cycleOut; runnerExit = $runnerExit; status = 'INCOMPLETE'; cases = @($caseSet) }
             $result.repeatsRun = $cycle
+            if ($null -ne $runnerError) {
+                $repeat.status = 'INVALID(runner-exception)'
+                $repeat.runnerError = $runnerError
+                $result.receipts += $repeat
+                $result.status = 'INVALID(runner-exception)'
+                $result.classification = 'INVALID(runner-exception)'
+                break
+            }
             if ($runnerExit -ne 0) {
                 $repeat.status = 'INVALID(runner-exit)'
                 $result.receipts += $repeat

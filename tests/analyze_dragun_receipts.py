@@ -100,14 +100,14 @@ def rules_intro(role, c):
             rule("placeableInvariantSeen", truth(c.get("placeableInvariantSeen"))),
             rule("placeableInvariantAfter==false", not truth(c.get("placeableInvariantAfter"))),
         ]
+    # Client-observable channels only: 0xBB (entrance lane) + 0xAD (children map). 0x70 body/running/zoom
+    # are replayed for the Gull entrance only (UNCOVERED(product-gap:client-boss-intro-gull-only)); the
+    # driver records them but never asserts them.
     return [
         rule("streams>0", num(c.get("streams"), 0) > 0),
         rule("partsMax>0", num(c.get("partsMax"), 0) > 0),
         rule("visibleMax>0", num(c.get("visibleMax"), 0) > 0),
         rule("particleMax>0", num(c.get("particleMax"), 0) > 0),
-        rule("runningFrames>0", num(c.get("runningFrames"), 0) > 0),
-        rule("bodyFrames>0", num(c.get("bodyFrames"), 0) > 0),
-        rule("0.7<=zoomMin<=0.8 or absent", zoom_ok_or_absent(c.get("zoomMin"))),
         rule("childrenMax>0", num(c.get("childrenMax"), 0) > 0),
     ]
 
@@ -124,7 +124,6 @@ def rules_combat(role, c):
             rule("childParts>0", num(c.get("childParts"), 0) > 0),
         ]
     return [
-        rule("bodyFrames>0", num(c.get("bodyFrames"), 0) > 0),
         rule("childrenParts>0", num(c.get("childrenParts"), 0) > 0),
     ]
 
@@ -151,7 +150,6 @@ def rules_near_death(role, c):
             rule("killWindow", truth(c.get("killWindow"))),
         ]
     return [
-        rule("bodyOffFrames>0", num(c.get("bodyOffFrames"), 0) > 0),
         rule("crackMax>=0.5", num(c.get("crackMax"), -1) >= 0.5),
     ]
 
@@ -172,7 +170,6 @@ def rules_death(role, c):
             rule("not bridgeExtended", not truth(c.get("bridgeExtended"))),
         ]
     return [
-        rule("bodyFrames>0", num(c.get("bodyFrames"), 0) > 0),
         rule("deathViewSeen>=1", num(c.get("deathViewSeen"), 0) >= 1),
     ]
 

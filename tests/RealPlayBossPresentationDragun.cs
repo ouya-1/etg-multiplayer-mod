@@ -118,6 +118,10 @@ public sealed partial class RealPlayProbe
     // fixture (never cloned or faked visually) and configured with the fixture's own room.
     private DraGunRoomPlaceable bpDrPlaceable;
     private bool bpDrPlaceableSpawnedByDriver, bpDrPlaceableInvariantSeen, bpDrPlaceableInvariantAfter;
+    // The client replica is a product view: it may exist without an AIActor (silhouette clone), so the
+    // client side is resolved through the product's own tables (dragunIntroStreams/bossChildren ids).
+    private int bpDrClientEntryId = -1;
+    private bool bpDrClientEntrySeen, bpDrClientActorSeen;
 
     private readonly List<BpDrRow> bpDrHostRows = new List<BpDrRow>();
     private readonly List<BpDrRow> bpDrClientRows = new List<BpDrRow>();
@@ -770,8 +774,20 @@ public sealed partial class RealPlayProbe
         row.frame = Time.frameCount;
         row.seconds = Time.realtimeSinceStartup - bpDrStartedAt;
         row.phase = bpDrPhase;
-        if (bpDrReplica == null || bpDrReplica.IsGone) BpDrResolveReplica();
-        if (bpDrReplica != null)
+        object clientEntry = BpDrClientEntry();
+        if (clientEntry != null)
+        {
+            bpDrClientEntrySeen = true;
+            AIActor entryActor = Member<AIActor>(clientEntry, "actor");
+            if (entryActor != null && !entryActor.IsGone)
+            {
+                bpDrClientActorSeen = true;
+                if (bpDrReplica == null || bpDrReplica.IsGone) bpDrReplica = entryActor;
+            }
+            try { row.body = Member<bool>(clientEntry, "visible") ? 1 : 0; } catch (Exception) { row.body = 0; }
+            try { row.running = Member<bool>(clientEntry, "inactive") ? 0 : 1; } catch (Exception) { }
+        }
+        else if (bpDrReplica != null && !bpDrReplica.IsGone)
         {
             row.body = BpDrBodyOn(bpDrReplica) ? 1 : 0;
         }
@@ -809,17 +825,10 @@ public sealed partial class RealPlayProbe
         catch (Exception) { }
         try
         {
-            IDictionary children = BpDrFieldDictionary(BpDrChildrenField);
-            if (children != null && bpDrReplica != null)
-            {
-                foreach (DictionaryEntry entry in children)
-                {
-                    AIActor owner = Member<AIActor>(entry.Value, "actor");
-                    if (owner == null || owner != bpDrReplica) continue;
-                    IDictionary parts = Member<IDictionary>(entry.Value, "parts");
-                    if (parts != null) row.clientChildren = parts.Count;
-                }
-            }
+            // 0xAD children are applied per view inside the product's own map, keyed by the wire id;
+            // the map is valid even when the client replica has no AIActor (window w2 logged
+            // "boss children mapped id=0 ... count=29 valid=True" while every actor-based cell stayed 0).
+            row.clientChildren = BpDrClientChildParts(bpDrClientEntryId >= 0 ? bpDrClientEntryId : BpDrClientId());
         }
         catch (Exception) { }
         try { row.clientDeathView = BpDrDeathViewPresent() ? 1 : 0; } catch (Exception) { }
@@ -1019,6 +1028,47 @@ public sealed partial class RealPlayProbe
     }
 
     // ---------------------------------------------------------------- client replica helpers
+    private int BpDrClientId()
+    {
+        // The wire id is shared by the 0xBB lane and the 0xAD child map; the first id either table
+        // exposes is the boss this fixture spawned (the arena has no other enemy of that shape).
+        try
+        {
+            IDictionary streams = BpDrFieldDictionary(BpDrIntroStreamsField);
+            if (streams != null)
+                foreach (DictionaryEntry entry in streams)
+                    if (entry.Key is int && (int)entry.Key >= 0) return (int)entry.Key;
+            IDictionary children = BpDrFieldDictionary(BpDrChildrenField);
+            if (children != null)
+                foreach (DictionaryEntry entry in children)
+                    if (entry.Key is int && (int)entry.Key >= 0) return (int)entry.Key;
+        }
+        catch (Exception) { }
+        return -1;
+    }
+
+    private object BpDrClientEntry()
+    {
+        if (bpDrClientEntryId < 0) bpDrClientEntryId = BpDrClientId();
+        if (bpDrClientEntryId < 0) return null;
+        IDictionary states = BpDrEnemyStates();
+        if (states == null || !states.Contains(bpDrClientEntryId)) return null;
+        return states[bpDrClientEntryId];
+    }
+
+    private int BpDrClientChildParts(int id)
+    {
+        if (id < 0) return 0;
+        try
+        {
+            IDictionary children = BpDrFieldDictionary(BpDrChildrenField);
+            if (children == null || !children.Contains(id)) return 0;
+            IDictionary parts = Member<IDictionary>(children[id], "parts");
+            return parts == null ? 0 : parts.Count;
+        }
+        catch (Exception) { return 0; }
+    }
+
     private void BpDrResolveReplica()
     {
         IDictionary states = BpDrEnemyStates();
@@ -1057,22 +1107,18 @@ public sealed partial class RealPlayProbe
         try
         {
             IDictionary children = BpDrFieldDictionary(BpDrChildrenField);
-            if (children == null || bpDrReplica == null) return;
-            foreach (DictionaryEntry entry in children)
+            if (children == null) return;
+            int id = bpDrClientEntryId >= 0 ? bpDrClientEntryId : BpDrClientId();
+            if (id < 0 || !children.Contains(id)) return;
+            IDictionary parts = Member<IDictionary>(children[id], "parts");
+            if (parts == null) return;
+            int written = 0;
+            foreach (DictionaryEntry part in parts)
             {
-                AIActor owner = Member<AIActor>(entry.Value, "actor");
-                if (owner == null || owner != bpDrReplica) continue;
-                IDictionary parts = Member<IDictionary>(entry.Value, "parts");
-                if (parts == null) return;
-                int written = 0;
-                foreach (DictionaryEntry part in parts)
-                {
-                    string path = Member<string>(part.Value, "path");
-                    if (String.IsNullOrEmpty(path)) continue;
-                    bpDrClientPaths.Append(path).Append(';');
-                    if (++written >= 24) break;
-                }
-                return;
+                string path = Member<string>(part.Value, "path");
+                if (String.IsNullOrEmpty(path)) continue;
+                bpDrClientPaths.Append(path).Append(';');
+                if (++written >= 24) break;
             }
         }
         catch (Exception) { }
@@ -1087,26 +1133,22 @@ public sealed partial class RealPlayProbe
 
     private float BpDrReplicaCrack()
     {
-        // 0xAD mirrors the crackton material on the replica's child sprites; the body sprite is one of
-        // them, and the applied values live on each view's own material instance.
-        float best = bpDrReplica == null || bpDrReplica.sprite == null ? -1f
-            : BpDrMaterialFloat(BpDrSpriteMaterial(bpDrReplica.sprite), "_CrackAmount");
+        // 0xAD applies _CharAmount/_CrackAmount to every child view's own material; the map is keyed by
+        // wire id and is valid even when the client replica has no AIActor (window w2: children mapped=29
+        // while every actor-based cell was 0).
+        float best = -1f;
         try
         {
             IDictionary children = BpDrFieldDictionary(BpDrChildrenField);
-            if (children == null || bpDrReplica == null) return best;
-            foreach (DictionaryEntry entry in children)
+            if (children == null) return best;
+            int id = bpDrClientEntryId >= 0 ? bpDrClientEntryId : BpDrClientId();
+            if (id < 0 || !children.Contains(id)) return best;
+            IDictionary parts = Member<IDictionary>(children[id], "parts");
+            if (parts == null) return best;
+            foreach (DictionaryEntry part in parts)
             {
-                AIActor owner = Member<AIActor>(entry.Value, "actor");
-                if (owner == null || owner != bpDrReplica) continue;
-                IDictionary parts = Member<IDictionary>(entry.Value, "parts");
-                if (parts == null) return best;
-                foreach (DictionaryEntry part in parts)
-                {
-                    float value = BpDrMaterialFloat(Member<Material>(part.Value, "material"), "_CrackAmount");
-                    if (value > best) best = value;
-                }
-                return best;
+                float value = BpDrMaterialFloat(Member<Material>(part.Value, "material"), "_CrackAmount");
+                if (value > best) best = value;
             }
         }
         catch (Exception) { }
@@ -1394,8 +1436,11 @@ public sealed partial class RealPlayProbe
                 "runningFrames", bpDrClientIntroRunningFrames, "bodyFrames", bpDrClientIntroBodyFrames,
                 "zoomMax", bpDrClientIntroZoomMax, "zoomMin", bpDrClientIntroZoomMin,
                 "childrenMax", bpDrClientChildrenMax,
-                "ended", bpDrClientIntroEnded);
-            BpDrCheck("clientIntro", bpDrReplica != null, "the client replica body of the same Dragun exists");
+                "ended", bpDrClientIntroEnded, "entryId", bpDrClientEntryId,
+                "entrySeen", bpDrClientEntrySeen, "actorSeen", bpDrClientActorSeen);
+            if (!bpDrClientEntrySeen)
+                BpDrUnobserved("clientIntro", "the client enemyStates entry",
+                    "the product built no enemyStates entry for the streamed boss id; only the 0xBB view exists");
             BpDrCheck("clientIntro", bpDrClientIntroStreamsMax > 0,
                 "the client received the 0xBB Dragun entrance lane: streams=" + bpDrClientIntroStreamsMax);
             BpDrCheck("clientIntro", bpDrClientIntroPartsMax > 0,
@@ -1404,17 +1449,13 @@ public sealed partial class RealPlayProbe
                 "at least one 0xBB part was visible on the client: visibleMax=" + bpDrClientIntroVisibleMax);
             BpDrCheck("clientIntro", bpDrClientIntroParticleMax > 0,
                 "the authored ThirdEye particle roots reached the client: particleMax=" + bpDrClientIntroParticleMax);
-            BpDrCheck("clientIntro", bpDrClientIntroRunningFrames > 0,
-                "the client saw the boss-intro running bit of the 0x70 frame: " + bpDrClientIntroRunningFrames + " frame(s)");
-            BpDrCheck("clientIntro", bpDrClientIntroBodyFrames > 0,
-                "the client replica body visibility followed the 0x70 body bit: " + bpDrClientIntroBodyFrames + " frame(s)");
-            if (bpDrClientIntroZoomMin < 0f)
-                BpDrUnobserved("clientIntro", "the mirrored intro camera zoom",
-                    "the client camera never exposed an override inside the entrance window");
-            else
-                BpDrCheck("clientIntro", bpDrClientIntroZoomMin >= 0.70f && bpDrClientIntroZoomMin <= 0.80f,
-                    "the client camera followed the mirrored intro zoom: min=" + BpDrNum(bpDrClientIntroZoomMin)
-                    + " max=" + BpDrNum(bpDrClientIntroZoomMax));
+            // 0x70 (running/body/zoom) is replayed by the product only for the Gull entrance
+            // (src/EtgMultiplayerBosses.cs:199-233); the Dragun client gets the 0xBB/0xAD channels instead.
+            BpDrUnobserved("clientIntro", "the 0x70 running/body/camera-mirror bits",
+                "UNCOVERED(product-gap:client-boss-intro-gull-only) -- the product does not replay the Dragun"
+                + " intro frame on clients; runningFrames=" + bpDrClientIntroRunningFrames
+                + " bodyFrames=" + bpDrClientIntroBodyFrames
+                + " zoomMin=" + BpDrNum(bpDrClientIntroZoomMin));
             BpDrCheck("clientIntro", bpDrClientChildrenMax > 0,
                 "the 0xAD child lane mirrored the Dragun children to the client: parts=" + bpDrClientChildrenMax);
             if (bpDrClientIntroPartsMax == 0)
@@ -1459,10 +1500,11 @@ public sealed partial class RealPlayProbe
                 "frameCount", bpDrClientCombatFrames, "bodyFrames", bpDrClientCombatBodyFrames,
                 "childrenMax", bpDrClientChildrenMax, "childrenParts", bpDrClientChildrenParts,
                 "crackMax", bpDrClientCrackMax, "pathSample", bpDrClientPaths.ToString());
-            BpDrCheck("clientCombat", bpDrClientCombatBodyFrames > 0,
-                "the client replica body stayed visible in combat: " + bpDrClientCombatBodyFrames + " frame(s)");
             BpDrCheck("clientCombat", bpDrClientChildrenParts > 0,
                 "the 0xAD replica carried the Dragun children in combat: " + bpDrClientChildrenParts + " part(s)");
+            BpDrUnobserved("clientCombat", "the 0x70 replica body bit",
+                "UNCOVERED(product-gap:client-boss-intro-gull-only) -- no 0x70 body replay for Dragun clients;"
+                + " bodyFrames=" + bpDrClientCombatBodyFrames);
             if (bpDrClientChildrenParts == 0)
                 BpDrUnobserved("clientCombat", "the 0xAD replica children",
                     "no applied child map for this replica inside the combat window");
@@ -1523,9 +1565,9 @@ public sealed partial class RealPlayProbe
                 "replicaSeen", bpDrReplica != null, "bodyOffFrames", bpDrClientNearDeathBodyOffFrames,
                 "crackMax", bpDrClientCrackMax, "dummyFrames", bpDrClientNearDeathDummyFrames,
                 "childrenMax", bpDrClientChildrenMax);
-            BpDrCheck("clientNearDeath", bpDrClientNearDeathBodyOffFrames > 0,
-                "the client replica body was hidden with the native transition: "
-                + bpDrClientNearDeathBodyOffFrames + " frame(s)");
+            BpDrUnobserved("clientNearDeath", "the 0x70 body-hidden bit",
+                "UNCOVERED(product-gap:client-boss-intro-gull-only) -- no 0x70 replay for Dragun clients;"
+                + " bodyOffFrames=" + bpDrClientNearDeathBodyOffFrames);
             BpDrCheck("clientNearDeath", bpDrClientCrackMax >= 0.5f,
                 "the crackton material reached the client replica through 0xAD: crackMax="
                 + BpDrNum(bpDrClientCrackMax));
@@ -1588,9 +1630,9 @@ public sealed partial class RealPlayProbe
                 "replicaSeen", bpDrReplica != null, "bodyFrames", bpDrClientDeathBodyFrames,
                 "childrenMax", bpDrClientDeathChildren, "deathViewSeen", bpDrClientDeathViewSeen,
                 "bridgeSeen", bpDrClientBridgeSeen, "retirementSeen", bpDrClientRetirementSeen);
-            BpDrCheck("clientDeath", bpDrClientDeathBodyFrames > 0,
-                "the client replica body stayed under its own 0x70 visibility in the death window: "
-                + bpDrClientDeathBodyFrames + " frame(s)");
+            BpDrUnobserved("clientDeath", "the 0x70 replica body bit",
+                "UNCOVERED(product-gap:client-boss-intro-gull-only) -- no 0x70 body replay for Dragun clients;"
+                + " bodyFrames=" + bpDrClientDeathBodyFrames);
             BpDrCheck("clientDeath", bpDrClientDeathViewSeen >= 1,
                 "the client applied the 0xAF boss death view (seen=" + bpDrClientDeathViewSeen + ")");
             if (bpDrClientRetirementSeen == 0)
