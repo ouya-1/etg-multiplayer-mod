@@ -96,24 +96,58 @@ public sealed partial class RealPlayProbe
         public int DeathStreamsMax, DeathClosedMax, DeathViewsMax;
         public float HpFirst = -1f, HpLast, HpMax;
         public float FightSeconds = -1f, DeathSeconds = -1f, RetireSeconds = -1f;
-        public float DeathEdgeAt = -1f, RetireAt = -1f, ClientDeathAt = -1f;
+        public float DeathEdgeAt = -1f, RetireAt = -1f, ClientDeathAt = -1f, HostFirstAt = -1f;
+        public bool DeathEdgeInferred;
+        public bool HpPositiveSeen;
+        public bool DisappearNoEvidence;
+        public int LastHostFrame = -1, DisappearFrame = -1;
+        public float HpStart = -1f, HpAtLastSample = -1f;
+        public bool RoomClearedAtDisappear;
+        public bool PostKillHoldSeen;
+        public bool InPostKillHold;
         public string LastHostLine = "", LastClientLine = "";
         public string Clip = "-";
 
-        public void Host(BashelliskHostSample sample, float now)
+        public void Host(BashelliskHostSample sample, float now, int frame, bool roomCleared)
         {
             Now = now;
             Samples++;
             if (!sample.BossPresent)
             {
+                // #85 M3c2 (Lead guard against false positives): a present->absent transition only
+                // counts as the death edge when the actor carried death evidence -- last health above
+                // zero AND either the room was already cleared (post-kill hold) or health had dropped
+                // below its starting value. Room changes, resets and despawns also remove the actor,
+                // so without this guard a missing boss would be recorded as a kill.
+                if (HostSeen && !HostDeath)
+                {
+                    DisappearFrame = frame;
+                    RoomClearedAtDisappear = roomCleared;
+                    InPostKillHold = PostKillHoldSeen || roomCleared;
+                    bool healthDrop = HpStart > 0f && HpAtLastSample > 0f && HpAtLastSample < HpStart;
+                    bool evidence = HpAtLastSample > 0f && (roomCleared || healthDrop);
+                    if (evidence)
+                    {
+                        HostDeath = true;
+                        DeathEdgeInferred = true;
+                        DeathEdgeAt = now;
+                    }
+                    else DisappearNoEvidence = true;
+                }
                 if (HostSeen) HostRetired = true;
                 if (HostRetired && RetireAt < 0f) RetireAt = now;
                 return;
             }
             HostSeen = true;
+            LastHostFrame = frame;
+            if (roomCleared) PostKillHoldSeen = true;
+            if (HostFirstAt < 0f) HostFirstAt = now;
             if (sample.HasHealth)
             {
                 if (HpFirst < 0f) HpFirst = sample.Hp;
+                if (HpStart < 0f) HpStart = sample.Hp;
+                HpAtLastSample = sample.Hp;
+                if (sample.Hp > 0f && sample.Alive) HpPositiveSeen = true;
                 HpLast = sample.Hp;
                 if (sample.HpMax > HpMax) HpMax = sample.HpMax;
                 if (!sample.Alive || sample.Hp <= 0f)
@@ -200,12 +234,8 @@ public sealed partial class RealPlayProbe
         // fight -> death -> retire stage timing (bounded); -1 means the stage never happened.
         public void CloseStages()
         {
-            if (FightSeconds < 0f) FightSeconds = DeathEdgeAt >= 0f ? DeathEdgeAt : -1f;
-            if (DeathEdgeAt >= 0f)
-            {
-                float end = RetireAt >= 0f ? RetireAt : Now;
-                DeathSeconds = end - DeathEdgeAt;
-            }
+            if (DeathEdgeAt >= 0f && HostFirstAt >= 0f) FightSeconds = DeathEdgeAt - HostFirstAt;
+            if (DeathEdgeAt >= 0f) DeathSeconds = (RetireAt >= 0f ? RetireAt : Now) - DeathEdgeAt;
             if (RetireAt >= 0f) RetireSeconds = Now >= RetireAt ? Now - RetireAt : 0f;
         }
 
@@ -230,22 +260,25 @@ public sealed partial class RealPlayProbe
             n1 = "intro seen=" + (IntroSeen ? 1 : 0) + " start=" + IntroStartFrame + " end=" + IntroEndFrame
                 + " clientPhases=" + ClientIntroPhases + " clientIntroSprites=" + ClientIntroSprites
                 + " introSource=generic-gull-only";
-            n2 = "hostSegments first=" + (SegmentMissing ? MissingSegments : HostSegmentsFirst.ToString(CultureInfo.InvariantCulture))
+            string scope = Role == "A" ? "roleScope=host " : "roleScope=client ";
+            n2 = scope + "hostSegments first=" + (SegmentMissing ? MissingSegments : HostSegmentsFirst.ToString(CultureInfo.InvariantCulture))
                 + " max=" + (SegmentMissing ? MissingSegments : HostSegmentsMax.ToString(CultureInfo.InvariantCulture))
                 + " last=" + (SegmentMissing ? MissingSegments : HostSegmentsLast.ToString(CultureInfo.InvariantCulture))
                 + " growEvents=" + (SegmentMissing ? MissingSegments : GrowEvents.ToString(CultureInfo.InvariantCulture))
                 + " clientFramesMax=" + Mark(ClientFramesMax > 0, ClientFramesMax.ToString(CultureInfo.InvariantCulture), "no-replica-frames")
                 + " clientPartsMax=" + Mark(ClientPartsMax > 0, ClientPartsMax.ToString(CultureInfo.InvariantCulture), "no-replica-parts");
-            n3 = "pickupMax=" + (PickupMissing ? MissingPickups : PickupMax.ToString(CultureInfo.InvariantCulture))
+            n3 = scope + "pickupMax=" + (PickupMissing ? MissingPickups : PickupMax.ToString(CultureInfo.InvariantCulture))
                 + " midPickupEdges=" + (PickupMissing ? MissingPickups : MidPickupEdges.ToString(CultureInfo.InvariantCulture))
                 + " feedCompleted=" + (PickupMissing ? MissingPickups : (FeedCompleted ? "1" : "0"))
                 + " grows=" + GrowEvents + " clientPartsGrowth=" + (ClientGrowthSeen ? 1 : 0);
+            string postDeathAbsent = DeathEdgeInferred && DeathSegmentsMin < 0 ? "unobserved(phase-absent:post-death-actor-removed)" : null;
+            string noEvidence = DisappearNoEvidence && !HostDeath ? "unobserved(present-disappeared-without-death-evidence)" : null;
             string gone = DeathSegmentsMin >= 0 && HostSegmentsMax > 0
                 ? (HostSegmentsMax - DeathSegmentsMin).ToString(CultureInfo.InvariantCulture) : "unobserved(phase-absent:no-death-edge)";
-            n4 = "hostDeath=" + (HostDeath ? 1 : 0)
-                + " deathSegments=" + Mark(DeathSegmentsMax > 0, DeathSegmentsMax.ToString(CultureInfo.InvariantCulture), "no-death-edge")
-                + " deathSegmentsMin=" + Mark(DeathSegmentsMin >= 0, DeathSegmentsMin.ToString(CultureInfo.InvariantCulture), "no-death-edge")
-                + " gone=" + gone
+            n4 = "hostDeath=" + (HostDeath ? "1" : (DisappearNoEvidence ? "0(present-disappeared-without-death-evidence)" : "0"))
+                + " deathSegments=" + (postDeathAbsent ?? Mark(DeathSegmentsMax > 0, DeathSegmentsMax.ToString(CultureInfo.InvariantCulture), "no-death-edge"))
+                + " deathSegmentsMin=" + (postDeathAbsent ?? Mark(DeathSegmentsMin >= 0, DeathSegmentsMin.ToString(CultureInfo.InvariantCulture), "no-death-edge"))
+                + " gone=" + (postDeathAbsent ?? gone) + " deathEdgeInferred=" + (DeathEdgeInferred ? 1 : 0)
                 + " clientDeath=" + (ClientDeath ? 1 : 0)
                 + " clientDeathStreams=" + (DeathStreamMissing ? MissingDeathStreams : DeathStreamsMax.ToString(CultureInfo.InvariantCulture))
                 + " closed=" + (DeathStreamMissing ? MissingDeathStreams : DeathClosedMax.ToString(CultureInfo.InvariantCulture))
@@ -258,6 +291,12 @@ public sealed partial class RealPlayProbe
                 + " hpFirst=" + Fmt(HpFirst) + " hpLast=" + Fmt(HpLast) + " hpMax=" + Fmt(HpMax)
                 + " stageSeconds={fight=" + Fmt(FightSeconds) + ",death=" + Fmt(DeathSeconds) + ",retire=" + Fmt(RetireSeconds) + "}"
                 + " fixtureHealthTopLevel=" + (FixtureHealthRead ? FixtureHealthMax.ToString("0.0", CultureInfo.InvariantCulture) : "MISSING(fixture-health)") + "/0.0/true"
+                + " hpAtLastSample=" + (HpAtLastSample >= 0f ? HpAtLastSample.ToString("0.0", CultureInfo.InvariantCulture) : "MISSING(hp-at-last-sample)")
+                + " hpStart=" + (HpStart >= 0f ? HpStart.ToString("0.0", CultureInfo.InvariantCulture) : "MISSING(hp-start)")
+                + " disappearFrame=" + DisappearFrame + " lastHostFrame=" + LastHostFrame
+                + " roomClearedAtDisappear=" + (RoomClearedAtDisappear ? "true" : "false")
+                + " inPostKillHold=" + (InPostKillHold ? "true" : "false")
+                + " deathEdgeInferred=" + (DeathEdgeInferred ? "1" : "0") + " deathEvidence=" + (HostDeath ? "accepted" : (DisappearNoEvidence ? "rejected" : "absent"))
                 + " deathChain=" + (DeathChainComplete ? "complete" : "pending")
                 + " retire=" + (RetireComplete ? "complete" : "pending");
         }
@@ -313,6 +352,8 @@ public sealed partial class RealPlayProbe
         BossFixtureLogBoth("BASHELLISK-BEGIN role=" + role + " product=" + BashelliskState.Product + " room=" + BashelliskState.Room
             + " bossGuid=" + BossFixtureRegistrationIdentity.bossGuid + " targetFloor=" + BossFixtureRegistrationIdentity.targetFloor
             + " observationSeconds=" + BossFixtureRegistrationIdentity.observationSeconds.ToString("0", CultureInfo.InvariantCulture));
+        try
+        {
         while (Time.realtimeSinceStartup < limit)
         {
             float now = Time.realtimeSinceStartup - started;
@@ -326,6 +367,11 @@ public sealed partial class RealPlayProbe
             {
                 deathEdgeAt = now;
                 deathCapUntil = Time.realtimeSinceStartup + 60f;
+                BossFixtureLogBoth("BASHELLISK-DEATH-HOST phase=host edge=1 inferred=" + (BashelliskState.DeathEdgeInferred ? "1" : "0")
+                    + " segmentsLast=" + BashelliskState.HostSegmentsLast
+                    + " segmentsMax=" + BashelliskState.HostSegmentsMax
+                    + " hpLast=" + BashelliskState.HpLast.ToString("0.0", CultureInfo.InvariantCulture)
+                    + " seconds=" + now.ToString("0.0", CultureInfo.InvariantCulture));
             }
             bool complete = BashelliskState.DeathChainComplete && BashelliskState.RetireComplete && BashelliskState.ClientDeath;
             if (complete) break;
@@ -337,9 +383,16 @@ public sealed partial class RealPlayProbe
             }
             yield return null;
         }
-        SampleBashellisk(room, Time.realtimeSinceStartup - started);
-        BashelliskState.CloseStages();
-        SummarizeBashelliskObservation();
+        }
+        finally
+        {
+            // #85 M3c2: the measurement must land even when the death edge is never resolved;
+            // previously an unresolved loop skipped CloseStages/Summarize entirely and the receipt
+            // carried stageSeconds=-1 with no DEATH-HOST/RESULT lines.
+            SampleBashellisk(room, Time.realtimeSinceStartup - started);
+            BashelliskState.CloseStages();
+            SummarizeBashelliskObservation();
+        }
     }
 
     private void SampleBashellisk(RoomHandler room, float now)
@@ -427,7 +480,7 @@ public sealed partial class RealPlayProbe
             PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
             if (player != null && player.healthHaver != null) BashelliskState.FixtureHealth(player.healthHaver.GetMaxHealth());
         }
-        BashelliskState.Host(sample, now);
+        BashelliskState.Host(sample, now, Time.frameCount, room != null && BossFixtureRoomCleared(room));
     }
 
     private void SampleBashelliskClient(RoomHandler room, float now)
