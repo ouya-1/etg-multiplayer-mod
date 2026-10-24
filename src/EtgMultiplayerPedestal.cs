@@ -15,6 +15,9 @@ namespace EtgMultiplayer
         private bool configuringPedestalView;
         private float pedestalViewAt;
         private int pedestalViewCursor;
+        // #319：场景销毁阶段 parent-room 读失效的次数（见 PedestalViewParentRoom）。
+        // 每次 ClearPedestalViews 入口归零，只统计「自最近一次 pedestal 清扫以来」。
+        private int pedestalRetireRoomMissing;
 
         private void InstallPedestalHooks(Harmony harmony)
         {
@@ -291,10 +294,15 @@ namespace EtgMultiplayer
 
         private bool IsNetworkBossPedestal(RewardPedestal pedestal)
         {
-            return pedestal != null && (pedestal.IsBossRewardPedestal
-                || bossRewardRooms.Contains(pedestal.GetAbsoluteParentRoom())
+            if (pedestal == null) return false;
+            // #319：与 RetirePedestalView 共用 checked 读法。旧的原生 parent-room 读法在
+            // 全局链已拆时会抛；这里只需要一个 null 安全的 room 比较。
+            int stage;
+            RoomHandler parentRoom = PedestalViewParentRoom(pedestal, out stage);
+            return pedestal.IsBossRewardPedestal
+                || bossRewardRooms.Contains(parentRoom)
                 || (pedestal.contents != null && GameManager.HasInstance && GameManager.Instance.Dungeon != null
-                    && pedestal.contents.PickupObjectId == GameManager.Instance.Dungeon.BossMasteryTokenItemId));
+                    && pedestal.contents.PickupObjectId == GameManager.Instance.Dungeon.BossMasteryTokenItemId);
         }
 
         public static bool NetworkPedestalPickup(RewardPedestal __instance)
@@ -310,8 +318,19 @@ namespace EtgMultiplayer
             if (view == null) return;
             view.pickedUp = true;
             pedestalPickups.Remove(view);
-            RoomHandler room = view.GetAbsoluteParentRoom();
+            // #319：旧的原生 parent-room 读法在场景销毁阶段会解引用已拆的全局链
+            // （decompiled/DungeonPlaceableBehaviour.cs:69-72；B 侧 player.log:21771-21777）。
+            // 改用同数学、逐段判空的替代读法；room 读不到时只跳过房间注销这一个动作，
+            // 其余清理照常执行，并显式记 [diag] 计数（禁止静默 return）。
+            int stage;
+            RoomHandler room = PedestalViewParentRoom(view, out stage);
             if (room != null) room.DeregisterInteractable(view);
+            else
+            {
+                pedestalRetireRoomMissing++;
+                LogBoth("[diag] pedestal-retire room=missing stage=" + stage
+                    + " count=" + pedestalRetireRoomMissing + " net=" + entry.netId);
+            }
             RoomHandler.unassignedInteractableObjects.Remove(view);
             FieldInfo displayField = AccessTools.Field(typeof(RewardPedestal), "m_itemDisplaySprite");
             tk2dBaseSprite display = displayField.GetValue(view) as tk2dBaseSprite;
@@ -326,6 +345,37 @@ namespace EtgMultiplayer
                 iconRoomField.SetValue(view, null);
             }
             entry.pedestal = null;
+        }
+
+        // #319：checked 替代读法，数学上等价于 DungeonPlaceableBehaviour 的原生 parent-room
+        // 读法（decompiled/DungeonPlaceableBehaviour.cs:69-72），但把那一行里的四处无判空
+        // 解引用全部显式判空：GameManager.Instance -> Dungeon -> Dungeon.data -> transform。
+        // 每次调用重走与旧实现相同的 Dungeon.data.GetAbsoluteRoomFromPosition(transform.position.IntXY())，
+        // 因此链存活时拿到的是同一个 RoomHandler 实例。stage 用于 [diag] 取证：
+        // 0=解析成功, 1=view 为空, 2=无 GameManager, 3=无 Dungeon, 4=无 Dungeon.data,
+        // 5=transform 链已断, 6=该位置解析不到房间。
+        private static RoomHandler PedestalViewParentRoom(RewardPedestal view, out int stage)
+        {
+            stage = 1;
+            if (view == null) return null;
+            // HasInstance（而非 Instance）是仓库既有存活判据；Instance 在找不到实例时会
+            // 现场 new 一个临时 GameManager（decompiled/GameManager.cs:351-371），销毁阶段不可用。
+            stage = 2;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null) return null;
+            stage = 3;
+            Dungeon dungeon = gm.Dungeon;
+            if (dungeon == null) return null;
+            stage = 4;
+            if (dungeon.data == null) return null;
+            stage = 5;
+            Transform transform = view.transform;
+            if (transform == null) return null;
+            stage = 6;
+            RoomHandler room = dungeon.data.GetAbsoluteRoomFromPosition(transform.position.IntXY());
+            if (room == null) return null;
+            stage = 0;
+            return room;
         }
 
         private void TickPedestalViews()
@@ -349,6 +399,8 @@ namespace EtgMultiplayer
 
         private void ClearPedestalViews()
         {
+            // #319：每个清扫周期从 0 起算；[diag] pdRet= 不会被上一局/上一层累计误导。
+            pedestalRetireRoomMissing = 0;
             foreach (NetPickup entry in new List<NetPickup>(pedestalPickups.Values)) RetirePedestalView(entry);
             foreach (RewardPedestal view in replicaPedestals)
                 if (view != null) UnityEngine.Object.Destroy(view.gameObject);

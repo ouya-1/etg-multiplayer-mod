@@ -7780,6 +7780,9 @@ namespace EtgMultiplayer
             // #207：子相位通道的取证计数（tx / rx / 落写 / 拒收 / 未知路径·clip / 待定 / 日志行数）。
             sb.Append(", " + DescribeEnemyChildAnim());
             sb.Append(", pkc=" + DescribePickupCounters());
+            // #319：销毁路径 parent-room 失效计数。逐次 miss 由 RetirePedestalView 打
+            // [diag] pedestal-retire 行；这里进周期收据，值自最近一次 ClearPedestalViews 起算。
+            sb.Append(", pdRet=" + pedestalRetireRoomMissing);
             sb.Append(", env=" + DescribeEnvironmentIndex());
             sb.Append(", " + DescribeReplicaPresentation());
             sb.Append(", " + DescribeRemoteGuns());
