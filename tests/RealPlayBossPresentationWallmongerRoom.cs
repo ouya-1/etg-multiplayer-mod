@@ -383,9 +383,12 @@ public sealed partial class RealPlayProbe
             fsData data;
             fsResult result = new fsSerializer().TrySerialize(receipt, out data);
             if (result.Failed) throw new InvalidDataException("room-entry receipt serialization failed: " + result.FormattedMessages);
+            string text = fsJsonPrinter.PrettyJson(ChancebulonPlainJson(data));
+            // Canonical receipt first: the wrapper/analyzer resolve <out>/<role>/projectile-instance.json
+            // (resolve_role_dir, direct before native/<role>). The room-entry copy stays human-readable.
+            File.WriteAllText(Path.Combine(output, "projectile-instance.json"), text);
             Directory.CreateDirectory(Path.Combine(output, "room-entry"));
-            File.WriteAllText(Path.Combine(Path.Combine(output, "room-entry"), role + "-room-entry.json"),
-                fsJsonPrinter.PrettyJson(ChancebulonPlainJson(data)));
+            File.WriteAllText(Path.Combine(Path.Combine(output, "room-entry"), role + "-room-entry.json"), text);
         }
         catch (Exception error)
         {

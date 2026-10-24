@@ -101,11 +101,22 @@ if ($ValidateOnly) {
             $record.native_entry.script -ceq $driver -and $record.native_entry.wrapper -ceq $wrapperName)
         $recordDetail = "test_id=$($record.test_id) instance=$($record.native_entry.instance) script=$($record.native_entry.script)"
     }
+    $pilotLayout = $null
+    if ($BossRoomEntry) {
+        $previewOut = if ($Out) { [IO.Path]::GetFullPath($Out) } else { '<out>' }
+        $resolved = Join-Path (Join-Path $previewOut 'A') 'projectile-instance.json'
+        $nested = Join-Path (Join-Path (Join-Path $previewOut 'native') 'A') 'projectile-instance.json'
+        $pilotLayout = [ordered]@{
+            resolved = $resolved; nestedCandidate = $nested; mismatch = $false
+            canonicalWriteInDriver = [bool](Select-String -LiteralPath (Join-Path $PSScriptRoot 'RealPlayBossPresentationWallmongerRoom.cs') -Pattern 'projectile-instance.json' -SimpleMatch -Quiet)
+            exists = 'run-proven'
+        }
+    }
     $argvPreview = $(if ($BossRoomEntry) { @('-BossRoomEntry', $BossRoomEntry, '-CameraView', $CameraView) } else { @('-ProjectileInstance', $instance, '-ProjectileInstanceArena', 'true', '-ProjectileSeconds', $Seconds.ToString(), '-CameraView', $CameraView, '-ProjectileObservation', $Observation) })
     $result = [ordered]@{
         schema = 1; issue = $issue; testId = $caseId; instance = $instance; wrapper = $wrapperName; driver = $driver
         validateOnly = $true; recordOk = $recordOk; recordDetail = $recordDetail
-        bossRoomEntry = $BossRoomEntry; outCreated = 'no'; argvPreview = $argvPreview; authorizationDelegated = $true
+        bossRoomEntry = $BossRoomEntry; outCreated = 'no'; argvPreview = $argvPreview; pilotLayout = $pilotLayout; authorizationDelegated = $true
         authorizationFlags = [ordered]@{ LaunchGame = $true; UserAuthorizedLive = $true; SaveProtectionWaived = $true }
         registration = $registrationChecks; registrationFailed = @($registrationFailed)
         layout = $layout

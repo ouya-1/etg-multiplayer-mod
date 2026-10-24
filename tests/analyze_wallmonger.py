@@ -360,6 +360,55 @@ def resolve_role_dir(cycle_dir, role):
     return direct
 
 
+def pilot_report(root, cycles, summary):
+    """Pilot (#91) receipt branch: read roomEntry.* from the canonical per-role receipt and publish
+    the four closing lines. No frame/group contract is invented for this mode."""
+    problems = []
+    rows = []
+    entries = {}
+    for cycle_dir in cycles:
+        cycle_name = os.path.basename(cycle_dir)
+        cycle = int(cycle_name[len("cycle-"):]) if cycle_name[len("cycle-"):].isdigit() else 0
+        for role in ("A", "B"):
+            path = resolve_role_dir(cycle_dir, role)
+            if not os.path.isfile(path):
+                problems.append("INVALID(missing-receipt) role=%s path=%s" % (role, path))
+                continue
+            try:
+                receipt = load(path)
+            except Exception as error:  # noqa: BLE001 - the concrete error is the evidence
+                problems.append("INVALID(unreadable-receipt) %s %s" % (path, error))
+                continue
+            entry = receipt.get("roomEntry") or {}
+            if not entry:
+                problems.append("INVALID(pilot:no-roomEntry) role=%s path=%s" % (role, path))
+                continue
+            entries[role] = entry
+            summary["receipts"] += 1
+            print("PILOT cycle=%s role=%s " % (cycle, role)
+                  + "room=%s guid=%s name=%s pinnedGuid=%s pinned=%s audited=%s fingerprintEqual=%s placedBossCount=%s armWrites=%s "
+                    % (entry.get("pinnedName"), entry.get("pinnedGuid"), entry.get("pinnedName"),
+                       entry.get("pinnedGuid"), entry.get("pinned"), entry.get("audited"),
+                       entry.get("fingerprintEqual"), entry.get("placedBossCount"), entry.get("armWrites"))
+                  + "gather=%s meetingSatisfied=%s phase2=%s boarded=%s entrySatisfied=%s visibility=%s obscured=%s invalidBossAssemblyCount=%s boardings=%s "
+                    % (entry.get("gather"), entry.get("meetingSatisfied"), entry.get("phase2"),
+                       entry.get("boarded"), entry.get("entrySatisfied"), entry.get("visibility"),
+                       entry.get("obscured"), entry.get("invalidBossAssemblyCount"), entry.get("boardings"))
+                  + "introStart=%s introEnd=%s clientBossIntro=%s clientIntroSprites=%s clientPhaseSeen=%s x70Flags=%s "
+                    % (entry.get("introStart"), entry.get("introEnd"), entry.get("clientBossIntro"),
+                       entry.get("clientIntroSprites"), entry.get("clientPhaseSeen"), entry.get("x70Flags"))
+                  + "bossHealthZero=%s deathChain=%s killCam=%s damageTicks=%s problem=%s"
+                    % (entry.get("bossHealthZero"), entry.get("deathChain"), entry.get("killCam"),
+                       entry.get("damageTicks"), entry.get("problem")))
+            rows.append({"role": role, "cycle": cycle, "group": "roomEntry",
+                         "check": "pilot", "passed": not entry.get("problem"),
+                         "declared": "", "observed": "", "receipt": path})
+    summary["cycles"] = len(cycles)
+    summary["problems"] = problems
+    summary["status"] = "PILOT_ROOM_ENTRY" if len(entries) == 2 and not problems else "INVALID(pilot-receipts)"
+    summary["mode"] = "pilot-room-entry"
+    return summary, rows, problems, 0 if summary["status"] == "PILOT_ROOM_ENTRY" else 2
+
 def classify(root):
     cycles = sorted(glob.glob(os.path.join(root, "cycle-*")))
     summary = {"schema": 1, "issue": ISSUE, "testId": CASE,
@@ -371,6 +420,18 @@ def classify(root):
     problems = []
     if not os.path.isdir(root) or not cycles:
         return summary, rows, problems, 2
+    for probe_cycle in cycles:
+        for probe_role in ("A", "B"):
+            probe_path = resolve_role_dir(probe_cycle, probe_role)
+            if not os.path.isfile(probe_path):
+                continue
+            try:
+                probe_receipt = load(probe_path)
+            except Exception:  # noqa: BLE001 - a broken receipt is classified below
+                continue
+            if probe_receipt.get("roomEntry"):
+                # Pilot (#91): the real boss-room entry receipt has no frame/group contract.
+                return pilot_report(root, cycles, summary)
     for cycle_dir in cycles:
         cycle_name = os.path.basename(cycle_dir)
         cycle = int(cycle_name[len("cycle-"):]) if cycle_name[len("cycle-"):].isdigit() else 0
