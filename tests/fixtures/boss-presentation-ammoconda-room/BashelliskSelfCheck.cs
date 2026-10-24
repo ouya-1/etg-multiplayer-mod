@@ -22,42 +22,116 @@ public static class BashelliskSelfCheck
         return c;
     }
 
-    // M3c2: the live boss is destroyed the same frame its health hits zero, so the observer must
-    // infer the death edge from a present->absent transition after positive health.
-    private static RealPlayProbe.BashelliskObservationState ScenarioRemoval(bool omitSegments)
+    private static RealPlayProbe.BashelliskClientSample NoClient()
+    {
+        return new RealPlayProbe.BashelliskClientSample();
+    }
+
+    private static void Absent(RealPlayProbe.BashelliskObservationState st, float now, int frame, bool roomCleared)
+    {
+        RealPlayProbe.BashelliskHostSample gone = new RealPlayProbe.BashelliskHostSample();
+        gone.BossPresent = false;
+        st.Host(gone, now, frame, roomCleared);
+    }
+
+    // Full observation: intro, fight, explicit health-zero death samples, client death streams, retire.
+    private static RealPlayProbe.BashelliskObservationState ScenarioFull(bool omitSegments, bool omitPickups, bool omitStreams, bool omitHealth)
     {
         RealPlayProbe.BashelliskObservationState st = new RealPlayProbe.BashelliskObservationState();
-        st.Product = "1a02f823(synthetic-removal)"; st.Role = "A"; st.Room = "BashelliskRoom01@(1, 2)";
+        st.Product = "1a02f823(synthetic)"; st.Role = "A"; st.Room = "BashelliskRoom01@(1, 2)";
         st.Intro(true, 100, 400, 3, 2);
-        st.FixtureHealth(100f);
+        if (!omitHealth) st.FixtureHealth(100f);
+        for (int i = 0; i < 8; i++)
+        {
+            RealPlayProbe.BashelliskHostSample h = Host(3 + (i >= 4 ? 2 : 0), i >= 3 ? 1 : 0, i == 3 || i == 4, 100f - i * 10f, true, "intro");
+            if (omitSegments) h.HasSegments = false;
+            if (omitPickups) h.HasPickups = false;
+            st.Host(h, i * 0.25f, 100 + i, false);
+        }
         for (int i = 0; i < 6; i++)
         {
-            RealPlayProbe.BashelliskHostSample h = Host(11 + (i >= 3 ? 1 : 0), i, false, 900f - i * 10f, true, "idle");
+            RealPlayProbe.BashelliskHostSample h = Host(5 - i, 0, false, 0f, i == 0, "death");
             if (omitSegments) h.HasSegments = false;
-            st.Host(h, i * 0.25f, 100, false);
+            if (omitPickups) h.HasPickups = false;
+            st.Host(h, 2f + i * 0.3f, 200 + i, false);
         }
-        RealPlayProbe.BashelliskHostSample absent = new RealPlayProbe.BashelliskHostSample();
-        absent.BossPresent = false;
-        st.Host(absent, 3f, 200, true);
-        st.Client(new RealPlayProbe.BashelliskClientSample(), 3f);
+        for (int i = 0; i < 8; i++)
+        {
+            RealPlayProbe.BashelliskClientSample c = Client(i < 6, 3, i < 3 ? 3 : 5, i < 4, i >= 4 ? 1 : 0, i >= 5 ? 1 : 0, i >= 5);
+            if (omitStreams) c.HasDeathStreams = false;
+            st.Client(c, 3f + i * 0.3f);
+        }
+        Absent(st, 6f, 300, true);
+        st.Client(NoClient(), 6f);
         st.CloseStages();
         return st;
     }
 
-    // Guard scenario: the actor disappears with NO death evidence (steady health, room not cleared).
-    // The observer must refuse the death edge instead of recording a kill.
+    // Instant removal after a health drop, room NOT cleared: the hp branch alone must accept the edge.
+    private static RealPlayProbe.BashelliskObservationState ScenarioHpOnly()
+    {
+        RealPlayProbe.BashelliskObservationState st = new RealPlayProbe.BashelliskObservationState();
+        st.Product = "1a02f823(synthetic-hp-only)"; st.Role = "A"; st.Room = "BashelliskRoom01@(1, 2)";
+        st.FixtureHealth(100f);
+        for (int i = 0; i < 6; i++) st.Host(Host(11, 0, false, 900f - i * 10f, true, "idle"), i * 0.25f, 100 + i, false);
+        Absent(st, 3f, 200, false);
+        st.CloseStages();
+        return st;
+    }
+
+    // Instant removal while the room is already cleared, health flat: the room branch alone must accept.
+    private static RealPlayProbe.BashelliskObservationState ScenarioHoldOnly()
+    {
+        RealPlayProbe.BashelliskObservationState st = new RealPlayProbe.BashelliskObservationState();
+        st.Product = "1a02f823(synthetic-hold-only)"; st.Role = "A"; st.Room = "BashelliskRoom01@(1, 2)";
+        st.FixtureHealth(100f);
+        for (int i = 0; i < 6; i++) st.Host(Host(11, 0, false, 900f, true, "idle"), i * 0.25f, 100 + i, false);
+        Absent(st, 3f, 200, true);
+        st.CloseStages();
+        return st;
+    }
+
+    // Instant removal with no death evidence at all (health flat, room not cleared): must be rejected.
     private static RealPlayProbe.BashelliskObservationState ScenarioNoEvidence()
     {
         RealPlayProbe.BashelliskObservationState st = new RealPlayProbe.BashelliskObservationState();
         st.Product = "1a02f823(synthetic-no-evidence)"; st.Role = "A"; st.Room = "BashelliskRoom01@(1, 2)";
-        st.Intro(true, 100, 400, 3, 2);
         st.FixtureHealth(100f);
         for (int i = 0; i < 6; i++) st.Host(Host(11, 0, false, 900f, true, "idle"), i * 0.25f, 100 + i, false);
-        RealPlayProbe.BashelliskHostSample absent = new RealPlayProbe.BashelliskHostSample();
-        absent.BossPresent = false;
-        st.Host(absent, 3f, 200, false);
+        Absent(st, 3f, 200, false);
         st.CloseStages();
         return st;
+    }
+
+    // Instant removal with NO health samples at all (the observer never saw a healthHaver), while the
+    // room is already cleared: health data being absent must NOT be turned into a death inference.
+    private static RealPlayProbe.BashelliskObservationState ScenarioNoHealth()
+    {
+        RealPlayProbe.BashelliskObservationState st = new RealPlayProbe.BashelliskObservationState();
+        st.Product = "1a02f823(synthetic-no-health)"; st.Role = "A"; st.Room = "BashelliskRoom01@(1, 2)";
+        for (int i = 0; i < 6; i++)
+        {
+            RealPlayProbe.BashelliskHostSample h = Host(11, 0, false, 0f, true, "idle");
+            h.HasHealth = false;
+            st.Host(h, i * 0.25f, 100 + i, false);
+        }
+        Absent(st, 3f, 200, true);
+        st.CloseStages();
+        return st;
+    }
+
+    private static string N4(RealPlayProbe.BashelliskObservationState st)
+    {
+        string n1, n2, n3, n4, n5, notes;
+        st.Summarize(out n1, out n2, out n3, out n4, out n5, out notes);
+        return n4;
+    }
+
+    private static string Notes(RealPlayProbe.BashelliskObservationState st)
+    {
+        string n1, n2, n3, n4, n5, notes;
+        st.Summarize(out n1, out n2, out n3, out n4, out n5, out notes);
+        return notes;
     }
 
     public static int Main(string[] args)
@@ -70,37 +144,7 @@ public static class BashelliskSelfCheck
             if (a == "--omit-streams") omitStreams = true;
             if (a == "--omit-fixture-health") omitHealth = true;
         }
-        RealPlayProbe.BashelliskObservationState st = new RealPlayProbe.BashelliskObservationState();
-        st.Product = "1a02f823(synthetic)"; st.Role = "A"; st.Room = "BashelliskRoom01@(1, 2)";
-        st.Intro(true, 100, 400, 3, 2);
-        if (!omitHealth) st.FixtureHealth(100f);
-        for (int i = 0; i < 8; i++)
-        {
-            RealPlayProbe.BashelliskHostSample h = Host(3 + (i >= 4 ? 2 : 0), i >= 3 ? 1 : 0, i == 3 || i == 4, 100f - i * 10f, true, "intro");
-            if (omitSegments) h.HasSegments = false;
-            if (omitPickups) h.HasPickups = false;
-            st.Host(h, i * 0.25f, 100, false);
-        }
-        for (int i = 0; i < 6; i++)
-        {
-            RealPlayProbe.BashelliskHostSample h = Host(5 - i, 0, false, 0f, i == 0, "death");
-            if (omitSegments) h.HasSegments = false;
-            if (omitPickups) h.HasPickups = false;
-            st.Host(h, 2f + i * 0.3f, 100, false);
-        }
-        for (int i = 0; i < 8; i++)
-        {
-            RealPlayProbe.BashelliskClientSample c = Client(i < 6, 3, i < 3 ? 3 : 5, i < 4, i >= 4 ? 1 : 0, i >= 5 ? 1 : 0, i >= 5);
-            if (omitStreams) c.HasDeathStreams = false;
-            st.Client(c, 3f + i * 0.3f);
-        }
-        RealPlayProbe.BashelliskHostSample absent = new RealPlayProbe.BashelliskHostSample();
-        absent.BossPresent = false;
-        st.Host(absent, 6f, 200, true);
-        RealPlayProbe.BashelliskClientSample gone = new RealPlayProbe.BashelliskClientSample();
-        gone.ReplicaPresent = false;
-        st.Client(gone, 6f);
-        st.CloseStages();
+        RealPlayProbe.BashelliskObservationState st = ScenarioFull(omitSegments, omitPickups, omitStreams, omitHealth);
         string n1, n2, n3, n4, n5, notes;
         st.Summarize(out n1, out n2, out n3, out n4, out n5, out notes);
         Console.WriteLine("SELFCHECK-N1 " + n1);
@@ -110,27 +154,19 @@ public static class BashelliskSelfCheck
         Console.WriteLine("SELFCHECK-N5 " + n5);
         Console.WriteLine("SELFCHECK-NOTES " + notes);
         Console.WriteLine("SELFCHECK-STATUS " + st.PendingStatus);
-        RealPlayProbe.BashelliskObservationState rem = ScenarioRemoval(omitSegments);
-        string rn1, rn2, rn3, rn4, rn5, rnotes;
-        rem.Summarize(out rn1, out rn2, out rn3, out rn4, out rn5, out rnotes);
-        Console.WriteLine("SELFCHECK-REMOVAL-N4 " + rn4);
-        Console.WriteLine("SELFCHECK-REMOVAL-NOTES " + rnotes);
-        RealPlayProbe.BashelliskObservationState nev = ScenarioNoEvidence();
-        string vn1, vn2, vn3, vn4, vn5, vnotes;
-        nev.Summarize(out vn1, out vn2, out vn3, out vn4, out vn5, out vnotes);
-        Console.WriteLine("SELFCHECK-NOEV-N4 " + vn4);
-        Console.WriteLine("SELFCHECK-NOEV-NOTES " + vnotes);
+        RealPlayProbe.BashelliskObservationState hpOnly = ScenarioHpOnly();
+        RealPlayProbe.BashelliskObservationState holdOnly = ScenarioHoldOnly();
+        RealPlayProbe.BashelliskObservationState noEv = ScenarioNoEvidence();
+        Console.WriteLine("SELFCHECK-HPONLY-N4 " + N4(hpOnly));
+        Console.WriteLine("SELFCHECK-HOLDONLY-N4 " + N4(holdOnly));
+        Console.WriteLine("SELFCHECK-NOEV-N4 " + N4(noEv));
+        RealPlayProbe.BashelliskObservationState noHealth = ScenarioNoHealth();
+        Console.WriteLine("SELFCHECK-NOHEALTH-N4 " + N4(noHealth));
         if (!omitSegments && !omitPickups && !omitStreams && !omitHealth)
         {
-            bool ok = n1.Contains("seen=1") && n1.Contains("clientPhases=3")
-                && n2.Contains("max=5") && n2.Contains("growEvents=")
-                && n3.Contains("pickupMax=1") && n3.Contains("feedCompleted=1")
-                && n4.Contains("hostDeath=1") && n4.Contains("gone=") && n4.Contains("terminal=1")
-                && n5.Contains("hostRetired=1") && n5.Contains("clientRetired=1")
-                && notes.Contains("stageSeconds={fight=") && notes.Contains("fixtureHealthTopLevel=100.0")
-                && rn4.Contains("hostDeath=1") && rn4.Contains("deathEdgeInferred=1")
-                && vn4.Contains("present-disappeared-without-death-evidence");
-            string[] names = new string[] { "n1-intro", "n2-segments", "n3-feed", "n4-death", "n5-retire", "notes-stages", "notes-fixture-health", "removal-death-edge", "no-evidence-rejected" };
+            string[] names = new string[] {
+                "n1-intro", "n2-segments", "n3-feed", "n4-death", "n5-retire", "notes-stages", "notes-fixture-health",
+                "notes-inpostkillhold", "hp-only-accepted", "hold-only-accepted", "no-evidence-rejected", "no-health-data-rejected" };
             bool[] values = new bool[] {
                 n1.Contains("seen=1") && n1.Contains("clientPhases=3"),
                 n2.Contains("max=5") && n2.Contains("growEvents="),
@@ -139,8 +175,11 @@ public static class BashelliskSelfCheck
                 n5.Contains("hostRetired=1") && n5.Contains("clientRetired=1"),
                 notes.Contains("stageSeconds={fight="),
                 notes.Contains("fixtureHealthTopLevel=100.0"),
-                rn4.Contains("hostDeath=1") && rn4.Contains("deathEdgeInferred=1"),
-                vn4.Contains("present-disappeared-without-death-evidence")
+                notes.Contains("inPostKillHold="),
+                N4(hpOnly).Contains("hostDeath=1") && N4(hpOnly).Contains("deathEdgeInferred=1"),
+                N4(holdOnly).Contains("hostDeath=1") && N4(holdOnly).Contains("deathEdgeInferred=1"),
+                N4(noEv).Contains("present-disappeared-without-death-evidence"),
+                N4(noHealth).Contains("present-disappeared-without-death-evidence")
             };
             string failed = "";
             int checkedCount = 0;
@@ -150,8 +189,8 @@ public static class BashelliskSelfCheck
                 if (!values[i]) failed += (failed.Length == 0 ? "" : ",") + names[i];
             }
             Console.WriteLine("OBSERVATION-GATE-CHECKS checked=" + checkedCount + " failed=[" + failed + "]");
-            Console.WriteLine(ok && failed.Length == 0 ? "SELFCHECK-PASS" : "SELFCHECK-FAIL");
-            return (ok && failed.Length == 0) ? 0 : 1;
+            Console.WriteLine(failed.Length == 0 ? "SELFCHECK-PASS" : "SELFCHECK-FAIL");
+            return failed.Length == 0 ? 0 : 1;
         }
         bool detected = (omitHealth && notes.Contains("MISSING(fixture-health)"))
             || (omitSegments && n2.Contains("MISSING(segments)"))

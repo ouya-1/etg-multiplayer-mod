@@ -103,6 +103,8 @@ public sealed partial class RealPlayProbe
         public int LastHostFrame = -1, DisappearFrame = -1;
         public float HpStart = -1f, HpAtLastSample = -1f;
         public bool RoomClearedAtDisappear;
+        public bool PostKillHoldSeen;
+        public bool InPostKillHold;
         public string LastHostLine = "", LastClientLine = "";
         public string Clip = "-";
 
@@ -121,6 +123,7 @@ public sealed partial class RealPlayProbe
                 {
                     DisappearFrame = frame;
                     RoomClearedAtDisappear = roomCleared;
+                    InPostKillHold = PostKillHoldSeen || roomCleared;
                     bool healthDrop = HpStart > 0f && HpAtLastSample > 0f && HpAtLastSample < HpStart;
                     bool evidence = HpAtLastSample > 0f && (roomCleared || healthDrop);
                     if (evidence)
@@ -137,6 +140,7 @@ public sealed partial class RealPlayProbe
             }
             HostSeen = true;
             LastHostFrame = frame;
+            if (roomCleared) PostKillHoldSeen = true;
             if (HostFirstAt < 0f) HostFirstAt = now;
             if (sample.HasHealth)
             {
@@ -291,6 +295,7 @@ public sealed partial class RealPlayProbe
                 + " hpStart=" + (HpStart >= 0f ? HpStart.ToString("0.0", CultureInfo.InvariantCulture) : "MISSING(hp-start)")
                 + " disappearFrame=" + DisappearFrame + " lastHostFrame=" + LastHostFrame
                 + " roomClearedAtDisappear=" + (RoomClearedAtDisappear ? "true" : "false")
+                + " inPostKillHold=" + (InPostKillHold ? "true" : "false")
                 + " deathEdgeInferred=" + (DeathEdgeInferred ? "1" : "0") + " deathEvidence=" + (HostDeath ? "accepted" : (DisappearNoEvidence ? "rejected" : "absent"))
                 + " deathChain=" + (DeathChainComplete ? "complete" : "pending")
                 + " retire=" + (RetireComplete ? "complete" : "pending");
