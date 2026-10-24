@@ -1,7 +1,7 @@
 # #78 旧王 Old Bullet King：独立资源绑定及整场表现 —— PREREG（a2 轮，方案 B+）
 
 - 票：Gitea #78；测试 ID `boss-presentation/old-king-abbey`（票面 `planned_not_implemented`）。
-- 基线：**52fc4071fc82af264a1f3f7e9df39d391c60a1b7**（epoch 5，已含 #82/#85）。工作树 `78-a2` / 分支 `wt/78-a2`，rebase 到该 HEAD。交付为 sisyphus 冻结的 **src 单提交 `165ec28`**（产品文件 + 本 doc 初版），另有一次 docs-only 提交（本行与 §5⑥ 基线更正，不计入 patchHash）；patchHash=`51612fa56ad3fe97f7963f6cb00c6c20f95f40db97f1931c1bba874a0a936a9f`（merge-base 口径，只算 `src tests`）。
+- 基线：**52fc4071fc82af264a1f3f7e9df39d391c60a1b7**（epoch 5，已含 #82/#85）。工作树 `78-a2` / 分支 `wt/78-a2`，rebase 到该 HEAD。交付为 sisyphus 冻结的 **src 单提交 `165ec28`**（产品文件 + 本 doc 初版），其后只叠加 docs-only 修订（基线更正、52fc407 口径行号重核；不计入 patchHash）；patchHash=`51612fa56ad3fe97f7963f6cb00c6c20f95f40db97f1931c1bba874a0a936a9f`（merge-base 口径，只算 `src tests`）。
 - 候选身份口径：只写**本次构建事实**（HEAD + rsp sha + 构建时刻 + DLL sha256/字节数），不声称可复现、不写"同一 SHA256"。
 - 基线含**未验收的 #84 WIP**（20 个 src 落点，用户授权内容合并、#84 票仍 open）。**若 #84 日后被判失败，本条依赖它的证据可能作废。**
 - 分工裁定（sisyphus，本会话）：**通用修复 owner = #77**（子弹王）。#78 走 **B+**：只在**新增文件**内用**自己的惰性安装 hook**做旧王专属表现与身份自检；**禁止编辑** `BossDeath.cs / BossChildren.cs / Mod.cs / Bosses.cs / World.cs`。D1（6s 看门狗）**依赖 #77 通用修复**，未落地前记 `blocked-by-#77`，不自造兜底分支。D3（VFX 播放）本票不做，记 UNCOVERED。
@@ -79,7 +79,8 @@
 - 若原生验证需要新增夹具（`tests/**`），事先逐条报 sisyphus 批准后再加；当前计划**不新增测试**。
 
 ### ③ watch_files（只读核对，若被改动需重核行号）
-`src/EtgMultiplayerMod.cs`（副本组件禁用表 :2474-2499、死亡标志调用 :3805、wire 分派 :5956-5958）、`src/EtgMultiplayerBosses.cs`（0x70/入场/肖像）、`src/EtgMultiplayerBossChildren.cs`（0xAD 与 DropBossChildren :607-630）、`src/EtgMultiplayerBossDeath.cs`（#77 将改：看门狗/分支）、`src/EtgMultiplayerBossAssembly.cs`、`src/EtgMultiplayerTransportPolicy.cs`、`src/EtgMultiplayerEnemyVisuals.cs`。
+`src/EtgMultiplayerMod.cs`（副本组件禁用表 :2474-2499、`DropBossChildren` 调用 :3787/:3790/:3838、`wireId` :3806、`ReplayBossDeathShow(st)` :3807、wire 分派 :5956-5958）、`src/EtgMultiplayerBosses.cs`（0x70/入场/肖像）、`src/EtgMultiplayerBossChildren.cs`（0xAD 与 `DropBossChildren` 声明 :620-643）、`src/EtgMultiplayerBossDeath.cs`（`BossShowDeadlineSeconds` :58、`ReplayBossDeathShow` :60、`RetireBossBody` :233，#77 将改：看门狗/分支）、`src/EtgMultiplayerBossAssembly.cs`、`src/EtgMultiplayerTransportPolicy.cs`、`src/EtgMultiplayerEnemyVisuals.cs`。以上行号为 base 52fc407 口径。
+- base 52fc407 复核（#85/#93 合入后）：`BossChildren.cs` 新增高级枪龙分支（`AdvancedDraGunIntroDoer`/`AdvancedDraGunDeathController`），不影响旧王 0xAD 路径与 `DropBossChildren` 语义；`Mod.cs` 新增金化换体静默退休（:2316-2317）。D2 依赖的次序未变：`DropBossChildren` 先（:3790）、`ReplayBossDeathShow` 后（:3807）。
 
 ### ④ 验收映射（N1–N5）
 
