@@ -763,6 +763,14 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
 
     private void Initialize()
     {
+        // #298-a3 attempt-2: skip the foyer intro sequence like every mainline real-play fixture
+        // (RealPlayProbe.cs:165, FourPlayerScenario.cs:147, RealPlayRoomSnapshotFixture.cs:206).
+        // Without it the foyer intro gate keeps MainMenuFoyerController.Initialized false for
+        // ~96-100 s (measured in window gob3d6: A wrote fixture-ready-A.txt at 98.1 s), which
+        // serialises the two-process entry for no product reason - this ticket observes the
+        // boss-room intro, not the foyer intro.
+        Foyer.DoIntroSequence = false;
+        Application.runInBackground = true;
         rootPath = Arg("-etgm-boss-root");
         role = Arg("-etgm-tag");
         if (String.IsNullOrEmpty(rootPath) || (role != "A" && role != "B"))
@@ -1192,6 +1200,17 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         Application.runInBackground = true;
         QualitySettings.vSyncCount = 0;
         Application.targetFrameRate = 60;
+        // #298-a3 attempt-1 fix (native window gob3d6): this coroutine starts from Awake, i.e.
+        // frame 0, when the main menu scene does not exist yet. StartNewRun touches
+        // FindObjectOfType<MainMenuFoyerController>() immediately, so without this wait role B
+        // died with INVALID(foyer:main-menu-missing:...,frame=0) while A was already in the lobby.
+        // Same predicate and >=300s floor as role A's Run().
+        yield return Wait("native main menu", delegate
+        {
+            MainMenuFoyerController menu = UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>();
+            return menu != null && GameManager.HasInstance && !GameManager.Instance.IsLoadingLevel
+                && Convert.ToBoolean(Read(menu, "Initialized"));
+        }, 300f);
         yield return StartNewRun();
         WriteCompanionMarker("companion-ready-B.json", "COMPANION_IN_RUN", "");
         float started = Time.realtimeSinceStartup;
@@ -1678,6 +1697,7 @@ public sealed partial class BossRoomRestoreFixture : BaseUnityPlugin
         // menuFound / hasGameManager / isLoading / initialized / foyerMask / roster / hosting / peers.
         return "menuFound=" + BoolText(menuFound) + ";hasGameManager=" + BoolText(hasGameManager)
             + ";isLoading=" + BoolText(isLoading) + ";initialized=" + BoolText(initialized)
+            + ";doIntroSequence=" + BoolText(Foyer.DoIntroSequence)
             + ";isFoyer=" + BoolText(isFoyer) + ";foyerMask=" + foyerMask + ";roster=" + roster
             + ";hosting=" + hosting + ";peers=" + peers
             + ";currentRoom=" + currentRoom + ";frame=" + Time.frameCount.ToString(CultureInfo.InvariantCulture);

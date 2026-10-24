@@ -366,6 +366,49 @@ function Wait-BossRoleReady {
     throw ('INVALID(role-ready-timeout): case=' + $CaseId + ' role=' + $Role + ' timeoutSeconds=' + $TimeoutSeconds + ' ' +
         (Get-BossRoleState -Process $Process -Tree $Tree -Role $Role -Elapsed $TimeoutSeconds))
 }
+function Wait-BossRoleListening {
+    # #298-a3 attempt-1 fix: B must be launched as soon as A's UDP listener is up, not after A
+    # reaches the foyer lobby (serial entry cost ~103s/case in window gob3d6). The mod prints its
+    # listener state itself: "[diag] tag=A, link=Listening, listen=<port>, hosting=True, ...".
+    # Anchoring on that line is deterministic (no fixed short wait) and mirrors #297-a3
+    # ("A 绑定端口即拉 B"); the rule ">=300s + 5s diagnostics" applies to the wait itself.
+    param($Process, [string]$Tree, [string]$Role, [int]$Port, [string]$CaseId, [int]$TimeoutSeconds, [string]$DiagPath)
+    $started = Get-Date
+    $deadline = $started.AddSeconds($TimeoutSeconds)
+    $nextDiag = $started
+    $logPath = Join-Path $Tree 'BepInEx/LogOutput.log'
+    $pattern = 'link=Listening, listen=' + $Port.ToString([Globalization.CultureInfo]::InvariantCulture) + '([^0-9]|$)'
+    while ((Get-Date) -lt $deadline) {
+        $now = Get-Date
+        $elapsed = [math]::Round(($now - $started).TotalSeconds, 1)
+        $text = Read-SharedText $logPath
+        if ($text -and [regex]::IsMatch($text, $pattern)) {
+            $line = 'LISTENING case=' + $CaseId + ' role=' + $Role + ' port=' + $Port + ' seenSeconds=' + $elapsed + ' ' + (Get-BossRoleState -Process $Process -Tree $Tree -Role $Role -Elapsed $elapsed)
+            Write-Output $line
+            Add-Content -LiteralPath $DiagPath -Value $line -Encoding utf8NoBOM
+            return
+        }
+        if ($Process.HasExited) {
+            throw ('INVALID(role-listening): case=' + $CaseId + ' role=' + $Role + ' process exited before its UDP listener was up ' +
+                (Get-BossRoleState -Process $Process -Tree $Tree -Role $Role -Elapsed $elapsed))
+        }
+        $errorPath = Join-Path $Tree 'fixture-error.txt'
+        if (Test-Path -LiteralPath $errorPath) {
+            $errorText = (Get-Content -LiteralPath $errorPath -Raw).Trim()
+            throw ('INVALID(role-listening:' + $Role + '): case=' + $CaseId + ' ' + $errorText + ' ' +
+                (Get-BossRoleState -Process $Process -Tree $Tree -Role $Role -Elapsed $elapsed))
+        }
+        if ($now -ge $nextDiag) {
+            $nextDiag = $now.AddSeconds(5)
+            $line = 'WAIT case=' + $CaseId + ' phase=role-listening role=' + $Role + ' port=' + $Port + ' ' + (Get-BossRoleState -Process $Process -Tree $Tree -Role $Role -Elapsed $elapsed)
+            Write-Output $line
+            Add-Content -LiteralPath $DiagPath -Value $line -Encoding utf8NoBOM
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    throw ('INVALID(role-listening-timeout): case=' + $CaseId + ' role=' + $Role + ' port=' + $Port + ' timeoutSeconds=' + $TimeoutSeconds + ' ' +
+        (Get-BossRoleState -Process $Process -Tree $Tree -Role $Role -Elapsed $TimeoutSeconds))
+}
 function Wait-BossDualCase {
     param($Primary, [string]$PrimaryTree, $Companion, [string]$CompanionTree, [string]$CaseId, [int]$RunTimeout, [string]$DiagPath)
     $started = Get-Date
@@ -1145,7 +1188,7 @@ $launchPlan = [ordered]@{
         shape = 'A: -etgm-autohost -etgm-listen <port>; B: -etgm-listen <port+1> -etgm-connect 127.0.0.1:<port>'
         basePort = $BasePort
         perCasePorts = @($argvByCase | ForEach-Object { $_.sessionPort })
-        readyHandshake = 'A writes fixture-ready-A.txt once its foyer player exists; the runner launches B only after that marker (wait bounded by -TimeoutSeconds >= 300 with 5s diagnostics)'
+        readyHandshake = 'role A starts with -etgm-autohost -etgm-listen <port>; the runner launches B as soon as A reports its UDP listener (mod log "link=Listening, listen=<port>", wait bounded by -TimeoutSeconds >= 300 with 5s diagnostics, never a fixed short wait). A later writes fixture-ready-A.txt once its foyer player exists; that marker stays evidence, not a launch gate (#298-a3 attempt-2). Both roles then wait for lobbyFoyerMask == lobbyMembers == 0b11 before the host seeds and both warp to the party door.'
         note = 'B is a session peer only; the v1 receipt contract stays roleA=A / roleB=null and uncovered keeps B_SIDE_NOT_OBSERVED'
     }
     candidateManifest = $CandidateManifest
@@ -1278,6 +1321,7 @@ try {
         $suiteId = $runId + '-' + $launchCase
         $treeA = Join-Path $run 'A'
         $treeB = Join-Path $run 'B'
+        $deployInfo = @{}
         foreach ($roleName in @('A','B')) {
             $roleTree = Join-Path $run $roleName
             $null = Assert-BossRestorePath $roleTree $build
@@ -1292,8 +1336,20 @@ try {
                 role=$roleName; peerRole=$(if ($roleName -ceq 'A') { 'B' } else { 'A' }); sessionPort=$sessionPort
                 candidateSha256=$candidateSha; deployedSha256=$deployedSha
             })
+            # Lead rule 2026-10-24 (#298-a3): record the deployed copies before cleanup deletes the
+            # per-role BepInEx trees, so the loaded fixture/candidate identity stays recomputable.
+            $deployedFixture = Join-Path $roleTree ('BepInEx/plugins/' + (Split-Path -Leaf $fixtureDll))
+            $deployedCandidate = Join-Path $roleTree 'BepInEx/plugins/EtgMultiplayerMod.dll'
+            $deployInfo[$roleName] = [ordered]@{
+                fixtureDll = $deployedFixture
+                fixtureSha256 = (Get-BossRestoreHash $deployedFixture)
+                fixtureBytes = [int64](Get-Item -LiteralPath $deployedFixture).Length
+                candidateDll = $deployedCandidate
+                candidateSha256 = (Get-BossRestoreHash $deployedCandidate)
+                candidateBytes = [int64](Get-Item -LiteralPath $deployedCandidate).Length
+            }
         }
-        # Role A first: autohost + listen. B is launched only after A's foyer-lobby ready marker.
+        # Role A first: autohost + listen. B is launched as soon as A's UDP listener is up (below).
         $argumentsA = New-BossLaunchArguments -Tree $treeA -Root $run -CaseId $launchCase -RepeatCount $Repeats -RunSeed $Seed -View $CameraView -RunTimeout $TimeoutSeconds -SuiteId $suiteId -LogPath (Join-Path $treeA 'player.log') -SanityId '' -Role 'A' -SessionPort $sessionPort
         $processA = Start-Process -FilePath $exe -WorkingDirectory $treeA -ArgumentList $argumentsA -WindowStyle Hidden -PassThru
         $owners.Add([pscustomobject]@{role=('A-' + $launchCase); caseId=$launchCase; process=$processA; pid=$processA.Id; start=$processA.StartTime; runtime=$treeA; executable=$exe})
@@ -1302,14 +1358,17 @@ try {
             caseId=$launchCase; role='A'; nativeWindowId=$NativeWindowId; pid=$processA.Id; started=$processA.StartTime.ToString('o')
             executable=$exe; workingDirectory=$treeA; arguments=$argumentsA; suiteRunId=$suiteId; sessionPort=$sessionPort
             candidateSha256=$candidateSha; fixtureSha256=$script:fixtureSha; dtoSha256=$dtoSha
+            deployed=$deployInfo['A']
         })
         $chainA = Wait-BossLaunchChain -Tree $treeA -Seconds 30
         Write-BossRestoreJson (Join-Path $run ('launch-chain-' + $launchCase + '-A.json')) $chainA
         if ($chainA.status -ne 'LAUNCH_CHAIN_OK') {
             throw ('INVALID(launch-chain): case=' + $launchCase + ' role=A log=' + $chainA.log + ';logBytes=' + $chainA.logBytes + ';chainloaderStarted=' + $chainA.chainloaderStarted + ';fixtureLoadingSeen=' + $chainA.fixtureLoadingSeen + ';logExists=' + $chainA.logExists + ';lastSignal=' + $chainA.lastSignal + ';tail=' + (($chainA.logTail | Select-Object -Last 3) -join ' | '))
         }
-        Wait-BossRoleReady -Process $processA -Tree $treeA -Role 'A' -MarkerName 'fixture-ready-A.txt' -CaseId $launchCase -TimeoutSeconds $TimeoutSeconds -DiagPath $diagPath
-        # "先等 A 就绪再起 B" (#297-a2-2/#298-a3): B joins a live host lobby, never the other way round.
+        # #298-a3 attempt-1 fix: anchor B on A's UDP listener ("A 绑定端口即拉 B", #297-a3 shape).
+        # Waiting for A's foyer-lobby marker made the two ~100s main-menu boots serial (~103s/case).
+        # A still writes fixture-ready-A.txt later; it stays evidence, not a launch gate.
+        Wait-BossRoleListening -Process $processA -Tree $treeA -Role 'A' -Port $sessionPort -CaseId $launchCase -TimeoutSeconds $TimeoutSeconds -DiagPath $diagPath
         $argumentsB = New-BossLaunchArguments -Tree $treeB -Root $run -CaseId $launchCase -RepeatCount $Repeats -RunSeed $Seed -View $CameraView -RunTimeout $TimeoutSeconds -SuiteId ($suiteId + '-B') -LogPath (Join-Path $treeB 'player.log') -SanityId '' -Role 'B' -SessionPort $sessionPort
         $processB = Start-Process -FilePath $exe -WorkingDirectory $treeB -ArgumentList $argumentsB -WindowStyle Hidden -PassThru
         $owners.Add([pscustomobject]@{role=('B-' + $launchCase); caseId=$launchCase; process=$processB; pid=$processB.Id; start=$processB.StartTime; runtime=$treeB; executable=$exe})
@@ -1317,6 +1376,7 @@ try {
             caseId=$launchCase; role='B'; nativeWindowId=$NativeWindowId; pid=$processB.Id; started=$processB.StartTime.ToString('o')
             executable=$exe; workingDirectory=$treeB; arguments=$argumentsB; suiteRunId=($suiteId + '-B'); sessionPort=$sessionPort
             candidateSha256=$candidateSha; fixtureSha256=$script:fixtureSha; dtoSha256=$dtoSha
+            deployed=$deployInfo['B']
         })
         $chainB = Wait-BossLaunchChain -Tree $treeB -Seconds 30
         Write-BossRestoreJson (Join-Path $run ('launch-chain-' + $launchCase + '-B.json')) $chainB

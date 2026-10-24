@@ -93,3 +93,10 @@
 - a2 attempt-2 补充事实：`build/lane-297-a2/attempt2-20261024-0520/` 的 `launch-chain-A.json` 为 `LAUNCH_CHAIN_OK`（候选与夹具都真加载），但 `suite-result.json`（sha256 `B31BAB63…B770B`）为 `INVALID(foyer:main-menu)`、cases=0、`roleB=""`；`player.log:344` `Doing startup foyer checks!`、`:348` `Attempting to generate flow: Foyer Flow`，90 s 内主菜单 `Initialized` 一直是 false；旧 runner 只在 A 写 lobby ready 之后才起 B ⇒ A 到不了 lobby 时 B 永不启动。
 - 收据：3 判据（intro-restored / decorations-restored / rewind-diff）逐条独立落 `criteria-<role>.json`；列表产物托管 writer + 写读计数（对齐本清单「native 收据强制自检」第 1–4 条）。
 - 实现与窗口命令：`docs/current/issue297-a3-two-process-20261024.md`；双进程实机结果见该文档 §9（含日志 sha）。若双进程仍 0 数据，该节记录「双进程也失败」本身，不再由后续 lane 重复尝试。
+
+#### #298 lane a3 的双进程实测（2026-10-24；与 #297 同形，两条独立 lane 的口径）
+
+- attempt-1（gob3d6，双进程首跑，0 产品数据）：A（autohost+listen）在主菜单 `Initialized` 后 98.1s 写出 `fixture-ready-A.txt`（`isFoyer=true;hosting=true;roster=1;foyerMask=0`），B（connect）加载链 OK @4.1s；但 B 的 companion 协程从 Awake 同帧直接进开局流程、**没有先等主菜单** ⇒ frame 0 `INVALID(foyer:main-menu-missing)`（lane 侧 bug）。教训：`MainMenuFoyerController` 在 frame 0 不存在，任何角色（含 companion）都必须先等 `Initialized` 再 `NewGameInternal`。
+- attempt-1 的另一条成本读数：把 B 的启动锚点放在 **A 的 foyer lobby marker** 会把两个 ~100s 主菜单启动串行化（+103s/case）；锚点必须放在 **A 的 UDP listener**（mod 自报 `[diag] link=Listening, listen=<port>`），与 #297 的 `listening=true` 锚同义。
+- attempt-1 回答「主菜单为什么 ~96–100s」：不是 `wait native main menu` 判据太严，而是夹具没关 foyer intro。主线 real-play 夹具都设 `Foyer.DoIntroSequence=false`（`RealPlayProbe.cs:165`、`FourPlayerScenario.cs:147`、`RealPlayRoomSnapshotFixture.cs:206`）；不设则 foyer intro 门让 `Initialized` 保持 false ~96–100s。#298-a3 的 attempt-2 已按同款补上，并把 `doIntroSequence=` 写进诊断行。
+- 收尾纪律（Lead 规则）：per-role BepInEx 树会被 cleanup 删掉，`run-result.json` 的 `launches[]` 必须在清理前记录已部署 `plugins/*.dll` 的 path/sha256/bytes，否则事后无法复算加载副本身份。

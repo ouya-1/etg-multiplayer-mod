@@ -76,6 +76,19 @@ v1 契约不变：A 的收据 `roleA="A"`、`roleB=null`，`uncovered` 仍含 `B
 
 证据目录：`build/lane-298-a3/compile-final-20261024-0805/compile-result.json`、`build/lane-298-a3/offline/{ast-check.ps1,sanity-dryrun.json,launch-dryrun.json}`、`build/lane-298-a3/catalog-check-20261024-0752/offline-controls.json`、`build/lane-298-a3/selftest-controls-20261024-074531/`。
 
+### 4.1 C3 增量门（attempt-1 修复后，全部离线；2026-10-24 08:08）
+
+| 门 | 命令 / 产物 | 结果 |
+|---|---|---|
+| PS7 AST | `ast-check.ps1 -Runner tests/run_boss_restore_fixture.ps1` | `PS_AST_ERRORS=0`（12,099 tokens） |
+| compile-only | `-CompileOnly -OutputDirectory build/lane-298-a3/compile-c3b` | `COMPILE-DONE exit=0 psParseErrors=0`；fixture DLL `8B93D72C67C1887ACB811996697BD728AF3F8A7013A126EF879D861C2B7CE493`、83,456 B；源码 fixture `8FBD7A7B…`、runner `201A7EB2…`、observe 仍 `FDAA84F7…`（未改）；0 error |
+| sanity DryRun | `-SanityLaunch -SanityRunId sanity-298-a3-gob3e1 … -DryRun` | `SANITY_DRY_RUN_NOT_LAUNCHED`、`outputDirectoryExists=false`、`candidate.source=manifest` |
+| smoke DryRun | `-LaunchGame -DryRun … -Case intro-off -Repeats 3 -BasePort 19441 -NativeWindowId 298-a3-gob3e1` | `DRY_RUN_NOT_LAUNCHED`、`mode=dual-process`、`repeats=3`、`perCasePorts=[19441]`、三旗 true、`etgProcesses=0` |
+| full DryRun | `-LaunchGame -DryRun … -Case all -Repeats 3 -BasePort 19441 -NativeWindowId 298-a3-gob3e2` | `DRY_RUN_NOT_LAUNCHED`、`cases=[intro-off,intro-on,intro-mid]`、`perCasePorts=[19441,19443,19445]`、`repeats=3`、三旗 true、`etgProcesses=0` |
+
+- 说明：Lead 原提议 smoke 用 `-Repeats 1`，但 runner 的 `-Repeats` 有 `minRepeats=3` 契约守卫（`INVALID(fixture:repeats)` 同源），降参数等于自行放宽产品契约 ⇒ smoke 改为 **单 case × Repeats 3**（入口判据不变，仍远短于 3 case 全量）。
+- `launches[].deployed`（清理前留证）只在真实运行时写入；DryRun 不建树、不出该字段，属预期。
+
 ## 5. sanity 窗计划（GO gob3d5，≤120s，只 A 端）
 
 ```powershell
@@ -88,19 +101,33 @@ pwsh.exe -NoProfile -File "<wt>/tests/run_boss_restore_fixture.ps1" `
 - 四判据：launch-chain（树内 `Chainloader started` + `Loading [Boss Room Restore Fixture`）、bepinex-root（树内日志 + marker 的 BepInEx root + 游戏目录日志 sha 不变）、fixture-ready（marker pid/suiteRunId/role=A）、graceful-exit（自退 exit=0，无 Kill）。
 - 超时只 `CloseMainWindow()`，不 Kill；`productAcceptance=false`。
 
-## 6. 产品窗计划（GO gob3d6，一次窗口）
+## 6. 产品窗计划（两段窗：gob3e1 smoke → gob3e2 全量）
 
 ```powershell
+# 第一段 smoke（唯一目标：B 能进 foyer / roster=0b11 / 门 RequestLobbyStart / A、B 都 !IsFoyer）
+pwsh.exe -NoProfile -File "<wt>/tests/run_boss_restore_fixture.ps1" `
+  -LaunchGame -UserAuthorizedLive -SaveProtectionWaived `
+  -CandidateManifest "<main checkout>/local/issue4-20261024-051812063-3b802902/result.json" `
+  -Case intro-off -Repeats 3 -CameraView room -Seed 17317 -TimeoutSeconds 1200 -BasePort 19441 `
+  -NativeWindowId 298-a3-gob3e1 `
+  -OutputDirectory "<wt>/build/lane-298-a3/window-298-a3-gob3e1"
+
+# 第二段 全量（只在 smoke 通过后跑）
 pwsh.exe -NoProfile -File "<wt>/tests/run_boss_restore_fixture.ps1" `
   -LaunchGame -UserAuthorizedLive -SaveProtectionWaived `
   -CandidateManifest "<main checkout>/local/issue4-20261024-051812063-3b802902/result.json" `
   -Case all -Repeats 3 -CameraView room -Seed 17317 -TimeoutSeconds 1200 -BasePort 19441 `
-  -NativeWindowId 298-a3-gob3d6 `
-  -OutputDirectory "<wt>/build/lane-298-a3/window-298-a3-gob3d6"
+  -NativeWindowId 298-a3-gob3e2 `
+  -OutputDirectory "<wt>/build/lane-298-a3/window-298-a3-gob3e2"
 ```
 
 - out 必须是全新目录（launcher 锁：已存在/第二实例 ⇒ `NO-GO(out-locked)`，启动前退出）。
-- **repeats 折算**：票面契约 `minRepeats=3` 不变（Intro N=3/path、装饰 N=1/path、9 份 cycle 收据 + 3 份 suite part）。编排从"每 case 1 次启动"变成"每 case A+B 2 次启动"⇒ 3 case = **6 个进程**；预计墙钟 **8–12 min**（a2 单进程估计 5–7 min 的两倍量级），单 case 上限 1200s（下限 300）。sanity 不计入产品窗。
+- **两段窗（Lead 裁决 2026-10-24）**：attempt-1（gob3d6）因 lane 编排 bug 0 数据（见 §10.1）后，重试拆两段：
+  1. **gob3e1 smoke**：单 case `intro-off` × `-Repeats 3`（`-Repeats` 有 `minRepeats=3` 守卫，不降契约；见 §4.1），唯一目标 "B 进 foyer / roster=0b11 / RequestLobbyStart / A、B 都 !IsFoyer"（入口：A/B 并行启动，预计 40–70s 到 lobby）；
+  2. **gob3e2 全量**：`-Case all -Repeats 3`，只在 smoke 通过后跑（预计 7–10 min）。
+- **attempt-2 的入口提速（已进 C3）**：夹具设 `Foyer.DoIntroSequence=false`（与 `RealPlayProbe.cs:165`、`FourPlayerScenario.cs:147`、`RealPlayRoomSnapshotFixture.cs:206` 同款）＋B 锚在 A 的 UDP listener 上并行启动；gob3d6 实测的 ~96–100s 主菜单等待来自 foyer intro 门，不是判据太严。
+- **repeats 折算**：票面契约 `minRepeats=3` 不变（Intro N=3/path、装饰 N=1/path、9 份 cycle 收据 + 3 份 suite part）。编排从"每 case 1 次启动"变成"每 case A+B 2 次启动"⇒ 全量 3 case = **6 个进程**。attempt-2 起改为 **A 的 UDP listener 就绪即拉 B**（不再等 A 到 foyer lobby）：A/B 的 ~100s 主菜单启动并行，单 case 入口从 attempt-1 实测的 ~205s（A 98s + B 107s 串行）降到预计 ~110–130s；全量墙钟预计 **7–10 min**，单 case 上限 1200s（下限 300）。sanity 不计入产品窗。
+- **部署身份留证**（Lead 规则）：`run-result.json` 的 `launches[]` 每角色记录已部署 `plugins/…dll` 的 path/sha256/bytes（清理前写入），避免清掉 per-role BepInEx 树后无法复算。
 - 存档：开窗前全量快照 + `Copy-ProbeFullSaveBackup` 到 `<out>/formal-save-backup`（逐文件 sha/长度），窗后 `Get-ProbeSaveAudit -ExcludeRelative Analytics` **只比对不还原**；`run-result.json.save` 记录结论与 changed/added/missing。
 - 收口：A 的 `done.txt` 必须 `SNAPSHOT_OBSERVED`、`suite-result.json` 存在且拷到 `<out>/suites/<case>.json`；analyzer `--root <out>` exit 0 才算 `OBSERVED_REVIEW_REQUIRED`。
 
@@ -124,4 +151,16 @@ pwsh.exe -NoProfile -File "<wt>/tests/run_boss_restore_fixture.ps1" `
 
 ## 10. native 结果
 
-- sanity（gob3d5）与产品窗（gob3d6）结果、分类与清理回执：**待窗后补于本文件 §10（C3 提交）**。
+### 10.1 attempt-1 产品窗 gob3d6（2026-10-24 07:58–07:59，FAILED(lane-bug)，0 产品数据）
+
+- out：`etgm-298-a3/build/lane-298-a3/window-298-a3-gob3d6`（run-result/failure/两角色 launch-chain/wait-diagnostics/logs/A、B 树）。
+- 结果：runner `status=FIXTURE_ERROR`，`error=INVALID(companion): case=intro-off role=B INVALID(foyer:main-menu-missing:…,frame=0)`；`cleanup=CLEANED`、`save.conclusion=FORMAL_SAVE_UNCHANGED`；0 cycle、0 suite part。
+- 时序（一手）：A 链 OK @3.68s → A 主菜单 `initialized` ~96s → **A 写 `fixture-ready-A.txt` @98.1s**（`4ddee50b…-intro-off|24412|A|lobby|lobby|19646`，此刻 `isFoyer=true;hosting=true;roster=1;foyerMask=0`，随后 heartbeat `foyerMask=1;currentRoom=Gungeon_Foyer`）→ runner 起 B → B 链 OK @4.1s → B 在 frame 0 抛 `main-menu-missing`。
+- 根因①（我方 C2 缺陷）：`CompanionRun()` 直接从 Awake 同帧进入 `StartNewRun()`，而后者第一步就 `FindObjectOfType<MainMenuFoyerController>()`；frame 0 主菜单场景未建 ⇒ B 必死。A 的 `Run()` 先等主菜单，故 A 端与 sanity 证据不受影响。
+- 根因②（编排串行）：B 的启动锚点用了 A 的 **foyer lobby marker**，把两个 ~100s 的主菜单启动串行化（每 case 多 ~103s）。
+- 根因③（入口慢的真因，回答 Lead 的 103s 疑问）：夹具**没有**像主线所有 real-play 夹具那样关掉 foyer intro（`RealPlayProbe.cs:165`、`FourPlayerScenario.cs:147`、`RealPlayRoomSnapshotFixture.cs:206` 都设 `Foyer.DoIntroSequence=false`）。不关它，foyer intro 门会让 `MainMenuFoyerController.Initialized` 一直 false ~96–100s——不是 `Wait("native main menu")` 判据太严，而是开场序列本身在跑。
+- 修复（C3）：①`CompanionRun()` 顶部加与 A 完全相同的 main-menu Wait（300s 地板 + 5s 诊断，`hasGameManager=true/initialized=false/frame=0` 时继续轮询）；②runner 改为 **A 的 UDP listener 就绪即拉 B**——轮询 A 树 `BepInEx/LogOutput.log` 的 `link=Listening, listen=<port>`（mod 自报，非固定短等待；上限 `-TimeoutSeconds`、每 5s 诊断）；③`launches[]` 记录每角色已部署 dll 的 path/sha256/bytes（清理前写入）；④夹具 `Initialize()` 首行 `Foyer.DoIntroSequence=false`，并把 `doIntroSequence=` 加进 `DiagnosticsLine()` 以便窗内直接看到是否生效（本票观测对象是 Boss 房 intro，不是 foyer intro）。
+- C3 离线门：见 §4.1（AST 0 错、compile exit 0 / fixture DLL `8B93D72C…`、sanity/smoke/full 三份 DryRun 全绿；smoke 因 `minRepeats=3` 守卫用单 case × Repeats 3）。
+- 裁决：Lead 按「夹具类原生失败不消耗产品重试预算」给重试窗 gob3e1 smoke → gob3e2 全量；gob3d6 作废不复用。
+- 未受影响：sanity gob3d5 `SANITY_PASS`（A 单条路径未改）；候选路径收窄例外在 gob3d6 中把主检出 retained DLL 正常冻结进 `inputs/`（`candidate.sha256` 4B41B945…）。
+
