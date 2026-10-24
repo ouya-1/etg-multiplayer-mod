@@ -272,11 +272,32 @@ public sealed partial class RealPlayProbe
         ratStage = "dialogue";
         if (role != "A")
         {
-            float until = Time.realtimeSinceStartup + 8f;
+            float until = Time.realtimeSinceStartup + 2f;
             while (Time.realtimeSinceStartup < until) yield return null;
+            // Fixture positive control for the client textbox instrument (synthetic, not product traffic):
+            // proves TextBoxManager.ExtantTextBoxCount is observable on this peer before "client textboxMax=0"
+            // is recorded as product-gap evidence. It is excluded from ratClientTextboxMax.
+            if (ratPlayer != null)
+            {
+                ratClientTextboxPositiveControlArmed = true;
+                try
+                {
+                    TextBoxManager.ShowTextBox(ratPlayer.transform.position + new Vector3(0f, 2f, 0f),
+                        ratPlayer.transform, 1.5f, "ETGM-RAT-CLIENT-TEXTBOX-CONTROL", "", true);
+                    float controlUntil = Time.realtimeSinceStartup + 1f;
+                    while (Time.realtimeSinceStartup < controlUntil) yield return null;
+                }
+                catch (Exception error) { Log("RAT client textbox positive control failed: " + error.Message); }
+                try { TextBoxManager.ClearTextBox(ratPlayer.transform); } catch (Exception) { }
+                ratClientTextboxPositiveControlArmed = false;
+            }
+            float rest = Time.realtimeSinceStartup + 6f;
+            while (Time.realtimeSinceStartup < rest) yield return null;
             RatCheck("harness", "dialogue", ratClientTextBoxSamples > 0,
                 "client sampled the dialogue window", "samples=" + ratClientTextBoxSamples
-                + " maxTextBoxes=" + ratClientTextboxMax);
+                + " maxTextBoxes=" + ratClientTextboxMax
+                + " controlSeen=" + ratClientTextboxPositiveControlSeen
+                + " controlMax=" + ratClientTextboxPositiveControlMax);
             yield break;
         }
         if (ratGeneric == null || ratIntro == null)
@@ -286,6 +307,10 @@ public sealed partial class RealPlayProbe
         }
         ratIntroTriggered = true;
         ratIntroBeginFrame = Time.frameCount;
+        RatDiagnoseIntroStrings();
+        Log("RAT text-source language=" + ratTextSourceLanguage + " key=" + ratTextSourceKey
+            + " resolved=" + ratTextSourceResolved + " empty=" + ratTextSourceResolvedEmpty
+            + " allCandidatesEmpty=" + ratTextSourceAllCandidatesEmpty);
         try { ratGeneric.TriggerSequence(ratPlayer); }
         catch (Exception error)
         {
@@ -296,6 +321,7 @@ public sealed partial class RealPlayProbe
         float deadline = Time.realtimeSinceStartup + RatIntroTimeoutSeconds;
         int advanceRequests = 0;
         int lastRequestFrame = -100;
+        int boxFirstFrame = -1;
         bool finished = false;
         while (Time.realtimeSinceStartup < deadline)
         {
@@ -308,7 +334,16 @@ public sealed partial class RealPlayProbe
             // ratTextBoxCount is reset to 0 by RatSampleTextboxes when no box is visible, so it means
             // "a box is on screen now" and does not depend on which child transform the intro doer uses.
             bool boxNow = ratTextBoxCount > 0;
-            if (boxNow && Time.frameCount - lastRequestFrame > 12)
+            if (!boxNow) boxFirstFrame = -1;
+            else if (boxFirstFrame < 0) boxFirstFrame = Time.frameCount;
+            // w1 pressed on the first box frame. The native intro calls ShowTextBox(instant:false), and that
+            // path leaves the mesh empty until the reveal coroutine runs after the 0.06 s scale-up
+            // (decompiled/TextBoxManager.cs:606-615 and :366-412). Pressing that early cleared the box before
+            // the text existed, which is why w1 recorded "text=-". Wait for a sampled non-empty text, with a
+            // bounded 90-frame grace so an actually-empty line can still be advanced.
+            bool textReadable = !String.Equals(ratTextBoxLastSampleText, "-", StringComparison.Ordinal);
+            bool graceExpired = boxNow && boxFirstFrame >= 0 && Time.frameCount - boxFirstFrame > 90;
+            if (boxNow && (textReadable || graceExpired) && Time.frameCount - lastRequestFrame > 12)
             {
                 RatRequestAdvance();
                 advanceRequests++;
@@ -321,6 +356,22 @@ public sealed partial class RealPlayProbe
         ratAdvancePresses = ratAdvanceCommits;
         ratIntroCompleted = finished;
         ratIntroEndFrame = Time.frameCount;
+        // Capture the intro's own truth before the fixture's positive control touches the same bookkeeping.
+        string introTextBoxText = ratTextBoxText;
+        bool introTextBoxSeen = ratTextBoxSeen;
+        bool introTextBoxParentIsRat = ratTextBoxParentIsRat;
+        int introTextBoxCount = ratTextBoxCount;
+        bool introMatchedCandidate = ratTextMatchedCandidate;
+        int introTextBoxFrames = ratTextBoxFrames;
+        RatRunTextboxPositiveControl();
+        Log("RAT textbox positive control text=" + ratTextboxPositiveControlText
+            + " ok=" + ratTextboxPositiveControl + " introText=" + introTextBoxText);
+        ratTextBoxText = introTextBoxText;
+        ratTextBoxSeen = introTextBoxSeen;
+        ratTextBoxParentIsRat = introTextBoxParentIsRat;
+        ratTextBoxCount = introTextBoxCount;
+        ratTextMatchedCandidate = introMatchedCandidate;
+        ratTextBoxFrames = introTextBoxFrames;
         ratMouthObservable = false;
         for (int i = 0; i < ratMouthClips.Count; i++)
         {
@@ -332,9 +383,26 @@ public sealed partial class RealPlayProbe
         RatCheck("objectExists", "dialogue", ratSpawned && ratIntro != null && ratGeneric != null && ratDeath != null,
             "the original rat prefab carries controller/intro/generic/death",
             "entry=" + ratEntryName + " prefab=" + ratPrefabName + " spawned=" + ratSpawned);
-        RatCheck("screenVisible", "dialogue", ratTextBoxSeen && ratTextBoxParentIsRat && ratTextBoxText != "-",
-            "the native intro showed a text box on the rat (speech text observable)",
-            "seen=" + ratTextBoxSeen + " parentIsRat=" + ratTextBoxParentIsRat + " text=" + ratTextBoxText);
+        if (introTextBoxText != "-")
+        {
+            RatCheck("screenVisible", "dialogue", introTextBoxSeen && introTextBoxParentIsRat,
+                "the native intro showed a text box on the rat (speech text observable)",
+                "seen=" + introTextBoxSeen + " parentIsRat=" + introTextBoxParentIsRat
+                + " text=" + introTextBoxText + " sourceLang=" + ratTextSourceLanguage);
+        }
+        else
+        {
+            // FI-015: an empty text witness is not turned into FAIL_NATIVE. Publish the whole instrument
+            // picture (source resolution + reader positive control) and let the analyzer classify it
+            // INCOMPLETE unless/until the source is shown to carry text in this environment.
+            RatUnobserved("screenVisible", "dialogue", "textbox-text",
+                "the native intro box was present on the rat but carried no text; seen=" + introTextBoxSeen
+                + " parentIsRat=" + introTextBoxParentIsRat + " sourceLang=" + ratTextSourceLanguage
+                + " expectedKey=" + ratTextSourceKey + " resolvedEmpty=" + ratTextSourceResolvedEmpty
+                + " allCandidatesEmpty=" + ratTextSourceAllCandidatesEmpty
+                + " positiveControl=" + ratTextboxPositiveControl
+                + " controlText=" + ratTextboxPositiveControlText);
+        }
         RatCheck("screenVisible", "dialogue", ratIntroCompleted && ratPhasesSeen.Count >= 1,
             "the native intro finished after the dialogue", "finished=" + ratIntroCompleted
             + " phases=" + ratPhasesSeen.Count + " advanceRequests=" + advanceRequests);
@@ -396,7 +464,6 @@ public sealed partial class RealPlayProbe
             "manual=" + health.ManualDeathHandling + " killCam=" + (health.OverrideKillCamTime.HasValue
                 ? health.OverrideKillCamTime.Value.ToString("0.###", CultureInfo.InvariantCulture) : "null")
             + " track=" + health.TrackDuringDeath);
-        ratPitfallBefore = RatCountOpenPitfallCells();
         string problem;
         if (!RatAttachRoomController(out problem))
         {
@@ -411,6 +478,15 @@ public sealed partial class RealPlayProbe
             catch (Exception) { }
             return wired != null;
         }, 8f);
+        yield return null;
+        // w1 sampled the 4x4 baseline *before* the fixture controller's LateStart() ran; LateStart calls
+        // EnablePitfalls(false), which sets fallingPrevented=true on the authored cells
+        // (decompiled/ResourcefulRatBossRoomController.cs:40 and :86-97). The baseline therefore read 16 open
+        // and the native EnablePitfalls(true) afterwards could not show a change. Sample the closed baseline
+        // here, after the wiring is up and immediately before the death is dispatched.
+        ratPitfallBefore = RatCountOpenPitfallCells();
+        string killProblem;
+        if (!RatStageKillCam(out killProblem)) Log("RAT kill-cam staging failed: " + killProblem);
         ratDeathFrame = Time.frameCount;
         try
         {
@@ -436,11 +512,14 @@ public sealed partial class RealPlayProbe
         yield return RatObserveWindow(1.5f);
         string sequence = String.Join(">", ratClipSequence.ToArray());
         ratBurrowSequence = sequence;
-        bool hasMove = ratClipSequence.Contains("move");
-        bool hasDodge = ratClipSequence.Contains("dodge");
-        bool hasPitfall = ratClipSequence.Contains("pitfall");
+        // Contract: the product's real clip names are run_left/dodge_left; the check accepts the alias
+        // families (move in {move,run_*,walk_*}, dodge in {dodge,dodge_*,roll_*}) and never renames the fixture.
+        bool hasMove = RatSequenceHasFamily(ratClipSequence, RatMoveClipAliases);
+        bool hasDodge = RatSequenceHasFamily(ratClipSequence, RatDodgeClipAliases);
+        bool hasPitfall = RatSequenceHasFamily(ratClipSequence, RatPitfallClipAliases);
         RatCheck("screenVisible", "burrow", hasMove && hasDodge && hasPitfall,
-            "the native burrow played move>dodge>pitfall", "clipSequence=" + sequence);
+            "the native burrow played move>dodge>pitfall (alias families: " + RatAliasBasis() + ")",
+            "clipSequence=" + sequence + " move=" + hasMove + " dodge=" + hasDodge + " pitfall=" + hasPitfall);
         if (ratPitfallBefore < 0 || ratPitfallAfter < 0)
         {
             // FI-015: the cell scan is the witness. When it is unavailable (-1 sentinel) the value is not
@@ -455,10 +534,23 @@ public sealed partial class RealPlayProbe
                 "the room controller opened the authored 4x4 pitfall cells",
                 "before=" + ratPitfallBefore + " after=" + ratPitfallAfter + " cells=" + ratPitfallCells);
         }
-        RatCheck("screenVisible", "burrow", ratKillCamSeen && ratKillCamCountdownSeen,
-            "BossKillCam accepted the native phase countdown 0.5",
-            "killCamSeen=" + ratKillCamSeen + " countdownMin=" + ratKillCamCountdown
-            + " countdownSeen=" + ratKillCamCountdownSeen);
+        if (ratKillCamSeen)
+        {
+            RatCheck("screenVisible", "burrow", ratKillCamCountdownSeen,
+                "BossKillCam accepted the native phase countdown 0.5",
+                "killCamSeen=" + ratKillCamSeen + " staged=" + ratKillCamStaged
+                + " countdown=" + ratKillCamCountdown + " countdownSeen=" + ratKillCamCountdownSeen);
+        }
+        else
+        {
+            // FI-015: the native call is guarded by Object.FindObjectOfType<BossKillCam>()
+            // (decompiled/ResourcefulRatDeathController.cs:62-66). Without a staged cam the 0.5 countdown
+            // cannot be witnessed in this arena, and that is INCOMPLETE, not FAIL_NATIVE.
+            RatUnobserved("screenVisible", "burrow", "fixture:no-boss-kill-cam",
+                "no BossKillCam object was found in the arena; staged=" + ratKillCamStaged
+                + " problem=" + ratKillCamProblem + " countdownSeen=" + ratKillCamCountdownSeen
+                + " countdown=" + ratKillCamCountdown);
+        }
         RatCheck("peersSync", "burrow", ratActorGoneFrame >= 0,
             "the native death sequence destroyed the rat actor", "goneFrame=" + ratActorGoneFrame);
         RatUnobserved("screenVisible", "burrow", "fixture:grate-animation-not-authored",
@@ -626,6 +718,12 @@ public sealed partial class RealPlayProbe
             "textboxFrames", ratTextBoxFrames, "advancePresses", ratAdvancePresses,
             "mouthClips", ratMouthClips.ToArray(), "mouthObservable", ratMouthObservable,
             "candidateKeys", RatIntroCandidateKeys.Length,
+            "textSourceLanguage", ratTextSourceLanguage, "textSourceKey", ratTextSourceKey,
+            "textSourceResolved", ratTextSourceResolved, "textSourceResolvedEmpty", ratTextSourceResolvedEmpty,
+            "textSourceAllCandidatesEmpty", ratTextSourceAllCandidatesEmpty,
+            "textSourceRows", ratTextSourceRows.ToArray(),
+            "textboxPositiveControl", ratTextboxPositiveControl,
+            "textboxPositiveControlText", ratTextboxPositiveControlText,
             "textboxRows", ratTextboxRows.ToArray(), "rowsDropped", ratTextboxRowsDropped);
         Dictionary<string, object> burrow = ChancebulonObject(
             "preconditions", ratDeathPreconditions, "dispatched", ratDeathDispatched,
@@ -634,7 +732,8 @@ public sealed partial class RealPlayProbe
             "clipRowsDropped", ratClipRowsDropped,
             "pitfallBefore", ratPitfallBefore, "pitfallAfter", ratPitfallAfter, "pitfallCells", ratPitfallCells,
             "killCamSeen", ratKillCamSeen, "killCamCountdown", ratKillCamCountdown,
-            "killCamCountdownSeen", ratKillCamCountdownSeen);
+            "killCamCountdownSeen", ratKillCamCountdownSeen, "killCamStaged", ratKillCamStaged,
+            "killCamProblem", ratKillCamProblem);
         Dictionary<string, object> transition = ChancebulonObject(
             "mechEntry", ratMechEntryName, "mechGuid", ratMechGuid, "mechScanned", ratMechScanned,
             "mechMatches", ratMechMatches, "mechReject", ratMechReject, "mechSpawned", ratMechSpawned,
@@ -656,7 +755,11 @@ public sealed partial class RealPlayProbe
             "mechReplicaId", ratClientMech == null ? -1 : ratClientMech.id,
             "mechFirstClip", ratClientMech == null ? "-" : ratClientMech.firstClip,
             "clientBossIntro", ratClientBossIntroSeen, "bossFrameMax", ratClientBossFrameMax,
-            "cameraZoomMax", ratClientZoomMax, "rows", ratReplicaRows.ToArray());
+            "cameraZoomMax", ratClientZoomMax,
+            "textboxPositiveControlSeen", ratClientTextboxPositiveControlSeen,
+            "textboxPositiveControlMax", ratClientTextboxPositiveControlMax,
+            "replicaInstrumentMoved", ratClientReplicaInstrumentMoved,
+            "rows", ratReplicaRows.ToArray());
         Dictionary<string, object> stageRow = ChancebulonObject("case", caseName, "selected", true,
             "role", role, "dialogue", dialogue, "burrow", burrow, "transition", transition, "client", client);
         ratStages.Add(stageRow);
@@ -786,13 +889,22 @@ public sealed partial class RealPlayProbe
                 "textboxSeen", ratTextBoxSeen, "textboxParentIsRat", ratTextBoxParentIsRat,
                 "textboxText", ratTextBoxText, "textMatchedCandidate", ratTextMatchedCandidate,
                 "advancePresses", ratAdvancePresses, "mouthClips", ratMouthClips.ToArray(),
-                "mouthObservable", ratMouthObservable, "rows", ratTextboxRows.ToArray(),
-                "rowsDropped", ratTextboxRowsDropped);
+                "mouthObservable", ratMouthObservable,
+                "textSourceLanguage", ratTextSourceLanguage, "textSourceKey", ratTextSourceKey,
+                "textSourceResolved", ratTextSourceResolved,
+                "textSourceResolvedEmpty", ratTextSourceResolvedEmpty,
+                "textSourceAllCandidatesEmpty", ratTextSourceAllCandidatesEmpty,
+                "textSourceRows", ratTextSourceRows.ToArray(),
+                "textboxPositiveControl", ratTextboxPositiveControl,
+                "textboxPositiveControlText", ratTextboxPositiveControlText,
+                "rows", ratTextboxRows.ToArray(), "rowsDropped", ratTextboxRowsDropped);
             Dictionary<string, object> burrow = ChancebulonObject(
                 "preconditions", ratDeathPreconditions, "deathFrame", ratDeathFrame,
                 "actorGoneFrame", ratActorGoneFrame, "clipSequence", ratBurrowSequence,
                 "pitfallBefore", ratPitfallBefore, "pitfallAfter", ratPitfallAfter,
                 "pitfallCells", ratPitfallCells, "killCamCountdown", ratKillCamCountdown,
+                "killCamSeen", ratKillCamSeen, "killCamCountdownSeen", ratKillCamCountdownSeen,
+                "killCamStaged", ratKillCamStaged, "killCamProblem", ratKillCamProblem,
                 "clipRows", ratClipRows.ToArray(), "rowsDropped", ratClipRowsDropped);
             Dictionary<string, object> transition = ChancebulonObject(
                 "wiring", ratMechWiring, "wiringSameRoom", ratMechWiringTargetSameRoom,
@@ -808,7 +920,10 @@ public sealed partial class RealPlayProbe
                 "ratGoneFrame", ratClientRat == null ? -1 : ratClientRat.goneFrame,
                 "ratLastClip", ratClientRat == null ? "-" : ratClientRat.lastClip,
                 "mechId", ratClientMech == null ? -1 : ratClientMech.id,
-                "textboxMax", ratClientTextboxMax, "textboxSamples", ratClientTextBoxSamples);
+                "textboxMax", ratClientTextboxMax, "textboxSamples", ratClientTextBoxSamples,
+                "textboxPositiveControlSeen", ratClientTextboxPositiveControlSeen,
+                "textboxPositiveControlMax", ratClientTextboxPositiveControlMax,
+                "replicaInstrumentMoved", ratClientReplicaInstrumentMoved);
             Dictionary<string, object> performance = ChancebulonObject("axis", Arg("-etgm-projectile-observation"),
                 "frames", ratPerfFrames, "p50", ratPerfP50, "p95", ratPerfP95, "p99", ratPerfP99,
                 "max", ratPerfMax, "over50", ratPerfOver50, "over100", ratPerfOver100,

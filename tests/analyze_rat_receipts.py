@@ -25,6 +25,12 @@ Empty-witness rule (FI-015): a witness that is absent on the authoritative end t
 sample, an unavailable pitfall-cell scan, a missing receipt, a selected case with no checks) is
 recorded as UNOBSERVED/INCOMPLETE and turns the window INVALID; it is never FAIL_NATIVE.
 
+Clip-name contract (sisyphus ruling for #94): the native death coroutine asks the animator for the
+legacy names "move" and "dodge" (decompiled/ResourcefulRatDeathController.cs:37/:51/:59), but this
+build's animator resolves them to "run_left" and "dodge_left". The analyzer therefore matches clip
+families -- move in {move, run_*, walk_*}, dodge in {dodge, dodge_*, roll_*} -- and never renames the
+fixture's recorded clips. The same table is published in every report under "rules".
+
 Exit codes: 0 PASS, 1 FAIL_NATIVE, 2 INVALID (missing/malformed receipts/contract/unobserved).
 """
 import argparse
@@ -34,6 +40,14 @@ import sys
 
 CASES = ["dialogue", "burrow", "mech-transition"]
 ROLES = ["A", "B"]
+# Alias families, not renames: the product keeps its real clip names (run_left/dodge_left).
+CLIP_ALIASES = {
+    "move": ["move", "run_", "walk_"],
+    "dodge": ["dodge", "dodge_", "roll_"],
+    "pitfall": ["pitfall"],
+}
+CLIP_ALIAS_BASIS = ("move in {move,run_*,walk_*}; dodge in {dodge,dodge_*,roll_*}; pitfall in {pitfall}"
+                    " (decompiled/ResourcefulRatDeathController.cs:37/:51/:59 asks move/dodge/pitfall)")
 PASS_STATUS = "NATIVE_OBSERVED_REVIEW_REQUIRED"
 SKIPPED = "SKIPPED(not-selected)"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -50,6 +64,15 @@ def resolve_role_dir(run_dir, role):
     if os.path.isdir(direct):
         return direct
     return os.path.join(run_dir, "native", role)
+
+
+def clip_matches(clip, family):
+    for alias in CLIP_ALIASES[family]:
+        if clip == alias:
+            return True
+        if alias.endswith("_") and clip.startswith(alias):
+            return True
+    return False
 
 
 def selected_cases(summary):
@@ -118,14 +141,32 @@ def check_authority(summary, case_receipts, selected, failures, problems):
         check_checks(receipt, failures, problems, "A " + case)
 
 
-def check_dialogue(summary, failures):
+def check_dialogue(summary, failures, problems):
     row = summary.get("dialogue") or {}
     if not row.get("triggered"):
         failures.append("dialogue: the native GenericIntroDoer trigger did not run")
     if not row.get("textboxSeen") or not row.get("textboxParentIsRat"):
         failures.append("dialogue: no TextBoxManager box was observed on the rat")
     if str(row.get("textboxText") or "-") == "-":
-        failures.append("dialogue: the observed text box had no text")
+        # FI-015: an empty text witness is INCOMPLETE, never FAIL_NATIVE. TextBoxManager.SetText()
+        # early-returns only for an empty argument (decompiled/TextBoxManager.cs:499); the driver's
+        # w2 receipt publishes why the text was empty (language-table resolution + a positive control
+        # that proves the map/textMesh reader works), so the analyzer can say which half is unproven.
+        source_empty = bool(row.get("textSourceResolvedEmpty")) or bool(row.get("textSourceAllCandidatesEmpty"))
+        control_ok = bool(row.get("textboxPositiveControl"))
+        if source_empty and control_ok:
+            problems.append("dialogue: reader is proven live (control read "
+                            + str(row.get("textboxPositiveControlText")) + ") and the active language table ("
+                            + str(row.get("textSourceLanguage")) + ") resolves the expected key ("
+                            + str(row.get("textSourceKey")) + ") empty; UNOBSERVED/INCOMPLETE")
+        elif control_ok:
+            problems.append("dialogue: text box present on the rat but carried no text while the language table"
+                            " resolves a non-empty string (source=" + str(row.get("textSourceResolved"))
+                            + "); unexplained empty text witness, UNOBSERVED/INCOMPLETE")
+        else:
+            problems.append("dialogue: text box present on the rat but the reader positive control did not read"
+                            " its own text (control=" + str(row.get("textboxPositiveControlText"))
+                            + "); reader unproven, UNOBSERVED/INCOMPLETE")
     if not row.get("completed"):
         failures.append("dialogue: the native entrance did not finish")
     if int(row.get("advancePresses") or 0) < 1:
@@ -137,9 +178,10 @@ def check_burrow(summary, failures, problems):
     if not row.get("preconditions"):
         failures.append("burrow: ManualDeathHandling/OverrideKillCamTime=5/TrackDuringDeath were not all set")
     seq = [part for part in str(row.get("clipSequence") or "").split(">") if part]
-    for clip in ("move", "dodge", "pitfall"):
-        if clip not in seq:
-            failures.append("burrow: clip sequence is missing " + clip + " (observed " + str(row.get("clipSequence")) + ")")
+    for family in ("move", "dodge", "pitfall"):
+        if not any(clip_matches(clip, family) for clip in seq):
+            failures.append("burrow: clip sequence has no " + family + " beat ["
+                            + CLIP_ALIAS_BASIS + "] (observed " + str(row.get("clipSequence")) + ")")
     before = row.get("pitfallBefore")
     after = row.get("pitfallAfter")
     if not isinstance(before, int) or not isinstance(after, int) or before < 0 or after < 0:
@@ -150,7 +192,13 @@ def check_burrow(summary, failures, problems):
     elif after <= before:
         failures.append("burrow: the authored 4x4 pitfall cells did not flip (before=" + str(before)
                         + " after=" + str(after) + ")")
-    if not row.get("killCamCountdownSeen"):
+    if not row.get("killCamSeen"):
+        # FI-015: the native call is guarded by Object.FindObjectOfType<BossKillCam>()
+        # (decompiled/ResourcefulRatDeathController.cs:62-66). Without a cam the countdown is an absent
+        # witness, so it is INCOMPLETE; the w2 fixture stages a bare inert cam to make it observable.
+        problems.append("burrow: no BossKillCam witness (staged=" + str(row.get("killCamStaged"))
+                        + " problem=" + str(row.get("killCamProblem")) + "); UNOBSERVED/INCOMPLETE")
+    elif not row.get("killCamCountdownSeen"):
         failures.append("burrow: BossKillCam phase countdown 0.5 was not observed")
     if int(row.get("actorGoneFrame") or -1) < 0:
         failures.append("burrow: the native death sequence did not destroy the rat actor")
@@ -197,11 +245,14 @@ def check_client(summary_b, case_receipts, selected, failures, problems, uncover
     replica = summary_b.get("replica") or {}
     if "dialogue" in selected:
         uncovered.append("UNCOVERED(product-gap:rat-intro-dialogue): client textboxMax="
-                         + str(replica.get("textboxMax")) + " (expected 0; evidence only)")
+                         + str(replica.get("textboxMax")) + " (expected 0; evidence only;"
+                         + " positive control seen=" + str(replica.get("textboxPositiveControlSeen"))
+                         + " max=" + str(replica.get("textboxPositiveControlMax")) + ")")
     if "burrow" in selected:
         uncovered.append("UNCOVERED(product-gap:rat-burrow-death-show): client ratGoneFrame="
                          + str(replica.get("ratGoneFrame")) + " lastClip=" + str(replica.get("ratLastClip"))
-                         + " (no move/dodge/pitfall replay; evidence only)")
+                         + " (no move/dodge/pitfall replay; evidence only; replica instrument moved="
+                         + str(replica.get("replicaInstrumentMoved")) + ")")
     if "mech-transition" in selected:
         uncovered.append("UNCOVERED(product-gap:rat-mech-room-transition): client mechId="
                          + str(replica.get("mechId")) + " zoomMax=" + str(summary_b.get("transition", {}).get("clientZoomMax"))
@@ -227,7 +278,16 @@ def check_performance(summary_a, summary_b, failures, problems):
 
 def analyze_receipts(summary_a, summary_b, case_receipts):
     report = {"verdict": "INVALID", "failures": [], "cases": {}, "uncovered": [],
-              "problems": [], "selected": selected_cases(summary_a)}
+              "problems": [], "selected": selected_cases(summary_a),
+              "rules": {"clipAliases": CLIP_ALIASES, "clipAliasBasis": CLIP_ALIAS_BASIS,
+                        "pitfallBaseline": "before is sampled after the fixture room controller's LateStart"
+                                           " EnablePitfalls(false) closes the authored cells"
+                                           " (decompiled/ResourcefulRatBossRoomController.cs:40,:86-97);"
+                                           " before=16 therefore means the baseline was taken before wiring",
+                        "emptyWitness": "FI-015: pitfall=-1, frames=0, missing receipt, no checks, no"
+                                        " BossKillCam and empty dialogue text are INCOMPLETE (INVALID),"
+                                        " never FAIL_NATIVE; this fixture carries missing coverage in"
+                                        " UNCOVERED rows and does not emit UNOBSERVED tokens"}}
     selected = report["selected"]
     failures = report["failures"]
     problems = report["problems"]
@@ -241,7 +301,7 @@ def analyze_receipts(summary_a, summary_b, case_receipts):
     check_authority(summary_a, case_receipts, selected, failures, problems)
     check_client(summary_b, case_receipts, selected, failures, problems, uncovered)
     if "dialogue" in selected:
-        check_dialogue(summary_a, failures)
+        check_dialogue(summary_a, failures, problems)
     if "burrow" in selected:
         check_burrow(summary_a, failures, problems)
     if "mech-transition" in selected:
@@ -294,10 +354,15 @@ def _summary(role):
         "performance": empty_perf,
         "dialogue": {"triggered": True, "completed": True, "textboxSeen": True,
                      "textboxParentIsRat": True, "textboxText": "You will never find my cheese!",
-                     "advancePresses": 2, "mouthObservable": False},
+                     "advancePresses": 2, "mouthObservable": False,
+                     "textSourceLanguage": "ENGLISH", "textSourceKey": "#RATFIGHTINTRO_FOUND_ZERO_NOTES",
+                     "textSourceResolved": "You will never find my cheese!",
+                     "textSourceResolvedEmpty": False, "textSourceAllCandidatesEmpty": False,
+                     "textboxPositiveControl": True,
+                     "textboxPositiveControlText": "ETGM-RAT-TEXTBOX-CONTROL"},
         "burrow": {"preconditions": True, "clipSequence": "idle>move>dodge>pitfall",
-                   "pitfallBefore": 0, "pitfallAfter": 16, "killCamCountdownSeen": True,
-                   "actorGoneFrame": 1200},
+                   "pitfallBefore": 0, "pitfallAfter": 16, "killCamSeen": True,
+                   "killCamCountdownSeen": True, "killCamStaged": True, "actorGoneFrame": 1200},
         "transition": {"wiring": True, "callbackInvoked": True, "zoomAtCallback": 0.66,
                        "inputOverrideSeen": True, "spinfallSeen": True, "mechInitSeen": True,
                        "clientZoomMax": 0.66, "clientBossIntro": False},
@@ -334,6 +399,16 @@ def self_test():
                 print("  " + failure)
 
     control("pass", "PASS", lambda a, b, rows: None)
+    # alias families: the fixture's real clips are run_left/dodge_left; that must count as move/dodge.
+    control("clip-alias-run-dodge", "PASS",
+            lambda a, b, rows: a["burrow"].update({"clipSequence": "idle>run_left>dodge_left>pitfall"}))
+    # FI-015: an absent BossKillCam witness is INCOMPLETE, not a product failure.
+    control("killcam-absent", "INVALID",
+            lambda a, b, rows: a["burrow"].update({"killCamSeen": False, "killCamCountdownSeen": False}))
+    # FI-015: empty text with an empty source and a live reader control is INCOMPLETE.
+    control("text-empty-source-empty", "INVALID",
+            lambda a, b, rows: a["dialogue"].update({"textboxText": "-", "textSourceResolved": "-",
+                                                     "textSourceResolvedEmpty": True}))
     control("fail-dialogue", "FAIL_NATIVE", lambda a, b, rows: a["dialogue"].update({"textboxSeen": False}))
     control("fail-burrow", "FAIL_NATIVE", lambda a, b, rows: a["burrow"].update({"clipSequence": "idle>pitfall"}))
     control("fail-transition", "FAIL_NATIVE", lambda a, b, rows: a["transition"].update({"wiring": False}))

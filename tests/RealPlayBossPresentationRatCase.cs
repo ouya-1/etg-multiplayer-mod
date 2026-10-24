@@ -154,6 +154,23 @@ public sealed partial class RealPlayProbe
     private string ratCandidateSummary = "-";
     private string ratLastClip = "-", ratMouthSummary = "-";
     private bool ratMouthObservable;
+    // #94 w2: dialogue text-source diagnostics. TextBoxManager.SetText() early-returns on an empty
+    // string (decompiled/TextBoxManager.cs:499) and the instant:false path sets the mesh to empty
+    // before the reveal coroutine runs (:606-615), so "box present but text empty" is only meaningful
+    // together with (a) what the active language table resolved and (b) a positive control that the
+    // reader can read a box it showed itself.
+    private string ratTextSourceLanguage = "-";
+    private string ratTextSourceKey = "-";
+    private string ratTextSourceResolved = "-";
+    private bool ratTextSourceResolvedEmpty;
+    private bool ratTextSourceAllCandidatesEmpty = true;
+    private readonly List<Dictionary<string, object>> ratTextSourceRows = new List<Dictionary<string, object>>();
+    private string ratTextBoxLastSampleText = "-";
+    private bool ratTextboxPositiveControl;
+    private string ratTextboxPositiveControlText = "-";
+    private bool ratClientTextboxPositiveControlArmed, ratClientTextboxPositiveControlSeen;
+    private int ratClientTextboxPositiveControlMax = -1;
+    private bool ratClientReplicaInstrumentMoved;
 
     // burrow
     private bool ratDeathPreconditions, ratDeathDispatched, ratDeathObserved;
@@ -165,6 +182,14 @@ public sealed partial class RealPlayProbe
     private int ratPitfallCells;
     private bool ratRoomControllerAttached, ratRoomControllerLateStart;
     private ResourcefulRatBossRoomController ratRoomController;
+    // The arena is an entrance room and carries no BossKillCam object; the native death coroutine only
+    // calls SetPhaseCountdown when Object.FindObjectOfType<BossKillCam>() is non-null
+    // (decompiled/ResourcefulRatDeathController.cs:62-66). A bare, inert cam (m_isRunning=false) is
+    // staged so that native branch runs; its InvariantUpdate returns immediately when not running
+    // (decompiled/BossKillCam.cs:140-145), so this only reproduces the boss-room precondition.
+    private BossKillCam ratKillCam;
+    private bool ratKillCamStaged;
+    private string ratKillCamProblem = "-";
 
     // mech-transition
     private AIActor ratMechPrefab;
@@ -537,7 +562,9 @@ public sealed partial class RealPlayProbe
             float countdown = -1f;
             try { countdown = Member<float>(cam, "m_phaseCountdown"); }
             catch (Exception) { }
-            if (countdown >= 0f && (ratKillCamCountdown < 0f || countdown < ratKillCamCountdown))
+            // The staged cam starts at its default 0; keep the largest observed value so the receipt
+            // shows what the native SetPhaseCountdown(0.5) wrote instead of the initial zero.
+            if (countdown >= 0f && countdown > ratKillCamCountdown)
                 ratKillCamCountdown = countdown;
             if (countdown > 0f && countdown <= 0.75f) ratKillCamCountdownSeen = true;
         }
@@ -588,8 +615,18 @@ public sealed partial class RealPlayProbe
         catch (Exception) { }
         if (count >= 0)
         {
-            ratClientTextBoxSamples++;
-            if (count > ratClientTextboxMax) ratClientTextboxMax = count;
+            if (ratClientTextboxPositiveControlArmed)
+            {
+                // Fixture positive control: the synthetic box below is not product behaviour and must not
+                // pollute the product-gap evidence (client textboxMax=0 expected).
+                if (count > ratClientTextboxPositiveControlMax) ratClientTextboxPositiveControlMax = count;
+                if (count > 0) ratClientTextboxPositiveControlSeen = true;
+            }
+            else
+            {
+                ratClientTextBoxSamples++;
+                if (count > ratClientTextboxMax) ratClientTextboxMax = count;
+            }
         }
         try { if (Field<bool>("clientBossIntro")) ratClientBossIntroSeen = true; }
         catch (Exception) { }
@@ -656,6 +693,12 @@ public sealed partial class RealPlayProbe
         }
         if (ratClientMech != null && ratClientMech.id >= 0 && ratClientMech.goneFrame < 0 && ratClientMech.actor == null)
             ratClientMech.goneFrame = Time.frameCount;
+        // Positive control for the client death-show instrument: the replica row recorded a real clip
+        // change and/or a removal frame, so the same sampler that reports "no move/dodge/pitfall replay"
+        // demonstrably moves on native traffic.
+        if (ratClientRat != null && ratClientRat.id >= 0
+            && (!String.Equals(ratClientRat.lastClip, "-", StringComparison.Ordinal) || ratClientRat.goneFrame >= 0))
+            ratClientReplicaInstrumentMoved = true;
         // client camera / boss frame counts
         CameraController camera = GameManager.Instance == null ? null : GameManager.Instance.MainCameraController;
         if (camera != null && camera.OverrideZoomScale > ratClientZoomMax) ratClientZoomMax = camera.OverrideZoomScale;
@@ -681,6 +724,150 @@ public sealed partial class RealPlayProbe
         return "-";
     }
 
+
+    // The native burrow coroutine plays the legacy clip names "move" and "dodge"
+    // (decompiled/ResourcefulRatDeathController.cs:37/:51/:59), but the real animator resolves them through
+    // its own clip table: this build records "run_left" for the move beat and "dodge_left" for the dodge beat.
+    // Contract (sisyphus ruling for #94): the analyzer accepts the alias families below and the fixture
+    // keeps the product's real clip names; neither side renames the other.
+    private static readonly string[] RatMoveClipAliases = new string[] { "move", "run_", "walk_" };
+    private static readonly string[] RatDodgeClipAliases = new string[] { "dodge", "dodge_", "roll_" };
+    private static readonly string[] RatPitfallClipAliases = new string[] { "pitfall" };
+
+    private static bool RatClipMatchesFamily(string clip, string[] aliases)
+    {
+        if (String.IsNullOrEmpty(clip)) return false;
+        for (int i = 0; i < aliases.Length; i++)
+        {
+            string alias = aliases[i];
+            if (String.Equals(clip, alias, StringComparison.Ordinal)) return true;
+            if (alias.EndsWith("_", StringComparison.Ordinal) && clip.StartsWith(alias, StringComparison.Ordinal))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool RatSequenceHasFamily(List<string> sequence, string[] aliases)
+    {
+        for (int i = 0; i < sequence.Count; i++)
+            if (RatClipMatchesFamily(sequence[i], aliases)) return true;
+        return false;
+    }
+
+    private static string RatAliasBasis()
+    {
+        return "move in {move,run_*,walk_*}; dodge in {dodge,dodge_*,roll_*}; pitfall in {pitfall}";
+    }
+
+    // Read-only replication of ResourcefulRatIntroDoer.SelectIntroString
+    // (decompiled/ResourcefulRatIntroDoer.cs:30-75): it never writes a flag here, it only reports which
+    // key the native code would have chosen for the current runtime save.
+    private string RatExpectedIntroKey()
+    {
+        try
+        {
+            GameStatsManager stats = GameStatsManager.Instance;
+            if (stats == null) return "-";
+            if (stats.GetFlag(GungeonFlags.BOSSKILLED_RESOURCEFULRAT)) return "#RATFIGHTINTRO_START_POSTVICTORY";
+            if (stats.GetFlag(GungeonFlags.HAS_ATTEMPTED_RESOURCEFUL_RAT))
+            {
+                if (stats.GetFlag(GungeonFlags.RESOURCEFUL_RAT_COMPLETE)
+                    && !stats.GetFlag(GungeonFlags.RESOURCEFUL_RAT_INTRO_SIX_ALT))
+                    return "#RATFIGHTINTRO_6_NOTES_ATTEMPT_002";
+                return "#RATFIGHTINTRO_REPEATED_ATTEMPTS";
+            }
+            if (stats.GetFlag(GungeonFlags.RESOURCEFUL_RAT_NOTE_06)) return "#RATFIGHTINTRO_6_NOTES_ATTEMPT_001";
+            if (stats.GetFlag(GungeonFlags.RESOURCEFUL_RAT_NOTE_05)) return "#RATFIGHTINTRO_5_NOTES";
+            if (stats.GetFlag(GungeonFlags.RESOURCEFUL_RAT_NOTE_04)) return "#RATFIGHTINTRO_4_NOTES";
+            if (stats.GetFlag(GungeonFlags.RESOURCEFUL_RAT_NOTE_01))
+                return "#RATFIGHTINTRO_3_OR_LESS_NOTES_01|#RATFIGHTINTRO_3_OR_LESS_NOTES_02|#RATFIGHTINTRO_3_OR_LESS_NOTES_03";
+            return "#RATFIGHTINTRO_FOUND_ZERO_NOTES";
+        }
+        catch (Exception) { return "-"; }
+    }
+
+    // Records what the active language table resolves for every candidate intro key. GetString() returns
+    // "STRING_NOT_FOUND" for a key that is entirely absent (decompiled/StringTableManager.cs:299-318), so a
+    // "-"/empty resolution means the key exists but its value is empty (blank lines are added as empty
+    // strings by the loader, :650-670).
+    private void RatDiagnoseIntroStrings()
+    {
+        ratTextSourceLanguage = "-";
+        try { ratTextSourceLanguage = GameManager.Options.CurrentLanguage.ToString(); } catch (Exception) { }
+        ratTextSourceKey = RatExpectedIntroKey();
+        ratTextSourceRows.Clear();
+        bool anyText = false;
+        for (int i = 0; i < RatIntroCandidateKeys.Length && ratTextSourceRows.Count < 16; i++)
+        {
+            string key = RatIntroCandidateKeys[i];
+            int count = 0;
+            string weighted = "-";
+            string exact = "-";
+            try { count = StringTableManager.GetNumStrings(key); } catch (Exception) { }
+            try { weighted = StringTableManager.GetString(key); } catch (Exception) { }
+            try { if (count > 0) exact = StringTableManager.GetExactString(key, 0); } catch (Exception) { }
+            bool empty = String.IsNullOrEmpty(weighted) && String.IsNullOrEmpty(exact);
+            if (!empty) anyText = true;
+            ratTextSourceRows.Add(ChancebulonObject("key", key, "numStrings", count,
+                "weighted", weighted == null ? "-" : weighted, "exact0", exact == null ? "-" : exact));
+            // The 3-or-less branch is a Random choice among three keys, so the expected value is the
+            // '|'-joined triple; a component match is the same evidence.
+            if (ratTextSourceKey.IndexOf(key, StringComparison.Ordinal) >= 0)
+            {
+                ratTextSourceResolved = String.IsNullOrEmpty(weighted) ? exact : weighted;
+                ratTextSourceResolvedEmpty = String.IsNullOrEmpty(ratTextSourceResolved);
+                if (ratTextSourceResolvedEmpty) ratTextSourceResolved = "-";
+            }
+        }
+        ratTextSourceAllCandidatesEmpty = !anyText;
+    }
+
+    // Positive control for the text reader: show a native box with a known string through the same
+    // TextBoxManager entry the intro uses, read it back through the same map+textMesh path, then clear it.
+    private void RatRunTextboxPositiveControl()
+    {
+        ratTextboxPositiveControl = false;
+        ratTextboxPositiveControlText = "-";
+        if (ratActor == null) return;
+        const string control = "ETGM-RAT-TEXTBOX-CONTROL";
+        try
+        {
+            TextBoxManager.ShowTextBox(ratActor.transform.position + new Vector3(0f, 2f, 0f), ratActor.transform,
+                2f, control, "ratboss", true);
+            RatSampleTextboxes();
+            ratTextboxPositiveControlText = ratTextBoxLastSampleText;
+            ratTextboxPositiveControl = String.Equals(ratTextBoxLastSampleText, control, StringComparison.Ordinal);
+            TextBoxManager.ClearTextBox(ratActor.transform);
+        }
+        catch (Exception error)
+        {
+            ratTextboxPositiveControlText = "threw: " + error.Message;
+            ratTextboxPositiveControl = false;
+        }
+    }
+
+    // Stages the bare BossKillCam the native death coroutine looks for; see the field comment.
+    private bool RatStageKillCam(out string problem)
+    {
+        problem = null;
+        if (ratKillCamStaged) return true;
+        if (ratRoom == null) { problem = "the arena room is unavailable for the kill-cam staging."; return false; }
+        try
+        {
+            GameObject go = new GameObject("EtgmRatBossKillCam");
+            go.transform.position = ratRoom.area.UnitCenter;
+            ratKillCam = go.AddComponent<BossKillCam>();
+            ratKillCamStaged = true;
+            return true;
+        }
+        catch (Exception error)
+        {
+            problem = "staging the inert BossKillCam threw: " + error.Message;
+            ratKillCamProblem = problem;
+            return false;
+        }
+    }
+
     private void RatRecordClip(string peer, string clip)
     {
         if (ratClipRows.Count >= RatClipRowsCap) { ratClipRowsDropped++; return; }
@@ -690,6 +877,7 @@ public sealed partial class RealPlayProbe
 
     private void RatSampleTextboxes()
     {
+        ratTextBoxLastSampleText = "-";
         if (ratActor == null) return;
         IDictionary map = null;
         try { map = RatTextBoxMapField == null ? null : (IDictionary)RatTextBoxMapField.GetValue(null); }
@@ -733,6 +921,7 @@ public sealed partial class RealPlayProbe
             else ratTextboxRowsDropped++;
             if (!String.Equals(text, "-", StringComparison.Ordinal))
             {
+                ratTextBoxLastSampleText = text;
                 ratTextBoxText = text;
                 ratTextMatchedCandidate = RatTextMatchesCandidate(text);
             }
