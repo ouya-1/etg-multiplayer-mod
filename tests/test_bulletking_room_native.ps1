@@ -129,6 +129,12 @@ if ($null -ne $config.excludedDriverFiles) {
 }
 Assert (-not $runText.Contains('RealPlayProjectileInstanceArena')) 'run.ps1 must not reference the arena driver'
 
+# --- 规则 f2：driver 与旧 arena driver 同为 partial class RealPlayProbe；driver 只登记夹具观测结构 ---
+Assert ($observerText.Contains('partial class RealPlayProbe')) 'fixture driver extends the shared RealPlayProbe partial class'
+Assert ($observerText.Contains('RegisterBossPresentationFixture(')) 'fixture driver registers itself through RegisterBossPresentationFixture'
+$arenaMembers = @('bossPresentationKing', 'BossPresentationCase', 'bossPresentationToadie') | Where-Object { $observerText.Contains($_) }
+Assert (@($arenaMembers).Count -eq 0) ('fixture driver must not reference arena members: ' + ($arenaMembers -join ','))
+
 # --- 规则 g：双端收据进同一目录（包装脚本的既有形状） ---
 Assert ($runText.Contains("foreach (`$role in @('A','B'))")) 'run.ps1 collects A and B receipts'
 Assert ($runText.Contains('projectile-instance.json')) 'run.ps1 reads per-role receipts'
