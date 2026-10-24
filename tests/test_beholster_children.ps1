@@ -50,6 +50,16 @@ foreach ($forbidden in @('Beholster','4b992de5')) {
 }
 Write-Output 'BEHOLSTER-CHILDREN STATIC CONTRACT PASS'
 
+# GO-82b: observer must expose the verified lifecycle shape before any native window.
+$observerPath = Join-Path $project 'tests\fixtures\boss-presentation-beholster-room\RealPlayBossPresentationBeholster.cs'
+$observerText = [IO.File]::ReadAllText($observerPath)
+foreach ($marker in @('BEHOLSTER-OBSERVER "', 'BeholsterRoomLog.Attach', 'BeholsterRoomLog.Phase', 'BeholsterRoomLog.Heartbeat', 'BEHOLSTER-SUMMARY', 'BeholsterRoomLog.Exit', 'windowFull=', 'exitReason=', 'observedSeconds=', '0.25f', 'try', 'finally')) {
+    if (-not $observerText.Contains($marker)) { throw "Missing observer lifecycle marker: $marker" }
+}
+if (-not $observerText.Contains('BhObservedSeconds') -or -not $observerText.Contains('BhExitReason')) { throw 'Observer observedSeconds/exitReason fields are missing.' }
+Write-Output 'BEHOLSTER-OBSERVER LIFECYCLE STATIC PASS'
+
+
 # Lead 2026-10-25 hard rule: the observer must self-prove every field offline before any window.
 $observerSelfCheck = Join-Path $PSScriptRoot 'test_beholster_observer_offline.ps1'
 & $observerSelfCheck

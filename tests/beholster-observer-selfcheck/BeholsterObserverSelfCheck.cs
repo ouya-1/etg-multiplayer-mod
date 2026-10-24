@@ -103,7 +103,7 @@ public static class BeholsterObserverSelfCheck
         {
             checks++;
             phaseAbsent++;
-            if (empty[i] != "unobserved(phase-absent)")
+            if (empty[i] == null || !empty[i].StartsWith("unobserved(phase-absent:", StringComparison.Ordinal))
                 Fail("phase-absent N" + (i + 1) + " got=" + empty[i]);
         }
 
