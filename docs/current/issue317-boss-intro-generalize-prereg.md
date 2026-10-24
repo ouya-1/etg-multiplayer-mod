@@ -68,21 +68,21 @@
 **E1**：`BossFrame frame = new BossFrame();` 之后初始化 `frame.introSprite = -1; frame.gunSprite = -1;`
 理由：通用帧用 -1 表达「本帧没有素材」；旧默认 0 会与 Gull legacy 混淆。
 
-**E1b（Gull legacy 还原 + 无素材清 bit3）**：在 `BossFrame` 后声明 `bool gullIntroFilled = false; bool genericMaterialFilled = false;`；
-专属块内赋值 `gullIntroFilled = gull != null && gull.gullAnimator != null;`（即真的填了 intro 三字段）；通用块内 `genericMaterialFilled = material.active;`。
-通用块之后做 Gull-only 还原：
-- `if (gull != null && !gullIntroFilled && !genericMaterialFilled) { if (frame.introSprite < 0) frame.introSprite = 0; }`
-- `if (gull != null && (frame.flags & 32) == 0) frame.gunSprite = 0;`
-- **若 `running && !gullIntroFilled && !genericMaterialFilled`**（运行中但确实没有素材）：`frame.flags &= unchecked((byte)~8);` 并走
-  `RecordBossIntroMaterialUnavailable(frame)`；否则 `bit0=1&bit3=1&intro=-1` 会被接收侧 ① 拒收。
+**E1b（Gull legacy 还原 + 无素材清 bit3）**：在 Gull 专属块**之前**声明（冻结块本身不插行）：
+`bool gullIntroFilled = gull != null && gull.gullAnimator != null; bool genericMaterialFilled = false;`
+通用块内 `genericMaterialFilled = material.active;`。通用块之后做 Gull-only 还原：
+- `if (!gullIntroFilled && !genericMaterialFilled && frame.introSprite < 0) frame.introSprite = 0;`
+- `if ((frame.flags & 32) == 0) frame.gunSprite = 0;`
+- **无素材清 bit3**：在通用块的 `else if (material.recordMissing)` 分支内执行 `if (gull != null) frame.flags &= unchecked((byte)~8);`，
+  且只调用一次 `RecordBossIntroMaterialUnavailable(frame)`；否则 Gull 的冻结项 `gull != null` 会让 `bit0=1&bit3=1&intro=-1` 被接收侧 ① 拒收。
 理由：①入场前/收尾（`bit0=0`）Gull 的 wire 与 base 完全一致（intro=0、gun=0）；②入场期专属块填的字段不动；
 ③若 Gull 运行中取不到 `gullAnimator`（情形 A），通用块会用 Gull 自己的 `actor.sprite` 填 `introSprite>=0`，**不被还原成 0**；
 ④gun 未置位时 Gull 恢复 legacy 0（规则④允许），非 Gull 不受影响；⑤无素材时宁可 bit3=0（显式 no-material）也不发契约非法帧。
 
 **E2（bit3 = 本帧有可回放素材，不限 Gull）**：Gull 专属块（`:223-237`）**字节不动**；其后新增通用块：
 ```csharp
-bool dedicatedGullMaterial = gull != null && gull.gullAnimator != null;
-if (running && !dedicatedGullMaterial && actor.GetComponent<MeduziIntroDoer>() == null)
+// gullIntroFilled / genericMaterialFilled 已在专属块之前声明
+if (running && !gullIntroFilled && actor.GetComponent<MeduziIntroDoer>() == null)
 {
     BossIntroMaterialSelection material = SelectBossIntroMaterial(true, false,
         actor.sprite != null, actor.sprite != null ? actor.sprite.spriteId : -1,
@@ -99,7 +99,11 @@ if (running && !dedicatedGullMaterial && actor.GetComponent<MeduziIntroDoer>() =
     frame.gunSprite = material.gunSprite;
     genericMaterialFilled = material.active;
     if (material.active) RecordBossIntroMaterialSent(frame, actor);
-    else RecordBossIntroMaterialUnavailable(frame);
+    else if (material.recordMissing)
+    {
+        if (gull != null) frame.flags &= unchecked((byte)~8);
+        RecordBossIntroMaterialUnavailable(frame);
+    }
 }
 ```
 理由：Gull 在 `gullAnimator != null` 时走专属块（不抢）；Gull 在运行中但取不到 `gullAnimator` 时走本块，用**自己的** `actor.sprite`
@@ -244,11 +248,11 @@ if (running && !dedicatedGullMaterial && actor.GetComponent<MeduziIntroDoer>() =
    记录 DLL bytes+sha256、`build/product-compile.rsp` bytes+sha256、构建时刻（+08:00）；跑完 `git worktree remove --force` + `git worktree prune`。
 2. **纯函数/静态门**：`pwsh -NoProfile -File tests/test_boss_intro_replay_selection.ps1`；要求 **每个布尔 token 都有负控**：
    - `STATIC_FROZEN {gull-material-block,meduzi-intro-method,gull-feather-method,gull-bit3-term}` → 4 个 pin 篡改负控（SHA/bytes 变假）；
-   - `STATIC_WIRING {generic-material-call,draw-state-call,wire-contract-call,missing-record-call,meduzi-exclusion,gull-legacy-restore}` → 6 个 needle 移除/改错负控；
+   - `STATIC_WIRING {generic-material-call,draw-state-call,wire-contract-call,missing-record-call,meduzi-exclusion,gull-legacy-restore,gull-no-material-bit3-clear,gull-legacy-guard}` → 8 个 needle 移除/改错负控；
    - `STATIC_OLD_GULL_GATE` → 重新插入旧 gate 负控；`STATIC_GENERIC_BLOCK` + `gull-animator/sprite-id-sample/height-sample` → 4 个块内篡改负控；
    - 纯函数 6 个变异（`missing-never-records`、`material-no-bit3`、`draw-silent-missing`、`draw-without-running`、`contract-allows-negative-intro`、`contract-allows-unset-intro`）；
-   - 新增 Gull 情形 A 负控：`running && gullAnimator == null && actor.sprite != null` ⇒ `introSprite>=0`（不得因 legacy 还原变回 0）；`bit0=0` ⇒ 保持 legacy 0；
-     运行中无任何素材 ⇒ bit3 清零 + 显式 no-material（不得发 `bit0=1&bit3=1&intro=-1` 的非法帧）。
+   - Gull 情形 A：`SelectBossIntroMaterial(true,false,true,0,...)` 必须 `active && introSprite==0 && bit3`（spriteId 0 不能被当缺素材，由 fixture 断言）；
+     `STATIC_WIRING gull-no-material-bit3-clear` / `gull-legacy-guard` 各有「改坏后 token 变假」的负控；`bit0=0` ⇒ legacy 0 由 restore 守卫 + 四条 wire 契约负控覆盖。
    要求 baseline 全 PASS、变异负控全部被捕获、四个冻结块 SHA256+bytes 命中 §3.5。
 3. **五夹具 `-CompileOnly` 回归**：对 gorgun/ammoconda/beholster/bulletking/gull 五个 fixture 分别跑
    `tests/run_real_play_probe.ps1 -CompileOnly -ProductPath <gate DLL> -OutputDirectory build/... -BossPresentationFixtureSource <fixture driver> -BossPresentationFixtureId <id> [-RoutePlan <fixture route.json>]`；

@@ -339,6 +339,10 @@ namespace EtgMultiplayer
                 frame.spriteOffset = actor.sprite.transform.localPosition;
                 frame.color = actor.sprite.color;
                 BroadcastMeduziVisual(frame.id, actor);
+                // #317 v3：Gull 运行中若取不到 gullAnimator，也要用自身 actor.sprite 进入通用素材通道；
+                // 两个局部量只用于 Gull legacy 还原，避免把兜底素材又清回 0。
+                bool gullIntroFilled = gull != null && gull.gullAnimator != null;
+                bool genericMaterialFilled = false;
                 if (gull != null && gull.gullAnimator != null)
                 {
                     tk2dBaseSprite sprite = gull.gullAnimator.Sprite;
@@ -354,18 +358,11 @@ namespace EtgMultiplayer
                         frame.gunSprite = gunSprite.spriteId;
                     }
                 }
-                // #317 E1b（Gull legacy 还原）：E1 的 -1 初始化不能让 Gull 的既有 wire 变化。
-                // 专属块没填的字段恢复 base 默认 0 ⇒ Gull 帧的 wire 与 base 完全一致；
-                // 通用帧仍用 -1 表达「无素材」，接收侧规则允许未置位时的 legacy 0（见 BossIntroFieldsValid）。
-                if (gull != null)
-                {
-                    if (frame.introSprite < 0) frame.introSprite = 0;
-                    if (frame.gunSprite < 0) frame.gunSprite = 0;
-                }
                 // #317 E2：通用入场素材。Gull 专属块（上面）与 Meduzi 专属 clip 通道保持原样；
                 // 其余 Boss 在入场期间用**它自己的** actor.sprite 采样，绝不复用 Gull 的 animator。
+                // v3：Gull 运行中取不到专属素材时也走本块（用自身 sprite），使 Gull 自己先通。
                 // 非 Gull 的枪/附属 sprite 没有可确证的谓词 ⇒ gunSprite=-1、bit5=0（客户端不建/不画枪）。
-                if (running && gull == null && actor.GetComponent<MeduziIntroDoer>() == null)
+                if (running && !gullIntroFilled && actor.GetComponent<MeduziIntroDoer>() == null)
                 {
                     BossIntroMaterialSelection material = SelectBossIntroMaterial(true, false,
                         actor.sprite != null, actor.sprite != null ? actor.sprite.spriteId : -1,
@@ -380,8 +377,22 @@ namespace EtgMultiplayer
                     frame.introPosition = new Vector3(material.x, material.y, material.z);
                     frame.introHeight = material.introHeight;
                     frame.gunSprite = material.gunSprite;
+                    genericMaterialFilled = material.active;
                     if (material.active) RecordBossIntroMaterialSent(frame, actor);
-                    else if (material.recordMissing) RecordBossIntroMaterialUnavailable(frame);
+                    else if (material.recordMissing)
+                    {
+                        // v3：Gull 的 bit3 由冻结项 `gull != null` 预置；无素材时必须清掉，
+                        // 否则 `bit0=1&bit3=1&intro=-1` 会被接收侧 ① 拒收。
+                        if (gull != null) frame.flags &= unchecked((byte)~8);
+                        RecordBossIntroMaterialUnavailable(frame);
+                    }
+                }
+                // #317 E1b（Gull legacy 还原）：专属块/通用块都没填时恢复 base 默认 0 ⇒ Gull 的 wire 不变；
+                // 通用块已填的自有素材不会被清回 0（情形 A 的关键）。
+                if (gull != null)
+                {
+                    if (!gullIntroFilled && !genericMaterialFilled && frame.introSprite < 0) frame.introSprite = 0;
+                    if ((frame.flags & 32) == 0) frame.gunSprite = 0;
                 }
                 tk2dSprite shadow = actor.ShadowObject != null ? actor.ShadowObject.GetComponent<tk2dSprite>() : null;
                 if (shadow != null)

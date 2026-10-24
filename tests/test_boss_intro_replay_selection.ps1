@@ -118,8 +118,10 @@ function Get-StaticChecks {
         @{ Name = 'draw-state-call'; Needle = 'SelectBossIntroDrawState(frame.flags)' },
         @{ Name = 'wire-contract-call'; Needle = 'BossIntroFieldsValid(frame.flags, frame.introSprite, frame.gunSprite)' },
         @{ Name = 'missing-record-call'; Needle = 'RecordBossIntroMaterialMissing(frame, actor)' },
-        @{ Name = 'meduzi-exclusion'; Needle = 'running && gull == null && actor.GetComponent<MeduziIntroDoer>() == null' },
-        @{ Name = 'gull-legacy-restore'; Needle = 'if (frame.introSprite < 0) frame.introSprite = 0;' }
+        @{ Name = 'meduzi-exclusion'; Needle = 'running && !gullIntroFilled && actor.GetComponent<MeduziIntroDoer>() == null' },
+        @{ Name = 'gull-legacy-restore'; Needle = 'if (!gullIntroFilled && !genericMaterialFilled && frame.introSprite < 0) frame.introSprite = 0;' },
+        @{ Name = 'gull-no-material-bit3-clear'; Needle = 'if (gull != null) frame.flags &= unchecked((byte)~8);' },
+        @{ Name = 'gull-legacy-guard'; Needle = '!gullIntroFilled && !genericMaterialFilled' }
     )
     foreach ($item in $wiring) {
         $checks.Add([pscustomobject]@{ Value = $Text.Contains($item.Needle); Name = 'STATIC_WIRING ' + $item.Name; Detail = 'present=' + $Text.Contains($item.Needle) })
@@ -147,7 +149,7 @@ $baselineExit = $LASTEXITCODE
 $baselineLog = Get-Content -LiteralPath (Join-Path $run 'result.log')
 $summary = @($baselineLog | Where-Object { $_ -like 'SUMMARY checks=*' })
 Write-Check ($baselineExit -eq 0) 'baseline exit' ('exit=' + $baselineExit)
-Write-Check ($summary.Count -eq 1 -and $summary[0] -eq 'SUMMARY checks=39 failures=0') 'baseline summary' ($summary -join ';')
+Write-Check ($summary.Count -eq 1 -and $summary[0] -eq 'SUMMARY checks=40 failures=0') 'baseline summary' ($summary -join ';')
 Write-Check (@($baselineLog | Where-Object { $_.StartsWith('FAIL ') }).Count -eq 0) 'baseline has no FAIL'
 
 foreach ($check in Get-StaticChecks -Text $source) {
@@ -195,8 +197,10 @@ $staticMutations = @(
     @{ Name = 'wiring-draw-state-call'; Before = 'SelectBossIntroDrawState(frame.flags)'; After = 'SelectBossIntroDrawState(frame.phase)'; Expected = 'STATIC_WIRING draw-state-call' },
     @{ Name = 'wiring-wire-contract-call'; Before = 'BossIntroFieldsValid(frame.flags, frame.introSprite, frame.gunSprite)'; After = 'BossIntroFieldsValid(frame.flags, frame.introSprite, 0)'; Expected = 'STATIC_WIRING wire-contract-call' },
     @{ Name = 'wiring-missing-record-call'; Before = 'RecordBossIntroMaterialMissing(frame, actor)'; After = 'RecordBossIntroMaterialMissing(frame, null)'; Expected = 'STATIC_WIRING missing-record-call' },
-    @{ Name = 'wiring-meduzi-exclusion'; Before = 'running && gull == null && actor.GetComponent<MeduziIntroDoer>() == null'; After = 'running && gull == null && actor.GetComponent<MeduziIntroDoer>() != null'; Expected = 'STATIC_WIRING meduzi-exclusion' },
-    @{ Name = 'wiring-gull-legacy-restore'; Before = 'if (frame.introSprite < 0) frame.introSprite = 0;'; After = 'if (frame.introSprite < -1) frame.introSprite = 0;'; Expected = 'STATIC_WIRING gull-legacy-restore' },
+    @{ Name = 'wiring-meduzi-exclusion'; Before = 'running && !gullIntroFilled && actor.GetComponent<MeduziIntroDoer>() == null'; After = 'running && !gullIntroFilled && actor.GetComponent<MeduziIntroDoer>() != null'; Expected = 'STATIC_WIRING meduzi-exclusion' },
+    @{ Name = 'wiring-gull-legacy-restore'; Before = 'if (!gullIntroFilled && !genericMaterialFilled && frame.introSprite < 0) frame.introSprite = 0;'; After = 'if (gullIntroFilled && !genericMaterialFilled && frame.introSprite < 0) frame.introSprite = 0;'; Expected = 'STATIC_WIRING gull-legacy-restore' },
+    @{ Name = 'wiring-gull-no-material-clear'; Before = 'if (gull != null) frame.flags &= unchecked((byte)~8);'; After = 'if (gull != null) frame.flags |= 8;'; Expected = 'STATIC_WIRING gull-no-material-bit3-clear' },
+    @{ Name = 'wiring-gull-legacy-guard'; Before = '!gullIntroFilled && !genericMaterialFilled && frame.introSprite < 0'; After = '!gullIntroFilled && false && frame.introSprite < 0'; Expected = 'STATIC_WIRING gull-legacy-guard' },
     @{ Name = 'wiring-old-gate-restored'; Before = 'BossIntroDrawState drawState = SelectBossIntroDrawState(frame.flags);'; After = 'if ((frame.flags & 9) != 9) { DestroyBossIntroActors(frame.id); return; } BossIntroDrawState drawState = SelectBossIntroDrawState(frame.flags);'; Expected = 'STATIC_OLD_GULL_GATE' },
     @{ Name = 'wiring-generic-block-missing'; Before = '// #317 E2：'; After = '// #317 E2-mutated：'; Expected = 'STATIC_GENERIC_BLOCK' },
     @{ Name = 'wiring-gull-animator-leak'; Before = '// #317 E2：'; After = '// #317 E2： gullAnimator'; Expected = 'STATIC_GENERIC_BLOCK gull-animator' },

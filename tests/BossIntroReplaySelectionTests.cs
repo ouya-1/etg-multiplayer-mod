@@ -107,6 +107,8 @@ public partial class EtgMultiplayerPlugin
         Check(BossIntroFieldsValid(8, 0, 0), "gull tail legacy zero fields are accepted");
         Check(BossIntroFieldsValid(1, 0, 0), "running without material may carry the legacy zero defaults");
         Check(!BossIntroFieldsValid(33, 12, -1), "bit0+bit5 without bit3 rejects a non-legacy introSprite");
+        BossIntroMaterialSelection gullOwn = SelectBossIntroMaterial(true, false, true, 0, 1f, 2f, 3f, 4f, true, false, -1, false);
+        Check(gullOwn.active && gullOwn.introSprite == 0 && (gullOwn.flags & 8) != 0, "gull own sprite id 0 is replayable material");
     }
 
     public static int Main(string[] args)
