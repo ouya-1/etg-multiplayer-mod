@@ -173,7 +173,10 @@
 
 1. 布局修复合并进 main（ff-only，只动 `tests/` 与 docs），离线门全绿（§5）。
 2. 候选构建（**G1：主线、合并后、交付 GO 前**）：`git rev-parse HEAD`=`9f6ab46…`、`git status --porcelain src` 为空，然后 `build_and_run.ps1 -BuildOnly` ⇒ `BUILD-OK NOT-DEPLOYED`；报告 sha256/字节数/src 文件数+总字节/`error CS=` 计数（必须 0）。
-   **已发生（sisyphus，2026-10-25，G1 主线）**：合并本票 3 文件后的 compile-only = exit 0 / `BUILD-OK NOT-DEPLOYED` / error CS=0 / warning CS=72 / 346 源文件 / DLL sha256 `ed7fb0ce424e9c2cd2f2b6071ad0703308cc016d35f01f30fc4a9a2b0a07ddf5` / 4,412,416 B / rsp sha `58f00210a3a599eada868d38fb808fabedcf7bd3dc4c9c44dd737509fb283078` / 构建 HEAD=`9f6ab46`。
+   **已发生（sisyphus，2026-10-25，G1 主线；三次构建，同一 `src`）**：
+   - 构建① base `34d2ad1`：exit 0 / error CS=0 / warning 72 / 346 源文件 / DLL `fa03c254…4f5a` / 4,412,416 B / rsp `58f00210…` —— **作废**（base 已被取代）。
+   - 构建② base `9f6ab46`：同参数 / DLL `ed7fb0ce424e9c2cd2f2b6071ad0703308cc016d35f01f30fc4a9a2b0a07ddf5` / 4,412,416 B —— **作废**（被第三次构建覆盖，从未跑窗口）。
+   - 构建③ base `850a29a`（= 本票 PREREG 定稿合并后的 main）：exit 0 / `BUILD-OK NOT-DEPLOYED` / error CS=0 / 346 源文件 / DLL sha256 `8c0b1c0067a0c8f3e161af8733bda21fdb224f9656f11754d6e7db50a8a83aa1` / 4,412,416 B / rsp sha `58f00210a3a599eada868d38fb808fabedcf7bd3dc4c9c44dd737509fb283078` / 构建时刻 `2026-10-25T02:35:41+08:00` / 构建时 HEAD=`850a29a` —— **本票唯一候选**。
    **构建不可复现（必须记住的事实）**：同一份 `src` 在 `34d2ad1` 与 `9f6ab46` 两次构建，DLL 字节数相同（4,412,416）但 sha256 不同（`fa03c254…` → `ed7fb0ce…`）。因此本票**不声称任何「同一候选 sha256」「可复现构建」**；候选身份一律写成「**本次构建事实**」三元组：构建 HEAD + 构建时刻 + rsp sha，外加该次产出的 DLL sha256/bytes。
    本 lane 在旧 base `a6b820f` 上产出过的候选（sha256 `9CD80978…6DFE` / 4,365,824 B）**作废**：从未跑过任何窗口，不得作为本票候选，也不得作为任何判定输入（原因为 base 前进 + 构建不可复现）。
 3. minos 签章（PREREG + 修复 diff + 离线门日志）。
@@ -184,11 +187,11 @@
 
 | 项 | 字面值（2026-10-25，G1 主线构建事实） |
 | --- | --- |
-| HEAD | `9f6ab467924ed2494645a65e6e4d4d7e5f3b7215`（主线 == 本 lane 工作树；窗口时若 main 再前进，必须在窗口记录里同时写「窗口时 HEAD」并说明本次候选构建时的 HEAD） |
-| 部署件 SHA | `ed7fb0ce424e9c2cd2f2b6071ad0703308cc016d35f01f30fc4a9a2b0a07ddf5`（4,412,416 B；runner `:884` 每端复核） |
-| 候选 SHA | 同上 `ed7fb0ce…`（sha8=`ed7fb0ce`；收据 `candidateSha256` 与窗口 token `<sha8>` 取此值 ⇒ 收据目录 `run-ed7fb0ce-s<秒>-r<重复>`） |
+| 候选构建时 HEAD | `850a29a96167fb588ce96cc632237a9df791a11e`（主线 == 本 lane 工作树；**窗口时 HEAD 另行记录**，两者都必须出现在窗口记录里） |
+| 部署件 SHA | `8c0b1c0067a0c8f3e161af8733bda21fdb224f9656f11754d6e7db50a8a83aa1`（4,412,416 B；runner `:884` 每端复核）。旧值 `ed7fb0ce424e9c2cd2f2b6071ad0703308cc016d35f01f30fc4a9a2b0a07ddf5` **作废**（被构建③覆盖、从未跑窗口、不作判定输入） |
+| 候选 SHA | 同上 `8c0b1c00…`（sha8=`8c0b1c00`；收据 `candidateSha256` 与窗口 token `<sha8>` 取此值 ⇒ 收据目录 `run-8c0b1c00-s<秒>-r<重复>`）；旧值 `ed7fb0ce…` 作废 |
 | wire Rev | `139`；候选由上述 HEAD 构建 |
-| 构建三元组 | HEAD `9f6ab46` + 构建时刻（sisyphus 记录）+ rsp sha `58f00210a3a599eada868d38fb808fabedcf7bd3dc4c9c44dd737509fb283078`；`build_and_run.ps1` sha256 `b9a55214…`；**不声称可复现** |
+| 构建事实 | **构建时 HEAD = `850a29a`**、构建时刻 `2026-10-25T02:35:41+08:00`、rsp sha `58f00210a3a599eada868d38fb808fabedcf7bd3dc4c9c44dd737509fb283078`、`build_and_run.ps1` sha256 `b9a55214…`；**窗口时 HEAD** 由窗口记录单独给出（GO 文本同时写两者）；**不声称可复现** |
 
 候选路径：主线 `build/EtgMultiplayerMod.dll`（**G1 产物**）；`ETGM_CANDIDATE_PATH` 指同一文件。四元组任一缺失/不一致 ⇒ `INVALID(identity-unbound)`。若窗口内实测 `candidateSha256` 与 `ed7fb0ce…` 不同 ⇒ `INVALID(candidate-mismatch)` 并停窗上报（不得现场改值凑合）。
 
@@ -272,6 +275,7 @@ tests\run_real_play_probe.ps1 -LaunchGame -UserAuthorizedLive -SaveProtectionWai
 | 2026-10-25 | base `a6b820f` → `62a41bc` → `34d2ad1ab8caf96f4e9156040168afa97424fe3a`（header/§2 祖先关系/§8.1 候选构建/§8.2 候选路径/§1② 产物来源），旧 base 候选作废说明；`epoch` 0→1→**2**；记录 G1 首轮主线 compile-only 读数 | main 连续两次 ff 前进（#84 WIP 入 main、build 脚本补 AnimationModule 引用，均已 push/ SYNCED，用户授权，≠ #84 验收）；G1 要求候选只在主线构建。判据、阈值、UNCOVERED 清单、执行参数均不变 |
 
 | 2026-10-25 | base → `9f6ab46`（本票 3 文件已 ff 合入 main）；`epoch` 2→**3**；§8.2 四元组填字面值（候选 `ed7fb0ce…` / 4,412,416 B / rsp `58f00210…` / HEAD `9f6ab46` / wire `139`）；新增「构建不可复现」事实与「本次构建事实」三元组口径；worktree 旧候选 `9CD80978…` 标作废 | main ff 合入本票 patch 后按 G1 重跑 compile-only（exit 0 / error CS=0 / warning 72 / 346 源文件）；**同一 `src` 两 base 构建字节相同但 sha 不同**（`fa03c254…` → `ed7fb0ce…`）⇒ 以后只写本次构建事实、不得声称可复现。判据、阈值、UNCOVERED 清单、执行参数均不变 |
+| 2026-10-25 | §8.1/§8.2 候选值 `ed7fb0ce…` → `8c0b1c0067a0c8f3e161af8733bda21fdb224f9656f11754d6e7db50a8a83aa1`（4,412,416 B、构建时刻 `2026-10-25T02:35:41+08:00`、构建时 HEAD `850a29a`、rsp `58f00210…`、sha8=`8c0b1c00`）；`ed7fb0ce…` 明标作废；四元组表头改为「候选构建时 HEAD」并强制窗口时 HEAD 另行记录 | 主线因合入本 PREREG 定稿（`850a29a`）重构建，候选 sha `ed7fb0ce`→`8c0b1c00`；`src` 字节未变（同一 src 三次构建三个 sha：`fa03c254`→`ed7fb0ce`→`8c0b1c00`）；**不声称可复现**。判据、阈值、UNCOVERED 清单、执行参数均不变 |
 
 ### 11.1 非判据补充说明（2026-10-25，sisyphus 批准；只补落点/方向/记录，不改判据）
 
