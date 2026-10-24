@@ -434,3 +434,12 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 - 修复（本 lane 写域）：模板 + `beholster`/`bulletking`/`dragun`/`gorgun` 的 `$preflightArgs` 均带 `RoutePlan = $arguments.RoutePlan`；共享门脚本未改。
 - 负控（beholster，直接 runner 不带 `-RoutePlan`）：`EXIT=1`、含 `INVALID(route-plan-missing)`、`OUT_EXISTS=0`。
 - 正控（不 `-LaunchGame`）：四个夹具 + 模板生成夹具均 `COMPILE_ONLY_SOURCES=133`、`COMPILE_OK_NOT_LAUNCHED`、`INVALID(route-plan-missing)` 计数 0。
+
+## 23. conformance 负控原始输出
+
+- 临时把 beholster 的 `SaveProtectionWaived` 改回旧写法，再跑 `tests/check-fixture-conformance.ps1`：
+```text
+beholster PASS PASS FAIL PASS PASS
+EXIT=1
+```
+- 恢复 `$true` 后九行全 PASS；原始日志现场已清理，按本段文本留证。
