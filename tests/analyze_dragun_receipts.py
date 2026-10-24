@@ -253,13 +253,16 @@ def evaluate(evidence_a, evidence_b, cases, role_problems):
     return ("PASS" if not failed else "FAIL_NATIVE"), cases_out, problems
 
 
-def peer_dir(launch, role):
-    """Accept both layouts: <launch>/native/<role> (older) and <launch>/<role> (the runner's own)."""
-    for relative in (os.path.join("native", role), role):
+def resolve_role_dir(launch, role):
+    """F-family canonical layout is direct <launch>/<role>; the older <launch>/native/<role> still works.
+
+    Direct is tried first so a launch that carries both cannot silently read a stale nested copy.
+    """
+    for relative in (role, os.path.join("native", role)):
         candidate = os.path.join(launch, relative)
         if os.path.isfile(os.path.join(candidate, "dragun-evidence.json")):
             return candidate
-    return os.path.join(launch, "native", role)
+    return os.path.join(launch, role)
 
 
 def analyze_launch(launch, cases):
@@ -267,7 +270,7 @@ def analyze_launch(launch, cases):
     evidence = {}
     receipts = {}
     for role in ("A", "B"):
-        peer = peer_dir(launch, role)
+        peer = resolve_role_dir(launch, role)
         path = os.path.join(peer, "dragun-evidence.json")
         if not os.path.isfile(path):
             problems.append("missing evidence: " + path)
