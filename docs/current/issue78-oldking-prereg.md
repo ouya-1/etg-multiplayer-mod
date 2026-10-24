@@ -1,7 +1,7 @@
 # #78 旧王 Old Bullet King：独立资源绑定及整场表现 —— PREREG（a2 轮，方案 B+）
 
 - 票：Gitea #78；测试 ID `boss-presentation/old-king-abbey`（票面 `planned_not_implemented`）。
-- 基线：**de8a41ccd0db3ae606a7c2310bee6e102eaed8da**（epoch 4）。工作树 `78-a2` / 分支 `wt/78-a2`，ff-only 到该 HEAD，工作区干净、无提交，patchHash=`-`。
+- 基线：**52fc4071fc82af264a1f3f7e9df39d391c60a1b7**（epoch 5，已含 #82/#85）。工作树 `78-a2` / 分支 `wt/78-a2`，rebase 到该 HEAD。交付为 sisyphus 冻结的 **src 单提交 `165ec28`**（产品文件 + 本 doc 初版），另有一次 docs-only 提交（本行与 §5⑥ 基线更正，不计入 patchHash）；patchHash=`51612fa56ad3fe97f7963f6cb00c6c20f95f40db97f1931c1bba874a0a936a9f`（merge-base 口径，只算 `src tests`）。
 - 候选身份口径：只写**本次构建事实**（HEAD + rsp sha + 构建时刻 + DLL sha256/字节数），不声称可复现、不写"同一 SHA256"。
 - 基线含**未验收的 #84 WIP**（20 个 src 落点，用户授权内容合并、#84 票仍 open）。**若 #84 日后被判失败，本条依赖它的证据可能作废。**
 - 分工裁定（sisyphus，本会话）：**通用修复 owner = #77**（子弹王）。#78 走 **B+**：只在**新增文件**内用**自己的惰性安装 hook**做旧王专属表现与身份自检；**禁止编辑** `BossDeath.cs / BossChildren.cs / Mod.cs / Bosses.cs / World.cs`。D1（6s 看门狗）**依赖 #77 通用修复**，未落地前记 `blocked-by-#77`，不自造兜底分支。D3（VFX 播放）本票不做，记 UNCOVERED。
@@ -98,9 +98,9 @@
 - 我不排窗、不跑原生；候选身份写「本次构建事实」，不写可复现。
 
 ### ⑥ 依赖自检
-- base `de8a41c`；工作区干净、无提交；patchHash 按 `de8a41c..HEAD -- src tests` 复算（当前 `-`）。
+- base `52fc407`（epoch 5）；工作区干净；src 交付为单提交 `165ec28`（doc 基线更正另计一次 docs-only 提交）；patchHash 按 merge-base 口径 `git diff --binary $(git merge-base main HEAD)..HEAD -- src tests` = `51612fa56ad3fe97f7963f6cb00c6c20f95f40db97f1931c1bba874a0a936a9f`。
 - 协议：**不新增消息、不改 opcode、不改 `ProtocolRevision=139`**；本文件只用本地原生调用与既有通道。
-- 安装点：不编辑共享文件；用 `[RuntimeInitializeOnLoadMethod]` 自装独立 Harmony 实例（幂等 + 可反注册；理由与失败兜底见 §4.1）。**无 worktree 编译（G1 硬约束）**：本 lane 只做离线静态门，产品编译由 sisyphus 在主线做。已在新 main 核对：`Mod.cs` 的安装链与 `BossDeath.cs` 的 `ReplayBossDeathShow` 结构在 `a6b820f→de8a41c` 之间被 #84 追加（`BossDeath.cs` +76、`Bosses.cs` +53、`Mod.cs` +20），本方案不依赖它们的内部结构，只 patch `AIActor`/`DropBossChildren`/`BulletKingDeathController` 三个原生/既有签名。
+- 安装点：不编辑共享文件；用 `[RuntimeInitializeOnLoadMethod]` 自装独立 Harmony 实例（幂等 + 可反注册；理由与失败兜底见 §4.1）。**worktree 不常驻编译**：本 lane 只做离线静态门；已按 sisyphus 指令跑 **G1' 合并前编译门**（临时 gate worktree `etgm-78-gate` 上 `build_and_run.ps1 -BuildOnly` → BUILD_EXIT=0、0 error CS、72 warning；未部署、未启动游戏，gate 已 remove+prune）。已在新 main 核对：`Mod.cs` 的安装链与 `BossDeath.cs` 的 `ReplayBossDeathShow` 结构在 `a6b820f→de8a41c` 之间被 #84 追加（`BossDeath.cs` +76、`Bosses.cs` +53、`Mod.cs` +20），本方案不依赖它们的内部结构，只 patch 五个签名（`AIActor.Awake`、`DropBossChildren(int,bool)`、`ReplayBossDeathShow(EnemyState)`、`BulletKingDeathController.OnBossDeath`、`RetireBossBody(AIActor,int,RetiringVisualReason)`）。
 - 共享夹具：`tests/run_real_play_probe.ps1`、`tests/RealPlayProbe.cs`、`tests/RealPlayProjectileInstanceArena.cs` 在 `a6b820f→de8a41c` 未被改；本轮不改测试。
 - **#84 WIP 依赖声明**：基线含未验收 #84 WIP（#84 票仍 open）；若 #84 日后被判失败，本条依赖它的证据可能作废。
 - **#77 依赖**：D1 的通用修复 owner=#77；未落地前本票 D1 记 `blocked-by-#77`，我不写兜底分支；#77 合入后我 rebase 复验。
