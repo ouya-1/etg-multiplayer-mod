@@ -1,7 +1,8 @@
 // Boss-specific native presentation observer (issue 85, Ammoconda/Bashellisk).
 // Read-only: the shared fixture owns the native elevator, gathering, real boss door,
 // the original character attack, native damage and HealthHaver lifecycle.
-// This observer only records what the native Bashellisk presentation actually does.
+// This observer records what the native Bashellisk presentation actually does and binds the
+// readings into the shared BossPresentationFixtureObservation (N1..N5 + notes).
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -13,6 +14,7 @@ using UnityEngine;
 public sealed partial class RealPlayProbe
 {
     private static readonly BossPresentationFixtureObservation BashelliskObservation = new BossPresentationFixtureObservation();
+    private static readonly BashelliskObservationState BashelliskState = new BashelliskObservationState();
 
     private static void RegisterBossFixtureObserver()
     {
@@ -27,7 +29,255 @@ public sealed partial class RealPlayProbe
         BashelliskObservation);
     }
 
-    // ---- P0-1 candidate identity: the DLL that is actually running, not an env assumption ----
+    // >>> selfcheck-state
+    // Unity-free observation state machine. The offline self-check extracts this block verbatim
+    // (between the selfcheck-state markers) and compiles it without Unity, so the synthetic
+    // frame sequences exercise the real code rather than a copy.
+    public struct BashelliskHostSample
+    {
+        public bool BossPresent;
+        public bool HeadPresent;
+        public bool HasSegments;
+        public int Segments;
+        public bool HasPickups;
+        public int Pickups;
+        public bool MidPickup;
+        public bool HasHealth;
+        public float Hp;
+        public float HpMax;
+        public bool Alive;
+        public string Clip;
+    }
+
+    public struct BashelliskClientSample
+    {
+        public bool ReplicaPresent;
+        public bool HasFrames;
+        public int Frames;
+        public int Parts;
+        public bool HeadController;
+        public bool HasDeathStreams;
+        public int DeathStreams;
+        public int DeathClosed;
+        public int DeathViews;
+        public bool DeathTerminal;
+        public bool ReplicaAlive;
+    }
+
+    public sealed class BashelliskObservationState
+    {
+        public const string MissingPickups = "MISSING(pickups)";
+        public const string MissingSegments = "MISSING(segments)";
+        public const string MissingDeathStreams = "MISSING(death-streams)";
+
+        public float Now;
+        public int Samples;
+        public bool HostSeen, HostHeadSeen, HostDeath, HostRetired;
+        public bool ClientSeen, ClientDeath, ClientRetired;
+        public bool PickupMissing, SegmentMissing, DeathStreamMissing;
+        public int HostSegmentsFirst = -1, HostSegmentsMax, HostSegmentsLast, GrowEvents;
+        public int PickupMax, MidPickupEdges;
+        public bool MidPickupWas, FeedCompleted;
+        public int DeathSegmentsMax, DeathSegmentsMin = -1;
+        public int ClientFramesMax, ClientPartsMax, ClientPartsFirst = -1, ClientPartsAtDeath;
+        public bool ClientGrowthSeen, TerminalSeen, HeadControllerSeen, DeathStreamSeen;
+        public string StatusOverride = "";
+
+        public string PendingStatus
+        {
+            get
+            {
+                if (!string.IsNullOrEmpty(StatusOverride)) return StatusOverride;
+                return "INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)";
+            }
+        }
+
+        public void PushStatus(string status) { StatusOverride = status; }
+        public int DeathStreamsMax, DeathClosedMax, DeathViewsMax;
+        public float HpFirst = -1f, HpLast, HpMax;
+        public float FightSeconds = -1f, DeathSeconds = -1f, RetireSeconds = -1f;
+        public float DeathEdgeAt = -1f, RetireAt = -1f, ClientDeathAt = -1f;
+        public string LastHostLine = "", LastClientLine = "";
+        public string Clip = "-";
+
+        public void Host(BashelliskHostSample sample, float now)
+        {
+            Now = now;
+            Samples++;
+            if (!sample.BossPresent)
+            {
+                if (HostSeen) HostRetired = true;
+                if (HostRetired && RetireAt < 0f) RetireAt = now;
+                return;
+            }
+            HostSeen = true;
+            if (sample.HasHealth)
+            {
+                if (HpFirst < 0f) HpFirst = sample.Hp;
+                HpLast = sample.Hp;
+                if (sample.HpMax > HpMax) HpMax = sample.HpMax;
+                if (!sample.Alive || sample.Hp <= 0f)
+                {
+                    if (!HostDeath) { HostDeath = true; DeathEdgeAt = now; }
+                }
+            }
+            if (sample.HeadPresent)
+            {
+                HostHeadSeen = true;
+                if (!string.IsNullOrEmpty(sample.Clip)) Clip = sample.Clip;
+                if (sample.HasSegments)
+                {
+                    int segments = sample.Segments;
+                    if (HostSegmentsFirst < 0) HostSegmentsFirst = segments;
+                    if (Samples > 1 && segments > HostSegmentsLast) GrowEvents++;
+                    if (segments > HostSegmentsMax) HostSegmentsMax = segments;
+                    HostSegmentsLast = segments;
+                    if (HostDeath)
+                    {
+                        if (segments > DeathSegmentsMax) DeathSegmentsMax = segments;
+                        if (DeathSegmentsMin < 0 || segments < DeathSegmentsMin) DeathSegmentsMin = segments;
+                    }
+                }
+                else SegmentMissing = true;
+                if (sample.HasPickups)
+                {
+                    if (sample.Pickups > PickupMax) PickupMax = sample.Pickups;
+                    bool mid = sample.MidPickup;
+                    if (mid && !MidPickupWas) MidPickupEdges++;
+                    if (!mid && MidPickupWas) FeedCompleted = true;
+                    MidPickupWas = mid;
+                }
+                else PickupMissing = true;
+            }
+        }
+
+        public void Client(BashelliskClientSample sample, float now)
+        {
+            Now = now;
+            if (!sample.ReplicaPresent)
+            {
+                if (ClientSeen && ClientFramesMax > 0 && ClientPartsMax > 0) ClientRetired = true;
+                return;
+            }
+            ClientSeen = true;
+            if (sample.HeadController) HeadControllerSeen = true;
+            if (!sample.ReplicaAlive)
+            {
+                if (!ClientDeath) { ClientDeath = true; ClientDeathAt = now; }
+                if (ClientPartsAtDeath <= 0) ClientPartsAtDeath = ClientPartsMax;
+            }
+            if (sample.HasFrames)
+            {
+                if (sample.Frames > ClientFramesMax) ClientFramesMax = sample.Frames;
+                if (sample.Parts > ClientPartsMax) ClientPartsMax = sample.Parts;
+                if (ClientPartsFirst < 0 && sample.Parts > 0) ClientPartsFirst = sample.Parts;
+                if (ClientPartsFirst >= 0 && sample.Parts > ClientPartsFirst) ClientGrowthSeen = true;
+            }
+            if (sample.HasDeathStreams)
+            {
+                if (sample.DeathStreams > DeathStreamsMax) DeathStreamsMax = sample.DeathStreams;
+                if (sample.DeathClosed > DeathClosedMax) DeathClosedMax = sample.DeathClosed;
+                if (sample.DeathViews > DeathViewsMax) DeathViewsMax = sample.DeathViews;
+                if (sample.DeathTerminal) TerminalSeen = true;
+                DeathStreamSeen = true;
+                if (sample.DeathStreams > 0 || sample.DeathClosed > 0) ClientDeath = true;
+            }
+            else if (ClientDeath && !DeathStreamSeen) DeathStreamMissing = true;
+        }
+
+        public void Intro(bool seen, int startFrame, int endFrame, int clientPhases, int clientIntroSprites)
+        {
+            IntroSeen = seen;
+            IntroStartFrame = startFrame;
+            IntroEndFrame = endFrame;
+            ClientIntroPhases = clientPhases;
+            ClientIntroSprites = clientIntroSprites;
+        }
+
+        public bool IntroSeen;
+        public int IntroStartFrame = -1, IntroEndFrame = -1, ClientIntroPhases, ClientIntroSprites;
+
+        // fight -> death -> retire stage timing (bounded); -1 means the stage never happened.
+        public void CloseStages()
+        {
+            if (FightSeconds < 0f) FightSeconds = DeathEdgeAt >= 0f ? DeathEdgeAt : -1f;
+            if (DeathEdgeAt >= 0f)
+            {
+                float end = RetireAt >= 0f ? RetireAt : Now;
+                DeathSeconds = end - DeathEdgeAt;
+            }
+            if (RetireAt >= 0f) RetireSeconds = Now >= RetireAt ? Now - RetireAt : 0f;
+        }
+
+        public bool RetireComplete { get { return HostRetired && ClientRetired; } }
+
+        public bool DeathChainComplete
+        {
+            get
+            {
+                bool segmentsDestroyed = DeathSegmentsMin >= 0 && HostSegmentsMax > 0 && HostSegmentsMax - DeathSegmentsMin >= 1;
+                return HostDeath && segmentsDestroyed && ClientDeath && TerminalSeen;
+            }
+        }
+
+        private static string Mark(bool ok, string value, string phase)
+        {
+            return ok ? value : "unobserved(phase-absent:" + phase + ")";
+        }
+
+        public void Summarize(out string n1, out string n2, out string n3, out string n4, out string n5, out string notes)
+        {
+            n1 = "intro seen=" + (IntroSeen ? 1 : 0) + " start=" + IntroStartFrame + " end=" + IntroEndFrame
+                + " clientPhases=" + ClientIntroPhases + " clientIntroSprites=" + ClientIntroSprites
+                + " introSource=generic-gull-only";
+            n2 = "hostSegments first=" + (SegmentMissing ? MissingSegments : HostSegmentsFirst.ToString(CultureInfo.InvariantCulture))
+                + " max=" + (SegmentMissing ? MissingSegments : HostSegmentsMax.ToString(CultureInfo.InvariantCulture))
+                + " last=" + (SegmentMissing ? MissingSegments : HostSegmentsLast.ToString(CultureInfo.InvariantCulture))
+                + " growEvents=" + (SegmentMissing ? MissingSegments : GrowEvents.ToString(CultureInfo.InvariantCulture))
+                + " clientFramesMax=" + Mark(ClientFramesMax > 0, ClientFramesMax.ToString(CultureInfo.InvariantCulture), "no-replica-frames")
+                + " clientPartsMax=" + Mark(ClientPartsMax > 0, ClientPartsMax.ToString(CultureInfo.InvariantCulture), "no-replica-parts");
+            n3 = "pickupMax=" + (PickupMissing ? MissingPickups : PickupMax.ToString(CultureInfo.InvariantCulture))
+                + " midPickupEdges=" + (PickupMissing ? MissingPickups : MidPickupEdges.ToString(CultureInfo.InvariantCulture))
+                + " feedCompleted=" + (PickupMissing ? MissingPickups : (FeedCompleted ? "1" : "0"))
+                + " grows=" + GrowEvents + " clientPartsGrowth=" + (ClientGrowthSeen ? 1 : 0);
+            string gone = DeathSegmentsMin >= 0 && HostSegmentsMax > 0
+                ? (HostSegmentsMax - DeathSegmentsMin).ToString(CultureInfo.InvariantCulture) : "unobserved(phase-absent:no-death-edge)";
+            n4 = "hostDeath=" + (HostDeath ? 1 : 0)
+                + " deathSegments=" + Mark(DeathSegmentsMax > 0, DeathSegmentsMax.ToString(CultureInfo.InvariantCulture), "no-death-edge")
+                + " deathSegmentsMin=" + Mark(DeathSegmentsMin >= 0, DeathSegmentsMin.ToString(CultureInfo.InvariantCulture), "no-death-edge")
+                + " gone=" + gone
+                + " clientDeath=" + (ClientDeath ? 1 : 0)
+                + " clientDeathStreams=" + (DeathStreamMissing ? MissingDeathStreams : DeathStreamsMax.ToString(CultureInfo.InvariantCulture))
+                + " closed=" + (DeathStreamMissing ? MissingDeathStreams : DeathClosedMax.ToString(CultureInfo.InvariantCulture))
+                + " views=" + (DeathStreamMissing ? MissingDeathStreams : DeathViewsMax.ToString(CultureInfo.InvariantCulture))
+                + " terminal=" + (DeathStreamMissing ? MissingDeathStreams : (TerminalSeen ? "1" : "0"))
+                + " clientDeathPartPeak=" + Mark(ClientPartsAtDeath > 0, ClientPartsAtDeath.ToString(CultureInfo.InvariantCulture), "no-client-death");
+            n5 = "hostRetired=" + (HostRetired ? 1 : 0) + " clientRetired=" + (ClientRetired ? 1 : 0)
+                + " headController=" + (HeadControllerSeen ? 1 : 0) + " samples=" + Samples;
+            notes = "product=" + Product + " role=" + Role + " room=" + Room + " samples=" + Samples
+                + " hpFirst=" + Fmt(HpFirst) + " hpLast=" + Fmt(HpLast) + " hpMax=" + Fmt(HpMax)
+                + " stageSeconds={fight=" + Fmt(FightSeconds) + ",death=" + Fmt(DeathSeconds) + ",retire=" + Fmt(RetireSeconds) + "}"
+                + " fixtureHealthTopLevel=" + (FixtureHealthRead ? FixtureHealthMax.ToString("0.0", CultureInfo.InvariantCulture) : "MISSING(fixture-health)") + "/0.0/true"
+                + " deathChain=" + (DeathChainComplete ? "complete" : "pending")
+                + " retire=" + (RetireComplete ? "complete" : "pending");
+        }
+
+        public string Product = "unavailable", Role = "-", Room = "unavailable";
+        public float FixtureHealthMax = -1f;
+        public bool FixtureHealthRead;
+
+        public void FixtureHealth(float maxHp)
+        {
+            if (maxHp > 0f) { FixtureHealthMax = maxHp; FixtureHealthRead = true; }
+        }
+
+        private static string Fmt(float value)
+        {
+            return value < 0f ? "-1" : value.ToString("0.0", CultureInfo.InvariantCulture);
+        }
+    }
+    // <<< selfcheck-state
+
     private string BashelliskProductIdentity()
     {
         string env = Environment.GetEnvironmentVariable("ETGM_CANDIDATE_SHA");
@@ -46,263 +296,252 @@ public sealed partial class RealPlayProbe
         catch (Exception error) { return "unavailable(" + error.GetType().Name + ")"; }
     }
 
-    // ---- observation state (A = host, B = client) ----
-    private int BsSamples;
-    private string BsProduct = "unavailable";
-    private string BsRoom = "unavailable";
-    private string BsLastHostLine = "";
-    private string BsLastClientLine = "";
-    private bool BsHostSeen, BsHostHeadSeen, BsHostDeathSeen, BsHostRetired;
-    private int BsHostSegmentsFirst = -1, BsHostSegmentsMax, BsHostSegmentsLast;
-    private int BsHostGrowEvents, BsHostPickupMax, BsHostMidPickupEdges, BsHostDeathSegments;
-    // minos 2026-10-25: post-death MAX equals the first post-death sample and can equal the pre-death
-    // total, which would make "gone >= 1" a false negative. The gone measure is the MINIMUM observed
-    // after the death edge (segments are destroyed one by one by BashelliskDeathController.OnDeathCR).
-    private int BsHostDeathSegmentsMin = -1;
-    private bool BsHostFeedSeen, BsMidPickupWas;
-    private float BsHostHpFirst = -1f, BsHostHpLast = -1f, BsHostHpMax = -1f;
-    private int BsClientFramesMax, BsClientPartsMax, BsClientPartsFirst = -1;
-    private bool BsClientGrowthSeen, BsClientDeathTerminalSeen, BsClientRetired;
-    private int BsClientDeathStreamsMax, BsClientDeathClosed, BsClientDeathViews;
-    private bool BsClientHeadSeen;
-
     private IEnumerator ObserveBashelliskPresentation(RoomHandler room)
     {
-        // #85/#86 capability: supply the shared fixture-health triple explicitly; drivers that do
-        // not call this leave MISSING(...) in the shared receipt instead of inventing values.
-        BossFixtureProvideFixtureHealth(InstanceFixtureHealth, InstanceFixtureHealth, InstanceFixtureHealthNoRefill);
-        BsProduct = BashelliskProductIdentity();
-        BsRoom = (room == null ? "no-room" : room.GetRoomName() + "@" + (room.area == null ? "no-area" : room.area.basePosition.ToString()));
-        BossFixtureLogBoth("BASHELLISK-BEGIN role=" + role + " product=" + BsProduct + " room=" + BsRoom
-            + " bossGuid=" + BossFixtureRegistrationIdentity.bossGuid + " targetFloor=" + BossFixtureRegistrationIdentity.targetFloor
-            + " observationSeconds=" + BossFixtureRegistrationIdentity.observationSeconds.ToString("0", CultureInfo.InvariantCulture));
+        // #86 capability: the shared fixture now writes the fixture-health triple to the receipt top
+        // level. Supply the real values the shared #314 path enforces (max 100, not requested, no refill);
+        // a driver that stays silent would leave MISSING(...) in the receipt.
+        BossFixtureProvideFixtureHealth(100f, 0f, true);
+        BashelliskState.Product = BashelliskProductIdentity();
+        BashelliskState.Role = role ?? "-";
+        BashelliskState.Room = room == null ? "no-room" : room.GetRoomName() + "@" + (room.area == null ? "no-area" : room.area.basePosition.ToString());
         float started = Time.realtimeSinceStartup;
         float limit = started + BossFixtureRegistrationIdentity.observationSeconds;
         float next = 0f;
-        float postDeathUntil = -1f;
+        float deathEdgeAt = -1f;
+        float deathCapUntil = float.MaxValue;
+        BossFixtureLogBoth("BASHELLISK-BEGIN role=" + role + " product=" + BashelliskState.Product + " room=" + BashelliskState.Room
+            + " bossGuid=" + BossFixtureRegistrationIdentity.bossGuid + " targetFloor=" + BossFixtureRegistrationIdentity.targetFloor
+            + " observationSeconds=" + BossFixtureRegistrationIdentity.observationSeconds.ToString("0", CultureInfo.InvariantCulture));
         while (Time.realtimeSinceStartup < limit)
         {
+            float now = Time.realtimeSinceStartup - started;
             if (Time.realtimeSinceStartup >= next)
             {
-                next = Time.realtimeSinceStartup + 0.5f;
-                SampleBashelliskPresentation(room, "fight");
+                next = Time.realtimeSinceStartup + 0.25f;
+                SampleBashellisk(room, now);
+                PublishBashelliskObserved();
             }
-            if (BsHostDeathSeen && postDeathUntil < 0f) postDeathUntil = Time.realtimeSinceStartup + 20f;
-            bool bothDone = role == "A" ? (BsHostRetired && BsClientRetired) : (BsClientRetired && BsHostRetired);
-            if (bothDone && postDeathUntil > 0f && Time.realtimeSinceStartup > postDeathUntil) break;
-            if (postDeathUntil > 0f && Time.realtimeSinceStartup > postDeathUntil + 25f) break;
+            if (BashelliskState.HostDeath && deathEdgeAt < 0f)
+            {
+                deathEdgeAt = now;
+                deathCapUntil = Time.realtimeSinceStartup + 60f;
+            }
+            bool complete = BashelliskState.DeathChainComplete && BashelliskState.RetireComplete && BashelliskState.ClientDeath;
+            if (complete) break;
+            if (deathEdgeAt >= 0f && Time.realtimeSinceStartup > deathCapUntil)
+            {
+                BashelliskState.PushStatus("INCOMPLETE(death-chain-timeout)");
+                BossFixtureLogBoth("BASHELLISK-TIMEOUT death-chain seconds=" + now.ToString("0.0", CultureInfo.InvariantCulture));
+                break;
+            }
             yield return null;
         }
-        SampleBashelliskPresentation(room, "final");
+        SampleBashellisk(room, Time.realtimeSinceStartup - started);
+        BashelliskState.CloseStages();
         SummarizeBashelliskObservation();
     }
 
-    internal void SampleBashelliskPresentation(RoomHandler room, string phase)
+    private void SampleBashellisk(RoomHandler room, float now)
     {
-        BsSamples++;
         try
         {
-            if (role == "A") SampleBashelliskHost(room, phase);
-            else SampleBashelliskClient(room, phase);
+            if (role == "A") SampleBashelliskHost(room, now);
+            else SampleBashelliskClient(room, now);
         }
         catch (Exception error) { BossFixtureLogBoth("BASHELLISK-SAMPLE-FAILED role=" + role + " " + error.Message); }
     }
 
-    // ---- host: native head + body segments + pickups + death sequence ----
-    private void SampleBashelliskHost(RoomHandler room, string phase)
+    private void SampleBashelliskHost(RoomHandler room, float now)
     {
         AIActor boss = BossFixtureFindBoss(room);
-        if (boss == null)
+        BashelliskHostSample sample = new BashelliskHostSample();
+        sample.BossPresent = boss != null;
+        if (boss != null)
         {
-            if (BsHostSeen) BsHostRetired = true;
-            return;
-        }
-        BsHostSeen = true;
-        if (boss.healthHaver != null)
-        {
-            float hp = boss.healthHaver.GetCurrentHealth();
-            if (BsHostHpFirst < 0f) BsHostHpFirst = hp;
-            BsHostHpLast = hp;
-            BsHostHpMax = Mathf.Max(BsHostHpMax, boss.healthHaver.GetMaxHealth());
-            if (!boss.healthHaver.IsAlive) BsHostDeathSeen = true;
-        }
-        BashelliskHeadController head = boss.GetComponent<BashelliskHeadController>();
-        BashelliskDeathController death = boss.GetComponent<BashelliskDeathController>();
-        int segments = 0;
-        string segmentText = "";
-        if (head != null)
-        {
-            BsHostHeadSeen = true;
-            LinkedList<BashelliskSegment> body = head.Body;
-            int index = 0;
-            for (LinkedListNode<BashelliskSegment> node = body == null ? null : body.First; node != null; node = node.Next)
+            sample.HasHealth = boss.healthHaver != null;
+            if (sample.HasHealth)
             {
-                BashelliskSegment segment = node.Value;
-                if (segment == null) continue;
-                segments++;
-                if (index < 6)
-                {
-                    BashelliskBodyController bodyController = segment as BashelliskBodyController;
-                    tk2dBaseSprite sprite = segment.sprite;
-                    string clip = "-";
-                    tk2dSpriteAnimator animator = sprite == null ? null : sprite.GetComponent<tk2dSpriteAnimator>();
-                    if (animator != null && animator.CurrentClip != null) clip = animator.CurrentClip.name;
-                    segmentText += " seg" + index + "(sprite=" + (sprite == null ? "-" : sprite.spriteId.ToString(CultureInfo.InvariantCulture))
-                        + " pos=" + (segment.center == null ? "-" : segment.center.position.ToString())
-                        + " clip=" + clip
-                        + " broken=" + (bodyController == null ? "-" : (bodyController.IsBroken ? "1" : "0"))
-                        + " enabled=" + (segment.enabled ? "1" : "0") + ")";
-                    index++;
-                }
+                sample.Hp = boss.healthHaver.GetCurrentHealth();
+                sample.HpMax = boss.healthHaver.GetMaxHealth();
+                sample.Alive = boss.healthHaver.IsAlive;
             }
-            if (BsHostSegmentsFirst < 0) BsHostSegmentsFirst = segments;
-            if (segments > BsHostSegmentsLast && BsSamples > 1) BsHostGrowEvents++;
-            if (segments > BsHostSegmentsMax) BsHostSegmentsMax = segments;
-            BsHostSegmentsLast = segments;
-            if (head.AvailablePickups != null && head.AvailablePickups.Count > BsHostPickupMax)
-                BsHostPickupMax = head.AvailablePickups.Count;
-            bool midPickup = head.IsMidPickup;
-            if (midPickup && !BsMidPickupWas) BsHostMidPickupEdges++;
-            if (!midPickup && BsMidPickupWas) BsHostFeedSeen = true;
-            BsMidPickupWas = midPickup;
-            string headClip = "-";
-            tk2dSpriteAnimator headAnimator = head.sprite == null ? null : head.sprite.GetComponent<tk2dSpriteAnimator>();
-            if (headAnimator != null && headAnimator.CurrentClip != null) headClip = headAnimator.CurrentClip.name;
-            string line = "BASHELLISK-HEAD phase=" + phase + " segs=" + segments + " pickups="
-                + (head.AvailablePickups == null ? -1 : head.AvailablePickups.Count)
-                + " midPickup=" + (midPickup ? "1" : "0") + " clip=" + headClip + segmentText;
-            if (line != BsLastHostLine)
+            BashelliskHeadController head = boss.GetComponent<BashelliskHeadController>();
+            sample.HeadPresent = head != null;
+            if (head != null)
             {
-                BsLastHostLine = line;
-                BossFixtureLogBoth(line);
-            }
-        }
-        else
-        {
-            BossFixtureLogBoth("BASHELLISK-HEAD phase=" + phase + " headController=0 hp=" + BsHostHpLast.ToString("0.0", CultureInfo.InvariantCulture));
-        }
-        if (BsHostDeathSeen)
-        {
-            if (BsHostDeathSegments < segments) BsHostDeathSegments = segments;
-            if (BsHostDeathSegmentsMin < 0 || segments < BsHostDeathSegmentsMin) BsHostDeathSegmentsMin = segments;
-            BossFixtureLogBoth("BASHELLISK-DEATH-HOST phase=" + phase + " deathController=" + (death == null ? "0" : "1")
-                + " remainingSegments=" + segments + " remainingSegmentsMin=" + BsHostDeathSegmentsMin
-                + " hp=" + BsHostHpLast.ToString("0.0", CultureInfo.InvariantCulture)
-                + " bossNull=0");
-        }
-    }
-
-    // ---- client: replicated 0xAC body frames + 0xB9 death stream + replica actor ----
-    private void SampleBashelliskClient(RoomHandler room, string phase)
-    {
-        AIActor replica = BossFixtureFindReplicaBoss();
-        int frames = 0, partsMax = 0;
-        string partText = "";
-        IDictionary frameStates = Field<IDictionary>("replicaBodyFrames");
-        if (frameStates != null)
-        {
-            foreach (DictionaryEntry entry in frameStates)
-            {
-                object frame = entry.Value;
-                if (frame == null) continue;
-                frames++;
-                IList parts = BossFixtureMemberValue(frame, "parts") as IList;
-                int count = parts == null ? 0 : parts.Count;
-                if (count > partsMax) partsMax = count;
-                if (parts != null && parts.Count > 0 && partText.Length < 260)
+                try
                 {
-                    for (int i = 0; i < parts.Count && i < 5; i++)
+                    LinkedList<BashelliskSegment> body = head.Body;
+                    int segments = 0;
+                    string segmentText = "";
+                    if (body != null)
                     {
-                        object part = parts[i];
-                        object spriteObject = BossFixtureMemberValue(part, "sprite");
-                        tk2dBaseSprite partSprite = spriteObject as tk2dBaseSprite;
-                        partText += " part" + i + "(sprite=" + (partSprite == null ? "-" : partSprite.spriteId.ToString(CultureInfo.InvariantCulture))
-                            + " prefab=" + (BossFixtureMemberValue(part, "prefab") ?? "-")
-                            + " color=" + (partSprite == null ? "-" : partSprite.color.ToString())
-                            + " pos=" + (partSprite == null ? "-" : partSprite.transform.position.ToString()) + ")";
+                        int index = 0;
+                        for (LinkedListNode<BashelliskSegment> node = body.First; node != null; node = node.Next)
+                        {
+                            if (node.Value == null) continue;
+                            segments++;
+                            if (index < 6)
+                            {
+                                BashelliskSegment segment = node.Value;
+                                BashelliskBodyController bodyController = segment as BashelliskBodyController;
+                                tk2dBaseSprite sprite = segment.sprite;
+                                string clip = "-";
+                                tk2dSpriteAnimator animator = sprite == null ? null : sprite.GetComponent<tk2dSpriteAnimator>();
+                                if (animator != null && animator.CurrentClip != null) clip = animator.CurrentClip.name;
+                                segmentText += " seg" + index + "(sprite=" + (sprite == null ? "-" : sprite.spriteId.ToString(CultureInfo.InvariantCulture))
+                                    + " pos=" + (segment.center == null ? "-" : segment.center.position.ToString())
+                                    + " clip=" + clip
+                                    + " broken=" + (bodyController == null ? "-" : (bodyController.IsBroken ? "1" : "0"))
+                                    + " enabled=" + (segment.enabled ? "1" : "0") + ")";
+                                index++;
+                            }
+                        }
+                    }
+                    sample.HasSegments = true;
+                    sample.Segments = segments;
+                    sample.HasPickups = true;
+                    sample.Pickups = head.AvailablePickups == null ? 0 : head.AvailablePickups.Count;
+                    sample.MidPickup = head.IsMidPickup;
+                    tk2dSpriteAnimator headAnimator = head.sprite == null ? null : head.sprite.GetComponent<tk2dSpriteAnimator>();
+                    sample.Clip = headAnimator != null && headAnimator.CurrentClip != null ? headAnimator.CurrentClip.name : "-";
+                    string line = "BASHELLISK-HEAD phase=host segs=" + segments + " pickups=" + sample.Pickups
+                        + " midPickup=" + (sample.MidPickup ? "1" : "0") + " clip=" + sample.Clip + segmentText;
+                    if (line != BashelliskState.LastHostLine)
+                    {
+                        BashelliskState.LastHostLine = line;
+                        BossFixtureLogBoth(line);
                     }
                 }
+                catch (Exception error)
+                {
+                    sample.HasSegments = false;
+                    sample.HasPickups = false;
+                    BossFixtureLogBoth("BASHELLISK-HEAD-READ-FAILED " + error.GetType().Name + " " + error.Message);
+                }
             }
         }
-        if (frames > BsClientFramesMax) BsClientFramesMax = frames;
-        if (partsMax > BsClientPartsMax) BsClientPartsMax = partsMax;
-        if (BsClientPartsFirst < 0 && partsMax > 0) BsClientPartsFirst = partsMax;
-        if (BsClientPartsFirst >= 0 && partsMax > BsClientPartsFirst) BsClientGrowthSeen = true;
-        string deathText = "";
-        int streams = 0, closed = 0, views = 0;
-        IDictionary deathStreams = Field<IDictionary>("bashelliskDeathStreams");
-        if (deathStreams != null)
+        if (!BashelliskState.FixtureHealthRead)
         {
-            foreach (DictionaryEntry entry in deathStreams)
+            PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+            if (player != null && player.healthHaver != null) BashelliskState.FixtureHealth(player.healthHaver.GetMaxHealth());
+        }
+        BashelliskState.Host(sample, now);
+    }
+
+    private void SampleBashelliskClient(RoomHandler room, float now)
+    {
+        BashelliskClientSample sample = new BashelliskClientSample();
+        AIActor replica = BossFixtureFindReplicaBoss();
+        sample.ReplicaPresent = replica != null;
+        if (replica != null)
+        {
+            sample.ReplicaAlive = replica.healthHaver == null || replica.healthHaver.IsAlive;
+            BashelliskHeadController clientHead = replica.GetComponent<BashelliskHeadController>();
+            sample.HeadController = clientHead != null;
+            try
             {
-                object stream = entry.Value;
-                if (stream == null) continue;
-                streams++;
-                object view = BossFixtureMemberValue(stream, "view");
-                if (view != null) views++;
-                object closedValue = BossFixtureMemberValue(stream, "closed");
-                if (closedValue != null && Convert.ToBoolean(closedValue, CultureInfo.InvariantCulture)) closed++;
-                object terminal = BossFixtureMemberValue(stream, "terminalReceived");
-                if (terminal != null && Convert.ToBoolean(terminal, CultureInfo.InvariantCulture)) BsClientDeathTerminalSeen = true;
+                IDictionary frameStates = Field<IDictionary>("replicaBodyFrames");
+                if (frameStates != null)
+                {
+                    sample.HasFrames = true;
+                    int frames = 0, partsMax = 0;
+                    string partText = "";
+                    foreach (DictionaryEntry entry in frameStates)
+                    {
+                        object frame = entry.Value;
+                        if (frame == null) continue;
+                        frames++;
+                        IList parts = BossFixtureMemberValue(frame, "parts") as IList;
+                        int count = parts == null ? 0 : parts.Count;
+                        if (count > partsMax) partsMax = count;
+                        if (parts != null && partText.Length < 200)
+                        {
+                            for (int i = 0; i < parts.Count && i < 3; i++)
+                            {
+                                object part = parts[i];
+                                tk2dBaseSprite partSprite = BossFixtureMemberValue(part, "sprite") as tk2dBaseSprite;
+                                partText += " part" + i + "(sprite=" + (partSprite == null ? "-" : partSprite.spriteId.ToString(CultureInfo.InvariantCulture))
+                                    + " color=" + (partSprite == null ? "-" : partSprite.color.ToString()) + ")";
+                            }
+                        }
+                    }
+                    sample.Frames = frames;
+                    sample.Parts = partsMax;
+                    if (frames > 0 && partText.Length > 0)
+                    {
+                        string line = "BASHELLISK-REPLICA phase=client frames=" + frames + " parts=" + partsMax + partText;
+                        if (line != BashelliskState.LastClientLine)
+                        {
+                            BashelliskState.LastClientLine = line;
+                            BossFixtureLogBoth(line);
+                        }
+                    }
+                }
+                IDictionary deathStreams = Field<IDictionary>("bashelliskDeathStreams");
+                if (deathStreams != null)
+                {
+                    sample.HasDeathStreams = true;
+                    int streams = 0, closed = 0, views = 0;
+                    foreach (DictionaryEntry entry in deathStreams)
+                    {
+                        object stream = entry.Value;
+                        if (stream == null) continue;
+                        streams++;
+                        if (BossFixtureMemberValue(stream, "view") != null) views++;
+                        object closedValue = BossFixtureMemberValue(stream, "closed");
+                        if (closedValue != null && Convert.ToBoolean(closedValue, CultureInfo.InvariantCulture)) closed++;
+                        object terminal = BossFixtureMemberValue(stream, "terminalReceived");
+                        if (terminal != null && Convert.ToBoolean(terminal, CultureInfo.InvariantCulture)) sample.DeathTerminal = true;
+                    }
+                    sample.DeathStreams = streams;
+                    sample.DeathClosed = closed;
+                    sample.DeathViews = views;
+                    if (streams > 0 || closed > 0)
+                        BossFixtureLogBoth("BASHELLISK-DEATH-CLIENT phase=client streams=" + streams + " closed=" + closed
+                            + " views=" + views + " terminal=" + (sample.DeathTerminal ? "1" : "0")
+                            + " replicaAlive=" + (sample.ReplicaAlive ? "1" : "0"));
+                }
             }
+            catch (Exception error) { BossFixtureLogBoth("BASHELLISK-REPLICA-READ-FAILED " + error.GetType().Name + " " + error.Message); }
         }
-        if (streams > BsClientDeathStreamsMax) BsClientDeathStreamsMax = streams;
-        if (closed > BsClientDeathClosed) BsClientDeathClosed = closed;
-        if (views > BsClientDeathViews) BsClientDeathViews = views;
-        if (streams > 0) deathText = " deathStreams=" + streams + " closed=" + closed + " views=" + views
-            + " terminal=" + (BsClientDeathTerminalSeen ? "1" : "0");
-        BashelliskHeadController clientHead = replica == null ? null : replica.GetComponent<BashelliskHeadController>();
-        if (clientHead != null) BsClientHeadSeen = true;
-        if (replica == null)
+        if (!BashelliskState.FixtureHealthRead)
         {
-            if (BsClientFramesMax > 0 && BsClientPartsMax > 0) BsClientRetired = true;
+            PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+            if (player != null && player.healthHaver != null) BashelliskState.FixtureHealth(player.healthHaver.GetMaxHealth());
         }
-        else if (replica.healthHaver != null && !replica.healthHaver.IsAlive)
-        {
-            BossFixtureLogBoth("BASHELLISK-DEATH-CLIENT phase=" + phase + " replicaAlive=0 hp="
-                + replica.healthHaver.GetCurrentHealth().ToString("0.0", CultureInfo.InvariantCulture) + deathText);
-        }
-        string line = "BASHELLISK-REPLICA phase=" + phase + " frames=" + frames + " parts=" + partsMax
-            + " headController=" + (clientHead == null ? "0" : "1") + partText + deathText
-            + " replicaActor=" + (replica == null ? "0" : "1");
-        if (line != BsLastClientLine)
-        {
-            BsLastClientLine = line;
-            BossFixtureLogBoth(line);
-        }
+        BashelliskState.Client(sample, now);
+    }
+
+    private void PublishBashelliskObserved()
+    {
+        WriteBashelliskObservation();
+    }
+
+    private void WriteBashelliskObservation()
+    {
+        string n1, n2, n3, n4, n5, notes;
+        BashelliskState.Summarize(out n1, out n2, out n3, out n4, out n5, out notes);
+        BashelliskObservation.N1 = n1;
+        BashelliskObservation.N2 = n2;
+        BashelliskObservation.N3 = n3;
+        BashelliskObservation.N4 = n4;
+        BashelliskObservation.N5 = n5;
+        BashelliskObservation.notes = notes;
+        BashelliskObservation.status = BashelliskState.PendingStatus;
     }
 
     private void SummarizeBashelliskObservation()
     {
-        int introSeen = BossFixtureIntroSeen ? 1 : 0;
-        BashelliskObservation.N1 = "intro seen=" + introSeen + " start=" + BossFixtureIntroStartFrame
-            + " end=" + BossFixtureIntroEndFrame + " clientPhases=" + BossFixtureClientPhases.Count
-            + " clientIntroSprites=" + BossFixtureClientIntroSprites.Count;
-        BashelliskObservation.N2 = "hostSegments first=" + BsHostSegmentsFirst + " max=" + BsHostSegmentsMax
-            + " last=" + BsHostSegmentsLast + " growEvents=" + BsHostGrowEvents
-            + " clientFramesMax=" + BsClientFramesMax + " clientPartsMax=" + BsClientPartsMax;
-        BashelliskObservation.N3 = "pickupMax=" + BsHostPickupMax + " midPickupEdges=" + BsHostMidPickupEdges
-            + " feedCompleted=" + (BsHostFeedSeen ? 1 : 0) + " grows=" + BsHostGrowEvents
-            + " clientPartsGrowth=" + (BsClientGrowthSeen ? 1 : 0);
-        BashelliskObservation.N4 = "hostDeath=" + (BsHostDeathSeen ? 1 : 0) + " deathSegments=" + BsHostDeathSegments
-            + " deathSegmentsMin=" + BsHostDeathSegmentsMin
-            + " clientDeathStreams=" + BsClientDeathStreamsMax + " closed=" + BsClientDeathClosed
-            + " views=" + BsClientDeathViews + " terminal=" + (BsClientDeathTerminalSeen ? 1 : 0);
-        BashelliskObservation.N5 = "hostRetired=" + (BsHostRetired ? 1 : 0) + " clientRetired=" + (BsClientRetired ? 1 : 0)
-            + " barVisible=" + (BossFixtureBarVisible() ? 1 : 0) + " samples=" + BsSamples;
-        BashelliskObservation.status = "INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)";
-        BashelliskObservation.notes = "product=" + BsProduct + " role=" + role + " room=" + BsRoom
-            + " hpFirst=" + BsHostHpFirst.ToString("0.0", CultureInfo.InvariantCulture)
-            + " hpLast=" + BsHostHpLast.ToString("0.0", CultureInfo.InvariantCulture)
-            + " hpMax=" + BsHostHpMax.ToString("0.0", CultureInfo.InvariantCulture)
-            + " clientFrames=" + BsClientFramesMax + " clientParts=" + BsClientPartsMax
-            + " clientHead=" + (BsClientHeadSeen ? 1 : 0) + " hostHead=" + (BsHostHeadSeen ? 1 : 0)
-            + " samples=" + BsSamples;
-        BossFixtureLogBoth("BASHELLISK-RESULT " + BashelliskObservation.notes);
-        BossFixtureLogBoth("BASHELLISK-N1 " + BashelliskObservation.N1);
-        BossFixtureLogBoth("BASHELLISK-N2 " + BashelliskObservation.N2);
-        BossFixtureLogBoth("BASHELLISK-N3 " + BashelliskObservation.N3);
-        BossFixtureLogBoth("BASHELLISK-N4 " + BashelliskObservation.N4);
-        BossFixtureLogBoth("BASHELLISK-N5 " + BashelliskObservation.N5);
+        WriteBashelliskObservation();
+        string n1, n2, n3, n4, n5, notes;
+        BashelliskState.Summarize(out n1, out n2, out n3, out n4, out n5, out notes);
+        BossFixtureLogBoth("BASHELLISK-RESULT " + notes);
+        BossFixtureLogBoth("BASHELLISK-N1 " + n1);
+        BossFixtureLogBoth("BASHELLISK-N2 " + n2);
+        BossFixtureLogBoth("BASHELLISK-N3 " + n3);
+        BossFixtureLogBoth("BASHELLISK-N4 " + n4);
+        BossFixtureLogBoth("BASHELLISK-N5 " + n5);
     }
 }

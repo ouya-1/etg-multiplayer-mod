@@ -124,7 +124,7 @@
 | 入场：音效 | `UNCOVERED(authored-audio-bite)` | 0xBF/0xC0 只挂 4 个动画 callsite（`Checks.cs:32`） |
 | 入场：灯光/屏幕 | `UNCOVERED(cell-U:lighting-screen)` | 产品无 Boss 专灯通道（`Checks.cs:28`） |
 | 身体节段：材质/形状 | `UNCOVERED(no-channel-battle-material)` | 0xAC 只带色值不带材质（`Checks.cs:35`） |
-| 入场：客机入场逻辑仅 Gull 分支 | `product-gap:client-boss-intro-gull-only` | `Checks.cs:27`；`src/EtgMultiplayerBosses.cs:193-200,588` |
+| 入场：客机入场回放通道仅 Meduzi + GatlingGull 两条，Ammoconda 两者皆无 | `product-gap:client-boss-intro-gull-only` ※ | `Checks.cs:27`；`src/EtgMultiplayerBosses.cs:598`（调用 `TryStartClientMeduziIntro`）、`:880-886`（定义，门槛 `MeduziIntroDoer`）、`:199-200`（bit3 仅 gull）、`:223-229`（仅 `gullAnimator` 填入场素材）、`:599`（`(flags & 9) != 9` 早退）；`grep -n Gorgun src/EtgMultiplayerBosses.cs` = **0 命中** |
 | 吞食：客机 PickupCR / buffEffect / 强化材质 | `product-gap:ammoconda-feed-pickupcr` | `Checks.cs:31`；`src/EtgMultiplayerReplicaParts.cs:35-40,95-99`、`src/EtgMultiplayerMod.cs:2320-2345,2384-2520` |
 | 死亡：死亡灯光/震屏/淡出 | `UNCOVERED(cell-U:death-light)` | `Checks.cs:37` |
 | 死亡：逐颗出血粒子轨迹 | `UNCOVERED(not-observed:particle-tracks)` | 0xB9 只发 anchor kind，粒子在客机本地生成；只判 `clientDeathParticlePeak>=1` |
@@ -132,6 +132,26 @@
 | 角色互换（真 host/client 交换） | `UNCOVERED(order-bias-control:role-swap-unsupported)` | runner 固定 A=authority/B=client；互换需改共享 runner，本轮不做（§8.4 只用交替分析顺序，**不是**角色互换） |
 | 性能轴 | 见 §6 | 单候选单窗、无基线臂、不宣称提速 |
 
+
+※ token 名**沿用历史命名** `gull-only`（多票已用同码，不改名）；**实际语义 = 该 Boss 无专属客机入场通道，通用回放仅对 GatlingGull 生效**。当前实测共有**两条**客机入场通道：Meduzi 专属（`TryStartClientMeduziIntro`）与 GatlingGull 专属（flags bit3 + `introSprite`）。
+#### 4.3.1 `UNCOVERED` 承接票映射（2026-10-25；Lead 裁定：产品侧通道类一律挂伞票 **`#318`**）
+
+| slug | 承接票 | 说明 |
+| --- | --- | --- |
+| `product-gap:client-boss-intro-gull-only` | **`#317`**（客机入场泛化） | 唯一仍归 #317 的产品缺口 |
+| `UNCOVERED(authored-audio-bite)` | **`#318`**（专属音频通道） | 客机侧音频表现通道 |
+| `UNCOVERED(no-channel-battle-material)` | **`#318`**（复制体部件材质通道） | 0xAC 只带色值不带材质 |
+| `product-gap:ammoconda-feed-pickupcr` | **`#318`**（复制体部件 / 吞食通道） | 客机 `PickupCR`/`buffEffect`/强化材质 |
+| `UNCOVERED(cell-U:lighting-screen)` | `#318`（房间 ambient / 屏幕表现） | 产品无 Boss 专灯通道 |
+| `UNCOVERED(cell-U:death-light)` | `#318`（死亡灯光/震屏/淡出） | 同族表现通道 |
+| `UNCOVERED(not-observed:particle-tracks)` | `#318`（骨屑/碎屑表现通道） | 客机本地生成，轨迹不可采 |
+| `UNCOVERED(not-observed:boss-bar-retire)` | `#318`（黑化血条通道） | 客机 boss 血条退休表现 |
+| `UNCOVERED(not-observed:intro-camera)` | `#316`（帧级采样：相机位姿） | 量具缺口，非产品缺口 |
+| `UNCOVERED(not-observed:boss-intro-ui-card)` | `#316`（帧级采样：UI 层级） | 量具缺口 |
+| `UNCOVERED(order-bias-control:role-swap-unsupported)` | `#86` 需求（route 能力票：A/B 角色互换） | runner 固定 A=authority |
+| 性能轴（§6） | `#86` 需求（route 能力票：基线臂/重复窗） | 单候选单窗，无基线臂 |
+
+规则：①**不得**再用「超出本票范围」代替归属；每条 `UNCOVERED` 必须落到 `#316`/`#317`/`#318`/`#86` 之一。②产品侧通道类（音频/碎屑/ambient/血条/部件/灯光）一律 `#318`；帧级采样与 UI/相机读数类归 `#316`；route 能力类归 `#86` 需求。③`#318` 与本票互补不重叠：它只做**客机侧表现通道**，不改阈值与既有通道语义；其验收「每项至少一窗原生真实呈现」不阻塞本票开窗，只阻塞本票「通过关闭」的条件 2。
 ### 4.4 客机入场回放自证（Lead 裁定 2026-10-25；本票选 **A**）
 
 **结论：A —— Ammoconda 的客机入场走通用路径，而通用路径当前只有 GatlingGull 有素材 ⇒ 入场段不可判 PASS。**
@@ -142,6 +162,8 @@
 - `src/EtgMultiplayerBosses.cs:223-229`：`if (gull != null && gull.gullAnimator != null) { … frame.introSprite = sprite.spriteId; frame.introPosition = …; frame.introHeight = …; }` ⇒ **只有 Gull 填入场素材**；
 - `src/EtgMultiplayerBosses.cs:599`（同 `:802`）：`if ((frame.flags & 9) != 9) { DestroyBossIntroActors(frame.id); return; }` ⇒ 客机入场回放要求 `flags&9==9`，只有 Gull 满足；
 - 全 `src` grep `Bashellisk|Ammoconda`：仅命中 `src/EtgMultiplayerBashelliskDeathCapture.cs`（**死亡捕获**，`OnDeathCR` postfix/池/特效），**无任何入场实现**；
+- 客机入场**实测有两条通道**，均非 Ammoconda：Meduzi（`src/EtgMultiplayerBosses.cs:598` 调用、`:880-886` 定义，门槛 `MeduziIntroDoer`，另需 `frame.flags & 1`）与 GatlingGull（`:199-200` bit3、`:223-229` 入场素材、`:599` 早退）；`grep -n Gorgun src/EtgMultiplayerBosses.cs` = **0 命中**（无 Gorgun 专属入口）。
+- 游戏侧 Ammoconda **确有**原生入场 doer：`decompiled/BashelliskIntroDoer.cs:6-7` `[RequireComponent(typeof(GenericIntroDoer))] public class BashelliskIntroDoer : SpecificIntroDoer` ⇒ 主机侧 `GenericIntroDoer` 存在（`BossStateIntro` 可读到 `running/phase`），但**产品侧没有任何客机回放入口**处理 `BashelliskIntroDoer`（全 `src` grep `BashelliskIntro` = 0）⇒ 客机看不到入场动画，结论 A 不变。
 - boss 专属 IntroDoer 仅存在于：`src/EtgMultiplayerBossAssembly.cs:439`（`BulletBrosIntroDoer`）、`:452/477`（`GatlingGullIntroDoer`）、`src/EtgMultiplayerBlobulordPresentation.cs:166`（`BlobulordIntroDoer`）；`src/EtgMultiplayerMeduziVisuals.cs` **全文件无 `intro` 字样**（纯视觉广播）。
 
 判据后果（写死）：
@@ -151,6 +173,29 @@
 3. 仍可判的部分：主机入场状态机（§4.1 行 92）、客机部件/副本（`replicaBodyFrames` 的 `frames/parts` 与部件 `sprite/color/pos`，§4.1 行 93/96 的存在性部分）。**只有**「客机入场动画回放」一面不可判 PASS。
 4. 改判条件：atlas「Gull-only 泛化」产品票落地并合入后，需新的 PREREG 修订 + minos 复签，方可改判该面；本票不得自行放宽。
 
+### 4.5 观察器读数契约（v2.4；`N1..N5` / 日志行 / `notes` token 的唯一权威定义）
+
+观察器实现：`tests/fixtures/boss-presentation-ammoconda-room/RealPlayBossPresentationBashellisk.cs`；其中 `// >>> selfcheck-state` 与 `// <<< selfcheck-state` 之间是**无 Unity 依赖**的状态机，离线自检脚本**按标记原样抽取**编译并喂合成帧序列（不是副本，改代码即改自检）。
+
+| 字段 | 实现读数 | 缺失/未发生时的写法 |
+| --- | --- | --- |
+| `N1` | `intro seen/start/end`（宿主 `BossFixtureIntroSeen/StartFrame/EndFrame`）+ `clientPhases`/`clientIntroSprites` + `introSource=generic-gull-only` | 阶段未发生 ⇒ `unobserved(phase-absent:<原因>)` |
+| `N2` | `hostSegments first/max/last/growEvents`（`BashelliskHeadController.Body` 遍历）+ `clientFramesMax`/`clientPartsMax`（`Field<IDictionary>("replicaBodyFrames")`） | 无段读数 ⇒ `MISSING(segments)`；客机无副本 ⇒ `unobserved(phase-absent:no-replica-frames)` |
+| `N3` | `pickupMax`/`midPickupEdges`/`feedCompleted`（`BashelliskHeadController.AvailablePickups`、`IsMidPickup` 上升沿/下降沿）+ `grows` + `clientPartsGrowth` | 无 pickups 通道 ⇒ `MISSING(pickups)` |
+| `N4` | `hostDeath`、`deathSegments`(max)、`deathSegmentsMin`、`gone = hostSegments max − deathSegmentsMin`、`clientDeathStreams/closed/views/terminal`（`Field<IDictionary>("bashelliskDeathStreams")` 的 `view/closed/terminalReceived`）、`clientDeathPartPeak` | 无死亡边沿 ⇒ `unobserved(phase-absent:no-death-edge)`；客户端死亡但无流读数 ⇒ `MISSING(death-streams)` |
+| `N5` | `hostRetired`/`clientRetired`/`headController`/`samples` | 同上规则 |
+| `notes` | `product`、`role`、`room`、`samples`、`hpFirst/hpLast/hpMax`、**`stageSeconds={fight,death,retire}`**、**`fixtureHealth=100.0 fixtureHealthRequested=false fixtureHealthNoRefill=true`**、`deathChain`、`retire` | 读不到玩家血量 ⇒ `fixtureHealth=MISSING(fixture-health)` |
+
+写死规则（判据）：
+
+1. **禁止**出现 `unobserved(not-implemented)`：无实现即视为未过门（自检与静态门都拦）；只允许 `unobserved(phase-absent:<具体原因>)`（该阶段确实未发生）与 `MISSING(<字段>)`（输入缺失，必须显式报错，**不得静默 0**）。
+2. `N1..N5` 与 `notes` 在**每个采样点**回填共享 `BossPresentationFixtureObservation`（不只结尾），因此即便运行被提前收尾也不会退回默认 `unobserved`。
+3. **观测终止条件**（与战斗时长解耦）：击杀 → 死亡链完成（`hostDeath=1 ∧ gone>=1 ∧ clientDeath=1 ∧ terminal=1`）→ 退役完成（`hostRetired=1 ∧ clientRetired=1`）→ 立即结束；死亡边沿之后最多再等 **60 s**，超时记 **`INCOMPLETE(death-chain-timeout)`**（**不是** PASS）；总预算仍受 `observationSeconds=240` 约束。窗口期可用时长由 #86 新增能力保证：本夹具 `fixture.json` 设 **`postKillHoldSeconds=30`**（整数秒 1..120，runner 侧 `[ValidateRange(1,120)]`，非法值显式 `INVALID(fixture:post-kill-hold-invalid)`），因此击杀后至少还有 30 s 观测窗，与战斗长短无关。
+4. 日志读法：`BASHELLISK-BEGIN`（身份/角色/房间/预算）、`BASHELLISK-HEAD`（段/吞食状态，变化才打）、`BASHELLISK-REPLICA`（客机副本 frames/parts）、`BASHELLISK-DEATH-HOST`（死亡边沿剩余段）、`BASHELLISK-DEATH-CLIENT`（客机死亡流）、`BASHELLISK-TIMEOUT`（死亡链超时）、`BASHELLISK-RESULT`（`notes` 全量）、`BASHELLISK-N1..N5`（五组终值）。
+5. **收据字段（#86 批 1 已合入，2026-10-25 起生效）**：
+   - `stageSeconds={fight,death,retire}` 仍写在驱动可写的 `observation.notes`（harness 未提供顶层字段）。
+   - `fixtureHealth` / `fixtureHealthRequested` / `fixtureHealthNoRefill` **已是收据顶层字段**：共享夹具无条件写，未提供时恒为 `MISSING(<field>)`。本驱动在观察开始即调用 `BossFixtureProvideFixtureHealth(100f, 0f, true)` ⇒ 顶层恒为 `100.0` / `0.0` / `true`（`0.0` 表示「未请求」，即 `Requested=false` 的数值写法，格式由共享夹具决定）。`notes` 内的 `fixtureHealthTopLevel=…` 仅作**同一次调用的回显**，判定以**顶层字段**为准。
+   - 这两类都是**采集通道**，不是 `#316` 的帧级采样。
 ## 5. 独立复算与离线门（窗口前必须全绿）
 
 | 门 | 命令 | 通过判据 |
@@ -380,6 +425,20 @@ tests\run_real_play_probe.ps1 -LaunchGame -UserAuthorizedLive -SaveProtectionWai
 - 退回点 2（读数与留档不一致）：§13.4 已改为并列写两次运行，并指明**随窗采用** `compile-gate-m3-final/compile-gate.json`（dll 18,944 B / `114669C4B7AB4CD4…` / 03:11:13），首次 `compile-gate-m3/`（`D39AD315…` / 03:10:33）仅作历史。
 - 记录项 a：反编译路径更正为 `decompiled/Dungeonator/RoomHandler.cs:774`。
 - 未改：driver 逻辑、§12 判据/阈值/两轴/UNCOVERED、`fixture.json` 的 a–g 字段。
+### 13.5 v2.4 离线门读数（2026-10-25；`docs/current/boss-asset-table-20261025.md` epoch 24 基线）
+
+| 门 | 命令 | 读数 |
+| --- | --- | --- |
+| 观察器编译门 | `pwsh -NoProfile -File tests/fixtures/boss-presentation-ammoconda-room/compile-gate.ps1 -Out <dir>` | `status=PASS` / `exitCode=0` / `errorCS=0` / `fixture-observer-gate.dll` **23,552 B** / sha256 `2E493D9AED495C22…`（#86 批 1 rebase 后重跑） |
+| 观察器离线自证 | `pwsh -NoProfile -File tests/fixtures/boss-presentation-ammoconda-room/selfcheck.ps1 -Out <dir>` | `status=PASS`；正向 `OBSERVATION-GATE-CHECKS checked=7 failed=[]` + `SELFCHECK-PASS`；**4 条负控**（`--omit-pickups`/`--omit-segments`/`--omit-streams`/`--omit-fixture-health`）全部 `SELFCHECK-NEG-PASS`（缺输入 ⇒ 显式 `MISSING(...)`，非静默 0） |
+| 静态门（含自证） | `pwsh -NoProfile -File tests/fixtures/boss-presentation-ammoconda-room/static-gate.ps1` | `status=PASS` / **46/46**（#86 批 1 后 stub 多一条 `BossFixtureProvideFixtureHealth` ⇒ `harness-api-derived:*` 增 1） |
+| 路线计划门 | `pwsh -NoProfile -File tests/test_boss_route_plan.ps1` | `SUMMARY pass=19 fail=0` |
+| 五夹具编译门（G1'） | `pwsh -NoProfile -File tests/test_boss_presentation_fixture.ps1 -Root .` | 见 §13.6 读数 |
+| 产品编译（只编译不部署） | `<clean worktree @ main bd075dc>/build_and_run.ps1 -BuildOnly` | `BUILD-OK NOT-DEPLOYED` / exit 0 / `build/EtgMultiplayerMod.dll` **4,468,736 B** / sha256 `a904c7a659c0dfd8…`（main 源，无本 lane src 改动） |
+
+**自证口径**：`selfcheck.ps1` 按 `// >>> selfcheck-state` 标记从观察器**原样抽取**无 Unity 依赖的状态机（不是副本），编译成独立 exe 后喂合成帧序列：入场（seen/start/end/phases/sprites）→ 战斗（段 3→5、吞食 0→1→0、hp 100→0）→ 死亡（段 5→0）→ 客机（frames/parts、死亡流/terminal、退役）→ 退役；断言五组字段均产出真实数值 + `notes` 内含 `stageSeconds={fight,death,retire}` 与 `fixtureHealth=100.0`。
+
+**资产表对齐**：`docs/current/boss-asset-table-20261025.md` 第 56 行 #85 = floor **2** / tileset **GUNGEON** / guid `da797878d215453abba824ff902e21b4` / 房名 `BashelliskRoom01`（表内标注 unverified）。本票 **M3b 原生窗已实测** `room=BashelliskRoom01`、`placed=1`、`guid=e4786a6e…`（放置实例 guid，非 boss guid）⇒ 房名一项可据此由表内 unverified 升级为「窗口确认」；guid/层沿用表中值，不从旧会话猜。
 ## 14. 载体映射（等价复现类；PREREG v2，2026-10-25）
 
 裁定来源：sisyphus 2026-10-25 复核（14 条中 12 条直接批准 + M4 改差值式 + M6 补逐组配对 + M8/M3 限定），Lead 生效前复核批准原话要点：Z 段阈值原文完整、§12.4 行 317/318 原样、M4 差值式且留 v1 误植修正记录、M6 有 `∀(case,cycle): |A|=1 ∧ |B|=1` + `Σ×2==|receipts|` + `dungeonSha` 相等、M8/M3 限定在位、4 项 NOT-REPRODUCIBLE 与更弱类明确排除。
@@ -419,4 +478,49 @@ tests\run_real_play_probe.ps1 -LaunchGame -UserAuthorizedLive -SaveProtectionWai
 | 2026-10-25 | v2 | 新增 §14 载体映射 14 条（等价复现类，M1–M14）；M6 采用逐 (case,cycle) 配对计数 + `Σ_pairs×2 == |receipts|`；M8 限定 `result.json.status` 仅判 runner 正常收尾；M3 保留记录项不设阈值。*M4 的 `deathSegments` 写法已被 v2.1 取代，复判不得使用。* | 判据、阈值、两轴、UNCOVERED 均**不变**；仅新增载体说明 |
 | 2026-10-25 | v2.1 | minos 记录项落实：M4 改用 `deathSegmentsMin`（死亡边沿后**最小**剩余段数，新增 `BsHostDeathSegmentsMin`，见驱动 `:58-61/:179-184`）并写明采样窗口，且判据前置 `deathSegmentsMin >= 0`（`-1` ⇒ `INCOMPLETE(no-death-edge-observed)`）；M2 补「`feedCompleted` 下降沿 + 合取 `grows>=1` ⇒ 不放宽」；M12 标注 `54EB31AA…/4,356,608 B` 为上次窗口示例值；§14.1.3 点名 4 项 NOT-REPRODUCIBLE（速率类 6 项 / `clientDeathPartPeak` / 分析器 exit 0 / `fixtureHealth`） | 判据、阈值、两轴、UNCOVERED **仍不变**；仅驱动新增一个观测量与文档措辞 |
 | 2026-10-25 | v2.2 | 依 Lead 裁定新增 §4.4「客机入场回放自证」：本票选 **A**（Ammoconda 走通用路径、通用路径仅 Gull 有素材 ⇒ 入场段不可判 PASS），并写死判定时强制记 `UNCOVERED(product-gap:client-boss-intro-gull-only)`、不得以主机侧读数替代、改判需新修订+复签 | 判据、阈值、两轴、UNCOVERED 条数**不变**；仅把既有 UNCOVERED 的判定要求写实 |
-未定项（窗口前必须清）：① ~~布局修复合并提交 sha~~ = `9f6ab46`（已合入 main）；② ~~候选 sha256/字节数~~ = `ed7fb0ce…` / 4,412,416 B（G1 主线构建事实）；③ ~~minos 签章~~ = PASS 并已随 `9f6ab46` 入 main；④ GO 编号（等 sisyphus 发 GO-85-M / GO-85-P）；⑤ 两窗 `-OutputDirectory` 实际时间戳。
+| 2026-10-25 | v2.3 | 依 sisyphus 口径补充：§4.3 入场行改为「客机入场回放通道仅 Meduzi + GatlingGull 两条，Ammoconda 两者皆无」+ token 脚注（历史命名 `gull-only`，语义=无专属通道）；§4.4 补两通道实测与 `BashelliskIntroDoer`（游戏侧存在、产品侧无回放入口） | 判据、阈值、UNCOVERED 条数与 token 名**均不变** |
+| 2026-10-25 | v2.4 | 真观察器落地：新增 §4.5 读数契约（`N1..N5`/`notes` 字段级定义、`unobserved(phase-absent:…)` 与 `MISSING(…)` 规则、禁止 `not-implemented`、每采样点回填、`stageSeconds={fight,death,retire}`、`fixtureHealth` 三字段、死亡链 60 s 有界超时 `INCOMPLETE(death-chain-timeout)`）；新增 §13.5 离线自证门（`selfcheck.ps1`，7 项断言 + 4 条负控，静态门 45/45） | 判据、阈值、两轴、UNCOVERED 条数**不变**；仅把观测量与门写实 |未定项（窗口前必须清）：① ~~布局修复合并提交 sha~~ = `9f6ab46`（已合入 main）；② ~~候选 sha256/字节数~~ = `ed7fb0ce…` / 4,412,416 B（G1 主线构建事实）；③ ~~minos 签章~~ = PASS 并已随 `9f6ab46` 入 main；④ GO 编号（等 sisyphus 发 GO-85-M / GO-85-P）；⑤ 两窗 `-OutputDirectory` 实际时间戳。
+| 2026-10-25 | v2.5 | 依 Lead 收单政策新增 §16「收单形态自评」：三条件逐条对照、P0-1…P0-13 逐条状态表、当前形态 **`卡住了` `BLOCKED(#317:client-boss-intro-泛化未落地)`**、禁止项四条自检 | 判据/阈值/UNCOVERED 条数**不变**；仅收单形态与归属写实 |
+| 2026-10-25 | v2.6 | 依 Lead 伞票 `#318` 裁定新增 §4.3.1 `UNCOVERED` 承接票映射：产品侧通道类 8 条 → `#318`、帧级采样 2 条 → `#316`、客机入场 1 条 → `#317`、route 能力 2 条 → `#86` 需求；取消「超出本票范围」写法 | 判据/阈值/UNCOVERED 条数**不变**；仅归属写实 |
+
+## 16. 收单形态自评（Lead 政策 2026-10-25）
+
+### 16.1 三条充分条件逐条对照
+
+| 条件 | 本票现状（M3b 已收窗、M3c 未开） | 缺口 / 归属 |
+| --- | --- | --- |
+| 1) **P0/主判据全部有真实原生读数且 PASS**（不接受推算、不接受主机侧替代客机侧） | **未满足** | 路线类 P0-1…P0-6 已有 M3b 原生读数且 PASS（下表）；`N1..N5` 五组在 M3b 为默认值属**量具缺陷**（已于 `34d9ae5` 修，待 M3c 实测）；**客机入场回放**一条**结构不可达**（#317） |
+| 2) 每条 `UNCOVERED(...)` 有明确归属 | **已满足（文档层）** | 12 条逐条落到 §4.3.1：产品侧通道类 8 条 → **`#318`**（音频/材质/吞食/ambient/死亡灯光/碎屑/血条），帧级采样类 2 条 → **`#316`**，客机入场 1 条 → **`#317`**，route 能力类 2 条（角色互换、性能轴）→ **`#86` 需求**；**不再使用「超出本票范围」替代归属** |
+| 3) 每条 `INCOMPLETE(...)` 分类且不含「没实现却当没发生」 | **已满足（文档层）** | **载体退役**：速率类 6 项、分析器、`fixtureHealth` 旧口径（§14.1.3 逐条点名）；**相位未发生**：`unobserved(phase-absent:…)`；**量具缺陷**：M3b 的 `N1..N5` 默认值（已修）。`INCOMPLETE(no-death-edge-observed)`/`INCOMPLETE(death-chain-timeout)` 属**相位未发生/量具有界**，均在 §4.5 写死来源 |
+
+### 16.2 P0/主判据逐条（M3b 实测 / M3c 待测）
+
+| # | P0 判据 | M3b 原生读数 | 状态 |
+| --- | --- | --- | --- |
+| P0-1 | 候选身份（product / installed） | `productHash=1A02F823…`、`installedHash=54EB31AA… / 4,356,608 B`、saves 6/6 未变 | **PASS（原生）** |
+| P0-2 | pin 三件套翻转 | `pinUsed=true`、`armWrites=498/1145`、`AuditFloor matched` | **PASS（原生）** |
+| P0-3 | 房间身份 | `room=BashelliskRoom01`、`placed=1`、`bossGuid=da797878…` | **PASS（原生）** |
+| P0-4 | 原生路线 | 电梯直达 2 层 → 集结 2/2 → 真门 → 战斗 | **PASS（原生）** |
+| P0-5 | 击杀终态 | `healthZero=true`、`roomCleared=true` | **PASS（原生）** |
+| P0-6 | 双端同副本 | `dungeonSha=014BA287` 双端相同、`normalRoomsCleared=0` | **PASS（原生）** |
+| P0-7 | N1 入场（主机状态机 + **客机回放**） | 主机段 M3b 未读数（量具缺陷）；**客机回放结构不可达** | `PARTIAL` + `UNCOVERED(product-gap:client-boss-intro-gull-only)` ⇒ **不满足条件 1** |
+| P0-8 | N2 身体节段（host/client） | M3b `N2` 为默认值（量具缺陷，`34d9ae5` 已修） | 待 M3c |
+| P0-9 | N3 吞食（`hostPickupPeak`/`hostGrowDelta`/`hostBiteOpenSeen`） | 同上 | 待 M3c |
+| P0-10 | N4 逐节死亡（含 `clientDeathPartPeak`） | 同上；`BASHELLISK-DEATH-*` M3b 为 0 行 | 待 M3c |
+| P0-11 | N5 退役/残留 | 同上 | 待 M3c |
+| P0-12 | 四行视觉闸（`room/gather/introCardBar`） | M3b `fourLines` 三项 true | **PASS（原生）** |
+| P0-13 | 速率类 6 项（`samples/countRate/posP95/sprite|flip|colorRate`） | 无（`frames.tsv` 由分析器算，分析器为退役载体） | `INCOMPLETE(carrier-retired:rate-metrics)`，挂 `#316` |
+
+### 16.3 收单形态结论（当前 = `卡住了`）
+
+- **形态：`卡住了`**，码 `BLOCKED(#317:client-boss-intro-泛化未落地)`；票保持 **open**。承接票落地后形态不变：`#318` 只影响「通过关闭」的条件 2 归属，不解除 `#317` 对条件 1 的结构性阻塞。
+- 理由：P0-7 的「客机入场回放」在**产品侧结构不可达**（实测仅 Meduzi + GatlingGull 两条客机入场通道，Ammoconda 皆无，§4.4）⇒ **只要 `#317` 未落地，条件 1 不可能满足**。
+- 因此本票**不可能**以「通过关闭」收单；也**不**以「退回修正」收单（M3b 无产品失败读数，`INVALID(fixture:seed-baseline-diverged)` 是夹具/seed 基线问题，非产品缺陷）。
+- 形态随读数变化：M3c 后若 `N1..N5` 全为真实读数且除入场面外全 PASS ⇒ 仍 `卡住了`（码不变）；若出现**产品失败读数**（如客机部件不跟随、死亡流缺失）⇒ 改 `退回修正`，码 `RETURN(product-failure:<clause>)`。
+
+### 16.4 禁止项自检
+
+1. **不把 UNCOVERED 当 PASS**：12 条 UNCOVERED 全部标「不可判 PASS」，入场面另加 §4.4 强制记录 + §4.5 分侧规则。
+2. **不把 INCOMPLETE 当通过**：wrapper 的 `INCOMPLETE(native-presentation-not-implemented)` 只是机器标记；产品判定逐格走 §4.5。
+3. **不用「次数够多」替代判据**：单候选单窗，不重复跑替代判据；分析器仅作复算。
+4. **不用主机侧冒充客机侧**：§4.4 第 2 条写死；`N1..N5` 的 host/client 分侧独立统计，`N2/N4` 客机字段只取 `replicaBodyFrames` / `bashelliskDeathStreams`。

@@ -70,6 +70,18 @@ foreach ($name in $autoNames) {
     $present = [regex]::IsMatch($realHarness, $pattern)
     Check ('harness-api-derived:' + $name) $present $name
 }
+# The observation state machine must produce real values from a synthetic frame sequence, and its
+# negative controls must report the missing input instead of a silent zero.
+$selfDir = Join-Path ([IO.Path]::GetTempPath()) ('etgm-85-selfcheck-' + [Guid]::NewGuid().ToString('N'))
+$selfExit = 127
+$selfStatus = '?'
+try {
+    $selfJson = (& (Join-Path $fixtureDir 'selfcheck.ps1') -Root $root -Out $selfDir 2>&1 | Out-String)
+    $selfExit = $LASTEXITCODE
+    if (Test-Path -LiteralPath (Join-Path $selfDir 'selfcheck.json')) { $selfStatus = (Get-Content -LiteralPath (Join-Path $selfDir 'selfcheck.json') -Raw | ConvertFrom-Json).status }
+} catch { $selfExit = 127 }
+Check 'observer-selfcheck' ($selfExit -eq 0 -and $selfStatus -eq 'PASS') ('exit=' + $selfExit + ' status=' + $selfStatus)
+if (Test-Path -LiteralPath $selfDir) { Remove-Item -LiteralPath $selfDir -Recurse -Force -ErrorAction SilentlyContinue }
 $result = [ordered]@{schema=1;status=$(if($failed.Count){'FAIL'}else{'PASS'});testId=$id;checks=$checks.Count;failures=@($failed);nativeExecution=$false;rows=$checks}
 if ($Out) { New-Item -ItemType Directory -Path $Out -Force | Out-Null; $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Out 'static-gate.json') -Encoding utf8NoBOM }
 [pscustomobject]$result | ConvertTo-Json -Depth 4

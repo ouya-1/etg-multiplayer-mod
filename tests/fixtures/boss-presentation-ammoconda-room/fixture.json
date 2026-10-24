@@ -26,5 +26,6 @@
     "tests/RealPlayProbe.cs",
     "tests/run_real_play_probe.ps1"
   ],
-  "driverNotes": "driverFiles = fixture-local driver+wrapper only（静态门只扫这两个）；门内驱动 RealPlayBossRoomEntry 与共享 harness 由 #84/#91 自己的门约束。旧的 RealPlayBossPresentationAmmocondaCase.cs（AIActor.Spawn 直生成）不进 driverFiles，只作单元/离线证据。"
+  "driverNotes": "driverFiles = fixture-local driver+wrapper only（静态门只扫这两个）；门内驱动 RealPlayBossRoomEntry 与共享 harness 由 #84/#91 自己的门约束。旧的 RealPlayBossPresentationAmmocondaCase.cs（AIActor.Spawn 直生成）不进 driverFiles，只作单元/离线证据。",
+  "postKillHoldSeconds": 30
 }
