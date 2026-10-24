@@ -65,7 +65,7 @@
 
 | 门 | 命令 / 产物 | 结果 |
 |---|---|---|
-| compile-only（rebase 后 HEAD `7bc00c8` 重建） | `-CompileOnly -OutputDirectory build/lane-297-a3/compile-20261024084500` | `COMPILE_ONLY_PASS exit=0 psParseErrors=0`；`EtgRoomSnapshotFixture.dll` sha256 `85DC7092DDFE14D6DF213AF5082067F46DD6CAA972EE64DA42B981B640E92316`（69,120 B）；`compile-result.json`。csc 未加 `/deterministic`，每次编译 MVID 不同 ⇒ 窗口必须用当次编译产物 |
+| compile-only（CR-C5 修法后，2026-10-24 09:17） | `-CompileOnly -OutputDirectory build/lane-297-a3/compile-20261024091749` | `COMPILE_ONLY_PASS exit=0 psParseErrors=0`；`EtgRoomSnapshotFixture.dll` sha256 `C9F21DF07C219CDBE0007E174A1865F4181EEA1A35A17F0769600BE6270B2B4B`（73,728 B）；`compile-result.json`。csc 未加 `/deterministic`，每次编译 MVID 不同 ⇒ 窗口必须用当次编译产物 |
 | PS7 AST（runner） | `Parser::ParseFile` | `PS_AST_ERRORS=0` |
 | PS7 AST（窗口助手） | `save-backup.ps1` / `save-compare.ps1` / launcher | 三者 `PS_AST_ERRORS=0` |
 | analyzer selftest | `python tests/analyze_room_snapshot.py --selftest` | `SELFTEST_PASS 8/8` |
@@ -81,7 +81,7 @@
 C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe -NoProfile
   -File "G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-297-a3\tests\run_room_snapshot_fixture.ps1"
   -SanityLaunch -SanityRunId sanity-native-20261024-gob3d7 -SanityTimeoutSeconds 90
-  -FixtureDll "G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-297-a3\build\lane-297-a3\compile-20261024084500\EtgRoomSnapshotFixture.dll"
+  -FixtureDll "G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-297-a3\build\lane-297-a3\compile-20261024091749\EtgRoomSnapshotFixture.dll"
   -CandidateManifest "G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue4-20261024-051812063-3b802902\result.json"
   -OutputDirectory "G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-297-a3\build\lane-297-a3\sanity-native-20261024-gob3d7"
 ```
@@ -99,7 +99,7 @@ C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\p
 ```
 
 - launcher splat（19 键，全部在 runner 参数表内）：`LaunchGame/UserAuthorizedLive/SaveProtectionWaived=true`、`Mode=room`、`Actions=snapshot,rewind,respawn`、`Repeat=3`、`RoleMode=actor`、`Roles=A,B`、`CameraView=room`、`Seconds=8`、`ObserveFrames=30`、`BasePort=19441`、`TimeoutSeconds=600`、`Python=python`、`CandidateManifest`、`FixtureDll`、`ExternalMonitoringRecord`、`NativeWindowId`、`OutputDirectory`。
-- 准入断言：`-Candidate` 必填 + sha 冻结 `4B41B945…1001`；dep 冻结 `54EB31AA…0341`；fixture `85DC7092…2316`；candidate manifest `ok=true/drift=false` 且 retained.sha 一致；extmon 存在（prometheus 窗内落，`tool=none/covered=false`）；out 必须新且含 GO nonce；EtG=0；19441/19442 可绑；采样器 0（隔 3 s 两次）。
+- 准入断言：`-Candidate` 必填 + sha 冻结 `4B41B945…1001`；dep 冻结 `54EB31AA…0341`；fixture `C9F21DF0…2B4B`；candidate manifest `ok=true/drift=false` 且 retained.sha 一致；extmon 存在（prometheus 窗内落，`tool=none/covered=false`）；out 必须新且含 GO nonce；EtG=0；19441/19442 可绑；采样器 0（隔 3 s 两次）。
 - 存档：开窗前 `save-backup.ps1` 备份 `%USERPROFILE%\AppData\LocalLow\Dodge Roll\Enter the Gungeon` → `<out>/save-backup/` + `<out>/save-backup.manifest.json`；窗后 `save-compare.ps1` **只比对不还原**（`<out>/save-compare.json`，`restored=false`）。
 - 预计墙钟：A 启动 ~35 s、B 错峰 ~2 s + 启动 ~35 s（重叠）、入场 ~60–120 s、18 份 case ~160 s、退场 ~10 s ⇒ 约 300–420 s；budget 600 s。
 
@@ -129,3 +129,36 @@ C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\p
 
 - 收 lane 时删除：`build/lane-297-a3/`（compile、dryrun、窗口证据副本、存档备份）、worktree、分支 `wt/297-a3`。
 - 证据保留：`window-result.json` + `window-diag.log` + `root/*/session-status-*.json` + `root/*/criteria-*.json` + `root/*/suite-result.json`（按窗口需要复制到 prometheus 证据目录后再删）。
+
+## 9. 实测（prometheus 执行、本 lane 只读）
+
+### 9.1 sanity（nonce `gob3d7`，2026-10-24 08:03，≤120 s，只 A 端）
+
+`status=SANITY_PASS`、4/4 checks、exit=0、17.58 s。`sanity-result.json` sha256 `97A456A36B0B09CD4A7911D6E2B93B82F85B372E2AFABA96F94B03A1C9563064`；树内 `LogOutput.log` 17,670 B（sha `D44E8DE0AF3164E0F2E0B4916BDE3E8603E9A7C984D360D0AE5170B222FB5B66`），`Chainloader started`+`Loading [Room Snapshot Fixture` 同现 3.09 s；游戏目录 `BepInEx/LogOutput.log` sha 前后均为 `8C901FFF2C5B523CD5C093529A99184FD095844C6D31290028380DAB3806408C`（隔离成立）；`sanity-ready-A.json` sha `DEEF97E1756A66287A085E1545E28889BBABA2D1212490FEEE705652035BE178`（suiteRunId/pid=33844/role=A 匹配）。
+
+### 9.2 产品窗 gob3e3（NO-GO，未起游戏）
+
+`NO-GO(launcher:out-dirtied-before-runner)`：旧 launcher 把存档备份写进自己的 Out，再交给要求「Out must be fresh」的 runner。已修（备份移到 `<lane>/save-backup-<nonce>/`、写后复验 Out fresh、失败即 `NO-GO(out-dirty-after-backup)`）；0 次启动、存档未动，不计产品预算。
+
+### 9.3 产品窗 gob3e4（2026-10-24 08:25–08:35，600 s，双进程）
+
+**结论：双进程修法成立；失败点已移到夹具的「离开 Foyer 后换层等待」上，0 case。**
+
+- 窗口产物：`window-result.json` sha256 `AC093D9696CB1304E8CC5B951E18A26FF48827E52F47788F5815030FDA5076CD`（status `INVALID(window-deadline): seconds=600`）；`window-diag.log` 121 行 / sha256 `24CADFD1B24943F70FFDAC5ACF90307A8B56C7E110CE2582F7B6B8CEB356766F`（`running×119、exited×1、deadline×1`）。
+- 会话成立：A pid 24060（`-etgm-autohost -etgm-listen 19441`）、B pid 16912（`-etgm-listen 19442 -etgm-connect 127.0.0.1:19441`）；两端 `roster=3(0b11) foyerMask=3 sessionStarted=true partyDoor=true`，A `hosting=true peers=1`、B `isClient=true`。
+- 门真的开了：`root/A/player.log:1299` `World 1 destination=tt_castle seed=305216`、`:1301` `Departed foyer - guns unlocked for 1 player(s)`、`:1301` 附近 `GEN-RANDOM isolating GameManager.LoadNextLevelAsync_CR`；即 `Foyer.DoIntroSequence=false` + roster + party-door 集合 + `RequestLobbyStart` 链路在双进程下有效。
+- 失败点：`root/A/player.log:1306` `entered the shared run` 后紧接 `:1309` `fixture finished status=INVALID(no-room)`；同帧 `:1302` 仍在 `Unloading 4 Unused Serialized files`。对应 `tests/RealPlayRoomSnapshotFixture.cs` 旧 `Run()` 在 `IsFoyer` 翻 false 的瞬间读 `PrimaryPlayer.CurrentRoom`（换层竞态）。A 自退（exit=0）后 B 独留 Foyer（B 日志 98/99 条 `isFoyer=True`、`peers` 1→0），整窗 0 case、无 `criteria-B.json`。
+- 证据文件：`root/A/player.log` sha256 `4C412A735216A36FF53991EC29032F8A4E863B25D7A9F747BE279478F38843ED`；`root/B/player.log` sha256 `830509124747E4E91AFEAAE0E82471852AF191E35885C9E40BEB81065581F3E1`。
+- 存档：`save-compare.json` unchanged=74 / changed=2（`SlotA.options` `36C0ADD2…`→`EF251FB7…`、`SlotA.save` `3BA9B758…`→`E7B0091053019F9EECA8EEAD65CF80760F3C02D29055E9B83BDAA2D310B8459B`，因为真的离开门厅并写进度）/ added=3（Unity 分析文件）/ removed=0，`restored=false`；备份 `build/lane-297-a3/save-backup-gob3e4/` + manifest sha `7DAF9DF3C9800C54967C53FE02AC3F2FBA7BFB21592820A9F60073D86D6DDD15`。**下一次窗以这份「窗后」存档为基线**（launcher 每次窗开前重新备份，无需改代码）。
+- 外部监测：`extmon-native-20261024-297-a3-gob3e4.json` sha `FCD40B4C3431AF3BE3D33F8BD46304E5A8D15884748352E3C01071E3AF2D952D`（`tool=none/covered=false` ⇒ `UNCOVERED(no-coverage)`）。
+- cleanup：A exit=0、B exit=-1（runner 清理时 kill）、EtG=0、无孤儿；窗口助手 `save-compare` 只比对不还原。
+
+### 9.4 C5（gob3e4 之后的修法；楼层切换段复用 #298 形态，不另造）
+
+顺序固定（`docs/current/fixture-floor-transition-reusable-20261024.md` 同源）：主门由 mod 解析 → `lobbyFoyerMask == lobbyMembers` → **mod 门禁自己 `RequestLobbyStart`**（夹具不 `LoadNextLevel/LoadCustomLevel`）→ 等 `foyer departure` → 等 `floor ready` → 才进 case。
+
+1. 三段等待（每段 `FoyerWaitSeconds = 300 s`，5 s 一条 `room-snapshot wait … <values>`）：`foyer departure` = `!IsFoyer && !IsLoadingLevel`；`floor ready` = 再加 `PrimaryPlayer.CurrentRoom != null && Dungeon.data.rooms.Count > 0`；等待期间每秒把玩家贴到 party door（mod 门禁的集合判据），但**不自己开局**；
+2. 失败分类（带值）：没出发 ⇒ `INVALID(foyer:departure-timeout)`；出发了但目标房未就绪 ⇒ `INVALID(fixture:floor-transition-timeout:party=departure;bEntered=false)`；两者都附 `DiagnosticFields()`（stage/isFoyer/isLoading/hasRoom/roomName/peers/hosting/roster/sessionStarted…）；
+3. B 端证据不另立断言：runner 每角色打印 `DEPARTURE role=… remoteSlotEntered=… floorStage=… fingerprint=… lobbyEvents=… departureInitiated=… waitDepartureSatisfied=… waitFloorReadySatisfied=…` 并写入 `window-result.json` 的 `results[].departure`；B 是否进房以 mod 自报的 `Remote slot <host> entered <room>` / `FLOOR-TRANSITION … stage=` / `FLOOR-FINGERPRINT` 为准（`src/EtgMultiplayerFloorTransitionTrace.cs:116-145`），夹具只等结果行；
+4. 失败路径也有判据文件：夹具在写 lobby ready 时先落 `criteria-<role>.json`（`status=PENDING`、count=0、带 reason），runner 对空判据打印 `CRITERIA_ZERO role=… source=… status=… reason=…`；
+5. 首行 diag 自相矛盾（`A[missing]` 与 `exit A:running` 同现）：无 status 文件时改印 `[no-status-yet,pid=…,exit=…]`。

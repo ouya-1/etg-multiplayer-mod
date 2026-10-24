@@ -258,8 +258,15 @@ function Read-SessionStatus {
 }
 
 function Format-SessionStatus {
-    param($Status, [string]$Role)
-    if ($null -eq $Status) { return ($Role + '[missing]') }
+    param($Status, [string]$Role, $RoleRecord)
+    if ($null -eq $Status) {
+        # A launched process has no session-status file for the first frames. Saying "[missing]"
+        # while the same line prints "exit running" contradicts itself (gob3e4 first diag line),
+        # so an absent file is worded by what is actually known.
+        $exitText = Get-RoleExitText -RoleRecord $RoleRecord
+        $pidText = if ($null -ne $RoleRecord -and $null -ne $RoleRecord.process) { [string]$RoleRecord.process.Id } else { '?' }
+        return ($Role + '[no-status-yet,pid=' + $pidText + ',exit=' + $exitText + ']')
+    }
     $named = @('menuFound','hasGameManager','isLoading','initialized','foyerMask','roster','hosting','peers')
     $parts = @()
     foreach ($key in $named) {
@@ -323,6 +330,8 @@ function Get-FailureValues {
             ('mySlot=' + [string]$status.mySlot)
             ('sessionStarted=' + [string]$status.sessionStarted)
             ('partyDoor=' + [string]$status.partyDoor)
+            ('hasRoom=' + [string]$status.hasRoom)
+            ('roomName=' + [string]$status.roomName)
             ('exit=' + (Get-RoleExitText -RoleRecord $rec))
             ('ready=' + (Get-RoleReadyText -RoleRecord $rec -Role $role))
         )
@@ -341,7 +350,7 @@ function Write-WindowDiag {
         $rec = @($RoleRecords | Where-Object { $_.role -eq $role }) | Select-Object -First 1
         $status = $null
         if ($null -ne $rec) { $status = Read-SessionStatus -Tree $rec.tree -Role $role }
-        $parts += (Format-SessionStatus -Status $status -Role $role)
+        $parts += (Format-SessionStatus -Status $status -Role $role -RoleRecord $rec)
         $ready += ($role + ':' + (Get-RoleReadyText -RoleRecord $rec -Role $role))
         $exits += ($role + ':' + (Get-RoleExitText -RoleRecord $rec))
     }
@@ -888,15 +897,62 @@ if ($LaunchGame) {
         } elseif ($null -eq $windowFailure) {
             $windowFailure = 'INVALID(fixture:no-suite): role=' + $rec.role + ' exit=' + $exitText + ' ' + (Get-FailureValues -RoleRecords $roleRecords)
         }
+        if (($null -ne $suiteStatus) -and ($suiteStatus -ne 'SNAPSHOT_OBSERVED') -and ($null -eq $windowFailure)) {
+            # Carry the fixture's own classified status (e.g. INVALID(foyer:departure-timeout:...))
+            # into the window receipt instead of flattening it to INVALID(suite-status).
+            $windowFailure = [string]$suiteStatus + ' ' + (Get-FailureValues -RoleRecords $roleRecords)
+        }
         $roleCriteria = @()
+        $criteriaSource = 'missing'
+        $criteriaStatus = $null
+        $criteriaReason = $null
         if (Test-Path -LiteralPath $criteriaPath) {
-            $criteriaDoc = (Read-SharedText $criteriaPath | ConvertFrom-Json -Depth 20)
-            foreach ($row in @($criteriaDoc.criteria)) {
-                $roleCriteria += [ordered]@{ id = [string]$row.id; repeatIndex = [int]$row.repeatIndex; passed = [bool]$row.passed; observed = [string]$row.observed; reason = [string]$row.reason }
-                Write-Output ('CRITERIA role=' + $rec.role + ' id=' + [string]$row.id + ' repeat=' + [string]$row.repeatIndex + ' passed=' + [string]$row.passed + ' observed=' + [string]$row.observed + ' reason=' + [string]$row.reason)
+            $criteriaSource = 'fixture'
+            try {
+                $criteriaDoc = (Read-SharedText $criteriaPath | ConvertFrom-Json -Depth 20)
+                $criteriaStatus = [string]$criteriaDoc.suiteStatus
+                $criteriaReason = [string]$criteriaDoc.reason
+                foreach ($row in @($criteriaDoc.criteria)) {
+                    $roleCriteria += [ordered]@{ id = [string]$row.id; repeatIndex = [int]$row.repeatIndex; passed = [bool]$row.passed; observed = [string]$row.observed; reason = [string]$row.reason }
+                    Write-Output ('CRITERIA role=' + $rec.role + ' id=' + [string]$row.id + ' repeat=' + [string]$row.repeatIndex + ' passed=' + [string]$row.passed + ' observed=' + [string]$row.observed + ' reason=' + [string]$row.reason)
+                }
+            } catch {
+                $criteriaSource = 'unreadable'
+                $criteriaReason = $_.Exception.Message
             }
         }
-        $criteriaSummary += [ordered]@{ role = $rec.role; path = ('root/' + $rec.role + '/criteria-' + $rec.role + '.json'); count = @($roleCriteria).Count; items = @($roleCriteria) }
+        if (@($roleCriteria).Count -eq 0) {
+            # A role that never reached the case pipeline still reports an explicit zero, with the
+            # fixture's own status/reason (PENDING when the process was killed before its suite).
+            Write-Output ('CRITERIA_ZERO role=' + $rec.role + ' source=' + $criteriaSource + ' status=' + [string]$criteriaStatus + ' reason=' + [string]$criteriaReason)
+        }
+        $criteriaSummary += [ordered]@{ role = $rec.role; path = ('root/' + $rec.role + '/criteria-' + $rec.role + '.json'); count = @($roleCriteria).Count; source = $criteriaSource; status = $criteriaStatus; reason = $criteriaReason; items = @($roleCriteria) }
+        # Departure/level-switch evidence per role: the gob3e4 window left B in the foyer while A
+        # loaded the next level; these counters make that visible in the window receipt itself.
+        $roleLog = Read-SharedText (Join-Path $rec.tree 'player.log')
+        $stageMatches = [regex]::Matches([string]$roleLog, 'FLOOR-TRANSITION[^\r\n]*stage=([A-Za-z0-9_-]+)')
+        $lastStage = if ($stageMatches.Count -gt 0) { $stageMatches[$stageMatches.Count - 1].Groups[1].Value } else { '' }
+        $fingerprint = [regex]::Matches([string]$roleLog, 'FLOOR-FINGERPRINT[^\r\n]*')
+        $departure = [ordered]@{
+            loadNextLevel = [int]([regex]::Matches([string]$roleLog, 'LoadNextLevel')).Count
+            departedFoyer = [int]([regex]::Matches([string]$roleLog, 'Departed foyer')).Count
+            destination = [int]([regex]::Matches([string]$roleLog, 'destination=')).Count
+            worldSeed = [int]([regex]::Matches([string]$roleLog, 'SETTING GLOBAL RUN SEED')).Count
+            lobbyEvents = [int]([regex]::Matches([string]$roleLog, 'LOBBY_EVENT')).Count
+            departureInitiated = [int]([regex]::Matches([string]$roleLog, '已发起出发')).Count
+            waitDepartureSatisfied = [int]([regex]::Matches([string]$roleLog, 'wait foyer departure satisfied')).Count
+            waitFloorReadySatisfied = [int]([regex]::Matches([string]$roleLog, 'wait floor ready satisfied')).Count
+            remoteSlotEntered = [int]([regex]::Matches([string]$roleLog, 'Remote slot \d+ entered')).Count
+            floorTransitionStage = $lastStage
+            floorFingerprint = $(if ($fingerprint.Count -gt 0) { [string]$fingerprint[$fingerprint.Count - 1].Value } else { '' })
+            state = $(if ($null -ne $status) { [string]$status.state } else { $null })
+            isFoyer = $(if ($null -ne $status) { [string]$status.isFoyer } else { $null })
+            isLoading = $(if ($null -ne $status) { [string]$status.isLoading } else { $null })
+            hasRoom = $(if ($null -ne $status) { [string]$status.hasRoom } else { $null })
+            roomName = $(if ($null -ne $status) { [string]$status.roomName } else { $null })
+            peers = $(if ($null -ne $status) { [string]$status.peers } else { $null })
+        }
+        Write-Output ('DEPARTURE role=' + $rec.role + ' state=' + [string]$departure.state + ' isFoyer=' + [string]$departure.isFoyer + ' isLoading=' + [string]$departure.isLoading + ' hasRoom=' + [string]$departure.hasRoom + ' room=' + [string]$departure.roomName + ' peers=' + [string]$departure.peers + ' loadNextLevel=' + $departure.loadNextLevel + ' departedFoyer=' + $departure.departedFoyer + ' destination=' + $departure.destination + ' runSeedLines=' + $departure.worldSeed + ' lobbyEvents=' + $departure.lobbyEvents + ' departureInitiated=' + $departure.departureInitiated + ' waitDepartureSatisfied=' + $departure.waitDepartureSatisfied + ' waitFloorReadySatisfied=' + $departure.waitFloorReadySatisfied + ' remoteSlotEntered=' + $departure.remoteSlotEntered + ' floorStage=' + [string]$departure.floorTransitionStage + ' fingerprint=' + [string]$departure.floorFingerprint)
         $writeReadOk = $null
         if (Test-Path -LiteralPath $checkPath) {
             $checkDoc = (Read-SharedText $checkPath | ConvertFrom-Json -Depth 20)
@@ -918,7 +974,7 @@ if ($LaunchGame) {
             peers = $(if ($null -ne $status) { [string]$status.peers } else { $null })
             mySlot = $(if ($null -ne $status) { [string]$status.mySlot } else { $null })
             suite = $suiteInfo; suiteStatus = $suiteStatus; aggregateExit = $aggregateCode
-            criteria = @($roleCriteria); writeReadOk = $writeReadOk
+            criteria = @($roleCriteria); writeReadOk = $writeReadOk; departure = $departure
             aggregateLog = @($aggregateLog | ForEach-Object { "$_" })
         }
     }

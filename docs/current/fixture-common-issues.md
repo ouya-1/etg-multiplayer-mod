@@ -93,6 +93,7 @@
 - a2 attempt-2 补充事实：`build/lane-297-a2/attempt2-20261024-0520/` 的 `launch-chain-A.json` 为 `LAUNCH_CHAIN_OK`（候选与夹具都真加载），但 `suite-result.json`（sha256 `B31BAB63…B770B`）为 `INVALID(foyer:main-menu)`、cases=0、`roleB=""`；`player.log:344` `Doing startup foyer checks!`、`:348` `Attempting to generate flow: Foyer Flow`，90 s 内主菜单 `Initialized` 一直是 false；旧 runner 只在 A 写 lobby ready 之后才起 B ⇒ A 到不了 lobby 时 B 永不启动。
 - 收据：3 判据（intro-restored / decorations-restored / rewind-diff）逐条独立落 `criteria-<role>.json`；列表产物托管 writer + 写读计数（对齐本清单「native 收据强制自检」第 1–4 条）。
 - 实现与窗口命令：`docs/current/issue297-a3-two-process-20261024.md`；双进程实机结果见该文档 §9（含日志 sha）。若双进程仍 0 数据，该节记录「双进程也失败」本身，不再由后续 lane 重复尝试。
+- **实测（#297 a3，gob3e4，2026-10-24）：双进程成立、0 case 的原因已不是门禁**——两端 `roster=3/foyerMask=3`、A `hosting=true/peers=1`、B `isClient=true`；A `player.log:1299` `World 1 destination=tt_castle seed=305216`、`:1301` `Departed foyer`（`RequestLobbyStart` 真的换层）。失败点是夹具换层竞态：`IsFoyer` 翻 false 的瞬间读 `PrimaryPlayer.CurrentRoom` ⇒ `INVALID(no-room)`（`window-result.json` sha256 `AC093D96…76CD`、`window-diag.log` sha256 `24CADFD1…766F`）。配套修法：`Run()` 走 `WaitForLoadedRoom()`（`!IsLoadingLevel && CurrentRoom != null`，120 s ⇒ `INVALID(room-load:no-room)`）、`while (IsFoyer)` 加 120 s ⇒ `INVALID(departure-stalled)`、session-status 增 `hasRoom/roomName`、失败路径落 `status=PENDING` 的判据文件；细节见 `docs/current/issue297-a3-two-process-20261024.md` §9.3–9.4。
 
 #### #298 lane a3 的双进程实测（2026-10-24；与 #297 同形，两条独立 lane 的口径）
 

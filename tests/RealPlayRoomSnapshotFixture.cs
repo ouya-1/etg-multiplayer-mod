@@ -60,6 +60,11 @@ public sealed class RoomSnapshotSanityMarker
 public sealed class RoomSnapshotFixture : BaseUnityPlugin
 {
     private const string OwnedMarker = "generation-probe-owned.txt";
+    // #297-a3 gob3e4: the foyer gate starts the run asynchronously. The fixture reuses the #298
+    // FLOOR-TRANSITION form (docs/current/fixture-floor-transition-reusable-20261024.md): it never
+    // starts a level itself, it waits >=300 s per stage with 5 s diagnostics and fails with a
+    // classified status instead of consuming the runner's whole 600 s window.
+    private const float FoyerWaitSeconds = 300f;
     private const string StatusObserved = "SNAPSHOT_OBSERVED";
 
     private string root, output, role, mode, action, actionsCsv, roleMode, skipPath, error;
@@ -310,10 +315,14 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         // actually started; the case pipeline below still waits for a real combat room.
         yield return StartCoroutine(EnterSharedRun());
         if (finished) yield break;
+        // #298 form stage 2: floor ready (departure was waited for inside EnterSharedRun). Reading
+        // CurrentRoom at the instant IsFoyer flips false is the gob3e4 race.
+        yield return StartCoroutine(Wait("floor ready", FloorReady, FoyerWaitSeconds));
+        if (finished) yield break;
         trackedRoom = GameManager.Instance.PrimaryPlayer.CurrentRoom;
         if (trackedRoom == null)
         {
-            FinishSuite("INVALID(no-room)", "player has no current room");
+            FinishSuite("INVALID(no-room)", "floor ready reported no room " + DiagnosticFields());
             yield break;
         }
         if (!ModeMatchesRoom())
@@ -581,6 +590,9 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         {
             lobbyReadyWritten = true;
             WriteReadyMarker("lobby");
+            // #297-a3 gob3e4: a role that is killed before its suite finishes must still leave an
+            // honest criteria artifact behind (count=0 + reason), instead of nothing at all.
+            WritePendingCriteria();
             AddStage("lobby-ready pid=" + Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture));
             Logger.LogInfo("room-snapshot ready written at lobby (role=" + role
                 + "); the case pipeline waits for the shared run and a combat room");
@@ -597,20 +609,115 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         if (role == "A") GameManager.Instance.InitializeForRunWithSeed(snapshotSeed);
         SetState("departing");
         AddStage("host-seeded seed=" + snapshotSeed.ToString(CultureInfo.InvariantCulture) + " role=" + role);
+        yield return WaitFoyerDeparture();
+        if (finished) yield break;
+        AddStage("shared-run-started isFoyer=false");
+        Logger.LogInfo("room-snapshot wait foyer departure satisfied isFoyer=false");
+    }
+
+    // ---- #298 FLOOR-TRANSITION form, reused verbatim in shape --------------------------------
+    // Order (docs/current/fixture-floor-transition-reusable-20261024.md): main party door already
+    // resolved by the mod -> lobby mask == members -> the mod gate itself calls RequestLobbyStart,
+    // the fixture only waits for the departure / floor ready results. No self-started level, no
+    // invented stage names, and every wait is >=300 s with a 5 s diagnostic line.
+
+    private IEnumerator WaitFoyerDeparture()
+    {
+        float start = Time.realtimeSinceStartup;
         float nextWarpAt = 0f;
-        while (GameManager.Instance.IsFoyer)
+        float nextLog = 0f;
+        while (true)
         {
+            GameManager manager = GameManager.Instance;
+            if (manager != null && !manager.IsFoyer && !manager.IsLoadingLevel)
+            {
+                Logger.LogInfo("room-snapshot wait foyer departure satisfied after " + Secs(start) + "s isFoyer=false");
+                yield break;
+            }
+            if (Time.realtimeSinceStartup - start > FoyerWaitSeconds)
+            {
+                // Same classified shape as #298's reusable form: values ride inside the status.
+                FailFoyer("INVALID(foyer:departure-timeout:" + DiagCompact() + ")",
+                    "wait=foyer departure waited=" + Secs(start) + "s");
+                yield break;
+            }
+            // Assembly is what makes the mod gate fire (src/EtgMultiplayerFoyerGate.cs:87-111 measures
+            // every lobby member against FoyerAssemblyPoint): keep the player on the party door.
             if (Time.realtimeSinceStartup >= nextWarpAt)
             {
-                nextWarpAt = Time.realtimeSinceStartup + 1f;
+                nextWarpAt = Time.realtimeSinceStartup + 2f;
                 WarpToPartyDoor();
             }
+            if (Time.realtimeSinceStartup >= nextLog)
+            {
+                nextLog = Time.realtimeSinceStartup + 5f;
+                Logger.LogInfo("room-snapshot wait foyer departure " + Secs(start) + "s " + DiagnosticFields());
+            }
+            SetState("departing");
             RefreshReflectedState();
             yield return null;
         }
-        SetState("combat");
-        AddStage("shared-run-started isFoyer=false");
-        Logger.LogInfo("room-snapshot entered the shared run; the case pipeline waits for a combat room");
+    }
+
+    private bool FloorReady()
+    {
+        GameManager manager = GameManager.Instance;
+        return manager != null && !manager.IsFoyer && !manager.IsLoadingLevel
+            && manager.PrimaryPlayer != null && manager.PrimaryPlayer.CurrentRoom != null
+            && manager.Dungeon != null && manager.Dungeon.data != null
+            && manager.Dungeon.data.rooms != null && manager.Dungeon.data.rooms.Count > 0;
+    }
+
+    private IEnumerator Wait(string label, Func<bool> predicate, float timeoutSeconds)
+    {
+        float start = Time.realtimeSinceStartup;
+        float nextLog = 0f;
+        while (true)
+        {
+            if (predicate())
+            {
+                Logger.LogInfo("room-snapshot wait " + label + " satisfied after " + Secs(start) + "s");
+                yield break;
+            }
+            if (Time.realtimeSinceStartup - start > timeoutSeconds)
+            {
+                string kind = String.Equals(label, "foyer departure", StringComparison.Ordinal)
+                    ? "foyer:departure-timeout" : "fixture:floor-transition-timeout:party=departure;bEntered=false";
+                FailFoyer("INVALID(" + kind + "," + DiagCompact() + ")", "wait=" + label + " waited=" + Secs(start) + "s");
+                yield break;
+            }
+            if (Time.realtimeSinceStartup >= nextLog)
+            {
+                nextLog = Time.realtimeSinceStartup + 5f;
+                Logger.LogInfo("room-snapshot wait " + label + " " + Secs(start) + "s " + DiagnosticFields());
+            }
+            SetState("wait:" + label);
+            RefreshReflectedState();
+            yield return null;
+        }
+    }
+
+    private static string Secs(float start)
+    {
+        return ((int)(Time.realtimeSinceStartup - start)).ToString(CultureInfo.InvariantCulture);
+    }
+
+    // Failure statuses carry their values (#298 form uses commas inside the INVALID(...) payload).
+    private string DiagCompact()
+    {
+        return DiagnosticFields().Replace(' ', ',');
+    }
+
+    private string RoomNameSafe()
+    {
+        try
+        {
+            if (GameManager.HasInstance && GameManager.Instance != null && GameManager.Instance.PrimaryPlayer != null
+                && GameManager.Instance.PrimaryPlayer.CurrentRoom != null)
+                return GameManager.Instance.PrimaryPlayer.CurrentRoom.GetRoomName();
+        }
+        catch (Exception) { }
+        return "-";
     }
 
     private void FailFoyer(string invalidStatus, string reason)
@@ -830,6 +937,9 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
             + " listening=" + BoolText(reflectedListening)
             + " listen=" + listeningPort.ToString(CultureInfo.InvariantCulture)
             + " isFoyer=" + BoolText(GameManager.HasInstance && GameManager.Instance.IsFoyer)
+            + " hasRoom=" + BoolText(GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null
+                && GameManager.Instance.PrimaryPlayer.CurrentRoom != null)
+            + " roomName=" + RoomNameSafe()
             + " charSelect=" + BoolText(CharacterSelectOpen())
             + " doIntroSequence=" + BoolText(Foyer.DoIntroSequence)
             + " doMainMenu=" + BoolText(Foyer.DoMainMenu)
@@ -963,6 +1073,9 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
             JsonField(body, "listening", JsonBool(reflectedListening), true);
             JsonField(body, "listenPort", listeningPort.ToString(CultureInfo.InvariantCulture), true);
             JsonField(body, "isFoyer", JsonBool(GameManager.HasInstance && GameManager.Instance.IsFoyer), true);
+            JsonField(body, "hasRoom", JsonBool(GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null
+                && GameManager.Instance.PrimaryPlayer.CurrentRoom != null), true);
+            JsonField(body, "roomName", JsonStr(RoomNameSafe()), true);
             JsonField(body, "charSelect", JsonBool(CharacterSelectOpen()), true);
             JsonField(body, "doIntroSequence", JsonBool(Foyer.DoIntroSequence), true);
             JsonField(body, "doMainMenu", JsonBool(Foyer.DoMainMenu), true);
@@ -1089,6 +1202,38 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
             Logger.LogError("room-snapshot write-read " + reason + " artifact=" + artifact + " field=" + field
                 + " writeCount=" + writeCount.ToString(CultureInfo.InvariantCulture)
                 + " readCount=" + readCount.ToString(CultureInfo.InvariantCulture));
+        }
+    }
+
+    // #297-a3 gob3e4: a role that is killed before its suite finishes (B in that window) must still
+    // leave criteria-<role>.json behind: status=PENDING, count=0, explicit reason. It is replaced by
+    // the real criteria file when the suite finishes.
+    private void WritePendingCriteria()
+    {
+        if (String.IsNullOrEmpty(output)) return;
+        try
+        {
+            StringBuilder body = new StringBuilder();
+            body.Append("{\n");
+            JsonField(body, "schema", "1", true);
+            JsonField(body, "kind", JsonStr("room-snapshot-criteria"), true);
+            JsonField(body, "issue", issue.ToString(CultureInfo.InvariantCulture), true);
+            JsonField(body, "lane", JsonStr("297-a3"), true);
+            JsonField(body, "suiteRunId", JsonStr(suiteRunId), true);
+            JsonField(body, "role", JsonStr(role), true);
+            JsonField(body, "pid", Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture), true);
+            JsonField(body, "suiteStatus", JsonStr("PENDING"), true);
+            JsonField(body, "reason", JsonStr("pending: shared run has not started yet"), true);
+            JsonField(body, "utc", JsonStr(DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture)), true);
+            JsonField(body, "criteriaWriteCount", "0", true);
+            JsonField(body, "criteria", "[]", false);
+            body.Append("}\n");
+            File.WriteAllText(Path.Combine(output, "criteria-" + role + ".json"), body.ToString(), new UTF8Encoding(false));
+            AddStage("criteria-pending written");
+        }
+        catch (Exception pendingError)
+        {
+            Logger.LogWarning("room-snapshot pending criteria failed: " + pendingError.Message);
         }
     }
 
