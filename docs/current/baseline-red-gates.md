@@ -9,7 +9,7 @@
 | `tests/test_jammed_visual.ps1` | PASS | 29 | `2538fe0; main` | `1f8d6c4`（导入基线缺 `ReapplyEnemyHealthMirror` stub，CS0103） | `2538fe0`（#116） | #116 离线门；判据 `ReapplyEnemyHealthMirror` | 已修，干净 main e999d69 绿 | 否（离线门；干净 main 实跑） | pre-existing-red |
 | `tests/test_boss_child_coverage.ps1` | PASS | 14 | `2538fe0; main` | `1f8d6c4`（导入基线缺 `AdvancedDraGunIntroDoer` stub，CS0246） | `2538fe0`（#116） | #116 离线门；判据 `AdvancedDraGunIntroDoer` | 已修，干净 main e999d69 绿 | 否（离线门；干净 main 实跑） | pre-existing-red |
 | `tests/fixtures/boss-presentation-ammoconda-room/static-gate.ps1` | PASS | 46（红时 44） | `291b383; main` | `55281f5`（hephaestus-86-a3 批1：共享 fixture 新增 `BossFixtureProvideFixtureHealth`/`InstanceFixtureHealth*`，ammoconda 离线 stub 未跟；红基线 `00b9b31`，唯一红项 `driver-compiles-offline`，4×CS0103） | `291b383`（#85，修复者不是引入者） | #85 M3b/M3c 前置；判据 `driver-compiles-offline` | 单例，已闭环 | 否（静态编译门；真实 go_precheck 从未在带 route 夹具上跑过） | introduced-then-fixed |
-| `tests/test_pedestal.ps1 -Mutation None` | FAIL → PASS | base FAIL（`CS0103 scratchLocalDropSnapshot`/`scratchPendingDropSnapshot`）→ green 116 | `e48cd1c; lane-local`（干净 main 需 cherry-pick 后转 main） | `ee55a41`（`src/EtgMultiplayerPickups.cs:116/118` 加 scratch 列表未同步 test 桩） | `e48cd1c`（hephaestus-86-a3，补两字段；不是 #319） | 未见引用（minos 签过的门集合里没有把 `test_pedestal.ps1` PASS 当依据的票） | `pre-existing-red → fixed` | 否（离线编译；clean main+stub 实跑） | introduced-then-fixed |
+| `tests/test_pedestal.ps1 -Mutation None` | FAIL | 当前 FAIL（`environment-unavailable`：`CS1061 Vector3.IntXY`） | `c1da9138; main` | —（不是 `e48cd1c`；`PedestalTests.cs` scratch 字段已在 main `8614b8a9`） | — | 原因=环境不可用：本树无 `tests/Runtime.cs`，`src/` 只有 `transform.position.IntXY()` 调用点（`src/EtgMultiplayerPedestal.cs:353/375`），`decompiled/Runtime.cs` 也不存在；复现需 `decompiled/Runtime.cs` 带 `IntXY` 扩展 | 当前 FAIL，非产品缺陷；不开产品修复票 | 否（离线编译） | environment-unavailable |
 | `tests/test_boss_presentation_fixture.ps1` | FAIL | 27（failures=2：`unchanged-attack:BossFixtureKillBoss`、`unchanged-attack:BossFixtureObserveClientFight`） | —（无锚点/无绿基线） | `c535c15`（#84 模板门） | — | #84/#85 夹具模板门；判据 `unchanged-attack` | `pre-existing-red`（干净 main e999d69 实测） | 否（离线门） | pre-existing-red |
 | `tests/test_boss_intro_minimap.ps1` | FAIL（compile） | — | — | `1f8d6c4`（导入基线） | — | 未被已提交收据引用 | `pre-existing-red`（干净 main，CS0103 `clientMeduziIntroStarted`/`LogBoth`/`Time`/`enemyStates`） | 否（离线编译） | pre-existing-red |
 | `tests/test_boss_children_retirement.ps1` | FAIL（compile） | — | — | `1f8d6c4`（导入基线） | — | 未被已提交收据引用 | `pre-existing-red`（干净 main，CS0246 `AdvancedDraGunDeathController` + `phantomMaterial`） | 否（离线编译） | pre-existing-red |
@@ -30,14 +30,14 @@
 
 **第 9 列口径**：`是` = 门在真实 wrapper/runner 入口实际执行过（compile-preflight 或 native launch）；`否` = 只做离线/静态检查。`go_precheck` 带 route 的夹具此前没有真跑，故本列把 static-gate 等标 `否`。
 
-**第 10 列 `redKind`**：`introduced-then-fixed` = 红由本轮/近期提交引入且已修复（gull static-gate 628f0520→6edfdf59；ammoconda static-gate 55281f5→291b383；pedestal ee55a41→e48cd1c）；`pre-existing-red` = 导入即红；`green` = 无红窗；`gate-new` = 本轮新增门。`STALE-GATE(static-gate@628f0520)` 表示在红 commit 上产出的读数不可当 green。
+**第 10 列 `redKind`**：`introduced-then-fixed` = 红由本轮/近期提交引入且已修复（gull static-gate 628f0520→6edfdf59；ammoconda static-gate 55281f5→291b383；pedestal 旧行不再使用）；`pre-existing-red` = 导入即红；`green` = 无红窗；`gate-new` = 本轮新增门；**`stale-baseline` = 门断言/基线过时，产品行为未变（新类别必须在此定义；本轮 highpriest static-gate）**；**`environment-unavailable` = 本树缺 decompiled 垫片/外部依赖，结果不可复现，不是产品红（test_pedestal 的 `IntXY`）**。`STALE-GATE(static-gate@628f0520)` 表示在红 commit 上产出的读数不可当 green。
 
 - **conformance 列口径**：`launch` 是 `Assert-ProbeLaunchMode` 的 predicate self-test（字面 three-true）× 夹具 `SaveProtectionWaived=$true`，不是原生 launch 证据；`compile` 已从硬编码 133 改为 `COMPILE_ONLY_SOURCES=\d+` + `-ExpectedSources 133` 参数比对。
 - **#320 负控原始行**：`beholster PASS PASS FAIL PASS PASS`，`EXIT=1`（临时改回旧 `SaveProtectionWaived = ($config.route.saveAdvance -eq $true)`）；证据文本也写入 PREREG §23。
 - **FreshHost 期望**：`gull=true`；template/gorgun/ammoconda/beholster/bulletking/dragun/highpriest/treadnaught=`false`；conformance 表直接打印 `freshHost`，`FRESH_HOST_DECLARED` + `FRESH_HOST_EXPECTED` 双断言。
 - **compile 源数**：九行均期望 `133`；`-ExpectedSources 133` 显式传入，门内用 `COMPILE_ONLY_SOURCES=(\d+)` 解析后比对。
 
-- **干净 main b89bcddd 复扫（2026-10-25T06:25）**：`test_boss_presentation_fixture` FAIL/27、`test_boss_intro_minimap` compile FAIL、`test_boss_children_retirement` compile FAIL、`test_boss_statue_identity` extraction FAIL、`test_pedestal` main FAIL（lane `e48cd1c` 修）；无新增红门。
+- **干净 main b89bcddd 复扫（2026-10-25T06:25）**：`test_boss_presentation_fixture` FAIL/27、`test_boss_intro_minimap` compile FAIL、`test_boss_children_retirement` compile FAIL、`test_boss_statue_identity` extraction FAIL、`test_pedestal` main FAIL；**更正：当前 pedestal FAIL 是 environment-unavailable（decompiled 垫片缺 `Vector3.IntXY`），不是 scratch 字段，不归因 lane `e48cd1c`**。无新增红门。
 
 **根因是类，不是个例**：门断言里嵌了实现文本的长字面片段 ⇒ 改实现必然弄红门。修法三条：(a) 同批改断言（#80 本轮做到）(b) 断言窄且失败消息指向文件（本轮做到）(c) 能结构化的别用长字面量——`wrapper-argv-matches-param` 应解析两侧再比集合/顺序，而不是断 130 字符整串；重排/换引号不应误伤。
 
@@ -81,3 +81,39 @@
   - **根因**：旧驱动 `GullReplicaIntroCount()` 反射的类型名 `EtgMultiplayerBosses` 在产品中不存在（229 个 partial 文件全是 `EtgMultiplayerPlugin`），且按 property 取 `Instance`，而它是 `src/EtgMultiplayerMod.cs:916` 的 public static field ⇒ 恒返回 `-1`。
   - **新三分档**：`MISSING`（不可达）/ `doer`（只有条目数）/ `replicaTable`（取到某 id 的 sprite 且 rendererEnabled 可读）；`replicaTable=0`（空表）与 `replicaTableHit=0`（有表无该 id）都**不得**升级。缺失三态（`-1`/`0`/`unobserved(...)`）互不替代。
   - **离线正控（`static-gate.ps1` + `observation-harness.cs.txt`，`gate-base=996fe34c; lane-local`）**：`gauge-target-missing` / `gauge-target-doer` / `gauge-target-replica-table` / `replica-table-fields-closed-enum` / `summary-window-full` / `driver-no-stale-type-name`（含负控）/ `product-block-*` / `presentation-accepts-replica-table` / `presentation-rejects-replica-fields-invalid` / `presentation-accepts-gauge-target-doer` / `presentation-rejects-gauge-target-missing`。
+
+## 干净 main `c1da9138` 扫描（2026-10-25T07:48+08:00）
+
+范围：ledger 既有门、`check-*`、全部 fixture `static/observation/transport/room-variant/compile gate`，以及新增 `test_boss_presentation_intro_wiring`。未逐个执行 471 个历史 `test_*.ps1`；含 `_native` 的门未启动游戏。本表已覆盖/替代 996fe34c 旧表。
+
+| 门名 | 结果 | gate-base | 真实路径跑过 | 红因 |
+|---|---|---|---|---|
+| `tests/test_boss_presentation_fixture.ps1` | FAIL（27；unchanged-attack ×2） | `c1da9138; main` | 否（离线门） | pre-existing |
+| `tests/test_boss_intro_minimap.ps1` | FAIL（compile） | `c1da9138; main` | 否（离线） | pre-existing |
+| `tests/test_boss_children_retirement.ps1` | FAIL（compile） | `c1da9138; main` | 否（离线） | pre-existing |
+| `tests/test_boss_statue_identity.ps1` | FAIL（extraction） | `c1da9138; main` | 否（离线） | pre-existing |
+| `tests/test_pedestal.ps1 -Mutation None` | FAIL（environment-unavailable：decompiled 垫片缺 Vector3.IntXY） | `c1da9138; main` | 否（离线编译） | environment-unavailable |
+| `tests/test_boss_route_plan.ps1` | PASS | `c1da9138; main` | 否（离线） | green |
+| `tests/test_probe_window_layout.ps1` | PASS | `c1da9138; main` | 否（离线） | green |
+| `tests/test_analysis_missing_fields.ps1` | PASS | `c1da9138; main` | 否（离线） | green |
+| `tests/test_boss_children_wire.ps1` | PASS | `c1da9138; main` | 否（离线） | green |
+| `tests/test_boss_parts_wire.ps1` | PASS | `c1da9138; main` | 否（离线） | green |
+| `tests/test_boss_death_diagnostics.ps1` | PASS | `c1da9138; main` | 否（离线） | green |
+| `tests/test_boss_pin_offline.ps1` | PASS | `c1da9138; main` | 否（离线） | green |
+| `tests/test_boss_presentation_intro_wiring.ps1` | PASS（14） | `c1da9138; main` | 否（离线/编译） | green |
+| `tests/check-fixture-launcher-binding.ps1` | PASS（60） | `c1da9138; main` | 否（静态） | green |
+| `tests/check-fixture-conformance.ps1` | PASS（9×5；assertions 73，含 10 条 ROUTE_PLAN_SHAPE） | `c1da9138; main` | 是（9 个 fixture compile-preflight；launchRequested=false） | green |
+| `tests/fixtures/boss-presentation-advanced-dragun-room/observation-gate.ps1` | PASS | `c1da9138; main` | 否（离线） | green |
+| `tests/fixtures/boss-presentation-ammoconda-room/compile-gate.ps1` | PASS | `c1da9138; main` | 否（离线 compile） | green |
+| `tests/fixtures/boss-presentation-ammoconda-room/static-gate.ps1` | PASS（47） | `c1da9138; main` | 否（静态） | green |
+| `tests/fixtures/boss-presentation-gull-room/observation-gate.ps1` | PASS | `c1da9138; main` | 否（离线） | green |
+| `tests/fixtures/boss-presentation-gull-room/room-variant-gate.ps1` | PASS | `c1da9138; main` | 否（离线） | green |
+| `tests/fixtures/boss-presentation-gull-room/static-gate.ps1` | PASS（70） | `c1da9138; main` | 否（静态） | green |
+| `tests/fixtures/boss-presentation-gull-room/transport-gate.ps1` | PASS | `c1da9138; main` | 否（离线） | green |
+| `tests/fixtures/boss-presentation-highpriest-room/compile-gate.ps1` | PASS | `c1da9138; main` | 否（离线 compile） | green |
+| `tests/fixtures/boss-presentation-highpriest-room/static-gate.ps1` | FAIL（35；wrapper-binds-route-plan） | `c1da9138; main` | 否（静态） | stale-baseline；引入提交 61587eab（#320），断言来自 39c964d0（#89）旧形态 |
+| `tests/fixtures/boss-presentation-treadnaught-room/compile-gate.ps1` | PASS | `c1da9138; main` | 否（离线 compile） | green |
+| `tests/fixtures/boss-presentation-treadnaught-room/static-gate.ps1` | PASS | `c1da9138; main` | 否（静态） | green |
+
+- **新发现红（立即上报，不修）**：highpriest static-gate 的 `wrapper-binds-route-plan` 由 `61587eab`（#320）引入；断言来自 `39c964d0`（#89），门按旧形态写成。分类 `stale-baseline`（门断言过时，产品行为未变）。
+- pedestal 的 `CS1061 Vector3.IntXY` 是本地 decompiled 垫片缺扩展（`tests/Runtime.cs` 不在树、`src/` 只有调用点、`decompiled/Runtime.cs` 也不在树），归 `environment-unavailable`，不是产品红。
