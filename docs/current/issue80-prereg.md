@@ -518,7 +518,8 @@ Lead 的 7 条 gate 要求原生证据只能来自"自建 `tests/fixtures/boss-p
 > instrumented 只能算内测，**不能**当作"真实房间入场"的证据。真实 `GatlingGullRoom05` 是标准 `FLOOR_BOSS` 房，
 > 双方经 boss 门进入：`tests/RealPlayBossRoomEntry.cs:394-405` 的 `BossDoor()` 只认
 > `BOSS_DOOR_ONLY_UNSEALS`/`FINAL_BOSS_DOOR`；`tests/fixtures/five-floor-repro/success-238/A/realplay.log.txt:1`
-> 有原生 `COMBAT-WALK-WARP room=GatlingGullRoom05` 的进出记录；`tests/RealPlayBossGullObservation.cs:200` 本身
+> 有原生 `COMBAT-WALK-WARP room=GatlingGullRoom05 reason=stuck seconds=6.0 warps=1` 的**卡住瞬移记录**（只能证明该房间
+> 被真实流程进入过，不是进出记录）；`tests/RealPlayBossGullObservation.cs:200` 本身
 > 就挂在 `AssembleBossDoor` 前后的原生流程里。⇒ 合规窗口必须走真实房间 + boss 门集合路线。
 
 ### 10.1 身份证据（BossGuid / ExpectedRoomName）
