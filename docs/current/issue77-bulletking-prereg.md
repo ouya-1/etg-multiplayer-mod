@@ -402,6 +402,14 @@ $ pwsh -NoProfile -File tests/fixtures/boss-presentation-bulletking-room/run.ps1
 
 **清理记录（本轮）**：gate worktree etgm-77-gate 用后即删（含 build/bk77-compile-only 与 bk77-wrapper-only 两次编译产物）；/tmp 的 5 个日志删除；本 worktree build/ 只留可再生的编译脚本占位，无提交二进制。
 
+### 7.9 epoch 12 再基线（rebase 到 58d8c54 之后，src/tests 字节未变）
+
+- 新基线：**58d8c5461ccc2eee9a030af4ff97791e6e92c75f**（#80 Gull 表现合入：`src/EtgMultiplayerBosses.cs` +10、新文件 `src/EtgMultiplayerGullIntroPresentation.cs` 431 行、3 个 tests）。
+- patchHash **不变**：66025fdd / 120,900 B / 17 文件（src+tests 口径），rebase 后实测。
+- 零字节证明：`git diff 82f9627369a0edbc1be75382fda87a7e1d0ddd48..<新 HEAD> -- <本票碰过的 17 个路径>` = **0 字节**（sha256 e3b0c44298fc1c14…，即空串摘要）。整树 diff 82f9627..新 HEAD 只有 #80 的 6 个文件 / +1186 −27 ⇒ 本票的 17 个文件字节级完全未变。
+- 未重跑离线门与 G1'（按 sisyphus 指示：src / tests 字节未变）。§7.8 的读数继续有效，且明确属 **epoch 11 的构建事实**：71 + 33 + 83 全绿；BUILD_EXIT=0 / error CS=0 / warning CS=72；DLL 4,461,056 B / 76ed3ed2…1935ba3；rsp 49,276 B / baff3259…763985（353 条）；构建时刻 2026-10-25 03:28:11 +08:00。
+- 本节只改文档，因此不改变 src/tests 身份，也不改变 patchHash。
+
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |
