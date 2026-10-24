@@ -25,6 +25,7 @@
 | `tests/check-fixture-conformance.ps1` | PASS | 45（9×5；assertions 63） | `7208ddb; lane-local` | `300d080`（#320 夹具形状/route/save 分散） | `7208ddb`（#320） | #320 九行表；判据 compile/precheck/launch/keyset/argv；`freshHost` 列（gull=true，其余=false）；`-ExpectedSources 133` | lane-local fixed | 是（9 行全 PASS，compile-preflight；`launchRequested=false`） | gate-new |
 | `go_precheck`（带 route wrapper） | PASS | — | `epoch45+; main` | — | — | #320 起真跑 | green | 是（epoch 45+ 起） | green |
 | `Assert-ProbeLaunchMode`（三 true） | PASS | — | `epoch45+; main` | — | — | #320 起真跑 | green | 是（epoch 45+ 起） | green |
+| `BossFixtureObserveClientIntro`（P0 客机入场量具） | UNCOVERED | — | — | — | — | — | 判据=客机入场复刻五字段（`x70FlagsRaw`/`clientIntroSprites`/`clientPhases`/`clientBossIntroFrames`/…）；原因=旧调用点未接线；预期=#317 修通后由 GO-80h 复验 | 是（离线 wiring 门正控+负控） | pre-existing-red |
 
 
 **第 9 列口径**：`是` = 门在真实 wrapper/runner 入口实际执行过（compile-preflight 或 native launch）；`否` = 只做离线/静态检查。`go_precheck` 带 route 的夹具此前没有真跑，故本列把 static-gate 等标 `否`。
