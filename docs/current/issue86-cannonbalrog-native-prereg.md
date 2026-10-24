@@ -5,9 +5,17 @@
 ## 基线
 
 - main：`a081604`（epoch 9 之后，含 #81 `EtgMultiplayerBlobulordPresentation.cs`）；lane `wt/86-a3` 已 rebase 到该基线。
-- 注意：旧 gate `c459a9d` 不含 #81，因此 **不能**再用它的 G1 读数证明本候选；本文件 G1' 已在 `3708182`/最终 HEAD 的源上重跑。
+- 注意：旧 gate `c459a9d` 不含 #81，因此 **不能**再用它的 G1 读数证明本候选；本文件 G1' 已在 `3708182`/代码提交 `fe1e459` 的源上重跑。
 - 本轮提交只改 `tests/` 与 `docs/`，不改 `src/`。
 - patchHash 口径：`git diff --binary $(git merge-base main HEAD)..HEAD -- src tests` 的 SHA256。
+
+## patchHash（最终代码提交）
+
+- 代码提交：`fe1e45986246c8d254a3d763732ba24ac50c3189`（父 `3708182`，merge-base `a08160429bf7ae6d6394c2d656461b7421a6e50e`）。
+- patchHash：`901d4f47dbfe6d1ddadfa5f777a523c354cd504aa6d156719abab8f0da0b1123`
+- 字节数：`118496`；文件数：`12`（全部在 `tests/`；docs 不计入口径）。
+- 源绑定：`git diff --binary 3708182..fe1e459 -- src | wc -c` = `0`（`3708182..fe1e459` 只改 tests/docs），因此 G1' gate 的 src 与代码提交逐字节相同。
+- 本 PREREG 的后续提交只改 `docs/`，不改变上述 patchHash。
 
 ## 六项前置门
 
@@ -121,7 +129,7 @@ gorgun 与 template 的 `run.ps1` 已按此顺序硬接，并把 `COMPILE_PREFLI
 命令（节选）：
 ```
 <gate>\tests\run_real_play_probe.ps1 -CompileOnly \
-  -ProductPath <repo>\build\EtgMultiplayerMod.dll \
+  -ProductPath <gate>\build\EtgMultiplayerMod.dll \
   -OutputDirectory <gate>\build\compile-only-gorgun \
   -BossPresentationFixtureSource <gate>\tests\fixtures\boss-presentation-gorgun-room\RealPlayBossPresentationGorgun.cs
 ```
@@ -161,12 +169,12 @@ template 生成夹具（targetFloor=1）预检：首行 `COMPILE_PREFLIGHT_FIXTU
 |---|---:|---|---|
 | 第 1 层（Bullet King） | 1 | 是 | `FloorCount=2` 修复后可通过参数校验；compile-only 可过。 |
 | 第 2 层（Ammoconda） | 2 | 是 | gorgun/ammoconda 已验证路径。 |
-| 第 3–5 层（Mine/Hollow/Forge） | 3–5 | 是（生成器） | 仍走原生电梯下降；`BossFixtureFlow` 循环到 targetFloor。未在本轮开真窗，不能声称原生 PASS。 |
+| 第 3–5 层（Mine/Hollow/Forge） | 3–5 | 生成器接受，**未逐层验证** | 代码路径仍走原生电梯下降；本轮只对 floor1/2 做过 compile-only，3–5 未逐层生成/预检，不能声称原生或模板已支持。 |
 | 第 6–8 层 | 6–8 | 生成器接受，**但未证明** | 常规电梯/楼层推进未必到达；若电梯不可用会 `INVALID(fixture:elevator-unavailable)`，到层后无 boss 房会 `INVALID(fixture:room-not-ready)`。必须用自定义 route/driver 并单独原生验证后才能声称支持。 |
 | 秘密房/隐藏层（Glitch Chest、Rat、R&G、Bullet Hell） | 不适用 | **不支持** | 模板只生成 elevator-direct + boss-door，不生成 chest/portal/gate 入口；需自定义 fixture + `kind=chest|portal` route。若误用模板，运行时会在目标层失败：`INVALID(fixture:elevator-floor-not-ready)` 或 `INVALID(fixture:room-not-ready)`；route 校验阶段则可能 `INVALID(route-step:<n>:precondition-unmet)`。不要向生成方宣称可直接生成。 |
 
 - `route.saveAdvance` 默认 `false`；模板不生成 save-advance 路径。需要存档推进时必须显式改 route、wrapper 传 `-AllowSaveAdvance` 并做 pre-window 备份；未备份/未显式允许一律拒绝，不能把“能生成”当成“已允许”。
-- 结论：第 1–5 层可按模板生成并只做 compile-only；第 6–8 层与秘密房/隐藏层标记为不支持（或未证明），不得对外说“模板已支持”。
+- 结论：第 1–2 层已按模板生成并完成 compile-only；第 3–5 层生成器接受但未逐层验证；第 6–8 层与秘密房/隐藏层标记为不支持（或未证明），不得对外说“模板已支持”。
 
 ## G1' 合并前编译门（rebase 后）
 
@@ -175,6 +183,7 @@ template 生成夹具（targetFloor=1）预检：首行 `COMPILE_PREFLIGHT_FIXTU
 - `error CS=0`，`warning CS=72`，src `*.cs`=351（含 #81 Blobulord）。
 - DLL `4442112` bytes，sha256 `fe9a133d9d78a02ac4c00eb4c7c529cc29780206e5150b84fc459c7de087a4ee`。
 - `build/product-compile.rsp` bytes 52382，sha256 `24da32c9fcda355d76fd41db39c702e7f282cfdd2947279146d1ea02f64980d9`。
+- 绑定：`git diff --binary 3708182..fe1e459 -- src | wc -c` = `0`；gate 源与代码提交一致。
 
 ## 旧 gate 绑定证明（sisyphus (a)）
 
