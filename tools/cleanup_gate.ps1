@@ -52,6 +52,8 @@ $keepPatterns = @(
   '(?i)^(.*/)?network-result\.json$'
   '(?i)^(.*/)?receipt-native.*\.json$'             # my own window receipts
   '(?i)^(.*/)?save-backup-.*\.manifest\.json$'
+  '(?i)^(.*/)?receipt\.json$'                     # old wrappers: boot receipt (root)
+  '(?i)^(.*/)?case-result\.json$'                  # old wrappers: per-run verdict
 )
 function Test-Keep([string]$norm) {
   if ($norm -match '(^|/)inputs/') { return $false }
@@ -71,18 +73,22 @@ $delRows = @($rows | Where-Object { -not $_.keep })
 # --- expectations: explicit, or auto-derived from the role/receipt layout ---
 if ($Expect.Count -eq 0) {
   $auto = @()
-  $roleDirs = @(Get-ChildItem -LiteralPath $root -Directory -Force | Where-Object { $_.Name -match '^[A-Za-z][A-Za-z0-9_-]*$' })
-  foreach ($d in $roleDirs) {
-    $sum = Join-Path $d.FullName 'projectile-instance.json'
-    if (Test-Path -LiteralPath $sum) { $auto += "$($d.Name)/projectile-instance.json" }
-    foreach ($r in @(Get-ChildItem -LiteralPath $d.FullName -Recurse -File -Filter '*.json' -Force)) {
-      $n = $r.FullName.Substring($root.Length + 1) -replace '\\', '/'
-      if ($n -match '/receipts/') { $auto += $n }
-    }
+  # roles may live at any depth ( <out>/<role> or <out>/runs/<run>/<role> ), so derive
+  # from the per-role summary files themselves instead of scanning only the root.
+  foreach ($s in @(Get-ChildItem -LiteralPath $root -Recurse -File -Filter 'projectile-instance.json' -Force)) {
+    $rel = $s.FullName.Substring($root.Length + 1) -replace '\\', '/'
+    if ($rel -notmatch '(^|/)inputs/') { $auto += $rel }
   }
-  foreach ($rootFile in @(Get-ChildItem -LiteralPath $root -File -Force)) {
-    $n = $rootFile.Name
-    if ($n -in @('wrapper-result.json', 'live-authorization.json', 'result.json') -or $n -match 'analysis') { $auto += $n }
+  foreach ($r in @(Get-ChildItem -LiteralPath $root -Recurse -File -Filter '*.json' -Force)) {
+    $n = $r.FullName.Substring($root.Length + 1) -replace '\\', '/'
+    if ($n -match '/receipts/') { $auto += $n }
+  }
+  $docNames = @('wrapper-result.json', 'receipt.json', 'case-result.json', 'live-authorization.json',
+                'result.json', 'source-hashes.json', 'process-finalization.json', 'network-result.json')
+  foreach ($doc in @(Get-ChildItem -LiteralPath $root -Recurse -File -Force)) {
+    if ($docNames -contains $doc.Name -or $doc.Name -match 'analysis') {
+      $auto += ($doc.FullName.Substring($root.Length + 1) -replace '\\', '/')
+    }
   }
   $Expect = $auto
   "EXPECT_SOURCE=auto-derived count=$($Expect.Count)"
