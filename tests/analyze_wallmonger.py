@@ -105,6 +105,10 @@ def check_write_read(receipt, role, cycle, path, problems):
     if section.get("ok") is not True:
         problems.append("INVALID(fixture:write-read) %s cycle=%s role=%s ok=%r"
                         % (path, cycle, role, section.get("ok")))
+    basis = "okBasis = (writeFrames==readFrames) && (writeGroups==readGroups) && (writeChecks+writeGroups==readChecks)"
+    if section.get("okBasis") != basis:
+        problems.append("INVALID(fixture:write-read-basis) %s cycle=%s role=%s okBasis=%r"
+                        % (path, cycle, role, section.get("okBasis")))
     write_frames, read_frames = section.get("writeFrames"), section.get("readFrames")
     write_checks, read_checks = section.get("writeChecks"), section.get("readChecks")
     write_groups, read_groups = section.get("writeGroups"), section.get("readGroups")
@@ -114,9 +118,16 @@ def check_write_read(receipt, role, cycle, path, problems):
             problems.append("INVALID(fixture:write-read-count) %s cycle=%s role=%s %s=%r"
                             % (path, cycle, role, name, value))
             return
-    if write_frames != read_frames or write_checks + (write_groups or 0) != read_checks:
-        problems.append("INVALID(fixture:write-read-mismatch) %s cycle=%s role=%s write=%d/%d groups=%r read=%d/%d"
-                        % (path, cycle, role, write_frames, write_checks, write_groups, read_frames, read_checks))
+    if write_frames != read_frames or write_checks + (write_groups or 0) != read_checks \
+            or (write_groups or 0) != read_groups:
+        problems.append("INVALID(fixture:write-read-mismatch) %s cycle=%s role=%s write=%d/%d groups=%r read=%d/%d/%r"
+                        % (path, cycle, role, write_frames, write_checks, write_groups, read_frames, read_checks, read_groups))
+    # The receipt's own claim must equal the recomputed fixed pattern; a relaxed or stale ok is refused.
+    expected_ok = (write_frames == read_frames and (write_groups or 0) == read_groups
+                   and write_checks + (write_groups or 0) == read_checks)
+    if bool(section.get("ok")) != expected_ok:
+        problems.append("INVALID(fixture:write-read-ok) %s cycle=%s role=%s ok=%r expected=%r"
+                        % (path, cycle, role, section.get("ok"), expected_ok))
     if receipt.get("status") == "PASS" and (write_frames <= 0 or write_checks <= 0):
         problems.append("INVALID(fixture:empty-list) %s cycle=%s role=%s writeFrames=%d writeChecks=%d"
                         % (path, cycle, role, write_frames, write_checks))
@@ -454,7 +465,9 @@ def _synthetic_receipt(role):
         "checks": checks, "conclusions": conclusions,
         "performance": {"p50Ms": 1.0, "p95Ms": 2.0, "p99Ms": 3.0, "maximumMs": 4.0, "frames": 600},
         "unobserved": 0, "unobservedItems": [], "uncovered": len(gaps), "uncoveredItems": gaps,
-        "writeRead": {"tokenFrames": "\"frame\": ", "tokenGroups": "\"group\": ",
+        "writeRead": {"okBasis": "okBasis = (writeFrames==readFrames) && (writeGroups==readGroups)"
+                                 " && (writeChecks+writeGroups==readChecks)",
+                      "tokenFrames": "\"frame\": ", "tokenGroups": "\"conclusion\": ",
                       "writeFrames": len(a_rows) + len(b_rows),
                       "writeChecks": len(GROUPS), "writeGroups": len(GROUPS),
                       "readFrames": len(a_rows) + len(b_rows),
@@ -559,6 +572,18 @@ def self_test():
     cases.append(("no-write-read",
                   run(mutate_a=lambda receipt: receipt.pop("writeRead", None)),
                   ("INVALID", 2)))
+    # Fixed write-read contract: a receipt that claims ok=true while the independently counted tokens
+    # disagree is refused (the pattern is never relaxed to make a run green).
+    cases.append(("write-read-ok-recomputed",
+                  run(mutate_a=lambda receipt: receipt["writeRead"].update({"readFrames": 1, "ok": True})),
+                  ("INVALID", 2)))
+    # B-side positive control: the client instrument is able to pass when the replay actually arrives,
+    # so a red client result is evidence about the replay, not about a permanently-on red check.
+    def client_replay_positive(receipt):
+        receipt["replay"].update({"seen": True, "ended": True, "terminalSeen": True,
+                                  "partsSeen": [{"part": i, "name": "part%d" % i, "seen": True, "spriteIds": [i]}
+                                                for i in range(7)]})
+    cases.append(("client-replay-positive", run(mutate_b=client_replay_positive), ("PASS_OFFLINE", 0)))
     cases.append(("empty-list-claimed-pass",
                   run(mutate_a=lambda receipt: receipt["writeRead"].update(
                       {"writeFrames": 0, "readFrames": 0})),

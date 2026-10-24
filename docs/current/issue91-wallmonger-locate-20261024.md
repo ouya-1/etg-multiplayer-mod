@@ -69,6 +69,68 @@ base：main = origin/main = 3edd1e3（窗口内 rebase 到该点；原起点 8d4
 7. analyzer 自测扩到 **15 控**（新增 `formula-arena-clamp` 应 PASS、`clamp-claimed-without-shortfall`
    应 FAIL_NATIVE）。
 
+## W2 原生窗（gob3ec）收口判定：退回修正（2026-10-24 晚）
+
+**机器层**：`FAIL_NATIVE exit 1 / 17 条 / incomplete=0`（analyzer json）。执行回执
+`build/lane-91-a1/receipt-native-91-motion-w2.json` sha256 `086D8188…`；`layout.mismatch=false`，2 个 repeat
+全跑完（`cycles=2, receipts=4, runnerExit=0`，每角色每 cycle 9 个阶段标记齐）。
+**产品层**：**退回修正** —— 三类，见下（① 先判夹具/产品 ② 需 B 侧正控 ③ 预算待议）。
+**性能轴**：`UNCOVERED(performance-axis:not-run-this-batch)`。
+**未部署**：候选 DLL 只做测试加载，未部署正式插件；`productAcceptance=false`。
+
+### 1) 机器层实测（两 cycle 基本同值）
+- `writeRead`：A `wf=3366 rf=3366 wc=36 rc=46 wg=10 rg=10 ok=true`；B `wf=2612 rf=2612 wc=14 rc=22 wg=8 rg=8 ok=true`
+  （w1 的 B 是 2612 写 / 2100 读，差 512；本窗 `bossFrameRowsData` 同源后已修）。
+- clamp 降级按规则生效：cycle-1 `clamped=false`（travel 0.019）⇒ 硬判 `wall-formula bad=422/423 residual=0.2654`、
+  `camera-follows-wall rows=708 bad=703 residual=4.3996`；cycle-2 `clamped=true clampFrame=6013`
+  （expectedTravel 26.84 / travel 6.16）⇒ `UNCOVERED(arena-clamp-wall-formula)`。
+- 新读者都有值：restriction `installed=true cleared=true`（5958/6502、5885/6429）、`entry.preIntro=pre_intro`、
+  `death.eyes clip=die_eye spriteIds=[18,20,19,24,33] finished=true`。
+
+### 2) 产品层三类（先判性质再升级）
+① **主机死亡 body 的 collider 翻转**：清理前实读 A 侧 `death.body`：`body.rows=512`、`clipSeen=true`、
+  `sinkSeen/stealthDeath/persistsOnDeath/actorDestroyed=true`、`viaHealthHaver=true`、`deathFrame=6502/6429`；
+  唯一失败项 `death-body-collidersFlipped`：`PixelColliders` 总数 6、`flippedCount=0`。原生翻转在
+  `decompiled/DemonWallDeathController.cs:82-86`，随后同帧 `:89-92` 销毁 actor，而夹具每 2 帧采样 ⇒
+  **先判「夹具采样未命中翻转帧」，不是产品 body 缺失**；下批把该窗口改每帧采样或读末态再定性。
+  ⚠ **字段口径冲突（必须复核）**：执行回执 `newReaders.deathBodyColliders.a` 记为
+  `viaHealthHaver=false deathFrame=-1 preDeathSeen=false`，与清理前实读 A 收据不一致（疑似把 B 的 body 抄成 A）；
+  收据实体已被执行端清理删除，本批无法二次核对，下一窗必须在**保留收据**前提下复核字段归属。
+② **客机重放从未开始**：B 两 cycle `replay.seen=false`、`parts` 全 false、`ended=false`，仅 `terminalSeen=true`；
+  A 侧该组不适用。属 P1 同族候选。相关产品面：`src/EtgMultiplayerDemonWallDeathHost.cs:20-26`（发送 tick）、
+  `src/EtgMultiplayerDemonWallDeathTransport.cs:59-66,:158,:224`（流建立/推进/关闭）、
+  `src/EtgMultiplayerDemonWallDeathVisual.cs:45`（客机对象 `EtgmDemonWallDeath_<enemy>_<part>`）、
+  `src/EtgMultiplayerDemonWallDeathReplay.cs:7`（重放类）。**先做 B 侧正控**证明仪器会动：analyzer 已加
+  `client-replay-positive`（合成 B 收据 replay 全真 ⇒ `PASS_OFFLINE`）；运行时正控需下一原生窗。
+③ **cycle-2 跨端墙位置超预算**：`max=4.6442` 超 2.0（`median=1.2074` 合格）。预算出处：本票自定
+  `tests/analyze_wallmonger.py:47 WALL_DELTA_MAX = 2.0`，**无外部或产品依据** ⇒ 先登记 FI 待议，不写成产品缺口；
+  断点未定位（候选：客机静止前缀裁剪、采样窗对齐）。
+
+### 3) writeRead 口径固定（不再放宽）
+- 式样（收据 `writeRead.okBasis` 原样落盘）：
+  `okBasis = (writeFrames==readFrames) && (writeGroups==readGroups) && (writeChecks+writeGroups==readChecks)`。
+- 三方独立计数：`"frame": `（行）、`"group": `（checks+conclusions）、新增 `"conclusion": `（conclusions 行）。
+  实测 A 36+10=46、B 14+8=22 符合式样；analyzer 硬断言式样 + 重算 `expected_ok`，负控
+  `write-read-ok-recomputed`（ok=true 但 token 不等 ⇒ INVALID）。`--self-test` 现 **17 控**。
+
+### 4) UNCOVERED 清单（本窗）
+`performance-axis:not-run-this-batch`、`arena-clamp-wall-formula(cycle2 expectedTravel=26.84/travel=6.16)`、
+`camera-follows-wall(cycle2 降级，bad=706/708 residualMax=6.4616，比 cycle-1 更大)`、`b-side-restriction(客机 source=none)`、
+`b-side-entry(客机 preIntro/clip/introCompleted 全未设)`、`arena-clamp-wall-travel`、`arena-geometry-vs-native-hollow-room`、
+`arena-trigger-route`、`intro-preIntro-clip-not-observed`、`restriction-blocked-movement-not-driven`。
+
+### 5) 收据身份（实体已随执行端清理删除，哈希/字节保留在回执）
+- 4 份 cycle 收据：`CCD98F10…(cycle-1/A 1,643,716 B)`、`E99B0925…(cycle-1/B 1,287,922 B)`、
+  `E9C2FA75…(cycle-2/A 1,643,264 B)`、`1EA4906B…(cycle-2/B 1,291,266 B)`。
+- `wrapper-result.json 3B6D3263…(6,317 B)`、`wallmonger-analysis.json 2BD68FB8…(2,083 B)`、
+  `wallmonger-analysis.csv 9813A69C…(10,372 B)`。
+
+### 6) 清理（本窗）
+- 执行端清理：w2 out `100,556,582 B / 679 files` → 仅留 `wallmonger-analysis.json/.csv` **12,455 B**（角色树、inputs、PNG、
+  `wrapper-result.json` 均被删；**与“保留 4 份收据”的要求不符，记为清理偏差**，哈希与字节仅存于回执）。
+- 本 lane 追加清理：`build/issue91/compile-w13b`（60,715,025 B）、`compile-w13c`（61,048,304 B）已删（被 compile-w13e 取代）；
+  w1 out（`native-91-motion-w1-gob3e8`，49,799,996 B）在执行端清理中一并删除。
+- 保留：`build/issue91/compile-w13e`（编译身份 `dc1aa008…`/5,139,456 B）、回执、analysis、`PLAN.md`、`window_run.py`。
 
 ## 0. 定位结论（第一判）
 

@@ -1967,7 +1967,8 @@ public sealed partial class RealPlayProbe
                     if (!seen) { passed = false; blocked = true; }
                 }
                 if (!passed) allPassed = false;
-                groups.Add(ChancebulonObject("group", group, "passed", passed, "checks", rows, "unobserved", blocked));
+                groups.Add(ChancebulonObject("group", group, "conclusion", true, "passed", passed,
+                "checks", rows, "unobserved", blocked));
             }
             bool incomplete = bossPresentationWallmongerGroupsOrder.Count == 0 || bossPresentationWallmongerChecks.Count == 0;
             bool harness = bossPresentationWallmongerHarnessFailed || incomplete || (!string.Equals(bossPresentationWallmongerStatus, "PASS", StringComparison.Ordinal) && !string.Equals(bossPresentationWallmongerStatus, "FAIL_PRODUCT", StringComparison.Ordinal));
@@ -2195,8 +2196,13 @@ public sealed partial class RealPlayProbe
             int writeFrames = BossPresentationWallmongerEvidenceFrames();
             int writeChecks = bossPresentationWallmongerChecks.Count;
             int writeGroups = groups.Count;
+            // The write-read contract is fixed (Lead, #91 收口): it is never relaxed to make a run green.
+            // Each side has to be an independently counted token: rows, checks and conclusion rows.
+            string okBasis = "okBasis = (writeFrames==readFrames) && (writeGroups==readGroups)"
+                + " && (writeChecks+writeGroups==readChecks)";
             Dictionary<string, object> writeRead = ChancebulonObject(
-                "tokenFrames", "\"frame\": ", "tokenGroups", "\"group\": ",
+                "okBasis", okBasis,
+                "tokenFrames", "\"frame\": ", "tokenGroups", "\"conclusion\": ",
                 "writeFrames", writeFrames, "writeChecks", writeChecks, "writeGroups", writeGroups,
                 "readFrames", -1, "readChecks", -1, "readGroups", -1, "ok", false);
             evidence["writeRead"] = writeRead;
@@ -2209,23 +2215,25 @@ public sealed partial class RealPlayProbe
             string written = File.ReadAllText(receiptPath);
             int readFrames = BossPresentationWallmongerCountToken(written, "\"frame\": ");
             int readChecks = BossPresentationWallmongerCountToken(written, "\"group\": ");
+            int readGroups = BossPresentationWallmongerCountToken(written, "\"conclusion\": ");
             bool passClaimed = string.Equals(Convert.ToString(evidence["status"]), "PASS", StringComparison.Ordinal);
             bool requiredNonEmpty = !passClaimed || (role == "A"
                 ? writeFrames > 0 && bossPresentationWallmongerWallRows.Count > 0
                     && bossPresentationWallmongerCameraRows.Count > 0 && writeChecks > 0
                 : writeFrames > 0 && bossPresentationWallmongerReplicaRows.Count > 0
                     && bossPresentationWallmongerReplayRows.Count > 0 && writeChecks > 0);
-            bool ok = readFrames == writeFrames && readChecks == writeChecks + writeGroups && requiredNonEmpty;
+            bool ok = readFrames == writeFrames && readGroups == writeGroups
+                && readChecks == writeChecks + writeGroups && requiredNonEmpty;
             writeRead["readFrames"] = readFrames;
             writeRead["readChecks"] = readChecks;
-            writeRead["readGroups"] = writeGroups;
+            writeRead["readGroups"] = readGroups;
             writeRead["ok"] = ok;
             if (!ok)
             {
                 evidence["status"] = "INVALID(fixture:empty-list)";
                 evidence["passed"] = false;
                 Log("WALLMONGER-PRESENTATION write-read FAILED write=" + writeFrames + "/" + writeChecks
-                    + "/" + writeGroups + " read=" + readFrames + "/" + readChecks
+                    + "/" + writeGroups + " read=" + readFrames + "/" + readChecks + "/" + readGroups
                     + " requiredNonEmpty=" + requiredNonEmpty);
             }
             fsData finalData;
