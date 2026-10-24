@@ -40,6 +40,36 @@
 | fixture | `route.json` | 与 fixture.route 逐字段相等；最后一步 boss-door + bossGuid | route-plan-invalid:* |
 | wrapper | gorgun/template `run.ps1` | launch 前强制 CompileOnly；仅 saveAdvance 时豁免存档 | COMPILE_PREFLIGHT_FAILED |
 
+### 客机入场回放入口判据（#86 Cannonbalrog = A 类；Lead 2026-10-25 裁定）
+
+**本票选 A：走通用路径，通用回放的替身/相位素材只有 GatlingGull 有；Meduzi 另有专属通道，但 Cannonbalrog 两者都没有 ⇒ 入场段不可判 PASS。**
+
+先 grep 自证素材来源，不猜：
+
+```text
+$ grep -nE 'GatlingGullIntroDoer gull|gull != null \? 8|gull != null && gull.gullAnimator|frame\.introSprite|frame\.flags & 9|TryStartClientMeduziIntro' src/EtgMultiplayerBosses.cs
+193:                GatlingGullIntroDoer gull = actor.GetComponent<GatlingGullIntroDoer>();
+200:                    | (actor.sprite.renderer.enabled ? 4 : 0) | (gull != null ? 8 : 0));
+223:                if (gull != null && gull.gullAnimator != null)
+226:                    frame.introSprite = sprite.spriteId;
+227:                    frame.introPosition = sprite.transform.position;
+228:                    frame.introHeight = sprite.HeightOffGround;
+599:            if ((frame.flags & 9) != 9) { DestroyBossIntroActors(frame.id); return; }
+880:        private void TryStartClientMeduziIntro(BossFrame frame, AIActor actor)
+886:                if (actor.GetComponent<MeduziIntroDoer>() == null) return;
+```
+
+- 主机广播只在 `gull != null` 时置 bit3（`EtgMultiplayerBosses.cs:193,200`），且 `introSprite/introPosition/introHeight` 只在 `gull != null && gull.gullAnimator != null` 分支写入（`:223-228`）。Cannonbalrog 没有 `GatlingGullIntroDoer` 素材。
+- 客机入场回放硬要求 `(frame.flags & 9) == 9`（`:599`）；唯一例外是 Meduzi 专属入口 `TryStartClientMeduziIntro`（`:598` 调用、`:880-886`，门槛 `MeduziIntroDoer`）。Cannonbalrog 两个通道都不走。
+- 全仓 grep `Cannonbalrog.*Intro|CannonbalrogPresentation|Cannonbalrog.*DoIntro` 在 `src/` **0 命中**；`src/EtgMultiplayerCannonbalrog*.cs` 只有 Eyes/Smoke 系列，无 Intro/Presentation 文件。故 Cannonbalrog **既无专属入场实现，也不在通用 Gull 素材路径**。
+- **窗判据**：原生窗收据/判定必须强制记 `UNCOVERED(product-gap:client-boss-intro-gull-only)`；**本 Boss 客机入场依赖通用路径，通用回放仅对 GatlingGull 生效 ⇒ 入场段不可判 PASS**。该字段不得被总分 PASS 覆盖，也不得用主机入场或 B 端 idle 冒充客机入场回放。
+
+> **脚注（token 语义）**：`gull-only` 是历史命名，**码名不改**；实际语义 = 该 Boss 无专属客机入场通道、通用回放仅对 GatlingGull 生效。  
+> 实测两条通道：Meduzi 专属 `TryStartClientMeduziIntro`（`src/EtgMultiplayerBosses.cs:880-886`，门槛 `MeduziIntroDoer`，调用点 `:598`）与 GatlingGull（`:199` bit3 仅 `gull`；`:223-229` `gullAnimator` 素材；`:599` `(flags & 9) != 9` 早退）。  
+> Gorgun 在 `Bosses.cs` 无专属入口（`grep -n Gorgun`=0）；「专属只有 Gorgun」错误，专属是 Meduzi。
+
+- 产品票「Gull-only 泛化」落地后，本 A 类判据才可改判；本 PREREG 不预写通过。
+
 ## route 失败词汇（固定）
 
 `INVALID(route-plan-missing)`、`INVALID(route-plan-invalid:<field>)`、`INVALID(route-step:<n>:missing-<role>)`、`INVALID(route-step:<n>:room-mismatch)`、`INVALID(route-step:<n>:floor-mismatch)`、`INVALID(route-step:<n>:tileset-mismatch)`、`INVALID(route-step:<n>:player-died)`、`INVALID(route-step:<n>:precondition-unmet:<why>)`、`INVALID(route-gather-missing:<role>)`、`INVALID(route-bossdoor-missing)`、`INVALID(fixture-noncompliant:direct-spawn)`、`INVALID(save-drift:<file>)`。
@@ -147,6 +177,17 @@ productSha256=fe9a133d9d78a02ac4c00eb4c7c529cc29780206e5150b84fc459c7de087a4ee
 gorgun wrapper 预检：`compile-preflight-boss-presentation-gorgun-room-*` 首行 `COMPILE_PREFLIGHT_FIXTURE=<gate>\tests\fixtures\boss-presentation-gorgun-room\RealPlayBossPresentationGorgun.cs`，结果 `status=COMPILE_OK cscExit=0 sources=133 fixtureIncluded=true`。
 template 生成夹具（targetFloor=1）预检：首行 `COMPILE_PREFLIGHT_FIXTURE=<gate>\tests\fixtures\boss-presentation-test86-floor1-room\RealPlayBossPresentationTestBoss.cs`，结果 `status=COMPILE_OK cscExit=0 sources=133 fixtureIncluded=true`。
 （无夹具共享源基线仍是 `sources=132 fixtureIncluded=false`，仅用于证明差值不是硬编码。）
+
+### Harness 缺陷清单（#95 转来，排期在本 PREREG 之后）
+
+- **a) `build_and_run.ps1` 未先建 `build/`**：`WriteAllLines($response…)` 之前没有 `New-Item -ItemType Directory -Force`，全新 gate 首跑会报 `Could not find a part of the path …\build\product-compile.rsp`（#95 实测）。修法：写入前建目录或 `Test-Path`；本 lane 只登记，不改外部 build 脚本。
+- **b) 基线红（非本补丁新增）**：`tests/test_boss_presentation_fixture.ps1` 在 `69bcc85` 上跑出：
+  ```text
+  status=FAIL checks=27
+  failures=["unchanged-attack:BossFixtureKillBoss","unchanged-attack:BossFixtureObserveClientFight"]
+  ```
+  这两项是 issue85 §12.6 已登记、84ee874 同样存在的基线红；本补丁后仍是同一组 27 项、同一组 2 个失败名，**没有新增失败名**。机读原文在 `build/boss-presentation-fixture-tests/result.json`，不是产品验收。
+- **b 的边界**：该 red 来自旧 gorgun 攻击方法对比，不是 pin/seed 路径；不得为把它变绿而改共享 gorgun 行为。需要真正修复时另开票，先由 minos 核对基线差异。
 
 ## G1 模板 FloorCount 缺陷（#77 报的 F1，已修）
 
