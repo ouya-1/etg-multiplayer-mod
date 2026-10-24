@@ -177,15 +177,16 @@ New-Item -ItemType Directory -Force -Path (Join-Path $gate 'build') | Out-Null  
 
 **UNCOVERED 归属清单**：
 
-- E1 `UNCOVERED(segment:secret-door-location-not-bound-in-repo)` → route 能力票（需求见 §3；与 `docs/current/issue78-route-v3-requirements.md` 互补）
-- E2 `UNCOVERED(segment:rat-maze-navigation-not-instrumented)` → route 能力票
-- E3 `UNCOVERED(segment:phase-one-boss-not-instrumented)` → route 能力票
-- E4 `UNCOVERED(segment:pitfall-transition-driver-required)` → route 能力票
-- E5 与表现四项（环境灯、机甲部件、死亡→Punchout、退场归零）的 `UNOBSERVED(entry-capability)` → route 能力票；其中**客机侧（B 端）观察**另挂 `#317` 客机入场泛化
-- 无"超出本票范围"项（未申请 Lead 批准；入口能力属本票判据本身）
+- E1 `UNCOVERED(segment:secret-door-location-not-bound-in-repo)` → route v3 能力需求（承接 `#86`；需求见 §3；与 `docs/current/issue78-route-v3-requirements.md` 互补）
+- E2 `UNCOVERED(segment:rat-maze-navigation-not-instrumented)` → route v3 能力需求（`#86`）
+- E3 `UNCOVERED(segment:phase-one-boss-not-instrumented)` → route v3 能力需求（`#86`）
+- E4 `UNCOVERED(segment:pitfall-transition-driver-required)` → route v3 能力需求（`#86`）
+- E5 与表现四项（环境灯、机甲部件、死亡→Punchout、退场归零）的 `UNOBSERVED(entry-capability)` → route v3 能力需求（`#86`）；其中**客机入场泛化**挂 `#317`，**客机侧表现通道**（专属音频/骨屑碎屑/房间 ambient/黑化血条/复制体部件等，若后续审计出 `product-gap`）挂 `#318`
+- **归属口径（2026-10-25 伞票更新）**：本票 PREREG **没有登记任何 `UNCOVERED(product-gap:*)`**（tests-only lane 未做产品通道审计），因此不存在「改挂 `#318`」的条目；文中出现的 `UNCOVERED(product-gap:rat-mech-room-transition)` 是 **#94 的登记引用**，承接票以 #94 为准。后续若本票补审产品表现通道，`product-gap:*` 一律按 `#318` 登记（`product-gap:client-boss-intro-gull-only` 仍归 `#317`）。
+- 本票**未使用**「超出本票范围」作为任何 `UNCOVERED` 的归属替代（入口能力属本票判据本身）。
 
-**依赖声明**：本票 P0 中凡需要客机侧读数的项，在 `#317` 未落地前**不可能满足条件①**；即使 route 能力先落地，也只能给 A 端读数，B 端仍需 `#317`。
+**依赖声明**：本票 P0 中凡需要客机侧读数的项，在 `#317`（客机入场泛化）未落地前**不可能满足条件①**；即使 route v3 能力先落地，也只能给 A 端读数，B 端仍需 `#317`；若后续审计出客机表现通道缺口，其修复归 `#318`，同样会阻塞「通过关闭」的条件②归属。
 
-**收单动作**：打 `BLOCKED(entry-capability)` 标签、保持 open、把本票作为 route 能力票（#78 需求）与 `#317` 的下游验收输入。
+**收单动作**：打 `BLOCKED(entry-capability)` 标签、保持 open、把本票作为 route v3 能力需求（`#86` / `issue78-route-v3-requirements.md`）、`#317`（客机入场）与 `#318`（客机表现通道，若后续补审出 `product-gap`）的下游验收输入。
 
 
