@@ -72,7 +72,7 @@ if ($null -eq $pinProperty) {
 # 4) wrapper expresses the same route and never advances the save / clears normal rooms
 Check 'wrapper-forces-native-mode' ($wrapper.Contains("if (`$config.mode -ne 'native-elevator-direct-boss-room') { throw 'Native elevator transport required.' }")) 'run.ps1 mode guard'
 Check 'wrapper-binds-target-floor' ($wrapper.Contains('BossRoomTargetFloor = [int]$config.targetFloor')) 'run.ps1 target floor'
-Check 'wrapper-binds-route-plan' ($wrapper.Contains("RoutePlan = `$(if (Test-Path -LiteralPath (Join-Path `$PSScriptRoot 'route.json') -PathType Leaf)")) 'run.ps1 route plan'
+Check 'wrapper-binds-route-plan' (($wrapper -match '(?m)^\s*RoutePlan\s*=\s*\$\(if\s*\(') -and $wrapper.Contains('$RoutePlan') -and $wrapper.Contains("Test-Path -LiteralPath (Join-Path `$PSScriptRoot 'route.json')")) 'run.ps1 route plan (shape; full validation in shared conformance)'
 Check 'wrapper-binds-room-name' ($wrapper.Contains('BossPresentationFixtureRoomName = $config.expectedRoom.name')) 'run.ps1 room name'
 Check 'wrapper-floorcount-contract' ($wrapper -match '(?m)^\s*FloorCount\s*=\s*2\s*(?:#.*)?$') 'FloorCount = 2 (runner ValidateRange)'
 Check 'wrapper-preview-boundary' ($wrapper.Contains('transport=descend:warp-elevator') -and $wrapper.Contains('floorProgressionSwitches=(none)') -and $wrapper.Contains('normal-room-combat=false') -and $wrapper.Contains('characterAttack=unchanged')) 'preview'

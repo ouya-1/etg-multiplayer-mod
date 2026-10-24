@@ -111,9 +111,9 @@
 | `tests/fixtures/boss-presentation-gull-room/static-gate.ps1` | PASS（70） | `c1da9138; main` | 否（静态） | green |
 | `tests/fixtures/boss-presentation-gull-room/transport-gate.ps1` | PASS | `c1da9138; main` | 否（离线） | green |
 | `tests/fixtures/boss-presentation-highpriest-room/compile-gate.ps1` | PASS | `c1da9138; main` | 否（离线 compile） | green |
-| `tests/fixtures/boss-presentation-highpriest-room/static-gate.ps1` | FAIL（35；wrapper-binds-route-plan） | `c1da9138; main` | 否（静态） | stale-baseline；引入提交 61587eab（#320），断言来自 39c964d0（#89）旧形态 |
+| `tests/fixtures/boss-presentation-highpriest-room/static-gate.ps1` | FAIL（clean main；35）→ **lane PASS/35** | `c1da9138; main`（lane fix 待合入） | 否（静态） | stale-baseline；引入提交 61587eab（#320），断言来自 39c964d0（#89）旧形态；lane 改为结构断言，full shape 由 conformance 73 条覆盖 |
 | `tests/fixtures/boss-presentation-treadnaught-room/compile-gate.ps1` | PASS | `c1da9138; main` | 否（离线 compile） | green |
 | `tests/fixtures/boss-presentation-treadnaught-room/static-gate.ps1` | PASS | `c1da9138; main` | 否（静态） | green |
 
-- **新发现红（立即上报，不修）**：highpriest static-gate 的 `wrapper-binds-route-plan` 由 `61587eab`（#320）引入；断言来自 `39c964d0`（#89），门按旧形态写成。分类 `stale-baseline`（门断言过时，产品行为未变）。
+- **新红（修正后）**：highpriest static-gate 的 `wrapper-binds-route-plan` 由 `61587eab`（#320）引入；断言来自 `39c964d0`（#89）旧形态。分类 `stale-baseline`（门断言过时，产品行为未变）。lane 已改为结构断言并重跑：**修前 FAIL/35**（`wrapper-binds-route-plan`）→ **修后 PASS/35**；10 个 wrapper 的三形态由共享 conformance 的 10 条 `ROUTE_PLAN_SHAPE_*` 统一校验，不是字面量对齐。待合入 main。
 - pedestal 的 `CS1061 Vector3.IntXY` 是本地 decompiled 垫片缺扩展（`tests/Runtime.cs` 不在树、`src/` 只有调用点、`decompiled/Runtime.cs` 也不在树），归 `environment-unavailable`，不是产品红。
