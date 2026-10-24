@@ -11,6 +11,7 @@ using System;
 using System.Globalization;
 using System.Text;
 
+// >>> BK-VERDICT-BEGIN (shared block: keep byte-identical with tests/BulletKingObservationVerdicts.cs)
 public sealed class BulletKingReadings
 {
     // 端身份
@@ -160,3 +161,4 @@ public static class BulletKingObservationVerdicts
         return count;
     }
 }
+// <<< BK-VERDICT-END

@@ -56,6 +56,14 @@ Assert-Static ($death.Contains('PrepareBulletKingNativeDeathShow(actor, controll
 Assert-Static ($death.Contains('LogBulletKingNativeShow(token, reason);')) 'BossDeath logs show result'
 Assert-Static ($subParts.Contains('ToadieScepterStaleSeconds')) 'bounded stale cleanup present'
 Assert-Static ($subParts.Contains('toadieScepterAppliedSeq')) 'independent applied-seq table present'
+# --- 共享块防漂移：观察器里内联的判据块必须与 tests/BulletKingObservationVerdicts.cs 逐字节一致 ---
+$sharedVerdicts = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'BulletKingObservationVerdicts.cs') -Raw
+$sharedDriver = Get-Content -LiteralPath (Join-Path $project 'tests/fixtures/boss-presentation-bulletking-room/RealPlayBossPresentationBulletKing.cs') -Raw
+$blockPattern = '(?s)BK-VERDICT-BEGIN[^\n]*\n(.*?)// <<< BK-VERDICT-END'
+$verdictsBlock = ([regex]::Match($sharedVerdicts, $blockPattern)).Groups[1].Value -replace "`r`n", "`n"
+$driverBlock = ([regex]::Match($sharedDriver, $blockPattern)).Groups[1].Value -replace "`r`n", "`n"
+Assert-Static ($verdictsBlock.Length -gt 2000) 'verdict block extracted from the canonical file'
+Assert-Static ($verdictsBlock -ceq $driverBlock) 'observer mirror block equals the canonical verdict block (no drift)'
 $sampleIdx = $subParts.IndexOf('IsToadieGuid(state.guid)')
 $registeredIdx = $subParts.IndexOf('IsRegisteredGuid(state.guid)')
 Assert-Static ($sampleIdx -gt 0 -and $sampleIdx -lt $registeredIdx) 'toadie branch precedes the generic binding path'
