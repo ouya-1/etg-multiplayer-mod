@@ -134,6 +134,24 @@
 
 
 ※ token 名**沿用历史命名** `gull-only`（多票已用同码，不改名）；**实际语义 = 该 Boss 无专属客机入场通道，通用回放仅对 GatlingGull 生效**。当前实测共有**两条**客机入场通道：Meduzi 专属（`TryStartClientMeduziIntro`）与 GatlingGull 专属（flags bit3 + `introSprite`）。
+#### 4.3.1 `UNCOVERED` 承接票映射（2026-10-25；Lead 裁定：产品侧通道类一律挂伞票 **`#318`**）
+
+| slug | 承接票 | 说明 |
+| --- | --- | --- |
+| `product-gap:client-boss-intro-gull-only` | **`#317`**（客机入场泛化） | 唯一仍归 #317 的产品缺口 |
+| `UNCOVERED(authored-audio-bite)` | **`#318`**（专属音频通道） | 客机侧音频表现通道 |
+| `UNCOVERED(no-channel-battle-material)` | **`#318`**（复制体部件材质通道） | 0xAC 只带色值不带材质 |
+| `product-gap:ammoconda-feed-pickupcr` | **`#318`**（复制体部件 / 吞食通道） | 客机 `PickupCR`/`buffEffect`/强化材质 |
+| `UNCOVERED(cell-U:lighting-screen)` | `#318`（房间 ambient / 屏幕表现） | 产品无 Boss 专灯通道 |
+| `UNCOVERED(cell-U:death-light)` | `#318`（死亡灯光/震屏/淡出） | 同族表现通道 |
+| `UNCOVERED(not-observed:particle-tracks)` | `#318`（骨屑/碎屑表现通道） | 客机本地生成，轨迹不可采 |
+| `UNCOVERED(not-observed:boss-bar-retire)` | `#318`（黑化血条通道） | 客机 boss 血条退休表现 |
+| `UNCOVERED(not-observed:intro-camera)` | `#316`（帧级采样：相机位姿） | 量具缺口，非产品缺口 |
+| `UNCOVERED(not-observed:boss-intro-ui-card)` | `#316`（帧级采样：UI 层级） | 量具缺口 |
+| `UNCOVERED(order-bias-control:role-swap-unsupported)` | `#86` 需求（route 能力票：A/B 角色互换） | runner 固定 A=authority |
+| 性能轴（§6） | `#86` 需求（route 能力票：基线臂/重复窗） | 单候选单窗，无基线臂 |
+
+规则：①**不得**再用「超出本票范围」代替归属；每条 `UNCOVERED` 必须落到 `#316`/`#317`/`#318`/`#86` 之一。②产品侧通道类（音频/碎屑/ambient/血条/部件/灯光）一律 `#318`；帧级采样与 UI/相机读数类归 `#316`；route 能力类归 `#86` 需求。③`#318` 与本票互补不重叠：它只做**客机侧表现通道**，不改阈值与既有通道语义；其验收「每项至少一窗原生真实呈现」不阻塞本票开窗，只阻塞本票「通过关闭」的条件 2。
 ### 4.4 客机入场回放自证（Lead 裁定 2026-10-25；本票选 **A**）
 
 **结论：A —— Ammoconda 的客机入场走通用路径，而通用路径当前只有 GatlingGull 有素材 ⇒ 入场段不可判 PASS。**
@@ -459,14 +477,15 @@ tests\run_real_play_probe.ps1 -LaunchGame -UserAuthorizedLive -SaveProtectionWai
 | 2026-10-25 | v2.4 | 真观察器落地：新增 §4.5 读数契约（`N1..N5`/`notes` 字段级定义、`unobserved(phase-absent:…)` 与 `MISSING(…)` 规则、禁止 `not-implemented`、每采样点回填、`stageSeconds={fight,death,retire}`、`fixtureHealth` 三字段、死亡链 60 s 有界超时 `INCOMPLETE(death-chain-timeout)`）；新增 §13.5 离线自证门（`selfcheck.ps1`，7 项断言 + 4 条负控，静态门 45/45） | 判据、阈值、两轴、UNCOVERED 条数**不变**；仅把观测量与门写实 |未定项（窗口前必须清）：① ~~布局修复合并提交 sha~~ = `9f6ab46`（已合入 main）；② ~~候选 sha256/字节数~~ = `ed7fb0ce…` / 4,412,416 B（G1 主线构建事实）；③ ~~minos 签章~~ = PASS 并已随 `9f6ab46` 入 main；④ GO 编号（等 sisyphus 发 GO-85-M / GO-85-P）；⑤ 两窗 `-OutputDirectory` 实际时间戳。
 
 | 2026-10-25 | v2.5 | 依 Lead 收单政策新增 §16「收单形态自评」：三条件逐条对照、P0-1…P0-13 逐条状态表、当前形态 **`卡住了` `BLOCKED(#317:client-boss-intro-泛化未落地)`**、禁止项四条自检 | 判据/阈值/UNCOVERED 条数**不变**；仅收单形态与归属写实 |
-## 16. 收单形态自评（Lead 政策 2026-10-25）
+
+| 2026-10-25 | v2.6 | 依 Lead 伞票 `#318` 裁定新增 §4.3.1 `UNCOVERED` 承接票映射：产品侧通道类 8 条 → `#318`、帧级采样 2 条 → `#316`、客机入场 1 条 → `#317`、route 能力 2 条 → `#86` 需求；取消「超出本票范围」写法 | 判据/阈值/UNCOVERED 条数**不变**；仅归属写实 |## 16. 收单形态自评（Lead 政策 2026-10-25）
 
 ### 16.1 三条充分条件逐条对照
 
 | 条件 | 本票现状（M3b 已收窗、M3c 未开） | 缺口 / 归属 |
 | --- | --- | --- |
 | 1) **P0/主判据全部有真实原生读数且 PASS**（不接受推算、不接受主机侧替代客机侧） | **未满足** | 路线类 P0-1…P0-6 已有 M3b 原生读数且 PASS（下表）；`N1..N5` 五组在 M3b 为默认值属**量具缺陷**（已于 `34d9ae5` 修，待 M3c 实测）；**客机入场回放**一条**结构不可达**（#317） |
-| 2) 每条 `UNCOVERED(...)` 有明确归属 | **已满足（文档层）** | 12 条 → 9 条挂 `#316`（帧级采样/分析器/`fixtureHealth`）、1 条挂 `#317`（`client-boss-intro-gull-only`）、1 条挂 route 能力票（`role-swap-unsupported`）、1 条「超出本票范围」并经 Lead 批准（性能轴，§6） |
+| 2) 每条 `UNCOVERED(...)` 有明确归属 | **已满足（文档层）** | 12 条逐条落到 §4.3.1：产品侧通道类 8 条 → **`#318`**（音频/材质/吞食/ambient/死亡灯光/碎屑/血条），帧级采样类 2 条 → **`#316`**，客机入场 1 条 → **`#317`**，route 能力类 2 条（角色互换、性能轴）→ **`#86` 需求**；**不再使用「超出本票范围」替代归属** |
 | 3) 每条 `INCOMPLETE(...)` 分类且不含「没实现却当没发生」 | **已满足（文档层）** | **载体退役**：速率类 6 项、分析器、`fixtureHealth` 旧口径（§14.1.3 逐条点名）；**相位未发生**：`unobserved(phase-absent:…)`；**量具缺陷**：M3b 的 `N1..N5` 默认值（已修）。`INCOMPLETE(no-death-edge-observed)`/`INCOMPLETE(death-chain-timeout)` 属**相位未发生/量具有界**，均在 §4.5 写死来源 |
 
 ### 16.2 P0/主判据逐条（M3b 实测 / M3c 待测）
@@ -489,7 +508,7 @@ tests\run_real_play_probe.ps1 -LaunchGame -UserAuthorizedLive -SaveProtectionWai
 
 ### 16.3 收单形态结论（当前 = `卡住了`）
 
-- **形态：`卡住了`**，码 `BLOCKED(#317:client-boss-intro-泛化未落地)`；票保持 **open**。
+- **形态：`卡住了`**，码 `BLOCKED(#317:client-boss-intro-泛化未落地)`；票保持 **open**。承接票落地后形态不变：`#318` 只影响「通过关闭」的条件 2 归属，不解除 `#317` 对条件 1 的结构性阻塞。
 - 理由：P0-7 的「客机入场回放」在**产品侧结构不可达**（实测仅 Meduzi + GatlingGull 两条客机入场通道，Ammoconda 皆无，§4.4）⇒ **只要 `#317` 未落地，条件 1 不可能满足**。
 - 因此本票**不可能**以「通过关闭」收单；也**不**以「退回修正」收单（M3b 无产品失败读数，`INVALID(fixture:seed-baseline-diverged)` 是夹具/seed 基线问题，非产品缺陷）。
 - 形态随读数变化：M3c 后若 `N1..N5` 全为真实读数且除入场面外全 PASS ⇒ 仍 `卡住了`（码不变）；若出现**产品失败读数**（如客机部件不跟随、死亡流缺失）⇒ 改 `退回修正`，码 `RETURN(product-failure:<clause>)`。
