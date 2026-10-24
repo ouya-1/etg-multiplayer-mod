@@ -1104,10 +1104,13 @@ try {
             if ($FoyerDwell -gt 0) { $argsList += @('-etgm-foyer-dwell',$FoyerDwell.ToString()) }
         }
         if ($BossRoomEntry) {
-            # Pilot (#91): one mode only. The boss-room entry is mutually exclusive with the floor
-            # progression pipeline, so this branch emits -etgm-boss-room-entry and nothing else that
-            # would claim another scenario.
-            $argsList += @('-etgm-boss-room-entry',$BossRoomEntry,'-etgm-progression-start-floor',$ProgressionStartFloor.ToString())
+            # Pilot (#91) whitelist exception: the floor-progression instance is the ONLY floor advance
+            # driver (the pilot never calls GameManager.LoadLevel), while -etgm-boss-room-entry owns
+            # pinning/gathering/combat. Both gates are independent and do not mutate each other; this
+            # pair is the single exception to the dual-mode NO-GO rule (tools/go_precheck.ps1 -AllowDualMode).
+            $argsList += @('-etgm-boss-room-entry',$BossRoomEntry,'-etgm-progression-start-floor',$ProgressionStartFloor.ToString(),
+                '-etgm-floor-progression','true','-etgm-progression-floors','4',
+                '-etgm-progression-seconds','120','-etgm-godmode','false')
         }
         if ($BossRushSkipPayment) { $argsList += @('-etgm-bossrush-skip-payment','true') }
         if ($PickupHotfix) { $argsList += @('-etgm-pickup-hotfix','true') }

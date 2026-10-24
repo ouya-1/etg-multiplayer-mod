@@ -26,7 +26,8 @@ public sealed partial class RealPlayProbe
     private const float BossPresentationWallmongerRoomKillFraction = 0.05f;
     // Overall deadline and per-stage budgets (Lead option C): a stage timeout is recorded as
     // UNOBSERVED(stage-timeout:<stage>) and never turns the whole window red by itself.
-    private const float BossPresentationWallmongerRoomOverallBudget = 900f;
+    private const int BossPresentationWallmongerRoomTargetFloor = 4;
+    private const float BossPresentationWallmongerRoomOverallBudget = 1500f;
     private const float BossPresentationWallmongerRoomGatherBudget = 180f;
     private const float BossPresentationWallmongerRoomIntroBudget = 120f;
     private const float BossPresentationWallmongerRoomKillBudget = 180f;
@@ -401,6 +402,8 @@ public sealed partial class RealPlayProbe
                 "instance", BossPresentationWallmongerRoomInstance,
                 "case", BossPresentationWallmongerRoomCase,
                 "role", role,
+                "targetFloor", BossPresentationWallmongerRoomTargetFloor,
+                "skipped", "not-target-floor(floors<4: progression instance advances, pilot does not gather over them)",
                 "pinned", bossPresentationWallmongerRoomPinned != null,
                 "pinnedGuid", bossPresentationWallmongerRoomPinned == null ? "-" : bossPresentationWallmongerRoomPinned.GUID,
                 "pinnedName", bossPresentationWallmongerRoomPinned == null ? "-" : bossPresentationWallmongerRoomPinned.name,
