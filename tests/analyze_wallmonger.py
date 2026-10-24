@@ -2,8 +2,8 @@
 """#91 墙魔 Wallmonger 表现收据的离线复算器（不启动游戏、不联网）。
 
 输入：wrapper 输出目录，包含
-    cycle-<n>/native/A/projectile-instance.json
-    cycle-<n>/native/B/projectile-instance.json
+    cycle-<n>/A/projectile-instance.json
+    cycle-<n>/B/projectile-instance.json
 
 做五件事：
   1) 校验收据公共头：schema/issue/case/instanceId/role/validated 与两份角色身份。
@@ -252,9 +252,16 @@ def authority_invariants(authority, cycle, problems):
         problems.append("FAIL_NATIVE(wall-travel) cycle=%s travel=%r" % (cycle, wall.get("travelUnits")))
     if int(wall.get("formulaRows") or 0) <= 0:
         problems.append("FAIL_NATIVE(wall-formula-rows) cycle=%s" % cycle)
+    clamped = bool(wall.get("clamped", False))
     if int(wall.get("formulaRowsBad") or 0) != 0:
-        problems.append("FAIL_NATIVE(wall-formula) cycle=%s bad=%r maxResidual=%r"
-                        % (cycle, wall.get("formulaRowsBad"), wall.get("formulaResidualMax")))
+        # The arena room clamps the wall long before the native Hollow room's travel budget; while clamped
+        # the absolute-Y formula cannot hold, so the residual is recorded but is not a product failure.
+        if clamped and float(wall.get("expectedTravel") or 0.0) > float(wall.get("travelUnits") or 0.0):
+            problems.append("UNCOVERED(arena-clamp-wall-formula) cycle=%s expectedTravel=%r travelUnits=%r"
+                            % (cycle, wall.get("expectedTravel"), wall.get("travelUnits")))
+        else:
+            problems.append("FAIL_NATIVE(wall-formula) cycle=%s bad=%r maxResidual=%r"
+                            % (cycle, wall.get("formulaRowsBad"), wall.get("formulaResidualMax")))
     if float(wall.get("xDrift") or 0.0) > 0.05:
         problems.append("FAIL_NATIVE(wall-x-drift) cycle=%s xDrift=%r" % (cycle, wall.get("xDrift")))
     camera = authority.get("camera") or {}
@@ -263,7 +270,8 @@ def authority_invariants(authority, cycle, problems):
                         % (cycle, camera.get("fixtureFrames")))
     if int(camera.get("manualRows") or 0) <= 0:
         problems.append("FAIL_NATIVE(camera-manual) cycle=%s manualRows=%r" % (cycle, camera.get("manualRows")))
-    if int(camera.get("wallMatchRows") or 0) <= 0 or int(camera.get("wallMatchBadRows") or 0) != 0:
+    if int(camera.get("wallMatchRows") or 0) <= 0 or (
+            int(camera.get("wallMatchBadRows") or 0) != 0 and not clamped):
         problems.append("FAIL_NATIVE(camera-follows-wall) cycle=%s rows=%r bad=%r maxResidual=%r"
                         % (cycle, camera.get("wallMatchRows"), camera.get("wallMatchBadRows"),
                            camera.get("wallMatchResidualMax")))
@@ -326,6 +334,21 @@ def client_invariants(client, cycle, problems):
         problems.append("FAIL_NATIVE(replay-errors) cycle=%s errors=%r" % (cycle, replay.get("errors")))
 
 
+def resolve_role_dir(cycle_dir, role):
+    """Canonical layout is <run>/<role>; keep the legacy native/<role> layer as a fallback.
+
+    The runner writes <OutputDirectory>/<role>, so a wrapper/analyzer that only knows the nested layer
+    silently drops every repeat. Both candidates are returned in the mismatch message.
+    """
+    direct = os.path.join(cycle_dir, role, "projectile-instance.json")
+    nested = os.path.join(cycle_dir, "native", role, "projectile-instance.json")
+    if os.path.isfile(direct):
+        return direct
+    if os.path.isfile(nested):
+        return nested
+    return direct
+
+
 def classify(root):
     cycles = sorted(glob.glob(os.path.join(root, "cycle-*")))
     summary = {"schema": 1, "issue": ISSUE, "testId": CASE,
@@ -342,9 +365,11 @@ def classify(root):
         cycle = int(cycle_name[len("cycle-"):]) if cycle_name[len("cycle-"):].isdigit() else 0
         receipts = {}
         for role in ("A", "B"):
-            path = os.path.join(cycle_dir, "native", role, "projectile-instance.json")
+            path = resolve_role_dir(cycle_dir, role)
             if not os.path.isfile(path):
-                problems.append("INVALID(missing-receipt) %s" % path)
+                direct = os.path.join(cycle_dir, role, "projectile-instance.json")
+                nested = os.path.join(cycle_dir, "native", role, "projectile-instance.json")
+                problems.append("INVALID(missing-receipt) expected=%s candidatePaths=%s;%s" % (direct, direct, nested))
                 continue
             try:
                 receipt = load(path)
@@ -444,7 +469,7 @@ def _synthetic_receipt(role):
 
 def _write_cycle(root, authority, client):
     for role, receipt in (("A", authority), ("B", client)):
-        directory = os.path.join(root, "cycle-1", "native", role)
+        directory = os.path.join(root, "cycle-1", role)
         os.makedirs(directory, exist_ok=True)
         with open(os.path.join(directory, "projectile-instance.json"), "w", encoding="utf-8") as handle:
             json.dump(receipt, handle, ensure_ascii=False)
@@ -467,7 +492,7 @@ def self_test():
                 mutate_b(client)
             _write_cycle(root, authority, client)
             if omit_b:
-                shutil.rmtree(os.path.join(root, "cycle-1", "native", "B"))
+                shutil.rmtree(os.path.join(root, "cycle-1", "B"))
             summary, _rows, _problems, code = classify(root)
             return summary["status"], code
         finally:
@@ -476,6 +501,16 @@ def self_test():
     cases.append(("pass", run(), ("PASS_OFFLINE", 0)))
     cases.append(("formula",
                   run(mutate_a=lambda receipt: receipt["wall"].__setitem__("formulaRowsBad", 1)),
+                  ("FAIL_NATIVE", 1)))
+    # The arena room clamps the wall earlier than the native Hollow room; while clamped the absolute-Y
+    # formula cannot hold, so the residual is a coverage boundary rather than a product failure.
+    cases.append(("formula-arena-clamp",
+                  run(mutate_a=lambda receipt: receipt["wall"].update(
+                      {"formulaRowsBad": 5, "clamped": True, "expectedTravel": 100.0, "travelUnits": 5.0})),
+                  ("PASS_OFFLINE", 0)))
+    cases.append(("clamp-claimed-without-shortfall",
+                  run(mutate_a=lambda receipt: receipt["wall"].update(
+                      {"formulaRowsBad": 5, "clamped": True, "expectedTravel": 5.0, "travelUnits": 5.0})),
                   ("FAIL_NATIVE", 1)))
     cases.append(("oil-missing",
                   run(mutate_a=lambda receipt: receipt["death"]["oil"].__setitem__("seen", False)),

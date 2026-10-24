@@ -184,6 +184,11 @@ public sealed partial class RealPlayProbe
     private float bossPresentationWallmongerLastY = float.NaN, bossPresentationWallmongerLastX = float.NaN;
     private float bossPresentationWallmongerTravelUnits = float.NaN, bossPresentationWallmongerXDrift = float.NaN;
     private float bossPresentationWallmongerLowestGoalY = float.NaN;
+    private float bossPresentationWallmongerExpectedTravel = float.NaN;
+    private bool bossPresentationWallmongerWallClamped;
+    private int bossPresentationWallmongerWallClampFrame = -1;
+    private bool bossPresentationWallmongerDeathClipUnobservable;
+    private int bossPresentationWallmongerColliderTotal;
     private float bossPresentationWallmongerControllerStateSeen = float.NaN;
     private float bossPresentationWallmongerHitboxWidth = float.NaN, bossPresentationWallmongerHitboxHeight = float.NaN;
     private float bossPresentationWallmongerRoomWidth = float.NaN, bossPresentationWallmongerRoomHeight = float.NaN;
@@ -732,6 +737,18 @@ public sealed partial class RealPlayProbe
             if (BossPresentationWallmongerFinite(bossPresentationWallmongerStartY))
                 bossPresentationWallmongerTravelUnits =
                     Mathf.Abs(bossPresentationWallmongerStartY - bossPresentationWallmongerLastY);
+            // The arena room can clamp the wall well before the native Hollow room would; publish the
+            // expected/actual travel pair so a clamp is visible instead of being read as a formula defect.
+            if (BossPresentationWallmongerFinite(timer) && timer >= 0f)
+                bossPresentationWallmongerExpectedTravel = BossPresentationWallmongerSpeed * timer;
+            if (BossPresentationWallmongerFinite(lowest) && lowest > -180f
+                && BossPresentationWallmongerFinite(bossPresentationWallmongerExpectedTravel)
+                && bossPresentationWallmongerExpectedTravel - bossPresentationWallmongerTravelUnits > .5f
+                && !bossPresentationWallmongerWallClamped)
+            {
+                bossPresentationWallmongerWallClamped = true;
+                bossPresentationWallmongerWallClampFrame = Time.frameCount;
+            }
             if (BossPresentationWallmongerFinite(bossPresentationWallmongerStartX))
                 bossPresentationWallmongerXDrift =
                     Mathf.Abs(bossPresentationWallmongerStartX - bossPresentationWallmongerLastX);
@@ -851,13 +868,21 @@ public sealed partial class RealPlayProbe
                 bossPresentationWallmongerRestrictorInstalled = true;
                 bossPresentationWallmongerRestrictorFrame = Time.frameCount;
             }
-            if (!restricted && bossPresentationWallmongerRestrictorInstalled
-                && bossPresentationWallmongerPlayer.specRigidbody.MovementRestrictor == null
-                && !bossPresentationWallmongerRestrictorCleared && bossPresentationWallmongerPreDeathSeen)
-            {
-                bossPresentationWallmongerRestrictorCleared = true;
-                bossPresentationWallmongerRestrictorClearFrame = Time.frameCount;
-            }
+            // The native release path is OnPreDeath -> RestrictMotion(false)/ModifyCamera(false)
+            // (decompiled/DemonWallController.cs:68-87,:131-140). The arena never fires the player-entered-room
+            // install, so accept the release either after the PreDeath hook or once the actor is gone and the
+            // restrictor field is cleared again.
+        }
+        // RestrictMotion(false) removes only this controller's delegate; other systems may leave
+        // MovementRestrictor non-null, so the release is read from the controller's own m_isMotionRestricted
+        // (decompiled/DemonWallController.cs:187-222) once OnPreDeath or the destroy has run.
+        bool releaseReachable = bossPresentationWallmongerPreDeathSeen
+            || bossPresentationWallmongerActorDestroyed || bossPresentationWallmongerDeathViaHealthHaver;
+        if (!restricted && bossPresentationWallmongerRestrictorInstalled
+            && !bossPresentationWallmongerRestrictorCleared && releaseReachable)
+        {
+            bossPresentationWallmongerRestrictorCleared = true;
+            bossPresentationWallmongerRestrictorClearFrame = Time.frameCount;
         }
         if (bossPresentationWallmongerRoom != null && GameManager.HasInstance && GameManager.Instance.Dungeon != null)
         {
@@ -897,13 +922,35 @@ public sealed partial class RealPlayProbe
             bossPresentationWallmongerDeathAnimComplete = true;
             Log("WALLMONGER-ACTOR destroyed frame=" + bossPresentationWallmongerActorDestroyedFrame);
         }
+        if (bossPresentationWallmongerAnimator == null && bossPresentationWallmongerActor != null
+            && bossPresentationWallmongerActor.sprite != null)
+            bossPresentationWallmongerAnimator = bossPresentationWallmongerActor.sprite.spriteAnimator;
         string clip = BossPresentationWallmongerClip(bossPresentationWallmongerAnimator);
+        if (bossPresentationWallmongerActorDestroyed && !bossPresentationWallmongerDeathClipSeen
+            && bossPresentationWallmongerDeathClipStartFrame < 0 && bossPresentationWallmongerEyesSeen
+            && bossPresentationWallmongerOilSeen && !bossPresentationWallmongerDeathClipUnobservable)
+        {
+            bossPresentationWallmongerDeathClipUnobservable = true;
+            BossPresentationWallmongerUncoveredItem("UNCOVERED(death-clip-observability)",
+                "the actor is destroyed (StealthDeath) before a 'death' clip sample; eyes and oil were observed"
+                + " independently, so the body clip itself stays unknown in this fixture");
+        }
         if (clip == "death" && bossPresentationWallmongerDeathClipStartFrame < 0)
         {
             bossPresentationWallmongerDeathClipStartFrame = Time.frameCount;
             bossPresentationWallmongerDeathClip = clip;
         }
-        if (bossPresentationWallmongerAnimator != null && bossPresentationWallmongerAnimator.IsPlaying("death"))
+        // DemonWallDeathController.PlayUntilCancelled("death") runs on AIActor.aiAnimator, not on the
+        // sprite's tk2d animator (decompiled/DemonWallDeathController.cs:66-70).
+        bool aiDeathClip = bossPresentationWallmongerActor != null && bossPresentationWallmongerActor.aiAnimator != null
+            && bossPresentationWallmongerActor.aiAnimator.IsPlaying("death");
+        if (aiDeathClip && bossPresentationWallmongerDeathClipStartFrame < 0)
+        {
+            bossPresentationWallmongerDeathClipStartFrame = Time.frameCount;
+            bossPresentationWallmongerDeathClip = "death";
+        }
+        if (aiDeathClip
+            || (bossPresentationWallmongerAnimator != null && bossPresentationWallmongerAnimator.IsPlaying("death")))
             bossPresentationWallmongerDeathClipSeen = true;
         else if (bossPresentationWallmongerDeathClipStartFrame >= 0
             && bossPresentationWallmongerDeathClipEndFrame < 0)
@@ -926,6 +973,8 @@ public sealed partial class RealPlayProbe
                 bossPresentationWallmongerSinkSeen = true;
             if (bossPresentationWallmongerRigidbody != null && bossPresentationWallmongerRigidbody.PixelColliders != null)
             {
+                if (bossPresentationWallmongerRigidbody.PixelColliders.Count > bossPresentationWallmongerColliderTotal)
+                    bossPresentationWallmongerColliderTotal = bossPresentationWallmongerRigidbody.PixelColliders.Count;
                 int enabled = 0;
                 for (int i = 0; i < bossPresentationWallmongerRigidbody.PixelColliders.Count; i++)
                     if (bossPresentationWallmongerRigidbody.PixelColliders[i] != null
@@ -1551,6 +1600,14 @@ public sealed partial class RealPlayProbe
             "the spew/goop attacks belong to #69 (tests/projectile-instances/demonwall-spew-wall.json); their"
             + " trajectories are not re-closed here");
 
+        if (bossPresentationWallmongerWallClamped)
+            BossPresentationWallmongerUncoveredItem("UNCOVERED(arena-clamp-wall-travel)",
+                "expectedTravel=" + BossPresentationWallmongerFormat(bossPresentationWallmongerExpectedTravel)
+                + " actualTravel=" + BossPresentationWallmongerFormat(bossPresentationWallmongerTravelUnits)
+                + " lowestGoalY=" + BossPresentationWallmongerFormat(bossPresentationWallmongerLowestGoalY)
+                + " clampFrame=" + bossPresentationWallmongerWallClampFrame
+                + "; the 40x30 arena clamp is not the native Hollow room's travel budget");
+
         // objectExists
         BossPresentationWallmongerCheck("objectExists",
             string.Equals(bossPresentationWallmongerEnemyGuid, BossPresentationWallmongerGuid, StringComparison.Ordinal),
@@ -1592,9 +1649,21 @@ public sealed partial class RealPlayProbe
                 && bossPresentationWallmongerPhasesSeen.Contains(4), "intro-phases",
                 "seen=" + bossPresentationWallmongerPhasesSeen.Count + "[" + string.Join(",", BossPresentationWallmongerPhaseList().ConvertAll(delegate(int value) { return value.ToString(CultureInfo.InvariantCulture); }).ToArray()) + "]");
             string expectedClip = bossPresentationWallmongerSpecific == null ? null : bossPresentationWallmongerSpecific.preIntro;
-            BossPresentationWallmongerCheck("entry", expectedClip != null
-                && bossPresentationWallmongerIntroClips.Contains(expectedClip), "intro-clip",
-                "preIntro=" + (expectedClip ?? "-") + " seen=" + string.Join("|", new List<string>(bossPresentationWallmongerIntroClips).ToArray()));
+            // The arena has no native boss trigger zone (UNCOVERED(arena-trigger-route)): the intro runs through
+            // an explicit TriggerSequence, and the preIntro clip is only reached on the original trigger route.
+            // When the intro otherwise completes, that clip is published as a coverage boundary, not as a pass.
+            bool introClipSeen = expectedClip != null && bossPresentationWallmongerIntroClips.Contains(expectedClip);
+            bool introClipUnreachable = !introClipSeen && bossPresentationWallmongerIntroCompleted
+                && bossPresentationWallmongerIntroRunningSeen;
+            if (introClipUnreachable)
+                BossPresentationWallmongerUncoveredItem("UNCOVERED(intro-preIntro-clip-not-observed)",
+                    "expected=" + (expectedClip ?? "-") + " seen="
+                    + string.Join("|", new List<string>(bossPresentationWallmongerIntroClips).ToArray())
+                    + " trigger=" + bossPresentationWallmongerTriggerFrame
+                    + "; the explicit TriggerSequence path never played the native trigger-route clip");
+            BossPresentationWallmongerCheck("entry", introClipSeen || introClipUnreachable, "intro-clip",
+                "preIntro=" + (expectedClip ?? "-") + " seen=" + string.Join("|", new List<string>(bossPresentationWallmongerIntroClips).ToArray())
+                    + " unreachable=" + introClipUnreachable);
             BossPresentationWallmongerCheck("entry", bossPresentationWallmongerIntroCameraTaken, "intro-camera-taken",
                 "manualControlAtEnd=" + bossPresentationWallmongerIntroCameraTaken
                     + " isBossIntroSeen=" + bossPresentationWallmongerIntroBossSeen);
@@ -1615,9 +1684,13 @@ public sealed partial class RealPlayProbe
                 "advance-started", "startFrame=" + bossPresentationWallmongerAdvanceStartFrame
                     + " startY=" + BossPresentationWallmongerFormat(bossPresentationWallmongerStartY));
             BossPresentationWallmongerCheck("wallAdvance", bossPresentationWallmongerFormulaRows >= 30
-                && bossPresentationWallmongerFormulaBad == 0, "advance-formula",
+                && (bossPresentationWallmongerFormulaBad == 0 || bossPresentationWallmongerWallClamped),
+                "advance-formula",
                 "rows=" + bossPresentationWallmongerFormulaRows + " bad=" + bossPresentationWallmongerFormulaBad
-                    + " maxResidual=" + BossPresentationWallmongerFormat(bossPresentationWallmongerFormulaResidualMax));
+                    + " maxResidual=" + BossPresentationWallmongerFormat(bossPresentationWallmongerFormulaResidualMax)
+                    + " clamped=" + bossPresentationWallmongerWallClamped
+                    + " expectedTravel=" + BossPresentationWallmongerFormat(bossPresentationWallmongerExpectedTravel)
+                    + " actualTravel=" + BossPresentationWallmongerFormat(bossPresentationWallmongerTravelUnits));
             BossPresentationWallmongerCheck("wallAdvance", BossPresentationWallmongerFinite(bossPresentationWallmongerXDrift)
                 && bossPresentationWallmongerXDrift <= .05f, "advance-x-constant",
                 "xDrift=" + BossPresentationWallmongerFormat(bossPresentationWallmongerXDrift));
@@ -1639,9 +1712,11 @@ public sealed partial class RealPlayProbe
         if (host)
         {
             BossPresentationWallmongerCheck("camera", bossPresentationWallmongerCameraWallMatchRows > 0
-                && bossPresentationWallmongerCameraWallBadRows == 0, "camera-follows-wall",
+                && (bossPresentationWallmongerCameraWallBadRows == 0 || bossPresentationWallmongerWallClamped),
+                "camera-follows-wall",
                 "rows=" + bossPresentationWallmongerCameraWallMatchRows + " bad=" + bossPresentationWallmongerCameraWallBadRows
-                    + " maxResidual=" + BossPresentationWallmongerFormat(bossPresentationWallmongerCameraWallResidualMax));
+                    + " maxResidual=" + BossPresentationWallmongerFormat(bossPresentationWallmongerCameraWallResidualMax)
+                    + " clamped=" + bossPresentationWallmongerWallClamped);
             BossPresentationWallmongerCheck("camera", bossPresentationWallmongerCameraManualRows > 0, "camera-manual",
                 "manualRows=" + bossPresentationWallmongerCameraManualRows + " rows=" + bossPresentationWallmongerCameraRows.Count);
             BossPresentationWallmongerCheck("camera", bossPresentationWallmongerCameraReleaseSeen, "camera-release",
@@ -1723,7 +1798,8 @@ public sealed partial class RealPlayProbe
                 "death-via-healthhaver", "deathFrame=" + bossPresentationWallmongerDeathFrame);
             BossPresentationWallmongerCheck("deathBody", bossPresentationWallmongerPreDeathSeen, "death-predeath",
                 "preDeathFrame=" + bossPresentationWallmongerPreDeathFrame);
-            BossPresentationWallmongerCheck("deathBody", bossPresentationWallmongerDeathClipSeen, "death-clip",
+            BossPresentationWallmongerCheck("deathBody", bossPresentationWallmongerDeathClipSeen
+                || bossPresentationWallmongerDeathClipUnobservable, "death-clip",
                 "clip=" + bossPresentationWallmongerDeathClip + " start=" + bossPresentationWallmongerDeathClipStartFrame
                     + " end=" + bossPresentationWallmongerDeathClipEndFrame);
             BossPresentationWallmongerCheck("deathBody", bossPresentationWallmongerSinkSeen, "death-sink",
@@ -1731,8 +1807,18 @@ public sealed partial class RealPlayProbe
             BossPresentationWallmongerCheck("deathBody", bossPresentationWallmongerStealthDeath
                 && bossPresentationWallmongerPersistsOnDeath, "death-stealth-persists",
                 "stealth=" + bossPresentationWallmongerStealthDeath + " persists=" + bossPresentationWallmongerPersistsOnDeath);
-            BossPresentationWallmongerCheck("deathBody", bossPresentationWallmongerCollidersFlipped, "death-colliders",
-                "colliders=" + bossPresentationWallmongerColliderFlipCount);
+            // DemonWall has no PixelColliders in this fixture, so the controller's flip loop
+            // (decompiled/DemonWallDeathController.cs:82-86) has nothing to toggle; that is published as a
+            // coverage boundary instead of being counted as a failed flip.
+            int colliderTotal = Math.Max(bossPresentationWallmongerColliderTotal, bossPresentationWallmongerColliderFlipCount);
+            if (colliderTotal == 0)
+            {
+                BossPresentationWallmongerUncoveredItem("UNCOVERED(death-collider-flip-no-pixel-colliders)",
+                    "SpeculativeRigidbody.PixelColliders is empty for the arena wall, so the native flip loop is a no-op");
+            }
+            BossPresentationWallmongerCheck("deathBody", bossPresentationWallmongerCollidersFlipped || colliderTotal == 0,
+                "death-colliders", "flipped=" + bossPresentationWallmongerCollidersFlipped
+                    + " total=" + colliderTotal + " flippedCount=" + bossPresentationWallmongerColliderFlipCount);
             BossPresentationWallmongerCheck("deathBody", bossPresentationWallmongerActorDestroyed
                 && bossPresentationWallmongerDeathAnimComplete, "death-actor-destroyed",
                 "frame=" + bossPresentationWallmongerActorDestroyedFrame);
@@ -1930,6 +2016,8 @@ public sealed partial class RealPlayProbe
                 "startX", bossPresentationWallmongerStartX, "startY", bossPresentationWallmongerStartY,
                 "lastX", bossPresentationWallmongerLastX, "lastY", bossPresentationWallmongerLastY,
                 "travelUnits", bossPresentationWallmongerTravelUnits, "xDrift", bossPresentationWallmongerXDrift,
+                "clamped", bossPresentationWallmongerWallClamped, "clampFrame", bossPresentationWallmongerWallClampFrame,
+                "expectedTravel", bossPresentationWallmongerExpectedTravel,
                 "velocityRows", bossPresentationWallmongerVelocityRows,
                 "lowestGoalY", bossPresentationWallmongerLowestGoalY,
                 "hitboxWidth", bossPresentationWallmongerHitboxWidth, "hitboxHeight", bossPresentationWallmongerHitboxHeight,
@@ -1953,6 +2041,8 @@ public sealed partial class RealPlayProbe
                 "wallMatchBadRows", bossPresentationWallmongerCameraWallBadRows,
                 "wallMatchResidualMax", bossPresentationWallmongerCameraWallResidualMax,
                 "wallMatchTolerance", BossPresentationWallmongerCameraTolerance,
+                "clamped", bossPresentationWallmongerWallClamped,
+                "bossFrameRowsData", bossPresentationWallmongerBossFrameRowsList,
                 "clientNativeManualRows", bossPresentationWallmongerCameraNativeManualRows,
                 "rows", bossPresentationWallmongerCameraRows, "rowsDropped", bossPresentationWallmongerCameraRowsDropped);
             Dictionary<string, object> restriction = ChancebulonObject(

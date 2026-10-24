@@ -59,6 +59,37 @@ if ((Test-Path -LiteralPath $probePath) -and (Test-Path -LiteralPath $arenaPath)
 }
 $registrationFailed = @($registrationChecks.Keys | Where-Object { -not $registrationChecks[$_].ok })
 
+# ---- receipt layout (canonical: <run>/<role>/projectile-instance.json) ----------------------
+# The runner writes <OutputDirectory>/<role>; older wrappers looked for a "native/<role>" layer and
+# silently lost every repeat. Resolve both candidates, prefer the canonical one, and publish the
+# resolved path together with a dry-run path preview so a mismatch is caught before a native window.
+function Resolve-WallmongerRoleDir([string]$RunDir, [string]$Role) {
+    $direct = Join-Path $RunDir $Role
+    $nested = Join-Path $RunDir (Join-Path 'native' $Role)
+    if (Test-Path -LiteralPath (Join-Path $direct 'projectile-instance.json')) { return $direct }
+    if (Test-Path -LiteralPath (Join-Path $nested 'projectile-instance.json')) { return $nested }
+    return $direct
+}
+$layout = [ordered]@{
+    expected = 'direct <run>/<role>/projectile-instance.json'
+    runTemplate = '<Out>/cycle-<N>/<role>/projectile-instance.json'
+    candidates = @('<Out>/cycle-<N>/<role>/projectile-instance.json',
+        '<Out>/cycle-<N>/native/<role>/projectile-instance.json')
+    previewRun = $(if ($Out) { Join-Path ([IO.Path]::GetFullPath($Out)) 'cycle-1' } else { '<Out>/cycle-1' })
+    mismatch = $false; detail = $null
+}
+if ($Out) {
+    $previewRun = [string]$layout.previewRun
+    foreach ($roleName in @('A','B')) {
+        $directReceipt = Join-Path (Join-Path $previewRun $roleName) 'projectile-instance.json'
+        $nestedReceipt = Join-Path (Join-Path $previewRun (Join-Path 'native' $roleName)) 'projectile-instance.json'
+        if ((Test-Path -LiteralPath $nestedReceipt) -and -not (Test-Path -LiteralPath $directReceipt)) {
+            $layout.mismatch = $true
+            $layout.detail = "role=$roleName nested-only=$nestedReceipt"
+        }
+    }
+}
+
 if ($ValidateOnly) {
     $recordOk = $false; $recordDetail = 'missing'
     if (Test-Path -LiteralPath $recordPath -PathType Leaf) {
@@ -74,7 +105,11 @@ if ($ValidateOnly) {
         authorizationDelegated = $true
         authorizationFlags = [ordered]@{ LaunchGame = $true; UserAuthorizedLive = $true; SaveProtectionWaived = $true }
         registration = $registrationChecks; registrationFailed = @($registrationFailed)
-        status = if ($recordOk -and $registrationFailed.Count -eq 0) { 'VALID' } else { 'INVALID(registration-or-record)' }
+        layout = $layout
+        layoutStatus = if ($layout.mismatch) { 'INVALID(wrapper:layout-mismatch:expected=' + $layout.expected + ',candidatePaths=' + ($layout.candidates -join ';') + ')' } else { 'ok' }
+        status = if ($layout.mismatch) {
+            'INVALID(wrapper:layout-mismatch:expected=' + $layout.expected + ',candidatePaths=' + ($layout.candidates -join ';') + ')'
+        } elseif ($recordOk -and $registrationFailed.Count -eq 0) { 'VALID' } else { 'INVALID(registration-or-record)' }
     }
     $result | ConvertTo-Json -Depth 8
     if ($result.status -eq 'VALID') { exit 0 }
@@ -116,6 +151,7 @@ $result = [ordered]@{
         '-ProjectileSeconds', $Seconds.ToString(), '-CameraView', $CameraView,
         '-ProjectileObservation', $Observation)
     registration = $registrationChecks
+    layout = $layout
     launchRequested = $launch; compileOnly = [bool]$CompileOnly
     authorizationDelegated = $true
     authorizationFlags = [ordered]@{ LaunchGame = $true; UserAuthorizedLive = $true; SaveProtectionWaived = $true }
@@ -158,12 +194,26 @@ try {
         & (Join-Path $PSScriptRoot 'run_real_play_probe.ps1') @runnerArgs
         $cycleRecord = [ordered]@{ cycle = $cycle; runnerExit = $LASTEXITCODE; receipts = @() }
         foreach ($role in @('A','B')) {
-            $path = Join-Path $runDir ("native/$role/projectile-instance.json")
-            $cycleRecord.receipts += [ordered]@{ role = $role; path = $path; exists = (Test-Path -LiteralPath $path -PathType Leaf) }
+            $roleDir = Resolve-WallmongerRoleDir $runDir $role
+            $path = Join-Path $roleDir 'projectile-instance.json'
+            $exists = Test-Path -LiteralPath $path -PathType Leaf
+            $cycleRecord.receipts += [ordered]@{ role = $role; path = $path; exists = $exists
+                resolved = $roleDir; candidates = @(
+                    (Join-Path (Join-Path $runDir $role) 'projectile-instance.json'),
+                    (Join-Path (Join-Path $runDir (Join-Path 'native' $role)) 'projectile-instance.json')) }
+            if (-not $exists) {
+                $cycleRecord.layoutMismatch = 'expected=' + $layout.expected
+            }
         }
         $result.cycles += $cycleRecord
         if (-not $launch) { continue }
         $missing = @($cycleRecord.receipts | Where-Object { -not $_.exists })
+        if ($cycleRecord.Contains('layoutMismatch')) {
+            $result.status = 'INVALID(wrapper:layout-mismatch:expected=' + $layout.expected
+                + ',candidatePaths=' + ($layout.candidates -join ';') + ')'
+            $result.classification = $result.status
+            return
+        }
         if ($cycleRecord.runnerExit -ne 0 -or $missing.Count -gt 0) {
             $result.status = 'INVALID(runner-exit-or-missing-receipt)'
             $result.classification = $result.status

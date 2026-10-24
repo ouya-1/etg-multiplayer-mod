@@ -38,6 +38,37 @@ base：main = origin/main = 3edd1e3（窗口内 rebase 到该点；原起点 8d4
   警告；RealPlayProbe.dll sha256 `eff5938f…` / 5,041,664 B。
 - 依赖自检与窗口脚本：`build/issue91/{anchor_check_main.py, apply_shared_registration.py, window_run.py, dependency_check.py}`。
 
+## W1 原生窗（go3e8）后的修正（2026-10-24）
+
+窗口实测：A 侧 writeRead 精确通过（3366==3366 / 46==46 / groups 10==10），B 侧 write 2612 / read 2100
+（差 512）；wrapper/analyzer 找 `<out>/cycle-N/native/<role>`，runner 实际写 `<out>/cycle-N/<role>`，
+一半 repeat 因此白丢。
+
+1. **布局统一为 direct**（Lead 裁决）：runner 写 `<run>/<role>/projectile-instance.json`，wrapper 与
+   analyzer 都按此解析（analyzer 另留 `native/<role>` 兜底）；wrapper 增加 `layout` 段并在
+   `-ValidateOnly`/dry-run 时**预演路径解析**：只算路径 + 若 `-Out` 已存在则实测；出现
+   “只有 native 层收据”的情况当场报
+   `INVALID(wrapper:layout-mismatch:expected=…,candidatePaths=…)`（已用正/负夹具各自验过）。
+2. **B writeRead 512 差**：`BossPresentationWallmongerEvidenceFrames()` 把 512 行 bossFrames 计入
+   writeFrames，但收据里只存了 `bossFrameRows` 计数、没存行 ⇒ 读回少 512。现在 camera 段发布
+   `bossFrameRowsData` 原始行，写入行数与读回 token 数同源，`writeRead.ok` 才可能为真。
+3. **restriction cleared**：`RestrictMotion(false)` 只摘本控制器的 delegate，别的系统可能让
+   `MovementRestrictor` 非空，旧判据永远等不到 null。改为读控制器自身 `m_isMotionRestricted`
+   （decompiled/DemonWallController.cs:187-222），在 OnPreDeath 之后或 actor 已销毁时记 cleared。
+4. **death clip / colliders**：`death` 片段播在 `AIActor.aiAnimator` 而不是 sprite 的 tk2d animator
+   （decompiled/DemonWallDeathController.cs:66-70），改为同时读 aiAnimator；`PixelColliders` 为空时
+   原生翻转循环本身是空操作（:82-86），记 `UNCOVERED(death-collider-flip-no-pixel-colliders)`。
+5. **判据在 native 视角下的适用性（Lead 问）**：`wall-formula` 与 `camera-follows-wall` 的绝对残差
+   都以“墙按 m_timer×speed 一直推进、相机跟到同等深度”为前提；竞技场 40x30 房间把墙提前夹住
+   （W1: travelUnits=4.73 远小于 expected），此时残差必然超差，**不是产品形状**。现改为发布
+   `expectedTravel/actualTravel/clamped` 并只在未夹住时按硬判据；夹住时记
+   `UNCOVERED(arena-clamp-wall-travel)`、`UNCOVERED(arena-clamp-wall-formula)`，不登记产品缺口。
+   `-CameraView native` 下 `fixtureFrames=0`、`nativeFrames=2441` 已证明原生相机主导。
+6. **entry.preIntro**：竞技场无原生触发区，显式 `TriggerSequence` 路径未播 preIntro 片段；intro 其他
+   阶段完成时记 `UNCOVERED(intro-preIntro-clip-not-observed)`，不伪称通过。
+7. analyzer 自测扩到 **15 控**（新增 `formula-arena-clamp` 应 PASS、`clamp-claimed-without-shortfall`
+   应 FAIL_NATIVE）。
+
 
 ## 0. 定位结论（第一判）
 
