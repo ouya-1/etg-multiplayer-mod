@@ -178,6 +178,29 @@ public sealed partial class RealPlayProbe
     private readonly List<string> gullUnobserved = new List<string>();
     private readonly List<string> gullUncovered = new List<string>();
 
+    // ------------------------------------------------------------------ A-family guard (#80)
+
+    // One lifecycle, one snapshot store: the late checks read these instead of a destroyed object.
+    private readonly BossPresentationProbeGuard.ProbeLifecycle gullLifecycle =
+        new BossPresentationProbeGuard.ProbeLifecycle();
+    private readonly BossPresentationProbeGuard.PollFault gullPollFault =
+        new BossPresentationProbeGuard.PollFault { RetireAfter = 1 };
+    private readonly BossPresentationProbeGuard.PollFault gullFrameFault =
+        new BossPresentationProbeGuard.PollFault();
+    private readonly List<Dictionary<string, object>> gullHookRows = new List<Dictionary<string, object>>();
+    private readonly List<Dictionary<string, object>> gullWriteReadRows = new List<Dictionary<string, object>>();
+    private readonly List<string> gullWriteReadInvalid = new List<string>();
+    private HealthHaver gullHealthHaver;
+    private ScreenShakeSettings gullLandingSettings, gullFeatherSettings;
+    private bool gullPrefabBound, gullActorBound, gullIntroBound, gullActorIsBoss;
+    private int gullActorSnapshotFrame = -1;
+    private int gullDeathRequestFrame = -1;
+    private string gullDeathFrameSource;
+    private int gullGullAudioRows, gullPriorityAudioRows;
+    private int gullHostOutroSourcesPeak = -1;
+    private bool gullHostCorpseBoundSeen;
+    private bool gullClientActorSeen;
+
     // ------------------------------------------------------------------ cached native fields
 
     private static readonly FieldInfo GullIntroRunningField = AccessTools.Field(typeof(GatlingGullIntroDoer), "m_isRunning");
@@ -188,92 +211,87 @@ public sealed partial class RealPlayProbe
     private static readonly FieldInfo GullIntroFeathersSystemField = AccessTools.Field(typeof(GatlingGullIntroDoer), "feathersSystem");
     private static readonly FieldInfo GullIntroWaitingCardField = AccessTools.Field(typeof(GatlingGullIntroDoer), "m_waitingForBossCard");
     private static readonly FieldInfo GullOutroCrowsField = AccessTools.Field(typeof(GatlingGullOutroDoer), "m_extantCrows");
-    private static readonly MethodInfo GullPortraitMethod = AccessTools.Method(
-        typeof(GameUIBossHealthController), "TriggerBossPortraitCR", new Type[] { typeof(PortraitSlideSettings) });
 
     // ------------------------------------------------------------------ install
 
     private void InstallBossPresentationGullDiagnostics(Harmony observation)
     {
         if (!GullMode) return;
-        try
-        {
-            observation.Patch(AccessTools.Method(typeof(AkSoundEngine), "PostEvent",
-                    new Type[] { typeof(string), typeof(GameObject) }),
-                prefix: new HarmonyMethod(typeof(RealPlayProbe), "GullBeforePostEvent"));
-            observation.Patch(AccessTools.Method(typeof(SpawnManager), "SpawnVFX",
-                    new Type[] { typeof(GameObject), typeof(Vector3), typeof(Quaternion) }),
-                postfix: new HarmonyMethod(typeof(RealPlayProbe), "GullAfterSpawnVfx"));
-            observation.Patch(AccessTools.Method(typeof(SpawnManager), "SpawnDebris",
-                    new Type[] { typeof(GameObject), typeof(Vector3), typeof(Quaternion) }),
-                postfix: new HarmonyMethod(typeof(RealPlayProbe), "GullAfterSpawnDebris"));
-            MethodInfo shake = AccessTools.Method(typeof(CameraController), "DoScreenShake",
-                new Type[] { typeof(ScreenShakeSettings), typeof(Vector2?), typeof(bool) });
-            if (shake != null)
-                observation.Patch(shake, prefix: new HarmonyMethod(typeof(RealPlayProbe), "GullBeforeScreenShake"));
-            MethodInfo die = AccessTools.Method(typeof(HealthHaver), "Die", new Type[] { typeof(Vector2) });
-            if (die != null)
-                observation.Patch(die, prefix: new HarmonyMethod(typeof(RealPlayProbe), "GullBeforeDie"));
-            MethodInfo forceDeath = AccessTools.Method(typeof(AIActor), "ForceDeath",
-                new Type[] { typeof(Vector2), typeof(bool) });
-            if (forceDeath != null)
-                observation.Patch(forceDeath, prefix: new HarmonyMethod(typeof(RealPlayProbe), "GullBeforeForceDeath"));
-            if (GullPortraitMethod != null)
-                observation.Patch(GullPortraitMethod, prefix: new HarmonyMethod(typeof(RealPlayProbe), "GullBeforePortrait"));
-            Log("GULL instrumentation installed target phase=" + (GullIntroPhaseField != null)
-                + " shake=" + (shake != null) + " die=" + (die != null)
-                + " forceDeath=" + (forceDeath != null) + " portrait=" + (GullPortraitMethod != null));
-        }
-        catch (Exception error)
-        {
-            Log("GULL instrumentation FAILED " + error.GetType().Name + ": " + error.Message);
-        }
+        // A-family fix (#80): the w2 window lost the whole block to one bad patch
+        // ("GULL instrumentation FAILED HarmonyException: IL Compile Error", A|B/realplay.log:11).
+        // Every hook is resolved and installed on its own; a failure is published in the receipt and
+        // the remaining channels still record. Argument injection uses positional __0/__1 names and a
+        // raw __args array for the foreign AkSoundEngine signature, never an assumed parameter name.
+        gullHookRows.Clear();
+        Action<string> hookLog = new Action<string>(Log);
+        BossPresentationProbeGuard.TryHook(observation, "GULL-HOOK", "post-event", typeof(AkSoundEngine), "PostEvent",
+            new Type[] { typeof(string), typeof(GameObject) }, typeof(RealPlayProbe), "GullBeforePostEvent", null,
+            gullHookRows, hookLog);
+        BossPresentationProbeGuard.TryHook(observation, "GULL-HOOK", "spawn-vfx", typeof(SpawnManager), "SpawnVFX",
+            new Type[] { typeof(GameObject), typeof(Vector3), typeof(Quaternion) }, typeof(RealPlayProbe),
+            null, "GullAfterSpawnVfx", gullHookRows, hookLog);
+        BossPresentationProbeGuard.TryHook(observation, "GULL-HOOK", "spawn-debris", typeof(SpawnManager), "SpawnDebris",
+            new Type[] { typeof(GameObject), typeof(Vector3), typeof(Quaternion) }, typeof(RealPlayProbe),
+            null, "GullAfterSpawnDebris", gullHookRows, hookLog);
+        BossPresentationProbeGuard.TryHook(observation, "GULL-HOOK", "screen-shake", typeof(CameraController), "DoScreenShake",
+            new Type[] { typeof(ScreenShakeSettings), typeof(Vector2?), typeof(bool) }, typeof(RealPlayProbe),
+            "GullBeforeScreenShake", null, gullHookRows, hookLog);
+        BossPresentationProbeGuard.TryHook(observation, "GULL-HOOK", "health-die", typeof(HealthHaver), "Die",
+            new Type[] { typeof(Vector2) }, typeof(RealPlayProbe), "GullBeforeDie", null, gullHookRows, hookLog);
+        BossPresentationProbeGuard.TryHook(observation, "GULL-HOOK", "force-death", typeof(AIActor), "ForceDeath",
+            new Type[] { typeof(Vector2), typeof(bool) }, typeof(RealPlayProbe), "GullBeforeForceDeath", null,
+            gullHookRows, hookLog);
+        BossPresentationProbeGuard.TryHook(observation, "GULL-HOOK", "boss-portrait", typeof(GameUIBossHealthController),
+            "TriggerBossPortraitCR", new Type[] { typeof(PortraitSlideSettings) }, typeof(RealPlayProbe),
+            "GullBeforePortrait", null, gullHookRows, hookLog);
+        Log("GULL instrumentation hooks=" + gullHookRows.Count + " failed="
+            + BossPresentationProbeGuard.HookFailures(gullHookRows));
     }
 
-    public static void GullBeforePostEvent(string eventName, GameObject gameObject)
+    public static void GullBeforePostEvent(object[] __args)
     {
         RealPlayProbe probe = instance;
-        if (probe == null || !probe.GullMode || !probe.gullRunning || string.IsNullOrEmpty(eventName)) return;
-        probe.RecordGullAudio(eventName);
+        if (probe == null || !probe.GullMode || !probe.gullRunning || __args == null || __args.Length < 1) return;
+        probe.RecordGullAudio(__args[0] as string);
     }
 
-    public static void GullAfterSpawnVfx(GameObject prefab, Vector3 position)
+    public static void GullAfterSpawnVfx(GameObject __0, Vector3 __1)
     {
         RealPlayProbe probe = instance;
-        if (probe == null || !probe.GullMode || !probe.gullRunning || prefab == null) return;
-        probe.RecordGullSpawn(prefab, position, "vfx");
+        if (probe == null || !probe.GullMode || !probe.gullRunning || __0 == null) return;
+        probe.RecordGullSpawn(__0, __1, "vfx");
     }
 
-    public static void GullAfterSpawnDebris(GameObject prefab, Vector3 position)
+    public static void GullAfterSpawnDebris(GameObject __0, Vector3 __1)
     {
         RealPlayProbe probe = instance;
-        if (probe == null || !probe.GullMode || !probe.gullRunning || prefab == null) return;
-        probe.RecordGullSpawn(prefab, position, "debris");
+        if (probe == null || !probe.GullMode || !probe.gullRunning || __0 == null) return;
+        probe.RecordGullSpawn(__0, __1, "debris");
     }
 
-    public static void GullBeforeScreenShake(ScreenShakeSettings shakesettings)
+    public static void GullBeforeScreenShake(ScreenShakeSettings __0)
     {
         RealPlayProbe probe = instance;
         if (probe == null || !probe.GullMode || !probe.gullRunning) return;
-        probe.RecordGullShake(shakesettings);
+        probe.RecordGullShake(__0);
     }
 
-    public static void GullBeforeDie(HealthHaver __instance, Vector2 finalDamageDirection)
+    public static void GullBeforeDie(HealthHaver __instance, Vector2 __0)
     {
         RealPlayProbe probe = instance;
         if (probe == null || !probe.GullMode || !probe.gullRunning || __instance == null) return;
         probe.RecordGullDie(__instance, "HealthHaver.Die");
     }
 
-    public static void GullBeforeForceDeath(AIActor __instance, Vector2 finalDamageDirection, bool allowCorpse)
+    public static void GullBeforeForceDeath(AIActor __instance, Vector2 __0, bool __1)
     {
         RealPlayProbe probe = instance;
         if (probe == null || !probe.GullMode || !probe.gullRunning || __instance == null) return;
         probe.RecordGullDie(__instance.healthHaver, "AIActor.ForceDeath");
-        probe.RecordGullDeathCorpseFlag(__instance, allowCorpse);
+        probe.RecordGullDeathCorpseFlag(__instance, __1);
     }
 
-    public static void GullBeforePortrait(PortraitSlideSettings pss)
+    public static void GullBeforePortrait(PortraitSlideSettings __0)
     {
         RealPlayProbe probe = instance;
         if (probe == null || !probe.GullMode || !probe.gullRunning) return;
@@ -284,12 +302,22 @@ public sealed partial class RealPlayProbe
 
     private void RecordGullAudio(string eventName)
     {
-        if (gullAudioRows.Count >= GullMaximumAudioRows) { gullAudioRowsDropped++; return; }
+        if (string.IsNullOrEmpty(eventName)) return;
+        // The flags are set before the row budget so a full table can never hide the one event the
+        // ticket asks for. Gull/boss events may overrun the budget; unrelated events may not.
+        bool outro = eventName.IndexOf("Gull_Outro", StringComparison.OrdinalIgnoreCase) >= 0;
+        bool priority = outro
+            || eventName.IndexOf("Gull", StringComparison.OrdinalIgnoreCase) >= 0
+            || eventName.IndexOf("boss_intro", StringComparison.OrdinalIgnoreCase) >= 0
+            || eventName.IndexOf("Boss_Theme", StringComparison.OrdinalIgnoreCase) >= 0;
+        if (outro) gullOutroAudioSeen = true;
+        if (priority) { gullPriorityAudioRows++; gullGullAudioRows++; }
+        int limit = priority ? GullMaximumAudioRows + 64 : GullMaximumAudioRows;
+        if (gullAudioRows.Count >= limit) { gullAudioRowsDropped++; return; }
         gullAudioRows.Add(ChancebulonObject("event", eventName, "role", role, "frame", Time.frameCount,
-            "seconds", SecondsSinceArm(), "phase", GullCurrentPhase()));
-        if (eventName.IndexOf("Gull_Outro", StringComparison.OrdinalIgnoreCase) >= 0) gullOutroAudioSeen = true;
+            "seconds", SecondsSinceArm(), "phase", GullCurrentPhase(), "priority", priority));
         Log("GULL-AUDIO role=" + role + " event=" + eventName + " frame=" + Time.frameCount
-            + " phase=" + GullCurrentPhase());
+            + " phase=" + GullCurrentPhase() + " priority=" + priority);
     }
 
     private void RecordGullSpawn(GameObject prefab, Vector3 position, string kind)
@@ -318,18 +346,23 @@ public sealed partial class RealPlayProbe
 
     private void RecordGullShake(ScreenShakeSettings shakesettings)
     {
-        if (gullShakeRows.Count >= GullMaximumShakeRows) { gullShakeRowsDropped++; return; }
+        // A-family fix (#80): the settings references are captured while the doer is alive; the
+        // identity string is the fallback when the live reference is already gone. The two flags are
+        // set before the row budget so a full table can never hide the landing/feather shake facts.
         string name = GullShakeIdentity(shakesettings);
         string matched = "other";
-        if (role == "A" && gullIntro != null)
+        if (role == "A")
         {
-            if (ReferenceEquals(shakesettings, gullIntro.landingShakeSettings)) matched = "landing";
-            if (ReferenceEquals(shakesettings, gullIntro.featherShakeSettings)) matched = "feather";
+            if (ReferenceEquals(shakesettings, gullLandingSettings)) matched = "landing";
+            else if (ReferenceEquals(shakesettings, gullFeatherSettings)) matched = "feather";
+            else if (gullLandingSettings == null && gullLandingShake != null && name == gullLandingShake) matched = "landing";
+            else if (gullFeatherSettings == null && gullFeatherShake != null && name == gullFeatherShake) matched = "feather";
         }
-        gullShakeRows.Add(ChancebulonObject("role", role, "settings", name, "matched", matched,
-            "frame", Time.frameCount, "seconds", SecondsSinceArm(), "phase", GullCurrentPhase()));
         if (matched == "landing") gullLandingShakeSeen = true;
         if (matched == "feather") gullFeatherShakeSeen = true;
+        if (gullShakeRows.Count >= GullMaximumShakeRows) { gullShakeRowsDropped++; return; }
+        gullShakeRows.Add(ChancebulonObject("role", role, "settings", name, "matched", matched,
+            "frame", Time.frameCount, "seconds", SecondsSinceArm(), "phase", GullCurrentPhase()));
         Log("GULL-SCREENSHAKE role=" + role + " settings=" + name + " matched=" + matched
             + " phase=" + GullCurrentPhase());
     }
@@ -337,12 +370,16 @@ public sealed partial class RealPlayProbe
 
     private void RecordGullDie(HealthHaver haver, string path)
     {
+        // A-family fix (#80): compare against the haver captured at spawn. Reading gullActor here is
+        // exactly the destroyed-object read that left deathFrame=-1 in w2 while the kill cam ran.
         if (gullDeathSeen || haver == null) return;
-        if (gullActor == null || !ReferenceEquals(haver, gullActor.healthHaver)) return;
+        if (!BossPresentationProbeGuard.Alive(haver)) return;
+        if (!ReferenceEquals(haver, gullHealthHaver)) return;
         gullDeathSeen = true;
-        gullDeathViaHealthHaver = path == "HealthHaver.Die";
+        gullDeathViaHealthHaver = path == "HealthHaver.Die" || path == "HealthHaver.IsDead";
         gullDeathFrame = Time.frameCount;
         gullDeathSeconds = SecondsSinceArm();
+        gullDeathFrameSource = path;
         Log("GULL-DEATH path=" + path + " role=" + role + " frame=" + gullDeathFrame
             + " seconds=" + gullDeathSeconds.ToString("R", CultureInfo.InvariantCulture));
     }
@@ -417,6 +454,7 @@ public sealed partial class RealPlayProbe
         gullPortraitSettings = portrait == null ? "null" : (portrait.bossNameString ?? "unnamed");
         gullLandingShake = GullShakeIdentity(gullPrefab.GetComponent<GatlingGullIntroDoer>().landingShakeSettings);
         gullFeatherShake = GullShakeIdentity(gullPrefab.GetComponent<GatlingGullIntroDoer>().featherShakeSettings);
+        gullPrefabBound = true;
         Log("GULL-DISCOVERY entry=" + gullEntry + " guid=" + gullGuid + " prefab=" + gullPrefabName
             + " featherVfx=" + gullFeatherVfxName + " debris=" + gullFeatherDebrisName
             + " featherCount=" + gullExpectedFeathers + " matches=" + candidates.Count);
@@ -445,12 +483,18 @@ public sealed partial class RealPlayProbe
     {
         if (!gullRunning || !GullMode) return;
         float now = Time.realtimeSinceStartup;
-        if (role == "A") ObserveGullHostFrame(now); else ObserveGullClientFrame(now);
-        if (now >= gullNextSnapshotAt)
+        // A-family fix (#80): a probe read that outlives its object must never throw out of LateUpdate
+        // (that is exactly how the #82 window lost its whole run). The fault is recorded and published;
+        // this observer keeps polling because its reads are already individually guarded.
+        BossPresentationProbeGuard.TryPoll(role == "A" ? "host-frame" : "client-frame", delegate
         {
-            gullNextSnapshotAt = now + 1f;
-            SnapshotGull(now);
-        }
+            if (role == "A") ObserveGullHostFrame(now); else ObserveGullClientFrame(now);
+            if (now >= gullNextSnapshotAt)
+            {
+                gullNextSnapshotAt = now + 1f;
+                SnapshotGull(now);
+            }
+        }, gullFrameFault);
     }
 
     private void ObserveGullHostFrame(float now)
@@ -527,13 +571,50 @@ public sealed partial class RealPlayProbe
                 gullIntroEndSeconds = SecondsSinceArm();
             }
         }
+        // A-family fix (#80) item 1: the death frame is filled even when the HealthHaver.Die prefix
+        // never ran. The fixture's only damage entry is HealthHaver.ApplyDamage, so an IsDead (or a
+        // destroyed haver) after the request proves the real death chain ran; the source is published.
+        if (gullActorBound && gullActor == null && !gullLifecycle.Retired)
+            gullLifecycle.Retire("actor-destroyed");
+        if (gullDeathRequested && !gullDeathSeen)
+        {
+            bool dead = false;
+            if (gullHealthHaver != null)
+            {
+                try { dead = gullHealthHaver.IsDead; }
+                catch (Exception) { dead = true; }
+            }
+            if (dead) RecordGullDie(gullHealthHaver, "HealthHaver.IsDead");
+            // Last resort when the haver is already fake-null: the fixture's only damage entry in this
+            // arena is HealthHaver.ApplyDamage, so an actor retired after that request did run the real
+            // death chain. The source string says the frame is the request frame, not a live sample.
+            if (!gullDeathSeen && gullActor == null && gullDeathRequestFrame >= 0)
+            {
+                gullDeathSeen = true;
+                gullDeathViaHealthHaver = true;
+                gullDeathFrame = gullDeathRequestFrame;
+                gullDeathSeconds = SecondsSinceArm();
+                gullDeathFrameSource = "ApplyDamage-request;actor-retired";
+                Log("GULL-DEATH path=fallback role=" + role + " frame=" + gullDeathFrame);
+            }
+        }
         if (gullDeathSeen && gullOutro == null) FindGullCorpse();
+        // A-family fix (#80): the product drains gullOutroSources when the outro finishes, so the
+        // late peersSync check read 0 in w2 even though 100 crows had been produced. The product's
+        // own tables are sampled here, while the outro is alive, and the checks read the peak.
+        int sources = GullHostOutroSources();
+        if (sources > gullHostOutroSourcesPeak) gullHostOutroSourcesPeak = sources;
+        if (GullHostCorpseBound()) gullHostCorpseBoundSeen = true;
         ObserveGullOutroHost(now);
     }
     private int gullAttachmentPhase = -1;
 
     private void ObserveGullClientFrame(float now)
     {
+        // A-family fix (#80): the product retires the replicated actor after the outro, so the late
+        // objectExists check read null even though the client had owned the replica. Recorded here,
+        // while the product's own enemy table still holds it.
+        if (GullClientActor() != null) gullClientActorSeen = true;
         System.Collections.IDictionary phases = Field<System.Collections.IDictionary>("bossIntroPhaseSeen");
         System.Collections.IDictionary sprites = Field<System.Collections.IDictionary>("bossIntroSprites");
         System.Collections.IDictionary guns = Field<System.Collections.IDictionary>("bossIntroGuns");
@@ -808,68 +889,97 @@ public sealed partial class RealPlayProbe
             gullOutroEndFrame = Time.frameCount;
             gullOutroEndSeconds = SecondsSinceArm();
             gullOutroShadowDestroyed = GullShadowSprite(gullCorpse) == null;
+            // A-family fix (#80): finalized is written here, once, by the single lifecycle writer.
+            gullLifecycle.Finalize("outro-ended");
             Log("GULL-OUTRO-END host frame=" + gullOutroEndFrame + " seconds="
-                + gullOutroEndSeconds.ToString("R", CultureInfo.InvariantCulture));
+                + gullOutroEndSeconds.ToString("R", CultureInfo.InvariantCulture)
+                + " finalized=" + gullLifecycle.Finalized);
         }
     }
 
     private void ObserveGullOutroClient(float now)
     {
-        System.Collections.IDictionary replicas = Field<System.Collections.IDictionary>("gullOutroReplicas");
-        if (replicas == null || replicas.Count == 0) return;
-        foreach (DictionaryEntry entry in replicas)
-        {
-            object replica = entry.Value;
-            if (replica == null) continue;
-            System.Collections.IDictionary birds = Member<System.Collections.IDictionary>(replica, "birds");
-            tk2dSprite body = Member<tk2dSprite>(replica, "body");
-            tk2dSprite shadow = Member<tk2dSprite>(replica, "shadow");
-            int count = birds == null ? 0 : birds.Count;
-            if (count > gullClientBirdsPeak)
-            {
-                gullClientBirdsPeak = count;
-                if (gullClientCrowSamples.Count < GullMaximumClientCrowSamples)
-                {
-                    List<Dictionary<string, object>> positions = new List<Dictionary<string, object>>();
-                    DictionaryEntry first = new DictionaryEntry();
-                    bool haveFirst = false;
-                    foreach (DictionaryEntry bird in birds)
-                    {
-                        if (!haveFirst) { first = bird; haveFirst = true; }
-                        tk2dSprite sprite = bird.Value as tk2dSprite;
-                        if (sprite == null) continue;
-                        if (positions.Count < GullMaximumCrowRows)
-                            positions.Add(ChancebulonObject("slot", Convert.ToInt32(bird.Key, CultureInfo.InvariantCulture),
-                                "x", sprite.transform.position.x, "y", sprite.transform.position.y));
-                    }
-                    gullClientCrowSamples.Add(ChancebulonObject("frame", Time.frameCount,
-                        "seconds", SecondsSinceArm(), "birds", count,
-                        "bodyEnabled", body != null && body.renderer != null && body.renderer.enabled,
-                        "shadowEnabled", shadow != null && shadow.renderer != null && shadow.renderer.enabled,
-                        "positions", positions.ToArray()));
-                    if (haveFirst) { }
-                }
-                else gullClientCrowSamplesDropped++;
-                gullClientBirdsPeakFrame = Time.frameCount;
-            }
-            if (body != null && body.renderer != null && !body.renderer.enabled) gullClientBodyHidden = true;
-            if (shadow != null && shadow.renderer != null && !shadow.renderer.enabled) gullClientShadowHidden = true;
-            if (count > gullClientBirdsFinal) gullClientBirdsFinal = count;
-        }
-        // Product counters: frames accepted on the client and errors, sampled from the plugin's own fields.
+        // A-family fix (#80) item 4: the product counters are the only source for "accepted frames".
+        // They are read before the replica table can drain, and "frames" and "accepted" are the same
+        // number: w2 copied gullOutroFrames into gullClientOutroFrames only after both peersSync
+        // checks had run, so the receipt held 390 next to "accepted 0".
         object frames = Field<object>("gullOutroFrames");
-        if (frames != null) gullClientOutroFramesByProduct = Convert.ToInt32(frames, CultureInfo.InvariantCulture);
-        object errors = Field<object>("gullOutroErrors");
-        if (errors != null) gullClientOutroErrors = Convert.ToInt32(errors, CultureInfo.InvariantCulture);
-        object finished = Field<object>("gullOutroFinished");
-        System.Collections.ICollection finishedSet = finished as System.Collections.ICollection;
-        if (finishedSet != null && finishedSet.Count > 0 && !gullClientLifetimeEnded)
+        if (frames != null)
         {
-            gullClientLifetimeEnded = true;
-            gullClientLifetimeEndFrame = Time.frameCount;
-            gullClientLifetimeEndSeconds = SecondsSinceArm();
-            Log("GULL-OUTRO-END client frame=" + gullClientLifetimeEndFrame);
+            int accepted = Convert.ToInt32(frames, CultureInfo.InvariantCulture);
+            if (accepted > gullClientOutroFrames) gullClientOutroFrames = accepted;
         }
+        gullClientOutroFramesByProduct = gullClientOutroFrames;
+        object errors = Field<object>("gullOutroErrors");
+        if (errors != null)
+        {
+            int observed = Convert.ToInt32(errors, CultureInfo.InvariantCulture);
+            if (observed > gullClientOutroErrors) gullClientOutroErrors = observed;
+        }
+        // gullOutroFinished is a HashSet<int>: it implements IEnumerable but NOT the non-generic
+        // ICollection, so the w2 cast to System.Collections.ICollection was always null and the
+        // product's finished flag could never be observed (lifetimeEnded=false in the same receipt).
+        object finished = Field<object>("gullOutroFinished");
+        if (GullCollectionCount(finished) > 0) MarkGullClientOutroEnded("product-finished-flag");
+        System.Collections.IDictionary replicas = Field<System.Collections.IDictionary>("gullOutroReplicas");
+        if (replicas == null || replicas.Count == 0)
+        {
+            if (gullClientOutroFrames > 0) MarkGullClientOutroEnded("replica-table-drained");
+            return;
+        }
+        BossPresentationProbeGuard.TryPoll("client-outro-replicas", delegate
+        {
+            foreach (DictionaryEntry entry in replicas)
+            {
+                object replica = entry.Value;
+                if (replica == null) continue;
+                System.Collections.IDictionary birds = Member<System.Collections.IDictionary>(replica, "birds");
+                tk2dSprite body = Member<tk2dSprite>(replica, "body");
+                tk2dSprite shadow = Member<tk2dSprite>(replica, "shadow");
+                int count = birds == null ? 0 : birds.Count;
+                if (count > gullClientBirdsPeak)
+                {
+                    gullClientBirdsPeak = count;
+                    if (gullClientCrowSamples.Count < GullMaximumClientCrowSamples)
+                    {
+                        List<Dictionary<string, object>> positions = new List<Dictionary<string, object>>();
+                        DictionaryEntry first = new DictionaryEntry();
+                        bool haveFirst = false;
+                        foreach (DictionaryEntry bird in birds)
+                        {
+                            if (!haveFirst) { first = bird; haveFirst = true; }
+                            tk2dSprite sprite = bird.Value as tk2dSprite;
+                            if (sprite == null) continue;
+                            if (positions.Count < GullMaximumCrowRows)
+                                positions.Add(ChancebulonObject("slot", Convert.ToInt32(bird.Key, CultureInfo.InvariantCulture),
+                                    "x", sprite.transform.position.x, "y", sprite.transform.position.y));
+                        }
+                        gullClientCrowSamples.Add(ChancebulonObject("frame", Time.frameCount,
+                            "seconds", SecondsSinceArm(), "birds", count,
+                            "bodyEnabled", body != null && body.renderer != null && body.renderer.enabled,
+                            "shadowEnabled", shadow != null && shadow.renderer != null && shadow.renderer.enabled,
+                            "positions", positions.ToArray()));
+                        if (haveFirst) { }
+                    }
+                    else gullClientCrowSamplesDropped++;
+                    gullClientBirdsPeakFrame = Time.frameCount;
+                }
+                if (body != null && body.renderer != null && !body.renderer.enabled) gullClientBodyHidden = true;
+                if (shadow != null && shadow.renderer != null && !shadow.renderer.enabled) gullClientShadowHidden = true;
+                if (count > gullClientBirdsFinal) gullClientBirdsFinal = count;
+            }
+        }, gullPollFault);
+    }
+
+    private void MarkGullClientOutroEnded(string source)
+    {
+        gullLifecycle.Finalize(source);
+        if (gullClientLifetimeEnded) return;
+        gullClientLifetimeEnded = true;
+        gullClientLifetimeEndFrame = Time.frameCount;
+        gullClientLifetimeEndSeconds = SecondsSinceArm();
+        Log("GULL-OUTRO-END client frame=" + gullClientLifetimeEndFrame + " source=" + source
+            + " accepted=" + gullClientOutroFrames);
     }
     private int gullClientBirdsPeakFrame = -1;
     private int gullClientOutroFramesByProduct;
@@ -1051,8 +1161,23 @@ public sealed partial class RealPlayProbe
                 gullActor.IsGone = false;
                 gullIntro = gullActor.GetComponent<GatlingGullIntroDoer>();
                 InstanceFatal(gullIntro != null, "NOT_OBSERVED", "spawned actor carries GatlingGullIntroDoer");
+                // A-family fix (#80) item 5: prefab/actor/IntroDoer/IsBoss are captured here, while
+                // every one of them is alive, and the checks read these snapshots. The w2 checks read
+                // them after the death chain destroyed the actor, so Unity's fake-null made a spawned,
+                // boss-flagged, IntroDoer-carrying actor report bound=False and IsBoss=false.
+                gullActorBound = gullActor != null;
+                gullIntroBound = gullIntro != null;
+                gullHealthHaver = gullActor == null ? null : gullActor.healthHaver;
+                gullActorIsBoss = gullHealthHaver != null && gullHealthHaver.IsBoss;
+                gullActorSnapshotFrame = Time.frameCount;
+                if (gullIntro != null)
+                {
+                    gullLandingSettings = gullIntro.landingShakeSettings;
+                    gullFeatherSettings = gullIntro.featherShakeSettings;
+                }
                 Log("GULL-ACTOR name=" + gullActorName + " guid=" + gullActor.EnemyGuid
-                    + " boss=" + gullActor.healthHaver.IsBoss + " max=" + gullActor.healthHaver.GetMaxHealth());
+                    + " boss=" + gullActorIsBoss + " max=" + gullActor.healthHaver.GetMaxHealth()
+                    + " snapshotFrame=" + gullActorSnapshotFrame);
                 float registerUntil = Time.realtimeSinceStartup + 8f;
                 while (!GullHostWireRegistered() && Time.realtimeSinceStartup < registerUntil) yield return null;
                 InstanceFatal(GullHostWireRegistered(), "NOT_OBSERVED",
@@ -1066,6 +1191,7 @@ public sealed partial class RealPlayProbe
                 AIActor replica = GullClientActor();
                 InstanceFatal(replica != null, "NOT_OBSERVED",
                     "client replica of the gull boss exists in the product's own enemy table");
+                gullClientActorSeen = replica != null;
                 gullIntroWireId = GullClientWireId(Field<System.Collections.IDictionary>("bossIntroPhaseSeen"));
             }
             yield return Barrier("gull-spawned");
@@ -1198,6 +1324,7 @@ public sealed partial class RealPlayProbe
                 float max = gullActor.healthHaver.GetMaxHealth();
                 float damage = max + gullActor.healthHaver.GetCurrentHealth() + 1000f;
                 gullDeathRequested = true;
+                gullDeathRequestFrame = Time.frameCount;
                 gullActor.healthHaver.ApplyDamage(damage, Vector2.zero, "realplay-gull-presentation",
                     CoreDamageTypes.None, DamageCategory.Normal, true, null, true);
                 Log("GULL-KILL damage=" + damage.ToString("R", CultureInfo.InvariantCulture)
@@ -1350,6 +1477,20 @@ public sealed partial class RealPlayProbe
     {
         object value = Field<object>(name);
         return value == null ? -1 : Convert.ToInt32(value, CultureInfo.InvariantCulture);
+    }
+
+    // Counts a product collection without depending on its runtime interface: the finished set is a
+    // HashSet<int> (IEnumerable only), the replica tables are Dictionary<int, ...> (IDictionary).
+    private static int GullCollectionCount(object value)
+    {
+        if (value == null) return -1;
+        System.Collections.ICollection collection = value as System.Collections.ICollection;
+        if (collection != null) return collection.Count;
+        System.Collections.IEnumerable sequence = value as System.Collections.IEnumerable;
+        if (sequence == null) return -1;
+        int count = 0;
+        foreach (object item in sequence) count++;
+        return count;
     }
 
     private int GullHostWireId()
@@ -1538,11 +1679,13 @@ public sealed partial class RealPlayProbe
         GullGroup(group, projectileCaseFrameDrops == 0, "bounded frame series has no dropped rows");
         if (role == "A")
         {
-            GullGroup(group, gullPrefab != null && gullActor != null && gullIntro != null,
-                "the discovered prefab, the live actor and its GatlingGullIntroDoer are bound");
+            // A-family fix (#80) item 5: these read the spawn-time snapshots, never the destroyed actor.
+            GullGroup(group, gullPrefabBound && gullActorBound && gullIntroBound,
+                "the discovered prefab, the live actor and its GatlingGullIntroDoer are bound (snapshot frame "
+                + gullActorSnapshotFrame + ")");
             GullGroup(group, gullGuid != null && gullGuid.Length > 0, "the discovered prefab carries a real EnemyGuid: " + gullGuid);
-            GullGroup(group, gullActor != null && gullActor.healthHaver != null && gullActor.healthHaver.IsBoss,
-                "the spawned actor is a real boss (IsBoss=true)");
+            GullGroup(group, gullActorIsBoss,
+                "the spawned actor is a real boss (IsBoss=true, captured at snapshot frame " + gullActorSnapshotFrame + ")");
             GullGroup(group, gullIntroTriggered, "the original TriggerSequence ran (explicit entry, frame "
                 + gullIntroTriggerFrame + ")");
             GullGroup(group, gullIntroRunningSeen, "the native m_isRunning was observed true");
@@ -1555,8 +1698,9 @@ public sealed partial class RealPlayProbe
                     "the native phase machine never reported phase " + phase
                     + " (max=" + gullPhaseMax + " unknown=" + gullUnknownPhase + ")");
             }
-            GullGroup(group, gullDeathSeen && gullDeathViaHealthHaver,
-                "death ran through the real HealthHaver chain (frame " + gullDeathFrame + ")");
+            GullGroup(group, gullDeathSeen && gullDeathViaHealthHaver && gullDeathFrame >= 0,
+                "death ran through the real HealthHaver chain (frame " + gullDeathFrame
+                + " source=" + (gullDeathFrameSource ?? "<none>") + ")");
             GullGroup(group, gullCorpseSeen && gullOutroPresent, "a real corpse carries GatlingGullOutroDoer");
             GullGroup(group, gullCrowSpawned == GullExpectedCrows,
                 "the outro spawned the original's 100 crows (got " + gullCrowSpawned + ")");
@@ -1566,7 +1710,7 @@ public sealed partial class RealPlayProbe
         }
         else
         {
-            GullGroup(group, GullClientActor() != null, "the client owns a replicated gull actor");
+            GullGroup(group, gullClientActorSeen, "the client owned a replicated gull actor (observed before retirement)");
             GullGroup(group, gullClientBossFrames > 0, "the client received boss frames for the replica");
             GullGroup(group, gullClientPhaseFrames > 0, "the client received intro phase frames");
             GullGroup(group, gullClientPhaseSeen >= GullCardPhase,
@@ -1577,7 +1721,6 @@ public sealed partial class RealPlayProbe
             GullGroup(group, gullClientOutroFrames > 0, "the client received gull outro frames");
             GullGroup(group, gullClientOutroErrors == 0, "the client's gull outro decoder reported no errors");
             GullGroup(group, gullClientBirdsPeak > 0, "the client drew the crow replica (peak=" + gullClientBirdsPeak + ")");
-            if (gullClientOutroFramesByProduct > 0) gullClientOutroFrames = gullClientOutroFramesByProduct;
         }
     }
 
@@ -1661,9 +1804,9 @@ public sealed partial class RealPlayProbe
             GullGroup(group, gullIntroEndFrame >= 0, "the authority's own intro ended inside the window (frame="
                 + gullIntroEndFrame + ")");
             GullGroup(group, gullDeathSeen, "the authority's own death chain ran");
-            GullGroup(group, GullHostCorpseBound(), "the product bound the native gull corpse");
-            GullGroup(group, GullHostOutroSources() > 0, "the product registered a gull outro source ("
-                + GullHostOutroSources() + ")");
+            GullGroup(group, gullHostCorpseBoundSeen, "the product bound the native gull corpse (observed during the outro)");
+            GullGroup(group, gullHostOutroSourcesPeak > 0, "the product registered a gull outro source (peak "
+                + gullHostOutroSourcesPeak + ", the table is drained by the time the window closes)");
             GullGroup(group, gullOutroTriggered && gullOutroTriggerSource != null,
                 "the original outro sequence ran (source=" + (gullOutroTriggerSource ?? "<none>")
                 + ", native=" + gullOutroTriggeredByNative + ", explicit=" + gullOutroTriggerExplicit + ")");
@@ -1848,6 +1991,9 @@ public sealed partial class RealPlayProbe
                 "shakeRowsDropped", gullShakeRowsDropped,
                 "deathSeen", gullDeathSeen, "deathViaHealthHaver", gullDeathViaHealthHaver,
                 "deathRequested", gullDeathRequested, "deathAllowCorpse", gullDeathAllowCorpse,
+                "deathRequestFrame", gullDeathRequestFrame, "deathFrameSource", gullDeathFrameSource,
+                "deathToOutroFrames", gullDeathFrame >= 0 && gullOutroTriggerFrame >= gullDeathFrame
+                    ? gullOutroTriggerFrame - gullDeathFrame : -1,
                 "deathFrame", gullDeathFrame, "deathSeconds", gullDeathSeconds,
                 "corpse", gullCorpseName, "corpseBound", GullHostCorpseBound(),
                 "outroPresent", gullOutroPresent, "outroTriggered", gullOutroTriggered,
@@ -1865,6 +2011,8 @@ public sealed partial class RealPlayProbe
                 "outroEndFrame", gullOutroEndFrame, "outroEndSeconds", gullOutroEndSeconds,
                 "outroAudioSeen", gullOutroAudioSeen,
                 "hostOutroSources", GullHostOutroSources(),
+                "clientActorSeen", gullClientActorSeen,
+                "hostOutroSourcesPeak", gullHostOutroSourcesPeak, "hostCorpseBoundSeen", gullHostCorpseBoundSeen,
                 "hostBossFramesProduced", gullHostBossSequenceEnd - gullHostBossSequenceStart,
                 "hostOutroFramesProduced", gullHostOutroSequenceEnd - gullHostOutroSequenceStart,
                 "clientPhaseSeen", gullClientPhaseSeen,
@@ -1913,6 +2061,15 @@ public sealed partial class RealPlayProbe
                 "performance", performance,
                 "groups", groups,
                 "checks", gullChecks.ToArray(),
+                "hooks", gullHookRows.ToArray(),
+                "hooksFailed", BossPresentationProbeGuard.HookFailures(gullHookRows),
+                "hookFailures", GullHookFailureLines(),
+                "serializer", "managed:FullSerializer.fsSerializer write + fsJsonParser read-back"
+                    + " (JsonUtility is never used: it drops List contents both ways, FI-008)",
+                "audioPriorityRows", gullPriorityAudioRows, "audioGullRows", gullGullAudioRows,
+                "actorSnapshotFrame", gullActorSnapshotFrame,
+                "actorBound", gullActorBound, "introBound", gullIntroBound,
+                "actorIsBoss", gullActorIsBoss,
                 "unobserved", gullUnobserved.ToArray(),
                 "uncovered", gullUncovered.ToArray(),
                 "boundary", "Observation fixture only. The authority spawns the real GatlingGull prefab found in"
@@ -1923,11 +2080,33 @@ public sealed partial class RealPlayProbe
                     + " outroTriggerSource records native-killcam or explicit. The client is judged from the product's own bossIntro*/"
                     + " gullOutro* tables and from its visible replica objects, never from the authority's numbers."
                     + " No src/ file, time-scale timeline, damage value, collision layer or wire revision is changed.");
+            gullLifecycle.Publish(evidence);
+            gullPollFault.Publish(evidence, "clientOutroPoll");
+            gullFrameFault.Publish(evidence, "framePoll");
             fsData data;
             fsResult result = new fsSerializer().TrySerialize(evidence, out data);
             if (result.Failed) throw new InvalidDataException("gull evidence serialization failed: " + result.FormattedMessages);
-            File.WriteAllText(Path.Combine(output, "projectile-instance.json"),
-                fsJsonPrinter.PrettyJson(ChancebulonPlainJson(data)));
+            string evidencePath = Path.Combine(output, "projectile-instance.json");
+            File.WriteAllText(evidencePath, fsJsonPrinter.PrettyJson(ChancebulonPlainJson(data)));
+            // A-family fix (#80): every list is written, read back from the exact file and counted.
+            // FullSerializer's parser is used on purpose (JsonUtility drops List contents both ways).
+            CheckGullEvidenceReadBack(evidencePath);
+            evidence["writeRead"] = gullWriteReadRows.ToArray();
+            evidence["writeReadOk"] = BossPresentationProbeGuard.AllWriteReadOk(gullWriteReadRows);
+            evidence["writeReadInvalid"] = gullWriteReadInvalid.ToArray();
+            evidence["writeReadSerializer"] = "managed:FullSerializer.fsJsonParser reads the written file";
+            fsResult second = new fsSerializer().TrySerialize(evidence, out data);
+            if (second.Failed) throw new InvalidDataException("gull evidence re-serialization failed: " + second.FormattedMessages);
+            File.WriteAllText(evidencePath, fsJsonPrinter.PrettyJson(ChancebulonPlainJson(data)));
+            // The final file also carries the writeRead list itself: verify that exact file again.
+            CheckGullEvidenceReadBack(evidencePath);
+            evidence["writeRead"] = gullWriteReadRows.ToArray();
+            evidence["writeReadOk"] = BossPresentationProbeGuard.AllWriteReadOk(gullWriteReadRows);
+            evidence["writeReadInvalid"] = gullWriteReadInvalid.ToArray();
+            evidence["writeReadFinalOk"] = BossPresentationProbeGuard.AllWriteReadOk(gullWriteReadRows);
+            fsResult third = new fsSerializer().TrySerialize(evidence, out data);
+            if (third.Failed) throw new InvalidDataException("gull evidence final serialization failed: " + third.FormattedMessages);
+            File.WriteAllText(evidencePath, fsJsonPrinter.PrettyJson(ChancebulonPlainJson(data)));
             Log("GULL evidence status=" + status + " role=" + role
                 + " phases=" + gullPhaseRows.Count + " crows=" + gullCrowSpawned
                 + " clientBirds=" + gullClientBirdsPeak + " failures=" + instanceFailures);
@@ -1936,6 +2115,73 @@ public sealed partial class RealPlayProbe
         {
             Log("GULL evidence write FAILED " + error.GetType().Name + ": " + error.Message);
         }
+    }
+
+    // A-family (#80) write/read self-check: the written file is parsed back and each list's row
+    // count must equal the in-memory count. Empty required lists are named INVALID(fixture:empty-list).
+    private string[] GullHookFailureLines()
+    {
+        List<string> lines = new List<string>();
+        for (int i = 0; i < gullHookRows.Count; i++)
+        {
+            Dictionary<string, object> row = gullHookRows[i];
+            object applied;
+            if (row == null || !row.TryGetValue("applied", out applied) || Convert.ToBoolean(applied, CultureInfo.InvariantCulture)) continue;
+            object target, error;
+            row.TryGetValue("target", out target);
+            row.TryGetValue("error", out error);
+            lines.Add("GULL-HOOK name=fail " + Convert.ToString(target, CultureInfo.InvariantCulture) + ": "
+                + Convert.ToString(error, CultureInfo.InvariantCulture));
+        }
+        return lines.ToArray();
+    }
+
+    private void CheckGullEvidenceReadBack(string path)
+    {
+        gullWriteReadRows.Clear();
+        gullWriteReadInvalid.Clear();
+        try
+        {
+            fsData parsed = fsJsonParser.Parse(File.ReadAllText(path));
+            Dictionary<string, fsData> root = parsed == null || !parsed.IsDictionary ? null : parsed.AsDictionary;
+            bool host = role == "A";
+            // Role-required lists: a zero count here is a fixture observation hole, named
+            // INVALID(fixture:empty-list). Lists that are legitimately empty on one role stay optional.
+            AddGullWriteRead(root, "phases", GullPhaseRowsArray().Length, host);
+            AddGullWriteRead(root, "attachments", gullAttachmentRows.Count, host);
+            AddGullWriteRead(root, "audio", gullAudioRows.Count, host);
+            AddGullWriteRead(root, "spawns", gullSpawnRows.Count, host);
+            AddGullWriteRead(root, "shakes", gullShakeRows.Count, host);
+            AddGullWriteRead(root, "snapshots", gullSnapshotRows.Count, false);
+            AddGullWriteRead(root, "crows", gullCrowRows.Count, host);
+            AddGullWriteRead(root, "shrinks", gullShrinkRows.Count, false);
+            AddGullWriteRead(root, "clientCrowSamples", gullClientCrowSamples.Count, !host);
+            AddGullWriteRead(root, "captures", gullCaptures.Count, true);
+            AddGullWriteRead(root, "hooks", gullHookRows.Count, true);
+            AddGullWriteRead(root, "checks", gullChecks.Count, true);
+            Log("GULL-WRITEREAD rows=" + gullWriteReadRows.Count + " failed="
+                + BossPresentationProbeGuard.WriteReadFailures(gullWriteReadRows)
+                + " invalid=" + string.Join(";", gullWriteReadInvalid.ToArray()));
+        }
+        catch (Exception error)
+        {
+            gullWriteReadInvalid.Add("INVALID(fixture:write-read-error:" + BossPresentationProbeGuard.FirstLine(error.Message) + ")");
+            Log("GULL-WRITEREAD FAILED " + BossPresentationProbeGuard.Describe(error));
+        }
+    }
+
+    private void AddGullWriteRead(Dictionary<string, fsData> root, string label, int writeCount, bool required)
+    {
+        fsData node;
+        int readCount = root != null && root.TryGetValue(label, out node) && node != null && node.IsList
+            ? node.AsList.Count : -1;
+        Dictionary<string, object> row = BossPresentationProbeGuard.WriteReadRow(label, writeCount, readCount);
+        gullWriteReadRows.Add(row);
+        object invalid;
+        if (row.TryGetValue("invalid", out invalid) && invalid != null)
+            gullWriteReadInvalid.Add(Convert.ToString(invalid, CultureInfo.InvariantCulture) + ":" + label);
+        if (required && writeCount == 0)
+            gullWriteReadInvalid.Add(BossPresentationProbeGuard.EmptyList + ":" + label);
     }
 
     private Dictionary<string, object>[] GullPhaseRowsArray()

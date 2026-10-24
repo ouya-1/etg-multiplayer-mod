@@ -627,6 +627,7 @@ try {
         'RealPlayStallProbe.cs','RealPlayGunVisibilityProbe.cs','RealPlayBirthGroupFault.cs','RealPlayProjectileApproach.cs',
         'RealPlayStutterCapture.cs',
         'BirthGroupFaultSelection.cs',
+        'BossPresentationProbeGuard.cs',
         # #79: the twins presentation entry's two self-contained files (checks + case body).
         'RealPlayBossPresentationTwinsChecks.cs','RealPlayBossPresentationTwinsCase.cs','RealPlayBossPresentationCannonbalrog.cs','RealPlayBossPresentationDragun.cs','RealPlayBossPresentationRatCase.cs','RealPlayBossPresentationRatChecks.cs')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $inputs
@@ -804,6 +805,7 @@ try {
         (Join-Path $inputs 'RealPlayBossPresentationRatChecks.cs') `
         (Join-Path $inputs 'RealPlayBossPresentationBeholsterInstance.cs') `
         (Join-Path $inputs 'RealPlayBossPresentationGull.cs') `
+        (Join-Path $inputs 'BossPresentationProbeGuard.cs') `
         (Join-Path $inputs 'ForgeFlamePipeInstance.cs') `
         (Join-Path $inputs 'RealPlaySnakeGuyPartsPoseInstance.cs') `
         (Join-Path $inputs 'RealPlayTarnisherPartsInstance.cs') `

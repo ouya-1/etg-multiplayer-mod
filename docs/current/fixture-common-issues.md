@@ -100,3 +100,27 @@
 - attempt-1 的另一条成本读数：把 B 的启动锚点放在 **A 的 foyer lobby marker** 会把两个 ~100s 主菜单启动串行化（+103s/case）；锚点必须放在 **A 的 UDP listener**（mod 自报 `[diag] link=Listening, listen=<port>`），与 #297 的 `listening=true` 锚同义。
 - attempt-1 回答「主菜单为什么 ~96–100s」：不是 `wait native main menu` 判据太严，而是夹具没关 foyer intro。主线 real-play 夹具都设 `Foyer.DoIntroSequence=false`（`RealPlayProbe.cs:165`、`FourPlayerScenario.cs:147`、`RealPlayRoomSnapshotFixture.cs:206`）；不设则 foyer intro 门让 `Initialized` 保持 false ~96–100s。#298-a3 的 attempt-2 已按同款补上，并把 `doIntroSequence=` 写进诊断行。
 - 收尾纪律（Lead 规则）：per-role BepInEx 树会被 cleanup 删掉，`run-result.json` 的 `launches[]` 必须在清理前记录已部署 `plugins/*.dll` 的 path/sha256/bytes，否则事后无法复算加载副本身份。
+
+### FI-011 探针在对象销毁后读取 / 单个 hook 失败拖垮整块通道（A 族，#80 w2 + #82 w1）
+
+- 来源与证据：
+  - #80 w2 窗 `build/lane-80-a3/native-80-motion-w2-gob3d2`（receipt `12F260BF…`）：`A/realplay.log:11` 与 `B/realplay.log:11` 均为 `GULL instrumentation FAILED HarmonyException: IL Compile Error (unknown location)`；同窗 `deathFrame=-1` 却 `outroEndFrame=20109`、`landingShakeSeen=false`/`featherShakeSeen=false`、audio 表 0 条、`clientOutroFrames=390` 却 accepted 0。
+  - #82 w1 窗 `build/lane-82-a1/receipt-native-82-motion-20261024-w1.json`（harnessDefect）：`NullReferenceException` 栈 `BeholsterTentacleController.get_CurrentAdds -> get_IsReady -> RealPlayProbe.ObserveBossPresentationBeholsterTentacles -> ... -> RealPlayProbe.LateUpdate`（`A/player.log:1525-1531`）；同窗 `entityRetired=true` 但 `finalized=false`、`bodyHealthFirst=825` 而 `bodyHealthLast=NaN`。
+- 现象（同一族，五个通道）：
+  1. 单个 hook 安装异常终止整块安装：w2 的 `InstallBossPresentationGullDiagnostics` 用一个 try/catch 顺序装 7 个补丁，第一个（`AkSoundEngine.PostEvent`）失败即整块 abort，后续 spawn/shake/death 全部未装——所以 audio/shake/death 表不是「没发生」，而是「从未记录」。
+  2. 销毁后读取：检查在收尾时读仍为 Unity 活引用的 `gullActor` / `gullActor.healthHaver.IsBoss`；死亡链销毁 actor 后 Unity fake-null 让 `!= null` 为假，于是 `crowSpawned=100` 的同窗却报 `prefab+actor+IntroDoer bound=False`、`IsBoss=false`。
+  3. 死亡帧缺填：`HealthHaver.Die` prefix 没装成，`deathFrame` 停在 -1，与 kill cam 已触发的 `outroEndFrame=20109` 自相矛盾。
+  4. accepted 与 frames 不同源/不同时：`gullClientOutroFrames` 只在 `GullGroupObject` 末尾（checks 之后）从产品 `gullOutroFrames` 复制；`peersSync` 早于它执行 → 收据同时出现 `clientOutroFrames=390` 与 accepted 0。
+  5. 终态观测被提前 return 截断：`ObserveGullOutroClient` 在 `gullOutroReplicas` 为空时先 return，产品的 `gullOutroFrames/Errors/Finished` 计数与「副本表已排空」终态永远读不到。
+- 位置（修前基线 `cc1bdda` 的 #80 驱动）：`tests/RealPlayBossPresentationGull.cs` 安装块 :196-231、audio 记录 :285-293、shake 记录 :319-336、death 记录 :338-355、client outro 观测 :816-873、收尾检查 :1541/:1544/:1558/:1580。#82：`tests/RealPlayBossPresentationBeholsterInstance.cs:912-945`（轮询 `tentacle.IsReady/CurrentAdds`）、`:2167-2180`（销毁后读 health/IsDead）、`:2196-2199`（用 live 读推导 `finalized`）、`:2200-2218`（boss bar/tentacle renderers 销毁后读）。
+- 修法（#80 a3，可复用）：
+  - 新增共用守卫 `tests/BossPresentationProbeGuard.cs`（只依赖 System/UnityEngine/HarmonyLib，C#5）：`Alive`（Unity fake-null 判空）、`TryPoll`（逐帧轮询 try/catch + 首错记录 + Retire，绝不再抛出）、`Snapshot<T>`（销毁前快照；无快照发布 null + `INVALID(fixture:no-snapshot)`，禁 NaN）、`ProbeLifecycle`（`finalized` 只由 `Finalize(source)` 写一次，`Retire(source)` 另记；一次发布 retired/finalized/frame/source）、`WriteReadRow`（落盘后读回计数；空必填列表 `INVALID(fixture:empty-list)`，计数不等 `INVALID(fixture:write-read-mismatch)`）、`TryHook`（逐 hook 安装隔离，失败行 `GULL-HOOK name=fail <Type.Method>: <ExType>: <Message>[:<Inner>]` 同时进日志与收据）。
+  - #80 驱动：7 个 hook 改为逐个 `TryHook`；参数注入统一 `__0/__1` 位置名、`PostEvent` 用 `object[] __args`（与产品 `EtgMultiplayerAuthoredAudioPlayerImpactCapture.cs:118` 同形），不再假设原生参数名；audio/shake 关键旗先于行预算设置（表满也记 `Play_ANM_Gull_Outro_01`/landing/feather）；`gullHealthHaver`/`gullLandingSettings`/`gullFeatherSettings`/IsBoss/IntroDoer 在 spawn 时快照；死亡帧由 `HealthHaver.Die` 或 `IsDead` 观测兜底并发布 `deathFrameSource`；client 帧计数每帧从产品 `gullOutroFrames` 单调同源更新、删除 checks 之后的复制；副本表排空即 `Finalize(replica-table-drained)`；收据新增 `hooks/writeRead/writeReadInvalid/serializer/finalized/entityRetired`。
+- 如何被 #82 复用（不改 #82 文件，只按此接入）：
+  1. 轮询（:912-945）：`row.instance` 先 `BossPresentationProbeGuard.Alive(...)`；`tentacle.IsReady` 等 live 读取包进 `TryPoll(tentacles, delegate { ... }, fault)`；首次异常后立即 `fault.Retire(tentacle-poll-error)` 并发布 fault 行，LateUpdate 不再抛 NRE。
+  2. health/IsDead（:2167-2180）：杀死前一帧与 death 帧用 `Snapshot<float>.TryCapture(() => haver.GetCurrentHealth(), seconds)` 取快照；销毁后发布快照值，无快照发 null + `INVALID(fixture:no-snapshot)`，不再 NaN。
+  3. `entityRetired/finalized`（:2196-2199）：删除 live 推导；death 路径 `lifecycle.Retire(actor-destroyed)` + 死亡动画完成时 `lifecycle.Finalize(death-animation-complete)`；收据只从 `lifecycle.Publish(row)` 出值。
+  4. boss bar/tentacle renderers（:2200-2218）：改为 retire 前快照；renderer enabled 读数同样不得在销毁后取。
+  5. client accepted（若 #82 也有同形）：产品字段唯一来源、每帧单调更新，禁止 checks 后补赋值。
+- 防复发：新增/重跑 native 收据必须满足本清单「native 收据强制自检」1–4 条；任何探针不得在可能销毁的 Unity 对象上做 live 读取，关键量必须快照；`finalized` 不得由 live 对象推导；hook 必须逐个安装并发布失败行。
+- 本轮验证状态：#80 w3（nonce `gob3da`）待跑；离线门（PS7 AST / analyzer `--self-test` / `-ValidateOnly` 不写 out / compile-only）与 w3 收据另行登记，未跑前不得引用本 FI 当通过。

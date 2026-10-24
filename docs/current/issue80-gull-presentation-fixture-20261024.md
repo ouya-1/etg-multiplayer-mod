@@ -93,3 +93,45 @@ append-only：`tests/RealPlayProbe.cs` 三行 hook；`tests/run_real_play_probe.
 - [ ] Performance 轴（本批次不排；见 `UNCOVERED(performance-axis:not-run-this-batch)`）
 
 **状态：fixture fixed, awaiting Motion window。** 第一窗失败是夹具 bug（corpse finder guard）而非产品失败；产品侧 `crows=100`/`GULL OUTRO draw` 只是线索，不得读作通过。
+
+## 8. lane a3（2026-10-24）：A 族探针缺陷通用修法（w2 INVALID 定位与修复）
+
+- worktree `G:/SteamLibrary/steamapps/common/Enter the Gungeon/etgm-80-a3`，branch `wt/80-a3`，base `cc1bdda`；本 lane 只改 tests+docs，产品 DLL 与候选 `4B41B945…` 不变。
+- 本票真实交付：A 族「探针在对象销毁后读取」的可复用修法（Lead 要求同时覆盖 #82）。共用守卫与 FI 条目见 `docs/current/fixture-common-issues.md` FI-011。
+
+### 8.1 w2 根因（只读复核 `native-80-motion-w2-gob3d2`，receipt `12F260BF…`）
+
+| 症状 | 根因 | 证据 |
+| --- | --- | --- |
+| audio 0 条、shake 未记录、deathFrame=-1、feather vfx=0 | 整块 hook 安装被第一个补丁异常 abort，后续 6 个补丁从未安装 | `A|B/realplay.log:11` `GULL instrumentation FAILED HarmonyException: IL Compile Error (unknown location)` |
+| `prefab+actor+IntroDoer bound=False`、`IsBoss=false` 与 `crowSpawned=100` 矛盾 | 收尾检查读死亡后已销毁的 `gullActor`（Unity fake-null） | `tests/RealPlayBossPresentationGull.cs`（修前）:1541/:1544 |
+| `clientOutroFrames=390` 却 accepted 0 | `gullClientOutroFrames` 在 checks 之后（`GullGroupObject` 末尾）才从产品计数复制 | 修前 :1509 先于 :1580 |
+| B 端 no lifetime end / drained | `ObserveGullOutroClient` 在副本表为空时提前 return，产品 `gullOutroFinished/Frames` 永不读取 | 修前 :819 |
+
+修复方向与方向正确性不受影响：同窗 `crowSpawned=100`、`outroTriggerSource=native-killcam`、`outroEnded/outroBodyHidden`、A phases 15、B `clientPhaseSeen=13`、`clientOutroFrames=390` 均成立。
+
+### 8.2 本轮改动（tests-only）
+
+| 文件 | 作用 |
+| --- | --- |
+| `tests/BossPresentationProbeGuard.cs`（新） | 共用 A 族守卫：`Alive` / `TryPoll` / `Snapshot<T>` / `ProbeLifecycle`（finalized 单一语义）/ `WriteReadRow` / `TryHook`（逐 hook 隔离，失败行同进日志与收据） |
+| `tests/RealPlayBossPresentationGull.cs` | 7 hook 逐个安装 + `__0/__1`/`object[] __args` 注入；spawn 时快照 actor/IntroDoer/IsBoss/haver/shake settings；死亡帧走 HealthHaver.Die 或 IsDead 兜底并发布 `deathFrameSource`；audio/shake 关键旗先于行预算；client 帧计数每帧同源单调；副本排空/完成旗写 single `finalizeSource`；收据新增 `hooks/writeRead/writeReadInvalid/serializer/finalized/entityRetired`；写入后用 FullSerializer `fsJsonParser` 读回逐列表计数（不用 JsonUtility） |
+| `tests/run_real_play_probe.ps1` | 仅 2 行 append-only 注册守卫文件（W-SHARED-15 窗口内执行，`git diff --numstat` 必须 2/0） |
+| `docs/current/fixture-common-issues.md` | 新增 FI-011：A 族现象/file:line/修法/#82 接入步骤 |
+| 本文件 | 本记录 |
+
+### 8.3 判据与窗口计划（#80 w3，nonce `gob3da`）
+
+- out：`build/lane-80-a3/native-80-motion-w3-gob3da`（必须新鲜）。
+- argv：`pwsh -NoProfile -File tests/test_bossintro_gull_native.ps1 -ProductPath <候选 EtgMultiplayerMod.dll（4B41B945…）> -Out build/lane-80-a3/native-80-motion-w3-gob3da -Seconds 90 -Repeats 0 -MotionRepeats 1 -MaxMinutes 30 -TimeoutSeconds 600 -LaunchGame`。
+- 通过判据：wrapper status=`NATIVE_OBSERVED_REVIEW_REQUIRED`；analyzer `--run` exit 0；A `deathSeen/deathViaHealthHaver/deathFrame>=0`、`landingShakeSeen&&featherShakeSeen`、audio 含 `Play_ANM_Gull_Outro_01`、`crowSpawned=100`、phases 15、outroEnded/bodyHidden；B `clientOutroFrames>0`（与产品 `gullOutroFrames` 同值）、birdsPeak>0、lifetimeEnded 或 drained、errors=0；双方 `unobserved=[]`、`writeReadOk=true` 且 `writeReadInvalid` 只含允许为空的列表。
+- 失败不重跑；未跑前不把本 lane 读作通过。
+
+### 8.4 离线门状态
+
+- [ ] PS7 AST（改动 ps1）
+- [ ] analyzer `--self-test`
+- [ ] `-ValidateOnly`（不写目标 out）
+- [ ] compile-only（`-CompileOnly`，C#5）
+- [ ] w3 Motion 窗（executor=prometheus；lane 不启动游戏）
+
