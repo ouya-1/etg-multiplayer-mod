@@ -124,7 +124,8 @@
   4. boss bar/tentacle renderers（:2200-2218）：改为 retire 前快照；renderer enabled 读数同样不得在销毁后取。
   5. client accepted（若 #82 也有同形）：产品字段唯一来源、每帧单调更新，禁止 checks 后补赋值。
 - 防复发：新增/重跑 native 收据必须满足本清单「native 收据强制自检」1–4 条；任何探针不得在可能销毁的 Unity 对象上做 live 读取，关键量必须快照；`finalized` 不得由 live 对象推导；hook 必须逐个安装并发布失败行。
-- 本轮验证状态：#80 w3（nonce `gob3da`）待跑；离线门（PS7 AST / analyzer `--self-test` / `-ValidateOnly` 不写 out / compile-only）与 w3 收据另行登记，未跑前不得引用本 FI 当通过。
+- 本轮验证状态（#80 a3，2026-10-24，head `914a056`，窗 `native-80-motion-w3-gob3da`，nonce `gob3da`）：修法已在 w3 全量验证——A/B `passed=true`、`unobserved=[]`、groups 4/4、`hooksFailed=0`（7 hook 全 applied）、`deathFrame=11708`（`HealthHaver.Die`，w2 为 -1）、`landingShakeSeen/featherShakeSeen=true`、`outroAudioSeen=true`、`actorSnapshotFrame=5346`（`actorBound/introBound/actorIsBoss=true`，销毁后仍可读快照）、`finalized=true`（`outro-ended`，单写者）、`entityRetired=true`（`actor-destroyed`）、`writeRead` 12 行 `invalid=[]`/`finalOk=true`；B `clientOutroFrames=390` 与产品 `byProduct=390` 同值、`errors=0`、`lifetimeEnded=true`（frame 12277）；w2 的 14 条失败检查与 2 条 unobserved 全部清零。wrapper=`NATIVE_OBSERVED_REVIEW_REQUIRED`，独立 `analyzer` exit 0/passed。**产品层未裁定；性能轴未覆盖**（`UNCOVERED(performance-axis:not-run-this-batch)`，mode=off）。证据 `build/lane-80-a3/native-80-motion-w3-gob3da`（receipt `2298AF57…`、A/B receipt `59DACCB3…`/`64E99FB6…`）。
+- 同一 head 的离线门：PS7 AST 0 error；analyzer `--self-test` positives=2/negatives=11；`-ValidateOnly` `VALIDATED_NOT_RUN`/exit 0/未创建 out（`validate-only-w3-gob3da.json` sha256 `6324863E…`）；compile-only exit 0、`error CS` 0、`COMPILE-ONLY NOT-LAUNCHED`、`RealPlayProbe.dll` `4BE0B91F…`（5,130,752 B），编译副本 61,175,916 B 已清理。
 
 ## FI-012 双进程房间类夹具的通用进场步骤（2026-10-24 lane a3 抽自 #298 gob3e1b）
 

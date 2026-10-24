@@ -92,7 +92,7 @@ append-only：`tests/RealPlayProbe.cs` 三行 hook；`tests/run_real_play_probe.
 - [ ] Motion 窗（本批次仅 1 次；只验证夹具闭环与 Motion 判据）
 - [ ] Performance 轴（本批次不排；见 `UNCOVERED(performance-axis:not-run-this-batch)`）
 
-**状态：fixture fixed, awaiting Motion window。** 第一窗失败是夹具 bug（corpse finder guard）而非产品失败；产品侧 `crows=100`/`GULL OUTRO draw` 只是线索，不得读作通过。
+**状态：fixture fixed；w3 机器层 PASS(NATIVE_OBSERVED_REVIEW_REQUIRED)，产品层未裁定；性能轴未覆盖（mode=off）。** 第一窗失败是夹具 bug（corpse finder guard）而非产品失败；产品侧 `crows=100`/`GULL OUTRO draw` 只是线索，不得读作通过；w3 结果见 §8.5。
 
 ## 8. lane a3（2026-10-24）：A 族探针缺陷通用修法（w2 INVALID 定位与修复）
 
@@ -127,11 +127,31 @@ append-only：`tests/RealPlayProbe.cs` 三行 hook；`tests/run_real_play_probe.
 - 通过判据：wrapper status=`NATIVE_OBSERVED_REVIEW_REQUIRED`；analyzer `--run` exit 0；A `deathSeen/deathViaHealthHaver/deathFrame>=0`、`landingShakeSeen&&featherShakeSeen`、audio 含 `Play_ANM_Gull_Outro_01`、`crowSpawned=100`、phases 15、outroEnded/bodyHidden；B `clientOutroFrames>0`（与产品 `gullOutroFrames` 同值）、birdsPeak>0、lifetimeEnded 或 drained、errors=0；双方 `unobserved=[]`、`writeReadOk=true` 且 `writeReadInvalid` 只含允许为空的列表。
 - 失败不重跑；未跑前不把本 lane 读作通过。
 
-### 8.4 离线门状态
+### 8.4 离线门状态（head `914a056`，2026-10-24）
 
-- [ ] PS7 AST（改动 ps1）
-- [ ] analyzer `--self-test`
-- [ ] `-ValidateOnly`（不写目标 out）
-- [ ] compile-only（`-CompileOnly`，C#5）
-- [ ] w3 Motion 窗（executor=prometheus；lane 不启动游戏）
+- [x] PS7 AST（改动 ps1）：`Parser::ParseFile` 0 error；
+- [x] analyzer `--self-test`：`SELFTEST-PASS positives=2 negatives=11`，exit 0；
+- [x] `-ValidateOnly`：status=`VALIDATED_NOT_RUN`、exit 0、不创建目标 out（`build/lane-80-a3/validate-only-w3-gob3da.json`，sha256 `6324863E…`，839 B）；
+- [x] compile-only（`-CompileOnly`，C#5）：exit 0、`error CS` 0、`COMPILE-ONLY NOT-LAUNCHED`、`RealPlayProbe.dll` sha256 `4BE0B91F…`、5,130,752 B；编译副本 61,175,916 B → 0（保留 patch/日志/ValidateOnly 证据）；
+- [x] w3 Motion 窗（executor=prometheus；lane 不启动游戏）：见 §8.5。
+
+### 8.5 w3 Motion 窗结果（2026-10-24，nonce `gob3da`，head `914a056`）
+
+- 机器层：**PASS(NATIVE_OBSERVED_REVIEW_REQUIRED)**。窗口 `build/lane-80-a3/native-80-motion-w3-gob3da`；1×Motion 90 s（`-Repeats 0 -MotionRepeats 1`，只跑 Motion）；候选 `4B41B945E5175ACB078C41668A60F15AAC89FE8BB87C8788DA9E2B1A32481001`（`507959b..914a056` src 未变）、deployed `54EB31AA…`。
+- 产品层：**未裁定**（本 lane 只陈述观测，不写产品结论）。
+- 独立复算：`python tests/analyze_gull_presentation.py --receipt <out>/receipt.json` exit 0、`passed=true, problems=[]`（`analyze-w3.json` sha256 `636CEB2F…`）；wrapper `analysis.json` sha256 `270E8AAD…`、`receipt.json` `2298AF57…`。
+- A/B：`validated/passed=true`、`harnessFailed=false`、`unobserved=[]`、groups 4/4（objectExists/screenVisible/peersSync/performance）；检查 A 52 条 / B 29 条全部通过；`frameDrops=0`（A p50 3.25/p95 4.15/p99 6.96/max 78.96，B p50 4.90/p95 5.94/p99 7.95/max 84.08，仅陈述观测）。
+- 五项修法字段证据（A 收据 `59DACCB3…`）：
+
+| 修法项 | w3 字段值 | w2 对照 |
+| --- | --- | --- |
+| ① deathFrame 同 kill cam 路径 | `deathFrame=11708`、`deathFrameSource=HealthHaver.Die`、`deathViaHealthHaver=true` | -1 / 无来源 |
+| ② DoScreenShake hook | `landingShakeSeen=true`、`featherShakeSeen=true`（shakes 2 行） | 均 false |
+| ③ AkSoundEngine outro 事件 | `outroAudioSeen=true`（audio 30 行，关键旗先于行预算） | 0 行 |
+| ④ client accepted 同源计数 | B `clientOutroFrames=390`、`byProduct=390`、`errors=0`、`lifetimeEnded=true@12277` | 0 / 390、false/-1 |
+| ⑤ 销毁前快照 | `actorBound=true`、`introBound=true`、`actorIsBoss=true`、`actorSnapshotFrame=5346` | 三项 false |
+
+- 守卫其它字段：`hooks=7` 全 applied、`hooksFailed=0`；`finalized=true`/`finalizeSource=outro-ended`/frame 18592；`entityRetired=true`/`retireSource=actor-destroyed`；`writeRead` 12 行、`writeReadInvalid=[]`、`writeReadFinalOk=true`、`serializer=FullSerializer 写读`（JsonUtility 不用）。`prefabBound` 未单独序列化，其判定已包含在 objectExists 通过项「…bound (snapshot frame 5346)」内。
+- 未覆盖/未判定：**性能轴 `UNCOVERED(performance-axis:not-run-this-batch)`（mode=off）**；两条产品 gap 仅作候选挂票面：`gull-landing-shake`（`src/EtgMultiplayerBosses.cs:803-847` 的夹具旁证只回放 phase 11 羽毛，未见 phase 9 landing shake 回放）、`gull-script-direct-audio`；均为候选、非结论。
+- 清理：compile 副本 61,175,916 B → 0；保留 `build/lane-80-a3/fix-80a3.patch`（64,173 B）、`compile-80a3-console.log`（34,439 B）、`validate-only-w3-gob3da.json`（839 B）与 w3 证据目录（receipt/analysis/analyze/peer receipts/logs/summary）。
 
