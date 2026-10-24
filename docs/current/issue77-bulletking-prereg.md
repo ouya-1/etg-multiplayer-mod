@@ -582,7 +582,7 @@ Lead 要求每张 Boss 票在 PREREG 里二选一声明客机入场回放入口�
   自证覆盖：**每字段最小合成用例**（host 全相位 / client 全相位 / 全 phase-absent / 王座计数未知 -1）；**负控**（root 签名置 null、wall 置 null、`lights=-1`、`hatEvents=-1` 都必须显式 `MISSING(input-dropped)`，`readings=null` 必须抛 `ArgumentNullException`）；**禁值断言**（任何字段都不得出现 `unobserved(not-implemented)`）。分析器自检 8 条 = 2 正向 + 6 负向（桩串、root 不一致、字段缺失、N1 未盖章、输入被删、observed vs absent）。
 - **门级负控（实机化的两条）**：删掉 driver 的 `BulletKingObservation.N3 = n3;` → 合规门红（`ASSERT FAILED: observer assigns observation.N3`）；把内联块改一个字 → statics 红。两者都当场复原并复跑绿。
 - **`-CompileOnly`（真编译验证，非纸面）**：`COMPILE_ONLY_EXIT=0`、`COMPILE_ONLY_SOURCES=133`、`COMPILE_ONLY_FIXTURE_INCLUDED=True`、**error CS=0**（145 warning 全部来自他人 harness 文件）。过程中踩到并修掉一个真坑：`out string triple` 的内联声明是 C# 7，而 runner 用 `-langversion:5` 编夹具 driver ⇒ 11 条 error CS；改成 C# 5 的先声明后 `out` 后归零。
-- **资产表口径（epoch 24 起强制）**：`docs/current/boss-asset-table-20261025.md:49` 的本票行 = `#77 | Bullet King | floor 1 | CASTLEGEON | ffca09398635467da3b1f4a54bcfda80 | BulletKingRoom01 | unverified`；表里注明「guid 已原生取证；**房名待窗口钉死**（否则 `INVALID(fixture:seed-baseline-diverged)`）」。因此本票记 **`UNVERIFIED(asset:bulletking-room-name)`**：`BulletKingRoom01` 是生成器输入，真名由窗口第一次运行钉死；房名不符时 `run.ps1` 的 roomEntry 断言会直接拒收，不会静默通过。guid / 层 / tileset 与表一致，无需改。
+- **资产表口径（epoch 24 起强制）**：`docs/current/boss-asset-table-20261025.md:68` 的本票行 = `#77 | Bullet King | floor 1 | CASTLEGEON | ffca09398635467da3b1f4a54bcfda80 | BulletKingRoom01 | unverified`；表里注明「guid 已原生取证；**房名待窗口钉死**（否则 `INVALID(fixture:seed-baseline-diverged)`）」。因此本票记 **`UNVERIFIED(asset:bulletking-room-name)`**：`BulletKingRoom01` 是生成器输入，真名由窗口第一次运行钉死；房名不符时 `run.ps1` 的 roomEntry 断言会直接拒收，不会静默通过。guid / 层 / tileset 与表一致，无需改。
 - **身份（本次）**
 
 | 项 | 值 |
