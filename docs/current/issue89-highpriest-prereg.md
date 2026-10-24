@@ -74,7 +74,9 @@
 
 ### 3.3 跨票产品缺口（独立条目，票号无关，不改 src）
 
-`PRODUCT-GAP(cross-ticket): client-boss-intro-gull-only` —— 客机 boss **入场回放**只对 Gatling Gull 成立：
+`PRODUCT-GAP(cross-ticket): client-boss-intro-gull-only` —— 本 Boss **没有专属客机入场通道**，而通用入场回放只对 Gatling Gull 有素材：
+
+> **脚注（码名沿用历史命名）**：token 名保留 `gull-only`（多票复用，改名会乱），但**实际语义 = 该 Boss 无专属客机入场通道、通用回放仅对 Gatling Gull 生效**。实测现有**两条**客机入场通道：①**Meduzi（= Gorgun 的内部命名**，`tests/fixtures/boss-presentation-gorgun-room/fixture.json:5,10` bossType=Gorgun / expectedRoom=MeduziRoom01）：`src/EtgMultiplayerBosses.cs:880-886` `TryStartClientMeduziIntro`（门槛 `MeduziIntroDoer`），调用点 `:598`（在 `:599` 早退**之前**）；②**GatlingGull**：`:200`（`:199` 起）bit3 只在 `gull != null` 置位、`:223-229` 只对 `gullAnimator` 填 `introSprite/introPosition/introHeight`、`:599`/`:802` `(frame.flags & 9) != 9` 早退。High Priest 两条都不占 ⇒ 走通用路径。
 
 - host 侧：`src/EtgMultiplayerBosses.cs:200` `| (gull != null ? 8 : 0)` 只在 `gull != null` 时置 bit3；`:222-229` 只对 Gull 填 `introSprite/introPosition/introHeight`（`gunSprite` 在 `:230-237`）。
 - client 侧：`src/EtgMultiplayerBosses.cs:599` 与 `:802` 两处 `if ((frame.flags & 9) != 9) { ... return; }` ⇒ 非 Gull 的 Boss 在客机不建/不持入场替身。
@@ -83,7 +85,7 @@
 
 ### 3.4 客机入场回放入口自证（Lead 裁定：**A 类** ⇒ 入场段不可判 PASS）
 
-**结论：A 类。本 Boss 在 `src/` 里没有专属入场实现，客机入场依赖通用路径，而通用路径当前只对 Gatling Gull 有素材 ⇒ head/amulet 的 GenericIntro 入场段不可判 PASS。**
+**结论：A 类。本 Boss 在 `src/` 里没有专属入场实现，客机入场依赖通用路径，而通用路径当前只对 Gatling Gull 有素材 ⇒ head/amulet 的 GenericIntro 入场段不可判 PASS。**（现有专属客机入场通道只有两条：Meduzi=Gorgun `src/EtgMultiplayerBosses.cs:880-886`（`:598` 调用）与 GatlingGull `:200/:223-229/:599`；二者都不适用本票，见 §3.3 脚注。）
 
 grep 自证（本 worktree，main @ `69bcc85`，命令与原始输出）：
 
@@ -132,8 +134,10 @@ grep 自证（本 worktree，main @ `69bcc85`，命令与原始输出）：
 |---|---|---|---|
 | 1 | `tests/fixtures/boss-presentation-highpriest-room/fixture.json`+`route.json`+`run.ps1`+`README.md`+`issue-registration.md` | 生成（`new_fixture.ps1`，**不手搓**） | 模板产物，含 `mode=native-elevator-direct-boss-room`、`driverFiles`、route v2 |
 | 2 | `tests/fixtures/boss-presentation-highpriest-room/RealPlayBossPresentationHighPriest.cs` | 生成后**覆盖**为只读观察器 | 默认 `INCOMPLETE(read-only-sample-only)`，无 PASS 分支（§9） |
-| 3 | `tests/fixtures/boss-presentation-highpriest-room/static-gate.ps1` | 新增 | 静态合规门（driverFiles/route/禁用 token/观察器只读） |
-| 4 | `tests/fixtures/boss-presentation-highpriest-room/compile-gate.ps1` | 新增 | 真 `csc` 编译门（观察器单独编译，0 error） |
+| 3 | `tests/fixtures/boss-presentation-highpriest-room/static-gate.ps1` | 新增 | 静态合规门（driverFiles/route/禁用 token/观察器只读），35 条 checks |
+| 4 | `tests/fixtures/boss-presentation-highpriest-room/compile-gate.ps1` | 新增 | 真 `csc` 编译门（0 error）+ **观察器离线自证**（调用 `self-check.py`，任一失败即 FAIL） |
+| 4b | `tests/fixtures/boss-presentation-highpriest-room/self-check.py` | 新增 | 观察器自证：合成帧序列→每字段真实值 + 6 条负控（§9.2） |
+| 4c | `tests/fixtures/boss-presentation-highpriest-room/compile-gate-harness-api.cs.txt` | 新增 | 编译门用 harness API 桩（仅声明观察器用到的共享成员，永不进 mod） |
 | 5 | `docs/current/issue89-highpriest-prereg.md` | 新增 | 本文件 |
 
 ---
@@ -245,13 +249,62 @@ grep 自证（本 worktree，main @ `69bcc85`，命令与原始输出）：
 
 禁止项（静态门逐条查）：`AIActor.Spawn` / `WarpToPoint` / `Teleport` / `RunFloorProgression` / 任何 `status = "PASS"` 赋值 / 任何写产品状态（`SetHealthMaximum`、`SetSprite`、`EndTerrifyingDarkRoom` 调用等）。观察器只在**本端**读，不写、不改、不发包。
 
+### 9.1 观察器实现位置与逐字段判据（Lead 硬规则 2026-10-25 第 4 条）
+
+- 实现位置（生成后冻结）：`tests/fixtures/boss-presentation-highpriest-room/RealPlayBossPresentationHighPriest.cs`
+  - 采样入口：`ObserveHighPriestPresentation`（协程，注册于生成器产出的 `RegisterBossFixtureObserver`）
+  - 逐帧采样：`SampleHighPriestPresentation(RoomHandler, AIActor)` / `SampleHighPriestReplica`
+  - 机器行：`HighPriestRow(kind, payload)` → `HPROW|<role>|<frame>|<kind>|<k=v;...>`（kind ∈ head/amulet/mergo/dark/death/replica）
+  - 身份解析：`HighPriestFindAmulet`（与产品 `src/EtgMultiplayerBossChildren.cs:164-177` 同规则）、`HighPriestFindMergo`
+- 离线解析/判据实现：`tests/fixtures/boss-presentation-highpriest-room/self-check.py`（`parse_rows`/`extract`）
+
+| 字段 | 判据（由 HPROW 行导出） | 相位缺失时 |
+|---|---|---|
+| `N1.head.present` | 存在任一 `A` 端 `head` 行 | `unobserved(phase-absent)` |
+| `N1.head.spriteIds` | `head.sid` 去重（忽略 -1） | 同上 |
+| `N1.head.clips` | `head.clip` 去重（忽略 `-`） | 同上 |
+| `N1.amulet.present` | 存在 `amulet.present=1` 行 | `unobserved(phase-absent)` |
+| `N1.amulet.spriteIds` / `N1.amulet.clips` | `amulet.sid` / `amulet.clip` 去重 | 同上 |
+| `N2.head.hiddenFrames` | `enabled=0` 的 head 行帧号列表 | 同上 |
+| `N2.head.recloakRestored` | 出现 `enabled=0 → enabled=1` 相邻迁移（原生 `priest_recloak`，`decompiled/HighPriestIntroDoer.cs:101-107`） | 同上 |
+| `N3.mergo.states` / `N3.mergo.transitions` | `mergo.state` 有序去重序列 / 迁移数 | `unobserved(phase-absent)` |
+| `N3.dark.edges` / `onFrame` / `offFrame` / `reenterFrame` | `dark` 0/1 变化计数与帧号（原生 `HighPriestMergoBehavior.cs:107/128/186/202`） | 同上 |
+| `N3.dark.ambientMin` | 黑房期间 `amb` 最小值 | 同上 |
+| `N4.death.isDeadSeen` / `N4.death.frame` | `death.isDead=1`，帧取 `hzFrame`（共享夹具 `BossFixtureHealthZeroFrame`）否则行帧（`decompiled/HealthHaver.cs:290`） | `unobserved(phase-absent)` |
+| `N5.ambient.restoredFrame` | 黑房结束后首个 `dark=0` 且 `|amb−baseline|≤0.02` 的帧 | 同上 |
+| `N5.replica.seen` | 存在 `B` 端 `replica.seen=1` | 同上 |
+| `N5.replica.darkOnFrame` / `darkOffFrame` | B 端 `dark` 0/1 边沿帧 | 同上 |
+
+> 设计约束：解析器**只能**产出真实值或 `unobserved(phase-absent)`；**不存在** `unobserved(not-implemented)` 这条路径 ⇒ 桩观察器在全量合成流上必然整列呈 `phase-absent`，自证直接 FAIL。
+
+### 9.2 观察器离线自证（Lead 硬规则第 1–3 条；随 PREREG 交原始输出）
+
+- 命令：`python tests/fixtures/boss-presentation-highpriest-room/self-check.py --self-test --json`（纯标准库、不启动游戏）
+- 内容：
+  1. **全量合成流**：head（含 `enabled=0→1` 回收）、amulet（两帧两 clip）、Mergo 七态、黑房 on→off→re-on→off、死亡 `isDead→hzFrame`、B 端 replica（dark on/off）。断言 **19 个字段全部**非 `phase-absent` 且数值/序列符合预期（含 `N3.mergo.states` 精确序列、`N3.dark.reenterFrame=440`、`N4.death.frame=648`、`N5.ambient.restoredFrame=420`）。
+  2. **逐相位缺失（6 例）**：分别删掉 head/amulet/mergo/dark/death/replica 的合成行 ⇒ **只有该相位的字段**变成 `unobserved(phase-absent)`，其余字段仍为真实值（证明「缺失 = 相位确实没发生」而不是「整段消失」）。
+  3. **负控 6 条**（每条必须抛稳定错误码，不得静默 0、不得崩）：`row-kind`（未知 kind）、`row-missing-key`（缺必需键）、`row-type`（非数字/非有限值）、`row-order`（帧号回退）、`row-role`（非法 role）、`row-duplicate-key`（重复键）。
+- 输出契约：`SELF-CHECK checked=<n> failed=[...] status=PASS|FAIL`（`--json` 时输出同构 JSON）；`checked` 为断言总数，`failed` 为失败项。
+- 已实测原始输出（本 lane，2026-10-25）：
+  ```
+  positive: 0 SELF-CHECK checked=59 failed=[] status=PASS
+  negative: 1 SELF-CHECK checked=0 failed=["row-missing-key", "line=10 kind=dark key=amb"] status=FAIL
+  ```
+  （negative = 人为把某条 `dark` 合成行删掉 `amb=` 键；恢复后重新 PASS。）
+- 门内接线（第 3 条）：`compile-gate.ps1` 在 csc 之后执行 `self-check.py --self-test --json`，把 `selfCheck={status,checked,failed,exitCode,command}` 写进 `compile-gate.json`，且 `status=PASS` 要求 `compileOk && selfCheck.status=='PASS'`。
+- 门自证（正/负控，2026-10-25，fake root `build/lane-89-a1/gate-selftest/`，**不含真实资产**）：
+  - 正控：`static-gate` `status=PASS / checks=35 / failures=[]`；`compile-gate` `status=PASS / errorCS=0 / dllBytes=17920 / selfCheck.checked=59 / selfCheck.failed=[]`
+  - 负控 1（静态门）：把 `AIActor.Spawn(null, Vector2.zero, null);` 写进观察器 ⇒ `status=FAIL / failures=["shared-validator-accepts","observer-no-transport-tokens"]`，detail `INVALID(fixture-noncompliant:direct-spawn) ... line=368 pattern=AIActor.Spawn`
+  - 负控 2（自证接线）：删掉自证合成行的 `amb=` 键 ⇒ `compile-gate status=FAIL`、`selfCheck.status=FAIL`、`failed=["row-missing-key","line=10 kind=dark key=amb"]`（csc 仍 exit 0、errorCS 0 ⇒ 证明是自证而非编译在拦）
+- 说明：上述正/负控跑在 `build/` 下的**合成夹具**（dummy GUID/房名，仅用于验证门本身），**不是**本票的真实夹具；真实夹具仍等 §6.3/§4 两项依赖，生成后用同一套门复跑并另贴原始输出。
+
 ---
 
 ## 10. 离线门（四门，全部在本 worktree 内跑，不开游戏）
 
 | # | 门 | 命令（草稿） | 通过判据 |
 |---|---|---|---|
-| 1 | 真 `csc` 编译门 | `pwsh -NoProfile tests/fixtures/boss-presentation-highpriest-room/compile-gate.ps1`（csc 4.0.30319 + Managed 16 引用 + BepInEx/0Harmony，编观察器副本） | `error CS = 0`、产出 DLL、退出码 0 |
+| 1 | 真 `csc` 编译门 **+ 观察器离线自证** | `pwsh -NoProfile tests/fixtures/boss-presentation-highpriest-room/compile-gate.ps1`（csc 4.0.30319 + Managed 16 引用 + BepInEx/0Harmony 编观察器副本；随后跑 `python self-check.py --self-test --json`） | `error CS = 0`、`selfCheck.status=PASS`、产出 DLL、退出码 0 |
 | 2 | 静态合规门 | `pwsh -NoProfile tests/fixtures/boss-presentation-highpriest-room/static-gate.ps1 -Out build/lane-89-a1/static-gate.json` | 全 checks PASS（含 driverFiles/route/禁用 token/观察器只读/无 PASS 分支） |
 | 3 | 共享 route 校验器 | `pwsh -NoProfile tests/test_boss_route_plan.ps1` | `SUMMARY pass=16 fail=0`（2 正 + 14 负） |
 | 4 | main runner `-CompileOnly` 真读数 | 由包装 `run.ps1` 的 compile-preflight 调用（`run.ps1:57-63`），或直接 `tests/run_real_play_probe.ps1 -CompileOnly -BossPresentationFixtureSource <observer> -BossPresentationFixtureId <id>` | 原始行：`COMPILE_ONLY_SOURCES=<n>`、`COMPILE_ONLY_FIXTURE_INCLUDED=True`、`cscExit=0`（`run_real_play_probe.ps1:435-440` 输出，`:487` 失败码） |
@@ -264,7 +317,7 @@ grep 自证（本 worktree，main @ `69bcc85`，命令与原始输出）：
 
 | # | 代号 | 内容 | 依据 |
 |---|---|---|---|
-| 1 | `UNCOVERED(product-gap:client-boss-intro-gull-only)` | 客机 boss 入场回放只对 Gatling Gull 成立；本票的 head/amulet 入场生命周期在客机不重播（**A 类自证见 §3.4**） | §3.3/§3.4（`src/EtgMultiplayerBosses.cs:200/223-229/599/802`） |
+| 1 | `UNCOVERED(product-gap:client-boss-intro-gull-only)` | 本票 head/amulet 的客机入场生命周期不重播：专属客机入场通道只有 Meduzi(=Gorgun) 与 GatlingGull 两条，本 Boss 均不占（**码名为历史命名，语义见 §3.3 脚注**；A 类自证见 §3.4） | §3.3/§3.4（`src/EtgMultiplayerBosses.cs:598/880-886` 与 `:200/223-229/599/802`） |
 | 2 | `UNCOVERED(client-cleared-room-reconcile-not-attributed)` | 清房黑房复原的产品触发归属未验证：真实房间的 `ON_ENEMIES_CLEARED→END_TERRIFYING_AND_DARK` 不在本夹具判据内（本轮只记录观察到的复原行） | `src/EtgMultiplayerRoomDarkness.cs:7-25`；本 lane 不改 |
 | 3 | `UNCOVERED(route:pin-depends-on-86)` | `pinBossRoom`/`seed` 依赖 #86 合入；未合入前不得生成夹具 | §6.3 |
 | 4 | `UNCOVERED(asset-table-pending:80)` | 资产值未到货（§4），夹具与六项身份均无法冻结 | §4 |
