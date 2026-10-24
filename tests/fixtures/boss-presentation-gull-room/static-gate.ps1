@@ -65,6 +65,13 @@ Check 'wrapper-save-protection-waived' ($wrapper.Contains('$arguments.SaveProtec
 Check 'wrapper-floorcount-contract' ($wrapper -match '(?m)^\s*FloorCount\s*=\s*2\s*(?:#.*)?$') 'FloorCount = 2 (runner ValidateRange(2,8))'
 Check 'wrapper-preview-boundary' ($wrapper.Contains('transport=descend:warp-elevator') -and $wrapper.Contains('floorProgressionSwitches=(none)') -and $wrapper.Contains('normal-room-combat=false') -and $wrapper.Contains('characterAttack=unchanged')) 'preview'
 Check 'wrapper-no-floor-progression-json' (-not (Test-Path -LiteralPath (Join-Path $fixtureDir 'floor-progression.json'))) 'no floor-progression.json'
+# GO-80d: the transport verdict must accept a fixture that starts on the target floor (no descend).
+Check 'wrapper-uses-fixture-transport-verdict' ($wrapper.Contains('. $transportJudgementPath') -and $wrapper.Contains('Get-GullTransportVerdict -Receipt $receipt -TargetFloor')) 'wrapper dot-sources transport-judgement.ps1 and calls Get-GullTransportVerdict'
+Check 'wrapper-no-floor-after-equality-gate' (-not $wrapper.Contains('$entry.transport.floorAfter -ne [int]$config.targetFloor')) 'old floorAfter==targetFloor criterion removed'
+Check 'wrapper-receipt-carries-transport-verdict' ($wrapper.Contains('transportVerdict = $transportVerdict') -and $wrapper.Contains('saveProtectionWaivedPolicy')) 'receipt carries transportVerdict + save waiver policy'
+Check 'wrapper-preview-waiver-policy' ($wrapper.Contains('SaveProtectionWaived=true (fixture policy, ammoconda-aligned)')) 'preview/trace states the fixture save waiver policy'
+Check 'transport-judgement-present' (Test-Path -LiteralPath (Join-Path $fixtureDir 'transport-judgement.ps1')) 'fixture-local judgement exists'
+Check 'transport-controls-present' (Test-Path -LiteralPath (Join-Path $fixtureDir 'transport-gate.ps1')) 'offline positive/negative controls exist'
 # 4) driver must stay observation-only: default INCOMPLETE and no PASS branch
 Check 'observer-defaults-incomplete' ($observer.Contains('INCOMPLETE(read-only-sample-only)') -and -not $observer.Contains('status = "PASS"')) 'no auto PASS'
 Check 'observer-reads-native-gull-parts' ($observer.Contains('GatlingGullIntroDoer') -and $observer.Contains('GatlingGullOutroDoer') -and $observer.Contains('numFeathersToSpawn')) 'read-only native objects'
