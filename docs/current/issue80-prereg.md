@@ -804,3 +804,33 @@ Lead 的 7 条 gate 要求原生证据只能来自"自建 `tests/fixtures/boss-p
 **E. 实测拒绝原文（留档）**：`CAUGHT: ClientSaveDirectory must contain SlotA.save.`，出处 `tests/run_real_play_probe.ps1:544-549`（`if (-not (Test-Path (Join-Path $ClientSaveDirectory 'SlotA.save') -PathType Leaf)) { throw 'ClientSaveDirectory must contain SlotA.save.' }`）。
 
 **F. loadout 限制（已知限制，补记）**：空档新局没有全解锁武器（GO-80d 的 `Mask_Gun acquired=1` 来自正式档）⇒ 战斗推进可能慢。收据记 `INCOMPLETE(fixture:loadout-absent-on-fresh-save)`，**不判产品失败**；**N1 判据不依赖击杀**（N1 只看入场相位/羽毛/枪/影子采样）。
+
+### 11.11 收尾批（GO-80j 止损后交 #316 的基础）：6 项改动与期望字段
+
+**A. 已实现（本批 tests-only）**
+1. `run.ps1` 的 `$presentation` 改由字段推导：新增 `Test-GullFieldObserved`，要求两端 `observation.observedSeconds > 0` 且 `N1..N5` 均非空、且不以 `unobserved(phase-absent:` / `unobserved(gauge-missing:` 开头；`observation.status` 只作记录字段，不再参与判定（旧行为：要求 `status -eq 'PASS'`，而观察器恒写 `INCOMPLETE(read-only-sample-only)` ⇒ 永不可能 PASS）。
+2. `N1` 增 `introHeight=<n>` 与 `heightSource=<member>`：驱动从 `GatlingGullIntroDoer.gullAnimator.Sprite.GetBounds().size.y * 16` 取整，取不到写 `-1` 且 `heightSource=MISSING(introHeight)`。
+3. `dungeonSha` 三行映射 + 存档模式：`fresh+pinned 892756900 → A4FF181E/Room02`、`fresh+unpinned → E91829B6/Room02`、`unlocked → 9EBBE116/Room05`；基线键改为 `floor:seed:saveMode`（`Get-BossSeedRoomBaseline` 增可选 `Mode`，未给 mode 或未命中时回落旧键 `floor:seed`，老夹具零影响）。
+4. `fixture.json` 删除自由前缀 `namePattern`；`run.ps1` 不再转发 pattern（runner 参数保留但恒空）；`static-gate` 新增 `fixture-room06-rejected`，`fixture-expected-room-variants` 改为「`allowed` 恰好 5 项 **且** `namePattern` 缺席」。
+5. `boss-guid-mismatch` 分支加前置 `!string.IsNullOrEmpty(BossFixtureBossGuid)`：无 guid 的夹具继续走原路径，不会被误判。
+6. `N1` 增 `gaugeTarget=<doer|replicaTable>` 与 `replicaTable=<n>`：驱动用反射读产品 `EtgMultiplayerBosses.bossIntroSprites` 的条目数（只读，永不写），读不到写 `-1`；客机侧在读不到时 `gaugeTarget=doer`，**明确标出「当前仍量在未驱动的复刻 doer 上」**。
+
+**B. 未实现（留给 #316）**
+- 客机五字段的**实际替身表采样**：`bossIntroSprites` 是产品私表（`src/EtgMultiplayerBosses.cs:21`），驱动只读到了「条目数」；要真正取 `introSprite/spriteId/renderer.enabled/phase` 需要产品侧提供只读访问器或 diag 行（属于产品写域）。在接线前，客机五字段一律记 `unobserved(gauge-missing:<field>)`，**不得**再写 `mismatch`。
+- `GULL-SUMMARY` 的 `try/finally` + `windowFull` 收窗补打（下一批）。
+
+**C. 若开窗应看到的字段（#316 直接照此验收）**
+| 通道 | 字段 | 期望形态 |
+| --- | --- | --- |
+| `N1` | `phases` | 主机 `0..14`；客机修复后应 ≥ `0..14`（若仍 `0..0` 即未修好） |
+| `N1` | `animators` / `animatorEnabled` | 主机 `2` / `1`；客机修复后应非 0（替身表命中） |
+| `N1` | `introHeight` / `heightSource` | 主机 `>0` / `gullAnimator.GetBounds`；客机修复后 `>0`；未接线的读数必须是 `-1` + `MISSING(introHeight)` |
+| `N1` | `gaugeTarget` / `replicaTable` | 客机修复后 `replicaTable` + 非 `-1`；未修复时 `doer` + `-1`（两者都是**显式**读数，不是缺省） |
+| `N1` | `gunActive` / `shadowEnabled` | 主机 `1/1`；客机修复后 `1/1` |
+| 收据 | `x70FlagsRaw` / `x70FlagsState` | 判据只用 **raw**（当前帧）；`x70Flags` 是聚合 OR，仅作「曾出现」证据。本窗：raw `78`（含 bit6=64）、state `"x70Flags=78"`、聚合 `127` |
+| 收据 | `clientBossIntroFrames` / `clientIntroSprites` / `clientPhases` | 本窗 `1961` / `[136,376]` / `[8,12,9,25,14]`；`clientPhases` 是 `flags & 0x1F` 派生值，**不是** boss 阶段号 |
+| 收据 | `save.real` / `save.isolatedCopy` | `unchanged(6/6)` / `written(files=4)` |
+| 收据 | `transportVerdict` / `pinUsed` | `descendNeeded:false, reason:already-on-target-floor, peers.*.passed:true` / `false` |
+
+**D. 量具指向结论（GO-80g/80h/80j 共用）**
+`N1` 的 `animators` 等客机字段取的是 `boss.GetComponent<GatlingGullIntroDoer>()`（`RealPlayBossPresentationGatlingGull.cs:399`）上的 `m_animators`（`:408-409`）、`gullAnimator`（`:410-414`）、`gunObject`（`:416`）、`m_shadowAnimator`（`:418`）——**这是客机复刻体上未被产品驱动的 doer**；客机可见的入场替身由产品 `bossIntroSprites`（`src/EtgMultiplayerBosses.cs:751`/`:771`/`:781-782`）绘制，`N1` 采不到。因此 GO-80h 的「判据 A＝客机绘制路径缺陷」**撤回**；80g/80h/80j 的客机五字段统一记 `unobserved(gauge-missing:<field>)`。
