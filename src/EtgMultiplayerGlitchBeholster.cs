@@ -34,11 +34,11 @@ namespace EtgMultiplayer
         private int glitchBeholsterFailures;
         private int glitchBeholsterLogged;
 
-        // 由复制体创建尾部调用：src/EtgMultiplayerMod.cs:2560 之后 1 行（排队等 #93 令牌释放，
-        // 精确插入点与 3 行上下文见 docs/current/issue83-prereg.md §4.3）。
-        // 在插入之前本方法是"未接线的实现"，不改变任何现行行为。
+        // 由复制体创建尾部调用：src/EtgMultiplayerMod.cs:2563（RestoreReplicaNativeVisuals 之后 1 行；
+        // #93 合入 0522972 后由 sisyphus 放行，离线门报 call-site=wired；上下文见 PREREG §4.3）。
         private void RestoreReplicaGlitchBeholsterVisuals(EnemyState state)
         {
+            if (!IsClient) return;
             if (state == null || state.actor == null) return;
             AIActor actor = state.actor;
             try
