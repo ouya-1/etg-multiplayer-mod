@@ -158,33 +158,10 @@ if (-not (Test-Path -LiteralPath $ProductPath -PathType Leaf)) { throw 'Candidat
 if ([IO.Path]::GetFileName($ProductPath) -cne 'EtgMultiplayerMod.dll') {
     throw 'The runner admits only the basename EtgMultiplayerMod.dll (pre-launch check).'
 }
-# FIX9 transport tiers: static self-proof (literal scan of the driver source; NOT a behavioural test).
-# A behavioural proof needs a real descend, which only a window can produce, so the receipt says
-# "static" whenever this gate is the evidence.
-function Test-BossRoomTransportTiers {
-    $driver = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'RealPlayBossPresentationWallmongerRoom.cs') -Raw
-    return [ordered]@{
-        transportNone = [bool]($driver.Contains('transport = "none"'))
-        transportDescend = [bool]($driver.Contains('descend:warp-elevator'))
-        transportInvalidGuard = [bool]($driver.Contains('transport-not-native'))
-        basis = 'static-literal-scan'
-    }
-}
-$transportTiers = Test-BossRoomTransportTiers
 # FIX9 transport tiers: static self-proof (literal scan of driver source; NOT behavioural).
-function Test-BossRoomTransportTiers {
-    $driver = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'RealPlayBossPresentationWallmongerRoom.cs') -Raw
-    return [ordered]@{
-        transportNone = [bool]($driver.Contains('transport = "none"'))
-        transportDescend = [bool]($driver.Contains('descend:warp-elevator'))
-        transportInvalidGuard = [bool]($driver.Contains('transport-not-native'))
-        basis = 'static-literal-scan'
-    }
-}
-$transportTiers = Test-BossRoomTransportTiers
-$productSha = (Get-FileHash -LiteralPath $ProductPath).Hash
-# FIX9 transport tiers: static self-proof (literal scan of the driver source; NOT behavioural).
-# A behavioural proof needs a real descend, which only a window can produce; the receipt says so.
+# A behavioural proof needs a real descend, which only a window can produce, so the receipt says
+    # literals live at RealPlayBossPresentationWallmongerRoom.cs:156 (none), :117 (descend), :100 (guard)
+# "static" whenever this gate is the evidence.
 function Test-BossRoomTransportTiers {
     $driver = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'RealPlayBossPresentationWallmongerRoom.cs') -Raw
     return [ordered]@{
