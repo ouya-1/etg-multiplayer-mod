@@ -77,45 +77,53 @@ w2 三轮 A/B：readback 全部 `listsOk=true`（口径修复生效）、A `bind
 
 ## 7. 收官判定（w3，nonce gob3f2，executor=prometheus）
 
-- **票面判定：卡住了**（本批最后一窗已完成，不再追加窗口）。`productAcceptance=false`；`issueClosureEligible=false`。
-- 窗口：`build/lane-89-a1/native-89-motion-w3-gob3f2`；`-Observation Motion -Seconds 90 -Repeats 3 -TimeoutSeconds 600` + 三旗（`-LaunchGame -UserAuthorizedLive -SaveProtectionWaived`）；3 cycle `runnerExit=0`、6 份收据齐全。
+**票面判定：卡住了**（本批最后一窗完成，不再追加窗口）。`productAcceptance=false`；`issueClosureEligible=false`。
 
-### 7.1 w1/w2 三个堵点全部解决
+### 7.1 四行判定
 
-| 项 | A（三 cycle 同形） | B |
-|---|---|---|
-| `writeRead` | 4781/4781 frames、17/17 checks、4/4 groups、`ok=true` | 4778/4778、10/10、4/4、`ok=true` |
-| `mergo` | `updates=2`、`starts=2`、`ends=1`、`statesSeen=[OutAnim,Fading,Firing,Unfading,InAnim,Idle]` 六态完整 | 全 0（客户端无独立证据） |
-| 黑暗 | `darkSeen=true`、`combatEnter=5978`、`phaseExit=6530`、`phaseEnter=7465`、`clearRestore=7577`、`preDeathEnd=7577`、`preDeathExplicitDispatch=true`、`clearRestoreForced=false` | `darkSeen=true` 但 phase 帧全 `-1` |
+| 层 | 判定 |
+|---|---|
+| 机器层 | **FAIL_NATIVE 6 条** = 3×`FAIL_NATIVE(death-clear)`（A 三 cycle：death `7527`/`7487`/`7543`，`roomCleared=-1`）+ 3×配套 `FAIL_NATIVE(status)`；analyzer exit 1、cycles=3、receipts=6、checks=81、uncovered=0 |
+| 产品层 | **无评级 / 待正控**（B 全零与 A `death-clear` 均未证明是产品行为，见 7.3/7.4） |
+| 性能轴 | `UNCOVERED(performance-axis:not-run-this-batch)`（本批只跑 Motion） |
+| 部署 | 未部署（本地候选加载；未发布、未替换正式插件） |
 
-### 7.2 剩余唯一产品形状症状
+### 7.2 已达成
 
-A 侧 `death-clear`：三个 cycle 都有 boss 死亡帧（`7527`/`7487`/`7543`）但 `roomCleared=-1` ⇒ 6 条失败 = 3×`FAIL_NATIVE(death-clear)` + 3×配套 `FAIL_NATIVE(status)`；B 三 cycle 全 `PASS`。
+- `writeRead` 恢复：A 4781/4781 frames、17/17 checks、4/4 groups；B 4778/4778、10/10、4/4；`ok=true`（三 cycle 同）。
+- Mergo 泵生效：A `updates=2`、`attackStarts=2`、`attackEnds=1`、六态完整（OutAnim→Fading→Firing→Unfading→InAnim→Idle）；`renderersOff 5978 → renderersOn 6591`；`shadowAlpha 0.0→1.0`；`continuousFrames=893`、`fireFrames=492`。
+- 黑暗完整观察：A `darkSeen=true`、`combatEnter=5978`、`phaseExit=6530`、`phaseEnter=7465`、`clearRestore=7577`、`preDeathEnd=7577`（`explicit=true`、`forced=false`）；B 侧产品表也生效（`replica.darkFrame=3566`、`darkCleared=true`、`clearFrame=4118`）。
 
-### 7.3 收据/存档身份
+### 7.3 B 侧「全零」= 仪器作用域，不是产品缺口（正控）
+
+- 分发即作用域：`tests/RealPlayBossPresentationHighpriest.cs:477-478` 只在 A 调 `ObserveAuthority()`、B 只调 `ObserveReplica()`；`mergo.*` 由 A 的 `PumpMergo()` 写，`darkness.combatEnter*/phase*` 由 A 进程内的 `BecomeTerrifyingDarkRoom`/`EndTerrifyingDarkRoom` postfix 写（`:303`/`:312`）。
+- B 的接线正控**在数据里已经动了**：B 收据 `replica.darkFrame=3566`、`darkCleared=true`、`clearFrame=4118`、`replica.actorSeen=true`、`replica.shadow=true`；B 10 条 check 全 PASS，其中含「client applied the Mergo black room the authority published」「client restored the lighting after the black room ended」。⇒ 客机确实收到并应用了黑房，B 的 0/`-1` 只是仅属权威侧的计数器。
+- 结论：**不把「A 有 B 零」写成产品缺口**。更强的「喂合成表行」正控需新窗口（本轮无窗口），列为剩余缺陷 1。
+
+### 7.4 A 侧 `death-clear`：量具未定性（不判产品缺口）
+
+- 收据：`death=7527`、`clearObservedFrame=9986`（死亡后仍观察 ≈1459 帧 ≈24s）、`activeEnemiesAfterDeath=1`、`actorDestroyedFrame=-1`、`roomCleared=-1`。
+- 量具是 `room.GetActiveEnemiesCount(All)==0`；原生 `decompiled/AIActor.cs:1456-1463` 中 `bool flag = !healthHaver.IsBoss` ⇒ boss 跳过 `ParentRoom.DeregisterEnemy(this)`，boss 尸体/注册可能本就不归零，清房由 boss 专用路径或 `RoomHandler` 其它信号给出。⇒ **24s 观察窗内未清房，既可能是产品未清，也可能是量具对 boss 不成立**，未区分；`src/EtgMultiplayerBosses.cs` 只做 boss 血条注册（`:52-58`、`:927-956`），无死亡→清房链可指认。
+- 结论：`UNCOVERED(death-clear:量具与产品未区分)`，待新窗口用 `room.IsSealed` / `HasEverBeenCleared` / `GameManager` 原生清房信号复验。
+
+### 7.5 剩余缺陷（5 条）
+
+1. B 侧加强正控未做（需注入合成 0xBB/0xAD 表行；本轮无窗口）。
+2. A `death-clear` 定性未完成（量具 vs 产品未区分，见 7.4）。
+3. health gate 未武装：`healthThresholds=[]`、`healthGateDamageCount=0`、`health=1.000`（`gateRows` 显示 cooldown 递减、`credits=0`、`used=1/2`）。
+4. `UNCOVERED(fixture:mergo-gate-not-reached)` 未发射（analyzer `uncovered=0`/`incomplete=0`；12 条 `gateRows` 只作数据）。
+5. `writeRead` 跨角色差异未确认：A 17 checks vs B 10 checks（各角色内部 `ok=true`，跨角色无判据）。
+
+### 7.6 收据/存档/清理
 
 | 项 | 值 |
 |---|---|
 | 回执 | `build/lane-89-a1/receipt-native-89-motion-w3.json` sha256 `CDC9B50D6750EFE67F91F5511F19EE255967F2C62F4A76CB613F04F3BDDBEAF57` |
 | wrapper-result | `5ACB08483E14B1251BB21AF8241E27D85F373315C1E63A9CC855C2343A321F5C`（3682 B） |
-| 分析器 json | `A27A0E764AAB940FC3E55348EB6B9735C40022CC0AE40B115EAC224A098F2A84`（1165 B） |
-| 6 份 cycle 收据 | A：`73EAD6CA…`(c1)、`44E38CF8…`(c2)、`6A2C382B…`(c3)；B：`2DF4B081…`(c1)、`C8C09D2D…`(c2)、`354FF48A…`(c3) |
-| 新存档基线 | `SlotA.save` sha256 `D7865F7682CE46484E79B50CBA620C0368A7C1A949923EFDEB6483F76F1CB533`（未变）；差分 unchanged 76 / changed 0 / added 6 / removed 6（仅 Unity Analytics ArchivedEvents 轮转） |
-
-### 7.4 产品缺口/症状清单
-
-- `UNCOVERED(product-gap:highpriest-death-room-not-cleared)`：A 侧 3/3 cycle `roomCleared=-1`；量具是 `room.GetActiveEnemiesCount(RoomHandler.ActiveEnemyType.All)==0`。**未在 `src/EtgMultiplayerBosses.cs` 定位到死亡→清房的具体行**（该文件只做 boss 血条注册：`src/EtgMultiplayerBosses.cs:52-58`、`:927-956`）。相关链：`decompiled/AIActor.cs:1456-1463` 里 `bool flag = !healthHaver.IsBoss;`，boss 为 false ⇒ 跳过 `ParentRoom.DeregisterEnemy(this)`；原生 boss 清房走 boss 专用路径，而本夹具以 `activeEnemies==0` 为量具 ⇒ **未排除「量具对 boss 不成立」**，需复验。
-- 待复验：health gate 未武装（`healthThresholds=[]`、`healthGateDamageCount=0`、`health=1.000`；`gateRows` 显示 cooldown 递减、`credits=0`、`used=1/2`）。
-- 待复验：B 侧 `mergo` 全 0、黑暗帧全 `-1`（客户端无独立证据，不据此判产品失败）。
-
-### 7.5 我要求但未实现的两条（如实记）
-
-- `UNCOVERED(fixture:mergo-gate-not-reached)` **未发射**：analyzer `uncovered=0`、`incomplete=0`；12 条 `gateRows` 只作为数据落收据。
-- `writeRead` 跨角色差异**未确认**：A 17 checks/cycle vs B 10 checks/cycle，各角色内部自洽 `ok=true`，跨角色差异未做判据。
-
-### 7.6 分析器原文
-
-`FAIL_NATIVE`，exit 1，cycles=3，receipts=6，checks=81，failed=6，incomplete=0，uncovered=0（problems 见 `highpriest-analysis.json`）。
+| 分析器 json/csv | `A27A0E764AAB940FC3E55348EB6B9735C40022CC0AE40B115EAC224A098F2A84`（1165 B）/ `E589112E0A31CE6AB2E0F30A4AED0F0DDFC9071FCC9057DCCEF99BC94CA72ED8` |
+| 6 份 cycle 收据 | A `73EAD6CA…`(c1)、`44E38CF8…`(c2)、`6A2C382B…`(c3)；B `2DF4B081…`(c1)、`C8C09D2D…`(c2)、`354FF48A…`(c3) |
+| 新存档基线 | `SlotA.save` sha256 `D7865F7682CE46484E79B50CBA620C0368A7C1A949923EFDEB6483F76F1CB533` 未变；差分 unchanged 76 / changed 0 / added 6 / removed 6（仅 Unity Analytics 轮转） |
+| 清理 | `build/lane-89-a1` **829,532,263 B / 4,386 文件 → 17,585,687 B / 65 文件**（省 811,946,576 B）；w3 out 收窗后 5,321,425 B / 9 文件（原 175,236,774 B / 1,038，prometheus 已 prune）；w1/w2 各留 9 件（6 收据+wrapper+analysis）；compile 树与 save 副本已删、manifest 保留 |
 
 ## 5. 回填清单（结果见 §7）
 
