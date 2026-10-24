@@ -166,6 +166,8 @@ if (-not $outRoot.StartsWith($buildRoot + [IO.Path]::DirectorySeparatorChar, [St
 }
 if (Test-Path -LiteralPath $outRoot) { throw 'Output directory already exists; use a fresh one.' }
 $launch = $LaunchGame -and -not $CompileOnly
+# FIX9-F2: requested != launched. Only a cycle that really returned runner evidence flips this.
+$launched = $false
 $result = [ordered]@{
     schema = 1; issue = $issue; testId = $caseId; instance = $instance
     wrapper = $wrapperName; driver = $driver
@@ -239,6 +241,7 @@ try {
             }
         }
         $result.cycles += $cycleRecord
+        if ($launch -and $null -ne $cycleRecord.runnerExit) { $launched = $true }
         if (-not $launch) { continue }
         $missing = @($cycleRecord.receipts | Where-Object { -not $_.exists })
         if ($cycleRecord.Contains('layoutMismatch')) {
@@ -279,10 +282,14 @@ try {
 finally {
     # FIX9-F2: only create the output directory after every pre-launch check has passed; a refusal
     # before launch must leave no directory and no receipt, so the same nonce stays reusable.
-    if ($launch -and -not (Test-Path -LiteralPath $outRoot)) { New-Item -ItemType Directory -Path $outRoot | Out-Null }
+    if ($launched -and -not (Test-Path -LiteralPath $outRoot)) { New-Item -ItemType Directory -Path $outRoot | Out-Null }
     # FIX9-F2: a refusal before launch must leave no receipt at all; only a launched run writes one.
-    if ($launch -and (Test-Path -LiteralPath $outRoot)) {
+    if ($launched -and (Test-Path -LiteralPath $outRoot)) {
         $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $outRoot 'wrapper-result.json') -Encoding utf8NoBOM
+    } elseif (-not $launched -and (Test-Path -LiteralPath $outRoot)) {
+        # A refused run must not burn the nonce: drop the empty directory it may have created.
+        $left = @(Get-ChildItem -LiteralPath $outRoot -Force)
+        if ($left.Count -eq 0) { Remove-Item -LiteralPath $outRoot -Force }
     }
 }
 if ($result.status -eq 'NATIVE_OBSERVED_REVIEW_REQUIRED') { exit 0 }
