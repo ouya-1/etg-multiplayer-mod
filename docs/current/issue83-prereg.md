@@ -271,13 +271,13 @@ public static class GlitchBeholsterRules   // 无 UnityEngine 依赖 ⇒ 可被 
 
 ### 13.3 实施记录（2026-10-25，epoch 5→6）
 - epoch 5（已被取代）：提交 `8181706a`（父 `89bf7d2`），patchHash8 `507dcfa0`（27308 bytes，4 files/441 insertions），`call-site=queued`。
-- epoch 6（当前）：`git rebase 0522972`（#82/#93 已进基线）→ 代码提交 `3497d26` + 接线提交 `4e23915`（Mod.cs 仅 +1 行，落 :2563），`refs #83`。
-- patchHash（merge-base=0522972）：`e0413711eee986473edbbdabfe258d44ec0d801224f7a2ec65211473e376c024`（**patchHash8=e0413711**，**28000 bytes**；`git diff --stat 0522972..HEAD -- src tests` = **5 files, 442 insertions**）。
-- 离线门（wired）：`OFFLINE_PASS items=26 failed=0`，`call-site=wired count=1`；单测 `passes=16 failures=0`；5 突变全部拒绝；结果 `build/issue83-material-offline-wired-4e239155/offline-result.json` sha256 `255ae8f2…4765`（3759 bytes）。
-- G1' 编译门（wired）：gate worktree `<游戏根>\etgm-83-gate` @`4e2391553da97ea0816d3fc99b7cf7f94ce2d3fa`，`BUILD_EXIT=0`、error CS=0、warning CS=72、DLL sha256 `0a6bfe1f…b5a4` / **4430336 bytes**、src 349 files、gate 内 status=0；已 remove+prune。
+- epoch 6（当前）：`git rebase 0522972`（#82/#93 已进基线）→ 代码 `3497d26` + 接线 `4e23915`（Mod.cs 仅 +1 行，落 :2563）+ 收尾 `a8ded1e`（注释改已接线、主机侧早退），`refs #83`。
+- patchHash（merge-base=0522972）：`355932f401853e1c0767f574ae28f4387c29c59b0227056d8a991c00f063b956`（**patchHash8=355932f4**，**27971 bytes**；`git diff --stat 0522972..HEAD -- src tests` = **5 files, 442 insertions**）。
+- 离线门（wired）：`OFFLINE_PASS items=26 failed=0`，`call-site=wired count=1`；单测 `passes=16 failures=0`；5 突变全部拒绝；结果 `build/issue83-material-offline-final/offline-result.json` sha256 `fc39601c…b6ed4`（3750 bytes）。
+- G1' 编译门（wired）：gate worktree `<游戏根>\etgm-83-gate` @`a8ded1e3897aa0e8b4c5eeff3ebb2b2c55c03c44`，`BUILD_EXIT=0`、error CS=0、warning CS=72、DLL sha256 `d1aeb46c…014a` / **4430336 bytes**、src 349 files、gate 内 status=0；已 remove+prune。
 - 状态：接线已生效；原生按 `NEEDS_NATIVE(route:glitch-chest-pending-route-infra)` 记账（等 #86 route 机制）。
 
 ---
 
 ## 14. 状态短句（当前）
-`L83 | 实施完成(wired 离线门+G1') | e0413711 | 需要:合并 | epoch_ack:6 | 阻塞:原生=NEEDS_NATIVE(route:glitch-chest-pending-route-infra) | rebaselined:a6b820f→de8a41c→89bf7d2→0522972, plan-updated:yes`
+`L83 | 实施完成(wired 离线门+G1') | 355932f4 | 需要:合并 | epoch_ack:6 | 阻塞:原生=NEEDS_NATIVE(route:glitch-chest-pending-route-infra) | rebaselined:a6b820f→de8a41c→89bf7d2→0522972, plan-updated:yes`
