@@ -10,7 +10,7 @@
 | 基线状态 | main 含 #84 的 20 个 src WIP（用户授权合入，**#84 未验收、票仍 open**）；#82 产品源已合入 `89bf7d2`；本 lane 在 `6c9ce4d` 之后追加合规夹具、observer 与离线自证；Boss 身份/层/tileset 按资产表取 |
 | 上游 | sisyphus（计划/签章/合入协调），minos（复核），prometheus（原生执行） |
 | 本 lane 边界 | 定位 + 计划 → 产品实现 + 离线测试 + 合规夹具规划；主线编译由 sisyphus 做；不部署、不启动游戏、不跑原生、不合并、不改 Gitea 票 |
-| 状态行 | `L82 | 待签章/待原生 | - | 需要:签章/原生/route | epoch_ack:24 | 阻塞:GO-82 route seed 未定 + 原生窗` |
+| 状态行 | `L82 | 待签章/待原生 | 29a520a | 需要:签章/原生/route | epoch_ack:24 | 阻塞:GO-82 route seed 未定 + 原生窗` |
 
 > **基线声明（必须随证据保留）**：本计划的基线包含未验收的 #84 WIP（#84 票仍 open）。若 #84 日后被判失败/回退，本计划中依赖该基线的证据（尤其 `src/EtgMultiplayerBeholsterCharge.cs`、`src/EtgMultiplayerBosses.cs` 的现状描述）可能作废，需要按当时 main 重新定位；产品实现本身只依赖 Beholster 原生组件与 0xAD 既有线格式，不依赖 #84 的 Meduzi 专用分支。
 >
