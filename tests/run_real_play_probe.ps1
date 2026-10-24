@@ -7,6 +7,13 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     # Pilot (#91): real dedicated boss room entry. Its own scenario mode (explicit mutual-exclusion
     # block below); the value is the instance id handed to the probe.
     [string]$BossRoomEntry = '',
+    # Opt-in named Boss fixture: #84 native elevator entry + this boss's own presentation observer.
+    [string]$BossPresentationFixtureSource = '', [string]$BossPresentationFixtureId = '',
+    [ValidateRange(0,9999)][int]$BossPresentationFixtureIssue = 0,
+    [ValidatePattern('^$|^[a-f0-9]{32}$')][string]$BossPresentationFixtureBossGuid = '',
+    [ValidateRange(0,5)][int]$BossPresentationFixtureTargetFloor = 0,
+    [string]$BossPresentationFixtureRoomName = '',
+    [ValidateRange(1,600)][int]$BossPresentationFixtureObservationSeconds = 120,
     [ValidateRange(1,5)][int]$ProgressionStartFloor = 1,
     [ValidateRange(1,5)][int]$BossRoomTargetFloor = 4,
     [string]$BossRoomBossHint = '',
@@ -630,6 +637,18 @@ try {
     $refs += @("-r:$game\BepInEx\core\BepInEx.dll","-r:$game\BepInEx\core\0Harmony.dll")
     $inputs = Join-Path $run 'inputs'
     $null = New-Item -ItemType Directory -Path $inputs
+    if ($BossPresentationFixtureSource) {
+        if (-not $BossRoomEntry -or $BossRoomEntry -ne $BossPresentationFixtureId -or $FloorProgression) { throw 'Named fixture requires matching BossRoomEntry and no FloorProgression.' }
+        if ($BossPresentationFixtureId -notmatch '^boss-presentation-[a-z][a-z0-9]*(?:-[a-z0-9]+)*-room$' -or $BossPresentationFixtureId -eq 'boss-presentation-template-room' -or $BossPresentationFixtureIssue -le 0 -or $BossPresentationFixtureTargetFloor -lt 1 -or $BossPresentationFixtureTargetFloor -gt 5 -or $BossPresentationFixtureTargetFloor -ne $BossRoomTargetFloor) { throw 'Named fixture must bind exact test_id, Issue and target floor.' }
+        $namedSource = (Resolve-Path -LiteralPath $BossPresentationFixtureSource).Path
+        $namedDirectory = Split-Path -Parent $namedSource
+        $namedExpected = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot ('fixtures/' + $BossPresentationFixtureId)))
+        if ($namedDirectory -ne $namedExpected) { throw 'Fixture directory must match test_id.' }
+        $namedRegistration = Join-Path $namedDirectory 'issue-registration.md'
+        if (-not (Test-Path -LiteralPath $namedRegistration) -or -not ([IO.File]::ReadAllText($namedRegistration).Contains($BossPresentationFixtureId))) { throw 'Issue registration must name this exact test_id.' }
+        Copy-Item -LiteralPath $namedSource -Destination (Join-Path $inputs 'RealPlayNamedBossFixture.cs')
+        Copy-Item -LiteralPath $namedRegistration -Destination (Join-Path $inputs 'named-fixture-issue-registration.md')
+    }
     $sourceHashes = [ordered]@{}
     # One frozen product supplies compilation, every deployment, launch receipts and the final hash.
     # A concurrent later build must never change this run's evidence identity.
@@ -643,7 +662,7 @@ try {
         'RealPlayMouserPartsDeathInstance.cs',
         'RealPlayReplicaHitInstance.cs',
         'ProbeSaveIsolationPatcher.cs','ProbePlatformIsolationPatcher.cs','ProbePlatformPolicy.cs','ProbePlatformIsolation.cs',
-        'RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayPickupSweep.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','BossAssemblyHandshake.cs','RealPlayFloorProgressionInstance.cs','RealPlayBossGullObservation.cs','TeammatePresentationCapture.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
+        'RealPlayBossPresentationFixture.cs','RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayPickupSweep.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','BossAssemblyHandshake.cs','RealPlayFloorProgressionInstance.cs','RealPlayBossGullObservation.cs','TeammatePresentationCapture.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
         'RealPlaySteamRelay.cs','RealPlayRound2Environment.cs','DungeonAuthorityCodecChecks.cs',
         'RealPlayFrameLedger.cs','RealPlayMethodAllocSweep.cs','RealPlayCoroAllocSweep.cs',
         'RealPlayModInstrumentation.cs',
@@ -817,6 +836,8 @@ try {
         (Join-Path $inputs 'RealPlayBossPresentationGorgun.cs') `
         (Join-Path $inputs 'RealPlayBossPresentationHighpriest.cs') `
         (Join-Path $inputs 'RealPlayBossPresentationWallmonger.cs') `
+        (Join-Path $inputs 'RealPlayBossPresentationFixture.cs') `
+        $(if ($BossPresentationFixtureSource) { (Join-Path $inputs 'RealPlayNamedBossFixture.cs') }) `
         (Join-Path $inputs 'RealPlayBossRoomEntry.cs') `
         (Join-Path $inputs 'RealPlayBossPresentationWallmongerRoom.cs') `
         (Join-Path $inputs 'RealPlayBossPresentationMineflayer.cs') `
@@ -1111,6 +1132,12 @@ try {
             $argsList += @('-etgm-floor-progression','true','-etgm-progression-floors',$ProgressionFloors.ToString(),
                 '-etgm-progression-seconds',$ProgressionSeconds.ToString(),'-etgm-godmode','false')
             if ($FoyerDwell -gt 0) { $argsList += @('-etgm-foyer-dwell',$FoyerDwell.ToString()) }
+        }
+        if ($BossPresentationFixtureSource) {
+            $argsList += @('-etgm-boss-presentation-fixture','true','-etgm-boss-room-entry-issue',$BossPresentationFixtureIssue.ToString(),
+                '-etgm-boss-room-entry-boss-guid',$BossPresentationFixtureBossGuid,
+                '-etgm-boss-room-entry-room-name',$BossPresentationFixtureRoomName,
+                '-etgm-boss-presentation-seconds',$BossPresentationFixtureObservationSeconds.ToString())
         }
         if ($BossRoomEntry) {
             # Pilot (#91) whitelist exception: the floor-progression instance is the ONLY floor advance

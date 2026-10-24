@@ -1,0 +1,32 @@
+#Requires -Version 7.0
+param(
+ [Parameter(Mandatory)][ValidatePattern('^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$')][string]$BossSlug,
+ [Parameter(Mandatory)][ValidateRange(1,9999)][int]$Issue,
+ [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{32}$')][string]$BossGuid,
+ [Parameter(Mandatory)][ValidateRange(1,5)][int]$TargetFloor,
+ [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ExpectedRoomName,
+ [Parameter(Mandatory)][ValidatePattern('^[A-Z][A-Za-z0-9]+$')][string]$BossType,
+ [ValidateRange(1,600)][int]$ObservationSeconds = 120
+)
+$ErrorActionPreference = 'Stop'
+$testId = "boss-presentation-$BossSlug-room"
+if ($BossSlug -eq 'template') { throw 'template is reserved for the shared generator.' }
+$destination = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../$testId"))
+if ($destination -eq [IO.Path]::GetFullPath($PSScriptRoot)) { throw 'Refuse to overwrite shared template.' }
+if (Test-Path -LiteralPath $destination) { throw "Fixture already exists: $destination" }
+$observerName = "RealPlayBossPresentation$BossType.cs"
+New-Item -ItemType Directory -Path $destination | Out-Null
+$config = [ordered]@{ schema=1; testId=$testId; issue=$Issue; bossType=$BossType; bossGuid=$BossGuid; targetFloor=$TargetFloor; expectedRoom=[ordered]@{name=$ExpectedRoomName;guid=$null}; observationSeconds=$ObservationSeconds; mode='native-elevator-direct-boss-room'; fixtureHealthMaximum=100; damageEnabled=$true; collisionEnabled=$true }
+$config | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $destination 'fixture.json') -Encoding utf8NoBOM
+$observer = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'observer.cs.txt'))
+$observer = $observer.Replace('__ISSUE__', "$Issue").Replace('__TEST_ID__', $testId).Replace('__BOSS_GUID__', $BossGuid).Replace('__TARGET_FLOOR__', "$TargetFloor").Replace('__ROOM_NAME__', $ExpectedRoomName).Replace('__BOSS_TYPE__', $BossType).Replace('__OBSERVE_SECONDS__', "$ObservationSeconds")
+[IO.File]::WriteAllText((Join-Path $destination $observerName), $observer, [Text.UTF8Encoding]::new($false))
+$runner = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'run.ps1') -Raw).Replace('boss-presentation-template', $testId)
+Set-Content -LiteralPath (Join-Path $destination 'run.ps1') -Value $runner -Encoding utf8NoBOM
+$registration = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'issue-registration.md') -Raw
+$registration = $registration.Replace('<test-id>', $testId).Replace('<issue>', "$Issue").Replace('<boss-type>', $BossType).Replace('<floor>', "$TargetFloor").Replace('<guid>', $BossGuid).Replace('<room>', $ExpectedRoomName)
+Set-Content -LiteralPath (Join-Path $destination 'issue-registration.md') -Value $registration -Encoding utf8NoBOM
+$readme = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fixture-README.md') -Raw
+$readme = $readme.Replace('<test-id>', $testId).Replace('<issue>', "$Issue")
+Set-Content -LiteralPath (Join-Path $destination 'README.md') -Value $readme -Encoding utf8NoBOM
+[pscustomobject]@{testId=$testId;issue=$Issue;directory=$destination;observer=$observerName} | ConvertTo-Json

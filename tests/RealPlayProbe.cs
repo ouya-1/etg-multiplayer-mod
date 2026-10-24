@@ -1739,6 +1739,13 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         else GameManager.Instance.PrimaryPlayer.WarpToPoint(entranceGoal, false, true);
         }
         }
+        if (Arg("-etgm-boss-presentation-fixture") == "true" && BossFixtureMode)
+        {
+            // Named fixture: native elevator(s), no normal-room combat, unchanged character attack.
+            yield return BossFixtureChecks();
+            if (BossFixtureProblem != null) throw new InvalidOperationException("BOSS-FIXTURE " + BossFixtureProblem);
+            yield break;
+        }
         if (BossPresentationGorgunRoomEntryMode)
         {
             // #84 real dedicated floor-2 boss room (tests-only): this entry owns its own native elevator

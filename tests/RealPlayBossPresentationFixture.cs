@@ -1,0 +1,1703 @@
+// Shared #84 native elevator boss fixture. Native character attack/damage are kept from the source.
+// This is a test-only transport/observation harness, not product behavior.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using Dungeonator;
+using UnityEngine;
+using FullSerializer;
+
+public sealed partial class RealPlayProbe
+{
+    [Serializable]
+    public sealed class BossPresentationFixtureIdentity
+    {
+        public string testId;
+        public int issue;
+        public string bossGuid;
+        public int targetFloor;
+        public string expectedRoom;
+        public float observationSeconds;
+    }
+    [Serializable]
+    public sealed class BossPresentationFixtureObservation
+    {
+        public string status = "INCOMPLETE(native-presentation-not-implemented)";
+        public string N1 = "unobserved";
+        public string N2 = "unobserved";
+        public string N3 = "unobserved";
+        public string N4 = "unobserved";
+        public string N5 = "unobserved";
+        public string notes = "bind native resources and begin/end evidence in the boss observer";
+    }
+    private static BossPresentationFixtureIdentity BossFixtureRegistrationIdentity;
+    private static Func<RealPlayProbe, RoomHandler, IEnumerator> BossFixtureObserver;
+    private static BossPresentationFixtureObservation BossFixturePresentationObservation;
+    private int BossFixtureTargetFloor
+    {
+        get
+        {
+            int value;
+            return int.TryParse(Arg("-etgm-boss-room-entry-target-floor"), out value)
+                && value >= 1 && value <= 5 ? value : 0;
+        }
+    }
+    private int BossFixtureIssue
+    {
+        get { int value; return int.TryParse(Arg("-etgm-boss-room-entry-issue"), out value) ? value : 0; }
+    }
+    private static void RegisterBossPresentationFixture(BossPresentationFixtureIdentity identity,
+        Func<RealPlayProbe, RoomHandler, IEnumerator> observer,
+        BossPresentationFixtureObservation observation)
+    {
+        if (identity == null || observer == null || observation == null)
+            throw new ArgumentNullException("named fixture registration");
+        if (string.IsNullOrEmpty(identity.testId)
+            || !System.Text.RegularExpressions.Regex.IsMatch(identity.testId,
+                "^boss-presentation-[a-z][a-z0-9]*(?:-[a-z0-9]+)*-room$")
+            || identity.testId.Contains("template") || identity.issue <= 0
+            || identity.bossGuid == null || identity.bossGuid.Length != 32
+            || identity.targetFloor < 1 || identity.targetFloor > 5
+            || string.IsNullOrEmpty(identity.expectedRoom))
+            throw new InvalidOperationException("Invalid named Boss fixture identity");
+        BossFixtureRegistrationIdentity = identity;
+        BossFixtureObserver = observer;
+        BossFixturePresentationObservation = observation;
+    }
+    private void BossFixtureRequireRegistration()
+    {
+        MethodInfo registration = typeof(RealPlayProbe).GetMethod("RegisterBossFixtureObserver", BindingFlags.Static | BindingFlags.NonPublic);
+        if (registration != null) registration.Invoke(null, null);
+        if (BossFixtureRegistrationIdentity == null || BossFixtureObserver == null || BossFixturePresentationObservation == null)
+            throw new InvalidOperationException("Unregistered Boss presentation fixture: " + BossFixtureInstance);
+        if (BossFixtureRegistrationIdentity.testId != BossFixtureInstance
+            || BossFixtureRegistrationIdentity.issue != BossFixtureIssue
+            || BossFixtureRegistrationIdentity.targetFloor != BossFixtureTargetFloor
+            || BossFixtureRegistrationIdentity.bossGuid != BossFixtureBossGuid
+            || BossFixtureRegistrationIdentity.expectedRoom != BossFixtureRoomName)
+            throw new InvalidOperationException("Named fixture identity does not match Issue/config arguments");
+    }
+
+    private string BossFixtureInstance { get { return Arg("-etgm-boss-room-entry") ?? ""; } }
+    private string BossFixtureCase { get { return BossFixtureInstance; } }
+    private string BossFixtureBossGuid { get { return Arg("-etgm-boss-room-entry-boss-guid") ?? ""; } }
+    private string BossFixtureRoomName { get { return Arg("-etgm-boss-room-entry-room-name") ?? ""; } }
+    private const float BossFixtureKillFraction = 0.05f;
+    private const float BossFixtureGatherBudget = 180f;
+    private const float BossFixtureIntroBudget = 150f;
+    private const float BossFixtureKillBudget = 180f;
+    private const float BossFixtureOverallBudget = 600f;
+    private const float BossFixturePostKillHold = 4f;
+    private const int BossFixtureShotHz = 10;
+    private bool BossPresentationFixtureObservationMode;
+    private float BossFixtureObserveUntil;
+    private bool BossFixtureMode
+    {
+        get { return Arg("-etgm-boss-presentation-fixture") == "true"
+            && System.Text.RegularExpressions.Regex.IsMatch(BossFixtureInstance,
+                "^boss-presentation-[a-z][a-z0-9]*(?:-[a-z0-9]+)*-room$"); }
+    }
+    private string BossFixtureStage = "start";
+    private string BossFixtureProblem;
+    private bool BossFixtureEvidenceWritten;
+    private float BossFixtureStarted;
+    private string BossFixtureTransport = "none";
+    private string BossFixtureDepartPath = "none";
+    private int BossFixtureElevatorScanned;
+    private int BossFixtureFloorBefore = -1;
+    private int BossFixtureFloorAfter = -1;
+    private float BossFixtureFloor1ReadySeconds = -1f;
+    private float BossFixtureFloor2ReadySeconds = -1f;
+    private int BossFixtureSlot;
+    private RoomHandler BossFixtureRoom;
+    private string BossFixtureRoomNameState = "-";
+    private string BossFixtureRoomGuid = "-";
+    private string BossFixtureRoomFingerprint = "-";
+    private int BossFixtureBossPlacedCount = -1;
+    private int BossFixtureRoomBossActors;
+    private int BossFixtureBossGuidMatches;
+    private string BossFixtureBossGuidSeen = "-";
+    private string BossFixtureDungeonShaState = "-";
+    private string BossFixtureGatherFailure = "-";
+    private BossRoomGatherResult BossFixtureGather = new BossRoomGatherResult();
+    private int BossFixtureBoardings;
+    private int BossFixtureIntroStartFrame = -1;
+    private int BossFixtureIntroEndFrame = -1;
+    private bool BossFixtureIntroSeen;
+    private bool BossFixtureCardSeen;
+    private bool BossFixtureBarSeen;
+    private float BossFixtureIntroSeconds = -1f;
+    private int BossFixtureClientIntroFrames;
+    private readonly List<int> BossFixtureClientIntroSprites = new List<int>();
+    private readonly List<int> BossFixtureClientPhases = new List<int>();
+    private int BossFixtureX70Flags;
+    private bool BossFixtureHealthZero;
+    private string BossFixtureHealthZeroSource = "-";
+    private int BossFixtureHealthZeroFrame = -1;
+    private bool BossFixtureDeathChain;
+    private bool BossFixtureKillCam;
+    private bool BossFixtureRoomClearedState;
+    private string BossFixtureGunName = "-";
+    private int BossFixtureGunId = -1;
+    private int BossFixtureGunShots;
+    private int BossFixtureDodges;
+    private float BossFixtureFightSeconds = -1f;
+    private bool BossFixtureWaitOk;
+    private string BossFixtureWaitLabel = "-";
+    private readonly List<Dictionary<string, object>> BossFixtureCameraRows = new List<Dictionary<string, object>>();
+
+    private string BossFixtureCameraView
+    {
+        get { return Arg("-etgm-camera-view") ?? "room"; }
+    }
+
+    private int BossFixtureReadSlot()
+    {
+        try { return (int)Field<byte>("mySlot"); }
+        catch (Exception) { return 0; }
+    }
+
+    private int BossFixtureFloorCounter()
+    {
+        try { return Field<int>(role == "A" ? "hostFloorCounter" : "myFloor"); }
+        catch (Exception) { return -1; }
+    }
+
+    private int BossFixtureCurrentFloor()
+    {
+        try
+        {
+            Dungeon dungeon = GameManager.Instance == null ? null : GameManager.Instance.Dungeon;
+            if (dungeon == null || dungeon.tileIndices == null) return 0;
+            GlobalDungeonData.ValidTilesets tileset = dungeon.tileIndices.tilesetId;
+            if (tileset == GlobalDungeonData.ValidTilesets.CASTLEGEON) return 1;
+            if (tileset == GlobalDungeonData.ValidTilesets.GUNGEON) return 2;
+            if (tileset == GlobalDungeonData.ValidTilesets.MINEGEON) return 3;
+            if (tileset == GlobalDungeonData.ValidTilesets.CATACOMBGEON) return 4;
+        }
+        catch (Exception) { }
+        return 0;
+    }
+
+    // Same compound readiness the main run uses for "native floor N": session started, floor counter,
+    // not loading/foyer, local player settled, native descriptor ready and the generation-authority floor
+    // applied. Reading a level object before this point is exactly the pilot's fixture read-timing defect.
+    private bool BossFixtureFloorReady(int expected)
+    {
+        try
+        {
+            GameManager gm = GameManager.Instance;
+            if (gm == null) return false;
+            return Field<bool>("sessionStarted")
+                && Field<int>(role == "A" ? "hostFloorCounter" : "myFloor") == expected
+                && !gm.IsFoyer && !gm.IsLoadingLevel && gm.PrimaryPlayer != null
+                && gm.Dungeon != null && gm.Dungeon.data != null
+                && gm.PrimaryPlayer.CurrentRoom != null && !gm.PrimaryPlayer.IsInputOverridden
+                && !gm.PrimaryPlayer.IsFalling
+                && Convert.ToBoolean(Call("NativeFloorReady", Field<object>("currentFloorDescriptor")))
+                && (role == "A" ? Field<int>("hostGenAuthorityFloor") == expected
+                    : Field<int>("lastFollowedFloor") == expected);
+        }
+        catch (Exception) { return false; }
+    }
+
+    private RoomHandler BossFixtureFindFloorBossRoom()
+    {
+        try
+        {
+            Dungeon dungeon = GameManager.Instance == null ? null : GameManager.Instance.Dungeon;
+            if (dungeon == null || dungeon.data == null || dungeon.data.rooms == null) return null;
+            for (int i = 0; i < dungeon.data.rooms.Count; i++)
+            {
+                RoomHandler room = dungeon.data.rooms[i];
+                if (room == null || room.area == null) continue;
+                if (room.area.PrototypeRoomCategory != PrototypeDungeonRoom.RoomCategory.BOSS) continue;
+                if (room.area.PrototypeRoomBossSubcategory != PrototypeDungeonRoom.RoomBossSubCategory.FLOOR_BOSS) continue;
+                return room;
+            }
+        }
+        catch (Exception) { }
+        return null;
+    }
+
+    private static string BossFixtureName(RoomHandler room)
+    {
+        if (room == null) return null;
+        try { return room.GetRoomName(); }
+        catch (Exception) { return null; }
+    }
+
+    private int BossFixturePlacedBossCount(RoomHandler room)
+    {
+        int count = 0;
+        try
+        {
+            if (room == null || room.area == null) return -1;
+            RuntimePrototypeRoomData runtime = room.area.runtimePrototypeData;
+            if (runtime != null)
+            {
+                count += BossFixtureCountPlaced(runtime.placedObjects);
+                if (runtime.additionalObjectLayers != null)
+                {
+                    for (int i = 0; i < runtime.additionalObjectLayers.Count; i++)
+                    {
+                        PrototypeRoomObjectLayer layer = runtime.additionalObjectLayers[i];
+                        if (layer != null) count += BossFixtureCountPlaced(layer.placedObjects);
+                    }
+                }
+            }
+            PrototypeDungeonRoom proto = room.area.prototypeRoom;
+            if (count == 0 && proto != null)
+                count += RealPlayBossRoomEntry.PlacedGuidCount(proto, BossFixtureBossGuid);
+        }
+        catch (Exception) { }
+        return count;
+    }
+
+    private int BossFixtureCountPlaced(List<PrototypePlacedObjectData> placed)
+    {
+        if (placed == null) return 0;
+        int count = 0;
+        for (int i = 0; i < placed.Count; i++)
+        {
+            PrototypePlacedObjectData entry = placed[i];
+            if (entry == null || string.IsNullOrEmpty(entry.enemyBehaviourGuid)) continue;
+            if (string.Equals(entry.enemyBehaviourGuid, BossFixtureBossGuid, StringComparison.OrdinalIgnoreCase))
+                count++;
+        }
+        return count;
+    }
+
+    private string BossFixtureDungeonSha()
+    {
+        try
+        {
+            uint value = Convert.ToUInt32(Call("LocalLayoutHash"));
+            return value.ToString("X8");
+        }
+        catch (Exception) { return "-"; }
+    }
+
+    private string BossFixtureForbiddenTransport()
+    {
+        string progression = Arg("-etgm-floor-progression");
+        string startFloor = Arg("-etgm-progression-start-floor");
+        int parsed;
+        bool jumped = startFloor != null && int.TryParse(startFloor, out parsed) && parsed > 1;
+        if (string.Equals(progression, "true", StringComparison.OrdinalIgnoreCase) || jumped)
+            return "INVALID(fixture:transport-not-native:floor-progression-or-start-floor)";
+        return "none";
+    }
+
+    private void BossFixtureLogBoth(string line)
+    {
+        Log("BOSS-FIXTURE " + line);
+        Logger.LogInfo("BOSS-FIXTURE " + line);
+    }
+
+    private void BossFixtureFail(string status, string detail)
+    {
+        BossFixtureProblem = status;
+        BossFixtureStage = "failed";
+        BossFixtureLogBoth("FAIL " + status + " detail=" + (detail ?? "-"));
+        BossFixtureEvidence();
+    }
+
+    private IEnumerator BossFixtureWait(string label, Func<bool> predicate, float seconds)
+    {
+        BossFixtureWaitLabel = label;
+        BossFixtureWaitOk = false;
+        BossFixtureLogBoth("WAIT " + label + " budget=" + seconds.ToString("0", CultureInfo.InvariantCulture));
+        float started = Time.realtimeSinceStartup;
+        float until = started + seconds;
+        float nextLog = started + 10f;
+        while (true)
+        {
+            bool ok = false;
+            try { ok = predicate(); }
+            catch (Exception) { ok = false; }
+            if (ok)
+            {
+                BossFixtureWaitOk = true;
+                BossFixtureLogBoth("READY " + label + " seconds="
+                    + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture));
+                yield break;
+            }
+            if (Time.realtimeSinceStartup >= until)
+            {
+                BossFixtureLogBoth("TIMEOUT " + label + " seconds="
+                    + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture));
+                yield break;
+            }
+            if (Time.realtimeSinceStartup >= nextLog)
+            {
+                nextLog += 10f;
+                BossFixtureLogBoth("wait " + label + " elapsed="
+                    + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture)
+                    + " floorCounter=" + BossFixtureFloorCounter()
+                    + " currentFloor=" + BossFixtureCurrentFloor());
+            }
+            yield return null;
+        }
+    }
+
+    private ElevatorDepartureController BossFixtureFindElevator(out int scanned)
+    {
+        scanned = 0;
+        GameManager gm = GameManager.Instance;
+        if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return null;
+        ElevatorDepartureController[] found = Resources.FindObjectsOfTypeAll<ElevatorDepartureController>();
+        if (found == null) return null;
+        ElevatorDepartureController best = null;
+        for (int i = 0; i < found.Length; i++)
+        {
+            ElevatorDepartureController elevator = found[i];
+            if (elevator == null || elevator.spawnTransform == null) continue;
+            if (!elevator.gameObject.scene.IsValid()) continue;
+            scanned++;
+            IntVector2 cell = new IntVector2(Mathf.FloorToInt(elevator.spawnTransform.position.x),
+                Mathf.FloorToInt(elevator.spawnTransform.position.y));
+            if (!gm.Dungeon.data.CheckInBoundsAndValid(cell.x, cell.y)) continue;
+            RoomHandler home = gm.Dungeon.data.GetAbsoluteRoomFromPosition(cell);
+            if (home == null || home.IsSecretRoom) continue;
+            if (best == null || (!best.gameObject.activeInHierarchy && elevator.gameObject.activeInHierarchy))
+                best = elevator;
+        }
+        return best;
+    }
+
+    private string BossFixtureElevatorState(ElevatorDepartureController elevator)
+    {
+        try
+        {
+            FieldInfo field = typeof(ElevatorDepartureController).GetField("m_isArrived",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (field == null) return "unknown";
+            object value = field.GetValue(elevator);
+            return value == null ? "null" : value.ToString();
+        }
+        catch (Exception) { return "unknown"; }
+    }
+
+    private object BossFixtureMemberValue(object target, string name)
+    {
+        if (target == null) return null;
+        Type type = target.GetType();
+        FieldInfo field = type.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        if (field != null) return field.GetValue(target);
+        PropertyInfo property = type.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        return property != null && property.CanRead ? property.GetValue(target, null) : null;
+    }
+
+    private IEnumerator BossFixtureDescend()
+    {
+        BossFixtureStage = "descend";
+        GameManager gm = GameManager.Instance;
+        PlayerController player = gm == null ? null : gm.PrimaryPlayer;
+        if (player == null)
+        {
+            BossFixtureFail("INVALID(fixture:elevator-unavailable)", "no-player");
+            yield break;
+        }
+        ElevatorDepartureController elevator = null;
+        int scanned = 0;
+        float findUntil = Time.realtimeSinceStartup + 30f;
+        while (elevator == null && Time.realtimeSinceStartup < findUntil)
+        {
+            elevator = BossFixtureFindElevator(out scanned);
+            if (elevator == null) yield return null;
+        }
+        BossFixtureElevatorScanned = scanned;
+        if (elevator == null || elevator.spawnTransform == null)
+        {
+            BossFixtureLogBoth("transport=descend:warp-elevator result=no-elevator scanned=" + scanned);
+            BossFixtureFail("INVALID(fixture:elevator-unavailable)", "no-elevator scanned=" + scanned);
+            yield break;
+        }
+        BossFixtureFloorBefore = BossFixtureFloorCounter();
+        Vector2 platform = (Vector2)elevator.spawnTransform.position;
+        Vector2 offset = new Vector2((BossFixtureSlot % 2) * 0.8f - 0.4f,
+            (BossFixtureSlot / 2) * 0.6f - 0.3f);
+        player.ClearInputOverride("etgm-gorgun-room");
+        player.WarpToPoint(platform + offset, false, true);
+        player.specRigidbody.Velocity = Vector2.zero;
+        BossFixtureLogBoth("elevator found scanned=" + scanned + " platform=" + platform
+            + " state=" + BossFixtureElevatorState(elevator)
+            + " floorBefore=" + BossFixtureFloorBefore);
+        float arrivalUntil = Time.realtimeSinceStartup + 15f;
+        while (Time.realtimeSinceStartup < arrivalUntil
+            && BossFixtureElevatorState(elevator) != "Ready"
+            && BossFixtureFloorCounter() <= BossFixtureFloorBefore)
+            yield return null;
+        BossFixtureDepartPath = "platform-trigger";
+        int attempts = 0;
+        float departUntil = Time.realtimeSinceStartup + 45f;
+        float retryAt = Time.realtimeSinceStartup + 6f;
+        while (Time.realtimeSinceStartup < departUntil
+            && BossFixtureFloorCounter() <= BossFixtureFloorBefore)
+        {
+            if (Time.realtimeSinceStartup >= retryAt && attempts < 4)
+            {
+                attempts++;
+                Vector2 away = platform + new Vector2(attempts % 2 == 0 ? 6.5f : -6.5f, 0f);
+                BossFixtureLogBoth("platform-trigger retry=" + attempts
+                    + " state=" + BossFixtureElevatorState(elevator));
+                player.WarpToPoint(away, false, true);
+                yield return null;
+                yield return null;
+                player.WarpToPoint(platform + offset, false, true);
+                retryAt = Time.realtimeSinceStartup + 6f;
+            }
+            yield return null;
+        }
+        if (BossFixtureFloorCounter() <= BossFixtureFloorBefore && role == "A")
+        {
+            // The native elevator's own public departure method: still the game elevator and its own
+            // DelayedLoadNextLevel, never a tests-only LoadLevel/LoadCustomFlowForDebug call.
+            BossFixtureDepartPath = "native-DoDeparture-fallback";
+            BossFixtureLogBoth("platform-trigger did not advance; calling the elevator's own DoDeparture()");
+            elevator.DoDeparture();
+        }
+        float counterUntil = Time.realtimeSinceStartup + 60f;
+        while (Time.realtimeSinceStartup < counterUntil
+            && BossFixtureFloorCounter() <= BossFixtureFloorBefore)
+            yield return null;
+        BossFixtureFloorAfter = BossFixtureFloorCounter();
+        if (BossFixtureFloorAfter <= BossFixtureFloorBefore)
+        {
+            BossFixtureFail("INVALID(fixture:elevator-unavailable)",
+                "counter-not-advanced before=" + BossFixtureFloorBefore
+                + " after=" + BossFixtureFloorAfter
+                + " departPath=" + BossFixtureDepartPath);
+            yield break;
+        }
+        BossFixtureTransport = "descend:warp-elevator";
+        BossFixtureLogBoth("transport=descend:warp-elevator before=" + BossFixtureFloorBefore
+            + " after=" + BossFixtureFloorAfter
+            + " departPath=" + BossFixtureDepartPath
+            + " elevatorScanned=" + scanned);
+    }
+
+    private bool BossFixtureIntroRunning()
+    {
+        try
+        {
+            if (role == "A") return GameManager.IsBossIntro;
+            return Field<bool>("clientBossIntro");
+        }
+        catch (Exception) { return false; }
+    }
+
+    private bool BossFixtureCardVisible()
+    {
+        try
+        {
+            GameUIRoot root = GameUIRoot.Instance;
+            if (root == null || root.bossController == null) return false;
+            BossCardUIController card = (BossCardUIController)typeof(GameUIBossHealthController)
+                .GetField("m_extantBosscard", Hidden).GetValue(root.bossController);
+            return card != null && card.bossSprite != null && card.bossSprite.IsVisible
+                && card.bossSprite.Texture != null;
+        }
+        catch (Exception) { return false; }
+    }
+
+    private bool BossFixtureBarVisible()
+    {
+        try { return GameUIRoot.Instance != null && GameUIRoot.Instance.BossHealthBarVisible; }
+        catch (Exception) { return false; }
+    }
+
+    private void BossFixtureObserveClientIntro()
+    {
+        if (BossFixtureObserver == null) return;
+        // Observe actual intro only when a Boss-specific observer supplies real sampling.
+        try
+        {
+            if (Field<bool>("clientBossIntro")) BossFixtureClientIntroFrames++;
+            tk2dSpriteAnimator[] animators = UnityEngine.Object.FindObjectsOfType<tk2dSpriteAnimator>();
+            for (int i = 0; i < animators.Length; i++)
+            {
+                tk2dSpriteAnimator animator = animators[i];
+                if (animator == null || animator.Sprite == null) continue;
+                tk2dSpriteAnimationClip clip = animator.CurrentClip;
+                if (clip == null || string.IsNullOrEmpty(clip.name)) continue;
+                if (clip.name.IndexOf("intro", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                int id = animator.Sprite.spriteId;
+                if (!BossFixtureClientIntroSprites.Contains(id))
+                    BossFixtureClientIntroSprites.Add(id);
+            }
+            IDictionary frames = Field<IDictionary>("bossFrames");
+            if (frames != null)
+            {
+                IDictionaryEnumerator enumerator = frames.GetEnumerator();
+                while (enumerator.MoveNext())
+                {
+                    object frame = enumerator.Value;
+                    object flags = BossFixtureMemberValue(frame, "flags");
+                    int value = flags == null ? 0 : Convert.ToInt32(flags, CultureInfo.InvariantCulture);
+                    BossFixtureX70Flags |= value;
+                    int phase = value & 0x1F;
+                    if (!BossFixtureClientPhases.Contains(phase))
+                        BossFixtureClientPhases.Add(phase);
+                }
+            }
+        }
+        catch (Exception) { }
+    }
+
+    private IEnumerator BossFixtureIntroCardBar()
+    {
+        BossFixtureStage = "intro";
+        BossFixtureSamplePhase("intro-start");
+        float started = Time.realtimeSinceStartup;
+        float until = started + BossFixtureIntroBudget;
+        while (Time.realtimeSinceStartup < until)
+        {
+            bool intro = BossFixtureIntroRunning();
+            if (intro)
+            {
+                BossFixtureIntroSeen = true;
+                if (BossFixtureIntroStartFrame < 0)
+                    BossFixtureIntroStartFrame = Time.frameCount;
+            }
+            else if (BossFixtureIntroSeen && BossFixtureIntroEndFrame < 0)
+            {
+                BossFixtureIntroEndFrame = Time.frameCount;
+                BossFixtureIntroSeconds = Time.realtimeSinceStartup - started;
+            }
+                if (!BossFixtureCardSeen && BossFixtureCardVisible())
+                BossFixtureCardSeen = true;
+            if (!BossFixtureBarSeen && BossFixtureBarVisible())
+                BossFixtureBarSeen = true;
+            if (BossFixtureIntroSeen && BossFixtureIntroEndFrame >= 0
+                && BossFixtureCardSeen && BossFixtureBarSeen)
+                break;
+            if (!BossFixtureIntroSeen
+                && Time.realtimeSinceStartup - started > 60f)
+                break;
+            yield return null;
+        }
+        float extraUntil = Time.realtimeSinceStartup + 25f;
+        while (Time.realtimeSinceStartup < extraUntil
+            && (!BossFixtureCardSeen || !BossFixtureBarSeen))
+        {
+                if (!BossFixtureCardSeen && BossFixtureCardVisible())
+                BossFixtureCardSeen = true;
+            if (!BossFixtureBarSeen && BossFixtureBarVisible())
+                BossFixtureBarSeen = true;
+            yield return null;
+        }
+        BossFixtureSamplePhase("intro-end");
+        BossFixtureLogBoth("intro seen=" + (BossFixtureIntroSeen ? 1 : 0)
+            + " start=" + BossFixtureIntroStartFrame
+            + " end=" + BossFixtureIntroEndFrame
+            + " card=" + (BossFixtureCardSeen ? 1 : 0)
+            + " bar=" + (BossFixtureBarSeen ? 1 : 0)
+            + " clientFrames=" + BossFixtureClientIntroFrames
+            + " clientSprites=" + BossFixtureClientIntroSprites.Count
+            + " clientPhases=" + BossFixtureClientPhases.Count);
+    }
+
+    private AIActor BossFixtureFindBoss(RoomHandler room)
+    {
+        if (room == null) return null;
+        try
+        {
+            List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+            if (enemies == null) return null;
+            for (int i = 0; i < enemies.Count; i++)
+            {
+                AIActor enemy = enemies[i];
+                if (enemy == null || enemy.healthHaver == null) continue;
+                if (string.Equals(enemy.EnemyGuid, BossFixtureBossGuid, StringComparison.Ordinal))
+                    return enemy;
+            }
+        }
+        catch (Exception) { }
+        return null;
+    }
+
+    private Vector2 BossFixtureAimPoint(AIActor boss, RoomHandler room)
+    {
+        Vector2 center = room == null ? Vector2.zero : room.area.UnitCenter;
+        if (boss == null) return center;
+        try
+        {
+            // Product ghosts can carry a far host-space transform while the actual configured Boss is in the
+            // generated room. Only trust the actor/sprite position when it lies inside this room;
+            // otherwise aim at the room centre so the client never shoots at an off-room corner.
+            if (boss.sprite != null)
+            {
+                Vector2 sprite = boss.sprite.WorldCenter;
+                if (room != null && room.area.Contains(sprite.ToIntVector2(VectorConversions.Floor))) return sprite;
+            }
+            Vector2 point = boss.CenterPosition;
+            if (room != null && room.area.Contains(point.ToIntVector2(VectorConversions.Floor))) return point;
+        }
+        catch (Exception) { }
+        return center;
+    }
+
+    private AIActor BossFixtureFindNearestBoss(RoomHandler room, Vector2 from)
+    {
+        if (room == null) return null;
+        AIActor best = null;
+        float bestDistance = float.MaxValue;
+        try
+        {
+            List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+            if (enemies == null) return null;
+            for (int i = 0; i < enemies.Count; i++)
+            {
+                AIActor enemy = enemies[i];
+                if (enemy == null || enemy.healthHaver == null) continue;
+                if (!string.Equals(enemy.EnemyGuid, BossFixtureBossGuid, StringComparison.Ordinal)) continue;
+                float distance = Vector2.Distance(enemy.CenterPosition, from);
+                if (distance < bestDistance) { bestDistance = distance; best = enemy; }
+            }
+        }
+        catch (Exception) { }
+        return best;
+    }
+
+    private int BossFixtureCountActiveBosses(RoomHandler room, out int matches)
+    {
+        matches = 0;
+        int actors = 0;
+        try
+        {
+            List<AIActor> enemies = room == null ? null : room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+            if (enemies == null) return 0;
+            for (int i = 0; i < enemies.Count; i++)
+            {
+                AIActor enemy = enemies[i];
+                if (enemy == null || enemy.healthHaver == null) continue;
+                actors++;
+                if (string.Equals(enemy.EnemyGuid, BossFixtureBossGuid, StringComparison.Ordinal))
+                {
+                    matches++;
+                    if (string.Equals(BossFixtureBossGuidSeen, "-", StringComparison.Ordinal))
+                        BossFixtureBossGuidSeen = enemy.EnemyGuid;
+                }
+            }
+        }
+        catch (Exception) { }
+        return actors;
+    }
+
+    private bool BossFixtureRoomCleared(RoomHandler room)
+    {
+        if (room == null) return false;
+        try
+        {
+            List<AIActor> left = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+            if (left == null) return true;
+            for (int i = 0; i < left.Count; i++)
+            {
+                AIActor enemy = left[i];
+                if (enemy != null && enemy.healthHaver != null && enemy.healthHaver.IsAlive) return false;
+            }
+            return true;
+        }
+        catch (Exception) { return false; }
+    }
+
+    // Same native test gun as the five-floor real-play fixture: Mask_Gun 338 (A/S-tier, infinite
+    // ammo, non-charged projectile prefab). Equipped through the ordinary inventory API; every shot
+    // and every point of boss damage still comes from the gun's own projectile collision.
+    private Gun BossFixtureEquipFiveFloorGun(PlayerController player)
+    {
+        if (player == null || player.inventory == null || PickupObjectDatabase.Instance == null) return null;
+        Gun prefab = null;
+        int matches = 0;
+        foreach (PickupObject item in PickupObjectDatabase.Instance.Objects)
+        {
+            Gun candidate = item as Gun;
+            if (candidate == null) continue;
+            if (candidate.PickupObjectId != 338 || candidate.name != "Mask_Gun") continue;
+            prefab = candidate;
+            matches++;
+        }
+        if (matches != 1 || prefab == null)
+        {
+            BossFixtureLogBoth("five-floor gun missing matches=" + matches);
+            return null;
+        }
+        Gun acquired = player.inventory.AddGunToInventory(prefab, true);
+        BossFixtureLogBoth("five-floor gun equip id=" + prefab.PickupObjectId
+            + " name=" + prefab.name + " acquired=" + (acquired != null ? 1 : 0)
+            + " current=" + (player.CurrentGun == null ? -1 : player.CurrentGun.PickupObjectId));
+        return acquired;
+    }
+
+    private AIActor BossFixtureFindReplicaBoss()
+    {
+        try
+        {
+            System.Collections.IDictionary states = Field<System.Collections.IDictionary>("enemyStates");
+            if (states == null) return null;
+            AIActor best = null;
+            foreach (System.Collections.DictionaryEntry entry in states)
+            {
+                object state = entry.Value;
+                if (state == null) continue;
+                System.Reflection.FieldInfo actorField = state.GetType().GetField("actor",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+                AIActor actor = actorField == null ? null : actorField.GetValue(state) as AIActor;
+                if (actor == null || actor.healthHaver == null) continue;
+                if (!string.Equals(actor.EnemyGuid, BossFixtureBossGuid, StringComparison.Ordinal)) continue;
+                if (best == null || (actor.healthHaver.IsAlive && !best.healthHaver.IsAlive)) best = actor;
+            }
+            return best;
+        }
+        catch (Exception) { return null; }
+    }
+
+    private string BossFixtureReplicaBosses()
+    {
+        string text = "";
+        try
+        {
+            System.Collections.IDictionary states = Field<System.Collections.IDictionary>("enemyStates");
+            if (states == null) return "none";
+            foreach (System.Collections.DictionaryEntry entry in states)
+            {
+                object state = entry.Value;
+                if (state == null) continue;
+                System.Reflection.FieldInfo actorField = state.GetType().GetField("actor",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+                AIActor actor = actorField == null ? null : actorField.GetValue(state) as AIActor;
+                if (actor == null || actor.healthHaver == null || !actor.healthHaver.IsBoss) continue;
+                if (text.Length > 0) text += ";";
+                text += "id=" + entry.Key + " guid=" + actor.EnemyGuid
+                    + " hp=" + actor.healthHaver.GetCurrentHealth().ToString("0.0", CultureInfo.InvariantCulture)
+                    + " max=" + actor.healthHaver.GetMaxHealth().ToString("0.0", CultureInfo.InvariantCulture)
+                    + " alive=" + (actor.healthHaver.IsAlive ? 1 : 0)
+                    + " pos=" + actor.CenterPosition.ToString();
+            }
+        }
+        catch (Exception error) { text = "error:" + error.Message; }
+        return text.Length == 0 ? "none" : text;
+    }
+
+    private int BossFixturePeerCount()
+    {
+        try
+        {
+            object peers = Field<object>("peers");
+            if (peers == null) return 0;
+            System.Collections.IEnumerable rows = peers as System.Collections.IEnumerable;
+            if (rows == null) return -1;
+            int count = 0;
+            foreach (object unused in rows) count++;
+            return count;
+        }
+        catch (Exception) { return -1; }
+    }
+
+    private IEnumerator BossFixtureKillBoss()
+    {
+        BossFixtureStage = "combat";
+        BossFixtureSamplePhase("combat");
+        AIActor boss = null;
+        float findUntil = Time.realtimeSinceStartup + 60f;
+        while (boss == null && Time.realtimeSinceStartup < findUntil)
+        {
+            boss = BossFixtureFindBoss(BossFixtureRoom);
+            if (boss == null) yield return null;
+        }
+        if (boss == null)
+        {
+            BossFixtureFail("INVALID(fixture:boss-not-found)",
+                "no AIActor with guid " + BossFixtureBossGuid + " in the generated boss room");
+            yield break;
+        }
+        BossFixtureBossGuidSeen = boss.EnemyGuid;
+        HealthHaver health = boss.healthHaver;
+        PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (player == null)
+        {
+            BossFixtureFail("INVALID(fixture:player-missing)",
+                "the authority player is required for a normal-combat kill");
+            yield break;
+        }
+        Gun gun = BossFixtureEquipFiveFloorGun(player);
+        yield return null;
+        gun = player.CurrentGun;
+        if (gun == null || gun.PickupObjectId != 338)
+        {
+            BossFixtureFail("INVALID(fixture:five-floor-gun-not-equipped)",
+                "the five-floor Mask_Gun 338 must be the current weapon");
+            yield break;
+        }
+        BossPresentationFixtureObservationMode = Environment.GetEnvironmentVariable("ETGM_BOSS_PRESENTATION_OBSERVE_ONLY") == "1";
+        BossFixtureObserveUntil = Time.realtimeSinceStartup + BossFixtureRegistrationIdentity.observationSeconds;
+        BossFixtureGunId = gun.PickupObjectId;
+        BossFixtureGunName = string.IsNullOrEmpty(gun.DisplayName) ? gun.name : gun.DisplayName;
+        // Health is exclusively the shared #314 fixture path: maximum 100, no refill, restored at
+        // teardown. No driver-local SetHealthMaximum/ForceSetCurrentHealth is allowed here.
+        try
+        {
+            BossFixtureLogBoth("combat fixture-health maximum="
+                + player.healthHaver.GetMaxHealth().ToString("0.0", CultureInfo.InvariantCulture)
+                + " entry=RequestFixtureHealth");
+        }
+        catch (Exception healthError)
+        {
+            BossFixtureLogBoth("combat fixture-health read failed: " + healthError.Message);
+        }
+        // The boss is not damageable during its intro/awakening; wait for the product to hand it to the
+        // combat state before pulling the trigger.
+        float vulnerableUntil = Time.realtimeSinceStartup + 45f;
+        while (Time.realtimeSinceStartup < vulnerableUntil)
+        {
+            if (!GameManager.IsBossIntro && health != null && health.IsVulnerable
+                && !player.IsInputOverridden && player.CurrentInputState == PlayerInputState.AllInput
+                && player.AcceptingNonMotionInput) break;
+            yield return null;
+        }
+        BossFixtureLogBoth("combat begin vulnerable="
+            + (health != null && health.IsVulnerable ? 1 : 0)
+            + " bossIntro=" + (GameManager.IsBossIntro ? 1 : 0));
+        // Normal character combat: force the player's own shoot input and aim at the boss. The native
+        // PlayerController/Gun path fires this gun's bullets; damage reaches the boss through projectile
+        // collision, exactly as a player-held trigger would. No ApplyDamage call is made by the fixture.
+        // Same Mask_Gun 338 and native trigger as the five-floor fixture, but the walk is a
+        // deliberate orbit around the room centre: stay off the arena edge, keep circling, and keep
+        // the trigger held so the character is attacking at every frame it is not input-overridden.
+        combatPlayer = player;
+        combatActive = true;
+        combatLastPosition = player.CenterPosition;
+        combatHolding = false;
+        Vector2 roomCenter = BossFixtureRoom.area.UnitCenter;
+        float orbitDirection = role == "A" ? 1f : -1f;
+        player.forceAimPoint = boss.CenterPosition;
+        player.ForceIdleFacePoint(boss.CenterPosition - player.CenterPosition, false);
+        player.CurrentGun.HandleAimRotation(boss.CenterPosition);
+        float killStarted = Time.realtimeSinceStartup;
+        bool aimLogged = false;
+        float nextCombatLog = killStarted;
+        while (health != null && health.IsAlive && (!BossPresentationFixtureObservationMode || Time.realtimeSinceStartup < BossFixtureObserveUntil))
+        {
+            if (Time.realtimeSinceStartup - killStarted > BossFixtureKillBudget)
+            {
+                CombatTrigger(false);
+                player.usingForcedInput = false;
+                player.forcedInput = Vector2.zero;
+                combatActive = false;
+                BossFixtureFail("UNOBSERVED(stage-timeout:kill)",
+                    "health did not reach zero within the stage budget of normal gun fire");
+                yield break;
+            }
+            AIActor current = BossFixtureFindNearestBoss(BossFixtureRoom, player.CenterPosition);
+            if (current == null) break;
+            boss = current;
+            health = current.healthHaver;
+            Gun activeGun = player.CurrentGun;
+            Vector2 aim = BossFixtureAimPoint(current, BossFixtureRoom);
+            player.forceAimPoint = aim;
+            player.ForceIdleFacePoint(aim - player.CenterPosition, false);
+            if (activeGun != null) activeGun.HandleAimRotation(aim);
+            // Hold the native trigger: the gun's own cooldown controls the rate, exactly as a held
+            // five-floor trigger. No pulse gap and no direct Gun.Attack call.
+            if (activeGun != null && !player.IsInputOverridden && !BossPresentationFixtureObservationMode)
+            {
+                if (!combatHolding)
+                {
+                    CombatTrigger(true);
+                    BossFixtureGunShots++;
+                }
+            }
+            // Circle the room centre, never the arena edge. Direct forced input is used because the
+            // boss room is open; native collision still handles walls and props.
+            if (!player.IsInputOverridden)
+            {
+                Vector2 here = player.CenterPosition;
+                Vector2 offset = here - roomCenter;
+                float radius = offset.magnitude;
+                Vector2 move;
+                if (radius > 9f)
+                {
+                    move = roomCenter - here;
+                }
+                else
+                {
+                    float angle = Mathf.Atan2(offset.y, offset.x);
+                    if (radius < 1f) angle = orbitDirection > 0f ? 0f : Mathf.PI;
+                    float step = Mathf.Min(1.4f, 35f * Time.deltaTime);
+                    Vector2 orbit = roomCenter + new Vector2(Mathf.Cos(angle + orbitDirection * step),
+                        Mathf.Sin(angle + orbitDirection * step)) * 5f;
+                    move = orbit - here;
+                }
+                player.usingForcedInput = true;
+                player.forcedInput = move.sqrMagnitude > .0001f ? move.normalized : Vector2.zero;
+            }
+            if (!aimLogged || Time.realtimeSinceStartup >= nextCombatLog)
+            {
+                aimLogged = true;
+                nextCombatLog = Time.realtimeSinceStartup + 2f;
+                float hp = -1f;
+                if (health != null) { try { hp = health.GetCurrentHealth(); } catch (Exception) { } }
+                float dist = Vector2.Distance(player.CenterPosition, current.CenterPosition);
+                string playerRoom = player.CurrentRoom == null ? "null" : player.CurrentRoom.area.basePosition.ToString();
+                string bossRoom = current.ParentRoom == null ? "null" : current.ParentRoom.area.basePosition.ToString();
+                BossFixtureLogBoth("gun combat gun=" + BossFixtureGunName
+                    + " hp=" + hp.ToString("0.0", CultureInfo.InvariantCulture)
+                    + " distance=" + dist.ToString("0.0", CultureInfo.InvariantCulture)
+                    + " ammo=" + gun.CurrentAmmo
+                    + " input=" + player.CurrentInputState
+                    + " playerRoom=" + playerRoom + " bossRoom=" + bossRoom
+                    + " seconds=" + (Time.realtimeSinceStartup - killStarted).ToString("0.0", CultureInfo.InvariantCulture));
+            }
+            if (health != null && health.GetCurrentHealth() <= 0f && BossFixtureHealthZeroFrame < 0)
+                BossFixtureHealthZeroFrame = Time.frameCount;
+            BossShotsTick(BossFixtureRoom,
+                BossFixtureKillBudget + 30f, BossFixtureShotHz);
+            yield return null;
+        }
+        CombatTrigger(false);
+        player.usingForcedInput = false;
+        player.forcedInput = Vector2.zero;
+        player.forceAimPoint = null;
+        combatActive = false;
+        BossFixtureHealthZero = health == null || !health.IsAlive || health.GetCurrentHealth() <= 0f;
+        if (BossFixtureHealthZero) BossFixtureHealthZeroSource = "health";
+        if (BossFixtureHealthZeroFrame < 0 && BossFixtureHealthZero)
+            BossFixtureHealthZeroFrame = Time.frameCount;
+        BossFixtureFightSeconds = Time.realtimeSinceStartup - killStarted;
+        if (BossPresentationFixtureObservationMode)
+        {
+            BossFixtureProblem = "UNOBSERVED(observation-complete:combat-still-active)";
+            BossFixtureLogBoth("observation complete seconds=" + BossFixtureFightSeconds.ToString("0.0", CultureInfo.InvariantCulture));
+            yield break;
+        }
+        BossFixtureLogBoth("boss health zero frame=" + BossFixtureHealthZeroFrame
+            + " gun=" + BossFixtureGunName
+            + " gunId=" + BossFixtureGunId
+            + " gunShots=" + BossFixtureGunShots
+            + " dodges=" + BossFixtureDodges
+            + " fightSeconds=" + BossFixtureFightSeconds.ToString("0.0", CultureInfo.InvariantCulture));
+        BossFixtureSamplePhase("death");
+        float after = Time.realtimeSinceStartup;
+        while (Time.realtimeSinceStartup - after < 8f)
+        {
+            AIActor current = BossFixtureFindBoss(BossFixtureRoom);
+            if (current == null || (current.healthHaver != null && !current.healthHaver.IsAlive))
+                BossFixtureDeathChain = true;
+            try
+            {
+                CameraController camera = GameManager.Instance == null ? null : GameManager.Instance.MainCameraController;
+                if (camera != null && camera.ManualControl) BossFixtureKillCam = true;
+            }
+            catch (Exception) { }
+            if (BossFixtureDeathChain
+                && BossFixtureRoomCleared(BossFixtureRoom))
+                break;
+            yield return null;
+        }
+        float clearUntil = Time.realtimeSinceStartup + 20f;
+        while (Time.realtimeSinceStartup < clearUntil)
+        {
+            if (BossFixtureRoomCleared(BossFixtureRoom))
+            {
+                BossFixtureRoomClearedState = true;
+                break;
+            }
+            yield return null;
+        }
+        // Do not quit in the authority's kill frame: the product's enemy-remove and boss-death
+        // stream still has to be broadcast and consumed by the client. The hold changes no gameplay
+        // (the room is already clear), it only keeps the authority process alive as a normal session.
+        BossFixtureLogBoth("post-kill hold role=A seconds="
+            + BossFixturePostKillHold.ToString("0", CultureInfo.InvariantCulture));
+        float holdUntil = Time.realtimeSinceStartup + BossFixturePostKillHold;
+        while (Time.realtimeSinceStartup < holdUntil)
+        {
+            BossShotsTick(BossFixtureRoom,
+                BossFixtureKillBudget + 30f, BossFixtureShotHz);
+            yield return null;
+        }
+        BossShotsStop();
+    }
+
+    private IEnumerator BossFixtureShotPump(RoomHandler room)
+    {
+        float until = Time.realtimeSinceStartup + BossFixtureKillBudget + 60f;
+        while (room != null && Time.realtimeSinceStartup < until)
+        {
+            BossShotsTick(room, BossFixtureKillBudget + 30f,
+                BossFixtureShotHz);
+            yield return null;
+        }
+        BossShotsStop();
+    }
+
+    private IEnumerator BossFixtureObserveClientFight()
+    {
+        BossFixtureStage = "combat-client";
+        BossFixtureSamplePhase("combat");
+        float started = Time.realtimeSinceStartup;
+        float until = started + BossFixtureKillBudget + 60f;
+        float nextStatus = started;
+        PlayerController clientPlayer = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (clientPlayer != null)
+        {
+            Gun clientGun = BossFixtureEquipFiveFloorGun(clientPlayer);
+            if (clientPlayer.CurrentGun != null)
+            {
+                BossFixtureGunId = clientPlayer.CurrentGun.PickupObjectId;
+                BossFixtureGunName = string.IsNullOrEmpty(clientPlayer.CurrentGun.DisplayName)
+                    ? clientPlayer.CurrentGun.name : clientPlayer.CurrentGun.DisplayName;
+            }
+            BossFixtureLogBoth("client five-floor gun id="
+                + (clientPlayer.CurrentGun == null ? -1 : clientPlayer.CurrentGun.PickupObjectId)
+                + " acquired=" + (clientGun != null ? 1 : 0));
+            combatPlayer = clientPlayer;
+            combatActive = true;
+            combatLastPosition = clientPlayer.CenterPosition;
+            combatHolding = false;
+            BossFixtureLogBoth("client combat motion armed gun="
+                + (clientPlayer.CurrentGun == null ? -1 : clientPlayer.CurrentGun.PickupObjectId));
+        }
+        Vector2 clientCenter = BossFixtureRoom.area.UnitCenter;
+        float clientOrbitDirection = role == "A" ? 1f : -1f;
+        bool clientSawHost = false;
+        bool clientReplicaSeen = false;
+        float clientLostSince = 0f;
+        while (Time.realtimeSinceStartup < until)
+        {
+            // The product's own replica (enemyStates) is the actor whose health/death is streamed
+            // from the authority. The room's local AIActor is a generation ghost at a far host-space
+            // transform, so it must not drive the client acceptance lines.
+            AIActor boss = BossFixtureFindReplicaBoss();
+            if (boss != null) clientReplicaSeen = true;
+            if (boss == null && !clientReplicaSeen)
+                boss = BossFixtureFindNearestBoss(BossFixtureRoom,
+                    clientPlayer != null ? clientPlayer.CenterPosition : BossFixtureRoom.area.UnitCenter);
+            if (boss == null)
+            {
+                if (!BossFixtureDeathChain)
+                    BossFixtureLogBoth("client replica boss gone frame=" + Time.frameCount);
+                BossFixtureDeathChain = true;
+                if (!BossFixtureHealthZero)
+                {
+                    BossFixtureHealthZero = true;
+                    BossFixtureHealthZeroSource = "death-remove";
+                    BossFixtureHealthZeroFrame = Time.frameCount;
+                }
+                // The product replica only disappears after the authority's death/removal stream;
+                // the local generated ghost is not the room-clear authority.
+                if (clientReplicaSeen) BossFixtureRoomClearedState = true;
+            }
+            else if (boss.healthHaver != null)
+            {
+                try
+                {
+                    if (!boss.healthHaver.IsAlive) BossFixtureDeathChain = true;
+                    if (boss.healthHaver.GetCurrentHealth() <= 0f)
+                    {
+                        if (!BossFixtureHealthZero)
+                        {
+                            BossFixtureHealthZero = true;
+                            BossFixtureHealthZeroSource = "health";
+                        }
+                        if (BossFixtureHealthZeroFrame < 0)
+                            BossFixtureHealthZeroFrame = Time.frameCount;
+                    }
+                }
+                catch (Exception) { }
+            }
+            // A closed host takes the product link down (mySlot back to 0, peers 0). At that point the
+            // client is just a local unconnected game and must not keep firing; leave the loop so the
+            // probe's normal Finish path quits this process instead of waiting out the whole budget.
+            try
+            {
+                if (!clientSawHost && Field<byte>("mySlot") > 0 && BossFixturePeerCount() > 0)
+                    clientSawHost = true;
+            }
+            catch (Exception) { }
+            if (clientSawHost && BossFixturePeerCount() == 0)
+            {
+                if (clientLostSince <= 0f) clientLostSince = Time.realtimeSinceStartup;
+                if (Time.realtimeSinceStartup - clientLostSince > 2f)
+                {
+                    CombatTrigger(false);
+                    if (clientPlayer != null)
+                    {
+                        clientPlayer.usingForcedInput = false;
+                        clientPlayer.forcedInput = Vector2.zero;
+                        clientPlayer.forceAimPoint = null;
+                    }
+                    BossFixtureProblem = "UNOBSERVED(stage-timeout:host-closed)";
+                    BossFixtureLogBoth("client host closed; quitting peer frame=" + Time.frameCount);
+                    break;
+                }
+            }
+            else clientLostSince = 0f;
+            bool clientBossDead = boss == null || BossFixtureDeathChain
+                || BossFixtureHealthZero
+                || (boss.healthHaver != null && !boss.healthHaver.IsAlive);
+            // The client character mirrors the authority: same Mask_Gun, trigger held, and a
+            // room-centre orbit so both peer views show a moving, attacking character. Once the
+            // product reports death/removal, release the trigger and stop the orbit immediately.
+            if (clientPlayer != null && boss != null && !clientBossDead && !clientPlayer.IsInputOverridden)
+            {
+                Gun clientGun = clientPlayer.CurrentGun;
+                // Aim at the product replica that carries the streamed boss state. The room's local
+                // AIActor can be a far host-space ghost; the helper falls back to the room centre only
+                // when the replica/sprite is genuinely outside this room.
+                Vector2 aim = BossFixtureAimPoint(boss, BossFixtureRoom);
+                clientPlayer.forceAimPoint = aim;
+                clientPlayer.ForceIdleFacePoint(aim - clientPlayer.CenterPosition, false);
+                if (clientGun != null)
+                {
+                    clientGun.HandleAimRotation(aim);
+                    if (BossPresentationFixtureObservationMode && Time.realtimeSinceStartup >= BossFixtureObserveUntil)
+                    {
+                        BossFixtureLogBoth("observation complete client seconds=" + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture));
+                        break;
+                    }
+                    if (!combatHolding && !BossPresentationFixtureObservationMode)
+                    {
+                        CombatTrigger(true);
+                        BossFixtureGunShots++;
+                    }
+                }
+                Vector2 here = clientPlayer.CenterPosition;
+                Vector2 offset = here - clientCenter;
+                float radius = offset.magnitude;
+                Vector2 move;
+                if (radius > 9f)
+                {
+                    move = clientCenter - here;
+                }
+                else
+                {
+                    float angle = Mathf.Atan2(offset.y, offset.x);
+                    if (radius < 1f) angle = clientOrbitDirection > 0f ? 0f : Mathf.PI;
+                    float step = Mathf.Min(1.4f, 35f * Time.deltaTime);
+                    Vector2 orbit = clientCenter + new Vector2(Mathf.Cos(angle + clientOrbitDirection * step),
+                        Mathf.Sin(angle + clientOrbitDirection * step)) * 5f;
+                    move = orbit - here;
+                }
+                clientPlayer.usingForcedInput = true;
+                clientPlayer.forcedInput = move.sqrMagnitude > .0001f ? move.normalized : Vector2.zero;
+            }
+            else if (clientPlayer != null)
+            {
+                CombatTrigger(false);
+                clientPlayer.usingForcedInput = false;
+                clientPlayer.forcedInput = Vector2.zero;
+                clientPlayer.forceAimPoint = null;
+            }
+            if (Time.realtimeSinceStartup >= nextStatus)
+            {
+                nextStatus = Time.realtimeSinceStartup + 5f;
+                int alive = 0;
+                float hp = -1f;
+                if (boss != null && boss.healthHaver != null)
+                {
+                    try { alive = boss.healthHaver.IsAlive ? 1 : 0; hp = boss.healthHaver.GetCurrentHealth(); }
+                    catch (Exception) { }
+                }
+                BossFixtureLogBoth("client wait boss=" + (boss == null ? 0 : 1)
+                    + " alive=" + alive + " hp=" + hp.ToString("0.0", CultureInfo.InvariantCulture)
+                    + " roomCleared=" + (BossFixtureRoomCleared(BossFixtureRoom) ? 1 : 0)
+                    + " deathChain=" + (BossFixtureDeathChain ? 1 : 0)
+                    + " gun=" + (clientPlayer == null || clientPlayer.CurrentGun == null ? -1 : clientPlayer.CurrentGun.PickupObjectId)
+                    + " held=" + (combatHolding ? 1 : 0)
+                    + " forceFire=" + (clientPlayer != null && clientPlayer.forceFire ? 1 : 0)
+                    + " dist=" + (clientPlayer == null || boss == null ? -1f : Vector2.Distance(clientPlayer.CenterPosition, boss.CenterPosition)).ToString("0.0", CultureInfo.InvariantCulture)
+                    + " playerPos=" + (clientPlayer == null ? "none" : clientPlayer.CenterPosition.ToString())
+                    + " bossPos=" + (boss == null ? "none" : boss.CenterPosition.ToString())
+                    + " roomCenter=" + clientCenter.ToString()
+                    + " aim=" + (boss == null ? "none" : BossFixtureAimPoint(boss, BossFixtureRoom).ToString())
+                    + " replicaSeen=" + (clientReplicaSeen ? 1 : 0)
+                    + " replicas=" + BossFixtureReplicaBosses()
+                    + " seconds=" + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture));
+            }
+            if (BossFixtureRoomCleared(BossFixtureRoom))
+            {
+                BossFixtureRoomClearedState = true;
+                if (!BossFixtureHealthZero)
+                {
+                    BossFixtureHealthZero = true;
+                    BossFixtureHealthZeroSource = "room-clear";
+                    if (BossFixtureHealthZeroFrame < 0)
+                        BossFixtureHealthZeroFrame = Time.frameCount;
+                }
+                BossFixtureLogBoth("client room clear frame=" + Time.frameCount);
+                break;
+            }
+            if (BossFixtureDeathChain && boss == null) break;
+            BossShotsTick(BossFixtureRoom,
+                BossFixtureKillBudget + 30f, BossFixtureShotHz);
+            yield return null;
+        }
+        CombatTrigger(false);
+        // The terminal event and its shatter can arrive in the same frame the loop ends.  Hold the
+        // screenshot series open briefly so the death pixels are actually captured before cleanup.
+        float clientShotHoldUntil = Time.realtimeSinceStartup + BossFixturePostKillHold;
+        while (Time.realtimeSinceStartup < clientShotHoldUntil)
+        {
+            BossShotsTick(BossFixtureRoom,
+                BossFixtureKillBudget + 30f, BossFixtureShotHz);
+            yield return null;
+        }
+        BossShotsStop();
+        if (clientPlayer != null)
+        {
+            clientPlayer.usingForcedInput = false;
+            clientPlayer.forcedInput = Vector2.zero;
+            clientPlayer.forceAimPoint = null;
+        }
+        combatActive = false;
+        BossFixtureFightSeconds = Time.realtimeSinceStartup - started;
+        BossFixtureSamplePhase("death");
+        BossFixtureLogBoth("client fight observed bossGone="
+            + (BossFixtureDeathChain ? 1 : 0)
+            + " roomCleared=" + (BossFixtureRoomClearedState ? 1 : 0)
+            + " healthZeroFrame=" + BossFixtureHealthZeroFrame
+            + " seconds=" + BossFixtureFightSeconds.ToString("0.0", CultureInfo.InvariantCulture));
+    }
+
+    private void BossFixtureSamplePhase(string phase)
+    {
+        try
+        {
+            string shotDir = Path.Combine(output, "screenshots");
+            Directory.CreateDirectory(shotDir);
+            CaptureProbeScreenshot(Path.Combine(shotDir, phase + ".png"));
+        }
+        catch (Exception shotError) { Log("BOSS-FIXTURE screenshot " + phase + " failed: " + shotError.Message); }
+        bool roomAllowed = false;
+        string denied = "-";
+        int bossIn = 0, playersIn = 0, projectilesIn = 0, offscreen = 0;
+        try
+        {
+            CameraController controller = GameManager.Instance == null ? null : GameManager.Instance.MainCameraController;
+            roomAllowed = controller != null && ProbeRoomCameraAllowed(controller);
+            denied = controller != null && !roomAllowed ? ProbeRoomCameraDeniedReason(controller) : "-";
+            Camera camera = controller == null ? null : controller.Camera;
+            if (camera != null)
+            {
+                AIActor boss = BossFixtureFindBoss(BossFixtureRoom);
+                if (boss != null)
+                {
+                    if (BossFixtureInViewport(camera, boss.transform.position)) bossIn = 1;
+                    else offscreen++;
+                }
+                PlayerController[] players = GameManager.Instance.AllPlayers;
+                for (int i = 0; i < players.Length; i++)
+                {
+                    if (players[i] == null) continue;
+                    if (BossFixtureInViewport(camera, players[i].CenterPosition)) playersIn++;
+                    else offscreen++;
+                }
+                var shots = StaticReferenceManager.AllProjectiles;
+                if (shots != null)
+                {
+                    for (int i = 0; i < shots.Count; i++)
+                    {
+                        Projectile shot = shots[i];
+                        if (shot == null || !shot.isActiveAndEnabled) continue;
+                        if (BossFixtureInViewport(camera, shot.transform.position)) projectilesIn++;
+                        else offscreen++;
+                    }
+                }
+            }
+        }
+        catch (Exception) { }
+        BossFixtureCameraRows.Add(ChancebulonObject(
+            "phase", phase,
+            "cameraView", BossFixtureCameraView,
+            "cameraBasis", roomAllowed ? "room" : "product-native",
+            "cameraDeniedReason", denied,
+            "bossInViewport", bossIn, "playersInViewport", playersIn,
+            "projectilesInViewport", projectilesIn, "offscreenCount", offscreen));
+    }
+
+    private static bool BossFixtureInViewport(Camera camera, Vector3 world)
+    {
+        Vector3 point = camera.WorldToViewportPoint(world);
+        return point.z > 0f && point.x >= 0f && point.x <= 1f && point.y >= 0f && point.y <= 1f;
+    }
+
+    private bool BossFixtureRoomLine()
+    {
+        return string.Equals(BossFixtureRoomNameState, BossFixtureRoomName, StringComparison.Ordinal)
+            && BossFixtureBossPlacedCount > 0;
+    }
+
+    private bool BossFixtureGatherLine()
+    {
+        BossRoomGatherResult gather = BossFixtureGather;
+        if (gather == null) return false;
+        return gather.gathered && gather.meetingSatisfied && gather.phase2 && gather.boarded
+            && gather.present > 0 && gather.present == gather.required
+            && BossFixtureBoardings == 1;
+    }
+
+    private bool BossFixtureIntroLine()
+    {
+        return BossFixtureIntroSeen
+            && BossFixtureCardSeen && BossFixtureBarSeen;
+    }
+
+    private bool BossFixtureKillLine()
+    {
+        return BossFixtureHealthZero
+            && BossFixtureDeathChain && BossFixtureRoomClearedState;
+    }
+
+    private string BossFixtureCameraBasis()
+    {
+        for (int i = 0; i < BossFixtureCameraRows.Count; i++)
+        {
+            object value;
+            if (BossFixtureCameraRows[i].TryGetValue("cameraBasis", out value)
+                && string.Equals(Convert.ToString(value), "product-native", StringComparison.Ordinal))
+                return "product-native";
+        }
+        return BossFixtureCameraRows.Count == 0 ? "product-native" : "room";
+    }
+
+    private string BossFixtureCameraDeniedReason()
+    {
+        List<string> reasons = new List<string>();
+        for (int i = 0; i < BossFixtureCameraRows.Count; i++)
+        {
+            object value;
+            if (!BossFixtureCameraRows[i].TryGetValue("cameraDeniedReason", out value)) continue;
+            string text = Convert.ToString(value);
+            if (string.IsNullOrEmpty(text) || text == "-" || text == "None") continue;
+            if (!reasons.Contains(text)) reasons.Add(text);
+        }
+        return reasons.Count == 0 ? "-" : string.Join(";", reasons.ToArray());
+    }
+
+    private void BossFixtureEvidence()
+    {
+        if (BossFixtureEvidenceWritten) return;
+        BossFixtureEvidenceWritten = true;
+        try
+        {
+            bool roomLine = BossFixtureRoomLine();
+            bool gatherLine = BossFixtureGatherLine();
+            bool introLine = BossFixtureIntroLine();
+            bool killLine = BossFixtureKillLine();
+            bool all = roomLine && gatherLine && introLine && killLine;
+            Dictionary<string, object> roomInfo = ChancebulonObject(
+                "roomName", BossFixtureRoomNameState,
+                "roomGuid", BossFixtureRoomGuid,
+                "fingerprint", BossFixtureRoomFingerprint,
+                "expectedRoomName", BossFixtureRoomName,
+                "bossGuid", BossFixtureBossGuid,
+                "bossGuidSeen", BossFixtureBossGuidSeen,
+                "bossPlacedCount", BossFixtureBossPlacedCount,
+                "bossActorsInRoom", BossFixtureRoomBossActors,
+                "bossGuidMatches", BossFixtureBossGuidMatches,
+                "floor", BossFixtureCurrentFloor(),
+                "dungeonSha", BossFixtureDungeonShaState);
+            Dictionary<string, object> transportInfo = ChancebulonObject(
+                "transport", BossFixtureTransport,
+                "departPath", BossFixtureDepartPath,
+                "elevatorScanned", BossFixtureElevatorScanned,
+                "floorBefore", BossFixtureFloorBefore,
+                "floorAfter", BossFixtureFloorAfter,
+                "floor1ReadySeconds", BossFixtureFloor1ReadySeconds,
+                "floor2ReadySeconds", BossFixtureFloor2ReadySeconds,
+                "normalRoomsCleared", 0, "floor1BossDefeated", false,
+                "forbidden", BossFixtureForbiddenTransport(),
+                "pinUsed", false, "armWrites", 0, "priorFloorSelectedBossRoomTouched", false);
+            Dictionary<string, object> gatherInfo = ChancebulonObject(
+                "gathered", BossFixtureGather.gathered,
+                "meetingSatisfied", BossFixtureGather.meetingSatisfied,
+                "present", BossFixtureGather.present,
+                "required", BossFixtureGather.required,
+                "phase2", BossFixtureGather.phase2,
+                "boarded", BossFixtureGather.boarded,
+                "boardings", BossFixtureBoardings,
+                "token", BossFixtureGather.token,
+                "visibility", BossFixtureGather.visibility,
+                "gatherSeconds", BossFixtureGather.gatherSeconds,
+                "failure", BossFixtureGatherFailure);
+            Dictionary<string, object> introInfo = ChancebulonObject(
+                "introSeen", BossFixtureIntroSeen,
+                "introStartFrame", BossFixtureIntroStartFrame,
+                "introEndFrame", BossFixtureIntroEndFrame,
+                "introSeconds", BossFixtureIntroSeconds,
+                "cardSeen", BossFixtureCardSeen,
+                "barSeen", BossFixtureBarSeen,
+                "clientBossIntroFrames", BossFixtureClientIntroFrames,
+                "clientIntroSprites", new List<int>(BossFixtureClientIntroSprites),
+                "clientPhases", new List<int>(BossFixtureClientPhases),
+                "x70Flags", BossFixtureX70Flags);
+            Dictionary<string, object> killInfo = ChancebulonObject(
+                "bossGuidSeen", BossFixtureBossGuidSeen,
+                "healthZero", BossFixtureHealthZero,
+                "healthZeroFrame", BossFixtureHealthZeroFrame,
+                "healthZeroSource", BossFixtureHealthZeroSource,
+                "gun", BossFixtureGunName,
+                "gunId", BossFixtureGunId,
+                "gunShots", BossFixtureGunShots,
+                "dodges", BossFixtureDodges,
+                "deathChain", BossFixtureDeathChain,
+                "killCam", BossFixtureKillCam,
+                "roomCleared", BossFixtureRoomClearedState,
+                "fightSeconds", BossFixtureFightSeconds);
+            Dictionary<string, object> cameraInfo = ChancebulonObject(
+                "cameraView", BossFixtureCameraView,
+                "cameraBasis", BossFixtureCameraBasis(),
+                "cameraDeniedReason", BossFixtureCameraDeniedReason(),
+                "rows", BossFixtureCameraRows);
+            Dictionary<string, object> lines = ChancebulonObject(
+                "room", roomLine, "gather", gatherLine, "introCardBar", introLine,
+                "kill", killLine, "all", all);
+            Dictionary<string, object> roomEntry = ChancebulonObject(
+                "instance", BossFixtureInstance,
+                "case", BossFixtureCase,
+                "test_id", BossFixtureRegistrationIdentity.testId,
+                "issue", BossFixtureRegistrationIdentity.issue,
+                "observation", BossFixturePresentationObservation,
+                "role", role,
+                "targetFloor", BossFixtureTargetFloor,
+                "cameraView", BossFixtureCameraView,
+                "cameraBasis", BossFixtureCameraBasis(),
+                "cameraDeniedReason", BossFixtureCameraDeniedReason(),
+                "camera", cameraInfo,
+                "transport", transportInfo,
+                "room", roomInfo,
+                "gather", gatherInfo,
+                "intro", introInfo,
+                "kill", killInfo,
+                "fourLines", lines,
+                "stage", BossFixtureStage,
+                "problem", BossFixtureProblem ?? "-",
+                "screenshots", "screenshots/<phase>.png (floor1-ready/descend/floor2-ready/gather-pre/gather-done/intro-start/intro-end/combat/death)",
+                "boundary", "tests-only real dedicated boss room; native elevator; no pin; no src change; no deployment");
+            bool presentationPass = BossFixturePresentationObservation != null
+                && BossFixturePresentationObservation.status == "PASS";
+            string statusText = BossFixtureProblem != null
+                ? BossFixtureProblem
+                : (!all ? "INCOMPLETE(four-lines)" : BossFixturePresentationObservation.status);
+            Dictionary<string, object> receipt = ChancebulonObject(
+                "schema", 1, "issue", BossFixtureRegistrationIdentity.issue,
+                "test_id", BossFixtureRegistrationIdentity.testId,
+                "testId", BossFixtureRegistrationIdentity.testId,
+                "instanceId", BossFixtureInstance,
+                "role", role,
+                "measurement", "room-entry",
+                "cameraView", BossFixtureCameraView,
+                "status", statusText,
+                "fourLines", lines,
+                "roomEntry", roomEntry,
+                "validated", true, "passed", all && presentationPass,
+                "transportPassed", all, "presentationPassed", presentationPass,
+                "productAcceptance", false, "issueClosureEligible", false,
+                "boundary", "tests-only; real dedicated floor-2 boss room; no product acceptance");
+            fsData data;
+            fsResult result = new fsSerializer().TrySerialize(receipt, out data);
+            if (result.Failed)
+                throw new InvalidDataException("Gorgun room-entry receipt serialization failed: " + result.FormattedMessages);
+            string text = fsJsonPrinter.PrettyJson(ChancebulonPlainJson(data));
+            File.WriteAllText(Path.Combine(output, "projectile-instance.json"), text);
+            Directory.CreateDirectory(Path.Combine(output, "room-entry"));
+            File.WriteAllText(Path.Combine(Path.Combine(output, "room-entry"), role + "-room-entry.json"), text);
+            BossFixtureLogBoth("evidence role=" + role
+                + " line1Room=" + (roomLine ? 1 : 0)
+                + " line2Gather=" + (gatherLine ? 1 : 0)
+                + " line3IntroCardBar=" + (introLine ? 1 : 0)
+                + " line4Kill=" + (killLine ? 1 : 0)
+                + " all=" + (all ? 1 : 0)
+                + " status=" + statusText);
+        }
+        catch (Exception error)
+        {
+            Log("BOSS-FIXTURE evidence write failed: " + error);
+        }
+    }
+
+    private IEnumerator BossFixtureChecks()
+    {
+        BossFixtureRequireRegistration();
+        BossFixtureStarted = Time.realtimeSinceStartup;
+        RequestFixtureHealth();
+        BossFixtureSlot = BossFixtureReadSlot();
+        BossFixtureLogBoth("start role=" + role
+            + " instance=" + BossFixtureInstance
+            + " cameraView=" + BossFixtureCameraView
+            + " slot=" + BossFixtureSlot
+            + " budget=" + BossFixtureOverallBudget.ToString("0", CultureInfo.InvariantCulture)
+            + " pin=none");
+        yield return BossFixtureFlow();
+        BossFixtureEvidence();
+        BossFixtureLogBoth("done role=" + role
+            + " stage=" + BossFixtureStage
+            + " problem=" + (BossFixtureProblem ?? "-")
+            + " elapsed=" + (Time.realtimeSinceStartup - BossFixtureStarted).ToString("0.0", CultureInfo.InvariantCulture));
+    }
+
+    private IEnumerator BossFixtureFlow()
+    {
+        string forbidden = BossFixtureForbiddenTransport();
+        if (forbidden != "none")
+        {
+            BossFixtureFail(forbidden, "argv carries a forbidden transport flag");
+            yield break;
+        }
+        // 1) normal run reaches floor 1 ready; no room clearing, no floor-1 boss, no floor progression.
+        BossFixtureStage = "floor1-ready";
+        yield return BossFixtureWait("native floor 1",
+            delegate { return BossFixtureFloorReady(1); }, 180f);
+        if (!BossFixtureWaitOk)
+        {
+            BossFixtureFail("INVALID(fixture:floor1-not-ready)", "label=" + BossFixtureWaitLabel);
+            yield break;
+        }
+        BossFixtureFloor1ReadySeconds = Time.realtimeSinceStartup - BossFixtureStarted;
+        BossFixtureSamplePhase("floor1-ready");
+        // 2) ride the native elevator the game placed on this floor; wait for the floor counter native counter advance.
+        while (BossFixtureFloorCounter() < BossFixtureTargetFloor)
+        {
+            yield return BossFixtureDescend();
+            if (BossFixtureProblem != null) yield break;
+            yield return BossFixtureWait("native elevator floor " + BossFixtureFloorCounter(),
+                delegate { return BossFixtureFloorReady(BossFixtureFloorCounter()); }, 150f);
+            if (!BossFixtureWaitOk)
+            {
+                BossFixtureFail("INVALID(fixture:elevator-floor-not-ready)", BossFixtureWaitLabel);
+                yield break;
+            }
+        }
+        BossFixtureSamplePhase("descend");
+        // 3) target floor ready (same compound native readiness the main run uses).
+        BossFixtureStage = "floor2-ready";
+        yield return BossFixtureWait("native target floor",
+            delegate { return BossFixtureFloorReady(BossFixtureTargetFloor); }, 150f);
+        if (!BossFixtureWaitOk)
+        {
+            BossFixtureFail("INVALID(fixture:floor2-not-ready)", "label=" + BossFixtureWaitLabel);
+            yield break;
+        }
+        BossFixtureFloor2ReadySeconds = Time.realtimeSinceStartup - BossFixtureStarted;
+        BossFixtureSamplePhase("floor2-ready");
+        // 4) generated room identity: FLOOR_BOSS room + readable name + the configured Boss prefab really placed.
+        BossFixtureStage = "room-identity";
+        RoomHandler room = null;
+        string roomName = null;
+        int placed = -1;
+        float roomUntil = Time.realtimeSinceStartup + 60f;
+        while (Time.realtimeSinceStartup < roomUntil)
+        {
+            room = BossFixtureFindFloorBossRoom();
+            if (room != null)
+            {
+                roomName = BossFixtureName(room);
+                placed = BossFixturePlacedBossCount(room);
+                if (!string.IsNullOrEmpty(roomName) && placed > 0) break;
+            }
+            yield return null;
+        }
+        BossFixtureRoom = room;
+        BossFixtureRoomNameState = roomName ?? "-";
+        BossFixtureBossPlacedCount = placed;
+        if (room == null)
+        {
+            BossFixtureFail("INVALID(fixture:room-not-ready)", "no FLOOR_BOSS room on target floor");
+            yield break;
+        }
+        BossRoomFingerprint fingerprint = RealPlayBossRoomEntry.Fingerprint(room);
+        BossFixtureRoomGuid = fingerprint.guid;
+        BossFixtureRoomFingerprint = fingerprint.Describe();
+        BossFixtureDungeonShaState = BossFixtureDungeonSha();
+        BossFixtureLogBoth("room floor=" + BossFixtureCurrentFloor()
+            + " name=" + BossFixtureRoomNameState
+            + " guid=" + BossFixtureRoomGuid
+            + " placedBoss=" + BossFixtureBossPlacedCount
+            + " dungeonSha=" + BossFixtureDungeonShaState
+            + " fingerprint=" + BossFixtureRoomFingerprint);
+        if (string.IsNullOrEmpty(roomName))
+        {
+            BossFixtureFail("INVALID(fixture:room-not-readable)",
+                "native target floor ready but the boss room name stayed empty");
+            yield break;
+        }
+        if (!string.Equals(roomName, BossFixtureRoomName, StringComparison.Ordinal))
+        {
+            BossFixtureFail("INVALID(fixture:seed-baseline-diverged)",
+                "expected=" + BossFixtureRoomName + " actual=" + roomName
+                + " guid=" + BossFixtureRoomGuid);
+            yield break;
+        }
+        if (placed <= 0)
+        {
+            BossFixtureFail("INVALID(fixture:boss-not-placed)",
+                "room " + roomName + " has no placed configured Boss prefab (placed=" + placed + ")");
+            yield break;
+        }
+        // 5) gather at the product's boss-door meeting point and let the product's own gate board us.
+        BossFixtureStage = "gather";
+        // Begin the boss-specific observation before boarding/intro, not after its visible entrance.
+        if (BossFixtureObserver != null) StartCoroutine(BossFixtureObserver(this, room));
+        BossFixtureSamplePhase("gather-pre");
+        long boardingsBefore = 0;
+        try { boardingsBefore = Field<long>("bossBoardingsApplied"); } catch (Exception) { boardingsBefore = 0; }
+        BossFixtureGather = new BossRoomGatherResult();
+        yield return RealPlayBossRoomEntry.Gather(this, room, role, role == "A" ? 0 : 1,
+            BossFixtureGatherBudget,
+            delegate(string line) { BossFixtureLogBoth(line); },
+            BossFixtureGather);
+        BossFixtureGatherFailure = BossFixtureGather.failure ?? "-";
+        long boardingsAfter = boardingsBefore;
+        try { boardingsAfter = Field<long>("bossBoardingsApplied"); } catch (Exception) { boardingsAfter = boardingsBefore; }
+        long boardingsDelta = boardingsAfter - boardingsBefore;
+        BossFixtureBoardings = boardingsDelta <= 0 ? 0 : (boardingsDelta > int.MaxValue ? int.MaxValue : (int)boardingsDelta);
+        BossFixtureLogBoth("gather result=" + BossFixtureGatherFailure
+            + " present=" + BossFixtureGather.present
+            + " required=" + BossFixtureGather.required
+            + " phase2=" + (BossFixtureGather.phase2 ? 1 : 0)
+            + " boarded=" + (BossFixtureGather.boarded ? 1 : 0)
+            + " boardings=" + BossFixtureBoardings
+            + " visibility=" + BossFixtureGather.visibility);
+        if (!string.IsNullOrEmpty(BossFixtureGather.failure))
+        {
+            string failure = BossFixtureGather.failure;
+            if (failure.IndexOf("timeout", StringComparison.OrdinalIgnoreCase) >= 0)
+                BossFixtureFail("UNOBSERVED(stage-timeout:gather)", failure);
+            else if (failure.StartsWith("INVALID(", StringComparison.Ordinal))
+                BossFixtureFail(failure, "gather failure");
+            else
+                BossFixtureFail("INVALID(boss-assembly:" + failure + ")", "gather failure");
+            yield break;
+        }
+        int matches = 0;
+        BossFixtureRoomBossActors =
+            BossFixtureCountActiveBosses(room, out matches);
+        BossFixtureBossGuidMatches = matches;
+        BossFixtureSamplePhase("gather-done");
+        // Start the screenshot series before the intro.  The floor water/poison material and the
+        // boss actor's first visible frame are part of the user-visible presentation; starting at
+        // the combat loop would miss the room-entry timing entirely.
+        combatPlayer = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        StartCoroutine(BossFixtureShotPump(room));
+        // 6) native intro + boss card + boss health bar on this end.
+        yield return BossFixtureIntroCardBar();
+        if (BossFixtureProblem != null) yield break;
+        // 7) real damage chain on the authority; the client only observes the replicated death/clear.
+        if (Time.realtimeSinceStartup - BossFixtureStarted > BossFixtureOverallBudget)
+        {
+            BossFixtureFail("UNOBSERVED(stage-timeout:overall)", "overall deadline reached before combat");
+            yield break;
+        }
+        if (role == "A") yield return BossFixtureKillBoss();
+        else yield return BossFixtureObserveClientFight();
+        BossFixtureSamplePhase("done");
+    }
+}
+
