@@ -21,7 +21,11 @@ Usage:
   python tests/analyze_rat_receipts.py --run <run-dir> [--json <out.json>]
   python tests/analyze_rat_receipts.py --self-test
   python tests/analyze_rat_receipts.py --offline
-Exit codes: 0 PASS, 1 FAIL_NATIVE, 2 INVALID (missing/malformed receipts/contract).
+Empty-witness rule (FI-015): a witness that is absent on the authoritative end too (no frame
+sample, an unavailable pitfall-cell scan, a missing receipt, a selected case with no checks) is
+recorded as UNOBSERVED/INCOMPLETE and turns the window INVALID; it is never FAIL_NATIVE.
+
+Exit codes: 0 PASS, 1 FAIL_NATIVE, 2 INVALID (missing/malformed receipts/contract/unobserved).
 """
 import argparse
 import json
@@ -79,29 +83,39 @@ def find_receipts(run_dir):
     return found
 
 
-def check_checks(receipt, failures, label):
+def check_checks(receipt, failures, problems, label):
     checks = receipt.get("checks") or []
     if not checks:
-        failures.append(label + ": no checks were recorded")
+        # FI-015: an empty check list is a missing witness, not a product failure.
+        problems.append(label + ": no checks were recorded (UNOBSERVED/INCOMPLETE)")
         return
     for row in checks:
         if not row.get("passed"):
             failures.append(label + ": check failed: " + str(row.get("name")))
 
 
-def check_authority(summary, case_receipts, selected, failures):
-    if summary.get("status") != PASS_STATUS:
-        failures.append("A summary status=" + str(summary.get("status")))
+def check_authority(summary, case_receipts, selected, failures, problems):
+    status = str(summary.get("status") or "")
+    if status != PASS_STATUS:
+        # FI-015: INVALID(...)/missing witness at the authority is INCOMPLETE, not a product verdict.
+        if status.startswith("INVALID"):
+            problems.append("A summary status=" + status + " (UNOBSERVED/INCOMPLETE)")
+        else:
+            failures.append("A summary status=" + status)
     if summary.get("harnessFailed"):
         failures.append("A reported a harness failure")
     for case in selected:
         receipt = case_receipts.get(("A", case))
         if not receipt:
-            failures.append("A: missing " + case + " receipt")
+            problems.append("A: missing " + case + " receipt (UNOBSERVED/INCOMPLETE)")
             continue
-        if receipt.get("status") != PASS_STATUS:
-            failures.append("A " + case + ": status=" + str(receipt.get("status")))
-        check_checks(receipt, failures, "A " + case)
+        case_status = str(receipt.get("status") or "")
+        if case_status != PASS_STATUS:
+            if case_status.startswith("INVALID"):
+                problems.append("A " + case + ": status=" + case_status + " (UNOBSERVED/INCOMPLETE)")
+            else:
+                failures.append("A " + case + ": status=" + case_status)
+        check_checks(receipt, failures, problems, "A " + case)
 
 
 def check_dialogue(summary, failures):
@@ -118,7 +132,7 @@ def check_dialogue(summary, failures):
         failures.append("dialogue: no native advance press was consumed")
 
 
-def check_burrow(summary, failures):
+def check_burrow(summary, failures, problems):
     row = summary.get("burrow") or {}
     if not row.get("preconditions"):
         failures.append("burrow: ManualDeathHandling/OverrideKillCamTime=5/TrackDuringDeath were not all set")
@@ -128,7 +142,12 @@ def check_burrow(summary, failures):
             failures.append("burrow: clip sequence is missing " + clip + " (observed " + str(row.get("clipSequence")) + ")")
     before = row.get("pitfallBefore")
     after = row.get("pitfallAfter")
-    if not isinstance(before, int) or not isinstance(after, int) or after <= before:
+    if not isinstance(before, int) or not isinstance(after, int) or before < 0 or after < 0:
+        # FI-015: the cell scan itself is unavailable (-1 sentinel / absent) at the authority:
+        # record INCOMPLETE instead of claiming the product failed to flip the cells.
+        problems.append("burrow: 4x4 pitfall-cell witness unavailable at the authority (before="
+                        + str(before) + " after=" + str(after) + "; UNOBSERVED/INCOMPLETE)")
+    elif after <= before:
         failures.append("burrow: the authored 4x4 pitfall cells did not flip (before=" + str(before)
                         + " after=" + str(after) + ")")
     if not row.get("killCamCountdownSeen"):
@@ -154,19 +173,27 @@ def check_transition(summary, failures):
         failures.append("mech-transition: MetalGearRatIntroDoer.Init was not observed")
 
 
-def check_client(summary_b, case_receipts, selected, failures, uncovered):
-    if summary_b.get("status") != PASS_STATUS:
-        failures.append("B summary status=" + str(summary_b.get("status")))
+def check_client(summary_b, case_receipts, selected, failures, problems, uncovered):
+    status = str(summary_b.get("status") or "")
+    if status != PASS_STATUS:
+        if status.startswith("INVALID"):
+            problems.append("B summary status=" + status + " (UNOBSERVED/INCOMPLETE)")
+        else:
+            failures.append("B summary status=" + status)
     if summary_b.get("harnessFailed"):
         failures.append("B reported a harness failure")
     for case in selected:
         receipt = case_receipts.get(("B", case))
         if not receipt:
-            failures.append("B: missing " + case + " receipt")
+            problems.append("B: missing " + case + " receipt (UNOBSERVED/INCOMPLETE)")
             continue
-        if receipt.get("status") != PASS_STATUS:
-            failures.append("B " + case + ": status=" + str(receipt.get("status")))
-        check_checks(receipt, failures, "B " + case)
+        case_status = str(receipt.get("status") or "")
+        if case_status != PASS_STATUS:
+            if case_status.startswith("INVALID"):
+                problems.append("B " + case + ": status=" + case_status + " (UNOBSERVED/INCOMPLETE)")
+            else:
+                failures.append("B " + case + ": status=" + case_status)
+        check_checks(receipt, failures, problems, "B " + case)
     replica = summary_b.get("replica") or {}
     if "dialogue" in selected:
         uncovered.append("UNCOVERED(product-gap:rat-intro-dialogue): client textboxMax="
@@ -182,10 +209,15 @@ def check_client(summary_b, case_receipts, selected, failures, uncovered):
                          + " (no room takeover; evidence only)")
 
 
-def check_performance(summary_a, summary_b, failures):
+def check_performance(summary_a, summary_b, failures, problems):
     for role, summary in (("A", summary_a), ("B", summary_b)):
         perf = summary.get("performance") or {}
-        if int(perf.get("frames") or 0) < 100:
+        frames = int(perf.get("frames") or 0)
+        if frames <= 0:
+            # FI-015: no frame sample at all is an empty witness -> INCOMPLETE, not FAIL_NATIVE.
+            problems.append("performance: " + role + " has no frame samples (UNOBSERVED/INCOMPLETE)")
+            continue
+        if frames < 100:
             failures.append("performance: " + role + " frames=" + str(perf.get("frames")))
         for key in ("p50", "p95", "p99", "max"):
             value = perf.get(key)
@@ -198,22 +230,26 @@ def analyze_receipts(summary_a, summary_b, case_receipts):
               "problems": [], "selected": selected_cases(summary_a)}
     selected = report["selected"]
     failures = report["failures"]
+    problems = report["problems"]
     uncovered = report["uncovered"]
     for case in CASES:
         report["cases"][case] = "SKIPPED" if case not in selected else "CHECKED"
     if summary_a.get("harnessFailed") or summary_b.get("harnessFailed"):
-        report["problems"].append("a role reported a harness failure; the window is INVALID, not a product verdict")
+        problems.append("a role reported a harness failure; the window is INVALID, not a product verdict")
         report["verdict"] = "INVALID"
         return report
-    check_authority(summary_a, case_receipts, selected, failures)
-    check_client(summary_b, case_receipts, selected, failures, uncovered)
+    check_authority(summary_a, case_receipts, selected, failures, problems)
+    check_client(summary_b, case_receipts, selected, failures, problems, uncovered)
     if "dialogue" in selected:
         check_dialogue(summary_a, failures)
     if "burrow" in selected:
-        check_burrow(summary_a, failures)
+        check_burrow(summary_a, failures, problems)
     if "mech-transition" in selected:
         check_transition(summary_a, failures)
-    check_performance(summary_a, summary_b, failures)
+    check_performance(summary_a, summary_b, failures, problems)
+    if problems:
+        report["verdict"] = "INVALID"
+        return report
     declared = []
     for summary in (summary_a, summary_b):
         for row in summary.get("uncovered") or []:
@@ -229,12 +265,22 @@ def analyze_receipts(summary_a, summary_b, case_receipts):
     return report
 
 
-def analyze(run_dir):
+def analyze(run_dir, expect_observation=None):
     receipts = find_receipts(run_dir)
     if receipts["problems"]:
         return {"runDir": run_dir, "verdict": "INVALID", "failures": [],
                 "cases": {}, "uncovered": [], "problems": receipts["problems"]}
-    return analyze_receipts(receipts["summary"]["A"], receipts["summary"]["B"], receipts["case"])
+    report = analyze_receipts(receipts["summary"]["A"], receipts["summary"]["B"], receipts["case"])
+    if expect_observation:
+        for role in ROLES:
+            axis = str(((receipts["summary"].get(role) or {}).get("performance") or {}).get("axis") or "")
+            if axis.lower() != expect_observation.lower():
+                report.setdefault("problems", []).append(
+                    "observation-axis: " + role + " axis=" + (axis or "<none>")
+                    + " expected=" + expect_observation + " (one window carries one axis)")
+        if report.get("problems") and report["verdict"] != "INVALID":
+            report["verdict"] = "INVALID"
+    return report
 
 
 # ---------------------------------------------------------------- self test
@@ -295,13 +341,24 @@ def self_test():
     def drop_b_burrow(a, b, rows):
         rows.pop(("B", "burrow"))
         b["status"] = "NATIVE_OBSERVED_REVIEW_REQUIRED"
-    control("missing-case", "FAIL_NATIVE", drop_b_burrow)
+    # FI-015: a missing receipt is a missing witness, not a product failure.
+    control("missing-case", "INVALID", drop_b_burrow)
 
     # evidence-only rule: B's expected-zero values must not turn into a failure or a pass reason
     def zero_client(a, b, rows):
         a["status"] = PASS_STATUS
         b["replica"] = {"textboxMax": 0, "ratGoneFrame": -1, "ratLastClip": "-", "mechId": -1}
     control("client-zero-is-evidence", "PASS", zero_client)
+
+    # FI-015: an absent authority-side witness must land on INCOMPLETE, never on FAIL_NATIVE.
+    def empty_frames(a, b, rows):
+        for summary in (a, b):
+            summary["performance"] = {"frames": 0, "p50": 0.0, "p95": 0.0, "p99": 0.0, "max": 0.0}
+    control("empty-witness-performance", "INVALID", empty_frames)
+
+    def pitfall_unobserved(a, b, rows):
+        a["burrow"].update({"pitfallBefore": -1, "pitfallAfter": -1})
+    control("pitfall-unobserved", "INVALID", pitfall_unobserved)
 
     print("RAT-ANALYZER-SELFTEST controls=" + str(controls) + " ok=" + str(ok))
     return 0 if ok else 1
@@ -358,6 +415,7 @@ def main(argv):
     parser = argparse.ArgumentParser()
     parser.add_argument("--run", help="native window run directory")
     parser.add_argument("--json", help="write the report to this path")
+    parser.add_argument("--expect-observation", help="reject a window whose receipts name another axis")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--offline", action="store_true")
     args = parser.parse_args(argv)
@@ -367,7 +425,7 @@ def main(argv):
         return 0 if not offline() else 2
     if not args.run:
         parser.error("--run, --self-test or --offline is required")
-    report = analyze(os.path.abspath(args.run))
+    report = analyze(os.path.abspath(args.run), args.expect_observation)
     text = json.dumps(report, indent=2, ensure_ascii=False)
     if args.json:
         with open(args.json, "w", encoding="utf-8") as handle:

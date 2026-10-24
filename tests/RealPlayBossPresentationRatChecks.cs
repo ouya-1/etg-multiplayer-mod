@@ -441,9 +441,20 @@ public sealed partial class RealPlayProbe
         bool hasPitfall = ratClipSequence.Contains("pitfall");
         RatCheck("screenVisible", "burrow", hasMove && hasDodge && hasPitfall,
             "the native burrow played move>dodge>pitfall", "clipSequence=" + sequence);
-        RatCheck("peersSync", "burrow", ratPitfallAfter > ratPitfallBefore,
-            "the room controller opened the authored 4x4 pitfall cells",
-            "before=" + ratPitfallBefore + " after=" + ratPitfallAfter + " cells=" + ratPitfallCells);
+        if (ratPitfallBefore < 0 || ratPitfallAfter < 0)
+        {
+            // FI-015: the cell scan is the witness. When it is unavailable (-1 sentinel) the value is not
+            // evidence, so it is published as UNOBSERVED and never turned into a product failure.
+            RatUnobserved("peersSync", "burrow", "pitfall-cell-witness",
+                "the authored 4x4 pitfall-cell scan was unavailable (before=" + ratPitfallBefore
+                + " after=" + ratPitfallAfter + "); UNOBSERVED, not a product verdict");
+        }
+        else
+        {
+            RatCheck("peersSync", "burrow", ratPitfallAfter > ratPitfallBefore,
+                "the room controller opened the authored 4x4 pitfall cells",
+                "before=" + ratPitfallBefore + " after=" + ratPitfallAfter + " cells=" + ratPitfallCells);
+        }
         RatCheck("screenVisible", "burrow", ratKillCamSeen && ratKillCamCountdownSeen,
             "BossKillCam accepted the native phase countdown 0.5",
             "killCamSeen=" + ratKillCamSeen + " countdownMin=" + ratKillCamCountdown
@@ -665,10 +676,19 @@ public sealed partial class RealPlayProbe
             if (ms > 100f) ratPerfOver100++;
         }
         ratPerfFrames = ratFrameDeltas.Count;
-        RatCheck("performance", "all", ratPerfFrames >= 100 && !Single.IsNaN(ratPerfP95) && ratPerfMax < 5000f,
-            "frame samples were collected (thresholds are published, never applied)",
-            "frames=" + ratPerfFrames + " p50=" + ratPerfP50 + " p95=" + ratPerfP95 + " p99=" + ratPerfP99
-            + " max=" + ratPerfMax + " over50=" + ratPerfOver50 + " over100=" + ratPerfOver100);
+        if (ratPerfFrames == 0)
+        {
+            // FI-015: no sample at all is an empty witness; the analyzer classifies it INCOMPLETE, not FAIL_NATIVE.
+            RatUnobserved("performance", "all", "frame-samples",
+                "no frame samples were collected during the window; UNOBSERVED, not a product verdict");
+        }
+        else
+        {
+            RatCheck("performance", "all", ratPerfFrames >= 100 && !Single.IsNaN(ratPerfP95) && ratPerfMax < 5000f,
+                "frame samples were collected (thresholds are published, never applied)",
+                "frames=" + ratPerfFrames + " p50=" + ratPerfP50 + " p95=" + ratPerfP95 + " p99=" + ratPerfP99
+                + " max=" + ratPerfMax + " over50=" + ratPerfOver50 + " over100=" + ratPerfOver100);
+        }
         RatAddUncovered("UNCOVERED(product-gap:client-boss-intro-gull-only): 客机入场根精灵只对 Gatling Gull 放开"
             + "（src/EtgMultiplayerBosses.cs:193-200/:588）。");
         RatAddUncovered("UNCOVERED(product-gap:rat-intro-dialogue): 0x70 只发 Boss 状态（src/EtgMultiplayerBosses.cs:182-285），无 TextBox；"
@@ -841,7 +861,9 @@ public sealed partial class RealPlayProbe
             evidence["writeReadBack"] = ChancebulonObject("jsonUtilUsed", false,
                 "writer", "FullSerializer fsSerializer + fsJsonPrinter (managed; tests/RealPlayBossPresentationRatChecks.cs)",
                 "checksWritten", checksWritten, "checksRead", checksRead,
-                "casesWritten", casesWritten, "casesRead", casesRead, "ok", roundTripOk);
+                "casesWritten", casesWritten, "casesRead", casesRead,
+                "okBasis", "ok=(checksRead==checksWritten)&&(casesRead==casesWritten)&&checksWritten>0&&casesWritten>0",
+                "ok", roundTripOk);
             if (!roundTripOk)
             {
                 ratHarnessFailed = true;
@@ -914,7 +936,9 @@ public sealed partial class RealPlayProbe
             int checksRead = RatCountJsonList(caseJson, "checks");
             bool roundTripOk = checksRead == checksWritten && (checksWritten > 0 || !selected);
             receipt["writeReadBack"] = ChancebulonObject("jsonUtilUsed", false,
-                "checksWritten", checksWritten, "checksRead", checksRead, "ok", roundTripOk);
+                "checksWritten", checksWritten, "checksRead", checksRead,
+                "okBasis", "ok=(checksRead==checksWritten)&&((checksWritten>0)||(!selected))",
+                "ok", roundTripOk);
             if (selected && !roundTripOk)
             {
                 receipt["status"] = "INVALID(fixture:empty-list)";
