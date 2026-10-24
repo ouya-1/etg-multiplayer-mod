@@ -3,7 +3,8 @@
 #
 # 一个窗口 = 一次 GO：两进程（A=authority、B=client）同一 argv、同一 fixture arena、同一观测窗。
 # 驱动 tests/RealPlayBossPresentationOldKing.cs 在窗内跑 Cases 选定的阶段、重复 Repeats 个周期，
-# 每个周期每个 case 写一份独立收据（native/<role>/receipts/cycle-<n>/<case>.json）。
+# 每个周期每个 case 写一份独立收据（<role>/receipts/cycle-<n>/<case>.json；role 目录直接位于 -Out 下，
+# 与 tests/RealPlayProbe.cs:103 的 runner 布局一致；analyzer 兼容 direct/native 两种）。
 # 本文件只做三件事：绑定身份（候选 DLL SHA + 实例记录 SHA + argv）、调用既有 runner、
 # 用 tests/analyze_old_king.py 离线复算收据。不改产品、不改夹具、不关票。
 #
@@ -29,7 +30,9 @@ param(
     [ValidateRange(120,1800)][int]$TimeoutSeconds = 480,
     [switch]$LaunchGame,
     [switch]$ValidateOnly,
-    [switch]$CompileOnly
+    [switch]$CompileOnly,
+    # 诊断用：跳过窗后最小证据清理（默认按白名单保留收据/分析/日志/截图，删除大表与隔离运行副本）。
+    [switch]$KeepEvidence
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
@@ -60,6 +63,56 @@ if (-not $ValidateOnly -and (Test-Path -LiteralPath $outRoot)) { throw 'Output d
 if ($ValidateOnly -and $CompileOnly) { throw 'Choose at most one of -ValidateOnly or -CompileOnly.' }
 # ValidateOnly 不调用 runner，但 $launch 仍按真实窗口计算：gate 用 -LaunchGame 验证三旗委派。
 $launch = $LaunchGame -and -not $CompileOnly
+# C5-3：ValidateOnly 的收据写到系统临时 scratch，不创建、不写入真实 -Out（真实 out 必须留给窗口）。
+$scratchOut = if ($ValidateOnly) {
+    Join-Path ([IO.Path]::GetTempPath()) ('oldking-validate-' + [guid]::NewGuid().ToString('N'))
+} else { $null }
+
+# C5-6：窗后最小证据白名单。保留收据/分析/授权/小日志/截图，删除几百 MB 的帧表、相机表与隔离运行副本。
+function Test-OldKingEvidenceKeep {
+    param([string]$RelativePath)
+    $rel = $RelativePath.Replace('\', '/')
+    if ($rel -in @('wrapper-result.json', 'result.json', 'oldking-analysis.json', 'oldking-analysis.csv',
+            'live-authorization.json', 'source-hashes.json', 'formal-files-before.json', 'formal-files-after.json',
+            'process-finalization.json', 'network-result.json', 'capture-summary.json')) { return $true }
+    if ($rel -match '^[AB]/projectile-instance(-cycle[0-9]+)?\.json$') { return $true }
+    if ($rel -match '^[AB]/receipts/.+\.json$') { return $true }
+    if ($rel -match '^[AB]/(capture-profile\.json|frame-times-status\.json|oldking-frames\.tsv|player\.log|realplay\.log|done\.txt)$') { return $true }
+    # experience/ 只保留小的派生化摘要；*-frame-gc.csv 等几十 MB 的原始表在窗后删除。
+    if ($rel -match '^experience-[^/]+/[^/]+-(profile-windows|combat-parts|link-samples|combat-windows)\.csv$') { return $true }
+    if ($rel -match '^[AB]/oldking-[^/]+\.png$') { return $true }
+    if ($rel -eq 'inputs/projectile-instance.json') { return $true }
+    return $false
+}
+function Invoke-OldKingEvidenceCleanup {
+    param([string]$Root)
+    [long]$bytesBefore = 0
+    [long]$bytesAfter = 0
+    $kept = 0
+    $deleted = 0
+    $errors = [Collections.Generic.List[string]]::new()
+    $files = @(Get-ChildItem -LiteralPath $Root -Recurse -Force -File -ErrorAction SilentlyContinue)
+    foreach ($file in $files) { $bytesBefore += $file.Length }
+    foreach ($file in $files) {
+        $rel = [IO.Path]::GetRelativePath($Root, $file.FullName)
+        if (Test-OldKingEvidenceKeep $rel) { $kept++; $bytesAfter += $file.Length; continue }
+        try { Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop; $deleted++ }
+        catch { $errors.Add($rel + ': ' + $_.Exception.Message) }
+    }
+    foreach ($dir in @(Get-ChildItem -LiteralPath $Root -Recurse -Force -Directory -ErrorAction SilentlyContinue |
+            Sort-Object { $_.FullName.Length } -Descending)) {
+        try {
+            if (@(Get-ChildItem -LiteralPath $dir.FullName -Force -ErrorAction SilentlyContinue).Count -eq 0) {
+                Remove-Item -LiteralPath $dir.FullName -Force -ErrorAction Stop
+            }
+        } catch { $errors.Add([IO.Path]::GetRelativePath($Root, $dir.FullName) + ': ' + $_.Exception.Message) }
+    }
+    return [ordered]@{
+        whitelist = 'result.json+wrapper-result.json+analysis{json,csv}+<role>/{receipts/**,projectile-instance*.json,capture-profile.json,frame-times-status.json,oldking-frames.tsv,player.log,done.txt,oldking-*.png}+activation/hash receipts+inputs/projectile-instance.json'
+        bytesBefore = $bytesBefore; bytesAfter = $bytesAfter; filesKept = $kept; filesDeleted = $deleted
+        errors = @($errors)
+    }
+}
 # 这里不能预建 $outRoot：tests/run_real_play_probe.ps1:321-322 要求 OutputDirectory 是不存在的新 build
 # 子目录。目录由 runner 自己建；本 wrapper 只在 finally 里保证它存在后再写结果。
 # 收据的候选身份：runner 不转发自定义 argv，因此用环境变量（子进程继承）把候选 SHA/路径交给驱动。
@@ -104,27 +157,38 @@ try {
         $runnerArgs.UserAuthorizedLive = $true
         $runnerArgs.SaveProtectionWaived = $true
     }
+    # C5-4：authorizationFlags 与 ValidateOnly 同源，运行时 wrapper-result.json 也带三旗布尔值。
+    $result.authorizationFlags = [ordered]@{
+        LaunchGame = [bool]$runnerArgs.LaunchGame
+        UserAuthorizedLive = [bool]$runnerArgs.UserAuthorizedLive
+        SaveProtectionWaived = [bool]$runnerArgs.SaveProtectionWaived
+    }
+    $result.authorizationDelegated = [bool]($launch -and $runnerArgs.LaunchGame -and
+        $runnerArgs.UserAuthorizedLive -and $runnerArgs.SaveProtectionWaived)
     if ($ValidateOnly) {
         # 走到这里说明路径解析、实例记录校验、argv 与 runner splat 都已组装完毕；这里才允许离线退出。
-        if ($launch -and -not ($runnerArgs.LaunchGame -eq $true -and $runnerArgs.UserAuthorizedLive -eq $true -and
-                $runnerArgs.SaveProtectionWaived -eq $true)) {
+        if ($launch -and -not $result.authorizationDelegated) {
             throw 'Live window was assembled without the three authorization flags.'
         }
         $result.runnerArgKeys = @($runnerArgs.Keys | Sort-Object)
-        $result.authorizationFlags = [ordered]@{
-            LaunchGame = [bool]$runnerArgs.LaunchGame
-            UserAuthorizedLive = [bool]$runnerArgs.UserAuthorizedLive
-            SaveProtectionWaived = [bool]$runnerArgs.SaveProtectionWaived
-        }
-        $result.authorizationDelegated = [bool]($launch -and $runnerArgs.LaunchGame -and
-            $runnerArgs.UserAuthorizedLive -and $runnerArgs.SaveProtectionWaived)
+        $result.scratchOut = $scratchOut
         $result.status = 'VALIDATION_OK'
         $result.classification = 'offline-only'
+        # stdout 回执给离线门直接抓取；finally 再写同一份到 scratch，真实 -Out 不会被创建。
+        $result | ConvertTo-Json -Depth 8
         return
     }
-    $result.authorizationDelegated = [bool]$launch
-    & (Join-Path $PSScriptRoot 'run_real_play_probe.ps1') @runnerArgs
-    $runnerExit = $LASTEXITCODE
+    # runner 在 FAIL 时会 throw（tests/run_real_play_probe.ps1:1537），捕获后仍要留下 wrapper 收据，
+    # 不能像 w1 那样只留一个 INCOMPLETE。
+    $runnerExit = $null
+    try {
+        & (Join-Path $PSScriptRoot 'run_real_play_probe.ps1') @runnerArgs
+        $runnerExit = $LASTEXITCODE
+    }
+    catch {
+        $result.runnerError = $_.Exception.Message
+        $runnerExit = -1
+    }
     $result.runnerExit = $runnerExit
     if ($CompileOnly) {
         $fixture = Join-Path $outRoot 'RealPlayProbe.dll'
@@ -136,6 +200,16 @@ try {
         return
     }
     if ($runnerExit -ne 0) {
+        # 留下 runner 自己的失败串，避免 w1 那种只有一个 INCOMPLETE 的读法。
+        $runnerResultPath = Join-Path $outRoot 'result.json'
+        if (Test-Path -LiteralPath $runnerResultPath -PathType Leaf) {
+            try {
+                $runnerResult = Get-Content -LiteralPath $runnerResultPath -Raw | ConvertFrom-Json
+                $result.runnerResult = [ordered]@{
+                    status = $runnerResult.status; failure = $runnerResult.failure; launched = $runnerResult.launched
+                }
+            } catch { $result.runnerResult = [ordered]@{ unreadable = $_.Exception.Message } }
+        }
         $result.status = 'INVALID(runner-exit)'
         $result.classification = 'INVALID(runner-exit)'
         return
@@ -145,12 +219,12 @@ try {
         for ($cycle = 1; $cycle -le $Repeats; $cycle++) {
             foreach ($case in @('n1', 'n2', 'n4', 'n5')) {
                 if ($Cases -ne 'all' -and ($Cases -split ',') -cnotcontains $case) { continue }
-                $path = Join-Path $outRoot "native/$role/receipts/cycle-$cycle/$case.json"
+                $path = Join-Path $outRoot "$role/receipts/cycle-$cycle/$case.json"
                 if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { $missing.Add($path) }
                 else { $result.receipts++ }
             }
         }
-        $canonical = Join-Path $outRoot "native/$role/projectile-instance.json"
+        $canonical = Join-Path $outRoot "$role/projectile-instance.json"
         if (-not (Test-Path -LiteralPath $canonical -PathType Leaf)) { $missing.Add($canonical) }
     }
     $csv = Join-Path $outRoot 'oldking-analysis.csv'
@@ -165,10 +239,24 @@ try {
     & $python.Source (Join-Path $PSScriptRoot 'analyze_old_king.py') $outRoot --csv $csv --json $json
     $analyzerExit = $LASTEXITCODE
     $result.analyzer = [ordered]@{ exit = $analyzerExit; csv = $csv; json = $json }
+    if (Test-Path -LiteralPath $json -PathType Leaf) {
+        try {
+            $analysis = Get-Content -LiteralPath $json -Raw | ConvertFrom-Json
+            $result.analyzer.status = $analysis.status; $result.analyzer.receipts = $analysis.receipts
+            $result.analyzer.failed = $analysis.failed; $result.analyzer.uncovered = $analysis.uncovered
+        } catch { $result.analyzer.unreadable = $_.Exception.Message }
+    }
     $result.missing = @($missing)
-    if ($missing.Count -gt 0 -or $analyzerExit -ne 0) {
-        $result.status = if ($analyzerExit -ne 0) { 'FAIL_NATIVE' } else { 'INVALID(missing-receipts)' }
-        $result.classification = if ($analyzerExit -ne 0) { 'FAIL_NATIVE' } else { 'INVALID(missing-receipts)' }
+    # analyzer 退出码：0=PASS_OFFLINE、1=FAIL_NATIVE、2=INVALID（收据/证据本身不成立）。
+    if ($missing.Count -gt 0) {
+        $result.status = 'INVALID(missing-receipts)'
+        $result.classification = 'INVALID(missing-receipts)'
+    } elseif ($analyzerExit -eq 1) {
+        $result.status = 'FAIL_NATIVE'
+        $result.classification = 'FAIL_NATIVE'
+    } elseif ($analyzerExit -ne 0) {
+        $result.status = 'INVALID(analysis)'
+        $result.classification = 'INVALID(analysis)'
     } else {
         $result.status = 'NATIVE_OBSERVED_REVIEW_REQUIRED'
         $result.classification = $null
@@ -177,8 +265,15 @@ try {
 finally {
     $env:ETGM_CANDIDATE_SHA = $previousSha
     $env:ETGM_CANDIDATE_PATH = $previousPath
-    if (-not (Test-Path -LiteralPath $outRoot)) { New-Item -ItemType Directory -Path $outRoot | Out-Null }
-    $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $outRoot 'wrapper-result.json') -Encoding utf8NoBOM
+    # C5-6：真实窗口跑完后先按白名单清掉大体积证据，再写 wrapper 收据。ValidateOnly/CompileOnly 不清理。
+    if (-not $ValidateOnly -and -not $CompileOnly -and $launch -and -not $KeepEvidence -and
+        (Test-Path -LiteralPath $outRoot)) {
+        try { $result.cleanup = Invoke-OldKingEvidenceCleanup -Root $outRoot }
+        catch { $result.cleanup = [ordered]@{ error = $_.Exception.Message } }
+    }
+    $writeRoot = if ($scratchOut) { $scratchOut } else { $outRoot }
+    if (-not (Test-Path -LiteralPath $writeRoot)) { New-Item -ItemType Directory -Path $writeRoot -Force | Out-Null }
+    $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $writeRoot 'wrapper-result.json') -Encoding utf8NoBOM
 }
 if ($result.status -in @('NATIVE_OBSERVED_REVIEW_REQUIRED', 'COMPILE_OK', 'VALIDATION_OK')) { exit 0 }
 exit 1

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """#78 旧王 Old King 表现收据的离线复算器（不启动游戏、不联网）。
 
-输入：一个 native 输出目录，例如 build/lane-78-a1/native-78-<ts>/，其中
-    native/A/receipts/cycle-<n>/<case>.json
-    native/B/receipts/cycle-<n>/<case>.json
-    native/A/projectile-instance.json（cycle 1 的规范证据，作为存在性检查）
+输入：一个 native 输出目录，例如 build/lane-78-a3/native-78-<ts>/。runner 的真实布局是
+    <root>/A|B/receipts/cycle-<n>/<case>.json
+    <root>/A|B/projectile-instance.json（cycle 1 的规范证据，作为存在性检查）
+（tests/RealPlayProbe.cs:103：每端 output 就是 <runner OutputDirectory>/<role>）。
+为兼容把两端 staging 到 native/ 的旧 wrapper，<root>/native/<role>/... 仍被接受（direct 优先）。
 
 做三件事：
   1) 校验每份收据的公共头字段齐全（票面/入口/身份/窗口/血量/输入恢复/drops/uncovered/cells）。
@@ -79,10 +80,18 @@ def recompute(cell):
     return value, "recomputed from observed"
 
 
+def resolve_role_dir(root, role):
+    """Runner layout is <root>/<role>; keep <root>/native/<role> for wrapper-staged runs."""
+    direct = os.path.join(root, role)
+    if os.path.isdir(direct):
+        return direct
+    return os.path.join(root, "native", role)
+
+
 def find_receipts(root):
     found = []
     for role in ("A", "B"):
-        base = os.path.join(root, "native", role, "receipts")
+        base = os.path.join(resolve_role_dir(root, role), "receipts")
         if not os.path.isdir(base):
             continue
         for cycle_dir in sorted(os.listdir(base)):
@@ -118,7 +127,8 @@ def main(argv):
         return 2
     receipts = find_receipts(root)
     if not receipts:
-        print("INVALID no receipts under %s/native/<role>/receipts/cycle-*/<case>.json" % root)
+        print("INVALID no receipts under %s/<role>/receipts/cycle-*/<case>.json"
+              " (native/<role> also accepted)" % root)
         return 2
     for role, cycle, case, path in receipts:
         try:
@@ -156,7 +166,7 @@ def main(argv):
                          "recomputed": None, "reason": "declared-uncovered",
                          "receipt": os.path.relpath(path, root).replace("\\", "/")})
     for role in ("A", "B"):
-        canonical = os.path.join(root, "native", role, "projectile-instance.json")
+        canonical = os.path.join(resolve_role_dir(root, role), "projectile-instance.json")
         if not os.path.isfile(canonical):
             problems.append("INVALID(missing-canonical-evidence) %s" % canonical)
     summary["invalid"] = problems
@@ -178,7 +188,12 @@ def main(argv):
                      ensure_ascii=False))
     for problem in problems:
         print(problem)
-    return 0 if summary["status"] == "PASS_OFFLINE" else 1
+    # Exit codes keep INVALID and FAIL_NATIVE apart (the wrapper classifies on them).
+    if any(not problem.startswith("FAIL_NATIVE") for problem in problems):
+        return 2
+    if summary["status"] != "PASS_OFFLINE":
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

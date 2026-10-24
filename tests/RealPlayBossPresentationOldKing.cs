@@ -1126,8 +1126,16 @@ public sealed partial class RealPlayProbe
             if (bossIntroOldKingHarnessFailed)
                 InstanceFatal(false, "FAIL_HARNESS",
                     bossIntroOldKingHarnessReason ?? "the Old King harness did not produce a usable sequence");
+            else if (bossIntroOldKingPassed)
+                Check(true, "original Old King entrance, fight, death show and exit observations recorded");
             else
-                Check(bossIntroOldKingPassed, "original Old King entrance, fight, death show and exit observations recorded");
+                // #78 w1: this used to be a throwing Check inside a Unity-scheduled coroutine. The exception
+                // killed the cycle coroutine, the probe's outer coroutine waited for it forever (c2/c3 never
+                // ran) and the capture-profile close was never written. The per-cycle verdict now lives in
+                // that cycle's own receipt (status=FAIL_NATIVE) and never takes the whole run down here.
+                Log("OLDKING-CYCLE-FAIL cycle=" + bossPresentationOldKingCycle.ToString(CultureInfo.InvariantCulture)
+                    + " original Old King entrance, fight, death show and exit observations incomplete;"
+                    + " receipt=FAIL_NATIVE");
             yield return Barrier("oldking-complete-c" + bossPresentationOldKingCycle);
         }
         finally
@@ -2516,7 +2524,10 @@ public sealed partial class RealPlayProbe
                 ResetBossPresentationOldKingCycle();
                 Log("OLDKING cycle " + cycle.ToString(CultureInfo.InvariantCulture) + " re-armed");
             }
-            yield return StartCoroutine(BossIntroOldKingRunCycle());
+            // #78 w1: direct nesting instead of StartCoroutine. The probe's own coroutine stack calls
+            // MoveNext and catches exceptions there, so a harness failure still reaches Finish (which writes
+            // the capture-profile close receipt) instead of leaving the probe hung until the runner timeout.
+            yield return BossIntroOldKingRunCycle();
             WriteBossPresentationOldKingReceipts(cycle);
             if (bossIntroOldKingHarnessFailed)
             {
@@ -2525,7 +2536,10 @@ public sealed partial class RealPlayProbe
                 break;
             }
         }
-        Check(bossIntroOldKingPassed && bossPresentationOldKingReceipts > 0,
+        // Cycle verdicts live in the per-cycle receipts (FAIL_NATIVE there); this probe-level check only
+        // proves the receipts were really written, so the wrapper/analyzer can decide fail vs pass without
+        // the runner turning into INVALID(runner-exit).
+        Check(bossPresentationOldKingReceipts > 0,
             "every selected Old King presentation case carries its own receipt ("
             + bossPresentationOldKingReceipts.ToString(CultureInfo.InvariantCulture) + " written, cycles="
             + repeats.ToString(CultureInfo.InvariantCulture) + ", cases="

@@ -30,6 +30,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     // #270: probe-side capture profile (Full = legacy; Performance = light; Motion = diagnostic).
     private string captureProfile;
     private bool captureProfileExplicit;
+    private bool captureProfileCloseWritten;
     private int teammateCaptureHookCount;
     // #23: GC.GetTotalMemory(false) 在 Unity 旧 Mono 上是 used-size 估计
     // （mono_gc_get_used_size = mono_gc_get_heap_size - GC_get_free_bytes），不是容量。
@@ -1488,6 +1489,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     }
     private void Finish(string result)
     {
+        if (!captureProfileCloseWritten) WriteCaptureProfile("close"); // W-SHARED-16: close before teardown can throw; idempotent, :1524 final write kept
         FinishProbeRoomCamera();
         // Every player the fixture raised goes back to its own captured value here as well, so a driver
         // whose own finally block never ran (or that raised through the shared path only) cannot leave a
@@ -3744,6 +3746,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             json.Append(",\"closeReason\":\"").Append(phase == "close" ? "probe-close" : "open").Append('"');
             json.Append('}');
             File.WriteAllText(Path.Combine(output, "capture-profile.json"), json.ToString());
+            if (phase == "close") captureProfileCloseWritten = true;
         }
         catch (Exception error)
         {
