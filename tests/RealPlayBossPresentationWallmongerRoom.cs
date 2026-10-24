@@ -184,6 +184,17 @@ public sealed partial class RealPlayProbe
         }
     }
 
+    private static string BossPresentationWallmongerRoomForbiddenTransport()
+    {
+        string progression = Arg("-etgm-floor-progression");
+        string startFloor = Arg("-etgm-progression-start-floor");
+        int parsed;
+        bool jumped = startFloor != null && int.TryParse(startFloor, out parsed) && parsed > 1;
+        if (string.Equals(progression, "true", StringComparison.OrdinalIgnoreCase) || jumped)
+            return "INVALID(fixture:transport-not-native:floor-progression-or-start-floor)";
+        return "none";
+    }
+
     private bool BossPresentationWallmongerRoomBossRoomPlaced()
     {
         try
@@ -812,7 +823,14 @@ public sealed partial class RealPlayProbe
                 "cameraView", BossPresentationWallmongerRoomCameraView,
                 "cameraRows", bossPresentationWallmongerRoomCameraRows,
                 "roomPlanSource", bossPresentationWallmongerRoomPlanSource,
+                // transport is three-state: none (not descended), descend:warp-elevator (native), or the
+                // INVALID(fixture:transport-not-native:*) string when the descend failed.
                 "transport", bossPresentationWallmongerRoomTransport,
+                "normalRoomsCleared", 0,
+                "floor1BossDefeated", false,
+                // WarpToPoint is admitted only for the A/B platform hop on the same floor; any floor change
+                // through it (or through LoadLevel/LoadCustomFlowForDebug/-StartFloor) is a transport violation.
+                "transportForbidden", BossPresentationWallmongerRoomForbiddenTransport(),
                 "resolveBasis", ResolveBasisOf(bossPresentationWallmongerRoomResolveHow),
                 "screenshots", "screenshots/<phase>.png (gather-done/intro-start/intro-end/combat/death)",
                 "targetFloor", BossPresentationWallmongerRoomTargetFloor,
