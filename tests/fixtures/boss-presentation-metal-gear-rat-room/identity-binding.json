@@ -303,10 +303,11 @@
   "entryChain": [
     {
       "id": "E1",
-      "segment": "二层秘密门 + 钥匙",
-      "status": "UNCOVERED(segment:secret-door-key-not-instrumented)",
+      "segment": "二层秘密门 + 钥匙（位置来自调度指令，未在仓库绑定）",
+      "status": "UNCOVERED(segment:secret-door-location-not-bound-in-repo)",
+      "note": "位置来自调度指令，未在仓库绑定：仓库内无该入口位置的行号证据（#101 纪律：字符串相邻不算绑定）；tt_nakatomi 属 OFFICEGEON 墓穴商店坑道，不是鼠王巢穴",
       "evidence": [
-        "tests/run_real_play_probe.ps1:832 named fixture only binds test_id/Issue/target floor 0..8",
+        "tests/run_real_play_probe.ps1:851 named fixture only binds test_id/Issue/target floor 0..8",
         "tests/ProbeBossRoutePlan.ps1:116 route kind set is declarative only",
         "tests/RealPlayBossRoutePlan.cs:3 route plan is a recorder: no level load, no teleport"
       ]
@@ -317,7 +318,7 @@
       "status": "UNCOVERED(segment:rat-maze-navigation-not-instrumented)",
       "evidence": [
         "no room-navigation capability in the named fixture channel",
-        "tests/RealPlayBossPresentationFixture.cs:1743/:1780 shared layer marks only elevator and boss-door steps"
+        "tests/RealPlayBossPresentationFixture.cs:1933/:1970 shared layer marks only elevator and boss-door steps"
       ]
     },
     {
