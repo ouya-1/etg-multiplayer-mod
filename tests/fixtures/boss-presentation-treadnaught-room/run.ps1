@@ -43,6 +43,7 @@ $arguments = [ordered]@{
     # Contract: tests/run_real_play_probe.ps1:222 requires boss-room-entry FloorCount exactly 2.
     # Never bind this to targetFloor; floor-1 bosses would fail ValidateRange(2,5).
     FloorCount = 2
+    FreshHost = $false   # host save isolation is explicit; no silent switch
     TimeoutSeconds = $TimeoutSeconds
 }
 if ($Seed -gt 0 -and [int]$config.seed -ne $Seed) { throw 'Seed argument contradicts fixture.json.' }

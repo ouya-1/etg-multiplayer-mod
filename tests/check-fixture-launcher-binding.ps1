@@ -12,7 +12,10 @@ $targets = @(
     [pscustomobject]@{ name = 'bulletking'; path = 'boss-presentation-bulletking-room/run.ps1'; preflight = $true },
     [pscustomobject]@{ name = 'dragun'; path = 'boss-presentation-dragun-room/run.ps1'; preflight = $true },
     [pscustomobject]@{ name = 'gorgun'; path = 'boss-presentation-gorgun-room/run.ps1'; preflight = $true },
-    [pscustomobject]@{ name = 'ammoconda'; path = 'boss-presentation-ammoconda-room/run.ps1'; preflight = $false }
+    [pscustomobject]@{ name = 'ammoconda'; path = 'boss-presentation-ammoconda-room/run.ps1'; preflight = $false },
+    [pscustomobject]@{ name = 'gull'; path = 'boss-presentation-gull-room/run.ps1'; preflight = $true },
+    [pscustomobject]@{ name = 'highpriest'; path = 'boss-presentation-highpriest-room/run.ps1'; preflight = $true },
+    [pscustomobject]@{ name = 'treadnaught'; path = 'boss-presentation-treadnaught-room/run.ps1'; preflight = $true }
 )
 if ($Only.Count -gt 0) { $targets = @($targets | Where-Object { $Only -contains $_.name }) }
 if ($targets.Count -eq 0) { throw 'No wrappers selected' }
@@ -52,7 +55,9 @@ foreach ($target in $targets) {
     $argvBodies = @([regex]::Matches($text, '(?m)-Argv\s+@\((?<body>[^\r\n]*)\)') | ForEach-Object { $_.Groups['body'].Value })
     $argvLines = @(($text -split '\r?\n') | Where-Object { $_ -match '^\s*\$precheckArgv(\s*\+?=)' })
     $flags = @([regex]::Matches(($argvBodies + $argvLines -join [Environment]::NewLine), "'(-[A-Za-z][A-Za-z0-9]*)'") | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
-    Add-Assertion ('WRAPPER_{0}_ARGV_FLAG_COUNT_8' -f $upper) $source ($flags.Count -eq 8)
+    $expectedFlags = @($paramNames | Where-Object { $_ -notin @('Seed','BossPresentationFixturePinBossRoom') } | ForEach-Object { '-' + $_ } | Sort-Object)
+    $actualFlags = @($flags | Sort-Object)
+    Add-Assertion ('WRAPPER_{0}_ARGV_FLAG_SET_EQ_EXPECTED' -f $upper) $source (($actualFlags -join '|') -eq ($expectedFlags -join '|'))
     $missingFlags = @($flags | Where-Object { $paramNames -notcontains $_.TrimStart('-') } | Select-Object -Unique)
     Add-Assertion ('WRAPPER_{0}_ARGV_FLAGS_DECLARED_IN_PARAM' -f $upper) $source ($missingFlags.Count -eq 0)
     if ($target.preflight) {

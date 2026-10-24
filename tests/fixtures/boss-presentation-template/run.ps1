@@ -37,12 +37,13 @@ $arguments = [ordered]@{
     BossPresentationFixtureRoomName = $config.expectedRoom.name
     BossPresentationFixtureObservationSeconds = [int]$config.observationSeconds
     BossPresentationFixturePinBossRoom = [bool]$config.pinBossRoom
-    RoutePlan = $(if ($RoutePlan) { [IO.Path]::GetFullPath($RoutePlan) } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'route.json') -PathType Leaf) { (Join-Path $PSScriptRoot 'route.json') } else { '' })
+    RoutePlan = $(if (-not [string]::IsNullOrWhiteSpace($RoutePlan)) { [IO.Path]::GetFullPath($RoutePlan) } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'route.json') -PathType Leaf) { (Join-Path $PSScriptRoot 'route.json') } else { '' })
     CameraView = $CameraView
     RoleCount = 2
     # Contract: tests/run_real_play_probe.ps1:222 requires boss-room-entry FloorCount exactly 2.
     # Never bind this to targetFloor; floor-1 bosses would fail ValidateRange(2,5).
     FloorCount = 2
+    FreshHost = $false   # host save isolation is explicit; no silent switch
     TimeoutSeconds = $TimeoutSeconds
 }
 if ($Seed -gt 0 -and [int]$config.seed -ne $Seed) { throw 'Seed argument contradicts fixture.json.' }

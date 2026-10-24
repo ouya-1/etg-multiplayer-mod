@@ -49,6 +49,7 @@ $arguments = [ordered]@{
     CameraView = $CameraView
     RoleCount = 2
     FloorCount = [int]$config.targetFloor
+    FreshHost = $false   # host save isolation is explicit; no silent switch
     TimeoutSeconds = $TimeoutSeconds
 }
 if ($Seed -gt 0 -and [int]$config.seed -ne $Seed) { throw 'Seed argument contradicts fixture.json.' }

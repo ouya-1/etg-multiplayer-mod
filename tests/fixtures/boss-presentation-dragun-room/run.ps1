@@ -41,6 +41,7 @@ $arguments = [ordered]@{
     # Contract: tests/run_real_play_probe.ps1:222 requires boss-room-entry FloorCount exactly 2.
     # Never bind this to targetFloor; floor-1 bosses would fail ValidateRange(2,5).
     FloorCount = 2
+    FreshHost = $false   # host save isolation is explicit; no silent switch
     TimeoutSeconds = $TimeoutSeconds
 }
 if ($null -ne $config.PSObject.Properties['seed'] -and [int]$config.seed -gt 0) { $arguments.Seed = [int]$config.seed }

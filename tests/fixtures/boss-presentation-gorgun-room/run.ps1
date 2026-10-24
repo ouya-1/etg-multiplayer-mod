@@ -40,6 +40,7 @@ $arguments = [ordered]@{
     # Contract: tests/run_real_play_probe.ps1:222 requires boss-room-entry FloorCount exactly 2.
     # Never bind this to targetFloor; floor-1 bosses would fail ValidateRange(2,5).
     FloorCount = 2
+    FreshHost = $false   # host save isolation is explicit; no silent switch
     TimeoutSeconds = $TimeoutSeconds
 }
 $env:ETGM_BOSS_PRESENTATION_OBSERVE_ONLY = if ($ObserveOnly) { "1" } else { "0" }

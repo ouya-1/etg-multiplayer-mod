@@ -2,7 +2,8 @@
 param(
     [string]$Root = (Join-Path $PSScriptRoot 'fixtures'),
     [string]$ProductPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'build/EtgMultiplayerMod.dll'),
-    [string[]]$Only = @()
+    [string[]]$Only = @(),
+    [int]$ExpectedSources = 133
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
@@ -46,7 +47,8 @@ function Static-Check([string]$path) {
     $argvLines = @(($t -split '\r?\n')|?{$_ -match '^\s*\$precheckArgv(\s*\+?=)'})
     $flags = @([regex]::Matches((($argvBodies+$argvLines) -join [Environment]::NewLine),"\'(-[A-Za-z][A-Za-z0-9]*)'")|%{$_.Groups[1].Value}|Select-Object -Unique)
     $save = $t -match '\$arguments\.SaveProtectionWaived\s*=\s*\$true'
-    return [pscustomobject]@{param=$params;args=$args;pre=$pre;flags=$flags;save=$save;preflight=$fm.Success}
+    $fresh = $t -match 'FreshHost\s*=\s*\$false'
+    return [pscustomobject]@{param=$params;args=$args;pre=$pre;flags=$flags;save=$save;preflight=$fm.Success;fresh=$fresh}
 }
 function Compile-One([string]$wrapper,[string]$name) {
     $out = Join-Path (Join-Path $gateRoot 'compile') $name
@@ -54,7 +56,8 @@ function Compile-One([string]$wrapper,[string]$name) {
     & $wrapper -ProductPath $ProductPath -Out $out *>&1 | Tee-Object -FilePath $log | Out-Null
     $exit = $LASTEXITCODE
     $text = if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log -Raw}else{''}
-    $sources = $text -match 'COMPILE_ONLY_SOURCES=133'
+    $sourceMatch = [regex]::Match($text,'COMPILE_ONLY_SOURCES=(\d+)')
+    $sources = ($sourceMatch.Success -and [int]$sourceMatch.Groups[1].Value -eq $ExpectedSources)
     $included = $text -match 'COMPILE_ONLY_FIXTURE_INCLUDED=True'
     $csc = $text -match 'COMPILE-ONLY NOT-LAUNCHED'
     return ($sources -and $included -and -not ($text -match 'error CS'))
@@ -93,6 +96,13 @@ foreach($target in $targets) {
     $compile = Compile-One $dynamicWrapper $target.name
     $go = Go-One $dynamicWrapper $target.name
     $rows.Add([pscustomobject]@{fixture=$target.name;compile=$(if($compile){'PASS'}else{'FAIL'});precheck=$(if($go){'PASS'}else{'FAIL'});launch=$(if($launchMode -and $st.save){'PASS'}else{'FAIL'});keyset=$(if($keyset){'PASS'}else{'FAIL'});argv=$(if($argv){'PASS'}else{'FAIL'})})
+    $u = $target.name.ToUpperInvariant()
+    Add-A ("FIXTURE_" + $u + "_COMPILE_ONLY") $wrapper $compile
+    Add-A ("FIXTURE_" + $u + "_GO_PRECHECK") $wrapper $go
+    Add-A ("FIXTURE_" + $u + "_LAUNCH_MODE") $wrapper ($launchMode -and $st.save)
+    Add-A ("FIXTURE_" + $u + "_PREFLIGHT_KEYSET") $wrapper $keyset
+    Add-A ("FIXTURE_" + $u + "_ARGV_PARAMS") $wrapper $argv
+    Add-A ("WRAPPER_" + $u + "_FRESH_HOST_FALSE") $wrapper $st.fresh
 }
 if ($templateGenerated -and (Test-Path -LiteralPath $templateGenerated)) { Remove-Item -LiteralPath $templateGenerated -Recurse -Force }
 $rows | Format-Table -AutoSize | Out-String -Width 220 | Write-Output
