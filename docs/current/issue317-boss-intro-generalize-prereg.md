@@ -61,7 +61,7 @@
 结论（票面已定案）：除 GatlingGull（通用通道）与 Gorgun(=Meduzi)（专属 clip 通道）外，其它 Boss 的客机入场
 **没有可回放精灵素材**，这是十几张 Boss 票无法收单的结构性原因；GO-80g 进一步表明 **Gull 自己也可能没通**（情形 A）。
 
-## 3. 改动设计（`src/EtgMultiplayerBosses.cs` 内最小改动点；v3 尚未实施，待 sisyphus 批准）
+## 3. 改动设计（`src/EtgMultiplayerBosses.cs` 内最小改动点；v3 已实施并提交 `91459ed`）
 
 ### 3.1 发送侧（`BroadcastBossState`，10Hz）
 
@@ -241,7 +241,62 @@ if (running && !gullIntroFilled && actor.GetComponent<MeduziIntroDoer>() == null
 - `INVALID(native:P0-not-observed)` / `INVALID(native:gull-intro-material-missing)` / `INVALID(native:receipt-cannot-distinguish-clone-vs-body)`
 - `UNCOVERED(...)` 见 §7（不是失败，但必须随窗口收据披露）
 
-## 9. 离线门（v3 设计，待实施后执行；不在本 PREREG 里声称已通过）
+## 9. 离线门（v3 已执行；原始输出逐字回填）
+
+### 9.1 产品构建门（gate worktree @ `91459ed`）
+
+~~~
+GATE_STARTED=2026-10-25 06:51:22 +08:00
+BUILD-OK NOT-DEPLOYED
+GATE_FINISHED=2026-10-25 06:51:23 +08:00
+BUILD_EXIT=0
+$ grep -c 'error CS' build/gate-build.log        → 0
+$ grep -c 'warning CS' build/gate-build.log      → 72
+$ sha256sum build/EtgMultiplayerMod.dll
+df1207e80af9b62524fd0aa1e9e3cade0cf9b19d554b190321e4a8d42e1125b8 *build/EtgMultiplayerMod.dll
+$ stat -c '%s' build/EtgMultiplayerMod.dll        → 4475904
+$ sha256sum build/product-compile.rsp
+f80b99a7567f8181ac1776facc7c29d81018d801ab6f42dd1ac9586a1f70fe7d *build/product-compile.rsp
+$ stat -c '%s' build/product-compile.rsp          → 49804
+$ sha256sum build/gate-build.log
+7d3be394718964484afa1a401e3274b5ed88bbf78d9ebc2d022abf8db903d469 *build/gate-build-91459ed.log
+~~~
+清理：`REMOVE_EXIT=0`、`PRUNE_EXIT=0`、`GATE_GONE`；gate 目录 114,618,826 B 已释放。
+
+### 9.2 五夹具 `-CompileOnly`（gate DLL 为 ProductPath）
+
+| 夹具 | driver | exit | status | sources | fixtureIncluded | cscExit | error CS |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| gorgun | RealPlayBossPresentationGorgun.cs | 0 | COMPILE_OK | 133 | True | 0 | 0 |
+| ammoconda | RealPlayBossPresentationBashellisk.cs | 0 | COMPILE_OK | 133 | True | 0 | 0 |
+| beholster | RealPlayBossPresentationBeholster.cs | 0 | COMPILE_OK | 133 | True | 0 | 0 |
+| bulletking | RealPlayBossPresentationBulletKing.cs | 0 | COMPILE_OK | 133 | True | 0 | 0 |
+| gull | RealPlayBossPresentationGatlingGull.cs | 0 | COMPILE_OK | 133 | True | 0 | 0 |
+
+（gorgun/beholster/bulletking/gull 带 `-RoutePlan`；ammoconda 夹具无 `route.json`，按实况不传。）
+
+### 9.3 纯函数/静态门
+
+```
+SUMMARY PASS failures=0 run=...\build\boss-intro-replay-20261025-065154-278
+PASS baseline summary SUMMARY checks=40 failures=0
+PASS STATIC_FROZEN gull-material-block sha=561FFD... bytes=822
+PASS STATIC_FROZEN meduzi-intro-method sha=9C7AFC... bytes=1267
+PASS STATIC_FROZEN gull-feather-method sha=D9CCC8... bytes=482
+PASS STATIC_FROZEN gull-bit3-term sha=20D103... bytes=24
+（STATIC_WIRING ×8、STATIC_OLD_GULL_GATE、STATIC_GENERIC_BLOCK ×4 全 PASS；23 个变异负控全部被捕获）
+```
+
+### 9.4 其它
+
+```
+$ pwsh -NoProfile -File tests/test_boss_route_plan.ps1
+SUMMARY pass=19 fail=0 temp=...\boss-route-92165e3482044e54a66a0793e8b36333
+$ git diff --check
+(exit 0，无输出)
+```
+
+**门定义（供复核，与上面执行结果一一对应）**
 
 1. **产品构建门**（gate worktree `..\etgm-317-gate`，detached 到本 lane 新 HEAD，预建 `build/`）：
    `pwsh -NoProfile -File <gate>\build_and_run.ps1 -BuildOnly`；要求 `BUILD_EXIT=0`、`error CS=0`、`warning CS=72`；
@@ -263,17 +318,18 @@ if (running && !gullIntroFilled && actor.GetComponent<MeduziIntroDoer>() == null
 
 ## 10. 六项身份
 
-> **v3 说明**：以下 `base` 固定不变；`HEAD / patchHash / 文件数` 属于 **v3 实施后的新提交**，当前 PENDING。
-> 上一轮（v2）身份仅作历史留档，已不适用于本设计：HEAD `7b20327`、patchHash `b9629f67…`（38,384 B / 3 文件）——**作废，不再引用为交付身份**。
+> **v3 说明**：`base` 固定不变；`HEAD / patchHash / 文件数` 是 v3 代码提交 `91459ed` 的读数。
+> 本文件回填后还会产生一个仅含 docs 的提交（最终 HEAD 在交付报告给出）。
+> 上一轮（v2）身份仅作历史留档：HEAD `7b20327`、patchHash `b9629f67…`（38,384 B / 3 文件）——**作废**。
 
 | 项 | 值 |
 | --- | --- |
 | base | `9897d2909f056c4a0c2b2576d6642ada5e865b8e`（`git merge-base main HEAD`，固定） |
-| HEAD(40) | PENDING（v3 代码提交） |
-| patchHash（`git diff --binary $(git merge-base main HEAD)..HEAD -- src tests \| sha256sum`） | PENDING（sha256 / bytes / 文件数） |
-| 文件数 | PENDING（src 1 + tests 2；docs 不计入 `-- src tests`） |
-| plan（本 PREREG v3） | 本文件：见交付报告的三字段（行数 / 字节 / sha256） |
-| 构建事实 | PENDING（构建时刻 + gate HEAD + rsp sha 三元组；不声称可复现） |
+| HEAD(40) | `91459edbdf6617ccfbb78a4d7f6e6e8547b97965`（v3 代码提交；构建门构建于此） |
+| patchHash（`git diff --binary $(git merge-base main HEAD)..HEAD -- src tests \| sha256sum`） | `06239a3e44022baa1e3e97f65992360b453b52d987739dc007ea786ea386958b` / `47,527 B` / `3 文件` |
+| 文件数 | 3（`src/EtgMultiplayerBosses.cs` + 2 个 tests 文件；docs 不计入 `-- src tests`） |
+| plan（本 PREREG v3） | 回填前：321 行 / 31,088 B / `b94f845f78f8fcc59bdb6e1c8a94f05fa5f1722521848995c5e1930bcb629fe3`；回填后最终版三字段由交付报告给出 |
+| 构建事实 | `2026-10-25 06:51:22→06:51:23 +08:00` + gate HEAD `91459ed` + rsp `f80b99a7567f8181ac1776facc7c29d81018d801ab6f42dd1ac9586a1f70fe7d`；不声称可复现 |
 
 ## 11. 原生窗（prometheus 执行，本 lane 不启动 EtG）
 
@@ -302,9 +358,9 @@ if (running && !gullIntroFilled && actor.GetComponent<MeduziIntroDoer>() == null
 
 | 项 | 状态 |
 | --- | --- |
-| 产品码 + 离线单测 | **v3 尚未实施**（本 PREREG 等 sisyphus 批准后再动 src） |
-| 编译门（BUILD_EXIT=0 / error CS=0 / warning CS=72） | PENDING（v3 实施后重跑；v2 的 `BUILD_EXIT=0/0/72` 已随设计变更作废） |
-| 五夹具 `-CompileOnly` | PENDING（v3 实施后重跑） |
+| 产品码 + 离线单测 | **已实施**：baseline `checks=40 failures=0`；23 个变异负控全部被捕获；四块冻结 SHA+bytes 命中（822/1267/482/24 B） |
+| 编译门（BUILD_EXIT=0 / error CS=0 / warning CS=72） | **已通过**：`BUILD_EXIT=0`、`error CS`=0、`warning CS`=72、`BUILD-OK NOT-DEPLOYED` |
+| 五夹具 `-CompileOnly` | **已通过 ×5**：全部 `COMPILE_OK / sources=133 / fixtureIncluded=True / cscExit=0 / error CS=0` |
 | P0 原生窗 | **未跑（本 lane 不启动 EtG）** ⇒ 当前**不可收单**；形态 = `BLOCKED(native-window:P0-not-run)`，等 prometheus GO |
 | 诚实自评 | 离线通过 ≠ 功能通过；若 P0 没看到 Gull/非 Gull 入场素材，本票不得关闭，转「退回修正」并保留真实读数 |
 
@@ -322,4 +378,5 @@ if (running && !gullIntroFilled && actor.GetComponent<MeduziIntroDoer>() == null
 - epoch 1（2026-10-25）：PREREG 初稿，供 sisyphus 格式门。base 固定 `9897d29`；main 已前进到 `e999d69`（#85 tests/docs），本 lane 不 rebase。
 - epoch 2（2026-10-25）：sisyphus `VALID 0 reviewed hits:1`；按裁定撤销 E3、接收侧改方案 B（①只在 `bit0=1 && bit3=1` 时要求 `introSprite>=0`；③④ 未置位允许 legacy 0）。产品码/两个 tests/PREREG 落盘并提交 `245b008`。
 - epoch 3（2026-10-25）：按 sisyphus 复核加 E1b（Gull-only legacy 还原，wire 与 base 零差异）与 legacy 0 白名单；提交 `7b20327`，v2 离线门/构建门/五夹具全绿（原始输出仅留档）。
-- epoch 4（2026-10-25）：**GO-80g 修正**。`x70Flags` 量具未接线，不能假定 Gull 已通；本 PREREG v3 把「情形 A：先让 Gull 自己通」与「情形 B：非 Gull 泛化」各写成判据，并要求 Gull 在新逻辑下拿到非 -1 `introSprite`。**只改 PREREG，未动 src**；等 sisyphus 批准后按 v3 实施并重跑全部门。
+- epoch 4（2026-10-25）：**GO-80g 修正**。`x70Flags` 量具未接线，不能假定 Gull 已通；本 PREREG v3 把「情形 A：先让 Gull 自己通」与「情形 B：非 Gull 泛化」各写成判据，并要求 Gull 在新逻辑下拿到非 -1 `introSprite`。只改 PREREG，未动 src。
+- epoch 5（2026-10-25）：sisyphus 批准 v3 实施。`src` 落盘 E1b（`gullIntroFilled`/`genericMaterialFilled` + 无素材清 bit3）与 E2 泛化（Gull 运行中无专属素材时用自身 `actor.sprite`），冻结四块仍 822/1267/482/24 B；提交 `91459ed`。构建门 `BUILD_EXIT=0 / error CS=0 / warning CS=72`、五夹具 `-CompileOnly` ×5 全 `COMPILE_OK`、单测 `checks=40 failures=0`（23 个负控）、route 19/19、`git diff --check` 0。P0 原生窗仍未跑；等 #86 量具先合、v3 合入后由 prometheus 跑 GO-80i（报告须标明情形 A/B）。
