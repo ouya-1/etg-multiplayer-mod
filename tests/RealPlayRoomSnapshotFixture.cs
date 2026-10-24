@@ -82,6 +82,9 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
     // log tails. Every field here is a value, not a verdict (the verdicts stay in the receipts).
     private string sessionStatusPath, sessionState = "armed", sessionFailure;
     private readonly List<string> stageHistory = new List<string>();
+    // gob3e5 checkpoint: how long the current stage has been silent (no AddStage). The runner prints
+    // it in every diag line so a stalled floor transition is visible mid-window, not only at the end.
+    private float lastStageRealtime;
     private readonly List<string> criteriaRows = new List<string>();
     private int statusWrites, statusReads;
     private bool statusRoundtripOk = true;
@@ -330,6 +333,15 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
             FinishSuite("INVALID(mode-room-mismatch)", "mode=" + mode + " category=" + RoomCategory());
             yield break;
         }
+        // The floor intro spawns the starting room's enemies a few seconds after floor ready, and
+        // teleporting the player during that intro NREs inside PlayerController.HandleTeleport
+        // (gob3e5: AttemptTeleportToRoom -> NullReferenceException -> the coroutine chain died).
+        // Give the starting room its own window first; only then move, and only with WarpToPoint.
+        if (mode == "room" && ActiveEnemyCount() == 0)
+        {
+            yield return StartCoroutine(Wait("starting room enemies", StartingRoomEnemies, 90f));
+            if (finished) yield break;
+        }
         if (mode == "room" && ActiveEnemyCount() == 0)
         {
             bool sought = false;
@@ -337,11 +349,16 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
             if (!sought)
             {
                 FinishSuite("INVALID(no-combat-room)", "no combat room with active enemies reachable from "
-                    + trackedRoom.GetRoomName());
+                    + trackedRoom.GetRoomName() + " " + DiagnosticFields());
                 yield break;
             }
             uncovered.Add("ROOM_SEEK_TELEPORT:" + trackedRoom.GetRoomName());
         }
+        // gob3e5: the state must advance once the waits are done, otherwise the diag line keeps
+        // showing the last wait while the case pipeline runs (contradiction the runner could not explain).
+        SetState("combat");
+        AddStage("combat-ready room=" + RoomNameSafe() + " enemies=" + ActiveEnemyCount().ToString(CultureInfo.InvariantCulture));
+        WritePendingCriteria("pending: combat room ready, cases not started");
         windowStartFrame = Time.frameCount;
         WriteReadyMarker("combat");
         if (actionList.Count == 1 && actionList[0] == "intro")
@@ -612,6 +629,7 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         yield return WaitFoyerDeparture();
         if (finished) yield break;
         AddStage("shared-run-started isFoyer=false");
+        WritePendingCriteria("pending: shared run started, waiting for floor ready");
         Logger.LogInfo("room-snapshot wait foyer departure satisfied isFoyer=false");
     }
 
@@ -659,6 +677,11 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
         }
     }
 
+    private bool StartingRoomEnemies()
+    {
+        return ActiveEnemyCount() > 0;
+    }
+
     private bool FloorReady()
     {
         GameManager manager = GameManager.Instance;
@@ -682,7 +705,10 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
             if (Time.realtimeSinceStartup - start > timeoutSeconds)
             {
                 string kind = String.Equals(label, "foyer departure", StringComparison.Ordinal)
-                    ? "foyer:departure-timeout" : "fixture:floor-transition-timeout:party=departure;bEntered=false";
+                    ? "foyer:departure-timeout"
+                    : (String.Equals(label, "floor ready", StringComparison.Ordinal)
+                        ? "fixture:floor-transition-timeout:party=departure;bEntered=false"
+                        : "fixture:wait-" + label.Replace(' ', '-') + "-timeout");
                 FailFoyer("INVALID(" + kind + "," + DiagCompact() + ")", "wait=" + label + " waited=" + Secs(start) + "s");
                 yield break;
             }
@@ -897,6 +923,7 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
     {
         if (stageHistory.Count >= 64) stageHistory.RemoveAt(0);
         stageHistory.Add(DateTime.UtcNow.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture) + "|" + detail);
+        lastStageRealtime = Time.realtimeSinceStartup;
     }
 
     private void SetState(string value)
@@ -943,6 +970,7 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
             + " charSelect=" + BoolText(CharacterSelectOpen())
             + " doIntroSequence=" + BoolText(Foyer.DoIntroSequence)
             + " doMainMenu=" + BoolText(Foyer.DoMainMenu)
+            + " lastStageAge=" + ((int)(Time.realtimeSinceStartup - lastStageRealtime)).ToString(CultureInfo.InvariantCulture)
             + " history=" + stageHistory.Count.ToString(CultureInfo.InvariantCulture);
     }
 
@@ -1055,6 +1083,7 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
             JsonField(body, "frame", Time.frameCount.ToString(CultureInfo.InvariantCulture), true);
             JsonField(body, "suiteRunId", JsonStr(suiteRunId), true);
             JsonField(body, "state", JsonStr(sessionState), true);
+            JsonField(body, "lastStageAgeSeconds", ((int)(Time.realtimeSinceStartup - lastStageRealtime)).ToString(CultureInfo.InvariantCulture), true);
             JsonField(body, "failure", JsonStr(sessionFailure == null ? "" : sessionFailure), true);
             JsonField(body, "stage", JsonStr(sessionState), true);
             // JSON literals are lowercase (a "True" here would make the runner's
@@ -1210,6 +1239,13 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
     // the real criteria file when the suite finishes.
     private void WritePendingCriteria()
     {
+        WritePendingCriteria("pending: shared run has not started yet");
+    }
+
+    // gob3e5 checkpoint: rewrite the criteria artifact when the shared run starts, so a later stall
+    // is described by the latest stage instead of the first PENDING snapshot.
+    private void WritePendingCriteria(string pendingReason)
+    {
         if (String.IsNullOrEmpty(output)) return;
         try
         {
@@ -1223,7 +1259,7 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
             JsonField(body, "role", JsonStr(role), true);
             JsonField(body, "pid", Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture), true);
             JsonField(body, "suiteStatus", JsonStr("PENDING"), true);
-            JsonField(body, "reason", JsonStr("pending: shared run has not started yet"), true);
+            JsonField(body, "reason", JsonStr(pendingReason), true);
             JsonField(body, "utc", JsonStr(DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture)), true);
             JsonField(body, "criteriaWriteCount", "0", true);
             JsonField(body, "criteria", "[]", false);
@@ -1438,22 +1474,23 @@ public sealed class RoomSnapshotFixture : BaseUnityPlugin
             candidates.Add(room);
         }
         candidates.Sort(CompareRooms);
-        int limit = Math.Min(3, candidates.Count);
+        int limit = Math.Min(2, candidates.Count);
         PlayerController player = GameManager.Instance.PrimaryPlayer;
         for (int i = 0; i < limit; i++)
         {
             RoomHandler candidate = candidates[i];
-            try { player.AttemptTeleportToRoom(candidate, true, true); }
+            // #298 form: WarpToPoint(room.area.UnitCenter). AttemptTeleportToRoom drives
+            // PlayerController.HandleTeleport and NREs when used right after the floor intro.
+            try { player.WarpToPoint(candidate.area.UnitCenter, false, true); }
             catch (Exception) { continue; }
-            int frames = 0;
-            while (player.CurrentRoom != candidate && frames < 300)
+            yield return StartCoroutine(Wait("combat room entry", delegate { return player.CurrentRoom == candidate; }, 60f));
+            if (finished) yield break;
+            if (player.CurrentRoom != candidate) continue;
+            float enemyStart = Time.realtimeSinceStartup;
+            while (ActiveEnemyCountFor(candidate) == 0 && Time.realtimeSinceStartup - enemyStart < 10f)
             {
-                frames++;
                 yield return null;
             }
-            if (player.CurrentRoom != candidate) continue;
-            yield return null;
-            yield return null;
             if (ActiveEnemyCountFor(candidate) > 0)
             {
                 trackedRoom = candidate;

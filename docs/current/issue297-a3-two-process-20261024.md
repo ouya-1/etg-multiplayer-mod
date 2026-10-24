@@ -65,7 +65,7 @@
 
 | 门 | 命令 / 产物 | 结果 |
 |---|---|---|
-| compile-only（CR-C5 修法后，2026-10-24 09:17） | `-CompileOnly -OutputDirectory build/lane-297-a3/compile-20261024091749` | `COMPILE_ONLY_PASS exit=0 psParseErrors=0`；`EtgRoomSnapshotFixture.dll` sha256 `C9F21DF07C219CDBE0007E174A1865F4181EEA1A35A17F0769600BE6270B2B4B`（73,728 B）；`compile-result.json`。csc 未加 `/deterministic`，每次编译 MVID 不同 ⇒ 窗口必须用当次编译产物 |
+| compile-only（CR-C6 修法后，2026-10-24 09:55） | `-CompileOnly -OutputDirectory build/lane-297-a3/compile-20261024095513` | `COMPILE_ONLY_PASS exit=0 psParseErrors=0`；`EtgRoomSnapshotFixture.dll` sha256 `D69D4CFB7551755FAA229246EBB14422521F89ECD472751EB6E48CAA1F881B94`（75,264 B）；`compile-result.json`。csc 未加 `/deterministic`，每次编译 MVID 不同 ⇒ 窗口必须用当次编译产物 |
 | PS7 AST（runner） | `Parser::ParseFile` | `PS_AST_ERRORS=0` |
 | PS7 AST（窗口助手） | `save-backup.ps1` / `save-compare.ps1` / launcher | 三者 `PS_AST_ERRORS=0` |
 | analyzer selftest | `python tests/analyze_room_snapshot.py --selftest` | `SELFTEST_PASS 8/8` |
@@ -81,7 +81,7 @@
 C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe -NoProfile
   -File "G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-297-a3\tests\run_room_snapshot_fixture.ps1"
   -SanityLaunch -SanityRunId sanity-native-20261024-gob3d7 -SanityTimeoutSeconds 90
-  -FixtureDll "G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-297-a3\build\lane-297-a3\compile-20261024091749\EtgRoomSnapshotFixture.dll"
+  -FixtureDll "G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-297-a3\build\lane-297-a3\compile-20261024095513\EtgRoomSnapshotFixture.dll"
   -CandidateManifest "G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue4-20261024-051812063-3b802902\result.json"
   -OutputDirectory "G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-297-a3\build\lane-297-a3\sanity-native-20261024-gob3d7"
 ```
@@ -99,7 +99,7 @@ C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\p
 ```
 
 - launcher splat（19 键，全部在 runner 参数表内）：`LaunchGame/UserAuthorizedLive/SaveProtectionWaived=true`、`Mode=room`、`Actions=snapshot,rewind,respawn`、`Repeat=3`、`RoleMode=actor`、`Roles=A,B`、`CameraView=room`、`Seconds=8`、`ObserveFrames=30`、`BasePort=19441`、`TimeoutSeconds=600`、`Python=python`、`CandidateManifest`、`FixtureDll`、`ExternalMonitoringRecord`、`NativeWindowId`、`OutputDirectory`。
-- 准入断言：`-Candidate` 必填 + sha 冻结 `4B41B945…1001`；dep 冻结 `54EB31AA…0341`；fixture `C9F21DF0…2B4B`；candidate manifest `ok=true/drift=false` 且 retained.sha 一致；extmon 存在（prometheus 窗内落，`tool=none/covered=false`）；out 必须新且含 GO nonce；EtG=0；19441/19442 可绑；采样器 0（隔 3 s 两次）。
+- 准入断言：`-Candidate` 必填 + sha 冻结 `4B41B945…1001`；dep 冻结 `54EB31AA…0341`；fixture `D69D4CFB…1B94`；candidate manifest `ok=true/drift=false` 且 retained.sha 一致；extmon 存在（prometheus 窗内落，`tool=none/covered=false`）；out 必须新且含 GO nonce；EtG=0；19441/19442 可绑；采样器 0（隔 3 s 两次）。
 - 存档：开窗前 `save-backup.ps1` 备份 `%USERPROFILE%\AppData\LocalLow\Dodge Roll\Enter the Gungeon` → `<out>/save-backup/` + `<out>/save-backup.manifest.json`；窗后 `save-compare.ps1` **只比对不还原**（`<out>/save-compare.json`，`restored=false`）。
 - 预计墙钟：A 启动 ~35 s、B 错峰 ~2 s + 启动 ~35 s（重叠）、入场 ~60–120 s、18 份 case ~160 s、退场 ~10 s ⇒ 约 300–420 s；budget 600 s。
 
@@ -162,3 +162,23 @@ C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\p
 3. B 端证据不另立断言：runner 每角色打印 `DEPARTURE role=… remoteSlotEntered=… floorStage=… fingerprint=… lobbyEvents=… departureInitiated=… waitDepartureSatisfied=… waitFloorReadySatisfied=…` 并写入 `window-result.json` 的 `results[].departure`；B 是否进房以 mod 自报的 `Remote slot <host> entered <room>` / `FLOOR-TRANSITION … stage=` / `FLOOR-FINGERPRINT` 为准（`src/EtgMultiplayerFloorTransitionTrace.cs:116-145`），夹具只等结果行；
 4. 失败路径也有判据文件：夹具在写 lobby ready 时先落 `criteria-<role>.json`（`status=PENDING`、count=0、带 reason），runner 对空判据打印 `CRITERIA_ZERO role=… source=… status=… reason=…`；
 5. 首行 diag 自相矛盾（`A[missing]` 与 `exit A:running` 同现）：无 status 文件时改印 `[no-status-yet,pid=…,exit=…]`。
+
+### 9.5 产品窗 gob3e5（2026-10-24 09:32–09:42，600 s，双进程）——本批收口：**卡住了**
+
+- 窗口产物：`window-result.json` sha256 `F64E05E814564115175691647220C729D6DDD4619DB8AA70BA1EE4DC42B1E2E2`（status `INVALID(window-deadline): seconds=600`）；`window-diag.log` sha256 `0D274DA5278B1D9E821698193560A7B85E90725F5D2AEF334444C24808C308B0`（121 行）；`root/A/player.log` sha256 `1EAB496031E1B08ABB18A6BFDA2B0EAC1EFD6A21031BD96B0D30844438612A0B`；`root/B/player.log` sha256 `E1B3A9C3205A7DA49187353BA243007D1E16773C16F2C30F260B9C86652E789B`。
+- **双进程与楼层切换都成立**（比 gob3e4 又进一步）：两端都离厅；`root/A/player.log:1682` `FLOOR-FINGERPRINT end=host floor=1 scene=tt_castle seed=305216 index=2 foyer=0 loading=1 rooms=22 layout=E9AC53FD`；`root/B/player.log:885` 起 `FLOOR-TRANSITION … stage=descriptor-accepted → snapshot-wait → native-invoke → native-wait → ready-send-attempt`，B 最终指纹 `layout=E9AC53FD` **与 host 相同**（即 `window-result.floorTransition.fingerprintsEqual` 的输入）。
+- **`wait floor ready` 实际 satisfied 过**：`root/A/player.log:1686` `room-snapshot wait floor ready satisfied after 0s`（B 侧同计数 `waitFloorReadySatisfied=1`）。**真正卡点在下一处**：`:1690-1691` `NullReferenceException … at PlayerController+<HandleTeleport>c__Iterator5.MoveNext()` —— 夹具 `SeekCombatRoom` 用 `AttemptTeleportToRoom` 换房，恰在楼层 intro/换边（`ACTIVE_SIDE_B`）期间触发原生传送协程 NRE，夹具协程链被 Unity 终止 ⇒ 不再推进、不写 suite/criteria，state 冻在 `wait:floor ready`，烧满 600 s。
+- 旁证：A `root/A/player.log:1057` `LOBBY_EVENT 已发起出发`、`:2037` `LOBBY_EVENT 出发已取消`（收窗时 mod 复位）；两端 `peers=1`、`sessionStarted=true`、`isFoyer=False`、`hasRoom=True`。
+- 存档基线（窗后）：`SlotA.save` `D7865F7682CE46484E79B50CBA620C0368A7C1A949923EFDEB6483F76F1CB533`（349,458 B）、`SlotA.options` `EF251FB734B46892DACAABD8713E97315857234952B25ACF6004D571E7435FEA`（5,100 B）。
+- **结论：卡住了**（不是门禁、不是双进程、不是 floor transition；是夹具换房用了会炸的原生传送入口）。C6 已把 `AttemptTeleportToRoom` 换成 #298 同款 `WarpToPoint(room.area.UnitCenter,false,true)`，换房前先给起始房 90 s 敌人刷新窗口、换房后等 10 s 敌人，失败分类 `INVALID(no-combat-room:<values>)`——离线可自证，本批不再开窗。
+
+### 9.6 C6（收口提交；离线自证，不占窗口）
+
+1. **剩余缺陷与处置**（gob3e5 收据可复现）：
+   - ①`waitFloorReadySatisfied=1` 与 `state=wait:floor ready` 同现：根因是等待已 satisfied、后续协程被 NRE 终止、state 没再推进；修法＝等待通过后立刻 `SetState("combat")`+`AddStage("combat-ready …")`，新增 `lastStageAge`/`lastStageAgeSeconds` 中途检查点（写进 status、5 s 诊断行与失败串）；
+   - ②criteria 只写一次 `PENDING` 不刷新：现在 `shared-run-started` 与 `combat-ready` 各重写一次（reason 随之更新），suite 完成时仍覆盖为真判据；
+   - ③floor transition 停滞无中途检查点：已加 `lastStageAge`（夹具）+ runner 5 s 诊断行/失败串携带；
+   - ④两端 FLOOR-TRANSITION 日志未对比：`window-result.json` 新增 `floorTransition` 块（hostStage/clientStage/hostFingerprint/clientFingerprint/fingerprintsEqual/hostDeparted/clientDeparted/hostWaitFloorReady/clientWaitFloorReady/remoteSlotEntered/hostLastStageAge/clientLastStageAge），并打印 `FLOOR_TRANSITION …` 一行；
+   - ⑤launcher 的 `OUT_FRESH_*` 与准入行只在 stdout：launcher 同时落 `<lane>/launcher-admission-<nonce>.txt`（Out 同级、Out 外），stdout 保留。
+2. **换房修法**：`SeekCombatRoom` 弃用 `AttemptTeleportToRoom`；先等起始房敌人（90 s），再对至多 2 个候选房 `WarpToPoint` + `Wait("combat room entry", …, 60f)` + 10 s 敌人等待，全失败 `INVALID(no-combat-room:<values>)`。
+

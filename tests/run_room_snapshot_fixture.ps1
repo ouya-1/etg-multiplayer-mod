@@ -280,6 +280,7 @@ function Format-SessionStatus {
         ('mySlot=' + [string]$Status.mySlot)
         ('sessionStarted=' + [string]$Status.sessionStarted)
         ('isFoyer=' + [string]$Status.isFoyer)
+        ('lastStageAge=' + [string]$Status.lastStageAgeSeconds)
         ('listenPort=' + [string]$Status.listenPort)
         ($parts -join ',')
         ('history=' + [string]$Status.historyWriteCount + '/' + [string]$Status.historyReadCount)
@@ -332,6 +333,7 @@ function Get-FailureValues {
             ('partyDoor=' + [string]$status.partyDoor)
             ('hasRoom=' + [string]$status.hasRoom)
             ('roomName=' + [string]$status.roomName)
+            ('lastStageAge=' + [string]$status.lastStageAgeSeconds)
             ('exit=' + (Get-RoleExitText -RoleRecord $rec))
             ('ready=' + (Get-RoleReadyText -RoleRecord $rec -Role $role))
         )
@@ -951,6 +953,7 @@ if ($LaunchGame) {
             hasRoom = $(if ($null -ne $status) { [string]$status.hasRoom } else { $null })
             roomName = $(if ($null -ne $status) { [string]$status.roomName } else { $null })
             peers = $(if ($null -ne $status) { [string]$status.peers } else { $null })
+            lastStageAge = $(if ($null -ne $status) { [string]$status.lastStageAgeSeconds } else { $null })
         }
         Write-Output ('DEPARTURE role=' + $rec.role + ' state=' + [string]$departure.state + ' isFoyer=' + [string]$departure.isFoyer + ' isLoading=' + [string]$departure.isLoading + ' hasRoom=' + [string]$departure.hasRoom + ' room=' + [string]$departure.roomName + ' peers=' + [string]$departure.peers + ' loadNextLevel=' + $departure.loadNextLevel + ' departedFoyer=' + $departure.departedFoyer + ' destination=' + $departure.destination + ' runSeedLines=' + $departure.worldSeed + ' lobbyEvents=' + $departure.lobbyEvents + ' departureInitiated=' + $departure.departureInitiated + ' waitDepartureSatisfied=' + $departure.waitDepartureSatisfied + ' waitFloorReadySatisfied=' + $departure.waitFloorReadySatisfied + ' remoteSlotEntered=' + $departure.remoteSlotEntered + ' floorStage=' + [string]$departure.floorTransitionStage + ' fingerprint=' + [string]$departure.floorFingerprint)
         $writeReadOk = $null
@@ -982,6 +985,28 @@ if ($LaunchGame) {
         if ($null -eq $windowFailure) { $windowFailure = 'INVALID(runner-collect-exception): ' + $_.Exception.Message }
         Write-Output ('COLLECT_FAILED ' + $_.Exception.Message)
     }
+    # gob3e5 checkpoint: the two ends' floor-transition evidence belongs side by side in the receipt
+    # (host stage was empty while the client stopped at ready-send-attempt; comparing them is the
+    # difference between "mod never advanced" and "fixture never observed it").
+    $rowA = @($results | Where-Object { $_.role -eq 'A' }) | Select-Object -First 1
+    $rowB = @($results | Where-Object { $_.role -eq 'B' }) | Select-Object -First 1
+    $depA = if ($null -ne $rowA) { $rowA.departure } else { $null }
+    $depB = if ($null -ne $rowB) { $rowB.departure } else { $null }
+    $floorTransition = [ordered]@{
+        hostStage = $(if ($null -ne $depA) { [string]$depA.floorTransitionStage } else { $null })
+        clientStage = $(if ($null -ne $depB) { [string]$depB.floorTransitionStage } else { $null })
+        hostFingerprint = $(if ($null -ne $depA) { [string]$depA.floorFingerprint } else { $null })
+        clientFingerprint = $(if ($null -ne $depB) { [string]$depB.floorFingerprint } else { $null })
+        fingerprintsEqual = [bool]($null -ne $depA -and $null -ne $depB -and -not [string]::IsNullOrEmpty([string]$depA.floorFingerprint) -and ([string]$depA.floorFingerprint -eq [string]$depB.floorFingerprint))
+        hostDeparted = $(if ($null -ne $depA) { [int]$depA.departedFoyer } else { 0 })
+        clientDeparted = $(if ($null -ne $depB) { [int]$depB.departedFoyer } else { 0 })
+        hostWaitFloorReady = $(if ($null -ne $depA) { [int]$depA.waitFloorReadySatisfied } else { 0 })
+        clientWaitFloorReady = $(if ($null -ne $depB) { [int]$depB.waitFloorReadySatisfied } else { 0 })
+        remoteSlotEntered = $(if ($null -ne $depB) { [int]$depB.remoteSlotEntered } else { 0 })
+        hostLastStageAge = $(if ($null -ne $depA) { [string]$depA.lastStageAge } else { $null })
+        clientLastStageAge = $(if ($null -ne $depB) { [string]$depB.lastStageAge } else { $null })
+    }
+    Write-Output ('FLOOR_TRANSITION hostStage=' + [string]$floorTransition.hostStage + ' clientStage=' + [string]$floorTransition.clientStage + ' fingerprintsEqual=' + $floorTransition.fingerprintsEqual + ' remoteSlotEntered=' + $floorTransition.remoteSlotEntered + ' hostLastStageAge=' + [string]$floorTransition.hostLastStageAge + ' clientLastStageAge=' + [string]$floorTransition.clientLastStageAge)
     $classification = if ($null -ne $windowFailure) { $windowFailure } elseif (@($results | Where-Object { $_.suiteStatus -ne 'SNAPSHOT_OBSERVED' }).Count -gt 0) { 'INVALID(suite-status)' } else { 'NATIVE_COMPLETED' }
     $windowResult = [ordered]@{
         schema = 1
@@ -1003,6 +1028,7 @@ if ($LaunchGame) {
         launches = @($launchRows)
         results = @($results)
         criteria = @($criteriaSummary)
+        floorTransition = $floorTransition
         windowFailure = $windowFailure
         productAcceptance = $false
         diagLog = (Join-Path $run 'window-diag.log')
