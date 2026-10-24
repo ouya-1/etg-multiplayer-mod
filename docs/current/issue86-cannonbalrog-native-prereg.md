@@ -359,3 +359,39 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 - 本 lane 未启动 EtG；`Get-Process EtG` 计数 0。未创建原生窗口目录。
 - 离线测试输出只写 `build/` 临时目录，报告后删除；不提交二进制、日志或缓存。
 - 原生段由 prometheus 在 GO-85-M3b 一窗执行；本 lane 不自行开窗，不把离线 exit 0 当产品验收。
+
+## 16. 共享 harness 能力（#85/#86，tests-only）
+
+### 16.1 postKillHoldSeconds（默认 4，保持旧行为）
+
+- `fixture.json` 可选 `postKillHoldSeconds`（1..120；缺省 4）。wrapper 校验后只在该字段存在时把 `BossPresentationFixturePostKillHoldSeconds` 传给 runner；runner 参数 `[ValidateRange(1,120)]`，只有非 4 才附 argv `-etgm-boss-post-kill-hold-seconds`。
+- 共享夹具 `BossFixturePostKillHoldSeconds` 从 argv 读取，缺省返回 4；非法值在 `BossFixtureChecks` 明确 `INVALID(fixture:post-kill-hold-invalid)`。默认路径不改变任何既有字段。
+- 负控：不写字段 ⇒ 不附 argv、C# 用 4（逐字段旧行为）；`120` ⇒ fixture.json/wrapper 携带 120；`999` ⇒ wrapper 显式拒绝（ValidateRange/INVALID）。
+- 批 1 只改必要文件；`new_fixture.ps1` 的 `-PostKillHoldSeconds` 生成器参数属批 2，未合入本批。
+
+### 16.2 fixtureHealth 三字段
+
+- `roomEntry` 顶层新增 `fixtureHealth`、`fixtureHealthRequested`、`fixtureHealthNoRefill`。driver 调用 `BossFixtureProvideFixtureHealth(...)` 后按 `"0.0"`/true/false 原样写；未调用时字段仍存在但为 `MISSING(fixtureHealth)`、`MISSING(fixtureHealthRequested)`、`MISSING(fixtureHealthNoRefill)`，不补 0/false。
+- Ammoconda/Bashellisk driver 在观察器入口提供 `InstanceFixtureHealth / InstanceFixtureHealthNoRefill`；gorgun 等未调用的 driver 保留 MISSING（不改既有判据）。
+- 关系：#316 是**帧级 instrument 采样**；本项只是**采集通道**，不冒充 #316。
+- 负控：未调用 provider ⇒ 三字段 MISSING；调用 100/true ⇒ 原样进收据。批 1 用 `build/batch1-negative-controls.ps1` 跑 9/9（`BATCH1-NEGATIVE-CONTROLS checked=9 failed=[]`）；`tests/test_shared_fixture_capabilities.ps1` 属批 2。
+- **C# 5 硬约束**：共享/模板 driver 必须 C# 5（runner `-langversion:5`）；模板 observer 首行与 README 的提醒属批 2。
+- 尚未做：`fixture.extraCompileSources[]`（runner 编译清单硬编码的第二源问题）与 route v3，按排序留待后续。
+
+## 17. 批 1 合入记录（固定基准，不用实时 main）
+
+- 固定 base：`8cb31e3`（本 lane rebase 后冻结的当前 main；之后 main 再移动不重算）。
+- 交付 HEAD：`55281f5b52228f456692cff4b60c5a6d6bd6f835`。
+- patchHash：`b4fc8b738e2be0a1ae36792f4a3115bfb8a4c811c41c542962b18ae96204bea8`。
+- 字节/文件：`28,411 B`，`7` 个 tests 路径（`git diff --binary 8cb31e3..55281f5 -- src tests`；固定基准，未用实时 main）。
+- 门：五夹具 `-CompileOnly` 全绿（`COMPILE_OK`、`cscExit=0`、`sources=133`）；`test_boss_route_plan.ps1` `19/19`；`test_boss_pin_offline.ps1` `10/10`；批 1 负控 `BATCH1-NEGATIVE-CONTROLS checked=9 failed=[]`。
+- **pin 修复**：template/ammoconda `pinUsed -ne [bool]$config.pinBossRoom`；pin=true M3b 离线复算 `m3b-pin-window-transport-fixed=True`；pin=false gorgun 旧收据 `pinUsed=false / armWrites=0 / boundary 原文` 不变。两个新负控：缺省 postKillHold 不附 argv/C# 4；fixtureHealth 三字段缺值 `MISSING(...)`。
+- 层/表/guid 一律以 `docs/current/boss-asset-table-20261025.md` + `BossFloorData`（pathId 5974075702160152746）为准，**不按 `BossTable_XX` 前缀推层**。
+
+## 18. 收单形态自评（Lead 2026-10-25 政策）
+
+- **P0/主判据真实原生读数**：本 lane **没有** Cannonbalrog 原生窗读数；只有离线编译、pin/模板/harness 与外部 M3b Ammoconda 收据。因此不满足「P0 全部真实原生 PASS」，不能按「通过关闭」收单。
+- **UNCOVERED 归属**：唯一 `UNCOVERED(product-gap:client-boss-intro-gull-only)` 明确挂到 product-gap / #317（客机入场泛化）；不当作 PASS，也不以主机侧或 B 端 idle 替代。
+- **INCOMPLETE 分类**：若后续窗出现 `INCOMPLETE(observe-only)` 属**相位未发生**；`INCOMPLETE(native-presentation-not-implemented)` 属**量具/实现缺陷**；`INCOMPLETE(native-transport-or-runner)` 属**载体/交通缺陷**；均不算通过。当前只有未开窗状态。
+- **客机入场依赖**：本票 A 类 P0 的入场段依赖通用客机入场通道；#317 未落地前不可能满足「P0 全部真实原生 PASS」条件 1。正确形态是保持 open，记 `BLOCKED(product-gap:client-boss-intro-gull-only)`，等 #317 落地后再开窗；不得用窗次数替代判据。
+- 本票当前不是「通过关闭」，也不是「退回修正」（没有产品失败读数），而是**卡住了（结构不可达：产品通道缺口；BLOCKED(product-gap:client-boss-intro-gull-only)）**，不宣称收单。
