@@ -4,6 +4,9 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [switch]$HostContinuationFault, [switch]$HostRestart, [switch]$HostRestartWorldMutation,
     [ValidateRange(2,4)][int]$RoleCount = 2, [ValidateRange(1,2147483647)][int]$Seed = 892748981,
     [ValidateRange(2,5)][int]$FloorCount = 2,
+    # Pilot (#91): real dedicated boss room entry. Its own scenario mode (explicit mutual-exclusion
+    # block below); the value is the instance id handed to the probe.
+    [string]$BossRoomEntry = '',
     [switch]$FloorProgression, [ValidateRange(1,5)][int]$ProgressionFloors = 5,
     [ValidateRange(30,900)][int]$ProgressionSeconds = 300,
     # Test-only: hold both ends in the foyer for N seconds before the run starts and again before the
@@ -194,6 +197,18 @@ if ($FloorProgression -and ($FullRun -or $Round2 -or $Response -or $WaterFixture
 }
 if ($FloorProgression -and ($ProjectileCase -or $ProjectileInstance -or $ProjectileAllocationTrace -or $ProjectileCaseArena -or $ProjectileInstanceArena)) {
     throw 'FloorProgression is not a projectile observation.'
+}
+# Pilot (#91): -BossRoomEntry is its own scenario mode. The two exclusions are written out on purpose
+# instead of being inherited: the descent must stay the product floor-progression pipeline, and the
+# pilot never rides the projectile-instance arena.
+if ($BossRoomEntry -and $FloorProgression) {
+    throw 'BossRoomEntry is a distinct scenario mode and does not accept -FloorProgression; it runs the product floor progression itself.'
+}
+if ($BossRoomEntry -and ($ProjectileCase -or $ProjectileInstance -or $ProjectileAllocationTrace -or $ProjectileCaseArena -or $ProjectileInstanceArena)) {
+    throw 'BossRoomEntry is not a projectile observation.'
+}
+if ($BossRoomEntry -and ($FullRun -or $Round2 -or $Response -or $WaterFixture -or $Tables -or $PreplacedTables -or $IsolationOnly -or $Combat -or $CombatResponse -or $FloorCount -ne 2 -or $RoleCount -ne 2)) {
+    throw 'BossRoomEntry is a separate two-peer native boss-room run.'
 }
 if (-not $FloorProgression -and ($ProgressionFloors -ne 5 -or $ProgressionSeconds -ne 300)) {
     throw 'Progression parameters require FloorProgression.'
@@ -613,7 +628,7 @@ try {
     $sourceHashes['EtgMultiplayerMod.dll'] = (Get-FileHash -LiteralPath $product).Hash
     $refs += "-r:$product"
     foreach ($name in @('run_real_play_probe.ps1','analyze_probe_experience.ps1','analyze_fullrun_coverage.ps1','GoalAudit.ps1','goal-audit.json','ProbeRunRules.ps1','ProbeAuthorizedLive.ps1','ProbeRecoveryRestart.ps1','ProbeRecoveryFault.ps1','ProbeHostContinuationFault.ps1','ProbeHostRestart.ps1','ProbeHostRestartWorld.ps1','ProbeWindowLayout.ps1','TestDesktopGuard.cs','ProbeFailureDump.cs','ProbeDesktopCapture.cs','RealPlayCapture.cs',
-        'ProbeWindowCapture.cpp','build_probe_window_capture.ps1','RealPlayMusicTrace.cs','RealPlayClock.cs','RealPlayRoomCamera.cs','RealPlayProjectileVisuals.cs','RealPlayProjectileMotion.cs','RealPlayProjectileMotionHybrid.cs','RealPlayProjectileBirthGroup.cs','RealPlayPlayerShotModelTrace.cs','RealPlayProjectileCases.cs','RealPlayProjectileCaseDiagnostics.cs','ProjectileCaseWave.cs','RealPlayTeammateProjectileCase.cs','RealPlayProjectilePacketObservation.cs','RealPlayProjectileInstance.cs','RealPlayProjectileInstanceArena.cs','projectile-cases.json','RealPlayRedShotgunInstance.cs','RealPlayBashelliskPressure.cs','RealPlayOnScreenAb.cs','RealPlayPerfAb.cs','RealPlayBulletKingInstance.cs','RealPlayBulletKingPattern.cs','RealPlayBulletKingCrazySpin.cs','RealPlayChancebulonInstance.cs','RealPlayInstantRoomInstance.cs','RealPlayBoomerangInstance.cs','RealPlayInputGuidedInstance.cs','RealPlayRobotechInstance.cs','RealPlayGrenadeInstance.cs','RealPlayTachyonInstance.cs','RealPlayInstantSingleInstance.cs','RealPlayRaidenBeamInstance.cs','RealPlayBlackHoleInstance.cs','RealPlayTrailZoneInstance.cs','RealPlayPurpleWizardInstance.cs','RealPlayDraGunNegativeSpaceInstance.cs','RealPlayShotgrubManAttackInstance.cs','RealPlayTankTreaderInstance.cs','RealPlayLeadMaidenInstance.cs','RealPlayBlueShotgunInstance.cs','RealPlayGatlingGullBigShotInstance.cs','RealPlayDraGunRocketInstance.cs','MetalGearRatLaserInstance.cs','DemonWallSpewInstance.cs','HelicopterLightningInstance.cs','BossIntroBlobulordInstance.cs','RealPlayBossPresentationBulletKing.cs','RealPlayBossPresentationOldKing.cs','RealPlayBossPresentationGlitchBeholster.cs','RealPlayBossPresentationGorgun.cs','RealPlayBossPresentationHighpriest.cs','RealPlayBossPresentationWallmonger.cs','RealPlayBossPresentationMineflayer.cs','RealPlayBossPresentationMineflayerRules.cs','RealPlayBossPresentationMineflayerDrive.cs','RealPlayBossPresentationTreadnaught.cs','RealPlayBossPresentationTreadnaughtChecks.cs','RealPlayBossPresentationAdvancedDragun.cs','RealPlayBossPresentationAmmocondaChecks.cs','RealPlayBossPresentationAmmocondaCase.cs','RealPlayBossPresentationKillpillars.cs','RealPlayBossPresentationGull.cs','RealPlayEnemyVisuals.cs','RealPlayExplosionTrace.cs','RealPlayStatueVfxTrace.cs','RealPlayMineFlayerInstance.cs','RealPlayChainGunnerInstance.cs','CircleBurstChallengeInstance.cs','RealPlayMeduziStoneEyesInstance.cs','ForgeFlamePipeInstance.cs','ProjectileTrapInstance.cs','RealPlaySnakeGuyPartsPoseInstance.cs','RealPlayTarnisherPartsInstance.cs','DynamitePartsPoseInstance.cs','RealPlayBossPresentationBeholsterInstance.cs',
+        'ProbeWindowCapture.cpp','build_probe_window_capture.ps1','RealPlayMusicTrace.cs','RealPlayClock.cs','RealPlayRoomCamera.cs','RealPlayProjectileVisuals.cs','RealPlayProjectileMotion.cs','RealPlayProjectileMotionHybrid.cs','RealPlayProjectileBirthGroup.cs','RealPlayPlayerShotModelTrace.cs','RealPlayProjectileCases.cs','RealPlayProjectileCaseDiagnostics.cs','ProjectileCaseWave.cs','RealPlayTeammateProjectileCase.cs','RealPlayProjectilePacketObservation.cs','RealPlayProjectileInstance.cs','RealPlayProjectileInstanceArena.cs','projectile-cases.json','RealPlayRedShotgunInstance.cs','RealPlayBashelliskPressure.cs','RealPlayOnScreenAb.cs','RealPlayPerfAb.cs','RealPlayBulletKingInstance.cs','RealPlayBulletKingPattern.cs','RealPlayBulletKingCrazySpin.cs','RealPlayChancebulonInstance.cs','RealPlayInstantRoomInstance.cs','RealPlayBoomerangInstance.cs','RealPlayInputGuidedInstance.cs','RealPlayRobotechInstance.cs','RealPlayGrenadeInstance.cs','RealPlayTachyonInstance.cs','RealPlayInstantSingleInstance.cs','RealPlayRaidenBeamInstance.cs','RealPlayBlackHoleInstance.cs','RealPlayTrailZoneInstance.cs','RealPlayPurpleWizardInstance.cs','RealPlayDraGunNegativeSpaceInstance.cs','RealPlayShotgrubManAttackInstance.cs','RealPlayTankTreaderInstance.cs','RealPlayLeadMaidenInstance.cs','RealPlayBlueShotgunInstance.cs','RealPlayGatlingGullBigShotInstance.cs','RealPlayDraGunRocketInstance.cs','MetalGearRatLaserInstance.cs','DemonWallSpewInstance.cs','HelicopterLightningInstance.cs','BossIntroBlobulordInstance.cs','RealPlayBossPresentationBulletKing.cs','RealPlayBossPresentationOldKing.cs','RealPlayBossPresentationGlitchBeholster.cs','RealPlayBossPresentationGorgun.cs','RealPlayBossPresentationHighpriest.cs','RealPlayBossPresentationWallmonger.cs','RealPlayBossRoomEntry.cs','RealPlayBossPresentationWallmongerRoom.cs','RealPlayBossPresentationMineflayer.cs','RealPlayBossPresentationMineflayerRules.cs','RealPlayBossPresentationMineflayerDrive.cs','RealPlayBossPresentationTreadnaught.cs','RealPlayBossPresentationTreadnaughtChecks.cs','RealPlayBossPresentationAdvancedDragun.cs','RealPlayBossPresentationAmmocondaChecks.cs','RealPlayBossPresentationAmmocondaCase.cs','RealPlayBossPresentationKillpillars.cs','RealPlayBossPresentationGull.cs','RealPlayEnemyVisuals.cs','RealPlayExplosionTrace.cs','RealPlayStatueVfxTrace.cs','RealPlayMineFlayerInstance.cs','RealPlayChainGunnerInstance.cs','CircleBurstChallengeInstance.cs','RealPlayMeduziStoneEyesInstance.cs','ForgeFlamePipeInstance.cs','ProjectileTrapInstance.cs','RealPlaySnakeGuyPartsPoseInstance.cs','RealPlayTarnisherPartsInstance.cs','DynamitePartsPoseInstance.cs','RealPlayBossPresentationBeholsterInstance.cs',
         'CoalPartsPoseInstance.cs',
         'RealPlayMouserPartsDeathInstance.cs',
         'RealPlayReplicaHitInstance.cs',
@@ -792,6 +807,8 @@ try {
         (Join-Path $inputs 'RealPlayBossPresentationGorgun.cs') `
         (Join-Path $inputs 'RealPlayBossPresentationHighpriest.cs') `
         (Join-Path $inputs 'RealPlayBossPresentationWallmonger.cs') `
+        (Join-Path $inputs 'RealPlayBossRoomEntry.cs') `
+        (Join-Path $inputs 'RealPlayBossPresentationWallmongerRoom.cs') `
         (Join-Path $inputs 'RealPlayBossPresentationMineflayer.cs') `
         (Join-Path $inputs 'RealPlayBossPresentationMineflayerRules.cs') `
         (Join-Path $inputs 'RealPlayBossPresentationMineflayerDrive.cs') `
@@ -1084,6 +1101,12 @@ try {
             $argsList += @('-etgm-floor-progression','true','-etgm-progression-floors',$ProgressionFloors.ToString(),
                 '-etgm-progression-seconds',$ProgressionSeconds.ToString(),'-etgm-godmode','false')
             if ($FoyerDwell -gt 0) { $argsList += @('-etgm-foyer-dwell',$FoyerDwell.ToString()) }
+        }
+        if ($BossRoomEntry) {
+            # The pilot rides the product's floor progression pipeline (never GameManager.LoadLevel);
+            # Wallmonger's boss room table lives on HOLLOW (floor 4), so the descent stops there.
+            $argsList += @('-etgm-boss-room-entry',$BossRoomEntry,'-etgm-floor-progression','true',
+                '-etgm-progression-floors','4','-etgm-progression-seconds','120','-etgm-godmode','false')
         }
         if ($BossRushSkipPayment) { $argsList += @('-etgm-bossrush-skip-payment','true') }
         if ($PickupHotfix) { $argsList += @('-etgm-pickup-hotfix','true') }

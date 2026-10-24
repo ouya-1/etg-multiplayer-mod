@@ -1,0 +1,395 @@
+// #91 pilot：真实专属 boss 房（Wallmonger / HOLLOW）「门口集结 → 产品握手进房 → 原生 intro → 真实战斗 →
+// 原生 HealthHaver 逐帧小剂量击杀」的 tests-only 驱动（partial RealPlayProbe）。
+//
+// 与 boss-presentation-wallmonger（合成 arena + 显式 TriggerSequence）的区别只有场地与进入方式：
+// 房间由游戏自己生成（钉 BossManager.PriorFloorSelectedBossRoom），进入由产品集合门完成（GetBossAssembly），
+// 击杀由真实伤害链完成（每帧 health 的 5%，一次性归零会跳过死亡中间态、kill cam 判据会假）。
+//
+// 红线：钉不出房 → UNCOVERED(fixture:room-not-pinnable) 并停；集结/boarding 失败 → INVALID(boss-assembly:*)；
+// 不 WarpToPoint 进房、不直接调 outro/death、不取消伤害/碰撞。
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using Dungeonator;
+using FullSerializer;
+using UnityEngine;
+
+public sealed partial class RealPlayProbe
+{
+    private const string BossPresentationWallmongerRoomInstance = "boss-presentation-wallmonger-room";
+    private const string BossPresentationWallmongerRoomCase = "boss-presentation/wallmonger-room";
+    private const string BossPresentationWallmongerRoomBossGuid = "f3b04a067a65492f8b279130323b41f0";
+    private const float BossPresentationWallmongerRoomKillFraction = 0.05f;
+
+    private static bool BossPresentationWallmongerRoomMode
+    {
+        get { return string.Equals(Arg("-etgm-boss-room-entry"), BossPresentationWallmongerRoomInstance, StringComparison.Ordinal); }
+    }
+
+    private string bossPresentationWallmongerRoomStage = "resolve";
+    private float bossPresentationWallmongerRoomStarted;
+    private PrototypeDungeonRoom bossPresentationWallmongerRoomPinned;
+    private string bossPresentationWallmongerRoomResolveHow = "-";
+    private int bossPresentationWallmongerRoomArmWrites;
+    private RoomHandler bossPresentationWallmongerRoomRoom;
+    private BossRoomFingerprint bossPresentationWallmongerRoomFingerprint;
+    private string bossPresentationWallmongerRoomAuditHow = "-";
+    private int bossPresentationWallmongerRoomAudited;
+    private int bossPresentationWallmongerRoomFingerprintEqual;
+    private BossRoomGatherResult bossPresentationWallmongerRoomGather = new BossRoomGatherResult();
+    private int bossPresentationWallmongerRoomBoardings;
+    private int bossPresentationWallmongerRoomObscuredFrames;
+    private int bossPresentationWallmongerRoomInvalidBossAssembly;
+    private int bossPresentationWallmongerRoomIntroStartFrame = -1;
+    private int bossPresentationWallmongerRoomIntroEndFrame = -1;
+    private int bossPresentationWallmongerRoomClientBossIntroFrames;
+    private readonly List<int> bossPresentationWallmongerRoomClientIntroSprites = new List<int>();
+    private readonly List<int> bossPresentationWallmongerRoomClientPhases = new List<int>();
+    private int bossPresentationWallmongerRoomX70Flags;
+    private int bossPresentationWallmongerRoomBossHealthZeroFrame = -1;
+    private int bossPresentationWallmongerRoomDeathChainSeen;
+    private int bossPresentationWallmongerRoomKillCamSeen;
+    private int bossPresentationWallmongerRoomBossDamageTicks;
+    private bool bossPresentationWallmongerRoomFinished;
+    private string bossPresentationWallmongerRoomProblem;
+
+    // probe 的实例分发入口（与其它 presentation 实例同一形状；只在 -etgm-boss-room-entry 命中时运行）。
+    private IEnumerator BossPresentationWallmongerRoomChecks()
+    {
+        BossPresentationWallmongerRoomBegin();
+        while (!bossPresentationWallmongerRoomFinished) yield return null;
+        yield return null;
+    }
+
+    private void BossPresentationWallmongerRoomBegin()
+    {
+        bossPresentationWallmongerRoomStarted = Time.realtimeSinceStartup;
+        Log("WALLMONGER-ROOM start role=" + role + " instance=" + BossPresentationWallmongerRoomInstance
+            + " tileset=HOLLOW guid=" + BossPresentationWallmongerRoomBossGuid);
+        StartCoroutine(BossPresentationWallmongerRoomFlow());
+    }
+
+    private IEnumerator BossPresentationWallmongerRoomFlow()
+    {
+        // ① 钉房：只在 HOLLOW 的生成窗口里每帧重写（Dungeonator/Dungeon.cs:499 与 ClearPerLevelData 会清）。
+        while (true)
+        {
+            if (BossPresentationWallmongerRoomPinned == null)
+            {
+                string how;
+                PrototypeDungeonRoom pinned;
+                if (RealPlayBossRoomEntry.Resolve(GlobalDungeonData.ValidTilesets.HOLLOW,
+                        BossPresentationWallmongerRoomBossGuid, out pinned, out how))
+                {
+                    bossPresentationWallmongerRoomPinned = pinned;
+                    bossPresentationWallmongerRoomResolveHow = how;
+                    Log("WALLMONGER-ROOM resolve " + how);
+                }
+            }
+            bool hollowWindow = false;
+            try
+            {
+                GameManager manager = GameManager.Instance;
+                hollowWindow = manager != null && manager.BestGenerationDungeonPrefab != null
+                    && manager.BestGenerationDungeonPrefab.tileIndices != null
+                    && manager.BestGenerationDungeonPrefab.tileIndices.tilesetId == GlobalDungeonData.ValidTilesets.HOLLOW;
+            }
+            catch (Exception) { hollowWindow = false; }
+            if (hollowWindow) RealPlayBossRoomEntry.Arm(bossPresentationWallmongerRoomPinned, ref bossPresentationWallmongerRoomArmWrites);
+            else RealPlayBossRoomEntry.Disarm();
+            BossRoomFingerprint fp;
+            string auditHow;
+            RoomHandler audited = RealPlayBossRoomEntry.AuditFloor(bossPresentationWallmongerRoomPinned, out fp, out auditHow);
+            if (audited != null)
+            {
+                bossPresentationWallmongerRoomRoom = audited;
+                bossPresentationWallmongerRoomFingerprint = fp;
+                bossPresentationWallmongerRoomAuditHow = auditHow;
+                bossPresentationWallmongerRoomAudited = 1;
+                bossPresentationWallmongerRoomFingerprintEqual = 1;
+                Log("WALLMONGER-ROOM audit " + auditHow);
+                break;
+            }
+            if (Time.realtimeSinceStartup - bossPresentationWallmongerRoomStarted > 300f)
+            {
+                BossPresentationWallmongerRoomUncovered("UNCOVERED(fixture:room-not-pinnable)",
+                    "no HOLLOW FLOOR_BOSS room appeared within 300s; resolve=" + bossPresentationWallmongerRoomResolveHow
+                    + " audit=" + auditHow);
+                BossPresentationWallmongerRoomFail("INVALID(fixture:room-not-pinnable)");
+                yield break;
+            }
+            yield return null;
+        }
+
+        // ② 两端房间计划：A 发布，B 只采纳（采纳失败不许自己再找一间）。
+        if (role == "A")
+        {
+            RealPlayBossRoomEntry.Publish(bossPresentationWallmongerRoomFingerprint, output);
+            Log("WALLMONGER-ROOM plan published " + bossPresentationWallmongerRoomFingerprint.Describe());
+        }
+        else
+        {
+            float waitStarted = Time.realtimeSinceStartup;
+            while (!File.Exists(Path.Combine(output, "room-plan.json")))
+            {
+                if (Time.realtimeSinceStartup - waitStarted > 120f)
+                {
+                    BossPresentationWallmongerRoomFail("INVALID(fixture:room-plan-missing)");
+                    yield break;
+                }
+                yield return null;
+            }
+            string detail;
+            if (!RealPlayBossRoomEntry.Adopt(bossPresentationWallmongerRoomFingerprint, output, out detail))
+            {
+                BossPresentationWallmongerRoomFail("INVALID(boss-assembly:room-plan-adopt-failed:" + detail + ")");
+                yield break;
+            }
+            bossPresentationWallmongerRoomFingerprintEqual = 1;
+            Log("WALLMONGER-ROOM plan adopted " + detail);
+        }
+
+        // ③ 门口集结 → 产品集合握手 → 进房（全程不传进 boss 房）。
+        bossPresentationWallmongerRoomStage = "gather";
+        yield return StartCoroutine(RealPlayBossRoomEntry.Gather(this, bossPresentationWallmongerRoomRoom, role,
+            role == "A" ? 0 : 1, 300f, delegate(string line) { Log("WALLMONGER-ROOM " + line); },
+            bossPresentationWallmongerRoomGather));
+        if (!string.IsNullOrEmpty(bossPresentationWallmongerRoomGather.failure))
+        {
+            bossPresentationWallmongerRoomInvalidBossAssembly++;
+            BossPresentationWallmongerRoomFail(bossPresentationWallmongerRoomGather.failure);
+            yield break;
+        }
+        bossPresentationWallmongerRoomBoardings++;
+        bossPresentationWallmongerRoomStage = "intro";
+
+        // ④ 原生 intro（Boss 卡 / 血条 / 镜头接管由产品执行），只观测起止。
+        float introStarted = Time.realtimeSinceStartup;
+        while (true)
+        {
+            bool intro = false;
+            try { intro = GameManager.IsBossIntro; } catch (Exception) { intro = false; }
+            if (intro && bossPresentationWallmongerRoomIntroStartFrame < 0)
+                bossPresentationWallmongerRoomIntroStartFrame = Time.frameCount;
+            if (!intro && bossPresentationWallmongerRoomIntroStartFrame >= 0)
+            {
+                bossPresentationWallmongerRoomIntroEndFrame = Time.frameCount;
+                break;
+            }
+            if (Time.realtimeSinceStartup - introStarted > 60f) break;
+            yield return null;
+        }
+        bossPresentationWallmongerRoomStage = "combat";
+        if (role != "A")
+        {
+            BossPresentationWallmongerRoomObserveClientIntro();
+        }
+        else
+        {
+            yield return StartCoroutine(BossPresentationWallmongerRoomKillBoss());
+        }
+        BossPresentationWallmongerRoomEvidence();
+        bossPresentationWallmongerRoomFinished = true;
+        Log("WALLMONGER-ROOM done role=" + role + " stage=" + bossPresentationWallmongerRoomStage
+            + " status=" + bossPresentationWallmongerRoomStage);
+    }
+
+    private IEnumerator BossPresentationWallmongerRoomKillBoss()
+    {
+        AIActor actor = null;
+        float started = Time.realtimeSinceStartup;
+        while (true)
+        {
+            actor = BossPresentationWallmongerRoomFindBoss();
+            if (actor != null && actor.healthHaver != null && actor.healthHaver.IsAlive) break;
+            if (Time.realtimeSinceStartup - started > 90f)
+            {
+                BossPresentationWallmongerRoomFail("INVALID(fixture:boss-not-found)");
+                yield break;
+            }
+            yield return null;
+        }
+        HealthHaver health = actor.healthHaver;
+        float killStarted = Time.realtimeSinceStartup;
+        while (health != null && health.IsAlive)
+        {
+            // 每帧小剂量：一次性归零会跳过死亡中间态，kill cam 判据就成假通过。
+            float tick = Mathf.Max(1f, health.GetCurrentHealth() * BossPresentationWallmongerRoomKillFraction);
+            health.ApplyDamage(tick, Vector2.right, "etgm-wallmonger-room-pilot", CoreDamageTypes.None,
+                DamageCategory.Unstoppable, true, null, false);
+            bossPresentationWallmongerRoomBossDamageTicks++;
+            if (health.GetCurrentHealth() <= 0f) bossPresentationWallmongerRoomBossHealthZeroFrame = Time.frameCount;
+            if (Time.realtimeSinceStartup - killStarted > 120f)
+            {
+                BossPresentationWallmongerRoomFail("INVALID(fixture:boss-not-killed)");
+                yield break;
+            }
+            yield return null;
+        }
+        bossPresentationWallmongerRoomBossHealthZeroFrame = bossPresentationWallmongerRoomBossHealthZeroFrame < 0
+            ? Time.frameCount : bossPresentationWallmongerRoomBossHealthZeroFrame;
+        float after = Time.realtimeSinceStartup;
+        while (Time.realtimeSinceStartup - after < 5f)
+        {
+            AIActor current = BossPresentationWallmongerRoomFindBoss();
+            if (current == null) bossPresentationWallmongerRoomDeathChainSeen = 1;
+            try
+            {
+                CameraController camera = GameManager.Instance == null ? null : GameManager.Instance.MainCameraController;
+                if (camera != null && camera.ManualControl) bossPresentationWallmongerRoomKillCamSeen = 1;
+            }
+            catch (Exception) { }
+            yield return null;
+        }
+    }
+
+    private AIActor BossPresentationWallmongerRoomFindBoss()
+    {
+        if (bossPresentationWallmongerRoomRoom == null) return null;
+        List<AIActor> enemies = bossPresentationWallmongerRoomRoom.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+        if (enemies == null) return null;
+        for (int i = 0; i < enemies.Count; i++)
+        {
+            AIActor enemy = enemies[i];
+            if (enemy != null && enemy.healthHaver != null
+                && string.Equals(enemy.EnemyGuid, BossPresentationWallmongerRoomBossGuid, StringComparison.Ordinal))
+                return enemy;
+        }
+        return null;
+    }
+
+    private void BossPresentationWallmongerRoomObserveClientIntro()
+    {
+        try { if (GameManager.IsBossIntro) bossPresentationWallmongerRoomClientBossIntroFrames++; }
+        catch (Exception) { }
+        tk2dSpriteAnimator[] animators = UnityEngine.Object.FindObjectsOfType<tk2dSpriteAnimator>();
+        for (int i = 0; i < animators.Length; i++)
+        {
+            tk2dSpriteAnimator animator = animators[i];
+            if (animator == null || animator.Sprite == null) continue;
+            tk2dSpriteAnimationClip clip = animator.CurrentClip;
+            if (clip == null || string.IsNullOrEmpty(clip.name)) continue;
+            if (clip.name.IndexOf("intro", StringComparison.OrdinalIgnoreCase) < 0) continue;
+            int id = animator.Sprite.spriteId;
+            if (!bossPresentationWallmongerRoomClientIntroSprites.Contains(id)) bossPresentationWallmongerRoomClientIntroSprites.Add(id);
+        }
+        object plugin = BossPresentationWallmongerRoomPlugin();
+        object frames = BossPresentationWallmongerRoomMember(plugin, "bossFrames");
+        IEnumerable values = frames as IEnumerable;
+        if (values != null)
+        {
+            foreach (object frame in values)
+            {
+                object flags = BossPresentationWallmongerRoomMember(frame, "flags");
+                int value = flags == null ? 0 : Convert.ToInt32(flags, CultureInfo.InvariantCulture);
+                bossPresentationWallmongerRoomX70Flags |= value;
+                int phase = value & 0x1F;
+                if (!bossPresentationWallmongerRoomClientPhases.Contains(phase)) bossPresentationWallmongerRoomClientPhases.Add(phase);
+            }
+        }
+    }
+
+    private static object BossPresentationWallmongerRoomPlugin()
+    {
+        Assembly[] assemblies = AppDomain.CurrentDomain.GetAssemblies();
+        for (int i = 0; i < assemblies.Length; i++)
+        {
+            Type type = assemblies[i].GetType("EtgMultiplayer.EtgMultiplayerPlugin", false);
+            if (type == null) continue;
+            PropertyInfo property = type.GetProperty("Instance", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            if (property != null && property.CanRead) return property.GetValue(null, null);
+            FieldInfo field = type.GetField("Instance", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            return field == null ? null : field.GetValue(null);
+        }
+        return null;
+    }
+
+    private static object BossPresentationWallmongerRoomMember(object target, string name)
+    {
+        if (target == null) return null;
+        Type type = target.GetType();
+        FieldInfo field = type.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        if (field != null) return field.GetValue(target);
+        PropertyInfo property = type.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        return property != null && property.CanRead ? property.GetValue(target, null) : null;
+    }
+
+    private void BossPresentationWallmongerRoomFail(string status)
+    {
+        bossPresentationWallmongerRoomProblem = status;
+        bossPresentationWallmongerRoomStage = "failed";
+        BossPresentationWallmongerRoomEvidence();
+        Log("WALLMONGER-ROOM FAIL " + status);
+    }
+
+    private void BossPresentationWallmongerRoomUncovered(string name, string why)
+    {
+        Log("WALLMONGER-ROOM " + name + " = " + why);
+    }
+
+    private void BossPresentationWallmongerRoomEvidence()
+    {
+        try
+        {
+            Dictionary<string, object> roomEntry = ChancebulonObject(
+                "instance", BossPresentationWallmongerRoomInstance,
+                "case", BossPresentationWallmongerRoomCase,
+                "role", role,
+                "pinned", bossPresentationWallmongerRoomPinned != null,
+                "pinnedGuid", bossPresentationWallmongerRoomPinned == null ? "-" : bossPresentationWallmongerRoomPinned.GUID,
+                "pinnedName", bossPresentationWallmongerRoomPinned == null ? "-" : bossPresentationWallmongerRoomPinned.name,
+                "resolveHow", bossPresentationWallmongerRoomResolveHow,
+                "armWrites", bossPresentationWallmongerRoomArmWrites,
+                "audited", bossPresentationWallmongerRoomAudited == 1,
+                "auditHow", bossPresentationWallmongerRoomAuditHow,
+                "fingerprintEqual", bossPresentationWallmongerRoomFingerprintEqual == 1,
+                "fingerprint", bossPresentationWallmongerRoomFingerprint == null ? "-" : bossPresentationWallmongerRoomFingerprint.Describe(),
+                "placedBossCount", bossPresentationWallmongerRoomPinned == null ? -1
+                    : RealPlayBossRoomEntry.PlacedGuidCount(bossPresentationWallmongerRoomPinned, BossPresentationWallmongerRoomBossGuid),
+                "gather", bossPresentationWallmongerRoomGather.gathered,
+                "meetingSatisfied", bossPresentationWallmongerRoomGather.meetingSatisfied,
+                "phase2", bossPresentationWallmongerRoomGather.phase2,
+                "boarded", bossPresentationWallmongerRoomGather.boarded,
+                "entrySatisfied", bossPresentationWallmongerRoomGather.boarded,
+                "visibility", bossPresentationWallmongerRoomGather.visibility,
+                "obscured", bossPresentationWallmongerRoomObscuredFrames,
+                "invalidBossAssemblyCount", bossPresentationWallmongerRoomInvalidBossAssembly,
+                "boardings", bossPresentationWallmongerRoomBoardings,
+                "introStart", bossPresentationWallmongerRoomIntroStartFrame,
+                "introEnd", bossPresentationWallmongerRoomIntroEndFrame,
+                "bossHealthZero", bossPresentationWallmongerRoomBossHealthZeroFrame >= 0,
+                "deathChain", bossPresentationWallmongerRoomDeathChainSeen == 1,
+                "killCam", bossPresentationWallmongerRoomKillCamSeen == 1,
+                "damageTicks", bossPresentationWallmongerRoomBossDamageTicks,
+                "clientBossIntro", bossPresentationWallmongerRoomClientBossIntroFrames,
+                "clientIntroSprites", new List<int>(bossPresentationWallmongerRoomClientIntroSprites),
+                "clientPhaseSeen", new List<int>(bossPresentationWallmongerRoomClientPhases),
+                "x70Flags", bossPresentationWallmongerRoomX70Flags,
+                "problem", bossPresentationWallmongerRoomProblem,
+                "productAcceptance", false,
+                "issueClosureEligible", false);
+            Dictionary<string, object> receipt = ChancebulonObject(
+                "schema", 1, "issue", 91, "testId", BossPresentationWallmongerRoomCase,
+                "instanceId", BossPresentationWallmongerRoomInstance, "role", role,
+                "measurement", Arg("-etgm-projective-observation") ?? Arg("-etgm-projectile-observation") ?? "Motion",
+                "cameraView", Arg("-etgm-camera-view") ?? "native",
+                "roomEntry", roomEntry,
+                "validated", true, "passed", false, "productAcceptance", false, "issueClosureEligible", false,
+                "boundary", "pilot only: real boss room; no src change; no deployment");
+            fsData data;
+            fsResult result = new fsSerializer().TrySerialize(receipt, out data);
+            if (result.Failed) throw new InvalidDataException("room-entry receipt serialization failed: " + result.FormattedMessages);
+            Directory.CreateDirectory(Path.Combine(output, "room-entry"));
+            File.WriteAllText(Path.Combine(output, "room-entry", role + "-room-entry.json"),
+                fsJsonPrinter.PrettyJson(ChancebulonPlainJson(data)));
+        }
+        catch (Exception error)
+        {
+            Log("WALLMONGER-ROOM evidence failed: " + error);
+        }
+    }
+}

@@ -1,0 +1,530 @@
+// #91 pilot：真实专属 boss 房的「钉房 → 生成审计 → 门口集结 → 产品握手进房」共享 helper（tests-only）。
+//
+// 只用 vanilla API 与反射（不 using EtgMultiplayer），所以同一份源码可以同时编进
+//   * probe 夹具（tests/run_real_play_probe.ps1 的 csc 清单），与
+//   * boss 房回卷夹具（tests/run_boss_restore_fixture.ps1 的 $fixtureSources / $compileArgs）。
+// 房间生成、boss 投放、boss 门、集合握手与 intro 全由游戏/产品执行；helper 只摆姿势、只读状态。
+//
+// 边界：不 WarpToPoint 进 boss 房、不直接调 outro/death、不改伤害/碰撞/权限、不写产品配置。
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using Dungeonator;
+using UnityEngine;
+
+public sealed class BossRoomFingerprint
+{
+    public string tileset = "-";
+    public string guid = "-";
+    public string name = "-";
+    public int baseX, baseY, width, height;
+    public List<string> placed = new List<string>();
+
+    public string Json()
+    {
+        StringBuilder text = new StringBuilder();
+        text.Append("{").Append(Q("tileset")).Append(":").Append(Q(Escape(tileset))).Append(",");
+        text.Append(Q("guid")).Append(":").Append(Q(Escape(guid))).Append(",");
+        text.Append(Q("name")).Append(":").Append(Q(Escape(name))).Append(",");
+        text.Append(Q("baseX")).Append(":").Append(baseX.ToString(CultureInfo.InvariantCulture)).Append(",");
+        text.Append(Q("baseY")).Append(":").Append(baseY.ToString(CultureInfo.InvariantCulture)).Append(",");
+        text.Append(Q("width")).Append(":").Append(width.ToString(CultureInfo.InvariantCulture)).Append(",");
+        text.Append(Q("height")).Append(":").Append(height.ToString(CultureInfo.InvariantCulture)).Append(",");
+        text.Append(Q("placed")).Append(":[");
+        for (int i = 0; i < placed.Count; i++)
+        {
+            if (i > 0) text.Append(",");
+            text.Append(Q(Escape(placed[i])));
+        }
+        text.Append("]}");
+        return text.ToString();
+    }
+
+    public string Describe()
+    {
+        return tileset + "/" + name + "/" + guid + " at=" + baseX + "," + baseY + " dim=" + width + "x" + height;
+    }
+
+    internal static string Q(string value)
+    {
+        return (char)34 + value + (char)34;
+    }
+
+    private static string Escape(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return "-";
+        return value.Replace("\\", "\\\\").Replace("\u0022", "\\\u0022");
+    }
+}
+
+public sealed class BossRoomGatherResult
+{
+    public bool gathered;
+    public bool meetingSatisfied;
+    public bool phase2;
+    public bool boarded;
+    public bool indirect;
+    public int present = -1, required = -1, token = -1;
+    public float gatherSeconds, phaseSeconds, boardSeconds;
+    public string visibility = "-";
+    public string failure;
+}
+
+public static class RealPlayBossRoomEntry
+{
+    public const float MeetingRadius = 2.5f;
+    public const string WallmongerBossGuid = "f3b04a067a65492f8b279130323b41f0";
+
+    public static bool Resolve(GlobalDungeonData.ValidTilesets tileset, string bossGuid,
+        out PrototypeDungeonRoom room, out string how)
+    {
+        room = null;
+        how = "BossManager unavailable";
+        BossManager manager = null;
+        try
+        {
+            manager = GameManager.Instance == null ? null : GameManager.Instance.BossManager;
+        }
+        catch (Exception error)
+        {
+            how = "BossManager threw " + error.GetType().Name + ": " + error.Message;
+            return false;
+        }
+        if (manager == null || manager.BossFloorData == null)
+        {
+            how = "BossManager.BossFloorData missing";
+            return false;
+        }
+        BossFloorEntry entry = null;
+        for (int i = 0; i < manager.BossFloorData.Count; i++)
+        {
+            BossFloorEntry candidate = manager.BossFloorData[i];
+            if (candidate == null) continue;
+            if ((candidate.AssociatedTilesets | tileset) == candidate.AssociatedTilesets) entry = candidate;
+        }
+        if (entry == null)
+        {
+            how = "no BossFloorEntry for tileset " + tileset;
+            return false;
+        }
+        StringBuilder scan = new StringBuilder();
+        int rooms = 0;
+        int hits = 0;
+        if (entry.Bosses != null)
+        {
+            for (int b = 0; b < entry.Bosses.Count; b++)
+            {
+                IndividualBossFloorEntry boss = entry.Bosses[b];
+                if (boss == null || boss.TargetRoomTable == null) continue;
+                List<WeightedRoom> list = boss.TargetRoomTable.GetCompiledList();
+                for (int r = 0; r < list.Count; r++)
+                {
+                    PrototypeDungeonRoom candidate = list[r] == null ? null : list[r].room;
+                    if (candidate == null) continue;
+                    rooms++;
+                    int placedHits = PlacedGuidCount(candidate, bossGuid);
+                    if (placedHits > 0)
+                    {
+                        if (scan.Length > 0) scan.Append(" | ");
+                        scan.Append("room=").Append(candidate.name).Append(" guid=").Append(candidate.GUID)
+                            .Append(" placedHits=").Append(placedHits);
+                    }
+                    if (placedHits > hits && candidate.category == PrototypeDungeonRoom.RoomCategory.BOSS)
+                    {
+                        hits = placedHits;
+                        room = candidate;
+                    }
+                }
+            }
+        }
+        how = "tileset=" + tileset + " rooms=" + rooms + " bestPlacedHits=" + hits
+            + (room == null ? " match=none" : " match=" + room.name + "/" + room.GUID)
+            + (scan.Length > 0 ? " scan:" + scan : " scan:(no room places the boss guid)");
+        return room != null;
+    }
+
+    // 每帧钉住：Dungeonator/Dungeon.cs:499 与 GameManager.ClearPerLevelData() 都会把它清空。
+    public static void Arm(PrototypeDungeonRoom room, ref int writes)
+    {
+        if (room == null) return;
+        BossManager.PriorFloorSelectedBossRoom = room;
+        writes++;
+    }
+
+    public static void Disarm()
+    {
+        BossManager.PriorFloorSelectedBossRoom = null;
+    }
+
+    public static BossRoomFingerprint Fingerprint(RoomHandler room)
+    {
+        BossRoomFingerprint fp = new BossRoomFingerprint();
+        if (room == null || room.area == null) return fp;
+        PrototypeDungeonRoom proto = room.area.prototypeRoom != null
+            ? room.area.prototypeRoom : room.area.runtimePrototypeData;
+        fp.tileset = room.area.PrototypeRoomCategory.ToString();
+        fp.baseX = room.area.basePosition.x;
+        fp.baseY = room.area.basePosition.y;
+        fp.width = room.area.dimensions.x;
+        fp.height = room.area.dimensions.y;
+        if (proto != null)
+        {
+            fp.guid = string.IsNullOrEmpty(proto.GUID) ? "-" : proto.GUID;
+            fp.name = string.IsNullOrEmpty(proto.name) ? "-" : proto.name;
+            fp.placed = PlacedGuids(proto);
+        }
+        return fp;
+    }
+
+    // 生成后审计：本层真的生成了 FLOOR_BOSS 房，且它就是钉住的那一间（prototypeRoom 被清后回落 runtimePrototypeData）。
+    public static RoomHandler AuditFloor(PrototypeDungeonRoom pinned, out BossRoomFingerprint fp, out string how)
+    {
+        fp = new BossRoomFingerprint();
+        how = "Dungeon.data missing";
+        Dungeon dungeon = GameManager.Instance == null ? null : GameManager.Instance.Dungeon;
+        if (dungeon == null || dungeon.data == null || dungeon.data.rooms == null) return null;
+        RoomHandler found = null;
+        StringBuilder scan = new StringBuilder();
+        int bossRooms = 0;
+        for (int i = 0; i < dungeon.data.rooms.Count; i++)
+        {
+            RoomHandler room = dungeon.data.rooms[i];
+            if (room == null || room.area == null) continue;
+            if (room.area.PrototypeRoomCategory != PrototypeDungeonRoom.RoomCategory.BOSS) continue;
+            bossRooms++;
+            PrototypeDungeonRoom proto = room.area.prototypeRoom != null
+                ? room.area.prototypeRoom : room.area.runtimePrototypeData;
+            string guid = proto != null ? proto.GUID : "-";
+            string name = proto != null ? proto.name : "-";
+            bool match = pinned != null && proto != null
+                && string.Equals(proto.GUID, pinned.GUID, StringComparison.OrdinalIgnoreCase);
+            if (scan.Length > 0) scan.Append(" | ");
+            scan.Append("room=").Append(name).Append(" guid=").Append(guid)
+                .Append(" sub=").Append(room.area.PrototypeRoomBossSubcategory)
+                .Append(" at=").Append(room.area.basePosition).Append(" pinned=").Append(match ? 1 : 0);
+            if (room.area.PrototypeRoomBossSubcategory != PrototypeDungeonRoom.RoomBossSubCategory.FLOOR_BOSS) continue;
+            if (found == null || match) found = room;
+        }
+        fp = Fingerprint(found);
+        how = "bossRooms=" + bossRooms + " picked=" + (found == null ? "null" : fp.Describe()) + " scan:" + scan;
+        return found;
+    }
+
+    public static int PlacedGuidCount(PrototypeDungeonRoom room, string bossGuid)
+    {
+        if (room == null || string.IsNullOrEmpty(bossGuid)) return 0;
+        int count = CountInList(room.placedObjects, bossGuid);
+        if (room.additionalObjectLayers != null)
+        {
+            for (int i = 0; i < room.additionalObjectLayers.Count; i++)
+            {
+                if (room.additionalObjectLayers[i] != null)
+                    count += CountInList(room.additionalObjectLayers[i].placedObjects, bossGuid);
+            }
+        }
+        return count;
+    }
+
+    private static int CountInList(List<PrototypePlacedObjectData> placed, string bossGuid)
+    {
+        if (placed == null) return 0;
+        int count = 0;
+        for (int i = 0; i < placed.Count; i++)
+        {
+            PrototypePlacedObjectData entry = placed[i];
+            if (entry == null || string.IsNullOrEmpty(entry.enemyBehaviourGuid)) continue;
+            if (string.Equals(entry.enemyBehaviourGuid, bossGuid, StringComparison.OrdinalIgnoreCase)) count++;
+        }
+        return count;
+    }
+
+    private static List<string> PlacedGuids(PrototypeDungeonRoom room)
+    {
+        List<string> guids = new List<string>();
+        if (room == null) return guids;
+        CollectGuids(room.placedObjects, guids);
+        if (room.additionalObjectLayers != null)
+        {
+            for (int i = 0; i < room.additionalObjectLayers.Count; i++)
+            {
+                if (room.additionalObjectLayers[i] != null) CollectGuids(room.additionalObjectLayers[i].placedObjects, guids);
+            }
+        }
+        return guids;
+    }
+
+    private static void CollectGuids(List<PrototypePlacedObjectData> placed, List<string> guids)
+    {
+        if (placed == null) return;
+        for (int i = 0; i < placed.Count; i++)
+        {
+            PrototypePlacedObjectData entry = placed[i];
+            if (entry == null || string.IsNullOrEmpty(entry.enemyBehaviourGuid)) continue;
+            if (!guids.Contains(entry.enemyBehaviourGuid)) guids.Add(entry.enemyBehaviourGuid);
+        }
+    }
+
+    // ------------------------------------------------------------------ 产品集合门（反射；不编译依赖产品程序集）
+    private static Type PluginType()
+    {
+        Assembly[] assemblies = AppDomain.CurrentDomain.GetAssemblies();
+        for (int i = 0; i < assemblies.Length; i++)
+        {
+            Type type = assemblies[i].GetType("EtgMultiplayer.EtgMultiplayerPlugin", false);
+            if (type != null) return type;
+        }
+        return null;
+    }
+
+    private static object PluginInstance()
+    {
+        Type type = PluginType();
+        if (type == null) return null;
+        PropertyInfo property = type.GetProperty("Instance", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+        if (property != null && property.CanRead) return property.GetValue(null, null);
+        FieldInfo field = type.GetField("Instance", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+        return field == null ? null : field.GetValue(null);
+    }
+
+    private static object Invoke(object target, string name, object[] arguments)
+    {
+        if (target == null) return null;
+        MethodInfo method = target.GetType().GetMethod(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        if (method == null) return null;
+        try { return method.Invoke(target, arguments); }
+        catch (TargetInvocationException) { return null; }
+        catch (Exception) { return null; }
+    }
+
+    public static object Gate(RoomHandler room)
+    {
+        return Invoke(PluginInstance(), "GetBossAssembly", new object[] { room });
+    }
+
+    private static object GateMember(object gate, string name)
+    {
+        if (gate == null) return null;
+        Type type = gate.GetType();
+        PropertyInfo property = type.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        if (property != null && property.CanRead) return property.GetValue(gate, null);
+        FieldInfo field = type.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        return field == null ? null : field.GetValue(gate);
+    }
+
+    private static int GateInt(object gate, string name)
+    {
+        object value = GateMember(gate, name);
+        return value == null ? -1 : Convert.ToInt32(value, CultureInfo.InvariantCulture);
+    }
+
+    private static Vector2 GateVector(object gate, string name)
+    {
+        object value = GateMember(gate, name);
+        return value is Vector2 ? (Vector2)value : Vector2.zero;
+    }
+
+    public static Vector2 GateLanding(object gate, int slot)
+    {
+        Vector2[] landings = GateMember(gate, "landing") as Vector2[];
+        return landings != null && slot >= 0 && slot < landings.Length ? landings[slot] : Vector2.zero;
+    }
+
+    public static string GateSummary(object gate)
+    {
+        if (gate == null) return "gate=null";
+        return "phase=" + GateInt(gate, "phase") + ";present=" + GateInt(gate, "present")
+            + ";required=" + GateInt(gate, "required") + ";token=" + GateInt(gate, "token")
+            + ";meeting=" + GateVector(gate, "meeting");
+    }
+
+    private static PlayerController LocalPlayer()
+    {
+        return GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+    }
+
+    public static bool PlayerInBossRoom()
+    {
+        PlayerController player = LocalPlayer();
+        if (player == null || player.CurrentRoom == null || player.CurrentRoom.area == null) return false;
+        return player.CurrentRoom.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS;
+    }
+
+    public static bool PlayerInRoom(RoomHandler room)
+    {
+        PlayerController player = LocalPlayer();
+        return player != null && room != null && player.CurrentRoom == room;
+    }
+
+    private static DungeonDoorController BossDoor()
+    {
+        DungeonDoorController[] doors = UnityEngine.Object.FindObjectsOfType<DungeonDoorController>();
+        for (int i = 0; i < doors.Length; i++)
+        {
+            DungeonDoorController door = doors[i];
+            if (door == null) continue;
+            if (door.Mode == DungeonDoorController.DungeonDoorMode.BOSS_DOOR_ONLY_UNSEALS
+                || door.Mode == DungeonDoorController.DungeonDoorMode.FINAL_BOSS_DOOR) return door;
+        }
+        return null;
+    }
+
+    // 门口集结：两端只传送到 gate.meeting（读不到 gate 时用产品 boss 门位置做间接判据），
+    // 随后等产品自己的集合握手：present==required → phase==2 → boarding。全程不传进 boss 房。
+    public static IEnumerator Gather(MonoBehaviour host, RoomHandler bossRoom, string role, int slot,
+        float timeoutSeconds, Action<string> log, BossRoomGatherResult result)
+    {
+        PlayerController player = LocalPlayer();
+        if (result == null) result = new BossRoomGatherResult();
+        if (bossRoom == null || player == null)
+        {
+            result.failure = "INVALID(boss-assembly:gate-unavailable:role=" + role + ";player-or-room-null)";
+            yield break;
+        }
+        object gate = Gate(bossRoom);
+        result.indirect = gate == null;
+        log("room-entry gather role=" + role + " " + GateSummary(gate)
+            + ";currentRoom=" + (player.CurrentRoom == null ? "null" : player.CurrentRoom.area.basePosition.ToString()));
+        Vector2 meeting;
+        if (result.indirect)
+        {
+            DungeonDoorController door = BossDoor();
+            if (door == null)
+            {
+                result.failure = "INVALID(boss-assembly:gate-unavailable:role=" + role + ";gate=null;door=null)";
+                yield break;
+            }
+            meeting = (Vector2)door.transform.position;
+        }
+        else
+        {
+            meeting = GateVector(gate, "meeting");
+            result.present = GateInt(gate, "present");
+            result.required = GateInt(gate, "required");
+            result.token = GateInt(gate, "token");
+        }
+        log("room-entry meeting role=" + role + " indirect=" + result.indirect + " meeting=" + meeting
+            + " landing=" + GateLanding(gate, slot) + " radius=" + MeetingRadius.ToString("0.0", CultureInfo.InvariantCulture));
+        player.WarpToPoint(meeting, false, true);
+        yield return null;
+        float started = Time.realtimeSinceStartup;
+        float nextLog = started;
+        while (true)
+        {
+            player = LocalPlayer();
+            if (player != null && Vector2.Distance(player.CenterPosition, meeting) <= MeetingRadius)
+            {
+                result.meetingSatisfied = true;
+                break;
+            }
+            if (Time.realtimeSinceStartup - started > timeoutSeconds)
+            {
+                result.failure = "INVALID(boss-assembly:meeting-timeout:role=" + role + ";meeting=" + meeting + ")";
+                yield break;
+            }
+            if (Time.realtimeSinceStartup >= nextLog)
+            {
+                nextLog = Time.realtimeSinceStartup + 5f;
+                log("wait room-entry meeting role=" + role + " "
+                    + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture) + "s "
+                    + GateSummary(Gate(bossRoom)));
+            }
+            yield return null;
+        }
+        result.gathered = true;
+        result.gatherSeconds = Time.realtimeSinceStartup - started;
+        log("room-entry meeting satisfied role=" + role + " seconds=" + result.gatherSeconds.ToString("0.0", CultureInfo.InvariantCulture));
+        float phaseStarted = Time.realtimeSinceStartup;
+        nextLog = phaseStarted;
+        while (!result.indirect)
+        {
+            gate = Gate(bossRoom);
+            int phase = GateInt(gate, "phase");
+            result.present = GateInt(gate, "present");
+            result.required = GateInt(gate, "required");
+            if (phase == 2)
+            {
+                result.phase2 = true;
+                break;
+            }
+            if (Time.realtimeSinceStartup - phaseStarted > timeoutSeconds)
+            {
+                result.failure = "INVALID(boss-assembly:phase2-timeout:role=" + role + ";" + GateSummary(gate) + ")";
+                yield break;
+            }
+            if (Time.realtimeSinceStartup >= nextLog)
+            {
+                nextLog = Time.realtimeSinceStartup + 5f;
+                log("wait room-entry phase2 role=" + role + " phase=" + phase + " " + GateSummary(gate));
+            }
+            yield return null;
+        }
+        if (result.indirect) result.phase2 = true;
+        result.phaseSeconds = Time.realtimeSinceStartup - phaseStarted;
+        float boardStarted = Time.realtimeSinceStartup;
+        nextLog = boardStarted;
+        while (true)
+        {
+            if (PlayerInRoom(bossRoom) && bossRoom.visibility.ToString() != "OBSCURED")
+            {
+                result.boarded = true;
+                break;
+            }
+            if (Time.realtimeSinceStartup - boardStarted > timeoutSeconds)
+            {
+                result.failure = "INVALID(boss-assembly:landing-wrong-room:role=" + role
+                    + ";visibility=" + bossRoom.visibility.ToString() + ")";
+                yield break;
+            }
+            if (Time.realtimeSinceStartup >= nextLog)
+            {
+                nextLog = Time.realtimeSinceStartup + 5f;
+                log("wait room-entry boarding role=" + role + " visibility=" + bossRoom.visibility.ToString());
+            }
+            yield return null;
+        }
+        result.boardSeconds = Time.realtimeSinceStartup - boardStarted;
+        result.visibility = bossRoom.visibility.ToString();
+        log("room-entry boarded role=" + role + " frame=" + Time.frameCount + " visibility=" + result.visibility);
+    }
+
+    // ------------------------------------------------------------------ 房间计划文件：两端必须钉同一间
+    public static void Publish(BossRoomFingerprint fp, string directory)
+    {
+        if (fp == null) return;
+        if (!Directory.Exists(directory)) Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, "room-plan.json"), fp.Json() + "\n", new UTF8Encoding(false));
+    }
+
+    public static bool Adopt(BossRoomFingerprint self, string directory, out string detail)
+    {
+        detail = "room-plan.json missing";
+        string path = Path.Combine(directory, "room-plan.json");
+        if (!File.Exists(path) || self == null) return false;
+        string text = File.ReadAllText(path);
+        string guid = Field(text, "guid");
+        string name = Field(text, "name");
+        detail = "plan=" + name + "/" + guid + " self=" + self.name + "/" + self.guid;
+        return string.Equals(self.guid, guid, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(self.name, name, StringComparison.Ordinal);
+    }
+
+    private static string Field(string text, string key)
+    {
+        string token = BossRoomFingerprint.Q(key) + ":";
+        int index = text.IndexOf(token, StringComparison.Ordinal);
+        if (index < 0) return "-";
+        int start = index + token.Length;
+        if (start < text.Length && text[start] == (char)34)
+        {
+            int end = text.IndexOf((char)34, start + 1);
+            return end < 0 ? "-" : text.Substring(start + 1, end - start - 1);
+        }
+        int stop = start;
+        while (stop < text.Length && (char.IsDigit(text[stop]) || text[stop] == '-')) stop++;
+        return stop == start ? "-" : text.Substring(start, stop - start);
+    }
+}

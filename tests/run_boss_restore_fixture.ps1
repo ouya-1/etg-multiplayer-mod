@@ -62,7 +62,7 @@ $build = Join-Path $project 'build'
 $mainCheckout = Join-Path $game 'multiplayer_mod'
 $catalogPath = Join-Path $PSScriptRoot 'fixtures/boss-room-restore/cases.json'
 $contractPath = Join-Path $PSScriptRoot 'fixtures/boss-room-restore/receipt-contract.json'
-$fixtureSources = @('RealPlayBossRoomRestoreFixture.cs','RealPlayBossRoomRestoreObserve.cs')
+$fixtureSources = @('RealPlayBossRoomRestoreFixture.cs','RealPlayBossRoomRestoreObserve.cs','RealPlayBossRoomEntry.cs')
 $fixturePluginTitle = 'Boss Room Restore Fixture'
 $fixtureLoadingPattern = 'Loading \[Boss Room Restore Fixture'
 $analyzer = Join-Path $PSScriptRoot 'analyze_boss_restore.py'
@@ -556,7 +556,7 @@ function Compile-BossRestoreFixture([string]$Root) {
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $fixtureDll = Join-Path $compiled 'BossRoomRestoreFixture.dll'
     $compileArgs = @('-nologo','-noconfig','-nostdlib+','-codepage:65001','-langversion:5','-target:library',"-out:$fixtureDll")
-    $compileArgs += @('RealPlayBossRoomRestoreFixture.cs','RealPlayBossRoomRestoreObserve.cs','RoomSnapshotReceipt.cs') | ForEach-Object { Join-Path $inputs $_ }
+    $compileArgs += @('RealPlayBossRoomRestoreFixture.cs','RealPlayBossRoomRestoreObserve.cs','RealPlayBossRoomEntry.cs','RoomSnapshotReceipt.cs') | ForEach-Object { Join-Path $inputs $_ }
     $compileArgs += $references | ForEach-Object { "-r:$_" }
     $compileLog = @(& $compiler @compileArgs 2>&1)
     $compileExit = $LASTEXITCODE

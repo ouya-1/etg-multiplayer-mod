@@ -1889,6 +1889,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 else if (BossPresentationGorgunMode) yield return BossPresentationGorgunChecks();
                 else if (BossPresentationHighpriestMode) yield return BossPresentationHighpriestChecks();
                 else if (BossPresentationWallmongerMode) yield return BossPresentationWallmongerChecks();
+                // #91 pilot: the real boss-room entry driver (tests/RealPlayBossPresentationWallmongerRoom.cs).
+                else if (BossPresentationWallmongerRoomMode) yield return BossPresentationWallmongerRoomChecks();
                 // #87: the Mine Flayer presentation entry drives its own S1a/S1b/S2/S3 stages and writes one
                 // receipt per role.
                 else if (MineflayerMode) yield return BossPresentationMineflayerChecks();
