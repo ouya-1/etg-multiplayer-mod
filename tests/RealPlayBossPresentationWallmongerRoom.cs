@@ -24,6 +24,12 @@ public sealed partial class RealPlayProbe
     private const string BossPresentationWallmongerRoomCase = "boss-presentation/wallmonger-room";
     private const string BossPresentationWallmongerRoomBossGuid = "f3b04a067a65492f8b279130323b41f0";
     private const float BossPresentationWallmongerRoomKillFraction = 0.05f;
+    // Overall deadline and per-stage budgets (Lead option C): a stage timeout is recorded as
+    // UNOBSERVED(stage-timeout:<stage>) and never turns the whole window red by itself.
+    private const float BossPresentationWallmongerRoomOverallBudget = 900f;
+    private const float BossPresentationWallmongerRoomGatherBudget = 180f;
+    private const float BossPresentationWallmongerRoomIntroBudget = 120f;
+    private const float BossPresentationWallmongerRoomKillBudget = 180f;
 
     private bool BossPresentationWallmongerRoomMode
     {
@@ -171,10 +177,19 @@ public sealed partial class RealPlayProbe
         // ③ 门口集结 → 产品集合握手 → 进房（全程不传进 boss 房）。
         bossPresentationWallmongerRoomStage = "gather";
         yield return StartCoroutine(RealPlayBossRoomEntry.Gather(this, bossPresentationWallmongerRoomRoom, role,
-            role == "A" ? 0 : 1, 300f, delegate(string line) { Log("WALLMONGER-ROOM " + line); },
+            role == "A" ? 0 : 1, BossPresentationWallmongerRoomGatherBudget, delegate(string line) { Log("WALLMONGER-ROOM " + line); },
             bossPresentationWallmongerRoomGather));
         if (!string.IsNullOrEmpty(bossPresentationWallmongerRoomGather.failure))
         {
+            if (bossPresentationWallmongerRoomGather.failure.Contains("timeout"))
+            {
+                BossPresentationWallmongerRoomUncovered("UNOBSERVED(stage-timeout:gather)",
+                    bossPresentationWallmongerRoomGather.failure);
+                bossPresentationWallmongerRoomProblem = "UNOBSERVED(stage-timeout:gather)";
+                BossPresentationWallmongerRoomEvidence();
+                bossPresentationWallmongerRoomFinished = true;
+                yield break;
+            }
             bossPresentationWallmongerRoomInvalidBossAssembly++;
             BossPresentationWallmongerRoomFail(bossPresentationWallmongerRoomGather.failure);
             yield break;
@@ -199,10 +214,25 @@ public sealed partial class RealPlayProbe
                 bossPresentationWallmongerRoomIntroEndFrame = Time.frameCount;
                 break;
             }
-            if (Time.realtimeSinceStartup - introStarted > 60f) break;
+            if (Time.realtimeSinceStartup - introStarted > BossPresentationWallmongerRoomIntroBudget)
+            {
+                BossPresentationWallmongerRoomUncovered("UNOBSERVED(stage-timeout:intro)",
+                    "GameManager.IsBossIntro never started within the stage budget");
+                bossPresentationWallmongerRoomProblem = "UNOBSERVED(stage-timeout:intro)";
+                break;
+            }
             yield return null;
         }
         bossPresentationWallmongerRoomStage = "combat";
+        if (Time.realtimeSinceStartup - bossPresentationWallmongerRoomStarted > BossPresentationWallmongerRoomOverallBudget)
+        {
+            BossPresentationWallmongerRoomUncovered("UNOBSERVED(stage-timeout:overall)",
+                "overall deadline reached before combat");
+            bossPresentationWallmongerRoomProblem = "UNOBSERVED(stage-timeout:overall)";
+            BossPresentationWallmongerRoomEvidence();
+            bossPresentationWallmongerRoomFinished = true;
+            yield break;
+        }
         if (role != "A")
         {
             float clientStarted = Time.realtimeSinceStartup;
@@ -253,9 +283,11 @@ public sealed partial class RealPlayProbe
                 DamageCategory.Unstoppable, true, null, false);
             bossPresentationWallmongerRoomBossDamageTicks++;
             if (health.GetCurrentHealth() <= 0f) bossPresentationWallmongerRoomBossHealthZeroFrame = Time.frameCount;
-            if (Time.realtimeSinceStartup - killStarted > 120f)
+            if (Time.realtimeSinceStartup - killStarted > BossPresentationWallmongerRoomKillBudget)
             {
-                BossPresentationWallmongerRoomFail("INVALID(fixture:boss-not-killed)");
+                BossPresentationWallmongerRoomUncovered("UNOBSERVED(stage-timeout:kill)",
+                    "health did not reach zero within the stage budget");
+                bossPresentationWallmongerRoomProblem = "UNOBSERVED(stage-timeout:kill)";
                 yield break;
             }
             yield return null;

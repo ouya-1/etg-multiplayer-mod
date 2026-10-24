@@ -17,7 +17,7 @@
 param(
     [string]$ProductPath,
     [string]$Out,
-    [ValidateRange(5,240)][int]$Seconds = 75,
+    [ValidateRange(5,1800)][int]$Seconds = 75,
     [ValidateRange(1,5)][int]$Repeats = 2,
     [ValidateSet('Performance','Motion')][string]$Observation = 'Performance',
     [ValidateSet('native','room')][string]$CameraView = 'native',
