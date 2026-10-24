@@ -38,6 +38,13 @@ public sealed partial class RealPlayProbe
         public int animatorCount;       // -1 = not readable
         public int introHeight;         // -1 = not readable (intro sprite pixel height)
         public int replicaTableCount;   // -1 = product replica sprite table not readable
+        // #316: 替身表字段级读数（全部来自产品只读快照；-1 = 不可读，0 = 真读到 0）
+        public int replicaHit;          // 0/1 目标 boss id 是否在表里
+        public int replicaFields;       // 4 位掩码 count|ids|sprite|renderer（0..15）
+        public int replicaPhase;        // -1 = 未被产品跟踪（不得用 flags 反推）
+        public int replicaHeight;       // -1 = 不可读
+        public int replicaAnimatorEnabled; // -1 不可读 / 0 / 1
+        public int replicaGunActive;    // -1 不可读 / 0 / 1
         public bool gullAnimatorEnabled;
         public bool shadowEnabled;
         public bool gunActive;
@@ -61,6 +68,17 @@ public sealed partial class RealPlayProbe
         public int animatorCount;
         public int introHeight;
         public int replicaTableCount;
+        // #316: 三档判据 + 封闭枚举。clientSide=true 时五字段必须来自替身表，否则显式 unobserved。
+        public bool clientSide;
+        public int replicaTier;         // -1 未采样 / 0 MISSING / 1 doer / 2 replicaTable
+        public int replicaTable;        // -1 不可达 / >=0 条目数
+        public int replicaHit;          // 0/1
+        public int replicaFields;       // 各样本掩码的 OR（哪些字段真取到过）；-1 未采样
+        public int replicaPhaseMin;     // -1 = 未跟踪
+        public int replicaPhaseMax;
+        public int replicaHeight;       // -1 = 不可读
+        public bool replicaAnimatorEnabled;
+        public bool replicaGunActive;
         public bool gullAnimatorEnabled;
         public bool shadowEnabled;
         public bool gunActive;
@@ -86,6 +104,17 @@ public sealed partial class RealPlayProbe
         internal int AnimatorCount = -1;
         internal int IntroHeight = -1;
         internal int ReplicaTableCount = -1;
+        // #316: 档位/掩码/替身表五字段的累计（clientSide 由驱动在开窗前写入）
+        internal bool ClientSide;
+        internal int ReplicaTier = -1;
+        internal int ReplicaTable = -1;
+        internal int ReplicaHit;
+        internal int ReplicaFields = -1;
+        internal int ReplicaPhaseMin = -1;
+        internal int ReplicaPhaseMax = -1;
+        internal int ReplicaHeight = -1;
+        internal bool ReplicaAnimatorEnabled;
+        internal bool ReplicaGunActive;
         internal bool GullAnimatorEnabled;
         internal bool ShadowEnabled;
         internal bool GunActive;
@@ -130,6 +159,24 @@ public sealed partial class RealPlayProbe
             if (sample.animatorCount >= 0 && sample.animatorCount > AnimatorCount) AnimatorCount = sample.animatorCount;
             if (sample.introHeight > IntroHeight) IntroHeight = sample.introHeight;
             if (sample.replicaTableCount >= 0 && sample.replicaTableCount > ReplicaTableCount) ReplicaTableCount = sample.replicaTableCount;
+            // #316: 档位只按**本样本已读到的字段**推导（GullRoomGauge.Tier），驱动不得运行时自升。
+            int replicaTier = GullRoomGauge.Tier(sample.replicaTableCount, sample.replicaHit, sample.replicaFields);
+            if (replicaTier > ReplicaTier)
+            {
+                ReplicaTier = replicaTier;
+                ReplicaTable = sample.replicaTableCount;
+                ReplicaHit = sample.replicaHit;
+            }
+            if (sample.replicaTableCount > ReplicaTable) ReplicaTable = sample.replicaTableCount;
+            if (sample.replicaFields >= 0) ReplicaFields = ReplicaFields < 0 ? sample.replicaFields : (ReplicaFields | sample.replicaFields);
+            if (sample.replicaPhase >= 0)
+            {
+                if (ReplicaPhaseMin < 0 || sample.replicaPhase < ReplicaPhaseMin) ReplicaPhaseMin = sample.replicaPhase;
+                if (sample.replicaPhase > ReplicaPhaseMax) ReplicaPhaseMax = sample.replicaPhase;
+            }
+            if (sample.replicaHeight > ReplicaHeight) ReplicaHeight = sample.replicaHeight;
+            if (sample.replicaAnimatorEnabled == 1) ReplicaAnimatorEnabled = true;
+            if (sample.replicaGunActive == 1) ReplicaGunActive = true;
             if (sample.gullAnimatorEnabled) GullAnimatorEnabled = true;
             if (sample.shadowEnabled) ShadowEnabled = true;
             if (sample.gunActive) GunActive = true;
@@ -162,6 +209,16 @@ public sealed partial class RealPlayProbe
             facts.animatorCount = AnimatorCount;
             facts.introHeight = IntroHeight;
             facts.replicaTableCount = ReplicaTableCount;
+            facts.clientSide = ClientSide;
+            facts.replicaTier = ReplicaTier;
+            facts.replicaTable = ReplicaTable;
+            facts.replicaHit = ReplicaHit;
+            facts.replicaFields = ReplicaFields;
+            facts.replicaPhaseMin = ReplicaPhaseMin;
+            facts.replicaPhaseMax = ReplicaPhaseMax;
+            facts.replicaHeight = ReplicaHeight;
+            facts.replicaAnimatorEnabled = ReplicaAnimatorEnabled;
+            facts.replicaGunActive = ReplicaGunActive;
             facts.gullAnimatorEnabled = GullAnimatorEnabled;
             facts.shadowEnabled = ShadowEnabled;
             facts.gunActive = GunActive;
@@ -174,6 +231,63 @@ public sealed partial class RealPlayProbe
             facts.gullClip = GullClip;
             facts.crowVfx = CrowVfx;
             return facts;
+        }
+    }
+
+    // #316: 档位判据与封闭枚举。纯函数、无状态；驱动只喂读数，**不得运行时自升档**。
+    internal static class GullRoomGauge
+    {
+        internal const int FieldCount = 1;
+        internal const int FieldIds = 2;
+        internal const int FieldSprite = 4;
+        internal const int FieldRenderer = 8;
+        internal const int AllFields = 15;
+        internal const int TierMissing = 0;
+        internal const int TierDoer = 1;
+        internal const int TierReplicaTable = 2;
+        internal const string InvalidField = "INVALID(field:unknown)";
+
+        internal static int Tier(int table, int hit, int fields)
+        {
+            if (table < 0) return TierMissing;
+            if (hit >= 1 && (fields & (FieldSprite | FieldRenderer)) == (FieldSprite | FieldRenderer)) return TierReplicaTable;
+            return TierDoer;
+        }
+
+        internal static string TargetName(int tier)
+        {
+            if (tier == TierReplicaTable) return "replicaTable";
+            if (tier == TierMissing) return "MISSING";
+            return "doer";
+        }
+
+        internal static bool MaskName(int mask, out string name)
+        {
+            name = null;
+            if (mask < 0 || mask > AllFields) return false;
+            string text = "";
+            if ((mask & FieldCount) != 0) text = AppendName(text, "count");
+            if ((mask & FieldIds) != 0) text = AppendName(text, "ids");
+            if ((mask & FieldSprite) != 0) text = AppendName(text, "sprite");
+            if ((mask & FieldRenderer) != 0) text = AppendName(text, "renderer");
+            name = text.Length == 0 ? "none" : text;
+            return true;
+        }
+
+        private static string AppendName(string text, string part)
+        {
+            return text.Length == 0 ? part : text + "|" + part;
+        }
+
+        // 掩码与枚举名必须自洽；域外或自相矛盾一律 INVALID，且由本方法**真抛**（不是断言里手写的常量）。
+        internal static string FieldsText(int table, int hit, int mask)
+        {
+            string name;
+            if (!MaskName(mask, out name)) return InvalidField;
+            if (((mask & FieldCount) != 0) != (table >= 0)) return InvalidField;
+            if ((mask & FieldIds) != 0 && (mask & FieldCount) == 0) return InvalidField;
+            if ((mask & (FieldSprite | FieldRenderer)) != 0 && hit < 1) return InvalidField;
+            return mask + " (" + name + ")";
         }
     }
 
@@ -197,6 +311,12 @@ public sealed partial class RealPlayProbe
         {
             return facts.phaseMin < 0 ? "unknown" : (facts.phaseMin + ".." + facts.phaseMax);
         }
+
+        // #316: 客机相位只认产品跟踪到的值（bossIntroPhaseSeen 的拷贝），未跟踪写 unknown。
+        internal static string ReplicaPhaseText(GullRoomFacts facts)
+        {
+            return facts.replicaPhaseMin < 0 ? "unknown" : (facts.replicaPhaseMin + ".." + facts.replicaPhaseMax);
+        }
     }
 
     internal static class GullRoomObservationComposer
@@ -215,28 +335,59 @@ public sealed partial class RealPlayProbe
                 rows[4] = GullRoomText.NoSamples;
                 return rows;
             }
-            string phase = GullRoomText.PhaseText(f);
-            rows[0] = "sampled(intro): phases=" + phase
-                + " runFrames=" + f.runFrames
-                + " running=" + GullRoomText.Bit(f.runningSeen)
-                + " ended=" + GullRoomText.Bit(f.endedSeen)
-                + " feathersExpected=" + f.feathersExpected
-                + " vfx=" + f.featherVfx
-                + " debris=" + f.featherDebris
-                + " clip=" + f.gullClip
-                + " animators=" + f.animatorCount
-                + " introHeight=" + f.introHeight
-                + " heightSource=" + (f.introHeight >= 0 ? "gullAnimator.GetBounds" : "MISSING(introHeight)")
-                + " gaugeTarget=" + (f.replicaTableCount >= 0 ? "replicaTable" : "doer")
-                + " replicaTable=" + f.replicaTableCount
-                + " animatorEnabled=" + GullRoomText.Bit(f.gullAnimatorEnabled)
-                + " shadowEnabled=" + GullRoomText.Bit(f.shadowEnabled)
-                + " gunActive=" + GullRoomText.Bit(f.gunActive);
+            string phase = f.clientSide ? GullRoomText.ReplicaPhaseText(f) : GullRoomText.PhaseText(f);
+            string target = GullRoomGauge.TargetName(f.replicaTier);
+            string fields = GullRoomGauge.FieldsText(f.replicaTable, f.replicaHit, f.replicaFields < 0 ? 0 : f.replicaFields);
+            string gauge = "gaugeTarget=" + target + " (from fields)"
+                + " replicaTable=" + f.replicaTable + " (count)"
+                + " replicaTableHit=" + f.replicaHit + " (hit)"
+                + " replicaTableFields=" + fields;
+            bool replicaGauge = f.replicaTier == GullRoomGauge.TierReplicaTable;
+            // 客机：替身表没到 replicaTable 档 ⇒ 复刻 doer 未被产品驱动，五字段一律显式不可达；
+            // 不得把 doer 读数当成替身表读数（PREREG §11.12-E / §11.12-F）。
+            bool gaugeMissing = f.clientSide && !replicaGauge;
+            string animatorEnabled = gaugeMissing ? "unobserved(gauge-missing:animatorEnabled)"
+                : GullRoomText.Bit(f.clientSide ? f.replicaAnimatorEnabled : f.gullAnimatorEnabled);
+            string gunActive = gaugeMissing ? "unobserved(gauge-missing:gunActive)"
+                : GullRoomText.Bit(f.clientSide ? f.replicaGunActive : f.gunActive);
+            string shadow = GullRoomText.Bit(f.shadowEnabled);
+            string phaseSource = f.clientSide
+                ? (f.replicaPhaseMin >= 0 ? "bossIntroPhaseSeen" : "MISSING(phase)")
+                : "gullDoer.m_currentPhase";
+            if (gaugeMissing)
+            {
+                rows[0] = "unobserved(gauge-missing:intro) " + gauge + " phaseSource=" + phaseSource;
+            }
+            else
+            {
+                int animators = f.clientSide ? f.replicaTable : f.animatorCount;
+                string animatorsSource = f.clientSide ? "replicaTable" : "gullDoer.m_animators";
+                int introHeight = f.clientSide ? f.replicaHeight : f.introHeight;
+                string heightSource = f.clientSide
+                    ? (f.replicaHeight >= 0 ? "replicaTable.GetBounds" : "MISSING(introHeight)")
+                    : (f.introHeight >= 0 ? "gullAnimator.GetBounds" : "MISSING(introHeight)");
+                rows[0] = "sampled(intro): phases=" + phase
+                    + " runFrames=" + f.runFrames
+                    + " running=" + GullRoomText.Bit(f.runningSeen)
+                    + " ended=" + GullRoomText.Bit(f.endedSeen)
+                    + " feathersExpected=" + f.feathersExpected
+                    + " vfx=" + f.featherVfx
+                    + " debris=" + f.featherDebris
+                    + " clip=" + f.gullClip
+                    + " animators=" + animators + " (animatorsSource=" + animatorsSource + ")"
+                    + " introHeight=" + introHeight
+                    + " heightSource=" + heightSource
+                    + " phaseSource=" + phaseSource
+                    + " " + gauge
+                    + " animatorEnabled=" + animatorEnabled
+                    + " shadowEnabled=" + shadow
+                    + " gunActive=" + gunActive;
+            }
             rows[1] = "sampled(combat): samples=" + f.samples
                 + " phases=" + phase
-                + " gunActive=" + GullRoomText.Bit(f.gunActive)
-                + " animatorEnabled=" + GullRoomText.Bit(f.gullAnimatorEnabled)
-                + " shadowEnabled=" + GullRoomText.Bit(f.shadowEnabled)
+                + " gunActive=" + gunActive
+                + " animatorEnabled=" + animatorEnabled
+                + " shadowEnabled=" + shadow
                 + " damage=shared-harness";
             rows[2] = "sampled(transition): phases=" + phase
                 + " native=none(GatlingGullIntroDoer has no phase transition; ticket cell N/A)";
@@ -281,7 +432,7 @@ public sealed partial class RealPlayProbe
             return "GULL-ALIVE observedSeconds=" + observedSeconds + " samples=" + samples + " phase=" + phase;
         }
 
-        internal static string Summary(GullRoomFacts facts, int observedSeconds, string exitReason)
+        internal static string Summary(GullRoomFacts facts, int observedSeconds, string exitReason, int budgetSeconds)
         {
             return "GULL-SUMMARY samples=" + facts.samples
                 + " phases=" + GullRoomText.PhaseText(facts)
@@ -290,7 +441,18 @@ public sealed partial class RealPlayProbe
                 + " outroSeen=" + GullRoomText.Bit(facts.outroSeen)
                 + " crowMax=" + facts.crowMax
                 + " observedSeconds=" + observedSeconds
-                + " exitReason=" + exitReason;
+                + " exitReason=" + exitReason
+                + " windowFull=" + WindowFull(observedSeconds, exitReason, budgetSeconds)
+                + " gaugeTarget=" + GullRoomGauge.TargetName(facts.replicaTier)
+                + " replicaTable=" + facts.replicaTable
+                + " replicaTableHit=" + facts.replicaHit
+                + " replicaTableFields=" + GullRoomGauge.FieldsText(facts.replicaTable, facts.replicaHit, facts.replicaFields < 0 ? 0 : facts.replicaFields);
+        }
+
+        // #316: windowFull **两个条件都要** —— 观察满 240 s 且结束原因是到点；death-chain/disposed 早退不算满窗。
+        internal static int WindowFull(int observedSeconds, string exitReason, int budgetSeconds)
+        {
+            return observedSeconds >= budgetSeconds && exitReason == "deadline" ? 1 : 0;
         }
 
         internal static string Exit(int observedSeconds, string exitReason, int samples)
@@ -331,6 +493,10 @@ public sealed partial class RealPlayProbe
         float nextHeartbeat = started + 5f;
         int lastPhase = -1;
         string exitReason = "deadline";
+        bool loopCompleted = false;
+        bool summaryEmitted = false;
+        // #316: 五字段来源按端区分（客机 = 产品替身表；主机 = 原生驱动中的 doer）。
+        gullRoomAccumulator.ClientSide = role != "A";
         if (gullRoomBoss == null) gullRoomBoss = BossFixtureFindBoss(room);
         // Attach evidence fires before the first sample and carries the phase already in flight, so a
         // window that only catches the tail of the entrance is still distinguishable from no attach.
@@ -338,69 +504,124 @@ public sealed partial class RealPlayProbe
         // Publish once immediately: N1..N5 in the receipt must never be empty just because the window
         // ends before the loop's own summary line (the #85 CloseStages trap).
         SummarizeGatlingGullRoomObservation(0, "running", false);
-        while (Time.realtimeSinceStartup < deadline)
+        // #316: 收尾放进 finally —— 协程被 StopCoroutine/场景切换 Dispose 时，循环之后的代码永不执行，
+        // 旧实现就是这样把整份 GULL-SUMMARY / N1..N5 / exit 行丢掉的。
+        try
         {
-            try
+            while (Time.realtimeSinceStartup < deadline)
             {
-                if (gullRoomBoss == null) gullRoomBoss = BossFixtureFindBoss(room);
-                GullRoomSample sample = SampleGullRoomFrame(room, gullRoomBoss);
-                gullRoomAccumulator.Accept(sample);
-                if (gullRoomAccumulator.Samples == 1)
+                try
                 {
-                    BossFixtureLogBoth(GullRoomLog.Sample(1, sample));
+                    if (gullRoomBoss == null) gullRoomBoss = BossFixtureFindBoss(room);
+                    GullRoomSample sample = SampleGullRoomFrame(room, gullRoomBoss);
+                    gullRoomAccumulator.Accept(sample);
+                    if (gullRoomAccumulator.Samples == 1)
+                    {
+                        BossFixtureLogBoth(GullRoomLog.Sample(1, sample));
+                    }
+                    if (sample.phase >= 0 && sample.phase != lastPhase)
+                    {
+                        BossFixtureLogBoth(GullRoomLog.Phase(sample.phase, lastPhase, Time.frameCount));
+                        lastPhase = sample.phase;
+                    }
+                    if (role != "A" && Time.realtimeSinceStartup >= nextReplicaPoll)
+                    {
+                        nextReplicaPoll = Time.realtimeSinceStartup + 0.5f;
+                        if (BossFixtureFindReplicaBoss() != null) gullRoomClientReplicaSeen = true;
+                    }
+                    if (Time.realtimeSinceStartup >= nextPublish)
+                    {
+                        nextPublish = Time.realtimeSinceStartup + 0.25f;
+                        SummarizeGatlingGullRoomObservation((int)(Time.realtimeSinceStartup - started), "running", false);
+                    }
+                    if (Time.realtimeSinceStartup >= nextHeartbeat)
+                    {
+                        nextHeartbeat = Time.realtimeSinceStartup + 5f;
+                        BossFixtureLogBoth(GullRoomLog.Heartbeat((int)(Time.realtimeSinceStartup - started),
+                            gullRoomAccumulator.Samples, lastPhase));
+                    }
+                    // The only early exits are the death chain and the deadline; a completed flow never
+                    // shortens the observation by itself.
+                    if (gullRoomAccumulator.BossRetired && gullRoomAccumulator.OutroSeen && role == "A")
+                    {
+                        exitReason = "death-chain";
+                        break;
+                    }
+                    if (gullRoomAccumulator.BossRetired && role != "A" && gullRoomClientReplicaSeen)
+                    {
+                        exitReason = "death-chain";
+                        break;
+                    }
                 }
-                if (sample.phase >= 0 && sample.phase != lastPhase)
+                catch (Exception error)
                 {
-                    BossFixtureLogBoth(GullRoomLog.Phase(sample.phase, lastPhase, Time.frameCount));
-                    lastPhase = sample.phase;
+                    if (!gullRoomErrorLogged)
+                    {
+                        gullRoomErrorLogged = true;
+                        BossFixtureLogBoth(GullRoomTestId + " sample failed once: "
+                            + error.GetType().Name + " " + error.Message);
+                    }
                 }
-                if (role != "A" && Time.realtimeSinceStartup >= nextReplicaPoll)
-                {
-                    nextReplicaPoll = Time.realtimeSinceStartup + 0.5f;
-                    if (BossFixtureFindReplicaBoss() != null) gullRoomClientReplicaSeen = true;
-                }
-                if (Time.realtimeSinceStartup >= nextPublish)
-                {
-                    nextPublish = Time.realtimeSinceStartup + 0.25f;
-                    SummarizeGatlingGullRoomObservation((int)(Time.realtimeSinceStartup - started), "running", false);
-                }
-                if (Time.realtimeSinceStartup >= nextHeartbeat)
-                {
-                    nextHeartbeat = Time.realtimeSinceStartup + 5f;
-                    BossFixtureLogBoth(GullRoomLog.Heartbeat((int)(Time.realtimeSinceStartup - started),
-                        gullRoomAccumulator.Samples, lastPhase));
-                }
-                // The only early exits are the death chain and the deadline; a completed flow never
-                // shortens the observation by itself.
-                if (gullRoomAccumulator.BossRetired && gullRoomAccumulator.OutroSeen && role == "A")
-                {
-                    exitReason = "death-chain";
-                    break;
-                }
-                if (gullRoomAccumulator.BossRetired && role != "A" && gullRoomClientReplicaSeen)
-                {
-                    exitReason = "death-chain";
-                    break;
-                }
+                yield return null;
             }
-            catch (Exception error)
-            {
-                if (!gullRoomErrorLogged)
-                {
-                    gullRoomErrorLogged = true;
-                    BossFixtureLogBoth(GullRoomTestId + " sample failed once: "
-                        + error.GetType().Name + " " + error.Message);
-                }
-            }
-            yield return null;
+            loopCompleted = true;
         }
-        SummarizeGatlingGullRoomObservation((int)(Time.realtimeSinceStartup - started), exitReason, true);
+        finally
+        {
+            if (!summaryEmitted)
+            {
+                summaryEmitted = true;
+                if (!loopCompleted) exitReason = "disposed";
+                SummarizeGatlingGullRoomObservation((int)(Time.realtimeSinceStartup - started), exitReason, true);
+            }
+        }
     }
 
-    // #80/#316: how many entries the product's replica intro-sprite table holds on this peer.  Read by
-    // reflection only (never written); -1 means the table is not reachable, which is itself a reading.
-    private static int GullReplicaIntroCount()
+    // #316: 产品侧替身表只读快照的反射绑定。**只读**：绝不写、绝不缓存 Dictionary/sprite 引用，
+    // 只解析方法/字段句柄 + 产品 Instance（static field），读数全部是值拷贝。
+    // 旧实现的两个缺陷（本票更正，PREREG §11.12-H）：
+    //   1) 它找的类型名在产品里不存在（产品 partial 类**全部**是 EtgMultiplayerPlugin）；
+    //   2) 它按 property 取 Instance，而 Instance 是 src/EtgMultiplayerMod.cs:916 的 public static **field**。
+    //   ⇒ 旧实现恒返回 -1；历史 replicaTable=-1 是 MISSING(replicaTable)（不可达），不是表空(0)。
+    private struct GullReplicaReading
     {
+        public int table;              // -1 = 不可达
+        public int hit;                // 0/1
+        public int fields;             // 4 位掩码 count|ids|sprite|renderer
+        public int phase;              // -1 = 未被产品跟踪
+        public int height;             // -1 = 不可读
+        public int animatorEnabled;    // -1 不可读 / 0 / 1
+        public int gunActive;          // -1 不可读 / 0 / 1
+    }
+
+    private sealed class GullReplicaBinding
+    {
+        internal bool reachable;
+        internal object plugin;
+        internal MethodInfo countMethod;
+        internal MethodInfo tableMethod;
+        internal MethodInfo spriteMethod;
+        internal MethodInfo gunMethod;
+        internal FieldInfo tableCount;
+        internal FieldInfo tableIds;
+        internal FieldInfo found;
+        internal FieldInfo spriteId;
+        internal FieldInfo rendererReadable;
+        internal FieldInfo rendererEnabled;
+        internal FieldInfo phase;
+        internal FieldInfo phaseTracked;
+        internal FieldInfo height;
+    }
+
+    private static GullReplicaBinding gullReplicaBinding;
+    private static float gullReplicaNextIdsSample;
+    private static bool gullReplicaIdsReadable;
+
+    private static void EnsureGullReplicaBinding()
+    {
+        if (gullReplicaBinding != null) return;
+        GullReplicaBinding binding = new GullReplicaBinding();
+        gullReplicaBinding = binding;   // 失败也缓存：避免每帧全程序集扫描
         try
         {
             Type type = null;
@@ -412,19 +633,85 @@ public sealed partial class RealPlayProbe
                 catch (Exception) { continue; }
                 for (int i = 0; i < types.Length; i++)
                 {
-                    if (types[i] != null && types[i].Name == "EtgMultiplayerBosses") { type = types[i]; break; }
+                    if (types[i] != null && types[i].Name == "EtgMultiplayerPlugin") { type = types[i]; break; }
                 }
             }
-            if (type == null) return -1;
-            PropertyInfo instance = type.GetProperty("Instance", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-            object manager = instance == null ? null : instance.GetValue(null, null);
-            if (manager == null) return -1;
-            FieldInfo field = type.GetField("bossIntroSprites", BindingFlags.Instance | BindingFlags.NonPublic);
-            if (field == null) return -1;
-            IDictionary table = field.GetValue(manager) as IDictionary;
-            return table == null ? -1 : table.Count;
+            if (type == null) return;
+            FieldInfo instance = type.GetField("Instance", BindingFlags.Static | BindingFlags.Public);
+            if (instance == null) return;
+            binding.plugin = instance.GetValue(null);
+            if (binding.plugin == null) return;
+            const BindingFlags ix = BindingFlags.Instance | BindingFlags.NonPublic;
+            binding.countMethod = type.GetMethod("SnapshotBossIntroCount", ix);
+            binding.tableMethod = type.GetMethod("SnapshotBossIntroTable", ix);
+            binding.spriteMethod = type.GetMethod("SnapshotBossIntroSpriteForActor", ix);
+            binding.gunMethod = type.GetMethod("SnapshotBossIntroGunForActor", ix);
+            if (binding.countMethod == null || binding.tableMethod == null
+                || binding.spriteMethod == null || binding.gunMethod == null) return;
+            Type snapshot = binding.spriteMethod.ReturnType;
+            binding.found = snapshot.GetField("found");
+            binding.spriteId = snapshot.GetField("spriteId");
+            binding.rendererReadable = snapshot.GetField("rendererReadable");
+            binding.rendererEnabled = snapshot.GetField("rendererEnabled");
+            binding.phase = snapshot.GetField("phase");
+            binding.phaseTracked = snapshot.GetField("phaseTracked");
+            binding.height = snapshot.GetField("height");
+            Type table = binding.tableMethod.ReturnType;
+            binding.tableCount = table.GetField("count");
+            binding.tableIds = table.GetField("ids");
+            if (binding.found == null || binding.spriteId == null || binding.rendererReadable == null
+                || binding.rendererEnabled == null || binding.phase == null || binding.phaseTracked == null
+                || binding.height == null || binding.tableCount == null || binding.tableIds == null) return;
+            binding.reachable = true;
         }
-        catch (Exception) { return -1; }
+        catch (Exception) { binding.reachable = false; }
+    }
+
+    private static GullReplicaReading ReadGullReplica(AIActor boss)
+    {
+        GullReplicaReading reading = new GullReplicaReading();
+        reading.table = -1;
+        reading.phase = -1;
+        reading.height = -1;
+        reading.animatorEnabled = -1;
+        reading.gunActive = -1;
+        EnsureGullReplicaBinding();
+        GullReplicaBinding binding = gullReplicaBinding;
+        if (binding == null || !binding.reachable) return reading;
+        try
+        {
+            object count = binding.countMethod.Invoke(binding.plugin, null);
+            reading.table = count == null ? -1 : Convert.ToInt32(count);
+            if (reading.table >= 0) reading.fields |= GullRoomGauge.FieldCount;
+            // ids 数组只按 ≤1 Hz 取（PREREG §11.12-B）；每帧只走 Count。
+            if (Time.realtimeSinceStartup >= gullReplicaNextIdsSample)
+            {
+                gullReplicaNextIdsSample = Time.realtimeSinceStartup + 1f;
+                object table = binding.tableMethod.Invoke(binding.plugin, null);
+                gullReplicaIdsReadable = table != null && (binding.tableIds.GetValue(table) as int[]) != null;
+            }
+            if (gullReplicaIdsReadable) reading.fields |= GullRoomGauge.FieldIds;
+            if (boss == null) return reading;
+            object sprite = binding.spriteMethod.Invoke(binding.plugin, new object[] { boss });
+            if (sprite != null && (bool)binding.found.GetValue(sprite))
+            {
+                reading.hit = 1;
+                int spriteId = (int)binding.spriteId.GetValue(sprite);
+                if (spriteId >= 0) reading.fields |= GullRoomGauge.FieldSprite;
+                if ((bool)binding.rendererReadable.GetValue(sprite))
+                {
+                    reading.fields |= GullRoomGauge.FieldRenderer;
+                    reading.animatorEnabled = (bool)binding.rendererEnabled.GetValue(sprite) ? 1 : 0;
+                }
+                if ((bool)binding.phaseTracked.GetValue(sprite)) reading.phase = (int)binding.phase.GetValue(sprite);
+                reading.height = (int)binding.height.GetValue(sprite);
+            }
+            object gun = binding.gunMethod.Invoke(binding.plugin, new object[] { boss });
+            if (gun != null && (bool)binding.found.GetValue(gun) && (bool)binding.rendererReadable.GetValue(gun))
+                reading.gunActive = (bool)binding.rendererEnabled.GetValue(gun) ? 1 : 0;
+        }
+        catch (Exception) { return reading; }
+        return reading;
     }
 
     // Reads only native component state; never mutates the boss, room, camera or UI.
@@ -436,6 +723,12 @@ public sealed partial class RealPlayProbe
         sample.animatorCount = -1;
         sample.introHeight = -1;
         sample.replicaTableCount = -1;
+        sample.replicaHit = 0;
+        sample.replicaFields = 0;
+        sample.replicaPhase = -1;
+        sample.replicaHeight = -1;
+        sample.replicaAnimatorEnabled = -1;
+        sample.replicaGunActive = -1;
         sample.crowCount = -1;
         sample.featherVfx = "-";
         sample.featherDebris = "-";
@@ -443,7 +736,15 @@ public sealed partial class RealPlayProbe
         sample.crowVfx = "-";
         if (boss == null) return sample;
         sample.bossPresent = true;
-        sample.replicaTableCount = GullReplicaIntroCount();
+        // #316: 替身表字段级读数（产品只读快照）。table=-1 即**不可达**（MISSING），不是 0。
+        GullReplicaReading replica = ReadGullReplica(boss);
+        sample.replicaTableCount = replica.table;
+        sample.replicaHit = replica.hit;
+        sample.replicaFields = replica.fields;
+        sample.replicaPhase = replica.phase;
+        sample.replicaHeight = replica.height;
+        sample.replicaAnimatorEnabled = replica.animatorEnabled;
+        sample.replicaGunActive = replica.gunActive;
         GatlingGullIntroDoer intro = boss.GetComponent<GatlingGullIntroDoer>();
         if (intro != null)
         {
@@ -473,6 +774,12 @@ public sealed partial class RealPlayProbe
             if (gun != null) sample.gunActive = gun.activeSelf;
             tk2dSpriteAnimator shadow = BossFixtureMemberValue(intro, "m_shadowAnimator") as tk2dSpriteAnimator;
             if (shadow != null) sample.shadowEnabled = shadow.enabled;
+        }
+        // #316: 客机影子由产品 DrawBossIntroActors 逐帧写在本端复刻体上；它不是私表、也不是未驱动的 doer。
+        if (role != "A" && boss.ShadowObject != null)
+        {
+            tk2dSprite shadowSprite = boss.ShadowObject.GetComponent<tk2dSprite>();
+            if (shadowSprite != null && shadowSprite.renderer != null) sample.shadowEnabled = shadowSprite.renderer.enabled;
         }
         GatlingGullOutroDoer outro = boss.GetComponent<GatlingGullOutroDoer>();
         if (outro != null)
@@ -516,13 +823,17 @@ public sealed partial class RealPlayProbe
             BossFixtureLogBoth(GullRoomTestId + " N3 " + rows[2]);
             BossFixtureLogBoth(GullRoomTestId + " N4 " + rows[3]);
             BossFixtureLogBoth(GullRoomTestId + " N5 " + rows[4]);
-            BossFixtureLogBoth(GullRoomTestId + " " + GullRoomLog.Summary(facts, observedSeconds, exitReason));
+            BossFixtureLogBoth(GullRoomTestId + " " + GullRoomLog.Summary(facts, observedSeconds, exitReason, (int)GullRoomBudgetSeconds));
             BossFixtureLogBoth(GullRoomTestId + " " + GullRoomLog.Exit(observedSeconds, exitReason, facts.samples));
         }
         GatlingGullObservation.notes = "read-only bounded sample (no PASS): " + summary
             + "; observedSeconds=" + observedSeconds
             + " exitReason=" + exitReason
-            + "; per-field criteria: PREREG section 1 clause 4-ter";
+            + " windowFull=" + GullRoomLog.WindowFull(observedSeconds, exitReason, (int)GullRoomBudgetSeconds)
+            + " gaugeTarget=" + GullRoomGauge.TargetName(facts.replicaTier)
+            + " replicaTable=" + facts.replicaTable
+            + " replicaTableHit=" + facts.replicaHit
+            + "; per-field criteria: PREREG section 11.12";
     }
 
     private static bool GullRoomIsDash(string value)

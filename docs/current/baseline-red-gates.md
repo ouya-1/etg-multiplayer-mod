@@ -74,3 +74,10 @@
   - 历史 FAIL 记录（GO-80d/e/f/g/h/j）引用时必须带此说明，禁止当产品缺陷引用。
   - **谁受影响**：①所有引用过 `$presentation` 的历史收据（GO-80d/e/f/g/h/j）；②任何把 `wrapperResult=INCOMPLETE(native-transport-or-runner)` 当产品失败的下游判断；③把 `presentation=false` 读成「客机没入场」的下游结论（应改看 `N1` 各字段与 `unobserved(gauge-missing:…)`）。
   - **离线正控（`static-gate.ps1`，`gate-base=a5db317b; lane-local`）**：`presentation-predicate-extractable`、`presentation-accepts-measured`、`presentation-rejects-phase-absent`、`presentation-rejects-gauge-missing` —— 谓词从 `run.ps1` 现场抽取后喂合成收据，两条「不得以…开头」各有一条会被拒的样例。
+
+- **判据**：`N1 gaugeTarget=` / `replicaTable=` / `replicaTableHit=` / `replicaTableFields=`（#80 收尾批 §11.11-A6 的替身表量具，#316 接线后换口径）。
+  - `gate-base=996fe34c; lane-local`（#316 PREREG §11.12）
+  - **受影响读数**：GO-80g / GO-80h / GO-80i / GO-80j 的 `N1 gaugeTarget=` 与 `replicaTable=`。这些历史值 `replicaTable=-1` 一律是 **`MISSING(replicaTable)`（表不可达）**，**不得**读成「表空(0)」；`gaugeTarget=doer` 是**缺省值而非读数**。
+  - **根因**：旧驱动 `GullReplicaIntroCount()` 反射的类型名 `EtgMultiplayerBosses` 在产品中不存在（229 个 partial 文件全是 `EtgMultiplayerPlugin`），且按 property 取 `Instance`，而它是 `src/EtgMultiplayerMod.cs:916` 的 public static field ⇒ 恒返回 `-1`。
+  - **新三分档**：`MISSING`（不可达）/ `doer`（只有条目数）/ `replicaTable`（取到某 id 的 sprite 且 rendererEnabled 可读）；`replicaTable=0`（空表）与 `replicaTableHit=0`（有表无该 id）都**不得**升级。缺失三态（`-1`/`0`/`unobserved(...)`）互不替代。
+  - **离线正控（`static-gate.ps1` + `observation-harness.cs.txt`，`gate-base=996fe34c; lane-local`）**：`gauge-target-missing` / `gauge-target-doer` / `gauge-target-replica-table` / `replica-table-fields-closed-enum` / `summary-window-full` / `driver-no-stale-type-name`（含负控）/ `product-block-*` / `presentation-accepts-replica-table` / `presentation-rejects-replica-fields-invalid` / `presentation-accepts-gauge-target-doer` / `presentation-rejects-gauge-target-missing`。
