@@ -132,6 +132,25 @@
 | 角色互换（真 host/client 交换） | `UNCOVERED(order-bias-control:role-swap-unsupported)` | runner 固定 A=authority/B=client；互换需改共享 runner，本轮不做（§8.4 只用交替分析顺序，**不是**角色互换） |
 | 性能轴 | 见 §6 | 单候选单窗、无基线臂、不宣称提速 |
 
+### 4.4 客机入场回放自证（Lead 裁定 2026-10-25；本票选 **A**）
+
+**结论：A —— Ammoconda 的客机入场走通用路径，而通用路径当前只有 GatlingGull 有素材 ⇒ 入场段不可判 PASS。**
+
+证据（`grep` 实测，不猜）：
+
+- `src/EtgMultiplayerBosses.cs:200`：`| (gull != null ? 8 : 0)` ⇒ flags **bit3 仅在 `GatlingGullIntroDoer != null` 时置位**；
+- `src/EtgMultiplayerBosses.cs:223-229`：`if (gull != null && gull.gullAnimator != null) { … frame.introSprite = sprite.spriteId; frame.introPosition = …; frame.introHeight = …; }` ⇒ **只有 Gull 填入场素材**；
+- `src/EtgMultiplayerBosses.cs:599`（同 `:802`）：`if ((frame.flags & 9) != 9) { DestroyBossIntroActors(frame.id); return; }` ⇒ 客机入场回放要求 `flags&9==9`，只有 Gull 满足；
+- 全 `src` grep `Bashellisk|Ammoconda`：仅命中 `src/EtgMultiplayerBashelliskDeathCapture.cs`（**死亡捕获**，`OnDeathCR` postfix/池/特效），**无任何入场实现**；
+- boss 专属 IntroDoer 仅存在于：`src/EtgMultiplayerBossAssembly.cs:439`（`BulletBrosIntroDoer`）、`:452/477`（`GatlingGullIntroDoer`）、`src/EtgMultiplayerBlobulordPresentation.cs:166`（`BlobulordIntroDoer`）；`src/EtgMultiplayerMeduziVisuals.cs` **全文件无 `intro` 字样**（纯视觉广播）。
+
+判据后果（写死）：
+
+1. 本票判定时**强制**记录 `UNCOVERED(product-gap:client-boss-intro-gull-only)`（§4.3 已声明；本条细化为「客机入场段**不可判 PASS**」）。
+2. **不得**以主机侧读数（`N1.intro seen/start/end`、`introRunningSeen`）替代客机回放判定；两者不是同一面。
+3. 仍可判的部分：主机入场状态机（§4.1 行 92）、客机部件/副本（`replicaBodyFrames` 的 `frames/parts` 与部件 `sprite/color/pos`，§4.1 行 93/96 的存在性部分）。**只有**「客机入场动画回放」一面不可判 PASS。
+4. 改判条件：atlas「Gull-only 泛化」产品票落地并合入后，需新的 PREREG 修订 + minos 复签，方可改判该面；本票不得自行放宽。
+
 ## 5. 独立复算与离线门（窗口前必须全绿）
 
 | 门 | 命令 | 通过判据 |
@@ -399,4 +418,5 @@ tests\run_real_play_probe.ps1 -LaunchGame -UserAuthorizedLive -SaveProtectionWai
 | 2026-10-25 | v1 | §13 driver 离线编译门（csc 同 runner 参数 + harness API stub + 自动派生漂移检查 44/44） | 门增强，不改判据 |
 | 2026-10-25 | v2 | 新增 §14 载体映射 14 条（等价复现类，M1–M14）；M6 采用逐 (case,cycle) 配对计数 + `Σ_pairs×2 == |receipts|`；M8 限定 `result.json.status` 仅判 runner 正常收尾；M3 保留记录项不设阈值。*M4 的 `deathSegments` 写法已被 v2.1 取代，复判不得使用。* | 判据、阈值、两轴、UNCOVERED 均**不变**；仅新增载体说明 |
 | 2026-10-25 | v2.1 | minos 记录项落实：M4 改用 `deathSegmentsMin`（死亡边沿后**最小**剩余段数，新增 `BsHostDeathSegmentsMin`，见驱动 `:58-61/:179-184`）并写明采样窗口，且判据前置 `deathSegmentsMin >= 0`（`-1` ⇒ `INCOMPLETE(no-death-edge-observed)`）；M2 补「`feedCompleted` 下降沿 + 合取 `grows>=1` ⇒ 不放宽」；M12 标注 `54EB31AA…/4,356,608 B` 为上次窗口示例值；§14.1.3 点名 4 项 NOT-REPRODUCIBLE（速率类 6 项 / `clientDeathPartPeak` / 分析器 exit 0 / `fixtureHealth`） | 判据、阈值、两轴、UNCOVERED **仍不变**；仅驱动新增一个观测量与文档措辞 |
+| 2026-10-25 | v2.2 | 依 Lead 裁定新增 §4.4「客机入场回放自证」：本票选 **A**（Ammoconda 走通用路径、通用路径仅 Gull 有素材 ⇒ 入场段不可判 PASS），并写死判定时强制记 `UNCOVERED(product-gap:client-boss-intro-gull-only)`、不得以主机侧读数替代、改判需新修订+复签 | 判据、阈值、两轴、UNCOVERED 条数**不变**；仅把既有 UNCOVERED 的判定要求写实 |
 未定项（窗口前必须清）：① ~~布局修复合并提交 sha~~ = `9f6ab46`（已合入 main）；② ~~候选 sha256/字节数~~ = `ed7fb0ce…` / 4,412,416 B（G1 主线构建事实）；③ ~~minos 签章~~ = PASS 并已随 `9f6ab46` 入 main；④ GO 编号（等 sisyphus 发 GO-85-M / GO-85-P）；⑤ 两窗 `-OutputDirectory` 实际时间戳。
