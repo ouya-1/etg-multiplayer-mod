@@ -234,6 +234,18 @@ OBSERVER_SOURCE location=tests/fixtures/boss-presentation-beholster-room/RealPla
 
 `unobserved(phase-absent)` 与 `unobserved(not-implemented)` 的区分由 `Build` 的相位标志和 `Implemented` 门共同保证；后者被禁止出现在收据中。
 
+**`phaseAbsent=5` 的逐相位映射**（自检每次只关闭一个相位标志；native 只能在同一条条件真实成立时使用）：
+
+| phaseAbsent | 相位（字段） | 观察器条件 | 为什么允许 / 边界 |
+|---|---|---|---|
+| N1 | intro | `BossFixtureIntroSeen == false` | 观察窗在 intro 结束后才接上，或该次 Boss 没有 intro 触发；只表示入场段不可判，不判 PASS（且本票 A 类入场本就 `UNCOVERED`）。 |
+| N2 | combat | `BhHostSeen == false && BhClientSeen == false` | 窗口在 Boss 可见前结束；若 `roomEntry` 已成立但 boss 缺失，必须记 `INVALID(fixture:boss-missing)`，不得用 `phaseAbsent`。 |
+| N3 | transition | 无 host laser/beam，且无 client charge 标志/views | 窗口内没有发生 charge/laser 相位（Boss 未选到该行为或提前死亡）；只是“没发生”，不判 PASS。 |
+| N4 | death | `BhHostDeathSeen == false && BhClientDeathSeen == false` | 窗口在击杀前超时退出；只表示死亡段未发生，不判 PASS。 |
+| N5 | exit | `BhHostRetired == false && BhClientRetired == false` | 窗口在退役/换层前结束；只表示退场段未发生，不判 PASS。 |
+
+上述 5 条是自检的 5 个独立 empty case；native 收据若出现 `unobserved(phase-absent)`，`notes` 必须同时给出对应 phase flag 的真实读数与窗口结束原因，否则按缺失处理。
+
 > 旧 `RealPlayBossPresentationBeholsterInstance.cs` 的收据（含 a1 的 `clientChildren`）按冻结令作废，不计入本表。
 
 ### 3.5 原生豁免（Native exemption）
