@@ -110,11 +110,35 @@ Assert ($runText.Contains('tests/RealPlayBossRoutePlan.cs')) 'run.ps1 lists the 
 Assert ($runText.Contains('tests/ProbeBossRoutePlan.ps1')) 'run.ps1 lists the route-plan probe script'
 # --- 规则 e：观察器默认 INCOMPLETE，不得自证 PASS ---
 $observerText = Get-Content -LiteralPath $observerPath -Raw
-Assert ($observerText.Contains('INCOMPLETE')) 'observer defaults INCOMPLETE'
+$verdictsPath = Join-Path $project 'tests/BulletKingObservationVerdicts.cs'
+Assert (Test-Path -LiteralPath $verdictsPath) 'observer verdict logic exists (tests/BulletKingObservationVerdicts.cs)'
+$verdictsText = Get-Content -LiteralPath $verdictsPath -Raw
+Assert (($observerText + $verdictsText).Contains('INCOMPLETE')) 'observer defaults INCOMPLETE'
 Assert (-not ($observerText -match 'status\s*=\s*"PASS"')) 'observer must not hardcode PASS status'
+Assert (-not $verdictsText.Contains('"PASS"')) 'verdict logic must never emit PASS'
 Assert ($observerText.Contains('bossGuid = "' + $bossGuid + '"')) 'observer baked bossGuid'
 Assert ($observerText.Contains('expectedRoom = "' + $roomName + '"')) 'observer baked roomName'
 Assert ($observerText.Contains('issue = 77')) 'observer baked issue'
+
+# --- 规则 e2（Lead 2026-10-25 硬规则）：观察器必须真回填 N1..N5，不允许停在桩 ---
+foreach ($field in @('N1', 'N2', 'N3', 'N4', 'N5')) {
+    Assert ($observerText.Contains('BulletKingObservation.' + $field + ' = ')) "observer assigns observation.$field"
+}
+Assert ($observerText.Contains('BulletKingObservationVerdicts.Apply(')) 'observer delegates the judgement to the pure verdict logic'
+Assert ($observerText.Contains('BulletKingObservation.status = status')) 'observer writes the judged status'
+Assert ($observerText.Contains('ObserveBulletKingPresentation')) 'observer coroutine is the registered entry point'
+Assert (-not $observerText.Contains('native-presentation-not-implemented')) 'observer must not keep the template stub text'
+# 桩串只允许作为「禁止值」的常量声明出现在判据文件里；driver 与任何输出路径都不得出现它，
+# 运行期由离线自证的 AssertNoStub（BulletKingObservationVerdictsTests）逐字段证明。
+# driver 里内联的判据块会**声明**这个禁止值（= 文档用途）；排除该块后，driver 自身不得出现它。
+$bkBlock = '(?s)BK-VERDICT-BEGIN[^\n]*\n(.*?)// <<< BK-VERDICT-END'
+$observerBody = [regex]::Replace($observerText, $bkBlock, '')
+Assert (-not $observerBody.Contains('unobserved(not-implemented)')) 'driver never emits unobserved(not-implemented) (Lead ruling)'
+Assert ($observerText.Contains('BK-VERDICT-BEGIN')) 'driver carries the mirrored verdict block'
+Assert ($verdictsText.Contains('NotImplemented = "unobserved(not-implemented)"')) 'verdict logic names the forbidden stub value once'
+Assert ($verdictsText.Contains('unobserved(phase-absent)')) 'phase-absent is a named, allowed empty state'
+Assert ($verdictsText.Contains('MISSING(input-dropped)')) 'dropped input is explicitly marked, never silent zero'
+Assert ($verdictsText.Contains('UNCOVERED(product-gap:client-boss-intro-gull-only)')) 'verdict logic carries the A-class intro stamp'
 
 # --- 规则 f：白名单 —— driverFiles 只列夹具自己的 driver；共享 harness 由 run.ps1 的 $files 显式入列 ---
 Assert ($null -ne $config.driverFiles) 'fixture.json driverFiles present'

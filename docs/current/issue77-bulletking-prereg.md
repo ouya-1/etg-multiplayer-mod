@@ -134,6 +134,18 @@ grep 证据（逐条可复核，未猜）：
 | N4 死亡 | 死亡动画、王座下坠、死亡灯光、王座落地、国王子体隐藏顺序与主机一致 | 原生链每一步的**顺序**与 occurrence 次数 | 客机同一链：death(throne_idle) → throne_fall(throne_death) → 灯光对象 ≥1 且颜色/强度/半径 = 主机 → BulletKingThrone 例化 → 原生销毁收尾 | 顺序单调一致；reason=ClipDone（非 watchdog 超时）；灯光三元组（LightColor, LightIntensity, LightRadius）逐字段相等；王座存在 = 1 |
 | N5 清房/开墙 | 王座墙开启与主机一致 | NativeBossWallClear 的原生 flag | 客机同一 flag 置位 + 墙体碰撞器禁用 | 双端 flag 相等；墙体 PixelColliders[4]/[5] enabled=false |
 
+### 4.1.1 字段级判据 + 观察器实现位置（Lead 2026-10-25 硬规则：开窗前必须离线自证）
+
+| 字段 | 判 PASS 的条件 | 观察器实现位置 | 允许的空值 |
+| --- | --- | --- | --- |
+| **N1 入场** | **不判 PASS**（A 类）：双端都必须带 `UNCOVERED(product-gap:client-boss-intro-gull-only)`，或双端都是 `unobserved(phase-absent)`；一端 observed 一端 absent 判不一致 | `RealPlayBossPresentationBulletKing.cs` 的 `SampleBulletKingMarks()`（取共享夹具的 `BossFixtureIntroSeen / IntroStartFrame / IntroEndFrame / ClientIntroSprites / ClientPhases`）→ 判据分支 N1 | `unobserved(phase-absent)`（主机没跑入场） |
+| **N2 战斗** | 双端都 `observed(...)`，且 `clips` / `root` / `child` / `toadie` / `scepter` 五个键逐键相等 | `SampleBulletKingBody()`（根 `boss.sprite` 的 clip+spriteId、子件精灵表）+ `SampleBulletKingToadies()`（`BulletKingToadieController.spriteAnimator/scepterAnimator`）；交叉判定在 `analyze_bulletking_receipts.py::check_cross_fields` 的 `CROSS_KEYS["N2"]` | `unobserved(phase-absent)`（没进战斗） |
+| **N3 侍从形态** | 双端 `hatEvents` / `scepterDrops` / `crazedClip` 相等，且 crazed 至少要出现 1 次才算证据 | `SampleBulletKingToadies()`：`hatVfx` 名字匹配场景里 `DebrisObject` 的计数（原生 `LoseHat` 走 `SpawnManager.SpawnVFX`）、权杖父节点变成 `VFX`（原生 `DropScepter` 重挂父）、toadie clip 名含 `craz` | phase-absent |
+| **N4 死亡** | 双端 `order` 相等且是单调序列 `death>childHidden>throne_fall>lights>throne>retired`；`lights` / `triple` / `throne` 相等 | `SampleBulletKingDeath()` + `BulletKingLightCount()`（对象名 `bullet king light` 的 `AdditionalBraveLight` 三元组 `LightColor/LightIntensity/LightRadius`）+ `GameObject.Find("BulletKingThrone(Clone)")`；顺序取自 `decompiled/BulletKingDeathController.cs:36-81` | phase-absent（没死） |
+| **N5 开墙** | 双端 `wall=collider4=.. collider5=..` 相等（= 原生 `BulletKingWallOpenDoer.specRigidbody.PixelColliders[4]/[5]` 的 Enabled） | `SampleBulletKingWall()` | phase-absent（墙没开） |
+
+**判定权在分析器，不在观察器**：观察器把 status 固定写成 `INCOMPLETE(native-readings-recorded; n1..n5 need per-end cross-check)`（永不自我 PASS）；`analyze_bulletking_receipts.py` 的 `check_cross_fields()` 做双端交叉后，才由 `presentation` 决定是否给 `NATIVE_OBSERVED_REVIEW_REQUIRED`。
+
 ### 4.2 不得作为通过依据
 到达目标层、击杀 Boss、进程 exit 0、收据 transportPassed=true、fourLines 全绿、截图存在——**都不等于表现一致**；只有 4.1 的逐项判据（且观察器 status=PASS）才算通过。产品验收仍由 prometheus 在排窗后给结论，本 lane 不启动游戏。
 
@@ -553,6 +565,34 @@ Lead 要求每张 Boss 票在 PREREG 里二选一声明客机入场回放入口�
 **前置门命令现在必须带 `-RoutePlan`**：main 的 runner 在 `tests/ProbeBossRoutePlan.ps1:238` 对「有 route 的夹具但没给 `-RoutePlan`」直接 `throw 'INVALID(route-plan-missing)'`。本轮实测：不带 → `COMPILE_ONLY_EXIT=1`；补上 `-RoutePlan tests/fixtures/boss-presentation-bulletking-room/route.json` → exit 0、133/True。这是 #86 pin/route 的既有行为，不是本票回归；本夹具的 `run.ps1` 本来就传 `RoutePlan`，不受影响。
 
 **仍不闭合项**：① 入场段 `UNCOVERED(product-gap:client-boss-intro-gull-only)`（依赖 atlas 的 Gull-only 泛化，见 §4.0.1）；② 观察器仍是模板 `INCOMPLETE` 桩；③ **零原生证据**、窗口未开；④ 因此本票不得关闭、不得宣称客户端表现与主机一致。
+
+### 7.14 epoch 24：观察器真实现 + 离线自证（Lead 硬规则落地）
+
+- 基线 main = `bd075dc`（epoch 24）；rebase 无冲突。
+- **观察器从模板桩变成真实现**：`tests/fixtures/boss-presentation-bulletking-room/RealPlayBossPresentationBulletKing.cs` 39 行桩 → **496 行**（其中 149 行是内联的判据块），`SummarizeBulletKingObservation()` 回填 N1..N5 + status + notes。
+- **判据唯一真源** `tests/BulletKingObservationVerdicts.cs`（纯逻辑、无 Unity 引用）；同一块**内联**进 driver，因为 runner 的编译清单是共享 harness 的硬编码 `.cs` 列表（fixture 只能贡献一个 driver 文件），跨文件引用会 `error CS0246`。两块由离线门**逐字节比对**（statics 35 条里的一条）；负控实测：改动内联块一个字 → `STATIC ASSERT FAILED: observer mirror block equals the canonical verdict block (no drift)`。
+- **离线自证原始输出**（本轮实测，命令 = `tests/test_bulletking_presentation.ps1` + `tests/test_bulletking_room_native.ps1`）：
+  ```
+  PASS bulletking presentation offline: 71 checks
+  PASS bullet king observer self-check: checked=49 passed=49 failed=[]
+  PASS bullet king analyzer self-check: checked=8 passed=8 failed=[]
+  PASS bulletking presentation statics: 35 checks
+  PASS bulletking fixture compliance: 111 checks (boss-presentation-bulletking-room)
+  ```
+  自证覆盖：**每字段最小合成用例**（host 全相位 / client 全相位 / 全 phase-absent / 王座计数未知 -1）；**负控**（root 签名置 null、wall 置 null、`lights=-1`、`hatEvents=-1` 都必须显式 `MISSING(input-dropped)`，`readings=null` 必须抛 `ArgumentNullException`）；**禁值断言**（任何字段都不得出现 `unobserved(not-implemented)`）。分析器自检 8 条 = 2 正向 + 6 负向（桩串、root 不一致、字段缺失、N1 未盖章、输入被删、observed vs absent）。
+- **门级负控（实机化的两条）**：删掉 driver 的 `BulletKingObservation.N3 = n3;` → 合规门红（`ASSERT FAILED: observer assigns observation.N3`）；把内联块改一个字 → statics 红。两者都当场复原并复跑绿。
+- **`-CompileOnly`（真编译验证，非纸面）**：`COMPILE_ONLY_EXIT=0`、`COMPILE_ONLY_SOURCES=133`、`COMPILE_ONLY_FIXTURE_INCLUDED=True`、**error CS=0**（145 warning 全部来自他人 harness 文件）。过程中踩到并修掉一个真坑：`out string triple` 的内联声明是 C# 7，而 runner 用 `-langversion:5` 编夹具 driver ⇒ 11 条 error CS；改成 C# 5 的先声明后 `out` 后归零。
+- **资产表口径（epoch 24 起强制）**：`docs/current/boss-asset-table-20261025.md:49` 的本票行 = `#77 | Bullet King | floor 1 | CASTLEGEON | ffca09398635467da3b1f4a54bcfda80 | BulletKingRoom01 | unverified`；表里注明「guid 已原生取证；**房名待窗口钉死**（否则 `INVALID(fixture:seed-baseline-diverged)`）」。因此本票记 **`UNVERIFIED(asset:bulletking-room-name)`**：`BulletKingRoom01` 是生成器输入，真名由窗口第一次运行钉死；房名不符时 `run.ps1` 的 roomEntry 断言会直接拒收，不会静默通过。guid / 层 / tileset 与表一致，无需改。
+- **身份（本次）**
+
+| 项 | 值 |
+| --- | --- |
+| src/tests 身份提交 | `56a678d` |
+| merge-base | `bd075dce482968dfefa02cd562b94d02f0a11010` |
+| patchHash8 | **85a28970**（sha256 `85a2897013381907f1449c1137e03b4efe46675d590e38551fd1e722520f67c5`） |
+| 补丁体量 | **60,251 B**；**6 文件**；+981 −13；`-- src` 增量 **0** |
+
+**仍不闭合**：① 零原生证据（窗未开）② 入场段 `UNCOVERED` ③ 房名 `UNVERIFIED(asset:…)` ④ 观察器已自证、已真编译，但**没在真机跑过**。
 
 ## 附录 D：风险与降级
 

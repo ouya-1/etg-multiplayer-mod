@@ -16,6 +16,7 @@ import argparse
 import io
 import json
 import os
+import re
 import sys
 
 TEST_ID = "boss-presentation-bulletking-room"
@@ -28,6 +29,17 @@ ROOM_NAME = "BulletKingRoom01"
 INTRO_UNCOVERED = "product-gap:client-boss-intro-gull-only"
 # 窗口判据里必须原样出现的字面量（合规门逐字校验它，别改成拼接）。
 INTRO_UNCOVERED_LABEL = "UNCOVERED(product-gap:client-boss-intro-gull-only)"
+# 观察器是桩时的产物：任何收据里出现都直接判失败（Lead 2026-10-25 硬规则）。
+STUB_LABEL = "unobserved(not-implemented)"
+PHASE_ABSENT = "unobserved(phase-absent)"
+MISSING_LABEL = "MISSING(input-dropped)"
+# 逐字段交叉判定的键（观察器写在 N2..N5 里的 k=v 记号）。
+CROSS_KEYS = {
+    "N2": ["clips", "root", "child", "toadie", "scepter"],
+    "N3": ["hatEvents", "scepterDrops", "crazedClip"],
+    "N4": ["order", "lights", "triple", "throne", "retired"],
+    "N5": ["wall"],
+}
 
 
 def load(path):
@@ -66,6 +78,57 @@ def check_receipt(role, receipt, problems):
             problems.append("%s: fourLines.%s is not true" % (role, key))
 
 
+def field_tokens(text):
+    """把观察器写的 `k=v` 记号解析成字典（值里允许逗号和点号，止于空白或右括号）。"""
+    return dict(re.findall(r"([A-Za-z][A-Za-z0-9_]*)=([^\s)]+)", text or ""))
+
+
+def check_cross_fields(obs_a, obs_b, problems, notes):
+    """N1..N5 双端交叉判定：每个字段都必须有真实数值，且两端一致。"""
+    fields = ("N1", "N2", "N3", "N4", "N5")
+    for field in fields:
+        a = obs_a.get(field) or ""
+        b = obs_b.get(field) or ""
+        if not a or not b:
+            problems.append("%s: missing on at least one end (A=%r B=%r)" % (field, a or None, b or None))
+            continue
+        for role, text in (("A", a), ("B", b)):
+            if STUB_LABEL in text:
+                problems.append("%s/%s: observer is still a stub (%s)" % (field, role, STUB_LABEL))
+            if MISSING_LABEL in text:
+                problems.append("%s/%s: observer dropped an input (%s)" % (field, role, text))
+    # N1：入场段是 A 类，两端都必须带 Gull-only 戳或都是 phase-absent，且不得谎称已覆盖。
+    n1a, n1b = obs_a.get("N1") or "", obs_b.get("N1") or ""
+    if n1a and n1b:
+        stamped = (INTRO_UNCOVERED_LABEL in n1a) and (INTRO_UNCOVERED_LABEL in n1b)
+        absent = n1a.startswith(PHASE_ABSENT) and n1b.startswith(PHASE_ABSENT)
+        if not (stamped or absent):
+            problems.append("N1: intro must be UNCOVERED on both ends or phase-absent on both (A=%r B=%r)" % (n1a, n1b))
+        elif stamped:
+            notes.append("N1: intro segment UNCOVERED(%s) on both ends (accepted, not judged PASS)" % INTRO_UNCOVERED)
+    # N2..N5：键值逐项相等；一端 observed 另一端 phase-absent 视为不一致。
+    for field, keys in sorted(CROSS_KEYS.items()):
+        a = obs_a.get(field) or ""
+        b = obs_b.get(field) or ""
+        if not a or not b or STUB_LABEL in a or STUB_LABEL in b:
+            continue
+        observed_a = a.startswith("observed(")
+        observed_b = b.startswith("observed(")
+        if observed_a != observed_b:
+            problems.append("%s: one end observed, the other did not (A=%r B=%r)" % (field, a, b))
+            continue
+        if not observed_a:
+            continue
+        tokens_a, tokens_b = field_tokens(a), field_tokens(b)
+        for key in keys:
+            if key not in tokens_a or key not in tokens_b:
+                notes.append("%s: key %s not recorded on both ends" % (field, key))
+                continue
+            if tokens_a[key] != tokens_b[key]:
+                problems.append("%s: %s differs between ends (A=%s B=%s)"
+                                % (field, key, tokens_a[key], tokens_b[key]))
+
+
 def check_presentation(role, receipt, problems, notes):
     observation = receipt.get("observation") or {}
     status = observation.get("status")
@@ -75,13 +138,68 @@ def check_presentation(role, receipt, problems, notes):
     notes.append("%s: observation.events=%d" % (role, len(events)))
 
 
+
+
+SELF_TEST_OBS_A = {
+    "N1": INTRO_UNCOVERED_LABEL + " hostIntro=1 start=1200 end=1420 clientIntroSprites=0 hostIntroClip=bullet_king_idle#4",
+    "N2": "observed(root=bullet_king_idle#4 rootClips=3 child=sprites=2;childActive=1;ids=11,12 clips=bullet_king_idle,king_spin toadie=toadie_idle#2 scepter=scepter_idle#1 fightSamples=240)",
+    "N3": "observed(hatEvents=1 scepterDrops=1 crazedSamples=12 crazedClip=toadie_crazed#0)",
+    "N4": "observed(order=death>childHidden>throne_fall>lights>throne>retired throneFall=18 lights=3 triple=1.0,0.8,0.4,1.0/2.50/4.00 throne=1 retired=1)",
+    "N5": "observed(wall=collider4=0 collider5=0 walls=1 wallSamples=30)",
+}
+
+
+def self_test():
+    """分析器自检：用合成收据跑交叉判定层，正向要静默、反向要报错。"""
+    cases = []
+
+    def run(name, obs_a, obs_b, expect_problem):
+        problems, notes = [], []
+        check_cross_fields(obs_a, obs_b, problems, notes)
+        ok = bool(problems) == bool(expect_problem)
+        detail = "" if ok else (" problems=%r" % (problems,))
+        cases.append((name, ok, detail))
+
+    run("consistent-both-observed", SELF_TEST_OBS_A, dict(SELF_TEST_OBS_A), False)
+    absent = {"N1": PHASE_ABSENT + " hostIntro=0 samples=5",
+              "N2": PHASE_ABSENT + " fightSamples=0",
+              "N3": PHASE_ABSENT + " hatEvents=0 crazedSamples=0",
+              "N4": PHASE_ABSENT + " deathStarted=0 samples=5",
+              "N5": PHASE_ABSENT + " wallSamples=0 wall=-"}
+    run("phase-absent-both", absent, dict(absent), False)
+    stub = dict(SELF_TEST_OBS_A)
+    stub["N2"] = "unobserved(not-implemented)"
+    run("negative-stub-observer", SELF_TEST_OBS_A, stub, True)
+    mismatch = dict(SELF_TEST_OBS_A)
+    mismatch["N2"] = SELF_TEST_OBS_A["N2"].replace("root=bullet_king_idle#4", "root=bullet_king_idle#9")
+    run("negative-root-mismatch", SELF_TEST_OBS_A, mismatch, True)
+    missing = dict(SELF_TEST_OBS_A)
+    missing.pop("N4")
+    run("negative-missing-field", SELF_TEST_OBS_A, missing, True)
+    unstamped = dict(SELF_TEST_OBS_A)
+    unstamped["N1"] = "observed(hostIntro=1)"
+    run("negative-intro-unstamped", SELF_TEST_OBS_A, unstamped, True)
+    dropped = dict(SELF_TEST_OBS_A)
+    dropped["N3"] = MISSING_LABEL + " n3=hatEvents:-1"
+    run("negative-input-dropped", SELF_TEST_OBS_A, dropped, True)
+    mixed = dict(absent)
+    mixed["N2"] = SELF_TEST_OBS_A["N2"]
+    run("negative-observed-vs-absent", absent, mixed, True)
+
+    failed = [name + detail for name, ok, detail in cases if not ok]
+    print("checked=%d passed=%d failed=[%s]" % (len(cases), len(cases) - len(failed), ", ".join(failed)))
+    return 0 if not failed else 1
+
 def main(argv):
     parser = argparse.ArgumentParser(description="#77 bullet king receipt gate")
     parser.add_argument("--run-dir")
     parser.add_argument("--a")
     parser.add_argument("--b")
     parser.add_argument("--json-out")
+    parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args(argv)
+    if args.self_test:
+        return self_test()
 
     if args.run_dir:
         a_path = os.path.join(args.run_dir, "A", "projectile-instance.json")
@@ -109,6 +227,7 @@ def main(argv):
         check_receipt(role, receipts[role], problems)
         check_presentation(role, receipts[role], problems, notes)
 
+    cross_ok = False
     if len(receipts) == 2:
         sha_a = receipts["A"].get("productSha256")
         sha_b = receipts["B"].get("productSha256")
@@ -118,8 +237,18 @@ def main(argv):
         entry_b = (receipts["B"].get("roomEntry") or {}).get("room") or {}
         if entry_a.get("dungeonSha") != entry_b.get("dungeonSha"):
             problems.append("dungeonSha differs between ends")
+        before = len(problems)
+        check_cross_fields(receipts["A"].get("observation") or {},
+                           receipts["B"].get("observation") or {}, problems, notes)
+        # 交叉判定通过 = 这一段没有新增问题，且两端 N2..N5 都是 observed。
+        obs_a = receipts["A"].get("observation") or {}
+        obs_b = receipts["B"].get("observation") or {}
+        cross_ok = (len(problems) == before
+                    and not (obs_a.get("N2") or "").startswith(PHASE_ABSENT)
+                    and not (obs_b.get("N2") or "").startswith(PHASE_ABSENT))
 
-    presentation = all((receipts[r].get("observation") or {}).get("status") == "PASS" for r in receipts) and len(receipts) == 2
+    # 观察器永远不给自己 PASS（Lead 规则）：PASS 由本分析器交叉判定后授予。
+    presentation = bool(cross_ok) and len(receipts) == 2
     if problems:
         status = "INCOMPLETE(receipts)"
     elif presentation:
