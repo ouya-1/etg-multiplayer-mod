@@ -97,7 +97,7 @@
 
 新增：
 - `tests/PedestalTeardownTests.cs`（模板；最小 Unity/Harmony stub，`sword` 不启动）
-- `tests/test_pedestal_teardown.ps1`（按仓库既有 `test_pedestal.ps1` 模式：从源码**抽取真实方法块**注入模板，`csc /langversion:5` 编译后运行；static 断言 + 3 类必测 + 1 类实机时序补充 + 3 个负控）
+- `tests/test_pedestal_teardown.ps1`（按仓库既有 `test_pedestal.ps1` 模式：从源码**抽取真实方法块**注入模板，`csc /langversion:5` 编译后运行；scope 化 static token + 3 类必测 + 实机时序补充 + 清扫周期用例 + 4 个负控，其中 `StaticContract` 是全部 static token 的负控）
 
 **测试桩要求（证明没有退回旧读法）**：stub 的 `NativeExtensions.GetAbsoluteParentRoom(this Component)` 按反编译语义实现为**无判空**版本（`GameManager.Instance.Dungeon.data...`）；任何产品代码若仍调用它，在销毁用例上必 NRE ⇒ 用例红。
 
@@ -107,18 +107,41 @@
 | B parent room 为 null | 图存活，但 `DungeonData.ReturnNullRoom=true`（`GetAbsoluteRoomFromPosition` 返回 null） | 不抛；`pedestalRetireRoomMissing==1`；日志恰有 1 行 `[diag] pedestal-retire room=missing stage=6 count=1 net=<id>`；`DeregisterInteractable` 调用 0 次；其余清理同 A（显示精灵销毁 1 次且字段清空、unassigned 移除、`entry.pedestal==null`、`pickedUp==true`） |
 | C transform 链已断 | 图存活；`view.transform = null` | 不抛；`pedestalRetireRoomMissing==1`；日志 `stage=5 count=1`；`DeregisterInteractable` 0 次；其余清理同 A |
 | D 实机销毁时序补充 | `GameManager.Instance = null`（对应 `HasInstance=false` 的销毁阶段），view/transform 仍在 | 不抛；`pedestalRetireRoomMissing==1`；日志 `stage=2`；其余清理同 A（**证明崩溃时序本身被覆盖**） |
+| E 清扫周期 | `ClearPedestalViews` 前预置计数=9；`GameManager.Instance=null`；两个 view 同时登记在 `pedestalPickups` 与 `replicaPedestals` | 计数先清零后逐次累计到 2；两行日志 `count=1`/`count=2`；`replicaPedestals` 清空；两个 replica gameObject 各 Destroy 1 次 |
 
-**静态断言**：
-- 抽取到的 `RetirePedestalView` 方法体不含 `GetAbsoluteParentRoom`；
-- 含 `PedestalViewParentRoom(` 与 `[diag] pedestal-retire room=missing`、`pedestalRetireRoomMissing++`；
-- `src/EtgMultiplayerMod.cs` 的 diff 为空（本 lane 零改动）；
+**静态断言（token 名必须精确描述断言范围；只覆盖某方法/某分支就带范围）**：
+- `STATIC_TOKEN=0`：`src/EtgMultiplayerPedestal.cs` 全文 `GetAbsoluteParentRoom` 出现次数=0（文件级）。**期望值 0 的含义：产品源码里不允许出现旧原生读法这个 token**——0 表示「被禁止的符号不存在」，出现 1 次即视为回退、门红；0 不是「未取到读数」。
+- `STATIC_DIAG_TOKEN=1` / `STATIC_RECEIPT_PDRET=1` / `STATIC_SWEEP_RESET=1` / `STATIC_SAFE_READ` / `STATIC_DIAG_COUNTER`：固定的 `[diag]` token、`Mod` 的 `pdRet=` 收据、`ClearPedestalViews` 入口清零、safe read 调用、计数自增各自存在；
+- `STATIC_RETIRE_NO_CATCH=1`：仅 `RetirePedestalView` 方法体内无 `catch`；
+- `STATIC_FILE_CATCHES=2 (pre-existing :180/:267)`：**文件级** `catch (Exception` 计数=2，且失败信息带行号；
+- `STATIC_STAGES=0,1,2,3,4,5,6`：helper 的 `stage = 0;` 到 `stage = 6;` **逐个**断言（不是 `1..6` 聚合）；
+- `src/EtgMultiplayerMod.cs` 仅允许 `pkc=` 后紧邻一行 `pdRet=` 收据（当前 `:7785`；其它 diff 即红）；
 - 编译 `/langversion:5` 通过（C# 5 硬约束）。
 
+**assertions 映射（token → 期望 → 断言范围 → source）**：
+
+| token | 期望 | 断言范围 | source |
+|---|---|---|---|
+| `STATIC_TOKEN` | 0 | 全文禁止旧原生读法 token；0 = 该符号不存在 | `src/EtgMultiplayerPedestal.cs` 全文（旧读法原 `:295`/`:313`，改后 0 处） |
+| `STATIC_DIAG_TOKEN` | 1 | 固定 `[diag]` token 存在 | `src/EtgMultiplayerPedestal.cs:331-332` |
+| `STATIC_RECEIPT_PDRET` | 1 | 周期收据 `pdRet=` 存在 | `src/EtgMultiplayerMod.cs:7785` |
+| `STATIC_SWEEP_RESET` | 1 | `ClearPedestalViews` 入口清零 | `src/EtgMultiplayerPedestal.cs:403` |
+| `STATIC_SAFE_READ` | 1 | 两处调用均走 checked 读法 | `src/EtgMultiplayerPedestal.cs:301,326` |
+| `STATIC_DIAG_COUNTER` | 1 | 计数自增存在 | `src/EtgMultiplayerPedestal.cs:330` |
+| `STATIC_RETIRE_NO_CATCH` | 1 | **仅** `RetirePedestalView` 方法内无 `catch` | `src/EtgMultiplayerPedestal.cs:316-349`（方法范围） |
+| `STATIC_FILE_CATCHES` | 2 | 文件级 `catch (Exception` = 2（既存） | `src/EtgMultiplayerPedestal.cs:180,267` |
+| `STATIC_STAGES` | 0..6 全在 | helper 每个 stage 赋值逐个断言 | `src/EtgMultiplayerPedestal.cs:357-378` |
+
+**门脚本规范（Lead 2026-10-25，三条）与本门落实**：
+1. **token 名带范围**：`STATIC_RETIRE_NO_CATCH`（方法级）而非 `STATIC_NO_CATCH`（会被读成全文件）；`STATIC_STAGES` 逐个断言而非 `1..6`。
+2. **每个布尔 token 有对应负控**：`-Mutation StaticContract` 在内存中同时破坏 9 个 static 条件（注入旧读法 token、删除 diag token、删除 `pdRet=`、删除 sweep reset、删除 safe read 调用、改坏计数自增、删除 `stage = 5;`、在 Retire 内注入 catch、注入第 3 个文件级 catch），断言 `STATIC_CONTRACT_BROKEN=9/9`、`STATIC_CONTRACT_MISSING=0`；任何 token 不能变假即红（不准只报告）。
+3. **数量型 token 两边都有读数**：`STATIC_FILE_CATCHES=2 (pre-existing :180/:267)` 在正常读与 `StaticContract` 的 `=4` 读都打印；`STATIC_TOKEN` 正常 `=0`、`StaticContract` 的 `=1` 都打印；`patchFiles=4` 在收据列具体清单。
+
 **负控（必须红；`-ExpectRegression` 断言具体 FAIL 行）**：
-1. `RoomGuard`：删掉 `if (room != null)` 守卫 ⇒ B/C 用例 NRE 崩溃 ⇒ 期望 FAIL 出现。
-2. `UnsafeRead`：把安全读法替换回 `view.GetAbsoluteParentRoom()` ⇒ D 用例在无判空 stub 上 NRE ⇒ 期望 FAIL 出现（证明修法确实移除了旧读法）。
-3. `DiagCount`：删掉 `pedestalRetireRoomMissing++`（或删日志行）⇒ B/C/D 的计数/日志断言失败 ⇒ 期望 FAIL 出现。
-4. （可选）`NormalCleanup`：把显示精灵销毁移进 `room != null` 分支 ⇒ A 用例仍绿但 B/C 的「其余清理同 A」断言红 ⇒ 证明不是靠 early-return 吞掉清理。
+1. `RoomGuard`：去掉 `if (room != null)` 的有效性（`room != null || room == null`）⇒ B 用例 NRE 崩溃 ⇒ 期望 FAIL 出现。
+2. `UnsafeRead`：把安全读法替换回旧原生读法 ⇒ D 用例在无判空 stub 上 NRE ⇒ 期望 FAIL 出现（证明修法确实移除了旧读法）。
+3. `DiagCount`：删掉 `pedestalRetireRoomMissing++` ⇒ D 用例的计数断言失败 ⇒ 期望 FAIL 出现。
+4. `StaticContract`：见上「门脚本规范 2」，9 个 static token 全部变假 ⇒ `STATIC_CONTRACT_BROKEN=9/9`、`STATIC_CONTRACT_MISSING=0`；任一 token 未变假即红。
 
 **失败码**：`FAIL: room-valid path keeps full cleanup`、`FAIL: room-null path records diag count`、`FAIL: transform-broken path records diag stage`、`FAIL: teardown timing path stays safe`、`FAIL: normal path deregisters native view`、`FAIL: cleanup continues after room miss`。
 
@@ -126,7 +149,7 @@
 
 | 门 | 命令/读数 | 通过判据 |
 |---|---|---|
-| 离线三类 + 负控 | `pwsh -NoProfile -File tests/test_pedestal_teardown.ps1`（含各 `-Mutation ... -ExpectRegression`） | 三类+补充全绿；三个负控按预期红；C# 5 编译 0 error |
+| 离线三类 + 负控 | `pwsh -NoProfile -File tests/test_pedestal_teardown.ps1`；`-Mutation {RoomGuard,UnsafeRead,DiagCount,StaticContract} -ExpectRegression` | 五用例全绿（58 checks）；四个负控按预期红（`StaticContract` 9/9 token 变假）；C# 5 编译 0 error |
 | 既有 pedestal 回归 | `pwsh -NoProfile -File tests/test_pedestal.ps1`（至少 `-Mutation None`） | **已知基线红（非本票）**：`ee55a41` 在 `src/EtgMultiplayerPickups.cs:116/118` 引入 `scratchLocalDropSnapshot`/`scratchPendingDropSnapshot`，但 `tests/PedestalTests.cs` 模板自 `1f8d6c4` 起未补对应 stub ⇒ 编译 `CS0103`；本 lane 对该模板/脚本 diff=0，未删改任何既有断言；新离线门独立覆盖本票路径 |
 | G1' 编译门（`gate-base=<lane HEAD 40 位>(lane)`，见收据） | 游戏根同级 detached worktree `..\etgm-319-gate`（预建 `build/`）跑 `build_and_run.ps1 -BuildOnly` | `BUILD-OK NOT-DEPLOYED`、`BUILD_EXIT=0`、`error CS=0`、`warning CS=72`（不新增）；贴 DLL bytes+sha256、rsp sha256、构建时刻；跑完 `git worktree remove --force` + `git worktree prune` |
 | 五夹具 `-CompileOnly`（`gate-base=<lane HEAD 40 位>(lane)`，同上一个 gate） | gorgun/ammoconda/beholster/bulletking/gull，各自 `run_real_play_probe.ps1 -CompileOnly -BossPresentationFixtureSource <fixture driver>` | 每个 `COMPILE_OK`、`sources=133`、`fixtureIncluded=True`、`cscExit=0` |

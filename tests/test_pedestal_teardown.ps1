@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('None','RoomGuard','UnsafeRead','DiagCount')]
+    [ValidateSet('None','RoomGuard','UnsafeRead','DiagCount','StaticContract')]
     [string]$Mutation='None',
     [switch]$ExpectRegression
 )
@@ -14,19 +14,6 @@ $modPath=Join-Path $project 'src\EtgMultiplayerMod.cs'
 $pedestal=[IO.File]::ReadAllText($pedestalPath).Replace("`r`n","`n")
 $mod=[IO.File]::ReadAllText($modPath).Replace("`r`n","`n")
 
-# ---- static contract (source, before mutation) ----
-$tokenCount=[regex]::Matches($pedestal,'GetAbsoluteParentRoom').Count
-if($tokenCount -ne 0){ throw ('STATIC_FAIL: pedestal source still contains native read token count=' + $tokenCount) }
-if($pedestal.IndexOf('[diag] pedestal-retire room=missing') -lt 0){ throw 'STATIC_FAIL: fixed [diag] token missing' }
-if($pedestal.IndexOf('PedestalViewParentRoom(view, out stage)') -lt 0){ throw 'STATIC_FAIL: safe read call missing' }
-if($pedestal.IndexOf('pedestalRetireRoomMissing++') -lt 0){ throw 'STATIC_FAIL: diagnostic counter missing' }
-if($pedestal.IndexOf('pedestalRetireRoomMissing = 0;') -lt 0){ throw 'STATIC_FAIL: sweep reset missing' }
-if($mod.IndexOf('pdRet=') -lt 0 -or $mod.IndexOf('pedestalRetireRoomMissing') -lt 0){ throw 'STATIC_FAIL: receipt counter missing from Mod.TickLog' }
-Write-Output 'STATIC_TOKEN=0'
-Write-Output 'STATIC_DIAG_TOKEN=1'
-Write-Output 'STATIC_RECEIPT_PDRET=1'
-Write-Output 'STATIC_SWEEP_RESET=1'
-
 function Block([string]$source,[string]$pattern) {
     $match=[regex]::Match($source,$pattern)
     if(!$match.Success){throw "Missing source $pattern"}
@@ -37,17 +24,79 @@ function Block([string]$source,[string]$pattern) {
     if($depth -ne 0){throw "Unbalanced $pattern"}
     $source.Substring($match.Index,$end-$match.Index)
 }
+
+# StaticContract is the negative control for every STATIC_* token in this gate: each
+# breakage below targets one token.  The run is green only when every token goes false.
+if($Mutation -eq 'StaticContract') {
+    $pedestal=$pedestal.Replace('private void TickPedestalViews()',
+        'private void P319StaticBreak() { GetAbsoluteParentRoom(); try { } catch (Exception e) { } }' + "`n        private void TickPedestalViews()")
+    $pedestal=$pedestal.Replace('[diag] pedestal-retire room=missing','[diag] pedestal-retire room=gone')
+    $pedestal=$pedestal.Replace('RoomHandler.unassignedInteractableObjects.Remove(view);',
+        'try { RoomHandler.unassignedInteractableObjects.Remove(view); } catch (Exception e) { }')
+    $pedestal=$pedestal.Replace('pedestalRetireRoomMissing = 0;','')
+    $pedestal=$pedestal.Replace('stage = 5;','stage = 55;')
+    $pedestal=$pedestal.Replace('PedestalViewParentRoom(view, out stage)','PedestalViewParentRoomX(view, out stage)')
+    $pedestal=$pedestal.Replace('pedestalRetireRoomMissing++;','pedestalRetireRoomMissing += 1;')
+    $mod=$mod.Replace('pdRet=','pdRetX=')
+}
+
 $retire=Block $pedestal '(?m)^        private void RetirePedestalView\([^)]*\)\s*\{'
 $helper=Block $pedestal '(?m)^        private static RoomHandler PedestalViewParentRoom\([^)]*\)\s*\{'
 $clear=Block $pedestal '(?m)^        private void ClearPedestalViews\(\)\s*\{'
-if($retire -match 'catch\s*\('){ throw 'STATIC_FAIL: broad catch in RetirePedestalView' }
-foreach($stageToken in @('stage = 0;','stage = 1;','stage = 2;','stage = 3;','stage = 4;','stage = 5;','stage = 6;')){
-    if($helper.IndexOf($stageToken) -lt 0){ throw ('STATIC_FAIL: helper stage token missing ' + $stageToken) }
-}
-# The claim is scoped to RetirePedestalView: the file itself still has two pre-existing
-# catch (Exception e) blocks at :180/:267 (not in this ticket diff, not used on this path).
+
+$tokenCount=[regex]::Matches($pedestal,'GetAbsoluteParentRoom').Count
 $fileCatches=[regex]::Matches($pedestal,'catch\s*\(\s*Exception').Count
-if($fileCatches -ne 2){ throw ('STATIC_FAIL: expected 2 pre-existing file catches, found ' + $fileCatches) }
+$retireHasCatch=$retire -match 'catch\s*\('
+$missingStages=@()
+foreach($stageToken in @('stage = 0;','stage = 1;','stage = 2;','stage = 3;','stage = 4;','stage = 5;','stage = 6;')){
+    if($helper.IndexOf($stageToken) -lt 0){ $missingStages += $stageToken }
+}
+$diagOk=$pedestal.IndexOf('[diag] pedestal-retire room=missing') -ge 0
+$receiptOk=$mod.IndexOf('pdRet=') -ge 0 -and $mod.IndexOf('pedestalRetireRoomMissing') -ge 0
+$sweepOk=$pedestal.IndexOf('pedestalRetireRoomMissing = 0;') -ge 0
+$safeCallOk=$pedestal.IndexOf('PedestalViewParentRoom(view, out stage)') -ge 0
+$counterOk=$pedestal.IndexOf('pedestalRetireRoomMissing++') -ge 0
+
+$failures=@()
+if($tokenCount -ne 0){ $failures += ('STATIC_TOKEN(count=' + $tokenCount + '; expected 0)') }
+if(-not $diagOk){ $failures += 'STATIC_DIAG_TOKEN(missing)' }
+if(-not $receiptOk){ $failures += 'STATIC_RECEIPT_PDRET(missing)' }
+if(-not $sweepOk){ $failures += 'STATIC_SWEEP_RESET(missing)' }
+if(-not $safeCallOk){ $failures += 'STATIC_SAFE_READ(missing)' }
+if(-not $counterOk){ $failures += 'STATIC_DIAG_COUNTER(missing)' }
+if($missingStages.Count -gt 0){ $failures += ('STATIC_STAGES(missing=' + ($missingStages -join ',') + ')') }
+if($retireHasCatch){ $failures += 'STATIC_RETIRE_NO_CATCH(catch-present)' }
+if($fileCatches -ne 2){ $failures += ('STATIC_FILE_CATCHES(count=' + $fileCatches + '; expected 2 @ :180/:267)') }
+
+if($Mutation -eq 'StaticContract') {
+    $wantTokens=@('STATIC_TOKEN','STATIC_DIAG_TOKEN','STATIC_RECEIPT_PDRET','STATIC_SWEEP_RESET',
+        'STATIC_SAFE_READ','STATIC_DIAG_COUNTER','STATIC_STAGES','STATIC_RETIRE_NO_CATCH','STATIC_FILE_CATCHES')
+    $missingTokens=@()
+    foreach($want in $wantTokens){
+        $hit=$false
+        foreach($failure in $failures){ if($failure.StartsWith($want)){ $hit=$true; break } }
+        if(-not $hit){ $missingTokens += $want }
+    }
+    $lines=@()
+    $lines += ('STATIC_FAIL_TOKENS=' + ($failures -join '; '))
+    $lines += ('STATIC_CONTRACT_BROKEN=' + $failures.Count + '/' + $wantTokens.Count)
+    $lines += ('STATIC_CONTRACT_MISSING=' + $missingTokens.Count)
+    $lines | ForEach-Object { Write-Output $_ }
+    $passed=($missingTokens.Count -eq 0 -and $failures.Count -eq $wantTokens.Count -and $ExpectRegression)
+    $result=[ordered]@{schema=1;gate='pedestal-teardown';mutation=$Mutation;expectedRegression=[bool]$ExpectRegression
+        expectedFailure='STATIC_FAIL_TOKENS=';passed=$passed;exitCode=0;checks=0;nativeUnityExecution=$false
+        staticFailures=$failures;output=$lines;evidence=$out}
+    $result | ConvertTo-Json -Depth 6 | Tee-Object -FilePath (Join-Path $out 'result.json') | Out-Null
+    Write-Output ('PEDESTAL-TEARDOWN RESULT passed=' + $passed + ' mutation=' + $Mutation + ' broken=' + $failures.Count + '/' + $wantTokens.Count)
+    if(!$passed){ exit 1 }
+    exit 0
+}
+
+if($failures.Count -gt 0){ throw ('STATIC_FAIL: ' + ($failures -join '; ')) }
+Write-Output 'STATIC_TOKEN=0'
+Write-Output 'STATIC_DIAG_TOKEN=1'
+Write-Output 'STATIC_RECEIPT_PDRET=1'
+Write-Output 'STATIC_SWEEP_RESET=1'
 Write-Output 'STATIC_RETIRE_NO_CATCH=1'
 Write-Output ('STATIC_FILE_CATCHES=' + $fileCatches + ' (pre-existing :180/:267)')
 Write-Output 'STATIC_STAGES=0,1,2,3,4,5,6'
