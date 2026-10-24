@@ -834,3 +834,8 @@ Lead 的 7 条 gate 要求原生证据只能来自"自建 `tests/fixtures/boss-p
 
 **D. 量具指向结论（GO-80g/80h/80j 共用）**
 `N1` 的 `animators` 等客机字段取的是 `boss.GetComponent<GatlingGullIntroDoer>()`（`RealPlayBossPresentationGatlingGull.cs:399`）上的 `m_animators`（`:408-409`）、`gullAnimator`（`:410-414`）、`gunObject`（`:416`）、`m_shadowAnimator`（`:418`）——**这是客机复刻体上未被产品驱动的 doer**；客机可见的入场替身由产品 `bossIntroSprites`（`src/EtgMultiplayerBosses.cs:751`/`:771`/`:781-782`）绘制，`N1` 采不到。因此 GO-80h 的「判据 A＝客机绘制路径缺陷」**撤回**；80g/80h/80j 的客机五字段统一记 `unobserved(gauge-missing:<field>)`。
+
+**E. 送签口径修正（minos 2026-10-25 要求）**
+- **plan 三字段**（每次送签必给）：当前 PREREG `836 行 / 82,298 B / cd6ce6dd…`（本批追加 §11.11-E 后会变，以送签包为准）。
+- **两种重叠必须分写**：`overlapFiles = git diff --name-only <base>..HEAD -- <文件>`（base 已= main 时**恒空**）；`oldBaseOverlap = git diff --name-only <旧 base>..<新 base> -- <文件>`（历史重叠，本批 9/9）。两者数都对但口径不同，台账不得只写一个。
+- **patch 差异说明模板**：`66249525/31,966 B/9 文件` 是相对 **epoch48 `ac4ed4a2`** 的增量；`105739c9/16,308 B/6 文件` 是相对 **新 main `a5db317b`** 的净增量（+93/−11）；差额不是丢失改动，而是其中 3 个文件随 `17be3673` 已入 main（逐字节相同）。
