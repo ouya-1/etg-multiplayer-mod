@@ -5,7 +5,9 @@ param(
     [ValidateRange(30,1800)][int]$Seconds = 600,
     [ValidateRange(120,2400)][int]$TimeoutSeconds = 1200,
     [ValidateSet('native','room')][string]$CameraView = 'room',
-    [switch]$LaunchGame, [switch]$ObserveOnly
+    [switch]$LaunchGame, [switch]$ObserveOnly,
+    [ValidateRange(0,2147483647)][int]$Seed = 0,
+    [switch]$BossPresentationFixturePinBossRoom
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
@@ -47,6 +49,13 @@ $arguments = [ordered]@{
     FloorCount = [int]$config.targetFloor
     TimeoutSeconds = $TimeoutSeconds
 }
+if ($Seed -gt 0 -and [int]$config.seed -ne $Seed) { throw 'Seed argument contradicts fixture.json.' }
+if ($BossPresentationFixturePinBossRoom -and -not [bool]$config.pinBossRoom) { throw 'Pin switch contradicts fixture.json.' }
+if ($null -ne $config.PSObject.Properties['postKillHoldSeconds']) {
+    $postKillHold = [int]$config.postKillHoldSeconds
+    if ($postKillHold -lt 1 -or $postKillHold -gt 120) { throw 'INVALID(fixture:post-kill-hold-invalid)' }
+    $arguments.BossPresentationFixturePostKillHoldSeconds = $postKillHold
+}
 if ($null -ne $config.PSObject.Properties['seed'] -and [int]$config.seed -gt 0) { $arguments.Seed = [int]$config.seed }
 $env:ETGM_BOSS_PRESENTATION_OBSERVE_ONLY = if ($ObserveOnly) { "1" } else { "0" }
 $files = @(
@@ -69,7 +78,10 @@ try {
         $arguments.LaunchGame = $true
         $arguments.UserAuthorizedLive = $true
         $arguments.SaveProtectionWaived = $true
-        $precheckText = (& (Join-Path $root 'tools/go_precheck.ps1') -Out $outFull -Candidate $arguments.ProductPath -Wrapper $PSCommandPath -FileSha $fileSha -Argv @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-LaunchGame','-ObserveOnly') -ArgvPreviewFile $previewFile -Json | Out-String)
+        $precheckArgv = @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-LaunchGame','-ObserveOnly')
+        if ([int]$config.seed -gt 0) { $precheckArgv += '-Seed' }
+        if ([bool]$config.pinBossRoom) { $precheckArgv += '-BossPresentationFixturePinBossRoom' }
+        $precheckText = (& (Join-Path $root 'tools/go_precheck.ps1') -Out $outFull -Candidate $arguments.ProductPath -Wrapper $PSCommandPath -FileSha $fileSha -Argv $precheckArgv -ArgvPreviewFile $previewFile -Json | Out-String)
         if ($LASTEXITCODE -ne 0) { throw 'Precheck refused; no native launch.' }
     }
     try { & (Join-Path $root 'tests/run_real_play_probe.ps1') @arguments *>&1 | Tee-Object -FilePath $traceFile } catch { $runnerError = $_.Exception.Message }
@@ -85,12 +97,16 @@ try {
         if ($receipts.Count -eq 2 -and $receipts.A.roomEntry.room.dungeonSha -ne $receipts.B.roomEntry.room.dungeonSha) { $transport = $false }
         foreach ($receipt in $receipts.Values) {
             $entry = $receipt.roomEntry
+            # FullSerializer emits the second fourLines occurrence as {"$ref":...}; fall back
+            # to the receipt-level copy before judging, otherwise every pin window looks false.
+            $four = if ($null -ne $entry) { $entry.fourLines } else { $null }
+            if ($null -eq $four -or $null -eq $four.room) { $four = $receipt.fourLines }
             if ($null -eq $entry -or $receipt.test_id -ne $id -or $receipt.issue -ne [int]$config.issue -or
                 $entry.transport.floorAfter -ne [int]$config.targetFloor -or $entry.room.roomName -ne $config.expectedRoom.name -or
                 $entry.room.bossGuid -ne $config.bossGuid -or $entry.transport.normalRoomsCleared -ne 0 -or
                 $entry.transport.pinUsed -ne [bool]$config.pinBossRoom -or $entry.transport.forbidden -ne 'none' -or
-                $entry.problem -ne '-' -or $entry.fourLines.room -ne $true -or
-                $entry.fourLines.gather -ne $true -or $entry.fourLines.introCardBar -ne $true) { $transport = $false }
+                $entry.problem -ne '-' -or $four.room -ne $true -or
+                $four.gather -ne $true -or $four.introCardBar -ne $true) { $transport = $false }
         }
         if ($transport -and -not $ObserveOnly) {
             $transport = @($receipts.Values | Where-Object { $_.transportPassed -eq $true }).Count -eq 2

@@ -16,6 +16,8 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     # #86 opt-in pin: default false keeps the accepted gorgun fixture behavior byte-for-byte.
     [switch]$BossPresentationFixturePinBossRoom,
     [ValidateRange(1,600)][int]$BossPresentationFixtureObservationSeconds = 120,
+    # #86: optional post-kill hold; 4 preserves every pre-existing fixture exactly.
+    [ValidateRange(1,120)][int]$BossPresentationFixturePostKillHoldSeconds = 4,
     [ValidateRange(1,8)][int]$ProgressionStartFloor = 1,
     [ValidateRange(1,8)][int]$BossRoomTargetFloor = 4,
     [string]$BossRoomBossHint = '',
@@ -1375,6 +1377,9 @@ try {
                 '-etgm-boss-room-entry-boss-guid',$BossPresentationFixtureBossGuid,
                 '-etgm-boss-room-entry-room-name',$BossPresentationFixtureRoomName,
                 '-etgm-boss-presentation-seconds',$BossPresentationFixtureObservationSeconds.ToString())
+            if ($BossPresentationFixturePostKillHoldSeconds -ne 4) {
+                $argsList += @('-etgm-boss-post-kill-hold-seconds',$BossPresentationFixturePostKillHoldSeconds.ToString())
+            }
             if ($BossPresentationFixturePinBossRoom) { $argsList += @('-etgm-boss-pin-room','true') }
             if ($bossRoutePlan) {
                 $argsList += @('-etgm-boss-fixture-json', ('"' + $namedFixtureCopy + '"'),

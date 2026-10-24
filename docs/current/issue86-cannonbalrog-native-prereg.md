@@ -2,6 +2,8 @@
 
 状态：**未开原生窗**。本文件记录 #86 原生证据 lane 的前置合同，不代表任何 PASS。
 
+> **资产身份更正（2026-10-25，sisyphus #80 实测）**：`Cannonbalrog` 是社区名；资产里的 prefab/表名是 **`GiantPowderskull`**（`BossTable_03_Powderskull` → **`GiantPowderskullRoom01`**，层 **3**/`MINEGEON`，guid **`5e0af7f7d9de4755a68d2fd3bbc15df4`**，prefab pathId `-2378767490298003649`，房 pathId `-211513616214956678`）。本 PREREG 的批 1 harness 能力与资产无关；将来原生窗按此真值取表/房/层，不按票面名 `Cannonbalrog` 搜资产。
+
 ## 基线
 
 - main：`58d8c5461ccc2eee9a030af4ff97791e6e92c75f`（epoch 12，含 #80 Gull 表现与 #92 Dragun）；lane `wt/86-a3` 已 rebase 到该基线。
@@ -39,6 +41,36 @@
 | C# | `RealPlayBossRoutePlan` | 运行时 Mark/Missing/Mismatch/GatherMissing/Require；receipt 行 | 与 helper 同码 |
 | fixture | `route.json` | 与 fixture.route 逐字段相等；最后一步 boss-door + bossGuid | route-plan-invalid:* |
 | wrapper | gorgun/template `run.ps1` | launch 前强制 CompileOnly；仅 saveAdvance 时豁免存档 | COMPILE_PREFLIGHT_FAILED |
+
+### 客机入场回放入口判据（#86 Cannonbalrog = A 类；Lead 2026-10-25 裁定）
+
+**本票选 A：走通用路径，通用回放的替身/相位素材只有 GatlingGull 有；Meduzi 另有专属通道，但 Cannonbalrog 两者都没有 ⇒ 入场段不可判 PASS。**
+
+先 grep 自证素材来源，不猜：
+
+```text
+$ grep -nE 'GatlingGullIntroDoer gull|gull != null \? 8|gull != null && gull.gullAnimator|frame\.introSprite|frame\.flags & 9|TryStartClientMeduziIntro' src/EtgMultiplayerBosses.cs
+193:                GatlingGullIntroDoer gull = actor.GetComponent<GatlingGullIntroDoer>();
+200:                    | (actor.sprite.renderer.enabled ? 4 : 0) | (gull != null ? 8 : 0));
+223:                if (gull != null && gull.gullAnimator != null)
+226:                    frame.introSprite = sprite.spriteId;
+227:                    frame.introPosition = sprite.transform.position;
+228:                    frame.introHeight = sprite.HeightOffGround;
+599:            if ((frame.flags & 9) != 9) { DestroyBossIntroActors(frame.id); return; }
+880:        private void TryStartClientMeduziIntro(BossFrame frame, AIActor actor)
+886:                if (actor.GetComponent<MeduziIntroDoer>() == null) return;
+```
+
+- 主机广播只在 `gull != null` 时置 bit3（`EtgMultiplayerBosses.cs:193,200`），且 `introSprite/introPosition/introHeight` 只在 `gull != null && gull.gullAnimator != null` 分支写入（`:223-228`）。Cannonbalrog 没有 `GatlingGullIntroDoer` 素材。
+- 客机入场回放硬要求 `(frame.flags & 9) == 9`（`:599`）；唯一例外是 Meduzi 专属入口 `TryStartClientMeduziIntro`（`:598` 调用、`:880-886`，门槛 `MeduziIntroDoer`）。Cannonbalrog 两个通道都不走。
+- 全仓 grep `Cannonbalrog.*Intro|CannonbalrogPresentation|Cannonbalrog.*DoIntro` 在 `src/` **0 命中**；`src/EtgMultiplayerCannonbalrog*.cs` 只有 Eyes/Smoke 系列，无 Intro/Presentation 文件。故 Cannonbalrog **既无专属入场实现，也不在通用 Gull 素材路径**。
+- **窗判据**：原生窗收据/判定必须强制记 `UNCOVERED(product-gap:client-boss-intro-gull-only)`；**本 Boss 客机入场依赖通用路径，通用回放仅对 GatlingGull 生效 ⇒ 入场段不可判 PASS**。该字段不得被总分 PASS 覆盖，也不得用主机入场或 B 端 idle 冒充客机入场回放。
+
+> **脚注（token 语义）**：`gull-only` 是历史命名，**码名不改**；实际语义 = 该 Boss 无专属客机入场通道、通用回放仅对 GatlingGull 生效。  
+> 实测两条通道：Meduzi 专属 `TryStartClientMeduziIntro`（`src/EtgMultiplayerBosses.cs:880-886`，门槛 `MeduziIntroDoer`，调用点 `:598`）与 GatlingGull（`:199` bit3 仅 `gull`；`:223-229` `gullAnimator` 素材；`:599` `(flags & 9) != 9` 早退）。  
+> Gorgun 在 `Bosses.cs` 无专属入口（`grep -n Gorgun`=0）；「专属只有 Gorgun」错误，专属是 Meduzi。
+
+- 产品票「Gull-only 泛化」落地后，本 A 类判据才可改判；本 PREREG 不预写通过。
 
 ## route 失败词汇（固定）
 
@@ -148,6 +180,17 @@ gorgun wrapper 预检：`compile-preflight-boss-presentation-gorgun-room-*` 首�
 template 生成夹具（targetFloor=1）预检：首行 `COMPILE_PREFLIGHT_FIXTURE=<gate>\tests\fixtures\boss-presentation-test86-floor1-room\RealPlayBossPresentationTestBoss.cs`，结果 `status=COMPILE_OK cscExit=0 sources=133 fixtureIncluded=true`。
 （无夹具共享源基线仍是 `sources=132 fixtureIncluded=false`，仅用于证明差值不是硬编码。）
 
+### Harness 缺陷清单（#95 转来，排期在本 PREREG 之后）
+
+- **a) `build_and_run.ps1` 未先建 `build/`**：`WriteAllLines($response…)` 之前没有 `New-Item -ItemType Directory -Force`，全新 gate 首跑会报 `Could not find a part of the path …\build\product-compile.rsp`（#95 实测）。修法：写入前建目录或 `Test-Path`；本 lane 只登记，不改外部 build 脚本。
+- **b) 基线红（非本补丁新增）**：`tests/test_boss_presentation_fixture.ps1` 在 `69bcc85` 上跑出：
+  ```text
+  status=FAIL checks=27
+  failures=["unchanged-attack:BossFixtureKillBoss","unchanged-attack:BossFixtureObserveClientFight"]
+  ```
+  这两项是 issue85 §12.6 已登记、84ee874 同样存在的基线红；本补丁后仍是同一组 27 项、同一组 2 个失败名，**没有新增失败名**。机读原文在 `build/boss-presentation-fixture-tests/result.json`，不是产品验收。
+- **b 的边界**：该 red 来自旧 gorgun 攻击方法对比，不是 pin/seed 路径；不得为把它变绿而改共享 gorgun 行为。需要真正修复时另开票，先由 minos 核对基线差异。
+
 ## G1 模板 FloorCount 缺陷（#77 报的 F1，已修）
 
 - 根因：`tests/fixtures/boss-presentation-template/run.ps1` 曾写 `FloorCount = [int]$config.targetFloor`，而 `tests/run_real_play_probe.ps1:232` 对 `-BossRoomEntry` 要求 `FloorCount -ne 2` 即抛；`FloorCount` 参数 `ValidateRange(2,5)`，targetFloor=1（Bullet King）会在编译前抛 `Cannot validate argument on parameter 'FloorCount'`。gorgun/ammoconda 仅因 targetFloor 恰好 2 而侥幸未暴露。
@@ -198,7 +241,7 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 
 ## 当前离线证据
 
-- `tests/test_boss_route_plan.ps1`：16/16 通过（2 正控 + 14 负控；含 tileset-mismatch、precondition-unmet）。
+- `tests/test_boss_route_plan.ps1`：**19/19** 通过（新增三例 `positive-seed-baseline-match`、`negative-seed-baseline-diverged`、`positive-pin-overrides-seed-baseline`；旧 16 项布局轮次见 14.3 历史）。
 - gorgun 合同自检：`legacy=false, required=true, driverClean=true, checks=1, steps=2, bossDoorStep=1`；fixture.route 与 route.json 逐字段相等。
 - wrapper 预检：gorgun 与生成的 floor1 夹具均 `COMPILE_OK`、`sources=133`、`fixtureIncluded=true`（见上节；wrapper 本身没有 `-ValidateOnly` 参数，不伪造该读数）。
 - G1' 合并前编译门（epoch 11 历史）：gate `3708182`，BUILD-OK / 0 error CS / 72 warning / DLL 4,442,112 bytes / src 351 files（未含 #80；最终源由主线 compile 覆盖）。
@@ -299,6 +342,14 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 - Ammoconda / floor2 / seed=892748981 / pin=true / expectedRoom=BashelliskRoom01 ⇒ 收据必须 `pinUsed=true`、`armWrites>0`、`AuditFloor` 的 roomName=BashelliskRoom01、bossGuid 匹配、placed>0。
 - 若 pin 未生效（仍出 MeduziRoom01 或 `pin-*` 码），该窗作废，原样交 `pin.resolve.how` / `armWrites` / AuditFloor 读数；不写产品 PASS。
 
+### 15.5.1 M3b 实测：pin 成功、wrapper 误判（本 lane 修复）
+
+- M3b 收据（外部 gate `etgm-85-m3b/build/native-85-m3b-20261025-044727/wrapper-result.json`）：A/B 都是 `pinUsed=true`、`pinAuditMatched=true`、`roomName=BashelliskRoom01`、`placed=1`（armWrites A=498 / B=1145），但旧 wrapper 因 `template/run.ps1:96` 的 `pinUsed -ne $false` 判 `transportPassed=False`，status=`INCOMPLETE(native-transport-or-runner)`。
+- 修复：template 与 ammoconda wrapper 都改为 `pinUsed -ne [bool]$config.pinBossRoom`（期望 vs 实际）；同时补上 FullSerializer 把第二份 `fourLines` 写成 `{"$ref":"1"}` 的 fallback，避免修完 pin 仍被 fourLines 判 false。
+- `go_precheck -Argv` 现按 config 追加 `-Seed`（仅 seed>0）与 `-BossPresentationFixturePinBossRoom`（仅 pin=true）；template/ammoconda wrapper 均声明对应参数。
+- 离线正控：`tests/test_template_pin_generation.ps1 -M3bResult <上面的收据>` → `status=PASS checks=13 failures=[]`，其中 `m3b-pin-window-transport-fixed=True`；该收据只是离线复算，不是新产品验收。
+- 负控：同一门把 template 的 `pinUsed` 判定临时改回 `-ne $false`，生成器抛 `TEMPLATE_PIN_ARGV_INVALID`（门红）；另把 `$precheckArgv += '-BossPresentationFixturePinBossRoom'` 删掉，同样门红。两次都在临时 copy 上执行，未改交付模板。
+
 ### 15.6 gorgun pin=false 逐字段不变证据
 
 - 旧 #84 原生收据 `tests/fixtures/boss-presentation-gorgun-room/evidence/native-template-01/wrapper-result.json`：A 端 `transport.pinUsed=false`、`armWrites=0`、`priorFloorSelectedBossRoomTouched=false`；当前共享层 pin=false 时分别由 `BossFixturePinUsed`（false）、`BossFixturePinArmWrites`（0）、`BossFixturePinArmWrites > 0`（false）产出，表达式逐项对应。
@@ -310,3 +361,39 @@ $ git diff --binary 2744eb0..a5a85a7 -- src tests | wc -c
 - 本 lane 未启动 EtG；`Get-Process EtG` 计数 0。未创建原生窗口目录。
 - 离线测试输出只写 `build/` 临时目录，报告后删除；不提交二进制、日志或缓存。
 - 原生段由 prometheus 在 GO-85-M3b 一窗执行；本 lane 不自行开窗，不把离线 exit 0 当产品验收。
+
+## 16. 共享 harness 能力（#85/#86，tests-only）
+
+### 16.1 postKillHoldSeconds（默认 4，保持旧行为）
+
+- `fixture.json` 可选 `postKillHoldSeconds`（1..120；缺省 4）。wrapper 校验后只在该字段存在时把 `BossPresentationFixturePostKillHoldSeconds` 传给 runner；runner 参数 `[ValidateRange(1,120)]`，只有非 4 才附 argv `-etgm-boss-post-kill-hold-seconds`。
+- 共享夹具 `BossFixturePostKillHoldSeconds` 从 argv 读取，缺省返回 4；非法值在 `BossFixtureChecks` 明确 `INVALID(fixture:post-kill-hold-invalid)`。默认路径不改变任何既有字段。
+- 负控：不写字段 ⇒ 不附 argv、C# 用 4（逐字段旧行为）；`120` ⇒ fixture.json/wrapper 携带 120；`999` ⇒ wrapper 显式拒绝（ValidateRange/INVALID）。
+- 批 1 只改必要文件；`new_fixture.ps1` 的 `-PostKillHoldSeconds` 生成器参数属批 2，未合入本批。
+
+### 16.2 fixtureHealth 三字段
+
+- `roomEntry` 顶层新增 `fixtureHealth`、`fixtureHealthRequested`、`fixtureHealthNoRefill`。driver 调用 `BossFixtureProvideFixtureHealth(...)` 后按 `"0.0"`/true/false 原样写；未调用时字段仍存在但为 `MISSING(fixtureHealth)`、`MISSING(fixtureHealthRequested)`、`MISSING(fixtureHealthNoRefill)`，不补 0/false。
+- Ammoconda/Bashellisk driver 在观察器入口提供 `InstanceFixtureHealth / InstanceFixtureHealthNoRefill`；gorgun 等未调用的 driver 保留 MISSING（不改既有判据）。
+- 关系：#316 是**帧级 instrument 采样**；本项只是**采集通道**，不冒充 #316。
+- 负控：未调用 provider ⇒ 三字段 MISSING；调用 100/true ⇒ 原样进收据。批 1 用 `build/batch1-negative-controls.ps1` 跑 9/9（`BATCH1-NEGATIVE-CONTROLS checked=9 failed=[]`）；`tests/test_shared_fixture_capabilities.ps1` 属批 2。
+- **C# 5 硬约束**：共享/模板 driver 必须 C# 5（runner `-langversion:5`）；模板 observer 首行与 README 的提醒属批 2。
+- 尚未做：`fixture.extraCompileSources[]`（runner 编译清单硬编码的第二源问题）与 route v3，按排序留待后续。
+
+## 17. 批 1 合入记录（固定基准，不用实时 main）
+
+- 固定 base：`8cb31e3`（本 lane rebase 后冻结的当前 main；之后 main 再移动不重算）。
+- 交付 HEAD：`55281f5b52228f456692cff4b60c5a6d6bd6f835`。
+- patchHash：`b4fc8b738e2be0a1ae36792f4a3115bfb8a4c811c41c542962b18ae96204bea8`。
+- 字节/文件：`28,411 B`，`7` 个 tests 路径（`git diff --binary 8cb31e3..55281f5 -- src tests`；固定基准，未用实时 main）。
+- 门：五夹具 `-CompileOnly` 全绿（`COMPILE_OK`、`cscExit=0`、`sources=133`）；`test_boss_route_plan.ps1` `19/19`；`test_boss_pin_offline.ps1` `10/10`；批 1 负控 `BATCH1-NEGATIVE-CONTROLS checked=9 failed=[]`。
+- **pin 修复**：template/ammoconda `pinUsed -ne [bool]$config.pinBossRoom`；pin=true M3b 离线复算 `m3b-pin-window-transport-fixed=True`；pin=false gorgun 旧收据 `pinUsed=false / armWrites=0 / boundary 原文` 不变。两个新负控：缺省 postKillHold 不附 argv/C# 4；fixtureHealth 三字段缺值 `MISSING(...)`。
+- 层/表/guid 一律以 `docs/current/boss-asset-table-20261025.md` + `BossFloorData`（pathId 5974075702160152746）为准，**不按 `BossTable_XX` 前缀推层**。
+
+## 18. 收单形态自评（Lead 2026-10-25 政策）
+
+- **P0/主判据真实原生读数**：本 lane **没有** Cannonbalrog 原生窗读数；只有离线编译、pin/模板/harness 与外部 M3b Ammoconda 收据。因此不满足「P0 全部真实原生 PASS」，不能按「通过关闭」收单。
+- **UNCOVERED 归属**：唯一 `UNCOVERED(product-gap:client-boss-intro-gull-only)` 明确挂到 product-gap / #317（客机入场泛化）；不当作 PASS，也不以主机侧或 B 端 idle 替代。
+- **INCOMPLETE 分类**：若后续窗出现 `INCOMPLETE(observe-only)` 属**相位未发生**；`INCOMPLETE(native-presentation-not-implemented)` 属**量具/实现缺陷**；`INCOMPLETE(native-transport-or-runner)` 属**载体/交通缺陷**；均不算通过。当前只有未开窗状态。
+- **客机入场依赖**：本票 A 类 P0 的入场段依赖通用客机入场通道；#317 未落地前不可能满足「P0 全部真实原生 PASS」条件 1。正确形态是保持 open，记 `BLOCKED(product-gap:client-boss-intro-gull-only)`，等 #317 落地后再开窗；不得用窗次数替代判据。
+- 本票当前不是「通过关闭」，也不是「退回修正」（没有产品失败读数），而是**卡住了（结构不可达：产品通道缺口；BLOCKED(product-gap:client-boss-intro-gull-only)）**，不宣称收单。

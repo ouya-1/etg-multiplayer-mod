@@ -68,6 +68,9 @@ public sealed partial class RealPlayProbe
 
     private IEnumerator ObserveBashelliskPresentation(RoomHandler room)
     {
+        // #85/#86 capability: supply the shared fixture-health triple explicitly; drivers that do
+        // not call this leave MISSING(...) in the shared receipt instead of inventing values.
+        BossFixtureProvideFixtureHealth(InstanceFixtureHealth, InstanceFixtureHealth, InstanceFixtureHealthNoRefill);
         BsProduct = BashelliskProductIdentity();
         BsRoom = (room == null ? "no-room" : room.GetRoomName() + "@" + (room.area == null ? "no-area" : room.area.basePosition.ToString()));
         BossFixtureLogBoth("BASHELLISK-BEGIN role=" + role + " product=" + BsProduct + " room=" + BsRoom
