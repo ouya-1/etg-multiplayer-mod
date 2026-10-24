@@ -162,6 +162,10 @@ public static class ProjectileInstanceArenaPlan
     public const string BossPresentationKillpillarsInstanceId = "boss-presentation-killpillars";
     // #85: the Ammoconda/Bashellisk presentation entry stages head + body segments at the frozen room's centre.
     public const string BossPresentationAmmocondaInstanceId = "boss-presentation-ammoconda";
+    // #94: the Resourceful Rat phase-one presentation (intro dialogue / burrow death / metal-gear-rat room
+    // transition) is staged in the same frozen peer-identical room; the rat dummy and the metal gear rat are
+    // placed at the room's centre, so no layout change is requested and only the admission set grows.
+    public const string BossPresentationRatInstanceId = "boss-presentation-rat";
     // #79: the Trigger Twins pair is spawned at the frozen default room's centre and both bodies must be
     // cropped identically on both peers; the layout itself is unchanged.
     public const string BossPresentationTwinsInstanceId = "boss-presentation-twins";
@@ -615,6 +619,9 @@ public static class ProjectileInstanceArenaPlan
         new Admission(BossPresentationAdvancedDragunInstanceId, Default),
         new Admission(BossPresentationKillpillarsInstanceId, Default),
         new Admission(BossPresentationAmmocondaInstanceId, Default),
+        // #94: 3edd1e3 registered the runner whitelists but not this C# admission table; without this row the
+        // probe's startup boundary exits 86 before any fixture work (arena requested but not admitted).
+        new Admission(BossPresentationRatInstanceId, Default),
         // #79: the twins presentation entry stages both bodies at the same frozen default room centre.
         new Admission(BossPresentationTwinsInstanceId, Default),
         new Admission(BossPresentationBulletKingInstanceId, Default),
