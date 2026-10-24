@@ -2560,6 +2560,7 @@ namespace EtgMultiplayer
             }
             ConfigureEnemyHitCollider(st);
             RestoreReplicaNativeVisuals(st);
+            RestoreReplicaGlitchBeholsterVisuals(st);
             // 多部件 Boss（Ammoconda 等）：身体节是运行时由头控制器 `Instantiate` 出来的，复制体不跑
             // 原生控制器 ⇒ 客户端只剩头。这里排一次"纯视觉补件"（见 `EtgMultiplayerReplicaParts.cs`）。
             if (IsClient) ScheduleReplicaBodyParts(st.actor);
