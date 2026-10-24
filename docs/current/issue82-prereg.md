@@ -192,7 +192,8 @@
 | `n2.attached.client` 14 parts（眼1/瞳1/体6/枪6） | 离线：`BeholsterChildrenPathTests` 路径 14 唯一 + 静态合同；原生：合规夹具 `observation` 的 `parts`/path 分解 | parts≠14 或 path 分解不符 ⇒ 单元格失败 |
 | 眼/瞳/触手/枪 跟随帧与位置 | 原生：合规夹具同一采样行内 `spriteId`/`offset` 与 host 相位/激光状态对齐；战斗段至少两个不同 `spriteId` 或 offset 变化 | 全窗口恒定（冻结）⇒ 失败 |
 | 枪对象真实存在 | 原生：`guns==6` 且每把 `spriteId>=0`、renderer 由 0xAD 控制；产品日志 `parts=14` | guns<6 ⇒ 失败 |
-| N1 入场隐藏/显示 | 原生：intro 相位内 `shown` 从 0 回升到 >0（与 host `ToggleRenderers` 一致）；screenshot `beholster-A/B-intro` | 入场期 client 子对象常显 ⇒ 失败 |
+| N1 入场隐藏/显示 | **A 类：入场段不可判 PASS**（见下一行自证）；只记录 host/client intro phase/shown 读数，门回执固定 `UNCOVERED(product-gap:client-boss-intro-gull-only)`；不把 intro 读数用于 PASS | 入场段被判 PASS 或未记 `UNCOVERED` ⇒ 收据无效 |
+| **客机入场回放入口自证（A 类，Lead 2026-10-25）** | **A：本 Boss 客机入场依赖通用路径，当前仅 GatlingGull 有素材 ⇒ 入场段不可判 PASS。** 门判据：入场阶段强制记 `UNCOVERED(product-gap:client-boss-intro-gull-only)`，不得因到达/击杀/收据 exit 0 判 PASS。grep 证据：`src/EtgMultiplayerBosses.cs:193` 只取 `GatlingGullIntroDoer`；`:200` 的 bit3 只在 `gull != null` 置位；`:223-229` 只有 `gullAnimator` 才填 `introSprite/introPosition/introHeight`；客机 `:599` 要求 `(frame.flags & 9) == 9`；`:74` 注释明确该早退后只有 Gull 被观测；`src/EtgMultiplayerBossAssembly.cs:63/452/477` 也只列 `GenericIntroDoer/GatlingGullIntroDoer`。`grep -n 'Beholster.*Intro|Intro.*Beholster' src` 未发现 Beholster 专属入场实现；`EtgMultiplayerBeholsterCharge.cs:148` 的 `MimicIntro` 是 Mimic 充能素材，不是 Boss 入场回放。 | 入场段判 `UNCOVERED`，不得判 PASS；若未来 Gull-only 泛化落地，重开 PREREG 改判。 |
 | N3 充能/停光束期间触手状态 | 原生：charge cycle 行内 `bodies` shown/帧变化；停光束后回 idle | 充能期冻结 ⇒ 失败 |
 | N4 死亡 teardown | 原生：死亡后 `shown==0`；无残留 `EtgmBossChild_*`；screenshot `death` | 死亡后仍可见 ⇒ 失败 |
 | N5 退场清理 | 原生：换层后 `maps==0`、无合成枪 GO | 残留 ⇒ 失败 |
