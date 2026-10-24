@@ -682,7 +682,8 @@ public sealed partial class RealPlayProbe
                     "PopHatch ran: hatch_open, its pop VFX and the flying hatch sprite");
             }
             else BossPresentationTreadnaughtUnobserved(state, "screenVisible", "pop-hatch",
-                "no main-gun shot/latch happened inside the window; drive=" + state.drive);
+                "UNCOVERED(fixture:pop-hatch-not-driven) no main-gun shot/latch happened inside the window; drive="
+                + state.drive + " attackBehaviors=" + state.attackBehaviors);
             bool exhaustOk = state.exhausts.Count >= 1;
             int mismatch = 0, independent = 0, withSprite = 0;
             for (int i = 0; i < state.exhausts.Count; i++)
@@ -960,6 +961,16 @@ public sealed partial class RealPlayProbe
                 "rejectDuplicate", bossPresentationTreadnaughtRejectDuplicate,
                 "scan", bossPresentationTreadnaughtScan);
             List<string> uncovered = new List<string>(bossPresentationTreadnaughtUncovered);
+            for (int c = 0; c < bossPresentationTreadnaughtCycles.Count; c++)
+            {
+                List<string> cycleUnobserved = (List<string>)bossPresentationTreadnaughtCycles[c]["unobservedItems"];
+                for (int i = 0; i < cycleUnobserved.Count; i++)
+                    if (cycleUnobserved[i].IndexOf("fixture:pop-hatch-not-driven", StringComparison.Ordinal) >= 0
+                        && !uncovered.Contains("UNCOVERED(fixture:pop-hatch-not-driven)"))
+                        uncovered.Add("UNCOVERED(fixture:pop-hatch-not-driven): the driven/pumped fight window never "
+                            + "produced the main-gun shot that latches guy_in_gun, so PopHatchCR was never reached; "
+                            + "recorded per cycle in unobservedItems and never counted as a pass");
+            }
             uncovered.Add("UNCOVERED(product-gap:client-boss-intro-gull-only): the full client-side intro show (card, input lock, camera, intro-only sub-object replay) is only replayed for Gatling Gull (src/EtgMultiplayerBosses.cs:193-236/:588/:791); the Treadnaught client only receives the 0x70 phase and the 0xAD frames");
             uncovered.Add("UNCOVERED(product-gap:treadnaught-exhaust-client): the 0xAD channel only carries tk2d child sprites (src/EtgMultiplayerBossChildren.cs:216-241, src/EtgMultiplayerBossChildrenWire.cs:31-33); the exhaust is an independent ParticleSystem group (decompiled/TankTreaderController.cs:25/:34/:66-89) with no particle channel to the client");
             uncovered.Add("UNCOVERED(product-gap:treadnaught-pophatch-flyer-client): hatch_open sprite frames are mirrored through spriteId, but PopHatchCR's flying hatch clone and hatchPopVfx have no channel (decompiled/TankTreaderController.cs:107-122; VFXPool.cs:61-64; VFXComplex.cs:60-80/:198)");
@@ -1013,7 +1024,10 @@ public sealed partial class RealPlayProbe
                 "windowSeconds", bossPresentationTreadnaughtWindowSeconds,
                 "repeats", bossPresentationTreadnaughtRepeats,
                 "validated", true, "passed", passedOverall, "harnessFailed", harness,
-                "writeCycleCount", bossPresentationTreadnaughtCycles.Count, "readCycleCount", 0,
+                "cycleWrites", bossPresentationTreadnaughtCycles.Count, "cycleReads", -1,
+                "fieldWrites", 0, "fieldReads", -1,
+                "cycleCountDefinition", "cycleWrites = cycle objects serialized into this receipt; cycleReads = entries in the persisted cycles[] list after parsing the written file back",
+                "fieldReadsDefinition", "fieldWrites = top-level receipt fields at write time; fieldReads = top-level fields parsed back from the persisted file",
                 "status", bossPresentationTreadnaughtStatus, "problem", bossPresentationTreadnaughtProblem,
                 "binding", binding, "cycles", bossPresentationTreadnaughtCycles,
                 "checks", checks, "conclusions", groups, "performance", performance,
@@ -1028,23 +1042,30 @@ public sealed partial class RealPlayProbe
                 "productAcceptance", false, "issueClosureEligible", false,
                 "boundary", "Fixture-only observation of the original Treadnaught presentation: no prefab/asset change, no collision/damage/VFX removal, no synthetic bullet or child object, no formal plugin deployment. Client-side exhaust, flying hatch/pop VFX and the full client intro show are published as UNCOVERED product gaps, never folded into a pass.");
             string receiptPath = Path.Combine(output, "projectile-instance.json");
+            int fieldWrites = evidence.Count;
+            evidence["fieldWrites"] = fieldWrites;
             BossPresentationTreadnaughtWriteReceipt(receiptPath, evidence);
-            int readCycles = BossPresentationTreadnaughtCountKey(File.ReadAllText(receiptPath), "\"cycle\"");
-            evidence["readCycleCount"] = readCycles;
-            bool listRoundTrip = readCycles == bossPresentationTreadnaughtCycles.Count
-                && !(bossPresentationTreadnaughtCycles.Count > 0 && readCycles == 0);
-            if (!listRoundTrip)
+            int cycleReads, fieldReads;
+            BossPresentationTreadnaughtReadReceipt(receiptPath, out cycleReads, out fieldReads);
+            evidence["cycleReads"] = cycleReads;
+            evidence["fieldReads"] = fieldReads;
+            bool roundTrip = cycleReads == bossPresentationTreadnaughtCycles.Count
+                && fieldReads == fieldWrites
+                && !(bossPresentationTreadnaughtCycles.Count > 0 && cycleReads == 0);
+            if (!roundTrip)
             {
                 evidence["status"] = "INVALID";
                 evidence["passed"] = false;
                 evidence["issueClosureEligible"] = false;
-                evidence["problem"] = "INVALID(fixture:empty-list) receipt round-trip wrote="
-                    + bossPresentationTreadnaughtCycles.Count + " read=" + readCycles;
+                evidence["problem"] = "INVALID(fixture:receipt-roundtrip:wrote=" + bossPresentationTreadnaughtCycles.Count
+                    + ",read=" + cycleReads + " fieldsWrote=" + fieldWrites + ",fieldsRead=" + fieldReads + ")";
             }
             BossPresentationTreadnaughtWriteReceipt(receiptPath, evidence);
-            int verifyCycles = BossPresentationTreadnaughtCountKey(File.ReadAllText(receiptPath), "\"cycle\"");
-            if (verifyCycles != readCycles)
-                throw new InvalidDataException("Treadnaught receipt round-trip is not stable: first=" + readCycles + " second=" + verifyCycles);
+            int verifyCycles, verifyFields;
+            BossPresentationTreadnaughtReadReceipt(receiptPath, out verifyCycles, out verifyFields);
+            if (verifyCycles != cycleReads || verifyFields != fieldReads)
+                throw new InvalidDataException("Treadnaught receipt round-trip is not stable: cycles " + cycleReads
+                    + "/" + verifyCycles + " fields " + fieldReads + "/" + verifyFields);
             Log("TREADNAUGHT-PRESENTATION evidence role=" + role + " status=" + bossPresentationTreadnaughtStatus
                 + " passed=" + passedOverall + " cycles=" + bossPresentationTreadnaughtCycles.Count);
         }
@@ -1059,9 +1080,10 @@ public sealed partial class RealPlayProbe
     }
 
     // #88: receipts are written by the managed FullSerializer, never by UnityEngine.JsonUtility (which
-    // drops List<T> in both directions). These two helpers keep the write/read round-trip check local:
-    // the receipt is written, the persisted text is counted again, and the count is stored in the same
-    // receipt before it is written a second time.
+    // drops List<T> in both directions). The round-trip gate is structural and same-source on both sides:
+    // cycleWrites = cycle objects serialized from memory; cycleReads = entries of the persisted cycles[]
+    // list after fsJsonParser re-parses the written file; fieldWrites/fieldReads = top-level field count
+    // before the write vs after the parse. No text/key-occurrence counting is used anywhere.
     private static void BossPresentationTreadnaughtWriteReceipt(string path, Dictionary<string, object> evidence)
     {
         fsData data;
@@ -1070,15 +1092,15 @@ public sealed partial class RealPlayProbe
         File.WriteAllText(path, fsJsonPrinter.PrettyJson(ChancebulonPlainJson(data)));
     }
 
-    private static int BossPresentationTreadnaughtCountKey(string text, string key)
+    private static void BossPresentationTreadnaughtReadReceipt(string path, out int cycleCount, out int fieldCount)
     {
-        int count = 0, at = 0;
-        while (true)
-        {
-            int found = text.IndexOf(key, at, StringComparison.Ordinal);
-            if (found < 0) return count;
-            count++;
-            at = found + key.Length;
-        }
+        cycleCount = -1;
+        fieldCount = -1;
+        fsData root = fsJsonParser.Parse(File.ReadAllText(path));
+        if (root == null || !root.IsDictionary) return;
+        fieldCount = root.AsDictionary.Count;
+        fsData cycles;
+        if (!root.AsDictionary.TryGetValue("cycles", out cycles) || cycles == null || !cycles.IsList) return;
+        cycleCount = cycles.AsList.Count;
     }
 }
