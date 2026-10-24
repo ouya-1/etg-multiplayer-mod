@@ -36,7 +36,7 @@ $arguments = [ordered]@{
     BossPresentationFixtureRoomName = $config.expectedRoom.name
     BossPresentationFixtureObservationSeconds = [int]$config.observationSeconds
     BossPresentationFixturePinBossRoom = [bool]$config.pinBossRoom
-    RoutePlan = $(if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'route.json') -PathType Leaf) { (Join-Path $PSScriptRoot 'route.json') } else { '' })
+    RoutePlan = $(if (-not [string]::IsNullOrWhiteSpace($RoutePlan)) { [IO.Path]::GetFullPath($RoutePlan) } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'route.json') -PathType Leaf) { (Join-Path $PSScriptRoot 'route.json') } else { '' })
     CameraView = $CameraView
     RoleCount = 2
     # Contract: tests/run_real_play_probe.ps1:222 requires boss-room-entry FloorCount exactly 2.
