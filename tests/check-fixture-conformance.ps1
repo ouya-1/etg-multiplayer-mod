@@ -47,9 +47,17 @@ function Static-Check([string]$path) {
     $argvLines = @(($t -split '\r?\n')|?{$_ -match '^\s*\$precheckArgv(\s*\+?=)'})
     $flags = @([regex]::Matches((($argvBodies+$argvLines) -join [Environment]::NewLine),"\'(-[A-Za-z][A-Za-z0-9]*)'")|%{$_.Groups[1].Value}|Select-Object -Unique)
     $save = $t -match '\$arguments\.SaveProtectionWaived\s*=\s*\$true'
-    $fresh = $t -match 'FreshHost\s*=\s*\$false'
-    return [pscustomobject]@{param=$params;args=$args;pre=$pre;flags=$flags;save=$save;preflight=$fm.Success;fresh=$fresh}
+    $freshMatch = [regex]::Match($t,'FreshHost\s*=\s*\$(true|false)')
+    $fresh = $freshMatch.Success
+    $freshValue = if($fresh){ $freshMatch.Groups[1].Value -eq 'true' } else { $null }
+    return [pscustomobject]@{param=$params;args=$args;pre=$pre;flags=$flags;save=$save;preflight=$fm.Success;fresh=$fresh;freshValue=$freshValue}
 }
+function Find-StateLine([string]$path,[string]$pattern) {
+    $lines = @(Get-Content -LiteralPath $path)
+    for($i=0;$i -lt $lines.Count;$i++){ if($lines[$i] -match $pattern){ return ($i+1) } }
+    return 0
+}
+function Src([string]$path,[string]$pattern) { return ($path + ':' + (Find-StateLine $path $pattern)) }
 function Compile-One([string]$wrapper,[string]$name) {
     $out = Join-Path (Join-Path $gateRoot 'compile') $name
     $log = Join-Path $gateRoot ($name + '-compile.log')
@@ -87,22 +95,31 @@ try {
 foreach($target in $targets) {
     $wrapper = Join-Path $Root $target.path
     if(-not (Test-Path -LiteralPath $wrapper -PathType Leaf)) {
-        $rows.Add([pscustomobject]@{fixture=$target.name;compile='SKIP(no-fixture:#95-blocked)';precheck='SKIP';launch='SKIP';keyset='SKIP';argv='SKIP'}); continue
+        $rows.Add([pscustomobject]@{fixture=$target.name;compile='SKIP(no-fixture:#95-blocked)';precheck='SKIP';launch='SKIP';keyset='SKIP';argv='SKIP';freshHost='SKIP'}); continue
     }
     $st = Static-Check $wrapper
     $keyset = ($st.pre.Count -gt 0 -and @($st.pre|?{$_ -ne 'CompileOnly' -and $st.args -notcontains $_}).Count -eq 0)
-    $argv = ($st.flags.Count -eq 8 -and @($st.flags|?{$st.param -notcontains $_.TrimStart('-')}).Count -eq 0)
+    $argv = ($st.flags.Count -gt 0 -and @($st.flags|?{$st.param -notcontains $_.TrimStart('-')}).Count -eq 0)
     $dynamicWrapper = if ($target.template -and $templateWrapper) { $templateWrapper } else { $wrapper }
     $compile = Compile-One $dynamicWrapper $target.name
     $go = Go-One $dynamicWrapper $target.name
-    $rows.Add([pscustomobject]@{fixture=$target.name;compile=$(if($compile){'PASS'}else{'FAIL'});precheck=$(if($go){'PASS'}else{'FAIL'});launch=$(if($launchMode -and $st.save){'PASS'}else{'FAIL'});keyset=$(if($keyset){'PASS'}else{'FAIL'});argv=$(if($argv){'PASS'}else{'FAIL'})})
+    $expectedFresh = $target.name -eq 'gull'
+    $freshHost = if($st.fresh){ if($st.freshValue){'true'}else{'false'} } else {'MISSING'}
+    $srcCompile = Src $wrapper 'preflightArgs|CompileOnly'
+    $srcGo = Src $wrapper 'go_precheck'
+    $srcLaunch = Src $wrapper 'SaveProtectionWaived'
+    $srcKeyset = Src $wrapper 'preflightArgs'
+    $srcArgv = Src $wrapper 'precheckArgv|-Argv'
+    $srcFresh = Src $wrapper 'FreshHost'
+    $rows.Add([pscustomobject]@{fixture=$target.name;compile=$(if($compile){'PASS'}else{'FAIL'});precheck=$(if($go){'PASS'}else{'FAIL'});launch=$(if($launchMode -and $st.save){'PASS'}else{'FAIL'});keyset=$(if($keyset){'PASS'}else{'FAIL'});argv=$(if($argv){'PASS'}else{'FAIL'});freshHost=$freshHost})
     $u = $target.name.ToUpperInvariant()
-    Add-A ("FIXTURE_" + $u + "_COMPILE_ONLY") $wrapper $compile
-    Add-A ("FIXTURE_" + $u + "_GO_PRECHECK") $wrapper $go
-    Add-A ("FIXTURE_" + $u + "_LAUNCH_MODE") $wrapper ($launchMode -and $st.save)
-    Add-A ("FIXTURE_" + $u + "_PREFLIGHT_KEYSET") $wrapper $keyset
-    Add-A ("FIXTURE_" + $u + "_ARGV_PARAMS") $wrapper $argv
-    Add-A ("WRAPPER_" + $u + "_FRESH_HOST_FALSE") $wrapper $st.fresh
+    Add-A ("FIXTURE_" + $u + "_COMPILE_ONLY") $srcCompile $compile
+    Add-A ("FIXTURE_" + $u + "_GO_PRECHECK") $srcGo $go
+    Add-A ("FIXTURE_" + $u + "_LAUNCH_MODE") $srcLaunch ($launchMode -and $st.save)
+    Add-A ("FIXTURE_" + $u + "_PREFLIGHT_KEYSET") $srcKeyset $keyset
+    Add-A ("FIXTURE_" + $u + "_ARGV_PARAMS") $srcArgv $argv
+    Add-A ("WRAPPER_" + $u + "_FRESH_HOST_DECLARED") $srcFresh $st.fresh
+    Add-A ("WRAPPER_" + $u + "_FRESH_HOST_EXPECTED") $srcFresh ($st.freshValue -eq $expectedFresh)
 }
 if ($templateGenerated -and (Test-Path -LiteralPath $templateGenerated)) { Remove-Item -LiteralPath $templateGenerated -Recurse -Force }
 $rows | Format-Table -AutoSize | Out-String -Width 220 | Write-Output

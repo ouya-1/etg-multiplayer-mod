@@ -1,6 +1,10 @@
 # #86 Cannonbalrog 原生窗前置登记（route v2 / 编译硬门 / 证据合规）
 
 > **共享 runner 声明（标题级）**：`tests/run_real_play_probe.ps1` 是**共享 runner**，本批改动影响**所有夹具窗口的 argv 签名**：新增恒传参数 `-etgm-boss-room-entry-room-allowed ''` / `-etgm-boss-room-entry-room-pattern ''`。对无变体夹具是**语义空转但签名变化**；任何门读数必须带 `gate-base=<commit>`，不得假设旧 argv 签名。
+>
+> **FreshHost 期望（声明化，不强制全 false）**：`gull=true`（唯一需要存档隔离）；`template/gorgun/ammoconda/beholster/bulletking/dragun/highpriest/treadnaught=false`。conformance 表显示 `freshHost=<true|false>`；`FRESH_HOST_DECLARED` 只要求显式声明，`FRESH_HOST_EXPECTED` 再比期望值。
+>
+> **compile 期望源数**：九行均 `-ExpectedSources 133`；门用 `COMPILE_ONLY_SOURCES=(\d+)` 解析后与参数比对，不硬编码在正则字面量里。
 
 状态：**未开原生窗**。本文件记录 #86 原生证据 lane 的前置合同，不代表任何 PASS。
 
