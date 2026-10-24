@@ -41,3 +41,4 @@
 - **token 必须绑定 `throw`/非零退出**，并与断言一一映射；结果 JSON 给出 `assertions=[{token,kind,expect,source}]`，不能只有文字日志。
 - 改名示例（#85 已在其夹具执行）：`observer-default-incomplete → OBSERVER_FILE_NO_AUTO_PASS`、`wrapper-binds-fixture-floor → WRAPPER_RUN_PS1_BINDS_FIXTURE_FLOOR`、`driver-compiles-offline → DRIVER_SOURCES_COMPILE_CSC`、`observer-selfcheck → SELFCHECK_SCRIPT_EXIT0_STATUS_PASS`、`harness-api:<name> → HARNESS_API:<name>`。
 - **legacy token 名仍存在于 `gull`/`highpriest` 的 `static-gate.ps1`（如 `wrapper-binds-room-name`），待模板统一；本模板不跨写域修改它们。**
+- **(c) 能结构化的别用长字面量**：例如 `wrapper-argv-matches-param` 不应断言 130 字符整串；应解析 `param()` 与 `-Argv` 两侧，再比较集合/顺序。重排、换引号不应误伤；长字面片段不得进入 PASS 条件。

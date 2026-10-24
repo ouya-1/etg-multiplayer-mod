@@ -4,22 +4,31 @@
 
 **硬规则**：任何报告写「门 PASS」必须附 `gate-base=<commit>[; lane-local|main]`；写不出 gate-base 的 PASS 一律不可引用。新红门必须当场登记，不得攒批。
 
-| 门名 | status | checks | gate-base=<commit>[; lane-local\|main] | 引入提交（谁把门弄红的） | 绿为 commit（谁修的） | 红期间是否被当过依据（票号+判据） | 现状 |
-|---|---|---|---|---|---|---|---|
-| `tests/test_jammed_visual.ps1` | PASS | 29 | `2538fe0; main` | `1f8d6c4`（导入基线缺 `ReapplyEnemyHealthMirror` stub，CS0103） | `2538fe0`（#116） | #116 离线门；判据 `ReapplyEnemyHealthMirror` | 已修，干净 main e999d69 绿 |
-| `tests/test_boss_child_coverage.ps1` | PASS | 14 | `2538fe0; main` | `1f8d6c4`（导入基线缺 `AdvancedDraGunIntroDoer` stub，CS0246） | `2538fe0`（#116） | #116 离线门；判据 `AdvancedDraGunIntroDoer` | 已修，干净 main e999d69 绿 |
-| `tests/fixtures/boss-presentation-ammoconda-room/static-gate.ps1` | PASS | 46（红时 44） | `291b383; main` | `55281f5`（hephaestus-86-a3 批1：共享 fixture 新增 `BossFixtureProvideFixtureHealth`/`InstanceFixtureHealth*`，ammoconda 离线 stub 未跟；红基线 `00b9b31`，唯一红项 `driver-compiles-offline`，4×CS0103） | `291b383`（#85，修复者不是引入者） | #85 M3b/M3c 前置；判据 `driver-compiles-offline` | 单例，已闭环 |
-| `tests/test_pedestal.ps1 -Mutation None` | FAIL → PASS | base FAIL（`CS0103 scratchLocalDropSnapshot`/`scratchPendingDropSnapshot`）→ green 116 | `e48cd1c; lane-local`（干净 main 需 cherry-pick 后转 main） | `ee55a41`（`src/EtgMultiplayerPickups.cs:116/118` 加 scratch 列表未同步 test 桩） | `e48cd1c`（hephaestus-86-a3，补两字段；不是 #319） | 未见引用（minos 签过的门集合里没有把 `test_pedestal.ps1` PASS 当依据的票） | `pre-existing-red → fixed` |
-| `tests/test_boss_presentation_fixture.ps1` | FAIL | 27（failures=2：`unchanged-attack:BossFixtureKillBoss`、`unchanged-attack:BossFixtureObserveClientFight`） | —（无绿基线） | `c535c15`（#84 模板门） | — | #84/#85 夹具模板门；判据 `unchanged-attack` | `pre-existing-red`（干净 main e999d69 实测） |
-| `tests/test_boss_intro_minimap.ps1` | FAIL（compile） | — | — | `1f8d6c4`（导入基线） | — | 未被已提交收据引用 | `pre-existing-red`（干净 main，CS0103 `clientMeduziIntroStarted`/`LogBoth`/`Time`/`enemyStates`） |
-| `tests/test_boss_children_retirement.ps1` | FAIL（compile） | — | — | `1f8d6c4`（导入基线） | — | 未被已提交收据引用 | `pre-existing-red`（干净 main，CS0246 `AdvancedDraGunDeathController` + `phantomMaterial`） |
-| `tests/test_boss_statue_identity.ps1` | FAIL（extraction） | baseline 35 / failures=0，随后 extraction mismatch | — | `1f8d6c4`（导入基线） | — | 未被已提交收据引用 | `pre-existing-red`（干净 main，`FindMeduziCrawl` 提取失配） |
-| `tests/test_boss_route_plan.ps1` | PASS | 19 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 |
-| `tests/test_probe_window_layout.ps1` | PASS | 58 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 |
-| `tests/test_analysis_missing_fields.ps1` | PASS | 4 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 |
-| `tests/test_boss_children_wire.ps1` | PASS | 668 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 |
-| `tests/test_boss_parts_wire.ps1` | PASS | 68 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 |
-| `tests/test_boss_death_diagnostics.ps1` | PASS | 9 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 |
+| 门名 | status | checks | gate-base=<commit>[; lane-local\|main] | 引入提交（谁把门弄红的） | 绿为 commit（谁修的） | 红期间是否被当过依据（票号+判据） | 现状 | 该门是否在真实路径上被跑过 | redKind |
+|---|---|---|---|---|---|---|---|---|---|
+| `tests/test_jammed_visual.ps1` | PASS | 29 | `2538fe0; main` | `1f8d6c4`（导入基线缺 `ReapplyEnemyHealthMirror` stub，CS0103） | `2538fe0`（#116） | #116 离线门；判据 `ReapplyEnemyHealthMirror` | 已修，干净 main e999d69 绿 | 否（离线门；干净 main 实跑） | pre-existing-red |
+| `tests/test_boss_child_coverage.ps1` | PASS | 14 | `2538fe0; main` | `1f8d6c4`（导入基线缺 `AdvancedDraGunIntroDoer` stub，CS0246） | `2538fe0`（#116） | #116 离线门；判据 `AdvancedDraGunIntroDoer` | 已修，干净 main e999d69 绿 | 否（离线门；干净 main 实跑） | pre-existing-red |
+| `tests/fixtures/boss-presentation-ammoconda-room/static-gate.ps1` | PASS | 46（红时 44） | `291b383; main` | `55281f5`（hephaestus-86-a3 批1：共享 fixture 新增 `BossFixtureProvideFixtureHealth`/`InstanceFixtureHealth*`，ammoconda 离线 stub 未跟；红基线 `00b9b31`，唯一红项 `driver-compiles-offline`，4×CS0103） | `291b383`（#85，修复者不是引入者） | #85 M3b/M3c 前置；判据 `driver-compiles-offline` | 单例，已闭环 | 否（静态编译门；真实 go_precheck 从未在带 route 夹具上跑过） | introduced-then-fixed |
+| `tests/test_pedestal.ps1 -Mutation None` | FAIL → PASS | base FAIL（`CS0103 scratchLocalDropSnapshot`/`scratchPendingDropSnapshot`）→ green 116 | `e48cd1c; lane-local`（干净 main 需 cherry-pick 后转 main） | `ee55a41`（`src/EtgMultiplayerPickups.cs:116/118` 加 scratch 列表未同步 test 桩） | `e48cd1c`（hephaestus-86-a3，补两字段；不是 #319） | 未见引用（minos 签过的门集合里没有把 `test_pedestal.ps1` PASS 当依据的票） | `pre-existing-red → fixed` | 否（离线编译；clean main+stub 实跑） | introduced-then-fixed |
+| `tests/test_boss_presentation_fixture.ps1` | FAIL | 27（failures=2：`unchanged-attack:BossFixtureKillBoss`、`unchanged-attack:BossFixtureObserveClientFight`） | —（无绿基线） | `c535c15`（#84 模板门） | — | #84/#85 夹具模板门；判据 `unchanged-attack` | `pre-existing-red`（干净 main e999d69 实测） | 否（离线门） | pre-existing-red |
+| `tests/test_boss_intro_minimap.ps1` | FAIL（compile） | — | — | `1f8d6c4`（导入基线） | — | 未被已提交收据引用 | `pre-existing-red`（干净 main，CS0103 `clientMeduziIntroStarted`/`LogBoth`/`Time`/`enemyStates`） | 否（离线编译） | pre-existing-red |
+| `tests/test_boss_children_retirement.ps1` | FAIL（compile） | — | — | `1f8d6c4`（导入基线） | — | 未被已提交收据引用 | `pre-existing-red`（干净 main，CS0246 `AdvancedDraGunDeathController` + `phantomMaterial`） | 否（离线编译） | pre-existing-red |
+| `tests/test_boss_statue_identity.ps1` | FAIL（extraction） | baseline 35 / failures=0，随后 extraction mismatch | — | `1f8d6c4`（导入基线） | — | 未被已提交收据引用 | `pre-existing-red`（干净 main，`FindMeduziCrawl` 提取失配） | 否（离线提取） | pre-existing-red |
+| `tests/test_boss_route_plan.ps1` | PASS | 19 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 | 否（离线门） | green |
+| `tests/test_probe_window_layout.ps1` | PASS | 58 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 | 否（离线门） | green |
+| `tests/test_analysis_missing_fields.ps1` | PASS | 4 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 | 否（离线门） | green |
+| `tests/test_boss_children_wire.ps1` | PASS | 668 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 | 否（离线门） | green |
+| `tests/test_boss_parts_wire.ps1` | PASS | 68 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 | 否（离线门） | green |
+| `tests/test_boss_death_diagnostics.ps1` | PASS | 9 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 | 否（离线门） | green |
+| `tests/fixtures/boss-presentation-gull-room/static-gate.ps1` | FAIL → PASS | — | `6edfdf59; main` | `628f0520`（epoch44；#80 本轮引入） | `6edfdf59`（epoch45；#80 修复） | `STALE-GATE(static-gate@628f0520)` | fixed | 是（#80 真实路径 static-gate） | introduced-then-fixed |
+| `tests/check-launcher-binding.ps1` | PASS | 39 | `0a486bb; lane-local` | #320（preflight/argv 缺 `RoutePlan`；`go_precheck` 未在带 route 夹具真跑） | `0a486bb`（#320） | #320 自查；判据 `ARGV_FLAG_COUNT_8` + `ARGV_FLAGS_DECLARED_IN_PARAM` + `PREFLIGHT_HAS_ROUTE_PLAN` | lane-local fixed | 是（6 个 fixture compile-preflight；`launchRequested=false`） | gate-new |
+
+
+**第 9 列口径**：`是` = 门在真实 wrapper/runner 入口实际执行过（compile-preflight 或 native launch）；`否` = 只做离线/静态检查。`go_precheck` 带 route 的夹具此前没有真跑，故本列把 static-gate 等标 `否`。
+
+**第 10 列 `redKind`**：`introduced-then-fixed` = 红由本轮/近期提交引入且已修复（gull static-gate 628f0520→6edfdf59；ammoconda static-gate 55281f5→291b383；pedestal ee55a41→e48cd1c）；`pre-existing-red` = 导入即红；`green` = 无红窗；`gate-new` = 本轮新增门。`STALE-GATE(static-gate@628f0520)` 表示在红 commit 上产出的读数不可当 green。
+
+**根因是类，不是个例**：门断言里嵌了实现文本的长字面片段 ⇒ 改实现必然弄红门。修法三条：(a) 同批改断言（#80 本轮做到）(b) 断言窄且失败消息指向文件（本轮做到）(c) 能结构化的别用长字面量——`wrapper-argv-matches-param` 应解析两侧再比集合/顺序，而不是断 130 字符整串；重排/换引号不应误伤。
 
 ## 扫描范围与不可引用项
 
