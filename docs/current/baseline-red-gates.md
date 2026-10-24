@@ -31,6 +31,8 @@
 
 **第 10 列 `redKind`**：`introduced-then-fixed` = 红由本轮/近期提交引入且已修复（gull static-gate 628f0520→6edfdf59；ammoconda static-gate 55281f5→291b383；pedestal ee55a41→e48cd1c）；`pre-existing-red` = 导入即红；`green` = 无红窗；`gate-new` = 本轮新增门。`STALE-GATE(static-gate@628f0520)` 表示在红 commit 上产出的读数不可当 green。
 
+- **干净 main b89bcddd 复扫（2026-10-25T06:25）**：`test_boss_presentation_fixture` FAIL/27、`test_boss_intro_minimap` compile FAIL、`test_boss_children_retirement` compile FAIL、`test_boss_statue_identity` extraction FAIL、`test_pedestal` main FAIL（lane `e48cd1c` 修）；无新增红门。
+
 **根因是类，不是个例**：门断言里嵌了实现文本的长字面片段 ⇒ 改实现必然弄红门。修法三条：(a) 同批改断言（#80 本轮做到）(b) 断言窄且失败消息指向文件（本轮做到）(c) 能结构化的别用长字面量——`wrapper-argv-matches-param` 应解析两侧再比集合/顺序，而不是断 130 字符整串；重排/换引号不应误伤。
 
 ## 扫描范围与不可引用项
