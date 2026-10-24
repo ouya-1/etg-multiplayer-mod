@@ -160,6 +160,7 @@ function Assert-NativeEntryGuard {
         'UNCOVERED(product-gap:advanced-dragun-children-not-mirrored)',
         'UNCOVERED(product-gap:advanced-dragun-death-show-not-replayed)',
         'UNCOVERED(product-gap:client-boss-intro-gull-only)',
+        'UNCOVERED(product-gap:companion-orbital-proxy-ondestroy-nre)',
         'UNCOVERED(fixture:dragun-death-bridge-not-simulated)',
         'UNCOVERED(fixture:dragun-room-placeables-absent)'
     )
@@ -264,7 +265,7 @@ function Invoke-Runner {
         Start-Sleep -Milliseconds 250
         $elapsed = ((Get-Date) - $started).TotalSeconds
         if ((Get-Date) -ge $nextDiag) {
-            Write-Output ('DIAG runner label={0} pid={1} elapsed={2:N1}s' -f $label, $process.Id, $elapsed)
+            Write-Host ('DIAG runner label={0} pid={1} elapsed={2:N1}s' -f $label, $process.Id, $elapsed)
             $nextDiag = (Get-Date).AddSeconds(5)
         }
         if ($elapsed -gt $guardSeconds) {
@@ -272,7 +273,7 @@ function Invoke-Runner {
             throw ('INVALID(runner:label={0},elapsed={1:N0}s>guard={2}s)' -f $label, $elapsed, $guardSeconds)
         }
     }
-    return $process.ExitCode
+    return [int]$process.ExitCode
 }
 
 $result = [ordered]@{
@@ -340,6 +341,9 @@ try {
             BossPresentationCases = $caseSetText; BossPresentationRepeats = 1
         }
         $result.runnerExit = Invoke-Runner -runnerArgs $compileArgs -label 'compile' -guardSeconds $BudgetSeconds
+        if ($result.runnerExit -isnot [int]) {
+            throw ('INVALID(wrapper:runner-exit-type=compile:' + $result.runnerExit.GetType().Name + ')')
+        }
         $compiled = Join-Path $outRoot 'RealPlayProbe.dll'
         $result.compile = [ordered]@{ expected = $compiled; exists = (Test-Path -LiteralPath $compiled -PathType Leaf) }
         if (Test-Path -LiteralPath $compiled -PathType Leaf) {
@@ -369,6 +373,9 @@ try {
             $runArgs.BossPresentationCases = $caseSetText
             $runArgs.BossPresentationRepeats = 1
             $runnerExit = Invoke-Runner -runnerArgs $runArgs -label ('native-r' + $cycle) -guardSeconds ($perTimeout + 120)
+            if ($runnerExit -isnot [int]) {
+                throw ('INVALID(wrapper:runner-exit-type=native:' + $runnerExit.GetType().Name + ')')
+            }
             $repeat = [ordered]@{ cycle = $cycle; out = $cycleOut; runnerExit = $runnerExit; status = 'INCOMPLETE'; cases = @($caseSet) }
             $result.repeatsRun = $cycle
             if ($runnerExit -ne 0) {
@@ -427,6 +434,9 @@ finally {
         $result.validateResultPath = $jsonOut
     }
     else {
+        if ("$($result.status)" -match 'DIAG') {
+            throw 'INVALID(wrapper:runner-exit-contaminated-in-status)'
+        }
         $jsonOut = Join-Path $outRoot 'result.json'
     }
     try {

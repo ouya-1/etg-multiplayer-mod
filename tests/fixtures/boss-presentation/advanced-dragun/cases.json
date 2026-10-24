@@ -212,7 +212,8 @@
     "UNCOVERED(product-gap:advanced-dragun-children-not-mirrored)",
     "UNCOVERED(product-gap:advanced-dragun-death-show-not-replayed)",
     "UNCOVERED(product-gap:client-boss-intro-gull-only)",
-    "UNCOVERED(fixture:dragun-death-bridge-not-simulated)"
+    "UNCOVERED(fixture:dragun-death-bridge-not-simulated)",
+    "UNCOVERED(product-gap:companion-orbital-proxy-ondestroy-nre)"
   ],
   "invariants": [
     "issue == 93 and testId == boss-presentation/advanced-dragun-gold",

@@ -28,7 +28,8 @@
       "UNCOVERED(product-gap:advanced-dragun-children-not-mirrored) -- golden",
       "UNCOVERED(product-gap:advanced-dragun-death-show-not-replayed) -- golden",
       "UNCOVERED(product-gap:client-boss-intro-gull-only) -- golden",
-      "UNCOVERED(fixture:dragun-room-placeables-absent) -- golden"
+      "UNCOVERED(fixture:dragun-room-placeables-absent) -- golden",
+      "UNCOVERED(product-gap:companion-orbital-proxy-ondestroy-nre) -- golden"
     ],
     "unobserved": [],
     "caseCells": {
@@ -158,7 +159,8 @@
       "UNCOVERED(product-gap:advanced-dragun-death-show-not-replayed) -- golden",
       "UNCOVERED(product-gap:client-boss-intro-gull-only) -- golden",
       "UNCOVERED(fixture:dragun-room-placeables-absent) -- golden",
-      "UNCOVERED(fixture:dragun-death-bridge-not-simulated) -- golden"
+      "UNCOVERED(fixture:dragun-death-bridge-not-simulated) -- golden",
+      "UNCOVERED(product-gap:companion-orbital-proxy-ondestroy-nre) -- golden"
     ],
     "unobserved": [],
     "caseCells": {

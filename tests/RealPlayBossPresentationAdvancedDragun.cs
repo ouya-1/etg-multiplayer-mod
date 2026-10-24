@@ -66,6 +66,7 @@ public sealed partial class RealPlayProbe
     private const string BpAdBridgeBoundary = "UNCOVERED(fixture:dragun-death-bridge-not-simulated)";
     private const string BpAdGapSwap = "UNCOVERED(product-gap:advanced-dragun-swap-not-replicated)";
     private const string BpAdGapBabyProxy = "UNCOVERED(product-gap:baby-dragun-orbital-not-replicated)";
+    private const string BpAdGapOrbitalProxy = "UNCOVERED(product-gap:companion-orbital-proxy-ondestroy-nre)";
 
     private static readonly string[] BpAdCaseNames = { "baby", "gold", "death" };
     private static readonly string[] BpAdCaseStageLabels = { "A 幼龙合体（N1-N3）", "B 金化换体（N1-N3）", "C 独立死亡（N4-N5）" };
@@ -136,6 +137,7 @@ public sealed partial class RealPlayProbe
     private int bpAdBabyConvertedFrame = -1, bpAdBabyEnemyFrames;
     private int bpAdOrbitalCountBefore = -1, bpAdOrbitalCountAfterAcquire = -1, bpAdOrbitalCountAfter = -1;
     private bool bpAdPassiveBefore, bpAdPassiveAfter, bpAdOrbitalComponentAfter, bpAdPlayerOrbitalBefore;
+    private bool bpAdBabyHadOrbitalComponent, bpAdBabyFound, bpAdBabyPrefabFollower;
     private bool bpAdBabyBulletBank, bpAdBabyBehavior, bpAdBabyParentIsBoss, bpAdBabyHeartBound;
     private bool bpAdBabyDisposedAtGold;
     // gold case (host)
@@ -617,7 +619,12 @@ public sealed partial class RealPlayProbe
             {
                 bpAdOrbitalCountBefore = bpAdPlayer.orbitals == null ? -1 : bpAdPlayer.orbitals.Count;
                 try { bpAdPassiveBefore = bpAdPlayer.HasPassiveItem(bpAdBabyItemId); } catch (Exception) { }
-                bpAdPlayerOrbitalBefore = BpAdFindBabyOrbital() != null;
+                // The authored prefab (not the not-yet-existing scene object) is the "before" witness:
+                // PlayerOrbitalItem.OrbitalPrefab must carry the PlayerOrbital component that BecomeEnemy later
+                // destroys through DecoupleBabyDragun (decompiled/PlayerOrbital.cs:180-194).
+                bpAdPlayerOrbitalBefore = bpAdBabyItem.OrbitalPrefab != null
+                    && bpAdBabyItem.OrbitalPrefab.GetComponent<PlayerOrbital>() != null;
+                bpAdBabyPrefabFollower = bpAdBabyItem.OrbitalFollowerPrefab != null;
                 try
                 {
                     bpAdPlayer.AcquirePassiveItemPrefabDirectly(bpAdBabyItem);
@@ -628,10 +635,15 @@ public sealed partial class RealPlayProbe
                     BpAdHarness("PlayerController.AcquirePassiveItemPrefabDirectly failed: " + error.GetType().Name);
                 }
                 yield return null;
-                bpAdBabyObject = BpAdFindBabyOrbital();
+                // The baby is a special follower-style orbital: it is not guaranteed to enter player.orbitals,
+                // so find the authored controller object the same way the native conversion does.
+                BabyDragunController acquiredBaby = UnityEngine.Object.FindObjectOfType<BabyDragunController>();
+                bpAdBabyObject = acquiredBaby == null ? null : acquiredBaby.gameObject;
+                bpAdBabyFound = acquiredBaby != null;
                 bpAdOrbitalCountAfterAcquire = bpAdPlayer.orbitals == null ? -1 : bpAdPlayer.orbitals.Count;
-                bpAdOrbitalComponentAfter = bpAdBabyObject != null
+                bpAdBabyHadOrbitalComponent = bpAdBabyObject != null
                     && bpAdBabyObject.GetComponent<PlayerOrbital>() != null;
+                bpAdOrbitalComponentAfter = bpAdBabyHadOrbitalComponent;
                 yield return BpAdWaitFor("baby-converted", delegate {
                     return bpAdNormalController != null && bpAdNormalController.HasConvertedBaby;
                 }, 20f);
@@ -653,8 +665,10 @@ public sealed partial class RealPlayProbe
                         && bpAdBabyController.Parent == bpAdNormalController;
                     bpAdBabyHeartBound = bpAdBabyController.ParentHeart != null;
                 }
-                bpAdOrbitalComponentAfter = bpAdBabyObject == null
-                    || bpAdBabyObject.GetComponent<PlayerOrbital>() == null;
+                // BecomeEnemy -> DecoupleBabyDragun destroys the PlayerOrbital component in place; the shared
+                // GameObject stays as the enemy. "after" therefore means "the component is gone".
+                bpAdOrbitalComponentAfter = bpAdBabyObject != null
+                    && bpAdBabyObject.GetComponent<PlayerOrbital>() == null;
             }
             yield return BpAdWaitFor("baby-settle", delegate { return BpAdCaseClock() >= 1f; }, 5f);
         }
@@ -772,6 +786,9 @@ public sealed partial class RealPlayProbe
                     yield return BpAdWaitFor("death-show", delegate {
                         return bpAdRoarDeathSeen && bpAdRigDeathSeen && bpAdHeadDeathSeen && bpAdDeathFadeMin <= 0.55f;
                     }, 45f);
+                    // DraGunKilled is set ~1.5 s after the white-out (after fade/BlockPitTiles/bones); wait for the
+                    // epilogue itself instead of a fixed 1 s settle, then read the flag before the bridge NRE path.
+                    yield return BpAdWaitFor("death-epilogue", delegate { return BpAdRoomKilledFlag(); }, 10f);
                     yield return BpAdWaitFor("death-settle", delegate { return BpAdCaseClock() >= 1f; }, 6f);
                 }
             }
@@ -1230,7 +1247,20 @@ public sealed partial class RealPlayProbe
         try
         {
             CameraController camera = GameManager.Instance == null ? null : GameManager.Instance.MainCameraController;
-            return camera != null && !camera.ManualControl && Math.Abs(camera.OverrideZoomScale - 1f) <= 0.05f;
+            // Native ConvertToGold leaves SetManualControl(true) behind; AdvancedDraGunDeathController only
+            // calls ModifyCamera(false), so the authored "camera handed back" evidence is zoom=1 + room lock off.
+            // ManualControl is recorded separately instead of being folded into the pass condition.
+            return camera != null && !camera.LockToRoom && Math.Abs(camera.OverrideZoomScale - 1f) <= 0.05f;
+        }
+        catch (Exception) { return false; }
+    }
+
+    private static bool BpAdCameraManualControl()
+    {
+        try
+        {
+            CameraController camera = GameManager.Instance == null ? null : GameManager.Instance.MainCameraController;
+            return camera != null && camera.ManualControl;
         }
         catch (Exception) { return false; }
     }
@@ -1377,7 +1407,10 @@ public sealed partial class RealPlayProbe
                 "convertedFrame", bpAdBabyConvertedFrame,
                 "orbitalCountBefore", bpAdOrbitalCountBefore, "orbitalCountAfterAcquire", bpAdOrbitalCountAfterAcquire,
                 "orbitalCountAfter", bpAdOrbitalCountAfter,
-                "playerOrbitalBefore", bpAdPlayerOrbitalBefore, "playerOrbitalComponentAfter", bpAdOrbitalComponentAfter,
+                "orbitalPrefabIsPlayerOrbital", bpAdPlayerOrbitalBefore,
+                "babyHadOrbitalComponent", bpAdBabyHadOrbitalComponent,
+                "orbitalComponentAfter", bpAdOrbitalComponentAfter,
+                "babyFound", bpAdBabyFound, "orbitalFollowerPrefab", bpAdBabyPrefabFollower,
                 "passiveItemBefore", bpAdPassiveBefore, "passiveItemAfter", bpAdPassiveAfter,
                 "isEnemy", bpAdBabyController != null && bpAdBabyController.IsEnemy,
                 "bulletBankEnabled", bpAdBabyBulletBank, "behaviorEnabled", bpAdBabyBehavior,
@@ -1390,9 +1423,10 @@ public sealed partial class RealPlayProbe
             BpAdCheck("hostBaby", bpAdBabyConverted,
                 "the native DraGunController.Update converted the orbital (HasConvertedBaby, frame "
                 + bpAdBabyConvertedFrame + ")");
-            BpAdCheck("hostBaby", bpAdPlayerOrbitalBefore && bpAdOrbitalComponentAfter,
-                "the authored prefab was a PlayerOrbital before the conversion and lost that component after"
-                + " (before=" + bpAdPlayerOrbitalBefore + " after=" + bpAdOrbitalComponentAfter + ")");
+            BpAdCheck("hostBaby", bpAdPlayerOrbitalBefore && bpAdBabyHadOrbitalComponent && bpAdOrbitalComponentAfter,
+                "the authored prefab was a PlayerOrbital, the acquired baby had that component, and conversion"
+                + " removed it (prefab=" + bpAdPlayerOrbitalBefore + " had=" + bpAdBabyHadOrbitalComponent
+                + " after=" + bpAdOrbitalComponentAfter + ")");
             BpAdCheck("hostBaby", !bpAdPassiveAfter && bpAdOrbitalCountAfter >= 0,
                 "DecoupleBabyDragun removed the passive item and the orbital registration"
                 + " (passiveAfter=" + bpAdPassiveAfter + " orbitalsAfter=" + bpAdOrbitalCountAfter + ")");
@@ -1531,6 +1565,7 @@ public sealed partial class RealPlayProbe
                 "armExplodeFrames", bpAdArmExplodeSeen, "goldBodySprite", bpAdArmClips.Contains("gold_body_sprite"),
                 "fadeMin", bpAdDeathFadeMin, "cameraRestored", bpAdDeathCameraRestored,
                 "pitRestored", bpAdDeathPitRestored, "bonesVfxDelta", bpAdDeathBonesDelta,
+                "cameraManualControl", BpAdCameraManualControl(),
                 "draGunKilled", bpAdDraGunKilled, "bridgeExtended", bpAdBridgeExtended,
                 "inputOverrideClearedByDriver", bpAdInputOverrideLeft,
                 "preventPausingRestoredByDriver", bpAdPreventPausingLeft,
@@ -1678,6 +1713,12 @@ public sealed partial class RealPlayProbe
             BpAdUncovered(BpAdGapBaby,
                 "src/EtgMultiplayerMod.cs:2276-2281 keeps companions out of enemy replication and src has no"
                 + " BabyDragun reference; only src/EtgMultiplayerCompanions.cs:598-664 mirrors the orbital");
+            BpAdUncovered(BpAdGapOrbitalProxy,
+                "src/EtgMultiplayerCompanions.cs:1823 destroys every MonoBehaviour on the companion proxy,"
+                + " including PlayerOrbital; decompiled/PlayerOrbital.cs:327-335 dereferences m_owner in OnDestroy,"
+                + " but the proxy is built by Instantiate (src/EtgMultiplayerCompanions.cs:1795) without the native"
+                + " Initialize call (decompiled/PlayerOrbitalItem.cs:36-46), so m_owner is null: B throws"
+                + " NullReferenceException at PlayerOrbital.OnDestroy (B/player.log:1093-1096)");
             BpAdUncovered(BpAdBridgeBoundary,
                 "the fixture DraGunRoomPlaceable is a bare component with no MovingPlatform child"
                 + " (decompiled/DraGunRoomPlaceable.cs:95-101); the native death epilogue reaches"
@@ -1706,7 +1747,7 @@ public sealed partial class RealPlayProbe
             string status = bpAdHarnessFailed ? "FAIL_HARNESS"
                 : (passed && bpAdCaseOrder.Count > 0 ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "FAIL_NATIVE");
             Directory.CreateDirectory(Path.Combine(output, "receipts"));
-            for (int i = 0; i < bpAdCaseOrder.Count; i++) BpAdWriteReceipt(bpAdCaseOrder[i], status);
+            for (int i = 0; i < bpAdCaseOrder.Count; i++) BpAdWriteReceipt(bpAdCaseOrder[i]);
             BpAdWriteRows(role == "A" ? bpAdHostRows : bpAdClientRows,
                 role == "A" ? "advanced-dragun-host-frames.tsv" : "advanced-dragun-client-frames.tsv");
             Dictionary<string, object> evidence = ChancebulonObject(
@@ -1755,7 +1796,7 @@ public sealed partial class RealPlayProbe
         return name == "baby" ? BpAdBabyTestId : BpAdTestId;
     }
 
-    private void BpAdWriteReceipt(string name, string status)
+    private void BpAdWriteReceipt(string name)
     {
         try
         {
@@ -1763,14 +1804,20 @@ public sealed partial class RealPlayProbe
             string firstGroup = "hostBaby", secondGroup = "clientBaby";
             if (name == "gold") { firstGroup = "hostGold"; secondGroup = "clientGold"; }
             else if (name == "death") { firstGroup = "hostDeath"; secondGroup = "clientDeath"; }
+            bool casePassed = !bpAdHarnessFailed;
             foreach (Dictionary<string, object> check in bpAdChecks)
             {
                 string group = Convert.ToString(check["group"], CultureInfo.InvariantCulture);
                 if (group != firstGroup && group != secondGroup && group != "harness") continue;
                 checks.Add(check);
+                if (!Convert.ToBoolean(check["passed"], CultureInfo.InvariantCulture)) casePassed = false;
             }
             Dictionary<string, object> cells;
             bpAdCaseCells.TryGetValue(name, out cells);
+            // Per-case receipt status comes from this case's own checks (plus a harness failure), never from the
+            // run-wide status: a passing gold case must not inherit another case's FAIL_NATIVE.
+            string status = bpAdHarnessFailed ? "FAIL_HARNESS"
+                : (casePassed ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "FAIL_NATIVE");
             bool passed = status == "NATIVE_OBSERVED_REVIEW_REQUIRED";
             Dictionary<string, object> receipt = ChancebulonObject(
                 "schema", 1, "issue", BpAdIssue, "testId", BpAdCaseTestId(name),

@@ -36,7 +36,8 @@ FIXTURE_BOUNDARY = "UNCOVERED(fixture:dragun-room-placeables-absent)"
 BRIDGE_BOUNDARY = "UNCOVERED(fixture:dragun-death-bridge-not-simulated)"
 GAP_SWAP = "UNCOVERED(product-gap:advanced-dragun-swap-not-replicated)"
 GAP_BABY_PROXY = "UNCOVERED(product-gap:baby-dragun-orbital-not-replicated)"
-REQUIRED_GAPS = (GAP_BABY, GAP_CHILDREN, GAP_DEATH, GAP_INTRO)
+GAP_ORBITAL_PROXY = "UNCOVERED(product-gap:companion-orbital-proxy-ondestroy-nre)"
+REQUIRED_GAPS = (GAP_BABY, GAP_CHILDREN, GAP_DEATH, GAP_INTRO, GAP_ORBITAL_PROXY)
 EXPECTED_TEST_ID = "boss-presentation/advanced-dragun-gold"
 EXPECTED_BABY_TEST_ID = "boss-presentation/baby-dragun-associated"
 EXPECTED_INSTANCE = "boss-presentation-advanced-dragun"
@@ -269,6 +270,7 @@ def evaluate(evidence_a, evidence_b, cases, role_problems):
             cells = cells_of(evidence, case)
             if not cells:
                 problems.append("case %s has no %s cells" % (case, role))
+                failed = True
                 entry[role] = {"verdict": "INVALID", "rules": []}
                 continue
             rules = RULES[case](role, cells, evidence)
@@ -334,6 +336,26 @@ def analyze_launch(launch, cases):
             role_problems.append("measurements differ between peers: %s vs %s"
                                  % (evidence["A"].get("measurement"), evidence["B"].get("measurement")))
     status, cases_out, problems = evaluate(evidence.get("A"), evidence.get("B"), cases, role_problems)
+    # The aggregate status is decided by the failed count, not by receipt text: every FAIL_NATIVE verdict
+    # (or missing cells) is counted first, then INVALID evidence problems override it.
+    failed_count = 0
+    for case, entry in cases_out.items():
+        for role in ("A", "B"):
+            verdict = entry.get(role, {}).get("verdict")
+            if verdict in ("FAIL_NATIVE", "INVALID"):
+                failed_count += 1
+            receipt = (receipts.get(role) or {}).get(case)
+            if not isinstance(receipt, dict):
+                continue
+            actual = receipt.get("status")
+            if verdict == "PASS":
+                allowed = ("PASS",) if role == "A" else ("NATIVE_OBSERVED_REVIEW_REQUIRED", "PASS")
+            else:
+                allowed = ("FAIL_NATIVE", "FAIL_HARNESS")
+            if actual not in allowed:
+                problems.append("receipt %s/%s status %s contradicts verdict %s"
+                                % (role, case, actual, verdict))
+    status = ("INVALID" if problems else ("FAIL_NATIVE" if failed_count else "PASS"))
     return {
         "schema": 1,
         "issue": 93,
@@ -343,6 +365,7 @@ def analyze_launch(launch, cases):
         "launch": os.path.abspath(launch),
         "measurement": (evidence.get("A") or {}).get("measurement"),
         "status": status,
+        "failed": failed_count,
         "cases": cases_out,
         "problems": problems,
         "productAcceptance": False,

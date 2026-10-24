@@ -81,7 +81,8 @@
     "UNCOVERED(product-gap:advanced-dragun-children-not-mirrored)",
     "UNCOVERED(product-gap:advanced-dragun-death-show-not-replayed)",
     "UNCOVERED(product-gap:client-boss-intro-gull-only)",
-    "UNCOVERED(fixture:dragun-death-bridge-not-simulated)"
+    "UNCOVERED(fixture:dragun-death-bridge-not-simulated)",
+    "UNCOVERED(product-gap:companion-orbital-proxy-ondestroy-nre)"
   ],
   "health_policy": "#314 唯一口径：RequestFixtureHealth，上限 100、掉血不补；不写 SetHealthMaximum、不逐帧回满；死亡只经真实 HealthHaver.ApplyDamage。",
   "boundary": "两端本地；不构造 MovingPlatform 桥、不造幼龙替身、不改 src。夹具会补一个真实 DraGunRoomPlaceable 组件并 ConfigureOnPlacement(room)，仅用于喂饱原生 intro/death 协程的 [0] 索引；bridge 步骤声明为 UNCOVERED(fixture:dragun-death-bridge-not-simulated)。gold 触发由驱动直接调用公开 MaybeConvertToGold（濒死 Weak 触发点属 #92），receipt 记 goldTriggerSource=driver；产品缺口原样发布，productAcceptance=false/issueClosureEligible=false。",
