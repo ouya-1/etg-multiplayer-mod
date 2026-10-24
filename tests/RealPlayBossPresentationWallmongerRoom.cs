@@ -295,8 +295,10 @@ public sealed partial class RealPlayProbe
         int expected = floor - 1;
         if (string.IsNullOrEmpty(name))
         {
-            BossPresentationWallmongerRoomUncovered("UNOBSERVED(fixture:boss-select-not-ready)", "floor=" + floor);
-            bossPresentationWallmongerRoomProblem = "UNOBSERVED(fixture:boss-select-not-ready)";
+            // FIX11-4: the floor reported ready (counter + tileset + boss room placed) yet the name is
+            // unreadable -> that is a read-path defect, not "not ready".
+            BossPresentationWallmongerRoomUncovered("INVALID(fixture:boss-select-read-path)", "floor=" + floor);
+            bossPresentationWallmongerRoomProblem = "INVALID(fixture:boss-select-read-path)";
             BossPresentationWallmongerRoomEvidence();
             bossPresentationWallmongerRoomFinished = true;
             return;
