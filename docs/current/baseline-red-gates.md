@@ -22,6 +22,9 @@
 | `tests/test_boss_death_diagnostics.ps1` | PASS | 9 | `e999d69; main` | — | — | — | 绿，扫描时刻 2026-10-25T05:24+08:00 | 否（离线门） | green |
 | `tests/fixtures/boss-presentation-gull-room/static-gate.ps1` | FAIL → PASS | — | `6edfdf59; main` | `628f0520`（epoch44；#80 本轮引入） | `6edfdf59`（epoch45；#80 修复） | `STALE-GATE(static-gate@628f0520)` | fixed | 是（#80 真实路径 static-gate） | introduced-then-fixed |
 | `tests/check-launcher-binding.ps1` | PASS | 39 | `0a486bb; lane-local` | #320（preflight/argv 缺 `RoutePlan`；`go_precheck` 未在带 route 夹具真跑） | `0a486bb`（#320） | #320 自查；判据 `ARGV_FLAG_COUNT_8` + `ARGV_FLAGS_DECLARED_IN_PARAM` + `PREFLIGHT_HAS_ROUTE_PLAN` | lane-local fixed | 是（6 个 fixture compile-preflight；`launchRequested=false`） | gate-new |
+| `tests/check-fixture-conformance.ps1` | PASS | 45（9×5） | `300d080; lane-local` | #320（夹具形状/route/save 分散） | `300d080`（#320） | #320 九行表；判据 compile/precheck/launch/keyset/argv | lane-local fixed | 是（9 行全 PASS，compile-preflight；`launchRequested=false`） | gate-new |
+| `go_precheck`（带 route wrapper） | PASS | — | `epoch45+; main` | — | — | #320 起真跑 | green | 是（epoch 45+ 起） | green |
+| `Assert-ProbeLaunchMode`（三 true） | PASS | — | `epoch45+; main` | — | — | #320 起真跑 | green | 是（epoch 45+ 起） | green |
 
 
 **第 9 列口径**：`是` = 门在真实 wrapper/runner 入口实际执行过（compile-preflight 或 native launch）；`否` = 只做离线/静态检查。`go_precheck` 带 route 的夹具此前没有真跑，故本列把 static-gate 等标 `否`。
