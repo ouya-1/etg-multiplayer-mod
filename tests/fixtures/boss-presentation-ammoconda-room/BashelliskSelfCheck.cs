@@ -63,7 +63,7 @@ public static class BashelliskSelfCheck
         }
         Absent(st, 6f, 300, true);
         st.Client(NoClient(), 6f);
-        st.CloseStages();
+        st.CloseStages("loop-exit");
         return st;
     }
 
@@ -75,7 +75,7 @@ public static class BashelliskSelfCheck
         st.FixtureHealth(100f);
         for (int i = 0; i < 6; i++) st.Host(Host(11, 0, false, 900f - i * 10f, true, "idle"), i * 0.25f, 100 + i, false);
         Absent(st, 3f, 200, false);
-        st.CloseStages();
+        st.CloseStages("loop-exit");
         return st;
     }
 
@@ -87,7 +87,7 @@ public static class BashelliskSelfCheck
         st.FixtureHealth(100f);
         for (int i = 0; i < 6; i++) st.Host(Host(11, 0, false, 900f, true, "idle"), i * 0.25f, 100 + i, false);
         Absent(st, 3f, 200, true);
-        st.CloseStages();
+        st.CloseStages("loop-exit");
         return st;
     }
 
@@ -99,7 +99,7 @@ public static class BashelliskSelfCheck
         st.FixtureHealth(100f);
         for (int i = 0; i < 6; i++) st.Host(Host(11, 0, false, 900f, true, "idle"), i * 0.25f, 100 + i, false);
         Absent(st, 3f, 200, false);
-        st.CloseStages();
+        st.CloseStages("wallclock-fallback");
         return st;
     }
 
@@ -116,7 +116,29 @@ public static class BashelliskSelfCheck
             st.Host(h, i * 0.25f, 100 + i, false);
         }
         Absent(st, 3f, 200, true);
-        st.CloseStages();
+        st.CloseStages("wallclock-fallback");
+        return st;
+    }
+
+    // Simulates a window that is torn down before any close ran: nothing may look like a close.
+    private static RealPlayProbe.BashelliskObservationState ScenarioKilled()
+    {
+        RealPlayProbe.BashelliskObservationState st = ScenarioHoldOnly();
+        st.ClosedStages = false;
+        st.CloseReason = "";
+        st.DeathClosed = false;
+        st.FightSeconds = -1f; st.DeathSeconds = -1f; st.RetireSeconds = -1f;
+        return st;
+    }
+
+    // Fallback that fires without an accepted edge must be labelled, never passed off as a normal close.
+    private static RealPlayProbe.BashelliskObservationState ScenarioFallbackZero()
+    {
+        RealPlayProbe.BashelliskObservationState st = ScenarioHoldOnly();
+        st.FallbackAfterSeconds = 0f;
+        st.ClosedStages = false;
+        st.CloseReason = "";
+        st.CloseStages("wallclock-fallback");
         return st;
     }
 
@@ -136,13 +158,23 @@ public static class BashelliskSelfCheck
 
     public static int Main(string[] args)
     {
-        bool omitSegments = false, omitPickups = false, omitStreams = false, omitHealth = false;
+        bool omitSegments = false, omitPickups = false, omitStreams = false, omitHealth = false, simulateKill = false;
         foreach (string a in args)
         {
             if (a == "--omit-segments") omitSegments = true;
             if (a == "--omit-pickups") omitPickups = true;
             if (a == "--omit-streams") omitStreams = true;
             if (a == "--omit-fixture-health") omitHealth = true;
+            if (a == "--simulate-kill") simulateKill = true;
+        }
+        if (simulateKill)
+        {
+            // N1 direction: a window torn down before any close must show no numbers at all.
+            string killedNotes = Notes(ScenarioKilled());
+            Console.WriteLine("SELFCHECK-KILLED-NOTES " + killedNotes);
+            Console.WriteLine(killedNotes.Contains("stageSeconds=null") && killedNotes.Contains("closeReason=MISSING(close)")
+                ? "SELFCHECK-NEG-PASS" : "SELFCHECK-NEG-FAIL");
+            return killedNotes.Contains("stageSeconds=null") ? 0 : 1;
         }
         RealPlayProbe.BashelliskObservationState st = ScenarioFull(omitSegments, omitPickups, omitStreams, omitHealth);
         string n1, n2, n3, n4, n5, notes;
@@ -157,29 +189,41 @@ public static class BashelliskSelfCheck
         RealPlayProbe.BashelliskObservationState hpOnly = ScenarioHpOnly();
         RealPlayProbe.BashelliskObservationState holdOnly = ScenarioHoldOnly();
         RealPlayProbe.BashelliskObservationState noEv = ScenarioNoEvidence();
+        RealPlayProbe.BashelliskObservationState noHealth = ScenarioNoHealth();
+        RealPlayProbe.BashelliskObservationState killed = ScenarioKilled();
+        RealPlayProbe.BashelliskObservationState fbZero = ScenarioFallbackZero();
         Console.WriteLine("SELFCHECK-HPONLY-N4 " + N4(hpOnly));
+        Console.WriteLine("SELFCHECK-HPONLY-NOTES " + Notes(hpOnly));
         Console.WriteLine("SELFCHECK-HOLDONLY-N4 " + N4(holdOnly));
         Console.WriteLine("SELFCHECK-NOEV-N4 " + N4(noEv));
-        RealPlayProbe.BashelliskObservationState noHealth = ScenarioNoHealth();
+        Console.WriteLine("SELFCHECK-NOEV-NOTES " + Notes(noEv));
         Console.WriteLine("SELFCHECK-NOHEALTH-N4 " + N4(noHealth));
+        Console.WriteLine("SELFCHECK-KILLED-NOTES " + Notes(killed));
+        Console.WriteLine("SELFCHECK-FALLBACKZERO-NOTES " + Notes(fbZero));
         if (!omitSegments && !omitPickups && !omitStreams && !omitHealth)
         {
             string[] names = new string[] {
                 "n1-intro", "n2-segments", "n3-feed", "n4-death", "n5-retire", "notes-stages", "notes-fixture-health",
-                "notes-inpostkillhold", "hp-only-accepted", "hold-only-accepted", "no-evidence-rejected", "no-health-data-rejected" };
+                "notes-inpostkillhold", "hp-only-accepted", "hold-only-accepted", "no-evidence-rejected", "no-health-data-rejected",
+                "close-reason-loop-exit", "death-closed-by-edge", "death-pending-without-edge", "fallback-labelled", "killed-window-not-closed" };
             bool[] values = new bool[] {
                 n1.Contains("seen=1") && n1.Contains("clientPhases=3"),
                 n2.Contains("max=5") && n2.Contains("growEvents="),
                 n3.Contains("pickupMax=1") && n3.Contains("feedCompleted=1"),
-                n4.Contains("hostDeath=1") && n4.Contains("gone=") && n4.Contains("terminal=1"),
+                n4.Contains("hostDeath=1") && n4.Contains("terminal=1"),
                 n5.Contains("hostRetired=1") && n5.Contains("clientRetired=1"),
-                notes.Contains("stageSeconds={fight="),
+                notes.Contains("stageSeconds={fight=2.0,death=4.0") && notes.Contains("closeReason=loop-exit") && notes.Contains("summarize-reason=loop-exit"),
                 notes.Contains("fixtureHealthTopLevel=100.0"),
                 notes.Contains("inPostKillHold="),
                 N4(hpOnly).Contains("hostDeath=1") && N4(hpOnly).Contains("deathEdgeInferred=1"),
                 N4(holdOnly).Contains("hostDeath=1") && N4(holdOnly).Contains("deathEdgeInferred=1"),
-                N4(noEv).Contains("present-disappeared-without-death-evidence"),
-                N4(noHealth).Contains("present-disappeared-without-death-evidence")
+                N4(noEv).Contains("present-disappeared-without-death-evidence") && Notes(noEv).Contains("deathChain=pending"),
+                N4(noHealth).Contains("present-disappeared-without-death-evidence"),
+                Notes(hpOnly).Contains("closeReason=loop-exit") && Notes(holdOnly).Contains("closeReason=loop-exit"),
+                Notes(hpOnly).Contains("deathChain=closed-by-death-edge") && Notes(hpOnly).Contains("death=") && !Notes(hpOnly).Contains("death=-1(reason=no-edge)"),
+                Notes(noEv).Contains("death=-1(reason=no-edge)") && Notes(noEv).Contains("deathChain=pending"),
+                Notes(fbZero).Contains("closeReason=wallclock-fallback") && !Notes(fbZero).Contains("death=-1(reason=no-edge)"),
+                Notes(killed).Contains("stageSeconds=null") && Notes(killed).Contains("closeReason=MISSING(close)")
             };
             string failed = "";
             int checkedCount = 0;

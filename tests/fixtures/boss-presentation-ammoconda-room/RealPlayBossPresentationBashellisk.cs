@@ -232,11 +232,37 @@ public sealed partial class RealPlayProbe
         public int IntroStartFrame = -1, IntroEndFrame = -1, ClientIntroPhases, ClientIntroSprites;
 
         // fight -> death -> retire stage timing (bounded); -1 means the stage never happened.
+        // CloseStages is idempotent: the loop exit, the wall-clock fallback and the teardown path all
+        // call it, but only the first call is allowed to produce numbers (otherwise two closes would
+        // double-count and the receipt could not tell a fallback from a normal close).
+        public bool ClosedStages;
+        public string CloseReason = "";
+        public bool DeathClosed;
+        public float FallbackAfterSeconds = -1f;
+
+        public void CloseStages(string reason)
+        {
+            if (ClosedStages) return;
+            ClosedStages = true;
+            CloseReason = reason;
+            ComputeStages();
+        }
+
         public void CloseStages()
         {
-            if (DeathEdgeAt >= 0f && HostFirstAt >= 0f) FightSeconds = DeathEdgeAt - HostFirstAt;
-            if (DeathEdgeAt >= 0f) DeathSeconds = (RetireAt >= 0f ? RetireAt : Now) - DeathEdgeAt;
-            if (RetireAt >= 0f) RetireSeconds = Now >= RetireAt ? Now - RetireAt : 0f;
+            CloseStages("loop-exit");
+        }
+
+        // The death stage closes on the ACCEPTED death edge, never on the presence of post-death
+        // segment readings: the live boss is destroyed in the same frame its health hits zero, so
+        // requiring readings kept the stage open forever. The readings stay honest: when the actor is
+        // removed the segment fields keep unobserved(phase-absent:post-death-actor-removed).
+        private void ComputeStages()
+        {
+            DeathClosed = HostDeath;
+            if (DeathClosed && HostFirstAt >= 0f) FightSeconds = DeathEdgeAt - HostFirstAt;
+            if (DeathClosed) DeathSeconds = ((HostRetired && RetireAt >= 0f) ? RetireAt : Now) - DeathEdgeAt;
+            if (HostRetired && RetireAt >= 0f) RetireSeconds = Now >= RetireAt ? Now - RetireAt : 0f;
         }
 
         public bool RetireComplete { get { return HostRetired && ClientRetired; } }
@@ -289,7 +315,15 @@ public sealed partial class RealPlayProbe
                 + " headController=" + (HeadControllerSeen ? 1 : 0) + " samples=" + Samples;
             notes = "product=" + Product + " role=" + Role + " room=" + Room + " samples=" + Samples
                 + " hpFirst=" + Fmt(HpFirst) + " hpLast=" + Fmt(HpLast) + " hpMax=" + Fmt(HpMax)
-                + " stageSeconds={fight=" + Fmt(FightSeconds) + ",death=" + Fmt(DeathSeconds) + ",retire=" + Fmt(RetireSeconds) + "}"
+                + " stageSeconds=" + (ClosedStages
+                    ? "{fight=" + (DeathClosed ? Fmt(FightSeconds) : "-1(reason=no-edge)")
+                      + ",death=" + (DeathClosed ? Fmt(DeathSeconds) : "-1(reason=no-edge)")
+                      + ",retire=" + (HostRetired ? Fmt(RetireSeconds) : "-1(reason=no-retire)") + "}"
+                    : "null")
+                + " closeReason=" + (ClosedStages ? CloseReason : "MISSING(close)")
+                + " summarize-reason=" + (ClosedStages ? CloseReason : "pending")
+                + " fallbackAfterSeconds=" + (ClosedStages && CloseReason == "wallclock-fallback" ? Fmt(FallbackAfterSeconds) : "-1")
+                + " deathChain=" + (DeathClosed ? "closed-by-death-edge" : "pending")
                 + " fixtureHealthTopLevel=" + (FixtureHealthRead ? FixtureHealthMax.ToString("0.0", CultureInfo.InvariantCulture) : "MISSING(fixture-health)") + "/0.0/true"
                 + " hpAtLastSample=" + (HpAtLastSample >= 0f ? HpAtLastSample.ToString("0.0", CultureInfo.InvariantCulture) : "MISSING(hp-at-last-sample)")
                 + " hpStart=" + (HpStart >= 0f ? HpStart.ToString("0.0", CultureInfo.InvariantCulture) : "MISSING(hp-start)")
@@ -297,7 +331,6 @@ public sealed partial class RealPlayProbe
                 + " roomClearedAtDisappear=" + (RoomClearedAtDisappear ? "true" : "false")
                 + " inPostKillHold=" + (InPostKillHold ? "true" : "false")
                 + " deathEdgeInferred=" + (DeathEdgeInferred ? "1" : "0") + " deathEvidence=" + (HostDeath ? "accepted" : (DisappearNoEvidence ? "rejected" : "absent"))
-                + " deathChain=" + (DeathChainComplete ? "complete" : "pending")
                 + " retire=" + (RetireComplete ? "complete" : "pending");
         }
 
@@ -349,6 +382,10 @@ public sealed partial class RealPlayProbe
         float next = 0f;
         float deathEdgeAt = -1f;
         float deathCapUntil = float.MaxValue;
+        bool deathLogged = false;
+        // Wall-clock fallback: the close timer starts only AFTER an accepted death edge (never at
+        // coroutine start), so a slow fight cannot be truncated. 55 s stays inside the 60 s death cap.
+        BashelliskState.FallbackAfterSeconds = 55f;
         BossFixtureLogBoth("BASHELLISK-BEGIN role=" + role + " product=" + BashelliskState.Product + " room=" + BashelliskState.Room
             + " bossGuid=" + BossFixtureRegistrationIdentity.bossGuid + " targetFloor=" + BossFixtureRegistrationIdentity.targetFloor
             + " observationSeconds=" + BossFixtureRegistrationIdentity.observationSeconds.ToString("0", CultureInfo.InvariantCulture));
@@ -363,6 +400,12 @@ public sealed partial class RealPlayProbe
                 SampleBashellisk(room, now);
                 PublishBashelliskObserved();
             }
+            if (BashelliskState.DeathClosed && !deathLogged)
+            {
+                deathLogged = true;
+                BossFixtureLogBoth("BASHELLISK-RESULT phase=host deathChain=" + (BashelliskState.DeathClosed ? "closed-by-death-edge" : "pending")
+                    + " summarize-reason=" + BashelliskState.CloseReason + " stageSeconds=" + DescribeStages());
+            }
             if (BashelliskState.HostDeath && deathEdgeAt < 0f)
             {
                 deathEdgeAt = now;
@@ -373,12 +416,31 @@ public sealed partial class RealPlayProbe
                     + " hpLast=" + BashelliskState.HpLast.ToString("0.0", CultureInfo.InvariantCulture)
                     + " seconds=" + now.ToString("0.0", CultureInfo.InvariantCulture));
             }
-            bool complete = BashelliskState.DeathChainComplete && BashelliskState.RetireComplete && BashelliskState.ClientDeath;
-            if (complete) break;
+            if (!BashelliskState.ClosedStages && BashelliskState.HostDeath
+                && now - BashelliskState.DeathEdgeAt >= BashelliskState.FallbackAfterSeconds)
+            {
+                BashelliskState.CloseStages("wallclock-fallback");
+                BossFixtureLogBoth("BASHELLISK-RESULT phase=host deathChain=" + (BashelliskState.DeathClosed ? "closed-by-death-edge" : "pending")
+                    + " summarize-reason=wallclock-fallback stageSeconds=" + DescribeStages() + " edgeAt=" + BashelliskState.DeathEdgeAt.ToString("0.0", CultureInfo.InvariantCulture)
+                    + " fallbackAfterSeconds=" + BashelliskState.FallbackAfterSeconds.ToString("0.0", CultureInfo.InvariantCulture));
+                SummarizeBashelliskObservation();
+                break;
+            }
+            bool complete = BashelliskState.DeathClosed && BashelliskState.RetireComplete && BashelliskState.ClientDeath;
+            if (complete)
+            {
+                BashelliskState.CloseStages("loop-exit");
+                BossFixtureLogBoth("BASHELLISK-RESULT phase=host deathChain=closed-by-death-edge summarize-reason=loop-exit stageSeconds=" + DescribeStages());
+                SummarizeBashelliskObservation();
+                break;
+            }
             if (deathEdgeAt >= 0f && Time.realtimeSinceStartup > deathCapUntil)
             {
+                BashelliskState.CloseStages("wallclock-fallback");
                 BashelliskState.PushStatus("INCOMPLETE(death-chain-timeout)");
-                BossFixtureLogBoth("BASHELLISK-TIMEOUT death-chain seconds=" + now.ToString("0.0", CultureInfo.InvariantCulture));
+                BossFixtureLogBoth("BASHELLISK-TIMEOUT death-chain seconds=" + now.ToString("0.0", CultureInfo.InvariantCulture)
+                    + " summarize-reason=wallclock-fallback stageSeconds=" + DescribeStages());
+                SummarizeBashelliskObservation();
                 break;
             }
             yield return null;
@@ -390,7 +452,7 @@ public sealed partial class RealPlayProbe
             // previously an unresolved loop skipped CloseStages/Summarize entirely and the receipt
             // carried stageSeconds=-1 with no DEATH-HOST/RESULT lines.
             SampleBashellisk(room, Time.realtimeSinceStartup - started);
-            BashelliskState.CloseStages();
+            BashelliskState.CloseStages("teardown");
             SummarizeBashelliskObservation();
         }
     }
@@ -583,6 +645,14 @@ public sealed partial class RealPlayProbe
         BashelliskObservation.N5 = n5;
         BashelliskObservation.notes = notes;
         BashelliskObservation.status = BashelliskState.PendingStatus;
+    }
+
+    private string DescribeStages()
+    {
+        if (!BashelliskState.ClosedStages) return "null";
+        return "{fight=" + (BashelliskState.DeathClosed ? BashelliskState.FightSeconds.ToString("0.0", CultureInfo.InvariantCulture) : "-1(reason=no-edge)")
+            + ",death=" + (BashelliskState.DeathClosed ? BashelliskState.DeathSeconds.ToString("0.0", CultureInfo.InvariantCulture) : "-1(reason=no-edge)")
+            + ",retire=" + (BashelliskState.HostRetired ? BashelliskState.RetireSeconds.ToString("0.0", CultureInfo.InvariantCulture) : "-1(reason=no-retire)") + "}";
     }
 
     private void SummarizeBashelliskObservation()
