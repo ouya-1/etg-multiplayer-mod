@@ -1117,8 +1117,7 @@ try {
                 '-etgm-boss-room-entry-boss-hint',$BossRoomBossHint,
                 '-etgm-boss-room-entry-budget',$BossRoomBudget.ToString(),
                 '-etgm-boss-room-entry-mode',$BossRoomMode,
-                '-etgm-floor-progression','true','-etgm-progression-floors',$BossRoomTargetFloor.ToString(),
-                '-etgm-progression-seconds','120','-etgm-godmode','false')
+                '-etgm-godmode','false')
         }
         if ($BossRushSkipPayment) { $argsList += @('-etgm-bossrush-skip-payment','true') }
         if ($PickupHotfix) { $argsList += @('-etgm-pickup-hotfix','true') }

@@ -153,7 +153,53 @@ public sealed partial class RealPlayProbe
         return !BossPresentationWallmongerRoomBaselineMode && bossPresentationWallmongerRoomPinned != null;
     }
 
-    private string bossPresentationWallmongerRoomTransport = "floor-progression";
+    private string bossPresentationWallmongerRoomTransport = "none";
+
+    // 1b: hold-floor equivalent (floor counter reached target AND the boss room is placed) with a
+    // bounded budget; never a fixed sleep.
+    private IEnumerator BossPresentationWallmongerRoomHoldFloor()
+    {
+        int target = BossPresentationWallmongerRoomTargetFloor;
+        float until = Time.realtimeSinceStartup + BossPresentationWallmongerRoomGatherBudget;
+        bool ready = false;
+        while (!ready && Time.realtimeSinceStartup < until)
+        {
+            if (BossPresentationWallmongerRoomArmWanted())
+                RealPlayBossRoomEntry.Arm(bossPresentationWallmongerRoomPinned, ref bossPresentationWallmongerRoomArmWrites);
+            ready = BossPresentationWallmongerRoomFloorCounter() >= target
+                && BossPresentationWallmongerRoomCurrentFloor() == target
+                && BossPresentationWallmongerRoomBossRoomPlaced();
+            if (!ready) yield return null;
+        }
+        BossPresentationWallmongerRoomLogBoth("hold-floor floor=" + BossPresentationWallmongerRoomFloorCounter()
+            + " current=" + BossPresentationWallmongerRoomCurrentFloor() + " ready=" + (ready ? 1 : 0)
+            + " armedFrames=" + bossPresentationWallmongerRoomArmWrites);
+        if (!ready)
+        {
+            BossPresentationWallmongerRoomUncovered("UNOBSERVED(fixture:floor-not-ready)",
+                "target=" + target + " counter=" + BossPresentationWallmongerRoomFloorCounter());
+            BossPresentationWallmongerRoomFail("INVALID(fixture:floor-not-ready)");
+            bossPresentationWallmongerRoomFinished = true;
+            BossPresentationWallmongerRoomEvidence();
+        }
+    }
+
+    private bool BossPresentationWallmongerRoomBossRoomPlaced()
+    {
+        try
+        {
+            Dungeon dungeon = GameManager.Instance == null ? null : GameManager.Instance.Dungeon;
+            if (dungeon == null || dungeon.data == null) return false;
+            for (int i = 0; i < dungeon.data.rooms.Count; i++)
+            {
+                RoomHandler room = dungeon.data.rooms[i];
+                if (room == null || room.area == null) continue;
+                if (room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS) return true;
+            }
+        }
+        catch (Exception) { }
+        return false;
+    }
 
     private static string ResolveBasisOf(string resolveHow)
     {
@@ -360,7 +406,15 @@ public sealed partial class RealPlayProbe
             bossPresentationWallmongerRoomFinished = true;
             yield break;
         }
-        // ① 钉房：只在 HOLLOW 的生成窗口里每帧重写（Dungeonator/Dungeon.cs:499 与 ClearPerLevelData 会清）。
+        if (!BossPresentationWallmongerRoomBaselineMode)
+        {
+            // 1b: native descend first, then hold until the target floor's boss room is placed.
+            yield return BossPresentationWallmongerRoomDescend();
+            if (bossPresentationWallmongerRoomProblem != null) yield break;
+            yield return BossPresentationWallmongerRoomHoldFloor();
+            if (bossPresentationWallmongerRoomProblem != null) yield break;
+        }
+        // ① 钉房：只在目标层的生成窗口里每帧重写（Dungeonator/Dungeon.cs:499 与 ClearPerLevelData 会清）。
         while (true)
         {
             if (bossPresentationWallmongerRoomPinned == null)

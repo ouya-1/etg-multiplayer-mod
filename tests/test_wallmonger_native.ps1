@@ -117,7 +117,7 @@ if ($ValidateOnly) {
             exists = 'run-proven'
         }
     }
-    $argvPreview = $(if ($BossRoomEntry) { @('-BossRoomEntry', $BossRoomEntry, '-CameraView', $CameraView, '-StartFloor', $StartFloor.ToString(), '-TargetFloor', $TargetFloor.ToString(), '-BossRoomHint', $BossRoomHint, '-Seconds', $Seconds.ToString(), '-Repeats', $Repeats.ToString(), '-Observation', $Observation, '-etgm-floor-progression', 'true', '-etgm-progression-floors', $TargetFloor.ToString(), '-etgm-progression-seconds', '120', 'dualMode=whitelisted(pilot)') } else { @('-ProjectileInstance', $instance, '-ProjectileInstanceArena', 'true', '-ProjectileSeconds', $Seconds.ToString(), '-CameraView', $CameraView, '-ProjectileObservation', $Observation) })
+    $argvPreview = $(if ($BossRoomEntry) { @('-BossRoomEntry', $BossRoomEntry, '-CameraView', $CameraView, '-StartFloor', $StartFloor.ToString(), '-TargetFloor', $TargetFloor.ToString(), '-BossRoomHint', $BossRoomHint, '-Seconds', $Seconds.ToString(), '-Repeats', $Repeats.ToString(), '-Observation', $Observation, 'transport=descend:warp-elevator') } else { @('-ProjectileInstance', $instance, '-ProjectileInstanceArena', 'true', '-ProjectileSeconds', $Seconds.ToString(), '-CameraView', $CameraView, '-ProjectileObservation', $Observation) })
     $driverText = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'RealPlayBossPresentationWallmongerRoom.cs') -Raw
     $helperText = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'RealPlayBossRoomEntry.cs') -Raw
     $result = [ordered]@{
