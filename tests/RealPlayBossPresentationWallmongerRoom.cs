@@ -184,7 +184,7 @@ public sealed partial class RealPlayProbe
         }
     }
 
-    private static string BossPresentationWallmongerRoomForbiddenTransport()
+    private string BossPresentationWallmongerRoomForbiddenTransport()
     {
         string progression = Arg("-etgm-floor-progression");
         string startFloor = Arg("-etgm-progression-start-floor");
