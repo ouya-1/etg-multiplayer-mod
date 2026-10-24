@@ -193,7 +193,8 @@ public sealed partial class RealPlayProbe
             BkReadings.throneFallSamples = BkThroneFallSamples;
             BkStep("throne_fall");
         }
-        int lights = BulletKingLightCount(out string triple);
+        string triple;
+        int lights = BulletKingLightCount(out triple);
         if (lights > 0)
         {
             BkReadings.lights = lights;
