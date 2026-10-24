@@ -55,6 +55,16 @@ public sealed partial class RealPlayProbe
     }
 
     private string bossPresentationWallmongerRoomLastSkippedFloor = "-";
+
+    private static string ResolveBasisOf(string resolveHow)
+    {
+        if (string.IsNullOrEmpty(resolveHow)) return "none";
+        int at = resolveHow.IndexOf("resolveBasis=", StringComparison.Ordinal);
+        if (at < 0) return "none";
+        string rest = resolveHow.Substring(at + "resolveBasis=".Length);
+        int space = rest.IndexOf(' ');
+        return space < 0 ? rest : rest.Substring(0, space);
+    }
     private int bossPresentationWallmongerRoomAuditedFloor = -1;
     private bool BossPresentationWallmongerRoomBaselineMode
     {
@@ -640,6 +650,7 @@ public sealed partial class RealPlayProbe
                 "cameraView", BossPresentationWallmongerRoomCameraView,
                 "cameraRows", bossPresentationWallmongerRoomCameraRows,
                 "roomPlanSource", bossPresentationWallmongerRoomPlanSource,
+                "resolveBasis", ResolveBasisOf(bossPresentationWallmongerRoomResolveHow),
                 "screenshots", "screenshots/<phase>.png (gather-done/intro-start/intro-end/combat/death)",
                 "targetFloor", BossPresentationWallmongerRoomTargetFloor,
                 // Whitelist trace (Lead FIX4): the FULLRUN egress precondition is bypassed only in pilot
@@ -648,7 +659,8 @@ public sealed partial class RealPlayProbe
                 "fullrunAssertBypassed", true,
                 "bypassedAssert", "fullrun-boss-exit-route",
                 "bypassReason", "FULLRUN boss exit starts physically inside the defeated boss room",
-                "skipped", "not-target-floor(floors<4: progression instance advances, pilot does not gather over them)",
+                "skipped", "not-target-floor(floors<" + BossPresentationWallmongerRoomTargetFloor
+                    + ": progression instance advances, pilot does not gather over them)",
                 "pinned", bossPresentationWallmongerRoomPinned != null,
                 "pinnedGuid", bossPresentationWallmongerRoomPinned == null ? "-" : bossPresentationWallmongerRoomPinned.GUID,
                 "pinnedName", bossPresentationWallmongerRoomPinned == null ? "-" : bossPresentationWallmongerRoomPinned.name,

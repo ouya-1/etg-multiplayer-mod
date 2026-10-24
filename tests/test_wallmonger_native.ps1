@@ -27,6 +27,8 @@ param(
     [ValidateRange(1,5)][int]$StartFloor = 1,
     [ValidateRange(1,5)][int]$TargetFloor = 2,
     [string]$BossRoomHint = 'Beholster',
+    [ValidateSet('pin','baseline')][string]$PilotMode = 'pin',
+    [switch]$NoArm,
     [switch]$LaunchGame,
     [switch]$CompileOnly,
     [switch]$ValidateOnly
@@ -123,7 +125,7 @@ if ($ValidateOnly) {
         fullrunAssertBypassed = [bool]($driverText.Contains('fullrunAssertBypassed'))
         targetFloor = $TargetFloor; targetFloorArg = [bool]($driverText.Contains('-etgm-boss-room-entry-target-floor'))
         skippedNotTargetFloor = [bool]($driverText.Contains('not-target-floor'))
-        cameraView = $CameraView; bossRoomHint = $BossRoomHint; roomPlanSourcePeer = [bool]($driverText.Contains('"peer"'));
+        cameraView = $CameraView; bossRoomHint = $BossRoomHint; pilotMode = $(if ($NoArm) { 'baseline' } else { $PilotMode }); passiveBaseline = [bool]$NoArm; pilotMode = $PilotMode; roomPlanSourcePeer = [bool]($driverText.Contains('"peer"'));
         bossRoomEntry = $BossRoomEntry; startFloor = $StartFloor; outCreated = 'no'; argvPreview = $argvPreview; pilotLayout = $pilotLayout; modeConflict = [bool]($argvPreview -contains '-etgm-floor-progression' -and -not $BossRoomEntry); dualModeAllowed = [bool]($BossRoomEntry -and ($argvPreview -contains '-etgm-floor-progression')); authorizationDelegated = $true
         authorizationFlags = [ordered]@{ LaunchGame = $true; UserAuthorizedLive = $true; SaveProtectionWaived = $true }
         registration = $registrationChecks; registrationFailed = @($registrationFailed)
@@ -183,7 +185,7 @@ try {
         ProductPath = [IO.Path]::GetFullPath($ProductPath)
         ProjectileInstance = $instance
         ProjectileInstanceArena = $true
-        ProjectileSeconds = $Seconds
+        ProjectileSeconds = $(if ($BossRoomEntry) { 60 } else { $Seconds })
         CameraView = $CameraView
         ProbeProfile = if ($Observation -eq 'Motion') { 'Motion' } else { 'Performance' }
         ProjectileObservation = $Observation
@@ -197,6 +199,7 @@ try {
         $runnerBase.BossRoomTargetFloor = $TargetFloor
         $runnerBase.BossRoomBossHint = $BossRoomHint
         $runnerBase.BossRoomBudget = $Seconds
+        $runnerBase.BossRoomMode = $(if ($NoArm) { 'baseline' } else { $PilotMode })
     }
     if ($CompileOnly) {
         $runnerArgs = $runnerBase.Clone()

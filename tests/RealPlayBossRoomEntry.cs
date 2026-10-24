@@ -119,8 +119,10 @@ public static class RealPlayBossRoomEntry
             return false;
         }
         StringBuilder scan = new StringBuilder();
+        StringBuilder diag = new StringBuilder();
         int rooms = 0;
         int hits = 0;
+        PrototypeDungeonRoom byPlaced = null, byName = null;
         if (entry.Bosses != null)
         {
             for (int b = 0; b < entry.Bosses.Count; b++)
@@ -142,22 +144,31 @@ public static class RealPlayBossRoomEntry
                         scan.Append("room=").Append(candidate.name).Append(" guid=").Append(candidate.GUID)
                             .Append(" placedHits=").Append(placedHits);
                     }
+                    if (diag.Length < 700)
+                    {
+                        if (diag.Length > 0) diag.Append(", ");
+                        diag.Append(candidate.name).Append(":hits=").Append(placedHits);
+                    }
+                    // Tier 1 (strict): a room whose placed list contains the target boss guid.
                     if (placedHits > hits && candidate.category == PrototypeDungeonRoom.RoomCategory.BOSS)
                     {
                         hits = placedHits;
-                        room = candidate;
+                        byPlaced = candidate;
                     }
-                    // FI-022: a name hit without a placed boss guid is not a pin candidate (gob3fd:
-                    // BeholsterRoom01 matched by name with bestPlacedHits=0 -> game fell back to Bashellisk).
-                    if (room == null && hintHit && placedHits > 0 && candidate.category == PrototypeDungeonRoom.RoomCategory.BOSS)
+                    // Tier 2 (fallback): name hint on a BOSS room. The name alone never proves the pin, so
+                    // the receipt records resolveBasis=name+subtype and the conclusion must say so.
+                    if (byName == null && hintHit && candidate.category == PrototypeDungeonRoom.RoomCategory.BOSS)
                     {
-                        room = candidate;
+                        byName = candidate;
                     }
                 }
             }
         }
-        how = "tileset=" + tileset + " rooms=" + rooms + " bestPlacedHits=" + hits
+        room = byPlaced != null ? byPlaced : byName;
+        string basis = byPlaced != null ? "placed-guid" : (byName != null ? "name+subtype" : "none");
+        how = "resolveBasis=" + basis + " tileset=" + tileset + " rooms=" + rooms + " bestPlacedHits=" + hits
             + (room == null ? " match=none" : " match=" + room.name + "/" + room.GUID)
+            + " resolve-candidates room=" + (diag.Length == 0 ? "<none>" : diag.ToString())
             + (scan.Length > 0 ? " scan:" + scan : " scan:(no room places the boss guid)");
         return room != null;
     }
