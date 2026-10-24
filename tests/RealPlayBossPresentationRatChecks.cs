@@ -280,14 +280,20 @@ public sealed partial class RealPlayProbe
             if (ratPlayer != null)
             {
                 ratClientTextboxPositiveControlArmed = true;
+                bool controlShown = false;
                 try
                 {
                     TextBoxManager.ShowTextBox(ratPlayer.transform.position + new Vector3(0f, 2f, 0f),
                         ratPlayer.transform, 1.5f, "ETGM-RAT-CLIENT-TEXTBOX-CONTROL", "", true);
+                    controlShown = true;
+                }
+                catch (Exception error) { Log("RAT client textbox positive control failed: " + error.Message); }
+                // A yield cannot live inside a try/catch (CS1626), so the wait stays outside the guard.
+                if (controlShown)
+                {
                     float controlUntil = Time.realtimeSinceStartup + 1f;
                     while (Time.realtimeSinceStartup < controlUntil) yield return null;
                 }
-                catch (Exception error) { Log("RAT client textbox positive control failed: " + error.Message); }
                 try { TextBoxManager.ClearTextBox(ratPlayer.transform); } catch (Exception) { }
                 ratClientTextboxPositiveControlArmed = false;
             }
