@@ -7,7 +7,8 @@ param(
     [ValidateSet('native','room')][string]$CameraView = 'room',
     [switch]$LaunchGame, [switch]$ObserveOnly,
     [ValidateRange(0,2147483647)][int]$Seed = 0,
-    [switch]$BossPresentationFixturePinBossRoom
+    [switch]$BossPresentationFixturePinBossRoom,
+    [string]$RoutePlan = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
@@ -44,6 +45,7 @@ $arguments = [ordered]@{
     BossPresentationFixtureRoomName = $config.expectedRoom.name
     BossPresentationFixtureObservationSeconds = [int]$config.observationSeconds
     BossPresentationFixturePinBossRoom = [bool]$config.pinBossRoom
+    RoutePlan = $(if ($RoutePlan) { [IO.Path]::GetFullPath($RoutePlan) } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'route.json') -PathType Leaf) { (Join-Path $PSScriptRoot 'route.json') } else { '' })
     CameraView = $CameraView
     RoleCount = 2
     FloorCount = [int]$config.targetFloor
@@ -78,7 +80,7 @@ try {
         $arguments.LaunchGame = $true
         $arguments.UserAuthorizedLive = $true
         $arguments.SaveProtectionWaived = $true
-        $precheckArgv = @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-LaunchGame','-ObserveOnly')
+        $precheckArgv = @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-LaunchGame','-ObserveOnly','-RoutePlan')
         if ([int]$config.seed -gt 0) { $precheckArgv += '-Seed' }
         if ([bool]$config.pinBossRoom) { $precheckArgv += '-BossPresentationFixturePinBossRoom' }
         $precheckText = (& (Join-Path $root 'tools/go_precheck.ps1') -Out $outFull -Candidate $arguments.ProductPath -Wrapper $PSCommandPath -FileSha $fileSha -Argv $precheckArgv -ArgvPreviewFile $previewFile -Json | Out-String)

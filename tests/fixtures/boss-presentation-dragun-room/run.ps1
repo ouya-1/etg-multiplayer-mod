@@ -5,7 +5,8 @@ param(
     [ValidateRange(30,1800)][int]$Seconds = 600,
     [ValidateRange(120,2400)][int]$TimeoutSeconds = 1200,
     [ValidateSet('native','room')][string]$CameraView = 'room',
-    [switch]$LaunchGame, [switch]$ObserveOnly
+    [switch]$LaunchGame, [switch]$ObserveOnly,
+    [string]$RoutePlan = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
@@ -34,7 +35,7 @@ $arguments = [ordered]@{
     BossPresentationFixtureRoomName = $config.expectedRoom.name
     BossPresentationFixtureObservationSeconds = [int]$config.observationSeconds
     BossPresentationFixturePinBossRoom = [bool]$config.pinBossRoom
-    RoutePlan = $(if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'route.json') -PathType Leaf) { (Join-Path $PSScriptRoot 'route.json') } else { '' })
+    RoutePlan = $(if ($RoutePlan) { [IO.Path]::GetFullPath($RoutePlan) } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'route.json') -PathType Leaf) { (Join-Path $PSScriptRoot 'route.json') } else { '' })
     CameraView = $CameraView
     RoleCount = 2
     # Contract: tests/run_real_play_probe.ps1:222 requires boss-room-entry FloorCount exactly 2.

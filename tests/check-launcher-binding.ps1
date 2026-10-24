@@ -1,0 +1,82 @@
+#Requires -Version 7.0
+param(
+    [string]$Root = (Join-Path $PSScriptRoot 'fixtures'),
+    [string[]]$Only = @()
+)
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
+
+$targets = @(
+    [pscustomobject]@{ name = 'template'; path = 'boss-presentation-template/run.ps1'; preflight = $true },
+    [pscustomobject]@{ name = 'beholster'; path = 'boss-presentation-beholster-room/run.ps1'; preflight = $true },
+    [pscustomobject]@{ name = 'bulletking'; path = 'boss-presentation-bulletking-room/run.ps1'; preflight = $true },
+    [pscustomobject]@{ name = 'dragun'; path = 'boss-presentation-dragun-room/run.ps1'; preflight = $true },
+    [pscustomobject]@{ name = 'gorgun'; path = 'boss-presentation-gorgun-room/run.ps1'; preflight = $true },
+    [pscustomobject]@{ name = 'ammoconda'; path = 'boss-presentation-ammoconda-room/run.ps1'; preflight = $false }
+)
+if ($Only.Count -gt 0) { $targets = @($targets | Where-Object { $Only -contains $_.name }) }
+if ($targets.Count -eq 0) { throw 'No wrappers selected' }
+
+function Get-Keys([string]$Body) {
+    $keys = [Collections.Generic.List[string]]::new()
+    foreach ($part in ($Body -split '[\r\n;]')) {
+        if ($part -match '([A-Za-z_][A-Za-z0-9_]*)\s*=') { $keys.Add($Matches[1]) }
+    }
+    return $keys
+}
+
+$assertions = [Collections.Generic.List[object]]::new()
+function Add-Assertion([string]$Token, [string]$Source, [bool]$Actual) {
+    $assertions.Add([ordered]@{ token = $Token; kind = 'boolean'; expect = $true; actual = $Actual; source = $Source })
+}
+
+foreach ($target in $targets) {
+    $path = Join-Path $Root $target.path
+    $source = $target.path
+    $upper = $target.name.ToUpperInvariant()
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        Add-Assertion ('WRAPPER_{0}_RUN_PS1_PRESENT' -f $upper) $source $false
+        continue
+    }
+    $text = Get-Content -LiteralPath $path -Raw
+    $paramMatch = [regex]::Match($text, '(?ms)^param\((?<body>.*?)^\)')
+    $argumentsMatch = [regex]::Match($text, '(?ms)^\$arguments\s*=\s*\[ordered\]@\{(?<body>.*?)^\}')
+    if (-not $paramMatch.Success -or -not $argumentsMatch.Success) {
+        Add-Assertion ('WRAPPER_{0}_PARAM_AND_ARGUMENTS_PRESENT' -f $upper) $source $false
+        continue
+    }
+    $paramNames = @([regex]::Matches($paramMatch.Groups['body'].Value, '\$([A-Za-z_][A-Za-z0-9_]*)') | ForEach-Object { $_.Groups[1].Value })
+    $argumentKeys = Get-Keys $argumentsMatch.Groups['body'].Value
+    Add-Assertion ('WRAPPER_{0}_PARAM_HAS_ROUTE_PLAN' -f $upper) $source ($paramNames -contains 'RoutePlan')
+    Add-Assertion ('WRAPPER_{0}_ARGUMENTS_HAS_ROUTE_PLAN' -f $upper) $source ($argumentKeys -contains 'RoutePlan')
+    $argvBodies = @([regex]::Matches($text, '(?m)-Argv\s+@\((?<body>[^\r\n]*)\)') | ForEach-Object { $_.Groups['body'].Value })
+    $argvLines = @(($text -split '\r?\n') | Where-Object { $_ -match '^\s*\$precheckArgv(\s*\+?=)' })
+    $flags = @([regex]::Matches(($argvBodies + $argvLines -join [Environment]::NewLine), "'(-[A-Za-z][A-Za-z0-9]*)'") | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+    Add-Assertion ('WRAPPER_{0}_ARGV_FLAG_COUNT_8' -f $upper) $source ($flags.Count -eq 8)
+    $missingFlags = @($flags | Where-Object { $paramNames -notcontains $_.TrimStart('-') } | Select-Object -Unique)
+    Add-Assertion ('WRAPPER_{0}_ARGV_FLAGS_DECLARED_IN_PARAM' -f $upper) $source ($missingFlags.Count -eq 0)
+    if ($target.preflight) {
+        $preflightMatch = [regex]::Match($text, '(?m)^\$preflightArgs\s*=\s*\[ordered\]@\{(?<body>[^\r\n]*)\}')
+        if (-not $preflightMatch.Success) {
+            Add-Assertion ('WRAPPER_{0}_PREFLIGHT_BLOCK_PRESENT' -f $upper) $source $false
+            continue
+        }
+        $preflightBody = $preflightMatch.Groups['body'].Value
+        $preflightKeys = Get-Keys $preflightBody
+        Add-Assertion ('WRAPPER_{0}_PREFLIGHT_HAS_ROUTE_PLAN' -f $upper) $source ($preflightKeys -contains 'RoutePlan')
+        Add-Assertion ('WRAPPER_{0}_ROUTE_PLAN_BINDS_ARGUMENTS' -f $upper) $source ($preflightBody -match 'RoutePlan\s*=\s*\$arguments\.RoutePlan')
+        $unbound = @($preflightKeys | Where-Object { $_ -ne 'CompileOnly' -and $argumentKeys -notcontains $_ })
+        Add-Assertion ('WRAPPER_{0}_PREFLIGHT_KEYS_BOUND_BY_ARGUMENTS' -f $upper) $source ($unbound.Count -eq 0)
+    }
+}
+
+$failures = @($assertions | Where-Object { $_.actual -ne $_.expect })
+$result = [ordered]@{
+    status = $(if ($failures.Count -eq 0) { 'PASS' } else { 'FAIL' })
+    checks = $assertions.Count
+    failures = @($failures | ForEach-Object { $_.token })
+    assertions = $assertions
+}
+$result | ConvertTo-Json -Depth 6
+if ($failures.Count -ne 0) { exit 1 }
+exit 0
