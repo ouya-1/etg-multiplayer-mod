@@ -160,6 +160,14 @@ sisyphus 细化范围（最高优先）：**客机侧同伴环绕体（`PlayerOr
 | ④ 独立死亡：客机得到死亡视图与子件镜像保留/退休 | BossChildren: `HasMirroredBossChildren`+`HasStreamedBossDeath` 扩高级体 | 客机 `deathViewSeen>=1`、`retirementSeen>=1`、`advancedChildrenParts>0`；宿主 `boss children death retained id=… replica=false advanced=1`；移除包 flags 含 `0x02`（`EtgMultiplayerWorld.cs:908`） |
 | 不得减少特效/不得隐藏效果 | 无（不改渲染、不隐藏、不减弹） | 客机子件镜像 `parts>0`、死亡视图/退休都真实发生；**不接受**"隐藏渲染器/主机空集/删特效"式通过；若某类效果无法进通道，只按 `UNCOVERED(...)` 诚实登记，不折叠成通过 |
 
+**客机入场回放入口自证（A/B 二选一 → 本条判 A：走通用路径，Gull-only）**
+
+- **结论**：本 Boss 的客机入场**依赖通用 Boss 入场回放路径**，而该路径当前只对 `GatlingGullIntroDoer` 成立（素材门与客机闸门都是 Gull 专属）⇒ **入场段不可判 PASS**；窗口判据里**强制**记 `UNCOVERED(product-gap:client-boss-intro-gull-only)`。
+- **grep 证据（不猜）**：① 素材门 `src/EtgMultiplayerBosses.cs:200` —— `frame.flags` 的 bit3（`8`）只在 `gull != null` 时置位；同文件 `:223-229` —— 只有 `gull.gullAnimator != null` 才填 `frame.introSprite/introPosition/introHeight`。② 客机闸门 `src/EtgMultiplayerBosses.cs:599` —— `if ((frame.flags & 9) != 9) { DestroyBossIntroActors(frame.id); return; }`，非 Gull 永远拿不到 `9`。③ 本 Boss **无专属**入场回放：`grep -rn "AdvancedDraGunIntro" src/` 只命中 `src/EtgMultiplayerBossChildren.cs:68-73`，那是把 `AdvancedDraGunIntroDoer` 加进 **0xAD 子精灵镜像白名单**（子部件镜像），**不是** Boss intro 回放；其余 0 命中。④ 专用 Dragun intro 通道只覆盖**普通**枪龙：`src/EtgMultiplayerDragunIntro{Capture,Transport,Wire,Visual,Sampler,Resources}.cs` ↔ 0xBB `MsgDragunIntro`（`src/EtgMultiplayerMod.cs:5485` / `:5973` / `:6209`；`src/EtgMultiplayerTransportPolicy.cs:336`），且 `grep -rn "advanced\|isAdvanced" src/EtgMultiplayerDragunIntro*.cs` = **0 命中**。
+- **判据影响**：gold 窗里任何「客机看到 intro 精灵/入场姿态」的判据一律降级为 `UNCOVERED`、不得判 PASS；主机侧 `AdvancedDraGunIntroDoer` 状态照常记录（`introRunningSeen` / `introCompleted` / `intro_baby` / `intro_vfx`），**只作主机侧证据**。
+- **夹具一致性**：`tests/fixtures/boss-presentation/advanced-dragun/cases.json` 的 `uncovered_required` 已列同一码（`:143` 亦写明 `introDummiesSeen==false (declared gap: client-boss-intro-gull-only)`）⇒ 本条不新增运行时码、不改夹具。
+- **复评触发**：Lead 已让 atlas 开「Gull-only 泛化」产品票；落地后本票按新能力复评，从 A 改判并按真实收据更新。
+
 ### ⑤ 原生免除与否及理由
 
 - **不申请原生免除**。本票必须在真机双端跑 GO-93-M（Motion）与 GO-93-P（Performance）两个窗口，理由：
@@ -343,6 +351,7 @@ EXIT=3
 | v5 | `de7898e` | **修 compile 门失败 CS0120**（见下）：`ResolveAdvancedDragunPrefab` 及其三个缓存字段改 `static`，新增静态日志桥；主线索引进 `c09abd9` 后主线上 `build_and_run.ps1 -BuildOnly` 报错、由 Gate G1 抓出 | 是（src） |
 | v6 | 本条 | 删掉 v1 顺手加过但全仓无引用的 `prefabIdentityRegistrations` / `prefabIdentityResolveMisses` 两个字段 —— 它们在 G1' 门里表现为 2 条新增 CS0169，删掉后告警数与 base 持平 | 是（src，仅清理） |
 | v7 | 本条（docs-only） | 新增 §10.5：真实准入要求（门 + 集结**硬性**、入口方式不放宽）、现状不合规（frozen arena / `engagementStagedByDriver` / `goldTriggerSource:driver` 一律不作原生证据）、`BLOCKED(entry-capability)`、route v2 四项缺口与 #86 能力依赖；产品代码不改 | 否 |
+| v8 | 本条（docs-only） | 按 Lead 裁定在 §2④ 判据表后新增「客机入场回放入口自证（判 **A**：走通用路径，Gull-only）」：强制记 `UNCOVERED(product-gap:client-boss-intro-gull-only)`；grep 证据（`src/EtgMultiplayerBosses.cs:200`/`:223-229`/`:599`、`src/EtgMultiplayerBossChildren.cs:68-73` 仅 0xAD 子精灵、0xBB 只覆盖普通枪龙）；客机入场判据一律降级，运行时码与夹具不改 | 否 |
 
 **goldens 修订的批准口径（以本节为准）**：sisyphus/Lead 批准，范围只有三件 ——
 ①删掉四条**已被产品代码闭合**的缺口声明（`baby-dragun-merge-not-wired` / `advanced-dragun-children-not-mirrored` /
