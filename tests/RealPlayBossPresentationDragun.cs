@@ -2078,7 +2078,7 @@ public static class DragunObservationSummary
         result.PhaseAbsent[4] = !retirePhase;
         const string PhaseAbsent = "unobserved(phase-absent)";
         result.N[0] = result.PhaseAbsent[0] ? PhaseAbsent
-            : "intro seen=1 startFrame=" + IntNum(inputs.IntroStart, "intro-start-frame")
+            : "introSeen=1 startFrame=" + IntNum(inputs.IntroStart, "intro-start-frame")
                 + " endFrame=" + IntNum(inputs.IntroEnd, "intro-end-frame")
                 + " hostIntroClip=" + Clip(host.IntroClip) + " hostIntroDummyId=" + IntNum(host.IntroDummyId, "intro-dummy-id")
                 + " hostBodyOffFrames=" + IntNum(host.BodyOff, "host-body-off-frames")
@@ -2136,6 +2136,105 @@ public static class DragunObservationSummary
             + " phases(intro/near-death/death/retire)=" + (result.PhaseAbsent[0] ? 0 : 1)
             + (result.PhaseAbsent[2] ? 0 : 1) + (result.PhaseAbsent[3] ? 0 : 1) + (result.PhaseAbsent[4] ? 0 : 1);
         return result;
+    }
+
+    // Closed field inventory for the window verdict: every emitted token must be listed here
+    // and every listed name must be emitted, so adding/removing a field trips the gate.
+    public static readonly string[] FieldNamesN1 = { "introSeen", "startFrame", "endFrame", "hostIntroClip",
+        "hostIntroDummyId", "hostBodyOffFrames", "clientPhases", "clientIntroSprites", "clientIntroFrames", "clientIntroDummyId" };
+    public static readonly string[] FieldNamesN2 = { "hostBodyClip", "hostBodyOnFrames", "crackMax", "charMax",
+        "clientBodyOnFrames", "clientCrackMax" };
+    public static readonly string[] FieldNamesN3 = { "nearDeathFrames", "transitionFrames", "transitionClip",
+        "transitionDummyId", "whiteFlashMin", "ambientFirst", "ambientMax", "clientTransitionFrames",
+        "clientTransitionDummyId", "clientWhiteFlashMin", "clientAmbientMin", "clientAmbientMax" };
+    public static readonly string[] FieldNamesN4 = { "hostDead", "deathClip", "deathDummyId", "crackMax",
+        "deathFadeMin", "deathView", "bridgeTerminal", "hpFirst", "hpLast", "clientRetired" };
+    public static readonly string[] FieldNamesN5 = { "hostRetired", "clientRetired", "ambientRestoredDelta",
+        "clientAmbientRestoredDelta", "samples" };
+    public const int FieldCount = 43;
+    // N1..N4 are the ticket's sell points (intro / normal / near-death / crack death).
+    // N5 (retire) is optional: the observation window may end before the boss is retired.
+    public static readonly int[] RequiredPhases = { 1, 2, 3, 4 };
+
+    private static string JoinValues(System.Collections.Generic.List<int> values)
+    {
+        if (values == null || values.Count == 0) return "";
+        string text = "";
+        for (int i = 0; i < values.Count; i++)
+        {
+            if (i > 0) text += (i == 1 ? "," : ",");
+            text += values[i].ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        return text;
+    }
+
+    private static string JoinValues(int[] values)
+    {
+        string text = "";
+        for (int i = 0; i < values.Length; i++)
+        {
+            if (i > 0) text += ",";
+            text += values[i].ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        return text;
+    }
+
+    private static int CountPhaseFields(string line, string[] names, ref int concrete, ref int inputMissing, ref bool mismatch)
+    {
+        int seen = 0;
+        for (int i = 0; i < names.Length; i++)
+        {
+            int at = line.IndexOf(names[i] + "=", System.StringComparison.Ordinal);
+            if (at < 0) { mismatch = true; continue; }
+            int valueStart = at + names[i].Length + 1;
+            int valueEnd = line.IndexOf(' ', valueStart);
+            string value = valueEnd < 0 ? line.Substring(valueStart) : line.Substring(valueStart, valueEnd - valueStart);
+            if (value.StartsWith("unobserved(input-missing:", System.StringComparison.Ordinal)) inputMissing++;
+            else concrete++;
+            seen++;
+        }
+        return seen;
+    }
+
+    // Window verdict: the missing-phase contract alone cannot tell "clean window" from
+    // "the phase never happened", so every window now prints one closed-set line with the
+    // required phases, the concrete/absent/missing counters and their denominator.
+    public static string WindowVerdict(Result result)
+    {
+        string[] lines = { result.N[0], result.N[1], result.N[2], result.N[3], result.N[4] };
+        string[][] names = { FieldNamesN1, FieldNamesN2, FieldNamesN3, FieldNamesN4, FieldNamesN5 };
+        int concrete = 0, phaseAbsent = 0, inputMissing = 0;
+        bool mismatch = false;
+        System.Collections.Generic.List<int> present = new System.Collections.Generic.List<int>();
+        System.Collections.Generic.List<int> missing = new System.Collections.Generic.List<int>();
+        for (int i = 0; i < 5; i++)
+        {
+            string line = lines[i] == null ? "" : lines[i];
+            if (line == "unobserved(phase-absent)")
+            {
+                phaseAbsent += names[i].Length;
+                continue;
+            }
+            present.Add(i + 1);
+            if (CountPhaseFields(line, names[i], ref concrete, ref inputMissing, ref mismatch) != names[i].Length)
+                mismatch = true;
+        }
+        for (int i = 0; i < RequiredPhases.Length; i++)
+            if (!present.Contains(RequiredPhases[i])) missing.Add(RequiredPhases[i]);
+        string verdict;
+        if (mismatch) verdict = "INCOMPLETE(field-set-mismatch)";
+        else if (missing.Count > 0) verdict = "INCOMPLETE(phase-absent:" + JoinValues(missing) + ")";
+        else if (inputMissing > 0) verdict = "INCOMPLETE(input-missing)";
+        else if (concrete + phaseAbsent + inputMissing != FieldCount) verdict = "INCOMPLETE(field-count)";
+        else verdict = "PASS";
+        return "required=" + JoinValues(RequiredPhases)
+            + " present=" + JoinValues(present)
+            + " missing=[" + JoinValues(missing) + "]"
+            + " verdict=" + verdict
+            + " fields=" + FieldCount
+            + " concrete=" + concrete
+            + " phaseAbsent=" + phaseAbsent
+            + " inputMissing=" + inputMissing;
     }
 }
 // <DRAGUN-SUMMARY-END>

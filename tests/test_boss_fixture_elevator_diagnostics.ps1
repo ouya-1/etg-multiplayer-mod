@@ -24,6 +24,27 @@ public static class ElevatorDiagHarness
     private static int checks;
     private static int failures;
     private static string firstFailure = "";
+    private static int triStateCases;
+    private static int negativeControls;
+    private const int ExpectedTriStateCases = 4;
+    private const int ExpectedNegativeControls = 5;
+    private static void TriState(bool ok, string label)
+    {
+        triStateCases++;
+        Check(ok, label);
+    }
+    private static void NegativeControl(bool ok, string label)
+    {
+        negativeControls++;
+        Check(ok, label);
+    }
+    private static bool NoSentinelLeak(string line)
+    {
+        if (line == null) return false;
+        if (line.IndexOf("=-1", StringComparison.Ordinal) >= 0) return false;
+        if (line.IndexOf("=NaN", StringComparison.Ordinal) >= 0) return false;
+        return true;
+    }
     private static void Check(bool ok, string label)
     {
         checks++;
@@ -51,23 +72,40 @@ public static class ElevatorDiagHarness
         BossFixtureElevatorDiagnostics.Sample noState = Ready();
         noState.ArrivedState = "";
         string missingState = BossFixtureElevatorDiagnostics.Describe(noState);
-        Check(missingState.IndexOf("arrived=unobserved(input-missing:m_isArrived)", StringComparison.Ordinal) >= 0, "D3 missing state explicit");
+        NegativeControl(missingState.IndexOf("arrived=unobserved(input-missing:m_isArrived)", StringComparison.Ordinal) >= 0, "D3 missing state explicit");
         Check(missingState.IndexOf("arrived=false", StringComparison.Ordinal) < 0, "D3 not silent false");
-        BossFixtureElevatorDiagnostics.Sample noClip = Ready();
-        noClip.Clip = "";
-        Check(BossFixtureElevatorDiagnostics.Describe(noClip).IndexOf("clip=unobserved(input-missing:clip)", StringComparison.Ordinal) >= 0, "D4 missing clip explicit");
+        BossFixtureElevatorDiagnostics.Sample unreadableClip = Ready();
+        unreadableClip.Clip = null;
+        string unreadableClipLine = BossFixtureElevatorDiagnostics.Describe(unreadableClip);
+        NegativeControl(unreadableClipLine.IndexOf("clip=unobserved(input-missing:clip)", StringComparison.Ordinal) >= 0, "D4a unreadable clip explicit");
+        TriState(unreadableClipLine.IndexOf("clip=none", StringComparison.Ordinal) < 0, "D4a not reported as none");
+        BossFixtureElevatorDiagnostics.Sample nullClip = Ready();
+        nullClip.Clip = "";
+        string nullClipLine = BossFixtureElevatorDiagnostics.Describe(nullClip);
+        TriState(nullClipLine.IndexOf("clip=none", StringComparison.Ordinal) >= 0, "D4b legal null reported as none");
+        TriState(nullClipLine.IndexOf("input-missing:clip", StringComparison.Ordinal) < 0, "D4b none is not input-missing");
+        TriState(ready.IndexOf("clip=intro", StringComparison.Ordinal) >= 0, "D4c named clip echoed");
         BossFixtureElevatorDiagnostics.Sample noHooks = Ready();
         noHooks.CompletedHooks = -1;
-        Check(BossFixtureElevatorDiagnostics.Describe(noHooks).IndexOf("completedHooks=unobserved(input-missing:completedHooks)", StringComparison.Ordinal) >= 0, "D5 missing hooks explicit");
+        NegativeControl(BossFixtureElevatorDiagnostics.Describe(noHooks).IndexOf("completedHooks=unobserved(input-missing:completedHooks)", StringComparison.Ordinal) >= 0, "D5 missing hooks explicit");
         BossFixtureElevatorDiagnostics.Sample noFloor = Ready();
         noFloor.FloorBefore = -1;
-        Check(BossFixtureElevatorDiagnostics.Describe(noFloor).IndexOf("floorBefore=unobserved(input-missing:floorBefore)", StringComparison.Ordinal) >= 0, "D6 missing floor explicit");
+        NegativeControl(BossFixtureElevatorDiagnostics.Describe(noFloor).IndexOf("floorBefore=unobserved(input-missing:floorBefore)", StringComparison.Ordinal) >= 0, "D6 missing floor explicit");
         BossFixtureElevatorDiagnostics.Sample noCounter = Ready();
         noCounter.Enqueued = -1;
         string missingCounter = BossFixtureElevatorDiagnostics.Describe(noCounter);
-        Check(missingCounter.IndexOf("enqueued=unobserved(input-missing:enqueued)", StringComparison.Ordinal) >= 0, "D7 missing counter explicit");
+        NegativeControl(missingCounter.IndexOf("enqueued=unobserved(input-missing:enqueued)", StringComparison.Ordinal) >= 0, "D7 missing counter explicit");
         Check(BossFixtureElevatorDiagnostics.AnyMissing(noCounter, missingCounter), "D8 AnyMissing true on missing");
         Check(!BossFixtureElevatorDiagnostics.AnyMissing(Ready(), ready), "D8 AnyMissing false on complete");
+        string[] receipt = { ready, complete, missingState, unreadableClipLine, nullClipLine, missingCounter };
+        int leaks = 0;
+        for (int i = 0; i < receipt.Length; i++) if (!NoSentinelLeak(receipt[i])) leaks++;
+        Check(leaks == 0, "D9 no sentinel leak");
+        Check(triStateCases == ExpectedTriStateCases, "D10 tri-state count");
+        Check(negativeControls == ExpectedNegativeControls, "D10 negative control count");
+        Console.WriteLine("ELEVATOR-DIAG-COUNTS triStateCases=" + triStateCases + "/" + ExpectedTriStateCases
+            + " negativeControls=" + negativeControls + "/" + ExpectedNegativeControls);
+        Console.WriteLine("ELEVATOR-DIAG-D4 " + nullClipLine);
         Console.WriteLine("ELEVATOR-DIAG finished checks=" + checks + " failures=" + failures
             + (failures == 0 ? " failed=[]" : " failed=[" + firstFailure + "...]"));
         Console.WriteLine("ELEVATOR-DIAG-D1 " + ready);
@@ -93,7 +131,15 @@ if (-not $m.Success) { throw "ELEVATOR-DIAG-NO-COUNTS" }
 $checked = [int]$m.Groups[1].Value
 $failed = [int]$m.Groups[2].Value
 if ($exit -ne 0 -or $failed -ne 0) { throw "ELEVATOR-DIAG-FAILED exit=$exit failed=$failed" }
-"ELEVATOR-DIAG-CHECKS checked=$checked failed=[] nativeUnityExecution=False"
+$countLine = @($runOutput | Where-Object { $_ -match "^ELEVATOR-DIAG-COUNTS" })
+if ($countLine.Count -ne 1) { throw "ELEVATOR-DIAG-NO-COUNTS" }
+$cm = [regex]::Match($countLine[0], "triStateCases=(\d+)/(\d+) negativeControls=(\d+)/(\d+)")
+if (-not $cm.Success) { throw "ELEVATOR-DIAG-COUNTS-UNPARSABLE" }
+$tri = $cm.Groups[1].Value + "/" + $cm.Groups[2].Value
+$neg = $cm.Groups[3].Value + "/" + $cm.Groups[4].Value
+if ($cm.Groups[1].Value -ne $cm.Groups[2].Value) { throw "ELEVATOR-DIAG-TRISTATE-DRIFT $tri" }
+if ($cm.Groups[3].Value -ne $cm.Groups[4].Value) { throw "ELEVATOR-DIAG-NEGATIVE-CONTROL-DRIFT $neg" }
+"ELEVATOR-DIAG-CHECKS checked=$checked triStateCases=$tri negativeControls=$neg failed=[] nativeUnityExecution=False"
 
 # Reflected-name existence: the diagnostics reads these members by string, so a product or
 # native rename must fail here instead of silently degrading every field to unobserved(...).

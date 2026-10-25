@@ -28,6 +28,21 @@ public static class DragunSummaryHarness
     private static int checks;
     private static int failures;
     private static string firstFailure = "";
+    private static int negativeControls;
+    private static int phaseAbsentCases;
+    // denominators are declared here so a shrinking suite cannot shrink its own evidence
+    private const int ExpectedNegativeControls = 4;
+    private const int ExpectedPhaseAbsentCases = 2;
+    private static void NegativeControl(bool ok, string label)
+    {
+        negativeControls++;
+        Check(ok, label);
+    }
+    private static void PhaseAbsentCase(bool ok, string label)
+    {
+        phaseAbsentCases++;
+        Check(ok, label);
+    }
     private static void Check(bool ok, string label)
     {
         checks++;
@@ -88,6 +103,13 @@ public static class DragunSummaryHarness
         }
         return true;
     }
+    private static bool NoSentinelLeak(string line)
+    {
+        if (line == null) return false;
+        if (line.IndexOf("=-1", StringComparison.Ordinal) >= 0) return false;
+        if (line.IndexOf("=NaN", StringComparison.Ordinal) >= 0) return false;
+        return true;
+    }
     private static void NoNotImplemented(string[] n, string label)
     {
         for (int i = 0; i < n.Length; i++)
@@ -102,7 +124,7 @@ public static class DragunSummaryHarness
         Check(Numeric(full.N), "S1 every n1..n5 numeric");
         Check(full.Status.IndexOf("INCOMPLETE(", StringComparison.Ordinal) == 0, "S1 status prefix");
         Check(full.Status.IndexOf("input-missing", StringComparison.Ordinal) < 0, "S1 status without input-missing");
-        Check(full.N[0].IndexOf("intro seen=1", StringComparison.Ordinal) >= 0, "S1 n1 intro seen");
+        Check(full.N[0].IndexOf("introSeen=1", StringComparison.Ordinal) >= 0, "S1 n1 intro seen");
         Check(full.N[1].IndexOf("crackMax=0.85", StringComparison.Ordinal) >= 0, "S1 n2 crack value");
         Check(full.N[2].IndexOf("whiteFlashMin=0.01", StringComparison.Ordinal) >= 0, "S1 n3 flash value");
         Check(full.N[3].IndexOf("deathView=1", StringComparison.Ordinal) >= 0, "S1 n4 death view");
@@ -123,8 +145,8 @@ public static class DragunSummaryHarness
         introInputs.ClientPhases = 1; introInputs.ClientIntroSprites = 2;
         DragunObservationSummary.Result intro = DragunObservationSummary.Build(introHost, introClient, introInputs);
         Check(!intro.PhaseAbsent[0], "S2 intro phase present");
-        Check(intro.N[0].IndexOf("intro seen=1", StringComparison.Ordinal) >= 0, "S2 n1 numeric");
-        Check(AllAbsent(intro.N, new int[] { 2, 3, 4 }), "S2 n3/n4/n5 phase-absent");
+        Check(intro.N[0].IndexOf("introSeen=1", StringComparison.Ordinal) >= 0, "S2 n1 numeric");
+        PhaseAbsentCase(AllAbsent(intro.N, new int[] { 2, 3, 4 }), "S2 n3/n4/n5 phase-absent");
         Check(intro.Status.IndexOf("input-missing", StringComparison.Ordinal) < 0, "S2 no input-missing for absent phases");
         NoNotImplemented(intro.N, "S2");
         // S3: near-death only -> n3 numeric, neighbours phase-absent.
@@ -141,22 +163,66 @@ public static class DragunSummaryHarness
         DragunObservationSummary.Result nd = DragunObservationSummary.Build(ndHost, ndClient, ndInputs);
         Check(nd.PhaseAbsent[2] == false, "S3 near-death phase present");
         Check(nd.N[2].IndexOf("whiteFlashMin=0.02", StringComparison.Ordinal) >= 0, "S3 n3 flash numeric");
-        Check(AllAbsent(nd.N, new int[] { 3, 4 }), "S3 n4/n5 phase-absent");
+        PhaseAbsentCase(AllAbsent(nd.N, new int[] { 3, 4 }), "S3 n4/n5 phase-absent");
         NoNotImplemented(nd.N, "S3");
         // S4: negative control - death phase present but the crack input is destroyed.
         DragunObservationSummary.Host broken = FullHost();
         broken.CrackMax = float.NaN;
         DragunObservationSummary.Result neg = DragunObservationSummary.Build(broken, FullClient(), FullInputs());
-        Check(neg.Status == "INCOMPLETE(input-missing)", "S4 status explicit input-missing");
-        Check(neg.N[1].IndexOf("unobserved(input-missing:crack)", StringComparison.Ordinal) >= 0, "S4 n2 flags crack");
-        Check(neg.N[3].IndexOf("unobserved(input-missing:crack)", StringComparison.Ordinal) >= 0, "S4 n4 flags crack");
-        Check(neg.N[3].IndexOf("crackMax=0", StringComparison.Ordinal) < 0, "S4 no silent zero");
+        NegativeControl(neg.Status == "INCOMPLETE(input-missing)", "S4 status explicit input-missing");
+        NegativeControl(neg.N[1].IndexOf("unobserved(input-missing:crack)", StringComparison.Ordinal) >= 0, "S4 n2 flags crack");
+        NegativeControl(neg.N[3].IndexOf("unobserved(input-missing:crack)", StringComparison.Ordinal) >= 0, "S4 n4 flags crack");
+        NegativeControl(neg.N[3].IndexOf("crackMax=0", StringComparison.Ordinal) < 0, "S4 no silent zero");
         NoNotImplemented(neg.N, "S4");
+        // S6: window verdict - closed-set line with required phases and a real denominator.
+        string fullVerdict = DragunObservationSummary.WindowVerdict(full);
+        Check(fullVerdict.IndexOf("verdict=PASS", StringComparison.Ordinal) >= 0, "S6 full verdict PASS");
+        Check(fullVerdict.IndexOf("required=1,2,3,4", StringComparison.Ordinal) >= 0, "S6 required phases echoed");
+        Check(fullVerdict.IndexOf("missing=[]", StringComparison.Ordinal) >= 0, "S6 no missing phase");
+        Check(fullVerdict.IndexOf("fields=" + DragunObservationSummary.FieldCount, StringComparison.Ordinal) >= 0, "S6 denominator echoed");
+        // intact N1..N4 but a concrete-phase input destroyed -> not a pass
+        string missingInputVerdict = DragunObservationSummary.WindowVerdict(neg);
+        Check(missingInputVerdict.IndexOf("verdict=INCOMPLETE(input-missing)", StringComparison.Ordinal) >= 0, "S6 missing input blocks pass");
+        // intro-only window: N3/N4 are required, so an absent phase must fail the verdict
+        string introVerdict = DragunObservationSummary.WindowVerdict(intro);
+        Check(introVerdict.IndexOf("verdict=INCOMPLETE(phase-absent:3,4)", StringComparison.Ordinal) >= 0, "S6 absent required phase blocks pass");
+        Check(introVerdict.IndexOf("missing=[3,4]", StringComparison.Ordinal) >= 0, "S6 missing list echoed");
+        // arithmetic: concrete + phaseAbsent + inputMissing == FieldCount, on all three verdicts
+        string[] verdicts = { fullVerdict, missingInputVerdict, introVerdict };
+        for (int v = 0; v < verdicts.Length; v++)
+        {
+            int c = 0, p2 = 0, m2 = 0;
+            string[] parts = verdicts[v].Split(' ');
+            for (int q = 0; q < parts.Length; q++)
+            {
+                if (parts[q].StartsWith("concrete=", StringComparison.Ordinal)) c = int.Parse(parts[q].Substring(9));
+                if (parts[q].StartsWith("phaseAbsent=", StringComparison.Ordinal)) p2 = int.Parse(parts[q].Substring(12));
+                if (parts[q].StartsWith("inputMissing=", StringComparison.Ordinal)) m2 = int.Parse(parts[q].Substring(13));
+            }
+            Check(c + p2 + m2 == DragunObservationSummary.FieldCount, "S6 arithmetic v" + v);
+        }
+        // S7: sentinel leak - a raw -1 / NaN must never reach the receipt lines
+        string[] receipt = { full.N[0], full.N[1], full.N[2], full.N[3], full.N[4], fullVerdict,
+            neg.N[1], neg.N[3], missingInputVerdict, introVerdict };
+        for (int r = 0; r < receipt.Length; r++)
+            Check(NoSentinelLeak(receipt[r]), "S7 no sentinel leak r" + r);
+        Check(NoSentinelLeak("crackMax=unobserved(input-missing:crack)"), "S7 sentinel-leak positive control");
+        Check(DragunObservationSummary.FieldNamesN1.Length + DragunObservationSummary.FieldNamesN2.Length
+            + DragunObservationSummary.FieldNamesN3.Length + DragunObservationSummary.FieldNamesN4.Length
+            + DragunObservationSummary.FieldNamesN5.Length == DragunObservationSummary.FieldCount,
+            "S8 field inventory drift");
+        Check(negativeControls == ExpectedNegativeControls, "S8 negative control count");
+        Check(phaseAbsentCases == ExpectedPhaseAbsentCases, "S8 phase-absent case count");
+        Check(fullVerdict.IndexOf("=-1", StringComparison.Ordinal) < 0 && fullVerdict.IndexOf("=NaN", StringComparison.Ordinal) < 0, "S8 verdict leak free");
         // S5: vocabulary guard - the forbidden marker never appears in any status.
         Check(full.Status.IndexOf("not-implemented", StringComparison.Ordinal) < 0, "S5 full status vocabulary");
         Check(neg.Status.IndexOf("not-implemented", StringComparison.Ordinal) < 0, "S5 negative status vocabulary");
+        Console.WriteLine("DRAGUN-SUMMARY-COUNTS negativeControls=" + negativeControls + "/" + ExpectedNegativeControls
+            + " phaseAbsentCases=" + phaseAbsentCases + "/" + ExpectedPhaseAbsentCases);
         Console.WriteLine("DRAGUN-SUMMARY-SELFCHECK finished checks=" + checks + " failures=" + failures
             + (failures == 0 ? " failed=[]" : " failed=[" + firstFailure + "...]"));
+        Console.WriteLine("DRAGUN-SUMMARY-S6 " + fullVerdict);
+        Console.WriteLine("DRAGUN-SUMMARY-S6 " + introVerdict);
         Console.WriteLine("DRAGUN-SUMMARY-S1 " + full.N[0]);
         Console.WriteLine("DRAGUN-SUMMARY-S1 " + full.N[2]);
         Console.WriteLine("DRAGUN-SUMMARY-S4 " + neg.N[3]);
@@ -181,5 +247,13 @@ if (-not $m.Success) { throw "DRAGUN-SUMMARY-SELFCHECK-NO-COUNTS" }
 $checked = [int]$m.Groups[1].Value
 $failed = [int]$m.Groups[2].Value
 if ($exit -ne 0 -or $failed -ne 0) { throw "DRAGUN-SUMMARY-SELFCHECK-FAILED exit=$exit failed=$failed" }
-"DRAGUN-OBSERVATION-GATE-CHECKS checked=$checked failed=[] nativeUnityExecution=False"
+$countsLine = @($runOutput | Where-Object { $_ -match "^DRAGUN-SUMMARY-COUNTS" })
+if ($countsLine.Count -ne 1) { throw "DRAGUN-SUMMARY-NO-COUNTS" }
+$cm = [regex]::Match($countsLine[0], "negativeControls=(\d+)/(\d+) phaseAbsentCases=(\d+)/(\d+)")
+if (-not $cm.Success) { throw "DRAGUN-SUMMARY-COUNTS-UNPARSABLE" }
+$nc = $cm.Groups[1].Value + "/" + $cm.Groups[2].Value
+$pac = $cm.Groups[3].Value + "/" + $cm.Groups[4].Value
+if ($cm.Groups[1].Value -ne $cm.Groups[2].Value) { throw "DRAGUN-SUMMARY-NEGATIVE-CONTROL-DRIFT $nc" }
+if ($cm.Groups[3].Value -ne $cm.Groups[4].Value) { throw "DRAGUN-SUMMARY-PHASE-ABSENT-DRIFT $pac" }
+"DRAGUN-OBSERVATION-GATE-CHECKS checked=$checked negativeControls=$nc phaseAbsentCases=$pac failed=[] nativeUnityExecution=False"
 "DRAGUN-SUMMARY-SELFCHECK PASS nativeUnityExecution=False"
