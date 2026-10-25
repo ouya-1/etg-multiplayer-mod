@@ -36,6 +36,7 @@ namespace UnityEngine
     {
         public float x, y, z;
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+        public static Vector3 right { get { return new Vector3(1, 0, 0); } }
         public static implicit operator Vector3(Vector2 a) { return new Vector3(a.x, a.y, 0); }
     }
     public struct Quaternion
@@ -43,6 +44,14 @@ namespace UnityEngine
         public Vector3 angles;
         public static Quaternion Euler(float x, float y, float z)
         { return new Quaternion { angles = new Vector3(x, y, z) }; }
+        // #323：产品的补种公式照 decompiled/SpawnProjModifier.cs:307 写成
+        // `Quaternion.Euler(0,0,angle) * Vector3.right * 10f`，这里给出同语义的二维旋转。
+        public static Vector3 operator *(Quaternion q, Vector3 v)
+        {
+            float rad = q.angles.z * 0.017453292f;
+            float c = (float)Math.Cos(rad), s = (float)Math.Sin(rad);
+            return new Vector3(c * v.x - s * v.y, s * v.x + c * v.y, v.z);
+        }
     }
     public sealed class Transform
     {
@@ -103,22 +112,35 @@ public class tk2dBaseSprite : MonoBehaviour
     public bool FlipX, FlipY;
 }
 public sealed class ProjectileData { public float damage, range, speed; }
-public sealed class Projectile : MonoBehaviour
+// decompiled/BulletScriptSettings.cs:4-29：原生用它把 prefab 排除在对象池之外。
+public sealed class BulletScriptSettings { public bool preventPooling; }
+public class Projectile : MonoBehaviour
 {
     public readonly Transform transform = new Transform();
     public readonly GameObject gameObject;
     public readonly ProjectileData baseData = new ProjectileData();
     public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public readonly tk2dBaseSprite sprite = new tk2dBaseSprite();
+    public BulletScriptSettings BulletScriptSettings = new BulletScriptSettings();
     public object Owner, Shooter;
     public CoreDamageTypes damageTypes;
     public bool IsBlackBullet, collidesWithPlayer, collidesWithEnemies = true, collidesWithProjectiles = true;
     public int collisionMaskUpdates, starts, despawns;
+    // #323：原生 Start 的幂等门（decompiled/Projectile.cs:698-704）。池广播里那次 Start 之后
+    // 再显式调用不会二次初始化——这正是真实窗口「日志 11 条 NRE、弹丸仍能用」的原因。
+    private bool m_initialized;
     public Projectile() { gameObject = new GameObject { projectile = this }; }
-    public void Start()
+    public virtual void Start()
     {
+        if (m_initialized) return;
+        m_initialized = true;
         starts++;
         if (SpawnManager.mode == 3) throw new InvalidOperationException("native Start fixture failure");
+    }
+    // 原生 OnSpawned（decompiled/Projectile.cs:2841-2892）：只在 enabled 为真时走虚 Start。
+    public void OnSpawned()
+    {
+        if (enabled) Start();
     }
     public void UpdateCollisionMask() { collisionMaskUpdates++; }
     // #248 F13 (a2)：产品现在在 Projectile 上做 GetComponentsInChildren<Rigidbody2D>(true)。
@@ -129,10 +151,28 @@ public sealed class Projectile : MonoBehaviour
     // The native despawn event (`Projectile.OnDespawned` -> `Cleanup`): the pool
     // broadcasts it, and the fixture mirrors it so the reuse path exercises a real
     // despawn rather than a bare deactivation.
-    public void OnDespawned() { despawns++; }
+    public void OnDespawned() { despawns++; m_initialized = false; }
     // A component this mod disables on a borrowed replica; it must be restored before
     // the object is re-issued, otherwise "reuse" would leak the previous shot's state.
     public sealed class SuppressedBehaviour : MonoBehaviour { }
+}
+// #323：反编译版 `RobotechProjectile.Start` 只复刻与缺陷有关的两条
+// （decompiled/RobotechProjectile.cs:72-131）：`initialOverrideTargetPoint` 有值走 override
+// 分支（:76-80），否则 Owner 为空时解引用 `base.Owner.transform.position`（:106）——真实窗口的 NRE 点。
+public sealed class RobotechProjectile : Projectile
+{
+    public Vector2? initialOverrideTargetPoint;
+    public int ownerDereferences;
+    public override void Start()
+    {
+        base.Start();
+        if (initialOverrideTargetPoint.HasValue) return;
+        if (Owner == null)
+        {
+            ownerDereferences++;
+            throw new NullReferenceException("RobotechProjectile.Start: base.Owner is null");
+        }
+    }
 }
 public sealed class AIActor { public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody(); }
 // The native pool authority is what tells a borrowed object from a fresh one
@@ -156,6 +196,18 @@ public static class SpawnManager
     public static readonly List<Projectile> spawned = new List<Projectile>();
     public static readonly List<Projectile> despawned = new List<Projectile>();
     public static readonly List<Projectile> freshCreated = new List<Projectile>();
+    // #323: the fourth argument the product passed for the last spawn, and the replicas that
+    // came out of a raw Instantiate (ignoresPools: true) - the engine pool never saw them,
+    // so Despawn must refuse them exactly like the native boundary does.
+    public static bool lastIgnoresPools;
+    public static readonly List<Projectile> unpooledCreated = new List<Projectile>();
+    // #323: SpawnPool.Spawn broadcasts OnSpawned for every borrow
+    // (decompiled/PathologicalGames/SpawnPool.cs:230,246).  Unity swallows a managed
+    // exception thrown inside that native->managed broadcast (it logs the stack and keeps
+    // going), so the fixture records the exception instead of handing it to the caller.
+    // Only the cases that model the pool turn this on; the rest keep the pre-#323 shape.
+    public static bool broadcastOnPoolBorrow;
+    public static int broadcastExceptions;
     // Mirrors the native `LastPrefabPool` (`PrefabPool`): its `spawnPool` names the pool
     // the borrow came from, and `spawnPool.group` is the transform despawned objects are
     // parked under (`decompiled/PathologicalGames/PrefabPool.cs:209`).
@@ -168,19 +220,24 @@ public static class SpawnManager
     public static GameObject SpawnProjectile(GameObject prefab, Vector3 position, Quaternion rotation, bool ignoresPools)
     {
         System.Diagnostics.Stopwatch.Advance(costMs);
+        lastIgnoresPools = ignoresPools;
         if (mode == 1) return null;
         if (mode == 2) throw new InvalidOperationException("native spawn fixture failure");
+        // The cloned instance keeps the prefab runtime type (native Instantiate does the same),
+        // so a RobotechProjectile prefab can only ever produce RobotechProjectile replicas.
+        Projectile template = prefab != null ? prefab.projectile : null;
         Projectile projectile = null;
         if (!ignoresPools)
         {
             // The pool only hands back objects it previously despawned, and it
             // re-activates/repositions them while keeping the pool group as parent
-            // (`PrefabPool.SpawnInstance`).
+            // (`PrefabPool.SpawnInstance`).  Pools are per-prefab, so the type must match too.
             for (int i = 0; i < despawned.Count; i++)
             {
                 Projectile candidate = despawned[i];
                 if (candidate.gameObject.activeInHierarchy) continue;
                 if (!object.ReferenceEquals(candidate.transform.parent, LastPrefabPool.spawnPool.group)) continue;
+                if (template != null && !object.ReferenceEquals(candidate.GetType(), template.GetType())) continue;
                 projectile = candidate;
                 despawned.RemoveAt(i);
                 projectile.transform.rotation = rotation;
@@ -190,13 +247,25 @@ public static class SpawnManager
         }
         if (projectile == null)
         {
-            projectile = new Projectile();
-            freshCreated.Add(projectile);
+            projectile = CloneOf(template);
+            if (ignoresPools) unpooledCreated.Add(projectile);
+            else freshCreated.Add(projectile);
         }
         projectile.transform.position = position;
         projectile.transform.rotation = rotation;
         spawned.Add(projectile);
+        if (!ignoresPools && broadcastOnPoolBorrow)
+        {
+            try { projectile.OnSpawned(); }
+            catch (Exception) { broadcastExceptions++; }
+        }
         return projectile.gameObject;
+    }
+    // The runtime type of an Instantiate clone (native Object.Instantiate copies the type).
+    private static Projectile CloneOf(Projectile template)
+    {
+        if (template is RobotechProjectile) return new RobotechProjectile();
+        return new Projectile();
     }
     public static bool Despawn(GameObject instance)
     {
@@ -229,6 +298,9 @@ namespace EtgMultiplayer
             new Dictionary<ProjectileResourceKey, Projectile>();
         private readonly HashSet<int> missingEnemyIds = new HashSet<int>();
         private readonly Projectile prefab = new Projectile();
+        // #323: a prefab whose Start is a subclass override (decompiled/RobotechProjectile.cs:72-131).
+        private readonly Projectile robotechPrefab = new RobotechProjectile();
+        private bool robotechTemplate;
         private bool worldReady = true;
         private long pendingProjectileTemplateDrops, pendingProjectileOverflowDrops, pendingProjectileTemplateRetries;
         private long trapBulletIndexMisses, deadOwnerBulletSpawns, clientTrapReplicas, projectileCreationFailures;
@@ -290,7 +362,7 @@ namespace EtgMultiplayer
         {
             if (state.template == 99 || (state.template == 98 && (owner == null || owner.actor == null)) ||
                 (state.template == 97 && owner != null && owner.actor != null)) return null;
-            return prefab;
+            return robotechTemplate ? robotechPrefab : prefab;
         }
         private bool ResolveResourceKey(NetworkProjectile state, out ProjectileResourceKey key)
         { key = new ProjectileResourceKey(); return false; }
@@ -302,6 +374,17 @@ namespace EtgMultiplayer
         private void PerfDangerSpawn(double ms) { }
         private void PerfRemoteProjectileSpawn() { }
         private void PerfDangerTerminal(double ms) { }
+        // #323 pre-existing gate repair (main HEAD 25ff0ac9): the product file has called the
+        // parked Meduzi visual hooks since commit 62a41bc7 (wip #84) and reads the `hosting`
+        // field of src/EtgMultiplayerMod.cs:535, while this fixture predates that commit (last
+        // fixture change b3e5d890).  Additive name/type stubs only: no behaviour, no assertion is
+        // added or changed, and the pre-existing cases keep their meaning.
+        private bool hosting;
+        private void TickMeduziProjectileVisuals() { }
+        private void CaptureMeduziProjectileVisual(uint id, Projectile projectile) { }
+        private void ApplyMeduziProjectileVisual(uint id, Projectile projectile) { }
+        private void ForgetMeduziProjectileVisual(uint id) { }
+        private void RetireMeduziArc(uint id, Projectile projectile) { }
         private void LogBoth(string text) { }
 
         private static EtgMultiplayerPlugin Fresh()
@@ -311,6 +394,10 @@ namespace EtgMultiplayer
             SpawnManager.spawned.Clear();
             SpawnManager.despawned.Clear();
             SpawnManager.freshCreated.Clear();
+            SpawnManager.unpooledCreated.Clear();
+            SpawnManager.broadcastOnPoolBorrow = false;
+            SpawnManager.broadcastExceptions = 0;
+            SpawnManager.lastIgnoresPools = false;
             // The native pool broadcasts OnDespawned to the object it parks
             // (decompiled/PathologicalGames/PrefabPool.cs:154): the fixture delivers the
             // same event so the despawn half of the lifecycle is real.
@@ -322,6 +409,16 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
             plugin.enemyStates[1] = new EnemyState();
             return plugin;
+        }
+        // #323 condition 1: the predicate may query reflection only on the first sighting of a
+        // Type.  Resetting the product cache lets one case prove the count stays flat afterwards.
+        private static void ResetCustomStartCache()
+        {
+            BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+            FieldInfo cache = typeof(EtgMultiplayerPlugin).GetField("customStartTypes", flags);
+            if (cache != null) cache.SetValue(null, new Dictionary<Type, bool>());
+            FieldInfo counter = typeof(EtgMultiplayerPlugin).GetField("customStartTypeReflections", flags);
+            if (counter != null) counter.SetValue(null, 0L);
         }
         private void Begin(int frame = 0)
         {
@@ -677,6 +774,120 @@ namespace EtgMultiplayer
                     && SpawnManager.despawned.Count == 0,
                     "unpooled replica was not destroyed on retire");
                 Require(orphan.despawns == 0, "unpooled path claimed a pool despawn event");
+            });
+            // ----------------------------------------------------------------
+            // #323: the client replica must not let the native pool run a subclass Start
+            // before the mod has written Owner/Shooter.  These four cases model
+            // SpawnPool.Spawn's BroadcastMessage("OnSpawned") (decompiled/PathologicalGames/
+            // SpawnPool.cs:230,246) and the native deferred-init contract of AIBulletBank
+            // (decompiled/AIBulletBank.cs:327-333,341-352).
+            // ----------------------------------------------------------------
+            Check("deferred-init-criterion-caches-per-type", delegate {
+                EtgMultiplayerPlugin p = Fresh();
+                ResetCustomStartCache();
+                Require(EtgMultiplayerPlugin.PrefabNeedsDeferredReplicaInit(p.robotechPrefab),
+                    "custom-Start prefab was not deferred");
+                Require(EtgMultiplayerPlugin.customStartTypeReflections == 1,
+                    "first sighting did not query reflection exactly once");
+                Require(EtgMultiplayerPlugin.PrefabNeedsDeferredReplicaInit(p.robotechPrefab),
+                    "repeat call changed the verdict");
+                Require(EtgMultiplayerPlugin.customStartTypeReflections == 1,
+                    "repeat call queried reflection again (per-spawn reflection)");
+                Require(!EtgMultiplayerPlugin.PrefabNeedsDeferredReplicaInit(p.prefab),
+                    "plain Projectile was deferred");
+                Require(!EtgMultiplayerPlugin.PrefabNeedsDeferredReplicaInit(null),
+                    "null prefab was deferred");
+                Require(EtgMultiplayerPlugin.customStartTypeReflections == 1,
+                    "plain/null queries touched reflection");
+                Projectile flagged = new Projectile();
+                flagged.BulletScriptSettings.preventPooling = true;
+                Require(EtgMultiplayerPlugin.PrefabNeedsDeferredReplicaInit(flagged),
+                    "native preventPooling prefab was not deferred");
+                Require(EtgMultiplayerPlugin.customStartTypeReflections == 1,
+                    "preventPooling short-circuit still queried reflection");
+            });
+            Check("prevent-pooling-prefab-defers-with-plain-start", delegate {
+                EtgMultiplayerPlugin p = Fresh();
+                p.prefab.BulletScriptSettings.preventPooling = true;
+                SpawnManager.broadcastOnPoolBorrow = true;
+                p.Begin();
+                NetworkProjectile state = p.State(1);
+                Require(p.CreateRemoteProjectile(state), "preventPooling replica not created");
+                Require(SpawnManager.lastIgnoresPools && SpawnManager.unpooledCreated.Count == 1
+                    && SpawnManager.freshCreated.Count == 0,
+                    "preventPooling prefab was still borrowed from the pool");
+                Require(SpawnManager.broadcastExceptions == 0 && state.projectile.starts == 1,
+                    "preventPooling replica was initialised by a pool broadcast");
+            });
+            Check("custom-start-prefab-defers-native-init", delegate {
+                EtgMultiplayerPlugin p = Fresh();
+                p.robotechTemplate = true;
+                SpawnManager.broadcastOnPoolBorrow = true;
+                p.Begin();
+                NetworkProjectile state = p.State(1);
+                Require(p.CreateRemoteProjectile(state), "robotech replica not created");
+                RobotechProjectile robotech = state.projectile as RobotechProjectile;
+                Require(robotech != null, "replica lost the prefab runtime type");
+                // The defect itself first: the pool broadcast must never run the subclass Start
+                // before the owner is written (this is the 11x NullReferenceException).
+                Require(SpawnManager.broadcastExceptions == 0,
+                    "the pool broadcast ran RobotechProjectile.Start with a null owner");
+                Require(SpawnManager.lastIgnoresPools && SpawnManager.unpooledCreated.Count == 1
+                    && SpawnManager.freshCreated.Count == 0,
+                    "custom-Start prefab was borrowed from the pool");
+                Require(robotech.starts == 1 && robotech.ownerDereferences == 0,
+                    "native initialisation did not run exactly once with the owner in place");
+                Require(ReferenceEquals(robotech.Owner, p.enemyStates[1].actor)
+                    && ReferenceEquals(robotech.Shooter, p.enemyStates[1].actor.specRigidbody),
+                    "replica owner links were not written before Start");
+                Require(!robotech.initialOverrideTargetPoint.HasValue,
+                    "a live owner was overridden by the ownerless seed");
+            });
+            Check("ownerless-custom-start-replica-seeds-target-point", delegate {
+                EtgMultiplayerPlugin p = Fresh();
+                p.enemyStates.Clear();
+                p.robotechTemplate = true;
+                SpawnManager.broadcastOnPoolBorrow = true;
+                p.Begin();
+                NetworkProjectile state = p.State(1);
+                Require(p.CreateRemoteProjectile(state), "ownerless robotech replica not created");
+                RobotechProjectile robotech = state.projectile as RobotechProjectile;
+                Require(robotech != null && robotech.Owner == null, "ownerless replica kept an owner");
+                Require(SpawnManager.broadcastExceptions == 0,
+                    "the pool broadcast ran RobotechProjectile.Start with a null owner");
+                Require(robotech.initialOverrideTargetPoint.HasValue,
+                    "ownerless replica got no initialOverrideTargetPoint");
+                Vector2 seeded = robotech.initialOverrideTargetPoint.Value;
+                // spawn position = state.position = (1,0); angle 0 -> +10 along +x
+                // (decompiled/SpawnProjModifier.cs:307).
+                Require(Math.Abs(seeded.x - 11f) < .001f && Math.Abs(seeded.y) < .001f,
+                    "seeded target point is not spawn + 10 along the spawn angle");
+                Require(SpawnManager.broadcastExceptions == 0 && robotech.starts == 1
+                    && robotech.ownerDereferences == 0,
+                    "ownerless Start still dereferenced a null owner");
+            });
+            Check("plain-projectile-still-borrows-pool", delegate {
+                EtgMultiplayerPlugin p = Fresh();
+                SpawnManager.broadcastOnPoolBorrow = true;
+                p.Begin(0);
+                NetworkProjectile first = p.State(1);
+                Require(p.CreateRemoteProjectile(first), "plain replica not created");
+                Projectile pooled = first.projectile;
+                Require(!SpawnManager.lastIgnoresPools && SpawnManager.freshCreated.Count == 1
+                    && SpawnManager.unpooledCreated.Count == 0,
+                    "plain Projectile stopped borrowing the engine pool (#25 regression)");
+                Require(SpawnManager.broadcastExceptions == 0 && pooled.starts == 1,
+                    "plain replica lost its first native Start");
+                p.DestroyRemoteProjectile(1, true);
+                Require(SpawnManager.despawned.Count == 1 && ReferenceEquals(SpawnManager.despawned[0], pooled),
+                    "plain replica was not parked in the pool");
+                p.Begin(1);
+                Require(p.CreateRemoteProjectile(p.State(2)), "second plain replica not created");
+                Require(ReferenceEquals(p.remoteProjectiles[2].projectile, pooled)
+                    && SpawnManager.freshCreated.Count == 1 && !SpawnManager.lastIgnoresPools,
+                    "plain replica did not reuse the pooled object");
+                Require(pooled.starts == 2 && SpawnManager.broadcastExceptions == 0,
+                    "pooled reuse did not re-run the native Start exactly once");
             });
             Console.WriteLine("PROJECTILE_CREATION checks=" + checks + " failures=" + failures);
             return checks == 0 || failures != 0 ? 1 : 0;

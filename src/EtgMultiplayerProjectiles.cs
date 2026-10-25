@@ -1811,8 +1811,23 @@ namespace EtgMultiplayer
                 // through the pool the game already owns; a resource the engine never
                 // pooled still gets a real creation, so this is reuse where reuse
                 // exists rather than a claim that `false` alone pools anything.
+                //
+                // #323: `false` is only safe for a prefab whose Start tolerates the state
+                // order the pool imposes.  `PoolManager.Spawn` broadcasts `OnSpawned`
+                // inside this call (decompiled/PathologicalGames/SpawnPool.cs:230,246),
+                // the native `Projectile.OnSpawned` calls the virtual Start right there
+                // (decompiled/Projectile.cs:2871), and only then does this method write
+                // Owner/Shooter (:1866-1875) and the damage/collision fields (:1876-1882).
+                // A subclass Start cannot be proven owner-null safe - the worst case reads
+                // `base.Owner.transform` (decompiled/RobotechProjectile.cs:106) and threw
+                // the 11 NullReferenceExceptions of window native-89-20261025-092617.
+                // The engine's own rule for those prefabs is the deferred pair in
+                // `AIBulletBank`: raw Instantiate + a manual `OnSpawned` after the owner is
+                // set (decompiled/AIBulletBank.cs:327-333,341-352).  Replicas follow the
+                // same contract; plain Projectile keeps the #25 pool borrow unchanged.
+                bool deferredReplicaInit = PrefabNeedsDeferredReplicaInit(prefab);
                 go = SpawnManager.SpawnProjectile(prefab.gameObject, spawnPosition,
-                    Quaternion.Euler(0f, 0f, state.angle), false);
+                    Quaternion.Euler(0f, 0f, state.angle), deferredReplicaInit);
                 Projectile projectile = go != null ? go.GetComponent<Projectile>() : null;
                 if (projectile == null)
                 {
@@ -1881,7 +1896,25 @@ namespace EtgMultiplayer
                 projectile.collidesWithEnemies = false;
                 projectile.collidesWithProjectiles = false;
                 WatchProjectile(projectile);
-                projectile.Start();
+                if (deferredReplicaInit)
+                {
+                    // #323 deferred-init replicas: seed the subclass state that Start cannot
+                    // derive without a shooter, then let the native OnSpawned run the virtual
+                    // Start the same way the engine does for these prefabs
+                    // (decompiled/AIBulletBank.cs:349-352).  Owner/Shooter/damage/collision
+                    // were written above, so this is the first and only Start.
+                    SeedReplicaSubclassState(state, projectile, spawnPosition, liveOwner);
+                    projectile.OnSpawned();
+                    // `Projectile.OnSpawned` only calls Start while `enabled` is true
+                    // (decompiled/Projectile.cs:2869).  The pre-#323 path always started a
+                    // replica explicitly, so keep that fallback for a prefab shipped disabled
+                    // instead of leaving such a replica uninitialised.
+                    if (!projectile.enabled) projectile.Start();
+                }
+                else
+                {
+                    projectile.Start();
+                }
                 if (auditNoReplicaProjectile) projectile.enabled = false;
                 if (auditNoReplicaRender)
                 {
@@ -1985,6 +2018,59 @@ namespace EtgMultiplayer
                 workGovernor.Exit(finished);
                 workGovernor.SettleProjectileCreate(finished - createStarted);
             }
+        }
+
+        // #323: may this prefab be handed to the engine pool at all?  `Projectile.Start`
+        // itself is owner-null safe (decompiled/Projectile.cs:698-843 only `is`-tests and
+        // null guards), a subclass override is not provably so - the worst case dereferences
+        // `base.Owner.transform` with a null owner (decompiled/RobotechProjectile.cs:106),
+        // which is exactly the client crash this ticket fixes.  The engine's own answer for
+        // such prefabs is `BulletScriptSettings.preventPooling` + a manual OnSpawned after
+        // the owner exists (decompiled/AIBulletBank.cs:327-333,341-352); replicas reuse the
+        // same predicate instead of inventing a second rule.
+        private static bool PrefabNeedsDeferredReplicaInit(Projectile prefab)
+        {
+            if (prefab == null) return false;
+            if (prefab.BulletScriptSettings != null && prefab.BulletScriptSettings.preventPooling) return true;
+            return HasCustomStart(prefab.GetType());
+        }
+
+        // One reflection question per prefab type, cached: "is Start a subclass override?".
+        // The counter exists so the offline gate can prove the per-spawn path performs no
+        // reflection and no allocation: it may only move on the first sighting of a Type.
+        // Diagnostic only (monotonic, no log, no wire, never reset in product code).
+        private static readonly Dictionary<Type, bool> customStartTypes = new Dictionary<Type, bool>();
+        internal static long customStartTypeReflections;
+
+        private static bool HasCustomStart(Type type)
+        {
+            if (type == null || type == typeof(Projectile)) return false;
+            bool cached;
+            if (customStartTypes.TryGetValue(type, out cached)) return cached;
+            MethodInfo start = type.GetMethod("Start", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            customStartTypeReflections++;
+            bool custom = start != null && start.DeclaringType != typeof(Projectile);
+            customStartTypes[type] = custom;
+            return custom;
+        }
+
+        // #323: an ownerless replica cannot use `RobotechProjectile.Start`'s owner branches
+        // (it would read `base.Owner.transform`, decompiled/RobotechProjectile.cs:106); the
+        // native way to give such a robotech bullet a heading is `initialOverrideTargetPoint`
+        // (decompiled/RobotechProjectile.cs:76-80).  `SpawnProjModifier` seeds it as
+        // "spawn position + 10 units along the spawn angle" right after the spawn
+        // (decompiled/SpawnProjModifier.cs:304-308); the replica uses the same arithmetic so
+        // the native Start takes the override branch and never touches a null owner.  Local
+        // initial state only: no wire, no host path.
+        private static void SeedReplicaSubclassState(NetworkProjectile state, Projectile projectile,
+            Vector3 spawnPosition, bool liveOwner)
+        {
+            if (liveOwner || projectile == null || state == null) return;
+            RobotechProjectile robotech = projectile as RobotechProjectile;
+            if (robotech == null || robotech.initialOverrideTargetPoint.HasValue) return;
+            Vector3 aim = Quaternion.Euler(0f, 0f, state.angle) * Vector3.right;
+            robotech.initialOverrideTargetPoint =
+                new Vector2(spawnPosition.x + aim.x * 10f, spawnPosition.y + aim.y * 10f);
         }
 
         private void ApplyProjectileVisual(NetworkProjectile state)

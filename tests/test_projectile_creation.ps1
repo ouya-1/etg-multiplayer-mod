@@ -1,6 +1,7 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Out, [string]$Case = 'all', [switch]$ExpectFailure)
+param([Parameter(Mandatory)][string]$Out, [string]$Case = 'all', [switch]$ExpectFailure,
+    [ValidateSet('None', 'NoDefer', 'NoSeed', 'NoGate')][string]$Mutation = 'None')
 $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot -Parent
 $Out = [IO.Path]::GetFullPath($Out)
@@ -23,6 +24,28 @@ $fullSources = @('EtgMultiplayerWorkScheduler.cs', 'EtgMultiplayerProjectileMoti
     'EtgMultiplayerProjectileDescriptorWire.cs',
     # #248 F13 (a2)：出生组策略是 Unity-free 的纯逻辑（含 BirthGroupLedger 类型），产品文件原样编译。
     'EtgMultiplayerBirthGroupPolicy.cs') | ForEach-Object { Join-Path $project "src/$_" }
+# #323 negative controls: the very same gate, with exactly one product edit removed in memory.
+# The product file on disk is never touched; the AST extraction below reads the mutated text.
+function Invoke-Mutation([string]$body, [string]$name) {
+    switch ($name) {
+        'NoDefer' {
+            $from = 'Quaternion.Euler(0f, 0f, state.angle), deferredReplicaInit);'
+            $to = 'Quaternion.Euler(0f, 0f, state.angle), false);'
+        }
+        'NoSeed' {
+            $from = '                    SeedReplicaSubclassState(state, projectile, spawnPosition, liveOwner);'
+            $to = '                    // #323 mutation NoSeed: the ownerless seed is removed'
+        }
+        'NoGate' {
+            $from = '            return HasCustomStart(prefab.GetType());'
+            $to = '            return false;'
+        }
+        default { throw "Unknown mutation: $name" }
+    }
+    $count = ([regex]::Matches($body, [regex]::Escape($from))).Count
+    if ($count -ne 1) { throw "Mutation $name matched $count times, expected 1" }
+    return $body.Replace($from, $to)
+}
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $parser = Join-Path $project 'tools/sync_audit/bin/Debug/net8.0'
 $parsers = @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll') |
@@ -32,12 +55,16 @@ $inputs = @(@($source, $poolingSource, $fixture, $PSCommandPath, $csc) + $fullSo
 })
 $null = New-Item -ItemType Directory -Path $Out
 $inputs | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Out 'inputs.json') -Encoding utf8NoBOM
-$result = [ordered]@{status='INCOMPLETE';case=$Case;expectedFailure=[bool]$ExpectFailure
+$result = [ordered]@{status='INCOMPLETE';case=$Case;expectedFailure=[bool]$ExpectFailure;mutation=$Mutation
     boundary='Complete product decoder/drain/create/destroy members and governor. Native objects, prefab resolution, reflection and monotonic clock are fixtures; model frames are not native FPS.'
     powerShell=$PSVersionTable.PSVersion.ToString();compilerExit=$null;testExit=$null;checks=0;failures=@()}
 try {
     foreach ($path in $parsers) { Add-Type -Path $path }
     $text = [IO.File]::ReadAllText($source)
+    if ($Mutation -ne 'None') {
+        $text = Invoke-Mutation $text $Mutation
+        Write-Host ("MUTATION=" + $Mutation)
+    }
     $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
     $names = @('NetworkProjectile', 'ProjectileRecordSize', 'TrapOwnerFamily', 'remoteProjectiles',
         'remoteProjectileIds', 'pendingProjectiles', 'removedProjectileIds', 'projectileSnapshotsReceived',
@@ -50,6 +77,10 @@ try {
         'CreateRemoteProjectileCore', 'birthGroupLedger', 'preparedProjectiles', 'preparedProjectileIds',
         'birthGroupLastCreateDeferred', 'TrapBulletKindModule',
         'ApplyProjectileVisual', 'IsTrapOwner',
+        # #323：客机复现体延迟初始化判据（preventPooling ∨ 子类 override Start）、按 Type 缓存的
+        # 反射查询与无主补种，都是真实产品成员，不桩。
+        'PrefabNeedsDeferredReplicaInit', 'HasCustomStart', 'customStartTypes',
+        'customStartTypeReflections', 'SeedReplicaSubclassState',
         # #266 F2a：0x31 命中矩阵在 DestroyRemoteProjectile 内调用 AbandonPreparedProjectile，
         # 必须抽真实实现（含 PreparedHideState 与恢复函数），不能空桩。
         'AbandonPreparedProjectile', 'AbandonPreparedHideState', 'RestorePreparedHideColliders',
@@ -62,9 +93,9 @@ try {
         'ForgetReusedProjectileIdentity', 'RestoreReusedComponentState',
         'TryReturnProjectileToPool', 'ForgetPooledProjectileState', 'ClearPooledProjectileState')
     $spans = [Collections.Generic.List[object]]::new()
-    $generated = [Text.StringBuilder]::new("using System;`nusing System.Collections.Generic;`nusing UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n")
+    $generated = [Text.StringBuilder]::new("using System;`nusing System.Collections.Generic;`nusing System.Reflection;`nusing UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n")
     foreach ($entry in @(@{path=$source;names=$names;optional=$optional}, @{path=$poolingSource;names=$poolNames;optional=@()})) {
-        $entryText = [IO.File]::ReadAllText($entry.path)
+        $entryText = if ($entry.path -eq $source) { $text } else { [IO.File]::ReadAllText($entry.path) }
         $entryName = Split-Path $entry.path -Leaf
         $entryRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($entryText).GetRoot()
         foreach ($name in $entry.names + $entry.optional) {
