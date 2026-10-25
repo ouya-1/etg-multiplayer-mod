@@ -1243,6 +1243,8 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 - **`must` 格（每行 body 列）不接受任何 `unobserved(*)` 作为完成**：一旦出现，该行整体记 `unobserved` 并在汇总标红，不能因 nice 格 observed 就报「行通过」。
 - **整行 `unobserved` 上限**：BK 窗最多 2 行整行 `unobserved`（预期 N1/N4，相位未到）；`N2/N3/N5` 整行 unobserved 需单条解释（A 侧本窗已 observed）。
 
+**⑦ 反射残留的 fail-loud（minos 附注 2，接线批一并做）**：`tests/RealPlayBossPresentationBulletKing.cs` 现存两处反射 —— `:1225 GetType().GetFields(...)` 与 `:1290 typeof(EtgMultiplayerPlugin).GetProperty("IsClient", …)`。二者**不在实现批 diff 内**，不算实现批问题；但按 #92 教训（反射静默取不到 ⇒ 两个字段永远 `unobserved`），接线批要给 `GetProperty("IsClient")` 加 **fail-loud 守卫**：属性不存在时 `GetProperty` 返回 null、后续强制转换会在字符串拼接里抛 ⇒ 必须**显式判 null 并记 `INVALID(probe:isclient-property-missing)`**，不得静默退化。
+
 **⑥ 访问器到达计数（#317 产品半的覆盖责任落在本 lane 的 #77-B）**
 
 minos 对 #317 产品半的台账原话：
