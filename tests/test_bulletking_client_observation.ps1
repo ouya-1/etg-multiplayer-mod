@@ -33,12 +33,22 @@ $breakDownExit = $LASTEXITCODE
 Check 'R23 down: expected unobserved => mutated to observed turns the gate red' ($breakDownExit -eq 1 -and $breakDown -match 'failures=1') $breakDown
 $token = 'gauge-pending:n1-client-fields-retargeted'
 $sources = @(Get-ChildItem -Path (Join-Path $RepoRoot 'tests'), (Join-Path $RepoRoot 'src') -Recurse -File -Include *.cs | Where-Object { $_.FullName -notlike '*\build\*' })
-$tokenHits = 0
+$testsHits = 0
+$srcHits = 0
+$nonConstHits = 0
+$testsRoot = Join-Path $RepoRoot 'tests'
 foreach ($file in $sources) {
     $text = Get-Content -LiteralPath $file.FullName -Raw
-    $tokenHits += ([regex]::Matches($text, [regex]::Escape($token))).Count
+    $hits = ([regex]::Matches($text, [regex]::Escape($token))).Count
+    if ($file.FullName.StartsWith($testsRoot, [StringComparison]::OrdinalIgnoreCase)) { $testsHits += $hits } else { $srcHits += $hits }
+    foreach ($line in ($text -split [Environment]::NewLine)) {
+        if ($line.Contains($token) -and -not ($line -match 'const string N1FieldsRetargeted')) { $nonConstHits++ }
+    }
 }
-Check 'token: exactly one literal across tests/ and src/ (single frozen source)' ($tokenHits -eq 1) ("hits=$tokenHits")
+# 每棵树侧只允许一处 const 定义：tests 侧 1（骨架）、src 侧 1（#317 的 const）；第三处或非 const 用法 ⇒ 红。
+Check 'token: one const definition on the tests side' ($testsHits -eq 1) ("tests=$testsHits")
+Check 'token: at most one const definition on the src side' ($srcHits -le 1) ("src=$srcHits")
+Check 'token: every occurrence is a const definition (no third literal, no free text)' ($nonConstHits -eq 0) ("nonConst=$nonConstHits")
 $skeletonText = Get-Content -LiteralPath $skeleton -Raw
 Check 'skeleton: no boss name inside the matrix skeleton' (-not ($skeletonText -match 'Bullet|Gorgun|Dragun|Beholster|Wallmonger|Mineflayer')) ''
 $packText = Get-Content -LiteralPath $params -Raw
@@ -55,6 +65,8 @@ Check 'mutant: adding back exactly one empty catch is detected' ($mutantG5Empty 
 Check 'G6: bossId helper exists and never fakes id 0' (($presentationText -match 'int BossPresentationBossId\(out string reason\)') -and ($presentationText -match 'reason = "unresolved"')) ''
 $bossIdRows = ([regex]::Matches($presentationText, '"bossId", BossPresentationBossId\(out')).Count
 Check 'G6: bossId is carried by capture, lights and death rows' ($bossIdRows -ge 3) ("rows=$bossIdRows")
+Check 'G6: host bossId degrades honestly (no fake id, no actorID field)' (($presentationText -match 'reason = "host-actor-id-unavailable"') -and (-not ($presentationText -match 'bossPresentationKing\.actorID'))) ''
+Check 'G6: host side reports the real EnemyGuid separately' ($presentationText -match 'bossPresentationKing\.EnemyGuid') ''
 Check 'G6: rows carry a bossIdReason next to bossId' (([regex]::Matches($presentationText, '"bossIdReason"')).Count -ge 3) ''
 Check 'G7: cell json carries the six machine fields' (($skeletonText -match '\\"cell\\"') -and ($skeletonText -match '\\"probe\\"') -and ($skeletonText -match '\\"state\\"') -and ($skeletonText -match '\\"values\\"') -and ($skeletonText -match '\\"samples\\"') -and ($skeletonText -match '\\"reason\\"')) ''
 foreach ($state in @('observed', 'phase-absent', 'gauge-pending', 'missing', 'not-required')) {

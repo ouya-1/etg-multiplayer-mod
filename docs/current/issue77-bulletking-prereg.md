@@ -1102,7 +1102,7 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 #### 7.29.1 三条补充（Lead 批准时追加，均已并入正文档口）
 
 - **① 参数包 schema 校验**：加载时逐键校验，**未知键 ⇒ 红**（否则参数包会变成第二个自由文本区）；**每个键必须有不填时的默认值，且默认值只能写在骨架里**，参数包不得自带默认（门断言：骨架内存在 `ParamDefaults` 表；参数包文件内出现 `default` 键 ⇒ 红）。
-- **② 冻结记号单一来源**：`gauge-pending:n1-client-fields-retargeted` **只能**来自一个常量 `ClientGaugeTokens.N1FieldsRetargeted`，骨架与 #317 共用同一处定义（门断言：全仓该字面量出现次数 == 常量定义处 + 骨架引用处，且 #317 侧引用同一常量文件；出现第二份字面量 ⇒ 红）。理由：哪天 #317 改名，观察器会静默变成「能力永远缺失」而无人发现。
+- **② 冻结记号单一来源**：@@gauge-pending:n1-client-fields-retargeted@@ **每棵树侧只允许一处常量定义** —— tests 侧 @@ClientGaugeTokens.N1FieldsRetargeted@@（骨架），src 侧 @@EtgMultiplayerBosses.cs:1228@@ 的 @@public const string N1FieldsRetargeted@@（#317 产品半，实测存在）。**门断言**：tests 侧命中 == 1、src 侧命中 <= 1、且**每处出现都必须在 @@const string N1FieldsRetargeted@@ 定义行上**（第三处或非 const 用法 ⇒ 红）。理由：哪天 #317 改名，观察器会静默变成「能力永远缺失」而无人发现。
 - **③ D2 的「允许整行 unobserved」白名单**：`unobserved(phase-absent:*)` **允许**（相位没到，是正确记录）；`unobserved(gauge-pending:*)` **只允许出现在 mirror 列**，且票面必须逐条列出「等 #317 的哪一项能力」；**两者都不许出现在 `must` 格上当作「完成」**（门断言：`must` 格的 `observed` 判定不得接受任何 `unobserved(*)`；`gauge-pending` 出现在非 mirror 列 ⇒ 红）。
 
 #### 7.28.3 台账更正与能力边界（minos 复审要求，2026-10-25）
