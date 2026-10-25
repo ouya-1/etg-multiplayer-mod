@@ -116,12 +116,18 @@ foreach ($target in $targets) {
 }
 
 $failures = @($assertions | Where-Object { $_.actual -ne $_.expect })
+# 计数必须带分母：_SKIP 不是真断言，必须单列（R9：分母从产物数出来，不靠推算）。
+$skipped = @($assertions | Where-Object { $_.token -like '*_SKIP' }).Count
+$real = $assertions.Count - $skipped
 $result = [ordered]@{
     status = $(if ($failures.Count -eq 0) { 'PASS' } else { 'FAIL' })
     checks = $assertions.Count
+    skipped = $skipped
+    real = $real
     failures = @($failures | ForEach-Object { $_.token })
     assertions = $assertions
 }
 $result | ConvertTo-Json -Depth 6
+Write-Output ($result.status + ' binding checks=' + $result.checks + ' skipped=' + $result.skipped + ' real=' + $result.real + ' failures=' + $failures.Count)
 if ($failures.Count -ne 0) { exit 1 }
 exit 0
