@@ -120,23 +120,23 @@ function Select-ProbeWindowGrid {
         # A sole display is the only possible host, whether or not Windows flags it primary.
         $candidates = $displayList
     } else {
-        # #95 harness fix -- three real defects, not a "make the window launch" shortcut:
+        # #95 harness fix -- two real defects (not a "make the window launch" shortcut):
         # 1) StrictMode: a bare If-expression result unwraps a one-element pipeline output to a
         #    scalar; the .Count probe below then throws PropertyNotFoundException under
         #    Set-StrictMode -Version 2.0 (ProbeBossRoutePlan.ps1 sets it and probes dot-source
-        #    this file). @() keeps the candidate list an array on every candidate count.
-        # 2) Silent wrong-screen selection: the non-primary display used to be chosen by default.
-        #    On this host that is a vertical DISPLAY2 at a negative work-area origin, so windows
-        #    land on the wrong screen and every screenshot/coordinate reading looks plausible but
-        #    is wrong. Multi-screen selection now defaults to the primary display.
-        # 3) Display topology is not a constant: the historical baseline (SCREENS=1 / frame
-        #    22x56 / dpi 144) must not be assumed. Selection follows the enumerated primary flag
-        #    of the measured host, never the enumeration order, so an N-screen host is handled as
-        #    measured instead of silently degrading.
-        # The -PrimaryDisplay switch is retained for callers; every multi-screen path resolves to
-        # the display Windows flags primary (a host with no primary flag is refused below, never
-        # silently given a secondary display).
-        $candidates = @($displayList | Where-Object primary)
+        #    this file). @() keeps the candidate list an array on every candidate count -- this
+        #    part is unrelated to display choice and stays regardless of the selection ruling.
+        # 2) Display topology is not a constant: the historical baseline (SCREENS=1 / frame
+        #    22x56 / dpi 144) must not be assumed. Selection follows the measured flags, never
+        #    the enumeration order, so an N-screen host is handled as measured.
+        # Selection ruling (user, supersedes the earlier revision of this fix): with a secondary
+        # display the test windows belong on the SECONDARY display; the primary is used only when
+        # no secondary exists. An earlier revision defaulted every multi-screen host to primary --
+        # that ruling was OVERTURNED by the user and must not be restored.
+        $primary = @($displayList | Where-Object primary)
+        $secondary = @($displayList | Where-Object { -not $_.primary })
+        if ($PrimaryDisplay -or -not @($secondary).Count) { $candidates = @($primary) }
+        else { $candidates = @($secondary) }
     }
     foreach ($display in $candidates) {
         $cellW = 960 + $display.frameWidth
