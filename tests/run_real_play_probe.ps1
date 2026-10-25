@@ -104,6 +104,19 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     # RoutePlan file, and the opt-in save-advance audit. Both default off; no legacy launch changes.
     [string]$RoutePlan = '',
     [switch]$AllowSaveAdvance)
+# R25：TOUCHED_IN_SOURCE_SET 的可接受集只在这里定义一次；门会把这段函数原文抽出去 eval，
+# 保证「门用的判据」和「run 用的判据」是同一段代码，不是一个复述。
+# R24：三态判定也是纯函数（门 eval 同一段代码跑真值表），不靠「坏路径会抛」这种易归错因的旁证。
+function Get-CompileOnlyFixtureState([bool]$Requested, [bool]$Copied, [bool]$MarkerOk) {
+    if (-not $Requested) { return 'not-requested' }
+    if ($Copied -and $MarkerOk) { return 'requested-and-compiled' }
+    return 'requested-but-missing'
+}
+
+function Test-CompileOnlyTouchedAcceptable([string]$Value) {
+    return ($Value -eq 'True' -or $Value -eq 'no-touched-cs')
+}
+
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 . (Join-Path $PSScriptRoot 'ProbeBossRoutePlan.ps1')
@@ -471,9 +484,16 @@ if ($CompileOnly) {
             if ($sources -notcontains $extraSource) { $sources += $extraSource }
         }
         if ($BossPresentationFixtureSource) {
-            $fixtureIncluded = @($sources | Where-Object { (Split-Path -Leaf $_) -eq 'RealPlayNamedBossFixture.cs' }).Count -gt 0
-            if (-not $fixtureIncluded) { $fixtureState = 'requested-but-missing'; throw 'COMPILE_ONLY_FIXTURE_NOT_COMPILED' }
-            $fixtureState = 'requested-and-compiled'
+            # 叶子名不可靠（copy 会把它改名为 RealPlayNamedBossFixture.cs）⇒ 只能靠**内容标记**判断
+            # 「请求的是不是真的 named-boss 夹具」。没有标记 ⇒ requested-but-missing（本状态从此可达）。
+            $copiedFlag = @($sources | Where-Object { (Split-Path -Leaf $_) -eq 'RealPlayNamedBossFixture.cs' }).Count -gt 0
+            $markerOk = $false
+            if ($copiedFlag -and (Test-Path -LiteralPath $namedCompileSource -PathType Leaf)) {
+                $markerOk = ([IO.File]::ReadAllText($namedCompileSource)) -match 'RealPlayNamedBossFixture'
+            }
+            $fixtureState = Get-CompileOnlyFixtureState -Requested $true -Copied $copiedFlag -MarkerOk $markerOk
+            $fixtureIncluded = ($fixtureState -eq 'requested-and-compiled')
+            if ($fixtureState -eq 'requested-but-missing') { throw 'COMPILE_ONLY_FIXTURE_NOT_COMPILED' }
         }
         # R25：点名要求的源必须在编译集里，否则红（范围证明）。
         foreach ($requiredSource in @($RequireCompiledSource)) {
@@ -531,6 +551,9 @@ if ($CompileOnly) {
             }
         }
         Write-Output ('COMPILE_ONLY_TOUCHED_IN_SOURCE_SET=' + $touchedInSourceSet)
+        if (-not (Test-CompileOnlyTouchedAcceptable $touchedInSourceSet)) {
+            throw ('COMPILE_ONLY_TOUCHED_NOT_ACCEPTABLE:' + $touchedInSourceSet)
+        }
         Write-Output ('COMPILE_ONLY_TOUCHED=' + ($touchedNames -join ','))
         if ($touchedMissing.Count -gt 0) { Write-Output ('COMPILE_ONLY_TOUCHED_MISSING=' + ($touchedMissing -join ',')) }
         if ($namedSource) { Write-Output ('COMPILE_ONLY_FIXTURE_SOURCE=' + $namedSource) }
@@ -538,6 +561,14 @@ if ($CompileOnly) {
         $compileArgs = @('-nologo','-noconfig','-nostdlib+','-codepage:65001','-langversion:5','-target:library',("-out:$compileDll")) + $refs + $sources
         & $csc @compileArgs *>&1 | Tee-Object -FilePath $compileLog
         $compileExit = $LASTEXITCODE
+        # R25 记录项：`errors=0` 从来不能证明「csc 跑过了」；`warnings=0` 才是「没跑」的可靠信号（本仓基线 145）。
+        $diagText = if (Test-Path -LiteralPath $compileLog) { Get-Content -LiteralPath $compileLog -Raw } else { '' }
+        $warningCount = ([regex]::Matches($diagText, 'warning CS')).Count
+        $errorCount = ([regex]::Matches($diagText, 'error CS')).Count
+        Write-Output ('COMPILE_ONLY_DIAGNOSTICS=errors=' + $errorCount + ' warnings=' + $warningCount)
+        if ($compileExit -eq 0 -and $warningCount -le 0) {
+            throw ('COMPILE_ONLY_NO_DIAGNOSTICS:' + $sources.Count + '-sources-produced-0-warnings')
+        }
         $compileResult = [ordered]@{
             schema = 2
             compileOnly = $true

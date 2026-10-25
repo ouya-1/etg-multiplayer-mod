@@ -1251,6 +1251,15 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 - **「先红后绿」是本项目最强的范围证明**：同一命令、同一集合，改动前在**被改文件**上红（`CS1061 …:1001`），改动后绿 ⇒ 集合包含关系由集合自身证明，不需要清单。凡争议「读数是否覆盖被改文件」，先找同一命令的先红后绿。
 - **基线自我限定（原文照录，勿删）**：「`132`/`145` 这组数不是我测的基线，是 Lead/#95 在警报里给的 `aac92ad7` 读数；我亲手只测了两棵树、两次 run；所以断言只到『当前树与 #317 合入后的树之间没有新增编译告警』，不到『与 `aac92ad7` 逐字节等同』。」⇒ 故 `warnings=145` **只在这两棵树之间可比**。
 
+**⑨ R25 的可接受集、可达性与「跑过了」守卫（minos 三处必修 + 两条记录项，已实现）**
+- **可接受集是代码不是复述**：`TOUCHED_IN_SOURCE_SET` 只接受 `True` / `no-touched-cs`（函数 `Test-CompileOnlyTouchedAcceptable`）；门把**该函数原文抽出来 eval**，喂 `True` / `no-touched-cs` / `unknown:no-git` / `False` 四个值 ⇒ 前两真、后两假；变异（放宽成任何值都收）后同一判据必把 `unknown` 判成可接受 ⇒ 断言红。run 侧命中不可接受值直接 `COMPILE_ONLY_TOUCHED_NOT_ACCEPTABLE:<值>` 失败。
+- **三态可达性靠纯函数真值表，不靠「坏路径会抛」**：`Get-CompileOnlyFixtureState(Requested,Copied,MarkerOk)` 是纯函数，门 eval 同一段代码跑四行真值表；**内容标记**（副本里是否真有 `RealPlayNamedBossFixture`）才是 `requested-but-missing` 的可达构造 —— 因为 copy 会把叶子名改成 `RealPlayNamedBossFixture.cs`，叶子名本身不可信。**实测：CLI 上这个参数在 :387/:390 就被 fixture 定义校验拦下**（坏路径 ⇒ PowerShell `Resolve-Path` 错；存在的非夹具文件 ⇒ `INVALID(route-plan-invalid:fixture)`），**到不了编译层的两个码** ⇒ 两码互斥只在函数真值表 + 分支文本层成立，不在 run 层。这条写出来是为了不把旁证当归错因。
+- **「csc 真的跑了」的机械守卫（记录项 1）**：`COMPILE_ONLY_DIAGNOSTICS=errors=<n> warnings=<n>`；若 `exit==0 && warnings<=0` ⇒ `COMPILE_ONLY_NO_DIAGNOSTICS:<n>-sources-produced-0-warnings` 直接失败。理由：`errors=0` 从来不能证明跑过，`warnings=0` 才是「csc 没跑」的可靠信号（本仓基线 145）。
+- **反思三条分支各有断言（措辞更正：两条 INVALID + 一条普通串）**：`fixture-mod-missing`（普通串）/ `INVALID(probe:isclient-property-missing)` / `INVALID(probe:isclient-value-null)` 各一条；变异文本**喂给同一条表达式**再断言其为 `$false`，而不是「替换后自查记号没了」。
+- **两句自曝原文进正文（记录项 2）**：
+  1. 「第一版 touched 用 `try/catch` 兜住 git ⇒ git 失败时**静默变成 `no-touched-cs`**（看着正常，其实没算）。已改成不吞异常：`unknown:no-git` / `unknown:merge-base-failed` / `unknown:diff-failed` 逐种写明。」
+  2. 「第二版把仓库根写成了 `$projectRoot`（该脚本里不存在）⇒ 直接 `COMPILE_ONLY_FAIL=The variable '$projectRoot' cannot be retrieved…`、**csc 根本没跑**（`errors=0 warnings=0` 但 `CO_EXIT=1`）。已改用 `$project`（`$PSScriptRoot` 的父目录兜底）。**「绿读数 + 没跑」比红更危险**。」
+
 **⑥ 访问器到达计数（#317 产品半的覆盖责任落在本 lane 的 #77-B）**
 
 minos 对 #317 产品半的台账原话：

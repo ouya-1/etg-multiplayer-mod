@@ -79,7 +79,7 @@ Check 'R23 self: gate expectation matches the observed harness failures' ($actua
 $probeText = Get-Content -LiteralPath (Join-Path $RepoRoot 'tests/run_real_play_probe.ps1') -Raw
 $fixtureTriState = ($probeText -match "'not-requested'") -and ($probeText -match "'requested-and-compiled'") -and ($probeText -match "'requested-but-missing'")
 Check 'R24: fixture inclusion is three-state, not a boolean' $fixtureTriState ''
-Check 'R24: requested-but-missing fails loudly' ($probeText -match "fixtureState = 'requested-but-missing'; throw 'COMPILE_ONLY_FIXTURE_NOT_COMPILED'") ''
+Check 'R24: requested-but-missing fails loudly' (($probeText -match 'COMPILE_ONLY_FIXTURE_NOT_COMPILED') -and ($probeText -match 'fixtureState -eq ''requested-but-missing''')) ''
 Check 'R25: readout prints FIXTURE_STATE and TOUCHED_IN_SOURCE_SET' (($probeText -match "COMPILE_ONLY_FIXTURE_STATE=") -and ($probeText -match "COMPILE_ONLY_TOUCHED_IN_SOURCE_SET=")) ''
 Check 'R25: caller can require a named source to be compiled' (($probeText -match '\$RequireCompiledSource') -and ($probeText -match 'COMPILE_ONLY_REQUIRED_SOURCE_NOT_COMPILED')) ''
 $mutantTri = $probeText -replace "'requested-but-missing'", "'not-requested'"
@@ -88,6 +88,54 @@ Check 'mutant: collapsing the three-state back to a boolean is detected' (-not $
 Check 'R24: reflection GetProperty is fail-loud, not silently cast' (($presentationText -match 'INVALID\(probe:isclient-property-missing\)') -and (-not ($presentationText -match '\(bool\)typeof\(EtgMultiplayerPlugin\)\.GetProperty'))) ''
 $mutantReflect = $presentationText -replace 'INVALID\(probe:isclient-property-missing\)', 'false'
 Check 'mutant: dropping the fail-loud guard on GetProperty is detected' (-not ($mutantReflect -match 'INVALID\(probe:isclient-property-missing\)')) ''
+
+# ---------- 10) minos 需修 1/2/3：可达性、可接受集（同一段代码）、反射三条 ----------
+# 需修 2：把 probe 里的 Test-CompileOnlyTouchedAcceptable 原文抽出来 eval ⇒ 门与 run 用同一段判据。
+$acceptMatch = [regex]::Match($probeText, '(?ms)function Test-CompileOnlyTouchedAcceptable.*?\n\}')
+Check 'R25: acceptance predicate is a single extractable function' $acceptMatch.Success ''
+if ($acceptMatch.Success) {
+    $acceptText = $acceptMatch.Value
+    Invoke-Expression $acceptText
+    Check 'R25: True is acceptable' (Test-CompileOnlyTouchedAcceptable 'True') ''
+    Check 'R25: no-touched-cs is acceptable' (Test-CompileOnlyTouchedAcceptable 'no-touched-cs') ''
+    Check 'R25: unknown:* is rejected' (-not (Test-CompileOnlyTouchedAcceptable 'unknown:no-git')) ''
+    Check 'R25: False is rejected (changed .cs not compiled)' (-not (Test-CompileOnlyTouchedAcceptable 'False')) ''
+    # 负控：把可接受集放宽（任何值都收）⇒ 同一判据必须把 unknown 判成「可接受」⇒ 上面那条会红
+    $mutantAccept = $acceptText -replace "\-eq 'no-touched-cs'", '-eq $Value'
+    Invoke-Expression ($mutantAccept -replace 'function Test-CompileOnlyTouchedAcceptable', 'function Test-MutantAcceptable')
+    Check 'mutant: widening the acceptance set is detectable' (Test-MutantAcceptable 'unknown:no-git') ''
+    Check 'R25: run fails loudly on unacceptable touched value' ($probeText -match 'COMPILE_ONLY_TOUCHED_NOT_ACCEPTABLE') ''
+}
+# 需修 1：三态里的 requested-but-missing 必须可达（内容标记守卫）+ 两条失败码互斥
+# 需修 1（minos）：三态判定抽成纯函数，门 eval 同一段代码跑真值表 —— 而不是拿「坏路径会抛」当归错因的旁证。
+$stateMatch = [regex]::Match($probeText, '(?ms)function Get-CompileOnlyFixtureState.*?\n\}')
+Check 'R24: fixture state decision is a single extractable function' $stateMatch.Success ''
+if ($stateMatch.Success) {
+    $stateText = $stateMatch.Value
+    Invoke-Expression $stateText
+    Check 'R24: not requested => not-requested' ((Get-CompileOnlyFixtureState $false $false $false) -eq 'not-requested') ''
+    Check 'R24: requested+compiled+marker => requested-and-compiled' ((Get-CompileOnlyFixtureState $true $true $true) -eq 'requested-and-compiled') ''
+    Check 'R24: requested+compiled but wrong content => requested-but-missing (reachable)' ((Get-CompileOnlyFixtureState $true $true $false) -eq 'requested-but-missing') ''
+    Check 'R24: requested but never copied => requested-but-missing' ((Get-CompileOnlyFixtureState $true $false $false) -eq 'requested-but-missing') ''
+    # 负控：让判定忽略 marker（退化成只看 copied）⇒ 第 3 行必红
+    $mutantState = $stateText -replace '-and \$MarkerOk', ''
+    Invoke-Expression ($mutantState -replace 'function Get-CompileOnlyFixtureState', 'function Get-MutantFixtureState')
+    Check 'mutant: ignoring the content marker is detectable' ((Get-MutantFixtureState $true $true $false) -ne 'requested-but-missing') ''
+}
+Check 'R24: two distinct failure codes exist (NOT_COPIED vs NOT_COMPILED)' (($probeText -match 'COMPILE_ONLY_FIXTURE_NOT_COPIED') -and ($probeText -match 'COMPILE_ONLY_FIXTURE_NOT_COMPILED')) ''
+# 记录项 1：csc 真的跑过的机械守卫
+Check 'R25: compile actually ran (warnings > 0 guard exists)' (($probeText -match 'COMPILE_ONLY_NO_DIAGNOSTICS') -and ($probeText -match 'COMPILE_ONLY_DIAGNOSTICS=errors=')) ''
+# 需修 3：反射 fail-loud 三条分支各一条断言，且变异文本喂给同一条表达式
+$reflectOk = {
+    param([string]$Text)
+    ($Text -match '"fixture-mod-missing"') -and
+    ($Text -match 'INVALID\(probe:isclient-property-missing\)') -and
+    ($Text -match 'INVALID\(probe:isclient-value-null\)') -and
+    (-not ($Text -match '\(bool\)typeof\(EtgMultiplayerPlugin\)\.GetProperty'))
+}
+Check 'R24: reflection declares two INVALID markers + one plain string' (& $reflectOk $presentationText) ''
+$mutantReflectText = $presentationText -replace 'INVALID\(probe:isclient-value-null\)', '"false"'
+Check 'mutant: dropping one of the INVALID markers is detected by the same expression' (-not (& $reflectOk $mutantReflectText)) ''
 
 $fail = @($checks | Where-Object { -not $_.ok })
 $checks | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
