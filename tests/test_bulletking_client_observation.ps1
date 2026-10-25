@@ -253,7 +253,8 @@ if (Test-Path -LiteralPath $productDll -PathType Leaf) {
     # ---- 入口 A：夹具 runner 的 dry-run ----
     $dryOut = Join-Path $RepoRoot ('build/dry-' + [guid]::NewGuid().ToString('N').Substring(0,8))
     $dryText = (& $pwshExe -NoProfile -File (Join-Path $RepoRoot 'tests/fixtures/boss-presentation-bulletking-room/run.ps1') -EmitArgvOnly -ProductPath $productDll -Out $dryOut 2>&1) -join $NL
-    $dryMatch = [regex]::Match($dryText, 'FIXTURE_ARGV fixtureSource=(?<fs>.+?) fixtureId=(?<fi>[^ ]+) routePlan=(?<rp>.+?)(?
+    $dryMatch = [regex]::Match($dryText, 'FIXTURE_ARGV fixtureSource=(?<fs>.+?) fixtureId=(?<fi>[^ ]+) routePlan=(?<rp>.+?)(
+?
 |$)')
     Check 'R28: dry-run prints FIXTURE_ARGV' $dryMatch.Success ''
     # ---- 入口 B：-CompileOnly（与窗口同参）----
@@ -262,7 +263,8 @@ if (Test-Path -LiteralPath $productDll -PathType Leaf) {
                 '-OutputDirectory', $coOut, '-BossPresentationFixtureSource', $driverPath,
                 '-BossPresentationFixtureId', 'boss-presentation-bulletking-room', '-RoutePlan', $planPath)
     $coText = (& $pwshExe @coArgs 2>&1) -join $NL
-    $coMatch = [regex]::Match($coText, 'COMPILE_ONLY_ARGV fixtureSource=(?<fs>.+?) fixtureId=(?<fi>[^ ]+) routePlan=(?<rp>.+?)(?
+    $coMatch = [regex]::Match($coText, 'COMPILE_ONLY_ARGV fixtureSource=(?<fs>.+?) fixtureId=(?<fi>[^ ]+) routePlan=(?<rp>.+?)(
+?
 |$)')
     Check 'R28: compile-only prints COMPILE_ONLY_ARGV' $coMatch.Success ''
     # ---- 跨入口**运行时值**相等（不是名字对应，也不是「两边都自称绝对路径」）----
@@ -298,7 +300,6 @@ if ($fail.Count -gt 0) {
     throw ('client observation checks failed: ' + (($fail | ForEach-Object { $_.name }) -join ','))
 }
 $passedCount = @($checks | Where-Object { $_.ok }).Count
-if ($notRun.Count -gt 0) {
-    $notRun | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
-}
+# 跳过必须连**原因**一起露面：只给计数等于「声明了但没露面」。
+foreach ($n in $notRun) { Write-Host ('NOTRUN ' + $n.name + ' reason=' + $n.reason) }
 Write-Host ('PASS client observation checks=' + $checks.Count + ' passed=' + $passedCount + ' notRun=' + $notRun.Count + ' skeletonSha256=' + $d3 + ' selfCheck=' + $SelfCheck.IsPresent)
