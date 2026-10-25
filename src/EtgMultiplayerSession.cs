@@ -561,6 +561,13 @@ namespace EtgMultiplayer
                 player.clipFrame = data[20];
                 player.sprLocalX = (data[21] - 128) / 8f;
                 player.floor = BitConverter.ToUInt16(data, 22);
+                // #325 C2: a same-source-sample revision still proves the peer's position
+                // is known on this floor and that the link is alive, so availability follows;
+                // the sample's own clocks stay untouched so the real segment spacing survives.
+                bool revisionHadPos = player.hasPos;
+                player.hasPos = true;
+                player.lastPacketTime = arrivalTime;
+                if (!revisionHadPos) LogPoseAvailability(player, true, "same-rev", poseSeq);
                 sameRevAccepted++;
                 return;
             }

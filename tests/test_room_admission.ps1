@@ -137,7 +137,7 @@ $mutations = @(
     @{ Name = 'corners-not-hashed'; File = 'RoomMethods.cs';
        Before = 'for (int i = RoomFootprintWire.Offset; i < data.Length; i++)';
        After = 'for (int i = data.Length; i < data.Length; i++)';
-       Expected = 'FAIL same sample corner revision updates without refreshing time' },
+       Expected = 'FAIL same sample corner revision refreshes arrival freshness only' },
     @{ Name = 'wire-accepts-tail'; File = 'EtgMultiplayerRoomFootprintWire.cs';
        Before = 'packet.Length != Offset + Size'; After = 'packet.Length < Offset + Size';
        Expected = 'FAIL exact wire length 74' },
