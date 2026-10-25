@@ -969,4 +969,32 @@ ELEVATOR-DIAG-CHECKS checked=21 triStateCases=4/4 negativeControls=9/9 pluginCas
 - 夹具能力不足 ⇒ 票面 `BLOCKED(fixture:<原因>)` + **「本窗未产生任何产品读数」**，不归因产品。
 
 ---
+### 9.23 GO-92d 窗读数与判读（post-#324 首窗）
+
+#### 窗内两行（原文）
+```
+A3983 … verdict=veto:readings-missing:position roster=2 connected=2 dist=[0:0.49,1:unobserved(input-missing:position)] missing=[1:no-pos] source=prefix
+A3984 Exit gate blocked: reason=readings-missing:position … missing=[1:no-pos]
+```
+- 1→2 读到 `verdict=allow`（#324 验收之一）；2→3 读到 `verdict=veto:readings-missing:position`（之二）。**本窗未到 boss 房** ⇒ `DRAGUN-WINDOW-PHASES=MISSING(window-never-reached-boss-room)`、`n5=MISSING(同上)`。
+
+#### ① `no-pos` 触发条件（离线源码核对）
+- **出串点**：`src/EtgMultiplayerExits.cs:273` `if (!remote.hasPos) return ExitGateReceipt.CauseNoPos;`（`ExitGatePositionCause`，只对 `connected && blocking` 的远端 slot 求值）。
+- **`hasPos` 何时 true**：仅被 `poseGate` **接受**的姿态样本路径 —— `src/EtgMultiplayerSession.cs:558` 与 `:683`；前置链：①slot 连接 ②`poseGate.Ingest` 返回 `Accepted`（session key/epoch 匹配、序列单调、非重复、非陈旧）③**非** `SameSampleRevision` 分支。
+- **易漏机制**：`SameSampleRevision`（`:526-549`）更新 `netPos` 但**提前 `return`、不置 `hasPos`** ⇒ 若 B 只重复同一源样本的修订，`no-pos` 恒成立。
+- **要让 1 号位可读**：B 必须真加入会话并持续发送**被接受的不同源样本**姿态包，且 `remote.floor == hostFloorCounter`、`lastPacketTime` 在 `ExitGatePositionFreshness` 内。
+
+#### ② B 侧是否真加入：**无收据** ⇒ 视为未加入，veto 属**正确行为**
+- 本窗 B 侧日志仅 1 行 `Exit gate hooks applied …`；**未出现** `Connection <reason>: <handle> slot=<n>`（`src/EtgMultiplayerSession.cs:877`）等会话/席位行。
+- 交叉印证：`roster=2 connected=2` ⇒ 主机认为 1 号位连接存在；`hasPos=false` ⇒ **从未收到可接受姿态样本** ⇒ 与「B 未真正加入 / 未推姿态」一致。
+- 结论：本次 veto **不是误拦**；票面原因栏写 **「门 veto:`readings-missing:position`(`missing=[1:no-pos]`)，B 侧无收据」**，**不写**「前缀 veto 误拦」。缺 B 侧收据的旧窗不得作产品结论。
+
+#### ③ 反射修复生效（本窗关键阳性）
+- 本窗读到 **`enqueued=0` / `consumed=0`（可读）**，不再是 `unobserved(input-missing:enqueued)` ⇒ 全限定名 + `GetField` 修复生效。
+- 措辞固定：**「可观测且为 0」≠「不可观测」**；本窗 2→3 未离场 ⇒ `deferredFloorEnqueued++`（`src/EtgMultiplayerFloors.cs:152`）未执行，0 是**正确读数**。
+
+#### 票面
+- `BLOCKED(fixture:elevator-unavailable)` 成立；原因栏按 ② 的写法。
+- **#324 验收已满足**（1→2 `allow` + 2→3 `veto` 两条 `verdict=` 均读到）；**暂不**升格产品缺陷票，先修 B 侧加入/姿态推送能力。
+
 `rebaselined:a6b820f→de8a41c→89bf7d2→a081604→ae8ab8a→69bcc85→32ed5e5, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation closed, §9.8 minos text fixes, §9.9 fixture, §9.10 main-runner precheck + N1-N5 bindings, §9.11 pin + final precheck)`
