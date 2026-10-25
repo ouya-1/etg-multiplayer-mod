@@ -182,6 +182,11 @@ pin 路径「这条基线怎么来的」用**另一个字段** `bossRoomSource �
 
 **附则二**：三态标记优先于布尔标记 —— 例 `fixtureIncluded` 的 `false` 既可能「没传开关」也可能「路径不对」，必须拆成 `not-requested` / `requested-and-compiled` / `requested-but-missing`，且**`requested-but-missing` 直接失败**；读数行同时打印 `touchedInSourceSet=True/False`。
 
+## R30 文件不得在自己的内容里引用自己的哈希
+**任何文件都不得在自己的正文里写出自己的哈希值** —— 一写入即刻过期（自指 sha 悖论）。现值一律用「以 `sha256sum` 现算为准」或放到另一个文件。
+**实例**：`⑱` 曾写「`plan=` = 本 PREREG sha256（现 `57004fb1`）」—— 而这一笔本身就要改 PREREG ⇒ **写进去的那一刻就已经过期**。这不是粗心，是结构性的。
+**推论**：**哈希只能出现在「引用者」里，不能出现在「被引用者」里。** 目前流转中的四种 sha（模板 / PREREG / patch / log）都受此约束 —— 收据可以写它们，模板不能写自己，PREREG 不能写自己。
+
 ## R29 修复位移（fix displacement）
 **每修一处，问题常会挪到相邻的一层 —— 而下一层往往没人看。遇到「明明修好了却不生效」，先想一想是不是位移到了「采集 / 记录 / 汇总 / 驱动」层。**
 
