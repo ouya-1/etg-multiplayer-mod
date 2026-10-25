@@ -27,16 +27,14 @@ public sealed partial class RealPlayProbe
         BeholsterObservation);
     }
 
-    private const float BeholsterDefaultObservationSeconds = 120f;
-
     private static float BeholsterObservationBudgetSeconds()
     {
         string raw = Environment.GetEnvironmentVariable("ETGM_BOSS_OBSERVATION_SECONDS");
-        if (string.IsNullOrEmpty(raw)) return BeholsterDefaultObservationSeconds;
+        if (string.IsNullOrEmpty(raw)) throw new InvalidOperationException("missing fixture observationSeconds: ETGM_BOSS_OBSERVATION_SECONDS");
         float seconds;
         if (!float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out seconds)
             || seconds < 1f || seconds > 600f)
-            return BeholsterDefaultObservationSeconds;
+            throw new InvalidOperationException("invalid fixture observationSeconds: " + raw);
         return seconds;
     }
 

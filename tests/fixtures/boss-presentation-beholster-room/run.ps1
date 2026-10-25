@@ -117,8 +117,12 @@ try {
             $entry = $receipt.roomEntry
             if ($null -eq $entry -or $receipt.test_id -ne $id -or $receipt.issue -ne [int]$config.issue -or
                 $entry.transport.floorAfter -ne [int]$config.targetFloor -or -not (Test-ExpectedBossRoom $entry.room.roomName) -or
-                $entry.room.bossGuid -ne $config.bossGuid -or $entry.transport.normalRoomsCleared -ne 0 -or
-                $entry.transport.pinUsed -ne $false -or $entry.transport.forbidden -ne 'none' -or
+                $entry.room.bossGuid -ne $config.bossGuid -or
+                $entry.room.bossGuidSeen -ne [string]$config.expectedBossGuidSeen -or
+                $entry.room.bossPlacedCount -ne [int]$config.expectedBossPlacedCount -or
+                $entry.room.seedBaseline -ne 'matches' -or
+                $entry.transport.normalRoomsCleared -ne 0 -or
+                $entry.transport.pinUsed -ne [bool]$config.pinBossRoom -or $entry.transport.forbidden -ne 'none' -or
                 $entry.problem -ne '-' -or $entry.fourLines.room -ne $true -or
                 $entry.fourLines.gather -ne $true -or $entry.fourLines.introCardBar -ne $true) { $transport = $false }
         }
@@ -133,8 +137,10 @@ try {
             productSha256 = (Get-FileHash -LiteralPath $arguments.ProductPath -Algorithm SHA256).Hash
             roomName = if ($receipts.Contains('A') -and $null -ne $receipts.A.roomEntry) { [string]$receipts.A.roomEntry.room.roomName } else { $null }
             bossGuidSeen = if ($receipts.Contains('A') -and $null -ne $receipts.A.roomEntry) { [string]$receipts.A.roomEntry.room.bossGuidSeen } else { $null }
-            bossPlacedCount = if ($receipts.Contains('A') -and $null -ne $receipts.A.roomEntry) { [int]$receipts.A.roomEntry.room.bossPlacedCount } else { 0 }
-            seedBaseline = if ($null -eq $config.PSObject.Properties['seed']) { 'unset(no-seed-declared)' } else { 'declared(see fixture.seed)' }
+            bossPlacedCount = if ($receipts.Contains('A') -and $null -ne $receipts.A.roomEntry) { [int]$receipts.A.roomEntry.room.bossPlacedCount } else { 'unobserved(no-receipts)' }
+            saveIsolation = 'unobserved(no-explicit-save-dirs)'
+            pinUsed = if ($receipts.Count -eq 2 -and $null -ne $receipts.A.roomEntry) { [bool]$receipts.A.roomEntry.transport.pinUsed } else { 'unobserved(no-receipts)' }
+            seedBaseline = if ($receipts.Contains('A') -and $null -ne $receipts.A.roomEntry) { [string]$receipts.A.roomEntry.room.seedBaseline } else { 'unobserved(no-receipts)' }
             launchRequested = [bool]$LaunchGame; observeOnly = [bool]$ObserveOnly
             transport = 'native-elevator-direct-boss-room'; normalRoomsCleared = 0
             characterAttack = 'unchanged #84 native attack'; receipts = $receipts

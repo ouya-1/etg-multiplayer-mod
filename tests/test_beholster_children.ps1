@@ -61,9 +61,22 @@ $runText = [IO.File]::ReadAllText((Join-Path $project 'tests\fixtures\boss-prese
 if (-not $runText.Contains('ETGM_BOSS_OBSERVATION_SECONDS')) { throw 'Fixture wrapper does not pass observationSeconds to the observer.' }
 if ($runText -notmatch 'if \(\$LaunchGame -and \$null -ne \$config\.PSObject\.Properties\[''seedBaseline''\]\)') { throw 'Fixture seed baseline gate is not launch-scoped.' }
 if (-not $runText.Contains('INVALID(fixture:seed-baseline-diverged)')) { throw 'Fixture seed baseline gate does not throw the divergence token.' }
-if (-not $runText.Contains("unset(no-seed-declared)")) { throw 'Wrapper receipt does not mark seedBaseline=unset(no-seed-declared).' }
+if (-not $runText.Contains("`$receipts.A.roomEntry.room.seedBaseline")) { throw 'Wrapper receipt does not read the shared seedBaseline field.' }
+if (-not $runText.Contains('saveIsolation =')) { throw 'Wrapper receipt does not print saveIsolation.' }
+if (-not $runText.Contains('pinUsed =')) { throw 'Wrapper receipt does not print pinUsed.' }
+if (-not $runText.Contains("`$entry.room.seedBaseline -ne 'matches'")) { throw 'Wrapper transport gate does not require shared seedBaseline=matches.' }
+if (-not $runText.Contains('$entry.room.bossGuidSeen') -or -not $runText.Contains('$entry.room.bossPlacedCount')) { throw 'Wrapper transport gate does not require bossGuidSeen/bossPlacedCount.' }
+if (-not $runText.Contains('$entry.room.bossGuid -ne $config.bossGuid')) { throw 'Wrapper transport gate does not require bossGuid identity.' }
+if (-not ([IO.File]::ReadAllText((Join-Path $project 'tests\RealPlayBossPresentationFixture.cs')).Contains('INVALID(fixture:boss-guid-mismatch)'))) { throw 'Shared fixture lacks boss-guid-mismatch negative control.' }
+$fixtureConfig = Get-Content -LiteralPath (Join-Path $project 'tests\fixtures\boss-presentation-beholster-room\fixture.json') -Raw | ConvertFrom-Json
+if ([int]$fixtureConfig.seed -ne 3 -or [string]$fixtureConfig.saveMode -ne 'fresh' -or $fixtureConfig.pinBossRoom -ne $false) { throw 'Beholster fixture must be seed=3/fresh/pinBossRoom=false.' }
+if ([string]$fixtureConfig.expectedRoom.namePattern -ne 'BeholsterRoom' -or @($fixtureConfig.expectedRoom.allowed).Count -ne 1 -or [string]$fixtureConfig.expectedRoom.allowed[0] -ne 'BeholsterRoom_AG&D_04') { throw 'Beholster expectedRoom pattern/allowed drifted.' }
+if ([string]$fixtureConfig.expectedBossGuidSeen -ne '4b992de5b4274168a8878ef9bf7ea36b' -or [int]$fixtureConfig.expectedBossPlacedCount -ne 1) { throw 'Beholster boss identity criteria drifted.' }
+if ($observerText -notmatch 'expectedRoom = "BeholsterRoom"') { throw 'Observer registration does not use the BeholsterRoom prefix.' }
 if (-not $observerText.Contains('ETGM_BOSS_OBSERVATION_SECONDS')) { throw 'Observer does not read the fixture observationSeconds env.' }
-if ($observerText -match 'observationSeconds\s*=\s*120') { throw 'Observer hard-codes the 120 s fixture budget.' }
+# Shared fixture identity keeps the fixture's numeric observationSeconds; the driver's actual
+# WindowFull budget still comes from BeholsterObservationBudgetSeconds()/env and must not be a literal.
+if ($observerText -notmatch 'private static float BeholsterObservationBudgetSeconds\(') { throw 'Observer lacks the fixture-budget accessor.' }
 if ($observerText -match 'WindowFull\([^)]*120') { throw 'WindowFull hard-codes 120 instead of fixture budget.' }
 Write-Output 'BEHOLSTER-OBSERVER LIFECYCLE STATIC PASS'
 
