@@ -19,12 +19,23 @@ public sealed partial class RealPlayProbe
         RegisterBossPresentationFixture(new BossPresentationFixtureIdentity {
             testId = "boss-presentation-beholster-room", issue = 82, bossGuid = "4b992de5b4274168a8878ef9bf7ea36b",
             targetFloor = 2, expectedRoom = "BeholsterRoom01",
-            observationSeconds = 120f
+            observationSeconds = BeholsterObservationBudgetSeconds()
         },
         delegate(RealPlayProbe probe, RoomHandler room) {
             return probe.ObserveBeholsterPresentation(room);
         },
         BeholsterObservation);
+    }
+
+    private static float BeholsterObservationBudgetSeconds()
+    {
+        string raw = Environment.GetEnvironmentVariable("ETGM_BOSS_OBSERVATION_SECONDS");
+        float seconds;
+        if (string.IsNullOrEmpty(raw)
+            || !float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out seconds)
+            || seconds < 1f || seconds > 600f)
+            throw new InvalidOperationException("missing fixture observationSeconds: ETGM_BOSS_OBSERVATION_SECONDS");
+        return seconds;
     }
 
     // ---- observation state (A = host, B = client) ----
@@ -55,6 +66,12 @@ public sealed partial class RealPlayProbe
     private float BhHostHpFirst = -1f, BhHostHpLast = -1f, BhHostHpMax = -1f;
     private string BhHostMapRetired = "-";
     private string BhClientMapRetired = "-";
+    private string BhLastPhase = "";
+    private float BhNextHeartbeat;
+    private int BhObservedSeconds;
+    private string BhExitReason = "deadline";
+    private bool BhClientTableMissing;
+    private bool BhChargeTableMissing;
 
     private string BeholsterProductIdentity()
     {
@@ -117,28 +134,75 @@ public sealed partial class RealPlayProbe
     {
         BhProduct = BeholsterProductIdentity();
         BhRoom = (room == null ? "no-room" : room.GetRoomName() + "@" + (room.area == null ? "no-area" : room.area.basePosition.ToString()));
+        BhSamples = 0;
+        BhLastPhase = "";
+        BhNextHeartbeat = 0f;
+        BhObservedSeconds = 0;
+        BhExitReason = "deadline";
+        BhClientTableMissing = false;
+        BhChargeTableMissing = false;
+        int budget = (int)BossFixtureRegistrationIdentity.observationSeconds;
         BossFixtureLogBoth("BEHOLSTER-BEGIN role=" + role + " product=" + BhProduct + " room=" + BhRoom
             + " bossGuid=" + BossFixtureRegistrationIdentity.bossGuid + " targetFloor=" + BossFixtureRegistrationIdentity.targetFloor
-            + " observationSeconds=" + BossFixtureRegistrationIdentity.observationSeconds.ToString("0", CultureInfo.InvariantCulture));
+            + " observationSeconds=" + bossObservationSecondsText(budget));
+        BossFixtureLogBoth("BEHOLSTER-OBSERVER " + BeholsterRoomLog.Attach(role, BhRoom, BhSamples));
         float started = Time.realtimeSinceStartup;
-        float limit = started + BossFixtureRegistrationIdentity.observationSeconds;
+        float limit = started + budget;
         float next = 0f;
         float postDeathUntil = -1f;
-        while (Time.realtimeSinceStartup < limit)
+        bool summarized = false;
+        try
         {
-            if (Time.realtimeSinceStartup >= next)
+            while (Time.realtimeSinceStartup < limit)
             {
-                next = Time.realtimeSinceStartup + 0.5f;
-                SampleBeholsterPresentation(room, "fight");
+                if (Time.realtimeSinceStartup >= next)
+                {
+                    next = Time.realtimeSinceStartup + 0.25f;
+                    string phase = BeholsterPhase();
+                    if (phase != BhLastPhase)
+                    {
+                        BhLastPhase = phase;
+                        BossFixtureLogBoth("BEHOLSTER-OBSERVER " + BeholsterRoomLog.Phase(role, phase, BhRoom, BhSamples));
+                    }
+                    SampleBeholsterPresentation(room, phase);
+                }
+                if (Time.realtimeSinceStartup >= BhNextHeartbeat)
+                {
+                    BhNextHeartbeat = Time.realtimeSinceStartup + 5f;
+                    BossFixtureLogBoth("BEHOLSTER-OBSERVER " + BeholsterRoomLog.Heartbeat((int)(Time.realtimeSinceStartup - started), BhSamples, BhLastPhase, BhRoom));
+                }
+                if ((BhHostDeathSeen || BhClientDeathSeen) && postDeathUntil < 0f)
+                    postDeathUntil = Time.realtimeSinceStartup + 20f;
+                if (postDeathUntil > 0f && Time.realtimeSinceStartup > postDeathUntil) { BhExitReason = "death-chain"; break; }
+                if (BhHostSeen && BhHostRetired && BhClientSeen && BhClientRetired) { BhExitReason = "retired"; break; }
+                yield return null;
             }
-            if ((BhHostDeathSeen || BhClientDeathSeen) && postDeathUntil < 0f)
-                postDeathUntil = Time.realtimeSinceStartup + 20f;
-            if (postDeathUntil > 0f && Time.realtimeSinceStartup > postDeathUntil) break;
-            if (BhHostSeen && BhHostRetired && BhClientSeen && BhClientRetired) break;
-            yield return null;
         }
-        SampleBeholsterPresentation(room, "final");
-        SummarizeBeholsterObservation();
+        finally
+        {
+            if (!summarized)
+            {
+                summarized = true;
+                try { SampleBeholsterPresentation(room, "final"); }
+                catch (Exception error) { BossFixtureLogBoth("BEHOLSTER-SAMPLE-FAILED role=" + role + " final " + error.Message); }
+                BhObservedSeconds = (int)(Time.realtimeSinceStartup - started);
+                try { SummarizeBeholsterObservation(BhObservedSeconds, BhExitReason); }
+                catch (Exception error) { BossFixtureLogBoth("BEHOLSTER-SUMMARY-FAILED role=" + role + " " + error.Message); }
+            }
+        }
+    }
+
+    private static string bossObservationSecondsText(int value)
+    {
+        return value.ToString("0", CultureInfo.InvariantCulture);
+    }
+
+    private string BeholsterPhase()
+    {
+        if (BhHostDeathSeen || BhClientDeathSeen) return "death";
+        if (BhHostRetired || BhClientRetired) return "retired";
+        if (BossFixtureIntroSeen) return "intro";
+        return "fight";
     }
 
     internal void SampleBeholsterPresentation(RoomHandler room, string phase)
@@ -362,7 +426,12 @@ public sealed partial class RealPlayProbe
     {
         text = "";
         IDictionary map = Field<IDictionary>("bossChildren");
-        if (map == null || actor == null) return 0;
+        if (map == null)
+        {
+            if (client) BhClientTableMissing = true;
+            return 0;
+        }
+        if (actor == null) return 0;
         foreach (DictionaryEntry entry in map)
         {
             object children = entry.Value;
@@ -456,7 +525,12 @@ public sealed partial class RealPlayProbe
     {
         views = 0;
         IDictionary chargeViews = Field<IDictionary>("chargeViews");
-        if (chargeViews == null || actor == null) return 0;
+        if (chargeViews == null)
+        {
+            BhChargeTableMissing = true;
+            return 0;
+        }
+        if (actor == null) return 0;
         int parts = 0;
         foreach (DictionaryEntry entry in chargeViews)
         {
@@ -472,8 +546,10 @@ public sealed partial class RealPlayProbe
         return parts;
     }
 
-    private void SummarizeBeholsterObservation()
+    private void SummarizeBeholsterObservation(int observedSeconds, string exitReason)
     {
+        BhObservedSeconds = observedSeconds;
+        BhExitReason = exitReason;
         BeholsterObservationSummaryValues values = new BeholsterObservationSummaryValues();
         values.Implemented = true;
         values.Complete = true;
@@ -532,11 +608,15 @@ public sealed partial class RealPlayProbe
         values.ClientMapRetired = BhClientMapRetired;
         values.Samples = BhSamples;
         string[] summary = BeholsterObservationSummary.Build(values);
+        if (BhClientTableMissing && (BhHostSeen || BhClientSeen)) summary[1] = "PENDING(#316) client bossChildren accessor unavailable";
+        if (BhChargeTableMissing && (BhHostLaserStartSeen || BhHostLaserStopSeen || BhHostBeamSeen)) summary[2] = "PENDING(#316) client chargeViews accessor unavailable";
         BeholsterObservation.N1 = summary[0];
         BeholsterObservation.N2 = summary[1];
         BeholsterObservation.N3 = summary[2];
         BeholsterObservation.N4 = summary[3];
         BeholsterObservation.N5 = summary[4];
+        int budget = (int)BossFixtureRegistrationIdentity.observationSeconds;
+        int windowFull = BeholsterRoomLog.WindowFull(observedSeconds, exitReason, budget);
         BeholsterObservation.status = "INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)";
         BeholsterObservation.notes = "product=" + BhProduct + " role=" + role + " room=" + BhRoom
             + " hpFirst=" + BhHostHpFirst.ToString("0.0", CultureInfo.InvariantCulture)
@@ -544,13 +624,52 @@ public sealed partial class RealPlayProbe
             + " hpMax=" + BhHostHpMax.ToString("0.0", CultureInfo.InvariantCulture)
             + " hostTentacles=" + BhHostTentaclesMax + " hostGuns=" + BhHostGunsMax
             + " clientTentacles=" + BhClientTentaclesMax + " clientGuns=" + BhClientGunsMax
-            + " samples=" + BhSamples;
+            + " samples=" + BhSamples + " observedSeconds=" + observedSeconds
+            + " exitReason=" + exitReason + " windowFull=" + windowFull;
         BossFixtureLogBoth("BEHOLSTER-RESULT " + BeholsterObservation.notes);
         BossFixtureLogBoth("BEHOLSTER-N1 " + BeholsterObservation.N1);
         BossFixtureLogBoth("BEHOLSTER-N2 " + BeholsterObservation.N2);
         BossFixtureLogBoth("BEHOLSTER-N3 " + BeholsterObservation.N3);
         BossFixtureLogBoth("BEHOLSTER-N4 " + BeholsterObservation.N4);
         BossFixtureLogBoth("BEHOLSTER-N5 " + BeholsterObservation.N5);
+        BossFixtureLogBoth("BEHOLSTER-SUMMARY " + BeholsterRoomLog.Summary(BhSamples, observedSeconds, exitReason, budget, BhRoom));
+        BossFixtureLogBoth("BEHOLSTER-OBSERVER " + BeholsterRoomLog.Exit(observedSeconds, exitReason, BhSamples, BhRoom));
+    }
+}
+
+internal static class BeholsterRoomLog
+{
+    internal static string Attach(string role, string room, int samples)
+    {
+        return "attach role=" + role + " room=" + room + " samples=" + samples;
+    }
+
+    internal static string Phase(string role, string phase, string room, int samples)
+    {
+        return "phase role=" + role + " phase=" + phase + " room=" + room + " samples=" + samples;
+    }
+
+    internal static string Heartbeat(int observedSeconds, int samples, string phase, string room)
+    {
+        return "alive observedSeconds=" + observedSeconds + " samples=" + samples + " phase=" + phase + " room=" + room;
+    }
+
+    internal static string Summary(int samples, int observedSeconds, string exitReason, int budgetSeconds, string room)
+    {
+        return "samples=" + samples + " observedSeconds=" + observedSeconds
+            + " exitReason=" + exitReason + " windowFull=" + WindowFull(observedSeconds, exitReason, budgetSeconds)
+            + " room=" + room;
+    }
+
+    internal static int WindowFull(int observedSeconds, string exitReason, int budgetSeconds)
+    {
+        return observedSeconds >= budgetSeconds && exitReason == "deadline" ? 1 : 0;
+    }
+
+    internal static string Exit(int observedSeconds, string exitReason, int samples, string room)
+    {
+        return "exit observedSeconds=" + observedSeconds + " exitReason=" + exitReason
+            + " samples=" + samples + " room=" + room;
     }
 }
 
@@ -622,11 +741,11 @@ internal static class BeholsterObservationSummary
         if (!values.Implemented) throw new InvalidOperationException("unobserved(not-implemented) is forbidden");
         if (!values.Complete) throw new InvalidOperationException("missing observation fields");
         string[] result = new string[5];
-        result[0] = values.IntroPhasePresent ? BuildN1(values) : "unobserved(phase-absent)";
-        result[1] = values.CombatPhasePresent ? BuildN2(values) : "unobserved(phase-absent)";
-        result[2] = values.TransitionPhasePresent ? BuildN3(values) : "unobserved(phase-absent)";
-        result[3] = values.DeathPhasePresent ? BuildN4(values) : "unobserved(phase-absent)";
-        result[4] = values.ExitPhasePresent ? BuildN5(values) : "unobserved(phase-absent)";
+        result[0] = values.IntroPhasePresent ? BuildN1(values) : "unobserved(phase-absent:N1)";
+        result[1] = values.CombatPhasePresent ? BuildN2(values) : "unobserved(phase-absent:N2)";
+        result[2] = values.TransitionPhasePresent ? BuildN3(values) : "unobserved(phase-absent:N3)";
+        result[3] = values.DeathPhasePresent ? BuildN4(values) : "unobserved(phase-absent:N4)";
+        result[4] = values.ExitPhasePresent ? BuildN5(values) : "unobserved(phase-absent:N5)";
         return result;
     }
 

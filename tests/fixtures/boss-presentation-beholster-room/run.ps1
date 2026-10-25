@@ -19,6 +19,8 @@ $outFull = [IO.Path]::GetFullPath($Out)
 $buildRoot = [IO.Path]::GetFullPath((Join-Path $root 'build'))
 if (-not $outFull.StartsWith($buildRoot + '\',[StringComparison]::OrdinalIgnoreCase) -or $outFull -eq $buildRoot) { throw 'Out must be a child of repository build/.' }
 if (Test-Path -LiteralPath $outFull) { throw 'Out must be fresh; no silent rerun.' }
+$previousObservationSeconds = $env:ETGM_BOSS_OBSERVATION_SECONDS
+$env:ETGM_BOSS_OBSERVATION_SECONDS = [string]$config.observationSeconds
 $arguments = [ordered]@{
     ProductPath = [IO.Path]::GetFullPath($ProductPath)
     OutputDirectory = $outFull
@@ -60,9 +62,20 @@ $fileSha = @($files | ForEach-Object { $_ + "=" + (Get-FileHash -LiteralPath (Jo
 $preflightOut = Join-Path $buildRoot ('compile-preflight-' + $id + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $preflightLog = $preflightOut + '.log'
 Set-Content -LiteralPath $preflightLog -Value ("COMPILE_PREFLIGHT_FIXTURE=" + $driver) -Encoding UTF8
+# Compile-only proves the driver builds; route/seed baseline is a launch gate below and must not
+# turn a compile preflight into a false product/native result.
 $preflightArgs = [ordered]@{ CompileOnly = $true; ProductPath = $arguments.ProductPath; OutputDirectory = $preflightOut; BossPresentationFixtureSource = $driver; BossPresentationFixtureId = $id; RoutePlan = $arguments.RoutePlan }
 & (Join-Path $root 'tests/run_real_play_probe.ps1') @preflightArgs *>&1 | Tee-Object -FilePath $preflightLog -Append
 if ($LASTEXITCODE -ne 0) { throw 'COMPILE_PREFLIGHT_FAILED' }
+# Launch-time seed gate: compile-only must not treat a known-bad default seed as a product result.
+if ($LaunchGame -and $null -ne $config.PSObject.Properties['seedBaseline']) {
+    $baselineSeed = [int]$config.seedBaseline.seed
+    $baselineRoom = [string]$config.seedBaseline.room
+    if ($baselineSeed -gt 0 -and [string]$config.expectedRoom.name -ne $baselineRoom) {
+        throw ('INVALID(fixture:seed-baseline-diverged) seed=' + $baselineSeed + ' floor=' + [int]$config.targetFloor + ' expected=' + [string]$config.expectedRoom.name + ' baseline=' + $baselineRoom + ' dungeonSha=' + [string]$config.seedBaseline.dungeonSha)
+    }
+}
+
 $preview = @("-BossRoomEntry $id", "transport=descend:warp-elevator", "floorProgressionSwitches=(none)", "normal-room-combat=false", "characterAttack=unchanged") -join [Environment]::NewLine
 $previewFile = [IO.Path]::GetTempFileName()
 $traceFile = [IO.Path]::GetTempFileName()
@@ -106,6 +119,7 @@ try {
             schema = 1; test_id = $id; issue = [int]$config.issue; status = $status
             transportPassed = $transport; presentationPassed = $presentation
             productSha256 = (Get-FileHash -LiteralPath $arguments.ProductPath -Algorithm SHA256).Hash
+            seedBaseline = if ($null -eq $config.PSObject.Properties['seed']) { 'unset(no-seed-declared)' } else { 'declared(see fixture.seed)' }
             launchRequested = [bool]$LaunchGame; observeOnly = [bool]$ObserveOnly
             transport = 'native-elevator-direct-boss-room'; normalRoomsCleared = 0
             characterAttack = 'unchanged #84 native attack'; receipts = $receipts
@@ -122,6 +136,8 @@ try {
         $result | ConvertTo-Json -Depth 5
     }
     Remove-Item -LiteralPath $previewFile, $traceFile -Force -ErrorAction SilentlyContinue
+    if ($null -eq $previousObservationSeconds) { Remove-Item Env:ETGM_BOSS_OBSERVATION_SECONDS -ErrorAction SilentlyContinue }
+    else { $env:ETGM_BOSS_OBSERVATION_SECONDS = $previousObservationSeconds }
 }
 if ($status -eq 'COMPILE_OK_NOT_LAUNCHED' -or $status -eq 'NATIVE_OBSERVED_REVIEW_REQUIRED') { exit 0 }
 exit 1
