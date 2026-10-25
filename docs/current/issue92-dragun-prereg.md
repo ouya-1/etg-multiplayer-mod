@@ -945,4 +945,28 @@ ELEVATOR-DIAG-CHECKS checked=21 triStateCases=4/4 negativeControls=9/9 pluginCas
 - 窗口 `159` vs 探针 `147` 的 **差 12**：**未归因**（缺那次 `COMPILE_ONLY_SOURCES` 清单；不猜）。
 
 ---
+### 9.22 预注册：GO-92d 窗产物留存清单与可证伪判据（先于观察落盘）
+
+- **落盘时间锚**：`本预注册落盘于父提交 4ee913f6（main），早于 GO-92d 窗产物归档`；提交时间戳本身即证据。
+
+#### 窗内必须当场留存的五样（事后补不出来）
+1. `WINDOW-START main=<sha> src=<40 位> product=post-#324 stamp=199a274a@82bae9e8 plan=30cdfedf` 首行；
+2. DLL 四值：`sha256=<lower>/<UPPER> bytes=<n> mtime=<iso> rsp=<sha256>`（只有 sha8 ⇒ 写「未取全串」，不补全）；
+3. `COMPILE_ONLY_SOURCES` 清单原文（或区段 sha；本地实测 `9cd3c62f4d73d4c0482d56fc7b015be5811764fd0ad8205bb4137f06793a70ba`）；
+4. **完整日志**，含所有 `Exit gate eval:` / `Exit gate blocked:` 行，**不过滤**；
+5. `DRAGUN-WINDOW-PHASES` 全行（含 `verdict=` / `n5=` / `fields=43` 分母）。
+
+#### 可证伪判据（事前承诺，事后不改口）
+- **证伪条件**：窗口里**确有离场尝试**却**没有 `source=prefix` 行** ⇒ **产品侧结论被证伪**（#324「prefix 每次真 `DoDeparture` 尝试必打」不成立），**原样上报**；**不接受**「日志没存到 / 被别的分支吃掉」这类解释。
+- **不算证伪**：`tick` 行缺 `allow` 行 —— `src/EtgMultiplayerExits.cs:135` 有同 verdict 去重，属预期行为。
+- **判读顺序（先验观察链完整性，再验观察内容）**：
+  1. 先数「离场尝试次数」与「`source=prefix` 行数」，**两者不等即按证伪处理**；
+  2. 相等后再判 `verdict=allow|veto:<reason>`，并核 `reason` 是否落在 15 值闭集内；
+  3. 再读 `mismatch=`（原样上报，不当通过）、`missing=[slot:cause]`；
+  4. 最后做 `instance=`（观察器）vs `target=`（夹具 fallback）交叉验证。
+
+#### 失败归因（不变）
+- 夹具能力不足 ⇒ 票面 `BLOCKED(fixture:<原因>)` + **「本窗未产生任何产品读数」**，不归因产品。
+
+---
 `rebaselined:a6b820f→de8a41c→89bf7d2→a081604→ae8ab8a→69bcc85→32ed5e5, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation closed, §9.8 minos text fixes, §9.9 fixture, §9.10 main-runner precheck + N1-N5 bindings, §9.11 pin + final precheck)`
