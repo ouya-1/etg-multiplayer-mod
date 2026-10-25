@@ -2234,7 +2234,10 @@ public static class DragunObservationSummary
             + " fields=" + FieldCount
             + " concrete=" + concrete
             + " phaseAbsent=" + phaseAbsent
-            + " inputMissing=" + inputMissing;
+            + " inputMissing=" + inputMissing
+            // N5 is optional for the window verdict, but its state must be readable: without this
+            // token a PASS could be mistaken for "the boss was observed retiring".
+            + " n5=" + (result.PhaseAbsent[4] ? "phase-absent:5" : "observed");
     }
 }
 // <DRAGUN-SUMMARY-END>

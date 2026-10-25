@@ -830,11 +830,12 @@ ELEVATOR-DIAG-CHECKS checked=13 failed=[] nativeUnityExecution=False
 新增一行，由 driver 在收据末尾打印（`DragunObservationSummary.WindowVerdict`）：
 
 ```
-DRAGUN-WINDOW-PHASES required=1,2,3,4 present=1,2,3,4,5 missing=[] verdict=PASS fields=43 concrete=43 phaseAbsent=0 inputMissing=0
-DRAGUN-WINDOW-PHASES required=1,2,3,4 present=1,2 missing=[3,4] verdict=INCOMPLETE(phase-absent:3,4) fields=43 concrete=16 phaseAbsent=27 inputMissing=0
+DRAGUN-WINDOW-PHASES required=1,2,3,4 present=1,2,3,4,5 missing=[] verdict=PASS fields=43 concrete=43 phaseAbsent=0 inputMissing=0 n5=observed
+DRAGUN-WINDOW-PHASES required=1,2,3,4 present=1,2 missing=[3,4] verdict=INCOMPLETE(phase-absent:3,4) fields=43 concrete=16 phaseAbsent=27 inputMissing=0 n5=phase-absent:5
 ```
 
 - **必需相位集** = `{1,2,3,4}`（入场 / 普通 / 濒死心脏 / 裂纹死亡）；**N5 退役为可选**（窗可能在 boss 退役前结束）。缺任一必需相位 ⇒ `verdict=INCOMPLETE(phase-absent:<list>)`，**不再是「看起来干净」**。
+- **`verdict=PASS` 的覆盖面写死**：PASS 只覆盖 **N1–N4**；N5 复原状态由行尾 **`n5=<observed|phase-absent:5>`** 显式记录（不参与 required，因此「N5 发生了但未采样」与「N5 根本没发生」可区分）。⇒ PASS 窗口**不得**被读成「N1–N5 全过」；要声称复原必须同时看到 `n5=observed`。
 - **字段清单是闭集**（43 项，分相位列在 `FieldNamesN1..N5`）：每行 token 必须全部命中清单、清单每项必须出现在行里，否则 `verdict=INCOMPLETE(field-set-mismatch)`。
 - **分母恒等式** `concrete + phaseAbsent + inputMissing == 43`，门里对三条 verdict 各断言一次（S6），不成立即红。
 
@@ -872,7 +873,7 @@ ELEVATOR-DIAG-CHECKS checked=20 triStateCases=4/4 negativeControls=5/5 failed=[]
 #### 门读数（本批，`-- src` = 0）
 
 - `ELEVATOR-DIAG-CHECKS checked=20 triStateCases=4/4 negativeControls=5/5 failed=[] nativeUnityExecution=False`
-- `DRAGUN-OBSERVATION-GATE-CHECKS checked=66 negativeControls=4/4 phaseAbsentCases=2/2 failed=[] nativeUnityExecution=False`
+- `DRAGUN-OBSERVATION-GATE-CHECKS checked=68 negativeControls=4/4 phaseAbsentCases=2/2 failed=[] nativeUnityExecution=False`（S6 增 `n5=observed` / `n5=phase-absent:5` 各一条断言）
 - `ELEVATOR-DIAG-IDENT-PRODUCT names=2 expected=2 failed=[]`；`ELEVATOR-DIAG-IDENT-NATIVE names=0 expected=4 failed=[] status=environment-unavailable`
 - `-BuildOnly`：`BUILD-OK NOT-DEPLOYED`、**errors=0 / warnings=72（未增 vs 72）**；`-CompileOnly`：`COMPILE_ONLY_SOURCES=133` / `FIXTURE_INCLUDED=True` / exit 0
 - 注：`S8` 的字段清单漂移断言与 `S6` 的分母恒等式是 ⑤ 的机械保证；`D10` 是 ②③ 的计数器保证。

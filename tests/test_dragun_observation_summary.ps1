@@ -180,6 +180,7 @@ public static class DragunSummaryHarness
         Check(fullVerdict.IndexOf("required=1,2,3,4", StringComparison.Ordinal) >= 0, "S6 required phases echoed");
         Check(fullVerdict.IndexOf("missing=[]", StringComparison.Ordinal) >= 0, "S6 no missing phase");
         Check(fullVerdict.IndexOf("fields=" + DragunObservationSummary.FieldCount, StringComparison.Ordinal) >= 0, "S6 denominator echoed");
+        Check(fullVerdict.IndexOf("n5=observed", StringComparison.Ordinal) >= 0, "S6 n5 observed echoed");
         // intact N1..N4 but a concrete-phase input destroyed -> not a pass
         string missingInputVerdict = DragunObservationSummary.WindowVerdict(neg);
         Check(missingInputVerdict.IndexOf("verdict=INCOMPLETE(input-missing)", StringComparison.Ordinal) >= 0, "S6 missing input blocks pass");
@@ -187,6 +188,7 @@ public static class DragunSummaryHarness
         string introVerdict = DragunObservationSummary.WindowVerdict(intro);
         Check(introVerdict.IndexOf("verdict=INCOMPLETE(phase-absent:3,4)", StringComparison.Ordinal) >= 0, "S6 absent required phase blocks pass");
         Check(introVerdict.IndexOf("missing=[3,4]", StringComparison.Ordinal) >= 0, "S6 missing list echoed");
+        Check(introVerdict.IndexOf("n5=phase-absent:5", StringComparison.Ordinal) >= 0, "S6 n5 absent echoed");
         // arithmetic: concrete + phaseAbsent + inputMissing == FieldCount, on all three verdicts
         string[] verdicts = { fullVerdict, missingInputVerdict, introVerdict };
         for (int v = 0; v < verdicts.Length; v++)
