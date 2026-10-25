@@ -1204,6 +1204,49 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
 **已落地的记录项**（同一批）：①裸 `slot` 与 `default` 键改走**完整加载路径**负控（`TryLoadParamPack("{\"slot\":\"1\"}")` / `TryLoadParamPack("{\"defaultRootClip\":\"x\"}")` 必须被拒且原因以 `unknown-keys:…` 开头）——「谓词为真 ≠ 调用方用了它」；②空 catch 变异断言由 `-gt` 改成**精确值**（`[regex]::new(...).Replace(text, …, 1)` 只替换一处，断言 `-eq ($emptyCatches + 1)`）。
 
+#### 7.30 观察器接线批 PREREG 草案（docs-only；窗内不碰 `tests/*.cs`，窗后开批）
+
+> 排期理由（Lead）：合并窗正在跑，`tests/*.cs` 属探针编译源集，窗内改动有污染风险；且「骨架对不对」与「接线对不对」必须能分开归因 ⇒ 接线单独一批、单独签。
+
+**① 接线点清单**（全部在 `tests/RealPlayBossPresentationBulletKing.cs`；**不新增文件**）
+
+| # | 接线点 | 现状 | 接线后动作 |
+| --- | --- | --- | --- |
+| W1 | `BossIntroSampleHost()` `:704` | 采主机 boss 的 clip/子件/侍从 | 每帧把本帧读数投进「格采样器」，不直接打日志 |
+| W2 | `BossIntroSampleClient()` `:802` | 采客机镜像帧（`bossPresentationClientFrames`） | 同上，来源标 `source=mirror` |
+| W3 | 侍从行 `bossPresentationToadies.Add()` `:434` | 只记行，无 bossId | 行内补 `bossId`/`bossIdReason` 并按 `bossId` 分组 |
+| W4 | 灯行 / 死亡行（`:472` / `:498`） | 已带 `bossId` | 采样器把这两类行映射到 `N4.lights` / `N4.particles` 格 |
+| W5 | capture 行 `:930` | 已带 `bossId` + `probeError` | 映射到 `N1.camera` / `N1.particles` 的 `rectSet/idSet` |
+| W6 | `BossIntroPublishBoundedCensus()` `:2011` | 只做有界统计 | **唯一出口**：把 30 格的最终三态行一次性打出（每格一行）并汇总到收据 |
+
+- **分组规则**：所有三态行都带 `bossId`（客机取 mirror id、主机取 `actorID`；拿不到 `-1` + `bossIdReason`，**不用 0 冒充**）；同窗多 boss 时按 `bossId` 分组，汇总里每人一组。
+- **禁止**：在 BK 专属文件里写「如果 boss 名是 X」这类分支；boss 差异只能来自参数包（§7.29.2）。
+
+**② 每格三态行样例格式**（一行一格；字段顺序固定，缺一即 `MISSING(<field>)`）
+
+    样例 1: client-cell bossId=<id> cell=N2.body probe=clipSet state=observed values=throne_spin#66 samples=159 reason=-
+    样例 2: client-cell bossId=<id> cell=N3.particles probe=eventCount state=phase-absent values=- samples=0 reason=crazed-not-entered
+    样例 3: client-cell bossId=<id> cell=N1.body probe=clipSet state=gauge-pending:n1-client-fields-retargeted values=- samples=0 reason=awaiting-#317:G1
+    样例 4: client-cell bossId=<id> cell=N5.attachment probe=objectSet state=missing values=- samples=3 reason=no-wall-colliders-visible
+
+- 字段：`cell= probe= state= values= samples= reason=`。
+- `state` 词表固定：`observed | phase-absent | gauge-pending:<token> | missing | not-required`。
+
+**③ R23 双向自检如何覆盖接线后的新断言**
+- **单元层（harness，纯逻辑）**：格采样器保持无 Unity 依赖，新增用例双向：样本齐全 ⇒ `observed`；样本为空 ⇒ `phase-absent`；mirror 缺能力 ⇒ 冻结 token；有样本无值 ⇒ `missing`。每条断言都配「把期望改错 ⇒ 必红」的 `--break=` 读数。
+- **接线层（门）**：对行格式做正则断言（字段顺序、state 词表、`bossId` 必出现），并做**双向变异**：(a) 删掉 `reason=` 字段 ⇒ 必红；(b) 把 `state=` 写成恒定 `observed` 的副本 ⇒ 必红。
+- **出口唯一性**：断言只有 W6 一处打 `client-cell `（正则计数 == 1），防止采样点重复打行造成顺序漂移。
+
+**④ D2 判据：哪些格允许整行 `unobserved`**
+- `unobserved(phase-absent:*)` **允许**（相位确实没到，如 N1 未入场、N4 未死亡），但**必须给具体原因**，不接受空原因。
+- `unobserved(gauge-pending:*)`（即冻结 token）**只允许出现在 mirror 列**，且票面必须逐条列出「等 #317 的哪一项能力」（G1…G8 具体编号）。
+- **`must` 格（每行 body 列）不接受任何 `unobserved(*)` 作为完成**：一旦出现，该行整体记 `unobserved` 并在汇总标红，不能因 nice 格 observed 就报「行通过」。
+- **整行 `unobserved` 上限**：BK 窗最多 2 行整行 `unobserved`（预期 N1/N4，相位未到）；`N2/N3/N5` 整行 unobserved 需单条解释（A 侧本窗已 observed）。
+
+**⑤ 接线后窗读数收单格式（严格两节，沿用 §7.29.6）**
+- **A. 门自证**：client-observation 门读数（含 R23 双向 + `-SelfCheck`）、接线层行格式变异负控读数、出口唯一性计数。**不混入窗读数。**
+- **B. 窗读数**：逐格三态行原文（按 `bossId` 分组）+ 每行汇总（`N1..N5` 各自 `observed/unobserved(<原因>)`）+ `windowFull`/`enteredRoom`/`exitReason` + 四行闸。**未开窗时 B 节留空，不得以 A 节代替。**
+
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |
