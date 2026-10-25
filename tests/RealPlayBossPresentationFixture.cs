@@ -464,6 +464,8 @@ public sealed partial class RealPlayProbe
         }
         BossFixturePinnedRoom = pinned;
         BossFixturePinResolveHow = how;
+        // 选房入口钩子：resolve 完立刻登记，SelectBossRoom 被调用时先写 pin 再选房（见 RealPlayBossRoomEntry.cs）。
+        BossRoomPinSelectHook.Arm(pinned);
         BossFixtureLogBoth("pin resolve " + how);
         return true;
     }
@@ -487,6 +489,15 @@ public sealed partial class RealPlayProbe
     {
         if (!BossFixturePinBossRoom) return true;
         RealPlayBossRoomEntry.Clear();
+        // 选房入口钩子必须真的被调用过：writes=0 说明 SelectBossRoom 从未经过钩子，pin 必然没参与选房。
+        BossFixtureLogBoth("pin hook " + BossRoomPinSelectHook.Receipt());
+        if (BossRoomPinSelectHook.Writes <= 0)
+        {
+            BossFixtureFail("INVALID(fixture:pin-never-select)",
+                "SelectBossRoom hook never ran; " + BossRoomPinSelectHook.Receipt());
+            return false;
+        }
+        BossRoomPinSelectHook.Disarm();
         if (BossFixturePinArmWrites <= 0)
         {
             // Do not let a room that merely happened to match pass as a pin result.

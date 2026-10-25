@@ -968,6 +968,16 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
 两种都要求离线门断言：**「arm 时刻 < 选房时刻」**（可用同一批加入的两行时间戳做静态 + 运行双重验证）。
 
+### 7.27 前置批（GO-77b 第二窗前置）：SelectBossRoom 入口钩子 + `seedBaseline` 声明
+
+**(a) 选房入口钩子（结构保证 arm < select）**：`tests/RealPlayBossRoomEntry.cs` 新增顶级类 `BossRoomPinSelectHook`，用 Harmony 在 `BossManager.SelectBossRoom()` 上加 prefix，**进入选房的同一次调用内**写 `PriorFloorSelectedBossRoom`（`writes>0` 才算数）；`tests/RealPlayBossPresentationFixture.cs` 在 resolve 成功后 `Arm(pinned)`，`FinishPin` 开头先 `Disarm` 前的 `Receipt()` 检查：`writes=0` ⇒ `INVALID(fixture:pin-never-select)`。这样「arm 早于 select」不再依赖 Update 帧序（§7.26 已证原方案对 floor 1 必晚）。
+
+**(b) `seedBaseline` 声明（R18：取值域 `unset|unknown|diverged|matches`，禁止 `pin`）**：`route.json` 与 `fixture.route` **同时**声明 `seedBaseline`（两处必须逐字相等，否则 `INVALID(route-plan-invalid:routePlan)`）；`tests/ProbeBossRoutePlan.ps1` 读取声明值并**校验取值域**（越界 ⇒ `INVALID(fixture:seed-baseline-vocabulary) value=<v> allowed=…`），仅在算不出来（`unknown`）时采用声明值，并在计划对象与合规回执新增 `seedBaselineSource`（`route.json` / `computed`）。
+
+**(c) 离线门**：新增 `tests/test_bulletking_pin_select_hook.ps1`（**12 checks**）：8 条结构断言（钩子类、`AccessTools.Method(typeof(BossManager), "SelectBossRoom")`、prefix 写 pin、`armedBeforeSelect=` 收据、`Arm(pinned)`、`INVALID(fixture:pin-never-select)`、`Disarm()`、`pin hook` 日志）+ 2 条计划层（声明 `unknown` 被采用且 `source=route.json` / 声明 `pin` ⇒ 红）+ **2 条变异负控**（删钩子写入行 ⇒ 结构断言红；删 `Arm(pinned)` ⇒ 结构断言红）。
+
+**(d) 门读数**：route-plan 25 / pin-hook 12 / argv 15 / compliance 128 / presentation 71+66+8+35 / probe 结构 30 / binding 82(skipped=9, real=73) / mutations 34(skipped=0) —— 全绿；产品 `-BuildOnly` `errors=0 / warnings=72`。
+
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |

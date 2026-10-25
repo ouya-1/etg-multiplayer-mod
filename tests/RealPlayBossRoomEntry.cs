@@ -14,7 +14,57 @@ using System.IO;
 using System.Reflection;
 using System.Text;
 using Dungeonator;
+using HarmonyLib;
 using UnityEngine;
+
+// PREREG 7.26（H4 已否证）：夹具的 in-level resolve 必然晚于目标层生成 —— floor 1 的选房发生在
+// Dungeon.GenerateDungeonLayoutDeferred 内（LoopFlowBuilder.cs:1035），而我们最早只能在
+// native floor 1 ready 之后 resolve（RealPlayBossPresentationFixture.cs:2012-2019），
+// 所以「在 Update 里 arm」永远赶不上选房。这里把写入钉在 SelectBossRoom 入口：
+// 同一次调用内先写后选 ⇒ 「arm 早于 select」是结构保证，不是时序运气。
+public static class BossRoomPinSelectHook
+{
+    internal static PrototypeDungeonRoom Room;
+    internal static int Writes;
+    internal static int LastFloor = -1;
+    internal static float LastArmTime = -1f;
+
+    private static Harmony harmony;
+
+    // 装钩子并登记被钉原型；重复调用只刷新 Room。
+    public static void Arm(PrototypeDungeonRoom room)
+    {
+        Room = room;
+        if (harmony != null) return;
+        harmony = new Harmony("com.local.etg.boss.pin.select");
+        harmony.Patch(AccessTools.Method(typeof(BossManager), "SelectBossRoom"),
+            prefix: new HarmonyMethod(typeof(BossRoomPinSelectHook), "Prefix"));
+    }
+
+    public static void Disarm()
+    {
+        Room = null;
+    }
+
+    private static void Prefix()
+    {
+        if (Room == null) return;
+        BossManager.PriorFloorSelectedBossRoom = Room;
+        Writes++;
+        LastArmTime = Time.realtimeSinceStartup;
+        LastFloor = GameManager.Instance != null ? GameManager.Instance.CurrentFloor : -1;
+    }
+
+    // 收据：writes>0 才算「选房那一刻真的写过 pin」；armedBeforeSelect 与 writes 同源。
+    public static string Receipt()
+    {
+        return "writes=" + Writes.ToString(CultureInfo.InvariantCulture)
+            + " floor=" + LastFloor.ToString(CultureInfo.InvariantCulture)
+            + " t=" + LastArmTime.ToString("F2", CultureInfo.InvariantCulture)
+            + " pinned=" + (Room == null ? "-" : Room.name + "/" + Room.GUID)
+            + " armedBeforeSelect=" + (Writes > 0 ? "1" : "0");
+    }
+}
 
 public sealed class BossRoomFingerprint
 {
