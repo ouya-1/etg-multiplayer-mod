@@ -247,3 +247,32 @@ if (Test-Path -LiteralPath $nativeAnchor) {
 } else {
     "ELEVATOR-DIAG-IDENT-NATIVE names=0 expected=$nativeExpected failed=[] status=environment-unavailable (decompiled/ not in this tree)"
 }
+
+# R15 static proof: the product side must still declare the plugin type inside EtgMultiplayer and
+# Instance as a FIELD. Without this, changing the product to a property would silently degrade
+# every counter to unobserved(...) and no window would catch it (those fields are outside the
+# 43-field Dragon verdict set).
+$reflectExpected = 3
+$reflectChecks = @()
+function Test-InstanceMemberKind([string] $snippet, [string] $declaringType) {
+    if ($null -eq $snippet) { return $false }
+    $field = [regex]::Match($snippet, "static\s+" + [regex]::Escape($declaringType) + "\s+Instance\s*;")
+    $property = [regex]::Match($snippet, "Instance\s*\{\s*get")
+    return ($field.Success -and -not $property.Success)
+}
+$modPath = Join-Path $repo "src/EtgMultiplayerMod.cs"
+if (-not (Test-Path -LiteralPath $modPath)) { throw "ELEVATOR-DIAG-REFLECT-NO-MOD" }
+$modText = Get-Content -LiteralPath $modPath -Raw
+if ($modText -notmatch "namespace\s+EtgMultiplayer\b") { throw "ELEVATOR-DIAG-REFLECT-NAMESPACE-DRIFT" }
+if ($modText -notmatch "partial\s+class\s+EtgMultiplayerPlugin\b") { throw "ELEVATOR-DIAG-REFLECT-CLASS-DRIFT" }
+if (-not (Test-InstanceMemberKind $modText "EtgMultiplayerPlugin")) { throw "ELEVATOR-DIAG-REFLECT-INSTANCE-NOT-FIELD" }
+$reflectChecks += "instance-field"
+if (Test-InstanceMemberKind "public static EtgMultiplayerPlugin Instance { get { return null; } }" "EtgMultiplayerPlugin") { throw "ELEVATOR-DIAG-REFLECT-CONTROL-PROPERTY" }
+$reflectChecks += "control-property"
+if (Test-InstanceMemberKind "public static OtherPlugin Instance;" "EtgMultiplayerPlugin") { throw "ELEVATOR-DIAG-REFLECT-CONTROL-TYPE" }
+$reflectChecks += "control-type"
+$probeText = Get-Content -LiteralPath $probe -Raw
+if ($probeText -notmatch "EtgMultiplayer\.EtgMultiplayerPlugin") { throw "ELEVATOR-DIAG-REFLECT-FIXTURE-TYPE" }
+if ($probeText -match "GetProperty\(InstanceMemberName") { throw "ELEVATOR-DIAG-REFLECT-FIXTURE-PROPERTY" }
+if ($reflectChecks.Count -ne $reflectExpected) { throw ("ELEVATOR-DIAG-REFLECT-COUNT-DRIFT expected=$reflectExpected actual=" + $reflectChecks.Count) }
+"ELEVATOR-DIAG-REFLECT fieldChecks=$($reflectChecks.Count) expected=$reflectExpected names=2 failed=[]"
