@@ -56,19 +56,67 @@ Beholster 目标楼层按已观测 `_AG&D_04` 的生成扫描先按 floor 2 记�
 
 ## GO-SEED-1b 实测（2026-10-25）
 
-| floor:seed:saveMode | room | dungeonSha | source |
-|---|---|---|---|
-| 1:892756900:fresh | GatlingGullRoom02 | 14EE4E60 | build/generation-probe-20261025-090606-810-3a02ed/seed-room.tsv |
-| 1:892756900:unlocked | GatlingGullRoom05 | F0596608 | build/generation-probe-20261025-090711-467-2ae506/seed-room.tsv |
-| 2:892748981:unlocked | MeduziRoom01 | 27659FC7 | build/generation-probe-20261025-090711-467-2ae506/seed-room.tsv |
-| 4:10:fresh | HighPriestRoom01 | 6BFBF703 | build/generation-probe-20261025-090606-810-3a02ed/seed-room.tsv |
-| 4:10:unlocked | HighPriestRoom01 | 9C8F5B5E | build/generation-probe-20261025-090711-467-2ae506/seed-room.tsv |
-| 5:861003981:fresh | DraGunRoom01 | 848BD13E | build/generation-probe-20261025-090606-810-3a02ed/seed-room.tsv |
-| 5:892748981:fresh | FusebombRoom01 | 313D769E | build/generation-probe-20261025-090606-810-3a02ed/seed-room.tsv |
-| 5:892748981:unlocked | DraGunRoom01 | 2EF2BB14 | build/generation-probe-20261025-090711-467-2ae506/seed-room.tsv |
+| floor:seed | saveKind | encounterHistory（关键 prereq） | seedEffect | room | bossRoomSource | dungeonSha | source |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1:892756900 | fresh | `TIMES_REACHED_GUNGEON=0`、`GatlingGullRoom02` 未遭遇 | **dungeon-only**（boss 房不随 seed 变） | GatlingGullRoom02 | **prereq-derived** | 14EE4E60 | build/generation-probe-20261025-090606-810-3a02ed/seed-room.tsv |
+| 1:892756900 | existing | `TIMES_REACHED_GUNGEON>0`（出 Room05 ⇒ >4） | boss-room | GatlingGullRoom05 | **prereq-derived** | F0596608 | build/generation-probe-20261025-090711-467-2ae506/seed-room.tsv |
+| 2:892748981 | existing | 无门槛（floor 2 全表无 gate） | boss-room | MeduziRoom01 | **seed-derived** | 27659FC7 | build/generation-probe-20261025-090711-467-2ae506/seed-room.tsv |
+| 4:10 | fresh | 无门槛（floor 4 全表无 gate） | boss-room | HighPriestRoom01 | **seed-derived** | 6BFBF703 | build/generation-probe-20261025-090606-810-3a02ed/seed-room.tsv |
+| 4:10 | existing | 无门槛 | boss-room | HighPriestRoom01 | **seed-derived** | 9C8F5B5E | build/generation-probe-20261025-090711-467-2ae506/seed-room.tsv |
+| 5:861003981 | fresh | 无门槛（floor 5 单表单房） | boss-room | DraGunRoom01 | **seed-derived** | 848BD13E | build/generation-probe-20261025-090606-810-3a02ed/seed-room.tsv |
+| 5:892748981 | fresh | 无门槛 | boss-room | FusebombRoom01 | **seed-derived**（另有层内 flow 影响，见下） | 313D769E | build/generation-probe-20261025-090606-810-3a02ed/seed-room.tsv |
+| 5:892748981 | existing | 无门槛 | boss-room | DraGunRoom01 | **seed-derived** | 2EF2BB14 | build/generation-probe-20261025-090711-467-2ae506/seed-room.tsv |
+| 1:892780657…662 / 861011900 / 892711000 / 424242（10 行） | fresh | 同上（virgin） | **dungeon-only** | 全部 GatlingGullRoom02 | **prereq-derived** | 各不相同（3098D2B7/875ED97F/6118D975/582A52CB/24A901C3/59C9E79D/3CD5F899/32E55DA5/FF63B244…） | build/generation-probe-20261025-101217-389-f9ca07/seed-room.tsv |
+| 2:3 | fresh | 无门槛 | boss-room | BeholsterRoom_AG&D_04 | **seed-derived**（pending boss guid） | 52C6F13C | build/generation-probe-20261025-101217-389-f9ca07/seed-room.tsv |
+| 2:10 | fresh | 无门槛 | boss-room | BeholsterRoom_AG&D_04 | **seed-derived**（pending boss guid） | 51BB057A | build/generation-probe-20261025-101217-389-f9ca07/seed-room.tsv |
 
-**同 seed 同层随存档模式改变结果**：`5:892748981` fresh→FusebombRoom01，unlocked→DraGunRoom01 ⇒ 不带 saveMode 的基线行等于没用。
+**列义（saveMode 一件东西不够用，已拆三列）**
 
+- `saveKind`：`fresh`（空存档）/ `existing`（沿用既有进度，原 `unlocked` 归此类）。
+- `encounterHistory`：**该层判据真正吃的存档历史**。floor 1 写 `TIMES_REACHED_GUNGEON` 与 `GatlingGullRoom02` 是否已遭遇；其余层写「无门槛」。
+- `seedEffect`：`boss-room`（boss 房随 seed 抽签变）/ `dungeon-only`（只有 `dungeonSha` 随 seed 变，boss 房由前置条件决定）。
+- `bossRoomSource`：`seed-derived` / `prereq-derived` / `pin`。**`pin` 不是 `matches`**；BK 任何汇总表的「seed 命中」列必须写 `n/a(pin-path)`。
+
+**floor-1 门槛权威表（写「某 seed → 某 boss 房」前必查；UnityPy 只读实读 `AAA_BOSS_MANAGER`）**
+
+`BossFloorData[0]`（Castle / CASTLEGEON=2）：
+
+| 条目 | 表 | 权重 | 表级门槛（`ENCOUNTER` + `GT 0`） | 房 | 房级门槛 |
+| --- | --- | --- | --- | --- | --- |
+| [0] | `BossTable_01_BulletBros` | 1.0 | 已遭遇 `BulletKingRoom01` | `BulletBrosRoom01` | `DEMO_MODE`（`requireDemoMode=0` ⇒ 恒过） |
+| [1] | `BossTable_01_BulletKing` | 1.0 | 已遭遇 `GatlingGullRoom02` | `BulletKingRoom01` | 无 |
+| [2] | `BossTable_01_GatlingGull` | 1.0 | 无 | `GatlingGullRoom01`（>0）/ **`GatlingGullRoom02`（无）** / `GatlingGullRoom03`（>0）/ `GatlingGullRoom05`（>4）/ `GatlingGullRoom04`（>9） | 见左（`TrackedStats[28]=TIMES_REACHED_GUNGEON`） |
+
+⇒ **virgin 存档 floor 1 的候选集是单元素 `{BossTable_01_GatlingGull × GatlingGullRoom02}`**：seed 不参与 boss 房，只参与 `dungeonSha`（10 个 fresh seed 同房不同 sha 即此）。
+
+**回头核两条（Lead 要求）**
+
+- `4:10 → HighPriestRoom01`：**seed-derived**。floor 4（Cataclombs）三条目（DemonWall / 02a_HighPriest / 04_Statues）**全部 0 gate**，房级也 0 gate ⇒ 房间由 seed 加权抽签决定。
+- `2:3 → BeholsterRoom_AG&D_04`：**seed-derived**。floor 2（Gungeon）三条目（Bashellisk / Beholster / Meduzi）**全部 0 gate**，房级 0 gate ⇒ 同上。注：floor 2 现有 2 个 fresh 样本都是 Beholster 的同房，概率约 1/12，样本量不足，不能据此写「恒为」，需更多行。
+- ⇒ **「seed 基线只对 dungeonSha 有效」不成立（只对 floor 1 成立）**：floor ≥2 的 boss 房是 seed 抽签结果，可以作为 seed 基线；floor 1 的 boss 房由 prereq 决定，seed 基线只覆盖 `dungeonSha`。
+- 但**即便 0 gate 的层**，抽签权重仍吃存档历史：`IndividualBossFloorEntry.GetWeightModifier()` 会因 `GameStatsManager.LastBossEncounteredMap[tileset] == 表名` 把权重压到 0.5（`decompiled/IndividualBossFloorEntry.cs:23-29`）⇒ 每行必须同时有 `saveKind` 与 `encounterHistory`，否则不可比。
+
+**硬规则（今后任何人；对应 `docs/current/prereg-hard-rules.md` 的 R4）**：写「某 seed → 某 boss 房」之前，必须先在 `BossFloorData[层]` 里查三条目与其门槛（表级 `GlobalBossPrerequisites` + 房级 `PrototypeDungeonRoom.prerequisites`）；查不明白不许写。floor 1 另需查 `GatlingGullRoom02` 的遭遇计数。基线行另守 **R5**（删除/改写留「原值/现结论/依据来源」三件，两源相反就写「两源相反」）与 **R9**（一切字节/sha 标口径，签章用 `canonical`）。
+
+**R2 修正（minos 2026-10-25，本批已改）**：新列**不得**把「未观测」写成数值。
+
+
+- 读不到时一律写 **`unobserved(input-missing:<字段>)`**（探针端与 `Read-StateField` 端都原样透传），**禁止** `-1` / 空串冒充数值——这正是 `replicaTable=-1` 被读成 0 的同类反例。
+- `pinWasNull` **已删除**：它在「探针自己清空之后」读，恒为 1、无信息量。改为两个真实信号：`pinBeforeClear`（**清空前**读，=1 说明有上一 run/harness 的钉房残留）与 `POSTSTATE.pinAfterGen`（生成后被写过 ⇒ 生成期确实走了 `SelectBossRoom`）。
+- 四列（`saveKind` / `encounterHistory` / `seedEffect` / `bossRoomSource`）**不许留空**：无法判定时落 `unknown(no-probe-state)`，否则「三列化」只是多了空列。
+
+**结论来源标注**：本文件的 floor-1 门槛表与「floor 2/4 三条目 + 房级全 0 gate」是 **`verified-by-lane (UnityPy 实读)`**，注明 **`not-verified-by-signer`**（minos 只核到 `IndividualBossFloorEntry.GetWeightModifier()` 的 0.5 分支成立，未逐一核三层 gate 实现）。
+
+**探针三列（tests-only，本批已改，等签）**：`GenerationProbe` 现在每 run 打两行状态，供判定「boss 房是 seed 效应还是 prereq/残留」：
+
+- `PROBESTATE pinWasNull=<0|1> timesReachedGungeon=<n> gull02Encountered=<n>`（在清空 statics 之后、生成之前）
+- `POSTSTATE pinAfterGen=<0|1> timesReachedGungeon=<n> gull02Encountered=<n>`（生成之后）
+- tsv 新列：`pinWasNull` / `timesReachedGungeon` / `gull02Encountered` / `gull02EncounteredAfter` / `pinAfterGen`（`tests/run_generation_probe.ps1` 已解析；结构自证 `tests/test_generation_probe_bossroom_identity.ps1` 8→19 条）
+- 离线编译自证：`csc -langversion:5 -target:library` 直接编 `tests/GenerationProbe.cs` + 同伴文件 + 产品 DLL 引用 ⇒ `CSC_EXIT=0 / error CS=0 / 29184 B`（不需要开窗）。
+
+**「探针每 run 之间必须重置遭遇历史」待证纪律**：`GameStatsManager.HandleEncounteredRoom` 只在 `RoomHandler.OnEntered(p)`（**玩家真正进房**）里被调用（`decompiled/GameStatsManager.cs:962-979`、`decompiled/Dungeonator/RoomHandler.cs:518-522`），纯生成探针不移动玩家 ⇒ 一个进程内连续扫 seed **理论上不该累积**房间遭遇。Lead 的「evidence A 可能是同进程前一 run 残留」因此**尚待实测**：`PROBESTATE/POSTSTATE` 的 `gull02Encountered` 前后不变即排除该假设；若确实增长，则必须把「每 run 重置遭遇历史」写成纪律。本批只装量具，不下结论。
+
+**与 #82 的合并顺序（`tests/ProbeBossRoutePlan.ps1`）**：本批**不动**该文件（我改的是 `tests/GenerationProbe.cs`、`tests/run_generation_probe.ps1`、结构自证与本表），因此 #82 的 `2:3:fresh` 那一行可以**先合或后合都不冲突**；唯一交叠点是若 #82 也改 `run_generation_probe.ps1` 的 tsv 列，则按「本批先合（已加 5 列）→ #82 在其上追加」的顺序避免列序漂移。
 **Beholster**：GO-SEED-1b 的 `2:3`/`2:10` 两模式都出 `BeholsterRoom_AG&D_04`，但探针不产 `bossGuidSeen`/`bossPlacedCount` ⇒ 只记 `pending-scan`，不把房间名当身份；#82 的双判据要等 `GenerationProbe` 的 BOSSROOM 身份列自证后再收口。
 
 ## 方法学：reject 日志行号作为修订指纹
