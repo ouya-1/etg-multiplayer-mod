@@ -139,7 +139,7 @@ foreach($target in $targets) {
     $srcKeyset = Src $wrapper 'preflightArgs'
     $srcArgv = Src $wrapper 'precheckArgv|-Argv'
     $srcFresh = Src $wrapper 'FreshHost'
-    $rows.Add([pscustomobject]@{fixture=$target.name;compile=$(if($compile){'PASS'}else{'FAIL'});precheck=$(if($go){'PASS'}else{'FAIL'});launch=$(if($launchMode -and $st.save){'PASS'}else{'FAIL'});keyset=$(if($keyset){'PASS'}else{'FAIL'});argv=$(if($argv){'PASS'}else{'FAIL'});freshHost=$freshHost})
+    $rows.Add([pscustomobject]@{fixture=$target.name;compile=$(if($compile){'PASS'}else{'FAIL'});precheck=$(if($go){'PASS'}else{'FAIL'});launch=$(if($launchMode -and $st.save){'PASS'}else{'FAIL'});keyset=$(if($keyset){'PASS'}else{'FAIL'});argv=$(if($argv){'PASS'}else{'FAIL'});freshHost=('freshHost=' + $freshHost)})
     $u = $target.name.ToUpperInvariant()
     Add-A ("FIXTURE_" + $u + "_COMPILE_ONLY") $srcCompile $compile
     Add-A ("FIXTURE_" + $u + "_GO_PRECHECK") $srcGo $go
@@ -149,6 +149,20 @@ foreach($target in $targets) {
     Add-A ("WRAPPER_" + $u + "_FRESH_HOST_DECLARED") $srcFresh $st.fresh
     Add-A ("WRAPPER_" + $u + "_FRESH_HOST_EXPECTED") $srcFresh ($st.freshValue -eq $expectedFresh)
 }
+$seedEntries = [Collections.Generic.List[object]]::new()
+foreach ($target in $targets) {
+    if ($target.template) { continue }
+    $fixtureJson = Join-Path $Root ($target.path -replace 'run\.ps1$','fixture.json')
+    if (-not (Test-Path -LiteralPath $fixtureJson -PathType Leaf)) { continue }
+    $fixtureData = Get-Content -LiteralPath $fixtureJson -Raw | ConvertFrom-Json
+    if ($null -ne $fixtureData.seed -and [int64]$fixtureData.seed -gt 0) {
+        $seedEntries.Add([pscustomobject]@{ name=$target.name; seed=[int64]$fixtureData.seed; source=$fixtureJson })
+    }
+}
+$seedValues = @($seedEntries | ForEach-Object { $_.seed })
+Add-A 'BOSS_FIXTURE_SEED_UNIQUE' 'boss-presentation-*/fixture.json' (($seedValues | Select-Object -Unique).Count -eq $seedValues.Count)
+$negativeSeeds = if ($seedValues.Count -gt 0) { @($seedValues[0], $seedValues[0]) } else { @(892748981,892748981) }
+Add-A 'BOSS_FIXTURE_SEED_UNIQUE_NEGATIVE_CONTROL' 'synthetic-duplicate-seed' (((@($negativeSeeds | Select-Object -Unique)).Count) -ne $negativeSeeds.Count)
 if ($templateGenerated -and (Test-Path -LiteralPath $templateGenerated)) { Remove-Item -LiteralPath $templateGenerated -Recurse -Force }
 $rows | Format-Table -AutoSize | Out-String -Width 220 | Write-Output
 $json = [ordered]@{gate='check-fixture-conformance'; rows=$rows; assertions=$assertions; gateRoot=$gateRoot}

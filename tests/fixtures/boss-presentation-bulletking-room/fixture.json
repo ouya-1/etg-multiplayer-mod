@@ -5,6 +5,9 @@
   "bossType": "BulletKing",
   "bossGuid": "ffca09398635467da3b1f4a54bcfda80",
   "targetFloor": 1,
+  "seed": 892780657,
+  "saveMode": "fresh",
+  "pinBossRoom": true,
   "expectedRoom": {
     "name": "BulletKingRoom01",
     "guid": null

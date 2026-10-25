@@ -158,26 +158,26 @@ function Test-BossRoutePlanShape {
     }
 }
 
-# Seed baselines are evidence, not a guessed generator. Only entries confirmed by a real window
-# are listed here; unknown seed/floor combinations fail closed unless pinBossRoom is explicitly on.
-# #84 real window: default seed 892748981 generated MeduziRoom01 on floor 2.
+# Seed baselines are evidence, not a guessed generator. Every row carries
+# floor:seed:saveMode -> room/dungeonSha/source; unknown combinations fail closed unless pinBossRoom.
+# 现场证据：5:892748981 fresh->FusebombRoom01，unlocked->DraGunRoom01；所以 saveMode 是键的一部分。
+# seed 必须按 boss 唯一，禁止复制；BK 两候选本轮均 missed，不写入本表。
 $script:BossSeedRoomBaselines = @{
-    '2:892748981' = 'MeduziRoom01'
-    # #80 Gull, floor 1. The room variant depends on the save mode, so the key carries it: the same seed
-    # is GatlingGullRoom02 on a fresh/empty save and GatlingGullRoom05 on the fully unlocked profile.
-    # A run without a matching mode must fall through to baseline=unknown instead of a false green.
-    '1:892756900:fresh' = 'GatlingGullRoom02'
-    '1:892756900:unlocked' = 'GatlingGullRoom05'
+    '1:892756900:fresh' = [pscustomobject]@{ room='GatlingGullRoom02'; dungeonSha='14EE4E60'; saveMode='fresh'; source='build/generation-probe-20261025-090606-810-3a02ed/seed-room.tsv' }
+    '1:892756900:unlocked' = [pscustomobject]@{ room='GatlingGullRoom05'; dungeonSha='F0596608'; saveMode='unlocked'; source='build/generation-probe-20261025-090711-467-2ae506/seed-room.tsv' }
+    '2:892748981:unlocked' = [pscustomobject]@{ room='MeduziRoom01'; dungeonSha='27659FC7'; saveMode='unlocked'; source='build/generation-probe-20261025-090711-467-2ae506/seed-room.tsv' }
+    '4:10:fresh' = [pscustomobject]@{ room='HighPriestRoom01'; dungeonSha='6BFBF703'; saveMode='fresh'; source='build/generation-probe-20261025-090606-810-3a02ed/seed-room.tsv' }
+    '4:10:unlocked' = [pscustomobject]@{ room='HighPriestRoom01'; dungeonSha='9C8F5B5E'; saveMode='unlocked'; source='build/generation-probe-20261025-090711-467-2ae506/seed-room.tsv' }
+    '5:861003981:fresh' = [pscustomobject]@{ room='DraGunRoom01'; dungeonSha='848BD13E'; saveMode='fresh'; source='build/generation-probe-20261025-090606-810-3a02ed/seed-room.tsv' }
+    '5:892748981:fresh' = [pscustomobject]@{ room='FusebombRoom01'; dungeonSha='313D769E'; saveMode='fresh'; source='build/generation-probe-20261025-090606-810-3a02ed/seed-room.tsv' }
+    '5:892748981:unlocked' = [pscustomobject]@{ room='DraGunRoom01'; dungeonSha='2EF2BB14'; saveMode='unlocked'; source='build/generation-probe-20261025-090711-467-2ae506/seed-room.tsv' }
 }
 
 function Get-BossSeedRoomBaseline {
     param([int]$Floor, [int]$Seed, [string]$Mode = '')
-    if (-not [string]::IsNullOrWhiteSpace($Mode)) {
-        $modeKey = ([string]$Floor + ':' + [string]$Seed + ':' + $Mode)
-        if ($script:BossSeedRoomBaselines.ContainsKey($modeKey)) { return [string]$script:BossSeedRoomBaselines[$modeKey] }
-    }
-    $key = ([string]$Floor + ':' + [string]$Seed)
-    if ($script:BossSeedRoomBaselines.ContainsKey($key)) { return [string]$script:BossSeedRoomBaselines[$key] }
+    if ([string]::IsNullOrWhiteSpace($Mode)) { return $null }
+    $modeKey = ([string]$Floor + ':' + [string]$Seed + ':' + $Mode)
+    if ($script:BossSeedRoomBaselines.ContainsKey($modeKey)) { return $script:BossSeedRoomBaselines[$modeKey] }
     return $null
 }
 
@@ -200,9 +200,18 @@ function Get-BossRoutePlan {
     $pinBossRoom = $false
     if ($null -ne $fixture.PSObject.Properties['pinBossRoom'] -and $fixture.pinBossRoom -eq $true) { $pinBossRoom = $true }
     $expectedRoom = ''
-    if ($null -ne $fixture.PSObject.Properties['expectedRoom'] -and
-        $null -ne $fixture.expectedRoom.PSObject.Properties['name']) {
-        $expectedRoom = [string]$fixture.expectedRoom.name
+    $expectedRoomPattern = ''
+    if ($null -ne $fixture.PSObject.Properties['expectedRoom']) {
+        if ($null -ne $fixture.expectedRoom.PSObject.Properties['name']) { $expectedRoom = [string]$fixture.expectedRoom.name }
+        if ($null -ne $fixture.expectedRoom.PSObject.Properties['namePattern']) { $expectedRoomPattern = [string]$fixture.expectedRoom.namePattern }
+    }
+    $expectedLabel = if ($expectedRoom) { $expectedRoom } else { $expectedRoomPattern + '*' }
+    $roomNameAccepted = {
+        param([string]$Room)
+        if ([string]::IsNullOrWhiteSpace($Room)) { return $false }
+        if ($expectedRoom -and $Room -ceq $expectedRoom) { return $true }
+        if ($expectedRoomPattern -and $Room.StartsWith($expectedRoomPattern, [StringComparison]::Ordinal)) { return $true }
+        return $false
     }
     $seedBaseline = 'unset'
     $seedRoom = $null
@@ -210,16 +219,18 @@ function Get-BossRoutePlan {
         $saveMode = ''
         if ($null -ne $fixture.PSObject.Properties['saveMode']) { $saveMode = [string]$fixture.saveMode }
         $seedRoom = Get-BossSeedRoomBaseline -Floor ([int]$fixture.targetFloor) -Seed $seed -Mode $saveMode
+        $baselineRoom = if ($null -ne $seedRoom) { [string]$seedRoom.room } else { '' }
+        $matches = if ($null -ne $seedRoom) { & $roomNameAccepted $baselineRoom } else { $false }
         if ($pinBossRoom) {
-            $seedBaseline = if ($null -eq $seedRoom) { 'unknown' } elseif ($seedRoom -ne $expectedRoom) { 'diverged' } else { 'matches' }
+            $seedBaseline = if ($null -eq $seedRoom) { 'unknown' } elseif (-not $matches) { 'diverged' } else { 'matches' }
         } else {
             if ($null -eq $seedRoom) {
                 throw ('INVALID(fixture:seed-baseline-diverged) seed=' + $seed + ' floor=' + $fixture.targetFloor +
-                    ' expected=' + $expectedRoom + ' baseline=unknown')
+                    ' expected=' + $expectedLabel + ' baseline=unknown')
             }
-            if ($seedRoom -ne $expectedRoom) {
+            if (-not $matches) {
                 throw ('INVALID(fixture:seed-baseline-diverged) seed=' + $seed + ' floor=' + $fixture.targetFloor +
-                    ' expected=' + $expectedRoom + ' baseline=' + $seedRoom)
+                    ' expected=' + $expectedLabel + ' baseline=' + $baselineRoom)
             }
             $seedBaseline = 'matches'
         }

@@ -5,7 +5,7 @@
   "bossType": "Treadnaught",
   "bossGuid": "fa76c8cfdf1c4a88b55173666b4bc7fb",
   "targetFloor": 3,
-  "seed": 892748981,
+  "seed": 0,
   "pinBossRoom": true,
   "expectedRoom": {
     "name": "TankTreaderRoom",

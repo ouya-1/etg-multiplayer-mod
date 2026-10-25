@@ -21,6 +21,16 @@ if (-not $outFull.StartsWith($buildRoot + '\',[StringComparison]::OrdinalIgnoreC
 if (Test-Path -LiteralPath $outFull) { throw 'Out must be fresh; no silent rerun.' }
 $previousObservationSeconds = $env:ETGM_BOSS_OBSERVATION_SECONDS
 $env:ETGM_BOSS_OBSERVATION_SECONDS = [string]$config.observationSeconds
+$expectedRoomName = if ($null -ne $config.expectedRoom.PSObject.Properties['name'] -and $config.expectedRoom.name) { [string]$config.expectedRoom.name } else { [string]$config.expectedRoom.namePattern }
+$expectedRoomPattern = if ($null -ne $config.expectedRoom.PSObject.Properties['namePattern']) { [string]$config.expectedRoom.namePattern } else { '' }
+$expectedRoomAllowed = if ($null -ne $config.expectedRoom.PSObject.Properties['allowed']) { @($config.expectedRoom.allowed) -join ',' } else { '' }
+function Test-ExpectedBossRoom([string]$Room) {
+    if ([string]::IsNullOrWhiteSpace($Room)) { return $false }
+    if ($expectedRoomName -and $Room -ceq $expectedRoomName) { return $true }
+    if ($expectedRoomPattern -and $Room.StartsWith($expectedRoomPattern, [StringComparison]::Ordinal)) { return $true }
+    if ($expectedRoomAllowed) { return (@($expectedRoomAllowed -split ',') -contains $Room) }
+    return $false
+}
 $arguments = [ordered]@{
     ProductPath = [IO.Path]::GetFullPath($ProductPath)
     OutputDirectory = $outFull
@@ -34,7 +44,9 @@ $arguments = [ordered]@{
     BossPresentationFixtureIssue = [int]$config.issue
     BossPresentationFixtureBossGuid = $config.bossGuid
     BossPresentationFixtureTargetFloor = [int]$config.targetFloor
-    BossPresentationFixtureRoomName = $config.expectedRoom.name
+    BossPresentationFixtureRoomName = $expectedRoomName
+    BossPresentationFixtureRoomAllowed = $expectedRoomAllowed
+    BossPresentationFixtureRoomPattern = $expectedRoomPattern
     BossPresentationFixtureObservationSeconds = [int]$config.observationSeconds
     RoutePlan = $(if ($RoutePlan) { [IO.Path]::GetFullPath($RoutePlan) } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'route.json') -PathType Leaf) { (Join-Path $PSScriptRoot 'route.json') } else { '' })
     CameraView = $CameraView
@@ -71,8 +83,8 @@ if ($LASTEXITCODE -ne 0) { throw 'COMPILE_PREFLIGHT_FAILED' }
 if ($LaunchGame -and $null -ne $config.PSObject.Properties['seedBaseline']) {
     $baselineSeed = [int]$config.seedBaseline.seed
     $baselineRoom = [string]$config.seedBaseline.room
-    if ($baselineSeed -gt 0 -and [string]$config.expectedRoom.name -ne $baselineRoom) {
-        throw ('INVALID(fixture:seed-baseline-diverged) seed=' + $baselineSeed + ' floor=' + [int]$config.targetFloor + ' expected=' + [string]$config.expectedRoom.name + ' baseline=' + $baselineRoom + ' dungeonSha=' + [string]$config.seedBaseline.dungeonSha)
+    if ($baselineSeed -gt 0 -and -not (Test-ExpectedBossRoom $baselineRoom)) {
+        throw ('INVALID(fixture:seed-baseline-diverged) seed=' + $baselineSeed + ' floor=' + [int]$config.targetFloor + ' expected=' + $expectedRoomName + ' baseline=' + $baselineRoom + ' dungeonSha=' + [string]$config.seedBaseline.dungeonSha)
     }
 }
 
@@ -104,7 +116,7 @@ try {
         foreach ($receipt in $receipts.Values) {
             $entry = $receipt.roomEntry
             if ($null -eq $entry -or $receipt.test_id -ne $id -or $receipt.issue -ne [int]$config.issue -or
-                $entry.transport.floorAfter -ne [int]$config.targetFloor -or $entry.room.roomName -ne $config.expectedRoom.name -or
+                $entry.transport.floorAfter -ne [int]$config.targetFloor -or -not (Test-ExpectedBossRoom $entry.room.roomName) -or
                 $entry.room.bossGuid -ne $config.bossGuid -or $entry.transport.normalRoomsCleared -ne 0 -or
                 $entry.transport.pinUsed -ne $false -or $entry.transport.forbidden -ne 'none' -or
                 $entry.problem -ne '-' -or $entry.fourLines.room -ne $true -or
@@ -119,6 +131,9 @@ try {
             schema = 1; test_id = $id; issue = [int]$config.issue; status = $status
             transportPassed = $transport; presentationPassed = $presentation
             productSha256 = (Get-FileHash -LiteralPath $arguments.ProductPath -Algorithm SHA256).Hash
+            roomName = if ($receipts.Contains('A') -and $null -ne $receipts.A.roomEntry) { [string]$receipts.A.roomEntry.room.roomName } else { $null }
+            bossGuidSeen = if ($receipts.Contains('A') -and $null -ne $receipts.A.roomEntry) { [string]$receipts.A.roomEntry.room.bossGuidSeen } else { $null }
+            bossPlacedCount = if ($receipts.Contains('A') -and $null -ne $receipts.A.roomEntry) { [int]$receipts.A.roomEntry.room.bossPlacedCount } else { 0 }
             seedBaseline = if ($null -eq $config.PSObject.Properties['seed']) { 'unset(no-seed-declared)' } else { 'declared(see fixture.seed)' }
             launchRequested = [bool]$LaunchGame; observeOnly = [bool]$ObserveOnly
             transport = 'native-elevator-direct-boss-room'; normalRoomsCleared = 0
