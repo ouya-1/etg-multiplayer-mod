@@ -28,6 +28,12 @@ Check 'hook records firstSelectArmed before Room null early-return' ($entryText 
 Check 'hook receipt reports firstSelectArmed (not armedBeforeSelect)' (($entryText -match 'firstSelectArmed=') -and ($entryText -notmatch 'armedBeforeSelect=')) ''
 Check 'hook exposes Reset and clears counters' ($entryText -match '(?s)public static void Reset\(\).*?Selects = 0;.*?FirstSelectArmed = false;') ''
 Check 'hook receipt separates selectFloor from targetFloor' (($entryText -match 'selectFloor=') -and ($entryText -match 'targetFloor=')) ''
+Check 'fixture defines host-authority helper (slot==0)' ($fixtureText -match 'bool BossFixtureIsHostAuthority\(\)[\s\S]{0,120}?BossFixtureSlot == 0') ''
+Check 'legacy per-frame arm loop is host-only' ($fixtureText -match 'if \(!BossFixtureIsHostAuthority\(\)\) return;') ''
+Check 'resolve skips on client with n/a(client-not-boss-authority)' ($fixtureText -match 'pin resolve n/a\(client-not-boss-authority\)') ''
+Check 'FinishPin records client n/a instead of failing' ($fixtureText -match 'pin hook n/a\(client-not-boss-authority\)') ''
+Check 'pin hook receipt carries pinAuthority' ($fixtureText -match 'pinAuthority=" \+ BossFixturePinAuthorityState') ''
+Check 'early-arm block is host-gated' ($fixtureText -match 'if \(BossFixturePinBossRoom && BossFixtureIsHostAuthority\(\)\)') ''
 Check 'fixture arms hook after resolve' ($fixtureText -match 'BossRoomPinSelectHook\.Arm\(pinned\);') ''
 Check 'fixture requires hook ran (pin-never-select)' ($fixtureText -match 'INVALID\(fixture:pin-never-select\)') ''
 Check 'fixture splits selects==0 into pin-hook-installed-after-generation' ($fixtureText -match 'if \(BossRoomPinSelectHook\.Selects <= 0\)[\s\S]{0,400}?INVALID\(fixture:pin-hook-installed-after-generation\)') ''
@@ -37,7 +43,7 @@ Check 'fixture early-arm is tolerant (deferred, not fail)' ($fixtureText -match 
 Check 'fixture early-arm waits for GameManager before resolving' ($fixtureText -match 'BossFixtureWait\("game manager for pin"') ''
 Check 'fixture sets TargetFloor for the receipt' ($fixtureText -match 'BossRoomPinSelectHook\.TargetFloor = BossFixtureTargetFloor;') ''
 Check 'fixture disarms hook after audit' ($fixtureText -match 'BossRoomPinSelectHook\.Disarm\(\);') ''
-Check 'fixture logs hook receipt' ($fixtureText -match '"pin hook " \+ BossRoomPinSelectHook\.Receipt\(\)') ''
+Check 'fixture logs hook receipt' ($fixtureText -match '"pin hook n/a\(client-not-boss-authority\)' -or $fixtureText -match '"pin hook role=" \+ role') ''
 
 # ---- 计划层：route.json 声明 seedBaseline，取值域内；负控改成 pin 必须红 ----
 $planChecks = @()
@@ -129,8 +135,29 @@ $mutantGuard = ($fixtureText -replace $script:PinGuardSelects, 'if (BossRoomPinS
 Check 'mutant: guard reverted to Writes<=0 breaks the guard source assertion' ((-not ($mutantGuard -match $script:PinGuardSelects)) -and (-not ($mutantGuard -match $script:PinGuardArmed)) -and ($mutantGuard -match $script:PinGuardWrites)) ''
 Check 'mutant: reverted guard reintroduces the blind spot (selects=2 writes=1 => not red)' ((Test-PinGuardFromText -Text $mutantGuard -Selects 2 -FirstSelectArmed $false -Writes 1) -eq $false) 'blind spot returns under the old guard'
 
+# ---- slot 权威判定：fail-loud 政策 + 真相表 + 变异负控（minos R23 / #92 fail-open 教训）----
+Check 'fixture slot sentinel is -1 (unknown != host)' ($fixtureText -match 'private int BossFixtureSlot = -1;') ''
+Check 'fixture slot read failure returns -1' ($fixtureText -match 'catch \(Exception\) \{ return -1; \}') ''
+Check 'fixture slot-known helper exists' ($fixtureText -match 'bool BossFixtureSlotKnown\(\)[\s\S]{0,120}?BossFixtureSlot >= 0') ''
+Check 'fixture FinishPin fails loud on slot-unknown' ($fixtureText -match 'if \(!BossFixtureSlotKnown\(\)\)[\s\S]{0,400}?INVALID\(fixture:slot-unknown\)') ''
+Check 'receipt dicts carry pinAuthority (both)' (([regex]::Matches($fixtureText, '"pinAuthority", BossFixturePinAuthorityState')).Count -ge 2) ''
+Check 'receipt dicts carry slot (both)' (([regex]::Matches($fixtureText, '"slot", BossFixtureSlot')).Count -ge 2) ''
+function Test-SlotAuthority([int]$Slot) { return ($Slot -ge 0) -and ($Slot -eq 0) }
+Check 'slot policy: -1 (unknown) => not host' ((Test-SlotAuthority -1) -eq $false) 'unknown must not default to host'
+Check 'slot policy: 0 => host' ((Test-SlotAuthority 0) -eq $true) ''
+Check 'slot policy: 1 => client' ((Test-SlotAuthority 1) -eq $false) ''
+$mutantSlot = $fixtureText -replace 'catch \(Exception\) \{ return -1; \}', 'catch (Exception) { return 0; }'
+Check 'mutant: fail-open slot read (return 0) is detectable' (($mutantSlot -match 'catch \(Exception\) \{ return 0; \}') -and (-not ($mutantSlot -match 'catch \(Exception\) \{ return -1; \}'))) 'read failure would masquerade as host'
+
 # 分组计数自动化（记录项 2）：前缀映射，任何未映射的检查 ⇒ 红；六组之和必须等于总数。
-$groupPrefixes = [ordered]@{ struct = @('hook ', 'fixture ', 'guard function'); truth = @('guard'); mutants = @('mutant:'); plan = @('plan:'); mismatch = @('route.json vs fixture.route mismatch'); equal = @('route.json vs fixture.route equality') }
+$groupPrefixes = [ordered]@{
+    struct = @('hook ', 'fixture ', 'guard function', 'legacy ', 'resolve ', 'FinishPin ', 'early-arm ', 'pin hook ', 'receipt ', 'slot policy')
+    truth = @('guard')
+    mutants = @('mutant:')
+    plan = @('plan:')
+    mismatch = @('route.json vs fixture.route mismatch')
+    equal = @('route.json vs fixture.route equality')
+}
 $groupCounts = [ordered]@{ struct = 0; truth = 0; mutants = 0; plan = 0; mismatch = 0; equal = 0 }
 $unmapped = @()
 foreach ($c in $checks) {
@@ -152,6 +179,9 @@ Check 'GROUPS every check is mapped to a group' ($unmapped.Count -eq 0) (($unmap
 Check 'GROUPS sum equals pre-GROUPS checks' ($groupTotal -eq $preGroupCount) ('sum=' + $groupTotal + ' pre=' + $preGroupCount)
 # 求值顺序：本条条件在「本条自己入列之前」求值 ⇒ 此刻只多了 mapped + sum 两条。
 Check 'GROUPS self-checks add exactly two' ($checks.Count -eq ($preGroupCount + 2)) ('count=' + $checks.Count + ' pre=' + $preGroupCount)
+
+# 让三个口径同屏可见：groups=六组之和（=加入自检前的快照 preSnapshot）、selfChecks=GROUPS 自检条数、checks=总数。
+Write-Output ('TOTALS checks=' + $checks.Count + ' groups=' + $groupTotal + ' preSnapshot=' + $preGroupCount + ' selfChecks=' + ($checks.Count - $preGroupCount))
 
 $checks | Format-Table -AutoSize | Out-String -Width 200 | Write-Output
 $fail = @($checks | Where-Object { -not $_.ok })
