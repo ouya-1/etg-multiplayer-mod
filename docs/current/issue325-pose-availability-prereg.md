@@ -234,6 +234,14 @@ git diff --numstat -- src
 - 这证明「先计数、后语义」两提交可在同一门上分别验收：C1 门不依赖 C2 的可用性行为，C2 门仍保留 C1 全部计数断言。
 - 模拟补丁只存在于 `build/`（构建产物、不入库）；真实 `src` 应用在 GO 之后。
 
+### 6.6 门自身健康度（本票附带发现；两处基线期空转断言已修）
+
+- `tests/test_room_admission.ps1` 在基线 `a6fb50e5` 上就有**两处永远不可能成立的期望**（修复前文本与基线逐字一致，故非 #325 引入）：
+  1. **死变异** `wire-accepts-tail`：`Expected = 'FAIL exact wire length 74'`，但夹具尺寸数组是 `{0,24,32,56,70,86,88,100}`（`RoomAdmissionTests.cs:301`）、wire 长 = `Offset 70 + Size 17 = 87`（`EtgMultiplayerRoomFootprintWire.cs:17-18,44`）⇒ **74 永不被打印**。实测该变异只误收 `88/100`（`0/24/32/56/70/86` 仍返回 false）⇒ 正确 token 是 `88`。
+  2. **死 wiring 检查**：把协商修订号钉死 `public const byte Revision = 120;`，而基线 `EtgMultiplayerProtocol.cs:563` 已是 `Revision = 139` ⇒ 该项在基线上就必红。
+- 两处已在**独立提交 `e1c4aacf`**（只 `tests/test_room_admission.ps1` 两行，非本票引入）修正；修后 `ROOM-ADMISSION checks=290 failures=0`、`MUTATION-REJECTED 54/54`、wiring 6/6、exit 0。
+- **教训与建议（转 Lead，可能值得单独成规则）**：一条门里「期望值本身不可产生」会让检查**长期空转**，而门仍显示「全绿」。建议对每条门做一次**期望值反向负控**——把期望值改成不可能出现的值，确认门会红；再改回。一次体检即可暴露同类：死变异（期望 token 永不被打印）、死 wiring（钉死的常量已过期）、死分母（断言数不随被测集合变化）。
+
 ## 7. 原生窗验收（由 prometheus 执行；本 lane 不开窗）
 
 1. 窗首行回执：`WINDOW-START`、`stamp`、`plan`、`HEAD_src=<新树哈希>`、`DLL sha256/bytes/mtime/rsp sha256`（R8/R9/R19 A 档）。
@@ -261,6 +269,6 @@ git diff --numstat -- src
 
 ## 10. 交付与报告
 
-- 提交：① 本 PREREG（docs-only，`-- src` 0 B）② C1 计数（`refs #325`）③ C2 语义（`refs #325`）④ 离线门 + 受影响断言更新。**只有整票验收（§7）全过后才允许关闭关键词。**
+- 提交：① 本 PREREG（docs-only，`-- src` 0 B）② C1 计数（`refs #325`）③ C2 语义（`refs #325`）④ 离线门 + 受影响断言更新 ⑤ 既有测试债修复（tests-only，`e1c4aacf`，非本票引入；见 §6.6）。**只有整票验收（§7）全过后才允许关闭关键词。**
 - 回执必带：R9 口径的 canonical 字节数（`git diff --binary $(git merge-base main HEAD)..HEAD -- src tests | wc -c`）、`HEAD_src=`、两条机械 grep 的实测输出、离线门 `checked=/negativeControls=/drift=` 分母、清理范围。
 - 报告格式：`L325 | <状态> | <patchHash8> | 需要:<签章/合并/原生> | epoch_ack:<n> | 阻塞:<一句>`；只与 sisyphus 通信。
