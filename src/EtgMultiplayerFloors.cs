@@ -9,6 +9,27 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        // <FLOOR-WINDOW-STATE-BEGIN>
+        // #327：把换层窗口的 D1/D2 两段状态推进抽成无 Unity 依赖的纯函数，供离线门直接抽取编译。
+        internal static class FloorWindowState
+        {
+            // D1：只在 >0f 时递减；空闲 -1 或已到 0 不得被复活。
+            public static float Decay(float timer, float dt)
+            {
+                if (timer > 0f) return timer > dt ? timer - dt : 0f;
+                return timer;
+            }
+
+            // D2：原生装载完成即无条件结束窗口。
+            // timer/descriptorMatches：仅为离线 A/B 对照保留，按设计不参与计算；
+            // 返回值不得依赖 descriptorMatches（否则描述符前进一代会把窗口闩在 0）。
+            public static float Complete(float timer, bool descriptorMatches)
+            {
+                return -1f;
+            }
+        }
+        // <FLOOR-WINDOW-STATE-END>
+
         private const byte MsgFloorDescriptor = 0x0B;
         // 我们自己加的那把 `etgm-network-restart` 输入锁是否还挂着（见 `TickExplicitFloor`）。
         private bool networkRestartInputHeld;
@@ -1312,6 +1333,10 @@ namespace EtgMultiplayer
                 }
                 lastFollowedFloor = clientLoadingFloor.generation;
                 clientLoadingFloor = null;
+                // #327 D2：窗口解除只认「这次原生装载完成」，不再依赖 lastFollowedFloor ==
+                // currentFloorDescriptor.generation（描述符前进一代时等式不成立，会把窗口闩在 0）。
+                followLoadTimer = FloorWindowState.Complete(followLoadTimer,
+                    lastFollowedFloor == currentFloorDescriptor.generation);
                 // 布局屏障：就在"原生就绪"成立的这一刻固定本层指纹，之后的 MsgFloorReady 都带它。
                 LocalLayoutHash();
                 // #237：这次 follow 装载**执行完毕**了 —— 把被挡下的引擎请求按"是否已被这次装载覆盖"
@@ -1374,7 +1399,9 @@ namespace EtgMultiplayer
                     : gm.PrimaryPlayer == null ? "player-missing" : "already-loading");
                 return;
             }
-            followLoadTimer = Mathf.Max(0f, followLoadTimer - dt);
+            // #327 D1：只在 >0f 时递减；空闲哨兵 -1（或已到 0）不得被 Mathf.Max(0f, ...)
+            // 复活成"窗口进行中"。
+            followLoadTimer = FloorWindowState.Decay(followLoadTimer, dt);
             if (followLoadTimer > 0f) { TraceFloorTransition("initial-delay"); return; }
             // FLOOR-TIMING：描述符已到 -> follow 延迟到期，这个分界点用于拆开启动耗时。
             if (floorTimingClientFloor == currentFloorDescriptor.generation && floorTimingClientTimerAt < 0f)
