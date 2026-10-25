@@ -224,7 +224,10 @@ function Get-BossRoutePlan {
     }
     $seedBaseline = 'unset'
     $seedRoom = $null
-    $pastFixture = [string]$fixture.routeKind -ceq 'past-scene'
+    # routeKind is an OPTIONAL fixture property (only the Past-scene fixtures declare it). Reading it
+    # unconditionally throws "The property 'routeKind' cannot be found on this object" under strict
+    # mode for every other boss fixture, so their preflight can never run.
+    $pastFixture = $null -ne $fixture.PSObject.Properties['routeKind'] -and [string]$fixture.routeKind -ceq 'past-scene'
     if ($seed -gt 0 -and -not $pastFixture) {
         $saveMode = ''
         if ($null -ne $fixture.PSObject.Properties['saveMode']) { $saveMode = [string]$fixture.saveMode }
@@ -261,7 +264,7 @@ function Get-BossRoutePlan {
     $route = if ($null -ne $routeProperty) { $routeProperty.Value } else { $null }
     $legacy = ($null -eq $route)
     $fixtureTileset = if ($null -ne $route -and $null -ne $route.PSObject.Properties['targetTileset']) { [string]$route.targetTileset } else { '' }
-    if (([int]$fixture.targetFloor -lt 1 -or [int]$fixture.targetFloor -gt 8) -and [string]::IsNullOrWhiteSpace($fixtureTileset) -and [string]$fixture.routeKind -cne 'past-scene') {
+    if (([int]$fixture.targetFloor -lt 1 -or [int]$fixture.targetFloor -gt 8) -and [string]::IsNullOrWhiteSpace($fixtureTileset) -and -not $pastFixture) {
         throw 'INVALID(route-plan-invalid:targetFloor)'
     }
     if ($legacy -and $RoutePlanPath) { throw 'INVALID(route-plan-invalid:routePlan)' }

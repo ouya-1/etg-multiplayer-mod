@@ -31,7 +31,9 @@ $arguments = [ordered]@{
     BossPresentationFixtureTargetFloor = 0
     BossPresentationFixtureRoomName = 'ROOM_D'
     BossPresentationFixtureObservationSeconds = [int]$config.observationSeconds
-    BossPresentationFixturePostKillHoldSeconds = 45
+    # The victory Ammonomicon page opens after the time-tube credits, past the old 45 s hold. The
+    # observer needs to reach it for the N5 cells instead of reporting NOT_REACHED every round.
+    BossPresentationFixturePostKillHoldSeconds = 90
     BossFixtureGunId = 378
     BossFixtureGunName = 'Derringer'
     Seed = [int]$config.seed
