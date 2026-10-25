@@ -1298,6 +1298,12 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 - **`COMPILE_ONLY_PHASE … ms=` 的定位**：**仅供性能观测，任何判据都不得引用它**；保留价值在于「跑得太快 = 没跑」这类异常的旁证。
 - **新开关验收模板（四格）**：任何新开关至少实测「开/关 × 前提成立/不成立」四格。本批实测：A 有产物+开 ⇒ `checks=105 passed=105 notRun=0`；B 无产物+开 ⇒ `EXIT=1`（指名 `value comparison is required but no product DLL exists`）；C 无产物+关 ⇒ `EXIT=0` 但 `checks=99 passed=99 notRun=1` 且打出 `NOTRUN … reason=no-product-dll`；D `-SelfCheck` ⇒ 仍必红。
 
+**⑱ 丢读数归因更正（317-a1 审计，推翻早前假设）**：本窗「收据里 N1..N5 与 client-cell/accessor 全无」**不是**「B 侧提前结束 / 观察器收尾没跑」——B 自己的 done 与 PASS 都在（`B/realplay.log:278 done role=B stage=combat-client elapsed=61.0`、`:280 PASS real play`、`transportPassed=true`、`result.json status=PASS`、process-finalization failures 空），且首条 `observedSeconds=1` 在 B=27.32 / A=39.13（A 晚 11.81 s）、两者 elapsed 均 ≈61、observedSeconds 均 44。
+**真因是 wrapper 误红**：`INCOMPLETE(native-transport-or-runner)` 是 wrapper 的 fallback 状态；判据在 `run.ps1:130-146`，三处与 receipt 对不上：`floorAfter`（`-1` vs `targetFloor=1`）、`pinUsed`（A 为 `true` 源自主机 pin 权威却要求 `$false`）、`fourLines`（被序列化成 `$ref`，真值在 root）。
+**对本 lane 的含义**：组 1+2 的「中止路径收尾 + 相位快照 + final」**仍是防御性收益，但不是本窗解药**；wrapper 判据未定前**不动 wrapper**（它影响 10 个夹具的收单口径）。**外部依赖更新**：①Lead 对 wrapper（改判据 vs 改 receipt 序列化）的裁定；②`319-a1` 的 `elevator-unavailable` 归因。
+
+**⑰-c 已知账目债（挂组 3，暂不改码）**：接线半 `:1989 + " samples=" + bossPresentationSampleDrops` **语义错名** —— 它是「溢出丢弃的样本数」，写成 `samples=` 会被读成「没有样本」（把否定当零值），应改 `sampleDrops=`；夹具半 `:513` 的 `snapshot=` 别名同批清；`:2197 sample.Samples` 与夹具半帧样本数同义，**保留**。这些是既有债、非本批引入，随组 3（共享夹具 `done/evidence` + `notes` 拆分）一次清。
+
 **⑰-b 清理与 -CompileOnly 互斥（顺序纪律，实测事故）**：**「清 build/」与「跑 -CompileOnly」互斥** —— 清理会删掉探针的前置产物。每轮顺序必须是 **编译 → 跑门 → 跑窗 → 清理**，不是 **清理 → 测**。**判别**：看到 `CO_EXIT=1` 且**一行 `COMPILE_ONLY_*` 都没有** ⇒ 第一反应是**「前置缺失，没跑」**，不是「编译错」；两者修法相反（补产物 vs 改代码）。同一时刻门报 `notRun=1` 而非假绿，即 R27/⑮ 的第一次真实兑现。
 
 **⑰ 可见性必须按真实采集路径验证（输出流纪律）**：`Write-Host` 写的是 **information stream(6)**，`重定向到文件` / `Tee-Object` 默认只采 **success stream(1)** ⇒ 控台能看见、**日志里没有**。本门曾 3 处 `Write-Host` / 0 处 `Write-Output`（另一门正好相反），于是「notRun 可见」会退化成「只在控台上可见」——**同一个问题换了个位置复现**。**规则**：门的读数与跳过原因一律 `Write-Output`；验证方式为**重定向到文件后 grep**（`> log 2>&1` 再 `grep NOTRUN` / `grep PASS client`），**只在控制台肉眼看不算**。
