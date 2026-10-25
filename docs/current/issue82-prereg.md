@@ -5,12 +5,12 @@
 | Issue | Gitea #82（attempt a2，执行 lane `hephaestus-82-a2`） |
 | 工作树 | `G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\.claude\worktrees\82-a2` |
 | 分支 | `wt/82-a2`（本 lane 唯一写分支） |
-| 计划基线 | `996fe34cefbbaf56a39fe170d65fadfa1a60a490`（sisyphus 指定 base ≥ `996fe34`；lane 已 rebase，含 #86/#80） |
-| 当前 main | `996fe34cefbbaf56a39fe170d65fadfa1a60a490`（含 #82 observer 1b62610、#80 判据、#86 route；本 lane 已 rebase） |
-| 基线状态 | main 含 #84 的 20 个 src WIP（用户授权合入，**#84 未验收、票仍 open**）；#82 产品源已合入 `89bf7d2`；本 lane 在 `6c9ce4d` 之后追加合规夹具、observer 与离线自证；Boss 身份/层/tileset 按资产表取 |
+| 计划基线 | `996fe34cefbbaf56a39fe170d65fadfa1a60a490`（sisyphus 指定 base ≥ `996fe34`；lane 已 rebase） |
+| 当前 main / gate-base | `b22352f5e9267dfa79fefdbbaa00070c90213bb6`（epoch 63；lane 已 `git merge main`，含 #82 observer、#80 判据、#86 route） |
+| 基线状态 | main 含 #84 的 20 个 src WIP（用户授权合入，**#84 未验收、票仍 open**）；#82 产品源已合入 `89bf7d2`；本 lane 在 `6c9ce4d` 之后追加合规夹具、observer 与离线自证；Boss 身份/层/tileset 按资产表取；2026-10-25 已 merge `b22352f5` |
 | 上游 | sisyphus（计划/签章/合入协调），minos（复核），prometheus（原生执行） |
 | 本 lane 边界 | 定位 + 计划 → 产品实现 + 离线测试 + 合规夹具规划；主线编译由 sisyphus 做；不部署、不启动游戏、不跑原生、不合并、不改 Gitea 票 |
-| 状态行 | `L82 | 待签章/待原生 | 29a520a | 需要:签章/原生/route | epoch_ack:24 | 阻塞:GO-82 route seed 未定 + 原生窗` |
+| 状态行 | `L82 | 待签章/待原生 | - | 需要:签章/原生/route | epoch_ack:24 | 阻塞:GO-82 route seed 未定 + 原生窗` |
 
 > **基线声明（必须随证据保留）**：本计划的基线包含未验收的 #84 WIP（#84 票仍 open）。若 #84 日后被判失败/回退，本计划中依赖该基线的证据（尤其 `src/EtgMultiplayerBeholsterCharge.cs`、`src/EtgMultiplayerBosses.cs` 的现状描述）可能作废，需要按当时 main 重新定位；产品实现本身只依赖 Beholster 原生组件与 0xAD 既有线格式，不依赖 #84 的 Meduzi 专用分支。
 >
@@ -166,7 +166,7 @@
 - **#86 已进 main**：main = `6c9ce4d502af6fd1755ef86d1861bfbba66941a0`（epoch 15），`new_fixture.ps1` 已含 F1 修复与 route v2；本 lane 已 rebase 到该 main。
 - **夹具生成**：夹具由 **main 的** `tests/fixtures/boss-presentation-template/new_fixture.ps1` 生成；以 main 生成器复演输出与 lane 夹具 `diff -ru` 为 0（main 已含 #86 全部内容）。#86 worktree `12ccc62` 只作历史记录，不再作为当前生成器身份比较。临时模板副本 `.template-86-a3`、`.beholster-fixture-from-86` 已删除，未入 commit。
   命令：`new_fixture.ps1 -BossSlug beholster -Issue 82 -BossGuid 4b992de5b4274168a8878ef9bf7ea36b -TargetFloor 2 -ExpectedRoomName BeholsterRoom01 -BossType Beholster -ObservationSeconds 120`
-  产物：`testId=boss-presentation-beholster-room`、`bossType=Beholster`、`targetFloor=2`、`expectedRoom.name=BeholsterRoom01`、`mode=native-elevator-direct-boss-room`；`route.json` 的 2 步（elevator floor 2 + boss-door floor 2/Beholster GUID）与 `fixture.route` 完全一致；`run.ps1` 的 `FloorCount=2` 是硬编码契约，不绑定 targetFloor。GO-82 后显式写 `seed=892748981`、`pinBossRoom=false`，使 route gate 在开窗前拒绝（见 §3.4.2）。
+  产物：`testId=boss-presentation-beholster-room`、`bossType=Beholster`、`targetFloor=2`、`expectedRoom.name=BeholsterRoom01`、`mode=native-elevator-direct-boss-room`；`route.json` 的 2 步（elevator floor 2 + boss-door floor 2/Beholster GUID）与 `fixture.route` 完全一致；`run.ps1` 的 `FloorCount=2` 是硬编码契约，不绑定 targetFloor。GO-82 后写 `seed=0`（让 compile-only 能编译驱动）+ `seedBaseline.seed=892748981 / room=MeduziRoom01 / dungeonSha=268572BE`；`run.ps1` 在**开窗前**抛 `INVALID(fixture:seed-baseline-diverged)`，因此不会静默使用默认 seed（见 §3.4.2）。
 - **observer 实现**：`tests/fixtures/boss-presentation-beholster-room/RealPlayBossPresentationBeholster.cs` 已替换骨架，只读采样：host 的六 `BeholsterTentacleController`/`Gun`/`GunId`/sprite、`eyeSprite`/`pupilSprite`、`LaserActive`/`FiringLaser`/`LaserBeam`、`HealthHaver`；client 的 `bossChildren` 14 part 路径（`$etgm-beholster/...`）、`beholsterClientGuns`、`chargeViews`、replica 根动画与 `BossFixtureBarVisible`；共享 intro/phase 字段。所有 N1–N5 只写读数，状态固定 `INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)`，不因到达/击杀/包到达自动 PASS。observer 本身不含 `AIActor.Spawn`/`WarpToPoint`/`Teleport`，不新增攻击路径。
 - **离线编译门（main 链路）**：工作树嵌套在 `.claude/worktrees`，main runner 的 `$game` 会解析错；因此在游戏根建立 detached gate `G:\...\etgm-82-a2-compile`（HEAD=`6c9ce4d`），复制夹具后运行 **main** `tests/run_real_play_probe.ps1 -CompileOnly`，`ProductPath=multiplayer_mod/build/EtgMultiplayerMod.dll`（当前 main 产物）：`COMPILE_OK`、`cscExit=0`、`sources=133`、`fixtureIncluded=true`、observer driver warning 0。gate 与输出只用于预检，**不是**原生验收，清理见收尾。
 - **路线门**：`Get-BossRoutePlan`（main `ProbeBossRoutePlan.ps1`）返回 `Legacy=false`、`Required=true`、`RoutePlanSha256=702b4b15daf6fafefc4cd886cfcb64db6c1d281292ed826c735ca71c915fc5fe`、driver scan `clean=true`；`tests/test_boss_route_plan.ps1` `pass=16 fail=0`。
@@ -206,15 +206,15 @@
 
 ### 3.4.1 观察器离线自证（Lead 2026-10-25 硬规则）
 
-本票票面无 P0–P6 字段；按票面覆盖 N1–N5。实现位置：observer `tests/fixtures/boss-presentation-beholster-room/RealPlayBossPresentationBeholster.cs:538`（汇总入口）、`:602-606`（N1–N5 赋值）、`:665-794`（可抽取的 summary contract）；driver 生命周期 `:122-186`，log formatter `:629-663`；自检 fixture 为 `tests/beholster-observer-selfcheck/BeholsterObserverSelfCheck.cs`，离线门为 `tests/test_beholster_observer_offline.ps1`。
+本票票面无 P0–P6 字段；按票面覆盖 N1–N5。实现位置：observer `tests/fixtures/boss-presentation-beholster-room/RealPlayBossPresentationBeholster.cs:549`（汇总入口）、`:613-617`（N1–N5 赋值）、`:676-805`（可抽取的 summary contract）；driver 生命周期 `:133-197`，log formatter `:640-674`；自检 fixture 为 `tests/beholster-observer-selfcheck/BeholsterObserverSelfCheck.cs`，离线门为 `tests/test_beholster_observer_offline.ps1`。
 
 | 字段 | 观察器实现（行号）与判据 |
 |---|---|
-| N1 | `:741`；`IntroPhasePresent = BossFixtureIntroSeen`。逐项检查 `introSeen/start/end/clientPhases/clientIntroSprites/hostBodyClip/clientBodyClip/hostEyeClip/clientEyeClip/hostEyeSeen/hostPupilSeen` 真实值。 |
-| N2 | `:752`；`CombatPhasePresent = BhHostSeen || BhClientSeen`。逐项检查 host `tentacles first/max`、`guns/visible/attached`；client `parts first/max`、`tentacles/bodyPaths/gunPaths/gunsAttached/guns/visible`。 |
-| N3 | `:763`；`TransitionPhasePresent = 任一 host laser/beam 或 client charge 标志/views>0`。逐项检查 host `laserStart/stop/beam/edges`；client `chargeStart/stop/edges/views/parts/visible`。 |
-| N4 | `:772`；`DeathPhasePresent = BhHostDeathSeen || BhClientDeathSeen`。逐项检查 host `death/tentaclesAtDeath/gunsAtDeath/eyeAtDeath/pupilAtDeath`；client `death/partsAtDeath/visibleAtDeath`。 |
-| N5 | `:780`；`ExitPhasePresent = BhHostRetired || BhClientRetired`。逐项检查 `hostRetired/clientRetired/barVisible/hostMapRetired/clientMapRetired/samples`。 |
+| N1 | `:752`；`IntroPhasePresent = BossFixtureIntroSeen`。逐项检查 `introSeen/start/end/clientPhases/clientIntroSprites/hostBodyClip/clientBodyClip/hostEyeClip/clientEyeClip/hostEyeSeen/hostPupilSeen` 真实值。 |
+| N2 | `:763`；`CombatPhasePresent = BhHostSeen || BhClientSeen`。逐项检查 host `tentacles first/max`、`guns/visible/attached`；client `parts first/max`、`tentacles/bodyPaths/gunPaths/gunsAttached/guns/visible`。 |
+| N3 | `:774`；`TransitionPhasePresent = 任一 host laser/beam 或 client charge 标志/views>0`。逐项检查 host `laserStart/stop/beam/edges`；client `chargeStart/stop/edges/views/parts/visible`。 |
+| N4 | `:783`；`DeathPhasePresent = BhHostDeathSeen || BhClientDeathSeen`。逐项检查 host `death/tentaclesAtDeath/gunsAtDeath/eyeAtDeath/pupilAtDeath`；client `death/partsAtDeath/visibleAtDeath`。 |
+| N5 | `:791`；`ExitPhasePresent = BhHostRetired || BhClientRetired`。逐项检查 `hostRetired/clientRetired/barVisible/hostMapRetired/clientMapRetired/samples`。 |
 
 - **合成帧序列**：`BeholsterObserverSelfCheck` 离线构造 5 个相位（intro/combat/transition/death/exit），每个字段有独立断言；`fields=48`。相位没发生才输出 `unobserved(phase-absent:N1..N5)`（本自检 5 条）。
 - **禁止 not-implemented**：`Implemented=false` 时 `BeholsterObservationSummary.Build` 直接抛 `InvalidOperationException`，不会输出 `unobserved(not-implemented)`；负控已断言。
@@ -230,7 +230,7 @@ BEHOLSTER-OBSERVER LIFECYCLE STATIC PASS
 OBSERVER_SELFCHECK PASS checked=57 failed=[]
 frames=5 fields=48 phaseAbsent=5 negativeControls=4
 OBSERVER_OFFLINE PASS checked=57 failed=[]
-OBSERVER_SOURCE location=tests/fixtures/boss-presentation-beholster-room/RealPlayBossPresentationBeholster.cs:538 contract:665
+OBSERVER_SOURCE location=tests/fixtures/boss-presentation-beholster-room/RealPlayBossPresentationBeholster.cs:549 contract:676
 ```
 
 `unobserved(phase-absent:N1..N5)` 与 `unobserved(not-implemented)` 的区分由 `Build` 的相位标志和 `Implemented` 门共同保证；后者被禁止出现在收据中。
@@ -258,6 +258,7 @@ OBSERVER_SOURCE location=tests/fixtures/boss-presentation-beholster-room/RealPla
 | 普通 `2:*` → `BeholsterRoom01` | **未取得** | 当前无任何已确认的 native 映射 | 不能写猜测 seed，也不 pin |
 
 - **GO-82 实测失败**：`floor=2`、`seed=892748981`、`bossPlacedCount=0`、`bossGuidSeen=-`、`dungeonSha=268572BE`、实际 `MeduziRoom01` ⇒ `INVALID(fixture:seed-baseline-diverged)`；不是产品失败。
+- **compile/launch 分离**：`fixture.seed=0` 只用于让 compile-only 通过；`seedBaseline` + `run.ps1` 的 launch guard 在开窗前拒绝，二者不能互相替代。lane 不把 compile `COMPILE_OK` 当 route 通过。
 - **当前处置**：`BLOCKED(route:beholster-not-placed)`。必须先取得“普通二层 seed→`BeholsterRoom01`+`dungeonSha`”的**真实原生映射**，或由 #86 route 提供等价的非 pin 选房能力；在此之前不改 fixture seed、不 pin、不开窗。这里不写“超出本票范围”，route 能力归属 #86/#318 按内容另定。
 - **禁止**：用历史 AG&D 房间、`pinBossRoom=true`、直接 Spawn/Warp/Teleport 或改动期望房名来绕过。
 
@@ -269,7 +270,7 @@ OBSERVER_SOURCE location=tests/fixtures/boss-presentation-beholster-room/RealPla
 | 每相位一行 | 0.25 s 采样循环检测 `BeholsterPhase()` 变化，`BEHOLSTER-OBSERVER phase` | `role/phase/room/samples`；intro/fight/death/retired 至少各自可判 |
 | 覆盖发布 | 采样间隔 **0.25 s**；5 s 心跳 `BEHOLSTER-OBSERVER alive` | `observedSeconds/samples/phase/room` |
 | 结束摘要 | `try/finally` 内 `Sample(...,"final")` + `SummarizeBeholsterObservation(observedSeconds,exitReason)` | `BEHOLSTER-SUMMARY` 与 `BEHOLSTER-OBSERVER exit` 都带 `observedSeconds/exitReason` |
-| 满窗 | `WindowFull = observedSeconds >= 120 && exitReason=="deadline"` | `windowFull=0/1`；death-chain/retired/exception 均不算满窗 |
+| 满窗 | `WindowFull = observedSeconds >= budget && exitReason=="deadline"`；`budget` 由 `fixture.json.observationSeconds` → `run.ps1` 导出 `ETGM_BOSS_OBSERVATION_SECONDS` → `BeholsterObservationBudgetSeconds()` 读取，**不在 driver/WindowFull 硬编码 120** | `windowFull=0/1`；death-chain/retired/exception 均不算满窗；缺 env 直接抛 `missing fixture observationSeconds`，不静默 0 |
 | 缺量具 | `bossChildren`/`chargeViews` 访问器缺失时 | 输出 `PENDING(#316)`，不得静默 0 |
 
 **判据词表（native 收据/汇总必须使用）**
