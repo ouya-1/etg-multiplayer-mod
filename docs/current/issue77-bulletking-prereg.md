@@ -994,6 +994,26 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 - **计数如实**：pin-hook 门 **25 → 27 checks**（结构 14 / 守卫真值表 5（含 1 条「新守卫在源码里在位」）/ **变异负控 3**（删钩子写入、删 Arm 调用、守卫回退）/ 计划层 2 / 两侧不等负控 1 / 相等校验在位 1 / 汇总 1 = 27；逐个 `Check` 调用数出来的，不是估算）。
 - **行号更正（R5）**：两侧相等比对落在 `tests/ProbeBossRoutePlan.ps1:287`；`:261` 是另一分支的 `INVALID(route-plan-invalid:routePlan)`，此前报文引用有误，已改。
 
+#### 7.27.3 GO-77b2 窗口收窗记录 + 三条读数更正（离线定位，不烧第三窗）
+
+**收窗形态**：`BLOCKED(fixture:pin-never-select)` + 「本窗未产生任何产品读数」（R11）。收据要点：6 条 `pin hook` 行全同 `selects=0 writes=0 firstSelectArmed=0 selectFloor=-1 targetFloor=1 t=-1.00`；`transport=none floorBefore=-1 floorAfter=-1 elevatorScanned=0`；`pinned=0 matched=0 pinAuditRan=false`；argv 14 键全中；`SeedBaseline=ABSENT`（R18 遵守）；`WINDOW-PREREG` 开窗前写入（R19 A 档）。
+
+**更正 1：`floorBefore=-1` 不能读成「没进任何楼层」。** `BossFixtureFloorBefore` 初值就是 `-1`（`RealPlayBossPresentationFixture.cs:195`），只在 `BossFixtureDescend()` 里被赋值（`:775`）。本窗 `targetFloor=1` 而当前层已是 1，下行循环 `while (BossFixtureFloorCounter() < BossFixtureTargetFloor)`（`:2023`）**直接跳过** ⇒ `floorBefore` 保持 -1、`transport=none`、`elevatorScanned=0` 都是「**没走下行分支**」，不是「没进楼层」。
+
+**更正 2：`selects=0` 的准确含义是「钩子装好之后没有任何一次 select」，不是「生成从未启动」。** 钩子是在 `Arm()` 里才 Harmony patch 的，而 `Arm()` 由 `BossFixtureResolvePin()` 调用（`:2019`），它发生在 `BossFixtureWait("native floor 1", BossFixtureFloorReady(1), 180f)`（`:2012-2017`）**之后**。floor 1 的生成发生在该等待**之前**（正是它等待的事件），也就是说：**floor 1 的唯一一次 SelectBossRoom 早在钩子安装之前就跑完了** ⇒ `selects` 永远停在 0。若 floor 1 根本没就绪，夹具会在 `:2021-2025` 以 `INVALID(fixture:floor1-not-ready)` 提前退出，收据不会是本形态。
+
+**更正 3：`t=-1.00` / `selectFloor=-1` 是「prefix 一次都没写」的必然伴随值**，由更正 2 决定；`pinAuditRan=false` 是因为 `FinishPin` 的守卫（`:497`）在审计**之前**就返回了，所以本窗**没有进入 audit 阶段**，也就没有 `pinned` 判据可言。
+
+**根因（夹具能力缺口，不是产品问题）**：钩子装得太晚。对 `targetFloor=1`，需要把「解析 + 安装钩子」提到 **floor 1 生成之前**（插件 Update 已经在跑，只是流程先等了 floor1-ready）。可离线验证：`BossFixtureTryTargetTileset()` 只用 `gm.GetNextTileset` / `GetTargetLevelIndexFromSavedTileset`（`:431-444`），**不依赖已生成的地牢**，因此可以在 `GameManager.Instance != null` 之后立即解析并 `Arm()`，再进入 floor1-ready 等待。
+
+**下一批修法（tests-only，两处）**：
+1. 在 `BossFixtureFlow()` 开头（forbidden-transport 检查之后、floor1-ready 等待之前）插入「等 `GameManager.Instance != null` → `BossFixtureResolvePin()` → `BossRoomPinSelectHook.TargetFloor = BossFixtureTargetFloor`」；floor1-ready 之后再 resolve 一次作为幂等兜底（`Arm()` 已支持重复调用）。
+2. **失败码细分**（把本窗的诊断歧义消掉）：
+   - `selects == 0` 且 floor1-ready 已通过 ⇒ `INVALID(fixture:pin-hook-installed-after-generation)`（生成早于安装，属夹具能力缺口）；
+   - `selects > 0` 且 `!firstSelectArmed` ⇒ 维持 `INVALID(fixture:pin-never-select)`（生成跑了但第一次 select 时没 arm，才是真竞态）。
+
+**新判据（写死，供后续窗口复用）**：`selects=0` ⇒ **钩子安装之后没有任何 select**；要断言「生成从未启动」必须另有 `INVALID(fixture:floor1-not-ready)` 或等价失败码作证，**不得只凭 selects=0 推断**（本窗即是反例：floor 1 已生成，只是发生在安装之前）。
+
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |
