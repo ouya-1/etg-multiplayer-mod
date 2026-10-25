@@ -27,7 +27,7 @@ public static class ElevatorDiagHarness
     private static int triStateCases;
     private static int negativeControls;
     private const int ExpectedTriStateCases = 4;
-    private const int ExpectedNegativeControls = 5;
+    private const int ExpectedNegativeControls = 6;
     private static void TriState(bool ok, string label)
     {
         triStateCases++;
@@ -53,7 +53,7 @@ public static class ElevatorDiagHarness
     private static BossFixtureElevatorDiagnostics.Sample Ready()
     {
         BossFixtureElevatorDiagnostics.Sample s = new BossFixtureElevatorDiagnostics.Sample();
-        s.Role = "A"; s.ArrivedState = "Ready"; s.Clip = "intro"; s.CompletedHooks = 1;
+        s.Role = "A"; s.Instance = "Elevator_Departure(Clone)#4711"; s.ArrivedState = "Ready"; s.Clip = "intro"; s.CompletedHooks = 1;
         s.DepartPath = "platform-trigger"; s.FloorBefore = 2; s.FloorAfter = 3;
         s.Enqueued = 1; s.Consumed = 1;
         return s;
@@ -63,6 +63,7 @@ public static class ElevatorDiagHarness
         string ready = BossFixtureElevatorDiagnostics.Describe(Ready());
         Check(ready.IndexOf("arrived=true", StringComparison.Ordinal) >= 0, "D1 arrived true");
         Check(ready.IndexOf("rawState=Ready", StringComparison.Ordinal) >= 0, "D1 raw state echoed");
+        Check(ready.IndexOf("instance=Elevator_Departure(Clone)#4711", StringComparison.Ordinal) >= 0, "D1 instance echoed");
         Check(ready.IndexOf("floorBefore=2", StringComparison.Ordinal) >= 0 && ready.IndexOf("floorAfter=3", StringComparison.Ordinal) >= 0, "D1 floors echoed");
         BossFixtureElevatorDiagnostics.Sample notReady = Ready();
         notReady.ArrivedState = "Complete";
@@ -85,6 +86,10 @@ public static class ElevatorDiagHarness
         TriState(nullClipLine.IndexOf("clip=none", StringComparison.Ordinal) >= 0, "D4b legal null reported as none");
         TriState(nullClipLine.IndexOf("input-missing:clip", StringComparison.Ordinal) < 0, "D4b none is not input-missing");
         TriState(ready.IndexOf("clip=intro", StringComparison.Ordinal) >= 0, "D4c named clip echoed");
+        BossFixtureElevatorDiagnostics.Sample noInstance = Ready();
+        noInstance.Instance = null;
+        string noInstanceLine = BossFixtureElevatorDiagnostics.Describe(noInstance);
+        NegativeControl(noInstanceLine.IndexOf("instance=unobserved(input-missing:instance)", StringComparison.Ordinal) >= 0, "D4d unreadable instance explicit");
         BossFixtureElevatorDiagnostics.Sample noHooks = Ready();
         noHooks.CompletedHooks = -1;
         NegativeControl(BossFixtureElevatorDiagnostics.Describe(noHooks).IndexOf("completedHooks=unobserved(input-missing:completedHooks)", StringComparison.Ordinal) >= 0, "D5 missing hooks explicit");
