@@ -853,7 +853,13 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 - 负控（四条必须红）：`-Seed 4` ⇒ `INVALID(fixture:seed-baseline-diverged)`；`-PinBossRoom false` ⇒ `INVALID(fixture:pin-not-honoured)`；从 wrapper 删掉 `Seed` ⇒ 判据报 `argv:seed-missing`；删掉 `ClientSaveDirectory` ⇒ 判据报 `argv:client-save-missing`；
 - 非空断言：把正控 JSON 的 `Seed` 改成 4，同一判据必须报 `argv:seed-mismatch`（防止判据恒绿）。
 
-**3. 绑定门 per-target 例外**：`tests/check-fixture-launcher-binding.ps1` 的例外表按 target 记（只有 gull 豁免 `HostSaveDirectory`，其行为逐字不变）；bulletking 四个新 flag 必须全部出现在 `-Argv`，`ARGV_FLAG_SET_EQ_EXPECTED` 对 gull / bulletking / highpriest 均为 `True`（实测各 7 checks）。
+**3. 绑定门 per-target 例外 + 参数化变异负控**：`tests/check-fixture-launcher-binding.ps1` 的例外表按 target 记（只有 gull 豁免 `HostSaveDirectory`，行为逐字不变）；bulletking 四个新 flag 必须全部出现在 `-Argv`。
+
+新增 `tests/test_fixture_wrapper_mutations.ps1`（参数化，不手写 9 份）：对 **9 个 target** 逐一复制 wrapper 到 `build/mut/` 并删掉一行转发（`$arguments` 里的 `RoutePlan = ...`；bulletking 另加一例删 `$arguments.Seed = ...`），断言**同一个** binding 门变红。实测：`positive_green=9/9`、`mutationA_red=9/9`、`mutationB_red=1/1`（33 checks）。
+
+失败信息统一三点名：`argv:<key>-missing fixture=<id> key=<key> wrapper=<path>`（GO-82b 的教训：原信息只说「缺了个东西」，要人肉翻代码才能定位到夹具/键/文件）。
+
+另：`-PinBossRoom` 的空串不再静默回落 —— 显式抛 `INVALID(fixture:pin-argument-empty) fixture=... key=PinBossRoom wrapper=...`，非法值抛 `INVALID(fixture:pin-argument-invalid)`；`test_bulletking_wrapper_argv.ps1` 相应加第 5 条负控（14 → 15 checks）。
 
 **4. R12「字样出现 ≠ 判据成立」**：`seedBaseline=pin` / `pinUsed=true` 只作记录；判据只看第 7 条的数值。
 
