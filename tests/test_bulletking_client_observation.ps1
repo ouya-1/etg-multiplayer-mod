@@ -55,6 +55,8 @@ Check 'mutant: adding back exactly one empty catch is detected' ($mutantG5Empty 
 Check 'G6: bossId helper exists and never fakes id 0' (($presentationText -match 'int BossPresentationBossId\(out string reason\)') -and ($presentationText -match 'reason = "unresolved"')) ''
 $bossIdRows = ([regex]::Matches($presentationText, '"bossId", BossPresentationBossId\(out')).Count
 Check 'G6: bossId is carried by capture, lights and death rows' ($bossIdRows -ge 3) ("rows=$bossIdRows")
+Check 'G6: host bossId degrades honestly (no fake id, no actorID field)' (($presentationText -match 'reason = "host-actor-id-unavailable"') -and (-not ($presentationText -match 'bossPresentationKing\.actorID'))) ''
+Check 'G6: host side reports the real EnemyGuid separately' ($presentationText -match 'bossPresentationKing\.EnemyGuid') ''
 Check 'G6: rows carry a bossIdReason next to bossId' (([regex]::Matches($presentationText, '"bossIdReason"')).Count -ge 3) ''
 Check 'G7: cell json carries the six machine fields' (($skeletonText -match '\\"cell\\"') -and ($skeletonText -match '\\"probe\\"') -and ($skeletonText -match '\\"state\\"') -and ($skeletonText -match '\\"values\\"') -and ($skeletonText -match '\\"samples\\"') -and ($skeletonText -match '\\"reason\\"')) ''
 foreach ($state in @('observed', 'phase-absent', 'gauge-pending', 'missing', 'not-required')) {
