@@ -52,3 +52,25 @@ GO 首行必须回显：DLL sha256（lower+UPPER）/ bytes / mtime / rsp sha256�
 
 **规则**：没有口径标注的数字**不得进入台账、签章说明或回执**。
 
+## R10 wrapper 必须透传夹具声明的每个有运行时效果的键（且正负控成对）
+`wrapper` 必须显式透传 `fixture.json` 中**有运行时效果**的每一个键：`seed` / `pinBossRoom` / `host&client save dirs`。
+
+**证明方式必须正负控成对**：
+- **正控** = 用夹具声明的期望值 ⇒ 必须通过（`seedBaseline=matches`、不抛 `INVALID`）
+- **负控** = 改值 ⇒ 必须红（如 `-Seed 4` ⇒ `INVALID(fixture:seed-baseline-diverged)`）
+
+只写负控只能证明「错的时候拦得住」，**不能证明「对的时候过得去」**。
+
+反例（历史，两次都烧掉一整窗）：
+- GO-89 第一窗：highpriest wrapper 没有 `-HostSaveDirectory`/`-ClientSaveDirectory` ⇒ `saveIsolation` 永远 `unobserved`
+- GO-82b 第一窗：beholster wrapper 的 `$arguments` 无 `Seed` 键、全文无 `$arguments.Seed = …` ⇒ 夹具声明 `seed=3` 却实跑默认 `892748981`，`INVALID(fixture:seed-baseline-diverged)`；`-Seed 4` 负控一直存在，但 `-Seed 3` 从未被证明能过，缺口因此长期未暴露。
+
+## R11 窗口因夹具能力缺口失败 ⇒ 记夹具缺陷
+形态写 `BLOCKED(fixture:<原因>)`，并明确写「**本窗未产生任何产品读数**」。
+**不许记成产品问题，也不许只写「窗口失败」** —— 否则统计「窗口有效率」时无法区分「产品不行」与「我们的尺子没接上」。
+
+## R12 「字样出现」不等于「判据成立」
+判据必须看**数值与请求是否对应**，不看字段名是否出现。
+反例：GO-82b 里 `seedBaseline=matches` 字样确实打印了，但那是 runner 默认 seed 的基线，与夹具请求的 `seed=3` 无关 ⇒ 判为**实质未过**。
+
+
