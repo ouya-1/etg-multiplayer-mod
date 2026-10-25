@@ -985,8 +985,14 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 - **计数器跨 run**：新增 `Reset()`；`Arm()` 在 `Room == null → 非 null` 转变时清零（`Writes/Selects/FirstSelectArmed/LastSelectFloor/LastArmTime`），避免同进程多次运行累加。
 - **`LastFloor` 语义更名**：改为 `LastSelectFloor`（select 入口那一刻的楼层），与 `targetFloor`（夹具写入）并列输出，**不得**把 `selectFloor` 当作「这就是目标层」的证据。
 - **EOL 声明（R14）**：本票两个夹具 JSON（`fixture.json` / `route.json`）保持 **CRLF**，与基线一致；对 base `4ee913f6` 的 `git diff --numstat` 为 `2+/1−`（每个文件），语义增量仅 `"multiActor": false` 加逗号 + 新增 `"seedBaseline": "unknown"` 一行。后续 EOL 基线 = CRLF。
-- **③ 逐字相等校验的证据**：`tests/ProbeBossRoutePlan.ps1` 里 `if (-not (Test-BossJsonEqual $route $plan)) { throw 'INVALID(route-plan-invalid:routePlan)' }` 为**同一行**（行号由门实测输出，随插入内容漂移，故门用「同一行同时含比对与 throw」判定而不是硬编码行号）；负控「只改 `route.json` 一侧 ⇒ 必红」实测通过（`INVALID(route-plan-invalid:routePlan)`）。
+- **③ 逐字相等校验的证据**：真正的比对行是 `tests/ProbeBossRoutePlan.ps1:287`：`if (-not (Test-BossJsonEqual $route $plan)) { throw 'INVALID(route-plan-invalid:routePlan)' }`（**注意**：`:261` 是 `if ($legacy -and $RoutePlanPath) { throw ... }` 的**另一个分支**，引用时别拿错）。门不硬编码行号，而是断言「该行同时含比对与 throw」并把实测行号打进 detail；负控「只改 `route.json` 一侧 ⇒ 必红」实测通过（`INVALID(route-plan-invalid:routePlan)`）。
 - **门**：`tests/test_bulletking_pin_select_hook.ps1` **12 → 25 checks**（结构 13 / 计划层 2 / 两侧不等负控 2 / 守卫真值表 5 / 变异负控 2 / 汇总 1）。
+
+#### 7.27.2 minos 第二次复审后的修正（2026-10-25）
+
+- **恒真式变异负控已换真**：原那条拿字符串字面量去匹配正则，与仓库文件无关 ⇒ 任何情况下都通过（R20 第 4 例）。现改为对 `$fixtureText` 做 `-replace` 得到 `$mutantGuard`，断言「新守卫消失 + 旧守卫出现」，并把**变异文本**喂回同一个 `Test-PinGuardFromText`，证明「盲区会回来（selects=2/writes=1 ⇒ 不红）」。真值表条件从源码文本抽取，不再手写第二份语义。
+- **计数如实**：pin-hook 门 **25 → 27 checks**（结构 14 / 守卫真值表 5（含 1 条「新守卫在源码里在位」）/ **变异负控 3**（删钩子写入、删 Arm 调用、守卫回退）/ 计划层 2 / 两侧不等负控 1 / 相等校验在位 1 / 汇总 1 = 27；逐个 `Check` 调用数出来的，不是估算）。
+- **行号更正（R5）**：两侧相等比对落在 `tests/ProbeBossRoutePlan.ps1:287`；`:261` 是另一分支的 `INVALID(route-plan-invalid:routePlan)`，此前报文引用有误，已改。
 
 ## 附录 D：风险与降级
 

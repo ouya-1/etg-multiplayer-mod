@@ -96,13 +96,26 @@ try {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }
 
-# ---- 守卫真值表：镜像绑定在上面的源码断言上（Selects<=0 || !FirstSelectArmed）----
-function Test-PinGuard([int]$Selects, [bool]$FirstSelectArmed) { return ($Selects -le 0) -or (-not $FirstSelectArmed) }
-Check 'guard: selects=2 firstArmed=false => red' ((Test-PinGuard 2 $false) -eq $true) 'the exact blind spot minos found'
-Check 'guard: selects=1 firstArmed=true => green' ((Test-PinGuard 1 $true) -eq $false) ''
-Check 'guard: selects=1 firstArmed=false => red' ((Test-PinGuard 1 $false) -eq $true) ''
-Check 'guard: selects=0 => red' ((Test-PinGuard 0 $false) -eq $true) ''
-Check 'mutant: guard reverted to Writes<=0 turns blind-spot check red' (-not ('''if (BossRoomPinSelectHook.Writes <= 0)''' -match 'if \(BossRoomPinSelectHook\.Selects <= 0 \|\| !BossRoomPinSelectHook\.FirstSelectArmed\)')) ''
+# ---- 守卫真值表：条件必须从**源码文本**抽（原文本 + 变异文本），不手写第二份 ----
+function Test-PinGuardFromText {
+    param([string]$Text, [int]$Selects, [bool]$FirstSelectArmed, [int]$Writes)
+    $newGuard = 'if \(BossRoomPinSelectHook\.Selects <= 0 \|\| !BossRoomPinSelectHook\.FirstSelectArmed\)'
+    $oldGuard = 'if \(BossRoomPinSelectHook\.Writes <= 0\)'
+    if ($Text -match $newGuard) { return (($Selects -le 0) -or (-not $FirstSelectArmed)) }
+    if ($Text -match $oldGuard) { return ($Writes -le 0) }
+    return $null
+}
+$newGuardPattern = 'if \(BossRoomPinSelectHook\.Selects <= 0 \|\| !BossRoomPinSelectHook\.FirstSelectArmed\)'
+$oldGuardPattern = 'if \(BossRoomPinSelectHook\.Writes <= 0\)'
+Check 'guard source: new guard present in fixture text' ($fixtureText -match $newGuardPattern) ''
+Check 'guard: selects=2 firstArmed=false => red' ((Test-PinGuardFromText -Text $fixtureText -Selects 2 -FirstSelectArmed $false -Writes 1) -eq $true) 'the exact blind spot minos found'
+Check 'guard: selects=1 firstArmed=true => green' ((Test-PinGuardFromText -Text $fixtureText -Selects 1 -FirstSelectArmed $true -Writes 1) -eq $false) ''
+Check 'guard: selects=1 firstArmed=false => red' ((Test-PinGuardFromText -Text $fixtureText -Selects 1 -FirstSelectArmed $false -Writes 0) -eq $true) ''
+Check 'guard: selects=0 => red' ((Test-PinGuardFromText -Text $fixtureText -Selects 0 -FirstSelectArmed $false -Writes 0) -eq $true) ''
+# 真变异：把夹具文本里的新守卫替换成旧守卫，再对**变异文本**重跑同一条断言
+$mutantGuard = $fixtureText -replace $newGuardPattern, 'if (BossRoomPinSelectHook.Writes <= 0)'
+Check 'mutant: guard reverted to Writes<=0 breaks the guard source assertion' ((-not ($mutantGuard -match $newGuardPattern)) -and ($mutantGuard -match $oldGuardPattern)) ''
+Check 'mutant: reverted guard reintroduces the blind spot (selects=2 writes=1 => not red)' ((Test-PinGuardFromText -Text $mutantGuard -Selects 2 -FirstSelectArmed $false -Writes 1) -eq $false) 'blind spot returns under the old guard'
 
 $checks | Format-Table -AutoSize | Out-String -Width 200 | Write-Output
 $fail = @($checks | Where-Object { -not $_.ok })
