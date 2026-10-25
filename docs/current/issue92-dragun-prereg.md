@@ -997,4 +997,34 @@ A3984 Exit gate blocked: reason=readings-missing:position … missing=[1:no-pos]
 - `BLOCKED(fixture:elevator-unavailable)` 成立；原因栏按 ② 的写法。
 - **#324 验收已满足**（1→2 `allow` + 2→3 `veto` 两条 `verdict=` 均读到）；**暂不**升格产品缺陷票，先修 B 侧加入/姿态推送能力。
 
+### 9.24 定性规则：`connected=2` + `hasPos=false` 的三种可能（先写规则，再看 A 侧日志）
+
+本窗只有 `roster=2 connected=2` 与 `hasPos=false`，**这两个事实同时与「B 已连接但姿态不被接受」和「B 未真正加入」相容**，不得单独推出结论。
+
+#### A 侧读哪儿（不烧窗，全在本窗 A 日志）
+| 判据 | 取法 | 含义 |
+| --- | --- | --- |
+| 席位行 | `grep "Connection .* slot=" A/player.log`（`src/EtgMultiplayerSession.cs:877`） | 席位/连接变更发生过 |
+| 远端条目 | `grep "\[diag\]" A/player.log` 里 `[s1 char=… seq=…]` | `[s1 …]` 存在 ⇒ 主机已登记 1 号位远端 |
+| 姿态水位 | 同上 `seq=<n>` / `seq=-` | `seq=-` ⇒ **从未接受过姿态**；`seq=<n>` ⇒ 接受过（水位即最大样本序） |
+| 坐标是否可读 | 同上：`[s1 char=… (x, y) …]` 才有坐标（`p.hasPos` 为真才打印） | 有 `seq` 无坐标 = 矛盾组合，需按 §9.24 定性 |
+| 拒绝分布 | `staleSeq=` / `dupSample:` / `poseSess:` / `poseOrig:` / `barePose:`（`src/EtgMultiplayerMod.cs:7686,7701-7706`） | 区分「没发」「发了被拒（哪一类）」「只发改订」 |
+
+#### 定性表（按 A 侧证据选一，不允许事后改判）
+| A 侧证据 | 定性 | 记法 |
+| --- | --- | --- |
+| 无 `[s1 …]` 条目，或 `peers=` 里无 1 号位 | 夹具：B **未登记**为远端 | `BLOCKED(fixture:peer-not-registered)` |
+| 有 `[s1 … seq=-]` 且五类拒绝计数全 0 | 夹具：B **未发送可接受姿态**；但见下方**可观测性缺口**，无法区分「一包没发」与「只发同源修订」 | `BLOCKED(fixture:no-pose-samples)` + 记缺口 |
+| 拒绝计数非 0（`dupSample`/`poseSess`/`poseOrig`/`barePose`/`staleSeq`） | 夹具：包到了但被姿态门拒；按具体计数定位（会话/来源/裸包/陈旧） | `BLOCKED(fixture:pose-rejected:<which>)` |
+| 有 `[s1 … seq=<n>]` 且**无坐标** | **产品缺陷候选**：说明接受过姿态却 `hasPos=false`（唯一已知路径 = `SameSampleRevision` 提前 return） | 开产品票（`SameSampleRevision does not set hasPos`） |
+
+#### 本次核对出的可观测性缺口（产品侧，建议单独立项，不并本票）
+1. **`SameSampleRevision` 分支无任何计数**：`src/EtgMultiplayerSession.cs:528-544` 更新 `netPos`/`floor` 后**直接 `return`**，既**不置 `hasPos`** 也**不加计数器** ⇒ 「只发同源修订」在日志里**完全不可见**，事后只会看到 `hasPos=false`。
+2. **拒绝计数是全局、不是 per-slot**（`src/EtgMultiplayerMod.cs:141-144,577`）⇒ 多远端时无法归到具体席位（本窗仅 1 个远端，尚可归因）。
+3. **`hasPos` 的状态迁移不打日志**（只有 `[diag]` 里「有坐标才打印」的间接证据）。
+⇒ 结论：`no-pos` 的「缺失」目前**不能与「未发送」区分**，属 R20（更新读数 ≠ 使读数可用）同族；建议措辞：**缺 `hasPos` 可用性标记的迁移日志 + `SameSampleRevision` 计数**。
+
+#### 与 §9.23 的关系
+- §9.23 的 ② 判定（「B 侧无收据 ⇒ veto 正确」）**保持**「veto 是按设计要求拒绝」这一层；**但「B 未加入」不得由 B 侧日志单独推出** —— 须由本节 A 侧证据定性后才可写死，`fixture:` 的具体 code 也按上表选。
+
 `rebaselined:a6b820f→de8a41c→89bf7d2→a081604→ae8ab8a→69bcc85→32ed5e5, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation closed, §9.8 minos text fixes, §9.9 fixture, §9.10 main-runner precheck + N1-N5 bindings, §9.11 pin + final precheck)`
