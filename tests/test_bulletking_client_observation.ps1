@@ -1,0 +1,70 @@
+#Requires -Version 7.0
+# #77 客机侧可复用观察器门（PREREG 7.29 / 7.29.1 / 7.29.3 / 7.29.4）。
+# 结构断言 + 离线骨架自证 + R23 双向负控 + R23「门自身」反向负控（-SelfCheck）+ 变异负控。
+param(
+    [string]$RepoRoot = (Split-Path -Parent $PSScriptRoot),
+    [switch]$SelfCheck
+)
+$ErrorActionPreference = 'Stop'
+$NL = [Environment]::NewLine
+$skeleton = Join-Path $RepoRoot 'tests/ClientPresentationObservationSkeleton.cs'
+$harness = Join-Path $RepoRoot 'tests/ClientPresentationObservationSkeletonTests.cs'
+$params = Join-Path $RepoRoot 'tests/fixtures/boss-presentation-bulletking-room/client-observation-params.json'
+$presentation = Join-Path $RepoRoot 'tests/RealPlayBossPresentationBulletKing.cs'
+$build = Join-Path $RepoRoot 'build'
+New-Item -ItemType Directory -Force $build | Out-Null
+$checks = [Collections.Generic.List[object]]::new()
+function Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
+    $checks.Add([pscustomobject]@{ name = $Name; ok = $Ok; detail = $Detail })
+}
+$exe = Join-Path $build 'client-observer.exe'
+& 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' -nologo -codepage:65001 -langversion:5 "-out:$exe" $skeleton $harness
+if ($LASTEXITCODE -ne 0) { throw 'client observer skeleton compilation failed.' }
+$normal = (& $exe $RepoRoot) -join $NL
+$normalExit = $LASTEXITCODE
+Check 'skeleton self-check runs green' ($normalExit -eq 0 -and $normal -match 'failures=0') $normal
+$d3 = if ($normal -match 'D3 skeletonSha256=([0-9a-f]{64})') { $Matches[1] } else { '-' }
+Check 'D3: skeleton sha256 printed' ($d3 -ne '-') $d3
+$breakUp = (& $exe $RepoRoot --break=observed-to-unobserved) -join $NL
+$breakUpExit = $LASTEXITCODE
+Check 'R23 up: expected observed => mutated to unobserved turns the gate red' ($breakUpExit -eq 1 -and $breakUp -match 'failures=1') $breakUp
+$breakDown = (& $exe $RepoRoot --break=unobserved-to-observed) -join $NL
+$breakDownExit = $LASTEXITCODE
+Check 'R23 down: expected unobserved => mutated to observed turns the gate red' ($breakDownExit -eq 1 -and $breakDown -match 'failures=1') $breakDown
+$token = 'gauge-pending:n1-client-fields-retargeted'
+$sources = @(Get-ChildItem -Path (Join-Path $RepoRoot 'tests'), (Join-Path $RepoRoot 'src') -Recurse -File -Include *.cs | Where-Object { $_.FullName -notlike '*\build\*' })
+$tokenHits = 0
+foreach ($file in $sources) {
+    $text = Get-Content -LiteralPath $file.FullName -Raw
+    $tokenHits += ([regex]::Matches($text, [regex]::Escape($token))).Count
+}
+Check 'token: exactly one literal across tests/ and src/ (single frozen source)' ($tokenHits -eq 1) ("hits=$tokenHits")
+$skeletonText = Get-Content -LiteralPath $skeleton -Raw
+Check 'skeleton: no boss name inside the matrix skeleton' (-not ($skeletonText -match 'Bullet|Gorgun|Dragun|Beholster|Wallmonger|Mineflayer')) ''
+$packText = Get-Content -LiteralPath $params -Raw
+Check 'params: pack carries no bare slot key' (-not ($packText -match '"slot"')) ''
+Check 'params: pack carries no default key' (-not ($packText -match '"default')) ''
+$presentationText = Get-Content -LiteralPath $presentation -Raw
+$emptyCatches = ([regex]::Matches($presentationText, 'catch \(Exception\) \{ \}')).Count
+Check 'G5: only the two documented non-probe empties remain' ($emptyCatches -eq 2) ("emptyCatches=$emptyCatches")
+Check 'G5: probe failures are counted and carry a reason' (($presentationText -match 'bossPresentationCaptureProbeErrors\+\+') -and ($presentationText -match 'bossPresentationCaptureProbeReason = "probe-')) ''
+$mutantG5 = $presentationText -replace 'catch \(Exception error\)', 'catch (Exception) { } catch (Exception unused)'
+$mutantG5Empty = ([regex]::Matches($mutantG5, 'catch \(Exception\) \{ \}')).Count
+Check 'mutant: adding back an empty catch is detected' ($mutantG5Empty -gt $emptyCatches) ("emptyCatches=$mutantG5Empty")
+Check 'G6: bossId helper exists and never fakes id 0' (($presentationText -match 'int BossPresentationBossId\(out string reason\)') -and ($presentationText -match 'reason = "unresolved"')) ''
+$bossIdRows = ([regex]::Matches($presentationText, '"bossId", BossPresentationBossId\(out')).Count
+Check 'G6: bossId is carried by capture, lights and death rows' ($bossIdRows -ge 3) ("rows=$bossIdRows")
+Check 'G6: rows carry a bossIdReason next to bossId' (([regex]::Matches($presentationText, '"bossIdReason"')).Count -ge 3) ''
+Check 'G7: cell json carries the six machine fields' (($skeletonText -match '\\"cell\\"') -and ($skeletonText -match '\\"probe\\"') -and ($skeletonText -match '\\"state\\"') -and ($skeletonText -match '\\"values\\"') -and ($skeletonText -match '\\"samples\\"') -and ($skeletonText -match '\\"reason\\"')) ''
+foreach ($state in @('observed', 'phase-absent', 'gauge-pending', 'missing', 'not-required')) {
+    Check ("G7: state vocabulary contains " + $state) ($skeletonText -match [regex]::Escape($state)) ''
+}
+$expectedNormalFailures = if ($SelfCheck) { 1 } else { 0 }
+$actualNormalFailures = if ($normal -match 'failures=(\d+)') { [int]$Matches[1] } else { -1 }
+Check 'R23 self: gate expectation matches the observed harness failures' ($actualNormalFailures -eq $expectedNormalFailures) ("expected=$expectedNormalFailures actual=$actualNormalFailures selfCheck=$($SelfCheck.IsPresent)")
+$fail = @($checks | Where-Object { -not $_.ok })
+$checks | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+if ($fail.Count -gt 0) {
+    throw ('client observation checks failed: ' + (($fail | ForEach-Object { $_.name }) -join ','))
+}
+Write-Host ('PASS client observation checks=' + $checks.Count + ' skeletonSha256=' + $d3 + ' selfCheck=' + $SelfCheck.IsPresent)

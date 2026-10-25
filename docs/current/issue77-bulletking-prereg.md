@@ -1166,7 +1166,7 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 | **产品半（字段重定向 + 客机侧采集供给）** | **#317** | 产品把「客机侧能读到的 N1 字段 / 镜像行」重定向并稳定暴露（含 cap 声明） | `src/**` |
 | **夹具半（矩阵骨架 + 参数包 + 三态判据 + 离线门）** | **#77-a2 lane（本票）** | 遍历矩阵、按探针采样、产出 N1..N5 三态、离线自证 | `tests/**` |
 
-- **接口（冻结，双方按此对接）**：@@ClientGaugeSource@@ 四个读方法 —— @@TrySlotFields(int playerSlot, int bossId, out …)@@（#317 供给；**命名见 §7.29.2**）、`TryMirrorRows(out rows)`（现有镜像行）、`TrySceneObjects(out names)`（本地场景，夹具自有）、`Capabilities`（产品声明的能力串）。
+- **接口（冻结，双方按此对接）**：`ClientGaugeSource` 四个读方法 —— `TrySlotFields(int playerSlot, int bossId, out …)`（#317 供给；**命名见 §7.29.2**）、`TryMirrorRows(int bossId, out …)`（现有镜像行；**按 bossId 作用域**，§7.29.2 命名裁定）、`TrySceneObjects(out names)`（本地场景，夹具自有）、`Capabilities`（产品声明的能力串）。
 - **能力缺失时不许静默**：`Capabilities` 里没有对应项 ⇒ `source=mirror` 的格一律记 `unobserved(gauge-pending:n1-client-fields-retargeted)`，**与 #317 的 BLOCKED 记号同一个 token**；`source=scene` 的格照常工作 ⇒ 观察器**不会整体退化成全 unobserved**（这正是「永不 not-implemented」的落地方式）。
 - **能否并成一条 lane**：**不建议并**。本 lane 是 tests-only（签章口径 `-- src` = 0）；#317 要动 `src/**` 且需产品级验收 ⇒ 合并会破坏 tests-only 的签章边界。**但可以并窗**：一窗同时带两份件（收据同时记 `HEAD_src` 与本 lane 的 patch sha8 + #317 的 patch sha8）。
 
@@ -1178,6 +1178,17 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 - **D4 静态禁令 + 变异负控**：骨架文件内不得出现 boss 名/票号分支；向骨架塞入 `if (boss == "BulletKing")` 后门必须被门检出。
 
 **5. 落地顺序**：本步**只交本 PREREG**（docs-only）。码草案（客机侧判据纯逻辑模块 + 离线自证 + `gather-at-close` 改名）已暂存在本 worktree 的 `git stash@{0}`（message: `77-draft: 客机侧观察器码草案…`），**未提交、未合入**；待 Lead 批准后在下一批按 §7.29 的骨架/参数分离重写（草案里的 per-file 判据要拆成骨架 + BK 参数包）。
+
+#### 7.29.5 实现批（tests-only）：骨架 + BK 参数包 + G5/G6/G7 + R23 双向自检
+
+- **新增文件**：`tests/ClientPresentationObservationSkeleton.cs`（骨架：5×6=30 格、封闭 7 探针、`ClientGaugeTokens.N1FieldsRetargeted` **唯一字面量**、`ParamDefaults` 默认表、`TryLoadParamPack` 未知键/裸 slot/default 键一律拒、`StateOf` 五态、`RowVerdict` 行汇总、`Json` 六字段）、`tests/ClientPresentationObservationSkeletonTests.cs`（离线自证 33 条）、`tests/fixtures/boss-presentation-bulletking-room/client-observation-params.json`（BK 参数包：只有键值，无默认、无裸 slot）、`tests/test_bulletking_client_observation.ps1`（门 21 条）。
+- **D3 骨架不变性（实测）**：BK 参数包与「第二个 boss」参数包各跑一次，骨架 `sha256 = d81ad8c60185be7c83605c9f7248a02ced43e1ff19efcc46fd316273ba363ef1` **两次相同**，只有参数值不同 ⇒ 「参数化接入不改骨架」成立。
+- **R23 双向负控（原文两次读数）**：`--break=observed-to-unobserved` ⇒ `failures=1 `+ exit 1（`FAIL R23: expected observed => mutated to unobserved (must fail)`）；`--break=unobserved-to-observed` ⇒ `failures=1` + exit 1（`FAIL R23: expected unobserved => mutated to observed (must fail)`）。**门自身**也有反向负控：`-SelfCheck` 把期望 failures 改成 1（正常态是 0）⇒ 门必红（实测退出 1、失败项 `R23 self: gate expectation matches the observed harness failures`）。
+- **G5（静默 catch）实测改前/改后**：改前 `:950`/`:957`/`:963` 三处 `catch (Exception) { }`；改后三处均为 `catch (Exception error) { bossPresentationCaptureProbeErrors++; bossPresentationCaptureProbeReason = "probe-…"; row["probeError"] = …; }`。文件里**仍有两处**空 catch，属**非探针**用途并已记录：`:1471`（`Destroy` 兜底）与 `:1501`（`actor.spriteAnimator` 取用）；门断言空 catch 数**恰为 2**，多一处即红（变异负控：往文本里塞回一个空 catch ⇒ 计数变 3 ⇒ 红）。
+- **G6（bossId）**：新增 `BossPresentationBossId(out string reason)` —— 客机取 `bossPresentationClientBossIds[0]`（`client-mirror-id`），主机取 `bossPresentationKing.actorID`（`host-actor-id`），拿不到时 **-1** + 原因（`unresolved` / `host-actor-id-unreadable:<异常名>`），**绝不用 0 冒充**；capture / lights / death 三类行都带 `bossId` 与 `bossIdReason`。
+- **G7（三态落到字段）**：每格产出 `{"cell","probe","state","values","samples","reason"}`；`state` ∈ `observed|phase-absent|gauge-pending|missing|not-required`；**gauge-pending 只可能来自 mirror 列且永不计入 must 格的 observed**（自证里有专门一条）。
+- **门读数**：client-observation **21** / pin-hook 57 / compliance 128 / argv 15 / route-plan 25 / presentation 35 / binding 82(skipped=9, real=73) / mutations 34(skipped=0)；产品 `@-BuildOnly` `errors=0 / warnings=72`（`src cb85addb` 树）。
+- **命名同步（#317 提示）**：接口行已改成 `TryMirrorRows(int bossId, out …)`，与 `TrySlotFields(int playerSlot, int bossId, out …)` 并列；`Capabilities` 不带 slot。
 
 ## 附录 D：风险与降级
 
