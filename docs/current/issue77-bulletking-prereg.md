@@ -784,7 +784,7 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
 1. 「用 seed 扫出 BulletKing」在**全新存档**上前提不成立（BK 被 `GatlingGullRoom02` 遭遇门槛挡住）——继续烧 fresh seed 只会重复 Room02。
 2. 要 BK 进池，必须让存档满足「已遭遇 `GatlingGullRoom02`」（走一次 floor-1 到 boss 房，或在 `unlocked` 进度存档上跑）；此时 floor-1 boss 是 Gull/King/Bros 三选一（各权重 1.0），仍需 seed 抽签。
-3. 本票 fixture 用 `PinBossRoom`（`tests/RealPlayBossRoomEntry.cs:194` 写 `PriorFloorSelectedBossRoom`）本来就绕过该门槛 ⇒ **我这边不需要 seed 也能进 BK 房**，但「seedBaseline=matches」对 BK 永远不成立，应按 `pin` 口径记 `seedBaseline=pin`（与 #322 的 `pinBossRoom=true` 放行一致）。
+3. 本票 fixture 用 `PinBossRoom`（`tests/RealPlayBossRoomEntry.cs:194` 写 `PriorFloorSelectedBossRoom`）本来就绕过该门槛 ⇒ **我这边不需要 seed 也能进 BK 房**；`seedBaseline` 按**声明值**记（pin 路径无基线行时合法值就是 `unknown`，取值域见 §7.24），**不要写 `seedBaseline=pin`**（该取值不存在）。
 
 **证据（本轮生成，只读，未开窗）**：`build/bosstable-dump3.txt`（8 层全表 + 覆盖表）、`build/bosstable-dump5.txt`（门槛房名解析）、`build/bosstable-dump6.txt`（三张表的房级前置）；seed 行见 `build/322-go-seed-rooms-summary.tsv` 与 `build/generation-probe-20261025-101217-389-f9ca07/seed-room.tsv`（10 行 fresh 全 `GatlingGullRoom02`，sha 各不同）。
 
@@ -794,7 +794,8 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
 **① 收据两个独立字段，`pin` 不是 `matches`**：
 
-- 必须分开打：`seedBaseline=pin` 与 `pinUsed=true` / `armWrites>0`（后者沿用 `tests/RealPlayBossPresentationFixture.cs` 的 arm 计数）。
+- 必须分开打：`seedBaseline=<声明值>` 与 `pinUsed=true` / `armWrites>0`（后者沿用 `tests/RealPlayBossPresentationFixture.cs:219/471-484` 的 arm 计数）。
+- **`seedBaseline` 的两步要求（GO-77b 第一窗后修正）**：①字段必须先**声明**（`route.json.seedBaseline` 或 fixture 同名字段）；②声明后必须**透传且值等于声明值**。取值域是 `unset` / `unknown` / `diverged` / `matches`（`tests/ProbeBossRoutePlan.ps1:221-247`）——**没有 `pin` 这个取值**；pin 夹具在没有基线行时合法取值就是 `unknown`（本窗实测见 §7.24）。
 - **任何汇总表的「seed 命中」列对 BK 一律写 `n/a(pin-path)`**，不许写 `pin`、更不许写 `matches`。
 - 依据：pin 走的是 `BossManager.SelectBossRoom()` 的 `:35-38` 短路，绕过了 `GlobalPrereqsValid()`；`seedBaseline=matches` 在 BK 上**永远不可能成立**（floor-1 BK 需「已遭遇 GatlingGullRoom02」，见 §7.19）。
 
@@ -867,7 +868,7 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
 另：`-PinBossRoom` 的空串不再静默回落 —— 显式抛 `INVALID(fixture:pin-argument-empty) fixture=... key=PinBossRoom wrapper=...`，非法值抛 `INVALID(fixture:pin-argument-invalid)`；`test_bulletking_wrapper_argv.ps1` 相应加第 5 条负控（14 → 15 checks）。
 
-**4. R12「字样出现 ≠ 判据成立」**：`seedBaseline=pin` / `pinUsed=true` 只作记录；判据只看第 7 条的数值。
+**4. R12「字样出现 ≠ 判据成立」**：`seedBaseline=<声明值>`（取值域 `unset|unknown|diverged|matches`，**无 `pin`**，见 §7.24）/ `pinUsed=true` 只作记录；判据只看第 7 条的数值。
 
 **5. R11 夹具缺口记法**：若因夹具能力不足失败 ⇒ `BLOCKED(fixture:<原因>)` + 「**本窗未产生任何产品读数**」，**不得**记成产品问题。
 
@@ -886,6 +887,52 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
 **8. 多 run 同进程扫描的使用边界**：pin 跨 run 粘滞是事实（`pinBeforeClear` 0→1→1）；本探针每 run 生成前显式清 pin（`tests/GenerationProbe.cs:175`），故多 run 结果在 floor 选择上仍可比；但 `pinBeforeClear` 只能作诊断列，不得当作 virgin 判据；任何 harness 若不清 pin，其多 run 结果不得用于 seed→房 结论。
 ⇒ 每个阈值都来自 **fixture.json 或 PREREG/verdicts 常量**，不靠读收据的人主观判断；收据写 `INCOMPLETE` 就按 `INCOMPLETE` 记，不因「看起来对」升格。
+### 7.24 GO-77b 窗口 #1（2026-10-25）记录：`BLOCKED(fixture:pin-audit-failed)`
+
+**形态**：`BLOCKED(fixture:pin-audit-failed)`。**本窗未产生任何产品读数**（R11）。
+
+**pin 侧做对的一半（阳性项照录，不作通过判据）**：
+
+- `armWrites=1`、`priorFloorSelectedBossRoomTouched=true`；
+- `pinResolveHow … bestPlacedHits=1 match=BulletKingRoom01/df123190-3f46-4488-a491-52d8dcf2720d`（候选全列：`BulletKingRoom01:hits=1`，其余 `hits=0`）；
+- 四键 argv 全中（`Seed=892780657` / `BossPresentationFixturePinBossRoom=true` / 两个 save dir 均到达 runner），`FloorCount=2` 未绑 `targetFloor`；
+- 无 NRE（A0B0）；`save.real=unchanged(6/6)`；探针 warnings **136 < 147**（未增）；`COMPILE_ONLY_SOURCES=133`，sha `e5a60e82…`。
+
+**pin 侧失败的一半（本窗被 BLOCKED 的唯一原因）**：
+
+- `pinAuditHow … scan:room=- guid=14046d71-2c19-4a37-80e8-efb8c08a0673 sub=FLOOR_BOSS at=52,13 pinned=0`；
+- `pinAuditRoomName=GatlingGullRoom04`、`pinAuditMatched=false`。
+
+⇒ **pin 写进了存档，但生成出来的 floor-1 boss 房是 `GatlingGullRoom04`（guid `14046d71…`），不是被钉的 `BulletKingRoom01`（原型 guid `df123190…`）**。
+
+**`seedBaseline` 一项的实测缺口**：`seedBaseline=` 实测为 `unknown` —— `argv-emitted.json` 无 `BossPresentationFixtureSeedBaseline` 键、`route.json` 无 `seedBaseline` 字段、runner 只 `Arg("-etgm-boss-seed-baseline") ?? "-"`（`tests/RealPlayBossPresentationFixture.cs:1978`），`tests/run_real_play_probe.ps1:1408` 从 `$bossRoutePlan.SeedBaseline` 取；而 `tests/ProbeBossRoutePlan.ps1:221-247` 在 pin 路径、无基线行时**本就产 `unknown`**。故本项记：
+
+`seedBaseline=MISSING(route.json-no-seedBaseline-field;runner-received-unknown)`
+
+并明确：**「`seedBaseline=pin` 必须出现」这条以当前夹具不可能满足**（取值域里没有 `pin`），已按 §7.20 ① 的两步要求改写。
+
+**判读（两段式）**：第一段只抄以上数值；第二段判据 = `bossGuidSeen=ffca0939…` + `bossPlacedCount=1` + 房内表现逐项 —— 本窗 `bossPlacedCount=0`/未进 BK 房 ⇒ **`BLOCKED(fixture:…)`，不记产品问题、不写 `INCOMPLETE` 了事**。
+
+### 7.25 `pin-audit` 与 `pin-resolve` 的口径差异（第一窗失败的直接原因分析）
+
+两者**看的不是同一个集合**，不能互相代替（代码：`tests/RealPlayBossRoomEntry.cs`）：
+
+| | `pin-resolve`（`Resolve`，`:120-174`） | `pin-audit`（`AuditFloor`，`:232-266`） |
+| --- | --- | --- |
+| 扫什么 | **候选原型资产**（`rooms=<n>` 个 `PrototypeDungeonRoom`） | **本层已生成房间**（`Dungeon.data.rooms`，`bossRooms=` 只计 `sub=FLOOR_BOSS`） |
+| 怎么判 | 统计每个原型 `placedObjects[].enemyBehaviourGuid == bossGuid` 的命中数（`bestPlacedHits`），取命中者，否则按 `roomHint` 名称兜底（`resolveBasis=placed-guid|name+subtype`） | 逐房比较 `area.prototypeRoom.GUID`（或 `runtimePrototypeData.GUID`）与**被钉原型**的 `GUID`，输出 `pinned=0|1`，并把 `FLOOR_BOSS` 房作为 `found` |
+| 回答的问题 | 「BK 房对应哪个**原型**」 | 「**生成出来的** boss 房是不是被钉的那个原型」 |
+| 权威性 | **不能**证明 pin 生效（它只读资产） | **pin 是否生效只认这一侧**：`pinned=1` |
+
+⇒ 本窗 `resolve` 命中 `BulletKingRoom01/df123190…` 只说明「BK 原型存在且其 placed object 带 BK guid」；`audit` 的 `pinned=0`（且生成房 guid `14046d71…` = `GatlingGullRoom04`）说明 **pin 没有生效**。两者不矛盾，**判据以 `audit` 为准**。
+
+**为什么 pin 没生效——两条候选（并列，不写单一，均需一次观测才能定案）**：
+
+- **(a) arm 晚于选房**：夹具每帧 `BossFixtureArmPin()` 只在 `BossFixtureCurrentFloor() >= BossFixtureTargetFloor - 1` 时写（`tests/RealPlayBossPresentationFixture.cs:471-484`），而 `BossFixturePinnedRoom` 要等 `SelectBossRoom(...)` 成功解析后才有（`:459-465`）⇒ 对 `targetFloor=1`，「解析/arm 开始」与「本层生成开始」的先后取决于加载时序；若选房早于第一次 arm，pin 必然错过该层。
+- **(b) 被清空**：pin 只有两处会被清 —— `Dungeonator/Dungeon.cs:499`（本层生成结束时）与 `GameManager.ClearPerLevelData()`（`GameManager.cs:2824-2827`，仅 quick-restart / 回主菜单路径，`:1219`/`:1296`）。若 (a) 成立，则 `armWrites=1` 的那一次写入发生在选房之后，下一次生成前又被 `Dungeon.cs:499` 清掉，形成「写了但永远不参与选房」。
+
+**下一次观测只需要两行**（不烧大窗）：`pin arm-first` 的 `currentFloor` 与时间戳（已有日志），以及该层 `GenerateDungeonLayoutDeferred()` 开始的时间戳/房数快照 —— 两者先后一摆，即可判定 (a) 是否成立。
+
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |
