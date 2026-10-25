@@ -741,6 +741,47 @@ Lead 要求每张 Boss 票在 PREREG 里二选一声明客机入场回放入口�
 
 批2 只做了一件事：把 `finally` 断言从「文件里有一行 finally」收紧为**跨行位置断言**（并配负控 E）。`DRIVER_IDENTITY_SECONDS_MATCH_FIXTURE` 按 minos 指示留在共享 conformance 门（#86），本 lane 不改。
 
+### 7.19 floor-1 boss 选择机制（GO-SEED-2 12/12 同房的离线解释）
+
+**一句可复算的结论**：floor 1 的 boss = `BossManager.SelectBossRoom()`；`BossFloorData[0]`（`Castle` / `CASTLEGEON`）三个条目里 `BossTable_01_BulletKing` 要「该存档已遭遇过 `GatlingGullRoom02`」、`BossTable_01_BulletBros` 要「已遭遇过 `BulletKingRoom01`」才通过 `GlobalPrereqsValid()`，而 `BossTable_01_GatlingGull` 无门槛、其 5 个房间里**只有 `GatlingGullRoom02` 不带前置**（其余要求 `TIMES_REACHED_GUNGEON` > 0/4/9）⇒ **全新存档的 floor 1 恒为 `GatlingGullRoom02`，与 seed 无关**；BK 只在「该存档已遭遇过 `GatlingGullRoom02`」之后才以 1/3 权重进池。
+
+**① floor-1 boss 由哪条路径决定（源码行号）**
+
+- 调用点：`decompiled/Dungeonator/LoopFlowBuilder.cs:1035` —— `if (buildData.node.UsesGlobalBossData) buildData.assignedPrototypeRoom = GameManager.Instance.BossManager.SelectBossRoom();`（`DungeonFlowBuilder.cs:677` 另用 `SelectBossTable()` 取候选表）。
+- `BossManager.SelectBossRoom()`：`decompiled/BossManager.cs:33-77` —— `:35-38` 若 `PriorFloorSelectedBossRoom != null` **直接返回钉房**（与 seed 无关）；`:39` 取表；`:44-56` `OverrideBosses` 覆盖；`:65` `GenericRoomTable.SelectByWeight()`；`:75` 写回钉房。
+- 取表：`SelectBossTable()`（`:79-84`）→ `GetBossDataForFloor(tilesetId)`（`:16-31`）：按 `AssociatedTilesets` 位掩码匹配 `BossFloorData[i]`，floor 1 = tileset 2 = `BossFloorData[0]`（`Annotation=Castle`）。**floor 1 不是 GlobalDungeonData 固定 boss**，`GlobalDungeonData.ValidTilesets` 只提供位掩码。
+- 选 boss：`decompiled/BossFloorEntry.cs:16-42` —— 先 `GlobalPrereqsValid()` 过滤，再按 `BossWeight × GetWeightModifier()` 加权抽（`:29` 用 `BraveRandom.GenerationRandomValue()`）；`IndividualBossFloorEntry.cs:12-40` 的 modifier 由 `QueryRoomDifferentiator` 与「上一次打过的 boss」决定。
+- 选房：`decompiled/WeightedRoomCollection.cs:20-62` `SelectByWeight()`（`:50` 同样用 `BraveRandom.GenerationRandomValue()`），过滤条件是 `WeightedRoom.additionalPrerequisites` + `PrototypeDungeonRoom.CheckPrerequisites()`（`decompiled/PrototypeDungeonRoom.cs:593-615`）。
+- 覆盖表：`OverrideBosses` 全库只有一条 `Boss Door Mimic`（`AssociatedTilesets=49`、`ChanceToOverride=0.01333`），与本现象无关。
+
+**② 探针是否清空（清空代码行 + 同帧性）**
+
+- 探针：`tests/GenerationProbe.cs:171-172` 在 `InitializeForRunWithSeed`（`:175-176`）与 `GenerateDungeonLayoutDeferred()`（`:192`）**之前**清空 `BossManager.PriorFloorSelectedBossRoom = null;` 与 `BossManager.HasOverriddenCoreBoss = false;`；两者与生成之间没有 `yield return`（`yield` 只出现在生成循环内部 `:217`）⇒ **同一协程步内先清后生成**，不存在跨帧残留。
+- 游戏自身也会清：`decompiled/Dungeonator/Dungeon.cs:499` 生成结束后置 null；`GameManager.cs:2827`（`ClearPerLevelData`）置 null；`GameManager.cs:2901` 每次开跑重置 `HasOverriddenCoreBoss`。
+- 结论：**12/12 同房不是探针/override 假象**（探针既不清不干净、也不钉房）。
+
+**③ BulletKing 在 floor 1 生成池里到底存不存在（数据依据）**
+
+存在，但被门槛挡住。UnityPy 只读实读 `brave_resources_001` 的 `AAA_BOSS_MANAGER`（复现配方：`UnityPy.load(<游戏>/EtG_Data/StreamingAssets/Assets/brave_resources_001, .../shared_auto_001)` → 取 `m_Name == AAA_BOSS_MANAGER` 的 MonoBehaviour → `read_typetree()["BossFloorData"][0]`）：
+
+| `BossFloorData[0].Bosses` | 表 | 权重 | 门槛（`prerequisiteType=ENCOUNTER`, `GT`, `requiredNumberOfEncounters=0`） | 房 | 房级前置 |
+| --- | --- | --- | --- | --- | --- |
+| [0] | `BossTable_01_BulletBros` | 1.0 | **已遭遇 `BulletKingRoom01`** | `BulletBrosRoom01` | `DEMO_MODE`（`requireDemoMode=0` ⇒ 恒过） |
+| [1] | `BossTable_01_BulletKing` | 1.0 | **已遭遇 `GatlingGullRoom02`** | `BulletKingRoom01` | 无 |
+| [2] | `BossTable_01_GatlingGull` | 1.0 | 无 | 5 间见下 | — |
+
+Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，已用脚本按枚举顺序核对）：`GatlingGullRoom01` > 0（权重 1.0）、**`GatlingGullRoom02` 无前置（权重 1.0）**、`GatlingGullRoom03` > 0（1.0）、`GatlingGullRoom05` > 4（0.5）、`GatlingGullRoom04` > 9（0.5）。
+
+⇒ 全新存档（`TIMES_REACHED_GUNGEON = 0`、未遭遇任何 boss 房）时，候选集 = {`BossTable_01_GatlingGull`} × {`GatlingGullRoom02`} = **单元素**，所以 10/10（合此前 12/12）必然同房；而 `dungeonSha` 各不相同（`14EE4E60` / `DD7DC32F` / `3098D2B7` / `875ED97F` / `6118D975` / `582A52CB` / `24A901C3` / `59C9E79D` / `3CD5F899` / `32E55DA5` / `FF63B244`）证明 **seed 确实生效**，只是 boss 房不走 seed。
+
+**对本票/对 #322 的直接含义**
+
+1. 「用 seed 扫出 BulletKing」在**全新存档**上前提不成立（BK 被 `GatlingGullRoom02` 遭遇门槛挡住）——继续烧 fresh seed 只会重复 Room02。
+2. 要 BK 进池，必须让存档满足「已遭遇 `GatlingGullRoom02`」（走一次 floor-1 到 boss 房，或在 `unlocked` 进度存档上跑）；此时 floor-1 boss 是 Gull/King/Bros 三选一（各权重 1.0），仍需 seed 抽签。
+3. 本票 fixture 用 `PinBossRoom`（`tests/RealPlayBossRoomEntry.cs:194` 写 `PriorFloorSelectedBossRoom`）本来就绕过该门槛 ⇒ **我这边不需要 seed 也能进 BK 房**，但「seedBaseline=matches」对 BK 永远不成立，应按 `pin` 口径记 `seedBaseline=pin`（与 #322 的 `pinBossRoom=true` 放行一致）。
+
+**证据（本轮生成，只读，未开窗）**：`build/bosstable-dump3.txt`（8 层全表 + 覆盖表）、`build/bosstable-dump5.txt`（门槛房名解析）、`build/bosstable-dump6.txt`（三张表的房级前置）；seed 行见 `build/322-go-seed-rooms-summary.tsv` 与 `build/generation-probe-20261025-101217-389-f9ca07/seed-room.tsv`（10 行 fresh 全 `GatlingGullRoom02`，sha 各不同）。
+
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |
