@@ -94,3 +94,38 @@ $checked = [int]$m.Groups[1].Value
 $failed = [int]$m.Groups[2].Value
 if ($exit -ne 0 -or $failed -ne 0) { throw "ELEVATOR-DIAG-FAILED exit=$exit failed=$failed" }
 "ELEVATOR-DIAG-CHECKS checked=$checked failed=[] nativeUnityExecution=False"
+
+# Reflected-name existence: the diagnostics reads these members by string, so a product or
+# native rename must fail here instead of silently degrading every field to unobserved(...).
+# Absence of the decompiled tree is environment-unavailable, not a pass.
+$productNames = @("deferredFloorEnqueued", "deferredFloorConsumed")
+$nativeNames = @("m_isArrived", "elevatorAnimator", "CurrentClip", "AnimationCompleted")
+$srcFiles = @(Get-ChildItem -LiteralPath (Join-Path $repo "src") -Filter *.cs -File -ErrorAction SilentlyContinue)
+if ($srcFiles.Count -eq 0) { throw "ELEVATOR-DIAG-IDENT-NO-SRC" }
+$productMissing = @()
+foreach ($name in $productNames) {
+    $hit = $false
+    foreach ($file in $srcFiles) {
+        if ((Get-Content -LiteralPath $file.FullName -Raw) -match [regex]::Escape($name)) { $hit = $true; break }
+    }
+    if (-not $hit) { $productMissing += $name }
+}
+if ($productMissing.Count -gt 0) { throw ("ELEVATOR-DIAG-IDENT-PRODUCT-MISSING " + ($productMissing -join ",")) }
+"ELEVATOR-DIAG-IDENT-PRODUCT checked=$($productNames.Count) failed=[]"
+$nativeDir = Join-Path $repo "decompiled"
+$nativeAnchor = Join-Path $nativeDir "ElevatorDepartureController.cs"
+if (Test-Path -LiteralPath $nativeAnchor) {
+    $nativeFiles = @(Get-ChildItem -LiteralPath $nativeDir -Filter *.cs -File -ErrorAction SilentlyContinue)
+    $nativeMissing = @()
+    foreach ($name in $nativeNames) {
+        $hit = $false
+        foreach ($file in $nativeFiles) {
+            if ((Get-Content -LiteralPath $file.FullName -Raw) -match [regex]::Escape($name)) { $hit = $true; break }
+        }
+        if (-not $hit) { $nativeMissing += $name }
+    }
+    if ($nativeMissing.Count -gt 0) { throw ("ELEVATOR-DIAG-IDENT-NATIVE-MISSING " + ($nativeMissing -join ",")) }
+    "ELEVATOR-DIAG-IDENT-NATIVE checked=$($nativeNames.Count) failed=[]"
+} else {
+    "ELEVATOR-DIAG-IDENT-NATIVE checked=0 failed=[] status=environment-unavailable (decompiled/ not in this tree)"
+}

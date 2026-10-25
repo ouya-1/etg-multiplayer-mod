@@ -2207,14 +2207,35 @@ public static class BossFixtureElevatorDiagnostics
         public int Consumed = -1;           // product deferred-floor consume counter
     }
 
+    // Single sentinel formatter: every unreadable input funnels through here, so the
+    // "unobserved(input-missing:<field>)" shape cannot drift between helpers.
+    public static string Missing(string field)
+    {
+        return "unobserved(input-missing:" + field + ")";
+    }
+
+    // Reflected member names this diagnostics depends on. The offline gate asserts these
+    // identifiers still exist in the product sources (and, when the decompiled tree is
+    // available, in the native sources) so a rename fails offline instead of silently
+    // turning every field into unobserved(...) at the next native window.
+    public static readonly string[] ReflectedProductNames =
+    {
+        "deferredFloorEnqueued", "deferredFloorConsumed"
+    };
+
+    public static readonly string[] ReflectedNativeNames =
+    {
+        "m_isArrived", "elevatorAnimator", "CurrentClip", "AnimationCompleted"
+    };
+
     private static string Text(string value, string field)
     {
-        return string.IsNullOrEmpty(value) ? "unobserved(input-missing:" + field + ")" : value;
+        return string.IsNullOrEmpty(value) ? Missing(field) : value;
     }
 
     private static string Num(int value, string field)
     {
-        return value < 0 ? "unobserved(input-missing:" + field + ")"
+        return value < 0 ? Missing(field)
             : value.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
@@ -2222,13 +2243,13 @@ public static class BossFixtureElevatorDiagnostics
     private static string Arrived(string state)
     {
         if (string.IsNullOrEmpty(state) || state == "unknown" || state == "null")
-            return "unobserved(input-missing:m_isArrived)";
+            return Missing("m_isArrived");
         return state == "Ready" ? "true" : "false";
     }
 
     public static string Describe(Sample sample)
     {
-        if (sample == null) return "elevator-diag unobserved(input-missing:sample)";
+        if (sample == null) return "elevator-diag " + Missing("sample");
         return "elevator-diag role=" + Text(sample.Role, "role")
             + " arrived=" + Arrived(sample.ArrivedState)
             + " rawState=" + Text(sample.ArrivedState, "m_isArrived")
