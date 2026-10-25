@@ -17,7 +17,13 @@ WINDOW-START main=<main sha> src=<src 树 sha> stamp=<patch sha8>@<head sha8> pl
 | `stamp=` | `<patch sha8>@<head sha8>` | 送签读数的 canonical patch sha8 与被测 HEAD |
 | `plan=` | `<unfilled>` | PREREG 文件 sha256 前 8 位 |
 
+```
+client-observation checks=<n> passed=<n> notRun=<n>
+```
+
 **自检**：`src` 必须等于戳记中的 `src`；不等 ⇒ 本 run 作废（产品树变了，读数不可归因）。
+
+**`notRun>0` ⇒ 对应判据记为「未取得」**（否则「跳过」在收据层又隐身一次 —— 这是同一问题第三次换位置：状态层 → 日志层 → 收据层）。
 
 ## 1. 客机 N1..N5 三态（判据 1）
 
@@ -25,7 +31,8 @@ WINDOW-START main=<main sha> src=<src 树 sha> stamp=<patch sha8>@<head sha8> pl
 
 | 通道 | 客机（client） | 主机（host，对照） | 备注 |
 | --- | --- | --- | --- |
-| N1 粒子/入场 | `<unfilled>` | `<unfilled>` | 允许 `gauge-pending:n1-client-fields-retargeted` |
+| N1 粒子/入场 | `<observed(...) 原文载荷>` | `<unfilled>` | 允许 `gauge-pending:n1-client-fields-retargeted` |
+| — | — | — | **规则：B 侧每格也必须贴 `observed(...)` 的括号内容原文**（只写 `observed` 三个字无法核，也无法做 A/B 比对） |
 | N2 王座/body/attachment | `<unfilled>` | `<unfilled>` | |
 | N3 帽子/权杖/暴走 | `<unfilled>` | `<unfilled>` | |
 | N4 死亡灯/粒子 | `<unfilled>` | `<unfilled>` | |
@@ -56,6 +63,10 @@ accessor role=<host|client> Capabilities    capabilityReads=<n>
 **分区等式（硬判据）**：每行必须满足 `calls == empty + rows + threw`，且四个量**都是次数**；`rowCount` 是**总行数**，单独看，不进等式。
 
 **解读纪律**：
+
+**`capabilityReads=<n>` 是夹具自己读的那 n 次，不代表产品「用过」该属性**（收据读一次也会算进来）；
+
+
 - `calls=0` ⇒ **夹具尚未调用**（接线缺口），**不说明产品访问器不可用**；
 - 等式不成立 ⇒ 直接 `INVALID(probe:accessor-partition-mismatch)`，本 run 作废；
 - `rows`/`threw` 为 0 是事实，不是缺陷。
@@ -79,6 +90,8 @@ accessor role=<host|client> Capabilities    capabilityReads=<n>
 | N3 | `observed(hatEvents=1 scepterDrops=1 crazedSamples=3 crazedClip=toadie_crazed#48)` | `<unfilled>` | `<yes|no>` | |
 | N4 | `unobserved(phase-absent:no-death)` | `<unfilled>` | `<yes|no>` | |
 | N5 | `observed(wall=collider4=0 collider5=0 walls=1 wallSamples=470)` | `<unfilled>` | `<yes|no>` | |
+
+**脚注**：表里出现的第三类「阶段未到」**仅适用于 `no` 格**（`yes` 格的原因只允许「观察器接入」或「产品行为变化」两类）。
 
 **规则**：**凡 `yes` 的格，原因栏空 ⇒ 该格判为未取得**。原因只允许两类：**观察器接入**（我们新接的探针读到了此前读不到的东西）或**产品行为变化**（真的变了），二者必须能各给一条证据。
 
