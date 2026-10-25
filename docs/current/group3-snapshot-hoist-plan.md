@@ -39,7 +39,21 @@
 
 ## 读数口径注记（`TOUCHED_IN_SOURCE_SET` 与两个 budget）
 - **`COMPILE_ONLY_TOUCHED_IN_SOURCE_SET` 三态**（`tests/run_real_play_probe.ps1:573` 赋值、`:122` 可接受集）：`no-touched-cs` = 无未提交改动（**空真，clean 树上应记 `n/a`，不得记 `True`**）；`True` = 有改动且全在源集内（**仅在 `dirty>0` 时构成证据**）；`False` = 有改动但不在源集（**范围证明失败**）。
-- **两个 budget 不同源，禁止互引**：gull = `240 s`（`tests/fixtures/boss-presentation-gull-room/fixture.json:21` 与 `RealPlayBossPresentationGatlingGull.cs:535`）；bulletking = `120 s`（`tests/fixtures/boss-presentation-bulletking-room/fixture.json:15` 与 `RealPlayBossPresentationBulletKing.cs:212`）。**`#80` 的 101 s 窗 < gull 的 240 s**，与 Lead 撤回的「窗存活 ≥ 240 s」是两个不同的 240，不得混引。
+- **逐夹具 observation budget（`fixture.json` 为权威；驱动里的 `observationSeconds = Nf` 是同值字面量，路径均从仓库根可解析）**：
+
+| 夹具 | budget (s) | `fixture.json` 出处 | 驱动字面量出处 |
+| --- | --- | --- | --- |
+| advanced-dragun | 180 | `tests/fixtures/boss-presentation-advanced-dragun-room/fixture.json:14` | `tests/fixtures/boss-presentation-advanced-dragun-room/RealPlayBossPresentationAdvancedDragun.cs:59` |
+| ammoconda | 240 | `tests/fixtures/boss-presentation-ammoconda-room/fixture.json:15` | `tests/fixtures/boss-presentation-ammoconda-room/RealPlayBossPresentationBashellisk.cs:24` |
+| beholster | 120 | `tests/fixtures/boss-presentation-beholster-room/fixture.json:25` | `tests/fixtures/boss-presentation-beholster-room/RealPlayBossPresentationBeholster.cs:22` |
+| bulletking | 120 | `tests/fixtures/boss-presentation-bulletking-room/fixture.json:15` | `tests/fixtures/boss-presentation-bulletking-room/RealPlayBossPresentationBulletKing.cs:212` |
+| dragun | 180 | `tests/fixtures/boss-presentation-dragun-room/fixture.json:15` | `tests/fixtures/boss-presentation-dragun-room/RealPlayBossPresentationDragun.cs:23` |
+| gorgun | 150 | `tests/fixtures/boss-presentation-gorgun-room/fixture.json:12` | `tests/fixtures/boss-presentation-gorgun-room/RealPlayBossPresentationGorgun.cs:19` |
+| gull | 240 | `tests/fixtures/boss-presentation-gull-room/fixture.json:21` | `tests/fixtures/boss-presentation-gull-room/RealPlayBossPresentationGatlingGull.cs:535` |
+| highpriest | 120 | `tests/fixtures/boss-presentation-highpriest-room/fixture.json:15` | `tests/fixtures/boss-presentation-highpriest-room/RealPlayBossPresentationHighPriest.cs:40` |
+| treadnaught | 240 | `tests/fixtures/boss-presentation-treadnaught-room/fixture.json:14` | `tests/fixtures/boss-presentation-treadnaught-room/RealPlayBossPresentationTreadnaught.cs:92` |
+
+- **禁止互引**：9 个夹具的 budget 分布于 `120/150/180/240` 四档（gull=240、BK=120），**`windowFull` 一律按本夹具自己的 budget 判**。**`#80` 的 101 s 窗 < gull 的 240 s**；**这个 240 与 Lead 撤回的「窗存活 ≥ 240 s」是两个不同的 240，不得混引**。
 
 ## 边界
 不动 `Apply`/阈值/状态串；`observation.status` 仍 `INCOMPLETE(read-only-sample-only)`；无原生窗；不合入、不重开 `#80`。
