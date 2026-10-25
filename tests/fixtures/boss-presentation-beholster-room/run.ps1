@@ -11,14 +11,6 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
 $config = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fixture.json') -Raw | ConvertFrom-Json
-# Launch-time seed gate: compile-only must not treat a known-bad default seed as a product result.
-if ($null -ne $config.PSObject.Properties['seedBaseline']) {
-    $baselineSeed = [int]$config.seedBaseline.seed
-    $baselineRoom = [string]$config.seedBaseline.room
-    if ($baselineSeed -gt 0 -and [string]$config.expectedRoom.name -ne $baselineRoom) {
-        throw ('INVALID(fixture:seed-baseline-diverged) seed=' + $baselineSeed + ' floor=' + [int]$config.targetFloor + ' expected=' + [string]$config.expectedRoom.name + ' baseline=' + $baselineRoom + ' dungeonSha=' + [string]$config.seedBaseline.dungeonSha)
-    }
-}
 $id = [string]$config.testId
 if ($id -ne (Split-Path -Leaf $PSScriptRoot)) { throw 'Fixture directory must equal test_id.' }
 if ($config.mode -ne 'native-elevator-direct-boss-room') { throw 'Native elevator transport required.' }
@@ -72,9 +64,18 @@ $preflightLog = $preflightOut + '.log'
 Set-Content -LiteralPath $preflightLog -Value ("COMPILE_PREFLIGHT_FIXTURE=" + $driver) -Encoding UTF8
 # Compile-only proves the driver builds; route/seed baseline is a launch gate below and must not
 # turn a compile preflight into a false product/native result.
-$preflightArgs = [ordered]@{ CompileOnly = $true; ProductPath = $arguments.ProductPath; OutputDirectory = $preflightOut; BossPresentationFixtureSource = $driver; BossPresentationFixtureId = $id }
+$preflightArgs = [ordered]@{ CompileOnly = $true; ProductPath = $arguments.ProductPath; OutputDirectory = $preflightOut; BossPresentationFixtureSource = $driver; BossPresentationFixtureId = $id; RoutePlan = $arguments.RoutePlan }
 & (Join-Path $root 'tests/run_real_play_probe.ps1') @preflightArgs *>&1 | Tee-Object -FilePath $preflightLog -Append
 if ($LASTEXITCODE -ne 0) { throw 'COMPILE_PREFLIGHT_FAILED' }
+# Launch-time seed gate: compile-only must not treat a known-bad default seed as a product result.
+if ($LaunchGame -and $null -ne $config.PSObject.Properties['seedBaseline']) {
+    $baselineSeed = [int]$config.seedBaseline.seed
+    $baselineRoom = [string]$config.seedBaseline.room
+    if ($baselineSeed -gt 0 -and [string]$config.expectedRoom.name -ne $baselineRoom) {
+        throw ('INVALID(fixture:seed-baseline-diverged) seed=' + $baselineSeed + ' floor=' + [int]$config.targetFloor + ' expected=' + [string]$config.expectedRoom.name + ' baseline=' + $baselineRoom + ' dungeonSha=' + [string]$config.seedBaseline.dungeonSha)
+    }
+}
+
 $preview = @("-BossRoomEntry $id", "transport=descend:warp-elevator", "floorProgressionSwitches=(none)", "normal-room-combat=false", "characterAttack=unchanged") -join [Environment]::NewLine
 $previewFile = [IO.Path]::GetTempFileName()
 $traceFile = [IO.Path]::GetTempFileName()
@@ -118,6 +119,7 @@ try {
             schema = 1; test_id = $id; issue = [int]$config.issue; status = $status
             transportPassed = $transport; presentationPassed = $presentation
             productSha256 = (Get-FileHash -LiteralPath $arguments.ProductPath -Algorithm SHA256).Hash
+            seedBaseline = if ($null -eq $config.PSObject.Properties['seed']) { 'unset(no-seed-declared)' } else { 'declared(see fixture.seed)' }
             launchRequested = [bool]$LaunchGame; observeOnly = [bool]$ObserveOnly
             transport = 'native-elevator-direct-boss-room'; normalRoomsCleared = 0
             characterAttack = 'unchanged #84 native attack'; receipts = $receipts

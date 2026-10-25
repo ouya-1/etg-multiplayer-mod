@@ -59,6 +59,9 @@ foreach ($marker in @('BEHOLSTER-OBSERVER "', 'BeholsterRoomLog.Attach', 'Behols
 if (-not $observerText.Contains('BhObservedSeconds') -or -not $observerText.Contains('BhExitReason')) { throw 'Observer observedSeconds/exitReason fields are missing.' }
 $runText = [IO.File]::ReadAllText((Join-Path $project 'tests\fixtures\boss-presentation-beholster-room\run.ps1'))
 if (-not $runText.Contains('ETGM_BOSS_OBSERVATION_SECONDS')) { throw 'Fixture wrapper does not pass observationSeconds to the observer.' }
+if ($runText -notmatch 'if \(\$LaunchGame -and \$null -ne \$config\.PSObject\.Properties\[''seedBaseline''\]\)') { throw 'Fixture seed baseline gate is not launch-scoped.' }
+if (-not $runText.Contains('INVALID(fixture:seed-baseline-diverged)')) { throw 'Fixture seed baseline gate does not throw the divergence token.' }
+if (-not $runText.Contains("unset(no-seed-declared)")) { throw 'Wrapper receipt does not mark seedBaseline=unset(no-seed-declared).' }
 if (-not $observerText.Contains('ETGM_BOSS_OBSERVATION_SECONDS')) { throw 'Observer does not read the fixture observationSeconds env.' }
 if ($observerText -match 'observationSeconds\s*=\s*120') { throw 'Observer hard-codes the 120 s fixture budget.' }
 if ($observerText -match 'WindowFull\([^)]*120') { throw 'WindowFull hard-codes 120 instead of fixture budget.' }

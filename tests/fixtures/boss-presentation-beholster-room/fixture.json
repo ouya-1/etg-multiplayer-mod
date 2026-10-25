@@ -5,7 +5,6 @@
   "bossType": "Beholster",
   "bossGuid": "4b992de5b4274168a8878ef9bf7ea36b",
   "targetFloor": 2,
-  "seed": 0,
   "pinBossRoom": false,
   "seedBaseline": {
     "seed": 892748981,
