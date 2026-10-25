@@ -196,7 +196,7 @@ Assert (@([regex]::Matches($observerText, 'BK-SNAPSHOT role=')).Count -eq 1) 'ex
 Assert ($observerText -match 'final=" \+ \(final \? "true" : "false"\)') 'snapshot line carries final=true|false'
 Assert ($observerText -match 'samples=" \+ BkReadings\.samples') 'snapshot line carries samples'
 Assert ($observerText -match 'reason=" \+ exitReason') 'snapshot line carries reason'
-Assert (@([regex]::Matches($observerText, 'BK-OBSERVER finalized=1')).Count -eq 1) 'exactly one finalized marker'
+Assert (@([regex]::Matches($observerText, 'BK-OBSERVER finalized=' + [char]34 + ' \+ BkFinalized')).Count -eq 1) 'exactly one finalized marker driven by BkFinalized (not a literal)'
 Assert ($observerText -match 'no-final-snapshot-yet') 'notes name the missing final snapshot'
 Assert (@([regex]::Matches($observerText, 'SummarizeBulletKingObservation\(phase, false\)')).Count -eq 1) 'phase-transition snapshot call exists'
 Assert ($observerText -match 'String\.Equals\(phase, "retired"') 'snapshot is taken on the retired phase'
