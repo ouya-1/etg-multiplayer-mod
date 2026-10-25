@@ -73,4 +73,16 @@ GO 首行必须回显：DLL sha256（lower+UPPER）/ bytes / mtime / rsp sha256�
 判据必须看**数值与请求是否对应**，不看字段名是否出现。
 反例：GO-82b 里 `seedBaseline=matches` 字样确实打印了，但那是 runner 默认 seed 的基线，与夹具请求的 `seed=3` 无关 ⇒ 判为**实质未过**。
 
+## R13 观察 ≠ 判据（窗后收单必须两段式）
+「观测到某相位 / 某字段」与「该相位 / 该行为合格」是两件事，收单必须分开写。
+
+反例：GO-92 收据 `n5=observed` 只证明「退场相位走过且字段可读」；
+复原是否合格必须逐值判读 `ambientRestoredDelta`、`hostRetired`/`clientRetired`、`fade==1`、
+`ambientLight` 回到窗口前值 ±0.02、无残留 staging。
+
+规则：
+- 只有观测值 ⇒ 只能写「已观测到 X，判据待判读」
+- 观测值 + 逐值判读都成立 ⇒ 才允许写「X 通过」
+
+
 
