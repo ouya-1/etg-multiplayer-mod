@@ -472,6 +472,7 @@ if ($CompileOnly) {
         $searchRoots = @($PSScriptRoot)
         $searchRoots += $inputs
         $sources = @()
+        $checkedNames = 0
         foreach ($name in $names) {
             if ($name -eq 'RealPlayNamedBossFixture.cs' -and -not $BossPresentationFixtureSource) { continue }
             $found = ''
@@ -481,6 +482,7 @@ if ($CompileOnly) {
             }
             if (-not $found) { throw ('COMPILE_ONLY_SOURCE_MISSING:' + $name) }
             if ($sources -notcontains $found) { $sources += $found }
+            $checkedNames = $checkedNames + 1
         }
         if ($namedCompileSource) {
             if (-not (Test-Path -LiteralPath $namedCompileSource -PathType Leaf)) { throw 'COMPILE_ONLY_FIXTURE_NOT_COPIED' }
@@ -521,11 +523,17 @@ if ($CompileOnly) {
             $sources += $guardOut
         }
         if ($sources.Count -eq 0) { throw 'COMPILE_ONLY_NO_SOURCES' }
+        # R28 机械化：把本次实际使用的夹具参数打出来，门可比对 dry-run 的 argv JSON 同名字段。
+        $argvFixtureSource = if ($BossPresentationFixtureSource) { $BossPresentationFixtureSource } else { '-' }
+        $argvFixtureId = if ($BossPresentationFixtureId) { $BossPresentationFixtureId } else { '-' }
+        $argvRoutePlan = if ($RoutePlan) { $RoutePlan } else { '-' }
+        Write-Output ('COMPILE_ONLY_ARGV fixtureSource=' + $argvFixtureSource + ' fixtureId=' + $argvFixtureId + ' routePlan=' + $argvRoutePlan)
         Write-Output ('COMPILE_ONLY_SOURCES=' + $sources.Count)
         # R27 候选：任何「匹配 N 个」的读数必须同时给分母；分母为 0 时不得读作通过。
         $fixtureRequested = if ($BossPresentationFixtureSource) { 1 } else { 0 }
         $fixtureCountForReport = $fixtureInSetCount
-        $denominators = 'COMPILE_ONLY_DENOMINATORS sources=' + $sources.Count + ' fixturesRequested=' + $fixtureRequested + ' fixturesInSet=' + $fixtureCountForReport + ' checked=' + $sources.Count
+        # checked 是**独立来源**：实际解析成功的源名数（$names 循环命中次数），不是 $sources.Count 的别名。
+        $denominators = 'COMPILE_ONLY_DENOMINATORS sources=' + $sources.Count + ' fixturesRequested=' + $fixtureRequested + ' fixturesInSet=' + $fixtureCountForReport + ' checked=' + $checkedNames
         Write-Output $denominators
         if ($fixtureRequested -eq 1 -and $fixtureCountForReport -eq 0) { throw 'INVALID(harness:never-ran:fixture=0)' }
         if ($sources.Count -le 0) { throw 'INVALID(harness:never-ran:sources=0)' }

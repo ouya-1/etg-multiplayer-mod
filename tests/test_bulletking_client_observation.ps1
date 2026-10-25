@@ -230,6 +230,13 @@ Check "R27: each phase records elapsed milliseconds" ($probeText -match "COMPILE
 $mutantNoGuard = $probeText -replace 'INVALID\(harness:never-ran:sources=0\)', 'ok'
 Check "mutant: never-ran guard removal actually applied" ($mutantNoGuard -ne $probeText) ""
 Check "mutant: removing the never-ran guard is detected" (-not ($mutantNoGuard -match "INVALID\(harness:never-ran:sources=0\)")) ""
+
+$mutantNoFixtureGuard = $probeText -replace 'INVALID\(harness:never-ran:fixture=0\)', 'ok'
+Check "mutant: fixture never-ran guard removal actually applied" ($mutantNoFixtureGuard -ne $probeText) ""
+Check "mutant: removing the fixture never-ran guard is detected" (-not ($mutantNoFixtureGuard -match 'INVALID\(harness:never-ran:fixture=0\)')) ""
+Check "R27: checked is an independent count, not an alias of sources" (($probeText -match '\$checkedNames = \$checkedNames \+ 1') -and ($probeText -match 'checked='' \+ \$checkedNames')) ""
+Check "R28: compile-only prints the fixture argv it actually used" (($probeText -match 'COMPILE_ONLY_ARGV fixtureSource=') -and ($probeText -match 'fixtureId=') -and ($probeText -match 'routePlan=')) ""
+Check "R28: the same three fields are emitted by the fixture runner dry-run" ((($probeText -match 'BossPresentationFixtureId') -and ((Get-Content -LiteralPath (Join-Path $RepoRoot 'tests/fixtures/boss-presentation-bulletking-room/run.ps1') -Raw) -match 'BossPresentationFixtureSource'))) ""
 $driverInventory = @(Get-ChildItem -Path (Join-Path $RepoRoot "tests/fixtures") -Recurse -File -Filter "RealPlayBossPresentation*.cs")
 Check "R27: fixture driver inventory has a non-zero denominator" ($driverInventory.Count -ge 9) ("drivers=" + $driverInventory.Count)
 $partitionOk = { param([int]$Calls,[int]$Empty,[int]$Rows,[int]$Threw) return ($Calls -eq $Empty + $Rows + $Threw) }
