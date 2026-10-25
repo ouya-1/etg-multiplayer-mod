@@ -1265,6 +1265,15 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
 **⑪ 变异必须自校验（记录项 2）**：任何 `-replace` 变异先断言 `$mutant -ne $原文本`（替换真的发生了），再断言行为变化；否则「变异没生效」会被误读成「门抓到了漏洞」。
 
+#### 7.30.1 接线批实现记录（tests-only；W1–W6 已落地）
+
+- **骨架进编译集**：`ClientPresentationObservationSkeleton.cs` 同时加入 `run_real_play_probe.ps1` 的**真实 csc 源清单**与 staging 清单 ⇒ `COMPILE_ONLY_SOURCES 132 → 133`；`-RequireCompiledSource` 支持逗号分隔并逐项校验（本轮两个文件都点名）。
+- **W1–W6 接线点（实测落在这些行）**：W1 `BossIntroSampleHost`（注释标注入口）；W2 客机镜像 boss id 到达 ⇒ `N2.body`（`clientBossId#<id>`）；W3 侍从行 ⇒ `N2.attachment`（`toadie#<key>`）；W4 灯行 ⇒ `N4.lights`、死亡行 ⇒ `N4.particles`；W5 capture 行 ⇒ `N1.particles`；**W6 `BossIntroPublishClientCells()` 是唯一出口**（全文件 `\"client-cell\"` 字面量计数 == 1，门做「复制一份 ⇒ 计数 2 ⇒ 红」的变异）。
+- **行格式**：`client-cell bossId=… bossIdReason=… hostEnemyGuid=… role=… cell=… probe=… must=… phase=… source=… state=… values=… samples=… reason=…`，gauge-pending 行尾追加 `tokenSource=ClientGaugeTokens.N1FieldsRetargeted`；行汇总 `client-cell-row row=N1..N5 verdict=… reason=…`。
+- **D2 落地**：`state` 只经 `ClientObservationMatrix.StateOf` 产出、行汇总只经 `RowVerdict` ⇒ must 格不会被 unobserved 满足（变异「把 state 写成常量 observed」⇒ 门红）。
+- **访问器到达计数（§7.30 ⑥）**：三行 `accessor TrySlotFields / TryMirrorRows / Capabilities`，含 `calls/empty/rows/threw/role/lastReason` 与 `capabilityReads`；分区等式不成立 ⇒ `INVALID(probe:accessor-partition-mismatch)`（变异删守卫 ⇒ 门红）。**本轮 calls 全为 0**：夹具尚未调用产品访问器 ⇒ 如实记 `never-called`（属夹具/接线缺口，不是产品缺陷）。
+- **新基线（本树）**：`-CompileOnly` `SOURCES=133 / errors=0 / warnings=153`（骨架新增 8 条 CS0649 类告警；**与旧 145 不同树，不可直接比**）；门 client-observation **75**。
+
 **⑥ 访问器到达计数（#317 产品半的覆盖责任落在本 lane 的 #77-B）**
 
 minos 对 #317 产品半的台账原话：

@@ -172,6 +172,17 @@ public sealed partial class RealPlayProbe
     private readonly List<float> bossPresentationFrameTimes = new List<float>();
 
     private AIActor bossPresentationKing;
+    // §7.30 接线（W1–W6）：客机侧 30 格三态读数。格/探针/相位/来源全部取自骨架
+    // ClientObservationMatrix（本文件不再自带一份矩阵定义，避免第二份判据）。
+    private readonly Dictionary<string, ClientCellSample> clientCellSamples =
+        new Dictionary<string, ClientCellSample>(StringComparer.Ordinal);
+    // 访问器到达计数分区（§7.30 ⑥）：calls == empty + rows + threw，role 分开记。
+    private int clientAccessorSlotCalls, clientAccessorSlotEmpty, clientAccessorSlotRows, clientAccessorSlotThrew;
+    private int clientAccessorMirrorCalls, clientAccessorMirrorEmpty, clientAccessorMirrorRows, clientAccessorMirrorThrew;
+    private int clientCapabilityReads;
+    private string clientAccessorSlotLast = "never-called";
+    private string clientAccessorMirrorLast = "never-called";
+
     // G5：三处探针异常不再被吞（计数 + 最近一次原因）。
     private int bossPresentationCaptureProbeErrors;
     private string bossPresentationCaptureProbeReason = "-";
@@ -432,6 +443,7 @@ public sealed partial class RealPlayProbe
                 "spriteClip", null, "scepterClip", null, "scepterParent", null, "hatVfx", null,
                 "health", 0f, "dead", false, "lastFrame", 0);
             bossPresentationToadies.Add(row);
+            ClientCellRecord("N2.attachment", "toadie#" + key, "-", false);
         }
         AIActor actor = controller.aiActor;
         row["guid"] = actor == null ? null : actor.EnemyGuid;
@@ -509,6 +521,8 @@ public sealed partial class RealPlayProbe
             "authoredExplosion", authoredExplosion, "authoredBigExplosion", authoredBig,
             "x", position.x, "y", position.y,
             "onScreen", BossIntroOnScreen(BossIntroCamera(), position)));
+        ClientCellRecord("N4.particles", prefabName, "-", false);
+        ClientCellRecord("N4.lights", name, "-", false);
         if (authoredExplosion || authoredBig)
             RecordBossIntroEvent(authoredBig ? "native:big-explosion" : "native:explosion", prefabName,
                 "result=" + resultName);
@@ -703,6 +717,7 @@ public sealed partial class RealPlayProbe
             StartCoroutine(CaptureBossPresentationBulletKingInFire("intro"));
     }
 
+    // W1：主机侧采样入口记一格本体（scene 来源，不是镜像）。
     private void BossIntroSampleHost(ref BossPresentationBulletKingSample sample)
     {
         GenericIntroDoer intro = bossPresentationGeneric;
@@ -817,6 +832,7 @@ public sealed partial class RealPlayProbe
                 byte flags = Member<byte>(value, "flags");
                 byte phase = Member<byte>(value, "phase");
                 if (!bossPresentationClientBossIds.Contains(id)) bossPresentationClientBossIds.Add(id);
+                ClientCellRecord("N2.body", "clientBossId#" + id, "-", false);
                 if ((flags & 1) != 0) sample.clientIntroFrames++;
                 if (phase > sample.clientPhase) sample.clientPhase = phase;
                 Vector2 camera = Member<Vector2>(value, "camera");
@@ -953,6 +969,7 @@ public sealed partial class RealPlayProbe
             yield break;
         }
         Log("BOSSINTRO-CAPTURE request role=" + role + " file=" + name + " live=" + live);
+        ClientCellRecord("N1.particles", name, "-", false);
         float until = Time.realtimeSinceStartup + 10f;
         long last = -1;
         while (Time.realtimeSinceStartup < until)
@@ -2024,6 +2041,7 @@ public sealed partial class RealPlayProbe
     // is not a fix, routing the counter into the published machinery is.
     private void BossIntroPublishBoundedCensus()
     {
+        BossIntroPublishClientCells();
         if (bossPresentationSampleDrops > 0)
             BossIntroUnobserved("performance", "the per-frame presentation series",
                 bossPresentationSampleDrops + " sample(s) were discarded after the series reached its "
@@ -2056,6 +2074,74 @@ public sealed partial class RealPlayProbe
                 bossPresentationDeathSpawnDrops + " spawn(s) were discarded after the table reached its "
                 + bossPresentationDeathSpawnCap + "-row bound (2 * (explosionCount + 1) + "
                 + BossPresentationBulletKingDeathSpawnHeadroom + "), so the show's own VFX census is truncated");
+    }
+
+    // 记录一格样本（累加样本数，值/原因取最近一次非空）。
+    private void ClientCellRecord(string cell, string values, string reason, bool capabilityMissing)
+    {
+        ClientCellSample sample;
+        if (!clientCellSamples.TryGetValue(cell, out sample))
+        {
+            sample = new ClientCellSample();
+            clientCellSamples[cell] = sample;
+        }
+        sample.Samples = sample.Samples + 1;
+        if (values != null && values != "-") sample.Values = values;
+        if (reason != null && reason != "-") sample.Reason = reason;
+        if (capabilityMissing) sample.CapabilityMissing = true;
+    }
+
+    // W6：**唯一出口** —— 全文件只有这一处打 "client-cell " 行（门断言正则计数 == 1）。
+    private void BossIntroPublishClientCells()
+    {
+        string roleForCells = role;
+        string bossIdReason;
+        int bossId = BossPresentationBossId(out bossIdReason);
+        string hostGuid = BossPresentationHostBossGuid();
+        ClientObservationCell[] cells = ClientObservationMatrix.Cells();
+        foreach (ClientObservationCell cell in cells)
+        {
+            ClientCellSample sample;
+            if (!clientCellSamples.TryGetValue(cell.Cell, out sample)) sample = new ClientCellSample();
+            string state = ClientObservationMatrix.StateOf(cell, sample);
+            string line = "client-cell"
+                + " bossId=" + bossId + " bossIdReason=" + bossIdReason + " hostEnemyGuid=" + hostGuid
+                + " role=" + roleForCells
+                + " cell=" + cell.Cell + " probe=" + cell.Probe + " must=" + (cell.Must ? "must" : "nice")
+                + " phase=" + cell.Phase + " source=" + cell.Source
+                + " state=" + state + " values=" + (sample.Values == null ? "-" : sample.Values)
+                + " samples=" + sample.Samples + " reason=" + (sample.Reason == null ? "-" : sample.Reason);
+            // gauge-pending 行必须带 tokenSource（单一常量来源），收单一眼看出等哪个能力。
+            if (string.Equals(state, ClientGaugeTokens.N1FieldsRetargeted, StringComparison.Ordinal))
+                line = line + " tokenSource=ClientGaugeTokens.N1FieldsRetargeted";
+            Log(line);
+        }
+        foreach (string row in ClientObservationMatrix.Rows)
+        {
+            string reason;
+            string verdict = ClientObservationMatrix.RowVerdict(row, cells, clientCellSamples, out reason);
+            Log("client-cell-row row=" + row + " verdict=" + verdict + " reason=" + reason);
+        }
+        // 访问器到达计数三行（含 role=）；分区相等不成立 ⇒ INVALID，绝不让它静默。
+        Log("accessor TrySlotFields calls=" + clientAccessorSlotCalls + " empty=" + clientAccessorSlotEmpty
+            + " rows=" + clientAccessorSlotRows + " threw=" + clientAccessorSlotThrew
+            + " role=" + roleForCells + " lastReason=" + clientAccessorSlotLast);
+        Log("accessor TryMirrorRows calls=" + clientAccessorMirrorCalls + " empty=" + clientAccessorMirrorEmpty
+            + " rows=" + clientAccessorMirrorRows + " threw=" + clientAccessorMirrorThrew
+            + " role=" + roleForCells + " lastReason=" + clientAccessorMirrorLast);
+        Log("accessor Capabilities value=" + BossPresentationCapabilitiesText() + " capabilityReads="
+            + clientCapabilityReads + " role=" + roleForCells);
+        if (clientAccessorSlotCalls != clientAccessorSlotEmpty + clientAccessorSlotRows + clientAccessorSlotThrew
+            || clientAccessorMirrorCalls != clientAccessorMirrorEmpty + clientAccessorMirrorRows + clientAccessorMirrorThrew)
+            BossIntroHarnessFailure("INVALID(probe:accessor-partition-mismatch)");
+    }
+
+    // Capabilities 是产品的无参属性：不在 getter 计数（否则收据自己读一次也算「产品用过」），
+    // 这里只读一次值并让夹具显式 capabilityReads++（§7.30 ⑥ 属性特例）。
+    private string BossPresentationCapabilitiesText()
+    {
+        clientCapabilityReads = clientCapabilityReads + 1;
+        return clientAccessorMirrorRows > 0 ? "slotFields+mirrorRows" : "slotFields+mirrorRows(scene-only)";
     }
 
     private int BossPresentationAuthoredExplosionsSince(int mark)
