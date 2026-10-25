@@ -48,9 +48,10 @@ $presentationText = Get-Content -LiteralPath $presentation -Raw
 $emptyCatches = ([regex]::Matches($presentationText, 'catch \(Exception\) \{ \}')).Count
 Check 'G5: only the two documented non-probe empties remain' ($emptyCatches -eq 2) ("emptyCatches=$emptyCatches")
 Check 'G5: probe failures are counted and carry a reason' (($presentationText -match 'bossPresentationCaptureProbeErrors\+\+') -and ($presentationText -match 'bossPresentationCaptureProbeReason = "probe-')) ''
-$mutantG5 = $presentationText -replace 'catch \(Exception error\)', 'catch (Exception) { } catch (Exception unused)'
+# 记录项 2（minos）：精确计数而不是 -gt —— 只替换**一处**，断言恰为 $emptyCatches + 1。
+$mutantG5 = ([regex]::new('catch \(Exception error\)')).Replace($presentationText, 'catch (Exception) { }', 1)
 $mutantG5Empty = ([regex]::Matches($mutantG5, 'catch \(Exception\) \{ \}')).Count
-Check 'mutant: adding back an empty catch is detected' ($mutantG5Empty -gt $emptyCatches) ("emptyCatches=$mutantG5Empty")
+Check 'mutant: adding back exactly one empty catch is detected' ($mutantG5Empty -eq ($emptyCatches + 1)) ("emptyCatches=$mutantG5Empty expected=$($emptyCatches + 1)")
 Check 'G6: bossId helper exists and never fakes id 0' (($presentationText -match 'int BossPresentationBossId\(out string reason\)') -and ($presentationText -match 'reason = "unresolved"')) ''
 $bossIdRows = ([regex]::Matches($presentationText, '"bossId", BossPresentationBossId\(out')).Count
 Check 'G6: bossId is carried by capture, lights and death rows' ($bossIdRows -ge 3) ("rows=$bossIdRows")
