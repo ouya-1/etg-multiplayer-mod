@@ -25,9 +25,11 @@ filled-by=<name> at=<YYYY-MM-DDTHH:MM:SS+08:00> log-sha256=<原始收据日志 s
 
 **两个 sha 语义不同，必须同时出现**：`plan=` = **PREREG** 的 sha256 前 8 位（要求什么）；`TEMPLATE-SHA=` = **本模板**的 sha256 前 8 位（按哪版模板填的）。**不要把模板 sha 填进 `plan=`。**
 
-**日志会随清理消失**（我们的纪律是每轮清 `build/`）⇒ 收据必须自带 **`log-sha256`** 以及**关键行原文摘录**（至少：`WINDOW-START` 行、`COMPILE_ONLY_SOURCES/DENOMINATORS` 行、`accessor …` 三行、`by=product-gate` 行）。这样即使日志被清，收据仍可核：谁填、何时、基于哪份文件。
+**日志会随清理消失**（我们的纪律是每轮清 `build/`）⇒ 收据必须自带 **`log-sha256`** 以及**关键行原文摘录**（至少：`WINDOW-START` 行、`COMPILE_ONLY_SOURCES/DENOMINATORS` 行、`accessor …` 三行、`by=product-gate` 行，**以及 notRun 的两行**：`PASS client observation checks=<n> passed=<n> notRun=<n>` 与（有则逐条）`NOTRUN <name> reason=<...>`）。这样即使日志被清，收据仍可核：谁填、何时、基于哪份文件。
 
 **自检**：`src` 必须等于戳记中的 `src`；不等 ⇒ 本 run 作废（产品树变了，读数不可归因）。
+
+**为什么摘录清单里必须有 @@notRun@@ 两行**：⑮ 立了「@@notRun>0@@ ⇒ 判据记为未取得」，但若收据**没有** @@notRun=@@ 与 @@NOTRUN … reason=@@ 的原文，这个「未取得」在收据上就**没有出处** —— 追责时会变成「你说未取得，凭什么？」。这是同一问题**第四次**换层：状态层 → 日志层 → 收据层 → **摘录层**。
 
 **`notRun>0` ⇒ 对应判据记为「未取得」**（否则「跳过」在收据层又隐身一次 —— 这是同一问题第三次换位置：状态层 → 日志层 → 收据层）。
 

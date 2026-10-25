@@ -1302,7 +1302,7 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
 **⑱ 收据的两套 sha 口径（模板 vs PREREG）+ 填表溯源**：
 - 收据头必须同时出现两个 sha，且**语义不同不得混填**：`plan=` = **本 PREREG** 文件 sha256 前 8 位（**要求什么**，现 `57004fb1`）；`TEMPLATE-SHA=` = **收据模板** `docs/current/issue77-window-receipt-template.md` 的 sha256 前 8 位（**按哪版模板填**）。
-- 收据头还必须带填表溯源：`filled-by=<name> at=<ISO8601> log-sha256=<原始收据日志 sha256>` —— 因为**清理纪律每轮清 build/，日志路径会失效**；收据须自带**关键行原文摘录**（`WINDOW-START`、`COMPILE_ONLY_SOURCES/DENOMINATORS`、`accessor …` 三行、`by=product-gate`），使收据在日志被清后仍可核。
+- 收据头还必须带填表溯源：`filled-by=<name> at=<ISO8601> log-sha256=<原始收据日志 sha256>` —— 因为**清理纪律每轮清 build/，日志路径会失效**；收据须自带**关键行原文摘录**（`WINDOW-START`、`COMPILE_ONLY_SOURCES/DENOMINATORS`、`accessor …` 三行、`by=product-gate`），使收据在日志被清后仍可核。摘录清单还**必须**含 @@PASS client observation checks=… passed=… notRun=…@@ 与（有则逐条）@@NOTRUN <name> reason=<...>@@ —— 否则「未取得」在收据上没有出处（同一问题**第四次**换层：状态层 → 日志层 → 收据层 → **摘录层**）。
 - `notRun>0` ⇒ 对应判据记为「未取得」（跳过在收据层不得隐身；这是 fix displacement 的第三次换层：状态层 → 日志层 → 收据层）。
 
 **⑥ 访问器到达计数（#317 产品半的覆盖责任落在本 lane 的 #77-B）**
