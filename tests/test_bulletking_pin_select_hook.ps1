@@ -180,6 +180,9 @@ Check 'GROUPS sum equals pre-GROUPS checks' ($groupTotal -eq $preGroupCount) ('s
 # 求值顺序：本条条件在「本条自己入列之前」求值 ⇒ 此刻只多了 mapped + sum 两条。
 Check 'GROUPS self-checks add exactly two' ($checks.Count -eq ($preGroupCount + 2)) ('count=' + $checks.Count + ' pre=' + $preGroupCount)
 
+# 让三个口径同屏可见：groups=六组之和（=加入自检前的快照 preSnapshot）、selfChecks=GROUPS 自检条数、checks=总数。
+Write-Output ('TOTALS checks=' + $checks.Count + ' groups=' + $groupTotal + ' preSnapshot=' + $preGroupCount + ' selfChecks=' + ($checks.Count - $preGroupCount))
+
 $checks | Format-Table -AutoSize | Out-String -Width 200 | Write-Output
 $fail = @($checks | Where-Object { -not $_.ok })
 if ($fail.Count) { throw ('pin select hook checks failed: ' + (($fail | ForEach-Object name) -join ',')) }
