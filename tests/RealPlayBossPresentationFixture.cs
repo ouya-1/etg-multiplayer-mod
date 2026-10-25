@@ -187,6 +187,20 @@ public sealed partial class RealPlayProbe
     }
     private string BossFixtureStage = "start";
     private string BossFixtureProblem;
+    // Group-3: the shared supervisor owns the single snapshot publication point so every fixture
+    // gets phase snapshots without touching its own driver.  Counters are per role.
+    private int BossFixtureSnapshots;
+    private int BossFixtureFinalSnapshots;
+    private int BossFixtureObserverFinalized;
+    private int BossFixtureFinalPublished;
+    private int BossFixturePhaseSeq;
+    private int BossFixturePhaseSamples;
+    private string BossFixtureLastSnapshotPhase = "";
+    private string BossFixtureTeardown = "skipped:not-registered";
+    private string BossFixtureTeardownException = "-";
+
+    internal int BossFixtureSnapshotsPublished { get { return BossFixtureSnapshots; } }
+    internal int BossFixtureFinalSnapshotsPublished { get { return BossFixtureFinalSnapshots; } }
     private bool BossFixtureEvidenceWritten;
     private float BossFixtureStarted;
     private string BossFixtureTransport = "none";
@@ -1720,6 +1734,45 @@ public sealed partial class RealPlayProbe
             + " seconds=" + BossFixtureFightSeconds.ToString("0.0", CultureInfo.InvariantCulture));
     }
 
+    // Single snapshot publisher.  `BK-SNAPSHOT` is not a second implementation: it is this same line
+    // with the BulletKing prefix, so the two prefixes can never disagree.
+    private void BossFixturePublishSnapshot(string reason, bool final)
+    {
+        if (final)
+        {
+            if (!BossFixtureSnapshotGate.AcceptFinal(BossFixtureFinalPublished))
+            {
+                BossFixtureLogBoth("SNAPSHOT-REFUSED role=" + role + " reason=" + reason
+                    + " final=true snapshots=" + BossFixtureSnapshots.ToString(CultureInfo.InvariantCulture)
+                    + " finalSnapshots=" + BossFixtureFinalSnapshots.ToString(CultureInfo.InvariantCulture));
+                return;
+            }
+            BossFixtureFinalPublished = 1;
+            BossFixtureFinalSnapshots = BossFixtureFinalSnapshots + 1;
+            BossFixtureObserverFinalized = 1;
+            if (string.Equals(BossFixtureTeardown, "skipped:not-registered", StringComparison.Ordinal))
+                BossFixtureTeardown = "ran";
+        }
+        BossFixtureSnapshots = BossFixtureSnapshots + 1;
+        string line = "SNAPSHOT role=" + role
+            + " reason=" + reason
+            + " final=" + (final ? "true" : "false")
+            + " snapshots=" + BossFixtureSnapshots.ToString(CultureInfo.InvariantCulture)
+            + " finalSnapshots=" + BossFixtureFinalSnapshots.ToString(CultureInfo.InvariantCulture)
+            + " samples=" + BossFixturePhaseSamples.ToString(CultureInfo.InvariantCulture)
+            + " phaseSeq=" + BossFixturePhaseSeq.ToString(CultureInfo.InvariantCulture)
+            + " stage=" + BossFixtureStage;
+        BossFixtureLogBoth(line);
+        // Same string, different prefix: BK is an alias, never a second publisher.
+        if (BossFixtureIssue == 77) BossFixtureLogBoth("BK-" + line);
+        if (final)
+            BossFixtureLogBoth("OBSERVER-FINAL role=" + role
+                + " finalized=" + BossFixtureObserverFinalized.ToString(CultureInfo.InvariantCulture)
+                + " snapshots=" + BossFixtureSnapshots.ToString(CultureInfo.InvariantCulture)
+                + " finalSnapshots=" + BossFixtureFinalSnapshots.ToString(CultureInfo.InvariantCulture)
+                + " teardown=" + BossFixtureTeardown);
+    }
+
     private void BossFixtureSamplePhase(string phase)
     {
         try
@@ -1774,6 +1827,13 @@ public sealed partial class RealPlayProbe
             "cameraDeniedReason", denied,
             "bossInViewport", bossIn, "playersInViewport", playersIn,
             "projectilesInViewport", projectilesIn, "offscreenCount", offscreen));
+        BossFixturePhaseSamples = BossFixturePhaseSamples + 1;
+        if (BossFixtureSnapshotGate.ShouldPublish(phase, BossFixtureLastSnapshotPhase))
+        {
+            BossFixtureLastSnapshotPhase = phase;
+            BossFixturePhaseSeq = BossFixturePhaseSeq + 1;
+            BossFixturePublishSnapshot("sample-phase:" + phase, false);
+        }
     }
 
     private static bool BossFixtureInViewport(Camera camera, Vector3 world)
@@ -2030,6 +2090,10 @@ public sealed partial class RealPlayProbe
                 + " line3IntroCardBar=" + (introLine ? 1 : 0)
                 + " line4Kill=" + (killLine ? 1 : 0)
                 + " all=" + (all ? 1 : 0)
+                + " observerFinalized=" + BossFixtureObserverFinalized.ToString(CultureInfo.InvariantCulture)
+                + " teardown=" + BossFixtureTeardown
+                + " snapshots=" + BossFixtureSnapshots.ToString(CultureInfo.InvariantCulture)
+                + " finalSnapshots=" + BossFixtureFinalSnapshots.ToString(CultureInfo.InvariantCulture)
                 + " status=" + statusText);
         }
         catch (Exception error)
@@ -2040,6 +2104,15 @@ public sealed partial class RealPlayProbe
 
     private IEnumerator BossFixtureChecks()
     {
+        BossFixtureSnapshots = 0;
+        BossFixtureFinalSnapshots = 0;
+        BossFixtureObserverFinalized = 0;
+        BossFixtureFinalPublished = 0;
+        BossFixturePhaseSeq = 0;
+        BossFixturePhaseSamples = 0;
+        BossFixtureLastSnapshotPhase = "";
+        BossFixtureTeardown = "skipped:not-registered";
+        BossFixtureTeardownException = "-";
         BossFixtureRequireRegistration();
         BossFixtureStarted = Time.realtimeSinceStartup;
         RequestFixtureHealth();
@@ -2058,10 +2131,27 @@ public sealed partial class RealPlayProbe
                 "-etgm-boss-post-kill-hold-seconds must be 1..120; got " + (Arg("-etgm-boss-post-kill-hold-seconds") ?? "<missing>"));
             yield break;
         }
-        yield return BossFixtureFlow();
+        try
+        {
+            yield return BossFixtureFlow();
+        }
+        finally
+        {
+            // Iterator finally: runs on normal completion, on yield break, and on StopCoroutine/Dispose.
+            try { BossFixturePublishSnapshot("teardown", true); }
+            catch (Exception teardownError)
+            {
+                BossFixtureTeardown = "skipped:exception:" + teardownError.GetType().Name;
+                BossFixtureTeardownException = teardownError.GetType().Name;
+            }
+        }
         BossFixtureEvidence();
         BossFixtureLogBoth("done role=" + role
             + " stage=" + BossFixtureStage
+            + " observerFinalized=" + BossFixtureObserverFinalized.ToString(CultureInfo.InvariantCulture)
+            + " teardown=" + BossFixtureTeardown
+            + " snapshots=" + BossFixtureSnapshots.ToString(CultureInfo.InvariantCulture)
+            + " finalSnapshots=" + BossFixtureFinalSnapshots.ToString(CultureInfo.InvariantCulture)
             + " problem=" + (BossFixtureProblem ?? "-")
             + " elapsed=" + (Time.realtimeSinceStartup - BossFixtureStarted).ToString("0.0", CultureInfo.InvariantCulture));
     }
@@ -2426,4 +2516,18 @@ public static class BossFixtureElevatorDiagnostics
         return sample == null || line.IndexOf("input-missing", System.StringComparison.Ordinal) >= 0;
     }
 }
+// Group-3 offline slice: the two "exactly once" rules are pure so a gate can drive them with csc.
+public static class BossFixtureSnapshotGate
+{
+    public static bool ShouldPublish(string phase, string lastPhase)
+    {
+        return !string.Equals(phase, lastPhase, StringComparison.Ordinal);
+    }
+
+    public static bool AcceptFinal(int alreadyPublished)
+    {
+        return alreadyPublished == 0;
+    }
+}
+
 // <ELEVATOR-DIAG-END>
