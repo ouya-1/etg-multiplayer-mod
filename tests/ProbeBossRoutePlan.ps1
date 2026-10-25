@@ -164,6 +164,7 @@ function Test-BossRoutePlanShape {
 # seed 必须按 boss 唯一，禁止复制；BK 两候选本轮均 missed，不写入本表。
 $script:BossSeedRoomBaselines = @{
     '1:892756900:fresh' = [pscustomobject]@{ room='GatlingGullRoom02'; dungeonSha='14EE4E60'; saveMode='fresh'; source='build/generation-probe-20261025-090606-810-3a02ed/seed-room.tsv' }
+    '2:3:fresh' = [pscustomobject]@{ room='BeholsterRoom_AG&D_04'; dungeonSha='52C6F13C'; saveMode='fresh'; source='build/generation-probe-20261025-101217-389-f9ca07/seed-room.tsv' }
     '1:892756900:unlocked' = [pscustomobject]@{ room='GatlingGullRoom05'; dungeonSha='F0596608'; saveMode='unlocked'; source='build/generation-probe-20261025-090711-467-2ae506/seed-room.tsv' }
     '2:892748981:unlocked' = [pscustomobject]@{ room='MeduziRoom01'; dungeonSha='27659FC7'; saveMode='unlocked'; source='build/generation-probe-20261025-090711-467-2ae506/seed-room.tsv' }
     '4:10:fresh' = [pscustomobject]@{ room='HighPriestRoom01'; dungeonSha='6BFBF703'; saveMode='fresh'; source='build/generation-probe-20261025-090606-810-3a02ed/seed-room.tsv' }
@@ -206,6 +207,10 @@ function Get-BossRoutePlan {
         if ($null -ne $fixture.expectedRoom.PSObject.Properties['namePattern']) { $expectedRoomPattern = [string]$fixture.expectedRoom.namePattern }
     }
     $expectedLabel = if ($expectedRoom) { $expectedRoom } else { $expectedRoomPattern + '*' }
+    $expectedDungeonSha = ''
+    if ($null -ne $fixture.PSObject.Properties['seedBaseline'] -and $null -ne $fixture.seedBaseline.PSObject.Properties['dungeonSha']) {
+        $expectedDungeonSha = [string]$fixture.seedBaseline.dungeonSha
+    }
     $roomNameAccepted = {
         param([string]$Room)
         if ([string]::IsNullOrWhiteSpace($Room)) { return $false }
@@ -231,6 +236,10 @@ function Get-BossRoutePlan {
             if (-not $matches) {
                 throw ('INVALID(fixture:seed-baseline-diverged) seed=' + $seed + ' floor=' + $fixture.targetFloor +
                     ' expected=' + $expectedLabel + ' baseline=' + $baselineRoom)
+            }
+            if ($expectedDungeonSha -and [string]$seedRoom.dungeonSha -ne $expectedDungeonSha) {
+                throw ('INVALID(fixture:seed-baseline-diverged) seed=' + $seed + ' floor=' + $fixture.targetFloor +
+                    ' expectedSha=' + $expectedDungeonSha + ' baselineSha=' + [string]$seedRoom.dungeonSha)
             }
             $seedBaseline = 'matches'
         }

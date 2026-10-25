@@ -155,6 +155,40 @@ Invoke-Case 'positive-pin-overrides-seed-baseline' {
     $plan = Get-BossRoutePlan -FixturePath $f -RepoRoot $temp
     if (-not $plan.PinBossRoom -or $plan.SeedBaseline -ne 'diverged') { throw ('pin=' + $plan.PinBossRoom + ' baseline=' + $plan.SeedBaseline) }
 } ''
+Invoke-Case 'positive-beholster-seed-baseline-match' {
+    $f = Write-Fixture -Name 'boss-presentation-beholster-seed-match-room' -Floor 2 -Drivers @('tests/driver-clean.cs') -Seed 3 -SaveMode 'fresh' -ExpectedRoom 'BeholsterRoom_AG&D_04'
+    $j = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json
+    $j | Add-Member -NotePropertyName seedBaseline -NotePropertyValue @{ room = 'BeholsterRoom_AG&D_04'; dungeonSha = '52C6F13C' } -Force
+    $j | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $f -Encoding UTF8
+    $plan = Get-BossRoutePlan -FixturePath $f -RepoRoot $temp
+    if ($plan.SeedBaseline -ne 'matches' -or $plan.Seed -ne 3 -or $plan.SeedRoom.room -ne 'BeholsterRoom_AG&D_04') { throw ('seed=' + $plan.Seed + ' baseline=' + $plan.SeedBaseline) }
+} ''
+Invoke-Case 'negative-beholster-fixture-namepattern-diverged' {
+    $f = Write-Fixture -Name 'boss-presentation-beholster-namepattern-room' -Floor 2 -Drivers @('tests/driver-clean.cs') -Seed 3 -SaveMode 'fresh' -ExpectedRoom 'BeholsterRoom_AG&D_04'
+    $j = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json
+    $j.expectedRoom = [pscustomobject]@{ namePattern = 'WrongPrefix'; guid = $null }
+    $j | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $f -Encoding UTF8
+    Get-BossRoutePlan -FixturePath $f -RepoRoot $temp
+} 'INVALID(fixture:seed-baseline-diverged)'
+Invoke-Case 'negative-beholster-baseline-room-mutated' {
+    $oldRoom = $script:BossSeedRoomBaselines['2:3:fresh'].room
+    try {
+        $script:BossSeedRoomBaselines['2:3:fresh'].room = 'WrongRoom'
+        $f = Write-Fixture -Name 'boss-presentation-beholster-baseline-room-room' -Floor 2 -Drivers @('tests/driver-clean.cs') -Seed 3 -SaveMode 'fresh' -ExpectedRoom 'BeholsterRoom_AG&D_04'
+        Get-BossRoutePlan -FixturePath $f -RepoRoot $temp
+    } finally { $script:BossSeedRoomBaselines['2:3:fresh'].room = $oldRoom }
+} 'INVALID(fixture:seed-baseline-diverged)'
+Invoke-Case 'negative-beholster-baseline-sha-mutated' {
+    $oldSha = $script:BossSeedRoomBaselines['2:3:fresh'].dungeonSha
+    try {
+        $script:BossSeedRoomBaselines['2:3:fresh'].dungeonSha = '00000000'
+        $f = Write-Fixture -Name 'boss-presentation-beholster-baseline-sha-room' -Floor 2 -Drivers @('tests/driver-clean.cs') -Seed 3 -SaveMode 'fresh' -ExpectedRoom 'BeholsterRoom_AG&D_04'
+        $j = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json
+        $j | Add-Member -NotePropertyName seedBaseline -NotePropertyValue @{ room = 'BeholsterRoom_AG&D_04'; dungeonSha = '52C6F13C' } -Force
+        $j | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $f -Encoding UTF8
+        Get-BossRoutePlan -FixturePath $f -RepoRoot $temp
+    } finally { $script:BossSeedRoomBaselines['2:3:fresh'].dungeonSha = $oldSha }
+} 'INVALID(fixture:seed-baseline-diverged)'
 Invoke-Case 'negative-highpriest-wrong-seed' {
     $f = Write-Fixture -Name 'boss-presentation-highpriest-wrong-seed-room' -Floor 4 -Drivers @('tests/driver-clean.cs') -Seed 11 -ExpectedRoom 'HighPriestRoom01'
     Get-BossRoutePlan -FixturePath $f -RepoRoot $temp

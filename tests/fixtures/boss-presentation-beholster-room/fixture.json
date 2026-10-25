@@ -7,7 +7,7 @@
   "targetFloor": 2,
   "seed": 3,
   "saveMode": "fresh",
-  "pinBossRoom": true,
+  "pinBossRoom": false,
   "seedBaseline": {
     "seed": 3,
     "room": "BeholsterRoom_AG&D_04",
@@ -16,11 +16,12 @@
   "expectedRoom": {
     "namePattern": "BeholsterRoom",
     "allowed": [
-      "BeholsterRoom_AG&D_02",
       "BeholsterRoom_AG&D_04"
     ],
     "guid": null
   },
+  "expectedBossGuidSeen": "4b992de5b4274168a8878ef9bf7ea36b",
+  "expectedBossPlacedCount": 1,
   "observationSeconds": 120,
   "mode": "native-elevator-direct-boss-room",
   "fixtureHealthMaximum": 100,
