@@ -116,6 +116,8 @@ if ($gateStart -ge 0) {
     }
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }
+# Snapshot the positive-check count before the mutation loop so the reported total is decomposable.
+$positiveChecks = $script:checks
 $mutations = [ordered]@{}
 $mutations['phase-publish-removed'] = $text.Replace('            BossFixturePublishSnapshot("sample-phase:" + phase, false);', '')
 $mutations['final-publish-removed'] = $text.Replace('BossFixturePublishSnapshot("teardown", true);', '')
@@ -135,7 +137,7 @@ Write-Output 'native-criteria(R32): (1) a final=true SNAPSHOT precedes the done 
 Write-Output 'bounded-teardown: PublishSnapshot currently performs field writes and logging only (no blocking call), and runs inside a synchronous iterator finally, so the <=15s grace cannot be exceeded today; this guarantee lapses the moment any I/O or wait is added inside it, and teardown=timeout must then be introduced'
 Write-Output 'UNCOVERED(window-lifetime-below-budget) a short window still makes observedSeconds < budget and windowFull-style gauges MISSING; this batch fixes finalisation emission, not observation length'
 if ($script:failures.Count -eq 0) {
-    Write-Output ('SNAPSHOT-GATE-PASS checks=' + $script:checks + ' failed=[] neg=' + $mutations.Count)
+    Write-Output ('SNAPSHOT-GATE-PASS checks=' + $script:checks + ' failed=[] neg=' + $mutations.Count + ' (positive=' + $positiveChecks + ' + mutation-driven=' + $mutations.Count + ')')
     exit 0
 }
 Write-Output ('SNAPSHOT-GATE-FAIL checks=' + $script:checks + ' failed=[' + ($script:failures -join ',') + ']')
