@@ -229,13 +229,29 @@ if ($StartupOnly) { $argsList += '-etgm-startup-only' }
         $prefix = "$testSeed/$testFloor/"
         $resultLine = ($lines | Where-Object { $_.StartsWith($prefix) -and $_ -match '\tRESULT\t' } | Select-Object -First 1)
         $bossLine = ($lines | Where-Object { $_.StartsWith($prefix) -and $_ -match '\tBOSSROOM\t' } | Select-Object -First 1)
+        # 三列判据输入（#77/Lead 2026-10-25）：pin 状态 + 关键 prereq 计数，避免把 prereq/残留读成 seed 效应。
+        $preState = ($lines | Where-Object { $_.StartsWith($prefix) -and $_ -match '\tPROBESTATE\t' } | Select-Object -First 1)
+        $postState = ($lines | Where-Object { $_.StartsWith($prefix) -and $_ -match '\tPOSTSTATE\t' } | Select-Object -First 1)
+        # R2: 字段缺失时原样透传 unobserved(input-missing:<字段>)，绝不把缺失写成 0/空。
+        function Read-StateField([string]$line, [string]$name) {
+            if (-not $line) { return 'unobserved(input-missing:' + $name + ')' }
+            if ($line -match ([regex]::Escape($name) + '=([^\t]+)')) { return $Matches[1] }
+            return 'unobserved(input-missing:' + $name + ')'
+        }
         $sha = if ($resultLine -and $resultLine -match '\tRESULT\t([0-9A-Fa-f]+)') { $Matches[1] } else { '' }
         $room = if ($bossLine) { ($bossLine -split '\t')[2] } else { '' }
-        $seedRoomRows.Add([pscustomobject]@{ seed=$testSeed; floor=$testFloor; room=$room; dungeonSha=$sha; saveMode=$SaveMode })
+        $pinBeforeClear = Read-StateField $preState 'pinBeforeClear'
+        $timesReachedGungeon = Read-StateField $preState 'timesReachedGungeon'
+        $gull02Encountered = Read-StateField $preState 'gull02Encountered'
+        $gull02EncounteredAfter = Read-StateField $postState 'gull02Encountered'
+        $pinAfterGen = Read-StateField $postState 'pinAfterGen'
+        $seedRoomRows.Add([pscustomobject]@{ seed=$testSeed; floor=$testFloor; room=$room; dungeonSha=$sha; saveMode=$SaveMode;
+            pinBeforeClear=$pinBeforeClear; timesReachedGungeon=$timesReachedGungeon; gull02Encountered=$gull02Encountered;
+            gull02EncounteredAfter=$gull02EncounteredAfter; pinAfterGen=$pinAfterGen })
     }
     $seedRoomPath = Join-Path $run 'seed-room.tsv'
-    $header = @('seed','floor','room','dungeonSha','saveMode') -join [char]9
-    $body = @($seedRoomRows | ForEach-Object { @($_.seed,$_.floor,$_.room,$_.dungeonSha,$_.saveMode) -join [char]9 })
+    $header = @('seed','floor','room','dungeonSha','saveMode','pinBeforeClear','timesReachedGungeon','gull02Encountered','gull02EncounteredAfter','pinAfterGen') -join [char]9
+    $body = @($seedRoomRows | ForEach-Object { @($_.seed,$_.floor,$_.room,$_.dungeonSha,$_.saveMode,$_.pinBeforeClear,$_.timesReachedGungeon,$_.gull02Encountered,$_.gull02EncounteredAfter,$_.pinAfterGen) -join [char]9 })
     @($header) + $body | Set-Content -LiteralPath $seedRoomPath -Encoding UTF8
     $modes = if ($Mode -eq 'all') { @('native','repeat','empty-flags','yield-noise','isolated-noise','uniform-inputs') } else { @($Mode) }
     $labels = @(foreach ($pair in $workPairs) { foreach ($testMode in $modes) { "$($pair.seed)/$($pair.floor)/$testMode" } })

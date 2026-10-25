@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Text;
@@ -168,8 +169,17 @@ public sealed class GenerationProbe : BaseUnityPlugin
                 GameManager gm = GameManager.Instance;
                 GameLevelDefinition definition = gm.GetLevelDefinitionFromName(FloorScene(floor));
                 AccessTools.Field(typeof(GameManager), "m_loadingLevel").SetValue(gm, true);
+                // #77/Lead 2026-10-25 R2 修正：pin 必须在**本探针清空之前**读，否则恒为 1、无信息量。
+                // pinBeforeClear=1 表示上一 run（或别的 harness）留下的钉房残留；生成后再看 pinAfterGen。
+                int pinBeforeClear = BossManager.PriorFloorSelectedBossRoom == null ? 0 : 1;
                 BossManager.PriorFloorSelectedBossRoom = null;
                 BossManager.HasOverriddenCoreBoss = false;
+                // timesReachedGungeon / gull02Encountered>0 会让 BossTable_01_BulletKing 通过
+                // GlobalPrereqsValid（decompiled/BossManager.cs:44-56）。读不到时**必须**写 unobserved 标记，
+                // 不许把「读不到」写成 -1/0（R2 反例：replicaTable=-1 被读成 0）。
+                trace.WriteLine(label + "\tPROBESTATE\tpinBeforeClear=" + pinBeforeClear
+                    + "\ttimesReachedGungeon=" + TimesReachedGungeonText()
+                    + "\tgull02Encountered=" + Gull02EncounteredText());
                 gm.CurrentlyGeneratingDungeonPrefab = DungeonDatabase.GetOrLoadByName(definition.dungeonPrefabPath);
                 trace.WriteLine(label + "\tlevel\t" + definition.dungeonSceneName + "|" + definition.dungeonPrefabPath + "|" + gm.CurrentlyGeneratingDungeonPrefab.name + "|" + gm.CurrentlyGeneratingDungeonPrefab.tileIndices.tilesetId);
                 gm.InitializeForRunWithSeed(seed + 1);
@@ -251,6 +261,11 @@ public sealed class GenerationProbe : BaseUnityPlugin
             foreach (byte b in Encoding.UTF8.GetBytes(string.Join("|", rooms.ToArray()))) hash = unchecked((hash ^ b) * 16777619);
             trace.WriteLine(label + "\tRESULT\t" + hash.ToString("X8") + "\trooms=" + rooms.Count
                 + "\treads=" + reads + "\tyields=" + yields);
+            // POSTSTATE 与 PROBESTATE 的差就是「本 run 有没有改到判据输入」（遭遇历史/计数残留）。
+            // pinAfterGen=1 说明生成期间 SelectBossRoom 真的写过 pin（可与 pinBeforeClear 区分「残留 vs 自然」）。
+            trace.WriteLine(label + "\tPOSTSTATE\tpinAfterGen=" + (BossManager.PriorFloorSelectedBossRoom == null ? 0 : 1)
+                + "\ttimesReachedGungeon=" + TimesReachedGungeonText()
+                + "\tgull02Encountered=" + Gull02EncounteredText());
             File.WriteAllLines(Path.Combine(output, label.Replace("/", "-") + "-rooms.txt"), rooms.ToArray());
             GameManager.Instance.CurrentlyGeneratingDungeonPrefab = null;
             AccessTools.Field(typeof(GameManager), "m_loadingLevel").SetValue(GameManager.Instance, false);
@@ -258,6 +273,52 @@ public sealed class GenerationProbe : BaseUnityPlugin
         }
         Finish("PASS generation probe completed");
     }
+    // R2 纪律：读不到就写 `unobserved(input-missing:<字段>)`，绝不写 -1/0 冒充数值。
+    private const string Unobserved = "unobserved(input-missing:";
+
+    private static string TimesReachedGungeonText()
+    {
+        try
+        {
+            GameStatsManager stats = GameStatsManager.Instance;
+            if (stats == null) return Unobserved + "timesReachedGungeon)";
+            int value = Mathf.RoundToInt(stats.GetPlayerStatValue(TrackedStats.TIMES_REACHED_GUNGEON));
+            return value.ToString(CultureInfo.InvariantCulture);
+        }
+        catch (Exception) { return Unobserved + "timesReachedGungeon)"; }
+    }
+
+    // floor-1 `BossTable_01_BulletKing` 的门槛就是「已遭遇 GatlingGullRoom02」；把该计数打出来，
+    // 才能判断某次 run 的 boss 房是 seed 抽签结果还是 prereq 决定的（或进程内历史残留）。
+    private static string Gull02EncounteredText()
+    {
+        try
+        {
+            BossManager manager = GameManager.Instance == null ? null : GameManager.Instance.BossManager;
+            if (manager == null || manager.BossFloorData == null || manager.BossFloorData.Count == 0)
+                return Unobserved + "gull02Encountered)";
+            BossFloorEntry castle = manager.BossFloorData[0];
+            if (castle == null || castle.Bosses == null) return Unobserved + "gull02Encountered)";
+            for (int i = 0; i < castle.Bosses.Count; i++)
+            {
+                GenericRoomTable table = castle.Bosses[i].TargetRoomTable;
+                if (table == null || table.includedRooms == null || table.includedRooms.elements == null) continue;
+                for (int j = 0; j < table.includedRooms.elements.Count; j++)
+                {
+                    PrototypeDungeonRoom room = table.includedRooms.elements[j].room;
+                    if (room != null && room.name == "GatlingGullRoom02")
+                    {
+                        GameStatsManager stats = GameStatsManager.Instance;
+                        if (stats == null) return Unobserved + "gull02Encountered)";
+                        return stats.QueryRoomEncountered(room.GUID).ToString(CultureInfo.InvariantCulture);
+                    }
+                }
+            }
+        }
+        catch (Exception) { return Unobserved + "gull02Encountered)"; }
+        return Unobserved + "gull02Encountered)";
+    }
+
     private static string BossGuidFromPrototype(PrototypeDungeonRoom room, out int placed)
     {
         placed = 0;
