@@ -39,3 +39,16 @@
 ## R8 首行身份四值 + 派生公式
 GO 首行必须回显：DLL sha256（lower+UPPER）/ bytes / mtime / rsp sha256，并带 `baseMainTree` 与 `product.srcTree`。
 **`floor N seed = base + 7919·N`**（`src/EtgMultiplayerMod.cs:161`、`:2956-2958`）—— 收据必须**分开**写「请求 seed」与「实际 floor seed」。
+
+## R9 口径尺子必须标注
+任何 patch / 增量 / 字节数 / sha256 必须同时标注**路径过滤口径**之一，并给出一条**可复算命令**：
+
+- `canonical` = `git diff --binary <base>..<rev> -- src tests | wc -c`（**签章、合入校验、漂移复核一律用这一口径**）
+- `with-docs` = 含 `docs/` 的全量
+- `subset` = 明确列出的子集（须写出路径列表）
+
+反例（历史）：#86 报了 12,023 B（含 docs）与 8,547 B（`-- src tests`）两个数，读者无法判断哪个是身份；
+#82 报了 31,174 / 6,525 / 24,649 三个子集，而 canonical 是 **15,531 B / 6 文件**。
+
+**规则**：没有口径标注的数字**不得进入台账、签章说明或回执**。
+
