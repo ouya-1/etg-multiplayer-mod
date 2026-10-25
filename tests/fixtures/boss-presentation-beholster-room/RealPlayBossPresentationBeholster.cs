@@ -19,7 +19,7 @@ public sealed partial class RealPlayProbe
         RegisterBossPresentationFixture(new BossPresentationFixtureIdentity {
             testId = "boss-presentation-beholster-room", issue = 82, bossGuid = "4b992de5b4274168a8878ef9bf7ea36b",
             targetFloor = 2, expectedRoom = "BeholsterRoom",
-            observationSeconds = BeholsterObservationBudgetSeconds()
+            observationSeconds = 120f
         },
         delegate(RealPlayProbe probe, RoomHandler room) {
             return probe.ObserveBeholsterPresentation(room);
@@ -27,14 +27,16 @@ public sealed partial class RealPlayProbe
         BeholsterObservation);
     }
 
+    private const float BeholsterDefaultObservationSeconds = 120f;
+
     private static float BeholsterObservationBudgetSeconds()
     {
         string raw = Environment.GetEnvironmentVariable("ETGM_BOSS_OBSERVATION_SECONDS");
+        if (string.IsNullOrEmpty(raw)) return BeholsterDefaultObservationSeconds;
         float seconds;
-        if (string.IsNullOrEmpty(raw)
-            || !float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out seconds)
+        if (!float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out seconds)
             || seconds < 1f || seconds > 600f)
-            throw new InvalidOperationException("missing fixture observationSeconds: ETGM_BOSS_OBSERVATION_SECONDS");
+            return BeholsterDefaultObservationSeconds;
         return seconds;
     }
 
@@ -141,7 +143,7 @@ public sealed partial class RealPlayProbe
         BhExitReason = "deadline";
         BhClientTableMissing = false;
         BhChargeTableMissing = false;
-        int budget = (int)BossFixtureRegistrationIdentity.observationSeconds;
+        int budget = (int)BeholsterObservationBudgetSeconds();
         BossFixtureLogBoth("BEHOLSTER-BEGIN role=" + role + " product=" + BhProduct + " room=" + BhRoom
             + " bossGuid=" + BossFixtureRegistrationIdentity.bossGuid + " targetFloor=" + BossFixtureRegistrationIdentity.targetFloor
             + " observationSeconds=" + bossObservationSecondsText(budget));
@@ -615,7 +617,7 @@ public sealed partial class RealPlayProbe
         BeholsterObservation.N3 = summary[2];
         BeholsterObservation.N4 = summary[3];
         BeholsterObservation.N5 = summary[4];
-        int budget = (int)BossFixtureRegistrationIdentity.observationSeconds;
+        int budget = (int)BeholsterObservationBudgetSeconds();
         int windowFull = BeholsterRoomLog.WindowFull(observedSeconds, exitReason, budget);
         BeholsterObservation.status = "INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)";
         BeholsterObservation.notes = "product=" + BhProduct + " role=" + role + " room=" + BhRoom

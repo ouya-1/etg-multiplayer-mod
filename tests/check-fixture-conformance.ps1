@@ -163,6 +163,50 @@ $seedValues = @($seedEntries | ForEach-Object { $_.seed })
 Add-A 'BOSS_FIXTURE_SEED_UNIQUE' 'boss-presentation-*/fixture.json' (($seedValues | Select-Object -Unique).Count -eq $seedValues.Count)
 $negativeSeeds = if ($seedValues.Count -gt 0) { @($seedValues[0], $seedValues[0]) } else { @(892748981,892748981) }
 Add-A 'BOSS_FIXTURE_SEED_UNIQUE_NEGATIVE_CONTROL' 'synthetic-duplicate-seed' (((@($negativeSeeds | Select-Object -Unique)).Count) -ne $negativeSeeds.Count)
+$baselineDeclared = $true
+$baselineCount = 0
+foreach ($target in $targets) {
+    if ($target.template) { continue }
+    $fixtureJson = Join-Path $Root ($target.path -replace 'run\.ps1$','fixture.json')
+    if (-not (Test-Path -LiteralPath $fixtureJson -PathType Leaf)) { continue }
+    $fixtureData = Get-Content -LiteralPath $fixtureJson -Raw | ConvertFrom-Json
+    if ($null -eq $fixtureData.PSObject.Properties['seedBaseline']) { continue }
+    $baselineCount++
+    $wrapperText = Get-Content -LiteralPath (Join-Path $Root $target.path) -Raw
+    $launchScoped = $wrapperText -match '(?s)if\s*\(\s*\$LaunchGame\s+-and[^\r\n]*seedBaseline'
+    $hasThrow = $wrapperText -match 'INVALID\(fixture:seed-baseline-diverged\)'
+    if (-not ($launchScoped -and $hasThrow)) { $baselineDeclared = $false }
+}
+Add-A 'FIXTURE_SEED_BASELINE_DECLARED' 'boss-presentation-*/run.ps1' ($baselineCount -gt 0 -and $baselineDeclared)
+$negativeWrapper = 'if ($null -ne $config.PSObject.Properties[''seedBaseline'']) { throw ''INVALID(fixture:seed-baseline-diverged)'' }'
+$negativeLaunchScoped = $negativeWrapper -match '(?s)if\s*\(\s*\$LaunchGame\s+-and[^\r\n]*seedBaseline'
+Add-A 'FIXTURE_SEED_BASELINE_DECLARED_NEGATIVE_CONTROL' 'synthetic-no-launch-scope' (-not $negativeLaunchScoped)
+$driverOk = $true
+$driverCount = 0
+foreach ($target in $targets) {
+    if ($target.template) { continue }
+    $fixtureJson = Join-Path $Root ($target.path -replace 'run\.ps1$','fixture.json')
+    if (-not (Test-Path -LiteralPath $fixtureJson -PathType Leaf)) { continue }
+    $fixtureData = Get-Content -LiteralPath $fixtureJson -Raw | ConvertFrom-Json
+    if ($null -eq $fixtureData.PSObject.Properties['observationSeconds']) { continue }
+    $expectedSeconds = [double]$fixtureData.observationSeconds
+    $driverFiles = @($fixtureData.driverFiles | Where-Object { $_ -match '\.cs$' })
+    if ($driverFiles.Count -eq 0) { $driverOk = $false; continue }
+    foreach ($rel in $driverFiles) {
+        $driverPath = Join-Path $project $rel
+        if (-not (Test-Path -LiteralPath $driverPath -PathType Leaf)) { $driverOk = $false; continue }
+        $driverText = Get-Content -LiteralPath $driverPath -Raw
+        $seconds = [regex]::Matches($driverText, 'observationSeconds\s*=\s*(?<n>\d+(?:\.\d+)?)f')
+        if ($seconds.Count -eq 0) { $driverOk = $false; continue }
+        foreach ($m in $seconds) {
+            $driverCount++
+            if ([double]$m.Groups['n'].Value -ne $expectedSeconds) { $driverOk = $false }
+        }
+    }
+}
+Add-A 'DRIVER_IDENTITY_SECONDS_MATCH_FIXTURE' 'boss-presentation-*/fixture.json + driverFiles' ($driverOk -and $driverCount -gt 0)
+$negativeSeconds = [regex]::Match('observationSeconds = 121f', 'observationSeconds\s*=\s*(?<n>\d+)f')
+Add-A 'DRIVER_IDENTITY_SECONDS_MATCH_FIXTURE_NEGATIVE_CONTROL' 'synthetic-mismatch-121-vs-120' ($negativeSeconds.Success -and ([double]$negativeSeconds.Groups['n'].Value -ne 120))
 if ($templateGenerated -and (Test-Path -LiteralPath $templateGenerated)) { Remove-Item -LiteralPath $templateGenerated -Recurse -Force }
 $rows | Format-Table -AutoSize | Out-String -Width 220 | Write-Output
 $json = [ordered]@{gate='check-fixture-conformance'; rows=$rows; assertions=$assertions; gateRoot=$gateRoot}
