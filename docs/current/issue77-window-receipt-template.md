@@ -29,7 +29,7 @@ filled-by=<name> at=<YYYY-MM-DDTHH:MM:SS+08:00> log-sha256=<原始收据日志 s
 
 **自检**：`src` 必须等于戳记中的 `src`；不等 ⇒ 本 run 作废（产品树变了，读数不可归因）。
 
-**为什么摘录清单里必须有 @@notRun@@ 两行**：⑮ 立了「@@notRun>0@@ ⇒ 判据记为未取得」，但若收据**没有** @@notRun=@@ 与 @@NOTRUN … reason=@@ 的原文，这个「未取得」在收据上就**没有出处** —— 追责时会变成「你说未取得，凭什么？」。这是同一问题**第四次**换层：状态层 → 日志层 → 收据层 → **摘录层**。
+**为什么摘录清单里必须有 `notRun` 两行**：⑮ 立了「`notRun>0` ⇒ 判据记为未取得」，但若收据**没有** `notRun=` 与 `NOTRUN … reason=` 的原文，这个「未取得」在收据上就**没有出处** —— 追责时会变成「你说未取得，凭什么？」。这是同一问题**第四次**换层：状态层 → 日志层 → 收据层 → **摘录层**。
 
 **`notRun>0` ⇒ 对应判据记为「未取得」**（否则「跳过」在收据层又隐身一次 —— 这是同一问题第三次换位置：状态层 → 日志层 → 收据层）。
 
@@ -98,6 +98,8 @@ accessor role=<host|client> Capabilities    capabilityReads=<n>
 | N3 | `observed(hatEvents=1 scepterDrops=1 crazedSamples=3 crazedClip=toadie_crazed#48)` | `<unfilled>` | `<yes|no>` | |
 | N4 | `unobserved(phase-absent:no-death)` | `<unfilled>` | `<yes|no>` | |
 | N5 | `observed(wall=collider4=0 collider5=0 walls=1 wallSamples=470)` | `<unfilled>` | `<yes|no>` | |
+
+**只接受 `final=true`**：收据里的读数只接受 `final=true` 的快照；若窗口被强制终止，收据必须显式写「本次无 final 快照，仅有中途快照 N 条」，**并禁止把 `final=false` 的中途快照当判据**（可作旁证，不得作结论）。
 
 **脚注**：表里出现的第三类「阶段未到」**仅适用于 `no` 格**（`yes` 格的原因只允许「观察器接入」或「产品行为变化」两类）。
 
