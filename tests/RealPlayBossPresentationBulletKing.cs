@@ -475,6 +475,7 @@ public sealed partial class RealPlayProbe
         string lightBossIdReason;
         bossPresentationLights.Add(ChancebulonObject("role", role, "clock", probeClockText, "frame", Time.frameCount,
             "bossId", BossPresentationBossId(out lightBossIdReason), "bossIdReason", lightBossIdReason,
+            "hostEnemyGuid", BossPresentationHostBossGuid(),
             "seconds", Time.realtimeSinceStartup, "object", name, "copied", copied,
             "colorR", light.LightColor.r, "colorG", light.LightColor.g,
             "colorB", light.LightColor.b, "colorA", light.LightColor.a,
@@ -503,6 +504,7 @@ public sealed partial class RealPlayProbe
         string deathBossIdReason;
         bossPresentationDeathSpawns.Add(ChancebulonObject("role", role, "clock", probeClockText, "frame", Time.frameCount,
             "bossId", BossPresentationBossId(out deathBossIdReason), "bossIdReason", deathBossIdReason,
+            "hostEnemyGuid", BossPresentationHostBossGuid(),
             "seconds", Time.realtimeSinceStartup, "prefab", prefabName, "result", resultName,
             "authoredExplosion", authoredExplosion, "authoredBigExplosion", authoredBig,
             "x", position.x, "y", position.y,
@@ -937,6 +939,7 @@ public sealed partial class RealPlayProbe
         string captureBossIdReason;
         Dictionary<string, object> row = ChancebulonObject("file", name, "role", role, "tag", tag,
             "bossId", BossPresentationBossId(out captureBossIdReason), "bossIdReason", captureBossIdReason,
+            "hostEnemyGuid", BossPresentationHostBossGuid(),
             "requestFrame", Time.frameCount, "requestUnscaledTime", Time.unscaledTime,
             "livePresentation", live, "phase", bossPresentationPhaseMax, "lights", bossPresentationLights.Count,
             "deathSpawns", bossPresentationDeathSpawns.Count, "bytes", -1L, "sha256", null, "landed", false,
@@ -991,22 +994,23 @@ public sealed partial class RealPlayProbe
         Log("BOSSINTRO-CAPTURE landed=" + (landed > 0) + " file=" + name + " bytes=" + landed);
     }
 
-    // G6：bossId = 网络 Boss id（客机取镜像帧 id；主机取本地 boss 的 actorID）；无法确定时返回 -1 并给原因，
-    // 绝不用 0 冒充（0 是合法 id，冒充会与真实 boss 混淆）。
+    // G6：bossId = 网络 Boss id（客机取镜像帧 id）。**主机拿不到网络 id**：AIActor 只有 public string EnemyGuid，
+    // 没有 int actorID（decompiled/AIActor.cs:78）⇒ 按「拿不到就 -1 + 原因」降级，绝不用 0 或 GUID 冒充网络 id。
     private int BossPresentationBossId(out string reason)
     {
         if (bossPresentationClientBossIds.Count > 0) { reason = "client-mirror-id"; return bossPresentationClientBossIds[0]; }
-        if (bossPresentationKing != null)
-        {
-            try { reason = "host-actor-id"; return bossPresentationKing.actorID; }
-            catch (Exception error)
-            {
-                reason = "host-actor-id-unreadable:" + error.GetType().Name;
-                return -1;
-            }
-        }
+        if (bossPresentationKing != null) { reason = "host-actor-id-unavailable"; return -1; }
         reason = "unresolved";
         return -1;
+    }
+
+    // 主机侧另给**真实可读**的 boss 身份：AIActor.EnemyGuid（string，decompiled/AIActor.cs:78），与 bossId 分开记。
+    private string BossPresentationHostBossGuid()
+    {
+        if (bossPresentationClientBossIds.Count > 0) return "-";
+        if (bossPresentationKing == null) return "-";
+        string guid = bossPresentationKing.EnemyGuid;
+        return string.IsNullOrEmpty(guid) ? "-" : guid;
     }
 
     private static string BossIntroFileHash(string path)
