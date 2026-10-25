@@ -37,5 +37,9 @@
 ## 短窗预期（`#80` 重开前写死）
 **`SNAPSHOT` 行在短窗下仍会随 `done` 发出**：`#80` 的 Gull 窗约 101 s < budget 240 s，`final=true` 的 `SNAPSHOT` 与 `OBSERVER-FINAL` 由迭代器 `finally` 在收尾时同步发出，**不依赖窗口跑满**；因此重开 `#80` 时，**验收要看的不是 `windowFull`，而是「`done` 之前有 `final=true` 的 `SNAPSHOT`、`done` 含 `observerFinalized=1`、`teardown=ran`」这三条**（R32 的「存活 > budget」仍只管 `windowFull`，两者分开）。
 
+## 读数口径注记（`TOUCHED_IN_SOURCE_SET` 与两个 budget）
+- **`COMPILE_ONLY_TOUCHED_IN_SOURCE_SET` 三态**（`tests/run_real_play_probe.ps1:573` 赋值、`:122` 可接受集）：`no-touched-cs` = 无未提交改动（**空真，clean 树上应记 `n/a`，不得记 `True`**）；`True` = 有改动且全在源集内（**仅在 `dirty>0` 时构成证据**）；`False` = 有改动但不在源集（**范围证明失败**）。
+- **两个 budget 不同源，禁止互引**：gull = `240 s`（`tests/fixtures/boss-presentation-gull-room/fixture.json:21` 与 `RealPlayBossPresentationGatlingGull.cs:535`）；bulletking = `120 s`（`tests/fixtures/boss-presentation-bulletking-room/fixture.json:15` 与 `RealPlayBossPresentationBulletKing.cs:212`）。**`#80` 的 101 s 窗 < gull 的 240 s**，与 Lead 撤回的「窗存活 ≥ 240 s」是两个不同的 240，不得混引。
+
 ## 边界
 不动 `Apply`/阈值/状态串；`observation.status` 仍 `INCOMPLETE(read-only-sample-only)`；无原生窗；不合入、不重开 `#80`。
