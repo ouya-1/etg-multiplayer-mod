@@ -252,7 +252,7 @@ if (Test-Path -LiteralPath $nativeAnchor) {
 # Instance as a FIELD. Without this, changing the product to a property would silently degrade
 # every counter to unobserved(...) and no window would catch it (those fields are outside the
 # 43-field Dragon verdict set).
-$reflectExpected = 3
+$reflectExpected = 7
 $reflectChecks = @()
 function Test-InstanceMemberKind([string] $snippet, [string] $declaringType) {
     if ($null -eq $snippet) { return $false }
@@ -264,7 +264,9 @@ $modPath = Join-Path $repo "src/EtgMultiplayerMod.cs"
 if (-not (Test-Path -LiteralPath $modPath)) { throw "ELEVATOR-DIAG-REFLECT-NO-MOD" }
 $modText = Get-Content -LiteralPath $modPath -Raw
 if ($modText -notmatch "namespace\s+EtgMultiplayer\b") { throw "ELEVATOR-DIAG-REFLECT-NAMESPACE-DRIFT" }
+$reflectChecks += "namespace"
 if ($modText -notmatch "partial\s+class\s+EtgMultiplayerPlugin\b") { throw "ELEVATOR-DIAG-REFLECT-CLASS-DRIFT" }
+$reflectChecks += "class"
 if (-not (Test-InstanceMemberKind $modText "EtgMultiplayerPlugin")) { throw "ELEVATOR-DIAG-REFLECT-INSTANCE-NOT-FIELD" }
 $reflectChecks += "instance-field"
 if (Test-InstanceMemberKind "public static EtgMultiplayerPlugin Instance { get { return null; } }" "EtgMultiplayerPlugin") { throw "ELEVATOR-DIAG-REFLECT-CONTROL-PROPERTY" }
@@ -273,6 +275,8 @@ if (Test-InstanceMemberKind "public static OtherPlugin Instance;" "EtgMultiplaye
 $reflectChecks += "control-type"
 $probeText = Get-Content -LiteralPath $probe -Raw
 if ($probeText -notmatch "EtgMultiplayer\.EtgMultiplayerPlugin") { throw "ELEVATOR-DIAG-REFLECT-FIXTURE-TYPE" }
+$reflectChecks += "fixture-type"
 if ($probeText -match "GetProperty\(InstanceMemberName") { throw "ELEVATOR-DIAG-REFLECT-FIXTURE-PROPERTY" }
+$reflectChecks += "fixture-property"
 if ($reflectChecks.Count -ne $reflectExpected) { throw ("ELEVATOR-DIAG-REFLECT-COUNT-DRIFT expected=$reflectExpected actual=" + $reflectChecks.Count) }
-"ELEVATOR-DIAG-REFLECT fieldChecks=$($reflectChecks.Count) expected=$reflectExpected names=2 failed=[]"
+"ELEVATOR-DIAG-REFLECT fieldChecks=$($reflectChecks.Count) expected=$reflectExpected names=$($productNames.Count) namesExpected=$productExpected failed=[]"
