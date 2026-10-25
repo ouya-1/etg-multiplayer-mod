@@ -726,6 +726,20 @@ Lead 要求每张 Boss 票在 PREREG 里二选一声明客机入场回放入口�
 
 **另一条已转 #86（共享 conformance）**：驱动 `observationSeconds = 120f` 与 `fixture.json` 的 `120` 是同一个数的两处拷贝；本票门只断言「唯一 `120f` 且必须是 identity 声明行」，**没有**断言它等于 fixture 值。`DRIVER_IDENTITY_SECONDS_MATCH_FIXTURE` 在共享 conformance 门统一做（gull 240 / bulletking 120 / beholster 120 一并受益），本 lane 不单独改。
 **送签口径**：接线完成，等排窗（`#82b → #77b → #89 → #92`）；开窗前必须过 `seedBaseline=matches` 且 `bossGuidSeen != -`（seed 由 #322 修，我不动）。
+### 7.18 最终身份（批2，合入前最后一次）
+
+| 项 | 值 |
+| --- | --- |
+| HEAD | `081d435fcf2d9679418c6780e6e4e5cbc5135a12` |
+| merge-base（= main） | `6affff3e4e94cd3faeaa7427a3d889d88bccc235` |
+| cumulative（MB..HEAD，src+tests） | **1,978 B** / **1 文件**（`tests/test_bulletking_room_native.ps1`）/ sha256 `b70c4939f538f10a21e68756976f1a33a7b4c24555b0eff24d7fdbd6ec244515` |
+| incremental | 同 cumulative（批2 只有门内断言 + 本文档两处改动；文档不在 src+tests 口径内） |
+| `-- src` 增量 | **0 文件** |
+| PREREG | **747 行 / 97,583 B / sha256 `69acf67907fa97ca4d18c634ac610c32375d3cd169d1e4891328ebecdc320093`** |
+| 门读数 | static `35` + compliance `128`；observation `66/66` + analyzer `8/8`；transport 0xCE 三点全绿 |
+
+批2 只做了一件事：把 `finally` 断言从「文件里有一行 finally」收紧为**跨行位置断言**（并配负控 E）。`DRIVER_IDENTITY_SECONDS_MATCH_FIXTURE` 按 minos 指示留在共享 conformance 门（#86），本 lane 不改。
+
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |
