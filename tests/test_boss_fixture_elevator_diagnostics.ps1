@@ -98,8 +98,15 @@ if ($exit -ne 0 -or $failed -ne 0) { throw "ELEVATOR-DIAG-FAILED exit=$exit fail
 # Reflected-name existence: the diagnostics reads these members by string, so a product or
 # native rename must fail here instead of silently degrading every field to unobserved(...).
 # Absence of the decompiled tree is environment-unavailable, not a pass.
+# The arrays are the only name lists; the expected counts are independent constants on purpose:
+# if someone shrinks a list, the drift assertion below fails instead of the denominator shrinking
+# with it (a derived `expected` would make the denominator meaningless).
+$productExpected = 2
+$nativeExpected = 4
 $productNames = @("deferredFloorEnqueued", "deferredFloorConsumed")
 $nativeNames = @("m_isArrived", "elevatorAnimator", "CurrentClip", "AnimationCompleted")
+if ($productNames.Count -ne $productExpected) { throw ("ELEVATOR-DIAG-IDENT-PRODUCT-COUNT-DRIFT expected=$productExpected actual=" + $productNames.Count) }
+if ($nativeNames.Count -ne $nativeExpected) { throw ("ELEVATOR-DIAG-IDENT-NATIVE-COUNT-DRIFT expected=$nativeExpected actual=" + $nativeNames.Count) }
 $srcFiles = @(Get-ChildItem -LiteralPath (Join-Path $repo "src") -Filter *.cs -File -ErrorAction SilentlyContinue)
 if ($srcFiles.Count -eq 0) { throw "ELEVATOR-DIAG-IDENT-NO-SRC" }
 $productMissing = @()
@@ -111,7 +118,8 @@ foreach ($name in $productNames) {
     if (-not $hit) { $productMissing += $name }
 }
 if ($productMissing.Count -gt 0) { throw ("ELEVATOR-DIAG-IDENT-PRODUCT-MISSING " + ($productMissing -join ",")) }
-"ELEVATOR-DIAG-IDENT-PRODUCT checked=$($productNames.Count) failed=[]"
+# NOTE: `names=` counts identifiers, `checked=` counts Check() calls; keep them distinct.
+"ELEVATOR-DIAG-IDENT-PRODUCT names=$($productNames.Count) expected=$productExpected failed=[]"
 $nativeDir = Join-Path $repo "decompiled"
 $nativeAnchor = Join-Path $nativeDir "ElevatorDepartureController.cs"
 if (Test-Path -LiteralPath $nativeAnchor) {
@@ -125,7 +133,7 @@ if (Test-Path -LiteralPath $nativeAnchor) {
         if (-not $hit) { $nativeMissing += $name }
     }
     if ($nativeMissing.Count -gt 0) { throw ("ELEVATOR-DIAG-IDENT-NATIVE-MISSING " + ($nativeMissing -join ",")) }
-    "ELEVATOR-DIAG-IDENT-NATIVE checked=$($nativeNames.Count) failed=[]"
+    "ELEVATOR-DIAG-IDENT-NATIVE names=$($nativeNames.Count) expected=$nativeExpected failed=[]"
 } else {
-    "ELEVATOR-DIAG-IDENT-NATIVE checked=0 failed=[] status=environment-unavailable (decompiled/ not in this tree)"
+    "ELEVATOR-DIAG-IDENT-NATIVE names=0 expected=$nativeExpected failed=[] status=environment-unavailable (decompiled/ not in this tree)"
 }

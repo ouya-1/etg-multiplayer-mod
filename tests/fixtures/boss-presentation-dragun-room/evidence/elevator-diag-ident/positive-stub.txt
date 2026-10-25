@@ -1,0 +1,8 @@
+ELEVATOR-DIAG finished checks=13 failures=0 failed=[]
+ELEVATOR-DIAG-D1 elevator-diag role=A arrived=true rawState=Ready clip=intro completedHooks=1 departPath=platform-trigger floorBefore=2 floorAfter=3 enqueued=1 consumed=1
+ELEVATOR-DIAG-D3 elevator-diag role=A arrived=unobserved(input-missing:m_isArrived) rawState=unobserved(input-missing:m_isArrived) clip=intro completedHooks=1 departPath=platform-trigger floorBefore=2 floorAfter=3 enqueued=1 consumed=1
+ELEVATOR-DIAG-D7 elevator-diag role=A arrived=true rawState=Ready clip=intro completedHooks=1 departPath=platform-trigger floorBefore=2 floorAfter=3 enqueued=unobserved(input-missing:enqueued) consumed=1
+ELEVATOR-DIAG-OUT=G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\.claude\worktrees\92-a2\build\elevator-diag-20261025-102712-580
+ELEVATOR-DIAG-CHECKS checked=13 failed=[] nativeUnityExecution=False
+ELEVATOR-DIAG-IDENT-PRODUCT names=2 expected=2 failed=[]
+ELEVATOR-DIAG-IDENT-NATIVE names=4 expected=4 failed=[]
