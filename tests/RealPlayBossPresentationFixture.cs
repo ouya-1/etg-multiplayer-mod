@@ -648,6 +648,7 @@ public sealed partial class RealPlayProbe
     {
         BossFixtureElevatorDiagnostics.Sample sample = new BossFixtureElevatorDiagnostics.Sample();
         sample.Role = role;
+        sample.Instance = elevator == null ? null : elevator.name + "#" + elevator.GetInstanceID();
         try
         {
             string state = BossFixtureElevatorState(elevator);
@@ -727,6 +728,7 @@ public sealed partial class RealPlayProbe
         player.specRigidbody.Velocity = Vector2.zero;
         BossFixtureLogBoth("elevator found scanned=" + scanned + " platform=" + platform
             + " state=" + BossFixtureElevatorState(elevator)
+            + " instance=" + elevator.name + "#" + elevator.GetInstanceID()
             + " floorBefore=" + BossFixtureFloorBefore);
         BossFixtureLogElevatorDiag(elevator, "found");
         float arrivalUntil = Time.realtimeSinceStartup + 15f;
@@ -764,7 +766,9 @@ public sealed partial class RealPlayProbe
             // The native elevator's own public departure method: still the game elevator and its own
             // DelayedLoadNextLevel, never a tests-only LoadLevel/LoadCustomFlowForDebug call.
             BossFixtureDepartPath = "native-DoDeparture-fallback";
-            BossFixtureLogBoth("platform-trigger did not advance; calling the elevator's own DoDeparture()");
+            BossFixtureLogBoth("platform-trigger did not advance; calling the elevator's own DoDeparture()"
+                + " target=" + elevator.name + "#" + elevator.GetInstanceID()
+                + " state=" + BossFixtureElevatorState(elevator));
             elevator.DoDeparture();
         }
         float counterUntil = Time.realtimeSinceStartup + 60f;
@@ -2197,6 +2201,9 @@ public static class BossFixtureElevatorDiagnostics
     public sealed class Sample
     {
         public string Role = "A";
+        // name#instanceId of the controller this sample was taken from; the fallback below prints
+        // the same pair, so "the fallback hit another instance" is decidable from one window log.
+        public string Instance = null;     // null = unreadable
         public string ArrivedState = "";   // Tribool.ToString(), "" = unreadable
         public string Clip = null;         // null = unreadable, "" = animator has no clip right now, else clip name
         public int CompletedHooks = -1;     // AnimationCompleted subscriber count, -1 = unreadable
@@ -2260,6 +2267,7 @@ public static class BossFixtureElevatorDiagnostics
     {
         if (sample == null) return "elevator-diag " + Missing("sample");
         return "elevator-diag role=" + Text(sample.Role, "role")
+            + " instance=" + Text(sample.Instance, "instance")
             + " arrived=" + Arrived(sample.ArrivedState)
             + " rawState=" + Text(sample.ArrivedState, "m_isArrived")
             + " clip=" + ClipText(sample.Clip)
