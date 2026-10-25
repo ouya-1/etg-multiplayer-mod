@@ -95,7 +95,7 @@ C-14. src/EtgMultiplayerTransportPolicy.cs（**改 +5/−0**）：策略表追�
 | c 路线 | 本票 Boss 在**第 1 层**：原生开局即 1 层（BossFixtureFlow 的 while (BossFixtureFloorCounter() < TargetFloor) 在 target=1 时为空转，不传送、不 pin），随后取该层**真实生成的 FLOOR_BOSS 房**、校验房名 BulletKingRoom01 与「房内已放置配置 Boss prefab」（placedBoss > 0），再在 Boss 门口集合走产品自己的 RealPlayBossRoomEntry.Gather 与真实 Boss 门。**不 Spawn Boss、不清普通房、不打小怪、不跑 RunFloorProgression** |
 | d 共享驱动保留原角色攻击 | 观察器**只加表现证据**，持枪/瞄准/移动/原生扳机/弹道伤害全部沿用共享驱动；不另写攻击 |
 | e 观察器默认 INCOMPLETE | 生成的 BossPresentationFixtureObservation.status 默认 INCOMPLETE(...)；「到达 / 击杀 / exit 0」**都不算通过**；同一时刻只跑本任务一个窗 |
-| f 双端 roomEntry 收据 | 断言 roomEntry.test_id == fixture.json.testId、roomName == BulletKingRoom01、bossGuid 一致、normalRoomsCleared=0、pinUsed=false、forbidden=none |
+| f 双端 roomEntry 收据 | 断言 roomEntry.test_id == fixture.json.testId、roomName == BulletKingRoom01、bossGuid 一致、normalRoomsCleared=0、pinUsed=true（**主机侧**；原文 pinUsed=false 已被 §7.25/§7.27 作废——pin 生效时主机侧 pinUsed 必为 true，判定仍只认 pinned=1 + matched=1）、forbidden=none |
 | g 收据同目录 | 双端 Out 同一个 build/... 目录（run.ps1 已强制 Out 必须是 build/ 子目录且必须新鲜），A/B 两个 role 各自 room-entry/<role>-room-entry.json + screenshots/<phase>.png |
 
 > **R1（已裁定：合规，见 §0.1-1）**：第 1 层没有「电梯下降」这一步（原生开局即在 1 层），仍满足 a–c：原生生成、该层真实 FLOOR_BOSS 房、真实 Boss 门、无 spawn / 无传送 / 无 pin。路线按统一步骤表落地（start-floor floor:1 → boss-door roomName/bossGuid + gather=true），等 #86 的 route 机制合入后写进夹具；**不硬造传送**。
@@ -1115,6 +1115,25 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 - **DLL 字节数不可跨树比较**：`4,491,776 B`（新树 `cb85addb`） vs 旧 `4,489,216 B`（`3312b24a`）——`src` 换了树，字节数当然变；**任何窗口读数必须与 `HEAD_src = cb85addb` 绑定**，不得与旧树读数并列比较。
 - **`src` 树前移的归属（不在本 lane）**：`3312b24a → cb85addb` 由 #325 的两笔带来 —— `2e15fac2`（C1 姿态计数/日志）、`7a52f984`（C2 同源修订包恢复姿态可用性，仅 `Session.cs ` +7/-0）。**本 lane（#77-a2）既未产生也未送签这两笔**；签章台账缺口应由 #325 归属方补送 minos（按增量核）。补送时 minos 会重点看 `revisionHadPos` 守卫真值表：`revisionHadPos=false` 时**不得**置 `hasPos`。
 
+#### 7.29.2 命名裁定（Lead 裁，R18「一个字段只承载一种语义」的应用）
+
+- **`bossId`** = **网络 Boss id**（产品 `BossFrame.id`，与 `bossIntroSprites` 同键）。用于「哪一只 boss 的帧流/子件」。
+- **`playerSlot`** = **玩家槽位**（`0` = host，`1..3` = client）。用于「谁的输入/位置/可见性」。
+- **冻结接口改为两者并列**：`TrySlotFields(int playerSlot, int bossId, out …)`；任何只有一个参数的旧签名作废。
+- **§7.29 与所有参数包里出现裸 `slot` 一律改成二者之一**（本文档 §7.29 已改；参数包 schema 里 `slot` 键 ⇒ 门直接红）。理由：笼统写 `slot`，半年后没人分得清是「第几只 boss」还是「第几个玩家」。
+
+#### 7.29.3 R23（断言活性体检）对本 lane 的实现门要求（epoch 137 = `aac92ad7`）
+
+- **每条门做一次「期望值反向负控」**：把期望值改成不可能出现的值（例：`expected=99999`，或把 `observed` 断言临时改成 `unobserved`），**确认门真的变红**，再改回并记录两次读数。目的：暴露死变异 / 死 wiring / 死分母。
+- **附则三条**：①**删改行必须逐条交代**（哪个断言被谁改、为什么、改回后读数）②**post-hoc 签章必须标 `post-hoc`** ③**两个方向都要变异**：只测「多打」不测「少打」等于只测一半 ⇒ 每条三态判据都要有「本该 observed ⇒ 改成 unobserved 必须红」与「本该 unobserved ⇒ 改成 observed 必须红」两侧。
+- 与 §7.29.1 ② 合并执行：**冻结记号 `gauge-pending:n1-client-fields-retargeted` 的第二份字面量 ⇒ 必红**（R21/R23 同族）。
+
+#### 7.29.4 #317 边界文档里归本 lane 的三条缺口（G5/G6/G7）
+
+- **G6：观察器不是 boss 作用域**（`tests/RealPlayBossPresentationBulletKing.cs:938-949`）。现状：capture 行只带 `file/role/tag/requestFrame/phase/lights/deathSpawns`，**没有 `bossId`** ⇒ 一窗多 boss 时无法分辨行属于哪一只。修法：所有 capture/镜像行加 `bossId`（网络 Boss id，§7.29.2），并按 `bossId` 分组汇总。
+- **G7：三态语义没落到字段**。现状：三态只以字符串出现在日志/备注里，收据结构没有「哪一格是三态中的哪一个」的机器字段。修法：每格产出 `{cell, probe, state: observed|phase-absent|gauge-pending|missing, values, samples, reason}`，字符串只用于人读。
+- **G5：观察器 `catch` 静默吞错**（`tests/RealPlayBossPresentationBulletKing.cs:950/:957/:963` 三处 `catch (Exception) { }`）。现状：文件存在性/长度/hash 三处异常被吞，失败退化成 `bytes=-1` 而**无原因**。修法：每处改成「计数 + 原因串」（如 `captureProbeErrors++` 且 `row["error"]=…`），收据里必须能回答「为什么这一格没采到」；门断言这三处不得再出现空 `catch` 体（正则 + 变异负控：改回 `catch { }` ⇒ 必红）。
+
 #### 7.29 客机侧可复用观察器矩阵（一次实现、全 Boss 复用；本步只交 PREREG）
 
 **0. 为什么必须参数化**：客机没有素材回放入口，只有镜像通道 + 本地场景；而且 23 张未启动票共用同一前置。**按票各写一份 = 23 份必然分叉的判据**，故先定骨架，再让每个 boss 只提供参数包。
@@ -1147,7 +1166,7 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 | **产品半（字段重定向 + 客机侧采集供给）** | **#317** | 产品把「客机侧能读到的 N1 字段 / 镜像行」重定向并稳定暴露（含 cap 声明） | `src/**` |
 | **夹具半（矩阵骨架 + 参数包 + 三态判据 + 离线门）** | **#77-a2 lane（本票）** | 遍历矩阵、按探针采样、产出 N1..N5 三态、离线自证 | `tests/**` |
 
-- **接口（冻结，双方按此对接）**：`ClientGaugeSource` 四个读方法 —— `TrySlotFields(int slot, out …)`（#317 供给）、`TryMirrorRows(out rows)`（现有镜像行）、`TrySceneObjects(out names)`（本地场景，夹具自有）、`Capabilities`（产品声明的能力串）。
+- **接口（冻结，双方按此对接）**：@@ClientGaugeSource@@ 四个读方法 —— @@TrySlotFields(int playerSlot, int bossId, out …)@@（#317 供给；**命名见 §7.29.2**）、`TryMirrorRows(out rows)`（现有镜像行）、`TrySceneObjects(out names)`（本地场景，夹具自有）、`Capabilities`（产品声明的能力串）。
 - **能力缺失时不许静默**：`Capabilities` 里没有对应项 ⇒ `source=mirror` 的格一律记 `unobserved(gauge-pending:n1-client-fields-retargeted)`，**与 #317 的 BLOCKED 记号同一个 token**；`source=scene` 的格照常工作 ⇒ 观察器**不会整体退化成全 unobserved**（这正是「永不 not-implemented」的落地方式）。
 - **能否并成一条 lane**：**不建议并**。本 lane 是 tests-only（签章口径 `-- src` = 0）；#317 要动 `src/**` 且需产品级验收 ⇒ 合并会破坏 tests-only 的签章边界。**但可以并窗**：一窗同时带两份件（收据同时记 `HEAD_src` 与本 lane 的 patch sha8 + #317 的 patch sha8）。
 
