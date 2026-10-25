@@ -24,7 +24,7 @@ public sealed class BulletKingReadings
     public string exitReason = "unknown";  // deadline / death-chain / disposed / retired
     public bool enteredRoom;               // 至少一帧在房内看见过目标 Boss
 
-    // N1 入场（本票 = A 类：客机只有编排层，没有素材回放入口）
+    // N1 入场：按客机实际收到的素材计数；零素材才是未覆盖
     public int introRunning = -1;          // 共享夹具 BossFixtureIntroSeen（1/0）；-1 = 未采到
     public int introStartFrame = -1;
     public int introEndFrame = -1;
@@ -63,7 +63,7 @@ public sealed class BulletKingReadings
 
 public static class BulletKingObservationVerdicts
 {
-    public const string GullOnlyGap = "UNCOVERED(product-gap:client-boss-intro-gull-only)";
+    public const string IntroMaterialGap = "UNCOVERED(product-gap:client-intro-no-material)";
     public const string NotImplemented = "unobserved(not-implemented)";
     public const string NeverEntered = "unobserved(phase-absent:never-entered-boss-room)";
     public const string NoSamples = "unobserved(phase-absent:no-samples)";
@@ -109,8 +109,20 @@ public static class BulletKingObservationVerdicts
             n1 = InputMissing + " n1=introRunning=" + I(r.introRunning);
         else if (r.introRunning == 0)
             n1 = Absent("intro-not-started") + " samples=" + I(r.samples);
+        else if (r.role == "B" && r.clientIntroSprites == 0)
+            // #317 added the generic intro-material replay (EtgmBossIntro_<id>), so the old blanket
+            // "client-boss-intro-gull-only" stamp is no longer a fact about the product: B2 measured
+            // clientSprites=2 / clientPhases=4 on the Bullet King client. Only a client that really
+            // observed ZERO intro sprites is an uncovered intro now, and it is reported as such
+            // instead of being asserted for every run including the host's.
+            n1 = "UNCOVERED(product-gap:client-intro-no-material)"
+                + " hostIntro=1 start=" + I(r.introStartFrame)
+                + " end=" + I(r.introEndFrame)
+                + " clientIntroSprites=" + I(r.clientIntroSprites)
+                + " clientPhases=" + I(r.clientIntroPhases)
+                + " hostIntroClip=" + r.rootSignature;
         else
-            n1 = GullOnlyGap + " hostIntro=1 start=" + I(r.introStartFrame)
+            n1 = "observed(intro) hostIntro=1 start=" + I(r.introStartFrame)
                 + " end=" + I(r.introEndFrame)
                 + " clientIntroSprites=" + I(r.clientIntroSprites)
                 + " clientPhases=" + I(r.clientIntroPhases)
@@ -193,7 +205,7 @@ public static class BulletKingObservationVerdicts
             string field = fields[i];
             if (string.IsNullOrEmpty(field)) continue;
             if (field.StartsWith("observed(", StringComparison.Ordinal)) { count++; continue; }
-            if (field.StartsWith(GullOnlyGap, StringComparison.Ordinal)) count++;
+            if (field.StartsWith(IntroMaterialGap, StringComparison.Ordinal)) count++;
         }
         return count;
     }
@@ -277,12 +289,28 @@ public sealed partial class RealPlayProbe
                     }
                     // 每 2 s 一条心跳，把 observedSeconds / 当前相位发布出去（窗口被切也能看出走到哪）。
                     if (BkReadings.samples % 8 == 0)
+                    {
                         BulletKingLog("BK-ALIVE role=" + role + " observedSeconds=" + BkElapsed(started)
                             + " samples=" + BkReadings.samples.ToString(CultureInfo.InvariantCulture) + " phase=" + phase);
+                        // Unity does NOT run an iterator's finally when the coroutine is stopped by
+                        // teardown/scene disposal, so the receipt kept its default "unobserved" N1..N5
+                        // on the client in B1/B2 even though the observer had been sampling for 80+ s.
+                        // Publish the CURRENT readings periodically: the last published snapshot is
+                        // then real evidence instead of a placeholder. final stays false here, so the
+                        // receipt still says honestly that no final snapshot was taken.
+                        BkReadings.observedSeconds = BkElapsed(started);
+                        BkReadings.exitReason = "sampling";
+                        SummarizeBulletKingObservation("sampling", false);
+                    }
                 }
                 if (BkReadings.deathStarted > 0 && postDeathUntil < 0f) postDeathUntil = Time.realtimeSinceStartup + 25f;
                 if (postDeathUntil > 0f && Time.realtimeSinceStartup > postDeathUntil) { exitReason = "death-chain"; break; }
-                if (BkReadings.retired > 0 && BkReadings.throneCount > 0) { exitReason = "retired"; break; }
+                // Authoritative room clear and the wall's native replay can arrive after the body/throne
+                // chain. Retiring at the throne alone made b8 publish collider4/5=1 and then open the
+                // wall immediately afterwards. Keep a bounded tail until N5 is actually open.
+                if (BkReadings.retired > 0 && BkReadings.throneCount > 0
+                    && BkReadings.wallFlags.IndexOf("collider4=0 collider5=0", StringComparison.Ordinal) >= 0)
+                { exitReason = "retired"; break; }
                 yield return null;
             }
             loopCompleted = true;
@@ -313,24 +341,174 @@ public sealed partial class RealPlayProbe
         return seconds < 0f ? 0 : (int)seconds;
     }
 
+    private AIActor BkTrackedActor;
+    private int BkTrackedToken;
+    private bool BkReplicaSeen;
+    private bool BkReplicaDeadline;
+    private int BkTrackedMissingSamples;
+    private int BkTrackedWireId = -1;
+    internal readonly List<string> BkPostedEvents = new List<string>();
+    internal readonly List<string> BkMusicSwitchNames = new List<string>();
+    internal int BkMusicEnds;
+    private readonly HashSet<uint> BkAudioPlayingIds = new HashSet<uint>();
+    private readonly Dictionary<uint, int> BkAudioVoiceFrames = new Dictionary<uint, int>();
+    private readonly HashSet<uint> BkSustainedVoices = new HashSet<uint>();
+    private int BkAudioPollErrors;
+    private long BkRetiringAtDeath = -1;
+    private long BkRetiringAtRetire = -1;
+
+    private AIActor BulletKingFindRegisteredReplica()
+    {
+        // A client replica may be removed from RoomHandler's live-enemy list while its native death
+        // coroutine is still running. enemyStates retains the exact replicated actor; follow that
+        // identity instead of concluding that no death happened when the live lookup returns null.
+        try
+        {
+            System.Collections.IDictionary states = Field<System.Collections.IDictionary>("enemyStates");
+            if (states == null) return null;
+            foreach (System.Collections.DictionaryEntry entry in states)
+            {
+                object state = entry.Value;
+                if (state == null) continue;
+                System.Reflection.FieldInfo field = state.GetType().GetField("actor",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public
+                    | System.Reflection.BindingFlags.NonPublic);
+                AIActor actor = field == null ? null : field.GetValue(state) as AIActor;
+                if (actor != null && actor.EnemyGuid == BossFixtureRegistrationIdentity.bossGuid)
+                {
+                    BkTrackedWireId = Convert.ToInt32(entry.Key, CultureInfo.InvariantCulture);
+                    return actor;
+                }
+            }
+        }
+        catch (Exception error) { BulletKingLog("REPLICA-LOOKUP-FAILED " + error.GetType().Name + ": " + error.Message); }
+        return null;
+    }
+
+    private AIActor BulletKingFindDeadBoss(RoomHandler room)
+    {
+        // The live finder deliberately returns only living enemies. BulletKingDeathController leaves
+        // its dead actor in the room for the whole 10 explosions + throne_fall + light/throne chain,
+        // so skipping dead actors made the observer report no-death and retire at the kill frame.
+        if (room == null) return null;
+        try
+        {
+            System.Collections.Generic.List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+            if (enemies == null) return null;
+            for (int i = 0; i < enemies.Count; i++)
+            {
+                AIActor enemy = enemies[i];
+                if (enemy == null || string.IsNullOrEmpty(enemy.EnemyGuid)) continue;
+                if (enemy.EnemyGuid == BossFixtureRegistrationIdentity.bossGuid
+                    && enemy.healthHaver != null && !enemy.healthHaver.IsAlive) return enemy;
+            }
+        }
+        catch (Exception error) { BulletKingLog("DEAD-BOSS-LOOKUP-FAILED " + error.GetType().Name + ": " + error.Message); }
+        return null;
+    }
+
+    private void SampleBulletKingDeathMarks()
+    {
+        string triple;
+        int lights = BulletKingLightCount(out triple);
+        if (lights > 0)
+        {
+            BkReadings.lights = lights;
+            BkReadings.lightTriple = triple;
+            BkStep("lights");
+        }
+        GameObject throne = GameObject.Find(BulletKingThroneName);
+        if (throne != null) { BkReadings.throneCount = 1; BkStep("throne"); }
+        BkReadings.deathOrder = BkDeathOrder();
+    }
+
     private void SampleBulletKing(RoomHandler room, string phase)
     {
         try
         {
             SampleBulletKingWall();
             SampleBulletKingMarks();
-            AIActor boss = BossFixtureFindBoss(room);
+            AIActor registeredBoss = role == "B" ? BulletKingFindRegisteredReplica() : null;
+            AIActor boss = role == "B" ? registeredBoss : BossFixtureFindBoss(room);
+            if (boss == null && BkTrackedActor != null) boss = BkTrackedActor;
+            if (role == "B" && registeredBoss != null && BkTrackedActor != registeredBoss)
+            {
+                BkTrackedActor = null; // rebind from a room-local candidate to the actual wire replica
+                BkTrackedToken = 0;
+            }
+            if (boss != null && (BkTrackedActor == null || BkTrackedToken == 0))
+            {
+                BkTrackedActor = boss;
+                BkTrackedToken = boss.gameObject.GetInstanceID();
+                BulletKingLog("BK-TRACK bound role=" + role + " token=" + BkTrackedToken
+                    + " name=" + boss.gameObject.name);
+            }
+            // Terminal handling removes enemyStates immediately, while ReplayBossDeathShow keeps the
+            // exact actor alive. Retain that reference across the terminal and observe it independently.
+            if (BkTrackedActor != null && (role != "B" || registeredBoss == null
+                || ReferenceEquals(BkTrackedActor, registeredBoss)))
+                boss = BkTrackedActor;
+            else if (BkTrackedToken != 0)
+            {
+                boss = null;
+                BkTrackedMissingSamples++;
+            }
+            if (role == "B")
+            {
+                AIActor replica = registeredBoss;
+                if (replica != null) BkReplicaSeen = true;
+                try
+                {
+                    System.Collections.IDictionary deadlines = Field<System.Collections.IDictionary>("replicaDiscardDeadlines");
+                    if (deadlines != null && BkTrackedWireId >= 0 && deadlines.Contains(BkTrackedWireId)) BkReplicaDeadline = true;
+                }
+                catch (Exception) { }
+                if (BkReplicaDeadline && BkTrackedActor != null)
+                {
+                    BkReadings.deathStarted = 1;
+                    if (BkRetiringAtDeath < 0) BkRetiringAtDeath = BulletKingLedgerValue("Disposed");
+                }
+                if (BkReadings.samples % 8 == 0)
+                    BulletKingLog("BK-TRACK role=B tracked=" + (BkTrackedActor != null ? 1 : 0)
+                        + " token=" + BkTrackedToken
+                        + " name=" + (BkTrackedActor != null ? BkTrackedActor.gameObject.name : "destroyed")
+                        + " hp=" + (BkTrackedActor != null && BkTrackedActor.healthHaver != null
+                            ? BkTrackedActor.healthHaver.GetCurrentHealth().ToString("0.0", CultureInfo.InvariantCulture) : "-")
+                        + " registered=" + (replica != null ? 1 : 0) + " seen=" + (BkReplicaSeen ? 1 : 0)
+                        + " wireId=" + BkTrackedWireId
+                        + " deadline=" + (BkReplicaDeadline ? 1 : 0) + " missingSamples=" + BkTrackedMissingSamples);
+            }
             if (boss == null)
             {
-                if (BkSeen)
+                if (BkReadings.retired > 0 && BkRetiringAtRetire < 0) BkRetiringAtRetire = BulletKingLedgerValue("Disposed");
+                AIActor dead = BulletKingFindDeadBoss(room);
+                if (dead == null) dead = BulletKingFindRegisteredReplica();
+                if (dead != null)
                 {
-                    BkReadings.retired = 1;
-                    BkStep("retired");
+                    BkSeen = true;
+                    BkReadings.enteredRoom = true;
+                    if (dead.healthHaver != null && !dead.healthHaver.IsAlive) BkReadings.deathStarted = 1;
+                    if (BkReadings.deathStarted > 0) BkStep("death");
+                    SampleBulletKingBody(dead, phase);
+                    SampleBulletKingToadies();
+                    SampleBulletKingDeath(dead, phase);
+                }
+                else
+                {
+                    // Only the marks whose objects survive actor destruction may be read after the
+                    // actor disappears; body/toadie signatures must remain their last real reading.
+                    SampleBulletKingDeathMarks();
+                    if (BkSeen)
+                    {
+                        BkReadings.retired = 1;
+                        BkStep("retired");
+                    }
                 }
                 return;
             }
             BkSeen = true;
             BkReadings.enteredRoom = true;
+            SampleBulletKingAudio(boss);
             SampleBulletKingBody(boss, phase);
             SampleBulletKingToadies();
             SampleBulletKingDeath(boss, phase);
@@ -429,7 +607,11 @@ public sealed partial class RealPlayProbe
         if (boss.healthHaver != null && !boss.healthHaver.IsAlive) BkReadings.deathStarted = 1;
         string root = BulletKingClip(boss.sprite);
         if (BkChildHidden) BkStep("childHidden");
-        if (root.IndexOf("throne_fall", StringComparison.Ordinal) >= 0)
+        // The shipped Bullet King library plays the authored "throne_fall" call as throne_death
+        // (observed on the unmodified host in b4). Accept the actual throne fall/death family rather
+        // than requiring a clip-name literal that the library never displays.
+        if (root.IndexOf("throne_fall", StringComparison.Ordinal) >= 0
+            || root.IndexOf("throne_death", StringComparison.Ordinal) >= 0)
         {
             BkThroneFallSamples++;
             BkReadings.throneFallSamples = BkThroneFallSamples;
@@ -471,6 +653,38 @@ public sealed partial class RealPlayProbe
         return count;
     }
 
+    private void SampleBulletKingAudio(AIActor boss)
+    {
+        // Same limited evidence as #114: actual PostEvent calls are logged separately; a Wwise voice
+        // surviving three samples is live-voice evidence, not a claim about human-audible output.
+        try
+        {
+            if (boss != null) PollBulletKingAudioObject(boss.gameObject);
+            if (GameManager.Instance != null) PollBulletKingAudioObject(GameManager.Instance.gameObject);
+        }
+        catch (Exception) { BkAudioPollErrors++; }
+    }
+
+    private void PollBulletKingAudioObject(GameObject target)
+    {
+        if (target == null) return;
+        uint count = 0;
+        if (AkSoundEngine.GetPlayingIDsFromGameObject(target, ref count, null) != AKRESULT.AK_Success
+            || count == 0 || count > 64) return;
+        uint[] ids = new uint[count];
+        if (AkSoundEngine.GetPlayingIDsFromGameObject(target, ref count, ids) != AKRESULT.AK_Success) return;
+        for (int i = 0; i < count; i++)
+        {
+            uint id = ids[i];
+            if (id == 0) continue;
+            BkAudioPlayingIds.Add(id);
+            int frames;
+            BkAudioVoiceFrames.TryGetValue(id, out frames);
+            BkAudioVoiceFrames[id] = frames + 1;
+            if (frames + 1 >= 3) BkSustainedVoices.Add(id);
+        }
+    }
+
     // ---- N5 开墙：原生 BulletKingWallOpenDoer 的 4/5 号 PixelCollider ----
     private void SampleBulletKingWall()
     {
@@ -484,7 +698,7 @@ public sealed partial class RealPlayProbe
         BkReadings.wallSamples++;
     }
 
-    // ---- N1 入场：用共享夹具已经统计的入场读数（本票 A 类：客机没有素材回放入口） ----
+    // ---- N1 入场：使用共享夹具的实测素材与相位读数，不按 Boss 类型臆测缺口 ----
     private void SampleBulletKingMarks()
     {
         BkReadings.introRunning = BossFixtureIntroSeen ? 1 : 0;
@@ -537,6 +751,39 @@ public sealed partial class RealPlayProbe
         BulletKingLog("N3 " + n3);
         BulletKingLog("N4 " + n4);
         BulletKingLog("N5 " + n5);
+        BulletKingObservation.notes2 = "audio events=[" + string.Join(",", BkPostedEvents.ToArray()) + "]"
+            + " playingIds=" + BkAudioPlayingIds.Count + " sustainedVoices=" + BkSustainedVoices.Count
+            + " pollErrors=" + BkAudioPollErrors + " musicSwitch=[" + string.Join(",", BkMusicSwitchNames.ToArray()) + "]"
+            + " musicEnd=" + BkMusicEnds + " wireId=" + BkTrackedWireId
+            + " retiring=" + BulletKingRetiringFacts()
+            + " kingDisposedAtDeath=" + BkRetiringAtDeath + " kingDisposedAtRetire=" + BkRetiringAtRetire;
+        BulletKingLog("AUDIO " + BulletKingObservation.notes2);
+    }
+
+    private long BulletKingLedgerValue(string name)
+    {
+        try
+        {
+            object ledger = Field<object>("retiringVisuals");
+            return ledger == null ? -1 : Convert.ToInt64(ledger.GetType().GetProperty(name).GetValue(ledger, null), CultureInfo.InvariantCulture);
+        }
+        catch (Exception) { return -1; }
+    }
+
+    private string BulletKingRetiringFacts()
+    {
+        try
+        {
+            object ledger = Field<object>("retiringVisuals");
+            if (ledger == null) return "MISSING(ledger)";
+            Type type = ledger.GetType();
+            return "disposed=" + type.GetProperty("Disposed").GetValue(ledger, null)
+                + " mismatches=" + type.GetProperty("Mismatches").GetValue(ledger, null)
+                + " active=" + type.GetProperty("Active").GetValue(ledger, null)
+                + " begun=" + type.GetProperty("Begun").GetValue(ledger, null)
+                + " reclaimed=" + type.GetProperty("Reclaimed").GetValue(ledger, null);
+        }
+        catch (Exception error) { return "UNOBSERVED(" + error.GetType().Name + ")"; }
     }
 
     private void BkTrackRoot(string clip)

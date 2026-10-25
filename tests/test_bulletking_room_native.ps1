@@ -25,7 +25,7 @@ Assert (Test-Path -LiteralPath $observerPath) 'fixture-local observer exists'
 Assert (Test-Path -LiteralPath $configPath) 'fixture.json exists'
 Assert (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'analyze_bulletking_receipts.py')) 'receipt analyzer exists'
 $analyzerText = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'analyze_bulletking_receipts.py') -Raw
-Assert ($analyzerText.Contains('UNCOVERED(product-gap:client-boss-intro-gull-only)')) 'analyzer stamps the Gull-only intro gap as UNCOVERED (Lead ruling, PREREG 4.0.1)'
+Assert ($analyzerText.Contains('UNCOVERED(product-gap:client-intro-no-material)')) 'analyzer marks only a measured zero-material client intro as UNCOVERED'
 
 $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
 
@@ -90,7 +90,7 @@ Assert ($routeFromFixture -ceq $routeFromFile) 'route.json equals the fixture.js
 
 # --- 规则 d：run.ps1 的收据判据（双端 roomEntry + 禁项 + 四行） ---
 foreach ($needle in @('roomEntry', 'normalRoomsCleared', 'pinUsed', 'forbidden', 'fourLines.room',
-        'fourLines.gather', 'fourLines.introCardBar', 'transportPassed', 'observation.status')) {
+        'fourLines.gather', 'fourLines.introCardBar', 'transportPassed', 'presentationPassed')) {
     Assert ($runText.Contains($needle)) "run.ps1 checks $needle"
 }
 Assert ($runText.Contains('$receipts.Count -eq 2')) 'run.ps1 requires both ends receipts'
@@ -163,7 +163,7 @@ Assert-Eq ($summaryCalls.Count) 1 'exactly one summary call site (no copy outsid
 Assert ($summaryCalls[0].Index -gt $finallyMatch.Index) 'summary call sits after the finally keyword'
 Assert ($observerText -match ('(?s)finally\s*\{[\s\S]{0,600}' + $summaryCallPattern)) 'cross-line: the summary call is inside the finally block (within 600 chars)'
 Assert ($verdictsText.Contains('MISSING(input-dropped)')) 'dropped input is explicitly marked, never silent zero'
-Assert ($verdictsText.Contains('UNCOVERED(product-gap:client-boss-intro-gull-only)')) 'verdict logic carries the A-class intro stamp'
+Assert ($verdictsText.Contains('UNCOVERED(product-gap:client-intro-no-material)')) 'verdict logic carries the A-class intro stamp'
 
 # --- 规则 f：白名单 —— driverFiles 只列夹具自己的 driver；共享 harness 由 run.ps1 的 $files 显式入列 ---
 Assert ($null -ne $config.driverFiles) 'fixture.json driverFiles present'
@@ -189,13 +189,18 @@ Assert (@($arenaMembers).Count -eq 0) ('fixture driver must not reference arena 
 # --- 规则 g：双端收据进同一目录（包装脚本的既有形状） ---
 Assert ($runText.Contains("foreach (`$role in @('A','B'))")) 'run.ps1 collects A and B receipts'
 Assert ($runText.Contains('projectile-instance.json')) 'run.ps1 reads per-role receipts'
+Assert ($runText.Contains('analyze_bulletking_receipts.py')) 'wrapper requires independent cross-check'
+Assert ($runText.Contains('analysis.presentationPassed -eq $true')) 'wrapper accepts only analyzer-granted presentation'
 Assert ($runText.Contains('Join-Path $outFull $role')) 'both receipts live under the same run directory'
 
 # --- 规则 h：收尾/发布时机（相位快照 + final 标记 + finalized 自报） ---
-Assert (@([regex]::Matches($observerText, 'BK-SNAPSHOT role=')).Count -eq 1) 'exactly one snapshot log site'
-Assert ($observerText -match 'final=" \+ \(final \? "true" : "false"\)') 'snapshot line carries final=true|false'
-Assert ($observerText -match 'samples=" \+ BkReadings\.samples') 'snapshot line carries samples'
-Assert ($observerText -match 'reason=" \+ exitReason') 'snapshot line carries reason'
+$sharedHarnessText = Get-Content -LiteralPath (Join-Path $project 'tests/RealPlayBossPresentationFixture.cs') -Raw
+Assert (@([regex]::Matches($sharedHarnessText, 'string line = "SNAPSHOT role=')).Count -eq 1) 'exactly one shared snapshot publisher'
+Assert ($sharedHarnessText.Contains('if (BossFixtureIssue == 77) BossFixtureLogBoth("BK-" + line)')) 'Bullet King snapshot aliases the single shared publisher'
+Assert ($sharedHarnessText -match 'final=" \+ \(final \? "true" : "false"\)') 'snapshot line carries final=true|false'
+Assert ($sharedHarnessText -match 'samples=" \+ BossFixturePhaseSamples') 'snapshot line carries samples'
+Assert ($sharedHarnessText -match 'reason=" \+ reason') 'snapshot line carries reason'
+Assert ($observerText.Contains('BossFixturePublishSnapshot(exitReason, final)')) 'observer delegates final publication to the shared gate'
 Assert (@([regex]::Matches($observerText, 'BK-OBSERVER finalized=' + [char]34 + ' \+ BkFinalized')).Count -eq 1) 'exactly one finalized marker driven by BkFinalized (not a literal)'
 Assert ($observerText -match 'no-final-snapshot-yet') 'notes name the missing final snapshot'
 Assert (@([regex]::Matches($observerText, 'SummarizeBulletKingObservation\(phase, false\)')).Count -eq 1) 'phase-transition snapshot call exists'
@@ -205,8 +210,8 @@ Assert ($observerText -match 'String\.Equals\(phase, "death"') 'snapshot is take
 $mutantFinal = $observerText -replace 'SummarizeBulletKingObservation\(exitReason, true\)', 'SummarizeBulletKingObservation(exitReason, false)'
 Assert ($mutantFinal -ne $observerText) 'mutant: final-flag flip applied'
 Assert (-not ($mutantFinal -match 'SummarizeBulletKingObservation\(exitReason, true\)')) 'mutant: final-flag flip is detected'
-$mutantReason = $observerText -replace 'reason=" \+ exitReason', ''
-Assert ($mutantReason -ne $observerText) 'mutant: reason removal applied'
-Assert (-not ($mutantReason -match 'reason=" \+ exitReason')) 'mutant: reason removal is detected'
+$mutantReason = $sharedHarnessText -replace 'reason=" \+ reason', ''
+Assert ($mutantReason -ne $sharedHarnessText) 'mutant: reason removal applied'
+Assert (-not ($mutantReason -match 'reason=" \+ reason')) 'mutant: reason removal is detected'
 
 Write-Host "PASS bulletking fixture compliance: $checks checks ($id)"

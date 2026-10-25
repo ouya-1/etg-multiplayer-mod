@@ -13,7 +13,7 @@
 
 ## 进度总览
 - closed：**#86 Cannonbalrog、#90 Kill Pillars、#114 Gunon**（3/45）。
-- open 42，其中 `lane-blocked` 11：#81 #85 #87 #88 #89 #91 #93 #95 #101 #116。
+- open 42，其中 `lane-blocked` 10：#81 #85 #87 #88 #89 #91 #93 #95 #101 #116。
 - 当前在做：**#77 Bullet King**（已有专用通道与完整夹具，先跑基线看缺格）。
 
 # Boss 表现同步收口 Goal（#332）
@@ -167,8 +167,30 @@ goop baseline budget/room guard、pickup sweep options、room admission。
 ## 下一张票的建议（#114 收口后）
 按归并总表工作包 A，优先 **#77 Bullet King**：它已有专用通道（0xCE 侍从事件、王座子件、死亡灯光），
 公共生命周期与公共音乐通道现已就位，剩下的是六维观测与判定，不需要新造传输。
-`lane-blocked` 的 11 票（#81 #85 #87 #88 #89 #91 #93 #95 #101 #116）先核实阻塞原因再领。
+`lane-blocked` 的 10 票（#81 #85 #87 #88 #89 #91 #93 #95 #101 #116）先核实阻塞原因再领。
 一次只跑一票原生双端；关闭仍需「当前候选 + 独立双端观察 + 实际负载性能」。
+
+## 阶段 G3：#77 Bullet King（进行中，2026-10-26）
+
+- 基线候选仍为 Gunon 验收的 `DA5ECE609D07D1DCD089F40ED989860A26996BFA558507A648A5CC41E5AFDE08`；
+  本轮 b1–b8 首先修夹具证据链，没有夹带未编译的产品修改。当前源码 HEAD=`a59a2e91`，
+  分支 `feature/boss-gunon-lifecycle-329` / PR #331，origin/main 仍=`01b72f01`，不得宣称已合并。
+- b2/b3 实测客机 `clientIntroSprites=2 clientPhases=4`，推翻旧的「只有 Gull 有入场素材」判据；
+  N1 现在按真实素材计数，分析器自检含零素材负控。
+- b3 修正观察器周期发布；Unity teardown 不保证执行迭代器 finally，不能只等最后一次总结。
+- b4/b5 修正只找存活 Boss 和终态后 `enemyStates` 被移除造成的失明；主机完整死亡链已实测：
+  `death>childHidden>throne_fall>lights>throne>retired`，实际动画库显示 `throne_death`，
+  不能硬等 `throne_fall` 字面 clip。
+- b6/b7 确认客机必须绑定 `enemyStates` 中线上 `EtgmEnemy_<id>`，不能用房间第一个同 GUID 对象。
+  b7 还误把任意 `replicaDiscardDeadlines` 条目当本 Boss 死亡，提前 `death-chain` 结束；
+  b8 改为精确 wire id，并启用 Performance 帧表与 CPU 计数。
+- b8–b12 已逐轮补齐：双端 `childHidden>throne_fall>lights>throne>retired`、开墙、
+  `Play_MUS_Boss_Theme_Beholster` 起停、实际 PostEvent 与跨帧 Wwise voice；b12 为完整五轴 +
+  音频回执。产品 `src/` 本轮无改动。b13 增加 `retiringVisuals` 台账读数，最终回执待读取。
+- 性能必须显式 `-MeasurePerformance`：默认 Full 模式的 frameTiming 是 disabled，不能用于验收。
+  区间按真实 realplay 日志时刻切片，明确不是 runner 的 bracketedCombatNotLoading，也不是 GPU 计时。
+- 包装层最后修正为调用独立 `analyze_bulletking_receipts.py`，不得把观察器按设计保持的
+  INCOMPLETE 直接映射为 presentationPassed。
 
 ## 不要重复的旧误区
 - `postdeath` clip 在 Gunon 动画库中不存在，不是缺陷。

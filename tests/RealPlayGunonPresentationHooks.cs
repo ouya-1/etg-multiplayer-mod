@@ -26,7 +26,8 @@ public sealed partial class RealPlayProbe
         // Awake runs BEFORE RegisterBossPresentationFixture fills BossFixtureRegistrationIdentity, so
         // dereferencing it here killed the whole probe (R33 STARTUP_NO_FRAME_HEARTBEAT). Select by the
         // launch argument, the same way the other fixture diagnostics do.
-        if (BossFixtureInstance != "boss-presentation-gunon-room") return;
+        if (BossFixtureInstance != "boss-presentation-gunon-room"
+            && BossFixtureInstance != "boss-presentation-bulletking-room") return;
         try
         {
             observation.Patch(AccessTools.Method(typeof(AkSoundEngine), "PostEvent",
@@ -49,6 +50,7 @@ public sealed partial class RealPlayProbe
         // RUNTIME_EXCEPTION gate is not relaxed: an unhandled exception still fails the run.
         try
         {
+            if (BossFixtureInstance == "boss-presentation-gunon-room")
             observation.Patch(AccessTools.Method(typeof(AgunimIntroDoer), "ModifyCamera",
                     new Type[] { typeof(bool) }),
                 prefix: new HarmonyMethod(typeof(RealPlayProbe), "GunonAgunimCameraTeardownGuard"));
@@ -59,6 +61,19 @@ public sealed partial class RealPlayProbe
         }
         try
         {
+            observation.Patch(AccessTools.Method(typeof(DungeonFloorMusicController), "SwitchToBossMusic",
+                    new Type[] { typeof(string), typeof(GameObject) }),
+                prefix: new HarmonyMethod(typeof(RealPlayProbe), "GunonBeforeSwitchToBossMusic"));
+            observation.Patch(AccessTools.Method(typeof(DungeonFloorMusicController), "EndBossMusic", new Type[0]),
+                prefix: new HarmonyMethod(typeof(RealPlayProbe), "GunonBeforeEndBossMusic"));
+        }
+        catch (Exception error)
+        {
+            BossFixtureLogBoth("GUNON-HOOK music FAILED " + error.GetType().Name + " " + error.Message);
+        }
+        try
+        {
+            if (BossFixtureInstance != "boss-presentation-gunon-room") return;
             System.Reflection.MethodInfo credits = AccessTools.Method(typeof(TimeTubeCreditsController),
                 "HandleTimeTubeCredits");
             if (credits != null)
@@ -74,34 +89,36 @@ public sealed partial class RealPlayProbe
         {
             BossFixtureLogBoth("GUNON-HOOK credits FAILED " + error.GetType().Name + " " + error.Message);
         }
-        try
-        {
-            observation.Patch(AccessTools.Method(typeof(DungeonFloorMusicController), "SwitchToBossMusic",
-                    new Type[] { typeof(string), typeof(GameObject) }),
-                prefix: new HarmonyMethod(typeof(RealPlayProbe), "GunonBeforeSwitchToBossMusic"));
-            observation.Patch(AccessTools.Method(typeof(DungeonFloorMusicController), "EndBossMusic", new Type[0]),
-                prefix: new HarmonyMethod(typeof(RealPlayProbe), "GunonBeforeEndBossMusic"));
-        }
-        catch (Exception error)
-        {
-            BossFixtureLogBoth("GUNON-HOOK music FAILED " + error.GetType().Name + " " + error.Message);
-        }
     }
 
     public static void GunonBeforePostEvent(string __0, GameObject __1)
     {
+        if (instance != null && instance.BossFixtureInstance == "boss-presentation-bulletking-room")
+        {
+            string eventName = __0 ?? "<null>";
+            if (instance.BkPostedEvents.Count < 256 && !instance.BkPostedEvents.Contains(eventName)) instance.BkPostedEvents.Add(eventName);
+        }
         if (GunonPostedEvents.Count < 256) GunonPostedEvents.Add(__0 ?? "<null>");
         if (string.Equals(__0, "Play_BOSS_lichB_explode_01", StringComparison.Ordinal)) GunonDeathExplosionPosted = true;
     }
 
     public static void GunonBeforeSwitchToBossMusic(string __0, GameObject __1)
     {
+        if (instance != null && instance.BossFixtureInstance == "boss-presentation-bulletking-room")
+        {
+            if (instance.BkMusicSwitchNames.Count < 32 && !instance.BkMusicSwitchNames.Contains(__0))
+                instance.BkMusicSwitchNames.Add(__0);
+        }
         GunonMusicSwitchSeen++;
         GunonMusicLastName = __0 ?? "<null>";
         GunonBeforeGullMusic(__0, __1);
     }
 
-    public static void GunonBeforeEndBossMusic() { GunonMusicEndSeen++; }
+    public static void GunonBeforeEndBossMusic()
+    {
+        if (instance != null && instance.BossFixtureInstance == "boss-presentation-bulletking-room") instance.BkMusicEnds++;
+        GunonMusicEndSeen++;
+    }
 
     // Where does the ending actually stop? The victory Ammonomicon page is deliberately replaced by
     // the product's team settlement (EtgMultiplayerLifecycle.CoopVictoryPagePrefix returns false), so

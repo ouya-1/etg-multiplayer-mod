@@ -87,7 +87,9 @@ internal static class BulletKingObservationVerdictsTests
 
         // ---- 用例 1：host 全相位齐全 → 五个字段全部真实数值，且满窗 -------
         Apply(HostAllPresent(), out n1, out n2, out n3, out n4, out n5, out status, out notes);
-        Check(n1 != null && n1.StartsWith(BulletKingObservationVerdicts.GullOnlyGap, StringComparison.Ordinal), "host N1 carries the Gull-only UNCOVERED stamp (value=" + n1 + ")");
+        // #317 generic intro material replay exists now, so a host with a running intro is OBSERVED,
+        // not unconditionally stamped "gull-only" (that stamp predates the channel).
+        AssertFieldObserved(n1, "host N1");
         AssertFieldObserved(n2, "host N2");
         AssertFieldObserved(n3, "host N3");
         AssertFieldObserved(n4, "host N4");
@@ -107,7 +109,15 @@ internal static class BulletKingObservationVerdictsTests
         BulletKingReadings client = HostAllPresent();
         client.role = "B";
         Apply(client, out n1, out n2, out n3, out n4, out n5, out status, out notes);
-        Check(n1.StartsWith(BulletKingObservationVerdicts.GullOnlyGap, StringComparison.Ordinal) && n1.IndexOf("clientIntroSprites=0", StringComparison.Ordinal) >= 0, "client N1 records zero client intro sprites (value=" + n1 + ")");
+        Check(n1.StartsWith("UNCOVERED(product-gap:client-intro-no-material)", StringComparison.Ordinal)
+            && n1.IndexOf("clientIntroSprites=0", StringComparison.Ordinal) >= 0,
+            "a client that really saw zero intro sprites is the uncovered case (value=" + n1 + ")");
+        BulletKingReadings clientWithMaterial = HostAllPresent();
+        clientWithMaterial.role = "B";
+        clientWithMaterial.clientIntroSprites = 2;
+        clientWithMaterial.clientIntroPhases = 4;
+        Apply(clientWithMaterial, out n1, out n2, out n3, out n4, out n5, out status, out notes);
+        AssertFieldObserved(n1, "client N1 with replayed intro material");
         AssertFieldObserved(n2, "client N2");
         AssertFieldObserved(n4, "client N4");
         Check(notes.IndexOf("role=B", StringComparison.Ordinal) >= 0, "client notes record the role");

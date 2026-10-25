@@ -28,7 +28,7 @@ public sealed class BulletKingReadings
     public string exitReason = "unknown";  // deadline / death-chain / disposed / retired
     public bool enteredRoom;               // 至少一帧在房内看见过目标 Boss
 
-    // N1 入场（本票 = A 类：客机只有编排层，没有素材回放入口）
+    // N1 入场：按客机实际收到的素材计数；零素材才是未覆盖
     public int introRunning = -1;          // 共享夹具 BossFixtureIntroSeen（1/0）；-1 = 未采到
     public int introStartFrame = -1;
     public int introEndFrame = -1;
@@ -67,7 +67,7 @@ public sealed class BulletKingReadings
 
 public static class BulletKingObservationVerdicts
 {
-    public const string GullOnlyGap = "UNCOVERED(product-gap:client-boss-intro-gull-only)";
+    public const string IntroMaterialGap = "UNCOVERED(product-gap:client-intro-no-material)";
     public const string NotImplemented = "unobserved(not-implemented)";
     public const string NeverEntered = "unobserved(phase-absent:never-entered-boss-room)";
     public const string NoSamples = "unobserved(phase-absent:no-samples)";
@@ -113,8 +113,20 @@ public static class BulletKingObservationVerdicts
             n1 = InputMissing + " n1=introRunning=" + I(r.introRunning);
         else if (r.introRunning == 0)
             n1 = Absent("intro-not-started") + " samples=" + I(r.samples);
+        else if (r.role == "B" && r.clientIntroSprites == 0)
+            // #317 added the generic intro-material replay (EtgmBossIntro_<id>), so the old blanket
+            // "client-boss-intro-gull-only" stamp is no longer a fact about the product: B2 measured
+            // clientSprites=2 / clientPhases=4 on the Bullet King client. Only a client that really
+            // observed ZERO intro sprites is an uncovered intro now, and it is reported as such
+            // instead of being asserted for every run including the host's.
+            n1 = "UNCOVERED(product-gap:client-intro-no-material)"
+                + " hostIntro=1 start=" + I(r.introStartFrame)
+                + " end=" + I(r.introEndFrame)
+                + " clientIntroSprites=" + I(r.clientIntroSprites)
+                + " clientPhases=" + I(r.clientIntroPhases)
+                + " hostIntroClip=" + r.rootSignature;
         else
-            n1 = GullOnlyGap + " hostIntro=1 start=" + I(r.introStartFrame)
+            n1 = "observed(intro) hostIntro=1 start=" + I(r.introStartFrame)
                 + " end=" + I(r.introEndFrame)
                 + " clientIntroSprites=" + I(r.clientIntroSprites)
                 + " clientPhases=" + I(r.clientIntroPhases)
@@ -197,7 +209,7 @@ public static class BulletKingObservationVerdicts
             string field = fields[i];
             if (string.IsNullOrEmpty(field)) continue;
             if (field.StartsWith("observed(", StringComparison.Ordinal)) { count++; continue; }
-            if (field.StartsWith(GullOnlyGap, StringComparison.Ordinal)) count++;
+            if (field.StartsWith(IntroMaterialGap, StringComparison.Ordinal)) count++;
         }
         return count;
     }
