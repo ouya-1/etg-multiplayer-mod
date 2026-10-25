@@ -107,9 +107,9 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
 # R25：TOUCHED_IN_SOURCE_SET 的可接受集只在这里定义一次；门会把这段函数原文抽出去 eval，
 # 保证「门用的判据」和「run 用的判据」是同一段代码，不是一个复述。
 # R24：三态判定也是纯函数（门 eval 同一段代码跑真值表），不靠「坏路径会抛」这种易归错因的旁证。
-function Get-CompileOnlyFixtureState([bool]$Requested, [bool]$Copied, [bool]$MarkerOk) {
+function Get-CompileOnlyFixtureState([bool]$Requested, [bool]$Copied, [bool]$Included) {
     if (-not $Requested) { return 'not-requested' }
-    if ($Copied -and $MarkerOk) { return 'requested-and-compiled' }
+    if ($Copied -and $Included) { return 'requested-and-compiled' }
     return 'requested-but-missing'
 }
 
@@ -441,6 +441,7 @@ if ($CompileOnly) {
     $namedSource = ''
     $namedCompileSource = ''
     $fixtureIncluded = $false
+    $fixtureInSetCount = 0
     # R24 附则：三态优先于布尔 —— not-requested / requested-and-compiled / requested-but-missing。
     # 原来的布尔 False 把「没传开关」和「路径不对」混成同一个值，两种都被静默接受。
     $fixtureState = 'not-requested'
@@ -492,13 +493,14 @@ if ($CompileOnly) {
         if ($BossPresentationFixtureSource) {
             # 叶子名不可靠（copy 会把它改名为 RealPlayNamedBossFixture.cs）⇒ 只能靠**内容标记**判断
             # 「请求的是不是真的 named-boss 夹具」。没有标记 ⇒ requested-but-missing（本状态从此可达）。
+            # Lead 裁定：删掉内容标记判据（复制内容就是驱动原文，任何「必须出现的符号」都是在猜）。
+            # 要证明的只有一件事：驱动进了 csc 源清单 —— 用「副本在 $sources 里」直接判，并保留
+            # -RequireCompiledSource / TOUCHED_IN_SOURCE_SET / sources>0 & warnings>0 三项更强的证据。
             $copiedFlag = @($sources | Where-Object { (Split-Path -Leaf $_) -eq 'RealPlayNamedBossFixture.cs' }).Count -gt 0
-            $markerOk = $false
-            if ($copiedFlag -and (Test-Path -LiteralPath $namedCompileSource -PathType Leaf)) {
-                $markerOk = ([IO.File]::ReadAllText($namedCompileSource)) -match 'RealPlayNamedBossFixture'
-            }
-            $fixtureState = Get-CompileOnlyFixtureState -Requested $true -Copied $copiedFlag -MarkerOk $markerOk
+            $inSetFlag = @($sources | Where-Object { (Split-Path -Leaf $_) -eq 'RealPlayNamedBossFixture.cs' -and (Test-Path -LiteralPath $_) }).Count -gt 0
+            $fixtureState = Get-CompileOnlyFixtureState -Requested $true -Copied $copiedFlag -Included $inSetFlag
             $fixtureIncluded = ($fixtureState -eq 'requested-and-compiled')
+            if ($fixtureIncluded) { $fixtureInSetCount = 1 }
             if ($fixtureState -eq 'requested-but-missing') { throw 'COMPILE_ONLY_FIXTURE_NOT_COMPILED' }
         }
         # R25：点名要求的源必须在编译集里，否则红（范围证明）。
@@ -520,6 +522,13 @@ if ($CompileOnly) {
         }
         if ($sources.Count -eq 0) { throw 'COMPILE_ONLY_NO_SOURCES' }
         Write-Output ('COMPILE_ONLY_SOURCES=' + $sources.Count)
+        # R27 候选：任何「匹配 N 个」的读数必须同时给分母；分母为 0 时不得读作通过。
+        $fixtureRequested = if ($BossPresentationFixtureSource) { 1 } else { 0 }
+        $fixtureCountForReport = $fixtureInSetCount
+        $denominators = 'COMPILE_ONLY_DENOMINATORS sources=' + $sources.Count + ' fixturesRequested=' + $fixtureRequested + ' fixturesInSet=' + $fixtureCountForReport + ' checked=' + $sources.Count
+        Write-Output $denominators
+        if ($fixtureRequested -eq 1 -and $fixtureCountForReport -eq 0) { throw 'INVALID(harness:never-ran:fixture=0)' }
+        if ($sources.Count -le 0) { throw 'INVALID(harness:never-ran:sources=0)' }
         Write-Output 'COMPILE_ONLY_SOURCES_BEGIN'
         foreach ($source in $sources) { Write-Output ('  ' + $source) }
         Write-Output 'COMPILE_ONLY_SOURCES_END'
@@ -565,6 +574,7 @@ if ($CompileOnly) {
         if ($namedSource) { Write-Output ('COMPILE_ONLY_FIXTURE_SOURCE=' + $namedSource) }
         $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
         $compileArgs = @('-nologo','-noconfig','-nostdlib+','-codepage:65001','-langversion:5','-target:library',("-out:$compileDll")) + $refs + $sources
+        $compilePhaseStart = [Diagnostics.Stopwatch]::GetTimestamp()
         & $csc @compileArgs *>&1 | Tee-Object -FilePath $compileLog
         $compileExit = $LASTEXITCODE
         # R25 记录项：`errors=0` 从来不能证明「csc 跑过了」；`warnings=0` 才是「没跑」的可靠信号（本仓基线 145）。
@@ -572,6 +582,9 @@ if ($CompileOnly) {
         $warningCount = ([regex]::Matches($diagText, 'warning CS')).Count
         $errorCount = ([regex]::Matches($diagText, 'error CS')).Count
         Write-Output ('COMPILE_ONLY_DIAGNOSTICS=errors=' + $errorCount + ' warnings=' + $warningCount)
+        # R27 附则：记录各 phase 耗时 —— 0.8s 级别的「硬失败」本身就该是可见异常，而不是靠人觉得不对劲。
+        $compileElapsedMs = [int](([Diagnostics.Stopwatch]::GetTimestamp() - $compilePhaseStart) * 1000 / [Diagnostics.Stopwatch]::Frequency)
+        Write-Output ('COMPILE_ONLY_PHASE phase=compile sources=' + $sources.Count + ' ms=' + $compileElapsedMs)
         if (-not (Test-CompileOnlyDiagnosticsOk $compileExit $warningCount)) {
             throw ('COMPILE_ONLY_NO_DIAGNOSTICS:' + $sources.Count + '-sources-produced-0-warnings')
         }

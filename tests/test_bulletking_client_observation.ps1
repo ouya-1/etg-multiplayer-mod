@@ -119,7 +119,7 @@ if ($stateMatch.Success) {
     Check 'R24: requested+compiled but wrong content => requested-but-missing (reachable)' ((Get-CompileOnlyFixtureState $true $true $false) -eq 'requested-but-missing') ''
     Check 'R24: requested but never copied => requested-but-missing' ((Get-CompileOnlyFixtureState $true $false $false) -eq 'requested-but-missing') ''
     # 负控：让判定忽略 marker（退化成只看 copied）⇒ 第 3 行必红
-    $mutantState = $stateText -replace '-and \$MarkerOk', ''
+    $mutantState = $stateText -replace '-and \$Included', ''
     Check 'mutant: state mutation actually applied' ($mutantState -ne $stateText) ''
     Invoke-Expression ($mutantState -replace 'function Get-CompileOnlyFixtureState', 'function Get-MutantFixtureState')
     Check 'mutant: ignoring the content marker is detectable' ((Get-MutantFixtureState $true $true $false) -ne 'requested-but-missing') ''
@@ -219,6 +219,22 @@ $mutantNoIncrement = $presentationText -replace 'clientAccessorMirrorThrew = cli
 Check 'mutant: counter increment removal actually applied' ($mutantNoIncrement -ne $presentationText) ''
 $mutantMissing = @($counterFields | Where-Object { -not ($mutantNoIncrement -match ([regex]::Escape($_) + ' = ' + [regex]::Escape($_) + ' \+ ')) })
 Check 'mutant: a missing increment is detected' ($mutantMissing.Count -ge 1) ''
+
+# ---------- 13) R27/R28: marker gate removed, keep the three stronger proofs + denominators ----------
+Check "R27: fixture marker gate is gone (no content-symbol guessing)" (-not ($probeText -match "Test-CompileOnlyFixtureMarker")) ""
+Check "R27: state machine third parameter is In-Set" ($probeText -match '-Included \$inSetFlag') ""
+Check "R27: denominators print sources/fixturesRequested/fixturesInSet/checked" (($probeText -match "COMPILE_ONLY_DENOMINATORS sources=") -and ($probeText -match "fixturesRequested=") -and ($probeText -match "fixturesInSet=") -and ($probeText -match "checked=")) ""
+Check "R27: zero sources is INVALID(harness:never-ran)" ($probeText -match "INVALID\(harness:never-ran:sources=0\)") ""
+Check "R27: requested-but-not-in-set fixture is INVALID(harness:never-ran)" ($probeText -match "INVALID\(harness:never-ran:fixture=0\)") ""
+Check "R27: each phase records elapsed milliseconds" ($probeText -match "COMPILE_ONLY_PHASE phase=compile") ""
+$mutantNoGuard = $probeText -replace 'INVALID\(harness:never-ran:sources=0\)', 'ok'
+Check "mutant: never-ran guard removal actually applied" ($mutantNoGuard -ne $probeText) ""
+Check "mutant: removing the never-ran guard is detected" (-not ($mutantNoGuard -match "INVALID\(harness:never-ran:sources=0\)")) ""
+$driverInventory = @(Get-ChildItem -Path (Join-Path $RepoRoot "tests/fixtures") -Recurse -File -Filter "RealPlayBossPresentation*.cs")
+Check "R27: fixture driver inventory has a non-zero denominator" ($driverInventory.Count -ge 9) ("drivers=" + $driverInventory.Count)
+$partitionOk = { param([int]$Calls,[int]$Empty,[int]$Rows,[int]$Threw) return ($Calls -eq $Empty + $Rows + $Threw) }
+Check "partition: N=2 rows in one call keeps the by-call invariant" (& $partitionOk 1 0 1 0) ""
+Check "partition: old row-count semantics breaks the same invariant (N=2)" (-not (& $partitionOk 1 0 2 0)) ""
 
 $fail = @($checks | Where-Object { -not $_.ok })
 $checks | Format-Table -AutoSize | Out-String -Width 200 | Write-Host

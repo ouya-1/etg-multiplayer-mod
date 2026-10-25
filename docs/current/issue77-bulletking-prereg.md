@@ -1276,6 +1276,13 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
 **⑫ 分区计数的**单位必须一致**（接线批实测缺陷）**：`calls == empty + rows + threw` 里**四个量都是「次数」**；`rows` = 「有行的调用次数」，**总行数另记 `rowCount`**。反例（已修）：曾把 `rows += rows.Length` 与按次数的等式放在一起 ⇒ 一次返回 2 行就 `calls=1 / rows=2` ⇒ **真窗第一帧就误报 `INVALID(probe:accessor-partition-mismatch)`**，而离线门看不出来（1 行时恰好相等）。**教训**：一个字段只给一种语义（R18），门放宽了「增量形态」时**必须同步放宽不变式**，否则同一字段两种判定会互相矛盾。
 
+**⑬ marker 门已删（Lead 裁定）+ R27 分母纪律 + R28 同参送签（接线批实测事故）**
+- **事故**：`COMPILE_ONLY_FIXTURE_NOT_COMPILED` 让窗口在 **0.8 s** 内硬失败（`sources=0`、csc 从未跑）。根因：`markerOk` 判「复制后的驱动文本含 `RealPlayNamedBossFixture`」，而**复制内容就是驱动原文**，该字面量在任何驱动里都是 0 次 ⇒ 恒 false。
+- **修法（裁定）**：**删掉内容标记判据**（任何「必须出现的符号」都是在猜），只留三项更强证据：`-RequireCompiledSource <驱动>` 的 `COMPILE_ONLY_REQUIRED_OK`、`TOUCHED_IN_SOURCE_SET=True`、`sources>0` 且 `warnings>0`。三态第三参改为 `Included`（副本是否真在编译集里）。
+- **R27（分母纪律）**：`COMPILE_ONLY_DENOMINATORS sources=<n> fixturesRequested=<n> fixturesInSet=<n> checked=<n>`；守卫 `sources<=0 ⇒ INVALID(harness:never-ran:sources=0)`、请求夹具但未进集 ⇒ `INVALID(harness:never-ran:fixture=0)`；`0 failures` 不得单独当通过。**每个 phase 记耗时**（`COMPILE_ONLY_PHASE phase=compile sources=<n> ms=<n>`）。
+- **R28（送签读数走窗口真实入口）**：`-CompileOnly` 送签必须与窗口同参（`-BossPresentationFixtureSource <驱动> -BossPresentationFixtureId <id> -RoutePlan <route.json>`）；只用离线纯函数或不同参数的调用**不算**。
+- **N≥2 合成用例（minos 建议）**：分区等式按次成立（`calls=1 empty=0 rows=1 threw=0`）；旧语义（rows 记行数 ⇒ 2）在同式下不成立 ⇒ 门能抓到「只喂 N=1」。
+
 **⑥ 访问器到达计数（#317 产品半的覆盖责任落在本 lane 的 #77-B）**
 
 minos 对 #317 产品半的台账原话：
