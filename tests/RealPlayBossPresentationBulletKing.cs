@@ -204,6 +204,12 @@ public sealed partial class RealPlayProbe
     private float bossPresentationSourceLightR, bossPresentationSourceLightG, bossPresentationSourceLightB, bossPresentationSourceLightA;
     private bool bossPresentationSourceLightSampled;
     private bool bossPresentationRunning, bossPresentationArmed, bossPresentationDeathArmed, bossPresentationValidated, bossPresentationPassed;
+    // 组2（收尾/发布时机）：client-cell 与 accessor 三行同样「相位切换即发布 + 收尾 final」，
+    // 与夹具半共用同一套 final / reason / samples 语义。
+    private int clientCellSnapshots;
+    // seen → null 的**状态转移**标志：不用「ids 非空」这类侧写量代替转移。
+    private int clientKingSeen;
+    private int clientCellsFinal;
     private bool bossPresentationMotion = true, bossPresentationHarnessFailed, bossPresentationUncovered;
     private bool bossPresentationIntroRunningSeen, bossPresentationIntroFinishedSeen, bossPresentationIsBossIntroSeen;
     private bool bossPresentationInputOverrideSeen, bossPresentationCoreUiSeen, bossPresentationCoreUiHiddenSeen;
@@ -645,6 +651,14 @@ public sealed partial class RealPlayProbe
     private void ObserveBossPresentationBulletKingFrame()
     {
         if (!bossPresentationRunning || !bossPresentationArmed) return;
+        // 相位快照：Boss 已从场景消失且还没发过最终版 ⇒ 先发一次中途快照（final=false, reason=retired），
+        // 窗口若在此后被杀，收据里仍有 client-cell / accessor 的真实读数。
+        if (bossPresentationKing != null) clientKingSeen = 1;
+        if (clientCellsFinal == 0 && clientCellSnapshots == 0 && clientKingSeen == 1
+            && bossPresentationKing == null)
+        {
+            BossIntroPublishBoundedCensus(false, "retired");
+        }
         bossPresentationWindowFrames++;
         bossPresentationCaseFrames++;
         if (roomCameraEnabled)
@@ -1997,7 +2011,7 @@ public sealed partial class RealPlayProbe
             "the measured window contained frames with the boss presentation live: " + bossPresentationWindowBossFrames
             + " of " + bossPresentationWindowFrames + " frames, peak lights " + bossPresentationWindowPeakLights);
         bossPresentationGroup = "objectExists";
-        BossIntroPublishBoundedCensus();
+        BossIntroPublishBoundedCensus(true, "window-end");
     }
 
     private void ValidateBossPresentationBulletKingClient()
@@ -2036,15 +2050,15 @@ public sealed partial class RealPlayProbe
             BossIntroUnobserved("peersSync", "a mirrored sub-sprite part on the client",
                 "the product never admitted a part for this actor during the window, so the "
                 + "toadie/hat/scepter/throne sub-sprite channel produced no observation at all");
-        BossIntroPublishBoundedCensus();
+        BossIntroPublishBoundedCensus(true, "window-end");
     }
 
     // Every bounded census that can drop a row names the drop, so a truncated collection cannot be
     // read as a complete one. This is the mechanism the ticket's honesty rule requires: raising a cap
     // is not a fix, routing the counter into the published machinery is.
-    private void BossIntroPublishBoundedCensus()
+    private void BossIntroPublishBoundedCensus(bool final, string publishReason)
     {
-        BossIntroPublishClientCells();
+        BossIntroPublishClientCells(final, publishReason);
         if (bossPresentationSampleDrops > 0)
             BossIntroUnobserved("performance", "the per-frame presentation series",
                 bossPresentationSampleDrops + " sample(s) were discarded after the series reached its "
@@ -2154,9 +2168,16 @@ public sealed partial class RealPlayProbe
     }
 
     // W6：**唯一出口** —— 全文件只有这一处打 "client-cell " 行（门断言正则计数 == 1）。
-    private void BossIntroPublishClientCells()
+    private void BossIntroPublishClientCells(bool final, string publishReason)
     {
         string roleForCells = role;
+        clientCellSnapshots = clientCellSnapshots + 1;
+        if (final) clientCellsFinal = 1;
+        string snapshotTail = " final=" + (final ? "true" : "false")
+            + " snapshots=" + clientCellSnapshots
+            + " reason=" + publishReason
+            + " samples=" + bossPresentationSamples.Count
+            + (final ? "" : " no-final-snapshot-yet");
         string bossIdReason;
         int bossId = BossPresentationBossId(out bossIdReason);
         ClientAccessorProbeForCells(bossId);
@@ -2173,7 +2194,8 @@ public sealed partial class RealPlayProbe
                 + " cell=" + cell.Cell + " probe=" + cell.Probe + " must=" + (cell.Must ? "must" : "nice")
                 + " phase=" + cell.Phase + " source=" + cell.Source
                 + " state=" + state + " values=" + (sample.Values == null ? "-" : sample.Values)
-                + " samples=" + sample.Samples + " reason=" + (sample.Reason == null ? "-" : sample.Reason);
+                + " samples=" + sample.Samples + " reason=" + (sample.Reason == null ? "-" : sample.Reason)
+                + snapshotTail;
             // gauge-pending 行必须带 tokenSource（单一常量来源），收单一眼看出等哪个能力。
             if (string.Equals(state, ClientGaugeTokens.N1FieldsRetargeted, StringComparison.Ordinal))
                 line = line + " tokenSource=ClientGaugeTokens.N1FieldsRetargeted";
@@ -2183,18 +2205,18 @@ public sealed partial class RealPlayProbe
         {
             string reason;
             string verdict = ClientObservationMatrix.RowVerdict(row, cells, clientCellSamples, out reason);
-            Log("client-cell-row row=" + row + " verdict=" + verdict + " reason=" + reason);
+            Log("client-cell-row row=" + row + " verdict=" + verdict + " reason=" + reason + snapshotTail);
         }
         // 访问器到达计数三行（含 role=）；分区相等不成立 ⇒ INVALID，绝不让它静默。
         Log("accessor TrySlotFields calls=" + clientAccessorSlotCalls + " empty=" + clientAccessorSlotEmpty
             + " rows=" + clientAccessorSlotRows + " threw=" + clientAccessorSlotThrew
-            + " role=" + roleForCells + " lastReason=" + clientAccessorSlotLast);
+            + " role=" + roleForCells + " lastReason=" + clientAccessorSlotLast + snapshotTail);
         Log("accessor TryMirrorRows calls=" + clientAccessorMirrorCalls + " empty=" + clientAccessorMirrorEmpty
             + " rows=" + clientAccessorMirrorRows + " rowCount=" + clientAccessorMirrorRowCount
             + " threw=" + clientAccessorMirrorThrew
-            + " role=" + roleForCells + " lastReason=" + clientAccessorMirrorLast);
+            + " role=" + roleForCells + " lastReason=" + clientAccessorMirrorLast + snapshotTail);
         Log("accessor Capabilities value=" + BossPresentationCapabilitiesText() + " capabilityReads="
-            + clientCapabilityReads + " role=" + roleForCells);
+            + clientCapabilityReads + " role=" + roleForCells + snapshotTail);
         if (clientAccessorSlotCalls != clientAccessorSlotEmpty + clientAccessorSlotRows + clientAccessorSlotThrew
             || clientAccessorMirrorCalls != clientAccessorMirrorEmpty + clientAccessorMirrorRows + clientAccessorMirrorThrew)
             BossIntroHarnessFailure("INVALID(probe:accessor-partition-mismatch)");

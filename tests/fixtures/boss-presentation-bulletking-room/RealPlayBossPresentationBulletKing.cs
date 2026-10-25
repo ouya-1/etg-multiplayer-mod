@@ -520,7 +520,7 @@ public sealed partial class RealPlayProbe
             + " samples=" + BkReadings.samples.ToString(CultureInfo.InvariantCulture)
             + " reason=" + exitReason);
         if (final)
-            BulletKingLog("BK-OBSERVER finalized=1 role=" + role + " snapshots="
+            BulletKingLog("BK-OBSERVER finalized=" + BkFinalized.ToString(CultureInfo.InvariantCulture) + " role=" + role + " snapshots="
                 + BkSnapshots.ToString(CultureInfo.InvariantCulture) + " exitReason=" + exitReason);
         int windowFull = BulletKingObservationVerdicts.WindowFull(BkReadings.observedSeconds, exitReason, BkReadings.budgetSeconds);
         BulletKingLog("BK-SUMMARY role=" + role + " samples=" + BkReadings.samples.ToString(CultureInfo.InvariantCulture)
