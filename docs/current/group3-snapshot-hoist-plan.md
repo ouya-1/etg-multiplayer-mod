@@ -11,7 +11,7 @@
 3. `tests/test_boss_snapshot_publication.ps1` —— 新离线门（正控 + 3 变异体负控）。
 
 ## 验收条件（可判）
-- 新门：**`SNAPSHOT-GATE-PASS checks=21 failed=[] neg=4`**（正控 17 + 负控 4：`phase-publish-removed`/`final-publish-removed`/`third-publish-site`/`order-broken`）。
+- 新门：**`SNAPSHOT-GATE-PASS checks=21 failed=[] neg=4 (positive=17 + mutation-driven=4)`** —— 门输出自带构成：positive 17（顶层 13 个 `Check` 调用点的实际执行次数，含 `Test-SnapshotShape` 的 7 个布尔与 `if ($gateStart -ge 0)` 内 5 条）+ mutation-driven 4（每个变异 1 条）；负控 = `phase-publish-removed`/`final-publish-removed`/`third-publish-site`/`order-broken`。
 - **三条顺序判据**：`done` 前有 `final=true` 的 `SNAPSHOT`；`done` 含 `observerFinalized=1`；`teardown=ran`（`skipped:*` 必带原因）。
 - 缺口汇总：**4×`UNCOVERED` + 1×`UNMEASURED`**。
 - **等式替代检查 ①**：`BK-SNAPSHOT` 与 `SNAPSHOT` 由同一 `line` 变量加前缀生成 ⇒ 逐字段相等是结构性成立。
@@ -33,6 +33,9 @@
 
 ## 台账更正（R32 未被废）
 **被撤回的是「窗存活 ≥ 240 s」这个具体数值**（窗口长短由夹具流程决定）；**R32 的「存活 > 被观测对象的 budget」仍然适用于 `windowFull` 一类判据**。两件事分开记：**「收尾是否跑了」由三条顺序判据承担；「观察够不够长」仍由 R32 判据承担**，不得写成「R32 已撤回」。
+
+## 短窗预期（`#80` 重开前写死）
+**`SNAPSHOT` 行在短窗下仍会随 `done` 发出**：`#80` 的 Gull 窗约 101 s < budget 240 s，`final=true` 的 `SNAPSHOT` 与 `OBSERVER-FINAL` 由迭代器 `finally` 在收尾时同步发出，**不依赖窗口跑满**；因此重开 `#80` 时，**验收要看的不是 `windowFull`，而是「`done` 之前有 `final=true` 的 `SNAPSHOT`、`done` 含 `observerFinalized=1`、`teardown=ran`」这三条**（R32 的「存活 > budget」仍只管 `windowFull`，两者分开）。
 
 ## 边界
 不动 `Apply`/阈值/状态串；`observation.status` 仍 `INCOMPLETE(read-only-sample-only)`；无原生窗；不合入、不重开 `#80`。
