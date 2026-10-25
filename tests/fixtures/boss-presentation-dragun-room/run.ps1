@@ -6,7 +6,9 @@ param(
     [ValidateRange(120,2400)][int]$TimeoutSeconds = 1200,
     [ValidateSet('native','room')][string]$CameraView = 'room',
     [switch]$LaunchGame, [switch]$ObserveOnly,
-    [string]$RoutePlan = ''
+    [string]$RoutePlan = '',
+    [string]$HostSaveDirectory = '',
+    [string]$ClientSaveDirectory = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
@@ -45,6 +47,8 @@ $arguments = [ordered]@{
     TimeoutSeconds = $TimeoutSeconds
 }
 if ($null -ne $config.PSObject.Properties['seed'] -and [int]$config.seed -gt 0) { $arguments.Seed = [int]$config.seed }
+if (-not [string]::IsNullOrWhiteSpace($HostSaveDirectory)) { $arguments.HostSaveDirectory = [IO.Path]::GetFullPath($HostSaveDirectory) }
+if (-not [string]::IsNullOrWhiteSpace($ClientSaveDirectory)) { $arguments.ClientSaveDirectory = [IO.Path]::GetFullPath($ClientSaveDirectory) }
 $env:ETGM_BOSS_PRESENTATION_OBSERVE_ONLY = if ($ObserveOnly) { "1" } else { "0" }
 $files = @(
     "tests/fixtures/$id/fixture.json",
@@ -76,7 +80,7 @@ try {
         $arguments.LaunchGame = $true
         $arguments.UserAuthorizedLive = $true
         $arguments.SaveProtectionWaived = $true
-        $precheckText = (& (Join-Path $root 'tools/go_precheck.ps1') -Out $outFull -Candidate $arguments.ProductPath -Wrapper $PSCommandPath -FileSha $fileSha -Argv @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-LaunchGame','-ObserveOnly','-RoutePlan') -ArgvPreviewFile $previewFile -Json | Out-String)
+        $precheckText = (& (Join-Path $root 'tools/go_precheck.ps1') -Out $outFull -Candidate $arguments.ProductPath -Wrapper $PSCommandPath -FileSha $fileSha -Argv @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-LaunchGame','-ObserveOnly','-RoutePlan','-HostSaveDirectory','-ClientSaveDirectory') -ArgvPreviewFile $previewFile -Json | Out-String)
         if ($LASTEXITCODE -ne 0) { throw 'Precheck refused; no native launch.' }
     }
     try { & (Join-Path $root 'tests/run_real_play_probe.ps1') @arguments *>&1 | Tee-Object -FilePath $traceFile } catch { $runnerError = $_.Exception.Message }
@@ -113,6 +117,8 @@ try {
             characterAttack = 'unchanged #84 native attack'; receipts = $receipts
             runnerError = $runnerError; productAcceptance = $false; issueClosureEligible = $false
             precheckStatus = if ($precheckText) { ($precheckText | ConvertFrom-Json).status } else { $null }
+            saveIsolation = if (-not [string]::IsNullOrWhiteSpace($HostSaveDirectory) -or -not [string]::IsNullOrWhiteSpace($ClientSaveDirectory)) { 'explicit-dirs' } else { 'runner-default(no-explicit-dirs)' }
+            pinUsed = if ($receipts.Count -eq 2 -and $null -ne $receipts.A.roomEntry) { [bool]$receipts.A.roomEntry.transport.pinUsed } else { 'unobserved(no-receipts)' }
             screenshotBoundary = 'fixture screenshots outside owned runtime are not presentation acceptance'
         }
         $json = $result | ConvertTo-Json -Depth 18
