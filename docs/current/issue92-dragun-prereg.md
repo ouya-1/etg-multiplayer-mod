@@ -795,11 +795,30 @@ ELEVATOR-DIAG-CHECKS checked=13 failed=[] nativeUnityExecution=False
 
 1. **哨兵格式收成一处**：新增 `BossFixtureElevatorDiagnostics.Missing(string field)` 作为唯一出口，`Text`/`Num`/`Arrived`/`sample==null` 四处全部改为调用它 ⇒ 格式串不再有 4 份副本、变更不会漂。
 2. **反射目标名的静态断言**（新增，防改名静默降级）：`ReflectedProductNames = { deferredFloorEnqueued, deferredFloorConsumed }`、`ReflectedNativeNames = { m_isArrived, elevatorAnimator, CurrentClip, AnimationCompleted }`；门里对应新增两条读数——
-   - `ELEVATOR-DIAG-IDENT-PRODUCT checked=2 failed=[]`（在 `src/**` 里逐个存在性断言）
-   - `ELEVATOR-DIAG-IDENT-NATIVE checked=0 failed=[] status=environment-unavailable (decompiled/ not in this tree)`（本工作树无 `decompiled/`，按 minos 口径记 `environment-unavailable`，**不记 pass**）
+   - `ELEVATOR-DIAG-IDENT-PRODUCT names=2 failed=[]`（在 `src/**` 里逐个存在性断言；**`names=` 数标识符、`checked=` 数 `Check()` 调用**，两义不再混用）
+   - `ELEVATOR-DIAG-IDENT-NATIVE names=0 expected=4 failed=[] status=environment-unavailable (decompiled/ not in this tree)`（本工作树无 `decompiled/`，按 minos 口径记 `environment-unavailable`，**不记 pass**；`expected=4` 是分母，区分「环境缺失」与「名单为空」）
+- **断言结构依赖先后顺序（留字，防后人踩坑）**：`failed=[]` 是**字面量**，其前一行（`:113` 产品 / `:127` 原生）已经 `throw` ⇒「能打到这一行就等价于零失败」成立；**若以后把 `throw` 改成累加，必须同步把这两处 `failed=[]` 改成计数**，否则它会退化成永远为真的装饰。
    - 本机带反编译树的主工作区实测（仅作为证据，不入门）：`m_isArrived` 命中 **2** 文件、`elevatorAnimator` **2**、`CurrentClip` **74**、`AnimationCompleted` **37** ⇒ 四个原生名确实存在。
    - 效果：产品改名 ⇒ 离线门红；原生改名 ⇒ 在任何带 `decompiled/` 的树上门红，不再等到窗口才发现「全是 unobserved」。
+   - **两条分支实测（临时 stub 正负控，跑完即删）**：stub 只含 2 个原生名 ⇒ `throw ELEVATOR-DIAG-IDENT-NATIVE-MISSING CurrentClip,AnimationCompleted`；stub 含 4 个 ⇒ `names=4 expected=4 failed=[]`。
 3. **`tests/test_boss_fixture_elevator_diagnostics.ps1` 入台账**：属 `gate-new`（`checked=13` + 2 条 IDENT 断言），`baseline-red-gates.md` 是 **#86 写域**，本 lane 不写（minos 已记 #86 待交）。
+
+---
+### 9.18 计数语义与分母（minos 两条口径的落地 + 正负控留档）
+
+- **`checked=`/`names=` 两义分离**：`ELEVATOR-DIAG-CHECKS checked=13` 只表示 **`Check()` 调用次数**；标识符核对行一律用 **`names=`**（`ELEVATOR-DIAG-IDENT-PRODUCT names=2 expected=2`、`ELEVATOR-DIAG-IDENT-NATIVE names=0|4 expected=4`）。脚本内已有注释钉住这条区分。
+- **分母是独立常量，不由数组长度推导**：`$productExpected = 2`、`$nativeExpected = 4` 与名单数组**分开声明**；两条漂移断言 `ELEVATOR-DIAG-IDENT-PRODUCT-COUNT-DRIFT` / `ELEVATOR-DIAG-IDENT-NATIVE-COUNT-DRIFT` 在名单被误删时先 `throw` ⇒ 分母不会跟着缩水。
+- **断言结构依赖先后顺序（留字）**：`failed=[]` 是字面量，其前一行（`:113` 产品 / `:127` 原生）已 `throw` ⇒「打得到即零失败」；**若以后把 `throw` 改成累加，必须同步改成计数**。
+
+**正负控留档（提交内，不依赖会被清理的 `build/`）**：
+
+| 证据文件 | sha256 | 结论 |
+| --- | --- | --- |
+| `tests/fixtures/boss-presentation-dragun-room/evidence/elevator-diag-ident/negative-stub.txt` | `bfc0553b7720d8c15dfb5d00ec8258e69efe980161e90953550e3271533cf3ec` | 临时 stub 只含 `m_isArrived`/`elevatorAnimator` ⇒ 门 `throw ELEVATOR-DIAG-IDENT-NATIVE-MISSING CurrentClip,AnimationCompleted`（exit 1，**fail-closed 而非静默通过**） |
+| `tests/fixtures/boss-presentation-dragun-room/evidence/elevator-diag-ident/positive-stub.txt` | `612d0537c5678f33ee0270377f694adf0d0d8489f3f2b08bda6d553f9c34e017` | stub 含 4 名 ⇒ `ELEVATOR-DIAG-IDENT-NATIVE names=4 expected=4 failed=[]`（exit 0） |
+
+- 现网（工作树无 `decompiled/`）读数：`ELEVATOR-DIAG-IDENT-NATIVE names=0 expected=4 failed=[] status=environment-unavailable (decompiled/ not in this tree)` ⇒ 环境缺失**不冒充通过**。
+- stub 用完即删（`decompiled/` 目录为临时创建，已移除）；两份证据存为 `.txt`（仓库 `.gitignore:55` 忽略 `*.log`，改扩展名以符合仓库边界），sha256 见上表。
 
 ---
 `rebaselined:a6b820f→de8a41c→89bf7d2→a081604→ae8ab8a→69bcc85→32ed5e5, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation closed, §9.8 minos text fixes, §9.9 fixture, §9.10 main-runner precheck + N1-N5 bindings, §9.11 pin + final precheck)`
