@@ -17,6 +17,11 @@
   2. **语义修复独立成立**（C2）——「同一源样本的修订包更新了位置值却不置可用性」在语义上就是错的（**R21**），**不依赖 A 侧窗口数据**；
   3. 机制定性（H1/H2/H3）**留给下一窗按 C1 计数判读**，本 PREREG 不预设真因。
 - **v2.1 补充（GO 前、同窗内，不改变任何判据）**：①补录一条 C2 会波及的现有断言 —— `tests/test_room_admission.ps1:140` 的变异负控 `corners-not-hashed` 的 `Expected` 字符串引用了旧 token；C2 改名后必须同步该 `Expected`（否则既有门会以「mutant 未检出」假红）。②登记一条台账事实（R20 同族，sisyphus 要求）：`poseSourceTick` 的注释宣称「源时钟跨层存活」，但**实际承载者是 `RemotePoseWatermark` 的 `SourceMs/HasSourceMs/AnchorTick/AnchorLocal`，不在 `Peer.poseSourceTick` 字段里**；该字段只写不读。③排期约束：GO-77b3 窗口绑 `src=3312b24a`，**收窗并收到 GO 之前不合并、不动 `src`**。
+- **v2.2 补充（GO 前、同窗内；改的是离线门口径，不动产品判据）**：
+  1. **N7 口径修正**：`history` 的既有语义是「同 seq 修订**原地替换**最新样本、不增长」（`src/EtgMultiplayerSampleHistory.cs:99-107`）；**重置后第一个修订**会把 0 补成 1，其后重复修订保持 1。故 N7 拆两段：**无重置修订 ⇒ 长度不变**（独立分母＝驱动的普通样本数 3）、**重置后修订 ⇒ 长度恒为 1**（独立分母＝驱动的修订数/重置次数），并打 `history-drift driven=/before=/after=`。v2 §6.3 N7 原「`historyDelta==k`」**作废**（k 不是先验量，属自造分母）。
+  2. **新增 P7（静态）**：`poseTx` 无法离线动态执行（发送路径依赖 Unity 主循环），改由门内**静态断言**证明：恰好一处、位于 `playerStateSendSeq++` 之后与 `BuildPlayerStatePacket` 之前、且被 `[diag]` 打印。
+  3. **新增 P8（冻结基线值）**：修前数值由 `tests/fixtures/pose-availability/base-3312b24a.json` 冻结（provenance 含 `srcTree`/base rev/`session blob sha256`/捕获命令/捕获目录），C2 门逐字段比对 **2 用例 × 10 字段**；`hasPos`/`lastPacketTime` 按设计变化，**不**入比对集。
+  4. 门分三档 `-Stage pre|counters|fixed`：`pre` 只捕获基线；`counters` 在 C1 未落地前**必须**以 `PRODUCT-LOG-MISSING` 拒绝运行（证明门真的挂在 C1 的产物上，不是靠自证）。
 
 ## 0. 硬边界（越界即退回）
 
@@ -168,6 +173,8 @@ LogPoseAvailability(player, true, "same-rev", poseSeq);
 - **P4**：`poseRx<slot>`：N 个合法到达 ⇒ 该 slot 精确 == N；心跳、GUI 回环、越界 slot **不加**。
 - **P5**：`sameRev`：M 个被接受的修订 ⇒ `sameRev==M`（分母 M 由驱动包数给定，不由 `sameRev` 自身推）。
 - **P6**：`poseDropFootprint`：1 个坏 footprint 包 ⇒ `+1`，且该 slot 的 `poseRx` 已 `+1`（证明「到达早于丢弃」）。
+- **P7（静态，v2.2）**：`poseTx` 无法离线动态执行（发送路径依赖 Unity 主循环）⇒ 门内静态断言：`poseTx++;` 恰好一处、位于 `playerStateSendSeq++` 之后且在 `BuildPlayerStatePacket(mySlot, …)` 之前、并被 `[diag]` 以 `poseTx=` 打印；`[diag]` 的 `poseDrop=` 闭集数组长度 == `ExpectedPoseDropTokenCount`（10）且 10 个 token 逐个存在。
+- **P8（冻结基线值，v2.2）**：`tests/fixtures/pose-availability/base-3312b24a.json` 的 2 用例 × 10 字段与当前 CSV 逐字段相等（`hasPos`/`lastPacketTime` 按设计不同，不入比对集）⇒ 抓「顺手改位置数值」。
 
 ### 6.3 负控（每条都必须能红；红灯即门失败）
 
@@ -177,7 +184,7 @@ LogPoseAvailability(player, true, "same-rev", poseSeq);
 - **N4** 修订但 floor 与水位不符 ⇒ `revision-floor-mismatch` 拒绝、`hasPos` false、`lastReject=revision-floor-mismatch`。
 - **N5（Lead ③，fail-closed）** 真·无位置：fresh peer 只收心跳/身份/越界包 ⇒ `hasPos==false`，且抽取的 `ExitGatePositionCause`（`connected=true, blocking=true`）返回 **`no-pos`**。
 - **N6（Lead ②，数值不变）** 修订包 `netPos/lastPos` == 合成包坐标 == `pre.csv` 同用例值（逐字段 `float` 相等，含 `floor`）。
-- **N7（Lead ④，history 独立分母 + DRIFT）** 驱动 k 个修订 ⇒ `historyDelta == k`（分母 k 由测试驱动给定，**不由 `history.Count` 推**）；用例前后 `history.Count` 之差与 k 不符 ⇒ `DRIFT` 并 throw。另断言修订**不改变** `lastPoseRenderTime` 与 `poseUpdatedAt`。
+- **N7（Lead ④，history 独立分母 + DRIFT，v2.2 口径）** 两段：①**无重置**（先驱动 3 个普通样本把环填满）⇒ 一次同 seq 修订后 `history.Count` **仍为 3**（原地替换，独立分母＝驱动的普通样本数 3）；②**重置后**（历史已清 0）⇒ 连续 k≥2 次修订后 `history.Count` **恒为 1**（第一个补入、其后原地替换，独立分母＝驱动修订数 k）。两段都打 `history-drift driven=<分母> before=<n> after=<n>`，与独立分母不符即 `DRIFT` 并 throw。另断言修订**不改变** `lastPoseRenderTime` 与 `poseUpdatedAt`，且**替换后的最新样本坐标 == 修订包坐标**（证明替换而非追加）。
 - **N8（Lead ⑤，修前/修后门判定对照）** 同一串输入跑两棵树，打印两行并断言：
   ```
   gate-before hasPos=false cause=no-pos
@@ -202,6 +209,13 @@ git diff --numstat -- src
 - C1：`git diff -U0 -- src` 的**删行**不得命中上面 P1/P2 的正则；文件集 == `{EtgMultiplayerSession.cs, EtgMultiplayerMod.cs}`；被保护的 4 个赋值行在 HEAD 中逐字存在且计数与 base 相同（`hasPos = true` 1、`hasPos = false` 1、`lastPacketTime = arrivalTime` 1、`lastPacketTime = lastPoseRenderTime = poseUpdatedAt = -99f` 1）。
 - C2：文件集 == `{EtgMultiplayerSession.cs}`；删行为空；两个赋值在 **HEAD 文件里各出现恰好 2 次**（base 1 + 新增 1），**diff 的 `+` 行各恰好 1 条**；`+…netPos/lastPos/history.Add/PoseGate` 为空。
 - 另钉死 `ExitGatePositionCause` 的 guard 行（`!connected`/`no-entry`/`no-pos`/`floor-mismatch`/`stale`）在 C2 后逐字未动（防「顺手放行」）。
+
+### 6.5 修前基线捕获记录（P8 的来源，已执行）
+
+- 命令：`pwsh ./tests/test_haspos_availability.ps1 -Stage pre -SkipMutations`（产品 `src` 树 `3312b24a`，未改任何 `src`）。
+- 结果：`HASPOS stage=pre checks=33 failures=0 nativeUnityExecution=false`；CSV：`reset-revision` = `netPos/lastPos (1.3,1.1,2) / floor=2 / poseUpdatedAt=-99 / lastPoseRenderTime=-99 / lastPacketTime=-99 / hasPos=false / history=1`；`new-sample-after-reset` = `(1.2,1,2) / floor=2 / poseUpdatedAt=10 / lastPoseRenderTime=10.05 / lastPacketTime=10 / hasPos=true / history=1`。
+- 冻结件：`tests/fixtures/pose-availability/base-3312b24a.json`（比对 10 字段，排除按设计变化的 `hasPos`/`lastPacketTime`）。
+- 反证门确实挂在产品上：C1 未落地时 `-Stage counters` 以 `PRODUCT-LOG-MISSING LogPoseAvailability` 拒绝运行（已实测）。
 
 ## 7. 原生窗验收（由 prometheus 执行；本 lane 不开窗）
 
