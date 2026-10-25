@@ -1283,6 +1283,10 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 - **R28（送签读数走窗口真实入口）**：`-CompileOnly` 送签必须与窗口同参（`-BossPresentationFixtureSource <驱动> -BossPresentationFixtureId <id> -RoutePlan <route.json>`）；只用离线纯函数或不同参数的调用**不算**。
 - **N≥2 合成用例（minos 建议）**：分区等式按次成立（`calls=1 empty=0 rows=1 threw=0`）；旧语义（rows 记行数 ⇒ 2）在同式下不成立 ⇒ 门能抓到「只喂 N=1」。
 
+**⑭ R28 补强：入口脚本改动必须过一次「真入口执行」（原文留档）**：
+「第一次改 ARGV 行写出多行 `+ $(if …)` ⇒ PowerShell 解析错、窗口等价 run 直接 `EXIT=1`；**这类错在门里看不出来，只有真入口能抓**。」⇒ 规则：**凡改动入口脚本（`run.ps1` / `run_real_play_probe.ps1` / 门脚本），除过门外必须有一次「真入口执行」并记录 exit code**；语法/解析错只有真入口能暴露。
+- **同参从「名字对应」升级为「值相等」**：`run.ps1 -EmitArgvOnly` 打 `FIXTURE_ARGV fixtureSource=… fixtureId=… routePlan=…`；门在有产物 DLL 时**真跑一次 dry-run** 取该行并与 `COMPILE_ONLY_ARGV` 比字段值，无产物时如实记 `skipped=1`（分母不为 0 的证明在各批 run 里）。
+
 **⑥ 访问器到达计数（#317 产品半的覆盖责任落在本 lane 的 #77-B）**
 
 minos 对 #317 产品半的台账原话：

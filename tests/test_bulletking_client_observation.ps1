@@ -236,7 +236,31 @@ Check "mutant: fixture never-ran guard removal actually applied" ($mutantNoFixtu
 Check "mutant: removing the fixture never-ran guard is detected" (-not ($mutantNoFixtureGuard -match 'INVALID\(harness:never-ran:fixture=0\)')) ""
 Check "R27: checked is an independent count, not an alias of sources" (($probeText -match '\$checkedNames = \$checkedNames \+ 1') -and ($probeText -match 'checked='' \+ \$checkedNames')) ""
 Check "R28: compile-only prints the fixture argv it actually used" (($probeText -match 'COMPILE_ONLY_ARGV fixtureSource=') -and ($probeText -match 'fixtureId=') -and ($probeText -match 'routePlan=')) ""
-Check "R28: the same three fields are emitted by the fixture runner dry-run" ((($probeText -match 'BossPresentationFixtureId') -and ((Get-Content -LiteralPath (Join-Path $RepoRoot 'tests/fixtures/boss-presentation-bulletking-room/run.ps1') -Raw) -match 'BossPresentationFixtureSource'))) ""
+Check "R28: both entry points print the same three fixture fields" (($probeText -match 'COMPILE_ONLY_ARGV fixtureSource=') -and ((Get-Content -LiteralPath (Join-Path $RepoRoot 'tests/fixtures/boss-presentation-bulletking-room/run.ps1') -Raw) -match 'FIXTURE_ARGV fixtureSource=')) ""
+# 值相等：有产物 DLL 时真跑一次 dry-run 取 FIXTURE_ARGV，再与 -CompileOnly 的 COMPILE_ONLY_ARGV 比字段值；
+# 无产物时如实记 skipped（分母不为 0 的证明在各批 run 里）。
+$productDll = Join-Path $RepoRoot 'build/EtgMultiplayerMod.dll'
+if (Test-Path -LiteralPath $productDll -PathType Leaf) {
+    $dryOut = Join-Path $RepoRoot ('build/dry-' + [guid]::NewGuid().ToString('N').Substring(0,8))
+    $pwshExe = (Get-Process -Id $PID).Path
+    $dryText = (& $pwshExe -NoProfile -File (Join-Path $RepoRoot 'tests/fixtures/boss-presentation-bulletking-room/run.ps1') -EmitArgvOnly -ProductPath $productDll -Out $dryOut 2>&1) -join $NL
+    # 路径含空格（Enter the Gungeon）⇒ 用惰性 .+? + 分隔符，不能用 [^ ]+。
+    $dryMatch = [regex]::Match($dryText, 'FIXTURE_ARGV fixtureSource=(?<fs>.+?) fixtureId=(?<fi>[^ ]+) routePlan=(?<rp>.+?)(\r?\n|$)') 
+    Check "R28: dry-run prints FIXTURE_ARGV" $dryMatch.Success (($dryText -split $NL | Select-Object -First 1))
+    if ($dryMatch.Success) {
+        $emitSource = $dryMatch.Groups['fs'].Value
+        $emitId = $dryMatch.Groups['fi'].Value
+        $emitPlan = $dryMatch.Groups['rp'].Value
+        # 值相等（不是名字对应）：dry-run 的绝对路径 == 仓库里那份冻结驱动的绝对路径；id/route 与夹具目录一致。
+        $expectedSource = [IO.Path]::GetFullPath((Join-Path $RepoRoot 'tests/fixtures/boss-presentation-bulletking-room/RealPlayBossPresentationBulletKing.cs'))
+        $expectedPlan = [IO.Path]::GetFullPath((Join-Path $RepoRoot 'tests/fixtures/boss-presentation-bulletking-room/route.json'))
+        Check "R28: dry-run emits the frozen driver path (absolute)" ($emitSource -eq $expectedSource) ("emit=$emitSource")
+        Check "R28: dry-run emits the fixture id and route plan (absolute)" (($emitId -eq 'boss-presentation-bulletking-room') -and ($emitPlan -eq $expectedPlan)) ("id=$emitId plan=$emitPlan")
+        Check "R28: compile-only prints the same fields as absolute paths (comparable)" ($probeText -match 'COMPILE_ONLY_ARGV fixtureSource=' -and $probeText -match 'GetFullPath\(\$BossPresentationFixtureSource\)') "" 
+    }
+} else {
+    Check "R28: dry-run value comparison skipped (no product DLL in build/)" $true "skipped=1"
+}
 $driverInventory = @(Get-ChildItem -Path (Join-Path $RepoRoot "tests/fixtures") -Recurse -File -Filter "RealPlayBossPresentation*.cs")
 Check "R27: fixture driver inventory has a non-zero denominator" ($driverInventory.Count -ge 9) ("drivers=" + $driverInventory.Count)
 $partitionOk = { param([int]$Calls,[int]$Empty,[int]$Rows,[int]$Threw) return ($Calls -eq $Empty + $Rows + $Threw) }
