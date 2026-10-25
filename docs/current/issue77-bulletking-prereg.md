@@ -1048,6 +1048,70 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 - **记录项**：两个 JSON 收据对象都补 `pinAuthority` 与 `slot`（此前只有日志行有），机器判读与日志口径一致。
 - **门**：`tests/test_bulletking_pin_select_hook.ps1` **42 → 52 checks**：新增 slot 哨兵/失败返回 -1/`SlotKnown`/`slot-unknown` 守卫/两份收据字段/slot 政策真值表（-1 ⇒ 非 host、0 ⇒ host、1 ⇒ client）/变异负控（把 `return -1` 换成 `return 0` ⇒ 判定「fail-open 可检出」）。实测 `GROUPS struct=… total=49`（不含两条 GROUPS 自检）+ 自检。
 
+#### 7.28 GO-77b4 窗口记录（A 侧全绿 + 一处读数矛盾分析 + B 侧 stub 来源）
+
+**A 侧（主机，全部原样）**：`role=A slot=0 pinAuthority=host`；`pin hook selects=4 writes=4 firstSelectArmed=1 selectFloor=1 targetFloor=1`；`pinAuditPlaced=1` / `pinAuditMatched=true` ⇒ **`pinned=1` + `matched=1`**；`pinAuditHow` 原文 `… sub=FLOOR_BOSS at=125,130 pinned=1`；`windowFull=1 observedSeconds=120 exitReason=deadline enteredRoom=1`；`INVALID(fixture` **0 命中**。
+呈现：`N2=observed(root=throne_spin#66 rootClips=8 … toadie=toadie_die_right#107 scepter=scepter_drop#30@VFX fightSamples=159)`、`N3=observed(hatEvents=1 scepterDrops=1 crazedSamples=3 crazedClip=toadie_crazed#48)`、`N5=observed(wall=collider4=0 collider5=0 walls=1 wallSamples=470)`、`N1=unobserved(phase-absent:intro-not-started)`、`N4=unobserved(phase-absent:no-death)`（**相位未到，属正确记录，不是缺陷**）。
+
+**B 侧（客机）**：`bossGuidSeen=ffca09398635467da3b1f4a54bcfda80`、`bossPlacedCount=1`、`bossGuidMatches=1`、四行闸全 True、`done.txt=[PASS real play]`；N1..N5 全 `unobserved(native-presentation-not-implemented)`。
+
+**B 侧 `INCOMPLETE(native-presentation-not-implemented)` 来源（已离线定位：夹具桩，不是产品）**：`tests/fixtures/boss-presentation-bulletking-room/run.ps1:145` 的 wrapper 状态机 `elseif ($transport) { 'INCOMPLETE(native-presentation-not-implemented)' }`；同一记号在 `tests/BulletKingObservationVerdicts.cs:4` 的注释里被定义为「观察器是桩时」的产出。⇒ **这条永远不能当产品缺陷记**。
+
+**读数矛盾：`present=0 required=2` vs 等待行 `present=2/2`（先解释，后定性）**
+1. **是同一个字段的两个时点**：等待行是 `tests/RealPlayBossRoomEntry.cs` 的集结等待循环每 5 s 打一次 `GateSummary(Gate(bossRoom))`；`gather` 行是 `BossRoomGatherResult.present/required`，在 gather 进入时写一次（warp 之前），此后只在 phase2 循环里每帧刷新。
+2. **产品侧写点只有两处**：`src/EtgMultiplayerBossAssembly.cs:240`（`EvaluateBossAssembly` 内 `gate.present = (byte)present; gate.required = (byte)required;`）与 `:333`（客机收包 `gate.present = packet[6];`）。
+3. `EvaluateBossAssembly` **只在 `gate.phase == 0` 分支被调用**（`:540`），而 `gate.phase` 只会被置 1/2（`:542`、`:474`、`:589`），**不会被置回 0**；清表 `bossAssemblies.Clear()`（`:592`）只由 `EtgMultiplayerMod.cs:4659` 的整层清理调用 ⇒ 同一 gate 上「phase=2 之后 present 又变 0」**不可能**。
+4. 因此 `present=0 required=2` 只可能来自：(a) `gather` 读到的是**另一个 gate 实例**（`GetBossAssembly` 以 `NetworkRoomKey(basePosition)` 为键，键变即新建，新 gate phase=0 且立即重算 present）；或 (b) `gather` 行是**进圈前**的快照（`result.present` 在 warp 之前赋值），而等待行的 2/2 是之后才达成的。
+5. **决定证据**（都在本窗日志里，需原文）：`gather result=<failure>` 的**具体取时**（`phase2-timeout` / `boarding-timeout` / `landing-timeout` / `intro-timeout` 四者不同结论）、`wait room-entry phase2 role=A …` 的逐行序列、产品日志同一时刻的 boarding 行。
+6. **判读纪律（升为规则候选）**：同一字段的**不同时点采样**既不能互相当作矛盾，也不能互相替代；收据必须带采样时点/帧号。
+
+**H5 两条**：①`gather` 行改名 `gather-at-close` 并打印 `t=`/`frame=`（码草案已暂存，见 7.29 备注）②票面记「**等待行 = 战前（房门口集结时采），gather 行 = 收窗时采**」。
+
+#### 7.29 客机侧可复用观察器矩阵（一次实现、全 Boss 复用；本步只交 PREREG）
+
+**0. 为什么必须参数化**：客机没有素材回放入口，只有镜像通道 + 本地场景；而且 23 张未启动票共用同一前置。**按票各写一份 = 23 份必然分叉的判据**，故先定骨架，再让每个 boss 只提供参数包。
+
+**1. 矩阵骨架：行 = N1..N5，列 = 6 个观察面（固定，不随 boss 变）**
+
+| 行＼列 | 身体动画 | 附属对象 | 粒子·拖尾·材质 | 灯光·屏幕 | 镜头·UI | 音效·音乐 |
+| --- | --- | --- | --- | --- | --- | --- |
+| **N1 入场** | `clipSet(intro)` | `objectSet(introSubParts)` | `idSet(introVfx)` | `flagSet(screenFade/introLights)` | `rectSet(introCamera)` | `handleSet(introCue)` |
+| **N2 战斗** | `clipSet(fight)` | `objectSet(children)` | `idSet(trail/material)` | `flagSet(lights)` | `rectSet(shake)` | `handleSet(sfx)` |
+| **N3 侍从形态** | `clipSet(toadie)` | `objectSet(hat)` | `idSet(cryVfx)` | `flagSet(-)` | `rectSet(-)` | `handleSet(crySfx)` |
+| **N4 死亡** | `clipSet(deathOrder)` | `objectSet(throneFall)` | `idSet(deathExplosion)` | `idSet(lightTriple)` | `rectSet(deathHold)` | `handleSet(deathSfx)` |
+| **N5 开墙** | `clipSet(wallBreak)` | `objectSet(wallColliders)` | `idSet(debris)` | `flagSet(-)` | `rectSet(wallCamera)` | `handleSet(wallSfx)` |
+
+- **探针类型是封闭集合**（7 种）：`clipSet / objectSet / eventCount / idSet / flagSet / rectSet / handleSet`。新增需求只能映射到已有探针，**不许**为单个 boss 增加新探针。
+- **每格三属性**：`required = must|nice`、`phase = intro|fight|death|wall|any`、`source = mirror|scene|product`。
+- **三态产出**（每格一条）：`observed(<probe>=<值> samples=n)` / `unobserved(phase-absent:<原因>)` / `MISSING(<field>)`；**`not-implemented` 永不出现**（离线门断言，含变异负控）。
+- **行汇总**：某行存在 ≥1 个 `must` 格 `observed` ⇒ 该行 `observed`；否则 `unobserved`，原因取该行全部格原因去重后的并集（便于一眼看出「缺哪一面」）。
+
+**2. 骨架与内容分离：Boss 只给参数包**
+
+- 骨架（固定、全 boss 共用，**文件内不得出现任何 boss 名**）：矩阵遍历 + 探针实现 + 三态判定 + 收据行格式。
+- 参数包（每 boss 一份 JSON，**只有名字/正则/阈值**）：如 BK 的 `rootClip=throne_spin`、`toadieName=toadie*`、`scepterClip=scepter_drop`、`crazedClip=toadie_crazed`、`deathLightTriple`、`wallColliders=[4,5]`、`bossGuid=ffca0939…`；另含 `required`/`phase` 覆盖。
+- 参数包加载是**唯一**的 boss 差异点；骨架通过 `MatrixCell` 描述符消费它，不做 `if (boss == …)` 分支（gate 用正则 + 变异负控断言）。
+
+**3. 与 #317 的边界（`BLOCKED(gauge:n1-client-fields-retargeted)` 是同一件事的另一半）**
+
+| 半 | 归属 | 内容 | 触碰路径 |
+| --- | --- | --- | --- |
+| **产品半（字段重定向 + 客机侧采集供给）** | **#317** | 产品把「客机侧能读到的 N1 字段 / 镜像行」重定向并稳定暴露（含 cap 声明） | `src/**` |
+| **夹具半（矩阵骨架 + 参数包 + 三态判据 + 离线门）** | **#77-a2 lane（本票）** | 遍历矩阵、按探针采样、产出 N1..N5 三态、离线自证 | `tests/**` |
+
+- **接口（冻结，双方按此对接）**：`ClientGaugeSource` 四个读方法 —— `TrySlotFields(int slot, out …)`（#317 供给）、`TryMirrorRows(out rows)`（现有镜像行）、`TrySceneObjects(out names)`（本地场景，夹具自有）、`Capabilities`（产品声明的能力串）。
+- **能力缺失时不许静默**：`Capabilities` 里没有对应项 ⇒ `source=mirror` 的格一律记 `unobserved(gauge-pending:n1-client-fields-retargeted)`，**与 #317 的 BLOCKED 记号同一个 token**；`source=scene` 的格照常工作 ⇒ 观察器**不会整体退化成全 unobserved**（这正是「永不 not-implemented」的落地方式）。
+- **能否并成一条 lane**：**不建议并**。本 lane 是 tests-only（签章口径 `-- src` = 0）；#317 要动 `src/**` 且需产品级验收 ⇒ 合并会破坏 tests-only 的签章边界。**但可以并窗**：一窗同时带两份件（收据同时记 `HEAD_src` 与本 lane 的 patch sha8 + #317 的 patch sha8）。
+
+**4. 交付判据（不看「能编译」，只看三态读数）**
+
+- **D1 三态成立**：任意参数包下，客机侧 N1..N5 每项 ∈ {`observed(...)`, `unobserved(<具体原因>)`, `MISSING(<field>)`}；出现 `not-implemented` / `native-presentation-not-implemented` / 空串 ⇒ 红。
+- **D2 BK 实证**：BK 夹具一窗，B 侧 N1..N5 每项都有**具体**读数（≥1 项 observed，或每项都是 `phase-absent:<可解释原因>`），并把 5 行原文贴进 PREREG；若某行整行 `unobserved`，必须能指出是「客机没有该通道」而非「观察器没实现」。
+- **D3 骨架不变性**：另加 1 个 boss 参数包（离线，仅参数不同），**矩阵骨架文件 sha256 不变**，只有参数文件变化 ⇒ 证明「改内容不改骨架」。
+- **D4 静态禁令 + 变异负控**：骨架文件内不得出现 boss 名/票号分支；向骨架塞入 `if (boss == "BulletKing")` 后门必须被门检出。
+
+**5. 落地顺序**：本步**只交本 PREREG**（docs-only）。码草案（客机侧判据纯逻辑模块 + 离线自证 + `gather-at-close` 改名）已暂存在本 worktree 的 `git stash@{0}`（message: `77-draft: 客机侧观察器码草案…`），**未提交、未合入**；待 Lead 批准后在下一批按 §7.29 的骨架/参数分离重写（草案里的 per-file 判据要拆成骨架 + BK 参数包）。
+
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |
