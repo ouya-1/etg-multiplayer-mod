@@ -129,6 +129,23 @@ public sealed class GenerationProbe : BaseUnityPlugin
         int[] requestedSeeds = seedIndex >= 0 ? ParseIntList(args[seedIndex + 1], new[] { 860829715, 861003981 }) : new[] { 860829715, 861003981 };
         int floorIndex = Array.IndexOf(args, "-etgm-gen-floor");
         int[] requestedFloors = floorIndex >= 0 ? ParseIntList(args[floorIndex + 1], new[] { 1 }) : new[] { 1 };
+        bool selfTest = Array.IndexOf(args, "-etgm-gen-self-test") >= 0;
+        bool selfTestWrong = Array.IndexOf(args, "-etgm-gen-self-test-wrong") >= 0;
+        if (selfTest || selfTestWrong)
+        {
+            const string expectedGuid = "4b992de5b4274168a8878ef9bf7ea36b";
+            string injectedValue = selfTestWrong ? "00000000000000000000000000000000" : expectedGuid;
+            PrototypeDungeonRoom injected = ScriptableObject.CreateInstance<PrototypeDungeonRoom>();
+            injected.placedObjects = new List<PrototypePlacedObjectData>();
+            injected.placedObjects.Add(new PrototypePlacedObjectData { enemyBehaviourGuid = injectedValue });
+            int injectedPlaced;
+            string injectedGuid = BossGuidFromPrototype(injected, out injectedPlaced);
+            bool ok = injectedGuid == expectedGuid && injectedPlaced == 1;
+            trace.WriteLine("SELFTEST\tBOSSROOM\tInjectedBeholsterRoom\tguid=" + injectedGuid + "\tplaced=" + injectedPlaced);
+            trace.WriteLine("CHECK " + ok + " injected BOSSROOM identity");
+            Finish(ok ? "PASS generation probe BOSSROOM identity self-test" : "FAIL generation probe BOSSROOM identity self-test");
+            yield break;
+        }
         int pairsIndex = Array.IndexOf(args, "-etgm-gen-pairs");
         List<int[]> workPairs = new List<int[]>();
         if (pairsIndex >= 0) workPairs.AddRange(ParsePairs(args[pairsIndex + 1]));
@@ -219,7 +236,17 @@ public sealed class GenerationProbe : BaseUnityPlugin
                 string[] parts = roomLine.Split(',');
                 if (parts.Length >= 6 && parts[4].IndexOf("BOSS", StringComparison.OrdinalIgnoreCase) >= 0) { bossRoom = parts[5]; break; }
             }
-            trace.WriteLine(label + "\tBOSSROOM\t" + bossRoom);
+            string bossGuid = ""; int bossPlaced = 0;
+            foreach (RoomHandler room in data.rooms)
+            {
+                if (room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS)
+                {
+                    bossRoom = room.GetRoomName();
+                    bossGuid = BossGuidFromPrototype(room.area.prototypeRoom, out bossPlaced);
+                    break;
+                }
+            }
+            trace.WriteLine(label + "\tBOSSROOM\t" + bossRoom + "\tguid=" + bossGuid + "\tplaced=" + bossPlaced);
             uint hash = 2166136261;
             foreach (byte b in Encoding.UTF8.GetBytes(string.Join("|", rooms.ToArray()))) hash = unchecked((hash ^ b) * 16777619);
             trace.WriteLine(label + "\tRESULT\t" + hash.ToString("X8") + "\trooms=" + rooms.Count
@@ -230,6 +257,19 @@ public sealed class GenerationProbe : BaseUnityPlugin
             yield return null;
         }
         Finish("PASS generation probe completed");
+    }
+    private static string BossGuidFromPrototype(PrototypeDungeonRoom room, out int placed)
+    {
+        placed = 0;
+        string first = "";
+        if (room == null || room.placedObjects == null) return first;
+        foreach (PrototypePlacedObjectData obj in room.placedObjects)
+        {
+            if (obj == null || string.IsNullOrEmpty(obj.enemyBehaviourGuid)) continue;
+            placed++;
+            if (first.Length == 0) first = obj.enemyBehaviourGuid;
+        }
+        return first;
     }
     private static string FloorScene(int floor)
     {

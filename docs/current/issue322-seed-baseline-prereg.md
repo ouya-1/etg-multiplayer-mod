@@ -33,17 +33,7 @@ Beholster 目标楼层按已观测 `_AG&D_04` 的生成扫描先按 floor 2 记�
 
 `tests/ProbeBossRoutePlan.ps1` 的 `$script:BossSeedRoomBaselines` 每行带 `room/dungeonSha/saveMode/source`。已录入证据：
 
-| floor:seed:saveMode | room | dungeonSha | source |
-|---|---|---|---|
-| 2:892748981:unlocked | MeduziRoom01 | 268572BE | build/lane-82-go82/native-82-20261025-073455/A/player.log:4010 |
-| 1:892756900:fresh | GatlingGullRoom02 | 1A44D5A5695EAE3BAFB5FD7EBB7F5346917213B57D83FF21016E0E68D60197A2 | build/238-floors5-q1-20261020-0052/evidence/A-boss-egress.tsv |
-| 1:892756900:unlocked | GatlingGullRoom05 | 1A44D5A5695EAE3BAFB5FD7EBB7F5346917213B57D83FF21016E0E68D60197A2 | build/lane-91-a1/native-pilot-gob3fh-descend-baseline/cycle-1/A-generated-objects1.tsv:479 |
-| 1:892748981:fresh | BulletKingRoom01 | 1A44D5A5695EAE3BAFB5FD7EBB7F5346917213B57D83FF21016E0E68D60197A2 | build/lane-91-a1/native-pilot-gob3fc/cycle-1/A-generated-objects1.tsv:7 |
-| 1:892780657:fresh | BulletKingRoom01 | 61EE20B3 | build/generation-probe-20261025-083118-934-fb16c1/seed-room.tsv |
-| 5:892748981:unlocked | DraGunRoom01 | 3147206417543062B06CA43AD6602AED4B5F14D0BB32C46A93674FF9EC2B4546 | build/lane-245-b1/native/20261023-0832-245b1-fivefloor/native/A-generated-objects5.tsv:85 |
-| 5:861003981:fresh | DraGunRoom01 | B039BE1C | build/generation-probe-20261025-083118-934-fb16c1/seed-room.tsv |
-| 4:10:fresh | HighPriestRoom01 | 6BFBF703 | build/generation-probe-20261025-083840-986-53d0ec/runtime/generation.tsv |
-| 2:3:fresh | BeholsterRoom_AG&D_04 | 52C6F13C | build/generation-probe-20261025-083840-986-53d0ec/runtime/generation.tsv |
+初版草表已被下方 GO-SEED-1b 八行表取代，不再作为基线：BK 两候选本轮 missed，Beholster 2:3/2:10 只 pending-scan；草表的 BK/Beholster 行不得用于任何 expectedRoom/seed 赋值。
 
 `seed 必须按 boss 唯一，禁止复制。` seed 0/缺省且 pin 的夹具不进入唯一性集合。
 
@@ -62,4 +52,65 @@ Beholster 目标楼层按已观测 `_AG&D_04` 的生成扫描先按 floor 2 记�
 
 ## 送签身份
 
-当前 commit `cf2723be`（base `bae75cc8`），仅 `tests/run_generation_probe.ps1` + `tests/GenerationProbe.cs`；patch 三字段：`sha256=268ae2375e383a08d8190ec7a0edca0b6ae6980485f2de5832d979b40d90926a` / `20236 B` / `2 文件`；旧 `-Seed`/`-Floor` 编译不回归。最终基线/Beholster/gate 改动另以 #322 增量签，不混 #86。
+初版矩阵 commit `cf2723be`（base `bae75cc8`）已签；本收口批 rebase 到 `ce23d738`，patch 三字段与 PREREG 三字段由交付报文重新给出，不复用 `565eab75`。最终基线/Beholster/gate 改动仍以 #322 增量签，不混 #86。
+
+## GO-SEED-1b 实测（2026-10-25）
+
+| floor:seed:saveMode | room | dungeonSha | source |
+|---|---|---|---|
+| 1:892756900:fresh | GatlingGullRoom02 | 14EE4E60 | build/generation-probe-20261025-090606-810-3a02ed/seed-room.tsv |
+| 1:892756900:unlocked | GatlingGullRoom05 | F0596608 | build/generation-probe-20261025-090711-467-2ae506/seed-room.tsv |
+| 2:892748981:unlocked | MeduziRoom01 | 27659FC7 | build/generation-probe-20261025-090711-467-2ae506/seed-room.tsv |
+| 4:10:fresh | HighPriestRoom01 | 6BFBF703 | build/generation-probe-20261025-090606-810-3a02ed/seed-room.tsv |
+| 4:10:unlocked | HighPriestRoom01 | 9C8F5B5E | build/generation-probe-20261025-090711-467-2ae506/seed-room.tsv |
+| 5:861003981:fresh | DraGunRoom01 | 848BD13E | build/generation-probe-20261025-090606-810-3a02ed/seed-room.tsv |
+| 5:892748981:fresh | FusebombRoom01 | 313D769E | build/generation-probe-20261025-090606-810-3a02ed/seed-room.tsv |
+| 5:892748981:unlocked | DraGunRoom01 | 2EF2BB14 | build/generation-probe-20261025-090711-467-2ae506/seed-room.tsv |
+
+**同 seed 同层随存档模式改变结果**：`5:892748981` fresh→FusebombRoom01，unlocked→DraGunRoom01 ⇒ 不带 saveMode 的基线行等于没用。
+
+**Beholster**：GO-SEED-1b 的 `2:3`/`2:10` 两模式都出 `BeholsterRoom_AG&D_04`，但探针不产 `bossGuidSeen`/`bossPlacedCount` ⇒ 只记 `pending-scan`，不把房间名当身份；#82 的双判据要等 `GenerationProbe` 的 BOSSROOM 身份列自证后再收口。
+
+## 方法学：reject 日志行号作为修订指纹
+
+以后所有 reject 证据日志必须同时带**抛出行号**；行号能把日志钉到被签源码修订，单靠消息文本不够。`build/322-pairs-reject.log` 摘要 `sha256=5d9a0d816efcd063849220c4169255ca7f52b8223545bb07b5175d4865fc4008`，三条消息行如下：
+
+- `INVALID(pairs:entry) '2-3'; expected floor:seed.`（`run_generation_probe.ps1:27`）
+- `INVALID(pairs:duplicate) '2:3'.`（`:31`）
+- `INVALID(pairs:entry) '2:'; expected floor:seed.`（`:27`）
+
+收口批另产 `build/322-pairs-reject-exitcodes.log`（sha256 `c415e04ac9469d4c08e709e927fc9f8d014a9a2917fb2d1fce0f7fa0fe8969a7`），三个 case 均实测 `exitcode=1`；与上面的 `5d9a0d81…` 摘要并存，前者保留消息/行号，后者保留实测退出码。`build/` 属清理范围，不能只留磁盘。
+
+## BOSSROOM 身份列
+
+`GenerationProbe` 现在输出 `BOSSROOM <roomName> guid=<bossGuid> placed=<n>`；自证用 `-SelfTest` 注入已知 Beholster guid `4b992de5b4274168a8878ef9bf7ea36b`，并断言 `placed=1`。离线结构测试 `tests/test_generation_probe_bossroom_identity.ps1` 已过 7/7；原生自证待 prometheus 在 GO 窗口运行。
+### 基线可复算纪律
+
+每一行必须同时有 `source` + `dungeonSha` + `saveMode`，缺一不得用于任何 `expectedRoom`/`seed` 赋值。GO-SEED-1b 两份来源 tsv：
+
+- A `build/generation-probe-20261025-090606-810-3a02ed/seed-room.tsv`：sha256 `917f94b595753cc65e7afcca34b1e13822ff7cc63f832db68e52996eeacadfab`，9 行（1 表头 + 8 数据）
+- B `build/generation-probe-20261025-090711-467-2ae506/seed-room.tsv`：sha256 `f71d10771e74e22b07a8304b9860bb9c4d5b75a73fa3ec7dbcbc13b3c1e03722`，6 行（1 表头 + 5 数据）
+
+### 显式放行与未命中
+
+- **ammoconda**：`seed=892748981 / floor=2 / unlocked` 基线是 `MeduziRoom01`，期望 `BashelliskRoom01`；靠 `pinBossRoom=true` 显式放行已知分叉，**不是证据支持 Bashellisk**，不得写成命中。
+- **BulletKing**：两候选 `1:892748981:fresh` / `1:892780657:fresh` 本轮均 `missed`；不入基线表，`pinBossRoom=true` 只是显式放行，不是基线。旧 64 位 sha 若再引用必须拆成 `dungeonSha64=`，不得与 8 位 `dungeonSha` 混用。
+- **HighPriest**：`fixture.seed=10` 来自基线行 `4:10:fresh -> HighPriestRoom01 / 6BFBF703`（A 窗口）；`4:10:unlocked` 同房不同 sha `9C8F5B5E`（B 窗口）。`pinBossRoom=false`，用基线校验。
+
+### 夹具 seed 核
+
+| fixture | seed | 是否需改 | 依据 |
+|---|---:|---|---|
+| gull | 892756900 | 否 | `1:892756900:fresh/unlocked` 两行 |
+| bulletking | 892780657 | 否（但只 missed/pin） | `1:892780657:fresh` 未命中，不入基线 |
+| beholster | 3 | 否（pending） | `2:3` 仅 pending-scan，无 boss guid |
+| dragun | 861003981 | 否 | `5:861003981:fresh -> DraGunRoom01 / 848BD13E` |
+| highpriest | 10 | 是，已改 0→10 | `4:10:fresh -> HighPriestRoom01 / 6BFBF703`（A 窗口） |
+
+### 本批不含（明确）
+
+**本批不含 `FIXTURE_SEED_BASELINE_DECLARED` 与 `DRIVER_IDENTITY_SECONDS_MATCH_FIXTURE`，另交 #86 收口批。** `BOSS_FIXTURE_SEED_UNIQUE` 使 conformance 断言数 73→75，台账由 #86 同步。
+
+### BOSSROOM 负控
+
+`-SelfTestWrongGuid` 把注入 guid 改为全零但期望仍为 Beholster guid，必须输出 `CHECK False` 并 `FAIL`；只有 `-SelfTest` 的正确 guid 路径才可 PASS。当前只有静态 8/8（含负控）可核，原生 `-SelfTest`/`-SelfTestWrongGuid` 待 GO-89/92 窗口，不写“已验证”。

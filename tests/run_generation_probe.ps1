@@ -14,7 +14,9 @@ param(
     [switch]$UserAuthorizedLive,
     [switch]$SaveProtectionWaived,
     [switch]$LaunchGame,
-    [switch]$OfflineSelfCheck
+    [switch]$OfflineSelfCheck,
+    [switch]$SelfTest,
+    [switch]$SelfTestWrongGuid
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProbeRunRules.ps1')
@@ -162,6 +164,8 @@ $argsList = @('--doorstop-enable','true','--doorstop-target',"`"$bep\core\BepInE
     '-windowed','-screen-width','960','-screen-height','540','-logFile',"`"$runtime\player.log`"",
     '-etgm-gen-mode',$Mode,'-etgm-gen-seed',($seeds -join ','),'-etgm-gen-floor',($floors -join ','))
 if ($pairList.Count -gt 0) { $argsList += @('-etgm-gen-pairs', (($pairList | ForEach-Object { "$($_.floor):$($_.seed)" }) -join ',')) }
+if ($SelfTest -or $SelfTestWrongGuid) { $argsList += '-etgm-gen-self-test' }
+if ($SelfTestWrongGuid) { $argsList += '-etgm-gen-self-test-wrong' }
 if ($LiveInput) { $argsList += '-etgm-live-input' }
 if ($StartupOnly) { $argsList += '-etgm-startup-only' }
     if (Get-Process -Name EtG -ErrorAction SilentlyContinue) {

@@ -13,11 +13,11 @@ $failures = 0
 
 function Write-Fixture {
     param([string]$Name, $Route, [string[]]$Drivers, [int]$Floor = 2,
-        [int]$Seed = 0, [bool]$PinBossRoom = $false, [string]$ExpectedRoom = 'TestRoom')
+        [int]$Seed = 0, [bool]$PinBossRoom = $false, [string]$ExpectedRoom = 'TestRoom', [string]$SaveMode = 'fresh')
     $fixture = [ordered]@{
         schema = 1; testId = $Name; issue = 86; bossType = 'Cannonbalrog'
         bossGuid = '5e0af7f7d9de4755a68d2fd3bbc15df4'; targetFloor = $Floor
-        seed = $Seed; pinBossRoom = $PinBossRoom
+        seed = $Seed; pinBossRoom = $PinBossRoom; saveMode = $SaveMode
         expectedRoom = @{ name = $ExpectedRoom; guid = $null }; observationSeconds = 120
         mode = 'native-elevator-direct-boss-room'; driverFiles = @($Drivers)
     }
@@ -142,7 +142,7 @@ Invoke-Case 'negative-save-drift' {
     Assert-Problem (Get-BossSaveAdvanceProblem -Diff @(@{ path = 'SlotA.save'; state = 'changed' }) -Allowed @{})
 } 'INVALID(save-drift:SlotA.save)'
 Invoke-Case 'positive-seed-baseline-match' {
-    $f = Write-Fixture -Name 'boss-presentation-seed-match-room' -Route $null -Drivers @('tests/driver-clean.cs') -Seed 892748981 -ExpectedRoom 'MeduziRoom01'
+    $f = Write-Fixture -Name 'boss-presentation-seed-match-room' -Route $null -Drivers @('tests/driver-clean.cs') -Seed 892748981 -SaveMode 'unlocked' -ExpectedRoom 'MeduziRoom01'
     $plan = Get-BossRoutePlan -FixturePath $f -RepoRoot $temp
     if ($plan.SeedBaseline -ne 'matches' -or $plan.Seed -ne 892748981) { throw ('seed baseline=' + $plan.SeedBaseline) }
 } ''
