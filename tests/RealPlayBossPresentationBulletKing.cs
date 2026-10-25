@@ -179,6 +179,9 @@ public sealed partial class RealPlayProbe
     // 访问器到达计数分区（§7.30 ⑥）：calls == empty + rows + threw，role 分开记。
     private int clientAccessorSlotCalls, clientAccessorSlotEmpty, clientAccessorSlotRows, clientAccessorSlotThrew;
     private int clientAccessorMirrorCalls, clientAccessorMirrorEmpty, clientAccessorMirrorRows, clientAccessorMirrorThrew;
+    // 单位说明：上面四个分区都是**次数**（rows = 「有行的调用次数」）；总行数单独记在下面，
+    // 否则 calls == empty + rows + threw 这个按次数的不变式会被「一次返回 N 行」打破（真窗必炸的假 INVALID）。
+    private int clientAccessorMirrorRowCount;
     private int clientCapabilityReads;
     private string clientAccessorSlotLast = "never-called";
     private string clientAccessorMirrorLast = "never-called";
@@ -2091,12 +2094,72 @@ public sealed partial class RealPlayProbe
         if (capabilityMissing) sample.CapabilityMissing = true;
     }
 
+    // §7.30 ⑥ 缺口修复：夹具**真的调用** #317 产品访问面（TrySlotFields / TryMirrorRows），
+    // 并按「空 / 行 / 抛」三分区计数。此前八个计数器从未被赋值 ⇒ CS0649 正好暴露「夹具没调用」，
+    // 那是接线缺口（不是产品缺陷），补上调用才是修法；不靠 = default 静音。
+    private void ClientAccessorProbeForCells(int bossId)
+    {
+        EtgMultiplayerPlugin plugin = mod as EtgMultiplayerPlugin;
+        if (plugin == null)
+        {
+            // 拿不到插件与「调用了但返回空」是两件事 ⇒ 不增加 calls，只记原因。
+            clientAccessorSlotLast = "fixture-mod-missing";
+            clientAccessorMirrorLast = "fixture-mod-missing";
+            return;
+        }
+        EtgMultiplayer.EtgMultiplayerPlugin.ClientGaugeSlotFields slotFields;
+        clientAccessorSlotCalls = clientAccessorSlotCalls + 1;
+        try
+        {
+            if (plugin.TrySlotFields(BossFixtureSlot, bossId, out slotFields))
+            {
+                clientAccessorSlotRows = clientAccessorSlotRows + 1;
+                clientAccessorSlotLast = slotFields.known ? "called-rows=1" : "called-rows=unknown";
+            }
+            else
+            {
+                clientAccessorSlotEmpty = clientAccessorSlotEmpty + 1;
+                clientAccessorSlotLast = "called-empty";
+            }
+        }
+        catch (Exception error)
+        {
+            clientAccessorSlotThrew = clientAccessorSlotThrew + 1;
+            clientAccessorSlotLast = "threw:" + error.GetType().Name;
+        }
+        EtgMultiplayer.EtgMultiplayerPlugin.ClientGaugeMirrorRow[] rows;
+        clientAccessorMirrorCalls = clientAccessorMirrorCalls + 1;
+        try
+        {
+            if (plugin.TryMirrorRows(bossId, out rows) && rows != null)
+            {
+                clientAccessorMirrorRows = clientAccessorMirrorRows + 1;
+                clientAccessorMirrorRowCount = clientAccessorMirrorRowCount + rows.Length;
+                clientAccessorMirrorLast = "called-rows=" + rows.Length;
+            }
+            else
+            {
+                clientAccessorMirrorEmpty = clientAccessorMirrorEmpty + 1;
+                clientAccessorMirrorLast = "called-empty";
+            }
+        }
+        catch (Exception error)
+        {
+            clientAccessorMirrorThrew = clientAccessorMirrorThrew + 1;
+            clientAccessorMirrorLast = "threw:" + error.GetType().Name;
+        }
+        // 镜像行到达 ⇒ N2.attachment 的 mirror 侧证据（行数即样本数）。
+        if (clientAccessorMirrorRows > 0)
+            ClientCellRecord("N2.attachment", "mirrorRows=" + clientAccessorMirrorRows, "-", false);
+    }
+
     // W6：**唯一出口** —— 全文件只有这一处打 "client-cell " 行（门断言正则计数 == 1）。
     private void BossIntroPublishClientCells()
     {
         string roleForCells = role;
         string bossIdReason;
         int bossId = BossPresentationBossId(out bossIdReason);
+        ClientAccessorProbeForCells(bossId);
         string hostGuid = BossPresentationHostBossGuid();
         ClientObservationCell[] cells = ClientObservationMatrix.Cells();
         foreach (ClientObservationCell cell in cells)
@@ -2127,7 +2190,8 @@ public sealed partial class RealPlayProbe
             + " rows=" + clientAccessorSlotRows + " threw=" + clientAccessorSlotThrew
             + " role=" + roleForCells + " lastReason=" + clientAccessorSlotLast);
         Log("accessor TryMirrorRows calls=" + clientAccessorMirrorCalls + " empty=" + clientAccessorMirrorEmpty
-            + " rows=" + clientAccessorMirrorRows + " threw=" + clientAccessorMirrorThrew
+            + " rows=" + clientAccessorMirrorRows + " rowCount=" + clientAccessorMirrorRowCount
+            + " threw=" + clientAccessorMirrorThrew
             + " role=" + roleForCells + " lastReason=" + clientAccessorMirrorLast);
         Log("accessor Capabilities value=" + BossPresentationCapabilitiesText() + " capabilityReads="
             + clientCapabilityReads + " role=" + roleForCells);
