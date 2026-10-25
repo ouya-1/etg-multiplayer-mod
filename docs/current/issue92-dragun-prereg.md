@@ -1045,4 +1045,22 @@ A3984 Exit gate blocked: reason=readings-missing:position … missing=[1:no-pos]
 - 判定所需三项在同一次 `[diag]` 采样里取：`[s1 … seq=…]`（是否有值/是否推进）、有无坐标（`hasPos`）、`staleSeq=`/`dupSample:` 等计数（是否被拒）。
 - 本条与 §9.24 原表并存：原表 1/2/3 不变，原「分支 4」由 4a/4b/4c 取代。
 
+### 9.25 A 侧证据与定性结论（GO-92d 窗，落 §9.24 表 **4a**）
+
+#### A 侧读数（窗口日志，A 机 `player.log`）
+- `[s1 …]` 共 **29 条**（`[s0 …]` **0** 条）；`link=Connected peers=1 remotes=1`。
+- `[s1]` **带坐标仅 3 条**（`seq=6/68/133`）；**无坐标 26 条**，其中 **`seq=156` 连续 25 次采样不变**、另 1 条 `seq=68`。
+- 五类拒绝计数（`staleSeq=`/`dupSample:`/`poseSess:`/`poseOrig:`/`barePose:`）在 **32 行 `[diag]` 中全为 0**。
+- 同帧另有 `nsReset:2`、`envPoseIn:104/out:2708`、`local=(162.1,161.2)`。
+- B 侧 `[s0 …]` **29 条、27 条带三坐标**（末条 `(162.1,161.2,161.7) seq=2729`）⇒ 客机在跑且持续发姿态。
+
+#### 落格（只用 §9.24/§9.24.1 表里的话）
+- 非 `peer-not-registered`：`[s1 …]` 存在。
+- 非 `no-pose-samples` / `pose-rejected`：`seq` 非 `-`，且五类拒绝计数全 0。
+- **命中 4a**：`seq=156` 多次采样不变 + 无坐标（`hasPos=false`）+ freshness 陈旧（重置后 `lastPacketTime=-99`）⇒ **三症状组合成立** ⇒ **产品缺陷候选（强）**。
+- 机制落点：`src/EtgMultiplayerSession.cs:349-357 ResetRemotePoseSpatialState` 清 `hasPos` 但**保留 `poseSourceTick`**；`:527/:528` 同 tick 修订分支更新 `netPos` 却**不恢复 `hasPos`/`lastPacketTime`**。
+
+#### 记法
+- 本窗票面：**产品缺陷候选**（新票，草案见 `docs/current/nopos-haspos-availability-prereg.md`）；#92 侧维持 `BLOCKED(fixture:elevator-unavailable)` 的路线结论不变，但注明「2→3 被 `readings-missing:position` veto 的**上游原因**是产品缺陷候选 4a」。
+
 `rebaselined:a6b820f→de8a41c→89bf7d2→a081604→ae8ab8a→69bcc85→32ed5e5, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation closed, §9.8 minos text fixes, §9.9 fixture, §9.10 main-runner precheck + N1-N5 bindings, §9.11 pin + final precheck)`
