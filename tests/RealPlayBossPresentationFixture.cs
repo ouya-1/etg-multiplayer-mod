@@ -642,7 +642,7 @@ public sealed partial class RealPlayProbe
         PlayerController player = gm == null ? null : gm.PrimaryPlayer;
         if (player == null)
         {
-            BossFixtureFail("INVALID(fixture:elevator-unavailable)", "no-player");
+            BossFixtureFail(BossFixtureElevatorGate.Code, BossFixtureElevatorGate.DetailNoPlayer);
             yield break;
         }
         ElevatorDepartureController elevator = null;
@@ -658,7 +658,7 @@ public sealed partial class RealPlayProbe
         if (elevator == null || elevator.spawnTransform == null)
         {
             BossFixtureLogBoth("transport=descend:warp-elevator result=no-elevator scanned=" + scanned);
-            BossFixtureFail("INVALID(fixture:elevator-unavailable)", "no-elevator scanned=" + scanned);
+            BossFixtureFail(BossFixtureElevatorGate.Code, BossFixtureElevatorGate.DetailNoElevator(scanned));
             yield break;
         }
         BossFixtureFloorBefore = BossFixtureFloorCounter();
@@ -719,10 +719,8 @@ public sealed partial class RealPlayProbe
         BossFixtureFloorAfter = BossFixtureFloorCounter();
         if (BossFixtureFloorAfter <= BossFixtureFloorBefore)
         {
-            BossFixtureFail("INVALID(fixture:elevator-unavailable)",
-                "counter-not-advanced before=" + BossFixtureFloorBefore
-                + " after=" + BossFixtureFloorAfter
-                + " departPath=" + BossFixtureDepartPath);
+            BossFixtureFail(BossFixtureElevatorGate.Code,
+                BossFixtureElevatorGate.DetailCounter(BossFixtureFloorBefore, BossFixtureFloorAfter, BossFixtureDepartPath));
             yield break;
         }
         BossFixtureTransport = "descend:warp-elevator";
@@ -2091,3 +2089,40 @@ public static class BossFixtureIntroWiring
     }
 }
 
+// <ELEVATOR-GATE-BEGIN>
+// Pure, Unity-free fail-closed gate for the elevator descent step (issue 92 diagnostics).
+// Compiled on its own by tests/test_boss_fixture_elevator_gate.ps1, which asserts that an
+// unusable elevator produces a readable INVALID(fixture:elevator-unavailable) code instead of
+// a silent success, and that an advanced floor counter produces no verdict at all.
+public static class BossFixtureElevatorGate
+{
+    public const string Code = "INVALID(fixture:elevator-unavailable)";
+    public const string DetailNoPlayer = "no-player";
+
+    public static string DetailNoElevator(int scanned)
+    {
+        return "no-elevator scanned=" + scanned;
+    }
+
+    public static string DetailCounter(int floorBefore, int floorAfter, string departPath)
+    {
+        return "counter-not-advanced before=" + floorBefore + " after=" + floorAfter
+            + " departPath=" + departPath;
+    }
+
+    public static string Evaluate(bool hasPlayer, bool hasElevator, int scanned,
+        int floorBefore, int floorAfter, string departPath)
+    {
+        if (!hasPlayer) return Code + " detail=" + DetailNoPlayer;
+        if (!hasElevator) return Code + " detail=" + DetailNoElevator(scanned);
+        if (floorAfter <= floorBefore)
+            return Code + " detail=" + DetailCounter(floorBefore, floorAfter, departPath);
+        return null;
+    }
+
+    public static bool IsFailClosed(string verdict)
+    {
+        return verdict != null && verdict.StartsWith(Code + " detail=", System.StringComparison.Ordinal);
+    }
+}
+// <ELEVATOR-GATE-END>
