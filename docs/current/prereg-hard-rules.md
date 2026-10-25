@@ -52,6 +52,20 @@ GO 首行必须回显：DLL sha256（lower+UPPER）/ bytes / mtime / rsp sha256�
 
 **规则**：没有口径标注的数字**不得进入台账、签章说明或回执**。
 
+### R9 补充：签名对象 vs 合并后复核（两种对象，别混）
+1. **签名对象**永远是 lane HEAD 对 `merge-base(main, HEAD)` 的 diff：
+   `git diff --binary $(git merge-base main HEAD)..HEAD -- src tests | sha256sum`
+2. **合并后复核不得用 `base..merge` 的全量 diff** —— 它会把 base 之后合入的**别的票**一并算进。
+   要么把路径**限定到本批文件**，要么用第 3 条。
+3. **最稳的合并后复核 = 逐文件 blob 相等**（不依赖 diff 渲染、不受路径集影响）：
+   `for f in <本批文件>; do [ "$(git rev-parse <laneHEAD>:$f)" = "$(git rev-parse <merge>:$f)" ] || echo DIFF $f; done`
+
+反例（历史）：#77 批 4 签的是 `09ce1b0a / 13,832 B / 3 文件`；合并后若用 `5725195a..merge` 全量 diff 会得
+`d8698785 / 19,987 B / 5 文件` —— 差额 **19,987 − 13,832 = 6,155** 恰是 #92 实例身份批的 canonical 字节数，
+多出的 2 个文件正是 #92 的。**两个数字都对，但只有一个是身份。**
+
+**排查口诀**：遇到「数字对不上但都自洽」，**先比文件集，再看字节差是否等于某张已知票的 patch 大小**。
+
 ## R10 wrapper 必须透传夹具声明的每个有运行时效果的键（且正负控成对）
 `wrapper` 必须显式透传 `fixture.json` 中**有运行时效果**的每一个键：`seed` / `pinBossRoom` / `host&client save dirs`。
 
