@@ -902,7 +902,7 @@ A4909 phase=after-depart arrived=false rawState=[Tribool] 1 clip=bullet_elevator
 - 反编译侧：`DoDeparture()`（`decompiled/ElevatorDepartureController.cs:494-513`）**先无条件** `m_isArrived = Tribool.Complete`（`:497`），再 `TransitionToDoorClose(...)`（`:512`）；而 `TransitionToDoorClose`（`:280-285`）在 `:284` 才把 `TransitionToDepart` 挂到 `AnimationCompleted`。
 - ⇒ 2 层观测到 `rawState=1`（Ready）且 `completedHooks=0`，**同时** `departPath=native-DoDeparture-fallback`（夹具已反射调用 `DoDeparture()`），**只能意味原方法体没有执行**；产品侧唯一能拦住它的是**我们自己的前缀** `ExitDeparturePrefix`（`src/EtgMultiplayerExits.cs:65-71`：host 侧 `return plugin.EvaluateExitGate(__instance)`，false ⇒ 跳过原方法），而 `EvaluateExitGate` 在「无 blocking 玩家 / 读数不完整」时 **fail-closed**。
 - **结论（待票面确认）**：不是「只匹配 Castle 变体」的产品缺陷；是**离场门在跨层后 veto 了 `DoDeparture`**，且当前**没有任何日志说明 veto 原因**（只有成功才打 `Exit gate open`）⇒ 属**可观测性缺口 + 可能的 fail-closed 误拦**，应以「离场门 veto 原因诊断」立**产品票**，不属于 Dragon 票范围。
-- 另一条待排除项：夹具的 fallback 若打到**另一个实例**（场景里同时存在多层电梯）也会得到同样签名；判别需在 fallback 处打印目标实例 `name` + `GetInstanceID()`，见随后草案。
+- **实例身份判读（口径校正）**：fallback 行已带 `target=<name>#<id>`，`found`/`eval` 行带 `instance=<name>#<id>` ⇒ **两者相同只能排除「fallback 打到另一个实例」这一个假设（H2）**；它**不能**单独证明前缀 veto 成立（H1）——H1 必须再结合 `arrived`/`rawState`/`completedHooks`/`floorBefore`/`floorAfter`/`enqueued`/`consumed` 逐项判读（例：`rawState` 仍 `Ready` 且 `completedHooks=0` 只说明 `DoDeparture` 体未执行，仍未区分「前缀 veto」与「`m_isArrived` 未置位/动画回调未挂上/楼层已前进」）。**窗后禁止把「同实例」直接写成「前缀 veto 成立」。**
 
 ---
 `rebaselined:a6b820f→de8a41c→89bf7d2→a081604→ae8ab8a→69bcc85→32ed5e5, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation closed, §9.8 minos text fixes, §9.9 fixture, §9.10 main-runner precheck + N1-N5 bindings, §9.11 pin + final precheck)`

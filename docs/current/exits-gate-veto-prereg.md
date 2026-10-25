@@ -1,7 +1,7 @@
 # 离场门 veto 诊断（产品票草案 PREREG）
 
 - 票号：**#TBD（待 Lead 分配）**；来源：#92 GO-92b 窗口失败（`2→3` 电梯未推进）
-- 基线：`main` = `bab7b737`；代码戳 `e0b31a7e… @ 7822f6d4`；`src` 树 `1eb93a6d`
+- 基线：`main` = `5725195a`（epoch 97 后；`8152378f`、`1d08940f` 均已合入）；代码戳 `e0b31a7e… @ 7822f6d4`；`src` 树 `1eb93a6d`
 - 本文件是**草案**（`-- src` = 0）；未获 Lead 批准前不改产品代码。
 
 ## 1. 现象（一次窗口，两行诊断原文）
@@ -16,7 +16,15 @@ A4909 phase=after-depart arrived=false rawState=[Tribool] 1 clip=bullet_elevator
 | --- | --- | --- |
 | H3 「产品只匹配 `Elevator_Departure_Castle`」 | **排除** | 补丁按**类型**挂载：`src/EtgMultiplayerExits.cs:32-47`；扫描 `Resources.FindObjectsOfTypeAll<ElevatorDepartureController>()` `:152-159`；全仓仅 `src/EtgMultiplayerMod.cs:1166` 一处注释提到该名字 |
 | H1 「离场门前缀 veto 了 `DoDeparture`」 | **主因候选** | `DoDeparture()` 先无条件 `m_isArrived=Tribool.Complete`（`decompiled/ElevatorDepartureController.cs:497`）再 `TransitionToDoorClose`（`:512`）/`AnimationCompleted` 订阅（`:284`）⇒ 观测到状态仍 Ready(1)+`completedHooks=0` ⇒ 原方法体未执行；产品侧唯一拦截点是 `ExitDeparturePrefix`（`src/EtgMultiplayerExits.cs:65-71`） |
-| H2 「夹具 fallback 打到另一个实例」 | **待排除** | 多层电梯共存时同样签名；需在 fallback 打印目标实例名 + `GetInstanceID()` |
+| H2 「夹具 fallback 打到另一个实例」 | **待排除（判别手段已就位）** | fallback 行打印 `target=<name>#<id>`、`found`/`eval` 行打印 `instance=<name>#<id>`；**两者相同只排除 H2 一个假设，不构成 H1 成立** |
+
+### 2.1 判读口径（窗后第一步，R13：观察 ≠ 判据）
+- **同实例**（`instance=` == `target=`）⇒ **只排除 H2**；H1 仍是剩余假设之一，必须联合判读 `arrived` / `rawState` / `completedHooks` / `floorBefore` / `floorAfter` / `enqueued` / `consumed`：
+  - `rawState` 仍 `Ready` 且 `completedHooks=0` ⇒ 只能说明 `DoDeparture` 体未执行（`decompiled:497` 会先置 `Complete`）；仍未区分「前缀 veto」与「`m_isArrived` 未置位 / 回调未挂上」；
+  - `floorBefore/After` 已前进但计数未消费 ⇒ 属 `DelayedLoadNextLevel` 记账问题，**不是** veto；
+  - `enqueued/consumed` 有进展或 `rawState=Complete` ⇒ veto 假设需重估。
+- **不同实例** ⇒ H2 成立、属夹具问题，先修夹具，不开本票。
+- **禁止**把「同实例」直接写成「前缀 veto 成立」。
 
 ## 3. 交付内容（产品侧，最小面）
 1. **veto 原因日志**：`EvaluateExitGate` 返回 false 时打一行 `Exit gate blocked: reason=<...> roster=<n> platform=<x,y> blocked=[slot:dist,...]`；成功路径保持现有 `Exit gate open: ...`。
