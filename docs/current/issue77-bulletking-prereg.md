@@ -1226,10 +1226,10 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
     样例 1: client-cell bossId=<id> cell=N2.body probe=clipSet state=observed values=throne_spin#66 samples=159 reason=-
     样例 2: client-cell bossId=<id> cell=N3.particles probe=eventCount state=phase-absent values=- samples=0 reason=crazed-not-entered
-    样例 3: client-cell bossId=<id> cell=N1.body probe=clipSet state=gauge-pending:n1-client-fields-retargeted values=- samples=0 reason=awaiting-#317:G1
+    样例 3: client-cell bossId=<id> cell=N1.body probe=clipSet state=gauge-pending:n1-client-fields-retargeted tokenSource=ClientGaugeTokens.N1FieldsRetargeted values=- samples=0 reason=awaiting-#317:G1
     样例 4: client-cell bossId=<id> cell=N5.attachment probe=objectSet state=missing values=- samples=3 reason=no-wall-colliders-visible
 
-- 字段：`cell= probe= state= values= samples= reason=`。
+- 字段：@@cell= probe= state= values= samples= reason=@@；**@@gauge-pending@@ 行额外带 @@tokenSource=@@**（该 token 的单一常量来源，如 @@ClientGaugeTokens.N1FieldsRetargeted@@）—— 与 §7.29.1 ② 的单源要求一致，收单时一眼看出「等哪个能力」，而不是一串自由文本。
 - `state` 词表固定：`observed | phase-absent | gauge-pending:<token> | missing | not-required`。
 
 **③ R23 双向自检如何覆盖接线后的新断言**
@@ -1239,7 +1239,7 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
 **④ D2 判据：哪些格允许整行 `unobserved`**
 - `unobserved(phase-absent:*)` **允许**（相位确实没到，如 N1 未入场、N4 未死亡），但**必须给具体原因**，不接受空原因。
-- `unobserved(gauge-pending:*)`（即冻结 token）**只允许出现在 mirror 列**，且票面必须逐条列出「等 #317 的哪一项能力」（G1…G8 具体编号）。
+- @@unobserved(gauge-pending:*)@@（即冻结 token，**行内必须带 @@tokenSource=ClientGaugeTokens.<字段>@@**）**只允许出现在 mirror 列**，且票面必须逐条列出「等 #317 的哪一项能力」（G1…G8 具体编号）。
 - **`must` 格（每行 body 列）不接受任何 `unobserved(*)` 作为完成**：一旦出现，该行整体记 `unobserved` 并在汇总标红，不能因 nice 格 observed 就报「行通过」。
 - **整行 `unobserved` 上限**：BK 窗最多 2 行整行 `unobserved`（预期 N1/N4，相位未到）；`N2/N3/N5` 整行 unobserved 需单条解释（A 侧本窗已 observed）。
 
