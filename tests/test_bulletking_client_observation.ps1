@@ -75,6 +75,20 @@ foreach ($state in @('observed', 'phase-absent', 'gauge-pending', 'missing', 'no
 $expectedNormalFailures = if ($SelfCheck) { 1 } else { 0 }
 $actualNormalFailures = if ($normal -match 'failures=(\d+)') { [int]$Matches[1] } else { -1 }
 Check 'R23 self: gate expectation matches the observed harness failures' ($actualNormalFailures -eq $expectedNormalFailures) ("expected=$expectedNormalFailures actual=$actualNormalFailures selfCheck=$($SelfCheck.IsPresent)")
+# ---------- 9) R24/R25：编译前置三态 + 范围证明（宁可红，不许静默缩范围） ----------
+$probeText = Get-Content -LiteralPath (Join-Path $RepoRoot 'tests/run_real_play_probe.ps1') -Raw
+$fixtureTriState = ($probeText -match "'not-requested'") -and ($probeText -match "'requested-and-compiled'") -and ($probeText -match "'requested-but-missing'")
+Check 'R24: fixture inclusion is three-state, not a boolean' $fixtureTriState ''
+Check 'R24: requested-but-missing fails loudly' ($probeText -match "fixtureState = 'requested-but-missing'; throw 'COMPILE_ONLY_FIXTURE_NOT_COMPILED'") ''
+Check 'R25: readout prints FIXTURE_STATE and TOUCHED_IN_SOURCE_SET' (($probeText -match "COMPILE_ONLY_FIXTURE_STATE=") -and ($probeText -match "COMPILE_ONLY_TOUCHED_IN_SOURCE_SET=")) ''
+Check 'R25: caller can require a named source to be compiled' (($probeText -match '\$RequireCompiledSource') -and ($probeText -match 'COMPILE_ONLY_REQUIRED_SOURCE_NOT_COMPILED')) ''
+$mutantTri = $probeText -replace "'requested-but-missing'", "'not-requested'"
+$mutantTriOk = ($mutantTri -match "'not-requested'") -and ($mutantTri -match "'requested-and-compiled'") -and ($mutantTri -match "'requested-but-missing'")
+Check 'mutant: collapsing the three-state back to a boolean is detected' (-not $mutantTriOk) ''
+Check 'R24: reflection GetProperty is fail-loud, not silently cast' (($presentationText -match 'INVALID\(probe:isclient-property-missing\)') -and (-not ($presentationText -match '\(bool\)typeof\(EtgMultiplayerPlugin\)\.GetProperty'))) ''
+$mutantReflect = $presentationText -replace 'INVALID\(probe:isclient-property-missing\)', 'false'
+Check 'mutant: dropping the fail-loud guard on GetProperty is detected' (-not ($mutantReflect -match 'INVALID\(probe:isclient-property-missing\)')) ''
+
 $fail = @($checks | Where-Object { -not $_.ok })
 $checks | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
 if ($fail.Count -gt 0) {

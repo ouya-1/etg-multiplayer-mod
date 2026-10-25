@@ -1245,6 +1245,12 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
 **⑦ 反射残留的 fail-loud（minos 附注 2，接线批一并做）**：`tests/RealPlayBossPresentationBulletKing.cs` 现存两处反射 —— `:1225 GetType().GetFields(...)` 与 `:1290 typeof(EtgMultiplayerPlugin).GetProperty("IsClient", …)`。二者**不在实现批 diff 内**，不算实现批问题；但按 #92 教训（反射静默取不到 ⇒ 两个字段永远 `unobserved`），接线批要给 `GetProperty("IsClient")` 加 **fail-loud 守卫**：属性不存在时 `GetProperty` 返回 null、后续强制转换会在字符串拼接里抛 ⇒ 必须**显式判 null 并记 `INVALID(probe:isclient-property-missing)`**，不得静默退化。
 
+**⑧ 范围证明（R25）与「先红后绿」手法（接线批及以后每批都用）**：
+- **读数覆盖哪个范围，必须有证明，不能只用个数**：`sources=132` 是数量，不是范围。做法：`-CompileOnly` 支持 `-RequireCompiledSource <叶子名>`，缺了就 `COMPILE_ONLY_REQUIRED_SOURCE_NOT_COMPILED:<名>` 直接红；读数行同时打印 `COMPILE_ONLY_TOUCHED_IN_SOURCE_SET=True|False|no-touched-cs` 与 `COMPILE_ONLY_TOUCHED=<名单>`。
+- **三态优先于布尔（R24 附则）**：`COMPILE_ONLY_FIXTURE_STATE=not-requested|requested-and-compiled|requested-but-missing`；`requested-but-missing` 直接失败，不再让「没传开关」与「路径不对」共用同一个 `False`。
+- **「先红后绿」是本项目最强的范围证明**：同一命令、同一集合，改动前在**被改文件**上红（`CS1061 …:1001`），改动后绿 ⇒ 集合包含关系由集合自身证明，不需要清单。凡争议「读数是否覆盖被改文件」，先找同一命令的先红后绿。
+- **基线自我限定（原文照录，勿删）**：「`132`/`145` 这组数不是我测的基线，是 Lead/#95 在警报里给的 `aac92ad7` 读数；我亲手只测了两棵树、两次 run；所以断言只到『当前树与 #317 合入后的树之间没有新增编译告警』，不到『与 `aac92ad7` 逐字节等同』。」⇒ 故 `warnings=145` **只在这两棵树之间可比**。
+
 **⑥ 访问器到达计数（#317 产品半的覆盖责任落在本 lane 的 #77-B）**
 
 minos 对 #317 产品半的台账原话：

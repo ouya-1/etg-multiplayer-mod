@@ -92,6 +92,8 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     # Hard gate after #85: compile every driver source with the same csc/reference set as a real
     # launch, then exit before any window/level/process work. Requires a game-root gate checkout.
     [switch]$CompileOnly,
+    # R25：调用方点名要求「这个源必须真的进编译集」，缺了就红（范围证明不能只有一个数）。
+    [string[]]$RequireCompiledSource = @(),
     [ValidateRange(60,1800)][int]$TimeoutSeconds = 360,
     [string]$ProductPath,
     # #78: the Old King presentation entry's own case selection and repeat count. Both defaults keep
@@ -420,6 +422,9 @@ if ($CompileOnly) {
     $namedSource = ''
     $namedCompileSource = ''
     $fixtureIncluded = $false
+    # R24 附则：三态优先于布尔 —— not-requested / requested-and-compiled / requested-but-missing。
+    # 原来的布尔 False 把「没传开关」和「路径不对」混成同一个值，两种都被静默接受。
+    $fixtureState = 'not-requested'
     try {
         if ($BossPresentationFixtureSource) {
             if (-not (Test-Path -LiteralPath $BossPresentationFixtureSource -PathType Leaf)) {
@@ -467,7 +472,16 @@ if ($CompileOnly) {
         }
         if ($BossPresentationFixtureSource) {
             $fixtureIncluded = @($sources | Where-Object { (Split-Path -Leaf $_) -eq 'RealPlayNamedBossFixture.cs' }).Count -gt 0
-            if (-not $fixtureIncluded) { throw 'COMPILE_ONLY_FIXTURE_NOT_COMPILED' }
+            if (-not $fixtureIncluded) { $fixtureState = 'requested-but-missing'; throw 'COMPILE_ONLY_FIXTURE_NOT_COMPILED' }
+            $fixtureState = 'requested-and-compiled'
+        }
+        # R25：点名要求的源必须在编译集里，否则红（范围证明）。
+        foreach ($requiredSource in @($RequireCompiledSource)) {
+            if (-not $requiredSource) { continue }
+            $requiredLeaf = Split-Path -Leaf $requiredSource
+            if (@($sources | Where-Object { (Split-Path -Leaf $_) -eq $requiredLeaf }).Count -eq 0) {
+                throw ('COMPILE_ONLY_REQUIRED_SOURCE_NOT_COMPILED:' + $requiredLeaf)
+            }
         }
         $guardSource = Join-Path $PSScriptRoot 'TestDesktopGuard.cs'
         if (Test-Path -LiteralPath $guardSource) {
@@ -484,6 +498,41 @@ if ($CompileOnly) {
         foreach ($source in $sources) { Write-Output ('  ' + $source) }
         Write-Output 'COMPILE_ONLY_SOURCES_END'
         Write-Output ('COMPILE_ONLY_FIXTURE_INCLUDED=' + $fixtureIncluded)
+        Write-Output ('COMPILE_ONLY_FIXTURE_STATE=' + $fixtureState)
+        if (@($RequireCompiledSource).Count -gt 0) {
+            Write-Output ('COMPILE_ONLY_REQUIRED_OK=' + (@($RequireCompiledSource) -join ','))
+        }
+        # R25：把「本批改动过的 tests/*.cs 是否在编译集里」直接打成读数（不靠数个数推断范围）。
+        # 注意：这里**不许静默降级** —— git 取不到就把原因打出来（unknown:<why>），
+        # 否则「范围证明」会退化成一句看起来正常的 no-touched-cs。
+        $touchedNames = @()
+        $touchedInSourceSet = 'unknown:not-evaluated'
+        $touchedMissing = @()
+        $repoRootForDiff = if ($project) { $project } else { Split-Path -Parent $PSScriptRoot }
+        if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+            $touchedInSourceSet = 'unknown:no-git'
+        }
+        else {
+            $mergeBase = (& git -C $repoRootForDiff merge-base main HEAD)
+            if ($LASTEXITCODE -ne 0 -or -not $mergeBase) {
+                $touchedInSourceSet = 'unknown:merge-base-failed'
+            }
+            else {
+                $touched = (& git -C $repoRootForDiff diff --name-only $mergeBase HEAD -- tests)
+                if ($LASTEXITCODE -ne 0) {
+                    $touchedInSourceSet = 'unknown:diff-failed'
+                }
+                else {
+                    $touchedNames = @($touched | Where-Object { $_ -like '*.cs' } | ForEach-Object { Split-Path -Leaf $_ })
+                    $compiledNames = @($sources | ForEach-Object { Split-Path -Leaf $_ })
+                    $touchedMissing = @($touchedNames | Where-Object { $compiledNames -notcontains $_ })
+                    $touchedInSourceSet = if ($touchedNames.Count -eq 0) { 'no-touched-cs' } elseif ($touchedMissing.Count -eq 0) { 'True' } else { 'False' }
+                }
+            }
+        }
+        Write-Output ('COMPILE_ONLY_TOUCHED_IN_SOURCE_SET=' + $touchedInSourceSet)
+        Write-Output ('COMPILE_ONLY_TOUCHED=' + ($touchedNames -join ','))
+        if ($touchedMissing.Count -gt 0) { Write-Output ('COMPILE_ONLY_TOUCHED_MISSING=' + ($touchedMissing -join ',')) }
         if ($namedSource) { Write-Output ('COMPILE_ONLY_FIXTURE_SOURCE=' + $namedSource) }
         $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
         $compileArgs = @('-nologo','-noconfig','-nostdlib+','-codepage:65001','-langversion:5','-target:library',("-out:$compileDll")) + $refs + $sources

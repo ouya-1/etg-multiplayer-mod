@@ -1013,6 +1013,17 @@ public sealed partial class RealPlayProbe
         return string.IsNullOrEmpty(guid) ? "-" : guid;
     }
 
+    // R24/附注：反射 fail-loud —— GetProperty 取不到返回 null，(bool)null 在字符串拼接里会抛；
+    // 这里显式判空并给 INVALID 记号，不让它在窗口里炸，也不静默退化成 constant。
+    private static string BossPresentationIsClientText(object mod)
+    {
+        if (mod == null) return "fixture-mod-missing";
+        PropertyInfo property = typeof(EtgMultiplayerPlugin).GetProperty("IsClient", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (property == null) return "INVALID(probe:isclient-property-missing)";
+        object value = property.GetValue(mod, null);
+        return value == null ? "INVALID(probe:isclient-value-null)" : value.ToString();
+    }
+
     private static string BossIntroFileHash(string path)
     {
         using (FileStream stream = File.OpenRead(path))
@@ -1287,8 +1298,7 @@ public sealed partial class RealPlayProbe
             ? GameManager.Instance.PrimaryPlayer.CurrentRoom : null, out active, out detail);
         IDictionary states = Field<IDictionary>("enemyStates");
         return "hosting=" + Field<bool>("hosting") + " sessionStarted=" + Field<bool>("sessionStarted")
-            + " isClient=" + (mod != null && (bool)typeof(EtgMultiplayerPlugin).GetProperty("IsClient",
-                BindingFlags.Instance | BindingFlags.NonPublic).GetValue(mod, null))
+            + " isClient=" + BossPresentationIsClientText(mod)
             + " enemyStates=" + (states == null ? -1 : states.Count)
             + " registeredId=" + registered
             + " kingPresent=" + (bossPresentationKing != null)
