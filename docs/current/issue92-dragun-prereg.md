@@ -59,7 +59,7 @@
 | 普通枪龙 prefab：`Assets/Data/Enemies/Bosses/DraGun.prefab`，`EnemyDatabase` 的 `myGuid=465da2bb086a4a88a803f79fe3a27677`；位于 bundle `EtG_Data/StreamingAssets/Assets/enemies_base_001` | UnityPy 实读（本会话）；同 bundle 另有 `DraGun_Knife`/`AdvancedDraGun`/`DraGun_Knife_Advanced` |
 | 普通 `DraGun` 子树 **0 个 ParticleSystem**；`AIAnimator.OtherVFX` 四组池：`heart_burst`/`hand_poof_left`/`hand_poof_right`/`heart_heal`，四个 VFX prefab 均为**无子节点**的叶子（`Transform,MeshFilter,MeshRenderer,tk2dSprite,tk2dSpriteAnimator,SpriteAnimatorKiller[,InvariantSpriteAnimator]`） | UnityPy 实读（本会话） |
 | `DraGunThirdEyeController` 只存在于 `AdvancedDraGun/GreenEye`（3 个 PS：`VFX_Gold_Dragun_Eye_Fire_Exhaust` + `_Interior` + `_Interior_rear`）⇒ **属 #93**，普通枪龙没有该组件、没有对应粒子根 | UnityPy 实读（本会话）；`decompiled/DraGunThirdEyeController.cs:29-61` |
-| 第 5 层 Boss 房间原型 `DraGunRoom01`（`category=3`=BOSS）与 `BossTable_05_Dragun` 在 bundle `shared_auto_001` | UnityPy 实读（本会话）；枚举 `decompiled/PrototypeDungeonRoom.cs:10-21` |
+| 第 5 层 Boss 房间原型 `DraGunRoom01`（`category=3`=BOSS）在 bundle `shared_auto_001`；层判定以 `AAA_BOSS_MANAGER.BossFloorData`（pathId 5974075702160152746）为准，5 层 Forge 组含 `05_Dragun` | UnityPy 实读（本会话；层映射由 #80 同读法给出）；枚举 `decompiled/PrototypeDungeonRoom.cs:10-21` |
 
 ### 1.4 客户端副本的实际承载（当前 main，HEAD 89bf7d2）
 
@@ -165,7 +165,7 @@
 - **目标夹具**：`tests/fixtures/boss-presentation-dragun-room/`，必须由 `tests/fixtures/boss-presentation-template/new_fixture.ps1` 生成（唯一合规范例 `tests/fixtures/boss-presentation-gorgun-room/`）：
   `new_fixture.ps1 -BossSlug dragun -Issue 92 -BossGuid 465da2bb086a4a88a803f79fe3a27677 -TargetFloor 5 -ExpectedRoomName DraGunRoom01 -BossType Dragun -ObservationSeconds 180`
   ⇒ `testId=boss-presentation-dragun-room`、`mode=native-elevator-direct-boss-room`、`bossType=Dragun`、`targetFloor=5`、`expectedRoom.name=DraGunRoom01`。
-- **参数证据**：`BossGuid=465da2bb086a4a88a803f79fe3a27677` = `Assets/Data/Enemies/Bosses/DraGun.prefab` 的 `EnemyDatabase.myGuid`（UnityPy 实读）；`DraGunRoom01` = `shared_auto_001` 内的 `PrototypeDungeonRoom`（`category=3`=BOSS，`decompiled/PrototypeDungeonRoom.cs:10-21`），同 bundle 有 `BossTable_05_Dragun` 证明第 5 层；`ObservationSeconds=180` 覆盖入场 + 战斗 + 濒死 + 死亡 + 退场。
+- **参数证据**：`BossGuid=465da2bb086a4a88a803f79fe3a27677` = `Assets/Data/Enemies/Bosses/DraGun.prefab` 的 `EnemyDatabase.myGuid`（UnityPy 实读）；`DraGunRoom01` = `shared_auto_001` 内的 `PrototypeDungeonRoom`（`category=3`=BOSS，`decompiled/PrototypeDungeonRoom.cs:10-21`）；**层判定以 `AAA_BOSS_MANAGER.BossFloorData`（pathId 5974075702160152746）为准**，5 层 Forge 组含 `05_Dragun`（`BossTable_XX` 前缀不是层号）；`ObservationSeconds=180` 覆盖入场 + 战斗 + 濒死 + 死亡 + 退场。
 - **合规 7 条映射**：
   - (a) 独立具名目录 + 模板生成；`issue-registration.md` 含精确 `test_id`。
   - (b) `fixture.json` `mode=native-elevator-direct-boss-room`；生成的 `run.ps1` 强制该 mode，preview 固定 `transport=descend:warp-elevator`、`floorProgressionSwitches=(none)`、`normal-room-combat=false`、`characterAttack=unchanged`；不传 `-FloorProgression`。
@@ -610,6 +610,128 @@ DRAGUN-SUMMARY-SELFCHECK PASS nativeUnityExecution=False
 - 夹具与表逐项对齐：`targetFloor=5` ✔、`bossGuid=465da2bb086a4a88a803f79fe3a27677` ✔、`expectedRoom.name=DraGunRoom01` ✔。
 - **tileset 说明（不猜、不自造字段）**：main 生成器无 tileset 参数（`grep -n Tileset tests/fixtures/boss-presentation-template/new_fixture.ps1` = **0 命中**），故 route 仅用 `floor=5` 表达，`FORGEGEON` 由 pin 的原生层→tileset 链解析；本 PREREG 记录表值作为判据来源，但不注入路由字段。
 - 无 `UNVERIFIED` 行涉及本票（`:63` 为 verified）。
+
+---
+### 9.14 口径更正：层判定以 `BossFloorData` 为准（`BossTable_XX` 前缀不是层号）
+
+sishyphus 转达全线更正（#80 用 UnityPy 只读实读 `AAA_BOSS_MANAGER.BossFloorData`，pathId `5974075702160152746`，8 层权威映射）：
+
+| 层 | tileset | 该层 Boss 组 |
+| --- | --- | --- |
+| 1 | `CASTLEGEON`=2 | `01_BulletBros` / `01_BulletKing` / `01_GatlingGull` |
+| 2 | `GUNGEON`=1 | `02_Bashellisk` / `02_Beholster` / `02_Meduzi` |
+| 3 | `MINEGEON`=16 | `03_Powderskull` / `03_Tank` / `03_MineFlayer` |
+| 4 | `CATACOMBGEON`=32 | `04_DemonWall` / **`02a_HighPriest`** / `04_Statues` |
+| 5 | `FORGEGEON`=64 | **`05_Dragun`** |
+| 6 | `HELLGEON`=128 | `06_Lich` |
+| 隐藏 | `Sewers`(4) / `Cathedral`(8) | `01a_Blobulord` / `04_OldKing` |
+
+- **本票影响**：层判定路径由「`BossTable_XX` 前缀推层」改为 **`BossFloorData` 权威映射**；结论不变——High Dragun 属 **第 5 层 Forge / `FORGEGEON`**（`05_Dragun` 在 5 层组）。已在 §3.2 D 与 §1.x 证据行把「`BossTable_05_Dragun` 证明第 5 层」改为 BossFloorData 口径。
+- **不再使用的推理**：`02a_HighPriest` 属 **4 层**、`01a_Blobulord` 属隐藏 `Sewers`、`04_OldKing` 属隐藏 `Cathedral` —— 后缀字母不代表层。
+- **身份 guid 交叉**：`AIActor.EnemyGuid` 即身份 guid（#80 同读法 11 个已知 Boss 全等），本票 `465da2bb086a4a88a803f79fe3a27677` 与之独立来源（`DraGun.prefab` 的 `EnemyDatabase.myGuid`）一致。
+- 资产表新增 §1.2 的提交为 `578d5b6`（等签章）；本 PREREG 引用其口径，不引用其提交号作为证据。
+
+---
+### 9.15 收单形态自评（Lead 收单政策，2026-10-25）
+
+**政策三条充分条件逐条自评**：
+
+| 条件 | 本票现状 | 判定 |
+| --- | --- | --- |
+| 1) P0/主判据全部有真实原生读数且 PASS（不接受推算、不接受主机侧替代客机侧） | **零原生读数**：本 lane 未开过窗，`tests/fixtures/boss-presentation-dragun-room` 从未在原生跑过；只有离线门（wire/sampler/transport/compile）+ 观察器离线自证 | **不满足**（且不推算、不用主机侧读数冒充客机侧） |
+| 2) 每条 `UNCOVERED(...)` 有明确归属（挂 #316/#317/route 能力票，或 Lead 批「超出本票范围」） | 见下表；**G2 音频 / 骨屑 / 房间 `customAmbient` 三项承接票 = `#318`（`[product] 客机 Boss 剩余表现通道`）** | **有归属（#318）；Lead 不批「超出本票范围」** |
+| 3) 每条 `INCOMPLETE(...)` 写明「载体退役 / 相位未发生 / 量具缺陷」且不含「没实现当没发生」 | 观察器已无桩路径（§9.12 S5 词表守卫）；`INCOMPLETE` 两类语义见下 | **满足（机制已自证），但当前无窗可产读数** |
+
+**UNCOVERED 归属表**：
+
+| 代码 | 归属 | 状态 |
+| --- | --- | --- |
+| `UNCOVERED(route:probe-offline-compile)` | 本票自证闭环（main runner `-CompileOnly`） | **已关闭**（`COMPILE_ONLY_SOURCES=133` / `FIXTURE_INCLUDED=True` / `cscExit=0`） |
+| `UNCOVERED(product-gap:g2-direct-audio)`（战斗/濒死直发音效 `Play_BOSS_dragun_thunder_01`、`SwitchToDragunTwo`） | 承接票 = **#318**（`[product] 客机 Boss 剩余表现通道`） | 已归属 |
+| `UNCOVERED(product-gap:dragun-spawnbones-debris)`（死亡骨屑 `SpawnBones`） | 承接票 = **#318**（`[product] 客机 Boss 剩余表现通道`） | 已归属 |
+| `UNCOVERED(product-gap:room-customAmbient)`（房间 `runtimePrototypeData` 原型字段未镜像，只镜像全局 `RenderSettings.ambientLight`） | 承接票 = **#318**（`[product] 客机 Boss 剩余表现通道`） | 已归属 |
+
+> 备注：**Lead 不批「超出本票范围」**（那等于藏缺口）；三条缺口已回填承接票 **#318**（`[product] 客机 Boss 剩余表现通道`，sisyphus 给定票号），本表状态改为「已归属」。
+| `UNCOVERED(route:dragun-floor5)`（仅当窗内 pin 解析不到第 5 层 tileset 时启用） | route 能力票（#86 系） | 条件性，未触发 |
+| 白闪 0.01 s 首帧漏采风险（20 Hz 采样） | `#316` 帧级采样（若窗内出现漏帧证据） | 条件性，未触发 |
+
+**INCOMPLETE 语义分类**：
+
+- `INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)` —— 有窗、有读数时才会出现；空相位由 `PhaseAbsent[i]` 显式标成 **`unobserved(phase-absent)`**（= **相位未发生**），不是「没实现」。
+- `INCOMPLETE(input-missing)` —— 负控路径（S4：删/破坏输入 ⇒ `unobserved(input-missing:crack)`），属 **量具缺陷**暴露，**不会**静默记 0。
+- **载体退役** 类：N5 读 `hostRetired`/`clientRetired` 与复原 delta，退役后不再取新值，只在收据里标注「载体已退役」。
+- 本票**禁止**「没实现却当没发生」：静态守卫 `tests/test_dragun_observation_summary.ps1` 出现 `not-implemented` 即失败。
+
+**`seed=0` 口径（R2，sisyphus 转达）**：`seed=0` 是 main 生成器 `-Seed` 的默认值，语义为「无种子基线」（legacy），`Get-BossRoutePlan` 跳过 baseline 校验；**目标层没有已确认种子基线时，`seed=0` 是被认可的写法，不要填猜测 seed**。本票当前 `seed=892748981` + `pinBossRoom=true` ⇒ `SeedBaseline=unknown`（按设计不阻断）；若后续要求消除 `unknown`，用 main 生成器 `-Seed 0` 重生成即可，不改任何路由字段。
+
+**收单形态判定（三种之一）**：开窗前为「尚不可收单」；**GO-92 首窗后已定形 = `卡住了` / `BLOCKED(route:elevator-unavailable)`**（详见 §9.16：路由能力缺口、非产品缺陷、不占原生槽，票保持 open）。窗后按结果落：P0 全 PASS ⇒ `通过关闭`；有失败读数且属产品问题 ⇒ `退回修正`；结构不可达 ⇒ `BLOCKED(<具体码>)`。
+
+**关于 `#317`（客机入场泛化）**：本票客机入场走 **0xBB 专属车道**（§3.5 B 类自证：`DragunIntroWire/Capture/Transport/Visual` + `EtgMultiplayerWorld.cs:343`），**不依赖 #317**，故 `#317` 未落地**不阻塞**本票条件 1。**Fallback（写明）**：若 minos 判 §3.5 不成立，则 N1 入场改为 `UNCOVERED(product-gap:client-boss-intro-gull-only)` 并归 **#317**，本票条件 1 随之变为不可能满足，直到 #317 落地。
+
+---
+### 9.16 收窗诊断（GO-92，`INVALID(fixture:elevator-unavailable)`）——路由能力缺口，非产品缺陷
+
+**收单形态**：`卡住了` —— `BLOCKED(route:elevator-unavailable)`；票保持 open，本 lane 转入离线诊断，不占原生槽。
+
+**因果方向（先写清，防误读）**：窗在「进电梯去第 5 层」这一步就 fail-closed，**根本没进 boss 房**。因此 `bossGuidSeen=-`、`bossPlacedCount=-1`、`pinUsed=False`、`armWrites=0` 全是「没到那一层」的**必然后果**，**不是** pin 坏了——`pinResolveHow=…match=DraGunRoom01/0a2135dc…/FORGEGEON` 已证明 pin 解析链路通，只是楼层没生成所以没得 arm。产品侧由 `#323` 确认（A/B NRE `0/0`、无 `RUNTIME_EXCEPTION`）。
+
+#### ① `counter-not-advanced before=2 after=2` 在数什么
+
+```csharp
+// src/EtgMultiplayerMod.cs:918-919
+private int hostFloorCounter;       // host: floors entered this session
+private int myFloor;                // client: last floor number told by host
+// src/EtgMultiplayerFloors.cs:614
+hostFloorCounter = floor.generation;
+```
+
+- 夹具读数点：`tests/RealPlayBossPresentationFixture.cs:231-233` `BossFixtureFloorCounter()` → `Field<int>(role == "A" ? "hostFloorCounter" : "myFloor")`。
+- **结论**：这是「**本会话已进入的层数/代际**」，**不是**电梯楼层计数、**不是**已解锁楼层数。`before=2 after=2` = 主机本会话只进过 2 个层、离场后层数没推进 ⇒ 没进第 3 层，自然没到第 5 层。
+
+#### ② 电梯捷径解锁：本路径不依赖解锁（源码依据）
+
+- `decompiled/ElevatorDepartureController.cs`：`grep -c GameStatsManager` = **0**；唯一模式/覆盖检查在 `:88`（`CurrentGameMode`、`LevelOverrideState == TUTORIAL`）。
+- 捷径解锁只在 **`decompiled/ShortcutElevatorController.cs`**：`:177` `requiredFlag == NONE || GetFlag(requiredFlag)`、`:299` `SetFlag(...)`、`:341-350` `SHERPA_UNLOCK1..4_COMPLETE`。
+- 离场链路：`DoDeparture()`（`:494`）→ `TransitionToDoorClose`（`:280`，等动画完成回调）→ `TransitionToDepart`（`:286`，`:324` `DelayedLoadNextLevel(0.5f)`）。
+- **结论**：本窗走层内电梯 `ElevatorDepartureController`，其离场链路**不读任何解锁标志** ⇒ 「本路径根本不依赖解锁」；(a)「换真实存档副本+确认捷径字段」对本次失败**无解释力**。
+- 诚实边界：本结论是**源码依据**，非窗内读数（本 lane 无原生槽，未读 `SlotA.save` 解锁位）。
+
+#### ③ seed 不一致：请求 `861003981` vs 层内 `861011900` = 正常派生，已传入
+
+```csharp
+// src/EtgMultiplayerMod.cs:161
+private const int SeedFloorStride = 7919; // derive(floor) = hostSeed + floor*stride
+// src/EtgMultiplayerMod.cs:2956-2958
+private static int DerivedSeed(int baseSeed, int floor)
+{
+    return (baseSeed + floor * SeedFloorStride) & 0x7FFFFFFF;
+}
+// src/EtgMultiplayerFloors.cs:399-400
+floor.generation = hostFloorCounter + 1;
+floor.seed = DerivedSeed(hostSeed, floor.generation);
+```
+
+- 计算：`861003981 + 1 × 7919 = 861011900` ⇒ 与 `DUNGEON-LAYOUT CAPTURE floor=1 seed=861011900`（`src/EtgMultiplayerDungeonLayout.cs:84` 打印 `floor.generation`/`floor.seed`，即**派生值**）**逐位相符**。
+- **结论**：seed **已传入且按层派生**，**不是** wrapper 丢参数（≠ #82 的 `$preflightArgs` 缺 `RoutePlan`）。映射：`floor N seed = base + 7919·N`。
+- 口径说明：我提交夹具 seed = `892748981`，该窗请求 `861003981` ⇒ 窗经 wrapper `-Seed` 覆盖（`run.ps1:45` 仅 `seed > 0` 时覆盖），属 §9.15 R2 允许路径。
+
+#### ④ 选定改法 + 新增负控
+
+- **不改 seed / 不改 pin / 不换存档**；走 **(b) 真实下层链** 方向，但**先补可观测项再开窗**：离场链任一拍缺失都会永不换层，故新增观测 `m_isArrived`、电梯 animator 当前 clip 与 `AnimationCompleted` 是否挂上、`BossFixtureDepartPath`、产品 `DelayedLoadNextLevel` 记账（`src/EtgMultiplayerFloors.cs:250` 前缀只拦客机，主机 A 不受阻——与「B 无收据」一致）。
+- 耗时预算：下层链 3 次（2→3→4→5）离场+加载；`-Seconds` ≥ 现 180 + 3×(离场 0.5 s + 加载 + 走廊行走)，具体值等首窗实测再定，不填猜测。
+- **新增负控（离线，`-- src` = 0）**：`tests/test_boss_fixture_elevator_gate.ps1` —— 三处 fail 文案集中到纯函数 `BossFixtureElevatorGate`（`tests/RealPlayBossPresentationFixture.cs` 尾部 `<ELEVATOR-GATE-BEGIN/END>` 区），离线断言「电梯不可用必须 fail-closed 且错误码可读」。
+
+```
+ELEVATOR-FAILCLOSED finished checks=9 failures=0 failed=[]
+ELEVATOR-FAILCLOSED-C3 INVALID(fixture:elevator-unavailable) detail=counter-not-advanced before=2 after=2 departPath=native-DoDeparture-fallback
+ELEVATOR-FAILCLOSED-C4 verdict=<none>
+ELEVATOR-FAILCLOSED-CHECKS checked=9 failed=[] nativeUnityExecution=False
+```
+
+- C1 `no-player` / C2 `no-elevator scanned=3` / C3 复现窗口原串（逐字相同）/ C4 楼层前进**不误报** / C5 码可读（`INVALID(` + `detail=`）。
+- route 门复跑：`tests/test_boss_route_plan.ps1` → **`pass=19 fail=0`**（实测 19 例，不照抄 20/20）。
+- 门内复跑：`-BuildOnly` error CS=0，DLL 4,468,736 B / `36e0fb370325ad27fff4d9ff8bd019e8e165618de24f4371bfb72419168a6e80`；`-CompileOnly`（driver + pin 夹具 + `-RoutePlan`）= `COMPILE_ONLY_SOURCES=133` / `FIXTURE_INCLUDED=True` / exit 0；观察器自证 `DRAGUN-OBSERVATION-GATE-CHECKS checked=41 failed=[]`。
+- **`-- src` = 0**（只动 `tests/RealPlayBossPresentationFixture.cs` + 新增 `tests/test_boss_fixture_elevator_gate.ps1` + 本 PREREG）。
 
 ---
 `rebaselined:a6b820f→de8a41c→89bf7d2→a081604→ae8ab8a→69bcc85→32ed5e5, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation closed, §9.8 minos text fixes, §9.9 fixture, §9.10 main-runner precheck + N1-N5 bindings, §9.11 pin + final precheck)`
