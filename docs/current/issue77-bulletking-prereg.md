@@ -658,6 +658,55 @@ Lead 要求每张 Boss 票在 PREREG 里二选一声明客机入场回放入口�
 
 **采样频率与归属（sisyphus 2026-10-25 定口径）**：本票采样 4 Hz（`next = now + 0.25f`），判据为签名/逐键相等；**逐帧级一致性不在本票范围，归 `#316`**。条件②因此有归属。
 
+### 7.17 GO-77 实测后的观察器接线（gull 已验证形态）
+
+**GO-77 实测现象**：A/B 两端都是 `observation.status=INCOMPLETE(native-presentation-not-implemented)`、`N1..N5` 全 `unobserved`、`notes=` 模板串 ⇒ 收据里拿到的是**默认观察对象**，说明收尾代码没跑。
+
+**根因（我这边）**：旧实现的 `SummarizeBulletKingObservation()` 写在 `while` 循环**之后**。窗口切场景 / `StopCoroutine` / Dispose 时协程被中断，循环之后的代码永不执行，于是 N1..N5 / status / notes 一次都没写回，收据只剩默认值。这正是 gull 夹具当年用 `try/finally` 修掉的同一个坑（`RealPlayBossPresentationGatlingGull.cs:571-572` 的原注释就是这件事）。
+
+**本轮接线（照 gull 已验证形态）**
+
+| 形态要素 | 落点 |
+| --- | --- |
+| `BK-OBSERVER attach` 首行（带 role/product/room/bossGuid/targetFloor/budgetSeconds） | `ObserveBulletKingPresentation` 开头 |
+| 每相位一行 `BK-OBSERVER attach role=… phase=… samples=…` | 相位变化时（`BkPhase()`: begin/intro/fight/death/retired/waiting） |
+| `BK-ALIVE observedSeconds=… samples=… phase=…` | 每 2 s（= 8 × 0.25 s） |
+| `0.25 s` 采样与发布节奏 | `next = now + 0.25f` |
+| `observedSeconds` + `exitReason` | `exitReason ∈ {deadline, death-chain, retired, disposed}`，`BkElapsed()` 取整 |
+| `BK-SUMMARY` / `BK-OBSERVER exit` | **`try/finally` 的 finally 里**，协程被 Dispose 也照样出收尾 |
+| `windowFull` | `BulletKingObservationVerdicts.WindowFull(observedSeconds, exitReason, budgetSeconds)`；`budgetSeconds` 来自 `BossFixtureRegistrationIdentity.observationSeconds`（= fixture.json 的 120 s），**驱动里没有硬编码阈值** |
+| 收尾行不被日志上限吞掉 | `BulletKingLog` 对 `BK-SUMMARY`/`BK-OBSERVER exit`/`RESULT`/`N1..N5` 豁免 240 行上限 |
+
+**新判据语义（Lead 2026-10-25 定，避免歧义）**
+
+- 观察器**从没进过 Boss 房** ⇒ N1..N5 全部 `unobserved(phase-absent:never-entered-boss-room)`（`BulletKingReadings.enteredRoom=false`）。
+- **进了房但一次都没采到** ⇒ 全部 `unobserved(phase-absent:no-samples)`。
+- 相位确实没发生 ⇒ `unobserved(phase-absent:<具体原因>)`：`intro-not-started` / `no-fight-samples` / `no-toadie` / `toadie-stable` / `no-death` / `wall-not-open`。
+- `native-presentation-not-implemented` 只适用于「进了房但驱动返回未实现」；本观察器**永不**返回它（判据层常量 `NotImplemented` 只作禁止值 + 门断言 + 自证 `AssertNoStub`）。
+
+**门读数（本轮，全绿）**
+
+| 门 | 读数 |
+| --- | --- |
+| static | `bulletking presentation statics: 35 checks`；`fixture compliance: **122** checks`（新增 12 条：never-entered/no-samples/attach/ALIVE/SUMMARY/exit/windowFull/budget-from-fixture/无硬编码 120/finally/enteredRoom/桩串排除） |
+| observation | `observer self-check: **checked=66 passed=66 failed=[]**`（新增：never-entered、no-samples、windowFull 4 例、enteredRoom/observedSeconds/exitReason 记录）；`analyzer self-check: checked=8 passed=8 failed=[]` |
+| transport | 0xCE 三点断言全绿：`Row(0xCE, ChannelId.Event, DeliveryKind.ReliableNoNagle …)`、`IsCompletePacket` 形状分支、`IsWorldPayload` 白名单（均在 statics 35 内） |
+| 编译前置 | 产品 `-BuildOnly` → `BUILD_EXIT=0`、`error CS=0`；`-CompileOnly -RoutePlan …` → `COMPILE_ONLY_EXIT=0`、`SOURCES=133`、`FIXTURE_INCLUDED=True`、`error CS=0` |
+
+**边界（本条遵守）**：没动 `tests/RealPlayBossPresentationFixture.cs`（#86）、没动 gull 夹具、没动 #316 产品访问器；**seed/route 基线交给 #322**，本 lane 未改任何 seed；观察器仍**永不**自证 PASS（status 固定 INCOMPLETE，PASS 由分析器交叉判定）。
+
+**身份（本轮）**
+
+| 项 | 值 |
+| --- | --- |
+| HEAD | `b83f432cc0050c3e1b72c829e05a727be122bce0` |
+| merge-base | `b22352f5e9267dfa79fefdbbaa00070c90213bb6`（= 当前 main） |
+| cumulative（MB..HEAD，src+tests） | **51,963 B** / **4 文件** / sha256 `2a07fd637061504dacb36acdca08184a5824af29f6d2c50df8c41b3f3042b6a0` |
+| incremental（上一提交..HEAD） | 与 cumulative 相同（本轮之前的代码已随 `ed16601` 进 main） |
+| `-- src` 增量 | **0 文件** |
+| overlapFiles | `tests/BulletKingObservationVerdicts.cs`、`tests/BulletKingObservationVerdictsTests.cs`、`tests/fixtures/boss-presentation-bulletking-room/RealPlayBossPresentationBulletKing.cs`、`tests/test_bulletking_room_native.ps1`、`docs/current/issue77-bulletking-prereg.md` |
+
+**送签口径**：接线完成，等排窗（`#82b → #77b → #89 → #92`）；开窗前必须过 `seedBaseline=matches` 且 `bossGuidSeen != -`（seed 由 #322 修，我不动）。
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |
