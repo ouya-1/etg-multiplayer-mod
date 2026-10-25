@@ -197,6 +197,7 @@ public sealed partial class RealPlayProbe
     private float BossFixtureFloor1ReadySeconds = -1f;
     private float BossFixtureFloor2ReadySeconds = -1f;
     private int BossFixtureSlot;
+    private string BossFixturePinAuthorityState = "-";
     private RoomHandler BossFixtureRoom;
     private string BossFixtureRoomNameState = "-";
     private string BossFixtureRoomGuid = "-";
@@ -447,6 +448,12 @@ public sealed partial class RealPlayProbe
     private bool BossFixtureResolvePin()
     {
         if (!BossFixturePinBossRoom) return true;
+        if (!BossFixtureIsHostAuthority())
+        {
+            // 客机不选房 ⇒ 解析/钉房没有意义；保持 PinnedRoom=null 让 arm 路径整体空转。
+            BossFixtureLogBoth("pin resolve n/a(client-not-boss-authority) role=" + role + " slot=" + BossFixtureSlot);
+            return true;
+        }
         GlobalDungeonData.ValidTilesets tileset;
         if (!BossFixtureTryTargetTileset(out tileset))
         {
@@ -471,9 +478,22 @@ public sealed partial class RealPlayProbe
         return true;
     }
 
+    // 选房是**主机权威**：客机的 SelectBossRoom() 不会被调用（GO-77b3：B 侧 selects=0 而 A 侧 selects=4）。
+    // 所以 pin 相关的解析/arm/审计只对 slot==0 生效；客机侧记 n/a，不记失败。
+    private bool BossFixtureIsHostAuthority()
+    {
+        return BossFixtureSlot == 0;
+    }
+
+    private string BossFixturePinAuthority()
+    {
+        return BossFixtureIsHostAuthority() ? "host" : "client(n/a)";
+    }
+
     private void BossFixtureArmPin()
     {
         if (!BossFixturePinBossRoom || BossFixturePinnedRoom == null) return;
+        if (!BossFixtureIsHostAuthority()) return;
         int current = BossFixtureCurrentFloor();
         if (current < BossFixtureTargetFloor - 1) return;
         int before = BossFixturePinArmWrites;
@@ -490,8 +510,19 @@ public sealed partial class RealPlayProbe
     {
         if (!BossFixturePinBossRoom) return true;
         RealPlayBossRoomEntry.Clear();
+        BossRoomPinSelectHook.TargetFloor = BossFixtureTargetFloor;
+        if (!BossFixtureIsHostAuthority())
+        {
+            // 客机侧 selects=0 是**结构性事实**，不是失败：选房由主机权威完成（GO-77b3 实测 A=4 / B=0）。
+            BossFixturePinAuthorityState = "client(n/a)";
+            BossFixtureLogBoth("pin hook n/a(client-not-boss-authority) role=" + role + " slot=" + BossFixtureSlot
+                + " " + BossRoomPinSelectHook.Receipt());
+            return true;
+        }
+        BossFixturePinAuthorityState = "host";
         // 选房入口钩子必须真的被调用过：writes=0 说明 SelectBossRoom 从未经过钩子，pin 必然没参与选房。
-        BossFixtureLogBoth("pin hook " + BossRoomPinSelectHook.Receipt());
+        BossFixtureLogBoth("pin hook role=" + role + " slot=" + BossFixtureSlot
+            + " pinAuthority=" + BossFixturePinAuthorityState + " " + BossRoomPinSelectHook.Receipt());
         // 失败码细分（PREREG 7.27.3）：selects==0 只能说明「钩子装好之后没有 select」，
         // 最常见原因是钩子装晚（floor 1 的生成早于安装）；只有当 select 真的发生过、但第一次没 arm，
         // 才是真正的时序竞态。两者混用会把 windows 的诊断带偏一整轮。
@@ -2028,7 +2059,7 @@ public sealed partial class RealPlayProbe
         }
         // PREREG 7.27.3：钩子必须在 floor 1 **生成之前**装好 —— floor 1 的生成正是下面那次等待的事件，
         // 而 SelectBossRoom() 只在该次生成里被调用。早装失败不致命：floor1-ready 之后还会再 resolve 一次。
-        if (BossFixturePinBossRoom)
+        if (BossFixturePinBossRoom && BossFixtureIsHostAuthority())
         {
             BossFixtureStage = "pin-arm-early";
             yield return BossFixtureWait("game manager for pin",

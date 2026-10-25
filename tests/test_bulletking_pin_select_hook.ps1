@@ -28,6 +28,12 @@ Check 'hook records firstSelectArmed before Room null early-return' ($entryText 
 Check 'hook receipt reports firstSelectArmed (not armedBeforeSelect)' (($entryText -match 'firstSelectArmed=') -and ($entryText -notmatch 'armedBeforeSelect=')) ''
 Check 'hook exposes Reset and clears counters' ($entryText -match '(?s)public static void Reset\(\).*?Selects = 0;.*?FirstSelectArmed = false;') ''
 Check 'hook receipt separates selectFloor from targetFloor' (($entryText -match 'selectFloor=') -and ($entryText -match 'targetFloor=')) ''
+Check 'fixture defines host-authority helper (slot==0)' ($fixtureText -match 'bool BossFixtureIsHostAuthority\(\)[\s\S]{0,120}?BossFixtureSlot == 0') ''
+Check 'legacy per-frame arm loop is host-only' ($fixtureText -match 'if \(!BossFixtureIsHostAuthority\(\)\) return;') ''
+Check 'resolve skips on client with n/a(client-not-boss-authority)' ($fixtureText -match 'pin resolve n/a\(client-not-boss-authority\)') ''
+Check 'FinishPin records client n/a instead of failing' ($fixtureText -match 'pin hook n/a\(client-not-boss-authority\)') ''
+Check 'pin hook receipt carries pinAuthority' ($fixtureText -match 'pinAuthority=" \+ BossFixturePinAuthorityState') ''
+Check 'early-arm block is host-gated' ($fixtureText -match 'if \(BossFixturePinBossRoom && BossFixtureIsHostAuthority\(\)\)') ''
 Check 'fixture arms hook after resolve' ($fixtureText -match 'BossRoomPinSelectHook\.Arm\(pinned\);') ''
 Check 'fixture requires hook ran (pin-never-select)' ($fixtureText -match 'INVALID\(fixture:pin-never-select\)') ''
 Check 'fixture splits selects==0 into pin-hook-installed-after-generation' ($fixtureText -match 'if \(BossRoomPinSelectHook\.Selects <= 0\)[\s\S]{0,400}?INVALID\(fixture:pin-hook-installed-after-generation\)') ''
@@ -37,7 +43,7 @@ Check 'fixture early-arm is tolerant (deferred, not fail)' ($fixtureText -match 
 Check 'fixture early-arm waits for GameManager before resolving' ($fixtureText -match 'BossFixtureWait\("game manager for pin"') ''
 Check 'fixture sets TargetFloor for the receipt' ($fixtureText -match 'BossRoomPinSelectHook\.TargetFloor = BossFixtureTargetFloor;') ''
 Check 'fixture disarms hook after audit' ($fixtureText -match 'BossRoomPinSelectHook\.Disarm\(\);') ''
-Check 'fixture logs hook receipt' ($fixtureText -match '"pin hook " \+ BossRoomPinSelectHook\.Receipt\(\)') ''
+Check 'fixture logs hook receipt' ($fixtureText -match '"pin hook n/a\(client-not-boss-authority\)' -or $fixtureText -match '"pin hook role=" \+ role') ''
 
 # ---- 计划层：route.json 声明 seedBaseline，取值域内；负控改成 pin 必须红 ----
 $planChecks = @()
@@ -130,7 +136,14 @@ Check 'mutant: guard reverted to Writes<=0 breaks the guard source assertion' ((
 Check 'mutant: reverted guard reintroduces the blind spot (selects=2 writes=1 => not red)' ((Test-PinGuardFromText -Text $mutantGuard -Selects 2 -FirstSelectArmed $false -Writes 1) -eq $false) 'blind spot returns under the old guard'
 
 # 分组计数自动化（记录项 2）：前缀映射，任何未映射的检查 ⇒ 红；六组之和必须等于总数。
-$groupPrefixes = [ordered]@{ struct = @('hook ', 'fixture ', 'guard function'); truth = @('guard'); mutants = @('mutant:'); plan = @('plan:'); mismatch = @('route.json vs fixture.route mismatch'); equal = @('route.json vs fixture.route equality') }
+$groupPrefixes = [ordered]@{
+    struct = @('hook ', 'fixture ', 'guard function', 'legacy ', 'resolve ', 'FinishPin ', 'early-arm ', 'pin hook ')
+    truth = @('guard')
+    mutants = @('mutant:')
+    plan = @('plan:')
+    mismatch = @('route.json vs fixture.route mismatch')
+    equal = @('route.json vs fixture.route equality')
+}
 $groupCounts = [ordered]@{ struct = 0; truth = 0; mutants = 0; plan = 0; mismatch = 0; equal = 0 }
 $unmapped = @()
 foreach ($c in $checks) {

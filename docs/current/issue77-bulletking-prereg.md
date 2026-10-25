@@ -1023,6 +1023,24 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 - **门**：`tests/test_bulletking_pin_select_hook.ps1` **27 → 36 checks**。
 - **本批门读数**：pin-hook 36 / route-plan 25 / argv 15 / compliance 128 / presentation 71+66+8+35 / binding 82(skipped=9) / mutations 34(skipped=0)。
 
+#### 7.27.5 GO-77b3 收窗记录：守卫作用域错误（客机不选房），不是 pin 时序问题
+
+**A 侧（主机）阳性读数（原样，证明 §7.27.4 的早装修法有效）**：`pin hook selects=4 writes=4 firstSelectArmed=1 selectFloor=1 targetFloor=1 t=26.74` ⇒ floor 1 的 `SelectBossRoom()` **确实发生在钩子装好之后**，早装段生效。
+
+**B 侧（客机）读数**：`selects=0 writes=0 firstSelectArmed=0 selectFloor=-1 t=-1.00` ⇒ 触发 `INVALID(fixture:pin-hook-installed-after-generation)`，窗口在 B 侧终止、A 侧虽有阳性读数却未落收据。
+
+**判读（高置信）**：**选房是主机权威 —— 客机的 `BossManager.SelectBossRoom()` 根本不会被调用**。所以「`selects>=1` 两侧都必须满足」是**夹具缺陷（守卫作用域错）**，不是产品问题、也不是 pin 时序问题。
+
+**`armWrites=1529` 的成因（已查明，不是 `Reset()` 失效）**：存在两条 arm 路径。①**钩子路径**：`BossRoomPinSelectHook`（计数器 `Selects/Writes`，由 `Reset()` 清零）——本窗 B 侧为 0；②**遗留的每帧路径**：`BossFixtureArmPin()`（`RealPlayBossPresentationFixture.cs:483-505`）在等待循环里**逐帧**调用 `RealPlayBossRoomEntry.Arm(...)`，累加的是**夹具字段** `BossFixturePinArmWrites`（`Reset()` 不管它）。客机侧 `BossFixturePinnedRoom` 解析成功（原型表不依赖权威）⇒ 每帧都 arm ⇒ 1529 次。**它本身就是「客机侧不该跑这套逻辑」的第二份证据**。
+
+**修法（已落地，tests-only）**：
+- 新增 `BossFixtureIsHostAuthority()` = `BossFixtureSlot == 0`（slot 读产品 `mySlot`）；`BossFixturePinAuthority()` 返回 `host` / `client(n/a)`。
+- **host-only**：早装段（`if (BossFixturePinBossRoom && BossFixtureIsHostAuthority())`）、遗留每帧 arm（`if (!BossFixtureIsHostAuthority()) return;`）、resolve（客机直接 `return true` 且不登记 PinnedRoom ⇒ arm 路径整体空转）、`FinishPin` 的钩子守卫（客机在守卫之前短路）。
+- **客机记 n/a，不记失败**：`pin hook n/a(client-not-boss-authority) role=<r> slot=<n> <receipt>`；收据新增 `role= / slot= / pinAuthority=` 三个字段，避免下次把「客机不选房」误读成「钩子装晚」。
+- **规则化**：`selects=0` 只有在 **host 侧**才是失败信号；客机侧 `selects=0` 是**结构性事实**（不选房）。凡涉及「谁执行」的守卫，必须先判角色再判读数。
+
+**门**：`tests/test_bulletking_pin_select_hook.ps1` **36 → 42 checks**（+6：host 判定、遗留 arm host-only、resolve 客机 n/a、FinishPin 客机 n/a、收据 pinAuthority、早装 host 门）。
+
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |
