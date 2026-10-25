@@ -172,6 +172,9 @@ public sealed partial class RealPlayProbe
     private readonly List<float> bossPresentationFrameTimes = new List<float>();
 
     private AIActor bossPresentationKing;
+    // G5：三处探针异常不再被吞（计数 + 最近一次原因）。
+    private int bossPresentationCaptureProbeErrors;
+    private string bossPresentationCaptureProbeReason = "-";
     private AIActor bossPresentationToadie;
     private GenericIntroDoer bossPresentationGeneric;
     private BulletKingIntroDoer bossPresentationSpecific;
@@ -469,7 +472,9 @@ public sealed partial class RealPlayProbe
         }
         Vector3 position = light.transform.position;
         Camera camera = BossIntroCamera();
+        string lightBossIdReason;
         bossPresentationLights.Add(ChancebulonObject("role", role, "clock", probeClockText, "frame", Time.frameCount,
+            "bossId", BossPresentationBossId(out lightBossIdReason), "bossIdReason", lightBossIdReason,
             "seconds", Time.realtimeSinceStartup, "object", name, "copied", copied,
             "colorR", light.LightColor.r, "colorG", light.LightColor.g,
             "colorB", light.LightColor.b, "colorA", light.LightColor.a,
@@ -495,7 +500,9 @@ public sealed partial class RealPlayProbe
             && ("," + bossPresentationExplosionNames + ",").Contains("," + prefabName + ",");
         bool authoredBig = prefabName != null && prefabName == bossPresentationBigExplosionName;
         if (result != null) bossPresentationSpawnObjects.Add(result);
+        string deathBossIdReason;
         bossPresentationDeathSpawns.Add(ChancebulonObject("role", role, "clock", probeClockText, "frame", Time.frameCount,
+            "bossId", BossPresentationBossId(out deathBossIdReason), "bossIdReason", deathBossIdReason,
             "seconds", Time.realtimeSinceStartup, "prefab", prefabName, "result", resultName,
             "authoredExplosion", authoredExplosion, "authoredBigExplosion", authoredBig,
             "x", position.x, "y", position.y,
@@ -927,7 +934,9 @@ public sealed partial class RealPlayProbe
             bossPresentationCaptureFailed++;
             yield break;
         }
+        string captureBossIdReason;
         Dictionary<string, object> row = ChancebulonObject("file", name, "role", role, "tag", tag,
+            "bossId", BossPresentationBossId(out captureBossIdReason), "bossIdReason", captureBossIdReason,
             "requestFrame", Time.frameCount, "requestUnscaledTime", Time.unscaledTime,
             "livePresentation", live, "phase", bossPresentationPhaseMax, "lights", bossPresentationLights.Count,
             "deathSpawns", bossPresentationDeathSpawns.Count, "bytes", -1L, "sha256", null, "landed", false,
@@ -947,23 +956,57 @@ public sealed partial class RealPlayProbe
         {
             long bytes = -1;
             try { if (File.Exists(path)) bytes = new FileInfo(path).Length; }
-            catch (Exception) { }
+            catch (Exception error)
+            {
+                // G5：观察器不许静默吞错 —— 计数 + 原因串，收据必须能回答「为什么这一格没采到」。
+                bossPresentationCaptureProbeErrors++;
+                bossPresentationCaptureProbeReason = "probe-size:" + error.GetType().Name + ":" + error.Message;
+                row["probeError"] = bossPresentationCaptureProbeReason;
+            }
             if (bytes > 0 && bytes == last) break;
             last = bytes;
             yield return null;
         }
         long landed = -1;
         try { if (File.Exists(path)) landed = new FileInfo(path).Length; }
-        catch (Exception) { }
+        catch (Exception error)
+        {
+            bossPresentationCaptureProbeErrors++;
+            bossPresentationCaptureProbeReason = "probe-landed:" + error.GetType().Name + ":" + error.Message;
+            row["probeError"] = bossPresentationCaptureProbeReason;
+        }
         row["bytes"] = landed;
         row["landed"] = landed > 0;
         if (landed > 0)
         {
             try { row["sha256"] = BossIntroFileHash(path); }
-            catch (Exception) { }
+            catch (Exception error)
+            {
+                bossPresentationCaptureProbeErrors++;
+                bossPresentationCaptureProbeReason = "probe-sha256:" + error.GetType().Name + ":" + error.Message;
+                row["probeError"] = bossPresentationCaptureProbeReason;
+            }
         }
         else bossPresentationCaptureFailed++;
         Log("BOSSINTRO-CAPTURE landed=" + (landed > 0) + " file=" + name + " bytes=" + landed);
+    }
+
+    // G6：bossId = 网络 Boss id（客机取镜像帧 id；主机取本地 boss 的 actorID）；无法确定时返回 -1 并给原因，
+    // 绝不用 0 冒充（0 是合法 id，冒充会与真实 boss 混淆）。
+    private int BossPresentationBossId(out string reason)
+    {
+        if (bossPresentationClientBossIds.Count > 0) { reason = "client-mirror-id"; return bossPresentationClientBossIds[0]; }
+        if (bossPresentationKing != null)
+        {
+            try { reason = "host-actor-id"; return bossPresentationKing.actorID; }
+            catch (Exception error)
+            {
+                reason = "host-actor-id-unreadable:" + error.GetType().Name;
+                return -1;
+            }
+        }
+        reason = "unresolved";
+        return -1;
     }
 
     private static string BossIntroFileHash(string path)
