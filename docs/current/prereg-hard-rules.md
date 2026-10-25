@@ -182,6 +182,16 @@ pin 路径「这条基线怎么来的」用**另一个字段** `bossRoomSource �
 
 **附则二**：三态标记优先于布尔标记 —— 例 `fixtureIncluded` 的 `false` 既可能「没传开关」也可能「路径不对」，必须拆成 `not-requested` / `requested-and-compiled` / `requested-but-missing`，且**`requested-but-missing` 直接失败**；读数行同时打印 `touchedInSourceSet=True/False`。
 
+## R34 基线 = 提交对象 + 工作树 + 产物身份（五元组）
+**基线身份统一为五元组**：`worktree=<绝对路径> · HEAD=<sha> · src=<src 树 sha> · dirty=<n> · productDll=<sha256|absent>`；`-CompileOnly` 另附 `sources=<n>`（**分母本身就是身份的一部分**）。
+**`dirty>0` 或 `productDll=absent` 的读数一律标 `non-baseline`。**
+
+**为什么「`dirty=0` 才可称基线」是必要不充分（两处漏）**：
+**漏 1：`git status --porcelain` 不列 ignored 文件** —— `build/` 被 ignore ⇒ **一棵 `dirty=0` 的树可能带着昨天编译的 DLL**，`-CompileOnly` 会读它当产品 ⇒ **「干净但陈旧」比脏更危险：脏至少看得出来，陈旧看不出来。**
+**漏 2：新建的干净 worktree 没有产物** ⇒ 必然撞上 ⑰-b（**没有 DLL ⇒ 探针编译前就退 ⇒ `CO_EXIT=1` 且一行 `COMPILE_ONLY_*` 都没有**）⇒ **第一反应会误判「编译错」并去改不需要改的东西。** 正确顺序：**`worktree add` → 在该树建产物 → 记 `productDll` sha256 → 跑 `-CompileOnly`**。
+
+**一句话**：**「树干净」是必要条件，不是充分条件；读数可归因需要三样东西同时钉住：代码身份、树状态、产物身份。** 凡出问题的地方最后都能归结成「某个坐标没钉住」（`sources=0`、`checked=sources` 别名、`notRun` 不可见、PREREG 自指 sha、dirty 主树）。
+
 ## R33 下「治愈/防御/无关」定性前必须先说出判别量
 **给任何改动下「治愈 / 防御性 / 无关」定性之前，必须先说出判别量；说不出判别量，只能记「待判」。**
 **判别式（写死）**：**「治愈」= 存在一个量，在旧代码下取 A、在新代码下取 B，且 B 满足判据。** 说不出这个量 ⇒ 只能写「待判」，**不许写「应该能修好」。**
