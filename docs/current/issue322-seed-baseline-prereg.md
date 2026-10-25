@@ -33,7 +33,7 @@ Beholster 目标楼层按已观测 `_AG&D_04` 的生成扫描先按 floor 2 记�
 
 `tests/ProbeBossRoutePlan.ps1` 的 `$script:BossSeedRoomBaselines` 每行带 `room/dungeonSha/saveMode/source`。已录入证据：
 
-初版草表已被下方 GO-SEED-1b 八行表取代，不再作为基线：BK 两候选本轮 missed，Beholster 2:3/2:10 只 pending-scan；草表的 BK/Beholster 行不得用于任何 expectedRoom/seed 赋值。
+初版草表已被下方 GO-SEED-1b 八行表取代，不再作为基线：BK 两候选两源结论相反（详见「显式放行与未命中」），Beholster 2:3/2:10 只 pending-scan；草表的 BK/Beholster 行不得用于任何 expectedRoom/seed 赋值。
 
 `seed 必须按 boss 唯一，禁止复制。` seed 0/缺省且 pin 的夹具不进入唯一性集合。
 
