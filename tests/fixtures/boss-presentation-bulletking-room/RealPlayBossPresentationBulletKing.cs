@@ -515,10 +515,11 @@ public sealed partial class RealPlayProbe
             + " snapshots=" + BkSnapshots.ToString(CultureInfo.InvariantCulture)
             + (final ? "" : " no-final-snapshot-yet")
             + (final ? "" : " mid-snapshots=" + BkSnapshots.ToString(CultureInfo.InvariantCulture));
-        BulletKingLog("BK-SNAPSHOT role=" + role + " final=" + (final ? "true" : "false")
-            + " snapshots=" + BkSnapshots.ToString(CultureInfo.InvariantCulture)
-            + " samples=" + BkReadings.samples.ToString(CultureInfo.InvariantCulture)
-            + " reason=" + exitReason);
+        // Group-3: publishing is delegated to the shared supervisor so the BK- and SNAPSHOT- prefixes
+        // can never diverge (single producer); this driver only keeps its receipt counters in sync.
+        BossFixturePublishSnapshot(exitReason, final);
+        BkSnapshots = BossFixtureSnapshotsPublished;
+        if (final) BkFinalized = 1;
         if (final)
             BulletKingLog("BK-OBSERVER finalized=" + BkFinalized.ToString(CultureInfo.InvariantCulture) + " role=" + role + " snapshots="
                 + BkSnapshots.ToString(CultureInfo.InvariantCulture) + " exitReason=" + exitReason);
