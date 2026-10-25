@@ -21,6 +21,9 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [ValidateRange(1,600)][int]$BossPresentationFixtureObservationSeconds = 120,
     # #86: optional post-kill hold; 4 preserves every pre-existing fixture exactly.
     [ValidateRange(1,120)][int]$BossPresentationFixturePostKillHoldSeconds = 4,
+    # Which gun the boss fixture equips. 0 keeps the historical Mask_Gun 338.
+    [int]$BossFixtureGunId = 0,
+    [string]$BossFixtureGunName = '',
     [ValidateRange(1,8)][int]$ProgressionStartFloor = 1,
     [ValidateRange(1,8)][int]$BossRoomTargetFloor = 4,
     [string]$BossRoomBossHint = '',
@@ -567,14 +570,56 @@ if ($CompileOnly) {
                     $touchedInSourceSet = 'unknown:diff-failed'
                 }
                 else {
-                    $touchedNames = @($touched | Where-Object { $_ -like '*.cs' } | ForEach-Object { Split-Path -Leaf $_ })
+                    # Standalone offline suites are compiled by their own runner with their own csc
+                    # invocation and their own mutation evidence (tests/test_gunon_replay_integration.ps1,
+                    # tests/test_boss_native_presentation.ps1). They are not probe sources and must not
+                    # be linked into RealPlayProbe.dll. Excluding them here is explicit and printed,
+                    # not a silent downgrade: any OTHER touched .cs still has to be in the source set.
+                    $offlineSuiteNames = @(
+                        'BossNativePresentationDriverTests.cs',
+                        'GunonReplayIntegrationStubs.cs',
+                        'GunonReplayIntegrationTests.cs',
+                        'BossMusicWireTests.cs',
+                        'GullIntroIdentityTests.cs',
+                        'GoopRepairConvergenceTests.cs',
+                        'PlayerImpactAudioTests.cs',
+                        'ProjectileCreationTests.cs')
+                    $offlineExcluded = @($touched | Where-Object { $_ -like '*.cs' } |
+                        ForEach-Object { Split-Path -Leaf $_ } | Where-Object { $offlineSuiteNames -contains $_ })
+                    if ($offlineExcluded.Count -gt 0) {
+                        Write-Output ('COMPILE_ONLY_OFFLINE_SUITE_EXCLUDED=' + ($offlineExcluded -join ','))
+                    }
+                    $touchedNames = @($touched | Where-Object { $_ -like '*.cs' } | ForEach-Object { Split-Path -Leaf $_ } |
+                        Where-Object { $offlineSuiteNames -notcontains $_ })
                     $compiledNames = @($sources | ForEach-Object { Split-Path -Leaf $_ })
+                    # The named boss fixture is copied into the run as RealPlayNamedBossFixture.cs, so a
+                    # leaf-name comparison against the tracked path can never match and reports False
+                    # even though the driver was compiled (COMPILE_ONLY_FIXTURE_INCLUDED=True). Map the
+                    # requested driver's own leaf name onto its compiled copy before comparing.
+                    if ($BossPresentationFixtureSource -and $compiledNames -contains 'RealPlayNamedBossFixture.cs') {
+                        $compiledNames += (Split-Path -Leaf $BossPresentationFixtureSource)
+                    }
+                    # Only ONE named boss fixture is compiled per run, under the shared name
+                    # RealPlayNamedBossFixture.cs. A different fixture's driver changed in this branch
+                    # is therefore legitimately absent from THIS run's source set; demanding it would
+                    # make every other boss's preflight fail as soon as any one fixture is edited.
+                    $otherNamedDrivers = @($touched | Where-Object {
+                        $_ -like 'tests/fixtures/boss-presentation-*/RealPlayBossPresentation*.cs' } |
+                        ForEach-Object { Split-Path -Leaf $_ } | Where-Object {
+                            $_ -ne (Split-Path -Leaf $BossPresentationFixtureSource) })
+                    if ($otherNamedDrivers.Count -gt 0) {
+                        Write-Output ('COMPILE_ONLY_OTHER_FIXTURE_DRIVER_EXCLUDED=' + ($otherNamedDrivers -join ','))
+                        $touchedNames = @($touchedNames | Where-Object { $otherNamedDrivers -notcontains $_ })
+                    }
                     $touchedMissing = @($touchedNames | Where-Object { $compiledNames -notcontains $_ })
                     $touchedInSourceSet = if ($touchedNames.Count -eq 0) { 'no-touched-cs' } elseif ($touchedMissing.Count -eq 0) { 'True' } else { 'False' }
                 }
             }
         }
         Write-Output ('COMPILE_ONLY_TOUCHED_IN_SOURCE_SET=' + $touchedInSourceSet)
+        if ($touchedMissing.Count -gt 0) {
+            Write-Output ('COMPILE_ONLY_TOUCHED_MISSING=' + ($touchedMissing -join ','))
+        }
         if (-not (Test-CompileOnlyTouchedAcceptable $touchedInSourceSet)) {
             throw ('COMPILE_ONLY_TOUCHED_NOT_ACCEPTABLE:' + $touchedInSourceSet)
         }
@@ -1032,12 +1077,12 @@ try {
     $sourceHashes['EtgMultiplayerMod.dll'] = (Get-FileHash -LiteralPath $product).Hash
     $refs += "-r:$product"
     foreach ($name in @('run_real_play_probe.ps1','ProbeBossRoutePlan.ps1','analyze_probe_experience.ps1','analyze_fullrun_coverage.ps1','GoalAudit.ps1','goal-audit.json','ProbeRunRules.ps1','ProbeAuthorizedLive.ps1','ProbeRecoveryRestart.ps1','ProbeRecoveryFault.ps1','ProbeHostContinuationFault.ps1','ProbeHostRestart.ps1','ProbeHostRestartWorld.ps1','ProbeWindowLayout.ps1','TestDesktopGuard.cs','ProbeFailureDump.cs','ProbeDesktopCapture.cs','RealPlayCapture.cs',
-        'ProbeWindowCapture.cpp','build_probe_window_capture.ps1','RealPlayMusicTrace.cs','RealPlayClock.cs','RealPlayRoomCamera.cs','RealPlayProjectileVisuals.cs','RealPlayProjectileMotion.cs','RealPlayProjectileMotionHybrid.cs','RealPlayProjectileBirthGroup.cs','RealPlayPlayerShotModelTrace.cs','RealPlayProjectileCases.cs','RealPlayProjectileCaseDiagnostics.cs','ProjectileCaseWave.cs','RealPlayTeammateProjectileCase.cs','RealPlayProjectilePacketObservation.cs','RealPlayProjectileInstance.cs','RealPlayProjectileInstanceArena.cs','projectile-cases.json','RealPlayRedShotgunInstance.cs','RealPlayBashelliskPressure.cs','RealPlayOnScreenAb.cs','RealPlayPerfAb.cs','RealPlayBulletKingInstance.cs','RealPlayBulletKingPattern.cs','RealPlayBulletKingCrazySpin.cs','RealPlayChancebulonInstance.cs','RealPlayInstantRoomInstance.cs','RealPlayBoomerangInstance.cs','RealPlayInputGuidedInstance.cs','RealPlayRobotechInstance.cs','RealPlayGrenadeInstance.cs','RealPlayTachyonInstance.cs','RealPlayInstantSingleInstance.cs','RealPlayRaidenBeamInstance.cs','RealPlayBlackHoleInstance.cs','RealPlayTrailZoneInstance.cs','RealPlayPurpleWizardInstance.cs','RealPlayDraGunNegativeSpaceInstance.cs','RealPlayShotgrubManAttackInstance.cs','RealPlayTankTreaderInstance.cs','RealPlayLeadMaidenInstance.cs','RealPlayBlueShotgunInstance.cs','RealPlayGatlingGullBigShotInstance.cs','RealPlayDraGunRocketInstance.cs','MetalGearRatLaserInstance.cs','DemonWallSpewInstance.cs','HelicopterLightningInstance.cs','BossIntroBlobulordInstance.cs','RealPlayBossPresentationBulletKing.cs','ClientPresentationObservationSkeleton.cs','RealPlayBossPresentationOldKing.cs','RealPlayBossPresentationGlitchBeholster.cs','RealPlayBossPresentationGorgun.cs','RealPlayBossPresentationHighpriest.cs','RealPlayBossPresentationWallmonger.cs','RealPlayBossRoomEntry.cs','RealPlayBossPresentationWallmongerRoom.cs','RealPlayBossPresentationMineflayer.cs','RealPlayBossPresentationMineflayerRules.cs','RealPlayBossPresentationMineflayerDrive.cs','RealPlayBossPresentationTreadnaught.cs','RealPlayBossPresentationTreadnaughtChecks.cs','RealPlayBossPresentationAdvancedDragun.cs','RealPlayBossPresentationAmmocondaChecks.cs','RealPlayBossPresentationAmmocondaCase.cs','RealPlayBossPresentationKillpillars.cs','RealPlayBossPresentationGull.cs','RealPlayEnemyVisuals.cs','RealPlayExplosionTrace.cs','RealPlayStatueVfxTrace.cs','RealPlayMineFlayerInstance.cs','RealPlayChainGunnerInstance.cs','CircleBurstChallengeInstance.cs','RealPlayMeduziStoneEyesInstance.cs','ForgeFlamePipeInstance.cs','ProjectileTrapInstance.cs','RealPlaySnakeGuyPartsPoseInstance.cs','RealPlayTarnisherPartsInstance.cs','DynamitePartsPoseInstance.cs','RealPlayBossPresentationBeholsterInstance.cs',
+        'ProbeWindowCapture.cpp','build_probe_window_capture.ps1','RealPlayMusicTrace.cs','RealPlayClock.cs','RealPlayRoomCamera.cs','RealPlayProjectileVisuals.cs','RealPlayProjectileMotion.cs','RealPlayProjectileMotionHybrid.cs','RealPlayProjectileBirthGroup.cs','RealPlayPlayerShotModelTrace.cs','RealPlayProjectileCases.cs','RealPlayProjectileCaseDiagnostics.cs','ProjectileCaseWave.cs','RealPlayTeammateProjectileCase.cs','RealPlayProjectilePacketObservation.cs','RealPlayProjectileInstance.cs','RealPlayProjectileInstanceArena.cs','projectile-cases.json','RealPlayRedShotgunInstance.cs','RealPlayBashelliskPressure.cs','RealPlayOnScreenAb.cs','RealPlayPerfAb.cs','RealPlayBulletKingInstance.cs','RealPlayBulletKingPattern.cs','RealPlayBulletKingCrazySpin.cs','RealPlayChancebulonInstance.cs','RealPlayInstantRoomInstance.cs','RealPlayBoomerangInstance.cs','RealPlayInputGuidedInstance.cs','RealPlayRobotechInstance.cs','RealPlayGrenadeInstance.cs','RealPlayTachyonInstance.cs','RealPlayInstantSingleInstance.cs','RealPlayRaidenBeamInstance.cs','RealPlayBlackHoleInstance.cs','RealPlayTrailZoneInstance.cs','RealPlayPurpleWizardInstance.cs','RealPlayDraGunNegativeSpaceInstance.cs','RealPlayShotgrubManAttackInstance.cs','RealPlayTankTreaderInstance.cs','RealPlayLeadMaidenInstance.cs','RealPlayBlueShotgunInstance.cs','RealPlayGatlingGullBigShotInstance.cs','RealPlayDraGunRocketInstance.cs','MetalGearRatLaserInstance.cs','DemonWallSpewInstance.cs','HelicopterLightningInstance.cs','BossIntroBlobulordInstance.cs','RealPlayBossPresentationBulletKing.cs','ClientPresentationObservationSkeleton.cs','RealPlayBossPresentationOldKing.cs', 'RealPlayGunonPresentationHooks.cs','RealPlayBossPresentationGlitchBeholster.cs','RealPlayBossPresentationGorgun.cs','RealPlayBossPresentationHighpriest.cs','RealPlayBossPresentationWallmonger.cs','RealPlayBossRoomEntry.cs','RealPlayBossPresentationWallmongerRoom.cs','RealPlayBossPresentationMineflayer.cs','RealPlayBossPresentationMineflayerRules.cs','RealPlayBossPresentationMineflayerDrive.cs','RealPlayBossPresentationTreadnaught.cs','RealPlayBossPresentationTreadnaughtChecks.cs','RealPlayBossPresentationAdvancedDragun.cs','RealPlayBossPresentationAmmocondaChecks.cs','RealPlayBossPresentationAmmocondaCase.cs','RealPlayBossPresentationKillpillars.cs','RealPlayBossPresentationGull.cs','RealPlayEnemyVisuals.cs','RealPlayExplosionTrace.cs','RealPlayStatueVfxTrace.cs','RealPlayMineFlayerInstance.cs','RealPlayChainGunnerInstance.cs','CircleBurstChallengeInstance.cs','RealPlayMeduziStoneEyesInstance.cs','ForgeFlamePipeInstance.cs','ProjectileTrapInstance.cs','RealPlaySnakeGuyPartsPoseInstance.cs','RealPlayTarnisherPartsInstance.cs','DynamitePartsPoseInstance.cs','RealPlayBossPresentationBeholsterInstance.cs',
         'CoalPartsPoseInstance.cs',
         'RealPlayMouserPartsDeathInstance.cs',
         'RealPlayReplicaHitInstance.cs',
         'ProbeSaveIsolationPatcher.cs','ProbePlatformIsolationPatcher.cs','ProbePlatformPolicy.cs','ProbePlatformIsolation.cs',
-        'RealPlayBossPresentationFixture.cs','RealPlayBossRoutePlan.cs','RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayPickupSweep.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','BossAssemblyHandshake.cs','RealPlayFloorProgressionInstance.cs','RealPlayBossGullObservation.cs','TeammatePresentationCapture.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
+        'RealPlayBossPresentationFixture.cs','RealPlayBossPastFixture.cs','RealPlayBossRoutePlan.cs','RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayPickupSweep.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','BossAssemblyHandshake.cs','RealPlayFloorProgressionInstance.cs','RealPlayBossGullObservation.cs','TeammatePresentationCapture.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
         'RealPlaySteamRelay.cs','RealPlayRound2Environment.cs','DungeonAuthorityCodecChecks.cs',
         'RealPlayFrameLedger.cs','RealPlayMethodAllocSweep.cs','RealPlayCoroAllocSweep.cs',
         'RealPlayModInstrumentation.cs',
@@ -1206,6 +1251,7 @@ try {
         (Join-Path $inputs 'RealPlayBossPresentationBulletKing.cs') `
         (Join-Path $inputs 'ClientPresentationObservationSkeleton.cs') `
         (Join-Path $inputs 'RealPlayBossPresentationOldKing.cs') `
+        (Join-Path $inputs 'RealPlayGunonPresentationHooks.cs') `
         (Join-Path $inputs 'RealPlayBossPresentationCannonbalrog.cs') `
         (Join-Path $inputs 'RealPlayBossPresentationDragun.cs') `
         (Join-Path $inputs 'RealPlayBossPresentationGlitchBeholster.cs') `
@@ -1213,6 +1259,7 @@ try {
         (Join-Path $inputs 'RealPlayBossPresentationHighpriest.cs') `
         (Join-Path $inputs 'RealPlayBossPresentationWallmonger.cs') `
         (Join-Path $inputs 'RealPlayBossPresentationFixture.cs') `
+        (Join-Path $inputs 'RealPlayBossPastFixture.cs') `
         (Join-Path $inputs 'RealPlayBossRoutePlan.cs') `
         $(if ($BossPresentationFixtureSource) { (Join-Path $inputs 'RealPlayNamedBossFixture.cs') }) `
         (Join-Path $inputs 'RealPlayBossRoomEntry.cs') `
@@ -1522,6 +1569,12 @@ try {
                 '-etgm-boss-presentation-seconds',$BossPresentationFixtureObservationSeconds.ToString())
             if ($BossPresentationFixturePostKillHoldSeconds -ne 4) {
                 $argsList += @('-etgm-boss-post-kill-hold-seconds',$BossPresentationFixturePostKillHoldSeconds.ToString())
+            }
+            if ($BossFixtureGunId -gt 0) {
+                $argsList += @('-etgm-boss-fixture-gun-id',$BossFixtureGunId.ToString())
+            }
+            if (-not [string]::IsNullOrWhiteSpace($BossFixtureGunName)) {
+                $argsList += @('-etgm-boss-fixture-gun-name',$BossFixtureGunName)
             }
             if ($BossPresentationFixturePinBossRoom) { $argsList += @('-etgm-boss-pin-room','true') }
             if ($bossRoutePlan) {

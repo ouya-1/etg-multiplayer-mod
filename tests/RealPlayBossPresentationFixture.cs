@@ -20,6 +20,8 @@ public sealed partial class RealPlayProbe
         public int issue;
         public string bossGuid;
         public int targetFloor;
+        public string routeKind = "elevator-direct";
+        public string scene = "";
         public string expectedRoom;
         public float observationSeconds;
         // Multi-actor extension: primary guid is bossGuid, bossGuids lists every target in kill order
@@ -36,6 +38,8 @@ public sealed partial class RealPlayProbe
         public string N4 = "unobserved";
         public string N5 = "unobserved";
         public string notes = "bind native resources and begin/end evidence in the boss observer";
+        // #114 six-dimension detail (ending sprite animation, lights, input locks, event list).
+        public string notes2 = "";
     }
     private static BossPresentationFixtureIdentity BossFixtureRegistrationIdentity;
     private static Func<RealPlayProbe, RoomHandler, IEnumerator> BossFixtureObserver;
@@ -44,10 +48,15 @@ public sealed partial class RealPlayProbe
     {
         get
         {
+            if (BossFixtureRegistrationIdentity != null && BossFixtureRegistrationIdentity.routeKind == "past-scene") return 0;
             int value;
             return int.TryParse(Arg("-etgm-boss-room-entry-target-floor"), out value)
                 && value >= 1 && value <= 8 ? value : 0;
         }
+    }
+    private bool BossFixturePastRoute
+    {
+        get { return BossFixtureRegistrationIdentity != null && BossFixtureRegistrationIdentity.routeKind == "past-scene"; }
     }
     private int BossFixtureIssue
     {
@@ -64,7 +73,9 @@ public sealed partial class RealPlayProbe
                 "^boss-presentation-[a-z][a-z0-9]*(?:-[a-z0-9]+)*-room$")
             || identity.testId.Contains("template") || identity.issue <= 0
             || identity.bossGuid == null || identity.bossGuid.Length != 32
-            || identity.targetFloor < 1 || identity.targetFloor > 8
+            || (identity.routeKind != "elevator-direct" && identity.routeKind != "past-scene")
+            || (identity.routeKind == "elevator-direct" && (identity.targetFloor < 1 || identity.targetFloor > 8))
+            || (identity.routeKind == "past-scene" && (identity.targetFloor != 0 || string.IsNullOrEmpty(identity.scene)))
             || string.IsNullOrEmpty(identity.expectedRoom))
             throw new InvalidOperationException("Invalid named Boss fixture identity");
         if (identity.bossGuids != null && identity.bossGuids.Length > 0
@@ -1163,25 +1174,50 @@ public sealed partial class RealPlayProbe
         catch (Exception) { return false; }
     }
 
-    // Same native test gun as the five-floor real-play fixture: Mask_Gun 338 (A/S-tier, infinite
-    // ammo, non-charged projectile prefab). Equipped through the ordinary inventory API; every shot
-    // and every point of boss damage still comes from the gun's own projectile collision.
+    // Fixture test gun. Default stays Mask_Gun 338 (the five-floor fixture's A/S-tier gun), but the id
+    // is selectable now: against Gunon's 700 HP, 338 killed it in 10-12 s while the authored death show
+    // alone runs ~14.9 s plus postdeath, leaving no margin to sample the show. A lower-damage gun keeps
+    // the kill inside a window the native show can actually be observed in. Equipping still goes
+    // through the ordinary inventory API; every shot and every point of boss damage still comes from
+    // the gun's own projectile collision.
+    private int BossFixtureConfiguredGunId
+    {
+        get
+        {
+            int value;
+            return int.TryParse(Arg("-etgm-boss-fixture-gun-id"), out value) && value > 0 ? value : 338;
+        }
+    }
+    private string BossFixtureConfiguredGunName
+    {
+        get
+        {
+            string configured = Arg("-etgm-boss-fixture-gun-name");
+            if (!string.IsNullOrEmpty(configured)) return configured;
+            return BossFixtureConfiguredGunId == 338 ? "Mask_Gun" : "";
+        }
+    }
+
     private Gun BossFixtureEquipFiveFloorGun(PlayerController player)
     {
         if (player == null || player.inventory == null || PickupObjectDatabase.Instance == null) return null;
         Gun prefab = null;
         int matches = 0;
+        int wantId = BossFixtureConfiguredGunId;
+        string wantName = BossFixtureConfiguredGunName;
         foreach (PickupObject item in PickupObjectDatabase.Instance.Objects)
         {
             Gun candidate = item as Gun;
             if (candidate == null) continue;
-            if (candidate.PickupObjectId != 338 || candidate.name != "Mask_Gun") continue;
+            if (candidate.PickupObjectId != wantId) continue;
+            if (!string.IsNullOrEmpty(wantName) && candidate.name != wantName) continue;
             prefab = candidate;
             matches++;
         }
         if (matches != 1 || prefab == null)
         {
-            BossFixtureLogBoth("five-floor gun missing matches=" + matches);
+            BossFixtureLogBoth("fixture gun missing id=" + wantId + " name=" + wantName
+                + " matches=" + matches);
             return null;
         }
         Gun acquired = player.inventory.AddGunToInventory(prefab, true);
@@ -1285,10 +1321,10 @@ public sealed partial class RealPlayProbe
         Gun gun = BossFixtureEquipFiveFloorGun(player);
         yield return null;
         gun = player.CurrentGun;
-        if (gun == null || gun.PickupObjectId != 338)
+        if (gun == null || gun.PickupObjectId != BossFixtureConfiguredGunId)
         {
             BossFixtureFail("INVALID(fixture:five-floor-gun-not-equipped)",
-                "the five-floor Mask_Gun 338 must be the current weapon");
+                "the configured fixture gun " + BossFixtureConfiguredGunId + " must be the current weapon");
             yield break;
         }
         BossPresentationFixtureObservationMode = Environment.GetEnvironmentVariable("ETGM_BOSS_PRESENTATION_OBSERVE_ONLY") == "1";
@@ -1844,8 +1880,9 @@ public sealed partial class RealPlayProbe
 
     private bool BossFixtureRoomLine()
     {
-        return BossFixtureRoomNameAccepted(BossFixtureRoomNameState)
-            && BossFixtureBossPlacedCount > 0;
+        return (BossFixturePastRoute || BossFixtureRoomNameAccepted(BossFixtureRoomNameState))
+            && BossFixtureBossPlacedCount > 0
+            && (!BossFixturePastRoute || BossFixturePastController != null);
     }
 
     private bool BossFixtureGatherLine()
@@ -1854,7 +1891,7 @@ public sealed partial class RealPlayProbe
         if (gather == null) return false;
         return gather.gathered && gather.meetingSatisfied && gather.phase2 && gather.boarded
             && gather.present > 0 && gather.present == gather.required
-            && BossFixtureBoardings == 1;
+            && (BossFixturePastRoute || BossFixtureBoardings == 1);
     }
 
     private bool BossFixtureIntroLine()
@@ -1955,6 +1992,8 @@ public sealed partial class RealPlayProbe
                 "fixtureHealthNoRefill", BossFixtureFixtureHealthNoRefill,
                 "dungeonSha", BossFixtureDungeonShaState);
             Dictionary<string, object> transportInfo = ChancebulonObject(
+                "routeKind", BossFixtureRegistrationIdentity.routeKind,
+                "scene", BossFixtureRegistrationIdentity.scene,
                 "transport", BossFixtureTransport,
                 "departPath", BossFixtureDepartPath,
                 "elevatorScanned", BossFixtureElevatorScanned,
@@ -2133,8 +2172,7 @@ public sealed partial class RealPlayProbe
         }
         try
         {
-            yield return BossFixtureFlow();
-        }
+            yield return BossFixturePastRoute ? BossFixturePastFlow() : BossFixtureFlow();        }
         finally
         {
             // Iterator finally: runs on normal completion, on yield break, and on StopCoroutine/Dispose.

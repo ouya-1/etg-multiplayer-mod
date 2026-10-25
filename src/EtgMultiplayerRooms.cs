@@ -69,6 +69,7 @@ namespace EtgMultiplayer
         {
             InstallRoomLightingHooks(harmony);
             InstallRoomMusicHooks(harmony);
+            InstallBossMusicHooks(harmony);
             InstallBossWallHooks(harmony);
             Type hooks = typeof(EtgMultiplayerPlugin);
             PatchRoomHook(harmony, "SetRoomActive", "KeepOccupiedRoomActive");

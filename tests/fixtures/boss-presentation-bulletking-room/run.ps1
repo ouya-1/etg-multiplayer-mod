@@ -15,7 +15,10 @@ param(
     [string]$HostSaveDirectory = '',
     [string]$ClientSaveDirectory = '',
     # 离线自证开关：只把最终 argv 打出来就退出，**不跑预编译、不跑 runner、不开窗**。
-    [switch]$EmitArgvOnly
+    [switch]$EmitArgvOnly,
+    # Optional measured arm: keeps the same real fight/death load, enables the light frame table
+    # and PERF CPU counters instead of accepting the default disabled frameTiming receipt.
+    [switch]$MeasurePerformance
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
@@ -43,6 +46,12 @@ $arguments = [ordered]@{
     BossPresentationFixtureTargetFloor = [int]$config.targetFloor
     BossPresentationFixtureRoomName = $config.expectedRoom.name
     BossPresentationFixtureObservationSeconds = [int]$config.observationSeconds
+    # The default 4 s hold ended the run before the death show could be observed at all:
+    # BulletKingDeathController plays 10*0.3 s explosions + big explosion + 1 s throneFallDelay +
+    # throne_fall, and only THEN copies the lights and spawns the throne (decompiled lines 36-82).
+    # B1 recorded N4 = phase-absent:no-death and the client observer was killed by teardown before it
+    # could write any N1..N5. Hold long enough for the whole chain plus its final state.
+    BossPresentationFixturePostKillHoldSeconds = 45
     RoutePlan = $(if ($RoutePlan) { [IO.Path]::GetFullPath($RoutePlan) } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'route.json') -PathType Leaf) { (Join-Path $PSScriptRoot 'route.json') } else { '' })
     CameraView = $CameraView
     RoleCount = 2
@@ -51,6 +60,8 @@ $arguments = [ordered]@{
     FloorCount = 2
     FreshHost = $false   # host save isolation is explicit; no silent switch
     TimeoutSeconds = $TimeoutSeconds
+    ProbeProfile = $(if ($MeasurePerformance) { 'Performance' } else { 'Full' })
+    PerfCounters = [bool]$MeasurePerformance
 }
 # R10 透传：夹具声明的 seed / pinBossRoom 必须真的进 $arguments；传了不同的值就红（等价 runner 的 INVALID）。
 $fixtureSeed = [int]$config.seed
@@ -116,7 +127,7 @@ try {
         $arguments.LaunchGame = $true
         $arguments.UserAuthorizedLive = $true
         $arguments.SaveProtectionWaived = $true
-        $precheckText = (& (Join-Path $root 'tools/go_precheck.ps1') -Out $outFull -Candidate $arguments.ProductPath -Wrapper $PSCommandPath -FileSha $fileSha -Argv @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-LaunchGame','-ObserveOnly','-RoutePlan','-Seed','-PinBossRoom','-HostSaveDirectory','-ClientSaveDirectory','-EmitArgvOnly') -ArgvPreviewFile $previewFile -Json | Out-String)
+        $precheckText = (& (Join-Path $root 'tools/go_precheck.ps1') -Out $outFull -Candidate $arguments.ProductPath -Wrapper $PSCommandPath -FileSha $fileSha -Argv @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-LaunchGame','-ObserveOnly','-RoutePlan','-Seed','-PinBossRoom','-HostSaveDirectory','-ClientSaveDirectory','-EmitArgvOnly','-MeasurePerformance') -ArgvPreviewFile $previewFile -Json | Out-String)
         if ($LASTEXITCODE -ne 0) { throw 'Precheck refused; no native launch.' }
     }
     try { & (Join-Path $root 'tests/run_real_play_probe.ps1') @arguments *>&1 | Tee-Object -FilePath $traceFile } catch { $runnerError = $_.Exception.Message }
@@ -133,17 +144,25 @@ try {
         foreach ($receipt in $receipts.Values) {
             $entry = $receipt.roomEntry
             if ($null -eq $entry -or $receipt.test_id -ne $id -or $receipt.issue -ne [int]$config.issue -or
-                $entry.transport.floorAfter -ne [int]$config.targetFloor -or $entry.room.roomName -ne $config.expectedRoom.name -or
+                $entry.targetFloor -ne [int]$config.targetFloor -or $entry.room.roomName -ne $config.expectedRoom.name -or
                 $entry.room.bossGuid -ne $config.bossGuid -or $entry.transport.normalRoomsCleared -ne 0 -or
-                $entry.transport.pinUsed -ne $false -or $entry.transport.forbidden -ne 'none' -or
-                $entry.problem -ne '-' -or $entry.fourLines.room -ne $true -or
-                $entry.fourLines.gather -ne $true -or $entry.fourLines.introCardBar -ne $true) { $transport = $false }
+                $entry.transport.pinUsed -ne ($receipt.role -eq 'A') -or $entry.transport.forbidden -ne 'none' -or
+                $entry.problem -ne '-' -or $receipt.fourLines.room -ne $true -or
+                $receipt.fourLines.gather -ne $true -or $receipt.fourLines.introCardBar -ne $true) { $transport = $false }
         }
         if ($transport -and -not $ObserveOnly) {
             $transport = @($receipts.Values | Where-Object { $_.transportPassed -eq $true }).Count -eq 2
         }
-        $presentation = $transport -and @($receipts.Values | Where-Object { $_.observation.status -eq 'PASS' }).Count -eq 2
-        $status = if ($runnerError) { 'INCOMPLETE(compile-or-runner-error)' } elseif (-not $LaunchGame) { 'COMPILE_OK_NOT_LAUNCHED' } elseif ($transport -and $presentation) { 'NATIVE_OBSERVED_REVIEW_REQUIRED' } elseif ($ObserveOnly) { 'INCOMPLETE(observe-only)' } elseif ($transport) { 'INCOMPLETE(native-presentation-not-implemented)' } else { 'INCOMPLETE(native-transport-or-runner)' }
+        # The observer deliberately stays INCOMPLETE; only the independent cross-check may grant
+        # presentationPassed. Keep productAcceptance/issueClosureEligible false in every case.
+        $analysisPath = Join-Path $outFull 'presentation-analysis.json'
+        $analysisError = $null
+        try {
+            & python (Join-Path $root 'tests/analyze_bulletking_receipts.py') --run-dir $outFull --json-out $analysisPath | Out-Null
+        } catch { $analysisError = $_.Exception.Message }
+        $analysis = if (Test-Path -LiteralPath $analysisPath) { Get-Content -LiteralPath $analysisPath -Raw | ConvertFrom-Json } else { $null }
+        $presentation = $transport -and $null -eq $analysisError -and $null -ne $analysis -and $analysis.presentationPassed -eq $true -and @($analysis.problems).Count -eq 0
+        $status = if ($runnerError) { 'INCOMPLETE(compile-or-runner-error)' } elseif (-not $LaunchGame) { 'COMPILE_OK_NOT_LAUNCHED' } elseif ($transport -and $presentation) { 'NATIVE_OBSERVED_REVIEW_REQUIRED' } elseif ($ObserveOnly) { 'INCOMPLETE(observe-only)' } elseif ($transport) { 'INCOMPLETE(native-presentation-review-required)' } else { 'INCOMPLETE(native-transport-or-runner)' }
         $result = [ordered]@{
             schema = 1; test_id = $id; issue = [int]$config.issue; status = $status
             transportPassed = $transport; presentationPassed = $presentation
@@ -151,7 +170,10 @@ try {
             launchRequested = [bool]$LaunchGame; observeOnly = [bool]$ObserveOnly
             transport = 'native-elevator-direct-boss-room'; normalRoomsCleared = 0
             characterAttack = 'unchanged #84 native attack'; receipts = $receipts
-            runnerError = $runnerError; productAcceptance = $false; issueClosureEligible = $false
+            runnerError = $(if ($runnerError) { $runnerError } elseif ($analysisError) { $analysisError } else { $null })
+            analyzerStatus = $(if ($analysis) { $analysis.status } else { 'MISSING(analyzer)' })
+            analyzerProblems = $(if ($analysis) { @($analysis.problems) } else { @('MISSING(analyzer)') })
+            productAcceptance = $false; issueClosureEligible = $false
             precheckStatus = if ($precheckText) { ($precheckText | ConvertFrom-Json).status } else { $null }
             screenshotBoundary = 'fixture screenshots outside owned runtime are not presentation acceptance'
         }

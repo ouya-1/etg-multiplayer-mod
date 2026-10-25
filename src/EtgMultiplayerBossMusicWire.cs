@@ -1,0 +1,90 @@
+using System;
+using System.Text;
+
+namespace EtgMultiplayer
+{
+    // #332/#236: host-authoritative boss music state. GenericIntroDoer picks the track on the HOST
+    // (decompiled/GenericIntroDoer.cs:558-563, including SpecificIntroDoer.OverrideBossMusicEvent),
+    // and the client never runs that intro, so without this channel the client either stays silent or
+    // gets some other boss's theme. One shared channel for every boss instead of per-boss senders.
+    //
+    // State, not an event stream: the latest track + start/stop is re-broadcast, so a client that
+    // joins late or reconnects lands on the CURRENT music instead of replaying history.
+    // Envelope scope is RUN (WireProtocol.RunScopedTypes), not floor: the track is chosen during the
+    // intro on one floor and must still be audible after the Past-scene transition.
+    // Layout (90 bytes, fixed):
+    // [0..3] magic | [4] 0xCF | [5] state(0 stop / 1 playing) | [6] flags(bit0 = victory ending)
+    //   [7] revision. bit0 only has meaning on a stop frame: native EndBossMusic posts the victory
+    //   theme while EndBossMusicNoVictory returns to the calm floor music, so the client must not
+    //   pick one of them unconditionally (R41 used NoVictory for every stop).
+    // [8..11] sequence u32 | [12..13] ownerEnemyId u16 (0 = room/global) | [14..15] reserved(=0)
+    // [16..19] roomX i32 | [20..23] roomY i32 | [24..25] charCount u16 | [26..89] UTF-8 name (64 B max)
+    // 64 bytes, not 22: "Play_MUS_Boss_Theme_Beholster" alone is 29, and the first build of this
+    // channel silently produced NO start frame at all because Build() refused the real track name
+    // (R40: "boss music host send refused" on every tick). The limit must cover authored Wwise event
+    // names, and an over-limit name is logged by the sender instead of vanishing quietly.
+    public static class BossMusicWire
+    {
+        public const byte Message = 0xCF;
+        public const int Size = 90;
+        public const int NameBytes = 64;
+        public const byte Stopped = 0, Playing = 1;
+        public const byte FlagVictory = 1;
+        private static readonly Encoding Text = new UTF8Encoding(false, true);
+
+        public static bool Valid(byte[] data, byte revision)
+        {
+            if (data == null || data.Length != Size || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
+                || data[4] != Message || (data[5] != Stopped && data[5] != Playing)
+                || (data[6] & ~FlagVictory) != 0 || (data[5] == Playing && data[6] != 0)
+                || data[7] != revision || data[14] != 0 || data[15] != 0) return false;
+            if (BitConverter.ToUInt32(data, 8) == 0) return false;
+            int roomX = BitConverter.ToInt32(data, 16), roomY = BitConverter.ToInt32(data, 20);
+            if (roomX < -10000 || roomX > 10000 || roomY < -10000 || roomY > 10000) return false;
+            int count = BitConverter.ToUInt16(data, 24);
+            if (count > NameBytes) return false;
+            if (data[5] == Playing && count == 0) return false;
+            if (data[5] == Stopped && count != 0) return false;
+            for (int i = 26 + count; i < Size; i++) if (data[i] != 0) return false;
+            if (count == 0) return true;
+            try
+            {
+                string name = Text.GetString(data, 26, count);
+                if (name.Length == 0 || name.IndexOf('\0') >= 0) return false;
+                for (int i = 0; i < name.Length; i++)
+                    if (char.IsControl(name[i])) return false;
+            }
+            catch (DecoderFallbackException) { return false; }
+            return true;
+        }
+
+        public static byte[] Build(byte state, uint sequence, ushort ownerId, int roomX, int roomY,
+            string name, byte revision, bool victory = false)
+        {
+            byte[] packet = new byte[Size];
+            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            packet[4] = Message;
+            packet[5] = state;
+            packet[6] = state == Stopped && victory ? FlagVictory : (byte)0;
+            packet[7] = revision;
+            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(ownerId), 0, packet, 12, 2);
+            Array.Copy(BitConverter.GetBytes(roomX), 0, packet, 16, 4);
+            Array.Copy(BitConverter.GetBytes(roomY), 0, packet, 20, 4);
+            if (state == Playing && !string.IsNullOrEmpty(name))
+            {
+                byte[] bytes = Text.GetBytes(name);
+                if (bytes.Length > NameBytes) return null;
+                Array.Copy(BitConverter.GetBytes((ushort)bytes.Length), 0, packet, 24, 2);
+                Array.Copy(bytes, 0, packet, 26, bytes.Length);
+            }
+            return packet;
+        }
+
+        public static string ReadName(byte[] data)
+        {
+            int count = BitConverter.ToUInt16(data, 24);
+            return count <= 0 ? "" : Text.GetString(data, 26, count);
+        }
+    }
+}

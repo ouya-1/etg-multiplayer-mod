@@ -49,6 +49,7 @@ public sealed class BossRoutePlan
     public int budgetSeconds;
     public bool saveAdvance;
     public string targetTileset = "";
+    public string scene = "";
     public bool multiActor;
     public List<string> bossGuids = new List<string>();
     public List<BossRouteStepDef> steps = new List<BossRouteStepDef>();
@@ -113,6 +114,7 @@ public sealed class BossRoutePlan
         plan.budgetSeconds = GetInt(root, "budgetSeconds", 0);
         plan.saveAdvance = GetBool(root, "saveAdvance", false);
         plan.targetTileset = GetString(root, "targetTileset");
+        plan.scene = GetString(root, "scene");
         plan.multiActor = GetBool(root, "multiActor", false);
         List<object> guids = GetList(root, "bossGuids");
         for (int i = 0; i < guids.Count; i++) plan.bossGuids.Add(Convert.ToString(guids[i], CultureInfo.InvariantCulture));

@@ -560,7 +560,10 @@ namespace EtgMultiplayer
         // （11 AddCell / 12 RemoveCell / 13 IgniteCell / 14 ForceClearCell，44B 记录与 baseline 布局
         // 逐字不变，新 kind 恒带 eternal 哨兵）；旧 138 端在 hello 分配席位前被 MsgReject 拒绝
         // （Identity WireProtocol 门），不静默混跑。
-        public const byte Revision = 139;
+        // 140（2026-10-25：#332/#236 公共 Boss 音乐权威）：新增 0xCF（State/UnreliableNoDelay，
+        // 48B 定长，当前曲目名+起停+owner/房间，周期重发当前状态）。主机 GenericIntroDoer 选曲，
+        // 客机不跑原生入场，此前没有任何通用 Boss 音乐通道；旧 139 端握手/字节拒收，不静默混跑。
+        public const byte Revision = 140;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
@@ -598,6 +601,10 @@ namespace EtgMultiplayer
             0x55, // MsgPickupAck
             0xB3, // NPC durable requests, including cross-floor ACK / unknown-result queries
             0xB4, // NPC immutable authority replies; debit/claim still validate their source floor
+            // #332: boss music outlives a floor. The host picks the track during the intro on floor N
+            // while a client may still be arriving, and the Gunon Past scene is another floor entirely;
+            // a floor envelope silently dropped the start frame (R38: client got only the stop).
+            0xCF, // MsgBossMusic: current run-wide music state, re-published until it changes
             0x56, // MsgPickupDropAck
             0x5A, // MsgPickupRetract (protocol 28: the dropping client withdraws its shared drop)
             0x60, // MsgCoopLife

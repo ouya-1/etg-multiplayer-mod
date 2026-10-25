@@ -278,7 +278,7 @@ $wiring = @(
     @($mod.Contains('WriteRoomFootprint(inner)'), 'send path writes footprint'),
     @($rooms.Contains('hooks.GetMethod("NativeRoomVisibilityEngagementGuard")'), 'native visibility prefix installed'),
     @((Read-Input 'EtgMultiplayerTargets.cs').Contains('!CanEngageNetworkRoom(actor.GetAbsoluteParentRoom())'), 'target selection requires admission'),
-    @((Read-Input 'EtgMultiplayerProtocol.cs').Contains('public const byte Revision = 139;'), 'current negotiated revision is pinned to 139')
+    @((Read-Input 'EtgMultiplayerProtocol.cs').Contains('public const byte Revision = 140;'), 'current negotiated revision is pinned to 140')
 )
 foreach ($case in $wiring) { if (-not $case[0]) { throw "Wiring check failed: $($case[1])" } }
 [pscustomobject]@{ checks = [int]$baselineResult.Groups[1].Value; mutationCount = $mutations.Count; wiringChecks = $wiring.Count;

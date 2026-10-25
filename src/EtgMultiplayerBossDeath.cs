@@ -100,6 +100,15 @@ namespace EtgMultiplayer
                 // 再由同一棵子树例化王座与死亡灯光。进入控制器之前把这套动画器还给原生链路。
                 PrepareBulletKingNativeDeathShow(actor, controller, st);
 
+                // Gunon's 14.9-second native show must not inherit the old six-second cutoff.
+                // Drive its original enumerator on the plugin so native body destruction cannot
+                // silently kill the watchdog and leak the retiring-visual token.
+                if (controller.GetType().Name == "GunonDeathController")
+                {
+                    ReplayGunonDeathShow(actor, controller, token);
+                    return;
+                }
+
                 // Meduzi's native OnBossDeath starts HandlePostDeathExplosionCR, which destroys
                 // the body immediately when the replica's disabled animator cannot enter the
                 // "death" clip.  The client therefore saw the show start and the body disappear
