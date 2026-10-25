@@ -102,6 +102,7 @@ if ($acceptMatch.Success) {
     Check 'R25: False is rejected (changed .cs not compiled)' (-not (Test-CompileOnlyTouchedAcceptable 'False')) ''
     # 负控：把可接受集放宽（任何值都收）⇒ 同一判据必须把 unknown 判成「可接受」⇒ 上面那条会红
     $mutantAccept = $acceptText -replace "\-eq 'no-touched-cs'", '-eq $Value'
+    Check 'mutant: acceptance mutation actually applied' ($mutantAccept -ne $acceptText) ''
     Invoke-Expression ($mutantAccept -replace 'function Test-CompileOnlyTouchedAcceptable', 'function Test-MutantAcceptable')
     Check 'mutant: widening the acceptance set is detectable' (Test-MutantAcceptable 'unknown:no-git') ''
     Check 'R25: run fails loudly on unacceptable touched value' ($probeText -match 'COMPILE_ONLY_TOUCHED_NOT_ACCEPTABLE') ''
@@ -119,12 +120,28 @@ if ($stateMatch.Success) {
     Check 'R24: requested but never copied => requested-but-missing' ((Get-CompileOnlyFixtureState $true $false $false) -eq 'requested-but-missing') ''
     # 负控：让判定忽略 marker（退化成只看 copied）⇒ 第 3 行必红
     $mutantState = $stateText -replace '-and \$MarkerOk', ''
+    Check 'mutant: state mutation actually applied' ($mutantState -ne $stateText) ''
     Invoke-Expression ($mutantState -replace 'function Get-CompileOnlyFixtureState', 'function Get-MutantFixtureState')
     Check 'mutant: ignoring the content marker is detectable' ((Get-MutantFixtureState $true $true $false) -ne 'requested-but-missing') ''
 }
 Check 'R24: two distinct failure codes exist (NOT_COPIED vs NOT_COMPILED)' (($probeText -match 'COMPILE_ONLY_FIXTURE_NOT_COPIED') -and ($probeText -match 'COMPILE_ONLY_FIXTURE_NOT_COMPILED')) ''
 # 记录项 1：csc 真的跑过的机械守卫
-Check 'R25: compile actually ran (warnings > 0 guard exists)' (($probeText -match 'COMPILE_ONLY_NO_DIAGNOSTICS') -and ($probeText -match 'COMPILE_ONLY_DIAGNOSTICS=errors=')) ''
+# R25（minos 必修 ③）：诊断守卫必须是「会触发」而不只是「文本在文件里」——抽原文 eval 跑真值表。
+$diagMatch = [regex]::Match($probeText, '(?ms)function Test-CompileOnlyDiagnosticsOk.*?\n\}')
+Check 'R25: diagnostics predicate is a single extractable function' $diagMatch.Success ''
+if ($diagMatch.Success) {
+    $diagText = $diagMatch.Value
+    Invoke-Expression $diagText
+    Check 'R25: exit 0 with 0 warnings is rejected (csc did not run)' (-not (Test-CompileOnlyDiagnosticsOk 0 0)) ''
+    Check 'R25: exit 0 with warnings is accepted' (Test-CompileOnlyDiagnosticsOk 0 145) ''
+    Check 'R25: failed compile is not swallowed by this guard' (Test-CompileOnlyDiagnosticsOk 1 0) ''
+    # 变异：把 -le 0 写成 -ge 0（看起来只差一个符号）⇒ 正常 run 会被误判成「没跑」⇒ 断言必须红
+    $mutantDiagText = $diagText -replace '-le 0', '-ge 0'
+    Check 'mutant: diagnostics mutation actually applied' ($mutantDiagText -ne $diagText) ''
+    Invoke-Expression ($mutantDiagText -replace 'function Test-CompileOnlyDiagnosticsOk', 'function Test-MutantDiagnosticsOk')
+    Check 'mutant: <=0 vs >=0 flip is detected' (-not (Test-MutantDiagnosticsOk 0 145)) ''
+}
+Check 'R25: run throws COMPILE_ONLY_NO_DIAGNOSTICS through the predicate' (($probeText -match 'COMPILE_ONLY_NO_DIAGNOSTICS') -and ($probeText -match 'Test-CompileOnlyDiagnosticsOk \$compileExit \$warningCount')) ''
 # 需修 3：反射 fail-loud 三条分支各一条断言，且变异文本喂给同一条表达式
 $reflectOk = {
     param([string]$Text)
@@ -135,6 +152,7 @@ $reflectOk = {
 }
 Check 'R24: reflection declares two INVALID markers + one plain string' (& $reflectOk $presentationText) ''
 $mutantReflectText = $presentationText -replace 'INVALID\(probe:isclient-value-null\)', '"false"'
+Check 'mutant: reflection mutation actually applied' ($mutantReflectText -ne $presentationText) ''
 Check 'mutant: dropping one of the INVALID markers is detected by the same expression' (-not (& $reflectOk $mutantReflectText)) ''
 
 $fail = @($checks | Where-Object { -not $_.ok })

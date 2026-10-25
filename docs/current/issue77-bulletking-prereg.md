@@ -1260,6 +1260,11 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
   1. 「第一版 touched 用 `try/catch` 兜住 git ⇒ git 失败时**静默变成 `no-touched-cs`**（看着正常，其实没算）。已改成不吞异常：`unknown:no-git` / `unknown:merge-base-failed` / `unknown:diff-failed` 逐种写明。」
   2. 「第二版把仓库根写成了 `$projectRoot`（该脚本里不存在）⇒ 直接 `COMPILE_ONLY_FAIL=The variable '$projectRoot' cannot be retrieved…`、**csc 根本没跑**（`errors=0 warnings=0` 但 `CO_EXIT=1`）。已改用 `$project`（`$PSScriptRoot` 的父目录兜底）。**「绿读数 + 没跑」比红更危险**。」
 
+**⑩ 一条可复用事实：编译层两个码在 CLI 上到不了（原文照录）**
+「`…_NOT_COPIED` / `…_NOT_COMPILED` 在 CLI 上根本到不了（`:387 Resolve-Path` / `:390 fixture 定义校验` 先拦）」——实测：`-BossPresentationFixtureSource tests/RealPlayBossPresentationBulletKing.cs` ⇒ `INVALID(route-plan-invalid:fixture)`；`-BossPresentationFixtureSource tests/NoSuchFixture.cs` ⇒ PowerShell `Resolve-Path` 错。故三态可达性只能在**纯函数真值表 + 分支文本**层证明，**不得**拿「坏路径会抛」当三态证据（那是归错因）。
+
+**⑪ 变异必须自校验（记录项 2）**：任何 `-replace` 变异先断言 `$mutant -ne $原文本`（替换真的发生了），再断言行为变化；否则「变异没生效」会被误读成「门抓到了漏洞」。
+
 **⑥ 访问器到达计数（#317 产品半的覆盖责任落在本 lane 的 #77-B）**
 
 minos 对 #317 产品半的台账原话：

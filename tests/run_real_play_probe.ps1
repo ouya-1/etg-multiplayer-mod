@@ -113,6 +113,12 @@ function Get-CompileOnlyFixtureState([bool]$Requested, [bool]$Copied, [bool]$Mar
     return 'requested-but-missing'
 }
 
+# R25 记录项：@@errors=0@@ 不能证明「csc 跑过」；@@warnings<=0@@ 才是「没跑」的可靠信号（本仓基线 145）。
+# 抽成纯函数，门 eval 同一段代码跑真值表 —— 避免「文本在文件里」冒充「守卫会触发」。
+function Test-CompileOnlyDiagnosticsOk([int]$Exit, [int]$Warnings) {
+    return -not ($Exit -eq 0 -and $Warnings -le 0)
+}
+
 function Test-CompileOnlyTouchedAcceptable([string]$Value) {
     return ($Value -eq 'True' -or $Value -eq 'no-touched-cs')
 }
@@ -566,7 +572,7 @@ if ($CompileOnly) {
         $warningCount = ([regex]::Matches($diagText, 'warning CS')).Count
         $errorCount = ([regex]::Matches($diagText, 'error CS')).Count
         Write-Output ('COMPILE_ONLY_DIAGNOSTICS=errors=' + $errorCount + ' warnings=' + $warningCount)
-        if ($compileExit -eq 0 -and $warningCount -le 0) {
+        if (-not (Test-CompileOnlyDiagnosticsOk $compileExit $warningCount)) {
             throw ('COMPILE_ONLY_NO_DIAGNOSTICS:' + $sources.Count + '-sources-produced-0-warnings')
         }
         $compileResult = [ordered]@{
