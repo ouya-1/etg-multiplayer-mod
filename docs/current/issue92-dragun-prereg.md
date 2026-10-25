@@ -1080,4 +1080,21 @@ A3984 Exit gate blocked: reason=readings-missing:position … missing=[1:no-pos]
 - 票面文案按 minos 建议：`A 侧 reset 后未见接受采样（seq 停在 156），B 侧在推（至 2729）；五类拒绝计数全 0 ⇒ 机制未定；需 envPoseIn 之后的丢弃计数 + 打印语义确认`。
 - **不变的部分**：可观测性缺口（定时快照语义未标注 / 两处静默丢弃无计数 / `SameSampleRevision` 无计数 / 拒绝计数非 per-slot）成立，作为 #325 的验收项继续有效。
 
+#### 9.25.2 读数口径更正（minos 撤回「2573 个样本没到」）与新增判读规则
+
+**① `[sN]` 不可跨端相减**：B 侧 `[s0 … seq=2729]` 是 **B 收到的主机姿态水位**（slot 0），A 侧 `[s1 … seq=156]` 是 **A 收到的客机姿态水位**（slot 1）⇒ **两者量的不是同一条流，不能相减、不能当证据**。
+
+**② 可确证的部分（票面只写这些）**：`A 对 1 号位水位停在 156（单次快照，n=1）+ hasPos=false + 五类拒绝计数全 0` ⇒ **机制未定**；此前「4a 产品缺陷候选（强）」**撤销**，改作**可观测性缺口**。
+
+**③ 新增判读规则（建议并入 R19 附则）：快照行只判状态、不判频次**
+- `[diag]` 的 `[sN]` 段是 `TickLog(dt)` 节流输出（`src/EtgMultiplayerMod.cs:7658-7660`，默认 5 s），**行数 = 打印次数 ≠ 事件次数**；
+- 台账里任何「25 次」「29 条」的表述只能用于**打印次数**；要判事件次数必须有**逐事件计数**；
+- 判状态（`hasPos`/水位/坐标）用快照行；判频次（收/发/丢弃）用计数器。
+
+**④ 产品票最小内容（先加计数、不改行为）**
+1. **B 侧 `poseTx=<n>`**：序列化之前 +1（证明「发了多少」）；
+2. **A 侧 `poseRx1=<n>`**：**任何 gate 之前** +1（证明「到了多少」；现有 `envelopedPosePacketsIn` 在 `:440`，但仍有 `:441`/`:497-498` 两处静默丢弃）；
+3. **丢弃原因计数**：含 `SameSampleRevision`、slot 不匹配、epoch 不匹配（把「到了被丢」的每一类分开）。
+- 有这三条，下一窗才能把「没发」「没到」「到了被丢」三分；**没有它们不许再写机制结论**。
+
 `rebaselined:a6b820f→de8a41c→89bf7d2→a081604→ae8ab8a→69bcc85→32ed5e5, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation closed, §9.8 minos text fixes, §9.9 fixture, §9.10 main-runner precheck + N1-N5 bindings, §9.11 pin + final precheck)`
