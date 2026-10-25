@@ -84,5 +84,24 @@ GO 首行必须回显：DLL sha256（lower+UPPER）/ bytes / mtime / rsp sha256�
 - 只有观测值 ⇒ 只能写「已观测到 X，判据待判读」
 - 观测值 + 逐值判读都成立 ⇒ 才允许写「X 通过」
 
+## R14 换行符判定必须用字节计数（不得用 awk）
+用 `awk '/\r/'` 数 CR 行是**错的**：POSIX/mawk 把 `\r` 当**字面字母 r**，结果恒为 0。
+
+正确命令：
+```
+git cat-file blob <rev>:<path> | tr -cd '\r' | wc -c     # CR 字节数
+git cat-file blob <rev>:<path> | wc -l                    # 行数
+```
+
+**写结论时必须同时给分母**：`CR_bytes=<n> / lines=<m>` —— CRLF 文件的 CR 字节数应≈行数，
+只给一个数看不出「308 与 324 谁对、谁是被加的 16 行」。
+
+**EOL 判定不进签章判据**，只进叙事与 R14 自检；签章永远只看 `-- src tests` 的 canonical 与 `src` 树。
+理由：EOL 一旦被当成判据，就会出现「为了好看去改换行符」的动机 —— 而那正是制造全文件重写的路径。
+
+反例（历史）：minos 用 awk 数出「CR_lines=0 ⇒ 仓库皆 LF」，据此质疑 #77 的 CRLF 叙事；
+改用 `tr` 复算后 `main` 该文件 CR=308/308 行、lane HEAD CR=324/324 行 ⇒ **#77 是对的、工具是错的**。
+
+
 
 
