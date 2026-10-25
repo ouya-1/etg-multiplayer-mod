@@ -1312,6 +1312,19 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 **组1+2 的定性随之修正**：相位快照（retired ≈ 78.6 s < 100.5 s）**正是本窗的解药**，不再只是「防御性收益」；(c) 顺序修正仍需要（保证 `final=true` 能发出去）。
 **⑰-c 已知账目债（挂组 3，暂不改码）**：接线半 `:1989 + " samples=" + bossPresentationSampleDrops` **语义错名** —— 它是「溢出丢弃的样本数」，写成 `samples=` 会被读成「没有样本」（把否定当零值），应改 `sampleDrops=`；夹具半 `:513` 的 `snapshot=` 别名同批清；`:2197 sample.Samples` 与夹具半帧样本数同义，**保留**。这些是既有债、非本批引入，随组 3（共享夹具 `done/evidence` + `notes` 拆分）一次清。
 
+**⑱-c 收据模板新增两个判别量（把 (c) 从「一次性发现」变成「可复判」）**
+§0 身份行新增：`windowAlive=<s>` 与 `observerBudget=<s>`。
+- `observerBudget` 观察器日志已有（观察器 `:249` 打 `budgetSeconds=`，来源 `fixture.json` 的 `observationSeconds`，`:212` 默认 120）；
+- **`windowAlive` 缺**：超短窗下 `finally` 不跑 ⇒ `BK-SUMMARY … observedSeconds=` 也不会出现 ⇒ 收据侧无从知道窗活了多久，必须由 wrapper/收据侧记录。
+**判读规则（写死）**：`windowAlive < observerBudget` ⇒ N1..N5 **只可能来自中途快照**，收据必须标 `final=false` + `no-final-snapshot-yet`，**不得据此判「产品没有该行为」**。
+
+**⑱-d 台账更正（minos 自请）**：
+- `minos 曾接受「中止路径跳过收尾」为断点解释` → **作废**（由「B 侧 done/PASS 齐全」+「窗存活 100.5 s < budget 120 s」联合证伪）；
+- `minos 曾同意「组1+2 降级为防御性收益」` → **作废**，按 (c) 相位快照（retired ≈ 78.6 s < 100.5 s）在本窗内可触发 ⇒ **组1+2 是本窗解药**；
+- 由此加一条规矩：**给「治愈 / 防御」定性前必须先说出判别量**（本例判别量 = 窗存活秒数 vs observer budget）；说不出判别量时只记「待判」。
+
+**⑱-e 不可复核数值的记账方式（本轮自定）**：B 侧 `done role=B … elapsed=61.0` / `PASS real play` / `done.txt` 三行**本 lane 不持有**（随 build 清理）⇒ 文档中一律写「**由 sisyphus 从窗口机取路径 + sha256**」，**不照抄数值**：源码行号可复算，日志数值不可。
+
 **⑰-b 清理与 -CompileOnly 互斥（顺序纪律，实测事故）**：**「清 build/」与「跑 -CompileOnly」互斥** —— 清理会删掉探针的前置产物。每轮顺序必须是 **编译 → 跑门 → 跑窗 → 清理**，不是 **清理 → 测**。**判别**：看到 `CO_EXIT=1` 且**一行 `COMPILE_ONLY_*` 都没有** ⇒ 第一反应是**「前置缺失，没跑」**，不是「编译错」；两者修法相反（补产物 vs 改代码）。同一时刻门报 `notRun=1` 而非假绿，即 R27/⑮ 的第一次真实兑现。
 
 **⑰ 可见性必须按真实采集路径验证（输出流纪律）**：`Write-Host` 写的是 **information stream(6)**，`重定向到文件` / `Tee-Object` 默认只采 **success stream(1)** ⇒ 控台能看见、**日志里没有**。本门曾 3 处 `Write-Host` / 0 处 `Write-Output`（另一门正好相反），于是「notRun 可见」会退化成「只在控台上可见」——**同一个问题换了个位置复现**。**规则**：门的读数与跳过原因一律 `Write-Output`；验证方式为**重定向到文件后 grep**（`> log 2>&1` 再 `grep NOTRUN` / `grep PASS client`），**只在控制台肉眼看不算**。
