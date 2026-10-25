@@ -1243,6 +1243,22 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 - **`must` 格（每行 body 列）不接受任何 `unobserved(*)` 作为完成**：一旦出现，该行整体记 `unobserved` 并在汇总标红，不能因 nice 格 observed 就报「行通过」。
 - **整行 `unobserved` 上限**：BK 窗最多 2 行整行 `unobserved`（预期 N1/N4，相位未到）；`N2/N3/N5` 整行 unobserved 需单条解释（A 侧本窗已 observed）。
 
+**⑥ 访问器到达计数（#317 产品半的覆盖责任落在本 lane 的 #77-B）**
+
+minos 对 #317 产品半的台账原话：
+
+> #317 产品半：纯 src 访问面、无测试增量；**访问器是否被调用/是否正确调用尚无可执行证据，归 #77-B 写域**。
+
+⇒ 本 lane 必须能让收单人分辨三件事：**被调用且记录** / **被调用但没记录** / **从未被调用**。做法（接线批一并实现）：
+
+- 三个访问器各配一组到达计数，**初始化为 0 且无条件写进收据**（这样 `"0"` 与 `"没有这条字段"` 不再混淆）：
+  - `accessor TrySlotFields calls=<n> lastReason=<…>`
+  - `accessor TryMirrorRows calls=<n> lastReason=<…>`
+  - `accessor Capabilities calls=<n> lastReason=<…>`
+- **lastReason 必填**：`never-called` / `called-empty` / `called-returned-rows=<n>` / `threw:<异常名>`（不得留空）。
+- **与 `poseRx` 到达计数同构**（同一类问题：缺行到底是「没发生」还是「没打点」）。
+- **门断言（接线批）**：收据里三行必须都在（正则计数 == 3），且 `calls=0` 时必须有 `lastReason=never-called`；R23 反向负控：把某一行删掉 ⇒ 必红，把 `calls=0` 改成缺 `lastReason` ⇒ 必红。
+
 **⑤ 接线后窗读数收单格式（严格两节，沿用 §7.29.6）**
 - **A. 门自证**：client-observation 门读数（含 R23 双向 + `-SelfCheck`）、接线层行格式变异负控读数、出口唯一性计数。**不混入窗读数。**
 - **B. 窗读数**：逐格三态行原文（按 `bossId` 分组）+ 每行汇总（`N1..N5` 各自 `observed/unobserved(<原因>)`）+ `windowFull`/`enteredRoom`/`exitReason` + 四行闸。**未开窗时 B 节留空，不得以 A 节代替。**
