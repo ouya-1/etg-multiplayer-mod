@@ -1063,4 +1063,21 @@ A3984 Exit gate blocked: reason=readings-missing:position … missing=[1:no-pos]
 #### 记法
 - 本窗票面：**产品缺陷候选**（新票，草案见 `docs/current/nopos-haspos-availability-prereg.md`）；#92 侧维持 `BLOCKED(fixture:elevator-unavailable)` 的路线结论不变，但注明「2→3 被 `readings-missing:position` veto 的**上游原因**是产品缺陷候选 4a」。
 
+#### 9.25.1 更正（minos 三问后）：定性降为「未定」，`4a` 的样本独立性不成立
+
+**① `[s1 … seq=…]` 是定时器快照，不是逐包打印** ⇒ 原文「`seq=156` 连续 25 次采样不变」应改为「**25 条定时打印**（同一快照）」，**n=1**，属**伪重复**。
+- 打印点：`src/EtgMultiplayerMod.cs:7658-7660`（`logAccumulator -= dt; if (logAccumulator > 0f) return; logAccumulator = cfgLogInterval.Value;`；`cfgLogInterval` 默认 **5 s**，`:991`）→ `:7672-7684` 的 `foreach (remotePlayers)` 输出 `[s<slot> char=… (x,y) seq=… ob=…]`。
+- 结论：`[diag]` 行是**每 5 秒的状态快照**，不在接受路径内部 ⇒ 不能用行数当样本数。
+
+**② 到达计数已存在，但不在我引用的五类里**：`src/EtgMultiplayerSession.cs:440 envelopedPosePacketsIn++`（`[diag]` 打印为 `envPoseIn:`；本窗 **104**）⇒ **A 确实收到过姿态信封**（非 0），所以「包没到达」可先排除；真正需要读的是 **poseGate 之前的丢弃计数家族**：`envelopeRejects`、`envelopeOriginRejects`、`envelopeSessionRejects`、`envelopeFloorRejects`、`wireSessionRejects`（`[diag]` 的 `r2=envRej:/sess:/floor:/orig:/wire:` 段）。
+- **两处静默丢弃确认无计数**（= R21 缺口）：`src/EtgMultiplayerSession.cs:441 if (slot < 0 || slot > MaxPeers) return;` 与 `:497-498 if (!RoomFootprintWire.TryRead(data, out footprint)) return;`。
+
+**③ 三条带坐标样本（`seq=6/68/133`）在重置前还是重置后**：需按**日志行序**对齐 `nsReset:` 的首次跳变（`src/EtgMultiplayerSession.cs:377`、`:403` 两处自增）与三行的位置；本窗只给了计数 `nsReset:2`，**行序未提供** ⇒ 目前无法判定。
+- 若三行在首次 `nsReset:1` **之前** ⇒ 「重置后从未接受采样」是更简洁解释，指向**会话/传输侧**（不是 `:528` 修订支路）；
+- 若在**之后** ⇒ 还需解释「B 侧 tick 已到 2729 而 A 侧停在 156」这一矛盾。
+
+**⇒ 定性（更正后）**：`4a 产品缺陷候选（强）` **撤销**，改为 **未定**；理由三条：①样本独立性不成立（定时快照伪重复）②到达/丢弃不可区分（缺 poseGate 前置丢弃计数，且两处静默 `return` 无计数）③B 的 tick 在推进，与「同 tick 修订」机制**不相容**。
+- 票面文案按 minos 建议：`A 侧 reset 后未见接受采样（seq 停在 156），B 侧在推（至 2729）；五类拒绝计数全 0 ⇒ 机制未定；需 envPoseIn 之后的丢弃计数 + 打印语义确认`。
+- **不变的部分**：可观测性缺口（定时快照语义未标注 / 两处静默丢弃无计数 / `SameSampleRevision` 无计数 / 拒绝计数非 per-slot）成立，作为 #325 的验收项继续有效。
+
 `rebaselined:a6b820f→de8a41c→89bf7d2→a081604→ae8ab8a→69bcc85→32ed5e5, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation closed, §9.8 minos text fixes, §9.9 fixture, §9.10 main-runner precheck + N1-N5 bindings, §9.11 pin + final precheck)`
