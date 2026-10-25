@@ -755,4 +755,41 @@ bytes=8739 files=2(全量 3)
 - **教训（建议固化进台账）**：跨 worktree 编辑共享夹具前先核 `awk '/\r/'`（或看 `git diff --numstat`），避免 CRLF 造成整文件重写。本轮曾出现 `2129/2093` 假回退，已按 main 的 **LF** 重建，最终 `+41/−6`、blame 保住。
 
 ---
+### 9.17 下一窗前的可观测前提（离线已实现 + 自证）
+
+按「先补可观测项再开窗」，本 lane 在**不占原生槽**的前提下把电梯离场链的四个盲点做成可读行，并对新观测项做离线自证。
+
+**新增观测行**：`elevator-diag phase=<found|after-depart> elevator-diag role=… arrived=… rawState=… clip=… completedHooks=… departPath=… floorBefore=… floorAfter=… enqueued=… consumed=…`
+
+| 观测项 | 取值来源 | 语义 |
+| --- | --- | --- |
+| `arrived` / `rawState` | `ElevatorDepartureController.m_isArrived`（反射，`BossFixtureElevatorState`） | `arrived=true` 仅当 `Tribool.Ready`；其他可读状态为显式 `false` |
+| `clip` | `elevatorAnimator.CurrentClip.name`（反射） | 离场动画当前片段，判断 `TransitionToDoorClose` 是否真的开始 |
+| `completedHooks` | `elevatorAnimator.AnimationCompleted` 的调用列表长度（反射） | `0` ⇒ 门关动画回调没挂上（`TransitionToDepart` 永远不会触发） |
+| `departPath` | 夹具自身 | `platform-trigger` / `native-DoDeparture-fallback` |
+| `floorBefore/After` | `hostFloorCounter`/`myFloor`（§9.16 ①） | 层数是否推进 |
+| `enqueued/consumed` | 产品 `deferredFloorEnqueued` / `deferredFloorConsumed`（`src/EtgMultiplayerFloors.cs:116-117`，反射读） | 产品是否收到/消费了换层请求 |
+
+**三条口径（minos 加的三条）全部落实**：
+1. **缺失即失败**：任何读不到的输入 → `unobserved(input-missing:<field>)`，绝不落到默认 `0/false`（`BossFixtureElevatorDiagnostics.Num/Text/Arrived` 三处唯一出口）。
+2. **布尔正反两侧**：`arrived=true`（`Ready`）与 `arrived=false`（`Complete`）各一条合成用例；另加 `arrived=unobserved(...)` 一条，并断言此时**不得**出现 `arrived=false`。
+3. **合成用例独立失败 + 实际输入 echo**：门直接打印 `ELEVATOR-DIAG-D1/D3/D7` 三行完整输入串，复核者无需猜。
+
+**离线自证门**：`tests/test_boss_fixture_elevator_diagnostics.ps1`（纯 csc，无 Unity 引用，不启动游戏）按标记抽取 `BossFixtureElevatorDiagnostics` **同一段源码字节**编译。
+
+```
+ELEVATOR-DIAG finished checks=13 failures=0 failed=[]
+ELEVATOR-DIAG-D1 elevator-diag role=A arrived=true rawState=Ready clip=intro completedHooks=1 departPath=platform-trigger floorBefore=2 floorAfter=3 enqueued=1 consumed=1
+ELEVATOR-DIAG-D3 elevator-diag role=A arrived=unobserved(input-missing:m_isArrived) rawState=unobserved(input-missing:m_isArrived) clip=intro completedHooks=1 departPath=platform-trigger floorBefore=2 floorAfter=3 enqueued=1 consumed=1
+ELEVATOR-DIAG-D7 elevator-diag role=A arrived=true rawState=Ready clip=intro completedHooks=1 departPath=platform-trigger floorBefore=2 floorAfter=3 enqueued=unobserved(input-missing:enqueued) consumed=1
+ELEVATOR-DIAG-CHECKS checked=13 failed=[] nativeUnityExecution=False
+```
+
+- **`completedHooks=0` 的语义（必读，防误当结论）**：`0` 是**可判读的诊断**（门关动画的 `AnimationCompleted` 回调没挂上 ⇒ `TransitionToDoorClose` 不会走到 `TransitionToDepart`），**不是错误码**。**本诊断只观测，不判定窗口失败原因**——窗内若出现 `completedHooks=0`，只能作为「这一拍没挂上」的证据记录下来，最终归因仍要结合 `arrived`/`clip`/`floorBefore/After`/`enqueued`/`consumed` 与 `DelayedLoadNextLevel` 记账一起判读，不得单凭该字段写结论。
+- **不改已签内容**：`INVALID(fixture:elevator-unavailable) detail=…` 的**字符串逐字未改**（minos 已核的 C3 仍成立）；诊断只作为**独立日志行**新增，不进入 fail detail。
+- 接线位置：`tests/RealPlayBossPresentationFixture.cs`（`BossFixturePluginCounter` / `BossFixtureElevatorSample` / `BossFixtureLogElevatorDiag`，调用点 `found` 与 `after-depart`）。
+- 门内复跑：`-BuildOnly` error CS=0（DLL `fe36cd9a46cb33d4d844771428c9b573c8745f682d5a82beaf4c3f4621425578`）；`ELEVATOR-FAILCLOSED-CHECKS checked=9 failed=[]`；`-CompileOnly`（driver + pin 夹具 + `-RoutePlan`）= `COMPILE_ONLY_SOURCES=133` / `FIXTURE_INCLUDED=True` / exit 0。
+- 改动面：`tests/RealPlayBossPresentationFixture.cs` **+121/−0**、新增 `tests/test_boss_fixture_elevator_diagnostics.ps1`（96 行）；**`-- src` = 0**。
+
+---
 `rebaselined:a6b820f→de8a41c→89bf7d2→a081604→ae8ab8a→69bcc85→32ed5e5, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation closed, §9.8 minos text fixes, §9.9 fixture, §9.10 main-runner precheck + N1-N5 bindings, §9.11 pin + final precheck)`
