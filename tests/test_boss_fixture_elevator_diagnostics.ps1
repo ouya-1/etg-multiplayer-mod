@@ -1,0 +1,96 @@
+# Offline self-check for the elevator-departure diagnostics (tests-only, no game launch).
+# Extracts the exact <ELEVATOR-DIAG-BEGIN>..<ELEVATOR-DIAG-END> region from the probe file.
+# Rules under test: every field is tri-state (missing input -> explicit unobserved(input-missing:x),
+# never a silent 0/false), booleans are asserted on both sides, and the raw sample is echoed.
+$ErrorActionPreference = "Stop"
+$tests = $PSScriptRoot
+$repo = Split-Path -Parent $tests
+$probe = Join-Path $tests "RealPlayBossPresentationFixture.cs"
+$stamp = Get-Date -Format "yyyyMMdd-HHmmss-fff"
+$out = Join-Path $repo ("build/elevator-diag-" + $stamp)
+$null = New-Item -ItemType Directory -Path $out -Force
+$text = [IO.File]::ReadAllText($probe)
+$begin = $text.IndexOf("// <ELEVATOR-DIAG-BEGIN>")
+$end = $text.IndexOf("// <ELEVATOR-DIAG-END>")
+if ($begin -lt 0 -or $end -lt 0 -or $end -le $begin) { throw "ELEVATOR-DIAG markers missing" }
+$region = $text.Substring($begin, $end - $begin + "// <ELEVATOR-DIAG-END>".Length)
+$diag = Join-Path $out "BossFixtureElevatorDiagnostics.cs"
+[IO.File]::WriteAllText($diag, $region, [Text.UTF8Encoding]::new($false))
+$harness = Join-Path $out "Harness.cs"
+$harnessText = @'
+using System;
+public static class ElevatorDiagHarness
+{
+    private static int checks;
+    private static int failures;
+    private static string firstFailure = "";
+    private static void Check(bool ok, string label)
+    {
+        checks++;
+        if (!ok) { failures++; if (firstFailure.Length == 0) firstFailure = label; }
+    }
+    private static BossFixtureElevatorDiagnostics.Sample Ready()
+    {
+        BossFixtureElevatorDiagnostics.Sample s = new BossFixtureElevatorDiagnostics.Sample();
+        s.Role = "A"; s.ArrivedState = "Ready"; s.Clip = "intro"; s.CompletedHooks = 1;
+        s.DepartPath = "platform-trigger"; s.FloorBefore = 2; s.FloorAfter = 3;
+        s.Enqueued = 1; s.Consumed = 1;
+        return s;
+    }
+    public static int Main()
+    {
+        string ready = BossFixtureElevatorDiagnostics.Describe(Ready());
+        Check(ready.IndexOf("arrived=true", StringComparison.Ordinal) >= 0, "D1 arrived true");
+        Check(ready.IndexOf("rawState=Ready", StringComparison.Ordinal) >= 0, "D1 raw state echoed");
+        Check(ready.IndexOf("floorBefore=2", StringComparison.Ordinal) >= 0 && ready.IndexOf("floorAfter=3", StringComparison.Ordinal) >= 0, "D1 floors echoed");
+        BossFixtureElevatorDiagnostics.Sample notReady = Ready();
+        notReady.ArrivedState = "Complete";
+        string complete = BossFixtureElevatorDiagnostics.Describe(notReady);
+        Check(complete.IndexOf("arrived=false", StringComparison.Ordinal) >= 0, "D2 arrived false side");
+        Check(complete.IndexOf("rawState=Complete", StringComparison.Ordinal) >= 0, "D2 raw state echoed");
+        BossFixtureElevatorDiagnostics.Sample noState = Ready();
+        noState.ArrivedState = "";
+        string missingState = BossFixtureElevatorDiagnostics.Describe(noState);
+        Check(missingState.IndexOf("arrived=unobserved(input-missing:m_isArrived)", StringComparison.Ordinal) >= 0, "D3 missing state explicit");
+        Check(missingState.IndexOf("arrived=false", StringComparison.Ordinal) < 0, "D3 not silent false");
+        BossFixtureElevatorDiagnostics.Sample noClip = Ready();
+        noClip.Clip = "";
+        Check(BossFixtureElevatorDiagnostics.Describe(noClip).IndexOf("clip=unobserved(input-missing:clip)", StringComparison.Ordinal) >= 0, "D4 missing clip explicit");
+        BossFixtureElevatorDiagnostics.Sample noHooks = Ready();
+        noHooks.CompletedHooks = -1;
+        Check(BossFixtureElevatorDiagnostics.Describe(noHooks).IndexOf("completedHooks=unobserved(input-missing:completedHooks)", StringComparison.Ordinal) >= 0, "D5 missing hooks explicit");
+        BossFixtureElevatorDiagnostics.Sample noFloor = Ready();
+        noFloor.FloorBefore = -1;
+        Check(BossFixtureElevatorDiagnostics.Describe(noFloor).IndexOf("floorBefore=unobserved(input-missing:floorBefore)", StringComparison.Ordinal) >= 0, "D6 missing floor explicit");
+        BossFixtureElevatorDiagnostics.Sample noCounter = Ready();
+        noCounter.Enqueued = -1;
+        string missingCounter = BossFixtureElevatorDiagnostics.Describe(noCounter);
+        Check(missingCounter.IndexOf("enqueued=unobserved(input-missing:enqueued)", StringComparison.Ordinal) >= 0, "D7 missing counter explicit");
+        Check(BossFixtureElevatorDiagnostics.AnyMissing(noCounter, missingCounter), "D8 AnyMissing true on missing");
+        Check(!BossFixtureElevatorDiagnostics.AnyMissing(Ready(), ready), "D8 AnyMissing false on complete");
+        Console.WriteLine("ELEVATOR-DIAG finished checks=" + checks + " failures=" + failures
+            + (failures == 0 ? " failed=[]" : " failed=[" + firstFailure + "...]"));
+        Console.WriteLine("ELEVATOR-DIAG-D1 " + ready);
+        Console.WriteLine("ELEVATOR-DIAG-D3 " + missingState);
+        Console.WriteLine("ELEVATOR-DIAG-D7 " + missingCounter);
+        return failures == 0 ? 0 : 1;
+    }
+}
+'@
+[IO.File]::WriteAllText($harness, $harnessText, [Text.UTF8Encoding]::new($false))
+$exe = Join-Path $out "elevator-diag-selfcheck.exe"
+$csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+& $csc -nologo -langversion:5 -codepage:65001 "-out:$exe" $diag $harness 2>&1 | Set-Content -LiteralPath (Join-Path $out "compile.log") -Encoding utf8
+if ($LASTEXITCODE -ne 0) { Get-Content -LiteralPath (Join-Path $out "compile.log") | Select-Object -Last 8; throw "ELEVATOR-DIAG-COMPILE-FAILED" }
+$runOutput = & $exe
+$exit = $LASTEXITCODE
+$runOutput | Tee-Object -FilePath (Join-Path $out "output.txt")
+"ELEVATOR-DIAG-OUT=$out"
+$line = @($runOutput | Where-Object { $_ -match "^ELEVATOR-DIAG finished" })
+if ($line.Count -ne 1) { throw "ELEVATOR-DIAG-NO-VERDICT" }
+$m = [regex]::Match($line[0], "checks=(\d+) failures=(\d+)")
+if (-not $m.Success) { throw "ELEVATOR-DIAG-NO-COUNTS" }
+$checked = [int]$m.Groups[1].Value
+$failed = [int]$m.Groups[2].Value
+if ($exit -ne 0 -or $failed -ne 0) { throw "ELEVATOR-DIAG-FAILED exit=$exit failed=$failed" }
+"ELEVATOR-DIAG-CHECKS checked=$checked failed=[] nativeUnityExecution=False"

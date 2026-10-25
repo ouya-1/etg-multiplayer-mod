@@ -625,6 +625,63 @@ public sealed partial class RealPlayProbe
         catch (Exception) { return "unknown"; }
     }
 
+    private int BossFixturePluginCounter(string name)
+    {
+        try
+        {
+            Type pluginType = null;
+            Assembly[] assemblies = AppDomain.CurrentDomain.GetAssemblies();
+            for (int i = 0; i < assemblies.Length && pluginType == null; i++)
+                pluginType = assemblies[i].GetType("EtgMultiplayerPlugin");
+            if (pluginType == null) return -1;
+            PropertyInfo instance = pluginType.GetProperty("Instance",
+                BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            object plugin = instance == null ? null : instance.GetValue(null, null);
+            if (plugin == null) return -1;
+            object value = BossFixtureMemberValue(plugin, name);
+            return value == null ? -1 : Convert.ToInt32(value);
+        }
+        catch (Exception) { return -1; }
+    }
+
+    private BossFixtureElevatorDiagnostics.Sample BossFixtureElevatorSample(ElevatorDepartureController elevator)
+    {
+        BossFixtureElevatorDiagnostics.Sample sample = new BossFixtureElevatorDiagnostics.Sample();
+        sample.Role = role;
+        try
+        {
+            string state = BossFixtureElevatorState(elevator);
+            sample.ArrivedState = (state == "unknown" || state == "null") ? "" : state;
+            object animator = BossFixtureMemberValue(elevator, "elevatorAnimator");
+            if (animator != null)
+            {
+                object clip = BossFixtureMemberValue(animator, "CurrentClip");
+                if (clip != null) sample.Clip = (string)BossFixtureMemberValue(clip, "name") ?? "";
+                object completed = BossFixtureMemberValue(animator, "AnimationCompleted");
+                sample.CompletedHooks = completed == null ? 0 : ((Delegate)completed).GetInvocationList().Length;
+            }
+        }
+        catch (Exception) { }
+        sample.DepartPath = BossFixtureDepartPath;
+        sample.FloorBefore = BossFixtureFloorBefore;
+        sample.FloorAfter = BossFixtureFloorCounter();
+        sample.Enqueued = BossFixturePluginCounter("deferredFloorEnqueued");
+        sample.Consumed = BossFixturePluginCounter("deferredFloorConsumed");
+        return sample;
+    }
+
+    private void BossFixtureLogElevatorDiag(ElevatorDepartureController elevator, string phase)
+    {
+        try
+        {
+            string line = BossFixtureElevatorDiagnostics.Describe(BossFixtureElevatorSample(elevator));
+            BossFixtureLogBoth("elevator-diag phase=" + phase + " " + line);
+        }
+        catch (Exception e)
+        {
+            BossFixtureLogBoth("elevator-diag phase=" + phase + " failed=" + e.Message);
+        }
+    }
     private object BossFixtureMemberValue(object target, string name)
     {
         if (target == null) return null;
@@ -671,6 +728,7 @@ public sealed partial class RealPlayProbe
         BossFixtureLogBoth("elevator found scanned=" + scanned + " platform=" + platform
             + " state=" + BossFixtureElevatorState(elevator)
             + " floorBefore=" + BossFixtureFloorBefore);
+        BossFixtureLogElevatorDiag(elevator, "found");
         float arrivalUntil = Time.realtimeSinceStartup + 15f;
         while (Time.realtimeSinceStartup < arrivalUntil
             && BossFixtureElevatorState(elevator) != "Ready"
@@ -717,6 +775,7 @@ public sealed partial class RealPlayProbe
             yield return null;
         }
         BossFixtureFloorAfter = BossFixtureFloorCounter();
+        BossFixtureLogElevatorDiag(elevator, "after-depart");
         if (BossFixtureFloorAfter <= BossFixtureFloorBefore)
         {
             BossFixtureFail(BossFixtureElevatorGate.Code,
@@ -2126,3 +2185,65 @@ public static class BossFixtureElevatorGate
     }
 }
 // <ELEVATOR-GATE-END>
+
+
+// <ELEVATOR-DIAG-BEGIN>
+// Pure, Unity-free elevator-departure diagnostics for the boss fixtures (issue 92).
+// Compiled on its own by tests/test_boss_fixture_elevator_diagnostics.ps1. Every field is
+// tri-state: an unreadable input becomes unobserved(input-missing:<field>) and never a silent
+// 0/false; the raw sample is echoed in the line so a reviewer can judge without guessing.
+public static class BossFixtureElevatorDiagnostics
+{
+    public sealed class Sample
+    {
+        public string Role = "A";
+        public string ArrivedState = "";   // Tribool.ToString(), "" = unreadable
+        public string Clip = "";           // current animator clip name, "" = unreadable
+        public int CompletedHooks = -1;     // AnimationCompleted subscriber count, -1 = unreadable
+        public string DepartPath = "";      // platform-trigger | native-DoDeparture-fallback | ""
+        public int FloorBefore = -1;
+        public int FloorAfter = -1;
+        public int Enqueued = -1;           // product deferred-floor enqueue counter
+        public int Consumed = -1;           // product deferred-floor consume counter
+    }
+
+    private static string Text(string value, string field)
+    {
+        return string.IsNullOrEmpty(value) ? "unobserved(input-missing:" + field + ")" : value;
+    }
+
+    private static string Num(int value, string field)
+    {
+        return value < 0 ? "unobserved(input-missing:" + field + ")"
+            : value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    // arrived is only true for Tribool.Ready; any other readable state is an explicit false.
+    private static string Arrived(string state)
+    {
+        if (string.IsNullOrEmpty(state) || state == "unknown" || state == "null")
+            return "unobserved(input-missing:m_isArrived)";
+        return state == "Ready" ? "true" : "false";
+    }
+
+    public static string Describe(Sample sample)
+    {
+        if (sample == null) return "elevator-diag unobserved(input-missing:sample)";
+        return "elevator-diag role=" + Text(sample.Role, "role")
+            + " arrived=" + Arrived(sample.ArrivedState)
+            + " rawState=" + Text(sample.ArrivedState, "m_isArrived")
+            + " clip=" + Text(sample.Clip, "clip")
+            + " completedHooks=" + Num(sample.CompletedHooks, "completedHooks")
+            + " departPath=" + Text(sample.DepartPath, "departPath")
+            + " floorBefore=" + Num(sample.FloorBefore, "floorBefore")
+            + " floorAfter=" + Num(sample.FloorAfter, "floorAfter")
+            + " enqueued=" + Num(sample.Enqueued, "enqueued")
+            + " consumed=" + Num(sample.Consumed, "consumed");
+    }
+
+    public static bool AnyMissing(Sample sample, string line)
+    {
+        return sample == null || line.IndexOf("input-missing", System.StringComparison.Ordinal) >= 0;
+    }
+}
+// <ELEVATOR-DIAG-END>
