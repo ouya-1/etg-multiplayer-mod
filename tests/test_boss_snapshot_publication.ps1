@@ -61,6 +61,13 @@ Check 'done-carries-finalized' ($doneRow.Contains('observerFinalized=') -and $do
 $literals = [regex]::Matches($text, 'BossFixtureSamplePhase\("([^"]+)"\)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
 Check 'five-phase-anchors' ($literals.Count -ge 5) ('distinct=' + $literals.Count + ' (' + ($literals -join ',') + ')')
 $resetAt = $text.IndexOf('BossFixtureSnapshots = 0;', [StringComparison]::Ordinal)
+$publishCalls = ([regex]::Matches($text, 'BossFixturePublishSnapshot\(')).Count
+$phaseCall = ([regex]::Matches($text, 'BossFixturePublishSnapshot\("sample-phase:"')).Count
+$teardownCall = ([regex]::Matches($text, 'BossFixturePublishSnapshot\("teardown", true\)')).Count
+Check 'publish-call-sites-exact' (($publishCalls -eq 3) -and ($phaseCall -eq 1) -and ($teardownCall -eq 1)) ('definition+2 calls; total=' + $publishCalls + ' phase=' + $phaseCall + ' teardown=' + $teardownCall)
+$lastPhaseWrites = ([regex]::Matches($text, 'BossFixtureLastSnapshotPhase = phase;')).Count
+$lastPhaseAll = ([regex]::Matches($text, 'BossFixtureLastSnapshotPhase')).Count
+Check 'last-phase-single-writer' ($lastPhaseWrites -eq 1) ('real writer=' + $lastPhaseWrites + ' total mentions=' + $lastPhaseAll)
 Check 'counters-reset' (($resetAt -ge 0) -and ($resetAt -lt $doneAt)) 'counters reset before emission'
 $gateStart = $text.IndexOf('public static class BossFixtureSnapshotGate', [StringComparison]::Ordinal)
 Check 'gate-class-present' ($gateStart -ge 0) 'BossFixtureSnapshotGate exists'

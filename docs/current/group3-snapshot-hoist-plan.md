@@ -1,0 +1,33 @@
+# 组 3（快照上提共享夹具）验收计划 · plan
+
+关联：`#78`（组 3 载体）、`#80`（Gull 首窗暴露的缺口）、`#77`（BK 快照纪律来源）、`#328`（默认分母/必传参坑，atlas）。
+
+## 允许路径（超出即不签）
+仅允许：`tests/**`、`tests/fixtures/**`、`docs/current/**`。**`-- src` 必须为 0 个文件**（产品零改动；`#77-a2` 的 `src` 改动与本批互不阻塞）。
+
+## 改动清单（3 文件）
+1. `tests/RealPlayBossPresentationFixture.cs` —— 共享夹具新增单一发布者 `BossFixturePublishSnapshot`、相位尾锚点、final 幂等闸、`try/finally` 收尾、`done`/`evidence` 四字段、纯逻辑切片 `BossFixtureSnapshotGate`。
+2. `tests/fixtures/boss-presentation-bulletking-room/RealPlayBossPresentationBulletKing.cs` —— 仅把 2 行自发日志（`BK-SNAPSHOT`、`BK-OBSERVER finalized`）改为调用共享发布者并同步计数器；**5 条 attach 行原样保留**。
+3. `tests/test_boss_snapshot_publication.ps1` —— 新离线门（正控 + 3 变异体负控）。
+
+## 验收条件（可判）
+- 新门：**`SNAPSHOT-GATE-PASS checks=20 failed=[] neg=3`**（数值以最终提交读数为准）。
+- **等式替代检查 ①**：`BK-SNAPSHOT` 与 `SNAPSHOT` 由同一 `line` 变量加前缀生成 ⇒ 逐字段相等是结构性成立。
+- **等式替代检查 ②**：`BossFixturePublishSnapshot(` 调用点集合 **恰为 {相位尾, teardown}**，且 `BossFixtureLastSnapshotPhase` **真实写入点恰好 1 处**（`= phase;`）——「唯一写者」替代「字面量计数」。
+- `check-fixture-conformance.ps1 -ExpectedSources 134` 9 行 PASS；`check-fixture-launcher-binding.ps1` PASS；3 代表夹具 `-CompileOnly` 全绿。
+- `-- src` = 0；驱动 0 改动（BK 的 2 行委派除外）。
+
+## 覆盖缺口（随包声明，不得静默）
+- `UNCOVERED(compileonly:6-of-9-fixtures)`：未跑 advanced-dragun/ammoconda/beholster/dragun/gorgun/highpriest（3 个代表覆盖最小/最复杂/`target>1`）。
+- `UNCOVERED(native:9-fixture-not-run)`：无原生窗；native 判据 = 同窗 ≥2 个不同 `reason=` 的 `SNAPSHOT` 行 + R32 三条顺序判据。
+- `UNCOVERED(teardown:yield-boundary-exception)`：`yield` 之间抛异常 ⇒ finally 仍发 final，但 `teardown` 记 `ran`；需产品侧 `Application.logMessageReceived`。
+- `UNCOVERED(window-lifetime-below-budget)`：本批只解决「收尾能发出来」，不解决「观察时长够长」；`windowFull` 类判据仍可能 MISSING。
+- `UNMEASURED(bk-baseline)`：`tests/test_boss_presentation_fixture.ps1` 输出 stub JSON（`status/checks/failures` 全 null），留证 `build/bk-gate.json`；下批修脚本，不用字面 27 替代。
+
+## 调用前提（写进收据，不只写报文）
+- `check-fixture-conformance.ps1` **必须传 `-ExpectedSources 134`**（默认 133 是 epoch48 陈旧分母；否则 9 行 `compile FAIL` 而 log 实为 `COMPILE_OK`）。见 `#328`。
+- 逐夹具 `-CompileOnly` **必须传 `-RoutePlan <fixture>/route.json`**（否则 `tests/ProbeBossRoutePlan.ps1:269` 抛 `INVALID(route-plan-missing)`）。
+- 本批以 `COMPILE_ONLY_FIXTURE_STATE` + `COMPILE_ONLY_FIXTURE_INCLUDED` 显式替代 `fixturesInSet=` 字面（语义：该夹具在源集内且已编译）。
+
+## 边界
+不动 `Apply`/阈值/状态串；`observation.status` 仍 `INCOMPLETE(read-only-sample-only)`；无原生窗；不合入、不重开 `#80`。
