@@ -21,6 +21,9 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [ValidateRange(1,600)][int]$BossPresentationFixtureObservationSeconds = 120,
     # #86: optional post-kill hold; 4 preserves every pre-existing fixture exactly.
     [ValidateRange(1,120)][int]$BossPresentationFixturePostKillHoldSeconds = 4,
+    # Which gun the boss fixture equips. 0 keeps the historical Mask_Gun 338.
+    [int]$BossFixtureGunId = 0,
+    [string]$BossFixtureGunName = '',
     [ValidateRange(1,8)][int]$ProgressionStartFloor = 1,
     [ValidateRange(1,8)][int]$BossRoomTargetFloor = 4,
     [string]$BossRoomBossHint = '',
@@ -1037,7 +1040,7 @@ try {
         'RealPlayMouserPartsDeathInstance.cs',
         'RealPlayReplicaHitInstance.cs',
         'ProbeSaveIsolationPatcher.cs','ProbePlatformIsolationPatcher.cs','ProbePlatformPolicy.cs','ProbePlatformIsolation.cs',
-        'RealPlayBossPresentationFixture.cs','RealPlayBossRoutePlan.cs','RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayPickupSweep.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','BossAssemblyHandshake.cs','RealPlayFloorProgressionInstance.cs','RealPlayBossGullObservation.cs','TeammatePresentationCapture.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
+        'RealPlayBossPresentationFixture.cs','RealPlayBossPastFixture.cs','RealPlayBossRoutePlan.cs','RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayPickupSweep.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','BossAssemblyHandshake.cs','RealPlayFloorProgressionInstance.cs','RealPlayBossGullObservation.cs','TeammatePresentationCapture.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
         'RealPlaySteamRelay.cs','RealPlayRound2Environment.cs','DungeonAuthorityCodecChecks.cs',
         'RealPlayFrameLedger.cs','RealPlayMethodAllocSweep.cs','RealPlayCoroAllocSweep.cs',
         'RealPlayModInstrumentation.cs',
@@ -1213,6 +1216,7 @@ try {
         (Join-Path $inputs 'RealPlayBossPresentationHighpriest.cs') `
         (Join-Path $inputs 'RealPlayBossPresentationWallmonger.cs') `
         (Join-Path $inputs 'RealPlayBossPresentationFixture.cs') `
+        (Join-Path $inputs 'RealPlayBossPastFixture.cs') `
         (Join-Path $inputs 'RealPlayBossRoutePlan.cs') `
         $(if ($BossPresentationFixtureSource) { (Join-Path $inputs 'RealPlayNamedBossFixture.cs') }) `
         (Join-Path $inputs 'RealPlayBossRoomEntry.cs') `
@@ -1522,6 +1526,12 @@ try {
                 '-etgm-boss-presentation-seconds',$BossPresentationFixtureObservationSeconds.ToString())
             if ($BossPresentationFixturePostKillHoldSeconds -ne 4) {
                 $argsList += @('-etgm-boss-post-kill-hold-seconds',$BossPresentationFixturePostKillHoldSeconds.ToString())
+            }
+            if ($BossFixtureGunId -gt 0) {
+                $argsList += @('-etgm-boss-fixture-gun-id',$BossFixtureGunId.ToString())
+            }
+            if (-not [string]::IsNullOrWhiteSpace($BossFixtureGunName)) {
+                $argsList += @('-etgm-boss-fixture-gun-name',$BossFixtureGunName)
             }
             if ($BossPresentationFixturePinBossRoom) { $argsList += @('-etgm-boss-pin-room','true') }
             if ($bossRoutePlan) {

@@ -113,9 +113,11 @@ function Test-BossRoutePlanShape {
     if ([int]$Route.schema -ne 1) { throw 'INVALID(route-plan-invalid:schema)' }
     if ([string]$Route.id -cne $TestId) { throw 'INVALID(route-plan-invalid:id)' }
     $routeKind = [string]$Route.kind
-    if ($routeKind -notin @('elevator-direct','elevator-then-chained','crest-door-secret-floor')) { throw 'INVALID(route-plan-invalid:kind)' }
+    if ($routeKind -notin @('elevator-direct','elevator-then-chained','crest-door-secret-floor','past-scene')) { throw 'INVALID(route-plan-invalid:kind)' }
+    $pastScene = $routeKind -eq 'past-scene'
+    if ($pastScene -and $Route.PSObject.Properties['scene'] -and [string]$Route.scene -cne 'fs_bullet') { throw 'INVALID(route-plan-invalid:scene)' }
     if ($null -eq $Route.steps -or @($Route.steps).Count -lt 1) { throw 'INVALID(route-plan-invalid:steps)' }
-    $validKinds = @('elevator','door','gate','level-load','boss-door','chest','portal')
+    $validKinds = @('elevator','door','gate','level-load','boss-door','chest','portal','past-scene')
     $steps = @($Route.steps)
     for ($i = 0; $i -lt $steps.Count; $i++) {
         $step = $steps[$i]
@@ -124,8 +126,10 @@ function Test-BossRoutePlanShape {
         if ($null -eq $step.expect) { throw 'INVALID(route-plan-invalid:stepExpect)' }
         $hasFloor = $null -ne $step.expect.PSObject.Properties['floor']
         $hasTileset = $null -ne $step.expect.PSObject.Properties['tileset']
-        if (-not $hasFloor -and -not $hasTileset) { throw 'INVALID(route-plan-invalid:stepExpect)' }
+        $hasScene = $null -ne $step.expect.PSObject.Properties['scene']
+        if (-not $hasFloor -and -not $hasTileset -and -not ($pastScene -and $hasScene) -and -not ($pastScene -and [string]$step.kind -eq 'boss-door')) { throw 'INVALID(route-plan-invalid:stepExpect)' }
         if ($hasFloor -and ([int]$step.expect.floor -lt 1 -or [int]$step.expect.floor -gt 8)) { throw 'INVALID(route-plan-invalid:stepFloor)' }
+        if ($hasScene -and [string]$step.expect.scene -cne 'fs_bullet') { throw 'INVALID(route-plan-invalid:scene)' }
         if ($hasTileset -and [string]::IsNullOrWhiteSpace([string]$step.expect.tileset)) { throw 'INVALID(route-plan-invalid:targetTileset)' }
         $allow = $step.PSObject.Properties['allowRoomClears']
         if ($null -eq $allow -or $allow.Value -isnot [bool]) { throw 'INVALID(route-plan-invalid:allowRoomClears)' }
@@ -220,7 +224,8 @@ function Get-BossRoutePlan {
     }
     $seedBaseline = 'unset'
     $seedRoom = $null
-    if ($seed -gt 0) {
+    $pastFixture = [string]$fixture.routeKind -ceq 'past-scene'
+    if ($seed -gt 0 -and -not $pastFixture) {
         $saveMode = ''
         if ($null -ne $fixture.PSObject.Properties['saveMode']) { $saveMode = [string]$fixture.saveMode }
         $seedRoom = Get-BossSeedRoomBaseline -Floor ([int]$fixture.targetFloor) -Seed $seed -Mode $saveMode
@@ -244,6 +249,7 @@ function Get-BossRoutePlan {
             $seedBaseline = 'matches'
         }
     }
+    if ($pastFixture) { $seedBaseline = 'not-applicable' }
     $driverFiles = @($fixture.driverFiles)
     if ($driverFiles.Count -eq 0) { throw 'INVALID(route-plan-invalid:driverFiles)' }
     $scan = Get-BossDriverScan -RepoRoot $RepoRoot -DriverFiles $driverFiles
@@ -255,7 +261,7 @@ function Get-BossRoutePlan {
     $route = if ($null -ne $routeProperty) { $routeProperty.Value } else { $null }
     $legacy = ($null -eq $route)
     $fixtureTileset = if ($null -ne $route -and $null -ne $route.PSObject.Properties['targetTileset']) { [string]$route.targetTileset } else { '' }
-    if (([int]$fixture.targetFloor -lt 1 -or [int]$fixture.targetFloor -gt 8) -and [string]::IsNullOrWhiteSpace($fixtureTileset)) {
+    if (([int]$fixture.targetFloor -lt 1 -or [int]$fixture.targetFloor -gt 8) -and [string]::IsNullOrWhiteSpace($fixtureTileset) -and [string]$fixture.routeKind -cne 'past-scene') {
         throw 'INVALID(route-plan-invalid:targetFloor)'
     }
     if ($legacy -and $RoutePlanPath) { throw 'INVALID(route-plan-invalid:routePlan)' }
@@ -273,7 +279,7 @@ function Get-BossRoutePlan {
     $declaredSeedBaseline = ''
     if ($null -ne $route -and $null -ne $route.PSObject.Properties['seedBaseline']) {
         $declaredSeedBaseline = [string]$route.seedBaseline
-        if (@('unset','unknown','diverged','matches') -notcontains $declaredSeedBaseline) {
+        if ((@('unset','unknown','diverged','matches') -notcontains $declaredSeedBaseline) -and -not ($pastFixture -and $declaredSeedBaseline -eq 'not-applicable')) {
             throw ('INVALID(fixture:seed-baseline-vocabulary) value=' + $declaredSeedBaseline + ' allowed=unset|unknown|diverged|matches')
         }
         if ($seedBaseline -eq 'unknown') {

@@ -1313,6 +1313,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Pickup hooks failed: " + e); }
                 try { InstallLifecycleHooks(h); }
                 catch (Exception e) { LogBoth("Lifecycle hooks failed: " + e); }
+                try { InstallGunonReplayHooks(h); }
+                catch (Exception e) { LogBoth("Gunon replay hooks failed: " + e); }
                 try { InstallNetworkMenuHooks(h); }
                 catch (Exception e) { LogBoth("Native network menu hooks failed: " + e); }
                 Log.LogInfo("Harmony patches applied (focus-loss auto-pause disabled).");
@@ -1520,6 +1522,9 @@ namespace EtgMultiplayer
             // unscaled: keep the transport and ghosts alive even when the game
             // pauses itself (Time.timeScale = 0)
             float dt = Time.unscaledDeltaTime;
+            // The native Gunon yield may be pending forever; its watchdog cannot live only in
+            // that coroutine. TickGunonReplays polls bounds without advancing a pending yield.
+            TickGunonReplays();
             // ALLOC-ATTR 帧首探针（A）：从这里到帧尾的差就是本插件整个 Update 的净堆增长。
             AllocFrameBegin();
             double profileFrameStart = Time.realtimeSinceStartup;

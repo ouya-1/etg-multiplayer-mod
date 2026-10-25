@@ -19,8 +19,18 @@ public sealed partial class RealPlayProbe
 
     private void CaptureProbeScreenshot(string path)
     {
-        if (!String.Equals(Path.GetDirectoryName(Path.GetFullPath(path)), output, StringComparison.OrdinalIgnoreCase))
+        // "Owned runtime" means *inside* this probe's own output directory, not that the file sits
+        // directly in it. Every prior boss fixture already writes phase shots to
+        // <output>/screenshots/<phase>.png (see the fixture's own evidence table), so an exact-directory
+        // comparison rejected all of them: R2 logged "screenshot <phase> failed: Screenshot outside owned
+        // runtime" for intro-start/intro-end/combat/death/done while the fixture reported success. A
+        // path outside the owned directory is still refused, including ../ escapes and sibling prefixes.
+        string owned = Path.GetFullPath(output).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string full = Path.GetFullPath(path);
+        if (!full.StartsWith(owned + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Screenshot outside owned runtime");
+        string parent = Path.GetDirectoryName(full);
+        if (!String.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
         CaptureProjectileVisuals(path);
         CaptureEnemyVisuals(path);
         RecordProbeCameraCapture(path);
