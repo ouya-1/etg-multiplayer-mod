@@ -19,7 +19,13 @@ WINDOW-START main=<main sha> src=<src 树 sha> stamp=<patch sha8>@<head sha8> pl
 
 ```
 client-observation checks=<n> passed=<n> notRun=<n>
+TEMPLATE-SHA=<填表时本模板文件 sha256 前 8 位>
+filled-by=<name> at=<YYYY-MM-DDTHH:MM:SS+08:00> log-sha256=<原始收据日志 sha256>
 ```
+
+**两个 sha 语义不同，必须同时出现**：`plan=` = **PREREG** 的 sha256 前 8 位（要求什么）；`TEMPLATE-SHA=` = **本模板**的 sha256 前 8 位（按哪版模板填的）。**不要把模板 sha 填进 `plan=`。**
+
+**日志会随清理消失**（我们的纪律是每轮清 `build/`）⇒ 收据必须自带 **`log-sha256`** 以及**关键行原文摘录**（至少：`WINDOW-START` 行、`COMPILE_ONLY_SOURCES/DENOMINATORS` 行、`accessor …` 三行、`by=product-gate` 行）。这样即使日志被清，收据仍可核：谁填、何时、基于哪份文件。
 
 **自检**：`src` 必须等于戳记中的 `src`；不等 ⇒ 本 run 作废（产品树变了，读数不可归因）。
 
