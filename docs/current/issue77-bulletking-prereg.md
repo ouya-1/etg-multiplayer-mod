@@ -933,6 +933,41 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
 **下一次观测只需要两行**（不烧大窗）：`pin arm-first` 的 `currentFloor` 与时间戳（已有日志），以及该层 `GenerateDungeonLayoutDeferred()` 开始的时间戳/房数快照 —— 两者先后一摆，即可判定 (a) 是否成立。
 
+**§7.25 补：`pinAuditMatched=true` 的充要条件（代码级，`tests/RealPlayBossPresentationFixture.cs:519-527`）**
+
+设 `audited = AuditFloor(pinned)` 返回的房（`tests/RealPlayBossRoomEntry.cs:261-263`：遍历本层已生成房，只取 `sub == FLOOR_BOSS`，命中 `pinned.GUID` 者优先，否则取第一个 `FLOOR_BOSS` 房），则 `pinAuditMatched = true` **当且仅当同时满足**：
+
+1. `BossFixtureName(audited)` 非空（即 `audited.area.prototypeRoom.name` 非空）；
+2. `BossFixturePinnedRoom != null`（pin 解析成功）；
+3. `BossFixturePlacedBossCount(audited) > 0`（该房内有 boss 放置对象）；
+4. `name` 与 `BossFixturePinnedRoom.name` **Ordinal**（大小写敏感）相等；
+5. `fp.guid` 与 `BossFixturePinnedRoom.GUID` **OrdinalIgnoreCase** 相等。
+
+任一条不满足 ⇒ `false`。注意 **`matched` 与「pin 是否被使用」是两件事**：`pinUsed=true` 只在 `FinishPin` 末尾设（`:548`），而 `matched` 判的是「生成出来的 boss 房原型是否就是被钉原型」。**第二窗通过判据只用 `pinned=1` 与 `matched=1`，不得再用 `pinResolveHow` 命中去代表成功。**
+
+### 7.26 H4 判定（静态调用序，离线）：**不成立** —— 真正原因是 arm 晚于选房，不是「写了被清掉」
+
+**H4（Lead 假设）**：pin 在游戏清空 `PriorFloorSelectedBossRoom` 之前写入，随后被清 ⇒ 生成时为空 ⇒ 自然抽签 ⇒ Gull04。
+
+**静态调用序（全部可复算的行号）**：
+
+1. 选房发生在**生成协程内部**：`Dungeonator/LoopDungeonGenerator.cs:129` 构造 `LoopFlowBuilder`；`Dungeonator/LoopFlowBuilder.cs:1035` 调 `GameManager.Instance.BossManager.SelectBossRoom()`；生成窗口由 `Dungeonator/Dungeon.cs:357` `IsGenerating = true` 起算。
+2. 清空发生在**生成协程末尾**：`Dungeonator/Dungeon.cs:499` `BossManager.PriorFloorSelectedBossRoom = null;`（在 `IsGenerating = false` 之后）；另一处是 `GameManager.cs:2827`（`ClearPerLevelData()` 内），调用点在 `GameManager.cs:1219/1296/1330/1384/1424/1476/1802/1967`，均为重启 / 回主菜单 / 会话重建路径，**不含正常下楼**。
+3. 夹具写入发生在**本层就绪之后**：`tests/RealPlayBossPresentationFixture.cs:2012-2017` 先 `BossFixtureWait("native floor 1", BossFixtureFloorReady(1), 180f)`，`:2019` 才 `BossFixtureResolvePin()`（唯一设置 `BossFixturePinnedRoom` 的地方，`:465`）；`BossFixtureArmPin()` 要求 `BossFixturePinnedRoom != null`（`:473`）才写。
+
+⇒ 对 `targetFloor=1`：floor 1 的整段生成（含第 1 步选房）在「native floor 1 ready」之前就已结束，而 pin 最早只能在 `:2019` 之后写入 ⇒ **写入时刻必晚于选房时刻**，与「是否被清」无关。H4 的前提（写在清空之前、选房之前）不成立。
+
+**与收据一致**：`armWrites=1`（target=1 时下楼循环 `while (BossFixtureFloorCounter() < 1)` 直接跳过，之后只剩一个 wait 循环调用过一次 arm）、`pinAuditMatched=false` + 生成房 `GatlingGullRoom04`（`guid 14046d71…`）≠ BK 原型（`df123190…`）。
+
+**推论（重要）**：本夹具**无法**钉 floor 1 —— 因为 floor 1 的生成早于任何本层内的 resolve。要钉目标层 N，写入必须早于第 N 层生成：`N ≥ 2` 时现有 floor 门（`:475` `current >= TargetFloor - 1`）即可满足；`N = 1` 只能靠**在生成之前**写（见下）。
+
+**修法（下一批 tests-only，二选一；不需要窗口）**：
+
+- **(i) 前缀钩子（推荐）**：在 `BossManager.SelectBossRoom()` 前加 Harmony prefix，进入时立刻写 pin（或直接返回被钉原型）。这样写入与选房同一次调用内，floor 1 也能钉。
+- **(ii) 生成开始事件**：监听 `Dungeon.IsGenerating` 由 false→true 的首帧写 pin（`Dungeon.cs:357` 之后、`:1035` 之前必然成立）。
+
+两种都要求离线门断言：**「arm 时刻 < 选房时刻」**（可用同一批加入的两行时间戳做静态 + 运行双重验证）。
+
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |
