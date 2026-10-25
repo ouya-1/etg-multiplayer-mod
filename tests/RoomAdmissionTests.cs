@@ -515,8 +515,8 @@ namespace EtgMultiplayer
             Time.unscaledTime = 10.5f;
             RoomFootprintWire.Write(packet, Box(1, 1, 16, 16));
             plugin.ApplyRemotePose(packet, remote, new PeerHandle(), 1);
-            Check(remote.roomFootprint.MinX == 1 && remote.lastPacketTime == acceptedTime,
-                "same sample corner revision updates without refreshing time");
+            Check(remote.roomFootprint.MinX == 1 && remote.lastPacketTime == Time.unscaledTime,
+                "same sample corner revision refreshes arrival freshness only");
             plugin.ApplyRemotePose(packet, remote, new PeerHandle(), 1);
             Check(plugin.duplicatePlayerSamples == 1 && plugin.footerReads == 2,
                 "duplicate footprint is rejected before side effects");

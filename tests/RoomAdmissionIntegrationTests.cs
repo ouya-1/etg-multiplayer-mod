@@ -145,8 +145,9 @@ namespace EtgMultiplayer
             RoomFootprintWire.Write(packet, Box(1, 1, 16, 16));
             float renderBefore = peer.lastPoseRenderTime;
             p.ApplyRemotePose(packet, peer, new PeerHandle(), 1);
-            Check(peer.lastPacketTime == 10 && peer.poseUpdatedAt == 10 && peer.lastPoseRenderTime == renderBefore,
-                "same-sample revision cannot refresh either clock");
+            Check(peer.lastPacketTime == Time.unscaledTime && peer.poseUpdatedAt == 10
+                && peer.lastPoseRenderTime == renderBefore,
+                "same-sample revision refreshes arrival only, not the source clocks");
             p = Setup(); peer = p.AddPeer(1, new RoomFootprint());
             for (uint seq = 1; seq <= 3; seq++)
             {
