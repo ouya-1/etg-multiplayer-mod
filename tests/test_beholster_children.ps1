@@ -57,6 +57,11 @@ foreach ($marker in @('BEHOLSTER-OBSERVER "', 'BeholsterRoomLog.Attach', 'Behols
     if (-not $observerText.Contains($marker)) { throw "Missing observer lifecycle marker: $marker" }
 }
 if (-not $observerText.Contains('BhObservedSeconds') -or -not $observerText.Contains('BhExitReason')) { throw 'Observer observedSeconds/exitReason fields are missing.' }
+$runText = [IO.File]::ReadAllText((Join-Path $project 'tests\fixtures\boss-presentation-beholster-room\run.ps1'))
+if (-not $runText.Contains('ETGM_BOSS_OBSERVATION_SECONDS')) { throw 'Fixture wrapper does not pass observationSeconds to the observer.' }
+if (-not $observerText.Contains('ETGM_BOSS_OBSERVATION_SECONDS')) { throw 'Observer does not read the fixture observationSeconds env.' }
+if ($observerText -match 'observationSeconds\s*=\s*120') { throw 'Observer hard-codes the 120 s fixture budget.' }
+if ($observerText -match 'WindowFull\([^)]*120') { throw 'WindowFull hard-codes 120 instead of fixture budget.' }
 Write-Output 'BEHOLSTER-OBSERVER LIFECYCLE STATIC PASS'
 
 

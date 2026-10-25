@@ -11,6 +11,14 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
 $config = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fixture.json') -Raw | ConvertFrom-Json
+# Launch-time seed gate: compile-only must not treat a known-bad default seed as a product result.
+if ($null -ne $config.PSObject.Properties['seedBaseline']) {
+    $baselineSeed = [int]$config.seedBaseline.seed
+    $baselineRoom = [string]$config.seedBaseline.room
+    if ($baselineSeed -gt 0 -and [string]$config.expectedRoom.name -ne $baselineRoom) {
+        throw ('INVALID(fixture:seed-baseline-diverged) seed=' + $baselineSeed + ' floor=' + [int]$config.targetFloor + ' expected=' + [string]$config.expectedRoom.name + ' baseline=' + $baselineRoom + ' dungeonSha=' + [string]$config.seedBaseline.dungeonSha)
+    }
+}
 $id = [string]$config.testId
 if ($id -ne (Split-Path -Leaf $PSScriptRoot)) { throw 'Fixture directory must equal test_id.' }
 if ($config.mode -ne 'native-elevator-direct-boss-room') { throw 'Native elevator transport required.' }
@@ -19,6 +27,8 @@ $outFull = [IO.Path]::GetFullPath($Out)
 $buildRoot = [IO.Path]::GetFullPath((Join-Path $root 'build'))
 if (-not $outFull.StartsWith($buildRoot + '\',[StringComparison]::OrdinalIgnoreCase) -or $outFull -eq $buildRoot) { throw 'Out must be a child of repository build/.' }
 if (Test-Path -LiteralPath $outFull) { throw 'Out must be fresh; no silent rerun.' }
+$previousObservationSeconds = $env:ETGM_BOSS_OBSERVATION_SECONDS
+$env:ETGM_BOSS_OBSERVATION_SECONDS = [string]$config.observationSeconds
 $arguments = [ordered]@{
     ProductPath = [IO.Path]::GetFullPath($ProductPath)
     OutputDirectory = $outFull
@@ -60,7 +70,9 @@ $fileSha = @($files | ForEach-Object { $_ + "=" + (Get-FileHash -LiteralPath (Jo
 $preflightOut = Join-Path $buildRoot ('compile-preflight-' + $id + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $preflightLog = $preflightOut + '.log'
 Set-Content -LiteralPath $preflightLog -Value ("COMPILE_PREFLIGHT_FIXTURE=" + $driver) -Encoding UTF8
-$preflightArgs = [ordered]@{ CompileOnly = $true; ProductPath = $arguments.ProductPath; OutputDirectory = $preflightOut; BossPresentationFixtureSource = $driver; BossPresentationFixtureId = $id; RoutePlan = $arguments.RoutePlan }
+# Compile-only proves the driver builds; route/seed baseline is a launch gate below and must not
+# turn a compile preflight into a false product/native result.
+$preflightArgs = [ordered]@{ CompileOnly = $true; ProductPath = $arguments.ProductPath; OutputDirectory = $preflightOut; BossPresentationFixtureSource = $driver; BossPresentationFixtureId = $id }
 & (Join-Path $root 'tests/run_real_play_probe.ps1') @preflightArgs *>&1 | Tee-Object -FilePath $preflightLog -Append
 if ($LASTEXITCODE -ne 0) { throw 'COMPILE_PREFLIGHT_FAILED' }
 $preview = @("-BossRoomEntry $id", "transport=descend:warp-elevator", "floorProgressionSwitches=(none)", "normal-room-combat=false", "characterAttack=unchanged") -join [Environment]::NewLine
@@ -122,6 +134,8 @@ try {
         $result | ConvertTo-Json -Depth 5
     }
     Remove-Item -LiteralPath $previewFile, $traceFile -Force -ErrorAction SilentlyContinue
+    if ($null -eq $previousObservationSeconds) { Remove-Item Env:ETGM_BOSS_OBSERVATION_SECONDS -ErrorAction SilentlyContinue }
+    else { $env:ETGM_BOSS_OBSERVATION_SECONDS = $previousObservationSeconds }
 }
 if ($status -eq 'COMPILE_OK_NOT_LAUNCHED' -or $status -eq 'NATIVE_OBSERVED_REVIEW_REQUIRED') { exit 0 }
 exit 1

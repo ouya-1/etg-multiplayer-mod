@@ -5,8 +5,13 @@
   "bossType": "Beholster",
   "bossGuid": "4b992de5b4274168a8878ef9bf7ea36b",
   "targetFloor": 2,
-  "seed": 892748981,
+  "seed": 0,
   "pinBossRoom": false,
+  "seedBaseline": {
+    "seed": 892748981,
+    "room": "MeduziRoom01",
+    "dungeonSha": "268572BE"
+  },
   "expectedRoom": {
     "name": "BeholsterRoom01",
     "guid": null

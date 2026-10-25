@@ -19,12 +19,23 @@ public sealed partial class RealPlayProbe
         RegisterBossPresentationFixture(new BossPresentationFixtureIdentity {
             testId = "boss-presentation-beholster-room", issue = 82, bossGuid = "4b992de5b4274168a8878ef9bf7ea36b",
             targetFloor = 2, expectedRoom = "BeholsterRoom01",
-            observationSeconds = 120f
+            observationSeconds = BeholsterObservationBudgetSeconds()
         },
         delegate(RealPlayProbe probe, RoomHandler room) {
             return probe.ObserveBeholsterPresentation(room);
         },
         BeholsterObservation);
+    }
+
+    private static float BeholsterObservationBudgetSeconds()
+    {
+        string raw = Environment.GetEnvironmentVariable("ETGM_BOSS_OBSERVATION_SECONDS");
+        float seconds;
+        if (string.IsNullOrEmpty(raw)
+            || !float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out seconds)
+            || seconds < 1f || seconds > 600f)
+            throw new InvalidOperationException("missing fixture observationSeconds: ETGM_BOSS_OBSERVATION_SECONDS");
+        return seconds;
     }
 
     // ---- observation state (A = host, B = client) ----
