@@ -817,7 +817,7 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
 **自证（改后实测）**：结构测试 `8 → 19 → **25** checks PASS`（新增：pin 清空前读、`unobserved(input-missing:` 标记、无 `gull02Encountered=-1`、runner 透传标记、合成缺失行解析）；探针离线编译 `PROBE_CSC_EXIT=0 / error CS=0 / warning CS=0 / 29,696 B`；产品 `-BuildOnly` `BUILD_EXIT=0 / error CS=0 / warning CS=72`。
 
-### 7.22 硬规则 R1–R12 在本票的落点（`docs/current/prereg-hard-rules.md`）
+### 7.22 硬规则 R1–R14 在本票的落点（`docs/current/prereg-hard-rules.md`）
 
 **R1 连续同结果先解释机制**：§7.19 就是这条的产物——12/12 同房不是 seed 选得不好，而是 floor-1 门槛决定；以后出现「连续 3 个 seed 同结果」，先出机制结论再决定是否烧窗。
 
@@ -836,8 +836,43 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
 **R12 字样出现 ≠ 判据成立**：收据里出现 `seedBaseline=pin` / `pinUsed=true` **不算**任何判据；BK 判据只看 `bossGuidSeen=ffca09398635467da3b1f4a54bcfda80` 且 `bossPlacedCount=1`，且必须确认它们对应的是**夹具请求的 seed/pin**，不是 runner 默认值。
 
+**R13 观察 ≠ 判据**：收据里出现 `seedBaseline=pin` / `pinUsed=true`、或房内看到正确 boss，都只是**观察**；BK 的判据只有 `bossGuidSeen=ffca09398635467da3b1f4a54bcfda80` + `bossPlacedCount=1` + N1..N5 逐项判读（阈值来源见 §7.23 第 7 条）。`INCOMPLETE(...)` 不得因「看起来对」升格为 PASS。
+
+**R14 换行符必须字节计数**：本票任何「EOL/伪重写」结论只认字节计数（`git cat-file blob <rev>:<path> | tr -cd "\r" | wc -c`），不认 `awk "/\r/"` 之类正则口径（POSIX awk 把 `\r` 当字面 `r`，会恒得 0）。实测基线：`bab7b737:tests/run_generation_probe.ps1` CR=308，`93572a16` CR=324（324 = 308+16 行，配 `+19/−3` 自洽）。
 **附（同样适用）**：**R8** 首行四值 + `floor N seed = base + 7919·N`（收据分写「请求 seed」与「实际 floor seed」）；**R9** 一切字节/sha 必须标口径，本票 sign-off 用 `canonical`（`git diff --binary <base>..<rev> -- src tests | wc -c`）；**R5** 基线行删除/改写留三件（原值/现结论/依据）；**R3** 身份串不推测补全。
 
+### 7.23 GO-77b 开窗前可核对清单
+
+开窗前逐条打勾；缺一条不得标「窗口失败」，按 R11 记 `BLOCKED(fixture:<原因>)` + 「本窗未产生任何产品读数」。
+
+**1. wrapper 透传四键（R10）**：`tests/fixtures/boss-presentation-bulletking-room/run.ps1` 必须显式把 `Seed` / `PinBossRoom`（→ `BossPresentationFixturePinBossRoom`）/ `HostSaveDirectory` / `ClientSaveDirectory` 放进 `$arguments`，**并**在 `-Argv` 清单里列出对应 flag。
+
+**2. 透传的离线自证（不开窗）**：`tests/test_bulletking_wrapper_argv.ps1` 用 `-EmitArgvOnly`（在 preflight **之前** `exit 0`）序列化最终 `$arguments` 并比对：
+
+- 正控：`Seed == fixture.seed`、`BossPresentationFixturePinBossRoom == fixture.pinBossRoom`、两个 save dir 等于传入值，且**不创建 output 目录、不产生 `compile-preflight-*`**（证明该开关不会开窗）；
+- 负控（四条必须红）：`-Seed 4` ⇒ `INVALID(fixture:seed-baseline-diverged)`；`-PinBossRoom false` ⇒ `INVALID(fixture:pin-not-honoured)`；从 wrapper 删掉 `Seed` ⇒ 判据报 `argv:seed-missing`；删掉 `ClientSaveDirectory` ⇒ 判据报 `argv:client-save-missing`；
+- 非空断言：把正控 JSON 的 `Seed` 改成 4，同一判据必须报 `argv:seed-mismatch`（防止判据恒绿）。
+
+**3. 绑定门 per-target 例外**：`tests/check-fixture-launcher-binding.ps1` 的例外表按 target 记（只有 gull 豁免 `HostSaveDirectory`，其行为逐字不变）；bulletking 四个新 flag 必须全部出现在 `-Argv`，`ARGV_FLAG_SET_EQ_EXPECTED` 对 gull / bulletking / highpriest 均为 `True`（实测各 7 checks）。
+
+**4. R12「字样出现 ≠ 判据成立」**：`seedBaseline=pin` / `pinUsed=true` 只作记录；判据只看第 7 条的数值。
+
+**5. R11 夹具缺口记法**：若因夹具能力不足失败 ⇒ `BLOCKED(fixture:<原因>)` + 「**本窗未产生任何产品读数**」，**不得**记成产品问题。
+
+**6. R8/R9 身份与口径**：收据首行回显四值（DLL sha256 lower+UPPER / bytes / mtime / rsp sha256）+ `baseMainTree` + `product.srcTree`；**分写**「请求 seed」与「实际 floor seed（`base + 7919·N`，`src/EtgMultiplayerMod.cs:161` / `:2956-2958`）」；一切字节/sha 标 `canonical` 口径并附可复算命令。
+
+**7. 收单口径（R13：观察 ≠ 判据）+ 每项阈值来源**：
+
+| 判据 | 合格阈值 | 阈值来源 |
+| --- | --- | --- |
+| `bossGuidSeen` | `ffca09398635467da3b1f4a54bcfda80` | `fixture.json.bossGuid`（机器可读，唯一权威） |
+| `bossPlacedCount` | `1` | `fixture.json` + `tests/run_real_play_probe.ps1` 的 boss-room-entry 断言 |
+| 房名 | `BulletKingRoom01` | `fixture.json.expectedRoom.name` |
+| N1（intro/王座） | 当前 `UNCOVERED(product-gap:client-boss-intro-gull-only)` | `tests/BulletKingObservationVerdicts.cs` 的 `GullOnlyGap` + PREREG §4.1.1（归 #317，本票不判 PASS） |
+| N2–N5 各字段 | 逐项 `observed` / `unobserved(<原因>)` / `MISSING(<字段>)` 三态 | `tests/BulletKingObservationVerdicts.cs` 常量（`NotImplemented`/`NeverEntered`/`NoSamples`/`InputMissing`/`StatusIncomplete`）+ PREREG §4.1 判据表 |
+| 窗口完整性 | `observedSeconds >= budgetSeconds` 且 `exitReason == deadline` | `WindowFull(...)`（`budgetSeconds = fixture.observationSeconds = 120f`） |
+
+⇒ 每个阈值都来自 **fixture.json 或 PREREG/verdicts 常量**，不靠读收据的人主观判断；收据写 `INCOMPLETE` 就按 `INCOMPLETE` 记，不因「看起来对」升格。
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |

@@ -55,10 +55,12 @@ foreach ($target in $targets) {
     $argvBodies = @([regex]::Matches($text, '(?m)-Argv\s+@\((?<body>[^\r\n]*)\)') | ForEach-Object { $_.Groups['body'].Value })
     $argvLines = @(($text -split '\r?\n') | Where-Object { $_ -match '\$precheckArgv\s*\+?=' })
     $flags = @([regex]::Matches(($argvBodies + $argvLines -join [Environment]::NewLine), "'(-[A-Za-z][A-Za-z0-9]*)'") | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
-    # Explicit exception list: HostSaveDirectory is declared by gull for argv parity only and is intentionally
-    # never forwarded (the wrapper throws if supplied); all other optional Seed/Pin/ClientSaveDirectory flags
-    # must appear in both param() and -Argv, so equality catches a silently dropped flag.
-    $notForwarded = @('HostSaveDirectory')
+    # Per-target exception map (was a single global list): only **gull** declares HostSaveDirectory for argv
+    # parity without forwarding it; its behaviour is unchanged, byte for byte. Every other target — bulletking
+    # included, which now forwards Seed / PinBossRoom / HostSaveDirectory / ClientSaveDirectory — must list
+    # each declared flag in -Argv, so the equality below catches a silently dropped key (R10).
+    $notForwardedByTarget = @{ gull = @('HostSaveDirectory') }
+    $notForwarded = if ($notForwardedByTarget.ContainsKey($target.name)) { @($notForwardedByTarget[$target.name]) } else { @() }
     $expectedFlags = @($paramNames | Where-Object { $notForwarded -notcontains $_ } | ForEach-Object { '-' + $_ } | Sort-Object)
     $actualFlags = @($flags | Sort-Object)
     Add-Assertion ('WRAPPER_{0}_ARGV_FLAG_SET_EQ_EXPECTED' -f $upper) $source (($actualFlags -join '|') -eq ($expectedFlags -join '|'))

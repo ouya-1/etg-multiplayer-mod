@@ -6,7 +6,14 @@ param(
     [ValidateRange(120,2400)][int]$TimeoutSeconds = 1200,
     [ValidateSet('native','room')][string]$CameraView = 'room',
     [switch]$LaunchGame, [switch]$ObserveOnly,
-    [string]$RoutePlan = ''
+    [string]$RoutePlan = '',
+    # R10：夹具声明的每个有运行时效果的键都必须**显式透传**（seed / pinBossRoom / save dirs）。
+    [string]$Seed = '',
+    [string]$PinBossRoom = '',
+    [string]$HostSaveDirectory = '',
+    [string]$ClientSaveDirectory = '',
+    # 离线自证开关：只把最终 argv 打出来就退出，**不跑预编译、不跑 runner、不开窗**。
+    [switch]$EmitArgvOnly
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
@@ -43,6 +50,27 @@ $arguments = [ordered]@{
     FreshHost = $false   # host save isolation is explicit; no silent switch
     TimeoutSeconds = $TimeoutSeconds
 }
+# R10 透传：夹具声明的 seed / pinBossRoom 必须真的进 $arguments；传了不同的值就红（等价 runner 的 INVALID）。
+$fixtureSeed = [int]$config.seed
+$effectiveSeed = if ($Seed) { [int]$Seed } else { $fixtureSeed }
+if ($effectiveSeed -ne $fixtureSeed) {
+    throw ('INVALID(fixture:seed-baseline-diverged) wrapper=' + $effectiveSeed + ' fixture=' + $fixtureSeed)
+}
+$fixturePin = [bool]$config.pinBossRoom
+$effectivePin = if ($PinBossRoom) { [bool]::Parse($PinBossRoom) } else { $fixturePin }
+if ($effectivePin -ne $fixturePin) {
+    throw ('INVALID(fixture:pin-not-honoured) wrapper=' + $effectivePin + ' fixture=' + $fixturePin)
+}
+$arguments.Seed = $effectiveSeed
+if ($effectivePin) { $arguments.BossPresentationFixturePinBossRoom = $true }
+if ($HostSaveDirectory) { $arguments.HostSaveDirectory = [IO.Path]::GetFullPath($HostSaveDirectory) }
+if ($ClientSaveDirectory) { $arguments.ClientSaveDirectory = [IO.Path]::GetFullPath($ClientSaveDirectory) }
+if ($EmitArgvOnly) {
+    # 只读自证：序列化最终 $arguments 后立刻退出。此处**之前**没有 preflight、没有 runner、没有写 output 目录。
+    Write-Output 'EMIT_ARGV_ONLY'
+    Write-Output ($arguments | ConvertTo-Json -Compress)
+    exit 0
+}
 $env:ETGM_BOSS_PRESENTATION_OBSERVE_ONLY = if ($ObserveOnly) { "1" } else { "0" }
 $files = @(
     "tests/fixtures/$id/fixture.json",
@@ -74,7 +102,7 @@ try {
         $arguments.LaunchGame = $true
         $arguments.UserAuthorizedLive = $true
         $arguments.SaveProtectionWaived = $true
-        $precheckText = (& (Join-Path $root 'tools/go_precheck.ps1') -Out $outFull -Candidate $arguments.ProductPath -Wrapper $PSCommandPath -FileSha $fileSha -Argv @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-LaunchGame','-ObserveOnly','-RoutePlan') -ArgvPreviewFile $previewFile -Json | Out-String)
+        $precheckText = (& (Join-Path $root 'tools/go_precheck.ps1') -Out $outFull -Candidate $arguments.ProductPath -Wrapper $PSCommandPath -FileSha $fileSha -Argv @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-LaunchGame','-ObserveOnly','-RoutePlan','-Seed','-PinBossRoom','-HostSaveDirectory','-ClientSaveDirectory','-EmitArgvOnly') -ArgvPreviewFile $previewFile -Json | Out-String)
         if ($LASTEXITCODE -ne 0) { throw 'Precheck refused; no native launch.' }
     }
     try { & (Join-Path $root 'tests/run_real_play_probe.ps1') @arguments *>&1 | Tee-Object -FilePath $traceFile } catch { $runnerError = $_.Exception.Message }
