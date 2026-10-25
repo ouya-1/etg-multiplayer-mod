@@ -28,6 +28,8 @@ namespace EtgMultiplayer
         // first reaches 11.
         private const byte GullFeatherPhase = 11;
         private readonly Dictionary<int, byte> bossIntroPhaseSeen = new Dictionary<int, byte>();
+        // #317 G2：按 bossId 聚合本次入场出现过的 flags 位（只读诊断，不进 wire/绘制）。
+        private readonly Dictionary<int, byte> bossIntroFlagsSeen = new Dictionary<int, byte>();
         private long gullFeatherBursts;
         private long gullFeatherReplaySkips;
         private bool gullFeatherLogged;
@@ -36,6 +38,8 @@ namespace EtgMultiplayer
         private uint bossSequence;
         private float bossReceivedAt = -100f;
         private bool clientBossIntro;
+        // #317 G2：本机客机侧 BeginClientBossIntro 的累计次数（收据用，不做时序判断）。
+        private int clientBossIntroFrames;
         // 闸门（`sessionStarted && CanCreateEnemyDummies()`）**连续**关闭的秒数，用于把“提前释放”
         // 去抖成“持续关闭才释放”（见 `TickBossSync` 开头的注释）。
         private const float BossGateClosedRescueSeconds = 3f;
@@ -516,6 +520,7 @@ namespace EtgMultiplayer
                     return;
                 }
                 incoming[frame.id] = frame;
+                RecordBossIntroFlags(frame.id, frame.flags);
             }
             bossRxAccepted++;
             bossFrames.Clear();
@@ -1216,6 +1221,129 @@ namespace EtgMultiplayer
             return FillBossIntroSnapshot(EmptyBossIntroSnapshot(), id, gun);
         }
 
+        // ── #317 G1-G5/G8：客机 N1 字段/镜像行的只读访问面 ────────────────────────
+        // 只给夹具读值；不改 bossFrames 写入、wire、绘制或时序。playerSlot 只接受本机槽位。
+        public static class ClientGaugeTokens
+        {
+            public const string N1FieldsRetargeted = "gauge-pending:n1-client-fields-retargeted";
+        }
+
+        public struct ClientGaugeSlotFields
+        {
+            public int playerSlot;
+            public int bossId;
+            public bool known;
+            public byte flagsRaw;
+            public byte flagsAggregate;
+            public byte phase;
+            public bool introRunning;
+            public bool hasMaterial;
+            public bool materialVisible;
+            public int introSprite;
+            public float introX;
+            public float introY;
+            public float introZ;
+            public float introHeight;
+            public int gunSprite;
+            public int clientIntroFrames;
+            public float cameraX;
+            public float cameraY;
+            public float zoomTarget;
+            public float zoomCurrent;
+        }
+
+        public struct ClientGaugeMirrorRow
+        {
+            public int playerSlot;
+            public int bossId;
+            public int spriteId;
+            public int gunSpriteId;
+            public int featherCount;
+            public int phase;
+            public bool rendererReadable;
+            public bool rendererEnabled;
+            public int height;
+            public float x;
+            public float y;
+            public float z;
+        }
+
+        private void RecordBossIntroFlags(int bossId, byte flags)
+        {
+            byte aggregate;
+            if (!bossIntroFlagsSeen.TryGetValue(bossId, out aggregate)) aggregate = 0;
+            bossIntroFlagsSeen[bossId] = unchecked((byte)(aggregate | flags));
+        }
+
+        // 每帧零分配：只读已有 bossFrames 字典值，不建数组、不 foreach。
+        public bool TrySlotFields(int playerSlot, int bossId, out ClientGaugeSlotFields fields)
+        {
+            fields = new ClientGaugeSlotFields();
+            fields.playerSlot = playerSlot;
+            fields.bossId = bossId;
+            if (playerSlot != mySlot) return false;
+            BossFrame frame;
+            if (!bossFrames.TryGetValue(bossId, out frame) || frame == null) return false;
+            byte aggregate;
+            if (!bossIntroFlagsSeen.TryGetValue(bossId, out aggregate)) aggregate = frame.flags;
+            fields.known = true;
+            fields.flagsRaw = frame.flags;
+            fields.flagsAggregate = aggregate;
+            fields.phase = frame.phase;
+            fields.introRunning = (frame.flags & 1) != 0;
+            fields.hasMaterial = (frame.flags & 8) != 0;
+            fields.materialVisible = (frame.flags & 16) != 0;
+            fields.introSprite = frame.introSprite;
+            fields.introX = frame.introPosition.x;
+            fields.introY = frame.introPosition.y;
+            fields.introZ = frame.introPosition.z;
+            fields.introHeight = frame.introHeight;
+            fields.gunSprite = frame.gunSprite;
+            fields.clientIntroFrames = clientBossIntroFrames;
+            fields.cameraX = frame.camera.x;
+            fields.cameraY = frame.camera.y;
+            fields.zoomTarget = frame.zoomTarget;
+            fields.zoomCurrent = frame.zoomCurrent;
+            return true;
+        }
+
+        // 低频（收据）调用：每行一个值拷贝；不返回字典/活引用。
+        public bool TryMirrorRows(int bossId, out ClientGaugeMirrorRow[] rows)
+        {
+            rows = null;
+            tk2dSprite sprite;
+            if (!bossIntroSprites.TryGetValue(bossId, out sprite) || sprite == null) return false;
+            ClientGaugeMirrorRow row = new ClientGaugeMirrorRow();
+            row.playerSlot = mySlot;
+            row.bossId = bossId;
+            row.spriteId = sprite.spriteId;
+            tk2dSprite gun;
+            row.gunSpriteId = bossIntroGuns.TryGetValue(bossId, out gun) && gun != null ? gun.spriteId : -1;
+            row.featherCount = bossIntroFeathers.ContainsKey(bossId) ? 1 : 0;
+            byte phase;
+            row.phase = bossIntroPhaseSeen.TryGetValue(bossId, out phase) ? (int)phase : -1;
+            row.rendererReadable = sprite.renderer != null;
+            row.rendererEnabled = sprite.renderer != null && sprite.renderer.enabled;
+            row.height = (int)Math.Round(sprite.GetBounds().size.y * 16f);
+            Vector3 position = sprite.transform.position;
+            row.x = position.x;
+            row.y = position.y;
+            row.z = position.z;
+            rows = new ClientGaugeMirrorRow[1];
+            rows[0] = row;
+            return true;
+        }
+
+        private const string ClientGaugeCapabilityString =
+            "n1.boss.flags=1;n1.boss.phase=1;n1.boss.intro=1;n1.boss.camera=1;"
+            + "n1.mirror.rows=1;n1.mirror.gun=1;n1.mirror.vfx=0;"
+            + "n1.maxPlayerSlots=4;n1.maxBossRows=255;n1.rateHz=10";
+
+        public string ClientGaugeCapabilities
+        {
+            get { return ClientGaugeCapabilityString; }
+        }
+
         private bool clientMeduziIntroStarted;
 
         // Meduzi's opening is a real authored `intro` clip on the boss animator.  The client
@@ -1249,6 +1377,9 @@ namespace EtgMultiplayer
         private void BeginClientBossIntro()
         {
             if (clientBossIntro) return;
+            // #317 G2：每次入场重新累计 flags 聚合与 Begin 次数（只读诊断）。
+            bossIntroFlagsSeen.Clear();
+            clientBossIntroFrames++;
             clientMeduziIntroStarted = false;
             // #317：每次入场重新允许「每 id 1 条」的 no-material 记录（同一入场内仍由集合去重，不刷屏）。
             bossIntroNoMaterialLogged.Clear();
@@ -1386,6 +1517,8 @@ namespace EtgMultiplayer
             bossIntroMaterialLogged.Clear();
             bossIntroMaterialUnavailableLogged.Clear();
             bossIntroNoMaterialLogged.Clear();
+            bossIntroFlagsSeen.Clear();
+            clientBossIntroFrames = 0;
             if (IsClient && bossBarSignature != "") ClearBossBars();
             bossBarSignature = "";
             bossBarHealth.Clear();
