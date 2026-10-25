@@ -836,6 +836,7 @@ DRAGUN-WINDOW-PHASES required=1,2,3,4 present=1,2 missing=[3,4] verdict=INCOMPLE
 
 - **必需相位集** = `{1,2,3,4}`（入场 / 普通 / 濒死心脏 / 裂纹死亡）；**N5 退役为可选**（窗可能在 boss 退役前结束）。缺任一必需相位 ⇒ `verdict=INCOMPLETE(phase-absent:<list>)`，**不再是「看起来干净」**。
 - **`verdict=PASS` 的覆盖面写死**：PASS 只覆盖 **N1–N4**；N5 复原状态由行尾 **`n5=<observed|phase-absent:5>`** 显式记录（不参与 required，因此「N5 发生了但未采样」与「N5 根本没发生」可区分）。⇒ PASS 窗口**不得**被读成「N1–N5 全过」；要声称复原必须同时看到 `n5=observed`。
+- **`n5=observed` 不构成复原合格**：它只证明「退场相位走过且字段可读」；§2 要求的 `fade==1`、`ambientLight` ±0.02、无残留 staging 属于**窗口判读项**，须在窗后逐项对值判读 ⇒ 不得把「观察到退场」写成「复原通过」。
 - **字段清单是闭集**（43 项，分相位列在 `FieldNamesN1..N5`）：每行 token 必须全部命中清单、清单每项必须出现在行里，否则 `verdict=INCOMPLETE(field-set-mismatch)`。
 - **分母恒等式** `concrete + phaseAbsent + inputMissing == 43`，门里对三条 verdict 各断言一次（S6），不成立即红。
 
