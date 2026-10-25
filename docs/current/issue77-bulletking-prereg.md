@@ -688,7 +688,7 @@ Lead 要求每张 Boss 票在 PREREG 里二选一声明客机入场回放入口�
 
 | 门 | 读数 |
 | --- | --- |
-| static | `bulletking presentation statics: 35 checks`；`fixture compliance: **122** checks`（新增 12 条：never-entered/no-samples/attach/ALIVE/SUMMARY/exit/windowFull/budget-from-fixture/无硬编码 120/finally/enteredRoom/桩串排除） |
+| static | `bulletking presentation statics: 35 checks`；`fixture compliance: **125** checks`（新增 15 条：never-entered / no-samples / attach / ALIVE / SUMMARY / exit 五个发射行 / windowFull / budget 来自 fixture / 窗口上限必须读 budget / `120f` 只许出现在 identity 声明行 / finally 关键字行 / enteredRoom / 桩串排除） |
 | observation | `observer self-check: **checked=66 passed=66 failed=[]**`（新增：never-entered、no-samples、windowFull 4 例、enteredRoom/observedSeconds/exitReason 记录）；`analyzer self-check: checked=8 passed=8 failed=[]` |
 | transport | 0xCE 三点断言全绿：`Row(0xCE, ChannelId.Event, DeliveryKind.ReliableNoNagle …)`、`IsCompletePacket` 形状分支、`IsWorldPayload` 白名单（均在 statics 35 内） |
 | 编译前置 | 产品 `-BuildOnly` → `BUILD_EXIT=0`、`error CS=0`；`-CompileOnly -RoutePlan …` → `COMPILE_ONLY_EXIT=0`、`SOURCES=133`、`FIXTURE_INCLUDED=True`、`error CS=0` |
@@ -699,13 +699,21 @@ Lead 要求每张 Boss 票在 PREREG 里二选一声明客机入场回放入口�
 
 | 项 | 值 |
 | --- | --- |
-| HEAD | `b83f432cc0050c3e1b72c829e05a727be122bce0` |
+| HEAD | `261ecd4dd792e391e3162f42711b4856ecbbdcdb` |
 | merge-base | `b22352f5e9267dfa79fefdbbaa00070c90213bb6`（= 当前 main） |
-| cumulative（MB..HEAD，src+tests） | **51,963 B** / **4 文件** / sha256 `2a07fd637061504dacb36acdca08184a5824af29f6d2c50df8c41b3f3042b6a0` |
-| incremental（上一提交..HEAD） | 与 cumulative 相同（本轮之前的代码已随 `ed16601` 进 main） |
+| cumulative（MB..HEAD，src+tests） | **52,690 B** / **4 文件** / sha256 `e4373ffae0e877961b27c2f391a91ad6448024098fde6b7fdedfc87f3751b9d1` |
+| incremental（`d10fe672..HEAD`，仅门内断言精化） | **1,531 B** / 1 文件（`tests/test_bulletking_room_native.ps1`） |
 | `-- src` 增量 | **0 文件** |
 | overlapFiles | `tests/BulletKingObservationVerdicts.cs`、`tests/BulletKingObservationVerdictsTests.cs`、`tests/fixtures/boss-presentation-bulletking-room/RealPlayBossPresentationBulletKing.cs`、`tests/test_bulletking_room_native.ps1`、`docs/current/issue77-bulletking-prereg.md` |
 
+
+**门级负控（本轮实测，三条全红）**
+
+| 注入的 bug | 门反应 |
+| --- | --- |
+| 把 `finally` 改成 `if (true)`（= GO-77 那个 bug 的形状） | `ASSERT FAILED`（finally 关键字行断言） |
+| 把 `BulletKingLog("BK-SUMMARY role=` 改名 | `ASSERT FAILED`（SUMMARY 发射行断言） |
+| 把窗口上限写成 `float limit = started + 120f;` | `ASSERT FAILED`（预算必须读 fixture；`120f` 只许出现在 identity 声明行） |
 **送签口径**：接线完成，等排窗（`#82b → #77b → #89 → #92`）；开窗前必须过 `seedBaseline=matches` 且 `bossGuidSeen != -`（seed 由 #322 修，我不动）。
 ## 附录 D：风险与降级
 
