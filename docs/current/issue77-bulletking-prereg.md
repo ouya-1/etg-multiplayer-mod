@@ -1310,6 +1310,12 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 **这同时解释了为什么 GO-77b4 有读数**：那窗 **232.5 s > 120 s** ⇒ 循环自行到点 ⇒ `finally` → `Apply` → N1..N5 真值。
 **⇒ 真正的判别量是「窗口存活是否越过观察器 budget（120 s）」，不是 wrapper、也不是「中止路径」。** wrapper 的三处不一致解释的是**状态串**（`INCOMPLETE(native-transport-or-runner)`），与本条是**两个不同的洞**。
 **组1+2 的定性随之修正**：相位快照（retired ≈ 78.6 s < 100.5 s）**正是本窗的解药**，不再只是「防御性收益」；(c) 顺序修正仍需要（保证 `final=true` 能发出去）。
+**R32 标记类改动必须双端成对（minos 提案，入册）**：①置位点必须存在且**唯一命中**；②消费点必须存在；③门对「置位」与「消费」**各一条断言**；④负控：**删掉置位点 ⇒ 门必须红**。缺 ④ 时「接收侧写好、发送侧没写」的惰性件可完全合法地过门。本会话两次同族事故：组1 `BkFinalized` 只赋不读；本轮 `FlagLoadingPose` 能收不能发。
+
+**锚点两课（本轮实证）**：①**定锚前先 `git grep -n <锚>` 并要求唯一命中**，锚必须取自代码而非草案假设；②**补丁脚本先输出 diff 停住（dry-run 自审）再 apply**，锚点错位会停在「看到 diff 不对」，而不是「写了一半才发现」。本轮失败根因：`byte flags = 0;` 在 `Mod.cs:6591`（`if (TryGetLocalPlayerPosition…)` **之前**），我却按草案在 `if` **之后**找。
+
+**warnings +1 的记账状态：未证实**。当时只记录了**计数**（73 vs 基线 72），**没有保存被指名的警告文本与行号**；`src` 已整批回滚，该警告当前不存在，故「很可能是 `localPoseStale` 只写不读」**只是推断，不得引用为事实**。
+复现方式（不脏 `src`）：把 `src/` 复制到临时目录，在副本上重新施加同一补丁，用同一 `product-compile.rsp` 命令在副本树编译，捕获**被指名的 `warning CSxxxx` 文本与行号**；随后按 R25 在同一棵树给出「先红 73 / 后绿 72」并附 **R31 五元组**：`worktree=<abs> HEAD=<sha> src=<tree sha> dirty=0 productDll=<sha256|absent>`。
 **⑰-c 已知账目债（挂组 3，暂不改码）**：接线半 `:1989 + " samples=" + bossPresentationSampleDrops` **语义错名** —— 它是「溢出丢弃的样本数」，写成 `samples=` 会被读成「没有样本」（把否定当零值），应改 `sampleDrops=`；夹具半 `:513` 的 `snapshot=` 别名同批清；`:2197 sample.Samples` 与夹具半帧样本数同义，**保留**。这些是既有债、非本批引入，随组 3（共享夹具 `done/evidence` + `notes` 拆分）一次清。
 
 **⑱-c 收据模板新增两个判别量（把 (c) 从「一次性发现」变成「可复判」）**
