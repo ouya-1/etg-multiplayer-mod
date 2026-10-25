@@ -91,6 +91,16 @@ GO 首行必须回显：DLL sha256（lower+UPPER）/ bytes / mtime / rsp sha256�
 1. `awk '/\r/'` 数出「CR 行 0 ⇒ 仓库皆 LF」⇒ 实际是 awk 不解释 `\r`（工具语义不支持该现象的解释，见 R14）；
 2. GO-SEED-3 观测到 `pinBeforeClear` 0→1→1 ⇒ 我据此要立「多 run 一律不可用」⇒ 实际探针在生成前已清 pin（`GenerationProbe.cs:175`，同一协程步内），floor 选择上多 run 仍可比。
 
+## R18 一个字段一种语义（`seedBaseline` 不许塞 `pin`）
+`seedBaseline` 取值域**只有** `unset | unknown | diverged | matches`（`tests/ProbeBossRoutePlan.ps1:221-247`），**不许扩展**。
+pin 路径「这条基线怎么来的」用**另一个字段** `bossRoomSource ∈ {seed-derived, prereq-derived, pin}`；
+汇总表里 BK 的「seed 命中」列写 **`n/a(pin-path)`** 且 `bossRoomSource=pin`。
+
+**禁止把 `pin` 塞进 `seedBaseline`** —— 一个字段两种语义，就是我们在 `checked=` 上已经踩过的坑。
+
+**来源**：本规则来自一次我方的判据发明 —— Lead 曾要求「首行必须出现 `seedBaseline=pin`」，而实现层取值域里根本没有这个值；
+#77 查到取值域后该要求被正式撤回。**教训：写判据前先查该字段的取值域，别把「我想要的状态」写成「该字段的一个值」。**
+
 ## R17 重跑三分法 + 窗口必须回执代码身份
 改了哪一层，就跑到哪一层，**不许写笼统的「按口径无需重跑」**：
 1. 改 `src/**` ⇒ **必跑 `-BuildOnly`**（报 `errors=` / `warnings=` + 产品路径基线）；
