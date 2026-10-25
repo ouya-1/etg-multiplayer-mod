@@ -155,6 +155,10 @@ Invoke-Case 'positive-pin-overrides-seed-baseline' {
     $plan = Get-BossRoutePlan -FixturePath $f -RepoRoot $temp
     if (-not $plan.PinBossRoom -or $plan.SeedBaseline -ne 'diverged') { throw ('pin=' + $plan.PinBossRoom + ' baseline=' + $plan.SeedBaseline) }
 } ''
+Invoke-Case 'negative-highpriest-wrong-seed' {
+    $f = Write-Fixture -Name 'boss-presentation-highpriest-wrong-seed-room' -Floor 4 -Drivers @('tests/driver-clean.cs') -Seed 11 -ExpectedRoom 'HighPriestRoom01'
+    Get-BossRoutePlan -FixturePath $f -RepoRoot $temp
+} 'INVALID(fixture:seed-baseline-diverged)'
 
 Write-Output ("SUMMARY pass=" + $passes + " fail=" + $failures + " temp=" + $temp)
 if ($failures -ne 0) { exit 1 }

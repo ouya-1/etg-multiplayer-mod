@@ -212,5 +212,7 @@ $rows | Format-Table -AutoSize | Out-String -Width 220 | Write-Output
 $json = [ordered]@{gate='check-fixture-conformance'; rows=$rows; assertions=$assertions; gateRoot=$gateRoot}
 $json | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $gateRoot 'result.json')
 $failed = @($rows | ?{ $_.compile -eq 'FAIL' -or $_.precheck -eq 'FAIL' -or $_.launch -eq 'FAIL' -or $_.keyset -eq 'FAIL' -or $_.argv -eq 'FAIL' })
-if($failed.Count -gt 0){ exit 1 }
+$assertionFailures = @($assertions | ?{ ($_.token -like 'FIXTURE_SEED_BASELINE*' -or $_.token -like 'DRIVER_IDENTITY*') -and $_.actual -ne $_.expect })
+Write-Output ('ASSERTIONS=' + $assertions.Count + ' ' + $(if($assertionFailures.Count -eq 0){'PASS(new-gates)'}else{'FAIL(new-gates)'}))
+if($failed.Count -gt 0 -or $assertionFailures.Count -gt 0){ exit 1 }
 exit 0

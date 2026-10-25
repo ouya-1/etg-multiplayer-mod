@@ -171,6 +171,7 @@ grep 自证（本 worktree，main @ `69bcc85`，命令与原始输出）：
 - main `bd075dc` 的模板已带参数：`-Seed`（`ValidateRange(0,2147483647)`，默认 0）与 `-PinBossRoom`（switch）——`tests/fixtures/boss-presentation-template/new_fixture.ps1:9-12`；配置键 `seed`/`pinBossRoom` 写在 `:30`。
 - 共享校验器新增 pin/seed 用例（19 条）：`positive-seed-baseline-match`、`negative-seed-baseline-diverged`（`INVALID(fixture:seed-baseline-diverged) seed=892748981 floor=2 expected=BashelliskRoom01 baseline=MeduziRoom01`）、`positive-pin-overrides-seed-baseline`（见附录 A 原文）。
 - 本票生成口径：`-PinBossRoom` 打开（pin 压过 seed 基线）；`-Seed` 先取 0，除非表/上游给出本票确认过的 seed 基线。**注意**：pin 只决定「选中哪间 Boss 房」，不改血量/弹幕/伤害/表现。
+- 2026-10-25 / #322 GO-SEED-1b 更新：`seed=10` 已能命中基线 `4:10:fresh -> HighPriestRoom01 / 6BFBF703`（A 窗口），故 `pinBossRoom` 由 `true` 改为 `false`：`pinUsed=false`、`seedBaseline=matches`，去掉人为放行；负控用错 seed（如 11）必须 `INVALID(fixture:seed-baseline-diverged)` fail-closed。
 - 生成仍**硬阻塞**于 §4 的 `bossGuid` 与 `expectedRoomName` 两项 `UNVERIFIED`（`new_fixture.ps1:5,7` 两者均为 Mandatory）⇒ 需先把这两项回填进表。
 
 ---
@@ -320,7 +321,7 @@ grep 自证（本 worktree，main @ `69bcc85`，命令与原始输出）：
 |---|---|---|---|---|
 | 1 | `UNCOVERED(product-gap:client-boss-intro-gull-only)` | 本票 head/amulet 的客机入场生命周期不重播：专属客机入场通道只有 Meduzi(=Gorgun) 与 GatlingGull 两条，本 Boss 均不占（**码名为历史命名，语义见 §3.3 脚注**；A 类自证见 §3.4） | §3.3/§3.4（`src/EtgMultiplayerBosses.cs:598/880-886` 与 `:200/223-229/599/802`） | 挂 **#317**（客机入场泛化，atlas 已开） |
 | 2 | `UNCOVERED(client-cleared-room-reconcile-not-attributed)` | 清房黑房复原的产品触发归属未验证：真实房间的 `ON_ENEMIES_CLEARED→END_TERRIFYING_AND_DARK` 不在本夹具判据内（本轮只记录观察到的复原行） | `src/EtgMultiplayerRoomDarkness.cs:7-25`；本 lane 不改 | 挂 **#316**（帧级采样/量具） |
-| 3 | `UNCOVERED(route:pin-depends-on-86)` | `pinBossRoom`/`seed` 依赖 #86 合入；未合入前不得生成夹具 | §6.3 | **已解除**（#86 pin/seed 已合入；本夹具 pinBossRoom=true） |
+| 3 | `UNCOVERED(route:pin-depends-on-86)` | `pinBossRoom`/`seed` 依赖 #86 合入；未合入前不得生成夹具 | §6.3 | **已解除**（#86 pin/seed 已合入；本夹具 pinBossRoom=false，seed=10 命中基线） |
 | 4 | `UNCOVERED(asset-table-pending:80)` | 资产值未到货（§4），夹具与六项身份均无法冻结 | §4 | **已解除**（两值已交付并经 UnityPy 实读；表回填在 #80 578d5b6） |
 | 5 | `UNCOVERED(native-audio)` | 黑房/入场音乐与 Wwise 事件不在本夹具判据 | 沿用上一轮边界 | **超出本票范围**（需 Lead 追认） |
 | 6 | `UNCOVERED(challenge-variant #119)` | 挑战大祭司变体（蜡烛/Goop 清理）不在 #89 范围 | 票面范围 | 挂 **#119** |
