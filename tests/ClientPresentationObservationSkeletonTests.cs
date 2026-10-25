@@ -61,6 +61,19 @@ internal static class ClientPresentationObservationSkeletonTests
         Check(!ClientObservationMatrix.IsKnownParamKey("defaultRootClip"), "params: pack must not carry its own default");
         Check(ClientObservationMatrix.IsKnownParamKey("bossGuid"), "params: bossGuid is a known key");
 
+        // 记录项 1（minos）：禁止键必须走**完整加载路径**，否则「谓词为真但加载器漏调」抓不到。
+        ClientObservationParamPack slotPack;
+        string slotError;
+        Check(!ClientObservationMatrix.TryLoadParamPack("{\"slot\":\"1\"}", out slotPack, out slotError)
+            && slotPack.UnknownKeys.Contains("slot") && slotError.StartsWith("unknown-keys:slot", StringComparison.Ordinal),
+            "params: bare slot key is rejected by the loader (not just by the predicate)");
+        ClientObservationParamPack defaultPack;
+        string defaultError;
+        Check(!ClientObservationMatrix.TryLoadParamPack("{\"defaultRootClip\":\"x\"}", out defaultPack, out defaultError)
+            && defaultPack.UnknownKeys.Contains("defaultRootClip")
+            && defaultError.StartsWith("unknown-keys:defaultRootClip", StringComparison.Ordinal),
+            "params: pack-carried default is rejected by the loader");
+
         // 矩阵骨架：5 行 × 6 列 = 30 格，探针封闭
         ClientObservationCell[] cells = ClientObservationMatrix.Cells();
         Check(cells.Length == 30, "matrix: 30 cells");

@@ -1190,6 +1190,20 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 - **门读数**：client-observation **21** / pin-hook 57 / compliance 128 / argv 15 / route-plan 25 / presentation 35 / binding 82(skipped=9, real=73) / mutations 34(skipped=0)；产品 `@-BuildOnly` `errors=0 / warnings=72`（`src cb85addb` 树）。
 - **命名同步（#317 提示）**：接口行已改成 `TryMirrorRows(int bossId, out …)`，与 `TrySlotFields(int playerSlot, int bossId, out …)` 并列；`Capabilities` 不带 slot。
 
+#### 7.29.6 读数分层：**门自证** 与 **窗读数**（minos 记录项 3 + Lead 要求分节）
+
+本票所有读数分两层，**收单时不得混排**（两者层级不同，混排会把「门会红」当成「产品对」）。
+
+**A. 门自证（gate self-evidence）** —— 只能证明「门在该红时红、在该绿时绿」，**不是产品读数**：
+- `--break=observed-to-unobserved` / `--break=unobserved-to-observed`：**故意把期望改错** ⇒ `failures=1` + exit 1（R23 双向）。
+- `-SelfCheck`：把期望 failures 由 0 改成 1 ⇒ 门必红（R23 门自身反向负控）。
+- `skeletonSha256` 两次相同（两个参数包）：证明**骨架未被参数改动**；但「真能兼容第二个 boss」仍需**再跑一次真实参数包**才能验，本轮的第二个包是**合成包**，只能验「换值不改骨架」。
+- 空 catch 计数变异、未知键/裸 slot/default 加载器负控等：**都是门自证**。
+
+**B. 窗读数（window observations）** —— 只有窗口能产出：客机侧 N1..N5 三态、A 侧 pin/呈现读数、`windowFull`、`enteredRoom` 等。**本轮实现批没有窗读数**（未开窗），故本节空，不得用它当「观察器可用」的证明。
+
+**已落地的记录项**（同一批）：①裸 `slot` 与 `default` 键改走**完整加载路径**负控（`TryLoadParamPack("{\"slot\":\"1\"}")` / `TryLoadParamPack("{\"defaultRootClip\":\"x\"}")` 必须被拒且原因以 `unknown-keys:…` 开头）——「谓词为真 ≠ 调用方用了它」；②空 catch 变异断言由 `-gt` 改成**精确值**（`[regex]::new(...).Replace(text, …, 1)` 只替换一处，断言 `-eq ($emptyCatches + 1)`）。
+
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |
