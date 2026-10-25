@@ -182,6 +182,12 @@ pin 路径「这条基线怎么来的」用**另一个字段** `bossRoomSource �
 
 **附则二**：三态标记优先于布尔标记 —— 例 `fixtureIncluded` 的 `false` 既可能「没传开关」也可能「路径不对」，必须拆成 `not-requested` / `requested-and-compiled` / `requested-but-missing`，且**`requested-but-missing` 直接失败**；读数行同时打印 `touchedInSourceSet=True/False`。
 
+## R29 修复位移（fix displacement）
+**每修一处，问题常会挪到相邻的一层 —— 而下一层往往没人看。遇到「明明修好了却不生效」，先想一想是不是位移到了「采集 / 记录 / 汇总 / 驱动」层。**
+
+**实例**：`#77` 把「`notRun` 状态不可见」修成了「跳过有独立状态且进汇总」，但输出走 `Write-Host`（information stream 6），而日志采集（`> file`）只走 success stream 1 ⇒ **修好的是「状态可见性」，丢的是「可见性进日志」** —— 同一个问题换了个位置复现。
+**推论**：**任何「让 X 可见」的修复，都要按真实采集路径验证一次**（重定向到文件后 `grep`），只看控制台不算。
+
 ## R28 送签读数必须走窗口真实入口
 **凡新增/修改「窗口前置门」（compile preflight、fixture binding、marker 之类），必须先以窗口的真实调用形态（同一 wrapper 入口、同一参数面、同一夹具）跑通一次，再送签；只用离线纯函数或另一次不同参数的调用证明，不算。**
 理由：`#77` 的三批门**每一批离线都绿、每一批都让窗口开不了** —— 它们不是「写错了」，是**从来没人在真实入口上跑过**。纯函数对、门对、参数面对不上。
