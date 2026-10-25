@@ -182,6 +182,11 @@ pin 路径「这条基线怎么来的」用**另一个字段** `bossRoomSource �
 
 **附则二**：三态标记优先于布尔标记 —— 例 `fixtureIncluded` 的 `false` 既可能「没传开关」也可能「路径不对」，必须拆成 `not-requested` / `requested-and-compiled` / `requested-but-missing`，且**`requested-but-missing` 直接失败**；读数行同时打印 `touchedInSourceSet=True/False`。
 
+## R39 任何计数必须同时给「过滤条件」与「未过滤总数」
+**任何计数都必须同时给出：①过滤串/条件原文 ②该条件下计数 ③不带过滤条件时的总数。否则它只是一个无法复核的数字。**
+**实例**：`B\player.log` 夹具快照行 —— **`BOSS-FIXTURE SNAPSHOT` = 11 条**，而**裸词 `SNAPSHOT` = 84 命中**（多数是产品行：`FLOOR-TRANSITION … snapshot-wait` / `GENAUTH-MISS … host snapshot` / `ENEMY-HEALTH … src=snapshot`）。**只报 84 会把产品行读成夹具行；只报 11 无法复核是不是漏了。**
+**归属**：**与 R27 同族 —— R27 管「在哪数」，R39 管「数的是什么」。**
+
 ## R38 「分类前缀 + 具体原因」的码必须同时印出两者
 **任何形如 `<前缀>:<具体原因>` 的码，必须把两者都印出来。**
 **理由**：**只印前缀就逼着后来人去猜，而猜出来的原因会被当成事实写进台账。** **实例（正面）：`product:exit-gate-veto:` 必须同时带 `reason=` 原样 token（`readings-missing:position` 等），`ELEVATOR-FAILCLOSED checked=14` 的 `C6b` 断言即此。**
@@ -212,6 +217,7 @@ pin 路径「这条基线怎么来的」用**另一个字段** `bossRoomSource �
 **漏 1：`git status --porcelain` 不列 ignored 文件** —— `build/` 被 ignore ⇒ **一棵 `dirty=0` 的树可能带着昨天编译的 DLL**，`-CompileOnly` 会读它当产品 ⇒ **「干净但陈旧」比脏更危险：脏至少看得出来，陈旧看不出来。**
 **漏 2：新建的干净 worktree 没有产物** ⇒ 必然撞上 ⑰-b（**没有 DLL ⇒ 探针编译前就退 ⇒ `CO_EXIT=1` 且一行 `COMPILE_ONLY_*` 都没有**）⇒ **第一反应会误判「编译错」并去改不需要改的东西。** 正确顺序：**`worktree add` → 在该树建产物 → 记 `productDll` sha256 → 跑 `-CompileOnly`**。
 
+**附则三（worktree 位置）**：**worktree 必须建在游戏目录下、与 `multiplayer_mod` 同级；不得建在 `build/` 内。** 原因：`build_and_run.ps1:12` 是 `$root = Split-Path -Parent $PSScriptRoot`（父目录 = 游戏目录）、`$managed = $root\EtG_Data\Managed` ⇒ 若 worktree 在 `<repo>\build\wt-x`，`$root` 变成 `<repo>\build` ⇒ **18 个 `error CS0006` 找不到 mscorlib/Assembly-CSharp/BepInEx**。**这是「坐标系建错一层」的实例，与本条同族。**
 **一句话**：**「树干净」是必要条件，不是充分条件；读数可归因需要三样东西同时钉住：代码身份、树状态、产物身份。** 凡出问题的地方最后都能归结成「某个坐标没钉住」（`sources=0`、`checked=sources` 别名、`notRun` 不可见、PREREG 自指 sha、dirty 主树）。
 
 ## R33 下「治愈/防御/无关」定性前必须先说出判别量
