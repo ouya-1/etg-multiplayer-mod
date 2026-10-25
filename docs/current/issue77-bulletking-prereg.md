@@ -1249,15 +1249,28 @@ minos 对 #317 产品半的台账原话：
 
 > #317 产品半：纯 src 访问面、无测试增量；**访问器是否被调用/是否正确调用尚无可执行证据，归 #77-B 写域**。
 
-⇒ 本 lane 必须能让收单人分辨三件事：**被调用且记录** / **被调用但没记录** / **从未被调用**。做法（接线批一并实现）：
+**归属先写死（否则 `calls=0` 会被误读成产品缺陷）**：三个访问器 `TrySlotFields` / `TryMirrorRows` / `Capabilities` 都在 **`src/`（产品）**，但**调用方是夹具**。因此：
 
-- 三个访问器各配一组到达计数，**初始化为 0 且无条件写进收据**（这样 `"0"` 与 `"没有这条字段"` 不再混淆）：
-  - `accessor TrySlotFields calls=<n> lastReason=<…>`
-  - `accessor TryMirrorRows calls=<n> lastReason=<…>`
-  - `accessor Capabilities calls=<n> lastReason=<…>`
-- **lastReason 必填**：`never-called` / `called-empty` / `called-returned-rows=<n>` / `threw:<异常名>`（不得留空）。
-- **与 `poseRx` 到达计数同构**（同一类问题：缺行到底是「没发生」还是「没打点」）。
-- **门断言（接线批）**：收据里三行必须都在（正则计数 == 3），且 `calls=0` 时必须有 `lastReason=never-called`；R23 反向负控：把某一行删掉 ⇒ 必红，把 `calls=0` 改成缺 `lastReason` ⇒ 必红。
+- `calls=0` ⇒ **夹具从未使用该访问器** ⇒ 属**夹具/接线缺口**，**不是产品缺陷**；
+- 因此计数行必须与 `role=` 并列：`accessor X calls=… role=<host|client>` —— 两侧期望不同（主机可能用 `TryMirrorRows`、客机用 `TrySlotFields`），"客机 TrySlotFields calls=0" 与 "主机 TrySlotFields calls=0" **不得混成同一个数**。
+
+**分区计数（minos 修正：`lastReason` 是快照语义，判不了分布）**：
+
+    accessor TrySlotFields calls=<n> empty=<n> rows=<n> threw=<n> role=<host|client> lastReason=<never-called|called-empty|called-rows=<n>|threw:<异常名>>
+    accessor TryMirrorRows  calls=<n> empty=<n> rows=<n> threw=<n> role=<host|client> lastReason=<…>
+    accessor Capabilities   value=<…> capabilityReads=<n> role=<host|client>   ← 见下方「属性特例」
+
+- **门断言（分母纪律）**：`calls == empty + rows + threw`。将来任何一条 return 路径漏了 `++`，等式立刻不成立；只靠 `lastReason` **永远发现不了**（它会把前几次 `called-empty` 抹掉）。
+- `lastReason` **保留但不得作为唯一证据**（人读方便）。
+- 这与 #325 C2 上「日志数要配 `sameRevAccepted==2` 分母」是同一件事，也与「快照行不判频次」一致。
+
+**属性特例（`Capabilities` 无参）**：在 getter 里递增会把**任何读者**（含收据组装、调试输出）都算进来 ⇒ 不采用 getter 计数。做法：`Capabilities` 只打印 `value=`，另设 `capabilityReads=` **由夹具在真正使用它的分支显式 `++`**，并在票面注明「`capabilityReads=1` 是夹具自己读的那一次，不代表产品用过」。
+
+**门断言两层分开（静态 ≠ 动态）**：
+
+- **静态层**：`正则计数 == 3` —— 只能证明「三行打印语句存在」，**证不了它们被执行过**；
+- **动态层（R23 反向负控）**：删一行 ⇒ 必红；缺 `lastReason` ⇒ 必红；分区等式被破坏（把某次 `empty` 记成 `rows`）⇒ 必红；
+- **正向层（防 vacuous 全绿）**：夹具**故意各调用一次**三个访问器 ⇒ 断言 `calls >= 1` 且 `calls == empty + rows + threw` 成立。**没有这条，「永远 calls=0」也能全绿**。
 
 **⑤ 接线后窗读数收单格式（严格两节，沿用 §7.29.6）**
 - **A. 门自证**：client-observation 门读数（含 R23 双向 + `-SelfCheck`）、接线层行格式变异负控读数、出口唯一性计数。**不混入窗读数。**
