@@ -1116,4 +1116,25 @@ A3984 Exit gate blocked: reason=readings-missing:position … missing=[1:no-pos]
 
 **④ 跨构建判别（未决，需窗口收据）**：若 A/B 两份 DLL 不同且 `RoomFootprintWire` 格式有变，则 100% 包在 `:491` 静默失败，整组症状自洽 ⇒ 属**跨版本静默丢包（健壮性缺陷，可记缺计数 + 明确 reject 原因）**。**当前我没有 B 侧构建收据**，我不下结论。
 
+#### 9.25.4 核心症状：**方向不对称**（A→B 通、B→A 全丢）；行序判定：三条坐标样本在最后一次重置**之前**
+
+**① 本窗三条补事实（sisyphus 从保留日志取，A/B 同一构建、同一次启动、同一 DLL）**：
+- A `link=Connected` 29 条（另 3 条早期 `Listening`）；B `link=Connected` 29 条（另 1 条早期 `Connecting`）⇒ **会话建立成功**；
+- A `envPoseIn:104/out:2708` ⇒ **A 发 2708、只收 104**；B `[s0 … seq=2729]` ⇒ B 收到 A 的 2700+ 姿态；
+- ⇒ **A→B 方向正常，B→A 方向 104 个信封进入后全被丢**，且 poseGate 五类计数全 0 ⇒ 丢失发生在**计数分支之前的静默 `return`**。
+
+**② 排除项（逐条）**：
+- **跨版本 footprint 格式不兼容** ⇒ **排除**（同一次启动、同一 DLL，两侧同路径）；
+- `:441 slot 越界` ⇒ 与 `[s1 …]` 存在相矛盾；
+- `:445-447`（NaN/Inf 检查）⇒ 在 `if (IsClient)` 分支内，A 是主机，**不适用**；
+- ⇒ 余下**唯一**已知静默路径：`src/EtgMultiplayerSession.cs:491 if (!RoomFootprintWire.TryRead(data, out footprint)) return;`。
+
+**③ 行序判定（Q3，离线完成，不再挂「无法判定」）**：
+- 带坐标仅 `seq=6/68/133`；其后（含末态）无坐标且 `seq` 停 156；
+- watermark 只在 `Watermark.Accept` 推进（`src/EtgMultiplayerProtocol.cs:1025`），`PoseSeq=156` ⇒ 曾接受至 156；正常接受会置 `hasPos=true`（`:557`）⇒ 现态 `hasPos=false` 只能由**其后发生重置**解释（`:349-357` 清 `hasPos`、`lastPacketTime=-99`）；
+- ⇒ **三条带坐标样本在最后一次重置之前**；重置后**没有任何包进入 poseGate**（五类计数 0）⇒ 卡在 `:491`（或 `:441`，已由 `[s1]` 排除）。
+
+**④ 待办交接（本 lane 不动 `src`）**：
+- 计数补丁提案（交给 `hephaestus-325-a1` 实现，属 #325 范围）：①`:491` 失败处 `poseDropFootprint++` + 首帧一条 `pose drop: footprint-read` 日志；②`:441` 处 `poseDropSlot++`；③`ApplyEnvelopedRemotePose` 入口（`:440` 之后、任何 gate 之前）`poseRx1++` 按 slot 分桶；④`[diag]` 打印**已有但未输出**的 watermark 计数：`rev=Revisions / dup=DuplicateRejects / stale=StaleRejects / nsRej=NamespaceRejects / lastReject=LastRejectReason`（`src/EtgMultiplayerProtocol.cs:1281,1288,1296,997-1021`；现仅打印 `seq=`，`src/EtgMultiplayerMod.cs:7678-7679`）。
+
 `rebaselined:a6b820f→de8a41c→89bf7d2→a081604→ae8ab8a→69bcc85→32ed5e5, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation closed, §9.8 minos text fixes, §9.9 fixture, §9.10 main-runner precheck + N1-N5 bindings, §9.11 pin + final precheck)`
