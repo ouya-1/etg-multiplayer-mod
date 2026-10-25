@@ -1245,6 +1245,26 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
 **⑦ 反射残留的 fail-loud（minos 附注 2，接线批一并做）**：`tests/RealPlayBossPresentationBulletKing.cs` 现存两处反射 —— `:1225 GetType().GetFields(...)` 与 `:1290 typeof(EtgMultiplayerPlugin).GetProperty("IsClient", …)`。二者**不在实现批 diff 内**，不算实现批问题；但按 #92 教训（反射静默取不到 ⇒ 两个字段永远 `unobserved`），接线批要给 `GetProperty("IsClient")` 加 **fail-loud 守卫**：属性不存在时 `GetProperty` 返回 null、后续强制转换会在字符串拼接里抛 ⇒ 必须**显式判 null 并记 `INVALID(probe:isclient-property-missing)`**，不得静默退化。
 
+**⑧ 范围证明（R25）与「先红后绿」手法（接线批及以后每批都用）**：
+- **读数覆盖哪个范围，必须有证明，不能只用个数**：`sources=132` 是数量，不是范围。做法：`-CompileOnly` 支持 `-RequireCompiledSource <叶子名>`，缺了就 `COMPILE_ONLY_REQUIRED_SOURCE_NOT_COMPILED:<名>` 直接红；读数行同时打印 `COMPILE_ONLY_TOUCHED_IN_SOURCE_SET=True|False|no-touched-cs` 与 `COMPILE_ONLY_TOUCHED=<名单>`。
+- **三态优先于布尔（R24 附则）**：`COMPILE_ONLY_FIXTURE_STATE=not-requested|requested-and-compiled|requested-but-missing`；`requested-but-missing` 直接失败，不再让「没传开关」与「路径不对」共用同一个 `False`。
+- **「先红后绿」是本项目最强的范围证明**：同一命令、同一集合，改动前在**被改文件**上红（`CS1061 …:1001`），改动后绿 ⇒ 集合包含关系由集合自身证明，不需要清单。凡争议「读数是否覆盖被改文件」，先找同一命令的先红后绿。
+- **基线自我限定（原文照录，勿删）**：「`132`/`145` 这组数不是我测的基线，是 Lead/#95 在警报里给的 `aac92ad7` 读数；我亲手只测了两棵树、两次 run；所以断言只到『当前树与 #317 合入后的树之间没有新增编译告警』，不到『与 `aac92ad7` 逐字节等同』。」⇒ 故 `warnings=145` **只在这两棵树之间可比**。
+
+**⑨ R25 的可接受集、可达性与「跑过了」守卫（minos 三处必修 + 两条记录项，已实现）**
+- **可接受集是代码不是复述**：`TOUCHED_IN_SOURCE_SET` 只接受 `True` / `no-touched-cs`（函数 `Test-CompileOnlyTouchedAcceptable`）；门把**该函数原文抽出来 eval**，喂 `True` / `no-touched-cs` / `unknown:no-git` / `False` 四个值 ⇒ 前两真、后两假；变异（放宽成任何值都收）后同一判据必把 `unknown` 判成可接受 ⇒ 断言红。run 侧命中不可接受值直接 `COMPILE_ONLY_TOUCHED_NOT_ACCEPTABLE:<值>` 失败。
+- **三态可达性靠纯函数真值表，不靠「坏路径会抛」**：`Get-CompileOnlyFixtureState(Requested,Copied,MarkerOk)` 是纯函数，门 eval 同一段代码跑四行真值表；**内容标记**（副本里是否真有 `RealPlayNamedBossFixture`）才是 `requested-but-missing` 的可达构造 —— 因为 copy 会把叶子名改成 `RealPlayNamedBossFixture.cs`，叶子名本身不可信。**实测：CLI 上这个参数在 :387/:390 就被 fixture 定义校验拦下**（坏路径 ⇒ PowerShell `Resolve-Path` 错；存在的非夹具文件 ⇒ `INVALID(route-plan-invalid:fixture)`），**到不了编译层的两个码** ⇒ 两码互斥只在函数真值表 + 分支文本层成立，不在 run 层。这条写出来是为了不把旁证当归错因。
+- **「csc 真的跑了」的机械守卫（记录项 1）**：`COMPILE_ONLY_DIAGNOSTICS=errors=<n> warnings=<n>`；若 `exit==0 && warnings<=0` ⇒ `COMPILE_ONLY_NO_DIAGNOSTICS:<n>-sources-produced-0-warnings` 直接失败。理由：`errors=0` 从来不能证明跑过，`warnings=0` 才是「csc 没跑」的可靠信号（本仓基线 145）。
+- **反思三条分支各有断言（措辞更正：两条 INVALID + 一条普通串）**：`fixture-mod-missing`（普通串）/ `INVALID(probe:isclient-property-missing)` / `INVALID(probe:isclient-value-null)` 各一条；变异文本**喂给同一条表达式**再断言其为 `$false`，而不是「替换后自查记号没了」。
+- **两句自曝原文进正文（记录项 2）**：
+  1. 「第一版 touched 用 `try/catch` 兜住 git ⇒ git 失败时**静默变成 `no-touched-cs`**（看着正常，其实没算）。已改成不吞异常：`unknown:no-git` / `unknown:merge-base-failed` / `unknown:diff-failed` 逐种写明。」
+  2. 「第二版把仓库根写成了 `$projectRoot`（该脚本里不存在）⇒ 直接 `COMPILE_ONLY_FAIL=The variable '$projectRoot' cannot be retrieved…`、**csc 根本没跑**（`errors=0 warnings=0` 但 `CO_EXIT=1`）。已改用 `$project`（`$PSScriptRoot` 的父目录兜底）。**「绿读数 + 没跑」比红更危险**。」
+
+**⑩ 一条可复用事实：编译层两个码在 CLI 上到不了（原文照录）**
+「`…_NOT_COPIED` / `…_NOT_COMPILED` 在 CLI 上根本到不了（`:387 Resolve-Path` / `:390 fixture 定义校验` 先拦）」——实测：`-BossPresentationFixtureSource tests/RealPlayBossPresentationBulletKing.cs` ⇒ `INVALID(route-plan-invalid:fixture)`；`-BossPresentationFixtureSource tests/NoSuchFixture.cs` ⇒ PowerShell `Resolve-Path` 错。故三态可达性只能在**纯函数真值表 + 分支文本**层证明，**不得**拿「坏路径会抛」当三态证据（那是归错因）。
+
+**⑪ 变异必须自校验（记录项 2）**：任何 `-replace` 变异先断言 `$mutant -ne $原文本`（替换真的发生了），再断言行为变化；否则「变异没生效」会被误读成「门抓到了漏洞」。
+
 **⑥ 访问器到达计数（#317 产品半的覆盖责任落在本 lane 的 #77-B）**
 
 minos 对 #317 产品半的台账原话：
