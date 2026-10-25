@@ -580,6 +580,7 @@ if ($CompileOnly) {
                         'GunonReplayIntegrationStubs.cs',
                         'GunonReplayIntegrationTests.cs',
                         'BossMusicWireTests.cs',
+                        'BossActorVisualWireTests.cs',
                         'GullIntroIdentityTests.cs',
                         'GoopRepairConvergenceTests.cs',
                         'PlayerImpactAudioTests.cs',

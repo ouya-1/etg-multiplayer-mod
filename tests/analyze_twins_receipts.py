@@ -33,8 +33,12 @@ CASES = {
 REQUIRED_TOP = [
     "schema", "issue", "instanceId", "case", "repeat", "role", "peer", "deadTwin", "survivorTwin",
     "killFrame", "survivorKeptFrames", "survivorHealthBefore", "survivorMaxHealth", "survivorEnrageAnim",
+    "survivorEnrageRootClip", "productVisualReceived", "productVisualBodySpawned",
+    "productVisualOverheadSpawned", "productVisualDropped",
     "survivorHealFraction", "survivorPostSpeed", "survivorBehaviorBefore", "survivorBehaviorAfter",
     "bossBars", "bossSegments", "bossFraction", "introRunning", "playerDown", "guids",
+    "introTriggered", "introCompleted", "clientNativeIntroFrames",
+    "audioObservedDelta", "audioPlaybackFailuresDelta", "audioEvents",
     "aggregates", "checks", "uncovered", "verdict",
 ]
 
@@ -43,6 +47,11 @@ REQUIRED_AGG = [
     "gunHiddenFrames", "gunShownFrames", "handHiddenFrames", "goneFrame", "firstSeenFrame", "clip",
     "overrideSources", "healthFirst", "healthLast", "maxHealth", "speedFirst", "speedLast",
     "colorR", "colorG", "colorB", "colorA",
+    "introFrames", "introGunHiddenFrames", "introGunShownFrames",
+    "dummyShownFrames", "dummyClearedFrames", "bodyVisibleFrames",
+    "tintChanges", "enrageTintFrames",
+    "enrageVfxAuthored", "enrageVfxSpawned", "enrageVfxLiveFrames",
+    "overheadVfxAuthored", "overheadVfxSpawned", "overheadVfxLiveFrames",
 ]
 
 
@@ -63,8 +72,19 @@ def num(value) -> str:
     return str(value)
 
 
+# The pair control has no survivor, so its survivor-only fields are legitimately JSON null.
+# Treating null as "field absent" made every pair receipt INVALID (t36), which is a shape
+# artifact of the control case rather than missing evidence.
+NULLABLE_TOP = {
+    "survivorTwin", "survivorEnrageAnim", "survivorEnrageRootClip", "survivorHealthBefore",
+    "survivorMaxHealth", "survivorHealFraction", "survivorPostSpeed",
+    "survivorBehaviorBefore", "survivorBehaviorAfter",
+}
+
+
 def require(rec: dict, keys, where: str) -> None:
-    missing = [key for key in keys if key not in rec or rec[key] is None]
+    missing = [key for key in keys
+               if key not in rec or (rec[key] is None and key not in NULLABLE_TOP)]
     if missing:
         raise Invalid("missing-field:" + where + ":" + ",".join(missing))
 
@@ -140,6 +160,40 @@ def judge(case: str, authority: dict, client: dict):
             bars_ok, "the native combined bar keeps two segments and drops only the dead registration"
             if bars_ok else "the first death changed the native two-segment bar layout"))
 
+    # ---- 原生入场：权威跑 GenericIntroDoer.TriggerSequence，客机不重跑原生入场 ----
+    intro_native_ok = bool(authority["introTriggered"]) and bool(authority["introCompleted"])         and bool(client["introCompleted"]) and int(client["clientNativeIntroFrames"]) == 0
+    checks.append(check(
+        "intro.nativeAndMirrored", "triggered=1 completed=1 clientNativeIntro=0",
+        "A_triggered=%s A_completed=%s B_completed=%s B_nativeFrames=%s" % (
+            num(authority["introTriggered"]), num(authority["introCompleted"]),
+            num(client["introCompleted"]), num(client["clientNativeIntroFrames"])),
+        intro_native_ok, "the authority completed the original intro and the client never ran its native controller"
+        if intro_native_ok else "the original intro did not complete on both peers or the client ran a native intro"))
+
+    # ---- 入场双体 / shadowDummy / 藏枪窗口 ----
+    for label, rec in (("authority", authority), ("client", client)):
+        sa = aggregate(rec, "smiley")
+        sh = aggregate(rec, "shades")
+        if label == "authority":
+            visuals_ok = sa["introFrames"] > 0 and sh["introFrames"] > 0
+            detail = "both authority bodies played the intro clip"
+        else:
+            visuals_ok = sa["introFrames"] > 0 and sh["introFrames"] > 0
+            detail = "both client replicas played the streamed intro clip"
+        dummy_ok = (sa["dummyShownFrames"] + sh["dummyShownFrames"]) > 0             and (sa["dummyClearedFrames"] + sh["dummyClearedFrames"]) > 0
+        weapon_ok = (sa["introGunHiddenFrames"] + sh["introGunHiddenFrames"]) > 0             and (sa["introGunShownFrames"] + sh["introGunShownFrames"]) > 0
+        ok = visuals_ok and dummy_ok and weapon_ok
+        checks.append(check(
+            "intro.bodyDummyAndWeapons." + label,
+            "introBodies=2 dummy>0 cleared>0 gunHidden>0 restored>0",
+            "smileyIntro=%s shadesIntro=%s dummyShown=%s cleared=%s gunHidden=%s restored=%s" % (
+                num(sa["introFrames"]), num(sh["introFrames"]),
+                num(sa["dummyShownFrames"] + sh["dummyShownFrames"]),
+                num(sa["dummyClearedFrames"] + sh["dummyClearedFrames"]),
+                num(sa["introGunHiddenFrames"] + sh["introGunHiddenFrames"]),
+                num(sa["introGunShownFrames"] + sh["introGunShownFrames"])),
+            ok, detail if ok else "the intro body/dummy/weapon sequence was not fully observed on the " + label))
+
     # ---- 单存活者 + 狂暴 ----
     if spec["dead"] is not None:
         survivor = spec["survivor"]
@@ -167,6 +221,7 @@ def judge(case: str, authority: dict, client: dict):
             else "the survivor is missing or dead on at least one peer"))
 
         enrage_anim = authority["survivorEnrageAnim"] or ""
+        # A finite enrage normally ends before the observation window closes.
         clip_ok = bool(enrage_anim) and survivor_a["clipEnrageFrames"] > 0
         checks.append(check(
             "enrage.clip", "authority played " + enrage_anim,
@@ -231,6 +286,41 @@ def judge(case: str, authority: dict, client: dict):
             and near(aggregate(authority, survivor)["colorA"], survivor_b["colorA"]) \
             and float(aggregate(authority, survivor)["colorA"]) > 0.0
         authority_survivor = aggregate(authority, survivor)
+        tint_transition_ok = survivor_a["tintChanges"] > 0 and survivor_a["enrageTintFrames"] > 0             and float(survivor_a["colorA"]) > 0.0
+        checks.append(check(
+            "enrage.tintTransition", "tintChanges>0 enrageTintFrames>0 alpha>0",
+            "changes=%s enrageTintFrames=%s alpha=%s" % (
+                num(survivor_a["tintChanges"]), num(survivor_a["enrageTintFrames"]),
+                num(survivor_a["colorA"])),
+            tint_transition_ok, "the authored BroEnrage color transition was sampled"
+            if tint_transition_ok else "no authored BroEnrage color transition was sampled"))
+
+        vfx_ok = (not survivor_a["enrageVfxAuthored"]
+                  or (survivor_a["enrageVfxSpawned"] > 0 and survivor_a["enrageVfxLiveFrames"] > 0))             and (not survivor_a["overheadVfxAuthored"]
+                 or (survivor_a["overheadVfxSpawned"] > 0 and survivor_a["overheadVfxLiveFrames"] > 0))             and (survivor_a["enrageVfxAuthored"] or survivor_a["overheadVfxAuthored"])
+        checks.append(check(
+            "enrage.vfx", "every authored enrage/overhead VFX spawned and observable",
+            "bodyAuthored=%s spawned=%s live=%s overheadAuthored=%s spawned=%s live=%s" % (
+                num(survivor_a["enrageVfxAuthored"]), num(survivor_a["enrageVfxSpawned"]),
+                num(survivor_a["enrageVfxLiveFrames"]), num(survivor_a["overheadVfxAuthored"]),
+                num(survivor_a["overheadVfxSpawned"]), num(survivor_a["overheadVfxLiveFrames"])),
+            vfx_ok, "the real authored VFX instances were produced and observed"
+            if vfx_ok else "an authored enrage VFX was not produced or observable"))
+
+        # The client cannot read native authored prefabs (frozen BroController); the authority's
+        # vfx-plan already told it which ones exist. Requiring client-authored flags made B fail
+        # while the product actually spawned both (t26 B receipt productVisualBodySpawned=1).
+        body_authored = survivor_a["enrageVfxAuthored"]
+        overhead_authored = survivor_a["overheadVfxAuthored"]
+        client_vfx_ok = (not body_authored or survivor_b["enrageVfxLiveFrames"] > 0)             and (not overhead_authored or survivor_b["overheadVfxLiveFrames"] > 0)             and (body_authored or overhead_authored)
+        checks.append(check(
+            "clientEnrage.vfx", "client carries every authored enrage VFX instance",
+            "bodyLive=%s overheadLive=%s bodyAuthored=%s overheadAuthored=%s" % (
+                num(survivor_b["enrageVfxLiveFrames"]), num(survivor_b["overheadVfxLiveFrames"]),
+                num(survivor_b["enrageVfxAuthored"]), num(survivor_b["overheadVfxAuthored"])),
+            client_vfx_ok, "the client contains the real enrage VFX objects"
+            if client_vfx_ok else "the client lacks an authored enrage VFX object"))
+
         checks.append(check(
             "clientEnrage.tint", "client within %s/channel of the authority" % num(TOLERANCE_COLOR),
             "A=(%s,%s,%s,%s) B=(%s,%s,%s,%s)" % (
@@ -241,7 +331,7 @@ def judge(case: str, authority: dict, client: dict):
             tint_ok, "the client replica carries the authority enrage tint" if tint_ok
             else "the client replica does not carry the authority enrage tint (0x8B bit4 path)"))
 
-        client_clip_ok = bool(enrage_anim) and survivor_b["clip"] == enrage_anim and survivor_b["clipEnrageFrames"] > 0
+        client_clip_ok = bool(enrage_anim) and survivor_b["clipEnrageFrames"] > 0
         checks.append(check(
             "clientEnrage.clip", "client clip=" + enrage_anim,
             "clip=%s frames=%s" % (survivor_b["clip"], num(survivor_b["clipEnrageFrames"])),

@@ -1,6 +1,15 @@
 # 当前项目状态与整体进度分析
 
-## 2026-10-26：#114/#77 已合并，#78 正在双端验证
+## 2026-10-26：#114/#77/#78 已合并，#79 Trigger Twins 双端通过待收口
+
+#79 在候选 `C13B827F…D849C` 上以 `twins-pair` + `twins-shades-enraged`（t40）和
+`twins-smiley-enraged`（t38）三个 variant 各取得 A/B receipt 与 analyzer `failures=0`，
+双进程 disposed、性能切片已按 case 窗口切分。产品侧本轮修掉三处真实缺陷：
+0xD0 漏登记 `IsWorldPayload`、Boss 副本本地动画器覆盖线上入场、客机狂暴 VFX 无通道
+（新增 0xD0 `MsgBossActorVisual`，revision 141）。边界：受控 arena 不等于自然路线，
+音频无 L4，无 GPU/跨机/Steam 终验。详见 [取证记录](issue79-twins-native-20261026.md)。
+
+## 2026-10-26（历史）：#114/#77 已合并，#78 双端验证完成
 
 PR #331 合并提交为 `3ee856c2`，远端/本地 main 已核对；#114/#77 均 closed。
 #78 复用 #77 通用死亡接管，修复了 actor 销毁会取消通用回收协程的问题。o15 双端六维通过，

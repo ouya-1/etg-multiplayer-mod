@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
@@ -1010,12 +1010,20 @@ namespace EtgMultiplayer
         {
             List<string> clips = null;
             BroController bro = actor.GetComponent<BroController>();
-            if (bro != null) AddHeldWeaponClip(ref clips, bro.enrageAnim);
+            if (bro != null)
+            {
+                AddHeldWeaponClip(ref clips, bro.enrageAnim);
+                AddDirectionalHeldWeaponClips(ref clips, actor.aiAnimator, bro.enrageAnim);
+            }
             // 双子：`DoIntro` 在两具身上都播 "intro"，而枪/手正是在这段 clip 播放期间被按着
             // （`decompiled/BulletBrosIntroDoer.cs:142/145` + `:148-155`）。这段窗口**只有** clip 能表达：
             // 那个 doer 只挂在一具身上，而另一具连 `GenericIntroDoer` 都没有（`intro=0`）⇒
             // `EtgMultiplayerBosses.cs:87-89` 对它读到 `intro == null`，bit0 恒 0（见文件头甲(1)）。
-            if (bulletBro) AddHeldWeaponClip(ref clips, BulletBrosIntroClip);
+            if (bulletBro)
+            {
+                AddHeldWeaponClip(ref clips, BulletBrosIntroClip);
+                AddDirectionalHeldWeaponClips(ref clips, actor.aiAnimator, BulletBrosIntroClip);
+            }
             BehaviorSpeculator speculator = actor.behaviorSpeculator;
             if (speculator != null && speculator.AttackBehaviors != null)
                 for (int i = 0; i < speculator.AttackBehaviors.Count; i++)
@@ -1054,6 +1062,31 @@ namespace EtgMultiplayer
             if (string.IsNullOrEmpty(name)) return;
             if (clips == null) clips = new List<string>(4);
             if (!clips.Contains(name)) clips.Add(name);
+        }
+        // PlayUntilFinished uses an authored directional name; MsgEnemySnap carries the resolved
+        // root clip. Expand every direction so e.g. BroController.enrageAnim="enrage" also matches
+        // the actual root clip "anger" on the client. Both peers load the same prefab animation data.
+        private static void AddDirectionalHeldWeaponClips(ref List<string> clips, AIAnimator animator, string authored)
+        {
+            if (animator == null || string.IsNullOrEmpty(authored)) return;
+            try
+            {
+                List<AIAnimator.NamedDirectionalAnimation> named = animator.OtherAnimations;
+                if (named == null) return;
+                for (int i = 0; i < named.Count; i++)
+                {
+                    AIAnimator.NamedDirectionalAnimation item = named[i];
+                    if (item == null || item.anim == null || item.anim.Type == DirectionalAnimation.DirectionType.None
+                        || !string.Equals(item.name, authored, StringComparison.OrdinalIgnoreCase)) continue;
+                    for (int angle = -180; angle <= 180; angle += 15)
+                    {
+                        DirectionalAnimation.Info info = item.anim.GetInfo((float)angle);
+                        if (info != null) AddHeldWeaponClip(ref clips, info.name);
+                    }
+                    return;
+                }
+            }
+            catch (Exception) { }
         }
         private static bool ReplicaClipHoldsWeapons(ReplicaStackView view, string clipName)
         {

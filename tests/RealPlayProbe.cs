@@ -297,6 +297,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // #78: the Old King presentation entry's own diagnostic install (tests/RealPlayBossPresentationOldKing.cs).
         // It returns immediately unless this launch selected its instance id.
         InstallBossIntroOldKingDiagnostics(observation);
+        // #79: native twins audio/VFX observation; no-op for every other instance.
+        RealPlayBossPresentationTwinsCase.InstallNativeObservation(observation);
         // #114 Gunon Past-scene fixture: script-direct PostEvent and boss-music callsites.
         InstallGunonPresentationDiagnostics(observation);
         // #82: this entry's own diagnostic install; a no-op unless this launch selected it.

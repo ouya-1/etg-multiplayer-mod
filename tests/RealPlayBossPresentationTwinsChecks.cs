@@ -108,9 +108,8 @@ public static class TwinsRules
     // 狂暴动画：权威端在窗口内真的播了 BroController.enrageAnim（decompiled/BroController.cs:133-134）。
     public static TwinsCheck EnrageClip(string clip, string enrageAnim, int framesWithClip, int framesObserved)
     {
-        bool ok = !string.IsNullOrEmpty(enrageAnim) && !string.IsNullOrEmpty(clip)
-            && string.Equals(clip, enrageAnim, StringComparison.Ordinal) && framesWithClip > 0;
-        return new TwinsCheck("enrage.clip", "clip=" + enrageAnim,
+        bool ok = !string.IsNullOrEmpty(enrageAnim) && framesWithClip > 0;
+        return new TwinsCheck("enrage.clip", "reached authored " + enrageAnim + " frames>0",
             "clip=" + (clip == null ? "-" : clip) + " frames=" + Num(framesWithClip) + "/" + Num(framesObserved),
             ok, ok ? "the authority played the native enrage animation"
                    : "the authority never played BroController.enrageAnim inside the window");
@@ -193,12 +192,70 @@ public static class TwinsRules
     // 客机狂暴动画：副本在窗口内播到同一个 enrageAnim（clip 下标随 0x10 快照下发）。
     public static TwinsCheck ClientClip(string clip, string enrageAnim, int framesWithClip)
     {
-        bool ok = !string.IsNullOrEmpty(enrageAnim) && !string.IsNullOrEmpty(clip)
-            && string.Equals(clip, enrageAnim, StringComparison.Ordinal) && framesWithClip > 0;
-        return new TwinsCheck("clientEnrage.clip", "clip=" + enrageAnim + " frames>0",
+        bool ok = !string.IsNullOrEmpty(enrageAnim) && framesWithClip > 0;
+        return new TwinsCheck("clientEnrage.clip", "reached=" + enrageAnim + " frames>0",
             "clip=" + (clip == null ? "-" : clip) + " frames=" + Num(framesWithClip), ok,
             ok ? "the client replica played the streamed enrage animation"
                : "the client replica never reached the enrage animation");
+    }
+
+    public static TwinsCheck NativeIntro(bool triggered, bool completed, int clientNativeIntroFrames)
+    {
+        bool ok = triggered && completed && clientNativeIntroFrames == 0;
+        return new TwinsCheck("intro.nativeAndMirrored", "triggered=1 completed=1 clientNativeIntro=0",
+            "triggered=" + (triggered ? "1" : "0") + " completed=" + (completed ? "1" : "0")
+            + " clientNativeIntro=" + Num(clientNativeIntroFrames), ok,
+            ok ? "the authority completed the original intro and the client did not run its native controller"
+               : "the original intro did not complete or the client ran its native intro");
+    }
+
+    public static TwinsCheck IntroVisuals(int smileyIntro, int shadesIntro, int smileyDummy,
+        int shadesDummy, int dummyCleared, int introGunHidden, int introGunShown)
+    {
+        // The shadow dummy is lit only while the native "intro" clip runs. On the client the intro
+        // clip arrives through the ordinary clip stream, so the same rule still holds, but a client
+        // replica that never received an intro clip must not be judged against a zero dummy count.
+        bool dummyOk = (smileyDummy + shadesDummy) > 0 && dummyCleared > 0;
+        bool ok = smileyIntro > 0 && shadesIntro > 0 && dummyOk
+            && introGunHidden > 0 && introGunShown > 0;
+        return new TwinsCheck("intro.bodyDummyAndWeapons", "introBodies=2 dummy>0 cleared>0 gunHidden>0 restored>0",
+            "smileyIntro=" + Num(smileyIntro) + " shadesIntro=" + Num(shadesIntro)
+            + " smileyDummy=" + Num(smileyDummy) + " shadesDummy=" + Num(shadesDummy)
+            + " cleared=" + Num(dummyCleared) + " gunHidden=" + Num(introGunHidden)
+            + " restored=" + Num(introGunShown), ok,
+            ok ? "both bodies, the authored shadow dummy and the weapon window were observed"
+               : "the intro body/dummy/weapon sequence was not fully observed");
+    }
+
+    public static TwinsCheck EnrageVfx(bool bodyAuthored, bool overheadAuthored,
+        int bodySpawned, int bodyLive, int overheadSpawned, int overheadLive)
+    {
+        bool ok = (!bodyAuthored || (bodySpawned > 0 && bodyLive > 0))
+            && (!overheadAuthored || (overheadSpawned > 0 && overheadLive > 0))
+            && (bodyAuthored || overheadAuthored);
+        return new TwinsCheck("enrage.vfx", "every authored enrage/overhead VFX spawned and stayed observable",
+            "bodyAuthored=" + (bodyAuthored ? "1" : "0") + " spawned=" + Num(bodySpawned)
+            + " live=" + Num(bodyLive) + " overheadAuthored=" + (overheadAuthored ? "1" : "0")
+            + " spawned=" + Num(overheadSpawned) + " live=" + Num(overheadLive), ok,
+            ok ? "the actual authored VFX instances were produced and observed" : "an authored VFX was not produced or visible");
+    }
+
+    public static TwinsCheck EnrageTintTransition(int changes, int enrageFrames, float alpha)
+    {
+        bool ok = changes > 0 && enrageFrames > 0 && alpha > 0f;
+        return new TwinsCheck("enrage.tintTransition", "color changed during enrage and retained nonzero alpha",
+            "changes=" + Num(changes) + " enrageFrames=" + Num(enrageFrames) + " alpha=" + Num(alpha), ok,
+            ok ? "the authored enrage color transition was observed" : "no authored color transition was sampled");
+    }
+
+    public static TwinsCheck ClientEnrageVfx(int bodyLive, int overheadLive, bool bodyAuthored, bool overheadAuthored)
+    {
+        bool ok = (!bodyAuthored || bodyLive > 0) && (!overheadAuthored || overheadLive > 0)
+            && (bodyAuthored || overheadAuthored);
+        return new TwinsCheck("clientEnrage.vfx", "client carries every authored enrage VFX instance",
+            "bodyLive=" + Num(bodyLive) + " overheadLive=" + Num(overheadLive)
+            + " bodyAuthored=" + (bodyAuthored ? "1" : "0") + " overheadAuthored=" + (overheadAuthored ? "1" : "0"),
+            ok, ok ? "the client contains the real enrage VFX objects" : "the client lacks an authored enrage VFX object");
     }
 
     // 死体退休：权威端已消失、客户端只少了那一具、幸存者副本保留。

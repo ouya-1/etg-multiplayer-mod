@@ -1,10 +1,18 @@
 # 每个新会话通用的开发 Goal
 
-## 2026-10-26：#332 Boss 表现持续收口，当前 #78
+## 2026-10-26：#332 Boss 表现持续收口，当前 #79 Trigger Twins
 
 用户重新设定长期 Goal，继续 #332；每关闭一张 Boss 表现 Issue 都把对应已验证提交合并到 `main`。
-#114/#77 已关闭并经 PR #331 合并，main=`3ee856c289ae09b21e4ef5d408d97bffb6971389`。
-#78 Old King 已完成 o15 双端表现、具体 token 回收和性能验收；详见 [当前接续](GOAL-332-boss-presentation-closure-20261026.md)，提交与合并身份见该文；
+#114/#77 已关闭并经 PR #331 合并，main=`3ee856c289ae09b21e4ef5d408d97bffb6971389`；
+#78 Old King 已经 PR #335 合并进 `main`，当前 `main=167a8a9e`。
+
+#79 Trigger Twins 在分支 `feature/boss-twins-79-332`：候选
+`C13B827F4E2CECE288492097F35FCD3B0E479B92E527262449151188704D849C` 上三个 variant
+（t40 pair+shades、t38 smiley）各取得 A/B receipt、analyzer `failures=0`、双进程 disposed，
+性能切片已按 case 窗口记录。剩余步骤：提交、PR、合并 `main`、核对 HEAD 与 origin/main，
+然后关闭 #79 并领取下一张未阻塞的 Boss 表现票。详见
+[#79 取证记录](issue79-twins-native-20261026.md)；#332 父任务与收口口径见
+[GOAL-332](GOAL-332-boss-presentation-closure-20261026.md)。
 旧 Goal 条目只作历史证据，不自动恢复。
 
 

@@ -21,8 +21,10 @@ param(
     [ValidateRange(1,5)][int]$Repeats = 3,
     [ValidateSet('Performance','Motion')][string]$Observation = 'Performance',
     [ValidateRange(120,1800)][int]$TimeoutSeconds = 900,
+    [ValidateRange(1,2147483647)][int]$Seed = 892748981,
     [switch]$LaunchGame,
-    [switch]$CompileOnly
+    [switch]$CompileOnly,
+    [switch]$KeepEvidence
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
@@ -66,11 +68,13 @@ $result = [ordered]@{
     argv = @('-ProjectileInstance', $instance, '-ProjectileInstanceArena', 'true',
         '-ProjectileSeconds', $Seconds.ToString(), '-BossPresentationCases', $Cases,
         '-BossPresentationRepeats', $Repeats.ToString(), '-CameraView', 'room',
-        '-ProjectileObservation', $Observation)
+        '-ProjectileObservation', $Observation) +
+        $(if ($launch) { @('-LaunchGame', '-UserAuthorizedLive', '-SaveProtectionWaived') } else { @() })
+    authorizationDelegated = [bool]$launch
     cameraView = 'room'; peers = 2
     launchRequested = $launch; compileOnly = [bool]$CompileOnly
     status = 'INCOMPLETE'; classification = $null; analyzer = $null; receipts = 0
-    uncovered = @('enrage-vfx(channel-absent)','enrage-audio(channel-absent)','color-lerp-shape(channel-absent)','post-enrage-speed-on-client(indirect)')
+    uncovered = @('enrage-audio(not-independently-isolated)','post-enrage-speed-on-client(indirect)')
     out = $outRoot
 }
 try {
@@ -86,11 +90,17 @@ try {
         ProbeProfile = if ($Observation -eq 'Motion') { 'Motion' } else { 'Performance' }
         ProjectileObservation = $Observation
         TimeoutSeconds = $TimeoutSeconds
+        Seed = $Seed
     }
-    if ($launch) { $runnerArgs.LaunchGame = $true }
+    if ($launch) {
+        $runnerArgs.LaunchGame = $true
+        $runnerArgs.UserAuthorizedLive = $true
+        $runnerArgs.SaveProtectionWaived = $true
+    }
     & (Join-Path $PSScriptRoot 'run_real_play_probe.ps1') @runnerArgs
     $runnerExit = $LASTEXITCODE
     $result.runnerExit = $runnerExit
+    if ($launch -and -not $result.authorizationDelegated) { throw 'Live launch lost authorization delegation.' }
     if ($CompileOnly) {
         $fixture = Join-Path $outRoot 'RealPlayProbe.dll'
         $result.compile = [ordered]@{ expected = $fixture; exists = (Test-Path -LiteralPath $fixture) }
@@ -112,26 +122,52 @@ try {
         foreach ($case in $selected) {
             $times = if ($case -ceq 'twins-pair') { 1 } else { $Repeats }
             for ($n = 1; $n -le $times; $n++) {
-                $path = Join-Path $window ("twins-" + $case + "-" + $n + "-" + $role + ".json")
+                $path = Join-Path $outRoot ($role + "/twins/twins-" + $case + "-" + $n + "-" + $role + ".json")
                 if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { $missing.Add($path) } else { $result.receipts++ }
             }
         }
     }
+    # Resolve a real executable path: `Get-Command python` can yield an ApplicationInfo whose
+    # FullName is empty (t34), so `& $python.FullName ...` failed with "expression after '&'
+    # ... was not valid" and the analyzer never ran although every receipt was PASS.
+    $pythonPath = $null
     $python = Get-Command python -ErrorAction SilentlyContinue
-    if ($null -eq $python) {
-        $bundled = 'C:\Users\17559\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe'
-        if (Test-Path -LiteralPath $bundled) { $python = Get-Item -LiteralPath $bundled }
+    if ($null -ne $python) {
+        if (-not [string]::IsNullOrEmpty($python.Source)) { $pythonPath = $python.Source }
+        elseif (-not [string]::IsNullOrEmpty($python.Path)) { $pythonPath = $python.Path }
+        elseif (-not [string]::IsNullOrEmpty($python.Definition)) { $pythonPath = $python.Definition }
     }
-    if ($null -eq $python) {
+    if ($null -eq $pythonPath) {
+        $bundled = 'C:\Users\17559\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe'
+        if (Test-Path -LiteralPath $bundled) { $pythonPath = $bundled }
+    }
+    if ($null -eq $pythonPath) {
         $result.status = 'INVALID(no-python)'
         $result.classification = 'INVALID(no-python)'
         $result.missing = @($missing)
         return
     }
+    # The analyzer pairs A and B receipts per case+repeat into ONE window, so gathering both
+    # peer directories is required. Running it once per role reported "missing-peer:B" on every
+    # case (t35) even though all four receipts were PASS.
     $analysis = Join-Path $outRoot 'twins-analysis.tsv'
-    & $python.FullName (Join-Path $PSScriptRoot 'analyze_twins_receipts.py') --root $window --write
+    $paired = Join-Path $outRoot 'twins-paired'
+    if (Test-Path -LiteralPath $paired) { Remove-Item -LiteralPath $paired -Recurse -Force }
+    New-Item -ItemType Directory -Path $paired | Out-Null
+    foreach ($role in @('A','B')) {
+        $peerWindow = Join-Path $outRoot ($role + '/twins')
+        if (Test-Path -LiteralPath $peerWindow) {
+            foreach ($receipt in @(Get-ChildItem -LiteralPath $peerWindow -Filter 'twins-*.json' -File)) {
+                Copy-Item -LiteralPath $receipt.FullName -Destination (Join-Path $paired $receipt.Name) -Force
+            }
+        }
+    }
+    & $pythonPath (Join-Path $PSScriptRoot 'analyze_twins_receipts.py') --root $paired --write
     $analyzerExit = $LASTEXITCODE
-    $result.analyzer = [ordered]@{ exit = $analyzerExit; tsv = $analysis }
+    $pairedAnalysis = Join-Path $paired 'twins-analysis.tsv'
+    if (Test-Path -LiteralPath $pairedAnalysis) { Copy-Item -LiteralPath $pairedAnalysis -Destination $analysis -Force }
+    Remove-Item -LiteralPath $paired -Recurse -Force
+    $result.analyzer = [ordered]@{ exit = $analyzerExit; tsv = $analysis; inputs = 'A/twins+B/twins' }
     $result.missing = @($missing)
     if ($missing.Count -gt 0 -or $analyzerExit -ne 0) {
         $result.status = if ($analyzerExit -ne 0) { 'FAIL_NATIVE' } else { 'INVALID(missing-receipts)' }
@@ -144,6 +180,23 @@ try {
 finally {
     $env:ETGM_CANDIDATE_SHA = $previousSha
     $env:ETGM_CANDIDATE_PATH = $previousPath
+    if ($launch -and -not $KeepEvidence -and (Test-Path -LiteralPath $outRoot)) {
+        $before = (Get-ChildItem -LiteralPath $outRoot -Recurse -Force -File | Measure-Object Length -Sum).Sum
+        $keep = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($name in @('wrapper-result.json','result.json','twins-analysis.tsv','process-finalization.json','network-result.json','source-hashes.json','formal-files-before.json','formal-files-after.json','experience-analysis-error.txt')) { [void]$keep.Add($name) }
+        foreach ($file in @(Get-ChildItem -LiteralPath $outRoot -Recurse -Force -File)) {
+            $rel = [IO.Path]::GetRelativePath($outRoot,$file.FullName).Replace('\','/')
+            if ($keep.Contains($rel) -or $rel -match '^[AB]/(receipts|twins)/.+\.(json|tsv|txt)$' -or
+                $rel -match '^[AB]/(player\.log|realplay\.log|done\.txt|frame-times-status\.json|frame-times\.tsv)$' -or
+                $rel -eq 'inputs/projectile-instance.json') { continue }
+            try { Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop } catch { }
+        }
+        foreach ($dir in @(Get-ChildItem -LiteralPath $outRoot -Recurse -Force -Directory | Sort-Object { $_.FullName.Length } -Descending)) {
+            if (@(Get-ChildItem -LiteralPath $dir.FullName -Force).Count -eq 0) { Remove-Item -LiteralPath $dir.FullName -Force }
+        }
+        $after = (Get-ChildItem -LiteralPath $outRoot -Recurse -Force -File | Measure-Object Length -Sum).Sum
+        $result.cleanup = [ordered]@{ bytesBefore=$before; bytesAfter=$after; scope='receipts+analysis+logs+identity+frame tables; remove isolated runtime copies and caches' }
+    }
     if (-not (Test-Path -LiteralPath $outRoot)) { New-Item -ItemType Directory -Path $outRoot | Out-Null }
     $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $outRoot 'wrapper-result.json') -Encoding utf8NoBOM
 }

@@ -790,9 +790,12 @@ public static class RealPlayBossPresentationAmmocondaCase
     {
         Type plugin = FindType("EtgMultiplayer.EtgMultiplayerPlugin");
         if (plugin == null) return null;
-        PropertyInfo instance = plugin.GetProperty("Instance", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+        // EtgMultiplayerPlugin.Instance is a public static FIELD, not a property
+        // (src/EtgMultiplayerMod.cs:947). GetProperty always returned null here, which made every
+        // enemyStates lookup silently empty; read the field directly.
+        FieldInfo instance = plugin.GetField("Instance", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
         if (instance == null) return null;
-        try { return instance.GetValue(null, null); } catch (Exception) { return null; }
+        try { return instance.GetValue(null); } catch (Exception) { return null; }
     }
 
     static Type FindType(string fullName)

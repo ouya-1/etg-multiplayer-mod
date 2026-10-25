@@ -49,7 +49,23 @@
       "colorR": 0.9,
       "colorG": 0.24,
       "colorB": 0.24,
-      "colorA": 1
+      "colorA": 1,
+      "introFrames": 30,
+      "introGunHiddenFrames": 12,
+      "introGunShownFrames": 18,
+      "dummyShownFrames": 10,
+      "dummyClearedFrames": 5,
+      "bodyVisibleFrames": 480,
+      "tintChanges": 3,
+      "enrageTintFrames": 58,
+      "enrageVfxAuthored": true,
+      "overheadVfxAuthored": true,
+      "enrageVfxSpawned": 1,
+      "overheadVfxSpawned": 1,
+      "enrageVfxLiveFrames": 20,
+      "overheadVfxLiveFrames": 20,
+      "enrageVfxInstance": 101,
+      "overheadVfxInstance": 102
     },
     {
       "twin": "shades",
@@ -74,7 +90,23 @@
       "colorR": 1,
       "colorG": 1,
       "colorB": 1,
-      "colorA": 0
+      "colorA": 0,
+      "introFrames": 30,
+      "introGunHiddenFrames": 12,
+      "introGunShownFrames": 18,
+      "dummyShownFrames": 10,
+      "dummyClearedFrames": 5,
+      "bodyVisibleFrames": 91,
+      "tintChanges": 0,
+      "enrageTintFrames": 0,
+      "enrageVfxAuthored": false,
+      "overheadVfxAuthored": false,
+      "enrageVfxSpawned": 0,
+      "overheadVfxSpawned": 0,
+      "enrageVfxLiveFrames": 0,
+      "overheadVfxLiveFrames": 0,
+      "enrageVfxInstance": 0,
+      "overheadVfxInstance": 0
     }
   ],
   "checks": [],
@@ -85,5 +117,18 @@
     }
   ],
   "verdict": "FAIL",
-  "invalidReason": null
+  "invalidReason": null,
+  "introTriggered": true,
+  "introCompleted": true,
+  "clientNativeIntroFrames": 0,
+  "audioObservedDelta": 6,
+  "audioPlaybackFailuresDelta": 0,
+  "audioEvents": [
+    "Play_BOSS_Bro_Rage"
+  ],
+  "survivorEnrageRootClip": "anger",
+  "productVisualReceived": 10,
+  "productVisualBodySpawned": 1,
+  "productVisualOverheadSpawned": 1,
+  "productVisualDropped": 0
 }

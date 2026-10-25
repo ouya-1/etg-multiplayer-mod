@@ -257,6 +257,7 @@ namespace EtgMultiplayer
         private void RetireBossBody(AIActor actor, int token, RetiringVisualReason reason)
         {
             ObserveOldKingRetireEntry(token);
+            DropBossActorVisual(EnemyIdOfInstance(token));
             // #77 N4 证据：原生 show 是否真的产出了王座/死亡灯光，以及子动画器是否被:57 隐藏。
             LogBulletKingNativeShow(token, reason);
             if (actor != null && actor.gameObject != null)

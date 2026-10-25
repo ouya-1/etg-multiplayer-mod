@@ -1,17 +1,24 @@
-# #332 当前接续：#114/#77 已合并，继续 #78 Old King
+# #332 当前接续：#78 已合并，当前 #79 Trigger Twins
 
 2026-10-26 用户重新设置长期 Goal，继续完成 #332；并要求每关闭一张 Boss 表现 Issue，
 将该票已审核、已验证的提交合并到 `main`。本文只记录当前接续，不替代各票验收回执。
 
 ## 已完成并核对
 
-- #114 Gunon、#77 Bullet King 当前均为 closed。
-- PR #331 已合并，远端与本地 `main` 均为
-  `3ee856c289ae09b21e4ef5d408d97bffb6971389`。
-- Gunon `0ae0548d` 和 Bullet King `5322cbe7` 均确认是 `origin/main` 祖先。
+- #114 Gunon、#77 Bullet King、#78 Old King 均已关闭并合并。
+- PR #331 合并 `3ee856c2`（Gunon/Bullet King），PR #335 合并 `167a8a9e`（Old King）。
+- Gunon `0ae0548d`、Bullet King `5322cbe7`、Old King `7b0e7c2c` 均确认在 `origin/main` 上。
 - #332 保持 open；后续一票一闭环，不重跑已完成票。
 
-## 当前 #78
+## 当前 #79 Trigger Twins（待提交/PR/合并）
+
+工作树 `etgm-gunon-goal-329`，分支 `feature/boss-twins-79-332`。候选
+`C13B827F4E2CECE288492097F35FCD3B0E479B92E527262449151188704D849C`：
+t40 `twins-pair`+`twins-shades-enraged`、t38 `twins-smiley-enraged` 均 A/B PASS，
+analyzer `failures=0`，双进程 disposed，性能按 case 窗切片已记录。取证与边界见
+[#79 记录](issue79-twins-native-20261026.md)。
+
+## 历史：#78 Old King
 
 工作树 `etgm-gunon-goal-329`，分支 `feature/boss-oldking-78-332`，基于上述已合并 `main`。
 o2 的 `PASS_OFFLINE` 有 47 uncovered，不是产品验收通过。已修正的主要取证问题：
