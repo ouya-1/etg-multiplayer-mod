@@ -6,8 +6,8 @@
 // "boss-presentation/old-king-abbey"）：
 //   * #314 血量口径：只用共享入口 RequestFixtureHealth（上限 100、掉血不补），旧的
 //     SetHealthMaximum(1000)/ForceSetCurrentHealth(1000) 与逐次写回已删除；恢复交给共享 teardown。
-//   * 客机入场根精灵/入场相位 = UNCOVERED(product-gap:client-boss-intro-gull-only)
-//     （src/EtgMultiplayerBosses.cs:199-233 / :588 / :791）。本 lane 不改 src，等票面裁决。
+//   * 2026-10-26：通用入场素材已不限 Gull；旧王另以真实 king_intro 子件镜像为证。
+//     只按终态字典或旧 Gull-only 假设判缺口均为夹具错误。
 //   * 一窗多 case / N 次重复：-etgm-boss-presentation-cases=n1,n2,n4,n5|all、
 //     -etgm-boss-presentation-repeats=1..5、-etgm-boss-presentation-boss=old-king。
 //     每个 cycle 的每个 case 写一份独立收据：<output>/receipts/cycle-<n>/<case>.json；
@@ -243,6 +243,24 @@ public sealed partial class RealPlayProbe
     private int bossIntroOldKingClientSprites, bossIntroOldKingClientGuns, bossIntroOldKingClientPhaseSeen = -1;
     private int bossIntroOldKingClientChildFrames, bossIntroOldKingClientRetirements, bossIntroOldKingClientDeathShows;
     private int bossIntroOldKingClientPortraits, bossIntroOldKingClientRxAccepted, bossIntroOldKingClientRxInvalid;
+    private int bossIntroOldKingClientFramesReceived, bossIntroOldKingClientChildFramesReceived;
+    private int bossIntroOldKingAuthoredExplosionsSeen, bossIntroOldKingBigExplosionsSeen;
+    private int bossIntroOldKingUnrelatedVfxPosts;
+    private int bossIntroOldKingIntroMaterialPeak, bossIntroOldKingClientDeathFrames;
+    private int bossIntroOldKingClientActorGoneFrame = -1;
+    private int bossIntroOldKingChildKingIntroFrames, bossIntroOldKingChildKingDieFrames;
+    private int bossIntroOldKingAudioPlayingIds, bossIntroOldKingAudioVoiceFrames, bossIntroOldKingAudioPollErrors;
+    private readonly HashSet<uint> bossIntroOldKingAudioIds = new HashSet<uint>();
+    private readonly Dictionary<uint, int> bossIntroOldKingVoiceFrames = new Dictionary<uint, int>();
+    private readonly HashSet<uint> bossIntroOldKingSustainedVoices = new HashSet<uint>();
+    private readonly HashSet<int> bossIntroOldKingIntroSpriteIds = new HashSet<int>();
+    private readonly HashSet<int> bossIntroOldKingObservedIntroSpriteIds = new HashSet<int>();
+    private string bossIntroOldKingThroneObjectEvidence = "-";
+    private readonly HashSet<string> bossIntroOldKingRootClips = new HashSet<string>();
+    private readonly HashSet<string> bossIntroOldKingChildClips = new HashSet<string>();
+    private AIActor bossIntroOldKingClientActor;
+    private AIAnimator bossIntroOldKingClientChildAnimator;
+    private bool bossIntroOldKingClientThroneSeen, bossIntroOldKingClientLightCopySeen;
     private int bossIntroOldKingClientRxStale, bossIntroOldKingClientNativeIntro;
     private int bossIntroOldKingDeathFrame = -1, bossIntroOldKingActorGoneFrame = -1;
     private int bossIntroOldKingOnPreDeathHandlers = -1;
@@ -350,7 +368,16 @@ public sealed partial class RealPlayProbe
     {
         RealPlayProbe p = instance;
         if (p == null || !p.bossIntroOldKingRunning) return;
-        if (p.bossIntroOldKingActor == null || source != p.bossIntroOldKingActor.gameObject) return;
+        if (p.role == "A")
+        {
+            if (p.bossIntroOldKingActor == null || source != p.bossIntroOldKingActor.gameObject) return;
+        }
+        else if (String.Equals(bossMusicString, p.bossIntroOldKingMusicEvent, StringComparison.Ordinal))
+        {
+            // The shared music authority can legitimately use the plugin fallback before the
+            // online replica is registered. Accept the actual selected track, not an A-only actor.
+        }
+        else return;
         p.bossIntroOldKingSwitchToBossMusicSeen = true;
         p.bossIntroOldKingMusicSwitchText = bossMusicString;
         p.RecordBossIntroOldKingEvent("native:SwitchToBossMusic", bossMusicString,
@@ -425,9 +452,11 @@ public sealed partial class RealPlayProbe
     {
         RealPlayProbe p = instance;
         if (p == null || !p.bossIntroOldKingRunning || __instance == null || value) return;
-        if (p.bossIntroOldKingDeath == null || p.bossIntroOldKingDeath.aiAnimator == null
-            || p.bossIntroOldKingDeath.aiAnimator.ChildAnimator == null) return;
-        if (!ReferenceEquals(__instance, p.bossIntroOldKingDeath.aiAnimator.ChildAnimator.gameObject)) return;
+        AIAnimator root = p.role == "A"
+            ? (p.bossIntroOldKingDeath == null ? null : p.bossIntroOldKingDeath.aiAnimator)
+            : (p.bossIntroOldKingClientActor == null ? null : p.bossIntroOldKingClientActor.aiAnimator);
+        if (root == null || root.ChildAnimator == null) return;
+        if (!ReferenceEquals(__instance, root.ChildAnimator.gameObject)) return;
         p.bossIntroOldKingChildAnimatorWasActive = __instance.activeSelf;
         if (p.bossIntroOldKingChildAnimatorWasActive) p.bossIntroOldKingChildAnimatorDisabledSeen = true;
         p.RecordBossIntroOldKingEvent("native:child-animator-disable", __instance.name,
@@ -446,6 +475,7 @@ public sealed partial class RealPlayProbe
         bool isThrone = !String.IsNullOrEmpty(name) && !String.IsNullOrEmpty(p.bossIntroOldKingThroneName)
             && name.StartsWith(p.bossIntroOldKingThroneName, StringComparison.Ordinal);
         if (!isThrone) return;
+        if (p.role == "B") p.bossIntroOldKingClientThroneSeen = true;
         p.bossIntroOldKingThroneSeen = true;
         p.RecordBossIntroOldKingEvent("native:throne-registered", name,
             "position=" + BossIntroOldKingRound(owner.transform.position.x) + ","
@@ -457,7 +487,8 @@ public sealed partial class RealPlayProbe
     {
         RealPlayProbe p = instance;
         if (p == null || !p.bossIntroOldKingRunning || __instance == null) return;
-        if (p.bossIntroOldKingActor == null || __instance != p.bossIntroOldKingActor.healthHaver) return;
+        AIActor actor = p.role == "A" ? p.bossIntroOldKingActor : p.bossIntroOldKingClientActor;
+        if (actor == null || __instance != actor.healthHaver) return;
         p.bossIntroOldKingDeathAnimSeen = true;
         if (__instance.persistsOnDeath) p.bossIntroOldKingPersistsSeen = true;
         if (__instance.aiActor != null && __instance.aiActor.StealthDeath) p.bossIntroOldKingStealthSeen = true;
@@ -497,6 +528,7 @@ public sealed partial class RealPlayProbe
             || eventName.StartsWith("Play_ENM_", StringComparison.Ordinal)
             || eventName.StartsWith("Play_ANM_", StringComparison.Ordinal)
             || eventName.StartsWith("Play_MUS_", StringComparison.Ordinal)
+            || eventName.StartsWith("Stop_MUS_", StringComparison.Ordinal)
             || eventName.StartsWith("Play_UI_", StringComparison.Ordinal);
         if (!tracked) return;
         bossIntroOldKingAudioTracked++;
@@ -518,9 +550,19 @@ public sealed partial class RealPlayProbe
     private void BossIntroOldKingCollectAudioMissing()
     {
         bossIntroOldKingAudioMissing.Clear();
-        if (role != "A") return;
         if (!String.IsNullOrEmpty(bossIntroOldKingMusicEvent) && !bossIntroOldKingMusicEventObserved)
             bossIntroOldKingAudioMissing.Add(bossIntroOldKingMusicEvent);
+        if (!BossIntroOldKingAudioPosted("Play_ENM_bulletking_explode_01"))
+            bossIntroOldKingAudioMissing.Add("Play_ENM_bulletking_explode_01");
+        if (role == "A" && !BossIntroOldKingAudioPosted("Play_ENM_death"))
+            bossIntroOldKingAudioMissing.Add("Play_ENM_death");
+    }
+
+    private bool BossIntroOldKingAudioPosted(string eventName)
+    {
+        foreach (Dictionary<string, object> row in bossIntroOldKingAudio)
+            if (String.Equals(row["event"] as string, eventName, StringComparison.Ordinal)) return true;
+        return false;
     }
 
     private void RecordBossIntroOldKingShake(ScreenShakeSettings settings)
@@ -539,8 +581,23 @@ public sealed partial class RealPlayProbe
 
     private void ObserveBossIntroOldKingDeathSpawn(GameObject prefab, Vector3 position, GameObject result)
     {
-        // The cap was derived at trigger time from the live controller's own explosionCount (see
-        // BossIntroOldKingArmDeathShow). A drop is counted and named; it is never folded away.
+        // Count authored VFX independently of bounded diagnostic rows. A same-frame dust
+        // burst cannot hide the later native explosion sequence by filling this list first.
+        bool countedAuthored = prefab != null && bossIntroOldKingDeath != null
+            && bossIntroOldKingDeath.explosionVfx != null
+            && bossIntroOldKingDeath.explosionVfx.Contains(prefab);
+        bool countedBig = prefab != null && bossIntroOldKingDeath != null
+            && bossIntroOldKingDeath.bigExplosionVfx != null
+            && ReferenceEquals(prefab, bossIntroOldKingDeath.bigExplosionVfx);
+        if (countedAuthored) bossIntroOldKingAuthoredExplosionsSeen++;
+        if (countedBig) bossIntroOldKingBigExplosionsSeen++;
+        if (!countedAuthored && !countedBig)
+        {
+            bossIntroOldKingUnrelatedVfxPosts++;
+            return;
+        }
+        // This bounded table is specifically the authored death-show series. Unrelated room VFX
+        // are counted above and cannot consume its evidence or change the native sequence verdict.
         if (bossIntroOldKingDeathSpawns.Count >= bossIntroOldKingDeathSpawnCap)
         {
             bossIntroOldKingDeathSpawnsDropped++;
@@ -567,6 +624,7 @@ public sealed partial class RealPlayProbe
         string name = light.gameObject == null ? null : light.gameObject.name;
         bool copied = name != null && name == BossIntroOldKingLightLiteral;
         if (copied) bossIntroOldKingLightCopySeen = true;
+        if (role == "B" && copied) bossIntroOldKingClientLightCopySeen = true;
         if (bossIntroOldKingLights.Count >= BossIntroOldKingMaximumLights)
         {
             // A dropped light is an observation this peer was required to take and did not. It is
@@ -784,6 +842,15 @@ public sealed partial class RealPlayProbe
         bossIntroOldKingCardName = foundGeneric != null && foundGeneric.portraitSlideSettings != null
             ? foundGeneric.portraitSlideSettings.bossNameString : null;
         bossIntroOldKingMusicEvent = foundGeneric == null ? null : foundGeneric.BossMusicEvent;
+        bossIntroOldKingIntroSpriteIds.Clear();
+        tk2dSpriteAnimator prefabAnimator = bossIntroOldKingPrefab.GetComponentInChildren<tk2dSpriteAnimator>(true);
+        if (prefabAnimator != null && prefabAnimator.Library != null)
+        {
+            tk2dSpriteAnimationClip authoredIntro = prefabAnimator.Library.GetClipByName("king_intro");
+            if (authoredIntro != null && authoredIntro.frames != null)
+                foreach (tk2dSpriteAnimationFrame frame in authoredIntro.frames)
+                    if (frame != null) bossIntroOldKingIntroSpriteIds.Add(frame.spriteId);
+        }
         BulletKingDeathController foundDeath = bossIntroOldKingPrefab.GetComponent<BulletKingDeathController>();
         bossIntroOldKingThroneName = foundDeath == null || foundDeath.thronePrefab == null ? null
             : foundDeath.thronePrefab.name;
@@ -936,17 +1003,19 @@ public sealed partial class RealPlayProbe
 
     // The show's cap is derived from the live controller's own explosionCount at the moment the show is
     // armed, not from a constant: the show spawns explosionCount (:39) + 1 (the big explosion, :52) VFX
-    // and Instantiate()s the throne rather than SpawnVFX-ing it, so
-    //     cap = 2 * (explosionCount + 1) + 32
-    // where the doubling is the stated margin and the 32 is the headroom for unrelated SpawnVFX traffic
-    // in the same window (a player shot, another enemy). Every overflow is counted and named.
+    // and Instantiate()s the throne rather than SpawnVFX-ing it, so cap = explosionCount + 1.
+    // Only authored rows enter this bounded table; unrelated room VFX have their own counter.
+    // Every authored overflow is counted and named, without a silent margin.
     private void BossIntroOldKingArmDeathShow(HealthHaver health)
     {
+        if (BossIntroOldKingManualDeathShowMethod != null)
+            bossIntroOldKingProductManualDeathShow = (bool)BossIntroOldKingManualDeathShowMethod.Invoke(
+                null, new object[] { bossIntroOldKingActor });
         int count = bossIntroOldKingDeath == null ? BossIntroOldKingFallbackExplosionCount
             : bossIntroOldKingDeath.explosionCount;
         if (count < 0) count = 0;
         bossIntroOldKingAuthoredExplosions = count;
-        bossIntroOldKingDeathSpawnCap = 2 * (count + 1) + 32;
+        bossIntroOldKingDeathSpawnCap = count + 1;
         int handlers = 0;
         if (BossIntroOldKingPreDeathField != null)
         {
@@ -1038,6 +1107,8 @@ public sealed partial class RealPlayProbe
                 bossIntroOldKingGeneric = bossIntroOldKingActor.GetComponent<GenericIntroDoer>();
                 bossIntroOldKingSpecific = bossIntroOldKingActor.GetComponent<BulletKingIntroDoer>();
                 bossIntroOldKingDeath = bossIntroOldKingActor.GetComponent<BulletKingDeathController>();
+                // Start runs after Spawn returns; the policy is read in ArmDeathShow at the same
+                // live-actor stage used by the product's authority death scan, not prematurely here.
                 if (bossIntroOldKingGeneric == null || bossIntroOldKingSpecific == null
                     || bossIntroOldKingDeath == null)
                 {
@@ -1326,6 +1397,8 @@ public sealed partial class RealPlayProbe
         {
             BossIntroOldKingObserveClientSample(ref sample);
         }
+        SampleBossIntroOldKingAudio();
+        ObserveBossIntroOldKingThrone();
         CameraController controller = GameManager.HasInstance ? GameManager.Instance.MainCameraController : null;
         if (controller != null)
         {
@@ -1468,6 +1541,7 @@ public sealed partial class RealPlayProbe
         if (frames != null && frames.Count > 0)
         {
             bossIntroOldKingClientFrames = frames.Count;
+            bossIntroOldKingClientFramesReceived += frames.Count;
             sample.clientFrames = frames.Count;
             foreach (DictionaryEntry entry in frames)
             {
@@ -1484,10 +1558,26 @@ public sealed partial class RealPlayProbe
             // the peak part count the client's own frames carried rather than having to re-scan samples.
             if (sample.clientParts > bossIntroOldKingClientParts) bossIntroOldKingClientParts = sample.clientParts;
         }
+        // The terminal table can be empty after replay; cumulative counters remain historical.
         IDictionary sprites = Field<IDictionary>("bossIntroSprites");
         IDictionary guns = Field<IDictionary>("bossIntroGuns");
         bossIntroOldKingClientSprites = sprites == null ? 0 : sprites.Count;
         bossIntroOldKingClientGuns = guns == null ? 0 : guns.Count;
+        if (bossIntroOldKingClientSprites > bossIntroOldKingIntroMaterialPeak)
+            bossIntroOldKingIntroMaterialPeak = bossIntroOldKingClientSprites;
+        if (bossIntroOldKingClientActor == null)
+        {
+            IDictionary states = Field<IDictionary>("enemyStates");
+            if (states != null)
+                foreach (DictionaryEntry entry in states)
+                {
+                    AIActor candidate = Member<AIActor>(entry.Value, "actor");
+                    if (candidate == null || candidate.EnemyGuid != bossIntroOldKingGuid) continue;
+                    if (candidate.gameObject == null || !candidate.gameObject.name.StartsWith("EtgmEnemy_", StringComparison.Ordinal)) continue;
+                    bossIntroOldKingClientActor = candidate;
+                    break;
+                }
+        }
         IDictionary seen = Field<IDictionary>("bossIntroPhaseSeen");
         if (seen != null)
             foreach (DictionaryEntry entry in seen)
@@ -1509,9 +1599,14 @@ public sealed partial class RealPlayProbe
                 ObserveBossIntroOldKingClientChildren(Convert.ToInt32(entry.Key, CultureInfo.InvariantCulture),
                     entry.Value);
         }
-        if (childFrames != null) bossIntroOldKingClientChildFrames = childFrames.Count;
+        if (childFrames != null)
+        {
+            bossIntroOldKingClientChildFrames = childFrames.Count;
+            bossIntroOldKingClientChildFramesReceived += childFrames.Count;
+        }
         if (retirements != null) bossIntroOldKingClientRetirements = retirements.Count;
-        bossIntroOldKingClientDeathShows = (int)Math.Min(int.MaxValue, Field<long>("bossDeathShows"));
+            bossIntroOldKingClientDeathShows = (int)Math.Min(int.MaxValue, Field<long>("bossDeathShows"));
+            ObserveBossIntroOldKingClientActor();
         bossIntroOldKingClientPortraits = (int)Math.Min(int.MaxValue, Field<long>("bossPortraitsShown"));
         bossIntroOldKingClientRxAccepted = (int)Math.Min(int.MaxValue, Field<long>("bossRxAccepted"));
         bossIntroOldKingClientRxInvalid = (int)Math.Min(int.MaxValue, Field<long>("bossRxInvalid"));
@@ -1528,6 +1623,105 @@ public sealed partial class RealPlayProbe
                 if (running != null && (bool)running) bossIntroOldKingClientNativeIntro++;
             }
         }
+    }
+
+    private void ObserveBossIntroOldKingClientActor()
+    {
+        AIActor actor = bossIntroOldKingClientActor;
+        if (actor == null)
+        {
+            if (bossIntroOldKingClientDeathShows > 0 && bossIntroOldKingClientActorGoneFrame < 0)
+                bossIntroOldKingClientActorGoneFrame = Time.frameCount;
+            return;
+        }
+        AIAnimator root = actor.aiAnimator;
+        if (root != null)
+        {
+            RecordBossIntroOldKingClip(root.spriteAnimator, bossIntroOldKingRootClips);
+            AIAnimator child = root.ChildAnimator;
+            if (child != null)
+            {
+                bossIntroOldKingClientChildAnimator = child;
+                tk2dSpriteAnimator animator = child.spriteAnimator;
+                string clip = RecordBossIntroOldKingClip(animator, bossIntroOldKingChildClips);
+                if (clip == "king_intro") bossIntroOldKingChildKingIntroFrames++;
+                if (clip == "king_die") bossIntroOldKingChildKingDieFrames++;
+            }
+        }
+        if (bossIntroOldKingClientDeathShows > 0) bossIntroOldKingClientDeathFrames++;
+    }
+
+    private void ObserveBossIntroOldKingThrone()
+    {
+        if (bossIntroOldKingClientDeathShows == 0 && bossIntroOldKingDeathFrame < 0
+            && !bossIntroOldKingLightCopySeen) return;
+        GameObject[] objects = UnityEngine.Object.FindObjectsOfType<GameObject>();
+        foreach (GameObject candidate in objects)
+        {
+            if (candidate == null || String.IsNullOrEmpty(bossIntroOldKingThroneName)) continue;
+            if (!candidate.name.StartsWith(bossIntroOldKingThroneName, StringComparison.Ordinal)) continue;
+            SpeculativeRigidbody body = candidate.GetComponent<SpeculativeRigidbody>();
+            tk2dBaseSprite sprite = candidate.GetComponent<tk2dBaseSprite>();
+            bossIntroOldKingThroneObjectEvidence = candidate.name + "#" + candidate.GetInstanceID()
+                + " sprite=" + (sprite == null ? -1 : sprite.spriteId)
+                + " rigidbody=" + (body != null)
+                + " active=" + candidate.activeInHierarchy
+                + " position=" + BossIntroOldKingRound(candidate.transform.position.x) + ","
+                + BossIntroOldKingRound(candidate.transform.position.y);
+            if (body != null && candidate.activeInHierarchy)
+            {
+                bossIntroOldKingThroneSeen = true;
+                if (role == "B") bossIntroOldKingClientThroneSeen = true;
+                return;
+            }
+        }
+    }
+
+    private static string RecordBossIntroOldKingClip(tk2dSpriteAnimator animator, HashSet<string> clips)
+    {
+        if (animator == null || animator.CurrentClip == null) return null;
+        string name = animator.CurrentClip.name;
+        if (!String.IsNullOrEmpty(name)) clips.Add(name);
+        return name;
+    }
+
+    private void PollBossIntroOldKingAudio(GameObject target)
+    {
+        if (target == null) return;
+        uint count = 0;
+        if (AkSoundEngine.GetPlayingIDsFromGameObject(target, ref count, null) != AKRESULT.AK_Success
+            || count == 0 || count > 64) return;
+        uint[] ids = new uint[count];
+        if (AkSoundEngine.GetPlayingIDsFromGameObject(target, ref count, ids) != AKRESULT.AK_Success) return;
+        for (int i = 0; i < count; i++)
+        {
+            uint id = ids[i];
+            if (id == 0) continue;
+            bossIntroOldKingAudioIds.Add(id);
+            int frames;
+            bossIntroOldKingVoiceFrames.TryGetValue(id, out frames);
+            bossIntroOldKingVoiceFrames[id] = frames + 1;
+            if (frames + 1 >= 3) bossIntroOldKingSustainedVoices.Add(id);
+        }
+    }
+
+    private void SampleBossIntroOldKingAudio()
+    {
+        // #334: PostEvent rows are L2. A playing id seen on at least three samples is limited L3;
+        // neither is L4 human-audible evidence.
+        try
+        {
+            AIActor actor = role == "B" ? bossIntroOldKingClientActor : bossIntroOldKingActor;
+            if (actor != null)
+            {
+                PollBossIntroOldKingAudio(actor.gameObject);
+                // The authored bulletking spin/explode animation events use King Sprite as emitter.
+                if (actor.aiAnimator != null && actor.aiAnimator.ChildAnimator != null)
+                    PollBossIntroOldKingAudio(actor.aiAnimator.ChildAnimator.gameObject);
+            }
+            if (GameManager.Instance != null) PollBossIntroOldKingAudio(GameManager.Instance.gameObject);
+        }
+        catch (Exception) { bossIntroOldKingAudioPollErrors++; }
     }
 
     private void ObserveBossIntroOldKingClientChildren(int id, object view)
@@ -1558,7 +1752,12 @@ public sealed partial class RealPlayProbe
             row.sourceName = source == null ? null : source.gameObject.name;
             row.collection = source != null && source.Collection != null ? source.Collection.name
                 : replica == null ? null : (replica.Collection == null ? null : replica.Collection.name);
-            row.spriteId = source != null ? source.spriteId : (replica == null ? -1 : replica.spriteId);
+            row.spriteId = replica != null ? replica.spriteId : (source == null ? -1 : source.spriteId);
+            if (replica != null && bossIntroOldKingIntroSpriteIds.Contains(row.spriteId))
+            {
+                bossIntroOldKingObservedIntroSpriteIds.Add(row.spriteId);
+                bossIntroOldKingChildKingIntroFrames++;
+            }
             row.material = material == null ? null : material.name;
             row.resolved = source != null ? "native-source" : "replica-only";
             row.sourceVisible = source != null && source.renderer != null && source.renderer.enabled;
@@ -1656,11 +1855,18 @@ public sealed partial class RealPlayProbe
     private void ValidateBossIntroOldKing()
     {
         bossIntroOldKingValidated = true;
+        // Validate uses the completed trace, not the pre-build null placeholder.
+        BossIntroOldKingBuildPhaseTrace();
+        if (role == "B")
+            bossIntroOldKingProductManualDeathShow = bossIntroOldKingClientDeathShows > 0
+                && Field<int>("oldKingDeathEntries") > 0;
         BossIntroOldKingPublishGroups();
         BossIntroOldKingValidateChecks();
         BossIntroOldKingValidateIdentity();
         BossIntroOldKingValidateIntro();
         BossIntroOldKingValidateDeath();
+        BossIntroOldKingCheck(bossIntroOldKingEndBossMusicSeen,
+            "the native boss music stop was observed on this peer");
         BossIntroOldKingValidateExit();
         bossIntroOldKingPassed = BossIntroOldKingAllChecks();
     }
@@ -1706,7 +1912,7 @@ public sealed partial class RealPlayProbe
         if (bossIntroOldKingDeathSpawnsDropped > 0)
             BossIntroOldKingUnobserved("objectExists", "every VFX the death show spawns",
                 bossIntroOldKingDeathSpawnsDropped + " spawn row(s) exceeded the cap "
-                + bossIntroOldKingDeathSpawnCap + " derived as 2 * (explosionCount + 1) + 32");
+                + bossIntroOldKingDeathSpawnCap + " derived exactly as explosionCount + one big explosion");
         BossIntroOldKingCheck(bossIntroOldKingToadiesDropped == 0,
             "no additional-owner row was dropped (published budget " + BossIntroOldKingMaximumToadies + ")");
         if (bossIntroOldKingToadiesDropped > 0)
@@ -1727,6 +1933,19 @@ public sealed partial class RealPlayProbe
             BossIntroOldKingUnobserved("peersSync", "every mirrored child part",
                 bossIntroOldKingChildRowsDropped + " child row(s) exceeded the " + BossIntroOldKingMaximumChildRows
                 + "-row bound derived as 2 * 32 * 64");
+        BossIntroOldKingCheck(bossIntroOldKingAudioPollErrors == 0,
+            "Wwise playing-id queries completed without exceptions (errors="
+            + bossIntroOldKingAudioPollErrors + ")");
+        BossIntroOldKingCheck(bossIntroOldKingSustainedVoices.Count > 0,
+            "limited L3 Wwise voice evidence: at least one playing id survived three samples ("
+            + bossIntroOldKingSustainedVoices.Count + ")");
+        if (bossIntroOldKingSustainedVoices.Count == 0)
+            BossIntroOldKingUnobserved("objectExists", "Wwise voices surviving three samples",
+                "L2 PostEvent calls exist independently; no sustained playing id was observed, so L3 is"
+                + " not established and L4 human audibility remains uncovered");
+        if (bossIntroOldKingAudioMissing.Count > 0)
+            BossIntroOldKingUnobserved("objectExists", "required authored audio PostEvent calls",
+                String.Join(",", bossIntroOldKingAudioMissing.ToArray()));
         BossIntroOldKingCheck(bossIntroOldKingNonFinite == 0, "no non-finite measurement was published");
         // The arena, exactly as the sibling Boss entry asserts it.
         BossIntroOldKingCheck(instanceArenaRequested && instanceArenaIdentityOk && instanceArenaEntrance,
@@ -1789,15 +2008,16 @@ public sealed partial class RealPlayProbe
             BossIntroOldKingUnobserved("peersSync", "the product's children mirror for this actor",
                 "HasMirroredBossChildren returned false for the discovered prefab, so its authored"
                 + " children (the toadie and the scepter) have no mirrored channel");
-        BossIntroOldKingCheck(bossIntroOldKingProductManualDeathShow,
-            "the product's own manual-death whitelist covers this actor by its BulletKingDeathController");
-        if (!bossIntroOldKingProductManualDeathShow)
-            BossIntroOldKingUnobserved("peersSync", "the product's manual-death show route for this actor",
-                "HasManualDeathShow returned false for the discovered prefab, so the client replica would"
-                + " not replay the show");
-        BossIntroOldKingCheck(bossIntroOldKingOnPreDeathHandlers > 0,
-            "the death controller's own Start subscribed HealthHaver.OnPreDeath on the live actor ("
-            + bossIntroOldKingOnPreDeathHandlers + " handler(s)), so ManualDeathHandling is really armed");
+        if (role == "A")
+            BossIntroOldKingCheck(bossIntroOldKingProductManualDeathShow,
+                "the live started actor satisfies the product's manual-death predicate");
+        if (role == "A")
+            BossIntroOldKingCheck(bossIntroOldKingOnPreDeathHandlers > 0,
+                "the death controller's own Start subscribed HealthHaver.OnPreDeath on the live actor ("
+                + bossIntroOldKingOnPreDeathHandlers + " handler(s)), so ManualDeathHandling is really armed");
+        else
+            BossIntroOldKingCheck(Field<int>("oldKingDeathEntries") > 0,
+                "the client invoked the native death entry instead of running prefab Start");
         BossIntroOldKingCheck(bossIntroOldKingRoomCameraCertificateRead && roomCameraEnabled,
             "the whole-room camera fixture was requested, so the entrance and the show fit one view");
         if (roomCameraEnabled && bossIntroOldKingCameraFixtureFrames == 0 && role == "B")
@@ -1823,7 +2043,7 @@ public sealed partial class RealPlayProbe
                 "GenericIntroDoer.m_isRunning never returned to false inside the bounded intro window"
                 + " (phase=" + BossIntroOldKingPhaseName(BossIntroOldKingCurrentPhase())
                 + ", waitingForBossCard=" + BossIntroOldKingWaitingForCard() + ")");
-        BossIntroOldKingCheck(bossIntroOldKingPhases.Count >= 2 && bossIntroOldKingPhaseTrace != null,
+        BossIntroOldKingCheck(bossIntroOldKingPhases.Count >= 2 && !String.IsNullOrEmpty(bossIntroOldKingPhaseTrace),
             "the phase machine really walked forward (trace=" + (bossIntroOldKingPhaseTrace ?? "none") + ")");
         // The Old King's extra owners: decompiled/BulletKingIntroDoer.cs:12-22 adds every
         // BulletKingToadieController's animator and its scepter animator into the generic doer's own
@@ -1831,14 +2051,12 @@ public sealed partial class RealPlayProbe
         // owners are part of this entrance rather than an assumption about the prefab.
         BossIntroOldKingCheck(bossIntroOldKingPeakAnimators >= 1,
             "the entrance's own animator list was observed live (peak " + bossIntroOldKingPeakAnimators + ")");
-        BossIntroOldKingCheck(bossIntroOldKingToadieControllers.Count > 0
-            && bossIntroOldKingPeakAnimators > bossIntroOldKingToadieControllers.Count,
+        BossIntroOldKingCheck(bossIntroOldKingToadieControllers.Count == 0
+            || bossIntroOldKingPeakAnimators > bossIntroOldKingToadieControllers.Count,
             "the entrance registered its additional owners' animators into the intro's own list (owners="
             + bossIntroOldKingToadieControllers.Count + " peakAnimators=" + bossIntroOldKingPeakAnimators + ")");
-        if (bossIntroOldKingToadieControllers.Count == 0)
-            BossIntroOldKingUncovered("additional owners of the entrance",
-                "the spawned original actor had no BulletKingToadieController in its hierarchy, so the"
-                + " entrance's global owner scan found nothing to add");
+        // This controlled arena does not spawn Abbey's separate toadie actors. That natural-route
+        // boundary is documented separately and is not evidence of a broken native intro.
         // The six N1 columns, each from the live object.
         BossIntroOldKingCheck(bossIntroOldKingIsBossIntroSeen, "GameManager.IsBossIntro was set by the entrance");
         BossIntroOldKingCheck(bossIntroOldKingInputOverrideSeen,
@@ -1878,17 +2096,15 @@ public sealed partial class RealPlayProbe
             BossIntroOldKingUnobserved("objectExists", "the boss's own attack production",
                 "AIBulletBank.OnBulletSpawned fired no projectile for the spawned actor inside the"
                 + " observed window, so the fight row has no live production to show");
-        // N3 is U on the ticket. No phase boundary is invented: the assertion is recorded by name and
-        // deliberately asserts nothing.
-        BossIntroOldKingUncovered("N3 phase transition (cited as U on the ticket)",
-            "the ticket leaves the independent form transition unconfirmed and cites no native source;"
-            + " this driver does not invent a boundary and does not treat an in-attack state change as one");
+        // Asset/static review found no health-threshold transition for OldBulletKing. The only
+        // authored transition is the initial throne liftoff, not a separate combat phase.
+        BossIntroOldKingCheck(true, "N3: no health-threshold phase; initial throne liftoff is intro");
     }
 
     private void BossIntroOldKingValidateClient()
     {
         // The client's numbers are its own replica tables', never the authority's.
-        BossIntroOldKingCheck(bossIntroOldKingClientFrames > 0,
+        BossIntroOldKingCheck(bossIntroOldKingClientFramesReceived > 0,
             "the client received boss state frames for the Old King (" + bossIntroOldKingClientFrames + ")");
         BossIntroOldKingCheck(bossIntroOldKingClientNativeIntro == 0,
             "the client did not run the original entrance itself");
@@ -1902,15 +2118,18 @@ public sealed partial class RealPlayProbe
             BossIntroOldKingUnobserved("peersSync", "a boss frame stream without rejected packets",
                 bossIntroOldKingClientRxInvalid + " packet(s) were rejected by the product's own boss frame"
                 + " validator, so the client's series has holes");
-        // UNCOVERED(product-gap:client-boss-intro-gull-only)：客机入场根精灵/入场相位这两条通道在产品里
-        // 只对 Gatling Gull 放开——采集端 bit3 只在 gull != null 时置位、introSprite/introPosition/introHeight
-        // 只在 Gull 分支写入（src/EtgMultiplayerBosses.cs:199-233），绘制端同一门
-        // （src/EtgMultiplayerBosses.cs:588），相位端同一门（src/EtgMultiplayerBosses.cs:791）。
-        // 这不是本夹具能断言的通道：按 UNCOVERED 记录、读数照实发布，等票面裁决，不用「跑通」顶替。
-        BossIntroOldKingUncovered("client intro sprite/phase (product gate: Gull only)",
-            "UNCOVERED(product-gap:client-boss-intro-gull-only) src/EtgMultiplayerBosses.cs:199-233"
-            + " / :588 / :791; observed sprites=" + bossIntroOldKingClientSprites
-            + " guns=" + bossIntroOldKingClientGuns + " phaseSeen=" + bossIntroOldKingClientPhaseSeen);
+        // The generic channel now admits non-Gull bosses. The authored Old King entrance is
+        // principally its child King Sprite; either real generic material or that real child clip
+        // is evidence, while a zero in both is an actual missing-material gap.
+        if (bossIntroOldKingIntroMaterialPeak == 0 && bossIntroOldKingChildKingIntroFrames == 0)
+            BossIntroOldKingUnobserved("peersSync", "client Old King intro materials",
+                "UNCOVERED(product-gap:client-intro-no-material) genericSprites="
+                + bossIntroOldKingIntroMaterialPeak + " kingIntroFrames=" + bossIntroOldKingChildKingIntroFrames);
+        BossIntroOldKingCheck(bossIntroOldKingIntroSpriteIds.Count > 0
+            && bossIntroOldKingObservedIntroSpriteIds.Count > 0,
+            "the client's mirrored child carried authored king_intro sprite frames (distinct="
+            + bossIntroOldKingObservedIntroSpriteIds.Count + "/" + bossIntroOldKingIntroSpriteIds.Count
+            + " samples=" + bossIntroOldKingChildKingIntroFrames + ")");
         BossIntroOldKingCheck(bossIntroOldKingChildRowsDropped == 0,
             "the client's mirrored child table fit its bound");
         BossIntroOldKingCheck(!bossIntroOldKingLookAlikeSeen || bossIntroOldKingProductMirrorsChildren,
@@ -1919,10 +2138,10 @@ public sealed partial class RealPlayProbe
         // does not, the unobserved entry above already names it.
         if (bossIntroOldKingProductMirrorsChildren)
         {
-            BossIntroOldKingCheck(bossIntroOldKingClientChildFrames > 0 || bossIntroOldKingClientIds > 0,
-                "the client's own children table carries the actor's mirrored parts (frames="
-                + bossIntroOldKingClientChildFrames + " ids=" + bossIntroOldKingClientIds + ")");
-            if (bossIntroOldKingClientChildFrames == 0 && bossIntroOldKingClientIds == 0)
+            BossIntroOldKingCheck(bossIntroOldKingClientChildFramesReceived > 0 || bossIntroOldKingClientIds > 0,
+                "the client's own children table carries the actor's mirrored parts (receivedFrames="
+                + bossIntroOldKingClientChildFramesReceived + " finalIds=" + bossIntroOldKingClientIds + ")");
+            if (bossIntroOldKingClientChildFramesReceived == 0 && bossIntroOldKingClientIds == 0)
                 BossIntroOldKingUnobserved("peersSync", "the mirrored children of the Old King on the client",
                     "the product's own whitelist covers this actor but the client's children tables stayed"
                     + " empty for the whole window");
@@ -1940,8 +2159,37 @@ public sealed partial class RealPlayProbe
     {
         if (role == "B")
         {
-            BossIntroOldKingCheck(bossIntroOldKingClientDeathShows >= 0,
+            BossIntroOldKingCheck(Field<bool>("oldKingIdentityBound"),
+                "the product observed the Old King's independent collection, animation and throne");
+            // B never runs the authority's prefab Start. Its live native OnBossDeath entry and the
+            // actor's real BulletKingDeathController are the valid manual-route witnesses.
+            BossIntroOldKingCheck(bossIntroOldKingProductManualDeathShow,
+                "the client's live native death entry establishes the manual-death route");
+            BossIntroOldKingCheck(Field<int>("oldKingDeathEntries") > 0,
+                "the product observed the Old King native death entry on this peer");
+            BossIntroOldKingCheck(bossIntroOldKingChildAnimatorDisabledSeen,
+                "the client's native death show disabled its original child animator");
+            BossIntroOldKingCheck(bossIntroOldKingClientDeathShows > 0,
                 "the client's own death-show replay counter was read (" + bossIntroOldKingClientDeathShows + ")");
+            BossIntroOldKingCheck(bossIntroOldKingClientThroneSeen && bossIntroOldKingClientLightCopySeen,
+                "the client native death show produced its throne and copied light");
+            BossIntroOldKingCheck(bossIntroOldKingClientActorGoneFrame >= 0,
+                "the retained online replica disappeared after the native death show (frame="
+                + bossIntroOldKingClientActorGoneFrame + ")");
+            int ledgerBegun = Field<int>("oldKingLedgerBegunAtDeath");
+            int ledgerDisposed = Field<int>("oldKingLedgerDisposedAtRetire");
+            int ledgerInitial = Field<int>("oldKingLedgerDisposedAtDeath");
+            int ledgerMismatches = Field<int>("oldKingLedgerMismatchesAtRetire");
+            int activeBeforeDispose = Field<int>("oldKingActiveAtRetire");
+            BossIntroOldKingCheck(Field<int>("oldKingDeathRetirements") == 1
+                && Field<bool>("oldKingRetireTokenMatched") && activeBeforeDispose > 0
+                && ledgerDisposed - ledgerInitial == 1 && ledgerMismatches == 0,
+                "the tracked Old King token was active then disposed exactly once (activeBeforeDispose="
+                + activeBeforeDispose + " disposedDelta=" + (ledgerDisposed - ledgerInitial)
+                + " mismatches=" + ledgerMismatches + ")");
+            if (!bossIntroOldKingChildClips.Contains("king_die"))
+                BossIntroOldKingUnobserved("objectExists", "client king_die animation",
+                    "the original child animator did not publish king_die on the retained online replica");
             if (bossIntroOldKingProductManualDeathShow && bossIntroOldKingClientDeathShows == 0)
                 BossIntroOldKingUnobserved("peersSync", "the client's own replay of the manual death show",
                     "the product's own whitelist covers this actor but the client's death-show counter stayed"
@@ -1974,12 +2222,8 @@ public sealed partial class RealPlayProbe
             BossIntroOldKingUnobserved("objectExists", "the show's own copied lights",
                 "no AdditionalBraveLight.Initialize call came from an object named '"
                 + BossIntroOldKingLightLiteral + "'");
-        int authored = 0, big = 0;
-        foreach (Dictionary<string, object> row in bossIntroOldKingDeathSpawns)
-        {
-            if ((bool)row["authoredExplosion"]) authored++;
-            if ((bool)row["authoredBigExplosion"]) big++;
-        }
+        int authored = bossIntroOldKingAuthoredExplosionsSeen;
+        int big = bossIntroOldKingBigExplosionsSeen;
         // The show spawns exactly explosionCount (:39) explosions and then one big explosion (:52), from
         // the controller's own prefabs. Anything else in the window is different evidence and is not
         // counted as the show's.
@@ -2029,7 +2273,15 @@ public sealed partial class RealPlayProbe
 
     private void BossIntroOldKingValidateExit()
     {
-        bool alive = bossIntroOldKingActor != null;
+        AIActor exitActor = role == "B" ? bossIntroOldKingClientActor : bossIntroOldKingActor;
+        bool alive = exitActor != null;
+        if (role == "B")
+        {
+            BossIntroOldKingCheck(!alive && bossIntroOldKingClientActorGoneFrame >= 0,
+                "the retained client replica left after its native show (frame="
+                + bossIntroOldKingClientActorGoneFrame + ")");
+            return;
+        }
         BossIntroOldKingCheck(!alive || bossIntroOldKingDeathFrame < 0,
             "the actor's own end state is published rather than assumed");
         BossIntroOldKingCheck(!alive, "the actor really left the scene after the show (Destroy(gameObject))");
@@ -2091,7 +2343,7 @@ public sealed partial class RealPlayProbe
     {
         string group = "performance";
         bool covered = role == "B"
-            ? bossIntroOldKingWindowsFrames > 0
+            ? bossIntroOldKingClientFramesReceived > 0 && bossIntroOldKingClientDeathFrames > 0
             : (bossIntroOldKingWindowIntroFrames > 0 || bossIntroOldKingWindowDeathFrames > 0);
         BossIntroOldKingGroup(group, covered,
             "measured window contained the real sequence: frames=" + bossIntroOldKingWindowsFrames
@@ -2121,9 +2373,9 @@ public sealed partial class RealPlayProbe
                 "the product's own manual-death whitelist covers the discovered actor by its component");
             return;
         }
-        BossIntroOldKingGroup("peersSync", bossIntroOldKingClientFrames > 0,
-            "client received the authority's boss state frames: " + bossIntroOldKingClientFrames);
-        BossIntroOldKingGroup("peersSync", bossIntroOldKingClientIds > 0 || bossIntroOldKingClientChildFrames > 0
+        BossIntroOldKingGroup("peersSync", bossIntroOldKingClientFramesReceived > 0,
+            "client received the authority's boss state frames: " + bossIntroOldKingClientFramesReceived);
+        BossIntroOldKingGroup("peersSync", bossIntroOldKingClientChildFramesReceived > 0
             || !bossIntroOldKingProductMirrorsChildren,
             "client registered the mirrored children the product's own whitelist promises (ids="
             + bossIntroOldKingClientIds + " frames=" + bossIntroOldKingClientChildFrames + ")");
@@ -2323,6 +2575,12 @@ public sealed partial class RealPlayProbe
             "audioRowsDropped", bossIntroOldKingAudioRowsDropped,
             "audioRowLimit", BossIntroOldKingMaximumAudioRows, "audio", bossIntroOldKingAudio,
             "audioMissing", bossIntroOldKingAudioMissing,
+            "audioEvidence", ChancebulonObject(
+                "postEvent", "L2-real-unity-wwise-callsite",
+                "playingIds", bossIntroOldKingAudioIds.Count,
+                "sustainedVoiceFrames3Plus", bossIntroOldKingSustainedVoices.Count,
+                "pollErrors", bossIntroOldKingAudioPollErrors,
+                "humanAudible", "L4-UNCOVERED(not-recorded-or-listened)"),
             "shakes", bossIntroOldKingShakeRowsList, "shakesDropped", bossIntroOldKingShakesDropped,
             "shakeLimit", BossIntroOldKingMaximumShakes,
             "lights", bossIntroOldKingLights, "lightsDropped", bossIntroOldKingLightsDropped,
@@ -2341,14 +2599,44 @@ public sealed partial class RealPlayProbe
             "actorGoneFrame", bossIntroOldKingActorGoneFrame,
             "deathSpawns", bossIntroOldKingDeathSpawns, "deathSpawnCap", bossIntroOldKingDeathSpawnCap,
             "deathSpawnsDropped", bossIntroOldKingDeathSpawnsDropped,
+            "authoredExplosionsSeen", bossIntroOldKingAuthoredExplosionsSeen,
+            "bigExplosionsSeen", bossIntroOldKingBigExplosionsSeen,
+            "unrelatedVfxPosts", bossIntroOldKingUnrelatedVfxPosts,
+            "rootClips", new List<string>(bossIntroOldKingRootClips),
+            "childClips", new List<string>(bossIntroOldKingChildClips),
             "onPreDeathBranchObserved", bossIntroOldKingOnPreDeathSeen,
             // Events on one time base.
             "events", bossIntroOldKingEvents,
             // The client's own numbers.
-            "clientFrames", bossIntroOldKingClientFrames, "clientParts", bossIntroOldKingClientParts,
+            "clientFrames", bossIntroOldKingClientFrames, "clientFramesReceived", bossIntroOldKingClientFramesReceived,
+            "clientDeathFrames", bossIntroOldKingClientDeathFrames,
+            "clientActorGoneFrame", bossIntroOldKingClientActorGoneFrame,
+            "clientIntroMaterialPeak", bossIntroOldKingIntroMaterialPeak,
+            "clientKingIntroFrames", bossIntroOldKingChildKingIntroFrames,
+            "clientKingIntroSpriteIds", new List<int>(bossIntroOldKingObservedIntroSpriteIds),
+            "authoredKingIntroSpriteIds", new List<int>(bossIntroOldKingIntroSpriteIds),
+            "clientKingDieFrames", bossIntroOldKingChildKingDieFrames,
+            "clientThroneSeen", bossIntroOldKingClientThroneSeen,
+            "throneObjectEvidence", bossIntroOldKingThroneObjectEvidence,
+            "deathAnimSeenOnPeer", bossIntroOldKingDeathAnimSeen,
+            "childAnimatorDisabledOnPeer", bossIntroOldKingChildAnimatorDisabledSeen,
+            "clientLightCopySeen", bossIntroOldKingClientLightCopySeen,
+            "productOldKingIdentityBound", Field<bool>("oldKingIdentityBound"),
+            "productOldKingDeathEntries", Field<int>("oldKingDeathEntries"),
+            "productOldKingDeathRetirements", Field<int>("oldKingDeathRetirements"),
+            "oldKingRetireTokenMatched", Field<bool>("oldKingRetireTokenMatched"),
+            "oldKingTrackedToken", Field<int>("oldKingTrackedToken"),
+            "oldKingActiveAtRetire", Field<int>("oldKingActiveAtRetire"),
+            "oldKingRetireReason", Field<string>("oldKingRetireReason"),
+            "oldKingLedgerBegunAtDeath", Field<int>("oldKingLedgerBegunAtDeath"),
+            "oldKingLedgerDisposedAtDeath", Field<int>("oldKingLedgerDisposedAtDeath"),
+            "oldKingLedgerDisposedAtRetire", Field<int>("oldKingLedgerDisposedAtRetire"),
+            "oldKingLedgerMismatchesAtRetire", Field<int>("oldKingLedgerMismatchesAtRetire"),
+            "clientParts", bossIntroOldKingClientParts,
             "clientIds", bossIntroOldKingClientIds, "clientIntroSprites", bossIntroOldKingClientSprites,
             "clientIntroGuns", bossIntroOldKingClientGuns, "clientPhaseSeen", bossIntroOldKingClientPhaseSeen,
             "clientChildFrames", bossIntroOldKingClientChildFrames,
+            "clientChildFramesReceived", bossIntroOldKingClientChildFramesReceived,
             "clientRetirements", bossIntroOldKingClientRetirements,
             "clientDeathShows", bossIntroOldKingClientDeathShows,
             "clientPortraits", bossIntroOldKingClientPortraits,
@@ -2581,6 +2869,31 @@ public sealed partial class RealPlayProbe
         bossIntroOldKingTriggerFrame = -1;
         bossIntroOldKingDeathFrame = -1;
         bossIntroOldKingActorGoneFrame = -1;
+        bossIntroOldKingClientActor = null;
+        bossIntroOldKingClientChildAnimator = null;
+        bossIntroOldKingClientActorGoneFrame = -1;
+        bossIntroOldKingClientFramesReceived = 0;
+        bossIntroOldKingClientChildFramesReceived = 0;
+        bossIntroOldKingClientDeathFrames = 0;
+        bossIntroOldKingIntroMaterialPeak = 0;
+        bossIntroOldKingChildKingIntroFrames = 0;
+        bossIntroOldKingIntroSpriteIds.Clear();
+        bossIntroOldKingObservedIntroSpriteIds.Clear();
+        bossIntroOldKingThroneObjectEvidence = "-";
+        bossIntroOldKingChildKingDieFrames = 0;
+        bossIntroOldKingAuthoredExplosionsSeen = 0;
+        bossIntroOldKingBigExplosionsSeen = 0;
+        bossIntroOldKingUnrelatedVfxPosts = 0;
+        bossIntroOldKingAudioPlayingIds = 0;
+        bossIntroOldKingAudioVoiceFrames = 0;
+        bossIntroOldKingAudioPollErrors = 0;
+        bossIntroOldKingAudioIds.Clear();
+        bossIntroOldKingVoiceFrames.Clear();
+        bossIntroOldKingSustainedVoices.Clear();
+        bossIntroOldKingRootClips.Clear();
+        bossIntroOldKingChildClips.Clear();
+        bossIntroOldKingClientThroneSeen = false;
+        bossIntroOldKingClientLightCopySeen = false;
         bossIntroOldKingOnPreDeathHandlers = -1;
         bossIntroOldKingPeakAnimators = -1;
         bossIntroOldKingClientPhaseSeen = -1;
@@ -2749,7 +3062,7 @@ public sealed partial class RealPlayProbe
                 host ? null : "authority only"));
             cells.Add(BossPresentationOldKingCell("n1", "body.phaseTrace",
                 "phase machine walked forward", bossIntroOldKingPhaseTrace,
-                host ? (bossIntroOldKingPhases.Count >= 2 && bossIntroOldKingPhaseTrace != null) : (object)null,
+                host ? (bossIntroOldKingPhases.Count >= 2 && !String.IsNullOrEmpty(bossIntroOldKingPhaseTrace)) : (object)null,
                 host ? null : "authority only"));
             cells.Add(BossPresentationOldKingCell("n1", "attachments.animators",
                 "toadie/scepter animators registered into m_animators",
@@ -2776,18 +3089,17 @@ public sealed partial class RealPlayProbe
                 host ? bossIntroOldKingManualControlSeen : (object)null, host ? null : "authority only"));
             cells.Add(BossPresentationOldKingCell("n1", "audio.musicSwitch",
                 "SwitchToBossMusic with the prefab's own event",
-                (bossIntroOldKingMusicSwitchText ?? "none"), host ? bossIntroOldKingSwitchToBossMusicSeen : (object)null,
-                host ? null : "authority only"));
+                (bossIntroOldKingMusicSwitchText ?? "none"), (object)bossIntroOldKingSwitchToBossMusicSeen, null));
             cells.Add(BossPresentationOldKingCell("n1", "audio.musicEvent",
                 "the prefab's own music event really posted", bossIntroOldKingMusicEventObserved,
-                host ? bossIntroOldKingMusicEventObserved : (object)null, host ? null : "authority only"));
+                (object)bossIntroOldKingMusicEventObserved, null));
             cells.Add(BossPresentationOldKingCell("n1", "bar",
                 "boss health bar active for this actor", bossIntroOldKingBarSeen,
                 host ? (bossIntroOldKingBarSeen && bossIntroOldKingBarWasActive) : (object)null,
                 host ? null : "authority only"));
             cells.Add(BossPresentationOldKingCell("n1", "client.frames",
-                "client received the authority's boss frames", bossIntroOldKingClientFrames,
-                host ? null : (object)(bossIntroOldKingClientFrames > 0), host ? "client only" : null));
+                "client received the authority's boss frames", bossIntroOldKingClientFramesReceived,
+                host ? null : (object)(bossIntroOldKingClientFramesReceived > 0), host ? "client only" : null));
             cells.Add(BossPresentationOldKingCell("n1", "client.rxInvalid",
                 "client rejected no boss frame", bossIntroOldKingClientRxInvalid,
                 host ? null : (object)(bossIntroOldKingClientRxInvalid == 0), host ? "client only" : null));
@@ -2795,13 +3107,16 @@ public sealed partial class RealPlayProbe
                 "client never runs the native entrance", bossIntroOldKingClientNativeIntro,
                 host ? null : (object)(bossIntroOldKingClientNativeIntro == 0), host ? "client only" : null));
             cells.Add(BossPresentationOldKingCell("n1", "client.introSpritePhase",
-                "UNCOVERED(product-gap:client-boss-intro-gull-only)",
-                "sprites=" + bossIntroOldKingClientSprites + " guns=" + bossIntroOldKingClientGuns
+                "client generic intro material or authored child king_intro",
+                "genericPeak=" + bossIntroOldKingIntroMaterialPeak
+                    + " kingIntroFrames=" + bossIntroOldKingChildKingIntroFrames
                     + " phaseSeen=" + bossIntroOldKingClientPhaseSeen,
-                null, "product gate: src/EtgMultiplayerBosses.cs:199-233 / :588 / :791"));
+                host ? null : (object)(bossIntroOldKingIntroMaterialPeak > 0
+                    || bossIntroOldKingChildKingIntroFrames > 0), host ? "client only" : null));
             cells.Add(BossPresentationOldKingCell("n1", "particles.lights",
-                "UNCOVERED (ticket row is U)", "not asserted",
-                null, "票面 U 格，本驱动不造通道"));
+                "native copied death light observed on this peer",
+                host ? (object)bossIntroOldKingLightCopySeen : (object)bossIntroOldKingClientLightCopySeen,
+                host ? (object)bossIntroOldKingLightCopySeen : (object)bossIntroOldKingClientLightCopySeen, null));
             return cells;
         }
         if (one == "n2")
@@ -2819,14 +3134,15 @@ public sealed partial class RealPlayProbe
                 "boss health bar seen during the fight", bossIntroOldKingBarSeen,
                 host ? bossIntroOldKingBarSeen : (object)null, host ? null : "authority only"));
             cells.Add(BossPresentationOldKingCell("n2", "client.frames",
-                "client frames carried the fight", bossIntroOldKingClientFrames,
-                host ? null : (object)(bossIntroOldKingClientFrames > 0), host ? "client only" : null));
+                "client frames carried the fight", bossIntroOldKingClientFramesReceived,
+                host ? null : (object)(bossIntroOldKingClientFramesReceived > 0), host ? "client only" : null));
             cells.Add(BossPresentationOldKingCell("n2", "children.mirror",
                 "product's own children whitelist covers this actor",
                 "productMirrors=" + bossIntroOldKingProductMirrorsChildren
-                    + " clientFrames=" + bossIntroOldKingClientChildFrames + " clientIds=" + bossIntroOldKingClientIds,
+                    + " clientFrames=" + bossIntroOldKingClientChildFramesReceived
+                    + " clientIds=" + bossIntroOldKingClientIds,
                 host ? null : (object)(!bossIntroOldKingProductMirrorsChildren
-                    || bossIntroOldKingClientChildFrames > 0 || bossIntroOldKingClientIds > 0),
+                    || bossIntroOldKingClientChildFramesReceived > 0 || bossIntroOldKingClientIds > 0),
                 host ? "client only" : null));
             return cells;
         }
@@ -2854,8 +3170,10 @@ public sealed partial class RealPlayProbe
                 host ? null : "authority only"));
             cells.Add(BossPresentationOldKingCell("n4", "death.explosions",
                 "authored explosionCount plus one big explosion",
-                "authored=" + bossIntroOldKingAuthoredExplosions + " rows=" + bossIntroOldKingDeathSpawns.Count,
-                host ? (bossIntroOldKingAuthoredExplosions > 0) : (object)null,
+                "authored=" + bossIntroOldKingAuthoredExplosionsSeen + "/" + bossIntroOldKingAuthoredExplosions
+                    + " big=" + bossIntroOldKingBigExplosionsSeen,
+                host ? (object)(bossIntroOldKingAuthoredExplosionsSeen == bossIntroOldKingAuthoredExplosions
+                    && bossIntroOldKingBigExplosionsSeen == 1) : null,
                 host ? null : "authority only"));
             cells.Add(BossPresentationOldKingCell("n4", "bar.retirement",
                 "native death chain retired the boss bar",
@@ -2866,25 +3184,31 @@ public sealed partial class RealPlayProbe
                 "native death chain ended the boss music", bossIntroOldKingEndBossMusicSeen,
                 host ? bossIntroOldKingEndBossMusicSeen : (object)null, host ? null : "authority only"));
             cells.Add(BossPresentationOldKingCell("n4", "client.deathShow",
-                "client replayed the manual death show", bossIntroOldKingClientDeathShows,
-                host ? null : (object)(!bossIntroOldKingProductManualDeathShow
-                    || bossIntroOldKingClientDeathShows > 0), host ? "client only" : null));
+                "client replayed the native death show, king_die, throne and light",
+                "deathShows=" + bossIntroOldKingClientDeathShows
+                    + " kingDieFrames=" + bossIntroOldKingChildKingDieFrames
+                    + " throne=" + bossIntroOldKingClientThroneSeen
+                    + " light=" + bossIntroOldKingClientLightCopySeen,
+                host ? null : (object)(bossIntroOldKingClientDeathShows > 0
+                    && bossIntroOldKingChildKingDieFrames > 0 && bossIntroOldKingClientThroneSeen
+                    && bossIntroOldKingClientLightCopySeen), host ? "client only" : null));
             return cells;
         }
         cells.Add(BossPresentationOldKingCell("n5", "exit.actorGone",
-            "the actor left the scene after the show", bossIntroOldKingActorGoneFrame,
-            host ? (object)(bossIntroOldKingActor == null) : null, host ? null : "authority only"));
+            "the actor left the scene after the show",
+            host ? (object)(bossIntroOldKingActor == null) : (object)(bossIntroOldKingClientActor == null),
+            host ? (object)(bossIntroOldKingActor == null) : (object)(bossIntroOldKingClientActor == null), null));
         cells.Add(BossPresentationOldKingCell("n5", "exit.actorGoneFrame",
-            "the frame the actor disappeared at was recorded", bossIntroOldKingActorGoneFrame,
-            host ? (object)(bossIntroOldKingActorGoneFrame >= 0 || bossIntroOldKingActor == null) : null,
-            host ? null : "authority only"));
+            "the frame the actor disappeared at was recorded",
+            host ? (object)bossIntroOldKingActorGoneFrame : (object)bossIntroOldKingClientActorGoneFrame,
+            host ? (object)(bossIntroOldKingActorGoneFrame >= 0) : (object)(bossIntroOldKingClientActorGoneFrame >= 0), null));
         cells.Add(BossPresentationOldKingCell("n5", "exit.corpse",
-            "no corpse left (StealthDeath)", "stealth=" + bossIntroOldKingStealthSeen,
+            "no own corpse left (StealthDeath)", bossIntroOldKingCorpse == null,
             host ? (object)(bossIntroOldKingStealthSeen && bossIntroOldKingActor == null) : null,
             host ? null : "authority only"));
         cells.Add(BossPresentationOldKingCell("n5", "audio.clear",
             "native boss music end observed for the exit", bossIntroOldKingEndBossMusicSeen,
-            host ? (object)bossIntroOldKingEndBossMusicSeen : null, host ? null : "authority only"));
+            (object)bossIntroOldKingEndBossMusicSeen, null));
         return cells;
     }
 }

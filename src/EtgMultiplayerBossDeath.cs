@@ -59,6 +59,7 @@ namespace EtgMultiplayer
 
         private void ReplayBossDeathShow(EnemyState st)
         {
+            ObserveOldKingReplay(st);
             if (st == null || st.actor == null)
             {
                 retiringVisuals.Dispose(0, RetiringVisualReason.MissingEntry, Time.unscaledTime);
@@ -116,7 +117,7 @@ namespace EtgMultiplayer
                 // clip and then invoke the original Shatter() before releasing the body.
                 if (controller.GetType().Name == "MeduziDeathController")
                 {
-                    actor.StartCoroutine(ReplayMeduziDeathShow(actor, controller, token));
+                    ReplayMeduziDeathShow(actor, controller, token);
                     return;
                 }
 
@@ -144,7 +145,10 @@ namespace EtgMultiplayer
                     // The show's staging may or may not destroy the frozen replica;
                     // the watchdog makes the release unconditional and records which
                     // of the two happened.
-                    actor.StartCoroutine(WatchBossDeathShow(actor, token));
+                    // The native show destroys the actor. A coroutine on that actor would die with
+                    // it before reaching RetireBossBody, leaving its ledger token active forever.
+                    // The persistent plugin owns only the watchdog, not the authored show.
+                    StartCoroutine(WatchBossDeathShow(actor, token));
                     return;
                 }
                 LogBoth("boss death show: no death entry on " + controller.GetType().Name
@@ -162,7 +166,14 @@ namespace EtgMultiplayer
             }
         }
 
-        private IEnumerator ReplayMeduziDeathShow(AIActor actor, Component controller, int token)
+        private void ReplayMeduziDeathShow(AIActor actor, Component controller, int token)
+        {
+            // The shatter path also destroys its owner; keep the replay and its retirement on the
+            // persistent plugin so the final ledger release cannot be cancelled with that object.
+            StartCoroutine(ReplayMeduziDeathShowRoutine(actor, controller, token));
+        }
+
+        private IEnumerator ReplayMeduziDeathShowRoutine(AIActor actor, Component controller, int token)
         {
             bool deathStarted = false;
             try
@@ -245,11 +256,13 @@ namespace EtgMultiplayer
 
         private void RetireBossBody(AIActor actor, int token, RetiringVisualReason reason)
         {
+            ObserveOldKingRetireEntry(token);
             // #77 N4 证据：原生 show 是否真的产出了王座/死亡灯光，以及子动画器是否被:57 隐藏。
             LogBulletKingNativeShow(token, reason);
             if (actor != null && actor.gameObject != null)
                 try { UnityEngine.Object.Destroy(actor.gameObject); } catch { }
             retiringVisuals.Dispose(token, reason, Time.unscaledTime);
+            ObserveOldKingRetired(token, reason);
         }
     }
 }

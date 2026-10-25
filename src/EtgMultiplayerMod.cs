@@ -1114,6 +1114,7 @@ namespace EtgMultiplayer
                     {
                         h.Patch(onEnable, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyEnableHook")));
                         Log.LogInfo("AIActor.OnEnable patched.");
+                        EnsureOldKingPresentationHooks(h);
                     }
                     else Log.LogError("AIActor.OnEnable not found!");
                 }
@@ -2295,6 +2296,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin inst = Instance;
             if (inst == null) return;
+            inst.ObserveOldKingActor(__instance);
             inst.RenewAuthoredAudioEnemyLease(__instance);
             inst.OnEnemyEnabled(__instance);
         }
