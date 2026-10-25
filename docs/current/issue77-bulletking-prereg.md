@@ -796,7 +796,7 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
 **③ 进房后仍走完整七步首查，且 guid 必须是 BK 自己的**：`bossGuidSeen` 必须是 `ffca09398635467da3b1f4a54bcfda80`、`bossPlacedCount=1`；**禁止复用 gull 的 guid/房名**（gull 是 `f3b04a06…`/GatlingGullRoom* 系，混用会让「进了 BK 房」变成假阳性）。
 
-**④ 硬规则引用**：本票 §7.19 的机制结论（连续同结果先解释机制）受 Lead 新硬规则约束——该规则已由 Lead 写入 `docs/current/prereg-hard-rules.md`（**当前 main 尚未落地该文件**，落地后以文件为准；本条先按 Lead 转述引用）。若后续出现「连续 N=3 个 seed 同结果」，必须先解释机制再决定是否继续扫。
+**④ 硬规则引用（已核到 main 实体：`docs/current/prereg-hard-rules.md`，`6ee9ab39` 创建、`492f9718` 扩到 R1–R12）**：本票直接受 **R1/R2/R4/R10/R11/R12** 约束，逐条落点见 §7.22。
 
 **⑤ 与 #322/#82 的接口**：基线表已按 Lead 要求拆成 `saveKind` / `encounterHistory` / `seedEffect` 三列并加 `bossRoomSource`（BK 行写 `prereq-derived`，pin 路径写 `pin`）；探针新增 `PROBESTATE/POSTSTATE` 三列供判定；本批**不动** `tests/ProbeBossRoutePlan.ps1`，故与 #82 的 `2:3:fresh` 行无冲突（详见 #322 文档的合并顺序说明）。
 
@@ -816,6 +816,27 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 3. 本节的 patch/PREREG 三字段 + `HEAD_src/base_src/main_src` + `errors=/warnings=` 见下面「批3 身份」。
 
 **自证（改后实测）**：结构测试 `8 → 19 → **25** checks PASS`（新增：pin 清空前读、`unobserved(input-missing:` 标记、无 `gull02Encountered=-1`、runner 透传标记、合成缺失行解析）；探针离线编译 `PROBE_CSC_EXIT=0 / error CS=0 / warning CS=0 / 29,696 B`；产品 `-BuildOnly` `BUILD_EXIT=0 / error CS=0 / warning CS=72`。
+
+### 7.22 硬规则 R1–R12 在本票的落点（`docs/current/prereg-hard-rules.md`）
+
+**R1 连续同结果先解释机制**：§7.19 就是这条的产物——12/12 同房不是 seed 选得不好，而是 floor-1 门槛决定；以后出现「连续 3 个 seed 同结果」，先出机制结论再决定是否烧窗。
+
+**R2 三态不许压两态**：本票新加三列（`timesReachedGungeon` / `gull02Encountered` / `pin*`）读不到时**一律** `unobserved(input-missing:<字段>)`，探针端与 `Read-StateField` 端都原样透传；结构回归断言 `-not ($text -match 'gull02Encountered=-1')` 挡住回退。历史反例（`pinUsed` 未观测写 `false`、`replicaTable=-1` 当 `0`）与本票原稿同类，已改。
+
+**R4 seed→boss 房前先查门槛**：floor-1 门槛权威表见 §7.19；`BossFloorData[0]` 三条目 + `GatlingGullRoom02` 遭遇计数是本票任何 seed 陈述的前置。基线行四字段 + `dungeonSha` + 来源路径缺一不得入表。
+
+**R10 wrapper 必须透传夹具声明的每个有运行时效果的键（正负控成对）**：GO-77b 的 wrapper 必须显式透传 `seed` / `pinBossRoom` / `-HostSaveDirectory` / `-ClientSaveDirectory`，并**成对**给出：
+
+- 正控：`pinBossRoom=true` + 夹具声明 seed ⇒ 必须进 BK 房（`bossGuidSeen=ffca0939…`、`placed=1`）；
+- 负控：`-Seed 4` ⇒ 必须红（`INVALID(fixture:seed-baseline-diverged)`）；`pinBossRoom=false` ⇒ 必须红（`INVALID(fixture:pin-not-honoured)`）。
+
+只写负控不算证明「对的时候过得去」——这正是 GO-89/GO-82b 两次烧窗的原因。
+
+**R11 夹具能力缺口 ⇒ 记夹具缺陷**：若 GO-77b 因夹具缺能力（如 pin 未生效、save dirs 未透传）而失败，形态写 **`BLOCKED(fixture:<原因>)`** 并明写「**本窗未产生任何产品读数**」，**不得**记成产品问题。
+
+**R12 字样出现 ≠ 判据成立**：收据里出现 `seedBaseline=pin` / `pinUsed=true` **不算**任何判据；BK 判据只看 `bossGuidSeen=ffca09398635467da3b1f4a54bcfda80` 且 `bossPlacedCount=1`，且必须确认它们对应的是**夹具请求的 seed/pin**，不是 runner 默认值。
+
+**附（同样适用）**：**R8** 首行四值 + `floor N seed = base + 7919·N`（收据分写「请求 seed」与「实际 floor seed」）；**R9** 一切字节/sha 必须标口径，本票 sign-off 用 `canonical`（`git diff --binary <base>..<rev> -- src tests | wc -c`）；**R5** 基线行删除/改写留三件（原值/现结论/依据）；**R3** 身份串不推测补全。
 
 ## 附录 D：风险与降级
 

@@ -96,7 +96,7 @@ Beholster 目标楼层按已观测 `_AG&D_04` 的生成扫描先按 floor 2 记�
 - ⇒ **「seed 基线只对 dungeonSha 有效」不成立（只对 floor 1 成立）**：floor ≥2 的 boss 房是 seed 抽签结果，可以作为 seed 基线；floor 1 的 boss 房由 prereq 决定，seed 基线只覆盖 `dungeonSha`。
 - 但**即便 0 gate 的层**，抽签权重仍吃存档历史：`IndividualBossFloorEntry.GetWeightModifier()` 会因 `GameStatsManager.LastBossEncounteredMap[tileset] == 表名` 把权重压到 0.5（`decompiled/IndividualBossFloorEntry.cs:23-29`）⇒ 每行必须同时有 `saveKind` 与 `encounterHistory`，否则不可比。
 
-**硬规则（今后任何人）**：写「某 seed → 某 boss 房」之前，必须先在 `BossFloorData[层]` 里查三条目与其门槛（表级 `GlobalBossPrerequisites` + 房级 `PrototypeDungeonRoom.prerequisites`）；查不明白不许写。floor 1 另需查 `GatlingGullRoom02` 的遭遇计数。
+**硬规则（今后任何人；对应 `docs/current/prereg-hard-rules.md` 的 R4）**：写「某 seed → 某 boss 房」之前，必须先在 `BossFloorData[层]` 里查三条目与其门槛（表级 `GlobalBossPrerequisites` + 房级 `PrototypeDungeonRoom.prerequisites`）；查不明白不许写。floor 1 另需查 `GatlingGullRoom02` 的遭遇计数。基线行另守 **R5**（删除/改写留「原值/现结论/依据来源」三件，两源相反就写「两源相反」）与 **R9**（一切字节/sha 标口径，签章用 `canonical`）。
 
 **R2 修正（minos 2026-10-25，本批已改）**：新列**不得**把「未观测」写成数值。
 
