@@ -38,7 +38,7 @@
 | G1 | **没有 `bossId` 键的稳定访问器**：现有主路径按 `AIActor` 反查 `enemyStates`（另有一个 private 的 `int id` 版），全部 private | `src/EtgMultiplayerBosses.cs:1178-1217` | 全部六列（矩阵按 `playerSlot`+`bossId` 遍历） | `TrySlotFields(int playerSlot, int bossId, ...)` 直接按 `BossFrame.id` 取值，不要求夹具先找 actor |
 | G2 | **`flags` / `phase` / 客户端入场态没有按 `playerSlot`+`bossId` 暴露**：快照只有 phase（且来自 `bossIntroPhaseSeen`），没有 `flagsRaw/flagsAggregate/clientBossIntro/clientIntroFrames` | `src/EtgMultiplayerBosses.cs:1111-1121`；观察器 `tests/...:950-963` | 灯光·屏幕 `flagSet` | 同 `playerSlot`+`bossId` 一次返回 `flagsRaw/phase/introRunning/hasMaterial/materialVisible` |
 | G3 | **入场素材字段不全**：快照没有 `introPosition(x,y,z)`、`gunSprite`、`introHeight` 的 gun 侧；`introSprite/gunSprite` 只在 `BossFrame` 与 wire 里 | `src/EtgMultiplayerBosses.cs:122-125`、`:472-475`；快照 `:1111-1121` | 身体动画 `clipSet`、附属对象 `objectSet` | `ClientGaugeSlotFields` 带 `introSprite/introX,Y,Z/introHeight/gunSprite`；缺值用 `known=false`，不塌成 0 |
-| G4 | **镜像行没有导出**：只有 `TableSnapshot.ids`；`bossIntroGuns/Feathers` 无逐行 sprite/gun/feather 计数、位置、renderer | `src/EtgMultiplayerBosses.cs:1123-1127`、`:20-23` | 附属对象 `objectSet`、粒子 `idSet` | `TryMirrorRows(int bossId, out ClientGaugeMirrorRow[])`：每行 `playerSlot/bossId/spriteId/gunSpriteId/featherCount/phase/rendererEnabled/height/x,y,z` |
+| G4 | **镜像行没有导出**：只有 `TableSnapshot.ids`；`bossIntroGuns/Feathers` 无逐行 sprite/gun/feather 计数、位置、renderer | `src/EtgMultiplayerBosses.cs:1123-1127`、`:20-23` | 附属对象 `objectSet`、粒子 `idSet` | `TryMirrorRows(int bossId, out ClientGaugeMirrorRow[])`：每行 `playerSlot/bossId/spriteId/gunSpriteId/featherCount/phase/rendererReadable/rendererEnabled/height/x,y,z` |
 | G5a | **能力声明缺失（#317）**：没有 `Capabilities`，矩阵无法区分「产品没供」与「夹具没采」 | 全文件无 `Capabilities` | 六列全部 | 产品返回稳定 token 串；缺 token 时：`source=mirror` 格写 `unobserved(gauge-pending:<N1FieldsRetargeted>)`，`source=product` 格写 `MISSING(n1.boss:<field>)`；**不得**写 `not-implemented`/空 |
 | G5b | **观察器 `catch` 静默吞错（#77-B）**：共享观察器 `tests/RealPlayBossPresentationFixture.cs:966` 与 BK 驱动三处 `catch (Exception) { }` | `tests/...:966`、BK driver `:950/:957/:963` | 六列 | 计数 + 原因串；收据能回答「为什么没采到」；门断言不得有空 `catch` 体（#77 §7.29.4 G5） |
 | G6 | **观察器不是 boss 作用域**：`ClientIntroSprites` 扫全场景 animator，不按 `bossId` 限定；`ClientPhases` 只从 flags 掩码来 | `tests/RealPlayBossPresentationFixture.cs:938-949`、`:960-962` | 身体动画 `clipSet` | #77-B 侧按 `bossId` 限定 actor/animator；#317 侧只供 `bossId` 字段 + `playerSlot` 维度（不替夹具扫场景） |
@@ -116,7 +116,8 @@ public struct ClientGaugeMirrorRow
     public int spriteId;            // 替身身体 spriteId；-1 = 该行无身体
     public int gunSpriteId;         // 替身枪 spriteId；-1 = 无
     public int featherCount;        // 羽毛/粒子条目数；0 = 无
-    public byte phase;
+    public int phase;               // -1 = 未跟踪
+    public bool rendererReadable;   // false ⇒ renderer 不可读
     public bool rendererEnabled;
     public int height;              // 与 #316 同源：bounds.size.y*16 取整；-1 = 不可读
     public float x, y, z;
