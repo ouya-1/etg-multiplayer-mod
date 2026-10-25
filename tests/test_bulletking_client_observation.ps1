@@ -155,6 +155,46 @@ $mutantReflectText = $presentationText -replace 'INVALID\(probe:isclient-value-n
 Check 'mutant: reflection mutation actually applied' ($mutantReflectText -ne $presentationText) ''
 Check 'mutant: dropping one of the INVALID markers is detected by the same expression' (-not (& $reflectOk $mutantReflectText)) ''
 
+# ---------- 11) §7.30 接线层：W6 唯一出口 / 双向变异 / D2 / 访问器分区 ----------
+$cellLiteralCount = ([regex]::Matches($presentationText, '"client-cell"')).Count
+Check 'W6: exactly one client-cell emitter in the fixture (unique exit)' ($cellLiteralCount -eq 1) ("count=$cellLiteralCount")
+# W6 变异：把出口复制一份 ⇒ 唯一性断言必须红（先自证替换真的发生）
+$mutantW6 = $presentationText -replace '"client-cell"', '"client-cell" , "client-cell"'
+Check 'mutant: W6 duplication actually applied' ($mutantW6 -ne $presentationText) ''
+Check 'mutant: duplicating the W6 emitter is detected' ((([regex]::Matches($mutantW6, '"client-cell"')).Count) -ne 1) ''
+# 行格式断言（六字段 + 条件 tokenSource），并做两条接线层双向变异
+$rowFormat = {
+    param([string]$Text)
+    ($Text -match '" cell=" \+ cell\.Cell') -and
+    ($Text -match '" probe=" \+ cell\.Probe') -and
+    ($Text -match '" state=" \+ state') -and
+    ($Text -match 'ClientObservationMatrix\.StateOf\(cell, sample\)') -and
+    ($Text -match '" values=" \+ \(sample\.Values') -and
+    ($Text -match '" samples=" \+ sample\.Samples') -and
+    ($Text -match '" reason=" \+ \(sample\.Reason') -and
+    ($Text -match 'tokenSource=ClientGaugeTokens\.N1FieldsRetargeted')
+}
+Check 'W6: row format carries cell/probe/state/values/samples/reason + tokenSource' (& $rowFormat $presentationText) ''
+$mutantNoReason = $presentationText -replace '" reason=" \+ \(sample\.Reason', '" note=" + (sample.Reason'
+Check 'mutant: dropping reason= actually applied' ($mutantNoReason -ne $presentationText) ''
+Check 'mutant: dropping reason= is detected by the row-format predicate' (-not (& $rowFormat $mutantNoReason)) ''
+$mutantConstState = $presentationText -replace 'string state = ClientObservationMatrix\.StateOf\(cell, sample\);', 'string state = "observed";'
+Check 'mutant: constant state= actually applied' ($mutantConstState -ne $presentationText) ''
+Check 'mutant: constant observed state is detected' (-not (& $rowFormat $mutantConstState)) ''
+Check 'mutant: constant observed state also loses the StateOf call' (-not ($mutantConstState -match 'ClientObservationMatrix\.StateOf\(cell, sample\)')) ''
+# D2：must 格永不被 unobserved 满足（骨架 StateOf/RowVerdict 是唯一判据），且 gauge-pending 只从 mirror 列产出
+Check 'D2: state comes from the skeleton StateOf, not a local re-implementation' (($presentationText -match 'ClientObservationMatrix\.StateOf\(cell, sample\)') -and ($presentationText -match 'ClientObservationMatrix\.RowVerdict\(')) ''
+Check 'D2: every cell row is published (loop over skeleton cells)' ($presentationText -match 'ClientObservationCell\[\] cells = ClientObservationMatrix\.Cells\(\)') ''
+# §7.30 ⑥ 访问器到达计数：三行 + role + 分区守卫
+$accessorRows = ([regex]::Matches($presentationText, 'Log\("accessor ')).Count
+Check 'accessors: three accessor rows are published' ($accessorRows -eq 3) ("rows=$accessorRows")
+Check 'accessors: rows carry calls/empty/rows/threw/role' (($presentationText -match 'calls=" \+ clientAccessorSlotCalls') -and ($presentationText -match 'empty=" \+ clientAccessorSlotEmpty') -and ($presentationText -match 'rows=" \+ clientAccessorSlotRows') -and ($presentationText -match 'threw=" \+ clientAccessorSlotThrew') -and ($presentationText -match 'role=" \+ roleForCells')) ''
+Check 'accessors: partition equality is enforced (INVALID on mismatch)' (($presentationText -match 'clientAccessorSlotCalls != clientAccessorSlotEmpty \+ clientAccessorSlotRows \+ clientAccessorSlotThrew') -and ($presentationText -match 'INVALID\(probe:accessor-partition-mismatch\)')) ''
+Check 'accessors: Capabilities is not counted in a getter (capabilityReads explicit)' (($presentationText -match 'clientCapabilityReads = clientCapabilityReads \+ 1') -and (-not ($presentationText -match 'get \{ clientAccessor'))) ''
+$mutantPartition = $presentationText -replace 'INVALID\(probe:accessor-partition-mismatch\)', '"-"'
+Check 'mutant: partition guard removal is detected' (-not ($mutantPartition -match 'INVALID\(probe:accessor-partition-mismatch\)')) ''
+Check 'mutant: partition guard removal actually applied' ($mutantPartition -ne $presentationText) ''
+
 $fail = @($checks | Where-Object { -not $_.ok })
 $checks | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
 if ($fail.Count -gt 0) {
