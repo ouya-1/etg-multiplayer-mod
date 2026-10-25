@@ -347,9 +347,6 @@ public sealed partial class RealPlayProbe
     private bool BkReplicaDeadline;
     private int BkTrackedMissingSamples;
     private int BkTrackedWireId = -1;
-    internal readonly List<string> BkPostedEvents = new List<string>();
-    internal readonly List<string> BkMusicSwitchNames = new List<string>();
-    internal int BkMusicEnds;
     private readonly HashSet<uint> BkAudioPlayingIds = new HashSet<uint>();
     private readonly Dictionary<uint, int> BkAudioVoiceFrames = new Dictionary<uint, int>();
     private readonly HashSet<uint> BkSustainedVoices = new HashSet<uint>();

@@ -75,11 +75,14 @@ function Test-OldKingEvidenceKeep {
     $rel = $RelativePath.Replace('\', '/')
     if ($rel -in @('wrapper-result.json', 'result.json', 'oldking-analysis.json', 'oldking-analysis.csv',
             'live-authorization.json', 'source-hashes.json', 'formal-files-before.json', 'formal-files-after.json',
-            'process-finalization.json', 'network-result.json', 'capture-summary.json')) { return $true }
+            'process-finalization.json', 'network-result.json', 'capture-summary.json',
+            'experience-analysis-error.txt')) { return $true }
     # 档 A：cycle2/3 的 projectile-instance-cycle*.json 与 receipts 冗余，只留 analyzer 要的 cycle1 canonical。
     if ($rel -match '^[AB]/projectile-instance\.json$') { return $true }
     if ($rel -match '^[AB]/receipts/.+\.json$') { return $true }
-    if ($rel -match '^[AB]/(capture-profile\.json|frame-times-status\.json|oldking-frames\.tsv|player\.log|realplay\.log|done\.txt)$') { return $true }
+    # The shared experience analyzer consumes frame-times.tsv; the Old King performance slices
+    # use oldking-frames.tsv. Retain both lightweight inputs and any analysis exception.
+    if ($rel -match '^[AB]/(capture-profile\.json|frame-times-status\.json|frame-times\.tsv|oldking-frames\.tsv|player\.log|realplay\.log|done\.txt)$') { return $true }
     # experience/ 只保留小的派生化摘要；*-frame-gc.csv 等几十 MB 的原始表在窗后删除。
     if ($rel -match '^experience-[^/]+/[^/]+-(profile-windows|combat-parts|link-samples|combat-windows)\.csv$') { return $true }
     if ($null -ne $ScreenshotKeep -and $ScreenshotKeep.Contains($rel)) { return $true }
@@ -134,7 +137,7 @@ function Invoke-OldKingEvidenceCleanup {
         } catch { $errors.Add([IO.Path]::GetRelativePath($Root, $dir.FullName) + ': ' + $_.Exception.Message) }
     }
     return [ordered]@{
-        whitelist = 'result.json+wrapper-result.json+analysis{json,csv}+<role>/{receipts/**,projectile-instance.json(cycle1 only),capture-profile.json,frame-times-status.json,oldking-frames.tsv,player.log,done.txt,oldking-*.png(first/middle/last per role+phase)}+activation/hash receipts+inputs/projectile-instance.json'
+        whitelist = 'result.json+wrapper-result.json+analysis{json,csv}+<role>/{receipts/**,projectile-instance.json(cycle1 only),capture-profile.json,frame-times-status.json,frame-times.tsv,oldking-frames.tsv,player.log,done.txt,oldking-*.png(first/middle/last per role+phase)}+experience-analysis-error.txt+activation/hash receipts+inputs/projectile-instance.json'
         bytesBefore = $bytesBefore; bytesAfter = $bytesAfter; filesKept = $kept; filesDeleted = $deleted
         errors = @($errors)
     }

@@ -38,7 +38,6 @@ REQUIRED = (
     "cells", "checks", "uncovered",
 )
 UNCOVERED_CELLS = {
-    ("n1", "client.introSpritePhase"): "product-gap:client-boss-intro-gull-only",
     ("n1", "particles.lights"): "ticket-U",
 }
 # Zero-good counters: the receipt publishes equal=(count == 0) for these columns (driver
@@ -51,13 +50,13 @@ ZERO_IS_PASS_COLUMNS = {"client.rxInvalid", "client.nativeIntro"}
 #   client.frames      <- A window.frames（主机是否真的产出了 boss 帧）
 #   client.rxInvalid   <- B 自己的 client.frames（客机是否真的收到过帧）
 #   client.nativeIntro <- B 自己的 client.frames
-#   client.deathShow   <- A death.explosions rows（主机是否真的跑了死亡秀）
+#   client.deathShow   <- A death.entry（主机是否真实进入死亡链）
 #   children.mirror    <- A attachments.animators peak（主机是否有可镜像的子动画体）
 CROSS_END_WITNESS = {
     "client.frames": ("A", "window.frames"),
     "client.rxInvalid": ("B", "client.frames"),
     "client.nativeIntro": ("B", "client.frames"),
-    "client.deathShow": ("A", "death.explosions"),
+    "client.deathShow": ("A", "death.entry"),
     "children.mirror": ("A", "attachments.animators"),
 }
 
@@ -88,6 +87,26 @@ def recompute(cell):
     if cell.get("equal") is None:
         reason = cell.get("reason") or "other-role"
         return None, "not-asserted(%s)" % reason
+    if column == "client.introSpritePhase":
+        generic = re.search(r"genericPeak=(\d+)", str(observed))
+        child = re.search(r"kingIntroFrames=(\d+)", str(observed))
+        if not generic or not child:
+            return None, "INCOMPLETE(intro-counts-missing)"
+        return int(generic.group(1)) > 0 or int(child.group(1)) > 0, "recomputed actual intro materials"
+    if column == "death.explosions":
+        match = re.fullmatch(r"authored=(\d+)/(\d+) big=(\d+)", str(observed))
+        if not match:
+            return None, "INCOMPLETE(authored-explosion-counts-missing)"
+        actual, authored, big = [int(value) for value in match.groups()]
+        return authored > 0 and actual == authored and big == 1, "recomputed authored VFX counts"
+    if column == "client.deathShow":
+        fields = dict(re.findall(r"(deathShows|kingDieFrames|throne|light)=([^ ]+)", str(observed)))
+        if len(fields) != 4:
+            return None, "INCOMPLETE(client-death-show-evidence-missing)"
+        positive = (fields["deathShows"].isdigit() and int(fields["deathShows"]) > 0
+                    and fields["kingDieFrames"].isdigit() and int(fields["kingDieFrames"]) > 0
+                    and fields["throne"] == "True" and fields["light"] == "True")
+        return positive, "recomputed client native death chain"
     if column in ZERO_IS_PASS_COLUMNS:
         raw = truth(observed)
         if raw is None:
@@ -143,9 +162,11 @@ def witness_number(spec, role, cycle, case, receipt, receipts_by_role):
     if key == "window.frames":
         return _number((source.get("window") or {}).get("frames"))
     observed = _cell_observed(source, key)
-    if key == "death.explosions":
-        match = re.search(r"rows=(\d+)", str(observed))
-        return int(match.group(1)) if match else None
+    if key == "death.entry":
+        match = re.search(r"onBossDeath=(True|False) frame=(-?\d+)", str(observed))
+        if not match:
+            return None
+        return 1 if match.group(1) == "True" and int(match.group(2)) >= 0 else 0
     if key == "attachments.animators":
         match = re.search(r"peak=(\d+)", str(observed))
         return int(match.group(1)) if match else None
@@ -203,6 +224,38 @@ def _self_test_site(root, authority_frames, client_frames, rx_observed, rx_equal
         json.dump(client, handle)
 
 
+def run_matrix_self_test():
+    """Positive and negative controls for the real Old King presentation fields."""
+    controls = [
+        ("intro-generic", "n1", "client.introSpritePhase",
+         "genericPeak=1 kingIntroFrames=0 phaseSeen=4", True),
+        ("intro-child", "n1", "client.introSpritePhase",
+         "genericPeak=0 kingIntroFrames=17 phaseSeen=4", True),
+        ("intro-missing", "n1", "client.introSpritePhase",
+         "genericPeak=0 kingIntroFrames=0 phaseSeen=4", False),
+        ("explosions-complete", "n4", "death.explosions", "authored=15/15 big=1", True),
+        ("explosions-short", "n4", "death.explosions", "authored=1/15 big=0", False),
+        ("explosions-big-missing", "n4", "death.explosions", "authored=15/15 big=0", False),
+        ("client-death-complete", "n4", "client.deathShow",
+         "deathShows=1 kingDieFrames=7 throne=True light=True", True),
+        ("client-king-die-missing", "n4", "client.deathShow",
+         "deathShows=1 kingDieFrames=0 throne=True light=True", False),
+        ("client-throne-missing", "n4", "client.deathShow",
+         "deathShows=1 kingDieFrames=7 throne=False light=True", False),
+        ("client-light-missing", "n4", "client.deathShow",
+         "deathShows=1 kingDieFrames=7 throne=True light=False", False),
+    ]
+    failures = []
+    for name, case, column, observed, expected in controls:
+        actual, reason = recompute({"stage": case, "column": column, "observed": observed,
+                                    "equal": expected, "reason": None})
+        ok = actual is expected
+        print("%s %s recomputed=%r expected=%r" % ("OK  " if ok else "BAD ", name, actual, expected))
+        if not ok:
+            failures.append(name)
+    return failures
+
+
 def run_self_test():
     """负控：权威端 0 / 客端 0 必须 UNOBSERVED；见证缺失必须 INCOMPLETE；真例外才 FAIL_NATIVE。"""
     scenarios = [
@@ -211,7 +264,7 @@ def run_self_test():
         ("real-mismatch", 100, 1, 0, False, 1, "FAIL_NATIVE", 1),
         ("missing-observed", 100, 1, None, True, 2, "INCOMPLETE", 0),
     ]
-    failures = []
+    failures = run_matrix_self_test()
     temp_root = tempfile.mkdtemp(prefix="oldking-selftest-")
     try:
         for name, authority_frames, client_frames, rx_observed, rx_equal, want_exit, want_status, want_failed in scenarios:

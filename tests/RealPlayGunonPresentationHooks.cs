@@ -17,6 +17,11 @@ public sealed partial class RealPlayProbe
     private static bool GunonDeathExplosionPosted;
     private static readonly List<string> GunonPostedEvents = new List<string>();
     private static int GunonPostEventHookInstalled;
+    // Shared source-set fields: the always-compiled hook references these even when the per-fixture
+    // Bullet King driver is not in another boss's csc source set.
+    internal readonly List<string> BkPostedEvents = new List<string>();
+    internal readonly List<string> BkMusicSwitchNames = new List<string>();
+    internal int BkMusicEnds;
     private static int GunonMusicSwitchSeen;
     private static int GunonMusicEndSeen;
     private static string GunonMusicLastName = "-";

@@ -1,5 +1,14 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-26：#114/#77 已合并，#78 正在双端验证
+
+PR #331 合并提交为 `3ee856c2`，远端/本地 main 已核对；#114/#77 均 closed。
+#78 复用 #77 通用死亡接管，修复了 actor 销毁会取消通用回收协程的问题。o15 双端六维通过，
+B 具体 token `Active=1`、disposedDelta=1、mismatch=0，死亡窗 A/B p95 为 20.23/20.08 ms。
+音频只声明 L2/L3，L4 未覆盖；受控 arena 不等于 Abbey 自然路线。详见
+[#332 当前接续](GOAL-332-boss-presentation-closure-20261026.md)。
+
+
 ## 2026-10-24：#314 一窗点名客机长帧时间，分配字节仍未点名
 
 - 用户同意按 prox40b 同夹具开 heavy/gapRing。一窗 `build/lane-314/native-314-gap-20261024-0253`，包装 exit 0，`result.json` PASS，两端楼层回执 PASS。未改产品，未部署正式插件。候选 `3A77179C…97A0`。
