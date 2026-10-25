@@ -99,6 +99,16 @@ accessor role=<host|client> Capabilities    capabilityReads=<n>
 | N4 | `unobserved(phase-absent:no-death)` | `<unfilled>` | `<yes|no>` | |
 | N5 | `observed(wall=collider4=0 collider5=0 walls=1 wallSamples=470)` | `<unfilled>` | `<yes|no>` | |
 
+**§0 必摘新增两个数（判别窗口是否越过观察器预算）**：
+
+```
+windowAlive=<s>   observerBudget=<s>
+```
+
+- `observerBudget` 来自观察器日志 `budgetSeconds=`（`fixture.json` 的 `observationSeconds`）；
+- `windowAlive` 由 wrapper/收据侧记录（超短窗下 `finally` 不跑，日志里不会有 `observedSeconds=`）；
+- **判读**：`windowAlive < observerBudget` ⇒ N1..N5 只能来自中途快照，必须标 `final=false` + `no-final-snapshot-yet`，**不得判「产品没有该行为」**。
+
 **只接受 `final=true`**：收据里的读数只接受 `final=true` 的快照；若窗口被强制终止，收据必须显式写「本次无 final 快照，仅有中途快照 N 条」，**并禁止把 `final=false` 的中途快照当判据**（可作旁证，不得作结论）。
 
 **脚注**：表里出现的第三类「阶段未到」**仅适用于 `no` 格**（`yes` 格的原因只允许「观察器接入」或「产品行为变化」两类）。

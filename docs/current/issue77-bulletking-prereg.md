@@ -1302,7 +1302,34 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 **真因是 wrapper 误红**：`INCOMPLETE(native-transport-or-runner)` 是 wrapper 的 fallback 状态；判据在 `run.ps1:130-146`，三处与 receipt 对不上：`floorAfter`（`-1` vs `targetFloor=1`）、`pinUsed`（A 为 `true` 源自主机 pin 权威却要求 `$false`）、`fourLines`（被序列化成 `$ref`，真值在 root）。
 **对本 lane 的含义**：组 1+2 的「中止路径收尾 + 相位快照 + final」**仍是防御性收益，但不是本窗解药**；wrapper 判据未定前**不动 wrapper**（它影响 10 个夹具的收单口径）。**外部依赖更新**：①Lead 对 wrapper（改判据 vs 改 receipt 序列化）的裁定；②`319-a1` 的 `elevator-unavailable` 归因。
 
+**⑱-b 「零行」的完整解释：观察器 budget 120 s > 本窗存活 100.5 s（既非采集错、也非角色门）**
+三条互相独立的判别，全部离线可复核：
+1. **排除 (b) 采集文件读错**：收尾行与 attach 行**同一条 sink** —— `BulletKingLog`(:563) → `BossFixtureLogBoth("BULLETKING-" + line)`；且 240 行上限**豁免** `BK-SUMMARY`/`BK-OBSERVER exit`/`RESULT`/`N1..N5` ⇒ 同一条 sink 里有 attach（5 条）却没有 SUMMARY，**只能是收尾没被调用**，不是被写到了别处。
+2. **排除 (a) 观察器只在 A 侧跑**：共享夹具 `:2221 if (BossFixtureObserver != null) StartCoroutine(BossFixtureObserver(this, room));` —— **无角色门**，两端都启动。
+3. **确定 (c) 窗口短于预算**：观察器 `:250 float limit = started + BossFixtureRegistrationIdentity.observationSeconds;`，`:212 observationSeconds = 120f`（来自 fixture.json）；本窗存活 **100.5 s**、B 侧 `done` 在 **61.0 s** ⇒ **循环从未到达自己的 120 s 收尾点**，进程结束协程被销毁 ⇒ `finally` 不执行 ⇒ 零收尾行 + 收据仍是 stub 默认值。
+**这同时解释了为什么 GO-77b4 有读数**：那窗 **232.5 s > 120 s** ⇒ 循环自行到点 ⇒ `finally` → `Apply` → N1..N5 真值。
+**⇒ 真正的判别量是「窗口存活是否越过观察器 budget（120 s）」，不是 wrapper、也不是「中止路径」。** wrapper 的三处不一致解释的是**状态串**（`INCOMPLETE(native-transport-or-runner)`），与本条是**两个不同的洞**。
+**组1+2 的定性随之修正**：相位快照（retired ≈ 78.6 s < 100.5 s）**正是本窗的解药**，不再只是「防御性收益」；(c) 顺序修正仍需要（保证 `final=true` 能发出去）。
+**R32 标记类改动必须双端成对（minos 提案，入册）**：①置位点必须存在且**唯一命中**；②消费点必须存在；③门对「置位」与「消费」**各一条断言**；④负控：**删掉置位点 ⇒ 门必须红**。缺 ④ 时「接收侧写好、发送侧没写」的惰性件可完全合法地过门。本会话两次同族事故：组1 `BkFinalized` 只赋不读；本轮 `FlagLoadingPose` 能收不能发。
+
+**锚点两课（本轮实证）**：①**定锚前先 `git grep -n <锚>` 并要求唯一命中**，锚必须取自代码而非草案假设；②**补丁脚本先输出 diff 停住（dry-run 自审）再 apply**，锚点错位会停在「看到 diff 不对」，而不是「写了一半才发现」。本轮失败根因：`byte flags = 0;` 在 `Mod.cs:6591`（`if (TryGetLocalPlayerPosition…)` **之前**），我却按草案在 `if` **之后**找。
+
+**warnings +1 的记账状态：未证实**。当时只记录了**计数**（73 vs 基线 72），**没有保存被指名的警告文本与行号**；`src` 已整批回滚，该警告当前不存在，故「很可能是 `localPoseStale` 只写不读」**只是推断，不得引用为事实**。
+复现方式（不脏 `src`）：把 `src/` 复制到临时目录，在副本上重新施加同一补丁，用同一 `product-compile.rsp` 命令在副本树编译，捕获**被指名的 `warning CSxxxx` 文本与行号**；随后按 R25 在同一棵树给出「先红 73 / 后绿 72」并附 **R31 五元组**：`worktree=<abs> HEAD=<sha> src=<tree sha> dirty=0 productDll=<sha256|absent>`。
 **⑰-c 已知账目债（挂组 3，暂不改码）**：接线半 `:1989 + " samples=" + bossPresentationSampleDrops` **语义错名** —— 它是「溢出丢弃的样本数」，写成 `samples=` 会被读成「没有样本」（把否定当零值），应改 `sampleDrops=`；夹具半 `:513` 的 `snapshot=` 别名同批清；`:2197 sample.Samples` 与夹具半帧样本数同义，**保留**。这些是既有债、非本批引入，随组 3（共享夹具 `done/evidence` + `notes` 拆分）一次清。
+
+**⑱-c 收据模板新增两个判别量（把 (c) 从「一次性发现」变成「可复判」）**
+§0 身份行新增：`windowAlive=<s>` 与 `observerBudget=<s>`。
+- `observerBudget` 观察器日志已有（观察器 `:249` 打 `budgetSeconds=`，来源 `fixture.json` 的 `observationSeconds`，`:212` 默认 120）；
+- **`windowAlive` 缺**：超短窗下 `finally` 不跑 ⇒ `BK-SUMMARY … observedSeconds=` 也不会出现 ⇒ 收据侧无从知道窗活了多久，必须由 wrapper/收据侧记录。
+**判读规则（写死）**：`windowAlive < observerBudget` ⇒ N1..N5 **只可能来自中途快照**，收据必须标 `final=false` + `no-final-snapshot-yet`，**不得据此判「产品没有该行为」**。
+
+**⑱-d 台账更正（minos 自请）**：
+- `minos 曾接受「中止路径跳过收尾」为断点解释` → **作废**（由「B 侧 done/PASS 齐全」+「窗存活 100.5 s < budget 120 s」联合证伪）；
+- `minos 曾同意「组1+2 降级为防御性收益」` → **作废**，按 (c) 相位快照（retired ≈ 78.6 s < 100.5 s）在本窗内可触发 ⇒ **组1+2 是本窗解药**；
+- 由此加一条规矩：**给「治愈 / 防御」定性前必须先说出判别量**（本例判别量 = 窗存活秒数 vs observer budget）；说不出判别量时只记「待判」。
+
+**⑱-e 不可复核数值的记账方式（本轮自定）**：B 侧 `done role=B … elapsed=61.0` / `PASS real play` / `done.txt` 三行**本 lane 不持有**（随 build 清理）⇒ 文档中一律写「**由 sisyphus 从窗口机取路径 + sha256**」，**不照抄数值**：源码行号可复算，日志数值不可。
 
 **⑰-b 清理与 -CompileOnly 互斥（顺序纪律，实测事故）**：**「清 build/」与「跑 -CompileOnly」互斥** —— 清理会删掉探针的前置产物。每轮顺序必须是 **编译 → 跑门 → 跑窗 → 清理**，不是 **清理 → 测**。**判别**：看到 `CO_EXIT=1` 且**一行 `COMPILE_ONLY_*` 都没有** ⇒ 第一反应是**「前置缺失，没跑」**，不是「编译错」；两者修法相反（补产物 vs 改代码）。同一时刻门报 `notRun=1` 而非假绿，即 R27/⑮ 的第一次真实兑现。
 
