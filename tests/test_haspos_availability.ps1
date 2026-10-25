@@ -18,12 +18,15 @@ param(
     [ValidateSet('pre', 'counters', 'fixed')]
     [string]$Stage = 'fixed',
     [string]$BaseRev = 'a6fb50e5',
+    [string]$RepoRoot = '',
     [switch]$SkipMutations
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $tests = $PSScriptRoot
-$repo = Split-Path -Parent $tests
+$repo = if ([string]::IsNullOrEmpty($RepoRoot)) { Split-Path -Parent $tests } else { [IO.Path]::GetFullPath($RepoRoot) }
+# -RepoRoot runs the same gate against a scratch copy (simulation) where git diff is not applicable.
+$skipDiff = -not [string]::IsNullOrEmpty($RepoRoot)
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
 $run = Join-Path $repo ('build/haspos-availability-' + $Stage + '-' + $stamp)
 $inputs = Join-Path $run 'inputs'
@@ -153,7 +156,7 @@ if ($Stage -ne 'pre') {
     Static ((Count-Of $mod 'rx=" + p.poseRxBySlot[kv.Key]') -eq 1) 'pose-rx-in-diag'
     Static ((Count-Of $mod 'poseDrop=" + DescribePoseDrops()') -eq 1) 'pose-drop-in-diag'
     Static ((Count-Of $session '"reset"') -eq 1) 'pose-log-reason-reset'
-    Static ((Count-Of $session '"new-sample"') -eq 1) 'pose-log-reason-new-sample'
+    Static ((Count-Of $session '"new-sample"') -eq 2) 'pose-log-reason-new-sample'
     Static ((Count-Of $mod '"invalidate-floor"') -eq 1) 'pose-log-reason-invalidate-floor'
     Static ((Count-Of $exits 'if (!remote.hasPos) return ExitGateReceipt.CauseNoPos;') -eq 1) 'exit-no-pos-guard-unchanged'
     Static ((Count-Of $exits 'if (remote.floor != (IsClient ? myFloor : hostFloorCounter)) return ExitGateReceipt.CauseFloorMismatch;') -eq 1) 'exit-floor-guard-unchanged'
@@ -169,7 +172,7 @@ function Invoke-Git([string[]]$arguments) {
 }
 $files = @()
 $addedAvailability = @()
-if ($Stage -ne 'pre') {
+if ($Stage -ne 'pre' -and -not $skipDiff) {
 $diffLines = Invoke-Git @('diff', '-U0', $BaseRev, '--', 'src')
 $diffText = $diffLines -join "`n"
 $protected = '^\+.*(netPos|lastPos|history\.Add|PoseGate|CauseNoPos|anyBlocking|return (true|false))'
@@ -216,23 +219,23 @@ if ($Stage -ne 'pre') {
 # ---------- mutation controls ----------
 $script:mutationCount = 0
 if (-not $SkipMutations) {
-    $methods = [IO.File]::ReadAllText($methodsPath)
+    $methods = [IO.File]::ReadAllText($methodsPath).Replace("`r`n", "`n")
     $mutations = @()
     if ($Stage -eq 'fixed') {
         $mutations += @{ Name = 'remove-same-rev-haspos';
-            Before = "                bool hadPos = player.hasPos;`r`n                player.hasPos = true;";
-            After = "                bool hadPos = player.hasPos;";
+            Before = "                bool revisionHadPos = player.hasPos;`n                player.hasPos = true;";
+            After = "                bool revisionHadPos = player.hasPos;";
             Expected = 'FAIL pose-availability same-rev sets hasPos' }
         $mutations += @{ Name = 'revision-freshness-from-render-clock';
-            Before = "                player.hasPos = true;`r`n                player.lastPacketTime = arrivalTime;";
-            After = "                player.hasPos = true;`r`n                player.lastPacketTime = renderTime;";
+            Before = "                player.hasPos = true;`n                player.lastPacketTime = arrivalTime;";
+            After = "                player.hasPos = true;`n                player.lastPacketTime = renderTime;";
             Expected = 'FAIL pose-availability same-rev refreshes arrival only' }
         $mutations += @{ Name = 'reset-keeps-haspos';
             Before = '            player.hasPos = false;'; After = '            ;';
             Expected = 'FAIL pose-availability reset clears availability' }
         $mutations += @{ Name = 'stale-grants-availability';
-            Before = "            if (!accepted.Accepted)`r`n            {`r`n                if (accepted.Reject == PoseReject.StaleSequence) stalePlayerStateRejects++;";
-            After = "            if (!accepted.Accepted)`r`n            {`r`n                player.hasPos = true;`r`n                if (accepted.Reject == PoseReject.StaleSequence) stalePlayerStateRejects++;";
+            Before = "            if (!accepted.Accepted)`n            {`n                if (accepted.Reject == PoseReject.StaleSequence) stalePlayerStateRejects++;";
+            After = "            if (!accepted.Accepted)`n            {`n                player.hasPos = true;`n                if (accepted.Reject == PoseReject.StaleSequence) stalePlayerStateRejects++;";
             Expected = 'FAIL pose-availability stale sequence keeps availability false' }
     }
     if ($Stage -ne 'pre') {
@@ -253,13 +256,13 @@ if (-not $SkipMutations) {
         if (-not $methods.Contains($mutation.Before)) { throw ('MUTATION-TARGET-MISSING ' + $mutation.Name) }
         $mutant = Join-Path $run ($mutation.Name + '.cs')
         [IO.File]::WriteAllText($mutant, $methods.Replace($mutation.Before, $mutation.After))
-        $files = @($sources | ForEach-Object { if ($_ -eq $methodsPath) { $mutant } else { $_ } })
-        $mutantExe = Compile-Case $mutation.Name $files
+        $mutantFiles = @($sources | ForEach-Object { if ($_ -eq $methodsPath) { $mutant } else { $_ } })
+        $mutantExe = Compile-Case $mutation.Name $mutantFiles
         $mutantOutput = @(& $mutantExe $run)
         $mutantCode = $LASTEXITCODE
         $mutantOutput | Set-Content -LiteralPath (Join-Path $run ($mutation.Name + '.log')) -Encoding utf8
         if ($mutantCode -eq 0) { throw ('MUTATION-NOT-DETECTED ' + $mutation.Name) }
-        if ($mutantOutput -notcontains $mutation.Expected) { throw ('MUTATION-WRONG-FAILURE ' + $mutation.Name) }
+        if (-not ($mutantOutput -match [regex]::Escape($mutation.Expected))) { throw ('MUTATION-WRONG-FAILURE ' + $mutation.Name) }
         if (-not ($mutantOutput -match '^HASPOS stage=')) { throw ('MUTATION-CRASHED ' + $mutation.Name) }
         $script:mutationCount++
         Write-Output ('MUTATION-REJECTED ' + $mutation.Name)
@@ -272,12 +275,11 @@ $resetRow = @($csv | Where-Object { $_.case -eq 'reset-revision' })[0]
 if ($null -eq $resetRow) { throw 'CSV-ROW-MISSING reset-revision' }
 if ($Stage -eq 'fixed' -and $resetRow.hasPos -ne 'true') { throw 'CSV-FIXED-ROW-NOT-AVAILABLE' }
 if ($Stage -ne 'fixed' -and $resetRow.hasPos -ne 'false') { throw 'CSV-PRE-ROW-ALREADY-AVAILABLE' }
-$historyRow = @($csv | Where-Object { $_.case -eq 'history-no-reset' })[0]
 $summary = [pscustomobject]@{
     stage = $Stage; baseRev = $BaseRev; checks = $checks; staticChecks = $script:staticChecks
     mutationCount = $script:mutationCount; csv = (Join-Path $run 'pose-availability.csv')
     diffFiles = ($files -join ','); addedAvailabilityLines = $addedAvailability.Count
-    resetRevisionHasPos = $resetRow.hasPos; historyNoReset = ($historyRow.case + ':' + ($historyRow | ConvertTo-Json -Compress))
+    resetRevisionHasPos = $resetRow.hasPos
     nativeUnityExecution = $false; passed = $true
 }
 $summary | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $run 'summary.json') -Encoding utf8

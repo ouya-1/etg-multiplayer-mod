@@ -283,6 +283,9 @@ namespace EtgMultiplayer
 #if POSE_COUNTERS
             CheckEq(LogCount("reason=reset"), 1, "pose-counters migration log reset");
 #endif
+            // Move the receiver clock so arrival freshness and the source render stamp differ:
+            // a mutation that refreshes lastPacketTime from renderTime must go red.
+            Time.unscaledTime = 10.5f;
             float arrival = p.SampleArrivalTime();
             // Same source sample (seq + tick unchanged), changed payload = revision.
             p.ApplyRemotePose(Pose(Box(1, 1, 16, 16), 10, 1000, 2, 1.3f, 1.1f, 2f, 0, 3, 5, 130),
@@ -414,7 +417,7 @@ namespace EtgMultiplayer
             // fail-closed must survive the fix: floor mismatch and staleness still veto.
 #if POSE_AVAILABILITY_FIX
             p.ResetRemotePoseSpatialState(remote);
-            p.ApplyRemotePose(Pose(Box(1, 1, 16, 16), 10, 1000, 2, 1.2f, 1f, 2f, 0, 3, 5, 130),
+            p.ApplyRemotePose(Pose(Box(2, 2, 16, 16), 10, 1000, 2, 1.3f, 1f, 2f, 0, 3, 6, 132),
                 remote, new PeerHandle(1), 1u);
             string fixedCause = p.ExitGatePositionCause(1, true, true);
             p.hostFloorCounter = 3;
@@ -464,7 +467,7 @@ namespace EtgMultiplayer
             CheckEq(p.poseRxBySlot[1], 2, "pose-counters bad slot not counted per slot");
 
             byte[] badFootprint = Pose(Box(0, 0, 16, 16), 3, 1100, 2, 1.2f, 1f, 2f, 0, 3, 4, 128);
-            badFootprint[RoomFootprintWire.Offset + 1] = 2;
+            badFootprint[RoomFootprintWire.Offset] = 2;
             p.ApplyEnvelopedRemotePose(badFootprint, handle, envelope);
             CheckEq(p.poseDropFootprint, 1, "pose-counters footprint drop counted after arrival");
             CheckEq(p.poseRxBySlot[1], 3, "pose-counters footprint drop counted after arrival at slot");

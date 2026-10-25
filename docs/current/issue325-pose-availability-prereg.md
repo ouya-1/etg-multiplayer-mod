@@ -17,6 +17,7 @@
   2. **语义修复独立成立**（C2）——「同一源样本的修订包更新了位置值却不置可用性」在语义上就是错的（**R21**），**不依赖 A 侧窗口数据**；
   3. 机制定性（H1/H2/H3）**留给下一窗按 C1 计数判读**，本 PREREG 不预设真因。
 - **v2.1 补充（GO 前、同窗内，不改变任何判据）**：①补录一条 C2 会波及的现有断言 —— `tests/test_room_admission.ps1:140` 的变异负控 `corners-not-hashed` 的 `Expected` 字符串引用了旧 token；C2 改名后必须同步该 `Expected`（否则既有门会以「mutant 未检出」假红）。②登记一条台账事实（R20 同族，sisyphus 要求）：`poseSourceTick` 的注释宣称「源时钟跨层存活」，但**实际承载者是 `RemotePoseWatermark` 的 `SourceMs/HasSourceMs/AnchorTick/AnchorLocal`，不在 `Peer.poseSourceTick` 字段里**；该字段只写不读。③排期约束：GO-77b3 窗口绑 `src=3312b24a`，**收窗并收到 GO 之前不合并、不动 `src`**。
+- **v2.3 补充（GO 前、同窗内）**：①C2 代码块按实现补 `bool revisionHadPos` 守卫（CS0136：同方法普通路径已用 `hadPos`）；②§6.4 C2 计数口径修正为「`player.hasPos = true;` base 2 + 新增 1 = 3」；③§6.5 增记两档模拟验证（C1-only 与 C1+C2，真实 `src` 未动）。
 - **v2.2 补充（GO 前、同窗内；改的是离线门口径，不动产品判据）**：
   1. **N7 口径修正**：`history` 的既有语义是「同 seq 修订**原地替换**最新样本、不增长」（`src/EtgMultiplayerSampleHistory.cs:99-107`）；**重置后第一个修订**会把 0 补成 1，其后重复修订保持 1。故 N7 拆两段：**无重置修订 ⇒ 长度不变**（独立分母＝驱动的普通样本数 3）、**重置后修订 ⇒ 长度恒为 1**（独立分母＝驱动的修订数/重置次数），并打 `history-drift driven=/before=/after=`。v2 §6.3 N7 原「`historyDelta==k`」**作废**（k 不是先验量，属自造分母）。
   2. **新增 P7（静态）**：`poseTx` 无法离线动态执行（发送路径依赖 Unity 主循环），改由门内**静态断言**证明：恰好一处、位于 `playerStateSendSeq++` 之后与 `BuildPlayerStatePacket` 之前、且被 `[diag]` 打印。
@@ -107,10 +108,13 @@ B 的「强版本」（重置时同时清 watermark 的 `HasPoseSeq/LastPayloadH
 // known on this floor and that the link is alive, so availability follows
 // even though the sample's own clocks (lastPoseRenderTime/poseUpdatedAt)
 // must keep the original source spacing.
+bool revisionHadPos = player.hasPos;
 player.hasPos = true;
 player.lastPacketTime = arrivalTime;
-LogPoseAvailability(player, true, "same-rev", poseSeq);
+if (!revisionHadPos) LogPoseAvailability(player, true, "same-rev", poseSeq);
 ```
+
+（`revisionHadPos` 而非 `hadPos`：同一方法里普通路径也用 `hadPos`，C# 5 的 CS0136 禁止子作用域先声明同名局部 —— 这是 C2 编译期约束，不是语义改动。）
 
 时钟语义：`lastPoseRenderTime` 与 `poseUpdatedAt` **不刷新**（样本本身没变新），只刷新**到达**新鲜度（`Mod.cs:296` 注释：`lastPacketTime` 是 arrival freshness，never source render time）⇒ 与 `:556-559` 的普通样本语义一致。
 
@@ -207,15 +211,28 @@ git diff --numstat -- src
 
 门内断言（`Expected*` 均为**独立字面常量**，与实际输出不符即 DRIFT/throw）：
 - C1：`git diff -U0 -- src` 的**删行**不得命中上面 P1/P2 的正则；文件集 == `{EtgMultiplayerSession.cs, EtgMultiplayerMod.cs}`；被保护的 4 个赋值行在 HEAD 中逐字存在且计数与 base 相同（`hasPos = true` 1、`hasPos = false` 1、`lastPacketTime = arrivalTime` 1、`lastPacketTime = lastPoseRenderTime = poseUpdatedAt = -99f` 1）。
-- C2：文件集 == `{EtgMultiplayerSession.cs}`；删行为空；两个赋值在 **HEAD 文件里各出现恰好 2 次**（base 1 + 新增 1），**diff 的 `+` 行各恰好 1 条**；`+…netPos/lastPos/history.Add/PoseGate` 为空。
+- C2：文件集 == `{EtgMultiplayerSession.cs}`；删行为空；`player.hasPos = true;` 在 HEAD 文件里出现 **3 次**（base 2 处：`Session.cs:558` 普通路径 + `:683` legacy 防御路径；C2 新增 1 处），`player.lastPacketTime = arrivalTime;` 出现 **2 次**（base 1 + 新增 1），**diff 的 `+` 行各恰好 1 条**；`+…netPos/lastPos/history.Add/PoseGate` 为空。
 - 另钉死 `ExitGatePositionCause` 的 guard 行（`!connected`/`no-entry`/`no-pos`/`floor-mismatch`/`stale`）在 C2 后逐字未动（防「顺手放行」）。
 
-### 6.5 修前基线捕获记录（P8 的来源，已执行）
+### 6.5 修前基线捕获与两档模拟验证记录（均已执行；真实 `src` 未动）
+
+**A. 修前基线（P8 来源）**
 
 - 命令：`pwsh ./tests/test_haspos_availability.ps1 -Stage pre -SkipMutations`（产品 `src` 树 `3312b24a`，未改任何 `src`）。
 - 结果：`HASPOS stage=pre checks=33 failures=0 nativeUnityExecution=false`；CSV：`reset-revision` = `netPos/lastPos (1.3,1.1,2) / floor=2 / poseUpdatedAt=-99 / lastPoseRenderTime=-99 / lastPacketTime=-99 / hasPos=false / history=1`；`new-sample-after-reset` = `(1.2,1,2) / floor=2 / poseUpdatedAt=10 / lastPoseRenderTime=10.05 / lastPacketTime=10 / hasPos=true / history=1`。
 - 冻结件：`tests/fixtures/pose-availability/base-3312b24a.json`（比对 10 字段，排除按设计变化的 `hasPos`/`lastPacketTime`）。
 - 反证门确实挂在产品上：C1 未落地时 `-Stage counters` 以 `PRODUCT-LOG-MISSING LogPoseAvailability` 拒绝运行（已实测）。
+
+**B. 两档模拟验证（在 `build/325-sim-c1`、`build/325-sim` 的 `src` 副本上打补丁，非真实树；`git rev-parse HEAD:src` 仍 = `3312b24a`）**
+
+| 档 | 树 | 结果 |
+| --- | --- | --- |
+| `-Stage counters` | 只打 C1（Session+Mod 计数/日志） | `checks=45 failures=0`、`staticChecks=51` 全过、**4 个计数变异负控全部被拒**；`reset-revision.hasPos=false`（可用性仍按修前） |
+| `-Stage fixed` | C1+C2 | `checks=49 failures=0`、`staticChecks=51` 全过、**8 个变异负控全部被拒**（含 `remove-same-rev-haspos` / `revision-freshness-from-render-clock` / `reset-keeps-haspos` / `stale-grants-availability`）；`reset-revision.hasPos=true`、`gate-before cause=null`、冻结基线 **20/20 字段相等** |
+
+- 两档都用 `-RepoRoot <scratch>` 跳过 `git diff`（scratch 非 git 树）；**机械 diff 断言只在真实树上跑**（GO 后 C1/C2 各自提交前各一次）。
+- 这证明「先计数、后语义」两提交可在同一门上分别验收：C1 门不依赖 C2 的可用性行为，C2 门仍保留 C1 全部计数断言。
+- 模拟补丁只存在于 `build/`（构建产物、不入库）；真实 `src` 应用在 GO 之后。
 
 ## 7. 原生窗验收（由 prometheus 执行；本 lane 不开窗）
 
