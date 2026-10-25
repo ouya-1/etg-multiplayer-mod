@@ -16,6 +16,7 @@
   1. **计数先行**（C1，零行为改动）——先把「到达 / 丢弃 / 同源修订 / 水位」变成可区分读数；
   2. **语义修复独立成立**（C2）——「同一源样本的修订包更新了位置值却不置可用性」在语义上就是错的（**R21**），**不依赖 A 侧窗口数据**；
   3. 机制定性（H1/H2/H3）**留给下一窗按 C1 计数判读**，本 PREREG 不预设真因。
+- **v2.1 补充（GO 前、同窗内，不改变任何判据）**：①补录一条 C2 会波及的现有断言 —— `tests/test_room_admission.ps1:140` 的变异负控 `corners-not-hashed` 的 `Expected` 字符串引用了旧 token；C2 改名后必须同步该 `Expected`（否则既有门会以「mutant 未检出」假红）。②登记一条台账事实（R20 同族，sisyphus 要求）：`poseSourceTick` 的注释宣称「源时钟跨层存活」，但**实际承载者是 `RemotePoseWatermark` 的 `SourceMs/HasSourceMs/AnchorTick/AnchorLocal`，不在 `Peer.poseSourceTick` 字段里**；该字段只写不读。③排期约束：GO-77b3 窗口绑 `src=3312b24a`，**收窗并收到 GO 之前不合并、不动 `src`**。
 
 ## 0. 硬边界（越界即退回）
 
@@ -34,6 +35,7 @@
 - `:526-527` 在分支**之前**写 `hasPoseSourceTick/poseSourceTick`；`:528-545` `if (accepted.SameSampleRevision) { … }` 更新 `netPos/lastPos/history/flags/floor` 后 `return`，**不置 `hasPos`、不更新 `lastPacketTime`**；`:556-559` 仅正常路径置位（`lastPacketTime = arrivalTime`、`hasPos = true`、`poseUpdatedAt = arrivalTime`）。
 - `:533` `prevNetPos = player.hasPos ? player.netPos : position;` ⇒ C2 之后同一行会因 `hasPos` 翻真而改变**输入选择**（不是改数值，见 §4.3 显式声明）。
 - **`poseSourceTick` 在产品里只写不读**：`grep -rn 'poseSourceTick' src/` = 2 处（声明 `src/EtgMultiplayerMod.cs:343`、写入 `src/EtgMultiplayerSession.cs:527`）⇒ 方案 B 的原样形式（清 `poseSourceTick`）**不可能改变任何分支**。
+  - 台账（R20 同族，sisyphus 已收录）：`:345-347` 注释宣称「source sequence/clock 必须跨换层存活」，但**实际承载者不是该字段**，而是 `RemotePoseWatermark.SourceMs/HasSourceMs/AnchorTick/AnchorLocal`（`ResetRemotePoseSpatialState` 从不清 watermark）。**注释宣称 ≠ 实际承载**，后续引用该注释的判据必须先核对真实消费者。
 - 计数/日志缺口（R21/R20 同族，本票 C1 要补）：
   - `:440` `envelopedPosePacketsIn++` 已存在（`[diag] envPoseIn:`），但**不是 per-slot**；
   - `:441-442`（slot 越界）与 `:491`（`RoomFootprintWire.TryRead` 失败）**静默 `return`，无计数**；
@@ -113,6 +115,7 @@ LogPoseAvailability(player, true, "same-rev", poseSeq);
 | --- | --- | --- |
 | `tests/RoomAdmissionTests.cs:515-516` | `remote.lastPacketTime == acceptedTime`，token `same sample corner revision updates without refreshing time` | **必改**：`lastPacketTime == Time.unscaledTime`（该用例 `10.5`）；token 改名 `same sample corner revision refreshes arrival freshness only`（R20：名字必须与实际测到的一致） |
 | `tests/RoomAdmissionIntegrationTests.cs:145-149` | `lastPacketTime == 10 && poseUpdatedAt == 10 && lastPoseRenderTime == renderBefore`，token `same-sample revision cannot refresh either clock` | **必改**：`lastPacketTime == 11.6`（该用例 `Time.unscaledTime`）；`poseUpdatedAt==10`、`lastPoseRenderTime==renderBefore` **保持**；token 改名 `same-sample revision refreshes arrival only, not the source clocks` |
+| `tests/test_room_admission.ps1:140` | 变异负控 `corners-not-hashed` 的 `Expected = 'FAIL same sample corner revision updates without refreshing time'` | **必改**（v2.1 补录）：同步为新 token；否则既有门会以「Mutation not detected」假红 |
 | `tests/RoomAdmissionIntegrationTests.cs:181-184` | teardown 后 `!peer.hasPos && history.Count==0 && lastPacketTime<0 && …` | **不改**：读的是「重置本身」，该处无包进入 |
 | `tests/RoomAdmissionIntegrationTests.cs:129/135/140/156` | 普通样本/队列/源时钟断言 | **不改**（非修订路径未被触及） |
 | `tests/HeartbeatPoseTests.cs:180` | 心跳不得刷新 `lastPacketTime/poseUpdatedAt` | **不改**（心跳路径本票不动） |
@@ -197,7 +200,7 @@ git diff --numstat -- src
 
 门内断言（`Expected*` 均为**独立字面常量**，与实际输出不符即 DRIFT/throw）：
 - C1：`git diff -U0 -- src` 的**删行**不得命中上面 P1/P2 的正则；文件集 == `{EtgMultiplayerSession.cs, EtgMultiplayerMod.cs}`；被保护的 4 个赋值行在 HEAD 中逐字存在且计数与 base 相同（`hasPos = true` 1、`hasPos = false` 1、`lastPacketTime = arrivalTime` 1、`lastPacketTime = lastPoseRenderTime = poseUpdatedAt = -99f` 1）。
-- C2：文件集 == `{EtgMultiplayerSession.cs}`；删行为空；`+player.hasPos = true;` 与 `+player.lastPacketTime = arrivalTime;` 各**恰好 2 行**（原有 1 + 新增 1），`+…netPos/lastPos/history.Add/PoseGate` 为空。
+- C2：文件集 == `{EtgMultiplayerSession.cs}`；删行为空；两个赋值在 **HEAD 文件里各出现恰好 2 次**（base 1 + 新增 1），**diff 的 `+` 行各恰好 1 条**；`+…netPos/lastPos/history.Add/PoseGate` 为空。
 - 另钉死 `ExitGatePositionCause` 的 guard 行（`!connected`/`no-entry`/`no-pos`/`floor-mismatch`/`stale`）在 C2 后逐字未动（防「顺手放行」）。
 
 ## 7. 原生窗验收（由 prometheus 执行；本 lane 不开窗）
