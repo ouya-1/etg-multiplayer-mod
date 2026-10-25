@@ -880,4 +880,29 @@ ELEVATOR-DIAG-CHECKS checked=20 triStateCases=4/4 negativeControls=5/5 failed=[]
 - 注：`S8` 的字段清单漂移断言与 `S6` 的分母恒等式是 ⑤ 的机械保证；`D10` 是 ②③ 的计数器保证。
 
 ---
+### 9.20 GO-92b 收窗（窗口失败，未产生任何产品读数）
+
+#### 窗口事实（原文照抄两行诊断）
+```
+A2013 phase=after-depart arrived=false rawState=[Tribool] 2 clip=bullet_elevator_open completedHooks=1 departPath=platform-trigger floorBefore=1 floorAfter=2
+A4909 phase=after-depart arrived=false rawState=[Tribool] 1 clip=bullet_elevator_open completedHooks=0 departPath=native-DoDeparture-fallback floorBefore=2 floorAfter=2
+```
+- 1→2 成功；2→3 未推进（`floorBefore=2 floorAfter=2`）。两层 prefab 名不同：`Elevator_Departure_Castle(Clone)`（1 层）/ `Elevator_Departure(Clone)`（2 层）。
+
+#### R11 判读：本窗未产生任何产品读数
+- `DRAGUN-WINDOW-PHASES=MISSING(window-never-reached-boss-room)`；`n5=MISSING(同上)`；`windowFull 三值 = observedSeconds=MISSING / threshold=180 / exitReason=MISSING`。
+- 因此本窗**不得**记为产品问题，也不得记任何 N1–N5 通过；票面记 `BLOCKED(route:elevator-unavailable)` + 「本窗未产生任何产品读数」。
+- **`pinUsed=False` 是「没到房门」的后果，不是 pin 失效**（R2 口径）：pin 只在进入 boss 房时才置位。
+
+#### 阳性项（本窗真实成立，可入账）
+- dragun wrapper **`seedArgHits=1`** ⇒ seed 透传存在；`seedBaseline=matches`；`saveIsolation=explicit-dirs`；NRE **A0/B0**；`save.real=unchanged(6/6)`。
+
+#### 电梯差异的机制判读（离线源码核对，`-- src` 0）
+- **产品里没有任何按 prefab 名的匹配**：补丁挂在**类型**上（`src/EtgMultiplayerExits.cs:32-47` 解析 `ElevatorDepartureController.DoDeparture` / `ConfigureOnPlacement` 并 `harmony.Patch`），场景扫描是 `Resources.FindObjectsOfTypeAll<ElevatorDepartureController>()`（`:152-159`），唤醒用 `spawnTransform.position`（`:177`、`:209-225`）。全仓搜 `Elevator_Departure` 只命中一处**注释**（`src/EtgMultiplayerMod.cs:1166`）⇒ **`Castle` 与非 `Castle` 变体的名字差异不是匹配条件，无法解释 `completedHooks=0`**。
+- 反编译侧：`DoDeparture()`（`decompiled/ElevatorDepartureController.cs:494-513`）**先无条件** `m_isArrived = Tribool.Complete`（`:497`），再 `TransitionToDoorClose(...)`（`:512`）；而 `TransitionToDoorClose`（`:280-285`）在 `:284` 才把 `TransitionToDepart` 挂到 `AnimationCompleted`。
+- ⇒ 2 层观测到 `rawState=1`（Ready）且 `completedHooks=0`，**同时** `departPath=native-DoDeparture-fallback`（夹具已反射调用 `DoDeparture()`），**只能意味原方法体没有执行**；产品侧唯一能拦住它的是**我们自己的前缀** `ExitDeparturePrefix`（`src/EtgMultiplayerExits.cs:65-71`：host 侧 `return plugin.EvaluateExitGate(__instance)`，false ⇒ 跳过原方法），而 `EvaluateExitGate` 在「无 blocking 玩家 / 读数不完整」时 **fail-closed**。
+- **结论（待票面确认）**：不是「只匹配 Castle 变体」的产品缺陷；是**离场门在跨层后 veto 了 `DoDeparture`**，且当前**没有任何日志说明 veto 原因**（只有成功才打 `Exit gate open`）⇒ 属**可观测性缺口 + 可能的 fail-closed 误拦**，应以「离场门 veto 原因诊断」立**产品票**，不属于 Dragon 票范围。
+- 另一条待排除项：夹具的 fallback 若打到**另一个实例**（场景里同时存在多层电梯）也会得到同样签名；判别需在 fallback 处打印目标实例 `name` + `GetInstanceID()`，见随后草案。
+
+---
 `rebaselined:a6b820f→de8a41c→89bf7d2→a081604→ae8ab8a→69bcc85→32ed5e5, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation closed, §9.8 minos text fixes, §9.9 fixture, §9.10 main-runner precheck + N1-N5 bindings, §9.11 pin + final precheck)`
