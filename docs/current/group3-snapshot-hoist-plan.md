@@ -48,12 +48,15 @@
 | beholster | 120 | `tests/fixtures/boss-presentation-beholster-room/fixture.json:25` | `tests/fixtures/boss-presentation-beholster-room/RealPlayBossPresentationBeholster.cs:22` |
 | bulletking | 120 | `tests/fixtures/boss-presentation-bulletking-room/fixture.json:15` | `tests/fixtures/boss-presentation-bulletking-room/RealPlayBossPresentationBulletKing.cs:212` |
 | dragun | 180 | `tests/fixtures/boss-presentation-dragun-room/fixture.json:15` | `tests/fixtures/boss-presentation-dragun-room/RealPlayBossPresentationDragun.cs:23` |
-| gorgun | 150 | `tests/fixtures/boss-presentation-gorgun-room/fixture.json:12` | `tests/fixtures/boss-presentation-gorgun-room/RealPlayBossPresentationGorgun.cs:19` |
+| gorgun | 120 | `tests/fixtures/boss-presentation-gorgun-room/fixture.json:12` | `tests/fixtures/boss-presentation-gorgun-room/RealPlayBossPresentationGorgun.cs:16` |
 | gull | 240 | `tests/fixtures/boss-presentation-gull-room/fixture.json:21` | `tests/fixtures/boss-presentation-gull-room/RealPlayBossPresentationGatlingGull.cs:535` |
 | highpriest | 120 | `tests/fixtures/boss-presentation-highpriest-room/fixture.json:15` | `tests/fixtures/boss-presentation-highpriest-room/RealPlayBossPresentationHighPriest.cs:40` |
 | treadnaught | 240 | `tests/fixtures/boss-presentation-treadnaught-room/fixture.json:14` | `tests/fixtures/boss-presentation-treadnaught-room/RealPlayBossPresentationTreadnaught.cs:92` |
 
-- **禁止互引**：9 个夹具的 budget 分布于 `120/150/180/240` 四档（gull=240、BK=120），**`windowFull` 一律按本夹具自己的 budget 判**。**`#80` 的 101 s 窗 < gull 的 240 s**；**这个 240 与 Lead 撤回的「窗存活 ≥ 240 s」是两个不同的 240，不得混引**。
+- **本表由脚本生成，不手抄**（`for d in advanced-dragun ammoconda beholster bulletking dragun gorgun gull highpriest treadnaught; do` → `fixture.json` 取 `"observationSeconds"` 值 + 行号、驱动里取 `observationSeconds = Nf` 值 + 行号 → 逐行打印；生成输出已贴在送签报文里）。**上一版我手抄时 gorgun 写错（150 / `:19`），实测为 120 / `:16`** —— 这正是「手抄即风险」的实例。
+- **一致性核对结论（脚本复算）**：9/9 夹具的驱动字面量与 `fixture.json` 同值（`advanced-dragun 180 · ammoconda 240 · beholster 120 · bulletking 120 · dragun 180 · gorgun 120 · gull 240 · highpriest 120 · treadnaught 240`）。
+- **禁止互引**：实际分布为 **`240×3 / 180×2 / 120×4`（120 最多，不是 240）**；**`windowFull` 一律按本夹具自己的 budget 判**。**`#80` 的 101 s 窗 < gull 的 240 s**；**这个 240 与 Lead 撤回的「窗存活 ≥ 240 s」是两个不同的 240，不得混引**。
+- **两条工具纪律（本批台账）**：①**以「找某值」的命中推断分布是循环测量**（`grep '= 240f'` 命中 3 个 ≠ 240 是多数值）；②**截断类错误只有两种手段能抓**——**白名单/词表**（如 `Test_CompileOnlyTouchedAcceptable` 的 `True`/`no-touched-cs`）或**引整行原文**；**没有白名单且只引值时，截断永远静默**（`no-touched-cs → no` 能被抓住纯属该 token 恰有白名单）。
 
 ## 边界
 不动 `Apply`/阈值/状态串；`observation.status` 仍 `INCOMPLETE(read-only-sample-only)`；无原生窗；不合入、不重开 `#80`。
