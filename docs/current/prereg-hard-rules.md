@@ -91,6 +91,20 @@ GO 首行必须回显：DLL sha256（lower+UPPER）/ bytes / mtime / rsp sha256�
 1. `awk '/\r/'` 数出「CR 行 0 ⇒ 仓库皆 LF」⇒ 实际是 awk 不解释 `\r`（工具语义不支持该现象的解释，见 R14）；
 2. GO-SEED-3 观测到 `pinBeforeClear` 0→1→1 ⇒ 我据此要立「多 run 一律不可用」⇒ 实际探针在生成前已清 pin（`GenerationProbe.cs:175`，同一协程步内），floor 选择上多 run 仍可比。
 
+## R17 重跑三分法 + 窗口必须回执代码身份
+改了哪一层，就跑到哪一层，**不许写笼统的「按口径无需重跑」**：
+1. 改 `src/**` ⇒ **必跑 `-BuildOnly`**（报 `errors=` / `warnings=` + 产品路径基线）；
+2. 改 C# 夹具/探针（`tests/*.cs`）⇒ **必跑 `-CompileOnly`**（报 `warnings=` + `SOURCES=`）；
+3. **只改 `.ps1` 门脚本** ⇒ **只跑该门**（报文写「仅改门脚本，已跑该门 X」）；
+4. 跨类按**最高要求**（`src` + 夹具 ⇒ 两条都跑）。
+
+**窗口必须回执代码身份**：`git rev-parse <rev>:src`（`HEAD_src=`）+ 已签 patch sha8；
+并保存那次 `COMPILE_ONLY_SOURCES` 清单（或 `SOURCES=` 数值 + 清单 sha）。
+没有清单，「窗口 warnings 与探针基线差多少」只能永远写「未归因」。
+
+**身份不可跨基线拼接**：`src` 树变化前后跑出的窗口读数**不是同一产品**，不得拼同比；
+`src` 树一变，必须重新基线化（新 `src` 树 + 新 canonical patch + 新 `-BuildOnly` 读数）。
+
 ## R15 附则：warnings 基线必须按路径 + 源码集绑定
 报 `warnings=` 时必须同时给 **路径 + 基线 + 源码集**，例如
 `warnings=147 baseline=147(probe@077deb18, SOURCES=133) 未增`。
