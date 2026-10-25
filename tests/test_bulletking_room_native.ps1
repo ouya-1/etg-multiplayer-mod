@@ -136,7 +136,24 @@ $observerBody = [regex]::Replace($observerText, $bkBlock, '')
 Assert (-not $observerBody.Contains('unobserved(not-implemented)')) 'driver never emits unobserved(not-implemented) (Lead ruling)'
 Assert ($observerText.Contains('BK-VERDICT-BEGIN')) 'driver carries the mirrored verdict block'
 Assert ($verdictsText.Contains('NotImplemented = "unobserved(not-implemented)"')) 'verdict logic names the forbidden stub value once'
-Assert ($verdictsText.Contains('unobserved(phase-absent)')) 'phase-absent is a named, allowed empty state'
+Assert ($verdictsText.Contains('unobserved(phase-absent:')) 'phase-absent is a named, allowed empty state'
+# Lead 2026-10-25：观察器没启动 ⇒ never-entered-boss-room；进房没采到 ⇒ no-samples。两者语义不同，各断言一条。
+Assert ($verdictsText.Contains('NeverEntered = "unobserved(phase-absent:never-entered-boss-room)"')) 'verdict logic defines the never-entered marker'
+Assert ($verdictsText.Contains('NoSamples = "unobserved(phase-absent:no-samples)"')) 'verdict logic defines the entered-but-no-samples marker'
+Assert ($observerText.Contains('BkReadings.enteredRoom = true')) 'observer marks enteredRoom when the boss is seen'
+# 断言必须打在**真正发射日志的代码行**上（注释里也出现同样的词，只 Contains 会被注释骗过）。
+Assert ($observerText.Contains('BulletKingLog("BK-OBSERVER attach role=')) 'observer emits the attach line (gull-verified shape)'
+Assert ($observerText.Contains('BulletKingLog("BK-ALIVE role=')) 'observer emits the heartbeat line'
+Assert ($observerText.Contains('BulletKingLog("BK-SUMMARY role=')) 'observer emits the summary line'
+Assert ($observerText.Contains('BulletKingLog("BK-OBSERVER exit role=')) 'observer emits the exit line'
+Assert ($observerText.Contains('windowFull=')) 'summary publishes windowFull'
+Assert ($observerText.Contains('BossFixtureRegistrationIdentity.observationSeconds')) 'budget comes from fixture.json, never hardcoded'
+Assert (-not ($observerBody -match '>=\s*120')) 'no hardcoded 120 s window threshold in the driver body'
+Assert ($observerText.Contains('float limit = started + BossFixtureRegistrationIdentity.observationSeconds;')) 'window limit is computed from the fixture budget'
+$hardBudgetLines = @($observerText -split "`n" | Where-Object { $_ -match '120f' })
+Assert-Eq ($hardBudgetLines.Count) 1 'only one 120f literal in the driver (the fixture identity declaration)'
+Assert ($hardBudgetLines[0] -match 'observationSeconds\s*=\s*120f') 'the single 120f literal is the identity declaration, not a window limit'
+Assert ($observerText -match '(?m)^\s*finally\s*$') 'summary runs in finally so a disposed window still reports'
 Assert ($verdictsText.Contains('MISSING(input-dropped)')) 'dropped input is explicitly marked, never silent zero'
 Assert ($verdictsText.Contains('UNCOVERED(product-gap:client-boss-intro-gull-only)')) 'verdict logic carries the A-class intro stamp'
 

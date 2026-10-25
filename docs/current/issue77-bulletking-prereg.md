@@ -582,7 +582,7 @@ Lead 要求每张 Boss 票在 PREREG 里二选一声明客机入场回放入口�
   自证覆盖：**每字段最小合成用例**（host 全相位 / client 全相位 / 全 phase-absent / 王座计数未知 -1）；**负控**（root 签名置 null、wall 置 null、`lights=-1`、`hatEvents=-1` 都必须显式 `MISSING(input-dropped)`，`readings=null` 必须抛 `ArgumentNullException`）；**禁值断言**（任何字段都不得出现 `unobserved(not-implemented)`）。分析器自检 8 条 = 2 正向 + 6 负向（桩串、root 不一致、字段缺失、N1 未盖章、输入被删、observed vs absent）。
 - **门级负控（实机化的两条）**：删掉 driver 的 `BulletKingObservation.N3 = n3;` → 合规门红（`ASSERT FAILED: observer assigns observation.N3`）；把内联块改一个字 → statics 红。两者都当场复原并复跑绿。
 - **`-CompileOnly`（真编译验证，非纸面）**：`COMPILE_ONLY_EXIT=0`、`COMPILE_ONLY_SOURCES=133`、`COMPILE_ONLY_FIXTURE_INCLUDED=True`、**error CS=0**（145 warning 全部来自他人 harness 文件）。过程中踩到并修掉一个真坑：`out string triple` 的内联声明是 C# 7，而 runner 用 `-langversion:5` 编夹具 driver ⇒ 11 条 error CS；改成 C# 5 的先声明后 `out` 后归零。
-- **资产表口径（epoch 24 起强制）**：`docs/current/boss-asset-table-20261025.md:49` 的本票行 = `#77 | Bullet King | floor 1 | CASTLEGEON | ffca09398635467da3b1f4a54bcfda80 | BulletKingRoom01 | unverified`；表里注明「guid 已原生取证；**房名待窗口钉死**（否则 `INVALID(fixture:seed-baseline-diverged)`）」。因此本票记 **`UNVERIFIED(asset:bulletking-room-name)`**：`BulletKingRoom01` 是生成器输入，真名由窗口第一次运行钉死；房名不符时 `run.ps1` 的 roomEntry 断言会直接拒收，不会静默通过。guid / 层 / tileset 与表一致，无需改。
+- **资产表口径（epoch 24 起强制）**：`docs/current/boss-asset-table-20261025.md:68` 的本票行 = `#77 | Bullet King | floor 1 | CASTLEGEON | ffca09398635467da3b1f4a54bcfda80 | BulletKingRoom01 | unverified`；表里注明「guid 已原生取证；**房名待窗口钉死**（否则 `INVALID(fixture:seed-baseline-diverged)`）」。因此本票记 **`UNVERIFIED(asset:bulletking-room-name)`**：`BulletKingRoom01` 是生成器输入，真名由窗口第一次运行钉死；房名不符时 `run.ps1` 的 roomEntry 断言会直接拒收，不会静默通过。guid / 层 / tileset 与表一致，无需改。
 - **身份（本次）**
 
 | 项 | 值 |
@@ -594,6 +594,127 @@ Lead 要求每张 Boss 票在 PREREG 里二选一声明客机入场回放入口�
 
 **仍不闭合**：① 零原生证据（窗未开）② 入场段 `UNCOVERED` ③ 房名 `UNVERIFIED(asset:…)` ④ 观察器已自证、已真编译，但**没在真机跑过**。
 
+### 7.15 层判定口径更正（`BossTable_XX` 前缀**不是**层号）+ 本票代码已合入
+
+**sisyphus 2026-10-25 更正**：#80 用 UnityPy 只读实读 `AAA_BOSS_MANAGER.BossFloorData`（pathId 5974075702160152746）得到 8 层权威映射；**不得用资产表前缀推层**（`02a_HighPriest` 属 4 层、`01a_Blobulord` 属隐藏 Sewers、`04_OldKing` 属隐藏 Cathedral）。
+
+**本票核对结果（无需改任何参数）**
+
+| 项 | 本票值 | BossFloorData 权威行 | 一致 |
+| --- | --- | --- | --- |
+| 目标层 | 1 | `01_BulletKing` 属 **1 层 Castle** | ✓ |
+| tileset | `CASTLEGEON`（=2） | 1 层 = Castle `CASTLEGEON`=2 | ✓ |
+| bossGuid | `ffca09398635467da3b1f4a54bcfda80` | `AIActor.EnemyGuid` 已证为身份 guid（同读法 11 个已知 Boss 全等） | ✓ |
+| 房名 | `BulletKingRoom01` | 仍 `UNVERIFIED`（表 :68 与 §7.14 记录一致：待窗口钉死） | 待窗 |
+
+补充口径：本票是**第 1 层**，`BossFloorData` 的层判定与 §4.0 的「原生开局即 1 层、无需电梯下降」结论一致，因此 route 的 `steps[0].expect.floor = 1` 不动。前缀规则只影响他人票（#89/#81/#78），本票不受影响。该更正落在 `578d5b6`，现已随 `d6d4e27` 合入 main；权威行是 `docs/current/boss-asset-table-20261025.md:49`（`BossFloorData[0]` = `Castle` / `2` = `CASTLEGEON` / `BossTable_01_BulletBros` / `01_BulletKing` / `01_GatlingGull`），本票行现为同文件 `:68`（§1.2 插入后行号下移）。
+
+**交付状态（重要）**：本票的 `src`+`tests` 全部改动**已随 `ed16601`（`Merge commit 'dc703c63ab925d49fdea07aa643e3b627bd92ebb'`）进入 main**。因此本分支相对当前 main（`edfaf711c405715e22d1515587e99c7fa78ae5ff`）的**增量补丁为空**：`git diff $(git merge-base main HEAD)..HEAD -- src tests` = 0 文件 / 0 字节（空 diff 的 sha256 = `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`）。本 lane 后续只有文档改动，不再有代码增量。
+
+**仍不闭合**：① 零原生证据（窗未开）② 入场段 `UNCOVERED(product-gap:client-boss-intro-gull-only)` ③ 房名 `UNVERIFIED(asset:bulletking-room-name)` ④ 观察器已自证并真编译，但未在真机运行。
+
+### 7.16 收单形态自评（Lead 收单政策 2026-10-25；本票当前 = 卡住了）
+
+**政策逐条对照**
+
+| 政策条件 | 本票现状 | 结论 |
+| --- | --- | --- |
+| ① 票面 **P0/主判据**全部有真实原生读数且 PASS（不接受推算、不接受主机侧替代客机侧） | **一条都没有**：本票至今**零原生证据**（窗口未开）。现有读数全部是离线门（合成读数 49 条自证、静态断言 111+35）与编译前置门（`-CompileOnly 133/True`），**都不是原生读数** | **不满足** |
+| ② 每条 `UNCOVERED(...)` 有明确归属 | 只有一条：**N1 入场** = `UNCOVERED(product-gap:client-boss-intro-gull-only)` ⇒ 归属 **#317（客机 Boss 入场泛化）**，Lead 已按 A 类批准（§4.0.1）。除此之外本票**没有**其它 UNCOVERED。**承接票约定**：`client-boss-intro-gull-only` 一律归 **#317**；若后续窗口出现其它 `UNCOVERED(product-gap:*)` 通道（`g2-direct-audio` / `dragun-spawnbones-debris` / `room-customAmbient` / `boss-healthbar-jammed` / `jammed-replica-body-parts` / `treadnaught-exhaust-particles` / `treadnaught-hatch-pop` 等），一律归**伞票 #318**；route 能力类归 route v3（#86 需求）或 #318 视内容而定。**不许用「超出本票范围」代替归属。** | **满足** |
+| ③ 每条 `INCOMPLETE(...)` 写清类别，且不含「没实现却当没发生」 | 见下表逐条归类；**不含**「没实现当没发生」：`unobserved(not-implemented)` 被常量、门断言、自证三重禁止（负控实测） | **满足** |
+
+**`INCOMPLETE` / 空值逐条归类（本票可能出现的全部形态）**
+
+| 出现的字符串 | 出处 | 类别 | 说明 |
+| --- | --- | --- | --- |
+| `INCOMPLETE(native-readings-recorded; n1..n5 need per-end cross-check)` | 观察器 status | **量具状态（设计态）** | 观察器**永不**自证 PASS 是 Lead 硬规则；PASS 由分析器交叉判定授予。不是缺陷，也不是「没实现」 |
+| `INCOMPLETE(presentation-not-earned)` | 分析器 | **相位未发生 / 未达判据** | 双端 N2..N5 任一未 observed、或键值不等、或 N1 未按要求盖章 |
+| `INCOMPLETE(receipts)` | 分析器 | **量具缺陷（收据缺失/不一致）** | 收据缺失、productSha256 不一致、dungeonSha 不一致 |
+| `INCOMPLETE(four-lines)` | 共享夹具 | **载具/流程未满足四行** | room/gather/introCardBar 任一未达成 |
+| `unobserved(phase-absent)` | 判据层（N1..N5 任一） | **相位未发生** | 例：N4 没死、N5 墙没开、N1 主机没跑入场；数值仍然写出来（samples= 等），不是空白 |
+| `MISSING(input-dropped)` | 判据层 | **量具缺陷（输入被删/被破坏）** | 采样抛异常或字段为 null 时显式标缺；负控已验证（root=null / wall=null / lights=-1 / hatEvents=-1） |
+| `unobserved(not-implemented)` | —— | **禁止出现** | 常量 NotImplemented + 合规门断言 + 自证 AssertNoStub 三重拦截 |
+
+**本票当前收单形态（三选一）**：**卡住了**，`BLOCKED(native-window-not-scheduled)`。
+
+- 为什么不是「通过关闭」：条件 ① 零原生读数；且 **P0 里的 N1（入场）依赖客机入场回放** —— `#317` 未落地前 N1 不可能有客机侧真实读数 ⇒ **在 `#317` 落地（或 Lead 按 `#317` 的验收口径决定 N1 的处理方式）之前，条件 ① 结构上无法满足**；不得用「超出本票范围」代替归属。
+- 为什么不是「退回修正」：窗口还没跑过，没有任何失败读数，不存在可归因于产品的失败。
+- 解除条件：① prometheus 在 sisyphus 的 GO 下开窗并产出双端收据；② `#317` 落地，或 Lead 按 `#317` 的验收口径决定 N1 的处理方式；③ 分析器交叉判定给 `NATIVE_OBSERVED_REVIEW_REQUIRED`。
+
+**如果窗口跑出读数，形态怎么转**
+
+| 窗口结果 | 形态 | 动作 |
+| --- | --- | --- |
+| N2..N5 双端逐键相等 + N1 按 §4.0.1 盖章（#317 已落地或已获豁免） | **通过关闭** | 交 minos 签；附收据路径、分析器 JSON、productSha256 |
+| 任一 P0 出现失败读数且属产品问题 | **退回修正**（保持 open 回 lane 修） | 不改判据、不放宽阈值；把失败读数与对应 N* 字段原样贴回票里 |
+| 结构不可达（房名始终不符 ⇒ `INVALID(fixture:seed-baseline-diverged)`，或窗口拿不到干净启动） | **卡住了** | 打标签 + 写 `BLOCKED(<具体码>)`，保持 open，并同步更新资产表 :68 的 `UNVERIFIED(asset:bulletking-room-name)` |
+
+**禁止项自检（政策第三条）**
+
+- 不把 UNCOVERED 当 PASS：N1 明文「不得判 PASS」，且只在双端都盖章或都 phase-absent 时才不被判不一致。
+- 不把 INCOMPLETE 当通过：PASS 只能由分析器授予（观察器写死 INCOMPLETE）。
+- 不用「次数够多」替代判据：N2..N5 判据是**逐键相等 / 有序序列相等**，没有任何计数阈值；samples 只作可复核上下文。
+- 不用主机侧读数冒充客机侧：N2..N5 必须**双端**都有 observed 且逐键相等；一端 observed 一端 absent 直接判不一致（分析器自检第 8 条负控即此情形）。
+
+**采样频率与归属（sisyphus 2026-10-25 定口径）**：本票采样 4 Hz（`next = now + 0.25f`），判据为签名/逐键相等；**逐帧级一致性不在本票范围，归 `#316`**。条件②因此有归属。
+
+### 7.17 GO-77 实测后的观察器接线（gull 已验证形态）
+
+**GO-77 实测现象**：A/B 两端都是 `observation.status=INCOMPLETE(native-presentation-not-implemented)`、`N1..N5` 全 `unobserved`、`notes=` 模板串 ⇒ 收据里拿到的是**默认观察对象**，说明收尾代码没跑。
+
+**根因（我这边）**：旧实现的 `SummarizeBulletKingObservation()` 写在 `while` 循环**之后**。窗口切场景 / `StopCoroutine` / Dispose 时协程被中断，循环之后的代码永不执行，于是 N1..N5 / status / notes 一次都没写回，收据只剩默认值。这正是 gull 夹具当年用 `try/finally` 修掉的同一个坑（`RealPlayBossPresentationGatlingGull.cs:571-572` 的原注释就是这件事）。
+
+**本轮接线（照 gull 已验证形态）**
+
+| 形态要素 | 落点 |
+| --- | --- |
+| `BK-OBSERVER attach` 首行（带 role/product/room/bossGuid/targetFloor/budgetSeconds） | `ObserveBulletKingPresentation` 开头 |
+| 每相位一行 `BK-OBSERVER attach role=… phase=… samples=…` | 相位变化时（`BkPhase()`: begin/intro/fight/death/retired/waiting） |
+| `BK-ALIVE observedSeconds=… samples=… phase=…` | 每 2 s（= 8 × 0.25 s） |
+| `0.25 s` 采样与发布节奏 | `next = now + 0.25f` |
+| `observedSeconds` + `exitReason` | `exitReason ∈ {deadline, death-chain, retired, disposed}`，`BkElapsed()` 取整 |
+| `BK-SUMMARY` / `BK-OBSERVER exit` | **`try/finally` 的 finally 里**，协程被 Dispose 也照样出收尾 |
+| `windowFull` | `BulletKingObservationVerdicts.WindowFull(observedSeconds, exitReason, budgetSeconds)`；`budgetSeconds` 来自 `BossFixtureRegistrationIdentity.observationSeconds`（= fixture.json 的 120 s），**驱动里没有硬编码阈值** |
+| 收尾行不被日志上限吞掉 | `BulletKingLog` 对 `BK-SUMMARY`/`BK-OBSERVER exit`/`RESULT`/`N1..N5` 豁免 240 行上限 |
+
+**新判据语义（Lead 2026-10-25 定，避免歧义）**
+
+- 观察器**从没进过 Boss 房** ⇒ N1..N5 全部 `unobserved(phase-absent:never-entered-boss-room)`（`BulletKingReadings.enteredRoom=false`）。
+- **进了房但一次都没采到** ⇒ 全部 `unobserved(phase-absent:no-samples)`。
+- 相位确实没发生 ⇒ `unobserved(phase-absent:<具体原因>)`：`intro-not-started` / `no-fight-samples` / `no-toadie` / `toadie-stable` / `no-death` / `wall-not-open`。
+- `native-presentation-not-implemented` 只适用于「进了房但驱动返回未实现」；本观察器**永不**返回它（判据层常量 `NotImplemented` 只作禁止值 + 门断言 + 自证 `AssertNoStub`）。
+
+**门读数（本轮，全绿）**
+
+| 门 | 读数 |
+| --- | --- |
+| static | `bulletking presentation statics: 35 checks`；`fixture compliance: **125** checks`（新增 15 条：never-entered / no-samples / attach / ALIVE / SUMMARY / exit 五个发射行 / windowFull / budget 来自 fixture / 窗口上限必须读 budget / `120f` 只许出现在 identity 声明行 / finally 关键字行 / enteredRoom / 桩串排除） |
+| observation | `observer self-check: **checked=66 passed=66 failed=[]**`（新增：never-entered、no-samples、windowFull 4 例、enteredRoom/observedSeconds/exitReason 记录）；`analyzer self-check: checked=8 passed=8 failed=[]` |
+| transport | 0xCE 三点断言全绿：`Row(0xCE, ChannelId.Event, DeliveryKind.ReliableNoNagle …)`、`IsCompletePacket` 形状分支、`IsWorldPayload` 白名单（均在 statics 35 内） |
+| 编译前置 | 产品 `-BuildOnly` → `BUILD_EXIT=0`、`error CS=0`；`-CompileOnly -RoutePlan …` → `COMPILE_ONLY_EXIT=0`、`SOURCES=133`、`FIXTURE_INCLUDED=True`、`error CS=0` |
+
+**边界（本条遵守）**：没动 `tests/RealPlayBossPresentationFixture.cs`（#86）、没动 gull 夹具、没动 #316 产品访问器；**seed/route 基线交给 #322**，本 lane 未改任何 seed；观察器仍**永不**自证 PASS（status 固定 INCOMPLETE，PASS 由分析器交叉判定）。
+
+**身份（本轮）**
+
+| 项 | 值 |
+| --- | --- |
+| HEAD | `261ecd4dd792e391e3162f42711b4856ecbbdcdb` |
+| merge-base | `b22352f5e9267dfa79fefdbbaa00070c90213bb6`（= 当前 main） |
+| cumulative（MB..HEAD，src+tests） | **52,690 B** / **4 文件** / sha256 `e4373ffae0e877961b27c2f391a91ad6448024098fde6b7fdedfc87f3751b9d1` |
+| incremental（`d10fe672..HEAD`，仅门内断言精化） | **1,531 B** / 1 文件（`tests/test_bulletking_room_native.ps1`） |
+| `-- src` 增量 | **0 文件** |
+| overlapFiles | `tests/BulletKingObservationVerdicts.cs`、`tests/BulletKingObservationVerdictsTests.cs`、`tests/fixtures/boss-presentation-bulletking-room/RealPlayBossPresentationBulletKing.cs`、`tests/test_bulletking_room_native.ps1`、`docs/current/issue77-bulletking-prereg.md` |
+
+
+**门级负控（本轮实测，三条全红）**
+
+| 注入的 bug | 门反应 |
+| --- | --- |
+| 把 `finally` 改成 `if (true)`（= GO-77 那个 bug 的形状） | `ASSERT FAILED`（finally 关键字行断言） |
+| 把 `BulletKingLog("BK-SUMMARY role=` 改名 | `ASSERT FAILED`（SUMMARY 发射行断言） |
+| 把窗口上限写成 `float limit = started + 120f;` | `ASSERT FAILED`（预算必须读 fixture；`120f` 只许出现在 identity 声明行） |
+**送签口径**：接线完成，等排窗（`#82b → #77b → #89 → #92`）；开窗前必须过 `seedBaseline=matches` 且 `bossGuidSeen != -`（seed 由 #322 修，我不动）。
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |
