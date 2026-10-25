@@ -182,6 +182,16 @@ pin 路径「这条基线怎么来的」用**另一个字段** `bossRoomSource �
 
 **附则二**：三态标记优先于布尔标记 —— 例 `fixtureIncluded` 的 `false` 既可能「没传开关」也可能「路径不对」，必须拆成 `not-requested` / `requested-and-compiled` / `requested-but-missing`，且**`requested-but-missing` 直接失败**；读数行同时打印 `touchedInSourceSet=True/False`。
 
+## R32 窗口存活必须大于被观测对象的 budget（否则「没读到」≠「没实现」）
+**超时/收尾类判据的前置条件：`窗口存活 > 观察器 budget`，且两个数值必须在 PREREG 里写死。**
+**不满足时，该窗所有「没读到」的结论一律记 `NOT_REACHED(window-too-short)`**，**不得记成「未实现」「不可用」或「产品失败」。**
+
+**理由**：这个洞让「窗口太短」伪装成「功能没实现」，**而两者修法完全相反**（一个去延长窗口/加相位快照，一个去改产品）。它在一天内吃掉了**四次归因和七窗读数**。
+**实例**：`#77` 本窗存活 **100.5 s**、观察器 budget **120 s**（`BulletKingObservationVerdicts`/fixture `:212 observationSeconds=120f`、`:250 limit = started + budget`）⇒ 循环未到收尾点、进程结束销毁协程、`finally` 不执行 ⇒ **零收尾行 + 收据停在 stub**。而 `GO-77b4` 存活 **232.5 s > 120 s** ⇒ 有真值 —— **一个解释覆盖两个事实**。
+**配对的另一半（R31 附则一）**：**「没产出」用全目录 `grep -rl` 证明；「为什么没产出」用本条解释。** 只 `grep -c` 于单文件会造出「可能在别的文件」的假疑问，**把 20 秒的真因换成一次采集排查**。
+
+**收据要求（可判读）**：收据必须同时给 `windowAlive=<s>` 与 `observerBudget=<s>`；**`windowAlive < observerBudget` ⇒ N1..N5 只能来自中途快照、必须标 `final=false` + `no-final-snapshot-yet`，不得判「产品没行为」。**
+
 ## R31 「不存在」的结论必须用全目录 `grep -rl`；撤回必须自己留记录
 **附则一（不存在性）**：**任何「窗口里某行不存在」的结论，必须先在「整个窗口输出目录」上 `grep -rl`，而不是在指定文件里 `grep -c`。** `-c` 只能证明「这个文件里没有」，`-rl` 才能证明「这次运行没产出」。
 实例：`grep -rl "BK-SUMMARY\|client-cell\|accessor " <窗口目录>` ⇒ 0 个文件，而 `grep -c "BK-" A/player.log` = 29 —— 两处各 29 条（attach/ALIVE）。**只 grep 一处 = 单点采集。**
