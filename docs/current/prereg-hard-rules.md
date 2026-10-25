@@ -182,6 +182,13 @@ pin 路径「这条基线怎么来的」用**另一个字段** `bossRoomSource �
 
 **附则二**：三态标记优先于布尔标记 —— 例 `fixtureIncluded` 的 `false` 既可能「没传开关」也可能「路径不对」，必须拆成 `not-requested` / `requested-and-compiled` / `requested-but-missing`，且**`requested-but-missing` 直接失败**；读数行同时打印 `touchedInSourceSet=True/False`。
 
+## R28 送签读数必须走窗口真实入口
+**凡新增/修改「窗口前置门」（compile preflight、fixture binding、marker 之类），必须先以窗口的真实调用形态（同一 wrapper 入口、同一参数面、同一夹具）跑通一次，再送签；只用离线纯函数或另一次不同参数的调用证明，不算。**
+理由：`#77` 的三批门**每一批离线都绿、每一批都让窗口开不了** —— 它们不是「写错了」，是**从来没人在真实入口上跑过**。纯函数对、门对、参数面对不上。
+这也解释了为什么「四轮退回」没拦住它：**评审核的是「门能不能红」，没人核「窗口能不能开」**。
+
+**推论（判据越少越安全）**：能用一个已有强证据替代的判据，就不要新造。例：证明「夹具驱动进了 csc 源清单」只需 `COMPILE_ONLY_REQUIRED_OK=<文件名>` + `TOUCHED_IN_SOURCE_SET=True` + `sources>0 且 warnings>0`（csc 真跑过），**不需要再猜「驱动里一定出现某个字面量」**。
+
 ## R27 「匹配 N 个」必须给出分母；分母为 0 时 N=0 不读作通过
 **任何「匹配 N 个」的读数，必须同时给出它的分母；分母为 0 时，N=0 不得读作通过，必须读作「没跑」。**
 门里的硬守卫形态：`sources<=0` / `fixtures==0` / `checked<=0` ⇒ **明确 INVALID（`never-ran` / `no-input`）**，不得落到 `0 failures ⇒ PASS`。
