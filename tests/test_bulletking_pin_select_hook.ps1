@@ -135,9 +135,23 @@ $mutantGuard = ($fixtureText -replace $script:PinGuardSelects, 'if (BossRoomPinS
 Check 'mutant: guard reverted to Writes<=0 breaks the guard source assertion' ((-not ($mutantGuard -match $script:PinGuardSelects)) -and (-not ($mutantGuard -match $script:PinGuardArmed)) -and ($mutantGuard -match $script:PinGuardWrites)) ''
 Check 'mutant: reverted guard reintroduces the blind spot (selects=2 writes=1 => not red)' ((Test-PinGuardFromText -Text $mutantGuard -Selects 2 -FirstSelectArmed $false -Writes 1) -eq $false) 'blind spot returns under the old guard'
 
+# ---- slot 权威判定：fail-loud 政策 + 真相表 + 变异负控（minos R23 / #92 fail-open 教训）----
+Check 'fixture slot sentinel is -1 (unknown != host)' ($fixtureText -match 'private int BossFixtureSlot = -1;') ''
+Check 'fixture slot read failure returns -1' ($fixtureText -match 'catch \(Exception\) \{ return -1; \}') ''
+Check 'fixture slot-known helper exists' ($fixtureText -match 'bool BossFixtureSlotKnown\(\)[\s\S]{0,120}?BossFixtureSlot >= 0') ''
+Check 'fixture FinishPin fails loud on slot-unknown' ($fixtureText -match 'if \(!BossFixtureSlotKnown\(\)\)[\s\S]{0,400}?INVALID\(fixture:slot-unknown\)') ''
+Check 'receipt dicts carry pinAuthority (both)' (([regex]::Matches($fixtureText, '"pinAuthority", BossFixturePinAuthorityState')).Count -ge 2) ''
+Check 'receipt dicts carry slot (both)' (([regex]::Matches($fixtureText, '"slot", BossFixtureSlot')).Count -ge 2) ''
+function Test-SlotAuthority([int]$Slot) { return ($Slot -ge 0) -and ($Slot -eq 0) }
+Check 'slot policy: -1 (unknown) => not host' ((Test-SlotAuthority -1) -eq $false) 'unknown must not default to host'
+Check 'slot policy: 0 => host' ((Test-SlotAuthority 0) -eq $true) ''
+Check 'slot policy: 1 => client' ((Test-SlotAuthority 1) -eq $false) ''
+$mutantSlot = $fixtureText -replace 'catch \(Exception\) \{ return -1; \}', 'catch (Exception) { return 0; }'
+Check 'mutant: fail-open slot read (return 0) is detectable' (($mutantSlot -match 'catch \(Exception\) \{ return 0; \}') -and (-not ($mutantSlot -match 'catch \(Exception\) \{ return -1; \}'))) 'read failure would masquerade as host'
+
 # 分组计数自动化（记录项 2）：前缀映射，任何未映射的检查 ⇒ 红；六组之和必须等于总数。
 $groupPrefixes = [ordered]@{
-    struct = @('hook ', 'fixture ', 'guard function', 'legacy ', 'resolve ', 'FinishPin ', 'early-arm ', 'pin hook ')
+    struct = @('hook ', 'fixture ', 'guard function', 'legacy ', 'resolve ', 'FinishPin ', 'early-arm ', 'pin hook ', 'receipt ', 'slot policy')
     truth = @('guard')
     mutants = @('mutant:')
     plan = @('plan:')

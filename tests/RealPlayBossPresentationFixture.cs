@@ -196,7 +196,7 @@ public sealed partial class RealPlayProbe
     private int BossFixtureFloorAfter = -1;
     private float BossFixtureFloor1ReadySeconds = -1f;
     private float BossFixtureFloor2ReadySeconds = -1f;
-    private int BossFixtureSlot;
+    private int BossFixtureSlot = -1;
     private string BossFixturePinAuthorityState = "-";
     private RoomHandler BossFixtureRoom;
     private string BossFixtureRoomNameState = "-";
@@ -268,8 +268,9 @@ public sealed partial class RealPlayProbe
 
     private int BossFixtureReadSlot()
     {
+        // 读不到 != slot 0：返回 -1 让「未知角色」与「真的是主机」可区分（minos R23 / #92 的 fail-open 教训）。
         try { return (int)Field<byte>("mySlot"); }
-        catch (Exception) { return 0; }
+        catch (Exception) { return -1; }
     }
 
     private int BossFixtureFloorCounter()
@@ -480,8 +481,14 @@ public sealed partial class RealPlayProbe
 
     // 选房是**主机权威**：客机的 SelectBossRoom() 不会被调用（GO-77b3：B 侧 selects=0 而 A 侧 selects=4）。
     // 所以 pin 相关的解析/arm/审计只对 slot==0 生效；客机侧记 n/a，不记失败。
+    private bool BossFixtureSlotKnown()
+    {
+        return BossFixtureSlot >= 0;
+    }
+
     private bool BossFixtureIsHostAuthority()
     {
+        // 未知角色一律**不算 host**（fail-loud 由 FinishPin 的 slot-unknown 负责），绝不默认成主机。
         return BossFixtureSlot == 0;
     }
 
@@ -511,6 +518,13 @@ public sealed partial class RealPlayProbe
         if (!BossFixturePinBossRoom) return true;
         RealPlayBossRoomEntry.Clear();
         BossRoomPinSelectHook.TargetFloor = BossFixtureTargetFloor;
+        if (!BossFixtureSlotKnown())
+        {
+            // 反射读不到 mySlot ≠ 主机；宁可红在这里，也不要给出「看起来合理的 host 判定」。
+            BossFixtureFail("INVALID(fixture:slot-unknown)",
+                "mySlot unreadable; role=" + role + " " + BossRoomPinSelectHook.Receipt());
+            return false;
+        }
         if (!BossFixtureIsHostAuthority())
         {
             // 客机侧 selects=0 是**结构性事实**，不是失败：选房由主机权威完成（GO-77b3 实测 A=4 / B=0）。
@@ -1855,6 +1869,8 @@ public sealed partial class RealPlayProbe
                 "pinBossRoom", BossFixturePinBossRoom,
                 "pinUsed", BossFixturePinUsed,
                 "pinResolveHow", BossFixturePinResolveHow,
+                "pinAuthority", BossFixturePinAuthorityState,
+                "slot", BossFixtureSlot,
                 "pinArmWrites", BossFixturePinArmWrites,
                 "pinAuditHow", BossFixturePinAuditHow,
                 "pinAuditRoomName", BossFixturePinAuditRoomName,
@@ -1890,6 +1906,7 @@ public sealed partial class RealPlayProbe
                 "forbidden", BossFixtureForbiddenTransport(),
                 "pinBossRoom", BossFixturePinBossRoom,
                 "pinUsed", BossFixturePinUsed, "armWrites", BossFixturePinArmWrites,
+                "pinAuthority", BossFixturePinAuthorityState, "slot", BossFixtureSlot,
                 "priorFloorSelectedBossRoomTouched", (BossFixturePinArmWrites > 0),
                 "pinResolveHow", BossFixturePinResolveHow,
                 "pinAuditHow", BossFixturePinAuditHow,

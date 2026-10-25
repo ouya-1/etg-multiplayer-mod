@@ -1041,6 +1041,13 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
 **门**：`tests/test_bulletking_pin_select_hook.ps1` **36 → 42 checks**（+6：host 判定、遗留 arm host-only、resolve 客机 n/a、FinishPin 客机 n/a、收据 pinAuthority、早装 host 门）。
 
+#### 7.27.6 minos 复审后的 slot fail-loud 修正（2026-10-25）
+
+- **阻断项**：`BossFixtureSlot` 的反射失败路径原本 fail-open 成 host（`catch { return 0; }` + `Slot == 0` 即 host 判定）⇒ 「读不到 mySlot」会被当成「我是主机」⇒ 客机走 host 分支 ⇒ 报 `INVALID(fixture:pin-hook-installed-after-generation)`，把反射失效污染成「钩子装晚」（与 #92 的 `@GetProperty("Instance")` 静默取不到` 同类）。
+- **修法（fail-loud）**：`private int BossFixtureSlot = -1;`；`BossFixtureReadSlot()` 失败返回 **-1**；新增 `BossFixtureSlotKnown()`（`>= 0`）；`BossFixtureIsHostAuthority()` 仍为 `Slot == 0`（**未知 ⇒ 不是 host**）；`FinishPin` 第一条守卫改为 `if (!BossFixtureSlotKnown()) ⇒ INVALID(fixture:slot-unknown)`，先于任何 host 判定。
+- **记录项**：两个 JSON 收据对象都补 `pinAuthority` 与 `slot`（此前只有日志行有），机器判读与日志口径一致。
+- **门**：`tests/test_bulletking_pin_select_hook.ps1` **42 → 52 checks**：新增 slot 哨兵/失败返回 -1/`SlotKnown`/`slot-unknown` 守卫/两份收据字段/slot 政策真值表（-1 ⇒ 非 host、0 ⇒ host、1 ⇒ client）/变异负控（把 `return -1` 换成 `return 0` ⇒ 判定「fail-open 可检出」）。实测 `GROUPS struct=… total=49`（不含两条 GROUPS 自检）+ 自检。
+
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |
