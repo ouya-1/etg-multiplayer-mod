@@ -29,5 +29,8 @@
 - 逐夹具 `-CompileOnly` **必须传 `-RoutePlan <fixture>/route.json`**（否则 `tests/ProbeBossRoutePlan.ps1:269` 抛 `INVALID(route-plan-missing)`）。
 - 本批以 `COMPILE_ONLY_FIXTURE_STATE` + `COMPILE_ONLY_FIXTURE_INCLUDED` 显式替代 `fixturesInSet=` 字面（语义：该夹具在源集内且已编译）。
 
+## 台账更正（R32 未被废）
+**被撤回的是「窗存活 ≥ 240 s」这个具体数值**（窗口长短由夹具流程决定）；**R32 的「存活 > 被观测对象的 budget」仍然适用于 `windowFull` 一类判据**。两件事分开记：**「收尾是否跑了」由三条顺序判据承担；「观察够不够长」仍由 R32 判据承担**，不得写成「R32 已撤回」。
+
 ## 边界
 不动 `Apply`/阈值/状态串；`observation.status` 仍 `INCOMPLETE(read-only-sample-only)`；无原生窗；不合入、不重开 `#80`。

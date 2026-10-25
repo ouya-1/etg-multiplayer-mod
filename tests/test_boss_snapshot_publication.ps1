@@ -40,6 +40,8 @@ function Test-SnapshotShape([string]$text) {
     $results.Add($sample.Contains('BossFixtureSnapshotGate.ShouldPublish('))
     $results.Add($publish.Contains('BossFixtureSnapshotGate.AcceptFinal('))
     $results.Add((($finalAt -ge 0) -and ($finalAt -lt $evidenceAt) -and ($evidenceAt -lt $doneAt)))
+    $results.Add((([regex]::Matches($text, 'BossFixturePublishSnapshot\(')).Count -eq 3))
+    $results.Add((([regex]::Matches($text, 'BossFixtureLastSnapshotPhase = phase')).Count -eq 1))
     return ,$results
 }
 $text = [IO.File]::ReadAllText($harnessPath)
@@ -118,6 +120,7 @@ $mutations = [ordered]@{}
 $mutations['phase-publish-removed'] = $text.Replace('            BossFixturePublishSnapshot("sample-phase:" + phase, false);', '')
 $mutations['final-publish-removed'] = $text.Replace('BossFixturePublishSnapshot("teardown", true);', '')
 $orderPattern = '(BossFixtureEvidence\(\);)(\s*)(BossFixtureLogBoth\("done role=)'
+$mutations['third-publish-site'] = $text.Replace('BossFixturePhaseSamples = BossFixturePhaseSamples + 1;', 'BossFixturePublishSnapshot("forged", false);' + $NL + '        BossFixturePhaseSamples = BossFixturePhaseSamples + 1;')
 $mutations['order-broken'] = [regex]::new($orderPattern).Replace($text, '$3$2$1', 1)
 foreach ($name in $mutations.Keys) {
     $results = Test-SnapshotShape $mutations[$name]
@@ -129,7 +132,7 @@ Write-Output 'UNCOVERED(native:9-fixture-not-run) static+compile only; no native
 Write-Output 'UNCOVERED(teardown:yield-boundary-exception) an exception thrown between yields makes the iterator finally publish final=true but records teardown=ran (not skipped:exception:<Type>); covering it needs product-side Application.logMessageReceived'
 Write-Output 'native-criterion: >=2 distinct SNAPSHOT reason= values in one window (offline gates cannot prove the anchor is wired natively)'
 Write-Output 'native-criteria(R32): (1) a final=true SNAPSHOT precedes the done line (2) the done line carries observerFinalized=1 (3) teardown=ran, or a skipped:* value with an explicit reason'
-Write-Output 'bounded-teardown: this implementation never waits (synchronous iterator finally), so the <=15s grace cannot be exceeded; teardown=timeout does not exist here and must be added if a wait is ever introduced'
+Write-Output 'bounded-teardown: PublishSnapshot currently performs field writes and logging only (no blocking call), and runs inside a synchronous iterator finally, so the <=15s grace cannot be exceeded today; this guarantee lapses the moment any I/O or wait is added inside it, and teardown=timeout must then be introduced'
 Write-Output 'UNCOVERED(window-lifetime-below-budget) a short window still makes observedSeconds < budget and windowFull-style gauges MISSING; this batch fixes finalisation emission, not observation length'
 if ($script:failures.Count -eq 0) {
     Write-Output ('SNAPSHOT-GATE-PASS checks=' + $script:checks + ' failed=[] neg=' + $mutations.Count)
