@@ -33,12 +33,22 @@ $breakDownExit = $LASTEXITCODE
 Check 'R23 down: expected unobserved => mutated to observed turns the gate red' ($breakDownExit -eq 1 -and $breakDown -match 'failures=1') $breakDown
 $token = 'gauge-pending:n1-client-fields-retargeted'
 $sources = @(Get-ChildItem -Path (Join-Path $RepoRoot 'tests'), (Join-Path $RepoRoot 'src') -Recurse -File -Include *.cs | Where-Object { $_.FullName -notlike '*\build\*' })
-$tokenHits = 0
+$testsHits = 0
+$srcHits = 0
+$nonConstHits = 0
+$testsRoot = Join-Path $RepoRoot 'tests'
 foreach ($file in $sources) {
     $text = Get-Content -LiteralPath $file.FullName -Raw
-    $tokenHits += ([regex]::Matches($text, [regex]::Escape($token))).Count
+    $hits = ([regex]::Matches($text, [regex]::Escape($token))).Count
+    if ($file.FullName.StartsWith($testsRoot, [StringComparison]::OrdinalIgnoreCase)) { $testsHits += $hits } else { $srcHits += $hits }
+    foreach ($line in ($text -split [Environment]::NewLine)) {
+        if ($line.Contains($token) -and -not ($line -match 'const string N1FieldsRetargeted')) { $nonConstHits++ }
+    }
 }
-Check 'token: exactly one literal across tests/ and src/ (single frozen source)' ($tokenHits -eq 1) ("hits=$tokenHits")
+# 每棵树侧只允许一处 const 定义：tests 侧 1（骨架）、src 侧 1（#317 的 const）；第三处或非 const 用法 ⇒ 红。
+Check 'token: one const definition on the tests side' ($testsHits -eq 1) ("tests=$testsHits")
+Check 'token: at most one const definition on the src side' ($srcHits -le 1) ("src=$srcHits")
+Check 'token: every occurrence is a const definition (no third literal, no free text)' ($nonConstHits -eq 0) ("nonConst=$nonConstHits")
 $skeletonText = Get-Content -LiteralPath $skeleton -Raw
 Check 'skeleton: no boss name inside the matrix skeleton' (-not ($skeletonText -match 'Bullet|Gorgun|Dragun|Beholster|Wallmonger|Mineflayer')) ''
 $packText = Get-Content -LiteralPath $params -Raw
