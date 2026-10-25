@@ -524,9 +524,10 @@ if ($CompileOnly) {
         }
         if ($sources.Count -eq 0) { throw 'COMPILE_ONLY_NO_SOURCES' }
         # R28 机械化：把本次实际使用的夹具参数打出来，门可比对 dry-run 的 argv JSON 同名字段。
-        $argvFixtureSource = if ($BossPresentationFixtureSource) { $BossPresentationFixtureSource } else { '-' }
+        # 统一成绝对路径：run.ps1 的 FIXTURE_ARGV 也是绝对路径 ⇒ 才能做「值相等」而不是「名字对应」。
+        $argvFixtureSource = if ($BossPresentationFixtureSource) { [IO.Path]::GetFullPath($BossPresentationFixtureSource) } else { '-' }
         $argvFixtureId = if ($BossPresentationFixtureId) { $BossPresentationFixtureId } else { '-' }
-        $argvRoutePlan = if ($RoutePlan) { $RoutePlan } else { '-' }
+        $argvRoutePlan = if ($RoutePlan) { [IO.Path]::GetFullPath($RoutePlan) } else { '-' }
         Write-Output ('COMPILE_ONLY_ARGV fixtureSource=' + $argvFixtureSource + ' fixtureId=' + $argvFixtureId + ' routePlan=' + $argvRoutePlan)
         Write-Output ('COMPILE_ONLY_SOURCES=' + $sources.Count)
         # R27 候选：任何「匹配 N 个」的读数必须同时给分母；分母为 0 时不得读作通过。

@@ -80,6 +80,7 @@ if ($HostSaveDirectory) { $arguments.HostSaveDirectory = [IO.Path]::GetFullPath(
 if ($ClientSaveDirectory) { $arguments.ClientSaveDirectory = [IO.Path]::GetFullPath($ClientSaveDirectory) }
 if ($EmitArgvOnly) {
     # 只读自证：序列化最终 $arguments 后立刻退出。此处**之前**没有 preflight、没有 runner、没有写 output 目录。
+    Write-Output ('FIXTURE_ARGV fixtureSource=' + $arguments.BossPresentationFixtureSource + ' fixtureId=' + $arguments.BossPresentationFixtureId + ' routePlan=' + $arguments.RoutePlan)
     Write-Output 'EMIT_ARGV_ONLY'
     Write-Output ($arguments | ConvertTo-Json -Compress)
     exit 0

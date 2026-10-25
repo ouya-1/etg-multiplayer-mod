@@ -1283,6 +1283,16 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 - **R28（送签读数走窗口真实入口）**：`-CompileOnly` 送签必须与窗口同参（`-BossPresentationFixtureSource <驱动> -BossPresentationFixtureId <id> -RoutePlan <route.json>`）；只用离线纯函数或不同参数的调用**不算**。
 - **N≥2 合成用例（minos 建议）**：分区等式按次成立（`calls=1 empty=0 rows=1 threw=0`）；旧语义（rows 记行数 ⇒ 2）在同式下不成立 ⇒ 门能抓到「只喂 N=1」。
 
+**⑭ R28 补强：入口脚本改动必须过一次「真入口执行」（原文留档）**：
+「第一次改 ARGV 行写出多行 `+ $(if …)` ⇒ PowerShell 解析错、窗口等价 run 直接 `EXIT=1`；**这类错在门里看不出来，只有真入口能抓**。」⇒ 规则：**凡改动入口脚本（`run.ps1` / `run_real_play_probe.ps1` / 门脚本），除过门外必须有一次「真入口执行」并记录 exit code**；语法/解析错只有真入口能暴露。
+- **同参从「名字对应」升级为「值相等」**：`run.ps1 -EmitArgvOnly` 打 `FIXTURE_ARGV fixtureSource=… fixtureId=… routePlan=…`；门在有产物 DLL 时**真跑一次 dry-run** 取该行并与 `COMPILE_ONLY_ARGV` 比字段值，无产物时如实记 `skipped=1`（分母不为 0 的证明在各批 run 里）。
+
+**⑮ 跳过不是通过（notRun 三数分列）+ 跨入口「值相等」**（接线批实测，第三、四次当场兑现 R28）：
+- **notRun 独立状态**：门里任何「本批没跑」的项**不得**用 `Check … $true` 记成通过；单列 `R28: … not-run <reason>`，汇总行改成 `checks=<n> passed=<n> notRun=<n>`。**反例（已修）**：`else { Check 'dry-run value comparison skipped (no product DLL)' $true 'skipped=1' }` ⇒ 每轮清理 `build/` 后下一次必走该分支，**整段值比较不执行而门照样全绿** —— 与 `-CompileOnly` 的「绿读数 + csc 没跑」是同一口。
+- **缺产物即显式失败**：`-RequireValueCompare` 时没有 `build/EtgMultiplayerMod.dll` ⇒ **直接红**，不静默跳过。
+- **跨入口值相等**：门内**真跑两个入口**（夹具 runner 的 `-EmitArgvOnly` 与 `run_real_play_probe.ps1 -CompileOnly` 同参），取 `FIXTURE_ARGV` / `COMPILE_ONLY_ARGV` 的**运行时值**做 `-eq`（fixtureSource / fixtureId / routePlan 三项），再与冻结驱动、`route.json` 的绝对路径比对。**只断言「源码里出现了 GetFullPath」不算同参** —— 那是证明写法，不是证明值。
+- **⑭ 第二个实例（路径空格）**：「离线纯函数测不出路径解析，因为离线用例里的路径通常不含空格。」本仓路径是 `…\Enter the Gungeon\…`，第一版 regex 用 `[^ ]+` 抓路径被空格截断 ⇒ 匹配失败。**推论：凡涉及路径的断言，测试输入必须包含含空格 / 含非 ASCII 的路径。**
+
 **⑥ 访问器到达计数（#317 产品半的覆盖责任落在本 lane 的 #77-B）**
 
 minos 对 #317 产品半的台账原话：

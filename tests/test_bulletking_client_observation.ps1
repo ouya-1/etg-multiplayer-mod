@@ -3,7 +3,8 @@
 # 结构断言 + 离线骨架自证 + R23 双向负控 + R23「门自身」反向负控（-SelfCheck）+ 变异负控。
 param(
     [string]$RepoRoot = (Split-Path -Parent $PSScriptRoot),
-    [switch]$SelfCheck
+    [switch]$SelfCheck,
+    [switch]$RequireValueCompare
 )
 $ErrorActionPreference = 'Stop'
 $NL = [Environment]::NewLine
@@ -14,6 +15,11 @@ $presentation = Join-Path $RepoRoot 'tests/RealPlayBossPresentationBulletKing.cs
 $build = Join-Path $RepoRoot 'build'
 New-Item -ItemType Directory -Force $build | Out-Null
 $checks = [Collections.Generic.List[object]]::new()
+# notRun 是**独立状态**：跳过不能算 PASS（「绿读数 + 没跑」比红更危险）。
+$notRun = [Collections.Generic.List[object]]::new()
+function NotRun([string]$Name, [string]$Reason) {
+    $notRun.Add([pscustomobject]@{ name = $Name; reason = $Reason })
+}
 function Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
     $checks.Add([pscustomobject]@{ name = $Name; ok = $Ok; detail = $Detail })
 }
@@ -236,7 +242,50 @@ Check "mutant: fixture never-ran guard removal actually applied" ($mutantNoFixtu
 Check "mutant: removing the fixture never-ran guard is detected" (-not ($mutantNoFixtureGuard -match 'INVALID\(harness:never-ran:fixture=0\)')) ""
 Check "R27: checked is an independent count, not an alias of sources" (($probeText -match '\$checkedNames = \$checkedNames \+ 1') -and ($probeText -match 'checked='' \+ \$checkedNames')) ""
 Check "R28: compile-only prints the fixture argv it actually used" (($probeText -match 'COMPILE_ONLY_ARGV fixtureSource=') -and ($probeText -match 'fixtureId=') -and ($probeText -match 'routePlan=')) ""
-Check "R28: the same three fields are emitted by the fixture runner dry-run" ((($probeText -match 'BossPresentationFixtureId') -and ((Get-Content -LiteralPath (Join-Path $RepoRoot 'tests/fixtures/boss-presentation-bulletking-room/run.ps1') -Raw) -match 'BossPresentationFixtureSource'))) ""
+Check "R28: both entry points print the same three fixture fields" (($probeText -match 'COMPILE_ONLY_ARGV fixtureSource=') -and ((Get-Content -LiteralPath (Join-Path $RepoRoot 'tests/fixtures/boss-presentation-bulletking-room/run.ps1') -Raw) -match 'FIXTURE_ARGV fixtureSource=')) ""
+# 值相等：有产物 DLL 时真跑一次 dry-run 取 FIXTURE_ARGV，再与 -CompileOnly 的 COMPILE_ONLY_ARGV 比字段值；
+# 无产物时如实记 skipped（分母不为 0 的证明在各批 run 里）。
+$productDll = Join-Path $RepoRoot 'build/EtgMultiplayerMod.dll'
+$driverPath = Join-Path $RepoRoot 'tests/fixtures/boss-presentation-bulletking-room/RealPlayBossPresentationBulletKing.cs'
+$planPath = Join-Path $RepoRoot 'tests/fixtures/boss-presentation-bulletking-room/route.json'
+if (Test-Path -LiteralPath $productDll -PathType Leaf) {
+    $pwshExe = (Get-Process -Id $PID).Path
+    # ---- 入口 A：夹具 runner 的 dry-run ----
+    $dryOut = Join-Path $RepoRoot ('build/dry-' + [guid]::NewGuid().ToString('N').Substring(0,8))
+    $dryText = (& $pwshExe -NoProfile -File (Join-Path $RepoRoot 'tests/fixtures/boss-presentation-bulletking-room/run.ps1') -EmitArgvOnly -ProductPath $productDll -Out $dryOut 2>&1) -join $NL
+    $dryMatch = [regex]::Match($dryText, 'FIXTURE_ARGV fixtureSource=(?<fs>.+?) fixtureId=(?<fi>[^ ]+) routePlan=(?<rp>.+?)(?
+|$)')
+    Check 'R28: dry-run prints FIXTURE_ARGV' $dryMatch.Success ''
+    # ---- 入口 B：-CompileOnly（与窗口同参）----
+    $coOut = Join-Path $RepoRoot ('build/co-' + [guid]::NewGuid().ToString('N').Substring(0,8))
+    $coArgs = @('-NoProfile', '-File', (Join-Path $RepoRoot 'tests/run_real_play_probe.ps1'), '-CompileOnly',
+                '-OutputDirectory', $coOut, '-BossPresentationFixtureSource', $driverPath,
+                '-BossPresentationFixtureId', 'boss-presentation-bulletking-room', '-RoutePlan', $planPath)
+    $coText = (& $pwshExe @coArgs 2>&1) -join $NL
+    $coMatch = [regex]::Match($coText, 'COMPILE_ONLY_ARGV fixtureSource=(?<fs>.+?) fixtureId=(?<fi>[^ ]+) routePlan=(?<rp>.+?)(?
+|$)')
+    Check 'R28: compile-only prints COMPILE_ONLY_ARGV' $coMatch.Success ''
+    # ---- 跨入口**运行时值**相等（不是名字对应，也不是「两边都自称绝对路径」）----
+    if ($dryMatch.Success -and $coMatch.Success) {
+        $drySource = $dryMatch.Groups['fs'].Value.Trim()
+        $dryId = $dryMatch.Groups['fi'].Value.Trim()
+        $dryPlan = $dryMatch.Groups['rp'].Value.Trim()
+        $coSource = $coMatch.Groups['fs'].Value.Trim()
+        $coId = $coMatch.Groups['fi'].Value.Trim()
+        $coPlan = $coMatch.Groups['rp'].Value.Trim()
+        Check 'R28: cross-entry value equality (fixtureSource)' ($drySource -eq $coSource) ("dry=$drySource co=$coSource")
+        Check 'R28: cross-entry value equality (fixtureId)' ($dryId -eq $coId) ("dry=$dryId co=$coId")
+        Check 'R28: cross-entry value equality (routePlan)' ($dryPlan -eq $coPlan) ("dry=$dryPlan co=$coPlan")
+        Check 'R28: both entries point at the frozen driver path' (($coSource -eq [IO.Path]::GetFullPath($driverPath)) -and ($coPlan -eq [IO.Path]::GetFullPath($planPath))) ''
+    } else {
+        Check 'R28: both entries print their fixture argv' $false ('dry=' + $dryMatch.Success + ' co=' + $coMatch.Success)
+    }
+    Remove-Item -LiteralPath $dryOut, $coOut -Recurse -Force -ErrorAction SilentlyContinue
+} else {
+    NotRun 'R28: cross-entry value comparison' 'no-product-dll'
+    if ($RequireValueCompare) { Check 'R28: value comparison is required but no product DLL exists' $false 'no-product-dll' }
+}
+
 $driverInventory = @(Get-ChildItem -Path (Join-Path $RepoRoot "tests/fixtures") -Recurse -File -Filter "RealPlayBossPresentation*.cs")
 Check "R27: fixture driver inventory has a non-zero denominator" ($driverInventory.Count -ge 9) ("drivers=" + $driverInventory.Count)
 $partitionOk = { param([int]$Calls,[int]$Empty,[int]$Rows,[int]$Threw) return ($Calls -eq $Empty + $Rows + $Threw) }
@@ -248,4 +297,8 @@ $checks | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
 if ($fail.Count -gt 0) {
     throw ('client observation checks failed: ' + (($fail | ForEach-Object { $_.name }) -join ','))
 }
-Write-Host ('PASS client observation checks=' + $checks.Count + ' skeletonSha256=' + $d3 + ' selfCheck=' + $SelfCheck.IsPresent)
+$passedCount = @($checks | Where-Object { $_.ok }).Count
+if ($notRun.Count -gt 0) {
+    $notRun | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+}
+Write-Host ('PASS client observation checks=' + $checks.Count + ' passed=' + $passedCount + ' notRun=' + $notRun.Count + ' skeletonSha256=' + $d3 + ' selfCheck=' + $SelfCheck.IsPresent)
