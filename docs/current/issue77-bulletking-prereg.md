@@ -1302,6 +1302,14 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 **真因是 wrapper 误红**：`INCOMPLETE(native-transport-or-runner)` 是 wrapper 的 fallback 状态；判据在 `run.ps1:130-146`，三处与 receipt 对不上：`floorAfter`（`-1` vs `targetFloor=1`）、`pinUsed`（A 为 `true` 源自主机 pin 权威却要求 `$false`）、`fourLines`（被序列化成 `$ref`，真值在 root）。
 **对本 lane 的含义**：组 1+2 的「中止路径收尾 + 相位快照 + final」**仍是防御性收益，但不是本窗解药**；wrapper 判据未定前**不动 wrapper**（它影响 10 个夹具的收单口径）。**外部依赖更新**：①Lead 对 wrapper（改判据 vs 改 receipt 序列化）的裁定；②`319-a1` 的 `elevator-unavailable` 归因。
 
+**⑱-b 「零行」的完整解释：观察器 budget 120 s > 本窗存活 100.5 s（既非采集错、也非角色门）**
+三条互相独立的判别，全部离线可复核：
+1. **排除 (b) 采集文件读错**：收尾行与 attach 行**同一条 sink** —— `BulletKingLog`(:563) → `BossFixtureLogBoth("BULLETKING-" + line)`；且 240 行上限**豁免** `BK-SUMMARY`/`BK-OBSERVER exit`/`RESULT`/`N1..N5` ⇒ 同一条 sink 里有 attach（5 条）却没有 SUMMARY，**只能是收尾没被调用**，不是被写到了别处。
+2. **排除 (a) 观察器只在 A 侧跑**：共享夹具 `:2221 if (BossFixtureObserver != null) StartCoroutine(BossFixtureObserver(this, room));` —— **无角色门**，两端都启动。
+3. **确定 (c) 窗口短于预算**：观察器 `:250 float limit = started + BossFixtureRegistrationIdentity.observationSeconds;`，`:212 observationSeconds = 120f`（来自 fixture.json）；本窗存活 **100.5 s**、B 侧 `done` 在 **61.0 s** ⇒ **循环从未到达自己的 120 s 收尾点**，进程结束协程被销毁 ⇒ `finally` 不执行 ⇒ 零收尾行 + 收据仍是 stub 默认值。
+**这同时解释了为什么 GO-77b4 有读数**：那窗 **232.5 s > 120 s** ⇒ 循环自行到点 ⇒ `finally` → `Apply` → N1..N5 真值。
+**⇒ 真正的判别量是「窗口存活是否越过观察器 budget（120 s）」，不是 wrapper、也不是「中止路径」。** wrapper 的三处不一致解释的是**状态串**（`INCOMPLETE(native-transport-or-runner)`），与本条是**两个不同的洞**。
+**组1+2 的定性随之修正**：相位快照（retired ≈ 78.6 s < 100.5 s）**正是本窗的解药**，不再只是「防御性收益」；(c) 顺序修正仍需要（保证 `final=true` 能发出去）。
 **⑰-c 已知账目债（挂组 3，暂不改码）**：接线半 `:1989 + " samples=" + bossPresentationSampleDrops` **语义错名** —— 它是「溢出丢弃的样本数」，写成 `samples=` 会被读成「没有样本」（把否定当零值），应改 `sampleDrops=`；夹具半 `:513` 的 `snapshot=` 别名同批清；`:2197 sample.Samples` 与夹具半帧样本数同义，**保留**。这些是既有债、非本批引入，随组 3（共享夹具 `done/evidence` + `notes` 拆分）一次清。
 
 **⑰-b 清理与 -CompileOnly 互斥（顺序纪律，实测事故）**：**「清 build/」与「跑 -CompileOnly」互斥** —— 清理会删掉探针的前置产物。每轮顺序必须是 **编译 → 跑门 → 跑窗 → 清理**，不是 **清理 → 测**。**判别**：看到 `CO_EXIT=1` 且**一行 `COMPILE_ONLY_*` 都没有** ⇒ 第一反应是**「前置缺失，没跑」**，不是「编译错」；两者修法相反（补产物 vs 改代码）。同一时刻门报 `notRun=1` 而非假绿，即 R27/⑮ 的第一次真实兑现。
