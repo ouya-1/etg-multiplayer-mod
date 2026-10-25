@@ -145,6 +145,9 @@ namespace EtgMultiplayer
         // #325: pose availability / drop observability. Counters only; no decision reads them.
         private long sameRevAccepted;
         private long poseTx;
+        // #327 观测：心跳发送尝试次数（构造时计数，非确认送达）与最近一次位置门原因。
+        private long heartbeatAttempts;
+        private string poseGate = "ok";
         private readonly long[] poseRxBySlot = new long[MaxPeers + 1];
         private long poseDropSlot, poseDropFootprint, poseDropNonFinite, poseDropEnvelope,
             poseDropClientNotHost, poseDropClientOwnSlot, poseDropClientIdentity,
@@ -6679,6 +6682,7 @@ namespace EtgMultiplayer
                 }
                 if (type == MsgHeartbeat)
                 {
+                    heartbeatAttempts++;
                     ushort heartbeatFloor = (ushort)(IsClient ? myFloor : hostFloorCounter);
                     // 用户需求（2026-09-22）：Host 权威 Ping 表**每个 5s 窗口对每个对端各发一次**。
                     // 原实现把窗口判断写在 SendHeartbeatTo 里 ⇒ 只有当帧第一个对端拿得到表，
@@ -7435,15 +7439,22 @@ namespace EtgMultiplayer
             try
             {
                 GameManager gm = GameManager.Instance;
-                if (gm == null || gm.IsLoadingLevel) return false;
-                if (IsClient && (pendingStartSeen || followLoadTimer >= 0f)) return false;
+                if (gm == null || gm.IsLoadingLevel) { poseGate = "loading"; return false; }
+                if (IsClient && (pendingStartSeen || followLoadTimer >= 0f))
+                {
+                    poseGate = pendingStartSeen ? "pending-start" : "follow-window";
+                    return false;
+                }
                 PlayerController pc = gm.PrimaryPlayer;
-                if (pc == null || pc.gameObject == null) return false;
+                if (pc == null || pc.gameObject == null) { poseGate = "no-player"; return false; }
                 pos = pc.transform.position;
+                poseGate = "ok";
                 return true;
             }
-            catch (Exception)
+            catch (Exception error)
             {
+                // 与 no-player 区分：有 PlayerController 但读取 position 抛异常。
+                poseGate = "exception:" + error.GetType().Name;
                 return false;
             }
         }
@@ -7744,7 +7755,11 @@ namespace EtgMultiplayer
                 + "/goRs:" + envSessionGoopOpRejects + "/goRf:" + envFloorGoopOpRejects
                 + " dupSample:" + duplicatePlayerSamples + " poseOrig:" + poseOriginRejects
                 + " poseSess:" + poseSessionRejects + " nsReset:" + poseNamespaceResets
-                + " poseTx=" + poseTx + " sameRev=" + sameRevAccepted
+                + " poseTx=" + poseTx + " heartbeatAttempts=" + heartbeatAttempts
+                + " poseGate=" + poseGate + " sendAccumulator="
+                + sendAccumulator.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)
+                + " sendTargets=" + sendTargets.Count
+                + " sameRev=" + sameRevAccepted
                 + " poseDrop=" + DescribePoseDrops()
                 + " envPoseIn:" + envelopedPosePacketsIn + "/out:" + envelopedPosePacketsOut);
             sb.Append(", r3=" + DescribeIncomeState());
