@@ -1091,6 +1091,20 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
 **结果字段语义修正（随修法 1）**：`BossRoomGatherResult` 增加 `presentAtClose/requiredAtClose`（收窗时再读一次），并注明 `present/required` 为**进入时快照**。
 
+#### 7.28.2 两条修法已落地 + #325 后新基线（rebase 到 src cb85addb）
+
+- **修法 1（产品权威信号优先）**：集合等待改为「先到者通过」——`productGathered = !result.indirect && GateInt(gate,"phase") >= 1 && GateInt(gate,"present") > 0 && present == required` **或** `inCircle = Distance(player, meeting) <= MeetingRadius`，两者任一成立即 `meetingSatisfied`；日志写明 `by=product-gate|player-in-circle`。
+- **修法 2（时点/实例透明 + 语义修正）**：`BossRoomGatherResult` 新增 `gateKey/phaseAtClose/presentAtClose/requiredAtClose/tokenAtClose/playerX/playerY`，由 `SnapshotGate()` 在「超时退出、phase2 达成、收窗」三处读取；`wait` 行与 `gather-at-close` 行统一打印 `gateKey= token= phase= present/required= player=x,y`；`present/required` 保留**进入时快照**语义并在字段注释里写明。
+- **记账口径（Lead 确认）**：本窗 `stage-timeout:gather` 记为「**夹具判据自相矛盾**」——**不是产品 handshake 失败**（产品侧 `phase=2 present=2/2` 持续到 209.75 是成功的）。
+- **新基线（#325 合入后）**：`HEAD:src = cb85addb`（原 `3312b24a` 作废）；产品 `@-BuildOnly` `errors=0 / warnings=72`（**重测后仍为 72**）、`EtgMultiplayerMod.dll = 4,491,776 B`；门读数：pin-hook **57** / compliance 128 / argv 15 / route-plan 25 / presentation 35 / binding 82(skipped=9, real=73) / mutations 34(skipped=0)。
+- **离线可编译性说明**：`tests/RealPlayBossRoomEntry.cs` 引用游戏类型与 HarmonyLib，**离线无法单独编译**（只有 CS0246 缺类型，无语法错误）；其语法正确性由门的结构断言 + 花括号配平 + 窗口编译共同保证，本条不假称「离线编译通过」。
+
+#### 7.29.1 三条补充（Lead 批准时追加，均已并入正文档口）
+
+- **① 参数包 schema 校验**：加载时逐键校验，**未知键 ⇒ 红**（否则参数包会变成第二个自由文本区）；**每个键必须有不填时的默认值，且默认值只能写在骨架里**，参数包不得自带默认（门断言：骨架内存在 `ParamDefaults` 表；参数包文件内出现 `default` 键 ⇒ 红）。
+- **② 冻结记号单一来源**：`gauge-pending:n1-client-fields-retargeted` **只能**来自一个常量 `ClientGaugeTokens.N1FieldsRetargeted`，骨架与 #317 共用同一处定义（门断言：全仓该字面量出现次数 == 常量定义处 + 骨架引用处，且 #317 侧引用同一常量文件；出现第二份字面量 ⇒ 红）。理由：哪天 #317 改名，观察器会静默变成「能力永远缺失」而无人发现。
+- **③ D2 的「允许整行 unobserved」白名单**：`unobserved(phase-absent:*)` **允许**（相位没到，是正确记录）；`unobserved(gauge-pending:*)` **只允许出现在 mirror 列**，且票面必须逐条列出「等 #317 的哪一项能力」；**两者都不许出现在 `must` 格上当作「完成」**（门断言：`must` 格的 `observed` 判定不得接受任何 `unobserved(*)`；`gauge-pending` 出现在非 mirror 列 ⇒ 红）。
+
 #### 7.29 客机侧可复用观察器矩阵（一次实现、全 Boss 复用；本步只交 PREREG）
 
 **0. 为什么必须参数化**：客机没有素材回放入口，只有镜像通道 + 本地场景；而且 23 张未启动票共用同一前置。**按票各写一份 = 23 份必然分叉的判据**，故先定骨架，再让每个 boss 只提供参数包。
