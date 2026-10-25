@@ -182,6 +182,11 @@ pin 路径「这条基线怎么来的」用**另一个字段** `bossRoomSource �
 
 **附则二**：三态标记优先于布尔标记 —— 例 `fixtureIncluded` 的 `false` 既可能「没传开关」也可能「路径不对」，必须拆成 `not-requested` / `requested-and-compiled` / `requested-but-missing`，且**`requested-but-missing` 直接失败**；读数行同时打印 `touchedInSourceSet=True/False`。
 
+## R35 标记类改动必须双端成对 + 两端各一条断言 + 「删置位点 ⇒ 门必红」负控
+**任何「标记 / 标志 / 状态位」改动，必须同时有「置位端」与「读取端」，且门对两端各一条断言；并必须有负控：删掉置位点 ⇒ 门必须红。**
+**理由（同族两次事故）**：`BkFinalized` **只赋不读**（死字段，`warnings` 抓出 146→145）；`FlagLoadingPose` **能收不能发**（置位点未落位 ⇒ 功能惰性）。**没有「删置位点必红」这条负控，惰性件照样能过门 —— 因为「接收写好、发送没写」在纯文本断言下完全合法。**
+**配套**：**warnings 变化不接受推断**（「很可能某字段只写不读」不够）—— **必须给出精确 `warning CS####` 文本与行号**；复测到基线值时必须带 R34 五元组 + **同命令同树先红后绿**（**少了坐标，基线数字只是个数字**）。
+
 ## R34 基线 = 提交对象 + 工作树 + 产物身份（五元组）
 **基线身份统一为五元组**：`worktree=<绝对路径> · HEAD=<sha> · src=<src 树 sha> · dirty=<n> · productDll=<sha256|absent>`；`-CompileOnly` 另附 `sources=<n>`（**分母本身就是身份的一部分**）。
 **`dirty>0` 或 `productDll=absent` 的读数一律标 `non-baseline`。**
