@@ -83,7 +83,7 @@ Beholster 目标楼层按已观测 `_AG&D_04` 的生成扫描先按 floor 2 记�
 
 ## BOSSROOM 身份列
 
-`GenerationProbe` 现在输出 `BOSSROOM <roomName> guid=<bossGuid> placed=<n>`；自证用 `-SelfTest` 注入已知 Beholster guid `4b992de5b4274168a8878ef9bf7ea36b`，并断言 `placed=1`。离线结构测试 `tests/test_generation_probe_bossroom_identity.ps1` 已过 7/7；原生自证待 prometheus 在 GO 窗口运行。
+`GenerationProbe` 现在输出 `BOSSROOM <roomName> guid=<bossGuid> placed=<n>`；自证用 `-SelfTest` 注入已知 Beholster guid `4b992de5b4274168a8878ef9bf7ea36b`，并断言 `placed=1`。离线结构测试 `tests/test_generation_probe_bossroom_identity.ps1` 已过 8/8（含 `-SelfTestWrongGuid` 入口）；原生自证待 prometheus 在 GO 窗口运行。
 ### 基线可复算纪律
 
 每一行必须同时有 `source` + `dungeonSha` + `saveMode`，缺一不得用于任何 `expectedRoom`/`seed` 赋值。GO-SEED-1b 两份来源 tsv：
@@ -94,7 +94,7 @@ Beholster 目标楼层按已观测 `_AG&D_04` 的生成扫描先按 floor 2 记�
 ### 显式放行与未命中
 
 - **ammoconda**：`seed=892748981 / floor=2 / unlocked` 基线是 `MeduziRoom01`，期望 `BashelliskRoom01`；靠 `pinBossRoom=true` 显式放行已知分叉，**不是证据支持 Bashellisk**，不得写成命中。
-- **BulletKing**：两候选 `1:892748981:fresh` / `1:892780657:fresh` 本轮均 `missed`；不入基线表，`pinBossRoom=true` 只是显式放行，不是基线。旧 64 位 sha 若再引用必须拆成 `dungeonSha64=`，不得与 8 位 `dungeonSha` 混用。
+- **BulletKing**：两候选是**两源结论相反**，不是单纯 `missed`：A `build/322-seed-evidence/...fb16c1/seed-room.tsv:22` 给 `892780657/1/BulletKingRoom01/61EE20B3`，B `build/generation-probe-20261025-090606-810-3a02ed/seed-room.tsv` 给同 key `GatlingGullRoom02/3098D2B7`；`1:892748981:fresh` 旧 64 位行也与今日 `GatlingGullRoom02/DD7DC32F` 冲突。故不入基线表，`pinBossRoom=true` 只是显式放行；旧 64 位 sha 若再引用必须拆成 `dungeonSha64=`。**BK 收据必须打印 `seedBaseline=unknown`，不得省略**（pin 放行不等于基线命中）。
 - **HighPriest**：`fixture.seed=10` 来自基线行 `4:10:fresh -> HighPriestRoom01 / 6BFBF703`（A 窗口）；`4:10:unlocked` 同房不同 sha `9C8F5B5E`（B 窗口）。`pinBossRoom=false`，用基线校验。
 
 ### 夹具 seed 核
