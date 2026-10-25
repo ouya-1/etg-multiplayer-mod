@@ -733,5 +733,26 @@ ELEVATOR-FAILCLOSED-CHECKS checked=9 failed=[] nativeUnityExecution=False
 - 门内复跑：`-BuildOnly` error CS=0，DLL 4,468,736 B / `36e0fb370325ad27fff4d9ff8bd019e8e165618de24f4371bfb72419168a6e80`；`-CompileOnly`（driver + pin 夹具 + `-RoutePlan`）= `COMPILE_ONLY_SOURCES=133` / `FIXTURE_INCLUDED=True` / exit 0；观察器自证 `DRAGUN-OBSERVATION-GATE-CHECKS checked=41 failed=[]`。
 - **`-- src` = 0**（只动 `tests/RealPlayBossPresentationFixture.cs` + 新增 `tests/test_boss_fixture_elevator_gate.ps1` + 本 PREREG）。
 
+#### 9.16.1 身份全串与 minos 记录项回应（3 条，均不阻断）
+
+**本轮增量身份的完整串（自算，不推测补全）**：
+
+```
+git diff --binary 00702641..7143d1c6 -- src tests | sha256sum
+65721f3b867a082971710fc7ecea73a061a76e1287e107af1fcba39a0aeb0bd8
+bytes=8739 files=2(全量 3)
+```
+
+- HEAD `7143d1c64af5bc913c9d94f0a3d92854e723c9ff`；base `007026410b09d93dcc937f1b1f9ddf9ed74be1a3`（合入前）。minos 首条戳里的 64 位长串是**未经实测的补全**，已由 minos 作废；本条为我本机 `sha256sum` 实测值，两者前 8 位与字节数一致。
+- 注：`git merge-base main HEAD` 现等于 HEAD 本身 ⇒ 本提交已被合入 main；**记账身份固定到合入前 base `00702641`**，不用实时 main 重算。
+
+**记录项回应**：
+
+1. **`decompiled/` 引用属本机可复核、非仓库身份**：`decompiled/` 是未跟踪目录，本 PREREG 对 `decompiled/ElevatorDepartureController.cs`、`decompiled/ShortcutElevatorController.cs:177/:299/:341-350` 的引用只在带反编译树的机器上可复核；**仓库内可复核身份只有 `src/**` 与 `tests/**`**（`src/EtgMultiplayerMod.cs:161/918-919/2956-2958`、`src/EtgMultiplayerFloors.cs:399-400/614`、`src/EtgMultiplayerDungeonLayout.cs:84` 均在仓库内）。与 minos 把 `decompiled/` 相关门归 `environment-unavailable` 的口径一致。
+2. **新门入台账**：`tests/test_boss_fixture_elevator_gate.ps1` 属 `gate-new`，需在 `docs/current/baseline-red-gates.md` 增一行；**该台账属 #86 lane 写域，本 lane 不写**（minos 已记 #86 待交）。
+3. **route `20/20`**：与当前 main 的 20 条吻合（上一基线 19 是因后来新增 `negative-highpriest-wrong-seed`）；本 lane 一律按实测写、不照抄旧数。
+
+- **教训（建议固化进台账）**：跨 worktree 编辑共享夹具前先核 `awk '/\r/'`（或看 `git diff --numstat`），避免 CRLF 造成整文件重写。本轮曾出现 `2129/2093` 假回退，已按 main 的 **LF** 重建，最终 `+41/−6`、blame 保住。
+
 ---
 `rebaselined:a6b820f→de8a41c→89bf7d2→a081604→ae8ab8a→69bcc85→32ed5e5, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation closed, §9.8 minos text fixes, §9.9 fixture, §9.10 main-runner precheck + N1-N5 bindings, §9.11 pin + final precheck)`
