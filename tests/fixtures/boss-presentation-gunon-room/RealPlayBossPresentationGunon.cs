@@ -186,6 +186,8 @@ public sealed partial class RealPlayProbe
             + " endingInputLock=" + GunonEndingInputLockSeen + " creditsInputLock=" + GunonCreditsSeen
             + " victoryPage=" + GunonVictoryPageSeen
             + " agunimTeardownGuards=" + GunonAgunimTeardownGuards
+            + " creditsStart=" + GunonCreditsStarts + " creditsEnd=" + GunonCreditsEnds
+            + " victoryPageCalls=" + GunonVictoryPageCalls
             + " musicEmitter=" + GunonGullIdentityFacts
             + " gullComponentOnBoss=" + GunonGullComponentSeen
             + " events=[" + string.Join(",", GunonPostedEvents.ToArray()) + "]";

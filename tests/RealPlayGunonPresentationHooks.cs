@@ -59,6 +59,23 @@ public sealed partial class RealPlayProbe
         }
         try
         {
+            System.Reflection.MethodInfo credits = AccessTools.Method(typeof(TimeTubeCreditsController),
+                "HandleTimeTubeCredits");
+            if (credits != null)
+            {
+                observation.Patch(credits, prefix: new HarmonyMethod(typeof(RealPlayProbe), "GunonCreditsStart"));
+                observation.Patch(credits, postfix: new HarmonyMethod(typeof(RealPlayProbe), "GunonCreditsEnd"));
+            }
+            observation.Patch(AccessTools.Method(typeof(AmmonomiconController), "OpenAmmonomicon",
+                    new Type[] { typeof(bool), typeof(bool) }),
+                prefix: new HarmonyMethod(typeof(RealPlayProbe), "GunonVictoryPageCalled"));
+        }
+        catch (Exception error)
+        {
+            BossFixtureLogBoth("GUNON-HOOK credits FAILED " + error.GetType().Name + " " + error.Message);
+        }
+        try
+        {
             observation.Patch(AccessTools.Method(typeof(DungeonFloorMusicController), "SwitchToBossMusic",
                     new Type[] { typeof(string), typeof(GameObject) }),
                 prefix: new HarmonyMethod(typeof(RealPlayProbe), "GunonBeforeSwitchToBossMusic"));
@@ -85,6 +102,18 @@ public sealed partial class RealPlayProbe
     }
 
     public static void GunonBeforeEndBossMusic() { GunonMusicEndSeen++; }
+
+    // Where does the ending actually stop? The victory Ammonomicon page is deliberately replaced by
+    // the product's team settlement (EtgMultiplayerLifecycle.CoopVictoryPagePrefix returns false), so
+    // "page never opened" is only meaningful together with "credits finished / settlement requested".
+    private static int GunonCreditsStarts;
+    private static int GunonCreditsEnds;
+    private static int GunonVictoryPageCalls;
+    private static int GunonSettlementRequests;
+
+    public static void GunonCreditsStart() { GunonCreditsStarts++; }
+    public static void GunonCreditsEnd() { GunonCreditsEnds++; }
+    public static void GunonVictoryPageCalled() { GunonVictoryPageCalls++; }
 
     private static int GunonAgunimTeardownGuards;
     // Cross-boss identity diagnostic: on the Gunon run the client played Play_MUS_Boss_Theme_Gull.
