@@ -905,4 +905,43 @@ A4909 phase=after-depart arrived=false rawState=[Tribool] 1 clip=bullet_elevator
 - **实例身份判读（口径校正）**：fallback 行已带 `target=<name>#<id>`，`found`/`eval` 行带 `instance=<name>#<id>` ⇒ **两者相同只能排除「fallback 打到另一个实例」这一个假设（H2）**；它**不能**单独证明前缀 veto 成立（H1）——H1 必须再结合 `arrived`/`rawState`/`completedHooks`/`floorBefore`/`floorAfter`/`enqueued`/`consumed` 逐项判读（例：`rawState` 仍 `Ready` 且 `completedHooks=0` 只说明 `DoDeparture` 体未执行，仍未区分「前缀 veto」与「`m_isArrived` 未置位/动画回调未挂上/楼层已前进」）。**窗后禁止把「同实例」直接写成「前缀 veto 成立」。**
 
 ---
+### 9.21 反射自证与 43 字段闭集的关系（R15 落地）
+
+#### ④ 致命问题的答案：**这 8 个电梯诊断字段不在 `fields=43` 闭集内**
+- **43 字段闭集只覆盖 Dragon 观察组**：`FieldNamesN1`(10) + `N2`(6) + `N3`(12) + `N4`(10) + `N5`(5) = **43**（`tests/RealPlayBossPresentationDragun.cs:2143-2154`），成员全是呈现观察项（`introSeen`/`crackMax`/`whiteFlashMin`/`deathView`/`ambientRestoredDelta` …）。
+- **电梯诊断是另一条收据行**（`elevator-diag …`），8 个字段为：`instance`、`arrived`、`rawState`、`clip`、`completedHooks`、`departPath`、`floorBefore`、`floorAfter`、`enqueued`、`consumed`（实际 10 个 token；不含 `verdict=`/`n5=`）。**它们不参与 `concrete/phaseAbsent/inputMissing` 统计，也不参与 `verdict=` 判定。**
+- ⇒ `enqueued`/`consumed` 的 `unobserved(input-missing:…)` **不会**让 `DRAGUN-WINDOW-PHASES` 变成 `INCOMPLETE(input-missing)`；窗口**可以** PASS。但这两项在修复前是**死观测**（永远 `unobserved`），收单里不得据此声称「记账已观测」。
+
+#### 夹具缺陷记录（R11：不是产品问题）
+- 记录：**`BLOCKED(fixture:reflection-type-or-member-mismatch)`**。
+- 两处独立失配（修复前）：`tests/RealPlayBossPresentationFixture.cs:635` `GetType("EtgMultiplayerPlugin")` 缺命名空间（真名 `EtgMultiplayer.EtgMultiplayerPlugin`）；`:637` `GetProperty("Instance")` 而 `Instance` 是 **public static 字段**（`src/EtgMultiplayerMod.cs:916`）。⇒ `-1` 哨兵 ⇒ `unobserved(input-missing:enqueued/consumed)`。
+- 修复：抽出 `// <PLUGIN-COUNTER-BEGIN/END>` 区段（`BossFixturePluginCounterCore`），类型名常量 `EtgMultiplayer.EtgMultiplayerPlugin` + `GetField(Instance, Static|Public|NonPublic)` + 计数器用 `GetField(Instance|Public|NonPublic)`；**读不到仍返回 `-1`**（哨兵语义保留，绝不落 0）。
+- **「不可观测」≠「值为 0」**：本窗 2→3 未离场 ⇒ `deferredFloorEnqueued++`（`src/EtgMultiplayerFloors.cs:152`）未执行，修复后本窗应读到 `enqueued=0 / consumed=0`（可观测且为 0）；收单必须分开写。
+
+#### 反射自证（新增离线门，含正/负控）
+```
+ELEVATOR-DIAG-CHECKS checked=21 triStateCases=4/4 negativeControls=9/9 pluginCases=3/3 failed=[] nativeUnityExecution=False
+```
+- **正控**：`P1/P2` 用测试替身 `EtgMultiplayer.StubPlugin`（static **字段** `Instance` + `private long` 计数器）断言解析得到 `7` / `3` ⇒ 全限定名 + 字段取值都成立。
+- **负控**：`P3` 去掉命名空间 ⇒ `-1`；`P4` 把 `Instance` 改成 **属性** 的替身 ⇒ `-1`；`P5` 未知计数器名 ⇒ `-1`。三者都直接证明「哨兵路径没被删掉」。
+- **P6**：`Enqueued=0/Consumed=0` 的样本必须渲染成 `enqueued=0` 且**不得**出现 `input-missing`（0 与不可观测分离）。
+- 计数器带独立分母：`ExpectedTriStateCases=4` / `ExpectedNegativeControls=9` / `ExpectedPluginCases=3`，不符即 `-throw …-DRIFT`。
+
+#### 反射审计（R15 ①：全仓 `tests/` 调用点）
+| 类别 | 计数 | 结论 |
+| --- | --- | --- |
+| `GetType(` 调用点 | **961** | 绝大多数读**游戏类型**（`GameManager`/`DeadlyDeadlyGoopManager` 等全局名，简单名合法） |
+| `GetField(` | **685** | — |
+| `GetProperty(` | **53** | — |
+| `GetMethod(` | **572** | — |
+| 裸 `GetType("EtgMultiplayerPlugin")` | **0**（修复前 1，即本 lane） | 本 lane 已改为全限定名 + 自证 |
+| `GetProperty("Instance"` on plugin types | **5**（`PlayerImpactAudioTests.cs:275`、`RealPlayBossPresentationAmmocondaCase.cs:793`、`TwinsCase.cs:890`、`WallmongerRoom.cs:836`、`RealPlayBossRoomEntry.cs:339`） | **未自证成员种类**；若目标类型的 `Instance` 是字段则该处永远拿不到实例（R15 同形状风险，交各 lane 自核） |
+| 仅断言名字存在（`ReflectedProductNames`） | 2 名 | **不足以自证解析**；本 lane 已补 `pluginCases` 正负控 |
+
+#### warnings 口径（按路径 + 绑 rev）
+- **产品路径**：`warnings=72 baseline=72(product@`4aa05865`..`7d4d52c5`, src/**) 未增`（`-BuildOnly`）。
+- **探针路径**：`warnings=147 baseline=147(probe@`077deb18`, tests/**, SOURCES=133) 未增`（本批改动后重测见下方读数）。
+- 窗口 `159` vs 探针 `147` 的 **差 12**：**未归因**（缺那次 `COMPILE_ONLY_SOURCES` 清单；不猜）。
+
+---
 `rebaselined:a6b820f→de8a41c→89bf7d2→a081604→ae8ab8a→69bcc85→32ed5e5, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation closed, §9.8 minos text fixes, §9.9 fixture, §9.10 main-runner precheck + N1-N5 bindings, §9.11 pin + final precheck)`
