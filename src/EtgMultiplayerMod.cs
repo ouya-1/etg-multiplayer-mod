@@ -1661,6 +1661,7 @@ namespace EtgMultiplayer
             ProfileCombatMark(CombatProfilePart.Rockets);
             TickBossSync(dt);
             TickBossMusic();
+            TickBossActorVisuals(dt);
             // 顺序契约：`TickBossSync` 的 bit2 分支会对整个 actor 子树 `ToggleOutlineRenderers`
             // （`EtgMultiplayerBosses.cs:233`），把副本武器栈刚关掉的**描边子节点**又点亮 —— 所以镜像的
             // 收尾修复必须排在它**之后**（第 21 轮：combat 姿 4 条 divergence 里剩下的 2 条就是这个）。
@@ -3822,6 +3823,7 @@ namespace EtgMultiplayer
                 BuryEnemyId(id);
                 DropReplicaBodyParts(id);
                 DropEnemyLaser(id);
+                DropBossActorVisual(id);
                 DropMimicBeam(id);
                 DropDaggerReticles(id);
                 DropBeholsterCharge(id);
@@ -4161,7 +4163,14 @@ namespace EtgMultiplayer
                 // animator 不可用（被禁用且打不开 / 不在同一 GameObject / 无动画库）时，
                 // 退回原来的逐帧贴图，行为与改动前完全一致。
                 tk2dSpriteAnimator liveAnim = pa;
-                if (liveAnim != null && liveAnim.Library != null
+                // Boss intro controllers explicitly drive the authored animators while native time
+                // is paused. A client-side free-running animator instead advances idle under scaled
+                // time and then overwrites the streamed intro (Twins: stClip=27 but visible idle).
+                // Boss replicas therefore use the authoritative clip/frame directly; frameIndex=255
+                // above still means "authority has no clip", so their current presentation is kept.
+                // Other enemies retain the smooth local playback introduced for #242.
+                bool bossPresentation = st.actor.healthHaver != null && st.actor.healthHaver.HasHealthBar;
+                if (!bossPresentation && liveAnim != null && liveAnim.Library != null
                     && ReferenceEquals(liveAnim.gameObject, spr.gameObject))
                 {
                     if (!liveAnim.enabled)
@@ -6028,6 +6037,7 @@ namespace EtgMultiplayer
             else if (type == BeholsterChargeWire.Message) { if (IsClient) HandleBeholsterCharge(data); }
             else if (type == BossDeathViewWire.MsgBossDeathView) { if (IsClient) HandleBossDeathView(data); }
             else if (type == BossMusicWire.Message) { if (IsClient) HandleBossMusic(data); }
+            else if (type == BossActorVisualWire.Message) { if (IsClient) HandleBossActorVisual(data); }
             else if (type == MsgRocketState) { if (IsClient) HandleRocketState(data); }
             else if (type == MsgRocketEnd) { if (IsClient) HandleRocketEnd(data); }
             else if (type == MsgRoomState) { if (IsClient) HandleRoomState(data); }
@@ -6245,6 +6255,8 @@ namespace EtgMultiplayer
                     return BossDeathViewWire.Valid(data, ProtocolRevision);
                 case BossMusicWire.Message:
                     return BossMusicWire.Valid(data, ProtocolRevision);
+                case BossActorVisualWire.Message:
+                    return BossActorVisualWire.Valid(data, ProtocolRevision);
                 case EnemyLaserWire.MsgEnemyLaser:
                     return EnemyLaserWire.Valid(data, ProtocolRevision);
                 case DaggerReticleWire.Message:

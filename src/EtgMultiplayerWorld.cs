@@ -334,6 +334,7 @@ namespace EtgMultiplayer
                 || type == MeduziPresentationWire.StateMessage || type == MeduziPresentationWire.EventMessage
                 || type == MeduziPresentationWire.ProjectileMessage || type == MeduziPresentationWire.AnimationMessage
                 || type == BossDeathViewWire.MsgBossDeathView || type == BossMusicWire.Message || type == EnemyLaserWire.MsgEnemyLaser
+                || type == BossActorVisualWire.Message
                 || type == DaggerReticleWire.Message
                 || type == BeholsterChargeWire.Message || type == EnemyExplosionWire.Message || type == StatueEyeWire.Message
                 || type == GullOutroWire.Message

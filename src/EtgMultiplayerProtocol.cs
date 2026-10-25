@@ -563,7 +563,8 @@ namespace EtgMultiplayer
         // 140（2026-10-25：#332/#236 公共 Boss 音乐权威）：新增 0xCF（State/UnreliableNoDelay，
         // 48B 定长，当前曲目名+起停+owner/房间，周期重发当前状态）。主机 GenericIntroDoer 选曲，
         // 客机不跑原生入场，此前没有任何通用 Boss 音乐通道；旧 139 端握手/字节拒收，不静默混跑。
-        public const byte Revision = 140;
+        // 141（2026-10-26：#79 Bro 狂暴 VFX）：新增 0xD0 当前状态帧。
+        public const byte Revision = 141;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

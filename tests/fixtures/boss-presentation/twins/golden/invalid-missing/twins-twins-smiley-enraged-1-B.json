@@ -84,5 +84,10 @@
     }
   ],
   "verdict": "PASS",
-  "invalidReason": null
+  "invalidReason": null,
+  "survivorEnrageRootClip": "anger",
+  "productVisualReceived": 10,
+  "productVisualBodySpawned": 1,
+  "productVisualOverheadSpawned": 1,
+  "productVisualDropped": 0
 }

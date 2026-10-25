@@ -1,0 +1,6 @@
+{
+  "verdict": "FAIL",
+  "failing": [
+    "intro.nativeAndMirrored"
+  ]
+}
