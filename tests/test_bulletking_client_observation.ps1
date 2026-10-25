@@ -201,7 +201,18 @@ $counterFields = @('clientAccessorSlotCalls','clientAccessorSlotEmpty','clientAc
 # 增量形态允许 +1 与 +N（TryMirrorRows 记的是行数，不是次数）。
 $missingIncrements = @($counterFields | Where-Object { -not ($presentationText -match ([regex]::Escape($_) + ' = ' + [regex]::Escape($_) + ' \+ ')) })
 Check 'accessors: all eight counters are incremented (CS0649 gap closed by real calls)' ($missingIncrements.Count -eq 0) (($missingIncrements -join ','))
-Check 'accessors: product accessors are called directly (no reflection bridge)' (($presentationText -match 'plugin\.TrySlotFields\(') -and ($presentationText -match 'plugin\.TryMirrorRows\(') -and (-not ($presentationText -match 'GetMethod\("TrySlotFields'))) ''
+# 「直调、非反射桥」只写一条判据，正向与变异共用同一表达式（minos 要求）。
+$directCallOk = {
+    param([string]$Text)
+    ($Text -match 'plugin\.TrySlotFields\(') -and ($Text -match 'plugin\.TryMirrorRows\(') -and
+    (-not ($Text -match 'GetMethod\("TrySlotFields'))
+}
+Check 'accessors: product accessors are called directly (no reflection bridge)' (& $directCallOk $presentationText) ''
+# 变异：把直调换成反射桥 ⇒ 同一断言必须为假（R26：先自证替换发生）
+$mutantBridge = $presentationText -replace 'plugin\.TrySlotFields\(', 'typeof(EtgMultiplayerPlugin).GetMethod("TrySlotFields").Invoke(plugin, new object[] { '
+Check 'mutant: reflection bridge mutation actually applied' ($mutantBridge -ne $presentationText) ''
+Check 'mutant: reflection bridge is detected by the same expression' (-not (& $directCallOk $mutantBridge)) ''
+Check 'accessors: mirror partition counts calls, row totals are separate' (($presentationText -match 'clientAccessorMirrorRows = clientAccessorMirrorRows \+ 1;') -and ($presentationText -match 'clientAccessorMirrorRowCount = clientAccessorMirrorRowCount \+ rows\.Length;') -and ($presentationText -match 'rowCount=" \+ clientAccessorMirrorRowCount')) ''
 Check 'accessors: missing plugin is not counted as a call' ($presentationText -match 'clientAccessorSlotLast = "fixture-mod-missing"') ''
 # 变异：删掉一处 ++ ⇒ 缺口检查必须红（先自证替换发生）
 $mutantNoIncrement = $presentationText -replace 'clientAccessorMirrorThrew = clientAccessorMirrorThrew \+ 1;', ''

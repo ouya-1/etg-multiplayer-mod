@@ -1274,6 +1274,8 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 - **访问器到达计数（§7.30 ⑥）**：三行 `accessor TrySlotFields / TryMirrorRows / Capabilities`，含 `calls/empty/rows/threw/role/lastReason` 与 `capabilityReads`；分区等式不成立 ⇒ `INVALID(probe:accessor-partition-mismatch)`（变异删守卫 ⇒ 门红）。**本轮 calls 全为 0**：夹具尚未调用产品访问器 ⇒ 如实记 `never-called`（属夹具/接线缺口，不是产品缺陷）。
 - **基线：warnings 未增（不接受「新基线」说法）**。接线批首次 @@-CompileOnly@@ 出现 **8 条 CS0649**，逐条查清：正是八个访问器计数器 （@@clientAccessorSlotCalls/Empty/Rows/Threw@@、@@clientAccessorMirrorCalls/Empty/Rows/Threw@@）**从未被赋值** ⇒ 编译器把「夹具没调用访问器」这个接线缺口标了出来（不是噪音）。修法 = **补真实调用**（夹具直接调 @@EtgMultiplayerPlugin.TrySlotFields@@ / @@TryMirrorRows@@，按空/行/抛三分区计数，@@plugin==null@@ 不计入 calls 只记 @@fixture-mod-missing@@），**不是** @@= default@@ 静音。结果：@@SOURCES 133 / errors=0 / warnings=145@@ —— **与接线前的 145 对齐，零新增告警**。
 
+**⑫ 分区计数的**单位必须一致**（接线批实测缺陷）**：`calls == empty + rows + threw` 里**四个量都是「次数」**；`rows` = 「有行的调用次数」，**总行数另记 `rowCount`**。反例（已修）：曾把 `rows += rows.Length` 与按次数的等式放在一起 ⇒ 一次返回 2 行就 `calls=1 / rows=2` ⇒ **真窗第一帧就误报 `INVALID(probe:accessor-partition-mismatch)`**，而离线门看不出来（1 行时恰好相等）。**教训**：一个字段只给一种语义（R18），门放宽了「增量形态」时**必须同步放宽不变式**，否则同一字段两种判定会互相矛盾。
+
 **⑥ 访问器到达计数（#317 产品半的覆盖责任落在本 lane 的 #77-B）**
 
 minos 对 #317 产品半的台账原话：

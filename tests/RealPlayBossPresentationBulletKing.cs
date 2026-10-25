@@ -179,6 +179,9 @@ public sealed partial class RealPlayProbe
     // 访问器到达计数分区（§7.30 ⑥）：calls == empty + rows + threw，role 分开记。
     private int clientAccessorSlotCalls, clientAccessorSlotEmpty, clientAccessorSlotRows, clientAccessorSlotThrew;
     private int clientAccessorMirrorCalls, clientAccessorMirrorEmpty, clientAccessorMirrorRows, clientAccessorMirrorThrew;
+    // 单位说明：上面四个分区都是**次数**（rows = 「有行的调用次数」）；总行数单独记在下面，
+    // 否则 calls == empty + rows + threw 这个按次数的不变式会被「一次返回 N 行」打破（真窗必炸的假 INVALID）。
+    private int clientAccessorMirrorRowCount;
     private int clientCapabilityReads;
     private string clientAccessorSlotLast = "never-called";
     private string clientAccessorMirrorLast = "never-called";
@@ -2130,7 +2133,8 @@ public sealed partial class RealPlayProbe
         {
             if (plugin.TryMirrorRows(bossId, out rows) && rows != null)
             {
-                clientAccessorMirrorRows = clientAccessorMirrorRows + rows.Length;
+                clientAccessorMirrorRows = clientAccessorMirrorRows + 1;
+                clientAccessorMirrorRowCount = clientAccessorMirrorRowCount + rows.Length;
                 clientAccessorMirrorLast = "called-rows=" + rows.Length;
             }
             else
@@ -2186,7 +2190,8 @@ public sealed partial class RealPlayProbe
             + " rows=" + clientAccessorSlotRows + " threw=" + clientAccessorSlotThrew
             + " role=" + roleForCells + " lastReason=" + clientAccessorSlotLast);
         Log("accessor TryMirrorRows calls=" + clientAccessorMirrorCalls + " empty=" + clientAccessorMirrorEmpty
-            + " rows=" + clientAccessorMirrorRows + " threw=" + clientAccessorMirrorThrew
+            + " rows=" + clientAccessorMirrorRows + " rowCount=" + clientAccessorMirrorRowCount
+            + " threw=" + clientAccessorMirrorThrew
             + " role=" + roleForCells + " lastReason=" + clientAccessorMirrorLast);
         Log("accessor Capabilities value=" + BossPresentationCapabilitiesText() + " capabilityReads="
             + clientCapabilityReads + " role=" + roleForCells);
