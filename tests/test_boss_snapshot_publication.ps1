@@ -121,6 +121,9 @@ foreach ($name in $mutations.Keys) {
 Write-Output 'UNCOVERED(native:9-fixture-not-run) static+compile only; no native window in this batch'
 Write-Output 'UNCOVERED(teardown:yield-boundary-exception) an exception thrown between yields makes the iterator finally publish final=true but records teardown=ran (not skipped:exception:<Type>); covering it needs product-side Application.logMessageReceived'
 Write-Output 'native-criterion: >=2 distinct SNAPSHOT reason= values in one window (offline gates cannot prove the anchor is wired natively)'
+Write-Output 'native-criteria(R32): (1) a final=true SNAPSHOT precedes the done line (2) the done line carries observerFinalized=1 (3) teardown=ran, or a skipped:* value with an explicit reason'
+Write-Output 'bounded-teardown: this implementation never waits (synchronous iterator finally), so the <=15s grace cannot be exceeded; teardown=timeout does not exist here and must be added if a wait is ever introduced'
+Write-Output 'UNCOVERED(window-lifetime-below-budget) a short window still makes observedSeconds < budget and windowFull-style gauges MISSING; this batch fixes finalisation emission, not observation length'
 if ($script:failures.Count -eq 0) {
     Write-Output ('SNAPSHOT-GATE-PASS checks=' + $script:checks + ' failed=[] neg=' + $mutations.Count)
     exit 0
