@@ -315,9 +315,9 @@ namespace EtgMultiplayer
         private const int ProjectileHeaderSize = 16;
         private const int ProjectileSourceOffset = 12;
         private const int MaxProjectileSnapshotRecords = 23;
-        // 夹具常量：产品值为 src/EtgMultiplayerProtocol.cs 的 `Revision`（#250 后=138，#254 后=139）。
+        // 夹具常量：产品值为 src/EtgMultiplayerProtocol.cs 的 `Revision`（#250 后=138，#254 后=139，#332 后=140）。
         // 本编译单元不含 Protocol.cs，故在夹具固定同一数值并在回执标注来源。
-        private const byte ProtocolRevision = 139;
+        private const byte ProtocolRevision = 140;
         private long projectileSnapshotShapeRejected;
         private SourceOffsetEstimator projectileSourceOffset;
         private long sourceClockNetGaps, sourceClockSourceStalls;

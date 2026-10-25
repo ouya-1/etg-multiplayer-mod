@@ -570,8 +570,30 @@ if ($CompileOnly) {
                     $touchedInSourceSet = 'unknown:diff-failed'
                 }
                 else {
-                    $touchedNames = @($touched | Where-Object { $_ -like '*.cs' } | ForEach-Object { Split-Path -Leaf $_ })
+                    # Standalone offline suites are compiled by their own runner with their own csc
+                    # invocation and their own mutation evidence (tests/test_gunon_replay_integration.ps1,
+                    # tests/test_boss_native_presentation.ps1). They are not probe sources and must not
+                    # be linked into RealPlayProbe.dll. Excluding them here is explicit and printed,
+                    # not a silent downgrade: any OTHER touched .cs still has to be in the source set.
+                    $offlineSuiteNames = @(
+                        'BossNativePresentationDriverTests.cs',
+                        'GunonReplayIntegrationStubs.cs',
+                        'GunonReplayIntegrationTests.cs')
+                    $offlineExcluded = @($touched | Where-Object { $_ -like '*.cs' } |
+                        ForEach-Object { Split-Path -Leaf $_ } | Where-Object { $offlineSuiteNames -contains $_ })
+                    if ($offlineExcluded.Count -gt 0) {
+                        Write-Output ('COMPILE_ONLY_OFFLINE_SUITE_EXCLUDED=' + ($offlineExcluded -join ','))
+                    }
+                    $touchedNames = @($touched | Where-Object { $_ -like '*.cs' } | ForEach-Object { Split-Path -Leaf $_ } |
+                        Where-Object { $offlineSuiteNames -notcontains $_ })
                     $compiledNames = @($sources | ForEach-Object { Split-Path -Leaf $_ })
+                    # The named boss fixture is copied into the run as RealPlayNamedBossFixture.cs, so a
+                    # leaf-name comparison against the tracked path can never match and reports False
+                    # even though the driver was compiled (COMPILE_ONLY_FIXTURE_INCLUDED=True). Map the
+                    # requested driver's own leaf name onto its compiled copy before comparing.
+                    if ($BossPresentationFixtureSource -and $compiledNames -contains 'RealPlayNamedBossFixture.cs') {
+                        $compiledNames += (Split-Path -Leaf $BossPresentationFixtureSource)
+                    }
                     $touchedMissing = @($touchedNames | Where-Object { $compiledNames -notcontains $_ })
                     $touchedInSourceSet = if ($touchedNames.Count -eq 0) { 'no-touched-cs' } elseif ($touchedMissing.Count -eq 0) { 'True' } else { 'False' }
                 }

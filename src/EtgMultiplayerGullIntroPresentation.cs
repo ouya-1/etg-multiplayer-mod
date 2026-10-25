@@ -91,6 +91,16 @@ namespace EtgMultiplayer
             if (!IsClient || frame == null || actor == null) return;
             // bit3 = 这一帧属于 Gatling Gull（`BroadcastBossState` 同一位也用于相位 12 的肖像判断）。
             if ((frame.flags & 8) == 0) return;
+            // #317 changed bit3 from "this frame is Gatling Gull" to "this frame carries replayable
+            // intro material": SelectBossIntroMaterial now sets flags=8 for EVERY GenericIntro boss
+            // with a sprite (EtgMultiplayerBosses.cs SelectBossIntroMaterial / BroadcastBossState).
+            // This consumer kept the old meaning, so any such boss created a Gull intro voice on the
+            // client and switched its music to Play_MUS_Boss_Theme_Gull. Measured on the Gunon Past
+            // run (R34-R36): host SwitchToBossMusic = Play_MUS_Boss_Theme_Beholster (Gunon's
+            // GenericIntroDoer default) while the client logged "GULL INTRO voice created id=3" and
+            // played the Gull theme, with no matching EndBossMusic on that end.
+            // Gate on the boss's own identity instead of the shared material bit.
+            if (!IsGullIntroActor(actor)) return;
             GullIntroVoice voice;
             if (!gullIntroVoices.TryGetValue(frame.id, out voice))
             {
@@ -122,6 +132,17 @@ namespace EtgMultiplayer
             // 位置只影响 2D 声源对象，不影响画面（renderer 长关）；可见形象归 `DrawBossIntroActors`，
             // 这里不制造第二条位置权威，只跟着副本身体走。
             if (voice.go != null) voice.go.transform.position = actor.transform.position;
+        }
+
+        // Gatling Gull's own EnemyGuid (tests/fixtures/boss-presentation-gull-room/fixture.json).
+        // The replica has no GatlingGullIntroDoer of its own on the client, so the authoritative
+        // identity is the enemy guid, not a local component lookup and not the shared material bit.
+        private const string GullEnemyGuid = "ec6b674e0acd4553b47ee94493d66422";
+
+        private static bool IsGullIntroActor(AIActor actor)
+        {
+            return actor != null && string.Equals(actor.EnemyGuid, GullEnemyGuid,
+                System.StringComparison.OrdinalIgnoreCase);
         }
 
         private GullIntroVoice CreateGullIntroVoice(int id, AIActor actor)

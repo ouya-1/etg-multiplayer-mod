@@ -1514,6 +1514,7 @@ namespace EtgMultiplayer
             ClearGunonReplays();
             ClearMeduziVisuals();
             ClearGullIntroPresentation();
+            ClearBossMusicState();
             foreach (int id in new List<int>(bossIntroSprites.Keys)) DestroyBossIntroActors(id);
             bossIntroMaterialLogged.Clear();
             bossIntroMaterialUnavailableLogged.Clear();

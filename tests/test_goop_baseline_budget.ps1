@@ -270,7 +270,7 @@ Check ($text.Contains('accepted-removed pos=')) 'accepted-removed-log'
 Check ($text.Contains('removal-cap-exceeded')) 'removal-cap-reason'
 Check ($text.Contains('RemovedCap(')) 'removed-cap-helper'
 Check (-not [regex]::IsMatch($text, 'written >= seen')) 'no-written-gate'
-Check ([regex]::IsMatch($protocol, 'Revision\s*=\s*139')) 'revision-139'
+Check ([regex]::IsMatch($protocol, 'Revision\s*=\s*140')) 'revision-140'
 
 # T1 (#252b): re-anchor to this lane's base (a5c37ac).  The assertion keeps its meaning -
 # these files must not be touched by this ticket - it no longer fails just because #253

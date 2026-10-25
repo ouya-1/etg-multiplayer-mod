@@ -119,7 +119,7 @@ function Get-IdentityFailures([string]$repoRoot, [string]$commit) {
     # ticket's write domain now (per-cell op kinds 11-14 and Revision 138 -> 139), so the blob pin
     # only covers files no open ticket owns; the revision is asserted positively just below.
     $protocol = [IO.File]::ReadAllText((Join-Path $repoRoot 'src/EtgMultiplayerProtocol.cs'))
-    if ($protocol -notmatch 'Revision\s*=\s*139') { $failures.Add('protocol-revision-not-139') }
+    if ($protocol -notmatch 'Revision\s*=\s*140') { $failures.Add('protocol-revision-not-140') }
     return $failures.ToArray()
 }
 

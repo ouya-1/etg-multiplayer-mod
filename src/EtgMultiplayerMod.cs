@@ -1659,6 +1659,7 @@ namespace EtgMultiplayer
             TickRocketSync(dt);
             ProfileCombatMark(CombatProfilePart.Rockets);
             TickBossSync(dt);
+            TickBossMusic();
             // 顺序契约：`TickBossSync` 的 bit2 分支会对整个 actor 子树 `ToggleOutlineRenderers`
             // （`EtgMultiplayerBosses.cs:233`），把副本武器栈刚关掉的**描边子节点**又点亮 —— 所以镜像的
             // 收尾修复必须排在它**之后**（第 21 轮：combat 姿 4 条 divergence 里剩下的 2 条就是这个）。
@@ -6024,6 +6025,7 @@ namespace EtgMultiplayer
             else if (type == AuthoredAudioDeliveryWire.AckMessage) { if (IsClient) HandleAuthoredAudioUplinkAck(data); }
             else if (type == BeholsterChargeWire.Message) { if (IsClient) HandleBeholsterCharge(data); }
             else if (type == BossDeathViewWire.MsgBossDeathView) { if (IsClient) HandleBossDeathView(data); }
+            else if (type == BossMusicWire.Message) { if (IsClient) HandleBossMusic(data); }
             else if (type == MsgRocketState) { if (IsClient) HandleRocketState(data); }
             else if (type == MsgRocketEnd) { if (IsClient) HandleRocketEnd(data); }
             else if (type == MsgRoomState) { if (IsClient) HandleRoomState(data); }
@@ -6239,6 +6241,8 @@ namespace EtgMultiplayer
                     return MeduziPresentationWire.ValidEvent(data, ProtocolRevision);
                 case BossDeathViewWire.MsgBossDeathView:
                     return BossDeathViewWire.Valid(data, ProtocolRevision);
+                case BossMusicWire.Message:
+                    return BossMusicWire.Valid(data, ProtocolRevision);
                 case EnemyLaserWire.MsgEnemyLaser:
                     return EnemyLaserWire.Valid(data, ProtocolRevision);
                 case DaggerReticleWire.Message:

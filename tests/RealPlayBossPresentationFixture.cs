@@ -38,6 +38,8 @@ public sealed partial class RealPlayProbe
         public string N4 = "unobserved";
         public string N5 = "unobserved";
         public string notes = "bind native resources and begin/end evidence in the boss observer";
+        // #114 six-dimension detail (ending sprite animation, lights, input locks, event list).
+        public string notes2 = "";
     }
     private static BossPresentationFixtureIdentity BossFixtureRegistrationIdentity;
     private static Func<RealPlayProbe, RoomHandler, IEnumerator> BossFixtureObserver;
