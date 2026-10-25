@@ -16,9 +16,17 @@ if ($begin -lt 0 -or $end -lt 0 -or $end -le $begin) { throw "ELEVATOR-DIAG mark
 $region = $text.Substring($begin, $end - $begin + "// <ELEVATOR-DIAG-END>".Length)
 $diag = Join-Path $out "BossFixtureElevatorDiagnostics.cs"
 [IO.File]::WriteAllText($diag, $region, [Text.UTF8Encoding]::new($false))
+$cbegin = $text.IndexOf("// <PLUGIN-COUNTER-BEGIN>")
+$cend = $text.IndexOf("// </PLUGIN-COUNTER-END>")
+if ($cbegin -lt 0 -or $cend -le $cbegin) { throw "PLUGIN-COUNTER markers missing" }
+$counterRegion = $text.Substring($cbegin, $cend - $cbegin + "// </PLUGIN-COUNTER-END>".Length)
+$counter = Join-Path $out "BossFixturePluginCounterCore.cs"
+$counterText = "using System;" + [Environment]::NewLine + "using System.Reflection;" + [Environment]::NewLine + $counterRegion
+[IO.File]::WriteAllText($counter, $counterText, [Text.UTF8Encoding]::new($false))
 $harness = Join-Path $out "Harness.cs"
 $harnessText = @'
 using System;
+using System.Reflection;
 public static class ElevatorDiagHarness
 {
     private static int checks;
@@ -26,11 +34,18 @@ public static class ElevatorDiagHarness
     private static string firstFailure = "";
     private static int triStateCases;
     private static int negativeControls;
+    private static int pluginCases;
     private const int ExpectedTriStateCases = 4;
-    private const int ExpectedNegativeControls = 6;
+    private const int ExpectedNegativeControls = 9;
+    private const int ExpectedPluginCases = 3;
     private static void TriState(bool ok, string label)
     {
         triStateCases++;
+        Check(ok, label);
+    }
+    private static void PluginCase(bool ok, string label)
+    {
+        pluginCases++;
         Check(ok, label);
     }
     private static void NegativeControl(bool ok, string label)
@@ -107,23 +122,65 @@ public static class ElevatorDiagHarness
         for (int i = 0; i < receipt.Length; i++) if (!NoSentinelLeak(receipt[i])) leaks++;
         Check(leaks == 0, "D9 no sentinel leak");
         Check(triStateCases == ExpectedTriStateCases, "D10 tri-state count");
-        Check(negativeControls == ExpectedNegativeControls, "D10 negative control count");
-        Console.WriteLine("ELEVATOR-DIAG-COUNTS triStateCases=" + triStateCases + "/" + ExpectedTriStateCases
-            + " negativeControls=" + negativeControls + "/" + ExpectedNegativeControls);
+        // The negative-control total is asserted by the wrapper after every case has run
+        // (this point in Main is before the reflection cases), so no equality check here.
+
         Console.WriteLine("ELEVATOR-DIAG-D4 " + nullClipLine);
         Console.WriteLine("ELEVATOR-DIAG finished checks=" + checks + " failures=" + failures
             + (failures == 0 ? " failed=[]" : " failed=[" + firstFailure + "...]"));
         Console.WriteLine("ELEVATOR-DIAG-D1 " + ready);
         Console.WriteLine("ELEVATOR-DIAG-D3 " + missingState);
         Console.WriteLine("ELEVATOR-DIAG-D7 " + missingCounter);
+        // Reflection parsing self-proof: the same helper the fixture uses must resolve a real
+        // type and a static FIELD, and the two known mismatches must still fall to the -1 sentinel.
+        Assembly[] probed = new Assembly[] { typeof(ElevatorDiagHarness).Assembly };
+        PluginCase(BossFixturePluginCounterCore.Read(probed, "EtgMultiplayer.StubPlugin", "deferredFloorEnqueued") == 7,
+            "P1 fully-qualified type + static field resolves");
+        PluginCase(BossFixturePluginCounterCore.Read(probed, "EtgMultiplayer.StubPlugin", "deferredFloorConsumed") == 3,
+            "P2 second counter resolves");
+        NegativeControl(BossFixturePluginCounterCore.Read(probed, "StubPlugin", "deferredFloorEnqueued") == -1,
+            "P3 namespace dropped => sentinel -1");
+        NegativeControl(BossFixturePluginCounterCore.Read(probed, "EtgMultiplayer.StubPluginWithProperty", "deferredFloorEnqueued") == -1,
+            "P4 Instance as property => sentinel -1");
+        NegativeControl(BossFixturePluginCounterCore.Read(probed, "EtgMultiplayer.StubPlugin", "noSuchCounter") == -1,
+            "P5 unknown counter => sentinel -1");
+        BossFixtureElevatorDiagnostics.Sample zeroSample = Ready();
+        zeroSample.Enqueued = 0; zeroSample.Consumed = 0;
+        string zeroLine = BossFixtureElevatorDiagnostics.Describe(zeroSample);
+        PluginCase(zeroLine.IndexOf("enqueued=0", StringComparison.Ordinal) >= 0
+            && zeroLine.IndexOf("input-missing:enqueued", StringComparison.Ordinal) < 0,
+            "P6 zero is observable, not input-missing");
+        Console.WriteLine("ELEVATOR-DIAG-COUNTS triStateCases=" + triStateCases + "/" + ExpectedTriStateCases
+            + " negativeControls=" + negativeControls + "/" + ExpectedNegativeControls
+            + " pluginCases=" + pluginCases + "/" + ExpectedPluginCases);
         return failures == 0 ? 0 : 1;
+    }
+}
+
+namespace EtgMultiplayer
+{
+    // Test doubles for the reflection self-proof: StubPlugin mirrors the product shape
+    // (static FIELD Instance + private long counters), the second one mirrors the old mistake
+    // (Instance exposed as a property) so the sentinel path stays covered.
+    public sealed class StubPlugin
+    {
+        public static StubPlugin Instance = new StubPlugin();
+        private long deferredFloorEnqueued = 7;
+        private long deferredFloorConsumed = 3;
+    }
+
+    public sealed class StubPluginWithProperty
+    {
+        private static readonly StubPluginWithProperty Only = new StubPluginWithProperty();
+        public static StubPluginWithProperty Instance { get { return Only; } }
+        private long deferredFloorEnqueued = 7;
     }
 }
 '@
 [IO.File]::WriteAllText($harness, $harnessText, [Text.UTF8Encoding]::new($false))
 $exe = Join-Path $out "elevator-diag-selfcheck.exe"
 $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-& $csc -nologo -langversion:5 -codepage:65001 "-out:$exe" $diag $harness 2>&1 | Set-Content -LiteralPath (Join-Path $out "compile.log") -Encoding utf8
+& $csc -nologo -langversion:5 -codepage:65001 "-out:$exe" $diag $counter $harness 2>&1 | Set-Content -LiteralPath (Join-Path $out "compile.log") -Encoding utf8
 if ($LASTEXITCODE -ne 0) { Get-Content -LiteralPath (Join-Path $out "compile.log") | Select-Object -Last 8; throw "ELEVATOR-DIAG-COMPILE-FAILED" }
 $runOutput = & $exe
 $exit = $LASTEXITCODE
@@ -138,13 +195,15 @@ $failed = [int]$m.Groups[2].Value
 if ($exit -ne 0 -or $failed -ne 0) { throw "ELEVATOR-DIAG-FAILED exit=$exit failed=$failed" }
 $countLine = @($runOutput | Where-Object { $_ -match "^ELEVATOR-DIAG-COUNTS" })
 if ($countLine.Count -ne 1) { throw "ELEVATOR-DIAG-NO-COUNTS" }
-$cm = [regex]::Match($countLine[0], "triStateCases=(\d+)/(\d+) negativeControls=(\d+)/(\d+)")
+$cm = [regex]::Match($countLine[0], "triStateCases=(\d+)/(\d+) negativeControls=(\d+)/(\d+) pluginCases=(\d+)/(\d+)")
 if (-not $cm.Success) { throw "ELEVATOR-DIAG-COUNTS-UNPARSABLE" }
 $tri = $cm.Groups[1].Value + "/" + $cm.Groups[2].Value
 $neg = $cm.Groups[3].Value + "/" + $cm.Groups[4].Value
+$plg = $cm.Groups[5].Value + "/" + $cm.Groups[6].Value
 if ($cm.Groups[1].Value -ne $cm.Groups[2].Value) { throw "ELEVATOR-DIAG-TRISTATE-DRIFT $tri" }
 if ($cm.Groups[3].Value -ne $cm.Groups[4].Value) { throw "ELEVATOR-DIAG-NEGATIVE-CONTROL-DRIFT $neg" }
-"ELEVATOR-DIAG-CHECKS checked=$checked triStateCases=$tri negativeControls=$neg failed=[] nativeUnityExecution=False"
+if ($cm.Groups[5].Value -ne $cm.Groups[6].Value) { throw "ELEVATOR-DIAG-PLUGIN-CASE-DRIFT $plg" }
+"ELEVATOR-DIAG-CHECKS checked=$checked triStateCases=$tri negativeControls=$neg pluginCases=$plg failed=[] nativeUnityExecution=False"
 
 # Reflected-name existence: the diagnostics reads these members by string, so a product or
 # native rename must fail here instead of silently degrading every field to unobserved(...).

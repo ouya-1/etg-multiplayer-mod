@@ -625,23 +625,62 @@ public sealed partial class RealPlayProbe
         catch (Exception) { return "unknown"; }
     }
 
-    private int BossFixturePluginCounter(string name)
+    // <PLUGIN-COUNTER-BEGIN>
+    // Product-side plugin counters are reached by reflection only. Two traps are pinned here so
+    // the offline gate can keep them pinned: the plugin type is namespaced
+    // (EtgMultiplayer.EtgMultiplayerPlugin) and Instance is a static FIELD, not a property.
+    // An unreadable counter must stay -1 so the receipt prints unobserved(input-missing:<field>);
+    // it must never degrade to 0.
+    internal static class BossFixturePluginCounterCore
     {
-        try
+        internal const string PluginTypeName = "EtgMultiplayer.EtgMultiplayerPlugin";
+        internal const string InstanceMemberName = "Instance";
+
+        internal static Type ResolveType(Assembly[] assemblies, string typeName)
         {
-            Type pluginType = null;
-            Assembly[] assemblies = AppDomain.CurrentDomain.GetAssemblies();
-            for (int i = 0; i < assemblies.Length && pluginType == null; i++)
-                pluginType = assemblies[i].GetType("EtgMultiplayerPlugin");
-            if (pluginType == null) return -1;
-            PropertyInfo instance = pluginType.GetProperty("Instance",
+            if (assemblies == null || string.IsNullOrEmpty(typeName)) return null;
+            for (int i = 0; i < assemblies.Length; i++)
+            {
+                if (assemblies[i] == null) continue;
+                Type found = assemblies[i].GetType(typeName, false);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        internal static object ReadInstance(Type pluginType)
+        {
+            if (pluginType == null) return null;
+            FieldInfo field = pluginType.GetField(InstanceMemberName,
                 BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-            object plugin = instance == null ? null : instance.GetValue(null, null);
-            if (plugin == null) return -1;
-            object value = BossFixtureMemberValue(plugin, name);
+            return field == null ? null : field.GetValue(null);
+        }
+
+        internal static int ReadCounter(object plugin, string counterName)
+        {
+            if (plugin == null || string.IsNullOrEmpty(counterName)) return -1;
+            FieldInfo field = plugin.GetType().GetField(counterName,
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (field == null) return -1;
+            object value = field.GetValue(plugin);
             return value == null ? -1 : Convert.ToInt32(value);
         }
-        catch (Exception) { return -1; }
+
+        internal static int Read(Assembly[] assemblies, string typeName, string counterName)
+        {
+            try
+            {
+                object plugin = ReadInstance(ResolveType(assemblies, typeName));
+                return ReadCounter(plugin, counterName);
+            }
+            catch (Exception) { return -1; }
+        }
+    }
+    // </PLUGIN-COUNTER-END>
+    private int BossFixturePluginCounter(string name)
+    {
+        return BossFixturePluginCounterCore.Read(AppDomain.CurrentDomain.GetAssemblies(),
+            BossFixturePluginCounterCore.PluginTypeName, name);
     }
 
     private BossFixtureElevatorDiagnostics.Sample BossFixtureElevatorSample(ElevatorDepartureController elevator)
