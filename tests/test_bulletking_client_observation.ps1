@@ -195,6 +195,20 @@ $mutantPartition = $presentationText -replace 'INVALID\(probe:accessor-partition
 Check 'mutant: partition guard removal is detected' (-not ($mutantPartition -match 'INVALID\(probe:accessor-partition-mismatch\)')) ''
 Check 'mutant: partition guard removal actually applied' ($mutantPartition -ne $presentationText) ''
 
+# ---------- 12) CS0649 缺口：八个访问器计数器必须真的被赋值（不是 = default 静音） ----------
+$counterFields = @('clientAccessorSlotCalls','clientAccessorSlotEmpty','clientAccessorSlotRows','clientAccessorSlotThrew',
+                   'clientAccessorMirrorCalls','clientAccessorMirrorEmpty','clientAccessorMirrorRows','clientAccessorMirrorThrew')
+# 增量形态允许 +1 与 +N（TryMirrorRows 记的是行数，不是次数）。
+$missingIncrements = @($counterFields | Where-Object { -not ($presentationText -match ([regex]::Escape($_) + ' = ' + [regex]::Escape($_) + ' \+ ')) })
+Check 'accessors: all eight counters are incremented (CS0649 gap closed by real calls)' ($missingIncrements.Count -eq 0) (($missingIncrements -join ','))
+Check 'accessors: product accessors are called directly (no reflection bridge)' (($presentationText -match 'plugin\.TrySlotFields\(') -and ($presentationText -match 'plugin\.TryMirrorRows\(') -and (-not ($presentationText -match 'GetMethod\("TrySlotFields'))) ''
+Check 'accessors: missing plugin is not counted as a call' ($presentationText -match 'clientAccessorSlotLast = "fixture-mod-missing"') ''
+# 变异：删掉一处 ++ ⇒ 缺口检查必须红（先自证替换发生）
+$mutantNoIncrement = $presentationText -replace 'clientAccessorMirrorThrew = clientAccessorMirrorThrew \+ 1;', ''
+Check 'mutant: counter increment removal actually applied' ($mutantNoIncrement -ne $presentationText) ''
+$mutantMissing = @($counterFields | Where-Object { -not ($mutantNoIncrement -match ([regex]::Escape($_) + ' = ' + [regex]::Escape($_) + ' \+ ')) })
+Check 'mutant: a missing increment is detected' ($mutantMissing.Count -ge 1) ''
+
 $fail = @($checks | Where-Object { -not $_.ok })
 $checks | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
 if ($fail.Count -gt 0) {
