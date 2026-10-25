@@ -814,11 +814,12 @@ ELEVATOR-DIAG-CHECKS checked=13 failed=[] nativeUnityExecution=False
 
 | 证据文件 | sha256 | 结论 |
 | --- | --- | --- |
-| `tests/fixtures/boss-presentation-dragun-room/evidence/elevator-diag-ident/negative-stub.txt` | `bfc0553b7720d8c15dfb5d00ec8258e69efe980161e90953550e3271533cf3ec` | 临时 stub 只含 `m_isArrived`/`elevatorAnimator` ⇒ 门 `throw ELEVATOR-DIAG-IDENT-NATIVE-MISSING CurrentClip,AnimationCompleted`（exit 1，**fail-closed 而非静默通过**） |
-| `tests/fixtures/boss-presentation-dragun-room/evidence/elevator-diag-ident/positive-stub.txt` | `612d0537c5678f33ee0270377f694adf0d0d8489f3f2b08bda6d553f9c34e017` | stub 含 4 名 ⇒ `ELEVATOR-DIAG-IDENT-NATIVE names=4 expected=4 failed=[]`（exit 0） |
+| `tests/fixtures/boss-presentation-dragun-room/evidence/elevator-diag-ident/negative-stub.txt` | `9baf00bcb8bccbd47421e66969da2142dcbbac4ad95f442710c637fa7668e762` | 临时 stub 只含 `m_isArrived`/`elevatorAnimator` ⇒ 门 `throw ELEVATOR-DIAG-IDENT-NATIVE-MISSING CurrentClip,AnimationCompleted`（exit 1，**fail-closed 而非静默通过**） |
+| `tests/fixtures/boss-presentation-dragun-room/evidence/elevator-diag-ident/positive-stub.txt` | `51c8fa54f47e8467a12a8b926eb7037da47d4a89fad67e695771bc7f2f60ba1a` | stub 含 4 名 ⇒ `ELEVATOR-DIAG-IDENT-NATIVE names=4 expected=4 failed=[]`（exit 0） |
 
 - 现网（工作树无 `decompiled/`）读数：`ELEVATOR-DIAG-IDENT-NATIVE names=0 expected=4 failed=[] status=environment-unavailable (decompiled/ not in this tree)` ⇒ 环境缺失**不冒充通过**。
-- stub 用完即删（`decompiled/` 目录为临时创建，已移除）；两份证据存为 `.txt`（仓库 `.gitignore:55` 忽略 `*.log`，改扩展名以符合仓库边界），sha256 见上表。
+- **这两份 `.txt` 是「门输出抄本」，不是 stub 源**：只保留 token 行，本机绝对路径已替换为 `<abs-path>`（相对化，跨机器可读），非 UTF-8 的 PowerShell 原始输出**不入库**；stub 源用完即删（临时 `decompiled/` 已移除）⇒ **复现方式是重建 stub（2 名 / 4 名）后重跑门，而不是逐字节比对本站文件**。
+- 证据存 `.txt` 而非 `.log`：仓库 `.gitignore:55` 忽略 `*.log`，改扩展名以符合仓库边界。
 
 ---
 `rebaselined:a6b820f→de8a41c→89bf7d2→a081604→ae8ab8a→69bcc85→32ed5e5, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation closed, §9.8 minos text fixes, §9.9 fixture, §9.10 main-runner precheck + N1-N5 bindings, §9.11 pin + final precheck)`
