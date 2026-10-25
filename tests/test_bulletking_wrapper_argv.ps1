@@ -65,6 +65,8 @@ $negSeed = Invoke-Emit $wrapper (Join-Path $buildRoot ('argv-emit-neg-' + [Guid]
 Check 'negative: seed divergence refused' ($negSeed.exitCode -ne 0 -and $negSeed.stdout -match 'INVALID\(fixture:seed-baseline-diverged\)') ('exit=' + $negSeed.exitCode)
 $negPin = Invoke-Emit $wrapper (Join-Path $buildRoot ('argv-emit-negp-' + [Guid]::NewGuid().ToString('N'))) @('-PinBossRoom','false')
 Check 'negative: pin override refused' ($negPin.exitCode -ne 0 -and $negPin.stdout -match 'INVALID\(fixture:pin-not-honoured\)') ('exit=' + $negPin.exitCode)
+$negPinEmpty = Invoke-Emit $wrapper (Join-Path $buildRoot ('argv-emit-npe-' + [Guid]::NewGuid().ToString('N'))) @('-PinBossRoom','')
+Check 'negative: empty pin argument refused' ($negPinEmpty.exitCode -ne 0 -and $negPinEmpty.stdout -match 'INVALID\(fixture:pin-argument-empty\)') ('exit=' + $negPinEmpty.exitCode)
 
 # ---- 负控：把 wrapper 复制成「少一个键」的变体，判据必须报缺键 ----
 function New-Mutant([string]$Name, [string]$DropPattern) {

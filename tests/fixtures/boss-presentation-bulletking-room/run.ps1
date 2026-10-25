@@ -9,6 +9,8 @@ param(
     [string]$RoutePlan = '',
     # R10：夹具声明的每个有运行时效果的键都必须**显式透传**（seed / pinBossRoom / save dirs）。
     [string]$Seed = '',
+    # 空串/非法值都由下面的显式守卫统一报 INVALID(fixture:pin-argument-*)：
+    # PowerShell 的 ValidateSet 会抢先报通用绑定错误，信息里没有夹具/键/文件三点，故不用它。
     [string]$PinBossRoom = '',
     [string]$HostSaveDirectory = '',
     [string]$ClientSaveDirectory = '',
@@ -57,7 +59,18 @@ if ($effectiveSeed -ne $fixtureSeed) {
     throw ('INVALID(fixture:seed-baseline-diverged) wrapper=' + $effectiveSeed + ' fixture=' + $fixtureSeed)
 }
 $fixturePin = [bool]$config.pinBossRoom
-$effectivePin = if ($PinBossRoom) { [bool]::Parse($PinBossRoom) } else { $fixturePin }
+# minos 2026-10-25：空串既不等于 true 也不等于 false，静默回落 fixture 会让「看起来想覆盖」变成「其实被忽略」。
+# 显式守卫保证三态（未传 / true / false）之外的一切都红，并带 fixture + key + wrapper 三点。
+$effectivePin = if ($PSBoundParameters.ContainsKey('PinBossRoom')) {
+    if ([string]::IsNullOrWhiteSpace($PinBossRoom)) {
+        throw ('INVALID(fixture:pin-argument-empty) fixture=' + $id + ' key=PinBossRoom wrapper=' + $PSCommandPath)
+    }
+    $pinRaw = $PinBossRoom.Trim().ToLowerInvariant()
+    if ($pinRaw -ne 'true' -and $pinRaw -ne 'false') {
+        throw ('INVALID(fixture:pin-argument-invalid) value=' + $PinBossRoom + ' fixture=' + $id + ' key=PinBossRoom wrapper=' + $PSCommandPath)
+    }
+    $pinRaw -eq 'true'
+} else { $fixturePin }
 if ($effectivePin -ne $fixturePin) {
     throw ('INVALID(fixture:pin-not-honoured) wrapper=' + $effectivePin + ' fixture=' + $fixturePin)
 }
