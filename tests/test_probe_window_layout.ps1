@@ -29,6 +29,10 @@ $rejected = $false
 try { Select-ProbeWindowGrid -Displays @($portrait,$side) -RoleCount 2 -PrimaryDisplay | Out-Null }
 catch { $rejected = $_.Exception.Message -like 'Selected test displays cannot fit*' }
 Check $rejected 'explicit primary still refuses a multi-display host with no primary'
+$rejected = $false
+try { Select-ProbeWindowGrid -Displays @($portrait,$side) -RoleCount 2 | Out-Null }
+catch { $rejected = $_.Exception.Message -like 'Selected test displays cannot fit*' }
+Check $rejected 'default multi-screen path also refuses a host with no primary instead of silently targeting a secondary'
 # Negative 1: null/empty displays must use the measured fallback and the side-by-side branch,
 # never $null.Count under StrictMode.
 $fallbacks = @()
@@ -73,26 +77,34 @@ Check (-not $nullGridSummary.boundsKnown -and $null -eq $nullGridSummary.screenB
        -not $nullGridSummary.passed) 'missing grid leaves bounds null and allOnScreen unknown, never 2560x1440 fake provenance'
 Write-Output 'NEGATIVE grid-null -> bounds=null allOnScreen=unknown passed=False'
 foreach ($count in 1..4) {
+    # #95: multi-screen default must pick the display Windows flags primary, not the attached
+    # vertical secondary (DISPLAY2 at a negative origin). A one-element candidate list is exactly
+    # the case that used to throw PropertyNotFoundException on .Count under StrictMode 2.0.
+    $expectedColumns = [Math]::Min($count, 2)
+    $expectedRows = [int][Math]::Ceiling($count / [double]$expectedColumns)
     $grid = Select-ProbeWindowGrid -Displays @($primary,$portrait) -RoleCount $count
-    Check ($grid.device -eq 'secondary' -and $grid.columns -eq 1 -and $grid.rows -eq $count) 'portrait secondary selected'
+    Check ($grid.device -eq 'primary' -and $grid.primary -and $grid.columns -eq $expectedColumns -and $grid.rows -eq $expectedRows) 'multi-screen default selects the primary display'
     foreach ($index in 0..($count-1)) {
         $cell = Get-ProbeWindowCell -Index $index -Grid $grid
-        Check ($cell.x -eq -1440 -and $cell.y -eq (-448 + $index * 579)) 'negative origin retained'
-        Check ($cell.x + $grid.cellWidth -le 0 -and $cell.y + $grid.cellHeight -le 2112) 'cell inside secondary'
+        $expectedX = ($index % $expectedColumns) * 976
+        $expectedY = 40 + [int][Math]::Floor($index / $expectedColumns) * 579
+        Check ($cell.x -eq $expectedX -and $cell.y -eq $expectedY) 'primary cell grid'
+        Check ($cell.x -ge 0 -and $cell.y -ge 40 -and $cell.x + $grid.cellWidth -le 2560 -and $cell.y + $grid.cellHeight -le 1440) 'cell inside primary work area'
     }
 }
+Write-Output 'NEGATIVE multi-without-primary-switch -> device=primary (DISPLAY2 portrait ignored, no StrictMode error)'
+$layoutSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'ProbeWindowLayout.ps1') -Raw
+Check ($layoutSource -match '\$candidates = @\(') 'candidate list is array-wrapped at the source (StrictMode single-element safety)'
 $grid = Select-ProbeWindowGrid -Displays @($primary) -RoleCount 4
 Check ($grid.primary -and $grid.columns -eq 2 -and $grid.rows -eq 2 -and $grid.originY -eq 40) 'primary-only work area'
 $cell = Get-ProbeWindowCell -Index 3 -Grid $grid
 Check ($cell.x -eq 976 -and $cell.y -eq 619) 'last primary cell'
 $above = Display 'above' $false 400 -1440 2560 1400 24 58
-$grid = Select-ProbeWindowGrid -Displays @($primary,$above) -RoleCount 4
+$grid = Select-ProbeWindowGrid -Displays @($above) -RoleCount 4
 Check ($grid.originY -eq -1440 -and $grid.cellWidth -eq 984 -and $grid.cellHeight -eq 598) 'monitor-specific frame budget'
 $tiny = Display 'tiny' $false -800 0 800 600
-$rejected = $false
-try { Select-ProbeWindowGrid -Displays @($primary,$tiny) -RoleCount 2 | Out-Null }
-catch { $rejected = $_.Exception.Message -like 'Selected test displays cannot fit*' }
-Check $rejected 'undersized secondary does not silently use primary'
+$grid = Select-ProbeWindowGrid -Displays @($primary,$tiny) -RoleCount 2
+Check ($grid.device -eq 'primary' -and $grid.columns -eq 2) 'undersized secondary is ignored instead of silently targeted'
 $rejected = $false
 try { Get-ProbeWindowCell -Index 4 -Grid $grid | Out-Null } catch { $rejected = $true }
 Check $rejected 'index outside role count rejected'
