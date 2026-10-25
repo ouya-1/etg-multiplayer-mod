@@ -268,6 +268,7 @@ OBSERVER_SOURCE location=tests/fixtures/boss-presentation-beholster-room/RealPla
 | `2:3:fresh` | 表中无行；#322 `7e38d549` 用 `pinBossRoom=true`，route plan 记 `SeedBaseline=unknown` | 增行 `room=BeholsterRoom_AG&D_04 / dungeonSha=52C6F13C / saveMode=fresh`；fixture `pinBossRoom=false`，route plan `SeedBaseline=matches` | `build/generation-probe-20261025-101217-389-f9ca07/seed-room.tsv`（sha256 `06a53a9a…`，行 `3 2 BeholsterRoom_AG&D_04 52C6F13C fresh`） |
 | `2:10:fresh` | 未入表 | 仅 PREREG 备用：`BeholsterRoom_AG&D_04 / 51BB057A` | 同 tsv，行 `10 2 BeholsterRoom_AG&D_04 51BB057A fresh`；不入共享表/夹具 |
 
+- **pin 移除理由**：`seed=3` 已由 GO-SEED-2 `2:3` 实测命中 `BeholsterRoom_AG&D_04 / 52C6F13C`，`pinBossRoom=false` 以排除人为放行；若窗内 `pinUsed=true`，本窗作废并查 why。
 - **收据**：必须分别打印 `seedBaseline=` 与 `pinUsed=`（未观测写 `unobserved(...)`，不写 false）；本批 `pinUsed=false`，`seedBaseline=matches` 由共享 route gate 产出，不接受本地自算冒充。
 - **禁止**：用历史 AG&D 模式房间替代普通二层、直接 Spawn/Warp/Teleport、或用 `pinBossRoom` 掩盖未命中。
 

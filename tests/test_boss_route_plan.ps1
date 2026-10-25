@@ -163,6 +163,10 @@ Invoke-Case 'positive-beholster-seed-baseline-match' {
     $plan = Get-BossRoutePlan -FixturePath $f -RepoRoot $temp
     if ($plan.SeedBaseline -ne 'matches' -or $plan.Seed -ne 3 -or $plan.SeedRoom.room -ne 'BeholsterRoom_AG&D_04') { throw ('seed=' + $plan.Seed + ' baseline=' + $plan.SeedBaseline) }
 } ''
+Invoke-Case 'negative-beholster-seed-4-fail-closed' {
+    $f = Write-Fixture -Name 'boss-presentation-beholster-seed-4-room' -Floor 2 -Drivers @('tests/driver-clean.cs') -Seed 4 -SaveMode 'fresh' -ExpectedRoom 'BeholsterRoom_AG&D_04'
+    Get-BossRoutePlan -FixturePath $f -RepoRoot $temp
+} 'INVALID(fixture:seed-baseline-diverged)'
 Invoke-Case 'negative-beholster-fixture-namepattern-diverged' {
     $f = Write-Fixture -Name 'boss-presentation-beholster-namepattern-room' -Floor 2 -Drivers @('tests/driver-clean.cs') -Seed 3 -SaveMode 'fresh' -ExpectedRoom 'BeholsterRoom_AG&D_04'
     $j = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json
