@@ -182,6 +182,16 @@ pin 路径「这条基线怎么来的」用**另一个字段** `bossRoomSource �
 
 **附则二**：三态标记优先于布尔标记 —— 例 `fixtureIncluded` 的 `false` 既可能「没传开关」也可能「路径不对」，必须拆成 `not-requested` / `requested-and-compiled` / `requested-but-missing`，且**`requested-but-missing` 直接失败**；读数行同时打印 `touchedInSourceSet=True/False`。
 
+## R27 「匹配 N 个」必须给出分母；分母为 0 时 N=0 不读作通过
+**任何「匹配 N 个」的读数，必须同时给出它的分母；分母为 0 时，N=0 不得读作通过，必须读作「没跑」。**
+门里的硬守卫形态：`sources<=0` / `fixtures==0` / `checked<=0` ⇒ **明确 INVALID（`never-ran` / `no-input`）**，不得落到 `0 failures ⇒ PASS`。
+
+**实例一**：`-CompileOnly` 报 `errors=0 warnings=0` 但 `CO_EXIT=1` —— **csc 根本没跑**。
+**实例二**：marker 门报「9 个夹具驱动全部 marker=0」—— **那不是「全部通过」，是「一个都没检查」**（`sources=0`，源名抽取正则与编译块写法脱节）。
+**实例三**（同日）：窗口 `GO-327` 0.8 s 硬失败、`OUT_EXISTS=False` —— **真跑 9 个驱动的编译前置不可能 0.8 s 结束** ⇒ **建议门里记录每个 phase 的耗时，让「跑得太快」成为可见异常**。
+
+**附则**：`0 failures` **不作为通过证据**，除非同时给出 `checked>0` 与 `sources>0`。
+
 ## R26 变异必须自证「替换发生了」
 **任何依赖文本替换的变异，必须先断言替换真的发生，再断言行为变化；两条断言缺一即不合格。**
 理由：正则没命中时变异等于没做，那条 Check 仍会红，**但红的理由是「变异没生效」而不是「门抓到了漏洞」** —— 这会让人以为门在守，其实门没被测过。
