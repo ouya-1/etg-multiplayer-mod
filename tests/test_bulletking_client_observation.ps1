@@ -295,11 +295,13 @@ Check "partition: N=2 rows in one call keeps the by-call invariant" (& $partitio
 Check "partition: old row-count semantics breaks the same invariant (N=2)" (-not (& $partitionOk 1 0 2 0)) ""
 
 $fail = @($checks | Where-Object { -not $_.ok })
-$checks | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+$checks | Format-Table -AutoSize | Out-String -Width 200 | Write-Output
 if ($fail.Count -gt 0) {
     throw ('client observation checks failed: ' + (($fail | ForEach-Object { $_.name }) -join ','))
 }
 $passedCount = @($checks | Where-Object { $_.ok }).Count
 # 跳过必须连**原因**一起露面：只给计数等于「声明了但没露面」。
-foreach ($n in $notRun) { Write-Host ('NOTRUN ' + $n.name + ' reason=' + $n.reason) }
-Write-Host ('PASS client observation checks=' + $checks.Count + ' passed=' + $passedCount + ' notRun=' + $notRun.Count + ' skeletonSha256=' + $d3 + ' selfCheck=' + $SelfCheck.IsPresent)
+# 必须走 success stream(1)：Write-Host 是 information stream(6)，重定向到文件 / Tee-Object 默认采集不到 ⇒「notRun 可见」会退化成「只在控台上可见」。
+# 可见性按**真实采集路径**验证（重定向后 grep），不按控台观感。
+foreach ($n in $notRun) { Write-Output ('NOTRUN ' + $n.name + ' reason=' + $n.reason) }
+Write-Output ('PASS client observation checks=' + $checks.Count + ' passed=' + $passedCount + ' notRun=' + $notRun.Count + ' skeletonSha256=' + $d3 + ' selfCheck=' + $SelfCheck.IsPresent)

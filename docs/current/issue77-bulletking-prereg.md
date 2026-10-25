@@ -1298,6 +1298,8 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 - **`COMPILE_ONLY_PHASE … ms=` 的定位**：**仅供性能观测，任何判据都不得引用它**；保留价值在于「跑得太快 = 没跑」这类异常的旁证。
 - **新开关验收模板（四格）**：任何新开关至少实测「开/关 × 前提成立/不成立」四格。本批实测：A 有产物+开 ⇒ `checks=105 passed=105 notRun=0`；B 无产物+开 ⇒ `EXIT=1`（指名 `value comparison is required but no product DLL exists`）；C 无产物+关 ⇒ `EXIT=0` 但 `checks=99 passed=99 notRun=1` 且打出 `NOTRUN … reason=no-product-dll`；D `-SelfCheck` ⇒ 仍必红。
 
+**⑰ 可见性必须按真实采集路径验证（输出流纪律）**：`Write-Host` 写的是 **information stream(6)**，`重定向到文件` / `Tee-Object` 默认只采 **success stream(1)** ⇒ 控台能看见、**日志里没有**。本门曾 3 处 `Write-Host` / 0 处 `Write-Output`（另一门正好相反），于是「notRun 可见」会退化成「只在控台上可见」——**同一个问题换了个位置复现**。**规则**：门的读数与跳过原因一律 `Write-Output`；验证方式为**重定向到文件后 grep**（`> log 2>&1` 再 `grep NOTRUN` / `grep PASS client`），**只在控制台肉眼看不算**。
+
 **⑥ 访问器到达计数（#317 产品半的覆盖责任落在本 lane 的 #77-B）**
 
 minos 对 #317 产品半的台账原话：
