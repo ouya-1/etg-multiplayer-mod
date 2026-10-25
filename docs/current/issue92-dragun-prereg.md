@@ -926,6 +926,7 @@ ELEVATOR-DIAG-CHECKS checked=21 triStateCases=4/4 negativeControls=9/9 pluginCas
 - **负控**：`P3` 去掉命名空间 ⇒ `-1`；`P4` 把 `Instance` 改成 **属性** 的替身 ⇒ `-1`；`P5` 未知计数器名 ⇒ `-1`。三者都直接证明「哨兵路径没被删掉」。
 - **P6**：`Enqueued=0/Consumed=0` 的样本必须渲染成 `enqueued=0` 且**不得**出现 `input-missing`（0 与不可观测分离）。
 - 计数器带独立分母：`ExpectedTriStateCases=4` / `ExpectedNegativeControls=9` / `ExpectedPluginCases=3`，不符即 `-throw …-DRIFT`。
+- **R15 对产品自证（不只对替身）**：门静态解析 `src/EtgMultiplayerMod.cs` —— `namespace EtgMultiplayer` 与 `partial class EtgMultiplayerPlugin` 必须命中、`public static EtgMultiplayerPlugin Instance;` 必须命中、`Instance` 后接 `{ get` 必须不命中；并带两条检查器负控（属性声明 ⇒ 假、错类型 ⇒ 假）。输出 `ELEVATOR-DIAG-REFLECT fieldChecks=3 expected=3 names=2 failed=[]` ⇒ 产品若把 `Instance` 改成属性，本门立即红，而不是静默降级成 `unobserved`。
 
 #### 反射审计（R15 ①：全仓 `tests/` 调用点）
 | 类别 | 计数 | 结论 |
