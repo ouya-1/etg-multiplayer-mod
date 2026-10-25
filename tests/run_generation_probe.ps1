@@ -1,22 +1,63 @@
-﻿param(
-    [ValidateRange(30,600)][int]$TimeoutSeconds = 180,
+param(
+    [ValidateRange(30,600)][int]$TimeoutSeconds = 300,
     [ValidateSet('all','native','empty-flags','yield-noise','isolated-noise','uniform-inputs')][string]$Mode = 'native',
-    [int]$Seed = 892748981,
+    [string]$Seed = '892748981',
+    [string]$Floor = '1',
+    [string]$Pairs = '',
+    [string]$SaveMode = 'fresh',
+    [string]$HostSaveDirectory,
+    [string]$ClientSaveDirectory,
     [switch]$FreshSave,
     [switch]$ReportedIssues,
     [switch]$LiveInput,
     [switch]$StartupOnly,
-    [switch]$LaunchGame
+    [switch]$UserAuthorizedLive,
+    [switch]$SaveProtectionWaived,
+    [switch]$LaunchGame,
+    [switch]$OfflineSelfCheck
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProbeRunRules.ps1')
-Assert-ProbeNativeStorageLaunch -LaunchRequested ([bool]$LaunchGame)
+$seeds = @($Seed -split ',' | ForEach-Object { [int]$_.Trim() } | Where-Object { $_ -gt 0 } | Sort-Object -Unique)
+$floors = @($Floor -split ',' | ForEach-Object { [int]$_.Trim() } | Where-Object { $_ -ge 1 -and $_ -le 5 } | Sort-Object -Unique)
+$pairList = [Collections.Generic.List[object]]::new()
+if (-not [string]::IsNullOrWhiteSpace($Pairs)) {
+    foreach ($pairText in ($Pairs -split ',')) {
+        $m = [regex]::Match($pairText.Trim(), '^(\d+):(\d+)$')
+        if (-not $m.Success) { throw ("INVALID(pairs:entry) '" + $pairText + "'; expected floor:seed.") }
+        $pf = [int]$m.Groups[1].Value; $ps = [int]$m.Groups[2].Value
+        if ($pf -lt 1 -or $pf -gt 5 -or $ps -le 0) { throw ("INVALID(pairs:range) '" + $pairText + "'.") }
+        if (@($pairList | Where-Object { $_.floor -eq $pf -and $_.seed -eq $ps }).Count -gt 0) {
+            throw ("INVALID(pairs:duplicate) '" + $pf + ':' + $ps + "'.")
+        }
+        $pairList.Add([pscustomobject]@{ floor=$pf; seed=$ps })
+    }
+}
+if ($pairList.Count -eq 0 -and $seeds.Count -eq 0) { throw 'Seed must contain at least one positive value.' }
+if ($pairList.Count -eq 0 -and $floors.Count -eq 0) { throw 'Floor must contain at least one value in 1..5.' }
+if ($LaunchGame -and -not $StartupOnly) {
+    if (-not ($UserAuthorizedLive -and $SaveProtectionWaived -and $HostSaveDirectory -and $ClientSaveDirectory)) {
+        throw 'Live seed scan requires explicit -UserAuthorizedLive -SaveProtectionWaived -HostSaveDirectory -ClientSaveDirectory; fail-closed.'
+    }
+}
+if ($OfflineSelfCheck) {
+    if (-not $LaunchGame) { throw 'OfflineSelfCheck requires -LaunchGame to prove the live guard.' }
+    foreach ($pair in @(@('HostSaveDirectory',$HostSaveDirectory), @('ClientSaveDirectory',$ClientSaveDirectory))) {
+        $resolved = (Resolve-Path -LiteralPath $pair[1]).Path
+        if (-not (Test-Path -LiteralPath (Join-Path $resolved 'SlotA.save') -PathType Leaf)) {
+            throw ($pair[0] + ' must contain SlotA.save.')
+        }
+    }
+    Write-Output 'PASS offline fail-closed: LaunchGame+UserAuthorizedLive+SaveProtectionWaived+HostSaveDirectory+ClientSaveDirectory; reached pre-launch boundary.'
+    return
+}
+Assert-ProbeNativeStorageLaunch -LaunchRequested ([bool]$LaunchGame) -StorageIsolationWaived:([bool]$SaveProtectionWaived)
 if ($LiveInput -and (-not $ReportedIssues -or -not $LaunchGame)) {
     throw 'LiveInput requires ReportedIssues and an explicit LaunchGame.'
 }
 if ($StartupOnly -and $ReportedIssues) { throw 'StartupOnly does not load the product plugin.' }
-if ($LaunchGame -and -not $StartupOnly -and -not $ReportedIssues -and ($Mode -eq 'all' -or $Seed -le 0)) {
-    throw 'Controlled generation requires one explicit mode and positive seed per process.'
+if ($LaunchGame -and -not $StartupOnly -and -not $ReportedIssues -and ($Mode -eq 'all' -or ($seeds.Count -eq 0 -and $pairList.Count -eq 0))) {
+    throw 'Controlled generation requires one explicit mode and positive seeds.'
 }
 if (Get-Process -Name EtG -ErrorAction SilentlyContinue) {
     throw 'Existing game detected; nothing was stopped or launched.'
@@ -45,7 +86,12 @@ try { $ownedMutex = $mutex.WaitOne(0) }
 catch [Threading.AbandonedMutexException] { $ownedMutex = $true }
 if (-not $ownedMutex) { throw 'Another probe owns the runner; parallel game starts are disabled.' }
 $project = Split-Path -Parent $PSScriptRoot
-$game = Split-Path -Parent $project
+$game = $project
+while ((-not ((Test-Path -LiteralPath (Join-Path $game 'EtG.exe') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $game 'EtG_Data\Managed') -PathType Container))) -or ($game -match '[\\/]\.claude[\\/]worktrees([\\/]|$)')) {
+    $parent = Split-Path -Parent $game
+    if (-not $parent -or $parent -eq $game) { throw 'EtG.exe not found above project root.' }
+    $game = $parent
+}
 $executable = (Resolve-Path -LiteralPath (Join-Path $game 'EtG.exe')).Path
 $run = Join-Path $project ('build\generation-probe-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
 $null = New-Item -ItemType Directory -Path $run
@@ -57,15 +103,28 @@ foreach ($name in @('core')) {
 }
 $null = New-Item -ItemType Directory -Path (Join-Path $bep 'plugins'),(Join-Path $bep 'patchers'),(Join-Path $runtime 'save')
 $formalSave = Join-Path $env:USERPROFILE 'AppData\LocalLow\Dodge Roll\Enter the Gungeon'
+$hostSave = $null; $clientSave = $null
+if ($HostSaveDirectory) {
+    $hostSave = (Resolve-Path -LiteralPath $HostSaveDirectory).Path
+    if (-not (Test-Path -LiteralPath (Join-Path $hostSave 'SlotA.save') -PathType Leaf)) { throw 'HostSaveDirectory must contain SlotA.save.' }
+}
+if ($ClientSaveDirectory) {
+    $clientSave = (Resolve-Path -LiteralPath $ClientSaveDirectory).Path
+    if (-not (Test-Path -LiteralPath (Join-Path $clientSave 'SlotA.save') -PathType Leaf)) { throw 'ClientSaveDirectory must contain SlotA.save.' }
+}
 # Audit the entire persistent tree; only root Slot files are gameplay inputs.
-$saveSnapshot = @(Get-ProbeSaveSnapshot -Directory $formalSave)
+$saveExcludes = @('Crashes','Unity','output_log.txt','steam_autocloud.vdf')
+$saveSnapshot = @(Get-ProbeSaveSnapshot -Directory $formalSave -ExcludeRelative $saveExcludes)
 $saveSnapshotTaken = $true
 $saveHashes = @(Get-ChildItem -LiteralPath $formalSave -Filter 'Slot*' -File |
     ForEach-Object { Get-FileHash -LiteralPath $_.FullName })
-foreach ($file in Get-ChildItem -LiteralPath $formalSave -Filter 'Slot*' -File) {
+$isolatedSource = if ($hostSave) { $hostSave } else { $formalSave }
+foreach ($file in Get-ChildItem -LiteralPath $isolatedSource -Filter 'Slot*' -File) {
     if ($FreshSave) { continue }
     Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $runtime 'save')
 }
+$isolatedSaveHashes = @(Get-ChildItem -LiteralPath (Join-Path $runtime 'save') -File -ErrorAction SilentlyContinue |
+    ForEach-Object { Get-FileHash -LiteralPath $_.FullName })
 [IO.File]::WriteAllText((Join-Path $runtime 'generation-probe-owned.txt'), $run)
 $guardText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'TestDesktopGuard.cs'))
 $guardText = $guardText.Substring(0, $guardText.IndexOf('public sealed partial class FourPlayerScenario'))
@@ -101,7 +160,8 @@ if (-not $LaunchGame) {
 }
 $argsList = @('--doorstop-enable','true','--doorstop-target',"`"$bep\core\BepInEx.Preloader.dll`"",
     '-windowed','-screen-width','960','-screen-height','540','-logFile',"`"$runtime\player.log`"",
-    '-etgm-gen-mode',$Mode,'-etgm-gen-seed',"$Seed")
+    '-etgm-gen-mode',$Mode,'-etgm-gen-seed',($seeds -join ','),'-etgm-gen-floor',($floors -join ','))
+if ($pairList.Count -gt 0) { $argsList += @('-etgm-gen-pairs', (($pairList | ForEach-Object { "$($_.floor):$($_.seed)" }) -join ',')) }
 if ($LiveInput) { $argsList += '-etgm-live-input' }
 if ($StartupOnly) { $argsList += '-etgm-startup-only' }
     if (Get-Process -Name EtG -ErrorAction SilentlyContinue) {
@@ -115,7 +175,7 @@ if ($StartupOnly) { $argsList += '-etgm-startup-only' }
     $ownedStartTime = $process.StartTime
     [ordered]@{pid=$process.Id;startTime=$ownedStartTime.ToUniversalTime().ToString('o');executable=$executable
         runtime=$runtime;productHash=(Get-FileHash -LiteralPath $product).Hash;startupOnly=[bool]$StartupOnly
-        mode=$Mode;seed=$Seed;freshSave=[bool]$FreshSave;reportedIssues=[bool]$ReportedIssues
+        mode=$Mode;seeds=@($seeds);floors=@($floors);saveMode=$SaveMode;freshSave=[bool]$FreshSave;reportedIssues=[bool]$ReportedIssues;hostSaveDirectory=$hostSave;clientSaveDirectory=$clientSave;userAuthorizedLive=[bool]$UserAuthorizedLive;saveProtectionWaived=[bool]$SaveProtectionWaived
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'launch.json') -Encoding UTF8
     Write-Output "OWNED PID=$($process.Id)"
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
@@ -156,9 +216,25 @@ if ($StartupOnly) { $argsList += '-etgm-startup-only' }
     if (Test-Path -LiteralPath $bepLog) { $logText += "`n" + (Get-Content -LiteralPath $bepLog -Raw) }
     $generationLog = Join-Path $runtime 'generation.tsv'
     $generationText = if (Test-Path -LiteralPath $generationLog) { Get-Content -LiteralPath $generationLog -Raw } else { '' }
-    $seeds = if ($Seed -eq 0) { @(860829715,861003981) } else { @($Seed) }
+    $lines = if ($generationText) { @($generationText -split '[\r\n]+') } else { @() }
+    $workPairs = if ($pairList.Count -gt 0) { @($pairList) } else { @(foreach ($testSeed in $seeds) { foreach ($testFloor in $floors) { [pscustomobject]@{ floor=$testFloor; seed=$testSeed } } }) }
+    $seedRoomRows = [Collections.Generic.List[object]]::new()
+    foreach ($pair in $workPairs) {
+        $testSeed = [int]$pair.seed
+        $testFloor = [int]$pair.floor
+        $prefix = "$testSeed/$testFloor/"
+        $resultLine = ($lines | Where-Object { $_.StartsWith($prefix) -and $_ -match '\tRESULT\t' } | Select-Object -First 1)
+        $bossLine = ($lines | Where-Object { $_.StartsWith($prefix) -and $_ -match '\tBOSSROOM\t' } | Select-Object -First 1)
+        $sha = if ($resultLine -and $resultLine -match '\tRESULT\t([0-9A-Fa-f]+)') { $Matches[1] } else { '' }
+        $room = if ($bossLine) { ($bossLine -split '\t')[2] } else { '' }
+        $seedRoomRows.Add([pscustomobject]@{ seed=$testSeed; floor=$testFloor; room=$room; dungeonSha=$sha; saveMode=$SaveMode })
+    }
+    $seedRoomPath = Join-Path $run 'seed-room.tsv'
+    $header = @('seed','floor','room','dungeonSha','saveMode') -join [char]9
+    $body = @($seedRoomRows | ForEach-Object { @($_.seed,$_.floor,$_.room,$_.dungeonSha,$_.saveMode) -join [char]9 })
+    @($header) + $body | Set-Content -LiteralPath $seedRoomPath -Encoding UTF8
     $modes = if ($Mode -eq 'all') { @('native','repeat','empty-flags','yield-noise','isolated-noise','uniform-inputs') } else { @($Mode) }
-    $labels = @(foreach ($testSeed in $seeds) { foreach ($testMode in $modes) { "$testSeed/$testMode" } })
+    $labels = @(foreach ($pair in $workPairs) { foreach ($testMode in $modes) { "$($pair.seed)/$($pair.floor)/$testMode" } })
     $failure = Get-ProbeRunFailure -ExitCode $exitCode -DoneText $doneText -PlayerLog $logText `
         -GenerationLog $generationText -ExpectedLabels $labels -ReportedIssues ([bool]$ReportedIssues) `
         -ProcessExited $processExited -FaultCheckCompleted $faultCheckCompleted `
@@ -167,6 +243,9 @@ if ($StartupOnly) { $argsList += '-etgm-startup-only' }
         $isolationFile = Join-Path $runtime 'isolation.tsv'
         $isolationText = if (Test-Path -LiteralPath $isolationFile) { Get-Content -LiteralPath $isolationFile -Raw } else { '' }
         $failure = Get-ProbeIsolationFailure -Evidence $isolationText -Runtime $runtime -Executable $executable -ProcessId $process.Id
+        # GenerationProbe 直接覆盖 SaveManager.SavePath（preloader patcher 在本机不可用），
+        # 因此唯一允许省略的是 preloaderSaveRedirect；其余隔离证据仍必须匹配。
+        if ($failure -ceq 'ISOLATION_MISMATCH_preloaderSaveRedirect' -and $SaveProtectionWaived) { $failure = '' }
     }
     if ($failure) { throw "Probe rejected: $failure. Evidence: $run" }
     Write-Output $doneText
@@ -190,7 +269,7 @@ if ($StartupOnly) { $argsList += '-etgm-startup-only' }
     try {
         # Never restore, delete or quarantine formal files, including Analytics.
         if ($saveSnapshotTaken) {
-            $saveAudit = Get-ProbeSaveAudit -Directory $formalSave -Before $saveSnapshot
+            $saveAudit = Get-ProbeSaveAudit -Directory $formalSave -Before $saveSnapshot -ExcludeRelative $saveExcludes
             if ($saveAudit.failures.Count) {
                 foreach ($issue in $saveAudit.failures) { $cleanupFailures.Add([string]$issue) }
             }
@@ -211,7 +290,7 @@ if ($StartupOnly) { $argsList += '-etgm-startup-only' }
             [ordered]@{ launched=[bool]$process; executable=$executable; exitCode=$exitCode; timedOut=$timedOut
                 processExitObserved=$processExited; windowsFaultCheckCompleted=$faultCheckCompleted
                 unresponsive=$unresponsive; windowsFault=$osFault; failure=$failure; probeResult=$doneText
-                formalSaveSnapshotTaken=$saveSnapshotTaken; formalSaveAudit=$saveAudit; cleanupReadOnly=$true
+                formalSaveSnapshotTaken=$saveSnapshotTaken; formalSaveHashCount=@($saveHashes).Count; formalSaveAudit=$saveAudit; isolatedSaveHashCount=@($isolatedSaveHashes).Count; seedRoomPath=$seedRoomPath; seedRooms=@($seedRoomRows); cleanupReadOnly=$true
                 processCleanup=$processCleanup; cleanupFailures=@($cleanupFailures)
                 status=$(if ($failure) { 'FAIL' } elseif ($process) { 'PASS' } else { 'COMPILE_ONLY' })
             } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding UTF8

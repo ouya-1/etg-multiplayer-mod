@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Text;
+using System.Linq;
 using BepInEx;
 using Dungeonator;
 using HarmonyLib;
@@ -125,12 +126,20 @@ public sealed class GenerationProbe : BaseUnityPlugin
         int modeIndex = Array.IndexOf(args, "-etgm-gen-mode");
         string requestedMode = modeIndex >= 0 ? args[modeIndex + 1] : "all";
         int seedIndex = Array.IndexOf(args, "-etgm-gen-seed");
-        int requestedSeed = seedIndex >= 0 ? int.Parse(args[seedIndex + 1]) : 0;
-        foreach (int seed in requestedSeed == 0 ? new[] { 860829715, 861003981 } : new[] { requestedSeed })
+        int[] requestedSeeds = seedIndex >= 0 ? ParseIntList(args[seedIndex + 1], new[] { 860829715, 861003981 }) : new[] { 860829715, 861003981 };
+        int floorIndex = Array.IndexOf(args, "-etgm-gen-floor");
+        int[] requestedFloors = floorIndex >= 0 ? ParseIntList(args[floorIndex + 1], new[] { 1 }) : new[] { 1 };
+        int pairsIndex = Array.IndexOf(args, "-etgm-gen-pairs");
+        List<int[]> workPairs = new List<int[]>();
+        if (pairsIndex >= 0) workPairs.AddRange(ParsePairs(args[pairsIndex + 1]));
+        else foreach (int floor in requestedFloors) foreach (int seed in requestedSeeds) workPairs.Add(new[] { floor, seed });
+        if (workPairs.Count == 0) throw new InvalidOperationException("No seed/floor pairs requested");
+        foreach (int[] pair in workPairs)
         foreach (string mode in requestedMode == "all"
             ? new[] { "native", "repeat", "empty-flags", "yield-noise", "isolated-noise" } : new[] { requestedMode })
         {
-            label = seed + "/" + mode;
+            int floor = pair[0]; int seed = pair[1];
+            label = seed + "/" + floor + "/" + mode;
             reads = 0;
             emptyFlags = mode == "empty-flags";
             uniformInputs = mode == "uniform-inputs";
@@ -140,9 +149,12 @@ public sealed class GenerationProbe : BaseUnityPlugin
             try
             {
                 GameManager gm = GameManager.Instance;
-                GameLevelDefinition definition = gm.GetLevelDefinitionFromName("tt_castle");
+                GameLevelDefinition definition = gm.GetLevelDefinitionFromName(FloorScene(floor));
                 AccessTools.Field(typeof(GameManager), "m_loadingLevel").SetValue(gm, true);
+                BossManager.PriorFloorSelectedBossRoom = null;
+                BossManager.HasOverriddenCoreBoss = false;
                 gm.CurrentlyGeneratingDungeonPrefab = DungeonDatabase.GetOrLoadByName(definition.dungeonPrefabPath);
+                trace.WriteLine(label + "\tlevel\t" + definition.dungeonSceneName + "|" + definition.dungeonPrefabPath + "|" + gm.CurrentlyGeneratingDungeonPrefab.name + "|" + gm.CurrentlyGeneratingDungeonPrefab.tileIndices.tilesetId);
                 gm.InitializeForRunWithSeed(seed + 1);
                 gm.InitializeForRunWithSeed(seed);
                 if (uniformInputs) ForceUniformFields();
@@ -201,6 +213,13 @@ public sealed class GenerationProbe : BaseUnityPlugin
                     + room.area.dimensions.x + "," + room.area.dimensions.y + ","
                     + room.area.PrototypeRoomCategory + "," + room.GetRoomName());
             rooms.Sort(StringComparer.Ordinal);
+            string bossRoom = "";
+            foreach (string roomLine in rooms)
+            {
+                string[] parts = roomLine.Split(',');
+                if (parts.Length >= 6 && parts[4].IndexOf("BOSS", StringComparison.OrdinalIgnoreCase) >= 0) { bossRoom = parts[5]; break; }
+            }
+            trace.WriteLine(label + "\tBOSSROOM\t" + bossRoom);
             uint hash = 2166136261;
             foreach (byte b in Encoding.UTF8.GetBytes(string.Join("|", rooms.ToArray()))) hash = unchecked((hash ^ b) * 16777619);
             trace.WriteLine(label + "\tRESULT\t" + hash.ToString("X8") + "\trooms=" + rooms.Count
@@ -211,6 +230,43 @@ public sealed class GenerationProbe : BaseUnityPlugin
             yield return null;
         }
         Finish("PASS generation probe completed");
+    }
+    private static string FloorScene(int floor)
+    {
+        switch (floor)
+        {
+            case 1: return "tt_castle";
+            case 2: return "tt5";
+            case 3: return "tt_mines";
+            case 4: return "tt_catacombs";
+            case 5: return "tt_forge";
+            default: throw new InvalidOperationException("Unsupported floor " + floor);
+        }
+    }
+    private static List<int[]> ParsePairs(string text)
+    {
+        List<int[]> pairs = new List<int[]>();
+        if (text == null || text.Trim().Length == 0) return pairs;
+        HashSet<string> seen = new HashSet<string>();
+        foreach (string part in text.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            string[] bits = part.Trim().Split(':');
+            if (bits.Length != 2) throw new InvalidOperationException("INVALID(pairs:entry) " + part);
+            int pf, ps;
+            if (!int.TryParse(bits[0], out pf) || !int.TryParse(bits[1], out ps) || pf < 1 || pf > 5 || ps <= 0)
+                throw new InvalidOperationException("INVALID(pairs:range) " + part);
+            string key = pf + ":" + ps;
+            if (!seen.Add(key)) throw new InvalidOperationException("INVALID(pairs:duplicate) " + key);
+            pairs.Add(new[] { pf, ps });
+        }
+        if (pairs.Count == 0) throw new InvalidOperationException("INVALID(pairs:empty)");
+        return pairs;
+    }
+    private static int[] ParseIntList(string text, int[] fallback)
+    {
+        if (text == null || text.Trim().Length == 0) return fallback;
+        return text.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(s => int.Parse(s.Trim())).ToArray();
     }
     private void Finish(string result)
     {
