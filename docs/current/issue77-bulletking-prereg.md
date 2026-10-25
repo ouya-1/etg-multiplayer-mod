@@ -774,6 +774,12 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
 ⇒ 全新存档（`TIMES_REACHED_GUNGEON = 0`、未遭遇任何 boss 房）时，候选集 = {`BossTable_01_GatlingGull`} × {`GatlingGullRoom02`} = **单元素**，所以 10/10（合此前 12/12）必然同房；而 `dungeonSha` 各不相同（`14EE4E60` / `DD7DC32F` / `3098D2B7` / `875ED97F` / `6118D975` / `582A52CB` / `24A901C3` / `59C9E79D` / `3CD5F899` / `32E55DA5` / `FF63B244`）证明 **seed 确实生效**，只是 boss 房不走 seed。
 
+#### 7.19.1 #322 evidence A 的两条候选解释（并列，不写单一）
+
+- **(a) 非 virgin 存档**：该次扫描所用存档已遭遇过 `GatlingGullRoom02` ⇒ `BossTable_01_BulletKing` 通过 `GlobalPrereqsValid()` 进池（本文前面的 floor-1 门槛表）；
+- **(b) 外部 pin**：该 run 走了 RealPlay 路径，`tests/RealPlayBossRoomEntry.cs:194` 写 `PriorFloorSelectedBossRoom` ⇒ 直接钉到 BK 房。
+
+**进程内残留已排除**：pin 每 run 清（`tests/GenerationProbe.cs:175`，且清空在生成之前、同一协程步内）、遭遇历史不写（`GameStatsManager.HandleEncounteredRoom` 只在 `RoomHandler.OnEntered(p)` 里调用，`GameStatsManager.cs:962-979` / `RoomHandler.cs:518-522`），GO-SEED-3 实测 `gull02Encountered`/`After` 三 run 全 0。
 **对本票/对 #322 的直接含义**
 
 1. 「用 seed 扫出 BulletKing」在**全新存档**上前提不成立（BK 被 `GatlingGullRoom02` 遭遇门槛挡住）——继续烧 fresh seed 只会重复 Room02。
@@ -878,6 +884,7 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 | N2–N5 各字段 | 逐项 `observed` / `unobserved(<原因>)` / `MISSING(<字段>)` 三态 | `tests/BulletKingObservationVerdicts.cs` 常量（`NotImplemented`/`NeverEntered`/`NoSamples`/`InputMissing`/`StatusIncomplete`）+ PREREG §4.1 判据表 |
 | 窗口完整性 | `observedSeconds >= budgetSeconds` 且 `exitReason == deadline` | `WindowFull(...)`（`budgetSeconds = fixture.observationSeconds = 120f`） |
 
+**8. 多 run 同进程扫描的使用边界**：pin 跨 run 粘滞是事实（`pinBeforeClear` 0→1→1）；本探针每 run 生成前显式清 pin（`tests/GenerationProbe.cs:175`），故多 run 结果在 floor 选择上仍可比；但 `pinBeforeClear` 只能作诊断列，不得当作 virgin 判据；任何 harness 若不清 pin，其多 run 结果不得用于 seed→房 结论。
 ⇒ 每个阈值都来自 **fixture.json 或 PREREG/verdicts 常量**，不靠读收据的人主观判断；收据写 `INCOMPLETE` 就按 `INCOMPLETE` 记，不因「看起来对」升格。
 ## 附录 D：风险与降级
 
