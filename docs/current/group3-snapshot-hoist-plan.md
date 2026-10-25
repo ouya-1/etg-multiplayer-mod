@@ -11,7 +11,9 @@
 3. `tests/test_boss_snapshot_publication.ps1` —— 新离线门（正控 + 3 变异体负控）。
 
 ## 验收条件（可判）
-- 新门：**`SNAPSHOT-GATE-PASS checks=20 failed=[] neg=3`**（数值以最终提交读数为准）。
+- 新门：**`SNAPSHOT-GATE-PASS checks=21 failed=[] neg=4`**（正控 17 + 负控 4：`phase-publish-removed`/`final-publish-removed`/`third-publish-site`/`order-broken`）。
+- **三条顺序判据**：`done` 前有 `final=true` 的 `SNAPSHOT`；`done` 含 `observerFinalized=1`；`teardown=ran`（`skipped:*` 必带原因）。
+- 缺口汇总：**4×`UNCOVERED` + 1×`UNMEASURED`**。
 - **等式替代检查 ①**：`BK-SNAPSHOT` 与 `SNAPSHOT` 由同一 `line` 变量加前缀生成 ⇒ 逐字段相等是结构性成立。
 - **等式替代检查 ②**：`BossFixturePublishSnapshot(` 调用点集合 **恰为 {相位尾, teardown}**，且 `BossFixtureLastSnapshotPhase` **真实写入点恰好 1 处**（`= phase;`）——「唯一写者」替代「字面量计数」。
 - `check-fixture-conformance.ps1 -ExpectedSources 134` 9 行 PASS；`check-fixture-launcher-binding.ps1` PASS；3 代表夹具 `-CompileOnly` 全绿。
