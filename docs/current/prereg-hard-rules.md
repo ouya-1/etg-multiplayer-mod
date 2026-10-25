@@ -144,6 +144,16 @@ pin 路径「这条基线怎么来的」用**另一个字段** `bossRoomSource �
 若某个校验声称存在（例如「`route.json` 与 `fixture.route` 的 `seedBaseline` 逐字相等校验」），**必须有一条负控证明它真的会红**（改一侧 ⇒ 必红），并给出 `文件:行`。
 **没有负控的校验，等于没有校验。**
 
+## R21 更新读数 ≠ 使读数可用
+任何写入共用状态的分支，必须显式说明它是否同时置位该状态的**可用性标记**（如 `hasPos` / `lastPacketTime`）；
+只写值不置标记的路径要在注释与门里标注，并给该路径一个计数器 —— 否则该字段的「缺失」**不可与「未发送」区分**。
+
+**与 R20 分开记**：R20 管「名字 / 断言的范围」，R21 管「数据可用性」；合并会让两条都变模糊。
+
+**实例（A 侧证据确认的产品缺陷，票 #325）**：`src/EtgMultiplayerSession.cs:527` 先写 `poseSourceTick`，`:528` 的 `SameSampleRevision` 分支更新 `netPos`/history/flags 后 `return`，**不置 `hasPos`、不更新 `lastPacketTime`**；`:557` 只有非修订路径才置位；而 `ResetRemotePoseSpatialState`（`:349-357`）**故意保留 `poseSourceTick`**。
+⇒ 换层清 `hasPos` 后，对端若继续发同一 source tick 的修订包，主机端**永久** `hasPos=false` 且 freshness 卡在 `-99f` ⇒ 离场门恒 `veto:readings-missing:position` ⇒ **多人下行直接不可用**。
+窗口证据：`[s1 … seq=156]` **25 次完全同 seq 且无坐标**、五类拒绝计数**全 0**（不是被拒，是被当作同源修订接受）、同 `seq=68` 出现带坐标与不带坐标两行（`hasPos` 在其间翻转过）。
+
 ### EOL 不随批改基线
 若某批只是新增字段却把整文件换行尾（CRLF → LF），**恢复 CRLF 让 diff 只剩语义行**。
 理由：**改 EOL 基线会让 `git blame` 失效**，而 blame 是追查「这行是谁为什么改的」的唯一手段。省下的 30 秒会变成以后每次追查多花的 10 分钟。
