@@ -222,6 +222,9 @@ public sealed partial class RealPlayProbe
     private readonly List<string> BkRootClips = new List<string>();
     private readonly List<string> BkDeathSteps = new List<string>();
     private int BkLogs;
+    // 收尾/发布时机（不属于判定逻辑）：相位快照 + final 标记，供「窗口被提前结束」时仍留下一份真实读数。
+    private int BkSnapshots;
+    private int BkFinalized;
     private bool BkSeen;
     private bool BkChildHidden;
     private int BkThroneFallSamples;
@@ -267,6 +270,10 @@ public sealed partial class RealPlayProbe
                         lastPhase = phase;
                         BulletKingLog("BK-OBSERVER attach role=" + role + " phase=" + phase
                             + " samples=" + BkReadings.samples.ToString(CultureInfo.InvariantCulture));
+                        // 相位切换即发布一次中途快照（final=false）：窗口若在此后被杀，收据仍有真实读数。
+                        if (String.Equals(phase, "retired", StringComparison.Ordinal)
+                            || String.Equals(phase, "death", StringComparison.Ordinal))
+                            SummarizeBulletKingObservation(phase, false);
                     }
                     // 每 2 s 一条心跳，把 observedSeconds / 当前相位发布出去（窗口被切也能看出走到哪）。
                     if (BkReadings.samples % 8 == 0)
@@ -286,7 +293,7 @@ public sealed partial class RealPlayProbe
             BkReadings.observedSeconds = BkElapsed(started);
             BkReadings.exitReason = exitReason;
             SampleBulletKingMarks();
-            SummarizeBulletKingObservation(exitReason);
+            SummarizeBulletKingObservation(exitReason, true);
         }
     }
 
@@ -487,7 +494,7 @@ public sealed partial class RealPlayProbe
         BkReadings.clientIntroPhases = BossFixtureClientPhases.Count;
     }
 
-    private void SummarizeBulletKingObservation(string exitReason)
+    private void SummarizeBulletKingObservation(string exitReason, bool final)
     {
         BkReadings.role = role;
         BkReadings.rootClipList = BkRootClips.Count == 0 ? "-" : string.Join(",", BkRootClips.ToArray());
@@ -499,7 +506,22 @@ public sealed partial class RealPlayProbe
         BulletKingObservation.N4 = n4;
         BulletKingObservation.N5 = n5;
         BulletKingObservation.status = status;
-        BulletKingObservation.notes = notes;
+        // 快照纪律：收据只接受 final=true；没有 final 时，收据必须显式写明「仅有中途快照 N 条」。
+        BkSnapshots = BkSnapshots + 1;
+        if (final) BkFinalized = 1;
+        BulletKingObservation.notes = notes
+            + " snapshot=" + BkSnapshots.ToString(CultureInfo.InvariantCulture)
+            + " final=" + (final ? "true" : "false")
+            + " snapshots=" + BkSnapshots.ToString(CultureInfo.InvariantCulture)
+            + (final ? "" : " no-final-snapshot-yet")
+            + (final ? "" : " mid-snapshots=" + BkSnapshots.ToString(CultureInfo.InvariantCulture));
+        BulletKingLog("BK-SNAPSHOT role=" + role + " final=" + (final ? "true" : "false")
+            + " snapshots=" + BkSnapshots.ToString(CultureInfo.InvariantCulture)
+            + " samples=" + BkReadings.samples.ToString(CultureInfo.InvariantCulture)
+            + " reason=" + exitReason);
+        if (final)
+            BulletKingLog("BK-OBSERVER finalized=1 role=" + role + " snapshots="
+                + BkSnapshots.ToString(CultureInfo.InvariantCulture) + " exitReason=" + exitReason);
         int windowFull = BulletKingObservationVerdicts.WindowFull(BkReadings.observedSeconds, exitReason, BkReadings.budgetSeconds);
         BulletKingLog("BK-SUMMARY role=" + role + " samples=" + BkReadings.samples.ToString(CultureInfo.InvariantCulture)
             + " observedSeconds=" + BkReadings.observedSeconds.ToString(CultureInfo.InvariantCulture)

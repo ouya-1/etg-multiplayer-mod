@@ -157,7 +157,7 @@ Assert ($hardBudgetLines[0] -match 'observationSeconds\s*=\s*120f') 'the single 
 # 因此改成**跨行 + 位置**断言：finally 关键字之后 600 字符内必须出现唯一的 summary 调用，且该调用必须在 finally 之后。
 $finallyMatch = [regex]::Match($observerText, '(?m)^\s*finally\s*$')
 Assert ($finallyMatch.Success) 'finally keyword line present'
-$summaryCallPattern = 'SummarizeBulletKingObservation\(exitReason\)'
+$summaryCallPattern = 'SummarizeBulletKingObservation\(exitReason, true\)'
 $summaryCalls = @([regex]::Matches($observerText, $summaryCallPattern))
 Assert-Eq ($summaryCalls.Count) 1 'exactly one summary call site (no copy outside the finally block)'
 Assert ($summaryCalls[0].Index -gt $finallyMatch.Index) 'summary call sits after the finally keyword'
@@ -190,5 +190,23 @@ Assert (@($arenaMembers).Count -eq 0) ('fixture driver must not reference arena 
 Assert ($runText.Contains("foreach (`$role in @('A','B'))")) 'run.ps1 collects A and B receipts'
 Assert ($runText.Contains('projectile-instance.json')) 'run.ps1 reads per-role receipts'
 Assert ($runText.Contains('Join-Path $outFull $role')) 'both receipts live under the same run directory'
+
+# --- 规则 h：收尾/发布时机（相位快照 + final 标记 + finalized 自报） ---
+Assert (@([regex]::Matches($observerText, 'BK-SNAPSHOT role=')).Count -eq 1) 'exactly one snapshot log site'
+Assert ($observerText -match 'final=" \+ \(final \? "true" : "false"\)') 'snapshot line carries final=true|false'
+Assert ($observerText -match 'samples=" \+ BkReadings\.samples') 'snapshot line carries samples'
+Assert ($observerText -match 'reason=" \+ exitReason') 'snapshot line carries reason'
+Assert (@([regex]::Matches($observerText, 'BK-OBSERVER finalized=1')).Count -eq 1) 'exactly one finalized marker'
+Assert ($observerText -match 'no-final-snapshot-yet') 'notes name the missing final snapshot'
+Assert (@([regex]::Matches($observerText, 'SummarizeBulletKingObservation\(phase, false\)')).Count -eq 1) 'phase-transition snapshot call exists'
+Assert ($observerText -match 'String\.Equals\(phase, "retired"') 'snapshot is taken on the retired phase'
+Assert ($observerText -match 'String\.Equals\(phase, "death"') 'snapshot is taken on the death phase'
+# 变异负控（R26：先自证替换发生，再断言同一条被判红）
+$mutantFinal = $observerText -replace 'SummarizeBulletKingObservation\(exitReason, true\)', 'SummarizeBulletKingObservation(exitReason, false)'
+Assert ($mutantFinal -ne $observerText) 'mutant: final-flag flip applied'
+Assert (-not ($mutantFinal -match 'SummarizeBulletKingObservation\(exitReason, true\)')) 'mutant: final-flag flip is detected'
+$mutantReason = $observerText -replace 'reason=" \+ exitReason', ''
+Assert ($mutantReason -ne $observerText) 'mutant: reason removal applied'
+Assert (-not ($mutantReason -match 'reason=" \+ exitReason')) 'mutant: reason removal is detected'
 
 Write-Host "PASS bulletking fixture compliance: $checks checks ($id)"

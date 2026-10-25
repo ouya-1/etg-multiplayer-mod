@@ -99,6 +99,8 @@ accessor role=<host|client> Capabilities    capabilityReads=<n>
 | N4 | `unobserved(phase-absent:no-death)` | `<unfilled>` | `<yes|no>` | |
 | N5 | `observed(wall=collider4=0 collider5=0 walls=1 wallSamples=470)` | `<unfilled>` | `<yes|no>` | |
 
+**只接受 `final=true`**：收据里的读数只接受 `final=true` 的快照；若窗口被强制终止，收据必须显式写「本次无 final 快照，仅有中途快照 N 条」，**并禁止把 `final=false` 的中途快照当判据**（可作旁证，不得作结论）。
+
 **脚注**：表里出现的第三类「阶段未到」**仅适用于 `no` 格**（`yes` 格的原因只允许「观察器接入」或「产品行为变化」两类）。
 
 **规则**：**凡 `yes` 的格，原因栏空 ⇒ 该格判为未取得**。原因只允许两类：**观察器接入**（我们新接的探针读到了此前读不到的东西）或**产品行为变化**（真的变了），二者必须能各给一条证据。
