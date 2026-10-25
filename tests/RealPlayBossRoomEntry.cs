@@ -25,15 +25,21 @@ using UnityEngine;
 public static class BossRoomPinSelectHook
 {
     internal static PrototypeDungeonRoom Room;
+    // writes = prefix 真写过 pin 的次数；selects = SelectBossRoom 被调用次数（分母）；
+    // firstSelectArmed = **第一次** select 时 Room 是否已登记 —— 这才是「arm 早于 select」的事实。
     internal static int Writes;
-    internal static int LastFloor = -1;
+    internal static int Selects;
+    internal static bool FirstSelectArmed;
+    internal static int LastSelectFloor = -1;
     internal static float LastArmTime = -1f;
+    internal static int TargetFloor = -1;
 
     private static Harmony harmony;
 
-    // 装钩子并登记被钉原型；重复调用只刷新 Room。
+    // 装钩子并登记被钉原型；从「无」到「有」时清计数，避免同进程多次运行跨 run 累加。
     public static void Arm(PrototypeDungeonRoom room)
     {
+        if (Room == null || room == null) Reset();
         Room = room;
         if (harmony != null) return;
         harmony = new Harmony("com.local.etg.boss.pin.select");
@@ -46,23 +52,38 @@ public static class BossRoomPinSelectHook
         Room = null;
     }
 
+    public static void Reset()
+    {
+        Writes = 0;
+        Selects = 0;
+        FirstSelectArmed = false;
+        LastSelectFloor = -1;
+        LastArmTime = -1f;
+    }
+
     private static void Prefix()
     {
+        Selects++;
+        // 必须在 Room==null 早退之前取：第一次 select 时 Room 是否已登记就是「arm 是否早于 select」。
+        if (Selects == 1) FirstSelectArmed = Room != null;
         if (Room == null) return;
         BossManager.PriorFloorSelectedBossRoom = Room;
         Writes++;
         LastArmTime = Time.realtimeSinceStartup;
-        LastFloor = GameManager.Instance != null ? GameManager.Instance.CurrentFloor : -1;
+        // 诚实命名：这是 select 入口那一刻的楼层，不是「目标层」证据（目标层另记 TargetFloor）。
+        LastSelectFloor = GameManager.Instance != null ? GameManager.Instance.CurrentFloor : -1;
     }
 
-    // 收据：writes>0 才算「选房那一刻真的写过 pin」；armedBeforeSelect 与 writes 同源。
+    // 收据：selects 是分母，writes 是「真写过几次」，firstSelectArmed 才是「arm 是否早于第一次 select」。
     public static string Receipt()
     {
-        return "writes=" + Writes.ToString(CultureInfo.InvariantCulture)
-            + " floor=" + LastFloor.ToString(CultureInfo.InvariantCulture)
+        return "selects=" + Selects.ToString(CultureInfo.InvariantCulture)
+            + " writes=" + Writes.ToString(CultureInfo.InvariantCulture)
+            + " firstSelectArmed=" + (FirstSelectArmed ? "1" : "0")
+            + " selectFloor=" + LastSelectFloor.ToString(CultureInfo.InvariantCulture)
+            + " targetFloor=" + TargetFloor.ToString(CultureInfo.InvariantCulture)
             + " t=" + LastArmTime.ToString("F2", CultureInfo.InvariantCulture)
-            + " pinned=" + (Room == null ? "-" : Room.name + "/" + Room.GUID)
-            + " armedBeforeSelect=" + (Writes > 0 ? "1" : "0");
+            + " pinned=" + (Room == null ? "-" : Room.name + "/" + Room.GUID);
     }
 }
 

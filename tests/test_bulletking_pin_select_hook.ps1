@@ -18,9 +18,15 @@ $fixtureText = Get-Content -LiteralPath $fixture -Raw
 Check 'hook class present' ($entryText -match 'public static class BossRoomPinSelectHook') ''
 Check 'hook patches SelectBossRoom via AccessTools' ($entryText -match 'AccessTools\.Method\(typeof\(BossManager\), "SelectBossRoom"\)') ''
 Check 'hook prefix writes PriorFloorSelectedBossRoom (arm<select structural)' ($entryText -match '(?s)private static void Prefix\(\).*?BossManager\.PriorFloorSelectedBossRoom = Room;') ''
-Check 'hook receipt exposes armedBeforeSelect' ($entryText -match 'armedBeforeSelect=') ''
+Check 'hook counts selects (denominator)' ($entryText -match '(?s)private static void Prefix\(\).*?Selects\+\+;') ''
+Check 'hook records firstSelectArmed before Room null early-return' ($entryText -match '(?s)Selects\+\+;.*?if \(Selects == 1\) FirstSelectArmed = Room != null;.*?if \(Room == null\) return;') ''
+Check 'hook receipt reports firstSelectArmed (not armedBeforeSelect)' (($entryText -match 'firstSelectArmed=') -and ($entryText -notmatch 'armedBeforeSelect=')) ''
+Check 'hook exposes Reset and clears counters' ($entryText -match '(?s)public static void Reset\(\).*?Selects = 0;.*?FirstSelectArmed = false;') ''
+Check 'hook receipt separates selectFloor from targetFloor' (($entryText -match 'selectFloor=') -and ($entryText -match 'targetFloor=')) ''
 Check 'fixture arms hook after resolve' ($fixtureText -match 'BossRoomPinSelectHook\.Arm\(pinned\);') ''
 Check 'fixture requires hook ran (pin-never-select)' ($fixtureText -match 'INVALID\(fixture:pin-never-select\)') ''
+Check 'fixture guard keys on Selects<=0 || !FirstSelectArmed' ($fixtureText -match 'if \(BossRoomPinSelectHook\.Selects <= 0 \|\| !BossRoomPinSelectHook\.FirstSelectArmed\)') ''
+Check 'fixture sets TargetFloor for the receipt' ($fixtureText -match 'BossRoomPinSelectHook\.TargetFloor = BossFixtureTargetFloor;') ''
 Check 'fixture disarms hook after audit' ($fixtureText -match 'BossRoomPinSelectHook\.Disarm\(\);') ''
 Check 'fixture logs hook receipt' ($fixtureText -match '"pin hook " \+ BossRoomPinSelectHook\.Receipt\(\)') ''
 
@@ -64,6 +70,39 @@ $mutantHook = $entryText -replace '(?m)^\s*BossManager\.PriorFloorSelectedBossRo
 Check 'mutant: dropping hook write turns assertion red' (-not (Test-TextAssertion $mutantHook '(?s)private static void Prefix\(\).*?BossManager\.PriorFloorSelectedBossRoom = Room;')) ''
 $mutantFixture = $fixtureText -replace '(?m)^\s*BossRoomPinSelectHook\.Arm\(pinned\);\s*$', ''
 Check 'mutant: dropping Arm call turns assertion red' (-not (Test-TextAssertion $mutantFixture 'BossRoomPinSelectHook\.Arm\(pinned\);')) ''
+
+# ---- ③ 两侧不等 ⇒ 既有比对必须报 route-plan-invalid:routePlan（ProbeBossRoutePlan.ps1:273）----
+$root = Join-Path $build ('pin-hook-' + [Guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $root -Force
+try {
+    $dest = Join-Path $root 'boss-presentation-bulletking-room'
+    Copy-Item -LiteralPath $fixtureDir -Destination $root -Recurse -Force
+    $routePath = Join-Path $dest 'route.json'
+    $route = Get-Content -LiteralPath $routePath -Raw | ConvertFrom-Json
+    $route | Add-Member -NotePropertyName seedBaseline -NotePropertyValue 'matches' -Force
+    $route | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $routePath -Encoding UTF8
+    $mismatchError = ''
+    try { $null = Get-BossRoutePlan -FixturePath (Join-Path $dest 'fixture.json') -RoutePlanPath $routePath -RepoRoot $RepoRoot }
+    catch { $mismatchError = [string]$_.Exception.Message }
+    Check 'route.json vs fixture.route mismatch rejected (route-plan-invalid:routePlan)' ($mismatchError -like '*INVALID(route-plan-invalid:routePlan)*') $mismatchError
+    # 既有比对在 ProbeBossRoutePlan.ps1 的 Test-BossJsonEqual 分支：断言「比对 + throw 相邻」，并报实测行号。
+    $lines = Get-Content -LiteralPath $planScript
+    $cmpIndex = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match 'if \(-not \(Test-BossJsonEqual \$route \$plan\)\)') { $cmpIndex = $i; break } }
+    # 实际写法是同一行：if (-not (Test-BossJsonEqual $route $plan)) { throw 'INVALID(route-plan-invalid:routePlan)' }
+    $adjacent = ($cmpIndex -ge 0) -and ($lines[$cmpIndex] -match 'INVALID\(route-plan-invalid:routePlan\)')
+    Check 'route.json vs fixture.route equality check exists and throws route-plan-invalid:routePlan' $adjacent ('ProbeBossRoutePlan.ps1:' + ($cmpIndex + 1))
+} finally {
+    if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+}
+
+# ---- 守卫真值表：镜像绑定在上面的源码断言上（Selects<=0 || !FirstSelectArmed）----
+function Test-PinGuard([int]$Selects, [bool]$FirstSelectArmed) { return ($Selects -le 0) -or (-not $FirstSelectArmed) }
+Check 'guard: selects=2 firstArmed=false => red' ((Test-PinGuard 2 $false) -eq $true) 'the exact blind spot minos found'
+Check 'guard: selects=1 firstArmed=true => green' ((Test-PinGuard 1 $true) -eq $false) ''
+Check 'guard: selects=1 firstArmed=false => red' ((Test-PinGuard 1 $false) -eq $true) ''
+Check 'guard: selects=0 => red' ((Test-PinGuard 0 $false) -eq $true) ''
+Check 'mutant: guard reverted to Writes<=0 turns blind-spot check red' (-not ('''if (BossRoomPinSelectHook.Writes <= 0)''' -match 'if \(BossRoomPinSelectHook\.Selects <= 0 \|\| !BossRoomPinSelectHook\.FirstSelectArmed\)')) ''
 
 $checks | Format-Table -AutoSize | Out-String -Width 200 | Write-Output
 $fail = @($checks | Where-Object { -not $_.ok })

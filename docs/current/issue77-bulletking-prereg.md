@@ -978,6 +978,16 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
 **(d) 门读数**：route-plan 25 / pin-hook 12 / argv 15 / compliance 128 / presentation 71+66+8+35 / probe 结构 30 / binding 82(skipped=9, real=73) / mutations 34(skipped=0) —— 全绿；产品 `-BuildOnly` `errors=0 / warnings=72`。
 
+#### 7.27.1 minos 复审后的修正（2026-10-25，方案 A）
+
+- **`armedBeforeSelect` 已删除**（vacuous：它测的是「prefix 跑过」而不是「arm 早于第一次 select」）。改为 `selects`（分母）/ `writes`（真写次数）/ `firstSelectArmed`（**第一次** select 时 Room 是否已登记），收据形如 `selects=<n> writes=<n> firstSelectArmed=<0|1> selectFloor=<n> targetFloor=<n> t=<F2> pinned=<name/guid>`。`firstSelectArmed` 在 `Room == null` 早退**之前**取。
+- **守卫改为证明名字宣称的事实**：`if (BossRoomPinSelectHook.Selects <= 0 || !BossRoomPinSelectHook.FirstSelectArmed) ⇒ INVALID(fixture:pin-never-select)`。原守卫（`Writes <= 0`）的盲区是「第一次 select 没钉上、后来某次钉上了」，正是本批要修的竞态；现在该盲区被真值表负控钉住：`selects=2 firstArmed=false ⇒ 红`、`selects=1 firstArmed=true ⇒ 绿`。
+- **计数器跨 run**：新增 `Reset()`；`Arm()` 在 `Room == null → 非 null` 转变时清零（`Writes/Selects/FirstSelectArmed/LastSelectFloor/LastArmTime`），避免同进程多次运行累加。
+- **`LastFloor` 语义更名**：改为 `LastSelectFloor`（select 入口那一刻的楼层），与 `targetFloor`（夹具写入）并列输出，**不得**把 `selectFloor` 当作「这就是目标层」的证据。
+- **EOL 声明（R14）**：本票两个夹具 JSON（`fixture.json` / `route.json`）保持 **CRLF**，与基线一致；对 base `4ee913f6` 的 `git diff --numstat` 为 `2+/1−`（每个文件），语义增量仅 `"multiActor": false` 加逗号 + 新增 `"seedBaseline": "unknown"` 一行。后续 EOL 基线 = CRLF。
+- **③ 逐字相等校验的证据**：`tests/ProbeBossRoutePlan.ps1` 里 `if (-not (Test-BossJsonEqual $route $plan)) { throw 'INVALID(route-plan-invalid:routePlan)' }` 为**同一行**（行号由门实测输出，随插入内容漂移，故门用「同一行同时含比对与 throw」判定而不是硬编码行号）；负控「只改 `route.json` 一侧 ⇒ 必红」实测通过（`INVALID(route-plan-invalid:routePlan)`）。
+- **门**：`tests/test_bulletking_pin_select_hook.ps1` **12 → 25 checks**（结构 13 / 计划层 2 / 两侧不等负控 2 / 守卫真值表 5 / 变异负控 2 / 汇总 1）。
+
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |
