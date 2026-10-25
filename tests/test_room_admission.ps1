@@ -42,7 +42,7 @@ foreach ($name in @('IsRemoteTargetEligible', 'IsRemoteTargetBody', 'IsRemoteEne
 }
 $pieces.Add((Extract-Method (Read-Input 'EtgMultiplayerMod.cs') 'SampleArrivalTime'))
 foreach ($name in @('ResetRemotePoseSpatialState', 'ResetRemotePoseState', 'ReleasePeerPoseNamespace', 'EnsurePoseNamespace',
-    'PayloadHash', 'PosePayloadHash', 'ApplyRemotePose')) {
+    'PayloadHash', 'PosePayloadHash', 'ApplyRemotePose', 'LogPoseAvailability')) {
     $pieces.Add((Extract-Method (Read-Input 'EtgMultiplayerSession.cs') $name))
 }
 $pieces.Add('} }')

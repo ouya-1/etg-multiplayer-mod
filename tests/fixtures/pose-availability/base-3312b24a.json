@@ -1,0 +1,29 @@
+{
+  "provenance": {
+    "ticket": "#325",
+    "stage": "pre (product before C1/C2)",
+    "srcTree": "3312b24a59e156c0e71285ed8b750635bc2bbb1d",
+    "baseRev": "a6fb50e5",
+    "sessionBlobSha256": "d6abf70c026503864f188e4a7bdfc649a83cf51aa26abc3815122243ef39ade2",
+    "fixtureSha256": "pending",
+    "gateCommand": "pwsh ./tests/test_haspos_availability.ps1 -Stage pre -SkipMutations",
+    "capturedAt": "2026-10-25T11:45:11+08:00",
+    "capturedFrom": "build/haspos-availability-pre-20261025-114511-588/pose-availability.csv",
+    "note": "Product values that C2 must NOT change: netPos/lastPos/floor/source clocks/history length. hasPos and lastPacketTime differ by design (that is the fix) and are excluded from comparison."
+  },
+  "comparedFields": ["netPosX", "netPosY", "netPosZ", "lastPosX", "lastPosY", "lastPosZ", "floor", "poseUpdatedAt", "lastPoseRenderTime", "historyCount"],
+  "rows": {
+    "reset-revision": {
+      "netPosX": "1.3", "netPosY": "1.1", "netPosZ": "2",
+      "lastPosX": "1.3", "lastPosY": "1.1", "lastPosZ": "2",
+      "floor": "2", "poseUpdatedAt": "-99", "lastPoseRenderTime": "-99",
+      "lastPacketTime": "-99", "hasPos": "false", "historyCount": "1"
+    },
+    "new-sample-after-reset": {
+      "netPosX": "1.2", "netPosY": "1", "netPosZ": "2",
+      "lastPosX": "1.2", "lastPosY": "1", "lastPosZ": "2",
+      "floor": "2", "poseUpdatedAt": "10", "lastPoseRenderTime": "10.05",
+      "lastPacketTime": "10", "hasPos": "true", "historyCount": "1"
+    }
+  }
+}

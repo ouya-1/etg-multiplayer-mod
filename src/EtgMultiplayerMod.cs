@@ -142,6 +142,34 @@ namespace EtgMultiplayer
         private long poseSessionRejects;
         private long poseOriginRejects;
         private long barePoseRejects;
+        // #325: pose availability / drop observability. Counters only; no decision reads them.
+        private long sameRevAccepted;
+        private long poseTx;
+        private readonly long[] poseRxBySlot = new long[MaxPeers + 1];
+        private long poseDropSlot, poseDropFootprint, poseDropNonFinite, poseDropEnvelope,
+            poseDropClientNotHost, poseDropClientOwnSlot, poseDropClientIdentity,
+            poseDropHostLink, poseDropHostBinding, poseDropHostIdentity;
+        // Closed set for the [diag] drop group: ExpectedPoseDropTokenCount is an independent
+        // literal so deleting a branch must fail the offline gate instead of shrinking it.
+        private static readonly string[] PoseDropTokens = new string[]
+        { "slot", "foot", "fin", "env", "cHost", "cOwn", "cId", "hLink", "hBind", "hId" };
+        private const int ExpectedPoseDropTokenCount = 10;
+        private string DescribePoseDrops()
+        {
+            long[] values = new long[]
+            {
+                poseDropSlot, poseDropFootprint, poseDropNonFinite, poseDropEnvelope,
+                poseDropClientNotHost, poseDropClientOwnSlot, poseDropClientIdentity,
+                poseDropHostLink, poseDropHostBinding, poseDropHostIdentity
+            };
+            StringBuilder text = new StringBuilder();
+            for (int i = 0; i < PoseDropTokens.Length; i++)
+            {
+                if (i > 0) text.Append(':');
+                text.Append(PoseDropTokens[i]).Append(values[i]);
+            }
+            return text.ToString();
+        }
         private const float EnemySnapInterval = 0.1f; // 10Hz enemy snapshots
         private const float EnemySnapshotTimeout = 3f;
         // B1 (plan 6.1): the enemy record carries a 4B per-entity sample
@@ -3195,6 +3223,8 @@ namespace EtgMultiplayer
             {
                 host.hasPos = false;
                 host.lastPacketTime = -99f;
+                LogPoseAvailability(host, false, "invalidate-floor",
+                    host.poseGate.Watermark.HasPoseSeq ? host.poseGate.Watermark.PoseSeq : 0u);
             }
         }
 
@@ -6621,6 +6651,7 @@ namespace EtgMultiplayer
                     playerStateSourceTick = (uint)(Time.unscaledTime * 1000f);
                     ushort poseFloor = (ushort)(IsClient ? myFloor : hostFloorCounter);
                     lastPosePayloadHash = PayloadHash(pos.x, pos.y, pos.z, flags, clipIdx, frameIdx, sprX);
+                    poseTx++;
                     byte[] inner = BuildPlayerStatePacket(mySlot, pos, flags, clipIdx, frameIdx, sprX,
                         poseFloor, playerStateSendSeq, playerStateSourceTick);
                     // R8.2: the weapon footer is written from the live local gun state at this
@@ -7677,6 +7708,15 @@ namespace EtgMultiplayer
                 if (p.hasPos) sb.Append(" ").Append(p.lastPos.ToString("F1"));
                 sb.Append(" seq=").Append(p.poseGate.Watermark.HasPoseSeq
                     ? p.poseGate.Watermark.PoseSeq.ToString() : "-");
+                sb.Append(" rx=" + poseRxBySlot[kv.Key]
+                    + " rev=" + p.poseGate.Watermark.Revisions
+                    + " dup=" + p.poseGate.Watermark.DuplicateRejects
+                    + " stale=" + p.poseGate.Watermark.StaleRejects
+                    + " nsRej=" + p.poseGate.Watermark.NamespaceRejects
+                    + " disc=" + p.poseGate.Watermark.Discontinuities
+                    + " rst=" + p.poseGate.Watermark.Resets
+                    + " lastReject=" + (p.poseGate.Watermark.LastRejectReason.Length > 0
+                        ? p.poseGate.Watermark.LastRejectReason : "-"));
                 if (p.originBinding != 0u) sb.Append(" ob=").Append(p.originBinding);
                 PlayerVitals vitals;
                 if (playerVitals.TryGetValue(kv.Key, out vitals))
@@ -7704,6 +7744,8 @@ namespace EtgMultiplayer
                 + "/goRs:" + envSessionGoopOpRejects + "/goRf:" + envFloorGoopOpRejects
                 + " dupSample:" + duplicatePlayerSamples + " poseOrig:" + poseOriginRejects
                 + " poseSess:" + poseSessionRejects + " nsReset:" + poseNamespaceResets
+                + " poseTx=" + poseTx + " sameRev=" + sameRevAccepted
+                + " poseDrop=" + DescribePoseDrops()
                 + " envPoseIn:" + envelopedPosePacketsIn + "/out:" + envelopedPosePacketsOut);
             sb.Append(", r3=" + DescribeIncomeState());
             sb.Append(", hh=recv" + hostHitRequestsReceived + ":none" + hostHitNoSuchEnemy
