@@ -153,7 +153,7 @@ if ($Stage -ne 'pre') {
     }
     Static ((Count-Of $mod 'poseTx=" + poseTx') -eq 1) 'pose-tx-in-diag'
     Static ((Count-Of $mod 'sameRev=" + sameRevAccepted') -eq 1) 'pose-same-rev-in-diag'
-    Static ((Count-Of $mod 'rx=" + p.poseRxBySlot[kv.Key]') -eq 1) 'pose-rx-in-diag'
+    Static ((Count-Of $mod 'rx=" + poseRxBySlot[kv.Key]') -eq 1) 'pose-rx-in-diag'
     Static ((Count-Of $mod 'poseDrop=" + DescribePoseDrops()') -eq 1) 'pose-drop-in-diag'
     Static ((Count-Of $session '"reset"') -eq 1) 'pose-log-reason-reset'
     Static ((Count-Of $session '"new-sample"') -eq 2) 'pose-log-reason-new-sample'
@@ -180,20 +180,20 @@ $removed = '^-.*(netPos|lastPos|history\.Add|PoseGate|CauseNoPos|anyBlocking|ret
 Static ([regex]::Matches($diffText, $protected, 'Multiline').Count -eq 0) 'diff-adds-no-numeric-or-decision-lines'
 Static ([regex]::Matches($diffText, $removed, 'Multiline').Count -eq 0) 'diff-removes-no-numeric-or-decision-lines'
 $numstat = Invoke-Git @('diff', '--numstat', $BaseRev, '--', 'src')
-$files = @($numstat | ForEach-Object { ($_ -split "\t")[2] } | Sort-Object)
+$files = @($numstat | ForEach-Object { Split-Path -Leaf (($_ -split "\t")[2]) } | Sort-Object)
 Static (($files -join ',') -eq 'EtgMultiplayerMod.cs,EtgMultiplayerSession.cs') 'diff-file-set'
 $addedAvailability = @([regex]::Matches($diffText, '^\+\s*player\.(hasPos = true;|lastPacketTime = arrivalTime;)', 'Multiline'))
 $expectedAdded = if ($Stage -eq 'counters') { 0 } else { 2 }
 Static ($addedAvailability.Count -eq $expectedAdded) ('diff-added-availability-lines=' + $addedAvailability.Count + ' expected=' + $expectedAdded)
 if ($Stage -eq 'fixed') {
-    Static ((Count-Of $session 'player.hasPos = true;') -eq 2) 'session-haspos-true-twice'
+    Static ((Count-Of $session 'player.hasPos = true;') -eq 3) 'session-haspos-true-three'
     Static ((Count-Of $session 'player.lastPacketTime = arrivalTime;') -eq 2) 'session-arrival-time-twice'
     Static ((Count-Of $session 'player.hasPos = false;') -eq 1) 'session-haspos-false-once'
     Static ((Count-Of $session 'player.lastPacketTime = player.lastPoseRenderTime = player.poseUpdatedAt = -99f;') -eq 1) 'session-reset-clock-once'
     Static ((Count-Of $session 'LogPoseAvailability(player, true, "same-rev", poseSeq);') -eq 1) 'same-rev-log-present'
 }
 else {
-    Static ((Count-Of $session 'player.hasPos = true;') -eq 1) 'counters-stage-haspos-true-once'
+    Static ((Count-Of $session 'player.hasPos = true;') -eq 2) 'counters-stage-haspos-true-twice'
     Static ((Count-Of $session 'player.lastPacketTime = arrivalTime;') -eq 1) 'counters-stage-arrival-once'
 }
 }

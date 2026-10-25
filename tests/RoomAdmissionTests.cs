@@ -213,6 +213,9 @@ namespace EtgMultiplayer
         private uint sessionEpoch = 1;
         private int poseNamespaceResets, stalePlayerStateRejects, duplicatePlayerSamples,
             poseSessionRejects, poseOriginRejects, positionPacketsIn, footerReads, ticks, bossActivations;
+        // #325: counters/log helper referenced by the extracted pose methods; the room gate
+        // does not assert availability, it only needs the product code to compile faithfully.
+        private int sameRevAccepted, poseDropFootprint, poseDropNonFinite;
         private readonly HashSet<RoomHandler> heldRooms = new HashSet<RoomHandler>();
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private readonly Dictionary<int, PlayerVitals> playerVitals = new Dictionary<int, PlayerVitals>();

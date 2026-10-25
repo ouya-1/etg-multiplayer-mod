@@ -347,6 +347,7 @@ namespace EtgMultiplayer
         // to the session and origin binding and must survive a floor transition.
         private void ResetRemotePoseSpatialState(Peer player)
         {
+            bool hadPos = player.hasPos;
             player.history.Clear();
             player.hasPos = false;
             ResetRemoteRoomState(player);
@@ -354,6 +355,19 @@ namespace EtgMultiplayer
             player.prevNetPos = player.netPos = player.lastPos = Vector3.zero;
             player.lastPacketTime = player.lastPoseRenderTime = player.poseUpdatedAt = -99f;
             player.hasPoseSourceTick = false;
+            if (hadPos)
+                LogPoseAvailability(player, false, "reset",
+                    player.poseGate.Watermark.HasPoseSeq ? player.poseGate.Watermark.PoseSeq : 0u);
+        }
+
+        // R21 (#325): every availability transition is logged with its reason so
+        // "hasPos=false" can no longer hide whether the peer never sent, was dropped
+        // before the gate, or was accepted as a same-source-sample revision.
+        private void LogPoseAvailability(Peer player, bool available, string reason, uint seq)
+        {
+            LogBoth("pose availability slot=" + player.assignedSlot
+                + " hasPos " + (available ? "false->true" : "true->false")
+                + " reason=" + reason + " seq=" + seq + " floor=" + player.floor);
         }
 
         // F3/R2: a new session epoch can come from a NEW host process (host
@@ -434,22 +448,25 @@ namespace EtgMultiplayer
         {
             if (!IsCompletePacket(inner) || inner[4] != MsgPlayerState)
             {
+                poseDropEnvelope++;
                 envelopeRejects++;
                 return;
             }
             envelopedPosePacketsIn++;
             int slot = inner[5];
-            if (slot < 0 || slot > MaxPeers) return;
+            if (slot < 0 || slot > MaxPeers) { poseDropSlot++; return; }
+            poseRxBySlot[slot]++;
             if (IsClient)
             {
                 // On a client every pose - direct from the host or relayed on
                 // behalf of another slot - must arrive from the host endpoint.
-                if (!source.Equals(manualPeer)) { envelopeOriginRejects++; return; }
-                if (mySlot > 0 && slot == mySlot) return;
+                if (!source.Equals(manualPeer)) { poseDropClientNotHost++; envelopeOriginRejects++; return; }
+                if (mySlot > 0 && slot == mySlot) { poseDropClientOwnSlot++; return; }
                 Peer player;
                 if (!remotePlayers.TryGetValue(slot, out player)
                     || !RemoteIdentityAdmitted(slot, envelope.OriginBindingId, player))
                 {
+                    poseDropClientIdentity++;
                     envelopeOriginRejects++;
                     return;
                 }
@@ -460,6 +477,7 @@ namespace EtgMultiplayer
             if (!hosting || !peers.TryGetValue(source, out connection) || connection.assignedSlot <= 0
                 || !connection.contentVerified || connection.recoveryRequired || connection.transportRecoveryPending)
             {
+                poseDropHostLink++;
                 envelopeOriginRejects++;
                 return;
             }
@@ -468,6 +486,7 @@ namespace EtgMultiplayer
             // released with it, so it cannot be applied to the new peer.
             if (connection.originBinding == 0u || envelope.OriginBindingId != connection.originBinding)
             {
+                poseDropHostBinding++;
                 envelopeOriginRejects++;
                 return;
             }
@@ -475,6 +494,7 @@ namespace EtgMultiplayer
             if (!remotePlayers.TryGetValue(connection.assignedSlot, out remote)
                 || !RemoteIdentityAdmitted(connection.assignedSlot, connection.originBinding, remote))
             {
+                poseDropHostIdentity++;
                 envelopeOriginRejects++;
                 return;
             }
@@ -488,11 +508,11 @@ namespace EtgMultiplayer
         private void ApplyRemotePose(byte[] data, Peer player, PeerHandle origin, uint binding)
         {
             RoomFootprint footprint;
-            if (!RoomFootprintWire.TryRead(data, out footprint)) return;
+            if (!RoomFootprintWire.TryRead(data, out footprint)) { poseDropFootprint++; return; }
             for (int offset = 8; offset <= 16; offset += 4)
             {
                 float value = BitConverter.ToSingle(data, offset);
-                if (float.IsNaN(value) || float.IsInfinity(value)) return;
+                if (float.IsNaN(value) || float.IsInfinity(value)) { poseDropNonFinite++; return; }
             }
             EnsurePoseNamespace(player, binding);
             Vector3 position = new Vector3(BitConverter.ToSingle(data, 8),
@@ -541,6 +561,7 @@ namespace EtgMultiplayer
                 player.clipFrame = data[20];
                 player.sprLocalX = (data[21] - 128) / 8f;
                 player.floor = BitConverter.ToUInt16(data, 22);
+                sameRevAccepted++;
                 return;
             }
             float interval = renderTime - player.lastPoseRenderTime;
@@ -553,9 +574,11 @@ namespace EtgMultiplayer
             // source-derived render time, so several source samples applied in
             // one local frame keep their real cadence.
             player.history.Add(position.x, position.y, renderTime, poseSeq);
+            bool hadPos = player.hasPos;
             player.lastPacketTime = arrivalTime;
             player.lastPoseRenderTime = renderTime;
             player.hasPos = true;
+            if (!hadPos) LogPoseAvailability(player, true, "new-sample", poseSeq);
             player.poseUpdatedAt = arrivalTime;
             player.flipX = (data[6] & FlagFlipX) != 0;
             // R8.4: the shooter's own body/stealth state, carried on the pose it belongs to.
@@ -680,8 +703,10 @@ namespace EtgMultiplayer
             player.poseSeq = poseSeq;
             player.hasPoseSeq = true;
             player.lastPacketTime = SampleArrivalTime();
+            bool hadPos = player.hasPos;
             player.hasPos = true;
             player.poseUpdatedAt = Time.unscaledTime;
+            if (!hadPos) LogPoseAvailability(player, true, "new-sample", poseSeq);
             player.flipX = (data[6] & FlagFlipX) != 0;
             // R8.4: the shooter's own body/stealth state, carried on the pose it belongs to.
             player.remoteBodyHidden = (data[6] & FlagBodyHidden) != 0;
