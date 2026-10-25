@@ -1102,7 +1102,7 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 #### 7.29.1 三条补充（Lead 批准时追加，均已并入正文档口）
 
 - **① 参数包 schema 校验**：加载时逐键校验，**未知键 ⇒ 红**（否则参数包会变成第二个自由文本区）；**每个键必须有不填时的默认值，且默认值只能写在骨架里**，参数包不得自带默认（门断言：骨架内存在 `ParamDefaults` 表；参数包文件内出现 `default` 键 ⇒ 红）。
-- **② 冻结记号单一来源**：@@gauge-pending:n1-client-fields-retargeted@@ **每棵树侧只允许一处常量定义** —— tests 侧 @@ClientGaugeTokens.N1FieldsRetargeted@@（骨架），src 侧 @@EtgMultiplayerBosses.cs:1228@@ 的 @@public const string N1FieldsRetargeted@@（#317 产品半，实测存在）。**门断言**：tests 侧命中 == 1、src 侧命中 <= 1、且**每处出现都必须在 @@const string N1FieldsRetargeted@@ 定义行上**（第三处或非 const 用法 ⇒ 红）。理由：哪天 #317 改名，观察器会静默变成「能力永远缺失」而无人发现。
+- **② 冻结记号单一来源**：`gauge-pending:n1-client-fields-retargeted` **每棵树侧只允许一处常量定义** —— tests 侧 `ClientGaugeTokens.N1FieldsRetargeted`（骨架），src 侧 `EtgMultiplayerBosses.cs:1228` 的 `public const string N1FieldsRetargeted`（#317 产品半，实测存在）。**门断言**：tests 侧命中 == 1、src 侧命中 <= 1、且**每处出现都必须在 `const string N1FieldsRetargeted` 定义行上**（第三处或非 const 用法 ⇒ 红）。理由：哪天 #317 改名，观察器会静默变成「能力永远缺失」而无人发现。
 - **③ D2 的「允许整行 unobserved」白名单**：`unobserved(phase-absent:*)` **允许**（相位没到，是正确记录）；`unobserved(gauge-pending:*)` **只允许出现在 mirror 列**，且票面必须逐条列出「等 #317 的哪一项能力」；**两者都不许出现在 `must` 格上当作「完成」**（门断言：`must` 格的 `observed` 判定不得接受任何 `unobserved(*)`；`gauge-pending` 出现在非 mirror 列 ⇒ 红）。
 
 #### 7.28.3 台账更正与能力边界（minos 复审要求，2026-10-25）
@@ -1229,7 +1229,7 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
     样例 3: client-cell bossId=<id> cell=N1.body probe=clipSet state=gauge-pending:n1-client-fields-retargeted tokenSource=ClientGaugeTokens.N1FieldsRetargeted values=- samples=0 reason=awaiting-#317:G1
     样例 4: client-cell bossId=<id> cell=N5.attachment probe=objectSet state=missing values=- samples=3 reason=no-wall-colliders-visible
 
-- 字段：@@cell= probe= state= values= samples= reason=@@；**@@gauge-pending@@ 行额外带 @@tokenSource=@@**（该 token 的单一常量来源，如 @@ClientGaugeTokens.N1FieldsRetargeted@@）—— 与 §7.29.1 ② 的单源要求一致，收单时一眼看出「等哪个能力」，而不是一串自由文本。
+- 字段：`cell= probe= state= values= samples= reason=`；**`gauge-pending` 行额外带 `tokenSource=`**（该 token 的单一常量来源，如 `ClientGaugeTokens.N1FieldsRetargeted`）—— 与 §7.29.1 ② 的单源要求一致，收单时一眼看出「等哪个能力」，而不是一串自由文本。
 - `state` 词表固定：`observed | phase-absent | gauge-pending:<token> | missing | not-required`。
 
 **③ R23 双向自检如何覆盖接线后的新断言**
@@ -1239,7 +1239,7 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
 **④ D2 判据：哪些格允许整行 `unobserved`**
 - `unobserved(phase-absent:*)` **允许**（相位确实没到，如 N1 未入场、N4 未死亡），但**必须给具体原因**，不接受空原因。
-- @@unobserved(gauge-pending:*)@@（即冻结 token，**行内必须带 @@tokenSource=ClientGaugeTokens.<字段>@@**）**只允许出现在 mirror 列**，且票面必须逐条列出「等 #317 的哪一项能力」（G1…G8 具体编号）。
+- `unobserved(gauge-pending:*)`（即冻结 token，**行内必须带 `tokenSource=ClientGaugeTokens.<字段>`**）**只允许出现在 mirror 列**，且票面必须逐条列出「等 #317 的哪一项能力」（G1…G8 具体编号）。
 - **`must` 格（每行 body 列）不接受任何 `unobserved(*)` 作为完成**：一旦出现，该行整体记 `unobserved` 并在汇总标红，不能因 nice 格 observed 就报「行通过」。
 - **整行 `unobserved` 上限**：BK 窗最多 2 行整行 `unobserved`（预期 N1/N4，相位未到）；`N2/N3/N5` 整行 unobserved 需单条解释（A 侧本窗已 observed）。
 
@@ -1272,7 +1272,7 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 - **行格式**：`client-cell bossId=… bossIdReason=… hostEnemyGuid=… role=… cell=… probe=… must=… phase=… source=… state=… values=… samples=… reason=…`，gauge-pending 行尾追加 `tokenSource=ClientGaugeTokens.N1FieldsRetargeted`；行汇总 `client-cell-row row=N1..N5 verdict=… reason=…`。
 - **D2 落地**：`state` 只经 `ClientObservationMatrix.StateOf` 产出、行汇总只经 `RowVerdict` ⇒ must 格不会被 unobserved 满足（变异「把 state 写成常量 observed」⇒ 门红）。
 - **访问器到达计数（§7.30 ⑥）**：三行 `accessor TrySlotFields / TryMirrorRows / Capabilities`，含 `calls/empty/rows/threw/role/lastReason` 与 `capabilityReads`；分区等式不成立 ⇒ `INVALID(probe:accessor-partition-mismatch)`（变异删守卫 ⇒ 门红）。**本轮 calls 全为 0**：夹具尚未调用产品访问器 ⇒ 如实记 `never-called`（属夹具/接线缺口，不是产品缺陷）。
-- **基线：warnings 未增（不接受「新基线」说法）**。接线批首次 @@-CompileOnly@@ 出现 **8 条 CS0649**，逐条查清：正是八个访问器计数器 （@@clientAccessorSlotCalls/Empty/Rows/Threw@@、@@clientAccessorMirrorCalls/Empty/Rows/Threw@@）**从未被赋值** ⇒ 编译器把「夹具没调用访问器」这个接线缺口标了出来（不是噪音）。修法 = **补真实调用**（夹具直接调 @@EtgMultiplayerPlugin.TrySlotFields@@ / @@TryMirrorRows@@，按空/行/抛三分区计数，@@plugin==null@@ 不计入 calls 只记 @@fixture-mod-missing@@），**不是** @@= default@@ 静音。结果：@@SOURCES 133 / errors=0 / warnings=145@@ —— **与接线前的 145 对齐，零新增告警**。
+- **基线：warnings 未增（不接受「新基线」说法）**。接线批首次 `-CompileOnly` 出现 **8 条 CS0649**，逐条查清：正是八个访问器计数器 （`clientAccessorSlotCalls/Empty/Rows/Threw`、`clientAccessorMirrorCalls/Empty/Rows/Threw`）**从未被赋值** ⇒ 编译器把「夹具没调用访问器」这个接线缺口标了出来（不是噪音）。修法 = **补真实调用**（夹具直接调 `EtgMultiplayerPlugin.TrySlotFields` / `TryMirrorRows`，按空/行/抛三分区计数，`plugin==null` 不计入 calls 只记 `fixture-mod-missing`），**不是** `= default` 静音。结果：`SOURCES 133 / errors=0 / warnings=145` —— **与接线前的 145 对齐，零新增告警**。
 
 **⑫ 分区计数的**单位必须一致**（接线批实测缺陷）**：`calls == empty + rows + threw` 里**四个量都是「次数」**；`rows` = 「有行的调用次数」，**总行数另记 `rowCount`**。反例（已修）：曾把 `rows += rows.Length` 与按次数的等式放在一起 ⇒ 一次返回 2 行就 `calls=1 / rows=2` ⇒ **真窗第一帧就误报 `INVALID(probe:accessor-partition-mismatch)`**，而离线门看不出来（1 行时恰好相等）。**教训**：一个字段只给一种语义（R18），门放宽了「增量形态」时**必须同步放宽不变式**，否则同一字段两种判定会互相矛盾。
 
@@ -1301,10 +1301,10 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 **⑰ 可见性必须按真实采集路径验证（输出流纪律）**：`Write-Host` 写的是 **information stream(6)**，`重定向到文件` / `Tee-Object` 默认只采 **success stream(1)** ⇒ 控台能看见、**日志里没有**。本门曾 3 处 `Write-Host` / 0 处 `Write-Output`（另一门正好相反），于是「notRun 可见」会退化成「只在控台上可见」——**同一个问题换了个位置复现**。**规则**：门的读数与跳过原因一律 `Write-Output`；验证方式为**重定向到文件后 grep**（`> log 2>&1` 再 `grep NOTRUN` / `grep PASS client`），**只在控制台肉眼看不算**。
 
 **⑱ 收据的两套 sha 口径（模板 vs PREREG）+ 填表溯源**：
-- 收据头必须同时出现两个 sha，且**语义不同不得混填**：@@plan=@@ = **本 PREREG** 文件 sha256 前 8 位（**要求什么**，**以 @@sha256sum docs/current/issue77-bulletking-prereg.md@@ 现算为准，本文不写死现值**）；@@TEMPLATE-SHA=@@ = **收据模板** @@docs/current/issue77-window-receipt-template.md@@ 的 sha256 前 8 位（**按哪版模板填**，同样现算）。
-- **自指哈希禁令（self-referential hash）**：**文件不得在自己的内容里引用自己的哈希** —— 写进去那一刻内容就变了、哈希也就变了，任何写死的「现值」必然过期。需要可引用的现值时，放到**另一个文件**（台账 / 收据头）并注明「示例，非现值」。本文件同理：@@plan=@@ 只描述**怎么算**，不写数。
-- **摘录清单必须含 notRun 两行**：@@PASS client observation checks=… passed=… notRun=…@@ 与（有则逐条）@@NOTRUN <name> reason=<...>@@ —— 否则「未取得」在收据上没有出处（fix displacement **第四次**换层：状态层 → 日志层 → 收据层 → 摘录层）。
-- 收据头还必须带填表溯源：`filled-by=<name> at=<ISO8601> log-sha256=<原始收据日志 sha256>` —— 因为**清理纪律每轮清 build/，日志路径会失效**；收据须自带**关键行原文摘录**（`WINDOW-START`、`COMPILE_ONLY_SOURCES/DENOMINATORS`、`accessor …` 三行、`by=product-gate`），使收据在日志被清后仍可核。摘录清单还**必须**含 @@PASS client observation checks=… passed=… notRun=…@@ 与（有则逐条）@@NOTRUN <name> reason=<...>@@ —— 否则「未取得」在收据上没有出处（同一问题**第四次**换层：状态层 → 日志层 → 收据层 → **摘录层**）。
+- 收据头必须同时出现两个 sha，且**语义不同不得混填**：`plan=` = **本 PREREG** 文件 sha256 前 8 位（**要求什么**，**以 `sha256sum docs/current/issue77-bulletking-prereg.md` 现算为准，本文不写死现值**）；`TEMPLATE-SHA=` = **收据模板** `docs/current/issue77-window-receipt-template.md` 的 sha256 前 8 位（**按哪版模板填**，同样现算）。
+- **自指哈希禁令（self-referential hash）**：**文件不得在自己的内容里引用自己的哈希** —— 写进去那一刻内容就变了、哈希也就变了，任何写死的「现值」必然过期。需要可引用的现值时，放到**另一个文件**（台账 / 收据头）并注明「示例，非现值」。本文件同理：`plan=` 只描述**怎么算**，不写数。
+- **摘录清单必须含 notRun 两行**：`PASS client observation checks=… passed=… notRun=…` 与（有则逐条）`NOTRUN <name> reason=<...>` —— 否则「未取得」在收据上没有出处（fix displacement **第四次**换层：状态层 → 日志层 → 收据层 → 摘录层）。
+- 收据头还必须带填表溯源：`filled-by=<name> at=<ISO8601> log-sha256=<原始收据日志 sha256>` —— 因为**清理纪律每轮清 build/，日志路径会失效**；收据须自带**关键行原文摘录**（`WINDOW-START`、`COMPILE_ONLY_SOURCES/DENOMINATORS`、`accessor …` 三行、`by=product-gate`），使收据在日志被清后仍可核。摘录清单还**必须**含 `PASS client observation checks=… passed=… notRun=…` 与（有则逐条）`NOTRUN <name> reason=<...>` —— 否则「未取得」在收据上没有出处（同一问题**第四次**换层：状态层 → 日志层 → 收据层 → **摘录层**）。
 - `notRun>0` ⇒ 对应判据记为「未取得」（跳过在收据层不得隐身；这是 fix displacement 的第三次换层：状态层 → 日志层 → 收据层）。
 
 **⑥ 访问器到达计数（#317 产品半的覆盖责任落在本 lane 的 #77-B）**
