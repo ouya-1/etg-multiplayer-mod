@@ -1293,6 +1293,11 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 - **跨入口值相等**：门内**真跑两个入口**（夹具 runner 的 `-EmitArgvOnly` 与 `run_real_play_probe.ps1 -CompileOnly` 同参），取 `FIXTURE_ARGV` / `COMPILE_ONLY_ARGV` 的**运行时值**做 `-eq`（fixtureSource / fixtureId / routePlan 三项），再与冻结驱动、`route.json` 的绝对路径比对。**只断言「源码里出现了 GetFullPath」不算同参** —— 那是证明写法，不是证明值。
 - **⑭ 第二个实例（路径空格）**：「离线纯函数测不出路径解析，因为离线用例里的路径通常不含空格。」本仓路径是 `…\Enter the Gungeon\…`，第一版 regex 用 `[^ ]+` 抓路径被空格截断 ⇒ 匹配失败。**推论：凡涉及路径的断言，测试输入必须包含含空格 / 含非 ASCII 的路径。**
 
+**⑯ 开关的义务必须写死＋性能观测项定格＋开关四格模板**（minos 记录项，接线批）：
+- **`-RequireValueCompare` 的义务**：**合并前验收 run 与窗内 run 必须带此开关**；**不带该开关的 run，其 R28 结论记为 not-run，不得引用**。（写「调用方自行带上」等于没写。）
+- **`COMPILE_ONLY_PHASE … ms=` 的定位**：**仅供性能观测，任何判据都不得引用它**；保留价值在于「跑得太快 = 没跑」这类异常的旁证。
+- **新开关验收模板（四格）**：任何新开关至少实测「开/关 × 前提成立/不成立」四格。本批实测：A 有产物+开 ⇒ `checks=105 passed=105 notRun=0`；B 无产物+开 ⇒ `EXIT=1`（指名 `value comparison is required but no product DLL exists`）；C 无产物+关 ⇒ `EXIT=0` 但 `checks=99 passed=99 notRun=1` 且打出 `NOTRUN … reason=no-product-dll`；D `-SelfCheck` ⇒ 仍必红。
+
 **⑥ 访问器到达计数（#317 产品半的覆盖责任落在本 lane 的 #77-B）**
 
 minos 对 #317 产品半的台账原话：
