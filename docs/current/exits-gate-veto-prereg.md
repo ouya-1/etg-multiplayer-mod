@@ -1,7 +1,7 @@
 # 离场门 veto 原因输出（产品票 #324 PREREG）
 
 - 票号：**#324「离场门 veto 无原因输出（可观测性缺陷）」**（labels `[bug, product]`，owner `hephaestus-324-a1`）；来源：**#92 GO-92b** 窗口（2→3 层电梯未推进，收窗码 `INVALID(fixture:elevator-unavailable)`）
-- lane：worktree `.claude/worktrees/324-a1` / 分支 `wt/324-a1` / base = `git merge-base main HEAD` = `2fa9f97f`（epoch 102；本 PREREG 首次提交前实测，见 §7）
+- lane：worktree `.claude/worktrees/324-a1` / 分支 `wt/324-a1` / base = `git merge-base main HEAD` = `22e98399`（R17 后最新 main；epoch 号以 sisyphus 台账为准，不在本文件写死）
 - 基线源码：`src/EtgMultiplayerExits.cs` = 277 行 / 14,514 B / sha256 `3d881c215d7a881c29f8a380dea3722090e473126b3a3f5686ccec08a1f89a10`（与 main 同名 blob 逐字节相同）
 - **allowed paths**：① `src/EtgMultiplayerExits.cs`（**只加输出**）② 本 PREREG ③ `tests/test_exit_gate_veto_receipt.ps1`（新增）
 - **禁止**：`tests/RealPlayBossPresentationFixture.cs`（#86/#92 共享写域；本票**不改也无需改**，`instance=` 与夹具 `target=` 同格式可直接对照）、`tests/GenerationProbe.cs`、`run_generation_probe.ps1`、bulletking 夹具、他人夹具、`check-fixture-conformance.ps1`、`tools/**`、`docs/current/baseline-red-gates.md`（#86 写域，由 #86 lane 登记本门）
@@ -21,7 +21,17 @@ git diff -- src/EtgMultiplayerExits.cs | grep -E '^-.*return (false|true)'   # �
 git diff --stat -- src                                                      # 只允许 EtgMultiplayerExits.cs
 ```
 
-另外交付时给 `src/EtgMultiplayerExits.cs` 的 **base blob 相等性**：`git rev-parse <base>:src/EtgMultiplayerExits.cs` 与 `git rev-parse main:src/EtgMultiplayerExits.cs` 相等（本票 base 上实测内容 sha256 = `3d881c21…`）。
+另外交付时给 `src/EtgMultiplayerExits.cs` 的 **base blob 相等性**：`git rev-parse <base>:src/EtgMultiplayerExits.cs` 与 `git rev-parse main:src/EtgMultiplayerExits.cs` 相等（本票 base 上实测内容 sha256 = `3d881c21…`）。交付报文必须贴 `git diff -- src/EtgMultiplayerExits.cs | grep -E '^-.*return (false|true)'` 的**实测输出**（应为空；grep 退出码 1 = 无匹配），不得只写承诺。
+
+### 0.2 minos 五条送签口径的落实（逐条）
+
+| # | 口径 | 本票落实 |
+| --- | --- | --- |
+| 1 | allow 也必须打，不能只打 veto | `Exit gate eval:` 每次决策都打（allow 也打，`verdict=allow`）；`Exit gate blocked:` 只在 veto 时出。二者不是二选一，见 §3.1/3.2/3.3。 |
+| 2 | `reason` 闭集 + 计数断言 + DRIFT；未知值不得取最近似 | `ExitGateReceipt.Reasons` 唯一来源；`ExpectedReasonCount = 15` 是**独立字面常量**（不从数组长度推）；门内 `STATIC_REASONS_COUNT`/`REASONS-SET`/`COUNTERS-*` + `EXIT-GATE-RECEIPT-DRIFT` throw；未知值统一 `unobserved(reason:unknown)`（含 `reason:unknown`，绝不映射到已知值）。 |
+| 3 | 必须带被评估对象身份 | `instance=<name>#<id>`（`elevator.name + "#" + GetInstanceID()`），与 #92 夹具 `target=` 同格式。 |
+| 4 | 离线门把 1–3 钉成机器判据（正控+负控+echo+计数 DRIFT） | `tests/test_exit_gate_veto_receipt.ps1`：20 个用例（allow + 15 reason + cause-unknown + arrived-missing + mismatch×2）+ 8 负控 + 合成输入逐行 echo + `checked/negativeControls/reasons/triStateCases` 分母与 DRIFT；每条静态/动态断言都有对应 token（§4.4/§4.5）。 |
+| 5 | 报文写明「只加日志」还是「改判据」 | **只加日志**。判定表达式一行未动：`git diff -- src/EtgMultiplayerExits.cs | grep -E '^-.*return (false|true)'` 实测为空（见 §7）；`ExitGateSatisfied`/`EvaluateExitGate` 的 return 计数由静态 token 钉死。 |
 
 ## 1. 现象（原文照抄，不重推）
 
@@ -197,14 +207,22 @@ Exit gate blocked: reason=<reason> roster=<n|unobserved(input-missing:roster)> p
 | `STATIC_TRYCOOP_FRESH_GUARD` | `Time.unscaledTime - remote.lastPacketTime > 1.5f` 原样存在 | `src/EtgMultiplayerLifecycle.cs:351` |
 | `STATIC_HINT_DISTANCE` | `ExitHintDistance = 12f` 原样存在 | `src/EtgMultiplayerExits.cs:20` |
 | `STATIC_PLATFORM_THRESHOLD` | 收据常量 `PlatformDistanceThreshold = 12f` 与 `ExitHintDistance` 同值 | 收据类 + `src/EtgMultiplayerExits.cs:20` |
-| `STATIC_RECEIPT_MARKERS` | BEGIN/END 标记各 1 次 | `src/EtgMultiplayerExits.cs` |
+| `STATIC_RECEIPT_MARKERS_ORDER` / `_BEGIN` / `_END` | BEGIN/END 标记各 1 次且顺序正确 | `src/EtgMultiplayerExits.cs` |
+| `STATIC_RECEIPT_CLASS` | 区段内含 `class ExitGateReceipt` | 收据区段 |
+| `STATIC_RECEIPT_UNITY_FREE_ENGINE` / `_DUNGEONATOR` / `_HARMONY` / `_VECTOR2` / `_MAXPEERS` | 收据区段**代码行**（忽略注释）不含 Unity/Dungeonator/Harmony 类型与 `MaxPeers` | 收据区段 |
+| `STATIC_PREFIX_EVAL_CALL` | 前缀方法先 `bool allowed = plugin.EvaluateExitGate(__instance);` | `ExitDeparturePrefix` |
+| `STATIC_CLIENT_SKIP_RECEIPT` | 前缀方法含 `plugin.LogExitGateClientSkip(__instance);`（角色跳过独立行，不是 reason） | `ExitDeparturePrefix` |
+| `STATIC_FRESHNESS_MIRROR` | `ExitGatePositionFreshness = 1.5f` 与 `TryCoopPosition` 的 1.5s 守卫同值 | `src/EtgMultiplayerExits.cs` |
+| `STATIC_EVALUATE_DELEGATES` | `EvaluateExitGate` 体内恰好 1 次 `return ExitGateSatisfied(`（判定仍由纯函数给出） | `EvaluateExitGate` body |
 | `STATIC_NO_VERDICT_RETURN_DELETIONS` | `git diff $(git merge-base main HEAD) -- src/EtgMultiplayerExits.cs` 中被删行匹配 `^-.*return (false\|true)` == 0 | git |
-| `STATIC_REASONS_COUNT` | `ExitGateReceipt.Reasons.Length == ExpectedReasonCount == 15` | 收据类（harness 内） |
-| `STATIC_REASON_NAMES` | 15 个闭集名逐一存在且唯一 | 收据类（harness 内） |
+| `REASONS-COUNT` | `ExitGateReceipt.Reasons.Length == ExpectedReasonCount == 15`（动态，harness + PS 双读数） | 收据类 + `EXIT-GATE-RECEIPT-CHECKS` |
+| `REASONS-SET` | 15 个闭集名逐一存在且唯一（不多不少） | 收据类 vs §3.4 |
+| `CAUSES-COUNT` / `CAUSES-SET` | 6 个 cause 名逐一存在且唯一 | 收据类 vs §3.5 |
 
 ### 4.5 计数器与输出（分母独立）
 
 - 门输出：`EXIT-GATE-RECEIPT-CHECKS checked=<n> negativeControls=<m>/<M> reasons=15/15 triStateCases=<k> failed=[] nativeUnityExecution=False`；任何分母不符 ⇒ `...-DRIFT` 抛错。
+- **本批实测（工作树内 `pwsh -NoProfile -File tests/test_exit_gate_veto_receipt.ps1`）**：`checked=255 negativeControls=8/8 reasons=15/15 triStateCases=4/4 failed=[] nativeUnityExecution=False`，exit 0；输出目录 `build/exit-gate-receipt-<stamp>/`（`assertions.json` 255 条断言，全部 `pass=true`）。
 - `assertions=[{token,kind,expect,source}]` 写入 `build/exit-gate-receipt-<stamp>/assertions.json`，并在 stdout 打一行 `EXIT-GATE-RECEIPT-ASSERTIONS <json>`；token 与 §4.2/4.3/4.4 一一映射。
 - 失败即非零退出；固定失败码 `EXIT-GATE-RECEIPT-MISSING` / `EXIT-GATE-REASON-UNKNOWN` / `EXIT-GATE-RECEIPT-DRIFT` / `EXIT-GATE-RECEIPT-FAILED`。
 
@@ -224,9 +242,12 @@ Exit gate blocked: reason=<reason> roster=<n|unobserved(input-missing:roster)> p
 - #86：`docs/current/baseline-red-gates.md` 是该 lane 写域，本门由 #86 lane 登记（`gate-new`）；本 lane 不写。
 - 本票不碰 `tests/RealPlayBossPresentationFixture.cs`；窗口读 `instance=` 与夹具既有 `target=` 对照即可。
 
-## 7. 交付身份（最终报告填）
+## 7. 交付身份与「只加日志」声明（最终报告填）
 
-- **plan 三字段**：本文件每次送签的 `sha256 / 行数 / 字节数`（v1 = PREREG 首次提交；v2 = 落地后终版；以报告为准）。
-- **canonical patch 三字段**：`git diff --binary $(git merge-base main HEAD)..HEAD -- src tests | sha256sum` / 管道 `wc -c` / `git diff --name-only … | wc -l`；同管道 `git diff -- src/EtgMultiplayerExits.cs | grep -E '^-.*return (false|true)'` 必须为空。
-- **assertions**：`build/exit-gate-receipt-<stamp>/assertions.json`（`[{token,kind,expect,source}]`），token 见 §4.2–§4.4。
+- **改动性质 = 只加日志 / 只加常量**（不是改判据）：`git diff -- src/EtgMultiplayerExits.cs | grep -E '^-.*return (false|true)'` **实测无输出**（grep 退出码 1 = 无匹配）；`ExitGateSatisfied` 的 `return false;` 计数 = 4、`return anyBlocking;` = 1，`EvaluateExitGate` 的 `return false;` = 1、`return ExitGateSatisfied(` = 1，全部由静态 token 钉死。
+- **base blob 相等性**：`git rev-parse 22e98399:src/EtgMultiplayerExits.cs` == `git rev-parse main:src/EtgMultiplayerExits.cs`（base 内容 sha256 `3d881c21…`）；本 lane 的 diff 只含两处接线（前缀/扫描）+ 新增采集与收据类，不含对 main 其它实现的改写。
+- **plan 三字段**：v1 = `98b291e5…`（sha256）/ 232 行 / 24,375 B（内容同 rebase 前后，blob 不变）；v2 = 终版，最终三字段由交付报文给出（自指文件无法在自身内冻结最终哈希）。
+- **canonical patch 三字段**：`git diff --binary $(git merge-base main HEAD)..HEAD -- src tests | sha256sum` / 管道 `wc -c` / `git diff --name-only … | wc -l`；由交付报文给出。
+- **assertions**：`build/exit-gate-receipt-<stamp>/assertions.json`（`[{token,kind,expect,source}]`），token 见 §4.2–§4.5；本轮实测 255 条断言全 `pass=true`。
+- **原生窗口**：`#92` 窗排在本票之后，且 R17 要求分表 `product=pre-#324 (src=3d881c21…)` / `post-#324 (src=<新哈希>)`，不拼同比；窗内直接读 `verdict=`/`reason=`，不再靠六项联合推断。
 - 清理：`build/exit-gate-receipt-*` 只留最后一次 `assertions.json`/输出文本；其余删除并记录清理前后占用。
