@@ -57,10 +57,10 @@
 
 **#77 的新规（§7.29.1 三条、§7.29.2 命名、§7.29.3 R23）必须先遵守**：
 
-- **② 冻结记号单源**：`gauge-pending:<N1FieldsRetargeted>` 的全串全仓只允许一处字面量，由 `ClientGaugeTokens.N1FieldsRetargeted` 常量提供；#317 与 #77 骨架都引用同一常量，**本文件不重复写全串**（否则会触发 #77 门的字面量计数）。建议常量随 #317 的产品访问器放在 `src/EtgMultiplayerBosses.cs`（`public const string`），`tests` 骨架引用产品常量。
+- **② 冻结记号单源**：`gauge-pending:<N1FieldsRetargeted>` 的全串全仓只允许一处字面量，由 `ClientGaugeTokens.N1FieldsRetargeted` 常量提供；#317 与 #77 骨架都引用同一常量，**本文件不重复写全串**（否则会触发 #77 门的字面量计数）。常量已随 #317 的产品访问器落在 `src/EtgMultiplayerBosses.cs`（`public const string`），`tests` 骨架只引用产品常量。
 - **③ D2 白名单**：`unobserved(phase-absent:*)` 允许；`unobserved(gauge-pending:*)` **只允许出现在 `mirror` 列**，且票面要逐条写「等 #317 的哪项能力」；`must` 格不得用任何 `unobserved(*)` 充当完成。
 - **§7.29.2 命名**：`bossId` = 网络 Boss id（`BossFrame.id`）；`playerSlot` = 0=host，1..3=client；本文件全部按两者改写，不使用笼统的单一参数名。
-- **与 #77 冻结接口的一处差异（需 #77-B 同步一行）**：#77 PREREG 的接口行 `:1169` 仍写 `TryMirrorRows(out rows)`；sisyphus 2026-10-25 最新裁定为 `TryMirrorRows(int bossId, out rows)`。本文件按后者写；若 #77-B 不改，适配器签名对不上。
+- **接口已同步（2026-10-25 结案）**：#77 PREREG `:1169` 与溯源行 `:1191` 均为 `TryMirrorRows(int bossId, out rows)`；此前按旧快照记的差异作废，**无需改任何文件**。本文件与代码均按 `bossId` 版。
 - **§7.29.3 R23**：改门后每条断言做「期望值改成不可能出现的值 ⇒ 门必须红」的反向自检，并做双向变异（observed→unobserved 与 unobserved→observed 两侧）；#317 若新增离线门，按同规则留两次读数。
 
 ### 2.2 N1 六格由谁供（边界表）
