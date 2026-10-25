@@ -93,6 +93,9 @@ def path_problem(path):
     if (not parts or p.is_absolute() or ".." in parts or "\\" in path
             or any(ord(c) < 32 for c in path)):
         return "unsafe path"
+    if (len(parts) == 3 and parts[:2] == ("原版游戏逻辑", "音效")
+            and p.suffix == ".md"):
+        return None
     if any(part.lower() in BLOCKED_DIRS for part in parts):
         return "excluded generated/game directory"
     name = p.name.lower()
