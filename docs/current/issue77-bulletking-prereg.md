@@ -688,7 +688,7 @@ Lead 要求每张 Boss 票在 PREREG 里二选一声明客机入场回放入口�
 
 | 门 | 读数 |
 | --- | --- |
-| static | `bulletking presentation statics: 35 checks`；`fixture compliance: **125** checks`（新增 15 条：never-entered / no-samples / attach / ALIVE / SUMMARY / exit 五个发射行 / windowFull / budget 来自 fixture / 窗口上限必须读 budget / `120f` 只许出现在 identity 声明行 / finally 关键字行 / enteredRoom / 桩串排除） |
+| static | `bulletking presentation statics: 35 checks`；`fixture compliance: **128** checks`（新增 18 条：never-entered / no-samples / attach / ALIVE / SUMMARY / exit 五个发射行 / windowFull / budget 来自 fixture / 窗口上限必须读 budget / `120f` 只许出现在 identity 声明行 / **finally 收紧为跨行位置断言（3 条）** / enteredRoom / 桩串排除） |
 | observation | `observer self-check: **checked=66 passed=66 failed=[]**`（新增：never-entered、no-samples、windowFull 4 例、enteredRoom/observedSeconds/exitReason 记录）；`analyzer self-check: checked=8 passed=8 failed=[]` |
 | transport | 0xCE 三点断言全绿：`Row(0xCE, ChannelId.Event, DeliveryKind.ReliableNoNagle …)`、`IsCompletePacket` 形状分支、`IsWorldPayload` 白名单（均在 statics 35 内） |
 | 编译前置 | 产品 `-BuildOnly` → `BUILD_EXIT=0`、`error CS=0`；`-CompileOnly -RoutePlan …` → `COMPILE_ONLY_EXIT=0`、`SOURCES=133`、`FIXTURE_INCLUDED=True`、`error CS=0` |
@@ -699,22 +699,47 @@ Lead 要求每张 Boss 票在 PREREG 里二选一声明客机入场回放入口�
 
 | 项 | 值 |
 | --- | --- |
-| HEAD | `261ecd4dd792e391e3162f42711b4856ecbbdcdb` |
+| HEAD | `b80216786022782e33c12958e7c42dcf8744a858` |
 | merge-base | `b22352f5e9267dfa79fefdbbaa00070c90213bb6`（= 当前 main） |
-| cumulative（MB..HEAD，src+tests） | **52,690 B** / **4 文件** / sha256 `e4373ffae0e877961b27c2f391a91ad6448024098fde6b7fdedfc87f3751b9d1` |
-| incremental（`d10fe672..HEAD`，仅门内断言精化） | **1,531 B** / 1 文件（`tests/test_bulletking_room_native.ps1`） |
+| cumulative（`d3f67bf7..HEAD`，批2 门内断言） | **1,978 B** / **1 文件**（`tests/test_bulletking_room_native.ps1`）/ sha256 `b70c4939f538f10a21e68756976f1a33a7b4c24555b0eff24d7fdbd6ec244515` |
+| incremental | 同 cumulative（批2 只动了一个门文件） |
 | `-- src` 增量 | **0 文件** |
 | overlapFiles | `tests/BulletKingObservationVerdicts.cs`、`tests/BulletKingObservationVerdictsTests.cs`、`tests/fixtures/boss-presentation-bulletking-room/RealPlayBossPresentationBulletKing.cs`、`tests/test_bulletking_room_native.ps1`、`docs/current/issue77-bulletking-prereg.md` |
 
 
-**门级负控（本轮实测，三条全红）**
+**门级负控（本轮实测，四条全红）**
 
 | 注入的 bug | 门反应 |
 | --- | --- |
 | 把 `finally` 改成 `if (true)`（= GO-77 那个 bug 的形状） | `ASSERT FAILED`（finally 关键字行断言） |
 | 把 `BulletKingLog("BK-SUMMARY role=` 改名 | `ASSERT FAILED`（SUMMARY 发射行断言） |
 | 把窗口上限写成 `float limit = started + 120f;` | `ASSERT FAILED`（预算必须读 fixture；`120f` 只许出现在 identity 声明行） |
+| **把 `SummarizeBulletKingObservation(exitReason)` 挪到 `try` 之前、finally 只留空语句** | `ASSERT FAILED`（跨行位置断言：summary 调用必须在 finally 之后并落在 600 字符内；旧「只看有一行 finally」的正则会放过这个注入） |
+
+**批2 收紧（minos 2026-10-25）**：原先 `(?m)^\s*finally\s*$` 只证明「文件里有一行 finally」，无法排除「summary 移出去、另留空 finally」。现改为三条机械断言：
+
+1. `finally` 关键字行存在；
+2. 全文**恰好一个** `SummarizeBulletKingObservation(exitReason)` 调用点（防止外面再放一份）；
+3. 该调用点位置在 finally 之后，且匹配 `(?s)finally\s*\{[\s\S]{0,600}SummarizeBulletKingObservation\(exitReason\)`（跨行，把「在 finally 块里」变成可机械验证的事实）。
+
+负控 E（summary 挪到 `try` 之前 + finally 留空）实测红，见上表。
+
+**另一条已转 #86（共享 conformance）**：驱动 `observationSeconds = 120f` 与 `fixture.json` 的 `120` 是同一个数的两处拷贝；本票门只断言「唯一 `120f` 且必须是 identity 声明行」，**没有**断言它等于 fixture 值。`DRIVER_IDENTITY_SECONDS_MATCH_FIXTURE` 在共享 conformance 门统一做（gull 240 / bulletking 120 / beholster 120 一并受益），本 lane 不单独改。
 **送签口径**：接线完成，等排窗（`#82b → #77b → #89 → #92`）；开窗前必须过 `seedBaseline=matches` 且 `bossGuidSeen != -`（seed 由 #322 修，我不动）。
+### 7.18 最终身份（批2，合入前最后一次）
+
+| 项 | 值 |
+| --- | --- |
+| HEAD | `081d435fcf2d9679418c6780e6e4e5cbc5135a12` |
+| merge-base（= main） | `6affff3e4e94cd3faeaa7427a3d889d88bccc235` |
+| cumulative（MB..HEAD，src+tests） | **1,978 B** / **1 文件**（`tests/test_bulletking_room_native.ps1`）/ sha256 `b70c4939f538f10a21e68756976f1a33a7b4c24555b0eff24d7fdbd6ec244515` |
+| incremental | 同 cumulative（批2 只有门内断言 + 本文档两处改动；文档不在 src+tests 口径内） |
+| `-- src` 增量 | **0 文件** |
+| PREREG | **本节插入前** 747 行 / 97,583 B；**本节插入后** 761 行 / 98,620 B。sha256 以 `git show HEAD:docs/current/issue77-bulletking-prereg.md | sha256sum` 为准（自引用会改变自身摘要，故不写死在文内） |
+| 门读数 | static `35` + compliance `128`；observation `66/66` + analyzer `8/8`；transport 0xCE 三点全绿 |
+
+批2 只做了一件事：把 `finally` 断言从「文件里有一行 finally」收紧为**跨行位置断言**（并配负控 E）。`DRIVER_IDENTITY_SECONDS_MATCH_FIXTURE` 按 minos 指示留在共享 conformance 门（#86），本 lane 不改。
+
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |
