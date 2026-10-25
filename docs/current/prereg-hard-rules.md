@@ -66,6 +66,24 @@ GO 首行必须回显：DLL sha256（lower+UPPER）/ bytes / mtime / rsp sha256�
 
 **排查口诀**：遇到「数字对不上但都自洽」，**先比文件集，再看字节差是否等于某张已知票的 patch 大小**。
 
+## R15 字符串反射必须自证「类型全名 + 成员种类」
+用字符串反射读产品状态时，必须自证两件事：**类型的全限定名**（含命名空间）与**成员种类**（Type / Field / Property / Method）。
+只断言「名字在 `src/**` 出现」**不算自证** —— 它查的是名字，不是解析结果。
+
+三次同形状事故（同一根因，第三次才立规则）：
+1. `GullReplicaIntroCount()` 反射不存在的类型名 + 把 static **字段** `Instance` 当**属性** ⇒ 恒 `-1`；历史 `replicaTable=-1` 被读成 `0`。
+2. `enqueued`/`consumed`：`GetType("EtgMultiplayerPlugin")` **缺命名空间**（真名 `EtgMultiplayer.EtgMultiplayerPlugin`）+ `GetProperty("Instance")` 而 `Instance` 是 **field** ⇒ 恒 `-1` ⇒ `unobserved(input-missing)`。
+3. `ReflectedProductNames` 只断言「名字出现在 `src/**`」⇒ 抓不到前两条。
+
+**要求**：①反射调用点必须有**解析成功的正控**（对测试替身断言 `GetType(全限定名)` / `GetField(...)` 非 null）②必须有**负控**（故意写错命名空间或成员种类 ⇒ 必须落 `unobserved(...)`，证明哨兵路径没被绕过）③读不到一律落哨兵，**不许落 `0`/`false`/`-1` 冒充读数**。
+
+**审计**：`tests/` 里所有用字符串反射读产品状态的调用点（`GetType(`/`GetField(`/`GetProperty(`/`GetMethod(`）必须逐个标注「类型全名是否含命名空间 / 成员种类是否正确 / 有无自证断言」。**没有审计的控制点等于没有控制点。**
+
+## R15 附则：warnings 基线必须按路径 + 源码集绑定
+报 `warnings=` 时必须同时给 **路径 + 基线 + 源码集**，例如
+`warnings=147 baseline=147(probe@077deb18, SOURCES=133) 未增`。
+只有一个「72」的基线，会在路径切换时把一个恒定数字读成回归（产品路径 72 全在 `src/**`；探针路径 147 全在 `tests/**`）。
+
 ## R10 wrapper 必须透传夹具声明的每个有运行时效果的键（且正负控成对）
 `wrapper` 必须显式透传 `fixture.json` 中**有运行时效果**的每一个键：`seed` / `pinBossRoom` / `host&client save dirs`。
 
