@@ -9,7 +9,12 @@ $planScript = Join-Path $RepoRoot 'tests/ProbeBossRoutePlan.ps1'
 $fixtureDir = Join-Path $RepoRoot 'tests/fixtures/boss-presentation-bulletking-room'
 $build = Join-Path $RepoRoot 'build'
 . $planScript
+# 守卫正则只在这里写一次；函数与断言都引用这两个常量（记录项 1）。
+$script:PinGuardSelects = 'if \(BossRoomPinSelectHook\.Selects <= 0\)'
+$script:PinGuardArmed = 'if \(!BossRoomPinSelectHook\.FirstSelectArmed\)'
+$script:PinGuardWrites = 'if \(BossRoomPinSelectHook\.Writes <= 0\)'
 $checks = [Collections.Generic.List[object]]::new()
+$t_gate = Get-Content -LiteralPath $PSCommandPath -Raw
 function Check([string]$Name,[bool]$Ok,[string]$Detail = '') { $checks.Add([pscustomobject]@{name=$Name;ok=$Ok;detail=$Detail}) }
 $entryText = Get-Content -LiteralPath $entry -Raw
 $fixtureText = Get-Content -LiteralPath $fixture -Raw
@@ -25,7 +30,11 @@ Check 'hook exposes Reset and clears counters' ($entryText -match '(?s)public st
 Check 'hook receipt separates selectFloor from targetFloor' (($entryText -match 'selectFloor=') -and ($entryText -match 'targetFloor=')) ''
 Check 'fixture arms hook after resolve' ($fixtureText -match 'BossRoomPinSelectHook\.Arm\(pinned\);') ''
 Check 'fixture requires hook ran (pin-never-select)' ($fixtureText -match 'INVALID\(fixture:pin-never-select\)') ''
-Check 'fixture guard keys on Selects<=0 || !FirstSelectArmed' ($fixtureText -match 'if \(BossRoomPinSelectHook\.Selects <= 0 \|\| !BossRoomPinSelectHook\.FirstSelectArmed\)') ''
+Check 'fixture splits selects==0 into pin-hook-installed-after-generation' ($fixtureText -match 'if \(BossRoomPinSelectHook\.Selects <= 0\)[\s\S]{0,400}?INVALID\(fixture:pin-hook-installed-after-generation\)') ''
+Check 'fixture keeps pin-never-select for selects>0 && !firstSelectArmed' ($fixtureText -match 'if \(!BossRoomPinSelectHook\.FirstSelectArmed\)[\s\S]{0,400}?INVALID\(fixture:pin-never-select\)') ''
+Check 'fixture arms pin before floor1-ready wait' ($fixtureText -match 'pin early-arm') ''
+Check 'fixture early-arm is tolerant (deferred, not fail)' ($fixtureText -match 'pin early-arm deferred') ''
+Check 'fixture early-arm waits for GameManager before resolving' ($fixtureText -match 'BossFixtureWait\("game manager for pin"') ''
 Check 'fixture sets TargetFloor for the receipt' ($fixtureText -match 'BossRoomPinSelectHook\.TargetFloor = BossFixtureTargetFloor;') ''
 Check 'fixture disarms hook after audit' ($fixtureText -match 'BossRoomPinSelectHook\.Disarm\(\);') ''
 Check 'fixture logs hook receipt' ($fixtureText -match '"pin hook " \+ BossRoomPinSelectHook\.Receipt\(\)') ''
@@ -96,26 +105,53 @@ try {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }
 
-# ---- 守卫真值表：条件必须从**源码文本**抽（原文本 + 变异文本），不手写第二份 ----
+# ---- 守卫真值表：条件从**源码文本**抽（原文本 + 变异文本），不手写第二份 ----
+# 守卫已按 PREREG 7.27.3 细分为两条 if：selects<=0（安装晚）与 !firstSelectArmed（真竞态）。
 function Test-PinGuardFromText {
     param([string]$Text, [int]$Selects, [bool]$FirstSelectArmed, [int]$Writes)
-    $newGuard = 'if \(BossRoomPinSelectHook\.Selects <= 0 \|\| !BossRoomPinSelectHook\.FirstSelectArmed\)'
-    $oldGuard = 'if \(BossRoomPinSelectHook\.Writes <= 0\)'
-    if ($Text -match $newGuard) { return (($Selects -le 0) -or (-not $FirstSelectArmed)) }
-    if ($Text -match $oldGuard) { return ($Writes -le 0) }
+    # 只用文件级常量 $script:PinGuard*，避免「同一字面量写两遍、将来只改一处」的漂移（minos 记录项 1）。
+    if (($Text -match $script:PinGuardSelects) -and ($Text -match $script:PinGuardArmed)) { return (($Selects -le 0) -or (-not $FirstSelectArmed)) }
+    if ($Text -match $script:PinGuardWrites) { return ($Writes -le 0) }
     return $null
 }
-$newGuardPattern = 'if \(BossRoomPinSelectHook\.Selects <= 0 \|\| !BossRoomPinSelectHook\.FirstSelectArmed\)'
-$oldGuardPattern = 'if \(BossRoomPinSelectHook\.Writes <= 0\)'
-Check 'guard source: new guard present in fixture text' ($fixtureText -match $newGuardPattern) ''
+
+# 静态绑定：函数体内必须引用同一组常量（否则常量与函数会各改一处而漂移）。
+$guardFuncBody = [regex]::Match($t_gate, '(?s)function Test-PinGuardFromText.*?\n\}').Value
+Check 'guard function body references the shared constants' (($guardFuncBody -match '\$script:PinGuardSelects') -and ($guardFuncBody -match '\$script:PinGuardArmed') -and ($guardFuncBody -match '\$script:PinGuardWrites')) ''
+Check 'guard source: selects<=0 branch present' ($fixtureText -match $script:PinGuardSelects) ''
+Check 'guard source: firstSelectArmed branch present' ($fixtureText -match $script:PinGuardArmed) ''
 Check 'guard: selects=2 firstArmed=false => red' ((Test-PinGuardFromText -Text $fixtureText -Selects 2 -FirstSelectArmed $false -Writes 1) -eq $true) 'the exact blind spot minos found'
 Check 'guard: selects=1 firstArmed=true => green' ((Test-PinGuardFromText -Text $fixtureText -Selects 1 -FirstSelectArmed $true -Writes 1) -eq $false) ''
 Check 'guard: selects=1 firstArmed=false => red' ((Test-PinGuardFromText -Text $fixtureText -Selects 1 -FirstSelectArmed $false -Writes 0) -eq $true) ''
 Check 'guard: selects=0 => red' ((Test-PinGuardFromText -Text $fixtureText -Selects 0 -FirstSelectArmed $false -Writes 0) -eq $true) ''
-# 真变异：把夹具文本里的新守卫替换成旧守卫，再对**变异文本**重跑同一条断言
-$mutantGuard = $fixtureText -replace $newGuardPattern, 'if (BossRoomPinSelectHook.Writes <= 0)'
-Check 'mutant: guard reverted to Writes<=0 breaks the guard source assertion' ((-not ($mutantGuard -match $newGuardPattern)) -and ($mutantGuard -match $oldGuardPattern)) ''
+# 真变异：把两条新守卫都替换回旧的 Writes<=0，再对**变异文本**重跑同一条断言
+$mutantGuard = ($fixtureText -replace $script:PinGuardSelects, 'if (BossRoomPinSelectHook.Writes <= 0)') -replace $script:PinGuardArmed, 'if (BossRoomPinSelectHook.Writes <= 0)'
+Check 'mutant: guard reverted to Writes<=0 breaks the guard source assertion' ((-not ($mutantGuard -match $script:PinGuardSelects)) -and (-not ($mutantGuard -match $script:PinGuardArmed)) -and ($mutantGuard -match $script:PinGuardWrites)) ''
 Check 'mutant: reverted guard reintroduces the blind spot (selects=2 writes=1 => not red)' ((Test-PinGuardFromText -Text $mutantGuard -Selects 2 -FirstSelectArmed $false -Writes 1) -eq $false) 'blind spot returns under the old guard'
+
+# 分组计数自动化（记录项 2）：前缀映射，任何未映射的检查 ⇒ 红；六组之和必须等于总数。
+$groupPrefixes = [ordered]@{ struct = @('hook ', 'fixture ', 'guard function'); truth = @('guard'); mutants = @('mutant:'); plan = @('plan:'); mismatch = @('route.json vs fixture.route mismatch'); equal = @('route.json vs fixture.route equality') }
+$groupCounts = [ordered]@{ struct = 0; truth = 0; mutants = 0; plan = 0; mismatch = 0; equal = 0 }
+$unmapped = @()
+foreach ($c in $checks) {
+    $mapped = $false
+    foreach ($key in $groupPrefixes.Keys) {
+        foreach ($prefix in $groupPrefixes[$key]) {
+            if ($c.name.StartsWith($prefix, [StringComparison]::Ordinal)) { $groupCounts[$key]++; $mapped = $true; break }
+        }
+        if ($mapped) { break }
+    }
+    if (-not $mapped) { $unmapped += $c.name }
+}
+# 计数基准：分组统计发生在加入 GROUPS 两条自检**之前**，所以基准要显式取快照（否则会自己把自己算丢）。
+$preGroupCount = $checks.Count
+$groupTotal = 0
+foreach ($key in $groupCounts.Keys) { $groupTotal += [int]$groupCounts[$key] }
+Write-Output ('GROUPS struct=' + $groupCounts.struct + ' truth=' + $groupCounts.truth + ' mutants=' + $groupCounts.mutants + ' plan=' + $groupCounts.plan + ' mismatch=' + $groupCounts.mismatch + ' equal=' + $groupCounts.equal + ' total=' + $groupTotal)
+Check 'GROUPS every check is mapped to a group' ($unmapped.Count -eq 0) (($unmapped -join ', '))
+Check 'GROUPS sum equals pre-GROUPS checks' ($groupTotal -eq $preGroupCount) ('sum=' + $groupTotal + ' pre=' + $preGroupCount)
+# 求值顺序：本条条件在「本条自己入列之前」求值 ⇒ 此刻只多了 mapped + sum 两条。
+Check 'GROUPS self-checks add exactly two' ($checks.Count -eq ($preGroupCount + 2)) ('count=' + $checks.Count + ' pre=' + $preGroupCount)
 
 $checks | Format-Table -AutoSize | Out-String -Width 200 | Write-Output
 $fail = @($checks | Where-Object { -not $_.ok })

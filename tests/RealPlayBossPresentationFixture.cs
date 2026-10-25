@@ -492,9 +492,16 @@ public sealed partial class RealPlayProbe
         RealPlayBossRoomEntry.Clear();
         // 选房入口钩子必须真的被调用过：writes=0 说明 SelectBossRoom 从未经过钩子，pin 必然没参与选房。
         BossFixtureLogBoth("pin hook " + BossRoomPinSelectHook.Receipt());
-        // 守卫必须证明「第一次 select 时就已 arm」：只看 writes>0 会放过「第一次没钉上、后来某次钉上」，
-        // 而那个竞态正是这批要修的 bug（minos 2026-10-25 方案 A）。
-        if (BossRoomPinSelectHook.Selects <= 0 || !BossRoomPinSelectHook.FirstSelectArmed)
+        // 失败码细分（PREREG 7.27.3）：selects==0 只能说明「钩子装好之后没有 select」，
+        // 最常见原因是钩子装晚（floor 1 的生成早于安装）；只有当 select 真的发生过、但第一次没 arm，
+        // 才是真正的时序竞态。两者混用会把 windows 的诊断带偏一整轮。
+        if (BossRoomPinSelectHook.Selects <= 0)
+        {
+            BossFixtureFail("INVALID(fixture:pin-hook-installed-after-generation)",
+                "no select after hook install; " + BossRoomPinSelectHook.Receipt());
+            return false;
+        }
+        if (!BossRoomPinSelectHook.FirstSelectArmed)
         {
             BossFixtureFail("INVALID(fixture:pin-never-select)",
                 "hook did not arm before first select; " + BossRoomPinSelectHook.Receipt());
@@ -2018,6 +2025,40 @@ public sealed partial class RealPlayProbe
         {
             BossFixtureFail(forbidden, "argv carries a forbidden transport flag");
             yield break;
+        }
+        // PREREG 7.27.3：钩子必须在 floor 1 **生成之前**装好 —— floor 1 的生成正是下面那次等待的事件，
+        // 而 SelectBossRoom() 只在该次生成里被调用。早装失败不致命：floor1-ready 之后还会再 resolve 一次。
+        if (BossFixturePinBossRoom)
+        {
+            BossFixtureStage = "pin-arm-early";
+            yield return BossFixtureWait("game manager for pin",
+                delegate { return GameManager.Instance != null; }, 120f);
+            if (!BossFixtureWaitOk)
+            {
+                BossFixtureFail("INVALID(fixture:gm-not-ready-for-pin)", "label=" + BossFixtureWaitLabel);
+                yield break;
+            }
+            GlobalDungeonData.ValidTilesets earlyTileset;
+            if (BossFixtureTryTargetTileset(out earlyTileset))
+            {
+                string problemBefore = BossFixtureProblem;
+                string stageBefore = BossFixtureStage;
+                if (BossFixtureResolvePin())
+                {
+                    BossFixtureLogBoth("pin early-arm armed before generation targetFloor=" + BossFixtureTargetFloor);
+                }
+                else
+                {
+                    // 早装只是提前量：解析不了就退回 floor1-ready 之后再装，别让窗口因提前量而失败。
+                    BossFixtureProblem = problemBefore;
+                    BossFixtureStage = stageBefore;
+                    BossFixtureLogBoth("pin early-arm deferred (resolve not ready yet)");
+                }
+            }
+            else
+            {
+                BossFixtureLogBoth("pin early-arm skipped: tileset chain not resolvable yet");
+            }
         }
         // 1) normal run reaches floor 1 ready; no room clearing, no floor-1 boss, no floor progression.
         BossFixtureStage = "floor1-ready";

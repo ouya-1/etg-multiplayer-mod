@@ -1014,6 +1014,15 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
 **新判据（写死，供后续窗口复用）**：`selects=0` ⇒ **钩子安装之后没有任何 select**；要断言「生成从未启动」必须另有 `INVALID(fixture:floor1-not-ready)` 或等价失败码作证，**不得只凭 selects=0 推断**（本窗即是反例：floor 1 已生成，只是发生在安装之前）。
 
+#### 7.27.4 第三窗前修正（tests-only）：钩子提前装 + 失败码细分 + minos 两条记录项
+
+- **钩子提前装**：`BossFixtureFlow()` 在 forbidden-transport 检查之后、floor1-ready 等待之前插入「等 `GameManager.Instance != null` → `BossFixtureTryTargetTileset` → `BossFixtureResolvePin()`」的早装段（`pin early-arm`）。早装**失败不致命**：保存/还原 `BossFixtureProblem` 与 `BossFixtureStage` 后记 `pin early-arm deferred`，floor1-ready 之后再 resolve 一次（`Arm()` 幂等，`Room==null→非 null` 时 `Reset()` 计数）。依据：解析只用 `GetNextTileset` / `GetTargetLevelIndexFromSavedTileset`，不依赖已生成地牢（§7.27.3）。
+- **失败码细分**：`selects==0` ⇒ `INVALID(fixture:pin-hook-installed-after-generation)`（生成早于安装，夹具能力缺口）；`selects>0 && !firstSelectArmed` ⇒ `INVALID(fixture:pin-never-select)`（真的竞态）。两者不再混用。
+- **记录项 1（guard 正则去重 + 静态绑定）**：两条守卫正则提为文件级 `$script:PinGuardSelects` / `$script:PinGuardArmed` / `$script:PinGuardWrites`，`Test-PinGuardFromText` 与断言共用；新增静态断言「函数体引用同一组常量」（用 `$PSCommandPath` 读回本文件再匹配，防止常量与函数各改一处）。
+- **记录项 2（分组计数自动化）**：每组检查加前缀映射，脚本打印 `GROUPS struct=… truth=… mutants=… plan=… mismatch=… equal=… total=…`，并断言 ①每条检查都被映射（未映射 ⇒ 红）②六组之和等于「加入 GROUPS 自检之前」的快照 ③自检恰好新增两条。实测 `GROUPS struct=19 truth=6 mutants=4 plan=2 mismatch=1 equal=1 total=33`。
+- **门**：`tests/test_bulletking_pin_select_hook.ps1` **27 → 36 checks**。
+- **本批门读数**：pin-hook 36 / route-plan 25 / argv 15 / compliance 128 / presentation 71+66+8+35 / binding 82(skipped=9) / mutations 34(skipped=0)。
+
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |
