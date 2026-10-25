@@ -139,7 +139,10 @@ public sealed class BossRoomGatherResult
     public bool phase2;
     public bool boarded;
     public bool indirect;
+    // present/required 是**进入 gather 时的快照**（PREREG 7.28.1），收窗读数另存 *AtClose。
     public int present = -1, required = -1, token = -1;
+    public int gateKey = -1, phaseAtClose = -1, presentAtClose = -1, requiredAtClose = -1, tokenAtClose = -1;
+    public float playerX, playerY;
     public float gatherSeconds, phaseSeconds, boardSeconds;
     public string visibility = "-";
     public string failure;
@@ -444,6 +447,32 @@ public static class RealPlayBossRoomEntry
         return value == null ? -1 : Convert.ToInt32(value, CultureInfo.InvariantCulture);
     }
 
+    // 实例与时点透明化（PREREG 7.28.1 修法 2）：一行即可分辨「换实例」与「换时点」。
+    private static string GateTrace(object gate, PlayerController player)
+    {
+        string text = "gateKey=" + GateInt(gate, "key")
+            + " token=" + GateInt(gate, "token")
+            + " phase=" + GateInt(gate, "phase")
+            + " present/required=" + GateInt(gate, "present") + "/" + GateInt(gate, "required");
+        if (player != null)
+            text += " player=" + player.CenterPosition.x.ToString("0.0", CultureInfo.InvariantCulture)
+                + "," + player.CenterPosition.y.ToString("0.0", CultureInfo.InvariantCulture);
+        return text;
+    }
+
+    private static void SnapshotGate(RoomHandler bossRoom, BossRoomGatherResult result)
+    {
+        if (result == null) return;
+        object gate = Gate(bossRoom);
+        result.gateKey = GateInt(gate, "key");
+        result.tokenAtClose = GateInt(gate, "token");
+        result.phaseAtClose = GateInt(gate, "phase");
+        result.presentAtClose = GateInt(gate, "present");
+        result.requiredAtClose = GateInt(gate, "required");
+        PlayerController player = LocalPlayer();
+        if (player != null) { result.playerX = player.CenterPosition.x; result.playerY = player.CenterPosition.y; }
+    }
+
     private static Vector2 GateVector(object gate, string name)
     {
         object value = GateMember(gate, name);
@@ -529,7 +558,8 @@ public static class RealPlayBossRoomEntry
             result.required = GateInt(gate, "required");
             result.token = GateInt(gate, "token");
         }
-        log("room-entry meeting role=" + role + " indirect=" + result.indirect + " meeting=" + meeting
+        log("gather-at-close meeting role=" + role + " t=" + Time.realtimeSinceStartup.ToString("0.00", CultureInfo.InvariantCulture)
+            + " frame=" + Time.frameCount + " indirect=" + result.indirect + " " + GateTrace(gate, player) + " meeting=" + meeting
             + " landing=" + GateLanding(gate, slot) + " radius=" + MeetingRadius.ToString("0.0", CultureInfo.InvariantCulture));
         player.WarpToPoint(meeting, false, true);
         yield return null;
@@ -538,14 +568,28 @@ public static class RealPlayBossRoomEntry
         while (true)
         {
             player = LocalPlayer();
-            if (player != null && Vector2.Distance(player.CenterPosition, meeting) <= MeetingRadius)
+            object liveGate = Gate(bossRoom);
+            // PREREG 7.28.1 修法 1：产品权威信号优先。产品 boarding 会把玩家 WarpToPoint 到房内落点，
+            // 之后再要求「玩家离 meeting <= 2.5」等于要求玩家撤掉产品刚做的传送 ⇒ 必然假超时。
+            bool productGathered = !result.indirect
+                && GateInt(liveGate, "phase") >= 1
+                && GateInt(liveGate, "present") > 0
+                && GateInt(liveGate, "present") == GateInt(liveGate, "required");
+            bool inCircle = player != null && Vector2.Distance(player.CenterPosition, meeting) <= MeetingRadius;
+            if (productGathered || inCircle)
             {
                 result.meetingSatisfied = true;
+                log("gather-at-close meeting satisfied role=" + role + " by=" + (productGathered ? "product-gate" : "player-in-circle")
+                    + " t=" + Time.realtimeSinceStartup.ToString("0.00", CultureInfo.InvariantCulture)
+                    + " frame=" + Time.frameCount + " " + GateTrace(liveGate, player));
                 break;
             }
             if (Time.realtimeSinceStartup - started > timeoutSeconds)
             {
-                result.failure = "INVALID(boss-assembly:meeting-timeout:role=" + role + ";meeting=" + meeting + ")";
+                SnapshotGate(bossRoom, result);
+                result.failure = "INVALID(boss-assembly:meeting-timeout:role=" + role + ";meeting=" + meeting
+                    + ";gate=" + GateInt(liveGate, "key") + ";phase=" + GateInt(liveGate, "phase")
+                    + ";present=" + GateInt(liveGate, "present") + "/" + GateInt(liveGate, "required") + ")";
                 yield break;
             }
             if (Time.realtimeSinceStartup >= nextLog)
@@ -553,7 +597,7 @@ public static class RealPlayBossRoomEntry
                 nextLog = Time.realtimeSinceStartup + 5f;
                 log("wait room-entry meeting role=" + role + " "
                     + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture) + "s "
-                    + GateSummary(Gate(bossRoom)));
+                    + GateTrace(liveGate, player) + " " + GateSummary(liveGate));
             }
             yield return null;
         }
@@ -571,6 +615,7 @@ public static class RealPlayBossRoomEntry
             if (phase == 2)
             {
                 result.phase2 = true;
+                SnapshotGate(bossRoom, result);
                 break;
             }
             if (Time.realtimeSinceStartup - phaseStarted > timeoutSeconds)
@@ -611,6 +656,7 @@ public static class RealPlayBossRoomEntry
         }
         result.boardSeconds = Time.realtimeSinceStartup - boardStarted;
         result.visibility = bossRoom.visibility.ToString();
+        SnapshotGate(bossRoom, result);
         log("room-entry boarded role=" + role + " frame=" + Time.frameCount + " visibility=" + result.visibility);
     }
 

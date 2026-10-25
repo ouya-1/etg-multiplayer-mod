@@ -43,6 +43,11 @@ Check 'fixture early-arm is tolerant (deferred, not fail)' ($fixtureText -match 
 Check 'fixture early-arm waits for GameManager before resolving' ($fixtureText -match 'BossFixtureWait\("game manager for pin"') ''
 Check 'fixture sets TargetFloor for the receipt' ($fixtureText -match 'BossRoomPinSelectHook\.TargetFloor = BossFixtureTargetFloor;') ''
 Check 'fixture disarms hook after audit' ($fixtureText -match 'BossRoomPinSelectHook\.Disarm\(\);') ''
+Check 'meeting wait accepts the product gate as authoritative' ($entryText -match 'bool productGathered = !result\.indirect[\s\S]{0,200}?phase\"\) >= 1') ''
+Check 'meeting wait keeps player-in-circle as the fallback' ($entryText -match 'bool inCircle = player != null && Vector2\.Distance') ''
+Check 'wait line prints gateKey/token/phase/present/required/player' (($entryText -match 'gateKey=" \+ GateInt\(gate, "key"\)') -and ($entryText -match 'present/required=" \+ GateInt\(gate, "present"\)') -and ($entryText -match 'player=" \+ player\.CenterPosition\.x')) ''
+Check 'result keeps entry snapshot and adds close snapshot' (($entryText -match 'presentAtClose = -1') -and ($entryText -match 'static void SnapshotGate\(RoomHandler bossRoom, BossRoomGatherResult result\)')) ''
+Check 'gather-at-close records which signal satisfied the meeting' ($entryText -match 'gather-at-close meeting satisfied role=" \+ role \+ " by="') ''
 Check 'fixture logs hook receipt' ($fixtureText -match '"pin hook n/a\(client-not-boss-authority\)' -or $fixtureText -match '"pin hook role=" \+ role') ''
 
 # ---- 计划层：route.json 声明 seedBaseline，取值域内；负控改成 pin 必须红 ----
@@ -151,7 +156,7 @@ Check 'mutant: fail-open slot read (return 0) is detectable' (($mutantSlot -matc
 
 # 分组计数自动化（记录项 2）：前缀映射，任何未映射的检查 ⇒ 红；六组之和必须等于总数。
 $groupPrefixes = [ordered]@{
-    struct = @('hook ', 'fixture ', 'guard function', 'legacy ', 'resolve ', 'FinishPin ', 'early-arm ', 'pin hook ', 'receipt ', 'slot policy')
+    struct = @('hook ', 'fixture ', 'guard function', 'legacy ', 'resolve ', 'FinishPin ', 'early-arm ', 'pin hook ', 'receipt ', 'slot policy', 'meeting wait', 'wait line', 'result keeps', 'gather-at-close')
     truth = @('guard')
     mutants = @('mutant:')
     plan = @('plan:')
