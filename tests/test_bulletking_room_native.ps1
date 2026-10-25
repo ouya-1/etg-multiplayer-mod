@@ -153,7 +153,15 @@ Assert ($observerText.Contains('float limit = started + BossFixtureRegistrationI
 $hardBudgetLines = @($observerText -split "`n" | Where-Object { $_ -match '120f' })
 Assert-Eq ($hardBudgetLines.Count) 1 'only one 120f literal in the driver (the fixture identity declaration)'
 Assert ($hardBudgetLines[0] -match 'observationSeconds\s*=\s*120f') 'the single 120f literal is the identity declaration, not a window limit'
-Assert ($observerText -match '(?m)^\s*finally\s*$') 'summary runs in finally so a disposed window still reports'
+# 批2（minos 2026-10-25）：只证明「文件里有一行 finally」不够 —— 理论上可以把 summary 移出去、另留空 finally 骗过。
+# 因此改成**跨行 + 位置**断言：finally 关键字之后 600 字符内必须出现唯一的 summary 调用，且该调用必须在 finally 之后。
+$finallyMatch = [regex]::Match($observerText, '(?m)^\s*finally\s*$')
+Assert ($finallyMatch.Success) 'finally keyword line present'
+$summaryCallPattern = 'SummarizeBulletKingObservation\(exitReason\)'
+$summaryCalls = @([regex]::Matches($observerText, $summaryCallPattern))
+Assert-Eq ($summaryCalls.Count) 1 'exactly one summary call site (no copy outside the finally block)'
+Assert ($summaryCalls[0].Index -gt $finallyMatch.Index) 'summary call sits after the finally keyword'
+Assert ($observerText -match ('(?s)finally\s*\{[\s\S]{0,600}' + $summaryCallPattern)) 'cross-line: the summary call is inside the finally block (within 600 chars)'
 Assert ($verdictsText.Contains('MISSING(input-dropped)')) 'dropped input is explicitly marked, never silent zero'
 Assert ($verdictsText.Contains('UNCOVERED(product-gap:client-boss-intro-gull-only)')) 'verdict logic carries the A-class intro stamp'
 
