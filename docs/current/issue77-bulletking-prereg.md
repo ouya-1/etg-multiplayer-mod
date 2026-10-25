@@ -1067,6 +1067,30 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
 **H5 两条**：①`gather` 行改名 `gather-at-close` 并打印 `t=`/`frame=`（码草案已暂存，见 7.29 备注）②票面记「**等待行 = 战前（房门口集结时采），gather 行 = 收窗时采**」。
 
+#### 7.28.1 定档：`stage-timeout:gather` = 集结判据与产品 boarding 冲突（A 侧），不是 gate 重建
+
+**窗口原文（A 侧 realplay.log，四行，原样）**
+
+| 时刻 | 行 |
+| --- | --- |
+| 34.53 | `room-entry gather role=A phase=0;present=0;required=2;token=0;meeting=(118.5,139.5);currentRoom=148,16` |
+| 34.56 | `wait room-entry meeting role=A 0.0s phase=1;present=2;required=2;token=1;meeting=(118.5,139.5)` |
+| 209.75 | `wait … 175.2s phase=2;present=2;required=2;token=1;meeting=(118.5,139.5)` |
+| 214.56 | `gather result=INVALID(boss-assembly:meeting-timeout:role=A;meeting=(118.5,139.5)) present=0 required=2 phase2=0 boarded=0 boardings=1` |
+
+**判读（三条，全部由这四行 + 代码定死）**
+1. **`gather result` 里的 `present=0 required=2 phase2=0` 是「进入 gather 时的快照」，不是收窗读数。** `BossRoomGatherResult.present/required` 只在 gather 进入时赋值一次（`tests/RealPlayBossRoomEntry.cs` 中 `result.present = GateInt(gate, "present")`，在 `WarpToPoint` **之前**），之后**只有** `while (!result.indirect)` 的 phase2 循环会刷新。本窗集合等待先超时 `yield break`，phase2 循环**一次都没跑** ⇒ 结果行保留 34.53 的 0/2、`phase2=0`。**所以这不是「同一量两个数」，而是「两个时点 + 控制流提前退出」。**
+2. **不是 gate 实例重建（否定假设 (a)）。** 34.53 与 34.56 只差 0.03 s（约 2 帧），同一 gate 从 `phase=0 present=0 token=0` 推进到 `phase=1 present=2 token=1`——**同实例推进**的两个相邻采样，不需要换实例解释；`meeting=(118.5,139.5)` 两次一致，key 未变。
+3. **真正的超时原因：集结判据与产品 boarding 冲突。** `ApplyBossBoarding`（`src/EtgMultiplayerBossAssembly.cs`）在 `gate.localToken != gate.token` 时把**本地玩家 `WarpToPoint(gate.landing[slot])`**（落点在 boss 房**内**，由 `PrepareBossLanding` 从房内空格挑出、离 `gate.inside` 最近），并加输入锁。而夹具的集合等待判据是 `Vector2.Distance(player.CenterPosition, meeting) <= MeetingRadius(2.5)` —— **产品把玩家传去房内落点之后，玩家永远回不到 `meeting` 圈内** ⇒ `meetingSatisfied` 恒 false ⇒ 175 s 后 `meeting-timeout`。B 侧没被 boarding（`boardings=1` 只发生在 A）⇒ 客机玩家一直站在 `meeting` 上，故 `meeting satisfied role=B seconds=0.0`。**两侧 `landing=(0.0,0.0)`、`radius=2.5`、`indirect=False`、`meeting=(118.5,139.5)` 完全相同 ⇒ 不是参数差异，是「谁被 boarding」的时序差异。**
+
+**票面用语（定档结论）**：`stage-timeout:gather` 已定档 = **集结判据与产品 boarding 冲突（A 侧），B 侧正常**；A 侧四行闸 `room=True, gather=False` **是该超时的直接结果，不是独立缺陷**；**不使用 BLOCKED**。并记：产品侧握手在本窗**是成功的**（`phase=2 present=2/2 token=1` 持续到 209.75），失败在夹具判据。
+
+**下一批修法（两条）**
+1. 集合等待改成**产品权威信号优先**：`gate.phase >= 1 && gate.present == gate.required`（或本地 `localBossBoardingKey == gate.key` 已置）即视为「已集结」，**同时**保留「本地玩家在圈内」作为备选通过条件，两者取先到者——避免「玩家被产品传走后判据永远不成立」。
+2. 实例透明化：`gather-at-close` 与每 5 s 的 `wait` 行都打印 `gateKey=<key> token=<n> phase=<n> present/required=<n>/<n> player=<x,y>` ⇒ 下次实例/时点分歧一行分辨，不再靠推理。
+
+**结果字段语义修正（随修法 1）**：`BossRoomGatherResult` 增加 `presentAtClose/requiredAtClose`（收窗时再读一次），并注明 `present/required` 为**进入时快照**。
+
 #### 7.29 客机侧可复用观察器矩阵（一次实现、全 Boss 复用；本步只交 PREREG）
 
 **0. 为什么必须参数化**：客机没有素材回放入口，只有镜像通道 + 本地场景；而且 23 张未启动票共用同一前置。**按票各写一份 = 23 份必然分叉的判据**，故先定骨架，再让每个 boss 只提供参数包。
