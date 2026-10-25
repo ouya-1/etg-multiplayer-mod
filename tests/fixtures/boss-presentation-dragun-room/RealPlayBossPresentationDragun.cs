@@ -330,6 +330,7 @@ public sealed partial class RealPlayProbe
         BossFixtureLogBoth("DRAGUN-N3 " + DragunObservation.N3);
         BossFixtureLogBoth("DRAGUN-N4 " + DragunObservation.N4);
         BossFixtureLogBoth("DRAGUN-N5 " + DragunObservation.N5);
+        BossFixtureLogBoth("DRAGUN-WINDOW-PHASES " + DragunObservationSummary.WindowVerdict(result));
         BossFixtureLogBoth("DRAGUN-PHASE-ABSENT intro=" + (result.PhaseAbsent[0] ? 1 : 0)
             + " body=" + (result.PhaseAbsent[1] ? 1 : 0)
             + " nearDeath=" + (result.PhaseAbsent[2] ? 1 : 0)

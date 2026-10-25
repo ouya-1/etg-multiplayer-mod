@@ -656,7 +656,7 @@ public sealed partial class RealPlayProbe
             if (animator != null)
             {
                 object clip = BossFixtureMemberValue(animator, "CurrentClip");
-                if (clip != null) sample.Clip = (string)BossFixtureMemberValue(clip, "name") ?? "";
+                sample.Clip = clip == null ? "" : ((string)BossFixtureMemberValue(clip, "name") ?? "");
                 object completed = BossFixtureMemberValue(animator, "AnimationCompleted");
                 sample.CompletedHooks = completed == null ? 0 : ((Delegate)completed).GetInvocationList().Length;
             }
@@ -2198,7 +2198,7 @@ public static class BossFixtureElevatorDiagnostics
     {
         public string Role = "A";
         public string ArrivedState = "";   // Tribool.ToString(), "" = unreadable
-        public string Clip = "";           // current animator clip name, "" = unreadable
+        public string Clip = null;         // null = unreadable, "" = animator has no clip right now, else clip name
         public int CompletedHooks = -1;     // AnimationCompleted subscriber count, -1 = unreadable
         public string DepartPath = "";      // platform-trigger | native-DoDeparture-fallback | ""
         public int FloorBefore = -1;
@@ -2233,6 +2233,15 @@ public static class BossFixtureElevatorDiagnostics
         return string.IsNullOrEmpty(value) ? Missing(field) : value;
     }
 
+    // Clip is tri-state: null means the reflection failed (input-missing), the empty string
+    // means the animator legally has no current clip at this instant, anything else is a name.
+    private static string ClipText(string clip)
+    {
+        if (clip == null) return Missing("clip");
+        if (clip.Length == 0) return "none";
+        return clip;
+    }
+
     private static string Num(int value, string field)
     {
         return value < 0 ? Missing(field)
@@ -2253,7 +2262,7 @@ public static class BossFixtureElevatorDiagnostics
         return "elevator-diag role=" + Text(sample.Role, "role")
             + " arrived=" + Arrived(sample.ArrivedState)
             + " rawState=" + Text(sample.ArrivedState, "m_isArrived")
-            + " clip=" + Text(sample.Clip, "clip")
+            + " clip=" + ClipText(sample.Clip)
             + " completedHooks=" + Num(sample.CompletedHooks, "completedHooks")
             + " departPath=" + Text(sample.DepartPath, "departPath")
             + " floorBefore=" + Num(sample.FloorBefore, "floorBefore")

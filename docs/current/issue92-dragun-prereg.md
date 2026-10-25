@@ -586,7 +586,8 @@ new_fixture.ps1 -BossSlug dragun -Issue 92 -BossGuid 465da2bb086a4a88a803f79fe3a
 ```
 DRAGUN-SUMMARY-SELFCHECK finished checks=41 failures=0 failed=[]
 DRAGUN-OBSERVATION-GATE-CHECKS checked=41 failed=[] nativeUnityExecution=False
-DRAGUN-SUMMARY-S1 intro seen=1 startFrame=10 endFrame=40 hostIntroClip=intro hostIntroDummyId=301 hostBodyOffFrames=30 clientPhases=3 clientIntroSprites=4 clientIntroFrames=24 clientIntroDummyId=401
+DRAGUN-SUMMARY-S1 introSeen=1 startFrame=10 endFrame=40 hostIntroClip=intro hostIntroDummyId=301 hostBodyOffFrames=30 clientPhases=3 clientIntroSprites=4 clientIntroFrames=24 clientIntroDummyId=401
+> 注：本段为 §9.12 当时的原始输出抄本；token 自 §9.19 起改为 `introSeen=1`（原带空格不可解析），新门断言用新名。
 DRAGUN-SUMMARY-S1 nearDeathFrames=40 transitionFrames=12 transitionClip=roar transitionDummyId=302 whiteFlashMin=0.01 ambientFirst=0.45 ambientMax=0.92 …
 DRAGUN-SUMMARY-S4 hostDead=1 deathClip=death deathDummyId=303 crackMax=unobserved(input-missing:crack) deathFadeMin=0.02 deathView=1 bridgeTerminal=1 hpFirst=1200.0 hpLast=0.0 clientRetired=1
 DRAGUN-SUMMARY-STATUS full=INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment) negative=INCOMPLETE(input-missing)
@@ -820,6 +821,61 @@ ELEVATOR-DIAG-CHECKS checked=13 failed=[] nativeUnityExecution=False
 - 现网（工作树无 `decompiled/`）读数：`ELEVATOR-DIAG-IDENT-NATIVE names=0 expected=4 failed=[] status=environment-unavailable (decompiled/ not in this tree)` ⇒ 环境缺失**不冒充通过**。
 - **这两份 `.txt` 是「门输出抄本」，不是 stub 源**：只保留 token 行，本机绝对路径已替换为 `<abs-path>`（相对化，跨机器可读），非 UTF-8 的 PowerShell 原始输出**不入库**；stub 源用完即删（临时 `decompiled/` 已移除）⇒ **复现方式是重建 stub（2 名 / 4 名）后重跑门，而不是逐字节比对本站文件**。
 - 证据存 `.txt` 而非 `.log`：仓库 `.gitignore:55` 忽略 `*.log`，改扩展名以符合仓库边界。
+
+---
+### 9.19 开窗前必须补两项 + 三项建议（minos/sisyphus 预审落实）
+
+#### ① 窗口通过判据（闭集 + 分母）
+
+新增一行，由 driver 在收据末尾打印（`DragunObservationSummary.WindowVerdict`）：
+
+```
+DRAGUN-WINDOW-PHASES required=1,2,3,4 present=1,2,3,4,5 missing=[] verdict=PASS fields=43 concrete=43 phaseAbsent=0 inputMissing=0
+DRAGUN-WINDOW-PHASES required=1,2,3,4 present=1,2 missing=[3,4] verdict=INCOMPLETE(phase-absent:3,4) fields=43 concrete=16 phaseAbsent=27 inputMissing=0
+```
+
+- **必需相位集** = `{1,2,3,4}`（入场 / 普通 / 濒死心脏 / 裂纹死亡）；**N5 退役为可选**（窗可能在 boss 退役前结束）。缺任一必需相位 ⇒ `verdict=INCOMPLETE(phase-absent:<list>)`，**不再是「看起来干净」**。
+- **字段清单是闭集**（43 项，分相位列在 `FieldNamesN1..N5`）：每行 token 必须全部命中清单、清单每项必须出现在行里，否则 `verdict=INCOMPLETE(field-set-mismatch)`。
+- **分母恒等式** `concrete + phaseAbsent + inputMissing == 43`，门里对三条 verdict 各断言一次（S6），不成立即红。
+
+#### ② 计数器由门自己打印（带分母）
+
+```
+DRAGUN-OBSERVATION-GATE-CHECKS checked=66 negativeControls=4/4 phaseAbsentCases=2/2 failed=[] nativeUnityExecution=False
+ELEVATOR-DIAG-CHECKS checked=20 triStateCases=4/4 negativeControls=5/5 failed=[] nativeUnityExecution=False
+```
+
+- 分母是脚本里的**独立常量**（`ExpectedNegativeControls` / `ExpectedPhaseAbsentCases` / `ExpectedTriStateCases`），数量不符即 `throw …-DRIFT`；不再有人工推断的「4 个负控 / 5 个相位缺失」。
+
+#### ③ `clip` 三态（合法 null ≠ 读不到）
+
+- `clip=<name>` / `clip=none`（animator 当前确实没有 clip，合法间隙）/ `clip=unobserved(input-missing:clip)`（反射失败）。
+- 门里三态各一条用例：`D4a` 不可读 ⇒ `input-missing:clip` 且**不得**出现 `clip=none`；`D4b` 合法 null ⇒ `clip=none` 且**不得**出现 `input-missing`；`D4c` 有名 ⇒ `clip=intro`。
+
+#### ④ 哨兵泄漏反查
+
+- 观察器门 `S7` 与电梯门 `D9` 对收据行做机械反查：出现裸 `=-1` 或 `=NaN` 即红（含一条正控 `crackMax=unobserved(input-missing:crack)` 必过）。
+
+#### ⑤ A 组字段 → 断言对照（闭集，`FieldCount = 43`）
+
+| 相位 | 字段数 | 字段名（闭集） | 门断言 |
+| --- | --- | --- | --- |
+| N1 入场 | 10 | `introSeen, startFrame, endFrame, hostIntroClip, hostIntroDummyId, hostBodyOffFrames, clientPhases, clientIntroSprites, clientIntroFrames, clientIntroDummyId` | S1/S2 数值、S6 present/absent、S8 清单漂移 |
+| N2 普通 | 6 | `hostBodyClip, hostBodyOnFrames, crackMax, charMax, clientBodyOnFrames, clientCrackMax` | S1、S4 负控（crack）、S6 |
+| N3 濒死 | 12 | `nearDeathFrames, transitionFrames, transitionClip, transitionDummyId, whiteFlashMin, ambientFirst, ambientMax, clientTransitionFrames, clientTransitionDummyId, clientWhiteFlashMin, clientAmbientMin, clientAmbientMax` | S3、S6 phase-absent 侧 |
+| N4 死亡 | 10 | `hostDead, deathClip, deathDummyId, crackMax, deathFadeMin, deathView, bridgeTerminal, hpFirst, hpLast, clientRetired` | S1、S4、S6 |
+| N5 退役（可选） | 5 | `hostRetired, clientRetired, ambientRestoredDelta, clientAmbientRestoredDelta, samples` | S6（缺 N5 仍可 PASS） |
+
+- `FieldCount = 43` 是脚本常量；`S8` 断言五组清单长度之和 == 43 ⇒ 增删字段会红（防「文档一张表、代码另一份」）。
+- `intro seen=1` 已改名 `introSeen=1`（原 token 含空格不可解析），属**收据 token 格式变更**，门内断言同步。
+
+#### 门读数（本批，`-- src` = 0）
+
+- `ELEVATOR-DIAG-CHECKS checked=20 triStateCases=4/4 negativeControls=5/5 failed=[] nativeUnityExecution=False`
+- `DRAGUN-OBSERVATION-GATE-CHECKS checked=66 negativeControls=4/4 phaseAbsentCases=2/2 failed=[] nativeUnityExecution=False`
+- `ELEVATOR-DIAG-IDENT-PRODUCT names=2 expected=2 failed=[]`；`ELEVATOR-DIAG-IDENT-NATIVE names=0 expected=4 failed=[] status=environment-unavailable`
+- `-BuildOnly`：`BUILD-OK NOT-DEPLOYED`、**errors=0 / warnings=72（未增 vs 72）**；`-CompileOnly`：`COMPILE_ONLY_SOURCES=133` / `FIXTURE_INCLUDED=True` / exit 0
+- 注：`S8` 的字段清单漂移断言与 `S6` 的分母恒等式是 ⑤ 的机械保证；`D10` 是 ②③ 的计数器保证。
 
 ---
 `rebaselined:a6b820f→de8a41c→89bf7d2→a081604→ae8ab8a→69bcc85→32ed5e5, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation closed, §9.8 minos text fixes, §9.9 fixture, §9.10 main-runner precheck + N1-N5 bindings, §9.11 pin + final precheck)`
