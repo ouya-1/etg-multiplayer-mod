@@ -119,3 +119,4 @@
 - pedestal 的 `CS1061 Vector3.IntXY` 是本地 decompiled 垫片缺扩展（`tests/Runtime.cs` 不在树、`src/` 只有调用点、`decompiled/Runtime.cs` 也不在树），归 `environment-unavailable`，不是产品红。
 - **清理 BLOCKED**：`clean-main-c1da` 扫描 worktree（绝对路径 `G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\.claude\worktrees\clean-main-c1da`）删除失败，`git worktree remove --force` 报 `Filename too long`；已 `git worktree prune`，目录残留约 **1.2 GB / 18 个顶层项**。残留仅在 `.claude/worktrees`，不在产品源码树，不阻塞已签口径；后续需用长路径工具清理。
 - **批4 断言加固**：`ROUTE_PLAN_SHAPE` 的 A/B 现在同时要求 `elseif (Test-Path … route.json)` 回退；`$consistent` 对 A/B/C 三种形态统一生效（param 声明 ↔ `-Argv` 含 `-RoutePlan`）；advanced 改为 honor `-RoutePlan`（B 形态，显式优先、route.json 回退），不再声明后静默忽略。conformance 仍 **73 PASS**。
+| tests/test_projectile_creation.ps1 | pre-existing-red -> fixed | gate-base=8c0812fc; main | redKind=pre-existing-red（引入 62a41bc7 wip#84 park，夹具末次 b3e5d890）-> 由 2accee80(lane #323) 加纯桩恢复可执行 | 否 | 桩只恢复可执行性，不代表 Meduzi 视觉链已实现 |

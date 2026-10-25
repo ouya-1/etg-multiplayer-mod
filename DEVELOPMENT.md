@@ -1,0 +1,1 @@
+- 候选构建入口 = 仓库根 `build_and_run.ps1 -BuildOnly`（**不是** `tools/build_review_candidate.ps1`；后者是审查工具，按设计不写共享产物 build/EtgMultiplayerMod.dll、build/product-compile.rsp、BepInEx、存档、配置）。`-BuildOnly` 会重写 product-compile.rsp；产物不在 git 跟踪内，身份只能靠（src 树 + bytes + rsp sha + mtime）绑定。
