@@ -791,5 +791,15 @@ ELEVATOR-DIAG-CHECKS checked=13 failed=[] nativeUnityExecution=False
 - 门内复跑：`-BuildOnly` error CS=0（DLL `fe36cd9a46cb33d4d844771428c9b573c8745f682d5a82beaf4c3f4621425578`）；`ELEVATOR-FAILCLOSED-CHECKS checked=9 failed=[]`；`-CompileOnly`（driver + pin 夹具 + `-RoutePlan`）= `COMPILE_ONLY_SOURCES=133` / `FIXTURE_INCLUDED=True` / exit 0。
 - 改动面：`tests/RealPlayBossPresentationFixture.cs` **+121/−0**、新增 `tests/test_boss_fixture_elevator_diagnostics.ps1`（96 行）；**`-- src` = 0**。
 
+**minos 记录项回应（2 条已改，1 条属 #86 写域）**：
+
+1. **哨兵格式收成一处**：新增 `BossFixtureElevatorDiagnostics.Missing(string field)` 作为唯一出口，`Text`/`Num`/`Arrived`/`sample==null` 四处全部改为调用它 ⇒ 格式串不再有 4 份副本、变更不会漂。
+2. **反射目标名的静态断言**（新增，防改名静默降级）：`ReflectedProductNames = { deferredFloorEnqueued, deferredFloorConsumed }`、`ReflectedNativeNames = { m_isArrived, elevatorAnimator, CurrentClip, AnimationCompleted }`；门里对应新增两条读数——
+   - `ELEVATOR-DIAG-IDENT-PRODUCT checked=2 failed=[]`（在 `src/**` 里逐个存在性断言）
+   - `ELEVATOR-DIAG-IDENT-NATIVE checked=0 failed=[] status=environment-unavailable (decompiled/ not in this tree)`（本工作树无 `decompiled/`，按 minos 口径记 `environment-unavailable`，**不记 pass**）
+   - 本机带反编译树的主工作区实测（仅作为证据，不入门）：`m_isArrived` 命中 **2** 文件、`elevatorAnimator` **2**、`CurrentClip` **74**、`AnimationCompleted` **37** ⇒ 四个原生名确实存在。
+   - 效果：产品改名 ⇒ 离线门红；原生改名 ⇒ 在任何带 `decompiled/` 的树上门红，不再等到窗口才发现「全是 unobserved」。
+3. **`tests/test_boss_fixture_elevator_diagnostics.ps1` 入台账**：属 `gate-new`（`checked=13` + 2 条 IDENT 断言），`baseline-red-gates.md` 是 **#86 写域**，本 lane 不写（minos 已记 #86 待交）。
+
 ---
 `rebaselined:a6b820f→de8a41c→89bf7d2→a081604→ae8ab8a→69bcc85→32ed5e5, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation closed, §9.8 minos text fixes, §9.9 fixture, §9.10 main-runner precheck + N1-N5 bindings, §9.11 pin + final precheck)`
