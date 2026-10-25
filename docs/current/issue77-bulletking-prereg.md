@@ -726,16 +726,17 @@ Lead 要求每张 Boss 票在 PREREG 里二选一声明客机入场回放入口�
 
 **另一条已转 #86（共享 conformance）**：驱动 `observationSeconds = 120f` 与 `fixture.json` 的 `120` 是同一个数的两处拷贝；本票门只断言「唯一 `120f` 且必须是 identity 声明行」，**没有**断言它等于 fixture 值。`DRIVER_IDENTITY_SECONDS_MATCH_FIXTURE` 在共享 conformance 门统一做（gull 240 / bulletking 120 / beholster 120 一并受益），本 lane 不单独改。
 **送签口径**：接线完成，等排窗（`#82b → #77b → #89 → #92`）；开窗前必须过 `seedBaseline=matches` 且 `bossGuidSeen != -`（seed 由 #322 修，我不动）。
-### 7.18 最终身份（批2，合入前最后一次）
+### 7.18 批2 身份（代码提交与文档头分开记；不写预测性数字）
 
 | 项 | 值 |
 | --- | --- |
-| HEAD | `081d435fcf2d9679418c6780e6e4e5cbc5135a12` |
-| merge-base（= main） | `6affff3e4e94cd3faeaa7427a3d889d88bccc235` |
-| cumulative（MB..HEAD，src+tests） | **1,978 B** / **1 文件**（`tests/test_bulletking_room_native.ps1`）/ sha256 `b70c4939f538f10a21e68756976f1a33a7b4c24555b0eff24d7fdbd6ec244515` |
-| incremental | 同 cumulative（批2 只有门内断言 + 本文档两处改动；文档不在 src+tests 口径内） |
+| 代码提交（本批唯一代码改动 = 门断言收紧） | `7339b35c` |
+| 文档头（lane HEAD） | 以 `git rev-parse HEAD` 为准 —— 本表所在提交本身就是文档头，写死会自引用 |
+| 批2 时的 merge-base | `6affff3e4e94cd3faeaa7427a3d889d88bccc235`（当时 main 尖端） |
+| 批2 补丁（`d3f67bf7..7339b35c`，src+tests） | **1,978 B** / **1 文件**（`tests/test_bulletking_room_native.ps1`）/ sha256 `b70c4939f538f10a21e68756976f1a33a7b4c24555b0eff24d7fdbd6ec244515` |
+| incremental | 同上一行（批2 只动门文件；文档不计入 src+tests 口径） |
 | `-- src` 增量 | **0 文件** |
-| PREREG | **本节插入前** 747 行 / 97,583 B；**本节插入后** 761 行 / 98,620 B。sha256 以 `git show HEAD:docs/current/issue77-bulletking-prereg.md | sha256sum` 为准（自引用会改变自身摘要，故不写死在文内） |
+| PREREG | 行数 / 字节 / sha256 一律以 `git show HEAD:docs/current/issue77-bulletking-prereg.md` 再 `wc -lc` 与 `sha256sum` 为准 —— 文内写预测值必然被下一次 docs 提交打脸（本节上一版就写错过一次字节数） |
 | 门读数 | static `35` + compliance `128`；observation `66/66` + analyzer `8/8`；transport 0xCE 三点全绿 |
 
 批2 只做了一件事：把 `finally` 断言从「文件里有一行 finally」收紧为**跨行位置断言**（并配负控 E）。`DRIVER_IDENTITY_SECONDS_MATCH_FIXTURE` 按 minos 指示留在共享 conformance 门（#86），本 lane 不改。
