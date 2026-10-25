@@ -1027,4 +1027,22 @@ A3984 Exit gate blocked: reason=readings-missing:position … missing=[1:no-pos]
 #### 与 §9.23 的关系
 - §9.23 的 ② 判定（「B 侧无收据 ⇒ veto 正确」）**保持**「veto 是按设计要求拒绝」这一层；**但「B 未加入」不得由 B 侧日志单独推出** —— 须由本节 A 侧证据定性后才可写死，`fixture:` 的具体 code 也按上表选。
 
+#### 9.24.1 分支 4 的精确化（4a/4b/4c，先于 A 侧数据落盘）
+
+源码事实（核于 `src` 树 `3312b24a`）：
+- `src/EtgMultiplayerSession.cs:349-357 ResetRemotePoseSpatialState`：清 `hasPos=false`、`hasPoseSourceTick=false`，`lastPacketTime = lastPoseRenderTime = poseUpdatedAt = -99f`，**故意保留 `poseSourceTick`**（注释：source sequence/clock 必须跨楼层存活）；
+- `:526 player.poseSourceTick = sourceTick;` 先赋值，随后 `:528 if (accepted.SameSampleRevision) { … return; }` —— 该分支更新 `netPos/history/flags/floor`，**不置 `hasPos`、不更新 `lastPacketTime`**；
+- `:555-557` 只有**非**修订路径才 `lastPacketTime = arrivalTime; player.hasPos = true;`。
+
+⇒ 换层后若对端**只重复同一 source tick 的修订包**，主机将**永久**停在 `hasPos=false` 且 freshness 也失败 ⇒ 三症状组合：`[s1 … seq=<t>]` 有 tick、`hasPos=false`（无坐标）、freshness 陈旧。
+
+| 分支 | A 侧证据 | 定性 | 记法 |
+| --- | --- | --- | --- |
+| **4a** | `[s1 … seq=<t>]` 存在 **且** `seq=` 多次采样**不变** **且** 无坐标 **且** freshness 陈旧 | **产品缺陷候选（强）**，落 `:349-357` + `:528-543` 链 | 开产品票；`src` 会动 ⇒ R16 第①类重跑 `-BuildOnly`，产品身份 `3312b24a` 将再翻转 |
+| **4b** | `seq=` **在推进**却 `hasPos=false` | 正常路径没走到 ⇒ 包未被接受 | 回分支 3：`BLOCKED(fixture:pose-rejected:<which>)` |
+| **4c** | `seq=` 不变 **但** freshness **通过** | 与源码推断矛盾（`:555-557` 与 `hasPos` 同步） | **先回头核对**，不开票、不改判据 |
+
+- 判定所需三项在同一次 `[diag]` 采样里取：`[s1 … seq=…]`（是否有值/是否推进）、有无坐标（`hasPos`）、`staleSeq=`/`dupSample:` 等计数（是否被拒）。
+- 本条与 §9.24 原表并存：原表 1/2/3 不变，原「分支 4」由 4a/4b/4c 取代。
+
 `rebaselined:a6b820f→de8a41c→89bf7d2→a081604→ae8ab8a→69bcc85→32ed5e5, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation closed, §9.8 minos text fixes, §9.9 fixture, §9.10 main-runner precheck + N1-N5 bindings, §9.11 pin + final precheck)`
