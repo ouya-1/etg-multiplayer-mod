@@ -207,6 +207,8 @@ public sealed partial class RealPlayProbe
     // 组2（收尾/发布时机）：client-cell 与 accessor 三行同样「相位切换即发布 + 收尾 final」，
     // 与夹具半共用同一套 final / reason / samples 语义。
     private int clientCellSnapshots;
+    // seen → null 的**状态转移**标志：不用「ids 非空」这类侧写量代替转移。
+    private int clientKingSeen;
     private int clientCellsFinal;
     private bool bossPresentationMotion = true, bossPresentationHarnessFailed, bossPresentationUncovered;
     private bool bossPresentationIntroRunningSeen, bossPresentationIntroFinishedSeen, bossPresentationIsBossIntroSeen;
@@ -651,8 +653,9 @@ public sealed partial class RealPlayProbe
         if (!bossPresentationRunning || !bossPresentationArmed) return;
         // 相位快照：Boss 已从场景消失且还没发过最终版 ⇒ 先发一次中途快照（final=false, reason=retired），
         // 窗口若在此后被杀，收据里仍有 client-cell / accessor 的真实读数。
-        if (clientCellsFinal == 0 && clientCellSnapshots == 0 && bossPresentationKing == null
-            && bossPresentationClientBossIds.Count > 0)
+        if (bossPresentationKing != null) clientKingSeen = 1;
+        if (clientCellsFinal == 0 && clientCellSnapshots == 0 && clientKingSeen == 1
+            && bossPresentationKing == null)
         {
             BossIntroPublishBoundedCensus(false, "retired");
         }
@@ -2173,7 +2176,7 @@ public sealed partial class RealPlayProbe
         string snapshotTail = " final=" + (final ? "true" : "false")
             + " snapshots=" + clientCellSnapshots
             + " reason=" + publishReason
-            + " samples=" + clientCellSnapshots
+            + " samples=" + bossPresentationSamples.Count
             + (final ? "" : " no-final-snapshot-yet");
         string bossIdReason;
         int bossId = BossPresentationBossId(out bossIdReason);
