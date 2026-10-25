@@ -119,6 +119,7 @@ foreach ($name in $mutations.Keys) {
     Check ('neg-' + $name + '-turned-red') $red ('assertions=' + $flags)
 }
 Write-Output 'UNCOVERED(native:9-fixture-not-run) static+compile only; no native window in this batch'
+Write-Output 'UNCOVERED(teardown:yield-boundary-exception) an exception thrown between yields makes the iterator finally publish final=true but records teardown=ran (not skipped:exception:<Type>); covering it needs product-side Application.logMessageReceived'
 Write-Output 'native-criterion: >=2 distinct SNAPSHOT reason= values in one window (offline gates cannot prove the anchor is wired natively)'
 if ($script:failures.Count -eq 0) {
     Write-Output ('SNAPSHOT-GATE-PASS checks=' + $script:checks + ' failed=[] neg=' + $mutations.Count)
