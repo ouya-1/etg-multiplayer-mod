@@ -2176,7 +2176,7 @@ public sealed partial class RealPlayProbe
         string snapshotTail = " final=" + (final ? "true" : "false")
             + " snapshots=" + clientCellSnapshots
             + " reason=" + publishReason
-            + " samples=" + bossPresentationSamples.Count
+            + " series=" + bossPresentationSamples.Count
             + (final ? "" : " no-final-snapshot-yet");
         string bossIdReason;
         int bossId = BossPresentationBossId(out bossIdReason);
