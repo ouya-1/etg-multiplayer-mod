@@ -1097,4 +1097,23 @@ A3984 Exit gate blocked: reason=readings-missing:position … missing=[1:no-pos]
 3. **丢弃原因计数**：含 `SameSampleRevision`、slot 不匹配、epoch 不匹配（把「到了被丢」的每一类分开）。
 - 有这三条，下一窗才能把「没发」「没到」「到了被丢」三分；**没有它们不许再写机制结论**。
 
+#### 9.25.3 上游静默丢弃的精确行号；watermark 计数已存在但未打印（更正 §9.25.1 的「无计数」）
+
+**① 行号复核**（我此前引用的 `:497-498` 有误）：
+- `src/EtgMultiplayerSession.cs:441 if (slot < 0 || slot > MaxPeers) return;` —— 静默，无计数；
+- `:488 ApplyRemotePose(byte[] data, …)` → **`:491 if (!RoomFootprintWire.TryRead(data, out footprint)) return;`** —— **静默，无计数（首要嫌疑）**；
+- `:506 PoseAcceptResult accepted = player.poseGate.Ingest(…)` —— 五类拒绝计数都在这之后。
+
+**② `SameSampleRevision` 并非「无计数」，而是「有计数但未打印」**（更正 §9.25.1 措辞）：
+- `src/EtgMultiplayerProtocol.cs:1288 result.SameSampleRevision = true; Revisions++;`；同名类里还有 `DuplicateRejects++`（`:1281`）、`StaleRejects++`（`:1296`）、`NamespaceRejects++`（`:997/:1005/:1013/:1021`）与 `LastRejectReason`；
+- 但 `[diag]` 只用 `p.poseGate.Watermark.HasPoseSeq/PoseSeq`（`src/EtgMultiplayerMod.cs:7678-7679`）⇒ **这些计数与 `LastRejectReason` 从未被打印**。
+- ⇒ 最小修法从「新增计数」缩小为「**打印已有计数**」：`[diag]` 每远端追加 `rev=/dup=/stale=/nsRej=/lastReject=`；**零行为改动**。
+
+**③ Q3 离线判定（按 sisyphus 给的摘要行序即可判，不必再跑）**：
+- 带坐标仅 `seq=6/68/133`，其后 26 条无坐标且 `seq` 停在 156 ⇒ `hasPos` 早期为真、后段为假；
+- 且 watermark 只在 `Watermark.Accept` 推进（`src/EtgMultiplayerProtocol.cs:1025`），`PoseSeq=156` 说明**曾接受**到 156，若该接受是正常路径则会置 `hasPos=true` ⇒ 现态 `hasPos=false` 只能是**之后发生过重置**（`:349-357` 清 `hasPos`）⇒ **三条带坐标样本在最后一次重置之前**；
+- 由此推出：**重置后没有任何包进到 poseGate**（五类计数全 0）⇒ 它们死在 `:441`/`:491` 两处静默 `return` 之一（`:441` 与 `[s1]` 存在相矛盾 ⇒ 指向 `:491`）。
+
+**④ 跨构建判别（未决，需窗口收据）**：若 A/B 两份 DLL 不同且 `RoomFootprintWire` 格式有变，则 100% 包在 `:491` 静默失败，整组症状自洽 ⇒ 属**跨版本静默丢包（健壮性缺陷，可记缺计数 + 明确 reject 原因）**。**当前我没有 B 侧构建收据**，我不下结论。
+
 `rebaselined:a6b820f→de8a41c→89bf7d2→a081604→ae8ab8a→69bcc85→32ed5e5, plan-updated:yes, plan-updated:2026-10-25 (format-gate PASS, P2 approved, §9 change record, §9.6 assertion rewrite, §9.7 probe compile obligation closed, §9.8 minos text fixes, §9.9 fixture, §9.10 main-runner precheck + N1-N5 bindings, §9.11 pin + final precheck)`
