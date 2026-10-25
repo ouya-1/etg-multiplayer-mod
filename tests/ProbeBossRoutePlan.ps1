@@ -267,6 +267,20 @@ function Get-BossRoutePlan {
         $required = ([int]$fixture.targetFloor -gt 5) -or ($steps.Count -gt 1) -or (-not [string]::IsNullOrWhiteSpace($tileset))
     }
     if ($required -and -not $RoutePlanPath) { throw 'INVALID(route-plan-missing)' }
+    # R18：seedBaseline 取值域固定为 unset|unknown|diverged|matches，禁止塞 pin（pin 走 bossRoomSource）。
+    # 声明值只在「算不出来（unknown）」时生效，且必须落在取值域内，否则红。
+    $seedBaselineSource = if ($pinBossRoom) { 'computed' } else { 'computed' }
+    $declaredSeedBaseline = ''
+    if ($null -ne $route -and $null -ne $route.PSObject.Properties['seedBaseline']) {
+        $declaredSeedBaseline = [string]$route.seedBaseline
+        if (@('unset','unknown','diverged','matches') -notcontains $declaredSeedBaseline) {
+            throw ('INVALID(fixture:seed-baseline-vocabulary) value=' + $declaredSeedBaseline + ' allowed=unset|unknown|diverged|matches')
+        }
+        if ($seedBaseline -eq 'unknown') {
+            $seedBaseline = $declaredSeedBaseline
+            $seedBaselineSource = 'route.json'
+        }
+    }
     $planSha = ''
     if ($RoutePlanPath) {
         $plan = Get-BossJsonObject -Path $RoutePlanPath -Code 'routePlan'
@@ -285,6 +299,7 @@ function Get-BossRoutePlan {
         Seed = $seed
         PinBossRoom = $pinBossRoom
         SeedBaseline = $seedBaseline
+        SeedBaselineSource = $seedBaselineSource
         SeedRoom = $seedRoom
     }
 }
@@ -298,6 +313,7 @@ function Write-BossFixtureCompliance {
         seed = [int]$Plan.Seed
         pinBossRoom = [bool]$Plan.PinBossRoom
         seedBaseline = [string]$Plan.SeedBaseline
+        seedBaselineSource = [string]$Plan.SeedBaselineSource
         seedRoom = $Plan.SeedRoom
         driverFiles = @($Plan.DriverScan.checked)
         hits = @($Plan.DriverScan.hits)

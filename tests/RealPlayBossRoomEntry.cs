@@ -14,7 +14,78 @@ using System.IO;
 using System.Reflection;
 using System.Text;
 using Dungeonator;
+using HarmonyLib;
 using UnityEngine;
+
+// PREREG 7.26（H4 已否证）：夹具的 in-level resolve 必然晚于目标层生成 —— floor 1 的选房发生在
+// Dungeon.GenerateDungeonLayoutDeferred 内（LoopFlowBuilder.cs:1035），而我们最早只能在
+// native floor 1 ready 之后 resolve（RealPlayBossPresentationFixture.cs:2012-2019），
+// 所以「在 Update 里 arm」永远赶不上选房。这里把写入钉在 SelectBossRoom 入口：
+// 同一次调用内先写后选 ⇒ 「arm 早于 select」是结构保证，不是时序运气。
+public static class BossRoomPinSelectHook
+{
+    internal static PrototypeDungeonRoom Room;
+    // writes = prefix 真写过 pin 的次数；selects = SelectBossRoom 被调用次数（分母）；
+    // firstSelectArmed = **第一次** select 时 Room 是否已登记 —— 这才是「arm 早于 select」的事实。
+    internal static int Writes;
+    internal static int Selects;
+    internal static bool FirstSelectArmed;
+    internal static int LastSelectFloor = -1;
+    internal static float LastArmTime = -1f;
+    internal static int TargetFloor = -1;
+
+    private static Harmony harmony;
+
+    // 装钩子并登记被钉原型；从「无」到「有」时清计数，避免同进程多次运行跨 run 累加。
+    public static void Arm(PrototypeDungeonRoom room)
+    {
+        if (Room == null || room == null) Reset();
+        Room = room;
+        if (harmony != null) return;
+        harmony = new Harmony("com.local.etg.boss.pin.select");
+        harmony.Patch(AccessTools.Method(typeof(BossManager), "SelectBossRoom"),
+            prefix: new HarmonyMethod(typeof(BossRoomPinSelectHook), "Prefix"));
+    }
+
+    public static void Disarm()
+    {
+        Room = null;
+    }
+
+    public static void Reset()
+    {
+        Writes = 0;
+        Selects = 0;
+        FirstSelectArmed = false;
+        LastSelectFloor = -1;
+        LastArmTime = -1f;
+    }
+
+    private static void Prefix()
+    {
+        Selects++;
+        // 必须在 Room==null 早退之前取：第一次 select 时 Room 是否已登记就是「arm 是否早于 select」。
+        if (Selects == 1) FirstSelectArmed = Room != null;
+        if (Room == null) return;
+        BossManager.PriorFloorSelectedBossRoom = Room;
+        Writes++;
+        LastArmTime = Time.realtimeSinceStartup;
+        // 诚实命名：这是 select 入口那一刻的楼层，不是「目标层」证据（目标层另记 TargetFloor）。
+        LastSelectFloor = GameManager.Instance != null ? GameManager.Instance.CurrentFloor : -1;
+    }
+
+    // 收据：selects 是分母，writes 是「真写过几次」，firstSelectArmed 才是「arm 是否早于第一次 select」。
+    public static string Receipt()
+    {
+        return "selects=" + Selects.ToString(CultureInfo.InvariantCulture)
+            + " writes=" + Writes.ToString(CultureInfo.InvariantCulture)
+            + " firstSelectArmed=" + (FirstSelectArmed ? "1" : "0")
+            + " selectFloor=" + LastSelectFloor.ToString(CultureInfo.InvariantCulture)
+            + " targetFloor=" + TargetFloor.ToString(CultureInfo.InvariantCulture)
+            + " t=" + LastArmTime.ToString("F2", CultureInfo.InvariantCulture)
+            + " pinned=" + (Room == null ? "-" : Room.name + "/" + Room.GUID);
+    }
+}
 
 public sealed class BossRoomFingerprint
 {

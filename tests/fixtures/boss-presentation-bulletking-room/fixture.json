@@ -47,6 +47,7 @@
     "gatherRequired": true,
     "budgetSeconds": 900,
     "saveAdvance": false,
-    "multiActor": false
+    "multiActor": false,
+    "seedBaseline": "unknown"
   }
 }

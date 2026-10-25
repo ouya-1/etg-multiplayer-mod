@@ -968,6 +968,32 @@ Gull 表 5 间房的房级前置（`TrackedStats[28] = TIMES_REACHED_GUNGEON`，
 
 两种都要求离线门断言：**「arm 时刻 < 选房时刻」**（可用同一批加入的两行时间戳做静态 + 运行双重验证）。
 
+### 7.27 前置批（GO-77b 第二窗前置）：SelectBossRoom 入口钩子 + `seedBaseline` 声明
+
+**(a) 选房入口钩子（结构保证 arm < select）**：`tests/RealPlayBossRoomEntry.cs` 新增顶级类 `BossRoomPinSelectHook`，用 Harmony 在 `BossManager.SelectBossRoom()` 上加 prefix，**进入选房的同一次调用内**写 `PriorFloorSelectedBossRoom`（`writes>0` 才算数）；`tests/RealPlayBossPresentationFixture.cs` 在 resolve 成功后 `Arm(pinned)`，`FinishPin` 开头先 `Disarm` 前的 `Receipt()` 检查：`writes=0` ⇒ `INVALID(fixture:pin-never-select)`。这样「arm 早于 select」不再依赖 Update 帧序（§7.26 已证原方案对 floor 1 必晚）。
+
+**(b) `seedBaseline` 声明（R18：取值域 `unset|unknown|diverged|matches`，禁止 `pin`）**：`route.json` 与 `fixture.route` **同时**声明 `seedBaseline`（两处必须逐字相等，否则 `INVALID(route-plan-invalid:routePlan)`）；`tests/ProbeBossRoutePlan.ps1` 读取声明值并**校验取值域**（越界 ⇒ `INVALID(fixture:seed-baseline-vocabulary) value=<v> allowed=…`），仅在算不出来（`unknown`）时采用声明值，并在计划对象与合规回执新增 `seedBaselineSource`（`route.json` / `computed`）。
+
+**(c) 离线门**：新增 `tests/test_bulletking_pin_select_hook.ps1`（**12 checks**）：8 条结构断言（钩子类、`AccessTools.Method(typeof(BossManager), "SelectBossRoom")`、prefix 写 pin、`armedBeforeSelect=` 收据、`Arm(pinned)`、`INVALID(fixture:pin-never-select)`、`Disarm()`、`pin hook` 日志）+ 2 条计划层（声明 `unknown` 被采用且 `source=route.json` / 声明 `pin` ⇒ 红）+ **2 条变异负控**（删钩子写入行 ⇒ 结构断言红；删 `Arm(pinned)` ⇒ 结构断言红）。
+
+**(d) 门读数**：route-plan 25 / pin-hook 12 / argv 15 / compliance 128 / presentation 71+66+8+35 / probe 结构 30 / binding 82(skipped=9, real=73) / mutations 34(skipped=0) —— 全绿；产品 `-BuildOnly` `errors=0 / warnings=72`。
+
+#### 7.27.1 minos 复审后的修正（2026-10-25，方案 A）
+
+- **`armedBeforeSelect` 已删除**（vacuous：它测的是「prefix 跑过」而不是「arm 早于第一次 select」）。改为 `selects`（分母）/ `writes`（真写次数）/ `firstSelectArmed`（**第一次** select 时 Room 是否已登记），收据形如 `selects=<n> writes=<n> firstSelectArmed=<0|1> selectFloor=<n> targetFloor=<n> t=<F2> pinned=<name/guid>`。`firstSelectArmed` 在 `Room == null` 早退**之前**取。
+- **守卫改为证明名字宣称的事实**：`if (BossRoomPinSelectHook.Selects <= 0 || !BossRoomPinSelectHook.FirstSelectArmed) ⇒ INVALID(fixture:pin-never-select)`。原守卫（`Writes <= 0`）的盲区是「第一次 select 没钉上、后来某次钉上了」，正是本批要修的竞态；现在该盲区被真值表负控钉住：`selects=2 firstArmed=false ⇒ 红`、`selects=1 firstArmed=true ⇒ 绿`。
+- **计数器跨 run**：新增 `Reset()`；`Arm()` 在 `Room == null → 非 null` 转变时清零（`Writes/Selects/FirstSelectArmed/LastSelectFloor/LastArmTime`），避免同进程多次运行累加。
+- **`LastFloor` 语义更名**：改为 `LastSelectFloor`（select 入口那一刻的楼层），与 `targetFloor`（夹具写入）并列输出，**不得**把 `selectFloor` 当作「这就是目标层」的证据。
+- **EOL 声明（R14）**：本票两个夹具 JSON（`fixture.json` / `route.json`）保持 **CRLF**，与基线一致；对 base `4ee913f6` 的 `git diff --numstat` 为 `2+/1−`（每个文件），语义增量仅 `"multiActor": false` 加逗号 + 新增 `"seedBaseline": "unknown"` 一行。后续 EOL 基线 = CRLF。
+- **③ 逐字相等校验的证据**：真正的比对行是 `tests/ProbeBossRoutePlan.ps1:287`：`if (-not (Test-BossJsonEqual $route $plan)) { throw 'INVALID(route-plan-invalid:routePlan)' }`（**注意**：`:261` 是 `if ($legacy -and $RoutePlanPath) { throw ... }` 的**另一个分支**，引用时别拿错）。门不硬编码行号，而是断言「该行同时含比对与 throw」并把实测行号打进 detail；负控「只改 `route.json` 一侧 ⇒ 必红」实测通过（`INVALID(route-plan-invalid:routePlan)`）。
+- **门**：`tests/test_bulletking_pin_select_hook.ps1` **12 → 25 checks**（结构 13 / 计划层 2 / 两侧不等负控 2 / 守卫真值表 5 / 变异负控 2 / 汇总 1）。
+
+#### 7.27.2 minos 第二次复审后的修正（2026-10-25）
+
+- **恒真式变异负控已换真**：原那条拿字符串字面量去匹配正则，与仓库文件无关 ⇒ 任何情况下都通过（R20 第 4 例）。现改为对 `$fixtureText` 做 `-replace` 得到 `$mutantGuard`，断言「新守卫消失 + 旧守卫出现」，并把**变异文本**喂回同一个 `Test-PinGuardFromText`，证明「盲区会回来（selects=2/writes=1 ⇒ 不红）」。真值表条件从源码文本抽取，不再手写第二份语义。
+- **计数如实**：pin-hook 门 **25 → 27 checks**（结构 14 / 守卫真值表 5（含 1 条「新守卫在源码里在位」）/ **变异负控 3**（删钩子写入、删 Arm 调用、守卫回退）/ 计划层 2 / 两侧不等负控 1 / 相等校验在位 1 / 汇总 1 = 27；逐个 `Check` 调用数出来的，不是估算）。
+- **行号更正（R5）**：两侧相等比对落在 `tests/ProbeBossRoutePlan.ps1:287`；`:261` 是另一分支的 `INVALID(route-plan-invalid:routePlan)`，此前报文引用有误，已改。
+
 ## 附录 D：风险与降级
 
 | 编号 | 风险 | 影响 | 降级/处置 |
