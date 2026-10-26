@@ -43,6 +43,12 @@ public sealed partial class RealPlayProbe
     }
     private static BossPresentationFixtureIdentity BossFixtureRegistrationIdentity;
     private static Func<RealPlayProbe, RoomHandler, IEnumerator> BossFixtureObserver;
+    // Optional teardown hook for the registered meter. A meter that is still accumulating when
+    // the fixture returns can never publish its summary: its own post-death window and the
+    // fixture's post-kill hold are both measured from the same death, and the meter's deadline is
+    // set at its next sample, so the fixture always quits first (issue 92 t2/t4/t5/t6 all lost
+    // DRAGUN-RESULT with a complete window behind them).
+    private static Action<RealPlayProbe> BossFixtureObserverFinalize;
     private static BossPresentationFixtureObservation BossFixturePresentationObservation;
     private int BossFixtureTargetFloor
     {
@@ -64,7 +70,8 @@ public sealed partial class RealPlayProbe
     }
     private static void RegisterBossPresentationFixture(BossPresentationFixtureIdentity identity,
         Func<RealPlayProbe, RoomHandler, IEnumerator> observer,
-        BossPresentationFixtureObservation observation)
+        BossPresentationFixtureObservation observation,
+        Action<RealPlayProbe> finalize = null)
     {
         if (identity == null || observer == null || observation == null)
             throw new ArgumentNullException("named fixture registration");
@@ -84,6 +91,7 @@ public sealed partial class RealPlayProbe
         BossFixtureRegistrationIdentity = identity;
         BossFixtureObserver = observer;
         BossFixturePresentationObservation = observation;
+        BossFixtureObserverFinalize = finalize;
     }
     private void BossFixtureRequireRegistration()
     {
@@ -454,6 +462,20 @@ public sealed partial class RealPlayProbe
         BossFixtureFixtureHealth = health.ToString("0.0", CultureInfo.InvariantCulture);
         BossFixtureFixtureHealthRequested = requested.ToString("0.0", CultureInfo.InvariantCulture);
         BossFixtureFixtureHealthNoRefill = noRefill ? "true" : "false";
+    }
+
+    // Teardown owns the last word over the meter it registered. Bounded by the meter's own guard:
+    // a meter that already summarized ignores the call, so an early teardown cannot double-publish.
+    private void BossFixtureFinalizeObserver()
+    {
+        Action<RealPlayProbe> finalize = BossFixtureObserverFinalize;
+        if (finalize == null) return;
+        try { finalize(this); }
+        catch (Exception error)
+        {
+            BossFixtureLogBoth("OBSERVER-FINALIZE-FAILED role=" + role + " "
+                + error.GetType().Name + ": " + error.Message);
+        }
     }
 
     private void BossFixtureFail(string status, string detail)
@@ -2193,6 +2215,9 @@ public sealed partial class RealPlayProbe
         finally
         {
             // Iterator finally: runs on normal completion, on yield break, and on StopCoroutine/Dispose.
+            // Close the registered meter *before* the final snapshot, so the receipt it publishes is
+            // the one the teardown receipt carries rather than one written after the reader left.
+            BossFixtureFinalizeObserver();
             try { BossFixturePublishSnapshot("teardown", true); }
             catch (Exception teardownError)
             {

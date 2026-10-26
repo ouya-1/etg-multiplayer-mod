@@ -121,6 +121,19 @@ Check 'wrapper-gate-present' (Test-Path -LiteralPath (Join-Path $fixtureDir 'wra
 Check 'fixture-post-kill-hold-declared' ($null -ne $config.PSObject.Properties['postKillHoldSeconds']) 'the authority hold is declared in fixture.json'
 Check 'wrapper-passes-post-kill-hold' (Has $wrapper '$arguments.BossPresentationFixturePostKillHoldSeconds = $postKillHold') 'wrapper forwards the hold'
 
+# 观察器的收尾权：夹具在计时器上与量具竞争同一个死亡边沿，谁先到期谁决定 N1–N5 出不出版本。
+# t2/t4/t5/t6 四窗都是「窗口已采满、收据里 N 值仍为空」，因此这不是偶发，而是结构性的。
+$fixtureShared = [IO.File]::ReadAllText((Join-Path $root 'tests/RealPlayBossPresentationFixture.cs'))
+Check 'fixture-exposes-finalize-hook' ($fixtureShared.Contains('Action<RealPlayProbe> BossFixtureObserverFinalize')) 'the shared fixture accepts a teardown hook for the meter it registered'
+Check 'fixture-runs-finalize-in-teardown' ((Has $fixtureShared 'BossFixtureFinalizeObserver();') -and
+    ($fixtureShared.IndexOf('BossFixtureFinalizeObserver();') -lt $fixtureShared.IndexOf('BossFixturePublishSnapshot("teardown", true)'))) 'teardown closes the meter before publishing the final snapshot'
+Check 'fixture-finalize-is-bounded' ($fixtureShared.Contains('catch (Exception error)')) 'a throwing meter cannot abort the teardown receipt'
+Check 'observer-registers-finalize' ((Has $observer 'delegate(RealPlayProbe probe) { probe.FinalizeDragunObservation(); }')) 'the Dragun meter supplies its own close'
+Check 'observer-summary-idempotent' ((Has $observer 'if (DrSummarized) return;') -and (Has $observer 'if (DrSummarized) yield break;')) 'early close and loop exit cannot publish two verdicts'
+Check 'observer-finalize-requires-start' ((Has $observer 'if (!DrStarted) return;')) 'teardown on a path that never started the meter stays silent'
+Check 'observer-loop-honours-stop' ((Has $observer 'while (!DrStopRequested && Time.realtimeSinceStartup < limit)')) 'the loop leaves when teardown closes the meter'
+Check 'observer-finalize-negative-control' (-not ($observer.Contains('DrSummarized = false'))) 'the summary flag is one-way'
+
 $result = [ordered]@{
     schema = 1
     status = $(if ($failed.Count) { 'FAIL' } else { 'PASS' })

@@ -25,7 +25,8 @@ public sealed partial class RealPlayProbe
         delegate(RealPlayProbe probe, RoomHandler room) {
             return probe.ObserveDragunPresentation(room);
         },
-        DragunObservation);
+        DragunObservation,
+        delegate(RealPlayProbe probe) { probe.FinalizeDragunObservation(); });
     }
 
     // ---- candidate identity: the DLL that is actually running, not an env assumption ----
@@ -48,6 +49,11 @@ public sealed partial class RealPlayProbe
     }
 
     // ---- observation state (A = host, B = client) ----
+    // Teardown may stop and close the meter; DrSummarized makes the close idempotent so the
+    // loop's own exit and the teardown hook can never publish two verdicts.
+    private bool DrStarted;
+    private bool DrStopRequested;
+    private bool DrSummarized;
     private int DrSamples;
     private string DrProduct = "unavailable";
     private string DrRoom = "unavailable";
@@ -80,6 +86,7 @@ public sealed partial class RealPlayProbe
     private float DrClientAmbientFirst = -1f, DrClientAmbientMin = -1f, DrClientAmbientMax = -1f, DrClientAmbientLast = -1f;
     private IEnumerator ObserveDragunPresentation(RoomHandler room)
     {
+        DrStarted = true;
         DrProduct = DragunProductIdentity();
         DrRoom = (room == null || room.area == null ? "no-room" : room.GetRoomName() + "@" + room.area.basePosition.ToString());
         BossFixtureLogBoth("DRAGUN-BEGIN role=" + role + " product=" + DrProduct + " room=" + DrRoom
@@ -89,7 +96,7 @@ public sealed partial class RealPlayProbe
         float limit = Time.realtimeSinceStartup + BossFixtureRegistrationIdentity.observationSeconds;
         float next = 0f;
         float postDeathUntil = -1f;
-        while (Time.realtimeSinceStartup < limit)
+        while (!DrStopRequested && Time.realtimeSinceStartup < limit)
         {
             if (Time.realtimeSinceStartup >= next)
             {
@@ -117,7 +124,19 @@ public sealed partial class RealPlayProbe
             if (postDeathUntil > 0f && Time.realtimeSinceStartup > postDeathUntil + 25f) break;
             yield return null;
         }
+        if (DrSummarized) yield break;
         SampleDragunPresentation(room, "final");
+        SummarizeDragunObservation();
+    }
+
+    // Called from the fixture teardown so a complete window is never discarded just because the
+    // fixture returned before the meter's own deadline elapsed.
+    internal void FinalizeDragunObservation()
+    {
+        // A window that never entered the boss room has nothing to summarize. Teardown calls this
+        // on every exit path, including the ones that fail before the meter was ever started.
+        if (!DrStarted) return;
+        DrStopRequested = true;
         SummarizeDragunObservation();
     }
 
@@ -323,6 +342,8 @@ public sealed partial class RealPlayProbe
 
     private void SummarizeDragunObservation()
     {
+        if (DrSummarized) return;
+        DrSummarized = true;
         DragunObservationSummary.Host host = new DragunObservationSummary.Host();
         host.Role = role;
         host.HpFirst = DrOrNaN(DrHostHpFirst);

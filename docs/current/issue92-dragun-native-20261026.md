@@ -174,6 +174,27 @@ terminalTrigger=true)`，客机 `TryReplayDragunBridge` 按 `position` +
 | t1（seed=861003981） | `INCOMPLETE(compile-or-runner-error)` | **客机崩溃**：`IndexOutOfRangeException` at `WallMimicController.ConfigureOnPlacement` ← `Dungeon.PlaceWallMimics` ← `Dungeon+<Regenerate>`，`Dungeon.Regenerate:move-fault` 后 `generating=True` 永不结束，客机永不 ready，2→3 被 `no-pos` 否决 |
 | t2（seed=0） | `INCOMPLETE(compile-or-runner-error)` | 两端**都到第 5 层 DraGunRoom01**（`floorAfter=5`、`placed=1`、gather 2/2、boarded）；A 读到 `nearDeath=1`、`crack=1.00`、`whiteFlashMin=0.00`、`introClip=intro`、`deathClip` 未达；B 读到 `crack=1.00`、`transitionDummy=35`、`clientIntroFrames=345`。判红原因 = §2.5 的路由回执缺键（夹具缺陷，非产品）。 |
 | t3 | 见 §5 | 修复路由后、观察窗 420 s 的重跑 |
+| t4 | `INCOMPLETE(compile-or-runner-error)` | 两端都到第 5 层、主机打死 Boss（`hp=0.0 deathClip=die`）并发布龙骨桥；判红仍是 `floor-mismatch`（§2.7：第 5 层映射缺失，回执 floor=0）。客机提前退出（§2.8），桥无接收方。 |
+| t5 | 收据仍为占位值 | **龙骨桥跨端同步实测成立**：`A: Dragun death bridge published id=1467120551` → `B: Environment state id=1467120551 kind=7 status=5` → `B: Dragun death bridge replayed id=1467120551`（同一 id）。但两端收据 `notes2='' N1..N5=unobserved`，原因是 §2.9 的观察器永不总结。 |
+
+### 2.9 观察器永不总结：主机死亡边沿读的是客机专属字段
+
+`RealPlayBossPresentationDragun.cs` 的观察循环里：
+
+```csharp
+bool deathEdge = role == "A" ? DrHostDeathViewSeen : DrClientDeathSeen;
+```
+
+`DrHostDeathViewSeen` 来自模块字段 `bossDeathView`，而
+`src/EtgMultiplayerBossDeathView.cs:78` 在非 `IsClient` 时直接 `return`
+——该字段**在主机上结构性地恒为 null**。于是 host 的 `postDeathUntil`
+永远停在 -1，循环只剩 `observationSeconds` 一个出口；观察协程被 runner
+杀掉时 `SummarizeDragunObservation()` 从未执行。
+
+t2/t4/t5 三窗「`hp=0` 且桥已同步、却零 N 值」全部由这一条造成。
+权威自己的死亡边沿应是健康归零（`DrHostDead`）或死亡替身起播，不是客户端
+专用的回放视图流。已改为 `(DrHostDead || DrHostDeathViewSeen)`。
+
 
 t2 的 N 行（两端各判自己的清单，`inputMissing=0` 证明按端裁剪生效）：
 
@@ -193,6 +214,45 @@ N2 客机 phase-absent 是**真实读数**：客机复制体身体帧窗口内�
 `base.renderer.enabled = false`、`:108` `EndIntro` 才置 true。t2 客机在观察窗内没有完成
 intro 交接（`clientIntroFrames=345` 持续计数），所以这是待查的客机表现缺口，
 不是量具缺陷 —— 记录为 `UNCOVERED(client:body-phase-not-reached-in-window)`。
+
+### 2.10 夹具收尾与量具收尾的计时竞争（t2/t4/t5/t6 零 N 值的真正原因）
+
+§2.9 只是把一个 exit 条件修对了，不足以让 N1–N5 发布出来。t6 修后仍是零恢复：
+
+```
+A: elapsed=356.4  DRAGUN-BEGIN observationSeconds=420  DRAGUN-HOST 采样 246 次，最后一条 time 与桥发布相邻
+A: Dragun death bridge published: id=1467120551 revision=1
+A: BOSS-FIXTURE done role=A … problem=- elapsed=356.4
+（全程无 DRAGUN-RESULT / DRAGUN-N1..N5）
+```
+
+完整窗口确实采到了（`hp=0.0`、`deathClip=die`、`crack=1.00`、`transition=1`），但**总结从未执行**。
+原因是结构性的，不是慢一拍：
+
+| 计时器 | 起点 | 长度 | 谁先到期 |
+| --- | --- | --- | --- |
+| 夹具 post-kill hold | 死亡 | `postKillHoldSeconds` = 20 s | 先 |
+| 量具 post-death window | 死亡边沿后**下一采样点**（≤0.5 s 之后） | 20 s | 后 |
+
+夹具退出后进程被收尾，量具协程随之中止 —— 量具的窗口永远比夹具的保持晚 0~0.5 s 到期，
+所以**只要夹具按自己的节奏退出，N1–N5 必然丢失**。这不是某一窗的偶然，而是本票四窗共同的机制。
+#89 High Priest 的注释里已记录过同一类坑（「连 Summarize 都跑不到」），但那票是按单端各自提前退出修的，
+没有解决「夹具比量具先走」这一层。
+
+**修法**：让发给夹具的量具拥有收尾权，而不是与夹具赛跑。
+
+- `tests/RealPlayBossPresentationFixture.cs` 的注册入口新增可选收尾钩子
+  `Action<RealPlayProbe> BossFixtureObserverFinalize`；`BossFixtureChecks()` 的 `finally` 里
+  **先** `BossFixtureFinalizeObserver()`、**后** `BossFixturePublishSnapshot("teardown", true)`，
+  保证收尾回执携带的就是量具最后发布的版本（`finally` 在正常完成、`yield break`、协程被停三种路径上都跑）。
+- 钩子抛异常不连累收尾：捕获后写 `OBSERVER-FINALIZE-FAILED`，回执照常发布。
+- Dragun 量具实现 `FinalizeDragunObservation()`：`DrStopRequested` 让观察循环立即退出，
+  `DrSummarized` 让总结幂等（循环自身出口 + 收尾钩子都在时只发布一次）。
+- `DrStarted` 守卫：从未进入 Boss 房的失败窗调用收尾钩子时不发表任何 N 值，
+  不能把「没跑过」写成「跑过但为空」。
+
+`static-gate.ps1` 增 7 项（49 → 57），含一条负控（`DrSummarized` 必须单向）；
+变异已验：删掉 `DrStarted` 守卫 → `observer-finalize-requires-start` 变红。
 
 ## 5. 未关闭的产品缺陷（本票暴露，需单独立项）
 
