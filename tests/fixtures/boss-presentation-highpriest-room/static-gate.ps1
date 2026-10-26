@@ -21,6 +21,7 @@ $observerName = 'RealPlayBossPresentation' + $config.bossType + '.cs'
 $observer = [IO.File]::ReadAllText((Join-Path $fixtureDir $observerName))
 $checks = [Collections.Generic.List[object]]::new()
 $failed = [Collections.Generic.List[string]]::new()
+function Has([string]$Text, [string]$Needle) { return $Text.Contains($Needle) }
 function Check([string]$Name, [bool]$Pass, [string]$Detail = '') {
     $checks.Add([ordered]@{ name = $Name; pass = $Pass; detail = $Detail })
     if (-not $Pass) { $failed.Add($Name) }
@@ -86,6 +87,30 @@ Check 'observer-no-floor-progression' (-not ($observer -match 'RunFloorProgressi
 Check 'observer-no-product-writes' ((-not ($observer -match 'EndTerrifyingDarkRoom\s*\(')) -and (-not ($observer -match 'BecomeTerrifyingDarkRoom\s*\(')) -and (-not ($observer -match 'SetHealthMaximum\s*\(')) -and (-not ($observer -match 'ToggleRenderers\s*\('))) 'no product state writes'
 Check 'observer-reads-native-highpriest' ($observer.Contains('HighPriestIntroDoer') -and $observer.Contains('HighPriestMergoBehavior') -and $observer.Contains('Boss_High_Priest_Collection')) 'read-only native objects'
 Check 'observer-registers-fixture-identity' ($observer.Contains([string]$config.testId) -and $observer.Contains([string]$config.bossGuid) -and $observer.Contains([string]$config.expectedRoom.name)) 'identity bound'
+# 3) #89 本轮契约（此前该票观察器只写 notes、不发布 N1..N5，窗口永远判不通过）
+Check 'observer-publishes-n1-n5' ((($observer -split "`n" | Where-Object { $_ -match 'HighPriestObservation\.N[1-5]\s*=' }).Count -eq 5)) 'all five PREREG fields are published'
+Check 'observer-publish-negative-control' (-not ($observer -match 'HighPriestObservation\.N1\s*=\s*"unobserved";\s*$')) 'the placeholder assignment is gone'
+Check 'observer-fields-pure-csharp' (($observer.Contains('public static class HighPriestFields')) -and
+    (-not ($observer -match '(?m)^public static class HighPriestFields[\s\S]{0,4000}?UnityEngine\.'))) 'field derivation has no Unity dependency, so it can be driven offline'
+Check 'observer-uses-absent-token' (($observer.Contains('unobserved(phase-absent:')) -and
+    (-not ($observer.Contains('unobserved(not-implemented')))) 'missing phase is phase-absent, never not-implemented'
+Check 'field-check-present' (Test-Path -LiteralPath (Join-Path $fixtureDir 'field-check.ps1')) 'observer fields are driven offline by field-check.ps1'
+Check 'compile-gate-requires-field-check' ((Has $wrapper 'Test-HighPriestFieldObserved') -and
+    ([IO.File]::ReadAllText((Join-Path $fixtureDir 'compile-gate.ps1')).Contains('field-check.ps1'))) 'compile gate fails when the field derivation regresses'
+# 4) #89 包装判据（与 #80/#88 同族的既有缺陷，本票一并修）
+Check 'wrapper-presentation-from-fields' ((Has $wrapper 'function Test-HighPriestFieldObserved') -and
+    (-not ($wrapper.Contains("observation.status -eq 'PASS'")))) 'presentation is derived from N1..N5, not from status == PASS'
+# 主机侧硬判据；客机只禁止自称 host（pinBossRoom=false 时共享夹具对客机写 '-'，那不是擅权）。
+Check 'wrapper-pin-authority-by-role' ((Has $wrapper "(`$role -eq 'A' -and `$entry.transport.pinUsed -ne [bool]`$config.pinBossRoom)") -and
+    (Has $wrapper "(`$role -ne 'A' -and ([string]`$entry.transport.pinAuthority) -eq 'host')")) 'host must use pin; the peer must never claim host authority'
+Check 'wrapper-pin-authority-negative-control' (-not ($wrapper.Contains('$entry.transport.pinUsed -ne $false -or'))) 'the both-ends pinUsed equality is gone'
+Check 'wrapper-fourlines-ref-fallback' ((Has $wrapper "`$four.PSObject.Properties['\`$ref']") -and
+    (Has $wrapper '$four = $receipt.fourLines')) 'the {"$ref":"1"} occurrence falls back to the receipt copy'
+Check 'fixture-post-kill-hold-bound' ([int]$config.postKillHoldSeconds -ge 12) ([string]$config.postKillHoldSeconds)
+Check 'wrapper-passes-post-kill-hold' (Has $wrapper 'BossPresentationFixturePostKillHoldSeconds = [int]$config.postKillHoldSeconds') 'wrapper forwards the hold'
+Check 'observer-after-death-bound' ((Has $observer 'HighPriestRoomAfterDeathFrames') -and
+    (Has $observer 'highPriestAfterDeathExit = true;')) 'the authority observer cannot wait forever for a phase that may never come'
+
 $result = [ordered]@{
     schema = 1
     status = $(if ($failed.Count) { 'FAIL' } else { 'PASS' })

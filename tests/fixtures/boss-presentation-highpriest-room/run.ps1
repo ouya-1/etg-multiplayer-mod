@@ -37,6 +37,9 @@ $arguments = [ordered]@{
     BossPresentationFixtureRoomName = $config.expectedRoom.name
     BossPresentationFixtureObservationSeconds = [int]$config.observationSeconds
     BossPresentationFixturePinBossRoom = [bool]$config.pinBossRoom
+    # 死亡演出与观察器的收尾必须活得比 4 s 默认保持更久，否则进程在 Summarize 之前就被收尾
+    # （h1 实测：A 端 death-edge 之后没有任何 SUMMARY，N1..N5 停在 unobserved）。
+    BossPresentationFixturePostKillHoldSeconds = [int]$config.postKillHoldSeconds
     RoutePlan = $(if ($RoutePlan) { [IO.Path]::GetFullPath($RoutePlan) } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'route.json') -PathType Leaf) { (Join-Path $PSScriptRoot 'route.json') } else { '' })
     CameraView = $CameraView
     RoleCount = 2
@@ -74,6 +77,30 @@ $previewFile = [IO.Path]::GetTempFileName()
 $traceFile = [IO.Path]::GetTempFileName()
 $runnerError = $null
 $precheckText = $null
+# #89：presentation 只能由**观测字段**判定。旧判据要求 observation.status 等于 PASS，
+# 而只读观察器的契约就是永不写 PASS（`INCOMPLETE(read-only-sample-only)`）⇒ 无论窗口多完整，
+# presentation 恒为 false。与 #80 gull / #88 treadnaught 是同一类包装缺陷。
+# 本票判据：N1..N5 全部必须是实测行。N3 在本票**确实有**原生来源（HighPriestMergoBehavior
+# 的状态轨迹 + 房间黑暗边），因此不像 #88 那样允许 phase-absent。任何 unobserved 一律拒绝。
+function Get-HighPriestRowBlock($receipt) {
+    if ($null -eq $receipt) { return $null }
+    if ($null -ne $receipt.PSObject.Properties['roomEntry'] -and $null -ne $receipt.roomEntry) {
+        return $receipt.roomEntry.observation
+    }
+    if ($null -ne $receipt.PSObject.Properties['observation']) { return $receipt.observation }
+    return $null
+}
+function Test-HighPriestFieldObserved($receipt) {
+    $block = Get-HighPriestRowBlock $receipt
+    if ($null -eq $block) { return $false }
+    foreach ($name in @('N1', 'N2', 'N3', 'N4', 'N5')) {
+        $text = [string]$block.PSObject.Properties[$name].Value
+        if ([string]::IsNullOrWhiteSpace($text)) { return $false }
+        if (-not $text.StartsWith('observed(')) { return $false }
+        if ($text.Contains('field-missing:') -or $text.Contains('unobserved(')) { return $false }
+    }
+    return $true
+}
 try {
     [IO.File]::WriteAllText($previewFile, $preview, [Text.UTF8Encoding]::new($false))
     if ($LaunchGame) {
@@ -94,19 +121,36 @@ try {
         $transport = $LaunchGame -and -not $runnerError -and $receipts.Count -eq 2
         $presentation = $false
         if ($receipts.Count -eq 2 -and $receipts.A.roomEntry.room.dungeonSha -ne $receipts.B.roomEntry.room.dungeonSha) { $transport = $false }
-        foreach ($receipt in $receipts.Values) {
+        # 显式取 A/B：OrderedDictionary 的 Keys 在 ConvertFrom-Json 的 PSTypeName 包装下
+        # 不保证能按名索引（本机 pwsh 7.6.5 实测 $receipts[$role] 取到 null）。
+        foreach ($role in @('A','B')) {
+            if (-not $receipts.Contains($role)) { $transport = $false; continue }
+            $receipt = $receipts.$role
             $entry = $receipt.roomEntry
+            # FullSerializer 把同一字典的第二次出现写成 {"$ref":"1"}；不回退到回执级副本，
+            # 每个 pin 窗都会被判 false（#80/#88 同一缺陷）。
+            # roomEntry 那份如果是 {"$ref":"1"} 就没有 .room 键，必须回退到回执级**完整**副本。
+            $four = if ($null -ne $entry) { $entry.fourLines } else { $null }
+            $fourRef = ($null -ne $four) -and ($null -ne $four.PSObject.Properties['\$ref'])
+            if ($null -eq $four -or $fourRef -or $null -eq $four.room) { $four = $receipt.fourLines }
+            # pin 是**主机权威**：共享夹具对客机明写 `pinAuthority=client(n/a)`、
+            # pinUsed=false（选房由主机完成）。旧判据「两端 pinUsed 都必须等于 pinBossRoom」
+            # 会把每一个客机窗判红，与产品无关；本票 pinBossRoom=false，主机侧仍是硬判据。
             if ($null -eq $entry -or $receipt.test_id -ne $id -or $receipt.issue -ne [int]$config.issue -or
                 $entry.transport.floorAfter -ne [int]$config.targetFloor -or $entry.room.roomName -ne $config.expectedRoom.name -or
                 $entry.room.bossGuid -ne $config.bossGuid -or $entry.transport.normalRoomsCleared -ne 0 -or
-                $entry.transport.pinUsed -ne $false -or $entry.transport.forbidden -ne 'none' -or
-                $entry.problem -ne '-' -or $entry.fourLines.room -ne $true -or
-                $entry.fourLines.gather -ne $true -or $entry.fourLines.introCardBar -ne $true) { $transport = $false }
+                ($role -eq 'A' -and $entry.transport.pinUsed -ne [bool]$config.pinBossRoom) -or
+                # 客机只能报 client(n/a)；pinBossRoom=false 时客机根本不 arm，共享夹具写的是 '-'，
+                # 那不是「客机擅自 pin」。真正要拒绝的只有「客机声称自己是 host」。
+                ($role -ne 'A' -and ([string]$entry.transport.pinAuthority) -eq 'host') -or
+                $entry.transport.forbidden -ne 'none' -or
+                $entry.problem -ne '-' -or $four.room -ne $true -or
+                $four.gather -ne $true -or $four.introCardBar -ne $true) { $transport = $false }
         }
         if ($transport -and -not $ObserveOnly) {
             $transport = @($receipts.Values | Where-Object { $_.transportPassed -eq $true }).Count -eq 2
         }
-        $presentation = $transport -and @($receipts.Values | Where-Object { $_.observation.status -eq 'PASS' }).Count -eq 2
+        $presentation = $transport -and @($receipts.Values | Where-Object { Test-HighPriestFieldObserved $_ }).Count -eq 2
         $status = if ($runnerError) { 'INCOMPLETE(compile-or-runner-error)' } elseif (-not $LaunchGame) { 'COMPILE_OK_NOT_LAUNCHED' } elseif ($transport -and $presentation) { 'NATIVE_OBSERVED_REVIEW_REQUIRED' } elseif ($ObserveOnly) { 'INCOMPLETE(observe-only)' } elseif ($transport) { 'INCOMPLETE(native-presentation-not-implemented)' } else { 'INCOMPLETE(native-transport-or-runner)' }
         $result = [ordered]@{
             schema = 1; test_id = $id; issue = [int]$config.issue; status = $status

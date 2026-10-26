@@ -78,8 +78,27 @@ if (Test-Path -LiteralPath $selfCheckPath) {
     }
 }
 
+# #89：分析器自证（self-check.py）只证明「能从行推出字段」，不证明「观察器真的把字段写出来」。
+# 后者由 field-check.ps1 用反射驱动编出的 DLL 里的纯 C# HighPriestFields 来证明：
+# 完整输入必须出真实数值、缺相位必须落 phase-absent、从未隐藏过不得报 recloak 恢复。
+$fieldCheck = [ordered]@{ status = 'FAIL'; checked = 0; failed = @('field-check-missing'); exitCode = 127; command = '' }
+$fieldCheckPath = Join-Path $fixture 'field-check.ps1'
+if ($compileOk -and (Test-Path -LiteralPath $fieldCheckPath)) {
+    $fieldText = (& pwsh -NoProfile -File $fieldCheckPath -Dll $dll -Quiet 2>&1 | Out-String)
+    $fieldExit = $LASTEXITCODE
+    $fieldCheck.exitCode = $fieldExit
+    $fieldCheck.command = ('pwsh -NoProfile -File ' + $fieldCheckPath + ' -Dll ' + $dll + ' -Quiet')
+    if ($fieldText -match 'OBSERVATION-GATE-CHECKS checked=(\d+) failed=\[([^\]]*)\] status=(\w+)') {
+        $fieldCheck.checked = [int]$Matches[1]
+        $fieldCheck.status = $Matches[3]
+        $fieldCheck.failed = if ([string]::IsNullOrWhiteSpace($Matches[2])) { @() } else { @($Matches[2] -split ',') }
+    } else {
+        $fieldCheck.failed = @('field-check-output-unparsable', $fieldText.Trim())
+    }
+}
+
 $status = 'FAIL'
-if ($compileOk -and $selfCheck.status -eq 'PASS') { $status = 'PASS' }
+if ($compileOk -and $selfCheck.status -eq 'PASS' -and $fieldCheck.status -eq 'PASS') { $status = 'PASS' }
 $dllBytes = 0
 $dllSha = $null
 if (Test-Path -LiteralPath $dll) {
@@ -101,6 +120,7 @@ $result = [ordered]@{
     builtAt = (Get-Date -Format 'o')
     referenceCount = $refs.Count
     selfCheck = $selfCheck
+    fieldCheck = $fieldCheck
     nativeExecution = $false
     command = ($csc + ' ' + ($cscArgs -join ' '))
 }
