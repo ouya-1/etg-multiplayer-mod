@@ -152,3 +152,76 @@ catch (Exception error) { expired.Add(pair.Key); BashelliskCaptureFailed(error);
 ## 7. 清理
 
 见 §8；两窗原始目录在收口后退役，判定所需读数保留于本文件。
+
+## 8. 两窗原始读数（退役前抽取）
+
+### native85-20261026-183516
+- wrapper: `NATIVE_OBSERVED_REVIEW_REQUIRED` transport=True presentation=True err=None
+
+#### A (21839 lines)
+
+```
+BOSS-FIXTURE intro seen=1 start=5840 end=8120 card=1 bar=1 clientFrames=0 clientSprites=0 clientPhases=0
+Bashellisk death observation failed: System.InvalidOperationException: Bashellisk legacy sampled material changed
+Bashellisk death observation failed: System.InvalidOperationException: Bashellisk legacy sampled material changed
+BOSS-FIXTURE BASHELLISK-DEATH-HOST phase=host edge=1 inferred=1 segmentsLast=14 segmentsMax=14 hpLast=8.0 seconds=48.5
+BOSS-FIXTURE BASHELLISK-RESULT product=57b1b248(env) role=A room=BashelliskRoom01@248,95 samples=305 hpFirst=899.6 hpLast=8.0 hpMax=1799.2 stageSeconds={fight=48.5,death=0.0,retire=29.9} closeReason=teardown summarize-reason=teardown fallbackAfterSeconds=-1 deathChain=closed-by-death-edge fixtureHea
+BOSS-FIXTURE BASHELLISK-N1 intro seen=0 start=-1 end=-1 clientPhases=0 clientIntroSprites=0 introSource=generic-gull-only
+BOSS-FIXTURE BASHELLISK-N2 roleScope=host hostSegments first=11 max=14 last=14 growEvents=3 clientFramesMax=unobserved(phase-absent:no-replica-frames) clientPartsMax=unobserved(phase-absent:no-replica-parts)
+BOSS-FIXTURE BASHELLISK-N3 roleScope=host pickupMax=2 midPickupEdges=3 feedCompleted=1 grows=3 clientPartsGrowth=0
+BOSS-FIXTURE BASHELLISK-N4 hostDeath=1 deathSegments=unobserved(phase-absent:post-death-actor-removed) deathSegmentsMin=unobserved(phase-absent:post-death-actor-removed) gone=unobserved(phase-absent:post-death-actor-removed) deathEdgeInferred=1 clientDeath=0 clientDeathStreams=0 closed=0 views=0 ter
+BOSS-FIXTURE BASHELLISK-N5 hostRetired=1 clientRetired=0 headController=0 samples=305
+```
+
+#### B (24968 lines)
+
+```
+BOSS-FIXTURE intro seen=1 start=4149 end=5141 card=1 bar=1 clientFrames=992 clientSprites=2 clientPhases=4
+BOSS-FIXTURE BASHELLISK-RESULT product=57b1b248(env) role=B room=BashelliskRoom01@248,95 samples=0 hpFirst=-1 hpLast=0.0 hpMax=0.0 stageSeconds={fight=-1(reason=no-edge),death=-1(reason=no-edge),retire=-1(reason=no-retire)} closeReason=teardown summarize-reason=teardown fallbackAfterSeconds=-1 death
+BOSS-FIXTURE BASHELLISK-N1 intro seen=0 start=-1 end=-1 clientPhases=0 clientIntroSprites=0 introSource=generic-gull-only
+BOSS-FIXTURE BASHELLISK-N2 roleScope=client hostSegments first=-1 max=0 last=0 growEvents=0 clientFramesMax=1 clientPartsMax=13
+BOSS-FIXTURE BASHELLISK-N3 roleScope=client pickupMax=0 midPickupEdges=0 feedCompleted=0 grows=0 clientPartsGrowth=1
+BOSS-FIXTURE BASHELLISK-N4 hostDeath=0 deathSegments=unobserved(phase-absent:no-death-edge) deathSegmentsMin=unobserved(phase-absent:no-death-edge) gone=unobserved(phase-absent:no-death-edge) deathEdgeInferred=0 clientDeath=0 clientDeathStreams=0 closed=0 views=0 terminal=0 clientDeathPartPeak=unobs
+BOSS-FIXTURE BASHELLISK-N5 hostRetired=0 clientRetired=1 headController=1 samples=0
+```
+
+### native85-20261026-184013
+- wrapper: `NATIVE_OBSERVED_REVIEW_REQUIRED` transport=True presentation=True err=None
+
+#### A (21678 lines)
+
+```
+BOSS-FIXTURE intro seen=1 start=5893 end=8124 card=1 bar=1 clientFrames=0 clientSprites=0 clientPhases=0
+Bashellisk death observation failed: System.InvalidOperationException: Bashellisk legacy sampled material changed
+Bashellisk death observation failed: System.InvalidOperationException: Bashellisk legacy sampled material changed
+BOSS-FIXTURE BASHELLISK-DEATH-HOST phase=host edge=1 inferred=1 segmentsLast=13 segmentsMax=13 hpLast=12.3 seconds=47.9
+BOSS-FIXTURE BASHELLISK-RESULT product=57b1b248(env) role=A room=BashelliskRoom01@248,95 samples=302 hpFirst=899.6 hpLast=12.3 hpMax=1799.2 stageSeconds={fight=47.9,death=0.0,retire=29.9} closeReason=teardown summarize-reason=teardown fallbackAfterSeconds=-1 deathChain=closed-by-death-edge fixtureHe
+BOSS-FIXTURE BASHELLISK-N1 intro seen=1 start=5893 end=8124 clientPhases=0 clientIntroSprites=0 introSource=generic-gull-only
+BOSS-FIXTURE BASHELLISK-N2 roleScope=host hostSegments first=11 max=13 last=13 growEvents=2 clientFramesMax=unobserved(phase-absent:no-replica-frames) clientPartsMax=unobserved(phase-absent:no-replica-parts)
+BOSS-FIXTURE BASHELLISK-N3 roleScope=host pickupMax=2 midPickupEdges=2 feedCompleted=1 grows=2 clientPartsGrowth=0
+BOSS-FIXTURE BASHELLISK-N4 hostDeath=1 deathSegments=unobserved(phase-absent:post-death-actor-removed) deathSegmentsMin=unobserved(phase-absent:post-death-actor-removed) gone=unobserved(phase-absent:post-death-actor-removed) deathEdgeInferred=1 clientDeath=0 clientDeathStreams=0 closed=0 views=0 ter
+BOSS-FIXTURE BASHELLISK-N5 hostRetired=1 clientRetired=0 headController=0 samples=302
+```
+
+#### B (24462 lines)
+
+```
+BOSS-FIXTURE intro seen=1 start=4128 end=5113 card=1 bar=1 clientFrames=985 clientSprites=2 clientPhases=4
+BOSS-FIXTURE BASHELLISK-RESULT product=57b1b248(env) role=B room=BashelliskRoom01@248,95 samples=287 hpFirst=-1 hpLast=0.0 hpMax=0.0 stageSeconds={fight=-1(reason=no-edge),death=-1(reason=no-edge),retire=-1(reason=no-retire)} closeReason=teardown summarize-reason=teardown fallbackAfterSeconds=-1 dea
+BOSS-FIXTURE BASHELLISK-N1 intro seen=1 start=4128 end=5113 clientPhases=4 clientIntroSprites=2 introSource=generic-gull-only
+BOSS-FIXTURE BASHELLISK-N2 roleScope=client hostSegments first=-1 max=0 last=0 growEvents=0 clientFramesMax=1 clientPartsMax=12
+BOSS-FIXTURE BASHELLISK-N3 roleScope=client pickupMax=0 midPickupEdges=0 feedCompleted=0 grows=0 clientPartsGrowth=1
+BOSS-FIXTURE BASHELLISK-N4 hostDeath=0 deathSegments=unobserved(phase-absent:no-death-edge) deathSegmentsMin=unobserved(phase-absent:no-death-edge) gone=unobserved(phase-absent:no-death-edge) deathEdgeInferred=0 clientDeath=0 clientDeathStreams=0 closed=0 views=0 terminal=0 clientDeathPartPeak=unobs
+BOSS-FIXTURE BASHELLISK-N5 hostRetired=0 clientRetired=1 headController=1 samples=287
+```
+
+### 清理记录
+
+| 项 | 值 |
+| --- | --- |
+| 退役范围 | `build/native85-20261026-{183516,184013}/`（两端 `player.log`、截图、生成对象表、编译产物），`build/compile85-*`、`build/lane-85-a2/offline-gates` |
+| 清理前占用 | 1,464,962,776 B（约 1.36 GiB） |
+| 清理后 | 0 B（本 lane `build/` 内不再保留 #85 整窗） |
+| 保留 | 本文件 §8 的逐窗读数、`run.ps1`/`fixture.json`/gate 等工作输入 |
+| 未清理 | 无（`EtG` 进程数 = 0） |
+| 说明 | 删除后 `player.log` 行号级回放失效；N1–N5 与死亡失败栈已逐字保留在 §8/§4 |
