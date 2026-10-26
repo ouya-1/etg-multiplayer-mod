@@ -1,11 +1,17 @@
 # 每个新会话通用的开发 Goal
 
-## 2026-10-26：#332 继续，五张票已收口，接下来挑下一张未阻塞的 Boss 表现票
+## 2026-10-26：#332 继续，六张票已收口，接下来挑下一张未阻塞的 Boss 表现票
 
-`main=4e7a6335`（PR #337 合并 #80 Gatling Gull）。#114 Gunon、#77 Bullet King、#78 Old King、
-#79 Trigger Twins、#80 Gatling Gull 均已关闭并合并，`merge-base --is-ancestor` 已核。
-#80 的候选 `30B35F8C…` 双端 `NATIVE_OBSERVED_REVIEW_REQUIRED`，取证与 19 处缺陷见
-[issue80 记录](issue80-gull-native-20261026.md)。
+`main=80ab6346`（PR #339 合并 #88 Treadnaught）。#114 Gunon、#77 Bullet King、#78 Old King、
+#79 Trigger Twins、#80 Gatling Gull、#88 Treadnaught 均已关闭并合并，
+`merge-base --is-ancestor` 已核；本地 `main` 与 `origin/main` 一致。
+#88 的候选 `FBF2103C…` 双端 `NATIVE_OBSERVED_REVIEW_REQUIRED`，六轮窗口暴露 8 处量具缺陷、
+零 src 改动，取证见 [issue88 记录](issue88-treadnaught-native-20261026.md)。
+#80 的取证见 [issue80 记录](issue80-gull-native-20261026.md)。
+
+**#88 的副产物**：电梯 2→3 步在 t1–t6 六轮里全部成功，与 #92 记录的四窗
+`INVALID(fixture:elevator-unavailable)` 相冲突 —— 推进 #92 时按新证据先重评该阻塞，
+不要沿用旧结论。
 
 下一步：从 Gitea 未关闭的 Boss 表现票里挑下一张未阻塞的推进；口径与 #114/#80 相同
 （真实房间路线 + A/B 双端 + 性能切窗 + 离线闸门 + 每轮清理）。每票闭环 =

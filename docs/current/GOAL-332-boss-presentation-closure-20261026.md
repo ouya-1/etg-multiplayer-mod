@@ -1,10 +1,17 @@
-# #332 当前接续：五票已收口，当前 main=4e7a6335
+# #332 当前接续：六票已收口，当前 main=80ab6346
 
 ## 已完成并核对（2026-10-26 末）
 
-- #114 Gunon、#77 Bullet King、#78 Old King、#79 Trigger Twins、#80 Gatling Gull 均 closed + 已合并。
-- PR #331 `3ee856c2`、PR #335 `167a8a9e`、PR #336 `bd0d0ef9`、PR #337 `4e7a6335`；
-  本地 `main` 与 `origin/main` 均为 `4e7a6335`。
+- #114 Gunon、#77 Bullet King、#78 Old King、#79 Trigger Twins、#80 Gatling Gull、
+  **#88 Treadnaught** 均 closed + 已合并。
+- PR #331 `3ee856c2`、PR #335 `167a8a9e`、PR #336 `bd0d0ef9`、PR #337 `4e7a6335`、
+  PR #339 `80ab6346`；本地 `main` 与 `origin/main` 均为 `80ab6346`。
+- #88：六轮真实原生双端窗口（t1–t6）。t6 终态 `NATIVE_OBSERVED_REVIEW_REQUIRED`、
+  transport/presentation 双真，两端 N1–N5 全实测；候选
+  `FBF2103C463694AB71467528A3E503B1F079FD5EE8EE07255BCF085CD25AD9D3`（未部署），
+  **零 src 改动**；8 处缺陷全在夹具/包装/gate；p95 A 12.90 ms / B 14.06 ms。
+  清理 3,287,471,295 → 807,184,164 B。取证：[issue88](issue88-treadnaught-native-20261026.md)。
+  该票顺带确认电梯 2→3 步在六轮里全部成功，与 #92 记录的阻塞相冲突，需按新证据重评 #92。
 - #80：候选 `30B35F8CC53DCA5E570ABB418EF911A6FB130EBD24B1115BAFFF4C7DFAAE38BF`（未部署），
   g44 真实一层 Boss 房双端 `NATIVE_OBSERVED_REVIEW_REQUIRED`，两端 `crowMax=100`、
   N1 `shadowEnabled=1 gunActive=1`、身高 `same-source`，p95 13.7–16.6 ms；

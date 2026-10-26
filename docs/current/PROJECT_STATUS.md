@@ -1,6 +1,19 @@
 # 当前项目状态与整体进度分析
 
-## 2026-10-26：#80 Gatling Gull 已收口合并，五张 Boss 表现票完成
+## 2026-10-26：#88 Treadnaught 已收口合并，六张 Boss 表现票完成
+
+#88 在真实三层 `TankTreaderRoom` 以候选 `FBF2103C…` 取得 `NATIVE_OBSERVED_REVIEW_REQUIRED`：
+transport/presentation 双真，两端 N1–N5 全实测。A 端死亡三段与控制器配置逐项相等
+（`spawns=25/6/10 launcherCalls=1`，另排除 1 次矩形外同 prefab 生成），舱盖 `popFrame=14264`；
+B 端 `deathShow=1`、`replica=seen=1 retired=1`。六轮窗口（t1–t6）共暴露 **8 处缺陷，
+全部在夹具/包装/gate，零 src 改动**。离线门 static 75 / compile PASS / self-check 49 全绿。
+提交 `72a5ac4c`，PR #339 → `80ab6346` 已在 `main`（本地 HEAD 与 origin/main 一致）。
+p95 A 12.90 ms / B 14.06 ms（12 s 死亡窗，锚点为本端真实事件）。
+边界：受控 Boss 房、血量上限 100，不等于正常难度；无 GPU/跨机/Steam 终验；
+客机排气与舱盖弹飞仍按 #318 追踪。
+详见 [取证记录](issue88-treadnaught-native-20261026.md)。
+
+## 2026-10-26（历史）：#80 Gatling Gull 已收口合并
 
 #80 在真实一层 Boss 房（seed 892756900 → `GatlingGullRoom02`）以候选 `30B35F8C…` 取得
 `NATIVE_OBSERVED_REVIEW_REQUIRED`：两端 `transportPassed/presentationPassed=True`，
