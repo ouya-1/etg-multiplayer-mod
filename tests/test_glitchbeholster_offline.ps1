@@ -90,7 +90,45 @@ $summary = @($runLog | Where-Object { $_ -match '^SUMMARY ' })
 Add-Item 'unit.run' ($runExit -eq 0 -and $summary.Count -eq 1 -and $summary[0] -match 'fail=0') ("exit=$runExit " + ($summary -join ' '))
 if ($runExit -ne 0) { $runLog | ForEach-Object { Write-Output $_ } }
 
-# ---------------------------------------------------------------- 4. five mutations
+# ---------------------------------------------------------------- 3b. lane contract assertions
+# These three defects were all proven on a real window, so they are asserted against the actual
+# sources rather than re-tested only through the pure functions.
+$wrapperText = [IO.File]::ReadAllText($wrapper)
+Add-Item 'wrapper.receipt-layout' (
+    $wrapperText.Contains('$role/receipts/cycle-$cycle/$case.json') -and
+    -not $wrapperText.Contains('native/$role/receipts') -and
+    -not $wrapperText.Contains('native/$role/projectile-instance.json')
+) 'the wrapper reads the paths the driver actually writes'
+Add-Item 'wrapper.launch-flags' (
+    $wrapperText.Contains('$runnerArgs.UserAuthorizedLive = $true') -and
+    $wrapperText.Contains('$runnerArgs.SaveProtectionWaived = $true')
+) 'launch forwards the standing native authorization flags'
+$driverText = [IO.File]::ReadAllText($driver)
+Add-Item 'driver.capture-is-awaited' (
+    $driverText.Contains('yield return StartCoroutine(BossIntroGlitchBeholsterTryCapture(one));') -and
+    $driverText.Contains('private IEnumerator BossIntroGlitchBeholsterTryCapture(string one)') -and
+    $driverText.Contains('if (bytes > 0 && bytes == last) { landed = true; break; }')
+) 'ScreenCapture.CaptureScreenshot is asynchronous; the check waits for a stable non-empty PNG'
+Add-Item 'driver.alive-asserted' (
+    $driverText.Contains('"bodies alive during measurement"') -and
+    $driverText.Contains('BossIntroGlitchBeholsterWatchDeath(actor);')
+) 'presentation is asserted on living bodies and premature deaths keep their source + stack'
+
+Add-Item 'driver.killcam-drained' (
+    $driverText.Contains('yield return StartCoroutine(BossIntroGlitchBeholsterAwaitKillCam(one));') -and
+    $driverText.Contains('BossKillCam.BossDeathCamRunning') -and
+    $driverText.Contains('GetComponent<BossKillCam>()')
+) 'native BossKillCam wipes the room every frame; each case boundary waits for it to finish'
+$killcamIndex = $driverText.IndexOf('BossIntroGlitchBeholsterAwaitKillCam(one));')
+$removalIndex = $driverText.IndexOf('BossIntroGlitchBeholsterAwaitRemoval(one));')
+Add-Item 'driver.killcam-before-removal' ($killcamIndex -ge 0 -and $removalIndex -gt $killcamIndex) `
+    'no new body may exist while the close-up is still wiping the room'
+
+Add-Item 'driver.independent-scoped-to-glitch' (
+    $driverText.Contains('object independentEqual = host && needs ? (object)independent : (object)null;')
+) 'material independence is a glitch-only criterion; control must not fail on a shared native material'
+
+# ---------------------------------------------------------------- 4. six mutations
 $mutations = @(
     @{ name = 'accept-unknown-case'; old = 'if (!known)'; new = 'if (false)' },
     @{ name = 'control-uses-glitch-room'; old = 'if (String.Equals(one, "control", StringComparison.Ordinal)) return "etgm-glitch-control";';
@@ -100,7 +138,9 @@ $mutations = @(
     @{ name = 'material-may-equal-prefab'; old = 'if (bodyMaterialId == prefabMaterialId) return false;';
         new = 'if (false) return false;' },
     @{ name = 'client-gap-never-pending'; old = 'if (!BossIntroGlitchBeholsterCaseNeedsGlitch(one)) return false;';
-        new = 'if (true) return false;' }
+        new = 'if (true) return false;' },
+    @{ name = 'corpse-counts-as-alive'; old = 'return !isDead && health > 0f;';
+        new = 'return true;' }
 )
 foreach ($mutation in $mutations) {
     if (-not $snippet.Contains($mutation.old)) {
@@ -163,7 +203,8 @@ if ($null -eq $python) {
     $syn = Join-Path $build 'analyzer-synthetic'
     foreach ($role in @('A', 'B')) {
         foreach ($cycle in @(1, 2)) {
-            $dir = Join-Path $syn ("native/$role/receipts/cycle-" + $cycle)
+            # REAL driver layout: <output>/<role>/receipts/cycle-<n>/<case>.json (no native/ level).
+            $dir = Join-Path $syn ("$role/receipts/cycle-" + $cycle)
             New-Item -ItemType Directory -Path $dir -Force | Out-Null
             foreach ($case in @('control', 'single', 'pair')) {
                 $bodies = if ($case -eq 'single') { 1 } else { 2 }
@@ -181,7 +222,7 @@ if ($null -eq $python) {
         $evidenceStatus = if ($role -eq 'B') { 'NATIVE_OBSERVED_PRODUCT_GAP' } else { 'NATIVE_OBSERVED_REVIEW_REQUIRED' }
         $evidenceGaps = if ($role -eq 'B') { @($gap, $gapSingle) } else { @() }
         (New-Evidence $role $evidenceStatus $evidenceGaps) |
-            ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $syn "native/$role/projectile-instance.json") -Encoding utf8NoBOM
+            ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $syn "$role/projectile-instance.json") -Encoding utf8NoBOM
     }
     $analysis = Join-Path $syn 'analysis.json'
     & $python.Source $analyzer $syn --json $analysis 2>&1 | ForEach-Object { Write-Output $_ }
@@ -189,9 +230,30 @@ if ($null -eq $python) {
     $verdict = if (Test-Path -LiteralPath $analysis) { (Get-Content -LiteralPath $analysis -Raw | ConvertFrom-Json).verdict } else { '<missing>' }
     Add-Item 'analyzer.product-gap' ($analyzerExit -eq 0 -and $verdict -eq 'PRODUCT_GAP') ("exit=$analyzerExit verdict=$verdict")
 
+    # Backward compatibility: the legacy native/<role>/ layout must still recompute identically,
+    # and a window that carries BOTH layouts must be refused rather than silently preferring one.
+    $legacy = Join-Path $build 'analyzer-legacy'
+    Copy-Item -LiteralPath $syn -Destination $legacy -Recurse
+    New-Item -ItemType Directory -Path (Join-Path $legacy 'native') -Force | Out-Null
+    foreach ($role in @('A', 'B')) { Move-Item -LiteralPath (Join-Path $legacy $role) -Destination (Join-Path $legacy "native/$role") }
+    & $python.Source $analyzer $legacy --json (Join-Path $legacy 'analysis.json') 2>&1 | Out-Null
+    $legacyVerdict = if (Test-Path -LiteralPath (Join-Path $legacy 'analysis.json')) {
+        (Get-Content -LiteralPath (Join-Path $legacy 'analysis.json') -Raw | ConvertFrom-Json).verdict } else { '<missing>' }
+    Add-Item 'analyzer.legacy-layout' ($LASTEXITCODE -eq 0 -and $legacyVerdict -eq 'PRODUCT_GAP') ("verdict=$legacyVerdict")
+
+    $ambiguous = Join-Path $build 'analyzer-ambiguous'
+    Copy-Item -LiteralPath $syn -Destination $ambiguous -Recurse
+    foreach ($role in @('A', 'B')) {
+        Copy-Item -LiteralPath (Join-Path $ambiguous $role) -Destination (Join-Path $ambiguous "native/$role") -Recurse
+    }
+    & $python.Source $analyzer $ambiguous --json (Join-Path $ambiguous 'analysis.json') 2>&1 | Out-Null
+    $ambiguousVerdict = if (Test-Path -LiteralPath (Join-Path $ambiguous 'analysis.json')) {
+        (Get-Content -LiteralPath (Join-Path $ambiguous 'analysis.json') -Raw | ConvertFrom-Json).verdict } else { '<missing>' }
+    Add-Item 'analyzer.ambiguous-refused' ($LASTEXITCODE -ne 0 -and $ambiguousVerdict -eq 'INVALID') ("exit=$LASTEXITCODE verdict=$ambiguousVerdict")
+
     $corrupt = Join-Path $build 'analyzer-corrupt'
     Copy-Item -LiteralPath $syn -Destination $corrupt -Recurse
-    $corruptReceipt = Join-Path $corrupt 'native/B/receipts/cycle-1/pair.json'
+    $corruptReceipt = Join-Path $corrupt 'B/receipts/cycle-1/pair.json'
     $corruptJson = Get-Content -LiteralPath $corruptReceipt -Raw | ConvertFrom-Json
     $corruptJson.status = 'FAIL_NATIVE'
     $corruptJson | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $corruptReceipt -Encoding utf8NoBOM
@@ -200,7 +262,7 @@ if ($null -eq $python) {
 
     $missing = Join-Path $build 'analyzer-missing'
     Copy-Item -LiteralPath $syn -Destination $missing -Recurse
-    Remove-Item -LiteralPath (Join-Path $missing 'native/B/receipts/cycle-2/single.json')
+    Remove-Item -LiteralPath (Join-Path $missing 'B/receipts/cycle-2/single.json')
     & $python.Source $analyzer $missing --json (Join-Path $missing 'analysis.json') 2>&1 | Out-Null
     Add-Item 'analyzer.missing-refused' ($LASTEXITCODE -ne 0) ("exit=$LASTEXITCODE")
 }

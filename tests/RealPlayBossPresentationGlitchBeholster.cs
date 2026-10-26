@@ -59,6 +59,12 @@ public sealed partial class RealPlayProbe
     private const int BossIntroGlitchBeholsterMaximumBodies = 8;
     private const float BossIntroGlitchBeholsterBodyTimeout = 10f;
     private const float BossIntroGlitchBeholsterRemovalTimeout = 10f;
+    // A boss death starts the native kill-cam close-up, and BossKillCam.InvariantUpdate calls
+    // KillAllEnemies() on EVERY frame while it runs (decompiled/BossKillCam.cs:150, :274-300).
+    // Native phase 2 alone holds 3 seconds (:238-242). The old case loop therefore spawned the next
+    // case inside a still-running close-up and native killed it instantly with source="Boss Kill"
+    // (proven by the OnPreDeath stack in t3). Every case boundary must wait for the sequence to end.
+    private const float BossIntroGlitchBeholsterKillCamTimeout = 30f;
 
     private static readonly string[] BossIntroGlitchBeholsterGroupOrder =
         new string[] { "objectExists", "screenVisible", "peersSync", "performance", "glitchMaterial" };
@@ -142,6 +148,14 @@ public sealed partial class RealPlayProbe
             && isGlitchDungeon) return false;
         return true;
     }
+    // A presentation assertion is only meaningful on a body that is still alive. Counting a corpse
+    // as a passing body is how t1 read a healthy-looking `single` case whose actor was already dead.
+    // Death AFTER the fixture's own real ApplyDamage is the normal end of a case, so the caller
+    // passes whether it has already killed the bodies.
+    internal static bool BossIntroGlitchBeholsterBodyAlive(bool isDead, float health)
+    {
+        return !isDead && health > 0f;
+    }
     // ---- end offline-gate pure functions ----
 
     private bool BossIntroGlitchBeholsterMode
@@ -178,6 +192,14 @@ public sealed partial class RealPlayProbe
     private bool bossIntroGlitchBeholsterOriginalGlitchDungeon;
     private bool bossIntroGlitchBeholsterRoomCaptured;
     private List<AIActor> bossIntroGlitchBeholsterActors;
+    // Premature-death forensics. The ticket asserts presentation on LIVING bodies, but t1's
+    // `single` case died on its own ~0.11s after spawn (sample hp 825 -> 0 before any fixture
+    // ApplyDamage), which both emptied the client replica table and retired the host wire id.
+    // Without this hook the only evidence is "health=0", which cannot separate a fixture fault
+    // from a product fault. One bounded record per actor; never writes a PASS.
+    private readonly Dictionary<int, string> bossIntroGlitchBeholsterDeathNotes =
+        new Dictionary<int, string>();
+    private readonly HashSet<int> bossIntroGlitchBeholsterDeathHooks = new HashSet<int>();
     private float bossIntroGlitchBeholsterStarted;
     private float bossIntroGlitchBeholsterLastSampleAt;
     private int bossIntroGlitchBeholsterSampleDrops;
@@ -223,6 +245,7 @@ public sealed partial class RealPlayProbe
         bossIntroGlitchBeholsterCaptures = new Dictionary<string, bool>();
         bossIntroGlitchBeholsterSamples = new List<Dictionary<string, object>>();
         bossIntroGlitchBeholsterActors = new List<AIActor>();
+        BossIntroGlitchBeholsterClearDeathForensics();
         bossIntroGlitchBeholsterSampleDrops = 0;
         bossIntroGlitchBeholsterSampleRows = 0;
         bossIntroGlitchBeholsterCaptureFailed = 0;
@@ -387,6 +410,11 @@ public sealed partial class RealPlayProbe
                 BossIntroGlitchBeholsterSetRoomName(one);
                 yield return Barrier("glitchbeholster-room-" + one + "-c"
                     + bossIntroGlitchBeholsterCycle.ToString(CultureInfo.InvariantCulture));
+                // Order matters: the close-up started by the PREVIOUS case's kill must be over
+                // before any new body exists, and the previous case's replicas must be gone before
+                // this case counts bodies (a lingering corpse would be counted twice).
+                yield return StartCoroutine(BossIntroGlitchBeholsterAwaitKillCam(one));
+                yield return StartCoroutine(BossIntroGlitchBeholsterAwaitRemoval(one));
                 bossIntroGlitchBeholsterActors.Clear();
                 if (role == "A") yield return StartCoroutine(BossIntroGlitchBeholsterSpawn(one));
                 bool ready = false;
@@ -397,7 +425,7 @@ public sealed partial class RealPlayProbe
                 float sampleUntil = Time.realtimeSinceStartup + BossIntroGlitchBeholsterSampleSeconds;
                 while (Time.realtimeSinceStartup < sampleUntil) yield return null;
                 BeginProjectileCasePhase(1);
-                BossIntroGlitchBeholsterTryCapture(one);
+                yield return StartCoroutine(BossIntroGlitchBeholsterTryCapture(one));
                 yield return null;
                 BossIntroGlitchBeholsterAssertCase(one);
                 if (role == "A") yield return StartCoroutine(BossIntroGlitchBeholsterKillBodies(one));
@@ -405,6 +433,9 @@ public sealed partial class RealPlayProbe
                 yield return Barrier("glitchbeholster-case-" + one + "-c"
                     + bossIntroGlitchBeholsterCycle.ToString(CultureInfo.InvariantCulture));
             }
+            // The last case's close-up is still running here; finish it before the receipts are
+            // written so the recorded input/timeScale state is the restored one, not mid-cutscene.
+            yield return StartCoroutine(BossIntroGlitchBeholsterAwaitKillCam("teardown"));
             bossIntroGlitchBeholsterRunning = false;
             BossIntroGlitchBeholsterSetRoomName(null);
             if (GameManager.Instance != null && GameManager.Instance.Dungeon != null)
@@ -543,6 +574,7 @@ public sealed partial class RealPlayProbe
                 yield break;
             }
             actor.PlayerTarget = GameManager.Instance.PrimaryPlayer;
+            BossIntroGlitchBeholsterWatchDeath(actor);
             bossIntroGlitchBeholsterActors.Add(actor);
             Log("GLITCHBEHOLSTER spawn case=" + one + " slot=" + slot.ToString(CultureInfo.InvariantCulture)
                 + " frame=" + Time.frameCount.ToString(CultureInfo.InvariantCulture)
@@ -589,6 +621,73 @@ public sealed partial class RealPlayProbe
         bossIntroGlitchBeholsterHarnessReason =
             "the glitch beholster bodies were not visible inside the measured window";
         done(false);
+    }
+
+    private IEnumerator BossIntroGlitchBeholsterAwaitKillCam(string one)
+    {
+        float until = Time.realtimeSinceStartup + BossIntroGlitchBeholsterKillCamTimeout;
+        bool saw = false;
+        while (Time.realtimeSinceStartup < until)
+        {
+            if (BossKillCam.BossDeathCamRunning) { saw = true; yield return null; continue; }
+            // Both the static flag and the component itself: the flag is cleared in EndSequence
+            // one step before the component is destroyed, and only the component's InvariantUpdate
+            // performs the per-frame room wipe.
+            if (GameUIRoot.Instance != null
+                && GameUIRoot.Instance.GetComponent<BossKillCam>() != null) { saw = true; yield return null; continue; }
+            if (saw) Log("GLITCHBEHOLSTER-KILLCAM case=" + one + " role=" + role + " drained");
+            yield break;
+        }
+        BossIntroGlitchBeholsterUnobserved(one, "objectExists",
+            "the native boss kill-cam sequence finished before the next case spawned",
+            "BossDeathCamRunning was still set after "
+                + BossIntroGlitchBeholsterKillCamTimeout.ToString("0", CultureInfo.InvariantCulture)
+                + "s; spawning now would let native KillAllEnemies wipe the new bodies");
+        bossIntroGlitchBeholsterHarnessFailed = true;
+        bossIntroGlitchBeholsterHarnessReason =
+            "the previous case's native boss kill-cam never finished, so no living body could be measured";
+    }
+
+    private void BossIntroGlitchBeholsterWatchDeath(AIActor actor)
+    {
+        if (actor == null || actor.healthHaver == null) return;
+        int id = actor.GetInstanceID();
+        if (!bossIntroGlitchBeholsterDeathHooks.Add(id)) return;
+        actor.healthHaver.OnPreDeath += delegate(Vector2 direction)
+        {
+            try
+            {
+                string source = actor.healthHaver == null ? "<health gone>"
+                    : actor.healthHaver.lastIncurredDamageSource;
+                string stack = Environment.StackTrace;
+                if (stack != null && stack.Length > 1400) stack = stack.Substring(0, 1400);
+                string note = "source=" + (String.IsNullOrEmpty(source) ? "<none>" : source)
+                    + " direction=" + direction + " frame=" + Time.frameCount
+                    + " hp=" + (actor.healthHaver == null ? -1f : actor.healthHaver.GetCurrentHealth())
+                    + " stack=" + stack;
+                bossIntroGlitchBeholsterDeathNotes[id] = note;
+                Log("GLITCHBEHOLSTER-PREDEATH case=" + bossIntroGlitchBeholsterCase
+                    + " actor=" + id + " " + note);
+            }
+            catch (Exception error)
+            {
+                Log("GLITCHBEHOLSTER-PREDEATH-READ-FAILED " + error.GetType().Name + " " + error.Message);
+            }
+        };
+    }
+
+    private void BossIntroGlitchBeholsterClearDeathForensics()
+    {
+        // The handlers are closures over the actor, so dropping the lists is enough; nothing here
+        // is a static subscription and no hook can outlive its own actor.
+        bossIntroGlitchBeholsterDeathNotes.Clear();
+        bossIntroGlitchBeholsterDeathHooks.Clear();
+    }
+
+    private string BossIntroGlitchBeholsterDeathNote(int instanceId)
+    {
+        string note;
+        return bossIntroGlitchBeholsterDeathNotes.TryGetValue(instanceId, out note) ? note : "-";
     }
 
     private IEnumerator BossIntroGlitchBeholsterKillBodies(string one)
@@ -657,6 +756,7 @@ public sealed partial class RealPlayProbe
                 }
             }
             bossIntroGlitchBeholsterActors.Clear();
+            BossIntroGlitchBeholsterClearDeathForensics();
         }
         catch (Exception) { }
     }
@@ -803,6 +903,16 @@ public sealed partial class RealPlayProbe
         bossIntroGlitchBeholsterCaseCells[one] = cells;
         bossIntroGlitchBeholsterCaseChecks[one] = checks;
 
+        int alive = 0;
+        string deathEvidence = "";
+        for (int i = 0; i < bodies.Count; i++)
+        {
+            if (BossIntroGlitchBeholsterBodyAlive((bool)bodies[i]["isDead"], (float)bodies[i]["health"]))
+                alive++;
+            else
+                deathEvidence += " id=" + bodies[i]["instanceId"] + " "
+                    + BossIntroGlitchBeholsterDeathNote((int)bodies[i]["instanceId"]);
+        }
         int distinct = BossIntroGlitchBeholsterDistinctInstanceIds(bodies);
         bool allBoss = BossIntroGlitchBeholsterAllBool(bodies, "isBoss");
         bool allGlitchShader = BossIntroGlitchBeholsterAllShader(bodies, BossIntroGlitchBeholsterShaderName);
@@ -846,7 +956,12 @@ public sealed partial class RealPlayProbe
             needs ? "usesOverrideMaterial true on every body" : "usesOverrideMaterial unchanged",
             allOverride, overrideEqual, host || !needs ? null : "client side is the product gap",
             "decompiled/BeholsterController.cs:75");
-        object independentEqual = host ? (object)independent : (object)null;
+        // "Independent material instances" is a property OF THE GLITCH OVERRIDE, so it is only a
+        // criterion where the native override is expected. In the control case native keeps the
+        // shared LitCutoutUber material on purpose: asking for an independent Glitch instance there
+        // made the status FAIL_NATIVE even though every real check passed (t4, A control). The
+        // value stays recorded as an observation; it is just not asserted where it is inapplicable.
+        object independentEqual = host && needs ? (object)independent : (object)null;
         BossIntroGlitchBeholsterAddCell(cells, one, "material.independentInstances", "glitchMaterial",
             "each body has its own material instance, different from the prefab shared material",
             "distinct=" + BossIntroGlitchBeholsterDistinctMaterialIds(bodies) + "/" + expected
@@ -885,6 +1000,11 @@ public sealed partial class RealPlayProbe
         BossIntroGlitchBeholsterCheck(one, checks, "objectExists", "distinct boss identities",
             distinct == expected && allBoss, expected + " distinct boss bodies",
             "distinct=" + distinct + " allBoss=" + allBoss);
+        // Presentation is measured while the case is alive; after the fixture's real kill this check
+        // is not re-run, so a body that died on its own can no longer masquerade as a good sample.
+        BossIntroGlitchBeholsterCheck(one, checks, "objectExists", "bodies alive during measurement",
+            alive == expected, expected + " living body/bodies",
+            "alive=" + alive + "/" + bodies.Count + deathEvidence);
         BossIntroGlitchBeholsterCheck(one, checks, "objectExists", "body material state readable",
             allRender || bodies.Count == 0, "renderer readable", allRender.ToString());
         if (host)
@@ -1037,23 +1157,50 @@ public sealed partial class RealPlayProbe
             + " override=" + usesOverride + " flag=" + dungeonGlitch);
     }
 
-    private void BossIntroGlitchBeholsterTryCapture(string one)
+    // ScreenCapture.CaptureScreenshot is asynchronous: the PNG lands on a later frame, so asking
+    // File.Exists on the very next frame reported "screenshot landed = false" for all six receipts
+    // while every PNG was in fact written (t1: A control/single/pair 388548/210894/397568 bytes).
+    // Wait for a non-empty, stable file exactly like the #82 beholster driver does, and only then
+    // judge. The wait is bounded; a capture that never lands still fails this check.
+    private IEnumerator BossIntroGlitchBeholsterTryCapture(string one)
     {
         bool landed = false;
+        string path = null;
         try
         {
             string dir = Path.Combine(Path.Combine(output, "captures"),
                 "cycle-" + bossIntroGlitchBeholsterCycle.ToString(CultureInfo.InvariantCulture));
             Directory.CreateDirectory(dir);
-            string path = Path.Combine(dir, one + ".png");
+            path = Path.Combine(dir, one + ".png");
             CaptureProbeScreenshot(path);
-            landed = File.Exists(path) && new FileInfo(path).Length > 0;
         }
         catch (Exception error)
         {
             Log("GLITCHBEHOLSTER capture error: " + error.Message);
-            landed = false;
+            bossIntroGlitchBeholsterCaptures[one] = false;
+            bossIntroGlitchBeholsterCaptureFailed++;
+            yield break;
         }
+        float until = Time.realtimeSinceStartup + 10f;
+        long last = -1;
+        while (Time.realtimeSinceStartup < until)
+        {
+            long bytes = -1;
+            try { if (File.Exists(path)) bytes = new FileInfo(path).Length; }
+            catch (Exception) { }
+            if (bytes > 0 && bytes == last) { landed = true; break; }
+            last = bytes;
+            yield return null;
+        }
+        if (!landed)
+        {
+            long finalBytes = -1;
+            try { if (File.Exists(path)) finalBytes = new FileInfo(path).Length; }
+            catch (Exception) { }
+            landed = finalBytes > 0;
+        }
+        Log("GLITCHBEHOLSTER-CAPTURE case=" + one + " role=" + role + " landed=" + landed
+            + " path=" + path);
         bossIntroGlitchBeholsterCaptures[one] = landed;
         if (!landed) bossIntroGlitchBeholsterCaptureFailed++;
     }

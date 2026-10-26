@@ -2,7 +2,9 @@
 # -*- coding: utf-8 -*-
 """#83 故障宝箱双魔眼 Glitch Beholsters：原生收据离线复算。
 
-读 <run>/native/{A,B}/receipts/cycle-<n>/<case>.json 与每端的 canonical
+读 <run>/{A,B}/receipts/cycle-<n>/<case>.json 与每端的 canonical
+  （旧 native/<role>/ 布局也接受：该层级是本 lane 最初的错误假设，
+  真实驱动写的是 <output>/<role>/receipts/...，见 wrapper 同一条修正）
 projectile-instance.json，复算：
   * 每周期每 case 两端都有收据、role/case/cycle/instance 与路径一致；
   * canonical 证据 validated=true、harnessFailed=false、unobserved=false、
@@ -35,10 +37,28 @@ def load(path):
         return json.load(handle)
 
 
+def role_root(root, role):
+    """Real layout is <run>/<role>/...; legacy <run>/native/<role>/ is still readable.
+
+    The real window writes the former (driver: Path.Combine(output, "receipts")); both the wrapper
+    and this analyzer used to look only under native/, so a fully observed window read as
+    INVALID(missing-receipts). Never merge both layouts: a stale duplicate would silently override
+    the current run, so two populated layouts are refused instead.
+    """
+    plain = root / role
+    legacy = root / "native" / role
+    if (plain / "receipts").is_dir() and (legacy / "receipts").is_dir():
+        raise ValueError("ambiguous evidence layout for role " + role
+                         + ": both <role>/receipts and native/<role>/receipts exist")
+    if (legacy / "receipts").is_dir() and not (plain / "receipts").is_dir():
+        return legacy
+    return plain
+
+
 def find_receipts(root):
     receipts = {}
     for role in ("A", "B"):
-        base = root / "native" / role / "receipts"
+        base = role_root(root, role) / "receipts"
         if not base.is_dir():
             continue
         for path in sorted(base.glob("cycle-*/*.json")):
@@ -52,7 +72,7 @@ def find_receipts(root):
 
 
 def canonical_evidence(root, role):
-    path = root / "native" / role / "projectile-instance.json"
+    path = role_root(root, role) / "projectile-instance.json"
     if not path.is_file():
         return None
     try:
@@ -124,8 +144,18 @@ def main(argv):
 
     problems = []
     rows = []
-    receipts = find_receipts(root)
-    evidence = {role: canonical_evidence(root, role) for role in ("A", "B")}
+    try:
+        receipts = find_receipts(root)
+        evidence = {role: canonical_evidence(root, role) for role in ("A", "B")}
+    except ValueError as error:
+        summary = {"schema": 1, "issue": ISSUE, "instanceId": INSTANCE, "testId": TEST_ID,
+                   "verdict": "INVALID", "rows": [], "productGap": [],
+                   "problems": ["INVALID " + str(error)], "receipts": 0}
+        if json_path is not None:
+            with json_path.open("w", encoding="utf-8") as handle:
+                json.dump(summary, handle, ensure_ascii=False, indent=2)
+        print("INVALID " + str(error), file=sys.stderr)
+        return 2
     for role in ("A", "B"):
         if not any(key[0] == role for key in receipts):
             problems.append("INVALID no receipts for role: " + role)
