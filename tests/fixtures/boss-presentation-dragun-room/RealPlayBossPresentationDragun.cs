@@ -283,13 +283,15 @@ public sealed partial class RealPlayProbe
         }
         if (bpDrReplica == null) bpDrReplica = replica;
         DrClientSeen = true;
-        if (DrClientReplicaId < 0)
+        // Refresh every sample, not once at first sight: the replica resolves before the product has
+        // published any boss frame, so a one-shot identity would record wireId=-1 for the whole window
+        // and could never be matched to a BOSS-ANIM line (issue 92 t8).
+        DrClientReplicaId = replica.GetInstanceID();
+        DrClientReplicaEvidence = BpDrReplicaEvidence(replica);
+        string binding = "wireId=" + bpDrReplicaKey + " instanceId=" + DrClientReplicaId;
+        if (binding != DrClientReplicaBinding)
         {
-            DrClientReplicaId = replica.GetInstanceID();
-            DrClientReplicaEvidence = BpDrReplicaEvidence(replica);
-            // The wire id is the binding the product itself samples; print it so a reviewer can match
-            // this reading to a BOSS-ANIM line one-to-one instead of comparing by guid.
-            DrClientReplicaBinding = "wireId=" + bpDrReplicaKey + " instanceId=" + DrClientReplicaId;
+            DrClientReplicaBinding = binding;
             BossFixtureLogBoth("DRAGUN-REPLICA " + DrClientReplicaBinding
                 + " guid=" + (replica.EnemyGuid == null ? "-" : replica.EnemyGuid)
                 + " evidence=" + DrClientReplicaEvidence

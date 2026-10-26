@@ -144,6 +144,8 @@ Check 'fixture-card-probe-single-controller-gone' (-not ($fixtureShared.Contains
 Check 'driver-binds-replica-by-frame-id' ((Has $driver 'BpDrBossFrames()') -and (Has $driver 'bpDrReplicaKey')) 'the peer meter binds to the same (frame id, enemyStates) pair the product samples'
 Check 'driver-reports-wire-id' ($observer.Contains('replicaBinding=')) 'the replica reading prints its wire id so it can be matched to a BOSS-ANIM line'
 Check 'driver-replica-key-negative-control' (-not ($driver.Contains('bpDrReplicaKey = -2'))) 'the binding key is never rewritten to a sentinel'
+Check 'driver-replica-prefers-drawn' ((Has $driver 'if (candidate == null || candidate.IsGone || !BpDrBodyOn(candidate)) continue;') -and (Has $driver 'bpDrReplicaKey = candidates[i];')) 'among the ids the product samples, the drawn one is bound'
+Check 'driver-replica-candidates-from-frames' ((Has $driver 'BpDrReplicaCandidates') -and (Has $driver 'foreach (DictionaryEntry frameEntry in frames)')) 'the candidate set comes from the product frame keys, not from a guid scan'
 
 $result = [ordered]@{
     schema = 1

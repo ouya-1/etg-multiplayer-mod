@@ -1113,34 +1113,42 @@ public sealed partial class RealPlayProbe
     {
         IDictionary states = BpDrEnemyStates();
         if (states == null) return;
-        // The peer can hold several records carrying the Dragun guid (t6: wire ids 25/37/50 all
-        // reported guid=465da2bb..., while the product's BOSS-ANIM line reported id=27 bodyOn=1).
-        // Taking the first match binds the meter to whichever record happens to be enumerated first,
-        // and t6 showed that one with rendererEnabled=0 while the product saw bodyOn=1 on another -
-        // a body=0 that says nothing about the product. Prefer a live record whose renderer is on,
-        // then fall back to a deterministic pick so the choice is reproducible.
-        // Bind by the same key the product uses. `bossFrames` holds one entry per wire id and the
-        // product samples `enemyStates[id].actor` for each - so a peer-side reading is only
-        // comparable to BOSS-ANIM if it reads that same pair. Enumerating `enemyStates` and taking
-        // the first guid match instead is what made body=0 unfalsifiable.
-        IDictionary frames = BpDrBossFrames();
-        if (frames != null)
+        // The peer holds several records carrying the Dragun guid. t8 measured what they are: the
+        // product samples every one of them (BOSS-ANIM id=25/27/37/50) and exactly one is drawn -
+        // id=27, bodyOn=1 in 167 of 194 samples with sprites 57/58/59 - while the others sit at
+        // bodyOn=0 flags=0 phase=0 for the whole window. A meter that takes "the first record with
+        // a matching guid" therefore reports body=0 whatever the peer really shows (five windows,
+        // 920 samples, body=1 never once, while BOSS-ANIM said bodyOn=1 throughout).
+        //
+        // Candidate set = the ids the product is actually sending frames for (`bossFrames` keys,
+        // src/EtgMultiplayerBosses.cs:610-625). Within it, prefer a drawn body. Keep the current
+        // pick while it stays drawn so a reading cannot jump between records mid-window.
+        List<int> candidates = BpDrReplicaCandidates(states);
+        AIActor current = bpDrReplicaKey >= 0 && candidates.Contains(bpDrReplicaKey)
+            ? Member<AIActor>(states[bpDrReplicaKey], "actor") : null;
+        if (current != null && !current.IsGone && BpDrBodyOn(current))
         {
-            foreach (DictionaryEntry frameEntry in frames)
-            {
-                if (!(frameEntry.Key is int)) continue;
-                int id = (int)frameEntry.Key;
-                if (!states.Contains(id)) continue;
-                AIActor candidate = Member<AIActor>(states[id], "actor");
-                if (candidate == null || candidate.IsGone) continue;
-                if (!String.IsNullOrEmpty(bpDrGuid) && candidate.EnemyGuid != bpDrGuid) continue;
-                if (String.IsNullOrEmpty(bpDrGuid) && !BpDrLooksLikeDragun(candidate)) continue;
-                if (bpDrReplicaKey < 0) bpDrReplicaKey = id;
-                else if (id != bpDrReplicaKey) continue;
-                bpDrReplica = candidate;
-                return;
-            }
+            bpDrReplica = current;
+            return;
         }
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            AIActor candidate = Member<AIActor>(states[candidates[i]], "actor");
+            if (candidate == null || candidate.IsGone || !BpDrBodyOn(candidate)) continue;
+            bpDrReplicaKey = candidates[i];
+            bpDrReplica = candidate;
+            return;
+        }
+        if (current != null && !current.IsGone) { bpDrReplica = current; return; }
+        if (candidates.Count > 0)
+        {
+            bpDrReplicaKey = candidates[0];
+            bpDrReplica = Member<AIActor>(states[candidates[0]], "actor");
+            return;
+        }
+        // The product has not published a frame yet (the first samples of a window). Pick a
+        // deterministic record so the reading is reproducible; the pass above rebinds as soon as
+        // frames arrive.
         AIActor fallback = null;
         int fallbackId = int.MaxValue;
         foreach (DictionaryEntry entry in states)
@@ -1154,6 +1162,27 @@ public sealed partial class RealPlayProbe
             if (fallback == null || key < fallbackId) { fallback = actor; fallbackId = key; }
         }
         if (fallback != null) bpDrReplica = fallback;
+    }
+
+    // Wire ids the product is sampling this instant, sorted so the fallback pick is deterministic.
+    private List<int> BpDrReplicaCandidates(IDictionary states)
+    {
+        List<int> candidates = new List<int>();
+        IDictionary frames = BpDrBossFrames();
+        if (frames == null) return candidates;
+        foreach (DictionaryEntry frameEntry in frames)
+        {
+            if (!(frameEntry.Key is int)) continue;
+            int id = (int)frameEntry.Key;
+            if (!states.Contains(id)) continue;
+            AIActor candidate = Member<AIActor>(states[id], "actor");
+            if (candidate == null || candidate.IsGone) continue;
+            if (!String.IsNullOrEmpty(bpDrGuid) && candidate.EnemyGuid != bpDrGuid) continue;
+            if (String.IsNullOrEmpty(bpDrGuid) && !BpDrLooksLikeDragun(candidate)) continue;
+            if (!candidates.Contains(id)) candidates.Add(id);
+        }
+        candidates.Sort();
+        return candidates;
     }
 
     // The client never discovers the prefab, so it identifies its replica by the components the product

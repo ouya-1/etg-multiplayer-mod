@@ -176,6 +176,10 @@ terminalTrigger=true)`，客机 `TryReplayDragunBridge` 按 `position` +
 | t3 | 见 §5 | 修复路由后、观察窗 420 s 的重跑 |
 | t4 | `INCOMPLETE(compile-or-runner-error)` | 两端都到第 5 层、主机打死 Boss（`hp=0.0 deathClip=die`）并发布龙骨桥；判红仍是 `floor-mismatch`（§2.7：第 5 层映射缺失，回执 floor=0）。客机提前退出（§2.8），桥无接收方。 |
 | t5 | 收据仍为占位值 | **龙骨桥跨端同步实测成立**：`A: Dragun death bridge published id=1467120551` → `B: Environment state id=1467120551 kind=7 status=5` → `B: Dragun death bridge replayed id=1467120551`（同一 id）。但两端收据 `notes2='' N1..N5=unobserved`，原因是 §2.9 的观察器永不总结。 |
+| t6 | 零 N 值（`problem=- elapsed=356.4`） | 死亡边沿已修但**收尾仍丢总结**：两端都采满全窗、桥已同步，`DRAGUN-RESULT` 一次没打。定位为 §2.10 的计时竞争 |
+| t7 | `INCOMPLETE(phase-absent:2)`，transport 假红 | 收尾钩子生效，**首次两端都发布 N1–N5**：A `verdict=PASS fields=29`、B `INCOMPLETE(phase-absent:2) missing=[2]`。transport 判红来自主机 `card=0`（§2.11） |
+| t8 | transport **首次全绿**，`presentation=false` | 主机 `card=1 bar=1`、A `PASS fields=29 concrete=29`、两端 `fourLines all=1`、`evidence all=1`；仅客机 N2 仍 phase-absent，且 `wireId=-1` 说明绑定取证没落在帧上（§2.12 后续） |
+
 
 ### 2.9 观察器永不总结：主机死亡边沿读的是客机专属字段
 
@@ -328,3 +332,34 @@ t7 的取证已经证明这不是"客机没画"：夹具绑定的副本 `spriteI
 - 本地同机双端性能不是 GPU、跨机或 Steam 终验；本轮**不做**性能验收结论
   （采集帧时前未做同机使用隔离，与 #88/#89 同一纪律）。
 - `PASS` 仅指本票矩阵的 N1–N5 字段判据，不等于整个 Boss 表现全部通道覆盖。
+
+## 6. 观察（产品侧，本票不改 `src`）
+
+### 6.1 客机 Boss 卡回放固定写在 `bossController`
+
+原生按 `HealthHaver.bossHealthBar` 选 controller
+（`decompiled/GenericIntroDoer.cs:577-588`：`VerticalBar → bossControllerSide`，
+`SecondaryBar → bossController2`，否则 `bossController`）；产品的
+`BossController(health)`（`src/EtgMultiplayerBosses.cs:283`）已经这么选了，
+而且血条部分（`:1480/:1496/:1502`）用的就是它。
+
+但客机回放 Boss 卡的两处写的是固定字段：
+
+```csharp
+// src/EtgMultiplayerBosses.cs:743
+StartCoroutine(GameUIRoot.Instance.bossController.TriggerBossPortraitCR(runningPortrait));
+// src/EtgMultiplayerBosses.cs:746
+GameUIRoot.Instance.bossController.EndBossPortraitEarly();
+```
+
+⇒ 对 `VerticalBar` 的 Boss（High Dragun、AdvancedDragun、MetalGearRat、DemonWall、
+Megalich、终局 Boss）与 `CombinedBar`/`SubbossBar` 的 Boss，客机把卡建在**另一个**
+controller 上，跟原生不同源。
+
+**本轮未见可见症状**：三个 controller 的 `bossCardUIPrefab` 是同一个资源
+（UnityPy 实读 `dungeon_scene_001` 三个 `BossHealthBar` 全部指向 pathId 800208612229977966），
+且 t7/t8 客机实测 `card=1`（卡确实出来了）。所以这属于**潜一致性缺陷**，
+不是「客机看不到 Boss 卡」。本票不改 `src`，在此登记，供后续统一 controller 选择时一并处理。
+
+（对应地，§2.11 的主机 `card=0` 是**探针**只读 `bossController`，与这条产品侧写法无关：
+两条各自独立，探针已修，产品侧留档。）

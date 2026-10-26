@@ -970,11 +970,26 @@ public sealed partial class RealPlayProbe
         try
         {
             GameUIRoot root = GameUIRoot.Instance;
-            if (root == null || root.bossController == null) return false;
-            BossCardUIController card = (BossCardUIController)typeof(GameUIBossHealthController)
-                .GetField("m_extantBosscard", Hidden).GetValue(root.bossController);
-            return card != null && card.bossSprite != null && card.bossSprite.IsVisible
-                && card.bossSprite.Texture != null;
+            if (root == null) return false;
+            // The boss card is hosted by the same controller that owns the boss bar, and the native
+            // intro picks that controller from HealthHaver.bossHealthBar
+            // (decompiled/GenericIntroDoer.cs:577-588): VerticalBar -> bossControllerSide,
+            // SecondaryBar -> bossController2, otherwise bossController. A probe that only looks at
+            // bossController therefore reports card=0 for every boss whose prefab uses a vertical or
+            // combined bar - High Dragun is bossHealthBar=5 (VerticalBar), as are AdvancedDraGun,
+            // MetalGearRat, DemonWall, Megalich and the final-boss actors. Issue 92 read card=0 on
+            // the authority in all five windows while every MainBar boss read card=1.
+            GameUIBossHealthController[] controllers = { root.bossController, root.bossController2, root.bossControllerSide };
+            for (int i = 0; i < controllers.Length; i++)
+            {
+                GameUIBossHealthController controller = controllers[i];
+                if (controller == null) continue;
+                BossCardUIController card = (BossCardUIController)typeof(GameUIBossHealthController)
+                    .GetField("m_extantBosscard", Hidden).GetValue(controller);
+                if (card != null && card.bossSprite != null && card.bossSprite.IsVisible
+                    && card.bossSprite.Texture != null) return true;
+            }
+            return false;
         }
         catch (Exception) { return false; }
     }
