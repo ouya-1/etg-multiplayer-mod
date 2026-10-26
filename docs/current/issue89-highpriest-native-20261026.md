@@ -95,26 +95,31 @@ B 端只采到 36 帧、`samples=1`、`mergoStates=Idle`、N4 落到 `death-not-
   `replicaDeath=seen=1 deathFrame=N channel=replica-removal(no-dedicated-death-controller)`。
 - `field-check.ps1` 增至 33 条，新增客机移除路径的正控与「客机没死」的负控。
 
-## 7. h4：最终窗口
+## 7. h6：最终窗口（绑定提交后的字节）
 
-目录 `build/hp-native-20261026-h4`。`status=NATIVE_OBSERVED_REVIEW_REQUIRED`、
+目录 `build/hp-native-20261026-h6`。`status=NATIVE_OBSERVED_REVIEW_REQUIRED`、
 `transportPassed=True`、`presentationPassed=True`、`runnerError=None`、`precheckStatus=PASS`。
 产品候选 `0ABD5368C97341363C50728FCFB7F8BB3591B512C550530E06ED6FEB1F10A916`（未部署），**零 src 改动**。
 
-### 7.1 两端实测
+### 7.1 验收输入身份与两端实测
+
+h6 的四个夹具输入与提交后的工作树**逐字节一致**（`go-precheck.fileSha` 全 OK）：
+`fixture.json` / `route.json` / 观察器 / `issue-registration.md`。产品候选
+`0ABD5368C97341363C50728FCFB7F8BB3591B512C550530E06ED6FEB1F10A916`（未部署）。
+双进程 `disposed=True failures=[]`。
 
 | 角色 | N1 | N2 | N3 | N4 | N5 |
 | --- | --- | --- | --- | --- | --- |
-| A 主机 | `head=present=1 sprites=` 21 个 id；`amulet=present=1 sprites=` 数十个 | `hiddenFrames=656 recloak=restored=1 rendererOff=0` | `mergoStates=Idle>OutAnim>Fading>Firing>Unfading>InAnim>Idle>…（两轮） transitions=12 darkEdges=4 darkOn=11133 darkOff=11887` | `isDeadSeen=1 deathFrame=13922` | `ambientBaseline=1.000 ambientMin=0.100 ambientRestored=11967 replica=seen=0` |
-| B 客机 | `head=present=1 sprites=18 amulet=present=1 sprites=110 enabled=0/4168` | `hiddenFrames=4168 recloak=restored=0 rendererOff=4168` | `mergoStates=Idle transitions=0 darkEdges=4 darkOn=7794 darkOff=8488` | `replicaDeath=seen=1 deathFrame=10402 channel=replica-removal(no-dedicated-death-controller)` | `ambientRestored=8580 replica=seen=1 samples=153 darkOn=7807 darkOff=8488` |
+| A 主机 | `head=present=1 sprites=` 22 个 id；`amulet=present=1 sprites=` 数十个 | `hiddenFrames=205 recloak=restored=1 rendererOff=0` | `mergoStates=Idle>OutAnim>Fading>Firing>Unfading>InAnim>Idle transitions=6 darkEdges=2 darkOn=8951 darkOff=9313` | `isDeadSeen=1 deathFrame=9793` | `ambientBaseline=1.000 ambientMin=0.100 ambientRestored=9339 replica=seen=0` |
+| B 客机 | `head=present=1 sprites=18 amulet=present=1 sprites=110 enabled=0/2399` | `hiddenFrames=2399 recloak=restored=0 rendererOff=2399` | `mergoStates=Idle transitions=0 darkEdges=2 darkOn=6058 darkOff=6381` | `replicaDeath=seen=1 deathFrame=6840 channel=replica-removal(no-dedicated-death-controller)` | `ambientBaseline=1.000 ambientMin=0.100 ambientRestored=6410 replica=seen=1 samples=128 darkOn=6068 darkOff=6383` |
 
-主机侧五项全部实测到真实数值：入场 21 个 head sprite id、战斗期头部被隐藏 656 帧后
-**确实恢复**（`recloak=restored=1`）、Mergo 状态跑完整两轮 12 次转换、黑暗 4 条边、死亡帧、
-环境光从 1.000 降到 0.100 又复原本。
+主机侧五项全部实测：入场 22 个 head sprite id、战斗期头部隐藏 205 帧后**确实恢复**
+（`recloak=restored=1`）、Mergo 跑完整一轮 6 次转换、黑暗 2 条边、死亡帧、
+环境光 1.000 → 0.100 → 复原本。客机同样五项全是实测行，没有一条 `unobserved`。
 
 ### 7.2 客机侧的产品缺口（本票确认，归 #318）
 
-客机 head 全程 `enabled=0 sid=18 clip=- ron=0`（4168 帧），而主机同期轮换 9 个不同 sprite
+客机 head 全程 `enabled=0 sid=18 clip=- ron=0`（h6 2399 帧；h4 亦为 4168 帧），而主机同期轮换多个不同 sprite
 （`gun_appear`/`gun_south`/`gun_southeast`…）与 10 个 clip。逐条排除后确认这是**产品缺口**：
 
 - 读的对象是对的：同一窗口 `replica` 行给出 `headSid=18 amuletSid=110`，与 head 行一致；
@@ -123,7 +128,7 @@ B 端只采到 36 帧、`samples=1`、`mergoStates=Idle`、N4 落到 `death-not-
   （`src/EtgMultiplayerBossChildrenWire.cs:26-28`），**不含 clip 与动画器启用状态**。
   产品按身份镜像 head 与 amulet 两个精灵（`src/EtgMultiplayerBossChildren.cs:213-224`），
   但没有驱动副本上的 `AIAnimator`，于是客机只拿到一个冻结的 spriteId。
-- 因此客机 N2 的 `hiddenFrames=4168 recloak=restored=0` 是**同一件事的推论**，不是第二个缺口。
+- 因此客机 N2 的 `hiddenFrames=2399 recloak=restored=0` 是**同一件事的推论**，不是第二个缺口。
 
 本票据此把客机 head 动画通道记 `UNCOVERED(product-gap:high-priest-client-head-animator)`，
 承接 **#318**（客机 Boss 剩余表现通道伞票）。这**不阻塞本票通过**，但阻塞「客机入场/战斗表现与
@@ -131,16 +136,20 @@ B 端只采到 36 帧、`samples=1`、`mergoStates=Idle`、N4 落到 `death-not-
 
 客机 N3 `mergoStates=Idle transitions=0`：Mergo 是攻击行为状态机，客机副本不跑行为
 （`HighPriestMergoBehavior` 在 `behaviorSpeculator.AttackBehaviors` 里），这与 #88 对
-Treadnaught 的处理一致——N3 的**转阶段**判据由黑暗边（`darkEdges=4`，两端都实测到）成立，
+Treadnaught 的处理一致——N3 的**转阶段**判据由黑暗边（h6 两端各 2 条、h4 各 4 条，都实测到）成立，
 Mergo 状态轨迹本身在客机是结构性不可得，已在下一节边界里写明。
 
 ### 7.3 性能：本轮读数被外部干扰，不作为产品结论
+
+h6 的窗口成功率与**未被抢占**都不代表机器空闲：用户说明其在窗口期间使用电脑，
+h5 更是直接因窗口被移出测试区（`WINDOW_OUTSIDE_TEST_CELL A`）作废。
 
 **用户已说明：h4 窗口期间其本人正在使用这台电脑。** 因此本轮所有帧时读数都被同机负载
 污染，包括两端死亡后 12 s 窗的高 p95 与 `ALLOC-SPIKE wallMs=305.9 / 268.5 / 220.5`
 这类尖峰——它们反映的是**同机并发使用**，不是 boss 表现开销，也不是产品缺陷。
 
-原样保留读数只作「本轮不可用」的记录，不写进任何性能结论：
+h5 还因窗口被移出测试区（`WINDOW_OUTSIDE_TEST_CELL A`）直接作废。
+原样保留 h4 读数只作「本轮不可用」的记录，不写进任何性能结论：
 
 | 窗 | 角色 | 帧数 | p50 | p95 | max | >50 ms |
 | --- | --- | --- | --- | --- | --- | --- |
