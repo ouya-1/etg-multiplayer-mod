@@ -1,6 +1,19 @@
 # 当前项目状态与整体进度分析
 
-## 2026-10-26：#114/#77/#78 已合并，#79 Trigger Twins 双端通过待收口
+## 2026-10-26：#80 Gatling Gull 已收口合并，五张 Boss 表现票完成
+
+#80 在真实一层 Boss 房（seed 892756900 → `GatlingGullRoom02`）以候选 `30B35F8C…` 取得
+`NATIVE_OBSERVED_REVIEW_REQUIRED`：两端 `transportPassed/presentationPassed=True`，
+A `phases=0..14`、B `replicaTable=1 hit=1 fields=15`，两端 `crowMax=100`，N1
+`shadowEnabled=1 gunActive=1`，双进程 disposed；p95 13.7–16.6 ms（战斗/退场两窗）。
+提交 `924072de`，PR #337 → `4e7a6335` 已在 `main`。19 处缺陷里只有两处动产品，且都是只读
+访问面（`SnapshotGullOutroCrowForActor`、`SnapshotBossIntroGun(int id)`），其余是夹具/包装/gate
+量具缺陷——含 `analyze_probe_experience.ps1` 在泄漏的 `Set-StrictMode 2.0` 下抛错（跨票共享）
+和 GB2312 控制台把 `git show` 解成乱码导致的 gate 假 DIFF。边界：受控 Boss 房不等于自然路线
+（五个房型只跑了一个），音频只到 L2/L3，无 GPU/跨机/Steam 终验。
+详见 [取证记录](issue80-gull-native-20261026.md)。
+
+## 2026-10-26（历史）：#114/#77/#78 已合并，#79 Trigger Twins 双端收口
 
 #79 在候选 `C13B827F…D849C` 上以 `twins-pair` + `twins-shades-enraged`（t40）和
 `twins-smiley-enraged`（t38）三个 variant 各取得 A/B receipt 与 analyzer `failures=0`，

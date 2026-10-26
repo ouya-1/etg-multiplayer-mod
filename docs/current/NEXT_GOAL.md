@@ -1,6 +1,20 @@
 # 每个新会话通用的开发 Goal
 
-## 2026-10-26：#332 Boss 表现持续收口，当前 #79 Trigger Twins
+## 2026-10-26：#332 继续，五张票已收口，接下来挑下一张未阻塞的 Boss 表现票
+
+`main=4e7a6335`（PR #337 合并 #80 Gatling Gull）。#114 Gunon、#77 Bullet King、#78 Old King、
+#79 Trigger Twins、#80 Gatling Gull 均已关闭并合并，`merge-base --is-ancestor` 已核。
+#80 的候选 `30B35F8C…` 双端 `NATIVE_OBSERVED_REVIEW_REQUIRED`，取证与 19 处缺陷见
+[issue80 记录](issue80-gull-native-20261026.md)。
+
+下一步：从 Gitea 未关闭的 Boss 表现票里挑下一张未阻塞的推进；口径与 #114/#80 相同
+（真实房间路线 + A/B 双端 + 性能切窗 + 离线闸门 + 每轮清理）。每票闭环 =
+取证 → 独立核验 → 逐文件暂存提交（`refs #N`）→ PR 合并 `main` → 核对 HEAD/origin →
+关闭并写清理字节。新票开工前先按 AGENTS.md 读 Gitea 开放 Issue、评论与 origin/main 当前状态。
+
+历史（#79 阶段）：
+
+## 2026-10-26（历史）：#332 Boss 表现持续收口，#79 Trigger Twins
 
 用户重新设定长期 Goal，继续 #332；每关闭一张 Boss 表现 Issue 都把对应已验证提交合并到 `main`。
 #114/#77 已关闭并经 PR #331 合并，main=`3ee856c289ae09b21e4ef5d408d97bffb6971389`；
