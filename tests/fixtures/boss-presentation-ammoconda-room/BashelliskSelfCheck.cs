@@ -30,11 +30,28 @@ public static class BashelliskSelfCheck
         st.Client(Client(true, 1, 11, true, 0, 0, false), 0f);
         RealPlayProbe.BashelliskClientSample dying = Client(false, 0, 0, false, 1, 0, true);
         dying.HasDeathStreams = true; dying.DeathViews = 1;
+        // The death view destroys the replica; these are its own scene objects, the only
+        // per-segment death presentation that survives that destruction.
+        dying.HasDeathViewObjects = true; dying.DeathViewParts = 7; dying.DeathViewEffects = 2;
         st.Client(dying, 0.25f);
         RealPlayProbe.BashelliskClientSample closed = dying;
         closed.DeathClosed = 1;
         st.Client(closed, 0.5f);
         st.Client(NoClient(), 0.75f);
+        st.CloseStages("loop-exit");
+        return st;
+    }
+
+    // Same window as ScenarioDeathAfterReplicaGone but with no death-view objects at all: the
+    // stream table alone must not produce a per-segment part/effect count.
+    private static RealPlayProbe.BashelliskObservationState ScenarioDeathStreamWithoutViewObjects()
+    {
+        RealPlayProbe.BashelliskObservationState st = new RealPlayProbe.BashelliskObservationState();
+        st.Client(Client(true, 1, 11, true, 0, 0, false), 0f);
+        RealPlayProbe.BashelliskClientSample dying = Client(false, 0, 0, false, 1, 0, true);
+        dying.HasDeathStreams = true; dying.DeathViews = 1;
+        dying.HasDeathViewObjects = true; dying.DeathViewParts = 0; dying.DeathViewEffects = 0;
+        st.Client(dying, 0.25f);
         st.CloseStages("loop-exit");
         return st;
     }
@@ -225,7 +242,9 @@ public static class BashelliskSelfCheck
                 "n1-intro", "n2-segments", "n3-feed", "n4-death", "n5-retire", "notes-stages", "notes-fixture-health",
                 "notes-inpostkillhold", "hp-only-accepted", "hold-only-accepted", "no-evidence-rejected", "no-health-data-rejected",
                 "close-reason-loop-exit", "death-closed-by-edge", "death-pending-without-edge", "fallback-labelled", "killed-window-not-closed",
-                "death-stream-observed-after-replica-gone" };
+                "death-stream-observed-after-replica-gone",
+                "death-view-segment-peak-read", "replica-part-peak-not-faked",
+                "death-view-objects-required" };
             bool[] values = new bool[] {
                 n1.Contains("seen=1") && n1.Contains("clientPhases=3"),
                 n2.Contains("max=5") && n2.Contains("growEvents="),
@@ -245,7 +264,16 @@ public static class BashelliskSelfCheck
                 Notes(fbZero).Contains("closeReason=wallclock-fallback") && !Notes(fbZero).Contains("death=-1(reason=no-edge)"),
                 Notes(killed).Contains("stageSeconds=null") && Notes(killed).Contains("closeReason=MISSING(close)"),
                 goneN4.Contains("clientDeath=1") && goneN4.Contains("clientDeathStreams=1")
-                    && goneN4.Contains("views=1") && goneN4.Contains("closed=1") && goneN4.Contains("terminal=1")
+                    && goneN4.Contains("views=1") && goneN4.Contains("closed=1") && goneN4.Contains("terminal=1"),
+                // Per-segment death presentation must come from the death view's own scene
+                // objects, not from the replica (which the death view destroys).
+                goneN4.Contains("clientDeathPartPeak=7") && goneN4.Contains("clientDeathEffectPeak=2"),
+                // The old fact only existed while the replica was alive, which the death view
+                // makes impossible; it must now say so instead of pretending to be zero.
+                goneN4.Contains("clientReplicaPartsAtDeath=unobserved(phase-absent:replica-destroyed-by-death-view)"),
+                // Negative control: a death stream with no death-view objects cannot satisfy the
+                // per-segment claim, and must report absence rather than 0.
+                N4(ScenarioDeathStreamWithoutViewObjects()).Contains("clientDeathPartPeak=unobserved(phase-absent:no-death-view-parts)")
             };
             string failed = "";
             int checkedCount = 0;

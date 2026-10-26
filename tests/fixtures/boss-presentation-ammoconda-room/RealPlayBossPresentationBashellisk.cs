@@ -72,6 +72,13 @@ public sealed partial class RealPlayProbe
         public int DeathViews;
         public bool DeathTerminal;
         public bool ReplicaAlive;
+        // The death view DESTROYS the replica, so the replica's own part count can never be read
+        // in the frames that carry a death. These are the death view's own objects
+        // (`EtgmBashelliskDeath_<enemy>_<id>` sprites and `EtgmBashelliskDeathFx_<id>` systems),
+        // which is the per-segment death presentation the claim is actually about.
+        public bool HasDeathViewObjects;
+        public int DeathViewParts;
+        public int DeathViewEffects;
     }
 
     public sealed class BashelliskObservationState
@@ -90,6 +97,8 @@ public sealed partial class RealPlayProbe
         public bool MidPickupWas, FeedCompleted;
         public int DeathSegmentsMax, DeathSegmentsMin = -1;
         public int ClientFramesMax, ClientPartsMax, ClientPartsFirst = -1, ClientPartsAtDeath;
+        public int ClientDeathViewPartPeak, ClientDeathViewEffectPeak;
+        public bool ClientDeathViewSeen;
         public bool ClientGrowthSeen, TerminalSeen, HeadControllerSeen, DeathStreamSeen;
         public string StatusOverride = "";
 
@@ -226,6 +235,18 @@ public sealed partial class RealPlayProbe
                     if (ClientPartsFirst >= 0 && sample.Parts > ClientPartsFirst) ClientGrowthSeen = true;
                 }
             }
+            if (sample.HasDeathViewObjects)
+            {
+                if (sample.DeathViewParts > ClientDeathViewPartPeak) ClientDeathViewPartPeak = sample.DeathViewParts;
+                if (sample.DeathViewEffects > ClientDeathViewEffectPeak) ClientDeathViewEffectPeak = sample.DeathViewEffects;
+                if (sample.DeathViewParts > 0 || sample.DeathViewEffects > 0)
+                {
+                    // This block is compiled without Unity by the offline self-check, so it must
+                    // not reach the fixture logger; the Unity-side sampler logs the same fact.
+                    ClientDeathViewSeen = true;
+                    ClientDeath = true;
+                }
+            }
             if (sample.HasDeathStreams)
             {
                 if (sample.DeathStreams > DeathStreamsMax) DeathStreamsMax = sample.DeathStreams;
@@ -329,7 +350,9 @@ public sealed partial class RealPlayProbe
                 + " closed=" + (DeathStreamMissing ? MissingDeathStreams : DeathClosedMax.ToString(CultureInfo.InvariantCulture))
                 + " views=" + (DeathStreamMissing ? MissingDeathStreams : DeathViewsMax.ToString(CultureInfo.InvariantCulture))
                 + " terminal=" + (DeathStreamMissing ? MissingDeathStreams : (TerminalSeen ? "1" : "0"))
-                + " clientDeathPartPeak=" + Mark(ClientPartsAtDeath > 0, ClientPartsAtDeath.ToString(CultureInfo.InvariantCulture), "no-client-death");
+                + " clientDeathPartPeak=" + Mark(ClientDeathViewPartPeak > 0, ClientDeathViewPartPeak.ToString(CultureInfo.InvariantCulture), "no-death-view-parts")
+                + " clientDeathEffectPeak=" + Mark(ClientDeathViewEffectPeak > 0, ClientDeathViewEffectPeak.ToString(CultureInfo.InvariantCulture), "no-death-view-effects")
+                + " clientReplicaPartsAtDeath=" + Mark(ClientPartsAtDeath > 0, ClientPartsAtDeath.ToString(CultureInfo.InvariantCulture), "replica-destroyed-by-death-view");
             n5 = "hostRetired=" + (HostRetired ? 1 : 0) + " clientRetired=" + (ClientRetired ? 1 : 0)
                 + " headController=" + (HeadControllerSeen ? 1 : 0) + " samples=" + Samples;
             notes = "product=" + Product + " role=" + Role + " room=" + Room + " samples=" + Samples
@@ -577,6 +600,35 @@ public sealed partial class RealPlayProbe
     private void SampleBashelliskClient(RoomHandler room, float now)
     {
         BashelliskClientSample sample = new BashelliskClientSample();
+        // The death view is the per-segment death presentation, and it lives as its own scene
+        // objects (`EtgmBashelliskDeath_<enemy>_<id>`, `EtgmBashelliskDeathFx_<id>`) precisely
+        // because it destroys the replica. Counting them is the only way to answer "did the peer
+        // actually receive and draw the per-segment death", independent of replica lifetime.
+        try
+        {
+            sample.HasDeathViewObjects = true;
+            UnityEngine.Object[] spritesInScene = UnityEngine.Object.FindObjectsOfType(typeof(tk2dBaseSprite));
+            for (int i = 0; i < spritesInScene.Length; i++)
+            {
+                tk2dBaseSprite sprite = spritesInScene[i] as tk2dBaseSprite;
+                if (sprite != null && sprite.gameObject != null
+                    && sprite.gameObject.name.StartsWith("EtgmBashelliskDeath_", StringComparison.Ordinal))
+                    sample.DeathViewParts++;
+            }
+            UnityEngine.Object[] systemsInScene = UnityEngine.Object.FindObjectsOfType(typeof(ParticleSystem));
+            for (int i = 0; i < systemsInScene.Length; i++)
+            {
+                ParticleSystem system = systemsInScene[i] as ParticleSystem;
+                if (system != null && system.gameObject != null
+                    && system.gameObject.name.StartsWith("EtgmBashelliskDeathFx_", StringComparison.Ordinal))
+                    sample.DeathViewEffects++;
+            }
+        }
+        catch (Exception error)
+        {
+            sample.HasDeathViewObjects = false;
+            BossFixtureLogBoth("BASHELLISK-DEATH-VIEW-COUNT-FAILED " + error.GetType().Name + " " + error.Message);
+        }
         AIActor replica = BossFixtureFindReplicaBoss();
         sample.ReplicaPresent = replica != null;
         if (replica != null)
