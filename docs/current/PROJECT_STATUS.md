@@ -1,6 +1,19 @@
 # 当前项目状态与整体进度分析
 
-## 2026-10-26：#88 Treadnaught 已收口合并，六张 Boss 表现票完成
+## 2026-10-26：#89 High Priest 已收口合并，七张 Boss 表现票完成
+
+#89 在真实四层 `HighPriestRoom01` 以候选 `0ABD5368…` 取得 `NATIVE_OBSERVED_REVIEW_REQUIRED`：
+transport/presentation 双真，两端 N1–N5 全实测。A 端入场 22 个 head sprite id、
+战斗期隐藏 205 帧后 `recloak=restored=1`、Mergo 完整一轮 6 次转换、环境光 1.000→0.100→复原；
+B 端 `replicaDeath=seen=1 frame=6840 channel=replica-removal`、`darkEdges=2`、`replica=seen=1`。
+七处缺陷全在夹具/包装/gate，**零 src 改动**；第 7 处是我自己引入又修掉的。
+离线门 static 48 / compile PASS（self-check 59 + 新增 field-check 33）。
+提交 `91dbb760` + `4bb282ec`，PR #341 → `a1503e2a`。
+产品缺口：客机 head 动画器未驱动 ⇒ `UNCOVERED(product-gap:high-priest-client-head-animator)` 归 #318。
+**性能不给结论**：用户说明 h4 窗口期间其本人正在使用电脑，读数被同机负载污染。
+详见 [取证记录](issue89-highpriest-native-20261026.md)。
+
+## 2026-10-26（历史）：#88 Treadnaught 已收口合并
 
 #88 在真实三层 `TankTreaderRoom` 以候选 `FBF2103C…` 取得 `NATIVE_OBSERVED_REVIEW_REQUIRED`：
 transport/presentation 双真，两端 N1–N5 全实测。A 端死亡三段与控制器配置逐项相等
