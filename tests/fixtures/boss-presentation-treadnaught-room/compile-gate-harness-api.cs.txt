@@ -16,6 +16,7 @@ public sealed partial class RealPlayProbe
     private object BossFixtureMemberValue(object target, string name) { return null; }
     private void BossFixtureLogBoth(string line) { }
     private AIActor BossFixtureFindBoss(RoomHandler room) { return null; }
+    private bool BossFixtureIsTargetGuid(string guid) { return true; }
     private AIActor BossFixtureFindReplicaBoss() { return null; }
     private bool BossFixtureIntroSeen;
     private bool BossFixtureHealthZero;

@@ -7,14 +7,16 @@
 // are replaced here. Every sample is bounded and counted; an overflow is reported as unobserved
 // instead of being dropped silently.
 //
-// Client-side entrance (Lead ruling, verified against src/EtgMultiplayerBosses.cs on the same base):
-// this Boss has NO dedicated client entrance implementation. The generic client replay is
-// GatlingGull-only -- :199 sets flags bit3 only when GatlingGullIntroDoer != null, :223-229 fills
-// introSprite/introPosition/introHeight only from gull.gullAnimator, and :599 requires
-// (frame.flags & 9) == 9. Therefore the entrance segment is recorded as
-// UNCOVERED(product-gap:client-boss-intro-gull-only). The token keeps its historical name; the real
-// meaning is "this Boss has no dedicated client entrance channel and the generic replay is GatlingGull
-// only". No acceptance claim is made from a boss death, a received packet or a log line.
+// Client-side entrance: the premise below was written when the generic client replay really was
+// GatlingGull-only, and #317 has since landed the generic material channel for every GenericIntro
+// boss (src/EtgMultiplayerBosses.cs:365-400 "通用入场素材" + :781-811 DrawBossIntroActors), so the
+// old blanket token would have reported a false product gap. What replaces it is a *measured* row:
+// the shared fixture records the client's own `clientBossIntro` frame count and the phases the
+// client actually saw (BossFixtureClientIntroSprites / BossFixtureClientPhases), and N1 prints them.
+// TankTreaderIntroDoer is a SpecificIntroDoer (decompiled/TankTreaderIntroDoer.cs:6), so the boss
+// still has no *dedicated* client entrance driver of its own -- the entrance is covered by the
+// generic channel plus the 0xAD head/guy/hatch child mirror, and the row says which one was seen.
+// No acceptance claim is made from a boss death, a received packet or a log line.
 //
 // Sampling surface follows the ticket matrix docs/current/boss-presentation-discovery-20261016.md
 // :771-798 (N1 entrance, N2 fight, N3 no independent transition, N4 death, N5 retirement):
@@ -71,6 +73,13 @@ public sealed partial class RealPlayProbe
     private static int treadnaught88BigExplosionSpawns;
     private static int treadnaught88DebrisSpawns;
     private static int treadnaught88LauncherCalls;
+    private static int treadnaught88OutsideRectSpawns;
+    private static AIActor treadnaught88RectBoss;
+    private string treadnaught88BindSource = "none";
+    private int treadnaught88BindId = -1;
+    private string treadnaught88BindGuid = "-";
+    private string treadnaught88BindName = "-";
+    private int treadnaught88BindInstance = -1;
 
     private readonly Treadnaught88Model treadnaught88Model = new Treadnaught88Model();
     private AIActor treadnaught88Boss;
@@ -176,21 +185,93 @@ public sealed partial class RealPlayProbe
         BossFixtureLogBoth(Treadnaught88TestId + " sample " + treadnaught88Model.Summary());
     }
 
+    // 主机侧主体查找：共享夹具的 BossFixtureFindBoss 只认 `healthHaver.IsAlive`
+    // （tests/RealPlayBossPresentationFixture.cs:1084），而 TankTreaderDeathController 走的是
+    // `ManualDeathHandling`——血量到 0 的同一帧起主体仍然在场、仍在跑它自己的爆炸/碎屑序列，
+    // 直到 OnDeathExplosionsCR 末尾才 `Object.Destroy(base.gameObject)`
+    // （decompiled/TankTreaderDeathController.cs:60-130）。t1 窗口因此把「刚死、演出中」当成
+    // 「已消失/已退休」：A 在 spawns=1/25 时报 bossRetired=1，观察器随即提前收尾，
+    // deathSeen / launcherCalls / 碎屑全部停在死亡前。这里按房间活体列表取目标，找不到才退回
+    // 上一次绑定的引用（Unity 的空引用即真的被销毁）。
+    private AIActor Treadnaught88FindBoss(RoomHandler room)
+    {
+        AIActor alive = BossFixtureFindBoss(room);
+        if (alive != null || role != "A") return alive;
+        try
+        {
+            List<AIActor> enemies = room == null ? null : room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+            if (enemies != null)
+            {
+                for (int i = 0; i < enemies.Count; i++)
+                {
+                    AIActor enemy = enemies[i];
+                    if (enemy == null || enemy.healthHaver == null) continue;
+                    if (BossFixtureIsTargetGuid(enemy.EnemyGuid)) return enemy;
+                }
+            }
+        }
+        catch (Exception) { }
+        return treadnaught88Boss;
+    }
+
+    // 只按产品自己的登记表取 id：不在表里的 actor（房敌人表里的普通原生单位）返回 -1，
+    // 让「绑的是副本」与「绑的是房敌人」在读数上可区分，而不是都写成 replica=seen=1。
+    private int Treadnaught88ProductEnemyId(AIActor actor)
+    {
+        if (actor == null) return -1;
+        try
+        {
+            IDictionary states = Field<IDictionary>("enemyStates");
+            if (states == null) return -1;
+            foreach (DictionaryEntry entry in states)
+            {
+                if (ReferenceEquals(BossFixtureMemberValue(entry.Value, "actor"), actor))
+                    return Convert.ToInt32(entry.Key, CultureInfo.InvariantCulture);
+            }
+        }
+        catch (Exception) { }
+        return -1;
+    }
+
+    private static bool Treadnaught88HasReplicaComponent(AIActor actor)
+    {
+        if (actor == null) return false;
+        Component[] components = actor.GetComponentsInParent<Component>();
+        for (int i = 0; i < components.Length; i++)
+            if (components[i] != null
+                && components[i].GetType().FullName == "EtgMultiplayer.NetworkEnemyReplica") return true;
+        return false;
+    }
+
     private void Treadnaught88Sample(RoomHandler room)
     {
         AIActor actor = null;
-        if (role == "A") actor = BossFixtureFindBoss(room);
+        if (role == "A") actor = Treadnaught88FindBoss(room);
         else actor = BossFixtureFindReplicaBoss();
-        if (actor == null && role != "A") actor = BossFixtureFindBoss(room);
+        // t2/t3：客机在产品回收副本之后，房敌人表里仍能查到同 GUID 的 actor，旧的两级回退
+        // 会把那个对象当成副本继续采样，于是 N5 报 `replica=seen=1 retired=0`，与产品自己那句
+        // `client replica boss gone` 直接矛盾。现在：副本查找失败就是「副本已被回收」这个事实本身，
+        // 不再用房敌人表（另一个对象）去掩盖它；采样继续，但绑定来源如实写成 none。
+        treadnaught88BindId = Treadnaught88ProductEnemyId(actor);
+        treadnaught88BindSource = actor == null ? "none"
+            : Treadnaught88HasReplicaComponent(actor) ? "replica-object"
+            : treadnaught88BindId >= 0 ? "table"
+            : "native";
+        treadnaught88BindGuid = actor == null ? "-" : (actor.EnemyGuid ?? "-");
+        treadnaught88BindName = actor == null || actor.gameObject == null ? "-" : actor.gameObject.name;
+        treadnaught88BindInstance = actor == null || actor.gameObject == null
+            ? -1 : actor.gameObject.GetInstanceID();
+        bool replicaBound = treadnaught88BindSource == "table" || treadnaught88BindSource == "replica-object";
+        if (role != "A" && treadnaught88ReplicaSeen && !replicaBound) treadnaught88ReplicaRetired = true;
         if (actor == null)
         {
             if (treadnaught88BossSeen) treadnaught88ActorDestroyedSeen = true;
             if (role == "A" && treadnaught88Boss != null) treadnaught88BossRetired = true;
-            if (role != "A" && treadnaught88ReplicaSeen) treadnaught88ReplicaRetired = true;
             Treadnaught88ApplyFrame(Treadnaught88BuildFrame(room, null));
             return;
         }
         treadnaught88Boss = actor;
+        if (role == "A") treadnaught88RectBoss = actor;
         treadnaught88Samples++;
         if (!treadnaught88BossSeen)
         {
@@ -200,7 +281,8 @@ public sealed partial class RealPlayProbe
                 + " name=" + (actor.gameObject != null ? actor.gameObject.name : "-")
                 + " frame=" + Time.frameCount);
         }
-        if (role != "A")
+        // 只有产品登记表里那个副本、或带副本组件的对象才算 replica；房敌人表里的普通原生单位不算。
+        if (role != "A" && replicaBound)
         {
             treadnaught88ReplicaSeen = true;
             treadnaught88ReplicaRetired = false;
@@ -217,6 +299,11 @@ public sealed partial class RealPlayProbe
         frame.actorDestroyed = treadnaught88ActorDestroyedSeen;
         frame.replicaSeen = treadnaught88ReplicaSeen;
         frame.replicaRetired = treadnaught88ReplicaRetired;
+        frame.bindSource = treadnaught88BindSource;
+        frame.bindId = treadnaught88BindId;
+        frame.bindGuid = treadnaught88BindGuid;
+        frame.bindName = treadnaught88BindName;
+        frame.bindInstance = treadnaught88BindInstance;
         treadnaught88Model.Apply(frame);
     }
 
@@ -239,9 +326,17 @@ public sealed partial class RealPlayProbe
             frame.spawnBigExplosions = treadnaught88BigExplosionSpawns;
             frame.spawnDebris = treadnaught88DebrisSpawns;
             frame.launcherCalls = treadnaught88LauncherCalls;
+            frame.outsideRectSpawns = treadnaught88OutsideRectSpawns;
         }
         catch (Exception) { }
-        if (actor == null) return frame;
+        // #88 t4：客机的死亡回放计数器 `bossDeathShows` 挂在常驻插件上，副本被回收之后仍然可读。
+        // 旧写法在这里提前 return，于是客机在 `boss death show started` 之后的所有采样都读不到
+        // 这个计数器（t4 全程 95 次 `deathShows=0`，与产品自己的日志冲突）。
+        if (actor == null)
+        {
+            Treadnaught88FillProductTables(frame);
+            return frame;
+        }
         frame.bossSeen = true;
         try
         {
@@ -570,12 +665,46 @@ public sealed partial class RealPlayProbe
         return false;
     }
 
-    private static void Treadnaught88RecordSpawn(GameObject prefab)
+    // t4：`spawns=25/8/10`（配置 25/6/10）证明「按 prefab 引用归类」不足以证明归属 ——
+    // 死亡控制器自己的注释里，同一批 prefab 也可能被别的系统生成。原生三段的生成点都落在
+    // `specRigidbody.HitboxPixelCollider` 的矩形内（decompiled/TankTreaderDeathController.cs:60-123），
+    // 所以按位置归属：只在 boss 碰撞体矩形内的生成才算进这三栏，矩形外的计入 `outside`。
+    // 这是纯几何判据，不用名字、不用计数猜测。
+    private static void Treadnaught88RecordSpawn(GameObject prefab, Vector3 position)
     {
         if (!treadnaught88WitnessArmed || prefab == null) return;
+        bool mine = false;
+        if (Treadnaught88In(treadnaught88ExplosionPrefabs, prefab)) { mine = true; }
+        else if (Treadnaught88In(treadnaught88BigExplosionPrefabs, prefab)) { mine = true; }
+        else if (Treadnaught88In(treadnaught88DebrisPrefabs, prefab)) { mine = true; }
+        if (!mine) return;
+        if (!Treadnaught88InsideDeathRect(position))
+        {
+            treadnaught88OutsideRectSpawns++;
+            return;
+        }
         if (Treadnaught88In(treadnaught88ExplosionPrefabs, prefab)) treadnaught88ExplosionSpawns++;
         else if (Treadnaught88In(treadnaught88BigExplosionPrefabs, prefab)) treadnaught88BigExplosionSpawns++;
-        else if (Treadnaught88In(treadnaught88DebrisPrefabs, prefab)) treadnaught88DebrisSpawns++;
+        else treadnaught88DebrisSpawns++;
+    }
+
+    private static bool Treadnaught88InsideDeathRect(Vector3 position)
+    {
+        AIActor boss = treadnaught88RectBoss;
+        if (boss == null || boss.specRigidbody == null) return true;
+        try
+        {
+            PixelCollider collider = boss.specRigidbody.HitboxPixelCollider;
+            if (collider == null) return true;
+            Vector2 point = position.XY();
+            Vector2 min = collider.UnitBottomLeft;
+            Vector2 max = collider.UnitTopRight;
+            // 原生在矩形内随机取点，`RandomVector2(min,max,(1,1))` 下限包含、上限不包含；
+            // 这里留半格余量，避免把正好落在边界的原生点误判成矩形外。
+            return point.x >= min.x - 0.5f && point.x <= max.x + 0.5f
+                && point.y >= min.y - 0.5f && point.y <= max.y + 0.5f;
+        }
+        catch (Exception) { return true; }
     }
 
     private static void Treadnaught88InstallHooks()
@@ -611,19 +740,19 @@ public sealed partial class RealPlayProbe
     }
 
     // Read-only listeners: no argument is changed and no result is replaced.
-    private static void Treadnaught88SpawnVfx3Postfix(GameObject prefab)
+    private static void Treadnaught88SpawnVfx3Postfix(GameObject prefab, Vector3 position)
     {
-        Treadnaught88RecordSpawn(prefab);
+        Treadnaught88RecordSpawn(prefab, position);
     }
 
-    private static void Treadnaught88SpawnVfx4Postfix(GameObject prefab)
+    private static void Treadnaught88SpawnVfx4Postfix(GameObject prefab, Vector3 position)
     {
-        Treadnaught88RecordSpawn(prefab);
+        Treadnaught88RecordSpawn(prefab, position);
     }
 
-    private static void Treadnaught88SpawnDebrisPostfix(GameObject prefab)
+    private static void Treadnaught88SpawnDebrisPostfix(GameObject prefab, Vector3 position)
     {
-        Treadnaught88RecordSpawn(prefab);
+        Treadnaught88RecordSpawn(prefab, position);
     }
 
     private static void Treadnaught88LauncherPrefix(ExplosionDebrisLauncher __instance)
@@ -677,11 +806,17 @@ public sealed class Treadnaught88Frame
     public bool deathLauncherPresent;
     public bool deathSeen;
     public int deathFrame = -1;
+    public string bindSource = "none";
+    public int bindId = -1;
+    public string bindGuid = "-";
+    public string bindName = "-";
+    public int bindInstance = -1;
     public bool hasSpawns;
     public int spawnExplosions;
     public int spawnBigExplosions;
     public int spawnDebris;
     public int launcherCalls;
+    public int outsideRectSpawns;
     public bool hasProduct;
     public int replicaChildFrames = -1;
     public int replicaFrames = -1;
@@ -770,6 +905,7 @@ public sealed class Treadnaught88Model
     private int spawnBigExplosions;
     private int spawnDebris;
     private int launcherCalls;
+    private int outsideRectSpawns;
     private int replicaChildFrames = -1;
     private int replicaFrames = -1;
     private int replicaEnemyStates = -1;
@@ -793,6 +929,11 @@ public sealed class Treadnaught88Model
     private int replicaExhaustParticleMax;
     private string hooks = "-";
     private string error = "-";
+    private string lastBindSource = "none";
+    private int lastBindId = -1;
+    private string lastBindGuid = "-";
+    private string lastBindName = "-";
+    private int lastBindInstance = -1;
 
     public int Samples() { return samples; }
     public int Frames() { return frames; }
@@ -810,6 +951,14 @@ public sealed class Treadnaught88Model
         frames++;
         samples++;
         if (string.IsNullOrEmpty(role) && !string.IsNullOrEmpty(frame.role)) role = frame.role;
+        if (!string.IsNullOrEmpty(frame.bindSource))
+        {
+            lastBindSource = frame.bindSource;
+            lastBindId = frame.bindId;
+            lastBindGuid = frame.bindGuid ?? "-";
+            lastBindName = frame.bindName ?? "-";
+            lastBindInstance = frame.bindInstance;
+        }
         if (!string.IsNullOrEmpty(frame.hooks)) hooks = frame.hooks;
         if (!string.IsNullOrEmpty(frame.error) && frame.error != "-") error = frame.error;
         bossSeen = bossSeen || frame.bossSeen;
@@ -950,6 +1099,7 @@ public sealed class Treadnaught88Model
             if (frame.spawnBigExplosions > spawnBigExplosions) spawnBigExplosions = frame.spawnBigExplosions;
             if (frame.spawnDebris > spawnDebris) spawnDebris = frame.spawnDebris;
             if (frame.launcherCalls > launcherCalls) launcherCalls = frame.launcherCalls;
+            if (frame.outsideRectSpawns > outsideRectSpawns) outsideRectSpawns = frame.outsideRectSpawns;
         }
         if (frame.hasProduct)
         {
@@ -985,7 +1135,10 @@ public sealed class Treadnaught88Model
         text += " clientIntro=" + (sawClientIntro
             ? "seen=" + (clientIntroSeen ? 1 : 0) + " frames=" + clientIntroFrames + " phases=" + IntList(clientPhases)
             : FieldMissing + "client-intro)");
-        text += " entranceGap=UNCOVERED(product-gap:client-boss-intro-gull-only)";
+        // #317 已泛化：原来的 Gull-only gap 不再成立，改为按测量结果分档，不写死「产品缺口」。
+        text += " entranceChannel=" + (sawClientIntro && clientIntroFrames > 0
+            ? "generic(#317)+children(0xAD) witnessed:intro-clip-sprites=" + clientIntroFrames
+            : sawClientIntro ? "generic(#317); no-intro-clip-sprite-witnessed" : "unobserved(no-client-intro-row)");
         return text;
     }
 
@@ -1025,6 +1178,14 @@ public sealed class Treadnaught88Model
         return PhaseAbsent + "no-independent-transition-confirmed)";
     }
 
+    // 绑定读数在三个面上同形：来源 + 产品 id + 这个对象自己的身份，便于和产品日志按
+    // `BOSS-ANIM id=` / `name=TankTreader(Clone)` / instance 对上，而不是只能相信一个标签。
+    private string BindText()
+    {
+        return lastBindSource + "(id=" + lastBindId + ",guid=" + lastBindGuid
+            + ",name=" + lastBindName + ",instance=" + lastBindInstance + ")";
+    }
+
     public string N4()
     {
         if (!sawDeathConfig && !deathSeen && !sawSpawns) return PhaseAbsent + "death-not-reached)";
@@ -1037,16 +1198,28 @@ public sealed class Treadnaught88Model
             : FieldMissing + "death-config)";
         text += " spawns=" + (sawSpawns
             ? spawnExplosions + "/" + spawnBigExplosions + "/" + spawnDebris + " launcherCalls=" + launcherCalls
+              + " excludedOutsideBossRect=" + outsideRectSpawns
             : FieldMissing + "death-spawns)");
-        text += " deathSeen=" + (deathSeen ? 1 : 0) + " deathFrame=" + deathFrame;
-        text += " deathShow=" + (sawDeathShows ? DeathShowDelta() : FieldMissing + "death-shows)");
+        // deathSeen 是原生 HealthHaver 的读数。客机副本不走这条：产品收到移除包后调用该 prefab
+        // 自带的死亡控制器回放（src/EtgMultiplayerBossDeath.cs:60-160），副本随即被移除，
+        // 所以客机这一格写清它是「副本移除路径」，不用 healthHaver 的 0 冒充「没死」。
+        text += " deathSeen=" + (deathSeen ? "1"
+            : role == "A" ? "0" : "0(healthhaver;client-path-is-replica-removal)")
+            + " deathFrame=" + deathFrame;
+        // bossDeathShows 只由客机回放路径累加（src/EtgMultiplayerBossDeath.cs:140），
+        // 主机角色没有这个计数器；主机自己的死亡演出由同行的 spawns/launcherCalls 实测证明。
+        text += " deathShow=" + (sawDeathShows ? DeathShowDelta()
+            : role == "A" ? "not-applicable(host-role)" : FieldMissing + "death-shows)");
         return text;
     }
 
     public string N5()
     {
         if (frames == 0) return PhaseAbsent + "boss-not-observed)";
-        string text = "observed(sample-only) bossSeen=" + (bossSeen ? 1 : 0)
+        // 绑的是谁必须写出来：客机退回房敌人表时那个 actor 不是产品在画的副本，
+        // `replica=seen=1` 会变成假证据（t2 就出现了这条与产品日志矛盾的读数）。
+        string text = "observed(sample-only) bind=" + BindText()
+            + " bossSeen=" + (bossSeen ? 1 : 0)
             + " bossRetired=" + (bossRetired ? 1 : 0)
             + " actorDestroyed=" + (actorDestroyed ? 1 : 0);
         if (role == "A")
@@ -1065,7 +1238,6 @@ public sealed class Treadnaught88Model
         return Summary() + " | unobserved: " + N3()
             + ", client exhaust particles (UNCOVERED(product-gap:treadnaught-exhaust-particles)),"
             + " client hatch pop flyer and pop VFX (UNCOVERED(product-gap:treadnaught-hatch-pop)),"
-            + " client entrance replay (UNCOVERED(product-gap:client-boss-intro-gull-only)),"
             + " boss-specific light/screen/audio (U in the ticket matrix); no acceptance claim";
     }
 
@@ -1101,9 +1273,11 @@ public sealed class Treadnaught88Model
             + " exhaustPaths=" + ClipList(exhaustPaths)
             + " deathSeen=" + (deathSeen ? 1 : 0)
             + " deathFrame=" + deathFrame
+            + " bind=" + BindText()
             + " configured=" + deathExplosions + "/" + deathBigExplosions + "/" + deathDebris
             + " deathSpawns=" + spawnExplosions + "/" + spawnBigExplosions + "/" + spawnDebris
             + " launcherCalls=" + launcherCalls
+            + " outsideRect=" + outsideRectSpawns
             + " replicaSeen=" + (replicaSeen ? 1 : 0)
             + " replicaFrames=" + replicaFrames
             + " replicaChildFrames=" + replicaChildFrames
