@@ -17,6 +17,7 @@ namespace EtgMultiplayer
             public Dungeonator.RoomHandler room;
             public Dungeonator.Dungeon dungeon;
             public bool terminalReceived;
+            public int applies;
         }
         private readonly Dictionary<ushort, BashelliskDeathStream> bashelliskDeathStreams =
             new Dictionary<ushort, BashelliskDeathStream>();
@@ -28,11 +29,25 @@ namespace EtgMultiplayer
             byte[][] packets = BashelliskDeathWire.Encode(capture.frame, ProtocolRevision);
             if (packets == null) throw new InvalidOperationException("Bashellisk death frame rejected");
             foreach (byte[] packet in packets) BroadcastWorldPacket(packet);
+            if (capture.frame.Sequence <= 4 || capture.frame.Ended)
+                LogBoth("Bashellisk death publish seq=" + capture.frame.Sequence
+                    + " parts=" + capture.frame.Parts.Length + " chunks=" + packets.Length
+                    + " ended=" + capture.frame.Ended);
         }
 
+        private int bashelliskDeathPackets, bashelliskDeathInvalid, bashelliskDeathFrames;
         private void HandleBashelliskDeath(byte[] packet)
         {
-            if (!IsClient || !sessionStarted || !BashelliskDeathWire.Valid(packet, ProtocolRevision)) return;
+            // #347: dstrm/dack are the GENERIC death stream counters, not B9. Until this counter
+            // existed a window with zero client views could not be attributed to transport,
+            // assembly or admission at all.
+            bashelliskDeathPackets++;
+            if (!IsClient || !sessionStarted || !BashelliskDeathWire.Valid(packet, ProtocolRevision))
+            {
+                if (++bashelliskDeathInvalid <= 4)
+                    LogBoth("Bashellisk death packet refused [" + BashelliskDeathWire.LastRejection + "]");
+                return;
+            }
             GameManager gm = GameManager.Instance;
             if (gm == null || gm.IsLoadingLevel || gm.Dungeon == null) return;
             ushort id = BitConverter.ToUInt16(packet, 12);
@@ -52,6 +67,10 @@ namespace EtgMultiplayer
             BashelliskDeathWire.Frame frame = stream.assembler.Accept(packet, ProtocolRevision);
             if (frame == null) return;
             stream.frame = frame;
+            bashelliskDeathFrames++;
+            if (bashelliskDeathFrames <= 4)
+                LogBoth("Bashellisk death frame assembled id=" + id + " seq=" + frame.Sequence
+                    + " parts=" + frame.Parts.Length + " ended=" + frame.Ended);
             if (frame.Ended) { stream.closed = true; stream.assembler = null; }
         }
 
@@ -65,11 +84,20 @@ namespace EtgMultiplayer
                     || gm.PrimaryPlayer.CurrentRoom != stream.room);
                 if (!IsClient || !sessionStarted || leave || Time.unscaledTime >= stream.expiresAt)
                 {
+                    if (stream.view != null || stream.resources != null)
+                        LogBoth("Bashellisk death view dropped leave=" + leave + " expired="
+                            + (Time.unscaledTime >= stream.expiresAt) + " terminal=" + stream.terminalReceived);
                     stream.closed = true; stream.frame = null; stream.assembler = null;
                     DisposeBashelliskView(stream);
                 }
                 else if (stream.view != null && stream.frame != null)
                 {
+                    if (stream.applies < 3)
+                    {
+                        stream.applies++;
+                        LogBoth("Bashellisk death view apply parts=" + stream.frame.Parts.Length
+                            + " seq=" + stream.frame.Sequence + " closed=" + stream.closed);
+                    }
                     try
                     {
                         stream.view.Apply(stream.frame);
@@ -98,24 +126,46 @@ namespace EtgMultiplayer
             if (stream.resources != null) { stream.resources.Dispose(); stream.resources = null; }
         }
 
+        private bool BashelliskViewRefused(int id, string reason)
+        {
+            LogBoth("Bashellisk death view refused id=" + id + " reason=" + reason
+                + " streams=" + bashelliskDeathStreams.Count);
+            return false;
+        }
+
         private bool TryBeginBashelliskDeathView(int id, AIActor actor)
         {
-            if (!IsClient || !sessionStarted || id < 0 || id > ushort.MaxValue || actor == null
-                || actor.GetComponent<BashelliskHeadController>() == null) return false;
+            // #347: these gates used to be silent, so a window with no client view could not be
+            // attributed to admission, transport or drawing. Keep the exact refusal reason.
+            if (!IsClient || !sessionStarted || id < 0 || id > ushort.MaxValue) return false;
+            if (actor == null) return false; // unrelated terminal: not a Bashellisk candidate at all
+            if (actor.GetComponent<BashelliskHeadController>() == null)
+            {
+                // Body pickups are separate AIActor owners and legitimately have no head
+                // controller (native85n: id=66..69 were pickups, NOT the head id=25). Log only
+                // Bashellisk-family owners; an unrelated enemy's terminal is not a refusal.
+                if (bashelliskDeathStreams.ContainsKey((ushort)id))
+                    LogBoth("Bashellisk death view skipped id=" + id + " object=" + actor.name
+                        + " guid=" + actor.EnemyGuid + " reason=no-head-controller");
+                return false;
+            }
             GameManager gm = GameManager.Instance;
-            if (gm == null || gm.IsLoadingLevel || gm.Dungeon == null || gm.Dungeon.data == null) return false;
+            if (gm == null || gm.IsLoadingLevel || gm.Dungeon == null || gm.Dungeon.data == null)
+                return BashelliskViewRefused(id, "game-manager-or-dungeon");
             EnemyState state;
-            if (!enemyStates.TryGetValue(id, out state) || !object.ReferenceEquals(state.actor, actor)) return false;
+            if (!enemyStates.TryGetValue(id, out state) || !object.ReferenceEquals(state.actor, actor))
+                return BashelliskViewRefused(id, "enemy-state-mismatch");
             // Replicas have no native ParentRoom registration. Bind the terminal
             // to its authoritative position before the gameplay state is removed.
             IntVector2 cell = new IntVector2(Mathf.FloorToInt(state.net.x), Mathf.FloorToInt(state.net.y));
-            if (!gm.Dungeon.data.CheckInBoundsAndValid(cell)) return false;
+            if (!gm.Dungeon.data.CheckInBoundsAndValid(cell))
+                return BashelliskViewRefused(id, "cell-out-of-bounds " + cell);
             Dungeonator.RoomHandler room = gm.Dungeon.data.GetAbsoluteRoomFromPosition(cell);
-            if (room == null) return false;
+            if (room == null) return BashelliskViewRefused(id, "no-room-at " + cell);
             BashelliskDeathStream stream;
             if (!bashelliskDeathStreams.TryGetValue((ushort)id, out stream))
             {
-                if (bashelliskDeathStreams.Count >= 32) return false;
+                if (bashelliskDeathStreams.Count >= 32) return BashelliskViewRefused(id, "capacity");
                 stream = new BashelliskDeathStream { assembler = new BashelliskDeathWire.Assembler((ushort)id),
                     expiresAt = Time.unscaledTime + 8f };
                 bashelliskDeathStreams.Add((ushort)id, stream);
@@ -140,6 +190,9 @@ namespace EtgMultiplayer
                 }
                 foreach (Renderer renderer in actor.GetComponentsInChildren<Renderer>(true)) renderer.enabled = false;
                 UnityEngine.Object.Destroy(actor.gameObject);
+                LogBoth("Bashellisk death view created id=" + id + " packets=" + bashelliskDeathPackets
+                    + " invalid=" + bashelliskDeathInvalid + " frames=" + bashelliskDeathFrames
+                    + " hasFrame=" + (stream.frame != null) + " closed=" + stream.closed);
                 return true;
             }
             catch (Exception error)

@@ -29,10 +29,10 @@ $checks = [int]$summary[0].Groups[1].Value
 $baseline.Trim()
 $mutants = @(
     @('native-room', 'stream.room = room;', 'stream.room = actor.ParentRoom;', 'unregistered replica uses authoritative room'),
-    @('native-registration', '|| actor.GetComponent<BashelliskHeadController>() == null)', '|| actor.GetComponent<BashelliskHeadController>() == null || actor.ParentRoom == null)', 'terminal retires only replica after provenance'),
+    @('native-registration', 'if (actor.GetComponent<BashelliskHeadController>() == null)', 'if (actor.GetComponent<BashelliskHeadController>() == null || actor.ParentRoom == null)', 'terminal retires only replica after provenance'),
     @('actor-provenance', ' || !object.ReferenceEquals(state.actor, actor)', '', 'replacement cannot borrow terminal provenance'),
-    @('bounds', 'if (!gm.Dungeon.data.CheckInBoundsAndValid(cell)) return false;', '', 'invalid cell cannot resolve room'),
-    @('missing-room', 'if (room == null) return false;', '', 'unresolved room preserves fallback'),
+    @('bounds', 'if (!gm.Dungeon.data.CheckInBoundsAndValid(cell))', 'if (false)', 'invalid cell cannot resolve room'),
+    @('missing-room', 'if (room == null) return BashelliskViewRefused(id, "no-room-at " + cell);', '', 'unresolved room preserves fallback'),
     @('terminal-gate', 'if (stream.frame.Ended) DisposeBashelliskView(stream);', '', 'end disposes view'),
     @('room-exit', '|| gm.PrimaryPlayer.CurrentRoom != stream.room', '', 'departure closes view'),
     @('late-reopen', 'if (stream.closed) return;', 'if (stream.closed) { stream.closed = false; stream.assembler = new BashelliskDeathWire.Assembler(id); }', 'terminal cannot reopen'),

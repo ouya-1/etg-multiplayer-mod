@@ -84,7 +84,11 @@ $integrationMutants = @(
         'int kind = vfxSchema
                 ? (source.shader == shaders[VfxCutout] ? Lit','legacy capture 0'),
     @('runtime-presentation-flag',6,'part.Flags |= BashelliskDeathWire.FlagRuntimePresentation;',
-        '','legacy runtime sorting reaches the peer')
+        '','legacy runtime sorting reaches the peer'),
+    @('shadow-candidate-presentation-gate',1,'if (found != null && !object.ReferenceEquals(found.Source, source)',
+        'if (false','shadow candidates still ambiguous without presentation'),
+    @('runtime-presentation-layer',0,'sprite.gameObject.layer = part.Layer;',
+        'sprite.gameObject.layer = 0;','shadow candidates resolve with runtime presentation')
 )
 $integrationResults = foreach ($m in $integrationMutants) {
     $sourceIndex = [int]$m[1]

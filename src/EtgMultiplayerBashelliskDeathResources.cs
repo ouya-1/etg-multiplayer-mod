@@ -180,14 +180,15 @@ namespace EtgMultiplayer
             // so a legitimate native effect threw and the capture tick dropped the WHOLE death
             // stream. Now an out-of-catalog material simply means "render from the declared legacy
             // resource"; identity admission below stays closed.
-            ResolveLegacyForCapture(sprite, key);
+            ResolveLegacyForCapture(sprite, key, presentation);
             return null;
         }
 
         // Same admission inputs as Resolve(): declared collection, sprite kind and override flag.
         // Two different authored sources that both match are still ambiguous and refused; a single
         // source registered for several animation collections is not (it is the same object).
-        private Resource ResolveLegacyForCapture(tk2dBaseSprite sprite, uint key)
+        private Resource ResolveLegacyForCapture(tk2dBaseSprite sprite, uint key,
+            BashelliskDeathWire.Part presentation)
         {
             List<Resource> entries;
             if (!resources.TryGetValue(key, out entries))
@@ -209,7 +210,17 @@ namespace EtgMultiplayer
                 if ((source is tk2dClippedSprite) != clipped
                     || source.usesOverrideMaterial != sprite.usesOverrideMaterial) continue;
                 if (source.usesOverrideMaterial && source.renderer.sharedMaterial == null) continue;
-                if (found != null && !object.ReferenceEquals(found.Source, source))
+                // #347 native window native85h: the shadow under a dying segment shares
+                // Shadow_Collection with other authored shadows, so several DIFFERENT sources
+                // match the same collection/kind/override. When the part carries the runtime
+                // presentation channel those sources are equivalent for this sprite (layer, sorting,
+                // tilt and the non-override material all come from the live sample), and ResolveCore
+                // already accepts exactly that case on the peer. Keep the ambiguity refusal for the
+                // old call shape and whenever override-material identity still selects a source.
+                if (found != null && !object.ReferenceEquals(found.Source, source)
+                    && (presentation == null || !presentation.HasPresentation
+                        || (source.usesOverrideMaterial
+                            && found.Source.renderer.sharedMaterial != source.renderer.sharedMaterial)))
                     throw new InvalidOperationException("Bashellisk legacy capture candidate ambiguous ["
                         + DescribeSampledMaterial(sprite) + "]");
                 found = candidate;
@@ -409,6 +420,7 @@ namespace EtgMultiplayer
                 if (found != null && part.Material == null && ((!part.HasPresentation
                     && (found.Source.gameObject.layer != source.gameObject.layer
                         || found.Source.SortingOrder != source.SortingOrder
+                        || found.Source.renderer.sortingLayerID != source.renderer.sortingLayerID
                         || found.Source.ignoresTiltworldDepth != source.ignoresTiltworldDepth))
                     || (source.usesOverrideMaterial && found.Source.renderer.sharedMaterial != source.renderer.sharedMaterial)))
                     throw new InvalidOperationException("Bashellisk material or layer ambiguous");

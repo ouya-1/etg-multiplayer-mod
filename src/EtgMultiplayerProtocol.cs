@@ -567,7 +567,7 @@ namespace EtgMultiplayer
         // 142（2026-10-26：#347/#85 Bashellisk 逐节死亡）：0xB9 记录新增 Flags bit5「运行时表现」，
         // 复用 +52..+76 中普通精灵未使用的字节携带 layer/sortingLayerID/sortingOrder/ignoreTilt；
         // 旧 141 端在 Flags 掩码处拒收，故升版，不静默混跑。
-        public const byte Revision = 142;
+        public const byte Revision = 143;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

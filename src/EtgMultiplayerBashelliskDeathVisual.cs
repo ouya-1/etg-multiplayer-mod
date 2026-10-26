@@ -170,6 +170,7 @@ namespace EtgMultiplayer
                     }
                     if (part.HasPresentation)
                     {
+                        sprite.gameObject.layer = part.Layer;
                         sprite.renderer.sortingLayerID = part.SortingLayer;
                         sprite.SortingOrder = part.SortingOrder;
                     }
@@ -219,7 +220,8 @@ namespace EtgMultiplayer
             // #347: the host's runtime presentation wins over the authored default when it is
             // carried, including for legacy parts that have no material descriptor. Without this a
             // native effect that re-sorts itself was silently drawn with the prefab's values.
-            sprite.gameObject.layer = part.Material == null ? resource.Source.gameObject.layer : part.Material.Layer;
+            sprite.gameObject.layer = part.HasPresentation ? part.Layer
+                : part.Material == null ? resource.Source.gameObject.layer : part.Material.Layer;
             sprite.ignoresTiltworldDepth = part.HasPresentation ? part.IgnoreTilt : part.Material == null
                 ? resource.Source.ignoresTiltworldDepth : part.Material.IgnoreTilt;
             sprite.SortingOrder = part.HasPresentation ? part.SortingOrder : part.Material == null

@@ -10,6 +10,7 @@ namespace UnityEngine
     {
         public bool activeInHierarchy = true;
         public string name = "";
+        public int layer;
         public readonly List<object> components = new List<object>();
         public Transform transform;
         public GameObject() { transform = new Transform { gameObject = this }; }
@@ -249,6 +250,36 @@ public static class BashelliskDeathSamplerTests
         source = new BashelliskDeathSampler();
         for (int i = 0; i < 255; i++) source.Sample(0, new[] { Root() }, false);
         Reject(() => source.Sample(0, new[] { Root() }, false), "identity capacity");
+        // #347 native85k/l: the presentation extension lives at +52..+63 while a CLIPPED sprite's
+        // four floats occupy +64..+76. A reserved-zero check over +75/+76 therefore rejects a legal
+        // clipped part (and drops the whole death stream). Encode+Valid must accept it.
+        var clippedRoot = Root();
+        var clipped = new tk2dClippedSprite {
+            gameObject = clippedRoot, renderer = (Renderer)clippedRoot.components[1], spriteId = 17,
+            Collection = clippedRoot.GetComponentsInChildren<tk2dBaseSprite>(true)[0].Collection,
+            scale = new Vector3 { x = 1, y = 1 }, SortingOrder = -3,
+            clipBottomLeft = new Vector2 { x = .25f, y = .125f },
+            clipTopRight = new Vector2 { x = .75f, y = .875f } };
+        clipped.transform.lossyScale = new Vector3 { x = 1, y = 1 };
+        clipped.gameObject.layer = 22;
+        clippedRoot.components[0] = clipped;
+        var presented = new BashelliskDeathSampler(null, null, true);
+        var presentedFrame = presented.Sample(42, new[] { clippedRoot }, false);
+        Check(presentedFrame.Parts.Length == 1
+            && presentedFrame.Parts[0].Kind == BashelliskDeathWire.KindClippedSprite
+            && presentedFrame.Parts[0].HasPresentation && presentedFrame.Parts[0].Layer == 22,
+            "clipped presentation sampled");
+        var presentedPackets = BashelliskDeathWire.Encode(presentedFrame, WireProtocol.Revision);
+        Check(presentedPackets != null, "clipped presentation encodes: " + BashelliskDeathWire.LastRejection);
+        if (presentedPackets != null)
+        {
+            var assembler = new BashelliskDeathWire.Assembler(42);
+            BashelliskDeathWire.Frame decoded = null;
+            foreach (var packet in presentedPackets) decoded = assembler.Accept(packet, WireProtocol.Revision) ?? decoded;
+            Check(decoded != null && decoded.Parts[0].HasPresentation
+                && decoded.Parts[0].SortingOrder == -3 && decoded.Parts[0].Layer == 22
+                && decoded.Parts[0].ClipTop == .875f, "clipped presentation roundtrip");
+        }
         Console.WriteLine("BASHELLISK-SAMPLER PASS checks=" + checks + " nativeUnityExecution=False");
     }
 }

@@ -222,6 +222,9 @@ namespace EtgMultiplayer
                             part.SortingLayer = sprite.renderer.sortingLayerID;
                             part.SortingOrder = checked((short)sprite.SortingOrder);
                             part.IgnoreTilt = sprite.ignoresTiltworldDepth;
+                            if (sprite.gameObject.layer < 0 || sprite.gameObject.layer > 31)
+                                throw new InvalidOperationException("Bashellisk presentation layer unavailable");
+                            part.Layer = (byte)sprite.gameObject.layer;
                         }
                         try
                         {
@@ -294,7 +297,8 @@ namespace EtgMultiplayer
                 Enemy = enemy, Sequence = sequence, Ended = ended, Parts = parts.ToArray()
             };
             if (BashelliskDeathWire.Encode(frame, WireProtocol.Revision) == null)
-                throw new InvalidOperationException("Bashellisk sampled pose rejected");
+                throw new InvalidOperationException("Bashellisk sampled pose rejected ["
+                    + BashelliskDeathWire.LastRejection + " parts=" + frame.Parts.Length + "]");
             return frame;
         }
         private GameObject ParticleRoot(Renderer renderer)

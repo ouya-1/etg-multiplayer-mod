@@ -75,7 +75,7 @@ public static class BashelliskDeathMaterialIntegrationTests
         public readonly tk2dSpriteCollectionData collection = new tk2dSpriteCollectionData { name = "vfx-native" };
         public readonly tk2dSpriteCollectionData platform = new tk2dSpriteCollectionData { name = "vfx-platform" };
         public readonly BashelliskDeathResources resources;
-        public VfxPeer()
+        public VfxPeer(int secondShadow = 0)
         {
             collection.inst = platform;
             var shader = ShaderCache.Acquire(BashelliskDeathMaterials.VfxCutoutShaderName);
@@ -96,6 +96,19 @@ public static class BashelliskDeathMaterialIntegrationTests
             // runtime-presentation assertion cannot pass by inheriting the prefab value.
             source.ignoresTiltworldDepth = false;
             source.gameObject.components.Add(source);
+            if (secondShadow != 0)
+            {
+                // #347 native85h: `shadow` / Shadow_Collection has more than one authored source.
+                // A second, differently presented sprite under the same collection is enough to
+                // reproduce the old "legacy capture candidate ambiguous" refusal.
+                var shadow = new tk2dSprite { Collection = collection };
+                shadow.renderer.sharedMaterial = platform.materialInsts[0];
+                shadow.gameObject.layer = secondShadow == 2 ? 22 : 7;
+                shadow.SortingOrder = secondShadow == 2 ? -17 : 2;
+                shadow.ignoresTiltworldDepth = secondShadow == 2 && source.ignoresTiltworldDepth;
+                shadow.renderer.sortingLayerID = 99;
+                source.gameObject.components.Add(shadow);
+            }
             source.gameObject.components.Add(new BashelliskHeadController());
             source.gameObject.components.Add(new BashelliskDeathController());
             resources = new BashelliskDeathResources(new AIActor { gameObject = source.gameObject });
@@ -414,6 +427,60 @@ public static class BashelliskDeathMaterialIntegrationTests
                 live.gameObject.layer = 22; live.renderer.sortingLayerID = -1981987969;
                 var state = host.resources.CaptureMaterial(live);
                 return state != null && state.Layer == 22 && state.SortingLayer == -1981987969;
+            }
+        });
+        // #347 native window native85h: a dying segment's `shadow` (Shadow_Collection id=17,
+        // Brave/LitTk2dCustomFalloffTintableTilted, override=0) has no catalog descriptor AND
+        // several authored sources. Capture threw "legacy capture candidate ambiguous" and the
+        // whole death stream was dropped even though the part already carried runtime presentation.
+        Case("shadow candidates resolve with runtime presentation", () => {
+            using (var host = new VfxPeer(1))
+            using (var view = new BashelliskDeathVisual(42, host.resources))
+            {
+                var live = host.Live();
+                live.usesOverrideMaterial = false;
+                // Out-of-catalog shader => the legacy path is mandatory, as for the real shadow.
+                live.renderer.sharedMaterial = new Material(new Shader {
+                    name = "Brave/LitTk2dCustomFalloffTintableTilted" }) { mainTexture = new Texture() };
+                live.SortingOrder = 2; live.renderer.sortingLayerID = -1981987969;
+                live.gameObject.layer = 22; live.ignoresTiltworldDepth = true;
+                var sampler = new BashelliskDeathSampler(host.resources.DeclaredParticles,
+                    host.resources.CaptureMaterial, true, host.resources.CaptureMaterial);
+                var decoded = RoundTrip(sampler.Sample(42, new[] { live.gameObject }, false));
+                if (decoded == null || decoded.Parts.Length != 1) return false;
+                var part = decoded.Parts[0];
+                if (part.Material != null || !part.HasPresentation || part.Layer != 22) return false;
+                if (!view.Apply(decoded)) return false;
+                var drawn = Drawn();
+                if (drawn == null) return false;
+                // The peer must draw the LIVE presentation, not either authored shadow's values.
+                return drawn.renderer.sortingLayerID == -1981987969
+                    && drawn.SortingOrder == 2 && drawn.gameObject.layer == 22
+                    && drawn.ignoresTiltworldDepth;
+            }
+        });
+        // Independent review: the peer's no-presentation ambiguity check must include the
+        // renderer sorting layer, not only layer/order/tilt. These two authored sources differ
+        // ONLY there, so the old ResolveCore silently picked the last prefab.
+        Case("legacy peer refuses sorting-layer-only ambiguity", () => {
+            using (var host = new VfxPeer(2))
+            {
+                var part = new BashelliskDeathWire.Part { Id = 0,
+                    Collection = BossChildrenWire.Key("vfx-native"), Sprite = 0, Flags = 1 };
+                // No descriptor, no bit5: the peer must not guess between the two authored sources.
+                return Reject(() => host.resources.Resolve(part));
+            }
+        });
+        Case("shadow candidates still ambiguous without presentation", () => {
+            using (var host = new VfxPeer(1))
+            {
+                var live = host.Live();
+                live.usesOverrideMaterial = false;
+                live.renderer.sharedMaterial = new Material(new Shader {
+                    name = "Brave/LitTk2dCustomFalloffTintableTilted" }) { mainTexture = new Texture() };
+                // The legacy one-argument call shape must keep failing closed: nothing on the wire
+                // could otherwise distinguish the two authored sources.
+                return Reject(() => host.resources.CaptureMaterial(live));
             }
         });
         Case("legacy runtime sorting reaches the peer", () => {
