@@ -31,8 +31,8 @@ public static class DragunSummaryHarness
     private static int negativeControls;
     private static int phaseAbsentCases;
     // denominators are declared here so a shrinking suite cannot shrink its own evidence
-    private const int ExpectedNegativeControls = 4;
-    private const int ExpectedPhaseAbsentCases = 2;
+    private const int ExpectedNegativeControls = 8;
+    private const int ExpectedPhaseAbsentCases = 4;
     private static void NegativeControl(bool ok, string label)
     {
         negativeControls++;
@@ -189,19 +189,77 @@ public static class DragunSummaryHarness
         Check(introVerdict.IndexOf("verdict=INCOMPLETE(phase-absent:3,4)", StringComparison.Ordinal) >= 0, "S6 absent required phase blocks pass");
         Check(introVerdict.IndexOf("missing=[3,4]", StringComparison.Ordinal) >= 0, "S6 missing list echoed");
         Check(introVerdict.IndexOf("n5=phase-absent:5", StringComparison.Ordinal) >= 0, "S6 n5 absent echoed");
+        // ---- S9: role scoping. A peer receipt must be judged against the peer's own inventory.
+        // Before this, a *perfect* client window reported unobserved(input-missing:host*) on every
+        // host-only cell and could never pass, so no dual-end Dragun window was winnable.
+        DragunObservationSummary.Host bHost = new DragunObservationSummary.Host();
+        bHost.Role = "B";                       // this receipt is the client's own
+        DragunObservationSummary.Client bClient = new DragunObservationSummary.Client();
+        bClient.BodyOn = 200; bClient.BodyOff = 20; bClient.IntroFrames = 24; bClient.TransitionFrames = 10;
+        bClient.Samples = 90; bClient.CrackMax = 0.8f; bClient.FadeMin = 0.02f;
+        bClient.AmbientFirst = 0.45f; bClient.AmbientMax = 0.9f; bClient.AmbientLast = 0.45f;
+        bClient.NearDeathSeen = true; bClient.DeathSeen = true; bClient.Retired = true; bClient.Seen = true;
+        bClient.IntroDummyId = 401; bClient.TransitionDummyId = 402;
+        DragunObservationSummary.Result bFull = DragunObservationSummary.Build(bHost, bClient, FullInputs());
+        Check(bFull.Status.IndexOf("input-missing", StringComparison.Ordinal) < 0, "S9 client status has no input-missing");
+        string bVerdict = DragunObservationSummary.WindowVerdict(bFull);
+        Check(bVerdict.IndexOf("role=B", StringComparison.Ordinal) >= 0, "S9 client verdict is role scoped");
+        Check(bVerdict.IndexOf("verdict=PASS", StringComparison.Ordinal) >= 0, "S9 client full window passes");
+        Check(bVerdict.IndexOf("fields=" + DragunObservationSummary.ClientFieldCount, StringComparison.Ordinal) >= 0, "S9 client denominator echoed");
+        Check(bFull.N[0].IndexOf("hostIntroClip", StringComparison.Ordinal) < 0, "S9 no authority cell on the peer line");
+        Check(bFull.N[0].IndexOf("clientPhases=3", StringComparison.Ordinal) >= 0, "S9 client cell present");
+        Check(full.N[2].IndexOf("client", StringComparison.Ordinal) < 0, "S9 no peer cell on the authority line");
+        // peer death phase must be readable on its own, not inherited from retirement
+        DragunObservationSummary.Client bClientNoDeath = new DragunObservationSummary.Client();
+        bClientNoDeath.BodyOn = 200; bClientNoDeath.BodyOff = 20; bClientNoDeath.IntroFrames = 24;
+        bClientNoDeath.TransitionFrames = 10; bClientNoDeath.Samples = 90; bClientNoDeath.CrackMax = 0.8f;
+        bClientNoDeath.FadeMin = 0.02f; bClientNoDeath.AmbientFirst = 0.45f;
+        bClientNoDeath.AmbientMax = 0.9f; bClientNoDeath.AmbientLast = 0.45f;
+        bClientNoDeath.NearDeathSeen = true; bClientNoDeath.IntroDummyId = 401; bClientNoDeath.TransitionDummyId = 402;
+        DragunObservationSummary.Result bNoDeath = DragunObservationSummary.Build(bHost, bClientNoDeath, FullInputs());
+        PhaseAbsentCase(bNoDeath.N[3] == "unobserved(phase-absent)", "S9 client death absent without a death reading");
+        PhaseAbsentCase(DragunObservationSummary.WindowVerdict(bNoDeath).IndexOf("verdict=INCOMPLETE(phase-absent:4)",
+            StringComparison.Ordinal) >= 0, "S9 client missing death blocks pass");
+        // negative control: the peer's crack input destroyed must not silently read as 0
+        DragunObservationSummary.Client bBroken = new DragunObservationSummary.Client();
+        bBroken.BodyOn = 200; bBroken.BodyOff = 20; bBroken.IntroFrames = 24; bBroken.TransitionFrames = 10;
+        bBroken.Samples = 90; bBroken.CrackMax = float.NaN; bBroken.FadeMin = 0.02f;
+        bBroken.AmbientFirst = 0.45f; bBroken.AmbientMax = 0.9f; bBroken.AmbientLast = 0.45f;
+        bBroken.NearDeathSeen = true; bBroken.DeathSeen = true; bBroken.Retired = true; bBroken.Seen = true;
+        bBroken.IntroDummyId = 401; bBroken.TransitionDummyId = 402;
+        DragunObservationSummary.Result bNeg = DragunObservationSummary.Build(bHost, bBroken, FullInputs());
+        NegativeControl(bNeg.Status == "INCOMPLETE(input-missing)", "S9 client input-missing status");
+        NegativeControl(bNeg.N[1].IndexOf("unobserved(input-missing:crack)", StringComparison.Ordinal) >= 0, "S9 client flags crack");
+        Check(DragunObservationSummary.WindowVerdict(bNeg).IndexOf("verdict=INCOMPLETE(input-missing)", StringComparison.Ordinal) >= 0, "S9 client missing input blocks pass");
+        // negative control: an unknown role must not borrow either inventory
+        DragunObservationSummary.Host unknownHost = new DragunObservationSummary.Host();
+        unknownHost.Role = "Z";
+        DragunObservationSummary.Result unknown = DragunObservationSummary.Build(unknownHost, bClient, FullInputs());
+        NegativeControl(unknown.Status == "INCOMPLETE(role-unknown)", "S9 unknown role is named");
+        NegativeControl(unknown.N[0] == "unobserved(role-unknown)", "S9 unknown role emits no empty line");
+        Check(DragunObservationSummary.WindowVerdict(unknown).IndexOf("verdict=INCOMPLETE(role-unknown)", StringComparison.Ordinal) >= 0, "S9 unknown role blocks pass");
+        Check(bFull.N[4].IndexOf("clientSamples=", StringComparison.Ordinal) >= 0, "S9 client sample denominator present");
+        Check(bVerdict.IndexOf("concrete=" + DragunObservationSummary.ClientFieldCount, StringComparison.Ordinal) >= 0,
+            "S9 client all-concrete arithmetic");
         // arithmetic: concrete + phaseAbsent + inputMissing == FieldCount, on all three verdicts
-        string[] verdicts = { fullVerdict, missingInputVerdict, introVerdict };
+        string[] verdicts = { fullVerdict, missingInputVerdict, introVerdict, bVerdict,
+            DragunObservationSummary.WindowVerdict(bNoDeath), DragunObservationSummary.WindowVerdict(bNeg) };
         for (int v = 0; v < verdicts.Length; v++)
         {
-            int c = 0, p2 = 0, m2 = 0;
+            int c = 0, p2 = 0, m2 = 0, denom = -1;
+            // The denominator is read from the line itself: the authority and the peer have
+            // different inventories, so a hard-coded FieldCount would silently stop checking one
+            // of the two roles.
             string[] parts = verdicts[v].Split(' ');
             for (int q = 0; q < parts.Length; q++)
             {
                 if (parts[q].StartsWith("concrete=", StringComparison.Ordinal)) c = int.Parse(parts[q].Substring(9));
                 if (parts[q].StartsWith("phaseAbsent=", StringComparison.Ordinal)) p2 = int.Parse(parts[q].Substring(12));
                 if (parts[q].StartsWith("inputMissing=", StringComparison.Ordinal)) m2 = int.Parse(parts[q].Substring(13));
+                if (parts[q].StartsWith("fields=", StringComparison.Ordinal)) denom = int.Parse(parts[q].Substring(7));
             }
-            Check(c + p2 + m2 == DragunObservationSummary.FieldCount, "S6 arithmetic v" + v);
+            Check(denom > 0, "S6 denominator present v" + v);
+            Check(c + p2 + m2 == denom, "S6 arithmetic v" + v);
         }
         // S7: sentinel leak - a raw -1 / NaN must never reach the receipt lines
         string[] receipt = { full.N[0], full.N[1], full.N[2], full.N[3], full.N[4], fullVerdict,
@@ -212,7 +270,23 @@ public static class DragunSummaryHarness
         Check(DragunObservationSummary.FieldNamesN1.Length + DragunObservationSummary.FieldNamesN2.Length
             + DragunObservationSummary.FieldNamesN3.Length + DragunObservationSummary.FieldNamesN4.Length
             + DragunObservationSummary.FieldNamesN5.Length == DragunObservationSummary.FieldCount,
-            "S8 field inventory drift");
+            "S8 authority field inventory drift");
+        Check(DragunObservationSummary.ClientFieldNamesN1.Length + DragunObservationSummary.ClientFieldNamesN2.Length
+            + DragunObservationSummary.ClientFieldNamesN3.Length + DragunObservationSummary.ClientFieldNamesN4.Length
+            + DragunObservationSummary.ClientFieldNamesN5.Length == DragunObservationSummary.ClientFieldCount,
+            "S8 client field inventory drift");
+        // the two inventories must not share a cell name: a shared name means one role is being
+        // judged against the other role's contract again
+        bool disjoint = true;
+        for (int ia = 0; ia < 5; ia++)
+        {
+            string[] an = DragunObservationSummary.InventoryFor("A", ia);
+            string[] bn = DragunObservationSummary.InventoryFor("B", ia);
+            for (int x = 0; x < an.Length; x++)
+                for (int y = 0; y < bn.Length; y++)
+                    if (an[x] == bn[y]) disjoint = false;
+        }
+        Check(disjoint, "S8 role inventories are disjoint");
         Check(negativeControls == ExpectedNegativeControls, "S8 negative control count");
         Check(phaseAbsentCases == ExpectedPhaseAbsentCases, "S8 phase-absent case count");
         Check(fullVerdict.IndexOf("=-1", StringComparison.Ordinal) < 0 && fullVerdict.IndexOf("=NaN", StringComparison.Ordinal) < 0, "S8 verdict leak free");

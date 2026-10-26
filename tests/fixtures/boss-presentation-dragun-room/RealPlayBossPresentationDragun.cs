@@ -63,6 +63,10 @@ public sealed partial class RealPlayProbe
     private float DrHostZoomMin = -1f, DrHostFadeMin = -1f, DrHostFadeMinNearDeath = -1f;
     private float DrHostAmbientFirst = -1f, DrHostAmbientMin = -1f, DrHostAmbientMax = -1f, DrHostAmbientLast = -1f;
     private bool DrClientSeen, DrClientBodySeen, DrClientRetired, DrClientNearDeathSeen;
+    // The peer's death channel is replica removal: it never runs DraGunDeathController. Kept
+    // separate from DrClientRetired so a receipt can show death before retirement is observed.
+    private bool DrClientDeathSeen;
+    private int DrClientDeathFrame = -1;
     private int DrClientBodyOnFrames, DrClientBodyOffFrames, DrClientIntroFrames, DrClientTransitionFrames;
     private int DrClientIntroDummyId = -1, DrClientTransitionDummyId = -1;
     private float DrClientCrackMax = -1f, DrClientFadeMin = 1f;
@@ -85,9 +89,15 @@ public sealed partial class RealPlayProbe
                 next = Time.realtimeSinceStartup + 0.5f;
                 SampleDragunPresentation(room, "fight");
             }
-            if (DrHostDeathViewSeen && postDeathUntil < 0f) postDeathUntil = Time.realtimeSinceStartup + 20f;
-            bool bothDone = role == "A" ? (DrHostRetired && DrClientRetired) : (DrClientRetired && DrHostRetired);
-            if (bothDone && postDeathUntil > 0f && Time.realtimeSinceStartup > postDeathUntil) break;
+            // Role-scoped: the client never runs the authority sampler, so DrHostDeathViewSeen and
+            // DrHostRetired stay false on the peer and the old condition could only ever be met on
+            // the host. The peer's death edge is its own replica removal, and it holds on that.
+            bool deathEdge = role == "A" ? DrHostDeathViewSeen : DrClientDeathSeen;
+            bool retired = role == "A" ? DrHostRetired : DrClientRetired;
+            if (deathEdge && postDeathUntil < 0f) postDeathUntil = Time.realtimeSinceStartup + 20f;
+            // Retirement is the last phase the receipt can carry; do not exit before a retirement
+            // sample exists, or N5 in the receipt would be a reading the window never took.
+            if (retired && postDeathUntil > 0f && Time.realtimeSinceStartup > postDeathUntil) break;
             if (postDeathUntil > 0f && Time.realtimeSinceStartup > postDeathUntil + 25f) break;
             yield return null;
         }
@@ -214,8 +224,26 @@ public sealed partial class RealPlayProbe
         AIActor replica = bpDrReplica != null && !bpDrReplica.IsGone ? bpDrReplica : BossFixtureFindReplicaBoss();
         if (replica == null)
         {
-            if (DrClientSeen) DrClientRetired = true;
+            if (DrClientSeen)
+            {
+                if (!DrClientDeathSeen)
+                {
+                    DrClientDeathSeen = true;
+                    DrClientDeathFrame = Time.frameCount;
+                    BossFixtureLogBoth("DRAGUN-CLIENT-DEATH role=" + role + " frame=" + DrClientDeathFrame);
+                }
+                DrClientRetired = true;
+            }
             return;
+        }
+        // A replica whose health reached zero is dead even while its object still exists; the
+        // peer keeps drawing the corpse until the product removes it.
+        if (replica.healthHaver != null && replica.healthHaver.IsDead && !DrClientDeathSeen)
+        {
+            DrClientDeathSeen = true;
+            DrClientDeathFrame = Time.frameCount;
+            BossFixtureLogBoth("DRAGUN-CLIENT-DEATH role=" + role + " frame=" + DrClientDeathFrame
+                + " via=healthHaver");
         }
         if (bpDrReplica == null) bpDrReplica = replica;
         DrClientSeen = true;
@@ -306,6 +334,7 @@ public sealed partial class RealPlayProbe
         client.AmbientMax = DrOrNaN(DrClientAmbientMax);
         client.AmbientLast = DrOrNaN(DrClientAmbientLast);
         client.NearDeathSeen = DrClientNearDeathSeen;
+        client.DeathSeen = DrClientDeathSeen;
         client.Retired = DrClientRetired;
         client.Seen = DrClientSeen;
         client.IntroDummyId = DrClientIntroDummyId;
@@ -324,6 +353,10 @@ public sealed partial class RealPlayProbe
         DragunObservation.N5 = result.N[4];
         DragunObservation.status = result.Status;
         DragunObservation.notes = result.Notes + " product=" + DrProduct + " room=" + DrRoom;
+        // The wrapper must not re-derive the verdict in PowerShell: notes2 carries the one
+        // role-scoped WindowVerdict line so the receipt proves what was judged and against
+        // which inventory. tests/test_dragun_observation_summary.ps1 pins that verdict.
+        DragunObservation.notes2 = DragunObservationSummary.WindowVerdict(result);
         BossFixtureLogBoth("DRAGUN-RESULT " + DragunObservation.notes);
         BossFixtureLogBoth("DRAGUN-N1 " + DragunObservation.N1);
         BossFixtureLogBoth("DRAGUN-N2 " + DragunObservation.N2);

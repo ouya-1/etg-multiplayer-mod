@@ -2016,6 +2016,9 @@ public static class DragunObservationSummary
         public float CrackMax = float.NaN, FadeMin = float.NaN;
         public float AmbientFirst = float.NaN, AmbientMax = float.NaN, AmbientLast = float.NaN;
         public bool NearDeathSeen, Retired, Seen;
+        // The peer never runs DraGunDeathController, so its death evidence is the replica going away.
+        // Keeping it a separate flag from Retired lets a receipt show death without retirement.
+        public bool DeathSeen;
         public int IntroDummyId = -1, TransitionDummyId = -1;
     }
 
@@ -2032,6 +2035,15 @@ public static class DragunObservationSummary
         public string Status = "INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)";
         public string Notes = "";
         public bool AnyInputMissing;
+        // Role-scoped verdict. A host-only cell is not observable on the peer receipt and a
+        // peer-only cell is not observable on the authority receipt, so judging one role's line
+        // against the other role's inventory reports unobserved(input-missing:*) on a peer that
+        // measured everything it could measure. Each receipt therefore carries only its own
+        // role's closed inventory and its own required-phase set; the wrapper demands both
+        // receipts, so the union still covers every cell of the ticket matrix.
+        public string Role = "A";
+        public int FieldCount;
+        public int[] Required = new int[0];
     }
 
     private const string MissingAmbient = "ambient";
@@ -2062,67 +2074,194 @@ public static class DragunObservationSummary
         return !string.IsNullOrEmpty(text) && text.IndexOf("input-missing", System.StringComparison.Ordinal) < 0;
     }
 
+    private static string Flag(bool value) { return value ? "1" : "0"; }
+
+    private static string Delta(float first, float last)
+    {
+        if (float.IsNaN(first) || float.IsNaN(last)) return "unobserved(input-missing:" + MissingAmbient + ")";
+        return (last - first).ToString("0.000", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static void Put(System.Collections.Generic.Dictionary<string, string> values, string name, string value)
+    {
+        values[name] = value;
+    }
+
+    // The line is emitted *from* the role's closed inventory, so an inventory name can never be
+    // silently dropped and a stray token can never be added: the gate's field-set comparison is a
+    // real contract instead of a documentation claim.
+    private static string Emit(string[] names, System.Collections.Generic.Dictionary<string, string> values)
+    {
+        string text = "";
+        for (int i = 0; i < names.Length; i++)
+        {
+            if (i > 0) text += " ";
+            string value;
+            if (!values.TryGetValue(names[i], out value))
+                value = "unobserved(input-missing:" + names[i] + ")";
+            text += names[i] + "=" + value;
+        }
+        return text;
+    }
+
+    // ---- authority (A) inventory: what the host process can actually sample ----
+    public static readonly string[] FieldNamesN1 = { "introSeen", "startFrame", "endFrame", "hostIntroClip",
+        "hostIntroDummyId", "hostBodyOffFrames" };
+    public static readonly string[] FieldNamesN2 = { "hostBodyClip", "hostBodyOnFrames", "crackMax", "charMax" };
+    public static readonly string[] FieldNamesN3 = { "nearDeathFrames", "transitionFrames", "transitionClip",
+        "transitionDummyId", "whiteFlashMin", "ambientFirst", "ambientMax" };
+    public static readonly string[] FieldNamesN4 = { "hostDead", "deathClip", "deathDummyId", "crackMax",
+        "deathFadeMin", "deathView", "bridgeTerminal", "hpFirst", "hpLast" };
+    public static readonly string[] FieldNamesN5 = { "hostRetired", "ambientRestoredDelta", "samples" };
+    public const int FieldCount = 29;
+
+    // ---- peer (B) inventory: only the replica, its 0xAD children and the replayed screen state ----
+    public static readonly string[] ClientFieldNamesN1 = { "clientPhases", "clientIntroSprites",
+        "clientIntroFrames", "clientIntroDummyId" };
+    public static readonly string[] ClientFieldNamesN2 = { "clientBodyOnFrames", "clientBodyOffFrames",
+        "clientCrackMax" };
+    public static readonly string[] ClientFieldNamesN3 = { "clientTransitionFrames", "clientTransitionDummyId",
+        "clientWhiteFlashMin", "clientAmbientMin", "clientAmbientMax" };
+    // A peer never runs DraGunDeathController, so its death evidence is replica removal. That is the
+    // same channel #89 recorded for High Priest, not a substitute for the authority's crack/death show.
+    public static readonly string[] ClientFieldNamesN4 = { "clientFadeMin", "clientDeathSeen" };
+    public static readonly string[] ClientFieldNamesN5 = { "clientRetired", "clientAmbientRestoredDelta",
+        "clientSamples" };
+    public const int ClientFieldCount = 17;
+
+    // N1..N4 are the ticket's sell points (intro / normal / near-death / crack death).
+    // N5 (retire) is optional: the observation window may end before the boss is retired.
+    public static readonly int[] RequiredPhases = { 1, 2, 3, 4 };
+    public static readonly int[] ClientRequiredPhases = { 1, 2, 3, 4 };
+
+    public static string[] InventoryFor(string role, int phase)
+    {
+        bool client = role == "B";
+        if (!client && role != "A") return new string[0];
+        if (phase == 0) return client ? ClientFieldNamesN1 : FieldNamesN1;
+        if (phase == 1) return client ? ClientFieldNamesN2 : FieldNamesN2;
+        if (phase == 2) return client ? ClientFieldNamesN3 : FieldNamesN3;
+        if (phase == 3) return client ? ClientFieldNamesN4 : FieldNamesN4;
+        if (phase == 4) return client ? ClientFieldNamesN5 : FieldNamesN5;
+        return new string[0];
+    }
+
+    private static System.Collections.Generic.Dictionary<string, string> HostValues(Host host, Inputs inputs)
+    {
+        System.Collections.Generic.Dictionary<string, string> v =
+            new System.Collections.Generic.Dictionary<string, string>();
+        Put(v, "introSeen", Flag(inputs.IntroSeen));
+        Put(v, "startFrame", IntNum(inputs.IntroStart, "intro-start-frame"));
+        Put(v, "endFrame", IntNum(inputs.IntroEnd, "intro-end-frame"));
+        Put(v, "hostIntroClip", Clip(host.IntroClip));
+        Put(v, "hostIntroDummyId", IntNum(host.IntroDummyId, "intro-dummy-id"));
+        Put(v, "hostBodyOffFrames", IntNum(host.BodyOff, "host-body-off-frames"));
+        Put(v, "hostBodyClip", Clip(host.BodyClip));
+        Put(v, "hostBodyOnFrames", IntNum(host.BodyOn, "host-body-on-frames"));
+        Put(v, "crackMax", Num(host.CrackMax, "0.00", MissingCrack));
+        Put(v, "charMax", Num(host.CharMax, "0.00", "char"));
+        Put(v, "nearDeathFrames", IntNum(host.NearDeathFrames, "near-death-frames"));
+        Put(v, "transitionFrames", IntNum(host.TransitionFrames, "transition-frames"));
+        Put(v, "transitionClip", Clip(host.TransitionClip));
+        Put(v, "transitionDummyId", IntNum(host.TransitionDummyId, "transition-dummy-id"));
+        Put(v, "whiteFlashMin", Num(host.FadeMinNearDeath, "0.00", MissingFade));
+        Put(v, "ambientFirst", Num(host.AmbientFirst, "0.00", MissingAmbient));
+        Put(v, "ambientMax", Num(host.AmbientMax, "0.00", MissingAmbient));
+        Put(v, "hostDead", Flag(host.Dead));
+        Put(v, "deathClip", Clip(host.DeathClip));
+        Put(v, "deathDummyId", IntNum(host.DeathDummyId, "death-dummy-id"));
+        Put(v, "deathFadeMin", Num(host.FadeMin, "0.00", MissingFade));
+        Put(v, "deathView", Flag(host.DeathView));
+        Put(v, "bridgeTerminal", Flag(host.BridgeTerminal));
+        Put(v, "hpFirst", Num(host.HpFirst, "0.0", "hp"));
+        Put(v, "hpLast", Num(host.HpLast, "0.0", "hp"));
+        Put(v, "hostRetired", Flag(host.Retired));
+        Put(v, "ambientRestoredDelta", Delta(host.AmbientFirst, host.AmbientLast));
+        Put(v, "samples", IntNum(host.Samples, "samples"));
+        return v;
+    }
+
+    private static System.Collections.Generic.Dictionary<string, string> ClientValues(Client client, Inputs inputs)
+    {
+        System.Collections.Generic.Dictionary<string, string> v =
+            new System.Collections.Generic.Dictionary<string, string>();
+        Put(v, "clientPhases", IntNum(inputs.ClientPhases, "client-phases"));
+        Put(v, "clientIntroSprites", IntNum(inputs.ClientIntroSprites, "client-intro-sprites"));
+        Put(v, "clientIntroFrames", IntNum(client.IntroFrames, "client-intro-frames"));
+        Put(v, "clientIntroDummyId", IntNum(client.IntroDummyId, "client-intro-dummy-id"));
+        Put(v, "clientBodyOnFrames", IntNum(client.BodyOn, "client-body-on-frames"));
+        Put(v, "clientBodyOffFrames", IntNum(client.BodyOff, "client-body-off-frames"));
+        Put(v, "clientCrackMax", Num(client.CrackMax, "0.00", MissingCrack));
+        Put(v, "clientTransitionFrames", IntNum(client.TransitionFrames, "client-transition-frames"));
+        Put(v, "clientTransitionDummyId", IntNum(client.TransitionDummyId, "client-transition-dummy-id"));
+        Put(v, "clientWhiteFlashMin", Num(client.FadeMin, "0.00", MissingFade));
+        Put(v, "clientAmbientMin", Num(client.AmbientFirst, "0.00", MissingAmbient));
+        Put(v, "clientAmbientMax", Num(client.AmbientMax, "0.00", MissingAmbient));
+        Put(v, "clientFadeMin", Num(client.FadeMin, "0.00", MissingFade));
+        Put(v, "clientDeathSeen", Flag(client.DeathSeen));
+        Put(v, "clientRetired", Flag(client.Retired));
+        Put(v, "clientAmbientRestoredDelta", Delta(client.AmbientFirst, client.AmbientLast));
+        Put(v, "clientSamples", IntNum(client.Samples, "client-samples"));
+        return v;
+    }
+
     public static Result Build(Host host, Client client, Inputs inputs)
     {
         Result result = new Result();
-        bool introPhase = inputs.IntroSeen || (host.BodyOff >= 0 && host.BodyOff > 0)
-            || (client.IntroFrames >= 0 && client.IntroFrames > 0);
-        bool nearDeathPhase = host.NearDeathSeen || (host.TransitionFrames >= 0 && host.TransitionFrames > 0)
-            || client.NearDeathSeen;
-        bool deathPhase = host.Dead || host.DeathView;
-        bool retirePhase = host.Retired || client.Retired;
+        if (host == null || client == null || inputs == null)
+        {
+            result.Role = "-";
+            result.Status = "INCOMPLETE(input-missing)";
+            result.FieldCount = FieldCount;
+            result.Required = RequiredPhases;
+            for (int i = 0; i < 5; i++) result.N[i] = "unobserved(input-missing:snapshot)";
+            return result;
+        }
+        // An unknown role must not silently fall back to the authority inventory: that is exactly how
+        // one role's cells end up judged against the other role's contract.
+        string role = host.Role == "A" ? "A" : (host.Role == "B" ? "B" : "-");
+        if (role == "-")
+        {
+            // No inventory can be chosen for an unknown role, and an empty inventory would emit an
+            // empty line that reads as "phase present, no fields". Say what is wrong instead.
+            result.Role = "-";
+            result.Status = "INCOMPLETE(role-unknown)";
+            result.FieldCount = FieldCount;
+            result.Required = RequiredPhases;
+            for (int i = 0; i < 5; i++)
+            {
+                result.PhaseAbsent[i] = true;
+                result.N[i] = "unobserved(role-unknown)";
+            }
+            result.Notes = "role=- fields=" + FieldCount
+                + " phases(intro/near-death/death/retire)=0000";
+            return result;
+        }
+        bool clientRole = role == "B";
+        result.Role = role;
+        result.FieldCount = clientRole ? ClientFieldCount : FieldCount;
+        result.Required = clientRole ? ClientRequiredPhases : RequiredPhases;
+        System.Collections.Generic.Dictionary<string, string> values =
+            clientRole ? ClientValues(client, inputs) : HostValues(host, inputs);
+        bool introPhase = clientRole
+            ? (client.IntroFrames > 0 || inputs.ClientIntroSprites > 0 || client.BodyOff > 0)
+            : (inputs.IntroSeen || host.BodyOff > 0);
+        bool bodyPhase = clientRole ? client.BodyOn > 0 : host.BodyOn > 0;
+        bool nearDeathPhase = clientRole
+            ? (client.NearDeathSeen || client.TransitionFrames > 0)
+            : (host.NearDeathSeen || host.TransitionFrames > 0);
+        bool deathPhase = clientRole ? client.DeathSeen : (host.Dead || host.DeathView);
+        bool retirePhase = clientRole ? client.Retired : host.Retired;
         result.PhaseAbsent[0] = !introPhase;
-        result.PhaseAbsent[1] = host.BodyOn < 0 && float.IsNaN(host.CrackMax);
+        result.PhaseAbsent[1] = !bodyPhase;
         result.PhaseAbsent[2] = !nearDeathPhase;
         result.PhaseAbsent[3] = !deathPhase;
         result.PhaseAbsent[4] = !retirePhase;
-        const string PhaseAbsent = "unobserved(phase-absent)";
-        result.N[0] = result.PhaseAbsent[0] ? PhaseAbsent
-            : "introSeen=1 startFrame=" + IntNum(inputs.IntroStart, "intro-start-frame")
-                + " endFrame=" + IntNum(inputs.IntroEnd, "intro-end-frame")
-                + " hostIntroClip=" + Clip(host.IntroClip) + " hostIntroDummyId=" + IntNum(host.IntroDummyId, "intro-dummy-id")
-                + " hostBodyOffFrames=" + IntNum(host.BodyOff, "host-body-off-frames")
-                + " clientPhases=" + IntNum(inputs.ClientPhases, "client-phases")
-                + " clientIntroSprites=" + IntNum(inputs.ClientIntroSprites, "client-intro-sprites")
-                + " clientIntroFrames=" + IntNum(client.IntroFrames, "client-intro-frames")
-                + " clientIntroDummyId=" + IntNum(client.IntroDummyId, "client-intro-dummy-id");
-        result.N[1] = result.PhaseAbsent[1] ? PhaseAbsent
-            : "hostBodyClip=" + Clip(host.BodyClip) + " hostBodyOnFrames=" + IntNum(host.BodyOn, "host-body-on-frames")
-                + " crackMax=" + Num(host.CrackMax, "0.00", MissingCrack)
-                + " charMax=" + Num(host.CharMax, "0.00", "char")
-                + " clientBodyOnFrames=" + IntNum(client.BodyOn, "client-body-on-frames")
-                + " clientCrackMax=" + Num(client.CrackMax, "0.00", MissingCrack);
-        result.N[2] = result.PhaseAbsent[2] ? PhaseAbsent
-            : "nearDeathFrames=" + IntNum(host.NearDeathFrames, "near-death-frames")
-                + " transitionFrames=" + IntNum(host.TransitionFrames, "transition-frames")
-                + " transitionClip=" + Clip(host.TransitionClip)
-                + " transitionDummyId=" + IntNum(host.TransitionDummyId, "transition-dummy-id")
-                + " whiteFlashMin=" + Num(host.FadeMinNearDeath, "0.00", MissingFade)
-                + " ambientFirst=" + Num(host.AmbientFirst, "0.00", MissingAmbient)
-                + " ambientMax=" + Num(host.AmbientMax, "0.00", MissingAmbient)
-                + " clientTransitionFrames=" + IntNum(client.TransitionFrames, "client-transition-frames")
-                + " clientTransitionDummyId=" + IntNum(client.TransitionDummyId, "client-transition-dummy-id")
-                + " clientWhiteFlashMin=" + Num(client.FadeMin, "0.00", MissingFade)
-                + " clientAmbientMin=" + Num(client.AmbientFirst, "0.00", MissingAmbient)
-                + " clientAmbientMax=" + Num(client.AmbientMax, "0.00", MissingAmbient);
-        result.N[3] = result.PhaseAbsent[3] ? PhaseAbsent
-            : "hostDead=1 deathClip=" + Clip(host.DeathClip)
-                + " deathDummyId=" + IntNum(host.DeathDummyId, "death-dummy-id")
-                + " crackMax=" + Num(host.CrackMax, "0.00", MissingCrack)
-                + " deathFadeMin=" + Num(host.FadeMin, "0.00", MissingFade)
-                + " deathView=" + (host.DeathView ? 1 : 0) + " bridgeTerminal=" + (host.BridgeTerminal ? 1 : 0)
-                + " hpFirst=" + Num(host.HpFirst, "0.0", "hp") + " hpLast=" + Num(host.HpLast, "0.0", "hp")
-                + " clientRetired=" + (client.Retired ? 1 : 0);
-        string hostDelta = float.IsNaN(host.AmbientFirst) || float.IsNaN(host.AmbientLast)
-            ? "unobserved(input-missing:" + MissingAmbient + ")"
-            : (host.AmbientLast - host.AmbientFirst).ToString("0.000", System.Globalization.CultureInfo.InvariantCulture);
-        string clientDelta = float.IsNaN(client.AmbientFirst) || float.IsNaN(client.AmbientLast)
-            ? "unobserved(input-missing:" + MissingAmbient + ")"
-            : (client.AmbientLast - client.AmbientFirst).ToString("0.000", System.Globalization.CultureInfo.InvariantCulture);
-        result.N[4] = result.PhaseAbsent[4] ? PhaseAbsent
-            : "hostRetired=1 clientRetired=" + (client.Retired ? 1 : 0)
-                + " ambientRestoredDelta=" + hostDelta + " clientAmbientRestoredDelta=" + clientDelta
-                + " samples=" + IntNum(host.Samples, "samples");
+        const string PhaseAbsentToken = "unobserved(phase-absent)";
+        for (int i = 0; i < 5; i++)
+            result.N[i] = result.PhaseAbsent[i]
+                ? PhaseAbsentToken
+                : Emit(InventoryFor(role, i), values);
         for (int i = 0; i < 5; i++)
         {
             if (!Has(result.N[i]))
@@ -2131,30 +2270,13 @@ public static class DragunObservationSummary
                 result.Status = "INCOMPLETE(input-missing)";
             }
         }
-        result.Notes = "role=" + (host.Role == null ? "-" : host.Role)
-            + " samples=" + IntNum(host.Samples, "samples")
+        result.Notes = "role=" + role
+            + " samples=" + IntNum(clientRole ? client.Samples : host.Samples, "samples")
+            + " fields=" + result.FieldCount.ToString(System.Globalization.CultureInfo.InvariantCulture)
             + " phases(intro/near-death/death/retire)=" + (result.PhaseAbsent[0] ? 0 : 1)
             + (result.PhaseAbsent[2] ? 0 : 1) + (result.PhaseAbsent[3] ? 0 : 1) + (result.PhaseAbsent[4] ? 0 : 1);
         return result;
     }
-
-    // Closed field inventory for the window verdict: every emitted token must be listed here
-    // and every listed name must be emitted, so adding/removing a field trips the gate.
-    public static readonly string[] FieldNamesN1 = { "introSeen", "startFrame", "endFrame", "hostIntroClip",
-        "hostIntroDummyId", "hostBodyOffFrames", "clientPhases", "clientIntroSprites", "clientIntroFrames", "clientIntroDummyId" };
-    public static readonly string[] FieldNamesN2 = { "hostBodyClip", "hostBodyOnFrames", "crackMax", "charMax",
-        "clientBodyOnFrames", "clientCrackMax" };
-    public static readonly string[] FieldNamesN3 = { "nearDeathFrames", "transitionFrames", "transitionClip",
-        "transitionDummyId", "whiteFlashMin", "ambientFirst", "ambientMax", "clientTransitionFrames",
-        "clientTransitionDummyId", "clientWhiteFlashMin", "clientAmbientMin", "clientAmbientMax" };
-    public static readonly string[] FieldNamesN4 = { "hostDead", "deathClip", "deathDummyId", "crackMax",
-        "deathFadeMin", "deathView", "bridgeTerminal", "hpFirst", "hpLast", "clientRetired" };
-    public static readonly string[] FieldNamesN5 = { "hostRetired", "clientRetired", "ambientRestoredDelta",
-        "clientAmbientRestoredDelta", "samples" };
-    public const int FieldCount = 43;
-    // N1..N4 are the ticket's sell points (intro / normal / near-death / crack death).
-    // N5 (retire) is optional: the observation window may end before the boss is retired.
-    public static readonly int[] RequiredPhases = { 1, 2, 3, 4 };
 
     private static string JoinValues(System.Collections.Generic.List<int> values)
     {
@@ -2162,7 +2284,7 @@ public static class DragunObservationSummary
         string text = "";
         for (int i = 0; i < values.Count; i++)
         {
-            if (i > 0) text += (i == 1 ? "," : ",");
+            if (i > 0) text += ",";
             text += values[i].ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
         return text;
@@ -2171,6 +2293,7 @@ public static class DragunObservationSummary
     private static string JoinValues(int[] values)
     {
         string text = "";
+        if (values == null) return text;
         for (int i = 0; i < values.Length; i++)
         {
             if (i > 0) text += ",";
@@ -2197,41 +2320,56 @@ public static class DragunObservationSummary
     }
 
     // Window verdict: the missing-phase contract alone cannot tell "clean window" from
-    // "the phase never happened", so every window now prints one closed-set line with the
-    // required phases, the concrete/absent/missing counters and their denominator.
+    // "the phase never happened", so every window prints one closed-set line with the required
+    // phases, the concrete/absent/missing counters and their denominator. The line is role-scoped:
+    // a receipt is judged against the inventory its own role can sample.
     public static string WindowVerdict(Result result)
     {
+        if (result == null)
+            return "role=- required=" + JoinValues(RequiredPhases) + " present=[] missing=["
+                + JoinValues(RequiredPhases) + "] verdict=INCOMPLETE(no-result) fields=" + FieldCount
+                + " concrete=0 phaseAbsent=0 inputMissing=0 n5=phase-absent:5";
+        string role = result.Role;
+        if (role != "A" && role != "B")
+            // Nothing can be said about a receipt whose role is unknown: neither inventory applies.
+            return "role=" + (string.IsNullOrEmpty(role) ? "-" : role)
+                + " required=" + JoinValues(result.Required) + " present=[] missing=["
+                + JoinValues(result.Required) + "] verdict=INCOMPLETE(role-unknown) fields=" + result.FieldCount
+                + " concrete=0 phaseAbsent=0 inputMissing=" + result.FieldCount + " n5=phase-absent:5";
         string[] lines = { result.N[0], result.N[1], result.N[2], result.N[3], result.N[4] };
-        string[][] names = { FieldNamesN1, FieldNamesN2, FieldNamesN3, FieldNamesN4, FieldNamesN5 };
+        int fieldCount = result.FieldCount;
+        int[] required = result.Required;
         int concrete = 0, phaseAbsent = 0, inputMissing = 0;
         bool mismatch = false;
         System.Collections.Generic.List<int> present = new System.Collections.Generic.List<int>();
         System.Collections.Generic.List<int> missing = new System.Collections.Generic.List<int>();
         for (int i = 0; i < 5; i++)
         {
+            string[] names = InventoryFor(role, i);
             string line = lines[i] == null ? "" : lines[i];
             if (line == "unobserved(phase-absent)")
             {
-                phaseAbsent += names[i].Length;
+                phaseAbsent += names.Length;
                 continue;
             }
             present.Add(i + 1);
-            if (CountPhaseFields(line, names[i], ref concrete, ref inputMissing, ref mismatch) != names[i].Length)
+            if (CountPhaseFields(line, names, ref concrete, ref inputMissing, ref mismatch) != names.Length)
                 mismatch = true;
         }
-        for (int i = 0; i < RequiredPhases.Length; i++)
-            if (!present.Contains(RequiredPhases[i])) missing.Add(RequiredPhases[i]);
+        for (int i = 0; i < required.Length; i++)
+            if (!present.Contains(required[i])) missing.Add(required[i]);
         string verdict;
         if (mismatch) verdict = "INCOMPLETE(field-set-mismatch)";
         else if (missing.Count > 0) verdict = "INCOMPLETE(phase-absent:" + JoinValues(missing) + ")";
         else if (inputMissing > 0) verdict = "INCOMPLETE(input-missing)";
-        else if (concrete + phaseAbsent + inputMissing != FieldCount) verdict = "INCOMPLETE(field-count)";
+        else if (concrete + phaseAbsent + inputMissing != fieldCount) verdict = "INCOMPLETE(field-count)";
         else verdict = "PASS";
-        return "required=" + JoinValues(RequiredPhases)
+        return "role=" + role
+            + " required=" + JoinValues(required)
             + " present=" + JoinValues(present)
             + " missing=[" + JoinValues(missing) + "]"
             + " verdict=" + verdict
-            + " fields=" + FieldCount
+            + " fields=" + fieldCount
             + " concrete=" + concrete
             + " phaseAbsent=" + phaseAbsent
             + " inputMissing=" + inputMissing
@@ -2240,4 +2378,5 @@ public static class DragunObservationSummary
             + " n5=" + (result.PhaseAbsent[4] ? "phase-absent:5" : "observed");
     }
 }
+
 // <DRAGUN-SUMMARY-END>

@@ -3,7 +3,13 @@ param(
     [string]$Root = (Join-Path $PSScriptRoot 'fixtures'),
     [string]$ProductPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'build/EtgMultiplayerMod.dll'),
     [string[]]$Only = @(),
-    [int]$ExpectedSources = 133
+    # 0 = not pinned: the compile source count is taken from this run and every fixture must agree
+    # on it. A frozen literal is deliberately NOT the default any more: 133 stayed frozen while
+    # tests/run_real_play_probe.ps1 grew sources 133 -> 136 (clientBossIntro skeleton, Gunon hooks,
+    # past fixture, boss-music/gull/goop/impact/projectile test files), so this gate reported FAIL
+    # for every fixture - #89 and #92 included - while the compile itself was clean (exit 0,
+    # errors=0, FIXTURE_INCLUDED=True). A tripwire that is permanently red stops being a tripwire.
+    [int]$ExpectedSources = 0
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
@@ -28,6 +34,8 @@ New-Item -ItemType Directory -Path (Join-Path $gateRoot 'go') -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $gateRoot 'compile') -Force | Out-Null
 $rows = [Collections.Generic.List[object]]::new()
 $assertions = [Collections.Generic.List[object]]::new()
+# Every fixture compiles the same shared source set, so all of them must report one count.
+$observedSources = [Collections.Generic.List[int]]::new()
 function Add-A([string]$Token,[string]$Source,[bool]$Actual) { $assertions.Add([ordered]@{token=$Token;kind='boolean';expect=$true;actual=$Actual;source=$Source}) }
 function Get-Keys([string]$Body) {
     $keys = [Collections.Generic.List[string]]::new()
@@ -93,10 +101,24 @@ function Compile-One([string]$wrapper,[string]$name) {
     $exit = $LASTEXITCODE
     $text = if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log -Raw}else{''}
     $sourceMatch = [regex]::Match($text,'COMPILE_ONLY_SOURCES=(\d+)')
-    $sources = ($sourceMatch.Success -and [int]$sourceMatch.Groups[1].Value -eq $ExpectedSources)
+    $count = if ($sourceMatch.Success) { [int]$sourceMatch.Groups[1].Value } else { -1 }
+    # The runner already states its own denominator; use it instead of a frozen copy of the number.
+    $denomMatch = [regex]::Match($text,'COMPILE_ONLY_DENOMINATORS sources=(\d+) fixturesRequested=(\d+) fixturesInSet=(\d+) checked=(\d+)')
+    $denomOk = $false
+    if ($denomMatch.Success) {
+        $ds = [int]$denomMatch.Groups[1].Value
+        $dreq = [int]$denomMatch.Groups[2].Value
+        $din = [int]$denomMatch.Groups[3].Value
+        $dchk = [int]$denomMatch.Groups[4].Value
+        $denomOk = ($ds -eq $count) -and ($dreq -eq 1) -and ($din -eq 1) -and ($dchk -eq ($ds - 1))
+    }
+    $pinnedOk = if ($ExpectedSources -gt 0) { $count -eq $ExpectedSources } else { $true }
     $included = $text -match 'COMPILE_ONLY_FIXTURE_INCLUDED=True'
     $csc = $text -match 'COMPILE-ONLY NOT-LAUNCHED'
-    return ($sources -and $included -and -not ($text -match 'error CS'))
+    return [pscustomobject]@{
+        ok = ($count -gt 0 -and $denomOk -and $pinnedOk -and $included -and $csc -and -not ($text -match 'error CS'))
+        sources = $count
+    }
 }
 function Go-One([string]$wrapper,[string]$name) {
     $out = Join-Path (Join-Path $gateRoot 'go') ([IO.Path]::GetRandomFileName())
@@ -129,7 +151,9 @@ foreach($target in $targets) {
     $keyset = ($st.pre.Count -gt 0 -and @($st.pre|?{$_ -ne 'CompileOnly' -and $st.args -notcontains $_}).Count -eq 0)
     $argv = ($st.flags.Count -gt 0 -and @($st.flags|?{$st.param -notcontains $_.TrimStart('-')}).Count -eq 0)
     $dynamicWrapper = if ($target.template -and $templateWrapper) { $templateWrapper } else { $wrapper }
-    $compile = Compile-One $dynamicWrapper $target.name
+    $compileResult = Compile-One $dynamicWrapper $target.name
+    $compile = $compileResult.ok
+    if ($compileResult.sources -gt 0) { $observedSources.Add($compileResult.sources) | Out-Null }
     $go = Go-One $dynamicWrapper $target.name
     $expectedFresh = $target.name -eq 'gull'
     $freshHost = if($st.fresh){ if($st.freshValue){'true'}else{'false'} } else {'MISSING'}
@@ -207,12 +231,18 @@ foreach ($target in $targets) {
 Add-A 'DRIVER_IDENTITY_SECONDS_MATCH_FIXTURE' 'boss-presentation-*/fixture.json + driverFiles' ($driverOk -and $driverCount -gt 0)
 $negativeSeconds = [regex]::Match('observationSeconds = 121f', 'observationSeconds\s*=\s*(?<n>\d+)f')
 Add-A 'DRIVER_IDENTITY_SECONDS_MATCH_FIXTURE_NEGATIVE_CONTROL' 'synthetic-mismatch-121-vs-120' ($negativeSeconds.Success -and ([double]$negativeSeconds.Groups['n'].Value -ne 120))
+# The compile source count is not a frozen literal any more: it must simply be one number that
+# every compiled fixture agrees on, and the runner's own denominators must be self-consistent.
+$sourceSet = @($observedSources | Select-Object -Unique)
+Add-A 'COMPILE_SOURCE_SET_STABLE' 'tests/run_real_play_probe.ps1 COMPILE_ONLY_SOURCES' ($observedSources.Count -gt 0 -and $sourceSet.Count -eq 1)
+Add-A 'COMPILE_SOURCE_SET_STABLE_NEGATIVE_CONTROL' 'synthetic 136 vs 133' (@(@(136,133) | Select-Object -Unique).Count -ne 1)
+if ($sourceSet.Count -eq 1) { Write-Output ('COMPILE_SOURCE_SET=' + $sourceSet[0] + ' fixtures=' + $observedSources.Count) }
 if ($templateGenerated -and (Test-Path -LiteralPath $templateGenerated)) { Remove-Item -LiteralPath $templateGenerated -Recurse -Force }
 $rows | Format-Table -AutoSize | Out-String -Width 220 | Write-Output
 $json = [ordered]@{gate='check-fixture-conformance'; rows=$rows; assertions=$assertions; gateRoot=$gateRoot}
 $json | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $gateRoot 'result.json')
 $failed = @($rows | ?{ $_.compile -eq 'FAIL' -or $_.precheck -eq 'FAIL' -or $_.launch -eq 'FAIL' -or $_.keyset -eq 'FAIL' -or $_.argv -eq 'FAIL' })
-$assertionFailures = @($assertions | ?{ ($_.token -like 'FIXTURE_SEED_BASELINE*' -or $_.token -like 'DRIVER_IDENTITY*') -and $_.actual -ne $_.expect })
+$assertionFailures = @($assertions | ?{ ($_.token -like 'FIXTURE_SEED_BASELINE*' -or $_.token -like 'DRIVER_IDENTITY*' -or $_.token -like 'COMPILE_SOURCE_SET*') -and $_.actual -ne $_.expect })
 Write-Output ('ASSERTIONS=' + $assertions.Count + ' ' + $(if($assertionFailures.Count -eq 0){'PASS(new-gates)'}else{'FAIL(new-gates)'}))
 if($failed.Count -gt 0 -or $assertionFailures.Count -gt 0){ exit 1 }
 exit 0

@@ -47,6 +47,11 @@ $arguments = [ordered]@{
     TimeoutSeconds = $TimeoutSeconds
 }
 if ($null -ne $config.PSObject.Properties['seed'] -and [int]$config.seed -gt 0) { $arguments.Seed = [int]$config.seed }
+if ($null -ne $config.PSObject.Properties['postKillHoldSeconds']) {
+    $postKillHold = [int]$config.postKillHoldSeconds
+    if ($postKillHold -lt 1 -or $postKillHold -gt 120) { throw 'INVALID(fixture:post-kill-hold-invalid)' }
+    $arguments.BossPresentationFixturePostKillHoldSeconds = $postKillHold
+}
 if (-not [string]::IsNullOrWhiteSpace($HostSaveDirectory)) { $arguments.HostSaveDirectory = [IO.Path]::GetFullPath($HostSaveDirectory) }
 if (-not [string]::IsNullOrWhiteSpace($ClientSaveDirectory)) { $arguments.ClientSaveDirectory = [IO.Path]::GetFullPath($ClientSaveDirectory) }
 $env:ETGM_BOSS_PRESENTATION_OBSERVE_ONLY = if ($ObserveOnly) { "1" } else { "0" }
@@ -74,6 +79,50 @@ $previewFile = [IO.Path]::GetTempFileName()
 $traceFile = [IO.Path]::GetTempFileName()
 $runnerError = $null
 $precheckText = $null
+function Get-DragunRowBlock($receipt) {
+    if ($null -eq $receipt) { return $null }
+    if ($null -ne $receipt.PSObject.Properties['roomEntry'] -and $null -ne $receipt.roomEntry) {
+        return $receipt.roomEntry.observation
+    }
+    if ($null -ne $receipt.PSObject.Properties['observation']) { return $receipt.observation }
+    return $null
+}
+# 判在字段上，不判 status：观察器的 status 写死为 `INCOMPLETE(... need per-cell judgment)`，
+# 任何真实窗都不等于 PASS（#88/#89 同一缺陷，会把每个好窗判红）。判据对齐
+# DragunObservationSummary.WindowVerdict 的 RequiredPhases（tests/RealPlayBossPresentationDragun.cs 的
+# `RequiredPhases = { 1, 2, 3, 4 }`）：N1..N4 必须存在且每个字段都是实测值；N5（退场）允许
+# `unobserved(phase-absent)` —— 观察窗可以在 Boss 退休前结束，但不能用它冒充已观察。
+function Test-DragunFieldObserved($receipt, [string]$role) {
+    $block = Get-DragunRowBlock $receipt
+    if ($null -eq $block) { return $false }
+    $status = [string]$block.PSObject.Properties['status'].Value
+    if ($status -eq 'INCOMPLETE(input-missing)') { return $false }
+    if ($status -eq 'INCOMPLETE(role-unknown)') { return $false }
+    # 观察器自己按端裁剪字段清单并发布一行 WindowVerdict；包装只读这一行，不在 PowerShell 里
+    # 重新实现一遍判据（两处判据必然漂移）。主机与客机的字段清单不同（各 29 / 17 项），
+    # 用同一套字段名判两端会把客机每个窗都判红。
+    $verdict = [string]$block.PSObject.Properties['notes2'].Value
+    if ([string]::IsNullOrWhiteSpace($verdict)) { return $false }
+    $wantRole = if ($role -eq 'B') { 'role=B' } else { 'role=A' }
+    if (-not $verdict.StartsWith($wantRole + ' ')) { return $false }
+    if (-not $verdict.Contains('verdict=PASS')) { return $false }
+    if (-not $verdict.Contains('inputMissing=0')) { return $false }
+    # 两端各自的字段清单必须与分母同时出现：少一项则 arithmetic 会露出来。
+    $fields = if ($role -eq 'B') { 'fields=17' } else { 'fields=29' }
+    if (-not $verdict.Contains($fields + ' ')) { return $false }
+    # N5 允许 phase-absent（窗可在 Boss 退休前结束），但必须明示，不能缺失。
+    if (-not ($verdict.Contains('n5=observed') -or $verdict.Contains('n5=phase-absent:5'))) { return $false }
+    foreach ($name in @('N1', 'N2', 'N3', 'N4')) {
+        $text = [string]$block.PSObject.Properties[$name].Value
+        if ([string]::IsNullOrWhiteSpace($text)) { return $false }
+        if ($text.StartsWith('unobserved(')) { return $false }
+        if ($text.Contains('input-missing:')) { return $false }
+    }
+    $n5 = [string]$block.PSObject.Properties['N5'].Value
+    if ([string]::IsNullOrWhiteSpace($n5)) { return $false }
+    if ($n5.Contains('input-missing:')) { return $false }
+    return $true
+}
 try {
     [IO.File]::WriteAllText($previewFile, $preview, [Text.UTF8Encoding]::new($false))
     if ($LaunchGame) {
@@ -94,19 +143,34 @@ try {
         $transport = $LaunchGame -and -not $runnerError -and $receipts.Count -eq 2
         $presentation = $false
         if ($receipts.Count -eq 2 -and $receipts.A.roomEntry.room.dungeonSha -ne $receipts.B.roomEntry.room.dungeonSha) { $transport = $false }
-        foreach ($receipt in $receipts.Values) {
+        # 显式取 A/B：OrderedDictionary 在 ConvertFrom-Json 的 PSTypeName 包装下不保证按名索引
+        # （本机 pwsh 7.6.5 实测 $receipts[$role] 取到 null）。
+        foreach ($role in @('A','B')) {
+            if (-not $receipts.Contains($role)) { $transport = $false; continue }
+            $receipt = $receipts.$role
             $entry = $receipt.roomEntry
+            # FullSerializer 把同一字典的第二次出现写成 {"$ref":"1"}；不回退到回执级完整副本，
+            # 每个 pin 窗都会被判 false（#80/#88/#89 同一缺陷）。
+            $four = if ($null -ne $entry) { $entry.fourLines } else { $null }
+            if ($null -eq $four -or $null -eq $four.PSObject.Properties['room'] -or $null -eq $four.room) { $four = $receipt.fourLines }
             if ($null -eq $entry -or $receipt.test_id -ne $id -or $receipt.issue -ne [int]$config.issue -or
                 $entry.transport.floorAfter -ne [int]$config.targetFloor -or $entry.room.roomName -ne $config.expectedRoom.name -or
                 $entry.room.bossGuid -ne $config.bossGuid -or $entry.transport.normalRoomsCleared -ne 0 -or
-                $entry.transport.pinUsed -ne $false -or $entry.transport.forbidden -ne 'none' -or
-                $entry.problem -ne '-' -or $entry.fourLines.room -ne $true -or
-                $entry.fourLines.gather -ne $true -or $entry.fourLines.introCardBar -ne $true) { $transport = $false }
+                # pin 是**主机权威**：共享夹具对客机明写 `pinAuthority=client(n/a)`、pinUsed=false
+                # （选房由主机完成）。旧判据「两端 pinUsed 都必须等于 pinBossRoom」会把每一个客机窗判红，
+                # 与产品无关；本票 pinBossRoom=true，主机侧仍是硬判据。
+                ($role -eq 'A' -and $entry.transport.pinUsed -ne [bool]$config.pinBossRoom) -or
+                # 客机只能报 client(n/a)；真正要拒绝的只有「客机声称自己是 host」。
+                ($role -ne 'A' -and ([string]$entry.transport.pinAuthority) -eq 'host') -or
+                $entry.transport.forbidden -ne 'none' -or
+                $entry.problem -ne '-' -or $four.room -ne $true -or
+                $four.gather -ne $true -or $four.introCardBar -ne $true) { $transport = $false }
         }
         if ($transport -and -not $ObserveOnly) {
             $transport = @($receipts.Values | Where-Object { $_.transportPassed -eq $true }).Count -eq 2
         }
-        $presentation = $transport -and @($receipts.Values | Where-Object { $_.observation.status -eq 'PASS' }).Count -eq 2
+        # 两端都要过：主机与客机各判自己的清单，缺任一端都不算表现通过。
+        $presentation = $transport -and (Test-DragunFieldObserved $receipts.A 'A') -and (Test-DragunFieldObserved $receipts.B 'B')
         $status = if ($runnerError) { 'INCOMPLETE(compile-or-runner-error)' } elseif (-not $LaunchGame) { 'COMPILE_OK_NOT_LAUNCHED' } elseif ($transport -and $presentation) { 'NATIVE_OBSERVED_REVIEW_REQUIRED' } elseif ($ObserveOnly) { 'INCOMPLETE(observe-only)' } elseif ($transport) { 'INCOMPLETE(native-presentation-not-implemented)' } else { 'INCOMPLETE(native-transport-or-runner)' }
         $result = [ordered]@{
             schema = 1; test_id = $id; issue = [int]$config.issue; status = $status

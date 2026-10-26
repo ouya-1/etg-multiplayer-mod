@@ -48,5 +48,6 @@
     "budgetSeconds": 900,
     "saveAdvance": false,
     "multiActor": false
-  }
+  },
+  "postKillHoldSeconds": 20
 }
