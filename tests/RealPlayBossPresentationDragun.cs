@@ -1110,15 +1110,25 @@ public sealed partial class RealPlayProbe
     {
         IDictionary states = BpDrEnemyStates();
         if (states == null) return;
+        // The peer can hold several records carrying the Dragun guid (t6: wire ids 25/37/50 all
+        // reported guid=465da2bb..., while the product's BOSS-ANIM line reported id=27 bodyOn=1).
+        // Taking the first match binds the meter to whichever record happens to be enumerated first,
+        // and t6 showed that one with rendererEnabled=0 while the product saw bodyOn=1 on another -
+        // a body=0 that says nothing about the product. Prefer a live record whose renderer is on,
+        // then fall back to a deterministic pick so the choice is reproducible.
+        AIActor fallback = null;
+        int fallbackId = int.MaxValue;
         foreach (DictionaryEntry entry in states)
         {
             AIActor actor = Member<AIActor>(entry.Value, "actor");
             if (actor == null || actor.IsGone) continue;
             if (!String.IsNullOrEmpty(bpDrGuid) && actor.EnemyGuid != bpDrGuid) continue;
             if (String.IsNullOrEmpty(bpDrGuid) && !BpDrLooksLikeDragun(actor)) continue;
-            bpDrReplica = actor;
-            return;
+            int key = entry.Key is int ? (int)entry.Key : fallbackId;
+            if (BpDrBodyOn(actor)) { bpDrReplica = actor; return; }
+            if (fallback == null || key < fallbackId) { fallback = actor; fallbackId = key; }
         }
+        if (fallback != null) bpDrReplica = fallback;
     }
 
     // The client never discovers the prefab, so it identifies its replica by the components the product
