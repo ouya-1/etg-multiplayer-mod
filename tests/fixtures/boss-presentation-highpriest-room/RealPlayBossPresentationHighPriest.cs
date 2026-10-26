@@ -11,6 +11,12 @@ public sealed partial class RealPlayProbe
 
     private const string HighPriestRoomTestId = "boss-presentation-highpriest-room";
     private const float HighPriestRoomBudgetSeconds = 240f;
+    // 死亡之后最多再采样这么多帧就收尾（约 2.5 s @60fps）。原生 High Priest 的黑暗/复原
+    // 不保证在这个窗口内到来，所以它是**上限**而不是判据：没等到就由 N5 如实写 phase-absent。
+    private const int HighPriestRoomAfterDeathFrames = 150;
+    private bool highPriestAfterDeathExit;
+    private bool highPriestReplicaDeathSeen;
+    private int highPriestReplicaDeathFrame = -1;
     private AIActor highPriestRoomBoss;
     private int highPriestRoomSamples;
     private bool highPriestRoomErrorLogged;
@@ -79,10 +85,26 @@ public sealed partial class RealPlayProbe
                         highPriestRoomReplicaSeen = true;
                         SampleHighPriestReplica(room, replica);
                     }
+                    // 副本消失本身就是「死亡已发生」的一条独立证据，必须每轮检查。
+                    if (highPriestRoomReplicaSeen) HighPriestReplicaDeathCheck(replica);
                 }
-                if (role == "A" && highPriestDeathFrame >= 0 && highPriestAmbientRestoreFrame >= 0) break;
-                if (role != "A" && highPriestRoomReplicaSeen && highPriestReplicaDarkFrame >= 0
-                    && highPriestReplicaDarkOffFrame >= 0) break;
+                // 退出条件必须是**本端可能达到**的相位，否则观察器会一直等到进程被夹具收尾，
+                // 连 Summarize 都跑不到（h1 实测：A 端 death-edge 之后没有任何 SUMMARY）。
+                //   主机：死亡之后给一个有界收尾窗，够环境光复原就走更早的那条；
+                //   客机：见过副本即可，黑暗相位由 N5 如实报「未观测」，不用它当退出前提。
+                float sinceDeath = highPriestDeathFrame >= 0
+                    ? Time.frameCount - highPriestDeathFrame : -1f;
+                if (role == "A" && highPriestDeathFrame >= 0
+                    && (highPriestAmbientRestoreFrame >= 0 || sinceDeath >= HighPriestRoomAfterDeathFrames))
+                {
+                    highPriestAfterDeathExit = true;
+                    break;
+                }
+                // 客机必须跟到**死亡**：h3 里一见副本就退，只采到 36 帧，N4 落到
+                // death-not-reached，把「量具提前退出」写成了「产品没死」。
+                // 客机的死亡要从两个来源认：产品移除（副本消失）或本端 healthHaver。
+                if (role != "A" && highPriestReplicaDeathSeen
+                    && Time.frameCount - highPriestReplicaDeathFrame >= HighPriestRoomAfterDeathFrames) break;
             }
             catch (Exception error)
             {
@@ -127,6 +149,20 @@ public sealed partial class RealPlayProbe
             BossFixtureLogBoth(HighPriestRoomTestId + " death-edge role=" + role
                 + " frame=" + HighPriestInt(highPriestDeathFrame) + " isDead=" + HighPriestFlag(dead));
         }
+    }
+
+    // 客机死亡边：副本消失（产品 0x11 移除）或本端 healthHaver 归零都算「死亡已发生」。
+    // 只认其中一条会把另一半窗口写成没死。
+    private void HighPriestReplicaDeathCheck(AIActor replica)
+    {
+        if (role == "A" || highPriestReplicaDeathSeen) return;
+        bool dead = replica == null || (replica.healthHaver != null && replica.healthHaver.IsDead);
+        if (!dead) return;
+        highPriestReplicaDeathSeen = true;
+        highPriestReplicaDeathFrame = Time.frameCount;
+        BossFixtureLogBoth(HighPriestRoomTestId + " client-death-edge role=" + role
+            + " frame=" + HighPriestInt(highPriestReplicaDeathFrame)
+            + " replicaNull=" + HighPriestFlag(replica == null));
     }
 
     internal void SampleHighPriestReplica(RoomHandler room, AIActor replica)
@@ -331,8 +367,52 @@ public sealed partial class RealPlayProbe
         return text;
     }
 
+    // 派生规则与 self-check.py 的 extract() 逐条对应（同一 HEAD 上两者互为镜像）：
+    //   N1 = 入场：头部/护身符是否在场、sprite id 集合
+    //   N2 = 战斗：头部被隐藏的帧与重新显形（recloak）是否恢复
+    //   N3 = 转阶段：Mergo 状态轨迹与变化次数、黑暗的开关/再入边
+    //   N4 = 死亡：HealthHaver 的 isDead 何时为真
+    //   N5 = 退场：环境光是否回到基线、客机副本是否出现及其黑暗区间
+    // 缺输入一律写 unobserved(phase-absent:...)，绝不写 0 冒充。
+    // 这一段刻意做成**纯 C#**（签名里没有 Unity 类型），这样 compile-gate 编出的 DLL
+    // 可以被 self-check 反射驱动：正例必须出真实数值，缺输入必须落到 phase-absent。
+    private void PublishHighPriestFields()
+    {
+        HighPriestFieldSet fields = new HighPriestFieldSet {
+            headSprites = highPriestHeadSprites.ToArray(),
+            amuletSprites = highPriestAmuletSprites.ToArray(),
+            headEnabledFrames = highPriestHeadEnabledFrames,
+            headDisabledFrames = highPriestHeadDisabledFrames,
+            headRendererOffFrames = highPriestHeadRendererOffFrames,
+            amuletEnabledFrames = highPriestAmuletEnabledFrames,
+            amuletMissingFrames = highPriestAmuletMissingFrames,
+            mergoStates = highPriestMergoStates.ToArray(),
+            mergoTransitions = highPriestMergoTransitions,
+            darkEdges = highPriestDarkEdges,
+            darkOnFrame = highPriestDarkOnFrame,
+            darkOffFrame = highPriestDarkOffFrame,
+            deathFrame = highPriestDeathFrame,
+            replicaDeathSeen = highPriestReplicaDeathSeen,
+            replicaDeathFrame = highPriestReplicaDeathFrame,
+            role = role,
+            ambientBaseline = highPriestAmbientBaseline,
+            ambientMin = highPriestAmbientMin,
+            ambientRestoreFrame = highPriestAmbientRestoreFrame,
+            replicaSeen = highPriestRoomReplicaSeen,
+            replicaSamples = highPriestReplicaSamples,
+            replicaDarkFrame = highPriestReplicaDarkFrame,
+            replicaDarkOffFrame = highPriestReplicaDarkOffFrame
+        };
+        HighPriestObservation.N1 = HighPriestFields.N1(fields);
+        HighPriestObservation.N2 = HighPriestFields.N2(fields);
+        HighPriestObservation.N3 = HighPriestFields.N3(fields);
+        HighPriestObservation.N4 = HighPriestFields.N4(fields);
+        HighPriestObservation.N5 = HighPriestFields.N5(fields);
+    }
+
     private void SummarizeHighPriestRoomObservation()
     {
+        PublishHighPriestFields();
         string head = "role=" + role + " samples=" + HighPriestInt(highPriestRoomSamples)
             + " headFrames=" + HighPriestInt(highPriestHeadEnabledFrames) + "/" + HighPriestInt(highPriestHeadDisabledFrames)
             + " headSprites=" + HighPriestSpriteList(highPriestHeadSprites)
@@ -359,5 +439,153 @@ public sealed partial class RealPlayProbe
         HighPriestObservation.notes = "read-only bounded sample (no PASS): " + head + " " + amulet + " "
             + mergo + " " + darkness + " " + replica
             + "; judgement stays with the shared harness groups and the issue-level criteria";
+    }
+}
+
+
+// #89 N1..N5 的纯 C# 派生（签名里没有 Unity 类型）。观察器在窗口内用它发布字段，
+// compile-gate 编出的 DLL 由 self-check 反射驱动做正负控 —— 同一段代码，两条路径。
+// 判据与 self-check.py 的 extract() 对齐：
+//   N1 入场（头部/护身符在场与 sprite 集合）、N2 战斗（头部隐藏与 recloak 恢复）、
+//   N3 转阶段（Mergo 状态轨迹、黑暗边）、N4 死亡、N5 退场（环境光复原、客机副本）。
+public sealed class HighPriestFieldSet
+{
+    public int[] headSprites;
+    public int[] amuletSprites;
+    public int headEnabledFrames;
+    public int headDisabledFrames;
+    public int headRendererOffFrames;
+    public int amuletEnabledFrames;
+    public int amuletMissingFrames;
+    public string[] mergoStates;
+    public int mergoTransitions;
+    public int darkEdges;
+    public int darkOnFrame = -1;
+    public int darkOffFrame = -1;
+    public int deathFrame = -1;
+    public bool replicaDeathSeen;
+    public int replicaDeathFrame = -1;
+    public string role = "";
+    public float ambientBaseline = -1f;
+    public float ambientMin = -1f;
+    public int ambientRestoreFrame = -1;
+    public bool replicaSeen;
+    public int replicaSamples;
+    public int replicaDarkFrame = -1;
+    public int replicaDarkOffFrame = -1;
+}
+
+public static class HighPriestFields
+{
+    public const string Absent = "unobserved(phase-absent:";
+    public const string Missing = "unobserved(field-missing:";
+
+    private static string N(int value) { return value.ToString(System.Globalization.CultureInfo.InvariantCulture); }
+
+    private static string F(float value)
+    {
+        return value.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static string List(int[] values)
+    {
+        if (values == null || values.Length == 0) return "-";
+        string text = "";
+        for (int i = 0; i < values.Length; i++)
+        {
+            if (i > 0) text += ",";
+            text += N(values[i]);
+        }
+        return text;
+    }
+
+    public static bool HeadSeen(HighPriestFieldSet f)
+    {
+        if (f == null) return false;
+        bool sprites = f.headSprites != null && f.headSprites.Length > 0;
+        return sprites || f.headEnabledFrames + f.headDisabledFrames > 0;
+    }
+
+    public static bool AmuletSeen(HighPriestFieldSet f)
+    {
+        if (f == null) return false;
+        bool sprites = f.amuletSprites != null && f.amuletSprites.Length > 0;
+        return sprites || f.amuletEnabledFrames > 0;
+    }
+
+    public static string N1(HighPriestFieldSet f)
+    {
+        if (f == null) return Absent + "intro-not-observed)";
+        if (!HeadSeen(f) && !AmuletSeen(f)) return Absent + "intro-not-observed)";
+        string text = "observed(sample-only) head=";
+        text += HeadSeen(f) ? "present=1 sprites=" + List(f.headSprites) : "present=0 sprites=-";
+        text += " amulet=";
+        if (AmuletSeen(f)) text += "present=1 sprites=" + List(f.amuletSprites);
+        else text += "present=0 sprites=- missingFrames=" + N(f.amuletMissingFrames);
+        text += " enabled=" + N(f.headEnabledFrames) + "/" + N(f.headDisabledFrames);
+        return text;
+    }
+
+    public static string N2(HighPriestFieldSet f)
+    {
+        if (f == null || !HeadSeen(f)) return Absent + "fight-not-observed)";
+        // recloak 只在「真的先被隐藏过、之后又显形」时才算恢复；单侧为零不能说成恢复。
+        bool restored = f.headDisabledFrames > 0 && f.headEnabledFrames > 0;
+        return "observed(sample-only) hiddenFrames=" + N(f.headDisabledFrames)
+            + " recloak=" + (restored ? "restored=1" : "restored=0")
+            + " rendererOff=" + N(f.headRendererOffFrames);
+    }
+
+    public static string N3(HighPriestFieldSet f)
+    {
+        if (f == null) return Absent + "no-independent-transition-confirmed)";
+        bool mergoSeen = f.mergoStates != null && f.mergoStates.Length > 0;
+        bool darkSeen = f.darkEdges > 0;
+        if (!mergoSeen && !darkSeen) return Absent + "no-independent-transition-confirmed)";
+        string text = "observed(sample-only) ";
+        if (mergoSeen)
+        {
+            string states = "";
+            for (int i = 0; i < f.mergoStates.Length; i++)
+            {
+                if (i > 0) states += ">";
+                states += f.mergoStates[i];
+            }
+            text += "mergoStates=" + states + " transitions=" + N(f.mergoTransitions);
+        }
+        else text += Missing + "mergo)";
+        text += " darkEdges=" + N(f.darkEdges)
+            + " darkOn=" + N(f.darkOnFrame) + " darkOff=" + N(f.darkOffFrame);
+        return text;
+    }
+
+    // 主机读原生 HealthHaver；客机没有专属 death controller（本 Boss 走通用 0x11 移除 +
+    // 产品死亡回放），所以客机的「死亡已发生」= 副本消失或本端 healthHaver 归零。
+    // 两个角色都用 HealthHaver 的 0 冒充「没死」是不对的，因此分开写。
+    public static string N4(HighPriestFieldSet f)
+    {
+        if (f == null) return Absent + "death-not-reached)";
+        if (f.role == "A")
+        {
+            if (f.deathFrame < 0) return Absent + "death-not-reached)";
+            return "observed(sample-only) isDeadSeen=1 deathFrame=" + N(f.deathFrame);
+        }
+        if (!f.replicaDeathSeen) return Absent + "death-not-reached)";
+        return "observed(sample-only) replicaDeath=seen=1 deathFrame=" + N(f.replicaDeathFrame)
+            + " channel=replica-removal(no-dedicated-death-controller)";
+    }
+
+    public static string N5(HighPriestFieldSet f)
+    {
+        if (f == null) return Absent + "retirement-not-observed)";
+        if (!f.replicaSeen && f.ambientRestoreFrame < 0) return Absent + "retirement-not-observed)";
+        string text = "observed(sample-only) ambientBaseline=" + F(f.ambientBaseline)
+            + " ambientMin=" + F(f.ambientMin) + " ambientRestored=" + N(f.ambientRestoreFrame)
+            + " replica=";
+        if (f.replicaSeen)
+            text += "seen=1 samples=" + N(f.replicaSamples)
+                + " darkOn=" + N(f.replicaDarkFrame) + " darkOff=" + N(f.replicaDarkOffFrame);
+        else text += "seen=0";
+        return text;
     }
 }
