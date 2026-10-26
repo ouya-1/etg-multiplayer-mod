@@ -1,17 +1,21 @@
 # 当前项目状态与整体进度分析
 
-## 2026-10-26：#89 High Priest 已收口合并，七张 Boss 表现票完成
+## 2026-10-26：#92 High Dragun 已收口合并，八张 Boss 表现票完成
 
-#89 在真实四层 `HighPriestRoom01` 以候选 `0ABD5368…` 取得 `NATIVE_OBSERVED_REVIEW_REQUIRED`：
-transport/presentation 双真，两端 N1–N5 全实测。A 端入场 22 个 head sprite id、
-战斗期隐藏 205 帧后 `recloak=restored=1`、Mergo 完整一轮 6 次转换、环境光 1.000→0.100→复原；
-B 端 `replicaDeath=seen=1 frame=6840 channel=replica-removal`、`darkEdges=2`、`replica=seen=1`。
-七处缺陷全在夹具/包装/gate，**零 src 改动**；第 7 处是我自己引入又修掉的。
-离线门 static 48 / compile PASS（self-check 59 + 新增 field-check 33）。
-提交 `91dbb760` + `4bb282ec`，PR #341 → `a1503e2a`。
-产品缺口：客机 head 动画器未驱动 ⇒ `UNCOVERED(product-gap:high-priest-client-head-animator)` 归 #318。
-**性能不给结论**：用户说明 h4 窗口期间其本人正在使用电脑，读数被同机负载污染。
-详见 [取证记录](issue89-highpriest-native-20261026.md)。
+#92 在真实五层 `DraGunRoom01` 以候选 `BD4ECD7E…` 取得 `NATIVE_OBSERVED_REVIEW_REQUIRED`：
+`transportPassed=True` / `presentationPassed=True` / `runnerError=None`，两端 N1–N5 全实测
+（A `fields=29 concrete=29`、B `fields=17 concrete=17`，`phaseAbsent=0 inputMissing=0`）。
+A 端 `intro 11759→16801`、`nearDeathFrames=258`、`deathClip=die`、`hp 3817.8→0.0`、
+`ambientRestoredDelta=0.106`；B 端 `clientBodyOnFrames=347`（主机 346）、
+`clientCrackMax=48353.97`（原生终值 50000）、`clientDeathSeen=1`、`clientRetired=1`。
+死亡桥同 id 跨端：`A published id=1467120551` → `B kind=7 replayed id=1467120551`。
+**零 src 改动**：13 处缺陷全在夹具/包装/gate，其中楼层映射、Boss 卡 controller 选择、
+`-` 占位符当真 guid、以及客机经 `0xAD` 镜像件绘制身体这四处影响面超出本票。
+提交 `9222a253`，PR #344 → `a408dd36`；本地 HEAD 与 `origin/main` 已核对一致。
+清理：退役七个已结束整窗，回收 6,875,082,061 B。详见
+[取证记录](issue92-dragun-native-20261026.md)。
+新建 **#343**：客机换层 `Dungeon.PlaceWallMimics` 生成期崩溃（生成期缺陷，优先于表现类）。
+**性能不给结论**：本轮未做同机使用隔离。
 
 ## 2026-10-26（历史）：#88 Treadnaught 已收口合并
 

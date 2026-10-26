@@ -1,29 +1,26 @@
 # 每个新会话通用的开发 Goal
 
-## 2026-10-26：#332 继续，七张票已收口，接下来挑下一张未阻塞的 Boss 表现票
+## 2026-10-26：#332 继续，#92 枪龙已收口，接下来挑下一张未阻塞的 Boss 表现票
 
-`main=a1503e2a`（PR #341 合并 #89 High Priest）。#114 Gunon、#77 Bullet King、#78 Old King、
-#79 Trigger Twins、#80 Gatling Gull、#88 Treadnaught、#89 High Priest 均已关闭并合并，
-`merge-base --is-ancestor` 已核；本地 `main` 与 `origin/main` 一致。
-#89 的候选 `0ABD5368…` 双端 `NATIVE_OBSERVED_REVIEW_REQUIRED`，七处缺陷全在夹具/包装/gate，
-取证见 [issue89 记录](issue89-highpriest-native-20261026.md)。
-#88 的候选 `FBF2103C…` 双端 `NATIVE_OBSERVED_REVIEW_REQUIRED`，六轮窗口暴露 8 处量具缺陷、
-零 src 改动，取证见 [issue88 记录](issue88-treadnaught-native-20261026.md)。
-#80 的取证见 [issue80 记录](issue80-gull-native-20261026.md)。
+`main=a408dd36`（PR #344 合并 #92 High Dragun）。#114/#77/#78/#79/#80/#88/#89/#92 均已关闭并合并。
+#92 的候选 `BD4ECD7E…` 双端 `NATIVE_OBSERVED_REVIEW_REQUIRED`
+（`transportPassed=True` / `presentationPassed=True`），**零 src 改动**：
+13 处缺陷全在夹具/包装/gate，其中「第 5 层楼层映射缺失」「Boss 卡只读主 controller」
+「客机副本过滤把 `-` 当真 guid」「客机身体经 0xAD 镜像件绘制」四处影响面超出本票。
+取证见 [issue92 记录](issue92-dragun-native-20261026.md)，逐窗读数抽到
+[issue92 抽取](issue92-native-window-extract-20261026.md)。
 
-**#88 的副产物**：电梯 2→3 步在 t1–t6 六轮里全部成功，与 #92 记录的四窗
-`INVALID(fixture:elevator-unavailable)` 相冲突；#89 的 h4/h6 又各自走通 2→3→4。
-推进 #92 时按新证据先重评该阻塞，不要沿用旧结论。
+离开 #92 的两件待办：**#343**（客机换层 `Dungeon.PlaceWallMimics` 生成期
+`IndexOutOfRangeException`，生成期崩溃，优先级高于表现类）；产品侧客机 Boss 卡回放
+固定写 `bossController` 而原生按 `bossHealthBar` 选（未见可见症状，留档待统一）。
 
 **性能读数纪律**：采集帧时前先确认没有同机使用。#88 的 t6 与 #89 的 h4 都没做这一步，
-#88 取证文档已补记「不作为产品性能验收结论」，后续票照此办理。
+后续票照此办理；#92 本轮同样**不给**性能结论。
 
-下一步：从 Gitea 未关闭的 Boss 表现票里挑下一张未阻塞的推进；口径与 #114/#80 相同
+下一步：从 Gitea 未关闭的 Boss 表现票里挑下一张未阻塞的推进；口径与 #114/#92 相同
 （真实房间路线 + A/B 双端 + 性能切窗 + 离线闸门 + 每轮清理）。每票闭环 =
 取证 → 独立核验 → 逐文件暂存提交（`refs #N`）→ PR 合并 `main` → 核对 HEAD/origin →
 关闭并写清理字节。新票开工前先按 AGENTS.md 读 Gitea 开放 Issue、评论与 origin/main 当前状态。
-
-历史（#79 阶段）：
 
 ## 2026-10-26（历史）：#332 Boss 表现持续收口，#79 Trigger Twins
 
