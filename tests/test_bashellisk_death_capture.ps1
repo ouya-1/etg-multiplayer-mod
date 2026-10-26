@@ -48,13 +48,14 @@ public class BashelliskDeathController {
  public T GetComponent<T>() where T:class { return typeof(T)==typeof(AIActor) ? actor as T : head as T; }
 }
 namespace EtgMultiplayer {
- public static class BashelliskDeathWire { public class Frame {} public class MaterialState {} public const byte KindSprite=0, KindParticle=1; public const string ParticleKeyPrefix="particle/"; }
+ public static class BashelliskDeathWire { public class Frame {} public class MaterialState {} public class Part {} public const byte KindSprite=0, KindParticle=1; public const byte FlagRuntimePresentation=32; public const string ParticleKeyPrefix="particle/"; }
  public class BashelliskDeathResources {
   public AIActor source;
   public BashelliskDeathResources(AIActor actor) { source = actor; }
   public bool disposed;
   public void Dispose() { disposed=true; }
   public BashelliskDeathWire.MaterialState CaptureMaterial(tk2dBaseSprite sprite) { return new BashelliskDeathWire.MaterialState(); }
+  public BashelliskDeathWire.MaterialState CaptureMaterial(tk2dBaseSprite sprite, BashelliskDeathWire.Part part) { return new BashelliskDeathWire.MaterialState(); }
   public IList<GameObject> DeclaredParticles { get { return new List<GameObject>(); } }
  }
  public class BashelliskDeathSampler {
@@ -67,6 +68,9 @@ namespace EtgMultiplayer {
   public Func<tk2dBaseSprite,BashelliskDeathWire.MaterialState> materialCapture;
   public BashelliskDeathSampler(IEnumerable<GameObject> declaredParticles,
    Func<tk2dBaseSprite,BashelliskDeathWire.MaterialState> captureMaterial) { materialCapture=captureMaterial; }
+  public BashelliskDeathSampler(IEnumerable<GameObject> declaredParticles,
+   Func<tk2dBaseSprite,BashelliskDeathWire.MaterialState> captureMaterial, bool capturePresentation,
+   Func<tk2dBaseSprite,BashelliskDeathWire.Part,BashelliskDeathWire.MaterialState> captureMaterialWithPart) { materialCapture=captureMaterial; }
   public void RegisterEffect(GameObject prefab,GameObject instance) { boundPrefab=prefab; boundInstance=instance; }
   public BashelliskDeathWire.Frame Sample(ushort id,IEnumerable<GameObject> roots,bool completed) { return new BashelliskDeathWire.Frame(); }
  }

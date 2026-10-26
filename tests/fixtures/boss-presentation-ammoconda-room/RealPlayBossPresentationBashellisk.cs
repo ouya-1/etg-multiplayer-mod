@@ -202,24 +202,29 @@ public sealed partial class RealPlayProbe
             // receipt printed `samples=0` for a peer that had been sampling all along, which reads as
             // "the peer never ran" and hides both the frames and the retirement it did observe.
             Samples++;
+            // #347/#85: a death view replaces (destroys) the replica, so the replica-absent early
+            // return used to discard EVERY death-stream reading in the only frames that carry one.
+            // Retirement is recorded here, but the independent stream readings below always run.
             if (!sample.ReplicaPresent)
             {
                 if (ClientSeen && ClientFramesMax > 0 && ClientPartsMax > 0) ClientRetired = true;
-                return;
             }
-            ClientSeen = true;
-            if (sample.HeadController) HeadControllerSeen = true;
-            if (!sample.ReplicaAlive)
+            else
             {
-                if (!ClientDeath) { ClientDeath = true; ClientDeathAt = now; }
-                if (ClientPartsAtDeath <= 0) ClientPartsAtDeath = ClientPartsMax;
-            }
-            if (sample.HasFrames)
-            {
-                if (sample.Frames > ClientFramesMax) ClientFramesMax = sample.Frames;
-                if (sample.Parts > ClientPartsMax) ClientPartsMax = sample.Parts;
-                if (ClientPartsFirst < 0 && sample.Parts > 0) ClientPartsFirst = sample.Parts;
-                if (ClientPartsFirst >= 0 && sample.Parts > ClientPartsFirst) ClientGrowthSeen = true;
+                ClientSeen = true;
+                if (sample.HeadController) HeadControllerSeen = true;
+                if (!sample.ReplicaAlive)
+                {
+                    if (!ClientDeath) { ClientDeath = true; ClientDeathAt = now; }
+                    if (ClientPartsAtDeath <= 0) ClientPartsAtDeath = ClientPartsMax;
+                }
+                if (sample.HasFrames)
+                {
+                    if (sample.Frames > ClientFramesMax) ClientFramesMax = sample.Frames;
+                    if (sample.Parts > ClientPartsMax) ClientPartsMax = sample.Parts;
+                    if (ClientPartsFirst < 0 && sample.Parts > 0) ClientPartsFirst = sample.Parts;
+                    if (ClientPartsFirst >= 0 && sample.Parts > ClientPartsFirst) ClientGrowthSeen = true;
+                }
             }
             if (sample.HasDeathStreams)
             {
@@ -618,33 +623,40 @@ public sealed partial class RealPlayProbe
                         }
                     }
                 }
-                IDictionary deathStreams = Field<IDictionary>("bashelliskDeathStreams");
-                if (deathStreams != null)
-                {
-                    sample.HasDeathStreams = true;
-                    int streams = 0, closed = 0, views = 0;
-                    foreach (DictionaryEntry entry in deathStreams)
-                    {
-                        object stream = entry.Value;
-                        if (stream == null) continue;
-                        streams++;
-                        if (BossFixtureMemberValue(stream, "view") != null) views++;
-                        object closedValue = BossFixtureMemberValue(stream, "closed");
-                        if (closedValue != null && Convert.ToBoolean(closedValue, CultureInfo.InvariantCulture)) closed++;
-                        object terminal = BossFixtureMemberValue(stream, "terminalReceived");
-                        if (terminal != null && Convert.ToBoolean(terminal, CultureInfo.InvariantCulture)) sample.DeathTerminal = true;
-                    }
-                    sample.DeathStreams = streams;
-                    sample.DeathClosed = closed;
-                    sample.DeathViews = views;
-                    if (streams > 0 || closed > 0)
-                        BossFixtureLogBoth("BASHELLISK-DEATH-CLIENT phase=client streams=" + streams + " closed=" + closed
-                            + " views=" + views + " terminal=" + (sample.DeathTerminal ? "1" : "0")
-                            + " replicaAlive=" + (sample.ReplicaAlive ? "1" : "0"));
-                }
             }
             catch (Exception error) { BossFixtureLogBoth("BASHELLISK-REPLICA-READ-FAILED " + error.GetType().Name + " " + error.Message); }
         }
+        // #347/#85: the death view deliberately DESTROYS the replica, so reading the stream only
+        // inside `if (replica != null)` made every real client death window report views=0 even
+        // while the product logged `view apply parts=37`. The stream table is independent state.
+        try
+        {
+            IDictionary deathStreams = Field<IDictionary>("bashelliskDeathStreams");
+            if (deathStreams != null)
+            {
+                sample.HasDeathStreams = true;
+                int streams = 0, closed = 0, views = 0;
+                foreach (DictionaryEntry entry in deathStreams)
+                {
+                    object stream = entry.Value;
+                    if (stream == null) continue;
+                    streams++;
+                    if (BossFixtureMemberValue(stream, "view") != null) views++;
+                    object closedValue = BossFixtureMemberValue(stream, "closed");
+                    if (closedValue != null && Convert.ToBoolean(closedValue, CultureInfo.InvariantCulture)) closed++;
+                    object terminal = BossFixtureMemberValue(stream, "terminalReceived");
+                    if (terminal != null && Convert.ToBoolean(terminal, CultureInfo.InvariantCulture)) sample.DeathTerminal = true;
+                }
+                sample.DeathStreams = streams;
+                sample.DeathClosed = closed;
+                sample.DeathViews = views;
+                if (streams > 0 || closed > 0)
+                    BossFixtureLogBoth("BASHELLISK-DEATH-CLIENT phase=client streams=" + streams + " closed=" + closed
+                        + " views=" + views + " terminal=" + (sample.DeathTerminal ? "1" : "0")
+                        + " replicaAlive=" + (sample.ReplicaAlive ? "1" : "0"));
+            }
+        }
+        catch (Exception error) { BossFixtureLogBoth("BASHELLISK-DEATH-READ-FAILED " + error.GetType().Name + " " + error.Message); }
         if (!BashelliskState.FixtureHealthRead)
         {
             PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;

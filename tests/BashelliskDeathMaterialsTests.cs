@@ -5,6 +5,19 @@ using EtgMultiplayer;
 using UnityEngine;
 using State = EtgMultiplayer.BashelliskDeathMaterials.State;
 
+// The VFX cutout schema acquires its shader through the engine cache; the offline stub resolves
+// the same name on both ends, mirroring tests/BashelliskDeathResourcesTests.cs.
+public static class ShaderCache
+{
+    private static readonly Dictionary<string, Shader> shaders = new Dictionary<string, Shader>();
+    public static Shader Acquire(string name)
+    {
+        Shader shader;
+        if (!shaders.TryGetValue(name, out shader)) shaders.Add(name, shader = new Shader { name = name });
+        return shader;
+    }
+}
+
 namespace UnityEngine
 {
     public struct Vector2

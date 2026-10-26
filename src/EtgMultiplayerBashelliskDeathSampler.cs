@@ -13,6 +13,7 @@ namespace EtgMultiplayer
         private readonly HashSet<GameObject> retired = new HashSet<GameObject>();
         private readonly List<GameObject> retiredParticles = new List<GameObject>();
         private Func<tk2dBaseSprite, BashelliskDeathWire.MaterialState> captureMaterial;
+        private Func<tk2dBaseSprite, BashelliskDeathWire.Part, BashelliskDeathWire.MaterialState> captureMaterialWithPart;
         private uint sequence;
         private bool ended;
 
@@ -24,10 +25,18 @@ namespace EtgMultiplayer
         // record's previously-reserved discriminator byte). Any renderer that is
         // neither a declared sprite nor a declared authored particle is still
         // refused; nothing is silently counted-and-continued.
+        // Off by default: without the presentation channel the sampler emits exactly the records it
+        // always did. The capture pipeline enables it only when the peer revision carries the flag
+        // (see BashelliskDeathCapture), so older peers keep the legacy, descriptor-free path.
+        private bool capturePresentation;
         public BashelliskDeathSampler() { }
         public BashelliskDeathSampler(IEnumerable<GameObject> declaredParticles,
-            Func<tk2dBaseSprite, BashelliskDeathWire.MaterialState> captureMaterial = null)
+            Func<tk2dBaseSprite, BashelliskDeathWire.MaterialState> captureMaterial = null,
+            bool capturePresentation = false,
+            Func<tk2dBaseSprite, BashelliskDeathWire.Part, BashelliskDeathWire.MaterialState> captureMaterialWithPart = null)
         {
+            this.capturePresentation = capturePresentation;
+            this.captureMaterialWithPart = captureMaterialWithPart;
             this.captureMaterial = captureMaterial;
             if (declaredParticles == null) return;
             foreach (GameObject particle in declaredParticles)
@@ -139,6 +148,7 @@ namespace EtgMultiplayer
             if (matched) retired.Add(instance);
         }
 
+        public bool CapturePresentation { get { return capturePresentation; } }
         public void Dispose()
         {
             ended = true;
@@ -149,6 +159,7 @@ namespace EtgMultiplayer
             retired.Clear();
             retiredParticles.Clear();
             captureMaterial = null;
+            captureMaterialWithPart = null;
         }
 
         public BashelliskDeathWire.Frame Sample(ushort enemy, IEnumerable<GameObject> roots, bool completed)
@@ -192,7 +203,7 @@ namespace EtgMultiplayer
                         var clipped = sprite as tk2dClippedSprite;
                         if (!(sprite is tk2dSprite) && clipped == null)
                             throw new InvalidOperationException("Bashellisk sampled sprite type unavailable");
-                        parts.Add(new BashelliskDeathWire.Part { Id = (ushort)id,
+                        var part = new BashelliskDeathWire.Part { Id = (ushort)id,
                             Kind = clipped == null ? BashelliskDeathWire.KindSprite : BashelliskDeathWire.KindClippedSprite,
                             Flags = (byte)((active ? 1 : 0) | (sprite.FlipX ? 2 : 0) | (sprite.FlipY ? 4 : 0)
                                 | (sprite.IsPerpendicular ? 8 : 0) | (sprite.usesOverrideMaterial ? 16 : 0)),
@@ -203,8 +214,30 @@ namespace EtgMultiplayer
                             ClipLeft = clipped == null ? 0f : clipped.clipBottomLeft.x,
                             ClipBottom = clipped == null ? 0f : clipped.clipBottomLeft.y,
                             ClipRight = clipped == null ? 1f : clipped.clipTopRight.x,
-                            ClipTop = clipped == null ? 1f : clipped.clipTopRight.y,
-                            Material = captureMaterial == null ? null : captureMaterial(sprite) });
+                            ClipTop = clipped == null ? 1f : clipped.clipTopRight.y };
+                        if (capturePresentation)
+                        {
+                            part.Flags |= BashelliskDeathWire.FlagRuntimePresentation;
+                            part.HasPresentation = true;
+                            part.SortingLayer = sprite.renderer.sortingLayerID;
+                            part.SortingOrder = checked((short)sprite.SortingOrder);
+                            part.IgnoreTilt = sprite.ignoresTiltworldDepth;
+                            if (sprite.gameObject.layer < 0 || sprite.gameObject.layer > 31)
+                                throw new InvalidOperationException("Bashellisk presentation layer unavailable");
+                            part.Layer = (byte)sprite.gameObject.layer;
+                        }
+                        try
+                        {
+                            part.Material = captureMaterialWithPart != null ? captureMaterialWithPart(sprite, part)
+                                : captureMaterial == null ? null : captureMaterial(sprite);
+                        }
+                        catch (Exception error)
+                        {
+                            throw new InvalidOperationException("Bashellisk material capture failed for sprite="
+                                + (sprite.gameObject == null ? "-" : sprite.gameObject.name) + " collection=" + (sprite.Collection == null ? "-" : sprite.Collection.name)
+                                + " id=" + sprite.spriteId + ": " + error.GetType().Name + " " + error.Message, error);
+                        }
+                        parts.Add(part);
                     }
                     foreach (Renderer renderer in root.GetComponentsInChildren<Renderer>(true))
                     {
@@ -264,7 +297,8 @@ namespace EtgMultiplayer
                 Enemy = enemy, Sequence = sequence, Ended = ended, Parts = parts.ToArray()
             };
             if (BashelliskDeathWire.Encode(frame, WireProtocol.Revision) == null)
-                throw new InvalidOperationException("Bashellisk sampled pose rejected");
+                throw new InvalidOperationException("Bashellisk sampled pose rejected ["
+                    + BashelliskDeathWire.LastRejection + " parts=" + frame.Parts.Length + "]");
             return frame;
         }
         private GameObject ParticleRoot(Renderer renderer)

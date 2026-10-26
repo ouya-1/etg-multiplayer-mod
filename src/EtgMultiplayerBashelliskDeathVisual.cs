@@ -168,6 +168,12 @@ namespace EtgMultiplayer
                         sprite.renderer.sortingLayerID = part.Material.SortingLayer;
                         sprite.SortingOrder = part.Material.SortingOrder;
                     }
+                    if (part.HasPresentation)
+                    {
+                        sprite.gameObject.layer = part.Layer;
+                        sprite.renderer.sortingLayerID = part.SortingLayer;
+                        sprite.SortingOrder = part.SortingOrder;
+                    }
                 }
                 foreach (ushort id in new List<ushort>(sprites.Keys))
                     if (!used.Contains(id)) { Destroy(sprites[id]); DropMaterial(id); sprites.Remove(id); }
@@ -211,11 +217,16 @@ namespace EtgMultiplayer
                 ? tk2dBaseSprite.SpriteMaterialOverrideMode.NONE
                 : tk2dBaseSprite.SpriteMaterialOverrideMode.OVERRIDE_MATERIAL_COMPLEX;
             sprite.renderer.sharedMaterial = material.Owned;
-            sprite.gameObject.layer = part.Material == null ? resource.Source.gameObject.layer : part.Material.Layer;
-            sprite.ignoresTiltworldDepth = part.Material == null
+            // #347: the host's runtime presentation wins over the authored default when it is
+            // carried, including for legacy parts that have no material descriptor. Without this a
+            // native effect that re-sorts itself was silently drawn with the prefab's values.
+            sprite.gameObject.layer = part.HasPresentation ? part.Layer
+                : part.Material == null ? resource.Source.gameObject.layer : part.Material.Layer;
+            sprite.ignoresTiltworldDepth = part.HasPresentation ? part.IgnoreTilt : part.Material == null
                 ? resource.Source.ignoresTiltworldDepth : part.Material.IgnoreTilt;
-            sprite.SortingOrder = part.Material == null ? resource.Source.SortingOrder : part.Material.SortingOrder;
-            sprite.renderer.sortingLayerID = part.Material == null
+            sprite.SortingOrder = part.HasPresentation ? part.SortingOrder : part.Material == null
+                ? resource.Source.SortingOrder : part.Material.SortingOrder;
+            sprite.renderer.sortingLayerID = part.HasPresentation ? part.SortingLayer : part.Material == null
                 ? resource.Source.renderer.sortingLayerID : part.Material.SortingLayer;
         }
 

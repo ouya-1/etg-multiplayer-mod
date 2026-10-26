@@ -28,6 +28,7 @@ public class SpeculativeRigidbody
 public class AIActor
 {
     public string EnemyGuid = "snake";
+    public string name = "EtgmEnemy_stub";
     public bool snake = true;
     public GameObject gameObject = new GameObject();
     public Dungeonator.RoomHandler ParentRoom;

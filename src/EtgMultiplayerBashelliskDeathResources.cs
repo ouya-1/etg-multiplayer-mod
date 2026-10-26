@@ -150,36 +150,159 @@ namespace EtgMultiplayer
 
         public BashelliskDeathWire.MaterialState CaptureMaterial(tk2dBaseSprite sprite)
         {
+            return CaptureMaterial(sprite, null);
+        }
+
+        // presentation is the part being sampled (null in the legacy/tests call shape); it is not
+        // needed for admission. Presentation fields travel on the wire and are applied by the peer,
+        // so admission is about resource identity, never about matching prefab values.
+        public BashelliskDeathWire.MaterialState CaptureMaterial(tk2dBaseSprite sprite,
+            BashelliskDeathWire.Part presentation)
+        {
             if (disposed || sprite == null || sprite.Collection == null
                 || !collections.Contains(sprite.Collection))
-                throw new InvalidOperationException("Bashellisk sampled collection not admitted");
+                throw new InvalidOperationException("Bashellisk sampled collection not admitted ["
+                    + DescribeSampledMaterial(sprite) + "]");
             uint key = BossChildrenWire.Key(sprite.Collection.name);
-            if (!materials.HasDescriptor(key, sprite.spriteId))
-            {
-                // Unsupported authored VFX retain the exact legacy admission rules.
-                // A failed capture of a supported schema must never take this path.
-                Resource legacy = Resolve(new BashelliskDeathWire.Part { Collection = key,
-                    Sprite = checked((ushort)sprite.spriteId),
-                    Kind = sprite is tk2dClippedSprite ? BashelliskDeathWire.KindClippedSprite : BashelliskDeathWire.KindSprite,
-                    Flags = (byte)(sprite.usesOverrideMaterial ? 16 : 0) });
-                if (sprite.renderer == null || sprite.gameObject.layer != legacy.Source.gameObject.layer
-                    || sprite.SortingOrder != legacy.Source.SortingOrder
-                    || sprite.renderer.sortingLayerID != legacy.Source.renderer.sortingLayerID
-                    || sprite.ignoresTiltworldDepth != legacy.Source.ignoresTiltworldDepth
-                    || sprite.renderer.sharedMaterial != (sprite.usesOverrideMaterial
-                        ? legacy.Source.renderer.sharedMaterial
-                        : sprite.Collection.inst.spriteDefinitions[sprite.spriteId].materialInst))
-                    throw new InvalidOperationException("Bashellisk legacy sampled material changed");
-                return null;
-            }
             ushort materialId;
             uint capturedKey;
-            if (!materials.Capture(sprite, scratch, out capturedKey, out materialId) || capturedKey != key)
-                throw new InvalidOperationException("Bashellisk sampled material descriptor unavailable");
-            var result = BashelliskDeathMaterials.ToWire(scratch, materialId, sprite.gameObject.layer,
-                sprite.renderer.sortingLayerID, sprite.SortingOrder, sprite.ignoresTiltworldDepth);
-            if (result == null) throw new InvalidOperationException("Bashellisk sampled material descriptor invalid");
-            return result;
+            if (materials.Capture(sprite, scratch, out capturedKey, out materialId) && capturedKey == key)
+            {
+                var result = BashelliskDeathMaterials.ToWire(scratch, materialId, sprite.gameObject.layer,
+                    sprite.renderer.sortingLayerID, sprite.SortingOrder, sprite.ignoresTiltworldDepth);
+                if (result != null) return result;
+                throw new InvalidOperationException("Bashellisk sampled material descriptor invalid ["
+                    + DescribeSampledMaterial(sprite) + "]");
+            }
+            // #347 (native evidence, #85): VFX_Shelleton_Death(Clone)003 / VFX_Enemy_Collection id=75
+            // uses Brave/LitTk2dCustomFalloffTiltedCutout. Before the VFX schema existed, the legacy
+            // branch ALSO required the live sprite to equal one arbitrary prefab's layer/sorting,
+            // so a legitimate native effect threw and the capture tick dropped the WHOLE death
+            // stream. Now an out-of-catalog material simply means "render from the declared legacy
+            // resource"; identity admission below stays closed.
+            ResolveLegacyForCapture(sprite, key, presentation);
+            return null;
+        }
+
+        // Same admission inputs as Resolve(): declared collection, sprite kind and override flag.
+        // Two different authored sources that both match are still ambiguous and refused; a single
+        // source registered for several animation collections is not (it is the same object).
+        private Resource ResolveLegacyForCapture(tk2dBaseSprite sprite, uint key,
+            BashelliskDeathWire.Part presentation)
+        {
+            List<Resource> entries;
+            if (!resources.TryGetValue(key, out entries))
+                throw new InvalidOperationException("Bashellisk resource not declared [collection="
+                    + key.ToString("X8") + "]");
+            bool clipped = sprite is tk2dClippedSprite;
+            Resource found = null;
+            foreach (Resource candidate in entries)
+            {
+                tk2dBaseSprite source = candidate.Source;
+                if (source == null || source.renderer == null || candidate.Collection == null
+                    || candidate.Collection.spriteDefinitions == null
+                    || sprite.spriteId < 0 || sprite.spriteId >= candidate.Collection.spriteDefinitions.Length
+                    || candidate.Collection.spriteDefinitions[sprite.spriteId] == null) continue;
+                // Only identity matters here. Presentation (layer/sorting/tilt) travels on the part
+                // and is applied by the peer, so a native sprite whose runtime presentation differs
+                // from the prefab is still the SAME declared resource - comparing those fields is
+                // exactly the mistake that killed the death stream.
+                if ((source is tk2dClippedSprite) != clipped
+                    || source.usesOverrideMaterial != sprite.usesOverrideMaterial) continue;
+                if (source.usesOverrideMaterial && source.renderer.sharedMaterial == null) continue;
+                // #347 native window native85h: the shadow under a dying segment shares
+                // Shadow_Collection with other authored shadows, so several DIFFERENT sources
+                // match the same collection/kind/override. When the part carries the runtime
+                // presentation channel those sources are equivalent for this sprite (layer, sorting,
+                // tilt and the non-override material all come from the live sample), and ResolveCore
+                // already accepts exactly that case on the peer. Keep the ambiguity refusal for the
+                // old call shape and whenever override-material identity still selects a source.
+                if (found != null && !object.ReferenceEquals(found.Source, source)
+                    && (presentation == null || !presentation.HasPresentation
+                        || (source.usesOverrideMaterial
+                            && found.Source.renderer.sharedMaterial != source.renderer.sharedMaterial)))
+                    throw new InvalidOperationException("Bashellisk legacy capture candidate ambiguous ["
+                        + DescribeSampledMaterial(sprite) + "]");
+                found = candidate;
+            }
+            if (found == null)
+            {
+                var text = new StringBuilder();
+                foreach (Resource candidate in entries)
+                {
+                    var source = candidate.Source;
+                    if (source == null) { text.Append(" candidate=null"); continue; }
+                    text.Append(" candidate={layer:").Append(source.gameObject.layer)
+                        .Append(",sort:").Append(source.SortingOrder)
+                        .Append(",sortLayer:").Append(source.renderer == null ? 0 : source.renderer.sortingLayerID)
+                        .Append(",override:").Append(source.usesOverrideMaterial ? 1 : 0)
+                        .Append(",clipped:").Append(source is tk2dClippedSprite ? 1 : 0)
+                        .Append(",tilt:").Append(source.ignoresTiltworldDepth ? 1 : 0)
+                        .Append(",defs:").Append(candidate.Collection == null
+                            || candidate.Collection.spriteDefinitions == null ? -1
+                            : candidate.Collection.spriteDefinitions.Length).Append("}");
+                }
+                throw new InvalidOperationException("Bashellisk legacy capture candidate unavailable ["
+                    + DescribeSampledMaterial(sprite) + "]" + text.ToString());
+            }
+            return found;
+        }
+
+        // #347: failure-only context. The original message named no field, so a native window could
+        // not distinguish a runtime material change from an out-of-scope sample.
+        private static string DescribeLegacyDifference(tk2dBaseSprite sprite, Resource legacy)
+        {
+            var text = new StringBuilder();
+            text.Append(" [sprite=").Append(DiagnosticName(sprite.gameObject == null ? null : sprite.gameObject.name))
+                .Append(" collection=").Append(DiagnosticName(sprite.Collection == null ? null : sprite.Collection.name))
+                .Append(" id=").Append(sprite.spriteId)
+                .Append(" override=").Append(sprite.usesOverrideMaterial ? 1 : 0);
+            if (legacy == null || legacy.Source == null) return text.Append(" legacy=null]").ToString();
+            if (sprite.renderer == null) text.Append(",renderer:null");
+            if (sprite.gameObject != null && legacy.Source.gameObject != null
+                && sprite.gameObject.layer != legacy.Source.gameObject.layer)
+                text.Append(",layer:").Append(sprite.gameObject.layer)
+                    .Append("!=").Append(legacy.Source.gameObject.layer);
+            if (sprite.SortingOrder != legacy.Source.SortingOrder)
+                text.Append(",sortingOrder:").Append(sprite.SortingOrder)
+                    .Append("!=").Append(legacy.Source.SortingOrder);
+            if (sprite.renderer != null && legacy.Source.renderer != null
+                && sprite.renderer.sortingLayerID != legacy.Source.renderer.sortingLayerID)
+                text.Append(",sortingLayerID:").Append(sprite.renderer.sortingLayerID)
+                    .Append("!=").Append(legacy.Source.renderer.sortingLayerID);
+            if (sprite.ignoresTiltworldDepth != legacy.Source.ignoresTiltworldDepth)
+                text.Append(",ignoresTiltworldDepth:").Append(sprite.ignoresTiltworldDepth ? 1 : 0)
+                    .Append("!=").Append(legacy.Source.ignoresTiltworldDepth ? 1 : 0);
+            if (sprite.renderer != null)
+            {
+                Material expected = sprite.usesOverrideMaterial
+                    ? legacy.Source.renderer == null ? null : legacy.Source.renderer.sharedMaterial
+                    : sprite.Collection.inst.spriteDefinitions[sprite.spriteId].materialInst;
+                Material actual = sprite.renderer.sharedMaterial;
+                if (actual != expected)
+                    text.Append(",material:").Append(DiagnosticMaterial(actual))
+                        .Append("!=expected:").Append(DiagnosticMaterial(expected));
+            }
+            return text.Append(" legacySource=")
+                .Append(DiagnosticName(legacy.Source.gameObject == null ? null : legacy.Source.gameObject.name))
+                .Append("]").ToString();
+        }
+        private static string DescribeSampledMaterial(tk2dBaseSprite sprite)
+        {
+            if (sprite == null) return "sprite=null";
+            Material material = sprite.renderer == null ? null : sprite.renderer.sharedMaterial;
+            return "sprite=" + DiagnosticName(sprite.gameObject == null ? null : sprite.gameObject.name)
+                + " id=" + sprite.spriteId + " override=" + (sprite.usesOverrideMaterial ? 1 : 0)
+                + " material=" + DiagnosticMaterial(material)
+                + " layer=" + (sprite.gameObject == null ? -1 : sprite.gameObject.layer)
+                + " sortingOrder=" + sprite.SortingOrder;
+        }
+        private static string DiagnosticMaterial(Material material)
+        {
+            if (material == null) return "null";
+            // No GetInstanceID here: the offline stubs model only the material surface the
+            // admission rule uses. Name + shader still identifies the two sides of the diff.
+            return DiagnosticName(material.name) + "/" + DiagnosticName(material.shader == null ? null : material.shader.name);
         }
 
         public BashelliskDeathMaterials.SpriteBinding CreateMaterialBinding(BashelliskDeathWire.Part part)
@@ -290,9 +413,15 @@ namespace EtgMultiplayer
                 if (source == null || source.renderer == null
                     || (source is tk2dClippedSprite) != (part.Kind == BashelliskDeathWire.KindClippedSprite)
                     || (part.Material == null && source.usesOverrideMaterial != ((part.Flags & 16) != 0))) continue;
-                if (found != null && part.Material == null && (found.Source.gameObject.layer != source.gameObject.layer
-                    || found.Source.SortingOrder != source.SortingOrder
-                    || found.Source.ignoresTiltworldDepth != source.ignoresTiltworldDepth
+                // With the runtime presentation channel the peer no longer inherits these fields
+                // from the authored source, so two candidates that differ only in layer/sorting are
+                // not ambiguous. Override-material identity still is: it decides which authored
+                // material the peer clones.
+                if (found != null && part.Material == null && ((!part.HasPresentation
+                    && (found.Source.gameObject.layer != source.gameObject.layer
+                        || found.Source.SortingOrder != source.SortingOrder
+                        || found.Source.renderer.sortingLayerID != source.renderer.sortingLayerID
+                        || found.Source.ignoresTiltworldDepth != source.ignoresTiltworldDepth))
                     || (source.usesOverrideMaterial && found.Source.renderer.sharedMaterial != source.renderer.sharedMaterial)))
                     throw new InvalidOperationException("Bashellisk material or layer ambiguous");
                 found = candidate;

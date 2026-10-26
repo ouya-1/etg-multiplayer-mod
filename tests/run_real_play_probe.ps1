@@ -584,7 +584,12 @@ if ($CompileOnly) {
                         'GullIntroIdentityTests.cs',
                         'GoopRepairConvergenceTests.cs',
                         'PlayerImpactAudioTests.cs',
-                        'ProjectileCreationTests.cs')
+                        'ProjectileCreationTests.cs',
+                        'BashelliskDeathLeaseTests.cs',
+                        'BashelliskDeathMaterialIntegrationTests.cs',
+                        'BashelliskDeathMaterialWireTests.cs',
+                        'BashelliskDeathMaterialsTests.cs',
+                        'BashelliskDeathSamplerTests.cs')
                     $offlineExcluded = @($touched | Where-Object { $_ -like '*.cs' } |
                         ForEach-Object { Split-Path -Leaf $_ } | Where-Object { $offlineSuiteNames -contains $_ })
                     if ($offlineExcluded.Count -gt 0) {

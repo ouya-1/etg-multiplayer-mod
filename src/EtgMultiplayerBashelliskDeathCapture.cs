@@ -16,7 +16,7 @@ namespace EtgMultiplayer
             public AIActor actor;
             public BashelliskHeadController head;
             public bool completed;
-            public int steps, effectSpawns;
+            public int steps, effectSpawns, published;
             public readonly BashelliskDeathSampler sampler;
             public readonly BashelliskDeathResources resources;
             public BashelliskDeathWire.Frame frame;
@@ -30,7 +30,14 @@ namespace EtgMultiplayer
                 // Sample only the exact authored particle roots this actor's prefab
                 // declares, so an undeclared particle still fails closed.
                 if (resources == null) throw new ArgumentNullException("resources");
-                this.sampler = new BashelliskDeathSampler(resources.DeclaredParticles, resources.CaptureMaterial);
+                // #347: the runtime presentation channel is part of wire revision 143; both ends run
+                // the same build because the handshake rejects other revisions.
+                this.sampler = new BashelliskDeathSampler(resources.DeclaredParticles,
+                    delegate(tk2dBaseSprite sprite) { return resources.CaptureMaterial(sprite); },
+                    true,
+                    delegate(tk2dBaseSprite sprite, BashelliskDeathWire.Part part) {
+                        return resources.CaptureMaterial(sprite, part);
+                    });
             }
         }
 
@@ -93,8 +100,12 @@ namespace EtgMultiplayer
 
         private BashelliskDeathCapture BeginBashelliskCapture(BashelliskDeathController controller)
         {
-            if (IsClient || !hosting || !sessionStarted || !CanCreateEnemyDummies() || controller == null)
+            if (controller == null) return null;
+            if (IsClient || !hosting || !sessionStarted || !CanCreateEnemyDummies())
+            {
+                LogBoth("Bashellisk death capture skipped reason=session-or-dummy-gate");
                 return null;
+            }
             AIActor actor = controller.GetComponent<AIActor>();
             BashelliskHeadController head = controller.GetComponent<BashelliskHeadController>();
             if (actor == null || head == null || actor.ParentRoom == null) return null;
@@ -125,6 +136,8 @@ namespace EtgMultiplayer
                             capture.pools.Add(body.majorBreakable.breakVfx);
                     }
                     bashelliskDeathCaptures.Add(pair.Key, capture);
+                    LogBoth("Bashellisk death capture begin id=" + pair.Key + " segments="
+                        + capture.segments.Count + " pools=" + capture.pools.Count);
                     return capture;
                 }
                 catch { DisposeBashelliskCapture(capture); throw; }
@@ -253,6 +266,9 @@ namespace EtgMultiplayer
             }
             foreach (int id in expired)
             {
+                LogBoth("Bashellisk death capture end id=" + id + " steps="
+                    + bashelliskDeathCaptures[id].steps + " samples=" + bashelliskDeathCaptures[id].published
+                    + " remaining=" + (bashelliskDeathCaptures[id].expiresAt - Time.unscaledTime).ToString("F2"));
                 DisposeBashelliskCapture(bashelliskDeathCaptures[id]);
                 bashelliskDeathCaptures.Remove(id);
             }
@@ -260,6 +276,7 @@ namespace EtgMultiplayer
 
         private void SampleBashelliskCapture(BashelliskDeathCapture capture)
         {
+            capture.published++;
             if (capture.id < 0 || capture.id > ushort.MaxValue)
                 throw new InvalidOperationException("Bashellisk capture owner out of range");
             var roots = new List<GameObject>();

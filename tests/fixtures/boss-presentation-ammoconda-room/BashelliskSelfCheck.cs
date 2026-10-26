@@ -22,6 +22,23 @@ public static class BashelliskSelfCheck
         return c;
     }
 
+    // #347/#85: the real client sequence is "replica present" -> "replica destroyed by the death
+    // view" while the death stream is still alive. HasDeathStreams is independent of presence.
+    private static RealPlayProbe.BashelliskObservationState ScenarioDeathAfterReplicaGone()
+    {
+        RealPlayProbe.BashelliskObservationState st = new RealPlayProbe.BashelliskObservationState();
+        st.Client(Client(true, 1, 11, true, 0, 0, false), 0f);
+        RealPlayProbe.BashelliskClientSample dying = Client(false, 0, 0, false, 1, 0, true);
+        dying.HasDeathStreams = true; dying.DeathViews = 1;
+        st.Client(dying, 0.25f);
+        RealPlayProbe.BashelliskClientSample closed = dying;
+        closed.DeathClosed = 1;
+        st.Client(closed, 0.5f);
+        st.Client(NoClient(), 0.75f);
+        st.CloseStages("loop-exit");
+        return st;
+    }
+
     private static RealPlayProbe.BashelliskClientSample NoClient()
     {
         return new RealPlayProbe.BashelliskClientSample();
@@ -192,6 +209,8 @@ public static class BashelliskSelfCheck
         RealPlayProbe.BashelliskObservationState noHealth = ScenarioNoHealth();
         RealPlayProbe.BashelliskObservationState killed = ScenarioKilled();
         RealPlayProbe.BashelliskObservationState fbZero = ScenarioFallbackZero();
+        string goneN4 = N4(ScenarioDeathAfterReplicaGone());
+        Console.WriteLine("SELFCHECK-REPLICA-GONE-N4 " + goneN4);
         Console.WriteLine("SELFCHECK-HPONLY-N4 " + N4(hpOnly));
         Console.WriteLine("SELFCHECK-HPONLY-NOTES " + Notes(hpOnly));
         Console.WriteLine("SELFCHECK-HOLDONLY-N4 " + N4(holdOnly));
@@ -205,7 +224,8 @@ public static class BashelliskSelfCheck
             string[] names = new string[] {
                 "n1-intro", "n2-segments", "n3-feed", "n4-death", "n5-retire", "notes-stages", "notes-fixture-health",
                 "notes-inpostkillhold", "hp-only-accepted", "hold-only-accepted", "no-evidence-rejected", "no-health-data-rejected",
-                "close-reason-loop-exit", "death-closed-by-edge", "death-pending-without-edge", "fallback-labelled", "killed-window-not-closed" };
+                "close-reason-loop-exit", "death-closed-by-edge", "death-pending-without-edge", "fallback-labelled", "killed-window-not-closed",
+                "death-stream-observed-after-replica-gone" };
             bool[] values = new bool[] {
                 n1.Contains("seen=1") && n1.Contains("clientPhases=3"),
                 n2.Contains("max=5") && n2.Contains("growEvents="),
@@ -223,7 +243,9 @@ public static class BashelliskSelfCheck
                 Notes(hpOnly).Contains("deathChain=closed-by-death-edge") && Notes(hpOnly).Contains("death=") && !Notes(hpOnly).Contains("death=-1(reason=no-edge)"),
                 Notes(noEv).Contains("death=-1(reason=no-edge)") && Notes(noEv).Contains("deathChain=pending"),
                 Notes(fbZero).Contains("closeReason=wallclock-fallback") && !Notes(fbZero).Contains("death=-1(reason=no-edge)"),
-                Notes(killed).Contains("stageSeconds=null") && Notes(killed).Contains("closeReason=MISSING(close)")
+                Notes(killed).Contains("stageSeconds=null") && Notes(killed).Contains("closeReason=MISSING(close)"),
+                goneN4.Contains("clientDeath=1") && goneN4.Contains("clientDeathStreams=1")
+                    && goneN4.Contains("views=1") && goneN4.Contains("closed=1") && goneN4.Contains("terminal=1")
             };
             string failed = "";
             int checkedCount = 0;

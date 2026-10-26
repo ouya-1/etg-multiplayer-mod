@@ -9,6 +9,12 @@ namespace EtgMultiplayer
         public const byte Message = 0xB9;
         public const int HeaderSize = 20, RecordSize = 80, PerPacket = 14, MaxParts = 255;
         public const byte End = 1;
+        // #347: a legacy part (no material descriptor) used to inherit the authored prefab's
+        // layer/sorting on the client, so a native effect that re-sorts itself at runtime could not
+        // be represented at all. Runtime presentation travels in the record's free bytes at
+        // +52..+76, which only particle/clipped-sprite parts use. Bit 5 of Flags is the marker;
+        // it is off in every pre-#347 record, so old packets decode exactly as before.
+        public const byte FlagRuntimePresentation = 32;
         public const byte KindSprite = 0, KindParticle = 1, KindClippedSprite = 2;
         // KindParticle reuses the Collection field as a resource key. Authored
         // particle effects are keyed under this prefix so their key space can never
@@ -30,7 +36,7 @@ namespace EtgMultiplayer
 
         private static bool MaterialHeader(byte kind, byte layer, int order, int queue, ushort keywords)
         {
-            if (kind > 2 || layer > 31 || order < short.MinValue || order > short.MaxValue
+            if (kind > 3 || layer > 31 || order < short.MinValue || order > short.MaxValue
                 || queue < -1 || queue > 5000 || (keywords & ~1023) != 0) return false;
             int allowed = kind == 0 ? 255 : kind == 1 ? 768 : 0;
             if ((keywords & ~allowed) != 0) return false;
@@ -151,6 +157,17 @@ namespace EtgMultiplayer
             public uint Seed;
             public float AngleX, AngleY, ScaleZ = 1f;
             public float ClipLeft, ClipBottom, ClipRight = 1f, ClipTop = 1f;
+            // Only meaningful when (Flags & FlagRuntimePresentation) != 0. SortingLayer is a raw
+            // int (Unity sorting layer ids are negative hashes, e.g. -1981987969), SortingOrder a
+            // short, IgnoreTilt one byte at +62, Layer a 0..31 byte at +53. The extension ends
+            // at +63: +64..+76 are the clipped-sprite clip floats, never reserved bytes.
+            // HasPresentation distinguishes
+            // "authoritative layer 0" from "no runtime presentation carried".
+            public bool HasPresentation;
+            public int SortingLayer;
+            public short SortingOrder;
+            public bool IgnoreTilt;
+            public byte Layer;
             // Null retains exact authored-resource resolution. Runtime sprite
             // overrides carry their admitted material and rendering state here.
             public MaterialState Material;
@@ -169,6 +186,7 @@ namespace EtgMultiplayer
         // An empty nonterminal frame is distinct from a final release.
         public static byte[][] Encode(Frame frame, byte revision)
         {
+            LastRejection = null;
             if (frame == null || frame.Sequence == 0 || frame.Parts == null
                 || frame.Parts.Length > MaxParts || (frame.Ended && frame.Parts.Length != 0)) return null;
             bool materials = false;
@@ -176,7 +194,10 @@ namespace EtgMultiplayer
             {
                 if (part == null) return null;
                 if (part.Material == null) continue;
-                if (part.Kind == KindParticle || !ValidMaterial(part.Material)) return null;
+                if (part.Kind == KindParticle || !ValidMaterial(part.Material))
+                    return EncodeReject(part, "material kind=" + part.Material.Kind
+                        + " layer=" + part.Material.Layer + " order=" + part.Material.SortingOrder
+                        + " queue=" + part.Material.Queue + " keywords=" + part.Material.Keywords);
                 materials = true;
             }
             int stride = materials ? MaterialRecordSize : RecordSize;
@@ -200,7 +221,7 @@ namespace EtgMultiplayer
                 for (int i = 0; i < count; i++)
                 {
                     Part p = frame.Parts[c * capacity + i];
-                    if (p == null || !ids.Add(p.Id)) return null;
+                    if (p == null || !ids.Add(p.Id)) return EncodeReject(p, "identity");
                     int at = HeaderSize + i * stride;
                     Array.Copy(BitConverter.GetBytes(p.Id), 0, packet, at, 2);
                     packet[at + 2] = p.Flags;
@@ -210,7 +231,8 @@ namespace EtgMultiplayer
                     if (p.Material != null)
                     {
                         packet[at + 6] = 1;
-                        if (!WriteMaterial(p.Material, packet, at + RecordSize)) return null;
+                        if (!WriteMaterial(p.Material, packet, at + RecordSize))
+                            return EncodeReject(p, "write-material");
                     }
                     // +36/+40 carry SpriteScaleX/SpriteScaleY for sprite parts and the
                     // particle age/seed for KindParticle parts; the kind byte (+3)
@@ -232,6 +254,14 @@ namespace EtgMultiplayer
                         Array.Copy(BitConverter.GetBytes(p.AngleY), 0, packet, at + 56, 4);
                         Array.Copy(BitConverter.GetBytes(p.ScaleZ), 0, packet, at + 60, 4);
                     }
+                    if (p.HasPresentation && p.Kind != KindParticle)
+                    {
+                        packet[at + 52] = 1;
+                        Array.Copy(BitConverter.GetBytes(p.SortingLayer), 0, packet, at + 56, 4);
+                        Array.Copy(BitConverter.GetBytes(p.SortingOrder), 0, packet, at + 60, 2);
+                        packet[at + 62] = p.IgnoreTilt ? (byte)1 : (byte)0;
+                        packet[at + 53] = p.Layer;
+                    }
                     if (p.Kind == KindClippedSprite)
                     {
                         float[] clip = { p.ClipLeft, p.ClipBottom, p.ClipRight, p.ClipTop };
@@ -244,12 +274,28 @@ namespace EtgMultiplayer
             }
             return result;
         }
+        private static byte[][] EncodeReject(Part part, string rule)
+        {
+            LastRejection = "encode id=" + (part == null ? -1 : part.Id) + " kind="
+                + (part == null ? -1 : (int)part.Kind) + " collection="
+                + (part == null ? 0 : part.Collection).ToString("X8") + " sprite="
+                + (part == null ? -1 : (int)part.Sprite) + " " + rule;
+            return null;
+        }
+
+        public static string LastRejection { get; private set; }
+        private static int rejectionPart = -1;
+        private static int rejectionKind = -1;
+        // Diagnostic-only: records which existing rule refused a packet. Every rule below is
+        // unchanged; a native "sampled pose rejected" otherwise names no field at all.
         public static bool Valid(byte[] packet, byte revision)
         {
+            LastRejection = null;
+            rejectionPart = -1;
             if (packet == null || packet.Length < HeaderSize || packet.Length > WireProtocol.MaxInnerPayload
                 || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic || packet[4] != Message
                 || (packet[5] & ~End) != 0 || packet[18] != revision || packet[19] > MaterialFormat
-                || BitConverter.ToUInt32(packet, 8) == 0) return false;
+                || BitConverter.ToUInt32(packet, 8) == 0) return Reject("header");
             bool materials = packet[19] == MaterialFormat;
             int stride = materials ? MaterialRecordSize : RecordSize;
             int capacity = materials ? MaterialPerPacket : PerPacket;
@@ -259,26 +305,30 @@ namespace EtgMultiplayer
                 || packet.Length != HeaderSize + count * stride
                 || packet[15] != Math.Max(1, (total + capacity - 1) / capacity)
                 || packet[14] >= packet[15]
-                || count != Math.Min(capacity, total - packet[14] * capacity)) return false;
+                || count != Math.Min(capacity, total - packet[14] * capacity)) return Reject("counts");
             var ids = new HashSet<ushort>();
             for (int i = 0; i < count; i++)
             {
                 int at = HeaderSize + i * stride;
+                rejectionPart = i;
+                rejectionKind = packet[at + 3];
                 byte kind = packet[at + 3];
-                if (kind != KindSprite && kind != KindParticle && kind != KindClippedSprite) return false;
+                if (kind != KindSprite && kind != KindParticle && kind != KindClippedSprite) return Reject("kind=" + kind);
                 ushort sprite = BitConverter.ToUInt16(packet, at + 4);
-                if (!ids.Add(BitConverter.ToUInt16(packet, at)) || (packet[at + 2] & ~31) != 0
+                if (!ids.Add(BitConverter.ToUInt16(packet, at)) || (packet[at + 2] & ~63) != 0
                     || packet[at + 7] != 0 || packet[at + 6] > (materials ? 1 : 0)
-                    || BitConverter.ToUInt32(packet, at + 8) == 0) return false;
+                    || BitConverter.ToUInt32(packet, at + 8) == 0)
+                    return Reject("identity flags=" + packet[at + 2] + " sprite=" + sprite
+                        + " collection=" + BitConverter.ToUInt32(packet, at + 8).ToString("X8"));
                 if (materials)
                 {
                     if (packet[at + 6] != 0)
                     {
-                        if (kind == KindParticle || !ValidMaterial(packet, at + RecordSize)) return false;
+                        if (kind == KindParticle || !ValidMaterial(packet, at + RecordSize)) return Reject("material kind=" + kind + " valid=" + ValidMaterial(packet, at + RecordSize));
                     }
                     else
                         for (int n = RecordSize; n < MaterialRecordSize; n++)
-                            if (packet[at + n] != 0) return false;
+                            if (packet[at + n] != 0) return Reject("material-reserved+" + n);
                 }
                 // A particle part is a single authored effect root: the sprite frame
                 // channel must stay empty so a particle can never be reinterpreted as,
@@ -290,29 +340,52 @@ namespace EtgMultiplayer
                 if (kind == KindParticle
                     && (sprite != 0 || !Finite(BitConverter.ToSingle(packet, at + 36))
                         || BitConverter.ToSingle(packet, at + 36) < 0f
-                        || BitConverter.ToSingle(packet, at + 44) != 0f)) return false;
+                        || BitConverter.ToSingle(packet, at + 44) != 0f)) return Reject("particle-pose age=" + BitConverter.ToSingle(packet, at + 36) + " height=" + BitConverter.ToSingle(packet, at + 44));
                 // Only the particle seed is an integer; all common pose fields
                 // retain their finite bounds for both kinds.
                 for (int n = 12; n <= 44; n += 4)
                     if (!(kind == KindParticle && n == 40)
-                        && !Finite(BitConverter.ToSingle(packet, at + n))) return false;
-                for (int n = 52; n <= 60; n += 4)
+                        && !Finite(BitConverter.ToSingle(packet, at + n))) return Reject("pose+" + n + "=" + BitConverter.ToSingle(packet, at + n));
+                bool presentation = (packet[at + 2] & FlagRuntimePresentation) != 0;
+                if (presentation && kind == KindParticle) return Reject("presentation-on-particle");
+                if (presentation)
                 {
-                    float value = BitConverter.ToSingle(packet, at + n);
-                    if (!Finite(value) || (kind != KindParticle && value != 0f)) return false;
+                    // The presentation extension is exactly +52..+63. +64..+76 belong to a
+                    // CLIPPED sprite's four clip floats, so they must NOT be zero-checked here:
+                    // native85l failed with kind=2, +75=63 (ClipTop=0.875f) and dropped the
+                    // whole stream. The clip range/finite checks below still cover those bytes.
+                    if (packet[at + 52] != 1 || packet[at + 53] > 31 || packet[at + 54] != 0
+                        || packet[at + 55] != 0 || packet[at + 62] > 1 || packet[at + 63] != 0)
+                    return Reject("presentation-bytes 52=" + packet[at + 52] + " 53=" + packet[at + 53]
+                        + " 54=" + packet[at + 54] + " 55=" + packet[at + 55] + " 62=" + packet[at + 62]
+                        + " 63=" + packet[at + 63] + " 75=" + packet[at + 75] + " 76=" + packet[at + 76]
+                        + " sortingLayer=" + BitConverter.ToInt32(packet, at + 56)
+                        + " order=" + BitConverter.ToInt16(packet, at + 60));
                 }
+                else
+                    for (int n = 52; n <= 60; n += 4)
+                    {
+                        float value = BitConverter.ToSingle(packet, at + n);
+                        if (!Finite(value) || (kind != KindParticle && value != 0f)) return Reject("pose52+" + n + "=" + BitConverter.ToSingle(packet, at + n));
+                    }
                 for (int n = 64; n <= 76; n += 4)
                 {
                     float value = BitConverter.ToSingle(packet, at + n);
-                    if (!Finite(value) || (kind != KindClippedSprite && value != 0f)) return false;
+                    if (!Finite(value) || (kind != KindClippedSprite && value != 0f)) return Reject("clip+" + n + "=" + BitConverter.ToSingle(packet, at + n));
                 }
                 if (kind == KindClippedSprite
                     && (BitConverter.ToSingle(packet, at + 64) > BitConverter.ToSingle(packet, at + 72)
                         || BitConverter.ToSingle(packet, at + 68) > BitConverter.ToSingle(packet, at + 76)))
-                    return false;
+                    return Reject("clip-order");
             }
             return true;
         }
+        private static bool Reject(string rule)
+        {
+            LastRejection = "part=" + rejectionPart + " kind=" + rejectionKind + " " + rule;
+            return false;
+        }
+
         public sealed class Assembler
         {
             private readonly ushort enemy;
@@ -376,6 +449,13 @@ namespace EtgMultiplayer
                             ClipBottom = BitConverter.ToSingle(chunk, at + 68),
                             ClipRight = BitConverter.ToSingle(chunk, at + 72),
                             ClipTop = BitConverter.ToSingle(chunk, at + 76),
+                            HasPresentation = (chunk[at + 2] & FlagRuntimePresentation) != 0,
+                            SortingLayer = (chunk[at + 2] & FlagRuntimePresentation) != 0
+                                ? BitConverter.ToInt32(chunk, at + 56) : 0,
+                            SortingOrder = (chunk[at + 2] & FlagRuntimePresentation) != 0
+                                ? BitConverter.ToInt16(chunk, at + 60) : (short)0,
+                            IgnoreTilt = (chunk[at + 2] & FlagRuntimePresentation) != 0 && chunk[at + 62] != 0,
+                            Layer = (chunk[at + 2] & FlagRuntimePresentation) != 0 ? chunk[at + 53] : (byte)0,
                             R = chunk[at + 48], G = chunk[at + 49], B = chunk[at + 50], A = chunk[at + 51] };
                     }
                 applied = incoming;
