@@ -150,6 +150,7 @@ Check 'driver-guid-sentinel-is-not-a-guid' ((Has $driver 'private bool BpDrGuidK
 $guidFilters = @([regex]::Matches($driver, 'BpDrGuidKnown && \w+\.EnemyGuid != bpDrGuid'))
 $guidAll = @([regex]::Matches($driver, '\.EnemyGuid != bpDrGuid'))
 Check 'driver-guid-guard-used-everywhere' ($guidFilters.Count -eq $guidAll.Count -and $guidAll.Count -ge 2) ('every candidate filter asks BpDrGuidKnown first; guarded=' + $guidFilters.Count + ' total=' + $guidAll.Count)
+Check 'observer-cross-checks-product-actor' ($observer.Contains('productActor=') -and $driver.Contains('BpDrProductActorDetail')) 'the peer reading prints the body state of the very actor the product samples, so body=0 is attributable'
 
 $result = [ordered]@{
     schema = 1

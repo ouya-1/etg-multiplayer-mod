@@ -1395,6 +1395,23 @@ public sealed partial class RealPlayProbe
             && actor.sprite.renderer.enabled;
     }
 
+    // Resolve the actor exactly the way the product does - `bossFrames` key -> `enemyStates[key].actor`
+    // - and report its body state, so a meter reading and a BOSS-ANIM line can be compared on the
+    // same object instead of on "the record we happened to pick".
+    private string BpDrProductActorDetail()
+    {
+        IDictionary states = BpDrEnemyStates();
+        IDictionary frames = BpDrBossFrames();
+        if (states == null || frames == null || bpDrReplicaKey < 0) return "unresolved(key=" + bpDrReplicaKey + ")";
+        if (!frames.Contains(bpDrReplicaKey) || !states.Contains(bpDrReplicaKey))
+            return "unresolved(absent key=" + bpDrReplicaKey + ")";
+        AIActor actor = Member<AIActor>(states[bpDrReplicaKey], "actor");
+        if (actor == null) return "unresolved(actor-null)";
+        return "id=" + bpDrReplicaKey + " instanceId=" + actor.GetInstanceID()
+            + " same=" + (ReferenceEquals(actor, bpDrReplica) ? "1" : "0")
+            + " " + BpDrBodyDetail(actor);
+    }
+
     private static string BpDrReplicaEvidence(AIActor actor)
     {
         if (actor == null) return "null";

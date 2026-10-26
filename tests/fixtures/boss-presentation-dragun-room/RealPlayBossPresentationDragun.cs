@@ -80,6 +80,7 @@ public sealed partial class RealPlayProbe
     private string DrClientReplicaBinding = "unbound";
     private string DrClientReplicaEvidence = "unbound";
     private string DrClientBodyDetail = "-";
+    private string DrProductActorDetail = "-";
     private bool DrClientReplicaLogged;
     private int DrClientBodyOnFrames, DrClientBodyOffFrames, DrClientIntroFrames, DrClientTransitionFrames;
     private int DrClientIntroDummyId = -1, DrClientTransitionDummyId = -1;
@@ -258,6 +259,11 @@ public sealed partial class RealPlayProbe
     {
         BpDrResolveReplica();
         AIActor replica = bpDrReplica != null && !bpDrReplica.IsGone ? bpDrReplica : BossFixtureFindReplicaBoss();
+        // Same-instance cross-check against the actor the product itself samples. Without it a
+        // body=0 cannot be attributed: the product can read bodyOn=1 through `state.actor` for this
+        // id while this meter reads a different AIActor that merely shares the guid and the room
+        // (issue 92 t10: identical instant, same wire id, opposite answers).
+        DrProductActorDetail = BpDrProductActorDetail();
         if (replica == null)
         {
             if (DrClientSeen)
@@ -338,7 +344,8 @@ public sealed partial class RealPlayProbe
             + " ambient=" + ambient.ToString("0.00", CultureInfo.InvariantCulture)
             + " replicaAlive=" + (replica.healthHaver == null ? "?" : (replica.healthHaver.IsAlive ? "1" : "0"))
             + " replicaId=" + DrClientReplicaId + " replicaBinding=" + DrClientReplicaBinding
-            + " bodyDetail=" + DrClientBodyDetail;
+            + " bodyDetail=" + DrClientBodyDetail
+            + " productActor=" + DrProductActorDetail;
         if (line != DrLastClientLine)
         {
             DrLastClientLine = line;
