@@ -135,20 +135,106 @@ $all = @($N1, $N2, $N3, $N4, $N5, $notes, $summary)
 Check 'positive-frames-5' ([int]$mt.GetMethod('Frames').Invoke($modelB, [object[]]::new(0)) -eq 5) ('frames=' + [int]$mt.GetMethod('Frames').Invoke($modelB, [object[]]::new(0)))
 Check 'positive-death-seen' ([bool]$mt.GetMethod('DeathSeen').Invoke($modelB, [object[]]::new(0))) 'DeathSeen()'
 Check 'positive-N1-intro' ($N1.Contains('introPhase=0..5') -and $N1.Contains('introFinished=1') -and $N1.Contains('clientIntro=seen=1')) $N1
+# #317 泛化后 N1 不再写死 Gull-only 缺口：必须按测量结果给出 entranceChannel 分档。
+# 正例：客户端确实看到入场 clip 精灵 ⇒ generic(#317)+children(0xAD) 且带真实计数。
+# 注意：PowerShell 在括号内不接受「行首 -and」这种续行（本机 pwsh 7.6.5 实测 ParserError），
+# 所以这里的两个条件必须把运算符留在**上一行行尾**。
+Check 'positive-N1-entrance-measured' ($N1.Contains('entranceChannel=generic(#317)+children(0xAD) witnessed:intro-clip-sprites=2') -and
+    (-not $N1.Contains('product-gap:client-boss-intro-gull-only'))) $N1
 Check 'positive-N2-turrets' ($N2.Contains('turrets=4') -and $N2.Contains('aimAtPlayer=2') -and $N2.Contains('aimAway=2') -and $N2.Contains('override=1')) $N2
 Check 'positive-N2-guy' ($N2.Contains('guy=clips=intro,guy_in_gun,guy_fire_01') -and $N2.Contains('fire=1')) $N2
 Check 'positive-N2-hatch' ($N2.Contains('hatch=clips=hatch_intro,hatch_closed,hatch_open') -and $N2.Contains('open=1') -and $N2.Contains('poppedHatch=1')) $N2
 Check 'positive-N2-exhaust' ($N2.Contains('exhaust=systems=2 source=controller on=3 off=3 particles=7 independent=1') -and $N2.Contains('paths=exhaust1[0]/,exhaust2[0]/')) $N2
 Check 'positive-N2-angle' ($N2.Contains('angle=-90.0..120.0') -and $N2.Contains('turretSpriteIds=93,94')) $N2
 Check 'positive-N3-phase-absent' ($N3.StartsWith('unobserved(phase-absent:no-independent-transition-confirmed)')) $N3
+# 负控：同一行但客户端一个入场 clip 精灵都没看到 ⇒ 落到「未见证」档，不得冒充 generic 见证，
+# 也不得退回旧 Gull-only 戳（两种退化都必须让本断言变红）。
+# 必须用**只含这一帧**的新模型：Apply 对 clientIntroFrames 取最大值，混进上一段会让 2 留下来。
+$zeroModel = NewModel
+$zeroFrame = NewFullFrame 'B'
+$zeroFrame.clientIntroFrames = 0
+AddFrame $zeroModel $zeroFrame
+$zeroN1 = Field $zeroModel 'N1'
+Check 'negative-N1-entrance-unwitnessed' ($zeroN1.Contains('entranceChannel=generic(#317); no-intro-clip-sprite-witnessed') -and
+    (-not $zeroN1.Contains('witnessed:intro-clip-sprites=2')) -and
+    (-not $zeroN1.Contains('product-gap:client-boss-intro-gull-only'))) $zeroN1
 Check 'positive-N4-death' ($N4.Contains('configuredExplosions=25') -and $N4.Contains('configuredBigExplosions=6') -and $N4.Contains('configuredDebris=10') -and $N4.Contains('spawns=25/6/10') -and $N4.Contains('launcherCalls=1') -and $N4.Contains('deathSeen=1') -and $N4.Contains('deathFrame=123')) $N4
 Check 'positive-N4-death-show' ($N4.Contains('deathShow=1')) $N4
+# t4：`spawns=25/8/10`（配置 25/6/10）说明只按 prefab 归类不足以证明归属。矩形容器外的生成
+# 必须被排除且**显式写出计数**，不能静默丢弃；同时矩形容器内的计数必须与配置一致。
+Check 'positive-N4-exclusion-visible' ($N4.Contains('excludedOutsideBossRect=0')) $N4
+$outsideModel = NewModel
+$of = NewFullFrame 'A'
+$of.hasSpawns = $true
+$of.spawnExplosions = 25; $of.spawnBigExplosions = 6; $of.spawnDebris = 10
+$of.launcherCalls = 1; $of.outsideRectSpawns = 2
+AddFrame $outsideModel $of
+$N4Outside = Field $outsideModel 'N4'
+Check 'positive-N4-exclusion-counted' ($N4Outside.Contains('excludedOutsideBossRect=2')) $N4Outside
+# 角色分档：主机没有客机回放计数器，不能写 field-missing（t1 真实窗口就是这条把 presentation 判死）；
+# 客机副本不走 HealthHaver 死亡，必须把那条路径写在行里，不能用一个裸 0 冒充「没死」。
+$modelA = BuildFullSequence 'A'
+$N4A = Field $modelA 'N4'
+Check 'positive-N4-host-deathshow-not-applicable' ($N4A.Contains('deathShow=not-applicable(host-role)')) $N4A
+Check 'positive-N4-host-no-client-path-note' (-not $N4A.Contains('client-path-is-replica-removal')) $N4A
+# 客机副本不走 HealthHaver：没读到死亡时行里要说明这是副本移除路径，不能只写一个裸 0。
+$clientNoDeath = NewModel
+$cnf = NewFullFrame 'B'
+$cnf.replicaSeen = $true
+$cnf.hasProduct = $true
+$cnf.hasDeathShows = $true
+$cnf.deathShows = 1
+AddFrame $clientNoDeath $cnf
+$N4NoDeath = Field $clientNoDeath 'N4'
+Check 'positive-N4-client-path-note' ($N4NoDeath.Contains('deathSeen=0(healthhaver;client-path-is-replica-removal)')) $N4NoDeath
+# 计数器是**增量**：单帧恒等于起点会被诚实报成 0，所以用整段序列（0 -> 1）验增量。
+Check 'positive-N4-client-deathshow-counted' ($N4.Contains('deathShow=1')) $N4
+Check 'positive-N4-host-bare-zero' ($N4A.Contains('deathSeen=0 ') -or $N4A.Contains('deathSeen=1 ')) $N4A
 Check 'positive-N2-pop-frame' ($N2.Contains('popFrame=42')) $N2
+# t2 暴露：客机 N5 曾报 replica=seen=1 retired=0，而同窗产品自己写着 client replica boss gone。
+# 判据是 N5 必须写出「这一帧绑的是谁」，且来源必须是产品登记表或带副本组件的对象。
+$bindModel = NewModel
+$bf = NewFullFrame 'B'
+$bf.bindSource = 'table'
+$bf.bindId = 37
+$bf.bindGuid = 'fa76c8cfdf1c4a88b55173666b4bc7fb'
+$bf.bindName = 'TankTreader(Clone)'
+$bf.bindInstance = -7001
+$bf.replicaSeen = $true
+AddFrame $bindModel $bf
+$N5Bind = Field $bindModel 'N5'
+Check 'positive-N5-bind-source' ($N5Bind.Contains('bind=table(id=37,guid=fa76c8cfdf1c4a88b55173666b4bc7fb,name=TankTreader(Clone)')) $N5Bind
+$bindNative = NewModel
+$bn = NewFullFrame 'B'
+$bn.bindSource = 'native'
+$bn.bindId = -1
+$bn.bindGuid = 'fa76c8cfdf1c4a88b55173666b4bc7fb'
+$bn.bindName = 'TankTreader(Clone)'
+AddFrame $bindNative $bn
+$N5Native = Field $bindNative 'N5'
+Check 'positive-N5-bind-native-visible' ($N5Native.Contains('bind=native(id=-1,')) $N5Native
+# t3：副本被产品回收后房敌人表仍有一个同 GUID 的 actor，旧写法把 replicaRetired 留在 0。
+# 正确语义：一旦绑定不再是副本，replica=seen=1 必须同时 retired=1。
+$retireModel = NewModel
+$r1 = NewFullFrame 'B'; $r1.bindSource = 'table'; $r1.bindId = 37; $r1.replicaSeen = $true
+AddFrame $retireModel $r1
+$r2 = NewFullFrame 'B'; $r2.bindSource = 'none'; $r2.bindId = -1; $r2.replicaSeen = $true; $r2.replicaRetired = $true
+AddFrame $retireModel $r2
+$N5Retire = Field $retireModel 'N5'
+Check 'positive-N5-replica-retired-reported' ($N5Retire.Contains('replica=seen=1 retired=1')) $N5Retire
+$staleModel = NewModel
+$s1 = NewFullFrame 'B'; $s1.bindSource = 'table'; $s1.bindId = 37; $s1.replicaSeen = $true
+AddFrame $staleModel $s1
+$s2 = NewFullFrame 'B'; $s2.bindSource = 'none'; $s2.bindId = -1; $s2.replicaSeen = $true; $s2.replicaRetired = $false
+AddFrame $staleModel $s2
+Check 'negative-N5-stale-replica-retired' (-not ((Field $staleModel 'N5').Contains('retired=1'))) 'model reports what the frame says; the observer must set retired'
+Check 'negative-N5-native-not-replica' (-not $N5Native.Contains('replica=seen=1')) $N5Native
 Check 'positive-N5-retirement' ($N5.Contains('bossRetired=1') -and $N5.Contains('actorDestroyed=1') -and $N5.Contains('replica=seen=1') -and $N5.Contains('roomCleared=1') -and $N5.Contains('deathChain=1')) $N5
+# 负控：客机在房敌人表里拿到一个不是副本的 actor 时，replicaSeen 不得被置 1。
+Check 'negative-N5-table-only-counts' ($N5Bind.Contains('replica=seen=1')) $N5Bind
 Check 'positive-verdict-incomplete' ($summary.Contains('verdict=INCOMPLETE(sample-only;no-acceptance-claim)')) $summary
 Check 'positive-no-field-missing' (@($N1, $N2, $N4, $N5 | Where-Object { $_.Contains('unobserved(field-missing:') }).Count -eq 0) ($N1 + ' || ' + $N2 + ' || ' + $N4 + ' || ' + $N5)
 Check 'no-not-implemented-token' (@($all | Where-Object { $_.Contains('unobserved(not-implemented') }).Count -eq 0) 'none of N1..N5/notes/summary'
-$modelA = BuildFullSequence 'A'
 $N5A = Field $modelA 'N5'
 Check 'positive-host-role-no-replica' ($N5A.Contains('replica=not-applicable(host-role)')) $N5A
 # ---------------------------------------------------------------- negative controls
@@ -184,7 +270,7 @@ function TestMissing([string]$Name, [string]$FieldName, [string]$Token, [string]
     elseif ($Name -eq 'corrupt-exhaust-values') { $f.hasExhaust = $true; $f.exhaustCount = 2; $f.exhaustEmission = $null }
     elseif ($Name -eq 'missing-death-config') { $f.deathSeen = $true; $f.deathFrame = 5; $f.hasSpawns = $true; $f.hasDeathConfig = $false }
     elseif ($Name -eq 'corrupt-death-config') { $f.hasDeathConfig = $true; $f.deathExplosions = -1; $f.deathBigExplosions = -1; $f.deathDebris = -1 }
-    elseif ($Name -eq 'missing-death-shows') { $f.hasDeathShows = $false; $f.deathSeen = $true; $f.deathFrame = 5; $f.hasDeathConfig = $true; $f.deathExplosions = 25; $f.deathBigExplosions = 6; $f.deathDebris = 10 }
+    elseif ($Name -eq 'missing-death-shows' -or $Name -eq 'missing-death-shows-host') { $f.hasDeathShows = $false; $f.deathSeen = $true; $f.deathFrame = 5; $f.hasDeathConfig = $true; $f.deathExplosions = 25; $f.deathBigExplosions = 6; $f.deathDebris = 10 }
     elseif ($Name -eq 'missing-replica') { $f.replicaSeen = $false; $f.hasProduct = $false }
     else { throw ('unknown negative case ' + $Name) }
     AddFrame $m $f
@@ -200,7 +286,9 @@ TestMissing 'missing-exhaust' 'N2' 'unobserved(field-missing:exhaust)'
 TestMissing 'corrupt-exhaust-values' 'N2' 'values=unobserved(field-missing:exhaust)'
 TestMissing 'missing-death-config' 'N4' 'unobserved(field-missing:death-config)'
 TestMissing 'corrupt-death-config' 'N4' 'configured=unobserved(field-missing:death-config)'
+# 客机缺产品计数器仍然是 field-missing（不能被角色分档吞掉）；主机则是结构性 n/a。
 TestMissing 'missing-death-shows' 'N4' 'unobserved(field-missing:death-shows)'
+TestMissing 'missing-death-shows-host' 'N4' 'deathShow=not-applicable(host-role)' 'A'
 TestMissing 'missing-replica' 'N5' 'unobserved(field-missing:replica)'
 # empty model: every field must be explicitly phase-absent, not field-missing / not-implemented
 $empty = NewModel

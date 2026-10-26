@@ -92,6 +92,50 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Precheck refused; no native launch.' }
     }
     try { & (Join-Path $root 'tests/run_real_play_probe.ps1') @arguments *>&1 | Tee-Object -FilePath $traceFile } catch { $runnerError = $_.Exception.Message }
+# #88: presentation 只能由**观测字段**判定。旧判据要求 observation.status 等于 PASS，
+# 而只读观察器的契约就是永不写 PASS（`INCOMPLETE(read-only-sample-only)`）⇒ 无论窗口多完整，
+# presentation 恒为 false。这与 #80 gull 的 `Test-GullFieldObserved` 是同一类包装缺陷。
+# 判据（本票矩阵）：N1/N2/N4/N5 必须是实测行；N3 在本票**没有原生来源**（票面 line 27 保持 U），
+# 因此允许 `unobserved(phase-absent:no-independent-transition-confirmed)`，其它 unobserved 一律拒绝。
+function Get-TreadnaughtRowBlock($receipt) {
+    if ($null -eq $receipt) { return $null }
+    if ($null -ne $receipt.PSObject.Properties['roomEntry'] -and $null -ne $receipt.roomEntry) {
+        return $receipt.roomEntry.observation
+    }
+    if ($null -ne $receipt.PSObject.Properties['observation']) { return $receipt.observation }
+    return $null
+}
+function Test-TreadnaughtFieldObserved($receipt) {
+    $block = Get-TreadnaughtRowBlock $receipt
+    if ($null -eq $block) { return $false }
+    foreach ($name in @('N1', 'N2', 'N4', 'N5')) {
+        $text = [string]$block.PSObject.Properties[$name].Value
+        if ([string]::IsNullOrWhiteSpace($text)) { return $false }
+        if (-not $text.StartsWith('observed(')) { return $false }
+        if ($text.Contains('field-missing:') -or $text.Contains('unobserved(phase-absent:')) { return $false }
+    }
+    $n3 = [string]$block.PSObject.Properties['N3'].Value
+    if ([string]::IsNullOrWhiteSpace($n3)) { return $false }
+    if (-not ($n3.StartsWith('observed(') -or
+        $n3.StartsWith('unobserved(phase-absent:no-independent-transition-confirmed)'))) { return $false }
+    # t2/t3：客机 N5 曾用 `replica=seen=1 retired=0` 同时掩盖两件不同的事——
+    # 「副本早已被产品回收」和「绑定退回了房敌人表」。正确判据不是「最后一个采样还绑着副本」
+    # （副本被回收本来就该解绑），而是**自洽**：
+    #   * 说见过副本（seen=1）却报 retired=0 ⇒ 副本要么还在（则绑定必须是副本），要么已走（则 retired 必须为 1）；
+    #   * 说 retired=1 ⇒ 这一轮必须真的见过副本，且当前绑定不得仍是副本。
+    # 主机行不适用（结构性 host-role）。
+    $n5 = [string]$block.PSObject.Properties['N5'].Value
+    if ($n5.Contains('bind=not-applicable(host-role)') -or $n5.Contains('replica=not-applicable(host-role)')) { return $true }
+    if ($n5.Contains('replica=') -and -not $n5.Contains('replica=not-applicable')) {
+        $seen = $n5.Contains('replica=seen=1')
+        $retired = $n5.Contains('retired=1')
+        $boundToReplica = $n5.Contains('bind=table(') -or $n5.Contains('bind=replica-object(')
+        if ($seen -and -not $retired -and -not $boundToReplica) { return $false }
+        if ($retired -and -not $seen) { return $false }
+        if ($retired -and $boundToReplica) { return $false }
+    }
+    return $true
+}
 } finally {
     if (Test-Path -LiteralPath $outFull -PathType Container) {
         $receipts = [ordered]@{}
@@ -102,7 +146,11 @@ try {
         $transport = $LaunchGame -and -not $runnerError -and $receipts.Count -eq 2
         $presentation = $false
         if ($receipts.Count -eq 2 -and $receipts.A.roomEntry.room.dungeonSha -ne $receipts.B.roomEntry.room.dungeonSha) { $transport = $false }
-        foreach ($receipt in $receipts.Values) {
+        # 显式取 A/B：OrderedDictionary 的 Keys 在 ConvertFrom-Json 的 PSTypeName 包装下
+        # 不保证能按名索引（本机 pwsh 7.6.5 实测 $receipts[$role] 取到 null）。
+        foreach ($role in @('A','B')) {
+            if (-not $receipts.Contains($role)) { $transport = $false; continue }
+            $receipt = $receipts.$role
             $entry = $receipt.roomEntry
             # FullSerializer emits the second fourLines occurrence as {"$ref":...}; fall back
             # to the receipt-level copy before judging, otherwise every pin window looks false.
@@ -111,14 +159,20 @@ try {
             if ($null -eq $entry -or $receipt.test_id -ne $id -or $receipt.issue -ne [int]$config.issue -or
                 $entry.transport.floorAfter -ne [int]$config.targetFloor -or $entry.room.roomName -ne $config.expectedRoom.name -or
                 $entry.room.bossGuid -ne $config.bossGuid -or $entry.transport.normalRoomsCleared -ne 0 -or
-                $entry.transport.pinUsed -ne [bool]$config.pinBossRoom -or $entry.transport.forbidden -ne 'none' -or
+                # #88 t1：pin 是**主机权威**。共享夹具对客机明写 `pinAuthority=client(n/a)`、
+                # pinUsed=false（选房由主机完成，GO-77b3 实测 A=4 / B=0），所以「两端都必须
+                # pinUsed == pinBossRoom」这条判据本身就把每一个客机窗判红，与产品无关。
+                # 正确契约：主机必须真的用了 pin；客机只要求 pinAuthority 是 client(n/a)。
+                ($role -eq 'A' -and $entry.transport.pinUsed -ne [bool]$config.pinBossRoom) -or
+                ($role -ne 'A' -and ([string]$entry.transport.pinAuthority) -ne 'client(n/a)') -or
+                $entry.transport.forbidden -ne 'none' -or
                 $entry.problem -ne '-' -or $four.room -ne $true -or
                 $four.gather -ne $true -or $four.introCardBar -ne $true) { $transport = $false }
         }
         if ($transport -and -not $ObserveOnly) {
             $transport = @($receipts.Values | Where-Object { $_.transportPassed -eq $true }).Count -eq 2
         }
-        $presentation = $transport -and @($receipts.Values | Where-Object { $_.observation.status -eq 'PASS' }).Count -eq 2
+        $presentation = $transport -and @($receipts.Values | Where-Object { Test-TreadnaughtFieldObserved $_ }).Count -eq 2
         $status = if ($runnerError) { 'INCOMPLETE(compile-or-runner-error)' } elseif (-not $LaunchGame) { 'COMPILE_OK_NOT_LAUNCHED' } elseif ($transport -and $presentation) { 'NATIVE_OBSERVED_REVIEW_REQUIRED' } elseif ($ObserveOnly) { 'INCOMPLETE(observe-only)' } elseif ($transport) { 'INCOMPLETE(native-presentation-not-implemented)' } else { 'INCOMPLETE(native-transport-or-runner)' }
         $result = [ordered]@{
             schema = 1; test_id = $id; issue = [int]$config.issue; status = $status
