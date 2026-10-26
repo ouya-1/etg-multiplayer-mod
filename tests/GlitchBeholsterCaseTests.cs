@@ -116,12 +116,25 @@ public static class GlitchBeholsterCaseTests
             "true", "shader but no override flag");
     }
 
+    private static void AliveContract()
+    {
+        Check("alive.living", RealPlayProbe.BossIntroGlitchBeholsterBodyAlive(false, 825f),
+            "true", "a living boss body is measurable");
+        Check("alive.dead-refused", !RealPlayProbe.BossIntroGlitchBeholsterBodyAlive(true, 0f),
+            "false", "a corpse is not a presentation sample");
+        Check("alive.zero-refused", !RealPlayProbe.BossIntroGlitchBeholsterBodyAlive(false, 0f),
+            "false", "health 0 is not a presentation sample even if the flag lags");
+        Check("alive.negative-refused", !RealPlayProbe.BossIntroGlitchBeholsterBodyAlive(false, -1f),
+            "false", "negative health is not alive");
+    }
+
     public static int Main(string[] args)
     {
         ParseCasesContract();
         CaseShapeContract();
         IndependentMaterialContract();
         ClientGapContract();
+        AliveContract();
         Console.WriteLine("SUMMARY pass=" + passes + " fail=" + failures);
         return failures == 0 ? 0 : 1;
     }
