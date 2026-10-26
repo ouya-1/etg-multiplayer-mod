@@ -119,6 +119,14 @@ public sealed partial class RealPlayProbe
     private GameObject bpDrNeck, bpDrWings, bpDrLeftArm, bpDrRightArm;
 
     private string bpDrMatchedEntry = "-", bpDrGuid = "-";
+    // `bpDrGuid` is filled from the authority's bound actor (BpDrBind) and never on the peer, so a
+    // peer-side filter that treats "-" as a real guid rejects every candidate and leaves the meter
+    // unbound for the whole window (issue 92 t9: replicaId stayed on the fixture's own fallback
+    // finder, wireId=-1, body=1 never observed). Ask for a real 32-hex guid instead.
+    private bool BpDrGuidKnown
+    {
+        get { return !String.IsNullOrEmpty(bpDrGuid) && bpDrGuid.Length == 32 && bpDrGuid != "-"; }
+    }
     private int bpDrScanScanned, bpDrScanMatches, bpDrScanWrongShape, bpDrScanWrongGuid;
     private bool bpDrIntroRoomBoundByDriver, bpDrEngagementStagedByDriver, bpDrInputOverrideClearedByDriver;
     private float bpDrMinimumHealth = -1f;
@@ -1155,8 +1163,8 @@ public sealed partial class RealPlayProbe
         {
             AIActor actor = Member<AIActor>(entry.Value, "actor");
             if (actor == null || actor.IsGone) continue;
-            if (!String.IsNullOrEmpty(bpDrGuid) && actor.EnemyGuid != bpDrGuid) continue;
-            if (String.IsNullOrEmpty(bpDrGuid) && !BpDrLooksLikeDragun(actor)) continue;
+            if (BpDrGuidKnown && actor.EnemyGuid != bpDrGuid) continue;
+            if (!BpDrGuidKnown && !BpDrLooksLikeDragun(actor)) continue;
             int key = entry.Key is int ? (int)entry.Key : fallbackId;
             if (BpDrBodyOn(actor)) { bpDrReplica = actor; return; }
             if (fallback == null || key < fallbackId) { fallback = actor; fallbackId = key; }
@@ -1177,8 +1185,8 @@ public sealed partial class RealPlayProbe
             if (!states.Contains(id)) continue;
             AIActor candidate = Member<AIActor>(states[id], "actor");
             if (candidate == null || candidate.IsGone) continue;
-            if (!String.IsNullOrEmpty(bpDrGuid) && candidate.EnemyGuid != bpDrGuid) continue;
-            if (String.IsNullOrEmpty(bpDrGuid) && !BpDrLooksLikeDragun(candidate)) continue;
+            if (BpDrGuidKnown && candidate.EnemyGuid != bpDrGuid) continue;
+            if (!BpDrGuidKnown && !BpDrLooksLikeDragun(candidate)) continue;
             if (!candidates.Contains(id)) candidates.Add(id);
         }
         candidates.Sort();

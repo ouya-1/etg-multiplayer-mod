@@ -309,6 +309,32 @@ t7 的取证已经证明这不是"客机没画"：夹具绑定的副本 `spriteI
 `static-gate.ps1` 49 → 63（新增 6 项，含 1 条负控），两条修都经变异验证
 （改坏 `bossControllerSide` / 改坏 `bpDrReplicaKey` 都会让门变红）。
 
+### 2.13 客机副本过滤把 `"-"` 当成了真 guid（度量器全程未绑定）
+
+t9 仍是 `body=1` 0/312。追到根因不是选哪条记录，而是**一条候选都没进来**：
+
+```csharp
+private string bpDrMatchedEntry = "-", bpDrGuid = "-";     // tests/RealPlayBossPresentationDragun.cs:121
+...
+bpDrGuid = bpDrActor.EnemyGuid;                            // :329 —— 只有主机 BpDrBind 走这条
+```
+
+`bpDrGuid` 默认值是占位符 `"-"`，而 `BpDrResolveReplica` 的过滤条件是
+
+```csharp
+if (!String.IsNullOrEmpty(bpDrGuid) && actor.EnemyGuid != bpDrGuid) continue;
+```
+
+`"-"` 不是空串 ⇒ 条件恒成立 ⇒ **每条候选都被丢弃**，`bpDrReplica` 永远为 null，
+客机读数退回共享夹具自己的 `BossFixtureFindReplicaBoss()`（另一套「取第一条 guid 命中」逻辑），
+于是 §2.12 的帧键绑定从未真正生效，`wireId` 恒为 -1。
+
+这解释了整条链路：五窗 920 条采样 `body=1` 一次都没有，与产品 `BOSS-ANIM bodyOn=1` 长期矛盾。
+
+修：加 `BpDrGuidKnown`（必须是 32 位十六进制且不等于 `"-"`），两处过滤改判它。
+`static-gate.ps1` 65 → 67，新增「占位符不是 guid」与「所有过滤点都走同一个判据」，
+后者经变异验证（把守卫改回 `IsNullOrEmpty` 立即变红）。
+
 ## 5. 未关闭的产品缺陷（本票暴露，需单独立项）
 
 ### 5.1 客机 `Dungeon.PlaceWallMimics` 崩溃（t1）

@@ -146,6 +146,10 @@ Check 'driver-reports-wire-id' ($observer.Contains('replicaBinding=')) 'the repl
 Check 'driver-replica-key-negative-control' (-not ($driver.Contains('bpDrReplicaKey = -2'))) 'the binding key is never rewritten to a sentinel'
 Check 'driver-replica-prefers-drawn' ((Has $driver 'if (candidate == null || candidate.IsGone || !BpDrBodyOn(candidate)) continue;') -and (Has $driver 'bpDrReplicaKey = candidates[i];')) 'among the ids the product samples, the drawn one is bound'
 Check 'driver-replica-candidates-from-frames' ((Has $driver 'BpDrReplicaCandidates') -and (Has $driver 'foreach (DictionaryEntry frameEntry in frames)')) 'the candidate set comes from the product frame keys, not from a guid scan'
+Check 'driver-guid-sentinel-is-not-a-guid' ((Has $driver 'private bool BpDrGuidKnown') -and (Has $driver 'bpDrGuid != "-"')) 'the peer never treats the "-" placeholder as a real guid, which rejected every candidate and left the meter unbound'
+$guidFilters = @([regex]::Matches($driver, 'BpDrGuidKnown && \w+\.EnemyGuid != bpDrGuid'))
+$guidAll = @([regex]::Matches($driver, '\.EnemyGuid != bpDrGuid'))
+Check 'driver-guid-guard-used-everywhere' ($guidFilters.Count -eq $guidAll.Count -and $guidAll.Count -ge 2) ('every candidate filter asks BpDrGuidKnown first; guarded=' + $guidFilters.Count + ' total=' + $guidAll.Count)
 
 $result = [ordered]@{
     schema = 1
