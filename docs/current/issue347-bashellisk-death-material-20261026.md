@@ -254,3 +254,23 @@ VISUAL 54 / PARTICLE 40 / DIAGNOSTICS 31（15 变异）/ INTEGRATION 110（21 �
 death_wire 5608（16 变异）、death_sampler 436（8 变异）、death_capture 22 + LEASE 66（17 变异）、
 death_transport + 真机 API 编译、materials 1064 / 142 变异、
 `REVISION_SYNC_OK revision=143 checks=9`，`BUILD-OK NOT-DEPLOYED`。
+
+## 10. 本轮清理（2026-10-26）
+
+- 输出根：`etgm-347-a1/build/`。清理前本轮相关目录合计约 **8.31 GB**（见
+  `build/issue347-output-inventory.json`、`build/issue347-cleanup-plan.json`）。
+- 已退役：native85c..85s 的窗口运行时副本、bashellisk-* 可再生编译/变异输出、
+  预检输出、hang85 诊断工具与 shadow-repro 临时编译目录。
+  删除目录 162 个、日志文件 20 个，回收约 8,152,772,013 B。
+- 保留（有明确用途）：
+  - `build/issue347-final-evidence/`（约 3.3 MB）：收单窗 wrapper/receipt、两端产品+夹具有界日志行、
+    少量死亡/退场截图与证据索引，**不含原始整局日志和运行时副本**；
+  - `build/bashellisk-death-visual-20261026-225616-285/`、`death-sampler-20261026-225633-631/`、
+    `death-transport-20261026-225640-477/`：最终候选源码对应的门结果与输入身份；
+  - `build/issue85-selfcheck-final4/`：副本消失场景的轻量自检结果；
+  - 当前候选 DLL、`native85c-path.txt`（仍指向已退役的收单窗原名，仅作身份记录，
+    完整运行时不再保留，原始收据已收进 evidence bundle）。
+- 原始收单窗 `build/native85t-20261026-225331/` 的完整副本不再存在；其收据与关键日志行已保留，
+  不据此声称可原样重放。清理回执：`build/issue347-cleanup-receipt.json`。
+- 清理后整个 build 约 21,016,233 B。
+  未触碰正式插件、游戏资源、存档、配置、`.codegraph`；未使用 `local/`（故无需 prune_local 计划）。
