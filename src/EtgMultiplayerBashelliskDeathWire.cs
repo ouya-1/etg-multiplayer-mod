@@ -9,6 +9,12 @@ namespace EtgMultiplayer
         public const byte Message = 0xB9;
         public const int HeaderSize = 20, RecordSize = 80, PerPacket = 14, MaxParts = 255;
         public const byte End = 1;
+        // #347: a legacy part (no material descriptor) used to inherit the authored prefab's
+        // layer/sorting on the client, so a native effect that re-sorts itself at runtime could not
+        // be represented at all. Runtime presentation travels in the record's free bytes at
+        // +52..+76, which only particle/clipped-sprite parts use. Bit 5 of Flags is the marker;
+        // it is off in every pre-#347 record, so old packets decode exactly as before.
+        public const byte FlagRuntimePresentation = 32;
         public const byte KindSprite = 0, KindParticle = 1, KindClippedSprite = 2;
         // KindParticle reuses the Collection field as a resource key. Authored
         // particle effects are keyed under this prefix so their key space can never
@@ -30,7 +36,7 @@ namespace EtgMultiplayer
 
         private static bool MaterialHeader(byte kind, byte layer, int order, int queue, ushort keywords)
         {
-            if (kind > 2 || layer > 31 || order < short.MinValue || order > short.MaxValue
+            if (kind > 3 || layer > 31 || order < short.MinValue || order > short.MaxValue
                 || queue < -1 || queue > 5000 || (keywords & ~1023) != 0) return false;
             int allowed = kind == 0 ? 255 : kind == 1 ? 768 : 0;
             if ((keywords & ~allowed) != 0) return false;
@@ -151,6 +157,14 @@ namespace EtgMultiplayer
             public uint Seed;
             public float AngleX, AngleY, ScaleZ = 1f;
             public float ClipLeft, ClipBottom, ClipRight = 1f, ClipTop = 1f;
+            // Only meaningful when (Flags & FlagRuntimePresentation) != 0. SortingLayer is a raw
+            // int (Unity sorting layer ids are negative hashes, e.g. -1981987969), SortingOrder a
+            // short, IgnoreTilt one byte at +74, +75..+76 stay zero. HasPresentation distinguishes
+            // "authoritative layer 0" from "no runtime presentation carried".
+            public bool HasPresentation;
+            public int SortingLayer;
+            public short SortingOrder;
+            public bool IgnoreTilt;
             // Null retains exact authored-resource resolution. Runtime sprite
             // overrides carry their admitted material and rendering state here.
             public MaterialState Material;
@@ -232,6 +246,13 @@ namespace EtgMultiplayer
                         Array.Copy(BitConverter.GetBytes(p.AngleY), 0, packet, at + 56, 4);
                         Array.Copy(BitConverter.GetBytes(p.ScaleZ), 0, packet, at + 60, 4);
                     }
+                    if (p.HasPresentation && p.Kind != KindParticle)
+                    {
+                        packet[at + 52] = 1;
+                        Array.Copy(BitConverter.GetBytes(p.SortingLayer), 0, packet, at + 56, 4);
+                        Array.Copy(BitConverter.GetBytes(p.SortingOrder), 0, packet, at + 60, 2);
+                        packet[at + 62] = p.IgnoreTilt ? (byte)1 : (byte)0;
+                    }
                     if (p.Kind == KindClippedSprite)
                     {
                         float[] clip = { p.ClipLeft, p.ClipBottom, p.ClipRight, p.ClipTop };
@@ -267,7 +288,7 @@ namespace EtgMultiplayer
                 byte kind = packet[at + 3];
                 if (kind != KindSprite && kind != KindParticle && kind != KindClippedSprite) return false;
                 ushort sprite = BitConverter.ToUInt16(packet, at + 4);
-                if (!ids.Add(BitConverter.ToUInt16(packet, at)) || (packet[at + 2] & ~31) != 0
+                if (!ids.Add(BitConverter.ToUInt16(packet, at)) || (packet[at + 2] & ~63) != 0
                     || packet[at + 7] != 0 || packet[at + 6] > (materials ? 1 : 0)
                     || BitConverter.ToUInt32(packet, at + 8) == 0) return false;
                 if (materials)
@@ -296,11 +317,21 @@ namespace EtgMultiplayer
                 for (int n = 12; n <= 44; n += 4)
                     if (!(kind == KindParticle && n == 40)
                         && !Finite(BitConverter.ToSingle(packet, at + n))) return false;
-                for (int n = 52; n <= 60; n += 4)
+                bool presentation = (packet[at + 2] & FlagRuntimePresentation) != 0;
+                if (presentation && kind == KindParticle) return false;
+                if (presentation)
                 {
-                    float value = BitConverter.ToSingle(packet, at + n);
-                    if (!Finite(value) || (kind != KindParticle && value != 0f)) return false;
+                    // Marker + raw sorting layer + short order + tilt flag; +75..+76 reserved zero.
+                    if (packet[at + 52] != 1 || packet[at + 53] != 0 || packet[at + 54] != 0
+                        || packet[at + 55] != 0 || packet[at + 62] > 1 || packet[at + 63] != 0
+                        || packet[at + 75] != 0 || packet[at + 76] != 0) return false;
                 }
+                else
+                    for (int n = 52; n <= 60; n += 4)
+                    {
+                        float value = BitConverter.ToSingle(packet, at + n);
+                        if (!Finite(value) || (kind != KindParticle && value != 0f)) return false;
+                    }
                 for (int n = 64; n <= 76; n += 4)
                 {
                     float value = BitConverter.ToSingle(packet, at + n);
@@ -376,6 +407,12 @@ namespace EtgMultiplayer
                             ClipBottom = BitConverter.ToSingle(chunk, at + 68),
                             ClipRight = BitConverter.ToSingle(chunk, at + 72),
                             ClipTop = BitConverter.ToSingle(chunk, at + 76),
+                            HasPresentation = (chunk[at + 2] & FlagRuntimePresentation) != 0,
+                            SortingLayer = (chunk[at + 2] & FlagRuntimePresentation) != 0
+                                ? BitConverter.ToInt32(chunk, at + 56) : 0,
+                            SortingOrder = (chunk[at + 2] & FlagRuntimePresentation) != 0
+                                ? BitConverter.ToInt16(chunk, at + 60) : (short)0,
+                            IgnoreTilt = (chunk[at + 2] & FlagRuntimePresentation) != 0 && chunk[at + 62] != 0,
                             R = chunk[at + 48], G = chunk[at + 49], B = chunk[at + 50], A = chunk[at + 51] };
                     }
                 applied = incoming;

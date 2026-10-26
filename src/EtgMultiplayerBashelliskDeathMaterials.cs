@@ -9,6 +9,12 @@ namespace EtgMultiplayer
     public sealed class BashelliskDeathMaterials : IDisposable
     {
         public const byte Lit = 0, SingleOutline = 1, CutoutOutline = 2;
+        // #347/#85: native death VFX sprites (VFX_Shelleton_Death, VFX_Enemy_Collection) use
+        // Brave/LitTk2dCustomFalloffTiltedCutout. Without a descriptor for it the whole Bashellisk
+        // death stream was dropped on the host. Only that exact shader name is admitted, acquired
+        // from the engine's own cache on both ends; no other VFX schema becomes admissible.
+        public const byte VfxCutout = 3;
+        public const string VfxCutoutShaderName = "Brave/LitTk2dCustomFalloffTiltedCutout";
         public const int FloatCount = 10, ColorCount = 3;
         public sealed class State
         {
@@ -96,7 +102,8 @@ namespace EtgMultiplayer
                                     + source.name + " slot " + i);
                             // Other authored VFX schemas remain outside this descriptor.
                             // A missing binding is rejection, never an implicit fallback.
-                            if (instance.shader.name == "Brave/LitCutoutUber")
+                            if (instance.shader.name == "Brave/LitCutoutUber"
+                                || instance.shader.name == VfxCutoutShaderName)
                                 entry.Bindings[i] = new SpriteBinding(source, i, singleOutline, cutoutOutline);
                         }
                     }
@@ -279,7 +286,8 @@ namespace EtgMultiplayer
                 "_EmissiveGlowToggle", "_ValueMaximum", "_ValueMinimum", "_BurnAmount",
                 "_RectangleAmount", "_CircleAmount" },
             new[] { "_Perpendicular", "_LuminanceCutoff", "_MaterialSourceIsSinglePassOutline", "_InteriorToggle" },
-            new[] { "_Perpendicular", "_LuminanceCutoff" }
+            new[] { "_Perpendicular", "_LuminanceCutoff" },
+            new string[0]
         };
         private static readonly string[] ColorNames = { "_OverrideColor", "_OutlineColor", "_EmissiveColor" };
         private static readonly string[] KeywordNames = {
@@ -293,18 +301,35 @@ namespace EtgMultiplayer
         private readonly State scratch = new State();
         private Material owned;
         private bool disposed;
+        private bool vfxSchema;
+        private readonly Shader singleOutlineShader, cutoutOutlineShader;
         private int appliedKeywords = -1, appliedKind = -1;
         public Material Owned { get { return owned; } }
 
         public BashelliskDeathMaterials(Material authored, Shader singleOutline, Shader cutoutOutline)
         {
-            if (authored == null || authored.shader == null || authored.shader.name != "Brave/LitCutoutUber"
+            if (authored == null || authored.shader == null
+                || (authored.shader.name != "Brave/LitCutoutUber" && authored.shader.name != VfxCutoutShaderName)
                 || authored.mainTexture == null
                 || singleOutline == null || singleOutline.name != "Brave/Internal/SinglePassOutline"
                 || cutoutOutline == null || cutoutOutline.name != "tk2d/SpriteOutlineCutout")
                 throw new InvalidOperationException("Bashellisk material schema unavailable");
             this.authored = authored;
-            shaders = new[] { authored.shader, singleOutline, cutoutOutline };
+            vfxSchema = authored.shader.name == VfxCutoutShaderName;
+            // Index 0 stays Lit for the classic schema; the VFX schema uses index 3 only, so an old
+            // record can never be reinterpreted as the other schema.
+            singleOutlineShader = singleOutline;
+            cutoutOutlineShader = cutoutOutline;
+            shaders = vfxSchema
+                ? new[] { null, singleOutline, cutoutOutline, authored.shader }
+                : new[] { authored.shader, singleOutline, cutoutOutline, null };
+            if (vfxSchema)
+            {
+                Shader vfx = ShaderCache.Acquire(VfxCutoutShaderName);
+                if (vfx == null || vfx.name != VfxCutoutShaderName)
+                    throw new InvalidOperationException("Bashellisk VFX material schema unavailable");
+                shaders[VfxCutout] = vfx;
+            }
             main = authored.mainTexture;
             palette = authored.GetTexture("_PaletteTex");
             paletteRequired = palette != null;
@@ -313,7 +338,14 @@ namespace EtgMultiplayer
         public bool Capture(Material source, State destination)
         {
             if (disposed || !BindingsValid() || source == null || destination == null) return false;
-            int kind = Array.IndexOf(shaders, source.shader);
+            // The VFX schema keeps its own shader at index 3; index 0 is Lit only. Looking the
+            // shader up with IndexOf would report 0 for a VFX material and silently encode it as
+            // the classic Lit schema, so the kind is selected explicitly.
+            int kind = vfxSchema
+                ? (source.shader == shaders[VfxCutout] ? VfxCutout
+                    : source.shader == singleOutlineShader ? SingleOutline
+                    : source.shader == cutoutOutlineShader ? CutoutOutline : -1)
+                : Array.IndexOf(shaders, source.shader);
             if (kind < 0 || source.mainTexture != main
                 || (kind == Lit && source.GetTexture("_PaletteTex") != palette)) return false;
             ushort keywords = 0;
@@ -380,15 +412,16 @@ namespace EtgMultiplayer
 
         private bool BindingsValid()
         {
-            return authored != null && main != null && shaders[0] != null && shaders[1] != null && shaders[2] != null
+            return authored != null && main != null && shaders[1] != null && shaders[2] != null
+                && (vfxSchema ? shaders[VfxCutout] != null : shaders[0] != null)
                 && (!paletteRequired || palette != null)
-                && authored.shader == shaders[0] && authored.mainTexture == main
+                && authored.shader == (vfxSchema ? shaders[VfxCutout] : shaders[0]) && authored.mainTexture == main
                 && authored.GetTexture("_PaletteTex") == palette;
         }
 
         public static bool Valid(State state)
         {
-            if (state == null || state.Kind > CutoutOutline || state.Queue < -1 || state.Queue > 5000
+            if (state == null || state.Kind > VfxCutout || state.Queue < -1 || state.Queue > 5000
                 || (state.Keywords & ~1023) != 0) return false;
             int allowed = state.Kind == Lit ? 255 : state.Kind == SingleOutline ? 768 : 0;
             if ((state.Keywords & ~allowed) != 0) return false;

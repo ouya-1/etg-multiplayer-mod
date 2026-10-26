@@ -67,6 +67,8 @@ namespace EtgMultiplayer
         public BashelliskDeathResources(AIActor actor) { }
         public IEnumerable<GameObject> DeclaredParticles { get { return new[] { particle }; } }
         public BashelliskDeathWire.MaterialState CaptureMaterial(tk2dBaseSprite sprite) { return null; }
+        public BashelliskDeathWire.MaterialState CaptureMaterial(tk2dBaseSprite sprite,
+            BashelliskDeathWire.Part part) { return null; }
         public void Dispose() { disposed = true; }
     }
     public partial class EtgMultiplayerPlugin

@@ -564,7 +564,10 @@ namespace EtgMultiplayer
         // 48B 定长，当前曲目名+起停+owner/房间，周期重发当前状态）。主机 GenericIntroDoer 选曲，
         // 客机不跑原生入场，此前没有任何通用 Boss 音乐通道；旧 139 端握手/字节拒收，不静默混跑。
         // 141（2026-10-26：#79 Bro 狂暴 VFX）：新增 0xD0 当前状态帧。
-        public const byte Revision = 141;
+        // 142（2026-10-26：#347/#85 Bashellisk 逐节死亡）：0xB9 记录新增 Flags bit5「运行时表现」，
+        // 复用 +52..+76 中普通精灵未使用的字节携带 layer/sortingLayerID/sortingOrder/ignoreTilt；
+        // 旧 141 端在 Flags 掩码处拒收，故升版，不静默混跑。
+        public const byte Revision = 142;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

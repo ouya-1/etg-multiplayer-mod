@@ -73,12 +73,18 @@ $integrationMutants = @(
     @('material-ignore-tilt',0,'resource.Source.ignoresTiltworldDepth : part.Material.IgnoreTilt',
         'resource.Source.ignoresTiltworldDepth : false','peer 0/4'),
     @('material-view-cleanup',0,'foreach (SpriteMaterial material in materials.Values) material.Dispose();','','peer 0/12'),
-    @('legacy-sorting-layer',0,'? resource.Source.renderer.sortingLayerID : part.Material.SortingLayer',
-        '? 0 : part.Material.SortingLayer','legacy capture 0'),
-    @('legacy-capture-layer',1,'|| sprite.renderer.sortingLayerID != legacy.Source.renderer.sortingLayerID',
-        '', 'legacy capture 2'),
-    @('legacy-capture-material',1,': sprite.Collection.inst.spriteDefinitions[sprite.spriteId].materialInst',
-        ': sprite.renderer.sharedMaterial', 'legacy capture 1')
+    # #347: the runtime presentation channel is what carries a re-sorted part. The negative
+    # controls below target the descriptor-free path, where nothing else can restore the value.
+    @('runtime-presentation-apply',0,'sprite.ignoresTiltworldDepth = part.HasPresentation ? part.IgnoreTilt : part.Material == null',
+        'sprite.ignoresTiltworldDepth = false ? part.IgnoreTilt : part.Material == null','legacy capture 2'),
+    @('runtime-presentation-encode',2,'Array.Copy(BitConverter.GetBytes(p.SortingLayer), 0, packet, at + 56, 4);',
+        'Array.Copy(BitConverter.GetBytes(0), 0, packet, at + 56, 4);','legacy runtime sorting reaches the peer'),
+    @('vfx-schema-kind',10,'int kind = vfxSchema
+                ? (source.shader == shaders[VfxCutout] ? VfxCutout',
+        'int kind = vfxSchema
+                ? (source.shader == shaders[VfxCutout] ? Lit','legacy capture 0'),
+    @('runtime-presentation-flag',6,'part.Flags |= BashelliskDeathWire.FlagRuntimePresentation;',
+        '','legacy runtime sorting reaches the peer')
 )
 $integrationResults = foreach ($m in $integrationMutants) {
     $sourceIndex = [int]$m[1]

@@ -40,7 +40,7 @@ namespace UnityEngine
         }
         public T GetComponent<T>() { return components.OfType<T>().FirstOrDefault(); }
     }
-    public class Renderer { public bool enabled = true; public GameObject gameObject; }
+    public class Renderer { public bool enabled = true; public GameObject gameObject; public int sortingLayerID; }
     public class ParticleSystemRenderer : Renderer { }
     public class ParticleSystem { public float time; public uint randomSeed; }
     public struct Vector3 { public float x, y, z; }
@@ -67,7 +67,8 @@ public class tk2dBaseSprite
     public Transform transform = new Transform();
     public Vector3 scale;
     public Color32 color;
-    public bool FlipX, FlipY, IsPerpendicular, usesOverrideMaterial;
+    public bool FlipX, FlipY, IsPerpendicular, usesOverrideMaterial, ignoresTiltworldDepth;
+    public int SortingOrder;
     public float HeightOffGround;
 }
 public class tk2dSprite : tk2dBaseSprite { }

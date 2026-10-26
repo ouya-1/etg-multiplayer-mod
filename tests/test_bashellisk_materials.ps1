@@ -68,7 +68,7 @@ $mutations = @(
     @('keyword-reset','owned.shaderKeywords = keywords;','','complete keyword replacement'),
     @('keyword-cache','if (appliedKeywords != state.Keywords || appliedKind != state.Kind)','if (true)','reuse unchanged keywords'),
     @('apply-valid','|| !Valid(state)','|| false','reject state 4'),
-    @('binding-shader','&& authored.shader == shaders[0]','&& true','invalidated binding 0'),
+    @('binding-shader','&& authored.shader == (vfxSchema ? shaders[VfxCutout] : shaders[0])','&& true','invalidated binding 0'),
     @('binding-texture','&& authored.mainTexture == main','&& true','invalidated binding 1'),
     @('binding-palette','&& authored.GetTexture("_PaletteTex") == palette','&& true','invalidated binding 2'),
     @('binding-dead-shader','&& shaders[1] != null','&& true','invalidated binding 4'),
@@ -163,7 +163,7 @@ $results = foreach ($mutation in $mutations) {
     $result | Select-Object name,exit,checks,failures
 }
 $wireMutations = @(
-    @('wire-kind','kind > 2','false','material bad header 0'),
+    @('wire-kind','kind > 3','false','material bad header 0'),
     @('wire-layer','layer > 31','false','material bad header 1'),
     @('wire-sort-low','order < short.MinValue','false','material bad header 2'),
     @('wire-sort-high','order > short.MaxValue','false','material bad header 3'),

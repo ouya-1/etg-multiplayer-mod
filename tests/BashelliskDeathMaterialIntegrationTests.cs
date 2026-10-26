@@ -68,6 +68,55 @@ public static class BashelliskDeathMaterialIntegrationTests
         { return sampler.Sample(42, sprites.Select(s => s.gameObject), false); }
         public void Dispose() { resources.Dispose(); }
     }
+    // A collection whose authored material really is the native VFX cutout shader, so the new
+    // descriptor path is exercised against a valid binding instead of a mismatched Lit atlas.
+    private sealed class VfxPeer : IDisposable
+    {
+        public readonly tk2dSpriteCollectionData collection = new tk2dSpriteCollectionData { name = "vfx-native" };
+        public readonly tk2dSpriteCollectionData platform = new tk2dSpriteCollectionData { name = "vfx-platform" };
+        public readonly BashelliskDeathResources resources;
+        public VfxPeer()
+        {
+            collection.inst = platform;
+            var shader = ShaderCache.Acquire(BashelliskDeathMaterials.VfxCutoutShaderName);
+            var material = new Material(shader) { mainTexture = new Texture() };
+            platform.materials = new[] { material };
+            platform.materialInsts = new[] { new Material(material) };
+            // Both table entries must carry the VFX shader BEFORE the catalog binds them; the
+            // binding captures the authored shader identity at construction time.
+            platform.materialInsts[0].shader = shader;
+            platform.spriteDefinitions = new[] { new tk2dSpriteDefinition {
+                materialId = 0, material = material, materialInst = platform.materialInsts[0] } };
+            var source = new tk2dSprite { Collection = collection };
+            source.renderer.sharedMaterial = platform.materialInsts[0];
+            source.gameObject.layer = 22;
+            source.renderer.sortingLayerID = 4321;
+            source.SortingOrder = -17;
+            // The authored source deliberately disagrees with the live sprite's tilt so the
+            // runtime-presentation assertion cannot pass by inheriting the prefab value.
+            source.ignoresTiltworldDepth = false;
+            source.gameObject.components.Add(source);
+            source.gameObject.components.Add(new BashelliskHeadController());
+            source.gameObject.components.Add(new BashelliskDeathController());
+            resources = new BashelliskDeathResources(new AIActor { gameObject = source.gameObject });
+        }
+        public tk2dBaseSprite Live()
+        {
+            var sprite = new tk2dSprite { Collection = collection, spriteId = 0 };
+            sprite.renderer.sharedMaterial = platform.materialInsts[0];
+            sprite.gameObject.layer = 22;
+            sprite.renderer.sortingLayerID = 4321;
+            sprite.SortingOrder = -17;
+            sprite.ignoresTiltworldDepth = true;
+            sprite.scale = new Vector3(1, 1, 1);
+            sprite.transform.lossyScale = new Vector3(1, 1, 1);
+            sprite.renderer.gameObject = sprite.gameObject;
+            sprite.gameObject.components.Add(sprite);
+            sprite.gameObject.components.Add(sprite.renderer);
+            return sprite;
+        }
+        public void Dispose() { resources.Dispose(); }
+    }
     private static BashelliskDeathWire.Frame RoundTrip(BashelliskDeathWire.Frame frame)
     {
         var assembly = new BashelliskDeathWire.Assembler(42);
@@ -91,7 +140,7 @@ public static class BashelliskDeathMaterialIntegrationTests
         checks++;
         try { if (test()) return; }
         catch (InvalidOperationException error) { Console.WriteLine("DETAIL " + label + ": " + error.Message); }
-        catch (Exception error) { Console.WriteLine("UNEXPECTED " + label + ": " + error); }
+        catch (Exception error) { Console.WriteLine("UNEXPECTED " + label + ": " + error.GetType().Name + " " + error.Message + " | " + error.StackTrace); }
         failures++; Console.WriteLine("FAIL " + label);
     }
     private static bool PeerCase(int mode, byte kind, bool sparse = false)
@@ -299,32 +348,150 @@ public static class BashelliskDeathMaterialIntegrationTests
                     && borrowed.GetFloat("_Perpendicular") == 0;
             }
         });
+        // #347 (native evidence, #85 window): the failing part was
+        // VFX_Shelleton_Death(Clone)003 / VFX_Enemy_Collection id=75 using
+        // Brave/LitTk2dCustomFalloffTiltedCutout. No descriptor covered that shader, so the host
+        // threw and the capture tick dropped the WHOLE death stream. The VFX schema now describes
+        // exactly that shader; these cases build a small collection that really uses it.
         for (int mode = 0; mode < 3; mode++)
         {
             int change = mode;
             Case("legacy capture " + mode, () => {
-                var source = new tk2dSprite { Collection = new tk2dSpriteCollectionData { name = "legacy-capture" } };
-                source.renderer.sharedMaterial = source.Collection.inst.materialInsts[0];
-                source.renderer.sortingLayerID = 47;
-                source.gameObject.components.Add(source);
-                source.gameObject.components.Add(new BashelliskHeadController());
-                source.gameObject.components.Add(new BashelliskDeathController());
-                using (var resources = new BashelliskDeathResources(new AIActor { gameObject = source.gameObject }))
-                using (var view = new BashelliskDeathVisual(42, resources))
+                using (var host = new VfxPeer())
+                using (var view = new BashelliskDeathVisual(42, host.resources))
                 {
-                    var live = new tk2dSprite { Collection = source.Collection };
-                    live.renderer.sharedMaterial = source.renderer.sharedMaterial;
-                    live.renderer.sortingLayerID = 47;
+                    var live = host.Live();
+                    live.usesOverrideMaterial = false;
                     if (change == 1) live.renderer.sharedMaterial = new Material(live.renderer.sharedMaterial);
                     if (change == 2) live.renderer.sortingLayerID = 48;
-                    if (change != 0) return Reject(() => resources.CaptureMaterial(live));
-                    if (resources.CaptureMaterial(live) != null) return false;
-                    return view.Apply(new BashelliskDeathWire.Frame { Enemy = 42, Sequence = 1, Parts = new[] {
-                        new BashelliskDeathWire.Part { Collection = BossChildrenWire.Key(source.Collection.name), Flags = 1 } } })
-                        && Drawn().renderer.sortingLayerID == 47;
+                    var state = host.resources.CaptureMaterial(live);
+                    if (state == null || state.Kind != BashelliskDeathMaterials.VfxCutout) return false;
+                    if (change == 2 && state.SortingLayer != 48) return false;
+                    // The descriptor carries the runtime material and sorting; the peer must draw
+                    // the CURRENT values rather than the authored defaults.
+                    var part = new BashelliskDeathWire.Part { Id = 0,
+                        Collection = BossChildrenWire.Key("vfx-native"), Sprite = 0, Flags = 1,
+                        Material = state, HasPresentation = true,
+                        SortingLayer = state.SortingLayer, SortingOrder = checked((short)state.SortingOrder),
+                        IgnoreTilt = state.IgnoreTilt };
+                    part.Flags |= BashelliskDeathWire.FlagRuntimePresentation;
+                    var decoded = RoundTrip(new BashelliskDeathWire.Frame { Enemy = 42, Sequence = 1,
+                        Parts = new[] { part } });
+                    // The VFX schema must actually be used: falling back to a descriptor-free
+                    // legacy part would silently lose the runtime material again.
+                    if (decoded == null || decoded.Parts[0].Material == null
+                        || decoded.Parts[0].Material.Kind != BashelliskDeathMaterials.VfxCutout) return false;
+                    if (!view.Apply(decoded)) return false;
+                    var drawn = Drawn();
+                    if (drawn == null) return false;
+                    if (drawn.renderer.sortingLayerID != (change == 2 ? 48 : 4321)) return false;
+                    if (drawn.OverrideMaterialMode == tk2dBaseSprite.SpriteMaterialOverrideMode.NONE) return false;
+                    // Runtime tilt is part of the same channel and must not fall back to the
+                    // authored value (VfxPeer's live sprite sets ignoresTiltworldDepth below).
+                    if (!live.ignoresTiltworldDepth) return false;   // fixture precondition
+                    if (!drawn.ignoresTiltworldDepth) return false;    // runtime value, not prefab false
+                    if (change != 2) return true;
+                    // A descriptor-free part is the case where the peer can ONLY get the runtime
+                    // sorting from the presentation channel; without it the authored value wins.
+                    var bare = new BashelliskDeathWire.Part { Id = 0,
+                        Collection = BossChildrenWire.Key("vfx-native"), Sprite = 0, Flags = 1,
+                        HasPresentation = true, SortingLayer = 48, SortingOrder = -17, IgnoreTilt = true };
+                    bare.Flags |= BashelliskDeathWire.FlagRuntimePresentation;
+                    if (!view.Apply(new BashelliskDeathWire.Frame { Enemy = 42, Sequence = 2,
+                        Parts = new[] { bare } })) return false;
+                    // Descriptor-free: only the presentation channel can supply these values.
+                    return Drawn().renderer.sortingLayerID == 48 && Drawn().ignoresTiltworldDepth;
                 }
             });
         }
+        // A runtime state that matches a different declared candidate must not be compared against
+        // the first one: the descriptor path is what carries it, and the peer draws it.
+        Case("legacy capture selects the matching authored candidate", () => {
+            using (var host = new VfxPeer())
+            {
+                var live = host.Live();
+                live.usesOverrideMaterial = false;
+                live.gameObject.layer = 22; live.renderer.sortingLayerID = -1981987969;
+                var state = host.resources.CaptureMaterial(live);
+                return state != null && state.Layer == 22 && state.SortingLayer == -1981987969;
+            }
+        });
+        Case("legacy runtime sorting reaches the peer", () => {
+            using (var host = new VfxPeer())
+            using (var view = new BashelliskDeathVisual(42, host.resources))
+            {
+                var live = host.Live();
+                live.usesOverrideMaterial = false;
+                live.renderer.sortingLayerID = 4321;
+                var sampler = new BashelliskDeathSampler(host.resources.DeclaredParticles,
+                    host.resources.CaptureMaterial, true, host.resources.CaptureMaterial);
+                var decoded = RoundTrip(sampler.Sample(42, new[] { live.gameObject }, false));
+                if (decoded == null || decoded.Parts.Length != 1) return false;
+                if (!decoded.Parts[0].HasPresentation || decoded.Parts[0].SortingLayer != 4321) return false;
+                if (decoded.Parts[0].Material == null) return false;
+                return view.Apply(decoded) && Drawn().renderer.sortingLayerID == 4321;
+            }
+        });
+        // A runtime material difference that the descriptor catalog CAN express is shipped as a
+        // descriptor: the peer draws the current material/sorting instead of losing the stream.
+        for (int mode = 0; mode < 3; mode++)
+        {
+            int change = mode;
+            Case("legacy runtime difference captured " + mode, () => {
+                using (var host = new Peer())
+                using (var view = new BashelliskDeathVisual(42, host.resources))
+                {
+                    var live = host.Live();
+                    live.usesOverrideMaterial = false;
+                    if (change == 1) live.renderer.sortingLayerID = 4321;
+                    if (change == 2) live.SortingOrder = 900;
+                    var state = host.resources.CaptureMaterial(live);
+                    if (state == null) return false;
+                    var frame = new BashelliskDeathWire.Frame { Enemy = 42, Sequence = 1, Parts = new[] {
+                        new BashelliskDeathWire.Part { Id = 0, Collection = BossChildrenWire.Key("native-bashellisk"),
+                            Sprite = 0, Flags = 1, Material = state } } };
+                    if (!view.Apply(RoundTrip(frame))) return false;
+                    var drawn = Drawn();
+                    if (drawn == null || drawn.OverrideMaterialMode
+                        == tk2dBaseSprite.SpriteMaterialOverrideMode.NONE) return false;
+                    if (drawn.renderer.sortingLayerID != (change == 1 ? 4321 : 1234)) return false;
+                    if (drawn.SortingOrder != (change == 2 ? 900 : -17)) return false;
+                    return state.Values[22] == 7.25f;
+                }
+            });
+        }
+        // Closed admission is about DECLARED resources, not about which shader a live renderer
+        // happens to use: an out-of-catalog material renders through the declared legacy resource.
+        // An undeclared collection, or a sprite whose kind/override has no declared candidate, must
+        // still be refused with the runtime state named.
+        Case("legacy unknown shader still refused", () => {
+            using (var host = new Peer())
+            {
+                var live = host.Live();
+                live.usesOverrideMaterial = false;
+                live.Collection = new tk2dSpriteCollectionData { name = "not-declared-anywhere" };
+                live.renderer.sharedMaterial.shader = new Shader { name = "Brave/Internal/Glitch" };
+                string message = null;
+                try { host.resources.CaptureMaterial(live); }
+                catch (InvalidOperationException error) { message = error.Message; }
+                if (message == null || !message.Contains("material=")) return false;
+                return message.StartsWith("Bashellisk sampled collection not admitted")
+                    || message.StartsWith("Bashellisk sampled material descriptor")
+                    || message.StartsWith("Bashellisk legacy capture candidate");
+            }
+        });
+        Case("legacy kind without declared candidate refused", () => {
+            using (var host = new VfxPeer())
+            {
+                var live = host.Live();
+                live.usesOverrideMaterial = true;   // the authored source never uses the override
+                live.renderer.sharedMaterial.shader = new Shader { name = "Brave/Internal/Glitch" };
+                string message = null;
+                try { host.resources.CaptureMaterial(live); }
+                catch (InvalidOperationException error) { message = error.Message; }
+                return message != null && message.Contains("override=1");
+            }
+        });
         Console.WriteLine("BASHELLISK-INTEGRATION checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

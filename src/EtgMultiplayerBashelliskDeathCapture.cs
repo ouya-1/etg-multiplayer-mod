@@ -30,7 +30,14 @@ namespace EtgMultiplayer
                 // Sample only the exact authored particle roots this actor's prefab
                 // declares, so an undeclared particle still fails closed.
                 if (resources == null) throw new ArgumentNullException("resources");
-                this.sampler = new BashelliskDeathSampler(resources.DeclaredParticles, resources.CaptureMaterial);
+                // #347: the runtime presentation channel is part of wire revision 142; both ends run
+                // the same build because the handshake rejects other revisions.
+                this.sampler = new BashelliskDeathSampler(resources.DeclaredParticles,
+                    delegate(tk2dBaseSprite sprite) { return resources.CaptureMaterial(sprite); },
+                    true,
+                    delegate(tk2dBaseSprite sprite, BashelliskDeathWire.Part part) {
+                        return resources.CaptureMaterial(sprite, part);
+                    });
             }
         }
 
