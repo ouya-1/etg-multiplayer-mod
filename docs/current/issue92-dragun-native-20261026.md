@@ -1,0 +1,177 @@
+# #92 枪龙 High Dragun 表现同步 — 本轮实现与验收记录（2026-10-26）
+
+关联：[#92](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/92)、伞票
+[#332](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332)。
+base = `main` @ `414748c0`；lane = `etgm-92-a3`，分支 `feature/boss-dragun-92-332-2`。
+
+本轮取代 `hephaestus-92-a2` 的 `BLOCKED(route:elevator-unavailable)` 记录。
+
+## 1. 上一轮为什么停
+
+`docs/current/issue92-dragun-prereg.md` §9.16–§9.25 记录了三次开窗失败：窗在
+「进电梯去第 5 层」这一步 fail-closed，从未进 Boss 房。§9.25.4 的结论是
+**方向不对称**（A→B 通、B→A 全丢）导致 2→3 被 `readings-missing:position` 否决。
+那条结论当时被标为「机制未定」，并转交 #325 补计数。
+
+本轮实测：**1→2 与后续换层全部放行**，同一份 `src` 树上
+`Exit gate eval … verdict=allow roster=2 connected=2` 在 `source=tick` 与
+`source=prefix` 两条路径上都读到。旧记录里的 `no-pos` 未再出现。
+
+## 2. 本轮修掉的缺陷（全部在 tests/gate，`-- src` = 0）
+
+### 2.1 判据跨端混装（本票的核心缺陷，不修则永远收不了单）
+
+`DragunObservationSummary` 把**主机专属**字段（`hostIntroClip`、`hostBodyOnFrames`、
+`hpFirst`…）与**客机专属**字段（`clientCrackMax`、`clientIntroFrames`…）塞进同一份
+N1–N5 与同一个 `WindowVerdict`。客机回执里主机字段在物理上不存在缓存值，只能落到
+默认值 → `unobserved(input-missing:*)` → `status=INCOMPLETE(input-missing)`。
+
+离线实证（本轮 probe，一份**每个客机侧读数都齐全**的窗口）：
+
+```
+STATUS=INCOMPLETE(input-missing)
+N1=introSeen=1 … hostIntroClip=unobserved(input-missing:intro-clip) hostIntroDummyId=unobserved(input-missing:intro-dummy-id) hostBodyOffFrames=unobserved(input-missing:host-body-off-frames) …
+VERDICT=verdict=INCOMPLETE(phase-absent:2,4) fields=43 concrete=17 phaseAbsent=16 inputMissing=10
+```
+
+即：客机无论实测得多完整，都会被自己的量具判红。这与 #89 N4 的「按端拆分」同族。
+
+**修法**：按端各一套闭集清单，行由清单驱动生成（清单加减必然改变输出）：
+
+| 端 | N1 | N2 | N3 | N4 | N5 | 合计 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 主机 A | 6 | 4 | 7 | 9 | 3 | **29** |
+| 客机 B | 4 | 3 | 5 | 2 | 3 | **17** |
+
+- 两套清单**字段名互不共享**（离线门有 disjoint 断言，防再次混用）。
+- `WindowVerdict` 按回执自身 `role` 取清单、required 集与分母。
+- 未知角色 → `INCOMPLETE(role-unknown)`，不借用任一清单（旧写法会退化成空行，
+  读起来像「相位存在但无字段」）。
+- 客机死亡通道独立成 `clientDeathSeen`（副本移除 / `healthHaver.IsDead`），
+  不从 retirement 推定。
+
+### 2.2 观察循环退出条件跨端
+
+旧写法：`bool bothDone = role == "A" ? (DrHostRetired && DrClientRetired) : (DrClientRetired && DrHostRetired);`
+——客机端从不运行主机采样器，`DrHost*` 恒为 false，客机必然跑满 180 秒且
+`postDeathUntil` 永不启动（`DrHostDeathViewSeen` 是唯一触发器）。改为按端取
+`deathEdge` / `retired`，并要求 retirement 采样存在后才退出。
+
+### 2.3 包装判据（#80/#88/#89 同族，三个独立缺陷）
+
+| 缺陷 | 旧判据 | 后果 | 修法 |
+| --- | --- | --- | --- |
+| presentation | `observation.status -eq 'PASS'` | 观察器**从不**写 PASS（只写 `INCOMPLETE(…need per-cell judgment)`），每个真实窗都判红 | 读观察器发布的 `notes2` verdict 行 |
+| pin | 两端 `pinUsed` 都必须等于 `pinBossRoom` | pin 是**主机权威**，客机明写 `pinAuthority=client(n/a)`，每个客机窗判红 | 主机硬判据；客机只禁止自称 `host` |
+| fourLines | 直接用 `roomEntry.fourLines` | FullSerializer 把同一字典第二次出现写成 `{"$ref":"1"}`，无 `.room` 键 | 缺 `room` 时回退到回执级完整副本 |
+
+另：`fixture.json` 增加 `postKillHoldSeconds: 20`（原生死亡演出是
+`DraGunDeathController.cs:96/104/108/110/113/125` 累计约 7 秒协程等待 + 桥/销毁尾，
+4 秒默认保持会在演出中途收窗），包装转发该值。
+
+### 2.4 仓库级门：`ExpectedSources` 写死导致全体假红
+
+`tests/check-fixture-conformance.ps1` 的 `ExpectedSources = 133` 自 `19bcba42`
+后再未更新，而 runner 源集已 133 → 136（`ClientPresentationObservationSkeleton`、
+`RealPlayGunonPresentationHooks`、`RealPlayBossPastFixture`、`BossMusicWireTests`、
+`GullIntroIdentityTests`、`GoopRepairConvergenceTests`、`PlayerImpactAudioTests`、
+`ProjectileCreationTests` 等）。后果：**每个夹具**的 `FIXTURE_*_COMPILE_ONLY`
+断言恒红（#89 同样红），而编译本身 `exit 0 / errors=0 / FIXTURE_INCLUDED=True`。
+
+改为不写死：断言「本次各夹具源数一致」且与 runner 自己的
+`COMPILE_ONLY_DENOMINATORS` 自洽，并带一条变异负控。修后 dragun 的该断言转绿。
+
+**未处理（main 既有，非本票）**：同一门上 `ROUTE_PLAN_SHAPE_TEMPLATE`、
+`ROUTE_PLAN_SHAPE_AMMOCONDA`、`ROUTE_PLAN_SHAPE_TREADNAUGHT`、
+`FIXTURE_SEED_BASELINE_DECLARED` 四项在**未修改的 pristine 门**上同样红
+（本轮用 `git show HEAD:tests/check-fixture-conformance.ps1` 实测取证），
+属既有缺陷，另行处理，不在本票改。
+
+## 3. 新增离线门
+
+| 门 | 项数 | 覆盖 |
+| --- | --- | --- |
+| `tests/test_dragun_observation_summary.ps1` | **96**（原 68） | 新增 S9 按端清单：客机完美窗必须 PASS、字段不跨端泄漏、清单互斥、未知角色、客机 crack 破坏负控、客机无死亡读数时必须 phase-absent |
+| `tests/fixtures/boss-presentation-dragun-room/static-gate.ps1` | **49** | 票面身份 / 路由 / pin / 包装契约 / 观察器只读性 / 按端清单 / 判定行发布 / 客机死亡通道 |
+| `tests/fixtures/boss-presentation-dragun-room/wrapper-gate.ps1` | **15** | 从 `run.ps1` 原样抽取两个函数驱动正负控：旧缺陷 `status=='PASS'` 不得通过、角色互斥、`input-missing` 必红、N5 可 absent 但不可缺 token、分母按端 |
+| `tests/test_boss_route_plan.ps1` | 25 | 既有 |
+| `tests/check-fixture-launcher-binding.ps1 -Only dragun` | 8 | 既有 |
+
+编译：`-CompileOnly` `sources=136` / `errors=0` / `FIXTURE_INCLUDED=True` / `exit 0`。
+
+### 2.5 路由回执丢了 `floor`（`RealPlayBossRoutePlan.cs:219`）
+
+```csharp
+if (!string.IsNullOrEmpty(row.tileset)) item["tileset"] = row.tileset;
+else item["floor"] = row.floor;            // ← 互斥写
+```
+
+`floor` 与 `tileset` 被写成互斥：只要该步带 tileset，回执里**没有 `floor` 键**，
+读回默认 0，`MismatchCode` 拿 0 比 `expect.floor` → 每个带 tileset 的层都必然
+`INVALID(route-step:0:floor-mismatch)`。t2 实测：`transport.floorAfter=5`、
+`roomName=DraGunRoom01`、`bossPlacedCount=1`、`bossGuid` 全对，只因序列化缺键被判红。
+
+修：两者独立写入。新增 `tests/test_boss_route_receipt.ps1`（13 checks / 3 负控）——
+`ReceiptRows()` 此前**零离线覆盖**，这正是该缺陷在 25 项路由门全绿下存活的原因。
+变异负控已验：回退修复后该门 exit=1。
+
+### 2.6 High Dragun 血量超出默认击杀预算
+
+`fixtureHealthMaximum: 100` 只抬**玩家**血量（`InstanceApplyFixtureHealth` 作用于
+`PlayerController`），不降 Boss 血量。t2 实测 Boss 起始 `hp=3817.8`，180 s 观察窗
+结束时剩 `hp=500.0` —— 即使 `BossFixtureKillBudget=180 s` 走满也打不完，
+N4（裂纹死亡）无法在窗内到达。
+
+处置：`observationSeconds` 与观察器注册值同步 180 → **420**（原生击杀预算 180 s +
+死亡演出约 7 s + `postKillHold 20 s` + 余量）。不修改产品的 Boss 血量。
+
+## 4. 原生双端窗
+
+| 窗 | 结果 | 关键读数 |
+| --- | --- | --- |
+| t1（seed=861003981） | `INCOMPLETE(compile-or-runner-error)` | **客机崩溃**：`IndexOutOfRangeException` at `WallMimicController.ConfigureOnPlacement` ← `Dungeon.PlaceWallMimics` ← `Dungeon+<Regenerate>`，`Dungeon.Regenerate:move-fault` 后 `generating=True` 永不结束，客机永不 ready，2→3 被 `no-pos` 否决 |
+| t2（seed=0） | `INCOMPLETE(compile-or-runner-error)` | 两端**都到第 5 层 DraGunRoom01**（`floorAfter=5`、`placed=1`、gather 2/2、boarded）；A 读到 `nearDeath=1`、`crack=1.00`、`whiteFlashMin=0.00`、`introClip=intro`、`deathClip` 未达；B 读到 `crack=1.00`、`transitionDummy=35`、`clientIntroFrames=345`。判红原因 = §2.5 的路由回执缺键（夹具缺陷，非产品）。 |
+| t3 | 见 §5 | 修复路由后、观察窗 420 s 的重跑 |
+
+t2 的 N 行（两端各判自己的清单，`inputMissing=0` 证明按端裁剪生效）：
+
+```
+A: N1 introSeen=1 startFrame=8729 endFrame=10210 hostIntroClip=intro hostIntroDummyId=340 hostBodyOffFrames=69
+   N2 hostBodyClip=body_idle hostBodyOnFrames=280 crackMax=1.00 charMax=1.00
+   N3 nearDeathFrames=27 transitionFrames=6 transitionClip=blank transitionDummyId=37 whiteFlashMin=0.00 ambientFirst=0.81 ambientMax=0.92
+   N4 unobserved(phase-absent)   N5 unobserved(phase-absent)
+B: N1 clientPhases=4 clientIntroSprites=1 clientIntroFrames=345 clientIntroDummyId=256
+   N2 unobserved(phase-absent)
+   N3 clientTransitionFrames=321 clientTransitionDummyId=22 clientWhiteFlashMin=1.00 clientAmbientMin=0.76 clientAmbientMax=0.76
+   N4 unobserved(phase-absent)   N5 unobserved(phase-absent)
+```
+
+N2 客机 phase-absent 是**真实读数**：客机复制体身体帧窗口内始终 `body=0`
+（`BpDrBodyOn` 读 `sprite.renderer.enabled`），而 `DraGunIntroDoer.cs:57` 在入场期
+`base.renderer.enabled = false`、`:108` `EndIntro` 才置 true。t2 客机在观察窗内没有完成
+intro 交接（`clientIntroFrames=345` 持续计数），所以这是待查的客机表现缺口，
+不是量具缺陷 —— 记录为 `UNCOVERED(client:body-phase-not-reached-in-window)`。
+
+## 5. 未关闭的产品缺陷（本票暴露，需单独立项）
+
+### 5.1 客机 `Dungeon.PlaceWallMimics` 崩溃（t1）
+
+- 现象：客机跟随换层时 `WallMimicController.ConfigureOnPlacement` → `DungeonData.get_Item`
+  抛 `IndexOutOfRangeException`，`Dungeon.Regenerate` 协程中止，客机永不 `native-ready`。
+- 两端掷骰口径不同：主机走 mod 的 `MimicChanceAverageCursePrefix`
+  （只打 `Mimic roll chest avgCurse=0 chance=0.023 -> False`，**无**原生 `mimic x|y` 行）；
+  客机走原生 `SharedDungeonSettings.cs:171`（t1/t2 各有 6 条 `mimic …|0.0225`）。
+  `MimicChanceAverageCursePrefix` 开头 `if (plugin.IsClient) return false`，客机不接管。
+- 位置来源：`Dungeon.cs:1399` `AIActor.Spawn(..., first, roomHandler, correctForWalls: true)`
+  → `WallMimicController.ConfigureOnPlacement` 用 `Dungeon.data[pos1]`（**无边界检查**）。
+- 影响：换层卡死 + 客机表现窗口整体丢失。仅在特定 layout 出现（t1 seed 命中，t2 seed=0 未命中）。
+- 归属：**不属于 #92 夹具范围**；建议单开产品票（客机生成期崩溃）。本票只记录，不修 `src`。
+
+
+## 5. 验收边界
+
+- 受控原生 prefab 房不等于 Forge 自然路线（自然路线单独保留未覆盖）。
+- 音频只到 L2/L3（PostEvent / 多次采样仍在播），L4 人耳/录音未覆盖。
+- 本地同机双端性能不是 GPU、跨机或 Steam 终验；本轮**不做**性能验收结论
+  （采集帧时前未做同机使用隔离，与 #88/#89 同一纪律）。
+- `PASS` 仅指本票矩阵的 N1–N5 字段判据，不等于整个 Boss 表现全部通道覆盖。

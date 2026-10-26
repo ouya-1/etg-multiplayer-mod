@@ -20,7 +20,7 @@ public sealed partial class RealPlayProbe
         RegisterBossPresentationFixture(new BossPresentationFixtureIdentity {
             testId = "boss-presentation-dragun-room", issue = 92, bossGuid = "465da2bb086a4a88a803f79fe3a27677",
             targetFloor = 5, expectedRoom = "DraGunRoom01",
-            observationSeconds = 180f
+            observationSeconds = 420f
         },
         delegate(RealPlayProbe probe, RoomHandler room) {
             return probe.ObserveDragunPresentation(room);
