@@ -315,6 +315,16 @@ public sealed partial class RealPlayProbe
             if (tileset == GlobalDungeonData.ValidTilesets.GUNGEON) return 2;
             if (tileset == GlobalDungeonData.ValidTilesets.MINEGEON) return 3;
             if (tileset == GlobalDungeonData.ValidTilesets.CATACOMBGEON) return 4;
+            // The mapping stopped at floor 4, so every floor-5 window reported 0 and every
+            // route.json expecting floor:5 failed MismatchCode with a floor of 0 - for a window
+            // that really was on the Forge (issue 92 t4: route row floor=0, tileset=FORGEGEON,
+            // transport.floorAfter=5, room=DraGunRoom01). Returning 0 for a known tileset is the
+            // same failure mode as no mapping at all: it silently reads as floor zero. Cover the
+            // whole enum so a future floor cannot repeat it.
+            if (tileset == GlobalDungeonData.ValidTilesets.FORGEGEON) return 5;
+            if (tileset == GlobalDungeonData.ValidTilesets.HELLGEON) return 6;
+            if (tileset == GlobalDungeonData.ValidTilesets.SPACEGEON) return 7;
+            if (tileset == GlobalDungeonData.ValidTilesets.PHOBOSGEON) return 8;
         }
         catch (Exception) { }
         return 0;
@@ -1546,7 +1556,14 @@ public sealed partial class RealPlayProbe
         BossFixtureStage = "combat-client";
         BossFixtureSamplePhase("combat");
         float started = Time.realtimeSinceStartup;
-        float until = started + BossFixtureKillBudget + 60f;
+        // The peer must stay alive for the authority's whole kill, not for the authority's own
+        // stage budget. With a fixed `KillBudget + 60` the peer left at 240 s while the authority
+        // was still fighting the High Dragun (issue 92 t4: the peer closed its transport before
+        // `DraGunRoomPlaceable.ExtendDeathBridge` ran, so the published bridge had no receiver and
+        // neither end reached a verdict). The registered observation window is the contract for how
+        // long this window has to last, so use it, and keep the old floor as a minimum.
+        float budget = Mathf.Max(BossFixtureRegistrationIdentity.observationSeconds, BossFixtureKillBudget + 60f);
+        float until = started + budget;
         float nextStatus = started;
         PlayerController clientPlayer = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
         if (clientPlayer != null)

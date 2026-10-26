@@ -1316,6 +1316,40 @@ public sealed partial class RealPlayProbe
             && actor.sprite.renderer.enabled;
     }
 
+    private static string BpDrReplicaEvidence(AIActor actor)
+    {
+        if (actor == null) return "null";
+        string evidence = "";
+        try { if (actor.GetComponent<DraGunIntroDoer>() != null) evidence += "introDoer,"; } catch (Exception) { }
+        try { if (actor.GetComponent<DraGunController>() != null) evidence += "controller,"; } catch (Exception) { }
+        try
+        {
+            if (actor.sprite != null && actor.sprite.Collection != null
+                && !String.IsNullOrEmpty(actor.sprite.Collection.name))
+                evidence += "collection:" + actor.sprite.Collection.name + ",";
+        }
+        catch (Exception) { }
+        return evidence.Length == 0 ? "none" : evidence.TrimEnd(',');
+    }
+
+    // Every condition that decides the body reading, so a false can be attributed to a cause.
+    private static string BpDrBodyDetail(AIActor actor)
+    {
+        if (actor == null) return "actor-null";
+        if (actor.sprite == null) return "sprite-null";
+        if (actor.sprite.renderer == null) return "renderer-null";
+        string text = "rendererEnabled=" + (actor.sprite.renderer.enabled ? "1" : "0");
+        try { text += " spriteId=" + actor.sprite.spriteId.ToString(CultureInfo.InvariantCulture); } catch (Exception) { }
+        try
+        {
+            tk2dSpriteAnimator animator = actor.sprite.GetComponent<tk2dSpriteAnimator>();
+            text += " animator=" + (animator == null ? "null"
+                : (animator.enabled ? "on" : "off") + "/clip=" + BpDrClipName(animator));
+        }
+        catch (Exception) { }
+        return text;
+    }
+
     private bool BpDrShadowOn()
     {
         if (bpDrActor == null || bpDrActor.ShadowObject == null) return false;

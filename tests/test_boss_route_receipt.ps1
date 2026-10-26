@@ -11,6 +11,27 @@ if (-not $Out) { $Out = Join-Path $repo ('build/route-receipt-gate-' + (Get-Date
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 
 $source = Join-Path $PSScriptRoot 'RealPlayBossRoutePlan.cs'
+$fixtureSource = Join-Path $PSScriptRoot 'RealPlayBossPresentationFixture.cs'
+
+# The floor mapping is the other half of the same contract: a tileset the recorder does not map
+# returns 0, and 0 fails every route expectation while looking like a real reading. Assert the
+# fixture maps the whole ValidTilesets enum rather than the first four floors only.
+$fixtureText = [IO.File]::ReadAllText($fixtureSource)
+$mapped = [regex]::Matches($fixtureText, 'ValidTilesets\.(\w+)\) return (\d+);')
+$floorMap = @{}
+foreach ($m in $mapped) { $floorMap[$m.Groups[1].Value] = [int]$m.Groups[2].Value }
+$expectedFloors = [ordered]@{
+    CASTLEGEON = 1; GUNGEON = 2; MINEGEON = 3; CATACOMBGEON = 4
+    FORGEGEON = 5; HELLGEON = 6; SPACEGEON = 7; PHOBOSGEON = 8
+}
+$missingFloors = @()
+foreach ($key in $expectedFloors.Keys) {
+    if (-not $floorMap.ContainsKey($key) -or $floorMap[$key] -ne $expectedFloors[$key]) { $missingFloors += $key }
+}
+if ($missingFloors.Count -gt 0) {
+    throw ('FLOOR-MAP-INCOMPLETE missing=' + ($missingFloors -join ','))
+}
+"FLOOR-MAP-CHECK mapped=$($floorMap.Count) required=$($expectedFloors.Count) missing=[]"
 $text = [IO.File]::ReadAllText($source)
 
 # The recorder reads Time.realtimeSinceStartup only; a stub keeps the real file under test verbatim.
