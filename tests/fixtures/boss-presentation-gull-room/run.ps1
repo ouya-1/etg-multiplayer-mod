@@ -72,6 +72,13 @@ $arguments = [ordered]@{
 if (-not [string]::IsNullOrWhiteSpace($ClientSaveDirectory)) {
     $arguments.ClientSaveDirectory = [IO.Path]::GetFullPath($ClientSaveDirectory)
 }
+# #80: the native GatlingGull outro only begins inside BossKillCam.EndSequence, i.e. after the kill cam
+# itself. The shared 4 s default tore the room down first, so no window could ever see the 100 crows.
+if ($null -ne $config.PSObject.Properties['postKillHoldSeconds']) {
+    $postKillHold = [int]$config.postKillHoldSeconds
+    if ($postKillHold -lt 1 -or $postKillHold -gt 120) { throw 'INVALID(fixture:post-kill-hold-invalid)' }
+    $arguments.BossPresentationFixturePostKillHoldSeconds = $postKillHold
+}
 $env:ETGM_BOSS_PRESENTATION_OBSERVE_ONLY = if ($ObserveOnly) { "1" } else { "0" }
 $files = @(
     "tests/fixtures/$id/fixture.json",
@@ -137,12 +144,18 @@ try {
             $transportVerdict.peers[$role] = $verdict
             $transportVerdict.descendNeeded = [bool]$verdict.descendNeeded
             $transportVerdict.reason = [string]$verdict.reason
+            # FullSerializer emits the second occurrence of the same dictionary as {"$ref":"1"}, so
+            # entry.fourLines cannot be dereferenced by a plain property read. Fall back to the
+            # receipt-level copy exactly like the ammoconda/gorgun wrappers: without this every
+            # window is judged INCOMPLETE(native-transport-or-runner) regardless of the real run.
+            $four = if ($null -ne $entry) { $entry.fourLines } else { $null }
+            if ($null -eq $four -or $null -eq $four.room) { $four = $receipt.fourLines }
             if ($null -eq $entry -or $receipt.test_id -ne $id -or $receipt.issue -ne [int]$config.issue -or
                 -not $verdict.passed -or
                 $entry.room.bossGuid -ne $config.bossGuid -or $entry.transport.normalRoomsCleared -ne 0 -or
                 $entry.transport.pinUsed -ne $false -or $entry.transport.forbidden -ne 'none' -or
-                $entry.problem -ne '-' -or $entry.fourLines.room -ne $true -or
-                $entry.fourLines.gather -ne $true -or $entry.fourLines.introCardBar -ne $true) { $transport = $false }
+                $entry.problem -ne '-' -or $four.room -ne $true -or
+                $four.gather -ne $true -or $four.introCardBar -ne $true) { $transport = $false }
         }
         if ($transport -and -not $ObserveOnly) {
             $transport = @($receipts.Values | Where-Object { $_.transportPassed -eq $true }).Count -eq 2
@@ -150,14 +163,36 @@ try {
 # #80: presentation is derived from the observed fields, never from observation.status (the sample-only
 # observer never writes PASS).  A field row counts as measured unless it is an explicit phase/gauge gap.
 function Test-GullFieldObserved($receipt) {
-    if ($null -eq $receipt -or $null -eq $receipt.observation) { return $false }
+    # A real receipt nests the observation under roomEntry and carries no observedSeconds property at
+    # all - the sample window is only rendered into that block's `notes` text. The old read was
+    # $receipt.observation.observedSeconds, which resolved to nothing on every real window, so this
+    # returned $false regardless of the run (g38 had all five rows measured on both peers and still
+    # reported presentationPassed=False). Synthetic receipts still pass the observation block directly.
+    if ($null -eq $receipt) { return $false }
+    $block = $null
+    if ($null -ne $receipt.PSObject.Properties['roomEntry'] -and $null -ne $receipt.roomEntry) {
+        $block = $receipt.roomEntry.observation
+    } elseif ($null -ne $receipt.PSObject.Properties['observation']) {
+        $block = $receipt.observation
+    }
+    if ($null -eq $block) { return $false }
     $seconds = 0
-    try { $seconds = [int]$receipt.observation.observedSeconds } catch { return $false }
+    if ($null -ne $block.PSObject.Properties['observedSeconds']) {
+        [void][int]::TryParse([string]$block.observedSeconds, [ref]$seconds)
+    }
+    if ($seconds -le 0) {
+        $notes = [string]$block.notes
+        $m = [regex]::Match($notes, 'observedSeconds=(\d+)')
+        if ($m.Success) { [void][int]::TryParse($m.Groups[1].Value, [ref]$seconds) }
+    }
     if ($seconds -le 0) { return $false }
     foreach ($name in @('N1', 'N2', 'N3', 'N4', 'N5')) {
-        $text = [string]$receipt.observation.$name
+        $text = [string]$block.PSObject.Properties[$name].Value
         if ([string]::IsNullOrWhiteSpace($text)) { return $false }
         if ($text.StartsWith('unobserved(phase-absent:') -or $text.StartsWith('unobserved(gauge-missing:')) { return $false }
+        # #80: 读不到影子 renderer 是「未观测」，不是「影子关着」。它能出现在行中间，所以按子串判；
+        # 否则一个整窗都没读到影子的收据照样能判 presentation 通过。
+        if ($text.Contains('unobserved(shadow-missing:')) { return $false }
         # #316: 收据层也要拒两种「假实测」——封闭枚举域外值，以及不可达档（表不可达却被写成实测行）。
         if ($text.Contains('replicaTableFields=INVALID(')) { return $false }
         if ($text.Contains('gaugeTarget=MISSING')) { return $false }
@@ -168,8 +203,18 @@ function Test-GullFieldObserved($receipt) {
 # 任一端出现非 GetBounds 来源（如 doer 成员字段）⇒ unobserved(gauge-method-mismatch:introHeight)，不得判 mismatch；
 # 任一端读不到 ⇒ incomplete。本判定**不进** $presentation：height 只作读数，直到一次真窗两端都有同源读数。
 function Get-GullHeightSourceText($receipt) {
-    if ($null -eq $receipt -or $null -eq $receipt.observation) { return '' }
-    $n1 = [string]$receipt.observation.N1
+    if ($null -eq $receipt) { return '' }
+    # 与 Test-GullFieldObserved 同一坑：真收据的观测块在 roomEntry.observation 下，没有顶层
+    # observation，所以旧写法在每一次真窗上都读到空 ⇒ verdict 恒为 incomplete（g39/g40 即如此）。
+    # 合成收据仍直接给 observation 块，两条形状都接受。
+    $block = $null
+    if ($null -ne $receipt.PSObject.Properties['roomEntry'] -and $null -ne $receipt.roomEntry) {
+        $block = $receipt.roomEntry.observation
+    } elseif ($null -ne $receipt.PSObject.Properties['observation']) {
+        $block = $receipt.observation
+    }
+    if ($null -eq $block) { return '' }
+    $n1 = [string]$block.N1
     $m = [regex]::Match($n1, 'heightSource=([^\s]+)')
     if (-not $m.Success) { return '' }
     return $m.Groups[1].Value

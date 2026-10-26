@@ -279,6 +279,53 @@ namespace EtgMultiplayer
             }
             gullOutroSources.Remove(id); gullOutroPending.Remove(id); gullOutroFinished.Add(id);
         }
+        // ── #80 只读量具：客机群鸦副本的字段级快照（纯值拷贝）───────────────────────────
+        // 客机的群鸦是产品按 0xB7 自建的 EtgmGullCrow_N_M 精灵（`replica.birds`），**不是**原生
+        // `GatlingGullOutroDoer.m_extantCrows` —— 客机那份原生列表永远是 null，因为产品特意不跑
+        // TriggerSequence（`src/EtgMultiplayerGullOutro.cs` 的 BeginGullOutroReplica 注明）。
+        // 所以夹具读原生组件只会得到「对象在、列表空」。这里给一条**只读**通道，让它量到
+        // 「有几只鸦副本 / 各在哪一帧 / 是否可见」，与 #316 的 SnapshotBossIntro* 同一约定：
+        //   1) 返回值全部是值拷贝，绝不返回 Dictionary / tk2dSprite / GameObject；
+        //   2) 不改写入、绘制或清空时机（本区只读，无副作用）；
+        //   3) 每帧调用零分配：无 new 数组、无 LINQ；鸦数上限即原生 100。
+        internal struct GullOutroCrowSnapshot
+        {
+            public int id;
+            public int crows;
+            public int visible;
+            public int firstSprite;
+            public uint sequence;
+            public bool found;
+        }
+
+        internal GullOutroCrowSnapshot SnapshotGullOutroCrowForActor(AIActor actor)
+        {
+            GullOutroCrowSnapshot snapshot = new GullOutroCrowSnapshot();
+            snapshot.id = -1;
+            snapshot.firstSprite = -1;
+            int id = SnapshotBossIntroIdForActor(actor);
+            if (id < 0 && gullOutroReplicas.Count == 1)
+            {
+                // Fallback: a single live replica can still be addressed when the enemy table no longer
+                // maps the actor (the client keeps its replica flagged Normal, so this is only a safety net).
+                foreach (KeyValuePair<int, GullOutroReplica> only in gullOutroReplicas) { id = only.Key; break; }
+            }
+            GullOutroReplica replica;
+            if (id < 0 || !gullOutroReplicas.TryGetValue(id, out replica)) return snapshot;
+            snapshot.found = true;
+            snapshot.id = id;
+            snapshot.sequence = replica.sequence;
+            foreach (KeyValuePair<byte, tk2dSprite> pair in replica.birds)
+            {
+                snapshot.crows++;
+                tk2dSprite sprite = pair.Value;
+                if (sprite == null || sprite.renderer == null || !sprite.renderer.enabled) continue;
+                snapshot.visible++;
+                if (snapshot.firstSprite < 0) snapshot.firstSprite = sprite.spriteId;
+            }
+            return snapshot;
+        }
+
         private void ClearGullOutro()
         {
             if (gullOutroReplicas.Count != 0)

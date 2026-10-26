@@ -62,6 +62,7 @@ public static class GullRoomObservationHarness
             sample.replicaTableCount = 0;
             sample.replicaFields = 3;
             sample.gullAnimatorEnabled = true;
+            sample.shadowReadable = true;
             sample.shadowEnabled = true;
             sample.gunActive = phase >= 4;
             sample.featherVfx = "GullFeathersVFX";
@@ -190,6 +191,7 @@ public static class GullRoomObservationHarness
         logSample.running = true;
         logSample.feathersExpected = 15;
         logSample.gunActive = true;
+        logSample.shadowReadable = true;
         logSample.shadowEnabled = true;
         string sampleLine = RealPlayProbeStub.GullRoomLog.Sample(1, logSample);
         Check("log-first-sample", Has(sampleLine, "GULL-SAMPLE n=1 phase=3")
@@ -263,9 +265,28 @@ public static class GullRoomObservationHarness
         clientHit.replicaHeight = 32;
         clientHit.replicaAnimatorEnabled = 1;
         clientHit.replicaGunActive = 1;
+        clientHit.shadowReadable = true;
         clientHit.shadowEnabled = true;
         clientReplica.Accept(clientHit);
         string clientReplicaN1 = Row(RealPlayProbeStub.GullRoomObservationComposer.Rows(clientReplica.Snapshot()), 0);
+        // #80: "the shadow renderer was never readable" must not render as shadowEnabled=0.
+        RealPlayProbeStub.GullRoomAccumulator shadowMissing = new RealPlayProbeStub.GullRoomAccumulator();
+        RealPlayProbeStub.GullRoomSample noShadow = Sample();
+        noShadow.shadowReadable = false;
+        shadowMissing.Accept(noShadow);
+        string shadowMissingN1 = Row(RealPlayProbeStub.GullRoomObservationComposer.Rows(shadowMissing.Snapshot()), 0);
+        Check("n1-shadow-missing-is-not-off",
+            Has(shadowMissingN1, "unobserved(shadow-missing:shadowRenderer)")
+            && !Has(shadowMissingN1, "shadowEnabled=0"), shadowMissingN1);
+        RealPlayProbeStub.GullRoomAccumulator shadowOff = new RealPlayProbeStub.GullRoomAccumulator();
+        RealPlayProbeStub.GullRoomSample shadowWasOn = Sample();
+        shadowWasOn.shadowReadable = true;
+        shadowWasOn.shadowEnabled = false;
+        shadowOff.Accept(shadowWasOn);
+        string shadowOffN1 = Row(RealPlayProbeStub.GullRoomObservationComposer.Rows(shadowOff.Snapshot()), 0);
+        Check("n1-shadow-read-off-stays-0",
+            Has(shadowOffN1, "shadowEnabled=0")
+            && !Has(shadowOffN1, "unobserved(shadow-missing:"), shadowOffN1);
         Check("n1-client-replica-table",
             Has(clientReplicaN1, "sampled(intro)")
             && Has(clientReplicaN1, "gaugeTarget=replicaTable")

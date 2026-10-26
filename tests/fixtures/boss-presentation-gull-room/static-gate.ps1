@@ -8,6 +8,11 @@ param(
     [string]$ProductBase = '996fe34c'
 )
 $ErrorActionPreference = 'Stop'
+# #80：`git show` 取 base 快照时必须按 UTF-8 解码。本机控制台是 GB2312(936)，
+# 原生进程 stdout 会按该代码页解码，CJK 注释变成乱码后连行数都会被吞掉，
+# 让逐块 sha 比对出现假 DIFF。与 tests/test_hybrid_evidence_chain.ps1 同一做法。
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
 . (Join-Path $Root 'tests/ProbeBossRoutePlan.ps1')
 $root = (Resolve-Path -LiteralPath $Root).Path
 $fixtureDir = $PSScriptRoot
