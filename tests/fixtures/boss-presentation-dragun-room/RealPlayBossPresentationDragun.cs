@@ -303,7 +303,9 @@ public sealed partial class RealPlayProbe
                 + " evidence=" + DrClientReplicaEvidence
                 + " alive=" + (replica.healthHaver == null ? "?" : (replica.healthHaver.IsAlive ? "1" : "0")));
         }
-        bool bodyOn = BpDrBodyOn(replica);
+        // On the peer the body may be drawn by the 0xAD child mirror rather than by the replica
+        // actor's own renderer (see BpDrBodyDrawn); read the same question both ways.
+        bool bodyOn = BpDrBodyDrawn(replica);
         // Record every condition behind the body reading so a false can be attributed instead of
         // being reported as "the client did not draw the boss".
         if (!DrClientReplicaLogged || bodyOn)

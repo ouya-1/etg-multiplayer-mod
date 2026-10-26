@@ -389,3 +389,53 @@ controller 上，跟原生不同源。
 
 （对应地，§2.11 的主机 `card=0` 是**探针**只读 `bossController`，与这条产品侧写法无关：
 两条各自独立，探针已修，产品侧留档。）
+
+## 7. 收单窗口 t14（两端 `NATIVE_OBSERVED_REVIEW_REQUIRED`）
+
+```
+wrapper: NATIVE_OBSERVED_REVIEW_REQUIRED  transportPassed=True  presentationPassed=True  runnerError=None
+A: role=A required=1,2,3,4 present=1,2,3,4,5 missing=[] verdict=PASS fields=29 concrete=29 phaseAbsent=0 inputMissing=0
+B: role=B required=1,2,3,4 present=1,2,3,4,5 missing=[] verdict=PASS fields=17 concrete=17 phaseAbsent=0 inputMissing=0
+四线（两端）：room=1 gather=1 introCardBar=1 kill=1 all=1
+```
+
+两端 N1–N5 逐格：
+
+| 格 | 主机 A（29 项全实测） | 客机 B（17 项全实测） |
+| --- | --- | --- |
+| N1 入场 | `introSeen=1 start=11759 end=16801 hostIntroClip=intro hostIntroDummyId=340 hostBodyOffFrames=77` | `clientPhases=4 clientIntroSprites=1 clientIntroFrames=411 clientIntroDummyId=256` |
+| N2 战斗 | `hostBodyClip=body_idle hostBodyOnFrames=346 crackMax=1.00 charMax=1.00` | `clientBodyOnFrames=347 clientBodyOffFrames=64 clientCrackMax=48353.97` |
+| N3 转阶段 | `nearDeathFrames=258 transitionFrames=19 transitionClip=blank transitionDummyId=37 whiteFlashMin=0.00 ambientFirst=0.81 ambientMax=0.92` | `clientTransitionFrames=387 clientTransitionDummyId=12 clientWhiteFlashMin=0.00 clientAmbientMin=0.76 clientAmbientMax=0.76` |
+| N4 死亡 | `hostDead=1 deathClip=die deathDummyId=4 crackMax=1.00 deathFadeMin=0.00 deathView=0 bridgeTerminal=0 hpFirst=3817.8 hpLast=0.0` | `clientFadeMin=0.00 clientDeathSeen=1` |
+| N5 退场 | `hostRetired=1 ambientRestoredDelta=0.106 samples=444` | `clientRetired=1 clientAmbientRestoredDelta=0.000 clientSamples=432` |
+
+`clientCrackMax=48353.97` 不是异常读数：原生死亡演出分两段
+`LerpCrackEmission(1f, 250f, 3f)` 与 `LerpCrackEmission(250f, 50000f, 3f)`
+（`decompiled/DraGunDeathController.cs:103/107`），终值就是 50000，命中 48353.97 说明客机
+把主机的裂纹强度逐帧收到了。客机 `clientBodyOnFrames=347 / off=64` 与主机
+`hostBodyOnFrames=346 / off=77` 同量级。
+
+死亡后的地图变化（本票用户明确要求「谁打的不该影响」）在同一窗再次成立：
+
+```
+A: Dragun death bridge published: id=1467120551 revision=1
+B: Environment state id=1467120551 kind=7 status=5 revision=1 pos=(96.0, 291.0)
+B: Dragun death bridge replayed: id=1467120551 revision=1
+```
+
+### 7.1 N2 客机读数的量具修正（收单前最后一条）
+
+客机 `body=0` 持续五窗不是产品缺陷，是**量具读错对象**。`0xAD` 子件镜像对枪龙把
+`actor.sprite` 本身也纳入子件表——条件是「actor 带 `DragunCracktonMap`」
+（`src/EtgMultiplayerBossChildren.cs:310`），而枪龙正带这张图集；接收端随后把**原始**
+renderer 关掉（`:622 part.source.renderer.enabled = false`），改由自己建的
+`EtgmBossChild_*` 精灵绘制（`:640`）。
+
+⇒ 客机上「身体有没有画」的答案不在 `actor.sprite.renderer.enabled`，而在镜像件上。
+t7–t13 的截图同时给出了正面证据：客机画面里 High Dragun 一直在，而该字段恒 0。
+
+修：`BpDrBodyDrawn()` 先读 actor 自己的 renderer（主机判据不变），主机侧不成立时再读
+`bossChildren[id].parts` 里身体那件的镜像精灵。t14 实测 `mirrorBody=1` 273/331 帧，
+`clientBodyOnFrames=347`，与主机 `346` 对齐。
+
+（本节同时修正 §7 之前「客机未画 Boss」的推断：截图证明客机画了，是量具看错了对象。）

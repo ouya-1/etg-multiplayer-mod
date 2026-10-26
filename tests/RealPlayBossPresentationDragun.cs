@@ -71,6 +71,7 @@ public sealed partial class RealPlayProbe
     private static readonly FieldInfo BpDrNearDeathStateField = AccessTools.Field(typeof(DraGunNearDeathBehavior), "m_state");
     private static readonly FieldInfo BpDrEnemyStatesField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "enemyStates");
     private static readonly FieldInfo BpDrBossFramesField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "bossFrames");
+    private static readonly FieldInfo BpDrIntroSpritesField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "bossIntroSprites");
     private static readonly FieldInfo BpDrIntroStreamsField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "dragunIntroStreams");
     private static readonly FieldInfo BpDrChildrenField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "bossChildren");
     private static readonly FieldInfo BpDrRetirementsField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "bossChildrenRetirements");
@@ -1330,6 +1331,14 @@ public sealed partial class RealPlayProbe
     // 920 peer samples, body=1 never once, while BOSS-ANIM said bodyOn=1 throughout).
     private IDictionary BpDrBossFrames() { return BpDrFieldDictionary(BpDrBossFramesField); }
 
+    // The peer's visible Boss body can come from two places: the replica actor's own sprite, or the
+    // staged intro sprite the product creates per wire id (`bossIntroSprites`, written at
+    // src/EtgMultiplayerBosses.cs:797 from `frame.flags & 16`). A meter that only reads the actor
+    // reports "body 0" while the picture clearly shows the Boss, because the drawn object is the
+    // staged one (issue 92 t12: rendererEnabled=0 on the actor while the client image shows the
+    // High Dragun silhouette).
+    private IDictionary BpDrIntroSprites() { return BpDrFieldDictionary(BpDrIntroSpritesField); }
+
     private bool BpDrDeathViewPresent()
     {
         if (BpDrDeathViewField == null || mod == null) return false;
@@ -1395,6 +1404,34 @@ public sealed partial class RealPlayProbe
             && actor.sprite.renderer.enabled;
     }
 
+    // The peer draws the Dragun body through the 0xAD child mirror, not through the replica actor's
+    // own renderer. `BossChildSources` keeps `actor.sprite` in the part map whenever the actor has a
+    // DragunCracktonMap (src/EtgMultiplayerBossChildren.cs:310), and the receiver then turns the
+    // ORIGINAL off (`part.source.renderer.enabled = false`, :622) while drawing its own
+    // `EtgmBossChild_*` sprite (:640). So on the authority `actor.sprite.renderer.enabled` is the body
+    // reading, and on the peer the same question has to be asked of the mirror part that stands in
+    // for it - otherwise the meter reports body=0 for a Boss the screenshot clearly shows
+    // (issue 92 t12/t13: body=0 for 320/320 samples with the High Dragun visible on screen).
+    private bool BpDrBodyDrawn(AIActor actor)
+    {
+        if (BpDrBodyOn(actor)) return true;
+        if (bpDrReplicaKey < 0) return false;
+        IDictionary children = BpDrFieldDictionary(BpDrChildrenField);
+        if (children == null || !children.Contains(bpDrReplicaKey)) return false;
+        IDictionary parts = Member<IDictionary>(children[bpDrReplicaKey], "parts");
+        if (parts == null) return false;
+        foreach (DictionaryEntry part in parts)
+        {
+            // The body's own path is the actor root, so it is the empty path (or "$etgm-dragun/body/").
+            string path = Member<string>(part.Value, "path");
+            if (!String.IsNullOrEmpty(path) && path.IndexOf("body", StringComparison.OrdinalIgnoreCase) < 0)
+                continue;
+            tk2dBaseSprite sprite = Member<tk2dBaseSprite>(part.Value, "sprite");
+            if (sprite != null && sprite.renderer != null && sprite.renderer.enabled) return true;
+        }
+        return false;
+    }
+
     // Resolve the actor exactly the way the product does - `bossFrames` key -> `enemyStates[key].actor`
     // - and report its body state, so a meter reading and a BOSS-ANIM line can be compared on the
     // same object instead of on "the record we happened to pick".
@@ -1407,9 +1444,54 @@ public sealed partial class RealPlayProbe
             return "unresolved(absent key=" + bpDrReplicaKey + ")";
         AIActor actor = Member<AIActor>(states[bpDrReplicaKey], "actor");
         if (actor == null) return "unresolved(actor-null)";
+        // The pose lane writes the same body renderer every tick
+        // (`ApplyEnemyVisibility`: src/EtgMultiplayerMod.cs:2807-2813, called at :4035), so the body
+        // state after a tick and the body state the boss lane left behind are different numbers.
+        // Print the pose lane's own inputs so a body=0 can be attributed to that write instead of
+        // guessed at.
+        object state = states[bpDrReplicaKey];
         return "id=" + bpDrReplicaKey + " instanceId=" + actor.GetInstanceID()
             + " same=" + (ReferenceEquals(actor, bpDrReplica) ? "1" : "0")
+            + " poseVisible=" + BpDrStateField(state, "visible")
+            + " poseGone=" + BpDrStateField(state, "gone")
+            + " introSprite=" + BpDrIntroSpriteDetail()
+            + " mirrorBody=" + (BpDrBodyDrawn(actor) ? "1" : "0")
             + " " + BpDrBodyDetail(actor);
+    }
+
+    // What the product is drawing for this Boss on the peer, independent of the replica actor's own
+    // renderer. Reported as present/absent plus sprite id so the reading can be compared with the
+    // screenshot rather than with the actor field alone.
+    private string BpDrIntroSpriteDetail()
+    {
+        IDictionary sprites = BpDrIntroSprites();
+        if (sprites == null || bpDrReplicaKey < 0) return "none(key=" + bpDrReplicaKey + ")";
+        object value;
+        try { value = sprites[bpDrReplicaKey]; } catch (Exception) { return "unreadable"; }
+        tk2dSprite sprite = value as tk2dSprite;
+        if (sprite == null) return "absent";
+        try
+        {
+            return "enabled=" + (sprite.renderer != null && sprite.renderer.enabled ? "1" : "0")
+                + "/spriteId=" + sprite.spriteId.ToString(CultureInfo.InvariantCulture);
+        }
+        catch (Exception error) { return "unreadable(" + error.GetType().Name + ")"; }
+    }
+
+    private static string BpDrStateField(object state, string name)
+    {
+        if (state == null) return "?";
+        try
+        {
+            System.Reflection.FieldInfo field = state.GetType().GetField(name,
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public
+                | System.Reflection.BindingFlags.NonPublic);
+            if (field == null) return "missing";
+            object value = field.GetValue(state);
+            if (value is bool) return ((bool)value) ? "1" : "0";
+            return Convert.ToString(value, CultureInfo.InvariantCulture);
+        }
+        catch (Exception error) { return "unreadable(" + error.GetType().Name + ")"; }
     }
 
     private static string BpDrReplicaEvidence(AIActor actor)
