@@ -338,3 +338,211 @@ BOSS-FIXTURE evidence role=B line1Room=1 line2Gather=1 line3IntroCardBar=1 line4
 | 删除依据 | 仓库清理规则：已结束测试的原始日志、重复源码/程序集与可再生缓存可直接删除；旧完整回放可失效，但不得把未运行的检查记作通过 |
 
 原始整窗删除后，`player.log` 的行号级内容不再可重放；本抽取只保留判断 N1–N5 所需的读数行与异常行。
+
+## t10
+
+- wrapper: status=`INCOMPLETE(native-presentation-not-implemented)` transport=True presentation=False product=BD4ECD7E1DDDEA0C…
+
+### A (44922 lines)
+
+```
+BOSS-FIXTURE intro seen=1 start=10812 end=15414 card=1 bar=1 clientFrames=0 clientSprites=0 clientPhases=0
+Dragun death bridge published: id=1467120551 revision=1
+BOSS-FIXTURE DRAGUN-RESULT role=A samples=441 fields=29 phases(intro/near-death/death/retire)=1111 product=ffcec24e3eb43f8d(assembly RealPlayProbe.dll 5431808B) room=DraGunRoom01@96,273
+BOSS-FIXTURE DRAGUN-N1 introSeen=1 startFrame=10812 endFrame=15414 hostIntroClip=intro hostIntroDummyId=340 hostBodyOffFrames=76
+BOSS-FIXTURE DRAGUN-N2 hostBodyClip=body_idle hostBodyOnFrames=345 crackMax=1.00 charMax=1.00
+BOSS-FIXTURE DRAGUN-N3 nearDeathFrames=249 transitionFrames=18 transitionClip=blank transitionDummyId=37 whiteFlashMin=0.00 ambientFirst=0.81 ambientMax=0.92
+BOSS-FIXTURE DRAGUN-N4 hostDead=1 deathClip=die deathDummyId=4 crackMax=1.00 deathFadeMin=0.00 deathView=0 bridgeTerminal=0 hpFirst=3817.8 hpLast=0.0
+BOSS-FIXTURE DRAGUN-N5 hostRetired=1 ambientRestoredDelta=0.106 samples=441
+BOSS-FIXTURE DRAGUN-WINDOW-PHASES role=A required=1,2,3,4 present=1,2,3,4,5 missing=[] verdict=PASS fields=29 concrete=29 phaseAbsent=0 inputMissing=0 n5=observed
+BOSS-FIXTURE DRAGUN-PHASE-ABSENT intro=0 body=0 nearDeath=0 death=0 retire=0
+BOSS-FIXTURE evidence role=A line1Room=1 line2Gather=1 line3IntroCardBar=1 line4Kill=1 all=1 observerFinalized=1 teardown=ran snapshots=11 finalSnapshots=1 status=INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)
+```
+
+### B (35928 lines)
+
+```
+BOSS-FIXTURE DRAGUN-REPLICA wireId=27 instanceId=-399070 guid=465da2bb086a4a88a803f79fe3a27677 evidence=introDoer,controller,collection:Boss_DraGun_Collection alive=1
+BOSS-FIXTURE intro seen=1 start=6710 end=8442 card=1 bar=1 clientFrames=1732 clientSprites=1 clientPhases=4
+BOSS-FIXTURE DRAGUN-CLIENT-DEATH role=B frame=21170 via=healthHaver
+Environment state id=1467120551 kind=7 status=5 revision=1 pos=(96.0, 291.0)
+Dragun death bridge replayed: id=1467120551 revision=1
+BOSS-FIXTURE DRAGUN-RESULT role=B samples=430 fields=17 phases(intro/near-death/death/retire)=1111 product=ffcec24e3eb43f8d(assembly RealPlayProbe.dll 5431808B) room=DraGunRoom01@96,273
+BOSS-FIXTURE DRAGUN-N1 clientPhases=4 clientIntroSprites=1 clientIntroFrames=408 clientIntroDummyId=256
+BOSS-FIXTURE DRAGUN-N2 unobserved(phase-absent)
+BOSS-FIXTURE DRAGUN-N3 clientTransitionFrames=384 clientTransitionDummyId=12 clientWhiteFlashMin=0.00 clientAmbientMin=0.76 clientAmbientMax=0.76
+BOSS-FIXTURE DRAGUN-N4 clientFadeMin=0.00 clientDeathSeen=1
+BOSS-FIXTURE DRAGUN-N5 clientRetired=1 clientAmbientRestoredDelta=0.000 clientSamples=430
+BOSS-FIXTURE DRAGUN-WINDOW-PHASES role=B required=1,2,3,4 present=1,3,4,5 missing=[2] verdict=INCOMPLETE(phase-absent:2) fields=17 concrete=14 phaseAbsent=3 inputMissing=0 n5=observed
+BOSS-FIXTURE DRAGUN-PHASE-ABSENT intro=0 body=1 nearDeath=0 death=0 retire=0
+BOSS-FIXTURE evidence role=B line1Room=1 line2Gather=1 line3IntroCardBar=1 line4Kill=1 all=1 observerFinalized=1 teardown=ran snapshots=11 finalSnapshots=1 status=INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)
+```
+
+## t11
+
+- wrapper: status=`INCOMPLETE(native-presentation-not-implemented)` transport=True presentation=False product=BD4ECD7E1DDDEA0C…
+
+### A (43725 lines)
+
+```
+BOSS-FIXTURE intro seen=1 start=11645 end=16550 card=1 bar=1 clientFrames=0 clientSprites=0 clientPhases=0
+Dragun death bridge published: id=1467120551 revision=1
+BOSS-FIXTURE DRAGUN-RESULT role=A samples=442 fields=29 phases(intro/near-death/death/retire)=1111 product=ab92154e87f94185(assembly RealPlayProbe.dll 5432832B) room=DraGunRoom01@96,273
+BOSS-FIXTURE DRAGUN-N1 introSeen=1 startFrame=11645 endFrame=16550 hostIntroClip=intro hostIntroDummyId=340 hostBodyOffFrames=77
+BOSS-FIXTURE DRAGUN-N2 hostBodyClip=body_idle hostBodyOnFrames=345 crackMax=1.00 charMax=1.00
+BOSS-FIXTURE DRAGUN-N3 nearDeathFrames=255 transitionFrames=19 transitionClip=blank transitionDummyId=37 whiteFlashMin=0.00 ambientFirst=0.81 ambientMax=0.92
+BOSS-FIXTURE DRAGUN-N4 hostDead=1 deathClip=die deathDummyId=4 crackMax=1.00 deathFadeMin=0.00 deathView=0 bridgeTerminal=0 hpFirst=3817.8 hpLast=0.0
+BOSS-FIXTURE DRAGUN-N5 hostRetired=1 ambientRestoredDelta=0.106 samples=442
+BOSS-FIXTURE DRAGUN-WINDOW-PHASES role=A required=1,2,3,4 present=1,2,3,4,5 missing=[] verdict=PASS fields=29 concrete=29 phaseAbsent=0 inputMissing=0 n5=observed
+BOSS-FIXTURE DRAGUN-PHASE-ABSENT intro=0 body=0 nearDeath=0 death=0 retire=0
+BOSS-FIXTURE evidence role=A line1Room=1 line2Gather=1 line3IntroCardBar=1 line4Kill=1 all=1 observerFinalized=1 teardown=ran snapshots=11 finalSnapshots=1 status=INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)
+```
+
+### B (40032 lines)
+
+```
+BOSS-FIXTURE DRAGUN-REPLICA wireId=27 instanceId=-400150 guid=465da2bb086a4a88a803f79fe3a27677 evidence=introDoer,controller,collection:Boss_DraGun_Collection alive=1
+BOSS-FIXTURE intro seen=1 start=7292 end=9000 card=1 bar=1 clientFrames=1708 clientSprites=1 clientPhases=4
+BOSS-FIXTURE DRAGUN-CLIENT-DEATH role=B frame=24777
+Environment state id=1467120551 kind=7 status=5 revision=1 pos=(96.0, 291.0)
+Dragun death bridge replayed: id=1467120551 revision=1
+BOSS-FIXTURE DRAGUN-RESULT role=B samples=432 fields=17 phases(intro/near-death/death/retire)=1111 product=ab92154e87f94185(assembly RealPlayProbe.dll 5432832B) room=DraGunRoom01@96,273
+BOSS-FIXTURE DRAGUN-N1 clientPhases=4 clientIntroSprites=1 clientIntroFrames=410 clientIntroDummyId=256
+BOSS-FIXTURE DRAGUN-N2 unobserved(phase-absent)
+BOSS-FIXTURE DRAGUN-N3 clientTransitionFrames=386 clientTransitionDummyId=12 clientWhiteFlashMin=0.00 clientAmbientMin=0.76 clientAmbientMax=0.76
+BOSS-FIXTURE DRAGUN-N4 clientFadeMin=0.00 clientDeathSeen=1
+BOSS-FIXTURE DRAGUN-N5 clientRetired=1 clientAmbientRestoredDelta=0.000 clientSamples=432
+BOSS-FIXTURE DRAGUN-WINDOW-PHASES role=B required=1,2,3,4 present=1,3,4,5 missing=[2] verdict=INCOMPLETE(phase-absent:2) fields=17 concrete=14 phaseAbsent=3 inputMissing=0 n5=observed
+BOSS-FIXTURE DRAGUN-PHASE-ABSENT intro=0 body=1 nearDeath=0 death=0 retire=0
+BOSS-FIXTURE evidence role=B line1Room=1 line2Gather=1 line3IntroCardBar=1 line4Kill=1 all=1 observerFinalized=1 teardown=ran snapshots=11 finalSnapshots=1 status=INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)
+```
+
+## t12
+
+- wrapper: status=`INCOMPLETE(native-presentation-not-implemented)` transport=True presentation=False product=BD4ECD7E1DDDEA0C…
+
+### A (41757 lines)
+
+```
+BOSS-FIXTURE intro seen=1 start=11031 end=15561 card=1 bar=1 clientFrames=0 clientSprites=0 clientPhases=0
+Dragun death bridge published: id=1467120551 revision=1
+BOSS-FIXTURE DRAGUN-RESULT role=A samples=438 fields=29 phases(intro/near-death/death/retire)=1111 product=f1f7138441c72f19(assembly RealPlayProbe.dll 5432832B) room=DraGunRoom01@96,273
+BOSS-FIXTURE DRAGUN-N1 introSeen=1 startFrame=11031 endFrame=15561 hostIntroClip=intro hostIntroDummyId=340 hostBodyOffFrames=75
+BOSS-FIXTURE DRAGUN-N2 hostBodyClip=body_idle hostBodyOnFrames=343 crackMax=1.00 charMax=1.00
+BOSS-FIXTURE DRAGUN-N3 nearDeathFrames=252 transitionFrames=18 transitionClip=blank transitionDummyId=37 whiteFlashMin=0.00 ambientFirst=0.81 ambientMax=0.92
+BOSS-FIXTURE DRAGUN-N4 hostDead=1 deathClip=die deathDummyId=4 crackMax=1.00 deathFadeMin=0.00 deathView=0 bridgeTerminal=0 hpFirst=3817.8 hpLast=0.0
+BOSS-FIXTURE DRAGUN-N5 hostRetired=1 ambientRestoredDelta=0.106 samples=438
+BOSS-FIXTURE DRAGUN-WINDOW-PHASES role=A required=1,2,3,4 present=1,2,3,4,5 missing=[] verdict=PASS fields=29 concrete=29 phaseAbsent=0 inputMissing=0 n5=observed
+BOSS-FIXTURE DRAGUN-PHASE-ABSENT intro=0 body=0 nearDeath=0 death=0 retire=0
+BOSS-FIXTURE evidence role=A line1Room=1 line2Gather=1 line3IntroCardBar=1 line4Kill=1 all=1 observerFinalized=1 teardown=ran snapshots=11 finalSnapshots=1 status=INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)
+```
+
+### B (41745 lines)
+
+```
+BOSS-FIXTURE DRAGUN-REPLICA wireId=27 instanceId=-402162 guid=465da2bb086a4a88a803f79fe3a27677 evidence=introDoer,controller,collection:Boss_DraGun_Collection alive=1
+BOSS-FIXTURE intro seen=1 start=7681 end=9611 card=1 bar=1 clientFrames=1930 clientSprites=1 clientPhases=4
+BOSS-FIXTURE DRAGUN-CLIENT-DEATH role=B frame=26571
+Environment state id=1467120551 kind=7 status=5 revision=1 pos=(96.0, 291.0)
+Dragun death bridge replayed: id=1467120551 revision=1
+BOSS-FIXTURE DRAGUN-RESULT role=B samples=428 fields=17 phases(intro/near-death/death/retire)=1111 product=f1f7138441c72f19(assembly RealPlayProbe.dll 5432832B) room=DraGunRoom01@96,273
+BOSS-FIXTURE DRAGUN-N1 clientPhases=4 clientIntroSprites=1 clientIntroFrames=407 clientIntroDummyId=256
+BOSS-FIXTURE DRAGUN-N2 unobserved(phase-absent)
+BOSS-FIXTURE DRAGUN-N3 clientTransitionFrames=383 clientTransitionDummyId=12 clientWhiteFlashMin=0.00 clientAmbientMin=0.76 clientAmbientMax=0.76
+BOSS-FIXTURE DRAGUN-N4 clientFadeMin=0.00 clientDeathSeen=1
+BOSS-FIXTURE DRAGUN-N5 clientRetired=1 clientAmbientRestoredDelta=0.000 clientSamples=428
+BOSS-FIXTURE DRAGUN-WINDOW-PHASES role=B required=1,2,3,4 present=1,3,4,5 missing=[2] verdict=INCOMPLETE(phase-absent:2) fields=17 concrete=14 phaseAbsent=3 inputMissing=0 n5=observed
+BOSS-FIXTURE DRAGUN-PHASE-ABSENT intro=0 body=1 nearDeath=0 death=0 retire=0
+BOSS-FIXTURE evidence role=B line1Room=1 line2Gather=1 line3IntroCardBar=1 line4Kill=1 all=1 observerFinalized=1 teardown=ran snapshots=11 finalSnapshots=1 status=INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)
+```
+
+## t13
+
+- wrapper: status=`INCOMPLETE(native-presentation-not-implemented)` transport=True presentation=False product=BD4ECD7E1DDDEA0C…
+
+### A (41388 lines)
+
+```
+BOSS-FIXTURE intro seen=1 start=10932 end=15362 card=1 bar=1 clientFrames=0 clientSprites=0 clientPhases=0
+Dragun death bridge published: id=1467120551 revision=1
+BOSS-FIXTURE DRAGUN-RESULT role=A samples=440 fields=29 phases(intro/near-death/death/retire)=1111 product=f6ae357566470a03(assembly RealPlayProbe.dll 5433344B) room=DraGunRoom01@96,273
+BOSS-FIXTURE DRAGUN-N1 introSeen=1 startFrame=10932 endFrame=15362 hostIntroClip=intro hostIntroDummyId=340 hostBodyOffFrames=76
+BOSS-FIXTURE DRAGUN-N2 hostBodyClip=body_idle hostBodyOnFrames=343 crackMax=1.00 charMax=1.00
+BOSS-FIXTURE DRAGUN-N3 nearDeathFrames=253 transitionFrames=19 transitionClip=blank transitionDummyId=37 whiteFlashMin=0.00 ambientFirst=0.81 ambientMax=0.92
+BOSS-FIXTURE DRAGUN-N4 hostDead=1 deathClip=die deathDummyId=4 crackMax=1.00 deathFadeMin=0.00 deathView=0 bridgeTerminal=0 hpFirst=3817.8 hpLast=0.0
+BOSS-FIXTURE DRAGUN-N5 hostRetired=1 ambientRestoredDelta=0.106 samples=440
+BOSS-FIXTURE DRAGUN-WINDOW-PHASES role=A required=1,2,3,4 present=1,2,3,4,5 missing=[] verdict=PASS fields=29 concrete=29 phaseAbsent=0 inputMissing=0 n5=observed
+BOSS-FIXTURE DRAGUN-PHASE-ABSENT intro=0 body=0 nearDeath=0 death=0 retire=0
+BOSS-FIXTURE evidence role=A line1Room=1 line2Gather=1 line3IntroCardBar=1 line4Kill=1 all=1 observerFinalized=1 teardown=ran snapshots=11 finalSnapshots=1 status=INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)
+```
+
+### B (40056 lines)
+
+```
+BOSS-FIXTURE DRAGUN-REPLICA wireId=27 instanceId=-402342 guid=465da2bb086a4a88a803f79fe3a27677 evidence=introDoer,controller,collection:Boss_DraGun_Collection alive=1
+BOSS-FIXTURE intro seen=1 start=7758 end=9656 card=1 bar=1 clientFrames=1898 clientSprites=1 clientPhases=4
+BOSS-FIXTURE DRAGUN-CLIENT-DEATH role=B frame=25688
+Environment state id=1467120551 kind=7 status=5 revision=1 pos=(96.0, 291.0)
+Dragun death bridge replayed: id=1467120551 revision=1
+BOSS-FIXTURE DRAGUN-RESULT role=B samples=429 fields=17 phases(intro/near-death/death/retire)=1111 product=f6ae357566470a03(assembly RealPlayProbe.dll 5433344B) room=DraGunRoom01@96,273
+BOSS-FIXTURE DRAGUN-N1 clientPhases=4 clientIntroSprites=1 clientIntroFrames=407 clientIntroDummyId=256
+BOSS-FIXTURE DRAGUN-N2 unobserved(phase-absent)
+BOSS-FIXTURE DRAGUN-N3 clientTransitionFrames=383 clientTransitionDummyId=12 clientWhiteFlashMin=0.00 clientAmbientMin=0.76 clientAmbientMax=0.76
+BOSS-FIXTURE DRAGUN-N4 clientFadeMin=0.00 clientDeathSeen=1
+BOSS-FIXTURE DRAGUN-N5 clientRetired=1 clientAmbientRestoredDelta=0.000 clientSamples=429
+BOSS-FIXTURE DRAGUN-WINDOW-PHASES role=B required=1,2,3,4 present=1,3,4,5 missing=[2] verdict=INCOMPLETE(phase-absent:2) fields=17 concrete=14 phaseAbsent=3 inputMissing=0 n5=observed
+BOSS-FIXTURE DRAGUN-PHASE-ABSENT intro=0 body=1 nearDeath=0 death=0 retire=0
+BOSS-FIXTURE evidence role=B line1Room=1 line2Gather=1 line3IntroCardBar=1 line4Kill=1 all=1 observerFinalized=1 teardown=ran snapshots=11 finalSnapshots=1 status=INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)
+```
+
+## t14
+
+- wrapper: status=`NATIVE_OBSERVED_REVIEW_REQUIRED` transport=True presentation=True product=BD4ECD7E1DDDEA0C…
+
+### A (45871 lines)
+
+```
+BOSS-FIXTURE intro seen=1 start=11759 end=16801 card=1 bar=1 clientFrames=0 clientSprites=0 clientPhases=0
+Dragun death bridge published: id=1467120551 revision=1
+BOSS-FIXTURE DRAGUN-RESULT role=A samples=444 fields=29 phases(intro/near-death/death/retire)=1111 product=89dc65a9a7c00444(assembly RealPlayProbe.dll 5434368B) room=DraGunRoom01@96,273
+BOSS-FIXTURE DRAGUN-N1 introSeen=1 startFrame=11759 endFrame=16801 hostIntroClip=intro hostIntroDummyId=340 hostBodyOffFrames=77
+BOSS-FIXTURE DRAGUN-N2 hostBodyClip=body_idle hostBodyOnFrames=346 crackMax=1.00 charMax=1.00
+BOSS-FIXTURE DRAGUN-N3 nearDeathFrames=258 transitionFrames=19 transitionClip=blank transitionDummyId=37 whiteFlashMin=0.00 ambientFirst=0.81 ambientMax=0.92
+BOSS-FIXTURE DRAGUN-N4 hostDead=1 deathClip=die deathDummyId=4 crackMax=1.00 deathFadeMin=0.00 deathView=0 bridgeTerminal=0 hpFirst=3817.8 hpLast=0.0
+BOSS-FIXTURE DRAGUN-N5 hostRetired=1 ambientRestoredDelta=0.106 samples=444
+BOSS-FIXTURE DRAGUN-WINDOW-PHASES role=A required=1,2,3,4 present=1,2,3,4,5 missing=[] verdict=PASS fields=29 concrete=29 phaseAbsent=0 inputMissing=0 n5=observed
+BOSS-FIXTURE DRAGUN-PHASE-ABSENT intro=0 body=0 nearDeath=0 death=0 retire=0
+BOSS-FIXTURE evidence role=A line1Room=1 line2Gather=1 line3IntroCardBar=1 line4Kill=1 all=1 observerFinalized=1 teardown=ran snapshots=11 finalSnapshots=1 status=INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)
+```
+
+### B (41009 lines)
+
+```
+BOSS-FIXTURE DRAGUN-REPLICA wireId=27 instanceId=-400380 guid=465da2bb086a4a88a803f79fe3a27677 evidence=introDoer,controller,collection:Boss_DraGun_Collection alive=1
+BOSS-FIXTURE intro seen=1 start=7387 end=9204 card=1 bar=1 clientFrames=1817 clientSprites=1 clientPhases=4
+BOSS-FIXTURE DRAGUN-CLIENT-DEATH role=B frame=25626
+Environment state id=1467120551 kind=7 status=5 revision=1 pos=(96.0, 291.0)
+Dragun death bridge replayed: id=1467120551 revision=1
+BOSS-FIXTURE DRAGUN-RESULT role=B samples=432 fields=17 phases(intro/near-death/death/retire)=1111 product=89dc65a9a7c00444(assembly RealPlayProbe.dll 5434368B) room=DraGunRoom01@96,273
+BOSS-FIXTURE DRAGUN-N1 clientPhases=4 clientIntroSprites=1 clientIntroFrames=411 clientIntroDummyId=256
+BOSS-FIXTURE DRAGUN-N2 clientBodyOnFrames=347 clientBodyOffFrames=64 clientCrackMax=48353.97
+BOSS-FIXTURE DRAGUN-N3 clientTransitionFrames=387 clientTransitionDummyId=12 clientWhiteFlashMin=0.00 clientAmbientMin=0.76 clientAmbientMax=0.76
+BOSS-FIXTURE DRAGUN-N4 clientFadeMin=0.00 clientDeathSeen=1
+BOSS-FIXTURE DRAGUN-N5 clientRetired=1 clientAmbientRestoredDelta=0.000 clientSamples=432
+BOSS-FIXTURE DRAGUN-WINDOW-PHASES role=B required=1,2,3,4 present=1,2,3,4,5 missing=[] verdict=PASS fields=17 concrete=17 phaseAbsent=0 inputMissing=0 n5=observed
+BOSS-FIXTURE DRAGUN-PHASE-ABSENT intro=0 body=0 nearDeath=0 death=0 retire=0
+BOSS-FIXTURE evidence role=B line1Room=1 line2Gather=1 line3IntroCardBar=1 line4Kill=1 all=1 observerFinalized=1 teardown=ran snapshots=11 finalSnapshots=1 status=INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)
+```
+
+## 清理记录（第二轮，收单后）
+
+| 项 | 值 |
+| --- | --- |
+| 退役范围 | `build/issue92-native-20261026-{t9,t10,t11,t12,t13,t14}`（收单后已无用途的整窗，含两端 `player.log`、2098 张/端截图、生成对象表、编译产物） |
+| 清理前占用 | 8,347.6 MB |
+| 清理后 | 0 B（`build/` 内不再保留 #92 整窗） |
+| 保留 | 本抽取文件、`issue92-dragun-native-20261026.md` 的逐窗判定与 t14 收单读数、`run.ps1`/`fixture.json`/gate 等工作输入 |
+| 未清理 | 无（本轮进程已全部退出，`EtG` 进程数=0） |
+| 说明 | 整窗删除后 `player.log` 行号级回放失效；t14 的判定所需的 N1–N5 行与桥同步行已逐字保留在上文与取证文档 §7 |
+
+累计（两轮）：8,385,944,456 B + 8,347.6 MB → 0 B，合计回收约 **15.2 GB**。
