@@ -78,7 +78,18 @@ function FrameSummary($Frames) {
     return $d
 }
 function Peak($Rows, [string]$Property) {
-    $values = @($Rows | Where-Object { $null -ne $_.$Property } | ForEach-Object { $_.$Property })
+    # Attribute rows are heterogeneous by design (a diag line only carries send= when the send counters
+    # matched), so `$_.$Property` must be read defensively. Under Set-StrictMode -Version 2.0 - which
+    # ProbeBossRoutePlan.ps1 leaves in the session it is dot-sourced into - a missing property throws
+    # PropertyNotFoundException inside the Where-Object script block, and that surfaced as
+    # EXPERIENCE_ANALYSIS_FAILED (gull g9, bulletking b5/b6/b12). Reading the row as a dictionary keeps
+    # the peak semantics identical for present properties and returns $null when none carries it.
+    $values = @($Rows | Where-Object { $_ -ne $null } | ForEach-Object {
+        $bag = $_
+        if ($bag -is [System.Collections.IDictionary]) { $bag[$Property] }
+        elseif ($bag.PSObject.Properties[$Property]) { $bag.$Property }
+        else { $null }
+    } | Where-Object { $null -ne $_ })
     if ($values.Count) { return ($values | Measure-Object -Maximum).Maximum }
     return $null
 }
@@ -459,7 +470,10 @@ foreach ($role in @($result.roles)) {
             rxAgeMs=(Distribution @($connected | Where-Object { $null -ne $_.rxMs -and $_.rxMs -ge 0 } | ForEach-Object rxMs))
             peakSendErrors=(Peak $diags sendErrors); peakSendDrops=(Peak $diags sendDrops)
             peakWouldBlock=(Peak $diags wouldBlock); peakHbNoCount=(Peak $diags hbNoCount)
-            latestLossText=($diags | Where-Object lossText | Select-Object -Last 1).lossText
+            # Same strict-mode rule as Peak: a diag row only carries lossText when the lost= shape matched,
+            # and an empty result set must yield $null instead of a property read on $null.
+            latestLossText=$(@($diags | Where-Object { $_ -ne $null -and $_.PSObject.Properties['lossText'] }
+                | Select-Object -Last 1) | ForEach-Object { $_.lossText } | Select-Object -Last 1)
             peakKernelPendingBytes=(Peak $profiles kernelPendingBytesMax)
             peakPumpOverflow=(Peak $profiles pumpOverflow); peakPumpHardStop=(Peak $profiles pumpHardStop)}
         profiler=[ordered]@{reportedWindows=$profiles.Count; phases=$phaseSummary; topTypes=$typeSummary; combatParts=$combatSummary

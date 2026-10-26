@@ -33,6 +33,9 @@ public sealed partial class RealPlayProbe
     internal struct GullRoomSample
     {
         public bool bossPresent;        // false = the boss object is gone on this end
+        // Client only: the replica outlives the host's death (product keeps it Normal/IsGone=false), so a
+        // non-empty 0xB7 crow table is the retirement evidence instead of a missing actor.
+        public bool bossRetiredByOutro;
         public int phase;               // -1 = not readable this frame
         public bool running;            // GatlingGullIntroDoer.m_isRunning
         public bool phaseComplete;      // GatlingGullIntroDoer.m_phaseComplete
@@ -50,7 +53,8 @@ public sealed partial class RealPlayProbe
         public string replicaMissing;   // "" = 无；否则 MISSING 的具体原因（访问器绑定给出）
         public string replicaAccessor;  // bound | missing（GO 收据必打 gaugeAccessor=）
         public bool gullAnimatorEnabled;
-        public bool shadowEnabled;
+        public bool shadowEnabled;      // the native ShadowObject renderer was ON at some sample
+        public bool shadowReadable;     // that renderer was actually readable at some sample
         public bool gunActive;
         public bool outroPresent;
         public int crowCount;           // -1 = outro/crow list not readable
@@ -58,6 +62,7 @@ public sealed partial class RealPlayProbe
         public string featherDebris;
         public string gullClip;
         public string crowVfx;
+        public string shadowDiagnostic;   // #80 g43: which actor the gauge looked at, and both actors' shadow state
     }
 
     internal struct GullRoomFacts
@@ -87,6 +92,7 @@ public sealed partial class RealPlayProbe
         public string replicaAccessor;  // bound | missing
         public bool gullAnimatorEnabled;
         public bool shadowEnabled;
+        public bool shadowReadable;
         public bool gunActive;
         public bool outroSeen;
         public bool bossRetired;
@@ -125,6 +131,7 @@ public sealed partial class RealPlayProbe
         internal string ReplicaAccessor = "missing";
         internal bool GullAnimatorEnabled;
         internal bool ShadowEnabled;
+        internal bool ShadowReadable;
         internal bool GunActive;
         internal bool OutroSeen;
         internal bool BossRetired;
@@ -144,9 +151,16 @@ public sealed partial class RealPlayProbe
             {
                 if (Samples == 0) { problems.Add("sample-without-boss"); return; }
                 BossRetired = true;
+                // #80: the native crow outro runs on the corpse, after the boss actor is gone. Returning
+                // here discarded the one window where TriggerSequence's 100 crows exist, so N4/N5 kept
+                // reading crowMax=-1 even though the product had replicated all 102 parts.
+                AcceptOutro(sample);
                 return;
             }
-            if (BossRetired) problems.Add("sample-after-retire");
+            // Only a real post-retirement body sample is a problem. On the client the replica stays alive
+            // by design (the product keeps it Normal/IsGone=false), so its live samples keep arriving after
+            // the outro evidence retired it - counting those would flag a correct window.
+            if (BossRetired && !OutroSeen) problems.Add("sample-after-retire");
             Samples++;
             if (sample.phase >= 0)
             {
@@ -189,17 +203,29 @@ public sealed partial class RealPlayProbe
             if (sample.replicaAnimatorEnabled == 1) ReplicaAnimatorEnabled = true;
             if (sample.replicaGunActive == 1) ReplicaGunActive = true;
             if (sample.gullAnimatorEnabled) GullAnimatorEnabled = true;
-            if (sample.shadowEnabled) ShadowEnabled = true;
+            // #80: "readable and off" and "not readable" must never collapse into the same 0.
+            if (sample.shadowReadable) { ShadowReadable = true; if (sample.shadowEnabled) ShadowEnabled = true; }
             if (sample.gunActive) GunActive = true;
             if (!GullRoomText.IsDash(sample.featherVfx)) FeatherVfx = sample.featherVfx;
             if (!GullRoomText.IsDash(sample.featherDebris)) FeatherDebris = sample.featherDebris;
             if (!GullRoomText.IsDash(sample.gullClip)) GullClip = sample.gullClip;
-            if (sample.outroPresent || sample.crowCount >= 0)
-            {
-                OutroSeen = true;
-                if (!GullRoomText.IsDash(sample.crowVfx)) CrowVfx = sample.crowVfx;
-                if (sample.crowCount > CrowMax) CrowMax = sample.crowCount;
-            }
+            AcceptOutro(sample);
+        }
+
+        // Outro evidence is recorded from live samples and from corpse-side samples alike: the native
+        // sequence only allocates m_extantCrows inside TriggerSequence, which BossKillCam.EndSequence runs
+        // after the actor is already retired.
+        private void AcceptOutro(GullRoomSample sample)
+        {
+            // The client keeps its replica alive (the product flags it Normal/IsGone=false), so the live
+            // path is the one that carries its outro evidence. Retirement follows that evidence, otherwise
+            // N4 says "not reached" while N5 reports crowMax=100 on the same receipt.
+            // The corpse branch sets BossRetired before calling here, so this only adds the client case.
+            if (!sample.outroPresent && sample.crowCount < 0) return;
+            if (!sample.bossPresent || sample.bossRetiredByOutro) BossRetired = true;
+            OutroSeen = true;
+            if (!GullRoomText.IsDash(sample.crowVfx)) CrowVfx = sample.crowVfx;
+            if (sample.crowCount > CrowMax) CrowMax = sample.crowCount;
         }
 
         internal void Retire()
@@ -234,6 +260,7 @@ public sealed partial class RealPlayProbe
             facts.replicaAccessor = ReplicaAccessor;
             facts.gullAnimatorEnabled = GullAnimatorEnabled;
             facts.shadowEnabled = ShadowEnabled;
+            facts.shadowReadable = ShadowReadable;
             facts.gunActive = GunActive;
             facts.outroSeen = OutroSeen;
             facts.bossRetired = BossRetired;
@@ -350,6 +377,7 @@ public sealed partial class RealPlayProbe
         internal const string NoSamples = "unobserved(phase-absent:no-samples)";
         internal const string NoRetirement = "unobserved(phase-absent:retirement-not-reached)";
         internal const string NoCrowData = "unobserved(phase-absent:no-crow-data)";
+        internal const string ShadowMissing = "unobserved(shadow-missing:shadowRenderer)";
 
         internal static bool IsDash(string value)
         {
@@ -406,7 +434,9 @@ public sealed partial class RealPlayProbe
                 : GullRoomText.Bit(f.clientSide ? f.replicaAnimatorEnabled : f.gullAnimatorEnabled);
             string gunActive = gaugeMissing ? "unobserved(gauge-missing:gunActive)"
                 : GullRoomText.Bit(f.clientSide ? f.replicaGunActive : f.gunActive);
-            string shadow = GullRoomText.Bit(f.shadowEnabled);
+            // #80: an unread ShadowObject renderer is not "the shadow is off".
+            string shadow = f.shadowReadable ? GullRoomText.Bit(f.shadowEnabled)
+                : GullRoomText.ShadowMissing;
             string phaseSource = f.clientSide
                 ? (f.replicaPhaseMin >= 0 ? "bossIntroPhaseSeen" : "MISSING(phase)")
                 : "gullDoer.m_currentPhase";
@@ -482,7 +512,8 @@ public sealed partial class RealPlayProbe
                 + " running=" + GullRoomText.Bit(sample.running)
                 + " feathers=" + sample.feathersExpected
                 + " gun=" + GullRoomText.Bit(sample.gunActive)
-                + " shadow=" + GullRoomText.Bit(sample.shadowEnabled);
+                + " shadow=" + (sample.shadowReadable ? GullRoomText.Bit(sample.shadowEnabled) : "?")
+                + " actors=" + (sample.shadowDiagnostic == null ? "-" : sample.shadowDiagnostic);
         }
 
         internal static string Heartbeat(int observedSeconds, int samples, int phase)
@@ -524,6 +555,11 @@ public sealed partial class RealPlayProbe
 
     private GullRoomAccumulator gullRoomAccumulator = new GullRoomAccumulator();
     private AIActor gullRoomBoss;
+    // #80 g43: the actor the product actually draws on the client. `BossFixtureFindBoss` reads the room's
+    // enemy table, which is not where the product keeps its replica; refreshing this at the same 0.5 s
+    // cadence as the replica poll keeps the per-sample path free of dictionary/reflection work.
+    private AIActor gullRoomReplicaActor;
+    private float gullCorpseOutroNextAt;
     private bool gullRoomClientReplicaSeen;
     private bool gullRoomErrorLogged;
 
@@ -591,7 +627,8 @@ public sealed partial class RealPlayProbe
                     if (role != "A" && Time.realtimeSinceStartup >= nextReplicaPoll)
                     {
                         nextReplicaPoll = Time.realtimeSinceStartup + 0.5f;
-                        if (BossFixtureFindReplicaBoss() != null) gullRoomClientReplicaSeen = true;
+                        gullRoomReplicaActor = BossFixtureFindReplicaBoss();
+                        if (gullRoomReplicaActor != null) gullRoomClientReplicaSeen = true;
                     }
                     if (Time.realtimeSinceStartup >= nextPublish)
                     {
@@ -656,6 +693,7 @@ public sealed partial class RealPlayProbe
         public int height;             // -1 = 不可读
         public int animatorEnabled;    // -1 不可读 / 0 / 1
         public int gunActive;          // -1 不可读 / 0 / 1
+        public int clientCrows;        // -1 不可读 / >=0 产品 0xB7 群鸦副本数
         public string accessor;        // bound | missing（产品访问器绑定状态）
         public string missing;         // "" = 无；否则 MISSING 的具体原因
     }
@@ -672,12 +710,26 @@ public sealed partial class RealPlayProbe
         internal FieldInfo tableCount;
         internal FieldInfo tableIds;
         internal FieldInfo found;
+        internal FieldInfo id;
         internal FieldInfo spriteId;
         internal FieldInfo rendererReadable;
         internal FieldInfo rendererEnabled;
         internal FieldInfo phase;
         internal FieldInfo phaseTracked;
         internal FieldInfo height;
+        // #80: the product table is keyed by enemy id, so the gauge can address the replica even when
+        // the room-enemy lookup returns null (B's body was invisible until the intro material began, so
+        // BossFixtureFindBoss found nothing and every sample read hit=0).
+        internal MethodInfo spriteByIdMethod;
+        // #80: the gun table needs the same id-addressed path - on B the actor-addressed lookup never
+        // resolves the replica, so an actor-only read would report "no gun" for a gun that is in the table.
+        internal MethodInfo gunByIdMethod;
+        // #80: the client's crow replicas live in the product's own 0xB7 table, never in the native
+        // GatlingGullOutroDoer list (the product deliberately leaves that list null on the client).
+        internal MethodInfo crowSnapshotMethod;
+        internal FieldInfo crowCount;
+        internal FieldInfo crowVisible;
+        internal FieldInfo crowFound;
     }
 
     private static GullReplicaBinding gullReplicaBinding;
@@ -718,6 +770,7 @@ public sealed partial class RealPlayProbe
             { binding.missingReason = "accessor-not-found"; return; }
             Type snapshot = binding.spriteMethod.ReturnType;
             binding.found = snapshot.GetField("found");
+            binding.id = snapshot.GetField("id");
             binding.spriteId = snapshot.GetField("spriteId");
             binding.rendererReadable = snapshot.GetField("rendererReadable");
             binding.rendererEnabled = snapshot.GetField("rendererEnabled");
@@ -727,17 +780,31 @@ public sealed partial class RealPlayProbe
             Type table = binding.tableMethod.ReturnType;
             binding.tableCount = table.GetField("count");
             binding.tableIds = table.GetField("ids");
-            if (binding.found == null || binding.spriteId == null || binding.rendererReadable == null
+            if (binding.found == null || binding.id == null || binding.spriteId == null || binding.rendererReadable == null
                 || binding.rendererEnabled == null || binding.phase == null || binding.phaseTracked == null
                 || binding.height == null || binding.tableCount == null || binding.tableIds == null)
             { binding.missingReason = "accessor-not-found"; return; }
+            // Optional: id-addressed accessor. Only the sprite table has one; the gun table is
+            // addressed by actor, so a null actor leaves gunActive=-1 (explicitly unreadable).
+            binding.spriteByIdMethod = type.GetMethod("SnapshotBossIntroSprite", ix);
+            binding.gunByIdMethod = type.GetMethod("SnapshotBossIntroGun", ix);
+            binding.crowSnapshotMethod = type.GetMethod("SnapshotGullOutroCrowForActor", ix);
+            if (binding.crowSnapshotMethod != null)
+            {
+                Type crow = binding.crowSnapshotMethod.ReturnType;
+                binding.crowFound = crow.GetField("found");
+                binding.crowCount = crow.GetField("crows");
+                binding.crowVisible = crow.GetField("visible");
+                if (binding.crowFound == null || binding.crowCount == null || binding.crowVisible == null)
+                    binding.crowSnapshotMethod = null;
+            }
             binding.reachable = true;
             binding.missingReason = "";
         }
         catch (Exception) { binding.reachable = false; binding.missingReason = "accessor-fault"; }
     }
 
-    private static GullReplicaReading ReadGullReplica(AIActor boss)
+    private static GullReplicaReading ReadGullReplica(AIActor boss, bool clientSide)
     {
         GullReplicaReading reading = new GullReplicaReading();
         reading.table = -1;
@@ -745,6 +812,7 @@ public sealed partial class RealPlayProbe
         reading.height = -1;
         reading.animatorEnabled = -1;
         reading.gunActive = -1;
+        reading.clientCrows = -1;
         reading.accessor = "missing";
         reading.missing = "";
         EnsureGullReplicaBinding();
@@ -779,8 +847,34 @@ public sealed partial class RealPlayProbe
                 gullReplicaIdsReadable = table != null && (binding.tableIds.GetValue(table) as int[]) != null;
             }
             if (gullReplicaIdsReadable) reading.fields |= GullRoomGauge.FieldIds;
-            if (boss == null) return reading;
-            object sprite = binding.spriteMethod.Invoke(binding.plugin, new object[] { boss });
+            // Client crow replicas come from the product's 0xB7 table, not from the native doer list.
+            // Only the client has them, so this stays silent on the host.
+            if (clientSide && binding.crowSnapshotMethod != null)
+            {
+                object crow = binding.crowSnapshotMethod.Invoke(binding.plugin, new object[] { boss });
+                if (crow != null && (bool)binding.crowFound.GetValue(crow))
+                    reading.clientCrows = (int)binding.crowCount.GetValue(crow);
+            }
+            // #80: address the table by id when the actor overload cannot resolve the replica. B's body
+            // renderer is off until the intro material starts, so the room-enemy scan returned null and
+            // the actor-addressed read reported hit=0 for the whole window even though the table held
+            // the entry. The id comes from the table itself, so this never asserts which id the product
+            // picked - it only asks "is there an entry at all, and what does it contain".
+            object sprite = null;
+            if (boss != null) sprite = binding.spriteMethod.Invoke(binding.plugin, new object[] { boss });
+            bool actorResolved = sprite != null && (bool)binding.found.GetValue(sprite);
+            if (!actorResolved && binding.spriteByIdMethod != null && reading.table > 0)
+            {
+                object tableIds = binding.tableMethod.Invoke(binding.plugin, null);
+                int[] ids = tableIds == null ? null : binding.tableIds.GetValue(tableIds) as int[];
+                if (ids != null)
+                    for (int i = 0; i < ids.Length && !actorResolved; i++)
+                    {
+                        object byId = binding.spriteByIdMethod.Invoke(binding.plugin, new object[] { ids[i] });
+                        if (byId != null && (bool)binding.found.GetValue(byId)) { sprite = byId; actorResolved = true; }
+                    }
+            }
+            if (!actorResolved) return reading;
             if (sprite != null && (bool)binding.found.GetValue(sprite))
             {
                 reading.hit = 1;
@@ -794,7 +888,15 @@ public sealed partial class RealPlayProbe
                 if ((bool)binding.phaseTracked.GetValue(sprite)) reading.phase = (int)binding.phase.GetValue(sprite);
                 reading.height = (int)binding.height.GetValue(sprite);
             }
-            object gun = binding.gunMethod.Invoke(binding.plugin, new object[] { boss });
+            // #80: read the gun off the same row id the sprite came from. The actor-addressed overload
+            // returns MISSING whenever `SnapshotBossIntroIdForActor` fails (the client replica case), and an
+            // unread gun must stay -1 rather than being reported as "the client has no gun".
+            int rowId = (int)binding.id.GetValue(sprite);
+            object gun = null;
+            if (rowId >= 0 && binding.gunByIdMethod != null)
+                gun = binding.gunByIdMethod.Invoke(binding.plugin, new object[] { rowId });
+            if ((gun == null || !(bool)binding.found.GetValue(gun)) && boss != null)
+                gun = binding.gunMethod.Invoke(binding.plugin, new object[] { boss });
             if (gun != null && (bool)binding.found.GetValue(gun) && (bool)binding.rendererReadable.GetValue(gun))
                 reading.gunActive = (bool)binding.rendererEnabled.GetValue(gun) ? 1 : 0;
         }
@@ -830,10 +932,18 @@ public sealed partial class RealPlayProbe
         sample.featherDebris = "-";
         sample.gullClip = "-";
         sample.crowVfx = "-";
-        if (boss == null) return sample;
+        if (boss == null)
+        {
+            // #80：原生群鸦退场挂在**尸体**上（GatlingGullOutroDoer.TriggerSequence 由 BossKillCam.EndSequence
+            // 调用），Boss actor 一旦退休，`BossFixtureFindBoss` 就返回 null。旧实现这里直接 return，
+            // 于是 N4/N5 永远只有 retired=1、crowMax=-1、outroSeen=0 —— 不是产品没回放，是观测面停在活体上。
+            // 这里只在活体缺失时补读尸体侧 doer，不驱动、不生成、不改任何原生状态。
+            FillGullCorpseOutro(ref sample);
+            return sample;
+        }
         sample.bossPresent = true;
         // #316: 替身表字段级读数（产品只读快照）。table=-1 即**不可达**（MISSING），不是 0。
-        GullReplicaReading replica = ReadGullReplica(boss);
+        GullReplicaReading replica = ReadGullReplica(boss, !string.Equals(role, "A", StringComparison.Ordinal));
         sample.replicaTableCount = replica.table;
         sample.replicaHit = replica.hit;
         sample.replicaFields = replica.fields;
@@ -843,6 +953,13 @@ public sealed partial class RealPlayProbe
         sample.replicaGunActive = replica.gunActive;
         sample.replicaMissing = replica.missing;
         sample.replicaAccessor = replica.accessor;
+        // #80: on the client the crow evidence is the product's 0xB7 replica table, not the native list.
+        if (replica.clientCrows > 0)
+        {
+            sample.outroPresent = true;
+            sample.bossRetiredByOutro = true;
+            if (sample.crowCount < 0 || replica.clientCrows > sample.crowCount) sample.crowCount = replica.clientCrows;
+        }
         GatlingGullIntroDoer intro = boss.GetComponent<GatlingGullIntroDoer>();
         if (intro != null)
         {
@@ -870,15 +987,34 @@ public sealed partial class RealPlayProbe
             }
             GameObject gun = BossFixtureMemberValue(intro, "gunObject") as GameObject;
             if (gun != null) sample.gunActive = gun.activeSelf;
-            tk2dSpriteAnimator shadow = BossFixtureMemberValue(intro, "m_shadowAnimator") as tk2dSpriteAnimator;
-            if (shadow != null) sample.shadowEnabled = shadow.enabled;
         }
-        // #316: 客机影子由产品 DrawBossIntroActors 逐帧写在本端复刻体上；它不是私表、也不是未驱动的 doer。
-        if (role != "A" && boss.ShadowObject != null)
-        {
-            tk2dSprite shadowSprite = boss.ShadowObject.GetComponent<tk2dSprite>();
-            if (shadowSprite != null && shadowSprite.renderer != null) sample.shadowEnabled = shadowSprite.renderer.enabled;
-        }
+        // #80：影子两端必须量**同一个量**。主机原来读 `GatlingGullIntroDoer.m_shadowAnimator.enabled`
+        // （组件是否启用），客机读 `ShadowObject` 的 renderer —— 那不是同一件事，A=1/B=0 可以由读法本身造出来。
+        // 量什么由原生自己定：`GameActor.ToggleShadowVisiblity`（decompiled/GameActor.cs:1065）写的是
+        // `ShadowObject.GetComponent<Renderer>().enabled`，产品发/收 bit6 读写的也是那一句。
+        // 所以这里直接读 `Renderer`，不先要求它是 `tk2dSprite` —— g42 的 B 端就是栽在这一步：
+        // 影子对象在（产品 `replica silhouette ... shadow=1`），但拿不到 tk2dSprite 就整窗记成不可读。
+        // g43 证伪了上面那条「对象字典里有影子」的假设：B 端产品日志里 `replica silhouette id=37 ... shadow=1`，
+        // 而这里的 `boss.ShadowObject` 仍是 null。`BossFixtureFindBoss` 走的是 `room.GetActiveEnemies`，
+        // 客机复刻体并不在房敌人表里（产品把它登记在自己的 `enemyStates`）；gull 观测器从头到尾拿到的是
+        // **另一个** Gull 对象。把两侧一起打出来，下一次窗口就能直接分辨「没影子」与「看错对象」。
+        AIActor shadowActor = boss;
+        if (role != "A" && gullRoomReplicaActor != null) shadowActor = gullRoomReplicaActor;
+        GameObject shadowObject = shadowActor.ShadowObject;
+        sample.shadowReadable = shadowObject != null;
+        Renderer shadowRenderer = shadowObject != null ? shadowObject.GetComponent<Renderer>() : null;
+        if (shadowRenderer != null) sample.shadowEnabled = shadowRenderer.enabled;
+        AIActor replicaBoss = role == "A" ? null : gullRoomReplicaActor;
+        sample.shadowDiagnostic = "read=" + (shadowActor == boss ? "room" : "replica")
+            + " boss=" + (boss == null ? "null" : ("id=" + boss.GetInstanceID()
+                + ",guid=" + (boss.EnemyGuid == null ? "-" : boss.EnemyGuid.Substring(0, 8))
+                + ",shadow=" + (shadowObject == null ? "n" : "y")
+                + ",on=" + (shadowRenderer == null ? "n" : (shadowRenderer.enabled ? "1" : "0"))))
+            + " replica=" + (replicaBoss == null ? "null" : ("id=" + replicaBoss.GetInstanceID()
+                + ",guid=" + (replicaBoss.EnemyGuid == null ? "-" : replicaBoss.EnemyGuid.Substring(0, 8))
+                + ",shadow=" + (replicaBoss.ShadowObject == null ? "n" : "y")
+                + ",on=" + (replicaBoss.ShadowObject == null || replicaBoss.ShadowObject.GetComponent<Renderer>() == null
+                    ? "n" : (replicaBoss.ShadowObject.GetComponent<Renderer>().enabled ? "1" : "0"))));
         GatlingGullOutroDoer outro = boss.GetComponent<GatlingGullOutroDoer>();
         if (outro != null)
         {
@@ -887,7 +1023,70 @@ public sealed partial class RealPlayProbe
             IList crows = BossFixtureMemberValue(outro, "m_extantCrows") as IList;
             if (crows != null) sample.crowCount = crows.Count;
         }
+        // Not every frame: Resources.FindObjectsOfTypeAll over a full floor at 60 Hz is a measurable cost
+        // in a window that also reports frame times. The client never takes the corpse branch either -
+        // the product keeps its replica flagged Normal/IsGone=false, so BossFixtureFindBoss keeps
+        // returning it and `boss == null` never becomes true on that end. Polling at the same 0.5 s
+        // cadence the replica scan already uses covers both ends without touching per-frame cost.
+        if (Time.realtimeSinceStartup >= gullCorpseOutroNextAt)
+        {
+            gullCorpseOutroNextAt = Time.realtimeSinceStartup + 0.5f;
+            FillGullCorpseOutro(ref sample);
+        }
         return sample;
+    }
+
+    // #80：只读尸体侧读数。读的是本端场景里真实存在的 GatlingGullOutroDoer（主机是从原生
+    // BossKillCam 结束后触发的那个对象；客机是产品副本自建的 outro 复制体），不触发 TriggerSequence。
+    // `ref`, not by value: GullRoomSample is a struct, so the by-value overload silently wrote every
+    // crow reading into a copy. Diagnostics proved it (withCrows=1 in the scan while CrowMax stayed -1).
+    private void FillGullCorpseOutro(ref GullRoomSample sample)
+    {
+        // The client's crow replicas live in the product's 0xB7 table, and that table only becomes
+        // non-empty once the boss is dead - exactly when BossFixtureFindBoss (which filters on
+        // healthHaver.IsAlive) stops returning the replica and ReadGullReplica stops being called on
+        // the live path. Reading it here, with a null actor, is the only place the client can see the
+        // 100 crows at all; SnapshotGullOutroCrowForActor falls back to the single live replica key.
+        try
+        {
+            GullReplicaReading crowReplica = ReadGullReplica(null, !string.Equals(role, "A", StringComparison.Ordinal));
+            // A registered replica with an empty bird table is "outro not started yet", not "0 crows".
+            // Only a non-zero count proves the 0xB7 burst arrived; treating 0 as evidence retired the
+            // client on the registration frame and then froze CrowMax at 0 for the whole window (g37).
+            if (crowReplica.clientCrows > 0)
+            {
+                sample.outroPresent = true;
+                // The client never takes the `!bossPresent` retire branch: the product keeps its replica
+                // flagged Normal/IsGone=false so the room scan keeps returning it. A non-empty 0xB7 crow
+                // table is the client's own proof that the host died and the outro burst arrived, so this
+                // sample must also carry the retirement it implies (its bossPresent stays true).
+                sample.bossRetiredByOutro = true;
+                if (sample.crowCount < 0 || crowReplica.clientCrows > sample.crowCount)
+                    sample.crowCount = crowReplica.clientCrows;
+            }
+        }
+        catch (Exception) { }
+        try
+        {
+            // Resources.FindObjectsOfTypeAll, not FindObjectsOfType: the corpse carrier is routinely
+            // inactive by the time the native outro starts, and FindObjectsOfType skips inactive objects
+            // (the same trap FourPlayerProgressionScenario.cs:554 documents for FSM components).
+            UnityEngine.Object[] found = Resources.FindObjectsOfTypeAll(typeof(GatlingGullOutroDoer));
+            for (int i = 0; found != null && i < found.Length; i++)
+            {
+                GatlingGullOutroDoer doer = found[i] as GatlingGullOutroDoer;
+                if (doer == null) continue;
+                IList crows = BossFixtureMemberValue(doer, "m_extantCrows") as IList;
+                // `m_extantCrows` is null until TriggerSequence allocates it, so a readable list is the
+                // only evidence that the native outro actually started. Reporting outroPresent from bare
+                // object existence would mark every corpse as "outro seen" before a single crow flew.
+                if (crows == null) continue;
+                sample.outroPresent = true;
+                if (doer.CrowVFX != null && GullRoomText.IsDash(sample.crowVfx)) sample.crowVfx = doer.CrowVFX.name;
+                if (sample.crowCount < 0 || crows.Count > sample.crowCount) sample.crowCount = crows.Count;
+            }
+        }
+        catch (Exception) { }
     }
 
     // Called every 0.25 s while sampling (emitRows=false: publish only) and once at exit

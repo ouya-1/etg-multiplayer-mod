@@ -1215,7 +1215,14 @@ namespace EtgMultiplayer
         // bossIntroGuns 同构：枪表没有独立相位跟踪 ⇒ phase 恒 -1 / phaseTracked=false（显式不可达）。
         private BossIntroSpriteSnapshot SnapshotBossIntroGunForActor(AIActor actor)
         {
-            int id = SnapshotBossIntroIdForActor(actor);
+            return SnapshotBossIntroGun(SnapshotBossIntroIdForActor(actor));
+        }
+
+        // #80：枪表同样补一条按 id 寻址的只读入口。客机的复刻体可能不在 `enemyStates` 里
+        // （`SnapshotBossIntroIdForActor` 返回 -1），只有 actor 版本时夹具会把「表里有枪」
+        // 误读成 gunActive=0 —— 与第 4 处 sprite 表同一坑。仍然只读、只返回值拷贝。
+        private BossIntroSpriteSnapshot SnapshotBossIntroGun(int id)
+        {
             tk2dSprite gun;
             if (!bossIntroGuns.TryGetValue(id, out gun)) return EmptyBossIntroSnapshot();
             return FillBossIntroSnapshot(EmptyBossIntroSnapshot(), id, gun);
