@@ -560,7 +560,19 @@ if ($CompileOnly) {
             $touchedInSourceSet = 'unknown:no-git'
         }
         else {
-            $mergeBase = (& git -C $repoRootForDiff merge-base main HEAD)
+            # The scope proof is "what this branch changed", so the base must be the branch's
+            # real fork point. A local `main` in a lane worktree is a shared ref that other
+            # checkouts may leave behind origin/main; using it flips every commit already
+            # merged upstream into a "touched" file and fails unrelated windows. Prefer
+            # origin/main when it is an ancestor of HEAD; fall back to main otherwise.
+            $baseRef = 'main'
+            $originBase = (& git -C $repoRootForDiff rev-parse --verify --quiet origin/main 2>$null)
+            if ($LASTEXITCODE -eq 0 -and $originBase) {
+                & git -C $repoRootForDiff merge-base --is-ancestor $originBase HEAD 2>$null
+                if ($LASTEXITCODE -eq 0) { $baseRef = 'origin/main' }
+            }
+            Write-Output ('COMPILE_ONLY_TOUCHED_BASE=' + $baseRef)
+            $mergeBase = (& git -C $repoRootForDiff merge-base $baseRef HEAD)
             if ($LASTEXITCODE -ne 0 -or -not $mergeBase) {
                 $touchedInSourceSet = 'unknown:merge-base-failed'
             }
@@ -585,6 +597,11 @@ if ($CompileOnly) {
                         'GoopRepairConvergenceTests.cs',
                         'PlayerImpactAudioTests.cs',
                         'ProjectileCreationTests.cs',
+                        'ProjectileDescriptorTerminalTests.cs',
+                        'BeholsterProjectileRealApi.cs',
+                        'BossChildrenRetirementTests.cs',
+                        'R4GoopContractTests.cs',
+                        'BeholsterObserverSelfCheck.cs',
                         'BashelliskDeathLeaseTests.cs',
                         'BashelliskDeathMaterialIntegrationTests.cs',
                         'BashelliskDeathMaterialWireTests.cs',
