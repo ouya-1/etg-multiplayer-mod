@@ -125,6 +125,48 @@ N4（裂纹死亡）无法在窗内到达。
 处置：`observationSeconds` 与观察器注册值同步 180 → **420**（原生击杀预算 180 s +
 死亡演出约 7 s + `postKillHold 20 s` + 余量）。不修改产品的 Boss 血量。
 
+### 2.7 楼层映射只到第 4 层（`RealPlayBossPresentationFixture.cs:307`）
+
+`BossFixtureCurrentFloor()` 把 tileset 映射成楼层号，但只写到
+`CATACOMBGEON → 4`，没有 `FORGEGEON → 5`。第 5 层上的每一张 Boss 票因此
+永远拿到 `floor=0`，而 route.json 期望 `floor:5` ⇒ 必然
+`INVALID(route-step:0:floor-mismatch)`。
+
+t4 回执实证：route 行 `floor=0 tileset=FORGEGEON`，同时
+`transport.floorAfter=5`、`room=DraGunRoom01`、`placed=1`。
+
+已补全 5–8 层（`FORGEGEON/HELLGEON/SPACEGEON/PHOBOSGEON`），并在
+`tests/test_boss_route_receipt.ps1` 增加 `FLOOR-MAP-CHECK`：枚举里任一已知
+tileset 未被映射即失败——「已知 tileset 返回 0」与「没有映射」是同一种
+读不到就当 0 的静默截断。
+
+### 2.8 客机观察窗写死 240 秒，不读注册值（`RealPlayBossPresentationFixture.cs:1559`）
+
+```csharp
+float until = started + BossFixtureKillBudget + 60f;   // 固定 240 s
+```
+
+客机侧战斗观察不读 `observationSeconds`。t4 实测：客机在第 48485 行收尾、
+第 48549 行 `UDP transport closed. rx=157403`，而主机到第 28057 行才
+`Dragun death bridge published`——发布时已无接收方。
+
+后果不只是 N4：两端都因观察协程被提前终止而**没有打印 `DRAGUN-RESULT`**，
+整窗零收据。
+
+改为 `max(observationSeconds, KillBudget + 60)`：默认 120→仍是 240，
+其他票行为不变；只有显式调大观察窗的票才延长。
+
+## 3.1 主线桥同步语义（回答「谁打的不该影响地图变化」）
+
+`src/EtgMultiplayerDragunBridge.cs` 挂在原生
+`DraGunRoomPlaceable.ExtendDeathBridge` 的 postfix（`src/EtgMultiplayerBossAssembly.cs:59`），
+不挂在伤害链上：主机检测 `DraGunKilled` 后 `PublishEnvironmentState(kind=7,
+terminalTrigger=true)`，客机 `TryReplayDragunBridge` 按 `position` +
+`EnvironmentId` 找回同一 placeable 并调用原生 `ExtendDeathBridge()`。
+
+**机制与「谁造成伤害」无关，符合产品要求**。t4 未观察到客机重放，原因是 §2.8
+的窗口截断（客机已退出），不是同步缺陷。该语义在 t5 中继续验证。
+
 ## 4. 原生双端窗
 
 | 窗 | 结果 | 关键读数 |

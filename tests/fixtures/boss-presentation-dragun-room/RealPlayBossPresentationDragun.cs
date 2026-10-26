@@ -67,6 +67,13 @@ public sealed partial class RealPlayProbe
     // separate from DrClientRetired so a receipt can show death before retirement is observed.
     private bool DrClientDeathSeen;
     private int DrClientDeathFrame = -1;
+    // Evidence that the object this meter reads really is the product's boss replica. Without it a
+    // body=0 is unfalsifiable: the product can report bodyOn=1 for its own bound actor while this
+    // meter reads a different object (issue 92, t4).
+    private int DrClientReplicaId = -1;
+    private string DrClientReplicaEvidence = "unbound";
+    private string DrClientBodyDetail = "-";
+    private bool DrClientReplicaLogged;
     private int DrClientBodyOnFrames, DrClientBodyOffFrames, DrClientIntroFrames, DrClientTransitionFrames;
     private int DrClientIntroDummyId = -1, DrClientTransitionDummyId = -1;
     private float DrClientCrackMax = -1f, DrClientFadeMin = 1f;
@@ -247,7 +254,23 @@ public sealed partial class RealPlayProbe
         }
         if (bpDrReplica == null) bpDrReplica = replica;
         DrClientSeen = true;
+        if (DrClientReplicaId < 0)
+        {
+            DrClientReplicaId = replica.GetInstanceID();
+            DrClientReplicaEvidence = BpDrReplicaEvidence(replica);
+            BossFixtureLogBoth("DRAGUN-REPLICA id=" + DrClientReplicaId
+                + " guid=" + (replica.EnemyGuid == null ? "-" : replica.EnemyGuid)
+                + " evidence=" + DrClientReplicaEvidence
+                + " alive=" + (replica.healthHaver == null ? "?" : (replica.healthHaver.IsAlive ? "1" : "0")));
+        }
         bool bodyOn = BpDrBodyOn(replica);
+        // Record every condition behind the body reading so a false can be attributed instead of
+        // being reported as "the client did not draw the boss".
+        if (!DrClientReplicaLogged || bodyOn)
+        {
+            DrClientBodyDetail = BpDrBodyDetail(replica);
+            if (bodyOn) DrClientReplicaLogged = true;
+        }
         if (bodyOn) { DrClientBodyOnFrames++; DrClientBodySeen = true; } else DrClientBodyOffFrames++;
         int introId = BpDrClientChildSpriteId("IntroDummy");
         if (introId >= 0)
@@ -279,7 +302,8 @@ public sealed partial class RealPlayProbe
             + " crack=" + DrClientCrackMax.ToString("0.00", CultureInfo.InvariantCulture)
             + " fade=" + fade.ToString("0.00", CultureInfo.InvariantCulture)
             + " ambient=" + ambient.ToString("0.00", CultureInfo.InvariantCulture)
-            + " replicaAlive=" + (replica.healthHaver == null ? "?" : (replica.healthHaver.IsAlive ? "1" : "0"));
+            + " replicaAlive=" + (replica.healthHaver == null ? "?" : (replica.healthHaver.IsAlive ? "1" : "0"))
+            + " replicaId=" + DrClientReplicaId + " bodyDetail=" + DrClientBodyDetail;
         if (line != DrLastClientLine)
         {
             DrLastClientLine = line;

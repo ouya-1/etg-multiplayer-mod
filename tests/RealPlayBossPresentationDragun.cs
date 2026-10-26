@@ -1350,6 +1350,7 @@ public sealed partial class RealPlayProbe
         return text;
     }
 
+
     private bool BpDrShadowOn()
     {
         if (bpDrActor == null || bpDrActor.ShadowObject == null) return false;
