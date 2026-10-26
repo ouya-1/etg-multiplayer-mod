@@ -1,4 +1,22 @@
-# #332 当前接续：#78 已合并，当前 #79 Trigger Twins
+# #332 当前接续：五票已收口，当前 main=4e7a6335
+
+## 已完成并核对（2026-10-26 末）
+
+- #114 Gunon、#77 Bullet King、#78 Old King、#79 Trigger Twins、#80 Gatling Gull 均 closed + 已合并。
+- PR #331 `3ee856c2`、PR #335 `167a8a9e`、PR #336 `bd0d0ef9`、PR #337 `4e7a6335`；
+  本地 `main` 与 `origin/main` 均为 `4e7a6335`。
+- #80：候选 `30B35F8CC53DCA5E570ABB418EF911A6FB130EBD24B1115BAFFF4C7DFAAE38BF`（未部署），
+  g44 真实一层 Boss 房双端 `NATIVE_OBSERVED_REVIEW_REQUIRED`，两端 `crowMax=100`、
+  N1 `shadowEnabled=1 gunActive=1`、身高 `same-source`，p95 13.7–16.6 ms；
+  19 处缺陷中两处动产品（只读访问面），其余为量具/包装/gate。
+  取证：[issue80](issue80-gull-native-20261026.md)。
+
+## 下一步
+
+从 Gitea 未关闭的 Boss 表现票挑下一张未阻塞的推进，按同一验收口径闭环。
+下表与 #79 段保留为历史证据。
+
+# 历史：#78 已合并，#79 Trigger Twins
 
 2026-10-26 用户重新设置长期 Goal，继续完成 #332；并要求每关闭一张 Boss 表现 Issue，
 将该票已审核、已验证的提交合并到 `main`。本文只记录当前接续，不替代各票验收回执。
