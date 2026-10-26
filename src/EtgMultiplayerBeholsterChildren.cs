@@ -324,6 +324,11 @@ namespace EtgMultiplayer
             }
             set.sources.AddRange(sources);
             set.paths.AddRange(paths);
+            if (!isClient)
+            {
+                EtgMultiplayerPlugin plugin = EtgMultiplayerPlugin.Instance;
+                if (plugin != null) plugin.AttachBeholsterProjectileSources(actor);
+            }
             set.ready = true;
             set.enemyId = beholsterChildCurrentId;
             BeholsterChildLog("beholster children ready id=" + (set.enemyId >= 0 ? set.enemyId.ToString() : "?")
@@ -462,6 +467,8 @@ namespace EtgMultiplayer
 
         private static void ReleaseBeholsterChildSet(int actorInstanceId)
         {
+            EtgMultiplayerPlugin plugin = EtgMultiplayerPlugin.Instance;
+            if (plugin != null) plugin.ReleaseBeholsterProjectileSources(actorInstanceId);
             beholsterChildSets.Remove(actorInstanceId);
             List<tk2dSprite> guns;
             if (beholsterClientGuns.TryGetValue(actorInstanceId, out guns))
@@ -473,6 +480,8 @@ namespace EtgMultiplayer
 
         private static void ClearBeholsterChildSets()
         {
+            EtgMultiplayerPlugin plugin = EtgMultiplayerPlugin.Instance;
+            if (plugin != null) plugin.ClearBeholsterProjectileSources();
             beholsterChildScratch.Clear();
             foreach (KeyValuePair<int, BeholsterChildSet> entry in beholsterChildSets)
                 beholsterChildScratch.Add(entry.Key);

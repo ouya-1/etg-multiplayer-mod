@@ -1209,7 +1209,10 @@ public sealed partial class RealPlayProbe
         if (room == null) return false;
         try
         {
-            List<AIActor> left = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+            // Native RoomClear filters IgnoreForRoomClear. FloatingEye deliberately stays alive
+            // and cries after the Beholster dies; All would misclassify that correct native state
+            // as a blocked room. Do not infer product clearance from the unfiltered All list.
+            List<AIActor> left = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear);
             if (left == null) return true;
             for (int i = 0; i < left.Count; i++)
             {

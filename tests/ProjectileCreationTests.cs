@@ -24,6 +24,7 @@ namespace UnityEngine
         public Vector2(float x, float y) { this.x = x; this.y = y; }
         public static Vector2 zero { get { return new Vector2(); } }
         public static Vector2 one { get { return new Vector2(1, 1); } }
+        public float ToAngle() { return (float)(Math.Atan2(y, x) * 180 / Math.PI); }
         public float magnitude { get { return (float)Math.Sqrt(x * x + y * y); } }
         public static Vector2 operator +(Vector2 a, Vector2 b) { return new Vector2(a.x + b.x, a.y + b.y); }
         public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x - b.x, a.y - b.y); }
@@ -37,10 +38,13 @@ namespace UnityEngine
         public float x, y, z;
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
         public static Vector3 right { get { return new Vector3(1, 0, 0); } }
+        public static Vector3 zero { get { return new Vector3(); } }
         public static implicit operator Vector3(Vector2 a) { return new Vector3(a.x, a.y, 0); }
+        public static Vector3 operator +(Vector3 a, Vector3 b) { return new Vector3(a.x + b.x, a.y + b.y, a.z + b.z); }
     }
     public struct Quaternion
     {
+        public static Quaternion identity { get { return new Quaternion(); } }
         public Vector3 angles;
         public static Quaternion Euler(float x, float y, float z)
         { return new Quaternion { angles = new Vector3(x, y, z) }; }
@@ -57,18 +61,19 @@ namespace UnityEngine
     {
         public Vector3 position, eulerAngles;
         public object parent;
-        public Quaternion rotation { set { eulerAngles = value.angles; } }
+        public Quaternion rotation { get { return new Quaternion { angles = eulerAngles }; } set { eulerAngles = value.angles; } }
     }
     public class MonoBehaviour { public bool enabled = true; }
     public sealed class GameObject
     {
         public bool activeInHierarchy = true;
         public Projectile projectile;
+        public BraveBehaviour braveBehaviour;
         public readonly MonoBehaviour other = new MonoBehaviour();
         // A component the prefab ships *already disabled*: the mod never switches it on and
         // must leave it off when the object is parked.  Shipping state, not mod state.
         public readonly MonoBehaviour preDisabled = new MonoBehaviour { enabled = false };
-        public T GetComponent<T>() where T : class { return projectile as T; }
+        public T GetComponent<T>() where T : class { return (projectile as T) ?? (braveBehaviour as T); }
         public T[] GetComponentsInChildren<T>(bool inactive) where T : class
         {
             return (T[])(object)new MonoBehaviour[]
@@ -81,6 +86,13 @@ namespace UnityEngine
         public static void Destroy(GameObject value) { if (!value.activeInHierarchy) return; value.activeInHierarchy = false; destroyed++; }
     }
     public static class Time { public static float unscaledTime; }
+    public static class Mathf
+    {
+        public const float Deg2Rad = 0.0174532924f;
+        public static float Atan2(float y, float x) { return (float)Math.Atan2(y, x); }
+        public static float Abs(float x) { return Math.Abs(x); }
+    }
+    public static class Random { public static float value { get { return 0.5f; } } }
 }
 public static class BraveTime { public static float DeltaTime = 1f / 60; }
 public enum CoreDamageTypes { None, Poison }
@@ -92,6 +104,7 @@ public static class CollisionMask { public static int LayerToMask(params int[] v
 public sealed class SpeculativeRigidbody : MonoBehaviour
 {
     public Vector2 Velocity;
+    public Vector2 UnitCenter { get { return Velocity; } }
     public bool CollideWithTileMap = true;
     public int reinitializations, ignoredLayers;
     public void Reinitialize() { reinitializations++; }
@@ -104,8 +117,78 @@ public class Renderer : MonoBehaviour { }
 public class Collider : MonoBehaviour { }
 public sealed class Rigidbody2D : MonoBehaviour { public bool simulated = true; }
 public class tk2dSpriteAnimator : MonoBehaviour { }
+public class BraveBehaviour : MonoBehaviour { public tk2dBaseSprite sprite; public DebrisObject debris; }
+public class DebrisObject { public int triggers; public void Trigger(Vector3 force, float height) { triggers++; } }
+public sealed class CollisionData { public Vector2 Contact, Normal; }
+public class ProjectileSpawnedTrailModifier : MonoBehaviour
+{
+    public GameObject TrailPrefab;
+    public Transform InFlightSpawnTransform;
+    public Vector3 WorldSpaceSpawnOffset;
+    public float SpawnPeriod = .05f;
+    private float elapsed;
+    private void Update()
+    {
+        elapsed += BraveTime.DeltaTime;
+        if (elapsed > SpawnPeriod)
+        {
+            elapsed -= SpawnPeriod;
+            SpawnManager.SpawnVFX(TrailPrefab, Vector3.zero, Quaternion.identity);
+        }
+    }
+    public void FixtureNativeUpdate() { Update(); }
+}
+public class ProjectileTrailRendererController : MonoBehaviour { }
+// The homing missile's tail is a Trail child driven by TrailController. Only the identity
+// matters here: the product must re-enable it on a replica and leave it off on a pooled one.
+public class TrailController : MonoBehaviour { }
+public sealed class TrailRenderer : MonoBehaviour { public int clears; public void Clear() { clears++; } }
+public sealed class CustomTrailRenderer : MonoBehaviour { public int clears; public void Clear() { clears++; } }
+public sealed class ParticleSystem : MonoBehaviour { public bool emitting; }
+public static class BraveUtility
+{
+    public static void EnableEmission(ParticleSystem system, bool enabled) { system.emitting = enabled; }
+}
+public sealed class ProjectileImpactVFXPool
+{
+    public GameObject overrideMidairDeathVFX;
+    public bool suppressHitEffectsIfOffscreen, alwaysUseMidair, suppressMidairDeathVfx, midairInheritsRotation, midairInheritsFlip, midairInheritsVelocity, HasProjectileDeathVFX;
+    public int overrideMidairZHeight = -1;
+    public int midairCalls, deathCalls;
+    public void HandleTileMapImpactVertical(Vector3 position, float height, float rotation,
+        Vector2 normal, Vector2 velocity, bool death)
+    { midairCalls++; tileVerticalCalls++; lastImpact=position; lastNormal=normal; lastHeight=height; lastDeath=death; }
+    public void HandleProjectileDeathVFX(Vector3 position, float rotation, Transform enemy,
+        Vector2 normal, Vector2 velocity) { deathCalls++; }
+    public int tileVerticalCalls, tileHorizontalCalls, enemyCalls;
+    public Vector3 lastImpact;
+    public Vector2 lastNormal;
+    public float lastHeight;
+    public bool lastDeath;
+    public void HandleTileMapImpactHorizontal(Vector3 position, float rotation,
+        Vector2 normal, Vector2 velocity, bool death)
+    { tileHorizontalCalls++; lastImpact=position; lastNormal=normal; lastDeath=death; }
+    public void HandleEnemyImpact(Vector3 position, float rotation, Transform enemy,
+        Vector2 normal, Vector2 velocity, bool death)
+    { enemyCalls++; lastImpact=position; lastNormal=normal; lastDeath=death; }
+}
+public sealed class ExplosionData { public GameObject effect; public bool useDefaultExplosion, rotateEffectToNormal; }
+public sealed class ExplosiveModifier : MonoBehaviour
+{
+    public bool doExplosion = true;
+    public ExplosionData explosionData = new ExplosionData();
+}
+public sealed class Dungeon { public readonly SharedSettings sharedSettingsPrefab = new SharedSettings(); }
+public sealed class SharedSettings { public readonly ExplosionData DefaultExplosionData = new ExplosionData(); }
+public sealed class GameManager { public static readonly GameManager Instance = new GameManager(); public readonly Dungeon Dungeon = new Dungeon(); }
+public static class Exploder
+{
+    public static int calls;
+    public static void Explode(Vector3 point, ExplosionData data, Vector2 normal) { calls++; }
+}
 public class tk2dBaseSprite : MonoBehaviour
 {
+    public float HeightOffGround;
     public SpriteCollection Collection = new SpriteCollection();
     public int spriteId;
     public Vector3 scale;
@@ -116,12 +199,21 @@ public sealed class ProjectileData { public float damage, range, speed; }
 public sealed class BulletScriptSettings { public bool preventPooling; }
 public class Projectile : MonoBehaviour
 {
+    public bool SuppressHitEffects;
     public readonly Transform transform = new Transform();
     public readonly GameObject gameObject;
     public readonly ProjectileData baseData = new ProjectileData();
     public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public readonly tk2dBaseSprite sprite = new tk2dBaseSprite();
     public BulletScriptSettings BulletScriptSettings = new BulletScriptSettings();
+    public TrailRenderer TrailRenderer;
+    public CustomTrailRenderer CustomTrailRenderer;
+    public ParticleSystem ParticleTrail;
+    public ProjectileImpactVFXPool hitEffects;
+    public ProjectileSpawnedTrailModifier spawnedTrail;
+    public ProjectileTrailRendererController trailController;
+    public TrailController tiledTrail;
+    public ExplosiveModifier explosive;
     public object Owner, Shooter;
     public CoreDamageTypes damageTypes;
     public bool IsBlackBullet, collidesWithPlayer, collidesWithEnemies = true, collidesWithProjectiles = true;
@@ -130,6 +222,17 @@ public class Projectile : MonoBehaviour
     // 再显式调用不会二次初始化——这正是真实窗口「日志 11 条 NRE、弹丸仍能用」的原因。
     private bool m_initialized;
     public Projectile() { gameObject = new GameObject { projectile = this }; }
+    // 原生 DieInAir（decompiled/Projectile.cs:1574）先观察、后经 OnDestruction 退休。
+    // 这里的桩保留该顺序：顺序错时终态位根本不会被观察到。
+    public static readonly List<string> retireOrder = new List<string>();
+    public bool diedInAir;
+    public void DieInAir(bool suppressInAirEffects = false, bool allowActorSpawns = true,
+        bool allowProjectileSpawns = true, bool killedEarly = false)
+    {
+        retireOrder.Add("die");
+        diedInAir = true;
+        EtgMultiplayer.EtgMultiplayerPlugin.FixtureNativeDeath(this, suppressInAirEffects);
+    }
     public virtual void Start()
     {
         if (m_initialized) return;
@@ -145,7 +248,16 @@ public class Projectile : MonoBehaviour
     public void UpdateCollisionMask() { collisionMaskUpdates++; }
     // #248 F13 (a2)：产品现在在 Projectile 上做 GetComponentsInChildren<Rigidbody2D>(true)。
     public T[] GetComponentsInChildren<T>(bool inactive) where T : class
-    { return gameObject.GetComponentsInChildren<T>(inactive); }
+    {
+        if (typeof(T) == typeof(ProjectileSpawnedTrailModifier))
+            return spawnedTrail == null ? new T[0] : new[] { spawnedTrail as T };
+        if (typeof(T) == typeof(ProjectileTrailRendererController))
+            return trailController == null ? new T[0] : new[] { trailController as T };
+        if (typeof(T) == typeof(TrailController))
+            return tiledTrail == null ? new T[0] : new[] { tiledTrail as T };
+        return gameObject.GetComponentsInChildren<T>(inactive);
+    }
+    public T GetComponent<T>() where T : class { return explosive as T; }
     public void BecomeBlackBullet() { IsBlackBullet = true; }
     public void ReturnFromBlackBullet() { IsBlackBullet = false; }
     // The native despawn event (`Projectile.OnDespawned` -> `Cleanup`): the pool
@@ -189,6 +301,12 @@ namespace PathologicalGames
 // through the pool (`SpawnManager.SpawnProjectile` -> `PoolManager.Spawn`,
 // decompiled/SpawnManager.cs:233) and `SpawnManager.Despawn` returns an object the same
 // pool despawned. Anything the pool never saw stays on the real creation/destroy path.
+public static class Vector3Extensions
+{
+    public static Vector3 ToVector3ZisY(this Vector2 value) { return new Vector3(value.x, value.y, value.y); }
+    public static Vector3 ToVector3ZUp(this Vector2 value) { return new Vector3(value.x, value.y, 0); }
+    public static Vector3 ToVector3ZUp(this Vector2 value, float z) { return new Vector3(value.x, value.y, z); }
+}
 public static class SpawnManager
 {
     public static int mode;
@@ -200,6 +318,13 @@ public static class SpawnManager
     // came out of a raw Instantiate (ignoresPools: true) - the engine pool never saw them,
     // so Despawn must refuse them exactly like the native boundary does.
     public static bool lastIgnoresPools;
+    // Fixture switch for `SpawnManager.IsPooled`: the product asks before it lets a
+    // TrailController run, because that component reparents and later destroys its child.
+    public static readonly List<GameObject> pooledObjects = new List<GameObject>();
+    public static bool IsPooled(GameObject instance) { return pooledObjects.Contains(instance); }
+    public static readonly List<GameObject> vfx = new List<GameObject>();
+    public static GameObject SpawnVFX(GameObject prefab, Vector3 position, Quaternion rotation)
+    { if (prefab != null) vfx.Add(prefab); return prefab; }
     public static readonly List<Projectile> unpooledCreated = new List<Projectile>();
     // #323: SpawnPool.Spawn broadcasts OnSpawned for every borrow
     // (decompiled/PathologicalGames/SpawnPool.cs:230,246).  Unity swallows a managed
@@ -264,8 +389,20 @@ public static class SpawnManager
     // The runtime type of an Instantiate clone (native Object.Instantiate copies the type).
     private static Projectile CloneOf(Projectile template)
     {
-        if (template is RobotechProjectile) return new RobotechProjectile();
-        return new Projectile();
+        Projectile clone = template is RobotechProjectile ? (Projectile)new RobotechProjectile() : new Projectile();
+        if (template == null) return clone;
+        clone.TrailRenderer = template.TrailRenderer;
+        clone.CustomTrailRenderer = template.CustomTrailRenderer;
+        clone.ParticleTrail = template.ParticleTrail;
+        clone.hitEffects = template.hitEffects;
+        clone.spawnedTrail = template.spawnedTrail == null ? null : new ProjectileSpawnedTrailModifier {
+            TrailPrefab = template.spawnedTrail.TrailPrefab, SpawnPeriod = template.spawnedTrail.SpawnPeriod,
+            InFlightSpawnTransform = template.spawnedTrail.InFlightSpawnTransform,
+            WorldSpaceSpawnOffset = template.spawnedTrail.WorldSpaceSpawnOffset };
+        clone.trailController = template.trailController == null ? null : new ProjectileTrailRendererController();
+        clone.explosive = template.explosive == null ? null : new ExplosiveModifier {
+            doExplosion = template.explosive.doExplosion, explosionData = template.explosive.explosionData };
+        return clone;
     }
     public static bool Despawn(GameObject instance)
     {
@@ -301,6 +438,7 @@ namespace EtgMultiplayer
         // #323: a prefab whose Start is a subclass override (decompiled/RobotechProjectile.cs:72-131).
         private readonly Projectile robotechPrefab = new RobotechProjectile();
         private bool robotechTemplate;
+        private bool IsClient = true, sessionStarted = true;
         private bool worldReady = true;
         private long pendingProjectileTemplateDrops, pendingProjectileOverflowDrops, pendingProjectileTemplateRetries;
         private long trapBulletIndexMisses, deadOwnerBulletSpawns, clientTrapReplicas, projectileCreationFailures;
@@ -380,6 +518,25 @@ namespace EtgMultiplayer
         // fixture change b3e5d890).  Additive name/type stubs only: no behaviour, no assertion is
         // added or changed, and the pre-existing cases keep their meaning.
         private bool hosting;
+        private static EtgMultiplayerPlugin Instance;
+        private readonly Dictionary<uint, NetworkProjectile> hostProjectiles = new Dictionary<uint, NetworkProjectile>();
+        private readonly Dictionary<Projectile, uint> hostProjectileIds = new Dictionary<Projectile, uint>();
+        private readonly byte[] perfArmsProjectileRemove = new byte[12];
+        private readonly List<byte[]> sent = new List<byte[]>();
+        // 观察器是产品私有成员；夹具桩在类外，用这个同一 partial 类内的缝隙按原生顺序调用。
+        public static void FixtureNativeDeath(Projectile projectile, bool suppressInAirEffects)
+        {
+            ObserveRemoteProjectileAirDeath(projectile, suppressInAirEffects);
+            ObserveRemoteProjectileDestruction(projectile);
+        }
+
+        private bool BroadcastWorldPacket(byte[] packet)
+        { Projectile.retireOrder.Add("send"); sent.Add(packet); return true; }
+        private void RetireHostProjectileReflection(Projectile projectile) { }
+        private const uint Magic = 0x4554474du;
+        private const byte MsgProjectileRemove = 0x31;
+        private static class PerfArms { public static bool Candidate(string name) { return false; } }
+        private void RemoveMineFlayerTrailCapture(uint id) { }
         private void TickMeduziProjectileVisuals() { }
         private void CaptureMeduziProjectileVisual(uint id, Projectile projectile) { }
         private void ApplyMeduziProjectileVisual(uint id, Projectile projectile) { }
@@ -392,6 +549,8 @@ namespace EtgMultiplayer
             SpawnManager.mode = 0;
             SpawnManager.costMs = .05;
             SpawnManager.spawned.Clear();
+            SpawnManager.vfx.Clear();
+            Exploder.calls = 0;
             SpawnManager.despawned.Clear();
             SpawnManager.freshCreated.Clear();
             SpawnManager.unpooledCreated.Clear();
@@ -471,7 +630,7 @@ namespace EtgMultiplayer
             if (selected != "all" && selected != name) return;
             checks++;
             try { body(); Console.WriteLine("PASS " + name); }
-            catch (Exception error) { failures++; Console.WriteLine("FAIL " + name + " " + error.Message); }
+            catch (Exception error) { failures++; Console.WriteLine("FAIL " + name + " " + error); }
         }
         private static void Require(bool ok, string detail)
         { if (!ok) throw new InvalidOperationException(detail); }
@@ -629,6 +788,176 @@ namespace EtgMultiplayer
                 p.TickRemoteProjectiles();
                 Require(SpawnManager.spawned.Count == 0 && p.pendingProjectiles.Count == 0 &&
                     p.removedProjectileIds.Contains(1), "late snapshot revived a terminal");
+            });
+            Check("replica-native-prefab-trail-and-terminal-vfx-without-combat", delegate {
+                EtgMultiplayerPlugin p = Fresh();
+                GameObject smoke = new GameObject { projectile = null };
+                GameObject blast = new GameObject { projectile = null };
+                p.prefab.spawnedTrail = new ProjectileSpawnedTrailModifier { TrailPrefab = smoke, SpawnPeriod = .05f };
+                p.prefab.trailController = new ProjectileTrailRendererController();
+                p.prefab.explosive = new ExplosiveModifier();
+                p.prefab.explosive.explosionData.effect = blast;
+                p.prefab.hitEffects = new ProjectileImpactVFXPool { HasProjectileDeathVFX = true };
+                p.Begin();
+                NetworkProjectile state = p.State(1);
+                Require(p.CreateRemoteProjectile(state), "visual replica not created");
+                Projectile projectile = state.projectile;
+                Require(projectile.trailController.enabled && projectile.spawnedTrail.enabled,
+                    "native visual components not restored on the replica");
+                p.TickRemoteProjectilePresentation(projectile, .04f);
+                Require(SpawnManager.vfx.Count == 0, "product tick duplicated the native trail clock");
+                for (int frame = 0; frame < 4; frame++) projectile.spawnedTrail.FixtureNativeUpdate();
+                Require(SpawnManager.vfx.Count == 1 && ReferenceEquals(SpawnManager.vfx[0], smoke),
+                    "native replica trail did not spawn exact prefab smoke");
+                p.TickRemoteProjectilePresentation(projectile, 1f);
+                Require(SpawnManager.vfx.Count == 1, "product tick invented a second smoke");
+                p.StopRemoteProjectilePresentation(projectile, true, 7);
+                Require(SpawnManager.vfx.Count == 2 && ReferenceEquals(SpawnManager.vfx[1], blast),
+                    "terminal explosion VFX not replayed exactly once without an override midair prefab");
+                p.prefab.hitEffects.overrideMidairDeathVFX = smoke;
+                SpawnManager.vfx.Clear();
+                p.StartRemoteProjectilePresentation(projectile);
+                p.StopRemoteProjectilePresentation(projectile, true, 7);
+                Require(SpawnManager.vfx.Count == 2 && ReferenceEquals(SpawnManager.vfx[0], smoke)
+                    && ReferenceEquals(SpawnManager.vfx[1], blast),
+                    "authored midair and explosion resources were not replayed exactly once");
+                Require(projectile.hitEffects.deathCalls == 2 && projectile.hitEffects.midairCalls == 1,
+                    "two explicit terminal replays must preserve both native hit-effect entries");
+                p.StopRemoteProjectilePresentation(projectile, true, 7);
+                Require(projectile.hitEffects.deathCalls == 2 && SpawnManager.vfx.Count == 2,
+                    "already retired visual replayed a third terminal");
+                Require(Exploder.calls == 0 && !projectile.spawnedTrail.enabled && !projectile.trailController.enabled,
+                    "visual replay invoked combat explosion or left native trail active");
+            });
+            Check("visual-terminal-zero-and-clear-do-not-invent-effects", delegate {
+                EtgMultiplayerPlugin p = Fresh();
+                p.prefab.spawnedTrail = new ProjectileSpawnedTrailModifier { TrailPrefab = new GameObject(), SpawnPeriod = .01f };
+                p.Begin(); Require(p.CreateRemoteProjectile(p.State(1)), "visual replica not created");
+                p.StopRemoteProjectilePresentation(p.remoteProjectiles[1].projectile, true, 0);
+                Require(SpawnManager.vfx.Count == 0 && Exploder.calls == 0, "empty terminal fabricated VFX");
+                p.ClearRemoteProjectilePresentation();
+                Require(SpawnManager.vfx.Count == 0 && Exploder.calls == 0, "scope clear fabricated VFX");
+            });
+            Check("visual-tile-terminal-carries-exact-contact-and-native-vfx-branch", delegate {
+                EtgMultiplayerPlugin p = Fresh(); Instance = p;
+                p.hosting = true; p.IsClient = false;
+                Projectile host = new Projectile();
+                host.transform.position = new Vector3(10, 11, 0);
+                p.hostProjectiles[91] = p.State(91); p.hostProjectiles[91].projectile = host;
+                p.hostProjectileIds[host] = 91;
+                CollisionData hit = new CollisionData { Contact = new Vector2(12.5f, 13.25f), Normal = new Vector2(0, -1) };
+                EtgMultiplayerPlugin.ObserveRemoteProjectileTileImpact(host, hit, true);
+                Require(p.hostProjectiles[91].terminalEffects == 72 && p.hostProjectiles[91].terminalCollision != null,
+                    "native tile impact did not bind terminal kind and death");
+                // The first collision owns terminal presentation; a later call cannot relocate it.
+                EtgMultiplayerPlugin.ObserveRemoteProjectileTileImpact(host, new CollisionData { Contact = new Vector2(99, 99), Normal = new Vector2(1, 0) }, false);
+                Require(p.hostProjectiles[91].terminalCollision.Contact.x == 12.5f, "later collision replaced terminal contact");
+                p.RemoveHostProjectile(91);
+                byte[] wire = p.sent[p.sent.Count - 1];
+                Require(wire.Length == 28 && wire[7] == 72, "collision terminal was not sent in the exact extended shape; bytes=" + BitConverter.ToString(wire));
+                Instance = null;
+                EtgMultiplayerPlugin client = Fresh(); client.hosting = false; client.IsClient = true;
+                client.prefab.hitEffects = new ProjectileImpactVFXPool { suppressHitEffectsIfOffscreen = true };
+                client.Begin(); Require(client.CreateRemoteProjectile(client.State(91)), "impact replica not created");
+                Projectile replica = client.remoteProjectiles[91].projectile;
+                Require(client.remoteProjectilePresentation.ContainsKey(replica), "impact replica visual lifecycle missing");
+                Require(client.remoteProjectilePresentationIds.ContainsKey(replica), "impact replica visual id missing");
+                Require(client.remoteProjectiles.ContainsKey(91), "impact replica live identity missing");
+                client.HandleProjectileRemove(wire);
+                Require(replica.hitEffects.tileVerticalCalls == 1 && replica.hitEffects.tileHorizontalCalls == 0
+                    && replica.hitEffects.lastHeight == 0.5f && replica.hitEffects.lastDeath
+                    && replica.hitEffects.lastImpact.x == 12.5f && replica.hitEffects.lastImpact.y == 13.25f,
+                    "client did not replay the exact tile impact branch/contact; vertical=" + replica.hitEffects.tileVerticalCalls
+                    + " horizontal=" + replica.hitEffects.tileHorizontalCalls + " enemy=" + replica.hitEffects.enemyCalls
+                    + " height=" + replica.hitEffects.lastHeight + " death=" + replica.hitEffects.lastDeath
+                    + " x=" + replica.hitEffects.lastImpact.x + " y=" + replica.hitEffects.lastImpact.y
+                    + " live=" + client.remoteProjectiles.ContainsKey(91)
+                    + " views=" + client.remoteProjectilePresentation.Count + " ids=" + client.remoteProjectilePresentationIds.Count
+                    + " collision=" + (client.remoteProjectiles.ContainsKey(91) && client.remoteProjectiles[91].terminalCollision != null));
+                Require(replica.hitEffects.suppressHitEffectsIfOffscreen,
+                    "one-shot offscreen replay leaked a permanent suppression override");
+                Require(Exploder.calls == 0, "impact replay invoked combat explosion");
+            });
+            Check("visual-air-death-is-observed-before-native-destruction-removal", delegate {
+                EtgMultiplayerPlugin p = Fresh(); Instance = p; p.hosting = true; p.IsClient = false;
+                Projectile host = new Projectile();
+                host.hitEffects = new ProjectileImpactVFXPool { overrideMidairDeathVFX = new GameObject() };
+                p.hostProjectiles[93] = p.State(93); p.hostProjectiles[93].projectile = host; p.hostProjectileIds[host] = 93;
+                EtgMultiplayerPlugin.ObserveRemoteProjectileAirDeath(host, false);
+                p.RemoveHostProjectile(93);
+                byte[] wire = p.sent[p.sent.Count - 1];
+                Require(wire.Length == 12 && wire[7] == 2, "air death did not reach the remove packet before destruction");
+                Instance = null;
+                EtgMultiplayerPlugin client = Fresh(); client.IsClient = true;
+                client.prefab.hitEffects = new ProjectileImpactVFXPool { overrideMidairDeathVFX = new GameObject() };
+                client.Begin(); Require(client.CreateRemoteProjectile(client.State(93)), "air-death replica not created");
+                client.HandleProjectileRemove(wire);
+                Require(SpawnManager.vfx.Count == 1 && Exploder.calls == 0,
+                    "air death did not replay its exact native VFX without combat");
+            });
+            Check("forced-host-retirement-observes-native-death-before-sending", delegate {
+                EtgMultiplayerPlugin p = Fresh(); Instance = p; p.hosting = true; p.IsClient = false;
+                Projectile host = new Projectile();
+                host.hitEffects = new ProjectileImpactVFXPool { overrideMidairDeathVFX = new GameObject() };
+                p.hostProjectiles[96] = p.State(96); p.hostProjectiles[96].projectile = host;
+                p.hostProjectileIds[host] = 96;
+                Projectile.retireOrder.Clear();
+                p.RetireHostProjectileAfterNativeDeath(96);
+                Require(Projectile.retireOrder.Count == 2 && Projectile.retireOrder[0] == "die"
+                    && Projectile.retireOrder[1] == "send", "native death was not observed before retirement");
+                byte[] wire = p.sent[p.sent.Count - 1];
+                Require(wire.Length == 12 && wire[7] == 2,
+                    "forced retirement sent effects without the native midair death bit");
+                Require(!p.hostProjectiles.ContainsKey(96), "retired projectile stayed in the authority table");
+            });
+            Check("visual-tiled-trail-runs-only-on-an-unpooled-replica", delegate {
+                EtgMultiplayerPlugin client = Fresh(); client.IsClient = true;
+                client.prefab.hitEffects = new ProjectileImpactVFXPool();
+                client.prefab.tiledTrail = new TrailController();
+                client.prefab.tiledTrail.enabled = true;
+                client.Begin(); Require(client.CreateRemoteProjectile(client.State(97)), "trail replica not created");
+                Require(client.prefab.tiledTrail.enabled,
+                    "unpooled replica did not keep its native tiled trail running");
+                // Presentation start is once per object, so the pooled case needs its own projectile
+                // rather than re-entering the same object (which would only exercise the early return).
+                Projectile pooled = new Projectile();
+                pooled.hitEffects = new ProjectileImpactVFXPool();
+                pooled.tiledTrail = new TrailController();
+                // Disabled the way a real replica starts: the create path switches every
+                // non-Projectile/rigidbody/sprite behaviour off before presentation starts.
+                pooled.tiledTrail.enabled = false;
+                SpawnManager.pooledObjects.Add(pooled.gameObject);
+                client.StartRemoteProjectilePresentation(pooled);
+                Require(!pooled.tiledTrail.enabled,
+                    "pooled replica was allowed to reparent its Trail child");
+                SpawnManager.pooledObjects.Clear();
+            });
+            Check("visual-prepared-terminal-replays-once-and-normal-removal-invents-no-explosion", delegate {
+                EtgMultiplayerPlugin client = Fresh(); client.IsClient = true;
+                client.prefab.hitEffects = new ProjectileImpactVFXPool { overrideMidairDeathVFX = new GameObject() };
+                client.prefab.explosive = new ExplosiveModifier();
+                client.Begin(); Require(client.CreateRemoteProjectileCore(client.State(94), true), "prepared replica not created");
+                Projectile prepared = client.preparedProjectiles[94].projectile;
+                client.preparedProjectiles[94].terminalEffects = 2;
+                client.DestroyRemoteProjectile(94, true, 2);
+                Require(SpawnManager.vfx.Count == 1 && Exploder.calls == 0 && client.preparedProjectiles.Count == 0,
+                    "prepared terminal did not replay exactly once through the abandon path");
+                client.Begin(); Require(client.CreateRemoteProjectile(client.State(95)), "ordinary replica not created");
+                client.DestroyRemoteProjectile(95, true, 0);
+                Require(SpawnManager.vfx.Count == 1 && Exploder.calls == 0,
+                    "ordinary removal inferred an explosion merely from a prefab component");
+            });
+            Check("visual-terminal-rejects-nonfinite-impact-and-does-not-invent-collision", delegate {
+                EtgMultiplayerPlugin client = Fresh(); client.hosting = false; client.IsClient = true;
+                client.prefab.hitEffects = new ProjectileImpactVFXPool();
+                client.Begin(); Require(client.CreateRemoteProjectile(client.State(92)), "negative replica not created");
+                Projectile replica = client.remoteProjectiles[92].projectile;
+                byte[] malformed = new byte[28]; malformed[4] = 0x31; malformed[6] = 1; malformed[7] = 8;
+                Array.Copy(BitConverter.GetBytes(92u), 0, malformed, 8, 4);
+                Array.Copy(BitConverter.GetBytes(float.NaN), 0, malformed, 12, 4);
+                client.HandleProjectileRemove(malformed);
+                Require(replica.hitEffects.tileVerticalCalls == 0 && SpawnManager.vfx.Count == 0 && Exploder.calls == 0,
+                    "nonfinite collision fabricated native terminal effects");
             });
             Check("damage-owner-collision-and-visual-preserved", delegate {
                 EtgMultiplayerPlugin p = Fresh();

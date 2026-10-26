@@ -13,10 +13,12 @@ namespace EtgMultiplayer
     // owner's live bullet still needs, and the identity of the cached prefab was
     // tied to an id the host is free to hand out again.  The resource key below
     // names the content itself: the enemy guid for bullet-bank templates (kind 0)
-    // or the gun id for gun/charge templates (kind 1/2), plus the tuple.
+    // or the gun id for gun/charge templates (kind 1/2), plus the tuple. Beholster
+    // override templates (kind 3) use the owner guid again: GunId alone cannot name
+    // an OverrideProjectile owned by a particular prefab.
     public struct ProjectileResourceKey : IEquatable<ProjectileResourceKey>
     {
-        public readonly string Source;   // enemy guid for kind 0; "" for gun resources
+        public readonly string Source;   // enemy guid for kind 0/3; "" for stock gun resources
         public readonly ushort Template;
         public readonly byte Kind;
         public readonly byte Module;
@@ -24,7 +26,7 @@ namespace EtgMultiplayer
 
         public ProjectileResourceKey(string source, ushort template, byte kind, byte module, byte variant)
         {
-            Source = kind == 0 ? (source ?? string.Empty) : string.Empty;
+            Source = kind == 0 || kind == 3 ? (source ?? string.Empty) : string.Empty;
             Template = template;
             Kind = kind;
             Module = module;
@@ -197,7 +199,7 @@ namespace EtgMultiplayer
                 if (length > MaxGuidLength) { error = CatalogError.GuidLength; return false; }
                 if (offset + EntryFixedSize + length > data.Length) { error = CatalogError.EntryRange; return false; }
                 entry.guid = length == 0 ? string.Empty : Encoding.ASCII.GetString(data, offset + EntryFixedSize, length);
-                if (entry.kind > 2) { error = CatalogError.EntryRange; return false; }
+                if (entry.kind > 3) { error = CatalogError.EntryRange; return false; }
                 entries.Add(entry);
                 offset += EntryFixedSize + length;
             }

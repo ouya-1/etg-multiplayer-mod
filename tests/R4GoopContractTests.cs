@@ -253,6 +253,13 @@ public static class R4GoopContractTests
         // must not be split by a stale guid.
         bool gunIgnoresGuid = new ProjectileResourceKey("aaaa", 5, 1, 0, 0)
             .Equals(new ProjectileResourceKey("bbbb", 5, 1, 0, 0));
+        // Beholster kind=3 names a prefab override, not a stock gun resource. Two
+        // bosses may use the same GunId with different overrides, so owner guid is
+        // part of this resource identity just as it is for kind=0.
+        bool overrideUsesGuid = !new ProjectileResourceKey("beholster-a", 32, 3, 0, 0)
+            .Equals(new ProjectileResourceKey("beholster-b", 32, 3, 0, 0))
+            && new ProjectileResourceKey("beholster-a", 32, 3, 0, 0)
+            .Equals(new ProjectileResourceKey("beholster-a", 32, 3, 0, 0));
         bool hashesDiffer = true;
         int k = 0;
         for (int h = 0; h < 20000 && k < 2; h++)
@@ -266,10 +273,10 @@ public static class R4GoopContractTests
             && R5LegacyDescriptorReference.EvictsStillReferenced(1, 2);
         Case("R5-P05", "resource-keyed cache shares entries across owners and pins by reference count",
             legacyCounterexample,
-            pinsShared && evictsOldestUnreferenced && backpressure && sameIdentity && gunIgnoresGuid && hashesDiffer,
+            pinsShared && evictsOldestUnreferenced && backpressure && sameIdentity && gunIgnoresGuid && overrideUsesGuid && hashesDiffer,
             "pinsShared=" + pinsShared + " evictsOldestUnreferenced=" + evictsOldestUnreferenced
             + " backpressure=" + backpressure + " sameIdentity=" + sameIdentity + " gunIgnoresGuid=" + gunIgnoresGuid
-            + " hashesDiffer=" + hashesDiffer
+            + " overrideUsesGuid=" + overrideUsesGuid + " hashesDiffer=" + hashesDiffer
             + " legacyEntries=" + R5LegacyDescriptorReference.EntryCount(1, 2)
             + " legacyEvictsReferenced=" + R5LegacyDescriptorReference.EvictsStillReferenced(1, 2));
     }
@@ -350,13 +357,35 @@ public static class R4GoopContractTests
         bool brokenRejected = !ProjectileDescriptorCatalog.ValidateCatalogChunk(broken, Revision, out brokenFloor,
             out bp, out bps, out bt, out bf, out bd, out be)
             || ProjectileDescriptorCatalog.Fingerprint(assembled) != bf;
+        List<ProjectileDescriptorWire2> overrideEntries = new List<ProjectileDescriptorWire2>();
+        overrideEntries.Add(new ProjectileDescriptorWire2 { kind = 3, template = 32, module = 0, variant = 0, guid = "4b992de5b4274168a8878ef9bf7ea36b" });
+        uint overrideFingerprint = ProjectileDescriptorCatalog.Fingerprint(overrideEntries);
+        byte[] overrideChunk = ProjectileDescriptorCatalog.BuildCatalogChunk(0x4D475445u, Revision, 2, 0, 1,
+            1, overrideFingerprint, overrideEntries, 0, 1);
+        ushort overrideFloor;
+        int overridePart, overrideParts, overrideTotal;
+        uint overrideReadFingerprint;
+        List<ProjectileDescriptorWire2> overrideDecoded;
+        ProjectileDescriptorCatalog.CatalogError overrideError;
+        bool overrideRoundTrip = ProjectileDescriptorCatalog.ValidateCatalogChunk(overrideChunk, Revision,
+            out overrideFloor, out overridePart, out overrideParts, out overrideTotal,
+            out overrideReadFingerprint, out overrideDecoded, out overrideError)
+            && overrideDecoded.Count == 1 && overrideDecoded[0].kind == 3
+            && overrideDecoded[0].guid == overrideEntries[0].guid;
+        overrideChunk[16] = 4;
+        bool kindFourRejected = !ProjectileDescriptorCatalog.ValidateCatalogChunk(overrideChunk, Revision,
+            out overrideFloor, out overridePart, out overrideParts, out overrideTotal,
+            out overrideReadFingerprint, out overrideDecoded, out overrideError);
+
         bool legacyCounterexample = R5LegacyDescriptorReference.UsesInlineDescriptor()
             && R5LegacyDescriptorReference.NegotiatedIdFor("guid-3") == 0u;
         Case("R5-P06", "descriptor catalog ids are deterministic, chunk-safe and fingerprint verified",
             legacyCounterexample,
-            orderIndependent && sortedEqual && idsDeterministic && resolvesById && reassembled && brokenRejected,
+            orderIndependent && sortedEqual && idsDeterministic && resolvesById && reassembled && brokenRejected
+            && overrideRoundTrip && kindFourRejected,
             "orderIndependent=" + orderIndependent + " sorted=" + sortedEqual + " ids=" + idsDeterministic
             + " resolves=" + resolvesById + " reassembled=" + reassembled + " brokenRejected=" + brokenRejected
+            + " overrideRoundTrip=" + overrideRoundTrip + " kindFourRejected=" + kindFourRejected
             + " parts=" + parts + " fingerprint=0x" + fingerprint.ToString("X8"));
     }
 

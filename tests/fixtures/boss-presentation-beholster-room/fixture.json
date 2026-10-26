@@ -5,24 +5,19 @@
   "bossType": "Beholster",
   "bossGuid": "4b992de5b4274168a8878ef9bf7ea36b",
   "targetFloor": 2,
-  "seed": 3,
+  "seed": 0,
   "saveMode": "fresh",
-  "pinBossRoom": false,
-  "seedBaseline": {
-    "seed": 3,
-    "room": "BeholsterRoom_AG&D_04",
-    "dungeonSha": "52C6F13C"
-  },
+  "pinBossRoom": true,
   "expectedRoom": {
     "namePattern": "BeholsterRoom",
     "allowed": [
-      "BeholsterRoom_AG&D_04"
+      "BeholsterRoom01"
     ],
     "guid": null
   },
   "expectedBossGuidSeen": "4b992de5b4274168a8878ef9bf7ea36b",
   "expectedBossPlacedCount": 1,
-  "observationSeconds": 120,
+  "observationSeconds": 240,
   "mode": "native-elevator-direct-boss-room",
   "fixtureHealthMaximum": 100,
   "damageEnabled": true,
@@ -58,5 +53,7 @@
     "budgetSeconds": 900,
     "saveAdvance": false,
     "multiActor": false
-  }
+  },
+  "postKillHoldSeconds": 30,
+  "pinReason": "seed=3 fresh baseline drifted to MeduziRoom01/placedBoss=0 on current main (native82b). Pin by real bossGuid exactly like #85/#88; seedBaseline is unset, not a claimed match."
 }

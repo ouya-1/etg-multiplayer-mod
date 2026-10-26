@@ -24,6 +24,17 @@ foreach ($name in @('EtgMultiplayerMod.cs', 'EtgMultiplayerProtocol.cs', 'EtgMul
 & (Join-Path $project 'tools/extract_product_members.ps1') -Source $inputs.FullName `
     -Out (Join-Path $inputs.FullName 'ProductHook.cs') -Members @{ 'EtgMultiplayerMod.cs' = @('EnemyEnableHook') }
 $sources += Join-Path $inputs.FullName 'ProductHook.cs'
+# EnemyEnableHook gained an unrelated Old King observer on current main. Preserve the exact
+# extracted audio lease and OnEnemyEnabled calls; route only that one unrelated observer through
+# the same fixture seam as OnEnemyEnabled, rather than importing the whole Unity boss hierarchy.
+$productHookPath = Join-Path $inputs.FullName 'ProductHook.cs'
+$productHook = [IO.File]::ReadAllText($productHookPath)
+$oldKingCall = 'inst.ObserveOldKingActor(__instance);'
+if (($productHook.Split(@($oldKingCall), [StringSplitOptions]::None).Count - 1) -ne 1) {
+    throw 'Expected one Old King observer call in the extracted EnemyEnableHook.'
+}
+[IO.File]::WriteAllText($productHookPath,
+    $productHook.Replace($oldKingCall, 'inst.OnOldKingEnemyEnabled(__instance);'))
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'AuthoredAudioCaptureTests.cs'),(Join-Path $PSScriptRoot 'AuthoredAudioEmitterTests.cs'),(Join-Path $PSScriptRoot 'AuthoredAudioQuarantineTests.cs'),(Join-Path $PSScriptRoot 'AuthoredAudioListenerTests.cs'),(Join-Path $PSScriptRoot 'AuthoredAudioNativeIlTests.cs'),$PSCommandPath -Destination $inputs.FullName
 $sources += Join-Path $inputs.FullName 'AuthoredAudioCaptureTests.cs'
 $sources += Join-Path $inputs.FullName 'AuthoredAudioEmitterTests.cs'
@@ -84,7 +95,7 @@ foreach ($dependency in @('Mono.Cecil.dll','MonoMod.Utils.dll','MonoMod.RuntimeD
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $exe = Join-Path $out 'AuthoredAudioCaptureTests.exe'
 $args = @('-nologo','-noconfig','-utf8output','-codepage:65001','-langversion:5','-optimize-',
-    "-out:$exe","-r:$harmony") + $sources
+    "-out:$exe","-r:$harmony", ('-r:' + (Join-Path (Split-Path -Parent $compiler) 'System.dll'))) + $sources
 if ($Journal) { $args += '-define:AUTHORED_AUDIO_JOURNAL' }
 if ($Playback) { $args += '-define:AUTHORED_AUDIO_PLAYBACK' }
 if ($Transport) {

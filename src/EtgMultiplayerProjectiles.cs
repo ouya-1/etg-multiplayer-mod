@@ -240,6 +240,14 @@ namespace EtgMultiplayer
             public float receivedAt;
             public float createdAt;
             public ProjectileMotionHistory motion;
+            public byte terminalEffects;
+            public RemoteProjectileCollision terminalCollision;
+        }
+
+        private sealed class RemoteProjectileCollision
+        {
+            public float x, y, normalX, normalY;
+            public Vector2 Contact { get { return new Vector2(x, y); } }
         }
 
         private void InstallProjectileHooks(Harmony harmony)
@@ -253,6 +261,18 @@ namespace EtgMultiplayer
             InstallMeduziProjectileHooks(harmony);
             harmony.Patch(typeof(Projectile).GetMethod("Update"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("NetworkProjectileUpdate")));
+            harmony.Patch(AccessTools.Method(typeof(Projectile), "DieInAir"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveRemoteProjectileAirDeath"));
+            harmony.Patch(AccessTools.Method(typeof(Projectile), "HandleDestruction"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveRemoteProjectileDestruction"));
+            harmony.Patch(AccessTools.Method(typeof(ExplosiveModifier), "Explode"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveRemoteProjectileExplosion"));
+            harmony.Patch(AccessTools.Method(typeof(Projectile), "HandleHitEffectsTileMap"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveRemoteProjectileTileImpact"));
+            harmony.Patch(AccessTools.Method(typeof(Projectile), "HandleHitEffectsEnemy"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveRemoteProjectileEnemyImpact"));
+            harmony.Patch(AccessTools.Method(typeof(Projectile), "HandleHitEffectsObject"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveRemoteProjectileObjectImpact"));
             harmony.Patch(typeof(Projectile).GetMethod("OnSpawned"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("NetworkProjectileReused")));
             harmony.Patch(typeof(Projectile).GetMethod("OnDespawned"),
@@ -996,6 +1016,83 @@ namespace EtgMultiplayer
             else if (hostProjectileIds.TryGetValue(projectile, out id)) RemoveHostProjectile(id);
         }
 
+        private static void ObserveRemoteProjectileAirDeath(Projectile __instance, bool suppressInAirEffects)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.hosting || suppressInAirEffects) return;
+            uint id;
+            if (plugin.hostProjectileIds.TryGetValue(__instance, out id)
+                && __instance.hitEffects != null && !__instance.hitEffects.suppressMidairDeathVfx)
+                plugin.hostProjectiles[id].terminalEffects |= 2;
+        }
+
+        private static void ObserveRemoteProjectileDestruction(Projectile __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.hosting || __instance == null
+                || __instance.hitEffects == null || !__instance.hitEffects.HasProjectileDeathVFX) return;
+            uint id;
+            if (plugin.hostProjectileIds.TryGetValue(__instance, out id))
+                plugin.hostProjectiles[id].terminalEffects |= 4;
+        }
+
+        private static void ObserveRemoteProjectileExplosion(ExplosiveModifier __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.hosting) return;
+            Projectile projectile = __instance != null ? __instance.projectile : null;
+            uint id;
+            if (projectile != null && plugin.hostProjectileIds.TryGetValue(projectile, out id))
+                plugin.hostProjectiles[id].terminalEffects |= 1;
+        }
+
+        private static void ObserveRemoteProjectileTileImpact(Projectile __instance, CollisionData lcr,
+            bool playProjectileDeathVfx)
+        {
+            NoteRemoteProjectileImpact(__instance, lcr, 8, playProjectileDeathVfx);
+        }
+
+        private static void ObserveRemoteProjectileEnemyImpact(Projectile __instance, CollisionData lcr,
+            bool playProjectileDeathVfx)
+        {
+            NoteRemoteProjectileImpact(__instance, lcr, 16, playProjectileDeathVfx);
+        }
+
+        private static void ObserveRemoteProjectileObjectImpact(Projectile __instance, CollisionData lcr,
+            bool playProjectileDeathVfx)
+        {
+            NoteRemoteProjectileImpact(__instance, lcr, 32, playProjectileDeathVfx);
+        }
+
+        private static void NoteRemoteProjectileImpact(Projectile projectile, CollisionData collision,
+            byte kind, bool projectileDeath)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.hosting || projectile == null || collision == null) return;
+            uint id;
+            if (!plugin.hostProjectileIds.TryGetValue(projectile, out id)) return;
+            NetworkProjectile state = plugin.hostProjectiles[id];
+            if (state.terminalCollision != null) return;
+            state.terminalCollision = new RemoteProjectileCollision {
+                x = collision.Contact.x, y = collision.Contact.y,
+                normalX = collision.Normal.x, normalY = collision.Normal.y
+            };
+            state.terminalEffects |= kind;
+            if (projectileDeath) state.terminalEffects |= 64;
+        }
+
+        // A forced host retirement (client-reported contact, active-item shield, room escape)
+        // must let the native death run first. DieInAir is the only place the midair, explosion
+        // and death visuals are observed; retiring first published 0x31 with effects=0 while the
+        // host still played the impact a frame later, so the client silently lost it.
+        private void RetireHostProjectileAfterNativeDeath(uint id, bool suppressInAirEffects = false)
+        {
+            NetworkProjectile state;
+            bool died = hostProjectiles.TryGetValue(id, out state) && state.projectile != null;
+            if (died) state.projectile.DieInAir(suppressInAirEffects, true, true, false);
+            RemoveHostProjectile(id);
+        }
+
         private void RemoveHostProjectile(uint id)
         {
             NetworkProjectile state;
@@ -1007,13 +1104,20 @@ namespace EtgMultiplayer
             ForgetMeduziProjectileVisual(id);
             byte[] packet;
             if (PerfArms.Candidate("B")) packet = perfArmsProjectileRemove;
-            else packet = new byte[12];
+            else packet = new byte[state.terminalCollision == null ? 12 : 28];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
             packet[4] = MsgProjectileRemove;
             packet[5] = 0;
             packet[6] = 1;
-            packet[7] = 0;
+            packet[7] = state.terminalEffects;
             Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
+            if (state.terminalCollision != null)
+            {
+                ProjectileWire.WriteSingle(packet, 12, state.terminalCollision.x);
+                ProjectileWire.WriteSingle(packet, 16, state.terminalCollision.y);
+                ProjectileWire.WriteSingle(packet, 20, state.terminalCollision.normalX);
+                ProjectileWire.WriteSingle(packet, 24, state.terminalCollision.normalY);
+            }
             BroadcastWorldPacket(packet);
         }
 
@@ -1249,6 +1353,7 @@ namespace EtgMultiplayer
                     { expired.Add(state.id); continue; }
                     ApplyProjectileVisual(state);
                     Projectile projectile = state.projectile;
+                    TickRemoteProjectilePresentation(projectile, nativeDelta);
                     if (projectile == null || !remoteProjectiles.TryGetValue(state.id, out current)
                         || !ReferenceEquals(current, state)) continue;
                     if (replicaStarveDiag)
@@ -1485,7 +1590,7 @@ namespace EtgMultiplayer
                 Vector2 scale = new Vector2(BitConverter.ToSingle(packet, offset + 40),
                     BitConverter.ToSingle(packet, offset + 44));
                 // #246：bit7 (0x80)=SOURCE_RELOCATED（仅 0x30）；其余保留位仍拒绝。单条 continue，不影响同包。
-                if (id == 0 || kind > 2 || (flags & ~(15 | 0x80)) != 0 || damage < 0f
+                if (id == 0 || kind > 3 || (flags & ~(15 | 0x80)) != 0 || damage < 0f
                     || !IsFinite(position.x) || !IsFinite(position.y) || !IsFinite(velocity.x)
                     || !IsFinite(velocity.y) || !IsFinite(damage) || !IsFinite(scale.x)
                     || !IsFinite(scale.y)) continue;
@@ -1665,6 +1770,20 @@ namespace EtgMultiplayer
                 if (prefab != null) return prefab.GetComponent<Projectile>();
                 Gun gun = bankSource.aiShooter != null ? bankSource.aiShooter.EquippedGun : null;
                 return gun != null ? gun.DefaultModule.projectiles[0] : null;
+            }
+            if (state.kind == BeholsterOverrideProjectileKind)
+            {
+                Projectile overridePrefab = ResolveBeholsterProjectilePrefab(state, owner);
+                if (overridePrefab == null) return null;
+                if (owner == null || owner.actor == null)
+                {
+                    // Glitch DoubleBeholster duplicates tentacles. Select the same prefab
+                    // the authority selected, not whichever duplicate Unity enumerated first.
+                    NetworkProjectile sourceState;
+                    if (hostProjectiles.TryGetValue(state.id, out sourceState))
+                        RememberBulletTemplate(sourceState, overridePrefab);
+                }
+                return overridePrefab;
             }
             Gun source = PickupObjectDatabase.GetById(state.template) as Gun;
             if (source == null) return null;
@@ -1946,6 +2065,7 @@ namespace EtgMultiplayer
                 if (auditNoReplicaAnimator)
                     foreach (MonoBehaviour behavior in go.GetComponentsInChildren<MonoBehaviour>(true))
                         if (behavior is tk2dSpriteAnimator) behavior.enabled = false;
+                if (!staged) StartRemoteProjectilePresentation(projectile);
                 if (staged)
                 {
                     // P2 pin：上面的 g179 组件禁用/跟踪块照常执行（tracked 列表留退役恢复）；
@@ -2002,6 +2122,7 @@ namespace EtgMultiplayer
                     // deliberately bypasses the pool.
                     if (!ReferenceEquals(state.projectile, null))
                     {
+                        StopRemoteProjectilePresentation(state.projectile, false, 0);
                         remoteProjectileIds.Remove(state.projectile);
                         ForgetPooledProjectileState(state.projectile);
                     }
@@ -2101,10 +2222,31 @@ namespace EtgMultiplayer
 
         private void HandleProjectileRemove(byte[] packet)
         {
-            for (int i = 0; i < packet[6]; i++) DestroyRemoteProjectile(BitConverter.ToUInt32(packet, 8 + i * 4), true);
+            // A collision-bearing terminal is one exact 28-byte record. Legacy 12-byte
+            // single removals and 8+4*N batches remain valid, but cannot invent impact
+            // geometry or effects that the authority did not send.
+            if (packet.Length == 28)
+            {
+                uint id = BitConverter.ToUInt32(packet, 8);
+                NetworkProjectile state;
+                if (!remoteProjectiles.TryGetValue(id, out state)
+                    && !pendingProjectiles.TryGetValue(id, out state)
+                    && !preparedProjectiles.TryGetValue(id, out state)) state = null;
+                if (state != null && (packet[7] & 56) != 0)
+                {
+                    RemoteProjectileCollision collision = new RemoteProjectileCollision {
+                        x = BitConverter.ToSingle(packet, 12), y = BitConverter.ToSingle(packet, 16),
+                        normalX = BitConverter.ToSingle(packet, 20), normalY = BitConverter.ToSingle(packet, 24)
+                    };
+                    if (IsFinite(collision.x) && IsFinite(collision.y)
+                        && IsFinite(collision.normalX) && IsFinite(collision.normalY)) state.terminalCollision = collision;
+                }
+            }
+            for (int i = 0; i < packet[6]; i++)
+                DestroyRemoteProjectile(BitConverter.ToUInt32(packet, 8 + i * 4), true, packet[7]);
         }
 
-        private void DestroyRemoteProjectile(uint id, bool tombstone)
+        private void DestroyRemoteProjectile(uint id, bool tombstone, byte terminalEffects = 0)
         {
             NetworkProjectile state;
             NetworkProjectile pending = null;
@@ -2124,6 +2266,7 @@ namespace EtgMultiplayer
                 else if (prepared != null)
                 {
                     birthGroupLedger.NoteCommitTombstoned(prepared.birthGroupKey, id, Time.unscaledTime);
+                    ReplayPreparedRemoteProjectileTerminal(id, prepared, terminalEffects);
                     AbandonPreparedProjectile(prepared, false);
                 }
             }
@@ -2146,6 +2289,7 @@ namespace EtgMultiplayer
             // is parked, so the pool only ever holds a clean object and the next borrow
             // starts from the prefab's own state rather than the previous shot's.
             Projectile retired = state.projectile;
+            StopRemoteProjectilePresentation(retired, tombstone, terminalEffects);
             RestoreReusedComponentState(retired);
             if (retired != null && !TryReturnProjectileToPool(retired))
                 UnityEngine.Object.Destroy(retired.gameObject);
@@ -2318,6 +2462,7 @@ namespace EtgMultiplayer
 
         private void ClearProjectileState()
         {
+            ClearRemoteProjectilePresentation();
             ClearMineFlayerTrailCaptures();
             ClearHostProjectileReflections();
             ClearProjectileReflectionTransport();
@@ -2788,6 +2933,7 @@ namespace EtgMultiplayer
             remoteProjectiles[id] = state;
             remoteProjectileIds[projectile] = id;
             RememberClientReflectionProjection(projectile, id);
+            StartRemoteProjectilePresentation(projectile);
             if (state.receivedAt > 0f) PerfDangerSpawn((now - state.receivedAt) * 1000.0);
             PerfRemoteProjectileSpawn();
             BirthGroupTraceRecord(BirthGroupTraceRow.StageCommit, id, 0u, 0, 0, 0);
@@ -2898,6 +3044,7 @@ namespace EtgMultiplayer
             {
                 AbandonPreparedHideState(state.id, projectile);
                 RetireMeduziArc(state.id, projectile);
+                StopRemoteProjectilePresentation(projectile, false, 0);
                 RestoreReusedComponentState(projectile);
                 preparedProjectileIds.Remove(projectile);
             }

@@ -61,6 +61,7 @@ public static class BeholsterObserverSelfCheck
         values.HostEyeAtDeath = 0;
         values.HostPupilAtDeath = 0;
         values.ClientPartsAtDeath = 0;
+        values.ClientMapPartsAtDeath = 0;
         values.ClientVisibleAtDeath = 0;
         values.ExitPhasePresent = true;
         values.HostRetired = 1;
@@ -86,7 +87,8 @@ public static class BeholsterObserverSelfCheck
             "clientChargeViews=1", "clientChargeParts=2", "clientChargeVisible=2" });
         Check("N4", actual[3], new string[] {
             "hostDeath=1", "hostTentaclesAtDeath=6", "hostGunsAtDeath=6", "hostEyeAtDeath=0",
-            "hostPupilAtDeath=0", "clientDeath=1", "clientPartsAtDeath=0", "clientVisibleAtDeath=0" });
+            "hostPupilAtDeath=0", "clientDeath=1", "clientDrawnAtDeath=0",
+            "clientMapPartsAtDeath=0", "clientVisibleAtDeath=0" });
         Check("N5", actual[4], new string[] {
             "hostRetired=1", "clientRetired=1", "barVisible=0", "hostMapRetired=hostRetired map=0",
             "clientMapRetired=clientRetired map=0", "samples=17" });

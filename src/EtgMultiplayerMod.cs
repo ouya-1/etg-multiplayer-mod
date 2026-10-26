@@ -1001,6 +1001,13 @@ namespace EtgMultiplayer
         {
             Log = Logger;
             Instance = this;
+            // #82: the native two-process run never emitted BeholsterChildBootstrap's log.
+            // Install the additive boss-child hooks from the actual plugin lifecycle instead of
+            // relying on that standalone Unity runtime attribute; both methods are idempotent.
+            try { InstallBeholsterChildHooks(); }
+            catch (Exception e) { LogBoth("Beholster child hooks failed: " + e); }
+            try { InstallBlobulordPresentationHooks(); }
+            catch (Exception e) { LogBoth("Blobulord presentation hooks failed: " + e); }
             // 诊断开关通道自检（#23）：run13/run14 用 `$env:ETGM_REPLICA_STRICT_OFF=1` 起跑，
             // 但副本侧日志一次都没出现 ⇒ 要么环境变量没到进程，要么开关没生效。这一行无条件打印，
             // 下一次跑测即可判定是"通道不通"还是"开关逻辑没走到"。
@@ -6224,7 +6231,8 @@ namespace EtgMultiplayer
                 case MsgProjectileSnapshot:
                     return data.Length >= 12 && data[6] <= 24 && data.Length >= 12 + data[6] * ProjectileRecordSize;
                 case MsgProjectileRemove:
-                    return data.Length >= 8 + data[6] * 4;
+                    return (data[6] == 1 && (data.Length == 12 || data.Length == 28))
+                        || (data[7] == 0 && data.Length >= 8 + data[6] * 4);
                 case MsgPlayerShots:
                     return IsCompletePlayerShotPacket(data, false);
                 case MsgPlayerShotEnds:

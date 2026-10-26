@@ -3530,9 +3530,7 @@ namespace EtgMultiplayer
                     uint id = activeItemShieldRemovals[i];
                     NetworkProjectile state;
                     if (!hostProjectiles.TryGetValue(id, out state)) continue;
-                    Projectile projectile = state.projectile;
-                    RemoveHostProjectile(id);
-                    if (projectile != null) projectile.DieInAir(false, true, true, false);
+                    RetireHostProjectileAfterNativeDeath(id);
                     activeItemShieldBlocked++;
                 }
             }

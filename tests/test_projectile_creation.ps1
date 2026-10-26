@@ -19,9 +19,10 @@ $source = Join-Path $project 'src/EtgMultiplayerProjectiles.cs'
 # extracted with the same AST rule so the offline regression exercises the unchanged
 # product bookkeeping, not a fixture copy.
 $poolingSource = Join-Path $project 'src/EtgMultiplayerProjectilePooling.cs'
+$presentationSource = Join-Path $project 'src/EtgMultiplayerProjectilePresentation.cs'
 $fixture = Join-Path $PSScriptRoot 'ProjectileCreationTests.cs'
-$fullSources = @('EtgMultiplayerWorkScheduler.cs', 'EtgMultiplayerProjectileMotion.cs',
-    'EtgMultiplayerProjectileDescriptorWire.cs',
+$fullSources = @('EtgMultiplayerProjectilePresentation.cs', 'EtgMultiplayerWorkScheduler.cs', 'EtgMultiplayerProjectileMotion.cs',
+    'EtgMultiplayerProjectileDescriptorWire.cs', 'EtgMultiplayerProjectileWire.cs',
     # #248 F13 (a2)：出生组策略是 Unity-free 的纯逻辑（含 BirthGroupLedger 类型），产品文件原样编译。
     'EtgMultiplayerBirthGroupPolicy.cs') | ForEach-Object { Join-Path $project "src/$_" }
 # #323 negative controls: the very same gate, with exactly one product edit removed in memory.
@@ -74,9 +75,11 @@ try {
         # #248 F13 (a2)：产品把创建路径抽成 staged 核心；既有 23 条出生断言依赖真实创建行为，必须抽取
         # （不能空桩）。birthGroupLedger/preparedProjectiles/preparedProjectileIds/birthGroupLastCreateDeferred
         # 与其计数由产品原样抽取；其余新依赖在夹具内最小桩。
-        'CreateRemoteProjectileCore', 'birthGroupLedger', 'preparedProjectiles', 'preparedProjectileIds',
+        'CreateRemoteProjectileCore', 'HandleProjectileRemove', 'RemoteProjectileCollision', 'birthGroupLedger', 'preparedProjectiles', 'preparedProjectileIds',
         'birthGroupLastCreateDeferred', 'TrapBulletKindModule',
-        'ApplyProjectileVisual', 'IsTrapOwner',
+        'ApplyProjectileVisual', 'IsTrapOwner', 'ObserveRemoteProjectileAirDeath', 'ObserveRemoteProjectileDestruction', 'ObserveRemoteProjectileTileImpact',
+        'ObserveRemoteProjectileEnemyImpact', 'ObserveRemoteProjectileObjectImpact', 'NoteRemoteProjectileImpact',
+        'RemoveHostProjectile', 'RetireHostProjectileAfterNativeDeath',
         # #323：客机复现体延迟初始化判据（preventPooling ∨ 子类 override Start）、按 Type 缓存的
         # 反射查询与无主补种，都是真实产品成员，不桩。
         'PrefabNeedsDeferredReplicaInit', 'HasCustomStart', 'customStartTypes',
@@ -94,7 +97,7 @@ try {
         'TryReturnProjectileToPool', 'ForgetPooledProjectileState', 'ClearPooledProjectileState')
     $spans = [Collections.Generic.List[object]]::new()
     $generated = [Text.StringBuilder]::new("using System;`nusing System.Collections.Generic;`nusing System.Reflection;`nusing UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n")
-    foreach ($entry in @(@{path=$source;names=$names;optional=$optional}, @{path=$poolingSource;names=$poolNames;optional=@()})) {
+    foreach ($entry in @(@{path=$source;names=$names;optional=$optional}, @{path=$poolingSource;names=$poolNames;optional=@()}, @{path=$presentationSource;names=@();optional=@()})) {
         $entryText = if ($entry.path -eq $source) { $text } else { [IO.File]::ReadAllText($entry.path) }
         $entryName = Split-Path $entry.path -Leaf
         $entryRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($entryText).GetRoot()
@@ -132,6 +135,19 @@ try {
     $result.summary = @($lines | Where-Object { $_ -match '^PROJECTILE_CREATION ' })
     foreach ($input in $inputs) {
         if ((Get-FileHash -LiteralPath $input.path).Hash -cne $input.sha256) { throw 'Input changed during test.' }
+    }
+    # 强制退休的两个调用点必须走同一条“先原生死亡、后 0x31”的路径。夹具只能锁住
+    # helper 内部，锁不住调用点：这里直接读这两个产品文件，顺序写反即失败。
+    foreach ($caller in @('EtgMultiplayerVitals.cs', 'EtgMultiplayerActiveEffects.cs')) {
+        $callerText = [IO.File]::ReadAllText((Join-Path $project "src/$caller"))
+        $helperCalls = ([regex]::Matches($callerText, 'RetireHostProjectileAfterNativeDeath\(id\)')).Count
+        $legacyOrder = ([regex]::Matches($callerText,
+            'RemoveHostProjectile\(id\);\s*?
+\s*if \(projectile != null\)(\s*?
+\s*)?projectile\.DieInAir')).Count
+        if ($helperCalls -lt 1 -or $legacyOrder -ne 0) {
+            throw "$caller must retire through RetireHostProjectileAfterNativeDeath, never retire-before-DieInAir."
+        }
     }
     $result.generatedSha256 = (Get-FileHash -LiteralPath $generatedPath).Hash
     $result.executableSha256 = (Get-FileHash -LiteralPath $exe).Hash
