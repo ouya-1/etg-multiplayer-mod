@@ -20,12 +20,13 @@ public sealed partial class RealPlayProbe
         RegisterBossPresentationFixture(new BossPresentationFixtureIdentity {
             testId = "boss-presentation-dragun-room", issue = 92, bossGuid = "465da2bb086a4a88a803f79fe3a27677",
             targetFloor = 5, expectedRoom = "DraGunRoom01",
-            observationSeconds = 180f
+            observationSeconds = 420f
         },
         delegate(RealPlayProbe probe, RoomHandler room) {
             return probe.ObserveDragunPresentation(room);
         },
-        DragunObservation);
+        DragunObservation,
+        delegate(RealPlayProbe probe) { probe.FinalizeDragunObservation(); });
     }
 
     // ---- candidate identity: the DLL that is actually running, not an env assumption ----
@@ -48,6 +49,11 @@ public sealed partial class RealPlayProbe
     }
 
     // ---- observation state (A = host, B = client) ----
+    // Teardown may stop and close the meter; DrSummarized makes the close idempotent so the
+    // loop's own exit and the teardown hook can never publish two verdicts.
+    private bool DrStarted;
+    private bool DrStopRequested;
+    private bool DrSummarized;
     private int DrSamples;
     private string DrProduct = "unavailable";
     private string DrRoom = "unavailable";
@@ -63,12 +69,26 @@ public sealed partial class RealPlayProbe
     private float DrHostZoomMin = -1f, DrHostFadeMin = -1f, DrHostFadeMinNearDeath = -1f;
     private float DrHostAmbientFirst = -1f, DrHostAmbientMin = -1f, DrHostAmbientMax = -1f, DrHostAmbientLast = -1f;
     private bool DrClientSeen, DrClientBodySeen, DrClientRetired, DrClientNearDeathSeen;
+    // The peer's death channel is replica removal: it never runs DraGunDeathController. Kept
+    // separate from DrClientRetired so a receipt can show death before retirement is observed.
+    private bool DrClientDeathSeen;
+    private int DrClientDeathFrame = -1;
+    // Evidence that the object this meter reads really is the product's boss replica. Without it a
+    // body=0 is unfalsifiable: the product can report bodyOn=1 for its own bound actor while this
+    // meter reads a different object (issue 92, t4).
+    private int DrClientReplicaId = -1;
+    private string DrClientReplicaBinding = "unbound";
+    private string DrClientReplicaEvidence = "unbound";
+    private string DrClientBodyDetail = "-";
+    private string DrProductActorDetail = "-";
+    private bool DrClientReplicaLogged;
     private int DrClientBodyOnFrames, DrClientBodyOffFrames, DrClientIntroFrames, DrClientTransitionFrames;
     private int DrClientIntroDummyId = -1, DrClientTransitionDummyId = -1;
     private float DrClientCrackMax = -1f, DrClientFadeMin = 1f;
     private float DrClientAmbientFirst = -1f, DrClientAmbientMin = -1f, DrClientAmbientMax = -1f, DrClientAmbientLast = -1f;
     private IEnumerator ObserveDragunPresentation(RoomHandler room)
     {
+        DrStarted = true;
         DrProduct = DragunProductIdentity();
         DrRoom = (room == null || room.area == null ? "no-room" : room.GetRoomName() + "@" + room.area.basePosition.ToString());
         BossFixtureLogBoth("DRAGUN-BEGIN role=" + role + " product=" + DrProduct + " room=" + DrRoom
@@ -78,20 +98,47 @@ public sealed partial class RealPlayProbe
         float limit = Time.realtimeSinceStartup + BossFixtureRegistrationIdentity.observationSeconds;
         float next = 0f;
         float postDeathUntil = -1f;
-        while (Time.realtimeSinceStartup < limit)
+        while (!DrStopRequested && Time.realtimeSinceStartup < limit)
         {
             if (Time.realtimeSinceStartup >= next)
             {
                 next = Time.realtimeSinceStartup + 0.5f;
                 SampleDragunPresentation(room, "fight");
             }
-            if (DrHostDeathViewSeen && postDeathUntil < 0f) postDeathUntil = Time.realtimeSinceStartup + 20f;
-            bool bothDone = role == "A" ? (DrHostRetired && DrClientRetired) : (DrClientRetired && DrHostRetired);
-            if (bothDone && postDeathUntil > 0f && Time.realtimeSinceStartup > postDeathUntil) break;
+            // Role-scoped: the client never runs the authority sampler, so DrHostDeathViewSeen and
+            // DrHostRetired stay false on the peer and the old condition could only ever be met on
+            // the host. The peer's death edge is its own replica removal, and it holds on that.
+            // The authority never sets a boss death *view*: `src/EtgMultiplayerBossDeathView.cs:78`
+            // returns immediately unless IsClient, so the client-side death-view stream that
+            // DrHostDeathViewSeen reads is structurally null on the host. Using it as the authority's
+            // death edge left postDeathUntil at -1 forever, so the loop never took its post-death
+            // exit and the observer was killed by the runner before summarizing (issue 92 t5: host
+            // reached hp=0.0 and published the death bridge, but no DRAGUN-RESULT was ever printed).
+            // The authority's own death edge is its health reaching zero / the death dummy running.
+            bool deathEdge = role == "A"
+                ? (DrHostDead || DrHostDeathViewSeen)
+                : DrClientDeathSeen;
+            bool retired = role == "A" ? DrHostRetired : DrClientRetired;
+            if (deathEdge && postDeathUntil < 0f) postDeathUntil = Time.realtimeSinceStartup + 20f;
+            // Retirement is the last phase the receipt can carry; do not exit before a retirement
+            // sample exists, or N5 in the receipt would be a reading the window never took.
+            if (retired && postDeathUntil > 0f && Time.realtimeSinceStartup > postDeathUntil) break;
             if (postDeathUntil > 0f && Time.realtimeSinceStartup > postDeathUntil + 25f) break;
             yield return null;
         }
+        if (DrSummarized) yield break;
         SampleDragunPresentation(room, "final");
+        SummarizeDragunObservation();
+    }
+
+    // Called from the fixture teardown so a complete window is never discarded just because the
+    // fixture returned before the meter's own deadline elapsed.
+    internal void FinalizeDragunObservation()
+    {
+        // A window that never entered the boss room has nothing to summarize. Teardown calls this
+        // on every exit path, including the ones that fail before the meter was ever started.
+        if (!DrStarted) return;
+        DrStopRequested = true;
         SummarizeDragunObservation();
     }
 
@@ -212,14 +259,60 @@ public sealed partial class RealPlayProbe
     {
         BpDrResolveReplica();
         AIActor replica = bpDrReplica != null && !bpDrReplica.IsGone ? bpDrReplica : BossFixtureFindReplicaBoss();
+        // Same-instance cross-check against the actor the product itself samples. Without it a
+        // body=0 cannot be attributed: the product can read bodyOn=1 through `state.actor` for this
+        // id while this meter reads a different AIActor that merely shares the guid and the room
+        // (issue 92 t10: identical instant, same wire id, opposite answers).
+        DrProductActorDetail = BpDrProductActorDetail();
         if (replica == null)
         {
-            if (DrClientSeen) DrClientRetired = true;
+            if (DrClientSeen)
+            {
+                if (!DrClientDeathSeen)
+                {
+                    DrClientDeathSeen = true;
+                    DrClientDeathFrame = Time.frameCount;
+                    BossFixtureLogBoth("DRAGUN-CLIENT-DEATH role=" + role + " frame=" + DrClientDeathFrame);
+                }
+                DrClientRetired = true;
+            }
             return;
+        }
+        // A replica whose health reached zero is dead even while its object still exists; the
+        // peer keeps drawing the corpse until the product removes it.
+        if (replica.healthHaver != null && replica.healthHaver.IsDead && !DrClientDeathSeen)
+        {
+            DrClientDeathSeen = true;
+            DrClientDeathFrame = Time.frameCount;
+            BossFixtureLogBoth("DRAGUN-CLIENT-DEATH role=" + role + " frame=" + DrClientDeathFrame
+                + " via=healthHaver");
         }
         if (bpDrReplica == null) bpDrReplica = replica;
         DrClientSeen = true;
-        bool bodyOn = BpDrBodyOn(replica);
+        // Refresh every sample, not once at first sight: the replica resolves before the product has
+        // published any boss frame, so a one-shot identity would record wireId=-1 for the whole window
+        // and could never be matched to a BOSS-ANIM line (issue 92 t8).
+        DrClientReplicaId = replica.GetInstanceID();
+        DrClientReplicaEvidence = BpDrReplicaEvidence(replica);
+        string binding = "wireId=" + bpDrReplicaKey + " instanceId=" + DrClientReplicaId;
+        if (binding != DrClientReplicaBinding)
+        {
+            DrClientReplicaBinding = binding;
+            BossFixtureLogBoth("DRAGUN-REPLICA " + DrClientReplicaBinding
+                + " guid=" + (replica.EnemyGuid == null ? "-" : replica.EnemyGuid)
+                + " evidence=" + DrClientReplicaEvidence
+                + " alive=" + (replica.healthHaver == null ? "?" : (replica.healthHaver.IsAlive ? "1" : "0")));
+        }
+        // On the peer the body may be drawn by the 0xAD child mirror rather than by the replica
+        // actor's own renderer (see BpDrBodyDrawn); read the same question both ways.
+        bool bodyOn = BpDrBodyDrawn(replica);
+        // Record every condition behind the body reading so a false can be attributed instead of
+        // being reported as "the client did not draw the boss".
+        if (!DrClientReplicaLogged || bodyOn)
+        {
+            DrClientBodyDetail = BpDrBodyDetail(replica);
+            if (bodyOn) DrClientReplicaLogged = true;
+        }
         if (bodyOn) { DrClientBodyOnFrames++; DrClientBodySeen = true; } else DrClientBodyOffFrames++;
         int introId = BpDrClientChildSpriteId("IntroDummy");
         if (introId >= 0)
@@ -251,7 +344,10 @@ public sealed partial class RealPlayProbe
             + " crack=" + DrClientCrackMax.ToString("0.00", CultureInfo.InvariantCulture)
             + " fade=" + fade.ToString("0.00", CultureInfo.InvariantCulture)
             + " ambient=" + ambient.ToString("0.00", CultureInfo.InvariantCulture)
-            + " replicaAlive=" + (replica.healthHaver == null ? "?" : (replica.healthHaver.IsAlive ? "1" : "0"));
+            + " replicaAlive=" + (replica.healthHaver == null ? "?" : (replica.healthHaver.IsAlive ? "1" : "0"))
+            + " replicaId=" + DrClientReplicaId + " replicaBinding=" + DrClientReplicaBinding
+            + " bodyDetail=" + DrClientBodyDetail
+            + " productActor=" + DrProductActorDetail;
         if (line != DrLastClientLine)
         {
             DrLastClientLine = line;
@@ -262,6 +358,8 @@ public sealed partial class RealPlayProbe
 
     private void SummarizeDragunObservation()
     {
+        if (DrSummarized) return;
+        DrSummarized = true;
         DragunObservationSummary.Host host = new DragunObservationSummary.Host();
         host.Role = role;
         host.HpFirst = DrOrNaN(DrHostHpFirst);
@@ -306,6 +404,7 @@ public sealed partial class RealPlayProbe
         client.AmbientMax = DrOrNaN(DrClientAmbientMax);
         client.AmbientLast = DrOrNaN(DrClientAmbientLast);
         client.NearDeathSeen = DrClientNearDeathSeen;
+        client.DeathSeen = DrClientDeathSeen;
         client.Retired = DrClientRetired;
         client.Seen = DrClientSeen;
         client.IntroDummyId = DrClientIntroDummyId;
@@ -324,6 +423,10 @@ public sealed partial class RealPlayProbe
         DragunObservation.N5 = result.N[4];
         DragunObservation.status = result.Status;
         DragunObservation.notes = result.Notes + " product=" + DrProduct + " room=" + DrRoom;
+        // The wrapper must not re-derive the verdict in PowerShell: notes2 carries the one
+        // role-scoped WindowVerdict line so the receipt proves what was judged and against
+        // which inventory. tests/test_dragun_observation_summary.ps1 pins that verdict.
+        DragunObservation.notes2 = DragunObservationSummary.WindowVerdict(result);
         BossFixtureLogBoth("DRAGUN-RESULT " + DragunObservation.notes);
         BossFixtureLogBoth("DRAGUN-N1 " + DragunObservation.N1);
         BossFixtureLogBoth("DRAGUN-N2 " + DragunObservation.N2);

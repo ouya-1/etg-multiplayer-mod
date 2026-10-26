@@ -5,14 +5,14 @@
   "bossType": "Dragun",
   "bossGuid": "465da2bb086a4a88a803f79fe3a27677",
   "targetFloor": 5,
-  "seed": 861003981,
+  "seed": 0,
   "saveMode": "fresh",
   "pinBossRoom": true,
   "expectedRoom": {
     "name": "DraGunRoom01",
     "guid": null
   },
-  "observationSeconds": 180,
+  "observationSeconds": 420,
   "mode": "native-elevator-direct-boss-room",
   "fixtureHealthMaximum": 100,
   "damageEnabled": true,
@@ -48,5 +48,6 @@
     "budgetSeconds": 900,
     "saveAdvance": false,
     "multiActor": false
-  }
+  },
+  "postKillHoldSeconds": 20
 }

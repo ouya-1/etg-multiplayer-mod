@@ -216,8 +216,15 @@ public sealed class BossRoutePlan
             item["role"] = row.role;
             item["index"] = row.index;
             item["kind"] = row.kind;
+            // floor and tileset are independent readings: `floor` is what MismatchCode compares
+            // against step.expect.floor, `tileset` is what it compares against step.expect.tileset.
+            // Emitting them with if/else made every floor expectation unhittable as soon as the
+            // step carried a tileset: the receipt had no `floor` key at all, the reader defaulted it
+            // to 0, and MismatchCode reported INVALID(route-step:0:floor-mismatch) for a window that
+            // had actually reached floor 5 (issue 92, t2: tileset=FORGEGEON floor=5 was recorded but
+            // only tileset was serialized).
+            item["floor"] = row.floor;
             if (!string.IsNullOrEmpty(row.tileset)) item["tileset"] = row.tileset;
-            else item["floor"] = row.floor;
             item["roomName"] = row.roomName;
             if (!string.IsNullOrEmpty(row.bossGuid)) item["bossGuid"] = row.bossGuid;
             item["dungeonSha"] = row.dungeonSha;

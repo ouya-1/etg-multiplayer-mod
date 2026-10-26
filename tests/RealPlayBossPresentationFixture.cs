@@ -43,6 +43,12 @@ public sealed partial class RealPlayProbe
     }
     private static BossPresentationFixtureIdentity BossFixtureRegistrationIdentity;
     private static Func<RealPlayProbe, RoomHandler, IEnumerator> BossFixtureObserver;
+    // Optional teardown hook for the registered meter. A meter that is still accumulating when
+    // the fixture returns can never publish its summary: its own post-death window and the
+    // fixture's post-kill hold are both measured from the same death, and the meter's deadline is
+    // set at its next sample, so the fixture always quits first (issue 92 t2/t4/t5/t6 all lost
+    // DRAGUN-RESULT with a complete window behind them).
+    private static Action<RealPlayProbe> BossFixtureObserverFinalize;
     private static BossPresentationFixtureObservation BossFixturePresentationObservation;
     private int BossFixtureTargetFloor
     {
@@ -64,7 +70,8 @@ public sealed partial class RealPlayProbe
     }
     private static void RegisterBossPresentationFixture(BossPresentationFixtureIdentity identity,
         Func<RealPlayProbe, RoomHandler, IEnumerator> observer,
-        BossPresentationFixtureObservation observation)
+        BossPresentationFixtureObservation observation,
+        Action<RealPlayProbe> finalize = null)
     {
         if (identity == null || observer == null || observation == null)
             throw new ArgumentNullException("named fixture registration");
@@ -84,6 +91,7 @@ public sealed partial class RealPlayProbe
         BossFixtureRegistrationIdentity = identity;
         BossFixtureObserver = observer;
         BossFixturePresentationObservation = observation;
+        BossFixtureObserverFinalize = finalize;
     }
     private void BossFixtureRequireRegistration()
     {
@@ -315,6 +323,16 @@ public sealed partial class RealPlayProbe
             if (tileset == GlobalDungeonData.ValidTilesets.GUNGEON) return 2;
             if (tileset == GlobalDungeonData.ValidTilesets.MINEGEON) return 3;
             if (tileset == GlobalDungeonData.ValidTilesets.CATACOMBGEON) return 4;
+            // The mapping stopped at floor 4, so every floor-5 window reported 0 and every
+            // route.json expecting floor:5 failed MismatchCode with a floor of 0 - for a window
+            // that really was on the Forge (issue 92 t4: route row floor=0, tileset=FORGEGEON,
+            // transport.floorAfter=5, room=DraGunRoom01). Returning 0 for a known tileset is the
+            // same failure mode as no mapping at all: it silently reads as floor zero. Cover the
+            // whole enum so a future floor cannot repeat it.
+            if (tileset == GlobalDungeonData.ValidTilesets.FORGEGEON) return 5;
+            if (tileset == GlobalDungeonData.ValidTilesets.HELLGEON) return 6;
+            if (tileset == GlobalDungeonData.ValidTilesets.SPACEGEON) return 7;
+            if (tileset == GlobalDungeonData.ValidTilesets.PHOBOSGEON) return 8;
         }
         catch (Exception) { }
         return 0;
@@ -444,6 +462,20 @@ public sealed partial class RealPlayProbe
         BossFixtureFixtureHealth = health.ToString("0.0", CultureInfo.InvariantCulture);
         BossFixtureFixtureHealthRequested = requested.ToString("0.0", CultureInfo.InvariantCulture);
         BossFixtureFixtureHealthNoRefill = noRefill ? "true" : "false";
+    }
+
+    // Teardown owns the last word over the meter it registered. Bounded by the meter's own guard:
+    // a meter that already summarized ignores the call, so an early teardown cannot double-publish.
+    private void BossFixtureFinalizeObserver()
+    {
+        Action<RealPlayProbe> finalize = BossFixtureObserverFinalize;
+        if (finalize == null) return;
+        try { finalize(this); }
+        catch (Exception error)
+        {
+            BossFixtureLogBoth("OBSERVER-FINALIZE-FAILED role=" + role + " "
+                + error.GetType().Name + ": " + error.Message);
+        }
     }
 
     private void BossFixtureFail(string status, string detail)
@@ -938,11 +970,26 @@ public sealed partial class RealPlayProbe
         try
         {
             GameUIRoot root = GameUIRoot.Instance;
-            if (root == null || root.bossController == null) return false;
-            BossCardUIController card = (BossCardUIController)typeof(GameUIBossHealthController)
-                .GetField("m_extantBosscard", Hidden).GetValue(root.bossController);
-            return card != null && card.bossSprite != null && card.bossSprite.IsVisible
-                && card.bossSprite.Texture != null;
+            if (root == null) return false;
+            // The boss card is hosted by the same controller that owns the boss bar, and the native
+            // intro picks that controller from HealthHaver.bossHealthBar
+            // (decompiled/GenericIntroDoer.cs:577-588): VerticalBar -> bossControllerSide,
+            // SecondaryBar -> bossController2, otherwise bossController. A probe that only looks at
+            // bossController therefore reports card=0 for every boss whose prefab uses a vertical or
+            // combined bar - High Dragun is bossHealthBar=5 (VerticalBar), as are AdvancedDraGun,
+            // MetalGearRat, DemonWall, Megalich and the final-boss actors. Issue 92 read card=0 on
+            // the authority in all five windows while every MainBar boss read card=1.
+            GameUIBossHealthController[] controllers = { root.bossController, root.bossController2, root.bossControllerSide };
+            for (int i = 0; i < controllers.Length; i++)
+            {
+                GameUIBossHealthController controller = controllers[i];
+                if (controller == null) continue;
+                BossCardUIController card = (BossCardUIController)typeof(GameUIBossHealthController)
+                    .GetField("m_extantBosscard", Hidden).GetValue(controller);
+                if (card != null && card.bossSprite != null && card.bossSprite.IsVisible
+                    && card.bossSprite.Texture != null) return true;
+            }
+            return false;
         }
         catch (Exception) { return false; }
     }
@@ -1546,7 +1593,14 @@ public sealed partial class RealPlayProbe
         BossFixtureStage = "combat-client";
         BossFixtureSamplePhase("combat");
         float started = Time.realtimeSinceStartup;
-        float until = started + BossFixtureKillBudget + 60f;
+        // The peer must stay alive for the authority's whole kill, not for the authority's own
+        // stage budget. With a fixed `KillBudget + 60` the peer left at 240 s while the authority
+        // was still fighting the High Dragun (issue 92 t4: the peer closed its transport before
+        // `DraGunRoomPlaceable.ExtendDeathBridge` ran, so the published bridge had no receiver and
+        // neither end reached a verdict). The registered observation window is the contract for how
+        // long this window has to last, so use it, and keep the old floor as a minimum.
+        float budget = Mathf.Max(BossFixtureRegistrationIdentity.observationSeconds, BossFixtureKillBudget + 60f);
+        float until = started + budget;
         float nextStatus = started;
         PlayerController clientPlayer = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
         if (clientPlayer != null)
@@ -2176,6 +2230,9 @@ public sealed partial class RealPlayProbe
         finally
         {
             // Iterator finally: runs on normal completion, on yield break, and on StopCoroutine/Dispose.
+            // Close the registered meter *before* the final snapshot, so the receipt it publishes is
+            // the one the teardown receipt carries rather than one written after the reader left.
+            BossFixtureFinalizeObserver();
             try { BossFixturePublishSnapshot("teardown", true); }
             catch (Exception teardownError)
             {

@@ -70,6 +70,8 @@ public sealed partial class RealPlayProbe
     private static readonly FieldInfo BpDrTransitionDummyField = AccessTools.Field(typeof(DraGunController), "m_transitionDummy");
     private static readonly FieldInfo BpDrNearDeathStateField = AccessTools.Field(typeof(DraGunNearDeathBehavior), "m_state");
     private static readonly FieldInfo BpDrEnemyStatesField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "enemyStates");
+    private static readonly FieldInfo BpDrBossFramesField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "bossFrames");
+    private static readonly FieldInfo BpDrIntroSpritesField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "bossIntroSprites");
     private static readonly FieldInfo BpDrIntroStreamsField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "dragunIntroStreams");
     private static readonly FieldInfo BpDrChildrenField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "bossChildren");
     private static readonly FieldInfo BpDrRetirementsField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "bossChildrenRetirements");
@@ -103,6 +105,8 @@ public sealed partial class RealPlayProbe
     private PlayerController bpDrPlayer;
     private AIActor bpDrActor;
     private AIActor bpDrReplica;
+    // Wire id this meter is bound to; the product reads the same (frame id -> enemyStates entry) pair.
+    private int bpDrReplicaKey = -1;
     private GenericIntroDoer bpDrIntro;
     private DraGunIntroDoer bpDrSpecific;
     private DraGunController bpDrController;
@@ -116,6 +120,14 @@ public sealed partial class RealPlayProbe
     private GameObject bpDrNeck, bpDrWings, bpDrLeftArm, bpDrRightArm;
 
     private string bpDrMatchedEntry = "-", bpDrGuid = "-";
+    // `bpDrGuid` is filled from the authority's bound actor (BpDrBind) and never on the peer, so a
+    // peer-side filter that treats "-" as a real guid rejects every candidate and leaves the meter
+    // unbound for the whole window (issue 92 t9: replicaId stayed on the fixture's own fallback
+    // finder, wireId=-1, body=1 never observed). Ask for a real 32-hex guid instead.
+    private bool BpDrGuidKnown
+    {
+        get { return !String.IsNullOrEmpty(bpDrGuid) && bpDrGuid.Length == 32 && bpDrGuid != "-"; }
+    }
     private int bpDrScanScanned, bpDrScanMatches, bpDrScanWrongShape, bpDrScanWrongGuid;
     private bool bpDrIntroRoomBoundByDriver, bpDrEngagementStagedByDriver, bpDrInputOverrideClearedByDriver;
     private float bpDrMinimumHealth = -1f;
@@ -1110,15 +1122,76 @@ public sealed partial class RealPlayProbe
     {
         IDictionary states = BpDrEnemyStates();
         if (states == null) return;
+        // The peer holds several records carrying the Dragun guid. t8 measured what they are: the
+        // product samples every one of them (BOSS-ANIM id=25/27/37/50) and exactly one is drawn -
+        // id=27, bodyOn=1 in 167 of 194 samples with sprites 57/58/59 - while the others sit at
+        // bodyOn=0 flags=0 phase=0 for the whole window. A meter that takes "the first record with
+        // a matching guid" therefore reports body=0 whatever the peer really shows (five windows,
+        // 920 samples, body=1 never once, while BOSS-ANIM said bodyOn=1 throughout).
+        //
+        // Candidate set = the ids the product is actually sending frames for (`bossFrames` keys,
+        // src/EtgMultiplayerBosses.cs:610-625). Within it, prefer a drawn body. Keep the current
+        // pick while it stays drawn so a reading cannot jump between records mid-window.
+        List<int> candidates = BpDrReplicaCandidates(states);
+        AIActor current = bpDrReplicaKey >= 0 && candidates.Contains(bpDrReplicaKey)
+            ? Member<AIActor>(states[bpDrReplicaKey], "actor") : null;
+        if (current != null && !current.IsGone && BpDrBodyOn(current))
+        {
+            bpDrReplica = current;
+            return;
+        }
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            AIActor candidate = Member<AIActor>(states[candidates[i]], "actor");
+            if (candidate == null || candidate.IsGone || !BpDrBodyOn(candidate)) continue;
+            bpDrReplicaKey = candidates[i];
+            bpDrReplica = candidate;
+            return;
+        }
+        if (current != null && !current.IsGone) { bpDrReplica = current; return; }
+        if (candidates.Count > 0)
+        {
+            bpDrReplicaKey = candidates[0];
+            bpDrReplica = Member<AIActor>(states[candidates[0]], "actor");
+            return;
+        }
+        // The product has not published a frame yet (the first samples of a window). Pick a
+        // deterministic record so the reading is reproducible; the pass above rebinds as soon as
+        // frames arrive.
+        AIActor fallback = null;
+        int fallbackId = int.MaxValue;
         foreach (DictionaryEntry entry in states)
         {
             AIActor actor = Member<AIActor>(entry.Value, "actor");
             if (actor == null || actor.IsGone) continue;
-            if (!String.IsNullOrEmpty(bpDrGuid) && actor.EnemyGuid != bpDrGuid) continue;
-            if (String.IsNullOrEmpty(bpDrGuid) && !BpDrLooksLikeDragun(actor)) continue;
-            bpDrReplica = actor;
-            return;
+            if (BpDrGuidKnown && actor.EnemyGuid != bpDrGuid) continue;
+            if (!BpDrGuidKnown && !BpDrLooksLikeDragun(actor)) continue;
+            int key = entry.Key is int ? (int)entry.Key : fallbackId;
+            if (BpDrBodyOn(actor)) { bpDrReplica = actor; return; }
+            if (fallback == null || key < fallbackId) { fallback = actor; fallbackId = key; }
         }
+        if (fallback != null) bpDrReplica = fallback;
+    }
+
+    // Wire ids the product is sampling this instant, sorted so the fallback pick is deterministic.
+    private List<int> BpDrReplicaCandidates(IDictionary states)
+    {
+        List<int> candidates = new List<int>();
+        IDictionary frames = BpDrBossFrames();
+        if (frames == null) return candidates;
+        foreach (DictionaryEntry frameEntry in frames)
+        {
+            if (!(frameEntry.Key is int)) continue;
+            int id = (int)frameEntry.Key;
+            if (!states.Contains(id)) continue;
+            AIActor candidate = Member<AIActor>(states[id], "actor");
+            if (candidate == null || candidate.IsGone) continue;
+            if (BpDrGuidKnown && candidate.EnemyGuid != bpDrGuid) continue;
+            if (!BpDrGuidKnown && !BpDrLooksLikeDragun(candidate)) continue;
+            if (!candidates.Contains(id)) candidates.Add(id);
+        }
+        candidates.Sort();
+        return candidates;
     }
 
     // The client never discovers the prefab, so it identifies its replica by the components the product
@@ -1251,6 +1324,21 @@ public sealed partial class RealPlayProbe
 
     private IDictionary BpDrEnemyStates() { return BpDrFieldDictionary(BpDrEnemyStatesField); }
 
+    // The product binds its own body reading to `enemyStates[frame.id]` (src/EtgMultiplayerBosses.cs:614-625):
+    // for each boss frame key it looks that key up and samples `state.actor`. A meter that picks any
+    // other record carrying the same guid can report body=0 while the product reports bodyOn=1 for a
+    // different object with identical identity - an unfalsifiable mismatch (issue 92: five windows,
+    // 920 peer samples, body=1 never once, while BOSS-ANIM said bodyOn=1 throughout).
+    private IDictionary BpDrBossFrames() { return BpDrFieldDictionary(BpDrBossFramesField); }
+
+    // The peer's visible Boss body can come from two places: the replica actor's own sprite, or the
+    // staged intro sprite the product creates per wire id (`bossIntroSprites`, written at
+    // src/EtgMultiplayerBosses.cs:797 from `frame.flags & 16`). A meter that only reads the actor
+    // reports "body 0" while the picture clearly shows the Boss, because the drawn object is the
+    // staged one (issue 92 t12: rendererEnabled=0 on the actor while the client image shows the
+    // High Dragun silhouette).
+    private IDictionary BpDrIntroSprites() { return BpDrFieldDictionary(BpDrIntroSpritesField); }
+
     private bool BpDrDeathViewPresent()
     {
         if (BpDrDeathViewField == null || mod == null) return false;
@@ -1315,6 +1403,131 @@ public sealed partial class RealPlayProbe
         return actor != null && actor.sprite != null && actor.sprite.renderer != null
             && actor.sprite.renderer.enabled;
     }
+
+    // The peer draws the Dragun body through the 0xAD child mirror, not through the replica actor's
+    // own renderer. `BossChildSources` keeps `actor.sprite` in the part map whenever the actor has a
+    // DragunCracktonMap (src/EtgMultiplayerBossChildren.cs:310), and the receiver then turns the
+    // ORIGINAL off (`part.source.renderer.enabled = false`, :622) while drawing its own
+    // `EtgmBossChild_*` sprite (:640). So on the authority `actor.sprite.renderer.enabled` is the body
+    // reading, and on the peer the same question has to be asked of the mirror part that stands in
+    // for it - otherwise the meter reports body=0 for a Boss the screenshot clearly shows
+    // (issue 92 t12/t13: body=0 for 320/320 samples with the High Dragun visible on screen).
+    private bool BpDrBodyDrawn(AIActor actor)
+    {
+        if (BpDrBodyOn(actor)) return true;
+        if (bpDrReplicaKey < 0) return false;
+        IDictionary children = BpDrFieldDictionary(BpDrChildrenField);
+        if (children == null || !children.Contains(bpDrReplicaKey)) return false;
+        IDictionary parts = Member<IDictionary>(children[bpDrReplicaKey], "parts");
+        if (parts == null) return false;
+        foreach (DictionaryEntry part in parts)
+        {
+            // The body's own path is the actor root, so it is the empty path (or "$etgm-dragun/body/").
+            string path = Member<string>(part.Value, "path");
+            if (!String.IsNullOrEmpty(path) && path.IndexOf("body", StringComparison.OrdinalIgnoreCase) < 0)
+                continue;
+            tk2dBaseSprite sprite = Member<tk2dBaseSprite>(part.Value, "sprite");
+            if (sprite != null && sprite.renderer != null && sprite.renderer.enabled) return true;
+        }
+        return false;
+    }
+
+    // Resolve the actor exactly the way the product does - `bossFrames` key -> `enemyStates[key].actor`
+    // - and report its body state, so a meter reading and a BOSS-ANIM line can be compared on the
+    // same object instead of on "the record we happened to pick".
+    private string BpDrProductActorDetail()
+    {
+        IDictionary states = BpDrEnemyStates();
+        IDictionary frames = BpDrBossFrames();
+        if (states == null || frames == null || bpDrReplicaKey < 0) return "unresolved(key=" + bpDrReplicaKey + ")";
+        if (!frames.Contains(bpDrReplicaKey) || !states.Contains(bpDrReplicaKey))
+            return "unresolved(absent key=" + bpDrReplicaKey + ")";
+        AIActor actor = Member<AIActor>(states[bpDrReplicaKey], "actor");
+        if (actor == null) return "unresolved(actor-null)";
+        // The pose lane writes the same body renderer every tick
+        // (`ApplyEnemyVisibility`: src/EtgMultiplayerMod.cs:2807-2813, called at :4035), so the body
+        // state after a tick and the body state the boss lane left behind are different numbers.
+        // Print the pose lane's own inputs so a body=0 can be attributed to that write instead of
+        // guessed at.
+        object state = states[bpDrReplicaKey];
+        return "id=" + bpDrReplicaKey + " instanceId=" + actor.GetInstanceID()
+            + " same=" + (ReferenceEquals(actor, bpDrReplica) ? "1" : "0")
+            + " poseVisible=" + BpDrStateField(state, "visible")
+            + " poseGone=" + BpDrStateField(state, "gone")
+            + " introSprite=" + BpDrIntroSpriteDetail()
+            + " mirrorBody=" + (BpDrBodyDrawn(actor) ? "1" : "0")
+            + " " + BpDrBodyDetail(actor);
+    }
+
+    // What the product is drawing for this Boss on the peer, independent of the replica actor's own
+    // renderer. Reported as present/absent plus sprite id so the reading can be compared with the
+    // screenshot rather than with the actor field alone.
+    private string BpDrIntroSpriteDetail()
+    {
+        IDictionary sprites = BpDrIntroSprites();
+        if (sprites == null || bpDrReplicaKey < 0) return "none(key=" + bpDrReplicaKey + ")";
+        object value;
+        try { value = sprites[bpDrReplicaKey]; } catch (Exception) { return "unreadable"; }
+        tk2dSprite sprite = value as tk2dSprite;
+        if (sprite == null) return "absent";
+        try
+        {
+            return "enabled=" + (sprite.renderer != null && sprite.renderer.enabled ? "1" : "0")
+                + "/spriteId=" + sprite.spriteId.ToString(CultureInfo.InvariantCulture);
+        }
+        catch (Exception error) { return "unreadable(" + error.GetType().Name + ")"; }
+    }
+
+    private static string BpDrStateField(object state, string name)
+    {
+        if (state == null) return "?";
+        try
+        {
+            System.Reflection.FieldInfo field = state.GetType().GetField(name,
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public
+                | System.Reflection.BindingFlags.NonPublic);
+            if (field == null) return "missing";
+            object value = field.GetValue(state);
+            if (value is bool) return ((bool)value) ? "1" : "0";
+            return Convert.ToString(value, CultureInfo.InvariantCulture);
+        }
+        catch (Exception error) { return "unreadable(" + error.GetType().Name + ")"; }
+    }
+
+    private static string BpDrReplicaEvidence(AIActor actor)
+    {
+        if (actor == null) return "null";
+        string evidence = "";
+        try { if (actor.GetComponent<DraGunIntroDoer>() != null) evidence += "introDoer,"; } catch (Exception) { }
+        try { if (actor.GetComponent<DraGunController>() != null) evidence += "controller,"; } catch (Exception) { }
+        try
+        {
+            if (actor.sprite != null && actor.sprite.Collection != null
+                && !String.IsNullOrEmpty(actor.sprite.Collection.name))
+                evidence += "collection:" + actor.sprite.Collection.name + ",";
+        }
+        catch (Exception) { }
+        return evidence.Length == 0 ? "none" : evidence.TrimEnd(',');
+    }
+
+    // Every condition that decides the body reading, so a false can be attributed to a cause.
+    private static string BpDrBodyDetail(AIActor actor)
+    {
+        if (actor == null) return "actor-null";
+        if (actor.sprite == null) return "sprite-null";
+        if (actor.sprite.renderer == null) return "renderer-null";
+        string text = "rendererEnabled=" + (actor.sprite.renderer.enabled ? "1" : "0");
+        try { text += " spriteId=" + actor.sprite.spriteId.ToString(CultureInfo.InvariantCulture); } catch (Exception) { }
+        try
+        {
+            tk2dSpriteAnimator animator = actor.sprite.GetComponent<tk2dSpriteAnimator>();
+            text += " animator=" + (animator == null ? "null"
+                : (animator.enabled ? "on" : "off") + "/clip=" + BpDrClipName(animator));
+        }
+        catch (Exception) { }
+        return text;
+    }
+
 
     private bool BpDrShadowOn()
     {
@@ -2016,6 +2229,9 @@ public static class DragunObservationSummary
         public float CrackMax = float.NaN, FadeMin = float.NaN;
         public float AmbientFirst = float.NaN, AmbientMax = float.NaN, AmbientLast = float.NaN;
         public bool NearDeathSeen, Retired, Seen;
+        // The peer never runs DraGunDeathController, so its death evidence is the replica going away.
+        // Keeping it a separate flag from Retired lets a receipt show death without retirement.
+        public bool DeathSeen;
         public int IntroDummyId = -1, TransitionDummyId = -1;
     }
 
@@ -2032,6 +2248,15 @@ public static class DragunObservationSummary
         public string Status = "INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)";
         public string Notes = "";
         public bool AnyInputMissing;
+        // Role-scoped verdict. A host-only cell is not observable on the peer receipt and a
+        // peer-only cell is not observable on the authority receipt, so judging one role's line
+        // against the other role's inventory reports unobserved(input-missing:*) on a peer that
+        // measured everything it could measure. Each receipt therefore carries only its own
+        // role's closed inventory and its own required-phase set; the wrapper demands both
+        // receipts, so the union still covers every cell of the ticket matrix.
+        public string Role = "A";
+        public int FieldCount;
+        public int[] Required = new int[0];
     }
 
     private const string MissingAmbient = "ambient";
@@ -2062,67 +2287,194 @@ public static class DragunObservationSummary
         return !string.IsNullOrEmpty(text) && text.IndexOf("input-missing", System.StringComparison.Ordinal) < 0;
     }
 
+    private static string Flag(bool value) { return value ? "1" : "0"; }
+
+    private static string Delta(float first, float last)
+    {
+        if (float.IsNaN(first) || float.IsNaN(last)) return "unobserved(input-missing:" + MissingAmbient + ")";
+        return (last - first).ToString("0.000", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static void Put(System.Collections.Generic.Dictionary<string, string> values, string name, string value)
+    {
+        values[name] = value;
+    }
+
+    // The line is emitted *from* the role's closed inventory, so an inventory name can never be
+    // silently dropped and a stray token can never be added: the gate's field-set comparison is a
+    // real contract instead of a documentation claim.
+    private static string Emit(string[] names, System.Collections.Generic.Dictionary<string, string> values)
+    {
+        string text = "";
+        for (int i = 0; i < names.Length; i++)
+        {
+            if (i > 0) text += " ";
+            string value;
+            if (!values.TryGetValue(names[i], out value))
+                value = "unobserved(input-missing:" + names[i] + ")";
+            text += names[i] + "=" + value;
+        }
+        return text;
+    }
+
+    // ---- authority (A) inventory: what the host process can actually sample ----
+    public static readonly string[] FieldNamesN1 = { "introSeen", "startFrame", "endFrame", "hostIntroClip",
+        "hostIntroDummyId", "hostBodyOffFrames" };
+    public static readonly string[] FieldNamesN2 = { "hostBodyClip", "hostBodyOnFrames", "crackMax", "charMax" };
+    public static readonly string[] FieldNamesN3 = { "nearDeathFrames", "transitionFrames", "transitionClip",
+        "transitionDummyId", "whiteFlashMin", "ambientFirst", "ambientMax" };
+    public static readonly string[] FieldNamesN4 = { "hostDead", "deathClip", "deathDummyId", "crackMax",
+        "deathFadeMin", "deathView", "bridgeTerminal", "hpFirst", "hpLast" };
+    public static readonly string[] FieldNamesN5 = { "hostRetired", "ambientRestoredDelta", "samples" };
+    public const int FieldCount = 29;
+
+    // ---- peer (B) inventory: only the replica, its 0xAD children and the replayed screen state ----
+    public static readonly string[] ClientFieldNamesN1 = { "clientPhases", "clientIntroSprites",
+        "clientIntroFrames", "clientIntroDummyId" };
+    public static readonly string[] ClientFieldNamesN2 = { "clientBodyOnFrames", "clientBodyOffFrames",
+        "clientCrackMax" };
+    public static readonly string[] ClientFieldNamesN3 = { "clientTransitionFrames", "clientTransitionDummyId",
+        "clientWhiteFlashMin", "clientAmbientMin", "clientAmbientMax" };
+    // A peer never runs DraGunDeathController, so its death evidence is replica removal. That is the
+    // same channel #89 recorded for High Priest, not a substitute for the authority's crack/death show.
+    public static readonly string[] ClientFieldNamesN4 = { "clientFadeMin", "clientDeathSeen" };
+    public static readonly string[] ClientFieldNamesN5 = { "clientRetired", "clientAmbientRestoredDelta",
+        "clientSamples" };
+    public const int ClientFieldCount = 17;
+
+    // N1..N4 are the ticket's sell points (intro / normal / near-death / crack death).
+    // N5 (retire) is optional: the observation window may end before the boss is retired.
+    public static readonly int[] RequiredPhases = { 1, 2, 3, 4 };
+    public static readonly int[] ClientRequiredPhases = { 1, 2, 3, 4 };
+
+    public static string[] InventoryFor(string role, int phase)
+    {
+        bool client = role == "B";
+        if (!client && role != "A") return new string[0];
+        if (phase == 0) return client ? ClientFieldNamesN1 : FieldNamesN1;
+        if (phase == 1) return client ? ClientFieldNamesN2 : FieldNamesN2;
+        if (phase == 2) return client ? ClientFieldNamesN3 : FieldNamesN3;
+        if (phase == 3) return client ? ClientFieldNamesN4 : FieldNamesN4;
+        if (phase == 4) return client ? ClientFieldNamesN5 : FieldNamesN5;
+        return new string[0];
+    }
+
+    private static System.Collections.Generic.Dictionary<string, string> HostValues(Host host, Inputs inputs)
+    {
+        System.Collections.Generic.Dictionary<string, string> v =
+            new System.Collections.Generic.Dictionary<string, string>();
+        Put(v, "introSeen", Flag(inputs.IntroSeen));
+        Put(v, "startFrame", IntNum(inputs.IntroStart, "intro-start-frame"));
+        Put(v, "endFrame", IntNum(inputs.IntroEnd, "intro-end-frame"));
+        Put(v, "hostIntroClip", Clip(host.IntroClip));
+        Put(v, "hostIntroDummyId", IntNum(host.IntroDummyId, "intro-dummy-id"));
+        Put(v, "hostBodyOffFrames", IntNum(host.BodyOff, "host-body-off-frames"));
+        Put(v, "hostBodyClip", Clip(host.BodyClip));
+        Put(v, "hostBodyOnFrames", IntNum(host.BodyOn, "host-body-on-frames"));
+        Put(v, "crackMax", Num(host.CrackMax, "0.00", MissingCrack));
+        Put(v, "charMax", Num(host.CharMax, "0.00", "char"));
+        Put(v, "nearDeathFrames", IntNum(host.NearDeathFrames, "near-death-frames"));
+        Put(v, "transitionFrames", IntNum(host.TransitionFrames, "transition-frames"));
+        Put(v, "transitionClip", Clip(host.TransitionClip));
+        Put(v, "transitionDummyId", IntNum(host.TransitionDummyId, "transition-dummy-id"));
+        Put(v, "whiteFlashMin", Num(host.FadeMinNearDeath, "0.00", MissingFade));
+        Put(v, "ambientFirst", Num(host.AmbientFirst, "0.00", MissingAmbient));
+        Put(v, "ambientMax", Num(host.AmbientMax, "0.00", MissingAmbient));
+        Put(v, "hostDead", Flag(host.Dead));
+        Put(v, "deathClip", Clip(host.DeathClip));
+        Put(v, "deathDummyId", IntNum(host.DeathDummyId, "death-dummy-id"));
+        Put(v, "deathFadeMin", Num(host.FadeMin, "0.00", MissingFade));
+        Put(v, "deathView", Flag(host.DeathView));
+        Put(v, "bridgeTerminal", Flag(host.BridgeTerminal));
+        Put(v, "hpFirst", Num(host.HpFirst, "0.0", "hp"));
+        Put(v, "hpLast", Num(host.HpLast, "0.0", "hp"));
+        Put(v, "hostRetired", Flag(host.Retired));
+        Put(v, "ambientRestoredDelta", Delta(host.AmbientFirst, host.AmbientLast));
+        Put(v, "samples", IntNum(host.Samples, "samples"));
+        return v;
+    }
+
+    private static System.Collections.Generic.Dictionary<string, string> ClientValues(Client client, Inputs inputs)
+    {
+        System.Collections.Generic.Dictionary<string, string> v =
+            new System.Collections.Generic.Dictionary<string, string>();
+        Put(v, "clientPhases", IntNum(inputs.ClientPhases, "client-phases"));
+        Put(v, "clientIntroSprites", IntNum(inputs.ClientIntroSprites, "client-intro-sprites"));
+        Put(v, "clientIntroFrames", IntNum(client.IntroFrames, "client-intro-frames"));
+        Put(v, "clientIntroDummyId", IntNum(client.IntroDummyId, "client-intro-dummy-id"));
+        Put(v, "clientBodyOnFrames", IntNum(client.BodyOn, "client-body-on-frames"));
+        Put(v, "clientBodyOffFrames", IntNum(client.BodyOff, "client-body-off-frames"));
+        Put(v, "clientCrackMax", Num(client.CrackMax, "0.00", MissingCrack));
+        Put(v, "clientTransitionFrames", IntNum(client.TransitionFrames, "client-transition-frames"));
+        Put(v, "clientTransitionDummyId", IntNum(client.TransitionDummyId, "client-transition-dummy-id"));
+        Put(v, "clientWhiteFlashMin", Num(client.FadeMin, "0.00", MissingFade));
+        Put(v, "clientAmbientMin", Num(client.AmbientFirst, "0.00", MissingAmbient));
+        Put(v, "clientAmbientMax", Num(client.AmbientMax, "0.00", MissingAmbient));
+        Put(v, "clientFadeMin", Num(client.FadeMin, "0.00", MissingFade));
+        Put(v, "clientDeathSeen", Flag(client.DeathSeen));
+        Put(v, "clientRetired", Flag(client.Retired));
+        Put(v, "clientAmbientRestoredDelta", Delta(client.AmbientFirst, client.AmbientLast));
+        Put(v, "clientSamples", IntNum(client.Samples, "client-samples"));
+        return v;
+    }
+
     public static Result Build(Host host, Client client, Inputs inputs)
     {
         Result result = new Result();
-        bool introPhase = inputs.IntroSeen || (host.BodyOff >= 0 && host.BodyOff > 0)
-            || (client.IntroFrames >= 0 && client.IntroFrames > 0);
-        bool nearDeathPhase = host.NearDeathSeen || (host.TransitionFrames >= 0 && host.TransitionFrames > 0)
-            || client.NearDeathSeen;
-        bool deathPhase = host.Dead || host.DeathView;
-        bool retirePhase = host.Retired || client.Retired;
+        if (host == null || client == null || inputs == null)
+        {
+            result.Role = "-";
+            result.Status = "INCOMPLETE(input-missing)";
+            result.FieldCount = FieldCount;
+            result.Required = RequiredPhases;
+            for (int i = 0; i < 5; i++) result.N[i] = "unobserved(input-missing:snapshot)";
+            return result;
+        }
+        // An unknown role must not silently fall back to the authority inventory: that is exactly how
+        // one role's cells end up judged against the other role's contract.
+        string role = host.Role == "A" ? "A" : (host.Role == "B" ? "B" : "-");
+        if (role == "-")
+        {
+            // No inventory can be chosen for an unknown role, and an empty inventory would emit an
+            // empty line that reads as "phase present, no fields". Say what is wrong instead.
+            result.Role = "-";
+            result.Status = "INCOMPLETE(role-unknown)";
+            result.FieldCount = FieldCount;
+            result.Required = RequiredPhases;
+            for (int i = 0; i < 5; i++)
+            {
+                result.PhaseAbsent[i] = true;
+                result.N[i] = "unobserved(role-unknown)";
+            }
+            result.Notes = "role=- fields=" + FieldCount
+                + " phases(intro/near-death/death/retire)=0000";
+            return result;
+        }
+        bool clientRole = role == "B";
+        result.Role = role;
+        result.FieldCount = clientRole ? ClientFieldCount : FieldCount;
+        result.Required = clientRole ? ClientRequiredPhases : RequiredPhases;
+        System.Collections.Generic.Dictionary<string, string> values =
+            clientRole ? ClientValues(client, inputs) : HostValues(host, inputs);
+        bool introPhase = clientRole
+            ? (client.IntroFrames > 0 || inputs.ClientIntroSprites > 0 || client.BodyOff > 0)
+            : (inputs.IntroSeen || host.BodyOff > 0);
+        bool bodyPhase = clientRole ? client.BodyOn > 0 : host.BodyOn > 0;
+        bool nearDeathPhase = clientRole
+            ? (client.NearDeathSeen || client.TransitionFrames > 0)
+            : (host.NearDeathSeen || host.TransitionFrames > 0);
+        bool deathPhase = clientRole ? client.DeathSeen : (host.Dead || host.DeathView);
+        bool retirePhase = clientRole ? client.Retired : host.Retired;
         result.PhaseAbsent[0] = !introPhase;
-        result.PhaseAbsent[1] = host.BodyOn < 0 && float.IsNaN(host.CrackMax);
+        result.PhaseAbsent[1] = !bodyPhase;
         result.PhaseAbsent[2] = !nearDeathPhase;
         result.PhaseAbsent[3] = !deathPhase;
         result.PhaseAbsent[4] = !retirePhase;
-        const string PhaseAbsent = "unobserved(phase-absent)";
-        result.N[0] = result.PhaseAbsent[0] ? PhaseAbsent
-            : "introSeen=1 startFrame=" + IntNum(inputs.IntroStart, "intro-start-frame")
-                + " endFrame=" + IntNum(inputs.IntroEnd, "intro-end-frame")
-                + " hostIntroClip=" + Clip(host.IntroClip) + " hostIntroDummyId=" + IntNum(host.IntroDummyId, "intro-dummy-id")
-                + " hostBodyOffFrames=" + IntNum(host.BodyOff, "host-body-off-frames")
-                + " clientPhases=" + IntNum(inputs.ClientPhases, "client-phases")
-                + " clientIntroSprites=" + IntNum(inputs.ClientIntroSprites, "client-intro-sprites")
-                + " clientIntroFrames=" + IntNum(client.IntroFrames, "client-intro-frames")
-                + " clientIntroDummyId=" + IntNum(client.IntroDummyId, "client-intro-dummy-id");
-        result.N[1] = result.PhaseAbsent[1] ? PhaseAbsent
-            : "hostBodyClip=" + Clip(host.BodyClip) + " hostBodyOnFrames=" + IntNum(host.BodyOn, "host-body-on-frames")
-                + " crackMax=" + Num(host.CrackMax, "0.00", MissingCrack)
-                + " charMax=" + Num(host.CharMax, "0.00", "char")
-                + " clientBodyOnFrames=" + IntNum(client.BodyOn, "client-body-on-frames")
-                + " clientCrackMax=" + Num(client.CrackMax, "0.00", MissingCrack);
-        result.N[2] = result.PhaseAbsent[2] ? PhaseAbsent
-            : "nearDeathFrames=" + IntNum(host.NearDeathFrames, "near-death-frames")
-                + " transitionFrames=" + IntNum(host.TransitionFrames, "transition-frames")
-                + " transitionClip=" + Clip(host.TransitionClip)
-                + " transitionDummyId=" + IntNum(host.TransitionDummyId, "transition-dummy-id")
-                + " whiteFlashMin=" + Num(host.FadeMinNearDeath, "0.00", MissingFade)
-                + " ambientFirst=" + Num(host.AmbientFirst, "0.00", MissingAmbient)
-                + " ambientMax=" + Num(host.AmbientMax, "0.00", MissingAmbient)
-                + " clientTransitionFrames=" + IntNum(client.TransitionFrames, "client-transition-frames")
-                + " clientTransitionDummyId=" + IntNum(client.TransitionDummyId, "client-transition-dummy-id")
-                + " clientWhiteFlashMin=" + Num(client.FadeMin, "0.00", MissingFade)
-                + " clientAmbientMin=" + Num(client.AmbientFirst, "0.00", MissingAmbient)
-                + " clientAmbientMax=" + Num(client.AmbientMax, "0.00", MissingAmbient);
-        result.N[3] = result.PhaseAbsent[3] ? PhaseAbsent
-            : "hostDead=1 deathClip=" + Clip(host.DeathClip)
-                + " deathDummyId=" + IntNum(host.DeathDummyId, "death-dummy-id")
-                + " crackMax=" + Num(host.CrackMax, "0.00", MissingCrack)
-                + " deathFadeMin=" + Num(host.FadeMin, "0.00", MissingFade)
-                + " deathView=" + (host.DeathView ? 1 : 0) + " bridgeTerminal=" + (host.BridgeTerminal ? 1 : 0)
-                + " hpFirst=" + Num(host.HpFirst, "0.0", "hp") + " hpLast=" + Num(host.HpLast, "0.0", "hp")
-                + " clientRetired=" + (client.Retired ? 1 : 0);
-        string hostDelta = float.IsNaN(host.AmbientFirst) || float.IsNaN(host.AmbientLast)
-            ? "unobserved(input-missing:" + MissingAmbient + ")"
-            : (host.AmbientLast - host.AmbientFirst).ToString("0.000", System.Globalization.CultureInfo.InvariantCulture);
-        string clientDelta = float.IsNaN(client.AmbientFirst) || float.IsNaN(client.AmbientLast)
-            ? "unobserved(input-missing:" + MissingAmbient + ")"
-            : (client.AmbientLast - client.AmbientFirst).ToString("0.000", System.Globalization.CultureInfo.InvariantCulture);
-        result.N[4] = result.PhaseAbsent[4] ? PhaseAbsent
-            : "hostRetired=1 clientRetired=" + (client.Retired ? 1 : 0)
-                + " ambientRestoredDelta=" + hostDelta + " clientAmbientRestoredDelta=" + clientDelta
-                + " samples=" + IntNum(host.Samples, "samples");
+        const string PhaseAbsentToken = "unobserved(phase-absent)";
+        for (int i = 0; i < 5; i++)
+            result.N[i] = result.PhaseAbsent[i]
+                ? PhaseAbsentToken
+                : Emit(InventoryFor(role, i), values);
         for (int i = 0; i < 5; i++)
         {
             if (!Has(result.N[i]))
@@ -2131,30 +2483,13 @@ public static class DragunObservationSummary
                 result.Status = "INCOMPLETE(input-missing)";
             }
         }
-        result.Notes = "role=" + (host.Role == null ? "-" : host.Role)
-            + " samples=" + IntNum(host.Samples, "samples")
+        result.Notes = "role=" + role
+            + " samples=" + IntNum(clientRole ? client.Samples : host.Samples, "samples")
+            + " fields=" + result.FieldCount.ToString(System.Globalization.CultureInfo.InvariantCulture)
             + " phases(intro/near-death/death/retire)=" + (result.PhaseAbsent[0] ? 0 : 1)
             + (result.PhaseAbsent[2] ? 0 : 1) + (result.PhaseAbsent[3] ? 0 : 1) + (result.PhaseAbsent[4] ? 0 : 1);
         return result;
     }
-
-    // Closed field inventory for the window verdict: every emitted token must be listed here
-    // and every listed name must be emitted, so adding/removing a field trips the gate.
-    public static readonly string[] FieldNamesN1 = { "introSeen", "startFrame", "endFrame", "hostIntroClip",
-        "hostIntroDummyId", "hostBodyOffFrames", "clientPhases", "clientIntroSprites", "clientIntroFrames", "clientIntroDummyId" };
-    public static readonly string[] FieldNamesN2 = { "hostBodyClip", "hostBodyOnFrames", "crackMax", "charMax",
-        "clientBodyOnFrames", "clientCrackMax" };
-    public static readonly string[] FieldNamesN3 = { "nearDeathFrames", "transitionFrames", "transitionClip",
-        "transitionDummyId", "whiteFlashMin", "ambientFirst", "ambientMax", "clientTransitionFrames",
-        "clientTransitionDummyId", "clientWhiteFlashMin", "clientAmbientMin", "clientAmbientMax" };
-    public static readonly string[] FieldNamesN4 = { "hostDead", "deathClip", "deathDummyId", "crackMax",
-        "deathFadeMin", "deathView", "bridgeTerminal", "hpFirst", "hpLast", "clientRetired" };
-    public static readonly string[] FieldNamesN5 = { "hostRetired", "clientRetired", "ambientRestoredDelta",
-        "clientAmbientRestoredDelta", "samples" };
-    public const int FieldCount = 43;
-    // N1..N4 are the ticket's sell points (intro / normal / near-death / crack death).
-    // N5 (retire) is optional: the observation window may end before the boss is retired.
-    public static readonly int[] RequiredPhases = { 1, 2, 3, 4 };
 
     private static string JoinValues(System.Collections.Generic.List<int> values)
     {
@@ -2162,7 +2497,7 @@ public static class DragunObservationSummary
         string text = "";
         for (int i = 0; i < values.Count; i++)
         {
-            if (i > 0) text += (i == 1 ? "," : ",");
+            if (i > 0) text += ",";
             text += values[i].ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
         return text;
@@ -2171,6 +2506,7 @@ public static class DragunObservationSummary
     private static string JoinValues(int[] values)
     {
         string text = "";
+        if (values == null) return text;
         for (int i = 0; i < values.Length; i++)
         {
             if (i > 0) text += ",";
@@ -2197,41 +2533,56 @@ public static class DragunObservationSummary
     }
 
     // Window verdict: the missing-phase contract alone cannot tell "clean window" from
-    // "the phase never happened", so every window now prints one closed-set line with the
-    // required phases, the concrete/absent/missing counters and their denominator.
+    // "the phase never happened", so every window prints one closed-set line with the required
+    // phases, the concrete/absent/missing counters and their denominator. The line is role-scoped:
+    // a receipt is judged against the inventory its own role can sample.
     public static string WindowVerdict(Result result)
     {
+        if (result == null)
+            return "role=- required=" + JoinValues(RequiredPhases) + " present=[] missing=["
+                + JoinValues(RequiredPhases) + "] verdict=INCOMPLETE(no-result) fields=" + FieldCount
+                + " concrete=0 phaseAbsent=0 inputMissing=0 n5=phase-absent:5";
+        string role = result.Role;
+        if (role != "A" && role != "B")
+            // Nothing can be said about a receipt whose role is unknown: neither inventory applies.
+            return "role=" + (string.IsNullOrEmpty(role) ? "-" : role)
+                + " required=" + JoinValues(result.Required) + " present=[] missing=["
+                + JoinValues(result.Required) + "] verdict=INCOMPLETE(role-unknown) fields=" + result.FieldCount
+                + " concrete=0 phaseAbsent=0 inputMissing=" + result.FieldCount + " n5=phase-absent:5";
         string[] lines = { result.N[0], result.N[1], result.N[2], result.N[3], result.N[4] };
-        string[][] names = { FieldNamesN1, FieldNamesN2, FieldNamesN3, FieldNamesN4, FieldNamesN5 };
+        int fieldCount = result.FieldCount;
+        int[] required = result.Required;
         int concrete = 0, phaseAbsent = 0, inputMissing = 0;
         bool mismatch = false;
         System.Collections.Generic.List<int> present = new System.Collections.Generic.List<int>();
         System.Collections.Generic.List<int> missing = new System.Collections.Generic.List<int>();
         for (int i = 0; i < 5; i++)
         {
+            string[] names = InventoryFor(role, i);
             string line = lines[i] == null ? "" : lines[i];
             if (line == "unobserved(phase-absent)")
             {
-                phaseAbsent += names[i].Length;
+                phaseAbsent += names.Length;
                 continue;
             }
             present.Add(i + 1);
-            if (CountPhaseFields(line, names[i], ref concrete, ref inputMissing, ref mismatch) != names[i].Length)
+            if (CountPhaseFields(line, names, ref concrete, ref inputMissing, ref mismatch) != names.Length)
                 mismatch = true;
         }
-        for (int i = 0; i < RequiredPhases.Length; i++)
-            if (!present.Contains(RequiredPhases[i])) missing.Add(RequiredPhases[i]);
+        for (int i = 0; i < required.Length; i++)
+            if (!present.Contains(required[i])) missing.Add(required[i]);
         string verdict;
         if (mismatch) verdict = "INCOMPLETE(field-set-mismatch)";
         else if (missing.Count > 0) verdict = "INCOMPLETE(phase-absent:" + JoinValues(missing) + ")";
         else if (inputMissing > 0) verdict = "INCOMPLETE(input-missing)";
-        else if (concrete + phaseAbsent + inputMissing != FieldCount) verdict = "INCOMPLETE(field-count)";
+        else if (concrete + phaseAbsent + inputMissing != fieldCount) verdict = "INCOMPLETE(field-count)";
         else verdict = "PASS";
-        return "required=" + JoinValues(RequiredPhases)
+        return "role=" + role
+            + " required=" + JoinValues(required)
             + " present=" + JoinValues(present)
             + " missing=[" + JoinValues(missing) + "]"
             + " verdict=" + verdict
-            + " fields=" + FieldCount
+            + " fields=" + fieldCount
             + " concrete=" + concrete
             + " phaseAbsent=" + phaseAbsent
             + " inputMissing=" + inputMissing
@@ -2240,4 +2591,5 @@ public static class DragunObservationSummary
             + " n5=" + (result.PhaseAbsent[4] ? "phase-absent:5" : "observed");
     }
 }
+
 // <DRAGUN-SUMMARY-END>
