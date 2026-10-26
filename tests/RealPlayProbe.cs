@@ -303,6 +303,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallGunonPresentationDiagnostics(observation);
         // #82: this entry's own diagnostic install; a no-op unless this launch selected it.
         InstallBossPresentationBeholsterDiagnostics(observation);
+        InstallBhProjectileTrace(observation);
         // #84: the Gorgun/Meduzi presentation entry's own diagnostic install (tests/RealPlayBossPresentationGorgun.cs).
         InstallBossPresentationGorgunDiagnostics(observation);
         // #89: the High Priest presentation entry's own darkness observer (tests/RealPlayBossPresentationHighpriest.cs).

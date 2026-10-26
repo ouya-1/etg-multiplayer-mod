@@ -21,6 +21,7 @@ namespace UnityEngine
     public sealed class Material : Object { }
 }
 public sealed class DraGunDeathController { }
+public sealed class AdvancedDraGunDeathController { }
 public sealed class DragunCracktonMap { }
 public struct IntVector2 { }
 public sealed class RoomArea { public IntVector2 basePosition; }
@@ -44,7 +45,7 @@ public sealed class tk2dSprite { public readonly GameObject gameObject = new Gam
 public partial class EtgMultiplayerPlugin
 {
     private sealed class EnemyState { public AIActor actor; }
-    private sealed class BossChildView { public tk2dSprite sprite; public Material material; }
+    private sealed class BossChildView { public tk2dSprite sprite; public Material material; public Material phantomMaterial; }
     private sealed class BossChildren
     {
         public AIActor actor;
@@ -136,7 +137,7 @@ public partial class EtgMultiplayerPlugin
                 Check(!p.RetainBossChildrenForDeath(id, actor, true),
                     "ordinary countdown does not consume boss death retirement");
                 BossChildren children = p.GetBossChildren(id, actor);
-                BossChildView part = new BossChildView { sprite = new tk2dSprite(), material = new Material() };
+                BossChildView part = new BossChildView { sprite = new tk2dSprite(), material = new Material(), phantomMaterial = new Material() };
                 children.parts[1] = part;
                 views.Add(part);
                 p.Receive(id, ++sequence, 1);
@@ -269,10 +270,11 @@ public partial class EtgMultiplayerPlugin
 
         Time.unscaledTime = 100f;
         actor = p.Retain(12, true);
-        BossChildView part = new BossChildView { sprite = new tk2dSprite(), material = new Material() };
+        BossChildView part = new BossChildView { sprite = new tk2dSprite(), material = new Material(), phantomMaterial = new Material() };
         p.bossChildren[12].parts[1] = part;
         p.ClearBossChildren();
-        Check(actor.gameObject.destroyed && part.sprite.gameObject.destroyed && part.material.destroyed,
+        Check(actor.gameObject.destroyed && part.sprite.gameObject.destroyed && part.material.destroyed
+                && part.phantomMaterial.destroyed,
             "reset reclaims actor sprite and owned material even after role change");
         Check(p.bossChildren.Count == 0 && p.bossChildrenRetirements.Count == 0 && p.bossChildrenFrames.Count == 0,
             "reset clears all display state");

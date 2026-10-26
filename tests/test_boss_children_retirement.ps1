@@ -55,6 +55,8 @@ $mutations = @(
         After = ''; Expected = 'FAIL late state cannot recreate retired display' },
     @{ Name = 'skip-material-dispose'; Before = 'if (part.material != null) UnityEngine.Object.Destroy(part.material);';
         After = ''; Expected = 'FAIL reset reclaims actor sprite and owned material even after role change' },
+    @{ Name = 'skip-phantom-dispose'; Before = 'if (part.phantomMaterial != null) UnityEngine.Object.Destroy(part.phantomMaterial);';
+        After = ''; Expected = 'FAIL reset reclaims actor sprite and owned material even after role change' },
     @{ Name = 'ownership-by-current-role'; Before = 'if (retirement.lifetime.IsReplica)';
         After = 'if (IsClient)'; Expected = 'FAIL reset reclaims actor sprite and owned material even after role change' },
     @{ Name = 'orphan-capacity-unbounded'; Before = 'if (bossChildrenFrames.Count >= 32) return;';

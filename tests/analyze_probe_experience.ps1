@@ -466,8 +466,11 @@ foreach ($role in @($result.roles)) {
                 @($afterConnect | Where-Object { $_.state -ne 'Connected' -or $_.peers -eq 0 }).Count
             } else { $null })
             lastLink=$($links | Select-Object -Last 1)
-            rttMs=(Distribution @($connected | Where-Object { $null -ne $_.rtt -and $_.rtt -ge 0 } | ForEach-Object rtt))
-            rxAgeMs=(Distribution @($connected | Where-Object { $null -ne $_.rxMs -and $_.rxMs -ge 0 } | ForEach-Object rxMs))
+            # LINK lines without the rx/rtt attributes are still valid connected rows.
+            # Strict mode must not abort the whole native receipt merely because one such row
+            # lacks the property; Distribution already ignores a null/empty input.
+            rttMs=(Distribution @($connected | Where-Object { $_.PSObject.Properties['rtt'] -and $null -ne $_.rtt -and $_.rtt -ge 0 } | ForEach-Object rtt))
+            rxAgeMs=(Distribution @($connected | Where-Object { $_.PSObject.Properties['rxMs'] -and $null -ne $_.rxMs -and $_.rxMs -ge 0 } | ForEach-Object rxMs))
             peakSendErrors=(Peak $diags sendErrors); peakSendDrops=(Peak $diags sendDrops)
             peakWouldBlock=(Peak $diags wouldBlock); peakHbNoCount=(Peak $diags hbNoCount)
             # Same strict-mode rule as Peak: a diag row only carries lossText when the lost= shape matched,

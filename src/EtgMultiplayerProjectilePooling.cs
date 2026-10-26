@@ -66,6 +66,7 @@ namespace EtgMultiplayer
         internal void ForgetReusedProjectileIdentity(Projectile projectile, uint newId)
         {
             if (projectile == null) return;
+            StopRemoteProjectilePresentation(projectile, false, 0);
             uint previous;
             if (remoteProjectileIds.TryGetValue(projectile, out previous) && previous != newId)
             {
