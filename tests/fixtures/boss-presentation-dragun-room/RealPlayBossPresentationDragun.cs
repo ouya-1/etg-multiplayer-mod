@@ -77,6 +77,7 @@ public sealed partial class RealPlayProbe
     // body=0 is unfalsifiable: the product can report bodyOn=1 for its own bound actor while this
     // meter reads a different object (issue 92, t4).
     private int DrClientReplicaId = -1;
+    private string DrClientReplicaBinding = "unbound";
     private string DrClientReplicaEvidence = "unbound";
     private string DrClientBodyDetail = "-";
     private bool DrClientReplicaLogged;
@@ -286,7 +287,10 @@ public sealed partial class RealPlayProbe
         {
             DrClientReplicaId = replica.GetInstanceID();
             DrClientReplicaEvidence = BpDrReplicaEvidence(replica);
-            BossFixtureLogBoth("DRAGUN-REPLICA id=" + DrClientReplicaId
+            // The wire id is the binding the product itself samples; print it so a reviewer can match
+            // this reading to a BOSS-ANIM line one-to-one instead of comparing by guid.
+            DrClientReplicaBinding = "wireId=" + bpDrReplicaKey + " instanceId=" + DrClientReplicaId;
+            BossFixtureLogBoth("DRAGUN-REPLICA " + DrClientReplicaBinding
                 + " guid=" + (replica.EnemyGuid == null ? "-" : replica.EnemyGuid)
                 + " evidence=" + DrClientReplicaEvidence
                 + " alive=" + (replica.healthHaver == null ? "?" : (replica.healthHaver.IsAlive ? "1" : "0")));
@@ -331,7 +335,8 @@ public sealed partial class RealPlayProbe
             + " fade=" + fade.ToString("0.00", CultureInfo.InvariantCulture)
             + " ambient=" + ambient.ToString("0.00", CultureInfo.InvariantCulture)
             + " replicaAlive=" + (replica.healthHaver == null ? "?" : (replica.healthHaver.IsAlive ? "1" : "0"))
-            + " replicaId=" + DrClientReplicaId + " bodyDetail=" + DrClientBodyDetail;
+            + " replicaId=" + DrClientReplicaId + " replicaBinding=" + DrClientReplicaBinding
+            + " bodyDetail=" + DrClientBodyDetail;
         if (line != DrLastClientLine)
         {
             DrLastClientLine = line;

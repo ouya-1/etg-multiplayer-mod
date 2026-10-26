@@ -134,6 +134,17 @@ Check 'observer-finalize-requires-start' ((Has $observer 'if (!DrStarted) return
 Check 'observer-loop-honours-stop' ((Has $observer 'while (!DrStopRequested && Time.realtimeSinceStartup < limit)')) 'the loop leaves when teardown closes the meter'
 Check 'observer-finalize-negative-control' (-not ($observer.Contains('DrSummarized = false'))) 'the summary flag is one-way'
 
+# Boss 卡与 Boss 血条是同一个 controller 上的东西，而原生入场按 HealthHaver.bossHealthBar 选
+# controller（decompiled/GenericIntroDoer.cs:577-588）：VerticalBar -> bossControllerSide。
+# DraGun 的 prefab 是 bossHealthBar=5( VerticalBar )，只读 bossController 必然报 card=0。
+Check 'fixture-card-probe-covers-vertical-bar' ($fixtureShared.Contains('root.bossControllerSide')) 'the intro-card probe checks the vertical-bar controller native uses for this Boss'
+Check 'fixture-card-probe-covers-secondary-bar' ($fixtureShared.Contains('root.bossController2')) 'the intro-card probe checks the secondary-bar controller too'
+Check 'fixture-card-probe-single-controller-gone' (-not ($fixtureShared.Contains('.GetValue(root.bossController)'))) 'the bossController-only read is gone'
+# 客机体读数的 key 必须与产品自己采样的 key 相同（frame.id -> enemyStates[id].actor）。
+Check 'driver-binds-replica-by-frame-id' ((Has $driver 'BpDrBossFrames()') -and (Has $driver 'bpDrReplicaKey')) 'the peer meter binds to the same (frame id, enemyStates) pair the product samples'
+Check 'driver-reports-wire-id' ($observer.Contains('replicaBinding=')) 'the replica reading prints its wire id so it can be matched to a BOSS-ANIM line'
+Check 'driver-replica-key-negative-control' (-not ($driver.Contains('bpDrReplicaKey = -2'))) 'the binding key is never rewritten to a sentinel'
+
 $result = [ordered]@{
     schema = 1
     status = $(if ($failed.Count) { 'FAIL' } else { 'PASS' })

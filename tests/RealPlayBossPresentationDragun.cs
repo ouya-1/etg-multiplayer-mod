@@ -70,6 +70,7 @@ public sealed partial class RealPlayProbe
     private static readonly FieldInfo BpDrTransitionDummyField = AccessTools.Field(typeof(DraGunController), "m_transitionDummy");
     private static readonly FieldInfo BpDrNearDeathStateField = AccessTools.Field(typeof(DraGunNearDeathBehavior), "m_state");
     private static readonly FieldInfo BpDrEnemyStatesField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "enemyStates");
+    private static readonly FieldInfo BpDrBossFramesField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "bossFrames");
     private static readonly FieldInfo BpDrIntroStreamsField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "dragunIntroStreams");
     private static readonly FieldInfo BpDrChildrenField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "bossChildren");
     private static readonly FieldInfo BpDrRetirementsField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "bossChildrenRetirements");
@@ -103,6 +104,8 @@ public sealed partial class RealPlayProbe
     private PlayerController bpDrPlayer;
     private AIActor bpDrActor;
     private AIActor bpDrReplica;
+    // Wire id this meter is bound to; the product reads the same (frame id -> enemyStates entry) pair.
+    private int bpDrReplicaKey = -1;
     private GenericIntroDoer bpDrIntro;
     private DraGunIntroDoer bpDrSpecific;
     private DraGunController bpDrController;
@@ -1116,6 +1119,28 @@ public sealed partial class RealPlayProbe
         // and t6 showed that one with rendererEnabled=0 while the product saw bodyOn=1 on another -
         // a body=0 that says nothing about the product. Prefer a live record whose renderer is on,
         // then fall back to a deterministic pick so the choice is reproducible.
+        // Bind by the same key the product uses. `bossFrames` holds one entry per wire id and the
+        // product samples `enemyStates[id].actor` for each - so a peer-side reading is only
+        // comparable to BOSS-ANIM if it reads that same pair. Enumerating `enemyStates` and taking
+        // the first guid match instead is what made body=0 unfalsifiable.
+        IDictionary frames = BpDrBossFrames();
+        if (frames != null)
+        {
+            foreach (DictionaryEntry frameEntry in frames)
+            {
+                if (!(frameEntry.Key is int)) continue;
+                int id = (int)frameEntry.Key;
+                if (!states.Contains(id)) continue;
+                AIActor candidate = Member<AIActor>(states[id], "actor");
+                if (candidate == null || candidate.IsGone) continue;
+                if (!String.IsNullOrEmpty(bpDrGuid) && candidate.EnemyGuid != bpDrGuid) continue;
+                if (String.IsNullOrEmpty(bpDrGuid) && !BpDrLooksLikeDragun(candidate)) continue;
+                if (bpDrReplicaKey < 0) bpDrReplicaKey = id;
+                else if (id != bpDrReplicaKey) continue;
+                bpDrReplica = candidate;
+                return;
+            }
+        }
         AIActor fallback = null;
         int fallbackId = int.MaxValue;
         foreach (DictionaryEntry entry in states)
@@ -1260,6 +1285,13 @@ public sealed partial class RealPlayProbe
     }
 
     private IDictionary BpDrEnemyStates() { return BpDrFieldDictionary(BpDrEnemyStatesField); }
+
+    // The product binds its own body reading to `enemyStates[frame.id]` (src/EtgMultiplayerBosses.cs:614-625):
+    // for each boss frame key it looks that key up and samples `state.actor`. A meter that picks any
+    // other record carrying the same guid can report body=0 while the product reports bodyOn=1 for a
+    // different object with identical identity - an unfalsifiable mismatch (issue 92: five windows,
+    // 920 peer samples, body=1 never once, while BOSS-ANIM said bodyOn=1 throughout).
+    private IDictionary BpDrBossFrames() { return BpDrFieldDictionary(BpDrBossFramesField); }
 
     private bool BpDrDeathViewPresent()
     {

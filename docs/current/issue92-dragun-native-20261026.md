@@ -254,6 +254,57 @@ A: BOSS-FIXTURE done role=A … problem=- elapsed=356.4
 `static-gate.ps1` 增 7 项（49 → 57），含一条负控（`DrSummarized` 必须单向）；
 变异已验：删掉 `DrStarted` 守卫 → `observer-finalize-requires-start` 变红。
 
+### 2.11 Boss 卡探针只读一个 controller（主机 `card=0` 五窗恒定）
+
+t2/t4/t5/t6/t7 五个窗里，主机侧 `intro seen=1 … card=0 bar=1`，客机侧 `card=1 bar=1`：
+
+```
+t2 A card=0  t4 A card=0  t5 A card=0  t6 A card=0  t7 A card=0
+t2 B card=1  t4 B card=1  t5 B card=1  t6 B card=1  t7 B card=1
+```
+
+对照其它 Boss 车道（#88 `#85` `#89`）主机全部 `card=1`，所以这不是「主机根本没有 boss 卡」，
+而是**只有 High Dragun 读不到**。根因在资源属性，不在产品：
+
+| 证据 | 值 |
+| --- | --- |
+| UnityPy 实读 `DraGun.prefab` 的 `HealthHaver.bossHealthBar` | **5 = VerticalBar** |
+| 其它 Boss（`BulletKing`/`Beholster`/`HighPriest`/`GatlingGull`…） | 1 = MainBar |
+| 原生选 controller：`decompiled/GenericIntroDoer.cs:577-588` | `VerticalBar → bossControllerSide`，`SecondaryBar → bossController2`，否则 `bossController` |
+| 夹具探针旧写法 | 只读 `root.bossController` |
+
+⇒ DraGun 的 boss 卡与血条都在 `bossControllerSide` 上，探针读主 controller 必然 `card=0`。
+`BossFixtureBarVisible()` 读的是 `GameUIRoot.BossHealthBarVisible`（跨三个 controller 的聚合），
+所以 `bar=1` 一直是对的 —— 两个读数不一致本身就是这条缺陷的指纹。
+
+**全域影响**（UnityPy 枚举 44 个带血条的 Boss prefab，`bossHealthBar != 1` 的）：
+`AdvancedDraGun`、`MetalGearRat`、`DemonWall`、`Megalich`、`BossFinalBullet_Agunim`、
+`BossFinalRogue`（5=VerticalBar）；`AK47`/`DesertEagle`/`Shotgun`/`Uzi`/`BulletBrosShades`
+（3=CombinedBar）；`BlocknerMiniboss`/`Fusebomb`/`PhantomAgunim`（6=SubbossBar）。
+凡是这些 Boss 的票，共用夹具的 `card` 读数都会假红。**修在共享夹具里，所有票一起受益。**
+
+修：`BossFixtureCardVisible()` 依次查 `bossController` / `bossController2` / `bossControllerSide`。
+
+### 2.12 客机副本绑定键与产品不同（`body=0` 不可证伪）
+
+客机侧五窗 920 条 `DRAGUN-CLIENT` 采样里 `body=1` **一次都没有**，而产品自己的
+`BOSS-ANIM` 在同一时刻报 `bodyOn=1`（`sprite=57/59` 在变，说明它读的 actor 是活的）。
+
+两侧读的不是同一个东西。产品按 `bossFrames` 的 id 逐个查 `enemyStates[id].actor`
+（`src/EtgMultiplayerBosses.cs:610-625`），而夹具旧写法是**遍历 `enemyStates` 取第一条 guid 命中**。
+客机上同一个 guid 有多条记录（t6 见到 id=25/37/50，产品采的是 id=27）。
+
+t7 的取证已经证明这不是"客机没画"：夹具绑定的副本 `spriteId` 在 57/59 之间变化，
+与产品 `BOSS-ANIM sprite=57/59` 完全一致 —— 是同一个 prefab 的另一个实例。
+
+修：`BpDrResolveReplica()` 先按 `bossFrames` 的 id 取 `enemyStates[id].actor`，
+首次绑定后 `bpDrReplicaKey` 固定，后续只认这个 id；找不到再退回原来的兜底。
+读数行加 `replicaBinding=wireId=<id> instanceId=<id>`，让每条 `DRAGUN-CLIENT`
+都能与某条 `BOSS-ANIM` 一一对上，而不是靠 guid 猜。
+
+`static-gate.ps1` 49 → 63（新增 6 项，含 1 条负控），两条修都经变异验证
+（改坏 `bossControllerSide` / 改坏 `bpDrReplicaKey` 都会让门变红）。
+
 ## 5. 未关闭的产品缺陷（本票暴露，需单独立项）
 
 ### 5.1 客机 `Dungeon.PlaceWallMimics` 崩溃（t1）
