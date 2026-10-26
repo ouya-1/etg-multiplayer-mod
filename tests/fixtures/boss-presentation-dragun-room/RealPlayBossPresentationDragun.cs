@@ -99,7 +99,16 @@ public sealed partial class RealPlayProbe
             // Role-scoped: the client never runs the authority sampler, so DrHostDeathViewSeen and
             // DrHostRetired stay false on the peer and the old condition could only ever be met on
             // the host. The peer's death edge is its own replica removal, and it holds on that.
-            bool deathEdge = role == "A" ? DrHostDeathViewSeen : DrClientDeathSeen;
+            // The authority never sets a boss death *view*: `src/EtgMultiplayerBossDeathView.cs:78`
+            // returns immediately unless IsClient, so the client-side death-view stream that
+            // DrHostDeathViewSeen reads is structurally null on the host. Using it as the authority's
+            // death edge left postDeathUntil at -1 forever, so the loop never took its post-death
+            // exit and the observer was killed by the runner before summarizing (issue 92 t5: host
+            // reached hp=0.0 and published the death bridge, but no DRAGUN-RESULT was ever printed).
+            // The authority's own death edge is its health reaching zero / the death dummy running.
+            bool deathEdge = role == "A"
+                ? (DrHostDead || DrHostDeathViewSeen)
+                : DrClientDeathSeen;
             bool retired = role == "A" ? DrHostRetired : DrClientRetired;
             if (deathEdge && postDeathUntil < 0f) postDeathUntil = Time.realtimeSinceStartup + 20f;
             // Retirement is the last phase the receipt can carry; do not exit before a retirement
