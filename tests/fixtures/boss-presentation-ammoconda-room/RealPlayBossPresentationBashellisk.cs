@@ -15,6 +15,10 @@ public sealed partial class RealPlayProbe
 {
     private static readonly BossPresentationFixtureObservation BashelliskObservation = new BossPresentationFixtureObservation();
     private static readonly BashelliskObservationState BashelliskState = new BashelliskObservationState();
+    // Teardown may stop and close the meter; these make the close idempotent and stop a path that
+    // never started the observation from publishing anything.
+    private static bool BashelliskStarted;
+    private static bool BashelliskSummarized;
 
     private static void RegisterBossFixtureObserver()
     {
@@ -26,7 +30,13 @@ public sealed partial class RealPlayProbe
         delegate(RealPlayProbe probe, RoomHandler room) {
             return probe.ObserveBashelliskPresentation(room);
         },
-        BashelliskObservation);
+        BashelliskObservation,
+        // #85 M3c4: a coroutine still running when the process quits never reaches its own
+        // `finally`. M3c/M3c2/M3c3 all closed with `closeReason=MISSING(close)` and `RESULT=0`
+        // although the death edge had been accepted (edge at 43.9 s; the 55 s fallback would have
+        // needed 98.9 s while the window lasted 136.7 s). The shared fixture hands the meter a
+        // teardown hook; close and summarize from there so the measured window is never discarded.
+        delegate(RealPlayProbe probe) { probe.FinalizeBashelliskObservation(); });
     }
 
     // >>> selfcheck-state
@@ -188,6 +198,10 @@ public sealed partial class RealPlayProbe
         public void Client(BashelliskClientSample sample, float now)
         {
             Now = now;
+            // The peer's window is measured by the same counter as the authority's. Without this the
+            // receipt printed `samples=0` for a peer that had been sampling all along, which reads as
+            // "the peer never ran" and hides both the frames and the retirement it did observe.
+            Samples++;
             if (!sample.ReplicaPresent)
             {
                 if (ClientSeen && ClientFramesMax > 0 && ClientPartsMax > 0) ClientRetired = true;
@@ -370,6 +384,7 @@ public sealed partial class RealPlayProbe
 
     private IEnumerator ObserveBashelliskPresentation(RoomHandler room)
     {
+        BashelliskStarted = true;
         // #86 capability: the shared fixture now writes the fixture-health triple to the receipt top
         // level. Supply the real values the shared #314 path enforces (max 100, not requested, no refill);
         // a driver that stays silent would leave MISSING(...) in the receipt.
@@ -455,6 +470,15 @@ public sealed partial class RealPlayProbe
             BashelliskState.CloseStages("teardown");
             SummarizeBashelliskObservation();
         }
+    }
+
+    // Teardown hook (registered with the shared fixture). Idempotent through CloseStages and the
+    // summary guard: a meter that already closed keeps its first close reason and publishes once.
+    internal void FinalizeBashelliskObservation()
+    {
+        if (!BashelliskStarted) return;
+        BashelliskState.CloseStages("teardown");
+        SummarizeBashelliskObservation();
     }
 
     private void SampleBashellisk(RoomHandler room, float now)
@@ -629,8 +653,24 @@ public sealed partial class RealPlayProbe
         BashelliskState.Client(sample, now);
     }
 
+    // N1 input. The shared fixture owns the intro/card/bar sampling (BossFixtureIntroSeen /
+    // BossFixtureIntroStartFrame / BossFixtureIntroEndFrame / BossFixtureClientPhases /
+    // BossFixtureClientIntroSprites); this meter only reads them. Without this call N1 reported
+    // `seen=0` on BOTH ends in the same window where the fixture's own line said `seen=1 card=1`
+    // (native-85 window, 2026-10-26), which is a meter gap, not a product one.
+    private void RefreshBashelliskIntroState()
+    {
+        try
+        {
+            BashelliskState.Intro(BossFixtureIntroSeen, BossFixtureIntroStartFrame, BossFixtureIntroEndFrame,
+                BossFixtureClientPhases.Count, BossFixtureClientIntroSprites.Count);
+        }
+        catch (Exception error) { BossFixtureLogBoth("BASHELLISK-INTRO-READ-FAILED " + error.GetType().Name + " " + error.Message); }
+    }
+
     private void PublishBashelliskObserved()
     {
+        RefreshBashelliskIntroState();
         WriteBashelliskObservation();
     }
 
@@ -657,6 +697,11 @@ public sealed partial class RealPlayProbe
 
     private void SummarizeBashelliskObservation()
     {
+        // One summary per window: the loop's own exit and the teardown hook can both reach here
+        // (the hook exists because the loop may be killed), and publishing twice would rewrite the
+        // receipt the first close already decided.
+        if (BashelliskSummarized) return;
+        BashelliskSummarized = true;
         WriteBashelliskObservation();
         string n1, n2, n3, n4, n5, notes;
         BashelliskState.Summarize(out n1, out n2, out n3, out n4, out n5, out notes);

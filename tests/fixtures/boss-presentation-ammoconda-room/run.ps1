@@ -48,7 +48,10 @@ $arguments = [ordered]@{
     RoutePlan = $(if ($RoutePlan) { [IO.Path]::GetFullPath($RoutePlan) } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'route.json') -PathType Leaf) { (Join-Path $PSScriptRoot 'route.json') } else { '' })
     CameraView = $CameraView
     RoleCount = 2
-    FloorCount = [int]$config.targetFloor
+    # tests/run_real_play_probe.ps1:263 requires boss-room-entry to run exactly two floors. Binding
+    # this to targetFloor would break the contract for every Boss above floor 2 and does not describe
+    # the route: the fixture descends from floor 1 to the target through the native elevator.
+    FloorCount = 2
     FreshHost = $false   # host save isolation is explicit; no silent switch
     TimeoutSeconds = $TimeoutSeconds
 }
@@ -107,7 +110,12 @@ try {
         if ($receipts.Count -eq 2 -and $receipts.A.roomEntry.room.dungeonSha -ne $receipts.B.roomEntry.room.dungeonSha) { $transport = $false }
         $expectPin = $false
         if ($config.PSObject.Properties.Name -contains 'pinBossRoom') { $expectPin = [bool]$config.pinBossRoom }
-        foreach ($receipt in $receipts.Values) {
+        # Pin is host authority: the shared fixture records pinAuthority=client(n/a) and pinUsed=false
+        # on the peer because the selection is the host's. Demanding pinUsed==pinBossRoom on both ends
+        # failed every peer window regardless of the product (#86 recorded the same defect).
+        foreach ($role in @('A','B')) {
+            if (-not $receipts.Contains($role)) { $transport = $false; continue }
+            $receipt = $receipts.$role
             $entry = $receipt.roomEntry
             # FullSerializer emits the second fourLines occurrence as {"$ref":...}; fall back
             # to the receipt-level copy before judging, otherwise every pin window looks false.
@@ -116,14 +124,33 @@ try {
             if ($null -eq $entry -or $receipt.test_id -ne $id -or $receipt.issue -ne [int]$config.issue -or
                 $entry.transport.floorAfter -ne [int]$config.targetFloor -or $entry.room.roomName -ne $config.expectedRoom.name -or
                 $entry.room.bossGuid -ne $config.bossGuid -or $entry.transport.normalRoomsCleared -ne 0 -or
-                $entry.transport.pinUsed -ne [bool]$config.pinBossRoom -or $entry.transport.forbidden -ne 'none' -or
+                ($role -eq 'A' -and $entry.transport.pinUsed -ne [bool]$config.pinBossRoom) -or
+                ($role -ne 'A' -and ([string]$entry.transport.pinAuthority) -eq 'host') -or
+                $entry.transport.forbidden -ne 'none' -or
                 $entry.problem -ne '-' -or $four.room -ne $true -or
                 $four.gather -ne $true -or $four.introCardBar -ne $true) { $transport = $false }
         }
         if ($transport -and -not $ObserveOnly) {
             $transport = @($receipts.Values | Where-Object { $_.transportPassed -eq $true }).Count -eq 2
         }
-        $presentation = $transport -and @($receipts.Values | Where-Object { $_.observation.status -eq 'PASS' }).Count -eq 2
+        # A read-only observer never writes PASS: its status is always
+        # `INCOMPLETE(native-readings-recorded; ...)` and the judgment lives in the published N1..N5.
+        # Judging `status -eq 'PASS'` marked every real window red (#89 recorded the same defect).
+        # What this wrapper can prove without re-deriving the ticket matrix: every phase the meter was
+        # asked to observe produced a reading, and no reading is an `unobserved(input-missing:...)`.
+        $presentation = $transport -and @($receipts.Values | Where-Object {
+            $obs = $_.roomEntry.observation
+            if ($null -eq $obs) { $false } else {
+                $phases = @('N1','N2','N3','N4','N5')
+                $bad = $false
+                foreach ($name in $phases) {
+                    $text = [string]$obs.PSObject.Properties[$name].Value
+                    if ([string]::IsNullOrWhiteSpace($text)) { $bad = $true; break }
+                    if ($text.Contains('input-missing:')) { $bad = $true; break }
+                }
+                -not $bad
+            }
+        }).Count -eq 2
         $status = if ($runnerError) { 'INCOMPLETE(compile-or-runner-error)' } elseif (-not $LaunchGame) { 'COMPILE_OK_NOT_LAUNCHED' } elseif ($transport -and $presentation) { 'NATIVE_OBSERVED_REVIEW_REQUIRED' } elseif ($ObserveOnly) { 'INCOMPLETE(observe-only)' } elseif ($transport) { 'INCOMPLETE(native-presentation-not-implemented)' } else { 'INCOMPLETE(native-transport-or-runner)' }
         $result = [ordered]@{
             schema = 1; test_id = $id; issue = [int]$config.issue; status = $status

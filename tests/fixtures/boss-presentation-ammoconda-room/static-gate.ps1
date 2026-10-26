@@ -81,6 +81,17 @@ try {
     if (Test-Path -LiteralPath (Join-Path $selfDir 'selfcheck.json')) { $selfStatus = (Get-Content -LiteralPath (Join-Path $selfDir 'selfcheck.json') -Raw | ConvertFrom-Json).status }
 } catch { $selfExit = 127 }
 Check 'observer-selfcheck' ($selfExit -eq 0 -and $selfStatus -eq 'PASS') ('exit=' + $selfExit + ' status=' + $selfStatus)
+# M3c/M3c2/M3c3 all closed with `closeReason=MISSING(close)` because a coroutine still running at
+# process exit never reaches its own `finally`. The meter must therefore own a teardown hook, and
+# the hook must be idempotent so a window cannot publish two summaries.
+$driverText = [IO.File]::ReadAllText((Join-Path $fixtureDir 'RealPlayBossPresentationBashellisk.cs'))
+$sharedText = [IO.File]::ReadAllText((Join-Path $root 'tests/RealPlayBossPresentationFixture.cs'))
+Check 'teardown-hook-registered' ($driverText.Contains('FinalizeBashelliskObservation();')) 'the meter registers a teardown hook with the shared fixture'
+Check 'teardown-hook-implemented' ($driverText.Contains('internal void FinalizeBashelliskObservation()')) 'the meter implements the hook'
+Check 'teardown-hook-guarded-by-start' ($driverText.Contains('if (!BashelliskStarted) return;')) 'a run that never started the meter publishes nothing'
+Check 'summary-is-idempotent' ($driverText.Contains('if (BashelliskSummarized) return;')) 'loop exit and teardown cannot publish two summaries'
+Check 'fixture-runs-hook-before-final-snapshot' ($sharedText.IndexOf('BossFixtureFinalizeObserver();') -lt $sharedText.IndexOf('BossFixturePublishSnapshot("teardown", true)')) 'the shared fixture closes the meter before the final snapshot'
+Check 'teardown-hook-negative-control' (-not ($driverText.Contains('BashelliskSummarized = false'))) 'the summary flag is one-way'
 if (Test-Path -LiteralPath $selfDir) { Remove-Item -LiteralPath $selfDir -Recurse -Force -ErrorAction SilentlyContinue }
 $result = [ordered]@{schema=1;status=$(if($failed.Count){'FAIL'}else{'PASS'});testId=$id;checks=$checks.Count;failures=@($failed);nativeExecution=$false;rows=$checks}
 if ($Out) { New-Item -ItemType Directory -Path $Out -Force | Out-Null; $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Out 'static-gate.json') -Encoding utf8NoBOM }

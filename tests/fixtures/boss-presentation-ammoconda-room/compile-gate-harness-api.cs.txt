@@ -28,7 +28,8 @@ public sealed partial class RealPlayProbe
     private static BossPresentationFixtureIdentity BossFixtureRegistrationIdentity;
     private static void RegisterBossPresentationFixture(BossPresentationFixtureIdentity identity,
         Func<RealPlayProbe, RoomHandler, IEnumerator> observer,
-        BossPresentationFixtureObservation observation) { }
+        BossPresentationFixtureObservation observation,
+        Action<RealPlayProbe> finalize = null) { }
 
     [Serializable]
     public sealed class BossPresentationFixtureIdentity
