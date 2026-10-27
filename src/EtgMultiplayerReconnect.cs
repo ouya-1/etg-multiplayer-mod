@@ -172,6 +172,16 @@ namespace EtgMultiplayer
                 && (clientRecoveryRequired || clientHostResumeRequired || mySlot == 0 || sinceLastRx > 2f); }
         }
 
+        // 2026-10-27（客机体验）：只有真正的恢复/续局流程才让客机整体静音。下行短暂静默
+        // （sinceLastRx > 2s，Wi-Fi/路由抖一下就会出现）时，姿态与心跳照发：它们是可替换的最新状态，
+        // 照发既保活 NAT 映射，也让主机和队友继续看到客机在动，而不是冻在原地。
+        // 拾取、射击租约、NPC/祭坛等事务类操作仍按 ClientRecoveryBlocked 整体挡住，语义不变。
+        private bool ClientUplinkMuted
+        {
+            get { return recoveryRuntimeEnabled && IsClient && sessionStarted
+                && (clientRecoveryRequired || clientHostResumeRequired || mySlot == 0); }
+        }
+
         private void InitializeRecovery()
         {
             // 定长包布局自检（§11.91 的教训在这一条链上又犯了一次）：握手的 vitals 区必须装得下

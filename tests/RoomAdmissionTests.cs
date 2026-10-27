@@ -242,6 +242,9 @@ namespace EtgMultiplayer
             public PeerHandle handle;
             public RemotePoseGate poseGate = new RemotePoseGate();
             public PositionSampleHistory history = new PositionSampleHistory();
+            // 2026-10-27 播放缓冲：ApplyRemotePose 经 FeedPlayout 喂这两项（真实类型来自 src/EtgMultiplayerPlayout.cs）。
+            public readonly PlayoutClock playoutClock = new PlayoutClock();
+            public readonly PlayoutHistory playoutHistory = new PlayoutHistory();
         }
         private static int checks, failures;
         private static void Check(bool ok, string name)

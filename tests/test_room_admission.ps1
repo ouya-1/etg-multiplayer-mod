@@ -7,7 +7,7 @@ $null = New-Item -ItemType Directory -Path $inputDirectory
 $names = @('EtgMultiplayerRoomAdmission.cs', 'EtgMultiplayerRoomFootprintWire.cs', 'EtgMultiplayerRoomMusic.cs',
     'EtgMultiplayerRooms.cs', 'EtgMultiplayerSession.cs', 'EtgMultiplayerTargets.cs',
     'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerSampleHistory.cs',
-    'EtgMultiplayerMod.cs')
+    'EtgMultiplayerMod.cs', 'EtgMultiplayerPlayout.cs')
 if (Test-Path -LiteralPath (Join-Path $project 'src/EtgMultiplayerRoomEntryScope.cs')) {
     $names += 'EtgMultiplayerRoomEntryScope.cs'
 }
@@ -45,6 +45,10 @@ foreach ($name in @('ResetRemotePoseSpatialState', 'ResetRemotePoseState', 'Rele
     'PayloadHash', 'PosePayloadHash', 'ApplyRemotePose', 'LogPoseAvailability')) {
     $pieces.Add((Extract-Method (Read-Input 'EtgMultiplayerSession.cs') $name))
 }
+# 2026-10-27：ApplyRemotePose 把已准入的姿态喂进播放缓冲（FeedPlayout，源码若有就一起切出）。
+if ([regex]::IsMatch((Read-Input 'EtgMultiplayerSession.cs'), '(?m)^        private static void FeedPlayout\(')) {
+    $pieces.Add((Extract-Method (Read-Input 'EtgMultiplayerSession.cs') 'FeedPlayout'))
+}
 $pieces.Add('} }')
 $extracted = Join-Path $run 'RoomMethods.cs'
 [IO.File]::WriteAllText($extracted, ($pieces -join "`r`n"))
@@ -52,7 +56,7 @@ $extracted = Join-Path $run 'RoomMethods.cs'
     sha256 = (Get-FileHash -LiteralPath $extracted).Hash }) |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'source-manifest.json') -Encoding utf8
 $sources = @($extracted) + @(@('EtgMultiplayerRoomAdmission.cs', 'EtgMultiplayerRoomFootprintWire.cs', 'EtgMultiplayerRoomMusic.cs',
-    'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerSampleHistory.cs',
+    'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerSampleHistory.cs', 'EtgMultiplayerPlayout.cs',
     'RoomAdmissionTests.cs', 'RoomAdmissionIntegrationTests.cs', 'RoomEntryScopeTests.cs') | ForEach-Object { Join-Path $inputDirectory $_ })
 if ($names -contains 'EtgMultiplayerRoomEntryScope.cs') { $sources += Join-Path $inputDirectory 'EtgMultiplayerRoomEntryScope.cs' }
 $core = Join-Path (Split-Path -Parent $project) 'BepInEx/core'
