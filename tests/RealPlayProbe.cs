@@ -1034,6 +1034,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 "NativeRoomVisibilityEngagementGuard", true);
             AuditNativeHook(evidence, typeof(PlacedBlockerConfigurable), "ConfigureOnPlacement",
                 "NativeQuarantineBlockerPrefix", true);
+            AuditNativeHook(evidence, typeof(WallMimicController), "ConfigureOnPlacement",
+                "QuarantinedPlacementPrefix", true);
             AuditNativeHook(evidence, typeof(DraGunController), "BlockPitTiles", "ReplicaDragunPitPrefix", true);
             AuditNativeHook(evidence, typeof(AIActor), "ForceDeath", "ReplicaDeathAuthorityPrefix", true);
             AuditNativeHook(evidence, typeof(AIActor), "HandleRewards", "ReplicaDeathAuthorityPrefix", true);

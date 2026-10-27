@@ -35,6 +35,7 @@ namespace UnityEngine
         }
     }
     public class Renderer : MonoBehaviour { }
+    public struct Vector3 { public float x, y, z; }
     public static class Time { public static float unscaledTime; }
 }
 namespace Dungeonator { public class RoomHandler { } }

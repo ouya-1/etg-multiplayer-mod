@@ -705,6 +705,8 @@ namespace EtgMultiplayer
         private readonly HashSet<string> loggedDummyTypes = new HashSet<string>();
         // 已流放的本地生成实体（实例 id）：`AIActor.OnEnable` 会重复触发，位移只能叠加一次。
         private readonly HashSet<int> exiledActors = new HashSet<int>();
+        // Native placement configuration reads positions with this exile undone (#343).
+        internal static readonly Vector3 NativeEnemyExileOffset = new Vector3(500f, 500f, 0f);
         // 复制体补回原生表现初始化的计数（描边光 / 影子对象），进 diag 读数。
         private long replicaOutlinesRestored;
         private long replicaShadowsRestored;
@@ -1254,6 +1256,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Environment hooks failed: " + e); }
                 try { InstallNativeEnemyObstacleHooks(h); }
                 catch (Exception e) { LogBoth("Native quarantine obstacle hooks failed: " + e); }
+                try { InstallNativeEnemyPlacementHooks(h); }
+                catch (Exception e) { LogBoth("Native quarantine placement hooks failed: " + e); }
                 try { InstallEnemyReplicaLifecycleHooks(h); }
                 catch (Exception e) { LogBoth("Enemy replica lifecycle hooks failed: " + e); }
                 try { InstallCompanionAdmissionHooks(h); }
@@ -2384,7 +2388,11 @@ namespace EtgMultiplayer
                     if (quarantine == null) quarantine = actor.gameObject.AddComponent<NativeEnemyQuarantine>();
                     quarantine.enabled = true;
                     quarantine.Suppress();
-                    if (firstExile) actor.transform.position += new Vector3(500f, 500f, 0f);
+                    if (firstExile)
+                    {
+                        actor.transform.position += NativeEnemyExileOffset;
+                        quarantine.ExileOffset += NativeEnemyExileOffset;
+                    }
                     return;
                 }
 
