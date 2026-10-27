@@ -244,3 +244,19 @@ Unity 自己跑那条子协程，父协程在那段时间**不会** `MoveNext`�
 夹具异常、空读数、只到对白、或被 watchdog 中断的窗口均不通过。
 
 音频转 #334；不能用音频延期代替上述任何非音频验收。正式插件未部署。
+
+## 7. 独立核验（2026-10-27，wf-verifier / Opus 5.5，只读静态）
+
+| 断言 | 结论 | 依据 |
+| --- | --- | --- |
+| C1 专用死亡分支先于通用反射 | confirmed | `EtgMultiplayerBossDeath.cs:133-137` 分支、`:147-164`；`EtgMultiplayerGuideDeathReplay.cs:205-207` 不调 `OnBossDeath`、`:212-271` 自播 death clip 后跑 `HandleBossKilled` |
+| C2 三处持久化写入只在本段同步 MoveNext 内拦截 | confirmed | `EtgMultiplayerGuideDeathReplay.cs:55-63`、`:140-143` 与 `:339-344`；`GuideClientEndingPrefix` `:72-81` 对其它客机结局仍拒绝 |
+| C3 客机狗 NRE 根因与修复 | confirmed | `decompiled/GuidePastController.cs:155-166`；修复 `EtgMultiplayerGuideDeathReplay.cs:95-138` |
+| C4 OnDestroy 期读 `GameManager.Instance` 会新建实例 | confirmed（路径）/ **unverified**（Steam 二次初始化的静态依据） | 调用链 `EtgMultiplayerMod.cs:8186→8199→4718→EtgMultiplayerBosses.cs:1523`，`HasInstance` 在 `:364`/`:421`；静态侧只有 `:416-420` 的注释支持，未核到 `GameManager.cs:351-370` 的初始化副作用本身 |
+| C5 credits 需 Unity 自有等待谓词 | confirmed | `decompiled/GuidePastController.cs:327` 嵌套 `StartCoroutine`；`EtgMultiplayerBossNativePresentationDriver.cs:110-119` 只累加 `elapsed`，`:128` 判 Stalled、`:127` 总预算仍生效 |
+| C6 夹具用 `OneAxisInputWasPressed` 前缀注入对白 | unverifiable（静态） | `RealPlayBossPresentationHunterPast.cs:144-179` 路径存在，但「不改变产品行为」无法从代码静态证明；需靠原生 `drSpoken=3` 与 `m_hasTriggeredBoss=True` 的行为证据 |
+| C7 三处 hold 早退均限定 Past 路线 | confirmed | `RealPlayBossPresentationFixture.cs:1638`、`:1920`、`:1945`，均在 `:1935` 的 `BossFixturePastRoute` 门内 |
+
+无 refuted 项。C4 的 Steam 二次初始化部分不靠静态结论：`guide1` 原生在客机侧实际打出
+`Tried to Initialize the SteamAPI twice in one session!`，修复后 `dog2`/`end9` 两端该计数为 0，
+这是行为证据而非静态推断。

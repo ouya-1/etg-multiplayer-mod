@@ -1,5 +1,24 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-27：#110 猎人过去 Dr. Wolf 已收口合并
+
+#110 在真实 `fs_guide` Past 场景以候选 `1904EBE7B4E69E2C431A7D9AE2E90162F39A6F55939C5437005E559055DE4F72`
+取得双端 `NATIVE_OBSERVED_REVIEW_REQUIRED`、`error=-`，两份 `projectile-instance.json` 均落盘。
+A 端 `die` 226 帧、`childAnimatorOff=226`、`buffClip=True`、`buffed=1296`/`unbuffed=4236`/`wolfBuff=1522`；
+B 端 `die` 460 帧、`childAnimatorOff=460`、`endingCompleted=1`、`blockedWrites=3`、未写本地 Past 旗标。
+双端 `victorySettlement=True`、`timeTubeFinished=True`、`timeRestored=True`、`dogWarped=True`。
+
+三处**产品**修复：客机 `HandleDogGoingNuts` 在无本地同伴时不再解引用 `m_dog`（原为 NRE）；
+`RestoreGuideEnding`/`ObserveGuideEnding` 先读 `GameManager.HasInstance`（原为 OnDestroy 期新建
+`_GameManager(temp)` 致 SteamAPI 二次初始化）；`BossNativePresentationDriver` 增加 Unity 自有等待
+谓词（原把 credits 子协程误判 Stalled）。提交 `bf4d217c`，PR #358 → `0abd683b`；本地 HEAD 与
+`origin/main` 一致。独立核验：C1/C2/C3/C5/C7 confirmed，C4 路径 confirmed、Steam 二次初始化的
+静态依据 unverified（但 `guide1` 原生打出该错误、修复后计数为 0），C6 静态不可核验，无 refuted。
+清理：build 463 MB → 6 MB（回收 467,019,848 B 目录 + 2,148,079 B 过期 preflight 日志 +
+6,966,531 B 本轮临时日志）；`local/` 为 `prune_local.ps1` schema 2（`reviewCount=0`，
+`-Before` 只盘点不授权），列为 BLOCKED。详见
+[取证记录](issue110-hunter-past-death-20261027.md)。音频转 #334。
+
 ## 2026-10-27：Boss 音频统一归 #334
 
 用户明确：所有 Boss 表现票先不处理音频，音频统一由 #334 后续处理；若只剩音频未达标，
