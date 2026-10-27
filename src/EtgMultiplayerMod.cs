@@ -579,6 +579,8 @@ namespace EtgMultiplayer
         private byte mySlot;                // 0 = host, or unassigned client
 
         private bool panelOpen;
+        // 版本角标在左下角时面板不能压过去（EtgMultiplayerVersionBadge.cs 的角标宽度上限约 400）。
+        private const float ScreenshotPanelMaxWidth = 418f;
         private string ipField = "127.0.0.1";
         private float sinceLastRx = 999f;
         private float connectionRetryTimer;
@@ -7592,7 +7594,10 @@ namespace EtgMultiplayer
                 GUI.skin = UiTheme.PanelSkin();
                 try
                 {
-                    Rect win = new Rect(12, 12, Mathf.Min(440f, Screen.width - 24f), Mathf.Min(520f, Screen.height - 24f));
+                    // 2026-10-28：左下角现在是版本角标的位置（见 EtgMultiplayerVersionBadge.cs），面板宽度
+                    // 收到 418 留出整条竖带；再高也不低于角标上沿，避免盖住它。
+                    Rect win = new Rect(12, 12, Mathf.Min(ScreenshotPanelMaxWidth, Screen.width - 24f),
+                        Mathf.Min(520f, Screen.height - 24f));
                     GUI.Window(WindowId, win, DrawPanel, "联机面板  v" + PluginVersion +
                                (tag.Length > 0 ? "  [" + tag + "]" : ""));
                 }

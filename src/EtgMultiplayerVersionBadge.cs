@@ -23,6 +23,8 @@ namespace EtgMultiplayer
         // 后台线程写、主线程读；引用赋值是原子的，volatile 保证主线程看到的是写完的字符串。
         private static volatile string versionBadgeDllTag;
         private GUIStyle versionBadgeStyle;
+        // 左下角那一份：同样的字号，但左对齐（右侧那道黄铜边是它的收口）。
+        private GUIStyle versionBadgeLeftStyle;
         private string versionBadgeText, versionBadgeTextTag;
         private float versionBadgeWidth;
 
@@ -58,11 +60,30 @@ namespace EtgMultiplayer
             });
         }
 
+        // 2026-10-28 实机截图：右上角 28..46 这一段正好压在联机大厅的「返回」按钮（以及页签右侧控件）
+        // 上，角标盖住按钮。本页/面板/前厅集结有自己的版式时，角标改画在左下角——那块区域在
+        // 主菜单里是空的、在游戏里只有左下角小地图与 F9 面板的下沿；面板改窄到 ScreenshotPanelMaxWidth，
+        // 正是为了不压到它。判断只看本端已存在的界面页（不新建、不改版式）。
+        private const float VersionBadgeLeftMargin = 6f;
+        private const float VersionBadgeBottomMargin = 6f;
+
+        private bool VersionBadgeNeedsCornerClearance()
+        {
+            try
+            {
+                return (networkMenu != null && networkMenu.IsVisible)
+                    || (foyerLobbyPanel != null && foyerLobbyPanel.IsVisible)
+                    || panelOpen || settlementVisible;
+            }
+            catch (Exception) { return false; }
+        }
+
         private void DrawVersionBadge()
         {
             if (Event.current == null || Event.current.type != EventType.Repaint
                 || Screen.width < 160 || Screen.height < 60) return;
             string tag = versionBadgeDllTag;
+            bool leftCorner = VersionBadgeNeedsCornerClearance();
             if (versionBadgeStyle == null)
             {
                 versionBadgeStyle = new GUIStyle(GUI.skin.label);
@@ -71,6 +92,8 @@ namespace EtgMultiplayer
                 versionBadgeStyle.padding = new RectOffset(6, 6, 0, 0);
                 versionBadgeStyle.wordWrap = false;
                 versionBadgeStyle.normal.textColor = Color.white;
+                versionBadgeLeftStyle = new GUIStyle(versionBadgeStyle);
+                versionBadgeLeftStyle.alignment = TextAnchor.MiddleLeft;
             }
             if (versionBadgeText == null || !string.Equals(tag, versionBadgeTextTag))
             {
@@ -79,8 +102,13 @@ namespace EtgMultiplayer
                 versionBadgeWidth = Mathf.Ceil(versionBadgeStyle.CalcSize(new GUIContent(versionBadgeText)).x);
             }
             float width = Mathf.Min(versionBadgeWidth, Screen.width - 2f * VersionBadgeRightMargin);
-            Rect bounds = new Rect(Screen.width - VersionBadgeRightMargin - width, VersionBadgeTop,
-                width, VersionBadgeHeight);
+            Rect bounds;
+            if (leftCorner)
+                bounds = new Rect(VersionBadgeLeftMargin, Screen.height - VersionBadgeBottomMargin - VersionBadgeHeight,
+                    width, VersionBadgeHeight);
+            else
+                bounds = new Rect(Screen.width - VersionBadgeRightMargin - width, VersionBadgeTop,
+                    width, VersionBadgeHeight);
             Matrix4x4 matrix = GUI.matrix;
             Color color = GUI.color, content = GUI.contentColor;
             int depth = GUI.depth;
@@ -93,9 +121,11 @@ namespace EtgMultiplayer
                 GUI.DrawTexture(bounds, Texture2D.whiteTexture);
                 GUI.color = UiTheme.Brass;
                 GUI.DrawTexture(new Rect(bounds.x, bounds.y, 2f, bounds.height), Texture2D.whiteTexture);
+                GUI.color = UiTheme.Brass;
+                GUI.DrawTexture(new Rect(bounds.x + bounds.width - 2f, bounds.y, 2f, bounds.height), Texture2D.whiteTexture);
                 GUI.color = Color.white;
                 GUI.contentColor = UiTheme.WithAlpha(UiTheme.Ink, 0.9f);
-                GUI.Label(bounds, versionBadgeText, versionBadgeStyle);
+                GUI.Label(bounds, versionBadgeText, leftCorner ? versionBadgeLeftStyle : versionBadgeStyle);
             }
             finally
             {

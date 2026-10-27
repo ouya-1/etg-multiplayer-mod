@@ -108,7 +108,10 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     # Named-fixture route extension (tests-only): a frozen fixture.json route plus its identical
     # RoutePlan file, and the opt-in save-advance audit. Both default off; no legacy launch changes.
     [string]$RoutePlan = '',
-    [switch]$AllowSaveAdvance)
+    [switch]$AllowSaveAdvance,
+    # 2026-10-27 (refs #364 #365 #366): opt-in UI and remote-presentation evidence on the plain floor run --
+    # menu/foyer/F9 panel/settlement screenshots plus a same-run playout on/off motion A/B. Default off.
+    [switch]$UiCapture)
 # R25：TOUCHED_IN_SOURCE_SET 的可接受集只在这里定义一次；门会把这段函数原文抽出去 eval，
 # 保证「门用的判据」和「run 用的判据」是同一段代码，不是一个复述。
 # R24：三态判定也是纯函数（门 eval 同一段代码跑真值表），不靠「坏路径会抛」这种易归错因的旁证。
@@ -237,8 +240,14 @@ if ($HostRestart -and ($HostContinuationFault -or $RecoveryFault -ne 'None' -or 
 if ($HostRestartWorldMutation -and -not $HostRestart) { throw 'HostRestartWorldMutation requires HostRestart.' }
 if ($CombatResponse -and -not $FullRun) { throw 'CombatResponse requires the enhanced FullRun mode.' }
 if ($WaterFixture) { throw 'WaterFixture is retired after user acceptance; omit this switch.' }
-if ($NetworkProfile -ne 'Direct' -and (-not $FullRun -or $RelayRoot -or $IsolationOnly)) {
-    throw 'NetworkProfile impairment requires FullRun loopback UDP without RelayRoot or IsolationOnly.'
+if ($NetworkProfile -ne 'Direct' -and ((-not $FullRun -and -not $UiCapture) -or $RelayRoot -or $IsolationOnly)) {
+    throw 'NetworkProfile impairment requires FullRun or UiCapture loopback UDP without RelayRoot or IsolationOnly.'
+}
+if ($UiCapture -and ($FullRun -or $Combat -or $CombatResponse -or $Response -or $Round2 -or $Tables -or $PreplacedTables -or
+    $IsolationOnly -or $FloorProgression -or $BossRoomEntry -or $PickupHotfix -or $PickupSweep -or $RecoveryCompletion -or
+    $RecoveryRestart -or $RecoveryFault -ne 'None' -or $HostContinuationFault -or $HostRestart -or $HostRestartWorldMutation -or
+    $ProjectileCase -or $ProjectileInstance -or $RelayRoot -or $BossPresentationFixtureSource)) {
+    throw 'UiCapture is a separate plain-floor UI and remote-presentation evidence run.'
 }
 if ($FullRunRoute -ne 'Mainline' -and -not $FullRun) { throw 'FullRunRoute requires FullRun.' }
 if ($BossRushSkipPayment -and (-not $FullRun -or $FullRunRoute -ne 'BossRush')) { throw 'BossRushSkipPayment requires FullRun BossRush diagnostic mode.' }
@@ -612,7 +621,13 @@ if ($CompileOnly) {
                         'BashelliskDeathTransportTests.cs',
                         'BashelliskSelfCheck.cs',
                         'GlitchBeholsterCaseTests.cs',
-'BeholsterProjectileTests.cs')
+'BeholsterProjectileTests.cs',
+                        # 2026-10-27 (refs #364 #366): own runners test_haspos_availability / test_room_admission /
+                        # test_playout / test_version_badge compile these with their own csc invocation.
+                        'HasPosAvailabilityTests.cs','RoomAdmissionTests.cs','PlayoutTests.cs','VersionBadgeTests.cs',
+                        # Four-player fixture source (tests/r1-fixture-sources.txt): compiled into EtgFourPlayerScenario.dll by
+                        # run_four_player / run_r1_dungeon and by test_native_frame_wait_guard.ps1 -CompileFixture.
+                        'FourPlayerLobbyPresentationScenario.cs')
                     $offlineExcluded = @($touched | Where-Object { $_ -like '*.cs' } |
                         ForEach-Object { Split-Path -Leaf $_ } | Where-Object { $offlineSuiteNames -contains $_ })
                     if ($offlineExcluded.Count -gt 0) {
@@ -1111,7 +1126,7 @@ try {
         'RealPlayMouserPartsDeathInstance.cs',
         'RealPlayReplicaHitInstance.cs',
         'ProbeSaveIsolationPatcher.cs','ProbePlatformIsolationPatcher.cs','ProbePlatformPolicy.cs','ProbePlatformIsolation.cs',
-        'RealPlayBossPresentationFixture.cs','RealPlayBossPastFixture.cs','RealPlayBossRoutePlan.cs','RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayPickupSweep.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','BossAssemblyHandshake.cs','RealPlayFloorProgressionInstance.cs','RealPlayBossGullObservation.cs','TeammatePresentationCapture.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
+        'RealPlayBossPresentationFixture.cs','RealPlayBossPastFixture.cs','RealPlayBossRoutePlan.cs','RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayPickupSweep.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','BossAssemblyHandshake.cs','RealPlayFloorProgressionInstance.cs','RealPlayBossGullObservation.cs','TeammatePresentationCapture.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayUiNetCapture.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
         'RealPlaySteamRelay.cs','RealPlayRound2Environment.cs','DungeonAuthorityCodecChecks.cs',
         'RealPlayFrameLedger.cs','RealPlayMethodAllocSweep.cs','RealPlayCoroAllocSweep.cs',
         'RealPlayModInstrumentation.cs',
@@ -1223,6 +1238,7 @@ try {
         (Join-Path $inputs 'RealPlayFullRun.cs') `
         (Join-Path $inputs 'RealPlayBossRush.cs') `
         (Join-Path $inputs 'RealPlayFullRunCoop.cs') `
+        (Join-Path $inputs 'RealPlayUiNetCapture.cs') `
         (Join-Path $inputs 'RealPlayWaterFixture.cs') `
         (Join-Path $inputs 'RealPlayObstacleTrace.cs') `
         (Join-Path $inputs 'RealPlayDeathTrace.cs') `
@@ -1582,6 +1598,7 @@ try {
         if ($RelayRoot) { $argsList += @('-etgm-real-relay-root',"`"$RelayRoot`"") }
         if ($Combat) { $argsList += @('-etgm-real-combat','true','-etgm-godmode','false') }
         if ($FullRun) { $argsList += @('-etgm-real-full-run','true','-etgm-real-route',$FullRunRoute,'-etgm-godmode','false') }
+        if ($UiCapture) { $argsList += @('-etgm-real-ui-capture','true') }
         if ($FloorProgression) {
             $argsList += @('-etgm-floor-progression','true','-etgm-progression-floors',$ProgressionFloors.ToString(),
                 '-etgm-progression-seconds',$ProgressionSeconds.ToString(),'-etgm-godmode','false')
@@ -2068,7 +2085,7 @@ try {
                 hostContinuationFault=[bool]$HostContinuationFault;
                 hostRestart=[bool]$HostRestart;
                 hostRestartWorldMutation=[bool]$HostRestartWorldMutation;
-                differentCharacters=[bool]$DifferentCharacters; pickupHotfix=[bool]$PickupHotfix; pickupSweep=[bool]$PickupSweep; recoveryCompletion=[bool]$RecoveryCompletion; floorCount=$FloorCount; round2=[bool]$Round2; combat=[bool]$Combat; fullRun=[bool]$FullRun; fullRunRoute=$FullRunRoute; bossRushSkipPayment=[bool]$BossRushSkipPayment; expectedWorldCount=$(if ($FloorProgression) { $ProgressionFloors } elseif ($FullRun -and $FullRunRoute -eq 'Abbey') { 7 } else { $FloorCount }); response=[bool]$Response; combatResponse=[bool]$CombatResponse; relayRoot=$RelayRoot;
+                differentCharacters=[bool]$DifferentCharacters; pickupHotfix=[bool]$PickupHotfix; pickupSweep=[bool]$PickupSweep; recoveryCompletion=[bool]$RecoveryCompletion; floorCount=$FloorCount; round2=[bool]$Round2; combat=[bool]$Combat; fullRun=[bool]$FullRun; uiCapture=[bool]$UiCapture; fullRunRoute=$FullRunRoute; bossRushSkipPayment=[bool]$BossRushSkipPayment; expectedWorldCount=$(if ($FloorProgression) { $ProgressionFloors } elseif ($FullRun -and $FullRunRoute -eq 'Abbey') { 7 } else { $FloorCount }); response=[bool]$Response; combatResponse=[bool]$CombatResponse; relayRoot=$RelayRoot;
                 # Pilot (#91) whitelisted dual mode: the argv really carries floor progression, so the
                 # receipt must not claim the default 5/300 while launch.json says 4/120.
                 floorProgression=[bool]($FloorProgression -or $BossRoomEntry);

@@ -19,9 +19,13 @@ namespace EtgMultiplayer
         internal static Color WithAlpha(Color color, float alpha) { color.a = alpha; return color; }
     }
 
+    // 产品里这两个是 dfGUI 的 dfPanel；离线下只用到 IsVisible。
+    public sealed class DfPanelStub { public bool IsVisible; }
     public partial class EtgMultiplayerPlugin
     {
         public const string PluginVersion = "9.77.4";
+        private static DfPanelStub networkMenu, foyerLobbyPanel;
+        private static bool panelOpen, settlementVisible;
         private static int checks, failures;
         private static void Check(bool ok, string label)
         {
@@ -82,6 +86,30 @@ namespace EtgMultiplayer
             mod.DrawVersionBadge();
             Check(GUI.bounds.x >= 6 && GUI.bounds.width <= 200 - 12, "clamped on a narrow screen");
 
+            // 2026-10-28：联机大厅/前集结面板/联机面板/结算页显示时角标落到左下角（不压「返回」按钮），
+            // 其余时候仍在右上角。只读已有界面页的状态，不新建控件。
+            Screen.width = 960;
+            networkMenu = new DfPanelStub { IsVisible = true };
+            mod.DrawVersionBadge();
+            Check(GUI.bounds.x == 6 && GUI.bounds.y == 540 - 6 - 18, "left corner when the lobby page is up");
+            Check(GUI.style.alignment == TextAnchor.MiddleLeft, "left corner text aligns left");
+            networkMenu.IsVisible = false;
+            mod.DrawVersionBadge();
+            Check(GUI.bounds.x + GUI.bounds.width == 954 && GUI.bounds.y == 28, "right corner when nothing covers it");
+            foyerLobbyPanel = new DfPanelStub { IsVisible = true };
+            mod.DrawVersionBadge();
+            Check(GUI.bounds.x == 6, "left corner while the foyer assembly panel is up");
+            foyerLobbyPanel = null;
+            panelOpen = true;
+            mod.DrawVersionBadge();
+            Check(GUI.bounds.x == 6, "left corner while the F9 panel is up");
+            panelOpen = false;
+            settlementVisible = true;
+            mod.DrawVersionBadge();
+            Check(GUI.bounds.x == 6, "left corner on the settlement page");
+            settlementVisible = false;
+            networkMenu = null;
+
             int labels = GUI.labels;
             Screen.width = 120;
             mod.DrawVersionBadge();
@@ -133,7 +161,7 @@ namespace UnityEngine
     public enum EventType { Layout, Repaint }
     public class Event { public static Event current = new Event(); public EventType type; }
     public static class Screen { public static int width = 960, height = 540; }
-    public enum TextAnchor { MiddleRight }
+    public enum TextAnchor { MiddleRight, MiddleLeft }
     public class RectOffset { public RectOffset(int l, int r, int t, int b) { } }
     public static class Mathf
     {
