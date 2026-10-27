@@ -1,6 +1,21 @@
 # 每个新会话通用的开发 Goal
 
-## 2026-10-26：#332 继续，#92 枪龙已收口，接下来挑下一张未阻塞的 Boss 表现票
+## 2026-10-27：#110 已收口（合并 `0abd683b`），继续取下一张未阻塞的 Boss 表现票
+
+#110 猎人过去 Dr. Wolf 双端 N1–N5 达标（`1904EBE7…`，双份回执落盘），三处产品修复已合并
+`main`。提交 `bf4d217c` → PR #358 → `0abd683b`；本地 HEAD 与 `origin/main` 一致。
+核验见 [issue110 记录](issue110-hunter-past-death-20261027.md)。音频转 #334。
+
+下一步候选（按 #332 顺序，均已确认 open 且非 `lane-blocked`）：
+#84 Gorgun/Meduzi（已有 `wip/84-scream2` 与本目录大量前置证据，**优先复核现状再决定是否续做**）、
+#94 Resourceful Rat、#96 Punchout、#102 Agunor/Helicopter、#104 Phantom Blockner、
+#107 Ser Manuel、#111 Black Stache、#113 子弹过去 Agunim、#115 邪教徒过去、#117–#120 挑战变体、#121 Boss Rush。
+`lane-blocked`（#81 #87 #91 #93 #95 #101 #116）先读阻塞原因，不自动解除。
+
+**清理口径**：每轮结束即删已结束的整窗与重复 preflight；`local/` 只能走 `tools/prune_local.ps1`
+schema 3 两段式，当前该目录仍是 schema 2（`reviewCount=0`），记为 BLOCKED，不得换方式绕过。
+
+## 2026-10-26（历史）：#332 继续，#92 枪龙已收口，接下来挑下一张未阻塞的 Boss 表现票
 
 `main=a408dd36`（PR #344 合并 #92 High Dragun）。#114/#77/#78/#79/#80/#88/#89/#92 均已关闭并合并。
 #92 的候选 `BD4ECD7E…` 双端 `NATIVE_OBSERVED_REVIEW_REQUIRED`
