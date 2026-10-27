@@ -2536,6 +2536,8 @@ namespace EtgMultiplayer
             enemyBulletTemplateLiveRefs = 0;
             enemyBulletTemplatePendingRefs = 0;
             projectileSendTimer = 0f;
+            // 2026-10-27（长局卡顿）：客机弹丸反射身份记忆只摘已销毁的实例（见 PruneClientReflectionSeenProjects）。
+            PruneClientReflectionSeenProjects();
         }
 
         // ==================================================================

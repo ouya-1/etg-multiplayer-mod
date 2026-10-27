@@ -801,6 +801,25 @@ namespace EtgMultiplayer
             return p != null && IsClient && clientReflectionSeenProjects.ContainsKey(p);
         }
 
+        // 2026-10-27（长局卡顿）：上面这张记忆表从不清空——它必须比世界表活得久，好让对象池里回来的
+        // 同一个实例不被当成本地新弹丸。但已被 Unity 销毁的实例永远不会再回来；留着它们只会把托管壳
+        // 及其字段引用的整串对象一直钉在堆上（客机每见过一颗主机弹丸就多一条，跨层累积），
+        // 堆越大 Boehm GC 每次停顿越长。每次换层只摘掉已销毁的 key（Unity 的 == null），活实例一条不动，语义不变。
+        private readonly List<Projectile> clientReflectionPruneScratch = new List<Projectile>();
+        private long clientReflectionPruned;
+
+        private void PruneClientReflectionSeenProjects()
+        {
+            if (clientReflectionSeenProjects.Count == 0) return;
+            clientReflectionPruneScratch.Clear();
+            foreach (KeyValuePair<Projectile, uint> entry in clientReflectionSeenProjects)
+                if (entry.Key == null) clientReflectionPruneScratch.Add(entry.Key);
+            for (int i = 0; i < clientReflectionPruneScratch.Count; i++)
+                clientReflectionSeenProjects.Remove(clientReflectionPruneScratch[i]);
+            clientReflectionPruned += clientReflectionPruneScratch.Count;
+            clientReflectionPruneScratch.Clear();
+        }
+
         // The world tables are the only place a client learns that an object is a
         // host projection, and the world layer drops entries the moment a
         // projection retires. Mirroring the tables into the reflection layer's own
