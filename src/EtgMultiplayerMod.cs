@@ -46,8 +46,8 @@ namespace EtgMultiplayer
         public const string PluginName = "EtG Multiplayer";
         // 版本号规则：0.<WireGen>.<DeploySeq>；WireGen=WireProtocol.Revision（当前 143），DeploySeq 同代正式部署序号，
         // 0 = 这一代协议尚未正式部署（开发构建）。升协议时同步改这里，tests/test_version_badge.ps1 会核对两者一致。
-        // 常驻角标见 src/EtgMultiplayerVersionBadge.cs。
-        public const string PluginVersion = "0.143.0";
+        // 常驻角标见 src/EtgMultiplayerVersionBadge.cs。0.143.1 = 2026-10-28 首次正式部署 v0.143。
+        public const string PluginVersion = "0.143.1";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
