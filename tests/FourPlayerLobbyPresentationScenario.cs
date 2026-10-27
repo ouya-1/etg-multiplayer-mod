@@ -222,8 +222,9 @@ public sealed partial class FourPlayerScenario
         CheckLobbyFrameResolution(frame, stage);
         Color32[] pixels = frame.GetPixels32();
         int surfacePixels = 0;
+        // 页底色 = UiTheme.Surface (26,20,35)：「黄铜与暗紫」之前是石绿 (29,42,34)，改版后这里要跟着换。
         foreach (Color32 p in pixels)
-            if (Math.Abs(p.r - 29) <= 3 && Math.Abs(p.g - 42) <= 3 && Math.Abs(p.b - 34) <= 3)
+            if (Math.Abs(p.r - 26) <= 3 && Math.Abs(p.g - 20) <= 3 && Math.Abs(p.b - 35) <= 3)
                 surfacePixels++;
         Check(surfacePixels > frame.width * frame.height / 5,
             stage + " actual lobby surface is rendered, pixels=" + surfacePixels);

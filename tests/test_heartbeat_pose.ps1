@@ -18,6 +18,9 @@ $pieces = New-Object 'System.Collections.Generic.List[string]'
 $pieces.Add('using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class HeartbeatPoseProbe {')
 foreach ($entry in @(
     @('Session', 'ApplyRemotePlayerPacket'),
+    # LogPoseAvailability ships in this branch (refs #366 姿态可达性日志) and
+    # ApplyRemotePlayerPacket calls it; without it the generated probe cannot compile.
+    @('Session', 'LogPoseAvailability'),
     @('Mod', 'HasHeartbeatDatagramCount'), @('Mod', 'HasHeartbeatPing'),
     @('FoyerGate', 'IsMainFoyerDoor'), @('FoyerGate', 'FoyerAssemblyPoint'),
     @('FoyerGate', 'ObserveFoyerSlot'), @('FoyerGate', 'EvaluateFoyerGate'),

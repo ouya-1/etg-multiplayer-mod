@@ -153,6 +153,8 @@ namespace EtgMultiplayer
             public string bossKills = "-";
             public readonly List<string> statLabels = new List<string>();
             public readonly List<string> statValues = new List<string>();
+            // 与 statValues 逐格对应的数值（没有读数时为 NaN），结算页用它标出本队每项最高值。
+            public readonly List<double> statNumbers = new List<double>();
             public readonly List<int> items = new List<int>();
             public string healthLine = "";
             public string armorLine = "";
@@ -173,6 +175,10 @@ namespace EtgMultiplayer
             public string titleLine = "";
             public string scopeLine = "";
             public string detailLine = "";
+            // 结算页顶栏三枚摘要（与 titleLine 同一份读数，拆开是为了分格排版）。
+            public string summaryDamage = "-";
+            public string summaryDuration = "-";
+            public string summaryBosses = "-";
             public readonly List<SettlementViewRow> rows = new List<SettlementViewRow>();
             public readonly List<string> networkLines = new List<string>();
             // R11（计划 14.4 的另外两个页签）：按**房间**与按**首领**记账。房间这一页只冻结
@@ -1614,6 +1620,9 @@ namespace EtgMultiplayer
                 + "　战斗时长 " + (duration < 0f ? "未知"
                     : duration.ToString("0", CultureInfo.InvariantCulture) + "s")
                 + "　首领 " + bossesKilled.ToString(CultureInfo.InvariantCulture);
+            view.summaryDamage = SettlementNumber(total);
+            view.summaryDuration = duration < 0f ? "未知" : FormatDuration(duration);
+            view.summaryBosses = bossesKilled.ToString(CultureInfo.InvariantCulture);
             view.scopeLine = "历史参与者 " + participantHistory.Count + " 人　未归属伤害 "
                 + SettlementNumber(worldUnknownDamage) + "　统计范围 本局（" + settlementTabNames[settlementTab]
                 + "）　数据完整性 " + (settlementPending
@@ -2057,6 +2066,7 @@ namespace EtgMultiplayer
         {
             row.statLabels.Clear();
             row.statValues.Clear();
+            row.statNumbers.Clear();
             if (stats == null)
             {
                 row.badge = "-";
@@ -2078,16 +2088,22 @@ namespace EtgMultiplayer
             row.bossKills = bossKills.ToString(CultureInfo.InvariantCulture);
             row.statLabels.Add("造成伤害");
             row.statValues.Add(row.damage);
+            row.statNumbers.Add(stats.damageDealt);
             row.statLabels.Add("承受伤害");
             row.statValues.Add(row.taken);
+            row.statNumbers.Add(stats.damageTaken);
             row.statLabels.Add("对首领伤害");
             row.statValues.Add(row.bossDamage);
+            row.statNumbers.Add(bossDamage > 0d ? bossDamage : double.NaN);
             row.statLabels.Add("击杀魔物");
             row.statValues.Add(row.kills);
+            row.statNumbers.Add(stats.kills);
             row.statLabels.Add("倒地次数");
             row.statValues.Add(row.deaths);
+            row.statNumbers.Add(stats.deaths);
             row.statLabels.Add("救援次数");
             row.statValues.Add(row.revives);
+            row.statNumbers.Add(stats.revives);
             // 道具图标：权威端 checkpoint 里那一个人的装备 id（枪/被动/主动），客户端拿它去
             // `PickupObjectDatabase` 取真实图标。
             for (int i = 0; i < stats.cardItems.Count; i++) row.items.Add(stats.cardItems[i]);

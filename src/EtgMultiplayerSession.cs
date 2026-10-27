@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Net;
 using UnityEngine;
@@ -550,6 +550,8 @@ namespace EtgMultiplayer
                 // Same source sample, changed content: keep the original render
                 // time so the real segment spacing survives.
                 player.history.Add(position.x, position.y, renderTime, poseSeq);
+                if (hasSourceTick && player.playoutHistory.Count > 0)
+                    FeedPlayout(player, data, position, poseSeq, sourceTick, arrivalTime, true);
                 player.prevNetPos = player.hasPos ? player.netPos : position;
                 player.netPos = player.lastPos = position;
                 player.flipX = (data[6] & FlagFlipX) != 0;
@@ -581,6 +583,7 @@ namespace EtgMultiplayer
             // source-derived render time, so several source samples applied in
             // one local frame keep their real cadence.
             player.history.Add(position.x, position.y, renderTime, poseSeq);
+            if (hasSourceTick) FeedPlayout(player, data, position, poseSeq, sourceTick, arrivalTime, false);
             bool hadPos = player.hasPos;
             player.lastPacketTime = arrivalTime;
             player.lastPoseRenderTime = renderTime;
@@ -597,6 +600,29 @@ namespace EtgMultiplayer
             player.sprLocalX = (data[21] - 128) / 8f;
             player.floor = BitConverter.ToUInt16(data, 22);
             positionPacketsIn++;
+        }
+
+        // 2026-10-27 播放缓冲：只有带发送端时钟的封装姿态进入时间轴（旧端/裸路径照旧外推）。
+        // 修订（同源同序号、内容变化）只换内容、不推进时钟。
+        // 断代与旧历史同步：旧历史（容量 3）只有在新 Peer 或刚被 ResetRemotePoseSpatialState 清空后
+        // 才会只剩刚加进去的这一条 —— 那正是姿态断代（换命名空间/重连），播放时间轴随之从头开始。
+        private static void FeedPlayout(Peer player, byte[] data, Vector3 position, uint poseSeq,
+            uint sourceTick, float arrivalTime, bool revision)
+        {
+            if (!revision && player.history.Count == 1)
+            {
+                player.playoutHistory.Clear();
+                player.playoutClock.Reset();
+            }
+            PlayoutFrame frame = new PlayoutFrame();
+            frame.x = position.x;
+            frame.y = position.y;
+            frame.flags = data[6];
+            frame.clip = data[7];
+            frame.frame = data[20];
+            frame.sprX = (data[21] - 128) / 8f;
+            float stamp = revision ? 0f : player.playoutClock.Observe(sourceTick, arrivalTime);
+            player.playoutHistory.Add(stamp, poseSeq, frame);
         }
 
         // The relay preserves the ORIGINAL origin binding (the receiver needs it

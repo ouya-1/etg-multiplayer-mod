@@ -1,0 +1,221 @@
+using System;
+using System.IO;
+using System.Security.Cryptography;
+using System.Threading;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    // Test doubles for the two constants the badge reads; test_version_badge.ps1 separately checks
+    // that the real PluginVersion follows 0.<WireProtocol.Revision>.<DeploySeq>.
+    internal static class WireProtocol { public const byte Revision = 77; }
+
+    // Palette double: only the tokens the badge reads (the real ones live in EtgMultiplayerUiTheme.cs).
+    internal static class UiTheme
+    {
+        internal static readonly Color Surface = new Color(0.1f, 0.08f, 0.14f, 1f);
+        internal static readonly Color Brass = new Color(0.87f, 0.69f, 0.36f, 1f);
+        internal static readonly Color Ink = new Color(0.95f, 0.92f, 0.84f, 1f);
+        internal static Color WithAlpha(Color color, float alpha) { color.a = alpha; return color; }
+    }
+
+    // 产品里这两个是 dfGUI 的 dfPanel；离线下只用到 IsVisible。
+    public sealed class DfPanelStub { public bool IsVisible; }
+    public partial class EtgMultiplayerPlugin
+    {
+        public const string PluginVersion = "9.77.4";
+        private static DfPanelStub networkMenu, foyerLobbyPanel;
+        private static bool panelOpen, settlementVisible;
+        private static int checks, failures;
+        private static void Check(bool ok, string label)
+        {
+            checks++;
+            if (!ok) { failures++; Console.WriteLine("FAIL " + label); }
+        }
+
+        public static int Main()
+        {
+            Check(VersionBadgeText("0.143.0", 143, null) == "联机 Mod v0.143.0 · 协议 143", "text without identity");
+            Check(VersionBadgeText("0.143.0", 143, "") == "联机 Mod v0.143.0 · 协议 143", "empty identity ignored");
+            Check(VersionBadgeText("0.143.0", 143, "54EB31AA") == "联机 Mod v0.143.0 · 协议 143 · 54EB31AA",
+                "text with identity");
+            Check(VersionDigestTag(new byte[] { 0x54, 0xEB, 0x31, 0xAA, 0x07 }) == "54EB31AA", "digest prefix upper hex");
+            Check(VersionDigestTag(new byte[] { 0x00, 0x0A, 0xB0, 0x01 }) == "000AB001", "digest keeps leading zeros");
+            Check(VersionDigestTag(new byte[] { 1, 2, 3 }) == null && VersionDigestTag(null) == null, "short digest");
+
+            EtgMultiplayerPlugin mod = new EtgMultiplayerPlugin();
+            versionBadgeDllTag = null;
+            Event.current.type = EventType.Layout;
+            mod.DrawVersionBadge();
+            Check(GUI.labels == 0 && GUIStyle.calcCalls == 0, "layout pass skipped");
+
+            Event.current.type = EventType.Repaint;
+            GUI.matrix = new Matrix4x4 { value = 99 };
+            GUI.depth = 17;
+            GUI.color = new Color(.1f, .2f, .3f, .4f);
+            GUI.contentColor = new Color(.5f, .6f, .7f, .8f);
+            Color color = GUI.color, content = GUI.contentColor;
+            mod.DrawVersionBadge();
+            Check(GUI.text == "联机 Mod v9.77.4 · 协议 77", "draws the real constants");
+            float expectedWidth = GUIStyle.WidthOf(GUI.text);
+            Check(GUI.bounds.width == expectedWidth && GUI.bounds.x == 960 - 6 - expectedWidth
+                && GUI.bounds.y == 28 && GUI.bounds.height == 18, "right-aligned under the clock");
+            Check(GUI.bounds.y >= 6 + 20, "does not overlap the clock cell");
+            Check(GUI.matrix.value == 99 && GUI.depth == 17 && GUI.color.Equals(color)
+                && GUI.contentColor.Equals(content), "GUI state restored");
+            Check(GUI.style != null && GUI.style.fontSize == 11 && !GUI.style.wordWrap, "fixed nonwrapping style");
+
+            int calc = GUIStyle.calcCalls;
+            mod.DrawVersionBadge();
+            mod.DrawVersionBadge();
+            Check(GUIStyle.calcCalls == calc, "no re-measure while identity unchanged");
+
+            versionBadgeDllTag = "54EB31AA";
+            mod.DrawVersionBadge();
+            Check(GUI.text == "联机 Mod v9.77.4 · 协议 77 · 54EB31AA", "identity appears once known");
+            Check(GUIStyle.calcCalls == calc + 1, "re-measured exactly once");
+            Check(GUI.bounds.x == 960 - 6 - GUIStyle.WidthOf(GUI.text), "wider text stays right-aligned");
+
+            foreach (int width in new int[] { 640, 1280, 1920, 3840 })
+            {
+                Screen.width = width;
+                mod.DrawVersionBadge();
+                Check(GUI.bounds.x + GUI.bounds.width == width - 6, "right edge at width " + width);
+            }
+            Screen.width = 200;
+            mod.DrawVersionBadge();
+            Check(GUI.bounds.x >= 6 && GUI.bounds.width <= 200 - 12, "clamped on a narrow screen");
+
+            // 2026-10-28：联机大厅/前集结面板/联机面板/结算页显示时角标落到左下角（不压「返回」按钮），
+            // 其余时候仍在右上角。只读已有界面页的状态，不新建控件。
+            Screen.width = 960;
+            networkMenu = new DfPanelStub { IsVisible = true };
+            mod.DrawVersionBadge();
+            Check(GUI.bounds.x == 6 && GUI.bounds.y == 540 - 6 - 18, "left corner when the lobby page is up");
+            Check(GUI.style.alignment == TextAnchor.MiddleLeft, "left corner text aligns left");
+            networkMenu.IsVisible = false;
+            mod.DrawVersionBadge();
+            Check(GUI.bounds.x + GUI.bounds.width == 954 && GUI.bounds.y == 28, "right corner when nothing covers it");
+            foyerLobbyPanel = new DfPanelStub { IsVisible = true };
+            mod.DrawVersionBadge();
+            Check(GUI.bounds.x == 6, "left corner while the foyer assembly panel is up");
+            foyerLobbyPanel = null;
+            panelOpen = true;
+            mod.DrawVersionBadge();
+            Check(GUI.bounds.x == 6, "left corner while the F9 panel is up");
+            panelOpen = false;
+            settlementVisible = true;
+            mod.DrawVersionBadge();
+            Check(GUI.bounds.x == 6, "left corner on the settlement page");
+            settlementVisible = false;
+            networkMenu = null;
+
+            int labels = GUI.labels;
+            Screen.width = 120;
+            mod.DrawVersionBadge();
+            Check(GUI.labels == labels, "tiny viewport skipped");
+            Screen.width = 960;
+            Event saved = Event.current;
+            Event.current = null;
+            mod.DrawVersionBadge();
+            Check(GUI.labels == labels, "null event skipped");
+            Event.current = saved;
+
+            GUI.fail = true;
+            try { mod.DrawVersionBadge(); } catch (InvalidOperationException) { }
+            GUI.fail = false;
+            Check(GUI.matrix.value == 99 && GUI.depth == 17 && GUI.color.Equals(color)
+                && GUI.contentColor.Equals(content), "draw failure restores state");
+
+            // Background identity: the real SHA256 of a real file, computed off the calling thread.
+            string path = Path.Combine(Path.GetTempPath(), "etgm-version-badge-" + Guid.NewGuid().ToString("N") + ".bin");
+            byte[] bytes = new byte[300000];
+            for (int i = 0; i < bytes.Length; i++) bytes[i] = (byte)(i * 31 + 7);
+            File.WriteAllBytes(path, bytes);
+            string expected;
+            using (SHA256 sha = SHA256.Create()) expected = VersionDigestTag(sha.ComputeHash(bytes));
+            try
+            {
+                versionBadgeDllTag = null;
+                BeginVersionBadgeIdentity(path);
+                for (int i = 0; i < 500 && versionBadgeDllTag == null; i++) Thread.Sleep(10);
+                Check(versionBadgeDllTag == expected, "background SHA256 prefix " + versionBadgeDllTag + " vs " + expected);
+            }
+            finally { File.Delete(path); }
+
+            versionBadgeDllTag = null;
+            BeginVersionBadgeIdentity(null);
+            BeginVersionBadgeIdentity("");
+            BeginVersionBadgeIdentity(Path.Combine(Path.GetTempPath(), "etgm-missing-" + Guid.NewGuid().ToString("N")));
+            Thread.Sleep(200);
+            Check(versionBadgeDllTag == null, "missing file leaves identity unknown");
+
+            Console.WriteLine("VERSION-BADGE checks=" + checks + " failures=" + failures);
+            return failures == 0 ? 0 : 1;
+        }
+    }
+}
+
+namespace UnityEngine
+{
+    public enum EventType { Layout, Repaint }
+    public class Event { public static Event current = new Event(); public EventType type; }
+    public static class Screen { public static int width = 960, height = 540; }
+    public enum TextAnchor { MiddleRight, MiddleLeft }
+    public class RectOffset { public RectOffset(int l, int r, int t, int b) { } }
+    public static class Mathf
+    {
+        public static float Ceil(float f) { return (float)Math.Ceiling(f); }
+        public static float Min(float a, float b) { return a < b ? a : b; }
+    }
+    public struct Vector2 { public float x, y; public Vector2(float x, float y) { this.x = x; this.y = y; } }
+    public struct Color
+    {
+        public float r, g, b, a;
+        public Color(float r, float g, float b, float a) { this.r = r; this.g = g; this.b = b; this.a = a; }
+        public static Color white { get { return new Color(1, 1, 1, 1); } }
+    }
+    public struct Matrix4x4 { public int value; public static Matrix4x4 identity { get { return new Matrix4x4 { value = 1 }; } } }
+    public struct Rect
+    {
+        public float x, y, width, height;
+        public Rect(float x, float y, float w, float h) { this.x = x; this.y = y; width = w; height = h; }
+    }
+    public class Texture2D { public static Texture2D whiteTexture = new Texture2D(); }
+    public class GUIContent { public string text; public GUIContent(string t) { text = t; } }
+    public class GUIStyle
+    {
+        public static int calcCalls;
+        public int fontSize;
+        public TextAnchor alignment;
+        public RectOffset padding;
+        public bool wordWrap;
+        public StyleState normal = new StyleState();
+        public GUIStyle() { }
+        public GUIStyle(GUIStyle source) { }
+        // Deterministic stand-in for text measurement: 6.5 px per char plus padding.
+        public static float WidthOf(string text) { return (float)Math.Ceiling(text.Length * 6.5f + 12f); }
+        public Vector2 CalcSize(GUIContent content) { calcCalls++; return new Vector2(text_width(content.text), 18); }
+        private static float text_width(string text) { return text.Length * 6.5f + 12f; }
+    }
+    public class StyleState { public Color textColor; }
+    public class GUISkin { public GUIStyle label = new GUIStyle(); }
+    public static class GUI
+    {
+        public static Matrix4x4 matrix;
+        public static Color color, contentColor;
+        public static int depth, labels, backgrounds;
+        public static bool fail;
+        public static string text;
+        public static Rect bounds;
+        public static GUIStyle style;
+        public static GUISkin skin = new GUISkin();
+        public static void DrawTexture(Rect rect, Texture2D texture) { backgrounds++; }
+        public static void Label(Rect rect, string label, GUIStyle s)
+        {
+            if (fail) throw new InvalidOperationException("draw failure");
+            if (matrix.value != 1 || depth != -10000) throw new Exception("Inherited GUI state");
+            labels++; text = label; bounds = rect; style = s;
+        }
+    }
+}

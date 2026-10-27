@@ -46,6 +46,8 @@ $members = @{
         'UpdateRemoteGunVisual','ApplyRemoteGunSprite','CreateRemoteGunVisual',
         'DisposeRemoteGunVisual','DisposeAllRemoteGunVisuals','PruneRemoteGunVisuals',
         '?GunSpriteDrawable','?GunVisualCacheCapacity','?GunAtlasRetrySeconds','?gunAtlasRetryAt','?InvalidateGunVisualResources',
+        # 2026-10-27（长局卡顿）：ResolveGunVisualByHash 正向命中不再每秒全量重扫，新增复核节拍常量与有效性判定。
+        '?GunAtlasPositiveRecheckSeconds','?GunHashResourceUsable',
         'FlagFireCaptured','FlagFinalPool','FlagCriticalPool','FlagEmptyReload','FlagShotCountMask',
         'GunVfxFireNormal','GunVfxFireFinal','GunVfxFireCritical','GunVfxReloadNormal','GunVfxReloadEmpty',
         'GunVfxEventsPerSample','GunVfxEvent','gunVfxEvents','DrainGunVfxEvents',

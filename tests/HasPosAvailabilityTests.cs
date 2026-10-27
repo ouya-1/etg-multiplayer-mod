@@ -111,6 +111,10 @@ namespace EtgMultiplayer
             public RoomFootprint roomFootprint;
             public RemotePoseGate poseGate = new RemotePoseGate();
             public PositionSampleHistory history = new PositionSampleHistory();
+            // 2026-10-27 播放缓冲：ApplyEnvelopedRemotePose 经 FeedPlayout 喂这两项（真实类型来自
+            // src/EtgMultiplayerPlayout.cs，与产品同一份源码一起编译）。
+            public readonly PlayoutClock playoutClock = new PlayoutClock();
+            public readonly PlayoutHistory playoutHistory = new PlayoutHistory();
         }
 
         // ---- stubs for members the extracted methods call ----

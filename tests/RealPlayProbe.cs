@@ -1586,6 +1586,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 && (bool)typeof(MainMenuFoyerController).GetField("Initialized", Hidden).GetValue(menu);
         }, 60f);
         AuditNativePresentationHooks();
+        yield return UiNetCaptureMenu();
         if (Arg("-etgm-isolation-only") == "true") AuditBeholsterChargeAssets();
         if (Arg("-etgm-isolation-only") == "true")
         {
@@ -1634,6 +1635,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             return Field<byte>("lobbyFoyerMask") == mask && Field<byte>("lobbyMembers") == mask;
         }, 45f);
         Log("SAVE-INPUT runs=" + GameStatsManager.Instance.GetPlayerStatValue(TrackedStats.TIMES_REACHED_GUNGEON));
+        yield return UiNetCaptureFoyer();
         // Session-off half of the test-only foyer sample (see DwellFoyer). Zero unless requested.
         yield return DwellFoyer("pre-session");
         if (role == "A") GameManager.Instance.InitializeForRunWithSeed(
@@ -1870,6 +1872,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             yield return new WaitForSeconds(1f);
             yield return Barrier("checked" + floor);
             if (floor == 1) yield return CheckSteamRelayGate();
+            if (floor == 1) yield return UiNetCaptureFloor();
             if (ProjectileCaseMode)
             {
                 // g193 (#23): the teammate-straight entry has its own driver -- it fires the real
@@ -2023,6 +2026,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 yield return FinishHostRestartChecks();
             if (floor < floorCount && role == "A") GameManager.Instance.LoadNextLevel();
         }
+        yield return UiNetCaptureSettlement();
     }
 
     private string TopologyHash()

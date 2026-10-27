@@ -44,8 +44,10 @@ namespace EtgMultiplayer
     {
         public const string PluginGuid = "com.local.etg.multiplayer";
         public const string PluginName = "EtG Multiplayer";
-        // 版本号规则：0.<WireGen>.<DeploySeq>；WireGen=WireProtocol.Revision（当前 138），DeploySeq 同代正式部署序号。
-        public const string PluginVersion = "0.138.3";
+        // 版本号规则：0.<WireGen>.<DeploySeq>；WireGen=WireProtocol.Revision（当前 143），DeploySeq 同代正式部署序号，
+        // 0 = 这一代协议尚未正式部署（开发构建）。升协议时同步改这里，tests/test_version_badge.ps1 会核对两者一致。
+        // 常驻角标见 src/EtgMultiplayerVersionBadge.cs。
+        public const string PluginVersion = "0.143.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -175,6 +177,7 @@ namespace EtgMultiplayer
         }
         private const float EnemySnapInterval = 0.1f; // 10Hz enemy snapshots
         private const float EnemySnapshotTimeout = 3f;
+        private long enemyReplicasHeldInOutage;
         // B1 (plan 6.1): the enemy record carries a 4B per-entity sample
         // sequence.  The chunk cap keeps one datagram inside the plan's ~1200B
         // payload target: 8 + 74*16 = 1192 bytes before the world envelope.
@@ -327,6 +330,13 @@ namespace EtgMultiplayer
             public float lastPacketTime = -99f; // arrival freshness, never source render time
             public float lastPoseRenderTime = -99f;
             public readonly PositionSampleHistory history = new PositionSampleHistory();
+            // 2026-10-27 播放缓冲（src/EtgMultiplayerPlayout.cs）：按发送端时间轴插值的远端身体，
+            // 与它同一时刻的动画/朝向（pres*），由幽灵驱动每帧取出后交给 DriveGhostAnimation。
+            public readonly PlayoutClock playoutClock = new PlayoutClock();
+            public readonly PlayoutHistory playoutHistory = new PlayoutHistory();
+            public byte presClip, presFrame;
+            public bool presFlip;
+            public float presSprX;
             // R2 dual watermark: sequence + source clock + position validity are
             // reset together per (WireSession, origin binding).
             public readonly RemotePoseGate poseGate = new RemotePoseGate();
@@ -389,6 +399,8 @@ namespace EtgMultiplayer
         private ConfigEntry<int> cfgRemotePort;
         private ConfigEntry<float> cfgSendRateHz;
         private ConfigEntry<bool> cfgRemotePlayerArrivalExtrapolation;
+        private ConfigEntry<bool> cfgRemotePlayout;
+        private long playoutInterpolatedFrames, playoutExtrapolatedFrames, playoutLegacyFrames;
         private ConfigEntry<float> cfgLogInterval;
         private ConfigEntry<KeyCode> cfgToggleKey;
         private ConfigEntry<KeyCode> cfgShareKey;
@@ -567,6 +579,8 @@ namespace EtgMultiplayer
         private byte mySlot;                // 0 = host, or unassigned client
 
         private bool panelOpen;
+        // 版本角标在左下角时面板不能压过去（EtgMultiplayerVersionBadge.cs 的角标宽度上限约 400）。
+        private const float ScreenshotPanelMaxWidth = 418f;
         private string ipField = "127.0.0.1";
         private float sinceLastRx = 999f;
         private float connectionRetryTimer;
@@ -1026,6 +1040,9 @@ namespace EtgMultiplayer
                 "Player state packets per second.");
             cfgRemotePlayerArrivalExtrapolation = Config.Bind("Network", "RemotePlayerArrivalExtrapolation", false,
                 "Experimental: use accepted pose arrival age for remote-player visual extrapolation; source velocity and prediction cap stay unchanged.");
+            cfgRemotePlayout = Config.Bind("Network", "RemotePlayerPlayout", true,
+                "远端玩家按发送端时间轴插值播放（自适应缓冲 60-300ms，随实测抖动收放），身体与动画同一时刻；"
+                + "关掉则回到旧的「最新样本外推」。");
             cfgLogInterval = Config.Bind("Debug", "LogInterval", 5f,
                 "Seconds between diagnostic log lines.");
             cfgToggleKey = Config.Bind("UI", "PanelKey", KeyCode.F9,
@@ -1336,7 +1353,8 @@ namespace EtgMultiplayer
                 Log.LogError("Harmony patch failed: " + e);
             }
 
-            LogBoth(PluginName + " v" + PluginVersion + " initialized (" +
+            BeginVersionBadgeIdentity(typeof(EtgMultiplayerPlugin).Assembly.Location);
+            LogBoth(PluginName + " v" + PluginVersion + " protocol " + WireProtocol.Revision + " initialized (" +
                     (HasManualPeer ? "client -> " + manualPeer : hosting ? "host OPEN" : "host, press panel to open") +
                     "). Press " + cfgToggleKey.Value + " to toggle the panel.");
         }
@@ -3977,6 +3995,10 @@ namespace EtgMultiplayer
                     // 规格 A（用户已裁定采纳）：已收敛出"已唤醒房间 ∪ 任一玩家视口"的活体副本停在原地，
                     // 不销毁也不回收——它只是不再收姿态；一有姿态回来（lastPoseAt 刷新）就自动解除停放。
                     if (EnemyReplicaParked(st)) continue;
+                    // 2026-10-27（客机体验）：整条下行都停了（客机 sinceLastRx 也超过同一时限）说明是断流，
+                    // 不是这只敌人没了 —— 冻在原地等链路恢复，不把屏幕里的敌人删掉再靠 0x14 一只只补回来。
+                    // 链路活着却单独收不到它，才按原规则销毁。
+                    if (IsClient && sinceLastRx >= EnemySnapshotTimeout) { enemyReplicasHeldInOutage++; continue; }
                     UnityEngine.Object.Destroy(st.actor.gameObject);
                     gone.Add(kv.Key);
                     continue;
@@ -4864,16 +4886,46 @@ namespace EtgMultiplayer
                     if (go != null)
                     {
                         float interval = 1f / Mathf.Max(cfgSendRateHz.Value, 1f);
-                        Vector3 target = InterpEntityHistory(p.history, p.prevNetPos, p.netPos, p.lastPoseRenderTime, interval);
-                        if (cfgRemotePlayerArrivalExtrapolation.Value && p.poseGate.Watermark.HasPoseSeq && p.history.Count >= 2)
+                        Vector3 target = Vector3.zero;
+                        bool played = false;
+                        // 2026-10-27 播放缓冲：有发送端时间轴就按「现在 - 自适应延迟」插值（身体与动画同一时刻），
+                        // 没有（旧端/裸姿态/刚换命名空间）才回到旧的最新样本外推。
+                        if (cfgRemotePlayout.Value && p.playoutClock.Started && p.playoutHistory.Count >= 2)
                         {
-                            float x, y, vx, vy;
-                            if (p.history.TrySampleFromAge(Time.unscaledTime - p.poseUpdatedAt, out x, out y, out vx, out vy))
-                                target = new Vector3(x, y, p.netPos.z);
+                            float px, py;
+                            PlayoutFrame shown;
+                            bool extrapolated;
+                            if (p.playoutHistory.Sample(p.playoutClock.RenderTime(Time.unscaledTime),
+                                    out px, out py, out shown, out extrapolated))
+                            {
+                                target = new Vector3(px, py, p.netPos.z);
+                                p.presClip = shown.clip;
+                                p.presFrame = shown.frame;
+                                p.presFlip = (shown.flags & FlagFlipX) != 0;
+                                p.presSprX = shown.sprX;
+                                played = true;
+                                if (extrapolated) playoutExtrapolatedFrames++; else playoutInterpolatedFrames++;
+                            }
+                        }
+                        if (!played)
+                        {
+                            playoutLegacyFrames++;
+                            p.presClip = p.clipIndex;
+                            p.presFrame = p.clipFrame;
+                            p.presFlip = p.flipX;
+                            p.presSprX = p.sprLocalX;
+                            target = InterpEntityHistory(p.history, p.prevNetPos, p.netPos, p.lastPoseRenderTime, interval);
+                            if (cfgRemotePlayerArrivalExtrapolation.Value && p.poseGate.Watermark.HasPoseSeq && p.history.Count >= 2)
+                            {
+                                float x, y, vx, vy;
+                                if (p.history.TrySampleFromAge(Time.unscaledTime - p.poseUpdatedAt, out x, out y, out vx, out vy))
+                                    target = new Vector3(x, y, p.netPos.z);
+                            }
                         }
                         target.z -= 0.5f; // keep the ghost behind the local player
                         Vector3 cur = go.transform.position;
-                        float k = 1f - Mathf.Exp(-20f * dt); // light jitter filter only
+                        // 插值播放出来的位置本身就是平滑的，直接用；旧外推路径保留轻量抖动滤波。
+                        float k = played ? 1f : 1f - Mathf.Exp(-20f * dt);
                         go.transform.position = (cur - target).sqrMagnitude > 64f
                             ? target : Vector3.Lerp(cur, target, k);
                         DriveGhostAnimation(p, kv.Key, go);
@@ -5115,8 +5167,9 @@ namespace EtgMultiplayer
                 // replay the exact clip AND phase the remote player is on (same
                 // character asset => identical clip ordering), plus facing flip.
                 // re-sync whenever the clip changes or drift exceeds 2 frames.
+                // 2026-10-27：读 pres*（播放缓冲在渲染时刻取出的那一条），与身体位置同一时刻。
                 tk2dSpriteAnimationClip[] clips = anim.Library.clips;
-                bool clipChanged = p.clipIndex < clips.Length && anim.CurrentClip != clips[p.clipIndex];
+                bool clipChanged = p.presClip < clips.Length && anim.CurrentClip != clips[p.presClip];
                 // 用户 2026-09-23 现场（"自从开始 3 非主机不同延迟测试，角色就一直闪烁"）：
                 // 旧代码把"相位漂移 > 2 帧"和"换 clip"一样处理 —— 都 `anim.Play(clip, startTime)`，
                 // 而 `Play` 会**重启整条 clip**。带抖动（12/30/62ms）时收到的 `clipFrame` 来回摆，
@@ -5125,28 +5178,28 @@ namespace EtgMultiplayer
                 // （原生 `SetFrame(frame, triggerEvent:false)`），并且**限流**（0.2s 最多一次），
                 // 抖动再快也不会把动画打成频闪。
                 int frameDrift = (!clipChanged && anim.CurrentClip != null)
-                    ? Mathf.Abs(anim.CurrentFrame - (int)p.clipFrame) : 0;
+                    ? Mathf.Abs(anim.CurrentFrame - (int)p.presFrame) : 0;
                 // 对照计数：**旧逻辑**（阈值 2 帧、`Play` 重启）会触发多少次 —— 用来量化
                 // "抖动把动画打成频闪"这件事，而不是只给一句结论。
                 if (frameDrift > 2) ghostFrameWouldRestart++;
-                bool drifted = !clipChanged && anim.CurrentClip != null && p.clipIndex < clips.Length
+                bool drifted = !clipChanged && anim.CurrentClip != null && p.presClip < clips.Length
                                && frameDrift > 3;
                 if (clipChanged)
                 {
-                    tk2dSpriteAnimationClip c = clips[p.clipIndex];
-                    float startTime = (c.fps > 0f && p.clipFrame > 0)
-                        ? Mathf.Min(p.clipFrame / c.fps, (c.frames.Length - 0.01f) / c.fps)
+                    tk2dSpriteAnimationClip c = clips[p.presClip];
+                    float startTime = (c.fps > 0f && p.presFrame > 0)
+                        ? Mathf.Min(p.presFrame / c.fps, (c.frames.Length - 0.01f) / c.fps)
                         : 0.001f; // non-zero forces the time warp even on frame 0
                     anim.Play(c, startTime, 0f);
                 }
                 else if (drifted && Time.unscaledTime - ghostFrameNudgeAt >= GhostFrameNudgeSeconds)
                 {
-                    tk2dSpriteAnimationClip c = clips[p.clipIndex];
+                    tk2dSpriteAnimationClip c = clips[p.presClip];
                     // 空帧表的 clip 不能 `SetFrame`（`Clamp(x, 0, -1)` 会把 -1 递进去）。
                     if (c == null || c.frames == null || c.frames.Length == 0) return;
                     ghostFrameNudgeAt = Time.unscaledTime;
                     ghostFrameNudges++;
-                    anim.SetFrame(Mathf.Clamp((int)p.clipFrame, 0, c.frames.Length - 1), false);
+                    anim.SetFrame(Mathf.Clamp((int)p.presFrame, 0, c.frames.Length - 1), false);
                 }
                 tk2dBaseSprite bodySpr = anim.GetComponent<tk2dBaseSprite>();
                 if (bodySpr != null)
@@ -5158,9 +5211,9 @@ namespace EtgMultiplayer
                     // replicate the game's turn-around anchor compensation: the
                     // remote sprite localPos.x rides along with the flip
                     Vector3 lp = bodySpr.transform.localPosition;
-                    lp.x = p.sprLocalX;
+                    lp.x = p.presSprX;
                     bodySpr.transform.localPosition = lp;
-                    bodySpr.FlipX = p.flipX;
+                    bodySpr.FlipX = p.presFlip;
                 }
             }
             catch (Exception) { }
@@ -6595,9 +6648,10 @@ namespace EtgMultiplayer
             if (udpTransport == null || listenFailed) return;
 
             sinceLastRx += dt;
-            if (ClientRecoveryBlocked) return;
+            if (ClientUplinkMuted) return;
             sendAccumulator += dt;
             identityAnnounceTimer += dt;
+            gameplayHeartbeatTimer += dt;
 
             // Host that has not opened the session stays silent (clients keep
             // seeing "waiting for host to open"). Client always sends.
@@ -6719,26 +6773,16 @@ namespace EtgMultiplayer
                 }
                 if (type == MsgHeartbeat)
                 {
-                    heartbeatAttempts++;
-                    ushort heartbeatFloor = (ushort)(IsClient ? myFloor : hostFloorCounter);
-                    // 用户需求（2026-09-22）：Host 权威 Ping 表**每个 5s 窗口对每个对端各发一次**。
-                    // 原实现把窗口判断写在 SendHeartbeatTo 里 ⇒ 只有当帧第一个对端拿得到表，
-                    // 其余对端要等下一个窗口（实测 C 只收到 s2、s1/s3 恒为 `--`）。这里改成
-                    // **按窗口**判定：窗口翻转时填一次表，本帧所有对端共用；帧末清标志。
-                    if (!IsClient && Time.unscaledTime >= nextPingReportAt)
-                    {
-                        nextPingReportAt = Time.unscaledTime + PingReportInterval;
-                        BuildPingTable();
-                        pingTableBroadcastDue = true;
-                    }
-                    for (int i = 0; i < sendTargets.Count; i++)
-                        SendHeartbeatTo(sendTargets[i], mySlot, pos, flags, clipIdx, frameIdx, sprX,
-                            heartbeatFloor);
-                    pingTableBroadcastDue = false;
+                    SendHeartbeatBatch(pos, flags, clipIdx, frameIdx, sprX);
                 }
                 else
                 {
                     for (int i = 0; i < sendTargets.Count; i++) SendTo(pkt, sendTargets[i]);
+                    // #360：游戏中也按固定节拍发心跳。RTT 采样与主机 5 秒 Ping 表原来只在「取不到玩家位置」
+                    // 的分支里跑，进了地牢就停，延迟显示随之过期。心跳坐标接收端本来就不采用（见
+                    // ApplyRemotePlayerPacket 的心跳分支），这里发零姿态即可。
+                    if (type == MsgPlayerState && gameplayHeartbeatTimer >= GameplayHeartbeatInterval)
+                        SendHeartbeatBatch(Vector3.zero, 0, 0, 0, 128);
                 }
                 if (enveloped) envelopedPosePacketsOut++;
 
@@ -6753,6 +6797,31 @@ namespace EtgMultiplayer
                     if (changed) LogBoth("Announced identity " + ident);
                 }
             }
+        }
+
+        // #360：游戏中心跳节拍（大厅/加载期仍随姿态节拍、在「无位置」分支里发）。
+        private const float GameplayHeartbeatInterval = 1f;
+        private float gameplayHeartbeatTimer;
+
+        // 一批心跳：本帧的 sendTargets 各一条。用户需求（2026-09-22）：Host 权威 Ping 表**每个 5s 窗口
+        // 对每个对端各发一次** —— 窗口翻转时填一次表、本批所有对端共用，批末清标志（异常也清）。
+        private void SendHeartbeatBatch(Vector3 pos, byte flags, byte clipIdx, byte frameIdx, byte sprX)
+        {
+            gameplayHeartbeatTimer = 0f;
+            heartbeatAttempts++;
+            ushort heartbeatFloor = (ushort)(IsClient ? myFloor : hostFloorCounter);
+            if (!IsClient && Time.unscaledTime >= nextPingReportAt)
+            {
+                nextPingReportAt = Time.unscaledTime + PingReportInterval;
+                BuildPingTable();
+                pingTableBroadcastDue = true;
+            }
+            try
+            {
+                for (int i = 0; i < sendTargets.Count; i++)
+                    SendHeartbeatTo(sendTargets[i], mySlot, pos, flags, clipIdx, frameIdx, sprX, heartbeatFloor);
+            }
+            finally { pingTableBroadcastDue = false; }
         }
 
         // V-1②：心跳按**每条连接**组包。它不能像别的类型那样在所有目标间共用一份缓冲，
@@ -7518,10 +7587,24 @@ namespace EtgMultiplayer
             DrawRecoveryNotice();
             DrawHostCheckpointNotice();
             DrawKeyConflictNotice();
-            if (!panelOpen) return;
-            Rect win = new Rect(12, 12, Mathf.Min(420f, Screen.width - 24f), Mathf.Min(500f, Screen.height - 24f));
-            GUI.Window(WindowId, win, DrawPanel, PluginName + " v" + PluginVersion +
-                       (tag.Length > 0 ? " [" + tag + "]" : ""));
+            if (panelOpen)
+            {
+                // 联机面板用统一主题皮肤（src/EtgMultiplayerUiTheme.cs）；窗口函数沿用调用 GUI.Window 时的皮肤。
+                GUISkin skin = GUI.skin;
+                GUI.skin = UiTheme.PanelSkin();
+                try
+                {
+                    // 2026-10-28：左下角现在是版本角标的位置（见 EtgMultiplayerVersionBadge.cs），面板宽度
+                    // 收到 418 留出整条竖带；再高也不低于角标上沿，避免盖住它。
+                    Rect win = new Rect(12, 12, Mathf.Min(ScreenshotPanelMaxWidth, Screen.width - 24f),
+                        Mathf.Min(520f, Screen.height - 24f));
+                    GUI.Window(WindowId, win, DrawPanel, "联机面板  v" + PluginVersion +
+                               (tag.Length > 0 ? "  [" + tag + "]" : ""));
+                }
+                finally { GUI.skin = skin; }
+            }
+            // 版本角标最后画：同一个 OnGUI 里按调用顺序叠放，结算页这类整屏底色不能把它盖住。
+            DrawVersionBadge();
         }
 
         // Applies a key rebinding and persists it.  Split out of the OnGUI
@@ -7598,18 +7681,16 @@ namespace EtgMultiplayer
                 GUILayout.Space(4);
                 if (!hosting)
                 {
-                    GUI.backgroundColor = new Color(0.6f, 1f, 0.6f);
                     if (GUILayout.Button("开启主机 (等待玩家加入)", GUILayout.Height(30)))
                     {
                         hosting = true;
                         LogBoth("Host session OPENED.");
                     }
-                    GUI.backgroundColor = Color.white;
                 }
                 else
                 {
-                    GUI.backgroundColor = new Color(1f, 0.75f, 0.55f);
-                    if (GUILayout.Button("停止主机 (踢出所有玩家)", GUILayout.Height(30)))
+                    if (GUILayout.Button("停止主机 (踢出所有玩家)",
+                            UiTheme.PanelDangerButton ?? GUI.skin.button, GUILayout.Height(30)))
                     {
                         hosting = false;
                         sessionStarted = false;
@@ -7617,12 +7698,10 @@ namespace EtgMultiplayer
                         ClearEnemies();
                         LogBoth("Host session STOPPED, peer table cleared.");
                     }
-                    GUI.backgroundColor = Color.white;
 
                     GUILayout.Space(4);
                     if (!sessionStarted)
                     {
-                        GUI.backgroundColor = new Color(0.55f, 0.85f, 1f);
                         GUI.enabled = lobbyStage != 0 || FoyerLobbyRules.CanStart(hosting && !IsClient,
                             sessionStarted, LocalFoyerReady()
                                 && LobbyAdmissionsClear() && LobbyCharactersKnown()
@@ -7633,7 +7712,6 @@ namespace EtgMultiplayer
                             if (lobbyStage != 0) CancelLobbyStart(); else OnSessionStartPressed();
                         }
                         GUI.enabled = true;
-                        GUI.backgroundColor = Color.white;
                         GUILayout.Label("房主与队员均须在前厅准备；出发由房主统一裁决。");
                     }
                     else
@@ -7645,7 +7723,7 @@ namespace EtgMultiplayer
 
             // ---- player info list ----
             GUILayout.Space(6);
-            GUILayout.Label("== 玩家信息 ==");
+            GUILayout.Label("玩家信息", UiTheme.PanelHeader ?? GUI.skin.label);
             Vector3 lp;
             string localDesc = TryGetLocalPlayerPosition(out lp)
                 ? "游戏中 (" + lp.x.ToString("F1") + ", " + lp.y.ToString("F1") + ")"
@@ -7766,12 +7844,19 @@ namespace EtgMultiplayer
                     + " lastReject=" + (p.poseGate.Watermark.LastRejectReason.Length > 0
                         ? p.poseGate.Watermark.LastRejectReason : "-"));
                 if (p.originBinding != 0u) sb.Append(" ob=").Append(p.originBinding);
+                // 2026-10-27 播放缓冲：当前播放延迟 / 迟到量估计（毫秒）。
+                if (p.playoutClock.Started)
+                    sb.Append(" po=").Append(Mathf.RoundToInt(p.playoutClock.Delay * 1000f))
+                        .Append("/").Append(Mathf.RoundToInt(p.playoutClock.Lateness * 1000f));
                 PlayerVitals vitals;
                 if (playerVitals.TryGetValue(kv.Key, out vitals))
                     sb.Append(" off=").Append(vitals.hitboxOffset.ToString("F2"));
                 sb.Append("]");
             }
             sb.Append(", staleSeq=" + stalePlayerStateRejects);
+            // 2026-10-27：远端身体渲染路径帧数（插值/缓冲见底外推/旧外推路径）与断流期间保住的敌人副本次数。
+            sb.Append(", playout=" + playoutInterpolatedFrames + "/" + playoutExtrapolatedFrames + "/" + playoutLegacyFrames
+                + " heldInOutage=" + enemyReplicasHeldInOutage);
             // 现场闪烁归因：`bodyHidden` = 我上报过多少条"身体被藏"的包，`invuln` = 其中处于无敌帧的条数。
             sb.Append(", bodyHidden=" + bodyHiddenSamples + "/invuln:" + bodyHiddenInvulnSamples);
             // P3-2 诊断：回收请求 / 无描述符销毁 / 移除到达 三个计数，定位 D 端幽灵的最后一环。

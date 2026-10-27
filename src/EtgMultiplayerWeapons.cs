@@ -283,7 +283,8 @@ namespace EtgMultiplayer
         private bool collectionIndexReady;
         private const int GunVisualCacheCapacity = 128;
         private const float GunAtlasRetrySeconds = 1f;
-        private float gunAtlasRetryAt;
+        private const float GunAtlasPositiveRecheckSeconds = 30f;
+        private float gunAtlasRetryAt, gunAtlasPositiveRecheckAt;
         private ushort localEquipmentRevision = 1;
         private float descriptorResendAt;
         private readonly Dictionary<int, RemoteWeaponDescriptor> remoteGunDescriptors =
@@ -2514,6 +2515,7 @@ namespace EtgMultiplayer
             collectionIndex.Clear();
             collectionIndexReady = false;
             gunAtlasRetryAt = 0f;
+            gunAtlasPositiveRecheckAt = 0f;
         }
 
         // Database access is a typed lookup, not a component scan. Validate the
@@ -2550,15 +2552,28 @@ namespace EtgMultiplayer
 
         // Retry the loaded catalog at a bounded interval, including prior misses.
         // A short hash collision must not silently select the first loaded atlas.
+        // 2026-10-27（长局卡顿）：原来每次调用只要距上次重建满 1 秒，就先 Resources.FindObjectsOfTypeAll
+        // 全量重建索引并清空缓存——远端枪按 id 解析不出时每个姿态样本都会进来，于是变成每秒一次、
+        // 随已加载图集数增长的全量扫描（连已命中的也要重扫）。现在已验证有效的正向命中直接返回，
+        // 只在 GunAtlasPositiveRecheckSeconds 到期时随重扫复核一次碰撞；未命中仍按原 1 秒节拍重扫。
         private GunVisualResource ResolveGunVisualByHash(ushort hash, ushort baseSprite)
         {
             if (hash == 0) return null;
             try
             {
+                GunVisualResource cached;
+                if (collectionIndexReady && Time.unscaledTime < gunAtlasPositiveRecheckAt
+                    && gunVisualResourcesByHash.TryGetValue(hash, out cached) && cached != null
+                    && GunHashResourceUsable(cached, hash, baseSprite))
+                {
+                    cached.spriteId = baseSprite;
+                    return cached;
+                }
                 if (!collectionIndexReady || Time.unscaledTime >= gunAtlasRetryAt)
                 {
                     collectionIndexReady = true;
                     gunAtlasRetryAt = Time.unscaledTime + GunAtlasRetrySeconds;
+                    gunAtlasPositiveRecheckAt = Time.unscaledTime + GunAtlasPositiveRecheckSeconds;
                     collectionIndex.Clear();
                     gunVisualResourcesByHash.Clear();
                     collectionIndexBuilds++;
@@ -2570,14 +2585,10 @@ namespace EtgMultiplayer
                             collectionIndex.Add(data);
                     }
                 }
-                GunVisualResource cached;
                 if (gunVisualResourcesByHash.TryGetValue(hash, out cached))
                 {
                     if (cached == null) return null;
-                    if (cached.collection != null && CollectionHash(cached.collection) == hash
-                        && cached.collection.spriteDefinitions != null
-                        && baseSprite < cached.collection.spriteDefinitions.Length
-                        && cached.collection.spriteDefinitions[baseSprite] != null)
+                    if (GunHashResourceUsable(cached, hash, baseSprite))
                     {
                         cached.spriteId = baseSprite;
                         return cached;
@@ -2615,6 +2626,14 @@ namespace EtgMultiplayer
             if (gunVisualResourcesByHash.Count >= GunVisualCacheCapacity) gunVisualResourcesByHash.Clear();
             gunVisualResourcesByHash[hash] = null;
             return null;
+        }
+
+        private static bool GunHashResourceUsable(GunVisualResource resource, ushort hash, ushort baseSprite)
+        {
+            return resource.collection != null && CollectionHash(resource.collection) == hash
+                && resource.collection.spriteDefinitions != null
+                && baseSprite < resource.collection.spriteDefinitions.Length
+                && resource.collection.spriteDefinitions[baseSprite] != null;
         }
 
         // A native gun can be drawn from another atlas without its pickup id changing:

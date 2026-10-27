@@ -68,7 +68,7 @@ Assert ($errors.Count -eq 0) 'launcher parses'
 $profile = @($ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'NetworkProfile' })[0]
 Assert ($profile.DefaultValue.Value -eq 'Direct') 'launcher default remains direct'
 $text = [IO.File]::ReadAllText($launcher)
-Assert ($text.Contains("if (`$NetworkProfile -ne 'Direct' -and (-not `$FullRun -or `$RelayRoot -or `$IsolationOnly))")) 'unsupported modes rejected'
+Assert ($text.Contains("if (`$NetworkProfile -ne 'Direct' -and ((-not `$FullRun -and -not `$UiCapture) -or `$RelayRoot -or `$IsolationOnly))")) 'unsupported modes rejected'
 Assert ($text.IndexOf("if (-not `$LaunchGame)") -lt $text.IndexOf('[R1UdpFaultProxy]::new')) 'compile-only does not bind proxies'
 Assert ($text.IndexOf('$networkLinks[$role] = $link') -lt $text.IndexOf("`$link.Arm('FullRun'")) 'ownership registered before arm'
 Assert ($text.Contains("elseif (`$networkLinks.Contains(`$role)) { '127.0.0.1:' + `$networkPorts[`$role].front }")) 'client uses proxy front endpoint'

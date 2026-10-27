@@ -36,6 +36,12 @@ namespace EtgMultiplayer
         private dfTextureSprite[] steamBoardSlotIcon;
         private dfLabel[] steamBoardSlotName;
         private dfLabel[] steamBoardSlotRole;
+        // 每格是一张带框卡片：steamBoardCards[slot] 的 Fill 就是上面那块盖字底，Edge 是 1 像素描边
+        // （自己的卡黄铜、其余 Border）；顶上一条槽位色，右上角「重连中」天蓝小标签。
+        private LobbyFrame[] steamBoardCards;
+        private dfTextureSprite[] steamBoardSlotStrip;
+        private dfTextureSprite[] steamBoardChipBg;
+        private dfLabel[] steamBoardChipText;
         private dfLabel teamRoomNotice;
         private bool steamBoardControlsBuilt;
         private bool steamBoardUsingFallback;
@@ -62,18 +68,33 @@ namespace EtgMultiplayer
             steamBoardSlotIcon = new dfTextureSprite[SteamLobbySession.Capacity];
             steamBoardSlotName = new dfLabel[SteamLobbySession.Capacity];
             steamBoardSlotRole = new dfLabel[SteamLobbySession.Capacity];
+            steamBoardCards = new LobbyFrame[SteamLobbySession.Capacity];
+            steamBoardSlotStrip = new dfTextureSprite[SteamLobbySession.Capacity];
+            steamBoardChipBg = new dfTextureSprite[SteamLobbySession.Capacity];
+            steamBoardChipText = new dfLabel[SteamLobbySession.Capacity];
             for (int slot = 0; slot < SteamLobbySession.Capacity; slot++)
             {
-                // 占用格的“盖字底”：素材格子里本来就印着“等待玩家加入...”原字，
-                // 有人进来时要先用底色盖掉再叠名字（IMGUI 版同款 SlotBgColor）。
-                dfTextureSprite bg = networkMenu.AddControl<dfTextureSprite>();
-                bg.name = "EtgmBoardSlotBg" + slot;
-                bg.Texture = Texture2D.whiteTexture;
-                bg.Color = UiSkin.SlotBgColor;
-                bg.IsInteractive = false;
-                bg.CanFocus = false;
-                bg.IsVisible = false;
-                steamBoardSlotBg[slot] = bg;
+                // 占用格的“盖字底”：旧素材格子里印着“等待玩家加入...”原字，有人进来时要先用底色盖掉再叠名字；
+                // 现在整格是一张带框卡片（底色 SurfaceRaised + 1 像素描边 + 四角铆钉），底色仍是 steamBoardSlotBg。
+                LobbyFrame card = LobbyMakeFrame(networkMenu, "EtgmBoardCard" + slot, UiTheme.Border,
+                    UiTheme.SurfaceRaised, true);
+                LobbyShowFrame(card, false);
+                steamBoardCards[slot] = card;
+                steamBoardSlotBg[slot] = card.Fill;
+                dfTextureSprite strip = LobbyImage(networkMenu, "EtgmBoardSlotStrip" + slot,
+                    Texture2D.whiteTexture, UiTheme.Border);
+                strip.IsVisible = false;
+                steamBoardSlotStrip[slot] = strip;
+                dfTextureSprite chipBg = LobbyImage(networkMenu, "EtgmBoardSlotChipBg" + slot,
+                    Texture2D.whiteTexture, UiTheme.Sky);
+                chipBg.IsVisible = false;
+                steamBoardChipBg[slot] = chipBg;
+                dfLabel chipText = CreateNetworkMenuLabel("EtgmBoardSlotChip" + slot, 0f, 22f);
+                chipText.WordWrap = false;
+                chipText.TextAlignment = TextAlignment.Center;
+                chipText.VerticalAlignment = dfVerticalAlignment.Middle;
+                chipText.IsVisible = false;
+                steamBoardChipText[slot] = chipText;
                 dfTextureSprite icon = networkMenu.AddControl<dfTextureSprite>();
                 icon.name = "EtgmBoardSlotIcon" + slot;
                 icon.IsInteractive = icon.CanFocus = false;
@@ -100,6 +121,17 @@ namespace EtgMultiplayer
             if (steamBoardSlotBg != null)
                 for (int slot = 0; slot < steamBoardSlotBg.Length; slot++)
                     if (steamBoardSlotBg[slot] != null) steamBoardSlotBg[slot].IsVisible = false;
+            if (steamBoardCards != null)
+                foreach (LobbyFrame card in steamBoardCards) LobbyShowFrame(card, false);
+            if (steamBoardSlotStrip != null)
+                foreach (dfTextureSprite strip in steamBoardSlotStrip)
+                    if (strip != null) strip.IsVisible = false;
+            if (steamBoardChipBg != null)
+                foreach (dfTextureSprite chip in steamBoardChipBg)
+                    if (chip != null) chip.IsVisible = false;
+            if (steamBoardChipText != null)
+                foreach (dfLabel chip in steamBoardChipText)
+                    if (chip != null) chip.IsVisible = false;
             if (steamBoardSlotName != null)
                 for (int slot = 0; slot < steamBoardSlotName.Length; slot++)
                     if (steamBoardSlotName[slot] != null) steamBoardSlotName[slot].IsVisible = false;
@@ -220,42 +252,71 @@ namespace EtgMultiplayer
             steamBoardUsingFallback = false;
             if (networkSteamMembers != null) networkSteamMembers.IsVisible = false;
             float cellW = 284f * s;
-            float cellH = 88f * s;
             for (int slot = 0; slot < steamBoardSlotBg.Length; slot++)
             {
                 LobbyBoardEntry entry = entries != null && slot < entries.Length
                     ? entries[slot] : default(LobbyBoardEntry);
-                dfTextureSprite bg = steamBoardSlotBg[slot];
                 dfTextureSprite icon = steamBoardSlotIcon[slot];
                 dfLabel name = steamBoardSlotName[slot];
                 dfLabel role = steamBoardSlotRole[slot];
                 float x = screen.x - 320f * s;
                 float y = (144f + slot * 104f) * s;
-                if (bg != null)
+                // 卡片 = SurfaceRaised 底 + 1 像素 Border 描边；本机玩家的卡描边换成黄铜，空位用更暗的 Surface。
+                LobbyFrame card = steamBoardCards != null && slot < steamBoardCards.Length ? steamBoardCards[slot] : null;
+                if (card != null)
                 {
-                    bg.IsVisible = true;
-                    bg.RelativePosition = new Vector3(x, y, 0f);
-                    bg.Size = new Vector2(cellW, cellH);
-                    bg.Color = new Color32(34, 48, 39, 255);
+                    LobbyShowFrame(card, true);
+                    LobbyPlaceFrame(card, x / s, y / s, 284f, 88f, s);
+                    LobbyFrameColors(card, entry.Present && entry.Self ? UiTheme.Brass : UiTheme.Border,
+                        entry.Present ? UiTheme.SurfaceRaised : UiTheme.Surface);
+                }
+                // 顶上一条槽位色（空位是暗线；重连保留的席位压暗，与结算页的离线卡同做法）。
+                dfTextureSprite strip = steamBoardSlotStrip != null ? steamBoardSlotStrip[slot] : null;
+                if (strip != null)
+                {
+                    float unit = LobbyLine(s);
+                    strip.IsVisible = true;
+                    strip.RelativePosition = new Vector3(x + 4f * unit, y + 4f * unit, 0f);
+                    strip.Size = new Vector2(cellW - 8f * unit, 4f * unit);
+                    strip.Color = entry.Present ? UiTheme.WithAlpha(SlotColor(slot), entry.Reconnecting ? 0.4f : 1f)
+                        : (Color)UiTheme.Line;
+                }
+                // 「重连中」天蓝小标签（右上角）；出现时名字标签让出它的位置。
+                bool chip = entry.Present && entry.Reconnecting;
+                dfTextureSprite chipBg = steamBoardChipBg != null ? steamBoardChipBg[slot] : null;
+                dfLabel chipText = steamBoardChipText != null ? steamBoardChipText[slot] : null;
+                if (chipBg != null && chipText != null)
+                {
+                    chipBg.IsVisible = chipText.IsVisible = chip;
+                    if (chip)
+                    {
+                        chipBg.RelativePosition = new Vector3(x + (284f - 8f - 64f) * s, y + 14f * s, 0f);
+                        chipBg.Size = new Vector2(64f * s, 22f * s);
+                        chipText.RelativePosition = chipBg.RelativePosition;
+                        chipText.Size = chipBg.Size;
+                        LobbyLabelStyle(chipText, 14);
+                        chipText.Color = UiTheme.Backdrop;
+                        chipText.Text = "重连中";
+                    }
                 }
                 if (name != null)
                 {
                     name.IsVisible = true;
                     name.RelativePosition = new Vector3(x + 42f * s, y + 12f * s, 0f);
-                    name.Size = new Vector2(cellW - 54f * s, 32f * s);
+                    name.Size = new Vector2(cellW - (chip ? 126f : 54f) * s, 32f * s);
                     name.TextAlignment = TextAlignment.Left;
                     LobbyLabelStyle(name, 18);
                     string label = entry.Present
                         ? SteamRoster.FitDisplayWidth(entry.Name, 24)
                         : MenuText("WAITING FOR PLAYER", "等待玩家加入");
                     name.Text = FitLobbyLabel(name, label);
-                    name.Color = entry.Reconnecting ? new Color(0.7f, 0.7f, 0.72f, 1f)
-                        : (Color)(entry.Self ? LobbyGreen : LobbyInk);
+                    name.Color = !entry.Present || entry.Reconnecting ? LobbyMuted
+                        : entry.Self ? LobbyGreen : LobbyInk;
                 }
                 role.IsVisible = true;
                 role.RelativePosition = new Vector3(x + 42f * s, y + 48f * s, 0f);
                 role.Size = new Vector2(cellW - 54f * s, 24f * s);
-                LobbyLabelStyle(role, 13);
+                LobbyLabelStyle(role, 14);
                 role.Color = LobbyMuted;
                 role.Text = !entry.Present ? "开放席位" : (entry.Host ? "房主" : "队员")
                     + (entry.Self ? " · 你" : "") + (entry.Reconnecting ? " · 重连中" : "");
@@ -267,7 +328,7 @@ namespace EtgMultiplayer
                     Texture2D sprite = LobbySprite(!entry.Present ? "icon_wait"
                         : entry.Host ? "icon_host" : SteamHasLobby ? "icon_steam" : "icon_ip", false);
                     icon.Texture = sprite != null ? sprite : Texture2D.whiteTexture;
-                    icon.Color = sprite != null ? Color.white : UiSkin.GoldColor;
+                    icon.Color = sprite != null ? Color.white : (Color)UiTheme.Brass;
                 }
             }
         }

@@ -999,7 +999,7 @@ namespace EtgMultiplayer
             label.AutoSize = false;
             label.ProcessMarkup = false;
             label.WordWrap = false;
-            label.Color = new Color32(232, 232, 220, 255);
+            label.Color = LobbyInk;
             label.Size = new Vector2(360f, 32f);
             label.RelativePosition = new Vector3(0f, 0f, 0f);
             return label;
@@ -1007,33 +1007,25 @@ namespace EtgMultiplayer
 
         // 用户裁定（2026-09-24）：按钮背景色走 dfGUI 的 Normal/Hover/Pressed/Focus 状态色——
         // 只设 dfControl.Color 在实机上渲染成纯白块（白底白字，按钮文字完全看不见）。
+        // 2026-10-27：状态色改由 LobbyButtonStyle 按身份（主操作黄铜 / 次要暗紫 / 危险绯红）统一设置，
+        // 禁用态背景不再是 dfGUI 默认的纯白，而是主题的 Disabled。
         private dfButton AddFoyerButton(string name, Action<dfControl, dfMouseEventArgs> action)
+        {
+            return AddFoyerButton(name, action, LobbyButtonKind.Primary);
+        }
+
+        private dfButton AddFoyerButton(string name, Action<dfControl, dfMouseEventArgs> action, LobbyButtonKind kind)
         {
             dfButton button = foyerLobbyPanel.AddControl<LobbyMenuButton>();
             button.name = name;
             button.Font = FoyerLobbyFont();
             button.TextScale = 1f;
-            button.TextColor = new Color32(232, 232, 220, 255);
-            button.DisabledTextColor = new Color32(150, 150, 150, 255);
-            if (foyerLobbyButtonAtlas != null)
-            {
-                button.Atlas = foyerLobbyButtonAtlas;
-                button.BackgroundSprite = "etgm-button-fill";
-                button.HoverSprite = "etgm-button-fill";
-                button.PressedSprite = "etgm-button-fill";
-            }
-            button.NormalBackgroundColor = new Color32(78, 92, 86, 255);
-            button.HoverBackgroundColor = new Color32(99, 117, 109, 255);
-            button.PressedBackgroundColor = new Color32(58, 70, 64, 255);
-            button.FocusBackgroundColor = new Color32(99, 117, 109, 255);
-            // dfGUI 的禁用态背景默认是**纯白**（实机表现为刺眼白块），这里给它一个深灰绿。
-            button.DisabledColor = new Color32(46, 54, 50, 255);
             button.Pivot = dfPivotPoint.TopLeft;
             button.Size = new Vector2(170f, 48f);
             button.RelativePosition = new Vector3(0f, 0f, 0f);
             button.IsInteractive = button.CanFocus = true;
             button.Click += delegate(dfControl control, dfMouseEventArgs args) { action(control, args); };
-            LobbyButtonStyle(button, foyerLobbyButtonAtlas, "etgm-button-fill");
+            LobbyButtonStyle(button, foyerLobbyButtonAtlas, "etgm-button-fill", kind);
             return button;
         }
 
@@ -1080,7 +1072,7 @@ namespace EtgMultiplayer
             {
                 foyerLobbyRuleLines[i] = AddFoyerLabel("EtgmLobbyRule" + i);
                 foyerLobbyRuleLines[i].TextScale = 0.9f;
-                foyerLobbyRuleLines[i].Color = new Color32(156, 169, 162, 255);
+                foyerLobbyRuleLines[i].Color = LobbyMuted;
             }
             foyerLobbyNames = new dfLabel[MaxPeers + 1];
             foyerLobbyDetails = new dfLabel[MaxPeers + 1];
@@ -1116,7 +1108,7 @@ namespace EtgMultiplayer
                             RemoveLobbyMember(target, foyerKickConfirmIdentity);
                             foyerKickConfirmIdentity = Guid.Empty;
                         }
-                    });
+                    }, LobbyButtonKind.Danger);
             }
             // 设计 §5.1：系统事件最多显示最近 3 条（加入、离开、规则变化、取消倒计时）。
             foyerLobbyEventLines = new dfLabel[3];
@@ -1124,11 +1116,11 @@ namespace EtgMultiplayer
             {
                 foyerLobbyEventLines[i] = AddFoyerLabel("EtgmLobbyEvent" + i);
                 foyerLobbyEventLines[i].TextScale = 0.9f;
-                foyerLobbyEventLines[i].Color = new Color32(156, 169, 162, 255);
+                foyerLobbyEventLines[i].Color = LobbyMuted;
                 foyerLobbyEventLines[i].Text = "";
             }
             foyerLobbyCharacterButton = AddFoyerButton("EtgmLobbyCharacter",
-                delegate { SelectNextLobbyCharacter(); });
+                delegate { SelectNextLobbyCharacter(); }, LobbyButtonKind.Secondary);
             foyerLobbyReadyButton = AddFoyerButton("EtgmLobbyReady",
                 delegate { SetOwnLobbyReady((lobbyReady & (1 << (IsClient ? mySlot : 0))) == 0); });
             foyerLobbyStartButton = AddFoyerButton("EtgmLobbyStart",
@@ -1139,7 +1131,7 @@ namespace EtgMultiplayer
                     if (SteamHasLobby) SteamInviteFromGame();
                     else if (foyerLanAddresses.Count > 1)
                         foyerLanIndex = (foyerLanIndex + 1) % foyerLanAddresses.Count;
-                });
+                }, LobbyButtonKind.Secondary);
             foyerLobbyInfoButton = AddFoyerButton("EtgmLobbyInfo",
                 delegate
                 {
@@ -1149,21 +1141,21 @@ namespace EtgMultiplayer
                             ? foyerLanAddresses[foyerLanIndex] + ":" + boundPort : "";
                     if (info.Length > 0 && !ClipboardBridge.SetText(info))
                         LogBoth("Could not copy lobby connection information.");
-                });
+                }, LobbyButtonKind.Secondary);
             // 设计 §5.1/§5.2：房主设置（首版一条：同角色策略）。客户端**没有**这个控件，
             // 房主权限也不靠"藏按钮"保证——`ToggleLobbyRules` 自己再验一次权威。
             foyerLobbyRulesButton = AddFoyerButton("EtgmLobbyRules",
-                delegate { ToggleLobbyRules(); });
+                delegate { ToggleLobbyRules(); }, LobbyButtonKind.Secondary);
             // 设计 §2.5：面板可收起，收起后才在前厅自由移动（本机玩法输入由面板接管）。
             foyerLobbyCollapseButton = AddFoyerButton("EtgmLobbyCollapse",
-                delegate { foyerLobbyCollapsed = !foyerLobbyCollapsed; });
+                delegate { foyerLobbyCollapsed = !foyerLobbyCollapsed; }, LobbyButtonKind.Secondary);
             foyerLobbyLeaveButton = AddFoyerButton("EtgmLobbyLeave",
                 delegate
                 {
                     if (Time.unscaledTime > foyerLobbyLeaveConfirmUntil)
                         foyerLobbyLeaveConfirmUntil = Time.unscaledTime + 3f;
                     else LeaveMultiplayerToMainMenu();
-                });
+                }, LobbyButtonKind.Danger);
             List<dfControl> navigation = new List<dfControl> { foyerLobbyReadyButton };
             navigation.Insert(0, foyerLobbyCharacterButton);
             if (hosting && !IsClient) navigation.Add(foyerLobbyStartButton);
@@ -1187,7 +1179,7 @@ namespace EtgMultiplayer
             dfTextureSprite bar = foyerLobbyPanel.AddControl<dfTextureSprite>();
             bar.name = name;
             bar.Texture = Texture2D.whiteTexture;
-            bar.Color = new Color(17f / 255f, 23f / 255f, 24f / 255f, alpha);
+            bar.Color = UiTheme.WithAlpha(UiTheme.Band, alpha);
             bar.IsInteractive = false;
             bar.CanFocus = false;
             return bar;
@@ -1229,7 +1221,7 @@ namespace EtgMultiplayer
             foyerLobbySideBar.Size = new Vector2(sideW * s, h - (topH + bottomH) * s);
             foyerLobbyBottomBar.RelativePosition = new Vector3(0f, h - bottomH * s, 0f);
             foyerLobbyBottomBar.Size = new Vector2(w, bottomH * s);
-            PlaceFoyerLabel(foyerLobbyTitle, 36f, 20f, 420f, 38f, s, 1f);
+            PlaceFoyerLabel(foyerLobbyTitle, 52f, 20f, 404f, 38f, s, 1f);
             LobbyLabelStyle(foyerLobbyTitle, 28);
             PlaceFoyerLabel(foyerLobbyConnection, 84f, designH - 64f, 350f, 48f, s, 1f);
             LobbyLabelStyle(foyerLobbyConnection, 16);
@@ -1249,7 +1241,7 @@ namespace EtgMultiplayer
                 }
                 PlaceFoyerLabel(foyerLobbyNames[i], designW - 226f, rowY, 164f, 26f, s, 1f);
                 LobbyLabelStyle(foyerLobbyNames[i], 20);
-                PlaceFoyerLabel(foyerLobbyDetails[i], designW - 206f, rowY + 52f, 128f, 24f, s, 1f);
+                PlaceFoyerLabel(foyerLobbyDetails[i], designW - 208f, rowY + 52f, 96f, 22f, s, 1f);
                 LobbyLabelStyle(foyerLobbyDetails[i], 14);
                 if (foyerLobbyKickButtons != null && foyerLobbyKickButtons[i] != null)
                 {
@@ -1264,8 +1256,10 @@ namespace EtgMultiplayer
             }
             for (int i = 0; i < foyerLobbyEventLines.Length; i++)
             {
-                PlaceFoyerLabel(foyerLobbyEventLines[i], 36f, designH - 144f + i * 17f, designW - sideW - 72, 18f, s, 1f);
-                LobbyLabelStyle(foyerLobbyEventLines[i], 12);
+                PlaceFoyerLabel(foyerLobbyEventLines[i], 36f, designH - 144f + i * 18f, designW - sideW - 72, 18f, s, 1f);
+                LobbyLabelStyle(foyerLobbyEventLines[i], 14);
+                // 事件行直接压在前厅地面上，没有底板：给一圈 1 像素深色描影。
+                LobbyLabelShadow(foyerLobbyEventLines[i]);
             }
             float buttonY = designH - 66f;
             PlaceFoyerButton(foyerLobbyCharacterButton, 36f, 110f, 150f, 42f, s);
@@ -1408,15 +1402,20 @@ namespace EtgMultiplayer
                                 : ready ? MenuText("READY", "已准备")
                                 : MenuText("NOT READY", "未准备"))
                     : "可邀请加入";
-                foyerLobbyDetails[i].Color = ready && !held ? LobbyGreen : held ? LobbyCoral : LobbyMuted;
+                // 状态标签 = 实心色块 + 深色字：色块在 UpdateFoyerPresentation 里着色（已准备薄荷、
+                // 未准备 / 加载中 Faint、重连保留天蓝）；空位没有色块，字是 Muted 左对齐。
+                foyerLobbyDetails[i].Color = present ? UiTheme.Backdrop : LobbyMuted;
+                foyerLobbyDetails[i].TextAlignment = present ? TextAlignment.Center : TextAlignment.Left;
+                foyerLobbyDetails[i].VerticalAlignment = dfVerticalAlignment.Middle;
+                foyerLobbyNames[i].Color = !present ? LobbyMuted : self ? LobbyGreen : LobbyInk;
                 Texture2D icon = LobbySprite(ready && !held ? "icon_ready"
                     : held ? "icon_reconnect_0"
                     : present ? "icon_wait" : "icon_invite", false);
                 foyerLobbyIcons[i].Texture = icon != null ? icon : Texture2D.whiteTexture;
                 foyerLobbyIcons[i].Color = icon != null ? Color.white
-                    : held ? new Color(211f / 255f, 187f / 255f, 120f / 255f, 1f)
-                    : present ? new Color(221f / 255f, 130f / 255f, 119f / 255f, 1f)
-                    : new Color(78f / 255f, 92f / 255f, 86f / 255f, 1f);
+                    : held ? (Color)LobbySky
+                    : present ? (Color)LobbyFaint
+                    : (Color)UiTheme.Line;
             }
             int own = IsClient ? mySlot : 0;
             bool ownReady = (lobbyReady & (1 << own)) != 0;

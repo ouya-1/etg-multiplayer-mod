@@ -34,7 +34,7 @@ $null = New-Item -ItemType Directory -Path $inputs -Force
 
 $names = @('EtgMultiplayerSession.cs', 'EtgMultiplayerMod.cs', 'EtgMultiplayerProtocol.cs',
     'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerSampleHistory.cs', 'EtgMultiplayerRoomFootprintWire.cs',
-    'EtgMultiplayerExits.cs')
+    'EtgMultiplayerExits.cs', 'EtgMultiplayerPlayout.cs')
 $manifest = foreach ($path in @($names | ForEach-Object { Join-Path $repo ('src/' + $_) }) +
     @((Join-Path $tests 'HasPosAvailabilityTests.cs'), $PSCommandPath)) {
     $snapshot = Join-Path $inputs (Split-Path -Leaf $path)
@@ -59,6 +59,8 @@ $pieces.Add('using System; using System.Collections.Generic; using UnityEngine; 
 $extractedNames = @('ResetRemotePoseSpatialState', 'ResetRemotePoseState', 'ReleasePeerPoseNamespace',
     'EnsurePoseNamespace', 'PayloadHash', 'PosePayloadHash', 'ApplyRemotePose', 'ApplyEnvelopedRemotePose')
 foreach ($name in $extractedNames) { $pieces.Add((Extract-Method $session $name)) }
+# 2026-10-27：ApplyEnvelopedRemotePose 把已准入的姿态喂进播放缓冲（FeedPlayout，源码若有就一起切出）。
+if ([regex]::IsMatch($session, '(?m)^        private static void FeedPlayout\(')) { $pieces.Add((Extract-Method $session 'FeedPlayout')) }
 $hasAvailabilityLog = [regex]::IsMatch($session, '(?m)^        private void LogPoseAvailability\(')
 if ($hasAvailabilityLog) { $pieces.Add((Extract-Method $session 'LogPoseAvailability')) }
 elseif ($Stage -ne 'pre') { throw 'PRODUCT-LOG-MISSING LogPoseAvailability (C1 must define it)' }
@@ -83,6 +85,7 @@ $sources = @($methodsPath,
     (Join-Path $inputs 'EtgMultiplayerReliableStream.cs'),
     (Join-Path $inputs 'EtgMultiplayerSampleHistory.cs'),
     (Join-Path $inputs 'EtgMultiplayerRoomFootprintWire.cs'),
+    (Join-Path $inputs 'EtgMultiplayerPlayout.cs'),
     (Join-Path $inputs 'HasPosAvailabilityTests.cs'))
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $core = Join-Path (Split-Path -Parent $repo) 'BepInEx/core'
