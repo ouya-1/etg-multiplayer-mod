@@ -503,8 +503,8 @@ namespace EtgMultiplayer
             networkSteamRoomNameInput.name = "EtgmSteamRoomName";
             networkSteamRoomNameInput.Font = menu.NewGameButton.Font;
             networkSteamRoomNameInput.TextScale = ApplyNetworkMenuTextScale(menu.NewGameButton.TextScale * 0.7f);
-            networkSteamRoomNameInput.TextColor = Color.white;
-            networkSteamRoomNameInput.Color = new Color32(35, 35, 35, 255);
+            // 输入框配色（深底 / 奶白字 / 亮黄铜光标 / 黄铜选区）集中在 LobbyInputStyle，与大厅同一套主题令牌。
+            LobbyInputStyle(networkSteamRoomNameInput);
             networkSteamRoomNameInput.Pivot = dfPivotPoint.TopLeft;
             networkSteamRoomNameInput.Padding = new RectOffset(12, 12, 9, 6);
             networkSteamRoomNameInput.Size = new Vector2(networkMenu.Width, 48f);
@@ -514,8 +514,6 @@ namespace EtgMultiplayer
             networkSteamRoomNameInput.IsInteractive = true;
             networkSteamRoomNameInput.CanFocus = true;
             networkSteamRoomNameInput.BackgroundSprite = networkSteamRoomNameInput.SelectionSprite = "input-fill";
-            networkSteamRoomNameInput.CursorColor = Color.white;
-            networkSteamRoomNameInput.SelectionBackgroundColor = new Color32(110, 110, 110, 200);
             networkSteamPublicButton = CreateNetworkMenuButton("EtgmSteamPublic", 0f,
                 delegate
                 {
@@ -641,8 +639,7 @@ namespace EtgMultiplayer
                 name = "input-fill", region = new Rect(0f, 0f, 1f, 1f), sizeInPixels = Vector2.one });
             networkAddressInput.Atlas = inputAtlas;
             networkAddressInput.TextScale = ApplyNetworkMenuTextScale(menu.NewGameButton.TextScale * 0.7f);
-            networkAddressInput.TextColor = Color.white;
-            networkAddressInput.Color = new Color32(35, 35, 35, 255);
+            LobbyInputStyle(networkAddressInput);
             networkAddressInput.Pivot = dfPivotPoint.TopLeft;
             networkAddressInput.RelativePosition = new Vector3(0f, 98f, 0f);
             networkAddressInput.Padding = new RectOffset(12, 12, 9, 6);
@@ -653,8 +650,6 @@ namespace EtgMultiplayer
             networkAddressInput.IsInteractive = true;
             networkAddressInput.CanFocus = true;
             networkAddressInput.BackgroundSprite = networkAddressInput.SelectionSprite = "input-fill";
-            networkAddressInput.CursorColor = Color.white;
-            networkAddressInput.SelectionBackgroundColor = new Color32(110, 110, 110, 200);
             networkSteamRoomNameInput.Atlas = inputAtlas;
             EnsureBrowserControls();
             networkAddressInput.TextSubmitted += delegate { BeginMenuJoining(); };
