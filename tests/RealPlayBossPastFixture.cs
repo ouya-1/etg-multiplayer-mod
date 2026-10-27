@@ -185,6 +185,53 @@ public sealed partial class RealPlayProbe
         return false;
     }
 
+    // #110: Past scenes are a family. Gunon (fs_bullet) resolves its room through
+    // BulletPastRoomController.RoomIdentifier == ROOM_D; the other Past scenes (fs_guide, fs_pilot,
+    // fs_convict, fs_soldier, fs_robot, fs_coop) have no BulletPastRoomController at all and own a
+    // <Character>PastController instead. Demanding ROOM_D there made every other Past boss ticket
+    // fail at this hinge with "past-room-d-missing".
+    private bool BossFixturePastIsGunon()
+    {
+        return BossFixtureRegistrationIdentity != null
+            && BossFixtureRegistrationIdentity.scene == "fs_bullet";
+    }
+
+    private MonoBehaviour BossFixturePastSceneController;
+
+    private bool BossFixtureHasPastSceneController()
+    {
+        if (BossFixturePastIsGunon()) return BossFixtureHasPastRoomD();
+        if (BossFixturePastSceneController != null) return true;
+        // The scene's own controller is the authority anchor: it exists exactly where the boss's
+        // death/ending chain expects it (GuidePastController for fs_guide, and so on).
+        string wanted = BossFixtureRegistrationIdentity.scene == "fs_guide" ? "GuidePastController"
+            : BossFixtureRegistrationIdentity.scene == "fs_pilot" ? "PilotPastController"
+            : BossFixtureRegistrationIdentity.scene == "fs_convict" ? "ConvictPastController"
+            : BossFixtureRegistrationIdentity.scene == "fs_soldier" ? "PastLabMarineController"
+            : BossFixtureRegistrationIdentity.scene == "fs_robot" ? "RobotPastController"
+            : BossFixtureRegistrationIdentity.scene == "fs_coop" ? "CoopPastController" : null;
+        if (wanted == null)
+        {
+            BossFixturePastRoomDScan = "unsupported-scene:" + BossFixtureRegistrationIdentity.scene;
+            return false;
+        }
+        UnityEngine.Object[] everything = Resources.FindObjectsOfTypeAll(typeof(MonoBehaviour));
+        for (int i = 0; i < everything.Length; i++)
+        {
+            MonoBehaviour candidate = everything[i] as MonoBehaviour;
+            if (candidate == null || candidate.gameObject == null) continue;
+            if (candidate.GetType().Name != wanted) continue;
+            UnityEngine.SceneManagement.Scene owner = candidate.gameObject.scene;
+            if (!owner.IsValid() || !owner.isLoaded) continue;   // skips the prefab asset itself
+            BossFixturePastSceneController = candidate;
+            BossFixturePastRoomDScan = "scene-controller:" + wanted + " activeInHierarchy="
+                + candidate.gameObject.activeInHierarchy;
+            return true;
+        }
+        BossFixturePastRoomDScan = "scene-controller-absent:" + wanted + " all=" + everything.Length;
+        return false;
+    }
+
     private float BossFixturePastWaitProbeAt;
 
     // Wraps the predicate with a bounded once-per-5-s dump of every hinge. R5 showed "not ready" for
@@ -420,16 +467,17 @@ public sealed partial class RealPlayProbe
         // because the room controller objects had not been activated yet. Wait for the exact ROOM_D with
         // a bound; no fallback to another room category and no fallback to a boss GUID substitute.
         BossFixtureStage = "past-room-d";
-        yield return BossFixtureWait("Past native ROOM_D controller",
-            delegate { return BossFixtureHasPastRoomD(); }, 60f);
+        yield return BossFixtureWait("Past native scene controller",
+            delegate { return BossFixtureHasPastSceneController(); }, 60f);
         if (!BossFixtureWaitOk)
         {
-            BossFixtureFail("INVALID(fixture:past-room-d-missing)",
-                "Gunon scene has no BulletPastRoomController ROOM_D (" + BossFixturePastRoomDScan + ")");
+            BossFixtureFail("INVALID(fixture:past-scene-controller-missing)",
+                "Past scene has no authoritative scene controller (" + BossFixturePastRoomDScan + ")");
             yield break;
         }
-        BossFixtureLogBoth("past ROOM_D resolved " + BossFixturePastRoomDScan
-            + " name=" + BossFixturePastController.gameObject.name
+        BossFixtureLogBoth("past scene controller resolved " + BossFixturePastRoomDScan
+            + " name=" + (BossFixturePastIsGunon() ? BossFixturePastController.gameObject.name
+                : BossFixturePastSceneController.gameObject.name)
             + " inputOverride=" + (GameManager.Instance.PrimaryPlayer != null
                 && GameManager.Instance.PrimaryPlayer.IsInputOverridden));
         BossRoutePlan.MarkFirst(role, "past-scene", BossFixtureFloorCounter(), "PAST",
@@ -467,7 +515,61 @@ public sealed partial class RealPlayProbe
         // room's own triggers, so the landing point has to be one the room actually covers on both
         // ends. Use the room's own bounds instead of a hand-picked offset from the boss.
         Vector2 center = BossFixturePastRoomCenter();
-        player.WarpToPoint(center, false, true);
+        GuidePastController guide = BossFixturePastSceneController as GuidePastController;
+        if (guide != null && guide.TargetInteractable != null)
+        {
+            if (BossFixtureObserver != null) StartCoroutine(BossFixtureObserverGuarded(BossFixtureRoom));
+            // Guide's arena is entered through the scene's own comment interactable, not by dropping
+            // the player into the arena centre. Its BossCutscene_CR owns Dr. Wolf's path/dialogue,
+            // dog/trap presentation and the eventual TriggerBoss call. Advance only real dialogue
+            // through the normal native input path; never invoke PlayerWalkedIn or buff methods.
+            player.WarpToPoint(guide.TargetInteractable.specRigidbody.UnitCenter, false, true);
+            yield return null;
+            guide.TargetInteractable.Interact(player);
+            float nextGuideDiagnostic = 0f;
+            yield return BossFixtureWait("Guide native Dr. Wolf pre-boss cutscene",
+                delegate {
+                    GenericIntroDoer intro = BossFixturePastBoss.GetComponent<GenericIntroDoer>();
+                    FieldInfo running = typeof(GenericIntroDoer).GetField("m_isRunning",
+                        BindingFlags.Instance | BindingFlags.NonPublic);
+                    // The completion the cutscene itself produces is m_hasTriggeredBoss, set by the
+                    // scene's own TriggerBoss right after the last Dr. Wolf line. m_isRunning is a
+                    // host-only witness: BossAssemblyIntroPrefix returns false for every client, so
+                    // the client never runs the local GenericIntroDoer and that field stays false
+                    // forever even though TriggerBoss ran (GuidePastController.cs:224-261).
+                    FieldInfo triggeredField = typeof(GuidePastController).GetField("m_hasTriggeredBoss",
+                        BindingFlags.Instance | BindingFlags.NonPublic);
+                    bool triggered = triggeredField != null && (bool)triggeredField.GetValue(guide);
+                    bool introRunning = intro != null && running != null && (bool)running.GetValue(intro);
+                    if (Time.realtimeSinceStartup >= nextGuideDiagnostic)
+                    {
+                        nextGuideDiagnostic = Time.realtimeSinceStartup + 5f;
+                        BossFixtureLogBoth("guide pre-cutscene role=" + role
+                            + " triggered=" + triggered
+                            + " introRunning=" + introRunning
+                            + " drTalkActive=" + (guide.DrWolfTalkDoer != null && guide.DrWolfTalkDoer.gameObject.activeInHierarchy)
+                            + " drTalking=" + (guide.DrWolfTalkDoer != null && guide.DrWolfTalkDoer.IsTalking)
+                            + " drSpoken=" + (guide.DrWolfTalkDoer == null ? -1 : guide.DrWolfTalkDoer.NumTimesSpokenTo)
+                            + " drPlayerIdx=" + (guide.DrWolfTalkDoer == null || guide.DrWolfTalkDoer.TalkingPlayer == null
+                                ? -1 : guide.DrWolfTalkDoer.TalkingPlayer.PlayerIDX)
+                            + " textAdvance=" + (guide.DrWolfTalkDoer != null && TextBoxManager.TextBoxCanBeAdvanced(guide.DrWolfTalkDoer.speakPoint))
+                            + " drPath=" + (guide.DrWolfTalkDoer != null && guide.DrWolfTalkDoer.CurrentPath != null)
+                            + " drPos=" + (guide.DrWolfTalkDoer == null ? "none" : guide.DrWolfTalkDoer.transform.position.ToString())
+                            + " player=" + player.CenterPosition + " input=" + player.CurrentInputState
+                            + " overrides=[" + BossFixtureInputOverrideKeys() + "]"
+                            + " cameraManual=" + GameManager.Instance.MainCameraController.ManualControl);
+                    }
+                    return triggered || introRunning;
+                }, 90f);
+            if (!BossFixtureWaitOk)
+            {
+                BossFixtureFail("UNOBSERVED(stage:guide-native-precutscene)",
+                    "Guide TargetInteractable never reached native TriggerBoss");
+                yield break;
+            }
+            BossFixtureLogBoth("guide native pre-boss cutscene reached TriggerBoss");
+        }
+        else player.WarpToPoint(center, false, true);
         yield return BossFixtureWait("Past native room membership after warp",
             delegate { return player != null && player.CurrentRoom == BossFixtureRoom; }, 40f);
         if (!BossFixtureWaitOk)
@@ -508,7 +610,7 @@ public sealed partial class RealPlayProbe
         // the exception becomes evidence.
         BossFixtureLogBoth("past observer start observer=" + (BossFixtureObserver == null ? "null" : "bound")
             + " room=" + (BossFixtureRoom == null ? "null" : BossFixtureName(BossFixtureRoom)));
-        if (BossFixtureObserver != null) StartCoroutine(BossFixtureObserverGuarded(BossFixtureRoom));
+        if (BossFixtureObserver != null && guide == null) StartCoroutine(BossFixtureObserverGuarded(BossFixtureRoom));
         combatPlayer = player;
         StartCoroutine(BossFixtureShotPump(BossFixtureRoom));
         yield return BossFixtureIntroCardBar();

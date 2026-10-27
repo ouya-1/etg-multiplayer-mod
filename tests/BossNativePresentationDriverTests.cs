@@ -180,9 +180,54 @@ public static class BossNativePresentationDriverTests
         catch (ArgumentOutOfRangeException) { return true; }
     }
 
+    // `yield return StartCoroutine(...)` hands a whole child coroutine to Unity: the parent cannot
+    // MoveNext until it ends, so wall-clock silence there is work in flight. Without the predicate the
+    // same script must still be reported as stalled, or this would just be a weakened watchdog.
+    private static void UnityOwnedWaitIsNotAStall()
+    {
+        // Unity has not resumed the child coroutine in either case: `resumed` answers false, so the
+        // driver keeps waiting on the same instruction. Only the stall accounting may differ.
+        now = 0f; timeScale = 1f;
+        object credits = new object();
+        Script ownedScript = new Script(credits, new WaitForSeconds(1f));
+        BossNativePresentationDriver owned = new BossNativePresentationDriver(ownedScript, () => true,
+            () => now, () => timeScale, value => false, 30f, 900f,
+            value => ReferenceEquals(value, credits));
+        owned.Tick();
+        for (int i = 0; i < 60; i++) { now += 1f; owned.Tick(); }
+        Check(owned.Result == BossNativePresentationDriver.Exit.Running, "owned wait released early");
+
+        // Control: the same script class the existing stall test uses. Without the predicate this
+        // exact shape is Stalled, so the predicate is what frees the owned wait and nothing else.
+        now = 0f;
+        BossNativePresentationDriver plain = new BossNativePresentationDriver(new StalledScript(),
+            () => true, () => now, () => timeScale, 30f, 900f);
+        plain.Tick();
+        now = 40f;
+        Check(!plain.Tick() && plain.Result == BossNativePresentationDriver.Exit.Stalled,
+            "same silence without the predicate must still stall");
+
+        // The overall budget still bounds an owned wait: it is not a way to run forever.
+        now = 0f;
+        Script bounded = new Script(credits, new WaitForSeconds(1f));
+        BossNativePresentationDriver cap = new BossNativePresentationDriver(bounded, () => true,
+            () => now, () => timeScale, value => false, 30f, 40f,
+            value => ReferenceEquals(value, credits));
+        cap.Tick();
+        bool timedOut = false;
+        for (int i = 0; i < 100 && !timedOut; i++)
+        {
+            now += 1f;
+            cap.Tick();
+            timedOut = cap.Result == BossNativePresentationDriver.Exit.TimedOut;
+        }
+        Check(timedOut, "owned wait escapes the overall budget");
+        timeScale = 1f;
+    }
+
     public static int Main()
     {
-        try { GunonWaits(); StallAndClock(); PausedScaledWait(); InvalidScaleIsTerminalInSameTick(); FailureAndLifetime(); }
+        try { GunonWaits(); StallAndClock(); PausedScaledWait(); InvalidScaleIsTerminalInSameTick(); FailureAndLifetime(); UnityOwnedWaitIsNotAStall(); }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
         Console.WriteLine("BOSS_NATIVE_PRESENTATION_DRIVER PASS checks=" + checks);
         return 0;

@@ -1321,6 +1321,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Pickup hooks failed: " + e); }
                 try { InstallLifecycleHooks(h); }
                 catch (Exception e) { LogBoth("Lifecycle hooks failed: " + e); }
+                try { InstallGuideReplayHooks(h); }
+                catch (Exception e) { LogBoth("Guide replay hooks failed: " + e); }
                 try { InstallGunonReplayHooks(h); }
                 catch (Exception e) { LogBoth("Gunon replay hooks failed: " + e); }
                 try { InstallNetworkMenuHooks(h); }
@@ -1533,6 +1535,7 @@ namespace EtgMultiplayer
             // The native Gunon yield may be pending forever; its watchdog cannot live only in
             // that coroutine. TickGunonReplays polls bounds without advancing a pending yield.
             TickGunonReplays();
+            TickGuideReplays();
             // ALLOC-ATTR 帧首探针（A）：从这里到帧尾的差就是本插件整个 Update 的净堆增长。
             AllocFrameBegin();
             double profileFrameStart = Time.realtimeSinceStartup;

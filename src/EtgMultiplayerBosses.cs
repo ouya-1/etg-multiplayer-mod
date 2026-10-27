@@ -306,6 +306,7 @@ namespace EtgMultiplayer
                 AIActor actor = entry.Value.actor;
                 if (actor == null || actor.healthHaver == null || !actor.healthHaver.HasHealthBar
                     || actor.healthHaver.IsDead || actor.ParentRoom == null || actor.sprite == null) continue;
+                RevealGuideCombatActor(actor);
                 BossAssembly assembly;
                 bossAssemblies.TryGetValue(NetworkRoomKey(actor.ParentRoom.area.basePosition), out assembly);
                 GenericIntroDoer intro = BossStateIntro(actor, assembly);
@@ -1519,6 +1520,7 @@ namespace EtgMultiplayer
             EndClientBossIntro();
             ClearBossChildren();
             ClearGunonReplays();
+            ClearGuideReplays();
             ClearMeduziVisuals();
             ClearGullIntroPresentation();
             ClearBossMusicState();

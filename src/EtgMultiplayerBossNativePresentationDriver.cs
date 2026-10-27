@@ -26,6 +26,11 @@ namespace EtgMultiplayer
         private readonly Func<bool> sourceAlive;
         private readonly Func<float> unscaledNow;
         private readonly Func<float> timeScale;
+        // A native `yield return StartCoroutine(...)` hands a whole child coroutine to Unity. The
+        // parent cannot MoveNext until that child finishes, so wall-clock silence there is progress
+        // in flight, not a stall. Only the caller knows which instruction that is; without a
+        // predicate every instruction keeps the plain MoveNext liveness rule.
+        private readonly Func<object, bool> UnityOwnedWait;
         private readonly float stallSeconds;
         private readonly float maximumSeconds;
         private float startedAt = -1f;
@@ -43,6 +48,14 @@ namespace EtgMultiplayer
             float maximumSeconds = DefaultMaximumSeconds)
             : this(routine, sourceAlive, unscaledNow, timeScale, null, stallSeconds, maximumSeconds)
         {
+        }
+
+        public BossNativePresentationDriver(IEnumerator routine, Func<bool> sourceAlive,
+            Func<float> unscaledNow, Func<float> timeScale, Func<object, bool> resumed,
+            float stallSeconds, float maximumSeconds, Func<object, bool> unityOwnedWait)
+            : this(routine, sourceAlive, unscaledNow, timeScale, resumed, stallSeconds, maximumSeconds)
+        {
+            UnityOwnedWait = unityOwnedWait;
         }
 
         public BossNativePresentationDriver(IEnumerator routine, Func<bool> sourceAlive,
@@ -91,7 +104,14 @@ namespace EtgMultiplayer
                 // A native WaitForSeconds is genuinely suspended at zero time scale. Do not
                 // manufacture completion, MoveNext or a timeout during that pause; null-yield
                 // loops still receive an unscaled watchdog budget.
-                if (!(current is UnityEngine.WaitForSeconds) || !ScaledWaitSuspended())
+                bool unityOwned = UnityOwnedWait != null && current != null && UnityOwnedWait(current);
+                if (unityOwned)
+                {
+                    // Unity runs that child coroutine itself; the only wall clock that still applies
+                    // is the overall budget, which is checked below.
+                    elapsed += now - lastTickAt;
+                }
+                else if (!(current is UnityEngine.WaitForSeconds) || !ScaledWaitSuspended())
                 {
                     float delta = now - lastTickAt;
                     elapsed += delta;

@@ -95,8 +95,14 @@ public sealed partial class RealPlayProbe
     }
     private void BossFixtureRequireRegistration()
     {
-        MethodInfo registration = typeof(RealPlayProbe).GetMethod("RegisterBossFixtureObserver", BindingFlags.Static | BindingFlags.NonPublic);
-        if (registration != null) registration.Invoke(null, null);
+        if (BossFixtureInstance == "boss-presentation-hunter-past-room")
+            RegisterBossFixtureObserver();
+        else
+        {
+            MethodInfo registration = typeof(RealPlayProbe).GetMethod("RegisterBossFixtureObserver",
+                BindingFlags.Static | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+            if (registration != null) registration.Invoke(null, null);
+        }
         if (BossFixtureRegistrationIdentity == null || BossFixtureObserver == null || BossFixturePresentationObservation == null)
             throw new InvalidOperationException("Unregistered Boss presentation fixture: " + BossFixtureInstance);
         if (BossFixtureRegistrationIdentity.testId != BossFixtureInstance
@@ -133,6 +139,20 @@ public sealed partial class RealPlayProbe
         }
         if (guids.Count == 0) guids.Add(BossFixtureBossGuid);
         return guids;
+    }
+    private bool BossFixtureCombatTargetsPrimaryOnly
+    {
+        // A Past scene can contain non-boss combatants. route.bossGuids is the complete room
+        // identity set, not an instruction to kill each of them: GuidePastController kills its
+        // Dr. Wolf companion as part of the primary boss's authored death. Shooting that four-hit,
+        // invulnerability-gated companion instead of the 1250 HP boss cannot finish the fight.
+        get { return BossFixturePastRoute; }
+    }
+    private bool BossFixtureIsCombatTargetGuid(string guid)
+    {
+        if (BossFixtureCombatTargetsPrimaryOnly)
+            return string.Equals(guid, BossFixtureBossGuid, StringComparison.Ordinal);
+        return BossFixtureIsTargetGuid(guid);
     }
     private bool BossFixtureIsTargetGuid(string guid)
     {
@@ -193,7 +213,7 @@ public sealed partial class RealPlayProbe
     private bool BossFixturePostKillHoldValid()
     {
         float seconds = BossFixturePostKillHoldSeconds;
-        return seconds >= 1f && seconds <= 120f;
+        return seconds >= 1f && seconds <= 900f;
     }
     private const int BossFixtureShotHz = 10;
     private bool BossPresentationFixtureObservationMode;
@@ -1104,7 +1124,7 @@ public sealed partial class RealPlayProbe
             {
                 AIActor enemy = enemies[i];
                 if (enemy != null && enemy.healthHaver != null && enemy.healthHaver.IsAlive
-                    && BossFixtureIsTargetGuid(enemy.EnemyGuid)) return true;
+                    && BossFixtureIsCombatTargetGuid(enemy.EnemyGuid)) return true;
             }
         }
         catch (Exception) { }
@@ -1157,6 +1177,29 @@ public sealed partial class RealPlayProbe
         return center;
     }
 
+    private string BossFixtureProjectileSample(PlayerController player)
+    {
+        try
+        {
+            System.Collections.ObjectModel.ReadOnlyCollection<Projectile> shots = StaticReferenceManager.AllProjectiles;
+            if (shots == null) return " liveShots=none";
+            int owned = 0;
+            Projectile last = null;
+            for (int i = 0; i < shots.Count; i++)
+            {
+                Projectile shot = shots[i];
+                if (shot == null || shot.Owner != player) continue;
+                owned++;
+                if (last == null) last = shot;
+            }
+            return " liveShots=" + owned + (last == null ? "" :
+                " shotPos=" + last.transform.position.ToString()
+                + " shotVelocity=" + (last.specRigidbody == null ? "none" : last.specRigidbody.Velocity.ToString())
+                + " shotRange=" + last.baseData.range.ToString("0.0"));
+        }
+        catch (Exception error) { return " liveShots=error:" + error.Message; }
+    }
+
     private AIActor BossFixtureFindNearestBoss(RoomHandler room, Vector2 from)
     {
         if (room == null) return null;
@@ -1170,7 +1213,7 @@ public sealed partial class RealPlayProbe
             {
                 AIActor enemy = enemies[i];
                 if (enemy == null || enemy.healthHaver == null) continue;
-                if (!BossFixtureIsTargetGuid(enemy.EnemyGuid) || !enemy.healthHaver.IsAlive) continue;
+                if (!BossFixtureIsCombatTargetGuid(enemy.EnemyGuid) || !enemy.healthHaver.IsAlive) continue;
                 float distance = Vector2.Distance(enemy.CenterPosition, from);
                 if (distance < bestDistance) { bestDistance = distance; best = enemy; }
             }
@@ -1503,6 +1546,23 @@ public sealed partial class RealPlayProbe
                     + " hp=" + hp.ToString("0.0", CultureInfo.InvariantCulture)
                     + " distance=" + dist.ToString("0.0", CultureInfo.InvariantCulture)
                     + " ammo=" + gun.CurrentAmmo
+                    + " targetGuid=" + current.EnemyGuid
+                    + " playerPos=" + player.CenterPosition.ToString()
+                    + " bossPos=" + current.CenterPosition.ToString()
+                    + " aim=" + aim.ToString()
+                    + " aimActual=" + (player.forceAimPoint.HasValue ? player.forceAimPoint.Value.ToString() : "null")
+                    + " gunAngle=" + (activeGun == null ? -999f : activeGun.CurrentAngle).ToString("0.0")
+                    + " barrel=" + (activeGun == null || activeGun.barrelOffset == null ? "none" : activeGun.barrelOffset.position.ToString())
+                    + " bossSprite=" + (current.sprite == null ? "none" : current.sprite.WorldCenter.ToString())
+                    + " body=" + (current.specRigidbody == null ? "none" : current.specRigidbody.UnitCenter.ToString())
+                    + " bodyEnabled=" + (current.specRigidbody != null && current.specRigidbody.enabled ? 1 : 0)
+                    + " bodyCollide=" + (current.specRigidbody != null && current.specRigidbody.CollideWithOthers ? 1 : 0)
+                    + " vulnerable=" + (health != null && health.IsVulnerable ? 1 : 0)
+                    + " prevent=" + (health != null && health.PreventAllDamage ? 1 : 0)
+                    + " specialOnly=" + (health != null && health.OnlyAllowSpecialBossDamage ? 1 : 0)
+                    + " state=" + current.State + " gone=" + (current.IsGone ? 1 : 0)
+                    + " shots=" + combatShots + " hits=" + combatHits
+                    + BossFixtureProjectileSample(player)
                     + " input=" + player.CurrentInputState
                     + " playerRoom=" + playerRoom + " bossRoom=" + bossRoom
                     + " seconds=" + (Time.realtimeSinceStartup - killStarted).ToString("0.0", CultureInfo.InvariantCulture));
@@ -1572,11 +1632,61 @@ public sealed partial class RealPlayProbe
         float holdUntil = Time.realtimeSinceStartup + BossFixturePostKillHoldSeconds;
         while (Time.realtimeSinceStartup < holdUntil)
         {
+            // On a Past route the hold exists only to keep the process alive while the native
+            // ending runs; once that ending has reached the terminal settlement page there is
+            // nothing left to hold for, and waiting the full budget just delays the receipt.
+            if (BossFixturePastRoute && BossFixturePastSettlementReached()) break;
             BossShotsTick(BossFixtureRoom,
                 BossFixtureKillBudget + 30f, BossFixtureShotHz);
             yield return null;
         }
         BossShotsStop();
+        // The host reaches the same terminal settlement page as the client (Past route only), so it
+        // needs the same explicit exit or the runner can never finalize the run's receipt.
+        if (BossFixturePastRoute && (BossFixtureDeathChain || BossFixtureHealthZero))
+        {
+            BossFixtureLogBoth("past observation complete role=" + role
+                + "; quitting so the runner can finalize the receipt");
+            yield return null;
+            Application.Quit();
+        }
+    }
+
+    // The observer's own read of the terminal settlement (same partial class). Only the Past observer
+    // sets it, so a non-Past fixture can never take an early exit through this path.
+    private bool BossFixturePastSettlementReached()
+    {
+        return HunterVictorySettlement;
+    }
+
+    private bool BossFixturePastCompanionTerminal()
+    {
+        if (!BossFixturePastRoute) return true;
+        // Past companions are not kill targets, but their authored death is part of
+        // the same authority fight. Waiting only for the primary replica left B
+        // running against the surviving Dr. Wolf after WolfBot had retired.
+        List<string> guids = BossFixtureTargetGuids();
+        for (int i = 1; i < guids.Count; i++)
+        {
+            bool found = false;
+            try
+            {
+                System.Collections.IDictionary states = Field<System.Collections.IDictionary>("enemyStates");
+                if (states != null)
+                    foreach (System.Collections.DictionaryEntry entry in states)
+                    {
+                        object state = entry.Value;
+                        if (state == null) continue;
+                        System.Reflection.FieldInfo actorField = state.GetType().GetField("actor");
+                        AIActor actor = actorField == null ? null : actorField.GetValue(state) as AIActor;
+                        if (actor == null || actor.EnemyGuid != guids[i]) continue;
+                        found = true;
+                        if (actor.healthHaver != null && actor.healthHaver.IsAlive) return false;
+                    }
+            }
+            catch (Exception) { return false; }
+        }
+        return true;
     }
 
     private IEnumerator BossFixtureShotPump(RoomHandler room)
@@ -1777,6 +1887,7 @@ public sealed partial class RealPlayProbe
                     + " playerPos=" + (clientPlayer == null ? "none" : clientPlayer.CenterPosition.ToString())
                     + " bossPos=" + (boss == null ? "none" : boss.CenterPosition.ToString())
                     + " roomCenter=" + clientCenter.ToString()
+                    + " targetGuid=" + (boss == null ? "none" : boss.EnemyGuid)
                     + " aim=" + (boss == null ? "none" : BossFixtureAimPoint(boss, BossFixtureRoom).ToString())
                     + " replicaSeen=" + (clientReplicaSeen ? 1 : 0)
                     + " replicas=" + BossFixtureReplicaBosses()
@@ -1795,7 +1906,7 @@ public sealed partial class RealPlayProbe
                 BossFixtureLogBoth("client room clear frame=" + Time.frameCount);
                 break;
             }
-            if (BossFixtureDeathChain && boss == null) break;
+            if (BossFixtureDeathChain && boss == null && BossFixturePastCompanionTerminal()) break;
             BossShotsTick(BossFixtureRoom,
                 BossFixtureKillBudget + 30f, BossFixtureShotHz);
             yield return null;
@@ -1806,6 +1917,7 @@ public sealed partial class RealPlayProbe
         float clientShotHoldUntil = Time.realtimeSinceStartup + BossFixturePostKillHoldSeconds;
         while (Time.realtimeSinceStartup < clientShotHoldUntil)
         {
+            if (BossFixturePastRoute && BossFixturePastSettlementReached()) break;
             BossShotsTick(BossFixtureRoom,
                 BossFixtureKillBudget + 30f, BossFixtureShotHz);
             yield return null;
@@ -1820,6 +1932,32 @@ public sealed partial class RealPlayProbe
         combatActive = false;
         BossFixtureFightSeconds = Time.realtimeSinceStartup - started;
         BossFixtureSamplePhase("death");
+        if (BossFixturePastRoute && (BossFixtureDeathChain || BossFixtureHealthZero))
+        {
+            // A already holds the session open after its kill. B must own the same observation
+            // window: its replica can retire seconds into a multi-second Past death show, and an
+            // early process exit discards the independent observer's verdict.
+            BossFixtureLogBoth("post-kill hold role=B seconds="
+                + BossFixturePostKillHoldSeconds.ToString("0", CultureInfo.InvariantCulture));
+            float holdUntil = Time.realtimeSinceStartup + BossFixturePostKillHoldSeconds;
+            while (Time.realtimeSinceStartup < holdUntil)
+            {
+                if (BossFixturePastSettlementReached()) break;
+                BossShotsTick(BossFixtureRoom, BossFixtureKillBudget + 30f, BossFixtureShotHz);
+                yield return null;
+            }
+        }
+        // The custom multiplayer settlement page is a terminal UI: it does not return to gameplay, so a
+        // Past run that reaches it never exits on its own and the runner can never write a receipt.
+        // Other native fixtures end the same way. Only the Past route opts in, so every other boss
+        // fixture keeps its previous exit behaviour untouched.
+        if (BossFixturePastRoute && (BossFixtureDeathChain || BossFixtureHealthZero))
+        {
+            BossFixtureLogBoth("past observation complete role=" + role
+                + "; quitting so the runner can finalize the receipt");
+            yield return null;
+            Application.Quit();
+        }
         BossFixtureLogBoth("client fight observed bossGone="
             + (BossFixtureDeathChain ? 1 : 0)
             + " roomCleared=" + (BossFixtureRoomClearedState ? 1 : 0)
@@ -1939,7 +2077,8 @@ public sealed partial class RealPlayProbe
     {
         return (BossFixturePastRoute || BossFixtureRoomNameAccepted(BossFixtureRoomNameState))
             && BossFixtureBossPlacedCount > 0
-            && (!BossFixturePastRoute || BossFixturePastController != null);
+            && (!BossFixturePastRoute || (BossFixturePastIsGunon()
+                ? BossFixturePastController != null : BossFixturePastSceneController != null));
     }
 
     private bool BossFixtureGatherLine()
@@ -1953,6 +2092,11 @@ public sealed partial class RealPlayProbe
 
     private bool BossFixtureIntroLine()
     {
+        // Gunon has the standard card/bar flow. Other Past scenes own a scene
+        // controller instead; their real intro/body evidence lives in the driver's
+        // N1/N2, not in a nonexistent standard card. This is an explicit N/A, not
+        // a claim that the specialized presentation was observed.
+        if (BossFixturePastRoute && !BossFixturePastIsGunon()) return true;
         return BossFixtureIntroSeen
             && BossFixtureCardSeen && BossFixtureBarSeen;
     }

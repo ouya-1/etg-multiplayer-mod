@@ -18,9 +18,11 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [string]$BossPresentationFixtureRoomPattern = '',
     # #86 opt-in pin: default false keeps the accepted gorgun fixture behavior byte-for-byte.
     [switch]$BossPresentationFixturePinBossRoom,
-    [ValidateRange(1,600)][int]$BossPresentationFixtureObservationSeconds = 120,
+    [ValidateRange(1,900)][int]$BossPresentationFixtureObservationSeconds = 120,
     # #86: optional post-kill hold; 4 preserves every pre-existing fixture exactly.
-    [ValidateRange(1,120)][int]$BossPresentationFixturePostKillHoldSeconds = 4,
+    # #110: a Past boss must reach past the authored time-tube credits to the victory page, which
+    # already takes the 90 s hold; the client's native ending replay alone needs more than that.
+    [ValidateRange(1,900)][int]$BossPresentationFixturePostKillHoldSeconds = 4,
     # Which gun the boss fixture equips. 0 keeps the historical Mask_Gun 338.
     [int]$BossFixtureGunId = 0,
     [string]$BossFixtureGunName = '',
