@@ -6,6 +6,8 @@ namespace EtgMultiplayer
     // Only locally generated client actors receive this component, never replicas.
     public sealed class NativeEnemyQuarantine : MonoBehaviour
     {
+        // Displacement OnEnemyEnabled applied; placement configuration undoes it (#343).
+        public Vector3 ExileOffset;
         private Renderer[] renderers;
         private float refreshAt;
         private int warmupFrames = 4;
