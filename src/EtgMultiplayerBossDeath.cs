@@ -32,6 +32,13 @@ namespace EtgMultiplayer
         private static bool HasManualDeathShow(AIActor actor)
         {
             if (actor == null || actor.healthHaver == null) return false;
+            // #111 Convict Past: BossFinalConvictDeathController deliberately does NOT set
+            // ManualDeathHandling (BossFinalConvictDeathController.cs:5-8). It only subscribes
+            // OnPreDeath and forwards the boss transform to ConvictPastController.OnBossKilled, while
+            // HealthHaver's ordinary death chain still runs. Admitting it here is what tells the
+            // client "this end stages the ending", and the dedicated branch below replays it; the
+            // actor's own health chain is unaffected because this flag is only a dispatch decision.
+            if (actor.GetComponent("BossFinalConvictDeathController") != null) return true;
             if (!actor.healthHaver.ManualDeathHandling) return false;
             // Companion/self-destruct enemies also use the flag but their
             // handlers are behavioral, not shows; only dedicated death
@@ -133,6 +140,16 @@ namespace EtgMultiplayer
                 if (controller.GetType().Name == "BossFinalGuideDeathController")
                 {
                     ReplayGuideDeathShow(actor, controller, token);
+                    return;
+                }
+                // #111 Convict Past: the controller has no death show of its own; its entire
+                // OnBossDeath is `ConvictPastController.OnBossKilled(bossTransform)`, and that
+                // ending (Baldo, car, exhaust, headlights, drive-off, credits) is the authored
+                // presentation. Name it explicitly because HealthHaver.ManualDeathHandling is false
+                // here, so the generic reflection entry below would never find an entry method.
+                if (controller.GetType().Name == "BossFinalConvictDeathController")
+                {
+                    ReplayConvictDeathShow(actor, controller, token);
                     return;
                 }
                 if (DeathDirectorUnsafeOnReplica(controller.GetType().Name))

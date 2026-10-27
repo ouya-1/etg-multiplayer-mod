@@ -10,6 +10,8 @@ namespace EtgMultiplayer
     {
         private static readonly FieldInfo NativeVisibilityRenderers =
             AccessTools.Field(typeof(ObjectVisibilityManager), "m_renderers");
+        private static readonly FieldInfo NativeVisibilityOwner =
+            AccessTools.Field(typeof(ObjectVisibilityManager), "m_object");
         private readonly HashSet<RoomHandler> admittedCombatRooms = new HashSet<RoomHandler>();
         private readonly HashSet<AIActor> deferredRoomEngagement = new HashSet<AIActor>();
         private readonly List<AIActor> finishedRoomEngagement = new List<AIActor>();
@@ -142,6 +144,21 @@ namespace EtgMultiplayer
                 if (actor != null && actor.healthHaver != null && !actor.healthHaver.IsBoss && !actor.HasBeenEngaged)
                     plugin.deferredRoomEngagement.Add(actor);
             }
+        }
+
+        // #111 Convict Past: ConvictPastController.HandleBossStart reveals every boss by calling
+        // ObjectVisibilityManager.ChangeToVisibility directly (ConvictPastController.cs:288). A client
+        // replica reaches that call with its own Start() not yet run - the replica is built inactive and
+        // the native scene coroutine never waits for it - so `m_object` is still null and AcquireRenderers
+        // throws NullReferenceException out of the native coroutine, ending the whole boss start on this
+        // end. Restore the owner the way Start() would, and only when there is none to read.
+        public static void NativeRoomVisibilityOwnerPrefix(ObjectVisibilityManager __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (__instance == null || plugin == null || !plugin.IsClient) return;
+            GameObject owner = NativeVisibilityOwner.GetValue(__instance) as GameObject;
+            if (owner != null) return;
+            NativeVisibilityOwner.SetValue(__instance, __instance.gameObject);
         }
 
         private void ReplayDeferredRoomEngagement()

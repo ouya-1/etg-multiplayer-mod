@@ -64,6 +64,11 @@ $preflight = [ordered]@{ CompileOnly=$true; ProductPath=$arguments.ProductPath; 
 if ($LASTEXITCODE -ne 0) { throw 'COMPILE_PREFLIGHT_FAILED' }
 $status = 'COMPILE_OK_NOT_LAUNCHED'
 if ($LaunchGame) {
+    # A Past scene is not a seeded mainline boss table, so these fixtures declare
+    # route.seedBaseline = 'not-applicable'. Any other declared baseline is a comparison this
+    # wrapper does not implement; refuse instead of silently reporting an unchecked run.
+    $declaredBaseline = if ($null -ne $config.route.PSObject.Properties['seedBaseline']) { [string]$config.route.seedBaseline } else { '' }
+    if ($LaunchGame -and $declaredBaseline -and $declaredBaseline -ne 'not-applicable') { throw 'INVALID(fixture:seed-baseline-diverged)' }
     $arguments.LaunchGame = $true
     $arguments.UserAuthorizedLive = $true
     $arguments.SaveProtectionWaived = $true

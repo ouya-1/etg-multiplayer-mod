@@ -86,8 +86,13 @@ public sealed partial class RealPlayProbe
         },
         delegate(RealPlayProbe probe, RoomHandler room) { return probe.ObserveHunterPresentation(room); },
         HunterObservation,
-        delegate(RealPlayProbe probe) { probe.FinalizeHunterPresentation(); });
+        delegate(RealPlayProbe probe) { probe.FinalizeHunterPresentation(); },
+        delegate(RealPlayProbe probe) { return probe.HunterSettlementSeen(); });
     }
+
+    // A Past early-exit hinge needs "the terminal settlement was requested". Only the driver knows how
+    // it reads that, so the reader is handed to the shared framework at registration.
+    private bool HunterSettlementSeen() { return HunterVictorySettlement; }
 
     // Registration is static, so read the same command line the framework reads rather than using
     // the instance Arg helper. Fall back to the registration default when no value was passed.

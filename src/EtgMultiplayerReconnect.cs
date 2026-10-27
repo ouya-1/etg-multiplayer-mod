@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
+using System.Reflection;
 using BepInEx;
 using UnityEngine;
 
@@ -269,6 +270,15 @@ namespace EtgMultiplayer
             }
         }
 
+        // The loaded floor's own scene controller, when that scene is a Past: those controllers lock
+        // input from their first frame and only release it at the very end of the authored ending, so
+        // the lock says nothing about whether the floor finished loading.
+        private bool IsPastSceneCutsceneScene()
+        {
+            FloorDescriptor floor = currentFloorDescriptor;
+            return floor != null && IsPastScene(floor.scene);
+        }
+
         private void ReleaseRecoveryProtection()
         {
             PlayerController player = recoveryProtectedPlayer;
@@ -306,6 +316,21 @@ namespace EtgMultiplayer
             bool downLock = Instance != null && Instance.IsClient && Instance.localDowned
                 && !Instance.settlementPending && !Instance.settlementFinalized
                 && GameManager.HasInstance && GameManager.Instance.PrimaryPlayer == player;
+            // #111: a Past scene's own controller locks input before any floor readiness question can
+            // be answered. ConvictPastController.Start sets "past" on both players
+            // (ConvictPastController.cs:67-72); PilotPastController does the same
+            // (PilotPastController.cs:80-83, 288-291) and CoopPastController locks everyone
+            // (CoopPastController.cs:47). CurrentInputState then reads NoInput, so NativeFloorReady
+            // never became true: the host never published gen authority for that floor
+            // ("GEN-DIAG floor=2 closed=timeout layout=00000000") and the client could never report
+            // ready either. That is the authored cutscene's own lock, not a readiness problem - the
+            // same distinction the boss-boarding lock above makes.
+            //
+            // Read it, never touch it: clearing and re-adding the key around the probe would undo the
+            // scene's own PastCameraUtility.UnlockConversation (PastCameraUtility.cs:7-10), which is
+            // what finally hands the player back so the walk-in gates at ConvictPastController.cs:196
+            // can be satisfied. A per-frame re-add pins the player in place for the whole scene.
+            bool pastCutsceneLock = Instance != null && Instance.IsPastSceneCutsceneScene();
             // Inspect native readiness without our own lock, without advancing a frame or releasing other locks.
             if (ownLock) player.ClearInputOverride(RecoveryInput);
             if (lobbyLock) player.ClearInputOverride(LobbyLoadInput);
@@ -313,7 +338,11 @@ namespace EtgMultiplayer
             try
             {
                 PlayerInputState input = player.CurrentInputState;
-                return ReadinessPolicy.InputReady(
+                // The scene's own cutscene lock is neither ours nor a load problem: when it is the only
+                // thing holding input, the floor is as ready as this scene ever reports.
+                bool onlyCutsceneLock = pastCutsceneLock && input == PlayerInputState.NoInput
+                    && PlayerHasOnlyInputOverride(player, "past");
+                return onlyCutsceneLock || ReadinessPolicy.InputReady(
                     input == PlayerInputState.AllInput,
                     input == PlayerInputState.FoyerInputOnly,
                     GameManager.HasInstance && GameManager.Instance.IsFoyer,
@@ -326,6 +355,29 @@ namespace EtgMultiplayer
                 if (lobbyLock) player.SetInputOverride(LobbyLoadInput);
                 if (ownLock) player.SetInputOverride(RecoveryInput);
             }
+        }
+
+        // True when `key` is the one and only reason this player's input is overridden.
+        private static bool PlayerHasOnlyInputOverride(PlayerController player, string key)
+        {
+            try
+            {
+                FieldInfo disable = typeof(PlayerController).GetField("m_disableInput",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                object holder = disable == null ? null : disable.GetValue(player);
+                if (holder == null) return false;
+                FieldInfo list = holder.GetType().GetField("m_overrides",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                System.Collections.IList overrides = list == null ? null
+                    : list.GetValue(holder) as System.Collections.IList;
+                if (overrides == null || overrides.Count != 1) return false;
+                object entry = overrides[0];
+                FieldInfo field = entry == null ? null : entry.GetType().GetField("key",
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                return field != null && string.Equals(Convert.ToString(field.GetValue(entry)), key,
+                    StringComparison.Ordinal);
+            }
+            catch (Exception) { return false; }
         }
 
         private void ResetClientRecoveryForEpoch(uint epoch)

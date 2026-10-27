@@ -1323,6 +1323,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Lifecycle hooks failed: " + e); }
                 try { InstallGuideReplayHooks(h); }
                 catch (Exception e) { LogBoth("Guide replay hooks failed: " + e); }
+                try { InstallConvictReplayHooks(h); }
+                catch (Exception e) { LogBoth("Convict replay hooks failed: " + e); }
                 try { InstallGunonReplayHooks(h); }
                 catch (Exception e) { LogBoth("Gunon replay hooks failed: " + e); }
                 try { InstallNetworkMenuHooks(h); }
@@ -1536,6 +1538,7 @@ namespace EtgMultiplayer
             // that coroutine. TickGunonReplays polls bounds without advancing a pending yield.
             TickGunonReplays();
             TickGuideReplays();
+            TickConvictReplays();
             // ALLOC-ATTR 帧首探针（A）：从这里到帧尾的差就是本插件整个 Update 的净堆增长。
             AllocFrameBegin();
             double profileFrameStart = Time.realtimeSinceStartup;

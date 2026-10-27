@@ -1,6 +1,33 @@
 # 当前项目状态与整体进度分析
 
-## 2026-10-27：#110 猎人过去 Dr. Wolf 已收口合并
+## 2026-10-27：#111 罪犯过去 BossFinalConvict 已收口（分支 `feature/boss-convict-111`）
+
+#111 在真实过去场景 `fs_convict` 以候选 `6A72E851…` 取得双端 `NATIVE_OBSERVED_REVIEW_REQUIRED`：
+`transportPassed=True`，两端 N1–N5 有实测行。A 端 `bodyClips=[idle,intro,…,die]`、
+`deathFrames=120`、增援 `rappel×8`、`carClips=[idle,open,close]`、`exhaust=2/2`、
+`headlightAlpha=0.21`、`carDriveDelta=30.0`、`freeze/timeTube/credits/creditsScrolled/
+timeTubeFinished/victorySettlement/timeRestored` 全真、`blockedWrites=0`；
+B 端 `deathShows=1 completions=1 bodyClips=[die]`、同一组结局读数（唯 `timeTubeFinished=False`）、
+`endingReplays=1 endingCompleted=0 blockedWrites=3 localPastFlag=False`（客机零持久写）。
+
+**三处产品修复（不是夹具缺陷）**：
+1. 客机死亡表现重放：`BossFinalConvictDeathController` 不设 `ManualDeathHandling`，
+   必须显式认领并重放原生 `HandleBossKilled` 结局；复制体死亡剪辑名是 `die`。
+2. Past 场景自带 `"past"` 输入锁让 `NativeFloorReady` 恒假 → 主机从不发布 gen authority
+   （`GEN-DIAG … closed=timeout layout=00000000`）；改为只读判定，修复后 `closed=ready layout=99E50…`。
+3. 客机复制体在原生 `ObjectVisibilityManager.ChangeToVisibility` 上 NRE，掐断整条原生开场协程
+   （runner 判 `RUNTIME_EXCEPTION B`）；加 client-scoped owner 前缀后零 NRE。
+
+离线门：`test_convict_death_replay.ps1` PASS 41、`test_guide_death_replay.ps1` 回归 PASS 56、
+`check-fixture-conformance.ps1` 9 夹具全 PASS（`COMPILE_SOURCE_SET=136`）；
+两条 `new-gates` 断言在 main `75bc6717` 上同样红（gunon 的 wrapper/驱动），非本轮引入。
+
+验收边界：B 端 N2 增援无客机侧证据（复制体无 PlayMaker FSM，本就不该跑）；
+B 端 `timeTubeFinished=False`（credits 由团队结算接管，`settlement=1`）；夹具血量上限 100，
+不等于正常难度。音频转 #334。用户已要求**暂停 Goal**，恢复后从 #332 下一张票继续。
+详见 [issue111 记录](issue111-convict-past-20261027.md)。
+
+## 2026-10-27（历史）：#110 猎人过去 Dr. Wolf 已收口合并
 
 #110 在真实 `fs_guide` Past 场景以候选 `1904EBE7B4E69E2C431A7D9AE2E90162F39A6F55939C5437005E559055DE4F72`
 取得双端 `NATIVE_OBSERVED_REVIEW_REQUIRED`、`error=-`，两份 `projectile-instance.json` 均落盘。
