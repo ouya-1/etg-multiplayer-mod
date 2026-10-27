@@ -712,6 +712,21 @@ namespace EtgMultiplayer
             p = LobbyClient(); p.AcceptLobbyGameplayBegin(begin); p.myFloor = 2; p.TickLobbyLoadBarrier();
             Check(!p.lobbyGameplayBegun, "begin cannot release descriptor from stale floor namespace");
 
+            // #330: host begin and the next-floor descriptor race inside one frame window.
+            p = LobbyClient(); p.Accept(D(2, "tt5", 3));
+            Check(p.myFloor == 2 && p.lobbyGameplayBegun
+                && !GameManager.Instance.PrimaryPlayer.Locks.Contains(LobbyLoadInput)
+                && p.logs.Exists(s => s.StartsWith("LOBBY GAMEPLAY_BEGIN client") && s.Contains("via=descriptor gen=2")),
+                "newer same-session descriptor releases lobby input when begin lost the race");
+            p.AcceptLobbyGameplayBegin(begin); p.TickExplicitFloor(.1f);
+            Check(!GameManager.Instance.PrimaryPlayer.Locks.Contains(LobbyLoadInput)
+                && p.logs.FindAll(s => s.StartsWith("LOBBY GAMEPLAY_BEGIN client")).Count == 1,
+                "late begin after descriptor release stays idempotent");
+            p = LobbyClient(); FloorDescriptor restart = D(1, "tt_castle", 2, 43); restart.lobbyMembers = 3;
+            p.Accept(restart);
+            Check(!p.lobbyGameplayBegun && GameManager.Instance.PrimaryPlayer.Locks.Contains(LobbyLoadInput),
+                "new session first floor keeps its own lobby barrier");
+
             p = LobbyClient(); p.TickExplicitFloor(.1f);
             Check(!p.lobbyGameplayBegun && GameManager.Instance.PrimaryPlayer.Locks.Contains(LobbyLoadInput),
                 "lost begin retains client input barrier despite local readiness");

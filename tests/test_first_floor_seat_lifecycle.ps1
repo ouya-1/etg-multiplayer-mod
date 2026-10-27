@@ -316,6 +316,11 @@ try {
         $memberParts += Extract $layout $anchor
     }
     $memberParts += Extract $reconnect 'private static bool NativePlayerInputReady('
+    # #327/#111 之后被抽取方法调用的产品成员：换层窗口纯函数（位于声明块起点之前）与 Past 场景输入锁判定。
+    $memberParts += Extract $floors 'internal static class FloorWindowState'
+    foreach ($anchor in @('private bool IsPastSceneCutsceneScene(', 'private static bool PlayerHasOnlyInputOverride(')) {
+        $memberParts += Extract $reconnect $anchor
+    }
     foreach ($anchor in @('private static bool IsCompleteGenAuthorityPacket(', 'private void HandleGenAuthorityChunk(',
             'private static byte[] ComputeGenAuthSha256(', 'private bool ClientGenAuthorityReadyForFloor(',
             'private bool ClientGenAuthorityPendingForFloor(')) { $memberParts += Extract $gen $anchor }
