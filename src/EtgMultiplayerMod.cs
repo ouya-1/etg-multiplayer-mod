@@ -44,8 +44,10 @@ namespace EtgMultiplayer
     {
         public const string PluginGuid = "com.local.etg.multiplayer";
         public const string PluginName = "EtG Multiplayer";
-        // 版本号规则：0.<WireGen>.<DeploySeq>；WireGen=WireProtocol.Revision（当前 138），DeploySeq 同代正式部署序号。
-        public const string PluginVersion = "0.138.3";
+        // 版本号规则：0.<WireGen>.<DeploySeq>；WireGen=WireProtocol.Revision（当前 143），DeploySeq 同代正式部署序号，
+        // 0 = 这一代协议尚未正式部署（开发构建）。升协议时同步改这里，tests/test_version_badge.ps1 会核对两者一致。
+        // 常驻角标见 src/EtgMultiplayerVersionBadge.cs。
+        public const string PluginVersion = "0.143.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1336,7 +1338,8 @@ namespace EtgMultiplayer
                 Log.LogError("Harmony patch failed: " + e);
             }
 
-            LogBoth(PluginName + " v" + PluginVersion + " initialized (" +
+            BeginVersionBadgeIdentity(typeof(EtgMultiplayerPlugin).Assembly.Location);
+            LogBoth(PluginName + " v" + PluginVersion + " protocol " + WireProtocol.Revision + " initialized (" +
                     (HasManualPeer ? "client -> " + manualPeer : hosting ? "host OPEN" : "host, press panel to open") +
                     "). Press " + cfgToggleKey.Value + " to toggle the panel.");
         }
@@ -7518,10 +7521,21 @@ namespace EtgMultiplayer
             DrawRecoveryNotice();
             DrawHostCheckpointNotice();
             DrawKeyConflictNotice();
-            if (!panelOpen) return;
-            Rect win = new Rect(12, 12, Mathf.Min(420f, Screen.width - 24f), Mathf.Min(500f, Screen.height - 24f));
-            GUI.Window(WindowId, win, DrawPanel, PluginName + " v" + PluginVersion +
-                       (tag.Length > 0 ? " [" + tag + "]" : ""));
+            if (panelOpen)
+            {
+                // 联机面板用统一主题皮肤（src/EtgMultiplayerUiTheme.cs）；窗口函数沿用调用 GUI.Window 时的皮肤。
+                GUISkin skin = GUI.skin;
+                GUI.skin = UiTheme.PanelSkin();
+                try
+                {
+                    Rect win = new Rect(12, 12, Mathf.Min(440f, Screen.width - 24f), Mathf.Min(520f, Screen.height - 24f));
+                    GUI.Window(WindowId, win, DrawPanel, "联机面板  v" + PluginVersion +
+                               (tag.Length > 0 ? "  [" + tag + "]" : ""));
+                }
+                finally { GUI.skin = skin; }
+            }
+            // 版本角标最后画：同一个 OnGUI 里按调用顺序叠放，结算页这类整屏底色不能把它盖住。
+            DrawVersionBadge();
         }
 
         // Applies a key rebinding and persists it.  Split out of the OnGUI
@@ -7598,18 +7612,16 @@ namespace EtgMultiplayer
                 GUILayout.Space(4);
                 if (!hosting)
                 {
-                    GUI.backgroundColor = new Color(0.6f, 1f, 0.6f);
                     if (GUILayout.Button("开启主机 (等待玩家加入)", GUILayout.Height(30)))
                     {
                         hosting = true;
                         LogBoth("Host session OPENED.");
                     }
-                    GUI.backgroundColor = Color.white;
                 }
                 else
                 {
-                    GUI.backgroundColor = new Color(1f, 0.75f, 0.55f);
-                    if (GUILayout.Button("停止主机 (踢出所有玩家)", GUILayout.Height(30)))
+                    if (GUILayout.Button("停止主机 (踢出所有玩家)",
+                            UiTheme.PanelDangerButton ?? GUI.skin.button, GUILayout.Height(30)))
                     {
                         hosting = false;
                         sessionStarted = false;
@@ -7617,12 +7629,10 @@ namespace EtgMultiplayer
                         ClearEnemies();
                         LogBoth("Host session STOPPED, peer table cleared.");
                     }
-                    GUI.backgroundColor = Color.white;
 
                     GUILayout.Space(4);
                     if (!sessionStarted)
                     {
-                        GUI.backgroundColor = new Color(0.55f, 0.85f, 1f);
                         GUI.enabled = lobbyStage != 0 || FoyerLobbyRules.CanStart(hosting && !IsClient,
                             sessionStarted, LocalFoyerReady()
                                 && LobbyAdmissionsClear() && LobbyCharactersKnown()
@@ -7633,7 +7643,6 @@ namespace EtgMultiplayer
                             if (lobbyStage != 0) CancelLobbyStart(); else OnSessionStartPressed();
                         }
                         GUI.enabled = true;
-                        GUI.backgroundColor = Color.white;
                         GUILayout.Label("房主与队员均须在前厅准备；出发由房主统一裁决。");
                     }
                     else
@@ -7645,7 +7654,7 @@ namespace EtgMultiplayer
 
             // ---- player info list ----
             GUILayout.Space(6);
-            GUILayout.Label("== 玩家信息 ==");
+            GUILayout.Label("玩家信息", UiTheme.PanelHeader ?? GUI.skin.label);
             Vector3 lp;
             string localDesc = TryGetLocalPlayerPosition(out lp)
                 ? "游戏中 (" + lp.x.ToString("F1") + ", " + lp.y.ToString("F1") + ")"

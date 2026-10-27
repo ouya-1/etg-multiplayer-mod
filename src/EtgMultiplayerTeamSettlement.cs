@@ -1,22 +1,27 @@
+// 最终结算页（四人团队结算，IMGUI）。2026-10-27 按统一主题「黄铜与暗紫」重新设计
+// （src/EtgMultiplayerUiTheme.cs）：顶栏标题 + 三枚摘要格；每人一张卡（槽位色顶条、带框头像、
+// 名字/角色/击杀、六项数据逐行，本队最高值用亮黄铜标出）；底栏状态点与房主的「返回集结前厅」。
+// 数据全部来自 SettlementViewModel（冻结账），这里只管排版；全灭时原生结算页优先（见 DrawSettlement）。
 using UnityEngine;
 
 namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private GUIStyle teamSettlementText, teamSettlementButton;
+        // 只有「越高越好」的四项标本队最高：造成伤害 / 对首领伤害 / 击杀魔物 / 救援次数。
+        // 承受伤害与倒地次数的最大值不是荣誉，不标。顺序与 BuildCardStats 的六格一致。
+        private static readonly bool[] SettlementHighlightStat = { true, false, true, true, false, true };
+        private readonly double[] settlementBest = new double[6];
 
-        private void TeamSettlementLabel(Rect rect, string text, float pixels, Color color,
-            TextAnchor alignment, float scale, Vector2 origin)
+        private static int SettlementPx(float pixels, float scale)
         {
-            if (teamSettlementText == null) teamSettlementText = new GUIStyle(GUI.skin.label);
-            teamSettlementText.fontSize = Mathf.Max(9, Mathf.RoundToInt(pixels * scale));
-            teamSettlementText.normal.textColor = color;
-            teamSettlementText.alignment = alignment;
-            teamSettlementText.wordWrap = false;
-            teamSettlementText.clipping = TextClipping.Clip;
-            GUI.Label(new Rect(origin.x + rect.x * scale, origin.y + rect.y * scale,
-                rect.width * scale, rect.height * scale), new GUIContent(text, text), teamSettlementText);
+            return Mathf.Max(9, Mathf.RoundToInt(pixels * scale));
+        }
+
+        // 1280x720 设计坐标 -> 屏幕坐标（PanelLayoutScale 等比缩放并居中）。
+        private static Rect SettlementRect(Vector2 origin, float scale, float x, float y, float w, float h)
+        {
+            return new Rect(origin.x + x * scale, origin.y + y * scale, w * scale, h * scale);
         }
 
         // Stats snapshots intentionally contain all reserved slots. An empty record is
@@ -32,84 +37,155 @@ namespace EtgMultiplayer
         {
             if (view == null) return;
             float s = PanelLayoutScale(new Vector2(Screen.width, Screen.height));
-            Vector2 origin = new Vector2((Screen.width - 1280f * s) / 2f, (Screen.height - 720f * s) / 2f);
-            Color before = GUI.color;
-            GUI.color = new Color32(16, 24, 24, 255);
-            GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
-            GUI.color = before;
+            Vector2 o = new Vector2((Screen.width - 1280f * s) / 2f, (Screen.height - 720f * s) / 2f);
             bool victory = settlementReason == 2 || victorySettlementRequested;
-            TeamSettlementLabel(new Rect(36, 26, 620, 44), victory ? "\u5730\u7262\u5df2\u7834" : "\u672c\u5c40\u7ed3\u675f",
-                30, LobbyInk, TextAnchor.MiddleLeft, s, origin);
-            TeamSettlementLabel(new Rect(36, 72, 600, 24), "ENTER THE GUNGEON  /  MULTIPLAYER",
-                12, LobbyMuted, TextAnchor.MiddleLeft, s, origin);
-            TeamSettlementLabel(new Rect(680, 34, 564, 30), view.detailLine,
-                16, LobbyMuted, TextAnchor.MiddleRight, s, origin);
+            Color before = GUI.color;
+
+            // 整屏底：暗紫竖向渐变；顶栏与底栏各压一道黄铜线。
+            UiTheme.VerticalGradient(new Rect(0f, 0f, Screen.width, Screen.height),
+                new Color32(31, 23, 42, 255), UiTheme.Backdrop, 24);
+            float line = Mathf.Max(1f, Mathf.Round(2f * s));
+            float bandTop = o.y + 118f * s, bandBottom = o.y + 632f * s;
+            UiTheme.Fill(new Rect(0f, 0f, Screen.width, bandTop), UiTheme.WithAlpha(UiTheme.Band, 0.92f));
+            UiTheme.Fill(new Rect(0f, bandTop, Screen.width, line), UiTheme.WithAlpha(UiTheme.Brass, 0.55f));
+            UiTheme.Fill(new Rect(0f, bandBottom, Screen.width, Screen.height - bandBottom),
+                UiTheme.WithAlpha(UiTheme.Band, 0.92f));
+            UiTheme.Fill(new Rect(0f, bandBottom, Screen.width, line), UiTheme.WithAlpha(UiTheme.Brass, 0.55f));
+
+            // 标题：胜利亮黄铜、其余奶白；左侧语义色竖条（胜利黄铜 / 结束红）。
+            UiTheme.Fill(SettlementRect(o, s, 36, 30, 6, 58), victory ? UiTheme.BrassBright : UiTheme.Crimson);
+            UiTheme.ShadowedLabel(SettlementRect(o, s, 56, 24, 620, 46), victory ? "地牢已破" : "本局结束",
+                SettlementPx(34, s), victory ? UiTheme.BrassBright : UiTheme.Ink, TextAnchor.MiddleLeft, true, s);
+            UiTheme.Label(SettlementRect(o, s, 58, 70, 620, 22), "ENTER THE GUNGEON  ·  四人联机结算",
+                SettlementPx(13, s), UiTheme.Muted, TextAnchor.MiddleLeft, false);
+
+            DrawSettlementSummary(SettlementRect(o, s, 790, 26, 140, 62), "团队伤害", view.summaryDamage, s);
+            DrawSettlementSummary(SettlementRect(o, s, 942, 26, 140, 62), "用时", view.summaryDuration, s);
+            DrawSettlementSummary(SettlementRect(o, s, 1094, 26, 150, 62), "击败首领", view.summaryBosses, s);
+            if (!string.IsNullOrEmpty(view.detailLine))
+                UiTheme.Label(SettlementRect(o, s, 600, 94, 644, 18), view.detailLine, SettlementPx(12, s),
+                    UiTheme.Faint, TextAnchor.MiddleRight, false);
+
             int count = 0;
             for (int i = 0; i < view.rows.Count; i++)
                 if (TeamSettlementParticipant(view.rows[i])) count++;
             count = Mathf.Max(1, count);
-            float column = (1208f - (count - 1) * 24f) / count;
+            ComputeSettlementBest(view, count);
+            const float gap = 20f;
+            float cardW = Mathf.Min(300f, (1208f - (count - 1) * gap) / count);
+            float startX = 36f + (1208f - (count * cardW + (count - 1) * gap)) / 2f;
             int displayIndex = 0;
             for (int i = 0; i < view.rows.Count; i++)
             {
                 SettlementViewRow row = view.rows[i];
                 if (!TeamSettlementParticipant(row)) continue;
-                float x = 36 + displayIndex++ * (column + 24);
-                Texture2D plinth = LobbySprite("plinth_joined", false);
-                GUI.color = before;
-                if (plinth != null)
-                    GUI.DrawTexture(new Rect(origin.x + (x + column / 2 - 60) * s,
-                        origin.y + 188 * s, 120 * s, 60 * s), plinth, ScaleMode.ScaleToFit);
-                DrawCardPortrait(row, new Rect(origin.x + (x + column / 2 - 48) * s,
-                    origin.y + 120 * s, 96 * s, 96 * s));
-                TeamSettlementLabel(new Rect(x, 254, column, 30), row.label, 19,
-                    row.slot == mySlot ? LobbyGreen : LobbyInk, TextAnchor.MiddleCenter, s, origin);
-                PlayerRunStats stats = RowStatsOf(row);
-                string character = stats == null || stats.character == 255 ? "" : ShortNameOf((byte)stats.character);
-                TeamSettlementLabel(new Rect(x, 288, column, 24), character + "  /  " + row.badge,
-                    13, LobbyMuted, TextAnchor.MiddleCenter, s, origin);
-                for (int n = 0; n < row.statLabels.Count && n < 6; n++)
-                {
-                    float y = 332 + n * 44;
-                    TeamSettlementLabel(new Rect(x + 8, y, column * 0.56f, 30), row.statLabels[n],
-                        15, LobbyMuted, TextAnchor.MiddleLeft, s, origin);
-                    TeamSettlementLabel(new Rect(x + column * 0.56f, y, column * 0.44f - 8, 30), row.statValues[n],
-                        17, LobbyInk, TextAnchor.MiddleRight, s, origin);
-                    GUI.color = new Color32(49, 65, 57, 255);
-                    GUI.DrawTexture(new Rect(origin.x + (x + 8) * s, origin.y + (y + 36) * s,
-                        (column - 16) * s, Mathf.Max(1, s)), Texture2D.whiteTexture);
-                    GUI.color = before;
-                }
+                DrawSettlementPlayerCard(row, startX + displayIndex * (cardW + gap), 140f, cardW, 470f, s, o);
+                displayIndex++;
                 settlementCardsDrawn++;
             }
-            string status = !settlementFinalized ? "\u6b63\u5728\u540c\u6b65\u672c\u5c40\u6570\u636e"
-                : IsClient ? "\u7b49\u5f85\u623f\u4e3b\u8fd4\u56de\u96c6\u7ed3\u524d\u5385" : "\u961f\u4f0d\u4fdd\u6301\u8fde\u63a5";
-            TeamSettlementLabel(new Rect(36, 654, 800, 36), status, 15,
-                LobbyMuted, TextAnchor.MiddleLeft, s, origin);
-            if (!IsClient)
-            {
-                if (teamSettlementButton == null)
-                {
-                    teamSettlementButton = new GUIStyle(GUI.skin.button);
-                    teamSettlementButton.normal.background = Texture2D.whiteTexture;
-                    teamSettlementButton.hover.background = Texture2D.whiteTexture;
-                    teamSettlementButton.active.background = Texture2D.whiteTexture;
-                    teamSettlementButton.normal.textColor = teamSettlementButton.hover.textColor =
-                        teamSettlementButton.active.textColor = LobbyInk;
-                }
-                teamSettlementButton.fontSize = Mathf.Max(10, Mathf.RoundToInt(17 * s));
-                bool enabled = GUI.enabled;
-                Color background = GUI.backgroundColor;
-                GUI.enabled = settlementFinalized;
-                GUI.backgroundColor = new Color32(54, 85, 68, 255);
-                bool restart = GUI.Button(new Rect(origin.x + 1004 * s, origin.y + 648 * s, 240 * s, 48 * s),
-                    "\u8fd4\u56de\u96c6\u7ed3\u524d\u5385", teamSettlementButton);
-                GUI.enabled = enabled;
-                GUI.backgroundColor = background;
-                if (restart) RestartToFoyer();
-            }
+
+            string status = !settlementFinalized ? "正在同步本局数据"
+                : IsClient ? "等待房主返回集结前厅" : "队伍保持连接";
+            Color32 dot = !settlementFinalized ? UiTheme.Sky : IsClient ? UiTheme.Brass : UiTheme.Mint;
+            UiTheme.Fill(SettlementRect(o, s, 38, 670, 10, 10), dot);
+            UiTheme.Label(SettlementRect(o, s, 58, 656, 760, 38), status, SettlementPx(15, s),
+                UiTheme.Muted, TextAnchor.MiddleLeft, false);
+            if (!IsClient && UiTheme.Button(SettlementRect(o, s, 1004, 650, 240, 50), "返回集结前厅",
+                    SettlementPx(17, s), settlementFinalized, UiButtonKind.Primary))
+                RestartToFoyer();
             GUI.color = before;
-            settlementCardReport = "cards=" + displayIndex + " style=team-lobby size=" + Screen.width + "x" + Screen.height;
+            settlementCardReport = "cards=" + displayIndex + " style=brass-plum size=" + Screen.width + "x" + Screen.height;
+        }
+
+        private static void DrawSettlementSummary(Rect rect, string caption, string value, float s)
+        {
+            UiTheme.Panel(rect, UiTheme.SurfaceRaised, UiTheme.Border, s);
+            UiTheme.Label(new Rect(rect.x, rect.y + 7f * s, rect.width, 16f * s), caption,
+                SettlementPx(12, s), UiTheme.Muted, TextAnchor.MiddleCenter, false);
+            UiTheme.Label(new Rect(rect.x, rect.y + 25f * s, rect.width, 30f * s), value,
+                SettlementPx(22, s), UiTheme.Ink, TextAnchor.MiddleCenter, true);
+        }
+
+        // 本队每项最高值（仅「越高越好」的格、且至少两名参战者时才有意义）；NaN = 这一格不标。
+        private void ComputeSettlementBest(SettlementViewModel view, int participants)
+        {
+            for (int n = 0; n < settlementBest.Length; n++) settlementBest[n] = double.NaN;
+            if (participants < 2) return;
+            for (int i = 0; i < view.rows.Count; i++)
+            {
+                SettlementViewRow row = view.rows[i];
+                if (!TeamSettlementParticipant(row)) continue;
+                for (int n = 0; n < row.statNumbers.Count && n < settlementBest.Length; n++)
+                {
+                    double value = row.statNumbers[n];
+                    if (!SettlementHighlightStat[n] || double.IsNaN(value) || value <= 0d) continue;
+                    if (double.IsNaN(settlementBest[n]) || value > settlementBest[n]) settlementBest[n] = value;
+                }
+            }
+        }
+
+        private void DrawSettlementPlayerCard(SettlementViewRow row, float x, float y, float w, float h,
+            float s, Vector2 o)
+        {
+            bool self = row.slot == mySlot;
+            bool offline = !row.present;
+            Color slot = SlotColor(row.slot);
+            UiTheme.Panel(SettlementRect(o, s, x, y, w, h), offline ? UiTheme.Surface : UiTheme.SurfaceRaised,
+                self ? UiTheme.Brass : UiTheme.Border, s);
+            UiTheme.Fill(SettlementRect(o, s, x + 4, y + 4, w - 8, 4), UiTheme.WithAlpha(slot, offline ? 0.4f : 1f));
+
+            UiTheme.Chip(SettlementRect(o, s, x + 14, y + 16, 34, 20), "P" + (row.slot + 1), SettlementPx(12, s),
+                UiTheme.WithAlpha(slot, offline ? 0.5f : 1f), UiTheme.Backdrop);
+            if (self)
+                UiTheme.Chip(SettlementRect(o, s, x + 52, y + 16, 30, 20), "你", SettlementPx(12, s),
+                    UiTheme.Brass, UiTheme.Backdrop);
+            if (offline)
+                UiTheme.Chip(SettlementRect(o, s, x + w - 58, y + 16, 44, 20), "离线", SettlementPx(12, s),
+                    UiTheme.CrimsonDeep, UiTheme.Ink);
+
+            // 头像：暗底 + 槽位色描边，离线时整体压暗。
+            Rect frame = SettlementRect(o, s, x + (w - 112) / 2, y + 44, 112, 112);
+            UiTheme.Fill(frame, UiTheme.Backdrop);
+            UiTheme.Frame(frame, UiTheme.WithAlpha(slot, offline ? 0.4f : 0.85f), Mathf.Round(2f * s));
+            DrawCardPortrait(row, SettlementRect(o, s, x + (w - 112) / 2 + 4, y + 48, 104, 104));
+            if (offline) UiTheme.Fill(frame, UiTheme.WithAlpha(UiTheme.Backdrop, 0.45f));
+
+            UiTheme.Label(SettlementRect(o, s, x + 12, y + 164, w - 24, 28), row.label, SettlementPx(20, s),
+                offline ? UiTheme.Muted : self ? UiTheme.BrassBright : UiTheme.Ink, TextAnchor.MiddleCenter, true);
+            PlayerRunStats stats = RowStatsOf(row);
+            string character = stats == null || stats.character == 255 ? "" : ShortNameOf((byte)stats.character);
+            UiTheme.Label(SettlementRect(o, s, x + 12, y + 192, w - 24, 20),
+                character.Length > 0 ? character + "  ·  " + row.badge : row.badge,
+                SettlementPx(13, s), UiTheme.Muted, TextAnchor.MiddleCenter, false);
+            UiTheme.Fill(SettlementRect(o, s, x + 16, y + 220, w - 32, 1), UiTheme.Line);
+
+            float inner = w - 36;
+            for (int n = 0; n < row.statLabels.Count && n < 6; n++)
+            {
+                float ry = y + 228 + n * 34;
+                if (n % 2 == 1) UiTheme.Fill(SettlementRect(o, s, x + 8, ry, w - 16, 34), UiTheme.WithAlpha(UiTheme.Backdrop, 0.35f));
+                bool best = n < row.statNumbers.Count && !double.IsNaN(settlementBest[n])
+                    && !double.IsNaN(row.statNumbers[n]) && row.statNumbers[n] >= settlementBest[n];
+                if (best) UiTheme.Fill(SettlementRect(o, s, x + 8, ry + 8, 3, 18), UiTheme.Brass);
+                UiTheme.Label(SettlementRect(o, s, x + 18, ry, inner * 0.6f, 34), row.statLabels[n],
+                    SettlementPx(14, s), UiTheme.Muted, TextAnchor.MiddleLeft, false);
+                UiTheme.Label(SettlementRect(o, s, x + 18 + inner * 0.4f, ry, inner * 0.6f, 34), row.statValues[n],
+                    SettlementPx(18, s), best ? UiTheme.BrassBright : UiTheme.Ink, TextAnchor.MiddleRight, true);
+            }
+
+            string foot;
+            if (row.hasResources)
+            {
+                foot = "";
+                if (row.healthLine.Length > 0) foot += "生命 " + row.healthLine + "  ";
+                if (row.armorLine.Length > 0) foot += "护甲 " + row.armorLine + "  ";
+                if (row.keysLine.Length > 0) foot += "钥匙 " + row.keysLine + "  ";
+                if (row.currencyLine.Length > 0) foot += "金币 " + row.currencyLine + "  ";
+                if (row.blanksLine.Length > 0) foot += "空白弹 " + row.blanksLine;
+            }
+            else foot = "参战 " + row.participation;
+            UiTheme.Label(SettlementRect(o, s, x + 12, y + h - 30, w - 24, 22), foot.Trim(), SettlementPx(12, s),
+                UiTheme.Faint, TextAnchor.MiddleCenter, false);
         }
     }
 }

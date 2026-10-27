@@ -1,0 +1,55 @@
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
+$root = Split-Path -Parent $PSScriptRoot
+$out = Join-Path $root ('build/version-badge-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$null = New-Item -ItemType Directory -Path $out
+$hashes = [ordered]@{}
+foreach ($path in @('src/EtgMultiplayerVersionBadge.cs', 'src/EtgMultiplayerMod.cs', 'src/EtgMultiplayerProtocol.cs',
+    'tests/VersionBadgeTests.cs', 'tests/test_version_badge.ps1')) {
+    $name = Split-Path -Leaf $path
+    Copy-Item -LiteralPath (Join-Path $root $path) -Destination (Join-Path $out $name)
+    $hashes[$path] = (Get-FileHash -LiteralPath (Join-Path $out $name)).Hash
+}
+$hashes | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'inputs.json') -Encoding utf8
+$exe = Join-Path $out 'version-badge.exe'
+& "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" -nologo -langversion:5 -codepage:65001 -utf8output `
+    -main:EtgMultiplayer.EtgMultiplayerPlugin "-out:$exe" `
+    (Join-Path $out 'EtgMultiplayerVersionBadge.cs') (Join-Path $out 'VersionBadgeTests.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Version badge test compile failed' }
+& $exe | Tee-Object -FilePath (Join-Path $out 'result.log')
+if ($LASTEXITCODE -ne 0) { throw 'Version badge tests failed' }
+
+# Wiring and version-rule checks run against the real product sources.
+$mod = [IO.File]::ReadAllText((Join-Path $out 'EtgMultiplayerMod.cs'))
+$protocol = [IO.File]::ReadAllText((Join-Path $out 'EtgMultiplayerProtocol.cs'))
+# The badge must be the LAST draw of OnGUI: IMGUI stacks draws in call order inside one OnGUI, so a
+# full-screen surface drawn later (the settlement page) would cover it.
+$start = $mod.IndexOf('private void OnGUI()')
+if ($start -lt 0) { throw 'OnGUI not found' }
+$open = $mod.IndexOf('{', $start)
+$depth = 0; $close = -1
+for ($i = $open; $i -lt $mod.Length; $i++) {
+    if ($mod[$i] -eq '{') { $depth++ }
+    elseif ($mod[$i] -eq '}') { $depth--; if ($depth -eq 0) { $close = $i; break } }
+}
+if ($close -lt 0) { throw 'OnGUI body not closed' }
+$body = $mod.Substring($open + 1, $close - $open - 1).Trim()
+if (-not $body.StartsWith('DrawSystemClock();')) { throw 'OnGUI no longer starts with the system clock' }
+if (-not $body.EndsWith('DrawVersionBadge();')) { throw 'Version badge is not the last draw in OnGUI' }
+if (([regex]::Matches($body, 'DrawVersionBadge\(\);')).Count -ne 1) { throw 'Version badge drawn more than once' }
+if (-not $mod.Contains('BeginVersionBadgeIdentity(typeof(EtgMultiplayerPlugin).Assembly.Location);')) {
+    throw 'Plugin DLL identity not started in Awake'
+}
+$version = [regex]::Match($mod, 'public const string PluginVersion = "0\.(\d+)\.(\d+)";')
+$revision = [regex]::Match($protocol, 'public const byte Revision = (\d+);')
+if (-not $version.Success -or -not $revision.Success) { throw 'PluginVersion or WireProtocol.Revision not found' }
+if ($version.Groups[1].Value -ne $revision.Groups[1].Value) {
+    throw ('PluginVersion wire generation ' + $version.Groups[1].Value + ' != WireProtocol.Revision ' +
+        $revision.Groups[1].Value + ' (rule 0.<WireGen>.<DeploySeq>; reset DeploySeq to 0 when the protocol moves)')
+}
+# Lightweight result only: the copied sources and the compiled exe are regenerable.
+Remove-Item -LiteralPath $exe, (Join-Path $out 'EtgMultiplayerVersionBadge.cs'), (Join-Path $out 'EtgMultiplayerMod.cs'),
+    (Join-Path $out 'EtgMultiplayerProtocol.cs'), (Join-Path $out 'VersionBadgeTests.cs'), (Join-Path $out 'test_version_badge.ps1')
+[ordered]@{ passed = $true; nativeUnityExecution = $false; wiringChecks = 2; versionRule = ('0.' + $revision.Groups[1].Value + '.' + $version.Groups[2].Value) } |
+    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
+Write-Output "VERSION-BADGE PASS $out (offline; visual validation pending)"
