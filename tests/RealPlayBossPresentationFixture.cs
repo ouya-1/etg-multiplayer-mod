@@ -50,6 +50,26 @@ public sealed partial class RealPlayProbe
     // DRAGUN-RESULT with a complete window behind them).
     private static Action<RealPlayProbe> BossFixtureObserverFinalize;
     private static BossPresentationFixtureObservation BossFixturePresentationObservation;
+    // The Past early-exit hinges need "the observer saw the terminal settlement". Only the Past
+    // driver knows how it reads that, and each driver is compiled alone next to this shared file:
+    // naming its fields here made every other fixture fail its compile preflight with CS0103
+    // (gorgun/ammoconda/... saw `HunterVictorySettlement` while the Hunter driver was not in the
+    // source set). The driver hands its own reader over at registration instead.
+    private static Func<RealPlayProbe, bool> BossFixtureSettlementReached;
+    // Past scenes differ in how the player reaches the boss. Gunon's fs_bullet hands input back after
+    // its opening and can simply be warped; fs_convict keeps the native "past" lock for the whole
+    // opening and only walks the player in after its own talk chain, so its driver supplies the entry
+    // pump and the completion predicate instead of the shared "input released" gate.
+    private static Action<RealPlayProbe> BossFixturePastIntroTick;
+    private static Func<RealPlayProbe, bool> BossFixturePastIntroDone;
+    // Where the driver wants the players placed once its scene's opening has run. fs_convict's room
+    // is L-shaped and walled off from the corridor the player lands in, so the authored walk-in gate
+    // cannot be reached by walking; the shared Past entry does the placement, as it already does for
+    // Gunon's room, and the scene's own gates then run unchanged.
+    private static Func<RealPlayProbe, Vector2?> BossFixturePastArenaPoint;
+    // Later placements the driver asks for while the observation window is running (fs_convict's
+    // drive-out needs the players at the car). Read every frame; a null answer means "not now".
+    private static Func<RealPlayProbe, Vector2?> BossFixturePastPlacementTick;
     private int BossFixtureTargetFloor
     {
         get
@@ -71,7 +91,12 @@ public sealed partial class RealPlayProbe
     private static void RegisterBossPresentationFixture(BossPresentationFixtureIdentity identity,
         Func<RealPlayProbe, RoomHandler, IEnumerator> observer,
         BossPresentationFixtureObservation observation,
-        Action<RealPlayProbe> finalize = null)
+        Action<RealPlayProbe> finalize = null,
+        Func<RealPlayProbe, bool> settlementReached = null,
+        Action<RealPlayProbe> pastIntroTick = null,
+        Func<RealPlayProbe, bool> pastIntroDone = null,
+        Func<RealPlayProbe, Vector2?> pastArenaPoint = null,
+        Func<RealPlayProbe, Vector2?> pastPlacementTick = null)
     {
         if (identity == null || observer == null || observation == null)
             throw new ArgumentNullException("named fixture registration");
@@ -92,17 +117,22 @@ public sealed partial class RealPlayProbe
         BossFixtureObserver = observer;
         BossFixturePresentationObservation = observation;
         BossFixtureObserverFinalize = finalize;
+        BossFixtureSettlementReached = settlementReached;
+        BossFixturePastIntroTick = pastIntroTick;
+        BossFixturePastIntroDone = pastIntroDone;
+        BossFixturePastArenaPoint = pastArenaPoint;
+        BossFixturePastPlacementTick = pastPlacementTick;
     }
     private void BossFixtureRequireRegistration()
     {
-        if (BossFixtureInstance == "boss-presentation-hunter-past-room")
-            RegisterBossFixtureObserver();
-        else
-        {
-            MethodInfo registration = typeof(RealPlayProbe).GetMethod("RegisterBossFixtureObserver",
-                BindingFlags.Static | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
-            if (registration != null) registration.Invoke(null, null);
-        }
+        // Each named driver registers itself. Resolve the entry by name through reflection instead of
+        // a direct call: every driver is compiled alone next to this shared file, so naming another
+        // driver's static method here fails the compile preflight for every fixture that excludes it.
+        string entry = BossFixtureInstance == "boss-presentation-convict-past-room"
+            ? "RegisterConvictBossFixtureObserver" : "RegisterBossFixtureObserver";
+        MethodInfo registration = typeof(RealPlayProbe).GetMethod(entry,
+            BindingFlags.Static | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+        if (registration != null) registration.Invoke(null, null);
         if (BossFixtureRegistrationIdentity == null || BossFixtureObserver == null || BossFixturePresentationObservation == null)
             throw new InvalidOperationException("Unregistered Boss presentation fixture: " + BossFixtureInstance);
         if (BossFixtureRegistrationIdentity.testId != BossFixtureInstance
@@ -1652,11 +1682,11 @@ public sealed partial class RealPlayProbe
         }
     }
 
-    // The observer's own read of the terminal settlement (same partial class). Only the Past observer
-    // sets it, so a non-Past fixture can never take an early exit through this path.
+    // The observer's own read of the terminal settlement (same partial class). Only a Past observer
+    // registers a reader, so a non-Past fixture can never take an early exit through this path.
     private bool BossFixturePastSettlementReached()
     {
-        return HunterVictorySettlement;
+        return BossFixtureSettlementReached != null && BossFixtureSettlementReached(this);
     }
 
     private bool BossFixturePastCompanionTerminal()

@@ -333,6 +333,35 @@ public sealed partial class RealPlayProbe
         catch (Exception error) { return "unreadable:" + error.GetType().Name; }
     }
 
+    // A Past driver can ask for the players to be placed again while the window is running - the
+    // Convict drive-out needs them at the car, which is in a different, walled-off part of the scene.
+    // Read every frame; a null answer means "not now". The placement itself stays in this shared file
+    // so a driver never contains a direct placement.
+    private void ApplyPastPlacementTick()
+    {
+        if (BossFixturePastPlacementTick == null) return;
+        Vector2? point = BossFixturePastPlacementTick(this);
+        if (!point.HasValue) return;
+        GameManager gm = GameManager.Instance;
+        PlayerController player = gm == null ? null : gm.PrimaryPlayer;
+        if (player == null) return;
+        player.WarpToPoint(point.Value, false, true);
+        for (int i = 0; i < gm.AllPlayers.Length; i++)
+        {
+            PlayerController other = gm.AllPlayers[i];
+            if (other == null || other == player) continue;
+            other.WarpToPoint(point.Value + new Vector2(0.4f, 0f), false, true);
+        }
+        if (Time.realtimeSinceStartup >= pastPlacementLogAt)
+        {
+            pastPlacementLogAt = Time.realtimeSinceStartup + 5f;
+            BossFixtureLogBoth("past placement tick role=" + role + " at=" + point.Value
+                + " player=" + player.CenterPosition);
+        }
+    }
+
+    private float pastPlacementLogAt;
+
     private IEnumerator BossFixtureObserverGuarded(RoomHandler room)
     {
         IEnumerator inner = null;
@@ -345,6 +374,7 @@ public sealed partial class RealPlayProbe
         BossFixtureLogBoth("past observer armed");
         while (true)
         {
+            ApplyPastPlacementTick();
             bool moved;
             try { moved = inner.MoveNext(); }
             catch (Exception error)
@@ -496,17 +526,38 @@ public sealed partial class RealPlayProbe
         // before teleporting, then require the real CurrentRoom membership as before.
         BossFixtureStage = "past-intro-input";
         BossFixtureInputProbeAt = Time.realtimeSinceStartup + 5f;
-        yield return BossFixtureWait("Past native opening hands input back",
-            delegate { return BossFixtureInputReleasedProbed(); }, 120f);
-        if (!BossFixtureWaitOk)
+        if (BossFixturePastIntroDone != null && BossFixturePastIntroTick != null)
         {
-            // Name the owner instead of reporting a bare boolean. OverridableBool keeps a key per
-            // override (decompiled/OverridableBool.cs:8), so the fixture can say which system held the
-            // player, and a reviewer can tell a native Past beat from a product lock left behind.
-            BossFixtureFail("OBSERVED(stage:past-intro-input-held)",
-                "native Past opening never released input on role " + role
-                + " heldBy=[" + BossFixtureInputOverrideKeys() + "]");
-            yield break;
+            // This scene keeps the native "past" lock for its whole opening and walks the player in
+            // itself; the driver pumps that authored entry and reports when it finished.
+            yield return BossFixtureWait("Past native opening reaches its own boss start",
+                delegate
+                {
+                    BossFixturePastIntroTick(this);
+                    return BossFixturePastIntroDone(this);
+                }, 240f);
+            if (!BossFixtureWaitOk)
+            {
+                BossFixtureFail("UNOBSERVED(stage-timeout:past-native-intro)",
+                    "native Past opening never started its boss sequence on role " + role
+                    + " heldBy=[" + BossFixtureInputOverrideKeys() + "]");
+                yield break;
+            }
+        }
+        else
+        {
+            yield return BossFixtureWait("Past native opening hands input back",
+                delegate { return BossFixtureInputReleasedProbed(); }, 120f);
+            if (!BossFixtureWaitOk)
+            {
+                // Name the owner instead of reporting a bare boolean. OverridableBool keeps a key per
+                // override (decompiled/OverridableBool.cs:8), so the fixture can say which system held the
+                // player, and a reviewer can tell a native Past beat from a product lock left behind.
+                BossFixtureFail("OBSERVED(stage:past-intro-input-held)",
+                    "native Past opening never released input on role " + role
+                    + " heldBy=[" + BossFixtureInputOverrideKeys() + "]");
+                yield break;
+            }
         }
         player.ClearInputOverride("etgm-boss-past-gather");
         // R11 defect: warping to "next to the boss" (boss center +-5,-6) produced no CurrentRoom
@@ -516,7 +567,29 @@ public sealed partial class RealPlayProbe
         // ends. Use the room's own bounds instead of a hand-picked offset from the boss.
         Vector2 center = BossFixturePastRoomCenter();
         GuidePastController guide = BossFixturePastSceneController as GuidePastController;
-        if (guide != null && guide.TargetInteractable != null)
+        bool nativeEntryAlreadyRan = BossFixturePastIntroDone != null;
+        if (nativeEntryAlreadyRan)
+        {
+            // The scene ran its own opening. Its walk-in gate is a position test, and this scene is
+            // walled off from the corridor the player lands in, so place the players at the point the
+            // driver names (the same WarpToPoint this file already uses for Gunon's room) and then let
+            // the scene's own HandleBossStart run. No boss event is fired from here.
+            Vector2? arenaPoint = BossFixturePastArenaPoint == null ? null : BossFixturePastArenaPoint(this);
+            if (arenaPoint.HasValue)
+            {
+                player.WarpToPoint(arenaPoint.Value, false, true);
+                for (int i = 0; i < GameManager.Instance.AllPlayers.Length; i++)
+                {
+                    PlayerController other = GameManager.Instance.AllPlayers[i];
+                    if (other == null || other == player) continue;
+                    other.WarpToPoint(arenaPoint.Value + new Vector2(1.5f, 0f), false, true);
+                }
+                BossFixtureLogBoth("past arena placement role=" + role + " at=" + arenaPoint.Value
+                    + " player=" + player.CenterPosition);
+            }
+            if (BossFixtureObserver != null) StartCoroutine(BossFixtureObserverGuarded(BossFixtureRoom));
+        }
+        else if (guide != null && guide.TargetInteractable != null)
         {
             if (BossFixtureObserver != null) StartCoroutine(BossFixtureObserverGuarded(BossFixtureRoom));
             // Guide's arena is entered through the scene's own comment interactable, not by dropping

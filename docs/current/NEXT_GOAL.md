@@ -1,6 +1,21 @@
 # 每个新会话通用的开发 Goal
 
-## 2026-10-27：#110 已收口（合并 `0abd683b`），继续取下一张未阻塞的 Boss 表现票
+## 2026-10-27：用户要求**暂停 Goal**，#111 已收口待合并，恢复时从 #332 下一张票继续
+
+用户在本轮明确指示：「可以关闭这个 issues 了，然后先暂停 goal，我后续再恢复会话继续」。
+因此本轮收口 #111 后**不再自动取下一张票**；恢复会话时先按 AGENTS.md 读 Gitea 开放 Issue、
+评论、里程碑与 origin/main 当前状态，再从 #332 下挑一张未阻塞的 Boss 表现票。
+
+#111 罪犯过去 `BossFinalConvict` 双端 N1–N5 实测（候选 `6A72E851…`，`build/native111-convict-27`），
+两端 `wrapper-result.json` 均为 `NATIVE_OBSERVED_REVIEW_REQUIRED`、`transportPassed=True`。
+**三处产品修复**：客机死亡表现重放（`die` 剪辑）、Past 场景自带输入锁的就绪判定、
+客机复制体 `ObjectVisibilityManager` owner。核验与边界见
+[issue111 记录](issue111-convict-past-20261027.md)。音频转 #334。
+
+**清理口径**：每轮结束即删已结束的整窗与重复 preflight；`local/` 只能走 `tools/prune_local.ps1`
+schema 3 两段式，当前该目录仍是 schema 2（`reviewCount=0`），记为 BLOCKED，不得换方式绕过。
+
+## 2026-10-27（历史）：#110 已收口（合并 `0abd683b`）
 
 #110 猎人过去 Dr. Wolf 双端 N1–N5 达标（`1904EBE7…`，双份回执落盘），三处产品修复已合并
 `main`。提交 `bf4d217c` → PR #358 → `0abd683b`；本地 HEAD 与 `origin/main` 一致。

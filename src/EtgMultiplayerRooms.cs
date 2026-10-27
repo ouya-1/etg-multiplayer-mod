@@ -84,6 +84,14 @@ namespace EtgMultiplayer
                     prefix: new HarmonyMethod(hooks.GetMethod("NativeRoomVisibilityEngagementGuard")));
             }
             catch (Exception e) { LogBoth("Room visibility engagement hook failed: " + e.Message); }
+            // #111: a client replica can be revealed by a native scene coroutine before its own
+            // Start() ran, and AcquireRenderers dereferences the null owner.
+            try
+            {
+                harmony.Patch(AccessTools.Method(typeof(ObjectVisibilityManager), "ChangeToVisibility"),
+                    prefix: new HarmonyMethod(hooks.GetMethod("NativeRoomVisibilityOwnerPrefix")));
+            }
+            catch (Exception e) { LogBoth("Room visibility owner hook failed: " + e.Message); }
             try
             {
                 harmony.Patch(typeof(GameManager).GetMethod("IsAnyPlayerInRoom"),

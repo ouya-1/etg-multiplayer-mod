@@ -1521,6 +1521,7 @@ namespace EtgMultiplayer
             ClearBossChildren();
             ClearGunonReplays();
             ClearGuideReplays();
+            ClearConvictReplays();
             ClearMeduziVisuals();
             ClearGullIntroPresentation();
             ClearBossMusicState();
