@@ -43,6 +43,7 @@ namespace EtgMultiplayer
                 || actor.GetComponent("BunkerBossDeathController") != null
                 || actor.GetComponent("GunonDeathController") != null
                 || actor.GetComponent("MeduziDeathController") != null
+                || actor.GetComponent("BossFinalGuideDeathController") != null
                 || actor.GetComponent("DemonWallDeathController") != null
                 || actor.GetComponent("GiantPowderSkullDeathController") != null
                 || actor.GetComponent("InfinilichDeathController") != null;
@@ -125,6 +126,15 @@ namespace EtgMultiplayer
                 // controller whose OnBossDeath also runs the next-stage director. Refuse it and
                 // reclaim the body instead of entering it. Whitelisting them (M1) before this
                 // guard would hand the client a director that rewrites its own players' state.
+                // #110 Hunter Past: the authored chain ends in GuidePastController.OnBossKilled,
+                // which writes KILLED_PAST and moves the local players. The dedicated replay keeps
+                // the death show and native HandleBossKilled visuals, but fences its three persistent
+                // writes and never runs the companion-damaging OnBossDeath on this replica.
+                if (controller.GetType().Name == "BossFinalGuideDeathController")
+                {
+                    ReplayGuideDeathShow(actor, controller, token);
+                    return;
+                }
                 if (DeathDirectorUnsafeOnReplica(controller.GetType().Name))
                 {
                     RefuseBossDeathDirector(actor, controller, token);

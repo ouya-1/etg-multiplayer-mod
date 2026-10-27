@@ -115,7 +115,11 @@ function Test-BossRoutePlanShape {
     $routeKind = [string]$Route.kind
     if ($routeKind -notin @('elevator-direct','elevator-then-chained','crest-door-secret-floor','past-scene')) { throw 'INVALID(route-plan-invalid:kind)' }
     $pastScene = $routeKind -eq 'past-scene'
-    if ($pastScene -and $Route.PSObject.Properties['scene'] -and [string]$Route.scene -cne 'fs_bullet') { throw 'INVALID(route-plan-invalid:scene)' }
+    # #110: Past scenes are a family, not only Gunon's fs_bullet. The authoritative list is the
+    # product's own PastSceneNames (src/EtgMultiplayerFloors.cs:101-102). Keeping the literal
+    # fs_bullet here made every other Past-scene boss ticket unrunnable at the route gate.
+    $pastScenes = @('fs_convict','fs_pilot','fs_guide','fs_soldier','fs_robot','fs_bullet','fs_coop')
+    if ($pastScene -and $Route.PSObject.Properties['scene'] -and [string]$Route.scene -cnotin $pastScenes) { throw ('INVALID(route-plan-invalid:scene) scene=' + [string]$Route.scene) }
     if ($null -eq $Route.steps -or @($Route.steps).Count -lt 1) { throw 'INVALID(route-plan-invalid:steps)' }
     $validKinds = @('elevator','door','gate','level-load','boss-door','chest','portal','past-scene')
     $steps = @($Route.steps)
@@ -129,7 +133,7 @@ function Test-BossRoutePlanShape {
         $hasScene = $null -ne $step.expect.PSObject.Properties['scene']
         if (-not $hasFloor -and -not $hasTileset -and -not ($pastScene -and $hasScene) -and -not ($pastScene -and [string]$step.kind -eq 'boss-door')) { throw 'INVALID(route-plan-invalid:stepExpect)' }
         if ($hasFloor -and ([int]$step.expect.floor -lt 1 -or [int]$step.expect.floor -gt 8)) { throw 'INVALID(route-plan-invalid:stepFloor)' }
-        if ($hasScene -and [string]$step.expect.scene -cne 'fs_bullet') { throw 'INVALID(route-plan-invalid:scene)' }
+        if ($hasScene -and [string]$step.expect.scene -cnotin $pastScenes) { throw ('INVALID(route-plan-invalid:scene) scene=' + [string]$step.expect.scene) }
         if ($hasTileset -and [string]::IsNullOrWhiteSpace([string]$step.expect.tileset)) { throw 'INVALID(route-plan-invalid:targetTileset)' }
         $allow = $step.PSObject.Properties['allowRoomClears']
         if ($null -eq $allow -or $allow.Value -isnot [bool]) { throw 'INVALID(route-plan-invalid:allowRoomClears)' }

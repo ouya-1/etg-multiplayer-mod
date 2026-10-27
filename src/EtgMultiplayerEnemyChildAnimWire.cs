@@ -78,6 +78,12 @@ namespace EtgMultiplayer
         // 与 prefab 层级一致（"vfx" 是直接子物体）。
         public const string SnakeGuyGuid = "e861e59012954ab2b9b6977da85cb83c";
         public const string SnakeGuyChildPath = "vfx";
+        // #110: WolfBot's root animator only draws its legs. The authored upper body
+        // has its own AIAnimator/tk2dSpriteAnimator (clap/sword/buff targets), so the
+        // root 0x10 clip cannot describe it. The existing 32-byte record is unchanged;
+        // this is one additional prefab/path registration, not a new wire layout.
+        public const string GuideBossGuid = "8d441ad4e9924d91b6070d5b3438d066";
+        public const string GuideBossChildPath = "top half";
 
         // 组包/收包用的可变记录（调用方复用同一批对象，稳态不产生垃圾）。
         public sealed class Record
@@ -119,6 +125,11 @@ namespace EtgMultiplayer
             if (string.Equals(guid, SnakeGuyGuid, StringComparison.OrdinalIgnoreCase))
             {
                 path = SnakeGuyChildPath;
+                return true;
+            }
+            if (string.Equals(guid, GuideBossGuid, StringComparison.OrdinalIgnoreCase))
+            {
+                path = GuideBossChildPath;
                 return true;
             }
             return false;
