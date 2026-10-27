@@ -752,6 +752,15 @@ namespace EtgMultiplayer
                 lobbyLoadDeadline = Time.unscaledTime + 120f;
                 lobbyLoadStartedAt = Time.unscaledTime;
             }
+            else if (floor.generation > 1 && lobbyLoadMembers != 0 && !lobbyGameplayBegun)
+            {
+                // #330：客机已跟到同一会话更新的世代，首层屏障的 begin/超时/提示都只认 generation 1，
+                // 再也不会放行；与描述符同帧竞争而丢失的 begin 会把 etgm-lobby-load 留到整局结束。
+                lobbyGameplayBegun = true;
+                ReleaseLobbyLoadInput();
+                LogBoth("LOBBY GAMEPLAY_BEGIN client epoch=" + sessionEpoch
+                    + " via=descriptor gen=" + floor.generation + " beginSeen=" + lobbyGameplayBeginSeen);
+            }
             HoldLobbyLoadInput();
             myFloor = floor.generation;
             BeginClientFloorWait(floor);

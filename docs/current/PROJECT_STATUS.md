@@ -1,5 +1,26 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-28：#343 客机换层墙拟态崩溃已修复合并；#330 首层大厅输入锁泄漏已修复
+
+**#343**（PR #379 → main `6de0ff25`）：客机在 `AIActor.OnEnable` 里把本地生成敌人流放 `+500,+500`，
+原生 `InstantiateDungeonPlaceable` 随后才调 `WallMimicController.ConfigureOnPlacement`，按流放后坐标
+无边界检查索引 `Dungeon.data` → `IndexOutOfRangeException`、`Regenerate` 中止、客机永不 ready。
+新增 `src/EtgMultiplayerNativeEnemyPlacement.cs` 在原生配置期间退回 `NativeEnemyQuarantine.ExileOffset`。
+离线 `tests/test_native_enemy_placement.ps1` 13/0、5 变异全拒；原生 seed `861003981` 双端 3 层：
+修前客机 floor 2 超时，修后 `PASS`、客机 `QUARANTINE-PLACEMENT … count=1 ok`、三层 layout 两端一致。
+未覆盖：其他 `IPlaceConfigurable` 仍见流放坐标（无已知崩溃）；主机墙拟态在客机上的假墙表现未取证。
+
+**#330**（分支 `fix/330-lobby-lock-descriptor-advance`）：客机先接受 gen 2 描述符时首层 begin 永远被丢弃、
+`etgm-lobby-load` 留到整局结束。`AcceptFloorDescriptor` 在同会话 generation > 1 且屏障未放行时释放本端锁，
+写 `LOBBY GAMEPLAY_BEGIN client … via=descriptor`。离线 `test_first_floor_seat_lifecycle` 196/0（新增 3 项，
+去掉产品改动后 2 项 FAIL）；顺带修复该 runner 自 #327/#111 起在 main 上的编译失败（抽取缺口）。
+原生 Gunon Past 夹具 `NATIVE_OBSERVED_REVIEW_REQUIRED`，但本次 begin 先于描述符 591 ms 到达，
+**竞争路径未在原生复现**，只证明无回归。
+
+清理：#343 原生两窗/候选/离线目录与修前 worktree 共回收 330,065,671 B；#330 原生窗 93,867,656 B → 0。
+`local/issue12/seat-standalone-*.json` 5 份测试回执（89,389 B）为工具生成的 JSON，`prune_local.ps1`
+不收此类文件，按轻量结果保留。
+
 ## 2026-10-27：#111 罪犯过去 BossFinalConvict 已收口（分支 `feature/boss-convict-111`）
 
 #111 在真实过去场景 `fs_convict` 以候选 `6A72E851…` 取得双端 `NATIVE_OBSERVED_REVIEW_REQUIRED`：
