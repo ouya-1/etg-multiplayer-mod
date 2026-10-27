@@ -2858,3 +2858,11 @@ V47 仅作为最近接受的原生检查点保留。
 - 独立静态复核（2026-10-28，Opus）：远端外推/无抖动缓冲、客户端 `>2s` 静音即停发上行、游戏中心跳缺失、枪图集每秒全量重扫——均 confirmed；反射表「从不移除」被部分 refuted（存在重入时的 Remove，保留结论改为「已销毁对象不会被回收」）；子动画通道实为六条（新增 #369 更正评论）。角度表反向核对仍在 #373。
 - 截图与读数摘要：`build/ux-native-uica-20261028/`（7 张 PNG + `ux-netperf-20261028-evidence.txt`），原始输出已按存储规则清理（合计约 677 MB）。
 - 未做：敌人快照自身的时间轴（0x10 无发送端 tick）、弹丸时钟重估、Steam 可靠传输、原生 ESC 菜单重绘（字体/行高与原生导航风险）、通用敌人 VFX/子动画通道实现（#368/#369 方案已写、未实现）。
+
+## 2026-10-28 发布 v0.143.1（首个 Rev 143 正式版）
+
+- 部署件 `BepInEx/plugins/EtgMultiplayerMod.dll` = `1466123BA…`/4,605,952 B，构建源 `main@2bc7e7fb`；回滚备份 `.bak-pre01431-20261028-020223` = `54EB31AA…`/4,356,608 B（上一版，wire Rev 139）。
+- Gitea Release id=5 `v0.143.1`：插件包 `B2BA64F3…`/1,941,510 B、整包 `36F72920…`/2,642,953 B，§4 两个 ZIP 内 DLL 同一份；发布后已回读下载并逐字节核对。
+- smoke：窗口化启动 20 秒由测试器结束，`EtgMultiplayer v0.143.1 protocol 143 initialized`、`errorLines=0`、正式存档哈希前后一致。
+- wire 138→143：与 0.138.3 及更旧版本不互通；两端必须同为 Rev 143。
+- 台账见 `docs/current/RELEASES-LEDGER.md`；正文 `build/release-0143-0/RELEASE-BODY.md`。

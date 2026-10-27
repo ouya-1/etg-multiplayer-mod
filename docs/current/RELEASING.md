@@ -1,11 +1,11 @@
 # 发布流程（RELEASING）— 正式插件部署 → Gitea Release
 
 适用：每次**正式插件部署**（`BepInEx/plugins/EtgMultiplayerMod.dll` 被替换）后，跟一个 Gitea Release。
-最近实践：v0.138.1（2026-10-22）。
+最近实践：v0.143.1（2026-10-28，首个 143 正式版；脚本与回执在 `build/release-0143-0/`）。
 
 ## 0. 版本规则
 
-- 版本号 `0.<WireGen>.<DeploySeq>`：`WireGen = 协议 Rev`（当前 **138**），`DeploySeq` 为该 Rev 内正式部署序号（从 1 开始）。
+- 版本号 `0.<WireGen>.<DeploySeq>`：`WireGen = 协议 Rev`（当前 **143**），`DeploySeq` 为该 Rev 内正式部署序号（从 1 开始）。
 - tag：`v0.<WireGen>.<DeploySeq>`（例 `v0.138.1`）；tag 指向当时 `origin/main` 的版本号 commit。
 - 标题：`v<版本> — YYYY-MM-DD`；正式版**不勾 pre-release**（历史 V47 归档除外的 pre-release 保持原样）。
 
