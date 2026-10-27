@@ -1,6 +1,6 @@
 # 当前项目状态与整体进度分析
 
-## 2026-10-28：#343 客机换层墙拟态崩溃已修复合并；#330 首层大厅输入锁泄漏已修复
+## 2026-10-28：#343 客机换层墙拟态崩溃已修复合并；#330 首层大厅输入锁泄漏已修复合并
 
 **#343**（PR #379 → main `6de0ff25`）：客机在 `AIActor.OnEnable` 里把本地生成敌人流放 `+500,+500`，
 原生 `InstantiateDungeonPlaceable` 随后才调 `WallMimicController.ConfigureOnPlacement`，按流放后坐标
@@ -10,7 +10,7 @@
 修前客机 floor 2 超时，修后 `PASS`、客机 `QUARANTINE-PLACEMENT … count=1 ok`、三层 layout 两端一致。
 未覆盖：其他 `IPlaceConfigurable` 仍见流放坐标（无已知崩溃）；主机墙拟态在客机上的假墙表现未取证。
 
-**#330**（分支 `fix/330-lobby-lock-descriptor-advance`）：客机先接受 gen 2 描述符时首层 begin 永远被丢弃、
+**#330**（PR #380 → main `e8b503e5`）：客机先接受 gen 2 描述符时首层 begin 永远被丢弃、
 `etgm-lobby-load` 留到整局结束。`AcceptFloorDescriptor` 在同会话 generation > 1 且屏障未放行时释放本端锁，
 写 `LOBBY GAMEPLAY_BEGIN client … via=descriptor`。离线 `test_first_floor_seat_lifecycle` 196/0（新增 3 项，
 去掉产品改动后 2 项 FAIL）；顺带修复该 runner 自 #327/#111 起在 main 上的编译失败（抽取缺口）。
