@@ -14,6 +14,7 @@
 ## 备注
 - 回滚点（2026-10-28 0.143.1）：`.bak-pre01431-20261028-020223` = `54EB31AA…`/4,356,608B（0.138.3 部署件，也是本地构建，非 Release 产物）。
 - v0.143.1 正文记录：`build/release-0143-0/RELEASE-BODY.md`（`95B8BFB2…`/7,585B，与线上正文同源）；打包脚本 `build/release-0143-0/build_packages.py`（输出 `packages.json`）；部署脚本 `deploy.ps1` + `deploy-receipt.json`；smoke 证据 `build/release-0143-0/smoke/`（版本行、errorLines=0、存档哈希前后一致）。
+- v0.143.1 可复现性（2026-10-28 实测）：在 `bf978611` 的干净 worktree 重新 BuildOnly，产物 4,605,952 B 与部署件**同尺寸**，逐字节只差 42 B：PE 头时间戳（偏移 136–137）与 csc 每次随机生成的 `<PrivateImplementationDetails>` GUID（两处）。源码清单 digest `7DB594DD…FEA0` 在两棵树一致，所以这是编译器非确定性，不是源码漂移；发布校验以 DLL sha256 为准。
 - v0.143.1 合并票：176 张同族小票打「已合并」并入 #368–#377 与 #332；关闭不代表已实现。
 - 回滚点（2026-10-22 0.138.3）：`.bak-pre138-3-20261022-184855` = `4F7AFD0D…`/4,322,816B（0.138.2 部署件）。
 - v0.138.3 正文记录：`build/release-0138-3/RELEASE-BODY.md`（4,548B，与线上正文同源）；双包构建脚本 `build/release-0138-3/build_packages.py`；smoke 证据 `build/release-0138-3/smoke/`（`v0.138.3 initialized`、errorLines=0、存档哈希不变）。
