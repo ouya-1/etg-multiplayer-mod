@@ -121,6 +121,16 @@ namespace EtgMultiplayer
                     return;
                 }
 
+                // M4 (#98/#102): the generic reflection entry below is NOT safe for a death
+                // controller whose OnBossDeath also runs the next-stage director. Refuse it and
+                // reclaim the body instead of entering it. Whitelisting them (M1) before this
+                // guard would hand the client a director that rewrites its own players' state.
+                if (DeathDirectorUnsafeOnReplica(controller.GetType().Name))
+                {
+                    RefuseBossDeathDirector(actor, controller, token);
+                    return;
+                }
+
                 // Fire the controller's staged entry: most use OnPreDeath
                 // (private, invoked by HealthHaver); find any zero-arg void
                 // method or coroutine named like the death entry.
@@ -171,6 +181,39 @@ namespace EtgMultiplayer
             // The shatter path also destroys its owner; keep the replay and its retirement on the
             // persistent plugin so the final ledger release cannot be cancelled with that object.
             StartCoroutine(ReplayMeduziDeathShowRoutine(actor, controller, token));
+        }
+
+        // ------------------------------------------------------------------ M4
+        private long bossDeathDirectorRefusals;
+
+        // M4 (#98/#102): a death controller whose OnBossDeath also runs the next-stage director
+        // must never be entered on a replica. Two known cases, both read from the decompiled
+        // source rather than assumed:
+        //   * HelicopterDeathController.OnBossDeath (:29-33) starts HandleBigExplosionsCR, whose
+        //     tail calls Dungeon.StartCoroutine(HandleFlightPitfall()). That routine writes
+        //     LevelToLoadOnPitfall="tt_forge" onto GameManager.AllPlayers of THIS process and then
+        //     ForceFall()s any local player standing over a pit (:106-133).
+        //   * MegalichDeathController.OnBossDeath (:63-71) starts OnDeathCR, which ForceStop()s
+        //     the challenge, calls MegalichIntroDoer.BlockPitTiles, and then gives every local
+        //     player the "lich transition" input override while moving them into LichRoom03
+        //     (:104-170). That is the P2->P3 director, not a death show.
+        // Neither is a visual replay, so the safe action is to refuse and reclaim the body, not to
+        // approximate the show with a different coroutine (those still read the replica's
+        // specRigidbody and the controller's private m_isDestroyed, so a substitute can silently
+        // produce a frozen corpse instead).
+        private static bool DeathDirectorUnsafeOnReplica(string controllerName)
+        {
+            return controllerName == "HelicopterDeathController"
+                || controllerName == "MegalichDeathController";
+        }
+
+        private void RefuseBossDeathDirector(AIActor actor, Component controller, int token)
+        {
+            bossDeathDirectorRefusals++;
+            LogBoth("boss death director refused on replica: controller=" + controller.GetType().Name
+                + " refusals=" + bossDeathDirectorRefusals
+                + " reason=OnBossDeath-also-runs-the-next-stage-director; reclaiming the replica");
+            RetireBossBody(actor, token, RetiringVisualReason.MissingEntry);
         }
 
         private IEnumerator ReplayMeduziDeathShowRoutine(AIActor actor, Component controller, int token)
