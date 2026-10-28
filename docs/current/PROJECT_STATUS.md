@@ -1,5 +1,23 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-29（续）：#325/#327 换层窗口取证，客机 Boss 开场停发姿态已修
+
+- **#325**：main `b295a6c0`（DLL `1E529077…`）跑原生 3 层和 4 层，种子 892748981。
+  - 每次换层，主机 `hasPos` 都在约 10 s 内由 new-sample 恢复；2→3、3→4 的离场门都放行。
+  - veto 只出现过 `blocked-players`，没有出现 `readings-missing:position`。
+  - `sameRev=0`，`poseDrop` 只有连接期计数，H1/H2/H3 都没有触发。原始 no-pos 机制没有复现，按 PREREG §7 判据 4 记为合格，不写成「机制已确认」。
+  - `-BuildOnly`：errors=0，warnings=73，SOURCES=369。
+- **#327**：
+  - 行为判据满足：5 次换层的 `follow-window` 都约 10 s，之后回到 `ok`，`poseTx` 持续增长。
+  - D3 是原生事实，由 180 s 的 `FailClientFloorWait` 兜底，不手写 `IsLoadingLevel`。
+  - D4 定位为「当前代码里结构上不存在」：客机的离场和各换层入口都被拒绝或记入待办；主机描述符只在门放行之后发出。
+  - **新修复**：客机每次 Boss 开场都会停发姿态 10–20 s，主机 `ghosts=0`。原因是输入锁让 `readiness-wait` 重新武装 `pendingStartSeen`，姿态门把它当成了「开局未完成」。
+    - 改为纯函数 `FloorWindowState.PoseGate`，配合 `ClientFloorEstablished()`：只在本层已为当前 epoch/世代报过就绪、原生楼层仍在原地时放行。
+    - 换层窗口照旧停发，`pendingStartSeen` 及其他读者都不改。
+    - 修后原生 4 层两次 PASS（最终 DLL `89678F5B…`）：三次开场 `poseGate=ok`，`poseTx` 每 5 s 增加 100，主机 `ghosts=1`；修前同窗 `pending-start` 8 个采样。
+- 同 PR 修好被 #366 弄坏的两个离线测试：`test_heartbeat_pose` 92/0、`test_weapon_presentation` 104/0。
+- 详见 [#325/#327 记录](issue325-327-window-20261029.md)，读数在同名 JSON。
+
 ## 2026-10-29：#305 首领集合门、#367 长局对照、#366 断流保留
 
 - **#305**（#372 子项，PR #385 → `958f0af8`）：首领集合门每帧重复 `DoSeal`（子门侧的门主门 `IsSealed` 恒假），

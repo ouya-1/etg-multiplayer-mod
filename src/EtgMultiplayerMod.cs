@@ -7659,10 +7659,11 @@ namespace EtgMultiplayer
             {
                 GameManager gm = GameManager.Instance;
                 if (gm == null || gm.IsLoadingLevel) { poseGate = "loading"; return false; }
-                if (IsClient && (pendingStartSeen || followLoadTimer >= 0f))
+                if (IsClient)
                 {
-                    poseGate = pendingStartSeen ? "pending-start" : "follow-window";
-                    return false;
+                    string gate = FloorWindowState.PoseGate(pendingStartSeen, followLoadTimer >= 0f,
+                        pendingStartSeen && ClientFloorEstablished());
+                    if (gate != null) { poseGate = gate; return false; }
                 }
                 PlayerController pc = gm.PrimaryPlayer;
                 if (pc == null || pc.gameObject == null) { poseGate = "no-player"; return false; }

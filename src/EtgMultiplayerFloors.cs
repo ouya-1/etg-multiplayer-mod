@@ -27,6 +27,18 @@ namespace EtgMultiplayer
             {
                 return -1f;
             }
+
+            // 客机姿态门（`TryGetLocalPlayerPosition`）。换层窗口一律停发；「开局未完成」只在本层尚未确立时停发。
+            // 本层已向主机报过就绪、原生楼层仍在原地时，Boss 开场 / 对话 / 死亡镜头的输入锁会让
+            // `TickExplicitFloor` 重新武装 pendingStartSeen —— 那不是开局，姿态照发，否则主机端整段过场
+            // 看不到这名客机（2026-10-29 原生四层：每次 Boss 开场 10–20 s，主机 ghosts=0）。null = 放行；
+            // 停发时的标签与旧门一致（pendingStart 优先）。
+            public static string PoseGate(bool pendingStart, bool followWindow, bool floorEstablished)
+            {
+                if (followWindow) return pendingStart ? "pending-start" : "follow-window";
+                if (pendingStart && !floorEstablished) return "pending-start";
+                return null;
+            }
         }
         // <FLOOR-WINDOW-STATE-END>
 
@@ -49,6 +61,9 @@ namespace EtgMultiplayer
             BindingFlags.Instance | BindingFlags.NonPublic);
         private FloorDescriptor currentFloorDescriptor;
         private FloorDescriptor clientLoadingFloor;
+        // #327：客机最近一次向主机报就绪（MsgFloorReady）时的会话与楼层世代，供姿态门判断「本层已确立」。
+        private uint clientReadyAdvertisedEpoch;
+        private int clientReadyAdvertisedFloor = -1;
         private const float ClientFloorWaitSeconds = 180f;
         private FloorDescriptor clientFloorWait;
         private Guid clientFloorWaitWire;
@@ -829,6 +844,16 @@ namespace EtgMultiplayer
                 && gm.Dungeon.data.rooms.Contains(player.CurrentRoom) && NativePlayerInputReady(player);
         }
 
+        // #327：本层已确立 = 已为当前会话、当前世代报过就绪，且原生楼层仍在原地（不看输入锁与坠落）。
+        private bool ClientFloorEstablished()
+        {
+            FloorDescriptor floor = currentFloorDescriptor;
+            return floor != null && floor.epoch == sessionEpoch && floor.generation == myFloor
+                && clientReadyAdvertisedEpoch == sessionEpoch && clientReadyAdvertisedFloor == floor.generation
+                && lastFollowedFloor == floor.generation && clientLoadingFloor == null
+                && FloorAlreadyStandsHere(floor);
+        }
+
         // Used by the explicit-ready sender and by recovery's handshake provider. A cached
         // layout hash alone is insufficient after the native player/scene starts changing.
         private bool ExplicitFloorRecoveryReady()
@@ -1391,6 +1416,8 @@ namespace EtgMultiplayer
                     Array.Copy(BitConverter.GetBytes(myFloor), 0, ready, 12, 4);
                     WriteLayoutHashToFloorReady(ready);
                     SendTo(ready, manualPeer);
+                    clientReadyAdvertisedEpoch = sessionEpoch;
+                    clientReadyAdvertisedFloor = myFloor;
                     // FLOOR-TIMING：客机第一条 MsgFloorReady 发出的时刻（之后每 0.5 秒重发不再记）。
                     if (floorTimingClientFloor == myFloor && floorTimingClientReadyAt < 0f)
                     {
@@ -1610,6 +1637,8 @@ namespace EtgMultiplayer
             CancelCheckpointTransactions();
             currentFloorDescriptor = null;
             clientLoadingFloor = null;
+            clientReadyAdvertisedEpoch = 0u;
+            clientReadyAdvertisedFloor = -1;
             clientFloorWait = null;
             clientFloorWaitWire = Guid.Empty;
             clientFloorWaitHost = default(PeerHandle);
