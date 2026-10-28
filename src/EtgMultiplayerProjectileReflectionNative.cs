@@ -811,12 +811,16 @@ namespace EtgMultiplayer
         private void PruneClientReflectionSeenProjects()
         {
             if (clientReflectionSeenProjects.Count == 0) return;
+            int before = clientReflectionSeenProjects.Count;
             clientReflectionPruneScratch.Clear();
             foreach (KeyValuePair<Projectile, uint> entry in clientReflectionSeenProjects)
                 if (entry.Key == null) clientReflectionPruneScratch.Add(entry.Key);
             for (int i = 0; i < clientReflectionPruneScratch.Count; i++)
                 clientReflectionSeenProjects.Remove(clientReflectionPruneScratch[i]);
             clientReflectionPruned += clientReflectionPruneScratch.Count;
+            // #367 取证：每次换层一行（有界），记录表在摘除前后的大小与累计摘除数。
+            LogBoth("REFLECT-SEEN-PRUNE before=" + before + " pruned=" + clientReflectionPruneScratch.Count
+                + " kept=" + clientReflectionSeenProjects.Count + " totalPruned=" + clientReflectionPruned);
             clientReflectionPruneScratch.Clear();
         }
 
