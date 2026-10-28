@@ -8,6 +8,8 @@ param(
     [string]$ClientSaveDirectory,
     [switch]$UserAuthorizedLive,
     [switch]$SaveProtectionWaived,
+    # #382：B 端丢弃已知币的 0x40 重播，重播窗口关闭后请求一次 income 基线，只靠基线跟位。
+    [switch]$LateBaseline,
     [ValidateRange(120,1800)][int]$TimeoutSeconds = 900)
 # #355：具名、独立结果入口。仅启动已有 runner，不改源、不永久部署、不清 local。
 # Native 的正式存档备份/前后审计由主控负责，SaveProtectionWaived 不代表存档隔离验收。
@@ -76,8 +78,15 @@ if ($Mode -eq 'Native') {
     $arguments += @('-CompileOnly','-RequireCompiledSource','RealPlayPickupSweep.cs')
 }
 # 真正的外层退出码，不把 analyzer 成功覆盖 runner 失败；输出仍为同一个独立 run。
-& $pwsh @arguments
-$probeExit = $LASTEXITCODE
+$savedLateBaseline = $env:ETGM_META382_LATE_BASELINE
+if ($LateBaseline) { $env:ETGM_META382_LATE_BASELINE = '1' } else { Remove-Item Env:ETGM_META382_LATE_BASELINE -ErrorAction SilentlyContinue }
+try {
+    & $pwsh @arguments
+    $probeExit = $LASTEXITCODE
+} finally {
+    if ($null -eq $savedLateBaseline) { Remove-Item Env:ETGM_META382_LATE_BASELINE -ErrorAction SilentlyContinue }
+    else { $env:ETGM_META382_LATE_BASELINE = $savedLateBaseline }
+}
 if ($null -eq $probeExit) { $probeExit = 1 }
 if (-not (Test-Path -LiteralPath $run -PathType Container)) { $null = New-Item -ItemType Directory -Path $run }
 $analysisExit = $null
@@ -91,6 +100,7 @@ $passed = $probeExit -eq 0 -and $productUnchanged -and ($Mode -eq 'Compile' -or 
 $record = [ordered]@{
     schema=1; caseId=$Case; mode=$Mode; verdict=$(if ($passed) {'PASS'} else {'FAIL'});
     probeExitCode=$probeExit; analysisExitCode=$analysisExit; productPath=$product; productSha256=$productSha;
+    lateBaseline=[bool]$LateBaseline;
     productUnchanged=$productUnchanged; gameDirectory=$game; roleCount=2; sourceInputs=@($sourceReceipt);
     saveInputs=$saveInputs; runDirectory=$run; runnerArguments=$arguments; finishedUtc=(Get-Date).ToUniversalTime().ToString('o');
     boundary='受控标记 BulletMan 原生奖励；非自然 Boss 战、非音频验收；原生 META_CURRENCY 内存余额，不证明存档跨重启持久性';

@@ -645,7 +645,10 @@ if ($CompileOnly) {
                         'HasPosAvailabilityTests.cs','RoomAdmissionTests.cs','PlayoutTests.cs','VersionBadgeTests.cs',
                         # Four-player fixture source (tests/r1-fixture-sources.txt): compiled into EtgFourPlayerScenario.dll by
                         # run_four_player / run_r1_dungeon and by test_native_frame_wait_guard.ps1 -CompileFixture.
-                        'FourPlayerLobbyPresentationScenario.cs')
+                        'FourPlayerLobbyPresentationScenario.cs',
+                        # 2026-10-28 (refs #382): coin baseline offline suites, compiled by test_coin_baseline_pose.ps1 /
+                        # tools/sync_implementation.ps1 with their own csc invocation.
+                        'CoinBaselinePoseTests.cs','RecoveryLiveCoinTests.cs')
                     $offlineExcluded = @($touched | Where-Object { $_ -like '*.cs' } |
                         ForEach-Object { Split-Path -Leaf $_ } | Where-Object { $offlineSuiteNames -contains $_ })
                     if ($offlineExcluded.Count -gt 0) {

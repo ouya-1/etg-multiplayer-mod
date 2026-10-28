@@ -530,6 +530,12 @@ public sealed partial class RealPlayProbe
     private readonly Dictionary<uint, CurrencyPickup> metaSeenEntities = new Dictionary<uint, CurrencyPickup>();
     private readonly List<string> metaErrors = new List<string>();
     private readonly List<string> metaFailures = new List<string>();
+    // #382 受控变体：B 端丢弃已知币的 0x40 重播（等同重播窗口内全部丢失或晚加入），
+    // 主机 20s 重播窗口关闭后由 B 请求一次 income 基线；只有基线能让已有副本跟到主机落点。
+    private static readonly bool meta382LateBaseline = Environment.GetEnvironmentVariable("ETGM_META382_LATE_BASELINE") == "1";
+    private int meta382DroppedResends;
+    private bool meta382BaselineInstalled;
+    private long meta382InstallsBefore, meta382InstallsAfter;
 
     [Serializable] public sealed class MetaSweepSprite
     {
@@ -601,6 +607,9 @@ public sealed partial class RealPlayProbe
         public MetaSweepCoin[] visibleCoins;
         public uint[] observedEntityIds, survivingWorldIds, survivingEntityIds;
         public string[] failures, errors, diagnostics;
+        public bool lateBaseline, lateBaselineInstalled;
+        public int droppedResends;
+        public long lateBaselineInstallsBefore, lateBaselineInstallsAfter;
     }
 
     private static string MetaSweepJson(object value)
@@ -942,6 +951,22 @@ public sealed partial class RealPlayProbe
     public static void MetaSweepBuildPostfix(byte[] __result) { MetaSweepPacket(__result, "0x40-built"); }
     public static void MetaSweepSendPrefix(byte[] __0) { MetaSweepPacket(__0, "0x40-send-attempt"); }
     public static void MetaSweepReceivePrefix(byte[] __0) { MetaSweepPacket(__0, "0x40-receive"); }
+    // #382：只吞已知币的重播；首包照常建副本（入世位姿），因此副本只能靠之后的基线跟位。
+    public static bool Meta382DropResendPrefix(byte[] __0)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !meta382LateBaseline || p.role != "B" || !p.metaDropArmed
+            || __0 == null || __0.Length < 38 || __0[4] != 0x40) return true;
+        try
+        {
+            if (BitConverter.ToUInt16(__0, 10) != 297) return true;
+            IDictionary coins = p.PickupSweepCoins();
+            if (coins == null || !coins.Contains(BitConverter.ToUInt32(__0, 6))) return true;
+            p.meta382DroppedResends++;
+            return false;
+        }
+        catch (Exception e) { if (p.metaErrors.Count < 16) p.metaErrors.Add("meta382 drop: " + e.Message); return true; }
+    }
     public static void MetaSweepReplicaPostfix(object __0)
     {
         RealPlayProbe p = instance;
@@ -1034,6 +1059,8 @@ public sealed partial class RealPlayProbe
         MetaSweepPatch(typeof(EtgMultiplayerPlugin), "BroadcastWorldPacket", "MetaSweepSendPrefix", null, null);
         MetaSweepPatch(typeof(EtgMultiplayerPlugin), "SendWorldPacket", "MetaSweepSendPrefix", null, null);
         MetaSweepPatch(typeof(EtgMultiplayerPlugin), "HandleCoinSpawn", "MetaSweepReceivePrefix", null, null);
+        if (meta382LateBaseline && role == "B")
+            MetaSweepPatch(typeof(EtgMultiplayerPlugin), "HandleCoinSpawn", "Meta382DropResendPrefix", null, null);
         MetaSweepPatch(typeof(EtgMultiplayerPlugin), "CreateCoinReplica", null, "MetaSweepReplicaPostfix", null);
         MetaSweepPatch(typeof(EtgMultiplayerPlugin), "OnNativeMetaPickup", "MetaSweepNativeMetaPrefix", null, null);
         MetaSweepPatch(typeof(AIActor), "HandleLootPinata", "MetaSweepLootPrefix", null, "MetaSweepLootFinalizer");
@@ -1153,6 +1180,38 @@ public sealed partial class RealPlayProbe
         metaSweepPlan = MetaSweepFromJson<MetaSweepPlan>(MetaSweepShared("targets.json"));
         Check(metaSweepPlan != null && metaSweepPlan.targets != null, "meta355 target manifest observed");
         metaDropPosition = new Vector2(metaSweepPlan.dropX, metaSweepPlan.dropY);
+        if (meta382LateBaseline)
+        {
+            // 主机重播只在入世后 CoinSpawnResendWindowSeconds（20s）内进行；等窗口确实关闭再装基线。
+            metaPhase = "late-baseline";
+            float windowEnd = Time.realtimeSinceStartup + 23f;
+            while (Time.realtimeSinceStartup < windowEnd) yield return null;
+            if (role == "B")
+            {
+                MetaSweepAssert(MetaSweepLong("liveBaselineInstalls", out meta382InstallsBefore), "meta382 liveBaselineInstalls unreadable");
+                MethodInfo request = AccessTools.Method(typeof(EtgMultiplayerPlugin), "RequestIncomeBaseline");
+                MetaSweepAssert(request != null && mod != null, "meta382 RequestIncomeBaseline unavailable");
+                if (request != null && mod != null) request.Invoke(mod, new object[] { "meta382-late-baseline" });
+                float installEnd = Time.realtimeSinceStartup + 15f;
+                while (Time.realtimeSinceStartup < installEnd)
+                {
+                    long installs;
+                    if (MetaSweepLong("liveBaselineInstalls", out installs) && installs > meta382InstallsBefore)
+                    { meta382InstallsAfter = installs; break; }
+                    yield return null;
+                }
+                meta382BaselineInstalled = meta382InstallsAfter > meta382InstallsBefore;
+                MetaSweepAssert(meta382BaselineInstalled, "meta382 late baseline was not installed within 15s");
+                MetaSweepAssert(meta382DroppedResends > 0, "meta382 dropped no 0x40 resend; replicas could have followed without the baseline");
+                MetaSweepEvent late = new MetaSweepEvent(); late.kind = "meta382-late-baseline";
+                late.detail = "dropped=" + meta382DroppedResends + " installs=" + meta382InstallsBefore + "->" + meta382InstallsAfter;
+                MetaSweepWriteEvent(late);
+                // 跟位要等本地副本落地（Static），基线装完后再给 2s。
+                float settle = Time.realtimeSinceStartup + 2f;
+                while (Time.realtimeSinceStartup < settle) yield return null;
+            }
+            yield return Barrier("meta382-late-baseline");
+        }
         metaPhase = "visible";
         float visibleEnd = Time.realtimeSinceStartup + 4f;
         while (Time.realtimeSinceStartup < visibleEnd) yield return null;
@@ -1233,6 +1292,9 @@ public sealed partial class RealPlayProbe
         result.nativeStart = metaNativeStart; result.nativeEnd = metaNativeEnd;
         result.plan = metaSweepPlan; result.visibleCoins = metaStableCoins;
         result.tracePath = metaOwnedTrace; result.screenshot = Path.Combine(output, "meta-coin-visible.png");
+        result.lateBaseline = meta382LateBaseline; result.lateBaselineInstalled = meta382BaselineInstalled;
+        result.droppedResends = meta382DroppedResends;
+        result.lateBaselineInstallsBefore = meta382InstallsBefore; result.lateBaselineInstallsAfter = meta382InstallsAfter;
         result.traceRestored = metaTraceField != null && metaOwnedTrace != null && (string)metaTraceField.GetValue(null) == metaOldTrace;
         List<uint> observed = new List<uint>(), worldAlive = new List<uint>(), entityAlive = new List<uint>();
         IDictionary coins = PickupSweepCoins();

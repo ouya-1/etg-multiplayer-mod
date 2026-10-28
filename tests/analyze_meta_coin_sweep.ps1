@@ -207,6 +207,18 @@ try {
         }
     }
     Add-Check 'ac4-independent-result' ($null -ne $a -and $null -ne $b -and $a.caseId -ceq 'meta-coin-sweep-2p' -and $b.caseId -ceq 'meta-coin-sweep-2p') '独立具名 A/B meta JSON/TSV；不读取普通 pickup-sweep verdict'
+    # #382 变体：客机副本只能靠「重播窗口关闭后才装的基线」跟到主机落点；上面的 ac1-position-and-form 是判据，
+    # 这里只确认变体前提真的成立（确有重播被吞、基线确实装上），否则同位置读数不能归功于基线。
+    $lateA = $null -ne $a -and $a.lateBaseline -is [bool] -and $a.lateBaseline
+    $lateB = $null -ne $b -and $b.lateBaseline -is [bool] -and $b.lateBaseline
+    $diagnosis['lateBaseline'] = ($lateA -or $lateB)
+    if ($lateA -or $lateB) {
+        Add-Check 'meta382-variant-both-roles' ($lateA -and $lateB) ('A=' + $lateA + ';B=' + $lateB)
+        Add-Check 'meta382-client-dropped-resends' ($null -ne $b -and $b.droppedResends -gt 0) ('B dropped 0x40 resends=' + $b.droppedResends)
+        Add-Check 'meta382-host-dropped-nothing' ($null -ne $a -and $a.droppedResends -eq 0) ('A dropped=' + $a.droppedResends)
+        Add-Check 'meta382-client-late-baseline-installed' ((True-Field $b 'lateBaselineInstalled') -and
+            $b.lateBaselineInstallsAfter -gt $b.lateBaselineInstallsBefore) ('B liveBaselineInstalls ' + $b.lateBaselineInstallsBefore + '->' + $b.lateBaselineInstallsAfter)
+    }
 } catch { Add-Check 'analysis-exception' $false $_.Exception.ToString() $true }
 $failed = @($checks | Where-Object { $_.result -ne 'passed' })
 $record = [ordered]@{

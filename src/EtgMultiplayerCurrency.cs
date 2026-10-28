@@ -1887,6 +1887,16 @@ namespace EtgMultiplayer
                 if (existing != null)
                 {
                     if (replacingCoinNamespace) existing.revision = revision;
+                    if (existing.phase == CoinPhaseGrounded && existing.pickup != null)
+                    {
+                        // #382: 基线也带主机当前落点，但重播只在入世后 20s 内进行。
+                        // 基线装在窗口之后（后加入/恢复/命名空间轮换）时，客机手里
+                        // 是一个还在入世点的旧副本，不跟位就永远错着。沿用与重播
+                        // 同一套守卫，权威状态与终态不动。
+                        FollowCoinWirePose(existing, new Vector2(BitConverter.ToSingle(packet, at + 8),
+                            BitConverter.ToSingle(packet, at + 12)));
+                        continue;
+                    }
                     if (existing.phase != CoinPhaseGrounded || existing.pickup != null) continue;
                     DestroyCoinReplica(coinId);
                 }
@@ -1969,8 +1979,9 @@ namespace EtgMultiplayer
                 Array.Copy(BitConverter.GetBytes(coin.coinId), 0, packet, offset, 4);
                 Array.Copy(BitConverter.GetBytes(coin.pickupObjectId), 0, packet, offset + 4, 2);
                 Array.Copy(BitConverter.GetBytes((ushort)coin.amount), 0, packet, offset + 6, 2);
-                Array.Copy(BitConverter.GetBytes(coin.position.x), 0, packet, offset + 8, 4);
-                Array.Copy(BitConverter.GetBytes(coin.position.y), 0, packet, offset + 12, 4);
+                Vector2 pose = CoinWirePose(coin);
+                Array.Copy(BitConverter.GetBytes(pose.x), 0, packet, offset + 8, 4);
+                Array.Copy(BitConverter.GetBytes(pose.y), 0, packet, offset + 12, 4);
                 Array.Copy(BitConverter.GetBytes(replacement == null ? coin.revision : ledger.RevisionOf(coin.coinId)),
                     0, packet, offset + 16, 4);
                 Array.Copy(BitConverter.GetBytes(coin.sourceEventId), 0, packet, offset + 20, 8);
@@ -2057,14 +2068,18 @@ namespace EtgMultiplayer
         {
             if (coin == null || coin.phase != CoinPhaseGrounded) return;
             if (!IsFinite(pose.x) || !IsFinite(pose.y)) return;
-            if ((coin.position - pose).sqrMagnitude <= CoinWirePoseDeadZoneSq) return;
-            coin.position = pose;
+            // 记录的位姿始终跟最新权威位姿（死区内不改，避免抖动）。
+            if ((coin.position - pose).sqrMagnitude > CoinWirePoseDeadZoneSq) coin.position = pose;
             if (ReferenceEquals(coin.pickup, null) || coin.pickup == null) return;
             for (int i = 0; i < coinFlights.Count; i++)
                 if (coinFlights[i] != null && coinFlights[i].coin == coin) return;
             DebrisObject debris = coin.pickup.gameObject.GetComponent<DebrisObject>();
             if (debris != null && !debris.Static) return;   // 本地还在弹跳，等它落定再说
-            coin.pickup.transform.position = new Vector3(pose.x, pose.y, coin.pickup.transform.position.z);
+            // #382：死区按「副本现在显示在哪」判断，而不是按记录位姿。否则本地还在弹跳时到来的那一包
+            // 已把记录位姿改成目标，落地后同一位姿的重播/基线会被死区挡掉，副本永远停在本地落点。
+            Vector2 shown = coin.pickup.transform.position;
+            if ((shown - coin.position).sqrMagnitude <= CoinWirePoseDeadZoneSq) return;
+            coin.pickup.transform.position = new Vector3(coin.position.x, coin.position.y, coin.pickup.transform.position.z);
             if (coin.pickup.specRigidbody != null) coin.pickup.specRigidbody.Reinitialize();
         }
 
