@@ -92,6 +92,22 @@
 - `FollowCoinWirePose` 在客机本地弹跳未结束时不抢位置，最坏情况下落点跟随最多延迟到该币落地；
   本夹具所有币都在 <2 s 内落地，长时弹跳场景未取证。
 
+## 清理（2026-10-28 收尾）
+
+- 移除两个已合并 worktree：`etgm-355-check-20261028-a`（144 MB，60 个 build 子目录）与
+  `.claude/worktrees/agent-adaa87b783d5bcfbe`（126 MB，提交 `3c1e506a` 已在 main 中、无未提交内容），
+  连同本地分支 `worktree-agent-adaa87b783d5bcfbe`。合计约 **270 MB**。
+- 会话目录 `build/issue355-20261028-133417` 17,882,642 B → 13,893,374 B；删除 35 项共 **3,993,562 B**
+  （`editor-sync.index`、`r20-two-file.patch`、`fixture-r1/r2.patch`、`finished-runs-cleanup-plan.json`、
+  `finished-runs-inventory.json`、`baseline-check/`、`fixture-r1-check/`、`tmp/`、`native-r1..r26.log`），
+  清单见 `cleanup-round-4-items.json`，总账见 `cleanup-round-5.json`。
+- **保留**：`evidence/`（20 个文件、2.66 MB，r25 修后与 r26 修前的 analysis/result/frames/events/
+  product-trace/截图）、`baseline-product` 与 `fixed-product` 两个候选 DLL 及身份、
+  `save-inputs/`（夹具输入）、`fixture-r*-application.json` 与 `native-r*-{launch,receipt,formal-*}.json`、编排脚本。
+- **未清理**：`local/` 记为 BLOCKED——本轮没有需要删除的 local 生成物，按规则只能走
+  `tools/prune_local.ps1` schema 3 两段式，未执行任何绕过操作。
+- 早前三轮已回收 1,064,785,175 B（40 目录）、120,819,549 B、408,718,046 B，合计 437.1 MB → 28.4 MB。
+
 ## 证据位置
 
 - 修后：`etgm-355-check-20261028-a/build/issue355-20261028-native-r25/`
