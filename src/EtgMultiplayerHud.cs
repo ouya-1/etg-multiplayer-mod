@@ -145,8 +145,8 @@ namespace EtgMultiplayer
                 + " s2=" + PingText(pingRowProbe[2]) + " s3=" + PingText(pingRowProbe[3])
                 + " local[" + PingText(LocalPingMs(0)) + "," + PingText(LocalPingMs(1)) + ","
                 + PingText(LocalPingMs(2)) + "," + PingText(LocalPingMs(3)) + "]"
-                + " table[" + PingText(ReportedPingMs(0)) + "," + PingText(ReportedPingMs(1)) + ","
-                + PingText(ReportedPingMs(2)) + "," + PingText(ReportedPingMs(3)) + "]"
+                + " table[" + PingText(DisplayedPingMs(0)) + "," + PingText(DisplayedPingMs(1)) + ","
+                + PingText(DisplayedPingMs(2)) + "," + PingText(DisplayedPingMs(3)) + "]"
                 + " " + PingChainProbe());
         }
 
@@ -216,14 +216,11 @@ namespace EtgMultiplayer
                 // 用户需求（2026-09-22，Host 权威）：B/C/D 只测"自己 ↔ 主机"的 RTT，主机把四端数值
                 // **每 5s 广播一次**；四端一律显示主机广播的那份 ⇒ 数值来源一致。
                 // 主机自己那一行没有"到主机"的链路，仍是 `--`；表里缺的槽位（未连接/超时）也是 `--`。
-                // 主机自己是**权威源**：直接用它本地测到的"该客户端 ↔ 主机"RTT（它不需要等广播）；
-                // 客户端读主机广播的那份表。两边因此是同一份数据。
-                float latencyMs = IsClient ? ReportedPingMs(slot) : LocalPingMs(slot);
-                if (IsClient && latencyMs < 0f && local)
-                    latencyMs = WorstLatencyMs();   // 还没收到第一份广播时的临时兜底（自己那条链路）
+                // #361：主机也读自己**已发布**的那份表（发布时冻结的四个值），客户端读收到的同一份表；
+                // 无表/未知/过期一律 `--`，不再回退到本端自己测的 RTT（那会让同一槽位在不同屏幕上不同源）。
+                float latencyMs = DisplayedPingMs(slot);
                 string latency = latencyMs < 0f ? "--" : Mathf.RoundToInt(latencyMs) + "ms";
                 pingRowProbe[slot] = latencyMs;
-                LogPingRows();
                 Color beforeLatency = GUI.color;
                 GUI.color = latencyMs < 0f
                     ? new Color(0.65f, 0.65f, 0.65f)
@@ -252,6 +249,8 @@ namespace EtgMultiplayer
             }
             // 记下这一帧真的画到哪儿：掉落物信息卡按它往下排（`TeamVitalsBottom()`）。
             teamVitalsBottom = y - origin.y;
+            // #362：全部可见行取值之后再记一行，避免第一行触发限速日志时后几行还是上一帧的值。
+            LogPingRows();
         }
 
     }

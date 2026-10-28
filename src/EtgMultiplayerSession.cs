@@ -898,6 +898,7 @@ namespace EtgMultiplayer
             lastSentIdentity = 255;
             hasRosterRevision = false;
             rosterRevision++;
+            ClearPingSnapshot();
             peerAnnounceTimer = 0f;
         }
 
@@ -1111,6 +1112,7 @@ namespace EtgMultiplayer
             if (identity != Guid.Empty) participants.Remove(identity);
             if (slot > 0)
             {
+                InvalidatePingSlot(slot);
                 statsSlotOwners.Remove(slot);
                 statsLastSentRevision.Remove(identity);
                 playerVitals.Remove(slot);
