@@ -87,6 +87,12 @@ public sealed partial class RealPlayProbe
     private IEnumerator UiNetCaptureFloor()
     {
         if (!UiNetCaptureMode) yield break;
+        // #364：地牢内不开面板的普通画面（常驻版本角标、HUD 队伍列表与延迟列）。
+        yield return UiNetWait(0.5f);
+        yield return WaitForPhotoFrame("ui-dungeon");
+        CaptureProbeScreenshot(Path.Combine(output, "ui-dungeon.png"));
+        yield return UiNetWait(UiNetSettleAfterCapture);
+        Log("UINET-CAPTURE stage=dungeon");
         SetUiNetField("panelOpen", true);
         try
         {
@@ -235,6 +241,22 @@ public sealed partial class RealPlayProbe
     private IEnumerator UiNetCaptureSettlement()
     {
         if (!UiNetCaptureMode) yield break;
+        // #364：原生暂停菜单上的版本角标。只在 A 端短暂原生暂停，拍完用原生 ForceUnpause 复原（它清本端时标倍率）。
+        if (role == "A" && GameManager.Instance != null)
+        {
+            GameManager.Instance.Pause();
+            try
+            {
+                yield return UiNetWait(1.5f);
+                yield return WaitForPhotoFrame("ui-pause");
+                CaptureProbeScreenshot(Path.Combine(output, "ui-pause.png"));
+                yield return UiNetWait(UiNetSettleAfterCapture);
+            }
+            finally { if (GameManager.Instance != null && GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause(); }
+            yield return UiNetWait(1f);
+            Log("UINET-CAPTURE stage=pause pausedAfter=" + GameManager.Instance.IsPaused);
+            Check(!GameManager.Instance.IsPaused, "pause capture restored the native unpaused state");
+        }
         yield return Barrier("uinet-settle-ready");
         MethodInfo down = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ForceLocalPlayerDownForSettlement");
         Check(down != null, "product settlement downing entry exists");

@@ -648,7 +648,9 @@ if ($CompileOnly) {
                         'FourPlayerLobbyPresentationScenario.cs',
                         # 2026-10-28 (refs #382): coin baseline offline suites, compiled by test_coin_baseline_pose.ps1 /
                         # tools/sync_implementation.ps1 with their own csc invocation.
-                        'CoinBaselinePoseTests.cs','RecoveryLiveCoinTests.cs')
+                        'CoinBaselinePoseTests.cs','RecoveryLiveCoinTests.cs',
+                        # 2026-10-28 (refs #361 #362): ping display suite, compiled by test_ping_display.ps1.
+                        'PingDisplayTests.cs')
                     $offlineExcluded = @($touched | Where-Object { $_ -like '*.cs' } |
                         ForEach-Object { Split-Path -Leaf $_ } | Where-Object { $offlineSuiteNames -contains $_ })
                     if ($offlineExcluded.Count -gt 0) {

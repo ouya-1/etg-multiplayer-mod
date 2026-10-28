@@ -692,8 +692,8 @@ namespace EtgMultiplayer
                             + HeartbeatPingTableSize)
                             NotePingReport(data,
                                 PacketSize + HeartbeatDatagramCountSize + HeartbeatPingSize);
-                        // 用户需求（2026-09-21）：左侧队伍列表要**逐行**显示延迟，所以把这条连接的
-                        // RTT 镜像到该槽位自己的记录上（列表是按槽位遍历的）。
+                        // 诊断用：把这条连接的 RTT 镜像到该槽位自己的记录上。#361 起队伍列表的延迟列
+                        // 只读主机发布的快照（DisplayedPingMs），不读这里。
                         player.rttMs = connection.rttMs;
                     }
                 }
@@ -869,6 +869,8 @@ namespace EtgMultiplayer
             remotePlayers.TryGetValue(slot, out removed);
             remotePlayers.Remove(slot);
             RetireRemoteIdentity(slot, removed);
+            // #361：名单上消失的槽位，延迟列立即回到 `--`；不等下一份表（那一包丢了就要再等一个窗口）。
+            InvalidatePingSlot(slot);
             GameObject ghost;
             ghosts.TryGetValue(slot, out ghost);
             ghosts.Remove(slot);
@@ -898,6 +900,7 @@ namespace EtgMultiplayer
             lastSentIdentity = 255;
             hasRosterRevision = false;
             rosterRevision++;
+            ClearPingSnapshot();
             peerAnnounceTimer = 0f;
         }
 
@@ -1111,6 +1114,7 @@ namespace EtgMultiplayer
             if (identity != Guid.Empty) participants.Remove(identity);
             if (slot > 0)
             {
+                InvalidatePingSlot(slot);
                 statsSlotOwners.Remove(slot);
                 statsLastSentRevision.Remove(identity);
                 playerVitals.Remove(slot);

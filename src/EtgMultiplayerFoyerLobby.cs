@@ -1466,12 +1466,12 @@ namespace EtgMultiplayer
             foyerLobbyNavigation.Refresh(foyerLobbyPanel);
         }
 
-        // 设计 §5.1/§5.2：名单行显示实测延迟；测不到就 `--`（不伪造 0 ms）。星型拓扑下只有
-        // "本行 ↔ 主机"这一条链路可测：主机用本地 RTT，客户端读主机广播的权威表。
+        // 设计 §5.1/§5.2：名单行显示该玩家与主机之间的 RTT；测不到就 `--`（不伪造 0 ms）。
+        // #361：与游戏内 HUD 同一规则、同一来源（主机已发布的四槽快照）；客户端自己那一行同样显示，
+        // 主机那一行（槽位 0）没有「到主机」的链路，快照里就是未知。
         private string LobbyLatencyText(int slot, bool self)
         {
-            if (self) return "  --";
-            float ms = IsClient ? ReportedPingMs(slot) : LocalPingMs(slot);
+            float ms = DisplayedPingMs(slot);
             return ms < 0f ? "  --" : "  " + Mathf.RoundToInt(ms) + "ms";
         }
 

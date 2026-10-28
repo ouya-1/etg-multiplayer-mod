@@ -6822,6 +6822,9 @@ namespace EtgMultiplayer
             {
                 nextPingReportAt = Time.unscaledTime + PingReportInterval;
                 BuildPingTable();
+                // #361：主机自己的显示也读这份**已发布**的四槽表——与本批发给每个客户端的四个值同源，
+                // 不再直接读之后还会继续变化的连接 RTT。
+                PublishPingSnapshot(heartbeatPingTable, Time.unscaledTime);
                 pingTableBroadcastDue = true;
             }
             try
@@ -6930,7 +6933,7 @@ namespace EtgMultiplayer
             return text + "]";
         }
 
-        // 主机侧的显示源：该槽位连接上**本地测到**的平滑 RTT（没有连接/还没测到 ⇒ -1 ⇒ `--`）。
+        // 诊断用：该槽位连接上**本地测到**的平滑 RTT（没有连接/还没测到 ⇒ -1）。#361 起不再决定玩家看到的延迟列。
         internal float LocalPingMs(int slot)
         {
             if (slot <= 0 || slot > 3) return -1f;
@@ -6943,8 +6946,10 @@ namespace EtgMultiplayer
             return -1f;
         }
 
-        // 客户端侧读表：主机广播的权威值。超时（`PingReportStaleSeconds`）即视为未知 ⇒ `--`。
-        internal float ReportedPingMs(int slot)
+        // #361：四端**唯一**的延迟显示源——主机最近一次发布的四槽快照（主机在发布时写入，客户端收到主机
+        // 权威表时写入）。槽位 0、未连接、无表、主机明确上报未知、超过 `PingReportStaleSeconds` 一律 -1 ⇒ `--`；
+        // 不回退到本端独立测得的 RTT，否则同一槽位在不同屏幕上会来自不同的测量。
+        internal float DisplayedPingMs(int slot)
         {
             if (slot < 0 || slot > 3) return -1f;
             if (reportedPingMs[slot] < 0f) return -1f;
@@ -6952,22 +6957,62 @@ namespace EtgMultiplayer
             return reportedPingMs[slot];
         }
 
+        private void PublishPingSnapshot(ushort[] table, float now)
+        {
+            for (int index = 0; index < 4; index++) StorePingSnapshotSlot(index, table[index], now);
+            // #362 取证：每个 5s 窗口一行（有界），客户端收到后记 PING-RECV，两端按四槽值对账。
+            LogBoth("PING-PUBLISH table=" + PingTableText(table));
+        }
+
+        private static string PingTableText(ushort[] table)
+        {
+            return (table[0] == PingUnknown ? "--" : table[0].ToString()) + "/"
+                + (table[1] == PingUnknown ? "--" : table[1].ToString()) + "/"
+                + (table[2] == PingUnknown ? "--" : table[2].ToString()) + "/"
+                + (table[3] == PingUnknown ? "--" : table[3].ToString());
+        }
+
+        private void StorePingSnapshotSlot(int index, ushort value, float now)
+        {
+            reportedPingMs[index] = value == PingUnknown ? -1f : value;
+            reportedPingAt[index] = now;
+        }
+
+        // 离会/会话重建：旧表不能冒充新会话；主机下一批心跳立刻重新发布。
+        private void ClearPingSnapshot()
+        {
+            for (int index = 0; index < 4; index++) { reportedPingMs[index] = -1f; reportedPingAt[index] = 0f; }
+            nextPingReportAt = 0f;
+        }
+
+        // 主机释放座位：该槽位的旧值立即失效，并让下一批心跳（≤1s）重新发布，客户端不必等满 5s 窗口。
+        private void InvalidatePingSlot(int slot)
+        {
+            if (slot < 0 || slot > 3) return;
+            reportedPingMs[slot] = -1f;
+            reportedPingAt[slot] = 0f;
+            nextPingReportAt = 0f;
+        }
+
         private void NotePingReport(byte[] data, int offset)
         {
+            // 主机的显示只来自自己发布的那份；客户端心跳从不置表标志，主机也不接受别人写它的权威表。
+            if (!IsClient) return;
             if (data == null || data.Length < offset + HeartbeatPingTableSize) return;
             if ((data[offset] & PingTableFlag) == 0) return;
             float now = Time.unscaledTime;
             for (int index = 0; index < 4; index++)
             {
                 ushort value = BitConverter.ToUInt16(data, offset + 1 + index * 2);
-                if (value == PingUnknown) { reportedPingMs[index] = -1f; reportedPingAt[index] = now; continue; }
-                reportedPingMs[index] = value;
-                reportedPingAt[index] = now;
+                pingRecvScratch[index] = value;
+                StorePingSnapshotSlot(index, value, now);
             }
+            LogBoth("PING-RECV table=" + PingTableText(pingRecvScratch));
         }
+        private readonly ushort[] pingRecvScratch = new ushort[4];
 
-        // 右上角显示用：所有**已测到**连接里最差的一条（主机看到的是最慢的客户端；客户端通常只有到主机一条）。
-        // 一条都没测到时返回 -1（HUD 显示 `--`）。
+        // 诊断用：所有**已测到**连接里最差的一条（主机看到的是最慢的客户端；客户端通常只有到主机一条）。
+        // 一条都没测到时返回 -1。#361 起不再作为任何延迟显示的兜底。
         internal float WorstLatencyMs()
         {
             float worst = -1f;
