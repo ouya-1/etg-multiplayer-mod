@@ -2068,14 +2068,18 @@ namespace EtgMultiplayer
         {
             if (coin == null || coin.phase != CoinPhaseGrounded) return;
             if (!IsFinite(pose.x) || !IsFinite(pose.y)) return;
-            if ((coin.position - pose).sqrMagnitude <= CoinWirePoseDeadZoneSq) return;
-            coin.position = pose;
+            // 记录的位姿始终跟最新权威位姿（死区内不改，避免抖动）。
+            if ((coin.position - pose).sqrMagnitude > CoinWirePoseDeadZoneSq) coin.position = pose;
             if (ReferenceEquals(coin.pickup, null) || coin.pickup == null) return;
             for (int i = 0; i < coinFlights.Count; i++)
                 if (coinFlights[i] != null && coinFlights[i].coin == coin) return;
             DebrisObject debris = coin.pickup.gameObject.GetComponent<DebrisObject>();
             if (debris != null && !debris.Static) return;   // 本地还在弹跳，等它落定再说
-            coin.pickup.transform.position = new Vector3(pose.x, pose.y, coin.pickup.transform.position.z);
+            // #382：死区按「副本现在显示在哪」判断，而不是按记录位姿。否则本地还在弹跳时到来的那一包
+            // 已把记录位姿改成目标，落地后同一位姿的重播/基线会被死区挡掉，副本永远停在本地落点。
+            Vector2 shown = coin.pickup.transform.position;
+            if ((shown - coin.position).sqrMagnitude <= CoinWirePoseDeadZoneSq) return;
+            coin.pickup.transform.position = new Vector3(coin.position.x, coin.position.y, coin.pickup.transform.position.z);
             if (coin.pickup.specRigidbody != null) coin.pickup.specRigidbody.Reinitialize();
         }
 

@@ -72,10 +72,13 @@ if ($Mutations) {
     $mutants = @(
         @('builder-entry-pose', 'Vector2 pose = CoinWirePose(coin);', 'Vector2 pose = coin.position;'),
         @('apply-skips-existing-copy', 'FollowCoinWirePose(existing, ', 'if (false) FollowCoinWirePose(existing, '),
-        @('no-deadzone', 'if ((coin.position - pose).sqrMagnitude <= CoinWirePoseDeadZoneSq) return;', ''),
+        @('no-deadzone', 'if ((shown - coin.position).sqrMagnitude <= CoinWirePoseDeadZoneSq) return;', ''),
         @('moves-bouncing-copy', 'if (debris != null && !debris.Static) return;', ''),
         @('drags-collect-flight', 'if (coinFlights[i] != null && coinFlights[i].coin == coin) return;', ';'),
-        @('no-reinit', 'if (coin.pickup.specRigidbody != null) coin.pickup.specRigidbody.Reinitialize();', '')
+        @('no-reinit', 'if (coin.pickup.specRigidbody != null) coin.pickup.specRigidbody.Reinitialize();', ''),
+        # The pre-#382 shape: the dead zone was measured against the recorded pose and returned before anything else.
+        @('deadzone-on-recorded-pose', 'if ((coin.position - pose).sqrMagnitude > CoinWirePoseDeadZoneSq) coin.position = pose;',
+            'if ((coin.position - pose).sqrMagnitude <= CoinWirePoseDeadZoneSq) return; coin.position = pose;')
     )
     foreach ($m in $mutants) {
         $count = ([regex]::Matches($text, [regex]::Escape($m[1]))).Count

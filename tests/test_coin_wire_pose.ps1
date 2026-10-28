@@ -60,7 +60,7 @@ $log | Tee-Object -FilePath (Join-Path $run 'result.log')
 if ($Mutations) {
     $mutants = @(
         @('entry-pose-only', 'Vector2 pose = CoinWirePose(coin);', 'Vector2 pose = coin.position;'),
-        @('no-deadzone', 'if ((coin.position - pose).sqrMagnitude <= CoinWirePoseDeadZoneSq) return;', ''),
+        @('no-deadzone', 'if ((shown - coin.position).sqrMagnitude <= CoinWirePoseDeadZoneSq) return;', ''),
         @('no-reinit', 'if (coin.pickup.specRigidbody != null) coin.pickup.specRigidbody.Reinitialize();', ''),
         @('move-collected', 'if (coin == null || coin.phase != CoinPhaseGrounded) return;', 'if (coin == null) return;')
     )

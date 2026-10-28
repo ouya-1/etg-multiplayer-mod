@@ -185,6 +185,12 @@ namespace EtgMultiplayer
             airborne.ApplyLiveCoinBaseline(Row(41u, new Vector2(180f, 30f), 1), 0, 1);
             Check(Near(bouncing.transform.position.x, 174.5f) && bouncing.specRigidbody.initializations == 0,
                 "apply-still-bouncing-local-copy-is-left-alone");
+            // The packet that arrived mid-bounce already recorded the target; once the copy lands, the same
+            // pose must still pull it over instead of being swallowed by the dead zone.
+            bouncing.gameObject.GetComponent<DebrisObject>().Static = true;
+            airborne.ApplyLiveCoinBaseline(Row(41u, new Vector2(180f, 30f), 1), 0, 1);
+            Check(Near(bouncing.transform.position.x, 180f) && Near(bouncing.transform.position.y, 30f)
+                && bouncing.specRigidbody.initializations == 1, "apply-copy-that-landed-later-follows-the-same-pose");
 
             CurrencyPickup flying;
             EtgMultiplayerPlugin collecting = ClientWithReplica(true, out flying);
