@@ -16,9 +16,14 @@
   3. 再开 PR、合并、关闭 #382。
   另：该 runner 在 main 上本就编译失败（自 #327 起缺 pickup 切片成员），本轮已在 `tools/sync_implementation.ps1`
   与 `tests/RecoveryLiveCoinTests.cs` 的桩里一并修掉，这部分属于工具修复，续做时不要回退。
-- **暂留的续做输入**：`local/sync-implementation-20261028-172327-299`（21 MB）、
-  `build/issue382-coin-baseline-pose`（21 MB，含 `pre355`/`main` 源码快照与 8 次 runner 输出）。
-  补测完成后一并清理；`local/` 仍只能走 `tools/prune_local.ps1` schema 3 两段式。
+- **暂留的续做输入**：`local/sync-implementation-20261028-172327-299` 8,878,013 B
+  （`before.json`、`matrix-v1.json`，以及两次成功的运行目录 `recovery-coin-snapshot-pre355c` /
+  `-fixedf`，各含 `result.json` 输入身份与 `tests.log`）；`build/issue382-coin-baseline-pose` 202,015 B
+  （`c382.json` 评论正文、`NEXT_GOAL.wip.md`）。
+  本轮已就地清掉：失败与重复的 6 次 runner 输出（`fixed`/`fixedb`–`fixede`、`mainbase`、`pre355b`）、
+  `before-src/` 源码快照、`build/` 里的 `pre355` 与 `main` 两份源码树，共约 **23.6 MB → 9.1 MB**。
+  修前源码可由 `git archive 4bf01f49 src` 重建，不需要留副本。
+  `local/` 其余内容仍只能走 `tools/prune_local.ps1` schema 3 两段式，本轮未执行。
 
 ## 2026-10-28（最新）：#355 霸权币客机落点已修，#381 已合并关闭
 
