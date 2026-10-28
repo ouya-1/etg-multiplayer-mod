@@ -73,6 +73,7 @@ Static (-not (Get-Block $lobby 'private string LobbyLatencyText(int slot, bool s
 Static (-not ($mod + $hud + $lobby + $session).Contains('ReportedPingMs')) 'no-second-display-reader-left'
 Static ((Get-Block $session 'private void ClearPeerState()').Contains('ClearPingSnapshot();')) 'session-reset-clears-the-snapshot'
 Static ((Get-Block $session 'private void ReleaseDepartedSeat(Peer seat, string reason)').Contains('InvalidatePingSlot(slot);')) 'seat-release-invalidates-its-slot'
+Static ((Get-Block $session 'private void RemoveRemotePlayer(int slot)').Contains('InvalidatePingSlot(slot);')) 'roster-removal-invalidates-its-slot'
 $static | Set-Content -LiteralPath (Join-Path $run 'static.log') -Encoding utf8
 $static | ForEach-Object { Write-Host $_ }
 

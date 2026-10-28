@@ -7011,8 +7011,8 @@ namespace EtgMultiplayer
         }
         private readonly ushort[] pingRecvScratch = new ushort[4];
 
-        // 右上角显示用：所有**已测到**连接里最差的一条（主机看到的是最慢的客户端；客户端通常只有到主机一条）。
-        // 一条都没测到时返回 -1（HUD 显示 `--`）。
+        // 诊断用：所有**已测到**连接里最差的一条（主机看到的是最慢的客户端；客户端通常只有到主机一条）。
+        // 一条都没测到时返回 -1。#361 起不再作为任何延迟显示的兜底。
         internal float WorstLatencyMs()
         {
             float worst = -1f;
