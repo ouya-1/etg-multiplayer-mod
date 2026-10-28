@@ -1,5 +1,25 @@
 # 每个新会话通用的开发 Goal
 
+## 2026-10-28（当前）：用户要求**暂停 Goal**；#355 已收口，#382 留下 WIP
+
+用户在 #382 修复进行中明确指示「你先暂停 goal 吧」。**不再自动取下一张票**。
+恢复会话时先按 AGENTS.md 重新读 Gitea 开放 Issue、评论、里程碑与 origin/main 状态，再决定接续点。
+
+- **#355 已合并关闭**：PR #381 → main `a281d57c`，随后文档 `cbede7d0`、清理回执 `44bb51f6`。
+  详见 [issue355 记录](issue355-coin-wire-pose-20261028.md)。
+- **#382 是 WIP，未合并、未关闭**：分支 `fix/382-coin-baseline-pose`，commit `71194087`（基于 `a281d57c`）。
+  修的是 #355 的同族残留——`BuildCoinBaseline` 仍发入世位姿、`ApplyLiveCoinBaseline` 不纠正已有错位副本。
+  已跑 `recovery-coin-snapshot`：修前/修后都是 `checks=80 failures=0`，但**这 80 条不覆盖新增行为**，
+  所以只是无回归，不是通过。**续做优先级**：
+  1. 补两条专属断言（基线带当前落点、已有错位副本被基线纠正）+ 变异拒绝；
+  2. 「币入世 20 s 后才装基线」的原生双端取证；
+  3. 再开 PR、合并、关闭 #382。
+  另：该 runner 在 main 上本就编译失败（自 #327 起缺 pickup 切片成员），本轮已在 `tools/sync_implementation.ps1`
+  与 `tests/RecoveryLiveCoinTests.cs` 的桩里一并修掉，这部分属于工具修复，续做时不要回退。
+- **暂留的续做输入**：`local/sync-implementation-20261028-172327-299`（21 MB）、
+  `build/issue382-coin-baseline-pose`（21 MB，含 `pre355`/`main` 源码快照与 8 次 runner 输出）。
+  补测完成后一并清理；`local/` 仍只能走 `tools/prune_local.ps1` schema 3 两段式。
+
 ## 2026-10-28（最新）：#355 霸权币客机落点已修，#381 已合并关闭
 
 #355 的根因是重播只带入世位姿：客机三枚霸权币永远叠在同一点，与主机落点差 1.5–3.1 单位，
