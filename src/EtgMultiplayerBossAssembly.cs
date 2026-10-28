@@ -137,6 +137,19 @@ namespace EtgMultiplayer
             return gate;
         }
 
+        // DoSeal(sourceRoom) seals only the part facing sourceRoom: this door, its subsidiaryDoor
+        // or its subsidiaryBlocker (decompiled/DungeonDoorController.cs DoSeal), and only that
+        // part records isSealed. Every SealInternal/Seal call appends OnSealAnimationEvent to the
+        // seal animators again. Testing the main door alone re-sealed a subsidiary-side boss
+        // door every frame (MeduziRoom01, 2026-10-28): the handler list grew ~100/s, each Combine
+        // cloned it (host GC every 0.5-2 s), and its seal event finally overflowed the stack.
+        private static bool BossGateDoorSealed(DungeonDoorController door)
+        {
+            return door.IsSealed
+                || door.subsidiaryDoor != null && door.subsidiaryDoor.IsSealed
+                || door.subsidiaryBlocker != null && door.subsidiaryBlocker.isSealed;
+        }
+
         private bool BossAssemblyHolding(RoomHandler room)
         {
             BossAssembly gate = GetBossAssembly(room);
@@ -528,7 +541,7 @@ namespace EtgMultiplayer
             {
                 if (gate.room == null || !gate.bound) continue;
                 if (gate.phase < 2 && gate.door != null && gate.door.gameObject.activeInHierarchy
-                    && !gate.door.IsSealed) gate.door.DoSeal(gate.room);
+                    && !BossGateDoorSealed(gate.door)) gate.door.DoSeal(gate.room);
                 if (gate.phase == 0)
                 {
                     if (gm.PrimaryPlayer.CurrentRoom == gate.room && !applyingBossBoarding)
