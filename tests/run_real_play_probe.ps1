@@ -101,6 +101,9 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [string[]]$RequireCompiledSource = @(),
     [ValidateRange(60,1800)][int]$TimeoutSeconds = 360,
     [string]$ProductPath,
+    # #355：隔离 worktree 可显式绑定只读游戏安装目录；空值保留旧父目录行为。
+    [string]$GameDirectory = '',
+    [ValidateSet('Currency','Meta')][string]$PickupSweepKind = 'Currency',
     # #78: the Old King presentation entry's own case selection and repeat count. Both defaults keep
     # every other launch's argv byte-for-byte unchanged (they are forwarded only for that one id).
     [string]$BossPresentationCases = 'all',
@@ -216,6 +219,21 @@ if ($PickupSweep -and ($PickupHotfix -or $RecoveryCompletion -or $RecoveryRestar
     $ProjectileCase -or $RelayRoot -or $RoleCount -ne 2)) {
     throw 'PickupSweep is a separate controlled two-peer coin-sweep regression, not FullRun acceptance.'
 }
+# #355：纯函数供离线门执行同一准入/传参逻辑，不 eval 整个 runner。
+function Assert-MetaSweepAdmission {
+    param([bool]$PickupSweep, [string]$PickupSweepKind, [bool]$ConflictingMode, [int]$RoleCount, [string]$ScreenshotCapture)
+    if ($PickupSweepKind -eq 'Currency') { return }
+    if ($PickupSweepKind -ne 'Meta' -or -not $PickupSweep -or $ConflictingMode -or $RoleCount -ne 2 -or $ScreenshotCapture -ne 'unity') {
+        throw 'Meta sweep requires its own PickupSweep direct two-peer Unity-capture entry.'
+    }
+}
+function Get-MetaSweepLaunchArguments {
+    param([bool]$PickupSweep, [string]$PickupSweepKind)
+    if ($PickupSweep -and $PickupSweepKind -eq 'Meta') { return @('-etgm-pickup-sweep-kind','Meta') }
+    return @()
+}
+Assert-MetaSweepAdmission -PickupSweep ([bool]$PickupSweep) -PickupSweepKind $PickupSweepKind -RoleCount $RoleCount -ScreenshotCapture $ScreenshotCapture `
+    -ConflictingMode ([bool]($BossRoomEntry -or $BossPresentationFixtureSource -or $ProjectileInstance -or $UiCapture -or $WaterFixture -or $CombatResponse))
 if ($RecoveryCompletion -and ($PickupHotfix -or $FullRun -or $Combat -or $Round2 -or $Response -or $IsolationOnly -or $RoleCount -ne 2 -or $RelayRoot)) {
     throw 'RecoveryCompletion is a separate controlled same-player two-peer regression, not process-restart or FullRun acceptance.'
 }
@@ -392,7 +410,7 @@ if ($ProjectileInstance) {
 }
 if (-not $CompileOnly -and (Get-Process -Name EtG -ErrorAction SilentlyContinue)) { throw 'Existing EtG detected; nothing stopped or launched.' }
 $project = Split-Path -Parent $PSScriptRoot
-$game = Split-Path -Parent $project
+$game = if ($GameDirectory) { (Resolve-Path -LiteralPath $GameDirectory).Path } else { Split-Path -Parent $project }
 $exe = (Resolve-Path -LiteralPath (Join-Path $game 'EtG.exe')).Path
 $run = Join-Path $project ('build\real-play-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 if ($OutputDirectory) {
@@ -1651,6 +1669,7 @@ try {
         if ($BossRushSkipPayment) { $argsList += @('-etgm-bossrush-skip-payment','true') }
         if ($PickupHotfix) { $argsList += @('-etgm-pickup-hotfix','true') }
         if ($PickupSweep) { $argsList += @('-etgm-pickup-sweep','true') }
+        $argsList += @(Get-MetaSweepLaunchArguments -PickupSweep ([bool]$PickupSweep) -PickupSweepKind $PickupSweepKind)
         if ($RecoveryCompletion) { $argsList += @('-etgm-recovery-completion','true') }
         if ($RecoveryFault -ne 'None') {
             $argsList += @('-etgm-recovery-fault',$RecoveryFault,'-etgm-recovery-dir',('"' + (Join-Path $run "recovery\$role") + '"'))

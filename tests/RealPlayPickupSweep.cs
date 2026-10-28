@@ -11,6 +11,7 @@ using System.IO;
 using System.Reflection;
 using System.Text;
 using Dungeonator;
+using HarmonyLib;
 using EtgMultiplayer;
 using UnityEngine;
 
@@ -131,7 +132,17 @@ public sealed partial class RealPlayProbe
 
     private IDictionary PickupSweepCoins()
     {
-        return PickupSweepField<IDictionary>("worldCoins", null);
+        // Meta 诊断不能把字典读取异常静默解释为“没有币”；Currency 旧路径仍保留原 fallback。
+        if (Arg("-etgm-pickup-sweep-kind") != "Meta") return PickupSweepField<IDictionary>("worldCoins", null);
+        FieldInfo field = AccessTools.Field(typeof(EtgMultiplayerPlugin), "worldCoins");
+        if (field == null) throw new MissingFieldException("worldCoins unavailable");
+        // UnityEngine.Object 的 == null 是重载的，产品对象必须按 CLR null 判断。
+        object owner = mod;
+        if (ReferenceEquals(owner, null)) throw new MissingFieldException("plugin owner unavailable");
+        object raw = field.GetValue(owner);
+        IDictionary table = raw as IDictionary;
+        if (table == null) throw new InvalidOperationException("worldCoins is not IDictionary: " + (raw == null ? "null" : raw.GetType().FullName));
+        return table;
     }
 
     private static bool PickupSweepGrounded(object world)
@@ -297,6 +308,12 @@ public sealed partial class RealPlayProbe
 
     private IEnumerator PickupSweepChecks()
     {
+        // #355：不传 kind 的既有普通金币入口仍逐字走原分支。
+        if (Arg("-etgm-pickup-sweep-kind") == "Meta")
+        {
+            yield return MetaCoinSweepChecks();
+            yield break;
+        }
         string sweepCase = "pickup-sweep-2p";
         Log("PICKUP-SWEEP scenario=" + sweepCase + " role=" + role + " items=" + PickupSweepItems());
         if (role != "A" && role != "B")
@@ -484,5 +501,862 @@ public sealed partial class RealPlayProbe
             PickupSweepRecord(sweepFailures, cumulative >= items, "the host income ledger holds the team income (cumulative=" + cumulative + ")");
         Check(sweepFailures.Count == 0, "pickup sweep failed " + sweepFailures.Count + " check(s): " + string.Join(" | ", sweepFailures.ToArray()));
         Log("PICKUP-SWEEP PASS " + sweepCase + " role=" + role);
+    }
+
+    // #355 独立受控诊断：只观测产品；不把 #239 的普通钱包断言继承给档案 meta。
+    // 标记 BulletMan 仍由 ApplyDamage -> HandleRewards -> HandleLootPinata -> SpawnCurrency 死亡掉落。
+    // 原生 additionalMetas 仅在 IsBoss 分支使用，因此只在标记演员的 LootPinata 调用栈中临时
+    // 使用 SubbossBar，并在该栈内 pin 原生 SpawnCurrency 的数量；不是杀真实 Boss、手造币或余额。
+    private const int MetaSweepCount = 3;
+    private const string MetaSweepOwner = "com.local.etg.realplay.meta355";
+    private Harmony metaSweepHarmony;
+    private StreamWriter metaSweepEvents, metaSweepSamples;
+    private FieldInfo metaTraceField;
+    private string metaOldTrace, metaOwnedTrace;
+    private AIActor metaSweepActor;
+    private HealthHaver.BossBarType metaOldBossBar;
+    private bool metaLootScope, metaDropArmed, metaFinished, metaBaselineObserved;
+    private bool metaEndObserved, metaCounterStartObserved, metaCounterEndObserved;
+    private float metaStarted, metaStartBalance, metaEndBalance, metaNextSampleAt;
+    private int metaWalletStart, metaWalletEnd, metaLastFrame = -1, metaEventCount, metaSampleCount;
+    private long metaRegisteredStart, metaReplicasStart, metaClaimsStart, metaServedStart, metaNativeStart;
+    private long metaRegisteredEnd, metaReplicasEnd, metaClaimsEnd, metaServedEnd, metaNativeEnd;
+    private string metaPhase = "setup";
+    private Vector2 metaDropPosition;
+    private MetaSweepPlan metaSweepPlan;
+    private MetaSweepCoin[] metaStableCoins = new MetaSweepCoin[0];
+    private readonly HashSet<uint> metaOldIds = new HashSet<uint>();
+    private int metaTableReads, metaEntryReads;
+    private readonly Dictionary<uint, CurrencyPickup> metaSeenEntities = new Dictionary<uint, CurrencyPickup>();
+    private readonly List<string> metaErrors = new List<string>();
+    private readonly List<string> metaFailures = new List<string>();
+
+    [Serializable] public sealed class MetaSweepSprite
+    {
+        public bool observed, enabled, active, rendererObserved, rendererEnabled, rendererVisible, animatorObserved, animatorEnabled;
+        public int spriteId, animationFrame;
+        public string spriteName, shader, material, clip, defaultClip;
+        public float x, y, z;
+    }
+    [Serializable] public sealed class MetaSweepCoin
+    {
+        public uint id;
+        public bool worldObserved, pickupObserved, metaObserved, isMeta, amountObserved, positionObserved;
+        public int pickupId, amount, instanceId, nativeAmount;
+        public byte phase;
+        public float sharedX, sharedY, x, y, z;
+        public bool currencyEnabled, currencyActive, preventPickup, latch;
+        public MetaSweepSprite sprite, target;
+        public bool holoObserved, holoEnabled, holoActive, automatic, notAHologram, arcObserved, arcEnabled;
+        public string arcShader;
+        public bool debrisObserved, debrisEnabled, debrisActive, debrisStatic, debrisSrbMotion;
+        public float debrisX, debrisY, debrisZ, height;
+    }
+    [Serializable] public sealed class MetaSweepPlayer
+    {
+        public int instanceId;
+        public bool primary, inRoom, inputReady;
+        public float x, y, distance;
+        public string room;
+        // #355 步行诊断：只读原生状态，判断"走不动"是输入、碰撞、定身还是被传送回位。
+        public bool usingForcedInput, isGhost, isFalling, isDodgeRolling, isInputOverridden;
+        public string inputState;
+        public float velocityX, velocityY, impartedX, impartedY;
+    }
+    [Serializable] public sealed class MetaSweepPlan
+    {
+        public int schema = 1, expected = MetaSweepCount;
+        public string caseId = "meta-coin-sweep-2p", role = "A", room;
+        public float dropX, dropY, parkX, parkY;
+        public MetaSweepCoin[] targets = new MetaSweepCoin[0];
+    }
+    [Serializable] public sealed class MetaSweepFrame
+    {
+        public int schema = 1, frame, tableCount;
+        public uint[] tableIds = new uint[0];
+        public string role, phase, utc;
+        public float t;
+        public bool worldObserved;
+        public MetaSweepPlayer[] players;
+        public MetaSweepCoin[] coins;
+    }
+    [Serializable] public sealed class MetaSweepEvent
+    {
+        public int schema = 1, frame, instanceId, pickupId, amount;
+        public uint id;
+        public string role, kind, phase, utc, origin, detail, coinRoom, playerRoom;
+        public bool walking, playerInCoinRoom;
+        public float t, x, y, playerX, playerY, distance, balanceBefore, balanceAfter;
+        public bool playerPrimary, anyPlayerInRoom, balanceBeforeObserved, balanceAfterObserved;
+    }
+    [Serializable] public sealed class MetaSweepResult
+    {
+        public int schema = 1, expected = MetaSweepCount, samples, events, walletStart, walletEnd;
+        public string caseId = "meta-coin-sweep-2p", role, verdict, boundary, tracePath, screenshot;
+        public bool completed, baselineObserved, endObserved, counterStartObserved, counterEndObserved, traceRestored;
+        public float metaStart, metaEnd;
+        public long registeredStart, registeredEnd, replicasStart, replicasEnd, claimsStart, claimsEnd;
+        public long servedStart, servedEnd, nativeStart, nativeEnd;
+        public MetaSweepPlan plan;
+        public MetaSweepCoin[] visibleCoins;
+        public uint[] observedEntityIds, survivingWorldIds, survivingEntityIds;
+        public string[] failures, errors, diagnostics;
+    }
+
+    private static string MetaSweepJson(object value)
+    {
+        return MetaSweepDtoJson.Write(value);
+    }
+    private static T MetaSweepFromJson<T>(string path) where T : new()
+    {
+        return (T)MetaSweepReadValue(TinyJson.Parse(File.ReadAllText(path)), typeof(T));
+    }
+    private static object MetaSweepReadValue(object node, Type type)
+    {
+        if (node == null) return null;
+        Dictionary<string, object> fields = node as Dictionary<string, object>;
+        if (fields != null)
+        {
+            object value = Activator.CreateInstance(type);
+            foreach (FieldInfo field in type.GetFields(BindingFlags.Instance | BindingFlags.Public))
+                if (!field.IsStatic)
+                {
+                    object raw;
+                    if (fields.TryGetValue(field.Name, out raw)) field.SetValue(value, MetaSweepReadValue(raw, field.FieldType));
+                }
+            return value;
+        }
+        if (type.IsArray)
+        {
+            List<object> list = node as List<object>;
+            if (list == null) throw new InvalidDataException("Expected JSON array for " + type.Name);
+            Type itemType = type.GetElementType();
+            Array values = Array.CreateInstance(itemType, list.Count);
+            for (int i = 0; i < list.Count; i++) values.SetValue(MetaSweepReadValue(list[i], itemType), i);
+            return values;
+        }
+        if (type == typeof(string)) return node as string;
+        if (type == typeof(bool)) return Convert.ToBoolean(node, CultureInfo.InvariantCulture);
+        if (type == typeof(int)) return Convert.ToInt32(node, CultureInfo.InvariantCulture);
+        if (type == typeof(uint)) return Convert.ToUInt32(node, CultureInfo.InvariantCulture);
+        if (type == typeof(long)) return Convert.ToInt64(node, CultureInfo.InvariantCulture);
+        if (type == typeof(byte)) return Convert.ToByte(node, CultureInfo.InvariantCulture);
+        if (type == typeof(float)) return Convert.ToSingle(node, CultureInfo.InvariantCulture);
+        if (type == typeof(double)) return Convert.ToDouble(node, CultureInfo.InvariantCulture);
+        throw new InvalidDataException("Unsupported Meta JSON type " + type.FullName);
+    }
+    private static string MetaSweepClean(string text)
+    {
+        return text == null ? null : text.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
+    }
+    private static bool MetaSweepBalance(out float value)
+    {
+        value = 0f;
+        try
+        {
+            if (GameStatsManager.Instance == null) return false;
+            value = GameStatsManager.Instance.GetPlayerStatValue(TrackedStats.META_CURRENCY);
+            return !float.IsNaN(value) && !float.IsInfinity(value);
+        }
+        catch { return false; }
+    }
+    private bool MetaSweepLong(string name, out long value)
+    {
+        value = 0L;
+        try
+        {
+            FieldInfo field = AccessTools.Field(typeof(EtgMultiplayerPlugin), name);
+            if (field == null || mod == null) return false;
+            object raw = field.GetValue(mod);
+            if (!(raw is long)) return false;
+            value = (long)raw;
+            return true;
+        }
+        catch { return false; }
+    }
+    private bool MetaSweepCounters(bool end)
+    {
+        long registered, replicas, claims, served, native;
+        bool ok = MetaSweepLong("metaCoinsRegistered", out registered);
+        ok = MetaSweepLong("metaReplicasMade", out replicas) && ok;
+        ok = MetaSweepLong("metaCoinClaimsSent", out claims) && ok;
+        ok = MetaSweepLong("metaCoinClaimsServed", out served) && ok;
+        ok = MetaSweepLong("metaCoinsCollectedNative", out native) && ok;
+        if (end)
+        {
+            metaRegisteredEnd = registered; metaReplicasEnd = replicas; metaClaimsEnd = claims;
+            metaServedEnd = served; metaNativeEnd = native;
+        }
+        else
+        {
+            metaRegisteredStart = registered; metaReplicasStart = replicas; metaClaimsStart = claims;
+            metaServedStart = served; metaNativeStart = native;
+        }
+        return ok;
+    }
+    private static MetaSweepSprite MetaSweepReadSprite(tk2dBaseSprite sprite)
+    {
+        MetaSweepSprite row = new MetaSweepSprite();
+        row.observed = sprite != null;
+        if (!row.observed) return row;
+        row.enabled = sprite.enabled; row.active = sprite.gameObject.activeInHierarchy;
+        row.spriteId = sprite.spriteId;
+        row.spriteName = sprite.GetCurrentSpriteDef() == null ? null : sprite.GetCurrentSpriteDef().name;
+        Vector3 center = sprite.WorldCenter;
+        row.x = center.x; row.y = center.y; row.z = center.z;
+        Renderer renderer = sprite.GetComponent<Renderer>();
+        row.rendererObserved = renderer != null;
+        if (renderer != null)
+        {
+            row.rendererEnabled = renderer.enabled; row.rendererVisible = renderer.isVisible;
+            Material material = renderer.sharedMaterial; // 只读，不实例化/替换材质。
+            row.material = material == null ? null : material.name;
+            row.shader = material == null || material.shader == null ? null : material.shader.name;
+        }
+        tk2dSpriteAnimator animator = sprite.spriteAnimator;
+        row.animatorObserved = animator != null;
+        if (animator != null)
+        {
+            row.animatorEnabled = animator.enabled;
+            // CreateCoinReplica postfix 可能早于 tk2d animator 的内部初始化；CurrentFrame 会 NRE。
+            // 将未初始化与已观察到的 0 帧分开，不能在这里丢掉整枚币的 renderer/holo/debris 证据。
+            try { row.animationFrame = animator.CurrentFrame; }
+            catch (NullReferenceException) { row.animationFrame = -1; }
+            row.clip = animator.CurrentClip == null ? null : animator.CurrentClip.name;
+            row.defaultClip = animator.DefaultClip == null ? null : animator.DefaultClip.name;
+        }
+        return row;
+    }
+    private MetaSweepCoin MetaSweepReadCoin(uint id, object world)
+    {
+        MetaSweepCoin row = new MetaSweepCoin(); row.id = id; row.worldObserved = world != null;
+        ushort pickupId;
+        if (PickupSweepTryMember<ushort>(world, "pickupObjectId", out pickupId)) row.pickupId = pickupId;
+        row.amountObserved = PickupSweepTryMember<int>(world, "amount", out row.amount);
+        row.metaObserved = PickupSweepTryMember<bool>(world, "isMeta", out row.isMeta);
+        Vector2 shared;
+        row.positionObserved = PickupSweepSharedPosition(world, out shared);
+        row.sharedX = shared.x; row.sharedY = shared.y;
+        PickupSweepTryMember<byte>(world, "phase", out row.phase);
+        CurrencyPickup pickup = null;
+        // 产品可能把 Unity 对象存成非 CurrencyPickup 字段；null-safe TryMember 会吞类型差异。
+        if (world != null) PickupSweepTryMember<CurrencyPickup>(world, "pickup", out pickup);
+        row.pickupObserved = pickup != null;
+        row.sprite = new MetaSweepSprite(); row.target = new MetaSweepSprite();
+        if (pickup == null) return row;
+        metaSeenEntities[id] = pickup;
+        row.instanceId = pickup.GetInstanceID(); row.nativeAmount = pickup.currencyValue;
+        row.currencyEnabled = pickup.enabled; row.currencyActive = pickup.gameObject.activeInHierarchy;
+        row.preventPickup = pickup.PreventPickup;
+        row.latch = false;
+        try
+        {
+            FieldInfo latch = AccessTools.Field(typeof(CurrencyPickup), "m_hasBeenPickedUp");
+            if (latch != null) row.latch = (bool)latch.GetValue(pickup);
+        }
+        catch (Exception e) { metaErrors.Add("pickup latch: " + e.Message); }
+        Vector3 point = pickup.transform.position; row.x = point.x; row.y = point.y; row.z = point.z;
+        row.sprite = MetaSweepReadSprite(pickup.sprite);
+        HologramDoer holo = pickup.GetComponent<HologramDoer>();
+        row.holoObserved = holo != null;
+        if (holo != null)
+        {
+            row.holoEnabled = holo.enabled; row.holoActive = holo.gameObject.activeInHierarchy;
+            row.automatic = holo.Automatic; row.notAHologram = holo.NotAHologram;
+            row.target = MetaSweepReadSprite(holo.TargetAutomaticSprite);
+            row.arcObserved = holo.ArcRenderer != null;
+            if (holo.ArcRenderer != null)
+            {
+                row.arcEnabled = holo.ArcRenderer.enabled;
+                Material arc = holo.ArcRenderer.sharedMaterial;
+                row.arcShader = arc == null || arc.shader == null ? null : arc.shader.name;
+            }
+        }
+        DebrisObject debris = pickup.GetComponent<DebrisObject>();
+        row.debrisObserved = debris != null;
+        if (debris != null)
+        {
+            row.debrisEnabled = debris.enabled; row.debrisActive = debris.gameObject.activeInHierarchy;
+            row.debrisStatic = debris.Static; row.debrisSrbMotion = debris.shouldUseSRBMotion;
+            Vector3 dp = debris.transform.position; row.debrisX = dp.x; row.debrisY = dp.y; row.debrisZ = dp.z;
+            row.height = pickup.sprite == null ? 0f : pickup.sprite.HeightOffGround;
+        }
+        return row;
+    }
+    private MetaSweepCoin[] MetaSweepReadCoins()
+    {
+        List<MetaSweepCoin> rows = new List<MetaSweepCoin>();
+        IDictionary coins = PickupSweepCoins();
+        if (coins == null) return rows.ToArray();
+
+        foreach (DictionaryEntry entry in coins)
+        {
+            if (!(entry.Key is uint)) { if (metaErrors.Count < 16) metaErrors.Add("world key type=" + (entry.Key == null ? "null" : entry.Key.GetType().FullName)); continue; }
+            uint id = (uint)entry.Key; ushort pickupId;
+            bool old = metaOldIds.Contains(id);
+            bool idRead = PickupSweepTryMember<ushort>(entry.Value, "pickupObjectId", out pickupId);
+            if (old || !idRead || pickupId != 297) continue;
+            try { rows.Add(MetaSweepReadCoin(id, entry.Value)); }
+            catch (Exception e)
+            {
+                // 组件缺失/尚未 Start 也要留下 id 与错误，不能把整批观测当成“只有一枚”。
+                MetaSweepCoin partial = new MetaSweepCoin(); partial.id = id;
+                rows.Add(partial);
+                if (metaErrors.Count < 16) metaErrors.Add("coin " + id + " read: " + MetaSweepClean(e.ToString()));
+            }
+        }
+        rows.Sort(delegate(MetaSweepCoin a, MetaSweepCoin b) { return a.id.CompareTo(b.id); });
+        return rows.ToArray();
+    }
+    private MetaSweepPlayer[] MetaSweepPlayers()
+    {
+        List<MetaSweepPlayer> rows = new List<MetaSweepPlayer>();
+        GameManager gm = GameManager.Instance;
+        if (gm == null || gm.AllPlayers == null) return rows.ToArray();
+        foreach (PlayerController player in gm.AllPlayers)
+        {
+            if (player == null) continue;
+            MetaSweepPlayer row = new MetaSweepPlayer(); row.instanceId = player.GetInstanceID();
+            row.primary = player == gm.PrimaryPlayer; row.inputReady = player.AcceptingAnyInput && !player.IsInputOverridden;
+            Vector2 p = player.CenterPosition; row.x = p.x; row.y = p.y;
+            row.distance = Vector2.Distance(p, metaDropPosition);
+            row.inRoom = player.CurrentRoom != null && player.CurrentRoom == metaDropPosition.GetAbsoluteRoom();
+            row.room = player.CurrentRoom == null ? null : player.CurrentRoom.GetRoomName();
+            row.usingForcedInput = player.usingForcedInput;
+            row.isGhost = player.IsGhost; row.isFalling = player.IsFalling; row.isDodgeRolling = player.IsDodgeRolling;
+            row.isInputOverridden = player.IsInputOverridden; row.inputState = player.CurrentInputState.ToString();
+            if (player.specRigidbody != null)
+            {
+                Vector2 v = player.specRigidbody.Velocity; row.velocityX = v.x; row.velocityY = v.y;
+            }
+            Vector2 imp = player.ImpartedVelocity; row.impartedX = imp.x; row.impartedY = imp.y;
+            rows.Add(row);
+        }
+        return rows.ToArray();
+    }
+    private void MetaSweepSample()
+    {
+        float now = Time.realtimeSinceStartup;
+        if (!metaDropArmed || metaSweepSamples == null || metaLastFrame == Time.frameCount || now < metaNextSampleAt) return;
+        metaLastFrame = Time.frameCount;
+        // 出生/拾取钩子保留瞬时事件；状态快照限 10Hz，避免序列化本身拖慢原生窗口。
+        metaNextSampleAt = now + 0.1f;
+        try
+        {
+            if (++metaSampleCount > 6000) { if (metaSampleCount == 6001) metaErrors.Add("sample budget exhausted"); return; }
+            MetaSweepFrame row = new MetaSweepFrame(); row.frame = Time.frameCount; row.role = role;
+            row.phase = metaPhase; row.utc = DateTime.UtcNow.ToString("o"); row.t = Time.realtimeSinceStartup - metaStarted;
+            IDictionary table = PickupSweepCoins(); row.worldObserved = table != null;
+            row.tableCount = table == null ? -1 : table.Count;
+            List<uint> tableIds = new List<uint>();
+            if (table != null) foreach (object key in table.Keys) if (key is uint) tableIds.Add((uint)key);
+            row.tableIds = tableIds.ToArray();
+            row.players = MetaSweepPlayers();
+            row.coins = MetaSweepReadCoins();
+            if (row.players == null) row.players = new MetaSweepPlayer[0];
+            if (row.coins == null) row.coins = new MetaSweepCoin[0];
+            metaSweepSamples.WriteLine(MetaSweepJson(row));
+            if (metaSampleCount % 30 == 0) metaSweepSamples.Flush();
+        }
+        catch (Exception e) { if (metaErrors.Count < 16) metaErrors.Add("sample: " + MetaSweepClean(e.ToString())); }
+    }
+    private void MetaSweepWriteEvent(MetaSweepEvent row)
+    {
+        if (metaSweepEvents == null) return;
+        try
+        {
+            if (++metaEventCount > 2048) { if (metaEventCount == 2049) metaErrors.Add("event budget exhausted"); return; }
+            row.role = role; row.phase = metaPhase; row.frame = Time.frameCount;
+            row.utc = DateTime.UtcNow.ToString("o"); row.t = Time.realtimeSinceStartup - metaStarted;
+            row.detail = MetaSweepClean(row.detail);
+            metaSweepEvents.WriteLine(MetaSweepJson(row)); metaSweepEvents.Flush();
+        }
+        catch (Exception e) { if (metaErrors.Count < 16) metaErrors.Add("event: " + e.Message); }
+    }
+    private uint MetaSweepId(CurrencyPickup pickup)
+    {
+        if (pickup == null) return 0u;
+        IDictionary map = PickupSweepField<IDictionary>("coinIdByObject", null);
+        if (map != null && map.Contains(pickup.GetInstanceID())) return (uint)map[pickup.GetInstanceID()];
+        foreach (KeyValuePair<uint, CurrencyPickup> pair in metaSeenEntities)
+            if (ReferenceEquals(pair.Value, pickup)) return pair.Key;
+        return 0u;
+    }
+    public static void MetaSweepPickupPrefix(CurrencyPickup __instance, PlayerController player, out MetaSweepEvent __state)
+    {
+        __state = null;
+        RealPlayProbe p = instance;
+        if (p == null || !p.metaDropArmed || __instance == null || !__instance.IsMetaCurrency) return;
+        try
+        {
+            MetaSweepEvent row = new MetaSweepEvent(); row.kind = "native-pickup-prefix";
+            row.id = p.MetaSweepId(__instance); row.instanceId = __instance.GetInstanceID();
+            row.pickupId = __instance.PickupObjectId; row.amount = __instance.currencyValue;
+            Vector2 point = __instance.transform.position; row.x = point.x; row.y = point.y;
+            row.playerPrimary = player != null && player == GameManager.Instance.PrimaryPlayer;
+            RoomHandler coinRoom = point.GetAbsoluteRoom();
+            row.coinRoom = coinRoom == null ? null : coinRoom.GetRoomName();
+            row.playerRoom = player == null || player.CurrentRoom == null ? null : player.CurrentRoom.GetRoomName();
+            row.playerInCoinRoom = player != null && coinRoom != null && player.CurrentRoom == coinRoom;
+            row.walking = p.metaPhase == "walk" && p.role == "B";
+            if (player != null)
+            {
+                row.playerX = player.CenterPosition.x; row.playerY = player.CenterPosition.y;
+                row.distance = Vector2.Distance(player.CenterPosition, point);
+            }
+            row.anyPlayerInRoom = GameManager.Instance.IsAnyPlayerInRoom(point.GetAbsoluteRoom());
+            string stack = Environment.StackTrace;
+            row.origin = stack.Contains("OnPreCollision") ? "collision" : stack.Contains("CurrencyPickup.Update") ? "update-auto" : "other";
+            row.detail = stack; row.balanceBeforeObserved = MetaSweepBalance(out row.balanceBefore);
+            p.MetaSweepWriteEvent(row); __state = row;
+        }
+        catch (Exception e) { if (p.metaErrors.Count < 16) p.metaErrors.Add("pickup prefix: " + e.Message); }
+    }
+    public static void MetaSweepPickupPostfix(MetaSweepEvent __state)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || __state == null) return;
+        try
+        {
+            __state.kind = "native-pickup-postfix";
+            __state.balanceAfterObserved = MetaSweepBalance(out __state.balanceAfter);
+            p.MetaSweepWriteEvent(__state);
+        }
+        catch (Exception e) { if (p.metaErrors.Count < 16) p.metaErrors.Add("pickup postfix: " + e.Message); }
+    }
+    private static void MetaSweepPacket(byte[] packet, string kind)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.metaDropArmed || packet == null || packet.Length < 38 || packet[4] != 0x40) return;
+        try
+        {
+            if (BitConverter.ToUInt16(packet, 10) != 297) return;
+            MetaSweepEvent row = new MetaSweepEvent(); row.kind = kind;
+            row.id = BitConverter.ToUInt32(packet, 6); row.pickupId = BitConverter.ToUInt16(packet, 10);
+            row.amount = BitConverter.ToUInt16(packet, 12); row.x = BitConverter.ToSingle(packet, 14); row.y = BitConverter.ToSingle(packet, 18);
+            row.detail = "bytes=" + packet.Length + " revision=" + BitConverter.ToUInt32(packet, 22);
+            p.MetaSweepWriteEvent(row);
+        }
+        catch (Exception e) { if (p.metaErrors.Count < 16) p.metaErrors.Add("packet: " + e.Message); }
+    }
+    public static void MetaSweepBuildPostfix(byte[] __result) { MetaSweepPacket(__result, "0x40-built"); }
+    public static void MetaSweepSendPrefix(byte[] __0) { MetaSweepPacket(__0, "0x40-send-attempt"); }
+    public static void MetaSweepReceivePrefix(byte[] __0) { MetaSweepPacket(__0, "0x40-receive"); }
+    public static void MetaSweepReplicaPostfix(object __0)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.metaDropArmed) return;
+        try
+        {
+            ushort pickupId; uint id;
+            if (!PickupSweepTryMember<ushort>(__0, "pickupObjectId", out pickupId) || pickupId != 297
+                || !PickupSweepTryMember<uint>(__0, "coinId", out id)) return;
+            object world = __0;
+            try
+            {
+                FieldInfo field = AccessTools.Field(typeof(EtgMultiplayerPlugin), "worldCoins");
+                object coins = field == null || p.mod == null ? null : field.GetValue(p.mod);
+                IDictionary table = coins as IDictionary;
+                if (table != null && table.Contains(id)) world = table[id];
+            }
+            catch (Exception e) { p.metaErrors.Add("world lookup: " + e.Message); }
+            MetaSweepCoin coin = p.MetaSweepReadCoin(id, world);
+            MetaSweepEvent row = new MetaSweepEvent(); row.kind = "create-replica-postfix";
+            row.id = id; row.pickupId = pickupId; row.instanceId = coin.instanceId;
+            row.detail = MetaSweepJson(coin); p.MetaSweepWriteEvent(row);
+        }
+        catch (Exception e) { if (p.metaErrors.Count < 16) p.metaErrors.Add("replica: " + MetaSweepClean(e.ToString())); }
+    }
+    public static void MetaSweepNativeMetaPrefix(CurrencyPickup __0, PlayerController __1)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.metaDropArmed || __0 == null) return;
+        try
+        {
+            MetaSweepEvent row = new MetaSweepEvent(); row.kind = "on-native-meta-pickup";
+            row.id = p.MetaSweepId(__0); row.instanceId = __0.GetInstanceID(); row.pickupId = __0.PickupObjectId;
+            row.playerPrimary = __1 != null && __1 == GameManager.Instance.PrimaryPlayer;
+            p.MetaSweepWriteEvent(row);
+        }
+        catch (Exception e) { if (p.metaErrors.Count < 16) p.metaErrors.Add("native meta: " + e.Message); }
+    }
+    public static void MetaSweepLootPrefix(AIActor __instance, ref int __0)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !ReferenceEquals(__instance, p.metaSweepActor)) return;
+        p.metaOldBossBar = __instance.healthHaver.bossHealthBar;
+        p.metaLootScope = true;
+        __instance.healthHaver.bossHealthBar = HealthHaver.BossBarType.SubbossBar;
+        __0 = MetaSweepCount - 1;
+    }
+    public static void MetaSweepLootFinalizer(AIActor __instance)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.metaLootScope || !ReferenceEquals(__instance, p.metaSweepActor)) return;
+        if (__instance.healthHaver != null) __instance.healthHaver.bossHealthBar = p.metaOldBossBar;
+        p.metaLootScope = false;
+    }
+    public static void MetaSweepSpawnPrefix(Vector2 __0, ref int __1, bool __2)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.metaLootScope || !__2) return;
+        __1 = MetaSweepCount; // 仅数量控制；方向、位置、原生 prefab/Trigger/生产拾取保持不变。
+        p.metaDropPosition = __0;
+        MetaSweepEvent row = new MetaSweepEvent(); row.kind = "native-meta-drop";
+        row.amount = __1; row.pickupId = 297; row.x = __0.x; row.y = __0.y;
+        row.detail = Environment.StackTrace; p.MetaSweepWriteEvent(row);
+    }
+    private void MetaSweepPatch(Type type, string method, string prefix, string postfix, string finalizer)
+    {
+        MethodInfo target = AccessTools.Method(type, method);
+        if (target == null) throw new MissingMethodException(type.FullName, method);
+        HarmonyMethod pre = prefix == null ? null : new HarmonyMethod(AccessTools.Method(typeof(RealPlayProbe), prefix));
+        HarmonyMethod post = postfix == null ? null : new HarmonyMethod(AccessTools.Method(typeof(RealPlayProbe), postfix));
+        HarmonyMethod fin = finalizer == null ? null : new HarmonyMethod(AccessTools.Method(typeof(RealPlayProbe), finalizer));
+        if (pre != null) pre.priority = Priority.First;
+        if (post != null) post.priority = Priority.Last;
+        metaSweepHarmony.Patch(target, prefix: pre, postfix: post, finalizer: fin);
+    }
+    private void MetaSweepInstall()
+    {
+        metaStarted = Time.realtimeSinceStartup;
+        metaSweepEvents = new StreamWriter(Path.Combine(output, "meta-coin-events.jsonl"), false, Encoding.UTF8);
+        metaSweepSamples = new StreamWriter(Path.Combine(output, "meta-coin-frames.jsonl"), false, Encoding.UTF8);
+        metaTraceField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "groundLootTracePath");
+        if (metaTraceField == null || !metaTraceField.IsStatic || metaTraceField.FieldType != typeof(string))
+            throw new MissingFieldException("public static groundLootTracePath unavailable");
+        metaOldTrace = (string)metaTraceField.GetValue(null);
+        metaOwnedTrace = Path.Combine(output, "meta-coin-product-trace.log");
+        metaTraceField.SetValue(null, metaOwnedTrace); // A/B 各自 output，掉落前设置，不再混写。
+        metaSweepHarmony = new Harmony(MetaSweepOwner);
+        MetaSweepPatch(typeof(CurrencyPickup), "Pickup", "MetaSweepPickupPrefix", "MetaSweepPickupPostfix", null);
+        MetaSweepPatch(typeof(EtgMultiplayerPlugin), "BuildCoinSpawn", null, "MetaSweepBuildPostfix", null);
+        MetaSweepPatch(typeof(EtgMultiplayerPlugin), "BroadcastWorldPacket", "MetaSweepSendPrefix", null, null);
+        MetaSweepPatch(typeof(EtgMultiplayerPlugin), "SendWorldPacket", "MetaSweepSendPrefix", null, null);
+        MetaSweepPatch(typeof(EtgMultiplayerPlugin), "HandleCoinSpawn", "MetaSweepReceivePrefix", null, null);
+        MetaSweepPatch(typeof(EtgMultiplayerPlugin), "CreateCoinReplica", null, "MetaSweepReplicaPostfix", null);
+        MetaSweepPatch(typeof(EtgMultiplayerPlugin), "OnNativeMetaPickup", "MetaSweepNativeMetaPrefix", null, null);
+        MetaSweepPatch(typeof(AIActor), "HandleLootPinata", "MetaSweepLootPrefix", null, "MetaSweepLootFinalizer");
+        MethodInfo spawn = AccessTools.Method(typeof(LootEngine), "SpawnCurrency", new Type[] {
+            typeof(Vector2), typeof(int), typeof(bool), typeof(Vector2?), typeof(float?), typeof(float), typeof(float) });
+        if (spawn == null) throw new MissingMethodException("native SpawnCurrency seven-argument overload");
+        metaSweepHarmony.Patch(spawn, prefix: new HarmonyMethod(typeof(RealPlayProbe), "MetaSweepSpawnPrefix"));
+    }
+    private void MetaSweepAssert(bool ok, string message) { if (!ok) metaFailures.Add(message); }
+    private string MetaSweepShared(string leaf) { return Path.Combine(root, "meta355-" + leaf); }
+    private void MetaSweepWriteShared(string leaf, object value)
+    {
+        string path = MetaSweepShared(leaf);
+        File.WriteAllText(path + ".tmp", MetaSweepJson(value)); File.Move(path + ".tmp", path);
+    }
+    private void MetaSweepPark(MetaSweepPlan plan)
+    {
+        Vector2 drop = new Vector2(plan.dropX, plan.dropY), park = new Vector2(plan.parkX, plan.parkY);
+        GameManager gm = GameManager.Instance;
+        foreach (PlayerController player in gm.AllPlayers)
+        {
+            if (player == null) continue;
+            // `WarpToPoint` 直接写 `transform.position`，而玩家碰撞中心相对 transform 有偏移
+            // （实测夹具里 X +0.75 / Y +0.625）。按格子中心传送会让碰撞体骑在格子边界上，
+            // 之后速度非零但 27 秒零位移——那是夹具把角色卡进几何，不是产品问题。
+            Vector3 origin = player.transform.position;
+            Vector2 center = player.CenterPosition;
+            Vector2 past = (Vector2)origin;
+            player.WarpToPoint(park + (past - center), false, true);
+            if (player.specRigidbody != null) player.specRigidbody.Reinitialize();
+        }
+        foreach (PlayerController player in gm.AllPlayers)
+        {
+            if (player == null) continue;
+            Check(player.CurrentRoom != null && player.CurrentRoom == drop.GetAbsoluteRoom(), "meta355 all local players share the native coin room");
+            Check(Vector2.Distance(player.CenterPosition, drop) >= 5f, "meta355 all local players start away from the drop");
+        }
+    }
+    private IEnumerator MetaSweepCore()
+    {
+        Check(role == "A" || role == "B", "meta355 requires roles A/B");
+        yield return Wait("meta355 session", delegate { return PickupSweepField<bool>("sessionStarted", false); }, 60f);
+        GameManager gm = GameManager.Instance;
+        Check(gm != null && gm.PrimaryPlayer != null && gm.PrimaryPlayer.CurrentRoom != null, "meta355 native player and room");
+        PlayerController player = gm.PrimaryPlayer;
+        if (role == "A")
+        {
+            RoomHandler room = player.CurrentRoom;
+            List<AIActor> actors = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+            if (actors != null) foreach (AIActor actor in actors)
+                if (actor != null) { actor.CanDropCurrency = false; actor.AssignedCurrencyToDrop = 0; actor.AdditionalSingleCoinDropChance = 0f; actor.CanDropItems = false; }
+            yield return PickupSweepClearRoom(room);
+            yield return new WaitForSecondsRealtime(2f);
+            Vector2 center = room.area.basePosition.ToVector2() + room.area.dimensions.ToVector2() * 0.5f;
+            IntVector2? dropCell = room.GetNearestAvailableCell(center, IntVector2.One * 2, CellTypes.FLOOR);
+            Check(dropCell.HasValue, "meta355 native drop cell");
+            AIActor prefab = EnemyDatabase.GetOrLoadByGuid(PickupSweepEnemyGuid);
+            Check(prefab != null, "meta355 real BulletMan prefab");
+            metaSweepActor = AIActor.Spawn(prefab, dropCell.Value, room, false, AIActor.AwakenAnimationType.Default, false);
+            Check(metaSweepActor != null && metaSweepActor.healthHaver != null, "meta355 marked actor spawned");
+            if (metaSweepActor.behaviorSpeculator != null) metaSweepActor.behaviorSpeculator.enabled = false;
+            metaSweepActor.CanDropCurrency = false; metaSweepActor.AssignedCurrencyToDrop = 0;
+            metaSweepActor.AdditionalSingleCoinDropChance = 0f; metaSweepActor.CanDropItems = false;
+            metaSweepActor.SetsFlagOnDeath = false; metaSweepActor.SetsCharacterSpecificFlagOnDeath = false;
+            metaSweepActor.healthHaver.SetHealthMaximum(60f); metaSweepActor.healthHaver.ForceSetCurrentHealth(60f);
+            metaDropPosition = metaSweepActor.specRigidbody != null ? metaSweepActor.specRigidbody.UnitCenter : (Vector2)metaSweepActor.transform.position;
+            // 停车点必须是本房间内、与掉落点直线寻路可达的位置；只按距离选会落在中央平台或雕像
+            // 后方（实测客机速度 -7 却 27 秒零位移），那种位置不能证明"走过去拾取"。
+            Vector2 best = Vector2.zero; float bestDistance = 0f;
+            Pathfinding.Pathfinder pathfinder = Pathfinding.Pathfinder.Instance;
+            Check(pathfinder != null, "meta355 native pathfinder available");
+            for (int x = room.area.basePosition.x; pathfinder != null && x < room.area.basePosition.x + room.area.dimensions.x; x++)
+                for (int y = room.area.basePosition.y; y < room.area.basePosition.y + room.area.dimensions.y; y++)
+                {
+                    IntVector2 cell = new IntVector2(x, y);
+                    if (!pathfinder.IsPassable(cell, IntVector2.One, CellTypes.FLOOR)) continue;
+                    Vector2 point = cell.ToCenterVector2();
+                    if (point.GetAbsoluteRoom() != room) continue;
+                    float distance = Vector2.Distance(metaDropPosition, point);
+                    if (distance < 5f || distance <= bestDistance) continue;
+                    Pathfinding.Path path;
+                    if (!pathfinder.GetPath(metaDropPosition.ToIntVector2(VectorConversions.Floor),
+                        cell, out path, IntVector2.One, CellTypes.FLOOR)) continue;
+                    best = point; bestDistance = distance;
+                }
+            Check(bestDistance >= 5f, "meta355 room has a safe remote parking cell");
+            metaSweepPlan = new MetaSweepPlan(); metaSweepPlan.room = room.GetRoomName();
+            metaSweepPlan.dropX = metaDropPosition.x; metaSweepPlan.dropY = metaDropPosition.y;
+            metaSweepPlan.parkX = best.x; metaSweepPlan.parkY = best.y;
+            MetaSweepWriteShared("setup.json", metaSweepPlan);
+        }
+        yield return Wait("meta355 setup", delegate { return File.Exists(MetaSweepShared("setup.json")); }, 45f);
+        metaSweepPlan = MetaSweepFromJson<MetaSweepPlan>(MetaSweepShared("setup.json"));
+        Check(metaSweepPlan != null && metaSweepPlan.caseId == "meta-coin-sweep-2p", "meta355 setup identity");
+        metaDropPosition = new Vector2(metaSweepPlan.dropX, metaSweepPlan.dropY);
+        MetaSweepPark(metaSweepPlan);
+        yield return Barrier("meta355-parked");
+        yield return new WaitForSecondsRealtime(1f);
+        metaBaselineObserved = MetaSweepBalance(out metaStartBalance);
+        metaWalletStart = player.carriedConsumables.Currency; metaCounterStartObserved = MetaSweepCounters(false);
+        IDictionary old = PickupSweepCoins();
+        Check(old != null, "meta355 worldCoins input observed");
+        foreach (DictionaryEntry entry in old) metaOldIds.Add((uint)entry.Key);
+        metaPhase = "drop"; metaDropArmed = true;
+        yield return Barrier("meta355-armed");
+        if (role == "A")
+        {
+            metaSweepActor.healthHaver.ApplyDamage(9999f, Vector2.zero, "meta355-controlled-native-death", CoreDamageTypes.None, DamageCategory.Normal, true);
+            // 不要求 B 先看到实体：立即每帧记录，才能区分没生成和一闪后原生自动拾取。
+            float deadline = Time.realtimeSinceStartup + 8f;
+            while (Time.realtimeSinceStartup < deadline && MetaSweepReadCoins().Length < MetaSweepCount) yield return null;
+            metaSweepPlan.dropX = metaDropPosition.x; metaSweepPlan.dropY = metaDropPosition.y;
+            metaSweepPlan.targets = MetaSweepReadCoins();
+            MetaSweepWriteShared("targets.json", metaSweepPlan);
+        }
+        yield return Wait("meta355 targets", delegate { return File.Exists(MetaSweepShared("targets.json")); }, 15f);
+        metaSweepPlan = MetaSweepFromJson<MetaSweepPlan>(MetaSweepShared("targets.json"));
+        Check(metaSweepPlan != null && metaSweepPlan.targets != null, "meta355 target manifest observed");
+        metaDropPosition = new Vector2(metaSweepPlan.dropX, metaSweepPlan.dropY);
+        metaPhase = "visible";
+        float visibleEnd = Time.realtimeSinceStartup + 4f;
+        while (Time.realtimeSinceStartup < visibleEnd) yield return null;
+        metaStableCoins = MetaSweepReadCoins();
+        MetaSweepAssert(metaStableCoins.Length == MetaSweepCount, "visible target count is not N=3");
+        foreach (MetaSweepPlayer body in MetaSweepPlayers())
+            MetaSweepAssert(body.inRoom && body.distance >= 3f, "a local body left the coin room or stood near the heap before walk");
+        foreach (MetaSweepCoin coin in metaStableCoins)
+            MetaSweepAssert(coin.pickupObserved && coin.amountObserved && coin.amount == 1 && coin.nativeAmount == 1
+                && coin.currencyEnabled && coin.currencyActive && !coin.preventPickup && coin.holoObserved
+                && coin.holoEnabled && coin.holoActive && coin.automatic && !coin.notAHologram
+                && coin.sprite.observed && coin.sprite.rendererObserved && coin.sprite.rendererEnabled
+                && coin.target.observed && coin.target.rendererObserved && coin.target.rendererEnabled
+                && coin.target.active && coin.target.shader == "Brave/Internal/HologramShader" && coin.debrisObserved && coin.debrisStatic,
+                "target not natively visible/grounded: " + coin.id);
+        CaptureProbeScreenshot(Path.Combine(output, "meta-coin-visible.png"));
+        float photoEnd = Time.realtimeSinceStartup + 3f;
+        while (Time.realtimeSinceStartup < photoEnd && !File.Exists(Path.Combine(output, "meta-coin-visible.png"))) yield return null;
+        MetaSweepAssert(File.Exists(Path.Combine(output, "meta-coin-visible.png")), "Unity visible screenshot missing");
+        yield return Barrier("meta355-visible");
+        metaPhase = "walk";
+        if (role == "B")
+        {
+            // 逐个主机 ID，目标用当前本端原生 sprite 中心；不移动币、改部件、直接 Pickup 或清输入锁。
+            bool canWalk = player.AcceptingAnyInput && !player.IsInputOverridden;
+            MetaSweepAssert(canWalk, "native collector input is not ready; forced walking was not started");
+            if (canWalk) for (int leg = 0; leg < metaSweepPlan.targets.Length; leg++)
+            {
+                MetaSweepCoin target = metaSweepPlan.targets[leg];
+                // 只在**上没有强制移动**时补发：`HandleForcedMove` 用共享的 usingForcedInput，
+                // 两个协程重叠会互相把对方停掉（PlayerController.cs:7945-8007）。补发是为了
+                // 覆盖"上一条到点后只走完一段路"的情况，不是每帧叠加。
+                float walkEnd = Time.realtimeSinceStartup + 20f;
+                while (Time.realtimeSinceStartup < walkEnd)
+                {
+                    CurrencyPickup current;
+                    if (!metaSeenEntities.TryGetValue(target.id, out current) || current == null) break;
+                    Vector2 live = current.sprite == null ? (Vector2)current.transform.position : current.sprite.WorldCenter;
+                    if (Vector2.Distance(player.CenterPosition, live) <= 0.6f) break;
+                    if (!player.usingForcedInput) player.ForceMoveToPoint(live, 0f, 1.2f);
+                    yield return null;
+                }
+            }
+        }
+        // 主机不提前结束采样；与 B 完成屏障同时采集 host 实体撤除。
+        yield return Barrier("meta355-walked");
+        metaPhase = "settle";
+        float settleEnd = Time.realtimeSinceStartup + 4f;
+        while (Time.realtimeSinceStartup < settleEnd) yield return null;
+        metaFinished = true;
+    }
+
+    private void MetaSweepTeardown()
+    {
+        // 恢复前缀造成的短栈状态也覆盖异常；只卸载自己的 owner，不动产品 Harmony。
+        if (metaLootScope && metaSweepActor != null && metaSweepActor.healthHaver != null)
+            metaSweepActor.healthHaver.bossHealthBar = metaOldBossBar;
+        metaLootScope = false;
+        if (metaSweepHarmony != null) { metaSweepHarmony.UnpatchSelf(); metaSweepHarmony = null; }
+        if (metaTraceField != null && metaOwnedTrace != null)
+        {
+            if ((string)metaTraceField.GetValue(null) == metaOwnedTrace) metaTraceField.SetValue(null, metaOldTrace);
+            else metaErrors.Add("trace owner changed; did not overwrite another owner's setting");
+        }
+    }
+    private void MetaSweepWriteResult()
+    {
+        MetaSweepResult result = new MetaSweepResult(); result.role = role;
+        result.completed = metaFinished; result.samples = metaSampleCount; result.events = metaEventCount;
+        result.baselineObserved = metaBaselineObserved; result.endObserved = metaEndObserved;
+        result.counterStartObserved = metaCounterStartObserved; result.counterEndObserved = metaCounterEndObserved;
+        result.metaStart = metaStartBalance; result.metaEnd = metaEndBalance;
+        result.walletStart = metaWalletStart; result.walletEnd = metaWalletEnd;
+        result.registeredStart = metaRegisteredStart; result.registeredEnd = metaRegisteredEnd;
+        result.replicasStart = metaReplicasStart; result.replicasEnd = metaReplicasEnd;
+        result.claimsStart = metaClaimsStart; result.claimsEnd = metaClaimsEnd;
+        result.servedStart = metaServedStart; result.servedEnd = metaServedEnd;
+        result.nativeStart = metaNativeStart; result.nativeEnd = metaNativeEnd;
+        result.plan = metaSweepPlan; result.visibleCoins = metaStableCoins;
+        result.tracePath = metaOwnedTrace; result.screenshot = Path.Combine(output, "meta-coin-visible.png");
+        result.traceRestored = metaTraceField != null && metaOwnedTrace != null && (string)metaTraceField.GetValue(null) == metaOldTrace;
+        List<uint> observed = new List<uint>(), worldAlive = new List<uint>(), entityAlive = new List<uint>();
+        IDictionary coins = PickupSweepCoins();
+        if (coins == null) metaFailures.Add("final worldCoins missing (not zero survivors)");
+        if (metaSweepPlan != null && metaSweepPlan.targets != null)
+            foreach (MetaSweepCoin target in metaSweepPlan.targets)
+            {
+                CurrencyPickup pickup;
+                if (metaSeenEntities.TryGetValue(target.id, out pickup))
+                { observed.Add(target.id); if (pickup != null) entityAlive.Add(target.id); }
+                if (coins != null && coins.Contains(target.id)) worldAlive.Add(target.id);
+            }
+        result.observedEntityIds = observed.ToArray(); result.survivingWorldIds = worldAlive.ToArray(); result.survivingEntityIds = entityAlive.ToArray();
+        MetaSweepAssert(metaFinished, "scenario did not finish");
+        MetaSweepAssert(metaBaselineObserved && metaEndObserved, "native META_CURRENCY start/end missing");
+        MetaSweepAssert(metaCounterStartObserved && metaCounterEndObserved, "product counter start/end missing");
+        MetaSweepAssert(metaWalletEnd == metaWalletStart, "ordinary wallet changed");
+        MetaSweepAssert(metaEndBalance - metaStartBalance == (role == "B" ? MetaSweepCount : 0), "native META_CURRENCY delta differs from collector-only N");
+        MetaSweepAssert(observed.Count == MetaSweepCount && worldAlive.Count == 0 && entityAlive.Count == 0, "target observation or corresponding entity removal incomplete");
+        MetaSweepAssert(result.traceRestored, "trace setting not restored");
+        result.failures = metaFailures.ToArray(); result.errors = metaErrors.ToArray();
+        // 这里只给本端事实；跨端同位置/同形态/碰撞原生拾取由独立 analyzer 判断，不能用 trace 计数当 PASS。
+        result.verdict = metaFailures.Count == 0 && metaErrors.Count == 0 ? "recorded-observation" : "FAIL";
+        result.boundary = "controlled marked BulletMan native reward; not a natural boss kill, not audio, not persisted-save durability acceptance";
+        File.WriteAllText(Path.Combine(output, "meta-coin-result.json"), MetaSweepJson(result));
+        File.WriteAllText(Path.Combine(output, "meta-coin-result.tsv"),
+            "case\trole\tverdict\tcompleted\tmetaStart\tmetaEnd\twalletStart\twalletEnd\tobserved\tworldAlive\tentityAlive\n"
+            + "meta-coin-sweep-2p\t" + role + "\t" + result.verdict + "\t" + metaFinished + "\t"
+            + metaStartBalance.ToString("R", CultureInfo.InvariantCulture) + "\t" + metaEndBalance.ToString("R", CultureInfo.InvariantCulture)
+            + "\t" + metaWalletStart + "\t" + metaWalletEnd + "\t" + observed.Count + "\t" + worldAlive.Count + "\t" + entityAlive.Count + "\n");
+    }
+    private IEnumerator MetaCoinSweepChecks()
+    {
+        // 共用 Start 的旧 trampoline 在子迭代器异常时不 Dispose 父迭代器；本用例自己展开，
+        // 捕获所有子失败并逐层 Dispose，因此 finally/观测输出先完成，再向外 Check/throw。
+        Stack<IEnumerator> stack = new Stack<IEnumerator>();
+        Exception failure = null;
+        try
+        {
+            try { MetaSweepInstall(); stack.Push(MetaSweepCore()); }
+            catch (Exception e) { failure = e; }
+            while (failure == null && stack.Count > 0)
+            {
+                object next = null; bool nested = false;
+                try
+                {
+                    IEnumerator top = stack.Peek();
+                    if (!top.MoveNext()) { stack.Pop(); IDisposable done = top as IDisposable; if (done != null) done.Dispose(); continue; }
+                    next = top.Current; IEnumerator child = next as IEnumerator;
+                    if (child != null) { stack.Push(child); nested = true; }
+                    MetaSweepSample();
+                }
+                catch (Exception e) { failure = e; }
+                if (failure == null && !nested) yield return next;
+            }
+        }
+        finally
+        {
+            while (stack.Count > 0) { IDisposable disposable = stack.Pop() as IDisposable; if (disposable != null) { try { disposable.Dispose(); } catch (Exception e) { metaErrors.Add("dispose: " + e.Message); } } }
+            if (failure != null) metaFailures.Add(failure.ToString());
+            try
+            {
+                metaEndObserved = MetaSweepBalance(out metaEndBalance); metaCounterEndObserved = MetaSweepCounters(true);
+                GameManager gm = GameManager.Instance;
+                if (gm != null && gm.PrimaryPlayer != null) metaWalletEnd = gm.PrimaryPlayer.carriedConsumables.Currency;
+                else metaFailures.Add("final native player missing");
+            }
+            catch (Exception e) { metaErrors.Add("end: " + e.Message); }
+            try { MetaSweepTeardown(); } catch (Exception e) { metaErrors.Add("teardown: " + e.Message); }
+            if (metaSweepSamples != null) { metaSweepSamples.Flush(); metaSweepSamples.Close(); metaSweepSamples = null; }
+            if (metaSweepEvents != null) { metaSweepEvents.Flush(); metaSweepEvents.Close(); metaSweepEvents = null; }
+            MetaSweepWriteResult();
+        }
+        Check(metaFailures.Count == 0 && metaErrors.Count == 0, "meta355 diagnostic failed; see independent role JSON/TSV and raw frames/events");
+        Log("META355 recorded-observation role=" + role + "; independent analyzer required");
+    }
+}
+
+
+// #355 evidence only: DTO JSON independent of Unity JsonUtility and product state.
+// Arrays and nested objects are emitted even when empty.
+internal static class MetaSweepDtoJson
+{
+    internal static string Write(object value)
+    {
+        StringBuilder text = new StringBuilder(512); WriteValue(text, value); return text.ToString();
+    }
+    private static void WriteValue(StringBuilder text, object value)
+    {
+        if (value == null) { text.Append("null"); return; }
+        if (value is string) { Quote(text, (string)value); return; }
+        if (value is bool) { text.Append((bool)value ? "true" : "false"); return; }
+        if (value is int || value is uint || value is long || value is byte || value is float || value is double)
+        {
+            text.Append(Convert.ToString(value, CultureInfo.InvariantCulture)); return;
+        }
+        Array array = value as Array;
+        if (array != null)
+        {
+            text.Append('[');
+            for (int i = 0; i < array.Length; i++) { if (i != 0) text.Append(','); WriteValue(text, array.GetValue(i)); }
+            text.Append(']'); return;
+        }
+        text.Append('{'); bool first = true;
+        foreach (FieldInfo field in value.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public))
+        {
+            if (field.IsStatic) continue;
+            if (!first) text.Append(','); first = false;
+            Quote(text, field.Name); text.Append(':'); WriteValue(text, field.GetValue(value));
+        }
+        text.Append('}');
+    }
+    private static void Quote(StringBuilder text, string value)
+    {
+        text.Append('"');
+        foreach (char c in value)
+        {
+            if (c == '"' || c == '\\') text.Append('\\').Append(c);
+            else if (c == '\r') text.Append("\\r");
+            else if (c == '\n') text.Append("\\n");
+            else if (c == '\t') text.Append("\\t");
+            else if (c < ' ') text.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+            else text.Append(c);
+        }
+        text.Append('"');
     }
 }

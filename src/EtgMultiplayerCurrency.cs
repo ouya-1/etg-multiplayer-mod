@@ -114,6 +114,9 @@ namespace EtgMultiplayer
         private const float CoinSpawnResendWindowSeconds = 20f;
         private const int CoinSpawnResendBudget = 32;
         private const float CoinFlightSeconds = 0.3f;
+        // 重播位姿的死区：小于这个距离不移动副本，避免 0.6s 一次的小抖动。
+        private const float CoinWirePoseDeadZone = 0.25f;
+        private const float CoinWirePoseDeadZoneSq = CoinWirePoseDeadZone * CoinWirePoseDeadZone;
         private const float CoinSnapshotSeconds = 5f;
         private const int CoinDeliveryAttemptBudget = 120;
         private const float CoinDeliverySlowRetrySeconds = 3f;
@@ -2013,7 +2016,16 @@ namespace EtgMultiplayer
                 coinTerminalStaleRejects++;
                 return;
             }
-            if (worldCoins.ContainsKey(coinId)) return;
+            WorldCoin known;
+            if (worldCoins.TryGetValue(coinId, out known))
+            {
+                // 未拾取期间主机会重播 spawn。首次那包带的是入世位姿，之后每 0.6s 的
+                // 重播带的是主机币弹开后的当前落点（`CoinWirePose`）。这里跟随最新位姿，
+                // 否则客机永远停在入世点：实测 3 枚在主机散开 1.5-3.1 单位、客机三枚重叠，
+                // 而 claim 用主机真实位置校验（半径 4），偏差再大就"看得见却捡不到"。
+                FollowCoinWirePose(known, position);
+                return;
+            }
             WorldCoin coin = new WorldCoin();
             coin.coinId = coinId;
             coin.pickupObjectId = pickupObjectId;
@@ -2037,6 +2049,23 @@ namespace EtgMultiplayer
             coin.phase = CoinPhaseGrounded;
             worldCoins[coinId] = coin;
             CreateCoinReplica(coin);
+        }
+
+        // 只移动"还没被拾取、也不在飞向收集者的动画里"的显示副本；币的权威状态、金额与
+        // 终态完全不受影响，这里只修落点这项表现与可达性。
+        private void FollowCoinWirePose(WorldCoin coin, Vector2 pose)
+        {
+            if (coin == null || coin.phase != CoinPhaseGrounded) return;
+            if (!IsFinite(pose.x) || !IsFinite(pose.y)) return;
+            if ((coin.position - pose).sqrMagnitude <= CoinWirePoseDeadZoneSq) return;
+            coin.position = pose;
+            if (ReferenceEquals(coin.pickup, null) || coin.pickup == null) return;
+            for (int i = 0; i < coinFlights.Count; i++)
+                if (coinFlights[i] != null && coinFlights[i].coin == coin) return;
+            DebrisObject debris = coin.pickup.gameObject.GetComponent<DebrisObject>();
+            if (debris != null && !debris.Static) return;   // 本地还在弹跳，等它落定再说
+            coin.pickup.transform.position = new Vector3(pose.x, pose.y, coin.pickup.transform.position.z);
+            if (coin.pickup.specRigidbody != null) coin.pickup.specRigidbody.Reinitialize();
         }
 
         private void HandleCoinRemove(byte[] packet)
@@ -2415,6 +2444,21 @@ namespace EtgMultiplayer
 
         // ---- builders ----
 
+        // 币"现在在哪"只能从本进程的显示副本读：入世坐标是 `LootEngine` 抛出瞬间的位姿，
+        // 之后 `DebrisObject` 会把它弹开（原生 `SpawnCurrency` 每枚给不同初速）。
+        // 未拾取期间主机每 0.6s 重播 spawn，重播必须带上当前落点，否则客机只能永远
+        // 停在入世点：实测同一批 3 枚，主机落点散开 1.5-3.1 单位、客机三枚完全重叠。
+        private Vector2 CoinWirePose(WorldCoin coin)
+        {
+            if (coin == null) return Vector2.zero;
+            if (!ReferenceEquals(coin.pickup, null) && coin.pickup != null)
+            {
+                Vector2 live = coin.pickup.transform.position;
+                if (IsFinite(live.x) && IsFinite(live.y)) return live;
+            }
+            return coin.position;
+        }
+
         private byte[] BuildCoinSpawn(WorldCoin coin)
         {
             byte[] packet = new byte[CoinSpawnPacketSize];
@@ -2424,8 +2468,9 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(coin.coinId), 0, packet, 6, 4);
             Array.Copy(BitConverter.GetBytes(coin.pickupObjectId), 0, packet, 10, 2);
             Array.Copy(BitConverter.GetBytes((ushort)coin.amount), 0, packet, 12, 2);
-            Array.Copy(BitConverter.GetBytes(coin.position.x), 0, packet, 14, 4);
-            Array.Copy(BitConverter.GetBytes(coin.position.y), 0, packet, 18, 4);
+            Vector2 pose = CoinWirePose(coin);
+            Array.Copy(BitConverter.GetBytes(pose.x), 0, packet, 14, 4);
+            Array.Copy(BitConverter.GetBytes(pose.y), 0, packet, 18, 4);
             Array.Copy(BitConverter.GetBytes(coin.revision), 0, packet, 22, 4);
             Array.Copy(BitConverter.GetBytes(coin.sourceEventId), 0, packet, 26, 8);
             Array.Copy(BitConverter.GetBytes(coin.ordinal), 0, packet, 34, 4);
