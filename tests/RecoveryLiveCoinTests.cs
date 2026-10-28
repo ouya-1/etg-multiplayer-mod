@@ -49,7 +49,16 @@ namespace UnityEngine
             components[typeof(CurrencyPickup)] = value; return value;
         }
     }
-    public struct Vector2 { public float x, y; public Vector2(float x, float y) { this.x = x; this.y = y; } }
+    public struct Vector2
+    {
+        public float x, y;
+        public Vector2(float x, float y) { this.x = x; this.y = y; }
+        // #382: ApplyLiveCoinBaseline 走与重播同一套跟位守卫，需要这两个成员。
+        public float sqrMagnitude { get { return x * x + y * y; } }
+        public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x - b.x, a.y - b.y); }
+        public static Vector2 zero { get { return new Vector2(0f, 0f); } }
+    }
+    public sealed class SpeculativeRigidbody { public int reinitializations; public void Reinitialize() { reinitializations++; } }
     public struct Vector3
     {
         public float x, y, z;
@@ -70,6 +79,7 @@ public class PickupObject : UnityEngine.Object
 public sealed class CurrencyPickup : PickupObject
 {
     public int currencyValue;
+    public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public bool IsMetaCurrency, PreventPickup;
     private bool m_hasBeenPickedUp;
     public void FixtureTouch() { m_hasBeenPickedUp = true; }
@@ -86,6 +96,7 @@ public sealed class DebrisObject : UnityEngine.Object
     public bool shouldUseSRBMotion, canRotate;
     public float angularVelocity;
     public EphemeralObject.EphemeralPriority Priority;
+    public bool Static;
     public static int triggers;
     public void Trigger(Vector3 velocity, float height) { triggers++; }
 }
