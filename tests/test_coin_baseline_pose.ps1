@@ -1,0 +1,105 @@
+param(
+    [switch]$Mutations,
+    # Product file to slice. Defaults to this checkout's src; a pre-fix copy is the fail-first control.
+    [string]$CurrencySource = ''
+)
+$ErrorActionPreference = 'Stop'
+# #382: coin baseline pose contract. Slices the product's builder/installer by brace matching;
+# the real income/terminal ledgers are compiled from src; no Unity start.
+$project = Split-Path -Parent $PSScriptRoot
+if (-not $CurrencySource) { $CurrencySource = Join-Path $project 'src/EtgMultiplayerCurrency.cs' }
+$CurrencySource = [IO.Path]::GetFullPath($CurrencySource)
+$income = Join-Path $project 'src/EtgMultiplayerIncome.cs'
+$run = Join-Path $project ('build/coin-baseline-pose-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$null = New-Item -ItemType Directory -Path $run
+$body = [IO.File]::ReadAllText($CurrencySource)
+
+function Get-Block([string]$Text, [string]$Header) {
+    $at = $Text.IndexOf($Header)
+    if ($at -lt 0) { throw ('Missing block header: ' + $Header) }
+    if ($Text.IndexOf($Header, $at + 1) -ge 0) { throw ('Duplicate block header: ' + $Header) }
+    $open = $Text.IndexOf([char]123, $at)
+    $depth = 0
+    for ($i = $open; $i -lt $Text.Length; $i++) {
+        if ($Text[$i] -eq [char]123) { $depth++ }
+        elseif ($Text[$i] -eq [char]125) { $depth--; if ($depth -eq 0) { return $Text.Substring($at, $i - $at + 1) } }
+    }
+    throw ('Unbalanced block: ' + $Header)
+}
+function Get-Line([string]$Text, [string]$Marker) {
+    $at = $Text.IndexOf($Marker)
+    if ($at -lt 0) { throw ('Missing declaration: ' + $Marker) }
+    if ($Text.IndexOf($Marker, $at + 1) -ge 0) { throw ('Duplicate declaration: ' + $Marker) }
+    $start = $Text.LastIndexOf([char]10, $at) + 1
+    $end = $Text.IndexOf([char]10, $at)
+    if ($end -lt 0) { $end = $Text.Length }
+    return $Text.Substring($start, $end - $start).Trim()
+}
+
+$pieces = [Collections.Generic.List[string]]::new()
+$pieces.Add('using System; using System.Collections.Generic; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
+foreach ($header in @('private sealed class WorldCoin', 'private sealed class CoinFlight',
+        'private Vector2 CoinWirePose(WorldCoin coin)', 'private void FollowCoinWirePose(WorldCoin coin, Vector2 pose)',
+        'private bool ApplyLiveCoinBaseline(byte[] packet, int coinOffset, int coinCount)',
+        'private byte[] BuildCoinBaseline(CoinTerminalLedger replacement = null, ulong generation = 0)')) {
+    $pieces.Add((Get-Block $body $header))
+}
+foreach ($marker in @('CoinWirePoseDeadZone =', 'CoinWirePoseDeadZoneSq =', 'CoinBaselineCoinSize =',
+        'CoinBaselineTerminalSize =', 'CoinPhaseGrounded =', 'CoinPhaseCollected =', 'MsgCoinBaseline =',
+        'private readonly Dictionary<uint, WorldCoin> worldCoins', 'private readonly IncomeLedger incomeLedger',
+        'private readonly CoinTerminalLedger coinTerminals')) {
+    $pieces.Add((Get-Line $body $marker))
+}
+$pieces.Add('} }')
+$text = $pieces -join ([string][char]13 + [string][char]10)
+$extracted = Join-Path $run 'CoinBaselinePoseProduct.cs'
+[IO.File]::WriteAllText($extracted, $text)
+$fixture = Join-Path $PSScriptRoot 'CoinBaselinePoseTests.cs'
+@($CurrencySource, $income, $fixture, $extracted, $PSCommandPath) | ForEach-Object {
+    $item = Get-Item -LiteralPath $_
+    [ordered]@{ path = $item.FullName; size = $item.Length; sha256 = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash }
+} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'inputs.json') -Encoding utf8
+$compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+$exe = Join-Path $run 'CoinBaselinePoseTests.exe'
+& $compiler -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted $income $fixture 2>&1 |
+    Tee-Object -FilePath (Join-Path $run 'compile.log')
+if ($LASTEXITCODE -ne 0) { throw ('Coin baseline pose test compilation failed: ' + $run) }
+$log = @(& $exe 2>&1)
+$exit = $LASTEXITCODE
+$log | Tee-Object -FilePath (Join-Path $run 'result.log')
+$rejected = [Collections.Generic.List[string]]::new()
+if ($Mutations) {
+    $mutants = @(
+        @('builder-entry-pose', 'Vector2 pose = CoinWirePose(coin);', 'Vector2 pose = coin.position;'),
+        @('apply-skips-existing-copy', 'FollowCoinWirePose(existing, ', 'if (false) FollowCoinWirePose(existing, '),
+        @('no-deadzone', 'if ((coin.position - pose).sqrMagnitude <= CoinWirePoseDeadZoneSq) return;', ''),
+        @('moves-bouncing-copy', 'if (debris != null && !debris.Static) return;', ''),
+        @('drags-collect-flight', 'if (coinFlights[i] != null && coinFlights[i].coin == coin) return;', ';'),
+        @('no-reinit', 'if (coin.pickup.specRigidbody != null) coin.pickup.specRigidbody.Reinitialize();', '')
+    )
+    foreach ($m in $mutants) {
+        $count = ([regex]::Matches($text, [regex]::Escape($m[1]))).Count
+        if ($count -ne 1) { throw ('Mutation anchor ' + $m[0] + ' matched ' + $count + ' times') }
+        $mutant = Join-Path $run ($m[0] + '.cs')
+        [IO.File]::WriteAllText($mutant, $text.Replace($m[1], $m[2]))
+        $mutantExe = Join-Path $run ($m[0] + '.exe')
+        & $compiler -nologo -codepage:65001 -langversion:5 "-out:$mutantExe" $mutant $income $fixture 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw ('Mutation did not compile: ' + $m[0]) }
+        $mutantLog = @(& $mutantExe 2>&1)
+        if ($LASTEXITCODE -eq 0) { throw ('Mutation survived: ' + $m[0]) }
+        $killedBy = @($mutantLog | Where-Object { $_ -like 'FAIL *' } | ForEach-Object { $_.Substring(5) })
+        Write-Host ('MUTATION-REJECTED ' + $m[0] + ' by ' + ($killedBy -join ','))
+        $rejected.Add($m[0])
+    }
+}
+[ordered]@{
+    passed = ($exit -eq 0)
+    currencySource = $CurrencySource
+    summary = ($log | Where-Object { $_ -like 'COIN-BASELINE-POSE*' })
+    failed = @($log | Where-Object { $_ -like 'FAIL *' })
+    mutationsRejected = $rejected
+    nativeUnityExecution = $false
+    experience = 'Offline baseline-pose contract only; native landing parity is verified separately.'
+} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $run 'summary.json') -Encoding utf8
+Write-Host ('COIN-BASELINE-POSE-EVIDENCE ' + $run)
+exit $exit
