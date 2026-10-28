@@ -141,8 +141,7 @@ namespace EtgMultiplayer
                 // "队友一直闪烁"（用户 2026-09-23 现场报，读数 `hiddenBy[link…]` 占绝对多数）。
                 bool sameFloorNow = peer.floor == (IsClient ? myFloor : hostFloorCounter);
                 float mismatchNow = PeerFloorMismatchSeconds(peer, sameFloorNow);
-                bool alive = peer.hasPos && peer.hasIdentity
-                    && Time.unscaledTime - peer.lastPacketTime < 3f
+                bool alive = peer.hasPos && peer.hasIdentity && RemotePoseFresh(peer)
                     && (sameFloorNow || mismatchNow < GhostFloorMismatchGraceSeconds);
                 SetPresentationReason(state, PresLink, !alive, poseRevision);
                 SetPresentationReason(state, PresBodyResource, BodySpriteFor(kv.Key, ghost) == null, 0u);

@@ -178,6 +178,65 @@ namespace EtgMultiplayer
         private const float EnemySnapInterval = 0.1f; // 10Hz enemy snapshots
         private const float EnemySnapshotTimeout = 3f;
         private long enemyReplicasHeldInOutage;
+        // #366: the downlink gap the replica hold can account for (see ReplicaHeldByOutage).
+        private const float EnemyOutageHoldSlack = 0.5f;
+        private const float EnemyOutageRecoveryGrace = 1.5f;
+        private const float EnemyOutageMinimumGap = 1f;
+        private float linkSilenceLastFrame = 999f;
+        private float lastDownlinkGap;
+        private float lastDownlinkGapEndedAt = -100f;
+
+        // #366: an enemy's last snapshot always precedes the link's last packet (snapshots are 10 Hz and
+        // rotate through the tracked set, poses and heartbeats keep arriving in between, and a degraded
+        // queue still drains for ~0.1 s), so when its own 3 s timeout fires the link silence is still a
+        // little under 3 s. Testing both against the same threshold never held anything (native 4 s
+        // outage, 2026-10-29: heldTicks=0, all three on-screen replicas destroyed). A replica is held when
+        // the link silence explains its own silence up to EnemyOutageHoldSlack - during the gap, and for
+        // EnemyOutageRecoveryGrace after it while snapshots catch up. An enemy that had already stopped
+        // updating while the link was alive keeps the ordinary destroy. The client's remote teammate bodies
+        // use the same rule: during a downlink gap every relayed pose stops at once, so a body that went
+        // quiet with the link stays (frozen) instead of vanishing at 3 s and popping back afterwards.
+        internal static bool ReplicaHeldByOutage(float replicaSilence, float linkSilence, float lastGap, float sinceGapEnded)
+        {
+            float explained = linkSilence;
+            if (sinceGapEnded >= 0f && sinceGapEnded <= EnemyOutageRecoveryGrace)
+                explained = Math.Max(explained, lastGap + sinceGapEnded);
+            return explained + EnemyOutageHoldSlack >= replicaSilence;
+        }
+
+        // Client enemy replicas. Below PeerTimeout the outage has to explain the replica's own silence; from
+        // PeerTimeout on the link counts as lost (the reconnect paths also park sinceLastRx there) and every
+        // replica waits frozen for the recovery, as under the 2026-10-27 rule.
+        private bool EnemyReplicaHeldByOutage(float replicaSilence)
+        {
+            return IsClient && (sinceLastRx >= PeerTimeout || ReplicaHeldByOutage(replicaSilence, sinceLastRx,
+                lastDownlinkGap, Time.unscaledTime - lastDownlinkGapEndedAt));
+        }
+
+        // The body object (TickGhosts) and its presentation (TickPresentation) share this freshness rule. A held
+        // body never outlives PeerTimeout: from there the teammate counts as disconnected and is hidden as before.
+        private bool RemotePoseFresh(Peer p)
+        {
+            float poseAge = Time.unscaledTime - p.lastPacketTime;
+            return poseAge < 3f || IsClient && sinceLastRx < PeerTimeout
+                && ReplicaHeldByOutage(poseAge, sinceLastRx, lastDownlinkGap, Time.unscaledTime - lastDownlinkGapEndedAt);
+        }
+
+        // Called once per frame from TickSend. A reset of sinceLastRx since the previous frame ended a
+        // downlink gap; only a real gap (>= EnemyOutageMinimumGap) is remembered, so the steady stream of
+        // packets right after an outage does not overwrite it. A silence of PeerTimeout or more is not an
+        // outage the link rode out: the connect and reconnect paths park sinceLastRx at 999 or PeerTimeout.
+        private void AdvanceDownlinkSilence(float dt)
+        {
+            if (sinceLastRx < linkSilenceLastFrame && linkSilenceLastFrame >= EnemyOutageMinimumGap
+                && linkSilenceLastFrame < PeerTimeout)
+            {
+                lastDownlinkGap = linkSilenceLastFrame;
+                lastDownlinkGapEndedAt = Time.unscaledTime;
+            }
+            sinceLastRx += dt;
+            linkSilenceLastFrame = sinceLastRx;
+        }
         // B1 (plan 6.1): the enemy record carries a 4B per-entity sample
         // sequence.  The chunk cap keeps one datagram inside the plan's ~1200B
         // payload target: 8 + 74*16 = 1192 bytes before the world envelope.
@@ -4003,10 +4062,11 @@ namespace EtgMultiplayer
                     // 规格 A（用户已裁定采纳）：已收敛出"已唤醒房间 ∪ 任一玩家视口"的活体副本停在原地，
                     // 不销毁也不回收——它只是不再收姿态；一有姿态回来（lastPoseAt 刷新）就自动解除停放。
                     if (EnemyReplicaParked(st)) continue;
-                    // 2026-10-27（客机体验）：整条下行都停了（客机 sinceLastRx 也超过同一时限）说明是断流，
-                    // 不是这只敌人没了 —— 冻在原地等链路恢复，不把屏幕里的敌人删掉再靠 0x14 一只只补回来。
-                    // 链路活着却单独收不到它，才按原规则销毁。
-                    if (IsClient && sinceLastRx >= EnemySnapshotTimeout) { enemyReplicasHeldInOutage++; continue; }
+                    // 2026-10-27（客机体验）：整条下行都停了说明是断流，不是这只敌人没了 —— 冻在原地等链路恢复，
+                    // 不把屏幕里的敌人删掉再靠 0x14 一只只补回来。链路活着却单独收不到它，才按原规则销毁。
+                    // 判定见 EnemyReplicaHeldByOutage（#366：按「断流能解释它的静默」判，不与同一时限比；
+                    // 下行静默到 PeerTimeout 即视为掉线，全部冻住等恢复）。
+                    if (EnemyReplicaHeldByOutage(Time.unscaledTime - lastSeen)) { enemyReplicasHeldInOutage++; continue; }
                     UnityEngine.Object.Destroy(st.actor.gameObject);
                     gone.Add(kv.Key);
                     continue;
@@ -4859,7 +4919,7 @@ namespace EtgMultiplayer
                 // 原来 `alive` 里直接带 `floor ==` 会让身体**反复销毁重建**。现在：层号不一致在
                 // `GhostFloorMismatchGraceSeconds` 内仍按"在"处理（要不要藏交给呈现层），
                 // 连续不一致到 `GhostDestroyGraceSeconds` 才真的回收。
-                bool fresh = p.hasPos && p.hasIdentity && Time.unscaledTime - p.lastPacketTime < 3f;
+                bool fresh = p.hasPos && p.hasIdentity && RemotePoseFresh(p);
                 bool sameFloor = p.floor == (IsClient ? myFloor : hostFloorCounter);
                 float mismatch = PeerFloorMismatchSeconds(p, sameFloor);
                 bool alive = fresh && (sameFloor || mismatch < GhostDestroyGraceSeconds);
@@ -6655,7 +6715,7 @@ namespace EtgMultiplayer
             if (localSessionLeftNatively) return;
             if (udpTransport == null || listenFailed) return;
 
-            sinceLastRx += dt;
+            AdvanceDownlinkSilence(dt);
             if (ClientUplinkMuted) return;
             sendAccumulator += dt;
             identityAnnounceTimer += dt;

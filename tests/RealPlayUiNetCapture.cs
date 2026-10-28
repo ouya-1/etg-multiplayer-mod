@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Text;
+using Dungeonator;
 using EtgMultiplayer;
 using HarmonyLib;
 using UnityEngine;
@@ -113,6 +114,189 @@ public sealed partial class RealPlayProbe
         }
         finally { SetUiNetPlayout(true); }
         yield return Barrier("uinet-motion-done");
+        yield return UiNetOutageWindow();
+    }
+
+    // #366：链路短时断流取证。只在 ETGM_UINET_OUTAGE_SECONDS>0 时启用（需同时点亮测试劣化层 ETGM_NET_*，
+    // 例如 -NetworkProfile Weak80），缺省时第一行就返回，既有运行逐字不变。
+    // A 端把测试劣化层的出站丢包率临时设为 100%，N 秒后恢复原值——等同主机→客机整条下行断流。
+    // 断流前 A 在本房生成 3 只停用行为、无敌的原版 BulletMan，让 B 屏幕里确有敌人副本；断流后原生抹除。
+    // B 在断流期间持续左右移动。判据：B 屏幕内副本一只不少（原规则 3 s 无快照即销毁）、B 本端照常移动、
+    // A 在断流期间仍持续收到 B 的姿态（B 的上行没有因为 2 s 收不到下行而静音）。
+    private const string UiNetOutageEnemyGuid = "01972dee89fc4404a5c408d50007dad5"; // BulletMan
+    private readonly System.Collections.Generic.List<AIActor> uiNetOutageEnemies = new System.Collections.Generic.List<AIActor>();
+
+    private static float UiNetOutageSeconds
+    {
+        get
+        {
+            float value;
+            return float.TryParse(Environment.GetEnvironmentVariable("ETGM_UINET_OUTAGE_SECONDS"),
+                NumberStyles.Float, CultureInfo.InvariantCulture, out value) && value > 0f ? value : 0f;
+        }
+    }
+
+    private int UiNetLiveEnemyReplicas() { int onScreen; return UiNetLiveEnemyReplicas(out onScreen); }
+
+    private int UiNetLiveEnemyReplicas(out int onScreen)
+    {
+        onScreen = 0;
+        IDictionary states = AccessTools.Field(typeof(EtgMultiplayerPlugin), "enemyStates").GetValue(mod) as IDictionary;
+        if (states == null) return -1;
+        object[] viewportArgs = new object[] { default(Rect) };
+        MethodInfo viewport = AccessTools.Method(typeof(EtgMultiplayerPlugin), "LocalGameplayViewport");
+        bool haveViewport = viewport != null && (bool)viewport.Invoke(mod, viewportArgs);
+        Rect screen = (Rect)viewportArgs[0];
+        int live = 0;
+        foreach (object state in states.Values)
+        {
+            AIActor actor = state == null ? null : AccessTools.Field(state.GetType(), "actor").GetValue(state) as AIActor;
+            if (actor == null || actor.gameObject == null) continue;
+            live++;
+            if (haveViewport && screen.Contains((Vector2)actor.transform.position)) onScreen++;
+        }
+        return live;
+    }
+
+    private IEnumerator UiNetOutageWindow()
+    {
+        float seconds = UiNetOutageSeconds;
+        if (seconds <= 0f) yield break;
+        PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        Check(player != null && player.CurrentRoom != null, "outage window has a local player in a room");
+        if (role == "A")
+        {
+            RoomHandler room = player.CurrentRoom;
+            AIActor prefab = EnemyDatabase.GetOrLoadByGuid(UiNetOutageEnemyGuid);
+            Check(prefab != null, "outage window loads the native BulletMan prefab");
+            GameObject clientBody = UiNetGhost();
+            Vector2 anchor = clientBody != null ? (Vector2)clientBody.transform.position : player.CenterPosition;
+            for (int i = 0; i < 3; i++)
+            {
+                IntVector2? cell = room.GetNearestAvailableCell(anchor + new Vector2(-3f + 3f * i, 3f),
+                    IntVector2.One * 2, CellTypes.FLOOR);
+                Check(cell.HasValue, "outage enemy cell " + i);
+                AIActor enemy = AIActor.Spawn(prefab, cell.Value, room, false, AIActor.AwakenAnimationType.Default, false);
+                Check(enemy != null && enemy.healthHaver != null, "outage enemy spawned " + i);
+                if (enemy.behaviorSpeculator != null) enemy.behaviorSpeculator.enabled = false;
+                enemy.healthHaver.IsVulnerable = false;
+                enemy.CanDropCurrency = false; enemy.CanDropItems = false;
+                uiNetOutageEnemies.Add(enemy);
+            }
+        }
+        yield return Barrier("uinet-outage-spawned");
+        int replicasBefore = 0;
+        if (role == "B")
+        {
+            float waitEnd = Time.realtimeSinceStartup + 20f;
+            int onScreenBefore = 0;
+            while (Time.realtimeSinceStartup < waitEnd && (UiNetLiveEnemyReplicas(out onScreenBefore) < 3 || onScreenBefore < 3))
+                yield return null;
+            yield return UiNetWait(2f);
+            replicasBefore = UiNetLiveEnemyReplicas(out onScreenBefore);
+            Log("UINET-OUTAGE role=B armed replicas=" + replicasBefore + " onScreen=" + onScreenBefore);
+            Check(replicasBefore >= 3 && onScreenBefore >= 3,
+                "client holds the three enemy replicas on its own screen before the outage (" + onScreenBefore + "/" + replicasBefore + ")");
+        }
+        yield return Barrier("uinet-outage-armed");
+        object transport = AccessTools.Field(typeof(EtgMultiplayerPlugin), "udpTransport").GetValue(mod);
+        FieldInfo lossField = transport == null ? null : AccessTools.Field(transport.GetType(), "networkEmulationLossPct");
+        FieldInfo enabledField = transport == null ? null : AccessTools.Field(transport.GetType(), "networkEmulationEnabled");
+        float started = Time.realtimeSinceStartup;
+        if (role == "A")
+        {
+            Check(lossField != null && enabledField != null && (bool)enabledField.GetValue(transport),
+                "host outbound test degradation layer is enabled (run with ETGM_NET_* set)");
+            int lossBefore = (int)lossField.GetValue(transport);
+            lossField.SetValue(transport, 100);
+            int ghostMoves = 0, ghostFrames = 0;
+            bool haveGhost = false;
+            Vector3 lastGhost = Vector3.zero;
+            try
+            {
+                while (Time.realtimeSinceStartup - started < seconds)
+                {
+                    yield return null;
+                    GameObject ghost = UiNetGhost();
+                    if (ghost == null) continue;
+                    ghostFrames++;
+                    Vector3 here = ghost.transform.position;
+                    if (haveGhost && (here - lastGhost).sqrMagnitude > 1e-6f) ghostMoves++;
+                    lastGhost = here;
+                    haveGhost = true;
+                }
+            }
+            finally { lossField.SetValue(transport, lossBefore); }
+            Log("UINET-OUTAGE role=A seconds=" + seconds.ToString("F1", CultureInfo.InvariantCulture)
+                + " lossBefore=" + lossBefore + " lossRestored=" + lossField.GetValue(transport)
+                + " ghostFrames=" + ghostFrames + " ghostMoves=" + ghostMoves);
+            Check(ghostMoves >= 10, "host kept receiving the client's pose during the downlink outage (moves=" + ghostMoves + ")");
+        }
+        else
+        {
+            long heldBefore = UiNetCounter("enemyReplicasHeldInOutage");
+            FieldInfo sinceField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "sinceLastRx");
+            int minReplicas = int.MaxValue, minOnScreen = int.MaxValue, localMoves = 0, bodyMissingFrames = 0;
+            float maxSilence = 0f;
+            Vector3 lastLocal = player.transform.position;
+            player.usingForcedInput = true;
+            try
+            {
+                while (Time.realtimeSinceStartup - started < seconds + 1f)
+                {
+                    float t = Time.realtimeSinceStartup - started;
+                    player.forcedInput = new Vector2(((int)(t / UiNetSegmentSeconds)) % 2 == 0 ? 1 : -1, 0f);
+                    yield return null;
+                    int onScreen;
+                    int live = UiNetLiveEnemyReplicas(out onScreen);
+                    if (live >= 0 && live < minReplicas) minReplicas = live;
+                    if (live >= 0 && onScreen < minOnScreen) minOnScreen = onScreen;
+                    float silence = sinceField == null ? -1f : (float)sinceField.GetValue(mod);
+                    if (silence > maxSilence) maxSilence = silence;
+                    Vector3 local = player.transform.position;
+                    if ((local - lastLocal).sqrMagnitude > 1e-6f) localMoves++;
+                    lastLocal = local;
+                    if (UiNetGhost() == null) bodyMissingFrames++;
+                }
+            }
+            finally
+            {
+                player.usingForcedInput = false;
+                player.forcedInput = Vector2.zero;
+            }
+            long held = UiNetCounter("enemyReplicasHeldInOutage") - heldBefore;
+            Log("UINET-OUTAGE role=B seconds=" + seconds.ToString("F1", CultureInfo.InvariantCulture)
+                + " maxSilence=" + maxSilence.ToString("F2", CultureInfo.InvariantCulture)
+                + " replicasBefore=" + replicasBefore + " minDuring=" + minReplicas + " minOnScreen=" + minOnScreen
+                + " heldTicks=" + held + " localMoves=" + localMoves + " hostBodyMissingFrames=" + bodyMissingFrames);
+            Check(maxSilence >= seconds * 0.8f, "the downlink outage actually reached the client (silence="
+                + maxSilence.ToString("F2", CultureInfo.InvariantCulture) + "s)");
+            Check(minReplicas >= replicasBefore && replicasBefore >= 3,
+                "on-screen enemy replicas were held through the outage (" + replicasBefore + " -> min " + minReplicas + ")");
+            // The hold only engages once a replica's own 3 s snapshot timeout is reached inside the gap.
+            if (seconds >= 3.5f) Check(held > 0, "the product recorded the outage hold (heldTicks=" + held + ")");
+            Check(localMoves >= 10, "the client kept moving locally during the outage (moves=" + localMoves + ")");
+            Check(bodyMissingFrames == 0, "the host's body stayed on the client's screen through the outage (missing frames="
+                + bodyMissingFrames + ")");
+        }
+        yield return Barrier("uinet-outage-done");
+        if (role == "B")
+        {
+            yield return UiNetWait(3f);
+            int after = UiNetLiveEnemyReplicas();
+            float silence = (float)AccessTools.Field(typeof(EtgMultiplayerPlugin), "sinceLastRx").GetValue(mod);
+            Log("UINET-OUTAGE role=B recovered replicas=" + after + " sinceLastRx="
+                + silence.ToString("F2", CultureInfo.InvariantCulture));
+            Check(after >= 3 && silence < 1f, "the link and the enemy replicas recovered after the outage");
+        }
+        yield return Barrier("uinet-outage-recovered");
+        if (role == "A")
+        {
+            foreach (AIActor enemy in uiNetOutageEnemies)
+                if (enemy != null) enemy.EraseFromExistence(true);
+            uiNetOutageEnemies.Clear();
+            yield return UiNetWait(1f);
+        }
     }
 
     private IEnumerator UiNetMotionWindow(string window)

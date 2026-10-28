@@ -652,7 +652,9 @@ if ($CompileOnly) {
                         # 2026-10-28 (refs #361 #362): ping display suite, compiled by test_ping_display.ps1.
                         'PingDisplayTests.cs',
                         # 2026-10-28 (refs #305): boss gate seal suite, compiled by test_boss_gate_seal.ps1.
-                        'BossGateSealTests.cs')
+                        'BossGateSealTests.cs',
+                        # 2026-10-29 (refs #366): outage hold suite, compiled by test_outage_hold.ps1.
+                        'OutageHoldTests.cs')
                     $offlineExcluded = @($touched | Where-Object { $_ -like '*.cs' } |
                         ForEach-Object { Split-Path -Leaf $_ } | Where-Object { $offlineSuiteNames -contains $_ })
                     if ($offlineExcluded.Count -gt 0) {
