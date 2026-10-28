@@ -25,17 +25,26 @@ foreach ($entry in @(
     @('FoyerGate', 'IsMainFoyerDoor'), @('FoyerGate', 'FoyerAssemblyPoint'),
     @('FoyerGate', 'ObserveFoyerSlot'), @('FoyerGate', 'EvaluateFoyerGate'),
     @('FoyerGate', 'FoyerAssemblyMask'), @('Exits', 'ExitGateSatisfied'),
-    @('Combat', 'IsFinite')
+    @('Combat', 'IsFinite'),
+    # #366: TickGhosts' freshness goes through RemotePoseFresh (outage hold for teammate bodies).
+    @('Mod', 'RemotePoseFresh')
 )) {
     $pieces.Add((Get-ProductMethod $entry[0] $entry[1]))
 }
+$held = [regex]::Matches($sources['Mod'],
+    '(?ms)^        internal static bool ReplicaHeldByOutage\([^\r\n]*\).*?^        \}')
+if ($held.Count -ne 1) { throw 'Method extraction mismatch: Mod.ReplicaHeldByOutage' }
+$pieces.Add($held[0].Value)
+# The fixture's downlink is alive (heartbeats keep arriving), so the outage hold must not apply here.
+$pieces.Add('private float sinceLastRx, lastDownlinkGap, lastDownlinkGapEndedAt = -100f;')
 foreach ($entry in @(
     @('Mod', 'MaxPeers'), @('Mod', 'PacketSize'), @('Mod', 'MsgPlayerState'),
     @('Mod', 'MsgHeartbeat'), @('Mod', 'MsgIdentity'),
     @('Mod', 'HeartbeatDatagramCountSize'), @('Mod', 'HeartbeatPingSize'),
     @('Mod', 'HeartbeatPingTableSize'), @('Mod', 'FlagFlipX'),
     @('Mod', 'FlagBodyHidden'), @('Mod', 'FlagStealthed'), @('Mod', 'FlagAltCostume'),
-    @('Session', 'MaxLobbyCharacterIdentity'), @('Exits', 'ExitGateRadius')
+    @('Session', 'MaxLobbyCharacterIdentity'), @('Exits', 'ExitGateRadius'),
+    @('Mod', 'EnemyOutageHoldSlack'), @('Mod', 'EnemyOutageRecoveryGrace'), @('Session', 'PeerTimeout')
 )) {
     $matches = [regex]::Matches($sources[$entry[0]],
         '(?m)^        private const \w+ ' + $entry[1] + ' = [^;]+;')

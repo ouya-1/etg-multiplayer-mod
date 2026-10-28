@@ -78,7 +78,10 @@ $members = @{
         'GhostBody','ghostBodies','GhostBodyFor','FindBodyAnimator','FindBodySprite','BodySpriteFor',
         'SetRemoteGunVisible','ReleasePresentation'
     )
-    'EtgMultiplayerMod.cs' = @('PeerFloorMismatchSeconds','peerFloorMismatchSince','GhostFloorMismatchGraceSeconds')
+    'EtgMultiplayerMod.cs' = @('PeerFloorMismatchSeconds','peerFloorMismatchSince','GhostFloorMismatchGraceSeconds',
+        # #366: TickPresentation's freshness goes through RemotePoseFresh; the fixture supplies IsClient/PeerTimeout.
+        'RemotePoseFresh','ReplicaHeldByOutage','EnemyOutageHoldSlack','EnemyOutageRecoveryGrace',
+        'sinceLastRx','lastDownlinkGap','lastDownlinkGapEndedAt')
 }
 & (Join-Path $project 'tools\extract_product_members.ps1') -Source $inputs.FullName `
     -Out (Join-Path $inputs.FullName 'Product.cs') -Members $members -Usings @('System.Diagnostics','System.Collections')

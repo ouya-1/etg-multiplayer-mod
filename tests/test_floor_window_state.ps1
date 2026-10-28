@@ -63,6 +63,35 @@ if ($modText -notmatch 'poseGate = "exception:" \+ error\.GetType\(\)\.Name') {
     throw 'poseGate catch does not encode exception type'
 }
 Write-Host 'PASS poseGate catch distinct from no-player (exception:<type>)'
+# The product pose gate must be the tested pure function, fed by the established-floor check, and be the
+# only pendingStartSeen/followLoadTimer gate inside TryGetLocalPlayerPosition.
+function Get-MethodBody([string]$text, [string]$header) {
+    $m = [regex]::Matches($text, '(?ms)^        ' + [regex]::Escape($header) + '.*?^        \}')
+    if ($m.Count -ne 1) { throw ('Method body not found exactly once: ' + $header) }
+    return $m[0].Value
+}
+$poseBody = Get-MethodBody $modText 'private bool TryGetLocalPlayerPosition(out Vector3 pos)'
+if ($poseBody -notmatch 'string gate = FloorWindowState\.PoseGate\(pendingStartSeen, followLoadTimer >= 0f,\s*pendingStartSeen && ClientFloorEstablished\(\)\);\s*if \(gate != null\) \{ poseGate = gate; return false; \}') {
+    throw 'TryGetLocalPlayerPosition does not gate on FloorWindowState.PoseGate with ClientFloorEstablished'
+}
+if (([regex]::Matches($poseBody, 'pendingStartSeen')).Count -ne 2 -or ([regex]::Matches($poseBody, 'followLoadTimer')).Count -ne 1) {
+    throw 'TryGetLocalPlayerPosition has another pendingStartSeen/followLoadTimer gate besides PoseGate'
+}
+$floorsText = [IO.File]::ReadAllText($source)
+if ($floorsText -notmatch 'SendTo\(ready, manualPeer\);\s*clientReadyAdvertisedEpoch = sessionEpoch;\s*clientReadyAdvertisedFloor = myFloor;') {
+    throw 'MsgFloorReady send does not record the advertised floor'
+}
+$established = Get-MethodBody $floorsText 'private bool ClientFloorEstablished()'
+foreach ($term in @('floor.epoch == sessionEpoch', 'floor.generation == myFloor', 'clientReadyAdvertisedEpoch == sessionEpoch',
+        'clientReadyAdvertisedFloor == floor.generation', 'lastFollowedFloor == floor.generation', 'clientLoadingFloor == null',
+        'FloorAlreadyStandsHere(floor)')) {
+    if (-not $established.Contains($term)) { throw ('ClientFloorEstablished lost: ' + $term) }
+}
+$reset = Get-MethodBody $floorsText 'private void ResetFloorDescriptors()'
+if ($reset -notmatch 'clientReadyAdvertisedEpoch = 0u;\s*clientReadyAdvertisedFloor = -1;') {
+    throw 'ResetFloorDescriptors does not forget the advertised-ready floor'
+}
+Write-Host 'PASS pose gate bound to FloorWindowState.PoseGate, ClientFloorEstablished and the advertised-ready floor'
 
 $d1 = $block.Replace("if (timer > 0f) return timer > dt ? timer - dt : 0f;", "return timer > dt ? timer - dt : 0f;").Replace("                return timer;", "")
 if ($d1 -eq $block) { throw 'D1 mutation anchor not found' }
@@ -73,5 +102,15 @@ $d2 = $block.Replace("                return -1f;", "                return desc
 if ($d2 -eq $block) { throw 'D2 mutation anchor not found' }
 Write-Host '=== mutation: D2 equality reverted'
 Invoke-Case 'mut-d2-equality' $d2 $false
+
+$p1 = $block.Replace('if (pendingStart && !floorEstablished) return "pending-start";', 'if (pendingStart) return "pending-start";')
+if ($p1 -eq $block) { throw 'pose gate mutation anchor not found' }
+Write-Host '=== mutation: pose gate ignores the established floor'
+Invoke-Case 'mut-pose-established-ignored' $p1 $false
+
+$p2 = $block.Replace('if (followWindow) return pendingStart', 'if (followWindow && !floorEstablished) return pendingStart')
+if ($p2 -eq $block) { throw 'pose window mutation anchor not found' }
+Write-Host '=== mutation: established floor bypasses the floor change window'
+Invoke-Case 'mut-pose-window-bypassed' $p2 $false
 
 Write-Host "SUMMARY PASS run=$run"
