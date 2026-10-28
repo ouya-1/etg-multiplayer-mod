@@ -1,5 +1,28 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-28：#355 霸权币客机落点跟随已修复合并并关闭
+
+**#355**（分支 `fix/355-coin-wire-pose`，commit `3c1e506a`，PR #381 → main `a281d57c`，已关闭）：
+`0x40 MsgCoinSpawn` 只带 `RegisterHostWorldCoin` 记的**入世位姿**，而原生 `LootEngine.SpawnCurrency`
+给每枚币不同初速、`DebrisObject.Trigger` 把它们弹开，实测三枚相距 1.5–3.1 单位；客机首包即建副本，
+之后的重播被 `HandleCoinSpawn` 的早退丢弃，于是客机三枚永远叠在入世点，主机 claim 又用本地真实位置
+（半径 4）校验，偏差再大就「看得见却捡不到」。
+
+修复（`src/EtgMultiplayerCurrency.cs` +51/−5）：`CoinWirePose` 让重播带副本实时位置；
+`HandleCoinSpawn` 对已知币改为 `FollowCoinWirePose`；后者只在 grounded、未拾取、未在收集动画、
+本地已落定时移动副本（0.25 死区）并重初始化刚体，权威状态与终态不动。
+
+真机双端同夹具 `meta-coin-sweep-2p`（受控标记 BulletMan 原生奖励）：
+修前 `native-r26`（`81D5A27A…`）`FAIL 47/3`，三条全是 `ac1-position-and-form`（客机三枚全在
+174.50/20.06）；修后 `native-r25`（`3F5582DF…`）`PASS 47/0`，客机落点 176.50/22.25、175.31/18.88、
+173.69/18.88 与主机逐枚 ≤0.25，三枚均 `origin=collision`、距离 1.24/1.51/0.97，`META_CURRENCY 3→6`，
+主机 `served=3 native=0`。离线 `test_coin_wire_pose` 10/0（4 变异全拒）、`test_meta_coin_json` 15/0、
+`test_meta_coin_sweep_options` 67/0、`test_coin_claim_recovery` 58/0。
+
+**边界**：用户原话「客机无」在本夹具**未复现**——客机一直有 3 枚副本且可见，可复现并可判的是
+落点不一致；自然 Boss 战掉落未复核，不含音频，不证明存档跨重启，未做四人客户端验收，正式插件未部署。
+详见 [issue355 记录](issue355-coin-wire-pose-20261028.md)。
+
 ## 2026-10-28：#343 客机换层墙拟态崩溃已修复合并；#330 首层大厅输入锁泄漏已修复合并
 
 **#343**（PR #379 → main `6de0ff25`）：客机在 `AIActor.OnEnable` 里把本地生成敌人流放 `+500,+500`，
