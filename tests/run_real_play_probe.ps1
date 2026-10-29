@@ -114,7 +114,11 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [switch]$AllowSaveAdvance,
     # 2026-10-27 (refs #364 #365 #366): opt-in UI and remote-presentation evidence on the plain floor run --
     # menu/foyer/F9 panel/settlement screenshots plus a same-run playout on/off motion A/B. Default off.
-    [switch]$UiCapture)
+    [switch]$UiCapture,
+    # #365: with -UiCapture, run one role's window at 1920x1080 (the other keeps 960x540) so one session
+    # captures both acceptance sizes, and choose the settlement the capture ends on. Defaults keep argv unchanged.
+    [ValidateSet('','A','B')][string]$UiLargeRole = '',
+    [ValidateSet('End','Victory')][string]$UiSettlement = 'End')
 # R25：TOUCHED_IN_SOURCE_SET 的可接受集只在这里定义一次；门会把这段函数原文抽出去 eval，
 # 保证「门用的判据」和「run 用的判据」是同一段代码，不是一个复述。
 # R24：三态判定也是纯函数（门 eval 同一段代码跑真值表），不靠「坏路径会抛」这种易归错因的旁证。
@@ -266,6 +270,9 @@ if ($UiCapture -and ($FullRun -or $Combat -or $CombatResponse -or $Response -or 
     $RecoveryRestart -or $RecoveryFault -ne 'None' -or $HostContinuationFault -or $HostRestart -or $HostRestartWorldMutation -or
     $ProjectileCase -or $ProjectileInstance -or $RelayRoot -or $BossPresentationFixtureSource)) {
     throw 'UiCapture is a separate plain-floor UI and remote-presentation evidence run.'
+}
+if (($UiLargeRole -or $UiSettlement -ne 'End') -and (-not $UiCapture -or $RoleCount -ne 2)) {
+    throw 'UiLargeRole and UiSettlement belong to the two-role UiCapture run.'
 }
 if ($FullRunRoute -ne 'Mainline' -and -not $FullRun) { throw 'FullRunRoute requires FullRun.' }
 if ($BossRushSkipPayment -and (-not $FullRun -or $FullRunRoute -ne 'BossRush')) { throw 'BossRushSkipPayment requires FullRun BossRush diagnostic mode.' }
@@ -815,6 +822,7 @@ if ($ClientSaveDirectory) {
 . (Join-Path $PSScriptRoot 'ProbeHostRestart.ps1')
 . (Join-Path $PSScriptRoot 'ProbeHostRestartWorld.ps1')
 $windowGrid = Get-ProbeWindowGrid -RoleCount $RoleCount -PrimaryDisplay:$PrimaryDisplay
+if ($UiLargeRole) { $windowGrid = Set-ProbeWindowGridLargeCell -Grid $windowGrid -Index ([Array]::IndexOf($roles, $UiLargeRole)) }
 # frame-heartbeat.txt is written from the probe's LateUpdate, so a stale heartbeat means the game
 # stopped producing frames -- it says nothing about what the probe was waiting for. This detail is
 # appended to the existing failure label (label, 20 s rule and exit path unchanged) so the rejection
@@ -1458,8 +1466,8 @@ try {
         $cell = Get-ProbeWindowCell -Index $slot -Grid $windowGrid
         $port = 18177 + $slot
         $argsList = @('--doorstop-enable','true','--doorstop-target',"`"$bep\core\BepInEx.Preloader.dll`"",
-             '-windowed','-screen-width',$windowGrid.clientWidth.ToString(),'-screen-height',$windowGrid.clientHeight.ToString(),'-screen-fullscreen','0',
-            '-etgm-window',("{0}x{1}" -f $windowGrid.clientWidth,$windowGrid.clientHeight),
+             '-windowed','-screen-width',$cell.clientWidth.ToString(),'-screen-height',$cell.clientHeight.ToString(),'-screen-fullscreen','0',
+            '-etgm-window',("{0}x{1}" -f $cell.clientWidth,$cell.clientHeight),
             '-etgm-pos',("{0},{1}" -f $cell.x,$cell.y),
             '-etgm-listen',"$port",'-etgm-tag',$role,'-etgm-real-root',"`"$run`"",
             '-etgm-real-roles',($roles -join ','),
@@ -1626,6 +1634,7 @@ try {
         if ($Combat) { $argsList += @('-etgm-real-combat','true','-etgm-godmode','false') }
         if ($FullRun) { $argsList += @('-etgm-real-full-run','true','-etgm-real-route',$FullRunRoute,'-etgm-godmode','false') }
         if ($UiCapture) { $argsList += @('-etgm-real-ui-capture','true') }
+        if ($UiCapture -and $UiSettlement -eq 'Victory') { $argsList += @('-etgm-real-ui-settlement','victory') }
         if ($FloorProgression) {
             $argsList += @('-etgm-floor-progression','true','-etgm-progression-floors',$ProgressionFloors.ToString(),
                 '-etgm-progression-seconds',$ProgressionSeconds.ToString(),'-etgm-godmode','false')
@@ -2113,7 +2122,7 @@ try {
                 hostContinuationFault=[bool]$HostContinuationFault;
                 hostRestart=[bool]$HostRestart;
                 hostRestartWorldMutation=[bool]$HostRestartWorldMutation;
-                differentCharacters=[bool]$DifferentCharacters; pickupHotfix=[bool]$PickupHotfix; pickupSweep=[bool]$PickupSweep; recoveryCompletion=[bool]$RecoveryCompletion; floorCount=$FloorCount; round2=[bool]$Round2; combat=[bool]$Combat; fullRun=[bool]$FullRun; uiCapture=[bool]$UiCapture; fullRunRoute=$FullRunRoute; bossRushSkipPayment=[bool]$BossRushSkipPayment; expectedWorldCount=$(if ($FloorProgression) { $ProgressionFloors } elseif ($FullRun -and $FullRunRoute -eq 'Abbey') { 7 } else { $FloorCount }); response=[bool]$Response; combatResponse=[bool]$CombatResponse; relayRoot=$RelayRoot;
+                differentCharacters=[bool]$DifferentCharacters; pickupHotfix=[bool]$PickupHotfix; pickupSweep=[bool]$PickupSweep; recoveryCompletion=[bool]$RecoveryCompletion; floorCount=$FloorCount; round2=[bool]$Round2; combat=[bool]$Combat; fullRun=[bool]$FullRun; uiCapture=[bool]$UiCapture; uiLargeRole=$UiLargeRole; uiSettlement=$UiSettlement; fullRunRoute=$FullRunRoute; bossRushSkipPayment=[bool]$BossRushSkipPayment; expectedWorldCount=$(if ($FloorProgression) { $ProgressionFloors } elseif ($FullRun -and $FullRunRoute -eq 'Abbey') { 7 } else { $FloorCount }); response=[bool]$Response; combatResponse=[bool]$CombatResponse; relayRoot=$RelayRoot;
                 # Pilot (#91) whitelisted dual mode: the argv really carries floor progression, so the
                 # receipt must not claim the default 5/300 while launch.json says 4/120.
                 floorProgression=[bool]($FloorProgression -or $BossRoomEntry);

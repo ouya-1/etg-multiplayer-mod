@@ -99,6 +99,43 @@ Check $rejected 'undersized secondary does not silently use primary'
 $rejected = $false
 try { Get-ProbeWindowCell -Index 4 -Grid $grid | Out-Null } catch { $rejected = $true }
 Check $rejected 'index outside role count rejected'
+# #365: one large (1920x1080) window beside one 960x540 window on the measured single screen.
+$host4k = Display 'host4k' $true 0 0 3840 2160 22 56
+foreach ($largeIndex in 0..1) {
+    $pair = Set-ProbeWindowGridLargeCell -Grid (Select-ProbeWindowGrid -Displays @($host4k) -RoleCount 2) -Index $largeIndex
+    $cells = @((Get-ProbeWindowCell -Index 0 -Grid $pair), (Get-ProbeWindowCell -Index 1 -Grid $pair))
+    $big = $cells[$largeIndex]
+    $small = $cells[1 - $largeIndex]
+    Check ($big.clientWidth -eq 1920 -and $big.clientHeight -eq 1080 -and $big.width -eq 1942 -and $big.height -eq 1136) 'large cell is a 1920x1080 client plus the measured frame'
+    Check ($small.clientWidth -eq 960 -and $small.clientHeight -eq 540 -and $small.width -eq 982 -and $small.height -eq 596) 'the other cell keeps the 960x540 contract'
+    Check ($cells[0].x -eq 0 -and $cells[1].x -eq $cells[0].width -and $cells[0].y -eq 0 -and $cells[1].y -eq 0) 'cells stay left to right without a gap or overlap'
+    $pairWindows = @(foreach ($i in 0..1) {
+        [pscustomobject]@{role=@('A','B')[$i];pid=1;hwnd=(100 + $i);visible=$true;minimized=$false;
+            left=$cells[$i].x;top=$cells[$i].y;right=($cells[$i].x + $cells[$i].width);bottom=($cells[$i].y + $cells[$i].height);
+            width=$cells[$i].width;height=$cells[$i].height;clientWidth=$cells[$i].clientWidth;clientHeight=$cells[$i].clientHeight}
+    })
+    $pairSummary = Get-ProbeWindowLayoutSummary -Windows $pairWindows -ExpectedCount 2 -Grid $pair
+    Check ($pairSummary.passed -and -not $pairSummary.overlap -and $pairSummary.allOnScreen) 'large pair passes the measured no-overlap on-screen summary'
+}
+$legacyPair = Select-ProbeWindowGrid -Displays @($host4k) -RoleCount 2
+$legacyCell = Get-ProbeWindowCell -Index 1 -Grid $legacyPair
+Check ($legacyCell.x -eq 982 -and $legacyCell.width -eq 982 -and $legacyCell.height -eq 596 -and
+       $legacyCell.clientWidth -eq 960 -and $legacyCell.clientHeight -eq 540) 'without a large cell the pair geometry is unchanged'
+$layoutFailure = ''
+try { Set-ProbeWindowGridLargeCell -Grid (Select-ProbeWindowGrid -Displays @($primary) -RoleCount 2) -Index 0 | Out-Null }
+catch { $layoutFailure = $_.Exception.Message }
+Check ($layoutFailure -like 'Selected test display cannot fit a 1920x1080 window*') 'a screen too small for the large pair stops before launch'
+$layoutFailure = ''
+try { Set-ProbeWindowGridLargeCell -Grid (Select-ProbeWindowGrid -Displays @($primary) -RoleCount 4) -Index 0 | Out-Null }
+catch { $layoutFailure = $_.Exception.Message }
+Check ($layoutFailure -like 'A large test window needs*') 'the large cell is only for the two-role side-by-side pair'
+# The runtime cell check and the launch size must read the per-index cell, not the grid-wide 960x540.
+Check ($layoutSource -match '\$outer\.Right -le \(\$x \+ \$cell\.width\)' -and
+       $layoutSource -match '\$client\.Right -eq \$cell\.clientWidth -and \$client\.Bottom -eq \$cell\.clientHeight') 'window evidence fits the per-index cell'
+$launcherSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'run_real_play_probe.ps1') -Raw
+Check ($launcherSource -match '''-screen-width'',\$cell\.clientWidth\.ToString\(\),''-screen-height'',\$cell\.clientHeight\.ToString\(\)' -and
+       $launcherSource -match '''-etgm-window'',\("\{0\}x\{1\}" -f \$cell\.clientWidth,\$cell\.clientHeight\)') 'launcher sizes each window from its own cell'
+Write-Output 'LARGE-PAIR 1920x1080 + 960x540 on 3840x2160: both orders pass; 2560x1400 and 4-role grids refused'
 $errors = $null
 $tokens = $null
 $null = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'run_real_play_probe.ps1'),[ref]$tokens,[ref]$errors)

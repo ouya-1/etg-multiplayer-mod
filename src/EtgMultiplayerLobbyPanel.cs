@@ -216,7 +216,8 @@ namespace EtgMultiplayer
             LobbyPlace(networkSteamCopyButton, 36, h - 66, 190, 48, s);
             LobbyPlace(networkSteamHostButton, 244, h - 66, 250, 48, s);
             LobbyPlace(networkSteamStartButton, w - 324, h - 66, 288, 48, s);
-            LobbyPlace(networkSteamJoinButton, w - 366, 22, 220, 44, s);
+            LobbyPlace(networkSteamJoinButton, w - 366, LobbyTopActionY(LobbyScreenScale(s, screen.y, Screen.height)),
+                220, 44, s);
             networkSteamBrowseButton.IsVisible = false;
             LobbyPlace(networkSteamStatus, 36, h - 120, sceneW - 72, 32, s);
             LobbyLabelStyle(networkSteamStatus, 16);

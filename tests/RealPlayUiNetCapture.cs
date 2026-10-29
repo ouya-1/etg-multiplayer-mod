@@ -27,6 +27,14 @@ public sealed partial class RealPlayProbe
 
     private bool UiNetCaptureMode { get { return Arg("-etgm-real-ui-capture") == "true"; } }
 
+    // #365：`-etgm-real-ui-settlement victory` 时，结算段改走产品的通关入口 `RequestVictorySettlement`
+    // （与原生胜利页前缀 `CoopVictoryPagePrefix` 同一入口），只在主机 A 调用；客机不调任何入口，只跟随
+    // 主机广播的结算表。缺省仍是双端倒地的「本局结束」，既有运行逐字不变。
+    private bool UiNetVictorySettlement { get { return Arg("-etgm-real-ui-settlement") == "victory"; } }
+
+    // 每张截图的读数都带本端画面尺寸（#365 两档分辨率：一端 1920x1080、另一端 960x540）。
+    private static string UiNetScreen() { return " screen=" + Screen.width + "x" + Screen.height; }
+
     // ScreenCapture 在本帧末尾才取画面：截图调用之后同一帧里切页/关面板，图里就是下一页。
     // 所以每次截图后先停一会儿，再动任何显示状态。
     private const float UiNetSettleAfterCapture = 0.5f;
@@ -47,9 +55,12 @@ public sealed partial class RealPlayProbe
         yield return WaitForPhotoFrame("ui-menu");
         CaptureProbeScreenshot(Path.Combine(output, "ui-menu.png"));
         yield return UiNetWait(UiNetSettleAfterCapture);
-        Log("UINET-CAPTURE stage=menu");
-        // 主机这一端顺带拍主菜单联机页：浏览（打开即是）/ 建房表单 / 方式选择 / IP 直连。
+        Log("UINET-CAPTURE stage=menu" + UiNetScreen());
+        // 主机这一端顺带拍主菜单联机页：浏览（打开即是）/ 建房表单 / 方式选择 / IP 直连 / 房间页（四人看板）。
         // 只切换页面显示，不建房、不加入；浏览页只发一次只读的房间列表查询。拍完原样关回原生菜单。
+        // #365：A 以 -etgm-autohost 启动，主菜单里一直在主持，TeamRoomOpen() 为真，切到 Steam 视图就是
+        // 四格看板（标题「集结队伍」、房主卡 + 三个空位）。runner 要等 A-selected.ok 才启动 B，所以 A 在主菜单
+        // 里看不到 B（2026-10-29 u365-c：等 B 就卡到 STARTUP_SELECTION_TIMEOUT），看板只拍房主一人的形态。
         if (role != "A") yield break;
         MainMenuFoyerController menu = UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>();
         MethodInfo open = AccessTools.Method(typeof(EtgMultiplayerPlugin), "OpenNativeNetworkMenu");
@@ -57,22 +68,48 @@ public sealed partial class RealPlayProbe
         MethodInfo close = AccessTools.Method(typeof(EtgMultiplayerPlugin), "CloseNativeNetworkMenu");
         Check(menu != null && open != null && view != null && close != null, "native network menu entry points exist");
         Type views = view.GetParameters()[0].ParameterType;
-        string[] pages = { "SteamBrowser", "SteamCreate", "Choose", "Join" };
+        string[] pages = { "SteamBrowser", "SteamCreate", "Choose", "Join", "Steam" };
         open.Invoke(mod, new object[] { menu });
         try
         {
             for (int i = 0; i < pages.Length; i++)
             {
+                bool board = pages[i] == "Steam";
                 if (i > 0) view.Invoke(mod, new object[] { Enum.Parse(views, pages[i]) });
-                yield return UiNetWait(i == 0 ? 3f : 1f);
-                yield return WaitForPhotoFrame("ui-lobby-" + pages[i]);
-                CaptureProbeScreenshot(Path.Combine(output, "ui-lobby-" + pages[i].ToLowerInvariant() + ".png"));
+                yield return UiNetWait(i == 0 ? 3f : board ? 1.5f : 1f);
+                string page = board ? "board" : pages[i].ToLowerInvariant();
+                yield return WaitForPhotoFrame("ui-lobby-" + page);
+                CaptureProbeScreenshot(Path.Combine(output, "ui-lobby-" + page + ".png"));
                 yield return UiNetWait(UiNetSettleAfterCapture);
-                Log("UINET-CAPTURE stage=lobby-" + pages[i]);
+                Log("UINET-CAPTURE stage=lobby-" + (board ? "board" : pages[i]) + UiNetScreen() + UiNetLobbyMetrics());
             }
         }
         finally { close.Invoke(mod, new object[] { true }); }
         yield return UiNetWait(1f);
+    }
+
+    // #365：大厅缩放读数——GUIManager 的 UIScale 与虚拟尺寸、大厅位图字号、14 号状态行实际 TextScale、
+    // 角标空位与当前成员位图。只读。
+    private string UiNetLobbyMetrics()
+    {
+        try
+        {
+            dfControl menuPanel = AccessTools.Field(typeof(EtgMultiplayerPlugin), "networkMenu").GetValue(mod) as dfControl;
+            dfLabel title = AccessTools.Field(typeof(EtgMultiplayerPlugin), "networkMenuTitle").GetValue(mod) as dfLabel;
+            dfLabel status = AccessTools.Field(typeof(EtgMultiplayerPlugin), "networkSteamStatus").GetValue(mod) as dfLabel;
+            dfGUIManager manager = menuPanel == null ? null : menuPanel.GUIManager;
+            Vector2 size = manager == null ? Vector2.zero : manager.GetScreenSize();
+            Rect slot = Field<Rect>("lobbyBadgeSlot");
+            CultureInfo c = CultureInfo.InvariantCulture;
+            return " ui=" + (manager == null ? "-" : manager.UIScale.ToString("F3", c))
+                + " virtual=" + size.x.ToString("F0", c) + "x" + size.y.ToString("F0", c)
+                + " font=" + (title == null || title.Font == null ? "-" : title.Font.FontSize.ToString(c))
+                + " statusScale=" + (status == null ? "-" : status.TextScale.ToString("F3", c))
+                + " badgeSlot=" + slot.x.ToString("F1", c) + "," + slot.y.ToString("F1", c) + ","
+                + slot.width.ToString("F1", c) + "," + slot.height.ToString("F1", c)
+                + " members=" + Field<byte>("lobbyMembers");
+        }
+        catch (Exception e) { return " lobbyMetrics=error:" + e.GetType().Name; }
     }
 
     private IEnumerator UiNetCaptureFoyer()
@@ -82,7 +119,39 @@ public sealed partial class RealPlayProbe
         yield return WaitForPhotoFrame("ui-foyer");
         CaptureProbeScreenshot(Path.Combine(output, "ui-foyer.png"));
         yield return UiNetWait(UiNetSettleAfterCapture);
-        Log("UINET-CAPTURE stage=foyer");
+        // #365：前厅里没有 Mod 面板——TickFoyerLobby 每帧以 HideFoyerLobby() 收尾（原生前厅管移动、选角与
+        // 入口），UpdateFoyerLobby 自 V47 基线起没有调用者；这里只记下面板确实不在。集结看板在主菜单房间页
+        // （ui-lobby-board.png）。
+        Log("UINET-CAPTURE stage=foyer" + UiNetScreen() + UiNetFoyerState());
+        yield return UiNetWait(0.5f);
+    }
+
+    private static string UiNetPauseRow(dfControl row)
+    {
+        if (row == null) return "row=absent";
+        CultureInfo c = CultureInfo.InvariantCulture;
+        dfButton button = row as dfButton;
+        Rect r = row.GetScreenRect();
+        string font = "-", atlas = "-";
+        if (button != null && button.Font != null)
+            font = button.Font.name + "/" + button.Font.GetType().Name + "/size" + button.Font.FontSize
+                + "/tex:" + (button.Font.Material != null && button.Font.Material.mainTexture != null
+                    ? button.Font.Material.mainTexture.name : "-");
+        if (button != null && button.Atlas != null)
+            atlas = button.Atlas.name + "/tex:" + (button.Atlas.Material != null && button.Atlas.Material.mainTexture != null
+                ? button.Atlas.Material.mainTexture.name : "-");
+        return "row=present visible=" + row.IsVisible + " rect=" + r.x.ToString("F0", c) + "," + r.y.ToString("F0", c)
+            + "," + r.width.ToString("F0", c) + "," + r.height.ToString("F0", c)
+            + " text=\"" + (button == null ? "" : button.Text) + "\" font=" + font + " atlas=" + atlas
+            + " textScale=" + (button == null ? "-" : button.TextScale.ToString("F3", c))
+            + " localScale=" + row.transform.localScale.x.ToString("F3", c);
+    }
+
+    private string UiNetFoyerState()
+    {
+        dfControl panel = AccessTools.Field(typeof(EtgMultiplayerPlugin), "foyerLobbyPanel").GetValue(mod) as dfControl;
+        return " panelVisible=" + (panel != null && panel.IsVisible) + " collapsed=" + Field<bool>("foyerLobbyCollapsed")
+            + " sessionStarted=" + Field<bool>("sessionStarted");
     }
 
     private IEnumerator UiNetCaptureFloor()
@@ -93,7 +162,7 @@ public sealed partial class RealPlayProbe
         yield return WaitForPhotoFrame("ui-dungeon");
         CaptureProbeScreenshot(Path.Combine(output, "ui-dungeon.png"));
         yield return UiNetWait(UiNetSettleAfterCapture);
-        Log("UINET-CAPTURE stage=dungeon");
+        Log("UINET-CAPTURE stage=dungeon" + UiNetScreen());
         SetUiNetField("panelOpen", true);
         try
         {
@@ -103,7 +172,7 @@ public sealed partial class RealPlayProbe
             yield return UiNetWait(UiNetSettleAfterCapture);
         }
         finally { SetUiNetField("panelOpen", false); }
-        Log("UINET-CAPTURE stage=panel");
+        Log("UINET-CAPTURE stage=panel" + UiNetScreen());
         yield return Barrier("uinet-motion-on");
         yield return UiNetMotionWindow("on");
         SetUiNetPlayout(false);
@@ -435,18 +504,48 @@ public sealed partial class RealPlayProbe
                 yield return WaitForPhotoFrame("ui-pause");
                 CaptureProbeScreenshot(Path.Combine(output, "ui-pause.png"));
                 yield return UiNetWait(UiNetSettleAfterCapture);
+                // #365/#19：暂停页右下那块实心灰（与未选中行文字同色 85,85,85）是否来自 Mod 注入的「上传诊断日志」行：
+                // 记下该行的屏幕矩形、字体与图集，再把它隐藏一帧另拍一张，拍完原样恢复。只动这一个显示标志。
+                dfControl row = AccessTools.Field(typeof(EtgMultiplayerPlugin), "diagnosticRow").GetValue(mod) as dfControl;
+                Log("UINET-PAUSE-ROW " + UiNetPauseRow(row) + UiNetScreen());
+                if (row != null && row.IsVisible)
+                {
+                    row.IsVisible = false;
+                    try
+                    {
+                        yield return UiNetWait(0.5f);
+                        yield return WaitForPhotoFrame("ui-pause-norow");
+                        CaptureProbeScreenshot(Path.Combine(output, "ui-pause-norow.png"));
+                        yield return UiNetWait(UiNetSettleAfterCapture);
+                    }
+                    finally { row.IsVisible = true; }
+                    Log("UINET-PAUSE-ROW restored visible=" + row.IsVisible);
+                }
             }
             finally { if (GameManager.Instance != null && GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause(); }
             yield return UiNetWait(1f);
-            Log("UINET-CAPTURE stage=pause pausedAfter=" + GameManager.Instance.IsPaused);
+            Log("UINET-CAPTURE stage=pause pausedAfter=" + GameManager.Instance.IsPaused + UiNetScreen());
             Check(!GameManager.Instance.IsPaused, "pause capture restored the native unpaused state");
         }
         yield return Barrier("uinet-settle-ready");
-        MethodInfo down = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ForceLocalPlayerDownForSettlement");
-        Check(down != null, "product settlement downing entry exists");
-        bool downed = (bool)down.Invoke(mod, null);
-        Log("UINET-SETTLE downed=" + downed + " report=" + Field<string>("deathSummaryOpenReport"));
-        Check(downed, "local player entered the multiplayer downed state for the settlement capture");
+        if (UiNetVictorySettlement)
+        {
+            if (role == "A")
+            {
+                MethodInfo victory = AccessTools.Method(typeof(EtgMultiplayerPlugin), "RequestVictorySettlement");
+                Check(victory != null, "product victory settlement entry exists");
+                victory.Invoke(mod, null);
+                Log("UINET-SETTLE victory requested report=" + Field<string>("deathSummaryOpenReport"));
+            }
+        }
+        else
+        {
+            MethodInfo down = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ForceLocalPlayerDownForSettlement");
+            Check(down != null, "product settlement downing entry exists");
+            bool downed = (bool)down.Invoke(mod, null);
+            Log("UINET-SETTLE downed=" + downed + " report=" + Field<string>("deathSummaryOpenReport"));
+            Check(downed, "local player entered the multiplayer downed state for the settlement capture");
+        }
         yield return Barrier("uinet-settle-down");
         yield return Wait("uinet settlement visible", delegate {
             return Field<bool>("settlementVisible") && Field<long>("settlementCardsDrawn") > 0;
@@ -456,14 +555,19 @@ public sealed partial class RealPlayProbe
         Log("UINET-SETTLE-BEFORE-PHOTO frame=" + Time.frameCount);
         yield return WaitForPhotoFrame("ui-settlement");
         Log("UINET-SETTLE-AFTER-PHOTO frame=" + Time.frameCount);
-        CaptureProbeScreenshot(Path.Combine(output, "ui-settlement.png"));
+        CaptureProbeScreenshot(Path.Combine(output, UiNetVictorySettlement ? "ui-settlement-victory.png" : "ui-settlement.png"));
         Log("UINET-SETTLE-CAPTURED");
         yield return UiNetWait(UiNetSettleAfterCapture);
         string cards = Field<string>("settlementCardReport");
+        byte reason = Field<byte>("settlementReason");
         Log("UINET-SETTLE visible=" + Field<bool>("settlementVisible") + " finalized=" + Field<bool>("settlementFinalized")
-            + " nativePage=" + Field<bool>("nativeDeathPageOwnsSettlement") + " cards=" + cards);
+            + " nativePage=" + Field<bool>("nativeDeathPageOwnsSettlement") + " reason=" + reason
+            + " victoryRequested=" + Field<bool>("victorySettlementRequested") + " cards=" + cards + UiNetScreen());
         Check(cards != null && cards.StartsWith("cards=" + roles.Length + " "),
             "custom settlement drew one card per participant (" + cards + ")");
+        // 结算页标题按 `settlementReason == 2 || victorySettlementRequested` 选「地牢已破」（TeamSettlement.cs）。
+        if (UiNetVictorySettlement)
+            Check(reason == 2, "victory settlement carries the host's victory reason on " + role + " (reason=" + reason + ")");
         yield return Barrier("uinet-settle-done");
     }
 

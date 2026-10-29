@@ -243,12 +243,20 @@ namespace EtgMultiplayer
         private static void LobbyLabelMetrics(dfLabel label, float pixels)
         {
             label.TextScaleMode = dfTextScaleMode.None;
-            label.TextScale = pixels / Mathf.Max(1, label.Font == null ? 16 : label.Font.FontSize);
+            label.TextScale = LobbyTextScale(pixels, label.Font == null ? 16 : label.Font.FontSize, LobbyPixelsPerUnit(label));
             label.Shadow = false;
             label.WordWrap = false;
             label.AutoSize = false;
             label.IsInteractive = label.CanFocus = false;
             label.ProcessMarkup = false;
+        }
+
+        // 本控件所在 GUIManager 的「屏幕像素 / 虚拟单位」（LobbyTextScale 的输入）；拿不到时为 0，不抬字号。
+        private static float LobbyPixelsPerUnit(dfControl control)
+        {
+            dfGUIManager manager = control == null ? null : control.GUIManager;
+            if (manager == null) return 0f;
+            return LobbyScreenScale(1f, manager.GetScreenSize().y, Screen.height);
         }
 
         private static void LobbyLabelStyle(dfLabel label, float pixels)
@@ -377,7 +385,7 @@ namespace EtgMultiplayer
             button.HoverTextColor = button.FocusTextColor = button.PressedTextColor = hoverInk;
             button.DisabledTextColor = LobbyFaint;
             button.TextScaleMode = dfTextScaleMode.None;
-            button.TextScale = 18f / Mathf.Max(1, button.Font == null ? 16 : button.Font.FontSize);
+            button.TextScale = LobbyTextScale(18f, button.Font == null ? 16 : button.Font.FontSize, LobbyPixelsPerUnit(button));
             button.Padding = new RectOffset(12, 12, 0, 0);
             button.TextAlignment = TextAlignment.Center;
             button.VerticalAlignment = dfVerticalAlignment.Middle;
@@ -489,6 +497,8 @@ namespace EtgMultiplayer
             Vector2 screen = networkMenu.GUIManager.GetScreenSize();
             float s = PanelLayoutScale(screen);
             float w = screen.x / s, h = screen.y / s;
+            float screenScale = LobbyScreenScale(s, screen.y, Screen.height);
+            lobbyBadgeSlot = LobbyBadgeSlot(w, h, screenScale);
             bool browser = networkMenuView == NetworkMenuView.SteamBrowser;
             bool create = networkMenuView == NetworkMenuView.SteamCreate;
             bool choose = networkMenuView == NetworkMenuView.Choose;
@@ -513,7 +523,7 @@ namespace EtgMultiplayer
             LobbyLabelStyle(menuSubtitle, terminalNotice ? 16 : 14);
             menuSubtitle.Color = terminalNotice ? LobbyCoral : LobbyMuted;
             menuSubtitle.Text = terminalNotice ? linkError : "ENTER THE GUNGEON  /  MULTIPLAYER";
-            LobbyPlace(networkBackButton, w - 112, 22, 76, 44, s);
+            LobbyPlace(networkBackButton, w - 112, LobbyTopActionY(screenScale), 76, 44, s);
             // 右侧「集结前厅」面板：描边框住大门；房间页（四格大厅）与浏览页各有自己的版式，这里不画。
             LobbyPlaceFrame(menuGateFrame, w - 420, 118, 384, h - 238, s);
             LobbyShowFrame(menuGateFrame, !browser && !board);
@@ -532,7 +542,8 @@ namespace EtgMultiplayer
             if (board)
             {
                 networkMenuTitle.Text = "集结队伍";
-                menuGateCaption.Text = "等待房主开始游戏";
+                // #365（2026-10-29 实机看板）：房主自己看到「等待房主开始游戏」等于让自己等自己；房主一侧改成行动提示。
+                menuGateCaption.Text = hosting && !IsClient ? "队员到齐后开始游戏" : "等待房主开始游戏";
             }
             menuFieldTitle.IsVisible = create || join || choose;
             menuVisibilityTitle.IsVisible = create;
@@ -605,7 +616,8 @@ namespace EtgMultiplayer
                 LobbyPlace(menuFacts, 68, 472, formW, 140, s);
                 LobbyLabelStyle(menuFacts, 18);
                 LobbyPlace(networkSteamCreateButton, w - 324, h - 66, 288, 48, s);
-                networkSteamRoomNameInput.TextScale = 20f / Mathf.Max(1, networkSteamRoomNameInput.Font.FontSize);
+                networkSteamRoomNameInput.TextScale = LobbyTextScale(20f, networkSteamRoomNameInput.Font.FontSize,
+                    LobbyPixelsPerUnit(networkSteamRoomNameInput));
                 networkSteamRoomNameInput.Color = UiTheme.Backdrop;
                 bool busy = steamLobby != null && steamLobby.Phase == SteamLobbyPhase.CreatingLobby;
                 networkSteamPublicButton.IsEnabled = networkSteamFriendsButton.IsEnabled = !busy;
@@ -622,7 +634,8 @@ namespace EtgMultiplayer
                 LobbyPlace(networkAddressLabel, 68, 160, w - 540, 32, s);
                 LobbyHeading(networkAddressLabel, 20);
                 LobbyPlace(networkAddressInput, 68, 210, w - 540, 56, s);
-                networkAddressInput.TextScale = 20f / Mathf.Max(1, networkAddressInput.Font.FontSize);
+                networkAddressInput.TextScale = LobbyTextScale(20f, networkAddressInput.Font.FontSize,
+                    LobbyPixelsPerUnit(networkAddressInput));
                 LobbyPlace(networkSteamStatus, 68, 300, w - 540, 72, s);
                 LobbyPlace(networkMenuStatus, 68, 384, w - 540, 130, s);
                 LobbyLabelStyle(networkSteamStatus, 18);

@@ -160,7 +160,7 @@ namespace EtgMultiplayer
             LobbyLabelStyle(networkSteamStatus, 14);
             networkSteamStatus.Color = LobbyMuted;
             LobbyPlace(browserSearch, 36, 168, width - 830, 44, s);
-            browserSearch.TextScale = 18f / Mathf.Max(1, browserSearch.Font.FontSize);
+            browserSearch.TextScale = LobbyTextScale(18f, browserSearch.Font.FontSize, LobbyPixelsPerUnit(browserSearch));
             LobbySyncRing(menuSearchRing, browserSearch, s);
             LobbyPlace(browserSearchIcon, 48, 178, 24, 24, s);
             LobbyPlace(browserJoinable, width - 770, 168, 158, 44, s);
@@ -211,7 +211,8 @@ namespace EtgMultiplayer
             LobbyPlace(browserPrevious, width - 470, height - 112, 48, 26, s);
             LobbyPlace(browserNext, width - 414, height - 112, 48, 26, s);
             LobbyPlace(browserJoin, width - 324, height - 66, 288, 48, s);
-            LobbyPlace(networkSteamCreateButton, width - 366, 22, 220, 44, s);
+            LobbyPlace(networkSteamCreateButton, width - 366,
+                LobbyTopActionY(LobbyScreenScale(s, screen.y, Screen.height)), 220, 44, s);
         }
 
         private bool BrowserFilterDue()

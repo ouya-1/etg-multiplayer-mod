@@ -1289,7 +1289,7 @@ namespace EtgMultiplayer
             if (button == null) return;
             button.RelativePosition = new Vector3(x * s, y * s, 0f);
             button.Size = new Vector2(w * s, h * s);
-            button.TextScale = 18f / Mathf.Max(1, button.Font == null ? 16 : button.Font.FontSize);
+            button.TextScale = LobbyTextScale(18f, button.Font == null ? 16 : button.Font.FontSize, LobbyPixelsPerUnit(button));
         }
 
         private void UpdateFoyerLobby()

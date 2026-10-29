@@ -157,6 +157,11 @@ namespace EtgMultiplayer
                 if (source == null || font == null || font.Font == null) return;
 
                 dfButton row = panel.AddControl<dfButton>();
+                // 2026-10-29 实机（#365 暂停页取证 u365-d）：暂停面板一打开就在做原生 HandleShwoop 缩放动画
+                // （面板 localScale 0.01→1），AddControl 用 `transform.parent =` 挂接会保持世界缩放，本行的
+                // localScale 被补成 1/动画倍率——实测整行 5810x1788 像素，屏幕右下只露出「上」字一竖的灰块，
+                // 隐形的点击区盖住右下四分之一屏。挂上后按原生行的局部缩放重设（与 KeyOptions 同做法）。
+                row.transform.localScale = source.transform.localScale;
                 row.name = "EtgmDiagnosticUploadRow";
                 row.Font = font.Font;
                 row.Atlas = source.Atlas;

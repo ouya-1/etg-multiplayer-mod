@@ -61,21 +61,46 @@ namespace EtgMultiplayer
         }
 
         // 2026-10-28 实机截图：右上角 28..46 这一段正好压在联机大厅的「返回」按钮（以及页签右侧控件）
-        // 上，角标盖住按钮。本页/面板/前厅集结有自己的版式时，角标改画在左下角——那块区域在
-        // 主菜单里是空的、在游戏里只有左下角小地图与 F9 面板的下沿；面板改窄到 ScreenshotPanelMaxWidth，
-        // 正是为了不压到它。判断只看本端已存在的界面页（不新建、不改版式）。
+        // 上，角标盖住按钮。面板/结算/前厅集结有自己的版式时，角标改画在左下角——那块区域在
+        // 游戏里只有左下角小地图与 F9 面板的下沿；面板改窄到 ScreenshotPanelMaxWidth，正是为了不压到它。
+        // #365（2026-10-29 实机 960x540）：大厅整页按 min(w/1280,h/720) 缩小，1080p 以下左下角正好压着
+        // 「房间号加入 / 复制房间号」按钮的下沿——大厅里角标改落到大厅版式给出的底栏空位（两侧按钮之间）。
+        // 判断只看本端已存在的界面页（不新建控件）。
         private const float VersionBadgeLeftMargin = 6f;
         private const float VersionBadgeBottomMargin = 6f;
+        internal const int VersionBadgeTopRight = 0, VersionBadgeBottomLeft = 1, VersionBadgeLobbySlot = 2;
 
-        private bool VersionBadgeNeedsCornerClearance()
+        // 大厅版式每帧写入的角标空位（屏幕像素，IMGUI 坐标）；宽为 0 = 大厅版式还没给。
+        internal Rect lobbyBadgeSlot;
+
+        // 联机面板（GUI.Window，从 y=12 起）的高度上限：下沿与左下角角标上沿之间至少留 4 px。
+        internal static float PanelMaxHeightAboveBadge(float screenHeight)
+        {
+            return screenHeight - 12f - VersionBadgeBottomMargin - VersionBadgeHeight - 4f;
+        }
+
+        private int VersionBadgePlacement()
         {
             try
             {
-                return (networkMenu != null && networkMenu.IsVisible)
-                    || (foyerLobbyPanel != null && foyerLobbyPanel.IsVisible)
-                    || panelOpen || settlementVisible;
+                if (networkMenu != null && networkMenu.IsVisible)
+                    return lobbyBadgeSlot.width > 0f ? VersionBadgeLobbySlot : VersionBadgeBottomLeft;
+                return (foyerLobbyPanel != null && foyerLobbyPanel.IsVisible) || panelOpen || settlementVisible
+                    ? VersionBadgeBottomLeft : VersionBadgeTopRight;
             }
-            catch (Exception) { return false; }
+            catch (Exception) { return VersionBadgeTopRight; }
+        }
+
+        internal static Rect VersionBadgeBounds(float screenWidth, float screenHeight, float width, int placement,
+            Rect slot)
+        {
+            float bottom = screenHeight - VersionBadgeBottomMargin - VersionBadgeHeight;
+            if (placement == VersionBadgeLobbySlot)
+                return new Rect(Mathf.Max(slot.x, slot.x + Mathf.Round((slot.width - width) * 0.5f)), bottom,
+                    width, VersionBadgeHeight);
+            if (placement == VersionBadgeBottomLeft)
+                return new Rect(VersionBadgeLeftMargin, bottom, width, VersionBadgeHeight);
+            return new Rect(screenWidth - VersionBadgeRightMargin - width, VersionBadgeTop, width, VersionBadgeHeight);
         }
 
         private void DrawVersionBadge()
@@ -83,7 +108,8 @@ namespace EtgMultiplayer
             if (Event.current == null || Event.current.type != EventType.Repaint
                 || Screen.width < 160 || Screen.height < 60) return;
             string tag = versionBadgeDllTag;
-            bool leftCorner = VersionBadgeNeedsCornerClearance();
+            int placement = VersionBadgePlacement();
+            bool leftCorner = placement != VersionBadgeTopRight;
             if (versionBadgeStyle == null)
             {
                 versionBadgeStyle = new GUIStyle(GUI.skin.label);
@@ -102,13 +128,7 @@ namespace EtgMultiplayer
                 versionBadgeWidth = Mathf.Ceil(versionBadgeStyle.CalcSize(new GUIContent(versionBadgeText)).x);
             }
             float width = Mathf.Min(versionBadgeWidth, Screen.width - 2f * VersionBadgeRightMargin);
-            Rect bounds;
-            if (leftCorner)
-                bounds = new Rect(VersionBadgeLeftMargin, Screen.height - VersionBadgeBottomMargin - VersionBadgeHeight,
-                    width, VersionBadgeHeight);
-            else
-                bounds = new Rect(Screen.width - VersionBadgeRightMargin - width, VersionBadgeTop,
-                    width, VersionBadgeHeight);
+            Rect bounds = VersionBadgeBounds(Screen.width, Screen.height, width, placement, lobbyBadgeSlot);
             Matrix4x4 matrix = GUI.matrix;
             Color color = GUI.color, content = GUI.contentColor;
             int depth = GUI.depth;
