@@ -661,7 +661,9 @@ if ($CompileOnly) {
                         # 2026-10-28 (refs #305): boss gate seal suite, compiled by test_boss_gate_seal.ps1.
                         'BossGateSealTests.cs',
                         # 2026-10-29 (refs #366): outage hold suite, compiled by test_outage_hold.ps1.
-                        'OutageHoldTests.cs')
+                        'OutageHoldTests.cs',
+                        # 2026-10-29 (refs #368): enemy named VFX wire suite, compiled by test_enemy_vfx_wire.ps1.
+                        'EnemyVfxWireTests.cs')
                     $offlineExcluded = @($touched | Where-Object { $_ -like '*.cs' } |
                         ForEach-Object { Split-Path -Leaf $_ } | Where-Object { $offlineSuiteNames -contains $_ })
                     if ($offlineExcluded.Count -gt 0) {
@@ -1171,6 +1173,8 @@ try {
         'RealPlayStutterCapture.cs',
         'BirthGroupFaultSelection.cs',
         'BossPresentationProbeGuard.cs',
+        # #368: the data-driven enemy roster phase (inactive unless ETGM_PROBE_ENEMY_ROSTER names a roster file).
+        'RealPlayEnemyRoster.cs',
         # #79: the twins presentation entry's two self-contained files (checks + case body).
         'RealPlayBossPresentationTwinsChecks.cs','RealPlayBossPresentationTwinsCase.cs','RealPlayBossPresentationCannonbalrog.cs','RealPlayBossPresentationDragun.cs','RealPlayBossPresentationRatCase.cs','RealPlayBossPresentationRatChecks.cs')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $inputs
@@ -1261,6 +1265,7 @@ try {
         (Join-Path $inputs 'BossAssemblyHandshake.cs') `
         (Join-Path $inputs 'TeammatePresentationCapture.cs') `
         (Join-Path $inputs 'RealPlayFloorProgressionInstance.cs') `
+        (Join-Path $inputs 'RealPlayEnemyRoster.cs') `
         (Join-Path $inputs 'RealPlayBossGullObservation.cs') `
         (Join-Path $inputs 'RealPlayPickupHotfix.cs') `
         (Join-Path $inputs 'RealPlayPickupSweep.cs') `

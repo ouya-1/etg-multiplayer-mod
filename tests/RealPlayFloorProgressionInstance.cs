@@ -2179,6 +2179,13 @@ public sealed partial class RealPlayProbe
                 yield return WaitFloorProgressionEvidence(floor);
                 progressionStage = "floor " + floor + " peer exchange";
                 yield return ExchangeFloorProgression(floor);
+                // #368: optional data-driven enemy roster (tests/RealPlayEnemyRoster.cs); only runs when
+                // ETGM_PROBE_ENEMY_ROSTER names a roster file, on floor 1, before any clearing.
+                if (floor == 1 && EnemyRosterRequested)
+                {
+                    progressionStage = "floor 1 enemy roster";
+                    yield return RunEnemyRoster();
+                }
                 if (floor >= floors) break;
                 progressionStage = "floor " + floor + " boss egress and native departure";
                 LogFloorResourceSnapshot("leave", floor);
