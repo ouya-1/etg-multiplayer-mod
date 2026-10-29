@@ -7710,8 +7710,10 @@ namespace EtgMultiplayer
                 {
                     // 2026-10-28：左下角现在是版本角标的位置（见 EtgMultiplayerVersionBadge.cs），面板宽度
                     // 收到 418 留出整条竖带；再高也不低于角标上沿，避免盖住它。
+                    // #365（2026-10-29 实机 960x540）：原上限 `Screen.height - 24` 让面板下沿落在 528，盖住角标
+                    // （516..534）上半截——GUI.Window 总画在普通 OnGUI 之上，所以上限按角标上沿算。
                     Rect win = new Rect(12, 12, Mathf.Min(ScreenshotPanelMaxWidth, Screen.width - 24f),
-                        Mathf.Min(520f, Screen.height - 24f));
+                        Mathf.Min(520f, PanelMaxHeightAboveBadge(Screen.height)));
                     GUI.Window(WindowId, win, DrawPanel, "联机面板  v" + PluginVersion +
                                (tag.Length > 0 ? "  [" + tag + "]" : ""));
                 }

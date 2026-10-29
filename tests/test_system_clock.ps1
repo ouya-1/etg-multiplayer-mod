@@ -25,9 +25,13 @@ $probe = [IO.File]::ReadAllText((Join-Path $out 'RealPlayProbe.cs'))
 if ($mod -notmatch 'private void OnGUI\(\)\s*\{\s*DrawSystemClock\(\);') {
     throw 'Ordinary clock not wired before panel-only return'
 }
+# CloseProbeLogs 自 d430a921（2026-10-15，#259/#248c）起先关弹道/混合/出生组 trace，再 StopProbeClock；
+# 这里只要求释放仍在 CloseProbeLogs 方法体内（到下一个方法声明之前），不再要求它是第一句。
+$close = [regex]::Match($probe, 'private void CloseProbeLogs\(\)\s*\{(?<body>[\s\S]*?)
+    (?:private|public|internal) ')
 if (-not $probe.Contains('probeClockInitialized = true;') -or
     $probe.Contains('ordinaryClock.SetValue') -or
-    $probe -notmatch 'private void CloseProbeLogs\(\)\s*\{\s*StopProbeClock\(\);') {
+    -not $close.Success -or -not $close.Groups['body'].Value.Contains('StopProbeClock();')) {
     throw 'Probe clock initialization or release not wired'
 }
 [ordered]@{passed=$true; nativeUnityExecution=$false; checks=16; wiringChecks=2} |

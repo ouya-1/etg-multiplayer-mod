@@ -250,12 +250,47 @@ function Get-ProbeWindowGrid {
         Select-ProbeWindowGrid -Displays ([ProbeWindowNative]::Displays()) -RoleCount $RoleCount -PrimaryDisplay:$PrimaryDisplay
     } finally { $null = [ProbeWindowNative]::SetThreadDpiAwarenessContext($previous) }
 }
+function Set-ProbeWindowGridLargeCell {
+    # #365: one window of the two-role single-screen pair runs at a large client (default 1920x1080), so one
+    # UI capture session covers both acceptance sizes. The other window keeps the #84/#85 960x540 cell; the
+    # two cells stay left to right in role order, never overlap, and must fit the measured work area.
+    param([Parameter(Mandatory)]$Grid, [ValidateRange(0,1)][int]$Index, [int]$ClientWidth = 1920, [int]$ClientHeight = 1080)
+    if (-not $Grid.sideBySide -or [int]$Grid.roleCount -ne 2) { throw 'A large test window needs the two-role side-by-side layout.' }
+    $largeCellWidth = $ClientWidth + [int]$Grid.frameWidth
+    $largeCellHeight = $ClientHeight + [int]$Grid.frameHeight
+    if ($ClientWidth -lt [int]$Grid.clientWidth -or $ClientHeight -lt [int]$Grid.clientHeight -or
+        $largeCellWidth + [int]$Grid.cellWidth -gt [int]$Grid.workWidth -or $largeCellHeight -gt [int]$Grid.workHeight) {
+        throw ('Selected test display cannot fit a {0}x{1} window beside a {2}x{3} window including borders.' -f
+            $ClientWidth, $ClientHeight, $Grid.clientWidth, $Grid.clientHeight)
+    }
+    foreach ($pair in @(@('largeIndex', $Index), @('largeClientWidth', $ClientWidth), @('largeClientHeight', $ClientHeight),
+            @('largeCellWidth', $largeCellWidth), @('largeCellHeight', $largeCellHeight))) {
+        $Grid | Add-Member -NotePropertyName $pair[0] -NotePropertyValue $pair[1] -Force
+    }
+    return $Grid
+}
 function Get-ProbeWindowCell {
     param([int]$Index, $Grid)
     if ($Index -lt 0 -or $Index -ge $Grid.roleCount) { throw 'Invalid test window index.' }
+    $large = if ($null -ne $Grid.PSObject.Properties['largeIndex']) { [int]$Grid.largeIndex } else { -1 }
+    if ($large -lt 0) {
+        return [pscustomobject]@{
+            x=$Grid.originX + ($Index % $Grid.columns) * $Grid.cellWidth
+            y=$Grid.originY + [int][Math]::Floor($Index / $Grid.columns) * $Grid.cellHeight
+            width=$Grid.cellWidth; height=$Grid.cellHeight
+            clientWidth=$Grid.clientWidth; clientHeight=$Grid.clientHeight
+        }
+    }
+    # #365 pair: index 1 starts right after index 0's cell, whichever of the two is the large one.
+    $firstWidth = if ($large -eq 0) { [int]$Grid.largeCellWidth } else { [int]$Grid.cellWidth }
+    $isLarge = $Index -eq $large
     [pscustomobject]@{
-        x=$Grid.originX + ($Index % $Grid.columns) * $Grid.cellWidth
-        y=$Grid.originY + [int][Math]::Floor($Index / $Grid.columns) * $Grid.cellHeight
+        x=$Grid.originX + $(if ($Index -eq 0) { 0 } else { $firstWidth })
+        y=$Grid.originY
+        width=$(if ($isLarge) { [int]$Grid.largeCellWidth } else { [int]$Grid.cellWidth })
+        height=$(if ($isLarge) { [int]$Grid.largeCellHeight } else { [int]$Grid.cellHeight })
+        clientWidth=$(if ($isLarge) { [int]$Grid.largeClientWidth } else { [int]$Grid.clientWidth })
+        clientHeight=$(if ($isLarge) { [int]$Grid.largeClientHeight } else { [int]$Grid.clientHeight })
     }
 }
 function Get-ProbeWindowEvidence {
@@ -276,8 +311,8 @@ function Get-ProbeWindowEvidence {
         $x = $cell.x
         $y = $cell.y
         $fits = $outer.Left -ge $x -and $outer.Top -ge $y -and
-            $outer.Right -le ($x + $Grid.cellWidth) -and $outer.Bottom -le ($y + $Grid.cellHeight) -and
-            $client.Right -eq $Grid.clientWidth -and $client.Bottom -eq $Grid.clientHeight
+            $outer.Right -le ($x + $cell.width) -and $outer.Bottom -le ($y + $cell.height) -and
+            $client.Right -eq $cell.clientWidth -and $client.Bottom -eq $cell.clientHeight
         # #241 read-only foreground/minimized/visible flags (no activation, no move).
         $foreground = ([ProbeWindowNative]::GetForegroundWindow() -eq $handle)
         $minimized = [ProbeWindowNative]::IsIconic($handle)

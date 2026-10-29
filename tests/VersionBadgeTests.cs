@@ -86,16 +86,28 @@ namespace EtgMultiplayer
             mod.DrawVersionBadge();
             Check(GUI.bounds.x >= 6 && GUI.bounds.width <= 200 - 12, "clamped on a narrow screen");
 
-            // 2026-10-28：联机大厅/前集结面板/联机面板/结算页显示时角标落到左下角（不压「返回」按钮），
+            // 2026-10-28：前厅集结面板/联机面板/结算页显示时角标落到左下角（不压「返回」按钮），
             // 其余时候仍在右上角。只读已有界面页的状态，不新建控件。
             Screen.width = 960;
             networkMenu = new DfPanelStub { IsVisible = true };
             mod.DrawVersionBadge();
-            Check(GUI.bounds.x == 6 && GUI.bounds.y == 540 - 6 - 18, "left corner when the lobby page is up");
+            Check(GUI.bounds.x == 6 && GUI.bounds.y == 540 - 6 - 18, "left corner before the lobby lays out its slot");
             Check(GUI.style.alignment == TextAnchor.MiddleLeft, "left corner text aligns left");
+            // #365（2026-10-29 实机 960x540）：大厅给出底栏空位后（设计 506..944 × 0.75 = 379.5..708），
+            // 角标居中落在空位里、贴底，不再压左下角的「房间号加入 / 复制房间号」。
+            mod.lobbyBadgeSlot = new Rect(379.5f, 475.5f, 328.5f, 64.5f);
+            mod.DrawVersionBadge();
+            float slotBadge = GUI.bounds.width;
+            Check(GUI.bounds.y == 540 - 6 - 18 && GUI.bounds.x >= 379.5f
+                && GUI.bounds.x + slotBadge <= 379.5f + 328.5f, "lobby badge inside the bottom-band slot");
+            Check(Math.Abs(GUI.bounds.x + slotBadge / 2f - (379.5f + 328.5f / 2f)) <= 1f, "lobby badge centered in the slot");
+            Check(GUI.bounds.x + slotBadge <= 717f, "lobby badge left of the right-hand bottom button at 960x540");
+            Rect squeezed = VersionBadgeBounds(960, 540, 300f, VersionBadgeLobbySlot, new Rect(400f, 470f, 100f, 70f));
+            Check(squeezed.x == 400f, "badge wider than the slot starts at the slot's left edge");
             networkMenu.IsVisible = false;
             mod.DrawVersionBadge();
             Check(GUI.bounds.x + GUI.bounds.width == 954 && GUI.bounds.y == 28, "right corner when nothing covers it");
+            mod.lobbyBadgeSlot = new Rect(0, 0, 0, 0);
             foyerLobbyPanel = new DfPanelStub { IsVisible = true };
             mod.DrawVersionBadge();
             Check(GUI.bounds.x == 6, "left corner while the foyer assembly panel is up");
@@ -109,6 +121,15 @@ namespace EtgMultiplayer
             Check(GUI.bounds.x == 6, "left corner on the settlement page");
             settlementVisible = false;
             networkMenu = null;
+            // #365：联机面板（GUI.Window，y=12 起，总画在角标之上）下沿必须在左下角角标上沿之上。
+            foreach (int height in new int[] { 540, 600, 720, 768, 1080 })
+            {
+                float panelBottom = 12f + Mathf.Min(520f, PanelMaxHeightAboveBadge(height));
+                float badgeTop = height - 6f - 18f;
+                Check(panelBottom <= badgeTop - 4f, "F9 panel clears the badge at height " + height
+                    + " (panel bottom " + panelBottom + ", badge top " + badgeTop + ")");
+            }
+            Check(Mathf.Min(520f, PanelMaxHeightAboveBadge(1080)) == 520f, "F9 panel keeps its full height at 1080");
 
             int labels = GUI.labels;
             Screen.width = 120;
@@ -167,6 +188,8 @@ namespace UnityEngine
     {
         public static float Ceil(float f) { return (float)Math.Ceiling(f); }
         public static float Min(float a, float b) { return a < b ? a : b; }
+        public static float Max(float a, float b) { return a > b ? a : b; }
+        public static float Round(float f) { return (float)Math.Round(f); }
     }
     public struct Vector2 { public float x, y; public Vector2(float x, float y) { this.x = x; this.y = y; } }
     public struct Color
