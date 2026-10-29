@@ -1366,6 +1366,9 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Bullet king hooks failed: " + e); }
                 try { InstallAuthoredAudioCaptureHooks(h); }
                 catch (Exception e) { LogBoth("Authored audio capture hooks failed: " + e); }
+                // #368：通用敌人具名 VFX（帧事件转译器 + PlayVfx/StopVfx/OnPreDeath 捕获）。形状不符时整条通道不启用。
+                try { InstallEnemyVfxHooks(h); }
+                catch (Exception e) { LogBoth("Enemy VFX hooks failed: " + e); }
                 // #220：本机玩家枪/duck 的原生 PostEvent/SetSwitch 观察（只读参数，不替换调用）。
                 try { InstallAuthoredAudioGunCaptureHooks(h); }
                 catch (Exception e) { LogBoth("Authored audio gun capture hooks failed: " + e); }
@@ -2640,6 +2643,12 @@ namespace EtgMultiplayer
                 // 关掉它 ⇒ 复制体**不进光照列表** ⇒ 像素光照下就是一具暗剪影（用户 2026-09-22 实测：
                 // "主机 Boss 模型周围有微弱的光芒，但是非主机是没有的"，截图里客户端 Boss 全黑）。
                 if (mb is AdditionalBraveLight) continue;
+                // #368：`tk2dSpriteAttachPoint` 在 OnEnable 订阅 SpriteChanged，按当前精灵帧的 attach point
+                // 摆放子变换（decompiled/tk2dSpriteAttachPoint.cs:67-79,120）；具名 VFX 池的 anchorTransform
+                // 多半就是这些子变换。关掉它 ⇒ 挂点停在生成那一帧，客机上帧事件与 0xD1 重放的 VFX 全落在
+                // 旧挂点上（实测 GunNut slam：主机相对根 3.25,0.81 / 1.63,2.06 / 2.31,3.13，客机恒为 1.69,1.06）。
+                // 它只摆变换、开关挂点粒子的发射，不跑 AI，也不发动画事件。
+                if (mb is tk2dSpriteAttachPoint) continue;
                 mb.enabled = false;
             }
             // 放在组件循环**之后**：计数在循环里累加，放在前面永远是 0（本轮踩过一次）。
@@ -3037,6 +3046,9 @@ namespace EtgMultiplayer
                 TickEnemyChildAnim();
                 // #196：CoalGuy eyes 子物体相位的采样（10 Hz 与 0x10 同节拍；不改根 0x10）。
                 TickEnemyChildAnimation();
+                // #368：本帧捕获的行为侧具名 VFX 播/停/清空，按 ≤32 条一包可靠发出。
+                FlushEnemyVfx();
+                LogEnemyVfxSummary();
             }
             else if (IsClient)
             {
@@ -3052,6 +3064,8 @@ namespace EtgMultiplayer
                 TickPendingEnemyChildAnimation(dt);
                 // #205：客机碎片事实的 pending（prefab/资源未就绪时暂存）按 6s 寿命过期。
                 TickEnemyShardFx();
+                // #368：具名 VFX 记录在实体到达前先排队（1.5s 寿命，按敌人保序）。
+                TickEnemyVfx();
                 if (CanCreateEnemyDummies())
                 {
                     scratchPendingEnemySpawnIds.Clear();
@@ -3474,6 +3488,8 @@ namespace EtgMultiplayer
                         ? a.gameObject.GetInstanceID() : 0;
                     // #205：把这次死亡的原生 actor 实例→线上 id 交给碎片事实捕获（TTL 8s、上限 512）。
                     if (deathInstance != 0) NoteDeathShardOwner(deathInstance, (ushort)kv.Key);
+                    // #368：同一处登记这具身体（含 id 0），死亡剪辑帧事件与死亡控制器的具名 VFX 继续按它转发。
+                    NoteEnemyVfxDying(kv.Key, a);
                     if (deathInstance != 0)
                     {
                         byte angle;
@@ -3938,6 +3954,9 @@ namespace EtgMultiplayer
                 RemoveSpectreView(id);
                 if (hadState)
                 {
+                    // #368：先登记这具正在演死亡的身体，主机按死亡映射发来的具名 VFX 才有落点，
+                    // 下面死亡剪辑在本地触发的帧事件也据此让位给主机那一条。
+                    NoteEnemyVfxDying(id, st != null ? st.actor : null);
                     // The host already played the authoritative death.  A
                     // manual-death-show enemy (flagged) replays its native
                     // staged death sequence; every other replica replays the
@@ -4802,6 +4821,7 @@ namespace EtgMultiplayer
             ClearCannonbalrogSmokeSender();
             ClearDaggerReticles();
             ClearBeholsterCharge();
+            ClearEnemyVfx();
             ClearEnemyExplosionVisuals();
             ClearBashelliskDeathCaptures();
             ClearDemonWallDeathCaptures();
@@ -6172,6 +6192,7 @@ namespace EtgMultiplayer
             else if (type == BossDeathViewWire.MsgBossDeathView) { if (IsClient) HandleBossDeathView(data); }
             else if (type == BossMusicWire.Message) { if (IsClient) HandleBossMusic(data); }
             else if (type == BossActorVisualWire.Message) { if (IsClient) HandleBossActorVisual(data); }
+            else if (type == EnemyVfxWire.Message) { if (IsClient) HandleEnemyVfx(data); }
             else if (type == MsgRocketState) { if (IsClient) HandleRocketState(data); }
             else if (type == MsgRocketEnd) { if (IsClient) HandleRocketEnd(data); }
             else if (type == MsgRoomState) { if (IsClient) HandleRoomState(data); }
@@ -6392,6 +6413,8 @@ namespace EtgMultiplayer
                     return BossMusicWire.Valid(data, ProtocolRevision);
                 case BossActorVisualWire.Message:
                     return BossActorVisualWire.Valid(data, ProtocolRevision);
+                case EnemyVfxWire.Message:
+                    return EnemyVfxWire.Valid(data, ProtocolRevision);
                 case EnemyLaserWire.MsgEnemyLaser:
                     return EnemyLaserWire.Valid(data, ProtocolRevision);
                 case DaggerReticleWire.Message:

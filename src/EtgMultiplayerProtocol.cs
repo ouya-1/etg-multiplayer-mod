@@ -567,7 +567,13 @@ namespace EtgMultiplayer
         // 142（2026-10-26：#347/#85 Bashellisk 逐节死亡）：0xB9 记录新增 Flags bit5「运行时表现」，
         // 复用 +52..+76 中普通精灵未使用的字节携带 layer/sortingLayerID/sortingOrder/ignoreTilt；
         // 旧 141 端在 Flags 掩码处拒收，故升版，不静默混跑。
-        public const byte Revision = 143;
+        // 143（2026-10-26：#347 后续，提交 7eef03ef 升版时未留注，此处补记）：0xB9 运行时表现扩展在 +53 增加
+        // Layer（0..31）字节，旧 142 端不会写/读它，故升版。
+        // 144（2026-10-29：#368 通用敌人具名 VFX）：新增 0xD1（Event/ReliableNoNagle，12B 头/36B 记录/≤32 条），
+        // 主机转发联网非 Boss 敌人根 AIAnimator 及其 ChildAnimator 链上的 PlayVfx/StopVfx（行为与动画帧事件）
+        // 与 OnPreDeath 清空；
+        // 旧 143 端握手/字节拒收，不静默混跑。
+        public const byte Revision = 144;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
