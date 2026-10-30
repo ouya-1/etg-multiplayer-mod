@@ -1,5 +1,20 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-31 续二：夹具一致性门的三处恒假判定（#376/#328）
+
+`check-fixture-conformance.ps1` 改动前是 `ASSERTIONS=81 FAIL(new-gates)`，**6 条恒假**。
+逐条查到根因，全部是「把不适用当成失败」，不是夹具坏了：
+
+| 断言 | 根因 | 修法 |
+|---|---|---|
+| `ROUTE_PLAN_SHAPE_*`（4 条） | 只认 `-Argv @(...)`；ammoconda/beholster/treadnaught 用 `$precheckArgv = @(...)` | 两种写法都算接线，唯一失败是「声明了却不往下传」 |
+| `FIXTURE_SEED_BASELINE_DECLARED` | 要求「至少有人声明基线」，但 `2edfa1cd` 已刻意删掉基线声明 | 改成「声明了就必须接线」，0 个声明时不适用 |
+| `DRIVER_IDENTITY_SECONDS_MATCH_FIXTURE` | 把运行时取值（convict-past/hunter-past）与默认值被覆盖（beholster 120f vs 240）当成不一致 | 运行时取值也算登记；字面量在被覆盖时不比对 |
+
+现在 `ASSERTIONS=81 PASS(new-gates)`，`check-fixture-launcher-binding.ps1` `PASS 82/0`，主检出 `BUILD-OK NOT-DEPLOYED`。
+三条负控各只让对应断言变红（删 ammoconda 的 `-RoutePlan`、把 gorgun 的 120f 改成 127f）。
+提交 `b6683fed`；#376 里 #328 这一子项已勾，其余 6 张子票仍未动。
+
 ## 2026-10-31：#369 补齐 6 张子票的名单（16 槽位，10 PAIRED）+ #318 复制体部件黑化
 
 - **#369 名单扩容**：`roster-369-gap.tsv`（9 GUID）实机窗 `native-369L2` 实际生成并登记了
