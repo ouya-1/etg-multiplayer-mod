@@ -369,33 +369,41 @@ namespace EtgMultiplayer
             }
         }
 
+        // countMissing=false 是 pending 的重试路径：一条记录在实体到达前每帧都会重试，逐帧记 missing
+        // 会把「一次没落地」膨胀成上万次（实机 meas 19,366）。只有首次尝试记一次。
         private bool ReplayShardRecord(EnemyShardBurstRecord record)
         {
+            return ReplayShardRecord(record, true);
+        }
+
+        private bool ReplayShardRecord(EnemyShardBurstRecord record, bool countMissing)
+        {
+            int miss = countMissing ? 1 : 0;
             int replayStartFrame = Time.frameCount;
             AIActor prefab = ShardPrefabFor(record.id);
             if (prefab == null)
             {
-                shardReplayMissing++;
+                shardReplayMissing += miss;
                 return false;
             }
             SpawnShardsOnDeath shards = prefab.GetComponent<SpawnShardsOnDeath>();
             if (shards == null || shards.shardClusters == null
                 || record.cluster >= shards.shardClusters.Length)
             {
-                shardReplayMissing++;
+                shardReplayMissing += miss;
                 return false;
             }
             ShardCluster cluster = shards.shardClusters[record.cluster];
             if (cluster == null || cluster.clusterObjects == null
                 || record.objectIndex >= cluster.clusterObjects.Length)
             {
-                shardReplayMissing++;
+                shardReplayMissing += miss;
                 return false;
             }
             DebrisObject template = cluster.clusterObjects[record.objectIndex];
             if (template == null || template.gameObject == null)
             {
-                shardReplayMissing++;
+                shardReplayMissing += miss;
                 return false;
             }
             Vector3 position = new Vector3(
@@ -407,13 +415,13 @@ namespace EtgMultiplayer
             GameObject spawned = SpawnManager.SpawnDebris(template.gameObject, position, Quaternion.identity);
             if (spawned == null)
             {
-                shardReplayMissing++;
+                shardReplayMissing += miss;
                 return false;
             }
             DebrisObject debris = spawned.GetComponent<DebrisObject>();
             if (debris == null)
             {
-                shardReplayMissing++;
+                shardReplayMissing += miss;
                 return false;
             }
             float height = 0.5f;
@@ -428,9 +436,15 @@ namespace EtgMultiplayer
 
         private AIActor ShardPrefabFor(ushort wireId)
         {
+            // #370 实机读到的缺陷（native-370d，客机 shardRecv 99 / shardReplay 46 / missing 19,366）：
+            // 碎片事实与死亡终态是同一笔事务，终态先到就把 `enemyStates` 里的这一具删掉了
+            // （`ParseDeathRecords` → `BuryEnemyId`），于是这里永远拿不到 guid，记录攒到 pending 过期为止，
+            // 期间每帧重试还把 missing 记一遍。`deadEnemyGuids` 正是为这件事保留的身份：
+            // 与 0x1A 的迟到描述符、迟到弹丸同一条记忆，只用 guid 解析本端 prefab，不复活实体。
             string guid = null;
             EnemyState state;
             if (enemyStates.TryGetValue(wireId, out state) && state != null) guid = state.guid;
+            if (String.IsNullOrEmpty(guid)) guid = DeadEnemyGuid(wireId);
             if (String.IsNullOrEmpty(guid)) return null;
             try { return EnemyDatabase.GetOrLoadByGuid(guid); }
             catch (Exception) { return null; }
@@ -450,7 +464,7 @@ namespace EtgMultiplayer
                     shardDropped++;
                     continue;
                 }
-                if (ReplayShardRecord(PendingToRecord(pending))) shardBurstPending.RemoveAt(i);
+                if (ReplayShardRecord(PendingToRecord(pending), false)) shardBurstPending.RemoveAt(i);
             }
         }
 

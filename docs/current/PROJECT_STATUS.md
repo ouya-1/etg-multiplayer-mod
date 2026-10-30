@@ -1,5 +1,23 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-30（续一）：#370 通用死亡附属物通道（不关闭），并修掉 0x1B 碎片客机重放缺陷
+
+- **#370（合入，保持 open）**：新增 `0xD3`（Event/ReliableNoNagle，8 B 头 / 28 B 记录），主机把
+  `HelmetController.OnPreDeath` 与 `ExplosionDebrisLauncher.Launch` **真的产生**的 debris 作为事实发出，
+  客机用本端同一 prefab 走原生 `SpawnManager.SpawnDebris` + `DebrisObject.Trigger` 重放。协议升到 146。
+  - 主机只观测：不改原生字段、不替换返回值、不拦调用；只收死亡事务里的 debris（血量 ≤0），排除尸体。
+  - 记录带预制体名 FNV-1a 身份；客机名字对不上就记 missing，不换预制体顶上。
+  - 头盔按 `HelmetController` 组件索引取，不再「取第一个」；同名 debris 源视为歧义、解析成 missing。
+- **同时修掉真实产品缺陷（0x1B，#205 遗留）**：客机重放从 `enemyStates` 取 guid，而死亡终态已经把这具删掉，
+  于是永远解析不到 prefab、记录挂到 pending 过期，重试还逐帧记 missing。
+  改为回落到 `DeadEnemyGuid`，重试不再计 missing。
+- **实机**（同机双端，21 GUID）：头盔 **3/3 配对**（`recv=1 replay=1 missing=0` 每具，#125/#126/#131）；
+  0x1B 修复前后对比 **102 收 / 35 放 / 缺 47,958** → **98 收 / 98 放 / 缺 0**。
+- **离线**：BuildOnly exit 0；`0xD3` 75 项、`0xD2` 回归 95 项、`0x1B` 契约 + 8 个变异控制、探针 CompileOnly 137 源 errors 0。
+- **边界**：碎片 8 张子票的「30 帧/500 ms 内进入脱落阶段」没有逐帧取证，**不勾**；两个无死亡控制器的 GUID、
+  两个客户端窗口空白的 GUID 记未覆盖。11 张子票本轮勾 3 张。
+- 详见 [#370 记录](issue370-enemy-death-attachments-20261030.md)，读数在同名 JSON。
+
 ## 2026-10-30：#369 通用子动画器通道实现合入（不关闭）
 
 - **#369（合入实现，保持 open）**：新增 `0xD2` 通用子动画器通道，协议升到 145；非 Boss 敌人 prefab 的

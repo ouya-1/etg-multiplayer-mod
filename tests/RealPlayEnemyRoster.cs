@@ -231,6 +231,21 @@ public sealed partial class RealPlayProbe
             Log("ROSTER-KILL idx=" + i + " guid=" + guids[i] + " tc=" + EnemyRosterClock() + " dead=" + (dead ? 1 : 0)
                 + " dir=" + fire.x.ToString("0.00", CultureInfo.InvariantCulture) + ","
                 + fire.y.ToString("0.00", CultureInfo.InvariantCulture));
+            // #370：同一具身体的碎片簇事实走既有 0x1B（#205），这里一并读两端计数，让一轮名单同时给出
+            // 「附属物」与「碎片」两半的证据；两者都是产品自己的只读出口。
+            Log("ROSTER-SHARD idx=" + i + " guid=" + guids[i]
+                + " bursts=" + EtgMultiplayer.EtgMultiplayerPlugin.ShardFxBurstsCaptured
+                + " sent=" + EtgMultiplayer.EtgMultiplayerPlugin.ShardFxRecordsSent
+                + " recv=" + EtgMultiplayer.EtgMultiplayerPlugin.ShardFxRecordsReceived
+                + " replay=" + EtgMultiplayer.EtgMultiplayerPlugin.ShardFxReplays
+                + " missing=" + EtgMultiplayer.EtgMultiplayerPlugin.ShardFxReplayMissing
+                + " frameMax=" + EtgMultiplayer.EtgMultiplayerPlugin.ShardFxReplayFrameMax);
+            Log("ROSTER-DROP idx=" + i + " guid=" + guids[i] + " captured="
+                + EtgMultiplayer.EtgMultiplayerPlugin.DeathDropCaptured
+                + " sent=" + EtgMultiplayer.EtgMultiplayerPlugin.DeathDropSent
+                + " recv=" + EtgMultiplayer.EtgMultiplayerPlugin.DeathDropReceived
+                + " replay=" + EtgMultiplayer.EtgMultiplayerPlugin.DeathDropReplayed
+                + " missing=" + EtgMultiplayer.EtgMultiplayerPlugin.DeathDropMissing);
             float post = Time.realtimeSinceStartup + EnemyRosterPostDeathSeconds;
             while (Time.realtimeSinceStartup < post)
             {
@@ -250,7 +265,21 @@ public sealed partial class RealPlayProbe
         }
         File.WriteAllText(donePath, "done");
         Log("ROSTER end role=A entries=" + guids.Count + " spawned=" + spawned + " missing=" + missing
-            + " killed=" + killed + " erased=" + erased + " tc=" + EnemyRosterClock());
+            + " killed=" + killed + " erased=" + erased + " tc=" + EnemyRosterClock()
+            // #370：死亡附属物事实通道的两端计数（产品自己的出口，只读）。
+            + " dropCaptured=" + EtgMultiplayer.EtgMultiplayerPlugin.DeathDropCaptured
+            + " dropSent=" + EtgMultiplayer.EtgMultiplayerPlugin.DeathDropSent
+            + " dropRecv=" + EtgMultiplayer.EtgMultiplayerPlugin.DeathDropReceived
+            + " dropReplay=" + EtgMultiplayer.EtgMultiplayerPlugin.DeathDropReplayed
+            + " dropMissing=" + EtgMultiplayer.EtgMultiplayerPlugin.DeathDropMissing
+            + " dropDropped=" + EtgMultiplayer.EtgMultiplayerPlugin.DeathDropDropped
+            + " dropInvalid=" + EtgMultiplayer.EtgMultiplayerPlugin.DeathDropInvalid
+            + " shardBursts=" + EtgMultiplayer.EtgMultiplayerPlugin.ShardFxBurstsCaptured
+            + " shardSent=" + EtgMultiplayer.EtgMultiplayerPlugin.ShardFxRecordsSent
+            + " shardRecv=" + EtgMultiplayer.EtgMultiplayerPlugin.ShardFxRecordsReceived
+            + " shardReplay=" + EtgMultiplayer.EtgMultiplayerPlugin.ShardFxReplays
+            + " shardMissing=" + EtgMultiplayer.EtgMultiplayerPlugin.ShardFxReplayMissing
+            + " shardFrameMax=" + EtgMultiplayer.EtgMultiplayerPlugin.ShardFxReplayFrameMax);
     }
 
     // Deterministic ring around the room centre, at least ~3 units from every local player, snapped to

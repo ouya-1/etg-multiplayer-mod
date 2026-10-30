@@ -1371,6 +1371,9 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Enemy VFX hooks failed: " + e); }
                 try { InstallEnemyChildAnimatorHooks(h); }
                 catch (Exception e) { LogBoth("Enemy child animator hooks failed: " + e); }
+                // #370：通用死亡附属物（头盔脱落 + 死亡 debris launcher）的主机捕获事实通道。
+                try { InstallEnemyDeathDropHooks(h); }
+                catch (Exception e) { LogBoth("Enemy death drop hooks failed: " + e); }
                 // #220：本机玩家枪/duck 的原生 PostEvent/SetSwitch 观察（只读参数，不替换调用）。
                 try { InstallAuthoredAudioGunCaptureHooks(h); }
                 catch (Exception e) { LogBoth("Authored audio gun capture hooks failed: " + e); }
@@ -3050,6 +3053,9 @@ namespace EtgMultiplayer
                 TickEnemyChildAnimation();
                 // #369：其余非 Boss 敌人的子动画器（clip/标志变化即发，变换隔 2 帧，15 帧心跳）。
                 TickEnemyChildAnimator();
+                // #370：本帧捕获的死亡附属物事实按 ≤8 条一包可靠发出。
+                FlushDeathDropBatch();
+                LogEnemyDeathDrop();
                 // #368：本帧捕获的行为侧具名 VFX 播/停/清空，按 ≤32 条一包可靠发出。
                 FlushEnemyVfx();
                 LogEnemyVfxSummary();
@@ -3072,6 +3078,8 @@ namespace EtgMultiplayer
                 TickEnemyVfx();
                 // #369：子动画器记录在实体到达前先排队（1.5s 寿命，按 id+槽位只留最新）。
                 TickEnemyChildAnimatorClient();
+                // #370：死亡附属物记录在身体到达前先排队（6s 寿命，逐条按到达顺序重放）。
+                TickEnemyDeathDrop();
                 if (CanCreateEnemyDummies())
                 {
                     scratchPendingEnemySpawnIds.Clear();
@@ -4829,6 +4837,7 @@ namespace EtgMultiplayer
             ClearBeholsterCharge();
             ClearEnemyVfx();
             ClearEnemyChildAnimator();
+            ClearEnemyDeathDrop();
             ClearEnemyExplosionVisuals();
             ClearBashelliskDeathCaptures();
             ClearDemonWallDeathCaptures();
@@ -5703,6 +5712,8 @@ namespace EtgMultiplayer
                 // #205：碎片簇事实是低频、一次性、死亡事务的一部分（同 0x1A MsgEnemyDeath），
                 // 丢失无法本地重建，因此与死亡描述符同等豁免有界积压。
                 || type == MsgEnemyShardBurst
+                // #370：死亡附属物事实是死亡事务的一部分（同 0x1A/0x1B），丢失无法本地重建。
+                || type == EnemyDeathDropWire.Message
                 || type == MsgProjectileRemove
                 || type == MsgRocketEnd || type == MsgPlayerShotEnds || type == MsgPlayerMeshEnds
                 || type == MsgGoopBaselineBegin || type == MsgGoopChunk || type == MsgGoopBaselineEnd
@@ -6246,6 +6257,8 @@ namespace EtgMultiplayer
             // #205：Mouser 死亡碎片簇事实（主机 → 全体，Event/ReliableNoNagle 加法型；只传事实，
             // 客机用本端同 prefab 的原生 SpawnManager.SpawnDebris + DebrisObject.Trigger 重放）。
             else if (type == MsgEnemyShardBurst) { if (IsClient) HandleEnemyShardBurst(data); }
+            // #370：死亡附属物（头盔/死亡 debris launcher）事实包。只用 kind+index，预制体取本端同一具。
+            else if (type == EnemyDeathDropWire.Message) { if (IsClient) HandleEnemyDeathDrop(data); }
             // P5-10：主机的权威 Magnificence 状态（item + generated + 各槽位回执）。
             else if (type == MsgMagnificenceState) { if (IsClient) AcceptMagnificenceState(data); }
             // P5-26：主机的 Jam 判定与整层集合（客户端只重放，绝不自己掷点）。
@@ -6541,6 +6554,10 @@ namespace EtgMultiplayer
                 // ValidateEnemyShardBurst：magic/type/保留位/count/revision + 严格长度 + 保留字 0。
                 case MsgEnemyShardBurst:
                     return ValidateEnemyShardBurst(data, ProtocolRevision);
+                // #370：死亡附属物事实包。形状真源 EnemyDeathDropWire.Valid：magic/type/保留 0/count/revision
+                // + 严格长度 + kind 白名单；截断包绝不半解码。
+                case EnemyDeathDropWire.Message:
+                    return EnemyDeathDropWire.Valid(data, ProtocolRevision);
                 // P5-10：两个固定形状的加法型包（状态整份 / 累计量上报），长度与版本都按常量判。
                 case MsgMagnificenceState:
                     return data.Length == MagnificenceStateSize && data[7] == ProtocolRevision
