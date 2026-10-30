@@ -68,3 +68,6 @@ foreach ($mutation in $mutations) {
     Write-Output "MUTATION-CAUGHT $($mutation.Name)"
 }
 Write-Output "ENEMY-SHARD-FX-WIRE-EVIDENCE $run"
+# 每个变异体的正常结局就是非零退出（它必须让断言失败）。最后一个变异跑完后 $LASTEXITCODE
+# 仍停在那次「预期失败」上，脚本会把自己判成红。这里显式收尾，只有上面任何 throw 才是真失败。
+exit 0

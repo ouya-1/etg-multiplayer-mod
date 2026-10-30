@@ -49,6 +49,49 @@ namespace EtgMultiplayer
         private readonly List<int> deathDropDeathIdStale = new List<int>();
         private int deathDropLogLines;
         private bool deathDropHookLogged;
+        // #370 逐项判据的只读证据出口：`ETGM_DEATH_DROP_TRACE=1` 时每条事实打一行
+        // 「哪一具 / 哪一类附属物 / 索引 / 同机毫秒」。默认关闭，不改变捕获、发送与重放行为；
+        // 主机的行是「原生 OnPreDeath 真的甩出来了」，客机的行是「这一条被真的重放/没被重放」。
+        private static int deathDropTraceMode = -1;
+        private int deathDropTraceLines;
+
+        private static bool DeathDropTraceAll()
+        {
+            if (deathDropTraceMode < 0)
+            {
+                string value = null;
+                try { value = Environment.GetEnvironmentVariable("ETGM_DEATH_DROP_TRACE"); }
+                catch (Exception) { value = null; }
+                deathDropTraceMode = value == "1" ? 1 : 0;
+            }
+            return deathDropTraceMode == 1;
+        }
+
+        private void DeathDropTrace(string line)
+        {
+            if (!DeathDropTraceAll()) return;
+            if (deathDropTraceLines >= 4096) return;
+            deathDropTraceLines++;
+            LogBoth("[death-drop] " + line);
+        }
+
+        // 与碎片通道同一把尺子（系统启动毫秒数）：两端同一台机器上可直接相减。
+        private static uint DeathDropClock() { return unchecked((uint)Environment.TickCount); }
+
+        private static string DeathDropKindName(byte kind)
+        {
+            return kind == EnemyDeathDropWire.KindHelmet ? "helmet"
+                : kind == EnemyDeathDropWire.KindSpawnBones ? "bones" : "debris";
+        }
+
+        private string DeathDropGuidFor(ushort id)
+        {
+            EnemyState state;
+            if (enemyStates.TryGetValue(id, out state) && state != null
+                && !String.IsNullOrEmpty(state.guid)) return state.guid;
+            string guid = DeadEnemyGuid(id);
+            return String.IsNullOrEmpty(guid) ? "-" : guid;
+        }
 
         private static void InstallEnemyDeathDropHooks(Harmony harmony)
         {
@@ -515,6 +558,10 @@ namespace EtgMultiplayer
         {
             deathDropCaptured++;
             deathDropBatch.Add(record);
+            DeathDropTrace("tx id=" + record.id + " guid=" + DeathDropGuidFor(record.id)
+                + " kind=" + DeathDropKindName(record.kind) + "(" + record.kind + ")"
+                + " index=" + record.index + " hframe=" + record.hostFrame
+                + " tc=" + DeathDropClock());
             if (deathDropBatch.Count >= EnemyDeathDropWire.ChunkMax) FlushDeathDropBatch();
         }
 
@@ -563,7 +610,13 @@ namespace EtgMultiplayer
                     continue;
                 }
                 deathDropReceived++;
-                if (!ReplayDeathDrop(record, true))
+                bool replayed = ReplayDeathDrop(record, true);
+                DeathDropTrace("rx id=" + record.id + " guid=" + DeathDropGuidFor(record.id)
+                    + " kind=" + DeathDropKindName(record.kind) + "(" + record.kind + ")"
+                    + " index=" + record.index + " hframe=" + record.hostFrame
+                    + " ok=" + (replayed ? 1 : 0) + " pending=" + (replayed ? 0 : 1)
+                    + " tc=" + DeathDropClock());
+                if (!replayed)
                 {
                     if (deathDropPending.Count >= EnemyDeathDropWire.PendingMax)
                     {
@@ -737,6 +790,13 @@ namespace EtgMultiplayer
                 }
                 if (ReplayDeathDrop(deathDropPending[i], false))
                 {
+                    // 迟到的重放也要留一行：票面判据是「脱落阶段什么时候真的开始」，
+                    // 只记首次尝试会把「等了 N 帧才落地」写成「当场没落地」。
+                    EnemyDeathDropWire.Record late = deathDropPending[i];
+                    DeathDropTrace("rx-late id=" + late.id + " guid=" + DeathDropGuidFor(late.id)
+                        + " kind=" + DeathDropKindName(late.kind) + "(" + late.kind + ")"
+                        + " index=" + late.index + " hframe=" + late.hostFrame
+                        + " ok=1 pending=0 tc=" + DeathDropClock());
                     deathDropPending.RemoveAt(i);
                     deathDropPendingAt.RemoveAt(i);
                 }

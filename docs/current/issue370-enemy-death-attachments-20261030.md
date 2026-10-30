@@ -86,3 +86,122 @@
   两份逐 GUID 判定（`native-370d-pairs.json` / `native-370e-pairs.json`，共 34,909 B）、名单 TSV 与身份回执。
 - `etgm-370/build` 清理前约 245 MB，清理后 4,740,769 B。
 - `local/` 未直接删除；正式插件、游戏资源、存档、配置与 `.codegraph` 不在清理范围。
+
+## 2026-10-30 续：逐记录判据 + 碎片上限缺陷（native-370f）
+
+上一轮不勾碎片子票的理由是「没有逐帧取证」。本轮补的不是解释，是**判据本身**：给两条通道各加一个
+只读逐记录出口，把票面的「`OnPreDeath` 后 30 帧/500 ms 内进入脱落阶段」和「碎片数量取资源卡」
+变成可机械核对的量。
+
+### 产品改动（只加只读出口 + 一处真实上限缺陷）
+
+- `ETGM_DEATH_DROP_TRACE=1` → `[death-drop] tx|rx|rx-late id= guid= kind= index= hframe= [ok=] tc=`；
+  `ETGM_SHARD_TRACE=1` → `[shard] tx|rx|rx-late id= guid= cluster= object= hframe= [ok=] tc=`。
+  都是同一把时钟（`Environment.TickCount`），默认关闭，不改捕获、发送、重放任何一步。
+- **真实缺陷（已修）**：0x1B 主机每次死亡上限原为 8 条，而 Mimic 一族的资源卡 Σmax = 16。
+  `native-370f` 第二轮实测主机原生真的甩出 `fresh=13/10/10/13` 条，被截断到 8 条——客机必然比主机少画。
+  上限提到 16（与单包 ChunkMax 一致，一次死亡的事实正好一包发完），wire 格式不变。
+  新增只读计数 `ShardFxCapTruncated` 与 `[shard] truncated fresh= captured= cap=` 行，让「截断」永远可观测。
+  独立静态复核（opus，只读）**confirmed** 五项：常量 16/16、Mimic 族 Σmax=16（六簇 2,2,3,4,3,2）、
+  原生按 `Random.Range(minFromCluster, maxFromCluster+1)` 逐簇生成、重写后的循环只可能捕获更少不可能更多
+  （顺序与 `shardBurstsCaptured++` 语义未变）、离线断言在退回 8 时会失败。
+  复核同时指出一个边界并已核实：`16` 只界定**单个**碎片组件的一次爆发；本名单 21 个 prefab 都只有一个
+  `SpawnShardsOnDeath`（逐 prefab 直读 bundle 复核，>1 的有 0 个），所以对它们「一次死亡」与「一个组件」等价。
+
+### 资源卡（判据的分母，只读 dump）
+
+`build/goal-20261030/370-shard-cards.json`：从 `EtG_Data/StreamingAssets/Assets/enemies_base_001` 直读 21 个 GUID
+的 `SpawnShardsOnDeath.shardClusters`（内联序列化，簇数 / 每簇对象数 / `minFromCluster` / `maxFromCluster`）。
+例：Mimic 族六簇 `(1,2)(1,2)(1,3)(1,4)(1,3)(0,2)` → [5,16]；AngryBook/Bird/Parrot/Chicken 单簇 `(4,10)`；
+Mouser `(1,2)`；PedestalMimic `(3,5)(2,3)` → [5,8]；WallMimic `(2,3)(4,5)` → [6,8]。
+
+### 实机（native-370f，同机双端，候选源码树与主检出逐字节相同）
+
+名单 21 GUID、`spawned 21 / missing 0 / killed 21 / erased 0`。
+
+| 判据 | 读数 |
+|---|---|
+| 附属物 tx / 客机 rx | 3 / 3 |
+| 碎片 tx / 客机 rx | 111 / 111 |
+| 逐记录配对 | 114 配对，**0 未配** |
+| 配对时差（tx→rx） | min 0 / p50 0 / p90 0 / **max 16 ms**，越 500 ms 门限 0 条 |
+| 每具碎片数 vs 资源卡 | 15/15 落在 `[Σmin, Σmax]` 内，越界 0 |
+| 截断 | `truncated` 行 0 条 |
+
+逐子票（drop = 附属物配对条数，shard = 碎片配对条数，dmax = 最坏 tx→rx 毫秒）：
+
+| 子票 | GUID | drop | shard | dmax | 资源卡 |
+|---|---|---|---|---|---|
+| #125 红衣子弹 | `8bb5578f…` | 1 | 0 | 15 | 无 |
+| #126 骷髅子弹 | `336190e2…` | — | — | — | **N/A（无死亡控制器）** |
+| #126 骷髅子弹（戴盔） | `95ec774b…` | 1 | 0 | 0 | 无 |
+| #131 西部子弹 | `5861e5a0…` | 1 | 0 | 16 | 无 |
+| #135 怒书四色 | `c0ff3744…` | 0 | 5 | 0 | [4,10] |
+| #135 | `6f229356…` | 0 | 4 | 0 | [4,10] |
+| #135 | `a400523e…` | 0 | 7 | 0 | [4,10] |
+| #135 | `216fd3df…` | 0 | 8 | 0 | [4,10] |
+| #138 Bird | `ed37fa13…` | 0 | 5 | 0 | [4,10] |
+| #138 Parrot | `4b21a913…` | 0 | 5 | 0 | [4,10] |
+| #149 木/银/绿拟态 | `abfb4543…` | 0 | 10 | 0 | [5,16] |
+| #149 | `d8d651e3…` | 0 | 10 | 0 | [5,16] |
+| #149 | `2ebf8ef6…` | 0 | 15 | 0 | [5,16] |
+| #151 红/黑/鼠拟态 | `6450d201…` | 0 | 8 | 0 | [5,16] |
+| #151 | `ac9d3455…` | 0 | 8 | 0 | [7,10] |
+| #151 | `d8fd592b…` | 0 | 9 | 0 | [5,16] |
+| #154 基座拟态 | `796a7ed4…` | 0 | 5 | 0 | [5,8] |
+| #157 墙拟态 | `479556d0…` | **未观测** | **未观测** | — | [6,8] |
+| #205 Mouser | `be0683af…` | 0 | 2 | 0 | [1,2] |
+| #212 Chicken | `76bc4353…` | 0 | 10 | 0 | [6,10] |
+| #212 Snake | `1386da0f…` | — | — | — | **N/A（无死亡控制器）** |
+
+### 口径边界（不换算法，不用小延迟替代观测）
+
+- 票面写的是「`OnPreDeath` 后」，而上表的 dmax 是**产品捕获→客机重放**（tx→rx）。两者分开算过：
+  主机 `ROSTER-KILL` 到产品捕获之间是原生死亡链自己的等待（`OnDeathBehavior.deathType` 为 `Death` 时要等
+  `HealthHaver.OnDeath`，部分身体还有延迟协程），实测 0–1125 ms；这一段不归 0xD3/0x1B 管，也未被本通道改变。
+  通道自身的贡献就是 0–16 ms。
+- 因此本表证明的是「产品确实捕获到的每一条事实，客机都在 16 ms 内重放了对应的一条，数量落在资源卡内」，
+  **不是**「客机在主机 `OnPreDeath` 后 500 ms 内一定有东西出现」——后者还取决于原生死亡链本身何时触发碎片。
+- #157 WallMimic 本轮仍无任何逐记录行：它也失败了（`dead=1`），但 `bursts` 计数在它这一格前后没有变化，
+  即原生根本没走到 `HandleShardSpawns`。`SpawnShardsOnDeath.deathType=2`（`DeathAnimTrigger`，`triggerName="shards"`），
+  需要死亡动画里的 `shards` 事件帧才触发；这一具的动画资源在 bundle 里读不到 clip 表（`clips=0`），
+  **无法静态证明**它到底有没有这个事件帧。记为**未观测**，不判通过也不判失败。
+- #126 BulletSkeleton、#212 Snake：prefab 上没有任何死亡附属物组件（`HelmetController` /
+  `ExplosionDebrisLauncher` / `SpawnShardsOnDeath` / 死亡控制器全部缺席，本轮直读 bundle 复核），按 N/A 记，不算通过。
+
+### 分析器被独立复核 refuted，已按它点名的四处收紧
+
+第一版分析器（`b3075999…`）只遍历客机行配对，于是**主机捕获了、客机从未重放的事实完全不报错**；
+资源卡只比对客机重放数、且 `replayed == 0` 时整个检查被跳过；只有主机行的 GUID 也算「已观测」；
+帧门限只报告不使用（措辞与实际不符）。这四条都是静默跳过，正是票面禁止的，所以不能只记一笔。
+
+收紧后（`533d9206…`）：
+
+- 配对改**双向**：每个主机事实必须被一条客机行认领，一条客机行只认领一条；未认领的主机事实
+  记 `drop-not-replayed` / `shard-not-replayed` 并让整轮 `failed`。
+- 资源卡**两侧都比**：主机捕获数先比（`HOST_OUTSIDE_CARD`，正好覆盖「被上限截断」这种情形），
+  客机重放数再比（`OUTSIDE_CARD`），且不再因为 `replayed == 0` 跳过。
+- 「观测到」改为「客机真的重放过至少一条」；只有主机行的 GUID 一律进 `unobserved`。
+- 注释改成实情：门限只用 500 ms，并写清为什么这不放宽票面要求。
+
+自测从 10 项扩到 20 项，并对四个收紧点各做一条变异控制——把任一处退回旧行为，自测立刻红
+（实测四条全部 KILLED）。收紧过程中还发现并删掉了一处**永远为假的冗余守卫**（配对范围已由 bisect 限死），
+不留没人能杀死的死代码。
+
+### 结论
+
+碎片 14 项拿到了判据并全部落在资源卡区间内、延迟 ≤16 ms；#157 WallMimic 仍未观测；
+#126 BulletSkeleton 与 #212 Snake 的「半张」按 N/A。**本轮仍不勾子票**：勾选口径要求
+「`OnPreDeath` 后 500 ms」这一条真的被观测，而上表证明的是通道侧，不是原生死亡链侧。
+把这条拆清楚之后，下一轮要么按帧观测死亡链触发点，要么在票面明确改用「捕获→重放」口径——
+这属于改判据，不由我单方面降低。
+
+### 身份
+
+- 候选工作树 `etgm-370f`（`wt/370f-trace`，从 `main` `c2f41f1e` 起）
+- `src/EtgMultiplayerEnemyDeathDrop.cs` `25d952aebbf60e09…`
+- `src/EtgMultiplayerEnemyShardFx.cs` `6e68601623abc88d…`
+- `tests/analyze_enemy_death_drop_trace.py` `533d9206a5b2e6d3…`（收紧前为 `b3075999877f6d34…`）
+- 说明：上面 `native-370f` 的读数是用**收紧后**的分析器对同一份保留摘录复算的；两版在 114 条配对、时差与资源卡上结论一致，差别只在「未重放事实 / 只有主机行的 GUID」现在会让整轮红。
+- `tests/EnemyShardFxWireTests.cs` `39d8af96339b2b9e…`、`tests/test_enemy_shard_fx_wire.ps1` `6012b755035eb01c…`
+- 候选 DLL `c0c05788df771db4…`（DLL 字节不可复现，身份以源码树为准）

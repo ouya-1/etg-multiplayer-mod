@@ -20,7 +20,10 @@ namespace EtgMultiplayer
     //   记录 24B：id u16@0 | cluster u8@2 | object u8@3
     //            | forceX i16@4 | forceY i16@6 | spawnX i16@8 | spawnY i16@10
     //            | hostFrame u32@12 | hostUtcMs u32@16 | 保留 u32@20
-    // 主机每次死亡受 PerDeathMax=8 / 每包 ChunkMax=16 / pending PendingMax=256 有界。
+    // 主机每次死亡受 PerDeathMax=16 / 每包 ChunkMax=16 / pending PendingMax=256 有界。
+    // PerDeathMax 必须 ≥ 资源卡允许的最大一次死亡碎片数：Mimic 一族 Σmax=16（`shardClusters` 六个簇
+    // 各 1..4），原值 8 会在主机侧就截断掉第 9 条以后，客机看到的分明比原生少（#370 native-370f
+    // 实测 fresh=13 captured=8）。上限取 16 与单包上限一致，一次死亡的事实正好一包发完。
     // 客机按 record 重放：用本端同 prefab 的原生 SpawnManager.SpawnDebris + DebrisObject.Trigger
     // （自身 heightOffGround/rotationMultiplier/inertialMass），簇/对象索引必须命中本端资源卡。
     public partial class EtgMultiplayerPlugin
@@ -30,7 +33,7 @@ namespace EtgMultiplayer
         private const int EnemyShardBurstRecordSize = 24;
         private const int EnemyShardBurstMaxRecords =
             (WireProtocol.MaxInnerPayload - EnemyShardBurstHeaderSize) / EnemyShardBurstRecordSize;
-        private const int EnemyShardBurstPerDeathMax = 8;
+        private const int EnemyShardBurstPerDeathMax = 16;
         private const int EnemyShardBurstChunkMax = 16;
         private const int EnemyShardBurstPendingMax = 256;
         private const float EnemyShardBurstForceUnits = 100f;
@@ -78,6 +81,42 @@ namespace EtgMultiplayer
         private int shardReplayFrameMax;
         private long shardBurstLogLines;
         private bool shardHookLogged;
+        // #370 逐项判据的只读证据出口：`ETGM_SHARD_TRACE=1` 时每条碎片事实打一行
+        // 「哪一具 / 第几个簇 / 第几个对象 / 同机毫秒」。默认关闭，不改变捕获、发送与重放行为。
+        private long shardCapTruncated;
+        private static int shardTraceMode = -1;
+        private int shardTraceLines;
+
+        private static bool ShardTraceAll()
+        {
+            if (shardTraceMode < 0)
+            {
+                string value = null;
+                try { value = Environment.GetEnvironmentVariable("ETGM_SHARD_TRACE"); }
+                catch (Exception) { value = null; }
+                shardTraceMode = value == "1" ? 1 : 0;
+            }
+            return shardTraceMode == 1;
+        }
+
+        private void ShardTrace(string line)
+        {
+            if (!ShardTraceAll()) return;
+            if (shardTraceLines >= 4096) return;
+            shardTraceLines++;
+            LogBoth("[shard] " + line);
+        }
+
+        private static uint ShardClock() { return unchecked((uint)Environment.TickCount); }
+
+        private string ShardGuidFor(ushort wireId)
+        {
+            EnemyState state;
+            if (enemyStates.TryGetValue(wireId, out state) && state != null
+                && !String.IsNullOrEmpty(state.guid)) return state.guid;
+            string guid = DeadEnemyGuid(wireId);
+            return String.IsNullOrEmpty(guid) ? "-" : guid;
+        }
 
         private static short QuantizeShardForce(float value)
         {
@@ -215,7 +254,11 @@ namespace EtgMultiplayer
             List<DebrisObject> all = StaticReferenceManager.AllDebris;
             if (all == null) return;
             int captured = 0;
-            for (int i = 0; i < all.Count && captured < EnemyShardBurstPerDeathMax; i++)
+            // 上限仍存在（每次死亡 16 条，与单包上限一致），但必须盖住资源卡允许的最大值。真的截断时，
+            // 客机拿到的碎片就比原生少，而「少了几条」在汇总计数里看不出来；这里只读地数出被截断的条数，
+            // 让判据能回答「资源卡说 10 条、客机画了 8 条」这类差。
+            int fresh = 0;
+            for (int i = 0; i < all.Count; i++)
             {
                 DebrisObject debris = all[i];
                 if (debris == null || debris.gameObject == null) continue;
@@ -224,6 +267,8 @@ namespace EtgMultiplayer
                 byte objectIndex;
                 if (!plugin.ResolveShardSlot(__instance, debris, clusterCount,
                     out clusterIndex, out objectIndex)) continue;
+                fresh++;
+                if (captured >= EnemyShardBurstPerDeathMax) continue;
                 Vector3 force = plugin.ShardTriggerForce(debris);
                 Vector3 position = debris.transform.position;
                 EnemyShardBurstRecord record = new EnemyShardBurstRecord();
@@ -241,12 +286,22 @@ namespace EtgMultiplayer
                 plugin.shardBurstsCaptured++;
                 captured++;
             }
+            if (fresh > captured)
+            {
+                plugin.shardCapTruncated += fresh - captured;
+                plugin.ShardTrace("truncated id=" + wireId + " guid=" + plugin.ShardGuidFor(wireId)
+                    + " fresh=" + fresh + " captured=" + captured + " cap=" + EnemyShardBurstPerDeathMax
+                    + " tc=" + ShardClock());
+            }
             if (captured > 0) plugin.FlushShardBurstBatch();
             plugin.LogShardCaptureOnce(captured);
         }
 
         private void CaptureShardRecord(EnemyShardBurstRecord record)
         {
+            ShardTrace("tx id=" + record.id + " guid=" + ShardGuidFor(record.id)
+                + " cluster=" + record.cluster + " object=" + record.objectIndex
+                + " hframe=" + record.hostFrame + " tc=" + ShardClock());
             shardBurstBatch.Add(record);
             if (shardBurstBatch.Count >= EnemyShardBurstChunkMax) FlushShardBurstBatch();
         }
@@ -346,7 +401,12 @@ namespace EtgMultiplayer
                     continue;
                 }
                 shardRecordsReceived++;
-                if (!ReplayShardRecord(record))
+                bool shardReplayed = ReplayShardRecord(record);
+                ShardTrace("rx id=" + record.id + " guid=" + ShardGuidFor(record.id)
+                    + " cluster=" + record.cluster + " object=" + record.objectIndex
+                    + " hframe=" + record.hostFrame + " ok=" + (shardReplayed ? 1 : 0)
+                    + " pending=" + (shardReplayed ? 0 : 1) + " tc=" + ShardClock());
+                if (!shardReplayed)
                 {
                     if (shardBurstPending.Count >= EnemyShardBurstPendingMax)
                     {
@@ -464,7 +524,13 @@ namespace EtgMultiplayer
                     shardDropped++;
                     continue;
                 }
-                if (ReplayShardRecord(PendingToRecord(pending), false)) shardBurstPending.RemoveAt(i);
+                if (ReplayShardRecord(PendingToRecord(pending), false))
+                {
+                    ShardTrace("rx-late id=" + pending.id + " guid=" + ShardGuidFor(pending.id)
+                        + " cluster=" + pending.cluster + " object=" + pending.objectIndex
+                        + " hframe=" + pending.hostFrame + " ok=1 pending=0 tc=" + ShardClock());
+                    shardBurstPending.RemoveAt(i);
+                }
             }
         }
 
@@ -492,6 +558,7 @@ namespace EtgMultiplayer
         public static long ShardFxDropped { get { return Instance == null ? 0 : Instance.shardDropped; } }
         public static int ShardFxReplayFrameMax { get { return Instance == null ? 0 : Instance.shardReplayFrameMax; } }
         public static long ShardFxInvalid { get { return Instance == null ? 0 : Instance.shardInvalid; } }
+        public static long ShardFxCapTruncated { get { return Instance == null ? 0 : Instance.shardCapTruncated; } }
         public static int ShardFxRecordSize { get { return EnemyShardBurstRecordSize; } }
         public static int ShardFxRecordMax { get { return EnemyShardBurstMaxRecords; } }
         public static int ShardFxHeaderSize { get { return EnemyShardBurstHeaderSize; } }

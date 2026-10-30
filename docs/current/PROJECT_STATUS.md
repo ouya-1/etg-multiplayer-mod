@@ -71,6 +71,24 @@
   两个客户端窗口空白的 GUID 记未覆盖。11 张子票本轮勾 3 张。
 - 详见 [#370 记录](issue370-enemy-death-attachments-20261030.md)，读数在同名 JSON。
 
+## 2026-10-30（续二）：#370 逐记录判据落地，并修掉 0x1B 每次死亡上限缺陷
+
+- **补齐判据**（不是补齐解释）：两条通道各加只读逐记录出口 `ETGM_DEATH_DROP_TRACE` / `ETGM_SHARD_TRACE`
+  （`[death-drop]` / `[shard]` 的 `tx|rx|rx-late` 行，同一把 `Environment.TickCount` 时钟，默认关闭），
+  新增 `tests/analyze_enemy_death_drop_trace.py` 做 guid+kind+index / guid+cluster+object 配对与资源卡核对。
+- **真实缺陷（已修）**：0x1B 主机每次死亡上限 8 条 < Mimic 一族资源卡 Σmax=16。
+  `native-370f` 实测主机原生甩出 `fresh=13/10/10/13` 条被截断成 8 条，客机必然少画。
+  上限提到 16（= 单包 ChunkMax），wire 不变；新增只读 `ShardFxCapTruncated` 计数。
+- **资源卡**：从 `enemies_base_001` 直读 21 个 GUID 的 `SpawnShardsOnDeath.shardClusters`
+  （`build/goal-20261030/370-shard-cards.json`）。Mimic 族 [5,16]、AngryBook/Bird [4,10]、Mouser [1,2] 等。
+- **实机**（`native-370f`，21/21 生成与击杀）：附属物 3/3、碎片 **111/111**，**114 条逐记录配对、0 未配**，
+  时差 **max 16 ms**，**15/15 具碎片数落在资源卡区间**，截断行 0。
+- **口径写清**：票面「`OnPreDeath` 后 500 ms」与实测的「捕获→重放 ≤16 ms」不是同一段——
+  主机 `ROSTER-KILL` 到产品捕获之间是原生死亡链自己的等待（实测 0–1125 ms），不归本通道管。
+  所以**仍不勾子票**：不把通道侧结论当成原生死亡链侧的观测。
+- #157 WallMimic 仍无逐记录行（原生没走到 `HandleShardSpawns`）；#126 BulletSkeleton、#212 Snake 资源里
+  没有任何死亡附属物组件，按 N/A。
+
 ## 2026-10-30：#369 通用子动画器通道实现合入（不关闭）
 
 - **#369（合入实现，保持 open）**：新增 `0xD2` 通用子动画器通道，协议升到 145；非 Boss 敌人 prefab 的

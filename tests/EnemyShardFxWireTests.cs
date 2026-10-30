@@ -117,7 +117,11 @@ public static class EnemyShardFxWireTests
         Check(ConstInt("EnemyShardBurstHeaderSize") == 8, "header is 8 bytes");
         Check(ConstInt("EnemyShardBurstRecordSize") == 24, "record is 24 bytes");
         Check(ConstInt("EnemyShardBurstMaxRecords") == 48, "MaxRecords=(1164-8)/24=48");
-        Check(ConstInt("EnemyShardBurstPerDeathMax") == 8, "per-death bound is 8");
+        // #370：每次死亡上限必须 ≥ 资源卡允许的最大碎片数（Mimic 一族 Σmax=16），
+        // 否则主机侧就截断，客机画的比原生少。
+        Check(ConstInt("EnemyShardBurstPerDeathMax") == 16, "per-death bound covers the largest shard card (16)");
+        Check(ConstInt("EnemyShardBurstChunkMax") >= ConstInt("EnemyShardBurstPerDeathMax"),
+            "one death's facts fit in a single chunk");
         Check(ConstInt("EnemyShardBurstChunkMax") == 16, "per-packet chunk bound is 16");
         Check(ConstInt("EnemyShardBurstPendingMax") == 256, "pending bound is 256");
 
