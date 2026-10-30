@@ -1,0 +1,79 @@
+# #318 Treadnaught 排气与舱盖通道（2026-10-30，WIP）
+
+## 当前身份与边界
+
+主检出/远端接受基线为 `461f26107915b6a3f654f8d1890f90224e56d269`。实现尚在隔离候选 `../mm_tread318_after`，没有合入、永久部署或发布；协议150/0.150.0仅为候选版本。已结束资源诊断对象的暂存 tree `7dfa47d8dd64d6d765e62ca7cc1b383571fc35ec`，patch SHA256 `7b609b761a06258fbf18a14910d5f3ff6951817ecec9ba19216c60d99997861a`，产品 SHA256 `ec134f4c120e8c42b37250bdc0eb012adb993b6eb645adc0154256ca151c1e30`。本票保持open。
+
+新0xD5只传主机实际排气flags与飞舱盖/pop精灵姿态、帧、缩放和资源身份；客机为脱离AI/动画事件的纯视图。0xAD语义未改。任何接收计数、编译通过或旧#88 wrapper的presentationPassed不能替代真实呈现。
+
+## 已结束原生窗口
+
+| 轴 | 修前 | 首次修后 |
+|---|---|---|
+| 排气 | 客机只有emission=1，未观察停发射；failed | 620稳定配对/210失配、212可见粒子样本；failed |
+| 飞舱盖 | A9/B0可见；failed | A9/B4，layer22/frame29，客机4位置/4缩放；仅采样轴passed |
+| pop | A24/B0可见；failed | A22/B0，主机frame596–602；failed |
+
+两轮native入口exit0，独立分析均exit1；source/input/index前后无漂移，游戏进程已结束。900秒是预算，实际每窗约130秒。只为100ms量具，不证明像素、随机粒子轨迹或性能。修后210失配按主机renderer分层为190持续关闭、16跨边沿、4持续可见；原失败判据未改低。
+
+## 独立核验与新诊断
+
+首帧空材质/空shader未enroll的停发射路径已修，212检查/0失败、10完整mutation均被杀死、12接线负控通过；独立静态确认仅覆盖该修正。另有已确认条件性反例：捕获可见源解析失败时整帧return，排气也不发送；客机距最后成功Accept超过.35s即Hide。不能把missing49乘.05推时长，也不能据此归因全部210失配或确认layer/collider根因。
+
+新诊断只读资源、当前owner可见/就绪/死亡字段及捕获sprite引用，保留原验收。最新独立编译三条exit0：夹具49项自证实际PASS；runner139源、0 errors/154 warnings；原analyzer7/7。只读/接线已静态确认；缓存新增前拒绝>=256、捕获仅限当前bindId的两处修订另经独立静态确认，不外推为专门执行或原生通过。新的资源诊断窗已结束：native exit0/原analysis exit1，排气854/636样本、620稳定配对/212失配，飞舱盖A10/B4采样passed，pop A20/B0仍failed。资源A15/B3行，owner A427/B335行；实际错误文件两端均未生成，原audit未记录错误。本窗主机最后tx1023/missing52、客机rx457/apply423/stale4/flyer8/pop0；前12条host-sprite-resource已保留，但不将52全归同一理由。
+
+真正captured的pop源layer22，A/B作者prefab层0，材料key同为963843722、colliderNone。独立核验确认layer比较在其他资源检查前必拒绝这组输入，不声称唯一根因或所有排气问题。本轮产品修正只允许Pop已观察的原生layer22，同时保留作者层与不相关层拒绝；正负控及复原旧拒绝的mutation已补。新冻结tree2badc6913dcec3de5b848f5d37411190462a07a7/patcha718fb64508869c6de4646c0c3164df6e8a03fecbcac7172b42540825c242d5d已实际通过完整八门：baseline214/0、11个mutation全部compile0/完整214项execute1且命中预期FAIL、12接线负控；独立静态确认仅该单条件及执行证据。实际新DLL `7ecb638d7bcd018c6423c4e090898ff78496f2e75d451339e4aaf1dffd18a7f9`，原生专用身份另绑定该DLL；新层修正窗（after-resource-v5）已结束：native 138.07秒/exit0，原analysis exit1；排气864/635样本、619稳定配对/214失配，飞舱盖A10/B4、4位置/4缩放采样passed，pop A12/B0仍failed。资源A14/B3、owner A432/B340，两端audit错误文件均未生成。主机最终tx1023/missing43、客机rx458/apply428/missing5/stale4/flyer8/pop0；host-sprite-resource仍出现，不据通用理由推定下一个具体guard。源/index/input与新DLL一致。该修正后失败轴集合未缩小，记本产品修复循环一次无进展，不重跑同候选。结束的编译副本5892752→63046 B，回收5829706；suite自清理另回收2005452 B，保留轻量JSON/主执行rawlogs、必要源码和新DLL。
+
+## 清理与证据退役
+
+修前521569802→9873592 B，回收511696210；首次修后516295949→9868855 B，回收506427094。清理脚本首次算术错误BLOCKED、0删除，两份失败回执保留；修正使用新v2回执。新原生资源诊断518123032→9972198 B，回收508150834，保留新resources/owner TSV及身份。层修正v5本轮527223921→9834285 B，回收517389636（1328文件）；加载复制件SHA已核对为7ecb…，仅为复制件身份而非逐进程模块认证。保留实际三份量具、状态/错误存在性记录、计数器带原行号及来源SHA、必要基线与回退。资源诊断编译四轮依次回收159182、5776193、5826811、5826861 B；各自JSON、源/输入身份和主执行raw stdout/stderr保留。
+
+完整游戏日志、重复截图/其他轴逐帧序列、加载/编译复制件已退役；实际#318双端TSV、最小带原行号诊断、轻量JSON、代表截图、当前基线DLL、实际源码和必要依赖保留。存档/配置、正式插件、游戏资源、.codegraph、local未动。旧完整回放不保证复原，不改写历史manifest，也不把删除输入后的未执行检查记为通过。
+
+本地轻量证据位于 `build/goal-20261030/issue318-treadnaught`：native-before-checker、native-after-checker、audit-checker至audit-checker4、after-resource4-identity、对应cleanup回执。它们是本地开发证据，不提交原始游戏日志/程序集/生成二进制。
+
+## 继续
+
+读取新窗A/B resources/owner TSV及audit-errors，核对主机真正captured的pop资源和隐藏/可见排气时段；必要时修产品并重新冻结、编译、独立核验、实机。之后更新本记录/台账、review明确路径并经PR同步，不能在本WIP直接关闭#318。
+
+## 默认剪辑与隐藏排气补证
+
+已定位并补齐两条限定证据：
+
+1. 正式作者资源只读检查（不开Unity/游戏）实际两次exit0、约2.71/2.56秒；五个资产输入及候选/source/index前后SHA一致。TankTreaderController.hatchPopVfx严格外层1、内层1、slot(0,0) PPtr指向VFX_BossStatue_Die。唯一sprite的默认clip95（Boss_Statue_Die_VFX）只有7帧597/599/602/601/600/598/596，挂在195clips/1350帧的共享库。独立代码核验确认该真实作者库与全库512限制不兼容；早一份扁平化数据缺1×1前置，曾为unverifiable，本次实际结构补证后才确认。不能据此断言v5唯一根因或认证进程库未被改写。
+
+2. 独立代码核验确认主机Sample在IsGone=true而health未死亡时，会把Map取得的真实排气flags全清0。v5原样复算619稳定配对/214失配，其中188行host IsGone=true/render0且B CanCreate=false，另4行双方正常/render1。不同限制分开记录，不将静态反例升格为全部214行运行因果，不改原分析器、不手写IsLoading或放松全局创建门槛。
+
+候选限定修正已准备并冻结：仅使用作者默认clip的集合目录（不播放native动画，仍保留512帧/8集合/资源冲突及layer guards）；存活但IsGone的主机PS保留实际flags，死者仍抑制。增加共享1350/默认7的正控、歧义/未知默认clip/513帧负控与恢复错误的mutation。新tree bfd2ed917c2e9144bdd69c1a0c003a128934959f / patch7fc0c6e854ede6049e5d11eec734e3b3544bcfb52e1a453cfc99fa13139d6fae，全部14交付路径staged；完整八门检查中，尚不声称修后通过，未合入/永久部署。
+
+核验模型边界单列：代理实际环境声明claude-opus-5[1m]，不能认证指定Opus5.5。代码verdict与身份限制分开，指定模型流程记UNVERIFIABLE，不伪报模型或写成指定流程全通过。
+
+两轮离线读取结束：临时Pillow11.3.0目标目录及其生成缓存已退役，15703664→0 B，回收15703664；保留只读脚本、命令/输入/结果SHA、原数据与补证JSON、必要源码和DLL基线。第一次清理辅助脚本因转义把路径写成TAB而BLOCKED/0删除；失败收据未改，实际结构补证阶段继续使用该必要输入，结束后按修正的实际绝对路径重新核验owner/reparse/消费者再退役。全局Python依赖、local、正式插件、游戏资源、存档/配置未动；下次离线读取需按回执固定配方重建临时Pillow目标。
+
+### 两轮离线修正的失败记录
+
+- **v6**（tree bfd2ed91…/patch 7fc0c6e8…）：八条外层检查 7 条 exit0，presentation-offline exit1。真实 baseline 220 checks / 3 failures，均为新增动画资源负控。原因是夹具在 prefab 上新建了第二个 `tk2dSpriteAnimator`，而产品 `GetComponent` 读第一个；不是产品解析失败。14 个 mutation 与 12 个接线负控因此未执行，不记通过。结束输出 5,879,267→51,935 B，回收 5,827,332。
+- **v7**（tree 5b73b1ff…/patch a07d3539…）：baseline 实际 220/0 通过；但 `declared-clip` mutation 用 `clips[1]` 在单剪辑库越界抛 `IndexOutOfRangeException`，脚本在首个 UNEXPECTED 止损，后续 6 个 mutation 与全部接线负控未执行。已完整执行并 killed 的 8 个 mutation 中，`native-pop-layer` 同时触发声明剪辑正控，说明该正控在 baseline 已被覆盖。结束输出 5,886,024→57,443 B，回收 5,828,581。mutation 改为取最后一剪辑后重新冻结为 catalog3。
+
+### after-resource-v9（默认剪辑 + 隐藏期采样修正后实机）
+
+默认剪辑与隐藏期采样修正后的实机窗（after-resource-v9）已结束：native 142.60 秒/exit0，原 analysis exit1，三轴 exhaust failed / flyer passed / pop passed，allThreeObserved=false，productAcceptance=false。判据未改。
+
+| 轴 | 本轮实际 |
+|---|---|
+| 排气 | 主机 858 / 客机 624 样本；598 稳定配对、204 失配；双方都见到 0 和 1 |
+| 飞舱盖 | 主机 9 / 客机 10 可见；共享 layer22/frame29；客机 10 个位置、10 个缩放 |
+| pop | 主机 24 / 客机 6 **真实可见**；共享 [22,596][22,597][22,598][22,599][22,601] |
+
+pop 首次真正出现在客机：B 末段有 5 条 pure pop 行 `EtgmTreadnaught_37_2_0`，layer22、VFX Collection 002、frames 597/599/601/598/596；B 计数器 rx465/apply435/flyer18/pop10。飞舱盖此前已 passed，本轮复现。
+
+排气 204 个失配的分层（主会话用本窗 A/B TSV 原样复算，未改原分析器）：
+
+- 204 全部是 host=1/client=0，来源只有 exhaust1 与 exhaust2 的 `VFX_TankFart(Clone)`，各 102。
+- 失配时间跨度为客机首批样本起 0–11.13 秒，2 秒分桶 34/38/38/36/38/20。
+- 该区段 A（主机）IsGone=true、renderer=0；B（客机）`CanCreateEnemyDummies()` 为 false，视图被 Clear/Hide。两端都不绘制任何排气。
+- 只统计“主机实际渲染且未消失、客机门控开启”的稳定配对：v9 为 390 配对、390 一致、0 失配，客机可见排气样本 195；同口径 v4 为 414/408（6 失配）、v5 为 407/403（4 失配）。即本次修正把可见窗口内的真实失配清零，剩余 204 全部位于两端皆不可见的时段。
+
+结论边界：原分析器对排气只比较 emission，不比较 renderer，因此把“主机未绘制、客机已按门控隐藏”的时段也计为失配。若要该轴按现判据通过，客机必须在主机隐藏期继续镜像一个不可见的发射器，而客机此时正因 `CanCreateEnemyDummies()` 关闭而销毁视图。这属于既有门控/生命周期语义，不能靠调低阈值或手写 IsLoading 解决；本轮不据此宣称排气通过，也不改原判据。
+
+身份与清理：候选 tree 2f1fd3e384eb72d48f1eb7a49003f2be3016e6c4 / patch 7fe098ace87d9ceee8aff4c81244c7293692de1b7ab900c7fac0a1e7f4041f36，产品 DLL 39e8d7820c27a1a116781a77c1566f40e897b0ae5232621de5d2f2fd3fe50232（4708864B），前后 source/input/index/DLL 一致，EtG 启动前与结束均 0，双端 finalization failures=[]、disposed=true。本窗结束后立即清理 522508673→9833700 B，回收 512674973（1324 文件）；保留双端 visual/resources/owner TSV、audit-status 原文、末条计数器、最小诊断 JSON 与身份回执。离线上轮 after-catalog3 已实际 220 checks/0 failures、14 mutation 全 killed、12 接线负控通过，仅作离线证据。
