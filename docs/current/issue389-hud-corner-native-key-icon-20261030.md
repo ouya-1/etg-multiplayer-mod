@@ -130,15 +130,16 @@
 |---|---|---|
 | `etgm-370/build/native-389{a..j}` | 10 个运行目录 | 698,713,416 B |
 | `etgm-370/build/probe389{a..e}` | 5 个 CompileOnly 目录 | 27,998,354 B |
-| `multiplayer_mod/build/{hud-corner,system-clock,version-badge}-*` 旧轮次 | 22 个 | 10,736,683 B |
+| `multiplayer_mod/build/{hud-corner,system-clock,version-badge}-*` 旧轮次 | 26 个 | 11,572,768 B |
 | `goal-20261030/issue389/save{A,B}` 私有存档副本（两轮各 2） | 4 | 1,397,832 B |
-| **合计** | | **738,147,369 B** |
+| `goal-20261030/` 下被取代的逐轮回执 | 60 个文件 | 386,516 B |
+| `goal-20261030/` 下被取代的对照裁图 | 4 张 | 157,187 B |
+| **合计** | | **740,226,073 B** |
 
 保留：
 
-- `build/goal-20261030/issue389/`：三份逐画面读数 JSON（`389-corner-readings` / `389i-corner-readings` /
-  `389j-swapped-size-readings`，含 `UI-SCAN`/`UINET-HIDE` 原始行）+ 6 张裁图（改动前/改动后 1080 与 540、
-  对照隐藏一张、暂停页 540 一张），共 83,170 B。
+- `build/goal-20261030/issue389/`：`389-candidate-identities.json`（九轮候选身份合成一份）+ 三份逐画面读数
+  JSON（含 `UI-SCAN`/`UINET-HIDE` 原始行）+ 5 张裁图（改动前/改动后 1080 与 540、对照隐藏），共 90,236 B。
 - 三套离线测试各自**最新一轮**的输出目录，其余轮次按其自身「只留轻量结论」的约定删除。
 - 轻量回执 `docs/current/issue389-hud-corner-evidence-20261030.json`（入库）。
 

@@ -74,12 +74,12 @@
   "nativeBytesReclaimed": 698713416,
   "probeCompileDirsRemoved": 5,
   "probeBytesReclaimed": 27998354,
-  "offlineTestDirsRemoved": 22,
-  "offlineBytesReclaimed": 10736683,
+  "offlineTestDirsRemoved": 26,
+  "offlineBytesReclaimed": 11572768,
   "privateSaveCopiesRemoved": 4,
-  "totalBytesReclaimed": 738147369,
+  "totalBytesReclaimed": 740226073,
   "kept": [
-   "multiplayer_mod/build/goal-20261030/issue389/ (3 readings JSON + 6 crops, 83,170 B)",
+   "multiplayer_mod/build/goal-20261030/issue389/ (4 JSON + 5 crops, 90,236 B): 389-candidate-identities.json (one entry per run), three per-page reading files, and the before/after/hide crops",
    "multiplayer_mod/build/{hud-corner,system-clock,version-badge}-* latest result directory each"
   ],
   "notTouched": [
@@ -88,7 +88,9 @@
    "saves and config",
    ".codegraph",
    "game-shipped assemblies"
-  ]
+  ],
+  "looseReceiptsRemoved": 60,
+  "looseReceiptBytesReclaimed": 543703
  },
  "verificationBoundaries": [
   "Static screenshots at two moments (foyer idle, pause after the open animation settles) - not every frame of the pause open animation.",
