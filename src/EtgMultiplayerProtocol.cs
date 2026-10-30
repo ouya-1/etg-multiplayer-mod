@@ -576,7 +576,11 @@ namespace EtgMultiplayer
         // 145（2026-10-30：#369 通用敌人子动画器）：新增 0xD2（State/UnreliableNoDelay，8B 头/32B 记录/≤36 条），
         // 主机按预制体槽位同步联网非 Boss 敌人根以外的 tk2dSpriteAnimator（clip/帧/播放/可见/翻转/局部变换）；
         // 旧 144 端握手/字节拒收，不静默混跑。
-        public const byte Revision = 145;
+        // 146（2026-10-30：#370 通用敌人死亡附属物）：新增 0xD3（Event/ReliableNoNagle，8B 头/24B 记录/≤48 条），
+        // 主机把原生 HelmetController.OnPreDeath 与 ExplosionDebrisLauncher.Launch 真的产生的 debris 作为事实发出，
+        // 客机用本端同一 prefab 重放原生 SpawnManager.SpawnDebris + DebrisObject.Trigger；
+        // 旧 145 端握手/字节拒收，不静默混跑。
+        public const byte Revision = 146;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

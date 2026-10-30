@@ -1,0 +1,183 @@
+using System;
+
+namespace EtgMultiplayer
+{
+    // #370：通用「敌人死亡附属物」事实通道（加法型，主机 → 全体，Event/ReliableNoGap）。
+    //
+    // 原生死亡链在 `HealthHaver.OnPreDeath` 上挂了两类**附属物**：`HelmetController` 把头盔
+    // （`helmetEffect` 预制体）以 `finalDamageDirection.normalized * helmetForce` 甩出，其它
+    // `OnPreDeath` 组件（`ExplosionDebrisLauncher`、`SpawnShardsArbitrary` 一类）也各自甩出
+    // `DebrisObject`。这些对象在客机副本上不会出现：副本的 MonoBehaviour 全关，死亡表现由
+    // `ReplayEnemyDeathVisuals` 自己重放，它只放死亡剪辑/尸体，不含附属物。
+    //
+    // 本通道只携带**事实**：哪一具（线上 id）、哪一类附属物、索引、量化触发力、量化位置、主机帧。
+    // 线上不携带对象引用、不携带预制体；接收端按本端同一具尸体的 prefab 重新取组件并调用原生
+    // `SpawnManager.SpawnDebris` + `DebrisObject.Trigger`（不跑伤害/物理权威，不新增死亡判定）。
+    //
+    // 布局（真源就是本文件，tests/EnemyDeathDropWireTests.cs 离线复算）：
+    //   头 8B：[0..3] magic | [4] 0xD3 | [5] count（1..MaxRecords）| [6] revision | [7] 保留 0
+    //   记录 28B：id u16@0 | kind u8@2 | index u8@3 | forceX/forceY i16@4/6（×100）
+    //            | spawnX/spawnY i16@8/10（×16）| height u16@12（×1000，DebrisObject.Trigger 的第二参）
+    //            | spin i16@14（×100，角度速度修饰）| hostFrame u32@16 | hostUtcMs u32@20
+    //            | nameHash u32@24（预制体 GameObject 名的 FNV-1a，两端对不上就记 missing，绝不换个预制体顶上）
+    // 索引的含义按 kind 分开：头盔是 HelmetController 在 GetComponentsInChildren 里的位置，其余是该敌人
+    // 摊平后的 debrisSources 下标。两端用同一个枚举函数算，nameHash 是第二道闸。
+    // 逐死亡有界：PerDeathMax=8 / 每包 ChunkMax=8 / 待重放 PendingMax=128。
+    // kind：0 = 头盔脱落（HelmetController），1 = 通用死亡附属物（其它 OnPreDeath 甩出的 debris）。
+    // 反量化后的高度/旋转修饰在做客机重放时**只用本端 prefab 自己的值兜底**：如果主机值等于默认，
+    // 接收端使用本端组件的 `helmetForce`/`heightOffGround`/`rotationMultiplier`（同 prefab 应相同），
+    // 主机值只在非默认时覆盖（例如夹具改过 prefab）。
+    public static class EnemyDeathDropWire
+    {
+        public const byte Message = 0xD3;
+        public const int HeaderSize = 8;
+        public const int RecordSize = 28;
+        public const int MaxRecords = (WireProtocol.MaxInnerPayload - HeaderSize) / RecordSize;
+        public const int PerDeathMax = 8;
+        public const int ChunkMax = 8;
+        public const int PendingMax = 128;
+        public const float ForceUnits = 100f;
+        public const float SpawnUnits = 16f;
+        public const float HeightUnits = 1000f;
+        public const float SpinUnits = 100f;
+
+        public const byte KindHelmet = 0;
+        public const byte KindDebris = 1;
+        public const byte KindMask = KindHelmet | KindDebris;
+
+        public struct Record
+        {
+            public ushort id;
+            public byte kind;
+            public byte index;
+            public short forceX;
+            public short forceY;
+            public short spawnX;
+            public short spawnY;
+            public ushort height;
+            public short spin;
+            public uint hostFrame;
+            public uint hostUtcMs;
+            public uint nameHash;
+        }
+
+        // 预制体名的身份（FNV-1a，32 位）。0 是保留值（空名），所以空名一律不匹配。
+        public static uint NameHash(string name)
+        {
+            if (String.IsNullOrEmpty(name)) return 0u;
+            uint hash = 2166136261u;
+            for (int i = 0; i < name.Length; i++)
+            {
+                hash ^= name[i];
+                hash *= 16777619u;
+            }
+            return hash == 0u ? 1u : hash;
+        }
+
+        public static short QuantizeForce(float value)
+        {
+            if (Single.IsNaN(value)) return 0;
+            return (short)Math.Max(-32000f, Math.Min(32000f, (float)Math.Round(value * ForceUnits)));
+        }
+
+        public static short QuantizeSpawn(float value)
+        {
+            if (Single.IsNaN(value)) return 0;
+            return (short)Math.Max(-32000f, Math.Min(32000f, (float)Math.Round(value * SpawnUnits)));
+        }
+
+        public static ushort QuantizeHeight(float value)
+        {
+            if (Single.IsNaN(value) || value < 0f) return 0;
+            if (value > 60f) return 60000;
+            return (ushort)Math.Max(0, Math.Min(60000, (int)Math.Round(value * HeightUnits)));
+        }
+
+        public static short QuantizeSpin(float value)
+        {
+            if (Single.IsNaN(value)) return 0;
+            return (short)Math.Max(-32000f, Math.Min(32000f, (float)Math.Round(value * SpinUnits)));
+        }
+
+        public static float ForceOf(short quantised) { return quantised / ForceUnits; }
+        public static float SpawnOf(short quantised) { return quantised / SpawnUnits; }
+        public static float HeightOf(ushort quantised) { return quantised / HeightUnits; }
+        public static float SpinOf(short quantised) { return quantised / SpinUnits; }
+
+        public static byte[] Build(byte revision, Record[] records, int start, int count)
+        {
+            if (records == null) return null;
+            if (count <= 0 || count > MaxRecords) return null;
+            if (start < 0 || start + count > records.Length) return null;
+            byte[] packet = new byte[HeaderSize + RecordSize * count];
+            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            packet[4] = Message;
+            packet[5] = (byte)count;
+            packet[6] = revision;
+            packet[7] = 0;
+            for (int i = 0; i < count; i++)
+            {
+                Record record = records[start + i];
+                if ((record.kind & ~KindMask) != 0) return null;
+                int off = HeaderSize + i * RecordSize;
+                Array.Copy(BitConverter.GetBytes(record.id), 0, packet, off + 0, 2);
+                packet[off + 2] = record.kind;
+                packet[off + 3] = record.index;
+                Array.Copy(BitConverter.GetBytes(record.forceX), 0, packet, off + 4, 2);
+                Array.Copy(BitConverter.GetBytes(record.forceY), 0, packet, off + 6, 2);
+                Array.Copy(BitConverter.GetBytes(record.spawnX), 0, packet, off + 8, 2);
+                Array.Copy(BitConverter.GetBytes(record.spawnY), 0, packet, off + 10, 2);
+                Array.Copy(BitConverter.GetBytes(record.height), 0, packet, off + 12, 2);
+                Array.Copy(BitConverter.GetBytes(record.spin), 0, packet, off + 14, 2);
+                Array.Copy(BitConverter.GetBytes(record.hostFrame), 0, packet, off + 16, 4);
+                Array.Copy(BitConverter.GetBytes(record.hostUtcMs), 0, packet, off + 20, 4);
+                Array.Copy(BitConverter.GetBytes(record.nameHash), 0, packet, off + 24, 4);
+            }
+            return packet;
+        }
+
+        public static bool TryRead(byte[] data, int index, out Record record)
+        {
+            record = default(Record);
+            if (data == null || index < 0) return false;
+            if (data.Length < HeaderSize + RecordSize) return false;
+            if (index >= data.Length || index >= data[5]) return false;
+            int off = HeaderSize + index * RecordSize;
+            if (off + RecordSize > data.Length) return false;
+            record.id = BitConverter.ToUInt16(data, off + 0);
+            record.kind = data[off + 2];
+            record.index = data[off + 3];
+            record.forceX = BitConverter.ToInt16(data, off + 4);
+            record.forceY = BitConverter.ToInt16(data, off + 6);
+            record.spawnX = BitConverter.ToInt16(data, off + 8);
+            record.spawnY = BitConverter.ToInt16(data, off + 10);
+            record.height = BitConverter.ToUInt16(data, off + 12);
+            record.spin = BitConverter.ToInt16(data, off + 14);
+            record.hostFrame = BitConverter.ToUInt32(data, off + 16);
+            record.hostUtcMs = BitConverter.ToUInt32(data, off + 20);
+            record.nameHash = BitConverter.ToUInt32(data, off + 24);
+            return true;
+        }
+
+        // 严格长度 + revision + 保留字节 0 + kind 白名单：截断的包绝不半解码成「某几个附属物」。
+        public static bool Valid(byte[] data, byte revision)
+        {
+            if (data == null || data.Length < HeaderSize) return false;
+            if (BitConverter.ToUInt32(data, 0) != WireProtocol.Magic) return false;
+            if (data[4] != Message) return false;
+            if (data[7] != 0) return false;
+            int count = data[5];
+            if (count <= 0 || count > MaxRecords) return false;
+            if (data[6] != revision) return false;
+            if (data.Length != HeaderSize + RecordSize * count) return false;
+            for (int i = 0; i < count; i++)
+            {
+                int off = HeaderSize + i * RecordSize;
+                if ((data[off + 2] & ~KindMask) != 0) return false;
+                // 身份哈希是必填：没有它的记录等于「随便挑一个预制体」，不允许上线。
+                if (BitConverter.ToUInt32(data, off + 24) == 0u) return false;
+            }
+            return true;
+        }
+    }
+}

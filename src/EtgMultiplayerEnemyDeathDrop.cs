@@ -1,0 +1,499 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    // #370「死亡头盔脱落与碎片」的通用一半：主机把原生 OnPreDeath 真的甩出来的附属物作为**事实**
+    // 发给客机，客机用自己的同一具 prefab 重放同样的原生调用。
+    //
+    // 只收两类来源（真源就是这两个组件的原生方法，见 decompiled/）：
+    //   1. HelmetController.OnPreDeath(Vector2)（decompiled/HelmetController.cs:20-31）：
+    //      SpawnDebris(helmetEffect, specRigidbody.UnitTopLeft) + Trigger(dir.normalized * helmetForce, 1f)。
+    //   2. ExplosionDebrisLauncher.Launch / Launch(Vector2)（decompiled/ExplosionDebrisLauncher.cs:110-178）：
+    //      该组件自己 debrisSources 里的预制体，位置是组件 transform.position。
+    // 碎片簇（SpawnShardsOnDeath）不走这条通道，沿用 #205 的 0x1B，不重复实现。
+    //
+    // 客机侧：helmetEffect / debrisSources 都从**本端**同一 prefab 上取，线上只传 kind+index，
+    // 不传预制体/对象引用。索引在两端按同一枚举顺序算出（层级顺序 + 数组顺序），对不上就计 missing，
+    // 绝不「取第一个凑数」。
+    public partial class EtgMultiplayerPlugin
+    {
+        // 逐次死亡有界：每具身体最多 8 个附属物、单包 8 条、待重放 128 条、TTL 6 s。
+        private const float DeathDropPendingTtl = 6f;
+
+        private readonly List<EnemyDeathDropWire.Record> deathDropBatch = new List<EnemyDeathDropWire.Record>();
+        private readonly List<EnemyDeathDropWire.Record> deathDropPending = new List<EnemyDeathDropWire.Record>();
+        private readonly List<float> deathDropPendingAt = new List<float>();
+        private readonly HashSet<int> deathDropBeforeIds = new HashSet<int>();
+        private int deathDropCaptureDepth;
+        private long deathDropCaptured, deathDropSent, deathDropReceived, deathDropReplayed;
+        private long deathDropMissing, deathDropDropped, deathDropInvalid;
+        private int deathDropLogLines;
+        private bool deathDropHookLogged;
+
+        private static void InstallEnemyDeathDropHooks(Harmony harmony)
+        {
+            MethodInfo helmet = AccessTools.Method(typeof(HelmetController), "OnPreDeath",
+                new[] { typeof(Vector2) });
+            if (helmet != null)
+                harmony.Patch(helmet, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HelmetDropPrefix"));
+            // Launch(Vector2) 是 OnPreDeath 路径；无参 Launch() 是另外两个触发点（OnDeath / 动画事件），
+            // 一并装，宿主判据在方法体里（只抓真的产生的 debris，不改变原生行为）。
+            MethodInfo launchNormal = AccessTools.Method(typeof(ExplosionDebrisLauncher), "Launch",
+                new[] { typeof(Vector2) });
+            MethodInfo launchBurst = AccessTools.Method(typeof(ExplosionDebrisLauncher), "Launch", Type.EmptyTypes);
+            foreach (MethodInfo target in new[] { launchNormal, launchBurst })
+            {
+                if (target == null) continue;
+                harmony.Patch(target,
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DebrisLauncherPrefix"),
+                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DebrisLauncherPostfix"));
+            }
+            if (helmet == null && launchNormal == null && launchBurst == null)
+                throw new MissingMemberException("Enemy death drop targets");
+            deathDropHooksReady = true;
+        }
+
+        private static bool deathDropHooksReady;
+
+        // ---- 主机侧 --------------------------------------------------------------------------
+
+        public static void HelmetDropPrefix(HelmetController __instance, Vector2 __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.hosting || !deathDropHooksReady || __instance == null) return;
+            plugin.CaptureHelmetDrop(__instance, __0);
+        }
+
+        private void CaptureHelmetDrop(HelmetController helmet, Vector2 finalDamageDirection)
+        {
+            try
+            {
+                AIActor actor = null;
+                try { actor = helmet.aiActor; } catch (Exception) { actor = null; }
+                if (actor == null || actor.gameObject == null) return;
+                // 原生条件：正在坠落的身体不脱盔（HelmetController.OnPreDeath 的 !IsFalling）。
+                bool falling = false;
+                try { falling = actor.IsFalling; } catch (Exception) { falling = false; }
+                if (falling) return;
+                if (helmet.helmetEffect == null) return;
+                int id = EnemyIdForActor(actor);
+                if (id <= 0 || id > UInt16.MaxValue) return;
+                int helmetIndex = HelmetIndexFor(actor, helmet);
+                if (helmetIndex < 0) return;
+                Vector2 position = helmet.specRigidbody != null
+                    ? helmet.specRigidbody.UnitTopLeft
+                    : (Vector2)actor.transform.position;
+                Vector2 force = finalDamageDirection.normalized * helmet.helmetForce;
+                EnemyDeathDropWire.Record record = new EnemyDeathDropWire.Record();
+                record.id = (ushort)id;
+                record.kind = EnemyDeathDropWire.KindHelmet;
+                record.index = (byte)Mathf.Clamp(helmetIndex, 0, 255);
+                record.nameHash = EnemyDeathDropWire.NameHash(helmet.helmetEffect.name);
+                record.forceX = EnemyDeathDropWire.QuantizeForce(force.x);
+                record.forceY = EnemyDeathDropWire.QuantizeForce(force.y);
+                record.spawnX = EnemyDeathDropWire.QuantizeSpawn(position.x);
+                record.spawnY = EnemyDeathDropWire.QuantizeSpawn(position.y);
+                record.height = EnemyDeathDropWire.QuantizeHeight(1f);
+                record.spin = EnemyDeathDropWire.QuantizeSpin(1f);
+                record.hostFrame = (uint)Time.frameCount;
+                record.hostUtcMs = (uint)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0,
+                    DateTimeKind.Utc)).TotalMilliseconds;
+                CaptureDeathDrop(record);
+                LogDeathDropOnce("helmet");
+            }
+            catch (Exception error)
+            {
+                deathDropDropped++;
+                LogBoth("death-drop helmet capture failed: " + error.Message);
+            }
+        }
+
+        // ExplosionDebrisLauncher.Launch 的前缀只记差集基线，后缀把这两次调用真的产生的 debris 取出来。
+        public static void DebrisLauncherPrefix(ExplosionDebrisLauncher __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.hosting || !deathDropHooksReady || __instance == null) return;
+            plugin.BeginDebrisCapture();
+        }
+
+        public static void DebrisLauncherPostfix(ExplosionDebrisLauncher __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.hosting || !deathDropHooksReady || __instance == null) return;
+            plugin.EndDebrisCapture(__instance);
+        }
+
+        private void BeginDebrisCapture()
+        {
+            deathDropCaptureDepth++;
+            if (deathDropCaptureDepth > 1) return;
+            deathDropBeforeIds.Clear();
+            List<DebrisObject> all = StaticReferenceManager.AllDebris;
+            if (all == null) return;
+            for (int i = 0; i < all.Count; i++)
+                if (all[i] != null && all[i].gameObject != null)
+                    deathDropBeforeIds.Add(all[i].gameObject.GetInstanceID());
+        }
+
+        private void EndDebrisCapture(ExplosionDebrisLauncher launcher)
+        {
+            if (deathDropCaptureDepth <= 0) return;
+            deathDropCaptureDepth--;
+            if (deathDropCaptureDepth > 0) return;
+            try
+            {
+                AIActor actor = null;
+                // 原生 Launch 的两条调用方都把 `SpecifyActor` 指到本组件所属的敌人（Start 里
+                // `SpecifyActor = base.aiActor`，ExplodeOnDeath 直接传 actor），所以先读它；
+                // 组件不在敌人层级上时才会是空。
+                try { actor = launcher.SpecifyActor; } catch (Exception) { actor = null; }
+                if (actor == null)
+                    try { actor = launcher.aiActor; } catch (Exception) { actor = null; }
+                if (actor == null || actor.gameObject == null) return;
+                // 只收**死亡事务**里的 debris：`Launch` 也被爆炸等非死亡路径调用，那些不属于本票，
+                // 复制出去只会在客机多出一份无来由的碎屑。死亡事务的判据是原生自己的血量：
+                // `HealthHaver.Die` 在调 `OnPreDeath` 之前血已经 <= 0，`OnDeath`/终态只会更低。
+                bool dying = false;
+                try
+                {
+                    HealthHaver health = actor.healthHaver;
+                    dying = health != null && (health.IsDead || health.GetCurrentHealth() <= 0f);
+                }
+                catch (Exception) { dying = false; }
+                if (!dying) return;
+                int id = EnemyIdForActor(actor);
+                if (id <= 0 || id > UInt16.MaxValue) return;
+                List<DebrisObject> sources = FlattenDebrisSources(actor);
+                if (sources.Count == 0) return;
+                List<DebrisObject> all = StaticReferenceManager.AllDebris;
+                if (all == null) return;
+                int captured = 0;
+                for (int i = 0; i < all.Count && captured < EnemyDeathDropWire.PerDeathMax; i++)
+                {
+                    DebrisObject debris = all[i];
+                    if (debris == null || debris.gameObject == null) continue;
+                    if (deathDropBeforeIds.Contains(debris.gameObject.GetInstanceID())) continue;
+                    // 尸体本身走尸体通道，不是附属物（原生 AIActor.ForceDeath 也用 SpawnDebris）。
+                    bool corpse = false;
+                    try { corpse = debris.IsCorpse; } catch (Exception) { corpse = false; }
+                    if (corpse) continue;
+                    int index = IndexOfDebrisSource(sources, debris);
+                    if (index < 0) continue;
+                    Vector3 force = ShardTriggerForce(debris);
+                    Vector3 position = debris.transform.position;
+                    float height = StartingHeightOf(debris);
+                    EnemyDeathDropWire.Record record = new EnemyDeathDropWire.Record();
+                    record.id = (ushort)id;
+                    record.kind = EnemyDeathDropWire.KindDebris;
+                    record.index = (byte)Mathf.Clamp(index, 0, 255);
+                    record.nameHash = EnemyDeathDropWire.NameHash(
+                        sources[index] != null && sources[index].gameObject != null
+                            ? sources[index].gameObject.name : string.Empty);
+                    record.forceX = EnemyDeathDropWire.QuantizeForce(force.x);
+                    record.forceY = EnemyDeathDropWire.QuantizeForce(force.y);
+                    record.spawnX = EnemyDeathDropWire.QuantizeSpawn(position.x);
+                    record.spawnY = EnemyDeathDropWire.QuantizeSpawn(position.y);
+                    record.height = EnemyDeathDropWire.QuantizeHeight(height);
+                    record.spin = EnemyDeathDropWire.QuantizeSpin(1f);
+                    record.hostFrame = (uint)Time.frameCount;
+                    record.hostUtcMs = (uint)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0,
+                        DateTimeKind.Utc)).TotalMilliseconds;
+                    CaptureDeathDrop(record);
+                    captured++;
+                }
+                if (captured > 0) LogDeathDropOnce("debris");
+            }
+            catch (Exception error)
+            {
+                deathDropDropped++;
+                LogBoth("death-drop debris capture failed: " + error.Message);
+            }
+            finally { deathDropBeforeIds.Clear(); }
+        }
+
+        // m_startingHeightOffGround 是 protected：反射只读一次，拿不到就用 DebrisObject 自己的默认高度。
+        private static readonly FieldInfo DeathDropStartHeightField =
+            AccessTools.Field(typeof(DebrisObject), "m_startingHeightOffGround");
+
+        private static float StartingHeightOf(DebrisObject debris)
+        {
+            if (debris == null || DeathDropStartHeightField == null) return 0.5f;
+            try
+            {
+                object raw = DeathDropStartHeightField.GetValue(debris);
+                return raw is float ? (float)raw : 0.5f;
+            }
+            catch (Exception) { return 0.5f; }
+        }
+
+        // 两端同一枚举顺序：层级顺序的 ExplosionDebrisLauncher（含未激活节点），每个组件的
+        // debrisSources 按数组顺序摊平。
+        private static List<DebrisObject> FlattenDebrisSources(AIActor actor)
+        {
+            List<DebrisObject> result = new List<DebrisObject>();
+            if (actor == null || actor.gameObject == null) return result;
+            ExplosionDebrisLauncher[] launchers =
+                actor.gameObject.GetComponentsInChildren<ExplosionDebrisLauncher>(true);
+            for (int i = 0; i < launchers.Length; i++)
+            {
+                ExplosionDebrisLauncher launcher = launchers[i];
+                if (launcher == null || launcher.debrisSources == null) continue;
+                for (int j = 0; j < launcher.debrisSources.Length; j++)
+                    result.Add(launcher.debrisSources[j]);
+            }
+            return result;
+        }
+
+        // 同名源出现不止一次时返回 -1：两端靠名字对不上就是「不知道是哪一个」，记 missing 比赌第一个安全。
+        private static int IndexOfDebrisSource(List<DebrisObject> sources, DebrisObject spawned)
+        {
+            if (sources == null || spawned == null || spawned.gameObject == null) return -1;
+            string spawnedName = spawned.gameObject.name;
+            int found = -1;
+            for (int i = 0; i < sources.Count; i++)
+            {
+                DebrisObject prefab = sources[i];
+                if (prefab == null || prefab.gameObject == null) continue;
+                string prefabName = prefab.gameObject.name;
+                if (!String.Equals(spawnedName, prefabName + "(Clone)", StringComparison.Ordinal)
+                    && !String.Equals(spawnedName, prefabName, StringComparison.Ordinal))
+                    continue;
+                if (found >= 0) return -1;
+                found = i;
+            }
+            return found;
+        }
+
+        // 头盔组件自己的位置：两端用同一个枚举（层级顺序、含未激活）算，和线上 index 一致。
+        private static int HelmetIndexFor(AIActor actor, HelmetController helmet)
+        {
+            if (actor == null || actor.gameObject == null || helmet == null) return -1;
+            HelmetController[] all = actor.gameObject.GetComponentsInChildren<HelmetController>(true);
+            for (int i = 0; i < all.Length; i++)
+                if (ReferenceEquals(all[i], helmet)) return i;
+            return -1;
+        }
+
+        private void CaptureDeathDrop(EnemyDeathDropWire.Record record)
+        {
+            deathDropCaptured++;
+            deathDropBatch.Add(record);
+            if (deathDropBatch.Count >= EnemyDeathDropWire.ChunkMax) FlushDeathDropBatch();
+        }
+
+        private void FlushDeathDropBatch()
+        {
+            if (deathDropBatch.Count == 0) return;
+            EnemyDeathDropWire.Record[] snapshot = deathDropBatch.ToArray();
+            int start = 0;
+            while (start < snapshot.Length)
+            {
+                int count = Math.Min(EnemyDeathDropWire.ChunkMax, snapshot.Length - start);
+                if (count > EnemyDeathDropWire.MaxRecords) count = EnemyDeathDropWire.MaxRecords;
+                byte[] packet = EnemyDeathDropWire.Build(ProtocolRevision, snapshot, start, count);
+                if (packet == null) { deathDropDropped += count; break; }
+                if (!BroadcastWorldPacket(packet)) { deathDropDropped += count; break; }
+                deathDropSent += count;
+                start += count;
+            }
+            if (start > 0) deathDropBatch.RemoveRange(0, Math.Min(start, deathDropBatch.Count));
+        }
+
+        private void LogDeathDropOnce(string what)
+        {
+            if (deathDropHookLogged) return;
+            deathDropHookLogged = true;
+            LogBoth("DEATH-DROP capture first kind=" + what + " frame=" + Time.frameCount);
+        }
+
+        // ---- 客机侧 --------------------------------------------------------------------------
+
+        private void HandleEnemyDeathDrop(byte[] data)
+        {
+            if (!IsClient) return;
+            if (!EnemyDeathDropWire.Valid(data, ProtocolRevision))
+            {
+                deathDropInvalid++;
+                return;
+            }
+            int count = data[5];
+            for (int i = 0; i < count; i++)
+            {
+                EnemyDeathDropWire.Record record;
+                if (!EnemyDeathDropWire.TryRead(data, i, out record))
+                {
+                    deathDropInvalid++;
+                    continue;
+                }
+                deathDropReceived++;
+                if (!ReplayDeathDrop(record, true))
+                {
+                    if (deathDropPending.Count >= EnemyDeathDropWire.PendingMax)
+                    {
+                        deathDropDropped++;
+                        continue;
+                    }
+                    deathDropPending.Add(record);
+                    deathDropPendingAt.Add(Time.unscaledTime + DeathDropPendingTtl);
+                }
+            }
+        }
+
+        private AIActor DeathDropBodyFor(ushort id)
+        {
+            EnemyState state;
+            if (enemyStates.TryGetValue(id, out state) && state != null && state.actor != null
+                && state.actor.gameObject != null)
+                return state.actor;
+            return EnemyVfxDyingBodyFor(id);
+        }
+
+        // countMissing=false 是**重试**路径：一条记录在实体到达前会每帧重试，逐帧记 missing 会把
+        // 「一次没落地」膨胀成几百次，读数就不可用了。只有首次尝试记一次。
+        private bool ReplayDeathDrop(EnemyDeathDropWire.Record record, bool countMissing)
+        {
+            int miss = countMissing ? 1 : 0;
+            AIActor body = DeathDropBodyFor(record.id);
+            if (body == null || body.gameObject == null)
+            {
+                deathDropMissing += miss;
+                return false;
+            }
+            Vector3 position = new Vector3(EnemyDeathDropWire.SpawnOf(record.spawnX),
+                EnemyDeathDropWire.SpawnOf(record.spawnY), 0f);
+            Vector3 force = new Vector3(EnemyDeathDropWire.ForceOf(record.forceX),
+                EnemyDeathDropWire.ForceOf(record.forceY), 0f);
+            float height = EnemyDeathDropWire.HeightOf(record.height);
+            float spin = EnemyDeathDropWire.SpinOf(record.spin);
+            GameObject spawned = null;
+            if (record.kind == EnemyDeathDropWire.KindHelmet)
+            {
+                HelmetController[] helmets = body.gameObject.GetComponentsInChildren<HelmetController>(true);
+                if (record.index >= helmets.Length) { deathDropMissing += miss; return false; }
+                HelmetController helmet = helmets[record.index];
+                if (helmet == null || helmet.helmetEffect == null) { deathDropMissing += miss; return false; }
+                // 身份闸：本端这个位置上的头盔特效名必须和主机的记录一致，否则是资源/预制体漂移，
+                // 记 missing，不拿一个别的特效顶上。
+                if (EnemyDeathDropWire.NameHash(helmet.helmetEffect.name) != record.nameHash)
+                {
+                    deathDropMissing += miss;
+                    return false;
+                }
+                spawned = SpawnManager.SpawnDebris(helmet.helmetEffect, position, Quaternion.identity);
+            }
+            else
+            {
+                List<DebrisObject> sources = FlattenDebrisSources(body);
+                if (record.index >= sources.Count) { deathDropMissing += miss; return false; }
+                DebrisObject template = sources[record.index];
+                if (template == null || template.gameObject == null) { deathDropMissing += miss; return false; }
+                if (EnemyDeathDropWire.NameHash(template.gameObject.name) != record.nameHash)
+                {
+                    deathDropMissing += miss;
+                    return false;
+                }
+                spawned = SpawnManager.SpawnDebris(template.gameObject, position, Quaternion.identity);
+            }
+            if (spawned == null) { deathDropMissing += miss; return false; }
+            DebrisObject debris = spawned.GetComponent<DebrisObject>();
+            if (debris == null)
+            {
+                // 计数之后立刻收掉这个对象：这一条没能重放，就不该在客机场景里留一份无主碎屑。
+                UnityEngine.Object.Destroy(spawned);
+                deathDropMissing += miss;
+                return false;
+            }
+            debris.Trigger(force, height, spin > 0f ? spin : 1f);
+            deathDropReplayed++;
+            return true;
+        }
+
+        private long deathDropLoggedRecv = -1, deathDropLoggedReplay = -1, deathDropLoggedMissing = -1;
+        private long deathDropLoggedShardRecv = -1, deathDropLoggedShardReplay = -1;
+        private int deathDropClientLogFrame;
+
+        // 客机侧读数：计数器一变就打一行，用与夹具同源的 Environment.TickCount 时标，
+        // 分析器才能按主机的 ROSTER-KILL 窗口把每一具身体的到达/重放量归到对应的 GUID。
+        private void LogEnemyDeathDropClient()
+        {
+            if (!IsClient) return;
+            // 0x1B 的碎片通道在同一次死亡里也会动；两条一起看，客户端才有一行能回答「这一具的
+            // 附属物与碎片各自到了多少」。
+            if (deathDropReceived == deathDropLoggedRecv && deathDropReplayed == deathDropLoggedReplay
+                && deathDropMissing == deathDropLoggedMissing
+                && shardRecordsReceived == deathDropLoggedShardRecv
+                && shardReplays == deathDropLoggedShardReplay) return;
+            if (Time.frameCount - deathDropClientLogFrame < 15 && deathDropLoggedRecv >= 0) return;
+            deathDropClientLogFrame = Time.frameCount;
+            deathDropLoggedRecv = deathDropReceived;
+            deathDropLoggedReplay = deathDropReplayed;
+            deathDropLoggedMissing = deathDropMissing;
+            deathDropLoggedShardRecv = shardRecordsReceived;
+            deathDropLoggedShardReplay = shardReplays;
+            LogBoth("DEATH-DROP-CLIENT tc=" + unchecked((uint)Environment.TickCount)
+                + " recv=" + deathDropReceived + " replay=" + deathDropReplayed
+                + " missing=" + deathDropMissing + " dropped=" + deathDropDropped
+                + " invalid=" + deathDropInvalid
+                + " shardRecv=" + shardRecordsReceived + " shardReplay=" + shardReplays
+                + " shardMissing=" + shardReplayMissing + " shardDropped=" + shardDropped
+                + " shardInvalid=" + shardInvalid);
+        }
+
+        private void TickEnemyDeathDrop()
+        {
+            LogEnemyDeathDropClient();
+            if (deathDropPending.Count == 0) return;
+            float now = Time.unscaledTime;
+            for (int i = deathDropPending.Count - 1; i >= 0; i--)
+            {
+                if (i >= deathDropPendingAt.Count || now > deathDropPendingAt[i])
+                {
+                    deathDropPending.RemoveAt(i);
+                    if (i < deathDropPendingAt.Count) deathDropPendingAt.RemoveAt(i);
+                    deathDropDropped++;
+                    continue;
+                }
+                if (ReplayDeathDrop(deathDropPending[i], false))
+                {
+                    deathDropPending.RemoveAt(i);
+                    deathDropPendingAt.RemoveAt(i);
+                }
+            }
+        }
+
+        private void ClearEnemyDeathDrop()
+        {
+            deathDropBatch.Clear();
+            deathDropPending.Clear();
+            deathDropPendingAt.Clear();
+            deathDropBeforeIds.Clear();
+            deathDropCaptureDepth = 0;
+        }
+
+        // 只读证据出口（原生夹具读；不改变发送/接收行为）。
+        public static long DeathDropCaptured { get { return Instance == null ? 0 : Instance.deathDropCaptured; } }
+        public static long DeathDropSent { get { return Instance == null ? 0 : Instance.deathDropSent; } }
+        public static long DeathDropReceived { get { return Instance == null ? 0 : Instance.deathDropReceived; } }
+        public static long DeathDropReplayed { get { return Instance == null ? 0 : Instance.deathDropReplayed; } }
+        public static long DeathDropMissing { get { return Instance == null ? 0 : Instance.deathDropMissing; } }
+        public static long DeathDropDropped { get { return Instance == null ? 0 : Instance.deathDropDropped; } }
+        public static long DeathDropInvalid { get { return Instance == null ? 0 : Instance.deathDropInvalid; } }
+
+        private void LogEnemyDeathDrop()
+        {
+            if (deathDropLogLines >= 24) return;
+            deathDropLogLines++;
+            LogBoth("DEATH-DROP captured=" + deathDropCaptured
+                + " sent=" + deathDropSent
+                + " recv=" + deathDropReceived
+                + " replay=" + deathDropReplayed
+                + " missing=" + deathDropMissing
+                + " dropped=" + deathDropDropped
+                + " invalid=" + deathDropInvalid);
+        }
+    }
+}
