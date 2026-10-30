@@ -320,9 +320,12 @@ namespace EtgMultiplayer
             PickupObject pickup = haveSelection ? candidate.pickup : null;
             // 拾取/销毁后当帧就不再画（不等下一次扫描）⇒ 卡片"立即消失"。判定口径与候选一致：物件没被
             // 销毁、`activeInHierarchy`、sprite renderer `enabled`、alpha 不透明。
-            bool drawn = pickup != null && pickup.sprite != null && pickup.sprite.renderer != null
-                && pickup.sprite.renderer.enabled && pickup.sprite.color.a > PickupHighlightMinAlpha
-                && pickup.gameObject.activeInHierarchy;
+            // #375：判的是**这一处实际展示**的那一个 sprite（奖励台 `m_itemDisplaySprite` / 商店货位 sprite），
+            // 不是内容模板的 sprite —— 模板的 renderer 在不在跟台上摆没摆出来无关。
+            tk2dBaseSprite shown = candidate.sprite;
+            bool drawn = pickup != null && shown != null && shown.renderer != null
+                && shown.renderer.enabled && shown.color.a > PickupHighlightMinAlpha
+                && shown.gameObject.activeInHierarchy;
             int signature = drawn ? ComputeDropInfoSignature(candidate) : 0;
             if (!drawn)
             {

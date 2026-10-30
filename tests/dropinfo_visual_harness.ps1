@@ -10,12 +10,26 @@
     [int]$TimeoutSeconds = 420,
     [switch]$AllTiers,
     [switch]$CompileOnly,
-    [switch]$NoLaunch
+    [switch]$NoLaunch,
+    # #375：三条新来源各拍一轮（ground 是原有那条地面路径）。
+    [ValidateSet('ground', 'pedestal', 'shop', 'thrown')][string]$Source = 'ground',
+    # 原生存储隔离仍未验收；实机测试按 docs/current/NATIVE_TEST_AUTHORIZATION.md 的长期授权执行。
+    [switch]$LaunchGame,
+    [switch]$UserAuthorizedLive,
+    [switch]$SaveProtectionWaived
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProbeRunRules.ps1')
-# -NoLaunch still deploys to the formal plugin directory; only compilation is safe.
-Assert-ProbeNativeStorageLaunch -LaunchRequested (-not [bool]$CompileOnly)
+. (Join-Path $PSScriptRoot 'ProbeAuthorizedLive.ps1')
+# 默认（不传授权开关）仍然按原生存储隔离未验收处理：报 NATIVE_STORAGE_ISOLATION_UNVERIFIED，
+# 并由 tests/test_probe_historical_entry_block.ps1 守着。只有显式 -LaunchGame + -UserAuthorizedLive
+# + -SaveProtectionWaived 才按 docs/current/NATIVE_TEST_AUTHORIZATION.md 的长期授权执行
+#（与 tests/run_real_play_probe.ps1 同一套入口，且仍然如实记 nativeStorageIsolationVerified=false）。
+if ($LaunchGame) {
+    Assert-ProbeLaunchMode -LaunchRequested $true -UserAuthorizedLive ([bool]$UserAuthorizedLive) `
+        -SaveProtectionWaived ([bool]$SaveProtectionWaived)
+}
+Assert-ProbeNativeStorageLaunch -LaunchRequested (-not [bool]$CompileOnly) -StorageIsolationWaived:$LaunchGame
 $project = Split-Path -Parent $PSScriptRoot
 $root = Split-Path -Parent $project
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -35,7 +49,7 @@ $references = @(
     "$managed\UnityEngine.dll", "$managed\UnityEngine.CoreModule.dll",
     "$managed\UnityEngine.PhysicsModule.dll", "$managed\UnityEngine.ScreenCaptureModule.dll",
     "$managed\UnityEngine.JSONSerializeModule.dll",
-    "$root\BepInEx\core\BepInEx.dll", $product
+    "$root\BepInEx\core\BepInEx.dll", "$root\BepInEx\core\0Harmony.dll", $product
 ) | ForEach-Object { "-r:$_" }
 
 & $csc -nologo -codepage:65001 -noconfig -nostdlib+ -target:library -langversion:5 `
@@ -100,7 +114,8 @@ function Invoke-Tier([string]$size, [string]$pos, [int]$port, [string]$dir, [str
         '-logFile', "`"$logPath`"",
         '-etgm-dropinfo-visual', '-etgm-dropinfo-tag', $tag, '-etgm-dropinfo-window', $size,
         '-etgm-dropinfo-out', "`"$dir`"", '-etgm-dropinfo-bundle', "`"$bundle`"",
-        '-etgm-dropinfo-hold', '1.5', '-etgm-dropinfo-item', $Item.ToString()
+        '-etgm-dropinfo-hold', '1.5', '-etgm-dropinfo-item', $Item.ToString(),
+        '-etgm-dropinfo-source', $Source
     )
     if ($NoLaunch) {
         Write-Output ("DROPINFO-HARNESS ARGS " + ($arguments -join ' '))

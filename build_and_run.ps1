@@ -1,14 +1,25 @@
 param(
     [switch]$BuildOnly,
-    [switch]$DeployOnly
+    [switch]$DeployOnly,
+    # 原生存储隔离仍未验收；部署/启动按 docs/current/NATIVE_TEST_AUTHORIZATION.md 的长期授权执行。
+    [switch]$LaunchGame,
+    [switch]$UserAuthorizedLive,
+    [switch]$SaveProtectionWaived
 )
 
 $ErrorActionPreference = 'Stop'
 if ($BuildOnly -and $DeployOnly) { throw 'Choose either -BuildOnly or -DeployOnly.' }
-# Neither deployment nor the default dual launch may precede the unresolved
-# native-storage boundary. BuildOnly remains an offline operation.
+# 默认（不传授权开关）仍然按原生存储隔离未验收处理：报 NATIVE_STORAGE_ISOLATION_UNVERIFIED，
+# 并由 tests/test_probe_historical_entry_block.ps1 守着。只有显式 -LaunchGame + -UserAuthorizedLive
+# + -SaveProtectionWaived 才按 docs/current/NATIVE_TEST_AUTHORIZATION.md 的长期授权执行
+#（与 tests/run_real_play_probe.ps1 同一套入口，且仍然如实记 nativeStorageIsolationVerified=false）。
 . (Join-Path $PSScriptRoot 'tests\ProbeRunRules.ps1')
-Assert-ProbeNativeStorageLaunch -LaunchRequested (-not [bool]$BuildOnly)
+. (Join-Path $PSScriptRoot 'tests\ProbeAuthorizedLive.ps1')
+if ($LaunchGame) {
+    Assert-ProbeLaunchMode -LaunchRequested $true -UserAuthorizedLive ([bool]$UserAuthorizedLive) `
+        -SaveProtectionWaived ([bool]$SaveProtectionWaived)
+}
+Assert-ProbeNativeStorageLaunch -LaunchRequested (-not [bool]$BuildOnly) -StorageIsolationWaived:$LaunchGame
 $root = Split-Path -Parent $PSScriptRoot
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $out = Join-Path $PSScriptRoot 'build\EtgMultiplayerMod.dll'

@@ -10,15 +10,20 @@ using UnityEngine;
 // 若地面有多个装备，则只显示最近的那一个（或者允许使用某个按键对附近装备进行显示切换）」。
 //
 // ⇒ 本文件的职责就是那段"最近的那一个 / 按切换键轮换"的**唯一判定**：
-//   * 候选 = 本端玩家 2.5f 内、本端**可见**、同房间的地面掉落物（`DebrisObject` + `PickupObject`），
+//   * 候选 = 本端玩家 2.5f 内、本端**可见**、同房间的三类来源（`#375` 合并后统一口径）：
+//     地面掉落物（`DebrisObject` + `PickupObject`，含 #294 的"碎片父级 + 子级 Gun"）、奖励台
+//     （`RewardPedestal.contents` + 私有 `m_itemDisplaySprite`，#295）、商店货架
+//     （`ShopItemController.item` + `sprite`，#296）；奖励台与商店共用一趟房间可交互表遍历。
+//     来源枚举在 `src/EtgMultiplayerPickupSources.cs`，
 //     按"距离最近优先，同距按 InstanceID 稳定序"排序（`ComparePickupHighlightCandidates`）；
 //   * 选中 = 自动模式取候选[0]（最近）；手动模式（按 `PickupCycleKey` 轮换）取候选[i]；
 //   * **描边**（`ApplyPickupOutline` 一族）与**左侧面板**（`src/EtgMultiplayerDropInfoPanel.cs`）都只读
 //     这一个"选中"，所以"描边围着哪件，面板就显示哪件"是结构上保证的，不是各自算一遍。
 //
 // 纯本端表现层：
-//   * 判定只读本地状态 —— 本端主玩家位置（`PlayerController.CenterPosition`）与本端世界里的地面掉落物
-//     （`StaticReferenceManager.AllDebris`，`decompiled/DebrisObject.cs:257/303` 注册/注销）；
+//   * 判定只读本地状态 —— 本端主玩家位置（`PlayerController.CenterPosition`）与本端世界里的三类来源
+//     （地面：`StaticReferenceManager.AllDebris`，`decompiled/DebrisObject.cs:257/303` 注册/注销；
+//     奖励台与商店：当前房间 `RoomHandler.GetRoomInteractables()` 这条已登记的只读表）；
 //     不读网络表、不广播、不发消息、不新增协议面、不升版本；远端玩家靠近本端不掉落物不影响本端显示。
 //   * 渲染只写描边子精灵材质的 `_OverrideColor` / `_LuminanceCutoff`（必要时按原生参数新建一条描边
 //     子精灵）；不碰拾取/碰撞/伤害/掉落物时序等任何游戏逻辑状态。
@@ -97,19 +102,29 @@ namespace EtgMultiplayer
         private sealed class PickupHighlightBinding
         {
             public PickupObject pickup;     // 只用取身份与日志
-            public tk2dBaseSprite sprite;   // 描边挂在这个 sprite 上
+            public tk2dBaseSprite sprite;   // 描边挂在这个 sprite 上（= 候选的实际展示方块）
+            public IPlayerInteractable native; // 原生 1f 高亮操作的那个可交互对象（判"原生还想点亮"）
+            public int candidateId;         // 候选身份（地面=物件 / 奖励台=台子 / 商店=货位）
             public Material material;       // 我们写色用的那个材质实例
             public bool owned;              // 该材质实例是否由本 mod 的 AddOutlineToSprite 新建
             public float savedCutoff;       // 改色前该材质的 _LuminanceCutoff（owned=false 时还原用）
             public int pickupId;            // `PickupObject.PickupObjectId`（日志用）
         }
 
-        // 候选：本端 2.5f 内、本端可见、同房间的地面掉落物。除 `pickup` 外还存平方距离与 `InstanceID`：
-        // 前者给"最近优先"，后者给"同距稳定序"（`List.Sort` 不稳定，不带上它同距两件会在扫描间抖序，
-        // 描边与面板就会闪）。**描边与面板共用这一份候选与这一套排序。**
+        // 候选：本端 2.5f 内、本端可见、同房间的一件**内容 + 它在这里的实际展示**。
+        // `pickup` 只负责内容（名称/品质/说明/图标）；`sprite` 是这一处真正画出来的那一个 ——
+        // 地面就是物件自己，奖励台是 `m_itemDisplaySprite`，商店是货位自己建的 sprite。
+        // 两者必须分开：奖励台/商店的 `contents`/`item` 是**模板**，拿它的 sprite 判可见性与位置会判错
+        //（#295/#296 正文明确要求"不能把它的精灵可见性或位置当作实际展示状态"）。
+        // `native` 是原生"靠近 1f 自己点亮描边"所操作的那个可交互对象（地面=物件、奖励台=台子、商店=货位），
+        // 退出时判"原生此刻还想点亮"必须问它，否则会把原生刚写的白盖回黑。
+        // `instanceId` 是**候选身份**（地面=物件、奖励台=台子、商店=货位）：模板被两处共用时也不会被误并，
+        // 同时给"同距稳定序"（`List.Sort` 不稳定，不带它同距两件会在扫描间抖序，描边与面板就会闪）。
         private struct PickupHighlightCandidate
         {
             public PickupObject pickup;
+            public tk2dBaseSprite sprite;
+            public IPlayerInteractable native;
             public float distanceSquared;
             public int instanceId;
         }
@@ -187,7 +202,7 @@ namespace EtgMultiplayer
         private void CleanupStalePickupHighlight()
         {
             if (pickupHighlight == null) return;
-            if (pickupHighlight.sprite != null && pickupHighlight.pickup != null) return;
+            if (pickupHighlight.sprite != null) return;
             ReleasePickupHighlight("gone");
         }
 
@@ -207,47 +222,20 @@ namespace EtgMultiplayer
         {
             pickupHighlightCandidates.Clear();
             pickupHighlightDebrisSeen = 0;
-            List<DebrisObject> debris;
-            try { debris = StaticReferenceManager.AllDebris; }
-            catch (Exception) { return; }
-            if (debris == null) return;
-            pickupHighlightDebrisSeen = debris.Count;
             pickupHighlightScans++;
             float reach = PickupHighlightRadius * PickupHighlightRadius;
             int hits = 0;
-            for (int i = 0; i < debris.Count; i++)
-            {
-                DebrisObject d = debris[i];
-                // `IsPickupObject` 是字段读取（`decompiled/DebrisObject.cs:213`），先拿它把绝大多数纯残渣
-                // （弹壳/碎屑）挡在距离计算之前；距离又挡在 `gameObject`/renderer 这些原生调用之前。
-                if (d == null || !d.IsPickupObject) continue;
-                tk2dBaseSprite drawn = d.sprite;
-                // "可见"判据（见文件头）：真的画得出来才算候选。
-                if (drawn == null || drawn.renderer == null || !drawn.renderer.enabled) continue;
-                if (drawn.color.a <= PickupHighlightMinAlpha) continue;
-                Vector2 where = drawn.WorldCenter;
-                float squared = (position - where).sqrMagnitude;
-                if (squared > reach) continue;
-                GameObject go = d.gameObject;
-                if (go == null || !go.activeInHierarchy) continue;
-                PickupObject pickup = d.GetComponent<PickupObject>();
-                if (pickup == null || pickup.sprite == null) continue;
-                if (!PickupHighlightIncludeCurrency && pickup is CurrencyPickup) continue;
-                if (!pickup.gameObject.activeInHierarchy) continue;
-                // 同房间这条与既有"靠近"语义一致（`src/EtgMultiplayerSharing.cs:39/85-95`）：隔壁房间里
-                // 隔着墙的掉落物不该亮。注意：这不等于"墙后/屏幕外"判定（原生没有那种判定）。
-                RoomHandler pickupRoom = where.GetAbsoluteRoom();
-                if (pickupRoom == null || pickupRoom != room) continue;
-                PickupHighlightCandidate entry;
-                entry.pickup = pickup;
-                entry.distanceSquared = squared;
-                entry.instanceId = pickup.GetInstanceID();
-                pickupHighlightCandidates.Add(entry);
-                hits++;
-            }
+            pickupHighlightGroundSeen = pickupHighlightPedestalSeen = pickupHighlightShopSeen = 0;
+            pickupHighlightPedestalHits = pickupHighlightShopHits = pickupHighlightChildGunHits = 0;
+            // #375：三条来源共用下面这一套半径/可见性/同房间/排序，不再各写一遍。
+            // 地面（含 #294 的"碎片父级 + 子级 Gun"）、奖励台（#295）、商店（#296）。
+            CollectGroundPickupCandidates(position, room, reach, ref hits);
+            CollectRoomPickupCandidates(position, room, reach, ref hits);
+            DedupePickupHighlightCandidates();
             // 最近优先 + 同距按 InstanceID：自动模式取 [0]，切换键按这个顺序轮换。
             pickupHighlightCandidates.Sort(PickupHighlightCandidateOrder);
-            if (hits > pickupHighlightHitPeak) pickupHighlightHitPeak = hits;
+            int count = pickupHighlightCandidates.Count;
+            if (count > pickupHighlightHitPeak) pickupHighlightHitPeak = count;
         }
 
         // 选中项解析（每次扫描后一次）：自动 = 最近；手动 = 记住的那件（还在候选里就保持，不在就回自动）。
@@ -281,7 +269,7 @@ namespace EtgMultiplayer
             if (pickupHighlightSelection < 0 || pickupHighlightSelection >= pickupHighlightCandidates.Count)
                 return false;
             candidate = pickupHighlightCandidates[pickupHighlightSelection];
-            return candidate.pickup != null;
+            return candidate.pickup != null && candidate.sprite != null;
         }
 
         // 切换键：最近 → 次近 → … → 回到下标 0（= 恢复自动），因此"再按一圈"就等于取消手动。
@@ -324,17 +312,25 @@ namespace EtgMultiplayer
             PickupHighlightCandidate selected;
             bool haveSelection = TryGetSelectedPickupHighlight(out selected);
             if (pickupHighlight != null
-                && (!haveSelection || pickupHighlight.pickup != selected.pickup))
+                && (!haveSelection || pickupHighlight.candidateId != selected.instanceId))
                 ReleasePickupHighlight(haveSelection ? "switch" : "left");
             if (!haveSelection) return;
             if (pickupHighlight == null)
-                BeginPickupHighlight(selected.pickup, Mathf.Sqrt(selected.distanceSquared));
-            else ReassertPickupOutline(pickupHighlight);
+                BeginPickupHighlight(selected, Mathf.Sqrt(selected.distanceSquared));
+            // 奖励台/商店的展示 sprite 还没画出来时**不描边也不补边**，别在一件看不见的东西上建材质。
+            else if (PickupHighlightDrawn(selected.sprite)) ReassertPickupOutline(pickupHighlight);
         }
 
-        private void BeginPickupHighlight(PickupObject pickup, float distance)
+        // 描边挂在 `candidate.sprite`（这一处真正画出来的那一个），不是内容模板的 sprite。
+        private void BeginPickupHighlight(PickupHighlightCandidate candidate, float distance)
         {
-            tk2dBaseSprite sprite = pickup.sprite;
+            PickupObject pickup = candidate.pickup;
+            tk2dBaseSprite sprite = candidate.sprite;
+            if (!PickupHighlightDrawn(sprite))
+            {
+                pickupHighlightMissing++;
+                return;
+            }
             Material material;
             bool owned = false;
             try
@@ -365,6 +361,8 @@ namespace EtgMultiplayer
             PickupHighlightBinding binding = new PickupHighlightBinding();
             binding.pickup = pickup;
             binding.sprite = sprite;
+            binding.native = candidate.native;
+            binding.candidateId = candidate.instanceId;
             binding.material = material;
             binding.owned = owned;
             // 先读后写：这是"原生自己的"阈值，退出时写回它（我们只在窗口内把它压成原生高亮用的 0）。
@@ -451,8 +449,8 @@ namespace EtgMultiplayer
                     return;
                 }
                 Vector2 position;
-                if (binding.pickup != null && PickupOutlineTryPlayerPosition(out position)
-                    && PickupOutlineNativeLit(binding.pickup, position))
+                if (binding.native != null && PickupOutlineTryPlayerPosition(out position)
+                    && PickupOutlineNativeLit(binding.native, binding.sprite, position))
                 {
                     // 原生此刻自己就想把它点亮（它在房间的未注册可交互表里、且玩家在它 1f 内）⇒
                     // 把颜色写回黑会盖掉原生刚写的白，玩家站在物件上却看到黑边。这种时刻只放弃所有权。
@@ -493,11 +491,11 @@ namespace EtgMultiplayer
 
         // 原生 1f 窗口的复刻判据（`RoomHandler.GetNearestInteractable`，`decompiled/Dungeonator/
         // RoomHandler.cs:3806-3857` + `PlayerController.cs:8296` 的 maxDistance=1f）。
-        private static bool PickupOutlineNativeLit(PickupObject pickup, Vector2 position)
+        private static bool PickupOutlineNativeLit(IPlayerInteractable interactable, tk2dBaseSprite sprite,
+            Vector2 position)
         {
-            IPlayerInteractable interactable = pickup as IPlayerInteractable;
-            if (interactable == null || !pickup.gameObject.activeInHierarchy) return false;
-            if (!PickupOutlineNativeListed(interactable, pickup)) return false;
+            if (interactable == null) return false;
+            if (!PickupOutlineNativeListed(interactable, sprite)) return false;
             float maxDistance = interactable.GetOverrideMaxDistance();
             if (maxDistance <= 0f) maxDistance = PickupHighlightNativeRadius;
             try { return interactable.GetDistanceToPoint(position) < maxDistance; }
@@ -506,11 +504,10 @@ namespace EtgMultiplayer
 
         // 原生挑"最近可交互物"时只看两个集合（`RoomHandler.cs:3806-3857` 的两个循环）：房间已注册的
         // 可交互物 + 全局 `unassignedInteractableObjects`。两处都查，才能覆盖"已共享/已注册的复制体"。
-        private static bool PickupOutlineNativeListed(IPlayerInteractable interactable, PickupObject pickup)
+        private static bool PickupOutlineNativeListed(IPlayerInteractable interactable, tk2dBaseSprite sprite)
         {
             List<IPlayerInteractable> unassigned = RoomHandler.unassignedInteractableObjects;
             if (unassigned != null && unassigned.Contains(interactable)) return true;
-            tk2dBaseSprite sprite = pickup.sprite;
             if (sprite == null) return false;
             RoomHandler room = sprite.WorldCenter.GetAbsoluteRoom();
             return room != null && room.IsRegistered(interactable);
@@ -575,7 +572,14 @@ namespace EtgMultiplayer
                 + " disabled=" + pickupHighlightDisabled
                 + " scans=" + pickupHighlightScans
                 + " hitPeak=" + pickupHighlightHitPeak
-                + " debris=" + pickupHighlightDebrisSeen);
+                + " debris=" + pickupHighlightDebrisSeen
+                // #375：三条来源各自的命中最多个数，用来看清「这一次是谁进来的」。
+                + " srcGround=" + pickupHighlightGroundSeen
+                + " srcPedestal=" + pickupHighlightPedestalSeen
+                + " srcShop=" + pickupHighlightShopSeen
+                + " hitPedestal=" + pickupHighlightPedestalHits
+                + " hitShop=" + pickupHighlightShopHits
+                + " hitChildGun=" + pickupHighlightChildGunHits);
             pickupHighlightHitPeak = 0;
         }
     }

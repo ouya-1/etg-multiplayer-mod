@@ -56,7 +56,10 @@ Check-Text 'currency-reject-mover' $currency '" mover="'
 Check-Text 'currency-accepted-line' $currency 'Coin claim accepted: coin='
 Check-Text 'currency-accepted-ring' $currency 'private readonly float[] coinClaimAcceptDistances = new float[32];'
 Check-Text 'claim-radius-unchanged' $currency 'private const float CoinClaimMaxDistanceSq = 16f;'
-Check-Text 'wire-revision-current' $protocol 'Revision = 140'
+# #375：这条原本钉死一个字面量（写的是 140），协议此后按票升到 147（#369/#370/#371），
+# 于是它长期是红的。这里改成只钉"Revision 声明还在"——数值一致性由
+# tests/test_protocol_revision_sync.ps1 与 tests/test_version_badge.ps1 负责，不在这里复制一份。
+Check-Text 'wire-revision-current' $protocol 'public const byte Revision = '
 # 10: probe scenario + the sweep contract columns.
 Check-Text 'sweep-probe-scenario' $sweepProbe 'private IEnumerator PickupSweepChecks()'
 Check-Text 'sweep-probe-request' $sweepProbe 'PickupSweepRequested'

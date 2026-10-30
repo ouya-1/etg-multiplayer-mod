@@ -23,6 +23,7 @@ using System.IO;
 using System.Reflection;
 using System.Text;
 using BepInEx;
+using HarmonyLib;
 using Dungeonator;
 using EtgMultiplayer;
 using UnityEngine;
@@ -42,6 +43,8 @@ public sealed class DropInfoVisualHarness : BaseUnityPlugin
     private int windowHeight;
     private int itemId = 0;
     private float holdSeconds = 1.5f;
+    // #375：`ground`（缺省，原有那条地面路径）/ `pedestal` / `shop` / `thrown`（子级 Gun 形态）。
+    private string sceneSource = "ground";
 
     private void Awake()
     {
@@ -140,6 +143,8 @@ public sealed class DropInfoVisualHarness : BaseUnityPlugin
             float.TryParse(hold, NumberStyles.Float, CultureInfo.InvariantCulture, out holdSeconds);
         string item = Argument("-etgm-dropinfo-item");
         if (!string.IsNullOrEmpty(item)) int.TryParse(item, out itemId);
+        string source = Argument("-etgm-dropinfo-source");
+        if (!string.IsNullOrEmpty(source)) sceneSource = source;
         liveJsonPath = Argument("-etgm-dropinfo-file");
         bundleDirectory = Argument("-etgm-dropinfo-bundle");
         Note("HARNESS start tag=" + tag + " window=" + window + " out=" + outDirectory);
@@ -196,16 +201,40 @@ public sealed class DropInfoVisualHarness : BaseUnityPlugin
             yield return null;
         if (GameManager.Instance.PrimaryPlayer == null) { Note("FAIL no primary player"); Done(false); yield break; }
 
+        // 2026-10-30（#375）：**不再靠联机出发离开前厅**。
+        //   * 联机出发现在由 `FoyerLobbyRules.CanStart` 把关，要求大厅里 ≥2 名成员（`src/EtgMultiplayerLobbyRules.cs:58-64`），
+        //     单进程夹具永远按不出出发（实测 t=97.7 仍是 `FAIL floor not ready`）。
+        //   * 夹具自己调原生 `LoadNextLevel()` 也没用：宿主的换层入口被
+        //     `TryBeginHostCheckpoint` 挡在没有会话的那一侧（`src/EtgMultiplayerFloors.cs:380-392`）。
+        // 本票要证的三条来源（奖励台 / 商店 / 丢出的枪）与 2.5f 候选整套逻辑**都不读 `sessionStarted`**
+        //（`src/EtgMultiplayerPickupHighlight.cs:205-215` 只看 dungeon/loading/paused/玩家/房间），
+        // 前厅本身就是一个 `RoomHandler`，所以这四项全部在**前厅**里拍，证据里如实记录场景。
         GameManager.Instance.InitializeForRunWithSeed(438270);
-        typeof(EtgMultiplayerPlugin).GetMethod("OnSessionStartPressed", Hidden).Invoke(mod, null);
-        Note("session start pressed");
-        float floorDeadline = Time.realtimeSinceStartup + 90f;
+        float floorDeadline = Time.realtimeSinceStartup + 60f;
         while (Time.realtimeSinceStartup < floorDeadline && !FloorReady()) yield return null;
-        if (!FloorReady()) { Note("FAIL floor not ready"); Done(false); yield break; }
-        Note("FLOOR ready screen=" + Screen.width + "x" + Screen.height + " fullscreen=" + Screen.fullScreen
+        if (!FloorReady())
+        {
+            Note("FAIL foyer not ready isFoyer=" + GameManager.Instance.IsFoyer
+                + " loading=" + GameManager.Instance.IsLoadingLevel
+                + " player=" + (GameManager.Instance.PrimaryPlayer != null));
+            Done(false);
+            yield break;
+        }
+        Note("SCENE foyer=" + GameManager.Instance.IsFoyer
+            + " tileset=" + GameManager.Instance.Dungeon.tileIndices.tilesetId
+            + " screen=" + Screen.width + "x" + Screen.height + " fullscreen=" + Screen.fullScreen
             + " hudScale=" + HudScaleText() + " origin=" + OriginText()
-            + " sessionStarted=" + Field<bool>("sessionStarted") + " mySlot=" + Field<byte>("mySlot"));
+            + " sessionStarted=" + Field<bool>("sessionStarted") + " mySlot=" + Field<byte>("mySlot")
+            + " room=" + (GameManager.Instance.PrimaryPlayer.CurrentRoom != null
+                ? GameManager.Instance.PrimaryPlayer.CurrentRoom.GetRoomName() : "-"));
         yield return YieldSeconds(1.5f);
+
+        // ---- #375：奖励台 / 商店 / 丢出的枪 三条来源各拍一轮（各自走**原生**的生成路径）----
+        if (sceneSource != "ground")
+        {
+            yield return SourceScene();
+            yield break;
+        }
 
         // ---- 掉落物：原生生成路径（与 `src/EtgMultiplayerPickups.cs:763` 同一个 `LootEngine.SpawnItem`）----
         DebrisObject debris = null;
@@ -253,6 +282,185 @@ public sealed class DropInfoVisualHarness : BaseUnityPlugin
         // ---- D：修好文件 → 从内置默认恢复到 JSON（证明回落不粘住）----
         yield return Phase("D-restored", "default.json");
         Done(true);
+    }
+
+    // #375：三条新来源各跑一次。每一步都读产品自己的窗口行读数（srcGround/srcPedestal/srcShop/hit*），
+    // 所以"候选是不是从这条来源进来的"与"卡片/描边跟没跟上"是两个各自可查的事实。
+    private IEnumerator SourceScene()
+    {
+        PlayerController player = GameManager.Instance.PrimaryPlayer;
+        RoomHandler room = player.CurrentRoom;
+        if (room == null) { Note("FAIL no current room"); Done(false); yield break; }
+        bool ok;
+        Vector2 spot;
+        if (sceneSource == "pedestal") ok = PreparePedestal(player, room, out spot);
+        else if (sceneSource == "shop") ok = PrepareShop(player, room, out spot);
+        else if (sceneSource == "thrown") ok = PrepareThrownGun(player, room, out spot);
+        else { Note("FAIL unknown source " + sceneSource); Done(false); yield break; }
+        if (!ok) { Note("FAIL fixture could not build source=" + sceneSource); Done(false); yield break; }
+        // 站到它上面：前厅地面上本来就可能有别的拾取物，只有让本票来源成为**最近**那件，
+        // "选中 / 描边 / 卡片"的读数才是在回答本票的问题。产品自己的 2.5f 半径不变。
+        player.WarpToPoint(spot, false, true);
+        yield return YieldSeconds(2.5f);
+        Note("SOURCE " + sceneSource + " " + SourceReadings());
+        if (!WaitPanelDrawnUpTo(8f)) yield break;
+        yield return CaptureBurst(sceneSource);
+        Note("SOURCE-PANEL " + sceneSource + " " + PanelStateText() + " " + OutlineStateText());
+        // 走开再回来：离开 2.5f 后提示必须清掉（不是永久粘住）。
+        Vector2 away = player.CenterPosition + new Vector2(12f, 0f);
+        player.WarpToPoint(away, false, true);
+        yield return YieldSeconds(2f);
+        Note("SOURCE-LEFT " + sceneSource + " " + SourceReadings()
+            + " row=" + (FieldObject("dropInfoRow") != null ? "stuck" : "cleared"));
+        Done(true);
+    }
+
+    // 整份候选清单（顺序 = 产品自己的最近优先）：用来证明"选中那件就是本票来源的那件"，
+    // 而不只是"进了候选"。每项写内容名、平方距离、候选身份，以及它是否就是本次夹具造的那件。
+    private string CandidateList()
+    {
+        IList list = FieldObject("pickupHighlightCandidates") as IList;
+        if (list == null) return "sel=-";
+        StringBuilder text = new StringBuilder("sel=[");
+        for (int i = 0; i < list.Count; i++)
+        {
+            object entry = list[i];
+            object pickup = Value<object>(entry, "pickup");
+            PickupObject typed = pickup as PickupObject;
+            if (i > 0) text.Append(';');
+            text.Append(i).Append(':')
+                .Append(typed != null ? typed.name : "-").Append('@')
+                .Append(Value<float>(entry, "distanceSquared").ToString("F2"))
+                .Append('#').Append(Value<int>(entry, "instanceId"));
+        }
+        return text.Append(']').ToString();
+    }
+
+    private string SourceReadings()
+    {
+        return "srcGround=" + Field<long>("pickupHighlightGroundSeen")
+            + " srcPedestal=" + Field<long>("pickupHighlightPedestalSeen")
+            + " srcShop=" + Field<long>("pickupHighlightShopSeen")
+            + " hitPedestal=" + Field<long>("pickupHighlightPedestalHits")
+            + " hitShop=" + Field<long>("pickupHighlightShopHits")
+            + " hitChildGun=" + Field<long>("pickupHighlightChildGunHits")
+            + " candidates=" + CandidateCount() + " " + CandidateList();
+    }
+
+    // 奖励台：原生 RewardPedestal.Spawn（decompiled/RewardPedestal.cs:111-122）+ 它自己 RegisterInteractable；
+    // contents 由 ForceConfiguration 自己决定（decompiled/RewardPedestal.cs:538-541）。
+    private bool PreparePedestal(PlayerController player, RoomHandler room, out Vector2 spot)
+    {
+        spot = Vector2.zero;
+        try
+        {
+            RewardPedestal prefab = PedestalPrefab();
+            if (prefab == null) { Note("FAIL no pedestal prefab"); return false; }
+            // 内容先钉死再配置：`DetermineContents` 只在 `contents == null` 时才随机（decompiled/RewardPedestal.cs:255-299），
+            // 这样这一轮的"台上是什么"是夹具决定的、可复述的，不是随机掉落表的重抽结果。
+            PickupObject template = ResolveFixtureItem();
+            if (template == null) { Note("FAIL no pedestal item template"); return false; }
+            IntVector2 cell = player.CenterPosition.ToIntVector2(VectorConversions.Floor) + IntVector2.Right;
+            RewardPedestal view = RewardPedestal.Spawn(prefab, cell, room);
+            if (view == null) { Note("FAIL pedestal spawn"); return false; }
+            view.contents = template;
+            view.ForceConfiguration();
+            FieldInfo displayField = AccessTools.Field(typeof(RewardPedestal), "m_itemDisplaySprite");
+            tk2dBaseSprite display = displayField.GetValue(view) as tk2dBaseSprite;
+            Note("PEDESTAL name=" + view.name + " cell=" + cell.x + "," + cell.y
+                + " contents=" + (view.contents != null
+                    ? view.contents.name + "(" + view.contents.PickupObjectId + ")" : "-")
+                + " display=" + (display != null ? Fmt(display.WorldCenter) : "-")
+                + " template=" + (view.contents != null && view.contents.sprite != null
+                    ? Fmt(view.contents.sprite.WorldCenter) : "-")
+                + " pickedUp=" + view.pickedUp);
+            if (view.contents == null || display == null) return false;
+            spot = display.WorldCenter;
+            return true;
+        }
+        catch (Exception e) { Note("FAIL pedestal: " + e.GetType().Name + " " + e.Message); return false; }
+    }
+
+    // 商店：ShopItemController.Initialize(PickupObject, BaseShopController) 要求父商店非空，夹具里没有真商店，
+    // 所以按 InitializeInternal（decompiled/ShopItemController.cs:130-190）自己摆：空 GameObject +
+    // 组件 + 自己的 tk2dSprite + RoomHandler.RegisterInteractable。item 与 sprite 是同一对字段，
+    // 只是不跑那段依赖父商店的定价/朝向分支。
+    private bool PrepareShop(PlayerController player, RoomHandler room, out Vector2 spot)
+    {
+        spot = Vector2.zero;
+        try
+        {
+            PickupObject template = ResolveFixtureItem();
+            if (template == null) { Note("FAIL no shop item template"); return false; }
+            GameObject shelf = new GameObject("Shop item fixture");
+            Transform transform = shelf.transform;
+            transform.position = (player.CenterPosition + new Vector2(1.2f, 0f)).ToVector3ZUp();
+            transform.parent = room.hierarchyParent;
+            ShopItemController controller = shelf.AddComponent<ShopItemController>();
+            controller.item = template;
+            tk2dSprite sprite = shelf.AddComponent<tk2dSprite>();
+            controller.sprite = sprite;
+            tk2dSprite source = template.GetComponent<tk2dSprite>();
+            if (source == null) source = template.GetComponentInChildren<tk2dSprite>();
+            sprite.SetSprite(source.Collection, source.spriteId);
+            sprite.PlaceAtPositionByAnchor(transform.position, tk2dBaseSprite.Anchor.MiddleCenter);
+            sprite.HeightOffGround = 1f;
+            sprite.UpdateZDepth();
+            if (!room.IsRegistered(controller)) room.RegisterInteractable(controller);
+            Note("SHOP item=" + template.name + "(" + template.PickupObjectId + ")"
+                + " shelf=" + Fmt(sprite.WorldCenter) + " template="
+                + (template.sprite != null ? Fmt(template.sprite.WorldCenter) : "-")
+                + " registered=" + room.IsRegistered(controller));
+            spot = sprite.WorldCenter;
+            return true;
+        }
+        catch (Exception e) { Note("FAIL shop: " + e.GetType().Name + " " + e.Message); return false; }
+    }
+
+    // 丢枪：原生 Gun.DropGun（LootEngine.SpawnItem 对 Gun 走的就是它），枪挂在弹丸碎片的**子级**。
+    private bool PrepareThrownGun(PlayerController player, RoomHandler room, out Vector2 spot)
+    {
+        spot = Vector2.zero;
+        try
+        {
+            Gun gun = null;
+            if (player.inventory != null && player.inventory.AllGuns != null
+                && player.inventory.AllGuns.Count > 0)
+                gun = player.inventory.AllGuns[0];
+            if (gun == null) { Note("FAIL no gun in inventory"); return false; }
+            DebrisObject debris = gun.DropGun(1f);
+            if (debris == null) { Note("FAIL DropGun"); return false; }
+            Vector2 where = player.CenterPosition + new Vector2(1.2f, 0f);
+            debris.transform.position = where.ToVector3ZUp();
+            if (debris.sprite != null)
+                debris.sprite.PlaceAtPositionByAnchor(where, tk2dBaseSprite.Anchor.MiddleCenter);
+            PickupObject self = debris.GetComponent<PickupObject>();
+            PickupObject child = debris.GetComponentInChildren<PickupObject>();
+            Note("THROWN debris=" + debris.name + " self=" + (self != null ? self.name : "-")
+                + " child=" + (child != null ? child.name + "(" + child.PickupObjectId + ")" : "-")
+                + " at=" + Fmt(where));
+            if (child == null) return false;
+            spot = where;
+            return true;
+        }
+        catch (Exception e) { Note("FAIL thrown: " + e.GetType().Name + " " + e.Message); return false; }
+    }
+
+    // 原生奖励台预制体：与产品 PedestalPrefab(variant) 同一个来源表。
+    private static RewardPedestal PedestalPrefab()
+    {
+        GameManager gm = GameManager.Instance;
+        if (gm == null || gm.Dungeon == null || gm.Dungeon.sharedSettingsPrefab == null) return null;
+        WeightedGameObjectCollection table = gm.Dungeon.sharedSettingsPrefab.ChestsForBosses;
+        if (table == null || table.elements == null) return null;
+        for (int i = 0; i < table.elements.Count; i++)
+        {
+            WeightedGameObject entry = table.elements[i];
+            if (entry == null || entry.gameObject == null) continue;
+            RewardPedestal pedestal = entry.gameObject.GetComponent<RewardPedestal>();
+            if (pedestal != null) return pedestal;
+        }
+        return null;
     }
 
     // 等到卡片真的画出来（`dropInfoRectW > 0` 是产品自己记下的矩形读数）。
@@ -538,12 +746,14 @@ public sealed class DropInfoVisualHarness : BaseUnityPlugin
         return value.x.ToString("F2") + "," + value.y.ToString("F2");
     }
 
+    // 场景就绪 = 不在加载中、本端有玩家、而且玩家已经落在某个房间里。
+    // 前厅同样满足（它就是一个 `RoomHandler`）；不再要求 `!IsFoyer`，原因见 Start 里的注释。
     private bool FloorReady()
     {
         GameManager gm = GameManager.Instance;
-        if (gm == null || gm.IsLoadingLevel || gm.IsFoyer || gm.PrimaryPlayer == null) return false;
-        if (!Field<bool>("sessionStarted")) return false;
-        return (FieldObject("playerVitals") as IDictionary ?? new Hashtable()).Count > 0;
+        if (gm == null || gm.IsLoadingLevel || gm.Dungeon == null) return false;
+        PlayerController player = gm.PrimaryPlayer;
+        return player != null && player.CurrentRoom != null;
     }
 
     private void Done(bool ok)
