@@ -127,6 +127,7 @@ Mouser `(1,2)`；PedestalMimic `(3,5)(2,3)` → [5,8]；WallMimic `(2,3)(4,5)` �
 | 配对时差（tx→rx） | min 0 / p50 0 / p90 0 / **max 16 ms**，越 500 ms 门限 0 条 |
 | 每具碎片数 vs 资源卡 | 15/15 落在 `[Σmin, Σmax]` 内，越界 0 |
 | 截断 | `truncated` 行 0 条 |
+| 判据总状态 | `failed`（唯一一条：#157 WallMimic 有卡 [6,8] 而原生一条未甩；见下） |
 
 逐子票（drop = 附属物配对条数，shard = 碎片配对条数，dmax = 最坏 tx→rx 毫秒）：
 
@@ -163,7 +164,11 @@ Mouser `(1,2)`；PedestalMimic `(3,5)(2,3)` → [5,8]；WallMimic `(2,3)(4,5)` �
 - 因此本表证明的是「产品确实捕获到的每一条事实，客机都在 16 ms 内重放了对应的一条，数量落在资源卡内」，
   **不是**「客机在主机 `OnPreDeath` 后 500 ms 内一定有东西出现」——后者还取决于原生死亡链本身何时触发碎片。
 - #157 WallMimic 本轮仍无任何逐记录行：它也失败了（`dead=1`），但 `bursts` 计数在它这一格前后没有变化，
-  即原生根本没走到 `HandleShardSpawns`。`SpawnShardsOnDeath.deathType=2`（`DeathAnimTrigger`，`triggerName="shards"`），
+  即原生根本没走到 `HandleShardSpawns`。**按资源卡 [6,8]，这是一次真实的「该甩没甩」，不是「没观测」**。
+  归因要写清：原生压根没调用 `HandleShardSpawns`，主机产品侧没有任何可发的碎片事实，所以这一格
+  **不能算到 0x1B 通道头上**——它是原生触发条件（`DeathAnimTrigger` + `shards` 事件帧）在夹具这次击杀下
+  没成立。分析器把它判 `failed` 是对的（判据就是「数量取资源卡」），但它是「待查明为何没触发」，
+  不是「通道丢包」。`SpawnShardsOnDeath.deathType=2`（`DeathAnimTrigger`，`triggerName="shards"`），
   需要死亡动画里的 `shards` 事件帧才触发；这一具的动画资源在 bundle 里读不到 clip 表（`clips=0`），
   **无法静态证明**它到底有没有这个事件帧。记为**未观测**，不判通过也不判失败。
 - #126 BulletSkeleton、#212 Snake：prefab 上没有任何死亡附属物组件（`HelmetController` /
@@ -188,9 +193,25 @@ Mouser `(1,2)`；PedestalMimic `(3,5)(2,3)` → [5,8]；WallMimic `(2,3)(4,5)` �
 （实测四条全部 KILLED）。收紧过程中还发现并删掉了一处**永远为假的冗余守卫**（配对范围已由 bisect 限死），
 不留没人能杀死的死代码。
 
+### 第二轮独立复核：还有两个真口子，已补
+
+第一次收紧之后又被独立复核指出两处（这次核验方给的是 confirmed + 两个残留缺陷，不是 refuted）：
+
+1. **`ok=` 解析了却从不使用**。客机在没落地时也会打 `rx … ok=0 pending=1`，之后真落地再打
+   `rx-late … ok=1`。旧口径把 `ok=0` 也算成「已重放」，于是「全部 ok=0」的一轮能通过资源卡；
+   而 `ok=0` 与 `rx-late ok=1` 并列去认领同一条主机事实，又会让正常 pending 路径**误判失败**。
+   已改为：只有 `ok=1` 参与认领；同一 key 之后没有任何 `ok=1` 的 `ok=0` 行单独计数
+   （`dropNeverLanded` / `shardNeverLanded`）并让整轮红。
+2. **资源卡循环只遍历「有行」的 GUID**。有卡、但两端一条记录都没有的 GUID 根本进不了循环，
+   `CARD_EXPECTS_SHARDS_BUT_NONE` 永远不触发。已把循环域扩到「名单里有卡的所有 GUID」。
+
+自测 20 → 26 项；六个收紧点各一条变异控制，实测全部 KILLED。补完之后对同一份保留证据复算，
+**WallMimic 从「未观测」变成了明确的 `failed`**：它有资源卡 [6,8]，而原生一条碎片都没甩——
+这正是旧口径会漏掉的那一类。整轮状态因此是 `failed`（不再是 `partial`）。
+
 ### 结论
 
-碎片 14 项拿到了判据并全部落在资源卡区间内、延迟 ≤16 ms；#157 WallMimic 仍未观测；
+碎片 14 项拿到了判据并全部落在资源卡区间内、延迟 ≤16 ms；#157 WallMimic 仍未观测**且按资源卡判定为失败**；
 #126 BulletSkeleton 与 #212 Snake 的「半张」按 N/A。**本轮仍不勾子票**：勾选口径要求
 「`OnPreDeath` 后 500 ms」这一条真的被观测，而上表证明的是通道侧，不是原生死亡链侧。
 把这条拆清楚之后，下一轮要么按帧观测死亡链触发点，要么在票面明确改用「捕获→重放」口径——

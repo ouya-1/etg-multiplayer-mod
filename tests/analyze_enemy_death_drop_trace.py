@@ -160,14 +160,29 @@ def analyze(drop_a, drop_b, shard_a, shard_b, roster=None, cards=None):
     cards = cards or {}
     errors = []
 
+    # 客机行分两类：`ok=1` 是**真的重放成功**，`ok=0` 只是「这一次没落地，已进 pending」。
+    # 把 ok=0 也算进重放数，会让「全部 ok=0」的一轮通过资源卡；把它和后来的 `rx-late ok=1`
+    # 并列配对，又会让同一事实被两行争抢而误判失败。所以只拿 ok=1 去认领主机事实。
+    def landed(rows):
+        return [r for r in rows if r["side"] in ("rx", "rx-late") and r["ok"] != 0]
+
     drop_pairs, drop_unpaired, drop_lost = pairs_for(
         [r for r in drop_a if r["side"] == "tx"],
-        [r for r in drop_b if r["side"] in ("rx", "rx-late")],
+        landed(drop_b),
         lambda r: (r["guid"], r["kind"], r["index"]))
     shard_pairs, shard_unpaired, shard_lost = pairs_for(
         [r for r in shard_a if r["side"] == "tx"],
-        [r for r in shard_b if r["side"] in ("rx", "rx-late")],
+        landed(shard_b),
         lambda r: (r["guid"], r["cluster"], r["object"]))
+    # 从未落地（`ok=0`）且同一 key 之后再没有 `ok=1` 的客机行，单独计数并让整轮红：
+    # 这是「客机没进脱落阶段」，不是「没观测」。
+    def never_landed(rows, key):
+        landed_keys = set(key(r) for r in rows if r["side"] in ("rx", "rx-late") and r["ok"] != 0)
+        return [r for r in rows if r["side"] in ("rx", "rx-late") and r["ok"] == 0
+                and key(r) not in landed_keys]
+
+    drop_stuck = never_landed(drop_b, lambda r: (r["guid"], r["kind"], r["index"]))
+    shard_stuck = never_landed(shard_b, lambda r: (r["guid"], r["cluster"], r["object"]))
 
     for r in drop_unpaired:
         errors.append("drop-unpaired:" + r["guid"] + ":" + str(r["kind"]) + ":" + str(r["index"]))
@@ -178,6 +193,10 @@ def analyze(drop_a, drop_b, shard_a, shard_b, roster=None, cards=None):
         errors.append("drop-not-replayed:" + r["guid"] + ":" + str(r["kind"]) + ":" + str(r["index"]))
     for r in shard_lost:
         errors.append("shard-not-replayed:" + r["guid"] + ":" + str(r["cluster"]) + ":" + str(r["object"]))
+    for r in drop_stuck:
+        errors.append("drop-never-landed:" + r["guid"] + ":" + str(r["kind"]) + ":" + str(r["index"]))
+    for r in shard_stuck:
+        errors.append("shard-never-landed:" + r["guid"] + ":" + str(r["cluster"]) + ":" + str(r["object"]))
 
     slow = [p for p in drop_pairs + shard_pairs if p["deltaMs"] > MAX_DELAY_MS or p["deltaMs"] < -MAX_DELAY_MS]
     for p in slow:
@@ -200,7 +219,11 @@ def analyze(drop_a, drop_b, shard_a, shard_b, roster=None, cards=None):
         g = p["client"]["guid"]
         client_shard[g] = client_shard.get(g, 0) + 1
 
-    for guid in set(list(host_drop) + list(host_shard) + list(client_drop) + list(client_shard)):
+    # 遍历域必须包含「名单里有、资源卡也有、但两端一条记录都没有」的 GUID：
+    # 只遍历有行的 GUID 会把「该甩碎片却一条没甩」整类漏掉。
+    domain = set(list(host_drop) + list(host_shard) + list(client_drop) + list(client_shard))
+    domain |= {g for g in roster if card_range(cards.get(g)) is not None}
+    for guid in domain:
         rng = card_range(cards.get(guid))
         replayed = client_shard.get(guid, 0)
         captured = host_shard.get(guid, 0)
@@ -245,15 +268,16 @@ def analyze(drop_a, drop_b, shard_a, shard_b, roster=None, cards=None):
         "hostDropTx": sum(host_drop.values()), "clientDropRx": sum(client_drop.values()),
         "hostShardTx": sum(host_shard.values()), "clientShardRx": sum(client_shard.values()),
         "dropPairs": len(drop_pairs), "dropUnpaired": len(drop_unpaired),
-        "dropNotReplayed": len(drop_lost),
+        "dropNotReplayed": len(drop_lost), "dropNeverLanded": len(drop_stuck),
         "shardPairs": len(shard_pairs), "shardUnpaired": len(shard_unpaired),
-        "shardNotReplayed": len(shard_lost),
+        "shardNotReplayed": len(shard_lost), "shardNeverLanded": len(shard_stuck),
         "deltaMs": stats(deltas), "overDelayBudget": len(slow),
         "delayBudget": {"maxMs": MAX_DELAY_MS, "maxFrames": MAX_DELAY_FRAMES},
         "perGuid": per_guid, "errors": errors,
     }
     blocked = (not drop_a and not shard_a) or (not drop_b and not shard_b)
-    failed = bool(drop_unpaired or shard_unpaired or drop_lost or shard_lost or slow
+    failed = bool(drop_unpaired or shard_unpaired or drop_lost or shard_lost
+                  or drop_stuck or shard_stuck or slow
                   or any(v["verdict"] != "OK" for v in per_guid.values()))
     if blocked:
         result["status"] = "blocked"
@@ -371,7 +395,40 @@ def self_test():
     assert "h" in r["unobserved"], r["unobserved"]
     assert "g" not in r["unobserved"], r["unobserved"]
 
-    print("DEATH_DROP_TRACE_SELF_TEST checks=20 passed=20")
+    # 名单里有、资源卡也有，但两端一条记录都没有：不能靠「循环里没这一行」滑过去。
+    # 同一轮里必须还有别的记录，否则整轮是 blocked（两端都空），那是另一回事。
+    r = analyze([tx("other", kind="helmet", index=0, tc=500)],
+                [rx("other", kind="helmet", index=0, tc=520, ok=1)],
+                [], [], ["g", "other"], {"g": card})
+    assert r["status"] == "failed", r["status"]
+    assert r["perGuid"]["g"]["verdict"] == "CARD_EXPECTS_SHARDS_BUT_NONE", r["perGuid"]
+
+    # ok=0（没落地）不算重放：只有 ok=0 的一轮必须是 failed，而不是「6 条都重放了」。
+    s5 = [tx("g", cluster=0, object=i, tc=2000 + i) for i in range(6)]
+    r5 = [rx("g", cluster=0, object=i, tc=2020 + i, ok=0) for i in range(6)]
+    r = analyze([], [], s5, r5, ["g"], {"g": card})
+    assert r["status"] == "failed", r["status"]
+    assert r["perGuid"]["g"]["clientShardReplayed"] == 0, r["perGuid"]["g"]
+    assert r["shardNeverLanded"] == 6, r["shardNeverLanded"]
+
+    # ok=0 之后同一事实真的迟到了（rx-late ok=1）：这是正常的 pending 路径，必须 passed，不能误判。
+    r = analyze([tx("g", kind="helmet", index=0, tc=1000)],
+                [dict(rx("g", kind="helmet", index=0, tc=1010, ok=0), side="rx"),
+                 dict(rx("g", kind="helmet", index=0, tc=1040, ok=1), side="rx-late")],
+                [], [], ["g"])
+    assert r["status"] == "passed", (r["status"], r["errors"])
+    assert r["dropUnpaired"] == 0 and r["dropNotReplayed"] == 0, r["errors"]
+
+    # 客机有 ok=0 但主机侧没有对应的 tx 行：这条客机行不是「已重放」，必须自己让整轮红，
+    # 不能因为配不上主机就静默消失。（另给一条正常记录，否则整轮是 blocked 而不是 failed。）
+    r = analyze([tx("other", kind="helmet", index=0, tc=500)],
+                [rx("other", kind="helmet", index=0, tc=520, ok=1),
+                 dict(rx("g", kind="helmet", index=0, tc=1010, ok=0), side="rx")],
+                [], [], ["g", "other"])
+    assert r["status"] == "failed", r["status"]
+    assert r["dropNeverLanded"] == 1, r["dropNeverLanded"]
+
+    print("DEATH_DROP_TRACE_SELF_TEST checks=26 passed=26")
 
 
 def main():
