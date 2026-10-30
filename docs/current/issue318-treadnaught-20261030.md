@@ -168,3 +168,20 @@ native 142.60 s / exit0，原 analysis exit1，判据未改。
 - 复制体离线运行目录（10 个 `build/replica-body-motion-20261031-*`）：8,087,747 → 0 B，回执
   `build/cleanup-318-replica-body.json`。
 - `local/`、正式插件、游戏资源、存档、配置、`.codegraph` 未动。
+
+### 独立静态核验与据此的收紧（提交 `51c876f4`）
+
+独立核验（只读、未执行）对上面 5 条断言给出 4 confirmed / 1 unverifiable，并指出两处真实问题：
+
+1. **换 prefab 重建时的 shader 回填**：`DestroyBodySprite` 不清 `part.phantomRestore`，而该字段只在为 null 时赋值，
+   于是重建后的新精灵会继承**上一个** prefab 的原始 shader，解除黑化时回填错材质（`BossChildren` 用 baseline 现算，没有这个问题）。
+   已改为销毁视图时一并清空，由新视图重新捕获。
+2. `part.phantomOwned` 只写不读，已删除。
+
+测试同步加强：桩的视图改为继承源 prefab 的材质名（这样「同一 prefab」与「换 prefab」在离线里可区分），
+新增三条断言覆盖「黑化 → 换 prefab 重建 → 解除黑化恢复**新精灵自己的** shader」。
+**519 checks / 0 失败**；负控 `no-restore-clear` 由 SURVIVED 变为 KILLED（其余两条黑化负控此前已 KILLED）。
+
+核验自己列的 `unverifiable` 是「拿不到 a7578b12 的 patch」：已将两份补丁落盘并给出 SHA256
+（`build/tmp/a7578b12-replica.patch` = `149d34aa…4e7e`，`build/tmp/51c876f4-replica.patch` = `c733190f…7779`），
+交由同一条复核。
