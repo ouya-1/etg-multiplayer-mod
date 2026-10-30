@@ -1,0 +1,847 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    // #369：通用「敌人子动画器」通道的采样与重放（线上格式见 EtgMultiplayerEnemyChildAnimatorWire.cs）。
+    //
+    // 主机是唯一来源。范围是联网非 Boss 敌人身上根以外、预制体里就有的 tk2dSpriteAnimator：
+    //   * 槽位表按 GUID 从预制体算出（两端同一份），根动画器和已有专用通道的 GUID（CoalGuy 0x1D、SnakeGuy/GuideBoss 0xC4、Dynamite 0xC6、
+    //     Tarnisher/Toadie 0xC3）不进表；
+    //   * 主机逐帧读每个槽位的 clip/帧/播放/可见/翻转与局部变换：clip 或标志变化立即发，
+    //     局部变换变化至少隔 2 帧发，其余每 15 帧心跳一次带上当前帧；
+    //   * 敌人死后身体还在演死亡时（#368 的死亡表，8 秒），继续从死亡表里的身体采样，记录带 Dying 位；
+    //   * 客机换 clip、播放代次改变或本地已播完但主机仍在播时 Play（跳到主机帧），其余让副本自己的
+    //     动画器按本帧率走，相位差到 2 帧才 SetFrame 纠偏（限流）；播放位为 0 时停在主机帧上；
+    //     可见、FlipX、局部变换照抄。seq 是主机全局单调计数，客机逐槽位只收更新的一条。
+    // 记录比副本先到时排队 1.5 秒（按 id+槽位只留最新一条），实体到了再落。
+    public partial class EtgMultiplayerPlugin
+    {
+        private const int EnemyChildHeartbeatFrames = 15;
+        private const int EnemyChildTransformFrames = 2;
+        private const float EnemyChildPendingSeconds = 1.5f;
+        private const int EnemyChildPendingMax = 256;
+        private const float EnemyChildSummarySeconds = 10f;
+        private static int enemyChildObserveFrames;
+
+        // 已有专用子动画通道的 GUID：保留原通道，不进通用表。
+        private static readonly string[] EnemyChildDedicatedGuids =
+        {
+            EnemyChildAnimationWire.CoalGuid,
+            EnemyChildAnimWire.SnakeGuyGuid,
+            EnemyChildAnimWire.GuideBossGuid,
+            EnemyChildPoseWire.DynamiteGuid,
+            EnemySubPartsWire.TarnisherGuid,
+            EnemySubPartsWire.ToadieGuid,
+            EnemySubPartsWire.AngryToadieGuid,
+        };
+
+        private sealed class EnemyChildSlotTable
+        {
+            public string guid;
+            public string[] paths;
+            public uint[] hashes;
+            public string excluded;
+            public float retryAt;
+        }
+
+        private sealed class EnemyChildSlot
+        {
+            public Transform transform;
+            public tk2dSpriteAnimator animator;
+            public tk2dBaseSprite sprite;
+            public bool bound;
+            public bool primed;
+            public uint seq;
+            public int sentFrame;
+            public uint clipHash;
+            public ushort clipIndex;
+            public byte frame, generation, observedGeneration;
+            public uint observedClipHash;
+            public int observedFrame;
+            public bool observedPlaying;
+            public byte flags;
+            public short x, y, z, rotation, scaleX, scaleY;
+            public float nudgeAt;
+        }
+
+        private sealed class EnemyChildEntity
+        {
+            public AIActor actor;
+            public EnemyChildSlotTable table;
+            public EnemyChildSlot[] slots;
+            public int seenFrame;
+            public tk2dBaseSprite shadowSprite;
+            public tk2dSpriteAnimator shadowAnimator;
+        }
+
+        private sealed class EnemyChildPending
+        {
+            public EnemyChildAnimatorWire.Record record;
+            public float expiresAt;
+        }
+
+        private static int enemyChildTraceMode = -1;
+        private static bool enemyChildHooksReady;
+        private readonly HashSet<tk2dSpriteAnimator> enemyChildReplicaAnimators = new HashSet<tk2dSpriteAnimator>();
+        private readonly HashSet<tk2dBaseSprite> enemyChildPresentedSprites = new HashSet<tk2dBaseSprite>();
+        private readonly Dictionary<string, EnemyChildSlotTable> enemyChildTables =
+            new Dictionary<string, EnemyChildSlotTable>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<ushort, EnemyChildEntity> enemyChildEntities = new Dictionary<ushort, EnemyChildEntity>();
+        private readonly List<ushort> enemyChildStale = new List<ushort>();
+        private readonly Dictionary<int, EnemyChildPending> enemyChildPending = new Dictionary<int, EnemyChildPending>();
+        private readonly List<int> enemyChildPendingKeys = new List<int>();
+        private readonly EnemyChildAnimatorWire.Record[] enemyChildBatch =
+            new EnemyChildAnimatorWire.Record[EnemyChildAnimatorWire.MaxRecords];
+        private readonly EnemyChildSlot[] enemyChildBatchSlots = new EnemyChildSlot[EnemyChildAnimatorWire.MaxRecords];
+        private readonly bool[] enemyChildBatchKey = new bool[EnemyChildAnimatorWire.MaxRecords];
+        private readonly string[] enemyChildBatchClip = new string[EnemyChildAnimatorWire.MaxRecords];
+        private int enemyChildQueued;
+        private uint enemyChildSeq;
+        private int enemyChildObserveAt;
+        private readonly HashSet<string> enemyChildClipInfo = new HashSet<string>();
+        private float enemyChildSummaryAt;
+        private string enemyChildLastSummary;
+        private long enemyChildSent, enemyChildKeySent, enemyChildBatches, enemyChildSendFailed, enemyChildDyingSent;
+        private long enemyChildBindFailed, enemyChildTablesBuilt, enemyChildSlotsTotal;
+        private long enemyChildReceived, enemyChildApplied, enemyChildPlayed, enemyChildNudged, enemyChildStaleSeq;
+        private long enemyChildQueuedPending, enemyChildPendingExpired, enemyChildPendingOverflow, enemyChildRejected;
+        private long enemyChildPathMismatch, enemyChildUnknownClip, enemyChildExcludedRx, enemyChildApplyErrors;
+
+        // ---- 槽位表（两端同一份，按 GUID 从预制体算） ----------------------------------------------------
+
+        private EnemyChildSlotTable EnemyChildTableFor(string guid)
+        {
+            if (String.IsNullOrEmpty(guid)) return null;
+            EnemyChildSlotTable table;
+            if (enemyChildTables.TryGetValue(guid, out table)
+                && (!EnemyChildTableRetry(table) || Time.unscaledTime < table.retryAt)) return table;
+            table = BuildEnemyChildTable(guid);
+            table.retryAt = Time.unscaledTime + EnemyChildPendingSeconds;
+            enemyChildTables[guid] = table;
+            enemyChildTablesBuilt++;
+            if (table.excluded == null) enemyChildSlotsTotal += table.paths.Length;
+            if (EnemyChildTraceOn())
+                EnemyChildTrace("table guid=" + EnemyChildGuidTag(guid) + " slots=" + table.paths.Length
+                    + " excluded=" + (table.excluded ?? "-")
+                    + " paths=" + (table.paths.Length == 0 ? "-" : EnemyVfxToken(String.Join("|", table.paths))));
+            return table;
+        }
+
+        private static bool EnemyChildTableRetry(EnemyChildSlotTable table)
+        {
+            return table.excluded == "noPrefab" || table.excluded == "error";
+        }
+
+        private static EnemyChildSlotTable BuildEnemyChildTable(string guid)
+        {
+            EnemyChildSlotTable table = new EnemyChildSlotTable();
+            table.guid = guid;
+            table.paths = new string[0];
+            table.hashes = new uint[0];
+            for (int i = 0; i < EnemyChildDedicatedGuids.Length; i++)
+                if (String.Equals(EnemyChildDedicatedGuids[i], guid, StringComparison.OrdinalIgnoreCase))
+                {
+                    table.excluded = "dedicated";
+                    return table;
+                }
+            AIActor prefab = null;
+            try { prefab = ResolveEnemyResourcePrefab(guid); }
+            catch (Exception) { prefab = null; }
+            if (prefab == null)
+            {
+                table.excluded = "noPrefab";
+                return table;
+            }
+            try
+            {
+                if (prefab.healthHaver != null && prefab.healthHaver.HasHealthBar)
+                {
+                    table.excluded = "boss";
+                    return table;
+                }
+                Transform root = prefab.transform;
+                tk2dSpriteAnimator[] animators = prefab.GetComponentsInChildren<tk2dSpriteAnimator>(true);
+                List<string> paths = new List<string>();
+                for (int i = 0; i < animators.Length && paths.Count < EnemyChildAnimatorWire.MaxSlots; i++)
+                {
+                    tk2dSpriteAnimator animator = animators[i];
+                    if (animator == null || animator.transform == root) continue;
+                    string path = EnemyChildPath(root, animator.transform);
+                    if (path == null || paths.Contains(path)) continue;
+                    paths.Add(path);
+                }
+                table.paths = paths.ToArray();
+                table.hashes = new uint[table.paths.Length];
+                for (int i = 0; i < table.paths.Length; i++)
+                    table.hashes[i] = EnemyChildAnimatorWire.HashText(table.paths[i]);
+            }
+            catch (Exception)
+            {
+                table.paths = new string[0];
+                table.hashes = new uint[0];
+                table.excluded = "error";
+            }
+            return table;
+        }
+
+        // 相对 AIActor 的层级路径：每段是转义后的名字与同名序号，不能把 Eye#1 或 a/b 误拆。
+        private static string EnemyChildPath(Transform root, Transform node)
+        {
+            List<string> segments = new List<string>();
+            Transform current = node;
+            while (current != null && current != root)
+            {
+                Transform parent = current.parent;
+                if (parent == null) return null;
+                int ordinal = 0;
+                for (int i = 0; i < parent.childCount; i++)
+                {
+                    Transform sibling = parent.GetChild(i);
+                    if (sibling == current) break;
+                    if (sibling.name == current.name) ordinal++;
+                }
+                segments.Insert(0, EnemyChildAnimatorWire.PathSegment(current.name, ordinal));
+                current = parent;
+            }
+            if (current != root || segments.Count == 0) return null;
+            return String.Join("/", segments.ToArray());
+        }
+
+        private static Transform EnemyChildFind(Transform root, string path)
+        {
+            if (root == null || String.IsNullOrEmpty(path)) return null;
+            string[] segments = path.Split('/');
+            Transform current = root;
+            for (int s = 0; s < segments.Length && current != null; s++)
+            {
+                string name;
+                int ordinal;
+                if (!EnemyChildAnimatorWire.TryPathSegment(segments[s], out name, out ordinal)) return null;
+                Transform next = null;
+                int seen = 0;
+                for (int i = 0; i < current.childCount; i++)
+                {
+                    Transform child = current.GetChild(i);
+                    if (child.name != name) continue;
+                    if (seen == ordinal) { next = child; break; }
+                    seen++;
+                }
+                current = next;
+            }
+            return current;
+        }
+
+        private EnemyChildEntity EnemyChildEntityFor(ushort id, AIActor actor, string guid)
+        {
+            EnemyChildEntity entity;
+            if (enemyChildEntities.TryGetValue(id, out entity) && ReferenceEquals(entity.actor, actor)
+                && String.Equals(entity.table.guid, guid, StringComparison.OrdinalIgnoreCase)
+                && (!EnemyChildTableRetry(entity.table) || Time.unscaledTime < entity.table.retryAt)) return entity;
+            if (entity != null) ForgetEnemyChildEntity(entity);
+            EnemyChildSlotTable table = EnemyChildTableFor(guid);
+            if (table == null) return null;
+            entity = new EnemyChildEntity();
+            entity.actor = actor;
+            entity.table = table;
+            entity.slots = new EnemyChildSlot[table.paths.Length];
+            for (int i = 0; i < entity.slots.Length; i++) entity.slots[i] = new EnemyChildSlot();
+            enemyChildEntities[id] = entity;
+            if (EnemyChildTraceOn())
+                EnemyChildTrace("ent id=" + id + " guid=" + EnemyChildGuidTag(guid) + " slots=" + entity.slots.Length
+                    + " excluded=" + (table.excluded ?? "-") + " ms=" + Environment.TickCount);
+            return entity;
+        }
+
+        private bool BindEnemyChildSlot(EnemyChildEntity entity, int index)
+        {
+            EnemyChildSlot slot = entity.slots[index];
+            if (slot.bound)
+            {
+                if (entity.actor != null && slot.transform != null && slot.animator != null && slot.sprite != null
+                    && slot.transform.IsChildOf(entity.actor.transform)) return true;
+                enemyChildReplicaAnimators.Remove(slot.animator);
+                enemyChildPresentedSprites.Remove(slot.sprite);
+                slot.bound = false;
+            }
+            if (entity.actor == null) return false;
+            Transform node = EnemyChildFind(entity.actor.transform, entity.table.paths[index]);
+            tk2dSpriteAnimator animator = node != null ? node.GetComponent<tk2dSpriteAnimator>() : null;
+            tk2dBaseSprite sprite = node != null ? node.GetComponent<tk2dBaseSprite>() : null;
+            if (sprite == null && animator != null) sprite = animator.Sprite;
+            if (node == null || animator == null || sprite == null)
+            {
+                enemyChildBindFailed++;
+                return false;
+            }
+            slot.transform = node;
+            slot.animator = animator;
+            slot.sprite = sprite;
+            slot.bound = true;
+            if (IsClient) enemyChildReplicaAnimators.Add(animator);
+            return true;
+        }
+
+        // 自由播放只更新贴图，不能复活 prefab 在 Awake 中挂上的 AI 回调、音频和帧事件。
+        // 只拦本通道已绑定的客机子动画器，不影响玩家、根动画器、主机或专用通道。
+        private static void InstallEnemyChildAnimatorHooks(Harmony harmony)
+        {
+            MethodInfo events = AccessTools.Method(typeof(tk2dSpriteAnimator), "ProcessEvents",
+                new[] { typeof(int), typeof(int), typeof(int) });
+            if (events == null) throw new MissingMemberException("Enemy child animator ProcessEvents");
+            harmony.Patch(events, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EnemyChildEventsPrefix"));
+            enemyChildHooksReady = true;
+        }
+
+        public static bool EnemyChildEventsPrefix(tk2dSpriteAnimator __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin == null || !plugin.IsClient || !plugin.enemyChildReplicaAnimators.Contains(__instance);
+        }
+
+        private void ForgetEnemyChildEntity(EnemyChildEntity entity)
+        {
+            if (entity == null) return;
+            for (int i = 0; i < entity.slots.Length; i++)
+            {
+                if (!ReferenceEquals(entity.slots[i].animator, null))
+                    enemyChildReplicaAnimators.Remove(entity.slots[i].animator);
+                if (!ReferenceEquals(entity.slots[i].sprite, null))
+                    enemyChildPresentedSprites.Remove(entity.slots[i].sprite);
+            }
+        }
+
+        private void RemoveEnemyChildEntity(ushort id)
+        {
+            EnemyChildEntity entity;
+            if (enemyChildEntities.TryGetValue(id, out entity)) ForgetEnemyChildEntity(entity);
+            enemyChildEntities.Remove(id);
+        }
+
+        // ---- 主机：采样与发送 ----------------------------------------------------------------------
+
+        private void TickEnemyChildAnimator()
+        {
+            if (!hosting || !sessionStarted)
+            {
+                enemyChildQueued = 0;
+                return;
+            }
+            int frame = Time.frameCount;
+            foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
+            {
+                EnemyState state = pair.Value;
+                if (state == null || state.actor == null || pair.Key < 0 || pair.Key > ushort.MaxValue) continue;
+                if (state.floor != hostFloorCounter) continue;
+                SampleEnemyChild((ushort)pair.Key, state.actor, state.guid, false, frame);
+            }
+            float now = Time.unscaledTime;
+            foreach (KeyValuePair<ushort, EnemyVfxDyingBody> pair in enemyVfxDying)
+            {
+                if (pair.Value == null || pair.Value.actor == null || now > pair.Value.until) continue;
+                if (enemyStates.ContainsKey(pair.Key)) continue;
+                SampleEnemyChild(pair.Key, pair.Value.actor, pair.Value.actor.EnemyGuid, true, frame);
+            }
+            FlushEnemyChildAnimator(frame);
+            enemyChildStale.Clear();
+            foreach (KeyValuePair<ushort, EnemyChildEntity> pair in enemyChildEntities)
+                if (pair.Value.seenFrame != frame) enemyChildStale.Add(pair.Key);
+            for (int i = 0; i < enemyChildStale.Count; i++) RemoveEnemyChildEntity(enemyChildStale[i]);
+            ObserveEnemyChildren(frame);
+            LogEnemyChildSummary();
+        }
+
+        private void SampleEnemyChild(ushort id, AIActor actor, string guid, bool dying, int frame)
+        {
+            EnemyChildEntity entity = EnemyChildEntityFor(id, actor, guid);
+            if (entity == null) return;
+            entity.seenFrame = frame;
+            if (entity.table.excluded != null || entity.slots.Length == 0) return;
+            for (int i = 0; i < entity.slots.Length; i++)
+            {
+                if (!BindEnemyChildSlot(entity, i)) continue;
+                EnemyChildSlot slot = entity.slots[i];
+                EnemyChildAnimatorWire.Record record = new EnemyChildAnimatorWire.Record();
+                string clipName;
+                ReadEnemyChildSlot(slot, dying, ref record, out clipName);
+                bool playing = (record.flags & EnemyChildAnimatorWire.Playing) != 0;
+                tk2dSpriteAnimationClip clip = slot.animator.CurrentClip;
+                // Once 可在完成回调里立刻重播，采样时 Playing 从来没变过；代次必须观察每一帧，
+                // 而且跟随心跳保留，不能仅靠一条不可靠的 restart 事件。
+                if (playing && record.clipHash == slot.observedClipHash
+                    && (!slot.observedPlaying || (clip != null
+                        && clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Once && record.frame < slot.observedFrame)))
+                    unchecked { slot.observedGeneration++; }
+                slot.observedClipHash = record.clipHash;
+                slot.observedFrame = record.frame;
+                slot.observedPlaying = playing;
+                record.generation = slot.observedGeneration;
+                bool key = !slot.primed || record.clipHash != slot.clipHash || record.clipIndex != slot.clipIndex
+                    || record.flags != slot.flags || record.generation != slot.generation;
+                bool moved = record.x != slot.x || record.y != slot.y || record.z != slot.z
+                    || record.rotation != slot.rotation || record.scaleX != slot.scaleX || record.scaleY != slot.scaleY;
+                int since = frame - slot.sentFrame;
+                if (!key && !(moved && since >= EnemyChildTransformFrames) && since < EnemyChildHeartbeatFrames)
+                    continue;
+                if (enemyChildQueued >= EnemyChildAnimatorWire.MaxRecords) FlushEnemyChildAnimator(frame);
+                if (enemyChildQueued >= EnemyChildAnimatorWire.MaxRecords) return;
+                enemyChildSeq++;
+                if (enemyChildSeq == 0u) enemyChildSeq = 1u;
+                record.id = id;
+                record.slot = (byte)i;
+                record.pathHash = entity.table.hashes[i];
+                record.seq = enemyChildSeq;
+                enemyChildBatch[enemyChildQueued] = record;
+                enemyChildBatchSlots[enemyChildQueued] = slot;
+                enemyChildBatchKey[enemyChildQueued] = key;
+                enemyChildBatchClip[enemyChildQueued] = clipName;
+                enemyChildQueued++;
+            }
+        }
+
+        private static void ReadEnemyChildSlot(EnemyChildSlot slot, bool dying,
+            ref EnemyChildAnimatorWire.Record record, out string clipName)
+        {
+            clipName = null;
+            byte flags = 0;
+            tk2dSpriteAnimator animator = slot.animator;
+            tk2dSpriteAnimationClip clip = animator.CurrentClip;
+            if (clip != null && clip.frames != null && clip.frames.Length > 0 && !String.IsNullOrEmpty(clip.name))
+            {
+                flags |= EnemyChildAnimatorWire.HasClip;
+                clipName = clip.name;
+                record.clipHash = EnemyChildAnimatorWire.HashText(clip.name);
+                int index = animator.Library != null && animator.Library.clips != null
+                    ? Array.IndexOf(animator.Library.clips, clip) : -1;
+                record.clipIndex = (ushort)Mathf.Clamp(index, 0, ushort.MaxValue);
+                record.frame = (byte)Mathf.Clamp(EnemyChildPlayback.ReadFrame(animator), 0, Mathf.Min(clip.frames.Length - 1, 255));
+                if (animator.enabled && animator.gameObject.activeInHierarchy && animator.Playing && !animator.Paused)
+                    flags |= EnemyChildAnimatorWire.Playing;
+            }
+            tk2dBaseSprite sprite = slot.sprite;
+            if (slot.transform.gameObject.activeInHierarchy) flags |= EnemyChildAnimatorWire.Active;
+            Renderer renderer = sprite.renderer;
+            if (renderer != null && renderer.enabled && sprite.gameObject.activeInHierarchy)
+                flags |= EnemyChildAnimatorWire.Visible;
+            if (sprite.FlipX) flags |= EnemyChildAnimatorWire.FlipX;
+            Transform node = slot.transform;
+            Vector3 position = node.localPosition;
+            Vector3 scale = node.localScale;
+            flags |= EnemyChildAnimatorWire.HasTransform;
+            record.x = EnemyChildAnimatorWire.QuantizePosition(position.x);
+            record.y = EnemyChildAnimatorWire.QuantizePosition(position.y);
+            record.z = EnemyChildAnimatorWire.QuantizePosition(position.z);
+            record.rotation = EnemyChildAnimatorWire.QuantizeRotation(node.localEulerAngles.z);
+            record.scaleX = EnemyChildAnimatorWire.QuantizeScale(scale.x);
+            record.scaleY = EnemyChildAnimatorWire.QuantizeScale(scale.y);
+            if (dying) flags |= EnemyChildAnimatorWire.Dying;
+            record.flags = flags;
+        }
+
+        private void FlushEnemyChildAnimator(int frame)
+        {
+            int count = enemyChildQueued;
+            enemyChildQueued = 0;
+            if (count <= 0) return;
+            byte[] packet = EnemyChildAnimatorWire.Build(enemyChildBatch, 0, count, ProtocolRevision);
+            if (packet == null || !BroadcastWorldPacket(packet))
+            {
+                // 组包或发送失败：不记账，下一帧按「变化」重发当前值。
+                enemyChildSendFailed++;
+                return;
+            }
+            enemyChildBatches++;
+            enemyChildSent += count;
+            bool trace = EnemyChildTraceOn();
+            int ms = Environment.TickCount;
+            for (int i = 0; i < count; i++)
+            {
+                EnemyChildAnimatorWire.Record record = enemyChildBatch[i];
+                EnemyChildSlot slot = enemyChildBatchSlots[i];
+                enemyChildBatchSlots[i] = null;
+                if (slot == null) continue;
+                slot.primed = true;
+                slot.seq = record.seq;
+                slot.sentFrame = frame;
+                slot.clipHash = record.clipHash;
+                slot.clipIndex = record.clipIndex;
+                slot.frame = record.frame;
+                slot.generation = record.generation;
+                slot.flags = record.flags;
+                slot.x = record.x;
+                slot.y = record.y;
+                slot.z = record.z;
+                slot.rotation = record.rotation;
+                slot.scaleX = record.scaleX;
+                slot.scaleY = record.scaleY;
+                if ((record.flags & EnemyChildAnimatorWire.Dying) != 0) enemyChildDyingSent++;
+                if (!enemyChildBatchKey[i]) continue;
+                enemyChildKeySent++;
+                if (trace)
+                    EnemyChildTrace("tx id=" + record.id + " slot=" + record.slot + " seq=" + record.seq
+                        + " clip=" + EnemyVfxToken(enemyChildBatchClip[i]) + " frame=" + record.frame
+                        + " flags=" + record.flags + " gen=" + record.generation + " ms=" + ms);
+            }
+        }
+
+        // ---- 客机：接收与重放 ----------------------------------------------------------------------
+
+        private void HandleEnemyChildAnimator(byte[] data)
+        {
+            if (!IsClient) return;
+            if (!EnemyChildAnimatorWire.Valid(data, ProtocolRevision))
+            {
+                enemyChildRejected++;
+                return;
+            }
+            int count = EnemyChildAnimatorWire.Count(data);
+            for (int i = 0; i < count; i++)
+            {
+                EnemyChildAnimatorWire.Record record;
+                if (!EnemyChildAnimatorWire.TryRead(data, i, out record)) continue;
+                enemyChildReceived++;
+                if (!ApplyEnemyChildRecord(record)) QueueEnemyChildRecord(record);
+            }
+        }
+
+        private AIActor EnemyChildClientActor(ushort id, out string guid)
+        {
+            guid = null;
+            EnemyState state;
+            if (enemyStates.TryGetValue(id, out state) && state != null && state.actor != null)
+            {
+                guid = state.guid;
+                return state.actor;
+            }
+            AIActor dying = EnemyVfxDyingBodyFor(id);
+            if (dying != null) guid = dying.EnemyGuid;
+            return dying;
+        }
+
+        // 返回 false = 实体还没到（排队）；其余情况（落下、过期、对不上）都算处理完。
+        private bool ApplyEnemyChildRecord(EnemyChildAnimatorWire.Record record)
+        {
+            string guid;
+            AIActor actor = EnemyChildClientActor(record.id, out guid);
+            if (actor == null) return false;
+            EnemyChildEntity entity = EnemyChildEntityFor(record.id, actor, guid);
+            if (entity == null) return false;
+            entity.seenFrame = Time.frameCount;
+            if (entity.table.excluded != null)
+            {
+                enemyChildExcludedRx++;
+                return true;
+            }
+            if (record.slot >= entity.slots.Length || entity.table.hashes[record.slot] != record.pathHash)
+            {
+                enemyChildPathMismatch++;
+                return true;
+            }
+            if (!BindEnemyChildSlot(entity, record.slot)) return true;
+            EnemyChildSlot slot = entity.slots[record.slot];
+            if (slot.primed && !EnemyChildAnimatorWire.IsNewer(record.seq, slot.seq))
+            {
+                enemyChildStaleSeq++;
+                return true;
+            }
+            bool key = !slot.primed || record.clipHash != slot.clipHash || record.flags != slot.flags
+                || record.generation != slot.generation;
+            string result = "keep";
+            string clipName = null;
+            try
+            {
+                bool active = (record.flags & EnemyChildAnimatorWire.Active) != 0;
+                if (active)
+                {
+                    // 某些子节点或中间容器在 prefab 中停用。只开节点层级，不重新启用被副本隔离的 AI。
+                    for (Transform node = slot.transform; node != null && node != actor.transform; node = node.parent)
+                        if (!node.gameObject.activeSelf) node.gameObject.SetActive(true);
+                }
+                else if (slot.transform.gameObject.activeSelf) slot.transform.gameObject.SetActive(false);
+                if ((record.flags & EnemyChildAnimatorWire.HasClip) != 0)
+                    result = ApplyEnemyChildClip(slot, record, out clipName);
+                else
+                {
+                    slot.animator.Stop();
+                    slot.animator.ForceClearCurrentClip();
+                    slot.animator.enabled = false;
+                    result = "clear";
+                }
+                tk2dBaseSprite sprite = slot.sprite;
+                bool visible = (record.flags & EnemyChildAnimatorWire.Visible) != 0;
+                if (sprite.renderer != null && sprite.renderer.enabled != visible) sprite.renderer.enabled = visible;
+                bool flip = (record.flags & EnemyChildAnimatorWire.FlipX) != 0;
+                if (sprite.FlipX != flip) sprite.FlipX = flip;
+                if ((record.flags & EnemyChildAnimatorWire.HasTransform) != 0)
+                {
+                    Transform node = slot.transform;
+                    node.localPosition = new Vector3(EnemyChildAnimatorWire.DequantizePosition(record.x),
+                        EnemyChildAnimatorWire.DequantizePosition(record.y),
+                        EnemyChildAnimatorWire.DequantizePosition(record.z));
+                    node.localRotation = Quaternion.Euler(0f, 0f, EnemyChildAnimatorWire.DequantizeRotation(record.rotation));
+                    Vector3 scale = node.localScale;
+                    node.localScale = new Vector3(EnemyChildAnimatorWire.DequantizeScale(record.scaleX),
+                        EnemyChildAnimatorWire.DequantizeScale(record.scaleY), scale.z);
+                }
+            }
+            catch (Exception e)
+            {
+                enemyChildApplyErrors++;
+                if (enemyChildApplyErrors <= 3) LogBoth("[enemy-child] apply failed: " + e);
+                return true;
+            }
+            if (result != "unknownClip" && result != "hooksMissing") enemyChildPresentedSprites.Add(slot.sprite);
+            slot.primed = true;
+            slot.seq = record.seq;
+            slot.clipHash = record.clipHash;
+            slot.clipIndex = record.clipIndex;
+            slot.frame = record.frame;
+            slot.generation = record.generation;
+            slot.flags = record.flags;
+            enemyChildApplied++;
+            if (key && EnemyChildTraceOn())
+                EnemyChildTrace("rx id=" + record.id + " slot=" + record.slot + " seq=" + record.seq
+                    + " clip=" + EnemyVfxToken(clipName) + " frame=" + record.frame + " flags=" + record.flags
+                    + " result=" + result + " gen=" + record.generation
+                    + " actual=" + EnemyVfxToken(slot.animator.CurrentClip != null ? slot.animator.CurrentClip.name : null)
+                    + " aframe=" + EnemyChildPlayback.ReadFrame(slot.animator) + " sid=" + slot.sprite.spriteId
+                    + " play=" + (slot.animator.Playing && !slot.animator.Paused ? 1 : 0)
+                    + " ms=" + Environment.TickCount);
+            return true;
+        }
+
+        private string ApplyEnemyChildClip(EnemyChildSlot slot, EnemyChildAnimatorWire.Record record, out string clipName)
+        {
+            clipName = null;
+            tk2dSpriteAnimator animator = slot.animator;
+            tk2dSpriteAnimationClip clip = EnemyChildClipFor(animator, record.clipHash, record.clipIndex);
+            if (clip == null)
+            {
+                enemyChildUnknownClip++;
+                return "unknownClip";
+            }
+            clipName = clip.name;
+            if (!enemyChildHooksReady)
+            {
+                enemyChildApplyErrors++;
+                return "hooksMissing";
+            }
+            string result = EnemyChildPlayback.Apply(animator, clip, record.frame,
+                (record.flags & EnemyChildAnimatorWire.Playing) != 0,
+                slot.primed && record.generation != slot.generation, ref slot.nudgeAt, Time.unscaledTime);
+            if (result == "play" || result == "replay") enemyChildPlayed++;
+            if (result == "nudge") enemyChildNudged++;
+            return result;
+        }
+
+        private static tk2dSpriteAnimationClip EnemyChildClipFor(tk2dSpriteAnimator animator, uint hash, ushort index)
+        {
+            if (animator == null || animator.Library == null || animator.Library.clips == null) return null;
+            tk2dSpriteAnimationClip[] clips = animator.Library.clips;
+            if (index < clips.Length && clips[index] != null && clips[index].name != null
+                && EnemyChildAnimatorWire.HashText(clips[index].name) == hash
+                && clips[index].frames != null && clips[index].frames.Length > 0) return clips[index];
+            for (int i = 0; i < clips.Length; i++)
+            {
+                tk2dSpriteAnimationClip clip = clips[i];
+                if (clip == null || clip.name == null || clip.frames == null || clip.frames.Length == 0) continue;
+                if (EnemyChildAnimatorWire.HashText(clip.name) == hash) return clip;
+            }
+            return null;
+        }
+
+        private void QueueEnemyChildRecord(EnemyChildAnimatorWire.Record record)
+        {
+            int key = (record.id << 4) | record.slot;
+            EnemyChildPending pending;
+            if (enemyChildPending.TryGetValue(key, out pending))
+            {
+                if (EnemyChildAnimatorWire.IsNewer(record.seq, pending.record.seq))
+                {
+                    pending.record = record;
+                    pending.expiresAt = Time.unscaledTime + EnemyChildPendingSeconds;
+                }
+                return;
+            }
+            if (enemyChildPending.Count >= EnemyChildPendingMax)
+            {
+                enemyChildPendingOverflow++;
+                return;
+            }
+            pending = new EnemyChildPending();
+            pending.record = record;
+            pending.expiresAt = Time.unscaledTime + EnemyChildPendingSeconds;
+            enemyChildPending[key] = pending;
+            enemyChildQueuedPending++;
+        }
+
+        private void TickEnemyChildAnimatorClient()
+        {
+            if (enemyChildPending.Count > 0)
+            {
+                float now = Time.unscaledTime;
+                enemyChildPendingKeys.Clear();
+                foreach (KeyValuePair<int, EnemyChildPending> pair in enemyChildPending) enemyChildPendingKeys.Add(pair.Key);
+                for (int i = 0; i < enemyChildPendingKeys.Count; i++)
+                {
+                    int key = enemyChildPendingKeys[i];
+                    EnemyChildPending pending = enemyChildPending[key];
+                    if (now > pending.expiresAt)
+                    {
+                        enemyChildPendingExpired++;
+                        enemyChildPending.Remove(key);
+                        continue;
+                    }
+                    if (ApplyEnemyChildRecord(pending.record)) enemyChildPending.Remove(key);
+                }
+            }
+            int frame = Time.frameCount;
+            enemyChildStale.Clear();
+            foreach (KeyValuePair<ushort, EnemyChildEntity> pair in enemyChildEntities)
+            {
+                string guid;
+                AIActor actor = EnemyChildClientActor(pair.Key, out guid);
+                if (actor == null || !ReferenceEquals(actor, pair.Value.actor)) enemyChildStale.Add(pair.Key);
+            }
+            for (int i = 0; i < enemyChildStale.Count; i++) RemoveEnemyChildEntity(enemyChildStale[i]);
+            ObserveEnemyChildren(frame);
+            LogEnemyChildSummary();
+        }
+
+        private void ClearEnemyChildAnimator()
+        {
+            enemyChildEntities.Clear();
+            enemyChildReplicaAnimators.Clear();
+            enemyChildPresentedSprites.Clear();
+            enemyChildTables.Clear();
+            enemyChildPending.Clear();
+            enemyChildQueued = 0;
+            for (int i = 0; i < enemyChildBatchSlots.Length; i++) enemyChildBatchSlots[i] = null;
+        }
+
+        // ---- 证据（只读；ETGM_ENEMY_CHILD_TRACE=1 时才输出） ----------------------------------------
+
+        // 两端各自每 6 帧读一次实况：每个联网敌人（含死亡表里的身体）的子动画器当前 clip/帧/播放/可见/贴图，
+        // 以及带动画器的影子（槽位记作 S；影子由 0x10 的影子字段贴图，客机只比贴图 id）。与通道发了什么无关。
+        private void ObserveEnemyChildren(int frame)
+        {
+            if (!EnemyChildTraceOn() || frame < enemyChildObserveAt) return;
+            if (enemyChildObserveFrames == 0)
+            {
+                int requested;
+                enemyChildObserveFrames = Int32.TryParse(Environment.GetEnvironmentVariable("ETGM_ENEMY_CHILD_OBSERVE_FRAMES"),
+                    out requested) && requested >= 1 && requested <= 60 ? requested : 6;
+            }
+            enemyChildObserveAt = frame + enemyChildObserveFrames;
+            int ms = Environment.TickCount;
+            foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
+            {
+                EnemyState state = pair.Value;
+                if (state == null || state.actor == null || pair.Key < 0 || pair.Key > ushort.MaxValue) continue;
+                ObserveEnemyChild((ushort)pair.Key, state.actor, state.guid, ms);
+            }
+            float now = Time.unscaledTime;
+            foreach (KeyValuePair<ushort, EnemyVfxDyingBody> pair in enemyVfxDying)
+            {
+                if (pair.Value == null || pair.Value.actor == null || now > pair.Value.until) continue;
+                if (enemyStates.ContainsKey(pair.Key)) continue;
+                ObserveEnemyChild(pair.Key, pair.Value.actor, pair.Value.actor.EnemyGuid, ms);
+            }
+        }
+
+        private void ObserveEnemyChild(ushort id, AIActor actor, string guid, int ms)
+        {
+            EnemyChildEntity entity = EnemyChildEntityFor(id, actor, guid);
+            if (entity == null) return;
+            if (entity.table.excluded == null)
+                for (int i = 0; i < entity.slots.Length; i++)
+                {
+                    if (!BindEnemyChildSlot(entity, i)) continue;
+                    EnemyChildSlot slot = entity.slots[i];
+                    EnemyChildObserveLine(id, entity.table.guid, i.ToString(), slot.animator, slot.sprite, ms,
+                        IsClient ? slot.generation : slot.observedGeneration);
+                }
+            if (entity.shadowSprite == null && actor.ShadowObject != null)
+            {
+                entity.shadowSprite = actor.ShadowObject.GetComponent<tk2dBaseSprite>();
+                entity.shadowAnimator = actor.ShadowObject.GetComponent<tk2dSpriteAnimator>();
+            }
+            bool shadowIsSlot = false;
+            for (int i = 0; i < entity.slots.Length; i++)
+                if (entity.slots[i].sprite == entity.shadowSprite) { shadowIsSlot = true; break; }
+            if (!shadowIsSlot && entity.shadowSprite != null && entity.shadowAnimator != null)
+                EnemyChildObserveLine(id, entity.table.guid, "S", entity.shadowAnimator, entity.shadowSprite, ms);
+        }
+
+        private void EnemyChildObserveLine(ushort id, string guid, string slot, tk2dSpriteAnimator animator,
+            tk2dBaseSprite sprite, int ms, byte generation = 0)
+        {
+            if (animator == null || sprite == null) return;
+            tk2dSpriteAnimationClip clip = animator.CurrentClip;
+            if (clip != null && clip.frames != null && enemyChildClipInfo.Add(guid + "/" + slot + "/" + clip.name))
+            {
+                string sids = "";
+                for (int f = 0; f < clip.frames.Length && f < 64; f++)
+                    sids += (f == 0 ? "" : ",") + (clip.frames[f] != null ? clip.frames[f].spriteId : -1);
+                EnemyChildTrace("clipinfo guid=" + EnemyChildGuidTag(guid) + " slot=" + slot
+                    + " clip=" + EnemyVfxToken(clip.name) + " frames=" + clip.frames.Length
+                    + " fps=" + EnemyVfxNumber(clip.fps) + " wrap=" + clip.wrapMode
+                    + " loopStart=" + clip.loopStart + " sids=" + sids);
+            }
+            Renderer renderer = sprite.renderer;
+            bool visible = renderer != null && renderer.enabled && sprite.gameObject.activeInHierarchy;
+            EnemyChildTrace("obs id=" + id + " slot=" + slot
+                + " clip=" + EnemyVfxToken(clip != null ? clip.name : null)
+                + " frame=" + EnemyChildPlayback.ReadFrame(animator)
+                + " play=" + (animator.Playing && !animator.Paused ? 1 : 0)
+                + " vis=" + (visible ? 1 : 0) + " flip=" + (sprite.FlipX ? 1 : 0)
+                + " sid=" + sprite.spriteId + " gen=" + generation + " ms=" + ms);
+        }
+
+        private void LogEnemyChildSummary()
+        {
+            if (Time.unscaledTime < enemyChildSummaryAt) return;
+            enemyChildSummaryAt = Time.unscaledTime + EnemyChildSummarySeconds;
+            string summary = IsClient
+                ? "client rx=" + enemyChildReceived + " applied=" + enemyChildApplied + " played=" + enemyChildPlayed
+                    + " nudged=" + enemyChildNudged + " stale=" + enemyChildStaleSeq + " queued=" + enemyChildQueuedPending
+                    + " pending=" + enemyChildPending.Count + " expired=" + enemyChildPendingExpired
+                    + " overflow=" + enemyChildPendingOverflow + " rejected=" + enemyChildRejected
+                    + " pathMismatch=" + enemyChildPathMismatch + " unknownClip=" + enemyChildUnknownClip
+                    + " excluded=" + enemyChildExcludedRx + " bindFailed=" + enemyChildBindFailed
+                    + " errors=" + enemyChildApplyErrors + " entities=" + enemyChildEntities.Count
+                : "host sent=" + enemyChildSent + " key=" + enemyChildKeySent + " dying=" + enemyChildDyingSent
+                    + " batches=" + enemyChildBatches + " sendFailed=" + enemyChildSendFailed
+                    + " tables=" + enemyChildTablesBuilt + " slots=" + enemyChildSlotsTotal
+                    + " bindFailed=" + enemyChildBindFailed + " entities=" + enemyChildEntities.Count;
+            if (summary == enemyChildLastSummary) return;
+            enemyChildLastSummary = summary;
+            LogBoth("[enemy-child] " + summary);
+        }
+
+        private static bool EnemyChildTraceOn()
+        {
+            if (enemyChildTraceMode < 0)
+            {
+                string value = null;
+                try { value = Environment.GetEnvironmentVariable("ETGM_ENEMY_CHILD_TRACE"); }
+                catch (Exception) { value = null; }
+                enemyChildTraceMode = value == "1" ? 1 : 0;
+            }
+            return enemyChildTraceMode == 1;
+        }
+
+        private void EnemyChildTrace(string line)
+        {
+            LogBoth("[enemy-child] " + line);
+        }
+
+        private static string EnemyChildGuidTag(string guid)
+        {
+            return String.IsNullOrEmpty(guid) ? "-" : guid.Length > 8 ? guid.Substring(0, 8) : guid;
+        }
+    }
+}

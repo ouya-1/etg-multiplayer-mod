@@ -51,6 +51,8 @@ $spriteResources = @(
 # process command-line limit. csc response files preserve all inputs without the
 # misleading PowerShell StandardOutputEncoding launch failure at that limit.
 $response = Join-Path $PSScriptRoot 'build\product-compile.rsp'
+# build\ is gitignored, so a fresh checkout has no folder for the response file or the output DLL.
+[void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $response))
 $compileArgs = @('-nologo', '-utf8output', '-codepage:65001', '-nostdlib+', '-target:library',
     '-langversion:5', '-optimize+', "-out:$out") + $src + $references + $spriteResources
 [IO.File]::WriteAllLines($response, @($compileArgs | ForEach-Object { '"' + $_ + '"' }),

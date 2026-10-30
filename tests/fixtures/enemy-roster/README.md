@@ -50,3 +50,39 @@ pwsh -NoProfile -File tests/test_floor_progression_native.ps1 -ProductPath <候�
 结束后把两端 `BepInEx/plugins/etgm_logs/etgm_pid*.log` 里的 `[enemy-vfx]` 行，以及 A 端 `realplay.log` 里的 `ROSTER` 行摘出来，交给
 `python -I tools/enemy_vfx_analyze.py <主机行> <客机行> tests/fixtures/enemy-roster/vfx-inventory-368.json <输出前缀> <ROSTER 行>`。
 多轮结果用 `python -I tools/enemy_vfx_merge.py <各轮 -pairs.json…> <合并输出.json>` 合并，同一名字取最好的一轮。
+
+## #369 子动画器与挂点
+
+协议 145 的 `0xD2` 默认枚举非 Boss 敌人 prefab 的子 `tk2dSpriteAnimator`，包括带动画器的影子；
+根动画器不计。四条旧敌人通道与两条 Boss 子件通道仍保留兼容，**不能把兼容保留写成六条已全部归并**。
+
+- `wall`：只在两个相邻地板格上方均有墙时生成墙拟态，使用原生整数坐标 Spawn 保留配置位置；无合法位置时明确 MISS。
+- `replay=clip名`：临时关闭主机该敌人的 AIAnimator/行为更新，以原生动画器完成回调连续重播三次 Once；
+  结束恢复原值。它是针对同 clip 重播的受控回归，不冒充自然战斗触发。
+- GripMaster 补测名单带普通 Bullet Kin 陪练，避免它在入口房间没有其他活敌人时按原生规则自行离场。
+
+| 输入 | SHA256 |
+|---|---|
+| `child-inventory-369.json` | `645cbe7d73cf78af156eb4fa12d5964e5ed6d0c6467f389c2c9a4a76dec4e089` |
+| `roster-369-smoke.tsv` | `c7c5b8f845e3189cafcd9035489ee6292e345f5daa33dd892475691afaebb028` |
+| `roster-369-full.tsv` | `1d180f5f83627313d2a8f4a206a5d277cb4fbb03d40a372fe07ae90245a27ec9` |
+| `roster-369-regression.tsv` | `484fac638d26232143455a46a03ee23b81b79acea7deef5cddc96e11cdcd0ef4` |
+| `roster-369-rest.tsv` | `ce44d97f966bac31a9052699c5964bc254cc42ab582cd9aef52d9288d96c293b` |
+
+取证环境变量：`ETGM_ENEMY_CHILD_TRACE=1`。`ETGM_ENEMY_CHILD_OBSERVE_FRAMES=1` 用于补测逐帧观测，
+默认每 6 帧；关闭 trace 时不生成这些观察日志。名单仍由 `ETGM_PROBE_ENEMY_ROSTER` 指定，
+使用上面的原生 floor-progression 入口和新的 build 输出子目录；同一时刻只跑一票原生双端。
+
+分析命令：
+
+```
+python -I tools/enemy_child_analyze.py <A-child行> <B-child行> child-inventory-369.json <输出前缀> <A-ROSTER行>
+python -I tests/test_enemy_child_analyze.py
+pwsh -NoProfile -File tests/test_enemy_child_animator_wire.ps1
+pwsh -NoProfile -File tests/test_enemy_child_playback.ps1
+```
+
+分析器严格要求所有已配对帧差 ≤2，不用 95% 阈值。clip/播放代次按客机 episode 一对一关联；
+只有 rx 而未被独立观察采到、重复借用同一 episode、或没有完整终端观察窗，都保留为未核验，
+不得作为 `PAIRED` 通过。老日志的 `S` 槽只是在看根 0x10 的影子贴片，不能当成 0xD2 的语义子动画通过。
+离线契约桩只验证播放分支；原生资源、帧事件隔离与功能验收必须另看本轮候选的双端证据。
