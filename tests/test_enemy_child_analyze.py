@@ -136,6 +136,48 @@ class ChildAnalysisTests(unittest.TestCase):
         self.assertEqual(long_attack[0]['verdict'], 'OBSERVED', long_attack[0])
         self.assertEqual(long_attack[0]['clientMs'], 985)
 
+    def test_sub_sample_switch_is_classified_not_credited(self):
+        """宿主只存在 16 ms（= 一个观测间隔）的切换、客机两端观测都拍不到它：判定仍是 FAIL，
+        但必须单列成 subSampleSwitches，而不是混进「客机没跟上」。"""
+        h = [obs(0, 'a'), obs(100, 'b'), obs(116, 'a'), obs(1000, 'a')]
+        c = [obs(10, 'a'), obs(110, 'a'), obs(1010, 'a')]
+        r = analyze.compare('g', '0', h, c, {})
+        self.assertEqual(r['verdict'], 'FAIL')
+        self.assertEqual(r['subSampleSwitches'], 1, r['switchEvidence'])
+        self.assertEqual(r['heldWholeSpan'], 0)
+        self.assertEqual(r['missed'], ['b'])
+
+    def test_client_holding_the_whole_span_is_not_a_miss(self):
+        """297 ms 的切换：客机在这整段里的每次观测都显示着该 clip。仍然不算「独立观测到」，
+        但必须记为 clientHeldWholeSpan，不许写进 missed / appliedNotObserved。"""
+        h = [obs(0, 'a'), obs(100, 'b'), obs(397, 'a'), obs(2000, 'a')]
+        c = [obs(10, 'a'), obs(110, 'b'), obs(200, 'b'), obs(397, 'a'), obs(2010, 'a')]
+        r = analyze.compare('g', '0', h, c, {})
+        self.assertEqual(r['verdict'], 'PAIRED')
+        self.assertEqual(r['heldWholeSpan'], 0)  # 这次被独立观测到了，不是「够不着」
+        self.assertEqual(r['subSampleSwitches'], 0)
+
+        # native-369k 的形状：主机 a → b(0 ms) → a(16 ms) → b(297 ms)；客机从第一个 b 起一路显示 b。
+        # 0 ms 那次先认领了客机唯一的 b episode，于是 297 ms 那段只能记成「整段都在显示」。
+        h2 = [obs(0, 'a'), obs(1000, 'b'), obs(1000, 'a'), obs(1016, 'b'), obs(1313, 'a')]
+        c2 = [obs(10, 'a'), obs(1000, 'b'), obs(1020, 'b'), obs(1100, 'b'), obs(1313, 'a'), obs(2000, 'a')]
+        r2 = analyze.compare('g', '0', h2, c2, {})
+        self.assertNotEqual(r2['verdict'], 'PAIRED')
+        span = [e for e in r2['switchEvidence'] if e['clip'] == 'b' and e['hostUntil'] - e['ms'] == 297]
+        self.assertEqual(len(span), 1, r2['switchEvidence'])
+        self.assertTrue(span[0]['clientHeldWholeSpan'], span[0])
+        self.assertNotIn('b', r2['missed'])
+        self.assertNotIn('b', r2['appliedNotObserved'])
+        self.assertEqual(r2['heldWholeSpan'], 1)
+
+    def test_zero_length_switch_is_never_credited_as_held(self):
+        """零时长切换没有区间：即使紧邻的客机观测显示该 clip，也只能算 subSampleSwitches。"""
+        h = [obs(0, 'a'), obs(100, 'b'), obs(100, 'a'), obs(1000, 'a')]
+        c = [obs(10, 'a'), obs(100, 'a'), obs(1010, 'a')]
+        r = analyze.compare('g', '0', h, c, {})
+        self.assertEqual(r['heldWholeSpan'], 0)
+        self.assertEqual(r['subSampleSwitches'], 1)
+
 
 if __name__ == '__main__':
     unittest.main()

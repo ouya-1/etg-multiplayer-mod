@@ -151,3 +151,65 @@
   测试 `tests/test_enemy_child_analyze.py`、`tests/test_enemy_child_replay.ps1`
 - 离线：BuildOnly exit 0；播放 28 项、wire 95 项、pose 34 项（7 变异 + 15 接线）、分析器 14 项、
   新增 replay 切片 4 项 + 1 条负控，全部 exit 0
+
+## 2026-10-31 续二：把「够不着」和「没跟上」分离（判定不变），并列出仍未覆盖的 6 张子票
+
+上一节留下「8 个 PARTIAL + 1 个 FAIL」。这一轮不改任何门限，只把**为什么够不着**记清楚，
+并扩大到全部 21 个非 PAIRED 槽位逐条归因。
+
+### 逐条归因（`native-369k` 21 条 + `native-369j` 38 条 = 59 条非 OBSERVED 切换）
+
+| 类别 | native-369k | native-369j | 含义 |
+|---|---|---|---|
+| `subSampleSwitches`（宿主可见时长 ≤ 1 个观测间隔） | 11 | 32 | 15–16 ms，甚至 0 ms：两端观测间隔都是 15–16 ms（实测 p50=16 / p99=16/31），
+|
+| `heldWholeSpan`（宿主可见 > 1 个间隔，客机**每次**观测都显示该 clip） | 10 | 6 | 客机画面全程正确，只是「进入这一 clip 的那一帧」被上一段 episode 占掉 |
+| 其它（客机没跟上 / 应用了但没拍到） | 0 | 0 | **没有第三种** |
+
+分析器新增这两个字段（`subSampleSwitches` / `heldWholeSpan`），`missed`/`appliedNotObserved`/
+`ambiguousEpisode`/`verdict` 的算法一行未改：19 个 PARTIAL + 1 个 FAIL 的判定与上一轮完全一致。
+两个新字段各有一条只杀得死它的用例（`test_sub_sample_switch_is_classified_not_credited`、
+`test_client_holding_the_whole_span_is_not_a_miss`、`test_zero_length_switch_is_never_credited_as_held`），
+变异控制实测 KILLED 两次（`held-whole-span-always-false`、`sub-sample-bucket-removed`）。
+
+### 票面字面判据的实际读数（不据此改判定，只记录）
+
+票面共同判据是「客机子动画 clip 与主机一致，切换延迟 ≤ 30 帧或 500 ms、帧差 ≤ 2」。
+按这三项机械核对，21 个非 PAIRED 槽位里 **0 个越界**：
+
+| 窗口 | 非 PAIRED 槽位 | clip 不一致 | 帧差 > 2 | 已观测切换延迟 > 500 ms |
+|---|---|---|---|---|
+| native-369k | 9 | 0 | 0 | 0（最大 62 ms） |
+| native-369j | 6 | 0 | 0 | 0（最大 47 ms） |
+
+判红全部来自我们自己加的「每次切换都必须被独立观测」这一条。这条**不加在票面上**，
+所以它不构成票面失败，但也不构成票面通过：`PAIRED` 才是唯一据以勾选的口径，本轮仍不勾。
+
+### 仍未覆盖的 6 张子票（显式列出，不静默跳过）
+
+名单 23 GUID 覆盖 17 张子票；以下 6 张本轮（`native-369j`/`native-369k` 同名单）**一条记录都没有**：
+
+| 子票 | GUID / 族 | 本窗事实 | 下一步 |
+|---|---|---|---|
+| #133 机械子弹 | `Bulletman_Mech` | 名单里没有 | 下一轮加进名单 |
+| #148 木/银/绿拟态 | `Mimic_Wood`/`Mimic_Green`/`Mimic_Silver` | 名单里有、**零 `ent` 行**（未登记到通道） | 需查生成/绑定，单独一轮 |
+| #156 墙拟态 | `WallMimic` | 名单里没有 | 竞技场外 prefab，按 #370 同法单独窗口 |
+| #164 GripMaster | `GripMaster` | 名单里没有（上一轮 #371 也未登记） | 需查它是否会被通道跳过 |
+| #167 Displacer Beast | `DisplacerBeast` | 名单里没有 | 下一轮加进名单 |
+| #188 BulletShark 大小 | `BulletShark`/`BulletSharkBig` | 名单里没有 | 下一轮加进名单 |
+
+`Mimic_Wood/Green/Silver` 与 #370 的 `WallMimic` 是同一类：在本次一楼入场房间的空地上
+`AIActor.Spawn` 之后没有登记进 0xD2 的实体表（83 条 `ent` 行里没有），不是「客机没跟上」。
+#148 的三个 GUID 在子动画清单里 `children: []`，本身也需要先确认这票到底要验哪些子物体。
+
+### 清理
+
+- 原始 trace 导出（4 × `*-child-summary.txt`）**不是可再生的**：设备日志缓存已滚掉，删除即无法重放。
+  因此改为 gzip 保留并逐文件校验（解压后 SHA256 与压缩前一致才删原文件）：
+  `124,809,389 → 4,503,735 B`，回收 **120,305,654 B**，回执 `build/cleanup-369-round3-gzip.json`。
+- 本轮离线切片产物（4 个 `build/enemy-child-*` 目录，36 个文件）全部退役：
+  `250,805 → 0 B`，回执 `build/cleanup-369-round3-offline.json`。
+- 重跑用的解压输入与产物同样压缩退役：`125,052,099 → 85,723 B`，回收 **124,966,376 B**，
+  回执 `build/cleanup-369-round3-rerun.json`（四条输入行的 SHA256 与压缩包同列）。
+- `etgm-369j/build` 清理后占用 **15,715,178 B**（清理前 155,939,657 B）。
+- `local/` 未直接删除；正式插件、游戏资源、实际存档、配置、`.codegraph` 均不在清理范围。

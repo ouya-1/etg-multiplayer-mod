@@ -38,6 +38,9 @@ LINE = re.compile(r'\[enemy-child\] (\S+)(.*)$')
 PAIR = re.compile(r'(\w+)=(\S+)')
 PAIR_MS = 50
 SWITCH_MS = 500
+# 一次切换在宿主上可见的时长不超过一个观测间隔（60 fps 下 16 ms）时，它落在两次观测之间就是
+# 物理上不可独立拍到的；这类由 `subSampleSwitches` 单列，不冒充「客机没跟上」。
+SWITCH_SAMPLE_MS = 16
 SEARCH_MS = 3000
 LOOPS = ('Loop', 'LoopFidget', 'RandomLoop')
 
@@ -156,6 +159,7 @@ def compare(guid, slot, hseries, cseries, info, crx=()):
     client_from = cseries[0][0] if cseries else None
     delays, missed, pre_client = [], [], 0
     applied_unobserved, censored, ambiguous, switch_evidence = [], [], [], []
+    credited = []  # 认领了主机切换的客机观测下标
     for index, (ms, clip, gen) in enumerate(switches):
         if client_from is not None and ms < client_from - PAIR_MS:
             pre_client += 1
@@ -179,6 +183,7 @@ def compare(guid, slot, hseries, cseries, info, crx=()):
                     continue  # 这次观测离后一个同 clip 切换同样近或更近，归它
                 hit = sample[0]
                 consumed.add(client_episode[ci])
+                credited.append(ci)
                 break
         verdict = 'OBSERVED'
         if hit is not None:
@@ -201,7 +206,16 @@ def compare(guid, slot, hseries, cseries, info, crx=()):
         else:
             missed.append(clip)
             verdict = 'MISSED'
-        switch_evidence.append({'ms': ms, 'clip': clip, 'generation': gen, 'hostUntil': until, 'clientMs': hit, 'verdict': verdict})
+        # 一个切换宿主只存在一个采样间隔、而客机在这整段里的每一次观测都显示着它：
+        # 客机的画面全程正确，只是「进入该 clip 的那一帧」在任何一个独立证据流里都看不见
+        # （宿主自己的 obs 间隔同样是 15–16 ms，客体两端的观测都要拍到它才算数）。
+        # 这不是「客机没跟上」，也不是「本通道没覆盖」，所以单列，不算进 miss/applied。
+        # 但它也不等于一次被独立观测到的切换：门限照旧不放松，只是把「为什么够不着」记清楚。
+        # 零时长的切换没有「区间」可言，不假装客机守住了它（那种只进 subSampleSwitches）。
+        covered = verdict != 'OBSERVED' and until > ms and until - ms <= SWITCH_MS and any(
+            ms <= s[0] <= until and shows(clip, gen, s) for s in cseries)
+        switch_evidence.append({'ms': ms, 'clip': clip, 'generation': gen, 'hostUntil': until,
+                                'clientMs': hit, 'verdict': verdict, 'clientHeldWholeSpan': covered})
     switch_times = [ms for ms, _, _ in switches]
     diffs, mismatches, samples, paired = [], 0, [], 0
     hi = 0
@@ -250,6 +264,10 @@ def compare(guid, slot, hseries, cseries, info, crx=()):
         verdict = 'LEGACY_SHADOW_ONLY'  # 根0x10贴片观察，不是0xD2子动画准入
     return {'clips': sorted(set(c for _, c, _ in switches)), 'switches': len(switches), 'preClientSwitches': pre_client,
             'missed': missed[:8], 'appliedNotObserved': applied_unobserved, 'censored': censored, 'ambiguousEpisode': ambiguous,
+            'heldWholeSpan': sum(1 for e in switch_evidence if e['clientHeldWholeSpan']),
+            'subSampleSwitches': sum(1 for e in switch_evidence
+                                     if e['verdict'] != 'OBSERVED' and not e['clientHeldWholeSpan']
+                                     and e['hostUntil'] - e['ms'] <= SWITCH_SAMPLE_MS),
             'switchEvidence': switch_evidence,
             'delayMs': {'max': max(delays) if delays else None, 'p95': pct(delays, 0.95), 'median': pct(delays, 0.5)},
             'pairedObs': paired,
