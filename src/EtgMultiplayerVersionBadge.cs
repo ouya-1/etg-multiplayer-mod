@@ -103,6 +103,14 @@ namespace EtgMultiplayer
             return new Rect(screenWidth - VersionBadgeRightMargin - width, VersionBadgeTop, width, VersionBadgeHeight);
         }
 
+        // #389：右上角被原生 MetaCurrencyPanel 占住时，时钟与角标整体下移到它下方。
+        // 只改 y，x 与宽度仍按上面的既有规则；shift 为 0 时结果与旧实现逐像素相同。
+        internal static Rect VersionBadgeBoundsBelow(float screenWidth, float width, float cornerShift)
+        {
+            return new Rect(screenWidth - VersionBadgeRightMargin - width, VersionBadgeTop + cornerShift,
+                width, VersionBadgeHeight);
+        }
+
         private void DrawVersionBadge()
         {
             if (Event.current == null || Event.current.type != EventType.Repaint
@@ -128,7 +136,9 @@ namespace EtgMultiplayer
                 versionBadgeWidth = Mathf.Ceil(versionBadgeStyle.CalcSize(new GUIContent(versionBadgeText)).x);
             }
             float width = Mathf.Min(versionBadgeWidth, Screen.width - 2f * VersionBadgeRightMargin);
-            Rect bounds = VersionBadgeBounds(Screen.width, Screen.height, width, placement, lobbyBadgeSlot);
+            Rect bounds = placement == VersionBadgeTopRight
+                ? VersionBadgeBoundsBelow(Screen.width, width, hudCornerShift)
+                : VersionBadgeBounds(Screen.width, Screen.height, width, placement, lobbyBadgeSlot);
             Matrix4x4 matrix = GUI.matrix;
             Color color = GUI.color, content = GUI.contentColor;
             int depth = GUI.depth;

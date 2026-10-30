@@ -4,7 +4,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $root ('build/system-clock-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $null = New-Item -ItemType Directory -Path $out
 $hashes = @{}
-foreach ($path in @('src/EtgMultiplayerClock.cs','src/EtgMultiplayerMod.cs',
+foreach ($path in @('src/EtgMultiplayerClock.cs','src/EtgMultiplayerHudCorner.cs','src/EtgMultiplayerMod.cs',
     'tests/SystemClockTests.cs','tests/RealPlayClock.cs','tests/ProbeClockTests.cs',
     'tests/RealPlayProbe.cs','tests/test_system_clock.ps1')) {
     $name = Split-Path -Leaf $path
@@ -15,7 +15,8 @@ $hashes | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'inputs.json
 $exe = Join-Path $out 'clock.exe'
 & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" -nologo -langversion:5 `
     -main:EtgMultiplayer.EtgMultiplayerPlugin "-out:$exe" `
-    (Join-Path $out 'EtgMultiplayerClock.cs') (Join-Path $out 'SystemClockTests.cs') `
+    (Join-Path $out 'EtgMultiplayerClock.cs') (Join-Path $out 'EtgMultiplayerHudCorner.cs') `
+    (Join-Path $out 'SystemClockTests.cs') `
     (Join-Path $out 'RealPlayClock.cs') (Join-Path $out 'ProbeClockTests.cs')
 if ($LASTEXITCODE -ne 0) { throw 'System clock test compile failed' }
 & $exe | Tee-Object -FilePath (Join-Path $out 'result.log')

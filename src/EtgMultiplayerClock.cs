@@ -37,7 +37,10 @@ namespace EtgMultiplayer
             {
                 GUI.matrix = Matrix4x4.identity;
                 GUI.depth = -10000;
-                Rect bounds = new Rect(Screen.width - 126, 6, 120, 20);
+                // #389：原生 MetaCurrencyPanel（前厅/暂停页的钥匙图标 + 计数）占着右上角时整体下移；
+                // hudCornerShift 为 0（原生不占位）时，位置与用户 2026-10-06 接受的原位逐像素相同。
+                Rect bounds = new Rect(Screen.width - HudClockLeftInset, HudClockTop + hudCornerShift,
+                    HudClockWidth, HudClockHeight);
                 GUI.color = new Color(0f, 0f, 0f, 0.7f);
                 GUI.DrawTexture(bounds, Texture2D.whiteTexture);
                 GUI.color = GUI.contentColor = Color.white;

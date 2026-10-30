@@ -5,7 +5,7 @@ $out = Join-Path $root ('build/version-badge-' + (Get-Date -Format 'yyyyMMdd-HHm
 $null = New-Item -ItemType Directory -Path $out
 $hashes = [ordered]@{}
 foreach ($path in @('src/EtgMultiplayerVersionBadge.cs', 'src/EtgMultiplayerMod.cs', 'src/EtgMultiplayerProtocol.cs',
-    'tests/VersionBadgeTests.cs', 'tests/test_version_badge.ps1')) {
+    'src/EtgMultiplayerHudCorner.cs', 'tests/VersionBadgeTests.cs', 'tests/test_version_badge.ps1')) {
     $name = Split-Path -Leaf $path
     Copy-Item -LiteralPath (Join-Path $root $path) -Destination (Join-Path $out $name)
     $hashes[$path] = (Get-FileHash -LiteralPath (Join-Path $out $name)).Hash
@@ -14,7 +14,8 @@ $hashes | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'inputs.json
 $exe = Join-Path $out 'version-badge.exe'
 & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" -nologo -langversion:5 -codepage:65001 -utf8output `
     -main:EtgMultiplayer.EtgMultiplayerPlugin "-out:$exe" `
-    (Join-Path $out 'EtgMultiplayerVersionBadge.cs') (Join-Path $out 'VersionBadgeTests.cs')
+    (Join-Path $out 'EtgMultiplayerVersionBadge.cs') (Join-Path $out 'EtgMultiplayerHudCorner.cs') `
+    (Join-Path $out 'VersionBadgeTests.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Version badge test compile failed' }
 & $exe | Tee-Object -FilePath (Join-Path $out 'result.log')
 if ($LASTEXITCODE -ne 0) { throw 'Version badge tests failed' }
