@@ -1,5 +1,40 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-31 续四：#375 夹具补齐「已领取 / 售罄 / V 切换 / 同场邻件」，三张子票仍不勾
+
+上一轮列出的三条缺口，本轮全部补成可读数的夹具能力（产品源码一行未改），并跑完五轮实机：
+
+| 缺口 | 本轮补法 | 读数 |
+|---|---|---|
+| 「已领取的奖励台」 | 夹具调**原生** `RewardPedestal.DoPickup`（`decompiled/RewardPedestal.cs:321`），下一帧再读（`Destroy` 帧末生效） | `SOURCE-BEFORE-TAKEN rowName=Potion of Lead Skin` → `SOURCE-TAKEN pickedUp=True display=destroyed … candidates=1 row=cleared` |
+| 「售罄的货位」 | 夹具调**原生** `ShopItemController.ForceOutOfStock`（`:699`） | `acquired=True sprite=alive go=alive srcShop=0 candidates=1 row=cleared` |
+| 「V 切换正确、描边与信息不串」 | 用 `FourPlayerShotsScenario` 的同一手法注入一次 `Input.GetKeyDown(V)`（按**帧号**，不是按调用次数） | `cycles=1 sel=1/2 manual=True selectedId=-45838 outlineId=-45838 rowId=67`，卡片从 `Potion of Lead Skin / D` 换成 `Key / 普通` |
+| 「与地面物品同时在 2.5f 内」 | 台子/货位旁放一件**内容不同**的地面拾取物（Half Heart, 73） | 切换后卡片与描边一起换到邻件，走开再回来（`SOURCE-BACK`）自动回到最近那件 |
+
+两个夹具坑（都不是产品缺陷，写进夹具注释免得下一个人重走）：
+
+* 「销毁」必须**下一帧**读：`UnityEngine.Object.Destroy` 帧末才生效，同一帧读永远是 `alive`（前几轮
+  `display=alive` 就是这么来的）。判据用 `UnityEngine.Object` 的 `==`（查 `m_CachedPtr`），
+  `ReferenceEquals` 只能回答「字段是不是托管 null」。
+* 切换键注入不能按调用计次：同一帧里游戏自己的输入代码会先把那一次拿走，产品的
+  `IsInputOverridden` 路径永远问不到。按 `Time.frameCount` 注入才对。
+* 另两条试过并放弃的路记在夹具注释里：`LootEngine.SpawnItem(Gun)` 会变成真实丢枪碎片（落点不可控、
+  被玩家捡走）；前厅无会话时 `GivePrefabToPlayer` 后 `inInventory=False`，`DropPassiveItem` 无物可丢。
+
+**双端已拿到一条来源的读数**（`build/native-375p-2p`）：同一件非货币地面拾取物在主机与客机**各自**
+进入候选并成为选中项（`A srcGround=1 candidates=1 selected=Scope(Clone)(Clone)(102)` /
+`B srcGround=1 candidates=1 selected=Scope(Clone)(102)`）。这条读数经过三次夹具修正才成立
+（旁路 `SpawnItem` 不在同步通道上 / 丢弃物默认私有、要按原生共享键发布 / 必须等产品登记完再按）。
+
+**仍不勾**：#294 的「普通主动/被动道具无回归」在双端轮里没有单独取证；#295/#296 的双端读数
+（奖励台、商店）还没做——双端轮里只布置了地面这一条来源。三张子票一张都不勾。
+
+顺带修掉两条长期红门（都与本轮无关，改动前后同样失败/通过）：
+`tests/test_pickup_sweep_native.ps1 -Mode Compile` 自 `f6ee9977` 起把 runner 里**条件包含**的
+`RealPlayNamedBossFixture.cs` 当成必需源，编译门永远 `probe source missing`；现按 runner 自己的规则跳过。
+修后 `PICKUP-SWEEP-COMPILE PASS sources=138`。
+
+
 ## 2026-10-31 续三：#375 读数缺陷已修，三张子票仍不勾
 
 - 上一轮把「候选首项 `MetalSkin`、卡片印 `Potion of Lead Skin`」当成产品矛盾——**是读数缺陷**：

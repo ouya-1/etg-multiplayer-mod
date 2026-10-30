@@ -130,3 +130,69 @@ PICKUP-SOURCES checks=25 failures=0
   是货位自己建的，原生 `OnEnteredRange` 操作的是同一个 sprite，所以 `nativeLit` 仍按台子/货位判。
 * `PICKUP-HIGHLIGHT win=` 行里 `reassert=` 逐帧增长属于既有设计（每帧重写颜色保证收敛），
   不是本轮新增。
+
+## 2026-10-31 续：三条缺口补齐（已领取 / 售罄 / V 切换 / 同场邻件）
+
+产品源码未改；只补夹具能力并重跑。五轮（前厅单进程，`build/native-375f-*`）：
+
+| 来源 | 取走前的卡片 | 原生取走 | 下一帧的台上/货位 | 之后 |
+|---|---|---|---|---|
+| 奖励台（已领取） | `rowName=Potion of Lead Skin rowQuality=D candidates=2 selectedName=Potion of Lead Skin(64)` | `RewardPedestal.DoPickup`（`decompiled/RewardPedestal.cs:321`） | `display=destroyed pickedUp=True` | `srcPedestal=0 hitPedestal=0 candidates=1 row=cleared` |
+| 商店（售罄） | `rowName=Potion of Lead Skin candidates=2 selectedName=Potion of Lead Skin(64)` | `ShopItemController.ForceOutOfStock`（`:699`） | `acquired=True sprite=alive go=alive` | `srcShop=0 hitShop=0 candidates=1 row=cleared` |
+
+V 切换（`SOURCE-CYCLE-PICK` 与 `SOURCE-CYCLE` 同刻读）：
+
+| 来源 | 切换前 | 切换后 | 一致性 |
+|---|---|---|---|
+| 奖励台 | `rowName=Potion of Lead Skin / D`，`sel=[0:MetalSkin@1.06;1:KeyBullet@5.49]` | `rowName=Key / 普通`，`selection=1 manual=True selectedId=-45838` | `outlineId=-45838 == selectedId`、`rowId=67 == KeyBullet.PickupObjectId`、`cycles=1` |
+| 商店 | `rowName=Potion of Lead Skin / D`，`sel=[0:MetalSkin@1.03;1:SmallHeart@4.43]` | `rowName=Half Heart / 普通`，`selection=1 manual=True` | 同上；`cycles=1` |
+| 走开再回来 | — | — | `SOURCE-BACK` 自动回到最近那件（`selection` 回 0、卡片回 `Potion of Lead Skin`） |
+
+### 两个夹具坑（都不是产品缺陷）
+
+1. **销毁必须下一帧读**。`UnityEngine.Object.Destroy` 帧末生效，同一帧读永远是 `alive`——前几轮
+   `display=alive` 就是这么来的。判据用 `UnityEngine.Object` 的 `==`（查 `m_CachedPtr`），
+   `ReferenceEquals` 只能回答"字段是不是托管 null"。
+2. **切换键注入按帧号，不按调用次数**。布尔 + 两帧 arm → 产品数成按了两下（`cycles=2`，正好转一圈
+   回到原位，看起来像没切换）；一次性计数 → 同一帧里游戏自己的输入代码先把那一次问走了，产品读到的
+   仍是"没按"（`cycles=0`）。按 `Time.frameCount` 注入后 `cycles=1` 且卡片真的换了。
+
+### 试过并放弃的两条邻件路径
+
+* `LootEngine.SpawnItem(Gun)`：枪分支会变成真实丢枪碎片，落点偏 0.4 单位、随后被 2.5f 内的玩家捡走。
+* 前厅无会话时 `GivePrefabToPlayer` 后 `inInventory=False`：`GivePrefabToPlayer` 自己再 Instantiate
+  一份（`decompiled/LootEngine.cs:432`），前厅里这份不会被收进 `passiveItems`，`DropPassiveItem`
+  无物可丢。
+
+### 双端「主机、客机各自靠近」
+
+`tests/RealPlayPickupSweep.cs` 已加只读出口 `PICKUP-HIGHLIGHT-SWEEP <phase> role=… scans=…
+srcGround=… srcPedestal=… srcShop=… hitChildGun=… candidates=… selection=… manual=… selected=…`，
+在每次 2p 扫描的 `window` / `settle` / `proximity` 三个阶段各写一行（不参与 #239 任何判定）。
+### 双端（`build/native-375p-2p`，第 3 次跑通）
+
+同一件东西**两端各自**都进了候选并成为选中项：
+
+```
+A（主机）proximity srcGround=1 candidates=1 selection=0 selected=Scope(Clone)(Clone)(102)
+B（客机）proximity srcGround=1 candidates=1 selection=0 selected=Scope(Clone)(102)
+```
+
+这条读数不是白来的，中间三段各自是夹具缺陷、不是产品缺陷（都写进 `tests/RealPlayPickupSweep.cs` 注释）：
+
+1. **裸 `LootEngine.SpawnItem` 客机收不到**：产品只在 `Gun.DropGun` / `DropPassiveItem` / `DropActiveItem`
+   上装 `ObserveLocalDrop`，那种"旁路生成"不在同步通道上（客机 `PICKUP-RX` 一条都没有）。
+2. **丢弃出来的东西默认是私有的**：主机侧登记成 `Ground pickup 1 owner=<host guid>`，客机看不到；
+   要按一次原生共享键（`F`）才会 `RequestPickupSharing` 发出 0x51 副本。夹具按
+   `FourPlayerEquipmentChecks.cs:42` 的同一手法拦 `ReadShareKey` 注入一次按下。
+3. **按早了等于没按**：产品要先把它登记成私有地面拾取物（`NearestPrivatePickup` 才不是 null）。
+   实测丢弃后 0.4 s 仍是 `nearest=no`，定长等待不够，改成等到 `nearest=yes(1)` 再按。
+
+另一条边界：这一阶段**必须放在 #239 的 settle 之后**。放到 AC1 窗口之前会把「客机原地不动」破坏，
+`pickup-sweep` 的失败条目从 1 条涨到 8 / 13 条（`native-375k` / `native-375l`）。现在的位置不影响任何
+#239 判定：`native-375p` 的判定与基线完全相同，仍只有既有的 `ac1-direction covered=1/2`
+（币 2 `neverReachedClient`，与 #375 无关，已单独如实记 FAIL）。
+
+**三张子票仍不勾**：#294 的「普通主动/被动道具无回归」在 2p 轮里没有单独取证，
+#295/#296 的「主机、客机各自靠近」现在还只有 `srcGround` 这一条来源的同场读数——
+奖励台/商店在双端里没有布置。单进程侧的四条判据（进候选 / 卡片一致 / V 切换 / 走开或取走清除）已齐。

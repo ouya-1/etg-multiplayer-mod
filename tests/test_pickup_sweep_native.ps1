@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)][ValidateSet('pickup-sweep-2p')][string]$Case,
     [Parameter(Mandatory = $true)][ValidateSet('Native','Offline','Compile')][string]$Mode,
     [string]$ProductPath,
@@ -70,6 +70,11 @@ if ($Mode -eq 'Compile') {
     $null = New-Item -ItemType Directory -Path $work -Force
     $sources = [Collections.Generic.List[string]]::new()
     foreach ($name in $names) {
+        # `RealPlayNamedBossFixture.cs` 在 runner 的编译块里是**条件**项：只有给了 boss fixture 源时
+        # 才会被拷成这个名字（`$(if ($BossPresentationFixtureSource) { … })`，见 f6ee9977）。
+        # 本门没有 boss fixture 源，所以它不在源清单里 —— 这与 runner 自己的解析规则一致，
+        # 不是"允许缺文件"（其余每个名字仍然必须存在）。
+        if ($name -eq 'RealPlayNamedBossFixture.cs' -and -not $env:ETGM_PROBE_NAMED_FIXTURE) { continue }
         $source = Join-Path $PSScriptRoot $name
         if (-not (Test-Path -LiteralPath $source)) { throw ('probe source missing: ' + $source) }
         $target = Join-Path $work $name

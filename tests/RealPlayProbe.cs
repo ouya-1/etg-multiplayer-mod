@@ -215,6 +215,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             return;
         }
         InstallSteamRelayGuard();
+        InstallPickupSweepShareKey();
         InstallCombatProbe();
         // g193 (#23): the teammate-straight case drives the real player gun, so its own press/
         // release consumer is installed only when that case is the one this launch selected.

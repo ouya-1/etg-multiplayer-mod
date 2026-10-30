@@ -12,7 +12,7 @@
     [switch]$CompileOnly,
     [switch]$NoLaunch,
     # #375：三条新来源各拍一轮（ground 是原有那条地面路径）。
-    [ValidateSet('ground', 'pedestal', 'shop', 'thrown')][string]$Source = 'ground',
+    [ValidateSet('ground', 'pedestal', 'shop', 'thrown', 'pedestal-taken', 'shop-sold')][string]$Source = 'ground',
     # 原生存储隔离仍未验收；实机测试按 docs/current/NATIVE_TEST_AUTHORIZATION.md 的长期授权执行。
     [switch]$LaunchGame,
     [switch]$UserAuthorizedLive,
