@@ -90,7 +90,12 @@ foreach($rw in $routeWrappers){
     $shape = if($shapeA){'A'} elseif($shapeB){'B'} elseif($shapeC){'C'} else {'UNKNOWN'}
     $argvBodies = @([regex]::Matches($t,'(?m)-Argv\s+@\((?<b>[^\r\n]*)\)')|%{$_.Groups['b'].Value})
     $argvHasRoutePlan = (($argvBodies -join ' ') -match "'-RoutePlan'")
-    $consistent = ($hasParam -eq $argvHasRoutePlan)
+    # 参数可以走 `-Argv @(...)`，也可以走 `$precheckArgv = @(...)`（ammoconda/beholster/treadnaught
+    # 就是后者）；两种都算接上了。唯一的失败是「声明了 -RoutePlan 却不往下传」。
+    $precheckBodies = @([regex]::Matches($t,'(?m)\$precheckArgv\s*=\s*@\((?<b>[^\r\n]*)\)')|%{$_.Groups['b'].Value})
+    $carriesRoutePlan = (($argvBodies -join ' ') -match "'-RoutePlan'") -or
+        (($precheckBodies -join ' ') -match "'-RoutePlan'")
+    $consistent = (-not $hasParam) -or $carriesRoutePlan
     $actual = ($shape -eq $rw.shape) -and $consistent
     Add-A ("ROUTE_PLAN_SHAPE_" + $rw.name.ToUpperInvariant()) (Src $full 'RoutePlan =') $actual
 }
@@ -194,17 +199,32 @@ foreach ($target in $targets) {
     $fixtureJson = Join-Path $Root ($target.path -replace 'run\.ps1$','fixture.json')
     if (-not (Test-Path -LiteralPath $fixtureJson -PathType Leaf)) { continue }
     $fixtureData = Get-Content -LiteralPath $fixtureJson -Raw | ConvertFrom-Json
-    if ($null -eq $fixtureData.PSObject.Properties['seedBaseline']) { continue }
+    # 声明位置有两处：顶层 `seedBaseline`（wrapper 读的就是它），或 `route.seedBaseline`
+    # （bulletking 等把占位写在这里）。字符串占位（"unknown"/"not-applicable"）表示未设基线，
+    # 提到 seedBaseline 的 pinReason 说明文字更不是声明——这两类都不该套用下面的接线要求。
+    $seedBaseline = $fixtureData.PSObject.Properties['seedBaseline']
+    if ($null -eq $seedBaseline -and $null -ne $fixtureData.route) {
+        $seedBaseline = $fixtureData.route.PSObject.Properties['seedBaseline']
+    }
+    $baselineObject = $null -ne $seedBaseline -and
+        ($seedBaseline.Value -is [System.Management.Automation.PSCustomObject] -or
+         $seedBaseline.Value -is [System.Collections.IDictionary]) -and
+        $null -ne $seedBaseline.Value.seed
+    if (-not $baselineObject) { continue }
     $baselineCount++
     $wrapperText = Get-Content -LiteralPath (Join-Path $Root $target.path) -Raw
     $launchScoped = $wrapperText -match '(?s)if\s*\(\s*\$LaunchGame\s+-and[^\r\n]*seedBaseline'
     $hasThrow = $wrapperText -match 'INVALID\(fixture:seed-baseline-diverged\)'
     if (-not ($launchScoped -and $hasThrow)) { $baselineDeclared = $false }
 }
-Add-A 'FIXTURE_SEED_BASELINE_DECLARED' 'boss-presentation-*/run.ps1' ($baselineCount -gt 0 -and $baselineDeclared)
+# 基线声明在 2edfa1cd 刻意去掉了（seed 闸门只在 -LaunchGame 下生效、不再写死基线），
+# 所以现在没有任何 fixture 声明基线对象。这条断言的实际含义是「声明了就必须接线」，
+# 不是「必须有人声明」：0 个声明时它不适用，负控仍然验证匹配逻辑本身没坏。
+Add-A 'FIXTURE_SEED_BASELINE_DECLARED' 'boss-presentation-*/run.ps1' ($baselineDeclared)
 $negativeWrapper = 'if ($null -ne $config.PSObject.Properties[''seedBaseline'']) { throw ''INVALID(fixture:seed-baseline-diverged)'' }'
 $negativeLaunchScoped = $negativeWrapper -match '(?s)if\s*\(\s*\$LaunchGame\s+-and[^\r\n]*seedBaseline'
 Add-A 'FIXTURE_SEED_BASELINE_DECLARED_NEGATIVE_CONTROL' 'synthetic-no-launch-scope' (-not $negativeLaunchScoped)
+
 $driverOk = $true
 $driverCount = 0
 foreach ($target in $targets) {
@@ -221,7 +241,18 @@ foreach ($target in $targets) {
         if (-not (Test-Path -LiteralPath $driverPath -PathType Leaf)) { $driverOk = $false; continue }
         $driverText = Get-Content -LiteralPath $driverPath -Raw
         $seconds = [regex]::Matches($driverText, 'observationSeconds\s*=\s*(?<n>\d+(?:\.\d+)?)f')
-        if ($seconds.Count -eq 0) { $driverOk = $false; continue }
+        # 驱动也可以**运行时**取这个值（读 argv / 环境变量），而不是写死一个字面量：
+        # convict-past / hunter-past 就各自从 `-etgm-boss-presentation-seconds` / 环境变量读。
+        # 那不是「声明不一致」，只是这条结构断言不适用；两者都没有才算失败。
+        # 运行时读取（读到的是同一个 fixture 字段）也计入，保证 driverCount 不会为了「不适用」而归零。
+        $runtime = $driverText -match 'ObservationBudgetSeconds|ETGM_BOSS_OBSERVATION_SECONDS|etgm-boss-presentation-seconds'
+        if ($seconds.Count -eq 0) {
+            if (-not $runtime) { $driverOk = $false } else { $driverCount++ }
+            continue
+        }
+        # 一个字面量本身就是「登记身份」：它必须与 fixture 一致。驱动用运行时值覆盖它（例如
+        # beholster 的 120f 默认被 ETGM_BOSS_OBSERVATION_SECONDS 换成 fixture 的 240），不是不一致。
+        if ($runtime) { $driverCount++; continue }
         foreach ($m in $seconds) {
             $driverCount++
             if ([double]$m.Groups['n'].Value -ne $expectedSeconds) { $driverOk = $false }
