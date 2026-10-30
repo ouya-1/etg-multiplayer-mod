@@ -3056,6 +3056,9 @@ namespace EtgMultiplayer
                 // #370：本帧捕获的死亡附属物事实按 ≤8 条一包可靠发出。
                 FlushDeathDropBatch();
                 LogEnemyDeathDrop();
+                // #371：形态状态（每个控制器一个适配器）低频采样，状态真正变化才发。
+                TickEnemyForm();
+                LogEnemyForm();
                 // #368：本帧捕获的行为侧具名 VFX 播/停/清空，按 ≤32 条一包可靠发出。
                 FlushEnemyVfx();
                 LogEnemyVfxSummary();
@@ -3080,6 +3083,8 @@ namespace EtgMultiplayer
                 TickEnemyChildAnimatorClient();
                 // #370：死亡附属物记录在身体到达前先排队（6s 寿命，逐条按到达顺序重放）。
                 TickEnemyDeathDrop();
+                // #371：客机形态计数器的读出行（变化才打，与夹具同时标）。
+                TickEnemyFormClient();
                 if (CanCreateEnemyDummies())
                 {
                     scratchPendingEnemySpawnIds.Clear();
@@ -4838,6 +4843,7 @@ namespace EtgMultiplayer
             ClearEnemyVfx();
             ClearEnemyChildAnimator();
             ClearEnemyDeathDrop();
+            ClearEnemyForm();
             ClearEnemyExplosionVisuals();
             ClearBashelliskDeathCaptures();
             ClearDemonWallDeathCaptures();
@@ -5714,6 +5720,7 @@ namespace EtgMultiplayer
                 || type == MsgEnemyShardBurst
                 // #370：死亡附属物事实是死亡事务的一部分（同 0x1A/0x1B），丢失无法本地重建。
                 || type == EnemyDeathDropWire.Message
+                || type == EnemyFormWire.Message
                 || type == MsgProjectileRemove
                 || type == MsgRocketEnd || type == MsgPlayerShotEnds || type == MsgPlayerMeshEnds
                 || type == MsgGoopBaselineBegin || type == MsgGoopChunk || type == MsgGoopBaselineEnd
@@ -6259,6 +6266,8 @@ namespace EtgMultiplayer
             else if (type == MsgEnemyShardBurst) { if (IsClient) HandleEnemyShardBurst(data); }
             // #370：死亡附属物（头盔/死亡 debris launcher）事实包。只用 kind+index，预制体取本端同一具。
             else if (type == EnemyDeathDropWire.Message) { if (IsClient) HandleEnemyDeathDrop(data); }
+            // #371：形态状态包。接收端只贴「隐藏/无碰撞」这两个原生动画事件本身会造成的结果。
+            else if (type == EnemyFormWire.Message) { if (IsClient) HandleEnemyForm(data); }
             // P5-10：主机的权威 Magnificence 状态（item + generated + 各槽位回执）。
             else if (type == MsgMagnificenceState) { if (IsClient) AcceptMagnificenceState(data); }
             // P5-26：主机的 Jam 判定与整层集合（客户端只重放，绝不自己掷点）。
@@ -6558,6 +6567,10 @@ namespace EtgMultiplayer
                 // + 严格长度 + kind 白名单；截断包绝不半解码。
                 case EnemyDeathDropWire.Message:
                     return EnemyDeathDropWire.Valid(data, ProtocolRevision);
+                // #371：形态状态包。形状真源 EnemyFormWire.Valid：magic/type/保留 0/count/revision
+                // + 严格长度 + adapter/flags/seq 白名单。
+                case EnemyFormWire.Message:
+                    return EnemyFormWire.Valid(data, ProtocolRevision);
                 // P5-10：两个固定形状的加法型包（状态整份 / 累计量上报），长度与版本都按常量判。
                 case MsgMagnificenceState:
                     return data.Length == MagnificenceStateSize && data[7] == ProtocolRevision

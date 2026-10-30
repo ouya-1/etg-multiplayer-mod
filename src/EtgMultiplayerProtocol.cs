@@ -580,7 +580,11 @@ namespace EtgMultiplayer
         // 主机把原生 HelmetController.OnPreDeath 与 ExplosionDebrisLauncher.Launch 真的产生的 debris 作为事实发出，
         // 客机用本端同一 prefab 重放原生 SpawnManager.SpawnDebris + DebrisObject.Trigger；
         // 旧 145 端握手/字节拒收，不静默混跑。
-        public const byte Revision = 146;
+        // 147（2026-10-30：#371 通用敌人形态状态）：新增 0xD4（State/UnreliableNoDelay，8B 头/8B 记录/≤144 条），
+        // 主机低频采样各形态控制器（Bloodbulon/T-Bulon/Shelleton/GripMaster/TransformBehavior/KeybulletFlee）
+        // 的 (adapter, state, flags) 并只在变化时发送；客机只贴「隐藏/无碰撞」这两个原生动画事件本身的结果，
+        // 不写控制器私有状态。旧 146 端握手/字节拒收，不静默混跑。
+        public const byte Revision = 147;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

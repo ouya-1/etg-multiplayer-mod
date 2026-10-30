@@ -231,6 +231,13 @@ public sealed partial class RealPlayProbe
             Log("ROSTER-KILL idx=" + i + " guid=" + guids[i] + " tc=" + EnemyRosterClock() + " dead=" + (dead ? 1 : 0)
                 + " dir=" + fire.x.ToString("0.00", CultureInfo.InvariantCulture) + ","
                 + fire.y.ToString("0.00", CultureInfo.InvariantCulture));
+            // #371：形态状态（0xD4）两端计数，按主机 ROSTER-KILL 窗口归到每个 GUID。
+            Log("ROSTER-FORM idx=" + i + " guid=" + guids[i]
+                + " sent=" + EtgMultiplayer.EtgMultiplayerPlugin.EnemyFormSent
+                + " recv=" + EtgMultiplayer.EtgMultiplayerPlugin.EnemyFormReceived
+                + " applied=" + EtgMultiplayer.EtgMultiplayerPlugin.EnemyFormApplied
+                + " unknown=" + EtgMultiplayer.EtgMultiplayerPlugin.EnemyFormUnknown
+                + " invalid=" + EtgMultiplayer.EtgMultiplayerPlugin.EnemyFormInvalid);
             // #370：同一具身体的碎片簇事实走既有 0x1B（#205），这里一并读两端计数，让一轮名单同时给出
             // 「附属物」与「碎片」两半的证据；两者都是产品自己的只读出口。
             Log("ROSTER-SHARD idx=" + i + " guid=" + guids[i]

@@ -1,0 +1,330 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    // #371「形态切换、重生时序与形态材质」的通用一半：每个控制器一个小适配器，只读它的状态，
+    // 由 `EnemyFormWire` 写出 (adapter, state) 对；客机按同一张表把**它能安全重现的那部分**贴回去。
+    //
+    // 边界（写死在代码里，不做隐式承诺）：
+    //   * 主机的采样**只读**：不改任何原生字段、不调原生进入/退出方法。
+    //   * 客机**不写原生控制器的私有状态**。这些控制器的进入/退出都是私有协程，没有公开入口；
+    //     用反射硬写 m_state 只会造出一个「状态对、动画和碰撞都没跟」的残影。
+    //     客机贴的是这些形态在原生链里**唯一可安全重现的表现后果**：
+    //       - `FlagHidden`     → `AIActor.IsGone`（原生动画事件 `collider_off` 做的事）
+    //       - `FlagNoCollision`→ `specRigidbody.CollideWithOthers`（同一事件对）
+    //     其余（goop 半径、材质、形态专属影子动画）由根 0x10 的 clip 与 0xD2 的子动画器各自负责，
+    //     本通道只保证「两端读到的是同一个状态值」，不声称客机跑了原生形态机。
+    //   * 未知 adapter / 越界 state 一律忽略并计数，绝不猜一种形态来贴。
+    public partial class EtgMultiplayerPlugin
+    {
+        private const float EnemyFormSendInterval = 0.1f;
+        private const int EnemyFormMaxRecords = 64;
+
+        private readonly List<EnemyFormWire.Record> enemyFormBatch = new List<EnemyFormWire.Record>();
+        private readonly Dictionary<int, byte> enemyFormSentAdapter = new Dictionary<int, byte>();
+        private readonly Dictionary<int, byte> enemyFormSentState = new Dictionary<int, byte>();
+        private readonly Dictionary<int, byte> enemyFormSentFlags = new Dictionary<int, byte>();
+        private readonly Dictionary<int, byte> enemyFormSeq = new Dictionary<int, byte>();
+        private readonly List<int> enemyFormScratchIds = new List<int>();
+        private float enemyFormNextAt;
+        private long enemyFormSent, enemyFormReceived, enemyFormApplied, enemyFormUnknown, enemyFormInvalid;
+        private int enemyFormLogLines;
+
+        private static readonly FieldInfo BloodbulonState = FieldOf(typeof(BloodbulonController), "m_state");
+        private static readonly FieldInfo BloodbulonTransitioning = FieldOf(typeof(BloodbulonController), "m_isTransitioning");
+        private static readonly FieldInfo TBulonState = FieldOf(typeof(TBulonController), "m_state");
+        private static readonly FieldInfo ShelletonState = FieldOf(typeof(ShelletonRespawnController), "m_state");
+        private static readonly FieldInfo GripMasterIsEnemy = FieldOf(typeof(GripMasterController), "m_isEnemy");
+        private static readonly FieldInfo TransformStateField = FieldOf(typeof(TransformBehavior), "m_state");
+        private static readonly FieldInfo KeybulletState = FieldOf(typeof(KeybulletFleeBehavior), "m_state");
+
+        private static FieldInfo FieldOf(Type owner, string name)
+        {
+            try { return owner == null ? null : AccessTools.Field(owner, name); }
+            catch (Exception) { return null; }
+        }
+
+        // 宿主没有的组件一律返回 false（不是「状态 0」——没装适配器与读到第一个状态要分开）。
+        private static bool ReadEnemyForm(AIActor actor, out byte adapter, out byte state, out byte flags)
+        {
+            adapter = EnemyFormWire.AdapterNone;
+            state = 0;
+            flags = 0;
+            if (actor == null || actor.gameObject == null) return false;
+            GameObject go = actor.gameObject;
+            BloodbulonController blood = go.GetComponent<BloodbulonController>();
+            if (blood != null && BloodbulonState != null)
+            {
+                adapter = EnemyFormWire.AdapterBloodbulon;
+                state = (byte)IntOf(BloodbulonState, blood, 0);
+                if (BoolOf(BloodbulonTransitioning, blood)) flags |= EnemyFormWire.FlagTransitioning;
+                return true;
+            }
+            TBulonController tbulon = go.GetComponent<TBulonController>();
+            if (tbulon != null && TBulonState != null)
+            {
+                adapter = EnemyFormWire.AdapterTBulon;
+                state = (byte)IntOf(TBulonState, tbulon, 0);
+                // Transforming / Enraged 两个阶段都在播形态动画。
+                if (state == 1 || state == 2) flags |= EnemyFormWire.FlagTransitioning;
+                return true;
+            }
+            ShelletonRespawnController shelleton = go.GetComponent<ShelletonRespawnController>();
+            if (shelleton != null && ShelletonState != null)
+            {
+                adapter = EnemyFormWire.AdapterShelleton;
+                state = (byte)IntOf(ShelletonState, shelleton, 0);
+                return true;
+            }
+            GripMasterController grip = go.GetComponent<GripMasterController>();
+            if (grip != null && GripMasterIsEnemy != null)
+            {
+                adapter = EnemyFormWire.AdapterGripMaster;
+                state = BoolOf(GripMasterIsEnemy, grip) ? (byte)1 : (byte)0;
+                return true;
+            }
+            // 这两个是**行为**而不是组件：`TransformBehavior : BasicAttackBehavior`、
+            // `KeybulletFleeBehavior : MovementBehaviorBase`，都挂在 `behaviorSpeculator` 的列表里，
+            // 不在 GameObject 上。按组件找会永远找不到（第一版就是这么写错的），必须走列表。
+            BehaviorSpeculator speculator = null;
+            try { speculator = actor.behaviorSpeculator; } catch (Exception) { speculator = null; }
+            TransformBehavior transform = FindBehavior<TransformBehavior>(speculator);
+            if (transform != null && TransformStateField != null)
+            {
+                adapter = EnemyFormWire.AdapterTransform;
+                state = (byte)IntOf(TransformStateField, transform, 0);
+                if (state == 1 || state == 3) flags |= EnemyFormWire.FlagTransitioning;
+                if (go_IsGone(actor)) flags |= EnemyFormWire.FlagHidden;
+                if (!go_Collides(actor)) flags |= EnemyFormWire.FlagNoCollision;
+                return true;
+            }
+            KeybulletFleeBehavior flee = FindBehavior<KeybulletFleeBehavior>(speculator);
+            if (flee != null && KeybulletState != null)
+            {
+                adapter = EnemyFormWire.AdapterKeybullet;
+                state = (byte)IntOf(KeybulletState, flee, 0);
+                if (state == 3) flags |= EnemyFormWire.FlagTransitioning;
+                if (go_IsGone(actor)) flags |= EnemyFormWire.FlagHidden;
+                return true;
+            }
+            return false;
+        }
+
+        // 四个公开列表都扫一遍；同一类型出现多次时按列表顺序取第一个（预制体里只装一份）。
+        private static T FindBehavior<T>(BehaviorSpeculator speculator) where T : class
+        {
+            if (speculator == null) return null;
+            T found = Scan<T>(speculator.OverrideBehaviors);
+            if (found != null) return found;
+            found = Scan<T>(speculator.TargetBehaviors);
+            if (found != null) return found;
+            found = Scan<T>(speculator.MovementBehaviors);
+            if (found != null) return found;
+            found = Scan<T>(speculator.AttackBehaviors);
+            if (found != null) return found;
+            return Scan<T>(speculator.OtherBehaviors);
+        }
+
+        private static T Scan<T>(System.Collections.IList list) where T : class
+        {
+            if (list == null) return null;
+            for (int i = 0; i < list.Count; i++)
+            {
+                T candidate = list[i] as T;
+                if (candidate != null) return candidate;
+            }
+            return null;
+        }
+
+        private static int IntOf(FieldInfo field, object owner, int fallback)
+        {
+            if (field == null || owner == null) return fallback;
+            try
+            {
+                object raw = field.GetValue(owner);
+                return raw is Enum ? Convert.ToInt32(raw) : raw is int ? (int)raw : fallback;
+            }
+            catch (Exception) { return fallback; }
+        }
+
+        private static bool BoolOf(FieldInfo field, object owner)
+        {
+            if (field == null || owner == null) return false;
+            try { object raw = field.GetValue(owner); return raw is bool && (bool)raw; }
+            catch (Exception) { return false; }
+        }
+
+        private static bool go_IsGone(AIActor actor)
+        {
+            try { return actor != null && actor.IsGone; } catch (Exception) { return false; }
+        }
+
+        private static bool go_Collides(AIActor actor)
+        {
+            try { return actor != null && actor.specRigidbody != null && actor.specRigidbody.CollideWithOthers; }
+            catch (Exception) { return false; }
+        }
+
+        // ---- 主机：低频采样，状态/标志真正变化时才发 ----------------------------------------------
+
+        private void TickEnemyForm()
+        {
+            if (!hosting || !sessionStarted) return;
+            float now = Time.unscaledTime;
+            if (now < enemyFormNextAt) return;
+            enemyFormNextAt = now + EnemyFormSendInterval;
+            enemyFormBatch.Clear();
+            enemyFormScratchIds.Clear();
+            foreach (KeyValuePair<int, EnemyState> kv in enemyStates) enemyFormScratchIds.Add(kv.Key);
+            for (int i = 0; i < enemyFormScratchIds.Count && enemyFormBatch.Count < EnemyFormMaxRecords; i++)
+            {
+                int id = enemyFormScratchIds[i];
+                EnemyState state;
+                if (!enemyStates.TryGetValue(id, out state) || state == null || state.actor == null) continue;
+                byte adapter, formState, flags;
+                if (!ReadEnemyForm(state.actor, out adapter, out formState, out flags)) continue;
+                if (!EnemyFormWire.StateKnown(adapter, formState)) continue;
+                byte lastAdapter, lastState, lastFlags;
+                if (enemyFormSentAdapter.TryGetValue(id, out lastAdapter)
+                    && enemyFormSentState.TryGetValue(id, out lastState)
+                    && enemyFormSentFlags.TryGetValue(id, out lastFlags)
+                    && lastAdapter == adapter && lastState == formState && lastFlags == flags) continue;
+                byte seq;
+                enemyFormSeq.TryGetValue(id, out seq);
+                seq = seq == 255 ? (byte)1 : (byte)(seq + 1);
+                enemyFormSeq[id] = seq;
+                enemyFormSentAdapter[id] = adapter;
+                enemyFormSentState[id] = formState;
+                enemyFormSentFlags[id] = flags;
+                EnemyFormWire.Record record = new EnemyFormWire.Record();
+                record.id = (ushort)id;
+                record.adapter = adapter;
+                record.state = formState;
+                record.flags = flags;
+                record.seq = seq;
+                enemyFormBatch.Add(record);
+            }
+            FlushEnemyForm();
+        }
+
+        private void FlushEnemyForm()
+        {
+            if (enemyFormBatch.Count == 0) return;
+            EnemyFormWire.Record[] snapshot = enemyFormBatch.ToArray();
+            int start = 0;
+            while (start < snapshot.Length)
+            {
+                int count = Math.Min(EnemyFormWire.MaxRecords, snapshot.Length - start);
+                byte[] packet = EnemyFormWire.Build(ProtocolRevision, snapshot, start, count);
+                if (packet == null) { start++; continue; }
+                if (!BroadcastWorldPacket(packet)) break;
+                enemyFormSent += count;
+                start += count;
+            }
+            enemyFormBatch.Clear();
+        }
+
+        // ---- 客机 ------------------------------------------------------------------------------
+
+        private void HandleEnemyForm(byte[] data)
+        {
+            if (!IsClient) return;
+            if (!EnemyFormWire.Valid(data, ProtocolRevision)) { enemyFormInvalid++; return; }
+            int count = data[5];
+            for (int i = 0; i < count; i++)
+            {
+                EnemyFormWire.Record record;
+                if (!EnemyFormWire.TryRead(data, i, out record)) { enemyFormInvalid++; continue; }
+                enemyFormReceived++;
+                if (!EnemyFormWire.StateKnown(record.adapter, record.state)) { enemyFormUnknown++; continue; }
+                EnemyState state;
+                if (!enemyStates.TryGetValue(record.id, out state) || state == null || state.actor == null)
+                {
+                    enemyFormUnknown++;
+                    continue;
+                }
+                ApplyEnemyForm(state.actor, record);
+            }
+        }
+
+        private void ApplyEnemyForm(AIActor actor, EnemyFormWire.Record record)
+        {
+            if (actor == null || actor.gameObject == null) return;
+            try
+            {
+                // 只贴这两个原生动画事件本身会造成的结果（`TransformBehavior.AnimationEventTriggered`
+                // 的 `collider_on` / `collider_off`），不写控制器私有状态。
+                bool hidden = (record.flags & EnemyFormWire.FlagHidden) != 0;
+                bool collides = (record.flags & EnemyFormWire.FlagNoCollision) == 0;
+                if (actor.IsGone != hidden) actor.IsGone = hidden;
+                if (actor.specRigidbody != null && actor.specRigidbody.CollideWithOthers != collides)
+                    actor.specRigidbody.CollideWithOthers = collides;
+                enemyFormApplied++;
+            }
+            catch (Exception error)
+            {
+                enemyFormInvalid++;
+                if (enemyFormLogLines < 8)
+                {
+                    enemyFormLogLines++;
+                    LogBoth("enemy form apply failed id=" + record.id + " " + error.Message);
+                }
+            }
+        }
+
+        private long enemyFormLoggedRecv = -1, enemyFormLoggedApplied = -1;
+        private int enemyFormClientLogFrame;
+
+        // 客机侧读数（#370 踩过的坑：只写主机计数，客机端就只能证明「跑完」）：计数器一变就打一行，
+        // 时标与夹具同源（Environment.TickCount），分析器才能按主机 ROSTER-KILL 窗口归到每个 GUID。
+        private void LogEnemyFormClient()
+        {
+            if (!IsClient) return;
+            if (enemyFormReceived == enemyFormLoggedRecv && enemyFormApplied == enemyFormLoggedApplied) return;
+            if (Time.frameCount - enemyFormClientLogFrame < 15 && enemyFormLoggedRecv >= 0) return;
+            enemyFormClientLogFrame = Time.frameCount;
+            enemyFormLoggedRecv = enemyFormReceived;
+            enemyFormLoggedApplied = enemyFormApplied;
+            LogBoth("FORM-CLIENT tc=" + unchecked((uint)Environment.TickCount)
+                + " recv=" + enemyFormReceived + " applied=" + enemyFormApplied
+                + " unknown=" + enemyFormUnknown + " invalid=" + enemyFormInvalid);
+        }
+
+        private void TickEnemyFormClient()
+        {
+            LogEnemyFormClient();
+        }
+
+        private void ClearEnemyForm()
+        {
+            enemyFormBatch.Clear();
+            enemyFormSentAdapter.Clear();
+            enemyFormSentState.Clear();
+            enemyFormSentFlags.Clear();
+            enemyFormSeq.Clear();
+            enemyFormScratchIds.Clear();
+            enemyFormNextAt = 0f;
+        }
+
+        // 只读证据出口（原生夹具读；不改变发送/接收行为）。
+        public static long EnemyFormSent { get { return Instance == null ? 0 : Instance.enemyFormSent; } }
+        public static long EnemyFormReceived { get { return Instance == null ? 0 : Instance.enemyFormReceived; } }
+        public static long EnemyFormApplied { get { return Instance == null ? 0 : Instance.enemyFormApplied; } }
+        public static long EnemyFormUnknown { get { return Instance == null ? 0 : Instance.enemyFormUnknown; } }
+        public static long EnemyFormInvalid { get { return Instance == null ? 0 : Instance.enemyFormInvalid; } }
+
+        private void LogEnemyForm()
+        {
+            if (enemyFormLogLines >= 16) return;
+            if (enemyFormSent == 0 && enemyFormReceived == 0) return;
+            enemyFormLogLines++;
+            LogBoth("FORM sent=" + enemyFormSent + " recv=" + enemyFormReceived
+                + " applied=" + enemyFormApplied + " unknown=" + enemyFormUnknown
+                + " invalid=" + enemyFormInvalid);
+        }
+    }
+}
