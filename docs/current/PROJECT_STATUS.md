@@ -1,17 +1,16 @@
 # 当前项目状态与整体进度分析
 
-## 2026-10-31 续三：#375 逐项对判据——三张子票都不能勾（缺口是读数质量）
+## 2026-10-31 续三：#375 读数缺陷已修，三张子票仍不勾
 
-- 现有实机（`native-375-a/b`）的 `SOURCE-PANEL` 行自相矛盾：`candidates` 首项是 `MetalSkin`，
-  卡片却印 `Potion of Lead Skin`。静态核对产品链路（`src/EtgMultiplayerDropInfoPanel.cs:319-336` →
-  `BuildDropInfoRow`）没有任何「回退成另一个名字」的分支，卡片取的就是选中那一件 ⇒
-  这是夹具的候选列表与卡片**相隔 1.6 s 两次读取**造成的错配，不是产品缺陷。不能据此判对错。
-- #294/#295/#296 的「进候选」一步在 `375a/b/c` 已成立（奖励台用展示位 `34.97,22.03` 而非模板
-  `0.34,0.53`；商店用货位；丢枪 `hitChildGun=1`），缺的是**候选与卡片同刻**的干净读数，
-  以及「已领取的奖励台」「售罄的货位」两支。**一张都不勾。**
-- 本轮顺带跑了 `pickup-sweep-2p` 实机窗：35 条检查 34 PASS、1 FAIL
-  （`ac1-direction covered=1/2`，币 2 `neverReachedClient`，`minDRep=2.24`）。这条与 #375 无关，
-  但如实记 FAIL，不写成通过。窗口 `build/native-375-a` 已退役（59,883,502 B 回收）。
+- 上一轮把「候选首项 `MetalSkin`、卡片印 `Potion of Lead Skin`」当成产品矛盾——**是读数缺陷**：
+  ①候选与卡片相隔 1.6 s 分两次读；②候选 `name` 是 prefab 名，卡片印的是显示名
+  （`DropInfoName` → `EncounterNameOrDisplayName`，`src/EtgMultiplayerDropInfoPanel.cs:405-409`）。
+- 夹具改为「卡片与候选同刻读」并新增 `selectedName=`（`93fb52f6`）。重跑 `native-375y-{pedestal,shop,thrown}`：
+  三轮 `selectedName` 与 `rowName` 逐字相同，`SOURCE-LEFT` 都是 `candidates=0 row=cleared`，
+  奖励台轮还有 `candidates=2` 的最近优先读数。
+- **仍不勾**：判据要求「主机、客机**各自**靠近」（本轮是前厅单进程），且缺「已领取的奖励台」「售罄的货位」两支与 V 切换轮次。
+- 本轮 `pickup-sweep-2p` 实机窗 34/35 PASS，`ac1-direction covered=1/2`（币 2 `neverReachedClient`）如实记 FAIL，与本票无关。
+- 清理：七个运行目录 4,308,978 B 退役，只留 7 份 `report-*.log`（17,213 B）。
 
 ## 2026-10-31 续二：夹具一致性门的三处恒假判定（#376/#328）
 
