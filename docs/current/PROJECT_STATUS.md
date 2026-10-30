@@ -12,9 +12,19 @@
 - **两处真实的坑**：①`SpawnManager.SpawnVFX` 走池管理器，`PrefabPool.SpawnNew` 会给实例名追加补零编号，
   `name == prefab || name == prefab+"(Clone)"` 永远不中；②到骨屑时距击杀已 9 s 以上，
   `enemyStates` 早被摘、#368 的 dying 表只有 8 s，id 必须另记（同一次死亡扫描处登记、30 s）。
-- **实机**：主机 `id=0 captured=5/5/2/1/1 totalSent=14`，客机 `recv=14 replay=14 missing=0 bonesReplay=14`。
+- **实机**：主机 `id=0 captured=5/3/2/2/1 totalSent=13`，客机 `recv=13 replay=13 missing=0 bonesReplay=13`；
+  并由 `28984a40` 现构建跑了修前基线（主机无骨屑字段、客机 `recv=0`）。
   analyzer 仍有一项既有红（`intro/B particleMax>0`，修前同红），故 `issueClosureEligible=False`。
   详见 [dragun-spawnbones 记录](issue318-dragun-spawnbones-20261030.md)。
+- **顺带定位（0xBB，未修）**：客机 `KindAmbient`/`KindFade` 从来**没被应用过**。新增只读计数显示
+  主机濒死期 324 帧带 screen 记录，客机 `apply ok=79 … threw=1 screenAmbient=0 screenFade=0`，
+  抛出原文是 `VFX_Enemy_Collection` 同一集合里 layer 0 的手部 poof 与 layer 22 的枪口闪光被
+  `DragunIntroResources.Resolve` 判为歧义 —— `TryApplyDragunIntroFrame` 于是把**整条流**关掉，
+  同帧的屏幕记录一起丢。失败语义（整帧拒 vs 逐部件拒）是一次行为变更，需单独设计，本轮不动。
+- **静态排查（未勾）**：`boss-healthbar-jammed` 在原生 UI 侧**没有对应物**
+  （`GameUIBossHealthController` / `BossCardUIController` 全不读 `IsBlackPhantom`），
+  应按 `UNCOVERED(no-evidence)` 处理；`treadnaught` 尾气与舱盖确实未覆盖（副本 MonoBehaviour 被停用，
+  `Update` 的 `Emission` 开关与 `guy` 的帧事件都不会发生）。
 
 ## 2026-10-30（续二）：#371 通用形态状态通道 0xD4（合入，不勾子票）
 
