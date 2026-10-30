@@ -11,6 +11,8 @@ namespace EtgMultiplayer
             public tk2dSprite sprite;
             public SpeculativeRigidbody body;
             public byte prefab;
+            public bool phantomOwned;
+            public Shader phantomRestore;
             public bool posePrimed;
             public Vector2 offset;
             public float angle;
@@ -219,7 +221,16 @@ namespace EtgMultiplayer
                         part.sprite = CreateRocketSprite(source, "EtgmBossPart_" + pair.Key + "_" + i);
                         part.body = CreateReplicaBodyHitbox(head.segmentPrefabs[prefab].gameObject, part.sprite, actor);
                         part.prefab = prefab;
+                        // #318 jammed-replica-body-parts：这些节段就是 Bashellisk 的**原生身体精灵**
+                        // （0xAC 只发头部根精灵，节段由本模块按 prefab 建视图）。原生
+                        // `AIActor.UpdateBlackPhantomShaders` 会把每一具 `healthHaver.bodySprites` 都换成
+                        // `Brave/LitCutoutUberPhantom` 并置 `_ApplyFade=0`，节段属于这一群；客机此前
+                        // 只给根精灵换了材质，节段保持原色，于是黑化 Boss 的复制体部件仍是彩色。
+                        // 只做同一件事：本帧先按本端 actor 的 `IsBlackPhantom` 决定，材质参数取本端
+                        // `BlackPhantomProperties`，不写任何控制器状态、不改任何通道语义。
+                        part.phantomOwned = true;
                     }
+                    ApplyReplicaPartJammed(part, actor);
                     tk2dSprite sprite = part.sprite;
                     int spriteId = BitConverter.ToUInt16(packet, at + 2);
                     if (spriteId < sprite.Collection.spriteDefinitions.Length) sprite.SetSprite(spriteId);
@@ -271,6 +282,42 @@ namespace EtgMultiplayer
             part.sprite.transform.rotation = Quaternion.Euler(0f, 0f, part.angle);
             part.sprite.transform.localScale = scale;
             part.sprite.HeightOffGround = height;
+        }
+
+        // #318 jammed-replica-body-parts：节段视图的黑化材质。
+        // 与 `AIActor.UpdateBlackPhantomShaders` 对 `bodySprites` 的每个非根精灵做同一件事：
+        // 换 `Brave/LitCutoutUberPhantom`、写入本端 `BlackPhantomProperties`、`_ApplyFade=0`。
+        // 只用本端 actor 自己的黑化事实与参数；不写控制器私有状态，不改任何通道。
+        private static void ApplyReplicaPartJammed(ReplicaBodyPart part, AIActor actor)
+        {
+            if (part == null || part.sprite == null || part.sprite.renderer == null) return;
+            tk2dBaseSprite sprite = part.sprite;
+            bool jammed = actor != null && actor.IsBlackPhantom;
+            Material material = sprite.renderer.material;
+            if (material == null || material.shader == null) return;
+            if (part.phantomRestore == null) part.phantomRestore = material.shader;
+            Shader desired = null;
+            if (jammed)
+            {
+                desired = actor.OverrideBlackPhantomShader != null ? actor.OverrideBlackPhantomShader
+                    : ShaderCache.Acquire("Brave/LitCutoutUberPhantom");
+                // 与 BossChildren 同一条边界：拿不到 shader 或参数时不假装黑化。
+                if (desired == null) jammed = false;
+                else if (actor.OverrideBlackPhantomShader == null && actor.BlackPhantomProperties == null) jammed = false;
+            }
+            sprite.usesOverrideMaterial = true;
+            if (!jammed)
+            {
+                if (material.shader != part.phantomRestore) material.shader = part.phantomRestore;
+                return;
+            }
+            if (material.shader != desired) material.shader = desired;
+            if (actor.OverrideBlackPhantomShader != null) return;
+            if (material.HasProperty("_PhantomGradientScale"))
+                material.SetFloat("_PhantomGradientScale", actor.BlackPhantomProperties.GradientScale);
+            if (material.HasProperty("_PhantomContrastPower"))
+                material.SetFloat("_PhantomContrastPower", actor.BlackPhantomProperties.ContrastPower);
+            if (material.HasProperty("_ApplyFade")) material.SetFloat("_ApplyFade", 0f);
         }
 
         private static void DestroyBodySprite(ReplicaBodyPart part)

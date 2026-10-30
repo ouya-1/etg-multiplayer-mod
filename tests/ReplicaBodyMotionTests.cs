@@ -86,7 +86,18 @@ namespace UnityEngine
         { float d = (b - a) % 360f; if (d < 0) d += 360f; if (d > 180f) d -= 360f; return a + d * t; }
     }
     public static class Time { public static float unscaledTime; }
-    public class Renderer : Component { public bool enabled = true; }
+    public class Shader : Object { public string name; }
+    public class Material : Object
+    {
+        public Shader shader;
+        public readonly System.Collections.Generic.Dictionary<string, float> floats =
+            new System.Collections.Generic.Dictionary<string, float>();
+        public bool HasProperty(string key) { return true; }  // 真实 shader 也接受所有 _xxx 属性
+        public void SetFloat(string key, float value) { floats[key] = value; }
+        // 未设置的属性必须读成 NaN：否则「没设 _ApplyFade」也会被读成 0，断言就是空的。
+        public float GetFloat(string key) { float value; return floats.TryGetValue(key, out value) ? value : float.NaN; }
+    }
+    public class Renderer : Component { public bool enabled = true; public Material material; }
 }
 
 public enum CollisionLayer { EnemyHitBox, Other }
@@ -126,11 +137,21 @@ public class tk2dBaseSprite : Component
     public float HeightOffGround;
     public bool FlipX, FlipY, IsPerpendicular;
     public Color32 color;
+    public bool usesOverrideMaterial;
     public void SetSprite(int value) { spriteId = value; }
     public void UpdateZDepth() { }
 }
 public class tk2dSprite : tk2dBaseSprite { }
-public class AIActor : Component { public HealthHaver healthHaver = new HealthHaver(); }
+public static class ShaderCache { public static Shader Acquire(string name) { return new Shader { name = name }; } }
+public class BlackPhantomProperties { public float GradientScale = 0.5f; public float ContrastPower = 2f; }
+public class AIActor : Component
+{
+    public HealthHaver healthHaver = new HealthHaver();
+    public bool blackPhantom;
+    public bool IsBlackPhantom { get { return blackPhantom; } }
+    public Shader OverrideBlackPhantomShader;
+    public BlackPhantomProperties BlackPhantomProperties = new BlackPhantomProperties();
+}
 public class BashelliskSegment : Component { public tk2dBaseSprite sprite; }
 public class BashelliskHeadController : BashelliskSegment
 {
@@ -342,6 +363,29 @@ namespace EtgMultiplayer
             p.IsClient = false; p.Receive(Packet(2, 1), .1f);
             Check(p.replicaBodyFrames.Count == 0, "host cannot replay");
             ContinuousMotion();
+            // #318 jammed-replica-body-parts：节段是 Bashellisk 的原生 body sprite，黑化时也必须换材质。
+            p = Ready();
+            actor = p.enemyStates[0].actor;
+            foreach (BashelliskSegment seg in actor.GetComponent<BashelliskHeadController>().segmentPrefabs)
+                seg.sprite.renderer.material = new Material { shader = new Shader { name = "Sprites/Default" } };
+            p.Receive(Packet(1, 0), 0); p.Render(0);
+            ReplicaBodyPart plain = p.replicaBodyFrames[0].parts[0];
+            // 真实引擎里 renderer.material 永远非空；离线桩的 CreateRocketSprite 不建材质，这里补一份。
+            plain.sprite.renderer.material = new Material { shader = new Shader { name = "Sprites/Default" } };
+            p.Receive(Packet(2, 0), .02f); p.Render(.02f);
+            Check(plain.sprite.renderer.material.shader.name == "Sprites/Default", "segment keeps its own shader when not jammed");
+            actor.blackPhantom = true;
+            p.Receive(Packet(3, 0), .05f); p.Render(.05f);
+            Check(plain.sprite.renderer.material.shader.name == "Brave/LitCutoutUberPhantom",
+                "jammed segment uses the phantom shader");
+            Check(plain.sprite.renderer.material.GetFloat("_ApplyFade") == 0f
+                && plain.sprite.renderer.material.GetFloat("_PhantomGradientScale") == actor.BlackPhantomProperties.GradientScale
+                && plain.sprite.renderer.material.GetFloat("_PhantomContrastPower") == actor.BlackPhantomProperties.ContrastPower,
+                "jammed segment carries the native phantom parameters");
+            Check(plain.sprite.usesOverrideMaterial, "jammed segment uses an override material like the native body sprites");
+            actor.blackPhantom = false;
+            p.Receive(Packet(4, 0), .1f); p.Render(.1f);
+            Check(plain.sprite.renderer.material.shader.name == "Sprites/Default", "unjam restores the segment shader");
             Console.WriteLine("REPLICA-BODY-MOTION PASS checks=" + checks + " nativeUnityExecution=False");
         }
     }
