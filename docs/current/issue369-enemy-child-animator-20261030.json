@@ -117,7 +117,15 @@
   "failedCheckerHarness": 3817507,
   "offlineUnitOutputs": 31073,
   "supersededIdentities": 1410850,
-  "supersededOfflineBinaries": 9966004
+  "supersededOfflineBinaries": 9966004,
+  "native369cRawLogs": 23706761,
+  "native369dRawLogs": 58134330,
+  "duplicateSnapshots": 229695,
+  "supersededCandidateBuildOutputs": 10288312
  },
- "cleanupStatus": "CLEANED under the per-round rule; local/ untouched; formal plugin, game assets, saves, config and .codegraph were never in scope"
+ "cleanupStatus": "CLEANED under the per-round rule: ended native raw logs, duplicate snapshots and superseded offline outputs retired; PARTIAL per-slot evidence kept in issue369-partial-slots-20261030.json (155,177 B). local/ untouched; formal plugin, game assets, saves, config and .codegraph never in scope.",
+ "staticReviewUncovered": {
+  "fpsZeroOnceClips": "0 of 122 distinct clipinfo entries have fps=0 (boundary one not triggered)",
+  "enemyChildFindSpecialSegments": "UNVERIFIED"
+ }
 }

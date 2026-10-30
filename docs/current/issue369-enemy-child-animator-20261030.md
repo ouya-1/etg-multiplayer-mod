@@ -79,6 +79,10 @@
 - 离线清理尝试在原生运行期间被活跃进程闸门拒绝（未删除任何文件），符合「清理不得影响继续开发输入」；随后只退役了已复查的离线产物与被取代身份。
 - native-369c 全窗：**170,793,245 B → 0 B**；保留七 GUID 的 [enemy-child] 行、配对 JSON、case result、runner log 与身份回执。native-369d 全窗：**319,792,953 B → 0 B**；保留两端 `[enemy-child]` 行、配对 JSON、roster、case result、runner log 与身份回执。
 - 被取代的离线生成物另退役 **9,966,004 B**（cand369a/cand369c、旧 wire 产物、重复 path 清单与 patch 快照）。
+- 合入后按轮再清理：两端整窗原始 `[enemy-child]` 日志 **82,543,091 B → 0 B**（native-369c 23,706,761 + native-369d 58,134,330），19 个 PARTIAL 槽位的判定字段与逐槽原始行留 `issue369-partial-slots-20261030.json`（155,177 B）；
+- 重复快照另退役 **229,695 B**（同内容的 `*-pairs.json/.md` 旧副本、三份同 SHA 的 `before-staged.patch`、`369h-candidate.patch` 与 `native-369d-source-hashes.json`）。
+- 候选工作树离线产物退役 **10,288,312 B**（被取代的 `cand369b` 程序集、`check369d/probe` 与两段旧 stdout）；保留当前 DLL `5892e86b…` 与 `check369h` 完整回执。
+- 静态复核未覆盖项补记：两端全部 `clipinfo` 行（去重 122 组）中 **fps=0 的 clip 为 0 个**，边界一在本轮资源里不触发；`EnemyChildFind` 的 `..`/`.` 段解析仍为 UNVERIFIED。
 - 原 save audit 的 FORMAL_SAVE_CHANGED 原样保留；该轮集合/时间戳差异均为 Unity Analytics，存档内容差异为零，未改写成审计通过。
 - `local/` 未直接删除；正式插件、游戏资源、实际存档、配置和 .codegraph 均不在清理范围。
 
