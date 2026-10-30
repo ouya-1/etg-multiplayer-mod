@@ -11,7 +11,6 @@ namespace EtgMultiplayer
             public tk2dSprite sprite;
             public SpeculativeRigidbody body;
             public byte prefab;
-            public bool phantomOwned;
             public Shader phantomRestore;
             public bool posePrimed;
             public Vector2 offset;
@@ -226,9 +225,8 @@ namespace EtgMultiplayer
                         // `AIActor.UpdateBlackPhantomShaders` 会把每一具 `healthHaver.bodySprites` 都换成
                         // `Brave/LitCutoutUberPhantom` 并置 `_ApplyFade=0`，节段属于这一群；客机此前
                         // 只给根精灵换了材质，节段保持原色，于是黑化 Boss 的复制体部件仍是彩色。
-                        // 只做同一件事：本帧先按本端 actor 的 `IsBlackPhantom` 决定，材质参数取本端
+                        // 只做同一件事：按本端 actor 的 `IsBlackPhantom` 决定，材质参数取本端
                         // `BlackPhantomProperties`，不写任何控制器状态、不改任何通道语义。
-                        part.phantomOwned = true;
                     }
                     ApplyReplicaPartJammed(part, actor);
                     tk2dSprite sprite = part.sprite;
@@ -331,6 +329,9 @@ namespace EtgMultiplayer
             if (part.sprite != null) UnityEngine.Object.Destroy(part.sprite.gameObject);
             part.body = null;
             part.sprite = null;
+            // 视图销毁后原 shader 的出处也没了：换 prefab 重建时必须重新从新精灵捕获，
+            // 否则解除黑化会把**上一个** prefab 的原始 shader 回填到新精灵上。
+            part.phantomRestore = null;
             part.posePrimed = false;
         }
 

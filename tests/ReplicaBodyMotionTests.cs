@@ -176,6 +176,11 @@ namespace EtgMultiplayer
             GameObject go = new GameObject(name);
             tk2dSprite sprite = go.AddComponent<tk2dSprite>();
             sprite.renderer = go.AddComponent<Renderer>();
+            // 视图继承源 prefab 的材质名：这样「换 prefab 重建」和「同一个 prefab」在测试里可区分。
+            Material sourceMaterial = source != null && source.renderer != null ? source.renderer.material : null;
+            sprite.renderer.material = new Material { shader = new Shader {
+                name = sourceMaterial != null && sourceMaterial.shader != null
+                    ? sourceMaterial.shader.name : "Sprites/Default" } };
             sprite.Collection = source.Collection;
             return sprite;
         }
@@ -386,6 +391,21 @@ namespace EtgMultiplayer
             actor.blackPhantom = false;
             p.Receive(Packet(4, 0), .1f); p.Render(.1f);
             Check(plain.sprite.renderer.material.shader.name == "Sprites/Default", "unjam restores the segment shader");
+
+            // 换 prefab 重建：新视图必须重新捕获**自己**的原始 shader，
+            // 否则解除黑化会把上一个 prefab 的 shader 回填到新精灵上。
+            BashelliskHeadController headStub = actor.GetComponent<BashelliskHeadController>();
+            headStub.segmentPrefabs[0].sprite.renderer.material = new Material { shader = new Shader { name = "Seg0/Default" } };
+            headStub.segmentPrefabs[1].sprite.renderer.material = new Material { shader = new Shader { name = "Seg1/Default" } };
+            actor.blackPhantom = true;
+            p.Receive(Packet(5, 0, 0, 1, 1), .2f); p.Render(.2f);
+            ReplicaBodyPart rebuilt = p.replicaBodyFrames[0].parts[0];
+            Check(rebuilt.prefab == 1 && rebuilt.sprite.renderer.material.shader.name == "Brave/LitCutoutUberPhantom",
+                "rebuilt segment is jammed with the new prefab view");
+            actor.blackPhantom = false;
+            p.Receive(Packet(6, 0, 0, 1, 1), .3f); p.Render(.3f);
+            Check(rebuilt.sprite.renderer.material.shader.name == "Seg1/Default",
+                "unjam after a prefab change restores the new sprite's own shader");
             Console.WriteLine("REPLICA-BODY-MOTION PASS checks=" + checks + " nativeUnityExecution=False");
         }
     }
