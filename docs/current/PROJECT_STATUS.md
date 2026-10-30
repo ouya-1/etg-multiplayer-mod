@@ -1,5 +1,9 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-30（续六）：#318 Treadnaught 0xD5 已合入（7814f34d），排气一项记 BLOCKED
+
+新 0xD5（State，协议 150 / 0.150.0）已合入 main 并同步；**未永久部署，整票仍 open**。实机 after-resource-v9：飞舱盖与 pop **客机真实通过**（pop A24/B6、共享 layer22/frame 596–602 中 5 组），排气仍 failed——204 个失配全部落在主机 IsGone/renderer=0、客机 CanCreate 门控关闭、两端皆不绘制的一段，双方实际呈现的 390 个稳定配对 0 失配；该轴受既有门控语义阻挡，按票面边界记 **BLOCKED**，不降阈值。离线 220 checks/0、14 mutation 全 killed、12 接线负控；主检出 BUILD-OK 且四门外层检查通过。`boss-healthbar-jammed` 经独立核验 **confirmed** 为原生血条 UI 无对应物，归 `UNCOVERED(no-evidence)`；`jammed-replica-body-parts` 的 `ReplicaParts` 全集 0 命中，仍需按实际部件形态取证。详见 [Treadnaught记录](issue318-treadnaught-20261030.md)。
+
 ## 2026-10-30（续五）：#318 Treadnaught 加法通道 WIP，未合入/验收
 
 隔离候选0xD5/协议150，接受主检出仍461f2610。首次修后实机只有飞舱盖采样轴passed，排气和pop均failed；不以旧#88 wrapper或编译绿灯关闭票。新的只读资源/owner诊断已通过独立编译与静态接线核验，资源原生窗已结束且原三轴仍failed/passed/failed；已确认真实pop层22与作者层0的比较阻断，限定修正、214项/11完整mutation已通过离线及独立静态核验，后续两轮修正（作者默认剪辑目录 + 隐藏存活主机保留实际排气 flags）已离线 220 checks/0、14 mutation 全 killed、12 接线负控通过；实机 v9 中飞舱盖与 **pop 首次真实通过**（客机 6 个 pop 可见样本、5 组共享 layer/frame），排气仍 failed：204 个失配全部位于主机 IsGone/renderer=0、客机创建门控关闭的 0~11 秒、两端皆不绘制的窗口，双方实际呈现的 390 个稳定配对 0 失配。该轴受既有门控语义阻挡，已按 blocker 记录而未调低判据。v5/v9 分别即时回收 517389636 与 512674973 字节。失败、源码/DLL身份、清理字节及后续步骤集中见 [Treadnaught记录](issue318-treadnaught-20261030.md)。当前代码未永久部署。

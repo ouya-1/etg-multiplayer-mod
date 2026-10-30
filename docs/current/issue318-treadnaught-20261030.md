@@ -77,3 +77,47 @@ pop 首次真正出现在客机：B 末段有 5 条 pure pop 行 `EtgmTreadnaugh
 结论边界：原分析器对排气只比较 emission，不比较 renderer，因此把“主机未绘制、客机已按门控隐藏”的时段也计为失配。若要该轴按现判据通过，客机必须在主机隐藏期继续镜像一个不可见的发射器，而客机此时正因 `CanCreateEnemyDummies()` 关闭而销毁视图。这属于既有门控/生命周期语义，不能靠调低阈值或手写 IsLoading 解决；本轮不据此宣称排气通过，也不改原判据。
 
 身份与清理：候选 tree 2f1fd3e384eb72d48f1eb7a49003f2be3016e6c4 / patch 7fe098ace87d9ceee8aff4c81244c7293692de1b7ab900c7fac0a1e7f4041f36，产品 DLL 39e8d7820c27a1a116781a77c1566f40e897b0ae5232621de5d2f2fd3fe50232（4708864B），前后 source/input/index/DLL 一致，EtG 启动前与结束均 0，双端 finalization failures=[]、disposed=true。本窗结束后立即清理 522508673→9833700 B，回收 512674973（1324 文件）；保留双端 visual/resources/owner TSV、audit-status 原文、末条计数器、最小诊断 JSON 与身份回执。离线上轮 after-catalog3 已实际 220 checks/0 failures、14 mutation 全 killed、12 接线负控通过，仅作离线证据。
+
+## 合入记录（7814f34d）
+
+Treadnaught 两项缺口（`product-gap:treadnaught-exhaust-particles` / `product-gap:treadnaught-hatch-pop`）实现已合入 `main`，提交 `7814f34dfc97652b3a05871ab24aba8db11dbf5c`，协议 150 / PluginVersion 0.150.0。**未永久部署，也未关闭整票**：排气一项仍 failed。
+
+### 合入内容（只做客机表现通道，不改判定阈值、不改既有 0xAD 语义）
+
+- 新 0xD5（State/UnreliableNoDelay）：主机 20 Hz 采样**实际**排气 ParticleSystem 的 emission/render/active，以及飞舱盖/pop 精灵的实际姿态、帧、缩放、颜色、layer 与资源身份。
+- 客机只建脱离 prefab/AI/动画事件的纯 tk2dSprite 视图；不跑原生 AI、控制器或动画事件。
+- 本段两处修正：
+  1. 资源解析改为只遍历 sprite 的**默认剪辑**（作者库 195 clips/1350 帧，默认 `Boss_Statue_Die_VFX` 仅 7 帧），不再因共享库超 512 帧整库拒绝；仍保留 512 帧/8 集合/资源冲突/collider/layer guards。
+  2. 主机 `IsGone=true` 但未死亡的窗口不再把真实排气 flags 清 0；死者仍抑制。
+
+### 实机（after-resource-v9，唯一窗）
+
+native 142.60 s / exit0，原 analysis exit1，判据未改。
+
+| 轴 | 结果 |
+|---|---|
+| 排气 | failed：主机 858 / 客机 624 样本，598 稳定配对、204 失配（全部 host=1/client=0） |
+| 飞舱盖 | passed：A9/B10 可见，共享 layer22/frame29，客机 10 位置 10 缩放 |
+| pop | **passed：A24/B6 真实可见**，共享 [22,596][22,597][22,598][22,599][22,601] |
+
+### 排气剩余 204 的分层（主会话用本窗 TSV 原样复算）
+
+- 全部落在客机首批样本起 0–11.13 s；A `IsGone=true`/renderer=0，B `CanCreateEnemyDummies()` 关闭 → 视图被 Hide/Clear，**两端都不绘制排气**。
+- 只统计主机实际渲染且未消失、客机门控开启的稳定配对：v9 为 **390 配对 / 390 一致 / 0 失配**；同口径 v4 414/408、v5 407/403。
+- 用现有数据模拟“主机只上报真正渲染的排气”：仍会有 2 个 100 ms 样本落后（门控重开瞬间），且原分析器不回读 renderer，故该轴在当前判据下仍会 failed。
+- 结论：该轴受既有 `CanCreateEnemyDummies`/隐藏与视图生命周期语义阻挡，不能靠降阈值或手写 `IsLoading` 解决，按票面「不改判定阈值、不改既有通道语义」边界记 **BLOCKED**，不勾此项。
+
+### 离线与主检出
+
+- 候选：220 checks / 0 failures；14 mutation 全部 compile exit0 + 完整 220 项执行 + 预期断言 killed；12 接线负控通过。
+- 主检出（应用后）：`BUILD-OK NOT-DEPLOYED`；`TREADNAUGHT OFFLINE PASS`；协议 revision=150 checks=9；version-badge 42/0；opcode reachability 0xD5 已登记；分析器自检 7/7。
+
+### 另一承接项（独立核验结论）
+
+`product-gap:boss-healthbar-jammed`：独立核验 **confirmed（限 `multiplayer_mod\decompiled` 反编译范围）**——`m_championType`/`EnemyChampionType` 全集仅出现在 `AIActor.cs:34/297/554/1909/1946`；`GameUIBossHealthController.cs` 全文 391 行只写 `FillAmount`/`Opacity`/`IsVisible`，无 sprite/collection/material/color 的冠军分支；`GameUIRoot` 只有三个控制器字段与 `BossHealthBarVisible`。故「客机血条黑化未镜像」在原生血条 UI 侧**无对应物**，按 `UNCOVERED(no-evidence)` 归类，非待实现缺陷。边界：静态阅读、未覆盖未反编译类型、未做实机观感判定；黑化在 `AIActor`/`tk2dSpriteAnimator` 渲染层的读取点不并入血条该项。
+
+`product-gap:jammed-replica-body-parts`：`ReplicaParts` 在 decompiled 全集中 0 命中，当前不构成已存在的原生字段证据，仍需按实际 Boss 部件形态另行取证。
+
+### 清理
+
+本段各轮结束即清理：v5 517389636、v6 5827332、v7 5828581、v8 5830435、v9 512674973、离线临时 Pillow 15703664 字节；均保留量具 TSV、最小诊断、身份/结果 JSON 与当前基线。`local`、正式插件、游戏资源、存档/配置、`.codegraph` 未动。

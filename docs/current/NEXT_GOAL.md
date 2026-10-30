@@ -29,7 +29,7 @@
 10-30 续六：#318 `room-customAmbient` 已修——0xBB 记录 +6 承载源 layer（协议 149），客机终于应用了
 KindAmbient/KindFade：双端两轮 `ambientMin 0.5822 → ambientMax 0.9167`、`fadeMin 0.0`，
 而修前客机 `screenAmbient=0` 恒定。见 [room-ambient](issue318-room-ambient-20261030.md)。
-当前：#318 Treadnaught加法通道仍在隔离WIP，未合入/验收。飞舱盖与 pop 已在实机窗 after-resource-v9 真实通过；排气剩余 204 个失配全部落在两端皆不绘制的门控窗口（可见窗口 390 配对 0 失配），受既有 CanCreateEnemyDummies/隐藏语义阻挡，不能靠降阈值或手写 IsLoading 解决，暂记 blocker。见 [Treadnaught记录](issue318-treadnaught-20261030.md)。
+当前：#318 Treadnaught 0xD5 已合入（7814f34d）、未部署；飞舱盖与 pop 实机通过，排气记 BLOCKED（既有门控语义），整票仍 open。飞舱盖与 pop 已在实机窗 after-resource-v9 真实通过；排气剩余 204 个失配全部落在两端皆不绘制的门控窗口（可见窗口 390 配对 0 失配），受既有 CanCreateEnemyDummies/隐藏语义阻挡，不能靠降阈值或手写 IsLoading 解决，暂记 blocker。见 [Treadnaught记录](issue318-treadnaught-20261030.md)。
 boss-healthbar-jammed与jammed-replica-body-parts仍需按原生实际呈现/前提收口，不把先前静态排查当实机通过。
 之后回 #371/#370补逐项判据，再回 #369补齐；#21暂缓。
 
