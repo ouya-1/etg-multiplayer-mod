@@ -44,10 +44,14 @@ namespace EtgMultiplayer
     {
         public const string PluginGuid = "com.local.etg.multiplayer";
         public const string PluginName = "EtG Multiplayer";
-        // 版本号规则：0.<WireGen>.<DeploySeq>；WireGen=WireProtocol.Revision（当前 143），DeploySeq 同代正式部署序号，
+        // 版本号规则：0.<WireGen>.<DeploySeq>；WireGen=WireProtocol.Revision（当前 147），DeploySeq 同代正式部署序号，
         // 0 = 这一代协议尚未正式部署（开发构建）。升协议时同步改这里，tests/test_version_badge.ps1 会核对两者一致。
-        // 常驻角标见 src/EtgMultiplayerVersionBadge.cs。0.143.1 = 2026-10-28 首次正式部署 v0.143。
-        public const string PluginVersion = "0.143.1";
+        // 常驻角标见 src/EtgMultiplayerVersionBadge.cs。
+        // 0.143.1 = 2026-10-28 首次正式部署 v0.143。
+        // 0.147.0 = **未部署**：#369/#370/#371 把协议推到 145/146/147，但版本号一直没跟着走，
+        // 角标会显示「v0.143.1 · 协议 147」这种自相矛盾的组合（tests/test_version_badge.ps1 在 HEAD 上是红的）。
+        // 按上面的规则把 WireGen 跟到 147、DeploySeq 归零，等这一代正式部署时再加序号。
+        public const string PluginVersion = "0.147.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1615,6 +1619,8 @@ namespace EtgMultiplayer
             // 默认 ETGM_PERF_ARMS 未设（Count=1）时 Current 恒 0、Candidate 恒 false，不分配。
             PerfArms.Tick(Time.realtimeSinceStartup);
             TickCrestConversation();
+            // #389：原生右上角面板占位时，时钟与角标整体下移（只读原生矩形，不改它）。
+            TickHudCorner();
             TickNpcResponses(false);
             TickNpcConversationLocks(false);
             TickNpcTransactions();

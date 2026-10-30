@@ -71,6 +71,20 @@
   - **边界**：Revolvenant 子动画器挂点不跟手，转 #369；Boss 的专用转发保留原样，转 #332/#318。
   - 详见 [#368 记录](issue368-enemy-vfx-20261029.md)，读数在同名 JSON。
 
+## 2026-10-30（续三）：#389 定案为原生钥匙图标，时钟与角标改为避让
+
+- **来源已定案**：右上角白色碎块是**原生** `MetaCurrencyPanel` 下的 `KeySprite`(`hbux_icon_001`)
+  与 `KeyLabel`(钥匙数)。控件枚举（`UI-SCAN-VISIBLE`，逐控件矩形/sprite/文本/父链）与对照截图
+  （隐藏这两个控件后白色像素 911 → 22，剩下的 22 是时钟数字）两条独立判据一致。不是 Mod 画的，
+  与 #365 暂停页灰块（注入行被放大 27.9 倍）不是同一原因。
+- **处理**：按票面第二分支——原生元素 → 时钟与角标避让。新增 `src/EtgMultiplayerHudCorner.cs`
+  （纯函数）+ `src/EtgMultiplayerHudCornerAvoidance.cs`（每帧**只读**原生叶子控件的屏幕矩形），
+  时钟与角标在原生占住右上角时整体下移；不占时一个像素都不动（保住用户 2026-10-06 接受的位置）。
+- **顺带修既有红灯**：`PluginVersion` 落后协议三代（0.143.1 vs Rev 147），`test_version_badge.ps1`
+  在 HEAD 上本来就是红的；按该测试声明的规则改为 `0.147.0`。
+- 离线：hud-corner 26/0、system-clock 16/0、version-badge 42/0、`-BuildOnly` exit 0。
+- 详见 [#389 记录](issue389-hud-corner-native-key-icon-20261030.md)。
+
 ## 2026-10-29（续二）：#365 两档实机截图与 6 处修复；新开 #389
 
 - **#365**（关闭）：

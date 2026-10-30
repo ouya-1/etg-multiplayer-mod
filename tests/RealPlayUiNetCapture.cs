@@ -118,7 +118,26 @@ public sealed partial class RealPlayProbe
         yield return UiNetWait(1f);
         yield return WaitForPhotoFrame("ui-foyer");
         CaptureProbeScreenshot(Path.Combine(output, "ui-foyer.png"));
+        // #389：前厅页的右上角控件枚举（票面「下一步」第 1 条）。
+        UiScanWrite("foyer");
         yield return UiNetWait(UiNetSettleAfterCapture);
+        // #389 第二半：把点名控件隐藏一帧再拍一张。「相交」不等于「就是它画的」，碎块消失才算定案。
+        // 默认不点名，可见性一个都不改；拍完原样恢复。
+        System.Collections.Generic.List<dfControl> foyerHidden = UiHideRequested();
+        if (foyerHidden.Count > 0)
+        {
+            try
+            {
+                yield return UiNetWait(0.5f);
+                yield return WaitForPhotoFrame("ui-foyer-hide");
+                CaptureProbeScreenshot(Path.Combine(output, "ui-foyer-hide.png"));
+                Log("UINET-HIDE phase=foyer count=" + foyerHidden.Count
+                    + " names=" + UiHideNameList(foyerHidden) + UiNetScreen());
+                yield return UiNetWait(UiNetSettleAfterCapture);
+            }
+            finally { UiHideRestore(foyerHidden); }
+            Log("UINET-HIDE phase=foyer restored count=" + foyerHidden.Count);
+        }
         // #365：前厅里没有 Mod 面板——TickFoyerLobby 每帧以 HideFoyerLobby() 收尾（原生前厅管移动、选角与
         // 入口），UpdateFoyerLobby 自 V47 基线起没有调用者；这里只记下面板确实不在。集结看板在主菜单房间页
         // （ui-lobby-board.png）。
@@ -503,7 +522,25 @@ public sealed partial class RealPlayProbe
                 yield return UiNetWait(1.5f);
                 yield return WaitForPhotoFrame("ui-pause");
                 CaptureProbeScreenshot(Path.Combine(output, "ui-pause.png"));
+                // #389：暂停页的右上角控件枚举（与打开动画后的实际布局同一时刻）。
+                UiScanWrite("pause");
                 yield return UiNetWait(UiNetSettleAfterCapture);
+                // #389 第二半：同前厅，点名控件隐藏一帧另拍一张，拍完原样恢复。
+                System.Collections.Generic.List<dfControl> pauseHidden = UiHideRequested();
+                if (pauseHidden.Count > 0)
+                {
+                    try
+                    {
+                        yield return UiNetWait(0.5f);
+                        yield return WaitForPhotoFrame("ui-pause-hide");
+                        CaptureProbeScreenshot(Path.Combine(output, "ui-pause-hide.png"));
+                        Log("UINET-HIDE phase=pause count=" + pauseHidden.Count
+                            + " names=" + UiHideNameList(pauseHidden) + UiNetScreen());
+                        yield return UiNetWait(UiNetSettleAfterCapture);
+                    }
+                    finally { UiHideRestore(pauseHidden); }
+                    Log("UINET-HIDE phase=pause restored count=" + pauseHidden.Count);
+                }
                 // #365/#19：暂停页右下那块实心灰（与未选中行文字同色 85,85,85）是否来自 Mod 注入的「上传诊断日志」行：
                 // 记下该行的屏幕矩形、字体与图集，再把它隐藏一帧另拍一张，拍完原样恢复。只动这一个显示标志。
                 dfControl row = AccessTools.Field(typeof(EtgMultiplayerPlugin), "diagnosticRow").GetValue(mod) as dfControl;

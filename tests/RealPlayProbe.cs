@@ -1290,6 +1290,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         float started = Time.realtimeSinceStartup;
         float until = started + seconds;
         int startedFrame = Time.frameCount;
+        // #389：观察期内做一次右上角控件枚举（只在 ETGM_PROBE_UI_SCAN=1 时输出）。
+        UiScanWrite("foyer-" + label);
         while (Time.realtimeSinceStartup < until) yield return null;
         Log("FOYER-DWELL end label=" + label
             + " elapsed=" + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture) + "s"
