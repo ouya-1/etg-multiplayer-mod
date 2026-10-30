@@ -154,6 +154,7 @@ public sealed partial class RealPlayProbe
             }
             yield return null;
         }
+        Treadnaught318FlushAudit();
         treadnaught88WitnessArmed = false;
         Treadnaught88PublishObservation();
         BossFixtureLogBoth(Treadnaught88TestId + " SUMMARY " + treadnaught88Model.Summary());
@@ -287,7 +288,205 @@ public sealed partial class RealPlayProbe
             treadnaught88ReplicaSeen = true;
             treadnaught88ReplicaRetired = false;
         }
+        Treadnaught318Audit(actor);
         Treadnaught88ApplyFrame(Treadnaught88BuildFrame(room, actor));
+    }
+
+    // #318：独立只读量具；沿用 100 ms 节奏，记录实际粒子与纯视图，不判性能。
+    private readonly List<string> treadnaught318Rows = new List<string>();
+    private int treadnaught318RowCount, treadnaught318Dropped;
+    private bool treadnaught318Header;
+    private static string Treadnaught318Num(float value) { return value.ToString("R", CultureInfo.InvariantCulture); }
+    private static bool Treadnaught318SpawnName(string name, string prefab)
+    {
+        if (string.IsNullOrEmpty(prefab) || name == null || !name.StartsWith(prefab, StringComparison.Ordinal)) return false;
+        string tail = name.Substring(prefab.Length);
+        if (tail.StartsWith("(Clone)", StringComparison.Ordinal)) tail = tail.Substring(7);
+        if (tail.Length == 0) return name != prefab;
+        for (int i = 0; i < tail.Length; i++) if (tail[i] < '0' || tail[i] > '9') return false;
+        return true;
+    }
+    private void Treadnaught318Row(AIActor actor, string kind, string source, GameObject go,
+        bool renderer, string emission, int particles, int sprite, Color color)
+    {
+        if (++treadnaught318RowCount > 20000) { treadnaught318Dropped++; return; }
+        Vector3 p = go.transform.position, s = go.transform.lossyScale;
+        string safe = source.Replace("\t", " ").Replace("\r", " ").Replace("\n", " ");
+        treadnaught318Rows.Add(string.Join("\t", new string[] { role, Treadnaught318Num(Time.realtimeSinceStartup),
+            Time.frameCount.ToString(CultureInfo.InvariantCulture), treadnaught88BindId.ToString(CultureInfo.InvariantCulture),
+            kind, safe, go.activeInHierarchy ? "1" : "0", renderer ? "1" : "0", emission,
+            particles.ToString(CultureInfo.InvariantCulture), sprite.ToString(CultureInfo.InvariantCulture),
+            go.layer.ToString(CultureInfo.InvariantCulture), Treadnaught318Num(p.x), Treadnaught318Num(p.y),
+            Treadnaught318Num(p.z), Treadnaught318Num(s.x), Treadnaught318Num(s.y),
+            Treadnaught318Num(color.r), Treadnaught318Num(color.g), Treadnaught318Num(color.b),
+            Treadnaught318Num(color.a), actor.IsBlackPhantom ? "1" : "0", (DateTime.UtcNow.Ticks / (double)TimeSpan.TicksPerSecond).ToString("R", CultureInfo.InvariantCulture) }));
+        if (treadnaught318Rows.Count >= 64) Treadnaught318FlushAudit();
+    }
+    private void Treadnaught318FlushAudit()
+    {
+        if (treadnaught318Rows.Count == 0) return;
+        string path = System.IO.Path.Combine(output, "treadnaught318-visual.tsv");
+        if (!treadnaught318Header)
+        {
+            System.IO.File.WriteAllText(path, "role\ttime\tframe\tenemy\tkind\tsource\tactive\trenderer\temission\tparticles\tsprite\tlayer\tx\ty\tz\tsx\tsy\tr\tg\tb\ta\tjammed\tutc\n");
+            treadnaught318Header = true;
+        }
+        System.IO.File.AppendAllText(path, string.Join("\n", treadnaught318Rows.ToArray()) + "\n");
+        treadnaught318Rows.Clear();
+        System.IO.File.WriteAllText(System.IO.Path.Combine(output, "treadnaught318-audit-status.txt"),
+            "rows=" + Math.Min(treadnaught318RowCount, 20000) + " dropped=" + treadnaught318Dropped);
+    }
+    private readonly HashSet<string> treadnaught318ResourceKeys = new HashSet<string>();
+    private bool treadnaught318ResourceHeader;
+    private static string Treadnaught318Safe(object value)
+    {
+        return value == null ? "<null>" : Convert.ToString(value, CultureInfo.InvariantCulture).Replace("\t", " ").Replace("\r", " ").Replace("\n", " ");
+    }
+    private object Treadnaught318Product()
+    {
+        System.Reflection.FieldInfo field = typeof(RealPlayProbe).GetField("mod", BindingFlags.Instance | BindingFlags.NonPublic);
+        object product = field == null ? null : field.GetValue(this);
+        if (product == null) throw new InvalidOperationException("Treadnaught product read binding missing");
+        return product;
+    }
+    private bool Treadnaught318Captured(tk2dSprite sprite)
+    {
+        IDictionary owners = Field<IDictionary>("treadnaughtOwners");
+        if (owners == null || !owners.Contains(treadnaught88BindId)) return false;
+        IEnumerable sources = BossFixtureMemberValue(owners[treadnaught88BindId], "sources") as IEnumerable;
+        if (sources == null) return false;
+        foreach (object source in sources)
+            if (object.ReferenceEquals(BossFixtureMemberValue(source, "sprite"), sprite)) return true;
+        return false;
+    }
+    private void Treadnaught318Resource(string category, string kind, tk2dSprite sprite)
+    {
+        if (sprite == null) return;
+        tk2dSpriteCollectionData collection = sprite.Collection;
+        tk2dSpriteDefinition definition = collection != null && collection.spriteDefinitions != null
+            && sprite.spriteId >= 0 && sprite.spriteId < collection.spriteDefinitions.Length
+            ? collection.spriteDefinitions[sprite.spriteId] : null;
+        Material actual = sprite.renderer == null ? null : sprite.renderer.sharedMaterial;
+        Material authored = definition == null ? null : definition.material;
+        bool captured = role == "A" && category == "live" && Treadnaught318Captured(sprite);
+        string key = category + "|" + kind + "|" + sprite.GetInstanceID() + "|" + sprite.spriteId + "|"
+            + sprite.gameObject.layer + "|" + sprite.usesOverrideMaterial + "|" + Treadnaught318Safe(actual) + "|" + captured;
+        if (treadnaught318ResourceKeys.Contains(key)) return;
+        if (treadnaught318ResourceKeys.Count >= 256) throw new InvalidOperationException("Treadnaught resource audit capacity");
+        treadnaught318ResourceKeys.Add(key);
+        System.Reflection.MethodInfo collectionMethod = HarmonyLib.AccessTools.Method(Treadnaught318Product().GetType(), "TreadnaughtCollectionKey");
+        System.Reflection.MethodInfo materialMethod = HarmonyLib.AccessTools.Method(Treadnaught318Product().GetType(), "TreadnaughtMaterialKey");
+        if (collectionMethod == null || materialMethod == null) throw new InvalidOperationException("Treadnaught key methods missing");
+        object collectionKey = collectionMethod.Invoke(null, new object[] { collection, sprite.spriteId });
+        object materialKey = materialMethod.Invoke(null, new object[] { actual });
+        object authoredKey = materialMethod.Invoke(null, new object[] { authored });
+        string path = System.IO.Path.Combine(output, "treadnaught318-resources.tsv");
+        if (!treadnaught318ResourceHeader)
+        {
+            System.IO.File.WriteAllText(path, "role\tcategory\tkind\tobject\tinstance\tframe\tlayer\toverride\tcaptured\tcollection\tcollectionKey\tcollider\tphysicsEngine\tactualMaterial\tactualShader\tactualTexture\tactualKey\tauthoredMaterial\tauthoredShader\tauthoredKey\tutc\n");
+            treadnaught318ResourceHeader = true;
+        }
+        System.IO.File.AppendAllText(path, string.Join("\t", new string[] {
+            role, category, kind, Treadnaught318Safe(sprite.gameObject.name), sprite.GetInstanceID().ToString(CultureInfo.InvariantCulture),
+            sprite.spriteId.ToString(CultureInfo.InvariantCulture), sprite.gameObject.layer.ToString(CultureInfo.InvariantCulture),
+            sprite.usesOverrideMaterial ? "1" : "0", captured ? "1" : "0", Treadnaught318Safe(collection == null ? null : collection.name),
+            Treadnaught318Safe(collectionKey), Treadnaught318Safe(definition == null ? null : (object)definition.colliderType), Treadnaught318Safe(definition == null ? null : (object)definition.physicsEngine),
+            Treadnaught318Safe(actual == null ? null : actual.name), Treadnaught318Safe(actual == null || actual.shader == null ? null : actual.shader.name),
+            Treadnaught318Safe(actual == null || actual.mainTexture == null ? null : actual.mainTexture.name), Treadnaught318Safe(materialKey),
+            Treadnaught318Safe(authored == null ? null : authored.name), Treadnaught318Safe(authored == null || authored.shader == null ? null : authored.shader.name),
+            Treadnaught318Safe(authoredKey), (DateTime.UtcNow.Ticks / (double)TimeSpan.TicksPerSecond).ToString("R", CultureInfo.InvariantCulture)
+        }) + "\n");
+    }
+    private void Treadnaught318AuthoredResources(TankTreaderController tank)
+    {
+        if (tank.hatchPopObject != null)
+            foreach (tk2dSprite sprite in tank.hatchPopObject.GetComponentsInChildren<tk2dSprite>(true))
+                Treadnaught318Resource("prefab", "flyer", sprite);
+        if (tank.hatchPopVfx != null && tank.hatchPopVfx.effects != null)
+            foreach (VFXComplex complex in tank.hatchPopVfx.effects)
+                if (complex != null && complex.effects != null)
+                    foreach (VFXObject effect in complex.effects)
+                        if (effect != null && effect.effect != null)
+                            foreach (tk2dSprite sprite in effect.effect.GetComponentsInChildren<tk2dSprite>(true))
+                                Treadnaught318Resource("prefab", "pop", sprite);
+    }
+
+    private bool treadnaught318OwnerHeader;
+    private void Treadnaught318Owner(AIActor actor)
+    {
+        IDictionary states = Field<IDictionary>("enemyStates");
+        object state = states != null && states.Contains(treadnaught88BindId) ? states[treadnaught88BindId] : null;
+        System.Reflection.MethodInfo gate = HarmonyLib.AccessTools.Method(Treadnaught318Product().GetType(), "CanCreateEnemyDummies");
+        if (gate == null) throw new InvalidOperationException("Treadnaught owner gate missing");
+        string path = System.IO.Path.Combine(output, "treadnaught318-owner.tsv");
+        if (!treadnaught318OwnerHeader)
+        {
+            System.IO.File.WriteAllText(path, "role	utc	enemy	canCreate	stateVisible	stateFloor	actorActive	isGone	isDead\n");
+            treadnaught318OwnerHeader = true;
+        }
+        System.IO.File.AppendAllText(path, string.Join("	", new string[] { role,
+            (DateTime.UtcNow.Ticks / (double)TimeSpan.TicksPerSecond).ToString("R", CultureInfo.InvariantCulture),
+            treadnaught88BindId.ToString(CultureInfo.InvariantCulture), Treadnaught318Safe(gate.Invoke(Treadnaught318Product(), null)),
+            Treadnaught318Safe(BossFixtureMemberValue(state, "visible")), Treadnaught318Safe(BossFixtureMemberValue(state, "floor")),
+            Treadnaught318Safe(actor.gameObject.activeInHierarchy), Treadnaught318Safe(actor.IsGone),
+            actor.healthHaver == null ? "<missing>" : Treadnaught318Safe(actor.healthHaver.IsDead) }) + "\n");
+    }
+    private void Treadnaught318Audit(AIActor actor)
+    {
+        if (actor == null || actor.gameObject == null) return;
+        try
+        {
+            TankTreaderController tank = actor.GetComponent<TankTreaderController>();
+            if (tank == null) return;
+            Treadnaught318AuthoredResources(tank);
+            Treadnaught318Owner(actor);
+            ParticleSystem[] systems = actor.GetComponentsInChildren<ParticleSystem>(true);
+            for (int i = 0; i < systems.Length; i++)
+            {
+                ParticleSystem ps = systems[i]; Renderer r = ps.GetComponent<Renderer>(); string path = "";
+                for (Transform node = ps.transform; node != null && node != actor.transform; node = node.parent)
+                    path = node.name + "/" + path;
+                Treadnaught318Row(actor, "particle", path + "#" + i, ps.gameObject, r != null && r.enabled,
+                    ps.emission.enabled ? "1" : "0", ps.particleCount, -1, Color.white);
+            }
+            tk2dSprite[] sprites = UnityEngine.Object.FindObjectsOfType<tk2dSprite>();
+            string prefix = "EtgmTreadnaught_" + treadnaught88BindId + "_";
+            foreach (tk2dSprite sprite in sprites)
+            {
+                if (sprite == null || sprite.gameObject == null || sprite.IsOutlineSprite) continue;
+                string kind = null, source = sprite.gameObject.name;
+                if (role != "A")
+                {
+                    if (!source.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                    string suffix = source.Substring(prefix.Length);
+                    if (suffix.StartsWith("1_", StringComparison.Ordinal) || suffix.StartsWith("Flyer_", StringComparison.Ordinal)) kind = "flyer";
+                    else if (suffix.StartsWith("2_", StringComparison.Ordinal) || suffix.StartsWith("Pop_", StringComparison.Ordinal)) kind = "pop";
+                    else kind = "unclassified-view";
+                }
+                else
+                {
+                    for (Transform node = sprite.transform; node != null && kind == null; node = node.parent)
+                    {
+                        if (tank.hatchPopObject != null && Treadnaught318SpawnName(node.name, tank.hatchPopObject.name)) kind = "flyer";
+                        VFXPool pool = tank.hatchPopVfx;
+                        if (kind == null && pool != null && pool.effects != null)
+                            foreach (VFXComplex complex in pool.effects)
+                                if (complex != null && complex.effects != null)
+                                    foreach (VFXObject effect in complex.effects)
+                                        if (effect != null && effect.effect != null && Treadnaught318SpawnName(node.name, effect.effect.name)) kind = "pop";
+                    }
+                    if (kind == null) continue;
+                }
+                Treadnaught318Resource(role == "A" ? "live" : "pure", kind, sprite);
+                Treadnaught318Row(actor, kind, source, sprite.gameObject,
+                    sprite.renderer != null && sprite.renderer.enabled, "-", -1, sprite.spriteId, sprite.color);
+            }
+        }
+        catch (Exception error)
+        {
+            System.IO.File.AppendAllText(System.IO.Path.Combine(output, "treadnaught318-audit-errors.txt"),
+                error.GetType().Name + ":" + error.Message + "\n");
+        }
     }
 
     private void Treadnaught88ApplyFrame(Treadnaught88Frame frame)

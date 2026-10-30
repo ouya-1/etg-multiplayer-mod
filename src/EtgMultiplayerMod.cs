@@ -44,7 +44,7 @@ namespace EtgMultiplayer
     {
         public const string PluginGuid = "com.local.etg.multiplayer";
         public const string PluginName = "EtG Multiplayer";
-        // 版本号规则：0.<WireGen>.<DeploySeq>；WireGen=WireProtocol.Revision（当前 149），DeploySeq 同代正式部署序号，
+        // 版本号规则：0.<WireGen>.<DeploySeq>；WireGen=WireProtocol.Revision（当前 150），DeploySeq 同代正式部署序号，
         // 0 = 这一代协议尚未正式部署（开发构建）。升协议时同步改这里，tests/test_version_badge.ps1 会核对两者一致。
         // 常驻角标见 src/EtgMultiplayerVersionBadge.cs。
         // 0.143.1 = 2026-10-28 首次正式部署 v0.143。
@@ -53,7 +53,8 @@ namespace EtgMultiplayer
         // 按上面的规则把 WireGen 跟到 147、DeploySeq 归零，等这一代正式部署时再加序号。
         // 0.148.0 = **未部署**：#318/dragun-spawnbones-debris 给 0xD3 加第三类 kind（骨屑），协议 147 → 148。
         // 0.149.0 = **未部署**：#318/room-customAmbient 让 0xBB 记录 +6 承载源 layer，协议 148 → 149。
-        public const string PluginVersion = "0.149.0";
+        // 0.150.0 = **未部署**：#318 Treadnaught 排气与飞舱盖/pop 独立 0xD5 完整表现帧。
+        public const string PluginVersion = "0.150.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1359,6 +1360,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("DemonWall death hooks failed: " + e); }
                 try { InstallNativeCorpseHooks(h); }
                 catch (Exception e) { LogBoth("Native corpse hooks failed: " + e); }
+                try { InstallTreadnaughtPresentationHooks(h); }
+                catch (Exception e) { LogBoth("Treadnaught presentation hooks failed: " + e); }
                 try { InstallBeholsterChargeHooks(h); }
                 catch (Exception e) { LogBoth("Beholster charge hooks failed: " + e); }
                 try { InstallMeduziPresentationHooks(h); }
@@ -1798,6 +1801,7 @@ namespace EtgMultiplayer
             TickMimicBeams(dt);
             TickEnemyBeamHolds(dt);
             TickDaggerReticles(dt);
+            TickTreadnaughtPresentation(dt);
             TickBeholsterCharge(dt);
             TickEnemyExplosionVisuals();
             TickAuthoredAudioTransport();
@@ -3970,6 +3974,7 @@ namespace EtgMultiplayer
                 DropBossActorVisual(id);
                 DropMimicBeam(id);
                 DropDaggerReticles(id);
+                DropTreadnaughtPresentation(id);
                 DropBeholsterCharge(id);
                 if ((flags & CompanionAdmission.DeathFlagsSilentRetire) != 0)
                 {
@@ -4850,6 +4855,7 @@ namespace EtgMultiplayer
             ClearCannonbalrogSmokeStreams();
             ClearCannonbalrogSmokeSender();
             ClearDaggerReticles();
+            ClearTreadnaughtPresentation();
             ClearBeholsterCharge();
             ClearEnemyVfx();
             ClearEnemyChildAnimator();
@@ -5717,6 +5723,7 @@ namespace EtgMultiplayer
                 // the shot. Per-sight samples are small and rate-bounded at source.
                 || type == EnemyLaserWire.MsgEnemyLaser
                 || type == DaggerReticleWire.Message
+                || type == TreadnaughtPresentationWire.Message
                 || type == BeholsterChargeWire.Message
                 || type == EnemyExplosionWire.Message || type == StatueEyeWire.Message || type == GullOutroWire.Message
                 || type == AuthoredAudioDeliveryWire.Message || type == AuthoredAudioDeliveryWire.AckMessage
@@ -6224,6 +6231,7 @@ namespace EtgMultiplayer
             else if (type == PlayerImpactAudioWire.Message) { if (IsClient) HandlePlayerImpactAudio(data); }
             // #220：主机对客机上行帧的接收 ACK（客机只用于停止自己的重发窗口）。
             else if (type == AuthoredAudioDeliveryWire.AckMessage) { if (IsClient) HandleAuthoredAudioUplinkAck(data); }
+            else if (type == TreadnaughtPresentationWire.Message) { if (IsClient) HandleTreadnaughtPresentation(data); }
             else if (type == BeholsterChargeWire.Message) { if (IsClient) HandleBeholsterCharge(data); }
             else if (type == BossDeathViewWire.MsgBossDeathView) { if (IsClient) HandleBossDeathView(data); }
             else if (type == BossMusicWire.Message) { if (IsClient) HandleBossMusic(data); }
@@ -6489,6 +6497,8 @@ namespace EtgMultiplayer
                     return PlayerImpactAudioWire.Validate(data, ProtocolRevision);
                 case ProjectileReflectionTransportWire.Message:
                     return ProjectileReflectionTransportWire.Validate(data);
+                case TreadnaughtPresentationWire.Message:
+                    return TreadnaughtPresentationWire.Valid(data, ProtocolRevision);
                 case BeholsterChargeWire.Message:
                     return BeholsterChargeWire.Valid(data, ProtocolRevision);
                 case MsgRocketState:

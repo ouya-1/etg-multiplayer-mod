@@ -338,6 +338,7 @@ namespace EtgMultiplayer
                 || type == EnemyVfxWire.Message
                 || type == EnemyChildAnimatorWire.Message
                 || type == DaggerReticleWire.Message
+                || type == TreadnaughtPresentationWire.Message
                 || type == BeholsterChargeWire.Message || type == EnemyExplosionWire.Message || type == StatueEyeWire.Message
                 || type == GullOutroWire.Message
                 || type == RoomLightingWire.Message

@@ -1,0 +1,155 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+
+namespace EtgMultiplayer
+{
+    // #318：完整、可替换的原生表现事实；外层 world envelope 负责 session/floor。
+    public static class TreadnaughtPresentationWire
+    {
+        public const byte Message = 0xD5, Flyer = 1, Pop = 2;
+        public const byte Emission = 1, Render = 2, Active = 4;
+        public const int HeaderSize = 24, ParticleSize = 12, SpriteSize = 52;
+        public const int MaxParticles = 24, MaxSprites = 8, MaxOwners = 32;
+        public const float SampleInterval = .05f, StaleAfter = .35f;
+        public sealed class Particle
+        {
+            public uint Path, Resource;
+            public ushort Component;
+            public byte Flags;
+        }
+        public sealed class Sprite
+        {
+            public uint Id, Collection, Material;
+            public ushort Frame;
+            public byte Kind, Flags, Layer;
+            public float X, Y, Z, Angle, ScaleX = 1, ScaleY = 1, Height;
+            public byte R = 255, G = 255, B = 255, A = 255;
+        }
+        public sealed class Frame
+        {
+            public ushort Enemy, PathCount;
+            public uint Sequence, PathHash;
+            public Particle[] Particles = new Particle[0];
+            public Sprite[] Sprites = new Sprite[0];
+        }
+        public static uint Key(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return 0;
+            uint hash = 2166136261;
+            foreach (byte value in Encoding.UTF8.GetBytes(text)) hash = unchecked((hash ^ value) * 16777619);
+            return hash == 0 ? 1u : hash;
+        }
+        private static ulong Identity(Particle part) { return ((ulong)part.Path << 16) | part.Component; }
+        public static uint PathsHash(Particle[] parts)
+        {
+            if (parts == null) return 0;
+            var sorted = new List<Particle>(parts);
+            if (sorted.Contains(null)) return 0;
+            sorted.Sort(delegate(Particle a, Particle b) { return Identity(a).CompareTo(Identity(b)); });
+            uint hash = 2166136261;
+            foreach (Particle part in sorted)
+                foreach (byte value in BitConverter.GetBytes(Identity(part))) hash = unchecked((hash ^ value) * 16777619);
+            return hash == 0 ? 1u : hash;
+        }
+        private static bool Finite(float value, float limit)
+        { return !float.IsNaN(value) && !float.IsInfinity(value) && Math.Abs(value) <= limit; }
+        public static bool ValidFrame(Frame frame)
+        {
+            if (frame == null || frame.Sequence == 0 || frame.Particles == null || frame.Sprites == null
+                || frame.Particles.Length > MaxParticles || frame.Sprites.Length > MaxSprites
+                || frame.PathCount != frame.Particles.Length || frame.PathHash == 0
+                || frame.PathHash != PathsHash(frame.Particles)) return false;
+            var paths = new HashSet<ulong>();
+            foreach (Particle part in frame.Particles)
+                if (part == null || part.Path == 0 || part.Resource == 0 || part.Component >= MaxParticles
+                    || (part.Flags & ~7) != 0 || !paths.Add(Identity(part))) return false;
+            var ids = new HashSet<uint>();
+            foreach (Sprite part in frame.Sprites)
+                if (part == null || !ids.Add(part.Id) || part.Collection == 0 || part.Material == 0
+                    || (part.Kind != Flyer && part.Kind != Pop) || (part.Flags & ~15) != 0 || part.Layer > 31
+                    || !Finite(part.X, 10000) || !Finite(part.Y, 10000) || !Finite(part.Z, 10000)
+                    || !Finite(part.Angle, 360) || !Finite(part.ScaleX, 16) || !Finite(part.ScaleY, 16)
+                    || !Finite(part.Height, 128)) return false;
+            return true;
+        }
+        public static byte[] Encode(Frame frame, byte revision)
+        {
+            if (!ValidFrame(frame)) return null;
+            byte[] data = new byte[HeaderSize + ParticleSize * frame.Particles.Length + SpriteSize * frame.Sprites.Length];
+            Put(data, 0, BitConverter.GetBytes(WireProtocol.Magic));
+            data[4] = Message; data[6] = (byte)frame.Particles.Length; data[7] = revision;
+            Put(data, 8, BitConverter.GetBytes(frame.Sequence)); Put(data, 12, BitConverter.GetBytes(frame.Enemy));
+            data[14] = (byte)frame.Sprites.Length;
+            Put(data, 16, BitConverter.GetBytes(frame.PathHash)); Put(data, 20, BitConverter.GetBytes(frame.PathCount));
+            int at = HeaderSize;
+            foreach (Particle part in frame.Particles)
+            {
+                Put(data, at, BitConverter.GetBytes(part.Path)); Put(data, at + 4, BitConverter.GetBytes(part.Component));
+                data[at + 6] = part.Flags; Put(data, at + 8, BitConverter.GetBytes(part.Resource)); at += ParticleSize;
+            }
+            foreach (Sprite part in frame.Sprites)
+            {
+                Put(data, at, BitConverter.GetBytes(part.Id)); Put(data, at + 4, BitConverter.GetBytes(part.Collection));
+                Put(data, at + 8, BitConverter.GetBytes(part.Frame)); data[at + 10] = part.Kind; data[at + 11] = part.Flags;
+                float[] pose = { part.X, part.Y, part.Z, part.Angle, part.ScaleX, part.ScaleY, part.Height };
+                for (int i = 0; i < pose.Length; i++) Put(data, at + 12 + i * 4, BitConverter.GetBytes(pose[i]));
+                data[at + 40] = part.R; data[at + 41] = part.G; data[at + 42] = part.B; data[at + 43] = part.A;
+                Put(data, at + 44, BitConverter.GetBytes(part.Material)); data[at + 48] = part.Layer; at += SpriteSize;
+            }
+            return data;
+        }
+        private static void Put(byte[] data, int at, byte[] value) { Array.Copy(value, 0, data, at, value.Length); }
+        public static bool TryRead(byte[] data, byte revision, out Frame frame)
+        {
+            frame = null;
+            if (data == null || data.Length < HeaderSize || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
+                || data[4] != Message || data[5] != 0 || data[7] != revision || data[15] != 0
+                || data[22] != 0 || data[23] != 0 || data[6] > MaxParticles || data[14] > MaxSprites
+                || data.Length != HeaderSize + data[6] * ParticleSize + data[14] * SpriteSize) return false;
+            var value = new Frame { Enemy = BitConverter.ToUInt16(data, 12), Sequence = BitConverter.ToUInt32(data, 8),
+                PathHash = BitConverter.ToUInt32(data, 16), PathCount = BitConverter.ToUInt16(data, 20),
+                Particles = new Particle[data[6]], Sprites = new Sprite[data[14]] };
+            int at = HeaderSize;
+            for (int i = 0; i < value.Particles.Length; i++, at += ParticleSize)
+            {
+                if (data[at + 7] != 0) return false;
+                value.Particles[i] = new Particle { Path = BitConverter.ToUInt32(data, at),
+                    Component = BitConverter.ToUInt16(data, at + 4), Flags = data[at + 6], Resource = BitConverter.ToUInt32(data, at + 8) };
+            }
+            for (int i = 0; i < value.Sprites.Length; i++, at += SpriteSize)
+            {
+                if (data[at + 49] != 0 || data[at + 50] != 0 || data[at + 51] != 0) return false;
+                value.Sprites[i] = new Sprite { Id = BitConverter.ToUInt32(data, at), Collection = BitConverter.ToUInt32(data, at + 4),
+                    Frame = BitConverter.ToUInt16(data, at + 8), Kind = data[at + 10], Flags = data[at + 11],
+                    X = BitConverter.ToSingle(data, at + 12), Y = BitConverter.ToSingle(data, at + 16), Z = BitConverter.ToSingle(data, at + 20),
+                    Angle = BitConverter.ToSingle(data, at + 24), ScaleX = BitConverter.ToSingle(data, at + 28),
+                    ScaleY = BitConverter.ToSingle(data, at + 32), Height = BitConverter.ToSingle(data, at + 36),
+                    R = data[at + 40], G = data[at + 41], B = data[at + 42], A = data[at + 43],
+                    Material = BitConverter.ToUInt32(data, at + 44), Layer = data[at + 48] };
+            }
+            if (!ValidFrame(value)) return false;
+            frame = value; return true;
+        }
+        public static bool Valid(byte[] data, byte revision) { Frame frame; return TryRead(data, revision, out frame); }
+        public static bool Fresh(float at, float now)
+        { return Finite(at, float.MaxValue) && Finite(now, float.MaxValue) && now >= at && now - at <= StaleAfter; }
+        public sealed class Replay
+        {
+            public sealed class Entry { public Frame Frame; public float At; }
+            private readonly Dictionary<ushort, Entry> frames = new Dictionary<ushort, Entry>();
+            public IEnumerable<KeyValuePair<ushort, Entry>> Entries { get { return frames; } }
+            public bool Accept(Frame frame, float now, bool tombstoned)
+            {
+                if (!ValidFrame(frame) || tombstoned || !Finite(now, float.MaxValue)) return false;
+                Entry prior;
+                if (frames.TryGetValue(frame.Enemy, out prior))
+                { if (unchecked((int)(frame.Sequence - prior.Frame.Sequence)) <= 0 || now < prior.At) return false; }
+                else if (frames.Count >= MaxOwners) return false;
+                frames[frame.Enemy] = new Entry { Frame = frame, At = now }; return true;
+            }
+            public void Remove(ushort id) { frames.Remove(id); }
+            public void Clear() { frames.Clear(); }
+        }
+    }
+}
