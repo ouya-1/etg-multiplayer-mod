@@ -15,7 +15,10 @@
 // reinforcement such as GrimReaper otherwise kills itself as soon as it has spawned in the unsealed
 // entrance room); lane (N/S entries) first moves the host player along its row to a column whose vertical
 // rays end on the tilemap on both sides, so a vertical charge through the player ends on a wall (the start
-// column has a Candle 2.9 units up and the remote player's target proxy beside the player). Every flag
+// column has a Candle 2.9 units up and the remote player's target proxy beside the player).
+// wall chooses two floor cells below a north wall and uses the integer native spawn overload, retaining
+// ConfigureOnPlacement's wall alignment. replay=CLIP temporarily drives three native Once cycles on one
+// child animator, restarting inside AnimationCompleted (no sampled Playing=0 between cycles). Every flag
 // is restored before the kill and the player is moved back after the entry.
 // It runs once, on floor 1, after the floor's peer exchange and before any clearing:
 //   * Role A spawns each roster GUID through the native AIActor.Spawn in its current (entrance) room,
@@ -149,12 +152,24 @@ public sealed partial class RealPlayProbe
             }
             Vector2? laneHome = places[i] != null && EnemyRosterOptionFlag(options[i], "lane")
                 ? EnemyRosterLane(room, player, i) : null;
-            Vector2 at = places[i] != null ? EnemyRosterSidePoint(room, player, places[i], prefab)
+            bool wall = EnemyRosterOptionFlag(options[i], "wall");
+            IntVector2? wallCell = wall ? EnemyRosterWallCell(room, player, i) : null;
+            if (wall && !wallCell.HasValue)
+            {
+                missing++;
+                if (laneHome.HasValue) EnemyRosterWarp(player, laneHome.Value);
+                Log("ROSTER-MISS idx=" + i + " guid=" + guids[i] + " reason=wall-precondition");
+                continue;
+            }
+            Vector2 at = wallCell.HasValue ? wallCell.Value.ToCenterVector2()
+                : places[i] != null ? EnemyRosterSidePoint(room, player, places[i], prefab)
                 : EnemyRosterSpawnPoint(room, player, i, prefab);
             AIActor actor = null;
             try
             {
-                actor = AIActor.Spawn(prefab, at, room, true, AIActor.AwakenAnimationType.Default, true);
+                actor = wallCell.HasValue
+                    ? AIActor.Spawn(prefab, wallCell.Value, room, false, AIActor.AwakenAnimationType.Default, true)
+                    : AIActor.Spawn(prefab, at, room, true, AIActor.AwakenAnimationType.Default, true);
             }
             catch (Exception error)
             {
@@ -175,6 +190,8 @@ public sealed partial class RealPlayProbe
                 + " tc=" + EnemyRosterClock() + " at=" + at.x.ToString("0.00", CultureInfo.InvariantCulture)
                 + "," + at.y.ToString("0.00", CultureInfo.InvariantCulture)
                 + " ai=" + (actor.behaviorSpeculator != null && actor.behaviorSpeculator.enabled ? 1 : 0));
+            string replay = EnemyRosterOptionText(options[i], "replay");
+            if (replay != null) yield return EnemyRosterReplay(actor, i, replay);
             float entryDwell = EnemyRosterOptionFloat(options[i], "dwell", dwell, 2f, 120f);
             bool ghost = EnemyRosterOptionFlag(options[i], "ghost");
             int steps = (int)EnemyRosterOptionFloat(options[i], "steps", 0f, 0f, 4f);
@@ -264,6 +281,91 @@ public sealed partial class RealPlayProbe
         catch (Exception error)
         {
             Log("ROSTER-WAKE idx=" + index + " failed " + error.GetType().Name);
+        }
+    }
+
+    // 两个相邻地板格上方都必须是墙；不满足就拒绝，不能退回房中间触发原生错误。
+    private IntVector2? EnemyRosterWallCell(RoomHandler room, PlayerController player, int index)
+    {
+        DungeonData data = GameManager.Instance.Dungeon.data;
+        IntVector2? best = null;
+        float distance = float.MaxValue;
+        for (int y = 0; y < room.area.dimensions.y; y++)
+            for (int x = 0; x + 1 < room.area.dimensions.x; x++)
+            {
+                IntVector2 cell = room.area.basePosition + new IntVector2(x, y);
+                IntVector2 right = cell + IntVector2.Right;
+                if (!data.CheckInBoundsAndValid(cell) || !data.CheckInBoundsAndValid(right)
+                    || !data.CheckInBoundsAndValid(cell + IntVector2.Up)
+                    || !data.CheckInBoundsAndValid(right + IntVector2.Up)) continue;
+                if (data[cell].type != CellType.FLOOR || data[right].type != CellType.FLOOR
+                    || !data.isWall(cell + IntVector2.Up) || !data.isWall(right + IntVector2.Up)) continue;
+                float candidate = (cell.ToCenterVector2() - player.CenterPosition).sqrMagnitude;
+                if (candidate < distance) { best = cell; distance = candidate; }
+            }
+        Log("ROSTER-WALL idx=" + index + " cell=" + (best.HasValue ? best.Value.ToString() : "none")
+            + " northWallPair=" + (best.HasValue ? 1 : 0) + " tc=" + EnemyRosterClock());
+        return best;
+    }
+
+    // 原生边界回归：完成回调立即重播同一 Once，主机采样看不到短暂的 Playing=0。
+    private IEnumerator EnemyRosterReplay(AIActor actor, int index, string clipName)
+    {
+        tk2dSpriteAnimator selected = null;
+        tk2dSpriteAnimationClip clip = null;
+        foreach (tk2dSpriteAnimator animator in actor.GetComponentsInChildren<tk2dSpriteAnimator>(true))
+        {
+            if (animator.transform == actor.transform) continue;
+            tk2dSpriteAnimationClip found = animator.GetClipByName(clipName);
+            if (found == null || found.frames == null || found.frames.Length < 2 || found.fps <= 0f
+                || found.wrapMode != tk2dSpriteAnimationClip.WrapMode.Once) continue;
+            selected = animator;
+            clip = found;
+            break;
+        }
+        if (selected == null)
+        {
+            Log("ROSTER-REPLAY-MISS idx=" + index + " clip=" + clipName + " reason=no-once-child");
+            yield break;
+        }
+        AIAnimator[] controllers = actor.GetComponentsInChildren<AIAnimator>(true);
+        bool[] enabled = new bool[controllers.Length];
+        bool specEnabled = actor.behaviorSpeculator != null && actor.behaviorSpeculator.enabled;
+        bool animatorEnabled = selected.enabled;
+        Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip> completed = selected.AnimationCompleted;
+        int cycles = 0;
+        try
+        {
+            if (actor.behaviorSpeculator != null) actor.behaviorSpeculator.enabled = false;
+            for (int i = 0; i < controllers.Length; i++) { enabled[i] = controllers[i].enabled; controllers[i].enabled = false; }
+            selected.enabled = true;
+            selected.deferNextStartClip = true;
+            selected.AnimationCompleted = delegate(tk2dSpriteAnimator animator, tk2dSpriteAnimationClip ended)
+            {
+                if (ended != clip) return;
+                cycles++;
+                Log("ROSTER-REPLAY-CYCLE idx=" + index + " cycle=" + cycles + " clip=" + clipName
+                    + " tc=" + EnemyRosterClock());
+                if (cycles < 3) { animator.Stop(); animator.Play(clip, 0f, 0f, true); }
+            };
+            selected.Stop();
+            selected.Resume();
+            selected.Play(clip, 0f, 0f, true);
+            Log("ROSTER-REPLAY-BEGIN idx=" + index + " clip=" + clipName + " frames=" + clip.frames.Length
+                + " fps=" + clip.fps.ToString("0.0", CultureInfo.InvariantCulture) + " tc=" + EnemyRosterClock());
+            float until = Time.realtimeSinceStartup + 3f * (clip.frames.Length / clip.fps + 1f) + 2f;
+            while (selected != null && cycles < 3 && Time.realtimeSinceStartup < until)
+            {
+                EnemyRosterKeepPlayersAlive();
+                yield return null;
+            }
+            Log("ROSTER-REPLAY-END idx=" + index + " cycles=" + cycles + " tc=" + EnemyRosterClock());
+        }
+        finally
+        {
+            if (selected != null) { selected.AnimationCompleted = completed; selected.enabled = animatorEnabled; }
+            for (int i = 0; i < controllers.Length; i++) if (controllers[i] != null) controllers[i].enabled = enabled[i];
+            if (actor != null && actor.behaviorSpeculator != null) actor.behaviorSpeculator.enabled = specEnabled;
         }
     }
 
@@ -405,6 +507,16 @@ public sealed partial class RealPlayProbe
         foreach (string option in options.Split(';'))
             if (option.Trim() == name) return true;
         return false;
+    }
+
+    private static string EnemyRosterOptionText(string options, string name)
+    {
+        foreach (string option in options.Split(';'))
+        {
+            string[] pair = option.Split('=');
+            if (pair.Length == 2 && pair[0].Trim() == name && pair[1].Trim().Length > 0) return pair[1].Trim();
+        }
+        return null;
     }
 
     private static float EnemyRosterOptionFloat(string options, string name, float fallback, float min, float max)

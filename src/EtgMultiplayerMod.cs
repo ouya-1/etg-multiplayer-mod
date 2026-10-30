@@ -1369,6 +1369,8 @@ namespace EtgMultiplayer
                 // #368：通用敌人具名 VFX（帧事件转译器 + PlayVfx/StopVfx/OnPreDeath 捕获）。形状不符时整条通道不启用。
                 try { InstallEnemyVfxHooks(h); }
                 catch (Exception e) { LogBoth("Enemy VFX hooks failed: " + e); }
+                try { InstallEnemyChildAnimatorHooks(h); }
+                catch (Exception e) { LogBoth("Enemy child animator hooks failed: " + e); }
                 // #220：本机玩家枪/duck 的原生 PostEvent/SetSwitch 观察（只读参数，不替换调用）。
                 try { InstallAuthoredAudioGunCaptureHooks(h); }
                 catch (Exception e) { LogBoth("Authored audio gun capture hooks failed: " + e); }
@@ -3046,6 +3048,8 @@ namespace EtgMultiplayer
                 TickEnemyChildAnim();
                 // #196：CoalGuy eyes 子物体相位的采样（10 Hz 与 0x10 同节拍；不改根 0x10）。
                 TickEnemyChildAnimation();
+                // #369：其余非 Boss 敌人的子动画器（clip/标志变化即发，变换隔 2 帧，15 帧心跳）。
+                TickEnemyChildAnimator();
                 // #368：本帧捕获的行为侧具名 VFX 播/停/清空，按 ≤32 条一包可靠发出。
                 FlushEnemyVfx();
                 LogEnemyVfxSummary();
@@ -3066,6 +3070,8 @@ namespace EtgMultiplayer
                 TickEnemyShardFx();
                 // #368：具名 VFX 记录在实体到达前先排队（1.5s 寿命，按敌人保序）。
                 TickEnemyVfx();
+                // #369：子动画器记录在实体到达前先排队（1.5s 寿命，按 id+槽位只留最新）。
+                TickEnemyChildAnimatorClient();
                 if (CanCreateEnemyDummies())
                 {
                     scratchPendingEnemySpawnIds.Clear();
@@ -4822,6 +4828,7 @@ namespace EtgMultiplayer
             ClearDaggerReticles();
             ClearBeholsterCharge();
             ClearEnemyVfx();
+            ClearEnemyChildAnimator();
             ClearEnemyExplosionVisuals();
             ClearBashelliskDeathCaptures();
             ClearDemonWallDeathCaptures();
@@ -6193,6 +6200,7 @@ namespace EtgMultiplayer
             else if (type == BossMusicWire.Message) { if (IsClient) HandleBossMusic(data); }
             else if (type == BossActorVisualWire.Message) { if (IsClient) HandleBossActorVisual(data); }
             else if (type == EnemyVfxWire.Message) { if (IsClient) HandleEnemyVfx(data); }
+            else if (type == EnemyChildAnimatorWire.Message) { if (IsClient) HandleEnemyChildAnimator(data); }
             else if (type == MsgRocketState) { if (IsClient) HandleRocketState(data); }
             else if (type == MsgRocketEnd) { if (IsClient) HandleRocketEnd(data); }
             else if (type == MsgRoomState) { if (IsClient) HandleRoomState(data); }
@@ -6415,6 +6423,8 @@ namespace EtgMultiplayer
                     return BossActorVisualWire.Valid(data, ProtocolRevision);
                 case EnemyVfxWire.Message:
                     return EnemyVfxWire.Valid(data, ProtocolRevision);
+                case EnemyChildAnimatorWire.Message:
+                    return EnemyChildAnimatorWire.Valid(data, ProtocolRevision);
                 case EnemyLaserWire.MsgEnemyLaser:
                     return EnemyLaserWire.Valid(data, ProtocolRevision);
                 case DaggerReticleWire.Message:

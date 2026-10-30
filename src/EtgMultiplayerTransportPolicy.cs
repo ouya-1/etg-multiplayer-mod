@@ -325,6 +325,7 @@ namespace EtgMultiplayer
             Row(0xCF, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgBossMusic"),   // #332 shared boss music state
             Row(0xD0, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgBossActorVisual"), // #79 authored actor VFX state
             Row(0xD1, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnemyVfx"),        // #368 enemy named VFX play/stop events
+            Row(0xD2, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyChildAnimator"), // #369 enemy child animator slots
             Row(0xB0, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyLaser"),   // MsgEnemyLaser
             Row(0xB1, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgDaggerReticle"),   // DaggerReticleWire.Message
             Row(0xB2, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgBeholsterCharge"),   // BeholsterChargeWire.Message

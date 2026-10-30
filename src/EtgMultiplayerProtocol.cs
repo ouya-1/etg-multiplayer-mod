@@ -573,7 +573,10 @@ namespace EtgMultiplayer
         // 主机转发联网非 Boss 敌人根 AIAnimator 及其 ChildAnimator 链上的 PlayVfx/StopVfx（行为与动画帧事件）
         // 与 OnPreDeath 清空；
         // 旧 143 端握手/字节拒收，不静默混跑。
-        public const byte Revision = 144;
+        // 145（2026-10-30：#369 通用敌人子动画器）：新增 0xD2（State/UnreliableNoDelay，8B 头/32B 记录/≤36 条），
+        // 主机按预制体槽位同步联网非 Boss 敌人根以外的 tk2dSpriteAnimator（clip/帧/播放/可见/翻转/局部变换）；
+        // 旧 144 端握手/字节拒收，不静默混跑。
+        public const byte Revision = 145;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

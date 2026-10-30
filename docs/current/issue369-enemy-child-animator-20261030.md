@@ -1,0 +1,85 @@
+# #369 通用子动画器通道：实现与双端取证（2026-10-30）
+
+本记录只覆盖本轮实现与取证，**不表示 #369 完成**，也不表示全部小怪/Boss 同步已验收。
+结论：通道实现与 46 个槽位的双端证据成立；23 张子票中只有 27/46 槽位满足「PAIRED 才算通过」，因此本轮**不关闭 #369**，只按已取得的子项勾选并保留未核验项。
+
+## 基线与范围
+
+- 基线：`80afca172953229dd6536388d181a91506ae5087`，分支 `feat/369-enemy-child-animator`。
+- 候选工作区：游戏目录旁的 `etgm-369`，正式插件未永久部署。
+- 当前 DLL：`5892e86b6f3a1c068a2cf2d0d19617cc0045fa090f9d1c648d9190bcaa54edb4`，4,653,568 B。
+- 当前暂存 patch：`00e44202c23a754073b492dc01769b342f7df52cee2042d3ef1a94b5419bc6ec`；index tree：`ccbc0a08d5202e3b36635201b76ef154e5a550f8`（24 文件，+3001/−9）。收口时复核：工作树内容与 index 一致，无未暂存改动。
+- 0xD2、协议 145：非 Boss 敌人 prefab 的根外 `tk2dSpriteAnimator`，包括带动画器的影子。原四条敌人专用通道和两条 Boss 子件通道保留兼容，**六条尚未全部收编，#369 不能因此关闭**。
+
+## 实现
+
+- 两端由相同 prefab 构造最多 16 槽位的路径表；名字先转义，显式附同名兄弟序号，避免 `Eye#1` 和 `a/b` 错绑定。
+- 记录 32 B：实体/槽位、路径与 clip 哈希、clip 索引/帧、播放代次、播放/可见/翻转/激活/死亡位、局部位置/角度/缩放、序列。
+- clip/标志/播放代次变化立即发送，变换至多每两帧发送，其余每 15 帧状态心跳。
+- 同 Once 剪辑在完成回调里重播时，以逐帧观察到的帧回退更新播放代次；代次跟随心跳，而不是一次不可靠事件。
+- 客机只驱动已绑定的子动画器：Stop + Play + Seek 恢复 Playing，Resume/Pause 分开处理；Seek 同时写 clipTime 与贴图帧。
+- 开启前禁止默认 Start 自动覆盖、清除原 AI 回调；ProcessEvents 前缀只拦已绑定的客机子动画器。根、主机及旧专用通道不被这条前缀接管。
+- ShadowObject 有子动画槽位时，在可应用记录落地后让根 0x10 的影子贴片兜底停止抢写。
+- 脱离原 actor 层级的绑定失效；停用节点与活动节点明确镜像；暂时无法取得 prefab 的表可重试；清理实体/会话时释放绑定和表。
+
+## 离线证据
+
+1. `check369d`：BuildOnly exit 0；播放分支 26 项；分析器旧版 12 项；探针 CompileOnly 137 源、errors 0、warnings 154。
+2. 同轮 wire 因 `/noconfig` 未显式引用 `System.dll`，出现 `Uri` 的 CS0103。修的是测试 runner 引用，不是产品编译错误。
+3. `check369e`：路径清单混用反斜杠/斜杠，旧键仍保留修前 wire runner SHA，前置拒绝；没有执行 wire，没有算通过。
+4. `check369f`：规范路径后，新 wire 95 项、exit 0；其余四项仅在产品/夹具/分析源字节完全相同的边界下沿用前轮证据，不声称重跑。
+5. `check369g`：修正旧 S 的准入与 episode 消耗，分析器 13 tests / OK / exit 0；前后输入与暂存 patch 未变化。
+6. 先前 `check369c` 的包装脚本自身失败，五项均未执行，原 BLOCKED 结论保留；不能拿旧 DLL 绑定新增源码。
+7. `check369h`（当前 DLL）：独立 checker 五项各一次 exit 0——BuildOnly、wire 95、播放 27、分析 13、探针 CompileOnly（137 源、errors 0）。前后完整 status、HEAD、暂存 diff 与 1750 项输入一致，产品编译输入 456 文件留清单。
+8. 三处静态复核修复：同 Once 播完后 `Resume()` 不复活 Playing；低 FPS Once 的原生起播阈值在 `Play` 内又清 Playing（改零时刻起播再 Seek，并有回归）；旧 S 影子永不算 0xD2 准入。
+
+独立分析器核验：普通与 S 均不能重复借用同一客机 episode 做完整通过；rx-only、终端不足窗和复用仅为未核验；S 是根 0x10 的历史影子观察，不是 0xD2 准入；帧差判据是全部 ≤2，不是 95%。两次 refuted 和最终有界 confirmed 均保留。
+
+## 原生证据与剩余
+
+- 修前 native-369a / native-369b 的 DLL 和原读数分别保留身份，不能当作修后证明。
+- native-369b：29 GUID，spawned 29 / missing 0。初稿 36 配对、4 告警；瞬态 rx 与独立 obs 缺样本、终端没有完整观察窗，不改判完整通过。
+- native-369c（候选 `5892e86b…`，执行 PASS / 功能 REVIEW_REQUIRED）：七个重点 GUID，逐帧观察。spawned 7 / missing 0，WallMimic 原生 `northWallPair=1`；Mech 真实完成回调三次重播 `cycles=3`。
+  - 15 个槽位：8 PAIRED / 7 PAIRED_PARTIAL；0 丢失切变；178 条 tx→rx median 0、p95 16、max 16 ms；
+  - 92,509/92,509 已配对帧差 ≤2（max 2），clip 不匹配 0；
+  - 25 个相邻同名 clip 太短只采到一个客机 episode、6 个 rx-only 均列为未核验，**不计入通过**；
+  - 旧 `S` 影子路径被明确降级为 LEGACY，不再冒充 0xD2 准入。
+- native-369d（同候选，执行 PASS / 功能 REVIEW_REQUIRED）：剩余 23 GUID，spawned 23 / missing 0 / killed 21 / erased 1；两端实体集合一致（各 34 GUID）。
+  - 31 个槽位：**19 PAIRED / 12 PAIRED_PARTIAL**；切变 783、0 丢失；1,288 条 tx→rx median 0 / p95 16 / max 47 ms；
+  - 228,368/228,368 已配对帧差 ≤2（max 2），clip 不匹配 0；
+  - 12 个 PARTIAL 均为约 15–31 ms 内的同剪辑来回或末端窗口不足，单列未核验。
+- 两轮合计 46 槽位：**27 PAIRED / 19 PAIRED_PARTIAL**，覆盖 23 张子票的全部 GUID。按「PAIRED 才算通过」口径，**不能勾满 23 张子票**。
+- 曾试验「同毫秒观测折叠」的判定放宽，实测会把同毫秒内真实的 2–3 帧折叠掉、把未观察到的瞬态判成通过；已回滚，严格判定保留。
+- 独立静态复核（opus，只读，不编译不跑原生）：三条主张**全部 confirmed**，无 refuted 项。
+  - 主张一（换 clip / 代次 / 播完三类都走 Stop→Play(0)→Seek→Resume/Pause）：成立；`Stop` 只清 Playing、`Resume` 只清 Paused、同 clip 且 clipStartTime==0 的 `Play` 会提前返回，所以先 Stop 是必要且正确的顺序。
+  - 主张二（禁掉默认起播与 AI 回调，前缀只拦本通道已绑定的客机子动画器）：成立；主机、根动画器、未绑定实例一律放行。
+  - 主张三（RandomFrame 走 clipTime、PingPong 排除在环判定外、LoopSection 只在后缀内成环）：成立；原生 `CurrentFrame` 对 RandomFrame 确实每帧 `LogError` 后落到 Loop。
+  - 边界一：`clip.fps == 0` 的 Once 剪辑会命中原生起播阈值把 Playing 清掉，而 `Resume()` 不重设 Playing，客机会停在非 Playing；实际资源 fps 为正，属理论边界，未改判。
+  - 边界二：前缀返回 false 会短路同一 `ProcessEvents` 上的另两处旧通道前缀（AuthoredAudioCapture / EnemyVfx）。**预期压制**，但「旧专用通道不受影响」只能理解为「本前缀不改其过滤逻辑」，不能写成两者在该实例上完全无交集。
+  - 该复核未独立核对 index tree / DLL 身份，且未读 checker 回执；身份由此处上面两行给出并已重新核对。
+  - 未覆盖：实际 clip 资源是否存在 fps==0 的 Once；`EnemyChildFind` 对 `..`/`.` 段的解析。二者均未构成 refuted，按未核验记录。
+- 六条旧通道归并、Boss 专用部分及缺样本子项仍属于 #369 完整范围；阶段功能合并不等于整个 Issue 关闭。
+
+## 合入判定
+
+- 本轮合入实现与工具，**不关闭 #369**：本票范围仍是六条旧通道归并、Boss 子件通道与挂点、
+  以及全部 23 张子票的独立通过。
+- 23 张子票按「PAIRED 才算通过」逐项处理：覆盖的 27 个槽位可勾；19 个 `PAIRED_PARTIAL` 槽位
+  对应子票保持未通过，需重测拿到独立观测或明确记 UNOBSERVED 后才能处理。
+- 19 个 PARTIAL 槽位不得用「延迟很小」替代独立观察。
+- 独立静态复核已按 `5892e86b…` 构建对应的三条主张完成，全部 confirmed；两处边界（fps==0 的 Once、
+  旧前缀短路）已在上面写明，未改判。
+- 六条旧通道归并、Boss 子件通道与挂点留待后续轮次。
+
+## 本轮已执行的清理
+
+- native-369b：183,758,152 B → 0 B，退役整窗副本（四告警槽位最小行与严格判定表另存约 356 KB）、重复输入、截图/缓存和完成测试的备份，保留必要最小日志、身份、退出、轻量结果与 cand369b 修前对照。
+- 失败 checker 包装/重复盘点：3,817,507 B → 0 B，保留轻量 BLOCKED 身份与结果，不篡改原失败。
+- 已结束离线的生成 exe/临时 cs：31,073 B → 0 B。保留当前候选、当前编译对照基线、原始轻量日志、实际 csc 输入身份与静态结果。
+- 离线清理尝试在原生运行期间被活跃进程闸门拒绝（未删除任何文件），符合「清理不得影响继续开发输入」；随后只退役了已复查的离线产物与被取代身份。
+- native-369c 全窗：**170,793,245 B → 0 B**；保留七 GUID 的 [enemy-child] 行、配对 JSON、case result、runner log 与身份回执。native-369d 全窗：**319,792,953 B → 0 B**；保留两端 `[enemy-child]` 行、配对 JSON、roster、case result、runner log 与身份回执。
+- 被取代的离线生成物另退役 **9,966,004 B**（cand369a/cand369c、旧 wire 产物、重复 path 清单与 patch 快照）。
+- 原 save audit 的 FORMAL_SAVE_CHANGED 原样保留；该轮集合/时间戳差异均为 Unity Analytics，存档内容差异为零，未改写成审计通过。
+- `local/` 未直接删除；正式插件、游戏资源、实际存档、配置和 .codegraph 均不在清理范围。
+
+两轮原生均已结束，必要证据已摘取，回收字节已记入上面的清理节。本文已作为当前文档合入。

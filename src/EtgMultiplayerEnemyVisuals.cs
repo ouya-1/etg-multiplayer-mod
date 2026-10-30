@@ -705,6 +705,9 @@ namespace EtgMultiplayer
         private void ApplyReplicaShadowSprite(ReplicaStackView view, EnemyState st)
         {
             if (view.shadowSprite == null) return;
+            // #369：影子若是 prefab 的子动画器，0xD2 落地后自己按 clip/帧播放；不能再被根 0x10 的贴片抢写。
+            // 尚未收到可应用记录的影子仍用原兼容路径。
+            if (enemyChildPresentedSprites.Contains(view.shadowSprite)) return;
             int want = st.shadowSprite;
             // 255 = 权威端这一刻没有影子对象（或旧发送端）：不猜，保持现状。
             if (want == 255 || want == view.shadowSid) return;
