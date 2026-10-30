@@ -121,3 +121,50 @@ native 142.60 s / exit0，原 analysis exit1，判据未改。
 ### 清理
 
 本段各轮结束即清理：v5 517389636、v6 5827332、v7 5828581、v8 5830435、v9 512674973、离线临时 Pillow 15703664 字节；均保留量具 TSV、最小诊断、身份/结果 JSON 与当前基线。`local`、正式插件、游戏资源、存档/配置、`.codegraph` 未动。
+
+## 2026-10-30 续：`jammed-replica-body-parts` 已实现（提交 a7578b12）
+
+### 证据链（静态，来自 `decompiled/`）
+
+- `decompiled/BashelliskBodyController.cs:65-68`：`Init(headController)` 里 `base.aiActor.healthHaver.bodySprites.Add(base.sprite)`——
+  Bashellisk 的每一个身体节段都是**原生 body sprite**。
+- `decompiled/AIActor.cs:1304-1345` `UpdateBlackPhantomShaders`：黑化时把 `bodySprites` 里**每一具**
+  换成 `Brave/LitCutoutUberPhantom`，写入 `_PhantomGradientScale`/`_PhantomContrastPower`，非主精灵再置 `_ApplyFade=0`。
+- 改动前客机 `src/EtgMultiplayerReplicaParts.cs` 只给**根精灵**换材质（`src/EtgMultiplayerJammed.cs` 的 `MirrorJammedShader`），
+  节段视图（`EtgmBossPart_*`）保持 prefab 原色——黑化 Boss 的复制体部件在客机上仍是彩色。这是本项的真实缺陷。
+
+### 修法（只做客机表现通道，不改判定阈值、不改通道语义）
+
+- 建节段视图时记下进入前的 shader（`part.phantomRestore`），此后每帧 `ApplyReplicaPartJammed`：
+  按**本端** `actor.IsBlackPhantom` 决定是否换 shader、按本端 `BlackPhantomProperties` 写参数、`_ApplyFade=0`；
+  解除黑化恢复原 shader。不写控制器私有状态、不发任何新包、0xAC 线格式一字未改。
+- 与 `src/EtgMultiplayerBossChildren.cs` 的 `ApplyBossChildJammedMaterial` 同一套边界：拿不到 shader 或
+  `BlackPhantomProperties` 时不假装黑化（保持原色），而不是用默认值硬套。
+
+### 离线
+
+- `tests/test_replica_body_motion.ps1`：517 checks / 0 失败（新增 5 条黑化断言：未黑化保持原 shader、
+  黑化换 phantom shader、两个参数与本端 properties 相等、`_ApplyFade=0`、解除后恢复）。
+- 负控两条，均 KILLED：①不调用 `ApplyReplicaPartJammed`；②不设 `_ApplyFade`。
+  （第二条第一次 SURVIVED，因为测试桩的 `Material.GetFloat` 对未设置的键返回 0；已改成返回 `NaN`，
+  断言因此不是空的，变异随即被杀死。）
+- `tests/test_treadnaught_presentation.ps1` 与 `tests/check-fixture-conformance.ps1` 与改动前逐项一致
+  （后者 `FAIL(new-gates)` 是**既有红灯**：`ROUTE_PLAN_SHAPE_*` / `FIXTURE_SEED_BASELINE_DECLARED` /
+  `DRIVER_IDENTITY_SECONDS_MATCH_FIXTURE`，改动前后同样失败，不是本轮引入）。
+- 主检出 `BUILD-OK NOT-DEPLOYED`，DLL `96fa7b0e0a4c831b6f3eb01d2fdf7b7d855c4fb26f3496f099f6189b9699a960`。
+
+### 仍然缺什么（不勾此项）
+
+- **还没有原生窗**。票面验收要求「每一项至少一个原生窗证明客机侧真实呈现」，本地断言 + 反编译证据不够。
+  Ammoconda 夹具（`tests/RealPlayBossPresentationAmmocondaCase.cs`）本身不制造黑化：Boss 是否 Jam 由
+  `AIActor.CheckForBlackPhantomness` 的 curse 均值决定，电梯直达窗的 curse 是不受控的。
+  要拿这条原生证据，必须先有一个「让这只 Boss 合法黑化」的夹具路径（`ForceBlackPhantom` 只由
+  `LichIntroDoer`/`SummonEnemyBehavior`/`SpawningProjectile` 等原生来源置位，产品不新增强制源）。
+  这是本项接下来的前置工作，不是本轮能宣称完成的。
+- `boss-healthbar-jammed` 维持上一轮的 `UNCOVERED(no-evidence)`（原生血条 UI 无对应物）。
+
+### 清理
+
+- 复制体离线运行目录（10 个 `build/replica-body-motion-20261031-*`）：8,087,747 → 0 B，回执
+  `build/cleanup-318-replica-body.json`。
+- `local/`、正式插件、游戏资源、存档、配置、`.codegraph` 未动。

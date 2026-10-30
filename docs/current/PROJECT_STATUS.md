@@ -1,5 +1,19 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-31：#369 补齐 6 张子票的名单（16 槽位，10 PAIRED）+ #318 复制体部件黑化
+
+- **#369 名单扩容**：`roster-369-gap.tsv`（9 GUID）实机窗 `native-369L2` 实际生成并登记了
+  #133 `Bulletman_Mech`、#156 `WallMimic`、#164 `GripMaster`、#167 `DisplacerBeast`、
+  #188 `BulletShark`/`BulletSharkBig`——全部有 `table`+`ent` 且两端一致。分析器给出 16 个槽位：
+  **10 PAIRED**、6 PAIRED_PARTIAL。`#148` 的三个拟态依然 `slots=0`，是产品侧没建槽，不是没观测。
+  口径未变（PAIRED 才据以勾选），因此这 5 张子票**仍未勾**；但「名单里没有」这一类不再成立。
+- **#318 `jammed-replica-body-parts` 已实现**（`a7578b12`）：反编译确认 Bashellisk 节段就是原生
+  `healthHaver.bodySprites`（`BashelliskBodyController.cs:65-68`），原生会给它们全部换 phantom shader；
+  客机此前只换根精灵。已补 `ApplyReplicaPartJammed`（只读本端事实，不改通道）。
+  离线 517 checks / 0，两条负控 KILLED。**尚无原生窗**（Ammoconda 夹具不制造黑化），故不勾此项。
+- 既有红灯：`check-fixture-conformance.ps1` 的 `FAIL(new-gates)`（`ROUTE_PLAN_SHAPE_*`、
+  `FIXTURE_SEED_BASELINE_DECLARED`、`DRIVER_IDENTITY_SECONDS_MATCH_FIXTURE`）改动前后同样失败，非本轮引入。
+
 ## 2026-10-30（续六）：#318 Treadnaught 0xD5 已合入（7814f34d），排气一项记 BLOCKED
 
 新 0xD5（State，协议 150 / 0.150.0）已合入 main 并同步；**未永久部署，整票仍 open**。实机 after-resource-v9：飞舱盖与 pop **客机真实通过**（pop A24/B6、共享 layer22/frame 596–602 中 5 组），排气仍 failed——204 个失配全部落在主机 IsGone/renderer=0、客机 CanCreate 门控关闭、两端皆不绘制的一段，双方实际呈现的 390 个稳定配对 0 失配；该轴受既有门控语义阻挡，按票面边界记 **BLOCKED**，不降阈值。离线 220 checks/0、14 mutation 全 killed、12 接线负控；主检出 BUILD-OK 且四门外层检查通过。`boss-healthbar-jammed` 经独立核验 **confirmed** 为原生血条 UI 无对应物，归 `UNCOVERED(no-evidence)`；`jammed-replica-body-parts` 的 `ReplicaParts` 全集 0 命中，仍需按实际部件形态取证。详见 [Treadnaught记录](issue318-treadnaught-20261030.md)。
