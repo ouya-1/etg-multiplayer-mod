@@ -71,6 +71,20 @@
   两个客户端窗口空白的 GUID 记未覆盖。11 张子票本轮勾 3 张。
 - 详见 [#370 记录](issue370-enemy-death-attachments-20261030.md)，读数在同名 JSON。
 
+## 2026-10-31：#369 单帧剪辑每帧递增代次（已修）+ 分析器归属缺陷（已修）
+
+- **真实产品缺陷**：1 帧 Once 剪辑（`GunNut_Chain` 的 `blank`）播完后原生清 `Playing`、完成回调又立刻
+  `Play`，`Playing` 位每帧翻转；产品的重播判据把 `!observedPlaying` 当成重播，于是**每帧**递增播放代次。
+  实机 `native-369j`：同一槽位 1038 条 tx、代次涨到 255 环绕，客机做了 512 次 `replay`。
+  修法：单帧剪辑不计代次（其余判据不变）。`native-369k` 复核：1248 条 tx 里 1218 条 `gen=0`，无环绕。
+- **分析器缺陷**：同 clip 的 0 ms 占位切换会抢走客机 episode，紧跟着的长 episode 被判「不可分辨」。
+  改成「最近的同 clip 切换优先，等距归后一个」。19 个 PARTIAL 里有 24 个 episode / 17 个槽位属此类。
+- **离线**：BuildOnly exit 0；播放 28、wire 95、pose 34、分析器 14、新增 `test_enemy_child_replay.ps1`
+  4 项 + 负控 killed，全部 exit 0。
+- **仍未勾子票**：剩余 8 个 PARTIAL 全是 15–16 ms 瞬时切换或「一个客机 episode 覆盖两次主机切换」；
+  唯一 FAIL 实测延迟 78 ms（约 5 帧）远在门限内，判红是因为前一次 0 ms 切换无法被独立观测——
+  分析器严格，不是产品超时，不降低判据。
+
 ## 2026-10-30（续二）：#370 逐记录判据落地，并修掉 0x1B 每次死亡上限缺陷
 
 - **补齐判据**（不是补齐解释）：两条通道各加只读逐记录出口 `ETGM_DEATH_DROP_TRACE` / `ETGM_SHARD_TRACE`

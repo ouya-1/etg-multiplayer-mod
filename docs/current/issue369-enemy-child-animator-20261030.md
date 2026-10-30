@@ -87,3 +87,67 @@
 - `local/` 未直接删除；正式插件、游戏资源、实际存档、配置和 .codegraph 均不在清理范围。
 
 两轮原生均已结束，必要证据已摘取，回收字节已记入上面的清理节。本文已作为当前文档合入。
+
+## 2026-10-31 续：单帧剪辑每帧递增代次（真实缺陷）+ 分析器归属缺陷
+
+上一轮留下「19 个 PAIRED_PARTIAL 槽位需重测」。本轮先查这 19 个到底是什么，结果查出两个真缺陷。
+
+### 缺陷一（产品）：单帧 Once 剪辑每帧把播放代次 +1
+
+`GunNut_Chain` 的 `blank` 是 **1 帧 / 100 fps / Once**。原生 `UpdateAnimation` 在 Once 播完时
+`state &= ~Playing` 并调 `OnAnimationCompleted()`，而该剪辑的完成回调又立刻 `Play` 一次——
+于是 `Playing` 位**每帧**在 0/1 之间翻转。产品的重播判据把 `!observedPlaying` 当成「重播」，
+结果每帧 `observedGeneration++`：
+
+- `native-369j` 主机：同一实体同一槽位 1038 条 tx，`gen` 从 0 涨到 255 后环绕；`Playing` 位在
+  1035 次采样里交替了 **1034 次**。
+- 客机：收到 **512 次 `replay`**（每条都在做 Stop→Play→Seek）。
+- 分析器：把同一段 `blank` 记成几十次「切换」，进而产生大量 `APPLIED_NOT_OBSERVED` /
+  `REUSED_EPISODE_UNVERIFIED`。
+
+修法：**单帧剪辑（`frames.Length <= 1`）一律不计代次**——它的「重播」没有任何可见差别，也证明不了
+任何东西；其余剪辑保持原判据（`!observedPlaying` 或 Once 帧号回退都算重播），不放宽任何已有语义。
+
+离线切片测试 `tests/test_enemy_child_replay.ps1`：从产品源码按精确文本切片（含「写回 slot」的三行，
+否则 Playing 永远不变、测试根本没在模拟采样）+ 最小桩，4 项检查；负控去掉 `!singleFrame`，
+单帧用例必须失败——实测 `MUTATION_KILLED single-frame-generation-bump`。
+
+实机 `native-369k`（同一名单 23 GUID）：主机 tx **1248 条，其中 1218 条 `gen=0`**，没有环绕；
+上一轮同口径是 1038 条且代次打满 255。
+
+### 缺陷二（分析器）：同 clip 的短切换抢走客机 episode
+
+分析器按「先到先得」让主机切换认领客机 episode。主机在一次观测间隔内切两次同一 clip
+（例如 0 ms 的占位切换紧跟真正的长切换）时，短的那次会把观测抢走，紧跟着的长 episode 被判
+「不可分辨」——但客机那段时间**一直显示着这个 clip**。`native-369c/369d` 的 19 个 PARTIAL 里
+有 24 个 episode 属于这一类（其中 17 个槽位受影响）。
+
+修法：改成「**最近的同 clip 切换优先**」，等距时归后一个。既有 13 项分析器测试里两条断言写死了旧的
+分类（把落后 40 ms 结束后的观测算给前一次），已改写为断言真正的不变量（整槽 FAIL + 只有一个
+客机 episode 被认领），并新增一条直接用 `native-369j` 形状的回归用例。六个收紧点/归属点各一条
+变异控制，退回旧行为测试即红。
+
+### 实机结果（`native-369j` / `native-369k`，同名单 23 GUID）
+
+| 窗口 | 分析器 | PAIRED | PAIRED_PARTIAL | FAIL |
+|---|---|---|---|---|
+| native-369j | 旧归属 | 25 | 4 | 2 |
+| native-369j | 新归属 | 25 | 5 | 1 |
+| native-369k（产品修复后） | 旧归属 | 22 | 7 | 2 |
+| native-369k | 新归属 | **22** | **8** | **1** |
+
+### 为什么不勾子票
+
+- 剩下 8 个 PARTIAL 全部是 **15–16 ms 的瞬时切换**（等于一个观测间隔），或「一个客机 episode
+  同时覆盖两次主机切换」——后者票面要求「每次切换都被独立观测」，在这类数据上物理不可满足。
+- 唯一 1 个 FAIL（`Cultist_Kaliber`）实测两端逐步一致、延迟 **78 ms（约 5 帧）**，远在票面
+  30 帧/500 ms 内；判 FAIL 是因为前一次 0 ms 切换也必须被独立观测。**这是分析器严格，不是产品超时**，
+  但按「不降低判据」的原则不改成通过。
+- 23 张子票按「PAIRED 才算通过」的口径仍然不足。
+
+### 身份
+
+- 产品 `src/EtgMultiplayerEnemyChildAnimator.cs`、分析器 `tools/enemy_child_analyze.py`、
+  测试 `tests/test_enemy_child_analyze.py`、`tests/test_enemy_child_replay.ps1`
+- 离线：BuildOnly exit 0；播放 28 项、wire 95 项、pose 34 项（7 变异 + 15 接线）、分析器 14 项、
+  新增 replay 切片 4 项 + 1 条负控，全部 exit 0

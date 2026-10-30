@@ -16,6 +16,11 @@
 `TransformBehavior` 嵌在 `AttackBehaviorGroup` 里，永远读不到；已下钻，离线切片测试带负控）。
 native-371e：34/34 配对、0 未配、时差 max 63 ms，7/11 GUID 有完整状态序列；GripMaster 本窗未观测，
 CoalGuy/Chicken/Snake 无形态控制器。**0 张子票勾选**。
+10-31：#369 查出并修掉一个真实产品缺陷——1 帧 Once 剪辑播完后原生每帧翻转 `Playing`，
+产品把它当成重播，**每帧递增播放代次**（实机 1038 条 tx、代次打满 255、客机 512 次 replay）。
+单帧剪辑不再计代次；`native-369k` 复核 1248 条 tx 中 1218 条 gen=0，无环绕。
+同时修掉分析器的「同 clip 短切换抢走客机 episode」归属缺陷。剩余 8 PARTIAL 都是 15–16 ms 瞬时
+或「一个客机 episode 覆盖两次主机切换」，1 个 FAIL 实测 78 ms（约 5 帧）远在门限内但按严格口径判红。仍未勾子票。
 10-30 续七：#370 逐记录判据落地——两条通道加只读 `[death-drop]`/`[shard]` 出口 + 资源卡 dump；
 修掉 0x1B 每次死亡上限 8 < Mimic 族 Σmax 16 的真实截断缺陷（提到 16）。
 native-370f：114 条配对、0 未配、max 16 ms、15/15 具碎片数落在资源卡区间。票面「OnPreDeath 后 500 ms」

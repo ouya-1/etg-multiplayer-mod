@@ -23,11 +23,17 @@ class ChildAnalysisTests(unittest.TestCase):
         self.assertLessEqual(r['delayMs']['max'], 10)
 
     def test_neighbor_recurrence_cannot_share_one_client_episode(self):
+        # 主机：a(100) → b(50) → a(30) → b(60) → a(760)；客机只有一个 b episode（190）。
+        # 核心不变量：一个客机 episode 只能证明一次主机切换，所以整槽必须 FAIL。
+        # 归属给谁由「离哪次切换更近」决定（190 离 180 的 b 比离 100 的 b 近），
+        # 所以被判 MISSED 的是前一次、后一次才是 OBSERVED——旧断言写死了相反的分类。
         h = [obs(0), obs(100, 'b'), obs(150), obs(180, 'b'), obs(240), obs(1000)]
         c = [obs(10), obs(160), obs(190, 'b'), obs(250), obs(1010)]
         r = analyze.compare('g', '0', h, c, {})
-        self.assertNotEqual(r['verdict'], 'PAIRED')
-        self.assertIn('b', r['ambiguousEpisode'])
+        self.assertEqual(r['verdict'], 'FAIL')
+        self.assertIn('b', r['missed'])
+        observed_b = [e for e in r['switchEvidence'] if e['clip'] == 'b' and e['verdict'] == 'OBSERVED']
+        self.assertEqual(len(observed_b), 1)
 
     def test_shadow_episode_cannot_be_reused_or_admitted_as_d2(self):
         h = [obs(0, sid=1), obs(100, 'b', sid=2), obs(150, sid=1), obs(180, 'b', sid=2),
@@ -36,8 +42,11 @@ class ChildAnalysisTests(unittest.TestCase):
         info = {('g', 'S', 'a'): {'frames': 1, 'loops': False, 'sids': [1]},
                 ('g', 'S', 'b'): {'frames': 1, 'loops': False, 'sids': [2]}}
         r = analyze.compare('g', 'S', h, c, info)
-        self.assertNotEqual(r['verdict'], 'PAIRED')
-        self.assertIn('b', r['ambiguousEpisode'])
+        # 同样是「一个客机 episode 不能被两次主机切换共用」：整槽 FAIL，且只有一份 b 观测。
+        self.assertEqual(r['verdict'], 'FAIL')
+        self.assertIn('b', r['missed'])
+        observed_b = [e for e in r['switchEvidence'] if e['clip'] == 'b' and e['verdict'] == 'OBSERVED']
+        self.assertEqual(len(observed_b), 1)
         steady = analyze.compare('g', 'S', [obs(0), obs(1000)], [obs(10), obs(1010)], info)
         self.assertEqual(steady['verdict'], 'LEGACY_SHADOW_ONLY')
 
@@ -111,6 +120,21 @@ class ChildAnalysisTests(unittest.TestCase):
         r = analyze.compare('g', '0', h, c, {})
         self.assertEqual(r['frameDiff']['compared'], 2)
         self.assertEqual(r['frameDiff']['max'], 0)
+
+    def test_short_placeholder_switch_does_not_steal_the_long_episode(self):
+        """主机在一次观测间隔内切出 0 ms 的 attack + 31 ms 的 blank，紧跟着 2565 ms 的 attack。
+        客机整段一直显示 attack。旧判定把客机 episode 先给那个 0 ms 的切换，于是 2565 ms 那段
+        被判成「不可分辨」——但客机明明一直显示着它（native-369c 的 24 条就是这种形状）。"""
+        h = [obs(0, 'blank'), obs(938, 'attack'), obs(938, 'blank'), obs(969, 'attack'),
+             obs(3533, 'attack'), obs(3534, 'blank')]
+        c = [obs(16, 'blank'), obs(985, 'attack'), obs(1001, 'attack'), obs(1017, 'attack'),
+             obs(2000, 'attack'), obs(3000, 'attack'), obs(3534, 'blank')]
+        r = analyze.compare('g', '0', h, c, {})
+        long_attack = [e for e in r['switchEvidence']
+                       if e['clip'] == 'attack' and e['hostUntil'] - e['ms'] > 2000]
+        self.assertEqual(len(long_attack), 1)
+        self.assertEqual(long_attack[0]['verdict'], 'OBSERVED', long_attack[0])
+        self.assertEqual(long_attack[0]['clientMs'], 985)
 
 
 if __name__ == '__main__':

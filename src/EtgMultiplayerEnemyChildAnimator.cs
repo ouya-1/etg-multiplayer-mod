@@ -371,9 +371,19 @@ namespace EtgMultiplayer
                 tk2dSpriteAnimationClip clip = slot.animator.CurrentClip;
                 // Once 可在完成回调里立刻重播，采样时 Playing 从来没变过；代次必须观察每一帧，
                 // 而且跟随心跳保留，不能仅靠一条不可靠的 restart 事件。
-                if (playing && record.clipHash == slot.observedClipHash
-                    && (!slot.observedPlaying || (clip != null
-                        && clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Once && record.frame < slot.observedFrame)))
+                //
+                // #369 实机（native-369j）读到的缺陷：1 帧的 Once 剪辑（GunNut_Chain 的 `blank`，
+                // 1 帧 / 100 fps）播完后原生立刻 `state &= ~Playing`，完成回调又马上 Play 一次，
+                // 于是 Playing 位**每帧**在 0/1 之间翻转。旧判据把 `!observedPlaying` 当成「重播」，
+                // 结果每帧 observedGeneration++：主机每 16 ms 发一条同样的记录、代次涨到 255 环绕，
+                // 客机收到 512 次 replay，分析器则把它记成几十次「切换」。
+                // 单帧剪辑的重播没有任何可见差别，也证明不了任何东西：它播完就停、完成回调又起，
+                // Playing 位每帧翻转。对这类剪辑一律不计代次；其余剪辑保持原判据
+                // （`!observedPlaying` 或 Once 帧号回退都算重播），不放宽任何已有语义。
+                bool singleFrame = clip != null && clip.frames != null && clip.frames.Length <= 1;
+                if (playing && record.clipHash == slot.observedClipHash && !singleFrame
+                    && (!slot.observedPlaying || (clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Once
+                        && record.frame < slot.observedFrame)))
                     unchecked { slot.observedGeneration++; }
                 slot.observedClipHash = record.clipHash;
                 slot.observedFrame = record.frame;

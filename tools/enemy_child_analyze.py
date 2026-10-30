@@ -139,6 +139,19 @@ def compare(guid, slot, hseries, cseries, info, crx=()):
             episode += 1
             last = key
         client_episode.append(episode)
+    # 同一个 clip / generation 可能在一次观测间隔内被主机切了两次（例如 0 ms 的占位切换紧跟着
+    # 真正的长切换）。原先按「先到先得」认领，短的那次会把客机 episode 抢走，紧跟着的长 episode
+    # 就判成「不可分辨」——但客机那段时间其实一直显示着这个 clip（native-369c/369d 的 24 条都是这样）。
+    # 改成「最近的同 clip 切换优先」：只有当本切换比任何更晚的同 clip 切换都更靠近这次观测时，才认领。
+    same_key_later = [None] * len(switches)
+    for i in range(len(switches) - 1, -1, -1):
+        best = None
+        for j in range(i + 1, len(switches)):
+            if switches[j][1] != switches[i][1] or switches[j][2] != switches[i][2]:
+                continue
+            best = switches[j][0]
+            break
+        same_key_later[i] = best
     consumed = set()
     client_from = cseries[0][0] if cseries else None
     delays, missed, pre_client = [], [], 0
@@ -156,6 +169,14 @@ def compare(guid, slot, hseries, cseries, info, crx=()):
             if sample[0] > search_end:
                 break
             if shows(clip, gen, sample) and client_episode[ci] not in consumed:
+                # 归属到「离这次观测最近」的同 clip 切换。等距时（同一毫秒内的 0 ms 占位切换
+                # 紧跟真正的切换，观测也正好落在这一毫秒）归**后**一个：占位切换没有可见时长，
+                # 前一个也可以说没落地，但只有后一个能解释「客机从这里起一直是这个 clip」。
+                # 旧规则要求严格更近，等距就把观测留给了前一条，于是后面整段被判「不可分辨」
+                # （native-369k 的 b1770e0f/72/0 就是这样：两端明明一直一致）。
+                later = same_key_later[index]
+                if later is not None and abs(sample[0] - later) <= abs(sample[0] - ms):
+                    continue  # 这次观测离后一个同 clip 切换同样近或更近，归它
                 hit = sample[0]
                 consumed.add(client_episode[ci])
                 break
