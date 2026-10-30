@@ -44,14 +44,15 @@ namespace EtgMultiplayer
     {
         public const string PluginGuid = "com.local.etg.multiplayer";
         public const string PluginName = "EtG Multiplayer";
-        // 版本号规则：0.<WireGen>.<DeploySeq>；WireGen=WireProtocol.Revision（当前 147），DeploySeq 同代正式部署序号，
+        // 版本号规则：0.<WireGen>.<DeploySeq>；WireGen=WireProtocol.Revision（当前 148），DeploySeq 同代正式部署序号，
         // 0 = 这一代协议尚未正式部署（开发构建）。升协议时同步改这里，tests/test_version_badge.ps1 会核对两者一致。
         // 常驻角标见 src/EtgMultiplayerVersionBadge.cs。
         // 0.143.1 = 2026-10-28 首次正式部署 v0.143。
         // 0.147.0 = **未部署**：#369/#370/#371 把协议推到 145/146/147，但版本号一直没跟着走，
         // 角标会显示「v0.143.1 · 协议 147」这种自相矛盾的组合（tests/test_version_badge.ps1 在 HEAD 上是红的）。
         // 按上面的规则把 WireGen 跟到 147、DeploySeq 归零，等这一代正式部署时再加序号。
-        public const string PluginVersion = "0.147.0";
+        // 0.148.0 = **未部署**：#318/dragun-spawnbones-debris 给 0xD3 加第三类 kind（骨屑），协议 147 → 148。
+        public const string PluginVersion = "0.148.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -3513,6 +3514,9 @@ namespace EtgMultiplayer
                         ? a.gameObject.GetInstanceID() : 0;
                     // #205：把这次死亡的原生 actor 实例→线上 id 交给碎片事实捕获（TTL 8s、上限 512）。
                     if (deathInstance != 0) NoteDeathShardOwner(deathInstance, (ushort)kv.Key);
+                    // #318/dragun-spawnbones-debris：同一次死亡扫描把 实例→线上 id 交给骨屑捕获。
+                    // #205 那张表拒绝 id 0，而枪龙正是 0，所以这里单独记一份（含 0、30 秒）。
+                    if (deathInstance != 0) NoteDeathDropDeathId(deathInstance, kv.Key);
                     // #368：同一处登记这具身体（含 id 0），死亡剪辑帧事件与死亡控制器的具名 VFX 继续按它转发。
                     NoteEnemyVfxDying(kv.Key, a);
                     if (deathInstance != 0)

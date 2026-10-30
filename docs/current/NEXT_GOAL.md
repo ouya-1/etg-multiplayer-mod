@@ -22,7 +22,12 @@
 离线 25 条 + 接线 12 条全绿；原生五轮（前厅，单进程）分别取证奖励台 / 商店 / 丢枪 / 地面道具 / 地面枪。
 顺带修掉两条长期红门（`test_pickup_sweep_options` 钉死 Revision=140、诊断取日志文档还写 145）。
 详见 [issue375 记录](issue375-pickup-sources-20261030.md)。
-下一张：#332/#318（Boss）→ 回 #371/#370 补逐项判据，再回 #369 补齐（旧六通道归并、Boss 子件挂点、19 个 PARTIAL）；
+10-30 续五：#318 两项缺口落地——`g2-direct-audio`（0xCF direct 位，客机执行同一个原生
+`SwitchToDragunTwo`）与 `dragun-spawnbones-debris`（0xD3 第三类 kind，协议 148）都有双端原生窗。
+详见 [g2-direct-audio](issue318-g2-direct-audio-20261030.md)、
+[dragun-spawnbones](issue318-dragun-spawnbones-20261030.md)。
+下一张：#332/#318 剩余四项（room-customAmbient / boss-healthbar-jammed / treadnaught 两项；jammed-replica-body-parts
+前提不成立）→ 回 #371/#370 补逐项判据，再回 #369 补齐（旧六通道归并、Boss 子件挂点、19 个 PARTIAL）；
 #21 暂缓。
 
 ## 2026-10-28（当前）：用户要求**暂停 Goal**；#355 已收口，#382 留下 WIP

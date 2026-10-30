@@ -584,7 +584,12 @@ namespace EtgMultiplayer
         // 主机低频采样各形态控制器（Bloodbulon/T-Bulon/Shelleton/GripMaster/TransformBehavior/KeybulletFlee）
         // 的 (adapter, state, flags) 并只在变化时发送；客机只贴「隐藏/无碰撞」这两个原生动画事件本身的结果，
         // 不写控制器私有状态。旧 146 端握手/字节拒收，不静默混跑。
-        public const byte Revision = 147;
+        // 148（2026-10-30：#318/dragun-spawnbones-debris）：0xD3 死亡附属物通道新增第三类 kind
+        // （`KindSpawnBones = 2`），记录布局、长度与上限全部不变；Dragun 的骨屑由
+        // `DraGunDeathController.SpawnBones` 自己投放，既不经过 HelmetController 也不经过
+        // ExplosionDebrisLauncher，此前主机甩了、客机什么都没有。旧 147 端在 kind 白名单处整包拒收，
+        // 不静默混跑。
+        public const byte Revision = 148;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

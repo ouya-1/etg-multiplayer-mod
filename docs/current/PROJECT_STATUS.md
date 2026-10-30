@@ -1,5 +1,21 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-30（续四）：#318 两项缺口——Dragun 直接切曲与骨屑
+
+- **`g2-direct-audio`（合入）**：0xCF 播放帧新增 `direct` 位，主机 `SwitchToDragunTwo` 打上、
+  客机收到就调**同一个原生方法**（不走 `SwitchToBossMusic`，那会把事件挂到别的 emitter 并留下已武装冷却）。
+  双端原生窗各恰好一次原生调用、客机在收到主机帧之后才切（见 [记录](issue318-g2-direct-audio-20261030.md)）。
+- **`dragun-spawnbones-debris`（合入）**：0xD3 新增第三类 kind（协议 → 148）。骨屑由
+  `DraGunDeathController.SpawnBones` 自己 `SpawnVFX`+`Trigger`，既不经过头盔也不经过 launcher；
+  主机在 private `SpawnBones` 上装 prefix/postfix、按 `AllDebris` 差集取（与 launcher 共用深度计数，
+  不会重复计数），客机按同一字段下标取本端 prefab，名字哈希不符就记 missing。
+- **两处真实的坑**：①`SpawnManager.SpawnVFX` 走池管理器，`PrefabPool.SpawnNew` 会给实例名追加补零编号，
+  `name == prefab || name == prefab+"(Clone)"` 永远不中；②到骨屑时距击杀已 9 s 以上，
+  `enemyStates` 早被摘、#368 的 dying 表只有 8 s，id 必须另记（同一次死亡扫描处登记、30 s）。
+- **实机**：主机 `id=0 captured=5/5/2/1/1 totalSent=14`，客机 `recv=14 replay=14 missing=0 bonesReplay=14`。
+  analyzer 仍有一项既有红（`intro/B particleMax>0`，修前同红），故 `issueClosureEligible=False`。
+  详见 [dragun-spawnbones 记录](issue318-dragun-spawnbones-20261030.md)。
+
 ## 2026-10-30（续二）：#371 通用形态状态通道 0xD4（合入，不勾子票）
 
 - **#371（合入，保持 open，0 张子票勾选）**：新增 `0xD4`（State/UnreliableNoDelay，8 B 头 / 8 B 记录），

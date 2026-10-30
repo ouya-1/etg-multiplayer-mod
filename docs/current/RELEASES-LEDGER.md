@@ -2,7 +2,8 @@
 
 - 仓库：http://192.168.5.4:51873/admin/etg-multiplayer-mod
 - 版本规则：`0.<WireGen=Rev>.<DeploySeq>`；tag `v0.<Rev>.<Seq>`。**最后一次正式部署 = 0.143.1 / Rev 143**（下表最后一行）；
-  当前源码的 `PluginVersion` 是 **0.147.0 / Rev 147（未部署）**——#369/#370/#371 把线协议推到 147，版本号随之按规则跟上、DeploySeq 归零；正式部署这一代时再加序号并补一行。
+  当前源码的 `PluginVersion` 是 **0.148.0 / Rev 148（未部署）**——#318 给 0xD3 加了第三类 kind（Dragun 骨屑），
+  旧端在 kind 白名单整包拒收，故线协议推到 148；版本号随之按规则跟上、DeploySeq 归零。正式部署这一代时再加序号并补一行。
 - 口径：每次正式插件部署跟一个增量 Release；tag 指向当时 `origin/main`；附件含校验值与验收边界。
 
 | 版本 | tag | 日期 | 插件 SHA256 | 字节 | 目标 commit | Release | 附件 | 增量说明 |

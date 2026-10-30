@@ -31,6 +31,22 @@ namespace EtgMultiplayer
         private int deathDropCaptureDepth;
         private long deathDropCaptured, deathDropSent, deathDropReceived, deathDropReplayed;
         private long deathDropMissing, deathDropDropped, deathDropInvalid;
+        // #318: bone records are counted on their own so the window line can show them arriving on the
+        // client instead of hiding them inside the shared totals.
+        private long deathDropBonesCaptured, deathDropBonesReplayed, deathDropBonesMissing;
+        // One-shot diagnosis of the bone path: without it a silent skip (no tracked id, no matching
+        // prefab, depth already held) looks exactly like "the native code never ran".
+        private bool deathDropBonesProbeLogged;
+        // The Dragun bone coroutine reaches `SpawnBones` 9.3 s after the killing blow
+        // (decompiled/DraGunDeathController.cs: 0.3 + heart_burst + 3 + 1.5 + 0.75 + 0.75), by which
+        // time #368's 8 s dying-body entry has expired and `enemyStates` has long dropped the body.
+        // This map is registered at the same death sweep and lives long enough to cover the longest
+        // staged death the game ships. Values are wire ids, so 0 is a live enemy, not a sentinel.
+        private const float DeathDropDeathIdSeconds = 30f;
+        private const int DeathDropDeathIdMax = 512;
+        private readonly Dictionary<int, ushort> deathDropDeathIds = new Dictionary<int, ushort>();
+        private readonly Dictionary<int, float> deathDropDeathIdAt = new Dictionary<int, float>();
+        private readonly List<int> deathDropDeathIdStale = new List<int>();
         private int deathDropLogLines;
         private bool deathDropHookLogged;
 
@@ -51,6 +67,19 @@ namespace EtgMultiplayer
                 harmony.Patch(target,
                     prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DebrisLauncherPrefix"),
                     postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DebrisLauncherPostfix"));
+            }
+            // #318/dragun-spawnbones-debris：Dragun 的骨屑**不经过** ExplosionDebrisLauncher，
+            // `DraGunDeathController.SpawnBones`（decompiled/DraGunDeathController.cs:183-213）自己
+            // `SpawnManager.SpawnVFX(bonePrefab, ...)` + `GetOrAddComponent<DebrisObject>()` + `Trigger`。
+            // 这两个方法都是 private，前缀只记差集基线，后缀按同一套"真的产生了 debris"的判据取出来。
+            foreach (Type deathController in new[] { typeof(DraGunDeathController),
+                typeof(AdvancedDraGunDeathController) })
+            {
+                MethodInfo bones = AccessTools.Method(deathController, "SpawnBones");
+                if (bones == null) continue;
+                harmony.Patch(bones,
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "SpawnBonesPrefix"),
+                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "SpawnBonesPostfix"));
             }
             if (helmet == null && launchNormal == null && launchBurst == null)
                 throw new MissingMemberException("Enemy death drop targets");
@@ -127,6 +156,22 @@ namespace EtgMultiplayer
             plugin.EndDebrisCapture(__instance);
         }
 
+        // #318: the Dragun bone coroutine is not a launcher, so it needs its own two hooks; they share
+        // the launcher's before/after diff so both paths can never double-count one debris.
+        public static void SpawnBonesPrefix(BraveBehaviour __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.hosting || !deathDropHooksReady || __instance == null) return;
+            plugin.BeginDebrisCapture();
+        }
+
+        public static void SpawnBonesPostfix(BraveBehaviour __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.hosting || !deathDropHooksReady || __instance == null) return;
+            plugin.EndSpawnBonesCapture(__instance);
+        }
+
         private void BeginDebrisCapture()
         {
             deathDropCaptureDepth++;
@@ -137,6 +182,194 @@ namespace EtgMultiplayer
             for (int i = 0; i < all.Count; i++)
                 if (all[i] != null && all[i].gameObject != null)
                     deathDropBeforeIds.Add(all[i].gameObject.GetInstanceID());
+        }
+
+        // Same diff as EndDebrisCapture, but the debris come from `SpawnBones`. The source index is the
+        // bone prefab's position in the death controller's own field order (finger, neck, skull); the
+        // client resolves it back through those same serialized fields, so nothing but an index travels.
+        private void EndSpawnBonesCapture(BraveBehaviour controller)
+        {
+            if (deathDropCaptureDepth <= 0) return;
+            deathDropCaptureDepth--;
+            if (deathDropCaptureDepth > 0) return;
+            int scanned = 0, matched = 0, fresh = 0;
+            int bonesId = int.MinValue;
+            bool dyingBones = false;
+            try
+            {
+                DraGunDeathController dragun = controller as DraGunDeathController;
+                AdvancedDraGunDeathController advanced = controller as AdvancedDraGunDeathController;
+                // Advanced 形态只有两块骨（decompiled/AdvancedDraGunDeathController.cs:7/9）。
+                GameObject[] prefabs = dragun != null
+                    ? new[] { dragun.fingerDebris, dragun.neckDebris, dragun.skullDebris }
+                    : advanced != null
+                        ? new[] { advanced.fingerDebris, advanced.neckDebris }
+                        : null;
+                if (prefabs == null) return;
+                AIActor actor = controller.aiActor;
+                if (actor == null || actor.gameObject == null) return;
+                // Only the death transaction: the bone coroutine runs from `OnDeathExplosionsCR` after the
+                // boss is already dead, so the same health test the launcher path uses applies here.
+                bool dying = false;
+                try
+                {
+                    HealthHaver health = actor.healthHaver;
+                    dying = health != null && (health.IsDead || health.GetCurrentHealth() <= 0f);
+                }
+                catch (Exception) { dying = false; }
+                if (!dying) return;
+                // The id cannot come from `enemyStates` alone.  This coroutine reaches the bones
+                // ~9 s after the killing blow (decompiled/DraGunDeathController.cs: `WaitForSeconds`
+                // 0.3+3+1.5+0.75+0.75 then SpawnBones), and by then the death sweep has already
+                // dropped the entry - observed as `id=-1` while the body is still dying.  Two
+                // registrations this process made at the death sweep are still live, so they carry
+                // the id across that gap: #205's death-instance -> wire id table, then #368's
+                // dying-body table.  Nothing is allocated here; an id that none of the three knows
+                // is a refused capture, not a new id.
+                int id = EnemyIdForActor(actor);
+                if (id < 0 && actor.gameObject != null) id = DeathDropIdForInstance(actor.gameObject.GetInstanceID());
+                if (id < 0) id = EnemyVfxDyingIdFor(actor);
+                bonesId = id;
+                dyingBones = dying;
+                if (id < 0 || id > UInt16.MaxValue) return;
+                List<DebrisObject> all = StaticReferenceManager.AllDebris;
+                if (all == null) return;
+                int captured = 0;
+                for (int i = 0; i < all.Count && captured < EnemyDeathDropWire.PerDeathMax; i++)
+                {
+                    DebrisObject debris = all[i];
+                    if (debris == null || debris.gameObject == null) continue;
+                    scanned++;
+                    if (deathDropBeforeIds.Contains(debris.gameObject.GetInstanceID())) continue;
+                    fresh++;
+                    bool corpse = false;
+                    try { corpse = debris.IsCorpse; } catch (Exception) { corpse = false; }
+                    if (corpse) continue;
+                    int index = IndexOfBoneSource(prefabs, debris);
+                    if (index < 0) continue;
+                    matched++;
+                    Vector3 force = ShardTriggerForce(debris);
+                    Vector3 position = debris.transform.position;
+                    float height = StartingHeightOf(debris);
+                    EnemyDeathDropWire.Record record = new EnemyDeathDropWire.Record();
+                    record.id = (ushort)id;
+                    record.kind = EnemyDeathDropWire.KindSpawnBones;
+                    record.index = (byte)Mathf.Clamp(index, 0, 255);
+                    deathDropBonesCaptured++;
+                    record.nameHash = EnemyDeathDropWire.NameHash(
+                        prefabs[index] != null ? prefabs[index].name : string.Empty);
+                    record.forceX = EnemyDeathDropWire.QuantizeForce(force.x);
+                    record.forceY = EnemyDeathDropWire.QuantizeForce(force.y);
+                    record.spawnX = EnemyDeathDropWire.QuantizeSpawn(position.x);
+                    record.spawnY = EnemyDeathDropWire.QuantizeSpawn(position.y);
+                    record.height = EnemyDeathDropWire.QuantizeHeight(height);
+                    record.spin = EnemyDeathDropWire.QuantizeSpin(1f);
+                    record.hostFrame = (uint)Time.frameCount;
+                    record.hostUtcMs = (uint)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0,
+                        DateTimeKind.Utc)).TotalMilliseconds;
+                    CaptureDeathDrop(record);
+                    captured++;
+                }
+                if (captured > 0)
+                {
+                    // The five SpawnBones calls run in one frame, so the batch's own ChunkMax flush
+                    // stops short and leaves the tail waiting for the next host tick - which the
+                    // boss's own `Destroy(base.gameObject)` and the floor transition can outlive.
+                    // The debris exist now; send them now.
+                    FlushDeathDropBatch();
+                    LogDeathDropOnce("spawnbones");
+                    // The capped window line (24 per process) is spent long before the boss's staged
+                    // death reaches its debris, so the capture reports its own totals here.
+                    LogBoth("DEATH-DROP bones id=" + id + " captured=" + captured
+                        + " totalCaptured=" + deathDropCaptured + " totalSent=" + deathDropSent);
+                }
+            }
+            catch (Exception error)
+            {
+                deathDropDropped++;
+                LogBoth("death-drop spawnbones capture failed: " + error.Message);
+            }
+            finally
+            {
+                if (!deathDropBonesProbeLogged)
+                {
+                    deathDropBonesProbeLogged = true;
+                    LogBoth("death-drop spawnbones probe id=" + bonesId + " dying=" + dyingBones
+                        + " scanned=" + scanned + " fresh=" + fresh + " matched=" + matched
+                        + " captured=" + deathDropBonesCaptured);
+                }
+                deathDropBeforeIds.Clear();
+            }
+        }
+
+        // Registered where the death sweep already has the wire id and the body in hand
+        // (BroadcastEnemySnap's dead branch), so no new bookkeeping point is invented.
+        private void NoteDeathDropDeathId(int deathInstance, int id)
+        {
+            if (!hosting || deathInstance == 0 || id < 0 || id > UInt16.MaxValue) return;
+            float now = Time.unscaledTime;
+            if (deathDropDeathIds.Count >= DeathDropDeathIdMax)
+            {
+                deathDropDeathIdStale.Clear();
+                foreach (KeyValuePair<int, float> pair in deathDropDeathIdAt)
+                    if (now > pair.Value) deathDropDeathIdStale.Add(pair.Key);
+                for (int i = 0; i < deathDropDeathIdStale.Count; i++)
+                {
+                    deathDropDeathIds.Remove(deathDropDeathIdStale[i]);
+                    deathDropDeathIdAt.Remove(deathDropDeathIdStale[i]);
+                }
+                deathDropDeathIdStale.Clear();
+                if (deathDropDeathIds.Count >= DeathDropDeathIdMax) deathDropDeathIds.Clear();
+            }
+            deathDropDeathIds[deathInstance] = (ushort)id;
+            deathDropDeathIdAt[deathInstance] = now + DeathDropDeathIdSeconds;
+        }
+
+        private int DeathDropIdForInstance(int deathInstance)
+        {
+            float until;
+            ushort id;
+            if (deathDropDeathIdAt.TryGetValue(deathInstance, out until) && Time.unscaledTime > until)
+            {
+                deathDropDeathIds.Remove(deathInstance);
+                deathDropDeathIdAt.Remove(deathInstance);
+                return -1;
+            }
+            return deathDropDeathIds.TryGetValue(deathInstance, out id) ? id : -1;
+        }
+
+        // Which serialized bone field produced this debris.  `SpawnBones` spawns through
+        // `SpawnManager.SpawnVFX` -> the PathologicalGames pool, and `PrefabPool.SpawnNew`
+        // instantiates the prefab and then appends a zero-padded counter to the instance name
+        // (`nameInstance`, decompiled/PathologicalGames/PrefabPool.cs:414).  So the live object is
+        // called "<prefab>(Clone)NNN", and neither the bare prefab name nor a plain "(Clone)" test
+        // is ever true on this path.  The name is therefore matched as prefix + clone suffix +
+        // optional counter; anything else is -1, i.e. "came from none of them", never a guess.
+        private static int IndexOfBoneSource(GameObject[] prefabs, DebrisObject debris)
+        {
+            string name = debris.gameObject.name;
+            for (int i = 0; i < prefabs.Length; i++)
+            {
+                GameObject prefab = prefabs[i];
+                if (prefab == null) continue;
+                string prefix = prefab.name;
+                if (prefix.Length == 0 || !name.StartsWith(prefix)) continue;
+                if (IsSpawnedNameOf(name, prefix)) return i;
+            }
+            return -1;
+        }
+
+        // "<prefix>" + "(Clone)"? + digits?  — the three shapes this engine's spawn paths produce:
+        // the pool's "<prefix>(Clone)NNN", a plain Unity "<prefix>(Clone)", and "<prefix>" itself
+        // (only reachable if a caller instantiates without the pool).
+        private static bool IsSpawnedNameOf(string name, string prefix)
+        {
+            string tail = name.Substring(prefix.Length);
+            const string clone = "(Clone)";
+            if (tail.StartsWith(clone)) tail = tail.Substring(clone.Length);
+            for (int i = 0; i < tail.Length; i++)
+                if (tail[i] < '0' || tail[i] > '9') return false;
+            return true;
         }
 
         private void EndDebrisCapture(ExplosionDebrisLauncher launcher)
@@ -349,6 +582,14 @@ namespace EtgMultiplayer
             if (enemyStates.TryGetValue(id, out state) && state != null && state.actor != null
                 && state.actor.gameObject != null)
                 return state.actor;
+            // #368's dying-body entry covers 8 s, but the Dragun's staged death reaches its last
+            // debris at 9.3 s (decompiled/DraGunDeathController.cs), so that table has already
+            // expired when the records land.  The streamed-boss retirement owns exactly the body
+            // this channel needs for the whole show (BossPresentationLifetime.MaximumSeconds), so it
+            // is the last fallback - and it is the same body the death view is drawing.
+            AIActor retiring;
+            if (TryGetBossChildrenActor(id, out retiring) && retiring != null && retiring.gameObject != null)
+                return retiring;
             return EnemyVfxDyingBodyFor(id);
         }
 
@@ -385,6 +626,21 @@ namespace EtgMultiplayer
                 }
                 spawned = SpawnManager.SpawnDebris(helmet.helmetEffect, position, Quaternion.identity);
             }
+            else if (record.kind == EnemyDeathDropWire.KindSpawnBones)
+            {
+                // #318: the bones are not in the body's debrisSources, they are prefab fields on the death
+                // controller. Resolve the same field on this end, and refuse (no substitution) when the
+                // prefab name does not match the host's record.
+                GameObject bone = BonePrefabAt(body, record.index);
+                if (bone == null) { deathDropMissing += miss; deathDropBonesMissing += miss; return false; }
+                if (EnemyDeathDropWire.NameHash(bone.name) != record.nameHash)
+                {
+                    deathDropMissing += miss;
+                    deathDropBonesMissing += miss;
+                    return false;
+                }
+                spawned = SpawnManager.SpawnDebris(bone, position, Quaternion.identity);
+            }
             else
             {
                 List<DebrisObject> sources = FlattenDebrisSources(body);
@@ -409,7 +665,27 @@ namespace EtgMultiplayer
             }
             debris.Trigger(force, height, spin > 0f ? spin : 1f);
             deathDropReplayed++;
+            if (record.kind == EnemyDeathDropWire.KindSpawnBones) deathDropBonesReplayed++;
             return true;
+        }
+
+        // The death controller on this end (either variant); index order matches EndSpawnBonesCapture.
+        private static GameObject BonePrefabAt(AIActor body, int index)
+        {
+            if (body == null || index < 0) return null;
+            DraGunDeathController dragun = body.GetComponent<DraGunDeathController>();
+            if (dragun != null)
+            {
+                GameObject[] prefabs = { dragun.fingerDebris, dragun.neckDebris, dragun.skullDebris };
+                return index < prefabs.Length ? prefabs[index] : null;
+            }
+            AdvancedDraGunDeathController advanced = body.GetComponent<AdvancedDraGunDeathController>();
+            if (advanced != null)
+            {
+                GameObject[] prefabs = { advanced.fingerDebris, advanced.neckDebris };
+                return index < prefabs.Length ? prefabs[index] : null;
+            }
+            return null;
         }
 
         private long deathDropLoggedRecv = -1, deathDropLoggedReplay = -1, deathDropLoggedMissing = -1;
@@ -440,7 +716,9 @@ namespace EtgMultiplayer
                 + " invalid=" + deathDropInvalid
                 + " shardRecv=" + shardRecordsReceived + " shardReplay=" + shardReplays
                 + " shardMissing=" + shardReplayMissing + " shardDropped=" + shardDropped
-                + " shardInvalid=" + shardInvalid);
+                + " shardInvalid=" + shardInvalid
+                + " bonesReplay=" + deathDropBonesReplayed
+                + " bonesMissing=" + deathDropBonesMissing);
         }
 
         private void TickEnemyDeathDrop()
@@ -471,6 +749,10 @@ namespace EtgMultiplayer
             deathDropPending.Clear();
             deathDropPendingAt.Clear();
             deathDropBeforeIds.Clear();
+            // Floor reset re-zeroes the id allocator and Unity recycles instance ids for destroyed
+            // objects, so a mapping kept across a floor could name a different body: drop it here.
+            deathDropDeathIds.Clear();
+            deathDropDeathIdAt.Clear();
             deathDropCaptureDepth = 0;
         }
 
@@ -493,7 +775,10 @@ namespace EtgMultiplayer
                 + " replay=" + deathDropReplayed
                 + " missing=" + deathDropMissing
                 + " dropped=" + deathDropDropped
-                + " invalid=" + deathDropInvalid);
+                + " invalid=" + deathDropInvalid
+                + " bonesCaptured=" + deathDropBonesCaptured
+                + " bonesReplay=" + deathDropBonesReplayed
+                + " bonesMissing=" + deathDropBonesMissing);
         }
     }
 }

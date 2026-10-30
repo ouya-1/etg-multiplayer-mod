@@ -43,7 +43,11 @@ namespace EtgMultiplayer
 
         public const byte KindHelmet = 0;
         public const byte KindDebris = 1;
-        public const byte KindMask = KindHelmet | KindDebris;
+        // #318/dragun-spawnbones-debris：Dragun 的骨屑由 `DraGunDeathController.SpawnBones` 自己投放，
+        // 既不经过 `HelmetController` 也不经过 `ExplosionDebrisLauncher`。第三类复用同一条记录：
+        // index = 死亡控制器上 finger/neck/skull 三个序列化字段的下标，nameHash 照旧是预制体名。
+        public const byte KindSpawnBones = 2;
+        public const byte KindMask = KindHelmet | KindDebris | KindSpawnBones;
 
         public struct Record
         {

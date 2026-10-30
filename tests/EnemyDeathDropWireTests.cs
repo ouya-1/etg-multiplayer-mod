@@ -119,7 +119,7 @@ public static class EnemyDeathDropWireTests
         zeroCount[5] = 0;
         Check(!EnemyDeathDropWire.Valid(zeroCount, Revision), "count zero refused");
         byte[] wrongKind = (byte[])packet.Clone();
-        wrongKind[EnemyDeathDropWire.HeaderSize + 2] = 2;
+        wrongKind[EnemyDeathDropWire.HeaderSize + 2] = 7;
         Check(!EnemyDeathDropWire.Valid(wrongKind, Revision), "unknown kind refused");
         byte[] wrongMagic = (byte[])packet.Clone();
         wrongMagic[0] = 0;
@@ -146,11 +146,26 @@ public static class EnemyDeathDropWireTests
         Check(EnemyDeathDropWire.Build(Revision, one, 1, 1) == null, "start past end refused");
         Check(EnemyDeathDropWire.Build(Revision, one, 0, 2) == null, "count past end refused");
         EnemyDeathDropWire.Record bad = Helmet();
-        bad.kind = 2;
+        bad.kind = 7;
         Check(EnemyDeathDropWire.Build(Revision, new EnemyDeathDropWire.Record[] { bad }, 0, 1) == null,
             "illegal kind refused on build");
         EnemyDeathDropWire.Record[] full = new EnemyDeathDropWire.Record[EnemyDeathDropWire.MaxRecords];
         for (int i = 0; i < full.Length; i++) full[i] = Debris((byte)i);
+        EnemyDeathDropWire.Record bone = Debris(0);
+        bone.kind = EnemyDeathDropWire.KindSpawnBones;
+        bone.nameHash = EnemyDeathDropWire.NameHash("DraGun_Finger_Debris");
+        byte[] bonePacket = EnemyDeathDropWire.Build(Revision,
+            new EnemyDeathDropWire.Record[] { bone }, 0, 1);
+        Check(bonePacket != null && EnemyDeathDropWire.Valid(bonePacket, Revision),
+            "dragun spawnbones record validates");
+        EnemyDeathDropWire.Record boneBack;
+        // TryRead 的第二参是**记录下标**，不是字节偏移。
+        Check(EnemyDeathDropWire.TryRead(bonePacket, 0, out boneBack)
+            && boneBack.kind == EnemyDeathDropWire.KindSpawnBones
+            && boneBack.nameHash == bone.nameHash, "dragun spawnbones kind round trips");
+        byte[] oldKind = (byte[])bonePacket.Clone();
+        oldKind[8 + 2] = 7;
+        Check(!EnemyDeathDropWire.Valid(oldKind, Revision), "kind 7 is still refused end to end");
         byte[] fullPacket = EnemyDeathDropWire.Build(Revision, full, 0, full.Length);
         Check(fullPacket != null && EnemyDeathDropWire.Valid(fullPacket, Revision), "capacity packet validates");
         Check(fullPacket.Length <= WireProtocol.MaxInnerPayload, "capacity packet fits the payload budget");
@@ -185,14 +200,17 @@ public static class EnemyDeathDropWireTests
         Check(EnemyDeathDropWire.QuantizeSpin(1f) == 100, "spin unit scale");
         Check(EnemyDeathDropWire.QuantizeSpin(-1e9f) == -32000, "spin clamp");
 
-        // 两种 kind 的语义常量稳定（0=头盔、1=通用 debris），掩码覆盖两者且不接收其它值。
+        // 三种 kind 的语义常量稳定（0=头盔、1=通用 debris、2=Dragun 骨屑），掩码覆盖三者且不接收其它值。
         Check(EnemyDeathDropWire.KindHelmet == 0, "helmet kind value");
         Check(EnemyDeathDropWire.KindDebris == 1, "debris kind value");
+        Check(EnemyDeathDropWire.KindSpawnBones == 2, "dragun spawnbones kind value");
         // kind 0（头盔）没有置位，任何掩码都放行它——所以「掩码覆盖」只能按
         // 「该 kind 的字节位是否都被允许」判，而不是「掩码与它相交」。
         Check((EnemyDeathDropWire.KindHelmet & ~EnemyDeathDropWire.KindMask) == 0, "mask allows helmet kind");
         Check((EnemyDeathDropWire.KindDebris & ~EnemyDeathDropWire.KindMask) == 0, "mask allows debris kind");
-        Check((2 & ~EnemyDeathDropWire.KindMask) != 0, "mask excludes unknown kind");
+        Check((EnemyDeathDropWire.KindSpawnBones & ~EnemyDeathDropWire.KindMask) == 0,
+            "mask allows the dragun spawnbones kind");
+        Check((7 & ~EnemyDeathDropWire.KindMask) != 0, "mask excludes unknown kind");
         Check((255 & ~EnemyDeathDropWire.KindMask) != 0, "mask excludes all-ones kind");
 
         // 有界常量与逐死亡上限一致。
