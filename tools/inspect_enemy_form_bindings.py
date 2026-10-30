@@ -1,6 +1,7 @@
-"""只读：列出指定 GUID 的 prefab 上有哪些行为/控制器，用于核对 0xD4 适配器绑定。
+"""只读：列出指定 GUID prefab 上 BehaviorSpeculator 各列表里的行为类型名。
 
-不启动 Unity、不提取纹理、不改任何资源；只读序列化 metadata。
+FullSerializer 自定义序列化把元素放在 _objectReferences 里，逐项 deref 后取脚本类名即可，
+不启动 Unity、不改资源。
 """
 import argparse
 import hashlib
@@ -30,13 +31,6 @@ def script_name(reader):
     return pointer.read().m_ClassName if pointer.path_id else "<missing>"
 
 
-def members(obj, limit=64):
-    """behaviorSpeculator 一类容器上的列表字段名与长度（不解析元素内部）。"""
-    try:
-        return sorted(k for k in obj.read_typetree().keys() if not k.startswith("m_"))[:limit]
-    except Exception:
-        return []
-
 record = {"status": "blocked", "readOnly": True, "productAcceptance": False,
           "scriptSha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
           "inputs": [{"path": str(p), "bytes": p.stat().st_size,
@@ -44,38 +38,76 @@ record = {"status": "blocked", "readOnly": True, "productAcceptance": False,
 try:
     wanted = set(args.guid)
     env = UnityPy.load(*(str(p) for p in paths))
-    found = {}
+    wanted_path_ids = {}
     for reader in env.objects:
         if reader.type.name != "GameObject":
             continue
         go = reader.read()
-        guid = None
-        names = []
         for entry in go.m_Component:
             component = entry.component.deref()
-            name = script_name(component)
-            names.append(name)
-            if name == "AIActor":
-                try:
-                    guid = component.read_typetree().get("EnemyGuid")
-                except Exception:
-                    guid = None
-        if guid not in wanted:
+            if script_name(component) != "AIActor":
+                continue
+            try:
+                guid = component.read_typetree().get("EnemyGuid")
+            except Exception:
+                continue
+            if guid in wanted:
+                wanted_path_ids[(reader.assets_file.name, reader.path_id)] = (guid, go.m_Name)
+
+    found = {}
+    for reader in env.objects:
+        if reader.type.name != "GameObject":
             continue
-        behaviours = {}
-        for entry in go.m_Component:
+        key = (reader.assets_file.name, reader.path_id)
+        if key not in wanted_path_ids:
+            continue
+        guid, name = wanted_path_ids[key]
+        tree = reader.read_typetree()
+        lists = {}
+        for entry in reader.read().m_Component:
             component = entry.component.deref()
-            name = script_name(component)
-            if name in ("BehaviorSpeculator",):
-                data = component.read_typetree()
-                for key, value in data.items():
-                    if isinstance(value, list):
-                        behaviours[key] = len(value)
-        found[guid] = {"name": go.m_Name, "layer": go.m_Layer,
-                       "components": sorted(set(names)),
-                       "behaviourLists": behaviours}
+            if script_name(component) != "BehaviorSpeculator":
+                continue
+            data = component.read_typetree()
+            refs = data.get("_objectReferences") or []
+            typed = []
+            for ref in refs:
+                if not ref or not ref.get("m_PathID"):
+                    continue
+                try:
+                    from UnityPy.classes.PPtr import PPtr
+                    target = PPtr(**ref, assetsfile=component.assets_file).deref()
+                    if target is not None:
+                        typed.append(script_name(target))
+                except Exception as error:
+                    typed.append("!" + type(error).__name__)
+            for key_name, value in data.items():
+                if isinstance(value, list) and key_name != "_objectReferences":
+                    lists[key_name] = len(value)
+            lists["_resolvedReferenceTypes"] = typed
+            keys = data.get("_serializedStateKeys") or []
+            values = data.get("_serializedStateValues") or []
+            states = {}
+            for index, key_name in enumerate(keys):
+                if index >= len(values):
+                    break
+                value = values[index]
+                if isinstance(value, list):
+                    names = []
+                    for item in value:
+                        if isinstance(item, dict) and item.get("m_PathID"):
+                            try:
+                                from UnityPy.classes.PPtr import PPtr
+                                target = PPtr(**item, assetsfile=component.assets_file).deref()
+                                names.append(script_name(target) if target is not None else "<null>")
+                            except Exception as error:
+                                names.append("!" + type(error).__name__)
+                        else:
+                            names.append("<inline>")
+                    states[key_name] = {"count": len(value), "types": names}
+            lists["_states"] = states
+        found[guid] = {"name": name, "lists": lists}
     record["prefabs"] = found
-    record["missing"] = sorted(wanted - set(found))
     record["status"] = "passed" if found else "empty"
 except Exception as error:
     record["error"] = type(error).__name__ + ": " + str(error)

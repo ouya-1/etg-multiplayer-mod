@@ -144,3 +144,64 @@ CoalGuy `9d50684c…`、Chicken `76bc4353…`、Snake `1386da0f…`。
 
 逐记录 trace 只证明「状态值与其标志按序到达并被应用」，**不**证明客机跑了原生形态机
 （本通道本来就不声称），也不判像素、goop 半径、材质或 CoalGuy 的 `FlameOn`。
+
+## 2026-10-30 续二：分组内 TransformBehavior 修复（native-371e，7/11）
+
+上一轮 trace 里 Miner 与 Met 都是 0 条形态记录。本轮查清并修掉了一个真实产品缺陷。
+
+### 根因
+
+`src/EtgMultiplayerEnemyForm.cs` 的 `FindBehavior` 只扫 `BehaviorSpeculator` 五个列表的**第一层**，
+而这两个 prefab 里的 `TransformBehavior` 嵌在 `AttackBehaviorGroup.AttackGroups[i].Behavior` 上：
+`AttackBehaviorGroup` 是 `AttackBehaviorBase`，它自己的 `AttackBehaviors` 装的是 `AttackGroupItem`。
+离线读序列化数据确认 Miner 的 `AttackBehaviors` 单元素就是
+`{"$type":"AttackBehaviorGroup"}`，里面第二项 `{"$type":"TransformBehavior"}`。只扫第一层永远读不到。
+
+### 修法
+
+`Scan` 遇到 `AttackBehaviorGroup` 就下钻 `item.Behavior`，并支持分组再嵌分组（限深 4，避免畸形预制体拖进无限递归）。
+不新增通道、不改 wire、不改 host 的只读边界。
+
+离线测试 `tests/test_enemy_form_behavior_scan.ps1`：切片产品源码 + 最小桩，4 项检查全过；
+**负控**把 `Scan` 换回只认第一层的旧实现，分组用例必须失败——实测 exit 1，确认这条测试真在测东西。
+
+### 实机（native-371e）
+
+| 判据 | 本轮 | 上轮 371d |
+|---|---|---|
+| 主机 tx / 客机 rx | 34 / 34 | 19 / 19 |
+| 配对 | 34/34，未配 0，不符 0 | 19/19 |
+| 配对时差 | min 0 / p50 0 / p90 16 / **max 63 ms** | max 16 ms |
+| 有完整序列的 GUID | **7/11** | 6/11 |
+
+新补上的两项：
+
+- Miner `3cadf10c…`：`0→1→2→3→0`，5 对，时差 `[63,0,0,0,15]`
+- Met `9b4fb8a2…`：`0→1→2→3→0→1→2→3→0→1→2`，11 对，时差全 0 或 16
+
+其余 5 项继续一致：Bloodbulon `0→1→2`、T-Bulon `0→1→2`、Shelleton `0→1`、
+Chance 子弹 `0→1→2→3`、Keybullet `0→1→2→3`。34 对里最大延迟 63 ms，远低于票面 500 ms 门限。
+
+### 仍未观测的 4 项（显式列出，不勾）
+
+| GUID | 本窗事实 |
+|---|---|
+| GripMaster `22fc2c2c…` | 上一轮有 1 条（state=1），本轮**未被主机登记**，无记录 |
+| CoalGuy `9d50684c…` | `skip reason=no-adapter target=1 movement=1 attack=1`——prefab 上没有形态控制器，`FlameOn` 是材质修饰，本通道对它没有可比状态值 |
+| Chicken `76bc4353…` | `skip reason=no-adapter movement=1` |
+| Snake `1386da0f…` | `skip reason=no-adapter`（四个列表全 0） |
+
+CoalGuy / Chicken / Snake 本来就超出本通道语义（票面记录里早已写明），不是本轮回归。
+
+### 结论
+
+7 项拿到「状态序列 + 时差」判据，其中 6 项连续状态变化、两端完全一致。**仍不勾子票**：
+GripMaster 本轮未观测，而 CoalGuy/Chicken/Snake 需要的是材质与变形结果判据，不属于 0xD4。
+
+### 身份
+
+- HEAD `18107b47782af23eacb14595a29ef04e301c8f6b`
+- 产品 DLL `9053364f76694ee4e31bd0dc37471f77699fddfbb254a7ed8522437a75595ba5`
+- `src/EtgMultiplayerEnemyForm.cs` `90207827920105e847639672680943c63a82c599b742e4d605eadc2ff547e7f5`
+- 分析器 `b60374bf5c80947205f165bebe6975fad673c3629647d7a2d1034745a86c9f14`
+- 测试 `b09d7609efe3e3923801692aa57096e363d4a08315a3e09f4fc94f331c94e380`

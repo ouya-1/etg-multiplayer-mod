@@ -30,6 +30,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, byte> enemyFormSentFlags = new Dictionary<int, byte>();
         private readonly Dictionary<int, byte> enemyFormSeq = new Dictionary<int, byte>();
         private readonly List<int> enemyFormScratchIds = new List<int>();
+        private readonly HashSet<int> enemyFormSkipped = new HashSet<int>();
         private float enemyFormNextAt;
         private long enemyFormSent, enemyFormReceived, enemyFormApplied, enemyFormUnknown, enemyFormInvalid;
         private int enemyFormLogLines;
@@ -73,6 +74,32 @@ namespace EtgMultiplayer
         }
 
         // 宿主没有的组件一律返回 false（不是「状态 0」——没装适配器与读到第一个状态要分开）。
+        // 只读诊断：这一具没有匹配到适配器时，说明它到底缺什么（同 trace 开关，每具只报一次）。
+        private static string EnemyFormSkipReason(AIActor actor)
+        {
+            if (actor == null || actor.gameObject == null) return "no-gameobject";
+            GameObject go = actor.gameObject;
+            if (go.GetComponent<BloodbulonController>() != null || go.GetComponent<TBulonController>() != null
+                || go.GetComponent<ShelletonRespawnController>() != null
+                || go.GetComponent<GripMasterController>() != null) return "controller-without-state-field";
+            BehaviorSpeculator speculator = null;
+            try { speculator = actor.behaviorSpeculator; } catch (Exception) { speculator = null; }
+            if (speculator == null) return "no-behavior-speculator";
+            int overrideCount = -1, targetCount = -1, movementCount = -1, attackCount = -1, otherCount = -1;
+            try { overrideCount = speculator.OverrideBehaviors == null ? -1 : speculator.OverrideBehaviors.Count; }
+            catch (Exception) { }
+            try { targetCount = speculator.TargetBehaviors == null ? -1 : speculator.TargetBehaviors.Count; }
+            catch (Exception) { }
+            try { movementCount = speculator.MovementBehaviors == null ? -1 : speculator.MovementBehaviors.Count; }
+            catch (Exception) { }
+            try { attackCount = speculator.AttackBehaviors == null ? -1 : speculator.AttackBehaviors.Count; }
+            catch (Exception) { }
+            try { otherCount = speculator.OtherBehaviors == null ? -1 : speculator.OtherBehaviors.Count; }
+            catch (Exception) { }
+            return "no-adapter override=" + overrideCount + " target=" + targetCount + " movement=" + movementCount
+                + " attack=" + attackCount + " other=" + otherCount;
+        }
+
         private static bool ReadEnemyForm(AIActor actor, out byte adapter, out byte state, out byte flags)
         {
             adapter = EnemyFormWire.AdapterNone;
@@ -138,7 +165,10 @@ namespace EtgMultiplayer
             return false;
         }
 
-        // 四个公开列表都扫一遍；同一类型出现多次时按列表顺序取第一个（预制体里只装一份）。
+        // 五个公开列表都扫一遍；同一类型出现多次时按列表顺序取第一个（预制体里只装一份）。
+        // `AttackBehaviorGroup.AttackBehaviors` 只放 `AttackGroupItem`，真正的行为在
+        // `item.Behavior` 上：Miner 与 Met 的 `TransformBehavior` 正是这样嵌在分组里的，
+        // 只扫第一层永远读不到（本轮实机 0 条记录就是这条）。
         private static T FindBehavior<T>(BehaviorSpeculator speculator) where T : class
         {
             if (speculator == null) return null;
@@ -160,6 +190,39 @@ namespace EtgMultiplayer
             {
                 T candidate = list[i] as T;
                 if (candidate != null) return candidate;
+                AttackBehaviorGroup group = list[i] as AttackBehaviorGroup;
+                if (group == null) continue;
+                T nested = ScanGroup<T>(group);
+                if (nested != null) return nested;
+            }
+            return null;
+        }
+
+        // 分组可以再嵌分组；限深避免畸形预制体把采样拖进无限递归。
+        private static T ScanGroup<T>(AttackBehaviorGroup group) where T : class
+        {
+            return ScanGroup<T>(group, 0);
+        }
+
+        private static T ScanGroup<T>(AttackBehaviorGroup group, int depth) where T : class
+        {
+            if (group == null || depth > 4) return null;
+            System.Collections.IList items = null;
+            try { items = group.AttackBehaviors; }
+            catch (Exception) { items = null; }
+            if (items == null) return null;
+            for (int i = 0; i < items.Count; i++)
+            {
+                AttackBehaviorGroup.AttackGroupItem item = items[i] as AttackBehaviorGroup.AttackGroupItem;
+                if (item == null) continue;
+                T candidate = item.Behavior as T;
+                if (candidate != null) return candidate;
+                AttackBehaviorGroup inner = item.Behavior as AttackBehaviorGroup;
+                if (inner != null)
+                {
+                    T nested = ScanGroup<T>(inner, depth + 1);
+                    if (nested != null) return nested;
+                }
             }
             return null;
         }
@@ -210,8 +273,21 @@ namespace EtgMultiplayer
                 EnemyState state;
                 if (!enemyStates.TryGetValue(id, out state) || state == null || state.actor == null) continue;
                 byte adapter, formState, flags;
-                if (!ReadEnemyForm(state.actor, out adapter, out formState, out flags)) continue;
-                if (!EnemyFormWire.StateKnown(adapter, formState)) continue;
+                if (!ReadEnemyForm(state.actor, out adapter, out formState, out flags))
+                {
+                    if (EnemyFormTraceAll() && enemyFormSkipped.Add(id))
+                        EnemyFormTrace("skip id=" + id + " guid=" + EnemyFormGuid(state.actor)
+                            + " reason=" + EnemyFormSkipReason(state.actor) + " tc=" + EnemyFormClock());
+                    continue;
+                }
+                if (!EnemyFormWire.StateKnown(adapter, formState))
+                {
+                    if (EnemyFormTraceAll() && enemyFormSkipped.Add(id))
+                        EnemyFormTrace("skip id=" + id + " guid=" + EnemyFormGuid(state.actor)
+                            + " reason=state-unknown adapter=" + adapter + " state=" + formState
+                            + " tc=" + EnemyFormClock());
+                    continue;
+                }
                 byte lastAdapter, lastState, lastFlags;
                 if (enemyFormSentAdapter.TryGetValue(id, out lastAdapter)
                     && enemyFormSentState.TryGetValue(id, out lastState)
@@ -349,6 +425,7 @@ namespace EtgMultiplayer
             enemyFormSentFlags.Clear();
             enemyFormSeq.Clear();
             enemyFormScratchIds.Clear();
+            enemyFormSkipped.Clear();
             enemyFormNextAt = 0f;
         }
 
