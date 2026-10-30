@@ -1,5 +1,18 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-31 续三：#375 逐项对判据——三张子票都不能勾（缺口是读数质量）
+
+- 现有实机（`native-375-a/b`）的 `SOURCE-PANEL` 行自相矛盾：`candidates` 首项是 `MetalSkin`，
+  卡片却印 `Potion of Lead Skin`。静态核对产品链路（`src/EtgMultiplayerDropInfoPanel.cs:319-336` →
+  `BuildDropInfoRow`）没有任何「回退成另一个名字」的分支，卡片取的就是选中那一件 ⇒
+  这是夹具的候选列表与卡片**相隔 1.6 s 两次读取**造成的错配，不是产品缺陷。不能据此判对错。
+- #294/#295/#296 的「进候选」一步在 `375a/b/c` 已成立（奖励台用展示位 `34.97,22.03` 而非模板
+  `0.34,0.53`；商店用货位；丢枪 `hitChildGun=1`），缺的是**候选与卡片同刻**的干净读数，
+  以及「已领取的奖励台」「售罄的货位」两支。**一张都不勾。**
+- 本轮顺带跑了 `pickup-sweep-2p` 实机窗：35 条检查 34 PASS、1 FAIL
+  （`ac1-direction covered=1/2`，币 2 `neverReachedClient`，`minDRep=2.24`）。这条与 #375 无关，
+  但如实记 FAIL，不写成通过。窗口 `build/native-375-a` 已退役（59,883,502 B 回收）。
+
 ## 2026-10-31 续二：夹具一致性门的三处恒假判定（#376/#328）
 
 `check-fixture-conformance.ps1` 改动前是 `ASSERTIONS=81 FAIL(new-gates)`，**6 条恒假**。
