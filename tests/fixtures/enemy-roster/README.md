@@ -69,6 +69,7 @@ pwsh -NoProfile -File tests/test_floor_progression_native.ps1 -ProductPath <候�
 | `roster-369-regression.tsv` | `484fac638d26232143455a46a03ee23b81b79acea7deef5cddc96e11cdcd0ef4` |
 | `roster-369-rest.tsv` | `ce44d97f966bac31a9052699c5964bc254cc42ab582cd9aef52d9288d96c293b` |
 | `roster-370-all.tsv` | #370 的 21 个 GUID（11 张合并子票）：3 个头盔、16 个碎片、2 个无死亡控制器；WallMimic 带 `wall;dwell=30;steps=1` | `0325d7e13a9dbdfcd867797976a355bd2fc5cc51b8d2649b918216cfca735039` |
+| `roster-371-all.tsv` | #371 的 11 个 GUID（10 张合并子票）：6 个形态适配器覆盖的敌人，Bloodbulon/T-Bulon/Shelleton 带更长 dwell（致命伤触发形态转换而不是死亡） | `f1e565cf00ae82f1a42fe3e744aabf5ab5c2b9301e0846da9f3a7d3c5a1fd31c` |
 
 取证环境变量：`ETGM_ENEMY_CHILD_TRACE=1`。`ETGM_ENEMY_CHILD_OBSERVE_FRAMES=1` 用于补测逐帧观测，
 默认每 6 帧；关闭 trace 时不生成这些观察日志。名单仍由 `ETGM_PROBE_ENEMY_ROSTER` 指定，

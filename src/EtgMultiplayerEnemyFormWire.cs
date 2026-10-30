@@ -1,0 +1,184 @@
+using System;
+
+namespace EtgMultiplayer
+{
+    // #371：通用「敌人形态状态」镜像通道（加法型，主机 → 全体，State/UnreliableNoDelay）。
+    //
+    // 这一族（10 张子票、11 个 GUID）不是一个原生机制：Bloodbulon 的 Small/Medium/Large、
+    // T-Bulon 的 Normal/Transforming/Enraged、Shelleton 的 SkullRegeneration、GripMaster 的
+    // 「是否已成为敌人」、Miner/Met 的 TransformBehavior 四态、Chance/Key 子弹的 Flee 四态……
+    // 统一的是**表达方式**：每一种控制器一个小适配器，读它的可观测状态，写成一个 (adapter, state) 对；
+    // 客机按同一张数据表把它翻回本端可见的形态。
+    //
+    // 不是「再发一遍 clip」：根动画器已经由 0x10 按 clip 索引镜像（`ApplyEnemyBodyFrame`），
+    // 形态切换的动画名会自己跟着走。本通道补的是**状态值本身**——同一 clip 下 Small/Medium 与
+    // Large 的可见差别（影子、goop 半径、材质、碰撞盒）在 clip 上读不出来。
+    //
+    // 布局（真源就是本文件，tests/EnemyFormWireTests.cs 离线复算）：
+    //   头 8B：[0..3] magic | [4] 0xD4 | [5] count（1..MaxRecords）| [6] revision | [7] 保留 0
+    //   记录 8B：id u16@0 | adapter u8@2 | state u8@3 | flags u8@4 | seq u8@5（逐实体单调，非 0）
+    //           | reserved u16@6（必须为 0）
+    // flags：bit0 正在过渡（形态动画还没播完）/ bit1 该形态不可见 / bit2 该形态无碰撞。
+    // 未知 adapter/state 的接收端一律忽略并计数——绝不猜一种形态来贴。
+    public static class EnemyFormWire
+    {
+        public const byte Message = 0xD4;
+        public const int HeaderSize = 8;
+        public const int RecordSize = 8;
+        public const int MaxRecords = (WireProtocol.MaxInnerPayload - HeaderSize) / RecordSize;
+
+        public const byte FlagTransitioning = 1;
+        public const byte FlagHidden = 2;
+        public const byte FlagNoCollision = 4;
+        public const byte FlagMask = FlagTransitioning | FlagHidden | FlagNoCollision;
+
+        // 适配器编号就是线上契约的一部分：改编号 = 改协议。数值一旦发布不得复用。
+        public const byte AdapterNone = 0;        // 保留：接收端按未知处理
+        public const byte AdapterBloodbulon = 1;  // state 0/1/2 = Small/Medium/Large
+        public const byte AdapterTBulon = 2;      // state 0/1/2 = Normal/Transforming/Enraged
+        public const byte AdapterShelleton = 3;   // state 0/1 = Normal/SkullRegeneration
+        public const byte AdapterGripMaster = 4;  // state 0/1 = NotEnemy/Enemy
+        public const byte AdapterTransform = 5;   // state 0..3 = None/InTrans/Transformed/OutTrans
+        public const byte AdapterKeybullet = 6;   // state 0..3 = Idle/Fleeing/WaitingToDisappear/Disappearing
+        public const byte AdapterMask = AdapterBloodbulon | AdapterTBulon | AdapterShelleton
+            | AdapterGripMaster | AdapterTransform | AdapterKeybullet;
+
+        public struct Record
+        {
+            public ushort id;
+            public byte adapter;
+            public byte state;
+            public byte flags;
+            public byte seq;
+        }
+
+        public static bool AdapterKnown(byte adapter)
+        {
+            return adapter != AdapterNone && (adapter & ~AdapterMask) == 0;
+        }
+
+        public static byte[] Build(byte revision, Record[] records, int start, int count)
+        {
+            if (records == null) return null;
+            if (count <= 0 || count > MaxRecords) return null;
+            if (start < 0 || start + count > records.Length) return null;
+            byte[] packet = new byte[HeaderSize + RecordSize * count];
+            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            packet[4] = Message;
+            packet[5] = (byte)count;
+            packet[6] = revision;
+            packet[7] = 0;
+            for (int i = 0; i < count; i++)
+            {
+                Record record = records[start + i];
+                if (!AdapterKnown(record.adapter)) return null;
+                if ((record.flags & ~FlagMask) != 0) return null;
+                if (record.seq == 0) return null;
+                int off = HeaderSize + i * RecordSize;
+                Array.Copy(BitConverter.GetBytes(record.id), 0, packet, off + 0, 2);
+                packet[off + 2] = record.adapter;
+                packet[off + 3] = record.state;
+                packet[off + 4] = record.flags;
+                packet[off + 5] = record.seq;
+                packet[off + 6] = 0;
+                packet[off + 7] = 0;
+            }
+            return packet;
+        }
+
+        public static bool TryRead(byte[] data, int index, out Record record)
+        {
+            record = default(Record);
+            if (data == null || index < 0) return false;
+            if (data.Length < HeaderSize + RecordSize) return false;
+            if (index >= data.Length || index >= data[5]) return false;
+            int off = HeaderSize + index * RecordSize;
+            if (off + RecordSize > data.Length) return false;
+            record.id = BitConverter.ToUInt16(data, off + 0);
+            record.adapter = data[off + 2];
+            record.state = data[off + 3];
+            record.flags = data[off + 4];
+            record.seq = data[off + 5];
+            if (BitConverter.ToUInt16(data, off + 6) != 0) return false;
+            if (!AdapterKnown(record.adapter)) return false;
+            if ((record.flags & ~FlagMask) != 0) return false;
+            if (record.seq == 0) return false;
+            return true;
+        }
+
+        // 严格长度 + revision + 保留字节 + adapter/flags/seq 白名单：截断的包绝不半解码成「某几种形态」。
+        public static bool Valid(byte[] data, byte revision)
+        {
+            if (data == null || data.Length < HeaderSize) return false;
+            if (BitConverter.ToUInt32(data, 0) != WireProtocol.Magic) return false;
+            if (data[4] != Message) return false;
+            if (data[7] != 0) return false;
+            int count = data[5];
+            if (count <= 0 || count > MaxRecords) return false;
+            if (data[6] != revision) return false;
+            if (data.Length != HeaderSize + RecordSize * count) return false;
+            for (int i = 0; i < count; i++)
+            {
+                int off = HeaderSize + i * RecordSize;
+                if (!AdapterKnown(data[off + 2])) return false;
+                if ((data[off + 4] & ~FlagMask) != 0) return false;
+                if (data[off + 5] == 0) return false;
+                if (BitConverter.ToUInt16(data, off + 6) != 0) return false;
+            }
+            return true;
+        }
+
+        // 状态名（日志与回执用；也用于把「两端读到同一个值」写成可核对的字符串）。
+        public static string StateName(byte adapter, byte state)
+        {
+            switch (adapter)
+            {
+                case AdapterBloodbulon:
+                    return state == 0 ? "Small" : state == 1 ? "Medium" : state == 2 ? "Large" : "?" + state;
+                case AdapterTBulon:
+                    return state == 0 ? "Normal" : state == 1 ? "Transforming" : state == 2 ? "Enraged" : "?" + state;
+                case AdapterShelleton:
+                    return state == 0 ? "Normal" : state == 1 ? "SkullRegeneration" : "?" + state;
+                case AdapterGripMaster:
+                    return state == 0 ? "NotEnemy" : state == 1 ? "Enemy" : "?" + state;
+                case AdapterTransform:
+                    return state == 0 ? "None" : state == 1 ? "InTrans"
+                        : state == 2 ? "Transformed" : state == 3 ? "OutTrans" : "?" + state;
+                case AdapterKeybullet:
+                    return state == 0 ? "Idle" : state == 1 ? "Fleeing"
+                        : state == 2 ? "WaitingToDisappear" : state == 3 ? "Disappearing" : "?" + state;
+                default:
+                    return "none";
+            }
+        }
+
+        public static string AdapterName(byte adapter)
+        {
+            switch (adapter)
+            {
+                case AdapterBloodbulon: return "bloodbulon";
+                case AdapterTBulon: return "tbulon";
+                case AdapterShelleton: return "shelleton";
+                case AdapterGripMaster: return "gripmaster";
+                case AdapterTransform: return "transform";
+                case AdapterKeybullet: return "keybullet";
+                default: return "none";
+            }
+        }
+
+        // 接收端只接受这个适配器自己声明的状态范围：越界一律当未知，不贴。
+        public static bool StateKnown(byte adapter, byte state)
+        {
+            switch (adapter)
+            {
+                case AdapterBloodbulon: return state <= 2;
+                case AdapterTBulon: return state <= 2;
+                case AdapterShelleton: return state <= 1;
+                case AdapterGripMaster: return state <= 1;
+                case AdapterTransform: return state <= 3;
+                case AdapterKeybullet: return state <= 3;
+                default: return false;
+            }
+        }
+    }
+}
