@@ -30,13 +30,22 @@ namespace EtgMultiplayer
         public const int NameBytes = 64;
         public const byte Stopped = 0, Playing = 1;
         public const byte FlagVictory = 1;
+        // #318/g2-direct-audio: `DraGunController` 在换阶段时**不走** `SwitchToBossMusic`，而是直接调
+        // `DungeonMusicController.SwitchToDragunTwo()`（decompiled/DraGunController.cs:440/503），
+        // 那个方法自己 `Stop_MUS_All` + `Play_MUS_Boss_Theme_Dragun_02`。同一条 0xCF 通道里用这个标志
+        // 告诉客机"这不是一条普通曲目名，而是一次原生直接切曲"，客机就调**同一个原生方法**，
+        // 保证 `m_cooldownTimerRemaining = -1`、`m_overrideMusic = true`、以及 emitter（GameManager）都一致。
+        public const byte FlagDragunTwo = 2;
         private static readonly Encoding Text = new UTF8Encoding(false, true);
 
         public static bool Valid(byte[] data, byte revision)
         {
             if (data == null || data.Length != Size || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
                 || data[4] != Message || (data[5] != Stopped && data[5] != Playing)
-                || (data[6] & ~FlagVictory) != 0 || (data[5] == Playing && data[6] != 0)
+                || (data[6] & ~(FlagVictory | FlagDragunTwo)) != 0
+                // victory 只在 stop 帧、dragunTwo 只在 play 帧，两者互斥（断言在 Build 里同构）。
+                || (data[5] == Playing && (data[6] & FlagVictory) != 0)
+                || (data[5] == Stopped && (data[6] & FlagDragunTwo) != 0)
                 || data[7] != revision || data[14] != 0 || data[15] != 0) return false;
             if (BitConverter.ToUInt32(data, 8) == 0) return false;
             int roomX = BitConverter.ToInt32(data, 16), roomY = BitConverter.ToInt32(data, 20);
@@ -59,13 +68,14 @@ namespace EtgMultiplayer
         }
 
         public static byte[] Build(byte state, uint sequence, ushort ownerId, int roomX, int roomY,
-            string name, byte revision, bool victory = false)
+            string name, byte revision, bool victory = false, bool dragunTwo = false)
         {
             byte[] packet = new byte[Size];
             Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
             packet[4] = Message;
             packet[5] = state;
-            packet[6] = state == Stopped && victory ? FlagVictory : (byte)0;
+            packet[6] = (byte)((state == Stopped && victory ? FlagVictory : 0)
+                | (state == Playing && dragunTwo ? FlagDragunTwo : 0));
             packet[7] = revision;
             Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
             Array.Copy(BitConverter.GetBytes(ownerId), 0, packet, 12, 2);

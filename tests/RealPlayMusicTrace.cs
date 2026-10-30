@@ -59,12 +59,49 @@ public sealed partial class RealPlayProbe
                     + (field == null ? "unknown" : Convert.ToString(field.GetValue(__instance), CultureInfo.InvariantCulture));
             string eventName = __originalMethod.Name == "SwitchToBossMusic" && __args.Length > 0
                 ? Convert.ToString(__args[0], CultureInfo.InvariantCulture) : "";
+            // #318/g2-direct-audio: the native call above is observed on BOTH ends. Two ends calling the
+            // same method prove nothing about the channel, so every line also carries the product's own
+            // 0xCF state on this side: a client that never received the host's frame shows host=...
+            // beside its own empty client=... even though its native method did run.
             p.Log("MUSIC-TRACE utc=" + DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture)
-                + " frame=" + Time.frameCount + " method=" + __originalMethod.Name
+                + " frame=" + Time.frameCount + " role=" + (p.role ?? "-")
+                + " method=" + __originalMethod.Name
                 + " event=" + eventName + " outcome=" + (__exception == null ? "returned" : "threw")
-                + " exception=" + (__exception == null ? "none" : __exception.GetType().FullName) + state);
+                + " exception=" + (__exception == null ? "none" : __exception.GetType().FullName)
+                + " " + BossMusicState(p) + state);
         }
         catch { }
         return __exception;
+    }
+
+    // The product's own channel state, read through the plugin's private fields (observation only).
+    // No local functions: the probe compiles with -langversion:5.
+    private static string BossMusicState(RealPlayProbe p)
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin plugin = EtgMultiplayer.EtgMultiplayerPlugin.Instance;
+        if (plugin == null) return "bossMusic=no-plugin";
+        try
+        {
+            const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+            Type type = typeof(EtgMultiplayer.EtgMultiplayerPlugin);
+            return "bossMusic host[track=" + MusicField(plugin, type, Hidden, "bossMusicTrack")
+                + " playing=" + MusicField(plugin, type, Hidden, "bossMusicPlaying")
+                + " direct=" + MusicField(plugin, type, Hidden, "bossMusicDragunTwo")
+                + " seq=" + MusicField(plugin, type, Hidden, "bossMusicSequence")
+                + " starts=" + MusicField(plugin, type, Hidden, "bossMusicStarts") + "]"
+                + " client[track=" + MusicField(plugin, type, Hidden, "clientBossMusicTrack")
+                + " playing=" + MusicField(plugin, type, Hidden, "clientBossMusicPlaying")
+                + " direct=" + MusicField(plugin, type, Hidden, "clientBossMusicDragunTwo")
+                + " applied=" + MusicField(plugin, type, Hidden, "bossMusicClientApplies")
+                + " appliedDirect=" + MusicField(plugin, type, Hidden, "bossMusicAppliedDragunTwo")
+                + " hasApplied=" + MusicField(plugin, type, Hidden, "clientBossMusicHasApplied") + "]";
+        }
+        catch (Exception error) { return "bossMusic=err(" + error.GetType().Name + ")"; }
+    }
+
+    private static object MusicField(object plugin, Type type, BindingFlags flags, string name)
+    {
+        FieldInfo field = type.GetField(name, flags);
+        return field == null ? "?" : field.GetValue(plugin);
     }
 }

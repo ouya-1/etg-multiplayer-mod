@@ -36,6 +36,31 @@ public static class BossMusicWireTests
             byte[] flagOnPlay = (byte[])playing.Clone();
             flagOnPlay[6] = BossMusicWire.FlagVictory;
             Check(!BossMusicWire.Valid(flagOnPlay, revision), "victory flag is illegal on a playing frame");
+
+            // #318/g2-direct-audio: a direct native switch (SwitchToDragunTwo) rides the same channel
+            // with its own play-frame flag.
+            byte[] directPlay = BossMusicWire.Build(BossMusicWire.Playing, 10, 0, 0, 0,
+                "Play_MUS_Boss_Theme_Dragun_02", revision, false, true);
+            Check(directPlay != null && BossMusicWire.Valid(directPlay, revision),
+                "direct-switch play frame validates");
+            Check((directPlay[6] & BossMusicWire.FlagDragunTwo) != 0, "direct switch sets its flag");
+            Check((directPlay[6] & BossMusicWire.FlagVictory) == 0, "direct switch is not a victory frame");
+            Check((playing[6] & BossMusicWire.FlagDragunTwo) == 0, "an ordinary track is not a direct switch");
+            byte[] directStop = BossMusicWire.Build(BossMusicWire.Stopped, 11, 0, 0, 0, "", revision, false, true);
+            Check(BossMusicWire.Valid(directStop, revision)
+                && (directStop[6] & BossMusicWire.FlagDragunTwo) == 0,
+                "Build drops the direct-switch flag on a stop frame");
+            byte[] directOnStop = (byte[])stopped.Clone();
+            directOnStop[6] = BossMusicWire.FlagDragunTwo;
+            Check(!BossMusicWire.Valid(directOnStop, revision),
+                "direct-switch flag is illegal on a stop frame");
+            byte[] bothFlags = (byte[])playing.Clone();
+            bothFlags[6] = (byte)(BossMusicWire.FlagVictory | BossMusicWire.FlagDragunTwo);
+            Check(!BossMusicWire.Valid(bothFlags, revision),
+                "victory and direct-switch flags cannot be combined");
+            byte[] unknownFlag = (byte[])playing.Clone();
+            unknownFlag[6] = 4;
+            Check(!BossMusicWire.Valid(unknownFlag, revision), "unknown play-frame flags are rejected");
             Check(!BossMusicWire.Valid(playing, 139), "old revision is rejected");
             byte[] bad = (byte[])playing.Clone();
             bad[5] = 9;

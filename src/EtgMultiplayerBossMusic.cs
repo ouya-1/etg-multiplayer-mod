@@ -13,6 +13,9 @@ namespace EtgMultiplayer
         // SwitchToBossMusic (start), EndBossMusic / EndBossMusicNoVictory (stop).
         private static readonly FieldInfo BossMusicVictoryStateField = AccessTools.Field(
             typeof(DungeonFloorMusicController), "m_isVictoryState");
+        // `SwitchToDragunTwo` 硬编码的事件名（decompiled/DungeonFloorMusicController.cs:170）。0xCF 的
+        // 播放帧要求名字非空，客机也只把它当日志值用（真正执行的是原生方法本身）。
+        private const string DragunTwoTrack = "Play_MUS_Boss_Theme_Dragun_02";
         private bool bossMusicHooksReady;
         private string bossMusicTrack = "";
         private bool bossMusicPlaying;
@@ -30,7 +33,12 @@ namespace EtgMultiplayer
         private int clientBossMusicOwnerId;
         private int bossMusicSendLogCount;
         private bool bossMusicVictoryEnding;
+        // #318/g2-direct-audio：这一帧"播放"是不是一次原生直接切曲（Dragun 二阶段），而不是普通曲目名。
+        private bool bossMusicDragunTwo;
         private bool clientBossMusicVictoryEnding;
+        private bool clientBossMusicDragunTwo;
+        // 客机侧上一次应用的是不是直接切曲，与曲目名一起参与幂等判据。
+        private bool bossMusicAppliedDragunTwo;
         private bool clientBossMusicAppliedPlaying;
         private string clientBossMusicAppliedTrack = "";
         private bool clientBossMusicHasApplied;
@@ -48,6 +56,10 @@ namespace EtgMultiplayer
                     postfix: new HarmonyMethod(hooks.GetMethod("BossMusicEndedPostfix")));
                 harmony.Patch(AccessTools.Method(typeof(DungeonFloorMusicController), "EndBossMusicNoVictory", new Type[0]),
                     postfix: new HarmonyMethod(hooks.GetMethod("BossMusicEndedPostfix")));
+                // #318/g2-direct-audio：Dragun 换阶段时原生绕开 SwitchToBossMusic 直接切曲
+                //（decompiled/DraGunController.cs:440/503），没有这一处钩子，主机切了、客机还停在前一首。
+                harmony.Patch(AccessTools.Method(typeof(DungeonFloorMusicController), "SwitchToDragunTwo", new Type[0]),
+                    postfix: new HarmonyMethod(hooks.GetMethod("BossMusicDragunTwoPostfix")));
                 bossMusicHooksReady = true;
                 LogBoth("Boss music authority hooks installed (host selects, client mirrors current state).");
             }
@@ -63,6 +75,8 @@ namespace EtgMultiplayer
             if (string.IsNullOrEmpty(bossMusicString)) return;
             plugin.bossMusicTrack = bossMusicString;
             plugin.bossMusicPlaying = true;
+            // A normal intro switch supersedes any earlier direct switch.
+            plugin.bossMusicDragunTwo = false;
             plugin.bossMusicOwnerId = 0;
             plugin.bossMusicRoomX = plugin.bossMusicRoomY = 0;
             AIActor actor = source == null ? null : source.GetComponent<AIActor>();
@@ -98,6 +112,22 @@ namespace EtgMultiplayer
             plugin.LogBoth("boss music host ended stops=" + plugin.bossMusicStops);
         }
 
+        // The native method posts a fixed track on GameManager's own object; the plugin only publishes
+        // that fact. The flag (not the literal name) is on the wire so the two ends cannot drift if the
+        // game ever changes which event this method posts.
+        public static void BossMusicDragunTwoPostfix(DungeonFloorMusicController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.bossMusicApplying || plugin.IsClient) return;
+            plugin.bossMusicTrack = DragunTwoTrack;
+            plugin.bossMusicPlaying = true;
+            plugin.bossMusicDragunTwo = true;
+            plugin.bossMusicStarts++;
+            plugin.bossMusicNextSendAt = 0f;
+            plugin.LogBoth("boss music host direct switch=DragunTwo track=" + DragunTwoTrack
+                + " starts=" + plugin.bossMusicStarts);
+        }
+
         private void TickBossMusic()
         {
             if (IsClient) { TickClientBossMusic(); return; }
@@ -110,7 +140,8 @@ namespace EtgMultiplayer
             if (++bossMusicSequence == 0) bossMusicSequence++;
             byte[] packet = BossMusicWire.Build(bossMusicPlaying ? BossMusicWire.Playing : BossMusicWire.Stopped,
                 bossMusicSequence, (ushort)Math.Max(0, Math.Min(65535, bossMusicOwnerId)),
-                bossMusicRoomX, bossMusicRoomY, bossMusicTrack, ProtocolRevision, bossMusicVictoryEnding);
+                bossMusicRoomX, bossMusicRoomY, bossMusicTrack, ProtocolRevision, bossMusicVictoryEnding,
+                bossMusicPlaying && bossMusicDragunTwo);
             if (packet != null && BossMusicWire.Valid(packet, ProtocolRevision))
             {
                 bool sent = BroadcastWorldPacket(packet);
@@ -141,6 +172,7 @@ namespace EtgMultiplayer
             clientBossMusicPlaying = packet[5] == BossMusicWire.Playing;
             clientBossMusicOwnerId = BitConverter.ToUInt16(packet, 12);
             clientBossMusicVictoryEnding = (packet[6] & BossMusicWire.FlagVictory) != 0;
+            clientBossMusicDragunTwo = (packet[6] & BossMusicWire.FlagDragunTwo) != 0;
             bossMusicClientPending = true;
             LogBoth("boss music client frame state=" + (clientBossMusicPlaying ? "play" : "stop")
                 + " track=" + clientBossMusicTrack + " seq=" + sequence + " owner=" + clientBossMusicOwnerId);
@@ -157,6 +189,7 @@ namespace EtgMultiplayer
             // state change may call into the native controller.
             bool unchanged = clientBossMusicPlaying == clientBossMusicAppliedPlaying
                 && string.Equals(clientBossMusicTrack, clientBossMusicAppliedTrack, StringComparison.Ordinal)
+                && clientBossMusicDragunTwo == bossMusicAppliedDragunTwo
                 && clientBossMusicHasApplied;
             if (unchanged) return;
             bossMusicApplying = true;
@@ -170,13 +203,19 @@ namespace EtgMultiplayer
                         emitter = state != null ? state.actor : null;
                     // Call the same native method the host used: it performs Stop_MUS_All, posts the
                     // track and sets m_overrideMusic so room music cannot immediately overwrite it.
-                    gm.DungeonMusicController.SwitchToBossMusic(clientBossMusicTrack,
-                        emitter != null ? emitter.gameObject : gameObject);
+                    // #318: a direct native switch posts on GameManager's own object and resets its
+                    // cooldown; replaying it as SwitchToBossMusic would use a different emitter and
+                    // leave the cooldown armed.
+                    if (clientBossMusicDragunTwo) gm.DungeonMusicController.SwitchToDragunTwo();
+                    else
+                        gm.DungeonMusicController.SwitchToBossMusic(clientBossMusicTrack,
+                            emitter != null ? emitter.gameObject : gameObject);
                     bossMusicClientApplies++;
                     // A 2D boss theme does not need a positional emitter, and the replica may not be
                     // registered yet when the first frame arrives. Record which emitter was used so a
                     // fallback is visible in the evidence instead of being mistaken for a lost frame.
                     LogBoth("boss music client apply track=" + clientBossMusicTrack
+                        + " direct=" + clientBossMusicDragunTwo
                         + " applies=" + bossMusicClientApplies
                         + " emitter=" + (emitter != null ? emitter.gameObject.name : "plugin-fallback")
                         + " owner=" + clientBossMusicOwnerId);
@@ -194,6 +233,7 @@ namespace EtgMultiplayer
                 bossMusicApplying = false;
                 clientBossMusicAppliedPlaying = clientBossMusicPlaying;
                 clientBossMusicAppliedTrack = clientBossMusicTrack;
+                bossMusicAppliedDragunTwo = clientBossMusicDragunTwo;
                 clientBossMusicHasApplied = true;
             }
         }
@@ -208,7 +248,10 @@ namespace EtgMultiplayer
             bossMusicNextSendAt = 0f;
             bossMusicStarts = bossMusicStops = 0;
             bossMusicVictoryEnding = false;
+            bossMusicDragunTwo = false;
             clientBossMusicVictoryEnding = false;
+            clientBossMusicDragunTwo = false;
+            bossMusicAppliedDragunTwo = false;
             bossMusicAppliedSequence = 0;
             clientBossMusicTrack = "";
             clientBossMusicPlaying = false;
