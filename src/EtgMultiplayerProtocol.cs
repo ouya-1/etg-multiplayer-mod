@@ -589,7 +589,12 @@ namespace EtgMultiplayer
         // `DraGunDeathController.SpawnBones` 自己投放，既不经过 HelmetController 也不经过
         // ExplosionDebrisLauncher，此前主机甩了、客机什么都没有。旧 147 端在 kind 白名单处整包拒收，
         // 不静默混跑。
-        public const byte Revision = 148;
+        // 149（2026-10-30：#318/room-customAmbient）：0xBB 记录里 +6 这 2 个保留位中的第一个改为
+        // 承载**源对象 Unity layer**（`0xFF` = 未携带，向后语义不变）。同一个集合里可能装着
+        // 仅以 layer 区分的多个作者特效（`VFX_Enemy_Collection` 里 layer 0 的手部 poof 与
+        // layer 22 的枪口闪光），此前客机按「集合 + override 位」必然判歧义、把整帧（含
+        // KindAmbient/KindFade）一起拒掉。旧 148 端在 +6 处要求全零，所以必须升版本，不静默混跑。
+        public const byte Revision = 149;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

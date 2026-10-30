@@ -16,11 +16,15 @@
   并由 `28984a40` 现构建跑了修前基线（主机无骨屑字段、客机 `recv=0`）。
   analyzer 仍有一项既有红（`intro/B particleMax>0`，修前同红），故 `issueClosureEligible=False`。
   详见 [dragun-spawnbones 记录](issue318-dragun-spawnbones-20261030.md)。
-- **顺带定位（0xBB，未修）**：客机 `KindAmbient`/`KindFade` 从来**没被应用过**。新增只读计数显示
-  主机濒死期 324 帧带 screen 记录，客机 `apply ok=79 … threw=1 screenAmbient=0 screenFade=0`，
-  抛出原文是 `VFX_Enemy_Collection` 同一集合里 layer 0 的手部 poof 与 layer 22 的枪口闪光被
-  `DragunIntroResources.Resolve` 判为歧义 —— `TryApplyDragunIntroFrame` 于是把**整条流**关掉，
-  同帧的屏幕记录一起丢。失败语义（整帧拒 vs 逐部件拒）是一次行为变更，需单独设计，本轮不动。
+- **`room-customAmbient`（已修）**：客机 `KindAmbient`/`KindFade` 此前**一帧都没应用过** ——
+  `VFX_Enemy_Collection` 同一集合里 layer 0 的手部 poof 与 layer 22 的枪口闪光被判歧义，
+  `TryApplyDragunIntroFrame` 把**整条流**关掉，同帧屏幕记录一起丢。修法是让 0xBB 记录 +6
+  承载**源 layer**（`0xFF` = 未携带，旧语义不变），客机按 layer 选中同一对象；协议 148 → 149。
+  原生双端两轮独立运行：客机 `apply ok=511/743 threw=0 screenAmbient=120/353`、
+  `ambientMin 0.5822 → ambientMax 0.9167`、`fadeMin 0.0`（修前 `0.605968` 恒定、`fadeMin 1.0`）。
+  详见 [room-ambient 记录](issue318-room-ambient-20261030.md)。
+- **仍未做**：`TryApplyDragunIntroFrame` 的失败语义仍是整帧全有或全无（本轮只把"必然歧义"变成
+  "能选中"）；`MetalGearRatIntroDoer` 写 `Dungeon.OverrideAmbientColor` 那一支未覆盖。
 - **静态排查（未勾）**：`boss-healthbar-jammed` 在原生 UI 侧**没有对应物**
   （`GameUIBossHealthController` / `BossCardUIController` 全不读 `IsBlackPhantom`），
   应按 `UNCOVERED(no-evidence)` 处理；`treadnaught` 尾气与舱盖确实未覆盖（副本 MonoBehaviour 被停用，

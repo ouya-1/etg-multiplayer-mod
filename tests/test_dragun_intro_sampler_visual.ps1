@@ -58,6 +58,9 @@ $mutations = @(
     @('particle-draw-rotation', 'Quaternion.Euler(part.AngleX, part.AngleY, part.Angle)', 'Quaternion.Euler(0f, 0f, part.Angle)', 'captured particle full orientation'),
     @('particle-zero-seed', 'effect.System.randomSeed = seed;', 'if (seed != 0) effect.System.randomSeed = seed;', 'pooled restart and zero seed'),
     @('particle-clock', 'effect.System.Pause(true);', 'effect.System.Play();', 'paused at authoritative age'),
+    @('sampler-layer', "part.Layer = layer >= 0 && layer < DragunIntroWire.NoLayer`n                            ? (byte)layer : DragunIntroWire.NoLayer;",
+        'part.Layer = DragunIntroWire.NoLayer;',
+        'the frame carries the sampled layer'),
     @('particle-visibility', 'part.Flags = (byte)((renderer.enabled && effect.activeInHierarchy) ? 1 : 0);',
         'part.Flags = 0;', 'captured particle visible')
 )

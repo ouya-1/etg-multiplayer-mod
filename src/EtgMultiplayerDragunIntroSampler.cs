@@ -82,6 +82,11 @@ namespace EtgMultiplayer
                         part.SpriteScaleX = plain.scale.x;
                         part.SpriteScaleY = plain.scale.y;
                         part.Height = plain.HeightOffGround;
+                        // #318/room-customAmbient: carry the authored layer so the client can pick
+                        // the exact effect out of a collection that holds several of them.
+                        int layer = plain.gameObject.layer;
+                        part.Layer = layer >= 0 && layer < DragunIntroWire.NoLayer
+                            ? (byte)layer : DragunIntroWire.NoLayer;
                         Color32 color = plain.color;
                         part.R = color.r;
                         part.G = color.g;
@@ -166,6 +171,9 @@ namespace EtgMultiplayer
             part.SpriteScaleX = 0f;
             part.SpriteScaleY = 0f;
             part.Height = 0f;
+            int layer = effect.layer;
+            part.Layer = layer >= 0 && layer < DragunIntroWire.NoLayer
+                ? (byte)layer : DragunIntroWire.NoLayer;
             part.Age = age;
             part.Seed = system.randomSeed;
             parts.Add(part);

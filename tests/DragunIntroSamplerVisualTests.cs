@@ -221,6 +221,11 @@ public static class DragunIntroSamplerVisualTests
         collections[name] = cached;
         return cached;
     }
+    static VFXPool Rooted(GameObject root)
+    {
+        return new VFXPool { effects = new[] { new VFXComplex {
+            effects = new[] { new VFXObject { effect = root } } } } };
+    }
     static tk2dSprite Sprite(GameObject go, string collection, int spriteId)
     {
         var sprite = new tk2dSprite { gameObject = go, Collection = Collection(collection), spriteId = spriteId };
@@ -330,6 +335,7 @@ public static class DragunIntroSamplerVisualTests
         // Disposal is idempotent.
         visual.Dispose();
         visual.Dispose();
+        LayerSelection();
         ParticleRoundtrip();
         ScreenWindow();
 
@@ -415,6 +421,51 @@ public static class DragunIntroSamplerVisualTests
         RenderSettings.ambientLight = new Color(.5f, .5f, .5f, 1f);
         Pixelator.Instance.fade = 1f;
         Pixelator.Instance.FadeColor = Color.white;
+    }
+
+    // #318/room-customAmbient: the two authored effects that share VFX_Enemy_Collection differ only
+    // in layer; the client must draw the one the host sampled, and must not lose the frame.
+    static void LayerSelection()
+    {
+        var actor = Prefab();
+        var poofGo = new GameObject("VFX_DraGun_IntroHandPoofRight");
+        poofGo.layer = 0;
+        var poof = Sprite(poofGo, "VFX_Enemy_Collection", 442);
+        var glockGo = new GameObject("VFX_DraGun_GlockFront_Muzzleflash");
+        glockGo.layer = 22;
+        var glock = Sprite(glockGo, "VFX_Enemy_Collection", 442);
+        glock.Collection = poof.Collection;
+        var animator = actor.GetComponent<AIAnimator>();
+        VFXPool poofPool = Rooted(poofGo);
+        VFXPool glockPool = Rooted(glockGo);
+        // Live roots are native pool instances, not declared prefabs (same contract the
+        // "declared particle prefab is not a live particle" check pins).
+        poofPool.spawned.Add(poofGo);
+        glockPool.spawned.Add(glockGo);
+        animator.OtherVFX.Add(new NamedVFXPool { vfxPool = poofPool });
+        animator.OtherVFX.Add(new NamedVFXPool { vfxPool = glockPool });
+        var resources = new DragunIntroResources(actor);
+        var sampler = new DragunIntroSampler(resources.DeclaredParticles);
+        var assembler = new DragunIntroWire.Assembler(9);
+        var visual = new DragunIntroVisual(9, resources);
+        var frame = assembler.Accept(DragunIntroWire.Encode(
+            sampler.Sample(9, resources.LiveRoots(), false), WireProtocol.Revision)[0], WireProtocol.Revision);
+        int staged = 0;
+        foreach (var part in frame.Parts) if (part.Layer == 22) staged++;
+        Check(staged == 1, "the frame carries the sampled layer, not the collection default");
+        visual.Apply(frame);
+        // Each mirrored sprite is staged on its own GameObject whose layer is copied from the
+        // resource the client resolved - so layer 22 existing at all proves the layer-selected
+        // resolution was used instead of the ambiguous-collection refusal.
+        int drawnAt22 = 0, drawnAt0 = 0;
+        foreach (var go in GameObject.created)
+        {
+            if (!go.name.StartsWith("EtgmDragunIntroSprite_9_")) continue;
+            if (go.layer == 22) drawnAt22++;
+            else if (go.layer == 0) drawnAt0++;
+        }
+        Check(drawnAt22 == 1 && drawnAt0 == 1,
+            "both effects in the shared collection are drawn on their own layers");
     }
 
     static void ParticleRoundtrip()

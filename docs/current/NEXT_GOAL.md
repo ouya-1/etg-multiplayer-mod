@@ -26,8 +26,11 @@
 `SwitchToDragunTwo`）与 `dragun-spawnbones-debris`（0xD3 第三类 kind，协议 148）都有双端原生窗。
 详见 [g2-direct-audio](issue318-g2-direct-audio-20261030.md)、
 [dragun-spawnbones](issue318-dragun-spawnbones-20261030.md)。
-下一张：#332/#318 剩余四项（room-customAmbient / boss-healthbar-jammed / treadnaught 两项；jammed-replica-body-parts
-前提不成立）→ 回 #371/#370 补逐项判据，再回 #369 补齐（旧六通道归并、Boss 子件挂点、19 个 PARTIAL）；
+10-30 续六：#318 `room-customAmbient` 已修——0xBB 记录 +6 承载源 layer（协议 149），客机终于应用了
+KindAmbient/KindFade：双端两轮 `ambientMin 0.5822 → ambientMax 0.9167`、`fadeMin 0.0`，
+而修前客机 `screenAmbient=0` 恒定。见 [room-ambient](issue318-room-ambient-20261030.md)。
+下一张：#318 剩余三项（boss-healthbar-jammed 静态已判「原生无对应物」、treadnaught 尾气/舱盖确未覆盖；
+jammed-replica-body-parts 前提不成立）→ 回 #371/#370 补逐项判据，再回 #369 补齐；
 #21 暂缓。
 
 ## 2026-10-28（当前）：用户要求**暂停 Goal**；#355 已收口，#382 留下 WIP

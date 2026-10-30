@@ -14,6 +14,8 @@ namespace EtgMultiplayer
         public const int HeaderSize = 20, RecordSize = 64, PerPacket = 17, MaxParts = 255;
         public const byte End = 1;
         public const byte KindSprite = 0, KindParticle = 1;
+        // Record byte +6 was reserved-zero in every earlier revision; it now carries Layer.
+        public const byte NoLayer = 0xFF;
         // #92 G1: the near-death conversion's native screen state (white flash and the
         // crackton ambient lift) is not carried by any other lane, so it rides this one.
         // Both records are scalar snapshots of host-native state (no gameplay data):
@@ -41,6 +43,12 @@ namespace EtgMultiplayer
             public float Age;
             public uint Seed;
             public float AngleX, AngleY, ScaleZ = 1f;
+            // #318/room-customAmbient: the source object's Unity layer. It is the one identity that
+            // separates two authored effects sharing a collection *and* a spriteId
+            // (VFX_Enemy_Collection holds the intro hand poof on layer 0 and the Glock muzzleflash
+            // on layer 22), so the client can resolve the exact object the host sampled.
+            // 0xFF means "not carried" and keeps the old collection-level resolution.
+            public byte Layer = NoLayer;
         }
         public sealed class Frame
         {
@@ -92,6 +100,7 @@ namespace EtgMultiplayer
                         Array.Copy(BitConverter.GetBytes(p.AngleY), 0, packet, at + 56, 4);
                         Array.Copy(BitConverter.GetBytes(p.ScaleZ), 0, packet, at + 60, 4);
                     }
+                    packet[at + 6] = p.Layer;
                     packet[at + 48] = p.R; packet[at + 49] = p.G;
                     packet[at + 50] = p.B; packet[at + 51] = p.A;
                 }
@@ -121,7 +130,8 @@ namespace EtgMultiplayer
                     return false;
                 ushort sprite = BitConverter.ToUInt16(packet, at + 4);
                 if (!ids.Add(BitConverter.ToUInt16(packet, at)) || (packet[at + 2] & ~31) != 0
-                    || BitConverter.ToUInt16(packet, at + 6) != 0
+                    || (packet[at + 6] != NoLayer && packet[at + 6] > 31)
+                    || packet[at + 7] != 0
                     || BitConverter.ToUInt32(packet, at + 8) == 0) return false;
                 if (kind == KindParticle
                     && (sprite != 0 || !Finite(BitConverter.ToSingle(packet, at + 36))
@@ -192,7 +202,8 @@ namespace EtgMultiplayer
                             Seed = chunk[at + 3] == KindParticle ? BitConverter.ToUInt32(chunk, at + 40) : 0u,
                             AngleX = BitConverter.ToSingle(chunk, at + 52), AngleY = BitConverter.ToSingle(chunk, at + 56),
                             ScaleZ = chunk[at + 3] == KindParticle ? BitConverter.ToSingle(chunk, at + 60) : 1f,
-                            R = chunk[at + 48], G = chunk[at + 49], B = chunk[at + 50], A = chunk[at + 51] };
+                            R = chunk[at + 48], G = chunk[at + 49], B = chunk[at + 50], A = chunk[at + 51],
+                            Layer = chunk[at + 6] };
                     }
                 applied = incoming;
                 ended = (packet[5] & End) != 0;

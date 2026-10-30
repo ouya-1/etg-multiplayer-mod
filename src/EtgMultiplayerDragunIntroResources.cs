@@ -161,11 +161,20 @@ namespace EtgMultiplayer
             if (!resources.TryGetValue(part.Collection, out entries))
                 throw new InvalidOperationException("Dragun resource not declared");
             Resource found = null;
+            int matched = 0;
             foreach (Resource candidate in entries)
             {
                 tk2dSprite source = candidate.Source;
                 if (source == null || source.renderer == null) continue;
                 if (source.usesOverrideMaterial != ((part.Flags & 16) != 0)) continue;
+                // #318/room-customAmbient: one collection can hold several authored effects that
+                // differ only in layer (VFX_Enemy_Collection carries the intro hand poof on layer 0
+                // and the Glock muzzleflash on layer 22). The frame now carries the host's layer, so
+                // the client resolves exactly the object that was sampled instead of rejecting the
+                // whole frame as "material or layer ambiguous".
+                if (part.Layer != DragunIntroWire.NoLayer && source.gameObject.layer != part.Layer)
+                    continue;
+                matched++;
                 // #318/room-customAmbient 取证：一条 0xBB 帧里只要有一个部件被这个方法拒掉，
                 // 整帧都不会应用（TryApplyDragunIntroFrame 直接放弃这个流），同帧的
                 // KindAmbient/KindFade 也一起没了。所以这条抛出的原文要带上"是谁、为什么"。
@@ -182,6 +191,12 @@ namespace EtgMultiplayer
                         + "/override=" + (source.usesOverrideMaterial ? 1 : 0));
                 found = candidate;
             }
+            // Only when the frame actually named a layer: a legacy/particle record with no layer keeps
+            // the old "sprite resource unavailable" outcome instead of inventing a new failure.
+            if (matched == 0 && part.Layer != DragunIntroWire.NoLayer)
+                throw new InvalidOperationException("Dragun resource layer not declared: layer=" + part.Layer
+                    + " collection=" + (entries[0] == null || entries[0].Collection == null
+                        ? "-" : entries[0].Collection.name));
             if (found == null || found.Collection == null || found.Collection.spriteDefinitions == null
                 || part.Sprite >= found.Collection.spriteDefinitions.Length
                 || found.Collection.spriteDefinitions[part.Sprite] == null)

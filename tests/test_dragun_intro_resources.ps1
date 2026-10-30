@@ -25,6 +25,8 @@ $mutations = @(
     @('purevisual', 'if (!ParticlePrefabSafe(renderer.gameObject))', 'if (false)', 'not a pure visual'),
     @('declared', 'if (!resources.TryGetValue(part.Collection, out entries))', 'if (false) entries = entries;', 'resource not declared'),
     @('ambiguous', 'if (!object.ReferenceEquals(prior.Collection, collection))', 'if (false)', 'collection identity ambiguous'),
+    @('layer-filter', 'if (part.Layer != DragunIntroWire.NoLayer && source.gameObject.layer != part.Layer)',
+        'if (false)', 'Dragun material or layer ambiguous'),
     @('prefab-not-live', 'foreach (GameObject particle in liveParticles)', 'foreach (GameObject particle in particles)',
         'declared particle prefab is not a live particle')
 )

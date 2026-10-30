@@ -186,8 +186,13 @@ public static class DragunIntroResourcesTests
         actor.gameObject.components.Add(new AIAnimator());
         return actor;
     }
-    static DragunIntroWire.Part Part(string collectionName, byte flags = 0, ushort sprite = 0)
-    { return new DragunIntroWire.Part { Collection = BossChildrenWire.Key(collectionName), Flags = flags, Sprite = sprite }; }
+    static DragunIntroWire.Part Part(string collectionName, byte flags = 0, ushort sprite = 0, int layer = -1)
+    {
+        DragunIntroWire.Part part = new DragunIntroWire.Part {
+            Collection = BossChildrenWire.Key(collectionName), Flags = flags, Sprite = sprite };
+        if (layer >= 0) part.Layer = (byte)layer;
+        return part;
+    }
     public static void Main()
     {
         try { Run(); }
@@ -232,6 +237,27 @@ public static class DragunIntroResourcesTests
         var poofResolved = resources.Resolve(Part("VFX_Enemy_Collection", 0, 442));
         Check(poofResolved != null && poofResolved.Collection.name == "VFX_Enemy_Collection",
             "intro hand-poof reachable via AIAnimator.OtherVFX");
+
+        // #318/room-customAmbient: one collection holding two authored effects that differ ONLY in
+        // layer is no longer "ambiguous" once the frame carries the host's layer - the client picks
+        // exactly the object that was sampled. Without a layer on the record the old refusal stays.
+        var glock = Sprite("VFX_Enemy_Collection", 442);
+        // Same collection *instance* (a second instance is refused as an ambiguous identity), same
+        // spriteId, only the layer differs - exactly the shape VFX_Enemy_Collection ships with.
+        glock.Collection = poof.Collection;
+        glock.gameObject.layer = 22;
+        animator.OtherVFX.Add(new NamedVFXPool { name = "GlockFront", vfxPool = Pool(glock) });
+        resources = new DragunIntroResources(actor);
+        Reject(delegate { resources.Resolve(Part("VFX_Enemy_Collection", 0, 442)); },
+            "Dragun material or layer ambiguous");
+        var layeredPoof = resources.Resolve(Part("VFX_Enemy_Collection", 0, 442, 0));
+        Check(layeredPoof != null && object.ReferenceEquals(layeredPoof.Source, poof),
+            "layer selects the sampled effect out of a shared collection");
+        var layeredGlock = resources.Resolve(Part("VFX_Enemy_Collection", 0, 442, 22));
+        Check(layeredGlock != null && object.ReferenceEquals(layeredGlock.Source, glock),
+            "layer selects the other effect in the same collection and spriteId");
+        Reject(delegate { resources.Resolve(Part("VFX_Enemy_Collection", 0, 442, 7)); },
+            "Dragun resource layer not declared");
 
         // Death pools and static body are outside this lane's ownership.
         var death = Sprite("VFX_Death_Collection", 1);

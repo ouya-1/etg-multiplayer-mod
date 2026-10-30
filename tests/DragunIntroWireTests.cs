@@ -60,6 +60,24 @@ public static class DragunIntroWireTests
             byte[] packet = Encode(1)[0]; packet[offset] ^= 128;
             Check(!DragunIntroWire.Valid(packet, revision), "header or reserved corruption");
         }
+        // #318/room-customAmbient: record byte +6 now carries the source layer; anything above the
+        // engine's 32 layers (and the still-reserved +7) is refused, and the layer round trips.
+        byte[] badLayer = Encode(1)[0];
+        badLayer[DragunIntroWire.HeaderSize + 6] = 32;
+        Check(!DragunIntroWire.Valid(badLayer, revision), "layer above the engine range is refused");
+        byte[] reservedLoose = Encode(1)[0];
+        reservedLoose[DragunIntroWire.HeaderSize + 7] = 1;
+        Check(!DragunIntroWire.Valid(reservedLoose, revision), "record reserved byte stays zero");
+        var layered = new DragunIntroWire.Assembler(0);
+        var layeredFrame = Frame(1);
+        layeredFrame.Parts[0].Layer = 22;
+        var layeredPackets = DragunIntroWire.Encode(layeredFrame, revision);
+        var layeredBack = layered.Accept(layeredPackets[0], revision);
+        Check(layeredBack != null && layeredBack.Parts[0].Layer == 22, "source layer round trips");
+        var noLayer = new DragunIntroWire.Assembler(0);
+        var noLayerBack = noLayer.Accept(Encode(1)[0], revision);
+        Check(noLayerBack != null && noLayerBack.Parts[0].Layer == DragunIntroWire.NoLayer,
+            "absent layer decodes as NoLayer");
         byte[] flags = Encode(1)[0]; flags[22] = 32;
         Check(!DragunIntroWire.Valid(flags, revision), "unknown sprite flag");
         byte[] zeroCollection = Encode(1)[0]; Array.Clear(zeroCollection, 28, 4);
