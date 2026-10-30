@@ -304,8 +304,12 @@ public sealed class DropInfoVisualHarness : BaseUnityPlugin
         yield return YieldSeconds(2.5f);
         Note("SOURCE " + sceneSource + " " + SourceReadings());
         if (!WaitPanelDrawnUpTo(8f)) yield break;
+        // #375 读数口径：候选列表与卡片必须**同一次扫描**读。上一版先读候选、1.6 s 后才读卡片，
+        // 产品 20 Hz 会重扫，两次之间候选可能换了人，于是出现「候选首项 MetalSkin、卡片印别的」的假矛盾。
+        // 这里在读卡片的同时再取一次候选，两行都是同一时刻的事实。
+        Note("SOURCE-PANEL " + sceneSource + " " + PanelStateText() + " " + OutlineStateText()
+            + " atPanel=" + SourceReadings());
         yield return CaptureBurst(sceneSource);
-        Note("SOURCE-PANEL " + sceneSource + " " + PanelStateText() + " " + OutlineStateText());
         // 走开再回来：离开 2.5f 后提示必须清掉（不是永久粘住）。
         Vector2 away = player.CenterPosition + new Vector2(12f, 0f);
         player.WarpToPoint(away, false, true);
@@ -336,6 +340,24 @@ public sealed class DropInfoVisualHarness : BaseUnityPlugin
         return text.Append(']').ToString();
     }
 
+    // 候选列表里的 `name` 是 prefab 名（`MetalSkin`），卡片印的是**显示名**（`Potion of Lead Skin`）。
+    // 两者不是一回事：只读候选名会让人以为「卡片印的不是选中那件」。这里把选中项的显示名一并读出来。
+    private string SelectedDisplayName()
+    {
+        IList list = FieldObject("pickupHighlightCandidates") as IList;
+        if (list == null || list.Count == 0) return "-";
+        int index = Field<int>("pickupHighlightSelection");
+        if (index < 0 || index >= list.Count) return "-";
+        object entry = list[index];
+        PickupObject typed = Value<object>(entry, "pickup") as PickupObject;
+        if (typed == null) return "-";
+        try
+        {
+            return typed.EncounterNameOrDisplayName + "(" + typed.PickupObjectId + ")";
+        }
+        catch (Exception) { return "?"; }
+    }
+
     private string SourceReadings()
     {
         return "srcGround=" + Field<long>("pickupHighlightGroundSeen")
@@ -344,7 +366,7 @@ public sealed class DropInfoVisualHarness : BaseUnityPlugin
             + " hitPedestal=" + Field<long>("pickupHighlightPedestalHits")
             + " hitShop=" + Field<long>("pickupHighlightShopHits")
             + " hitChildGun=" + Field<long>("pickupHighlightChildGunHits")
-            + " candidates=" + CandidateCount() + " " + CandidateList();
+            + " candidates=" + CandidateCount() + " selectedName=" + SelectedDisplayName() + " " + CandidateList();
     }
 
     // 奖励台：原生 RewardPedestal.Spawn（decompiled/RewardPedestal.cs:111-122）+ 它自己 RegisterInteractable；
