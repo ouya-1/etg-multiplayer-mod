@@ -27,6 +27,12 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<int, DragunIntroStream> dragunIntroStreams = new Dictionary<int, DragunIntroStream>();
         private int dragunIntroStreamsDropped;
+        // #318/room-customAmbient：0xBB 收到的帧被**应用**了多少次、被哪一层拒了多少次。
+        // `clientParts` 读的是收到的 Frame，应用与否看不见；不记这一组，通道"活着"和
+        // "画面真的变了"就分不开。
+        private int dragunIntroApplyOk, dragunIntroApplyActorMissing, dragunIntroApplyWrongActor,
+            dragunIntroApplyResourceMissing, dragunIntroApplyRoomMiss, dragunIntroApplySameSeq,
+            dragunIntroApplyThrew, dragunIntroScreenAmbient, dragunIntroScreenFade;
 
         // Host: publish one assembled frame. The frame is already built by the
         // capture sampler from authored identities; this method only transports it.
@@ -77,9 +83,28 @@ namespace EtgMultiplayer
             }
         }
 
+        private void LogDragunIntroApply()
+        {
+            if (dragunIntroApplyLogAt > Time.unscaledTime) return;
+            dragunIntroApplyLogAt = Time.unscaledTime + 10f;
+            LogBoth("dragun-intro apply ok=" + dragunIntroApplyOk
+                + " sameSeq=" + dragunIntroApplySameSeq
+                + " actorMissing=" + dragunIntroApplyActorMissing
+                + " wrongActor=" + dragunIntroApplyWrongActor
+                + " resourceMissing=" + dragunIntroApplyResourceMissing
+                + " roomMiss=" + dragunIntroApplyRoomMiss
+                + " threw=" + dragunIntroApplyThrew
+                + " screenAmbient=" + dragunIntroScreenAmbient
+                + " screenFade=" + dragunIntroScreenFade
+                + " dropped=" + dragunIntroStreamsDropped);
+        }
+
+        private float dragunIntroApplyLogAt;
+
         private void TickDragunIntroStreams()
         {
             if (!IsClient) return;
+            LogDragunIntroApply();
             if (dragunIntroStreams.Count == 0) return;
             GameManager gameManager = GameManager.Instance;
             foreach (KeyValuePair<int, DragunIntroStream> entry in dragunIntroStreams)
@@ -126,21 +151,27 @@ namespace EtgMultiplayer
         {
             if (stream.Closed || stream.Frame == null || stream.Frame.Ended
                 || Time.unscaledTime > stream.FreshUntil || IsEnemyTombstoned(id)) return false;
+            // The counter sits on its own line so the existing mutation target
+            // (`if (stream.LastDrawnSequence == stream.Frame.Sequence) return false;`) stays
+            // byte-identical in tests/test_dragun_intro_transport.ps1.
+            if (stream.LastDrawnSequence == stream.Frame.Sequence) dragunIntroApplySameSeq++;
             if (stream.LastDrawnSequence == stream.Frame.Sequence) return false;
             AIActor actor;
-            if (!TryGetBossChildrenActor(id, out actor) || actor == null) return false;
-            if (actor.GetComponent<DraGunIntroDoer>() == null && actor.GetComponent<DraGunController>() == null) return false;
+            if (!TryGetBossChildrenActor(id, out actor) || actor == null) { dragunIntroApplyActorMissing++; return false; }
+            if (actor.GetComponent<DraGunIntroDoer>() == null && actor.GetComponent<DraGunController>() == null) { dragunIntroApplyActorMissing++; return false; }
             GameManager gameManager = GameManager.Instance;
             if (gameManager == null || gameManager.PrimaryPlayer == null) return false;
             EnemyState state;
             if (!enemyStates.TryGetValue(id, out state) || state.actor != actor
-                || !DragunIntroReplicaInRoom(state, gameManager.PrimaryPlayer.CurrentRoom)) return false;
+                || !DragunIntroReplicaInRoom(state, gameManager.PrimaryPlayer.CurrentRoom))
+            { dragunIntroApplyRoomMiss++; return false; }
             // Reject actor replacement: the lane binds to one actor instance.
             if (stream.Actor == null) stream.Actor = actor;
             else if (!object.ReferenceEquals(stream.Actor, actor))
             {
                 stream.Closed = true;
                 DisposeDragunIntroView(stream);
+                dragunIntroApplyWrongActor++;
                 return false;
             }
             if (stream.World == null) stream.World = gameManager.Dungeon;
@@ -148,10 +179,10 @@ namespace EtgMultiplayer
             if (stream.View == null)
             {
                 AIActor prefab = ResolveEnemyResourcePrefab(actor.EnemyGuid) as AIActor;
-                if (prefab == null) return false;
+                if (prefab == null) { dragunIntroApplyResourceMissing++; return false; }
                 DragunIntroResources resources;
                 try { resources = new DragunIntroResources(prefab); }
-                catch (InvalidOperationException) { return false; }
+                catch (InvalidOperationException) { dragunIntroApplyResourceMissing++; return false; }
                 stream.View = new DragunIntroVisual(stream.Frame.Enemy, resources);
                 // #92 G1: the authoritative 0xAF death view owns Pixelator during the death
                 // sequence; the near-death lane yields instead of fighting it for the fade.
@@ -161,13 +192,21 @@ namespace EtgMultiplayer
             {
                 stream.View.Apply(stream.Frame);
             }
-            catch (InvalidOperationException)
+            catch (Exception error)
             {
                 stream.Closed = true;
                 DisposeDragunIntroView(stream);
+                dragunIntroApplyThrew++;
+                LogBoth("dragun-intro apply threw: " + error.Message);
                 return false;
             }
             stream.LastDrawnSequence = stream.Frame.Sequence;
+            dragunIntroApplyOk++;
+            for (int i = 0; i < stream.Frame.Parts.Length; i++)
+            {
+                if (stream.Frame.Parts[i].Kind == DragunIntroWire.KindAmbient) dragunIntroScreenAmbient++;
+                else if (stream.Frame.Parts[i].Kind == DragunIntroWire.KindFade) dragunIntroScreenFade++;
+            }
             return true;
         }
 
@@ -184,6 +223,9 @@ namespace EtgMultiplayer
         private void ClearDragunIntroStreams()
         {
             if (dragunIntroStreams.Count == 0) { dragunIntroStreamsDropped = 0; return; }
+            dragunIntroApplyOk = dragunIntroApplySameSeq = dragunIntroApplyActorMissing =
+                dragunIntroApplyWrongActor = dragunIntroApplyResourceMissing = dragunIntroApplyRoomMiss =
+                dragunIntroApplyThrew = dragunIntroScreenAmbient = dragunIntroScreenFade = 0;
             foreach (KeyValuePair<int, DragunIntroStream> entry in dragunIntroStreams)
                 DisposeDragunIntroView(entry.Value);
             dragunIntroStreams.Clear();

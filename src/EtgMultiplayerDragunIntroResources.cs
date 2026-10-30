@@ -166,11 +166,20 @@ namespace EtgMultiplayer
                 tk2dSprite source = candidate.Source;
                 if (source == null || source.renderer == null) continue;
                 if (source.usesOverrideMaterial != ((part.Flags & 16) != 0)) continue;
+                // #318/room-customAmbient 取证：一条 0xBB 帧里只要有一个部件被这个方法拒掉，
+                // 整帧都不会应用（TryApplyDragunIntroFrame 直接放弃这个流），同帧的
+                // KindAmbient/KindFade 也一起没了。所以这条抛出的原文要带上"是谁、为什么"。
                 if (found != null && (found.Source.gameObject.layer != source.gameObject.layer
                     || found.Source.SortingOrder != source.SortingOrder
                     || found.Source.ignoresTiltworldDepth != source.ignoresTiltworldDepth
                     || (source.usesOverrideMaterial && found.Source.renderer.sharedMaterial != source.renderer.sharedMaterial)))
-                    throw new InvalidOperationException("Dragun material or layer ambiguous");
+                    throw new InvalidOperationException("Dragun material or layer ambiguous: collection="
+                        + found.Collection.name + " sprite=" + part.Sprite
+                        + " a=" + found.Source.gameObject.name + "@" + found.Source.gameObject.layer
+                        + "/" + found.Source.SortingOrder + "/" + found.Source.ignoresTiltworldDepth
+                        + " b=" + source.gameObject.name + "@" + source.gameObject.layer
+                        + "/" + source.SortingOrder + "/" + source.ignoresTiltworldDepth
+                        + "/override=" + (source.usesOverrideMaterial ? 1 : 0));
                 found = candidate;
             }
             if (found == null || found.Collection == null || found.Collection.spriteDefinitions == null

@@ -74,38 +74,50 @@ REVISION_SYNC_OK revision=148 checks=9
 走既有 Dragun 原生 wrapper（`tests/test_boss_presentation_dragun_native.ps1`，
 cases = intro,combat,near-death,death），同一套 fixture / seed / 观察窗，只换候选 DLL。
 
-**没有单独跑"修前"基线。** 骨屑在本改动之前根本不在 0xD3 通道里，#92 各 lane 报的就是
-`UNCOVERED(product-gap:dragun-spawnbones-debris)`，所以"修前"是通道缺失，不是一个可测读数。
-下面三行是同一份候选在实现过程中的实测，逐行是当时**产品自己**打印的：
+用 `28984a40`（#375 之后、本改动之前的提交）现构建的产品跑**同一套** fixture 作为修前基线 ——
+那一版里 `DEATH-DROP` 行连 `bonesCaptured/bonesReplay` 这两个字段都还没有，因为骨屑根本不在通道里：
 
-| 轮 | 产品状态 | 主机 `DEATH-DROP bones` / probe | 客机 `DEATH-DROP-CLIENT` |
+| 轮 | 产品 | 主机 `DEATH-DROP` | 客机 `DEATH-DROP-CLIENT` |
 |---|---|---|---|
-| 第 1 轮 | 有钩子、无 id 表 | `probe id=-1 dying=True scanned=0 fresh=0 matched=0 captured=0` | `recv=0` |
-| 第 2 轮 | 有 id 表、按原名匹配 | `probe id=0 dying=True scanned=… matched=0 captured=0`（钩到了、id 有了、名字对不上） | `recv=0` |
-| **修后**（本轮，`94458bfe18e36c4f…`） | 前缀匹配 + 立即 flush | `id=0 captured=5/5/2/1/1`，累计 `totalCaptured=14 totalSent=14` | `recv=14 replay=14 missing=0 dropped=0 invalid=0 … bonesReplay=14 bonesMissing=0` |
+| **修前** | 由 `28984a40`（#375 之后、本改动之前的提交）现构建，`b445b9785c4cabd3…`（`150541`） | `captured=0 sent=0 …`（无骨屑字段） | `recv=0 replay=0 missing=0 …` |
+| **修后** | `111fa3bd6ca4be16…`（`152758`，已提交候选 + 0xBB 只读计数） | `id=0 captured=5/3/2/2/1`，累计 `totalCaptured=13 totalSent=13` | `recv=13 replay=13 missing=0 dropped=0 invalid=0 … bonesReplay=13 bonesMissing=0` |
 
-修后这一轮（`build/goal-20261030/issue318/native-318-audit-20261030-143811/`）主机侧原文：
+实现过程中另外两轮（同一候选的不同中间态，产品自己打印的）说明了这条通道的两个真实前提：
+
+| 中间态 | 主机 probe | 客机 |
+|---|---|---|
+| 有钩子、无 id 表 | `id=-1 dying=True scanned=0 fresh=0 matched=0 captured=0` | `recv=0` |
+| 有 id 表、按原名匹配 | `id=0 dying=True … matched=0 captured=0`（钩到了、id 有了、名字对不上） | `recv=0` |
+
+修后这一轮（`build/goal-20261030/issue318/native-318-audit-20261030-152758/`）主机侧原文：
 
 ```
-DEATH-DROP capture first kind=spawnbones frame=5890
+DEATH-DROP capture first kind=spawnbones frame=5822
 DEATH-DROP bones id=0 captured=5 totalCaptured=5 totalSent=5
-death-drop spawnbones probe id=0 dying=True scanned=10 fresh=5 matched=5 captured=5
-DEATH-DROP bones id=0 captured=5 totalCaptured=10 totalSent=10
+death-drop spawnbones probe id=0 dying=True scanned=46 fresh=5 matched=5 captured=5
+DEATH-DROP bones id=0 captured=3 totalCaptured=8 totalSent=8
+DEATH-DROP bones id=0 captured=2 totalCaptured=10 totalSent=10
 DEATH-DROP bones id=0 captured=2 totalCaptured=12 totalSent=12
 DEATH-DROP bones id=0 captured=1 totalCaptured=13 totalSent=13
-DEATH-DROP bones id=0 captured=1 totalCaptured=14 totalSent=14
 ```
+
+（`scanned` 是本帧 `AllDebris` 的全量、`fresh` 是差集。每次死亡 `SpawnBones` 被调用 5 次
+——finger×2、neck×2、skull×1，每次 `Random.Range(3,6)` / `Range(1,3)` / 1 ——
+所以 13 这个数逐轮会在 10–14 之间摆动，是原生随机量，不是丢包。）
 
 客机侧原文（同轮）：
 
 ```
 boss children death retained id=0 replica=True advanced=0
 boss death view first frame id=0 sequence=1
-DEATH-DROP-CLIENT tc=585051046 recv=14 replay=14 missing=0 dropped=0 invalid=0 … bonesReplay=14 bonesMissing=0
+DEATH-DROP-CLIENT tc=588037000 recv=13 replay=13 missing=0 dropped=0 invalid=0 … bonesReplay=13 bonesMissing=0
 ```
 
-两端 14 对 14、missing=0：主机甩了多少块、客机就用**本端同一 prefab** 重放了多少块，
+两端 13 对 13、missing=0：主机甩了多少块、客机就用**本端同一 prefab** 重放了多少块，
 名字哈希一致（不一致会进 `bonesMissing`）。
+
+修前基线（`150541`，`28984a40` 现构建）同一 fixture：主机行里连 `bonesCaptured` 字段都没有，
+客机 `recv=0 replay=0`。
 
 ## 验收边界（不勾选）
 
@@ -118,20 +130,66 @@ DEATH-DROP-CLIENT tc=585051046 recv=14 replay=14 missing=0 dropped=0 invalid=0 �
   `dragun-spawnbones-debris` 这一项。
 - 高级体（`AdvancedDraGunDeathController`）只有两块骨，代码按同一判据走，但本轮原生窗跑的是
   普通枪龙，**高级体这一支没有原生证据**，按未覆盖记。
+- 顺带量到一条**与本改动无关的既有缺口**（修前、修后两版读数完全相同，属 0xBB 车道而非 0xD3）：
+  客机 `clientNearDeath` 两条判据在修前 DLL 上同样是红的 ——
+  `the native near-death white flash reached the client: fadeMin=1`、
+  `the crackton ambient lift reached the client: min=0.605968237 max=0.605968237`，
+  而主机同一轮 `ambientBefore=0.5789 ambientAfter=0.9200`、`fadeMin=0.0`。
+  本轮把加上了只读计数，**定位到了根因**（下一节）。`0xBB` 车道的修复不在本项范围内。
+
+## 顺带定位：0xBB 整帧被一个部件拖死（#318 `room-customAmbient` 的前置）
+
+主机侧确实在发：新增只读计数 `dragun-intro host screenFrames=… maxParts=4`（濒死窗口内 324 帧带
+screen 记录，帧里 4 个部件 = 2 精灵 + `KindAmbient` + `KindFade`）。
+客机侧收到的帧也一直在：`clientParts` 濒死期恒为 1（汇编后的 `Frame.Parts` 长度，
+这一项读的是**收到**的帧，与应用无关）。
+
+但客机**一帧都没应用过 screen 记录**：新增计数 `dragun-intro apply ok=79 sameSeq=222
+actorMissing=0 wrongActor=0 resourceMissing=0 roomMiss=0 threw=1 screenAmbient=0 screenFade=0`，
+且抛出原文是
+
+```
+dragun-intro apply threw: Dragun material or layer ambiguous: collection=VFX_Enemy_Collection
+  sprite=448 a=VFX_DraGun_IntroHandPoofRight@0/0/False b=VFX_DraGun_GlockFront_Muzzleflash@22/0/False
+```
+
+即：`DragunIntroResources.Resolve` 按「collection key + override-material 位」选资源，
+而 `VFX_Enemy_Collection` 这一个集合里同时有宿主采样的手部 poof（layer 0）和枪口闪光（layer 22），
+两者 layer 不同 → 抛 `Dragun material or layer ambiguous` → `TryApplyDragunIntroFrame`
+把整条流 `Closed = true` 并 `Dispose`，**同帧的 `KindAmbient/KindFade` 一起被丢掉**。
+
+这解释了为什么 `screenAmbient/screenFade` 恒为 0：不是 screen 记录没被采样，也不是没被传输，
+而是**同一帧里有一个精灵部件解析不出来，整帧被拒**。
+
+（试过先按 `spriteId` 精确匹配再回落到图层唯一性判据：仍抛同一条，因为抛出来的是
+`sprite=448` 那一帧，说明同一帧里既有手部 poof 也有枪口闪光两个精灵部件本身，
+不是选择逻辑的问题。该实验已回退，只保留诊断信息。）
+
+**下一步**（属 `room-customAmbient` / 0xBB 车道，不在本项范围）：screen 记录与精灵部件在
+应用时应当分离——一个精灵解析失败不该让同一帧的主机原生屏幕状态（白闪/环境光）一起丢。
+这需要改 `TryApplyDragunIntroFrame` 的失败语义（是整帧拒还是逐部件拒），是一次行为变更，
+必须先有独立的取舍与取证，本票不动它。
 
 ## 清理
 
-| 范围 | 清理前 | 清理后 | 删除 |
+| 分段 | 清理前 | 清理后 | 删除 |
 |---|---|---|---|
-| `build/goal-20261030/issue318/` | 496,665,023 B | 5,437,683 B | **491,227,340 B** |
-| ├ 第一段（停在 143007，仅留结果文件） | 496,665,023 B | 23,025,706 B | 473,639,317 B |
-| └ 第二段（重建为 143811 后） | 136,570,074 B | 5,437,683 B | 131,132,391 B |
+| 第一次收尾（停在 `143811`） | 496,665,023 B | 5,437,683 B | 491,227,340 B |
+| 修前基线 + 0xBB 取证那一批（停在 `152758`） | 587,947,144 B | 1,499,508 B | 586,447,636 B |
+| **累计** | — | — | **1,077,674,976 B** |
 
-保留：`native-318-audit-20261030-143811/{result.json, music-audit.json, native-r1/A/player.log,
-native-r1/B/player.log, native-r1/analysis/summary.json|.csv}`、修前 DLL（`prefix/`，4,677,632 B）
-与 `cleanup-20261030.json`。删除的是可再生的运行产物：每端整份 `BepInEx/` 拷贝（含 core DLL、
-配置、`etgm_logs`）、帧时间表/截图/`experience-*` 报告、以及被取代的 12 轮与 2 次被中断的尝试
-（143007 的第二次、143526 的 `INVALID(runner-exception)`）。
+保留（共 1,499,508 B）：
 
-清理脚本按 `build/` 内的临时脚本执行（`build/tmp/cleanup318c.py`，不入 Git）；
+- `native-318-audit-20261030-152758/`：最终候选一轮，`result.json` + `music-audit.json` +
+  两端 `player.log` + `analysis/summary.json|.csv`；
+- `native-318-audit-20261030-150541/`：**修前基线**一轮（由 `28984a40` 现构建），同样五项；
+- `cleanup-20261030.json`：本次的清理账目。
+
+删除的都是可再生的运行产物：每端整份 `BepInEx/` 拷贝（core DLL、配置、`etgm_logs`）、
+帧时间表/截图/`experience-*` 报告、被取代的 10 轮（含 2 次 `INVALID(runner-exception)`）。
+
+清理脚本是 `build/tmp/cleanup318d.py` / `cleanup318e.py`（都在 `build/` 内，不入 Git）；
 `local/` 未改动，因此不涉及 `tools/prune_local.ps1`。
+
+另：为构建修前基线临时 `git worktree add ../mm_prefix_wt 28984a40`（工作区外、游戏根目录下），
+用完已 `git worktree remove --force`，`git worktree list` 里不再有它。
