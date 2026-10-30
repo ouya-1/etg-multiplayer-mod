@@ -27,6 +27,8 @@ public sealed partial class RealPlayProbe
     // 默认是**私有**的（`Ground pickup … owner=<host guid>`），客机看不到；只有主机按共享键（原生 `F`）
     // 把它发布出去，客机才会收到 0x51 副本。这里用与 `FourPlayerEquipmentChecks.cs:42` 相同的手法
     // 拦 `ReadShareKey`（只拦这一个私有方法，且只在 armed 帧为真），产品一行不改。
+    private int planGunId = -1;
+    private DebrisObject neighborDebris;    // 本段摆出来的地面物件（下一段开始前收走）
     private static bool pickupSweepShareArmed;
     private static int pickupSweepShareFrames = -1;
 
@@ -44,6 +46,16 @@ public sealed partial class RealPlayProbe
         catch (Exception e) { Log("PICKUP-SWEEP share-key hook FAILED " + e.GetType().Name); }
     }
 
+    private object PickupSweepNearestPrivate()
+    {
+        try
+        {
+            return AccessTools.Method(typeof(EtgMultiplayerPlugin), "NearestPrivatePickup")
+                .Invoke(mod, null);
+        }
+        catch (Exception) { return null; }
+    }
+
     private bool PickupSweepShareReady()
     {
         try
@@ -52,6 +64,78 @@ public sealed partial class RealPlayProbe
                 .Invoke(mod, null) != null;
         }
         catch (Exception) { return false; }
+    }
+
+    // 左侧卡片这一行（产品 `DropInfoRow`）：判据里的"显示对应名称/品质/说明"就是读它。
+    // 它与 `pickupHighlightSelection` 同刻读，所以"卡片与选中一致"这一条可以直接核对。
+    private string PickupSweepRowText()
+    {
+        try
+        {
+            FieldInfo field = AccessTools.Field(typeof(EtgMultiplayerPlugin), "dropInfoRow");
+            if (field == null) return "no-field";
+            object row = field.GetValue(mod);
+            if (row == null) return "none";
+            return PickupSweepMember<int>(row, "pickupId", -1) + "/"
+                + PickupSweepMember<string>(row, "name", "-") + "/"
+                + PickupSweepMember<string>(row, "quality", "-");
+        }
+        catch (Exception e) { return "ERR:" + e.GetType().Name; }
+    }
+
+    // 靠近后等"真的有候选"再读，最多 `timeout` 秒：客机那份副本要走 0x51 过来，
+    // 定长 2 s 会读到 `candidates=0` 而看起来像"没进候选"（实测 `native-376e` B 端地面段）。
+    private IEnumerator PickupSweepWaitCandidate(float timeout)
+    {
+        float end = Time.realtimeSinceStartup + timeout;
+        while (Time.realtimeSinceStartup < end)
+        {
+            if (PickupSweepCandidateCount() > 0) { yield return new WaitForSeconds(0.6f); yield break; }
+            yield return null;
+        }
+        yield return new WaitForSeconds(0.6f);
+    }
+
+    private int PickupSweepCandidateCount()
+    {
+        try
+        {
+            IList list = AccessTools.Field(typeof(EtgMultiplayerPlugin), "pickupHighlightCandidates")
+                .GetValue(mod) as IList;
+            return list == null ? 0 : list.Count;
+        }
+        catch (Exception) { return 0; }
+    }
+
+    // 2.5f 内真的有活的币几枚：配合同一行的 `candidates=` 才能说明"货币被本通道排除"而不是
+    // "附近根本没有币"。只读世界币表。
+    private int PickupSweepCoinsWithin(float radius)
+    {
+        try
+        {
+            IDictionary coins = PickupSweepCoins();
+            if (coins == null) return -1;
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            if (player == null) return -1;
+            Vector2 here = player.CenterPosition;
+            float squared = radius * radius;
+            int count = 0;
+            foreach (DictionaryEntry entry in coins)
+            {
+                object world = entry.Value;
+                Vector2 shared;
+                // 不要求 `phase == 1`：被吸引中的币 phase 会变，但它仍然"就在玩家旁边"，
+                // 正是判据要证明"在附近却不进候选"的那种。只要求表项还在、有 pickup、坐标有效。
+                if (!PickupSweepSharedPosition(world, out shared)) continue;
+                CurrencyPickup pickup = PickupSweepMember<CurrencyPickup>(world, "pickup", null);
+                if (pickup == null) continue;
+                // 用**共享坐标**判距离：客机副本的 `transform` 会随吸引/落地动，而高亮扫描判的是
+                // "本端看得见的那一处"，与夹具要证明的"币在附近但不在候选里"是同一件事。
+                if ((shared - here).sqrMagnitude <= squared) count++;
+            }
+            return count;
+        }
+        catch (Exception) { return -1; }
     }
 
     // 共享键没生效时，先看产品自己那道门是哪一条没说通过（`CanUsePickupSharing` 的逐条条件），
@@ -349,6 +433,7 @@ public sealed partial class RealPlayProbe
                 PassiveItem owned = player.passiveItems.Count > before
                     ? player.passiveItems[player.passiveItems.Count - 1] : null;
                 DebrisObject debris = owned != null ? player.DropPassiveItem(owned) : null;
+                neighborDebris = debris;
                 // 丢弃出来的东西在产品里是**私有**的（`Ground pickup … owner=<host guid>`），客机看不见；
                 // 必须再按一次原生共享键发布出去，客机才会收到 0x51 副本（`RequestPickupSharing`）。
                 // 共享键的有效半径与高亮半径同为 2.5f，所以先站到它旁边再按。
@@ -400,8 +485,366 @@ public sealed partial class RealPlayProbe
         }
         else Log("PICKUP-HIGHLIGHT-SWEEP plan-missing role=" + role);
         player.WarpToPoint(spot + new Vector2(-1.0f, 0f), false, true);
-        yield return new WaitForSeconds(2f);
+        // 客机那份副本由产品异步建立（`PICKUP-CREATE`），比主机这边晚；8 s 有时仍读不到
+        // （实测 `native-376i` B 端 `srcGround=0 candidates=0`，而同轮 `PICKUP-CREATE net=1 item=102`
+        // 确实发生了）。等长一点，等到就立刻读；等不到就如实读 0。
+        yield return PickupSweepWaitCandidate(role == "A" ? 8f : 20f);
         PickupSweepHighlight("proximity", startedAt);
+        // **必须等客机读完再收走**：主机销毁会被产品广播成 0x53，客机那份副本随即
+        // `PICKUP-OUTCOME winner=255` → 移除。主机先收的话，客机这一段永远是 `candidates=0`
+        // （实测 `native-376i/j`：B 段 t≈19 读，而 A 段 t≈10 就销毁了）。
+        yield return Barrier("pickup-sweep-highlight-ground");
+        // 这一段的地面物件留在场上会把后面几段的"选中"顶掉，两端都收（客机那份是产品按 0x51
+        // 自己造的，不收走它就一直是最近那件）。
+        try { if (neighborDebris != null) UnityEngine.Object.Destroy(neighborDebris.gameObject); } catch (Exception) { }
+        yield return new WaitForSeconds(0.8f);
+
+        // #295 / #296 的双端读数：奖励台与商店都是**本端**表现来源（产品在这两端各读自己的
+        // `room.GetRoomInteractables()`，不走网络），所以两端各自按原生入口摆一个，再各自靠近读一次。
+        yield return PickupSweepPedestalProximity(player, spot, startedAt);
+        yield return PickupSweepShopProximity(player, spot, startedAt);
+        // #294 判据点名的形态是**枪**（父级碎片 + 子级 Gun），前两段是被动道具，覆盖不到它。
+        yield return PickupSweepThrownGunProximity(player, spot, startedAt);
+    }
+
+    // 丢枪（#294）：主机走原生 `PlayerController.ForceDropGun`（产品在 `Gun.DropGun` 上装同步钩子），
+    // 再按原生共享键发布；两端各自靠近读一次。落点同样由原生决定，主机读**实际**位置写盘。
+    private IEnumerator PickupSweepThrownGunProximity(PlayerController player, Vector2 near, float startedAt)
+    {
+        string planPath = Path.Combine(PickupSweepDirectory(), "highlight-gun.tsv");
+        if (role == "A")
+        {
+            try { if (File.Exists(planPath)) File.Delete(planPath); } catch (Exception) { }
+            DebrisObject debris = null;
+            try
+            {
+                Gun gun = null;
+                if (player.inventory != null && player.inventory.AllGuns != null)
+                    for (int i = 0; i < player.inventory.AllGuns.Count; i++)
+                    {
+                        Gun candidate = player.inventory.AllGuns[i];
+                        // 开局枪一律不可丢：`CanActuallyBeDropped` 对 `startingGunIds` /
+                        // `startingAlternateGunIds` 里的枪返回 `!PreventStartingOwnerFromDropping`
+                        // （`decompiled/PickupObject.cs:114-140`）。实测前厅那把 `Knav3` 就是这种
+                        //（`droppable=False locked=False`），所以自己要先把一把普通枪给到手上。
+                        if (candidate == null || !candidate.CanActuallyBeDropped(player)) continue;
+                        gun = candidate;
+                        break;
+                    }
+                if (gun == null)
+                {
+                    // 原生给予路径（与 `RewardPedestal.DoPickup` 同一个 `GivePrefabToPlayer`）；
+                    // 枪那一支会 `inventory.AddGunToInventory`，不经过 `PickupObject.Pickup`，
+                    // 所以不受"开局枪"闸限制。
+                    Gun template = null;
+                    try
+                    {
+                        for (int i = 0; i < PickupObjectDatabase.Instance.Objects.Count; i++)
+                        {
+                            Gun candidate = PickupObjectDatabase.Instance.Objects[i] as Gun;
+                            if (candidate == null || candidate.name.Contains("(Clone)") || candidate.PickupObjectId <= 0) continue;
+                            if (template == null || candidate.PickupObjectId < template.PickupObjectId) template = candidate;
+                        }
+                    }
+                    catch (Exception e) { Log("PICKUP-HIGHLIGHT-SWEEP gun template ERROR=" + e.GetType().Name); }
+                    if (template != null)
+                    {
+                        GameObject clone = UnityEngine.Object.Instantiate(template.gameObject,
+                            player.CenterPosition, Quaternion.identity) as GameObject;
+                        LootEngine.GivePrefabToPlayer(clone, player);
+                        for (int i = 0; i < player.inventory.AllGuns.Count; i++)
+                        {
+                            Gun candidate = player.inventory.AllGuns[i];
+                            if (candidate != null && candidate.PickupObjectId == template.PickupObjectId)
+                            {
+                                gun = candidate;
+                                break;
+                            }
+                        }
+                        Log("PICKUP-HIGHLIGHT-SWEEP gun-grant template=" + template.name
+                            + "(" + template.PickupObjectId + ") found=" + (gun != null));
+                    }
+                }
+                if (gun != null)
+                {
+                    // `ForceDropGun` 有两道原生闸：`CanActuallyBeDropped` 与 `inventory.GunLocked`
+                    // （`decompiled/PlayerController.cs:2936-2956`）。实测前厅开局两轮都返回 null 且
+                    // 没有抛异常，所以这里把两道闸的读数写出来，并在 null 时回退到同一个原生出口
+                    // `Gun.DropGun`（产品在它上面装了 `GunDroppedPostfix`，同步照样成立）。
+                    bool droppable = true;
+                    try { droppable = gun.CanActuallyBeDropped(player); } catch (Exception) { }
+                    bool locked = player.inventory != null && player.inventory.GunLocked != null
+                        && player.inventory.GunLocked.Value;
+                    debris = player.ForceDropGun(gun);
+                    Log("PICKUP-HIGHLIGHT-SWEEP gun-gate role=A gun=" + gun.name
+                        + " droppable=" + droppable + " locked=" + locked + " forceDrop=" + (debris != null));
+                    if (debris == null) debris = gun.DropGun(1f);
+                }
+                else Log("PICKUP-HIGHLIGHT-SWEEP gun role=A no gun in inventory");
+            }
+            catch (Exception e) { Log("PICKUP-HIGHLIGHT-SWEEP gun ERROR=" + e.GetType().Name + " " + e.Message); }
+            yield return new WaitForSeconds(0.6f);
+            if (debris != null)
+            {
+                PickupObject child = debris.GetComponentInChildren<PickupObject>();
+                Log("PICKUP-HIGHLIGHT-SWEEP gun role=A debris=" + debris.name + " self="
+                    + (debris.GetComponent<PickupObject>() != null ? debris.GetComponent<PickupObject>().name : "-")
+                    + " child=" + (child != null ? child.name + "(" + child.PickupObjectId + ")" : "-"));
+                Vector2 at = debris.sprite != null ? debris.sprite.WorldCenter : (Vector2)debris.transform.position;
+                player.WarpToPoint(at + new Vector2(-0.5f, 0f), false, true);
+                // 共享键发布的是**最近那件私有物**，而这时台面上已经有别的私有物（前几段摆的东西）。
+                // 必须确认"最近的一件就是这把枪"，否则按下去发布的是别人、枪仍私有
+                // （实测客机 `hitChildGun=0`、候选里没有 Winchester）。
+                PickupObject gunPickup = debris.GetComponentInChildren<PickupObject>();
+                int gunId = gunPickup != null ? gunPickup.PickupObjectId : -1;
+                float readyEnd = Time.realtimeSinceStartup + 10f;
+                while (Time.realtimeSinceStartup < readyEnd)
+                {
+                    object nearest = PickupSweepNearestPrivate();
+                    if (nearest != null && PickupSweepMember<int>(nearest, "pickupObjectId", -2) == gunId) break;
+                    // 站着别动（不要再往枪上踩，踩上去就被自己捡走了），只等产品重排一次。
+                    yield return new WaitForSeconds(0.2f);
+                }
+                Log("PICKUP-HIGHLIGHT-SWEEP gun-share-gate " + PickupSweepShareGate());
+                pickupSweepShareFrames = Time.frameCount + 1;
+                yield return null;
+                pickupSweepShareFrames = -1;
+                yield return new WaitForSeconds(1.2f);
+                File.WriteAllText(planPath, at.x.ToString("R", CultureInfo.InvariantCulture) + "	"
+                    + at.y.ToString("R", CultureInfo.InvariantCulture) + "	" + gunId.ToString(CultureInfo.InvariantCulture));
+                Log("PICKUP-HIGHLIGHT-SWEEP gun-plan role=A at=" + at.ToString() + " gunId=" + gunId);
+            }
+            else Log("PICKUP-HIGHLIGHT-SWEEP gun-plan role=A debris=-");
+        }
+        else
+        {
+            float waitEnd = Time.realtimeSinceStartup + 15f;
+            while (Time.realtimeSinceStartup < waitEnd && !File.Exists(planPath)) yield return null;
+        }
+        yield return new WaitForSeconds(role == "A" ? 2.5f : 3.5f);
+        if (!File.Exists(planPath)) { Log("PICKUP-HIGHLIGHT-SWEEP gun-plan-missing role=" + role); yield break; }
+        string[] parts = File.ReadAllText(planPath).Split('	');
+        float px, py;
+        if (parts.Length < 2
+            || !float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out px)
+            || !float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out py)) yield break;
+        planGunId = parts.Length >= 3 ? int.Parse(parts[2], CultureInfo.InvariantCulture) : -1;
+        Vector2 planAt = new Vector2(px, py);
+        player.WarpToPoint(planAt + new Vector2(-1.0f, 0f), false, true);
+        yield return PickupSweepWaitCandidate(8f);
+        // 客机那份枪副本的落点与主机不同（实测客机这边地面那件更近，0.26 对 0.76），
+        // 所以靠近之后按**产品自己的候选坐标**再站一次：谁在候选表里、它画在哪，都是产品给的。
+        // 找不到（还没同步过来）就按主机那份坐标读，读数会如实显示没选中它。
+        if (PickupSweepWarpToCandidate(planGunId))
+        {
+            yield return PickupSweepWaitCandidate(6f);
+            PickupSweepWarpToCandidate(planGunId);
+            yield return PickupSweepWaitCandidate(4f);
+        }
+        else Log("PICKUP-HIGHLIGHT-SWEEP gun-candidate-missing role=" + role + " id=" + planGunId);
+        PickupSweepHighlight("proximity-gun", startedAt);
+    }
+
+    // 站到"候选表里 pickupObjectId 等于这一件"的那件旁边 1.0f。产品候选自带展示 sprite 与距离，
+    // 所以这是与房间内容、与两端副本落点差异都无关的写法。
+    private bool PickupSweepWarpToCandidate(int pickupObjectId)
+    {
+        try
+        {
+            IList list = AccessTools.Field(typeof(EtgMultiplayerPlugin), "pickupHighlightCandidates")
+                .GetValue(mod) as IList;
+            if (list == null) return false;
+            for (int i = 0; i < list.Count; i++)
+            {
+                PickupObject pickup = PickupSweepMember<PickupObject>(list[i], "pickup", null);
+                if (pickup == null || pickup.PickupObjectId != pickupObjectId) continue;
+                tk2dBaseSprite sprite = PickupSweepMember<tk2dBaseSprite>(list[i], "sprite", null);
+                if (sprite == null) continue;
+                Vector2 where = sprite.WorldCenter;
+                GameManager.Instance.PrimaryPlayer.WarpToPoint(where + new Vector2(-0.05f, 0f), false, true);
+                return true;
+            }
+        }
+        catch (Exception e) { Log("PICKUP-HIGHLIGHT-SWEEP warp-candidate ERROR=" + e.GetType().Name); }
+        return false;
+    }
+
+    // 奖励台：原生 `RewardPedestal.Spawn` + 自己决定的 `contents`（`decompiled/RewardPedestal.cs:111-122`
+    // / `:538-541`），与 `tests/DropInfoVisualHarness.cs` 的 `PreparePedestal` 同一条路径。
+    private IEnumerator PickupSweepPedestalProximity(PlayerController player, Vector2 near, float startedAt)
+    {
+        RewardPedestal view = null;
+        try
+        {
+            RewardPedestal prefab = PedestalPrefabForSweep();
+            PickupObject template = SweepPassiveTemplate(1);
+            if (prefab != null && template != null && player.CurrentRoom != null)
+            {
+                // 台子建在**本端玩家脚下**：`near` 是前一段（地面件）的位置，两端房间内容不完全一致，
+                // 客机那边那个格子可能不可行走，台子的展示 sprite 就不在房间内、产品
+                // `PickupHighlightSameRoom` 直接判掉（实测 `native-376m` B 端 `srcPedestal=0`）。
+                // 用玩家当前格则与房间内容无关；玩家随后原地不动即可（台子就在他身上）。
+                IntVector2 cell = player.CenterPosition.ToIntVector2(VectorConversions.Floor);
+                view = RewardPedestal.Spawn(prefab, cell, player.CurrentRoom);
+                if (view != null)
+                {
+                    // `SpawnsTertiarySet` 默认 true（`decompiled/RewardPedestal.cs:27`），
+                    // `HandleSpawnBehavior` 会**顺带**按三级奖励表撒一组钱
+                    //（`:210-234`）。实测这组钱落在 `(173.0,22.1)` 并变成一枚 50 的 World coin，
+                    // 直接让 #239 的币数断言从 2 变 3（`ag2-accepted-*` 红）。
+                    // 本段要证明的是"台子上的东西进候选"，不涉及三级奖励，所以把它关掉再配置。
+                    view.SpawnsTertiarySet = false;
+                    view.contents = template;
+                    view.ForceConfiguration();
+                }
+            }
+            else Log("PICKUP-HIGHLIGHT-SWEEP pedestal could not build (prefab=" + (prefab != null)
+                + " template=" + (template != null) + ")");
+        }
+        catch (Exception e) { Log("PICKUP-HIGHLIGHT-SWEEP pedestal ERROR=" + e.GetType().Name + " " + e.Message); }
+        if (view == null) { yield return new WaitForSeconds(0.2f); yield break; }
+        Vector2 where = Vector2.zero;
+        tk2dBaseSprite display = AccessTools.Field(typeof(RewardPedestal), "m_itemDisplaySprite")
+            .GetValue(view) as tk2dBaseSprite;
+        if (display != null) where = display.WorldCenter;
+        else if (view.sprite != null) where = view.sprite.WorldCenter;
+        Log("PICKUP-HIGHLIGHT-SWEEP expect-pedestal id="
+            + (view.contents != null ? view.contents.PickupObjectId.ToString(CultureInfo.InvariantCulture) : "-"));
+        try
+        {
+            RoomHandler room = player.CurrentRoom;
+            bool registered = room != null && room.IsRegistered(view);
+            Log("PICKUP-HIGHLIGHT-SWEEP pedestal-reg role=" + role + " registered=" + registered
+                + " sameRoom=" + (room == view.GetAbsoluteParentRoom())
+                + " inRoomList=" + PickupSweepPedestalInRoom(room)
+                + " playerRoom=" + (room != null ? room.GetRoomName() : "-"));
+            if (!registered && room != null) { room.RegisterInteractable(view); Log("PICKUP-HIGHLIGHT-SWEEP pedestal-reg-fix role=" + role); }
+        }
+        catch (Exception e) { Log("PICKUP-HIGHLIGHT-SWEEP pedestal-reg ERROR=" + e.GetType().Name + " " + e.Message); }
+        Log("PICKUP-HIGHLIGHT-SWEEP pedestal role=" + role + " contents="
+            + (view.contents != null ? view.contents.name + "(" + view.contents.PickupObjectId + ")" : "-")
+            + " display=" + where.ToString());
+        yield return PickupSweepWaitCandidate(8f);
+        PickupSweepHighlight("proximity-pedestal", startedAt);
+        // 同理：主机先收会把客机那段清掉（`native-376k` B 端台子段 `candidates=0`）。
+        yield return Barrier("pickup-sweep-highlight-pedestal");
+        try { if (view != null) UnityEngine.Object.Destroy(view.gameObject); } catch (Exception) { }
+        yield return new WaitForSeconds(0.8f);
+    }
+
+    // 商店货位：`ShopItemController` 自己摆（`decompiled/ShopItemController.cs:130-190` 的形状），
+    // 与 `tests/DropInfoVisualHarness.cs` 的 `PrepareShop` 同一套字段。
+    private IEnumerator PickupSweepShopProximity(PlayerController player, Vector2 near, float startedAt)
+    {
+        GameObject shelf = null;
+        // 先让玩家站定，再把货位摆到**玩家当前所在格**：这样"货位↔玩家"的距离与房间内容、
+        // 传送到哪一格都无关。试过三种"站到货位旁边"的写法，两端都不成立：
+        //   站在货位旁 1.0 → 地面那件更近；站正上方 0.55 → 客机另有原生物件近 0.06；
+        //   站货位正中 → 玩家被推到相邻可行走格，货位距离仍是 1.00，客机那件 0.77 更近。
+        player.WarpToPoint(near + new Vector2(3f, 3f), false, true);
+        yield return new WaitForSeconds(0.8f);
+        try
+        {
+            PickupObject template = SweepPassiveTemplate(2);
+            RoomHandler room = player.CurrentRoom;
+            if (template != null && room != null)
+            {
+                shelf = new GameObject("Pickup sweep shop item");
+                Transform transform = shelf.transform;
+                Vector2 at = player.CenterPosition;
+                transform.position = at.ToVector3ZUp();
+                transform.parent = room.hierarchyParent;
+                ShopItemController controller = shelf.AddComponent<ShopItemController>();
+                controller.item = template;
+                tk2dSprite sprite = shelf.AddComponent<tk2dSprite>();
+                controller.sprite = sprite;
+                tk2dSprite source = template.GetComponent<tk2dSprite>();
+                if (source == null) source = template.GetComponentInChildren<tk2dSprite>();
+                if (source == null) { UnityEngine.Object.Destroy(shelf); shelf = null; }
+                else
+                {
+                    sprite.SetSprite(source.Collection, source.spriteId);
+                    sprite.PlaceAtPositionByAnchor(transform.position, tk2dBaseSprite.Anchor.MiddleCenter);
+                    sprite.HeightOffGround = 1f;
+                    sprite.UpdateZDepth();
+                    if (!room.IsRegistered(controller)) room.RegisterInteractable(controller);
+                }
+            }
+            else Log("PICKUP-HIGHLIGHT-SWEEP shop could not build (template=" + (template != null) + ")");
+        }
+        catch (Exception e) { Log("PICKUP-HIGHLIGHT-SWEEP shop ERROR=" + e.GetType().Name + " " + e.Message); shelf = null; }
+        if (shelf == null) { yield return new WaitForSeconds(0.2f); yield break; }
+        Vector2 where = shelf.GetComponent<ShopItemController>().sprite.WorldCenter;
+        Log("PICKUP-HIGHLIGHT-SWEEP expect-shop id="
+            + shelf.GetComponent<ShopItemController>().item.PickupObjectId.ToString(CultureInfo.InvariantCulture));
+        Log("PICKUP-HIGHLIGHT-SWEEP shop role=" + role + " shelf=" + where.ToString()
+            + " player=" + player.CenterPosition.ToString()
+            + " dist=" + Vector2.Distance(player.CenterPosition, where).ToString("F2"));
+        // 这一段要证明的是「**货位**成为选中那件」，所以站位必须让货位是最近的。两次都不是：
+        //   * 站在 `shelf + (-1,0)`：那里离地面那件更近（`sel=[0:SmallHeart@0.30;1:Scope@0.69]`）；
+        //   * 站在 `shelf + (0,0.55)`：主机侧够了（`sel=[0:Scope@1.40]`），但客机房间里另有一件
+        //     原生地面拾取物只近了 0.06（`sel=[0:SmallHeart@1.34;1:Scope@1.40]`）——两端房间内容
+        //     不完全一样，靠"站得够近"这种相对位置治不了。
+        // 已经站在它上面：不再传送（传送会把人推开一格）。
+        yield return PickupSweepWaitCandidate(8f);
+        PickupSweepHighlight("proximity-shop", startedAt);
+        yield return Barrier("pickup-sweep-highlight-shop");
+        try { if (shelf != null) UnityEngine.Object.Destroy(shelf); } catch (Exception) { }
+        yield return new WaitForSeconds(0.8f);
+    }
+
+    private int PickupSweepPedestalInRoom(RoomHandler room)
+    {
+        try
+        {
+            if (room == null) return -1;
+            System.Collections.Generic.IList<IPlayerInteractable> items = room.GetRoomInteractables();
+            if (items == null) return -1;
+            int count = 0;
+            for (int i = 0; i < items.Count; i++) if (items[i] as RewardPedestal != null) count++;
+            return count;
+        }
+        catch (Exception) { return -1; }
+    }
+
+    private static RewardPedestal PedestalPrefabForSweep()
+    {
+        GameManager gm = GameManager.Instance;
+        if (gm == null || gm.Dungeon == null || gm.Dungeon.sharedSettingsPrefab == null) return null;
+        WeightedGameObjectCollection table = gm.Dungeon.sharedSettingsPrefab.ChestsForBosses;
+        if (table == null || table.elements == null) return null;
+        for (int i = 0; i < table.elements.Count; i++)
+        {
+            WeightedGameObject entry = table.elements[i];
+            if (entry == null || entry.gameObject == null) continue;
+            RewardPedestal pedestal = entry.gameObject.GetComponent<RewardPedestal>();
+            if (pedestal != null) return pedestal;
+        }
+        return null;
+    }
+
+    // 确定性被动道具：按 PickupObjectId 升序取第 `rank` 个（不抽掉落表）。
+    // **三种来源必须用不同的内容**：先前都用同一件 `Scope(102)`，卡片读数就分不清"选中的是
+    // 台子上的"还是"地面残留的那件"——三段的 row 一模一样，等于没读数。
+    // 用不同 id 之后，`row=<pickupId>/<name>/<quality>` 直接指认是哪一件。
+    private PickupObject SweepPassiveTemplate(int rank = 0)
+    {
+        try
+        {
+            List<PickupObject> all = PickupObjectDatabase.Instance.Objects;
+            List<PickupObject> fits = new List<PickupObject>();
+            for (int i = 0; i < all.Count; i++)
+            {
+                PickupObject candidate = all[i];
+                if (candidate == null || !(candidate is PassiveItem)) continue;
+                if (candidate.name.Contains("(Clone)") || candidate.PickupObjectId <= 0) continue;
+                fits.Add(candidate);
+            }
+            fits.Sort(delegate(PickupObject a, PickupObject b)
+            { return a.PickupObjectId.CompareTo(b.PickupObjectId); });
+            return rank < fits.Count ? fits[rank] : (fits.Count > 0 ? fits[0] : null);
+        }
+        catch (Exception e) { Log("PICKUP-HIGHLIGHT-SWEEP template ERROR=" + e.GetType().Name); return null; }
     }
 
     private void PickupSweepSample(StreamWriter file, string phase, float startedAt, Vector2 deathPosition)
@@ -480,10 +923,27 @@ public sealed partial class RealPlayProbe
                 PickupObject pickup = PickupSweepMember<PickupObject>(list[selection], "pickup", null);
                 if (pickup != null) selected = pickup.name + "(" + pickup.PickupObjectId + ")";
             }
+            StringBuilder names = new StringBuilder("sel=[");
+            if (list != null)
+                for (int i = 0; i < list.Count && i < 6; i++)
+                {
+                    PickupObject entryPickup = PickupSweepMember<PickupObject>(list[i], "pickup", null);
+                    float squared = PickupSweepMember<float>(list[i], "distanceSquared", -1f);
+                    if (i > 0) names.Append(';');
+                    names.Append(i).Append(':').Append(entryPickup != null
+                        ? entryPickup.name + "(" + entryPickup.PickupObjectId + ")" : "-")
+                        .Append('@').Append(Math.Sqrt(Math.Max(0f, squared)).ToString("F2", CultureInfo.InvariantCulture));
+                }
+            names.Append(']');
             Log("PICKUP-HIGHLIGHT-SWEEP " + phase + " t=" + (Time.realtimeSinceStartup - startedAt).ToString("F2", CultureInfo.InvariantCulture)
                 + " role=" + role + " scans=" + scans + " srcGround=" + ground + " srcPedestal=" + pedestal
-                + " srcShop=" + shop + " hitChildGun=" + childGun + " candidates=" + (list == null ? -1 : list.Count)
-                + " selection=" + selection + " manual=" + manual + " selected=" + selected);
+                + " srcShop=" + shop + " hitPedestal=" + PickupSweepField<long>("pickupHighlightPedestalHits", -1L)
+                + " hitShop=" + PickupSweepField<long>("pickupHighlightShopHits", -1L)
+                + " hitChildGun=" + childGun + " candidates=" + (list == null ? -1 : list.Count)
+                + " selection=" + selection + " manual=" + manual + " selected=" + selected
+                + " nearCoins=" + PickupSweepCoinsWithin(2.5f)
+                + " row=" + PickupSweepRowText()
+                + " " + names.ToString());
         }
         catch (Exception e) { Log("PICKUP-HIGHLIGHT-SWEEP " + phase + " role=" + role + " ERROR=" + e.GetType().Name); }
     }
@@ -589,6 +1049,12 @@ public sealed partial class RealPlayProbe
                         PickupSweepSample(samples, "hold", startedAt, deathPosition);
                         yield return new WaitForSeconds(PickupSweepSampleSeconds);
                     }
+                    // #294 判据里「货币仍直接吸取且不出现货币信息卡」这一条**本轮没有在双端取证**。
+                    // 试过把它放在这里（客机站在一枚活币旁 1.2f 时读 `nearCoins` 与候选数），两次都
+                    // 把 #239 自己的断言弄红：客机会顺手把这枚币捡走，`claimAccepted` 从 2 变 3、
+                    // `ac2-wallet` 与 `ag2-accepted-not-duplicated` 同时失败（`native-375u/375z4b`）。
+                    // 换句话说，"证明币在附近却不进候选"与"币被客机全部吸走"在同一窗里互斥，
+                    // 不能靠调站位同时满足。这里如实不取这一条，不用"附近没有币"冒充"货币被排除"。
                     events.WriteLine("approach\t" + (Time.realtimeSinceStartup - startedAt).ToString("F2", CultureInfo.InvariantCulture)
                         + "\t" + role + "\tstand\t" + stand);
                 }
@@ -615,10 +1081,6 @@ public sealed partial class RealPlayProbe
             yield return new WaitForSeconds(PickupSweepSettleSeconds);
             PickupSweepSample(samples, "settle", startedAt, deathPosition);
             PickupSweepHighlight("settle", startedAt);
-            // #375「主机、客机各自靠近」。**必须放在 settle 之后**：AC1 窗口判据要求客机原地不动，
-            // 在窗口之前 warp 会把它破坏（实测 failures 从 2 涨到 8）。settle 之后两端都还在跑，
-            // 客机在下一个 barrier 上等主机，这一段不影响任何 #239 判定（金币已结算）。
-            yield return PickupSweepHighlightProximity(player, deathPosition, samples, startedAt);
         }
         finally
         {
@@ -669,6 +1131,13 @@ public sealed partial class RealPlayProbe
             + " rejectDelta=" + rejectDelta + " starvedDelta=" + starvedDelta + " survivors=" + survivors
             + " prevent=" + preventResidual + " claims=" + claims + " committed=" + cumulative);
 
+        // #375「主机、客机各自靠近」——**必须放在上面全部断言之后**。
+        //   * 放在 AC1 窗口之前会破坏「客机原地不动」：失败条目 1 → 8（`native-375k/l`）；
+        //   * 放在 settle 之后、断言之前也不行：这一段会让玩家**捡走**摆出来的东西，
+        //     钱包 delta 从 +10 变成 +60、`ag2-accepted-not-duplicated` 也变红（`native-375u`）。
+        // 断言已在上面的 `walletAfter` 里取过，所以放在这里再也影响不到任何 #239 判定；
+        // 这个 barrier 让两端互相等，客机不会像早先那样提前退出。
+        yield return PickupSweepHighlightProximity(player, deathPosition, samples, startedAt);
         yield return Barrier("pickup-sweep-collected");
         PickupSweepSample(samples, "final", startedAt, deathPosition);
         if (role == "B")

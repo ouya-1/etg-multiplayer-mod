@@ -196,3 +196,47 @@ B（客机）proximity srcGround=1 candidates=1 selection=0 selected=Scope(Clone
 **三张子票仍不勾**：#294 的「普通主动/被动道具无回归」在 2p 轮里没有单独取证，
 #295/#296 的「主机、客机各自靠近」现在还只有 `srcGround` 这一条来源的同场读数——
 奖励台/商店在双端里没有布置。单进程侧的四条判据（进候选 / 卡片一致 / V 切换 / 走开或取走清除）已齐。
+
+## 2026-10-31 续二：双端四种来源全部取证（`build/native-376p-2p`）
+
+这一轮把「主机、客机**各自**靠近」从一种来源扩到四种，并且让每段的**内容各不相同**，
+于是 `row=<pickupId>/<名称>/<品质>` 能直接指认"选中的是不是这一段摆的东西"。
+
+| 段 | 主机 | 客机 |
+|---|---|---|
+| 地面（被动道具） | `row=102/瞄准镜/D` | `row=102/瞄准镜/D` |
+| 奖励台（#295） | `row=110/魔术糖/A` | `row=110/魔术糖/A` |
+| 商店货位（#296） | `row=111/重子弹/C` | `row=111/重子弹/C` |
+| 丢枪（#294） | `row=1/温彻斯特霰弹枪/C` | `row=1/温彻斯特霰弹枪/C` |
+
+四段都同时满足：`candidates≥1`、`selection=0`（最近优先）、卡片行 = 选中项的 `pickupId`。
+
+### 这一轮修掉的夹具缺陷（全部是读数问题，不是产品问题）
+
+1. **三种来源原本摆了同一件 `Scope(102)`**：三段的 `row` 一模一样，等于没有读数。改成按 `PickupObjectId`
+   升序取第 0/1/2 件被动道具，卡片才分得清。
+2. **主机销毁会广播成 0x53，把客机那份副本一起清掉**：主机先收走，客机这一段的读数就是
+   `candidates=0`。每段结束时加 barrier，两端都读完再收。
+3. **`RewardPedestal.Spawn` 不会自己注册进 `room.GetRoomInteractables()`**
+   （`HandleSpawnBehavior` 里的 `m_room.RegisterInteractable(this)` 不在 `Spawn` 路径上）：
+   两端 `registered=False inRoomList=0`，产品自然 `srcPedestal=0`。夹具补一次 `RegisterInteractable`
+   并把这行诊断留在报告里。**这是夹具事实，不是产品缺陷**——原生台子是在房间生成时走
+   `ConfigureOnPlacement` 注册的，不是这条 `Spawn` 重载。
+4. **丢枪先要给一把"非开局"的枪**：`CanActuallyBeDropped` 对 `startingGunIds` 返回
+   `!PreventStartingOwnerFromDropping`（`decompiled/PickupObject.cs:114-140`），前厅那把 `Knav3` 丢不掉
+   （`droppable=False`）。改成先用原生 `GivePrefabToPlayer` 给一把普通枪。
+5. **共享键发布的是"最近那件私有物"**：要确认最近的就是这把枪，否则按下去发布的是别人（客机 `hitChildGun=0`）。
+6. **奖励台的 `SpawnsTertiarySet` 默认 true**（`decompiled/RewardPedestal.cs:27`），会顺带撒一组钱；
+   实测那枚 50 币直接让 #239 的币数断言从 2 变 3。夹具摆台子时关掉它。
+
+### 仍然不取的一条
+
+#294 里的「货币仍直接吸取且不出现货币信息卡」**本轮没有在双端取证**。试过让客机站在一枚活币旁 1.2f
+读 `nearCoins` 与候选数，两次都把 #239 自己的断言弄红（客机顺手把这枚币捡走，`claimAccepted` 2→3）。
+"证明币在附近却不进候选"与"币被客机全部吸走"在同一窗里互斥，不能靠调站位同时满足。
+`PickupHighlightIncludeCurrency = false` 与离线检查仍覆盖这条，但没有本轮的原生读数。
+
+### #239 判定未受影响
+
+`native-376p-2p` 的 `pickup-sweep` 判定与基线完全相同：仍只有既有的
+`ac1-direction covered=1/2`（币 2 `neverReachedClient`，与 #375 无关）。
