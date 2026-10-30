@@ -33,6 +33,30 @@ namespace EtgMultiplayer
         private float enemyFormNextAt;
         private long enemyFormSent, enemyFormReceived, enemyFormApplied, enemyFormUnknown, enemyFormInvalid;
         private int enemyFormLogLines;
+        // #371 逐项判据的只读证据出口：`ETGM_ENEMY_FORM_TRACE=1` 时按记录打一行
+        // 「谁 / 哪个适配器 / 哪个状态 / 哪些标志 / seq / 同机毫秒」。默认关闭，不改变发送与接收行为；
+        // 主机的行是「提交给编码器的采样事实」，客机的行是「这一条真正被应用之后的状态」。
+        private static int enemyFormTraceMode = -1;
+        private int enemyFormTraceLines;
+
+        private static bool EnemyFormTraceAll()
+        {
+            if (enemyFormTraceMode < 0)
+            {
+                string value = null;
+                try { value = Environment.GetEnvironmentVariable("ETGM_ENEMY_FORM_TRACE"); }
+                catch (Exception) { value = null; }
+                enemyFormTraceMode = value == "1" ? 1 : 0;
+            }
+            return enemyFormTraceMode == 1;
+        }
+
+        private void EnemyFormTrace(string line)
+        {
+            if (!EnemyFormTraceAll() && enemyFormTraceLines >= 512) return;
+            enemyFormTraceLines++;
+            LogBoth("[enemy-form] " + line);
+        }
 
         private static readonly FieldInfo BloodbulonState = FieldOf(typeof(BloodbulonController), "m_state");
         private static readonly FieldInfo BloodbulonTransitioning = FieldOf(typeof(BloodbulonController), "m_isTransitioning");
@@ -200,6 +224,9 @@ namespace EtgMultiplayer
                 enemyFormSentAdapter[id] = adapter;
                 enemyFormSentState[id] = formState;
                 enemyFormSentFlags[id] = flags;
+                EnemyFormTrace("tx id=" + id + " guid=" + EnemyFormGuid(state.actor)
+                    + " adapter=" + EnemyFormWire.AdapterName(adapter) + "(" + adapter + ")"
+                    + " state=" + formState + " flags=" + flags + " seq=" + seq + " tc=" + EnemyFormClock());
                 EnemyFormWire.Record record = new EnemyFormWire.Record();
                 record.id = (ushort)id;
                 record.adapter = adapter;
@@ -264,6 +291,12 @@ namespace EtgMultiplayer
                 if (actor.specRigidbody != null && actor.specRigidbody.CollideWithOthers != collides)
                     actor.specRigidbody.CollideWithOthers = collides;
                 enemyFormApplied++;
+                EnemyFormTrace("rx id=" + record.id + " guid=" + EnemyFormGuid(actor)
+                    + " adapter=" + EnemyFormWire.AdapterName(record.adapter) + "(" + record.adapter + ")"
+                    + " state=" + record.state + " flags=" + record.flags + " seq=" + record.seq
+                    + " gone=" + (actor.IsGone ? 1 : 0)
+                    + " collides=" + (actor.specRigidbody != null && actor.specRigidbody.CollideWithOthers ? 1 : 0)
+                    + " tc=" + EnemyFormClock());
             }
             catch (Exception error)
             {
@@ -274,6 +307,15 @@ namespace EtgMultiplayer
                     LogBoth("enemy form apply failed id=" + record.id + " " + error.Message);
                 }
             }
+        }
+
+        // 与 `EnemyVfxClock` 同一时钟（系统启动毫秒数），夹具与分析器用同一把尺子配对两端。
+        private static uint EnemyFormClock() { return unchecked((uint)Environment.TickCount); }
+
+        private static string EnemyFormGuid(AIActor actor)
+        {
+            try { return actor == null || actor.EnemyGuid == null ? "-" : actor.EnemyGuid; }
+            catch (Exception) { return "-"; }
         }
 
         private long enemyFormLoggedRecv = -1, enemyFormLoggedApplied = -1;

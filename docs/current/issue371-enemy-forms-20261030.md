@@ -84,3 +84,63 @@ CoalGuy 的形态材质与 Chicken/Snake 的变形结果也没有形态控制器
   `native-371b-form-pairs.json`（逐 GUID 窗口）。
 - 被取代的探针与契约输出（`probe371a`、`probe371f`、`fw-371f`/`dw-371f`/`cw-371f`）已回收。
 - `local/` 未直接删除；正式插件、游戏资源、存档、配置与 `.codegraph` 不在清理范围。
+
+## 2026-10-30 续：逐记录 trace 与 partial 结果（native-371c）
+
+为 #371 的「逐项判据：状态序列与时间差」补上逐记录只读出口，并跑了一轮实机窗。**结论是 partial（5/11），不是通过。**
+
+### 新增（只读，不改发送/接收行为）
+
+- `src/EtgMultiplayerEnemyForm.cs`：`ETGM_ENEMY_FORM_TRACE=1` 时按记录打一行 `[enemy-form] tx|rx`，
+  含 id / guid / adapter / state / flags / seq / 同机毫秒（与 `EnemyVfxClock` 同一把尺子）。
+  主机行是「提交给编码器的采样事实」，客机行是「这一条真正被应用之后」的 `gone`/`collides`。
+  默认关闭；未设变量时行为与之前完全一致。契约测试 84 项仍通过。
+- `tests/analyze_enemy_form_trace.py`：按 guid+adapter 配对两条日志，输出逐 GUID 状态序列、
+  配对时差分位数、以及**名单里没有任何形态记录的 GUID**。自检 8 项全过，含两条负控：
+  apply 后 `gone`/`collides` 与 flags 不符必须 failed；名单有未观测项必须 partial，不得 passed。
+
+### 实机（native-371c，唯一窗，11 GUID 名单）
+
+`test_floor_progression_native.ps1 -Floors 1 -Seconds 300`，exit 0，EtG 进程收束干净。
+产品自己的两条日志：主机 18 条 tx / 客机 18 条 rx。
+
+| 判据 | 实际 |
+|---|---|
+| 配对 | 18/18，未配对 0 |
+| 状态/标志一致 | 18/18 一致，0 不符 |
+| 配对时差（同机毫秒） | min 0 / p50 0 / p90 15 / max 16 |
+
+逐 GUID：
+
+| GUID | 适配器 | 主机序列 | 客机序列 | 配对 |
+|---|---|---|---|---|
+| `062b9b64…` Bloodbulon | bloodbulon | 0→1→2 | 0→1→2 | 5 |
+| `ccf6d241…` T-Bulon | tbulon | 0→1→2 | 0→1→2 | 3 |
+| `21dd14e5…` Shelleton | shelleton | 0→1 | 0→1 | 2 |
+| `a446c626…` Chance 子弹 | keybullet | 0→1→2→3 | 0→1→2→3 | 4 |
+| `699cd242…` Keybullet | keybullet | 0→1→2→3 | 0→1→2→3 | 4 |
+
+**未观测 6 项（显式列出，不计通过）**：Miner `3cadf10c…`、GripMaster `22fc2c2c…`、Met `9b4fb8a2…`、
+CoalGuy `9d50684c…`、Chicken `76bc4353…`、Snake `1386da0f…`。
+
+初步定位（只报本窗事实，不归因）：
+
+- Met 与 CoalGuy 在主机会话里被产品显式丢弃：`enemy target dropped: … no candidate room=Gungeon Entrance`，
+  因此从未进入 `enemyStates`，0xD4 自然没有记录。
+- Miner 与 Met 都被主机登记并发出过 `[enemy-vfx] tx`（Miner 4 条、Met 9 条），但 0 条形态记录；
+  两者都是 `TransformBehavior` 适配器，说明该适配器在这两具 prefab 上没读到状态。
+- GripMaster / Chicken / Snake 本窗没有任何产品记录。
+
+按票面「一项完成勾一项」：本轮只有 5 项拿到状态序列与时差，**不勾任何子票**，整票仍 open。
+
+### 候选身份
+
+- HEAD `dc6f551c7b3169efb824c67e312f900e459abe4d`
+- 产品 DLL `008327934d4810a5607af983545f85ab2b7e5d2d3c2d2254280f7a64eba6b29f`
+- `src/EtgMultiplayerEnemyForm.cs` `551d05256b6f1874cb22f2e9b24a46ce1f51eb98a4a65f2b13f37c168b145e73`
+- 名单 `f1e565cf00ae82f1a42fe3e744aabf5ab5c2b9301e0846da9f3a7d3c5a1fd31c`
+
+### 边界
+
+逐记录 trace 只证明「状态值与其标志按序到达并被应用」，**不**证明客机跑了原生形态机
+（本通道本来就不声称），也不判像素、goop 半径、材质或 CoalGuy 的 `FlameOn`。
