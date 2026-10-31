@@ -1,24 +1,16 @@
-# #369 remaining GUIDs after roster-369-regression, same candidate
-844657ad68894a4facb1b8e1aef1abf9	176:Cultist_Kaliber
-21dd14e5ca2a4a388adab5b11b69a1e1	183:Shelleton
-d5a7b95774cd41f080e517bea07bf495	186:Revolvenant
-226fd90be3a64958a5b13cb0a4f43e97	208:Musketball_Man
-6450d20137994881aff0ddd13e3d40c8	150:Mimic_Black
-d8fd592b184b4ac9a3be217bc70912a2	150:Mimic_Red
-796a7ed4ad804984859088fc91672c7f	153:PedestalMimic
-463d16121f884984abe759de38418e48	159:GunNut_Chain
-56f5a0f2c1fc4bc78875aea617ee31ac	161:Spectre
-566ecca5f3b04945ac6ce1f26dedbf4f	211:MineFlayer_Claymore
-062b9b64371e46e195de17b6f10e47c8	141:Bloodbulon
-1bc2a07ef87741be90c37096910843ab	147:Chancebulon
-b1770e0f1c744d9d887cc16122882b4f	124:BulletShotgunExecutionerMan
-37de0df92697431baa47894a075ba7e9	134:Candle_Bulletman
-78e0951b097b46d89356f004dda27c42	137:AngryBook_Tablet
-981d358ffc69419bac918ca1bdf0c7f7	140:Bullat_Gargoyle
-98ca70157c364750a60f5e0084f9d3e2	168:PhaseSpider
-2ebf8ef6728648089babb507dec4edb7	148:Mimic_Wood
-abfb454340294a0992f4173d6e5898a8	148:Mimic_Green
-d8d651e3484f471ba8a2daa4bf535ce6	148:Mimic_Silver
-c4cf0620f71c4678bb8d77929fd4feff	132:BulletmanTitan
-1f290ea06a4c416cabc52d6b3cf47266	132:BulletmanTitan_Boss
-df4e9fedb8764b5a876517431ca67b86	132:BulletgalTitan_Boss
+# #369 remaining sub-tickets whose child-slot inventory is non-empty: #124, #132, #134, #137, #140,
+# #141, #147, #161, #168, #208, #211. Same fixture as roster-369-close.tsv; `attach` adds the read-only
+# per-node census so "the ticket-named node exists on both ends" is a reading.
+b1770e0f1c744d9d887cc16122882b4f	124:BulletShotgunExecutionerMan			child=1;attach
+1f290ea06a4c416cabc52d6b3cf47266	132:BulletmanTitan_Boss			child=1;attach
+c4cf0620f71c4678bb8d77929fd4feff	132:BulletmanTitan			child=1;attach
+df4e9fedb8764b5a876517431ca67b86	132:BulletgalTitan_Boss			child=1;attach
+37de0df92697431baa47894a075ba7e9	134:Candle_Bulletman			child=1;attach
+78e0951b097b46d89356f004dda27c42	137:AngryBook_Tablet			child=1;attach
+981d358ffc69419bac918ca1bdf0c7f7	140:Bullat_Gargoyle			child=1;attach
+062b9b64371e46e195de17b6f10e47c8	141:Bloodbulon			child=1;attach
+1bc2a07ef87741be90c37096910843ab	147:Chancebulon			child=1;attach
+56f5a0f2c1fc4bc78875aea617ee31ac	161:Spectre			child=1;attach
+98ca70157c364750a60f5e0084f9d3e2	168:PhaseSpider			child=1;attach
+226fd90be3a64958a5b13cb0a4f43e97	208:Musketball_Man			child=1;attach
+566ecca5f3b04945ac6ce1f26dedbf4f	211:MineFlayer_Claymore			child=1;attach
