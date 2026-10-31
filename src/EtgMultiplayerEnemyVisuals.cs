@@ -282,6 +282,7 @@ namespace EtgMultiplayer
             public Renderer renderer;
             public tk2dSprite[] outlines = NoOutlineSprites;
         }
+        private static readonly Renderer[] NoRenderers = new Renderer[0];
         // `decompiled/PlayerHandController.cs:13` 的 `OUTLINE_DEPTH = 0.1f`：原生就是拿这一组参数
         // （`Color.black` + 0.1f）在手的 `Start` 里建描边（`:36`）。副本照抄同一组，见 `BuildReplicaHands`。
         private const float ReplicaHandOutlineDepth = 0.1f;
@@ -299,6 +300,14 @@ namespace EtgMultiplayer
             // `TickBossSync` 覆盖（见 `TickReplicaRenderReassert`），而 `Gun.ToggleRenderers` 与
             // `GetOutlineSprites` 每次都会分配一个数组，不能放在每帧循环里。
             public Gun gun;
+            // #148/#149：`GunHandController` 那一路（拟态）—— 副本上这两个组件被冻结 ⇒ 它们的枪/手
+            // 从来不存在。本端自己造一次（只造表现：枪的 sprite + 手），之后与 `AIShooter` 那一路同效地
+            // 按权威位开关 renderer。`null` = 还没试过，`NoHands` = 这一具没有这个组件。
+            public GunHandController[] gunHands;
+            public tk2dBaseSprite gunHandsGunSprite;
+            // 本端造出来的枪/手 renderer（`PrepareReplicaGunHands` 填一次），开关时逐个写 `enabled`。
+            public Renderer[] gunHandsGunDrawn = NoRenderers;
+            public Renderer[] gunHandsHandDrawn = NoRenderers;
             public tk2dBaseSprite gunSprite;
             public tk2dSprite[] gunOutlines = NoOutlineSprites;
             public bool primed;
@@ -449,7 +458,11 @@ namespace EtgMultiplayer
                         | (posed ? 64 : 0) | (shadowOn ? 128 : 0) | (dummyOn ? 256 : 0)
                         | (gunVisible ? 512 : 0) | (handVisible ? 1024 : 0);
                 }
-                if (view.noStack) continue;
+                // #148/#149：`GunHandController` 那一路（拟态一族）在副本上**没有** `AIShooter`，
+                // 它的枪/手是 `GunHandController.Start()` 现造的；副本的 `Start` 被冻结 ⇒ 两端都只剩
+                // 两个空手节点。这里补一次「客机侧的造枪」，之后只按权威位开关 renderer。
+                if (view.gunHands == null) PrepareReplicaGunHands(view);
+                if (view.noStack && (view.gunHands == null || view.gunHands.Length == 0)) continue;
                 if (view.primed && view.stackVisible == visible
                     && view.gunShown == gunVisible && view.handShown == handVisible) continue;
                 bool first = !view.primed;
@@ -662,19 +675,66 @@ namespace EtgMultiplayer
             if (actor == null) return;
             try
             {
+                // 两条武器栈都采：`AIShooter`（常规怪，枪在 `CurrentGun`）与 `GunHandController`
+                // （拟态一族，枪要到它自己的 `Start()` 才被造出来，`decompiled/GunHandController.cs:164-211`）。
+                // 只要这具身上有 `GunHandController`，就说明「枪/手由那一套造」：还没造出来的时候
+                // 权威端画面上**什么都没有**，必须报 `false`。`-370af` 实测：主机 `GunHandController`
+                // 造枪前（`tc=655538062`，`gun=0`），客机收到的却仍是「在画」，于是客机把自己造出来的
+                // 那把枪提前画了出来（`tc=655538093`，`gunDrawn=1`）—— 旧缺省值对这条通路是错的。
+                bool gunSeen = false, gunAny = false, handSeen = false, handAny = false;
+                bool handPath = false;
                 AIShooter shooter = actor.aiShooter;
-                if (shooter == null) return;
-                Gun gun = shooter.CurrentGun;
-                tk2dBaseSprite gunSprite = gun != null ? gun.GetSprite() : null;
-                if (gunSprite != null && gunSprite.renderer != null) gunDrawn = gunSprite.renderer.enabled;
-                List<PlayerHandController> hands = AttachedReplicaHands(shooter);
-                if (hands == null || hands.Count == 0) return;
-                for (int i = 0; i < hands.Count; i++)
+                if (shooter != null)
                 {
-                    PlayerHandController hand = hands[i];
-                    if (hand == null || hand.renderer == null) continue;
-                    if (!hand.renderer.enabled) { handDrawn = false; break; }
+                    Gun gun = shooter.CurrentGun;
+                    tk2dBaseSprite gunSprite = gun != null ? gun.GetSprite() : null;
+                    if (gunSprite != null && gunSprite.renderer != null)
+                    {
+                        gunSeen = true;
+                        gunAny |= gunSprite.renderer.enabled;
+                    }
+                    List<PlayerHandController> hands = AttachedReplicaHands(shooter);
+                    if (hands != null)
+                        for (int i = 0; i < hands.Count; i++)
+                        {
+                            PlayerHandController hand = hands[i];
+                            if (hand == null || hand.renderer == null) continue;
+                            handSeen = true;
+                            handAny |= hand.renderer.enabled;
+                        }
                 }
+                GunHandController[] gunHands = null;
+                try { gunHands = actor.GetComponentsInChildren<GunHandController>(true); }
+                catch (Exception) { gunHands = null; }
+                if (gunHands != null && gunHands.Length > 0)
+                {
+                    handPath = true;
+                    for (int i = 0; i < gunHands.Length; i++)
+                    {
+                        GunHandController gh = gunHands[i];
+                        if (gh == null) continue;
+                        bool on = gh.gameObject.activeInHierarchy;
+                        Transform holder = gh.transform.Find("gun");
+                        Gun model = holder != null ? holder.GetComponentInChildren<Gun>(true) : null;
+                        tk2dBaseSprite sprite = model != null ? model.GetSprite() : null;
+                        if (sprite != null && sprite.renderer != null)
+                        {
+                            gunSeen = true;
+                            gunAny |= on && sprite.renderer.enabled && sprite.gameObject.activeInHierarchy;
+                        }
+                        PlayerHandController[] handsOnNode =
+                            gh.GetComponentsInChildren<PlayerHandController>(true);
+                        for (int k = 0; k < handsOnNode.Length; k++)
+                        {
+                            PlayerHandController hand = handsOnNode[k];
+                            if (hand == null || hand.renderer == null) continue;
+                            handSeen = true;
+                            handAny |= on && hand.renderer.enabled;
+                        }
+                    }
+                }
+                if (gunSeen) gunDrawn = gunAny; else if (handPath) gunDrawn = false;
+                if (handSeen) handDrawn = handAny; else if (handPath) handDrawn = false;
             }
             catch (Exception) { }
         }
@@ -864,8 +924,172 @@ namespace EtgMultiplayer
                 LogBoth("replica render reassert failed id=" + view.id + ": " + e.GetType().Name + " " + e.Message);
             }
         }
+        // #148/#149：拟态一族的枪/手只由 `GunHandController.Start()` 造
+        // （`decompiled/GunHandController.cs:164-211`：`Instantiate(PickupObjectDatabase.GetById(GunId))`、
+        // `m_gun.Initialize(m_body)`、`sprite.AttachRenderer`、`m_gun.PrimaryHandAttachPoint` 上挂手），
+        // 而副本的 MonoBehaviour 在 `Start` 之前就被冻结了 ⇒ **两端都只有两个空手节点**
+        //（`-370aa` 的 `ROSTER-ATTACH`：`gun=0 gunKids=0` 两端一致）。这里在客机上补一次同样的创建，
+        // 只做表现：不跑 `Update`（不瞄准、不开火），不动 `HealthHaver` 登记（不参与受击）；
+        // 之后枪/手的 renderer 按与 `AIShooter` 那一路完全相同的权威位开关。
+        // 失败一律只记一次日志、留 `NoHands`，绝不在每帧重试。
+        // #148/#149：拟态一族的枪/手只由 `GunHandController.Start()` 造
+        // （`decompiled/GunHandController.cs:164-211`：`Instantiate(PickupObjectDatabase.GetById(GunId))`、
+        // `m_gun.Initialize(m_body)`、`sprite.AttachRenderer`、在 `m_gun.PrimaryHandAttachPoint` 上
+        // `AttachNewHandToTransform` 造出**那只手**），而副本的 MonoBehaviour 在 `Start` 之前就被冻结
+        // ⇒ **两端都只有两个空手节点**（`-370aa`/`-370ac` 的 `ROSTER-ATTACH`：`gun=0 gunKids=0` 两端一致）。
+        // 这里在客机上补一次同样的创建，只做表现：不跑 `Update`（不瞄准、不开火）、不动 `HealthHaver`
+        // 登记、不改 `GunHandController` 的任何原生字段（`m_gun` 保持 null，那个组件在本端仍是冻结的）；
+        // 之后枪/手的 renderer 按与 `AIShooter` 那一路完全相同的权威位开关。
+        // 失败一律只记一次日志、留 `NoGunHands`，绝不在每帧重试。
+        private void PrepareReplicaGunHands(ReplicaStackView view)
+        {
+            view.gunHands = NoGunHands;
+            AIActor actor = view.actor;
+            if (actor == null || actor.gameObject == null) return;
+            GunHandController[] hands = null;
+            try { hands = actor.GetComponentsInChildren<GunHandController>(true); }
+            catch (Exception) { hands = null; }
+            if (hands == null || hands.Length == 0) return;
+            view.gunHands = hands;
+            List<Renderer> gunDrawn = new List<Renderer>();
+            List<Renderer> handDrawn = new List<Renderer>();
+            int built = 0;
+            try
+            {
+                for (int i = 0; i < hands.Length; i++)
+                {
+                    if (hands[i] == null) continue;
+                    ReplicaGunHandStack stack = BuildReplicaGunHandStack(hands[i], actor);
+                    if (stack == null) continue;
+                    built++;
+                    if (stack.sprite != null && stack.sprite.renderer != null) gunDrawn.Add(stack.sprite.renderer);
+                    if (stack.hand != null && stack.hand.renderer != null) handDrawn.Add(stack.hand.renderer);
+                    if (view.gunHandsGunSprite == null) view.gunHandsGunSprite = stack.sprite;
+                }
+                // 枪与手**分开**：权威端那两位（`gunHidden`/`handHidden`）本来就是两条独立事实
+                // （墙拟态在原生里就会出现「手节点开着、枪不画」的窗口），合成一条会把手也一起关掉。
+                view.gunHandsGunDrawn = gunDrawn.Count > 0 ? gunDrawn.ToArray() : NoRenderers;
+                view.gunHandsHandDrawn = handDrawn.Count > 0 ? handDrawn.ToArray() : NoRenderers;
+                if (replicaGunHandLogs < ReplicaGunHandLogCap)
+                {
+                    replicaGunHandLogs++;
+                    LogBoth("replica gun-hand stack id=" + view.id + " guid=" + view.actorGuid
+                        + " controllers=" + hands.Length + " built=" + built
+                        + " gun=" + (view.gunHandsGunSprite != null
+                            ? ReplicaNodePath(actor, view.gunHandsGunSprite.transform) : "-")
+                        + " drawn=" + (gunDrawn.Count + handDrawn.Count));
+                }
+            }
+            catch (Exception e)
+            {
+                replicaGunHandFailures++;
+                LogBoth("replica gun-hand stack failed id=" + view.id + ": " + e.GetType().Name + " " + e.Message);
+            }
+        }
+
+        private static readonly GunHandController[] NoGunHands = new GunHandController[0];
+        private int replicaGunHandLogs;
+        private long replicaGunHandFailures;
+        private const int ReplicaGunHandLogCap = 12;
+
+        // 原生 `Start` 那一套的逐字复刻（见函数头）。
+        // 结构：`<手节点>/gun`（空 Transform）→ `<手节点>/gun/<枪的副本>`，手挂在枪的
+        // `PrimaryHandAttachPoint` 位置（原生 `AttachNewHandToTransform` 的 `attachPoint`）。
+        // 与原生唯一的差别：`Instantiate` 出来的枪脚本**关掉**（副本的枪不是权威端，不开火、不跟随目标）。
+        private sealed class ReplicaGunHandStack
+        {
+            public Gun gun;
+            public tk2dBaseSprite sprite;
+            public tk2dSprite hand;
+        }
+
+        private ReplicaGunHandStack BuildReplicaGunHandStack(GunHandController controller, AIActor actor)
+        {
+            if (controller == null || actor == null) return null;
+            // 已经造过（实例化过一次）就不重复造：判据是它自己那个 `gun` 子节点在不在。
+            Transform existing = controller.transform.Find("gun");
+            if (existing != null && existing.childCount > 0) return null;
+            Gun model = null;
+            try { model = PickupObjectDatabase.GetById(controller.GunId) as Gun; }
+            catch (Exception) { model = null; }
+            if (model == null) return null;
+            Transform holder = new GameObject("gun").transform;
+            holder.parent = controller.transform;
+            holder.localPosition = Vector3.zero;
+            Gun gun = UnityEngine.Object.Instantiate(model);
+            gun.transform.parent = holder;
+            gun.NoOwnerOverride = true;
+            try { gun.Initialize(actor); }
+            catch (Exception) { }
+            gun.gameObject.SetActive(true);
+            ReplicaGunHandStack stack = new ReplicaGunHandStack();
+            stack.gun = gun;
+            try
+            {
+                stack.sprite = gun.GetSprite();
+                if (stack.sprite != null)
+                {
+                    stack.sprite.HeightOffGround = 0.05f;
+                    if (actor.sprite != null) actor.sprite.AttachRenderer(stack.sprite);
+                    SpriteOutlineManager.AddOutlineToSprite(stack.sprite, Color.black, 0.35f);
+                }
+            }
+            catch (Exception) { stack.sprite = null; }
+            // 手：原生 `AttachNewHandToTransform` 用 `handObject`（`PlayerHandController` 原型）实例化，
+            // 挂点取 `m_gun.PrimaryHandAttachPoint`。**不注册** `healthHaver.RegisterBodySprite`
+            // （本端受击由产品自己算，不能让一只只画出来的手进受击精灵表）。
+            try
+            {
+                PlayerHandController prototype = controller.handObject;
+                if (prototype != null)
+                {
+                    GameObject handGo = UnityEngine.Object.Instantiate(prototype.gameObject);
+                    // 与原生 `AttachNewHandToTransform` 同一处父级：**手节点本身**
+                    // （`decompiled/GunHandController.cs:307` `gameObject.transform.parent = base.transform`），
+                    // 不是 `gun` 这个中间 Transform。挂错一层，`<手节点>/gun` 的子树就会混进这只手，
+                    // 两端结构对不上（`-370ad` 实测客机 `gunKids=2` 而主机 `gunKids=1`）。
+                    handGo.transform.parent = controller.transform;
+                    PlayerHandController hand = handGo.GetComponent<PlayerHandController>();
+                    if (hand != null) hand.enabled = false;   // 不跑 `LateUpdate`（不跟随、不改高度）
+                    Transform anchor = gun.PrimaryHandAttachPoint;
+                    if (anchor != null) handGo.transform.position = anchor.position;
+                    handGo.transform.position = BraveUtility.QuantizeVector(handGo.transform.position, 16f);
+                    tk2dSprite handSprite = handGo.GetComponent<tk2dSprite>();
+                    if (handSprite != null)
+                    {
+                        handSprite.HeightOffGround = 0.05f;
+                        // 原生手在 `PlayerHandController.Start` 里做的三件事里，本端只跳过了那一步
+                        // `LateUpdate`（跟随挂点）；排序层仍要按同一套处理，否则这只手会落到默认排序层。
+                        DepthLookupManager.ProcessRenderer(handSprite.renderer);
+                        if (stack.sprite != null) stack.sprite.AttachRenderer(handSprite);
+                        SpriteOutlineManager.AddOutlineToSprite(handSprite, Color.black, 0.1f);
+                        stack.hand = handSprite;
+                    }
+                }
+            }
+            catch (Exception) { stack.hand = null; }
+            try { gun.enabled = false; } catch (Exception) { }
+            return stack;
+        }
+
+        private void ApplyReplicaGunHandControllers(ReplicaStackView view, bool gunVisible, bool handVisible)
+        {
+            if (view == null || view.gunHands == null || view.gunHands.Length == 0) return;
+            // 手节点本身只在「枪或手任一要画」时开（原生 `SetActive` 同时决定枪与手的层级可见性，
+            // 但枪的 renderer 另有权威位，两者分开写）。枪/手的 renderer 各自跟各自的位。
+            bool showNode = gunVisible || handVisible;
+            for (int i = 0; i < view.gunHands.Length; i++)
+                if (view.gunHands[i] != null && view.gunHands[i].gameObject != null)
+                    view.gunHands[i].gameObject.SetActive(showNode);
+            for (int i = 0; i < view.gunHandsGunDrawn.Length; i++)
+                if (view.gunHandsGunDrawn[i] != null) view.gunHandsGunDrawn[i].enabled = gunVisible;
+            for (int i = 0; i < view.gunHandsHandDrawn.Length; i++)
+                if (view.gunHandsHandDrawn[i] != null) view.gunHandsHandDrawn[i].enabled = handVisible;
+        }
+
         private void ApplyReplicaWeaponStack(ReplicaStackView view, bool gunVisible, bool handVisible)
         {
+            ApplyReplicaGunHandControllers(view, gunVisible, handVisible);
             AIShooter shooter = view.shooter;
             if (shooter == null) return;
             // 枪 + 枪描边：原生 `AIShooter.UpdateGunRenderers` 的最后一句就是 `CurrentGun.ToggleRenderers`

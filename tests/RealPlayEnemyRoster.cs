@@ -240,9 +240,14 @@ public sealed partial class RealPlayProbe
             EnemyRosterDeathDeath deathWatch = EnemyRosterOptionFlag(options[i], "death")
                 || EnemyRosterOptionText(options[i], "death") != null
                 ? EnemyRosterDeathBegin(actor, i, options[i]) : null;
+            // attach 采样的**驻留期**上报：一个父节点只要在 `SetActive(true)` 下出过一次带 `gun` 子的手节点，
+            // 就说明这一具在原生路径里**真的**走到了「手被启用 → `Start` 造枪」。否则 `-370ac` 那种
+            // 「只在生成那一刻记一行」的读数无法区分「主机 25 秒里从来没启用过手」与「启用了但夹具没再看」。
+            bool attachEachFrame = EnemyRosterOptionFlag(options[i], "attach");
             while (Time.realtimeSinceStartup < until)
             {
                 EnemyRosterKeepPlayersAlive();
+                if (attachEachFrame) EnemyRosterAttachments(actor, guids[i], "host");
                 if (landed < steps && Time.realtimeSinceStartup >= started + entryDwell * (landed + 1) / (steps + 1))
                 {
                     landed++;
@@ -831,16 +836,74 @@ public sealed partial class RealPlayProbe
     // 通用子动画通道按定义不覆盖它们。这里只读地把这一具身上的挂点子物体列一次（每个实体只列一次），
     // 让「客机有没有同一个节点」这件事有读数据可对，不需要靠肉眼比截图。
     // 不调用任何产品方法，不创建、不移动、不启用任何对象。
-    private readonly HashSet<long> enemyRosterAttachLogged = new HashSet<long>();
+    // 同一具的挂点状态会变（主机在交战时才把 `GunHandController` 的手节点激活、`Start` 才会造枪），
+    // 所以按「状态串变了才再记一行」去重，而不是每具只记一次 —— 只记一次会把「那一刻还没造」误读成「永远没有」。
+    private readonly Dictionary<long, string> enemyRosterAttachLogged =
+        new Dictionary<long, string>();
+
+    // `AIShooter` 的私有 `m_attachedHands`（原生 `decompile/AIShooter.cs:73`）。只读，失败返回 null。
+    private static readonly FieldInfo EnemyRosterShooterHands =
+        typeof(AIShooter).GetField("m_attachedHands", BindingFlags.Instance | BindingFlags.NonPublic);
+
+    private static List<PlayerHandController> AiShooterHands(AIShooter shooter)
+    {
+        if (shooter == null || EnemyRosterShooterHands == null) return null;
+        try { return EnemyRosterShooterHands.GetValue(shooter) as List<PlayerHandController>; }
+        catch (Exception) { return null; }
+    }
 
     private void EnemyRosterAttachments(AIActor actor, string guid, string key)
     {
         if (actor == null || actor.gameObject == null) return;
         long stamp = ((long)actor.gameObject.GetInstanceID() << 8) ^ (uint)key.GetHashCode();
-        if (!enemyRosterAttachLogged.Add(stamp) || enemyRosterAttachLogged.Count > 512) return;
         System.Text.StringBuilder line = new System.Text.StringBuilder();
+        // 本体是否画着：枪/手是挂在身体上的，身体不画时「手节点开着」并不等于画面上有东西
+        //（墙拟态隐藏态就是这样：`BecomeMimic` 之前 `ToggleRenderers(false)`）。两端同一口径。
+        bool bodyDrawn = false;
         try
         {
+            bodyDrawn = actor.sprite != null && actor.sprite.renderer != null
+                && actor.sprite.renderer.enabled && actor.sprite.gameObject.activeInHierarchy;
+        }
+        catch (Exception) { bodyDrawn = false; }
+        line.Append("body=").Append(bodyDrawn ? 1 : 0);
+        try
+        {
+            // `AIShooter` 玩家的枪/手不叫 `GunHandController`：原生 `AIShooter.Start` 自己造
+            // （`decompiled/AIShooter.cs` 的 `m_attachedHands` + `CurrentGun`）。票面点名的
+            // `GunHandController` 只覆盖拟态一族；普通带枪小怪要另一条读数，否则「枪/手在不在画」
+            // 在票面三具之外的对照里是空的（`-370ap` 实测：四具只有 `shadow:` 一段）。
+            AIShooter shooter = null;
+            try { shooter = actor.aiShooter; } catch (Exception) { shooter = null; }
+            if (shooter != null)
+            {
+                Gun gun = null;
+                try { gun = shooter.CurrentGun; } catch (Exception) { gun = null; }
+                int attached = 0, drawn = 0;
+                try
+                {
+                    List<PlayerHandController> shooterHands = AiShooterHands(shooter);
+                    if (shooterHands != null)
+                        for (int h = 0; h < shooterHands.Count; h++)
+                        {
+                            PlayerHandController hc = shooterHands[h];
+                            if (hc == null || hc.renderer == null) continue;
+                            attached++;
+                            if (hc.renderer.enabled && hc.gameObject.activeInHierarchy
+                                && bodyDrawn) drawn++;
+                        }
+                }
+                catch (Exception) { }
+                tk2dBaseSprite gunSprite = null;
+                try { gunSprite = gun != null ? gun.GetSprite() : null; } catch (Exception) { }
+                line.Append(line.Length == 0 ? "" : "|")
+                    .Append("shooter:gun=").Append(gun != null ? 1 : 0)
+                    .Append(":gunDrawn=").Append(gunSprite != null && gunSprite.renderer != null
+                        && gunSprite.renderer.enabled && gunSprite.gameObject.activeInHierarchy
+                        && bodyDrawn ? 1 : 0)
+                    .Append(":handObj=").Append(attached)
+                    .Append(":handDrawn=").Append(drawn);
+            }
             GunHandController[] hands = actor.GetComponentsInChildren<GunHandController>(true);
             for (int i = 0; i < hands.Length && i < 8; i++)
             {
@@ -851,13 +914,38 @@ public sealed partial class RealPlayProbe
                 string names = "";
                 for (int k = 0; k < kids && k < 4; k++)
                     names += (k == 0 ? "" : ",") + gun.GetChild(k).name;
+                // 枪的**实际可见性**（`Gun.ToggleRenderers` 写的就是这个 renderer）与「手」的实体：
+                // 原生 `GunHandController.Start` 在 `handObject` 上 `Instantiate` 出一具
+                // `PlayerHandController` 挂在这一层下面（decompiled/GunHandController.cs 的
+                // `AttachNewHandToTransform`），它才是画面上的那只手。两者都只读。
+                string gunDrawn = "-";
+                tk2dBaseSprite gunSprite = null;
+                try
+                {
+                    Gun model = gun != null ? gun.GetComponentInChildren<Gun>(true) : null;
+                    gunSprite = model != null ? model.GetSprite() : null;
+                    gunDrawn = gunSprite != null && gunSprite.renderer != null
+                        ? (gunSprite.renderer.enabled && gunSprite.gameObject.activeInHierarchy ? "1" : "0")
+                        : "-";
+                }
+                catch (Exception) { gunDrawn = "-"; }
+                PlayerHandController[] handsOnNode = hand.GetComponentsInChildren<PlayerHandController>(true);
+                int handDrawn = 0;
+                // 与 `gunDrawn` 同一口径：**画在屏幕上**才算（renderer 开着但节点没激活 = 看不见）。
+                for (int h = 0; h < handsOnNode.Length; h++)
+                    if (handsOnNode[h] != null && handsOnNode[h].renderer != null
+                        && handsOnNode[h].renderer.enabled
+                        && handsOnNode[h].gameObject.activeInHierarchy) handDrawn++;
                 line.Append(line.Length == 0 ? "" : "|")
                     .Append(EnemyRosterNodePath(actor, hand.transform))
                     .Append(":active=").Append(hand.gameObject.activeInHierarchy ? 1 : 0)
                     .Append(":enabled=").Append(hand.enabled ? 1 : 0)
                     .Append(":gun=").Append(gun != null ? 1 : 0)
                     .Append(":gunKids=").Append(kids)
-                    .Append(":gunNames=").Append(names.Length == 0 ? "-" : names);
+                    .Append(":gunNames=").Append(names.Length == 0 ? "-" : names)
+                    .Append(":gunDrawn=").Append(gunDrawn)
+                    .Append(":handObj=").Append(handsOnNode.Length)
+                    .Append(":handDrawn=").Append(handDrawn);
             }
             // 票面还点名了 `BulletLimbController` / `BodyPartController` 当「触发点」（#159/#167/#183/#186）。
             // 它们不是动画器，通用通道也不覆盖；这里只记「这一具在这一层节点上有没有这个组件」。
@@ -878,6 +966,21 @@ public sealed partial class RealPlayProbe
                     .Append(EnemyRosterNodePath(actor, parts[i].transform))
                     .Append(":bodyPart=1:enabled=").Append(parts[i].enabled ? 1 : 0)
                     .Append(":active=").Append(parts[i].gameObject.activeInHierarchy ? 1 : 0);
+            }
+            // #148 票面第 3 个子物体是 `Mimic_Green/shadow`:`tk2dSprite`（**不是**动画器）。它不是
+            // `GunHandController`，也不在 0xD2 的覆盖面里：产品走的是敌人姿态快照里的 `shadowSprite`
+            // 那一位（`ApplyReplicaShadowSprite`）。两端都记这一具**实际**的影子里是哪张图，才有可对读数。
+            GameObject shadowGo = actor.ShadowObject;
+            if (shadowGo != null)
+            {
+                tk2dSprite shadowSprite = shadowGo.GetComponent<tk2dSprite>();
+                if (shadowSprite == null) shadowSprite = shadowGo.GetComponentInChildren<tk2dSprite>(true);
+                line.Append(line.Length == 0 ? "" : "|")
+                    .Append("shadow:active=").Append(shadowGo.activeInHierarchy ? 1 : 0)
+                    .Append(":name=").Append(shadowGo.name)
+                    .Append(":sid=").Append(shadowSprite != null ? shadowSprite.spriteId : -1)
+                    .Append(":drawn=").Append(shadowSprite != null && shadowSprite.renderer != null
+                        && shadowSprite.renderer.enabled && shadowGo.activeInHierarchy ? 1 : 0);
             }
             ExplosionDebrisLauncher[] launchers = actor.GetComponentsInChildren<ExplosionDebrisLauncher>(true);
             for (int i = 0; i < launchers.Length && i < 4; i++)
@@ -900,8 +1003,13 @@ public sealed partial class RealPlayProbe
         {
             line.Append("error=").Append(error.GetType().Name);
         }
+        string text = line.Length == 0 ? "none" : line.ToString();
+        string previous;
+        if (enemyRosterAttachLogged.TryGetValue(stamp, out previous) && previous == text) return;
+        if (enemyRosterAttachLogged.Count > 512) return;
+        enemyRosterAttachLogged[stamp] = text;
         Log("ROSTER-ATTACH role=" + role + " guid=" + guid + " key=" + key
-            + " nodes=" + (line.Length == 0 ? "none" : line.ToString()));
+            + " tc=" + EnemyRosterClock() + " nodes=" + text);
     }
 
     private static string EnemyRosterNodePath(AIActor actor, Transform node)
