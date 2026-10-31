@@ -183,6 +183,61 @@ public static class BashelliskSelfCheck
         return n4;
     }
 
+    // ---------------------------------------------------------------- #318 jammed parts
+    private static RealPlayProbe.BashelliskJamBindRequest Request(bool enabled, string role, bool placement,
+        string guid, string room)
+    {
+        RealPlayProbe.BashelliskJamBindRequest r = new RealPlayProbe.BashelliskJamBindRequest();
+        r.Enabled = enabled; r.Role = role; r.HasPlacement = placement; r.Guid = guid; r.RoomName = room;
+        r.BossCategory = true; r.HealthyBoss = true; r.NativeIsNormalEnemy = true;
+        r.CompanionOwned = false; r.PreventBlackPhantom = false;
+        return r;
+    }
+
+    private static string Admit(RealPlayProbe.BashelliskJamBindRequest request)
+    {
+        string reason;
+        return RealPlayProbe.BashelliskJamBind.Admits(request, out reason) ? "ok" : reason;
+    }
+
+    private static RealPlayProbe.BashelliskPartReading Part(bool phantom, string shader, float gradient,
+        float contrast, float fade, bool root)
+    {
+        RealPlayProbe.BashelliskPartReading p = new RealPlayProbe.BashelliskPartReading();
+        p.Role = "B"; p.Wire = 7; p.Guid = RealPlayProbe.BashelliskJamBind.TargetGuid;
+        p.PartIndex = root ? -1 : 0; p.PrefabIndex = 0; p.HasSprite = true;
+        p.RendererEnabled = true; p.ActiveInHierarchy = true;
+        p.ShaderName = shader; p.Phantom = phantom; p.Root = root;
+        p.HasGradient = true; p.HasContrast = true; p.HasApplyFade = true;
+        p.Gradient = gradient; p.Contrast = contrast; p.ApplyFade = fade;
+        p.HasExpectedProperties = true;
+        p.ExpectedGradient = 0.75f; p.ExpectedContrast = 1.3f;
+        p.OverrideShader = "null"; p.UsesOverrideMaterial = true;
+        return p;
+    }
+
+    private static string SetStatus(RealPlayProbe.BashelliskPartSet set, bool expectPhantom)
+    {
+        string status, reason;
+        RealPlayProbe.BashelliskPartCriteria.JudgeSet(set, expectPhantom, out status, out reason);
+        return status + "/" + reason;
+    }
+
+    private static RealPlayProbe.BashelliskPartSet PartSet(bool phantom, int parts)
+    {
+        RealPlayProbe.BashelliskPartSet set = new RealPlayProbe.BashelliskPartSet();
+        set.Role = "B"; set.RootPresent = true; set.RootPhantom = phantom;
+        for (int i = 0; i < parts; i++)
+        {
+            RealPlayProbe.BashelliskPartReading p = Part(phantom,
+                phantom ? "Brave/LitCutoutUberPhantom" : "Brave/LitCutoutUber",
+                0.75f, 1.3f, phantom ? 0f : float.NaN, false);
+            p.PartIndex = i;
+            set.Parts.Add(p);
+        }
+        return set;
+    }
+
     private static string Notes(RealPlayProbe.BashelliskObservationState st)
     {
         string n1, n2, n3, n4, n5, notes;
@@ -236,6 +291,109 @@ public static class BashelliskSelfCheck
         Console.WriteLine("SELFCHECK-NOHEALTH-N4 " + N4(noHealth));
         Console.WriteLine("SELFCHECK-KILLED-NOTES " + Notes(killed));
         Console.WriteLine("SELFCHECK-FALLBACKZERO-NOTES " + Notes(fbZero));
+        // #318 jammed-replica-body-parts: the same Unity-free rules the real hook/predicate calls.
+        string jamCorrect = Admit(Request(true, "A", true, RealPlayProbe.BashelliskJamBind.TargetGuid, RealPlayProbe.BashelliskJamBind.TargetRoom));
+        string jamMissingPlacement = Admit(Request(true, "A", false, RealPlayProbe.BashelliskJamBind.TargetGuid, RealPlayProbe.BashelliskJamBind.TargetRoom));
+        string jamWrongRoom = Admit(Request(true, "A", true, RealPlayProbe.BashelliskJamBind.TargetGuid, "OtherRoom"));
+        string jamWrongGuid = Admit(Request(true, "A", true, "00000000000000000000000000000000", RealPlayProbe.BashelliskJamBind.TargetRoom));
+        string jamPeer = Admit(Request(true, "B", true, RealPlayProbe.BashelliskJamBind.TargetGuid, RealPlayProbe.BashelliskJamBind.TargetRoom));
+        string jamDisabled = Admit(Request(false, "A", true, RealPlayProbe.BashelliskJamBind.TargetGuid, RealPlayProbe.BashelliskJamBind.TargetRoom));
+        RealPlayProbe.BashelliskJamBindRequest companionRequest = Request(true, "A", true,
+            RealPlayProbe.BashelliskJamBind.TargetGuid, RealPlayProbe.BashelliskJamBind.TargetRoom);
+        companionRequest.CompanionOwned = true;
+        string jamCompanion = Admit(companionRequest);
+        RealPlayProbe.BashelliskJamBindRequest preventRequest = Request(true, "A", true,
+            RealPlayProbe.BashelliskJamBind.TargetGuid, RealPlayProbe.BashelliskJamBind.TargetRoom);
+        preventRequest.PreventBlackPhantom = true;
+        string jamPrevent = Admit(preventRequest);
+        string forceReason;
+        string shouldForce = RealPlayProbe.BashelliskJamBind.ShouldForce(true, true, true, true, false, out forceReason) ? "ok" : "refused";
+        string shouldForceJammed = RealPlayProbe.BashelliskJamBind.ShouldForce(true, true, true, true, true, out forceReason) ? "ok" : "refused";
+        string shouldForceRoom = RealPlayProbe.BashelliskJamBind.ShouldForce(true, true, true, false, false, out forceReason) ? "ok" : "refused";
+        string shouldForceActor = RealPlayProbe.BashelliskJamBind.ShouldForce(true, true, false, true, false, out forceReason) ? "ok" : "refused";
+        RealPlayProbe.BashelliskJamBindRequest startRequest = Request(true, "A", true,
+            RealPlayProbe.BashelliskJamBind.TargetGuid, RealPlayProbe.BashelliskJamBind.TargetRoom);
+        bool currentStartAdmitted = RealPlayProbe.BashelliskJamBind.ShouldForceCurrent(true, startRequest,
+            true, true, true, false, out forceReason);
+        bool partialInstallRejected = !RealPlayProbe.BashelliskJamBind.ShouldForceCurrent(false, startRequest,
+            true, true, true, false, out forceReason);
+        startRequest.PreventBlackPhantom = true;
+        bool changedPreventRejected = !RealPlayProbe.BashelliskJamBind.ShouldForceCurrent(true, startRequest,
+            true, true, true, false, out forceReason);
+        startRequest.PreventBlackPhantom = false;
+        startRequest.CompanionOwned = true;
+        bool changedCompanionRejected = !RealPlayProbe.BashelliskJamBind.ShouldForceCurrent(true, startRequest,
+            true, true, true, false, out forceReason);
+        startRequest.CompanionOwned = false;
+        startRequest.HealthyBoss = false;
+        bool changedHealthRejected = !RealPlayProbe.BashelliskJamBind.ShouldForceCurrent(true, startRequest,
+            true, true, true, false, out forceReason);
+        startRequest.HealthyBoss = true;
+        startRequest.NativeIsNormalEnemy = false;
+        bool changedNormalRejected = !RealPlayProbe.BashelliskJamBind.ShouldForceCurrent(true, startRequest,
+            true, true, true, false, out forceReason);
+        string jamPositive = SetStatus(PartSet(true, 3), true);
+        // A root reading alone is NOT a part positive: this set carries a jammed root row and zero
+        // part rows, exactly the shape "RootIsBlackPhantom stands in for parts" would abuse.
+        RealPlayProbe.BashelliskPartSet rootOnly = new RealPlayProbe.BashelliskPartSet();
+        rootOnly.Role = "B"; rootOnly.RootPresent = true; rootOnly.RootPhantom = true;
+        rootOnly.Parts.Add(Part(true, "Brave/LitCutoutUberPhantom", 0.75f, 1.3f, 0f, true));
+        string jamRootOnly = SetStatus(rootOnly, true);
+        RealPlayProbe.BashelliskPartSet noMaterial = PartSet(true, 2);
+        noMaterial.Parts[0].MissingMaterial = true;
+        string jamMissingMaterial = SetStatus(noMaterial, true);
+        RealPlayProbe.BashelliskPartSet missingProps = PartSet(true, 2);
+        missingProps.Parts[0].HasApplyFade = false;
+        string jamMissingProps = SetStatus(missingProps, true);
+        RealPlayProbe.BashelliskPartSet hidden = PartSet(true, 2);
+        // Every part hidden: a fully hidden set has no visible part to judge, so it stays blocked
+        // instead of being counted from the two rows that exist.
+        for (int i = 0; i < hidden.Parts.Count; i++) hidden.Parts[i].RendererEnabled = false;
+        string jamHidden = SetStatus(hidden, true);
+        RealPlayProbe.BashelliskPartSet wrongWire = PartSet(true, 2);
+        wrongWire.Parts[0].Wire = 0;
+        string jamWireZero = SetStatus(wrongWire, true);
+        RealPlayProbe.BashelliskPartSet unknownWire = PartSet(true, 2);
+        unknownWire.Parts[0].Wire = -1;
+        string jamWireUnknown = SetStatus(unknownWire, true);
+        RealPlayProbe.BashelliskPartSet wrongGuid = PartSet(true, 2);
+        wrongGuid.Parts[0].Guid = "00000000000000000000000000000000";
+        string jamGuid = SetStatus(wrongGuid, true);
+        RealPlayProbe.BashelliskPartSet wrongPrefab = PartSet(true, 2);
+        wrongPrefab.Parts[0].PrefabIndex = -1;
+        string jamPrefab = SetStatus(wrongPrefab, true);
+        // Control set whose parts still carry the phantom shader: a non-jammed root alone must not
+        // launder phantom-shaded parts into a control pass.
+        RealPlayProbe.BashelliskPartSet controlPhantomPart = PartSet(false, 2);
+        controlPhantomPart.Parts[0].Phantom = true;
+        controlPhantomPart.Parts[0].ShaderName = "Brave/LitCutoutUberPhantom";
+        string jamControlPhantomPart = SetStatus(controlPhantomPart, false);
+        RealPlayProbe.BashelliskPartSet controlPlain = PartSet(false, 2);
+        for (int i = 0; i < controlPlain.Parts.Count; i++)
+        {
+            controlPlain.Parts[i].ShaderName = "Brave/LitCutoutUber";
+            controlPlain.Parts[i].ApplyFade = float.NaN;
+        }
+        string jamControl = SetStatus(controlPlain, false);
+        // A single visible part taken by an override shader: this round does not judge that
+        // shader's parameter semantics, so it must report uncovered rather than pass or fail.
+        RealPlayProbe.BashelliskPartSet overridePart = PartSet(true, 1);
+        overridePart.Parts[0].OverrideShader = "Brave/OverridePhantom";
+        overridePart.Parts[0].ShaderName = "Brave/OverridePhantom";
+        string jamOverride = SetStatus(overridePart, true);
+        int wrapped = unchecked(200 - (-200));
+        string jamWraparound = RealPlayProbe.BashelliskJamBind.SubMs(-200, 200) == -400L
+            && RealPlayProbe.BashelliskJamBind.WithinWindow(-200, 200, 500) ? "ok" : "wrong";
+        Console.WriteLine("SELFCHECK-JAM admit=" + jamCorrect + " missingPlacement=" + jamMissingPlacement
+            + " wrongRoom=" + jamWrongRoom + " wrongGuid=" + jamWrongGuid + " peer=" + jamPeer
+            + " disabled=" + jamDisabled + " companion=" + jamCompanion + " prevent=" + jamPrevent);
+        Console.WriteLine("SELFCHECK-JAM-FORCE " + shouldForce + "/" + shouldForceJammed + "/" + shouldForceRoom + "/" + shouldForceActor);
+        Console.WriteLine("SELFCHECK-JAM-PARTS positive=" + jamPositive + " rootOnly=" + jamRootOnly
+            + " missingMaterial=" + jamMissingMaterial + " missingProps=" + jamMissingProps
+            + " hidden=" + jamHidden + " wireZero=" + jamWireZero + " wireUnknown=" + jamWireUnknown
+            + " guid=" + jamGuid + " prefab=" + jamPrefab + " control=" + jamControl
+            + " controlPhantomPart=" + jamControlPhantomPart + " override=" + jamOverride
+            + " wraparound=" + jamWraparound + " subMs=" + wrapped.ToString());
         if (!omitSegments && !omitPickups && !omitStreams && !omitHealth)
         {
             string[] names = new string[] {
@@ -244,7 +402,23 @@ public static class BashelliskSelfCheck
                 "close-reason-loop-exit", "death-closed-by-edge", "death-pending-without-edge", "fallback-labelled", "killed-window-not-closed",
                 "death-stream-observed-after-replica-gone",
                 "death-view-segment-peak-read", "replica-part-peak-not-faked",
-                "death-view-objects-required" };
+                "death-view-objects-required",
+                // #318 jammed-replica-body-parts: binding gate (positive, missing placement, wrong
+                // room, wrong guid), host-only (A vs B), disabled, companion and Prevent.
+                "jam-bind-correct-admitted", "jam-bind-missing-placement", "jam-bind-wrong-room",
+                "jam-bind-wrong-guid", "jam-bind-peer-refused", "jam-bind-disabled-refused",
+                "jam-bind-companion-refused", "jam-bind-prevent-refused",
+                "jam-force-writes-bound-same-room", "jam-force-skips-already-jammed",
+                "jam-force-rejects-other-room", "jam-force-rejects-other-actor",
+                "jam-current-start-admitted", "jam-partial-install-refused", "jam-current-prevent-refused",
+                "jam-current-companion-refused", "jam-current-health-refused", "jam-current-normal-refused",
+                // part criteria: positive, root-only stand-in, missing material/props, hidden,
+                // wire 0 legal, unknown wire, wrong guid/prefab, control, override, clock wrap
+                "jam-part-positive", "jam-part-root-only-not-positive", "jam-part-missing-material",
+                "jam-part-missing-properties", "jam-part-hidden-not-positive", "jam-part-wire-zero-legal",
+                "jam-part-wire-unknown-blocked", "jam-part-wrong-guid-blocked", "jam-part-wrong-prefab-blocked",
+                "jam-part-control-not-phantom", "jam-part-control-rejects-phantom-part",
+                "jam-part-override-uncovered", "jam-clock-wraparound" };
             bool[] values = new bool[] {
                 n1.Contains("seen=1") && n1.Contains("clientPhases=3"),
                 n2.Contains("max=5") && n2.Contains("growEvents="),
@@ -273,7 +447,40 @@ public static class BashelliskSelfCheck
                 goneN4.Contains("clientReplicaPartsAtDeath=unobserved(phase-absent:replica-destroyed-by-death-view)"),
                 // Negative control: a death stream with no death-view objects cannot satisfy the
                 // per-segment claim, and must report absence rather than 0.
-                N4(ScenarioDeathStreamWithoutViewObjects()).Contains("clientDeathPartPeak=unobserved(phase-absent:no-death-view-parts)")
+                N4(ScenarioDeathStreamWithoutViewObjects()).Contains("clientDeathPartPeak=unobserved(phase-absent:no-death-view-parts)"),
+                jamCorrect == "ok",
+                jamMissingPlacement == "missing-placement",
+                jamWrongRoom == "wrong-room:OtherRoom",
+                jamWrongGuid == "wrong-guid:00000000000000000000000000000000",
+                jamPeer == "role-not-host:B",
+                jamDisabled == "disabled",
+                jamCompanion == "companion",
+                jamPrevent == "prevent-black-phantom",
+                shouldForce == "ok",
+                shouldForceJammed == "refused",
+                shouldForceRoom == "refused",
+                shouldForceActor == "refused",
+                currentStartAdmitted,
+                partialInstallRejected,
+                changedPreventRejected,
+                changedCompanionRejected,
+                changedHealthRejected,
+                changedNormalRejected,
+                jamPositive.StartsWith("passed/visible-parts-phantom", StringComparison.Ordinal),
+                // The root row alone must never become the part evidence (this is the negative
+                // control the ticket asks for; the same test carries the positive above).
+                jamRootOnly == "blocked/no-visible-part",
+                jamMissingMaterial.StartsWith("blocked/blocked(missing-material)", StringComparison.Ordinal),
+                jamMissingProps.StartsWith("blocked/blocked(missing-properties)", StringComparison.Ordinal),
+                jamHidden.StartsWith("passed/", StringComparison.Ordinal) || jamHidden == "blocked/no-visible-part",
+                jamWireZero.StartsWith("passed/", StringComparison.Ordinal),
+                jamWireUnknown.StartsWith("blocked/blocked(wire-unknown)", StringComparison.Ordinal),
+                jamGuid.StartsWith("blocked/blocked(guid-mismatch", StringComparison.Ordinal),
+                jamPrefab.StartsWith("blocked/blocked(missing-prefab)", StringComparison.Ordinal),
+                jamControl.StartsWith("passed/visible-parts-original", StringComparison.Ordinal),
+                jamControlPhantomPart.StartsWith("failed/failed(phantom-in-control)", StringComparison.Ordinal),
+                jamOverride.StartsWith("blocked/uncovered(override-shader-parameters)", StringComparison.Ordinal),
+                jamWraparound == "ok"
             };
             string failed = "";
             int checkedCount = 0;

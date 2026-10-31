@@ -11,6 +11,10 @@ using UnityEngine;
 public sealed partial class RealPlayProbe
 {
     private string root, output, role;
+    // #318: the fixture-local hooks resolve the live probe through the same static the real probe
+    // keeps (tests/RealPlayProbe.cs:62). Declared here so the offline compile gate sees the type
+    // of every read the driver performs.
+    private static RealPlayProbe instance;
     private T Field<T>(string name) { return default(T); }
     private object BossFixtureMemberValue(object target, string name) { return null; }
     private void BossFixtureProvideFixtureHealth(float health, float requested, bool noRefill) { }

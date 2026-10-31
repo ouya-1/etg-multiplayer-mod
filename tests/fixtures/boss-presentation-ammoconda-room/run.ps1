@@ -8,6 +8,10 @@ param(
     [switch]$LaunchGame, [switch]$ObserveOnly,
     [ValidateRange(0,2147483647)][int]$Seed = 0,
     [switch]$BossPresentationFixturePinBossRoom,
+    # #318 jammed-replica-body-parts probes. Both default off so an existing window behaves exactly
+    # as before; -ForceBlackPhantom is host-only and implies the parts trace.
+    [switch]$ForceBlackPhantom,
+    [switch]$JammedPartsTrace,
     [string]$RoutePlan = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -64,6 +68,18 @@ if ($null -ne $config.PSObject.Properties['postKillHoldSeconds']) {
 }
 if ($null -ne $config.PSObject.Properties['seed'] -and [int]$config.seed -gt 0) { $arguments.Seed = [int]$config.seed }
 $env:ETGM_BOSS_PRESENTATION_OBSERVE_ONLY = if ($ObserveOnly) { "1" } else { "0" }
+# #318: the probe switches travel through their own environment variables; the shared runner argv is
+# never extended. Both default to '0', so a window that passes neither switch behaves exactly as
+# before. The parent's values are captured here and restored in the finally below, which also covers
+# the compile-preflight failure path and any exception thrown while the runner is active.
+$savedForceJammed = $env:ETGM_BOSS_FORCE_JAMMED
+$savedPartsTrace = $env:ETGM_BOSS_JAMMED_PARTS_TRACE
+$jamScope = if ($ForceBlackPhantom) { 'forced' } elseif ($JammedPartsTrace) { 'control+trace' } else { 'control' }
+$env:ETGM_BOSS_FORCE_JAMMED = if ($ForceBlackPhantom) { '1' } else { '0' }
+$env:ETGM_BOSS_JAMMED_PARTS_TRACE = if ($ForceBlackPhantom -or $JammedPartsTrace) { '1' } else { '0' }
+# The body below keeps its original indentation so this stays a reviewable diff; the outer try only
+# owns the parent-environment restore.
+try {
 $files = @(
     "tests/fixtures/$id/fixture.json",
     "tests/fixtures/$id/RealPlayBossPresentation$($config.bossType).cs",
@@ -81,6 +97,8 @@ $preflightArgs = [ordered]@{ CompileOnly = $true; ProductPath = $arguments.Produ
 & (Join-Path $root 'tests/run_real_play_probe.ps1') @preflightArgs *>&1 | Tee-Object -FilePath $preflightLog -Append
 if ($LASTEXITCODE -ne 0) { throw 'COMPILE_PREFLIGHT_FAILED' }
 $preview = @("-BossRoomEntry $id", "transport=descend:warp-elevator", "floorProgressionSwitches=(none)", "normal-room-combat=false", "characterAttack=unchanged") -join [Environment]::NewLine
+# #318: the wrapper-level preview names its own switches so the reviewed argv is literally what ran.
+$preview += [Environment]::NewLine + "forceBlackPhantom=" + ($ForceBlackPhantom.IsPresent ? '1' : '0') + " jammedPartsTrace=" + ($JammedPartsTrace.IsPresent ? '1' : '0') + " jamScope=" + $jamScope
 $previewFile = [IO.Path]::GetTempFileName()
 $traceFile = [IO.Path]::GetTempFileName()
 $runnerError = $null
@@ -94,6 +112,10 @@ try {
         $precheckArgv = @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-LaunchGame','-ObserveOnly','-RoutePlan')
         if ([int]$config.seed -gt 0) { $precheckArgv += '-Seed' }
         if ([bool]$config.pinBossRoom) { $precheckArgv += '-BossPresentationFixturePinBossRoom' }
+        # #318: only the switches this invocation really uses are declared to the precheck, so the
+        # reviewed argv cannot claim a scope the window did not run.
+        if ($ForceBlackPhantom) { $precheckArgv += '-ForceBlackPhantom' }
+        if ($JammedPartsTrace) { $precheckArgv += '-JammedPartsTrace' }
         $precheckText = (& (Join-Path $root 'tools/go_precheck.ps1') -Out $outFull -Candidate $arguments.ProductPath -Wrapper $PSCommandPath -FileSha $fileSha -Argv $precheckArgv -ArgvPreviewFile $previewFile -Json | Out-String)
         if ($LASTEXITCODE -ne 0) { throw 'Precheck refused; no native launch.' }
     }
@@ -160,6 +182,11 @@ try {
             transport = 'native-elevator-direct-boss-room'; normalRoomsCleared = 0
             characterAttack = 'unchanged #84 native attack'; receipts = $receipts
             seed = [int]$config.seed; pinBossRoom = [bool]$config.pinBossRoom
+            # #318: the two fixture switches and the scope they actually produced, recorded next to
+            # the receipt so a later reader can tell a forced window from a control one.
+            forceBlackPhantom = [bool]$ForceBlackPhantom; jammedPartsTrace = [bool]$JammedPartsTrace
+            jamScope = $jamScope
+            forceJammedEnv = $env:ETGM_BOSS_FORCE_JAMMED; partsTraceEnv = $env:ETGM_BOSS_JAMMED_PARTS_TRACE
             runnerError = $runnerError; productAcceptance = $false; issueClosureEligible = $false
             precheckStatus = if ($precheckText) { ($precheckText | ConvertFrom-Json).status } else { $null }
             screenshotBoundary = 'fixture screenshots outside owned runtime are not presentation acceptance'
@@ -173,6 +200,14 @@ try {
         $result | ConvertTo-Json -Depth 5
     }
     Remove-Item -LiteralPath $previewFile, $traceFile -Force -ErrorAction SilentlyContinue
+}
+} finally {
+    # #318: restore the parent's variables verbatim, including "was unset". This runs after the
+    # compile-preflight failure throw as well, so a failed preflight cannot leave the switch behind.
+    if ($null -eq $savedForceJammed) { Remove-Item Env:ETGM_BOSS_FORCE_JAMMED -ErrorAction SilentlyContinue }
+    else { $env:ETGM_BOSS_FORCE_JAMMED = $savedForceJammed }
+    if ($null -eq $savedPartsTrace) { Remove-Item Env:ETGM_BOSS_JAMMED_PARTS_TRACE -ErrorAction SilentlyContinue }
+    else { $env:ETGM_BOSS_JAMMED_PARTS_TRACE = $savedPartsTrace }
 }
 if ($status -eq 'COMPILE_OK_NOT_LAUNCHED' -or $status -eq 'NATIVE_OBSERVED_REVIEW_REQUIRED') { exit 0 }
 exit 1
