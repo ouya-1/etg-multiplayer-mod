@@ -3097,6 +3097,8 @@ namespace EtgMultiplayer
                 TickEnemyDeathDrop();
                 // #371：客机形态计数器的读出行（变化才打，与夹具同时标）。
                 TickEnemyFormClient();
+                // #371/#202：钥匙子弹离场时的 alpha 淡出是连续量，按本端帧推进。
+                TickKeybulletFades();
                 if (CanCreateEnemyDummies())
                 {
                     scratchPendingEnemySpawnIds.Clear();
@@ -4861,6 +4863,7 @@ namespace EtgMultiplayer
             ClearEnemyChildAnimator();
             ClearEnemyDeathDrop();
             ClearEnemyForm();
+            ClearKeybulletFades();
             ClearEnemyExplosionVisuals();
             ClearBashelliskDeathCaptures();
             ClearDemonWallDeathCaptures();

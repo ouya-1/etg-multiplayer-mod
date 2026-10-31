@@ -366,6 +366,9 @@ namespace EtgMultiplayer
                 if (actor.IsGone != hidden) actor.IsGone = hidden;
                 if (actor.specRigidbody != null && actor.specRigidbody.CollideWithOthers != collides)
                     actor.specRigidbody.CollideWithOthers = collides;
+                // #202 钥匙/Chance 子弹离场时的形态材质（换 `Brave/LitBlendUber`、抬高度、按进度淡出）。
+                // 原生那段只在跑 AI 的那一端发生过，客机副本从来没有；见 `EtgMultiplayerEnemyFormKeybullet.cs`。
+                ApplyKeybulletFade(actor, record.adapter, record.state);
                 enemyFormApplied++;
                 EnemyFormTrace("rx id=" + record.id + " guid=" + EnemyFormGuid(actor)
                     + " adapter=" + EnemyFormWire.AdapterName(record.adapter) + "(" + record.adapter + ")"

@@ -16,6 +16,10 @@
 // entrance room); lane (N/S entries) first moves the host player along its row to a column whose vertical
 // rays end on the tilemap on both sides, so a vertical charge through the player ends on a wall (the start
 // column has a Candle 2.9 units up and the remote player's target proxy beside the player).
+// form samples the form-controller state of every spawned entry on both ends (#371): the native
+// controller value (same adapters the product's 0xD4 channel reads), plus the parts of it that are visible
+// in the world -- renderer colour/material, per-body-part enable state, shadow sprite and (for T-Bulon's
+// goop) the doer's radius -- so a "the state value matched" claim is not mistaken for "the form looks right".
 // wall chooses two floor cells below a north wall and uses the integer native spawn overload, retaining
 // ConfigureOnPlacement's wall alignment. replay=CLIP temporarily drives three native Once cycles on one
 // child animator, restarting inside AnimationCompleted (no sampled Playing=0 between cycles). Every flag
@@ -111,7 +115,8 @@ public sealed partial class RealPlayProbe
             // `attach` 也要打开客机这一侧的采样循环：挂点清点挂在同一个发射点里（两个标志共用一次巡检，
             // 不额外加每帧开销）。
             for (int i = 0; i < options.Count; i++)
-                if (EnemyRosterOptionFlag(options[i], "root") || EnemyRosterOptionFlag(options[i], "attach"))
+                if (EnemyRosterOptionFlag(options[i], "root") || EnemyRosterOptionFlag(options[i], "attach")
+                    || EnemyRosterOptionFlag(options[i], "form"))
                     rootWatch = true;
             // root（#370 判据第 1 条）：客机自己对**副本根动画器**的逐帧只读采样。票面要的是
             // 「客机在主机进入该相位后 30 帧/500 ms 内对应 clip 名一致，frame 差不超过 2」，
@@ -244,10 +249,12 @@ public sealed partial class RealPlayProbe
             // 就说明这一具在原生路径里**真的**走到了「手被启用 → `Start` 造枪」。否则 `-370ac` 那种
             // 「只在生成那一刻记一行」的读数无法区分「主机 25 秒里从来没启用过手」与「启用了但夹具没再看」。
             bool attachEachFrame = EnemyRosterOptionFlag(options[i], "attach");
+            bool formEachFrame = EnemyRosterOptionFlag(options[i], "form");
             while (Time.realtimeSinceStartup < until)
             {
                 EnemyRosterKeepPlayersAlive();
                 if (attachEachFrame) EnemyRosterAttachments(actor, guids[i], "host");
+                if (formEachFrame) EnemyRosterFormSample(actor, guids[i], "host", i.ToString(CultureInfo.InvariantCulture));
                 if (landed < steps && Time.realtimeSinceStartup >= started + entryDwell * (landed + 1) / (steps + 1))
                 {
                     landed++;
@@ -774,6 +781,7 @@ public sealed partial class RealPlayProbe
             if (string.IsNullOrEmpty(guid) || !roots.ContainsKey(guid)) continue;
             live.Add(actor.GetInstanceID());
             EnemyRosterRootEmit(roots[guid], guid, "id=" + unchecked((ushort)(int)entry.Key), "live=1", actor);
+            EnemyRosterFormSample(actor, guid, role, "id=" + unchecked((ushort)(int)entry.Key));
         }
         try
         {
@@ -785,6 +793,7 @@ public sealed partial class RealPlayProbe
                 catch (Exception) { guid = null; }
                 if (string.IsNullOrEmpty(guid) || !roots.ContainsKey(guid)) continue;
                 EnemyRosterRootEmit(roots[guid], guid, "obj=" + actor.GetInstanceID(), "live=0", actor);
+                EnemyRosterFormSample(actor, guid, role, "obj=" + actor.GetInstanceID());
             }
         }
         catch (Exception) { }
@@ -840,6 +849,27 @@ public sealed partial class RealPlayProbe
     // 所以按「状态串变了才再记一行」去重，而不是每具只记一次 —— 只记一次会把「那一刻还没造」误读成「永远没有」。
     private readonly Dictionary<long, string> enemyRosterAttachLogged =
         new Dictionary<long, string>();
+
+    // #371 形态可观测面：两端都逐变化记一行 `ROSTER-FORM-US role=? guid=? key=? tc=?`，字段全是原生**只读**
+    // 读出来的东西（控制器状态值 + 画面上真的能看到的那些位）。0xD4 只证明「状态值到达并应用」，证明不了
+    // 「客机画出来的形态和主机一样」——CoalGuy 的火、T-Bulon 的 goop 半径、GripMaster 的血量与不可见位
+    // 都是状态值之外的可见事实，所以这一条必须由夹具自己在两端各读一份。
+    private readonly Dictionary<long, string> enemyRosterFormLogged = new Dictionary<long, string>();
+
+    private static readonly FieldInfo EnemyRosterBloodbulonState =
+        typeof(BloodbulonController).GetField("m_state", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo EnemyRosterBloodbulonTransitioning =
+        typeof(BloodbulonController).GetField("m_isTransitioning", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo EnemyRosterTBulonState =
+        typeof(TBulonController).GetField("m_state", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo EnemyRosterShelletonState =
+        typeof(ShelletonRespawnController).GetField("m_state", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo EnemyRosterGripMasterEnemy =
+        typeof(GripMasterController).GetField("m_isEnemy", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo EnemyRosterTransformState =
+        typeof(TransformBehavior).GetField("m_state", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo EnemyRosterKeybulletState =
+        typeof(KeybulletFleeBehavior).GetField("m_state", BindingFlags.Instance | BindingFlags.NonPublic);
 
     // `AIShooter` 的私有 `m_attachedHands`（原生 `decompile/AIShooter.cs:73`）。只读，失败返回 null。
     private static readonly FieldInfo EnemyRosterShooterHands =
@@ -1010,6 +1040,210 @@ public sealed partial class RealPlayProbe
         enemyRosterAttachLogged[stamp] = text;
         Log("ROSTER-ATTACH role=" + role + " guid=" + guid + " key=" + key
             + " tc=" + EnemyRosterClock() + " nodes=" + text);
+    }
+
+    // #371：形态可观测面（只读）。adapter/state/flags 逐字照抄产品自己的适配器含义
+    // （`src/EtgMultiplayerEnemyForm.cs` 的 `ReadEnemyForm`），再补上肉眼可见、状态值读不出来的那些位：
+    //   * adapter/state/flags —— 这一具在哪个形态；
+    //   * vis      —— 身体 renderer 真画在屏幕上没有（`activeInHierarchy && enabled`）；
+    //   * tint     —— 身体材质的覆盖色（`_OverrideColor`）四通道量化，CoalGuy 的火 / 受击染色走这条；
+    //   * shader   —— 身体材质 shader 名（`TransformBehavior` / Keybullet 消失时换的就是它）；
+    //   * parts    —— 逐 `BodyPartController` 的「启用/激活」两位（Shelleton 头部脱落走这条）；
+    //   * shadow   —— 影子对象在不在、sid；
+    //   * goop     —— `GoopDoer.enabled` 与 `defaultGoopRadius`（T-Bulon 变身后按剪辑进度收半径）；
+    //   * gone/collides —— 产品 0xD4 真正贴给客机的那两个结果位；
+    //   * hp       —— 当前/最大血量（T-Bulon 变身 `SetHealthMaximum(50)`、GripMaster 的 End 都是血量事实）。
+    // 一次只读；值串没变就不写行（与 `ROSTER-ATTACH` 同一去重口径）。不调用任何产品方法。
+    private void EnemyRosterFormSample(AIActor actor, string guid, string who, string key)
+    {
+        if (actor == null || actor.gameObject == null) return;
+        long stamp = ((long)actor.gameObject.GetInstanceID() << 8) ^ (uint)key.GetHashCode();
+        System.Text.StringBuilder line = new System.Text.StringBuilder();
+        try
+        {
+            GameObject go = actor.gameObject;
+            string adapter = "none";
+            int state = -1, flags = 0;
+            BloodbulonController blood = go.GetComponent<BloodbulonController>();
+            TBulonController tbulon = go.GetComponent<TBulonController>();
+            ShelletonRespawnController shelleton = go.GetComponent<ShelletonRespawnController>();
+            GripMasterController grip = go.GetComponent<GripMasterController>();
+            BehaviorSpeculator speculator = null;
+            try { speculator = actor.behaviorSpeculator; } catch (Exception) { speculator = null; }
+            TransformBehavior transform = EnemyRosterFindBehavior<TransformBehavior>(speculator);
+            KeybulletFleeBehavior flee = EnemyRosterFindBehavior<KeybulletFleeBehavior>(speculator);
+            if (blood != null) { adapter = "bloodbulon"; state = EnemyRosterInt(EnemyRosterBloodbulonState, blood); }
+            else if (tbulon != null) { adapter = "tbulon"; state = EnemyRosterInt(EnemyRosterTBulonState, tbulon); }
+            else if (shelleton != null) { adapter = "shelleton"; state = EnemyRosterInt(EnemyRosterShelletonState, shelleton); }
+            else if (grip != null) { adapter = "gripmaster"; state = EnemyRosterInt(EnemyRosterGripMasterEnemy, grip); }
+            else if (transform != null) { adapter = "transform"; state = EnemyRosterInt(EnemyRosterTransformState, transform); }
+            else if (flee != null) { adapter = "keybullet"; state = EnemyRosterInt(EnemyRosterKeybulletState, flee); }
+            if (blood != null && EnemyRosterBool(EnemyRosterBloodbulonTransitioning, blood)) flags |= 1;
+            if (tbulon != null && (state == 1 || state == 2)) flags |= 1;
+            if (transform != null && (state == 1 || state == 3)) flags |= 1;
+            if (flee != null && state == 3) flags |= 1;
+            bool gone = false, collides = false;
+            try { gone = actor.IsGone; } catch (Exception) { gone = false; }
+            try { collides = actor.specRigidbody != null && actor.specRigidbody.CollideWithOthers; }
+            catch (Exception) { collides = false; }
+            if (gone) flags |= 2;
+            if (!collides) flags |= 4;
+            line.Append("adapter=").Append(adapter).Append(" state=").Append(state).Append(" flags=").Append(flags)
+                .Append(" gone=").Append(gone ? 1 : 0).Append(" collides=").Append(collides ? 1 : 0);
+            // 血量：`HealthHaver` 是原生账，只读。
+            HealthHaver health = actor.healthHaver;
+            if (health != null)
+            {
+                line.Append(" hp=").Append(health.GetCurrentHealth().ToString("0.0", CultureInfo.InvariantCulture))
+                    .Append("/").Append(health.GetMaxHealth().ToString("0.0", CultureInfo.InvariantCulture));
+            }
+            // 身体渲染：画没画、什么颜色、哪个 shader。
+            tk2dBaseSprite sprite = actor.sprite;
+            bool vis = sprite != null && sprite.renderer != null && sprite.renderer.enabled
+                && sprite.renderer.gameObject.activeInHierarchy;
+            line.Append(" vis=").Append(vis ? 1 : 0);
+            if (sprite != null && sprite.renderer != null && sprite.renderer.material != null)
+            {
+                Material material = sprite.renderer.material;
+                Color tint = material.GetColor("_OverrideColor");
+                line.Append(" tint=").Append(EnemyRosterQuantize(tint.r)).Append(',')
+                    .Append(EnemyRosterQuantize(tint.g)).Append(',')
+                    .Append(EnemyRosterQuantize(tint.b)).Append(',')
+                    .Append(EnemyRosterQuantize(tint.a));
+                line.Append(" shader=").Append(material.shader != null ? material.shader.name : "-");
+            }
+            // `sprite.color` 是顶点色（原生 `KeybulletFleeBehavior` 的淡出写的就是它，受击闪光写的是
+            // 材质的 `_OverrideColor`，两者不是一回事）。不采这一项，「客机有没有真的淡出」就没有读数。
+            if (sprite != null)
+            {
+                Color body = sprite.color;
+                line.Append(" salpha=").Append(EnemyRosterQuantize(body.a));
+            }
+            // 逐身体部位：Shelleton 的脱落/再生就在这几个位上。
+            BodyPartController[] parts = null;
+            try { parts = actor.GetComponentsInChildren<BodyPartController>(true); }
+            catch (Exception) { parts = null; }
+            if (parts != null && parts.Length > 0)
+            {
+                line.Append(" parts=");
+                for (int i = 0; i < parts.Length && i < 8; i++)
+                {
+                    BodyPartController part = parts[i];
+                    if (part == null) { line.Append(i == 0 ? "" : ",").Append('-'); continue; }
+                    line.Append(i == 0 ? "" : ",")
+                        .Append(part.enabled ? 1 : 0).Append(part.gameObject.activeInHierarchy ? 1 : 0);
+                }
+            }
+            GameObject shadow = actor.ShadowObject;
+            if (shadow != null)
+            {
+                tk2dSprite shadowSprite = shadow.GetComponent<tk2dSprite>();
+                line.Append(" shadow=").Append(shadow.activeInHierarchy ? 1 : 0).Append(':')
+                    .Append(shadowSprite != null ? shadowSprite.spriteId : -1);
+            }
+            GoopDoer goop = null;
+            try { goop = go.GetComponent<GoopDoer>(); } catch (Exception) { goop = null; }
+            if (goop != null)
+            {
+                line.Append(" goop=").Append(goop.enabled ? 1 : 0)
+                    .Append(" goopR=").Append(goop.defaultGoopRadius.ToString("0.00", CultureInfo.InvariantCulture));
+            }
+        }
+        catch (Exception error)
+        {
+            line.Append("error=").Append(error.GetType().Name);
+        }
+        string text = line.ToString();
+        string previous;
+        if (enemyRosterFormLogged.TryGetValue(stamp, out previous) && previous == text) return;
+        if (enemyRosterFormLogged.Count > 512) return;
+        enemyRosterFormLogged[stamp] = text;
+        // `inst` 是这一具的 Unity 实例 id：客机副本从产品表里退休（`id=`）之后仍会被以 `obj=` 采到，
+        // 只有它对得上「还是同一具」。分析器按 inst 归并实例，不按 key。
+        Log("ROSTER-FORM-US role=" + who + " guid=" + guid + " key=" + key
+            + " inst=" + actor.gameObject.GetInstanceID()
+            + " tc=" + EnemyRosterClock() + " form=" + text);
+    }
+
+    private static int EnemyRosterInt(FieldInfo field, object owner)
+    {
+        if (field == null || owner == null) return -1;
+        try
+        {
+            object raw = field.GetValue(owner);
+            if (raw is Enum) return Convert.ToInt32(raw);
+            if (raw is int) return (int)raw;
+            return raw is bool && (bool)raw ? 1 : 0;
+        }
+        catch (Exception) { return -1; }
+    }
+
+    private static bool EnemyRosterBool(FieldInfo field, object owner)
+    {
+        if (field == null || owner == null) return false;
+        try { object raw = field.GetValue(owner); return raw is bool && (bool)raw; }
+        catch (Exception) { return false; }
+    }
+
+    private static string EnemyRosterQuantize(float value)
+    {
+        if (float.IsNaN(value) || float.IsInfinity(value)) return "-";
+        return ((int)Math.Round(Mathf.Clamp01(value) * 100f)).ToString(CultureInfo.InvariantCulture);
+    }
+
+    // 与产品 `FindBehavior` 同一套扫描（含 `AttackBehaviorGroup` 下钻）：形态行为不挂在 GameObject 上，
+    // 只在 speculator 的列表里。这里只是照抄一份只读的，用来读同一批字段。
+    private static T EnemyRosterFindBehavior<T>(BehaviorSpeculator speculator) where T : class
+    {
+        if (speculator == null) return null;
+        System.Collections.IList[] lists;
+        try
+        {
+            lists = new System.Collections.IList[]
+            {
+                speculator.OverrideBehaviors, speculator.TargetBehaviors, speculator.MovementBehaviors,
+                speculator.AttackBehaviors, speculator.OtherBehaviors
+            };
+        }
+        catch (Exception) { return null; }
+        for (int l = 0; l < lists.Length; l++)
+        {
+            System.Collections.IList list = lists[l];
+            if (list == null) continue;
+            for (int i = 0; i < list.Count; i++)
+            {
+                T direct = list[i] as T;
+                if (direct != null) return direct;
+                AttackBehaviorGroup group = list[i] as AttackBehaviorGroup;
+                if (group == null) continue;
+                T nested = EnemyRosterScanGroup<T>(group, 0);
+                if (nested != null) return nested;
+            }
+        }
+        return null;
+    }
+
+    private static T EnemyRosterScanGroup<T>(AttackBehaviorGroup group, int depth) where T : class
+    {
+        if (group == null || depth > 4) return null;
+        System.Collections.IList items = null;
+        try { items = group.AttackBehaviors; }
+        catch (Exception) { items = null; }
+        if (items == null) return null;
+        for (int i = 0; i < items.Count; i++)
+        {
+            AttackBehaviorGroup.AttackGroupItem item = items[i] as AttackBehaviorGroup.AttackGroupItem;
+            if (item == null) continue;
+            T candidate = item.Behavior as T;
+            if (candidate != null) return candidate;
+            AttackBehaviorGroup inner = item.Behavior as AttackBehaviorGroup;
+            if (inner != null)
+            {
+                T nested = EnemyRosterScanGroup<T>(inner, depth + 1);
+                if (nested != null) return nested;
+            }
+        }
+        return null;
     }
 
     private static string EnemyRosterNodePath(AIActor actor, Transform node)
@@ -1342,3 +1576,5 @@ public sealed partial class RealPlayProbe
         }
     }
 }
+
+

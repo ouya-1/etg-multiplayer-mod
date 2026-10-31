@@ -1,5 +1,22 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-31 续八：#371 形态切换/形态材质：0xD4 判据加严 + 双端可见形态判据 + #202 客机离场淡出
+
+先把 0xD4 判定链上三处可推导的假通过堵住（主机单边 GUID、`rx.flags` 不比对、500–2000 ms 仍算通过，
+并按 `guid+adapter` 计缺项），再加一套**可见形态**判据（`tests/analyze_enemy_form_visual.py`）：两端夹具
+`form` 选项逐变化采 `vis`/`shader`/逐部位激活位/影子/`tint` RGB/顶点色 alpha，主机每一次可见形态变化
+客机必须在 500 ms 内画出同一组位，颜色与 alpha 按包络比。
+
+这样一跑就查出 #202 的真实缺陷：原生 `KeybulletFleeBehavior` 离场时把材质换成 `Brave/LitBlendUber`
+并把 `sprite.color.a` 从 1 淡到 0，客机副本不跑 AI、这一整段从来没发生过（修复前客机 `LitBlendUber`
+出现 0 次、alpha 恒 100）。新增 `src/EtgMultiplayerEnemyFormKeybullet.cs` 只重放这三条表现后，
+修复后客机 `LitBlendUber` 88/68 次、alpha 100→0，判据从两具 MISSED 变为 OK。
+
+`native-371i`：11 具里 8 具在可见形态与 0xD4 两条判据上成立（最大延迟 109 ms，0xD4 配对 39/39、
+max 63 ms、0 不符）；GripMaster 与 Chicken/Snake 三具 `NO_HOST_FORM`（主机本窗没进入该形态），
+**未观测、不判过，一张子票也不勾**。详见 [记录](issue371-forms-20261031.md)，
+清理见 `build/goal-20261031/cleanup-371-round1.json`（build 27,365,064,792 → 26,907,791,665）。
+
 ## 2026-10-31 续七：#369 查出并修掉「同一 clip 内帧回退不立即发送」的产品缺陷
 
 0xD2 发送侧只把 clip/flags/代次变化当关键变更，**同一 clip 内的帧号回退**只能等 15 帧心跳（≈250 ms）。
