@@ -1,5 +1,15 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-31 续十：#370 终局捕获与明确销毁终点；#369 帧差假绿已定位并收紧
+
+- #370 候选补 `FinalizeDeath` 同步终局捕获与楼层/会话清表，恢复同伴切片缺失外部桩；新增只读 LIFE/GONE/LIFE-END 与击杀前 owner，终点按 wireId/GUID/客机本端实例绑定。分析器 v1/v2 的身份、终点未知线号、回绕与同 poll 时钟反例均保留并在 v3 限定修正。
+- 组合候选由独立检查者执行 9 项检查：重置 10、终点 52、旧根 14、同伴 310/22 变异、0x1B 8 变异、0xD3 80、全产品编译、23 IL、138 源探针编译，全部 exit 0。回执记 `inputsUnchanged=true`；独立静态核验未取得完整逐输入前后测量，不把这一布尔值当成已独立证明的全部输入恒等。**编译/离线通过不是实机验收。**
+- `native-370z3` 已自然结束、原生流程 exit 0，终点分析 **BLOCKED**。独立复核确认日志层面的 Snake 78 ms、Mouser 47 ms 是有效主机击杀后同 wire/GUID/客机本端实例的明确 GONE；Chicken 在驻留期约 3.916 s 已发生原生 OnPreDeath，30 s 计划击杀时 owner=-1/dead=0，不能补算通过。真正致死来源未知，不据此改产品或关闭猜测组件。控制组 375/422 ms 与实际 erase 140 ms 单列；不勾 #205/#212。
+- 同窗碎片分析保留 death-stage exit 1/failed（控制台 GBK 编码异常）、death-drop exit 1/failed、root-match exit 3/partial。四具的 8/8、2/2、6/6、10/10 日志字段对应有限确认；完整同序列号主张未核验。Snake 无组件是 N/A，WallMimic 本轮 erase 不能套正常死亡卡判产品缺陷。存档审计仍为 `FORMAL_SAVE_CHANGED`，不改成隔离通过；正式插件/游戏配置前后五项哈希不变。
+- 旧 `native-370z2` 的“末条 STATE=消失时刻”和“WallMimic 是 erase 对照”已在 #370 [评论 10612](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/370#issuecomment-10612) 撤回；原数据/失败回执不改写。旧原生目录 133,222,376 → 27,372,865 B；两轮同伴输出 3,067,069 → 0 B；组合检查输出 20,447,362 → 0 B。**新原生 `native-370z3` 129,378,140 → 27,029,299 B，回收 102,348,841 B**；原始完整日志/运行副本已退役，最小行号证据/输入身份/必要存档备份留存，失败与未核验不改写。
+- #369 v6 有独立执行确认的**分析器假绿**：持续 3 帧滞后被跨时标最小帧差算成 2。v7 只在完全同 TickCount 消歧；32 测试及 7 个旧窗口复算通过，严格字段全部不变。369q 的 Spectre 两槽从票面 PASS 回到 FAIL/max12，不能沿用旧“21 全 PASS”验收。已发 [评论 10613](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/369#issuecomment-10613)；v7 两文件在原生窗口 `afterVerified=true` 后才合入，未改变本次原生冻结输入，最终提交树另行记录。
+- 详见 [#370 本轮记录](issue370-finalized-terminal-20261031.md)、[#369 同刻判据](issue369-same-tick-verdict-20261031.md)。总票仍 open；没有正式插件部署/Release。下一步先完成本轮实机、独立验读、清理和同步，再继续小怪/Boss 优先项。
+
 ## 2026-10-31 续九：#371 第六轮（`native-371n`）——#213 变形压在窗口里 + 三处采样盲区
 
 夹具新增 `transmog=SOURCE`：生成一具 BulletKin，驻留中途调它自己的原生 `AIActor.Transmogrify`

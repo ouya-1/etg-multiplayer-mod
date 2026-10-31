@@ -36,8 +36,10 @@ the host entering the phase, frame difference at most 2; failure: the client's p
     removed from the host sequence and listed in `ticketExempt`; identical neighbours are merged and the remaining
     occurrences are matched again with the same rules: each must be OBSERVED within 500 ms;
   - Environment.TickCount advances in ~15.6 ms steps and both ends read the same counter, so samples inside one
-    tick cannot be ordered: each client obs is compared with the host obs of the same clip in [T - 16, T] and the
-    smallest difference is kept (`frameDiffTicket`); a sustained 3-frame lag still fails;
+    tick cannot be ordered: a client obs is compared with the host obs at the SAME tick only, smallest difference
+    kept (`frameDiffTicket`). When no host obs shares the tick, the nearest earlier host obs is used exactly as
+    in strict pairing (`frameDiff`): a host sample 16 ms earlier is not ordering ambiguity and cannot lower the
+    difference; a sustained 3-frame lag still fails;
   - CENSORED occurrences that would gate leave the slot UNVERIFIED; the shadow slot S stays LEGACY_SHADOW_ONLY.
 """
 import io
@@ -268,12 +270,14 @@ def compare(guid, slot, hseries, cseries, info, crx=()):
         paired += 1
         recent = any(-PAIR_MS <= cms - t <= SWITCH_MS for t in switch_times)
         if not shadow:
-            # 票面口径：两端读同一个 Environment.TickCount（约 15.6 ms 一跳），同一跳里的采样排不出先后；
-            # 取严格配对的那条主机观测，加上 [T-16, T] 内的其余主机观测，同 clip 的最小帧差。
+            # 票面口径：两端读同一个 Environment.TickCount（约 15.6 ms 一跳），同一跳里的行序排不出先后；
+            # 只有 TickCount 与客机样本完全相同的主机观测算等价候选，取同 clip 的最小帧差。
+            # 前一个 tick 的主机样本明明早 16 ms，不属于排序歧义，不能借它把差压低；没有同刻主机观测时
+            # 候选只剩严格配对的那条（最近的不晚于客机的主机观测），那是 strict 口径，不是 16 ms 内证据。
             lo = hi
-            while lo > 0 and hseries[lo - 1][0] >= cms - SWITCH_SAMPLE_MS:
+            while lo > 0 and hseries[lo - 1][0] == cms:
                 lo -= 1
-            near = [d for d in (frame_distance(h, sample) for h in [host] + hseries[lo:hi]) if d is not None]
+            near = [d for d in (frame_distance(h, sample) for h in hseries[lo:hi + 1]) if d is not None]
             if near:
                 tick_diffs.append(min(near))
             elif not recent:
@@ -434,10 +438,11 @@ def main():
         'verdictsTicket': Counter(r['verdictTicket'] for r in per_slot.values()),
         'roster': {'%s:%s' % k: v for k, v in roster.items()},
     }
-    doc = {'analysisVersion': 6,
+    doc = {'analysisVersion': 7,
            'criteria': 'verdict: all paired frame differences <=2; no unobserved switches accepted. '
                        'verdictTicket: sub-ticket wording; sub-interval host transients listed not gating; '
-                       'frame difference within one TickCount step',
+                       'frame difference against same-tick host observations only, nearest earlier host obs '
+                       'is the strict fallback',
            'summary': summary, 'slots': per_slot}
     io.open(out_prefix + '.json', 'w', encoding='utf-8').write(json.dumps(doc, ensure_ascii=False, indent=1,
                                                                           default=dict) + '\n')

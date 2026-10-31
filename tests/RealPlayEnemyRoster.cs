@@ -143,11 +143,15 @@ public sealed partial class RealPlayProbe
             // 也不覆盖根身体（那正是票面禁止代证的那一项）。
             Dictionary<string, EnemyRosterRoot> roots = rootWatch
                 ? EnemyRosterRootBegin(guids, labels) : new Dictionary<string, EnemyRosterRoot>();
+            // 生命周期 watch 只在名单显式开 `root` 时创建；attach/form 共用同一巡检，输出保持不变。
+            bool rootLife = false;
+            for (int i = 0; i < options.Count; i++)
+                if (EnemyRosterOptionFlag(options[i], "root")) rootLife = true;
             float rootUntil = Time.realtimeSinceStartup + budget;
             yield return Wait("enemy roster host done", delegate
             {
                 EnemyRosterKeepPlayersAlive();
-                if (rootWatch) EnemyRosterRootSample(roots, rootUntil);
+                if (rootWatch) EnemyRosterRootSample(roots, rootUntil, rootLife);
                 return File.Exists(donePath);
             }, budget);
             if (rootWatch) EnemyRosterRootEnd(roots);
@@ -352,6 +356,12 @@ public sealed partial class RealPlayProbe
             }
             catch (Exception) { fire = Vector2.up; }
             string destroy = EnemyRosterOptionText(options[i], "destroy");
+            // #370 无剪辑终局：击杀那一刻**先**读产品自己给这一具分配的 wire id（只读、不回写），
+            // 客机才能按同一个 id 把「主机这次死亡」与自己那具副本的 LIFE/GONE 绑在一起。
+            // 读不到就是 -1：不按 GUID 猜、不拿同 GUID 的另一具顶替。
+            EnemyRosterDeathOwner(actor, i, guids[i],
+                destroy != null && string.Equals(destroy, "erase", StringComparison.OrdinalIgnoreCase)
+                    ? "erase" : "health");
             bool dead = destroy != null
                 ? EnemyRosterDestroy(actor, destroy, fire)
                 : EnemyRosterKill(actor, "etgm-roster-" + i, fire);
@@ -812,9 +822,37 @@ public sealed partial class RealPlayProbe
         public readonly Dictionary<string, EnemyRosterRootSlot> slots = new Dictionary<string, EnemyRosterRootSlot>();
     }
 
+    // #370 无剪辑终局：客机每一具副本的**只读生命周期** watch。为什么必须另加一条：`ROSTER-ROOT-STATE`
+    // 只在 clip/frame/playing/animatorOn/spriteOn 变化时写一行，actor 消失时没有任何终点行 ——
+    // 「最后一行还是 idle」既不是销毁证明，也不是停止绘制的证明。
+    // 绑定身份是 native instance id + 缓存的 actor 引用（同一具在 `enemyStates` 与 `AllEnemies`
+    // 两个来源里只算一具，换成 `obj=` 来源不会另起一具）；产品 wire id 在真的从产品表读到的那一帧补上。
+    // 离开两个容器之后继续轮询**缓存的引用**：容器缺项不是销毁。只有 Unity 自己的销毁判据
+    //（`(UnityEngine.Object)actor == null` 或 `actor.gameObject == null`）才写一次 `ROSTER-ROOT-GONE`。
+    // 注意：native instance id 是**本进程内**的，两端不能互相比较，配对只按 wireId。
+    private sealed class EnemyRosterRootLife
+    {
+        public string guid;
+        public string label;
+        public string key;
+        public int instance;
+        public AIActor actor;
+        public int wireId = -1;
+        public long polls;
+        public long firstTc = -1;
+        public long lastAliveTc = -1;
+        public long lastDrawnTc = -1;
+        public bool gone;
+    }
+
+    // 只在本次名单运行内有效（`EnemyRosterRootBegin` 清空）。不进产品、不写产品字段。
+    private readonly Dictionary<int, EnemyRosterRootLife> enemyRosterRootLives =
+        new Dictionary<int, EnemyRosterRootLife>();
+
     private Dictionary<string, EnemyRosterRoot> EnemyRosterRootBegin(List<string> guids, List<string> labels)
     {
         Dictionary<string, EnemyRosterRoot> roots = new Dictionary<string, EnemyRosterRoot>();
+        enemyRosterRootLives.Clear();
         for (int i = 0; i < guids.Count; i++)
         {
             if (roots.ContainsKey(guids[i])) continue;
@@ -832,13 +870,19 @@ public sealed partial class RealPlayProbe
     // 已经离开产品表但还在播死亡剪辑的那具），因为产品在终态时会把副本从 `enemyStates` 里摘掉、
     // 之后才销毁 —— 只看表结构性看不到死亡剪辑。预算按**来源**分，同 GUID 的既有场景复制体
     // 不能把这一具的读数挤掉（native-370q 实测过这一种）。
-    private void EnemyRosterRootSample(Dictionary<string, EnemyRosterRoot> roots, float until)
+    private void EnemyRosterRootSample(Dictionary<string, EnemyRosterRoot> roots, float until, bool lifeWatch)
     {
         if (roots == null || roots.Count == 0 || Time.realtimeSinceStartup > until) return;
         IDictionary states = null;
         try { states = Field<IDictionary>("enemyStates"); }
         catch (Exception) { states = null; }
-        if (states == null) return;
+        if (states == null)
+        {
+            // 旧行为：产品表读不到就这一帧什么都不写。生命周期 watch 仍要轮询缓存引用，
+            // 否则一次瞬时读失败会被误读成「观测提前结束」。
+            if (lifeWatch) EnemyRosterRootLifePoll();
+            return;
+        }
         HashSet<int> live = new HashSet<int>();
         foreach (DictionaryEntry entry in states)
         {
@@ -862,6 +906,10 @@ public sealed partial class RealPlayProbe
             if (EnemyRosterFormWatch) EnemyRosterFormSample(actor, guid, role, "id=" + unchecked((ushort)(int)entry.Key));
             if (!roots.ContainsKey(guid)) continue;
             live.Add(actor.GetInstanceID());
+            // 生命周期 watch 与 root 的 `id=` 来源是同一具：同一个 native instance 只登记一次。
+            if (lifeWatch)
+                EnemyRosterRootLifeTouch(roots[guid], guid, "id=" + unchecked((ushort)(int)entry.Key), actor,
+                    unchecked((ushort)(int)entry.Key));
             EnemyRosterRootEmit(roots[guid], guid, "id=" + unchecked((ushort)(int)entry.Key), "live=1", actor);
         }
         try
@@ -875,10 +923,105 @@ public sealed partial class RealPlayProbe
                 if (string.IsNullOrEmpty(guid)) continue;
                 if (EnemyRosterFormWatch) EnemyRosterFormSample(actor, guid, role, "obj=" + actor.GetInstanceID());
                 if (!roots.ContainsKey(guid)) continue;
+                if (lifeWatch)
+                    EnemyRosterRootLifeTouch(roots[guid], guid, "obj=" + actor.GetInstanceID(), actor, -1);
                 EnemyRosterRootEmit(roots[guid], guid, "obj=" + actor.GetInstanceID(), "live=0", actor);
             }
         }
         catch (Exception) { }
+        // 缓存引用的逐帧轮询：这一具即使已经离开 `enemyStates` 与 `AllEnemies`，也继续读它自己的
+        // Unity 对象；容器缺项不是销毁证明。只在真的失效那一刻写一行 GONE（不每帧刷日志）。
+        if (lifeWatch) EnemyRosterRootLifePoll();
+    }
+
+    // 生命周期登记：native instance id 是键，缓存的 actor 引用是身份。同一个 GUID 的既有怪（另一个
+    // instance）不会顶替这一具；`obj=` 来源先看到、随后才在产品表里拿到 wire id 的情形补一条 LIFE-BIND。
+    private void EnemyRosterRootLifeTouch(EnemyRosterRoot root, string guid, string key, AIActor actor, int wireId)
+    {
+        if (actor == null) return;
+        int instance = actor.GetInstanceID();
+        EnemyRosterRootLife life;
+        if (enemyRosterRootLives.TryGetValue(instance, out life)
+            && (life.gone || ReferenceEquals(life.actor, actor)))
+        {
+            // 同一个 instance id 上换成另一具对象：
+            //  * 旧对象还没消失 ⇒ 不拿它顶替已绑定的那一具（actor 引用不变，也不改 guid/key）；
+            //  * 旧对象已写过 GONE ⇒ Unity 复用了这个 id 给新的一具，重新登记（旧的对象已经不在了，
+            //    它的终点行已经落盘；不重登记就会把新的一具永远漏在 watch 之外）。
+            if (!ReferenceEquals(life.actor, actor) && life.gone)
+                enemyRosterRootLives.Remove(instance);
+            else
+            {
+                if (wireId < 0 || life.wireId >= 0) return;
+                life.wireId = wireId;
+                Log("ROSTER-ROOT-LIFE-BIND role=" + role + " guid=" + guid + " label=" + root.label
+                    + " key=" + key + " wireId=" + wireId + " instance=" + instance
+                    + " tc=" + EnemyRosterClock());
+                return;
+            }
+        }
+        if (!enemyRosterRootLives.ContainsKey(instance))
+        {
+            life = new EnemyRosterRootLife();
+            life.guid = guid;
+            life.label = root.label;
+            life.key = key;
+            life.instance = instance;
+            life.actor = actor;
+            life.wireId = wireId;
+            life.firstTc = EnemyRosterClock();
+            enemyRosterRootLives[instance] = life;
+            Log("ROSTER-ROOT-LIFE role=" + role + " guid=" + guid + " label=" + root.label + " key=" + key
+                + " wireId=" + wireId + " instance=" + instance + " tc=" + life.firstTc);
+        }
+    }
+
+    // Unity 自己的销毁判据。**不是** `ReferenceEquals`：托管包装在 native 对象销毁后仍非 null，
+    // 只有 `UnityEngine.Object` 的 `== null` / `gameObject == null`（或它自己抛出的
+    // `MissingReferenceException`，那正是「对象已不存在」的同一事实）才证明实际对象失效。
+    private static bool EnemyRosterRootUnityAlive(AIActor actor)
+    {
+        if (actor == null) return false;
+        try { return actor.gameObject != null; }
+        catch (MissingReferenceException) { return false; }
+        catch (Exception) { return true; }
+    }
+
+    private static bool EnemyRosterRootDrawn(AIActor actor)
+    {
+        try
+        {
+            if (actor.sprite == null || actor.sprite.renderer == null) return false;
+            return actor.sprite.renderer.enabled && actor.sprite.gameObject.activeInHierarchy;
+        }
+        catch (Exception) { return false; }
+    }
+
+    private void EnemyRosterRootLifePoll()
+    {
+        if (enemyRosterRootLives.Count == 0) return;
+        foreach (KeyValuePair<int, EnemyRosterRootLife> pair in enemyRosterRootLives)
+        {
+            EnemyRosterRootLife life = pair.Value;
+            if (life.gone) continue;
+            life.polls++;
+            // 一次 poll 就是一次**采样事务**：时标只取一次，lastAlive/lastDrawn/GONE.tc 共用它。
+            // 之前每次各调一次 `EnemyRosterClock()`（`Environment.TickCount`，约 15.6 ms 一跳），
+            // 同一次采样里跨过跳变就会合法地写出 lastDrawnTc > lastAliveTc，而分析器按字段门拒绝。
+            // 绑定成同一个 sampleTc 之后，这一对字段不会再因为时钟边界互相矛盾。
+            long sampleTc = EnemyRosterClock();
+            if (EnemyRosterRootUnityAlive(life.actor))
+            {
+                life.lastAliveTc = sampleTc;
+                if (EnemyRosterRootDrawn(life.actor)) life.lastDrawnTc = sampleTc;
+                continue;
+            }
+            life.gone = true;
+            Log("ROSTER-ROOT-GONE role=" + role + " guid=" + life.guid + " label=" + life.label
+                + " key=" + life.key + " wireId=" + life.wireId + " instance=" + life.instance
+                + " tc=" + sampleTc + " lastAliveTc=" + life.lastAliveTc
+                + " lastDrawnTc=" + life.lastDrawnTc + " polls=" + life.polls);
+        }
     }
 
     private void EnemyRosterRootEmit(EnemyRosterRoot root, string guid, string key, string tag, AIActor actor)
@@ -917,10 +1060,13 @@ public sealed partial class RealPlayProbe
             return;
         }
         slot.lines++;
+        // 只在**尾部**追加 `instance=`：原有字段顺序与含义一个不动（既有根分析器 regex 保持可匹配），
+        // 这一项只是把「这一行是哪一具 native 对象」写下来，好与同轮的 GONE/LIFE-END 对上。
         Log("ROSTER-ROOT-STATE role=" + role + " guid=" + guid + " label=" + root.label
             + " " + key + " " + tag + " frame=" + Time.frameCount + " tc=" + EnemyRosterClock()
             + " clip=" + name + " frameIndex=" + frame + " playing=" + (playing ? 1 : 0)
-            + " animEnabled=" + (animatorOn ? 1 : 0) + " spriteEnabled=" + (spriteOn ? 1 : 0));
+            + " animEnabled=" + (animatorOn ? 1 : 0) + " spriteEnabled=" + (spriteOn ? 1 : 0)
+            + " instance=" + actor.GetInstanceID());
     }
 
     // #369 判据第 2 条点名的那几类「挂点」子物体（`GunHandController`、手、枪、debris 源）不是动画器，
@@ -1394,6 +1540,17 @@ public sealed partial class RealPlayProbe
                 + " spawns=" + root.spawns + " slots=" + (slots.Length == 0 ? "-" : slots)
                 + " tc=" + EnemyRosterClock());
         }
+        // 窗口到期：把仍在 watch 里的每一具按**未观测到销毁**收尾。有这一行，分析器才有合法依据把
+        // 「没有 GONE」判成 unverifiable（观测窗口提前结束），而不是拿最后一行 STATE 顶替。
+        foreach (KeyValuePair<int, EnemyRosterRootLife> pair in enemyRosterRootLives)
+        {
+            EnemyRosterRootLife life = pair.Value;
+            Log("ROSTER-ROOT-LIFE-END role=" + role + " guid=" + life.guid + " label=" + life.label
+                + " key=" + life.key + " wireId=" + life.wireId + " instance=" + life.instance
+                + " gone=" + (life.gone ? 1 : 0) + " polls=" + life.polls
+                + " lastAliveTc=" + life.lastAliveTc + " lastDrawnTc=" + life.lastDrawnTc
+                + " tc=" + EnemyRosterClock());
+        }
         Log("ROSTER-ROOT-END role=" + role + " entries=" + roots.Count + " tc=" + EnemyRosterClock());
     }
 
@@ -1642,6 +1799,41 @@ public sealed partial class RealPlayProbe
             catch (Exception) { }
         }
         return !actor || actor.healthHaver == null || actor.healthHaver.IsDead;
+    }
+
+    // #370 无剪辑终局的主机侧绑定：在 `EnemyRosterKill`/`EnemyRosterDestroy` **之前**只读查产品的
+    // `enemyStates`，把这一具在线上用的 wire id 记下来。客机只能用同一个 id 找自己那具副本 ——
+    // GUID 会重复（同 GUID 的既有怪、分体、召唤物），按 GUID 猜就会把两次死亡绑错。
+    // 找不到就是 -1（显式写出，不猜）。
+    private void EnemyRosterDeathOwner(AIActor actor, int index, string guid, string method)
+    {
+        int wireId = -1;
+        try
+        {
+            IDictionary states = Field<IDictionary>("enemyStates");
+            if (states != null)
+            {
+                foreach (DictionaryEntry entry in states)
+                {
+                    AIActor candidate = null;
+                    try { candidate = Member<AIActor>(entry.Value, "actor"); }
+                    catch (Exception) { candidate = null; }
+                    if (candidate == null || !ReferenceEquals(candidate, actor)) continue;
+                    // `EnemyState.wireId` 只在终态时才补写；键本身就是这一具的线上 id。
+                    // 先取产品自己写的 wireId（> 0 才是真的分配过），否则退回表键。
+                    int stored = -1;
+                    try { stored = Member<ushort>(entry.Value, "wireId"); }
+                    catch (Exception) { stored = -1; }
+                    int key = unchecked((ushort)(int)entry.Key);
+                    wireId = stored > 0 ? stored : key;
+                    break;
+                }
+            }
+        }
+        catch (Exception) { wireId = -1; }
+        Log("ROSTER-DEATH-OWNER idx=" + index + " guid=" + guid + " role=" + role
+            + " wireId=" + wireId + " instance=" + (actor != null ? actor.GetInstanceID() : -1)
+            + " method=" + method + " tc=" + EnemyRosterClock());
     }
 
     private static bool EnemyRosterKill(AIActor actor, string source, Vector2 direction)

@@ -1000,6 +1000,22 @@ namespace EtgMultiplayer
         // *reference* in the sweep never hit, because the entry the sweep holds is a different object than
         // the one the erase call arrives on.  Wire ids are assigned once and never reused.
         private readonly Dictionary<int, float> erasedEntities = new Dictionary<int, float>();
+        // #205/#212：原生 `HealthHaver.FinalizeDeath` 同步跑完的死亡（没有死亡剪辑的敌人：Mouser、
+        // Chicken、Snake）。`FinalizeDeath` 先触发 `OnDeath`（原生尸体在这一刻登记），紧接着
+        // `Destroy(gameObject)` —— 身体在当帧末就没了，扫描只会看到一个没有 erase 记录的已销毁
+        // actor，0x11 于是带不出任何描述符，客户端只能在 1.5s 尸体宽限期里继续画最后一个移动剪辑。
+        // 捕获放在那个 postfix 上，由扫描在同一帧（`dead` 分支）或下一帧（空 actor 分支）取走。
+        private sealed class FinalizedHostDeath
+        {
+            public EnemyDeathDescriptor descriptor;
+            public bool manual;
+            public float at;
+        }
+        private readonly Dictionary<int, FinalizedHostDeath> finalizedHostDeaths =
+            new Dictionary<int, FinalizedHostDeath>();
+        private const int MaxFinalizedHostDeaths = 512;
+        private long finalizedDeathCaptures, finalizedDeathPublishes;
+        private bool finalizedDeathHookLogged;
         private long deathDescriptorsApplied, deathDescriptorMisses;
         // Where the descriptor's own inputs came from: a death whose direction the host never saw (the
         // enemy was already dead when the hooks started, a non-enemy health haver, a floor change between
@@ -1226,6 +1242,17 @@ namespace EtgMultiplayer
                         Log.LogInfo("HealthHaver.Die patched.");
                     }
                     else Log.LogError("HealthHaver.Die not found!");
+                    // #205/#212：`Die` 在**没有死亡剪辑**时同步调私有 `FinalizeDeath`（decompiled
+                    // 1310-1329）：`OnDeath` 先登记原生尸体，随后 `Destroy(gameObject)`。那个终局从不
+                    // 经过扫描的 `dead` 分支，所以在这里捕获它自己的事件，描述符由扫描取走。
+                    MethodInfo finalizeHook = AccessTools.Method(typeof(HealthHaver), "FinalizeDeath");
+                    if (finalizeHook != null)
+                    {
+                        h.Patch(finalizeHook, postfix: new HarmonyMethod(
+                            typeof(EtgMultiplayerPlugin).GetMethod("HealthHaverFinalizeDeathPostfix")));
+                        Log.LogInfo("HealthHaver.FinalizeDeath patched for the finalized-death descriptor.");
+                    }
+                    else Log.LogError("HealthHaver.FinalizeDeath not found!");
                     MethodInfo damageHook = AccessTools.Method(typeof(HealthHaver), "ApplyDamage",
                         new Type[] { typeof(float), typeof(Vector2), typeof(string),
                             typeof(CoreDamageTypes), typeof(DamageCategory), typeof(bool),
@@ -1855,6 +1882,7 @@ namespace EtgMultiplayer
             worldTickMark = WorldTickSectionBegin();
             PruneDeathDescriptors();
             PruneErasedActors();
+            PruneFinalizedHostDeaths();
             WorldTickSectionEnd(WorldTickSlotPrune, worldTickMark);
             // R9.8: the summon/spawn-object profile's own bookkeeping - which entities this session
             // created for which slot are still really there, and which ended (their own controller
@@ -2362,6 +2390,71 @@ namespace EtgMultiplayer
             }
             if (stale == null) return;
             for (int i = 0; i < stale.Count; i++) erasedEntities.Remove(stale[i]);
+        }
+
+        // #205/#212：与 `erasedEntities` 同一条 TTL 口径 —— 一条没被扫描取走的捕获只会白占一个
+        // 位置，过期即丢。TTL 只覆盖同一楼层内扫描始终没再看到那具身体的残条；跨楼层不靠它，
+        // 那里 id 会从 0 重新分配，整张表由 `ClearEnemies` 随 `enemyStates` 一起清空（见那处注释）。
+        private void PruneFinalizedHostDeaths()
+        {
+            if (finalizedHostDeaths.Count == 0) return;
+            float now = Time.unscaledTime;
+            List<int> stale = null;
+            foreach (KeyValuePair<int, FinalizedHostDeath> kv in finalizedHostDeaths)
+            {
+                if (now - kv.Value.at <= DeathDescriptorTtl) continue;
+                if (stale == null) stale = new List<int>();
+                stale.Add(kv.Key);
+            }
+            if (stale == null) return;
+            for (int i = 0; i < stale.Count; i++) finalizedHostDeaths.Remove(stale[i]);
+        }
+
+        // #205/#212：`FinalizeDeath` 的 postfix。到这一刻 `OnDeath` 已经跑过（原生尸体已登记），
+        // `Destroy` 已经请求但对象要到帧末才真的消失 —— 身体与它的组件都还在手，描述符可以在这里
+        // 按与扫描完全相同的判据装配一次，而不是等扫描看到一个已销毁、又没有 erase 记录的 actor。
+        public static void HealthHaverFinalizeDeathPostfix(HealthHaver __instance)
+        {
+            EtgMultiplayerPlugin inst = Instance;
+            if (inst == null || !inst.hosting) return;
+            try { inst.CaptureFinalizedDeath(__instance); }
+            catch (Exception) { }
+        }
+
+        private void CaptureFinalizedDeath(HealthHaver health)
+        {
+            AIActor actor = null;
+            try { actor = health != null ? health.aiActor : null; } catch (Exception) { }
+            if (actor == null) return;
+            // 身体留下的死亡由扫描的 `dead` 分支按今天的口径处理，不需要这条记录。
+            if (health.persistsOnDeath) return;
+            int id = EnemyIdForActor(actor);
+            if (id < 0) return;
+            // erase 路径自己已经有一条空 actor 的溶解描述符，保持原样。
+            if (erasedEntities.ContainsKey(id)) return;
+            if (finalizedHostDeaths.ContainsKey(id)) return;
+            if (finalizedHostDeaths.Count >= MaxFinalizedHostDeaths) return;
+            EnemyState state;
+            if (!enemyStates.TryGetValue(id, out state) || state == null) return;
+            // 同伴由扫描静默退役（那边会 `TryRetireCompanionEnemy`，那份调用带有状态变更，不在这里做）。
+            if (silentRetiredEnemyIds.Contains(id) || CompanionAdmission.ActorIsCompanion(actor)) return;
+            bool manual;
+            EnemyDeathDescriptor descriptor = AssembleHostDeath(id, state, actor, out manual);
+            FinalizedHostDeath record = new FinalizedHostDeath();
+            record.descriptor = descriptor;
+            record.manual = manual;
+            record.at = Time.unscaledTime;
+            finalizedHostDeaths[id] = record;
+            finalizedDeathCaptures++;
+            // 每进程说一次钩子真正看到了什么，与 erase 钩子那一行同一形态。
+            if (!finalizedDeathHookLogged)
+            {
+                finalizedDeathHookLogged = true;
+                string guid = null;
+                try { guid = actor.EnemyGuid; } catch (Exception) { }
+                LogBoth("finalize hook: actor=" + actor.name + " guid=" + guid
+                    + " wireId=" + id + " corpsePolicy=" + descriptor.corpsePolicy);
+            }
         }
 
         public static void HealthHaverDieHook(HealthHaver __instance, Vector2 finalDamageDirection)
@@ -3465,6 +3558,7 @@ namespace EtgMultiplayer
                 AIActor a = kv.Value.actor;
                 if (a == null)
                 {
+                    FinalizedHostDeath finalized;
                     // The erase path (`AIActor.EraseFromExistence`, the game's own dissolve entry point)
                     // destroys the body itself, so this sweep usually meets it only as a null actor - and a
                     // removal with no descriptor is exactly what makes a receiver fall back to building a
@@ -3487,6 +3581,16 @@ namespace EtgMultiplayer
                         deathVariantDissolve++;
                         deaths.Add(erasedDeath);
                     }
+                    // #205/#212：没有死亡剪辑的同步终局在这里才被扫描看到 —— 身体已在帧末销毁，
+                    // 也没有 erase 记录。描述符是 `FinalizeDeath` 的 postfix 在身体还在时装配的，
+                    // 这里取走它，这一条移除于是带上权威端自己的死亡事实。
+                    else if (finalizedHostDeaths.TryGetValue(kv.Key, out finalized))
+                    {
+                        finalizedHostDeaths.Remove(kv.Key);
+                        deaths.Add(finalized.descriptor);
+                        if (finalized.manual) removeBossDeathIds.Add(kv.Key);
+                        finalizedDeathPublishes++;
+                    }
                     removeIds.Add(kv.Key);
                     continue;
                 }
@@ -3494,108 +3598,26 @@ namespace EtgMultiplayer
                 try { dead = (a.healthHaver != null && a.healthHaver.IsDead); } catch { dead = true; }
                 if (dead)
                 {
-                    if (!erasedEntities.ContainsKey(kv.Key)) RetainBossChildrenForDeath(kv.Key, a, false);
-                    removeIds.Add(kv.Key);
-                    if (a == null) deathPolicyNoActor++;
-                    // R12（计划 14.4 的"首领数"）：`HealthHaver.IsBoss` 是原生自己的判据
-                    // （`bossHealthBar != BossBarType.None`），一具身体只会从这里走一次。
-                    bool wasBoss = false;
-                    try { wasBoss = a != null && a.healthHaver != null && a.healthHaver.IsBoss; }
-                    catch { wasBoss = false; }
-                    if (wasBoss) bossesKilled++;
-                    // R11（计划 14.4 的"房间"页签）：这一具身体死在哪个房间，就把那次击杀记在那个
-                    // 房间的账上（首领另记一笔）。权威端在这里已经握着身体与它的 `ParentRoom`。
-                    if (a != null) RecordEnemyRoomDeath(kv.Value, a.healthHaver, wasBoss);
-                    bool manual = HasManualDeathShow(a);
-                    if (manual) removeBossDeathIds.Add(kv.Key);
-                    // The death's own descriptor, assembled here where the wire id and the actor meet: the
-                    // direction and cause were recorded by the two hooks above, on this process, from the
-                    // game's own parameters.
-                    EnemyDeathDescriptor death = new EnemyDeathDescriptor();
-                    death.id = kv.Key;
-                    death.angle = EnemyDeathProfiles.AngleUnknown;
-                    death.cause = 0;
-                    death.category = 0;
-                    death.flags = manual ? EnemyDeathProfiles.FlagManualShow : (byte)0;
-                    int deathInstance = a != null && a.gameObject != null
-                        ? a.gameObject.GetInstanceID() : 0;
-                    // #205：把这次死亡的原生 actor 实例→线上 id 交给碎片事实捕获（TTL 8s、上限 512）。
-                    if (deathInstance != 0) NoteDeathShardOwner(deathInstance, (ushort)kv.Key);
-                    // #318/dragun-spawnbones-debris：同一次死亡扫描把 实例→线上 id 交给骨屑捕获。
-                    // #205 那张表拒绝 id 0，而枪龙正是 0，所以这里单独记一份（含 0、30 秒）。
-                    if (deathInstance != 0) NoteDeathDropDeathId(deathInstance, kv.Key);
-                    // #368：同一处登记这具身体（含 id 0），死亡剪辑帧事件与死亡控制器的具名 VFX 继续按它转发。
-                    NoteEnemyVfxDying(kv.Key, a);
-                    if (deathInstance != 0)
+                    // #205/#212：这一具的同步终局（`HealthHaver.FinalizeDeath`）已经在本帧扫描之前
+                    // 跑过，描述符与它的副作用都记在捕获里 —— 这里只取走，不重装配（装配的副作用
+                    // 一具只该发生一次）。走到这里说明 `Destroy` 还没到帧末生效。
+                    FinalizedHostDeath finalized;
+                    if (finalizedHostDeaths.TryGetValue(kv.Key, out finalized))
                     {
-                        byte angle;
-                        if (hostDeathAngles.TryGetValue(deathInstance, out angle))
-                        {
-                            death.angle = angle;
-                            deathAnglesRecorded++;
-                        }
-                        else deathAnglesMissing++;
-                        int cause;
-                        if (hostDeathCauses.TryGetValue(deathInstance, out cause))
-                        {
-                            death.cause = (byte)(cause & 0xFF);
-                            death.category = (byte)((cause >> 8) & 0xFF);
-                        }
-                        hostDeathAngles.Remove(deathInstance);
-                        hostDeathCauses.Remove(deathInstance);
-                        // R10.3 (plan 13.4.6): the corpse is a *native* fact of this end's own chain.
-                        // `persistsOnDeath` is not it - no enemy prefab in this build sets that flag
-                        // (measured over all 257 database entries) - while the game really does register
-                        // a kickable corpse for an ordinary removal and none for `EraseFromExistence`.
-                        bool erased = erasedEntities.Remove(kv.Key);
-                        if (erased) deathPolicyEraseHits++;
-                        // R10.3 (plan 13.4.6 / 13.5 "延迟销毁/交互尸体"): the authority decides from its
-                        // own world whether this death really left a corpse *the game registers* -
-                        // `StaticReferenceManager.AllCorpses` is the registry corpse gameplay reads
-                        // (`CorpseExplodeActiveItem` iterates it), and the native corpse path
-                        // (`AIActor.ForceDeath`, decompiled 3065-3078) is the only thing that puts an
-                        // entry there with `DebrisObject.IsCorpse`.  A death that registered one is sent
-                        // as `CorpseAuthoritative` so every receiver builds the same native corpse
-                        // instead of a fading clone that can be neither kicked nor eaten.  A scan that
-                        // cannot answer keeps the previous policy: unknown is never written as the new
-                        // behaviour.
-                        bool corpseLeft = !erased && CorpseExpectedNatively(a);
-                        if (corpseLeft) deathPolicyCorpseAuthoritative++;
-                        // R11：这一具的尸体运动会广播出去，所以在这里把实体 id 与死亡位置记成一条认领，
-                        // 由尸体同步 tick 在自己的注册表里绑到那一具体的对象上（一具只绑一次）。
-                        if (corpseLeft && a != null)
-                            NoteCorpseClaim((ushort)kv.Key, a.transform.position);
-                        death.corpsePolicy = erased ? EnemyDeathProfiles.CorpseNone
-                            : corpseLeft ? EnemyDeathProfiles.CorpseAuthoritative
-                            : EnemyDeathProfiles.CorpseVisualOnly;
-                        // The cause branch's own inputs, read from the game's objects here: the status the
-                        // victim carried (`GameActor.IsFrozen`, its running effects) and the variant its
-                        // own `FreezeOnDeath` controller took.  A receiver that has both can present the
-                        // timeline the authority really ran instead of always the ordinary one.
-                        death.causeFlags = NativeStatusFlags(a);
-                        // 尸体颜色：原生尸体路径给这一具上的色（见 `NativeDeathTint`）。
-                        NativeDeathTint(a, out death.tintFlags, out death.deathTint);
-                        if (death.tintFlags != 0) deathTintCarried++;
-                        if (death.causeFlags != 0)
-                        {
-                            if ((death.causeFlags & EnemyDeathProfiles.StatusFrozen) != 0) deathStatusFrozen++;
-                            if ((death.causeFlags & EnemyDeathProfiles.StatusBurning) != 0) deathStatusBurning++;
-                            if ((death.causeFlags & EnemyDeathProfiles.StatusPoisoned) != 0) deathStatusPoisoned++;
-                        }
-                        death.variant = erased ? EnemyDeathProfiles.VariantDissolve : NativeDeathVariant(a);
-                        if (death.variant == EnemyDeathProfiles.VariantFreeze) deathVariantFreeze++;
-                        else if (death.variant == EnemyDeathProfiles.VariantShatter) deathVariantShatter++;
-                        else if (death.variant == EnemyDeathProfiles.VariantQuickShatter)
-                            deathVariantQuickShatter++;
-                        else if (death.variant == EnemyDeathProfiles.VariantDissolve) deathVariantDissolve++;
-                        else deathVariantNormal++;
-                        if (erased) deathPublishesErased++;
-                        else { deathPublishesCorpse++; death.flags |= EnemyDeathProfiles.FlagCorpse; }
-                        // Explosion visuals are emitted only when native Exploder/chain
-                        // actually spawns the effect. Component presence/death type here
-                        // is not evidence: PreDeath, animation and canceled paths differ.
+                        finalizedHostDeaths.Remove(kv.Key);
+                        removeIds.Add(kv.Key);
+                        deaths.Add(finalized.descriptor);
+                        if (finalized.manual) removeBossDeathIds.Add(kv.Key);
+                        finalizedDeathPublishes++;
                     }
-                    deaths.Add(death);
+                    else
+                    {
+                        bool manual;
+                        EnemyDeathDescriptor death = AssembleHostDeath(kv.Key, kv.Value, a, out manual);
+                        removeIds.Add(kv.Key);
+                        if (manual) removeBossDeathIds.Add(kv.Key);
+                        deaths.Add(death);
+                    }
                 }
                 else
                 {
@@ -3690,6 +3712,113 @@ namespace EtgMultiplayer
             for (int start = 0; start < alive.Count; start += EnemySnapshotChunkSize)
                 BroadcastEnemySnapshotChunk(alive, start, Math.Min(EnemySnapshotChunkSize, alive.Count - start));
             BroadcastEnemyChildPose(alive);
+        }
+
+        // #205/#212：扫描 `dead` 分支（以及 `FinalizeDeath` 的 postfix）共用的描述符装配。装配带着
+        // 副作用 —— 首领孩子的保留、房间击杀账、碎片/骨屑/VFX 的登记、尸体认领、以及各条计数 —— 所以
+        // 一具身体只经过这里一次：同步终局的捕获在身体还在时装配，扫描只取走成品，不重跑。
+        private EnemyDeathDescriptor AssembleHostDeath(int id, EnemyState state, AIActor a, out bool manual)
+        {
+            if (!erasedEntities.ContainsKey(id)) RetainBossChildrenForDeath(id, a, false);
+            if (a == null) deathPolicyNoActor++;
+            // R12（计划 14.4 的"首领数"）：`HealthHaver.IsBoss` 是原生自己的判据
+            // （`bossHealthBar != BossBarType.None`），一具身体只会从这里走一次。
+            bool wasBoss = false;
+            try { wasBoss = a != null && a.healthHaver != null && a.healthHaver.IsBoss; }
+            catch { wasBoss = false; }
+            if (wasBoss) bossesKilled++;
+            // R11（计划 14.4 的"房间"页签）：这一具身体死在哪个房间，就把那次击杀记在那个
+            // 房间的账上（首领另记一笔）。权威端在这里已经握着身体与它的 `ParentRoom`。
+            if (a != null) RecordEnemyRoomDeath(state, a.healthHaver, wasBoss);
+            manual = HasManualDeathShow(a);
+            // The death's own descriptor, assembled here where the wire id and the actor meet: the
+            // direction and cause were recorded by the two hooks above, on this process, from the
+            // game's own parameters.
+            EnemyDeathDescriptor death = new EnemyDeathDescriptor();
+            death.id = id;
+            death.angle = EnemyDeathProfiles.AngleUnknown;
+            death.cause = 0;
+            death.category = 0;
+            death.flags = manual ? EnemyDeathProfiles.FlagManualShow : (byte)0;
+            int deathInstance = a != null && a.gameObject != null
+                ? a.gameObject.GetInstanceID() : 0;
+            // #205：把这次死亡的原生 actor 实例→线上 id 交给碎片事实捕获（TTL 8s、上限 512）。
+            if (deathInstance != 0) NoteDeathShardOwner(deathInstance, (ushort)id);
+            // #318/dragun-spawnbones-debris：同一次死亡扫描把 实例→线上 id 交给骨屑捕获。
+            // #205 那张表拒绝 id 0，而枪龙正是 0，所以这里单独记一份（含 0、30 秒）。
+            if (deathInstance != 0) NoteDeathDropDeathId(deathInstance, id);
+            // #368：同一处登记这具身体（含 id 0），死亡剪辑帧事件与死亡控制器的具名 VFX 继续按它转发。
+            NoteEnemyVfxDying(id, a);
+            if (deathInstance != 0)
+            {
+                byte angle;
+                if (hostDeathAngles.TryGetValue(deathInstance, out angle))
+                {
+                    death.angle = angle;
+                    deathAnglesRecorded++;
+                }
+                else deathAnglesMissing++;
+                int cause;
+                if (hostDeathCauses.TryGetValue(deathInstance, out cause))
+                {
+                    death.cause = (byte)(cause & 0xFF);
+                    death.category = (byte)((cause >> 8) & 0xFF);
+                }
+                hostDeathAngles.Remove(deathInstance);
+                hostDeathCauses.Remove(deathInstance);
+                // R10.3 (plan 13.4.6): the corpse is a *native* fact of this end's own chain.
+                // `persistsOnDeath` is not it - no enemy prefab in this build sets that flag
+                // (measured over all 257 database entries) - while the game really does register
+                // a kickable corpse for an ordinary removal and none for `EraseFromExistence`.
+                bool erased = erasedEntities.Remove(id);
+                if (erased) deathPolicyEraseHits++;
+                // R10.3 (plan 13.4.6 / 13.5 "延迟销毁/交互尸体"): the authority decides from its
+                // own world whether this death really left a corpse *the game registers* -
+                // `StaticReferenceManager.AllCorpses` is the registry corpse gameplay reads
+                // (`CorpseExplodeActiveItem` iterates it), and the native corpse path
+                // (`AIActor.ForceDeath`, decompiled 3065-3078) is the only thing that puts an
+                // entry there with `DebrisObject.IsCorpse`.  A death that registered one is sent
+                // as `CorpseAuthoritative` so every receiver builds the same native corpse
+                // instead of a fading clone that can be neither kicked nor eaten.  A scan that
+                // cannot answer keeps the previous policy: unknown is never written as the new
+                // behaviour.
+                bool corpseLeft = !erased && CorpseExpectedNatively(a);
+                if (corpseLeft) deathPolicyCorpseAuthoritative++;
+                // R11：这一具的尸体运动会广播出去，所以在这里把实体 id 与死亡位置记成一条认领，
+                // 由尸体同步 tick 在自己的注册表里绑到那一具体的对象上（一具只绑一次）。
+                if (corpseLeft && a != null)
+                    NoteCorpseClaim((ushort)id, a.transform.position);
+                death.corpsePolicy = erased ? EnemyDeathProfiles.CorpseNone
+                    : corpseLeft ? EnemyDeathProfiles.CorpseAuthoritative
+                    : EnemyDeathProfiles.CorpseVisualOnly;
+                // The cause branch's own inputs, read from the game's objects here: the status the
+                // victim carried (`GameActor.IsFrozen`, its running effects) and the variant its
+                // own `FreezeOnDeath` controller took.  A receiver that has both can present the
+                // timeline the authority really ran instead of always the ordinary one.
+                death.causeFlags = NativeStatusFlags(a);
+                // 尸体颜色：原生尸体路径给这一具上的色（见 `NativeDeathTint`）。
+                NativeDeathTint(a, out death.tintFlags, out death.deathTint);
+                if (death.tintFlags != 0) deathTintCarried++;
+                if (death.causeFlags != 0)
+                {
+                    if ((death.causeFlags & EnemyDeathProfiles.StatusFrozen) != 0) deathStatusFrozen++;
+                    if ((death.causeFlags & EnemyDeathProfiles.StatusBurning) != 0) deathStatusBurning++;
+                    if ((death.causeFlags & EnemyDeathProfiles.StatusPoisoned) != 0) deathStatusPoisoned++;
+                }
+                death.variant = erased ? EnemyDeathProfiles.VariantDissolve : NativeDeathVariant(a);
+                if (death.variant == EnemyDeathProfiles.VariantFreeze) deathVariantFreeze++;
+                else if (death.variant == EnemyDeathProfiles.VariantShatter) deathVariantShatter++;
+                else if (death.variant == EnemyDeathProfiles.VariantQuickShatter)
+                    deathVariantQuickShatter++;
+                else if (death.variant == EnemyDeathProfiles.VariantDissolve) deathVariantDissolve++;
+                else deathVariantNormal++;
+                if (erased) deathPublishesErased++;
+                else { deathPublishesCorpse++; death.flags |= EnemyDeathProfiles.FlagCorpse; }
+                // Explosion visuals are emitted only when native Exploder/chain
+                // actually spawns the effect. Component presence/death type here
+                // is not evidence: PreDeath, animation and canceled paths differ.
+            }
+            return death;
         }
 
         private void BroadcastEnemySnapshotChunk(List<KeyValuePair<int, EnemyState>> alive, int start, int n)
@@ -4892,6 +5021,11 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<int, EnemyState> kv in enemyStates) kv.Value.history.Clear();
             DropAllReplicaBodyParts();
             enemyStates.Clear();
+            // #370：终局捕获候选是楼层/会话作用域的暂存，不是历史。它只在扫描取走之前替一条已经
+            // 装配好的描述符占位（同层内没被取走的由 TTL 过期，见 `PruneFinalizedHostDeaths`）；
+            // 而 `nextEnemyId` 会在本方法末尾归零、id 在新楼层重新分配，捕获若跨层留下就会落到
+            // 新楼层同号的敌人身上。所以这里与 `enemyStates` 一起丢弃，capture/sweep 的取用方式不变。
+            finalizedHostDeaths.Clear();
             ClearEnemyChildPoseState();
             pendingEnemySpawns.Clear();
             pendingEnemySpawnAt.Clear();
@@ -8130,6 +8264,8 @@ namespace EtgMultiplayer
                 .Append(":ddrop").Append(deathDescriptorsDropped)
                 .Append(":grace").Append(corpseGraceOpened).Append("/").Append(corpseGraceResolved)
                 .Append("/").Append(corpseGraceExpired)
+                // #205/#212：同步终局的捕获/发布数 —— 两者相等才说明每条捕获都带出了描述符。
+                .Append(":fin").Append(finalizedDeathCaptures).Append("/").Append(finalizedDeathPublishes)
                 .Append(":disc").Append(enemyReplicasDiscarded)
                 .Append(":res").Append(deathDescriptorResendsSent)
                 // W-1：死亡可靠流（消费/挂起/去重/拒收/补发/越过 + ACK 三计数），定长无界风险。

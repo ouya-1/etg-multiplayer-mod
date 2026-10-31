@@ -222,16 +222,44 @@ class TicketVerdictTests(unittest.TestCase):
         self.assertEqual(r['verdictTicket'], 'FAIL', r)
 
     def test_same_tick_rewind_is_not_a_frame_gap(self):
-        # native-369q Spectre 的形状：主机在 tick 1016 把播放头压回 0，客机同一 tick 先写了「应用前」12。
+        # native-369q Spectre 的形状：主机在 tick 1016 把播放头压回 0，两端都在该毫秒记下「应用前」12
+        # 与「应用后」0。同刻两张快照排不出先后，所以 1016 的客机 12 / 0 都能配到同刻的主机行，取最小差 0。
+        # 旧夹具的客机在 1016 之后还留着 12（到 1024），那次 PASS 实际靠 1008 的更老主机行——跨时标，
+        # 按票面口径不算（见 test_previous_tick_rewind_is_not_excused）。
+        h = [obs(t, frame=12) for t in range(0, 1016, 16)] + [obs(1016, frame=12), obs(1016, frame=0)] + \
+            [obs(t, frame=0) for t in range(1032, 2000, 16)]
+        c = [obs(t, frame=12) for t in range(0, 1016, 16)] + [obs(1016, frame=12), obs(1016, frame=0)] + \
+            [obs(t, frame=0) for t in range(1032, 2000, 16)]
+        h.sort()
+        c.sort()
+        r = analyze.compare('g', '0', h, c, {})
+        self.assertEqual(r['frameDiff']['max'], 12)  # 严格口径仍按行序，剩下同毫秒的那种样本
+        self.assertEqual(r['verdict'], 'FAIL')
+        self.assertEqual(r['frameDiffTicket']['max'], 0, r['frameDiffTicket'])
+        self.assertEqual(r['verdictTicket'], 'PASS', r)
+
+    def test_previous_tick_grant_is_not_a_leniency(self):
+        """负控：客机在 T 落后 3 帧，只有 T-16 的那条主机行与客机同帧。旧 v6 把 [T-16, T] 无条件并进
+        候选，用早 16 ms 的主机行把差降到 0 判 PASS；票面口径只认同刻，这条必须还是 3 → FAIL。"""
+        h = [obs(0, frame=0), obs(16, frame=1), obs(32, frame=2), obs(48, frame=3)]
+        c = [obs(48, frame=0), obs(64, frame=1), obs(80, frame=2)]
+        info = {('g', '0', 'a'): {'frames': 12, 'loops': False}}
+        r = analyze.compare('g', '0', h, c, info)
+        self.assertEqual(r['frameDiffTicket']['max'], 3, r['frameDiffTicket'])
+        self.assertEqual(r['verdictTicket'], 'FAIL')
+
+    def test_previous_tick_rewind_is_not_excused(self):
+        """旧 rewind 夹具（主机 1016 只写 0、客机到 1024 还写 12）在 v6 上靠 1008 的老主机行判 PASS。
+        那是跨时标豁免：客机 1024 的那一刻，主机 16 ms 前已经是 0，差 12 不能被一条更老的行抹掉。
+        诚实结论是 FAIL——不为了保住绿的预期去放宽口径。"""
         h = [obs(t, frame=12) for t in range(0, 1016, 16)] + [obs(t, frame=0) for t in range(1016, 2000, 16)]
         c = [obs(t, frame=12) for t in range(0, 1032, 16)] + [obs(1016, frame=0)] + \
             [obs(t, frame=0) for t in range(1032, 2000, 16)]
         c.sort()
         r = analyze.compare('g', '0', h, c, {})
-        self.assertEqual(r['frameDiff']['max'], 12)
         self.assertEqual(r['verdict'], 'FAIL')
-        self.assertEqual(r['frameDiffTicket']['max'], 0, r['frameDiffTicket'])
-        self.assertEqual(r['verdictTicket'], 'PASS', r)
+        self.assertEqual(r['frameDiffTicket']['max'], 12, r['frameDiffTicket'])
+        self.assertEqual(r['verdictTicket'], 'FAIL')
 
     def test_sustained_three_frame_lag_still_fails(self):
         # 负控：客机持续落后 3 帧（跨越好几个 tick），一个 tick 的容差救不了。
@@ -240,6 +268,53 @@ class TicketVerdictTests(unittest.TestCase):
         r = analyze.compare('g', '0', h, c, {})
         self.assertEqual(r['verdictTicket'], 'FAIL', r['frameDiffTicket'])
         self.assertGreater(r['frameDiffTicket']['max'], 2)
+
+    def test_sustained_three_frame_lag_under_fast_advance_fails(self):
+        """执行确认过的反例（child-v6-counterexample-run2）：主机每 16 ms 推进 1 帧、
+        客机固定落后 3 帧，客机从 48 ms 才开始观测。旧 v6 把「前一 tick 的主机行」也算进
+        [T-16, T] 候选，把实际持续的 3 帧差降成 2，票面判 PASS——必须仍然是 FAIL。"""
+        h = [obs(t, frame=t // 16) for t in range(0, 112, 16)]
+        c = [obs(t, frame=(t - 48) // 16) for t in range(48, 112, 16)]
+        info = {('g', '0', 'a'): {'frames': 12, 'loops': False}}
+        r = analyze.compare('g', '0', h, c, info)
+        self.assertEqual(r['verdict'], 'FAIL')
+        self.assertEqual(r['verdictTicket'], 'FAIL', r['frameDiffTicket'])
+        self.assertEqual(r['frameDiffTicket']['max'], 3, r['frameDiffTicket'])
+        self.assertEqual(r['frameDiffTicket']['compared'], 4)
+
+    def test_lag_two_under_fast_advance_is_still_within(self):
+        # 正控：同样的快推进，客机只落后 2 帧——票面口径仍应 PASS；同时读数必须如实是 2，
+        # 不许再像 v6 那样靠前一 tick 的主机行把 2 压成 1（那正是被修掉的跨时标宽限）。
+        h = [obs(t, frame=t // 16) for t in range(0, 112, 16)]
+        c = [obs(t, frame=(t - 32) // 16) for t in range(32, 112, 16)]
+        info = {('g', '0', 'a'): {'frames': 12, 'loops': False}}
+        r = analyze.compare('g', '0', h, c, info)
+        self.assertEqual(r['frameDiffTicket']['max'], 2, r['frameDiffTicket'])
+        self.assertEqual(r['verdictTicket'], 'PASS', r)
+
+    def test_host_age_32ms_without_same_tick_is_not_a_grant(self):
+        """守卫（v6 与修后同值，因为 v6 的窗口也只有 16 ms）：客机观测前最近的主机行老了 32 ms 时，
+        它既不是同刻等价候选，也不能靠「年龄」申请任何宽限；没有同刻就只走严格回退。"""
+        h = [obs(0, frame=0), obs(16, frame=1), obs(48, frame=3)]
+        c = [obs(48, frame=0), obs(64, frame=1), obs(80, frame=2)]
+        info = {('g', '0', 'a'): {'frames': 12, 'loops': False}}
+        r = analyze.compare('g', '0', h, c, info)
+        # 48 ms 的客机样本与 48 ms 的主机行同刻，差 3；其余样本按严格回退。
+        self.assertGreater(r['frameDiffTicket']['max'], 2, r['frameDiffTicket'])
+        self.assertEqual(r['verdictTicket'], 'FAIL')
+
+    def test_host_age_32ms_is_not_dropped_from_strict_fallback(self):
+        """没有同刻主机行时，票面口径的候选就退化为严格配对那条（最近的不晚于客机的主机行），
+        即使它老了 32 ms 也不丢弃、也不向前预测：读数必须与严格口径逐项一致。"""
+        h = [obs(0, frame=0), obs(16, frame=1), obs(96, frame=2)]
+        c = [obs(48, frame=0), obs(64, frame=0), obs(80, frame=1)]
+        info = {('g', '0', 'a'): {'frames': 12, 'loops': False}}
+        r = analyze.compare('g', '0', h, c, info)
+        # 48/64 ms 两条配对到 16 ms 的主机行（年龄 32/48 ms），80 ms 超出 50 ms 配对窗不配。
+        self.assertEqual(r['frameDiffTicket']['compared'], 2, r['frameDiffTicket'])
+        self.assertEqual(r['frameDiffTicket']['max'], 1, r['frameDiffTicket'])
+        self.assertEqual(r['frameDiffTicket']['max'], r['frameDiff']['max'])
+        self.assertEqual(r['frameDiffTicket']['compared'], r['frameDiff']['compared'])
 
     def test_late_switch_gates_ticket(self):
         h = self.run_of([(0, 608, 'a'), (608, 2000, 'b')])
