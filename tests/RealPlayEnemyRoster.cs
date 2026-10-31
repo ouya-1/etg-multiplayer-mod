@@ -36,8 +36,10 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Security.Cryptography;
 using Dungeonator;
+using HarmonyLib;
 using UnityEngine;
 
 public sealed partial class RealPlayProbe
@@ -45,6 +47,13 @@ public sealed partial class RealPlayProbe
     private const float EnemyRosterDwellDefault = 9f;
     private const float EnemyRosterPostDeathSeconds = 2.5f;
     private const float EnemyRosterSpawnRadius = 4f;
+    // observation=death（#370）：逐帧只读采样这一具自己的健康值、根动画与 OnPreDeath 组件，
+    // 给「客机在主机 OnPreDeath 后 30 帧/500 ms 内进入脱落阶段」补上**主机侧的事实时点**
+    // 与「原生死亡动画到底有没有走到触发帧」。它不改变任何产品状态，只在每次变值时写一行。
+    private const int EnemyRosterDeathRingMax = 4096;
+    // 客机根读数每一具（每一次新生成）的行数上限：够覆盖整个停留窗（30 s × 60 fps 的状态变化远小于此），
+    // 又不让场景里同 GUID 的既有复制体把日志撑爆。
+    private const int EnemyRosterRootLineMax = 3000;
 
     private static string EnemyRosterPath
     {
@@ -98,11 +107,22 @@ public sealed partial class RealPlayProbe
             float budget = 180f;
             for (int i = 0; i < guids.Count; i++)
                 budget += EnemyRosterOptionFloat(options[i], "dwell", dwell, 2f, 120f) + EnemyRosterPostDeathSeconds + 6f;
+            bool rootWatch = false;
+            for (int i = 0; i < options.Count; i++) if (EnemyRosterOptionFlag(options[i], "root")) rootWatch = true;
+            // root（#370 判据第 1 条）：客机自己对**副本根动画器**的逐帧只读采样。票面要的是
+            // 「客机在主机进入该相位后 30 帧/500 ms 内对应 clip 名一致，frame 差不超过 2」，
+            // 这一条只能由客机副本的根 clip/帧回答；产品没有这个只读出口，子动画通道（#369）
+            // 也不覆盖根身体（那正是票面禁止代证的那一项）。
+            Dictionary<string, EnemyRosterRoot> roots = rootWatch
+                ? EnemyRosterRootBegin(guids, labels) : new Dictionary<string, EnemyRosterRoot>();
+            float rootUntil = Time.realtimeSinceStartup + budget;
             yield return Wait("enemy roster host done", delegate
             {
                 EnemyRosterKeepPlayersAlive();
+                if (rootWatch) EnemyRosterRootSample(roots, rootUntil);
                 return File.Exists(donePath);
             }, budget);
+            if (rootWatch) EnemyRosterRootEnd(roots);
             Log("ROSTER end role=" + role + " tc=" + EnemyRosterClock());
             yield break;
         }
@@ -192,6 +212,8 @@ public sealed partial class RealPlayProbe
                 + " ai=" + (actor.behaviorSpeculator != null && actor.behaviorSpeculator.enabled ? 1 : 0));
             string replay = EnemyRosterOptionText(options[i], "replay");
             if (replay != null) yield return EnemyRosterReplay(actor, i, replay);
+            if (EnemyRosterOptionFlag(options[i], "reveal"))
+                yield return EnemyRosterReveal(actor, player, i);
             float entryDwell = EnemyRosterOptionFloat(options[i], "dwell", dwell, 2f, 120f);
             bool ghost = EnemyRosterOptionFlag(options[i], "ghost");
             int steps = (int)EnemyRosterOptionFloat(options[i], "steps", 0f, 0f, 4f);
@@ -206,6 +228,10 @@ public sealed partial class RealPlayProbe
             float started = Time.realtimeSinceStartup;
             float until = started + entryDwell;
             int landed = 0;
+            // observation=death：边跑边记这一具的死亡链事实（只读）。
+            EnemyRosterDeathDeath deathWatch = EnemyRosterOptionFlag(options[i], "death")
+                || EnemyRosterOptionText(options[i], "death") != null
+                ? EnemyRosterDeathBegin(actor, i, options[i]) : null;
             while (Time.realtimeSinceStartup < until)
             {
                 EnemyRosterKeepPlayersAlive();
@@ -214,6 +240,7 @@ public sealed partial class RealPlayProbe
                     landed++;
                     EnemyRosterStep(actor, i, landed);
                 }
+                if (deathWatch != null) EnemyRosterDeathSample(deathWatch);
                 yield return null;
             }
             for (int g = 0; g < ghosted.Count; g++)
@@ -226,8 +253,12 @@ public sealed partial class RealPlayProbe
                 if (line.sqrMagnitude > 0.01f) fire = line.normalized;
             }
             catch (Exception) { fire = Vector2.up; }
-            bool dead = EnemyRosterKill(actor, "etgm-roster-" + i, fire);
+            string destroy = EnemyRosterOptionText(options[i], "destroy");
+            bool dead = destroy != null
+                ? EnemyRosterDestroy(actor, destroy, fire)
+                : EnemyRosterKill(actor, "etgm-roster-" + i, fire);
             if (dead) killed++;
+            if (deathWatch != null) EnemyRosterDeathEnd(deathWatch);
             Log("ROSTER-KILL idx=" + i + " guid=" + guids[i] + " tc=" + EnemyRosterClock() + " dead=" + (dead ? 1 : 0)
                 + " dir=" + fire.x.ToString("0.00", CultureInfo.InvariantCulture) + ","
                 + fire.y.ToString("0.00", CultureInfo.InvariantCulture));
@@ -257,8 +288,10 @@ public sealed partial class RealPlayProbe
             while (Time.realtimeSinceStartup < post)
             {
                 EnemyRosterKeepPlayersAlive();
+                if (deathWatch != null) EnemyRosterDeathSample(deathWatch);
                 yield return null;
             }
+            if (deathWatch != null) EnemyRosterDeathRetire(deathWatch);
             int leftovers = EnemyRosterClearLeftovers(baseline, false);
             if (leftovers > 0)
             {
@@ -538,6 +571,338 @@ public sealed partial class RealPlayProbe
             || (body.aiActor != null && body.aiActor.CompanionOwner != null);
     }
 
+    // ---------------------------------------------------------------------------------------
+    // observation=death (#370): the host-side facts the umbrella's shared criterion needs and the
+    // product's own counters cannot give.
+    //
+    // 票面共同判据：「客机在主机 `OnPreDeath` 后 30 帧/500 ms 内进入脱落阶段」。产品自己的
+    // `[death-drop]`/`[shard]` 行只证明「捕获→重放」这一段（实测 0–16 ms），回答不了
+    // 「原生的死亡链到底在哪一帧把附属物甩出来」。本观察器逐帧只读这三件事：
+    //   * 这一具的 `HealthHaver` 什么时候翻成 IsDead、`OnPreDeath` 委托在哪一帧被调用（宿主侧事实时点）；
+    //   * 根 `tk2dSpriteAnimator` 的 clip/帧号/Playing 在哪一帧变了（死亡剪辑真的播到了第几帧）；
+    //   * 它的 `OnDeathBehavior` 组件各自是什么 deathType、要等哪个事件名，以及这一具自己的动画库里
+    //     到底有没有一帧带着那个事件名（`DeathAnimTrigger` 的原生触发前提）。
+    // 它对产品只做两件事：读公开字段，往 `HealthHaver.OnPreDeath` 上**加**一个只记时标的委托（原生
+    // 自己的订阅不变），退出时把它摘掉。不改死亡链、不发包、不碰产品状态。
+    private sealed class EnemyRosterDeathDeath
+    {
+        public int index;
+        public AIActor actor;
+        public HealthHaver health;
+        public tk2dSpriteAnimator animator;
+        public Action<Vector2> preDeathHook;
+        public bool preDeath;
+        public int preDeathFrame = -1;
+        public float preDeathAt = -1f;
+        public uint preDeathClock;
+        public int lines;
+        public int drops;
+        public string lastState = "-";
+        public float started;
+        public bool retired;
+        public int deadFrame = -1;
+        public float deadAt = -1f;
+        public int maxFrame = -1;
+        public string deathClip = "-";
+        public string components = "-";
+        public string library = "-";
+        // root（#370 判据第 1 条）：客机副本本身的根 clip/帧。票面要求「客机在主机进入该相位后
+        // 30 帧/500 ms 内对应 clip 名一致，frame 差不超过 2」——子动画通道（#369）与碎片通道（0x1B）
+        // 都不能回答这一条，只有客机副本根动画器的实际读数能。只在客机侧打开（`root` 选项），
+        // 主机侧本来就有 `ROSTER-DEATH-STATE` 的根读数。
+        public string guid = "-";
+        public string lastRoot = "-";
+    }
+
+    private EnemyRosterDeathDeath EnemyRosterDeathBegin(AIActor actor, int index, string options)
+    {
+        if (actor == null || actor.healthHaver == null) return null;
+        EnemyRosterDeathDeath watch = new EnemyRosterDeathDeath();
+        watch.index = index;
+        watch.actor = actor;
+        watch.health = actor.healthHaver;
+        watch.animator = actor.spriteAnimator;
+        try { watch.guid = actor.EnemyGuid ?? "-"; } catch (Exception) { watch.guid = "-"; }
+        watch.started = Time.realtimeSinceStartup;
+        string wanted = EnemyRosterOptionText(options, "death");
+        if (string.IsNullOrEmpty(wanted) || wanted == "1") wanted = "shards";
+        // 组件与它们的触发条件：这是「原生到底等什么」的唯一来源，从资源里读、不猜。
+        System.Text.StringBuilder comps = new System.Text.StringBuilder();
+        OnDeathBehavior[] behaviours = null;
+        try { behaviours = actor.GetComponentsInChildren<OnDeathBehavior>(true); }
+        catch (Exception) { behaviours = null; }
+        if (behaviours != null)
+        {
+            for (int b = 0; b < behaviours.Length; b++)
+            {
+                OnDeathBehavior behaviour = behaviours[b];
+                if (behaviour == null) continue;
+                if (comps.Length > 0) comps.Append('|');
+                comps.Append(behaviour.GetType().Name);
+                comps.Append(":deathType=").Append((int)behaviour.deathType);
+                comps.Append(":trigger=").Append(string.IsNullOrEmpty(behaviour.triggerName) ? "-" : behaviour.triggerName);
+                comps.Append(":delay=").Append(behaviour.preDeathDelay.ToString("0.00", CultureInfo.InvariantCulture));
+            }
+        }
+        watch.components = comps.Length > 0 ? comps.ToString() : "none";
+        // 这一具自己的动画库里，哪些剪辑在第几帧带着那个事件名（`DeathAnimTrigger` 的前提）。
+        string found = "-";
+        tk2dSpriteAnimation library = null;
+        try { library = watch.animator == null ? null : watch.animator.Library; }
+        catch (Exception) { library = null; }
+        int clipCount = 0;
+        if (library != null && library.clips != null)
+        {
+            clipCount = library.clips.Length;
+            System.Text.StringBuilder hits = new System.Text.StringBuilder();
+            for (int c = 0; c < library.clips.Length; c++)
+            {
+                tk2dSpriteAnimationClip clip = library.clips[c];
+                if (clip == null || clip.frames == null) continue;
+                for (int f = 0; f < clip.frames.Length; f++)
+                {
+                    tk2dSpriteAnimationFrame frame = clip.frames[f];
+                    if (frame == null || !frame.triggerEvent) continue;
+                    if (!string.Equals(frame.eventInfo, wanted, StringComparison.Ordinal)) continue;
+                    if (hits.Length > 0) hits.Append(',');
+                    hits.Append(clip.name).Append('@').Append(f);
+                }
+            }
+            found = hits.Length > 0 ? hits.ToString() : "none";
+        }
+        watch.library = "event=" + wanted + " clips(" + clipCount + ")=" + found;
+        // 只加一个记时标的委托；原生自己的订阅与顺序不变。
+        watch.preDeathHook = delegate(Vector2 ignored)
+        {
+            if (watch.preDeath) return;
+            watch.preDeath = true;
+            watch.preDeathFrame = Time.frameCount;
+            watch.preDeathAt = Time.realtimeSinceStartup;
+            watch.preDeathClock = EnemyRosterClock();
+            EnemyRosterDeathLine(watch, "ROSTER-DEATH-PREDEATH", "native=1");
+        };
+        try { watch.health.OnPreDeath += watch.preDeathHook; }
+        catch (Exception) { watch.preDeathHook = null; }
+        Log("ROSTER-DEATH-BEGIN idx=" + index + " name=" + actor.name
+            + " hp=" + watch.health.GetCurrentHealth().ToString("0.0", CultureInfo.InvariantCulture)
+            + " dead=" + (watch.health.IsDead ? 1 : 0)
+            + " animator=" + (watch.animator != null ? 1 : 0)
+            + " components=" + watch.components + " library=" + watch.library
+            + " tc=" + EnemyRosterClock());
+        return watch;
+    }
+
+    // #370 判据第 1 条的客机侧读数：客机副本**自己的**根 `tk2dSpriteAnimator` 逐帧（只在值变化时）
+    // 写一行。为什么必须自己采：产品 0x10 只把它应用进副本，没有逐帧只读出口；子动画通道（#369）
+    // 明确只覆盖「根以外」的子动画器，票面又禁止拿它们或根通道自述来代替这一条。这里只读
+    // `enemyStates` 里的 `actor`，不调用任何产品方法，不改副本的 clip/帧。
+    private sealed class EnemyRosterRootSlot
+    {
+        public string key;
+        public string tag;
+        public string last = "-";
+        public int lines;
+        public float lastCapLog = -1f;
+    }
+
+    private sealed class EnemyRosterRoot
+    {
+        public string guid;
+        public string label;
+        public int maxLines;
+        public int spawns;
+        public readonly Dictionary<string, EnemyRosterRootSlot> slots = new Dictionary<string, EnemyRosterRootSlot>();
+    }
+
+    private Dictionary<string, EnemyRosterRoot> EnemyRosterRootBegin(List<string> guids, List<string> labels)
+    {
+        Dictionary<string, EnemyRosterRoot> roots = new Dictionary<string, EnemyRosterRoot>();
+        for (int i = 0; i < guids.Count; i++)
+        {
+            if (roots.ContainsKey(guids[i])) continue;
+            EnemyRosterRoot root = new EnemyRosterRoot();
+            root.guid = guids[i];
+            root.label = i < labels.Count ? labels[i] : "-";
+            root.maxLines = EnemyRosterRootLineMax;
+            roots[guids[i]] = root;
+        }
+        Log("ROSTER-ROOT-BEGIN role=" + role + " entries=" + roots.Count + " tc=" + EnemyRosterClock());
+        return roots;
+    }
+
+    // 客机副本根动画器的逐变化只读采样。两个来源分开记（`live=1` 产品表里的复制体、`corpse=1`
+    // 已经离开产品表但还在播死亡剪辑的那具），因为产品在终态时会把副本从 `enemyStates` 里摘掉、
+    // 之后才销毁 —— 只看表结构性看不到死亡剪辑。预算按**来源**分，同 GUID 的既有场景复制体
+    // 不能把这一具的读数挤掉（native-370q 实测过这一种）。
+    private void EnemyRosterRootSample(Dictionary<string, EnemyRosterRoot> roots, float until)
+    {
+        if (roots == null || roots.Count == 0 || Time.realtimeSinceStartup > until) return;
+        IDictionary states = null;
+        try { states = Field<IDictionary>("enemyStates"); }
+        catch (Exception) { states = null; }
+        if (states == null) return;
+        HashSet<int> live = new HashSet<int>();
+        foreach (DictionaryEntry entry in states)
+        {
+            AIActor actor = null;
+            try { actor = Member<AIActor>(entry.Value, "actor"); }
+            catch (Exception) { actor = null; }
+            if (actor == null) continue;
+            // 副本的 guid：先读产品自己那张表里的身份（`EnemyState.guid`，正是它用来挑 prefab 的那一个），
+            // 再退回 actor 自己的。两者都不猜：都没有就直接跳过，不按顺序顶替。
+            string guid = null;
+            try { guid = Member<string>(entry.Value, "guid"); }
+            catch (Exception) { guid = null; }
+            if (string.IsNullOrEmpty(guid))
+            {
+                try { guid = actor.EnemyGuid; }
+                catch (Exception) { guid = null; }
+            }
+            if (string.IsNullOrEmpty(guid) || !roots.ContainsKey(guid)) continue;
+            live.Add(actor.GetInstanceID());
+            EnemyRosterRootEmit(roots[guid], guid, "id=" + unchecked((ushort)(int)entry.Key), "live=1", actor);
+        }
+        try
+        {
+            foreach (AIActor actor in StaticReferenceManager.AllEnemies)
+            {
+                if (actor == null || live.Contains(actor.GetInstanceID())) continue;
+                string guid = null;
+                try { guid = actor.EnemyGuid; }
+                catch (Exception) { guid = null; }
+                if (string.IsNullOrEmpty(guid) || !roots.ContainsKey(guid)) continue;
+                EnemyRosterRootEmit(roots[guid], guid, "obj=" + actor.GetInstanceID(), "live=0", actor);
+            }
+        }
+        catch (Exception) { }
+    }
+
+    private void EnemyRosterRootEmit(EnemyRosterRoot root, string guid, string key, string tag, AIActor actor)
+    {
+        EnemyRosterRootSlot slot;
+        if (!root.slots.TryGetValue(key, out slot))
+        {
+            slot = new EnemyRosterRootSlot();
+            slot.key = key;
+            slot.tag = tag;
+            root.slots[key] = slot;
+            root.spawns++;
+        }
+        if (slot.lines >= root.maxLines) return;
+        tk2dSpriteAnimator animator = actor.spriteAnimator;
+        tk2dSpriteAnimationClip clip = animator != null ? animator.CurrentClip : null;
+        string name = clip != null ? clip.name : "-";
+        int frame = clip != null ? animator.CurrentFrame : -1;
+        bool playing = clip != null && animator.Playing;
+        bool animatorOn = animator != null && animator.enabled;
+        bool spriteOn = actor.sprite != null && actor.sprite.renderer != null
+            && actor.sprite.renderer.enabled && actor.sprite.gameObject.activeInHierarchy;
+        string state = name + "/" + frame + "/" + (playing ? 1 : 0) + "/" + (animatorOn ? 1 : 0)
+            + "/" + (spriteOn ? 1 : 0);
+        if (state == slot.last) return;
+        slot.last = state;
+        if (slot.lines >= root.maxLines)
+        {
+            if (Time.realtimeSinceStartup - slot.lastCapLog >= 1f)
+            {
+                slot.lastCapLog = Time.realtimeSinceStartup;
+                Log("ROSTER-ROOT-CAP guid=" + guid + " label=" + root.label + " key=" + key
+                    + " lines=" + slot.lines);
+            }
+            return;
+        }
+        slot.lines++;
+        Log("ROSTER-ROOT-STATE role=" + role + " guid=" + guid + " label=" + root.label
+            + " " + key + " " + tag + " frame=" + Time.frameCount + " tc=" + EnemyRosterClock()
+            + " clip=" + name + " frameIndex=" + frame + " playing=" + (playing ? 1 : 0)
+            + " animEnabled=" + (animatorOn ? 1 : 0) + " spriteEnabled=" + (spriteOn ? 1 : 0));
+    }
+
+    private void EnemyRosterRootEnd(Dictionary<string, EnemyRosterRoot> roots)
+    {
+        if (roots == null) return;
+        foreach (KeyValuePair<string, EnemyRosterRoot> pair in roots)
+        {
+            EnemyRosterRoot root = pair.Value;
+            string slots = "";
+            foreach (KeyValuePair<string, EnemyRosterRootSlot> slot in root.slots)
+                slots += (slots.Length == 0 ? "" : ",") + slot.Key + "/" + slot.Value.tag + ":" + slot.Value.lines;
+            Log("ROSTER-ROOT-END role=" + role + " guid=" + root.guid + " label=" + root.label
+                + " spawns=" + root.spawns + " slots=" + (slots.Length == 0 ? "-" : slots)
+                + " tc=" + EnemyRosterClock());
+        }
+        Log("ROSTER-ROOT-END role=" + role + " entries=" + roots.Count + " tc=" + EnemyRosterClock());
+    }
+
+    private void EnemyRosterDeathLine(EnemyRosterDeathDeath watch, string tag, string extra)
+    {
+        if (watch == null) return;
+        if (watch.lines >= EnemyRosterDeathRingMax) { watch.drops++; return; }
+        watch.lines++;
+        Log(tag + " idx=" + watch.index + " frame=" + Time.frameCount
+            + " dt=" + (Time.realtimeSinceStartup - watch.started).ToString("0.000", CultureInfo.InvariantCulture)
+            + " tc=" + EnemyRosterClock() + " " + extra);
+    }
+
+    private void EnemyRosterDeathSample(EnemyRosterDeathDeath watch)
+    {
+        if (watch == null || watch.retired) return;
+        HealthHaver health = watch.health;
+        tk2dSpriteAnimator animator = watch.animator;
+        bool dead = health != null && health.IsDead;
+        bool alive = health != null && health.GetCurrentHealth() > 0f;
+        // `CurrentFrame` 走的是 `currentClip.wrapMode`，剪辑为空时原生实现自己会抛 NRE
+        //（native-370g 实测：刚生成、还没播过任何剪辑的那几帧）。所以先判剪辑，再读帧号。
+        tk2dSpriteAnimationClip current = animator != null ? animator.CurrentClip : null;
+        string clip = current != null ? current.name : "-";
+        int frame = current != null ? animator.CurrentFrame : -1;
+        bool playing = current != null && animator.Playing;
+        bool animatorOn = animator != null && animator.enabled;
+        string state = (dead ? 1 : 0) + "/" + (alive ? 1 : 0) + "/" + clip + "/" + frame + "/"
+            + (playing ? 1 : 0) + "/" + (animatorOn ? 1 : 0);
+        if (state == watch.lastState) return;
+        watch.lastState = state;
+        if (dead && watch.deadFrame < 0) watch.deadFrame = Time.frameCount;
+        if (dead && watch.deadAt < 0f) watch.deadAt = Time.realtimeSinceStartup;
+        if (frame > watch.maxFrame) watch.maxFrame = frame;
+        if (!string.IsNullOrEmpty(clip) && clip != "-") watch.deathClip = clip;
+        EnemyRosterDeathLine(watch, "ROSTER-DEATH-STATE",
+            "dead=" + (dead ? 1 : 0) + " hp=" + (health != null
+                ? health.GetCurrentHealth().ToString("0.0", CultureInfo.InvariantCulture) : "-")
+            + " clip=" + clip + " frame=" + frame + " playing=" + (playing ? 1 : 0)
+            + " animEnabled=" + (animatorOn ? 1 : 0));
+    }
+
+    private void EnemyRosterDeathEnd(EnemyRosterDeathDeath watch)
+    {
+        if (watch == null) return;
+        EnemyRosterDeathLine(watch, "ROSTER-DEATH-KILL", "dead=" + (watch.health != null && watch.health.IsDead ? 1 : 0)
+            + " preDeath=" + (watch.preDeath ? 1 : 0)
+            + " preDeathFrame=" + watch.preDeathFrame
+            + " preDeathDt=" + (watch.preDeath
+                ? (watch.preDeathAt - watch.started).ToString("0.000", CultureInfo.InvariantCulture) : "-")
+            + " deadFrame=" + watch.deadFrame + " clip=" + watch.deathClip + " maxFrame=" + watch.maxFrame);
+    }
+
+    private void EnemyRosterDeathRetire(EnemyRosterDeathDeath watch)
+    {
+        if (watch == null || watch.retired) return;
+        watch.retired = true;
+        if (watch.preDeathHook != null && watch.health != null)
+        {
+            try { watch.health.OnPreDeath -= watch.preDeathHook; }
+            catch (Exception) { }
+        }
+        Log("ROSTER-DEATH-END idx=" + watch.index
+            + " preDeath=" + (watch.preDeath ? 1 : 0)
+            + " preDeathFrame=" + watch.preDeathFrame
+            + " preDeathClock=" + watch.preDeathClock
+            + " deadFrame=" + watch.deadFrame
+            + " clip=" + watch.deathClip + " maxFrame=" + watch.maxFrame
+            + " lines=" + watch.lines + " drops=" + watch.drops
+            + " tc=" + EnemyRosterClock());
+    }
+
     private static bool EnemyRosterOptionFlag(string options, string name)
     {
         foreach (string option in options.Split(';'))
@@ -594,6 +959,126 @@ public sealed partial class RealPlayProbe
         try { cell = room.GetNearestAvailableCell(wanted, prefab.Clearance, CellTypes.FLOOR); }
         catch (Exception) { cell = null; }
         return cell.HasValue ? cell.Value.ToCenterVector2() : wanted;
+    }
+
+    // destroy=health|erase（#370 #157）：在 `EnemyRosterKill` 之外换一条**原生**致死路径。
+    // 用它的原因：WallMimic 的 `SpawnShardsOnDeath` 是 `DeathAnimTrigger`，它要等死亡剪辑自己播到
+    // 带事件名的那一帧才会触发；`HealthHaver.ApplyDamage` 会先把 `HealthHaver.IsDead` 翻成 true，
+    // 而 `OnDeathBehavior.AnimationEventTriggered` 的前置判断正是 `healthHaver.IsDead`。换成
+    // `AIActor.EraseFromExistence`，它自己在同一次调用里 ApplyDamage 致死之后 `Destroy(gameObject)`，
+    // 死亡链仍走原生 `HealthHaver.Die`（`OnPreDeath`/死亡剪辑照常），但这一具不会被降到常驻血线的
+    // 形态打不出死亡动画。两条路径都要各自跑一轮，谁也不能替代谁。
+    // reveal=1（#370 #157）：把隐藏状态的 WallMimic 走一遍它**自己的**觉醒入口。
+    // 为什么需要：这一具的根 `tk2dSpriteAnimator` 在 `WallMimicController.DoIntro` 里被
+    // `aiActor.ToggleRenderers(false)` 关掉，而帧号只在 `LateUpdate → UpdateAnimation` 里前进；
+    // 关着的 animator 永远停在第 0 帧，于是「死亡剪辑播到带事件名的那一帧」这条原生路径结构性不可达
+    //（native-370h 实测：`OnPreDeath` 准时发生、剪辑切到 `die_south`、帧号恒为 0、零碎片）。
+    // 夹具只是**靠近**它：`WallMimicController.Update` 拿主玩家的脚点与它自己算出的矩形比对，
+    // 命中就 `StartCoroutine(BecomeMimic())`。矩形按朝向外扩，夹具不知道朝向，所以扫一排候选格
+    //（它所在格的正下方两排、左右各一格），命中即可；同时用 `HasBeenEngaged` 的原生 setter 兜底
+    //（`OnEngaged` 对 `CustomEngageDoer` 调的就是 `StartIntro()`）。夹具不直接调那三个私有方法。
+    private IEnumerator EnemyRosterReveal(AIActor actor, PlayerController player, int index)
+    {
+        if (actor == null || actor.healthHaver == null)
+        {
+            Log("ROSTER-REVEAL idx=" + index + " skipped=no-actor");
+            yield break;
+        }
+        Log("ROSTER-REVEAL-BEGIN idx=" + index
+            + " state=" + (int)actor.State
+            + " animEnabled=" + (actor.spriteAnimator != null && actor.spriteAnimator.enabled ? 1 : 0)
+            + " hp=" + actor.healthHaver.GetCurrentHealth().ToString("0.0", CultureInfo.InvariantCulture)
+            + " playerAt=" + EnemyRosterVec(player.CenterPosition)
+            + " actorAt=" + EnemyRosterVec(actor.CenterPosition)
+            + " cell=" + actor.GridPosition + " tc=" + EnemyRosterClock());
+        Vector2 home = player.CenterPosition;
+        IntVector2 cell = actor.GridPosition;
+        bool formed = false;
+        string hit = "-";
+        // 候选点：先站到它自己的中心（矩形是围着碰撞盒外扩出来的，中心必然在内），
+        // 再按距离由近到远扫它周围三格内的地板格（不知道朝向，上下左右都试）。
+        List<Vector2> probes = new List<Vector2>();
+        probes.Add(actor.CenterPosition);
+        for (int ring = 1; ring <= 3; ring++)
+            for (int dx = -ring; dx <= ring; dx++)
+                for (int dy = -ring; dy <= ring; dy++)
+                    if (Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dy)) == ring)
+                        probes.Add((cell + new IntVector2(dx, dy)).ToCenterVector2());
+        // 原生入口兜底：`HasBeenEngaged` 的 setter 在 `OnEngaged` 里对 `CustomEngageDoer`
+        // 调 `StartIntro()`。它在生成时已经跑过一次 `DoIntro`，所以这里只做幂等的一次尝试。
+        try { if (!actor.HasBeenEngaged) actor.HasBeenEngaged = true; }
+        catch (Exception) { }
+        for (int p = 0; p < probes.Count && !formed; p++)
+        {
+            EnemyRosterWarp(player, probes[p]);
+            float until = Time.realtimeSinceStartup + 0.25f;
+            while (Time.realtimeSinceStartup < until)
+            {
+                EnemyRosterKeepPlayersAlive();
+                if (actor != null && actor.spriteAnimator != null && actor.spriteAnimator.enabled)
+                {
+                    formed = true;
+                    hit = EnemyRosterVec(probes[p]);
+                    break;
+                }
+                yield return null;
+            }
+        }
+        if (!formed)
+        {
+            // 矩形与 setter 都不成立时，至少把它自己的状态留证，供下一轮判断是哪一条不通。
+            EnemyRosterWarp(player, home);
+            Log("ROSTER-REVEAL-TIMEOUT idx=" + index + " state=" + (int)actor.State
+                + " animEnabled=" + (actor.spriteAnimator != null && actor.spriteAnimator.enabled ? 1 : 0)
+                + " hidden=" + EnemyRosterHiddenFlag(actor)
+                + " tc=" + EnemyRosterClock());
+            yield break;
+        }
+        Log("ROSTER-REVEAL-FORM idx=" + index + " cellOffset=" + hit + " state=" + (int)actor.State
+            + " animEnabled=1 clip=" + (actor.spriteAnimator.CurrentClip != null
+                ? actor.spriteAnimator.CurrentClip.name : "-")
+            + " frame=" + (actor.spriteAnimator.CurrentClip != null ? actor.spriteAnimator.CurrentFrame : -1)
+            + " hp=" + actor.healthHaver.GetCurrentHealth().ToString("0.0", CultureInfo.InvariantCulture)
+            + " tc=" + EnemyRosterClock());
+        EnemyRosterWarp(player, home);
+        Log("ROSTER-REVEAL-END idx=" + index + " finished=1 tc=" + EnemyRosterClock());
+    }
+
+    // 只读：WallMimicController 的 `m_isHidden`（私有）。读不到就回 "?"，不猜。
+    private static string EnemyRosterHiddenFlag(AIActor actor)
+    {
+        try
+        {
+            Component controller = null;
+            Component[] all = actor.GetComponentsInChildren<Component>(true);
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (all[i] == null) continue;
+                if (all[i].GetType().Name == "WallMimicController") { controller = all[i]; break; }
+            }
+            if (controller == null) return "none";
+            FieldInfo hidden = AccessTools.Field(controller.GetType(), "m_isHidden");
+            if (hidden == null) return "?";
+            return hidden.GetValue(controller).ToString();
+        }
+        catch (Exception) { return "!"; }
+    }
+
+    private static bool EnemyRosterDestroy(AIActor actor, string mode, Vector2 direction)
+    {
+        if (actor == null || actor.healthHaver == null) return false;
+        if (string.Equals(mode, "erase", StringComparison.OrdinalIgnoreCase))
+        {
+            try { actor.EraseFromExistence(false); }
+            catch (Exception) { }
+        }
+        else
+        {
+            try { actor.healthHaver.ApplyDamage(1000000f, direction, "etgm-roster-destroy",
+                CoreDamageTypes.None, DamageCategory.Unstoppable, true); }
+            catch (Exception) { }
+        }
+        return !actor || actor.healthHaver == null || actor.healthHaver.IsDead;
     }
 
     private static bool EnemyRosterKill(AIActor actor, string source, Vector2 direction)
