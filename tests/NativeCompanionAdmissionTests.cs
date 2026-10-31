@@ -130,6 +130,9 @@ namespace EtgMultiplayer
         private void DropDaggerReticles(int id) { }
         private void DropBeholsterCharge(int id) { }
         private void DropMimicBeam(int id) { }
+        private void DropBossActorVisual(int id) { }
+        private void DropTreadnaughtPresentation(int id) { }
+        private void NoteEnemyVfxDying(int id, AIActor actor) { }
         private bool TryRetainDemonWallDeath(int id, EnemyState state) { deathEffects++; return false; }
         private void DropBossChildren(int id, bool destroy) { children.Remove(id); }
         private void RemoveSpectreView(int id) { spectres.Remove(id); }
