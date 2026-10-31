@@ -16,6 +16,10 @@
 // entrance room); lane (N/S entries) first moves the host player along its row to a column whose vertical
 // rays end on the tilemap on both sides, so a vertical charge through the player ends on a wall (the start
 // column has a Candle 2.9 units up and the remote player's target proxy beside the player).
+// endform=1 makes a form controller whose transition only runs on its own AI tick run for the dwell:
+// GripMaster's `m_isEnemy` flips inside `Update()` via `End()`, and the spawned instance in a cleared entrance
+// room is killed (hp -> 0) before that tick ever reaches it, so the window never contains the form at all.
+// This only asks the controller's own public `End()` to run; everything else stays native and read-only.
 // form samples the form-controller state of every spawned entry on both ends (#371): the native
 // controller value (same adapters the product's 0xD4 channel reads), plus the parts of it that are visible
 // in the world -- renderer colour/material, per-body-part enable state, shadow sprite and (for T-Bulon's
@@ -225,6 +229,24 @@ public sealed partial class RealPlayProbe
                 EnemyRosterAttachments(actor, guids[i], "host");
             string replay = EnemyRosterOptionText(options[i], "replay");
             if (replay != null) yield return EnemyRosterReplay(actor, i, replay);
+            // endform：让「只在自身 AI tick 里翻形态」的控制器真的翻一次（GripMaster 的 m_isEnemy）。
+            // 只调用它自己的公开 `End()`，不改字段、不改其它任何状态。
+            if (EnemyRosterOptionFlag(options[i], "endform"))
+            {
+                GripMasterController grip = actor.GetComponent<GripMasterController>();
+                if (grip != null)
+                {
+                    try
+                    {
+                        grip.End(false);
+                        Log("ROSTER-ENDFORM idx=" + i + " guid=" + guids[i] + " grip=1 tc=" + EnemyRosterClock());
+                    }
+                    catch (Exception error)
+                    {
+                        Log("ROSTER-ENDFORM idx=" + i + " guid=" + guids[i] + " failed=" + error.GetType().Name);
+                    }
+                }
+            }
             if (EnemyRosterOptionFlag(options[i], "reveal"))
                 yield return EnemyRosterReveal(actor, player, i);
             float entryDwell = EnemyRosterOptionFloat(options[i], "dwell", dwell, 2f, 120f);
@@ -1576,5 +1598,6 @@ public sealed partial class RealPlayProbe
         }
     }
 }
+
 
 

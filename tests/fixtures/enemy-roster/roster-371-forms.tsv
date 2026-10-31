@@ -12,7 +12,7 @@
 # 145/146 T-Bulon: transforms on a lethal hit (minimumHealth 1); the goop radius follows the clip progress.
 ccf6d241dad64d989cbcaca2a8477f01	145:TBulon			dwell=16;steps=2;form
 # 165 GripMaster: m_isEnemy flips only when it becomes an enemy (End()).
-22fc2c2c45fb47cf9fb5f7b043a70122	165:GripMaster			dwell=16;steps=2;form
+22fc2c2c45fb47cf9fb5f7b043a70122	165:GripMaster			dwell=16;steps=2;form;endform
 # 185 Shelleton: SkullRegeneration on a lethal hit (minimumHealth 1) -- the head/neck BodyPartController bits.
 21dd14e5ca2a4a388adab5b11b69a1e1	185:Shelleton			dwell=16;steps=2;form
 # 191 Met: TransformBehavior, nested in an AttackBehaviorGroup.
