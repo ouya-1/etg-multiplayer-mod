@@ -35,6 +35,9 @@ namespace EtgMultiplayer
             public float originalAlpha = 1f;
             // 副本从产品表里消失后还要再看几拍才把这条记录丢掉（同一帧里 `obj=` 仍可能被采到）。
             public int misses;
+            // 建记录时那一具本身。Unity 的 `GetInstanceID()` 会在对象销毁后被新对象复用：
+            // 只看 id 的话，旧记录会被「新副本拿到同一 id」判成还活着。按引用比，不复用判断。
+            public AIActor actor;
         }
 
         private readonly System.Collections.Generic.Dictionary<int, KeybulletFade> keybulletFades =
@@ -48,9 +51,11 @@ namespace EtgMultiplayer
             int id = 0;
             try { id = actor.GetInstanceID(); } catch (Exception) { return; }
             KeybulletFade fade;
-            if (!keybulletFades.TryGetValue(id, out fade) || fade == null)
+            if (!keybulletFades.TryGetValue(id, out fade) || fade == null || !ReferenceEquals(fade.actor, actor))
             {
+                // id 已被另一具复用：旧记录（连同它记着的原材质）对新副本没有意义，换一条新的。
                 fade = new KeybulletFade();
+                fade.actor = actor;
                 keybulletFades[id] = fade;
             }
             bool disappearing = adapter == EnemyFormWire.AdapterKeybullet && state == 3;
@@ -123,18 +128,23 @@ namespace EtgMultiplayer
         // 回收必须对**每一条**记录每帧做，包括 `applied == false` 的那些（每条 0xD4 记录都会建一条：
         // 非 keybullet 的怪、从没进过消失态的 keybullet 都在这里）。否则它们永远走不到回收，
         // 同一层里按「收到过 0xD4 的敌人实例数」单调增长，只有换层才回落。
+        //
+        // 存活判定用**引用**而不是实例 id：Unity 的 `GetInstanceID()` 会在对象销毁后被新对象复用，
+        // 只看 id 会把旧记录判成还活着、进而把这套淡出施加到一具无关的新副本上（核验 R-B 提过）。
         private void TickKeybulletFades()
         {
             if (keybulletFades.Count == 0) return;
-            // 现存实例先收成一张集合：回收是每条记录每帧判一次，逐条遍历 `enemyStates` 会变成
-            // O(记录数 × 敌人数)。
-            keybulletFadeLive.Clear();
+            // 现存副本先收成一张 id→actor 表：回收是每条记录每帧判一次，逐条遍历 `enemyStates`
+            // 会变成 O(记录数 × 敌人数)。
+            keybulletFadeActor.Clear();
             foreach (System.Collections.Generic.KeyValuePair<int, EnemyState> pair in enemyStates)
             {
                 EnemyState state = pair.Value;
                 if (state == null || state.actor == null) continue;
-                try { keybulletFadeLive.Add(state.actor.GetInstanceID()); }
-                catch (Exception) { }
+                int liveId = 0;
+                try { liveId = state.actor.GetInstanceID(); }
+                catch (Exception) { continue; }
+                keybulletFadeActor[liveId] = state.actor;
             }
             keybulletFadeScratch.Clear();
             foreach (System.Collections.Generic.KeyValuePair<int, KeybulletFade> pair in keybulletFades)
@@ -144,44 +154,32 @@ namespace EtgMultiplayer
                 int id = keybulletFadeScratch[i];
                 KeybulletFade fade = keybulletFades[id];
                 if (fade == null) continue;
-                if (!keybulletFadeLive.Contains(id))
+                AIActor live = null;
+                keybulletFadeActor.TryGetValue(id, out live);
+                if (live == null || !ReferenceEquals(live, fade.actor))
                 {
-                    // 副本已经不在产品表里：连续两拍找不到才丢掉（同一帧里 `obj=` 仍可能被采到）。
+                    // 副本已经不在产品表里（或者这个 id 已经被另一具拿走）：连续两拍如此才丢掉
+                    // （同一帧里 `obj=` 仍可能被采到；换层时也可能有一拍的空窗）。
                     if (++fade.misses >= 2) keybulletFades.Remove(id);
                     continue;
                 }
                 fade.misses = 0;
                 if (!fade.applied) continue;
-                ApplyKeybulletFade(FindEnemyActorByInstance(id), EnemyFormWire.AdapterKeybullet, (byte)3);
+                ApplyKeybulletFade(live, EnemyFormWire.AdapterKeybullet, (byte)3);
             }
         }
 
-        private readonly System.Collections.Generic.HashSet<int> keybulletFadeLive =
-            new System.Collections.Generic.HashSet<int>();
+        private readonly System.Collections.Generic.Dictionary<int, AIActor> keybulletFadeActor =
+            new System.Collections.Generic.Dictionary<int, AIActor>();
 
         private readonly System.Collections.Generic.List<int> keybulletFadeScratch =
             new System.Collections.Generic.List<int>();
-
-        private AIActor FindEnemyActorByInstance(int instanceId)
-        {
-            foreach (System.Collections.Generic.KeyValuePair<int, EnemyState> pair in enemyStates)
-            {
-                EnemyState state = pair.Value;
-                if (state == null || state.actor == null) continue;
-                try
-                {
-                    if (state.actor.GetInstanceID() == instanceId) return state.actor;
-                }
-                catch (Exception) { }
-            }
-            return null;
-        }
 
         private void ClearKeybulletFades()
         {
             keybulletFades.Clear();
             keybulletFadeScratch.Clear();
-            keybulletFadeLive.Clear();
+            keybulletFadeActor.Clear();
         }
     }
 }
