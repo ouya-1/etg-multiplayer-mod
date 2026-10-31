@@ -8,7 +8,9 @@
 
 正式五文件不变不是隔离证明；本轮save-after-audit在授权豁免分支未执行，freshHost=false，缺证不填通过也不搬用历史FORMAL_SAVE_CHANGED。B图片/index实际存在，但没有可靠同流共同时钟锚，不按序号/realtime配A/B同刻，不把rootbounds/renderer当全体部件像素。原runtime/全图像已退役 **752,947,253→5,449,012 B**，最小原行、四原帧/index、原失败/身份/必要回退留存。r5离线生成物已即时清理 **8,021,892→1,519,712 B**，wrapper前检回收5,749,725 B；后续source工作树/活跃复算输入的依赖结束后按实际清理，local只能prune，BLOCKED不换方式。详情 [#318记录](issue318-jammed-parts-native-20261101.md) 与 [轻量身份](issue318-jammed-parts-native-20261101.json)。
 
-本轮正常refs#318源+中文文档PR同步后，重新fetch并读最新Gitea开放Issue/评论/里程碑与origin/main，再选#369真实剩余子动画（v7 Spectre FAIL不洗绿）、#370未满足死亡/碎片、#371未观测变形/迁移及#318/#332其它Boss缺项；#21/#389不抢占。PR396–398和已结束#370z4不重做，#371已实现形态/Keybullet修复不恢复旧实现待办；旧五editor仍local守卫BLOCKED，无重试、权限或守卫变更。新范围必须独立freeze→checker→verifier并实际闭环，计数/静态/启动不代整票验收。
+本轮源+初始中文记录经 [PR #399](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/399) 正常合入 `f0f45050cb55333736997c21675e08bb1995ebf1`，本地/origin/Gitea main与已审13路径tree `93a33f4c626461ddd8daace8eaf72835de8c3231` 对齐。最终四门各exit0、唯一待推提交安全检查exit0，不作新原生/编译。接纳后完整原日志/重复全集摘录6,066,301 B已退役，保留26,037 B最小原行/原SHA/四PNG/原index/失败与必要回退；旧完整复算须重新生成输入，删除后没有重跑或补造通过。七份完整candidate/editor含tracked local输入，目录清理BLOCKED，803,876,231 B仍在、回收0，不换方式；旧#370五editor另列。收尾文档增补的最终PR/HEAD以#318实际同步评论回读为准，不回填旧manifest。
+
+之后重新fetch并读最新Gitea开放Issue/评论/里程碑与origin/main，再选#369真实剩余子动画（v7 Spectre FAIL不洗绿）、#370未满足死亡/碎片、#371未观测变形/迁移及#318/#332其它Boss缺项；#21/#389不抢占。PR396–399和已结束#370z4不重做，#371已实现形态/Keybullet修复不恢复旧实现待办；旧五editor仍local守卫BLOCKED，无重试、权限或守卫变更。新范围必须独立freeze→checker→verifier并实际闭环，计数/静态/启动不代整票验收。
 
 ## 2026-10-31 当前接续：#370 三具终点补窗已结束，继续小怪/Boss 未满足项
 
