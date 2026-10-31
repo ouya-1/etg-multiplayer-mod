@@ -107,6 +107,41 @@
   {"scope": "offline-r4", "beforeBytes": 8020548, "afterBytes": 1518368, "reclaimedBytes": 6502180},
   {"scope": "offline-r5", "beforeBytes": 8021892, "afterBytes": 1519712, "reclaimedBytes": 6502180, "receiptSha256": "37784cbb29649d0fe8be8290341a58b078a1e23319a9406e11d9607649e6fe8d"}
  ],
+ "closeout": {
+  "sourcePr": 399,
+  "sourceCommit": "13aa0b35c4816b551fb88daba51a2ea56b5c00a4",
+  "sourceMergeCommit": "f0f45050cb55333736997c21675e08bb1995ebf1",
+  "sourceMergeTree": "93a33f4c626461ddd8daace8eaf72835de8c3231",
+  "sourcePrUrl": "http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/399",
+  "sourcePrLocalHeadOriginMainMatched": true,
+  "reviewedFinalPatchSha256": "23e8af0a1c661c2653cde780334326b1df1889a1ad78eb1f86b349b91b29199c",
+  "finalIndexChecks": {
+   "exitCodes": [0,0,0,0],
+   "commands": ["repository-safety","staged-whitespace","document-evidence","final-jammed-regression"],
+   "trackedInputs": 3563,
+   "pythonTests": 54,
+   "inputsUnchanged": true,
+   "receiptSha256": "912654aa3d8ed0733f02aa62b209bc6ee514f996c502cb273dc494c48aa15d87",
+   "nativeExecution": false,
+   "compileExecuted": false
+  },
+  "outgoingCommitSafety": {
+   "commits": ["13aa0b35c4816b551fb88daba51a2ea56b5c00a4"],
+   "exitCodes": [0],
+   "receiptSha256": "c5de1211998a82f67a588f94ec8d9c7931866132220ccb14ff2ba084d8cb3949"
+  },
+  "retirement": [
+   {"scope":"completed-native-replay-inputs-and-full-excerpts","beforeBytes":6066301,"afterBytes":0,"reclaimedBytes":6066301,"receiptSha256":"4c8db5abc61263de5ac6c9618f8b62fb3cf197e12b063d3d63b3e6b14d8fbd6b"},
+   {"scope":"final-check-duplicate-patch-before-after","beforeBytes":262502,"afterBytes":37506,"reclaimedBytes":224996,"receiptSha256":"2379d3f32c9c3fc1a018725cc4014fb81d7bbc34d95db54dc6fc758b818459ba"}
+  ],
+  "minimalNativeEvidence": {"bytes":26037,"sha256":"eae1737dccf0a121c6b3fb9c06b721f74cdfcbdbfb29fc80c1d8f9a58194aa7e","limitedOriginalRowsStaticallyVerified":true,"allOriginalRowsStaticallyVerified":false,"sameSample150TimeDifferenceMs":4890},
+  "completeNativeReplayAvailable": false,
+  "nativeOrReplayChecksRunAfterRawInputRetirement": false,
+  "totalListedReclaimedBytes": 786306705,
+  "sourceWorktreeCleanup": {"status":"BLOCKED","worktrees":7,"beforeBytes":803876231,"afterBytes":803876231,"reclaimedBytes":0,"localBytesPerWorktree":19336936,"receiptSha256":"067a7583848037cd12ae61c822afbe3cb2b4a4ef7383a86e6dd2633897c8eeab","reason":"目录级移除会越过tracked local输入单文件prune边界；未执行删除或换方式重试"},
+  "historicalUntrackedLeftUntouched": 112,
+  "boundary": "源PR399已同步；本收尾增补的最终文档PR/HEAD以Issue评论单次写入回读记录为准。主编排执行退役不等独立静态执行；process筛查不代OS排他或所有动态消费者证明。"
+ },
  "productAcceptance": false,
  "pixelAcceptance": false,
  "ticketAutoPass": false,

@@ -8,7 +8,8 @@
 - static60行PASS、selfcheck实际52检查/failed[]；assertions10仅元数据，原七死亡变异compiled/caught7不扩新增hook故障注入。78引用是程序集/工具输入不是Git refs数；冲突数组长度不是事件数。原生后未再运行游戏，r4/r5只复算同一完整原日志，三项自动product/pixel/ticket验收字段仍false。
 - 正式五文件前后相同；freshHost=false/SaveProtectionWaived=true/AllowSaveAdvance=false时现役runner跳过存档审计，**本轮save-after-audit未执行，不记通过或搬用旧FORMAL_SAVE_CHANGED**。没有OS模块加载独立取证、没有存档隔离证明，同刻PNG配对无共同锚。
 - 每轮已即时清理生成副本。原生runtime/图像 **752,947,253→5,449,012 B，回收747,498,241 B**；wrapper编译前检回收5,749,725 B；r5离线 **8,021,892→1,519,712 B，回收6,502,180 B**，此前离线失败和清理详见 [本轮记录](issue318-jammed-parts-native-20261101.md) / [轻量身份](issue318-jammed-parts-native-20261101.json)。最小原行/四原帧/身份/必要回退保留，旧全回放退役；准确候选/editor/活跃原日志依赖结束后的清理或BLOCKED另记，不称全部清理完成。旧五#370 editor的local守卫BLOCKED不重试。
-- scope/失败/逐轮清理已在 #318评论10641–10644回读记录；本轮源及中文正式文档按正常 `refs #318` 分支/PR同步后继续小怪/Boss缺项，#21/#389暂缓，不恢复旧Goal或已完成PR396–398。
+- scope/失败/逐轮清理已在 #318评论10641–10644回读记录；源检查点经 [PR #399](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/399) 合入 `f0f45050cb55333736997c21675e08bb1995ebf1`，本地/origin/Gitea main对齐，tree `93a33f4c626461ddd8daace8eaf72835de8c3231` 与准确13路径候选相同。最终四门各exit0、逐待推提交安全检查exit0；没有新实机/编译或关闭总票。
+- 接纳后复算完整原日志/全集重复摘录 **6,066,301→0 B**；保留26,037 B最小原行/原SHA/四PNG/原index/失败与必要回退，旧完整日志重测须重新生成，不在删除后重跑或冒称通过。最终检查重复patch/before/after **262,502→37,506 B**，回收224,996 B；原八范围加两退役范围合回收 **786,306,705 B**。本轮七份完整candidate/editor含tracked local输入，目录清理 **BLOCKED，803,876,231 B未减、回收0**；不换方式绕过，旧#370五editor另列。详情见本轮记录的实际同步与接纳后退役段；112条历史untracked不提交，#21/#389暂缓。
 
 ## 2026-10-31 续十一：#370 更早计划死亡补窗，三具终点有证，整票未验收
 
