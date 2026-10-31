@@ -210,6 +210,10 @@ public sealed partial class RealPlayProbe
                 + " tc=" + EnemyRosterClock() + " at=" + at.x.ToString("0.00", CultureInfo.InvariantCulture)
                 + "," + at.y.ToString("0.00", CultureInfo.InvariantCulture)
                 + " ai=" + (actor.behaviorSpeculator != null && actor.behaviorSpeculator.enabled ? 1 : 0));
+            // attach（#369 判据第 2 条）：主机侧也做一次同样的只读挂点清点，两端才有可比的读数。
+            // 只读，和客机侧同一份实现（`EnemyRosterAttachments`）。
+            if (EnemyRosterOptionFlag(options[i], "attach"))
+                EnemyRosterAttachments(actor, guids[i], "host");
             string replay = EnemyRosterOptionText(options[i], "replay");
             if (replay != null) yield return EnemyRosterReplay(actor, i, replay);
             if (EnemyRosterOptionFlag(options[i], "reveal"))
@@ -779,6 +783,7 @@ public sealed partial class RealPlayProbe
 
     private void EnemyRosterRootEmit(EnemyRosterRoot root, string guid, string key, string tag, AIActor actor)
     {
+        EnemyRosterAttachments(actor, guid, key);
         EnemyRosterRootSlot slot;
         if (!root.slots.TryGetValue(key, out slot))
         {
@@ -816,6 +821,79 @@ public sealed partial class RealPlayProbe
             + " " + key + " " + tag + " frame=" + Time.frameCount + " tc=" + EnemyRosterClock()
             + " clip=" + name + " frameIndex=" + frame + " playing=" + (playing ? 1 : 0)
             + " animEnabled=" + (animatorOn ? 1 : 0) + " spriteEnabled=" + (spriteOn ? 1 : 0));
+    }
+
+    // #369 判据第 2 条点名的那几类「挂点」子物体（`GunHandController`、手、枪、debris 源）不是动画器，
+    // 通用子动画通道按定义不覆盖它们。这里只读地把这一具身上的挂点子物体列一次（每个实体只列一次），
+    // 让「客机有没有同一个节点」这件事有读数据可对，不需要靠肉眼比截图。
+    // 不调用任何产品方法，不创建、不移动、不启用任何对象。
+    private readonly HashSet<long> enemyRosterAttachLogged = new HashSet<long>();
+
+    private void EnemyRosterAttachments(AIActor actor, string guid, string key)
+    {
+        if (actor == null || actor.gameObject == null) return;
+        long stamp = ((long)actor.gameObject.GetInstanceID() << 8) ^ (uint)key.GetHashCode();
+        if (!enemyRosterAttachLogged.Add(stamp) || enemyRosterAttachLogged.Count > 512) return;
+        System.Text.StringBuilder line = new System.Text.StringBuilder();
+        try
+        {
+            GunHandController[] hands = actor.GetComponentsInChildren<GunHandController>(true);
+            for (int i = 0; i < hands.Length && i < 8; i++)
+            {
+                GunHandController hand = hands[i];
+                if (hand == null) continue;
+                Transform gun = hand.transform.Find("gun");
+                int kids = gun != null ? gun.childCount : 0;
+                string names = "";
+                for (int k = 0; k < kids && k < 4; k++)
+                    names += (k == 0 ? "" : ",") + gun.GetChild(k).name;
+                line.Append(line.Length == 0 ? "" : "|")
+                    .Append(EnemyRosterNodePath(actor, hand.transform))
+                    .Append(":active=").Append(hand.gameObject.activeInHierarchy ? 1 : 0)
+                    .Append(":enabled=").Append(hand.enabled ? 1 : 0)
+                    .Append(":gun=").Append(gun != null ? 1 : 0)
+                    .Append(":gunKids=").Append(kids)
+                    .Append(":gunNames=").Append(names.Length == 0 ? "-" : names);
+            }
+            ExplosionDebrisLauncher[] launchers = actor.GetComponentsInChildren<ExplosionDebrisLauncher>(true);
+            for (int i = 0; i < launchers.Length && i < 4; i++)
+            {
+                ExplosionDebrisLauncher launcher = launchers[i];
+                if (launcher == null) continue;
+                int sources = launcher.debrisSources == null ? 0 : launcher.debrisSources.Length;
+                string first = sources > 0 && launcher.debrisSources[0] != null
+                    && launcher.debrisSources[0].gameObject != null ? launcher.debrisSources[0].gameObject.name : "-";
+                line.Append(line.Length == 0 ? "" : "|")
+                    .Append(EnemyRosterNodePath(actor, launcher.transform))
+                    .Append(":launcher=1:sources=").Append(sources)
+                    .Append(":first=").Append(first)
+                    .Append(":event=").Append(launcher.LaunchOnAnimationEvent ? 1 : 0)
+                    .Append(":death=").Append(launcher.LaunchOnActorDeath ? 1 : 0)
+                    .Append(":preDeath=").Append(launcher.LaunchOnActorPreDeath ? 1 : 0);
+            }
+        }
+        catch (Exception error)
+        {
+            line.Append("error=").Append(error.GetType().Name);
+        }
+        Log("ROSTER-ATTACH role=" + role + " guid=" + guid + " key=" + key
+            + " nodes=" + (line.Length == 0 ? "none" : line.ToString()));
+    }
+
+    private static string EnemyRosterNodePath(AIActor actor, Transform node)
+    {
+        if (node == null) return "?";
+        Transform root = actor != null ? actor.transform : null;
+        if (root == null || node == root) return "/";
+        System.Text.StringBuilder path = new System.Text.StringBuilder();
+        Transform walk = node;
+        int guard = 32;
+        while (walk != null && walk != root && guard-- > 0)
+        {
+            path.Insert(0, "/" + walk.name);
+            walk = walk.parent;
+        }
+        return path.Length == 0 ? "/" : path.ToString();
     }
 
     private void EnemyRosterRootEnd(Dictionary<string, EnemyRosterRoot> roots)

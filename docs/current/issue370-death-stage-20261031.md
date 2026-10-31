@@ -154,9 +154,21 @@ ROSTER-ROOT-END    role=B guid=… label=… spawns=… slots=<key/tag:lines,…
 「据以勾选」的 PAIRED。**所以 #151 的判据第 2 条本轮不勾。**
 
 **#149 的判据第 2 条有结构性缺口**：票面列了 `Mimic_Green/left hand`、`right hand`（`GunHandController`）
-与 `shadow`，但子动画清单里它的 `children: []`、本轮两端 `slots=0`。`GunHandController` 在 `src/`
-里 0 处处理（本轮 `grep -rn GunHandController src/` 为空），也就是说手部挂点/枪的相位**没有任何通道**。
-这一条不是「没观测」，是**没有实现**。本票的判据第 2 条对 #149 不能勾。
+与 `shadow`，但子动画清单里它的 `children: []`、本轮两端 `slots=0`。
+
+`-370aa` 的挂点清点（只读，`ROSTER-ATTACH`）把缺口的**确切形状**读出来了：
+
+| 端 | `Mimic_Green/left hand`、`right hand` | `WallMimic/right hand`、`left hand` |
+|---|---|---|
+| 主机 A | 节点在、`enabled=1`、**没有 `gun` 子节点** | 节点在、`enabled=1`、没有 `gun` 子节点 |
+| 客机 B | 节点在、**`enabled=0`**（副本冻结段关掉了组件） | 节点在、`enabled=0`；且这一具生成时就 `activeInHierarchy=0` |
+
+也就是说：**节点在两端都在**，缺的是「谁去驱动它」。`GunHandController.Start()` 才是创建枪
+（`PickupObjectDatabase.GetById(GunId)` + `m_gun.Initialize`）和手（`AttachNewHandToTransform`）的地方，
+而副本的组件在 `Start` 之前就被冻结了（`EtgMultiplayerMod.cs` 的副本组件循环），`Start` 永不执行 ⇒
+两端都表现为「手节点在、枪节点不在」，客机还没人把枪画出来。补法沿用既有那条
+「客机在副本上只跑一次原生 `Start`、之后只按权威位开关 renderer」的形状（与 `AIShooter.Initialize`
+那条路同构），属于 #369 的产品改动，本票不做。**#149 本票的判据第 2 条不能勾。**
 
 ## 六、本轮勾了什么、没勾什么
 
@@ -169,7 +181,7 @@ ROSTER-ROOT-END    role=B guid=… label=… spawns=… slots=<key/tag:lines,…
 | #131 西部子弹 | OK 109 ms / 帧差 1 | 同 #125 | 脱盔 16 ms，`ok=1` | **可勾** |
 | #135 怒书四色 | 四具全 OK（15/47/31/31 ms） | 票面无子物体项 | 死灵书 1141 ms **按票面判 LATE**；其余 250–500 ms | **不勾**（一条 LATE） |
 | #138 Bird/Parrot | OK 46 / 125 ms | 票面无子物体项 | 10 / 8 条，均在 [4,10] | **可勾** |
-| #149 木/银/绿拟态 | OK 109 / 47 / 78 ms | 票面列 `GunHandController`×2 + `shadow`；`grep -rn GunHandController src/` 为空，**手部挂点无任何通道** | 9–12 条，均在 [5,16] | **不勾**（第 2 条无实现） |
+| #149 木/银/绿拟态 | OK 109 / 47 / 78 ms | 票面列 `GunHandController`×2 + `shadow`；两端节点都在但**枪子节点都不存在**（`Start` 被冻结），客机 `enabled=0` | 9–12 条，均在 [5,16] | **不勾**（第 2 条无实现） |
 | #151 红/黑/鼠拟态 | OK 47 / 31 / 47 ms | 黑 2 槽 `PAIRED_PARTIAL`；鼠 2 槽、红 1 槽 PAIRED | 9–13 条，均在 [5,16] | **不勾**（第 2 条非 PAIRED） |
 | #154 基座拟态 | OK 62 ms | `shadow#0` PAIRED；两个 `ExplosionDebrisLauncher` 由 0xD3 的 debris 记录覆盖（本轮无 debris 行，见注） | 5 条，在 [5,8] | **可勾** |
 | #157 墙拟态 | OK 31 ms（`-370w`）；另两轮 78 ms | 2/2 槽 **PAIRED** | 7 条，在 [6,8]；门限 500 ms 贴边 | **可勾**（见下） |
@@ -185,7 +197,8 @@ ROSTER-ROOT-END    role=B guid=… label=… spawns=… slots=<key/tag:lines,…
 不写成通过。
 
 **不勾的三张**各有明确原因，不是「没观测」：死灵书是原生 1125 ms 死亡剪辑（LATE 成立）、
-#149 是 `GunHandController` 没有实现、#151 是 Mimic_Black 两个槽只是 `appliedNotObserved`。
+#149 是 `GunHandController` 的枪/手没有驱动（读数据见上文）、#151 是 Mimic_Black 两个槽只是
+`appliedNotObserved`。
 
 ## 七、卸载、归档与清理
 
