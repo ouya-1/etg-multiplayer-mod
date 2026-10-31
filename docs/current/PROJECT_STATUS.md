@@ -8,7 +8,7 @@
 - 同窗碎片分析保留 death-stage exit 1/failed（控制台 GBK 编码异常）、death-drop exit 1/failed、root-match exit 3/partial。四具的 8/8、2/2、6/6、10/10 日志字段对应有限确认；完整同序列号主张未核验。Snake 无组件是 N/A，WallMimic 本轮 erase 不能套正常死亡卡判产品缺陷。存档审计仍为 `FORMAL_SAVE_CHANGED`，不改成隔离通过；正式插件/游戏配置前后五项哈希不变。
 - 旧 `native-370z2` 的“末条 STATE=消失时刻”和“WallMimic 是 erase 对照”已在 #370 [评论 10612](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/370#issuecomment-10612) 撤回；原数据/失败回执不改写。旧原生目录 133,222,376 → 27,372,865 B；两轮同伴输出 3,067,069 → 0 B；组合检查输出 20,447,362 → 0 B。**新原生 `native-370z3` 129,378,140 → 27,029,299 B，回收 102,348,841 B**；原始完整日志/运行副本已退役，最小行号证据/输入身份/必要存档备份留存，失败与未核验不改写。
 - #369 v6 有独立执行确认的**分析器假绿**：持续 3 帧滞后被跨时标最小帧差算成 2。v7 只在完全同 TickCount 消歧；32 测试及 7 个旧窗口复算通过，严格字段全部不变。369q 的 Spectre 两槽从票面 PASS 回到 FAIL/max12，不能沿用旧“21 全 PASS”验收。已发 [评论 10613](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/369#issuecomment-10613)；v7 两文件在原生窗口 `afterVerified=true` 后才合入，未改变本次原生冻结输入，最终提交树另行记录。
-- 详见 [#370 本轮记录](issue370-finalized-terminal-20261031.md)、[#369 同刻判据](issue369-same-tick-verdict-20261031.md)。总票仍 open；没有正式插件部署/Release。下一步先完成本轮实机、独立验读、清理和同步，再继续小怪/Boss 优先项。
+- 详见 [#370 本轮记录](issue370-finalized-terminal-20261031.md)、[#369 同刻判据](issue369-same-tick-verdict-20261031.md)。有限源检查点已通过 [PR #396](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/396) 正常合入 `88632a5b41ed5426ce274fa14f8a2384a7e52330`，本地/远端 main 核对一致，合入 tree 与已审最终候选逐字节相同；总票仍 open，无正式部署/Release。另退役七组重复源码快照 2,828,094 → 0 B；**五个本轮编辑 worktree 删除被 local 保护守卫 BLOCKED，591,826,449 B 原样留存，回收 0 B**，没有换方式绕过。源代码已集成，不把残留清理当下一实机的产品前置条件；随后继续小怪/Boss 优先项。
 
 ## 2026-10-31 续九：#371 第六轮（`native-371n`）——#213 变形压在窗口里 + 三处采样盲区
 

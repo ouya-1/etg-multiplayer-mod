@@ -38,3 +38,5 @@
 ## 存储与当前状态
 
 旧 gzip、反例及精确身份保留；本轮解压副本/重复输出由临时目录自动回收，32 测试运行 `-I -B` 不生成 Python 缓存。编辑者另报告清理自身 66,689 B 临时输出。v7 在 `native-370z3` 完成之后才应用到主检出，两交付及 index 与已测试候选逐字节一致，未在冻结原生输入期间改动。#369 子项清单未勾、总票保持 open。
+
+有限检查点经 [PR #396](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/396) 正常合入 `88632a5b41ed5426ce274fa14f8a2384a7e52330`，本地/远端 main 同步；本轮 [评论 10616](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/369#issuecomment-10616) 保留两个 Spectre FAIL 和无新实机边界。合入之后七组重复源码快照回收 2,828,094 B；v7 编辑副本连同本轮其它四份 worktree 受 local 守卫 BLOCKED，合计 591,826,449 B 全部仍在，未绕过守卫或触碰 local。详细清理/错误回执见 [#370 同轮收尾](issue370-finalized-terminal-20261031.md)，源检查点同步不当整票验收。
