@@ -10,6 +10,8 @@ r1六門passed与两静态反例、r2入口/临时生命周期缺陷及作者预
 
 新会话先fetch并读实时Issue/相关评论/里程碑与origin/main文档，按真正缺项接续#369/#370/#371/#318/#332；如要确定Spectre具体应用边界，另范围补默认关闭frame/seq/apply-boundary量具与准确候选实机，不从旧gzip造字段、不安排tick或降门。#21/#389不抢占；PR396–400及旧#370z4不重做，#371已有形态/Keybullet实现不回退为新待办。目录清理BLOCKED不作为产品开发前置，不改权限/守卫或恢复隔离研究。
 
+源和初始中文记录已由 [PR #401](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/401) 正常合入c34fedafb4990105b395e43f269c766c6b9f5806（source359a393f，tree3567134cec9844cbb8a5a9255136ec29495e14a7）。独立接受后实际3567tracked字节同候选/安全exit0；接纳后重复manifest/patch4098949→0 B，四清理范围合回收4104404 B，保轻量SHA/失败、不改冻结结果，旧完整回放退役不重跑缺输入检查。原369qgzip/当前Git源码和必要产品回退仍在，三个完整worktree344968662 B目录BLOCKED不动。本次四文档收尾最终PR/HEAD以#369实际同步评论为准；之后从最新合法远端接续，不重做PR401量具。
+
 ## 2026-11-01 当前接续：#318 黑化节段有限原生检查点已接纳，继续小怪/Boss缺项
 
 用户持续授权自由规划，技术选择自行决定，优先小怪表现与Boss表现。现役 Ammoconda 默认关闭黑化前提/真部件量具及同具分析器已完成本轮有限检查：`native-forced-r1`一次双端结束，主机本具真实原生flag写入/Start jam、客机实际标准phantom节段材质及两帧非根蛇身红黑可见有证。产品DLL A616/产品src未改；无永久部署/Release。**仅Ammoconda有限范围，不勾整体部件项或关闭#318，Beholster/其它shader与寿命、黑化血条、Treadnaught排气等边界仍显式未验收。**

@@ -78,6 +78,14 @@ r3 staged patch SHA256：`cb164d4c90102c89ea2d79d6f3a5802a7080c0e9296eaae493f8c1
 
 作者流程偏差同样保留：r1/r2实际81/27工具超过20预算，r1额外跑套/原gzip与Bash清自有scratch违反限定；r3总20在追加独立机械修正的22额度内，但11调查超过初始8，另有被拒Bash和未收集测试的launcher错误。作者自查不算独立执行，新的七门不替这些偏差洗白。
 
+## 实际 PR 同步与接纳后退役
+
+源及初始八路径中文记录经 [PR #401](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/401) 正常合入：源提交 `359a393f330d672598571994779cd46e996c8edb`，main/origin `c34fedafb4990105b395e43f269c766c6b9f5806`、tree `3567134cec9844cbb8a5a9255136ec29495e14a7`。独立接受后一次检查实际3567个tracked文件与最终candidate同字节，aggregate `8f51f1a147e55c7024c8f52ce8c76aa57f368f403da5e37f16d698584012c152`；接受后安全exit0，回执 `8daa8bf8b08972b30965b195307ac1d5214ae93bd53a9fd721bff5a3cd9551db`。它不覆盖112历史untracked或产品验收。
+
+接纳后9个重复完整manifest/binarypatch单文件已退役 **4,098,949→0 B**。加本轮三次重复after图回收1575/1940/1940，四范围共 **4,104,404 B**。保留原SHA、候选tree/输入aggregate、失败与原execution；原完整manifest/冗余patch不再保证原样回放，删除之后没有重跑所需输入已退役的旧检查或补造通过。当前Git源码/测试/docs、原369q gzip1824668 B、必要产品DLL/回退和原最小结果仍为继续开发实际输入。三个完整源工作树344968662 B仍含local，目录清理BLOCKED、回收0，不换方式。退役回执 `7d1272ba242d3fe67f13620a062a60146fc3dbad40459729b7b5f32220db71db`。
+
+本次四文档只增补上述实际同步与退役；其最终PR/HEAD由#369最后真实同步评论回读承载，不在旧原生/冻结manifest回填未来身份。原两FAIL、未勾清单、无新原生/部署/Release边界保持。
+
 ## 同步与后续
 
 本次仅接纳两新增量具源文件及中文解释修正，最终八条审核路径按正常 `refs #369` 分支/PR同步；准确最终提交、PR与main对齐以本票实际同步评论回读为准，不回填原测试manifest。未满足整个总票验收，不用关闭关键词。

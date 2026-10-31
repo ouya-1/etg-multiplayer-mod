@@ -274,6 +274,31 @@
    "工作树含tracked local输入，整目录移除不可绕prune；旧#318/#370范围另列"
   ]
  },
+ "actualSync": {
+  "sourceCommit": "359a393f330d672598571994779cd46e996c8edb",
+  "sourcePr": 401,
+  "acceptedMain": "c34fedafb4990105b395e43f269c766c6b9f5806",
+  "acceptedTree": "3567134cec9844cbb8a5a9255136ec29495e14a7",
+  "acceptedReceiptSha256": "8daa8bf8b08972b30965b195307ac1d5214ae93bd53a9fd721bff5a3cd9551db",
+  "actualTrackedCompared": 3567,
+  "actualTrackedAggregateSha256": "8f51f1a147e55c7024c8f52ce8c76aa57f368f403da5e37f16d698584012c152",
+  "boundary": "源及初始文档PR401正常合入并独立核实际字节；本次四文档收尾的最终提交/PR身份由真实Issue评论另记，不冒称等于旧r3候选树。"
+ },
+ "postAcceptanceRetirement": {
+  "status": "RETIRED",
+  "files": 9,
+  "beforeBytes": 4098949,
+  "afterBytes": 0,
+  "reclaimedBytes": 4098949,
+  "receiptSha256": "7d1272ba242d3fe67f13620a062a60146fc3dbad40459729b7b5f32220db71db",
+  "totalReclaimedIncludingThreeEarlierScopes": 4104404,
+  "currentGzipInputsBytesRetained": 1824668,
+  "worktreeDirectoryStatus": "BLOCKED",
+  "worktreeBytesRemaining": 344968662,
+  "originalFrozenResultsRewritten": false,
+  "checksReexecutedAfterRetirement": false,
+  "boundary": "仅本地九个重复完整manifest/patch单文件退役，原SHA/聚合/失败与原execution保留；原完整重放不再保证。旧check_accepted/freeze等所需完整manifest已退役，不重跑它们或记通过；当前Git源码/测试/文档和原369qgzip仍为实际开发输入。"
+ },
  "issueState": "open",
  "subIssueState": "closed-merged-not-accepted",
  "checklistChanged": false,
