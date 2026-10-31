@@ -1,5 +1,15 @@
 # 每个新会话通用的开发 Goal
 
+## 2026-11-01 当前接续：#369 原行证据量具准确应用，继续小怪/Boss真实缺项
+
+用户持续自由规划授权和小怪/Boss优先不变。原行量具r3已独立七门各一次exit0（新42、旧32、安全、空白、原gzip、完整currentV7、9独立控制），有限解析/缺证静态confirmed；实际三方应用tree `90f8c624b6934bf02d345d11f4a0c00f516a09e5`且全tracked同字节。产品src/protocol/DLL A616与v7未改，无新原生/永久部署/Release；最终中文提交/PR身份见#369实际同步评论，不用本段候选树充作最终提交。
+
+**Spectre两copy槽仍FAIL/max12、3649/3650≤2，不能勾#369的#161项。** 原failedtick663627203 A[0,0]/B[12,0]，A的12早16ms；旧两端应用前/后及完全消除因果说明已明确撤回，原修复和94ms失败保留。obs缺逐条seq/applyphase，不能跨客机行取min或用vis0/后行稳定样本洗绿。量具全缺证BLOCKED、mixedslotPARTIAL，不自产票面PASS。
+
+r1六門passed与两静态反例、r2入口/临时生命周期缺陷及作者预算/launcher偏差均如实留证；七门泛化标签保证被反驳不影响本次准确批准plan已核实际七命令/回执，但不宣称任意计划/trace已认证。本轮即时清重复图，r3 61553→59613 B、temp0B；三个源worktree344968662 B含local目录清理BLOCKED不换方式，原gzip1824668 B为后续必要输入。详见 [#369当前记录](issue369-raw-tick-evidence-20261101.md) / [身份回执](issue369-raw-tick-evidence-20261101.json)。
+
+新会话先fetch并读实时Issue/相关评论/里程碑与origin/main文档，按真正缺项接续#369/#370/#371/#318/#332；如要确定Spectre具体应用边界，另范围补默认关闭frame/seq/apply-boundary量具与准确候选实机，不从旧gzip造字段、不安排tick或降门。#21/#389不抢占；PR396–400及旧#370z4不重做，#371已有形态/Keybullet实现不回退为新待办。目录清理BLOCKED不作为产品开发前置，不改权限/守卫或恢复隔离研究。
+
 ## 2026-11-01 当前接续：#318 黑化节段有限原生检查点已接纳，继续小怪/Boss缺项
 
 用户持续授权自由规划，技术选择自行决定，优先小怪表现与Boss表现。现役 Ammoconda 默认关闭黑化前提/真部件量具及同具分析器已完成本轮有限检查：`native-forced-r1`一次双端结束，主机本具真实原生flag写入/Start jam、客机实际标准phantom节段材质及两帧非根蛇身红黑可见有证。产品DLL A616/产品src未改；无永久部署/Release。**仅Ammoconda有限范围，不勾整体部件项或关闭#318，Beholster/其它shader与寿命、黑化血条、Treadnaught排气等边界仍显式未验收。**

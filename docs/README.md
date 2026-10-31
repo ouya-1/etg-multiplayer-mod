@@ -9,6 +9,7 @@
 | [接续 Goal](current/NEXT_GOAL.md) | 下一会话的完整目标和执行规则 |
 | [#318 黑化节段](current/issue318-jammed-parts-native-20261101.md) | Ammoconda真实黑化/两帧非根部件可见、原分析失败与同具判据修正；整票未关闭 |
 | [#370 终局/终点](current/issue370-finalized-terminal-20261031.md) | 同步终局捕获、明确 GONE、原生 BLOCKED 与逐轮清理边界 |
+| [#369 原行量具](current/issue369-raw-tick-evidence-20261101.md) | 原行序与v7同义解析、零对齐缺证拒收、两Spectre FAIL及已撤回的应用因果解释 |
 | [#369 同刻帧差](current/issue369-same-tick-verdict-20261031.md) | v6 假绿反例、v7 限定修正及旧窗口复算，不代实机验收 |
 | [弹幕实例台账](current/projectile-inventory.md) | 55项待调查分类、20字段、独立Issue/用例及覆盖统计口径 |
 | [#23 弹幕平滑](current/issue23-projectile-motion-20261015.md) | 队友回拉、客机阵列错位与密集弹幕性能的当前证据 |
