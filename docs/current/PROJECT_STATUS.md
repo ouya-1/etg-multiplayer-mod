@@ -1,5 +1,15 @@
 # 当前项目状态与整体进度分析
 
+## 2026-11-01 续十二：#318 Ammoconda 黑化节段原生有证，分析器同具链修正已接纳
+
+- 从已同步 PR398/main `0adc4c557143b1a5dbbd9912446d1fbf4e5c1128` 继续；现役 Ammoconda 房间补默认关闭的 A-only 原生 Force 前提和真节段只读量具。产品 `ApplyReplicaPartJammed` 此前已实现，本轮 src/协议/概率/伤害碰撞和产品 DLL A616未改，没有正式部署或 Release。
+- `native-forced-r1` 一次双端自然结束，流程 exit0/NATIVE_OBSERVED_REVIEW_REQUIRED，输入前后原字节相同、A/B owned disposed/EtG0。原A本具 -128870 的目标层 placement/BIND→Start flag0→1→原生jammed1 及 B wire25 的真实部件材料有证；独立实际查看 B0200/B0400确认多个非根蛇身红黑可见。**仅接纳 Ammoconda 标准 phantom/两帧可见的有限检查点，不代 Beholster、全部部件/帧、自然性、同刻像素或整项/整票验收，#318保持open。**
+- 原 r3 分析仍 exit1/failed：贪心选上一层 -73458 placement/BIND接本具Start，已独立确认误选和原结果归属，失败不改写。r4五项离线passed但静态两形状refuted（POSTFIX前样本、另一安装窗口样本）；r5补同窗口/POSTFIX/rebind门，**54项回归与全原日志复算、完整139源探针编译等五门各一次exit0**，两原反例及正常正控独立有限confirmed。实际三方增量应用后主tree `3ed10ee83d6d9c995d8ff33b691a3e67b193f0d0` 和完整tracked字节与已测候选相同；最终含文档提交树另记，不回填旧实机manifest。
+- static60行PASS、selfcheck实际52检查/failed[]；assertions10仅元数据，原七死亡变异compiled/caught7不扩新增hook故障注入。78引用是程序集/工具输入不是Git refs数；冲突数组长度不是事件数。原生后未再运行游戏，r4/r5只复算同一完整原日志，三项自动product/pixel/ticket验收字段仍false。
+- 正式五文件前后相同；freshHost=false/SaveProtectionWaived=true/AllowSaveAdvance=false时现役runner跳过存档审计，**本轮save-after-audit未执行，不记通过或搬用旧FORMAL_SAVE_CHANGED**。没有OS模块加载独立取证、没有存档隔离证明，同刻PNG配对无共同锚。
+- 每轮已即时清理生成副本。原生runtime/图像 **752,947,253→5,449,012 B，回收747,498,241 B**；wrapper编译前检回收5,749,725 B；r5离线 **8,021,892→1,519,712 B，回收6,502,180 B**，此前离线失败和清理详见 [本轮记录](issue318-jammed-parts-native-20261101.md) / [轻量身份](issue318-jammed-parts-native-20261101.json)。最小原行/四原帧/身份/必要回退保留，旧全回放退役；准确候选/editor/活跃原日志依赖结束后的清理或BLOCKED另记，不称全部清理完成。旧五#370 editor的local守卫BLOCKED不重试。
+- scope/失败/逐轮清理已在 #318评论10641–10644回读记录；本轮源及中文正式文档按正常 `refs #318` 分支/PR同步后继续小怪/Boss缺项，#21/#389暂缓，不恢复旧Goal或已完成PR396–398。
+
 ## 2026-10-31 续十一：#370 更早计划死亡补窗，三具终点有证，整票未验收
 
 - 从已同步 `871b6180544f1e5ee188d494bd955509eb3697bf` 继续；仅新增六行测试名单，Chicken 追加现有 `dwell=2`，另五条数据不变。产品/量具 C#/500 ms 门未改，没有重新构建产品 DLL。显式默认仍 30 秒（源码 fallback 9 秒），客机总预算同时少 28 秒、后续条目前移，不称仅改变主机时轴。

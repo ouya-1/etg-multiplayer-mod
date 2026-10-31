@@ -7,6 +7,7 @@
 | --- | --- |
 | [项目状态](current/PROJECT_STATUS.md) | 整体分析、产品身份、能力、当前缺口与证据边界 |
 | [接续 Goal](current/NEXT_GOAL.md) | 下一会话的完整目标和执行规则 |
+| [#318 黑化节段](current/issue318-jammed-parts-native-20261101.md) | Ammoconda真实黑化/两帧非根部件可见、原分析失败与同具判据修正；整票未关闭 |
 | [#370 终局/终点](current/issue370-finalized-terminal-20261031.md) | 同步终局捕获、明确 GONE、原生 BLOCKED 与逐轮清理边界 |
 | [#369 同刻帧差](current/issue369-same-tick-verdict-20261031.md) | v6 假绿反例、v7 限定修正及旧窗口复算，不代实机验收 |
 | [弹幕实例台账](current/projectile-inventory.md) | 55项待调查分类、20字段、独立Issue/用例及覆盖统计口径 |

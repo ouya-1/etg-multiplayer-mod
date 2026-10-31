@@ -1,5 +1,15 @@
 # 每个新会话通用的开发 Goal
 
+## 2026-11-01 当前接续：#318 黑化节段有限原生检查点已接纳，继续小怪/Boss缺项
+
+用户持续授权自由规划，技术选择自行决定，优先小怪表现与Boss表现。现役 Ammoconda 默认关闭黑化前提/真部件量具及同具分析器已完成本轮有限检查：`native-forced-r1`一次双端结束，主机本具真实原生flag写入/Start jam、客机实际标准phantom节段材质及两帧非根蛇身红黑可见有证。产品DLL A616/产品src未改；无永久部署/Release。**仅Ammoconda有限范围，不勾整体部件项或关闭#318，Beholster/其它shader与寿命、黑化血条、Treadnaught排气等边界仍显式未验收。**
+
+原r3分析器跨具贪心误选的failed结果保留；r4离线passed但两样本时序/安装窗口形状被静态refuted。r5补同窗口和POSTFIX→SAMPLE门，原54项回归及完整原A/B日志forced复算、真实139来源探针编译等五项独立检查各一次exit0，两个原形状与合法同tick/同actor正控独立有限confirmed；实际三方应用主tree `3ed10ee83d6d9c995d8ff33b691a3e67b193f0d0`/全部tracked字节与已测r5相同。最终含文档提交树与旧原生/离线identity分开记录，不将复算称新实机，不重新跑已完成窗口来补计数。机器product/pixel/ticket自动验收字段仍false。
+
+正式五文件不变不是隔离证明；本轮save-after-audit在授权豁免分支未执行，freshHost=false，缺证不填通过也不搬用历史FORMAL_SAVE_CHANGED。B图片/index实际存在，但没有可靠同流共同时钟锚，不按序号/realtime配A/B同刻，不把rootbounds/renderer当全体部件像素。原runtime/全图像已退役 **752,947,253→5,449,012 B**，最小原行、四原帧/index、原失败/身份/必要回退留存。r5离线生成物已即时清理 **8,021,892→1,519,712 B**，wrapper前检回收5,749,725 B；后续source工作树/活跃复算输入的依赖结束后按实际清理，local只能prune，BLOCKED不换方式。详情 [#318记录](issue318-jammed-parts-native-20261101.md) 与 [轻量身份](issue318-jammed-parts-native-20261101.json)。
+
+本轮正常refs#318源+中文文档PR同步后，重新fetch并读最新Gitea开放Issue/评论/里程碑与origin/main，再选#369真实剩余子动画（v7 Spectre FAIL不洗绿）、#370未满足死亡/碎片、#371未观测变形/迁移及#318/#332其它Boss缺项；#21/#389不抢占。PR396–398和已结束#370z4不重做，#371已实现形态/Keybullet修复不恢复旧实现待办；旧五editor仍local守卫BLOCKED，无重试、权限或守卫变更。新范围必须独立freeze→checker→verifier并实际闭环，计数/静态/启动不代整票验收。
+
 ## 2026-10-31 当前接续：#370 三具终点补窗已结束，继续小怪/Boss 未满足项
 
 用户持续授权自由规划、技术选择自行决定，优先小怪表现与 Boss 表现。最新补窗从已同步 `871b6180544f1e5ee188d494bd955509eb3697bf` 继续，只有新名单的 Chicken 追加现有 `dwell=2`；产品/量具 C#/500 ms 门未改、产品 DLL 仍 `a6169bd3…`。`native-370z4` 已自然结束，独立核验本次首次 OnPreDeath 后的有效死亡：Chicken/Snake/Mouser **KILL→GONE 47/32/78 ms，OnPreDeath→GONE 47/32/94 ms**。三具均有有效同 wire/GUID/客机本端 instance 观测；整体 partial 仅由 erase 集合非空触发，不是三具缺项。**整票未验收、未勾 #205/#212、没有正式部署/Release。** 直接生成的 Chicken/Snake 不代替 #371 变形迁移。本轮客机预算随 dwell 少 28 秒、后续条目前移，不称仅改变主机时轴。
