@@ -117,28 +117,47 @@ namespace EtgMultiplayer
             }
         }
 
-        // 每帧推进淡出（`ApplyEnemyForm` 只在收到记录时跑一次；alpha 是连续的）。
+        // 每帧推进淡出（`ApplyEnemyForm` 只在收到记录时跑一次；alpha 是连续的），顺手回收已经不在
+        // 产品表里的条目。
+        //
+        // 回收必须对**每一条**记录每帧做，包括 `applied == false` 的那些（每条 0xD4 记录都会建一条：
+        // 非 keybullet 的怪、从没进过消失态的 keybullet 都在这里）。否则它们永远走不到回收，
+        // 同一层里按「收到过 0xD4 的敌人实例数」单调增长，只有换层才回落。
         private void TickKeybulletFades()
         {
             if (keybulletFades.Count == 0) return;
+            // 现存实例先收成一张集合：回收是每条记录每帧判一次，逐条遍历 `enemyStates` 会变成
+            // O(记录数 × 敌人数)。
+            keybulletFadeLive.Clear();
+            foreach (System.Collections.Generic.KeyValuePair<int, EnemyState> pair in enemyStates)
+            {
+                EnemyState state = pair.Value;
+                if (state == null || state.actor == null) continue;
+                try { keybulletFadeLive.Add(state.actor.GetInstanceID()); }
+                catch (Exception) { }
+            }
             keybulletFadeScratch.Clear();
             foreach (System.Collections.Generic.KeyValuePair<int, KeybulletFade> pair in keybulletFades)
                 keybulletFadeScratch.Add(pair.Key);
             for (int i = 0; i < keybulletFadeScratch.Count; i++)
             {
-                KeybulletFade fade = keybulletFades[keybulletFadeScratch[i]];
-                if (fade == null || !fade.applied) continue;
-                AIActor actor = FindEnemyActorByInstance(keybulletFadeScratch[i]);
-                if (actor == null)
+                int id = keybulletFadeScratch[i];
+                KeybulletFade fade = keybulletFades[id];
+                if (fade == null) continue;
+                if (!keybulletFadeLive.Contains(id))
                 {
-                    // 副本已经不在产品表里：连续两拍找不到就丢掉这条记录，否则字典只会越积越多。
-                    if (++fade.misses < 2) continue;
-                    keybulletFades.Remove(keybulletFadeScratch[i]);
+                    // 副本已经不在产品表里：连续两拍找不到才丢掉（同一帧里 `obj=` 仍可能被采到）。
+                    if (++fade.misses >= 2) keybulletFades.Remove(id);
                     continue;
                 }
-                ApplyKeybulletFade(actor, EnemyFormWire.AdapterKeybullet, (byte)3);
+                fade.misses = 0;
+                if (!fade.applied) continue;
+                ApplyKeybulletFade(FindEnemyActorByInstance(id), EnemyFormWire.AdapterKeybullet, (byte)3);
             }
         }
+
+        private readonly System.Collections.Generic.HashSet<int> keybulletFadeLive =
+            new System.Collections.Generic.HashSet<int>();
 
         private readonly System.Collections.Generic.List<int> keybulletFadeScratch =
             new System.Collections.Generic.List<int>();
@@ -162,6 +181,7 @@ namespace EtgMultiplayer
         {
             keybulletFades.Clear();
             keybulletFadeScratch.Clear();
+            keybulletFadeLive.Clear();
         }
     }
 }
