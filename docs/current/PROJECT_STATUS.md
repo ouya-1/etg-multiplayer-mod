@@ -7,6 +7,7 @@
 - 原Spectre wire63/GUID56f5a0f2的两个copy槽仍 **FAIL/max12，3649/3650≤2**；failedtick663627203的A原[0,0]、B原[12,0]。**撤回旧“两端同tick应用前/后、产品缺陷已完全消除”的因果解释**，保留发送rewind修复及修前94ms证据。量具OK仅能列证；全零对齐槽UNVERIFIABLE、全缺证BLOCKED，不凭0/None自比称通过，也不把纯mismatch失败证据吞掉。
 - 本轮重复图分别回收1575/1940/1940 B；r3输出61553→59613 B，新临时输入实际0文件/0B。三完整源worktree含385份tracked local输入，**344968662 B目录清理BLOCKED/回收0**，未尝试移除；原gzip1824668 B为活跃后续输入。#161closed只是已合并，#369总票open、本清单项未勾，#21/#389继续暂缓。
 - 详情 [原行序与拒收](issue369-raw-tick-evidence-20261101.md) / [轻量回执](issue369-raw-tick-evidence-20261101.json)。第一次应用包装前检BLOCKED保留，变量碰撞修正后实际准确应用；正常八路径PR/提交及最终main身份以#369真实同步评论回读为准，不回填旧原生manifest。
+- 源检查点已由 [PR #401](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/401) 正常合入 `c34fedafb4990105b395e43f269c766c6b9f5806`，源提交359a393f、tree3567134cec9844cbb8a5a9255136ec29495e14a7与准确候选相同；独立接受后比3567tracked文件实际字节相等，安全exit0。接纳后9个重复完整manifest/patch **4098949→0 B**，本轮四清理范围合回收 **4104404 B**；原SHA/轻量身份/失败保留，旧完整重放退役且删除后没有重跑缺输入的检查。当前Git/source/原gzip继续输入保留，三个worktree344968662 B目录BLOCKED仍在；四文档收尾最终身份在Issue实际同步评论另记，不把源PR当整体验收。
 
 ## 2026-11-01 续十二：#318 Ammoconda 黑化节段原生有证，分析器同具链修正已接纳
 
