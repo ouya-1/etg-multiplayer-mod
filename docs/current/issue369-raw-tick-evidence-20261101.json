@@ -1,0 +1,291 @@
+{
+ "schema": 1,
+ "issue": 369,
+ "subIssue": 161,
+ "recordedAt": "2026-11-01T03:40:40.365784+08:00",
+ "scope": "原行序只读量具、原v7字段保真及零对齐缺证拒收；不是Spectre产品验收",
+ "sourceBaseHead": "35a5b9165ee26b53e79266edec84a9ef2d80f3fd",
+ "candidate": {
+  "head": "35a5b9165ee26b53e79266edec84a9ef2d80f3fd",
+  "tree": "90f8c624b6934bf02d345d11f4a0c00f516a09e5",
+  "patchSha256": "cb164d4c90102c89ea2d79d6f3a5802a7080c0e9296eaae493f8c11eaf9c7ba1",
+  "patchBytes": 87680,
+  "stagedPaths": [
+   "tests/test_enemy_child_tick_evidence.py",
+   "tools/enemy_child_tick_evidence.py"
+  ]
+ },
+ "deliverables": {
+  "tests/test_enemy_child_tick_evidence.py": {
+   "bytes": 46585,
+   "sha256": "994cb086de9b57b19e0fbee434790cfdf69a0a59de76f9acb78e86bf9c58e485"
+  },
+  "tools/enemy_child_tick_evidence.py": {
+   "bytes": 39117,
+   "sha256": "fff3d8dad26c3f79c4636ea80c3a920d4617af0c226113d6d34c7728499fb16f"
+  }
+ },
+ "execution": {
+  "status": "passed",
+  "receiptSha256": "a9cd74007285e16ca938d1f6d6ffc79c8594b9aeae8bed8770ca4e98f57c5e71",
+  "manifestSha256": "a0f99275fa1ad632ff57acdc480b75c8043853b2a55e17356cdeb562f481433f",
+  "planSha256": "53c8a610f4966e87b872da740370187527b52ff767c79e4b303c49f4b614ef5e",
+  "executorSha256": "e3cd40040398aa9c72931a0d8db92ef229be8580d464ef65239c1119f9853f6d",
+  "inputsUnchanged": true,
+  "commandsRequested": 7,
+  "commandsExecuted": 7,
+  "newTests": 42,
+  "existingV7Tests": 32,
+  "independentReaderControls": 9,
+  "commands": [
+   {
+    "id": "new-tick-evidence-tests",
+    "exitCode": 0,
+    "status": "passed",
+    "timedOut": false,
+    "timeoutMs": 120000
+   },
+   {
+    "id": "existing-v7-tests",
+    "exitCode": 0,
+    "status": "passed",
+    "timedOut": false,
+    "timeoutMs": 120000
+   },
+   {
+    "id": "repository-safety",
+    "exitCode": 0,
+    "status": "passed",
+    "timedOut": false,
+    "timeoutMs": 120000
+   },
+   {
+    "id": "staged-whitespace",
+    "exitCode": 0,
+    "status": "passed",
+    "timedOut": false,
+    "timeoutMs": 120000
+   },
+   {
+    "id": "native-tick-evidence",
+    "exitCode": 0,
+    "status": "passed",
+    "timedOut": false,
+    "timeoutMs": 120000
+   },
+   {
+    "id": "native-tick-parity",
+    "exitCode": 0,
+    "status": "passed",
+    "timedOut": false,
+    "timeoutMs": 120000
+   },
+   {
+    "id": "independent-reader-controls",
+    "exitCode": 0,
+    "status": "passed",
+    "timedOut": false,
+    "timeoutMs": 120000
+   }
+  ]
+ },
+ "independentStatic": {
+  "verdict": "confirmed",
+  "receiptSha256": "5df11e4c9a5c6103869285e08606052e3b14a0c7d4318851fc138bd6f9a56b50",
+  "scopes": [
+   {
+    "verifier": "v369-parser-accept-r3",
+    "verdict": "confirmed",
+    "scope": "指定TAB/VT/FF/Unicode/空值/重复键/含等号字段与现v7 raw正则同语义；混合TAB行不因TAB丢失；原ordinal及去CRLF的行内容保留；五回归在直接入口前且temphelper注册清理",
+    "pointers": [
+     "tools/enemy_child_tick_evidence.py:63-64,103-105,136-141,160-172",
+     "tools/enemy_child_analyze.py:51-71",
+     "tests/test_enemy_child_tick_evidence.py:732-798"
+    ],
+    "executionEvidence": "已独立Read原checker execution-receipt.json:1-370，准确候选与七门记录对应；未执行命令/逐一看原log；controlsJSON正文未返回，control实现/9项详细输出仅checker回执层",
+    "preservedReport": {
+     "file": "build/issue318-jammed-native-20261031/independent-reports/v369-parser-accept-r3-completed.json",
+     "sha256": "47a1765f4cfe11b2df33c273a3bed704557ea07cd76463cd350b5e95cfd7acaf"
+    }
+   },
+   {
+    "verifier": "v369-noalignment-accept-r3",
+    "verdict": "confirmed",
+    "scope": "零compared且零mismatch缺证UNVERIFIABLE、全缺证BLOCKED/CLI1、mixedslotPARTIAL；纯mismatch失败证据保留，原metrics/0None自比不改写",
+    "pointers": [
+     "tools/enemy_child_tick_evidence.py:416-417,497-502,594-610,639-673,737-753",
+     "tests/test_enemy_child_tick_evidence.py:544-617"
+    ],
+    "executionEvidence": "已独立Read准确候选checker receipt七門各exit0及输入不变。错误给出的base下controlJSON不存在耗一次Read，八调查预算内没有直接读正确offline-r3详细controlJSON，明细unverifiable；静态contract和execution回执层confirmed保持，不自动补读",
+    "preservedReport": {
+     "file": "build/issue318-jammed-native-20261031/independent-reports/v369-noalignment-accept-r3-completed.json",
+     "sha256": "26515fe121a1f16a0768a4f1601259fee149f47b9d85ae6ce7ea66243f45203f"
+    }
+   }
+  ],
+  "boundary": "有限源码/回执核验，不是任意trace、OS、产品或新原生正确性证明"
+ },
+ "application": {
+  "status": "APPLIED_EXACT_TESTED_CONTENTS",
+  "actualTree": "90f8c624b6934bf02d345d11f4a0c00f516a09e5",
+  "actualAllTrackedBytesMatch": true,
+  "receiptSha256": "2a5feea83caa7c5d490ef68fcaf62e41ef0a293da93d3fd02cb8c6cf0e9b1e3d"
+ },
+ "rawTick": {
+  "wire": 63,
+  "guidTag": "56f5a0f2",
+  "slots": [
+   "0",
+   "1"
+  ],
+  "failedTick": 663627203,
+  "currentV7Verdicts": [
+   "FAIL",
+   "FAIL"
+  ],
+  "frameDiffTicket": {
+   "max": 12,
+   "withinTwo": 3649,
+   "compared": 3650
+  },
+  "hostRawFrames": [
+   0,
+   0
+  ],
+  "clientRawFrames": [
+   12,
+   0
+  ],
+  "perObsSequenceOrApplyPhasePresent": false,
+  "source": {
+   "hostGzip": {
+    "bytes": 833652,
+    "sha256": "5438cd930c500ce75d8d48b18c2bf0e25c43dfeae0f8405bc5c0fe5f069f46b3"
+   },
+   "clientGzip": {
+    "bytes": 991016,
+    "sha256": "add81fd6c01cf9807be485a372a8f09e6a50d4e6b15c93b3f528ebedf6d999d5"
+   },
+   "legacyAnalyzerSha256": "690683bbf429bbc08d1c07c8058dc49a35117ca9a70cb787b95069623eb89218"
+  },
+  "diagnosticReport": {
+   "bytes": 32877,
+   "sha256": "c6f9298886f3032e30cb9c61a6519d36d4ddbc04e19d07850ee817af16094885"
+  },
+  "fullV7Parity": {
+   "bytes": 2790,
+   "sha256": "07cc1375377a63618e8d49b33354522507a0417152b2763daeac6e13b82174f9"
+  },
+  "independentControls": {
+   "bytes": 2741,
+   "sha256": "f2f82a0eb3c6130879481a7c209e5e7c73a217f520947d06c39be8a39c0fee73"
+  }
+ },
+ "previousCandidates": [
+  {
+   "round": 1,
+   "tree": "48f2d9d83be8d6bcc43264d48ecbe58821b1f88e",
+   "patchSha256": "15005ed64f0f6783e4710e05953b1c79f93852a06096de391c07add7cd2f1577",
+   "executionStatus": "passed-six-enumerated-checks-only",
+   "executionReceiptSha256": "bec5b114e0ffd2f7e882f88f6ff879c380a46a6a20e48eedb1bda41d31ab2e77",
+   "static": {
+    "parserFidelityClaim": "refuted",
+    "zeroEvidenceStatusFinding": "confirmed-static"
+   },
+   "accepted": false
+  },
+  {
+   "round": 2,
+   "tree": "6968ba579e4f4612569f2f0a2e9ab1d26de0a5d8",
+   "patchSha256": "88c809ceeb11616273cdcadf962323eada66bb00e6dff2899566038f5565dca1",
+   "executionStatus": "NOT_RUN-independent",
+   "static": {
+    "testEntryBeforeNewClass": "confirmed-static",
+    "unregisteredTemporaryInputCleanup": "confirmed-static"
+   },
+   "accepted": false
+  }
+ ],
+ "processDeviations": {
+  "authorEvidenceDoesNotReplaceIndependentChecks": true,
+  "r1ToolUses": 81,
+  "r1ToolBudget": 20,
+  "r2ToolUses": 27,
+  "r2ToolBudget": 20,
+  "r3ToolUses": 20,
+  "r3RaisedToolBudget": 22,
+  "r3InvestigationReported": 11,
+  "r3InitialInvestigationBudget": 8,
+  "r3LauncherErrorBeforeCollection": "BLOCKED",
+  "r1BashScratchCleanupDeviation": true,
+  "r2ExistingUnknownTempPaths": "BLOCKED-no-provenance-no-deletion"
+ },
+ "cleanup": {
+  "rawDiagnostic": {
+   "beforeBytes": 30358,
+   "afterBytes": 28783,
+   "reclaimedBytes": 1575
+  },
+  "offlineR1": {
+   "beforeBytes": 54838,
+   "afterBytes": 52898,
+   "reclaimedBytes": 1940
+  },
+  "offlineR3": {
+   "beforeBytes": 61553,
+   "afterBytes": 59613,
+   "reclaimedBytes": 1940
+  },
+  "newTemporaryInputs": {
+   "bytesRemaining": 0,
+   "filesRemaining": 0
+  },
+  "worktrees": {
+   "status": "BLOCKED",
+   "bytesRemaining": 344968662,
+   "reclaimedBytes": 0,
+   "rows": [
+    {
+     "name": "agent-a5b6520e2f887201a",
+     "bytesBefore": 114923923,
+     "bytesAfter": 114923923,
+     "localBytes": 19336936,
+     "trackedLocalFiles": 385
+    },
+    {
+     "name": "agent-af15f52171b659ce6",
+     "bytesBefore": 115021912,
+     "bytesAfter": 115021912,
+     "localBytes": 19336936,
+     "trackedLocalFiles": 385
+    },
+    {
+     "name": "agent-a6e6c7810e13124de",
+     "bytesBefore": 115022827,
+     "bytesAfter": 115022827,
+     "localBytes": 19336936,
+     "trackedLocalFiles": 385
+    }
+   ]
+  },
+  "remainingPurposes": [
+   "原369q gzip为活跃Spectre后续输入，不落解压副本",
+   "最小原行report/执行回执/原门stdoutstderr/控制结果及输入身份用于审查",
+   "工作树含tracked local输入，整目录移除不可绕prune；旧#318/#370范围另列"
+  ]
+ },
+ "issueState": "open",
+ "subIssueState": "closed-merged-not-accepted",
+ "checklistChanged": false,
+ "nativeExecution": false,
+ "productAcceptance": false,
+ "pixelAcceptance": false,
+ "ticketAutoPass": false,
+ "permanentDeployment": false,
+ "releasePublished": false,
+ "productDll": {
+  "bytes": 4723200,
+  "sha256": "a6169bd3a81d6c7d43cd21c1dd9d345cc8b3e9b86382eabee1c7b8a37c11a86a"
+ },
+ "boundary": "只接纳两个量具新文件及中文解释修正；原v7/500ms/帧差≤2/两个FAIL保持，原行先后不证明应用因果。准确最终文档提交与PR身份由真实同步评论另记，不回填旧manifest。"
+}
