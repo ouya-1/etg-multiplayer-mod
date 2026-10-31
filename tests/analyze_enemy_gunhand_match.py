@@ -165,14 +165,23 @@ def analyze(run, roster=None):
     run = Path(run)
     host = read_attach(run / 'A' / 'realplay.log')
     client = read_attach(run / 'B' / 'realplay.log')
-    common = [g for g in host if g in client]
-    wanted = common
+    wanted = [g for g in host if g in client]
+    missing = []
     if roster:
         listed = [line.split('\t')[0].strip() for line in
                   Path(roster).read_text(encoding='utf-8').splitlines()
                   if line.strip() and not line.startswith('#')]
-        wanted = [g for g in listed if g in common]
+        wanted = [g for g in listed if g in host and g in client]
+        # 名单里点了名、但某一端一行挂点都没有的具，**不能**从评估里悄悄消失 —— 那等于
+        # 「客机没观测到」被读成「客机一致」。它们记成未观测（partial），不判过也不判失败。
+        missing = [g for g in listed if not (g in host and g in client)]
     per_guid, unobserved, errors = {}, [], []
+    for guid in missing:
+        per_guid[guid] = {'hostRows': len(host.get(guid) or []),
+                          'clientRows': len(client.get(guid) or []),
+                          'verdict': 'NO_ATTACH_ROWS', 'shapeMatch': False,
+                          'late': 0, 'missed': 0, 'transitions': []}
+        unobserved.append(guid)
     for guid in wanted:
         h_rows, c_rows = host[guid], client[guid]
         entry = {'hostRows': len(h_rows), 'clientRows': len(c_rows)}
@@ -323,6 +332,15 @@ def self_test():
     report = analyze(tmp)
     check(report['perGuid']['g1']['verdict'] == 'NO_HOST_PHASE', 'a host that never draws is unobserved')
     check(report['status'] == 'partial', 'unobserved is partial, never passed')
+    # 名单里点名、但客机一行挂点都没有：不能悄悄消失，记未观测
+    write([row('A', 'A', 1100, 1, 1, 1, 1)], [])
+    roster = tmp / 'roster.tsv'
+    roster.write_text('g1' + chr(9) + 'label' + chr(10), encoding='utf-8')
+    report = analyze(tmp, roster)
+    check(report['perGuid']['g1']['verdict'] == 'NO_ATTACH_ROWS',
+          'a roster entry with no attach rows is unobserved, not skipped')
+    check(report['status'] == 'partial', 'missing rows make it partial, never passed')
+    roster.unlink()
     # 一行读数都没有
     write([], [])
     check(analyze(tmp)['status'] == 'blocked', 'no readings at all is blocked, never passed')

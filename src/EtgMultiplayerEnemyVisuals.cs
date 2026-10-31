@@ -683,7 +683,13 @@ namespace EtgMultiplayer
                 // 那把枪提前画了出来（`tc=655538093`，`gunDrawn=1`）—— 旧缺省值对这条通路是错的。
                 bool gunSeen = false, gunAny = false, handSeen = false, handAny = false;
                 bool handPath = false;
-                AIShooter shooter = actor.aiShooter;
+                // `GunHandController` 存在时**只**采它那一条（逐字回到改动前的 `AIShooter` 采样会让
+                // 「有 AIShooter 但枪还没造出来」的具读回缺省值 true，正好抵消下面那条判据）。
+                GunHandController[] gunHands = null;
+                try { gunHands = actor.GetComponentsInChildren<GunHandController>(true); }
+                catch (Exception) { gunHands = null; }
+                bool gunHandPath = gunHands != null && gunHands.Length > 0;
+                AIShooter shooter = gunHandPath ? null : actor.aiShooter;
                 if (shooter != null)
                 {
                     Gun gun = shooter.CurrentGun;
@@ -703,10 +709,7 @@ namespace EtgMultiplayer
                             handAny |= hand.renderer.enabled;
                         }
                 }
-                GunHandController[] gunHands = null;
-                try { gunHands = actor.GetComponentsInChildren<GunHandController>(true); }
-                catch (Exception) { gunHands = null; }
-                if (gunHands != null && gunHands.Length > 0)
+                if (gunHandPath)
                 {
                     handPath = true;
                     for (int i = 0; i < gunHands.Length; i++)
