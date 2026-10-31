@@ -179,5 +179,95 @@ class ChildAnalysisTests(unittest.TestCase):
         self.assertEqual(r['subSampleSwitches'], 1)
 
 
+class TicketVerdictTests(unittest.TestCase):
+    """票面口径 verdictTicket：严格口径 verdict 原样保留，两者分开断言。
+    合成序列按原生的逐帧观测（16 ms 一跳）铺满，观测间隔估计才与实机一致。"""
+
+    @staticmethod
+    def run_of(spans, offset=0, step=16):
+        """spans = [(start, end, clip)]：每 step ms 一条观测，覆盖 [start, end)。"""
+        out = []
+        for start, end, clip in spans:
+            t = start
+            while t < end:
+                out.append(obs(t + offset, clip))
+                t += step
+        return out
+
+    def test_sub_interval_transient_is_exempt_not_gating(self):
+        # 主机 b 只可见 16 ms（一个观测间隔），客机任何观测都拍不到：严格 FAIL，票面 PASS 并单列。
+        h = self.run_of([(0, 96, 'a'), (96, 112, 'b'), (112, 1008, 'a')])
+        c = self.run_of([(0, 1008, 'a')], offset=4)
+        r = analyze.compare('g', '0', h, c, {})
+        self.assertEqual(r['verdict'], 'FAIL')
+        self.assertEqual(r['verdictTicket'], 'PASS', r)
+        self.assertEqual(r['ticketExempt'], ['b@96+16:SUB_INTERVAL'])
+        self.assertEqual(r['ticketGating'], [])
+
+    def test_longer_unseen_occurrence_gates(self):
+        # 主机 b 可见 96 ms，客机从没显示过：客机相位缺失，票面也 FAIL。
+        h = self.run_of([(0, 96, 'a'), (96, 192, 'b'), (192, 1008, 'a')])
+        c = self.run_of([(0, 1008, 'a')], offset=4)
+        r = analyze.compare('g', '0', h, c, {})
+        self.assertEqual(r['verdictTicket'], 'FAIL', r)
+        self.assertEqual(r['ticketExempt'], [])
+        self.assertTrue(any(x.startswith('b@96+96') for x in r['ticketGating']), r['ticketGating'])
+
+    def test_applied_but_never_shown_longer_occurrence_gates(self):
+        # 客机 rx 应用了 b，但 96 ms 里一次都没显示：rx 不能代替画面。
+        h = self.run_of([(0, 96, 'a'), (96, 192, 'b'), (192, 1008, 'a')])
+        c = self.run_of([(0, 1008, 'a')], offset=4)
+        r = analyze.compare('g', '0', h, c, {}, [(100, 'b', 'play', 0)])
+        self.assertEqual(r['verdict'], 'PAIRED_PARTIAL')
+        self.assertEqual(r['verdictTicket'], 'FAIL', r)
+
+    def test_same_tick_rewind_is_not_a_frame_gap(self):
+        # native-369q Spectre 的形状：主机在 tick 1016 把播放头压回 0，客机同一 tick 先写了「应用前」12。
+        h = [obs(t, frame=12) for t in range(0, 1016, 16)] + [obs(t, frame=0) for t in range(1016, 2000, 16)]
+        c = [obs(t, frame=12) for t in range(0, 1032, 16)] + [obs(1016, frame=0)] + \
+            [obs(t, frame=0) for t in range(1032, 2000, 16)]
+        c.sort()
+        r = analyze.compare('g', '0', h, c, {})
+        self.assertEqual(r['frameDiff']['max'], 12)
+        self.assertEqual(r['verdict'], 'FAIL')
+        self.assertEqual(r['frameDiffTicket']['max'], 0, r['frameDiffTicket'])
+        self.assertEqual(r['verdictTicket'], 'PASS', r)
+
+    def test_sustained_three_frame_lag_still_fails(self):
+        # 负控：客机持续落后 3 帧（跨越好几个 tick），一个 tick 的容差救不了。
+        h = [obs(i * 16, frame=i // 4 + 3) for i in range(40)]
+        c = [obs(i * 16, frame=i // 4) for i in range(40)]
+        r = analyze.compare('g', '0', h, c, {})
+        self.assertEqual(r['verdictTicket'], 'FAIL', r['frameDiffTicket'])
+        self.assertGreater(r['frameDiffTicket']['max'], 2)
+
+    def test_late_switch_gates_ticket(self):
+        h = self.run_of([(0, 608, 'a'), (608, 2000, 'b')])
+        c = self.run_of([(0, 1200, 'a'), (1200, 2000, 'b')], offset=4)
+        r = analyze.compare('g', '0', h, c, {})
+        self.assertEqual(r['verdictTicket'], 'FAIL')
+
+    def test_slower_cadence_widens_exemption(self):
+        # 每 2 帧观测（≈33 ms）：主机 31 ms 的切换落在两次观测之间，任何一端都拍不到。
+        h = self.run_of([(0, 990, 'a')], step=33) + [obs(990, 'b')] + self.run_of([(1021, 2000, 'a')], step=33)
+        c = self.run_of([(0, 2000, 'a')], offset=5, step=33)
+        r = analyze.compare('g', '0', h, c, {})
+        self.assertGreaterEqual(r['obsIntervalMs'], 31)
+        self.assertEqual(r['verdictTicket'], 'PASS', r)
+
+    def test_exemption_never_exceeds_pairing_window(self):
+        # 观测稀到 100 ms 一跳：60 ms 的切换不许靠「观测间隔」豁免，宁可判 FAIL。
+        h = self.run_of([(0, 1000, 'a')], step=100) + [obs(1000, 'b')] + self.run_of([(1060, 3000, 'a')], step=100)
+        c = self.run_of([(0, 3000, 'a')], offset=5, step=100)
+        r = analyze.compare('g', '0', h, c, {})
+        self.assertEqual(r['obsIntervalMs'], analyze.PAIR_MS)
+        self.assertEqual(r['verdictTicket'], 'FAIL', r)
+
+    def test_shadow_slot_is_never_ticket_admitted(self):
+        info = {('g', 'S', 'a'): {'frames': 1, 'loops': False, 'sids': [1]}}
+        r = analyze.compare('g', 'S', [obs(0), obs(1000)], [obs(10), obs(1010)], info)
+        self.assertEqual(r['verdictTicket'], 'LEGACY_SHADOW_ONLY')
+
+
 if __name__ == '__main__':
     unittest.main()

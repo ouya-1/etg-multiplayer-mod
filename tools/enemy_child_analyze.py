@@ -27,6 +27,18 @@ or 500 ms, and the frame difference is at most 2. Measured here as:
                 cyclic distance for looping clips (slot S: the nearest frame of the host clip with that sprite id)
   clip mismatch paired obs on different clips, except from 50 ms before to 500 ms after a host switch (the host's
                 own obs cadence trails its switch by up to one interval)
+
+`verdict` is the strict reading (every switch independently observed, frame difference against the host's last obs).
+`verdictTicket` is the sub-tickets' own wording ("the client plays the same child clip within 30 frames or 500 ms of
+the host entering the phase, frame difference at most 2; failure: the client's phase is missing or over threshold"):
+  - a host occurrence visible for no longer than one observation interval (max of 16 ms and the slower end's median
+    obs cadence, capped at the 50 ms pairing window) cannot be confirmed by any sampling on either end, so it is
+    removed from the host sequence and listed in `ticketExempt`; identical neighbours are merged and the remaining
+    occurrences are matched again with the same rules: each must be OBSERVED within 500 ms;
+  - Environment.TickCount advances in ~15.6 ms steps and both ends read the same counter, so samples inside one
+    tick cannot be ordered: each client obs is compared with the host obs of the same clip in [T - 16, T] and the
+    smallest difference is kept (`frameDiffTicket`); a sustained 3-frame lag still fails;
+  - CENSORED occurrences that would gate leave the slot UNVERIFIED; the shadow slot S stays LEGACY_SHADOW_ONLY.
 """
 import io
 import json
@@ -114,6 +126,12 @@ def pct(values, q):
     return ordered[min(len(ordered) - 1, max(0, int(round(q * (len(ordered) - 1)))))]
 
 
+def cadence(series):
+    """Median step between consecutive distinct obs timestamps of one end (its observation interval)."""
+    stamps = sorted(set(s[0] for s in series))
+    return pct([b - a for a, b in zip(stamps, stamps[1:]) if b > a], 0.5) or 0
+
+
 def compare(guid, slot, hseries, cseries, info, crx=()):
     """Switch delays, frame differences and mismatches of one slot."""
     shadow = slot == 'S'
@@ -142,82 +160,103 @@ def compare(guid, slot, hseries, cseries, info, crx=()):
             episode += 1
             last = key
         client_episode.append(episode)
-    # 同一个 clip / generation 可能在一次观测间隔内被主机切了两次（例如 0 ms 的占位切换紧跟着
-    # 真正的长切换）。原先按「先到先得」认领，短的那次会把客机 episode 抢走，紧跟着的长 episode
-    # 就判成「不可分辨」——但客机那段时间其实一直显示着这个 clip（native-369c/369d 的 24 条都是这样）。
-    # 改成「最近的同 clip 切换优先」：只有当本切换比任何更晚的同 clip 切换都更靠近这次观测时，才认领。
-    same_key_later = [None] * len(switches)
-    for i in range(len(switches) - 1, -1, -1):
-        best = None
-        for j in range(i + 1, len(switches)):
-            if switches[j][1] != switches[i][1] or switches[j][2] != switches[i][2]:
-                continue
-            best = switches[j][0]
-            break
-        same_key_later[i] = best
-    consumed = set()
     client_from = cseries[0][0] if cseries else None
-    delays, missed, pre_client = [], [], 0
-    applied_unobserved, censored, ambiguous, switch_evidence = [], [], [], []
-    credited = []  # 认领了主机切换的客机观测下标
-    for index, (ms, clip, gen) in enumerate(switches):
-        if client_from is not None and ms < client_from - PAIR_MS:
-            pre_client += 1
-            continue
-        until = switches[index + 1][0] if index + 1 < len(switches) else hseries[-1][0]
-        search_end = min(ms + SEARCH_MS, until + PAIR_MS)
-        hit = None
-        for ci, sample in enumerate(cseries):
-            if sample[0] < ms - PAIR_MS:
+
+    def match(switch_list):
+        """Credit each host occurrence in `switch_list` with a client obs (one client episode per occurrence)."""
+        # 同一个 clip / generation 可能在一次观测间隔内被主机切了两次（例如 0 ms 的占位切换紧跟着
+        # 真正的长切换）。原先按「先到先得」认领，短的那次会把客机 episode 抢走，紧跟着的长 episode
+        # 就判成「不可分辨」——但客机那段时间其实一直显示着这个 clip（native-369c/369d 的 24 条都是这样）。
+        # 改成「最近的同 clip 切换优先」：只有当本切换比任何更晚的同 clip 切换都更靠近这次观测时，才认领。
+        same_key_later = [None] * len(switch_list)
+        for i in range(len(switch_list) - 1, -1, -1):
+            best = None
+            for j in range(i + 1, len(switch_list)):
+                if switch_list[j][1] != switch_list[i][1] or switch_list[j][2] != switch_list[i][2]:
+                    continue
+                best = switch_list[j][0]
+                break
+            same_key_later[i] = best
+        consumed = set()
+        out = {'delays': [], 'missed': [], 'preClient': 0, 'appliedNotObserved': [], 'censored': [],
+               'ambiguous': [], 'evidence': []}
+        for index, (ms, clip, gen) in enumerate(switch_list):
+            if client_from is not None and ms < client_from - PAIR_MS:
+                out['preClient'] += 1
                 continue
-            if sample[0] > search_end:
-                break
-            if shows(clip, gen, sample) and client_episode[ci] not in consumed:
-                # 归属到「离这次观测最近」的同 clip 切换。等距时（同一毫秒内的 0 ms 占位切换
-                # 紧跟真正的切换，观测也正好落在这一毫秒）归**后**一个：占位切换没有可见时长，
-                # 前一个也可以说没落地，但只有后一个能解释「客机从这里起一直是这个 clip」。
-                # 旧规则要求严格更近，等距就把观测留给了前一条，于是后面整段被判「不可分辨」
-                # （native-369k 的 b1770e0f/72/0 就是这样：两端明明一直一致）。
-                later = same_key_later[index]
-                if later is not None and abs(sample[0] - later) <= abs(sample[0] - ms):
-                    continue  # 这次观测离后一个同 clip 切换同样近或更近，归它
-                hit = sample[0]
-                consumed.add(client_episode[ci])
-                credited.append(ci)
-                break
-        verdict = 'OBSERVED'
-        if hit is not None:
-            delay = max(0, hit - ms)
-            delays.append(delay)
-            if delay > SWITCH_MS:
-                verdict = 'LATE'
-        elif until - ms <= 250 and any(ms - PAIR_MS <= rx[0] <= search_end and rx[1] == clip
-                                       and rx[2] in ('play', 'replay', 'hold', 'keep', 'nudge', 'clear')
-                                       and (rx[3] if len(rx) > 3 else 0) == gen for rx in crx):
-            applied_unobserved.append(clip)
-            verdict = 'APPLIED_NOT_OBSERVED'
-        elif any(ms - PAIR_MS <= sample[0] <= search_end and shows(clip, gen, sample)
-                                and client_episode[ci] in consumed for ci, sample in enumerate(cseries)):
-            ambiguous.append(clip)
-            verdict = 'REUSED_EPISODE_UNVERIFIED'
-        elif cseries and cseries[-1][0] < ms + SWITCH_MS and hseries[-1][0] < ms + SWITCH_MS:
-            censored.append(clip)
-            verdict = 'CENSORED'
-        else:
-            missed.append(clip)
-            verdict = 'MISSED'
-        # 一个切换宿主只存在一个采样间隔、而客机在这整段里的每一次观测都显示着它：
-        # 客机的画面全程正确，只是「进入该 clip 的那一帧」在任何一个独立证据流里都看不见
-        # （宿主自己的 obs 间隔同样是 15–16 ms，客体两端的观测都要拍到它才算数）。
-        # 这不是「客机没跟上」，也不是「本通道没覆盖」，所以单列，不算进 miss/applied。
-        # 但它也不等于一次被独立观测到的切换：门限照旧不放松，只是把「为什么够不着」记清楚。
-        # 零时长的切换没有「区间」可言，不假装客机守住了它（那种只进 subSampleSwitches）。
-        covered = verdict != 'OBSERVED' and until > ms and until - ms <= SWITCH_MS and any(
-            ms <= s[0] <= until and shows(clip, gen, s) for s in cseries)
-        switch_evidence.append({'ms': ms, 'clip': clip, 'generation': gen, 'hostUntil': until,
-                                'clientMs': hit, 'verdict': verdict, 'clientHeldWholeSpan': covered})
+            until = switch_list[index + 1][0] if index + 1 < len(switch_list) else hseries[-1][0]
+            search_end = min(ms + SEARCH_MS, until + PAIR_MS)
+            hit = None
+            for ci, sample in enumerate(cseries):
+                if sample[0] < ms - PAIR_MS:
+                    continue
+                if sample[0] > search_end:
+                    break
+                if shows(clip, gen, sample) and client_episode[ci] not in consumed:
+                    # 归属到「离这次观测最近」的同 clip 切换。等距时（同一毫秒内的 0 ms 占位切换
+                    # 紧跟真正的切换，观测也正好落在这一毫秒）归**后**一个：占位切换没有可见时长，
+                    # 前一个也可以说没落地，但只有后一个能解释「客机从这里起一直是这个 clip」。
+                    # 旧规则要求严格更近，等距就把观测留给了前一条，于是后面整段被判「不可分辨」
+                    # （native-369k 的 b1770e0f/72/0 就是这样：两端明明一直一致）。
+                    later = same_key_later[index]
+                    if later is not None and abs(sample[0] - later) <= abs(sample[0] - ms):
+                        continue  # 这次观测离后一个同 clip 切换同样近或更近，归它
+                    hit = sample[0]
+                    consumed.add(client_episode[ci])
+                    break
+            verdict = 'OBSERVED'
+            if hit is not None:
+                delay = max(0, hit - ms)
+                out['delays'].append(delay)
+                if delay > SWITCH_MS:
+                    verdict = 'LATE'
+            elif until - ms <= 250 and any(ms - PAIR_MS <= rx[0] <= search_end and rx[1] == clip
+                                           and rx[2] in ('play', 'replay', 'hold', 'keep', 'nudge', 'clear')
+                                           and (rx[3] if len(rx) > 3 else 0) == gen for rx in crx):
+                out['appliedNotObserved'].append(clip)
+                verdict = 'APPLIED_NOT_OBSERVED'
+            elif any(ms - PAIR_MS <= sample[0] <= search_end and shows(clip, gen, sample)
+                                    and client_episode[ci] in consumed for ci, sample in enumerate(cseries)):
+                out['ambiguous'].append(clip)
+                verdict = 'REUSED_EPISODE_UNVERIFIED'
+            elif cseries and cseries[-1][0] < ms + SWITCH_MS and hseries[-1][0] < ms + SWITCH_MS:
+                out['censored'].append(clip)
+                verdict = 'CENSORED'
+            else:
+                out['missed'].append(clip)
+                verdict = 'MISSED'
+            # 一个切换宿主只存在一个采样间隔、而客机在这整段里的每一次观测都显示着它：
+            # 客机的画面全程正确，只是「进入该 clip 的那一帧」在任何一个独立证据流里都看不见
+            # （宿主自己的 obs 间隔同样是 15–16 ms，客体两端的观测都要拍到它才算数）。
+            # 这不是「客机没跟上」，也不是「本通道没覆盖」，所以单列，不算进 miss/applied。
+            # 但它也不等于一次被独立观测到的切换：门限照旧不放松，只是把「为什么够不着」记清楚。
+            # 零时长的切换没有「区间」可言，不假装客机守住了它（那种只进 subSampleSwitches）。
+            covered = verdict != 'OBSERVED' and until > ms and until - ms <= SWITCH_MS and any(
+                ms <= s[0] <= until and shows(clip, gen, s) for s in cseries)
+            out['evidence'].append({'ms': ms, 'clip': clip, 'generation': gen, 'hostUntil': until,
+                                    'clientMs': hit, 'verdict': verdict, 'clientHeldWholeSpan': covered})
+        return out
+
+    strict = match(switches)
+    delays, missed, pre_client = strict['delays'], strict['missed'], strict['preClient']
+    applied_unobserved, censored = strict['appliedNotObserved'], strict['censored']
+    ambiguous, switch_evidence = strict['ambiguous'], strict['evidence']
     switch_times = [ms for ms, _, _ in switches]
+
+    def frame_distance(host, sample):
+        if sample[1] != host[1] or generation(sample) != generation(host):
+            return None
+        meta = info.get((guid, slot, host[1]), {})
+        frames, loops = meta.get('frames', 0), meta.get('loops', False)
+        if meta.get('wrap') == 'LoopSection':
+            start = meta.get('loopStart', 0)
+            if host[2] >= start and sample[2] >= start:
+                frames -= start
+                loops = True
+        return cyclic(host[2], sample[2], frames, loops)
+
     diffs, mismatches, samples, paired = [], 0, [], 0
+    tick_diffs, tick_mismatches = [], 0
     hi = 0
     for sample in cseries:
         cms = sample[0]
@@ -228,6 +267,17 @@ def compare(guid, slot, hseries, cseries, info, crx=()):
         host = hseries[hi]
         paired += 1
         recent = any(-PAIR_MS <= cms - t <= SWITCH_MS for t in switch_times)
+        if not shadow:
+            # 票面口径：两端读同一个 Environment.TickCount（约 15.6 ms 一跳），同一跳里的采样排不出先后；
+            # 取严格配对的那条主机观测，加上 [T-16, T] 内的其余主机观测，同 clip 的最小帧差。
+            lo = hi
+            while lo > 0 and hseries[lo - 1][0] >= cms - SWITCH_SAMPLE_MS:
+                lo -= 1
+            near = [d for d in (frame_distance(h, sample) for h in [host] + hseries[lo:hi]) if d is not None]
+            if near:
+                tick_diffs.append(min(near))
+            elif not recent:
+                tick_mismatches += 1
         meta = info.get((guid, slot, host[1]), {})
         frames, loops = meta.get('frames', 0), meta.get('loops', False)
         if meta.get('wrap') == 'LoopSection':
@@ -262,6 +312,40 @@ def compare(guid, slot, hseries, cseries, info, crx=()):
             verdict = 'FAIL'
     if shadow and verdict == 'PAIRED':
         verdict = 'LEGACY_SHADOW_ONLY'  # 根0x10贴片观察，不是0xD2子动画准入
+    # 票面口径的切换门：宿主可见不超过一个观测间隔的切换任何一端都拍不到——把它从主机切换序列里
+    # 拿掉（单列 ticketExempt），前后相同的 clip/代次合并成一次，再按同一套认领规则重配一遍；
+    # 剩下的每一次都必须 500 ms 内被客机独立观测到（CENSORED 记未核验，其余一律判红）。末段不按短切换处理。
+    # 观测间隔取两端中位步长，但不超过配对窗 50 ms：观测太稀时宁可判不了，也不把更长的切换豁免掉。
+    interval = min(PAIR_MS, max(SWITCH_SAMPLE_MS, cadence(hseries), cadence(cseries)))
+    kept, exempt = [], []
+    for index, (ms, clip, gen) in enumerate(switches):
+        if index + 1 < len(switches) and switches[index + 1][0] - ms <= interval:
+            exempt.append({'ms': ms, 'clip': clip, 'generation': gen, 'hostUntil': switches[index + 1][0],
+                           'verdict': 'SUB_INTERVAL'})
+            continue
+        if kept and kept[-1][1] == clip and kept[-1][2] == gen:
+            continue
+        kept.append((ms, clip, gen))
+    ticket = match(kept)
+    gating, unverified = [], []
+    for e in ticket['evidence']:
+        if e['verdict'] == 'OBSERVED':
+            continue
+        (unverified if e['verdict'] == 'CENSORED' else gating).append(e)
+    tick_within = sum(1 for d in tick_diffs if d <= 2)
+    verdict_ticket = 'NO_CLIENT'
+    if cseries:
+        if shadow:
+            verdict_ticket = 'LEGACY_SHADOW_ONLY'
+        elif gating or tick_mismatches or not tick_diffs or tick_within != len(tick_diffs):
+            verdict_ticket = 'FAIL'
+        elif unverified:
+            verdict_ticket = 'UNVERIFIED'
+        else:
+            verdict_ticket = 'PASS'
+
+    def brief(events):
+        return ['%s@%d+%d:%s' % (e['clip'], e['ms'], e['hostUntil'] - e['ms'], e['verdict']) for e in events]
     return {'clips': sorted(set(c for _, c, _ in switches)), 'switches': len(switches), 'preClientSwitches': pre_client,
             'missed': missed[:8], 'appliedNotObserved': applied_unobserved, 'censored': censored, 'ambiguousEpisode': ambiguous,
             'heldWholeSpan': sum(1 for e in switch_evidence if e['clientHeldWholeSpan']),
@@ -272,7 +356,12 @@ def compare(guid, slot, hseries, cseries, info, crx=()):
             'delayMs': {'max': max(delays) if delays else None, 'p95': pct(delays, 0.95), 'median': pct(delays, 0.5)},
             'pairedObs': paired,
             'frameDiff': {'max': max(diffs) if diffs else None, 'withinTwo': within, 'compared': len(diffs)},
-            'clipMismatch': mismatches, 'mismatchSamples': samples, 'verdict': verdict}
+            'clipMismatch': mismatches, 'mismatchSamples': samples, 'verdict': verdict,
+            'obsIntervalMs': interval, 'ticketExempt': brief(exempt), 'ticketGating': brief(gating),
+            'ticketUnverified': brief(unverified), 'ticketMismatch': tick_mismatches,
+            'frameDiffTicket': {'max': max(tick_diffs) if tick_diffs else None, 'withinTwo': tick_within,
+                                'compared': len(tick_diffs)},
+            'verdictTicket': verdict_ticket}
 
 
 def main():
@@ -342,30 +431,36 @@ def main():
                           'max': max(latency) if latency else None},
         'rxResults': results,
         'verdicts': Counter(r['verdict'] for r in per_slot.values()),
+        'verdictsTicket': Counter(r['verdictTicket'] for r in per_slot.values()),
         'roster': {'%s:%s' % k: v for k, v in roster.items()},
     }
-    doc = {'analysisVersion': 5, 'criteria': 'all paired frame differences <=2; no unobserved switches accepted',
+    doc = {'analysisVersion': 6,
+           'criteria': 'verdict: all paired frame differences <=2; no unobserved switches accepted. '
+                       'verdictTicket: sub-ticket wording; sub-interval host transients listed not gating; '
+                       'frame difference within one TickCount step',
            'summary': summary, 'slots': per_slot}
     io.open(out_prefix + '.json', 'w', encoding='utf-8').write(json.dumps(doc, ensure_ascii=False, indent=1,
                                                                           default=dict) + '\n')
     lines = ['# #369 child animator pairing', '',
              '- tx->rx latency: %s' % json.dumps(summary['txRxLatencyMs']),
              '- rx results: %s' % json.dumps(results),
-             '- verdicts: %s' % json.dumps(summary['verdicts']), '',
+             '- verdicts: %s' % json.dumps(summary['verdicts']),
+             '- verdicts (ticket wording): %s' % json.dumps(summary['verdictsTicket']), '',
              '| issue | name | guid | id | slot | path | clips | switches | missed | applied-only/censored/ambiguous | delay max '
-             '| frame diff max | <=2 | mismatch | verdict |',
-             '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|']
+             '| frame diff max | <=2 | mismatch | verdict | exempt/gating | tick diff max | ticket |',
+             '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|']
     for key in sorted(per_slot, key=lambda k: (str(per_slot[k]['issue']), per_slot[k]['guid'], per_slot[k]['id'],
                                                str(per_slot[k]['slot']))):
         r = per_slot[key]
-        lines.append('| %s | %s | %s | %s | %s | %s | %s | %d | %s | %d/%d/%d | %s | %s | %d/%d | %s | %s |' % (
+        lines.append('| %s | %s | %s | %s | %s | %s | %s | %d | %s | %d/%d/%d | %s | %s | %d/%d | %s | %s | %d/%d | %s | %s |' % (
             r['issue'] or '-', r['name'], r['guid'], r['id'], r['slot'], r['path'], ' '.join(r['clips'])[:80],
             r['switches'], ' '.join(r['missed']) or '-', len(r['appliedNotObserved']), len(r['censored']), len(r['ambiguousEpisode']),
             r['delayMs']['max'], r['frameDiff']['max'],
             r['frameDiff']['withinTwo'], r['frameDiff']['compared'],
-            ('%d %s' % (r['clipMismatch'], ' '.join(r['mismatchSamples']))).strip(), r['verdict']))
+            ('%d %s' % (r['clipMismatch'], ' '.join(r['mismatchSamples']))).strip(), r['verdict'],
+            len(r['ticketExempt']), len(r['ticketGating']), r['frameDiffTicket']['max'], r['verdictTicket']))
     io.open(out_prefix + '.md', 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
-    print('slots', len(per_slot), dict(summary['verdicts']))
+    print('slots', len(per_slot), dict(summary['verdicts']), 'ticket', dict(summary['verdictsTicket']))
 
 
 if __name__ == '__main__':
