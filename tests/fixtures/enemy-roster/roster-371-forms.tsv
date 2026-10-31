@@ -22,6 +22,7 @@ ccf6d241dad64d989cbcaca2a8477f01	145:TBulon			dwell=16;steps=2;form
 # 202 keybullet flee (both prefabs that carry KeybulletFleeBehavior).
 a446c626b56d4166915a4e29869737fd	202:ChanceBulletMan			dwell=16;steps=2;form
 699cd24270af4cd183d671090d8323a1	202:KeybulletMan			dwell=16;steps=2;form
-# 213 transmogrified results (they have no form controller of their own -- unobserved, never a pass).
-76bc43539fc24648bff4568c75c686d1	213:Chicken			dwell=14;form
-1386da0f42fb4bcabc5be8feb16a7c38	213:Snake			dwell=14;form
+# 213 transmogrified results: spawn a BulletKin and run its own native Transmogrify mid-dwell, so the
+# window actually contains the transform (the transformed body has no form controller of its own).
+76bc43539fc24648bff4568c75c686d1	213:Chicken			dwell=14;form;transmog=01972dee89fc4404a5c408d50007dad5
+1386da0f42fb4bcabc5be8feb16a7c38	213:Snake			dwell=14;form;transmog=01972dee89fc4404a5c408d50007dad5

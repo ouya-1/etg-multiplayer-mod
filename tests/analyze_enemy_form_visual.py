@@ -44,6 +44,7 @@ import re
 import sys
 from pathlib import Path
 
+MARKER_TC = re.compile(r'tc=(\d+)')
 LINE = re.compile(r'ROSTER-FORM-US role=(\S+) guid=(\S+) key=(\S+) inst=(-?\d+) tc=(\d+) form=(.*)$')
 FIELD = re.compile(r'(\w+)=([^ ]+)')
 
@@ -245,7 +246,7 @@ def settle(series, start_tc):
     return baseline, settled
 
 
-def compare(host_series, client_series):
+def compare(host_series, client_series, bounded=None):
     entry = {'hostRows': len(host_series), 'clientRows': len(client_series),
              'hostAdapter': host_series[0]['adapter'], 'clientAdapter': client_series[0]['adapter']}
     # 客机的 controller 值不参与配对：副本的所有 MonoBehaviour 在 `Start` 之前就被冻结
@@ -291,8 +292,19 @@ def compare(host_series, client_series):
     # 影子对象等起步顺序不同），之后仍出现主机从没有过的组合 ⇒ CLIENT_EXTRA。
     host_visuals = {stable_visual(row) for row in host_series}
     start_tc = client_series[0]['tc']
-    entry['clientExtras'] = [{'tc': row['tc'], 'visual': stable_visual(row)} for row in client_series
-                             if row['tc'] > start_tc + 200 and stable_visual(row) not in host_visuals]
+    comparable = client_series
+    if bounded is not None:
+        # 名单外的 guid（`transmog` 的源怪）：客机在名单阶段一开始就录到楼层里既有的 30 多具同 GUID 的怪，
+        # 主机一具都没看。配对与「客机多画了什么」都只能限制在**主机采样这一具的寿命**里，
+        # 否则「主机没看的那一段」会被当成客机多画。
+        low, high = bounded
+        comparable = [row for row in client_series if low <= row['tc'] <= high]
+        entry['comparedClientRows'] = len(comparable)
+    # 起步窗口按**这一端自己的第一行**算，不按截断后的第一行：名单外的 guid 那一组客机行是被
+    # 主机寿命窗截过的，按截断后的第一行算会把窗口内的真正比较全部跳掉。
+    settle_start = client_series[0]['tc']
+    entry['clientExtras'] = [{'tc': row['tc'], 'visual': stable_visual(row)} for row in comparable
+                             if row['tc'] > settle_start + 200 and stable_visual(row) not in host_visuals]
     entry['hasControllerState'] = entry['hostAdapter'] != 'none'
     entry['tint'] = tint_track(host_series, client_series)
     entry['alpha'] = alpha_track(host_series, client_series)
@@ -319,11 +331,50 @@ def compare(host_series, client_series):
     return entry
 
 
+def marker_tc(path, marker):
+    """日志里第一行含 `marker` 的那条记录自带的 `tc=`（与 ROSTER-FORM-US 同一把 `Environment.TickCount`）。
+
+    行首那一列是日志起点起的秒数，和 `tc=` 不是同一把尺子，不能换算。
+    """
+    path = Path(path)
+    if not path.exists():
+        return None
+    for line in path.read_text(encoding='utf-8', errors='replace').splitlines():
+        if marker not in line:
+            continue
+        found = MARKER_TC.search(line)
+        return int(found.group(1)) if found else None
+    return None
+
+
 def analyze(run, roster=None):
     run = Path(run)
     host = rows(run / 'A' / 'realplay.log')
     client = rows(run / 'B' / 'realplay.log')
-    listed = roster_table(roster) if roster else [(g, '-') for g in sorted(set(host) | set(client))]
+    listed = roster_table(roster) if roster else []
+    # 名单之外出现的 guid 必须照样判，不能因为「不在名单里」就丢掉：`transmog` 的源怪
+    # （BulletKin）与变形结果（Chicken/Snake）是两只不同的 actor、两个不同的 guid，只有目标那一只
+    # 在名单上。只判名单内的具，正好会把「变形有没有同步」这一票的源端读数全部丢掉。
+    listed_guids = {guid for guid, _ in listed}
+    # 名单外的 guid 分两种，判法完全不同（`native-371n` 实测把两种混在一起会得出假失败）：
+    #   * 主机也采到了（`transmog` 的源怪）：这一层没有可配对的东西，照判。
+    #   * 只有客机采到：这是楼层里的**既有**怪（本窗不是夹具生成的那几具），主机这一层根本没采样过它。
+    #     把「主机没看」记成「客机多了鬼影」是拿夹具的采样范围去判产品；单列 `notInHostScope`。
+    unlisted = sorted((set(host) | set(client)) - listed_guids)
+    client_only = [g for g in unlisted if g not in host]
+    # 只有**名单之外**的 guid 才走「主机没有完整清点」那一套：没给名单时两端读数就是全集，
+    # 主机该看到了全都看到了。
+    if roster:
+        inferred = {guid for guid in unlisted if guid in host}
+        listed.extend((guid, 'unlisted:' + guid) for guid in sorted(inferred))
+    else:
+        inferred = set()
+        listed.extend((guid, 'unlisted:' + guid)
+                      for guid in sorted(set(host) | set(client)))
+    # 名单阶段的起点（客机那一侧）：那一刻客机会录到楼层里**本来就有的**同 GUID 怪
+    # （`native-371n`：名单开始同一毫秒冒出 30 多具 `01972dee`）。名单阶段之前就存在的客机实例
+    # 不是这一轮复制出来的，不能拿来和本窗生成的那一具配对。
+    window_start = marker_tc(run / 'B' / 'realplay.log', 'ROSTER begin')
     per_guid, unobserved, no_adapter, thin, no_host_form, errors = {}, [], [], [], [], []
     for guid, label in listed:
         h, c = host.get(guid) or [], client.get(guid) or []
@@ -337,6 +388,26 @@ def analyze(run, roster=None):
         # 只在两端各取**实例数最少的那一半**无法说明「同一具」，所以这里按实例 id 一一对，
         # 数量不同的部分记 unpaired，不静默丢掉。
         h_inst, c_inst = insts(h), insts(c)
+        preexisting = []
+        if window_start is not None:
+            stale = [k for k in c_inst if c_inst[k][0]['tc'] <= window_start]
+            if stale:
+                preexisting = [{'clientInst': k, 'rows': len(c_inst[k]),
+                                'firstTc': c_inst[k][0]['tc']} for k in stale]
+                for k in stale:
+                    del c_inst[k]
+        entry['preexistingClientInstances'] = preexisting
+        # 名单外的 guid（`transmog` 的源怪）只有主机**自己生成**的那几具被采过：楼层里本来就有
+        # 30 多具同 GUID 的怪，主机一具都没看。鬼影判据要求主机对该 guid 做过完整清点，
+        # 所以名单外的 guid 只判「主机采到过的那一具」；其余客机实例单列，不叫鬼影。
+        outside = []
+        if guid in inferred and h:
+            floor_start = h[0]['tc']
+            outside = [{'clientInst': k, 'rows': len(c_inst[k])} for k in c_inst
+                       if c_inst[k][-1]['tc'] < floor_start]
+            for slot in outside:
+                del c_inst[slot['clientInst']]
+        entry['outOfScopeClientInstances'] = outside
         # 实例 id 在两个进程之间不可能相同，配对的依据只能是**出现顺序**（同一份名单按同一顺序生成，
         # 客机收到第一条形态记录的顺序与之对应）。按 id 排序会把「后生成的那具」配到先出现的那具上。
         def in_order(table):
@@ -348,7 +419,10 @@ def analyze(run, roster=None):
                 inst_pairs.append({'hostInst': inst, 'clientInst': None, 'verdict': 'NO_CLIENT_INSTANCE'})
                 errors.append('no-client-instance:' + guid)
                 continue
-            inst_pairs.append(compare(h_inst[inst], c_inst[c_order[index]]))
+            bounded = None
+            if guid in inferred:
+                bounded = (h_inst[inst][0]['tc'], h_inst[inst][-1]['tc'])
+            inst_pairs.append(compare(h_inst[inst], c_inst[c_order[index]], bounded))
         # 客机多出来的那些实例不能被静默丢掉：多一具副本是真实缺陷方向（没有对应主机的鬼影），
         # 至少要让这一轮判失败并点名，而不是「主机那几具都对上了 ⇒ 通过」。
         extra = [{'clientInst': inst, 'rows': len(c_inst[inst])} for inst in c_order[len(h_order):]]
@@ -409,6 +483,8 @@ def analyze(run, roster=None):
         'run': str(run), 'roster': str(roster) if roster else None,
         'delayBudgetMs': MAX_DELAY_MS,
         'perGuid': per_guid, 'unobserved': unobserved, 'withoutControllerState': no_adapter,
+        'notInHostScope': [{'guid': g, 'clientRows': len(client.get(g) or [])} for g in client_only],
+        'windowStartTc': window_start,
         'thinEvidence': thin, 'noHostForm': no_host_form,
         'errors': errors, 'status': status,
         'boundaries': [
@@ -421,6 +497,10 @@ def analyze(run, roster=None):
             'gone/collides 单独记（产品 0xD4 贴的结果位），不参与可见结果比较',
             '没有控制器状态的具（CoalGuy 的火、Chicken/Snake 的变形结果）按可见形态照判，另列 withoutControllerState',
             '主机整窗没换过形态（没有迁移、颜色与 alpha 都没动）记 NO_HOST_FORM：未观测，不判过',
+            '名单之外的 guid（transmog 的源怪/变形结果）从两端读数里补进来照判，标签前缀 unlisted:',
+            '只有客机采到的名单外 guid 是楼层里既有的怪、主机这一窗没采过：单列 notInHostScope，不判分',
+            '客机在名单阶段开始那一刻之前就在的同 GUID 实例是楼层里既有的怪：单列 preexistingClientInstances，不参与配对',
+            '名单外的 guid 只判主机自己生成的那几具：主机没有对该 guid 做完整清点，其余客机实例单列 outOfScopeClientInstances，不作鬼影',
         ],
     }
 
@@ -555,6 +635,49 @@ def self_test():
     client2 = [row('g', 9, 1700, 0), row('g', 9, 2700, 1), row('g', 8, 5100, 0)]
     write(host2, client2)
     ok(analyze(tmp)['perGuid']['g']['verdict'] == 'LATE', 'instances pair in spawn order')
+
+    # 名单外的 guid（`transmog` 的源怪 / 变形结果）：只判名单内的具会把这一票唯一要问的
+    # 「源怪那一具客机有没有」整个丢掉，所以两端读数里出现的名单外 guid 必须补进来照判。
+    src_host = [dict(row('src', 7, 1000, 0), guid='src'),
+                dict(row('src', 7, 2500, 1, 'vis=0'), guid='src')]
+    src_client = [dict(row('src', 8, 1010, 0), guid='src'),
+                  dict(row('src', 8, 2560, 1, 'vis=0'), guid='src')]
+    write(host + src_host, client + src_client, roster='g\tlabel\n')
+    report = analyze(tmp, tmp / 'roster.tsv')
+    ok('src' in report['perGuid'], 'a guid outside the roster is still judged')
+    ok(report['perGuid']['src']['label'] == 'unlisted:src', 'the unlisted guid is labelled as such')
+    ok(report['perGuid']['src']['verdict'] == 'OK', 'the unlisted guid is judged on its own pixels')
+
+    # 只有客机采到的名单外 guid（楼层里既有的怪，主机这一窗没采过）：不是鬼影，单列不判分。
+    from_file = tmp / 'roster.tsv'
+    write(host, client + [dict(row('floor', 5, 1010, 0), guid='floor')], roster='g\tlabel\n')
+    report = analyze(tmp, from_file)
+    ok('floor' not in report['perGuid'], 'a client-only floor enemy is out of the host sampling scope')
+    ok(report['notInHostScope'] == [{'guid': 'floor', 'clientRows': 1}],
+       'the out-of-scope guid is listed, not scored')
+    ok(report['status'] == 'passed', 'an unscoped floor enemy is not a ghost-replica failure')
+
+    # 客机在名单阶段开始那一刻之前就在的同 GUID 实例（楼层里既有的怪）：不参与配对，只列出来。
+    # 没有这一条，`native-371n` 会报 extra-client-instance。
+    NL = chr(10)
+    marker = 'ROSTER begin role=%s entries=1 sha256=- dwell=30.0 tc=1000' + NL
+    for name, role in (('A', 'A'), ('B', 'B')):
+        log = tmp / name / 'realplay.log'
+        log.write_text(marker % role + log.read_text(encoding='utf-8'), encoding='utf-8')
+    stale = ('ROSTER-FORM-US role=B guid=g key=k inst=4 tc=900 form=adapter=transform state=0 '
+             'flags=0 gone=0 collides=1 vis=1' + NL)
+    with open(tmp / 'B' / 'realplay.log', 'a', encoding='utf-8') as handle:
+        handle.write(stale)
+    report = analyze(tmp)
+    ok(report['perGuid']['g']['verdict'] == 'OK', 'the in-window form still passes')
+    ok([p['clientInst'] for p in report['perGuid']['g']['preexistingClientInstances']] == [4],
+       'a replica that existed before the roster window is not paired')
+    ok(not report['errors'], 'a pre-existing floor enemy is not a ghost-replica failure')
+    for name in ('A', 'B'):
+        (tmp / name / 'realplay.log').unlink()
+        (tmp / name).rmdir()
+    (tmp / 'A').mkdir()
+    (tmp / 'B').mkdir()
 
     # 一行都没有：blocked
     write([], [])

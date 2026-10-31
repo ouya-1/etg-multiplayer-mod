@@ -16,6 +16,11 @@
 // entrance room); lane (N/S entries) first moves the host player along its row to a column whose vertical
 // rays end on the tilemap on both sides, so a vertical charge through the player ends on a wall (the start
 // column has a Candle 2.9 units up and the remote player's target proxy beside the player).
+// transmog=SOURCE spawns SOURCE instead of the listed GUID and then asks that source's own native
+// `AIActor.Transmogrify(listed prefab, VFX_Item_Spawn_Poof)` to run once, mid-dwell: that call is what turns a
+// BulletKin into a Chicken/Snake in the real game, and the transformed body is a *different* actor, so the
+// window has to watch the transformed actor, not the listed one. Read-only from the fixture's side; the
+// transform itself is the game's own public entry point.
 // endform=1 makes a form controller whose transition only runs on its own AI tick run for the dwell:
 // GripMaster's `m_isEnemy` flips inside `Update()` via `End()`, and the spawned instance in a cleared entrance
 // room is killed (hp -> 0) before that tick ever reaches it, so the window never contains the form at all.
@@ -72,6 +77,9 @@ public sealed partial class RealPlayProbe
 
     private static uint EnemyRosterClock() { return unchecked((uint)Environment.TickCount); }
 
+    // 客机采样循环（`EnemyRosterRootSample`）与主机循环共用的一种开关：名单里有任何一具要 `form` 就打开。
+    private static bool EnemyRosterFormWatch;
+
     private IEnumerator RunEnemyRoster()
     {
         string path = EnemyRosterPath;
@@ -119,9 +127,16 @@ public sealed partial class RealPlayProbe
             // `attach` 也要打开客机这一侧的采样循环：挂点清点挂在同一个发射点里（两个标志共用一次巡检，
             // 不额外加每帧开销）。
             for (int i = 0; i < options.Count; i++)
+            {
                 if (EnemyRosterOptionFlag(options[i], "root") || EnemyRosterOptionFlag(options[i], "attach")
                     || EnemyRosterOptionFlag(options[i], "form"))
                     rootWatch = true;
+            }
+            // 形态采样是**独立**的一路：`transmog` 的源怪与变形结果都不在名单里，只要有一具要 `form`，
+            // 客机这一侧就得对产品表里每一具都采样（采样函数自己按 guid 记账）。
+            EnemyRosterFormWatch = false;
+            for (int i = 0; i < options.Count; i++)
+                if (EnemyRosterOptionFlag(options[i], "form")) EnemyRosterFormWatch = true;
             // root（#370 判据第 1 条）：客机自己对**副本根动画器**的逐帧只读采样。票面要的是
             // 「客机在主机进入该相位后 30 帧/500 ms 内对应 clip 名一致，frame 差不超过 2」，
             // 这一条只能由客机副本的根 clip/帧回答；产品没有这个只读出口，子动画通道（#369）
@@ -163,6 +178,24 @@ public sealed partial class RealPlayProbe
                 missing++;
                 Log("ROSTER-MISS idx=" + i + " guid=" + guids[i] + " label=" + labels[i] + " reason=prefab");
                 continue;
+            }
+            // transmog：生成源怪，驻留中途调它自己的 `Transmogrify`，之后观测的是**变形出来的那一具**。
+            AIActor transmogTarget = null;
+            string transmogSource = EnemyRosterOptionText(options[i], "transmog");
+            if (transmogSource != null)
+            {
+                transmogTarget = prefab;
+                AIActor sourcePrefab = null;
+                try { sourcePrefab = EnemyDatabase.GetOrLoadByGuid(transmogSource); }
+                catch (Exception) { sourcePrefab = null; }
+                if (sourcePrefab == null)
+                {
+                    missing++;
+                    Log("ROSTER-MISS idx=" + i + " guid=" + guids[i] + " label=" + labels[i]
+                        + " reason=transmog-source:" + transmogSource);
+                    continue;
+                }
+                prefab = sourcePrefab;
             }
             if (buddies[i] != null)
             {
@@ -272,11 +305,34 @@ public sealed partial class RealPlayProbe
             // 「只在生成那一刻记一行」的读数无法区分「主机 25 秒里从来没启用过手」与「启用了但夹具没再看」。
             bool attachEachFrame = EnemyRosterOptionFlag(options[i], "attach");
             bool formEachFrame = EnemyRosterOptionFlag(options[i], "form");
+            bool transmogPending = transmogTarget != null;
             while (Time.realtimeSinceStartup < until)
             {
                 EnemyRosterKeepPlayersAlive();
+                // transmog：驻留走到一半时，用原生入口把这一具变成票面点名的那一只，之后观测新的那一具。
+                if (transmogPending && Time.realtimeSinceStartup >= started + entryDwell * 0.5f)
+                {
+                    transmogPending = false;
+                    try
+                    {
+                        GameObject poof = (GameObject)ResourceCache.Acquire("Global VFX/VFX_Item_Spawn_Poof");
+                        actor.Transmogrify(transmogTarget, poof);
+                        Log("ROSTER-TRANSMOGRIFY idx=" + i + " guid=" + guids[i] + " source=" + transmogSource
+                            + " tc=" + EnemyRosterClock());
+                    }
+                    catch (Exception error)
+                    {
+                        Log("ROSTER-TRANSMOGRIFY idx=" + i + " guid=" + guids[i] + " failed="
+                            + error.GetType().Name + ":" + error.Message);
+                    }
+                    AIActor replaced = EnemyRosterFindLive(room, guids[i], actor);
+                    if (replaced != null) actor = replaced;
+                }
                 if (attachEachFrame) EnemyRosterAttachments(actor, guids[i], "host");
-                if (formEachFrame) EnemyRosterFormSample(actor, guids[i], "host", i.ToString(CultureInfo.InvariantCulture));
+                // 记的是**这一具自己的** guid：transmog 之后房间里那一具已经是目标怪，源怪与目标怪
+                // 必须分开记，否则同一个 guid 下会出现两具身份不同的实体，两端配对就错位了。
+                if (formEachFrame) EnemyRosterFormSample(actor, EnemyRosterActorGuid(actor, guids[i]), "host",
+                    i.ToString(CultureInfo.InvariantCulture));
                 if (landed < steps && Time.realtimeSinceStartup >= started + entryDwell * (landed + 1) / (steps + 1))
                 {
                     landed++;
@@ -800,10 +856,13 @@ public sealed partial class RealPlayProbe
                 try { guid = actor.EnemyGuid; }
                 catch (Exception) { guid = null; }
             }
-            if (string.IsNullOrEmpty(guid) || !roots.ContainsKey(guid)) continue;
+            if (string.IsNullOrEmpty(guid)) continue;
+            // 形态采样按**这一具自己的** guid 记，不看它是否在名单里：`transmog` 的源怪不在名单上，
+            // 但两端都必须有它的读数，否则「变形有没有同步」这件事根本无从比较。
+            if (EnemyRosterFormWatch) EnemyRosterFormSample(actor, guid, role, "id=" + unchecked((ushort)(int)entry.Key));
+            if (!roots.ContainsKey(guid)) continue;
             live.Add(actor.GetInstanceID());
             EnemyRosterRootEmit(roots[guid], guid, "id=" + unchecked((ushort)(int)entry.Key), "live=1", actor);
-            EnemyRosterFormSample(actor, guid, role, "id=" + unchecked((ushort)(int)entry.Key));
         }
         try
         {
@@ -813,9 +872,10 @@ public sealed partial class RealPlayProbe
                 string guid = null;
                 try { guid = actor.EnemyGuid; }
                 catch (Exception) { guid = null; }
-                if (string.IsNullOrEmpty(guid) || !roots.ContainsKey(guid)) continue;
+                if (string.IsNullOrEmpty(guid)) continue;
+                if (EnemyRosterFormWatch) EnemyRosterFormSample(actor, guid, role, "obj=" + actor.GetInstanceID());
+                if (!roots.ContainsKey(guid)) continue;
                 EnemyRosterRootEmit(roots[guid], guid, "obj=" + actor.GetInstanceID(), "live=0", actor);
-                EnemyRosterFormSample(actor, guid, role, "obj=" + actor.GetInstanceID());
             }
         }
         catch (Exception) { }
@@ -1268,6 +1328,43 @@ public sealed partial class RealPlayProbe
         return null;
     }
 
+    // 变形/重生之后，房间里那一具已经是**新**的 `AIActor`。按 guid 取离原位最近的那一具；取不到
+    // 就保留旧引用（旧的那具会被原生 `EraseFromExistence` 销毁，采样自然停下来）。
+    private static AIActor EnemyRosterFindLive(RoomHandler room, string guid, AIActor previous)
+    {
+        if (room == null) return previous;
+        AIActor best = null;
+        float bestDistance = float.MaxValue;
+        Vector2 origin = previous != null ? previous.CenterPosition : Vector2.zero;
+        try
+        {
+            foreach (AIActor candidate in StaticReferenceManager.AllEnemies)
+            {
+                if (candidate == null || candidate.healthHaver == null || candidate.healthHaver.IsDead) continue;
+                string candidateGuid = null;
+                try { candidateGuid = candidate.EnemyGuid; }
+                catch (Exception) { candidateGuid = null; }
+                if (candidateGuid != guid) continue;
+                float distance = (candidate.CenterPosition - origin).sqrMagnitude;
+                if (distance >= bestDistance) continue;
+                bestDistance = distance;
+                best = candidate;
+            }
+        }
+        catch (Exception) { return previous; }
+        return best != null ? best : previous;
+    }
+
+    private static string EnemyRosterActorGuid(AIActor actor, string fallback)
+    {
+        try
+        {
+            string guid = actor != null ? actor.EnemyGuid : null;
+            return string.IsNullOrEmpty(guid) ? fallback : guid;
+        }
+        catch (Exception) { return fallback; }
+    }
+
     private static string EnemyRosterNodePath(AIActor actor, Transform node)
     {
         if (node == null) return "?";
@@ -1598,6 +1695,10 @@ public sealed partial class RealPlayProbe
         }
     }
 }
+
+
+
+
 
 
 
