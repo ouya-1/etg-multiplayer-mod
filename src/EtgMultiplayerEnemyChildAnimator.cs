@@ -59,6 +59,11 @@ namespace EtgMultiplayer
             public int sentFrame;
             public uint clipHash;
             public ushort clipIndex;
+            // #161：上一次真正发出去的帧号。同一 clip 内的相位重置（Once 剪辑播完由主体脚本把
+            // 帧号压回 0，再走向末尾）**不是**关键变更，于是要等 15 帧心跳才送达；客机在这段时间
+            // 停在旧帧上（native-369p：主机 662811796 回到 0，客机 662811890 才跟上，帧差 12）。
+            // 记下来才能把「回退」判成关键变更，见下面的 `rewound`。
+            public byte sentFrameIndex;
             public byte frame, generation, observedGeneration;
             public uint observedClipHash;
             public int observedFrame;
@@ -389,8 +394,14 @@ namespace EtgMultiplayer
                 slot.observedFrame = record.frame;
                 slot.observedPlaying = playing;
                 record.generation = slot.observedGeneration;
+                // #161：同一 clip 内的帧号**回退**（相位重置）也必须立刻发。回退不能靠内插补上：
+                // 客机只有收到下一条记录才知道该回去，心跳那 15 帧里两边差的就是整段剪辑的长度。
+                // 只认「同一个 `clipHash`/`clipIndex` 且新帧号小于上一次发出去的帧号」这一种，
+                // 不引入任何新的节流放宽或额外的包（其余判据逐字不变）。
+                bool rewound = slot.primed && record.clipHash == slot.clipHash
+                    && record.clipIndex == slot.clipIndex && record.frame < slot.sentFrameIndex;
                 bool key = !slot.primed || record.clipHash != slot.clipHash || record.clipIndex != slot.clipIndex
-                    || record.flags != slot.flags || record.generation != slot.generation;
+                    || record.flags != slot.flags || record.generation != slot.generation || rewound;
                 bool moved = record.x != slot.x || record.y != slot.y || record.z != slot.z
                     || record.rotation != slot.rotation || record.scaleX != slot.scaleX || record.scaleY != slot.scaleY;
                 int since = frame - slot.sentFrame;
@@ -479,6 +490,7 @@ namespace EtgMultiplayer
                 slot.clipHash = record.clipHash;
                 slot.clipIndex = record.clipIndex;
                 slot.frame = record.frame;
+                slot.sentFrameIndex = record.frame;
                 slot.generation = record.generation;
                 slot.flags = record.flags;
                 slot.x = record.x;
