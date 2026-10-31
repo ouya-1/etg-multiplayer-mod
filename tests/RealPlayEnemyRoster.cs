@@ -108,7 +108,11 @@ public sealed partial class RealPlayProbe
             for (int i = 0; i < guids.Count; i++)
                 budget += EnemyRosterOptionFloat(options[i], "dwell", dwell, 2f, 120f) + EnemyRosterPostDeathSeconds + 6f;
             bool rootWatch = false;
-            for (int i = 0; i < options.Count; i++) if (EnemyRosterOptionFlag(options[i], "root")) rootWatch = true;
+            // `attach` 也要打开客机这一侧的采样循环：挂点清点挂在同一个发射点里（两个标志共用一次巡检，
+            // 不额外加每帧开销）。
+            for (int i = 0; i < options.Count; i++)
+                if (EnemyRosterOptionFlag(options[i], "root") || EnemyRosterOptionFlag(options[i], "attach"))
+                    rootWatch = true;
             // root（#370 判据第 1 条）：客机自己对**副本根动画器**的逐帧只读采样。票面要的是
             // 「客机在主机进入该相位后 30 帧/500 ms 内对应 clip 名一致，frame 差不超过 2」，
             // 这一条只能由客机副本的根 clip/帧回答；产品没有这个只读出口，子动画通道（#369）
@@ -854,6 +858,26 @@ public sealed partial class RealPlayProbe
                     .Append(":gun=").Append(gun != null ? 1 : 0)
                     .Append(":gunKids=").Append(kids)
                     .Append(":gunNames=").Append(names.Length == 0 ? "-" : names);
+            }
+            // 票面还点名了 `BulletLimbController` / `BodyPartController` 当「触发点」（#159/#167/#183/#186）。
+            // 它们不是动画器，通用通道也不覆盖；这里只记「这一具在这一层节点上有没有这个组件」。
+            BulletLimbController[] limbs = actor.GetComponentsInChildren<BulletLimbController>(true);
+            for (int i = 0; i < limbs.Length && i < 8; i++)
+            {
+                if (limbs[i] == null) continue;
+                line.Append(line.Length == 0 ? "" : "|")
+                    .Append(EnemyRosterNodePath(actor, limbs[i].transform))
+                    .Append(":limb=1:enabled=").Append(limbs[i].enabled ? 1 : 0)
+                    .Append(":active=").Append(limbs[i].gameObject.activeInHierarchy ? 1 : 0);
+            }
+            BodyPartController[] parts = actor.GetComponentsInChildren<BodyPartController>(true);
+            for (int i = 0; i < parts.Length && i < 8; i++)
+            {
+                if (parts[i] == null) continue;
+                line.Append(line.Length == 0 ? "" : "|")
+                    .Append(EnemyRosterNodePath(actor, parts[i].transform))
+                    .Append(":bodyPart=1:enabled=").Append(parts[i].enabled ? 1 : 0)
+                    .Append(":active=").Append(parts[i].gameObject.activeInHierarchy ? 1 : 0);
             }
             ExplosionDebrisLauncher[] launchers = actor.GetComponentsInChildren<ExplosionDebrisLauncher>(true);
             for (int i = 0; i < launchers.Length && i < 4; i++)
