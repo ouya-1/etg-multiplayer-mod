@@ -1,38 +1,40 @@
 # 文档导航
 
-当前开发只从 **V47 或其后合法检查点**继续。九月及十月初旧计划已退役，
-不继承其待办；此前已实现的能力和已接受结论不因此失效。
+## 新会话只读
 
-| 当前入口 | 职责 |
-| --- | --- |
-| [项目状态](current/PROJECT_STATUS.md) | 整体分析、产品身份、能力、当前缺口与证据边界 |
-| [接续 Goal](current/NEXT_GOAL.md) | 下一会话的完整目标和执行规则 |
-| [v0.151.0 累计发布说明](current/RELEASE-v0.151.0.md) | 上一版以来跨会话产品/工具进度、双包安装与仍失败/缺证边界 |
-| [#318 黑化节段](current/issue318-jammed-parts-native-20261101.md) | Ammoconda真实黑化/两帧非根部件可见、原分析失败与同具判据修正；整票未关闭 |
-| [#370 零号头盔捕获](current/issue370-helmet-wirezero-20261101.md) | 单guard源码修复、真实方法红绿/原CRLF误分类及逐轮清理；无新原生，不代整票验收 |
-| [#370 终局/终点](current/issue370-finalized-terminal-20261031.md) | 同步终局捕获、明确 GONE、原生 BLOCKED 与逐轮清理边界 |
-| [#371 判据缺证分类](current/issue371-analyzer-evidence-20261101.md) | 显式启动缺证、未绑定身份与单调播放历史；真实红绿负控、旧窗复算仍failed、原11尾失配保留 |
-| [#371 黑化钥匙子弹](current/issue371-keybullet-phantom-20261101.md) | PR403接纳、尾段主机也退黑的有限分层与旧身份退役；原判据仍blocked，不勾#202 |
-| [#369 原行量具](current/issue369-raw-tick-evidence-20261101.md) | 原行序与v7同义解析、零对齐缺证拒收、两Spectre FAIL及已撤回的应用因果解释 |
-| [#369 同刻帧差](current/issue369-same-tick-verdict-20261031.md) | v6 假绿反例、v7 限定修正及旧窗口复算，不代实机验收 |
-| [弹幕实例台账](current/projectile-inventory.md) | 55项待调查分类、20字段、独立Issue/用例及覆盖统计口径 |
-| [#23 弹幕平滑](current/issue23-projectile-motion-20261015.md) | 队友回拉、客机阵列错位与密集弹幕性能的当前证据 |
-| [开发验证](current/DEVELOPMENT.md) | 构建、测试入口及本地依赖 |
-| [Gitea 协作](current/GITEA_WORKFLOW.md) | 每任务 Issue、提交、推送和回读 |
-| [迁移记录](current/MIGRATION_REPORT.md) | 本次实际删除、存储清理与远端核验 |
-| [存储清理](current/STORAGE_CLEANUP.md) | 实测容量、保留边界与每轮测试清理规则 |
-| [日志取回提示词](current/DIAGNOSTIC_LOG_FETCH_PROMPT.md) | 按上传 ID 取回诊断日志并分析（配套 [#19](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/19)） |
-| [#14 审查包](current/issue14-dsh-audit-review-20261013.md) | 离线验收矩阵与检查器的冻结身份、红绿全清单、清理全额与并发核验（配套 [矩阵](current/issue14-sync-acceptance-matrix-20261012.md)、[#14](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/14)） |
+父目录/项目AGENTS、[当前Goal](current/NEXT_GOAL.md)、[短状态](current/PROJECT_STATUS.md)。以下专题**按当前任务需要读取**，不在开场展开全部内容。README是下载/项目导航。
 
-旧文档已经从当前树实际删除。原文通过 [Git 历史入口](history/INDEX.md)
-和 [逐文件恢复映射](history/catalog.json)查阅，不再维护数百份并行计划。
-仅 21 份仍被旧审核测试读取的文档保留为
-[固定测试输入](../tests/fixtures/legacy-goal-20261008/README.md)。
+## 操作与发行
 
-V47 的 [检查点](../local/sync-implementation-20261009-084000/checkpoint-v47.md)、
-[发布收口](../local/sync-implementation-20261009-084000/v47-release-closeout-20261011-2130.md)
-和轻量台账是历史身份锚点。旧接续中的授权和时间安排不是当前指令。
-本地大型测试输出按实际开发需要退役，不保证所有旧路径可重放。
+| 文档 | 用途 |
+|---|---|
+| [开发验证](current/DEVELOPMENT.md) | 构建、夹具入口及本地依赖 |
+| [Gitea协作](current/GITEA_WORKFLOW.md) | 实时API、明确路径提交与同步 |
+| [实机长期授权](current/NATIVE_TEST_AUTHORIZATION.md) | 授权原话和受控测试边界；排期以当前Goal为准 |
+| [local清理入口](current/issue20-execution-20261012.md) | 现役保护边界；根AGENTS最新修订优先 |
+| [v0.151.0累计说明](current/RELEASE-v0.151.0.md) | 双包安装、跨会话增量与已知未验收 |
+| [发布台账](current/RELEASES-LEDGER.md) / [发布方式](current/RELEASING.md) | 历史部署、依赖和累计发行规则 |
+| [日志取回](current/DIAGNOSTIC_LOG_FETCH_PROMPT.md) | #19按上传ID取回，不读用户存档配置 |
 
-静态、离线、同机多进程、真实 Steam、异地四机分别记账；
-候选不等于已合入，历史“完成”不等于当前全目标完成。
+## 当前优先证据
+
+小怪/Boss具体缺项和对应链接集中在[PROJECT_STATUS](current/PROJECT_STATUS.md)，不在此复制状态。
+
+- #369：[原行量具](current/issue369-raw-tick-evidence-20261101.md)、[同刻帧差](current/issue369-same-tick-verdict-20261031.md)。
+- #370：[零号头盔](current/issue370-helmet-wirezero-20261101.md)、[终局/GONE](current/issue370-finalized-terminal-20261031.md)。
+- #371：[黑化Keybullet](current/issue371-keybullet-phantom-20261101.md)、[判据分类](current/issue371-analyzer-evidence-20261101.md)。
+- #318：[死亡Phantom](current/issue318-death-phantom-20261101.md)、[黑化节段](current/issue318-jammed-parts-native-20261101.md)。
+- 其它：[弹幕实例台账](current/projectile-inventory.md)、[#23平滑](current/issue23-projectile-motion-20261015.md)、[#14范围矩阵](current/issue14-sync-acceptance-matrix-20261012.md)。
+
+## 历史
+
+2026-11-01 精简前的开场文档保存在不可变提交`32bbe9e30d2ccdf3d75731443ebb426dbf9e4ad1`，不另存一套大段历史全文：
+
+```powershell
+git show 32bbe9e3:docs/current/NEXT_GOAL.md
+git show 32bbe9e3:docs/current/PROJECT_STATUS.md
+```
+
+这只是只读检索，不恢复旧任务、不覆盖当前文件。更早文档见[Git历史入口](history/INDEX.md)；该索引由工具生成，本轮不改生成器或历史映射。[旧兼容fixture](../tests/fixtures/legacy-goal-20261008/README.md)只服务旧测试，83项不是当前任务分母。
+
+静态、离线、同机多进程、真实Steam、异地四端与全流程分别记账，文档/迁移/闭票不等于功能通过。专题证据、兼容输入与旧失败未改写；旧原始运行输出已退役时，不保证原样重放，也不保整套历史压缩副本。
