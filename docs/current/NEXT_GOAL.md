@@ -1,5 +1,13 @@
 # 每个新会话通用的开发 Goal
 
+## 2026-11-01 当前接续：#370 零号头盔源分支已准确应用，继续小怪/Boss缺项
+
+用户自由规划/授权自行判断、小怪/Boss优先持续。先fetch并读实时Gitea开放Issue/完整相关评论/里程碑与origin/main入口；本轮从PR406/main a7da2f87继续，仅CaptureHelmetDrop id<=0→id<0，现有D3不重做，另一debris guard/prefix/原生调用/协议不改。r1前编译脚本失败/无效红控保原；r2真实源46/0、准确修前同suite32/3及compile0/run1、385产品源真实引用编译/wire/空白安全有证，**原r2failed不改**，另只读同完整原stdout与12分类控制exit0，非重跑六门。原binary d07a8d76…已三方应用到tree3318571a…，全部3578tracked磁盘/index同已测候选，历史112名单固定原byte门已核。最终含中文候选/正常PR/main身份及接受后字节检查在#370实际收尾评论核对，不预填本文成文之后的结果。
+
+只接纳窄源码检查点：本轮无新实机wire0戴盔/实际Spawn或Trigger/网络客机回放/像素/同实例子相位证据；prefix tx不证native已生成成功，30帧/500ms整票门未满足，#370open/旧五勾选不变。另一debris零号尚未本范围修复；#135/#149/#151/#154/#205/#212旧failed/partial不抹掉。下一范围按最新票面推进小怪#369/#370/#371与Boss#318/#332缺项，#21/#389暂缓；#371判据PR405/406及旧原生窗/本轮各once不重做，不恢复隔离研究或zcode。
+
+r1/r2可再生测试exe/stub/rsp与两checker重复patch已回收274688B，原日志/命令/exit/输入身份、当前源码和准确修前输入保留；生成切片7123B/当前DLL用途结束后继续审退役，失败不永久留全输出。r1编辑超预算、checker额外副本、原CR误分类及原应用历史名单门refuted保过程；文本重编码hash不能替原Gitbytes，DLL长度不证身份/差异范围。local/SystemTemp/旧runtime仍BLOCKED不换方式；每小任务准确候选→独立checker→有限verifier、即时清理、中文状态与正常refs/PR同步，核HEAD=origin/main。详见[当前记录](issue370-helmet-wirezero-20261101.md)/[轻量身份](issue370-helmet-wirezero-20261101.json)。
+
 ## 2026-11-01 当前接续：判据PR405接纳后继续小怪/Boss产品缺项
 
 用户自由规划/需要授权自行判断和小怪/Boss优先持续。先fetch并读实时Gitea开放Issue/完整相关评论/里程碑与origin/main入口，不把固定版本当新会话接续点。PR405已正常合入main `3b572c1e745cf2216402f768ff823730bd3d13b2`，source4459c15f、七路径tree5709866d；新55/旧41/两真断言负控及最终四门已执行，接受后全部3,576 tracked/七文件/绑定输入与已测字节相同。**判据工具已接纳不等#371产品通过：原1146/85failures、11尾失配、#202未勾与#371open保持。** 本次中文收尾提交/PR/main身份另看Issue真实回读。
