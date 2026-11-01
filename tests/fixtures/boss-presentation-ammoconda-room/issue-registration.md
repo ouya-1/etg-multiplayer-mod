@@ -15,6 +15,15 @@
 - 入口：`python -I -B -X utf8 tests/analyze_bashellisk_jammed_parts.py <run> --mode forced|control --out <输出JSON>`；回归 `tests/test_bashellisk_jammed_parts.py`。
 - 历史详细边界见 [黑化节段记录](../../../docs/current/issue318-jammed-parts-native-20261101.md)。
 
+## #318 黑化死亡材质量具
+
+- 候选 `f72d2d5`：补独立 Phantom 材质类型和朝向、渐变、对比度、淡出四标量；协议151/开发版0.151.0，无正式部署。
+- 随既有节段 Trace 启用，在原 Sample → JammedParts → Publish 之后记录 `BASHELLISK-DEATH-MATERIAL-TRACE {json}`。主机读真实捕获帧及采样器精灵；客机读真实stream帧和view精灵，另记viewSequence以区别未应用帧。
+- 使用sharedMaterial/getter读取实际shader、UV、队列、关键字和幻影标量，不推进死亡协程、改HP或实例化材质；整套量具静态claim仍unverifiable，不能把局部getter片段当完整认证。
+- 独立12项离线检查已通过，含126项材质集成；三项专属反例真实编译成功后被断言检出。新双端`native-r1`运行exit0并收尾两端进程；主机有死亡发布，客机86条实际材质/所持描述符匹配，不代产品或像素验收。
+- 固定分类exit1/partial：A/B各493条trace，幻影90/99条，13条客机Pending，同sequence双端pair0；最终主机死亡发布/客机终帧及对应退休缺证。B的`terminalReceived=True`可与`frame.Ended=False`共存，末次超时销毁不作正常退休。本窗Part0/3的ID/frame映射和实际UV/queue/keyword/四标量有独立窄确认，旧完整量具claim仍不升级。
+- 本轮运行/预编译副本、缓存及多余图片已清，保A/B各0450与0500、index、原日志/结果、必要备份与当前候选DLL；完整复制运行输入需重新生成，不改旧结果。已有local工作树和反例保护BLOCKED不绕过。
+
 ## #318 黑化血条补证
 
 - 独立开关 `-BossHealthBarTrace`，默认关闭，环境变量 `ETGM_BOSS_HEALTHBAR_TRACE=1`；Force不隐含本开关。
