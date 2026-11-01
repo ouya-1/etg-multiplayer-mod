@@ -9,6 +9,7 @@
 | [接续 Goal](current/NEXT_GOAL.md) | 下一会话的完整目标和执行规则 |
 | [#318 黑化节段](current/issue318-jammed-parts-native-20261101.md) | Ammoconda真实黑化/两帧非根部件可见、原分析失败与同具判据修正；整票未关闭 |
 | [#370 终局/终点](current/issue370-finalized-terminal-20261031.md) | 同步终局捕获、明确 GONE、原生 BLOCKED 与逐轮清理边界 |
+| [#371 判据缺证分类](current/issue371-analyzer-evidence-20261101.md) | 显式启动缺证、未绑定身份与单调播放历史；真实红绿负控、旧窗复算仍failed、原11尾失配保留 |
 | [#371 黑化钥匙子弹](current/issue371-keybullet-phantom-20261101.md) | PR403接纳、尾段主机也退黑的有限分层与旧身份退役；原判据仍blocked，不勾#202 |
 | [#369 原行量具](current/issue369-raw-tick-evidence-20261101.md) | 原行序与v7同义解析、零对齐缺证拒收、两Spectre FAIL及已撤回的应用因果解释 |
 | [#369 同刻帧差](current/issue369-same-tick-verdict-20261031.md) | v6 假绿反例、v7 限定修正及旧窗口复算，不代实机验收 |

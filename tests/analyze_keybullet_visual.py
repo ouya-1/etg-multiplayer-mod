@@ -20,12 +20,26 @@ gzip 魔数也接受，只在内存里解，不落解压副本）。夹具 `test
   2. **CAP**：任何 `KEYBULLET-VIS-CAP`（rows / instances 到顶）→ blocked：到顶即静默失证。
   3. **read-error**：任何一行带 `read-error=` → blocked（读数本身坏了，不能当证据）。
   4. **身份**：A 的 `inst` 是**本端**身份，绝不跨端比较。A 同一 inst 出现两个 wire、或同一
-     wire 出现两个 inst、或同一 inst 出现两个 guid → blocked。B 同一 (guid, wire) 出现多个
-     本地 inst → blocked。`wire` 是唯一跨端配对键，`wire=0` 是合法值，`wire=-1` 是「产品表里
-     没有这一具」＝ unknown → blocked。
+     wire 出现两个 inst、或同一 inst 出现两个 guid → blocked。B 同一 (guid, 真实 wire) 出现
+     多个本地 inst → blocked。`wire` 是唯一跨端配对键，`wire=0` 是合法值；只有 0..65535 的
+     真实 wire 参与冲突核与跨端配对。B 的 `wire=-1` 是「本端未绑定」，不是共同实体 ID：
+     不参与冲突核、不借用本地 inst 跨端配对，也不生成 matched。manifest 保留 source/ordinal
+     和 payload fields；未绑定行的 source/ordinal/guid/inst/wire/tc 另列 unboundClient。
+     额外未绑定行本身不单独降级；缺少真实 wire 对应样本才记 missing，至少 partial，其他错误
+     仍可 blocked/failed。A 的 `wire=-1` 仍是 unknown → blocked。
   5. **相位**：A 的 normal 与 phantom 两具都必须真的进入原生 `formAdapter=keybullet`、
      `formState=3`、`playing=1`，连续 ≥2 个样本且跨度 ≥100 ms（这是「原生消失真的触发了」
      的证据）。B 的副本控制器被冻结，**一律不用** B 的 `formState` 判断相位。
+     **启动缺证**：只有显式三连 `clip=- clipFrame=- playing=-`、且本端同 (guid, inst) 在原始
+     ordinal 顺序中此前既没有具名 clip，也没有 playing=1 的行才算「明确尚未播放」。两种本端
+     实例历史单调，playing=0 不复位；任一历史出现后显式三连未知均不豁免。A 另须
+     formAdapter=keybullet 且 formState=0/1/2；A 的 formState=3、缺字段、非法值或播放后未知
+     一律 blocked。
+     B 的显式 pending 若落在 A 实际 form3 连续段（同 GUID、真实 wire 须一致、PAIR_MS 同窗）
+     内，仍按 playing 缺证拒收，稍后的好样本不能洗绿。豁免行完整保留 manifest，另列
+     source/ordinal/guid/inst/wire/tc diagnostic；不补 0、不删行，也不当合格相位样本。
+     拒收原因的细分只进 `startupRejected` diagnostic，错误码沿用 `value-unknown:…:playing`，
+     不新增、不改写既有 errors 语义。
   6. **请求组**：`PHANTOM-REQUEST role=A guid=… inst=… req=1 gate=ACCEPTED … after=1` 必须落在
      该 guid 的那具 A 实例上，一组一具。非 ACCEPTED / 缺行 / 落到别的实例 → blocked。
   7. **normal 组**：另一具是控制组。它整窗自然 `phantom=1` 就不是控制组 → blocked。
@@ -276,6 +290,71 @@ def _first_qualified(runs):
     return None
 
 
+STARTUP_FIELDS = ("clip", "clipFrame", "playing")
+
+
+def _startup_sentinel(row):
+    """显式三连 `clip=- clipFrame=- playing=-`；字段缺失或非法 token 都不算启动缺证。"""
+    fields = row["fields"]
+    return all(name in fields and fields[name] == "-" for name in STARTUP_FIELDS)
+
+
+def _named_clip(fields):
+    return fields.get("clip") not in (None, "-")
+
+
+def _startup_allowed(side, row, clip_seen, playing_seen):
+    """只放行「明确尚未播放」的显式缺证；放行也不等于合格相位样本。"""
+    if clip_seen:
+        return False, "after-named-clip"
+    if playing_seen:
+        return False, "after-playing"
+    if side != "A":
+        return True, None
+    value = row["v"]
+    if value["formAdapter"] != "keybullet":
+        return False, "a-not-keybullet"
+    if value["formState"] not in (0, 1, 2):
+        return False, ("a-formstate3" if value["formState"] == 3 else "a-formstate-unknown")
+    return True, None
+
+
+def _group_by_instance(rows):
+    out = {}
+    for row in rows:
+        out.setdefault((row["guid"], row["inst"]), []).append(row)
+    return out
+
+
+def _form3_segments(rows):
+    """A 端本端 (guid, inst) 的原生 form3+playing1 极大连续段，只用于 B 启动缺证对照。"""
+    segments = []
+    for (guid, inst), series in sorted(_group_by_instance(rows).items()):
+        series.sort(key=lambda r: r["ordinal"])
+        for run in _runs(series):
+            segments.append({"guid": guid, "inst": inst, "wire": series[0]["wire"],
+                             "stamps": [r["tc"] for r in run]})
+    return segments
+
+
+def _pending_live_segment(by_guid, row):
+    """B 的显式 pending 若落在 A 实际 form3 连续段内，就不是「尚未播放」而是缺证。
+
+    自适应 PAIR_MS 搜索窗与本判据同窗：取 A 在该 B 样本之前最近的一条样本，
+    只要它仍是原生 form3+playing1，就说明该刻 A 已进入消失段。
+    """
+    for segment in by_guid.get(row["guid"], ()):
+        if 0 <= row["wire"] <= 0xffff and 0 <= segment["wire"] <= 0xffff \
+                and segment["wire"] != row["wire"]:
+            continue
+        previous = bisect.bisect_right(segment["stamps"], row["tc"]) - 1
+        if previous < 0:
+            continue
+        if row["tc"] - segment["stamps"][previous] <= PAIR_MS:
+            return segment["stamps"][previous]
+    return None
+
+
 def _wrap_seen(rows):
     for previous, current in zip(rows, rows[1:]):
         if previous["tc"] - current["tc"] > WRAP_DROP:
@@ -301,6 +380,7 @@ def _base():
         ],
         "manifest": {"currentdir": str(Path.cwd()), "inputs": [], "rows": []},
         "arm": {}, "cap": [], "phases": [], "pairs": [], "shadowDiagnostic": [],
+        "startupMissing": [], "startupRejected": [], "unboundClient": [],
         "groups": [], "writeRefused": False, "summary": {},
     }
 
@@ -362,6 +442,13 @@ def analyze(run, out=None):
     if not parsed["B"]["rows"]:
         errors.append("no-vis-rows:B")
 
+    a_segments_by_guid = {}
+    for segment in _form3_segments(parsed["A"]["rows"]):
+        a_segments_by_guid.setdefault(segment["guid"], []).append(segment)
+    for segments in a_segments_by_guid.values():
+        segments.sort(key=lambda item: item["stamps"][0] if item["stamps"] else 0)
+
+    exempt_rows = set()
     for side in ("A", "B"):
         arm = parsed[side]["arm"]
         if arm is None:
@@ -376,16 +463,46 @@ def analyze(run, out=None):
                                   "fields": dict(cap["fields"])})
             errors.append("cap:%s:%s:%s" % (
                 side, cap["fields"].get("reason", "?"), cap["fields"].get("guid", "?")))
+        clip_seen = {}
+        playing_seen = {}
         for row in parsed[side]["rows"]:
             if row["v"]["readError"] is not None:
                 errors.append("read-error:%s:%d:%s" % (
                     side, row["ordinal"], row["v"]["readError"]))
             value = row["v"]
-            required = ("phantom", "force", "prevent", "playing", "overrideMaterial",
+            key = (row["guid"], row["inst"])
+            playing_unknown = value["playing"] not in (0, 1)
+            if playing_unknown and _startup_sentinel(row):
+                allowed, reason = _startup_allowed(
+                    side, row, clip_seen.get(key, False), playing_seen.get(key, False))
+                if allowed and side == "B":
+                    if _pending_live_segment(a_segments_by_guid, row) is not None:
+                        allowed, reason = False, "b-pending-live-form3"
+                if allowed:
+                    exempt_rows.add((side, row["ordinal"]))
+                    result["startupMissing"].append({
+                        "source": side, "ordinal": row["ordinal"], "guid": row["guid"],
+                        "inst": row["inst"], "wire": row["wire"], "tc": row["tc"],
+                        "role": row["role"], "reason": "not-yet-playing"})
+                else:
+                    # 拒收原因只进新 diagnostic；错误码沿用原 value-unknown:playing，
+                    # 旧结果与新结果的可比 errors 不做增删换名。
+                    result["startupRejected"].append({
+                        "source": side, "ordinal": row["ordinal"], "guid": row["guid"],
+                        "inst": row["inst"], "wire": row["wire"], "tc": row["tc"],
+                        "role": row["role"], "reason": reason})
+            if _named_clip(row["fields"]):
+                clip_seen[key] = True
+            if value["playing"] == 1:
+                # 本端实例历史单调：一旦真观测到 playing=1，后续 playing=0 也不复位。
+                playing_seen[key] = True
+            required = ("phantom", "force", "prevent", "overrideMaterial",
                         "bodyEnabled", "bodyActive")
             for name in required:
                 if value[name] not in (0, 1):
                     errors.append("value-unknown:%s:%d:%s" % (side, row["ordinal"], name))
+            if playing_unknown and (side, row["ordinal"]) not in exempt_rows:
+                errors.append("value-unknown:%s:%d:playing" % (side, row["ordinal"]))
             if value["bodyAlpha"] is None or not 0 <= value["bodyAlpha"] <= 100:
                 errors.append("value-unknown:%s:%d:bodyAlpha" % (side, row["ordinal"]))
             if value["height"] is None:
@@ -434,17 +551,38 @@ def analyze(run, out=None):
             errors.append("a-identity-wire-multi-inst:%d:%s" % (wire, sorted(insts)))
 
     b_insts = {}
+    b_unbound = {}
+    b_bound_individuals = set()
     for row in parsed["B"]["rows"]:
-        b_insts.setdefault((row["guid"], row["wire"]), set()).add(row["inst"])
+        if 0 <= row["wire"] <= 0xffff:
+            b_insts.setdefault((row["guid"], row["wire"]), set()).add(row["inst"])
+            b_bound_individuals.add((row["guid"], row["inst"]))
+            continue
+        # wire=-1 是本端未绑定，不是共同实体 ID：不参与冲突核，也不跨端配对。
+        b_unbound.setdefault((row["guid"], row["inst"]), []).append(row)
     for (guid, wire), insts in b_insts.items():
         if len(insts) > 1:
             errors.append("b-identity-wire-multi-inst:%s:%d:%s" % (guid, wire, sorted(insts)))
+    unbound_rows = 0
+    for (guid, inst), rows in sorted(b_unbound.items()):
+        series = sorted(rows, key=lambda r: r["ordinal"])
+        bound_later = (guid, inst) in b_bound_individuals
+        unbound_rows += len(series)
+        for row in series:
+            # wire=-1 是本端未绑定：完整保留逐行身份，不跨端配对、不生成 matched。
+            result["unboundClient"].append({
+                "source": "B", "ordinal": row["ordinal"], "guid": guid, "inst": inst,
+                "wire": row["wire"], "tc": row["tc"], "paired": False,
+                "boundLater": bound_later,
+                "note": "wire=-1 未绑定：不跨端配对、不生成 matched、不借用本地 inst"})
 
     a_series = {}
     for row in a_rows:
         a_series.setdefault(row["inst"], []).append(row)
     for series in a_series.values():
         series.sort(key=lambda r: r["tc"])
+    # 配对表与原实现逐值一致：启动缺证行仍按原 ordinal/tc 参与选择，
+    # B 的 wire=-1 本就无法命中 A 的真实 wire 键，不额外改选样本。
     b_table = _index(parsed["B"]["rows"])
 
     def judge_request_pair(guid, wire, host_inst, host, client_row=None, audit=False, phase_required=True):
@@ -644,7 +782,10 @@ def analyze(run, out=None):
     result["summary"] = {
         "guids": len(guids),
         "hostInstances": len(a_series),
-        "clientInstances": sum(len(insts) for insts in b_insts.values()),
+        "clientInstances": len(b_bound_individuals),
+        "clientUnboundInstances": len(b_unbound),
+        "clientUnboundRows": unbound_rows,
+        "startupMissingRows": len(result["startupMissing"]),
         "visRows": len(a_rows) + len(parsed["B"]["rows"]),
         "requestPairs": sum(1 for pair in result["pairs"] if pair.get("group") == "request"),
         "normalGroups": sum(1 for pair in result["pairs"] if pair.get("group") == "normal"),

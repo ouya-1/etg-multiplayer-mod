@@ -1,5 +1,14 @@
 # 当前项目状态与整体进度分析
 
+## 2026-11-01 续十五：#371 判据缺证分类有证，原生语义失败仍保留
+
+- 从实时 main/origin `7239d986527e6f941ce70dfcbe8b5f3df2c874bd`（PR404）继续，仅改Keybullet-VIS判据/回归，不改产品/协议/夹具/DLL或重跑旧原生。r1新53项有4断言失败、后六门未跑；r2四测试输入修正后七门绿，但“已playing1后又未知”的独立反例实际A/B均错误passed，故r2未接纳。原失败/静态unverifiable与新增执行后confirmed分开保留，不借绿测洗白。
+- r3新增每端每(guid,inst)单调playing历史及A/B两回归；具名优先原因不变，已playing1后的三连未知仍blocked，playing0不复位；显式字段/Astate/B最近form3样本500ms拒收门、按首时间样本/逐B坏行审查与alpha/height门不降。Bwire-1只单列本端身份，不聚实体/借inst配对，wire0与真实冲突仍严格。500ms是工具窗口，不认证精确原生相位或可接受延迟。
+- 准确r3 index tree `0513f4e86bb128b81cf5286593c13dcb7d1ce4d2`、rawpatch `55b43f4d83a76cf77525aea271871e54f378169c51f1d3602a22835cf6ef02a3`；独立八门各一次120000ms：新55/旧41绿、HEAD旧源同55有10真AssertionError、准确r2同55恰2新AssertionError，空白/安全与两原gzip重算符合期望，原回执401c0a49…。startup/身份有限静态核验通过，原binary三方应用后全3574 tracked磁盘/index同，回执837ffb1f…。应用后仅更正两段模块说明，最终说明/中文文档候选另冻结检查，不用r3源身份冒最终提交。
+- 原两窗仍blocked/exit2/30errors/1146及85failures不覆盖；新重算只有限定错误分类移除、均failed/exit1/0errors，原failures/missing/cap/phases/pairs/shadow/groups逐值不变，**11尾失配保留，#202不勾、#371open**。此轮无新游戏/产品/像素/正常战斗/四端验收，不建立尾退黑唯一调用/终止相位或延迟结论，无永久部署/Release。
+- 每轮临时输入实际0B；r2结束18,905,782B，两重复新JSON在核验依赖结束后 **18,755,740→0B**，check-r2剩150,042B轻量原结果。新分类/旧errors/严格聚合保31,732B计划，全文仍在原K结果；独立字段门、CheckOnly与条件式静态范围核后一次原生PS7实际退役。反例必要输入/输出271,427B与r3活动输出18,930,804B保留，依赖结束再退役。旧runtime170,107,048B/SystemTemp/worktree local保护BLOCKED不绕。r3 checker错误Bash存储外层exit127、已产review后又重跑once exit1、编辑预算/shell偏差均披露，原review不当外层exit0。
+- 详见 [判据分类与播放历史](issue371-analyzer-evidence-20261101.md) / [轻量身份](issue371-analyzer-evidence-20261101.json)。正常提交/PR与最终main实际同步以Issue收尾评论核对，当前不预填。继续#371真实终止相位/影子/曲线/像素、#213变形及#369/#370/Boss剩余轴，#21/#389暂缓；不恢复已结束窗口、隔离研究或zcode。
+
 ## 2026-11-01 续十四：#371 黑化钥匙子弹方法守卫与中段样本有证，整项仍未验收
 
 - 从最新合法 main `c0a153d7cc35390f08ee42457fec47bcbf683e49` 继续，只修 Keybullet/Chance 黑化分支及量具/回归；不改0xD4协议、AI/伤害/概率/种子/移除。准确八路径 source tree `69af3d268713f05637f3d29158128b165a01312b`、binary patch `0750c2f58bd19307404faa3098a71662a945e1f846ffc6532a9acd905d545f01` 已三方应用，全部3572 tracked实际字节与已测候选相同，独立重核。最终含中文文档提交/PR/main身份以#371同步评论为准，不用测试树代提交。
