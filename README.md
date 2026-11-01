@@ -6,8 +6,10 @@
 
 ## 最新测试版
 
-[v0.151.0 / 协议151](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.151.0)（2026-11-01）已发布。
-[下载插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.151.0/EtG-Multiplayer-v0.151.0-test-20261101.zip)，需要已有BepInEx5环境，所有联机端必须一起升级。
+[v0.151.0 / 协议151](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.151.0)（2026-11-01）已发布，双包与累计清单已补齐。
+- [插件包：已有环境只替换 DLL](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.151.0/EtG-Multiplayer-v0.151.0-20261101.zip)。
+- [整包：首次安装，解压到游戏根目录](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.151.0/EtG-Multiplayer-v0.151.0-full.zip)，包含 BepInEx 5.4.22、加载器和原生桥。
+所有联机端必须一起升级。完整变化见[自 v0.143.1 起的累计发布说明](docs/current/RELEASE-v0.151.0.md)；原四文件升级包已被上述双包替代，不再作为推荐下载。
 这是保留已知缺口的测试版；蛇王死亡终帧、同序列取证及像素/整体产品仍未验收，本机正式插件未自动替换。
 安装与边界详见[发布台账](docs/current/RELEASES-LEDGER.md)。V47仍是历史接管基线，不是最新下载版本。
 

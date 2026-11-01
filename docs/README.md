@@ -7,6 +7,7 @@
 | --- | --- |
 | [项目状态](current/PROJECT_STATUS.md) | 整体分析、产品身份、能力、当前缺口与证据边界 |
 | [接续 Goal](current/NEXT_GOAL.md) | 下一会话的完整目标和执行规则 |
+| [v0.151.0 累计发布说明](current/RELEASE-v0.151.0.md) | 上一版以来跨会话产品/工具进度、双包安装与仍失败/缺证边界 |
 | [#318 黑化节段](current/issue318-jammed-parts-native-20261101.md) | Ammoconda真实黑化/两帧非根部件可见、原分析失败与同具判据修正；整票未关闭 |
 | [#370 零号头盔捕获](current/issue370-helmet-wirezero-20261101.md) | 单guard源码修复、真实方法红绿/原CRLF误分类及逐轮清理；无新原生，不代整票验收 |
 | [#370 终局/终点](current/issue370-finalized-terminal-20261031.md) | 同步终局捕获、明确 GONE、原生 BLOCKED 与逐轮清理边界 |

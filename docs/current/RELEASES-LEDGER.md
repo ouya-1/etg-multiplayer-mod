@@ -2,11 +2,12 @@
 
 - 仓库：http://192.168.5.4:51873/admin/etg-multiplayer-mod
 - 版本规则：`0.<WireGen=Rev>.<DeploySeq>`；tag `v0.<Rev>.<Seq>`。最后一次本机正式部署仍为 **0.143.1 / Rev143**；当前源码与最新测试版为 **0.151.0 / Rev151**，DeploySeq0表示本代未永久部署。
-- 最新发行：[v0.151.0 测试版](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.151.0)，2026-11-01，Release id6，`draft=false`、`prerelease=true`，tag绑定源码`a6b4111103817348d1b7cee723641901bd6ad894`（含PR410）。
-- [插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.151.0/EtG-Multiplayer-v0.151.0-test-20261101.zip)需要已有BepInEx5。四个条目：联机DLL、原生桥DLL及其既有build stamp、README；不含游戏文件、存档或个人配置。本轮不发布独立安装整包、不替换本机正式插件。
-- 当前源码发行编译exit0；本地ZIP与远端下载回读的ZIP结构/程序集元数据检查分别exit0，包内版本0.151.0、协议151、63项嵌入界面素材。发布说明已独立核验，不作安装或产品验收；按2026-11-01新规不生成发行身份哈希/逐字节回执。
-- 既有蛇王原生分类仍partial：同序列双端pair0、终帧及对应正常退休缺证，#318 0/6、#332 0/32本轮+0。发布测试版不改写这些结论。
-- 本轮下载副本与编译rsp已清，保dist发行ZIP、当前DLL、实际构建/包/回读/发布结果和原日志；不清理local、正式插件、游戏资源、存档、配置或.codegraph。
+- 最新发行：[v0.151.0 测试版](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.151.0)，2026-11-01，Release id6，`draft=false`、`prerelease=true`，tag绑定源码`a6b4111103817348d1b7cee723641901bd6ad894`（含PR410），双包与累计说明已补齐，未移动tag。
+- [插件包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.151.0/EtG-Multiplayer-v0.151.0-20261101.zip)：根目录联机DLL，只替换已有BepInEx环境的插件；[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.151.0/EtG-Multiplayer-v0.151.0-full.zip)：含12个BepInEx core DLL、winhttp、Doorstop配置、插件与原生桥/build stamp，首次安装解压到游戏根目录。两包附README/KNOWN-ISSUES/BUILD-INFO/完整CHANGELOG，整包另有第三方许可；依赖从上一实际Release5/asset17取用，不声明重新编译或Steam验证。
+- [完整累计清单](RELEASE-v0.151.0.md)覆盖`v0.143.1@2bc7e7fb`到`v0.151.0@a6b41111`：网络/换层、币落点、界面、小怪通道及后续修正、Boss通道、跨会话夹具/工具与真实验收边界。首发只写当前蛇王会话且只给四文件升级包，是交付遗漏；原附件ID19保留为被替代历史，不再推荐下载。
+- 当前源码发行编译exit0；纠正双包本地与上传后两个实际下载ZIP的布局/可读性/程序集与依赖/说明检查均exit0，包内0.151.0/协议151/63项嵌入素材。不是安装或产品验收，不生成新发行身份hash/逐字节或manifest回执；取消校验不取消双包用途。
+- 既有蛇王原生仍partial（同序列pair0、终帧/对应正常退休缺证），黑化血条failed116及图不可复查、小怪Spectre两槽FAIL、Keybullet尾11失配不改；本轮#369 11/23、#370 5/11、#371 0/10、#318 0/6、#332 0/32全部+0。
+- 本轮新下载副本、旧包比较输入和重复取数/错误版本许可已退役；保dist三个实际发行ZIP（含被替代首发）、当前产品DLL、现用说明/许可/打包入口、必要轻量检查和发布结果。local、正式插件、游戏资源、存档、配置、.codegraph及旧保护BLOCKED均不处理。
 - 以下表格为已发布历史事实，旧校验值与当时验收边界保持原样，不作为当前测试版前置。
 
 | 版本 | tag | 日期 | 插件 SHA256 | 字节 | 目标 commit | Release | 附件 | 增量说明 |
@@ -30,5 +31,5 @@
 
 - 回滚点（2026-10-22）：`.bak-pre138-1-20261022-125140` = `F1E92CD2…`（0.9.6 前次 #280 部署件）；更早 `.bak-pre280-20261022-122752` = `9C2A8FB0…`。
 - v0.138.1 正文记录：`build/release/RELEASE-BODY-v0.138.1.md`（`FC39836C…`/21,704B，与线上正文同源；首版 20,644B 已加整包附件说明）。
-- 整包固定 23 条清单见 `docs/current/RELEASING.md` §2b。
+- 整包历史23条清单与当前双包安装方式见 `docs/current/RELEASING.md`；本版停发哈希清单、补中文累计说明和第三方许可，不以旧固定条目数判断安装完整。
 - 本地 tag `lane223-fs-fix`（`e47f7a9`）未推远端，不用于 Release。
