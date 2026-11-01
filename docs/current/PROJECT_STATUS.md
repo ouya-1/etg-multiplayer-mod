@@ -1,5 +1,12 @@
 # 当前项目状态与整体进度分析
 
+## 2026-11-01 续十八：#370 零号头盔源码PR407接纳后收尾
+
+- [PR407](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/407) 已正常合入main `cab499bca7c6e57fab5465579381589c3a93c2d1`（source63bda7c449125a3c086658f0658bf2ee8907a85f、八路径treebc4dae0135bab0548780f02841e6732ff998c443）。原最终检查/唯一待推安全/普通refpush/创建后回读/合并均完成；接纳后独立实际全部3,580 tracked磁盘/index、八路径/冻结输入前后同，actualmerge安全exit0，回执8e245a63…。[评论10709](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/370#issuecomment-10709)逐字回读，#370open/正文和五勾选不改。
+- 接纳后两生成切片与r1旧候选DLL **4,730,323→0B**，四范围合回收 **5,005,011B**；原失败/命令/exit/rawlogs/轻量身份与当前source/准确preimage保留，当前r2候选DLL4723200B暂保必要输入，未来原生须新绑定。两editor合230410591B，各含385份tracked local/19336936B，目录删除BLOCKED；额外用户级receipt5文件15039B越checkedworkspace清理BLOCKED，未称全清。原CheckOnly求和失败和评论首SyntaxError均发生删除/POST前，修正后才一次执行，旧过程不洗白。
+- 原分类唯一调用转录20/22行明示父层EXITCODE=0透传，harness数字exit字段仍缺失不借hook填；提取13/4超预算、acceptedchecker额外副本/多Read和错误抽顶层deliverables0保过程，不冒8逐条二次复算。原r1/r2failed与新分类passed分层继续，create后验不冒merge前验的同一守卫保证。
+- **仅合法wire0头盔单guard源检查点，未新实机/Spawn/Trigger/网络回放/像素或整票30帧500ms验收**，另一debris零号未修。#370/#369/#371和Boss#318/#332缺项继续优先，#21/#389暂缓，无正式部署/Release。新[记录](issue370-helmet-wirezero-20261101.md)/[轻量身份](issue370-helmet-wirezero-20261101.json)只追加真实收尾，旧发布null/原失败不回写；本段自身文档同步身份在后续Issue评论另记。
+
 ## 2026-11-01 续十七：#370 合法零号头盔捕获的有限源码修复
 
 - 从PR406/main `a7da2f87e300d218bd202995ab67dcf1a3c7cc1f` 继续，确认现有0xD3已实现，旧票正文的“HelmetController零实现”不再作当前结论。只改CaptureHelmetDrop的id<=0为id<0，合法enemy wire0可捕获；另一debris guard/ShardFx/prefix/原生调用/回退/协议一字不动，不说所有死亡通道零号已修。

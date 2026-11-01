@@ -1,5 +1,15 @@
 # #370：合法零号头盔捕获的限定源码检查点
 
+## PR407 实际接纳与存储收尾
+
+- [PR407](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/407) 已正常合入 main `cab499bca7c6e57fab5465579381589c3a93c2d1`，source `63bda7c449125a3c086658f0658bf2ee8907a85f`，八路径 tree `bc4dae0135bab0548780f02841e6732ff998c443`；[收尾评论10709](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/370#issuecomment-10709) 已逐字回读，Issue 正文/清单/open 未改。
+- 提交、唯一待推安全、普通 ref 推送、PR 创建后目标/正文回读、合并前八路径/单提交/当前正文检查及正常 merge 实际完成。接受后另一 checker 实际核 **3,580 tracked 磁盘/index、八路径及全部冻结输入前后同**，实际 merge 安全 exit0，原回执 `8e245a63dfac2d432cbcfc9807e6a5513b9414c1f46117281ef72d687af41bb7`；本地 HEAD/origin/Gitea main 一致。创建后的双 repo 核对不冒 POST 前完整守卫，原统一“创建/合并同门”表述的 refuted 保留。
+- 接纳后两个生成切片与 r1 旧候选 DLL **4,730,323→0B** 已退役，计划 `724fa2d2bad572a1e334bb82a723027b070ce8fe5a8628ec97f5a152c928c239`、原结果 `4509333bf6ba9588e33a96bb56a8e83fce9d7055fc9bee92ee39b2dae6372d02`；与此前三范围合回收 **5,005,011B**。原命令/exit/raw logs/失败与轻量输入身份、当前源码/准确修前源保留，当前 r2 编译 DLL 4,723,200B 暂作必要候选输入，未来原生仍须重新绑定，不能直接当 loaded 证明。旧生成切片/r1 DLL 的逐字回放退役，不重跑引用已删输入的旧 once。
+- 两 editor 工作树分别 115,204,817B/115,205,774B，合 230,410,591B；各含 385 份 tracked local、19,336,936B，**目录删除 BLOCKED/回收0**，不借 worktree remove 绕 local 规则。checker 额外用户级 receipts 五文件 15,039B 位于 checked workspace 外，清理 BLOCKED；未声称全清。匹配活跃消费者 0 不等独立用途确认或删除授权。
+- 首个接纳后 CheckOnly 因 OrderedDictionary 属性求和为空在删除 intent 前退出，修正显式取值后新 CheckOnly 通过才单次执行；没有把失败记为删除成功。收尾评论脚本首次 SyntaxError 在 Python 解析期退出、未发生 POST，修正续行括号后才发布一次10709；两个过程失败保留。
+- 原分类调用来源已取转录20/22行、`call_00_WqOI9oZDUhdOvO6iC0J84965`，原命令父层显式回显 EXITCODE=0，并由子 pwsh 末尾 exit LASTEXITCODE 透传 Python；harness 数字 exit 字段缺失保 null，不借 hook exit0。来源提取者13/4超预算、accepted checker多Read/额外副本及错取顶层 deliverables 得0如实保留；实际原入口已读全字节，不冒第二次八路径独立复算。
+- 下文与 JSON 的旧发布待同步/null 字段保原成文时刻；此节追加真实接纳结果，不把后来身份回填成此前就成功。本节自身中文收尾提交/PR身份在后续 Issue 同步评论另记，不预填。**没有新实机/像素或整票验收，#370仍open，旧五勾选与原failed/partial不变。**
+
 ## 范围与当前身份
 
 - 关联 [#370](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/370)，范围及两轮结果已分别在 [评论10703](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/370#issuecomment-10703)、[评论10704](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/370#issuecomment-10704) 发布并逐字回读。Issue 正文、旧五项勾选及 open 状态未改。
