@@ -1,5 +1,15 @@
 # 每个新会话通用的开发 Goal
 
+## 2026-11-01 当前接续：#371 判据缺证分类与播放历史，继续产品未满足轴
+
+用户自由规划与小怪/Boss优先持续。先fetch/read实时Gitea开放Issue/完整相关评论/里程碑及origin/main入口，不把本段固定身份当永远最新。PR403/404和两个旧原生窗口已结束，不再安排旧once、重放退役输入或恢复隔离研究。新判据从main/origin7239d986继续，r1四断言失败/后六门未跑、r2七门绿但新播放历史反例A/B错误passed都保留，不洗成已接纳。
+
+r3只补每端每(guid,inst)单调playing历史与A/B两回归，保显式三连/Astate/B活跃近样本拒收、500ms/连续相位/alpha/height与首样本坏行不洗绿。八门实际新55/旧41绿、HEAD旧源10真AssertionError、准确r2恰2新断言失败，两原gzip严格语义保全1146/85，原401c0a49…回执。原binarypatch55b43f4d…/index0513f4e8…三方准确应用，全3574 tracked字节/index同；有限startup/身份静态通过。只更正两段模块说明后最终中文候选还须准确冻结/回归/安全/文档门，最终提交/PR/main身份另核Issue真实同步评论，不把源r3当最终提交。
+
+**产品仍未验收**：原两结果blocked2/30errors不覆盖；新分类重算failed1/0errors，1146/85原failures和11尾失配不归零。500ms是工具定义而非精确死亡/退出相位、因果或延迟认证；#371保持open、#202不勾，无新原生/产品/协议/夹具/DLL修改、正式永久部署或Release。后续从真实对象调用来源/发收seq与细粒度终止相位补Keybullet缺口，或按实时Issue继续普通shadow/曲线/像素、#213变形、#369 Spectre两槽FAIL、#370死亡/碎片和Boss #318/#332剩余轴；#21/#389暂缓。
+
+每轮临时输入0B，r2结束后两已无活跃依赖的大重算JSON18,755,740→0B，保新分类/旧errors/严格聚合计划31,732B和原全文。原反例必要输入/输出271,427B、当前r3活动结果18,930,804B仍保必要证据，依赖结束再退役，不机械永久留全库。旧runtime170,107,048B/SystemTemp/worktree含local输入保护BLOCKED不换方式。预算、禁止Bash误用和r3 storage已产review后重复once exit1全部披露，不将外层127或后来passed洗成清理成功。详见 [本轮记录](issue371-analyzer-evidence-20261101.md) / [身份与边界](issue371-analyzer-evidence-20261101.json)。同步收尾仍明确路径、正常refs #371/PR、不强推，核local HEAD=origin/main；历史112 untracked和用户手删img不恢复、不混入提交。
+
 ## 2026-11-01 当前接续：#371黑化方法与有限原生样本检查点，继续未满足轴
 
 用户自由规划与小怪/Boss优先继续有效。先fetch/read实时Gitea及origin/main当前文档；本轮从c0a153d7继续，准确八路径source tree `69af3d268713f05637f3d29158128b165a01312b` / patch `0750c2f58bd19307404faa3098a71662a945e1f846ffc6532a9acd905d545f01` 已测/已应用，全3572tracked实际字节同且独立核。含中文最终提交/PR/main身份看#371真实同步评论，不恢复已完成原生/离线或旧形态/cache实现。

@@ -11,6 +11,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import tempfile
 import unittest
 from unittest import mock
@@ -23,6 +24,16 @@ SPEC.loader.exec_module(A)
 
 GA = A.GUID_A
 GB = A.GUID_B
+
+# 临时根只落在本 worktree 的 build/ 下；绝不 mkdir SystemTemp。
+# 由 checker 用 ETGM_KEYBULLET_TEST_TMP_ROOT 指定，默认 <worktree>/build。
+TMP_ROOT_ENV = 'ETGM_KEYBULLET_TEST_TMP_ROOT'
+WORKTREE_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _tmp_root():
+    override = os.environ.get(TMP_ROOT_ENV)
+    return Path(override) if override else WORKTREE_ROOT / 'build'
 
 FIELDS = {
     'bodyShader': 'Shader', 'bodyAlpha': '100', 'height': '0.00',
@@ -134,7 +145,10 @@ def write_run(root, a, b, gzip_b=False):
 
 class KeybulletVisualTests(unittest.TestCase):
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
+        root = _tmp_root()
+        # 只建 checker 指定的仓内根；不落到 SystemTemp。
+        root.mkdir(parents=True, exist_ok=True)
+        self._tmp = tempfile.TemporaryDirectory(dir=str(root))
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
 
@@ -399,6 +413,338 @@ class KeybulletVisualTests(unittest.TestCase):
         path.write_text('one\ntwo\nthree\n', encoding='utf-8')
         with mock.patch.object(A, 'MAX_LINES', 2):
             self.assertTrue(A.read_log(path)['error'].startswith('lines-over-cap:'))
+
+    # ---- 启动缺证：显式三连才可放行 ---------------------------------------
+    def set_fields(self, line, **values):
+        """按字段名精确替换值；不改行内其他读数，也不新增/删字段。"""
+        parts = line.split(' ')
+        for index, part in enumerate(parts):
+            name, sep, _ = part.partition('=')
+            if sep and name in values:
+                parts[index] = name + '=' + str(values[name])
+        return ' '.join(parts)
+
+    def startup(self, line):
+        return self.set_fields(line, clip='-', clipFrame='-', playing='-')
+
+    def pending_b_row(self, b):
+        """把 B 首条 request 行（实际 tc=2010）挪到 tc=2050 并改成显式三连。
+
+        A 该刻的 request 样本才是 formState=3；tc=2010 时 A 仍停在 formState=0。
+        只改这一条，后续具名样本原样保留。
+        """
+        index = self.select_line(b, role='B', guid=GA, wire=2, tc=2010)
+        b[index] = self.set_fields(b[index], tc=2050, frameCount=205,
+                                   clip='-', clipFrame='-', playing='-')
+        moved = self.tokens(b[index])
+        self.assertEqual(moved.get('tc'), '2050')
+        self.assertEqual(moved.get('frameCount'), '205')
+        self.assertEqual((moved.get('clip'), moved.get('clipFrame'),
+                          moved.get('playing')), ('-', '-', '-'))
+        return b
+
+    def tokens(self, line):
+        """把一行拆成精确 name=value token；不做子串匹配，也不受尾空格影响。"""
+        values = {}
+        for part in line.split(' '):
+            name, sep, value = part.partition('=')
+            if sep:
+                values[name] = value
+        return values
+
+    def select_lines(self, lines, **exact):
+        wanted = {name: str(value) for name, value in exact.items()}
+        return [index for index, line in enumerate(lines)
+                if all(self.tokens(line).get(name) == value
+                       for name, value in wanted.items())]
+
+    def select_line(self, lines, **exact):
+        """精确 token 必须唯一命中；0 或 >1 都说明测试输入写错。"""
+        hits = self.select_lines(lines, **exact)
+        self.assertEqual(len(hits), 1, (exact, hits))
+        return hits[0]
+
+    def test_explicit_startup_triple_both_ends_is_kept_as_diagnostic(self):
+        # 两端同时给出显式 clip=- clipFrame=- playing=-：不是合格相位样本，也不是坏值。
+        # A 取 formState=0 的起始行；formState=3 的行归 test_a_form3_unknown_playing_is_always_blocked。
+        a, b = build()
+        a = [self.startup(line) if (' tc=1000 ' in line and ' wire=1 ' in line) else line
+             for line in a]
+        b = [self.startup(line) if (' tc=1010 ' in line and ' wire=1 ' in line) else line
+             for line in b]
+        write_run(self.root, a, b)
+        result = A.analyze(self.root)
+        self.assertEqual(result['status'], 'passed', self.detail(result))
+        self.assertIn('startupMissing', result)
+        startup = result.get('startupMissing') or []
+        self.assertEqual(len(startup), 2, startup)
+        self.assertEqual({item['source'] for item in startup}, {'A', 'B'})
+        self.assertEqual({item['wire'] for item in startup}, {1})
+        for item in startup:
+            for name in ('source', 'ordinal', 'guid', 'inst', 'wire', 'tc'):
+                self.assertIn(name, item)
+        # 豁免行仍完整留在 manifest 里，不删行、不补 0。
+        self.assertTrue(any(row['fields'].get('playing') == '-'
+                            for row in result['manifest']['rows']))
+
+    def test_startup_triple_after_named_clip_is_blocked(self):
+        # 同一 (guid, inst) 先出现具名 clip，之后再 playing=- 是缺证，不是「尚未播放」。
+        a, b = build()
+        b = [self.startup(line) if (' tc=2060 ' in line and ' wire=2 ' in line) else line
+             for line in b]
+        write_run(self.root, a, b)
+        result = A.analyze(self.root)
+        self.assertEqual(result['status'], 'blocked', self.detail(result))
+        self.assertIn('startupRejected', result)
+        rejected = result.get('startupRejected') or []
+        self.assertTrue(any(item['reason'] == 'after-named-clip'
+                            and item['source'] == 'B' for item in rejected), rejected)
+        self.assertFalse(any(item.get('source') == 'B'
+                             for item in result.get('startupMissing') or []))
+        self.assertTrue(any(item.endswith(':playing') for item in result['errors']))
+
+    # ---- 已观测 playing=1 之后的三连未知：不得再当「尚未播放」 -----------------
+    def observed_playing_then_startup(self, lines, side, guid, inst, first_tc, wire=1):
+        """同一 (side, guid, inst) 先给一行 playing=1，再在其后插显式三连未知。
+
+        两行都插在该实例首条具名 VIS 之前，前置行的 clip 仍是 '-'，所以不设置
+        clip_seen；能拒收后一行的本端历史只能是 playing_seen。
+        """
+        index = self.select_line(lines, role=side, guid=guid, inst=inst,
+                                 wire=wire, tc=first_tc)
+        original = lines[index]
+        self.assertEqual(self.tokens(original).get('clip'), 'idle')
+        before = vis(side, guid, inst, wire, 100, clip='-', clipFrame='0',
+                     playing=1, formState=0)
+        triple = self.startup(vis(side, guid, inst, wire, 200, formState=0))
+        lines[index:index] = [before, triple]
+        seen = self.tokens(before)
+        self.assertEqual((seen.get('tc'), seen.get('frameCount'), seen.get('clip'),
+                          seen.get('clipFrame'), seen.get('playing'),
+                          seen.get('formState')), ('100', '10', '-', '0', '1', '0'))
+        blocked = self.tokens(triple)
+        self.assertEqual((blocked.get('tc'), blocked.get('clip'), blocked.get('clipFrame'),
+                          blocked.get('playing')), ('200', '-', '-', '-'))
+        # 只换值，不增删字段：字段形状（name 集合与个数）与原有 VIS 行一致。
+        self.assertEqual(len(blocked), len(self.tokens(original)))
+        self.assertEqual(set(blocked), set(self.tokens(original)))
+        # 两行都唯一命中，且仍在首条具名 VIS 之前。
+        self.assertEqual(self.select_lines(lines, role=side, guid=guid, inst=inst,
+                                           wire=wire, tc=200), [index + 1])
+        self.assertEqual(self.select_lines(lines, role=side, guid=guid, inst=inst,
+                                           wire=wire, tc=first_tc), [index + 2])
+        return lines
+
+    def test_a_startup_triple_after_observed_playing_is_blocked(self):
+        # A 端先真实观测到 playing=1（clip 仍未知），随后 tc=200 的显式三连未知
+        # 不是「尚未播放」，而是 after-playing；后段完整具名样本原样保留。
+        a, b = build()
+        a = self.observed_playing_then_startup(a, 'A', GA, 11, 1000)
+        write_run(self.root, a, b)
+        result = A.analyze(self.root)
+        self.assertEqual(result['status'], 'blocked', self.detail(result))
+        rejected = result.get('startupRejected') or []
+        after_playing = [item for item in rejected if item['reason'] == 'after-playing']
+        # 本端实例历史不外溢：同 wire 的另一实例与 B 侧都不出现 after-playing。
+        self.assertEqual([(item['source'], item['inst'], item['tc'])
+                          for item in after_playing], [('A', 11, 200)])
+        target = after_playing[0]
+        self.assertEqual((target['guid'], target['inst'], target['tc'], target['reason']),
+                         (GA, 11, 200, 'after-playing'))
+        for name in ('source', 'ordinal', 'guid', 'inst', 'wire', 'tc', 'role', 'reason'):
+            self.assertIn(name, target)
+        self.assertFalse(any(item['source'] == 'A' and item['inst'] == 11
+                             and item['tc'] == 200
+                             for item in result.get('startupMissing') or []))
+        self.assertTrue(any(item.endswith(':playing') for item in result['errors']))
+
+    def test_b_startup_triple_after_observed_playing_is_blocked(self):
+        # 同一判据在 B 端显式 pending 前也成立：先 playing=1，后三连未知即拒收。
+        a, b = build()
+        b = self.observed_playing_then_startup(b, 'B', GA, 111, 1010)
+        write_run(self.root, a, b)
+        result = A.analyze(self.root)
+        self.assertEqual(result['status'], 'blocked', self.detail(result))
+        rejected = result.get('startupRejected') or []
+        after_playing = [item for item in rejected if item['reason'] == 'after-playing']
+        self.assertEqual([(item['source'], item['inst'], item['tc'])
+                          for item in after_playing], [('B', 111, 200)])
+        target = after_playing[0]
+        self.assertEqual((target['guid'], target['inst'], target['tc'], target['reason']),
+                         (GA, 111, 200, 'after-playing'))
+        for name in ('source', 'ordinal', 'guid', 'inst', 'wire', 'tc', 'role', 'reason'):
+            self.assertIn(name, target)
+        self.assertFalse(any(item['source'] == 'B' and item['inst'] == 111
+                             and item['tc'] == 200
+                             for item in result.get('startupMissing') or []))
+        self.assertTrue(any(item.endswith(':playing') for item in result['errors']))
+
+    def test_missing_playing_field_is_still_blocked(self):
+        # 整字段缺失不是显式 sentinel：不许借启动豁免洗过去。
+        a, b = build()
+        b = [line.replace(' playing=1', '') for line in b]
+        write_run(self.root, a, b)
+        result = A.analyze(self.root)
+        self.assertEqual(result['status'], 'blocked', self.detail(result))
+        self.assertTrue(any(item.endswith(':playing') for item in result['errors']))
+
+    def test_invalid_playing_value_is_still_blocked(self):
+        for value in ('raw', 'nan', '2'):
+            with self.subTest(value=value):
+                a, b = build()
+                b = [self.set_fields(line, playing=value) for line in b]
+                write_run(self.root, a, b)
+                result = A.analyze(self.root)
+                self.assertEqual(result['status'], 'blocked', self.detail(result))
+
+    def test_named_clip_with_unknown_playing_is_still_blocked(self):
+        # 具名 clip 却 playing 未知：三连不成立，全局 blocked。
+        a, b = build()
+        b = [self.set_fields(line, playing='-') for line in b]
+        write_run(self.root, a, b)
+        result = A.analyze(self.root)
+        self.assertEqual(result['status'], 'blocked', self.detail(result))
+        self.assertTrue(any(item.endswith(':playing') for item in result['errors']))
+
+    def test_a_form3_unknown_playing_is_always_blocked(self):
+        # A 的 formState=3 上 playing 未知 = 相位内缺证，永远拒收。
+        # 取 GA/wire2 的首条 request 样本 tc=2000：该 (guid, inst) 之前没有具名 clip，
+        # 所以拒收原因只能是 a-formstate3，而不是 after-named-clip。
+        a, b = build()
+        index = self.select_line(a, role='A', guid=GA, wire=2, tc=2000)
+        a[index] = self.set_fields(a[index], formState=3, clip='-', clipFrame='-', playing='-')
+        selected = self.tokens(a[index])
+        self.assertEqual(selected.get('formState'), '3')
+        self.assertEqual((selected.get('clip'), selected.get('clipFrame'),
+                          selected.get('playing')), ('-', '-', '-'))
+        write_run(self.root, a, b)
+        result = A.analyze(self.root)
+        self.assertEqual(result['status'], 'blocked', self.detail(result))
+        rejected = result.get('startupRejected') or []
+        self.assertTrue(any(item['source'] == 'A' and item['reason'] == 'a-formstate3'
+                            for item in rejected), rejected)
+        self.assertTrue(any(item.endswith(':playing') for item in result['errors']))
+
+    def test_b_pending_inside_live_a_form3_is_blocked_and_not_washed(self):
+        # B 显式 pending 落在 A 实际 form3 连续段内：稍后有好样本也不能洗绿。
+        # B 首条 request 实际 tc=2010；挪到 2050 后 A 该刻确为 formState=3、playing=1，
+        # 且此前 (guid, inst) 没有具名 clip，不会被 after-named-clip 抢先拒收。
+        a, b = build()
+        b = self.pending_b_row(b)
+        write_run(self.root, a, b)
+        result = A.analyze(self.root)
+        self.assertEqual(result['status'], 'blocked', self.detail(result))
+        rejected = result.get('startupRejected') or []
+        self.assertTrue(any(item['source'] == 'B' and item['reason'] == 'b-pending-live-form3'
+                            for item in rejected), rejected)
+        self.assertTrue(any(item.endswith(':playing') for item in result['errors']))
+        # 后面的好样本仍在，但 status 没有被洗绿。
+        self.assertTrue(result['phases'])
+
+    def test_b_pending_outside_live_form3_is_only_diagnostic(self):
+        # A 的 request 侧整段不在 form3：B 的 pending 不落在活跃段，只记 diagnostic。
+        a, b = build()
+        b = self.pending_b_row(b)
+        target = self.select_lines(a, role='A', guid=GA, wire=2)
+        self.assertEqual(len(target), 5, target)
+        for index in target:
+            a[index] = self.set_fields(a[index], formState=0)
+        touched = [self.tokens(a[index]).get('formState') for index in target]
+        self.assertEqual(touched, ['0'] * 5, touched)
+        write_run(self.root, a, b)
+        result = A.analyze(self.root)
+        self.assertEqual(result['status'], 'partial', self.detail(result))
+        self.assertTrue(result.get('startupMissing'), result['errors'])
+        self.assertFalse(any(item.get('reason') == 'b-pending-live-form3'
+                             for item in result.get('startupRejected') or []))
+
+    # ---- B wire=-1 是未绑定，不是共同实体 ID ------------------------------
+    def test_unbound_b_rows_are_not_merged_into_one_instance(self):
+        # 两个同 GUID 不同本地 inst 的 B 都 wire=-1，且随后才真实绑定：不许冒冲突。
+        a, b = build()
+        b = list(b) + [vis('B', GA, 912, -1, 2010, phantom=1),
+                       vis('B', GA, 913, -1, 2010, phantom=1)]
+        write_run(self.root, a, b)
+        result = A.analyze(self.root)
+        self.assertEqual(result['status'], 'passed', self.detail(result))
+        self.assertFalse(any(item.startswith('b-identity-wire-multi-inst:')
+                             for item in result['errors']), result['errors'])
+        self.assertIn('unboundClient', result)
+        unbound = result.get('unboundClient') or []
+        self.assertEqual(len(unbound), 2, unbound)
+        self.assertEqual({item['inst'] for item in unbound}, {912, 913})
+        self.assertTrue(all(item['wire'] == -1 for item in unbound))
+        self.assertTrue(all(item['paired'] is False for item in unbound))
+        self.assertTrue(all(name in item for item in unbound
+                            for name in ('source', 'ordinal', 'guid', 'inst', 'wire', 'tc')))
+        # 未绑定个体不进跨端配对（不借用本地 inst 配）。
+        self.assertFalse(any(pair.get('wire') == -1 and pair.get('matched')
+                             for pair in result['pairs']))
+        self.assertEqual(result['summary']['clientUnboundInstances'], 2)
+
+    def test_unbound_b_row_is_not_treated_as_wire_zero(self):
+        # wire=-1 不许当 0；0 是合法真实 wire，两者不能合并。
+        a, b = build(wire_zero=True)
+        b = list(b) + [vis('B', GB, 922, -1, 1010, phantom=0)]
+        write_run(self.root, a, b)
+        result = A.analyze(self.root)
+        self.assertEqual(result['status'], 'passed', self.detail(result))
+        # 身份 wire 只在 parse 的行上；manifest 的 vis.fields 里没有 wire 这个键，
+        # 不能拿 fields 冒充身份证据。
+        parsed_b = A.parse('B', b)['rows']
+        by_ordinal = {row['ordinal']: row for row in parsed_b}
+        wire0_rows = [row for row in parsed_b
+                      if row['guid'] == GB and row['wire'] == 0]
+        self.assertTrue(wire0_rows, [(row['guid'], row['wire']) for row in parsed_b])
+        # 真实 wire0 配对确实发生：顶层 pair['wire']==0 且全部 matched。
+        wire0_pairs = [pair for pair in result['pairs']
+                       if pair.get('group') == 'request' and pair.get('guid') == GB
+                       and pair.get('wire') == 0]
+        self.assertTrue(wire0_pairs, [(pair.get('group'), pair.get('guid'),
+                                       pair.get('wire'), pair.get('matched'))
+                                      for pair in result['pairs']])
+        self.assertTrue(all(pair['matched'] is True for pair in wire0_pairs))
+        # clientOrdinal 必须回到真实 B 行，且那行本身 wire==0：不是借用本地 inst。
+        for pair in wire0_pairs:
+            client = by_ordinal[pair['clientOrdinal']]
+            self.assertEqual(client['wire'], 0)
+            self.assertEqual(client['guid'], GB)
+            self.assertEqual(client['tc'], pair['clientTc'])
+            self.assertEqual(client['inst'], 122)
+        unbound = result.get('unboundClient') or []
+        self.assertEqual(len(unbound), 1, unbound)
+        item = unbound[0]
+        self.assertEqual(item['source'], 'B')
+        self.assertEqual(item['guid'], GB)
+        self.assertEqual(item['inst'], 922)
+        self.assertEqual(item['wire'], -1)
+        self.assertEqual(item['tc'], 1010)
+        self.assertIs(item['paired'], False)
+        self.assertEqual(result['summary']['clientUnboundInstances'], 1)
+        self.assertFalse(any(item.startswith('b-identity-wire-multi-inst:')
+                             for item in result['errors']), result['errors'])
+        self.assertFalse(any(pair.get('wire') == -1 and pair.get('matched')
+                             for pair in result['pairs']))
+
+    def test_wire_zero_multi_instance_is_still_blocked(self):
+        a, b = build(wire_zero=True)
+        b = list(b) + [vis('B', GB, 923, 0, 1010, phantom=0)]
+        write_run(self.root, a, b)
+        result = A.analyze(self.root)
+        self.assertEqual(result['status'], 'blocked', self.detail(result))
+        self.assertTrue(any(item.startswith('b-identity-wire-multi-inst:' + GB + ':0')
+                            for item in result['errors']), result['errors'])
+
+    def test_unbound_b_without_real_pairing_never_passes(self):
+        # 只有未知 B、没有真实对应：最多 partial，绝不 passed。
+        a, _ = build()
+        b = ['KEYBULLET-VIS-ARM role=B env=1 guidA=1 guidB=1 form=1 on=1 tc=1',
+             vis('B', GA, 912, -1, 3010, phantom=1)]
+        write_run(self.root, a, b)
+        result = A.analyze(self.root)
+        self.assertNotEqual(result['status'], 'passed', self.detail(result))
+        self.assertIn(result['status'], ('blocked', 'partial'), self.detail(result))
+        self.assertTrue(result.get('unboundClient'))
 
     # ---- fresh out ---------------------------------------------------------
     def test_existing_out_path_is_refused(self):
