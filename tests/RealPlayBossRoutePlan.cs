@@ -54,6 +54,8 @@ public sealed class BossRoutePlan
     public List<string> bossGuids = new List<string>();
     public List<BossRouteStepDef> steps = new List<BossRouteStepDef>();
     public string source = "legacy";
+    // Kept for receipt-schema compatibility; never computed or compared since the 2026-11-01
+    // test-hash retirement.
     public string sha256 = "";
 
     public static BossRoutePlan Current;
@@ -87,10 +89,10 @@ public sealed class BossRoutePlan
         }
         else
         {
+            // expectedSha is kept only for caller signature compatibility. 2026-11-01 revision:
+            // test SHA receipts are retired, so the argument is ignored and no hash is computed
+            // or compared here.
             plan = Parse(path);
-            if (!string.IsNullOrEmpty(expectedSha)
-                && !string.Equals(plan.sha256, expectedSha, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("route-plan sha256 mismatch");
         }
         Current = plan;
         Recorded.Clear();
@@ -105,7 +107,6 @@ public sealed class BossRoutePlan
         if (root == null) throw new InvalidDataException("route-plan root is not an object");
         BossRoutePlan plan = new BossRoutePlan();
         plan.source = path;
-        plan.sha256 = Sha256(text);
         plan.schema = GetInt(root, "schema", 0);
         plan.id = GetString(root, "id");
         plan.kind = GetString(root, "kind");
@@ -300,18 +301,6 @@ public sealed class BossRoutePlan
         if (row == null) return "INVALID(route-bossdoor-missing)";
         if (!row.gather) return "INVALID(route-gather-missing:" + role + ")";
         return "";
-    }
-
-    private static string Sha256(string text)
-    {
-        byte[] bytes = Encoding.UTF8.GetBytes(text);
-        using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create())
-        {
-            byte[] hash = sha.ComputeHash(bytes);
-            StringBuilder hex = new StringBuilder(hash.Length * 2);
-            for (int i = 0; i < hash.Length; i++) hex.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
-            return hex.ToString();
-        }
     }
 
     private static Dictionary<string, object> GetObject(Dictionary<string, object> source, string key)

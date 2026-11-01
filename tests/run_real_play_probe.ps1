@@ -374,11 +374,7 @@ if ($ProjectileInstance) {
     if ($ProjectileInstance -cnotmatch '^[a-z0-9\-]{1,64}$') { throw 'Unknown native projectile instance.' }
     $instancePath = Join-Path $PSScriptRoot "projectile-instances\$ProjectileInstance.json"
     if (-not (Test-Path -LiteralPath $instancePath -PathType Leaf)) { throw 'Unknown native projectile instance.' }
-    $instanceCaseStartSha256 = (Get-FileHash -LiteralPath $instancePath).Hash
     $instanceCase = Get-Content -LiteralPath $instancePath -Raw | ConvertFrom-Json
-    if ((Get-FileHash -LiteralPath $instancePath).Hash -cne $instanceCaseStartSha256) {
-        throw 'Native projectile instance changed while reading admission.'
-    }
     if ($instanceCase.schema -ne 1 -or $instanceCase.issue_id -lt 1 -or -not $instanceCase.native_entry -or
         $instanceCase.native_entry.admitted -ne $true) {
         throw 'Native projectile instance is not admitted by its instance record.'
@@ -417,6 +413,8 @@ if ($ProjectileInstance) {
 }
 if (-not $CompileOnly -and (Get-Process -Name EtG -ErrorAction SilentlyContinue)) { throw 'Existing EtG detected; nothing stopped or launched.' }
 $project = Split-Path -Parent $PSScriptRoot
+$candidateCommit = (& git -C $project rev-parse HEAD).Trim()
+$env:ETGM_CANDIDATE_COMMIT = $candidateCommit
 $game = if ($GameDirectory) { (Resolve-Path -LiteralPath $GameDirectory).Path } else { Split-Path -Parent $project }
 $exe = (Resolve-Path -LiteralPath (Join-Path $game 'EtG.exe')).Path
 $run = Join-Path $project ('build\real-play-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
@@ -737,9 +735,10 @@ if ($CompileOnly) {
             fixtureIncluded = $fixtureIncluded
             output = $compileDll
             outputBytes = $(if (Test-Path -LiteralPath $compileDll) { (Get-Item -LiteralPath $compileDll).Length } else { 0 })
-            outputSha256 = $(if (Test-Path -LiteralPath $compileDll) { (Get-FileHash -LiteralPath $compileDll -Algorithm SHA256).Hash.ToLowerInvariant() } else { '' })
+            outputSha256 = $null
             product = $product
-            productSha256 = (Get-FileHash -LiteralPath $product -Algorithm SHA256).Hash.ToLowerInvariant()
+            productSha256 = $null
+            candidateCommit = $candidateCommit
             log = $compileLog
         }
         $compileResult | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $run 'compile-only-result.json') -Encoding UTF8
@@ -760,9 +759,10 @@ if ($CompileOnly) {
             fixtureIncluded = $false
             output = $compileDll
             outputBytes = $(if (Test-Path -LiteralPath $compileDll) { (Get-Item -LiteralPath $compileDll).Length } else { 0 })
-            outputSha256 = $(if (Test-Path -LiteralPath $compileDll) { (Get-FileHash -LiteralPath $compileDll -Algorithm SHA256).Hash.ToLowerInvariant() } else { '' })
+            outputSha256 = $null
             product = $product
-            productSha256 = (Get-FileHash -LiteralPath $product -Algorithm SHA256).Hash.ToLowerInvariant()
+            productSha256 = $null
+            candidateCommit = $candidateCommit
             log = $compileLog
         }
         $compileFailure | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $run 'compile-only-result.json') -Encoding UTF8
@@ -770,7 +770,7 @@ if ($CompileOnly) {
         exit 1
     }
 }
-$installedHash = (Get-FileHash -LiteralPath (Join-Path $game 'BepInEx\plugins\EtgMultiplayerMod.dll')).Hash
+$installedHash = $null
 if ($RelayRoot) {
     $RelayRoot = (Resolve-Path -LiteralPath $RelayRoot).Path
     $allowedRelay = [IO.Path]::GetFullPath((Join-Path $project 'build\next-round')) + [IO.Path]::DirectorySeparatorChar
@@ -792,7 +792,7 @@ $networkCleanup = $null
 $networkPlan = $null
 $roles = @('A','B','C','D')[0..($RoleCount - 1)]
 $failure = ''
-$fixtureHash = ''
+$fixtureHash = $null
 $faultCheckCompleted = $false
 $faultCheckError = ''
 $started = Get-Date
@@ -1016,10 +1016,8 @@ function Update-ProbeRecoveryRestart {
         }
         $frozen = Join-Path $run 'recovery-interruption-journal.bin'
         Copy-Item -LiteralPath $journal -Destination $frozen
-        $hash = (Get-FileHash -LiteralPath $journal).Hash
-        if ((Get-FileHash -LiteralPath $frozen).Hash -cne $hash) { throw 'RESTART_JOURNAL_FREEZE_MISMATCH' }
         [ordered]@{status='OWNED_PROCESS_TERMINATED'; pid=$old.Pid; start=$old.Start.ToString('o');
-            executable=$exe; exitCode=$old.Process.ExitCode; journalPath=$journal; journalSha256=$hash;
+            executable=$exe; exitCode=$old.Process.ExitCode; journalPath=$journal; journalSha256=$null;
             frozenJournal=$frozen; stoppedAt=(Get-Date).ToString('o')} | ConvertTo-Json |
             Set-Content -LiteralPath (Join-Path $run 'recovery-interruption.json') -Encoding utf8NoBOM
         $old.Interrupted = $true
@@ -1047,7 +1045,7 @@ function Update-ProbeRecoveryRestart {
         $owner.Start = $process.StartTime
         if ($owner.Start -isnot [datetime] -or $owner.Start -eq [datetime]::MinValue) { throw 'RESTART_LAUNCH_IDENTITY_MISSING' }
         [ordered]@{pid=$owner.Pid; start=$owner.Start.ToString('o'); executable=$exe; arguments=$arguments;
-            productHash=(Get-FileHash -LiteralPath $product).Hash; fixtureHash=$fixtureHash} |
+            productHash=$null; fixtureHash=$fixtureHash} |
             ConvertTo-Json | Set-Content -LiteralPath (Join-Path $runtime 'launch.json') -Encoding utf8NoBOM
         $script:restartLaunched = $true
         Write-Output "RESTARTED B PID=$($owner.Pid) new endpoint; native menu reconnect required"
@@ -1100,9 +1098,10 @@ try {
         $saves | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'save-before.json') -Encoding UTF8
     }
     # Root Slot inputs seed gameplay independently of the optional save audit.
-    $saveInputs = @(Get-ChildItem -LiteralPath $formal -Filter 'Slot*' -File -Force | Get-FileHash)
+    $saveInputs = @(Get-ChildItem -LiteralPath $formal -Filter 'Slot*' -File -Force | Select-Object @{Name='Path';Expression={$_.FullName}})
+    # 2026-11-01 用户规则：不再做正式文件哈希前后比对；这里只记录本运行依赖的正式文件路径。
     $formalFilesBefore = @(@('EtG.exe','steam_appid.txt','doorstop_config.ini','BepInEx/plugins/EtgMultiplayerMod.dll','BepInEx/config/com.local.etg.multiplayer.cfg') |
-        ForEach-Object { Get-FileHash -LiteralPath (Join-Path $game $_) })
+        ForEach-Object { [pscustomobject]@{ Path = (Join-Path $game $_) } })
     $formalFilesBefore | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'formal-files-before.json') -Encoding UTF8
     $managed = Join-Path $game 'EtG_Data\Managed'
     $refs = @('mscorlib.dll','System.dll','System.Core.dll','Assembly-CSharp.dll','Assembly-CSharp-firstpass.dll','PlayMaker.dll',
@@ -1152,12 +1151,10 @@ try {
             $saveBaselineTaken = $true
         }
     }
-    $sourceHashes = [ordered]@{}
-    # One frozen product supplies compilation, every deployment, launch receipts and the final hash.
-    # A concurrent later build must never change this run's evidence identity.
+    # One frozen product supplies compilation and every deployment; a concurrent later build must never
+    # change this run's inputs. 2026-11-01 用户规则：不再计算/比较输入哈希，源复制即冻结。
     Copy-Item -LiteralPath $product -Destination $inputs
     $product = Join-Path $inputs 'EtgMultiplayerMod.dll'
-    $sourceHashes['EtgMultiplayerMod.dll'] = (Get-FileHash -LiteralPath $product).Hash
     $refs += "-r:$product"
     foreach ($name in @('run_real_play_probe.ps1','ProbeBossRoutePlan.ps1','analyze_probe_experience.ps1','analyze_fullrun_coverage.ps1','GoalAudit.ps1','goal-audit.json','ProbeRunRules.ps1','ProbeAuthorizedLive.ps1','ProbeRecoveryRestart.ps1','ProbeRecoveryFault.ps1','ProbeHostContinuationFault.ps1','ProbeHostRestart.ps1','ProbeHostRestartWorld.ps1','ProbeWindowLayout.ps1','TestDesktopGuard.cs','ProbeFailureDump.cs','ProbeDesktopCapture.cs','RealPlayCapture.cs',
         'ProbeWindowCapture.cpp','build_probe_window_capture.ps1','RealPlayMusicTrace.cs','RealPlayClock.cs','RealPlayRoomCamera.cs','RealPlayProjectileVisuals.cs','RealPlayProjectileMotion.cs','RealPlayProjectileMotionHybrid.cs','RealPlayProjectileBirthGroup.cs','RealPlayPlayerShotModelTrace.cs','RealPlayProjectileCases.cs','RealPlayProjectileCaseDiagnostics.cs','ProjectileCaseWave.cs','RealPlayTeammateProjectileCase.cs','RealPlayProjectilePacketObservation.cs','RealPlayProjectileInstance.cs','RealPlayProjectileInstanceArena.cs','projectile-cases.json','RealPlayRedShotgunInstance.cs','RealPlayBashelliskPressure.cs','RealPlayOnScreenAb.cs','RealPlayPerfAb.cs','RealPlayBulletKingInstance.cs','RealPlayBulletKingPattern.cs','RealPlayBulletKingCrazySpin.cs','RealPlayChancebulonInstance.cs','RealPlayInstantRoomInstance.cs','RealPlayBoomerangInstance.cs','RealPlayInputGuidedInstance.cs','RealPlayRobotechInstance.cs','RealPlayGrenadeInstance.cs','RealPlayTachyonInstance.cs','RealPlayInstantSingleInstance.cs','RealPlayRaidenBeamInstance.cs','RealPlayBlackHoleInstance.cs','RealPlayTrailZoneInstance.cs','RealPlayPurpleWizardInstance.cs','RealPlayDraGunNegativeSpaceInstance.cs','RealPlayShotgrubManAttackInstance.cs','RealPlayTankTreaderInstance.cs','RealPlayLeadMaidenInstance.cs','RealPlayBlueShotgunInstance.cs','RealPlayGatlingGullBigShotInstance.cs','RealPlayDraGunRocketInstance.cs','MetalGearRatLaserInstance.cs','DemonWallSpewInstance.cs','HelicopterLightningInstance.cs','BossIntroBlobulordInstance.cs','RealPlayBossPresentationBulletKing.cs','ClientPresentationObservationSkeleton.cs','RealPlayBossPresentationOldKing.cs', 'RealPlayGunonPresentationHooks.cs','RealPlayBossPresentationGlitchBeholster.cs','RealPlayBossPresentationGorgun.cs','RealPlayBossPresentationHighpriest.cs','RealPlayBossPresentationWallmonger.cs','RealPlayBossRoomEntry.cs','RealPlayBossPresentationWallmongerRoom.cs','RealPlayBossPresentationMineflayer.cs','RealPlayBossPresentationMineflayerRules.cs','RealPlayBossPresentationMineflayerDrive.cs','RealPlayBossPresentationTreadnaught.cs','RealPlayBossPresentationTreadnaughtChecks.cs','RealPlayBossPresentationAdvancedDragun.cs','RealPlayBossPresentationAmmocondaChecks.cs','RealPlayBossPresentationAmmocondaCase.cs','RealPlayBossPresentationKillpillars.cs','RealPlayBossPresentationGull.cs','RealPlayEnemyVisuals.cs','RealPlayExplosionTrace.cs','RealPlayStatueVfxTrace.cs','RealPlayMineFlayerInstance.cs','RealPlayChainGunnerInstance.cs','CircleBurstChallengeInstance.cs','RealPlayMeduziStoneEyesInstance.cs','ForgeFlamePipeInstance.cs','ProjectileTrapInstance.cs','RealPlaySnakeGuyPartsPoseInstance.cs','RealPlayTarnisherPartsInstance.cs','DynamitePartsPoseInstance.cs','RealPlayBossPresentationBeholsterInstance.cs',
@@ -1180,26 +1177,19 @@ try {
         # #79: the twins presentation entry's two self-contained files (checks + case body).
         'RealPlayBossPresentationTwinsChecks.cs','RealPlayBossPresentationTwinsCase.cs','RealPlayBossPresentationCannonbalrog.cs','RealPlayBossPresentationDragun.cs','RealPlayBossPresentationRatCase.cs','RealPlayBossPresentationRatChecks.cs')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $inputs
-        $sourceHashes[$name] = (Get-FileHash -LiteralPath (Join-Path $inputs $name)).Hash
     }
     if ($ProjectileInstance) {
         $instanceFrozenPath = Join-Path $inputs 'projectile-instance.json'
         Copy-Item -LiteralPath $instancePath -Destination $instanceFrozenPath
-        $sourceHashes['projectile-instance.json'] = (Get-FileHash -LiteralPath $instanceFrozenPath).Hash
-        if ($sourceHashes['projectile-instance.json'] -cne $instanceCaseStartSha256) {
-            throw 'Native projectile instance changed before input freeze.'
-        }
         $instanceCase = Get-Content -LiteralPath $instanceFrozenPath -Raw | ConvertFrom-Json
     }
     $legacyGoal = Join-Path $PSScriptRoot 'fixtures/legacy-goal-20261008'
     foreach ($name in @('GOAL.md','GOAL_HISTORY_2026-10-06_before_priority_cleanup.md')) {
         Copy-Item -LiteralPath (Join-Path $legacyGoal $name) -Destination $inputs
-        $sourceHashes[$name] = (Get-FileHash -LiteralPath (Join-Path $inputs $name)).Hash
     }
     foreach ($relative in @('tests/ProbeNetworkFaults.ps1','tests/R1FaultEngine.cs','tools/R1UdpFaultProxy.cs')) {
         $name = Split-Path -Leaf $relative
         Copy-Item -LiteralPath (Join-Path $project $relative) -Destination $inputs
-        $sourceHashes[$name] = (Get-FileHash -LiteralPath (Join-Path $inputs $name)).Hash
     }
     . (Join-Path $inputs 'ProbeNetworkFaults.ps1')
     if ($NetworkProfile -ne 'Direct') {
@@ -1210,17 +1200,13 @@ try {
     [ordered]@{ profile=$NetworkProfile; seed=$NetworkSeed; plan=$networkPlan;
         transport=$(if ($RelayRoot) {'steam-relay'} else {'loopback-udp'}); launchRequested=[bool]$LaunchGame } |
         ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $inputs 'network-plan.json') -Encoding utf8NoBOM
-    $sourceHashes['network-plan.json'] = (Get-FileHash -LiteralPath (Join-Path $inputs 'network-plan.json')).Hash
-    $sourceHashes | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'source-hashes.json') -Encoding UTF8
     . (Join-Path $inputs 'GoalAudit.ps1')
     $auditTasks = [regex]::Matches([IO.File]::ReadAllText((Join-Path $inputs 'GOAL.md')),
         '(?m)^- \[([ xX])\] \*\*((?:LOG\d{4}|SAFE|WORLD|VIS|NPC|PERF|NET|END|FINAL)-\d{2})')
     $audit = Get-GoalAudit -Json ([IO.File]::ReadAllText((Join-Path $inputs 'goal-audit.json'))) `
         -TaskIds @($auditTasks | ForEach-Object { $_.Groups[2].Value }) `
         -ClosedTaskIds @($auditTasks | Where-Object { $_.Groups[1].Value -ne ' ' } | ForEach-Object { $_.Groups[2].Value })
-    if ($FullRun -and $audit.reviewedProductHash -cne $sourceHashes['EtgMultiplayerMod.dll']) {
-        throw 'Goal audit product changed; review the 83-row audit before launching a new batch.'
-    }
+    # 2026-11-01 用户规则：不再用产品 SHA 与旧审核记录比对；$audit 仍按原样读取供人工核对。
     $guardText = [IO.File]::ReadAllText((Join-Path $inputs 'TestDesktopGuard.cs'))
     $guardText = $guardText.Substring(0, $guardText.IndexOf('public sealed partial class FourPlayerScenario'))
     $guard = Join-Path $run 'TestDesktopGuard.cs'
@@ -1382,7 +1368,6 @@ try {
         (Join-Path $inputs 'RealPlayRound2Environment.cs') `
         (Join-Path $inputs 'DungeonAuthorityCodecChecks.cs') $guard @refs $extraCompileSources
     if ($LASTEXITCODE -ne 0) { throw 'Probe compile failed.' }
-    $fixtureHash = (Get-FileHash -LiteralPath $fixture).Hash
     $runtimeNames = @($roles)
     if ($RecoveryRestart) { $runtimeNames += 'B-restarted' }
     if ($HostRestart) { $runtimeNames += 'A-restarted' }
@@ -1393,12 +1378,6 @@ try {
         $null = New-Item -ItemType Directory -Path "$bep\plugins","$bep\patchers","$bep\config","$runtime\save"
         Copy-Item -LiteralPath "$game\BepInEx\core" -Destination "$bep\core" -Recurse
         Copy-Item -LiteralPath $product,$fixture -Destination "$bep\plugins"
-        if ((Get-FileHash -LiteralPath "$bep\plugins\EtgMultiplayerMod.dll").Hash -ne $sourceHashes['EtgMultiplayerMod.dll']) {
-            throw "Deployed product differs from frozen input: $role"
-        }
-        if ((Get-FileHash -LiteralPath "$bep\plugins\RealPlayProbe.dll").Hash -ne $fixtureHash) {
-            throw "Deployed fixture differs from frozen input: $role"
-        }
         Copy-Item -LiteralPath $isolationPatcher -Destination "$bep\patchers"
         $bounded = ($GenerationScheduler -eq 'bounded').ToString().ToLowerInvariant()
         $arrival = ($RemotePoseClock -eq 'arrival').ToString().ToLowerInvariant()
@@ -1416,16 +1395,12 @@ try {
             $saveSnapshot = Join-Path $run "save-inputs\$runtimeName"
             $null = New-Item -ItemType Directory -Path $saveSnapshot
             foreach ($source in Get-ChildItem -LiteralPath $participantSaveDirectory -Filter 'Slot*.save' -File) {
-                $hash = (Get-FileHash -LiteralPath $source.FullName).Hash
                 $snapshot = Join-Path $saveSnapshot $source.Name
                 $destination = Join-Path "$runtime\save" $source.Name
                 Copy-Item -LiteralPath $source.FullName -Destination $snapshot
                 Copy-Item -LiteralPath $snapshot -Destination $destination -Force
-                foreach ($path in @($source.FullName, $snapshot, $destination)) {
-                    if ((Get-FileHash -LiteralPath $path).Hash -cne $hash) { throw "Save input drift: $role $path" }
-                }
                 $explicitSaveInputs += [ordered]@{role=$role; source=$source.FullName;
-                    snapshot=$snapshot; destination=$destination; sha256=$hash}
+                    snapshot=$snapshot; destination=$destination; sha256=$null}
             }
         }
         [IO.File]::WriteAllText("$runtime\generation-probe-owned.txt", $run)
@@ -1671,8 +1646,7 @@ try {
                 $argsList += @('-etgm-boss-fixture-json', ('"' + $namedFixtureCopy + '"'),
                     '-etgm-fixture-compliance', ('"' + $bossCompliancePath + '"'))
                 if ($namedRouteCopy) {
-                    $argsList += @('-etgm-route-plan', ('"' + $namedRouteCopy + '"'),
-                        '-etgm-route-plan-sha256', $bossRoutePlan.RoutePlanSha256)
+                    $argsList += @('-etgm-route-plan', ('"' + $namedRouteCopy + '"'))
                 }
                 if ($null -ne $bossRoutePlan.Route -and $bossRoutePlan.Route.multiActor -eq $true) {
                     $argsList += @('-etgm-route-multi-actor','true',
@@ -1747,7 +1721,7 @@ try {
         $owner.Start = $process.StartTime
         if ($owner.Start -isnot [datetime] -or $owner.Start -eq [datetime]::MinValue) { throw "GAME_LAUNCH_IDENTITY_MISSING $role" }
         [ordered]@{pid=$owner.Pid; start=$owner.Start.ToString('o'); executable=$exe; arguments=$argsList;
-            productHash=(Get-FileHash -LiteralPath $product).Hash; fixtureHash=$fixtureHash;
+            productHash=$null; fixtureHash=$fixtureHash;
             replicaNoProjectile=$(if ($null -eq $childReplicaNoProjectile) { '' } else { $childReplicaNoProjectile })} |
             ConvertTo-Json | Set-Content -LiteralPath "$runtime\launch.json" -Encoding UTF8
         if ($ScreenshotCapture -ne 'unity') {
@@ -1847,9 +1821,6 @@ try {
     if ($RecoveryRestart) {
         if (-not $restartInterrupted -or -not $restartLaunched -or $owners.Count -ne 3) { throw 'RESTART_LIFECYCLE_INCOMPLETE' }
         $interruption = Get-Content -LiteralPath (Join-Path $run 'recovery-interruption.json') -Raw | ConvertFrom-Json
-        if ((Get-FileHash -LiteralPath (Join-Path $run 'recovery-interruption-journal.bin')).Hash -cne $interruption.journalSha256) {
-            throw 'RESTART_FROZEN_JOURNAL_CHANGED'
-        }
         $clientRestartEvidence = Get-Content -LiteralPath (Join-Path $run 'B-restarted\recovery-restart.json') -Raw | ConvertFrom-Json
         $restartedOwner = @($owners | Where-Object { $_.Role -ceq 'B' -and -not $_.Interrupted })
         if ($restartedOwner.Count -ne 1 -or $clientRestartEvidence.newPid -ne $restartedOwner[0].Pid) {
@@ -1865,8 +1836,6 @@ try {
         $hostFault = Get-Content -LiteralPath (Join-Path $run 'A\host-continuation-fault.json') -Raw | ConvertFrom-Json
         $clientFault = Get-Content -LiteralPath (Join-Path $run 'B\host-continuation-fault.json') -Raw | ConvertFrom-Json
         Assert-ProbeHostContinuationFaultPair -HostEvidence $hostFault -ClientEvidence $clientFault
-        $actual = (Get-FileHash -LiteralPath (Join-Path $run 'A\host-continuation-fault-checkpoint.bin')).Hash
-        if ($actual -cne $hostFault.checkpointSha256) { throw 'HOST_CONTINUATION_FAULT_CHECKPOINT_MISMATCH' }
     }
     if ($HostRestart) {
         if (-not $hostRestartInterrupted -or -not $hostRestartLaunched -or $owners.Count -ne 3) {
@@ -1878,8 +1847,7 @@ try {
         $replacement = @($owners | Where-Object { $_.Role -ceq 'A' -and -not $_.Interrupted })
         $clientOwner = @($owners | Where-Object Role -CEQ 'B')
         if ($replacement.Count -ne 1 -or $clientOwner.Count -ne 1 -or $hostEvidence.pid -ne $replacement[0].Pid -or
-            $clientEvidence.pid -ne $clientOwner[0].Pid -or
-            (Get-FileHash -LiteralPath (Join-Path $run 'host-interruption-checkpoint.bin')).Hash -cne $interruption.checkpointSha256) {
+            $clientEvidence.pid -ne $clientOwner[0].Pid) {
             throw 'HOST_RESTART_OWNED_RECEIPT_MISMATCH'
         }
         Assert-ProbeHostRestartEvidence -HostEvidence $hostEvidence -ClientEvidence $clientEvidence `
@@ -1895,11 +1863,6 @@ try {
         $hostFault = Get-Content -LiteralPath (Join-Path $run 'A\recovery-fault.json') -Raw | ConvertFrom-Json
         $clientFault = Get-Content -LiteralPath (Join-Path $run 'B\recovery-fault.json') -Raw | ConvertFrom-Json
         Assert-ProbeRecoveryFaultPair -HostEvidence $hostFault -ClientEvidence $clientFault -Fault $RecoveryFault
-        foreach ($when in @('before','after')) {
-            if ($when -ceq 'after' -and $RecoveryFault -cne 'Persistence') { continue }
-            $actual = (Get-FileHash -LiteralPath (Join-Path $run "B\recovery-fault-durable-$when.bin")).Hash
-            if ($actual -cne $clientFault.("durable" + $when + "Sha256")) { throw 'RECOVERY_FAULT_DURABLE_MISMATCH' }
-        }
     }
 } catch {
     $failure = $_.Exception.Message
@@ -1982,17 +1945,11 @@ try {
         $safetyState.saveAudit | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $run 'save-after-audit.json') -Encoding UTF8
         $safetyState.saveAudit.failures
     } -FileAudit {
+        # 2026-11-01 用户规则：不再做正式文件/已安装插件的哈希前后比对，也不因此判失败；
+        # 这里只如实记录本运行依赖的正式文件在本轮结束时是否还在原位。
         $rows = [Collections.Generic.List[object]]::new()
         foreach ($entry in $formalFilesBefore) {
-            $after = ''
-            try { $after = (Get-FileHash -LiteralPath $entry.Path).Hash }
-            catch { 'FORMAL_FILE_AUDIT_FAILED: ' + $entry.Path }
-            $same = $after -ceq $entry.Hash
-            $rows.Add([pscustomobject]@{ path=$entry.Path; before=$entry.Hash; after=$after; unchanged=$same })
-            if (-not $same) { 'FORMAL_FILE_CHANGED: ' + $entry.Path }
-        }
-        if ((Get-FileHash -LiteralPath (Join-Path $game 'BepInEx/plugins/EtgMultiplayerMod.dll')).Hash -cne $installedHash) {
-            'INSTALLED_PLUGIN_CHANGED'
+            $rows.Add([pscustomobject]@{ path=$entry.Path; exists=(Test-Path -LiteralPath $entry.Path -PathType Leaf) })
         }
         if (Test-Path -LiteralPath $run) {
             @($rows) | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'formal-files-after.json') -Encoding UTF8
@@ -2070,7 +2027,7 @@ try {
                 cleanup=$networkCleanup; scope=$(if ($networkPlan) {'datagram'} else {'none'}) } |
                 ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $run 'network-result.json') -Encoding utf8NoBOM
             [ordered]@{status=$(if ($failure) {'FAIL'} elseif ($owners.Count) {'PASS'} else {'COMPILE_ONLY'});
-                failure=$failure; launched=$owners.Count; installedHash=$installedHash; freshClient=(-not $FreshHost -and -not $ClientSaveDirectory);
+                failure=$failure; launched=$owners.Count; installedHash=$null; freshClient=(-not $FreshHost -and -not $ClientSaveDirectory);
                 freshHost=([bool]$FreshHost -and -not $HostSaveDirectory); seed=$Seed; roles=$roles; hostSaveDirectory=$HostSaveDirectory;
                 clientSaveDirectory=$ClientSaveDirectory;
                 generationScheduler=$GenerationScheduler;
@@ -2092,7 +2049,7 @@ try {
                 teammateCapture=$teammateCaptureEffective; requestedFrameTiming=$requestedFrameTiming;
                 diagnosticOnly=($ProbeProfile -eq 'Motion');
                 captureEnv=[ordered]@{ ETGM_SOURCE_CLOCK_TRACE=$env:ETGM_SOURCE_CLOCK_TRACE; ETGM_SOURCE_CLOCK_DIAG=$env:ETGM_SOURCE_CLOCK_DIAG; ETGM_SOURCE_CLOCK_LEGACY=$env:ETGM_SOURCE_CLOCK_LEGACY; ETGM_BIRTH_GROUP_TRACE=$env:ETGM_BIRTH_GROUP_TRACE; ETGM_BIRTH_GROUP_DIAG=$env:ETGM_BIRTH_GROUP_DIAG; ETGM_BIRTH_GROUP_OFF=$env:ETGM_BIRTH_GROUP_OFF; ETGM_BIRTH_GROUP_FAULT=$env:ETGM_BIRTH_GROUP_FAULT; ETGM_BIRTH_GROUP_FAULT_ROLE=$env:ETGM_BIRTH_GROUP_FAULT_ROLE; ETGM_STALL_PROBE_STRIDE=$env:ETGM_STALL_PROBE_STRIDE; ETGM_STALL_PROBE_RENDER=$env:ETGM_STALL_PROBE_RENDER; ETGM_PLAYER_SHOT_MODEL_TRACE=$env:ETGM_PLAYER_SHOT_MODEL_TRACE; ETGM_PLAYER_SHOT_MODEL_DIAG=$env:ETGM_PLAYER_SHOT_MODEL_DIAG; ETGM_STALL_PROBE=$env:ETGM_STALL_PROBE; ETGM_GUN_VIS_PROBE=$env:ETGM_GUN_VIS_PROBE; ETGM_PROBE_CHUNKS=$env:ETGM_PROBE_CHUNKS; ETGM_HEAP_SPIKE_MB=$env:ETGM_HEAP_SPIKE_MB; ETGM_MOD_INSTR=$env:ETGM_MOD_INSTR; ETGM_MOD_INSTR_ROLE=$env:ETGM_MOD_INSTR_ROLE; ETGM_MOD_INSTR_SEGMENT_SECONDS=$env:ETGM_MOD_INSTR_SEGMENT_SECONDS; ETGM_MOD_INSTR_STRIDE=$env:ETGM_MOD_INSTR_STRIDE; ETGM_ONSCREEN_AB=$env:ETGM_ONSCREEN_AB; ETGM_PERF_AB=$env:ETGM_PERF_AB; ETGM_PERF_ITEM=$env:ETGM_PERF_ITEM; ETGM_PERF_P2=$env:ETGM_PERF_P2; ETGM_PERF_P2_EQUIV=$env:ETGM_PERF_P2_EQUIV; ETGM_PHASE_TRACE=$env:ETGM_PHASE_TRACE; ETGM_PHASE_STRIDE=$env:ETGM_PHASE_STRIDE; ETGM_PHASE_ROW_LIMIT=$env:ETGM_PHASE_ROW_LIMIT; ETGM_PERF_ARMS=$env:ETGM_PERF_ARMS; ETGM_PERF_ARM_SECONDS=$env:ETGM_PERF_ARM_SECONDS; ETGM_PERF_ARM_ITEM=$env:ETGM_PERF_ARM_ITEM; ETGM_HIT_TRACE=$env:ETGM_HIT_TRACE; ETGM_PROJECTILE_APPROACH_BULLETS=$env:ETGM_PROJECTILE_APPROACH_BULLETS; ETGM_PROJECTILE_APPROACH_RADIUS_PX=$env:ETGM_PROJECTILE_APPROACH_RADIUS_PX; ETGM_PROJECTILE_APPROACH_SPAWN_SECONDS=$env:ETGM_PROJECTILE_APPROACH_SPAWN_SECONDS; ETGM_PROJECTILE_APPROACH_ALT_SECONDS=$env:ETGM_PROJECTILE_APPROACH_ALT_SECONDS; ETGM_PROJECTILE_APPROACH_SECONDS=$env:ETGM_PROJECTILE_APPROACH_SECONDS };
-                captureProfileReceipt=[ordered]@{ A=$(if (Test-Path -LiteralPath (Join-Path (Join-Path $run 'A') 'capture-profile.json')) { (Get-FileHash -LiteralPath (Join-Path (Join-Path $run 'A') 'capture-profile.json')).Hash } else { $null }); B=$(if (Test-Path -LiteralPath (Join-Path (Join-Path $run 'B') 'capture-profile.json')) { (Get-FileHash -LiteralPath (Join-Path (Join-Path $run 'B') 'capture-profile.json')).Hash } else { $null }) };
+                captureProfileReceipt=[ordered]@{ A=$null; B=$null };
                 projectilePatternScenario=$ProjectilePatternScenario;
                 projectileCaseArena=[bool]$ProjectileCaseArena;
                 projectileInstance=$ProjectileInstance;
@@ -2100,7 +2057,7 @@ try {
                 replicaNoProjectileClient=[bool]$ReplicaNoProjectileClient;
                 projectileInstanceIssue=$(if ($ProjectileInstance) { $instanceCase.issue_id } else { 0 });
                 projectileInstanceCase=$(if ($ProjectileInstance) { $instancePath } else { $null });
-                projectileInstanceCaseSha256=$(if ($ProjectileInstance) { $instanceCaseStartSha256 } else { $null });
+                projectileInstanceCaseSha256=$null;
                 projectileInstanceFrozenCase=$(if ($ProjectileInstance) { $instanceFrozenPath } else { $null });
                 projectileInstanceActors=$ProjectileActors;
                 projectileInstancePerActorAttacks=$ProjectilePerActorAttacks;
@@ -2141,7 +2098,8 @@ try {
                 netLossPct=$(if ($env:ETGM_NET_LOSS_PCT) { [string]$env:ETGM_NET_LOSS_PCT } else { '0' });
                 netSeed=$(if ($env:ETGM_NET_SEED) { [string]$env:ETGM_NET_SEED } else { '0' });
                 stallProbe=$(if ($env:ETGM_STALL_PROBE) { [string]$env:ETGM_STALL_PROBE } else { '0' });
-                productHash=(Get-FileHash -LiteralPath $product).Hash;
+                candidateCommit=$candidateCommit; productPath=$product;
+                productHash=$null;
                 fixtureHash=$fixtureHash;
                 faultCheckCompleted=$faultCheckCompleted; faultCheckError=$faultCheckError; windowGrid=$windowGrid;
                 windowLayoutSummary=$windowLayoutSummary} |

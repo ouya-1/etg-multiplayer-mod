@@ -2,11 +2,6 @@
 # dot-sourced by run_real_play_probe.ps1 and by test_boss_route_plan.ps1.
 Set-StrictMode -Version 2.0
 
-function Get-BossJsonSha256 {
-    param([Parameter(Mandatory)][string]$Path)
-    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
-}
-
 function Test-BossJsonEqual {
     param($Left, $Right)
     if ($null -eq $Left -or $null -eq $Right) { return ($null -eq $Left -and $null -eq $Right) }
@@ -95,7 +90,7 @@ function Get-BossDriverScan {
         if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { throw 'INVALID(route-plan-invalid:driverFiles)' }
         $text = [IO.File]::ReadAllText($full)
         $codeLines = @(Get-BossRouteCodeLines -Text $text)
-        $checked.Add([ordered]@{ path = $relative; sha256 = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLowerInvariant(); lines = $codeLines.Count })
+        $checked.Add([ordered]@{ path = $relative; lines = $codeLines.Count })
         for ($i = 0; $i -lt $codeLines.Count; $i++) {
             foreach ($pattern in $patterns) {
                 if ([regex]::IsMatch($codeLines[$i], $pattern.regex)) {
@@ -294,17 +289,17 @@ function Get-BossRoutePlan {
             $seedBaselineSource = 'route.json'
         }
     }
-    $planSha = ''
+    # 2026-11-01 revision: route-plan SHA receipts are retired. The plan file is still parsed and
+    # compared by content; RoutePlanSha256 stays null for caller signature compatibility.
     if ($RoutePlanPath) {
         $plan = Get-BossJsonObject -Path $RoutePlanPath -Code 'routePlan'
         if (-not (Test-BossJsonEqual $route $plan)) { throw 'INVALID(route-plan-invalid:routePlan)' }
-        $planSha = Get-BossJsonSha256 -Path $RoutePlanPath
     }
     return [pscustomobject]@{
         Legacy = $legacy
         Required = $required
         Route = $route
-        RoutePlanSha256 = $planSha
+        RoutePlanSha256 = $null
         DriverFiles = $driverFiles
         DriverScan = $scan
         FixturePath = $FixturePath
@@ -335,6 +330,8 @@ function Write-BossFixtureCompliance {
     $payload | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $Path -Encoding UTF8
 }
 
+# Metadata-only snapshot (path/length/LastWriteTimeUtc). No content hash is computed or compared;
+# a difference in these values is metadata drift, not proof that file contents changed.
 function Get-BossSaveSnapshot {
     param([Parameter(Mandatory)][string]$Directory)
     if (-not (Test-Path -LiteralPath $Directory -PathType Container)) { return @() }
@@ -343,7 +340,11 @@ function Get-BossSaveSnapshot {
         $_.Name -like 'Slot*' -or $_.Name -like 'meta*'
     }) {
         $relative = $file.FullName.Substring($Directory.Length).TrimStart('\','/')
-        $rows.Add([ordered]@{ path = $relative; sha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); bytes = $file.Length })
+        $rows.Add([ordered]@{
+            path = $relative
+            bytes = $file.Length
+            modifiedUtc = $file.LastWriteTimeUtc.ToString('o')
+        })
     }
     return @($rows | Sort-Object path)
 }
@@ -357,9 +358,6 @@ function Backup-BossSaveFiles {
         $parent = Split-Path -Parent $target
         if ($parent) { $null = New-Item -ItemType Directory -Path $parent -Force }
         Copy-Item -LiteralPath (Join-Path $Directory $row.path) -Destination $target -Force
-        if ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant() -cne $row.sha256) {
-            throw 'INVALID(save-drift:backup-manifest)'
-        }
     }
     $manifest = [ordered]@{
         schema = 1
@@ -373,6 +371,20 @@ function Backup-BossSaveFiles {
     return $manifest
 }
 
+function Get-BossSaveMetadata {
+    param($Row)
+    if ($null -eq $Row) { return $null }
+    return [ordered]@{ bytes = [int64]$Row.bytes; modifiedUtc = [string]$Row.modifiedUtc }
+}
+
+function Test-BossSaveMetadataEqual {
+    param($Left, $Right)
+    if ($null -eq $Left -or $null -eq $Right) { return ($null -eq $Left -and $null -eq $Right) }
+    return ([int64]$Left.bytes -eq [int64]$Right.bytes) -and ([string]$Left.modifiedUtc -ceq [string]$Right.modifiedUtc)
+}
+
+# Metadata-only compare (length + LastWriteTimeUtc). A 'changed' row means these metadata values
+# differ; it does not claim file contents are identical or different.
 function Get-BossSaveAdvanceDiff {
     param([Parameter(Mandatory)][string]$Directory, [Parameter(Mandatory)]$Manifest)
     $before = @{}
@@ -381,11 +393,17 @@ function Get-BossSaveAdvanceDiff {
     foreach ($row in @(Get-BossSaveSnapshot -Directory $Directory)) { $after[[string]$row.path] = $row }
     $diff = [Collections.Generic.List[object]]::new()
     foreach ($path in @($after.Keys | Sort-Object)) {
-        if (-not $before.ContainsKey($path)) { $diff.Add([ordered]@{ path = $path; state = 'added'; before = $null; after = $after[$path].sha256 }) }
-        elseif ($before[$path].sha256 -cne $after[$path].sha256) { $diff.Add([ordered]@{ path = $path; state = 'changed'; before = $before[$path].sha256; after = $after[$path].sha256 }) }
+        if (-not $before.ContainsKey($path)) {
+            $diff.Add([ordered]@{ path = $path; state = 'added'; before = $null; after = (Get-BossSaveMetadata $after[$path]) })
+        }
+        elseif (-not (Test-BossSaveMetadataEqual $before[$path] $after[$path])) {
+            $diff.Add([ordered]@{ path = $path; state = 'changed'; before = (Get-BossSaveMetadata $before[$path]); after = (Get-BossSaveMetadata $after[$path]) })
+        }
     }
     foreach ($path in @($before.Keys | Sort-Object)) {
-        if (-not $after.ContainsKey($path)) { $diff.Add([ordered]@{ path = $path; state = 'removed'; before = $before[$path].sha256; after = $null }) }
+        if (-not $after.ContainsKey($path)) {
+            $diff.Add([ordered]@{ path = $path; state = 'removed'; before = (Get-BossSaveMetadata $before[$path]); after = $null })
+        }
     }
     return @($diff)
 }

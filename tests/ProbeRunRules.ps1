@@ -266,7 +266,7 @@ function Get-ProbeSaveSnapshot {
         }
         $kind = if ($item.PSIsContainer) { 'Directory' } else { 'File' }
         $row = [pscustomobject]@{
-            SnapshotVersion=2; Path=$item.FullName; Kind=$kind; Hash=''
+            SnapshotVersion=2; Path=$item.FullName; Kind=$kind; Hash=$null
             Length=$(if ($item.PSIsContainer) { 0L } else { $item.Length })
             CreationTimeUtcTicks=$item.CreationTimeUtc.Ticks
             LastWriteTimeUtcTicks=$item.LastWriteTimeUtc.Ticks
@@ -277,8 +277,6 @@ function Get-ProbeSaveSnapshot {
             foreach ($child in @(Get-ChildItem -LiteralPath $path -Force -ErrorAction Stop)) {
                 $pending.Enqueue($child.FullName)
             }
-        } else {
-            $row.Hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash
         }
         $item.Refresh()
         if (-not $item.Exists -or [long]$item.Attributes -ne $row.Attributes -or
@@ -300,14 +298,14 @@ function ConvertTo-ProbeSaveSnapshotIndex {
     $prefix = if ([IO.Path]::EndsInDirectorySeparator($root)) { $root } else { $root + [IO.Path]::DirectorySeparatorChar }
     $index = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($entry in $Entries) {
-        foreach ($field in @('SnapshotVersion','Path','Kind','Hash','Length',
+        foreach ($field in @('SnapshotVersion','Path','Kind','Length',
             'CreationTimeUtcTicks','LastWriteTimeUtcTicks','Attributes')) {
             if ($null -eq $entry -or $null -eq $entry.PSObject.Properties[$field]) {
                 throw 'Invalid formal save snapshot schema'
             }
         }
         if ($entry.SnapshotVersion -ne 2 -or $entry.Kind -isnot [string] -or
-            $entry.Kind -cnotin @('File','Directory') -or $entry.Hash -isnot [string] -or
+            $entry.Kind -cnotin @('File','Directory') -or
             $entry.Path -isnot [string] -or -not [IO.Path]::IsPathFullyQualified($entry.Path) -or
             [IO.Path]::GetFullPath($entry.Path) -cne $entry.Path -or
             (-not [string]::Equals($entry.Path,$root,[StringComparison]::OrdinalIgnoreCase) -and
@@ -324,9 +322,8 @@ function ConvertTo-ProbeSaveSnapshotIndex {
             throw 'Invalid formal save snapshot timestamp'
         }
         if (($entry.Attributes -band [long][IO.FileAttributes]::ReparsePoint) -ne 0 -or
-            ($entry.Kind -ceq 'File' -and ($entry.Hash -cnotmatch '^[0-9A-F]{64}$' -or
-                ($entry.Attributes -band [long][IO.FileAttributes]::Directory) -ne 0)) -or
-            ($entry.Kind -ceq 'Directory' -and ($entry.Hash -cne '' -or $entry.Length -ne 0 -or
+            ($entry.Kind -ceq 'File' -and ($entry.Attributes -band [long][IO.FileAttributes]::Directory) -ne 0) -or
+            ($entry.Kind -ceq 'Directory' -and ($entry.Length -ne 0 -or
                 ($entry.Attributes -band [long][IO.FileAttributes]::Directory) -eq 0))) {
             throw 'Invalid formal save snapshot content'
         }
@@ -384,8 +381,7 @@ function Get-ProbeSaveAudit {
             if (-not $expected.ContainsKey($entry.Path)) { $added.Add($entry.Path) }
             else {
                 $previous = $expected[$entry.Path]
-                if ($entry.Kind -cne $previous.Kind -or $entry.Hash -cne $previous.Hash -or
-                    $entry.Length -ne $previous.Length) { $changed.Add($entry.Path) }
+                if ($entry.Kind -cne $previous.Kind -or $entry.Length -ne $previous.Length) { $changed.Add($entry.Path) }
                 if ($entry.Path -cne $previous.Path -or $entry.Attributes -ne $previous.Attributes -or
                     $entry.CreationTimeUtcTicks -ne $previous.CreationTimeUtcTicks -or
                     $entry.LastWriteTimeUtcTicks -ne $previous.LastWriteTimeUtcTicks) {
@@ -419,7 +415,6 @@ function Get-ProbeSaveAudit {
             $afterEntry = $actual[$path]
             $metadataDetails.Add([pscustomobject]@{
                 path=$path
-                beforeHash=$beforeEntry.Hash; afterHash=$afterEntry.Hash
                 beforeLength=$beforeEntry.Length; afterLength=$afterEntry.Length
                 beforeCreationTimeUtcTicks=$beforeEntry.CreationTimeUtcTicks
                 afterCreationTimeUtcTicks=$afterEntry.CreationTimeUtcTicks
@@ -447,10 +442,11 @@ function Get-ProbeSaveAudit {
         excludedChanged=@($excludedChanged); excludedMissing=@($excludedMissing);
         excludedAdded=@($excludedAdded); excludedMetadataChanged=@($excludedMetadataChanged);
         formalSaveChanged=$formalSaveChanged;
-        formalSaveConclusion=$(if ($formalSaveChanged) { 'FORMAL_SAVE_CHANGED' } else { 'FORMAL_SAVE_UNCHANGED' });
+        contentCompared=$false;
+        formalSaveConclusion=$(if ($formalSaveChanged) { 'FORMAL_SAVE_METADATA_CHANGED' } else { 'FORMAL_SAVE_METADATA_UNCHANGED' });
         metadataDetails=@($metadataDetails);
         error=$errorText; failureStage=$failureStage; readOnly=$true
-        scope='Default-stream SHA256, length, creation/write timestamps, attributes and directory topology; not write-history, ACL, alternate-stream, registry or OS isolation proof.' }
+        scope='Metadata-only: length, creation/write timestamps, attributes and directory topology; no content comparison, write-history, ACL, alternate-stream, registry or OS isolation proof.' }
 }
 
 function Test-ProbeOwnedProcessIdentity {

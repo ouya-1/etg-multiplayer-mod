@@ -1,8 +1,9 @@
 # Offline contract tests for the Boss route extension (no game, no compile).
+param([string]$Out = '')
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProbeBossRoutePlan.ps1')
 $repo = Split-Path -Parent $PSScriptRoot
-$temp = Join-Path ([IO.Path]::GetTempPath()) ('boss-route-' + [guid]::NewGuid().ToString('N'))
+$temp = if ($Out) { [IO.Path]::GetFullPath($Out) } else { Join-Path $repo ('build/boss-route-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')) }
 $null = New-Item -ItemType Directory -Path (Join-Path $temp 'tests') -Force
 $clean = Join-Path $temp 'tests/driver-clean.cs'
 $spawn = Join-Path $temp 'tests/driver-spawn.cs'
@@ -46,7 +47,9 @@ function Invoke-Case {
     }
     catch {
         $actual = $_.Exception.Message
-        if ($actual -like ($Expected + '*')) { $script:passes++; Write-Output ("PASS " + $Name + " -> " + $actual) }
+        # Expected '' means "must not throw": an empty pattern would match every message under -like,
+        # so a real failure would be counted as PASS. Only a non-empty expectation is matched.
+        if ($Expected -ne '' -and $actual -like ($Expected + '*')) { $script:passes++; Write-Output ("PASS " + $Name + " -> " + $actual) }
         else { $script:failures++; Write-Output ("FAIL " + $Name + " expected=" + $Expected + " actual=" + $actual) }
     }
 }
@@ -71,7 +74,9 @@ Invoke-Case 'positive-single-step-route' {
     $planFile = Join-Path $temp 'route-plan.json'
     $route | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $planFile -Encoding UTF8
     $plan = Get-BossRoutePlan -FixturePath $routeFixture -RoutePlanPath $planFile -RepoRoot $temp
-    if ($plan.Legacy -or -not $plan.RoutePlanSha256) { throw 'route plan not loaded' }
+    if ($plan.Legacy -or $null -eq $plan.Route) { throw 'route plan not loaded' }
+    if ($null -ne $plan.RoutePlanSha256) { throw ('route plan sha should be null, got ' + $plan.RoutePlanSha256) }
+    if (@($plan.DriverScan.checked)[0].Contains('sha256')) { throw 'driver scan still carries sha256' }
 } ''
 
 Invoke-Case 'negative-route-plan-missing' {
@@ -151,7 +156,11 @@ Invoke-Case 'negative-seed-baseline-diverged' {
     Get-BossRoutePlan -FixturePath $f -RepoRoot $temp
 } 'INVALID(fixture:seed-baseline-diverged)'
 Invoke-Case 'positive-pin-overrides-seed-baseline' {
-    $f = Write-Fixture -Name 'boss-presentation-seed-pin-room' -Route $null -Drivers @('tests/driver-clean.cs') -Seed 892748981 -PinBossRoom $true -ExpectedRoom 'BashelliskRoom01'
+    # 2:892748981:unlocked really is MeduziRoom01, so this seed/mode is a genuine diverged baseline
+    # that pinBossRoom must record instead of failing closed. The former 'fresh' mode had no table
+    # entry at all (baseline=unknown) and only ever looked green because an empty expectation in
+    # Invoke-Case matched every error message.
+    $f = Write-Fixture -Name 'boss-presentation-seed-pin-room' -Route $null -Drivers @('tests/driver-clean.cs') -Seed 892748981 -SaveMode 'unlocked' -PinBossRoom $true -ExpectedRoom 'BashelliskRoom01'
     $plan = Get-BossRoutePlan -FixturePath $f -RepoRoot $temp
     if (-not $plan.PinBossRoom -or $plan.SeedBaseline -ne 'diverged') { throw ('pin=' + $plan.PinBossRoom + ' baseline=' + $plan.SeedBaseline) }
 } ''
@@ -197,6 +206,28 @@ Invoke-Case 'negative-highpriest-wrong-seed' {
     $f = Write-Fixture -Name 'boss-presentation-highpriest-wrong-seed-room' -Floor 4 -Drivers @('tests/driver-clean.cs') -Seed 11 -ExpectedRoom 'HighPriestRoom01'
     Get-BossRoutePlan -FixturePath $f -RepoRoot $temp
 } 'INVALID(fixture:seed-baseline-diverged)'
+
+Invoke-Case 'positive-save-backup-metadata-only' {
+    $saveDir = Join-Path $temp 'save-in'
+    $backupDir = Join-Path $temp 'save-backup'
+    $runDir = Join-Path $temp 'save-run'
+    $null = New-Item -ItemType Directory -Path $saveDir -Force
+    $null = New-Item -ItemType Directory -Path $runDir -Force
+    [IO.File]::WriteAllText((Join-Path $saveDir 'SlotA.save'), 'v1')
+    $manifest = Backup-BossSaveFiles -Directory $saveDir -Destination $backupDir -RunRoot $runDir
+    $row = @($manifest.files)[0]
+    if ($row.Contains('sha256')) { throw 'backup manifest still carries sha256' }
+    if ([int64]$row.bytes -ne 2) { throw ('backup bytes=' + $row.bytes) }
+    if (@(Get-BossSaveAdvanceDiff -Directory $saveDir -Manifest $manifest).Count -ne 0) { throw 'unchanged save reported as drift' }
+    [IO.File]::WriteAllText((Join-Path $saveDir 'SlotA.save'), 'v2-longer')
+    $diff = @(Get-BossSaveAdvanceDiff -Directory $saveDir -Manifest $manifest)
+    if ($diff.Count -ne 1 -or [string]$diff[0].state -ne 'changed') { throw ('diff count=' + $diff.Count) }
+    if ($diff[0].before.Contains('sha256') -or $diff[0].after.Contains('sha256')) { throw 'metadata diff carries sha256' }
+    $unallowed = Get-BossSaveAdvanceProblem -Diff $diff -Allowed @{}
+    if ($unallowed -cne 'INVALID(save-drift:SlotA.save)') { throw ('unexpected problem=' + $unallowed) }
+    $allowed = Get-BossSaveAdvanceProblem -Diff $diff -Allowed @{ 'SlotA.save' = 'declared' }
+    if (-not [string]::IsNullOrEmpty($allowed)) { throw ('declared path still reported=' + $allowed) }
+} ''
 
 Write-Output ("SUMMARY pass=" + $passes + " fail=" + $failures + " temp=" + $temp)
 if ($failures -ne 0) { exit 1 }
