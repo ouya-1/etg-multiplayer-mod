@@ -74,6 +74,23 @@ r3 checker八门原执行真实完成，但存储包装违反禁止Bash，首复
 
 本轮范围/失败在 #371 [评论10690](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/371#issuecomment-10690)、[评论10691](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/371#issuecomment-10691) 已逐字回读。源/最终中文提交与PR/main实际同步另以收尾评论记录；当前文档不预填最终提交或接受后PASS。
 
+## PR405 接纳后的实际收尾
+
+上述“最终候选需另核”“r3 输出仍用于接受前核验”记录保留其当时状态，以下是随后实际完成的新证据，不改写原失败或原 manifest。
+
+- 最终七路径 tree `5709866d44f3ffbb00a4ae0c8c3cf768dd4aac41`，最终四门各一次实际 exit0，新55项零失败/错误/跳过；原回执 `63917e6f8570e5551566320736124ee54345f2e1f035c01319f849dc2f72e95b`。原比较点未重新核 r3 源身份的历史子项仍 unverifiable；另一次准确当前源身份/说明外 AST/测试字节补核 `bc00cc7e2e62eb436c72311d2bbcdadf1d0b4c7e1a514b0bee615eb67fa02e30` 不回填过去时刻。
+- 新预发布当前检查实际 exit0，全部3,576 tracked磁盘/index、原staged binary patch、七文件和冻结输入前后相同，回执 `b5364d427875587a2f3a2d9400565267b64c811d61fcf39470c4e3b5199ca141`。原11项纯控制回执报告passed，但没有捕获执行退出码，完整执行验收仍unverifiable，不重跑旧入口。
+- [PR405](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/405) 已正常合并：source `4459c15f6ac98ed27130d814c7b163099608a297`，main `3b572c1e745cf2216402f768ff823730bd3d13b2`。唯一outgoing提交及实际merge安全检查均exit0；没有强推或force_merge，正文/目标仓库与分支逐项回读。
+- 本地main安全快进后，实际HEAD=origin/main为上述merge；新接纳后核全部3,576 tracked与七deliverables/绑定输入前后字节相同，安全exit0，回执 `62fdfac593f307965f7a37dbf4e0b6985e2d6cc1ce725451096687d846160703`。快进复合命令末读未引号 `HEAD^{tree}` 有PS解析错误；之后只读引用核实际身份，未重复快进。两份代理别名转录含同call/uuid，主曾按名称误推重复执行，核原转录后撤回；不把名称当新的执行次数。
+
+## 接纳后即时退役
+
+两份r3重复重算JSON的接受前消费者用途已结束。准确计划 `ccc2319dc3260fa96f95a3dc6103f8fee578c686da03471e951b8194efd90cb0` 为31,562B，保完整新分类、原30errors、七严格数组entries/SHA和原输入身份。独立逐字段保真与指定PS7 CheckOnly各一次exit0；有限静态核验只确认这一准确计划的条件式范围/保全，不认证硬链接、排他句柄、并发原子性或所有消费者。
+
+实际一次PS7退役 **18,755,740→0B**，回执 `fc05c07c1c0ec67b93f4102cf65ccd7960c60dc29f2ecb033ec6b6674dd62bb8`；check-r3剩175,064B必要原执行/负控证据，test-temp0B。与r2合计回收 **37,511,480B**。原K失败结果/完整gzip、当前源码、原执行和轻量分类身份保留；r3完整大输出回放退役，不再执行引用已删除输出的旧final-evidence/重算/once，也不修改历史manifest。旧runtime170,107,048B、SystemTemp及含local工作树保护仍BLOCKED，未换删除方式。
+
+这次文档更新只记录已经发生的PR405接纳与清理；其自身提交/PR/main身份另以#371收尾评论实际回读，不预填。
+
 ## 后续产品工作
 
 继续 #371 的实际终止相位/调用来源和影子/曲线/像素缺项、#213变形；#369 Spectre两槽FAIL、#370死亡/碎片和Boss #318/#332剩余轴按实时Issue推进。#21/#389暂缓，不恢复旧窗口、退役接纳检查、隔离研究或zcode。本判据合成回归与旧窗复算不能用于勾 #202 或关闭总票。

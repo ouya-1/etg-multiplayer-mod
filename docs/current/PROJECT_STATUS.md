@@ -1,5 +1,12 @@
 # 当前项目状态与整体进度分析
 
+## 2026-11-01 续十六：#371 判据PR405已接纳，重复结果已退役
+
+- [PR405](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/405) 正常合入main `3b572c1e745cf2216402f768ff823730bd3d13b2`（source `4459c15f6ac98ed27130d814c7b163099608a297`、七路径tree `5709866d44f3ffbb00a4ae0c8c3cf768dd4aac41`）。最终四门实际exit0、新55项零失败/错误/跳过；新当前源身份补核和接纳后全部3,576 tracked磁盘/index及七文件/绑定输入前后相同，安全exit0、回执62fdfac5…。不是产品或像素验收。
+- 接纳后两个r3重复大JSON **18,755,740→0B**，check-r3保175,064B必要轻量原执行/负控、temp0B；与r2合回收 **37,511,480B**。31,562B计划保完整新分类/原errors/七strict聚合，原K失败/gzip与当前源码保留；旧大输出原样回放退役，历史manifest不改，引用已删输出的旧once不重跑。旧runtime170,107,048B/SystemTemp/local工作树保护仍BLOCKED不绕。
+- 原11项纯控制报告passed但执行退出码缺失，仍unverifiable；原比较点的r3源身份未核时刻也不回填。正常main快进后末读引号错误另保过程，不重复快进；代理别名转录同call/uuid不算两次执行，主名称误推已撤回。原两窗blocked/exit2/30errors、新分类failed/exit1、1146/85failures及11尾失配不改变，**#371open/#202不勾**。
+- [当前记录](issue371-analyzer-evidence-20261101.md) 与 [轻量身份](issue371-analyzer-evidence-20261101.json) 已追加实际接纳/清理，前节保当时状态；本次收尾文档自身提交/PR以Issue实际回读为准。继续小怪#369/#370/#371与Boss#318/#332缺项，#21/#389暂缓，无新实机/正式部署/Release。
+
 ## 2026-11-01 续十五：#371 判据缺证分类有证，原生语义失败仍保留
 
 - 从实时 main/origin `7239d986527e6f941ce70dfcbe8b5f3df2c874bd`（PR404）继续，仅改Keybullet-VIS判据/回归，不改产品/协议/夹具/DLL或重跑旧原生。r1新53项有4断言失败、后六门未跑；r2四测试输入修正后七门绿，但“已playing1后又未知”的独立反例实际A/B均错误passed，故r2未接纳。原失败/静态unverifiable与新增执行后confirmed分开保留，不借绿测洗白。
