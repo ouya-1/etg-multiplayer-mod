@@ -153,7 +153,8 @@ namespace EtgMultiplayer
                 if (falling) return;
                 if (helmet.helmetEffect == null) return;
                 int id = EnemyIdForActor(actor);
-                if (id <= 0 || id > UInt16.MaxValue) return;
+                // 敌人 id 从 0 开始分配，0 是线上合法 id（见 EntityIdAllocator 注释）；只有 -1（查不到）算无效。
+                if (id < 0 || id > UInt16.MaxValue) return;
                 int helmetIndex = HelmetIndexFor(actor, helmet);
                 if (helmetIndex < 0) return;
                 Vector2 position = helmet.specRigidbody != null

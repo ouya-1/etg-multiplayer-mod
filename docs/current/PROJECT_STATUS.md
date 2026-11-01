@@ -1,5 +1,13 @@
 # 当前项目状态与整体进度分析
 
+## 2026-11-01 续十七：#370 合法零号头盔捕获的有限源码修复
+
+- 从PR406/main `a7da2f87e300d218bd202995ab67dcf1a3c7cc1f` 继续，确认现有0xD3已实现，旧票正文的“HelmetController零实现”不再作当前结论。只改CaptureHelmetDrop的id<=0为id<0，合法enemy wire0可捕获；另一debris guard/ShardFx/prefix/原生调用/回退/协议一字不动，不说所有死亡通道零号已修。
+- r1两源suite前编译格式化异常，六exit1/1/0/0/0/0、原failed保留，修前exit1无效红控；缺Magic仅独立静态编译形状，不伪装已发生compile失败。r2新真实完整方法切片compile0/run0、46 checks/0 failures；准确修前同suitecompile0/run1、32/3，恰三零号失败；真实385产品源/18引用/63资源编译、wire、空白/安全均exit0，前后3578tracked/输入同。**原r2整体failed不覆盖**：CRLF标签误拒独立confirmed，后另一checker只读原完整stdout+12新正负控分类exit0/5b537b04…，未重跑六门。
+- 独立有限源码核验confirmed后，原binarypatch `d07a8d76dcfbe3caf99c880f4163b23e5795ce1293845e68e7a9ef187911d259` 已准确三方应用，tree `3318571ae0c6114390d74298211648245026cf3a`，全部3,578磁盘/index及三路径同已测字节，原回执b42ec4f8…。历史112原NUL名单固定SHA/count门实际应用前补齐，旧门refuted不洗白。最终中文候选提交/PR/接受后main字节核对另在Issue真实收尾评论记，不预填。
+- 三范围生成测试负载/额外重复patch **274,688→0B** 已清；保原failed/命令/exit/logs/当前源码/准确修前源，生成切片7123B及双候选DLL用途结束再审。r1编辑20/16超预算、checker额外产物、文本hash不当原bytes和未核DLL差异范围保限制；local/SystemTemp/旧runtime保护BLOCKED不绕。
+- **仅源码检查点，不是实机或整票验收**：没有新wire0戴盔/实际SpawnDebris/Trigger/发包/客机像素证据，prefix tx仍在原生方法体前。#370open/旧五勾选不动，#135/#149/#151/#154/#205/#212 failed/partial与30帧/500ms缺项保留；详见[#370当前记录](issue370-helmet-wirezero-20261101.md)/[轻量身份](issue370-helmet-wirezero-20261101.json)、[评论10704](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/370#issuecomment-10704)。继续小怪/Boss优先，#21/#389暂缓，无正式部署/Release。
+
 ## 2026-11-01 续十六：#371 判据PR405已接纳，重复结果已退役
 
 - [PR405](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/405) 正常合入main `3b572c1e745cf2216402f768ff823730bd3d13b2`（source `4459c15f6ac98ed27130d814c7b163099608a297`、七路径tree `5709866d44f3ffbb00a4ae0c8c3cf768dd4aac41`）。最终四门实际exit0、新55项零失败/错误/跳过；新当前源身份补核和接纳后全部3,576 tracked磁盘/index及七文件/绑定输入前后相同，安全exit0、回执62fdfac5…。不是产品或像素验收。
