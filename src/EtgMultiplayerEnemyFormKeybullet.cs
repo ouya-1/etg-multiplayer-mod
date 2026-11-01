@@ -33,6 +33,13 @@ namespace EtgMultiplayer
             public bool applied;
             public float elapsed;
             public float originalAlpha = 1f;
+            public float lastWrittenAlpha;
+            // 本分支动过 `usesOverrideMaterial` 前的值；只在正常退回时恢复。
+            public bool originalUsesOverride;
+            // 原生抬高 `HeightOffGround = 1f` 在 `!IsBlackPhantom` 守卫之外：黑幻影也要抬。
+            // 抬之前那一具自己的高度单独记，`heightRaised` 保证只存一次、只在真抬过时恢复。
+            public bool heightRaised;
+            public float originalHeight;
             // 副本从产品表里消失后还要再看几拍才把这条记录丢掉（同一帧里 `obj=` 仍可能被采到）。
             public int misses;
             // 建记录时那一具本身。Unity 的 `GetInstanceID()` 会在对象销毁后被新对象复用：
@@ -62,6 +69,40 @@ namespace EtgMultiplayer
             try
             {
                 tk2dBaseSprite sprite = actor.sprite;
+                // 黑化守卫先于任何普通材质读取/恢复：即使下一条记录已退出 state3，也不回灌旧普通材质。
+                if (actor.IsBlackPhantom)
+                {
+                    if (fade.applied)
+                    {
+                        fade.applied = false;
+                        fade.elapsed = 0f;
+                        Color restored = sprite.color;
+                        if (Mathf.Abs(restored.a - fade.lastWrittenAlpha) <= 0.0001f)
+                        {
+                            restored.a = fade.originalAlpha;
+                            sprite.color = restored;
+                        }
+                        fade.originalShader = null;
+                        fade.originalMaterial = null;
+                    }
+                    if (disappearing)
+                    {
+                        if (!fade.heightRaised)
+                        {
+                            fade.originalHeight = sprite.HeightOffGround;
+                            fade.heightRaised = true;
+                        }
+                        sprite.HeightOffGround = 1f;
+                        sprite.UpdateZDepth();
+                    }
+                    else if (fade.heightRaised)
+                    {
+                        fade.heightRaised = false;
+                        sprite.HeightOffGround = fade.originalHeight;
+                        sprite.UpdateZDepth();
+                    }
+                    return;
+                }
                 Material material = sprite.renderer.material;
                 if (disappearing)
                 {
@@ -70,7 +111,14 @@ namespace EtgMultiplayer
                         fade.originalShader = material != null ? material.shader : null;
                         fade.originalMaterial = sprite.renderer.sharedMaterial;
                         fade.originalAlpha = sprite.color.a;
+                        fade.lastWrittenAlpha = fade.originalAlpha;
+                        fade.originalUsesOverride = sprite.usesOverrideMaterial;
                         fade.applied = true;
+                    }
+                    if (!fade.heightRaised)
+                    {
+                        fade.originalHeight = sprite.HeightOffGround;
+                        fade.heightRaised = true;
                     }
                     fade.misses = 0;
                     Shader blend = ShaderCache.Acquire(KeybulletBlendShader);
@@ -94,22 +142,33 @@ namespace EtgMultiplayer
                     {
                         color.a = alpha;
                         sprite.color = color;
+                        fade.lastWrittenAlpha = alpha;
                     }
                 }
-                else if (fade.applied)
+                else
                 {
-                    fade.applied = false;
-                    fade.elapsed = 0f;
-                    if (fade.originalShader != null && material != null && material.shader != fade.originalShader)
-                        material.shader = fade.originalShader;
-                    if (fade.originalMaterial != null) sprite.renderer.sharedMaterial = fade.originalMaterial;
-                    Color color = sprite.color;
-                    color.a = fade.originalAlpha;
-                    sprite.color = color;
-                    sprite.HeightOffGround = 0.05f;
-                    sprite.UpdateZDepth();
-                    fade.originalShader = null;
-                    fade.originalMaterial = null;
+                    if (fade.applied)
+                    {
+                        fade.applied = false;
+                        fade.elapsed = 0f;
+                        if (fade.originalShader != null && material != null && material.shader != fade.originalShader)
+                            material.shader = fade.originalShader;
+                        if (fade.originalMaterial != null) sprite.renderer.sharedMaterial = fade.originalMaterial;
+                        sprite.usesOverrideMaterial = fade.originalUsesOverride;
+                        Color color = sprite.color;
+                        color.a = fade.originalAlpha;
+                        sprite.color = color;
+                        fade.originalShader = null;
+                        fade.originalMaterial = null;
+                    }
+                    // 高度与 shader/alpha 是两条独立的本分支改动：黑幻影路径没设 applied，
+                    // 但它抬过高度，退回非消失态时仍要恢复。
+                    if (fade.heightRaised)
+                    {
+                        fade.heightRaised = false;
+                        sprite.HeightOffGround = fade.originalHeight;
+                        sprite.UpdateZDepth();
+                    }
                 }
             }
             catch (Exception error)

@@ -117,6 +117,8 @@ public sealed partial class RealPlayProbe
             && parsed >= 2f && parsed <= 60f) dwell = parsed;
         Log("ROSTER begin role=" + role + " entries=" + guids.Count + " sha256=" + hash
             + " dwell=" + dwell.ToString("0.0", CultureInfo.InvariantCulture) + " tc=" + EnemyRosterClock());
+        // #202/#371：这里只一次性设置可视量具开关；phantom 选项在每个 Spawn 返回后独立处理。
+        EnemyRosterKeybulletVisualArm(guids, options);
         string donePath = Path.Combine(root, "A-enemy-roster-done.ok");
         if (role != "A")
         {
@@ -254,6 +256,9 @@ public sealed partial class RealPlayProbe
                 continue;
             }
             spawned++;
+            // phantom（#371/#202）：只在点名请求的那一具上、在**任何 yield 之前**的最窄位置立门禁。
+            // 未请求的条目在这里一个字节都不写，旧名单输出保持不变。
+            EnemyRosterPhantomRequest(actor, guids[i], options[i], i, "post-spawn");
             EnemyRosterWake(actor, player, i);
             Log("ROSTER-SPAWN idx=" + i + " guid=" + guids[i] + " label=" + labels[i] + " name=" + prefab.name
                 + (places[i] != null ? " place=" + places[i] : "")
@@ -459,6 +464,87 @@ public sealed partial class RealPlayProbe
         {
             Log("ROSTER-WAKE idx=" + index + " failed " + error.GetType().Name);
         }
+    }
+
+    // #202/#371 phantom=1：**只**给票面点名的两具钥匙/Chance 子弹在 role A 上请求原生黑化。
+    // 位置纪律：调用点在 `AIActor.Spawn` 返回之后、`EnemyRosterWake` 之前，任何 `yield` 之前，
+    // 所以没有「早期截图先看到未黑化」的窗口。
+    // 只有第三段吻合时才写：`nativeForceBlackPhantom=true` 写的是原生 `AIActor.ForceBlackPhantom`
+    // （本就不支持随机掷，不是「已黑化」——真正的黑化发生在原生 `Start` 读它的时候，由新原生
+    // phantom=1 + 产品 JAMMED 回执确认；静态顺序不算通过）。
+    // 不调用 `BecomeBlackPhantom`/`Check` 一类入口、不碰 `m_championType`、不改概率/种子；绝不向
+    // role B 下发；非目标 GUID 一律 `UNSUPPORTED` 并且一个字段都不改。
+    // 未请求时这里一个字节都不写（连日志都没有），旧名单输出不变；也绝不清自然黑化（不写 false）。
+    private void EnemyRosterPhantomRequest(AIActor actor, string guid, string options, int index, string where)
+    {
+        string request = EnemyRosterOptionText(options, "phantom");
+        if (string.IsNullOrEmpty(request) || actor == null) return;
+        bool known = request == "1";
+        string gate = "-";
+        string before = "-", after = "-", actualGuid = "-";
+        bool acceptable = false;
+        int instance = -1;
+        try
+        {
+            instance = actor.GetInstanceID();
+            if (!known)
+            {
+                gate = "INVALID";
+            }
+            else if (role != "A")
+            {
+                gate = "UNSUPPORTED:role";
+            }
+            else if (!string.Equals(guid, EnemyRosterKeybulletGuidA, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(guid, EnemyRosterKeybulletGuidB, StringComparison.OrdinalIgnoreCase))
+            {
+                gate = "UNSUPPORTED:guid";
+            }
+            else
+            {
+                actualGuid = actor.EnemyGuid;
+                if (!string.Equals(actualGuid, guid, StringComparison.OrdinalIgnoreCase))
+                {
+                    gate = "UNSUPPORTED:actor-guid";
+                }
+                else
+                {
+                    try { before = actor.ForceBlackPhantom ? "1" : "0"; }
+                    catch (Exception) { gate = "INVALID:read-force"; }
+                    bool healthy = false;
+                    try
+                    {
+                        HealthHaver health = actor.healthHaver;
+                        healthy = health != null && !health.IsDead;
+                    }
+                    catch (Exception) { gate = "INVALID:read-health"; }
+                    bool usable = actor.IsNormalEnemy && actor.CompanionOwner == null && !actor.PreventBlackPhantom;
+                    if (gate == "-" && !healthy) gate = "REJECTED:not-healthy";
+                    else if (gate == "-" && !usable) gate = "REJECTED:gate";
+                    else if (gate == "-") acceptable = true;
+                }
+            }
+            if (acceptable)
+            {
+                try
+                {
+                    actor.ForceBlackPhantom = true;
+                    after = actor.ForceBlackPhantom ? "1" : "0";
+                    gate = after == "1" ? "ACCEPTED" : "REJECTED:no-effect";
+                }
+                catch (Exception error)
+                {
+                    gate = "INVALID:write-force:" + error.GetType().Name;
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            gate = "INVALID:" + error.GetType().Name;
+        }
+        Log("PHANTOM-REQUEST role=" + role + " guid=" + guid + " inst=" + instance + " where=" + where
+            + " req=" + request + " gate=" + gate + " before=" + before + " after=" + after
+            + " actorGuid=" + EnemyRosterKeybulletText(actualGuid, 32) + " tc=" + EnemyRosterClock());
     }
 
     // 两个相邻地板格上方都必须是墙；不满足就拒绝，不能退回房中间触发原生错误。
@@ -1270,6 +1356,261 @@ public sealed partial class RealPlayProbe
             + " tc=" + EnemyRosterClock() + " nodes=" + text);
     }
 
+    // #202/#371：钥匙/Chance 子弹（KeybulletFleeBehavior）的**只读可视读证**，默认关闭。
+    //   * 只有 `ETGM_PROBE_KEYBULLET_VISUAL_TRACE=1`、名单里同时出现下面两个 GUID、且名单开了 `form`
+    //     才落地；开关是名单开始时定的一次性静态 bool，`EnemyRosterKeybulletVisualOn()` 在旧去重之前
+    //     返回，未请求时每帧只多一次静态 bool 读，不写日志、不碰对象，旧输出一个字节不变。
+    //   * 它不是像素判据、也不自产 PASS：每行只写这一具当帧的只读读数。renderer 与 metadata（原生控制器
+    //     state、产品 `keybulletFades`）都是**元数据**，不能替代客机实际画出来的东西。
+    //   * 只用 `sharedMaterial`（`.material` 会实例化材质＝改产品），不调用任何产品方法、不写产品字段。
+    //   * 每实例至多 1200 行、至多 16 具；到顶必须写 `KEYBULLET-VIS-CAP`，不允许静默失证。
+    private const int EnemyRosterKeybulletVisualLineMax = 1200;
+    private const int EnemyRosterKeybulletVisualInstanceMax = 16;
+    private const string EnemyRosterKeybulletGuidA = "a446c626b56d4166915a4e29869737fd";
+    private const string EnemyRosterKeybulletGuidB = "699cd24270af4cd183d671090d8323a1";
+    private static bool EnemyRosterKeybulletVisual;
+    private static readonly HashSet<int> EnemyRosterKeybulletVisualLost = new HashSet<int>();
+
+    private sealed class EnemyRosterKeybulletVisualSlot
+    {
+        public AIActor actor;
+        public int instance;
+        public string guid;
+        public int lines;
+        public long dropped;
+        public float lastCapLog = -1f;
+    }
+
+    private readonly List<EnemyRosterKeybulletVisualSlot> enemyRosterKeybulletVisuals =
+        new List<EnemyRosterKeybulletVisualSlot>();
+
+    private static bool EnemyRosterKeybulletVisualOn() { return EnemyRosterKeybulletVisual; }
+
+    // 名单开始时定一次。`env` 未设置时完全不打印、不改变旧运行输出；设了但条件不满足就明说 OFF 的理由，
+    // 免得「没有 KEYBULLET-VIS 行」被误读成「没有缺陷」。
+    private void EnemyRosterKeybulletVisualArm(List<string> guids, List<string> options)
+    {
+        EnemyRosterKeybulletVisual = false;
+        EnemyRosterKeybulletVisualLost.Clear();
+        enemyRosterKeybulletVisuals.Clear();
+        string env = Environment.GetEnvironmentVariable("ETGM_PROBE_KEYBULLET_VISUAL_TRACE");
+        if (env == null) return;
+        bool first = false, second = false, form = false;
+        for (int i = 0; i < guids.Count; i++)
+        {
+            if (string.Equals(guids[i], EnemyRosterKeybulletGuidA, StringComparison.OrdinalIgnoreCase)) first = true;
+            if (string.Equals(guids[i], EnemyRosterKeybulletGuidB, StringComparison.OrdinalIgnoreCase)) second = true;
+            if (i < options.Count && EnemyRosterOptionFlag(options[i], "form")) form = true;
+        }
+        EnemyRosterKeybulletVisual = env == "1" && first && second && form;
+        Log("KEYBULLET-VIS-ARM role=" + role + " env=" + EnemyRosterKeybulletText(env, 16)
+            + " guidA=" + (first ? 1 : 0) + " guidB=" + (second ? 1 : 0) + " form=" + (form ? 1 : 0)
+            + " on=" + (EnemyRosterKeybulletVisual ? 1 : 0) + " tc=" + EnemyRosterClock());
+    }
+
+    // 一具一行。只有两个目标 GUID 才落地：其它 GUID 即使开了 trace 也不写，绝不给别的怪伪造通路。
+    private void EnemyRosterKeybulletVisualSample(AIActor actor, string guid)
+    {
+        if (!EnemyRosterKeybulletVisual || actor == null || actor.gameObject == null) return;
+        bool target = string.Equals(guid, EnemyRosterKeybulletGuidA, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(guid, EnemyRosterKeybulletGuidB, StringComparison.OrdinalIgnoreCase);
+        if (!target) return;
+        int instance;
+        try { instance = actor.GetInstanceID(); } catch (Exception) { return; }
+        EnemyRosterKeybulletVisualSlot slot = null;
+        for (int i = 0; i < enemyRosterKeybulletVisuals.Count; i++)
+        {
+            EnemyRosterKeybulletVisualSlot candidate = enemyRosterKeybulletVisuals[i];
+            if (candidate.instance == instance && ReferenceEquals(candidate.actor, actor)) { slot = candidate; break; }
+        }
+        if (slot == null)
+        {
+            if (enemyRosterKeybulletVisuals.Count >= EnemyRosterKeybulletVisualInstanceMax)
+            {
+                // 每一具被上限挤掉的实例各记一条，不能只记第一次：否则「后来那几具」是静默失证。
+                if (EnemyRosterKeybulletVisualLost.Add(instance))
+                {
+                    Log("KEYBULLET-VIS-CAP role=" + role + " guid=" + guid + " inst=" + instance
+                        + " reason=instances max=" + EnemyRosterKeybulletVisualInstanceMax
+                        + " registered=" + enemyRosterKeybulletVisuals.Count + " tc=" + EnemyRosterClock());
+                }
+                return;
+            }
+            slot = new EnemyRosterKeybulletVisualSlot();
+            slot.actor = actor;
+            slot.instance = instance;
+            slot.guid = guid;
+            enemyRosterKeybulletVisuals.Add(slot);
+        }
+        if (slot.lines >= EnemyRosterKeybulletVisualLineMax)
+        {
+            slot.dropped++;
+            if (Time.realtimeSinceStartup - slot.lastCapLog >= 1f)
+            {
+                slot.lastCapLog = Time.realtimeSinceStartup;
+                Log("KEYBULLET-VIS-CAP role=" + role + " guid=" + guid + " inst=" + instance
+                    + " reason=rows max=" + EnemyRosterKeybulletVisualLineMax + " lines=" + slot.lines
+                    + " dropped=" + slot.dropped + " tc=" + EnemyRosterClock());
+            }
+            return;
+        }
+        uint sampleTc = EnemyRosterClock();
+        int frameCount = Time.frameCount;
+        string error = null;
+        int wire = -1;   // -1 = 产品表里没有这一具；wire 0 是合法值，不拿它当「未知」。
+        try { wire = EnemyRosterKeybulletWireId(actor); }
+        catch (Exception error1) { error = enemyRosterKeybulletError(error, error1); }
+        string bodyShader = "-", bodyAlpha = "-", height = "-", overrideMaterial = "-";
+        string bodyEnabled = "-", bodyActive = "-";
+        tk2dBaseSprite sprite = null;
+        try { sprite = actor.sprite; } catch (Exception error1) { error = enemyRosterKeybulletError(error, error1); }
+        if (sprite != null)
+        {
+            try
+            {
+                Renderer renderer = sprite.renderer;
+                if (renderer != null)
+                {
+                    bodyEnabled = renderer.enabled ? "1" : "0";
+                    bodyActive = renderer.gameObject != null && renderer.gameObject.activeInHierarchy ? "1" : "0";
+                    Material shared = renderer.sharedMaterial;   // 只用 sharedMaterial：`.material` 会实例化材质
+                    bodyShader = shared != null && shared.shader != null
+                        ? EnemyRosterKeybulletText(shared.shader.name, 48) : "-";
+                }
+                Color body = sprite.color;
+                bodyAlpha = EnemyRosterQuantize(body.a);
+                height = sprite.HeightOffGround.ToString("0.00", CultureInfo.InvariantCulture);
+                overrideMaterial = sprite.usesOverrideMaterial ? "1" : "0";
+            }
+            catch (Exception error1) { error = enemyRosterKeybulletError(error, error1); }
+        }
+        string shadowAlpha = "-", shadowEnabled = "-", shadowActive = "-", shadowSprite = "-";
+        try
+        {
+            GameObject shadow = actor.ShadowObject;
+            if (shadow != null)
+            {
+                shadowActive = shadow.activeInHierarchy ? "1" : "0";
+                tk2dSprite actual = shadow.GetComponent<tk2dSprite>();
+                if (actual != null)
+                {
+                    Color tint = actual.color;
+                    shadowAlpha = EnemyRosterQuantize(tint.a);
+                    shadowSprite = actual.spriteId.ToString(CultureInfo.InvariantCulture);
+                    Renderer shadowRenderer = actual.renderer;
+                    shadowEnabled = shadowRenderer != null ? (shadowRenderer.enabled ? "1" : "0") : "-";
+                }
+            }
+        }
+        catch (Exception error1) { error = enemyRosterKeybulletError(error, error1); }
+        string phantom = "-", force = "-", prevent = "-";
+        try
+        {
+            phantom = actor.IsBlackPhantom ? "1" : "0";
+            force = actor.ForceBlackPhantom ? "1" : "0";
+            prevent = actor.PreventBlackPhantom ? "1" : "0";
+        }
+        catch (Exception error1) { error = enemyRosterKeybulletError(error, error1); }
+        string clip = "-", clipFrame = "-", playing = "-";
+        try
+        {
+            tk2dSpriteAnimator animator = actor.spriteAnimator;
+            if (animator != null)
+            {
+                tk2dSpriteAnimationClip current = animator.CurrentClip;
+                if (current != null)
+                {
+                    clip = EnemyRosterKeybulletText(current.name, 48);
+                    clipFrame = animator.CurrentFrame.ToString(CultureInfo.InvariantCulture);
+                    playing = animator.Playing ? "1" : "0";
+                }
+            }
+        }
+        catch (Exception error1) { error = enemyRosterKeybulletError(error, error1); }
+        // 产品自己的 `keybulletFades` 记录（applied/elapsed/misses）是元数据，按 instance + 引用配对；
+        // 读不到就是 `-`，不补零。
+        string fadeApplied = "-", fadeElapsed = "-", fadeMisses = "-";
+        try
+        {
+            IDictionary fades = Field<IDictionary>("keybulletFades");
+            if (fades != null)
+            {
+                foreach (DictionaryEntry entry in fades)
+                {
+                    if (!(entry.Key is int) || (int)entry.Key != slot.instance) continue;
+                    object fade = entry.Value;
+                    if (fade == null) continue;
+                    AIActor owner = null;
+                    try { owner = Member<AIActor>(fade, "actor"); } catch (Exception) { owner = null; }
+                    if (owner == null || !ReferenceEquals(owner, actor)) continue;
+                    fadeApplied = Member<bool>(fade, "applied") ? "1" : "0";
+                    fadeElapsed = Member<float>(fade, "elapsed").ToString("0.000", CultureInfo.InvariantCulture);
+                    fadeMisses = Member<int>(fade, "misses").ToString(CultureInfo.InvariantCulture);
+                    break;
+                }
+            }
+        }
+        catch (Exception error1) { error = enemyRosterKeybulletError(error, error1); }
+        // 原生控制器的 state 只是 metadata：它不能替客机回答「画出来了没有」，行里也只当注释读。
+        string formAdapter = "-", formState = "-";
+        try
+        {
+            KeybulletFleeBehavior flee = EnemyRosterFindBehavior<KeybulletFleeBehavior>(actor.behaviorSpeculator);
+            if (flee != null)
+            {
+                formAdapter = "keybullet";
+                formState = EnemyRosterInt(EnemyRosterKeybulletState, flee).ToString(CultureInfo.InvariantCulture);
+            }
+        }
+        catch (Exception error1) { error = enemyRosterKeybulletError(error, error1); }
+        slot.lines++;
+        Log("KEYBULLET-VIS role=" + role + " guid=" + guid + " inst=" + slot.instance + " wire=" + wire
+            + " tc=" + sampleTc + " frameCount=" + frameCount
+            + " bodyShader=" + bodyShader + " bodyAlpha=" + bodyAlpha + " height=" + height
+            + " overrideMaterial=" + overrideMaterial + " bodyEnabled=" + bodyEnabled
+            + " bodyActive=" + bodyActive
+            + " shadowAlpha=" + shadowAlpha + " shadowEnabled=" + shadowEnabled
+            + " shadowActive=" + shadowActive + " shadowSprite=" + shadowSprite
+            + " phantom=" + phantom + " force=" + force + " prevent=" + prevent
+            + " clip=" + clip + " clipFrame=" + clipFrame + " playing=" + playing
+            + " fadeApplied=" + fadeApplied + " fadeElapsed=" + fadeElapsed + " fadeMisses=" + fadeMisses
+            + " formAdapter=" + formAdapter + " formState=" + formState
+            + (error != null ? " read-error=" + error : ""));
+    }
+
+    private int EnemyRosterKeybulletWireId(AIActor actor)
+    {
+        IDictionary states = Field<IDictionary>("enemyStates");
+        if (states == null) return -1;
+        foreach (DictionaryEntry entry in states)
+        {
+            if (entry.Value == null) continue;
+            AIActor candidate = Member<AIActor>(entry.Value, "actor");
+            if (candidate == null || !ReferenceEquals(candidate, actor)) continue;
+            object key = entry.Key;
+            if (key is int) return unchecked((ushort)(int)key);
+            if (key is ushort) return (ushort)key;
+            if (key is uint) return unchecked((ushort)(uint)key);
+            if (key is byte) return (byte)key;
+            return -1;
+        }
+        return -1;
+    }
+
+    private static string enemyRosterKeybulletError(string prior, Exception error)
+    {
+        return prior != null ? prior : error.GetType().Name;
+    }
+
+    // 值里不能出现空格或 '='，否则「固定字段名」的 reader 会被名称里的空格拆错列。
+    private static string EnemyRosterKeybulletText(string value, int max)
+    {
+        if (string.IsNullOrEmpty(value)) return "-";
+        string text = value.Replace(' ', '_').Replace('=', '_').Replace(';', '_');
+        if (text.Length > max) text = text.Substring(0, max);
+        return text.Length == 0 ? "-" : text;
+    }
+
     // #371：形态可观测面（只读）。adapter/state/flags 逐字照抄产品自己的适配器含义
     // （`src/EtgMultiplayerEnemyForm.cs` 的 `ReadEnemyForm`），再补上肉眼可见、状态值读不出来的那些位：
     //   * adapter/state/flags —— 这一具在哪个形态；
@@ -1285,6 +1626,8 @@ public sealed partial class RealPlayProbe
     private void EnemyRosterFormSample(AIActor actor, string guid, string who, string key)
     {
         if (actor == null || actor.gameObject == null) return;
+        // #202/#371：默认关闭的钥匙/Chance 子弹可视读证，必须在旧去重之前逐帧采（去重会把没变的帧吞掉）。
+        if (EnemyRosterKeybulletVisualOn()) EnemyRosterKeybulletVisualSample(actor, guid);
         long stamp = ((long)actor.gameObject.GetInstanceID() << 8) ^ (uint)key.GetHashCode();
         System.Text.StringBuilder line = new System.Text.StringBuilder();
         try

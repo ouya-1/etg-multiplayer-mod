@@ -1,5 +1,14 @@
 # 当前项目状态与整体进度分析
 
+## 2026-11-01 续十四：#371 黑化钥匙子弹方法守卫与中段样本有证，整项仍未验收
+
+- 从最新合法 main `c0a153d7cc35390f08ee42457fec47bcbf683e49` 继续，只修 Keybullet/Chance 黑化分支及量具/回归；不改0xD4协议、AI/伤害/概率/种子/移除。准确八路径 source tree `69af3d268713f05637f3d29158128b165a01312b`、binary patch `0750c2f58bd19307404faa3098a71662a945e1f846ffc6532a9acd905d545f01` 已三方应用，全部3572 tracked实际字节与已测候选相同，独立重核。最终含中文文档提交/PR/main身份以#371同步评论为准，不用测试树代提交。
+- 黑化守卫先于普通material getter/restore，保原生高度；普通→黑化时只在当前alpha等于本分支最后赋值的容差内恢复，不覆盖不同的新alpha。Color值复制/赋回桩修正；保正常恢复/引用身份/两miss回收。r2十门各一次120000ms/exit0：真实源77/0、同suite修前77/30失败且suiteexit1、判据41tests/0skip、全产品修前后与真实probe编译、旧wire84/visual31及仓库检查。离线/静态不代原生或像素。
+- 两个同量具/名单的新原生窗各一次、均正常结束且输入前后同：修前06:35:29→06:37:46、修后07:11:53→07:14:11，wrapperexit0仅NATIVE_OBSERVED_REVIEW_REQUIRED。两端本轮新进程/owned disposed、DLL leases released；freshHost=false是保存输入策略，不等已有host或隔离成立，无正式插件永久部署/Release。
+- **有限原行观察**：修前wire61/63的真phantom副本出现LitBlendUber/fade1/alpha1；修后两wire所查中段样本Phantom shader/alpha100/fade0，分别独立核验。**Keybullet尾仍有同tc731091765的B phantom0/LitCutoutUber、A仍form3/phantom1反例；11尾部失配不归零。** 原完整新判据两窗均blocked/exit2、errors30，failures1146/85；启动playing未知和wire=-1别名与短差分层保留，不将中段好样本升级整相位/完整曲线/像素PASS。#371open，#202不勾。
+- 两窗原保存审计仍FORMAL_SAVE_CHANGED/三failures，added8/missing8/metadata3在Unity/Analytics且已报告Slot差异零；reason未实际排除，不改存档完全未变。过程预算、误报、主占用求和错误及审计checker覆盖v1失败回执/丢原枚举输出全部披露，后pass不洗白。
+- 每轮即时清理五范围合回收 **34,499,990 B**；完整gzip/原result/失败/当前双DLL和必要回退保留。原生树 **84,964,081与85,142,967 B、合170,107,048 B，清理BLOCKED/回收0**：现役build工具结构不准入，不改名/搬移/新删脚本重试；系统Temp/worktree含local保护仍不绕。详见 [本轮记录](issue371-keybullet-phantom-20261101.md) / [轻量身份](issue371-keybullet-phantom-20261101.json)，同步与最终增量另在Issue回读；#369 Spectre FAIL/Boss缺项继续，#21/#389暂缓。
+
 ## 2026-11-01 续十三：#369 原行量具与缺证拒收已准确应用，Spectre 两槽仍 FAIL
 
 - 只新增原行证据工具及回归，不改产品src、0xD2协议、v7判据/旧32项测试或产品DLL A616；没有新原生、永久部署或Release。实际准确r3 tree `90f8c624b6934bf02d345d11f4a0c00f516a09e5`、patch `cb164d4c90102c89ea2d79d6f3a5802a7080c0e9296eaae493f8c11eaf9c7ba1`已三方应用，全部tracked字节与被测候选相同；最终中文提交树另记。
