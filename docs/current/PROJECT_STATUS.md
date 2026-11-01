@@ -7,7 +7,9 @@
 - 两个同量具/名单的新原生窗各一次、均正常结束且输入前后同：修前06:35:29→06:37:46、修后07:11:53→07:14:11，wrapperexit0仅NATIVE_OBSERVED_REVIEW_REQUIRED。两端本轮新进程/owned disposed、DLL leases released；freshHost=false是保存输入策略，不等已有host或隔离成立，无正式插件永久部署/Release。
 - **有限原行观察**：修前wire61/63的真phantom副本出现LitBlendUber/fade1/alpha1；修后两wire所查中段样本Phantom shader/alpha100/fade0，分别独立核验。**Keybullet尾仍有同tc731091765的B phantom0/LitCutoutUber、A仍form3/phantom1反例；11尾部失配不归零。** 原完整新判据两窗均blocked/exit2、errors30，failures1146/85；启动playing未知和wire=-1别名与短差分层保留，不将中段好样本升级整相位/完整曲线/像素PASS。#371open，#202不勾。
 - 两窗原保存审计仍FORMAL_SAVE_CHANGED/三failures，added8/missing8/metadata3在Unity/Analytics且已报告Slot差异零；reason未实际排除，不改存档完全未变。过程预算、误报、主占用求和错误及审计checker覆盖v1失败回执/丢原枚举输出全部披露，后pass不洗白。
-- 每轮即时清理五范围合回收 **34,499,990 B**；完整gzip/原result/失败/当前双DLL和必要回退保留。原生树 **84,964,081与85,142,967 B、合170,107,048 B，清理BLOCKED/回收0**：现役build工具结构不准入，不改名/搬移/新删脚本重试；系统Temp/worktree含local保护仍不绕。详见 [本轮记录](issue371-keybullet-phantom-20261101.md) / [轻量身份](issue371-keybullet-phantom-20261101.json)，同步与最终增量另在Issue回读；#369 Spectre FAIL/Boss缺项继续，#21/#389暂缓。
+- 每轮即时清理原五范围合回收 **34,499,990 B**；完整gzip/原result/失败/当前双DLL和必要回退保留。原生树 **84,964,081与85,142,967 B、合170,107,048 B，清理BLOCKED/回收0**：现役build工具结构不准入，不改名/搬移/新删脚本重试；系统Temp/worktree含local保护仍不绕。详见 [本轮记录](issue371-keybullet-phantom-20261101.md) / [轻量身份](issue371-keybullet-phantom-20261101.json)；#369 Spectre FAIL/Boss缺项继续，#21/#389暂缓。
+- 源检查点已由 [PR403](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/403) 正常合入 `942964f342977bfb2892186b7ce5cf4a354a49fb`（source90f48483、最终tree d7b57289），原接受后回执2315255b…核3,574 tracked实际字节/index同；[评论10681](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/371#issuecomment-10681)逐字回读。接纳后四旧manifest/PS文本patch **2,050,576→0 B**；六范围累计 **36,550,566 B**，保轻量原身份与当前r2两清单，不重跑退役旧输入检查。两原生树BLOCKED/0不变；字段checker额外造两个System Temp副本，大小未知、清理BLOCKED/0，过程偏差保留，不称全清。
+- 同已结束尾窗新有限核验确认A产品07:13:44.233 id63也退黑，B44.236有jammed0重放；B同tc731091765相邻两帧phantom1/0说明tc不是原子同时。**只撤回已确定客机自发退黑的根因推断，原11失配与两窗blocked/exit2不改。** 唯一调用来源、精确终止相位、可接受延迟/像素未证；未新跑游戏、编译、改产品或改判据。当前文档收尾身份另在Issue同步评论核对。
 
 ## 2026-11-01 续十三：#369 原行量具与缺证拒收已准确应用，Spectre 两槽仍 FAIL
 

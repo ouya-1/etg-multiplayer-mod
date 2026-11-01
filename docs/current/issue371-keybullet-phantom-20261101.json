@@ -518,5 +518,77 @@
   "boundary": "原目录/脚本/失败不删移重试；独立static只确认存在目录时子进程三门不可达，实际执行次数来自checker报告。新r2检查须另冻结输入和输出。"
  },
  "sync": "本轮最终提交/PR/main身份以#371实际同步评论为准；测试sourceTree不冒称含文档最终commit。",
- "provenance": "编辑候选准确冻结->独立checker->有限verifier->原byte主应用；两次原生与判据独立执行，原行摘录与轻量汇总由main源绑定生成。"
+ "provenance": "编辑候选准确冻结->独立checker->有限verifier->原byte主应用；两次原生与判据独立执行，原行摘录与轻量汇总由main源绑定生成。",
+ "postAcceptance": {
+  "scope": "PR403实际接纳、尾段原证据有限分层与四份旧身份退役；只有中文文档收尾",
+  "sourcePullRequest": 403,
+  "sourceCommit": "90f4848376968166d634a5b9509a8193cff68a44",
+  "acceptedMain": "942964f342977bfb2892186b7ce5cf4a354a49fb",
+  "acceptedTree": "d7b57289e83c9e9cc24eae7d65c68153f08520dc",
+  "finalCheckReceiptSha256": "cbbe790c0904f31634376d8f95799e9c2f88e32ec5ae4501d82b49ada50ee4b0",
+  "acceptedReceiptSha256": "2315255b536fae3af129e0ec9bf8cf3f8a73f1f538ca18da9b0e31a215a49390",
+  "acceptedTrackedCompared": 3574,
+  "syncedComment": 10681,
+  "tailEvidence": {
+   "verdict": "confirmed",
+   "scope": "主机也记录退黑，客机存在jammed0重放；同TickCount不等原子同时，不确证客机自发退黑根因",
+   "wire": 63,
+   "guid": "699cd24270af4cd183d671090d8323a1",
+   "hostProductLog": {"sha256": "db2a49dac7255144d9d9ee359c5c1ada01d027c95927be5c94fd34425fa1c0fd", "lines": "1232-1236", "unblackObservedAt": "07:13:44.233"},
+   "clientProductLog": {"sha256": "052f0a21a4f0cf9919740e61637d5d21dcd4d045b94347812467861a00be9098", "lines": "1472-1476", "unblackReplayObservedAt": "07:13:44.236", "removeArrivalObservedAt": "07:13:44.338"},
+   "hostVisLine": 3646,
+   "clientVisLines": [3803, 3804],
+   "tick": 731091765,
+   "clientFrames": [9323, 9324],
+   "originalStrictUnchanged": true,
+   "tailMismatchesRetained": 11,
+   "allTailOutsidePhase": null,
+   "uniqueCauseConfirmed": false,
+   "delayAcceptanceConfirmed": false,
+   "boundary": "通用tag名不识别调用者；hp诊断不当当前血量；相邻STATS native号不当VIS实例。未新原生/复算，不抹旧11失配或改blocked。"
+  },
+  "identityRetirement": {
+   "files": ["candidate-r1.json", "final-candidate-r1.json", "final-check-r1/before-staged.patch", "final-check-r1/after-staged.patch"],
+   "planBytes": 23779,
+   "planSha256": "93008a76ff6424f443eb859d1b81988722eb8cab390496c52c1529844450f9f0",
+   "preflightReceiptSha256": "a35ada26f436510ba152fb0f8aafeb7412f5bd17f8f5e93b47088ca0bc8ccab4",
+   "fidelityReceiptSha256": "58323b1896961a4bacfc4ba171f1303f7ba6381a00c9acb99f067df1572ea1f9",
+   "retirementReceiptSha256": "2179aadc92dd040beff790bb0929d83aedf71315bd1bfacfdcd39b60aa5c66d3",
+   "status": "RETIRED",
+   "beforeBytes": 2050576,
+   "afterBytes": 0,
+   "reclaimedBytes": 2050576,
+   "cumulativeSixRangesReclaimedBytes": 36550566,
+   "retainedInputsVerified": true,
+   "legacyWholeReplayRetired": true,
+   "boundary": "原五范围不改写；两patch为PS文本副本，不是原binarypatch。轻量对照是解析值，不保tracked全集，不认证NTFS原子性或全局消费者。"
+  },
+  "runtimeCleanup": {"status": "BLOCKED", "retainedBytes": 170107048, "reclaimedBytes": 0, "attemptedAgain": false},
+  "extraTempCleanup": {"status": "BLOCKED_OUTSIDE_CHECKED_WORKSPACE", "filesReported": 2, "beforeBytes": null, "afterBytes": null, "reclaimedBytes": 0, "boundary": "字段checker违规自建before TSV与stdout副本，大小未独立取得；主已停止，不纳四文件计划、不替它删除或绕保护。"},
+  "independentEvidence": {
+   "tail-death-boundary-static-r1.json": "7c050eb5b4865229164aac605717f169608c0a2c61d895c4e5466ce821c226ba",
+   "identity-consumers-static-r1.json": "da2fd0dd554f265c00b281af236ace4e0fbeec1c55b82a6ad72e0661c39ef683",
+   "identity-retirement-scope-static-r1.json": "80451fb567539082f91712f60d9c31656222d78300b7a9968379d9e9870df8c0",
+   "identity-light-fidelity-static-r1.json": "310ffbbe3f34a37175270722793327dd147b6a8a03f84d5f19a8906d155f1e62",
+   "identity-light-checker-deviations-r1.json": "d6aac2562f36e641194a4b15df503d402e74c37382726bd9ce7e86220c365041",
+   "tail-scan-deviations-r1.json": "b77e9cd856c45001c17fad8ed0cf68eae38ab9fac6c03469c72e7aa542bb2b81"
+  },
+  "deviations": [
+   "接受后checker在仅补SHA消息后再次调用once脚本，守卫exit1；原首次接纳回执不被覆盖，不当新的pass。",
+   "新字段checker额外创建两个System Temp文件，违反固定输出要求；只读字段门pass不等所有操作合规。",
+   "尾链scanner超6文件预算读9份源含2份反编译；错误EmployeeForm文件名和排除0x90猜测撤回，不作为产品blocker或confirmed finding。"
+  ],
+  "newNativeRun": false,
+  "productModified": false,
+  "analyzerModified": false,
+  "productAcceptance": false,
+  "pixelAcceptance": false,
+  "ticketAutoPass": false,
+  "formalDeployment": false,
+  "releasePublished": false,
+  "issueState": "open",
+  "checklistItem202Checked": false,
+  "nextScope": "按实时Issue补真实对象调用来源、发收seq和细粒度终止相位；保strict启动/未知身份缺项与小怪/Boss剩余轴，不复跑旧once或为验收降门。",
+  "sync": "本次中文文档收尾最终提交/PR/main在#371后续实际同步评论核对，不把PR403源接纳当成本次文档提交。"
+ }
 }
