@@ -662,6 +662,8 @@ if ($CompileOnly) {
                         'BossGateSealTests.cs',
                         # 2026-10-29 (refs #366): outage hold suite, compiled by test_outage_hold.ps1.
                         'OutageHoldTests.cs',
+                        # #371: compiled only by test_keybullet_fade.ps1 with its explicit offline shapes.
+                        'KeybulletFadeTests.cs',
                         # 2026-10-29 (refs #368): enemy named VFX wire suite, compiled by test_enemy_vfx_wire.ps1.
                         'EnemyVfxWireTests.cs')
                     $offlineExcluded = @($touched | Where-Object { $_ -like '*.cs' } |

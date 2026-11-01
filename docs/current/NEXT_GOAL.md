@@ -1,5 +1,15 @@
 # 每个新会话通用的开发 Goal
 
+## 2026-11-01 当前接续：#371黑化方法与有限原生样本检查点，继续未满足轴
+
+用户自由规划与小怪/Boss优先继续有效。先fetch/read实时Gitea及origin/main当前文档；本轮从c0a153d7继续，准确八路径source tree `69af3d268713f05637f3d29158128b165a01312b` / patch `0750c2f58bd19307404faa3098a71662a945e1f846ffc6532a9acd905d545f01` 已测/已应用，全3572tracked实际字节同且独立核。含中文最终提交/PR/main身份看#371真实同步评论，不恢复已完成原生/离线或旧形态/cache实现。
+
+r2黑化guard前于普通material getter/restore、保原生高度、条件恢复本分支alpha；真实源77/0与修前同suite77/30failed/exit1、判据41/0skip等十门各一次exit0。两同量具/同名单新原生窗已各一次结束，修前两个wire真phantom样本Blend/fade1/alpha1有证，修后中段离散样本Phantom/alpha100/fade0有证。**不等整相位/完整曲线或像素通过：原判据两窗blocked/exit2、30errors、1146/85failures；Keybullet尾同tc731091765仍有B退黑而Aform3/phantom1反例，11条失配不抹掉。#371保持open、#202不勾。**
+
+两窗保存原FORMAL_SAVE_CHANGED与三failures不改；已报告差异未见Slot不是完全未写/隔离证明，freshHost=false是输入保存策略不等旧进程。编辑/执行预算与误报、主占用求和invalid0、审计checker覆盖v1失败和丢原枚举输出等偏差披露，不借后来passed洗白。每轮五清理范围合回收34,499,990B；原生树合170,107,048B仍BLOCKED，现役build工具结构不准入，不改名/搬移/改守卫或换删除脚本重试。保当前源码/r2双DLL/完整原行gzip/原结果/失败/必要回退；旧重复stdout/旧编译负载重放退役不补pass，不把目录残留变开发前置。详见 [当前记录](issue371-keybullet-phantom-20261101.md) / [身份](issue371-keybullet-phantom-20261101.json)。
+
+下一范围先核Keybullet尾退黑原生/JAMMED/apply与采样顺序、严格判据启动未知和wire=-1分层，再补明确像素/曲线或其它小怪/Boss缺项；不凭短差宣称满足时限，也不为验收降门。#213变形与#369 Spectre FAIL、#370死亡/碎片、#318/#332剩余轴依实时Issue排期；#21/#389继续暂缓，PR401/402、PR399/400和本轮两窗不重做。不恢复隔离研究/不改权限/不走zcode；新范围仍准确freeze→checker→独立verifier并完成正常refs/PR同步。
+
 ## 2026-11-01 当前接续：#369 原行证据量具准确应用，继续小怪/Boss真实缺项
 
 用户持续自由规划授权和小怪/Boss优先不变。原行量具r3已独立七门各一次exit0（新42、旧32、安全、空白、原gzip、完整currentV7、9独立控制），有限解析/缺证静态confirmed；实际三方应用tree `90f8c624b6934bf02d345d11f4a0c00f516a09e5`且全tracked同字节。产品src/protocol/DLL A616与v7未改，无新原生/永久部署/Release；最终中文提交/PR身份见#369实际同步评论，不用本段候选树充作最终提交。
