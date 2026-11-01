@@ -3,17 +3,19 @@ using System.Collections.Generic;
 using EtgMultiplayer;
 using UnityEngine;
 
-// #370 离线回归：真实 `src/EtgMultiplayerEnemyDeathDrop.cs` 的 CaptureHelmetDrop / HelmetIndexFor，
-// 与真实 `src/EtgMultiplayerMod.cs` 的 EnemyIdForActor，在真实 EntityIdAllocator 分配出的
-// wire id 0 上的行为。
+// #370 离线回归：真实 `src/EtgMultiplayerEnemyDeathDrop.cs` 的 CaptureHelmetDrop / HelmetIndexFor /
+// BeginDebrisCapture / EndDebrisCapture / FlattenDebrisSources / IndexOfDebrisSource，与真实
+// `src/EtgMultiplayerMod.cs` 的 EnemyIdForActor，在真实 EntityIdAllocator 分配出的 wire id 0 上的行为。
 //
 // 边界（不得外推）：
 //   1. 被测方法由 `tests/test_enemy_helmet_capture.ps1` 从产品源逐字切出后编译，本文件不重写
 //      任何被测 guard；本文件里的 UnityEngine 形状只是满足切片调用形状的桩，不是引擎真实执行。
 //   2. CaptureDeathDrop 是显式观测桩：只记录真实方法交出的 Record。不模拟 Unity SpawnDebris、
 //      不发送、不重放客机，因此这里全部通过也不构成 native 或产品验收。
-//   3. 旧产品源（runner 的 -ProductSource 指到旧 DeathDrop.cs）应在本 suite 上变红，
-//      这是同一 suite 的 red control。
+//   3. ShardTriggerForce / StartingHeightOf 不在切片内，本文件给的是仅辅助记录形状的桩：固定返回
+//      力/高度，不模拟原生触发、不模拟客机回放，也不参与 id 判断。
+//   4. 旧产品源（runner 的 -ProductSource 指到旧 DeathDrop.cs）应在本 suite 上变红，
+//      且只应在 wire id 0 的捕获用例上变红，这是同一 suite 的 red control。
 public static class EnemyHelmetCaptureTests
 {
     private static int checks;
@@ -301,6 +303,95 @@ public static class EnemyHelmetCaptureTests
         Check("enemyid-null-actor", plugin.TestEnemyIdFor(null) == -1);
     }
 
+    // ---- debris（ExplosionDebrisLauncher）通道 -------------------------------------------------
+
+    // 诱饵源排在索引 0，真实源在索引 1：记录里的 index 必须来自真实 IndexOfDebrisSource 的匹配，
+    // 而不是「恰好为 0」。源名与生成名用引擎实际形状 `<prefab>(Clone)`。
+    private static ExplosionDebrisLauncher NewLauncher(AIActor actor, params string[] sourceNames)
+    {
+        ExplosionDebrisLauncher launcher = new ExplosionDebrisLauncher();
+        launcher.SpecifyActor = actor;
+        launcher.debrisSources = new DebrisObject[sourceNames.Length];
+        for (int i = 0; i < sourceNames.Length; i++)
+        {
+            DebrisObject source = new DebrisObject();
+            source.gameObject = new GameObject();
+            source.gameObject.name = sourceNames[i];
+            launcher.debrisSources[i] = source;
+        }
+        actor.gameObject.AddForTest(launcher);
+        return launcher;
+    }
+
+    private static DebrisObject NewSpawnedDebris(string name)
+    {
+        DebrisObject debris = new DebrisObject();
+        debris.gameObject = new GameObject();
+        debris.gameObject.name = name;
+        debris.transform = new Transform();
+        debris.transform.position = new Vector3(2f, 3f, 0f);
+        return debris;
+    }
+
+    private static AIActor NewDyingActor()
+    {
+        AIActor actor = NewActor();
+        actor.healthHaver = new HealthHaver();
+        actor.healthHaver.IsDead = true;
+        return actor;
+    }
+
+    // 真实 BeginDebrisCapture 记差集基线，真实 EndDebrisCapture 在 dying 事务里枚举
+    // StaticReferenceManager.AllDebris 并调用真实 FlattenDebrisSources / IndexOfDebrisSource。
+    private static void DebrisCaptureForId(ushort id, string label)
+    {
+        AIActor actor = NewDyingActor();
+        ExplosionDebrisLauncher launcher = NewLauncher(actor, "DebrisSilver", "DebrisGold");
+        EtgMultiplayerPlugin plugin = NewPlugin((int)id, actor);
+        StaticReferenceManager.AllDebris.Clear();
+        DebrisObject spawned = NewSpawnedDebris("DebrisGold(Clone)");
+        plugin.TestBeginDebrisCapture();
+        StaticReferenceManager.AllDebris.Add(spawned);
+        plugin.TestEndDebrisCapture(launcher);
+        if (!CapturedOnce(plugin, label + "-captured-once")) return;
+        EnemyDeathDropWire.Record record = plugin.TestCaptures[0];
+        Check(label + "-id", record.id == id);
+        Check(label + "-kind", record.kind == EnemyDeathDropWire.KindDebris);
+        Check(label + "-index", record.index == 1);
+        Check(label + "-dropped-zero", plugin.TestDropped == 0);
+    }
+
+    // 正控：id 来自真实分配器的第一次分配（0）。
+    private static void IdZeroDebrisIsCaptured()
+    {
+        int next = 0;
+        ushort id = 7;
+        EntityIdAllocator.TryAllocate(ref next, out id);
+        DebrisCaptureForId(id, "debris-id0");
+    }
+
+    private static void IdOneAndMaxDebrisAreCaptured()
+    {
+        DebrisCaptureForId(1, "debris-id1");
+        DebrisCaptureForId(65535, "debris-id65535");
+    }
+
+    // 未知 actor：真实 EnemyIdForActor 返回 -1，EndDebrisCapture 必须整体放弃。
+    private static void UnknownActorDebrisRejected()
+    {
+        AIActor actor = NewDyingActor();
+        AIActor other = NewActor();
+        ExplosionDebrisLauncher launcher = NewLauncher(actor, "DebrisGold");
+        EtgMultiplayerPlugin plugin = NewPlugin(0, other);
+        StaticReferenceManager.AllDebris.Clear();
+        DebrisObject spawned = NewSpawnedDebris("DebrisGold(Clone)");
+        plugin.TestBeginDebrisCapture();
+        StaticReferenceManager.AllDebris.Add(spawned);
+        plugin.TestEndDebrisCapture(launcher);
+        Check("debris-unknown-actor-captured-zero", plugin.TestCaptures.Count == 0);
+        Check("debris-unknown-actor-dropped-zero", plugin.TestDropped == 0);
+    }
+
     public static int Main()
     {
         checks = 0;
@@ -321,6 +412,9 @@ public static class EnemyHelmetCaptureTests
         Run("no-rigidbody-spawn", NoRigidbodySpawnFromActorRoot);
         Run("helmet-index-real", HelmetIndexMatchesRealArray);
         Run("enemyid-real", EnemyIdForActorReal);
+        Run("debris-id0-captured", IdZeroDebrisIsCaptured);
+        Run("debris-id1-id65535-captured", IdOneAndMaxDebrisAreCaptured);
+        Run("debris-unknown-actor-rejected", UnknownActorDebrisRejected);
         Console.WriteLine("ENEMY-HELMET-CAPTURE checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
     }
@@ -385,6 +479,14 @@ namespace UnityEngine
     {
         public string name { get; set; }
         private readonly List<object> components = new List<object>();
+        // 最小实例身份：只够 GetInstanceID 作为差集键，不模拟 Unity 的分配/复用规则。
+        private static int nextInstanceId = 1000;
+        private readonly int instanceId = ++nextInstanceId;
+
+        public int GetInstanceID()
+        {
+            return instanceId;
+        }
 
         public T[] GetComponentsInChildren<T>(bool includeInactive) where T : class
         {
@@ -440,6 +542,31 @@ namespace EtgMultiplayer
     public sealed class AIActor : UnityEngine.MonoBehaviour
     {
         public bool IsFalling;
+        public HealthHaver healthHaver;
+    }
+
+    // 最小形状：只声明被切出的真实 EndDebrisCapture 读到的成员。
+    public sealed class HealthHaver
+    {
+        public bool IsDead;
+        public float GetCurrentHealth() { return IsDead ? 0f : 1f; }
+    }
+
+    public sealed class DebrisObject : UnityEngine.MonoBehaviour
+    {
+        public bool IsCorpse;
+    }
+
+    public sealed class ExplosionDebrisLauncher : UnityEngine.MonoBehaviour
+    {
+        public AIActor SpecifyActor;
+        public AIActor aiActor;
+        public DebrisObject[] debrisSources;
+    }
+
+    public static class StaticReferenceManager
+    {
+        public static readonly List<DebrisObject> AllDebris = new List<DebrisObject>();
     }
 
     public sealed class GameActorEffect
@@ -471,6 +598,10 @@ namespace EtgMultiplayer
             public AIActor actor;
         }
 
+        // 与真实 BeginDebrisCapture / EndDebrisCapture 共享的差集与深度字段；只有形状，不含行为。
+        private readonly HashSet<int> deathDropBeforeIds = new HashSet<int>();
+        private int deathDropCaptureDepth;
+
         // 显式观测桩：只记录真实 CaptureHelmetDrop 交出的 Record，不做任何发送或重放。
         internal readonly List<EnemyDeathDropWire.Record> TestCaptures =
             new List<EnemyDeathDropWire.Record>();
@@ -488,9 +619,31 @@ namespace EtgMultiplayer
         {
         }
 
+        // 仅辅助记录形状的桩：固定返回力/高度，不模拟原生 Trigger、不发送、不模拟客机回放，
+        // 也不参与 EndDebrisCapture 的 id 判断。
+        private UnityEngine.Vector3 ShardTriggerForce(DebrisObject debris)
+        {
+            return new UnityEngine.Vector3(1f, 2f, 0f);
+        }
+
+        private static float StartingHeightOf(DebrisObject debris)
+        {
+            return 0.5f;
+        }
+
         internal void TestCaptureHelmetDrop(HelmetController helmet, UnityEngine.Vector2 direction)
         {
             CaptureHelmetDrop(helmet, direction);
+        }
+
+        internal void TestBeginDebrisCapture()
+        {
+            BeginDebrisCapture();
+        }
+
+        internal void TestEndDebrisCapture(ExplosionDebrisLauncher launcher)
+        {
+            EndDebrisCapture(launcher);
         }
 
         internal void TestSetEnemyState(int id, AIActor actor)

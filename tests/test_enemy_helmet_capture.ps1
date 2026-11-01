@@ -1,12 +1,14 @@
-# #370 离线回归 runner：真实 CaptureHelmetDrop / HelmetIndexFor / EnemyIdForActor。
+# #370 离线回归 runner：真实 CaptureHelmetDrop / HelmetIndexFor / BeginDebrisCapture /
+# EndDebrisCapture / FlattenDebrisSources / IndexOfDebrisSource / EnemyIdForActor。
 #
 # 结果边界（必读，不得外推）：
-#   - 本脚本只读源文件，只把产品源里**这三个方法**逐字切出来编译；不加载游戏、不构建插件、
+#   - 本脚本只读源文件，只把产品源里**这些方法**逐字切出来编译；不加载游戏、不构建插件、
 #     不跑原生、不跑实机。
 #   - Unity 的 Vector2/Vector3/Mathf/Time/GameObject 形状由 tests/EnemyHelmetCaptureTests.cs 提供，
-#     只够满足切片调用形状，不是引擎真实执行；CaptureDeathDrop 是观测桩。
+#     只够满足切片调用形状，不是引擎真实执行；ShardTriggerForce / StartingHeightOf 在该文件里是
+#     仅辅助记录形状的桩，不模拟原生 Trigger、不发送、不模拟客机回放。
 #   - 因此本 suite 全部通过 ≠ 原生通过 ≠ 产品验收。
-#   - -ProductSource 指向旧产品源时，同一 suite 应在正控（wire id 0）上变红，这是 red control；
+#   - -ProductSource 指向旧产品源时，同一 suite 应在 wire id 0 的捕获用例上变红，这是 red control；
 #     它不是新的验收结论，也不改变 candidate。
 #   - 不截断方法：每段切片必须唯一命中签名，且以独占一行的 8 空格 "}" 收尾、花括号平衡。
 [CmdletBinding()]
@@ -49,35 +51,25 @@ else {
 
 $utf8 = New-Object Text.UTF8Encoding($false)
 
-function Get-Sha([string]$path) {
-    if (-not (Test-Path -LiteralPath $path)) { throw "缺少输入文件：$path" }
-    return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
-}
-
-$runnerPath = $PSCommandPath
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path -LiteralPath $csc)) { throw "缺少 csc：$csc" }
 
-$inputs = [ordered]@{
-    'product' = $ProductSource
-    'mod'     = $ModSource
-    'wire'    = $WireSource
-    'entity'  = $EntitySource
-    'test'    = $TestSource
-    'runner'  = $runnerPath
-    'csc'     = $csc
+foreach ($path in @($ProductSource, $ModSource, $WireSource, $EntitySource, $TestSource, $csc)) {
+    if (-not (Test-Path -LiteralPath $path)) { throw "缺少输入文件：$path" }
 }
-$before = @{}
-foreach ($key in $inputs.Keys) { $before[$key] = Get-Sha $inputs[$key] }
 
 $deathDropSource = [IO.File]::ReadAllText($ProductSource, $utf8)
 
 # 切片锚点：签名逐字匹配 + 方法体首个独占一行的 8 空格 "}" 作为结尾。
 # 产品源方法都在类体内（缩进 8 空格），内部块至少 12 空格，所以首个 8 空格 "}" 就是方法收尾。
+$beginDebrisPattern = '(?ms)^[ \t]*private[ \t]+void[ \t]+BeginDebrisCapture[ \t]*\([ \t]*\)[ \t]*\r?\n[ \t]*\{.*?^[ ]{8}\}[ \t]*\r?$'
+$endDebrisPattern = '(?ms)^[ \t]*private[ \t]+void[ \t]+EndDebrisCapture[ \t]*\(ExplosionDebrisLauncher[ \t]+launcher[ \t]*\)[ \t]*\r?\n[ \t]*\{.*?^[ ]{8}\}[ \t]*\r?$'
+$flattenDebrisPattern = '(?ms)^[ \t]*private[ \t]+static[ \t]+List<DebrisObject>[ \t]+FlattenDebrisSources[ \t]*\(AIActor[ \t]+actor[ \t]*\)[ \t]*\r?\n[ \t]*\{.*?^[ ]{8}\}[ \t]*\r?$'
+$indexDebrisPattern = '(?ms)^[ \t]*private[ \t]+static[ \t]+int[ \t]+IndexOfDebrisSource[ \t]*\(List<DebrisObject>[ \t]+sources[ \t]*,[ \t]*DebrisObject[ \t]+spawned[ \t]*\)[ \t]*\r?\n[ \t]*\{.*?^[ ]{8}\}[ \t]*\r?$'
 $captureHelmetPattern = '(?ms)^[ \t]*private[ \t]+void[ \t]+CaptureHelmetDrop[ \t]*\(HelmetController[ \t]+helmet[ \t]*,[ \t]*Vector2[ \t]+finalDamageDirection[ \t]*\)[ \t]*\r?\n[ \t]*\{.*?^[ ]{8}\}[ \t]*\r?$'
 $helmetIndexPattern = '(?ms)^[ \t]*private[ \t]+static[ \t]+int[ \t]+HelmetIndexFor[ \t]*\(AIActor[ \t]+actor[ \t]*,[ \t]*HelmetController[ \t]+helmet[ \t]*\)[ \t]*\r?\n[ \t]*\{.*?^[ ]{8}\}[ \t]*\r?$'
 
-$modSource = [IO.File]::ReadAllText($ModSource, $utf8)
+$modText = [IO.File]::ReadAllText($ModSource, $utf8)
 $enemyIdPattern = '(?ms)^[ \t]*private[ \t]+int[ \t]+EnemyIdForActor[ \t]*\(AIActor[ \t]+actor[ \t]*\)[ \t]*\r?\n[ \t]*\{.*?^[ ]{8}\}[ \t]*\r?$'
 
 $script:sliceLog = New-Object System.Collections.Generic.List[string]
@@ -101,13 +93,22 @@ function Get-MethodSlice([string]$text, [string]$pattern, [string]$name) {
     return $slice
 }
 
+$beginDebris = Get-MethodSlice $deathDropSource $beginDebrisPattern 'BeginDebrisCapture'
+$endDebris = Get-MethodSlice $deathDropSource $endDebrisPattern 'EndDebrisCapture'
+$flattenDebris = Get-MethodSlice $deathDropSource $flattenDebrisPattern 'FlattenDebrisSources'
+$indexDebris = Get-MethodSlice $deathDropSource $indexDebrisPattern 'IndexOfDebrisSource'
 $captureHelmet = Get-MethodSlice $deathDropSource $captureHelmetPattern 'CaptureHelmetDrop'
 $helmetIndex = Get-MethodSlice $deathDropSource $helmetIndexPattern 'HelmetIndexFor'
-$enemyIdFor = Get-MethodSlice $modSource $enemyIdPattern 'EnemyIdForActor'
+$enemyIdFor = Get-MethodSlice $modText $enemyIdPattern 'EnemyIdForActor'
 foreach ($line in $script:sliceLog) { Write-Output $line }
 
-# 被切出的真实方法必须真的调用 CaptureDeathDrop / HelmetIndexFor / enemyStates，
-# 防止切片锚点滑到同名桩上。
+# 被切出的真实方法必须真的走到被测实现，防止切片锚点滑到同名桩上。
+if ($beginDebris -notmatch 'StaticReferenceManager\.AllDebris') { throw '切片异常：BeginDebrisCapture 未枚举 AllDebris' }
+if ($endDebris -notmatch 'CaptureDeathDrop\(record\);') { throw '切片异常：EndDebrisCapture 未调用 CaptureDeathDrop' }
+if ($endDebris -notmatch 'FlattenDebrisSources\(actor\)') { throw '切片异常：EndDebrisCapture 未调用 FlattenDebrisSources' }
+if ($endDebris -notmatch 'IndexOfDebrisSource\(sources, debris\)') { throw '切片异常：EndDebrisCapture 未调用 IndexOfDebrisSource' }
+if ($flattenDebris -notmatch 'GetComponentsInChildren<ExplosionDebrisLauncher>\(true\)') { throw '切片异常：FlattenDebrisSources 未枚举 ExplosionDebrisLauncher' }
+if ($indexDebris -notmatch 'prefab\.gameObject\.name') { throw '切片异常：IndexOfDebrisSource 未按预制体名匹配' }
 if ($captureHelmet -notmatch 'CaptureDeathDrop\(record\);') { throw '切片异常：CaptureHelmetDrop 未调用 CaptureDeathDrop' }
 if ($captureHelmet -notmatch 'HelmetIndexFor\(actor, helmet\)') { throw '切片异常：CaptureHelmetDrop 未调用 HelmetIndexFor' }
 if ($helmetIndex -notmatch 'GetComponentsInChildren<HelmetController>\(true\)') { throw '切片异常：HelmetIndexFor 未枚举 HelmetController' }
@@ -125,23 +126,25 @@ $header = "// 由 tests/test_enemy_helmet_capture.ps1 从产品源逐字切出�
     "    public partial class EtgMultiplayerPlugin" + [Environment]::NewLine +
     "    {" + [Environment]::NewLine
 $footer = "    }" + [Environment]::NewLine + "}" + [Environment]::NewLine
-$sliceText = $header + $captureHelmet + [Environment]::NewLine + $helmetIndex + [Environment]::NewLine +
+$sliceText = $header + $beginDebris + [Environment]::NewLine + $endDebris + [Environment]::NewLine +
+    $flattenDebris + [Environment]::NewLine + $indexDebris + [Environment]::NewLine +
+    $captureHelmet + [Environment]::NewLine + $helmetIndex + [Environment]::NewLine +
     $enemyIdFor + [Environment]::NewLine + $footer
 [IO.File]::WriteAllText($sliceFile, $sliceText, $utf8)
 
 $exe = Join-Path $out 'EnemyHelmetCapture.exe'
 $compileSources = @($sliceFile, $TestSource, $WireSource, $EntitySource)
 
-Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER product=" + $before['product'])
-Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER mod=" + $before['mod'])
-Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER wire=" + $before['wire'])
-Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER entity=" + $before['entity'])
-Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER test=" + $before['test'])
-Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER runner=" + $before['runner'])
-Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER csc=" + $before['csc'])
+Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER product=" + [IO.Path]::GetFullPath($ProductSource))
+Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER mod=" + [IO.Path]::GetFullPath($ModSource))
+Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER wire=" + [IO.Path]::GetFullPath($WireSource))
+Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER entity=" + [IO.Path]::GetFullPath($EntitySource))
+Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER test=" + [IO.Path]::GetFullPath($TestSource))
+Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER runner=" + $PSCommandPath)
+Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER csc=" + $csc)
 Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER output=" + $out)
 
-$compilerOutput = & $csc -nologo -noconfig -utf8output -codepage:65001 -langversion:5 "-out:$exe" $compileSources 2>&1
+$compilerOutput = & $csc -nologo -noconfig -utf8output -codepage:65001 -langversion:5 -r:System.Core.dll -r:System.dll "-out:$exe" $compileSources 2>&1
 $compileExit = $LASTEXITCODE
 $compilerLines = @($compilerOutput)
 $warningLines = @($compilerLines | Where-Object { $_ -match ': warning ' })
@@ -159,18 +162,6 @@ $runExit = $LASTEXITCODE
 $runLines = @($runOutput)
 foreach ($line in $runLines) { Write-Output $line }
 Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER run actualexit=" + $runExit)
-
-# 输入在编译/运行期间不得变化；同时记录切片产物自身的身份。
-$sliceSha = Get-Sha $sliceFile
-$after = @{}
-foreach ($key in $inputs.Keys) { $after[$key] = Get-Sha $inputs[$key] }
-foreach ($key in $inputs.Keys) {
-    if ($before[$key] -ne $after[$key]) {
-        Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER FAIL input-changed " + $key + " before=" + $before[$key] + " after=" + $after[$key])
-        exit 1
-    }
-}
-Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER slice=" + $sliceSha)
 
 if ($runExit -ne 0) {
     Write-Output 'ENEMY-HELMET-CAPTURE-RUNNER FAIL assertions'

@@ -443,7 +443,8 @@ namespace EtgMultiplayer
                 catch (Exception) { dying = false; }
                 if (!dying) return;
                 int id = EnemyIdForActor(actor);
-                if (id <= 0 || id > UInt16.MaxValue) return;
+                // 与头盔通道同一口径：id 从 0 开始分配，0 是线上合法 id；只有 -1（查不到）算无效。
+                if (id < 0 || id > UInt16.MaxValue) return;
                 List<DebrisObject> sources = FlattenDebrisSources(actor);
                 if (sources.Count == 0) return;
                 List<DebrisObject> all = StaticReferenceManager.AllDebris;
