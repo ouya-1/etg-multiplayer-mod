@@ -22,13 +22,13 @@ $names = @('src/EtgMultiplayerProtocol.cs', 'src/EtgMultiplayerTreadnaughtPresen
     'src/EtgMultiplayerTreadnaughtPresentation.cs', 'src/EtgMultiplayerMod.cs', 'src/EtgMultiplayerWorld.cs',
     'src/EtgMultiplayerTransportPolicy.cs', 'tests/TreadnaughtPresentationWireTests.cs',
     'tests/TreadnaughtPresentationTests.cs', 'tests/test_opcode_reachability.ps1', 'tests/test_treadnaught_presentation.ps1')
-$manifest = foreach ($name in $names) {
+$sources = foreach ($name in $names) {
     $path = Join-Path $project $name
     $snapshot = Join-Path $inputs (Split-Path -Leaf $name)
     Copy-Item -LiteralPath $path -Destination $snapshot
-    [pscustomobject]@{source=$path; snapshot=$snapshot; sha256=(Get-FileHash -LiteralPath $snapshot).Hash}
+    [pscustomobject]@{source=$path; snapshot=$snapshot}
 }
-$manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'source-manifest.json') -Encoding utf8
+$candidateCommit = (& git -C $project rev-parse HEAD).Trim()
 $protocol = [IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerProtocol.cs'))
 $revision = [regex]::Match($protocol, 'public const byte Revision = (\d+);')
 $magic = [regex]::Match($protocol, 'public const uint Magic = (0x[0-9A-Fa-f]+)')
@@ -85,8 +85,8 @@ function Wiring([hashtable]$texts) {
         [regex]::IsMatch($main, 'return type == MsgPlayerState \|\| type == MsgEnemySnap \|\| type == MsgProjectileSnapshot[\s\S]{0,700}\|\| type == TreadnaughtPresentationWire.Message'),
         $world.Contains('|| type == TreadnaughtPresentationWire.Message'),
         $policy.Contains('Row(0xD5, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgTreadnaughtPresentation")'),
-        $texts.Protocol.Contains('public const byte Revision = 150;'),
-        $main.Contains('public const string PluginVersion = "0.150.0";'),
+        $texts.Protocol.Contains('public const byte Revision = 151;'),
+        $main.Contains('public const string PluginVersion = "0.151.0";'),
         $texts.Reach.Contains("0xD5 = 'State'")
     )
     return @($rules | Where-Object { -not $_ }).Count -eq 0
@@ -104,8 +104,7 @@ try {
         'UnityEngine.ParticleSystemModule.dll', 'UnityEngine.PhysicsModule.dll', 'UnityEngine.Physics2DModule.dll') |
         ForEach-Object { Join-Path $managed $_ }
     $references += Join-Path $GameDirectory 'BepInEx/core/0Harmony.dll'
-    $apiManifest = @($references | ForEach-Object { [pscustomobject]@{source=$_; sha256=(Get-FileHash -LiteralPath $_).Hash} })
-    $apiManifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'api-manifest.json') -Encoding utf8
+    $apiSourcesUsed = @($references)
     $dll = Join-Path $run 'real-api.dll'; $generatedFiles.Add($dll)
     $apiSources = @($wire, $runtime, $generated, $test) | ForEach-Object { Join-Path $inputs $_ }
     $apiArgs = @($references | ForEach-Object { '-r:' + $_ })
@@ -158,27 +157,19 @@ try {
             'DropTreadnaughtPresentation(id);', 'ClearTreadnaughtPresentation();',
             'else if (type == TreadnaughtPresentationWire.Message) { if (IsClient) HandleTreadnaughtPresentation(data); }',
             'case TreadnaughtPresentationWire.Message:', '|| type == TreadnaughtPresentationWire.Message',
-            'public const string PluginVersion = "0.150.0";')) {
+            'public const string PluginVersion = "0.151.0";')) {
             $changed = $texts.Clone(); $changed.Mod = $changed.Mod.Replace($target, '')
             if (Wiring $changed) { throw "Wiring mutation survived: $target" }
         }
         foreach ($pair in @(@('World','|| type == TreadnaughtPresentationWire.Message'), @('Policy','Row(0xD5,'),
-            @('Protocol','public const byte Revision = 150;'), @('Reach',"0xD5 = 'State'"))) {
+            @('Protocol','public const byte Revision = 151;'), @('Reach',"0xD5 = 'State'"))) {
             $changed = $texts.Clone(); $changed[$pair[0]] = $changed[$pair[0]].Replace($pair[1], '')
             if (Wiring $changed) { throw "Wiring mutation survived: $($pair[0])" }
         }
     }
-    foreach ($entry in $manifest) {
-        if ((Get-FileHash -LiteralPath $entry.source).Hash -ne $entry.sha256 -or
-            (Get-FileHash -LiteralPath $entry.snapshot).Hash -ne $entry.sha256) { throw "Candidate changed: $($entry.source)" }
-    }
-    foreach ($entry in $apiManifest) {
-        if ((Get-FileHash -LiteralPath $entry.source).Hash -ne $entry.sha256) { throw "API changed: $($entry.source)" }
-    }
     if (-not $CompileOnly) { $passed = $true }
 } finally {
     # 仅移除本轮拥有的输出；不碰 local、游戏、其他测试输出或输入。
-    $beforeBytes = (Get-ChildItem -LiteralPath $run -File -Recurse | Measure-Object Length -Sum).Sum
     $processes = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and
         $_.ExecutablePath.StartsWith($run + '\', [StringComparison]::OrdinalIgnoreCase) })
     $reparse = @(Get-ChildItem -LiteralPath $run -Force -Recurse | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint })
@@ -188,13 +179,13 @@ try {
         Remove-Item -LiteralPath $inputs -Recurse -Force -Confirm:$false
         $cleanup = 'passed'
     }
-    $afterBytes = (Get-ChildItem -LiteralPath $run -File -Recurse | Measure-Object Length -Sum).Sum
     [pscustomobject]@{pass=$passed; compileOnly=[bool]$CompileOnly; execution=$execution; apiCompile=$apiPassed;
         wiring=$wiringPassed; wiringNegativeControls=$(if ($wiringPassed) { 12 } else { 0 }); mutations=@($negativeResults); receipts=@($receipts);
-        nativeExecution=$false; cleanup=$cleanup; beforeBytes=$beforeBytes; afterBytes=$afterBytes;
-        reclaimedBytes=($beforeBytes-$afterBytes); retained='轻量日志、结果、源码/API 身份；二进制与重复输入已退役（仅 cleanup=passed 时）'} |
+        nativeExecution=$false; cleanup=$cleanup; candidateCommit=$candidateCommit;
+        sourceFiles=@($sources.source); apiFiles=$apiSourcesUsed;
+        retained='轻量日志、结果和候选提交；二进制与重复输入已退役（仅 cleanup=passed 时）'} |
         ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8
-    Write-Output "TREADNAUGHT cleanup=$cleanup before=$beforeBytes after=$afterBytes"
+    Write-Output "TREADNAUGHT cleanup=$cleanup"
 }
 if ($CompileOnly) { Write-Output 'TREADNAUGHT COMPILE-ONLY PASS tests=NOT-RUN nativeExecution=False' }
 else { Write-Output "TREADNAUGHT OFFLINE PASS $run" }

@@ -15,6 +15,9 @@ namespace EtgMultiplayer
         // from the engine's own cache on both ends; no other VFX schema becomes admissible.
         public const byte VfxCutout = 3;
         public const string VfxCutoutShaderName = "Brave/LitTk2dCustomFalloffTiltedCutout";
+        // #318: 原生黑化死亡使用幻影 shader，四个标量依次保存朝向、渐变、对比度和淡出。
+        public const byte Phantom = 4;
+        public const string PhantomShaderName = "Brave/LitCutoutUberPhantom";
         public const int FloatCount = 10, ColorCount = 3;
         public sealed class State
         {
@@ -287,7 +290,8 @@ namespace EtgMultiplayer
                 "_RectangleAmount", "_CircleAmount" },
             new[] { "_Perpendicular", "_LuminanceCutoff", "_MaterialSourceIsSinglePassOutline", "_InteriorToggle" },
             new[] { "_Perpendicular", "_LuminanceCutoff" },
-            new string[0]
+            new string[0],
+            new[] { "_Perpendicular", "_PhantomGradientScale", "_PhantomContrastPower", "_ApplyFade" }
         };
         private static readonly string[] ColorNames = { "_OverrideColor", "_OutlineColor", "_EmissiveColor" };
         private static readonly string[] KeywordNames = {
@@ -321,8 +325,8 @@ namespace EtgMultiplayer
             singleOutlineShader = singleOutline;
             cutoutOutlineShader = cutoutOutline;
             shaders = vfxSchema
-                ? new[] { null, singleOutline, cutoutOutline, authored.shader }
-                : new[] { authored.shader, singleOutline, cutoutOutline, null };
+                ? new[] { null, singleOutline, cutoutOutline, authored.shader, null }
+                : new[] { authored.shader, singleOutline, cutoutOutline, null, null };
             if (vfxSchema)
             {
                 Shader vfx = ShaderCache.Acquire(VfxCutoutShaderName);
@@ -330,6 +334,7 @@ namespace EtgMultiplayer
                     throw new InvalidOperationException("Bashellisk VFX material schema unavailable");
                 shaders[VfxCutout] = vfx;
             }
+            shaders[Phantom] = ShaderCache.Acquire(PhantomShaderName);
             main = authored.mainTexture;
             palette = authored.GetTexture("_PaletteTex");
             paletteRequired = palette != null;
@@ -338,9 +343,8 @@ namespace EtgMultiplayer
         public bool Capture(Material source, State destination)
         {
             if (disposed || !BindingsValid() || source == null || destination == null) return false;
-            // The VFX schema keeps its own shader at index 3; index 0 is Lit only. Looking the
-            // shader up with IndexOf would report 0 for a VFX material and silently encode it as
-            // the classic Lit schema, so the kind is selected explicitly.
+            // VFX keeps its explicit kind; ordinary Lit bindings can also sample the
+            // native runtime phantom shader at index 4.
             int kind = vfxSchema
                 ? (source.shader == shaders[VfxCutout] ? VfxCutout
                     : source.shader == singleOutlineShader ? SingleOutline
@@ -421,9 +425,10 @@ namespace EtgMultiplayer
 
         public static bool Valid(State state)
         {
-            if (state == null || state.Kind > VfxCutout || state.Queue < -1 || state.Queue > 5000
+            if (state == null || state.Kind > Phantom || state.Queue < -1 || state.Queue > 5000
                 || (state.Keywords & ~1023) != 0) return false;
-            int allowed = state.Kind == Lit ? 255 : state.Kind == SingleOutline ? 768 : 0;
+            int allowed = state.Kind == Lit || state.Kind == Phantom ? 255
+                : state.Kind == SingleOutline ? 768 : 0;
             if ((state.Keywords & ~allowed) != 0) return false;
             for (int i = 0; i < 10; i += 2)
                 if ((state.Keywords & (3 << i)) == (3 << i)) return false;

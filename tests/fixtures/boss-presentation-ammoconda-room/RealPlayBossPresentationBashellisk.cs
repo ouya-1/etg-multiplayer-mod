@@ -865,6 +865,7 @@ public sealed partial class RealPlayProbe
                 // #318: independent transaction line, never folded into the partText/200-char dedup.
                 SampleBashelliskJammedParts(room);
                 PublishBashelliskObserved();
+                SampleBashelliskDeathMaterials();
                 // #318 boss health bar meter: off by default. When on, the extra read happens in its
                 // own end-of-frame pass AFTER the three calls above, so their order is unchanged and
                 // a disabled window gets no extra yield, scan or line. `phase=end-of-frame` names
@@ -2253,6 +2254,124 @@ public sealed partial class RealPlayProbe
         if (float.TryParse(receivedAt, NumberStyles.Float, CultureInfo.InvariantCulture, out received))
             row.ageSeconds = BashelliskBarFloat(Time.unscaledTime - received);
         else row.ageSeconds = "missing(bossReceivedAt)";
+    }
+
+    private sealed class BashelliskDeathMaterialRow
+    {
+        public int sample, tc, frame, streams, parts;
+        public string role = "", wire = "", sequence = "", viewSequence = "";
+        public string row = "summary", ended = "", closed = "", terminal = "", view = "";
+        public string part = "", collection = "", sprite = "", flags = "", materialKind = "", materialId = "";
+        public string queue = "", keywords = "";
+        public string[] values = new string[0], gpuKeywords = new string[0];
+        public string gpuStatus = "missing", shader = "", node = "", visible = "", gpuQueue = "";
+        public string perpendicular = "", gradient = "", contrast = "", applyFade = "";
+        public string mainScaleX = "", mainScaleY = "", mainOffsetX = "", mainOffsetY = "";
+    }
+    private int BashelliskDeathMaterialSample;
+
+    // 随现有部件 Trace 启用；只读死亡帧及其精灵，不推进协程或改写材质。
+    private void SampleBashelliskDeathMaterials()
+    {
+        if (!BashelliskJammedPartsTrace) return;
+        BashelliskDeathMaterialSample++;
+        try
+        {
+            IDictionary streams = Field<IDictionary>(role == "A"
+                ? "bashelliskDeathCaptures" : "bashelliskDeathStreams");
+            if (streams == null)
+            {
+                BossFixtureLogBoth("BASHELLISK-DEATH-MATERIAL-READ-FAILED role=" + role + " table=missing");
+                return;
+            }
+            if (streams.Count == 0)
+                LogBashelliskDeathMaterial(new BashelliskDeathMaterialRow());
+            foreach (DictionaryEntry entry in streams)
+            {
+                object state = entry.Value;
+                object frame = BossFixtureMemberValue(state, "frame");
+                IList parts = BossFixtureMemberValue(frame, "Parts") as IList;
+                object view = BossFixtureMemberValue(state, "view");
+                object sampler = BossFixtureMemberValue(state, "sampler");
+                IList identities = BossFixtureMemberValue(sampler, "identities") as IList;
+                IDictionary sprites = BossFixtureMemberValue(view, "sprites") as IDictionary;
+                BashelliskDeathMaterialRow summary = new BashelliskDeathMaterialRow {
+                    streams = streams.Count,
+                    wire = Convert.ToString(entry.Key, CultureInfo.InvariantCulture),
+                    sequence = Convert.ToString(BossFixtureMemberValue(frame, "Sequence"), CultureInfo.InvariantCulture),
+                    viewSequence = Convert.ToString(BossFixtureMemberValue(view, "sequence"), CultureInfo.InvariantCulture),
+                    ended = Convert.ToString(BossFixtureMemberValue(frame, "Ended"), CultureInfo.InvariantCulture),
+                    closed = Convert.ToString(BossFixtureMemberValue(state, "closed"), CultureInfo.InvariantCulture),
+                    terminal = Convert.ToString(BossFixtureMemberValue(state, "terminalReceived"), CultureInfo.InvariantCulture),
+                    view = view == null ? "0" : "1",
+                    parts = parts == null ? 0 : parts.Count
+                };
+                LogBashelliskDeathMaterial(summary);
+                if (parts == null) continue;
+                foreach (object part in parts)
+                {
+                    object material = BossFixtureMemberValue(part, "Material");
+                    if (material == null) continue;
+                    ushort id = Convert.ToUInt16(BossFixtureMemberValue(part, "Id"), CultureInfo.InvariantCulture);
+                    float[] values = BossFixtureMemberValue(material, "Values") as float[];
+                    string[] numbers = values == null ? new string[0] : new string[values.Length];
+                    for (int i = 0; i < numbers.Length; i++) numbers[i] = values[i].ToString("R", CultureInfo.InvariantCulture);
+                    BashelliskDeathMaterialRow reading = new BashelliskDeathMaterialRow {
+                        row = "part", streams = summary.streams, wire = summary.wire,
+                        sequence = summary.sequence, viewSequence = summary.viewSequence,
+                        ended = summary.ended, closed = summary.closed, terminal = summary.terminal,
+                        view = summary.view, parts = summary.parts,
+                        part = id.ToString(CultureInfo.InvariantCulture),
+                        collection = Convert.ToString(BossFixtureMemberValue(part, "Collection"), CultureInfo.InvariantCulture),
+                        sprite = Convert.ToString(BossFixtureMemberValue(part, "Sprite"), CultureInfo.InvariantCulture),
+                        flags = Convert.ToString(BossFixtureMemberValue(part, "Flags"), CultureInfo.InvariantCulture),
+                        materialKind = Convert.ToString(BossFixtureMemberValue(material, "Kind"), CultureInfo.InvariantCulture),
+                        materialId = Convert.ToString(BossFixtureMemberValue(material, "MaterialId"), CultureInfo.InvariantCulture),
+                        queue = Convert.ToString(BossFixtureMemberValue(material, "Queue"), CultureInfo.InvariantCulture),
+                        keywords = Convert.ToString(BossFixtureMemberValue(material, "Keywords"), CultureInfo.InvariantCulture),
+                        values = numbers
+                    };
+                    tk2dBaseSprite sprite = role == "A"
+                        ? (identities != null && id < identities.Count ? identities[id] as tk2dBaseSprite : null)
+                        : (sprites == null ? null : sprites[id] as tk2dBaseSprite);
+                    Material gpu = sprite == null || sprite.renderer == null ? null : sprite.renderer.sharedMaterial;
+                    if (gpu != null && gpu.shader != null)
+                    {
+                        reading.gpuStatus = "observed";
+                        reading.shader = gpu.shader.name;
+                        reading.node = sprite.gameObject.name;
+                        reading.visible = sprite.renderer.enabled && sprite.gameObject.activeInHierarchy ? "1" : "0";
+                        reading.gpuQueue = gpu.renderQueue.ToString(CultureInfo.InvariantCulture);
+                        reading.gpuKeywords = gpu.shaderKeywords;
+                        Vector2 mainScale = gpu.GetTextureScale("_MainTex"), mainOffset = gpu.GetTextureOffset("_MainTex");
+                        reading.mainScaleX = mainScale.x.ToString("R", CultureInfo.InvariantCulture);
+                        reading.mainScaleY = mainScale.y.ToString("R", CultureInfo.InvariantCulture);
+                        reading.mainOffsetX = mainOffset.x.ToString("R", CultureInfo.InvariantCulture);
+                        reading.mainOffsetY = mainOffset.y.ToString("R", CultureInfo.InvariantCulture);
+                        reading.perpendicular = gpu.GetFloat("_Perpendicular").ToString("R", CultureInfo.InvariantCulture);
+                        if (gpu.HasProperty("_PhantomGradientScale"))
+                            reading.gradient = gpu.GetFloat("_PhantomGradientScale").ToString("R", CultureInfo.InvariantCulture);
+                        if (gpu.HasProperty("_PhantomContrastPower"))
+                            reading.contrast = gpu.GetFloat("_PhantomContrastPower").ToString("R", CultureInfo.InvariantCulture);
+                        if (gpu.HasProperty("_ApplyFade"))
+                            reading.applyFade = gpu.GetFloat("_ApplyFade").ToString("R", CultureInfo.InvariantCulture);
+                    }
+                    LogBashelliskDeathMaterial(reading);
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            BossFixtureLogBoth("BASHELLISK-DEATH-MATERIAL-READ-FAILED role=" + role + " " + error.GetType().Name + " " + error.Message);
+        }
+    }
+    private void LogBashelliskDeathMaterial(BashelliskDeathMaterialRow reading)
+    {
+        reading.role = role;
+        reading.sample = BashelliskDeathMaterialSample;
+        reading.tc = Environment.TickCount;
+        reading.frame = Time.frameCount;
+        BossFixtureLogBoth("BASHELLISK-DEATH-MATERIAL-TRACE " + BashelliskBarJson(reading));
     }
 
     private void SampleBashellisk(RoomHandler room, float now)

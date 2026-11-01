@@ -156,8 +156,8 @@ public static partial class BashelliskDeathMaterialsTests
         for (int i = 0; i < 15; i++)
         {
             byte[] data = MaterialBytes();
-            // Kind 3 is the admitted VFX cutout schema (#347); 4 is the first invalid kind.
-            if (i == 0) { Array.Clear(data, 0, data.Length); data[2] = 4; }
+            // Kind 4 is the phantom schema (#318); 5 is the first invalid kind.
+            if (i == 0) { Array.Clear(data, 0, data.Length); data[2] = 5; }
             if (i == 1) data[3] = 32;
             if (i == 2) CorruptInt(data, 8, -32769);
             if (i == 3) CorruptInt(data, 8, 32768);
@@ -200,8 +200,8 @@ public static partial class BashelliskDeathMaterialsTests
             WireState wire = WireStateFor();
             if (wire != null)
             {
-                // Kind 3 is the admitted VFX cutout schema (#347); 4 is the first invalid kind.
-                if (i == 0) { wire.Kind = 4; wire.Keywords = 0; Array.Clear(wire.Values, 0, 34); }
+                // Kind 4 is the phantom schema (#318); 5 is the first invalid kind.
+                if (i == 0) { wire.Kind = 5; wire.Keywords = 0; Array.Clear(wire.Values, 0, 34); }
                 if (i == 1) wire.Layer = 32;
                 if (i == 2) wire.SortingOrder = -32769;
                 if (i == 3) wire.SortingOrder = 32768;
