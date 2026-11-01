@@ -48,12 +48,7 @@ if ($missing.Count -eq 0 -and (Test-Path -LiteralPath $csc)) {
 $errorLines = @([regex]::Matches($output, '(?m)^.*error CS\d+.*$') | ForEach-Object { $_.Value.Trim() })
 $status = 'FAIL'
 if ($exit -eq 0 -and $errorLines.Count -eq 0) { $status = 'PASS' }
-$dllBytes = 0
-$dllSha = $null
-if (Test-Path -LiteralPath $dll) {
-    $dllBytes = (Get-Item -LiteralPath $dll).Length
-    $dllSha = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash
-}
+$candidateCommit = (& git -C $root rev-parse HEAD).Trim()
 $result = [ordered]@{
     schema = 1
     gate = 'driver-compile'
@@ -64,8 +59,7 @@ $result = [ordered]@{
     errors = $errorLines
     workDirectory = $work
     dll = $dll
-    dllBytes = $dllBytes
-    dllSha256 = $dllSha
+    candidateCommit = $candidateCommit
     builtAt = (Get-Date -Format 'o')
     referenceCount = $refs.Count
     nativeExecution = $false

@@ -32,8 +32,7 @@ function Copy-ProbeFullSaveBackup {
             $null = New-Item -ItemType Directory -Path $target -Force
         } elseif ($entry.Kind -eq 'File') {
             Copy-Item -LiteralPath $entry.Path -Destination $target -ErrorAction Stop
-            if ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ne $entry.Hash -or
-                (Get-Item -LiteralPath $target).Length -ne $entry.Length) { throw 'Backup content mismatch.' }
+            if ((Get-Item -LiteralPath $target).Length -ne $entry.Length) { throw 'Backup length mismatch.' }
         } else { throw 'Unknown snapshot entry kind.' }
     }
     $audit = Get-ProbeSaveAudit -Directory $root -Before $Before

@@ -34,7 +34,6 @@ Check 'wrapper-binds-room-name' ($wrapper.Contains('BossPresentationFixtureRoomN
 Check 'wrapper-native-mode' ($wrapper.Contains("BossRoomMode = 'native'")) 'run.ps1:28'
 Check 'wrapper-forces-mode' ($wrapper.Contains('if ($config.mode -ne ''native-elevator-direct-boss-room'') { throw ''Native elevator transport required.'' }')) 'run.ps1:15'
 Check 'wrapper-preview-boundary' ($wrapper.Contains('transport=descend:warp-elevator') -and $wrapper.Contains('floorProgressionSwitches=(none)') -and $wrapper.Contains('normal-room-combat=false') -and $wrapper.Contains('characterAttack=unchanged')) 'preview'
-Check 'wrapper-candidate-sha-from-product' ($wrapper.Contains('(Get-FileHash -LiteralPath $productFull -Algorithm SHA256)') -and $wrapper.Contains('$env:ETGM_CANDIDATE_SHA = $productSha')) 'identity'
 $observer = [IO.File]::ReadAllText((Join-Path $fixtureDir ('RealPlayBossPresentation' + $config.bossType + '.cs')))
 Check 'observer-default-incomplete' (-not $observer.Contains('status = "PASS"')) 'no auto PASS'
 Check 'observer-reads-replica-parts' ($observer.Contains('replicaBodyFrames') -and $observer.Contains('bashelliskDeathStreams')) 'read-only product channels'

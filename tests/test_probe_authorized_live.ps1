@@ -1,8 +1,9 @@
+param([string]$Out = '')
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 . (Join-Path $PSScriptRoot 'ProbeRunRules.ps1')
 . (Join-Path $PSScriptRoot 'ProbeAuthorizedLive.ps1')
-$run = Join-Path $PSScriptRoot ('../build/authorized-live-test-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$run = if ($Out) { [IO.Path]::GetFullPath($Out) } else { Join-Path $PSScriptRoot ('../build/authorized-live-test-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')) }
 $source = Join-Path $run 'source'
 $backup = Join-Path $run 'backup'
 $null = New-Item -ItemType Directory -Path "$source/Unity/Analytics","$source/empty",$backup -Force
@@ -11,8 +12,7 @@ $null = New-Item -ItemType Directory -Path "$source/Unity/Analytics","$source/em
 $before = @(Get-ProbeSaveSnapshot -Directory $source)
 Copy-ProbeFullSaveBackup -Directory $source -Before $before -Destination $backup
 foreach ($path in @('SlotA.save','Unity/Analytics/[test].json')) {
-    if ((Get-FileHash -LiteralPath (Join-Path $source $path)).Hash -ne
-        (Get-FileHash -LiteralPath (Join-Path $backup $path)).Hash) { throw 'Backup test mismatch' }
+    if (-not (Test-Path -LiteralPath (Join-Path $backup $path) -PathType Leaf)) { throw 'Backup file missing' }
 }
 if (-not (Test-Path -LiteralPath "$backup/empty" -PathType Container)) { throw 'Empty directory lost' }
 $rejected = $false
@@ -43,7 +43,7 @@ $changedBackup = Join-Path $run 'changed-backup'
 $null = New-Item -ItemType Directory -Path $changedBackup
 $rejected = $false
 try { Copy-ProbeFullSaveBackup -Directory $source -Before $before -Destination $changedBackup }
-catch { $rejected = $_.Exception.Message -eq 'Backup content mismatch.' }
+catch { $rejected = $_.Exception.Message -eq 'Backup length mismatch.' }
 if (-not $rejected) { throw 'Changed input accepted' }
 $errors = $null
 $tokens = $null

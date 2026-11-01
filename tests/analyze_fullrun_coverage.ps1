@@ -24,7 +24,7 @@ function Read-CoverageText([string]$Relative) {
     if ((Get-Item -LiteralPath $path).Length -gt 8MB) { throw "METADATA_TOO_LARGE: $Relative" }
     $bytes = [IO.File]::ReadAllBytes($path)
     if ($bytes.Length -gt 8MB) { throw "METADATA_TOO_LARGE: $Relative" }
-    $observed[$Relative] = [ordered]@{ bytes=$bytes.Length; sha256=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)) }
+    $observed[$Relative] = [ordered]@{ path=$Relative }
     $textCache[$Relative] = [Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xFEFF)
     return $textCache[$Relative]
 }
@@ -120,6 +120,8 @@ function Test-CoopRescues([string[]]$Cases) {
 
 # Tasks are taken from the frozen ledger, not a second hand-maintained list.
 $goal = Read-CoverageText 'inputs/GOAL.md'
+$criteriaName = 'GOAL_HISTORY_2026-10-06_before_priority_cleanup.md'
+if ($goal.Contains("]($criteriaName)")) { $null = Read-CoverageText "inputs/$criteriaName" }
 $taskMatches = [regex]::Matches($goal, '(?m)^- \[([ xX])\] \*\*((?:LOG\d{4}|SAFE|WORLD|VIS|NPC|PERF|NET|END|FINAL)-\d{2})([^*]*)\*\*')
 Assert-Coverage ($taskMatches.Count -gt 0) 'No tasks found in frozen GOAL.md'
 $seen = @{}
@@ -145,15 +147,11 @@ if (Test-Path -LiteralPath (Join-Path $Run 'inputs/goal-audit.json')) {
     try {
         $auditText = Read-CoverageText 'inputs/goal-audit.json'
         $null = Read-CoverageText 'inputs/GoalAudit.ps1'
-        $auditHashes = Read-CoverageJson 'source-hashes.json'
-        foreach ($name in @('goal-audit.json','GoalAudit.ps1')) {
-            Assert-Coverage ($auditHashes[$name] -ceq $observed["inputs/$name"].sha256) "Frozen audit hash mismatch: $name"
-        }
         . (Join-Path $PSScriptRoot 'GoalAudit.ps1')
         $audit = Get-GoalAudit -Json $auditText -TaskIds @($tasks.id) -ClosedTaskIds @($tasks | Where-Object ledgerClosed | ForEach-Object id)
-        $auditReview = [ordered]@{status=$(if($audit.reviewedProductHash -ceq $receipt.productHash){'MATCHED'}else{'STALE'});
-            detail='Source/evidence review and planned scenarios only; never native execution or whole-task PASS.';
-            reviewedProductHash=$audit.reviewedProductHash; scenarios=$audit.scenarios}
+        $auditReview = [ordered]@{status='RECORDED';
+            detail='Source/evidence review and planned scenarios only; no product identity comparison, native execution or whole-task PASS.';
+            scenarios=$audit.scenarios}
         foreach ($task in $tasks) {
             $row = $audit.tasks | Where-Object id -CEQ $task.id
             $task | Add-Member -NotePropertyName implementationReview -NotePropertyValue $row
@@ -186,42 +184,16 @@ if ($live) {
     try {
         Assert-Coverage ($receipt.launched -eq $roles.Count) 'Not all expected peers launched'
         Assert-Coverage ($receipt.expectedWorldCount -eq $scenes.Count -and $receipt.floorCount -eq 5) 'Route/world count mismatch'
-        $hashes = Read-CoverageJson 'source-hashes.json'
-        foreach ($required in @('GOAL.md','analyze_fullrun_coverage.ps1','run_real_play_probe.ps1','RealPlayFullRun.cs','RealPlayCombat.cs','RealPlayProbe.cs','EtgMultiplayerMod.dll')) {
-            Assert-Coverage ($hashes.ContainsKey($required)) "Missing frozen input: $required"
-        }
-        if ($route -eq 'BossRush') {
-            Assert-Coverage ($hashes.ContainsKey('RealPlayBossRush.cs')) 'Missing frozen Boss Rush fixture'
-        }
-        $criteriaName = 'GOAL_HISTORY_2026-10-06_before_priority_cleanup.md'
-        if ($goal.Contains("]($criteriaName)")) {
-            Assert-Coverage ($hashes.ContainsKey($criteriaName)) "Missing frozen input: $criteriaName"
-        }
-        foreach ($name in $hashes.Keys) {
-            Assert-Coverage ($name -cmatch '^[A-Za-z0-9_.-]+$') 'Invalid frozen input path'
-            $null = Read-CoverageText "inputs/$name"
-            Assert-Coverage ($observed["inputs/$name"].sha256 -eq $hashes[$name]) "Frozen hash mismatch: $name"
-        }
-        Assert-Coverage ($receipt.productHash -eq $hashes['EtgMultiplayerMod.dll']) 'Receipt/frozen product mismatch'
-        Assert-Coverage ($receipt.fixtureHash -match '^[A-Fa-f0-9]{64}$') 'Missing frozen fixture hash'
-        $null = Read-CoverageText 'RealPlayProbe.dll'
-        Assert-Coverage ($observed['RealPlayProbe.dll'].sha256 -eq $receipt.fixtureHash) 'Frozen fixture mismatch'
         foreach ($role in $roles) {
             $launch = Read-CoverageJson "$role/launch.json"
-            Assert-Coverage ($launch.pid -gt 0 -and $launch.start -and $launch.productHash -eq $receipt.productHash -and
-                $launch.fixtureHash -eq $receipt.fixtureHash) "Launch identity mismatch: $role"
+            Assert-Coverage ($launch.pid -gt 0 -and $launch.start) "Launch declaration missing: $role"
             foreach ($arg in @(@('-etgm-tag',$role), @('-etgm-real-route',$route), @('-etgm-real-full-run','true'))) {
                 $indices = @(for ($a=0; $a -lt $launch.arguments.Count; $a++) { if ($launch.arguments[$a] -ceq $arg[0]) { $a } })
                 Assert-Coverage ($indices.Count -eq 1 -and $indices[0]+1 -lt $launch.arguments.Count -and
                     $launch.arguments[$indices[0]+1] -ceq $arg[1]) "Launch argument mismatch: $role $($arg[0])"
             }
-            foreach ($dll in @('EtgMultiplayerMod.dll','RealPlayProbe.dll')) {
-                $file = "$role/BepInEx/plugins/$dll"; $null = Read-CoverageText $file
-                $expected = if ($dll -eq 'RealPlayProbe.dll') { $receipt.fixtureHash } else { $receipt.productHash }
-                Assert-Coverage ($observed[$file].sha256 -eq $expected) "Deployed binary mismatch: $file"
-            }
         }
-        $identity.status='PASS'; $identity.detail='Frozen inputs, launch declarations and deployed copies agree; not an in-process loaded-module receipt.'
+        $identity.status='PASS'; $identity.detail='Launch declarations agree; no binary identity comparison; not an in-process loaded-module receipt.'
     } catch [IO.FileNotFoundException] { $identity.detail=$_.Exception.Message }
     catch { $identity.status='FAIL'; $identity.detail=$_.Exception.Message }
 }
@@ -436,8 +408,7 @@ foreach ($task in $tasks) {
 }
 $report=[ordered]@{
     schemaVersion=2; run=$Run; route=$route; roles=$roles; nativeRunLaunched=$live; outerStatus=$receipt.status;
-    analyzer=@{path=$PSCommandPath; sha256=(Get-FileHash -LiteralPath $PSCommandPath).Hash};
-    productHash=$receipt.productHash; fixtureHash=$receipt.fixtureHash; identity=$identity;
+    analyzer=@{path=$PSCommandPath}; identity=$identity;
     fullAcceptancePassed=$false; status=$(if ($receipt.status -eq 'FAIL' -or $identity.status -eq 'FAIL' -or @($checks | Where-Object status -eq 'FAIL').Count) {'FAIL'} else {'UNCOVERED'});
     checks=$checks; tasks=$tasks; evidence=$observed; auditReview=$auditReview;
     ledgerCounts=@{total=$tasks.Count; closed=@($tasks | Where-Object ledgerClosed).Count; open=@($tasks | Where-Object { -not $_.ledgerClosed }).Count};

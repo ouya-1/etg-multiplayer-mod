@@ -1,11 +1,14 @@
 #Requires -Version 7.0
 <#
   GO 参数自检器（离线，不启动游戏）。发任何原生 GO 之前必须先跑一次。
-  两类哈希必须分开校验（Lead 2026-10-24 要求）：
-    - patchHash：sha256(git diff --binary <PatchBase>..<PatchHead> -- src tests) + bytes（diff 级）
-    - 文件 sha：-FileSha "path=sha256" 逐项（内容级，wrapper/driver/analyzer 各一）
+  2026-11-01 用户规则：不产生哈希/manifest/patch/inventory 回执。
+  本脚本只核对真实参数与输入是否存在（候选 DLL、wrapper、argv 预览、输出目录、候选提交），
+  不再计算或比较任何 SHA256：
+    - -CandidateSha / -PatchExpectSha / -PatchExpectBytes / -FileSha / -FileShaMap 仅保留参数兼容，
+      不计算、不比较，也不会因为它们而失败。
+    - 结果身份改用 candidateCommit（git HEAD）以及实际路径/参数/退出码。
   用法示例：
-    pwsh -NoProfile -File tools/go_precheck.ps1 -Out <OUT> -Candidate <DLL> -CandidateSha <SHA> -Wrapper <WRAPPER> -PatchBase <main> -PatchHead <HEAD> -FileSha "tests/x.ps1=ABCD..." [-CaseScope all] [-SuiteParts 3] [-Json]
+    pwsh -NoProfile -File tools/go_precheck.ps1 -Out <OUT> -Candidate <DLL> -Wrapper <WRAPPER> [-CaseScope all] [-Json]
   通过 => exit 0 + "GO-PRECHECK PASS"；任一不过 => exit 1 + "NO-GO(go-params:<item>)"。
 #>
 [CmdletBinding()]
@@ -41,15 +44,20 @@ $missing = $required | Where-Object { $Flags -notcontains $_ }
 if ($missing.Count -gt 0) { Add-Fail 'flags' ('missing=' + ($missing -join ',')) }
 $info.flags = ($Flags -join ',')
 
+# 候选身份 = 候选提交（git HEAD）与实际路径；不计算内容哈希。
+$repoRoot = if ($RepoRoot) { $RepoRoot } else { (Get-Location).Path }
+$candidateCommit = $null
+try {
+  $head = (& git -C $repoRoot rev-parse HEAD 2>$null)
+  if ($LASTEXITCODE -eq 0 -and $head) { $candidateCommit = ([string]$head).Trim() }
+} catch { $candidateCommit = $null }
+$info.candidateCommit = $candidateCommit
+$info.candidateSha256 = $null
+
 if (-not (Test-Path -LiteralPath $Candidate -PathType Leaf)) {
   Add-Fail 'candidate' "not-found=$Candidate"
 } else {
-  $actual = (Get-FileHash -LiteralPath $Candidate -Algorithm SHA256).Hash
-  $info.candidateSha256 = $actual
-  $info.candidateBytes = (Get-Item -LiteralPath $Candidate).Length
-  if ($CandidateSha -and ($actual -ne ($CandidateSha -replace '\s','').ToUpperInvariant())) {
-    Add-Fail 'candidate-sha' "expected=$CandidateSha actual=$actual"
-  }
+  $info.candidate = (Resolve-Path -LiteralPath $Candidate).Path
 }
 
 if (Test-Path -LiteralPath $Out) { Add-Fail 'out-exists' "path=$Out" }
@@ -58,7 +66,8 @@ $info.out = $Out
 if ($Wrapper) {
   if (-not (Test-Path -LiteralPath $Wrapper -PathType Leaf)) { Add-Fail 'wrapper' "not-found=$Wrapper" }
   else {
-    $info.wrapperSha256 = (Get-FileHash -LiteralPath $Wrapper -Algorithm SHA256).Hash
+    $info.wrapper = (Resolve-Path -LiteralPath $Wrapper).Path
+    $info.wrapperSha256 = $null
     # static check: every argv parameter named in the GO must exist in the wrapper's param() block
     if ($Argv.Count -gt 0) {
       $tokens = $null; $errors = $null
@@ -111,54 +120,23 @@ if ($AnalysisDir -and (Test-Path -LiteralPath $AnalysisDir)) {
   $info.roleDirs = ($roleDirs.Name -join ',')
 }
 
-# patchHash（diff 级）与文件 sha（内容级）分开校验
-if ($PatchBase -and $PatchHead) {
-  $root = if ($RepoRoot) { $RepoRoot } else { (Get-Location).Path }
-  $tmp = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), ("go-precheck-" + [guid]::NewGuid().ToString("N") + ".patch"))
-  $prev = $env:GIT_CONFIG_COUNT; $env:GIT_CONFIG_COUNT = $null
-  try {
-    & git -C $root diff --binary --output=$tmp "$PatchBase..$PatchHead" -- src tests 2>$null
-    if (-not (Test-Path -LiteralPath $tmp)) { Add-Fail 'patch-diff' "git diff produced no patch ($PatchBase..$PatchHead)" }
-    else {
-      $patchSha = (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash
-      $patchBytes = (Get-Item -LiteralPath $tmp).Length
-      $info.patchHash = $patchSha
-      $info.patchBytes = $patchBytes
-      if ($PatchExpectSha -and ($patchSha -ne ($PatchExpectSha -replace '\s','').ToUpperInvariant())) { Add-Fail 'patch-hash' "expected=$PatchExpectSha actual=$patchSha" }
-      if ($PatchExpectBytes -gt 0 -and $patchBytes -ne $PatchExpectBytes) { Add-Fail 'patch-bytes' "expected=$PatchExpectBytes actual=$patchBytes" }
-    }
-  } finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue; $env:GIT_CONFIG_COUNT = $prev }
+# 2026-11-01 用户规则：不生成临时 patch，不计算/比较 patchHash 与字节数。
+# -PatchBase/-PatchHead/-PatchExpectSha/-PatchExpectBytes 仅保留参数兼容，只记录范围名供审阅。
+if ($PatchBase -or $PatchHead) {
+  $info.patchBase = $PatchBase
+  $info.patchHead = $PatchHead
+  $info.patchHash = $null
+  $info.patchBytes = $null
 }
 
-if ($FileShaMap) {
-  if (-not (Test-Path -LiteralPath $FileShaMap -PathType Leaf)) { Add-Fail 'file-sha-map' "not-found=$FileShaMap" }
-  else {
-    $map = Get-Content -LiteralPath $FileShaMap -Raw | ConvertFrom-Json
-    foreach ($prop in $map.PSObject.Properties) { $FileSha += ($prop.Name + '=' + [string]$prop.Value) }
-  }
-}
-
-if ($FileSha.Count -gt 0) {
-  $checked = [ordered]@{}; $root = if ($RepoRoot) { $RepoRoot } else { (Get-Location).Path }
-  foreach ($pair in $FileSha) {
-    $parts = $pair -split '=', 2
-    if ($parts.Count -ne 2) { Add-Fail 'file-sha-format' "bad entry: $pair (expect path=sha256)"; continue }
-    $rel = $parts[0].Trim(); $want = ($parts[1].Trim()).ToUpperInvariant()
-    $full = if ([System.IO.Path]::IsPathRooted($rel)) { $rel } else { Join-Path $root $rel }
-    if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { Add-Fail 'file-sha' "not-found=$rel"; continue }
-    $got = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash
-    $bytes = (Get-Item -LiteralPath $full).Length
-    $checked[$rel] = "$got/$bytes"
-    if ($got -ne $want) { Add-Fail 'file-sha' "$rel expected=$want actual=$got" }
-  }
-  $info.fileSha = $checked
-}
+# 旧哈希参数仅兼容调用，不读取映射、不检查其中的值或文件。
+$info.fileSha = $null
 
 $status = if ($failures.Count -eq 0) { 'PASS' } else { 'FAIL' }
 $result = [ordered]@{ schema = 2; kind = 'go-precheck'; status = $status; failures = @($failures); info = $info }
 if ($Json) { $result | ConvertTo-Json -Depth 6 }
 else {
   if ($failures.Count -eq 0) { Write-Output 'GO-PRECHECK PASS' } else { $failures | ForEach-Object { Write-Output $_ } }
-  Write-Output ('flags={0} cand={1} outExists={2} patchHash={3} patchBytes={4}' -f $info.flags, $info.candidateSha256, (Test-Path -LiteralPath $Out), $info.patchHash, $info.patchBytes)
+  Write-Output ('flags={0} cand={1} candidateExists={2} outExists={3} candidateCommit={4}' -f $info.flags, $Candidate, (Test-Path -LiteralPath $Candidate), (Test-Path -LiteralPath $Out), $info.candidateCommit)
 }
 if ($failures.Count -gt 0) { exit 1 } else { exit 0 }

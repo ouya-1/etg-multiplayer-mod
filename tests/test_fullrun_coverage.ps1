@@ -1,9 +1,9 @@
-param([switch]$Mutations, [switch]$BossRushOnly)
+param([switch]$Mutations, [switch]$BossRushOnly, [string]$OutputDirectory = '')
 $ErrorActionPreference='Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project=Split-Path -Parent $PSScriptRoot
 $legacyGoal=Join-Path $PSScriptRoot 'fixtures/legacy-goal-20261008'
-$out=Join-Path $project ('build/fullrun-coverage-test-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$out=if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $project ('build/fullrun-coverage-test-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff')) }
 $inputs=Join-Path $out 'inputs'
 $null=New-Item -ItemType Directory -Path $inputs
 foreach ($file in @('analyze_fullrun_coverage.ps1','GoalAudit.ps1','goal-audit.json','test_fullrun_coverage.ps1','run_real_play_probe.ps1')) {
@@ -12,10 +12,6 @@ foreach ($file in @('analyze_fullrun_coverage.ps1','GoalAudit.ps1','goal-audit.j
 foreach ($name in @('GOAL.md','GOAL_HISTORY_2026-10-06_before_priority_cleanup.md')) {
     Copy-Item -LiteralPath (Join-Path $legacyGoal $name) -Destination $inputs
 }
-$hashes=@(Get-ChildItem -LiteralPath $inputs -File | ForEach-Object {
-    [pscustomobject]@{path=$_.Name; bytes=$_.Length; sha256=(Get-FileHash -LiteralPath $_.FullName).Hash}
-})
-$hashes | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'source-manifest.json') -Encoding utf8
 $analyzer=[IO.File]::ReadAllText((Join-Path $inputs 'analyze_fullrun_coverage.ps1'))
 $goal=[IO.File]::ReadAllText((Join-Path $inputs 'GOAL.md'))
 $checks=0; $mutationCount=0
@@ -30,11 +26,6 @@ function WriteText([string]$Root,[string]$Name,[string]$Text) {
 }
 function WriteJson([string]$Root,[string]$Name,$Value) { WriteText $Root $Name ($Value | ConvertTo-Json -Depth 12) }
 function ReadJson([string]$Root,[string]$Name) { Get-Content -LiteralPath (Join-Path $Root $Name) -Raw | ConvertFrom-Json -AsHashtable }
-function Freeze([string]$Root) {
-    $h=[ordered]@{}
-    Get-ChildItem -LiteralPath (Join-Path $Root 'inputs') -File | ForEach-Object { $h[$_.Name]=(Get-FileHash -LiteralPath $_.FullName).Hash }
-    WriteJson $Root 'source-hashes.json' $h
-}
 function Fixture([string]$Name,[string]$Route='Abbey',[string[]]$Roles=@('A','B')) {
     $r=Join-Path $out $Name
     foreach ($f in @('GOAL.md','GOAL_HISTORY_2026-10-06_before_priority_cleanup.md','analyze_fullrun_coverage.ps1','GoalAudit.ps1','goal-audit.json','run_real_play_probe.ps1')) {
@@ -42,26 +33,19 @@ function Fixture([string]$Name,[string]$Route='Abbey',[string[]]$Roles=@('A','B'
     }
     foreach ($f in @('RealPlayFullRun.cs','RealPlayCombat.cs','RealPlayProbe.cs')) { WriteText $r "inputs/$f" '// Synthetic analyzer fixture, not a compiled or executed game.' }
     if ($Route -eq 'BossRush') { WriteText $r 'inputs/RealPlayBossRush.cs' '// Synthetic Boss Rush analyzer fixture.' }
-    WriteText $r 'inputs/EtgMultiplayerMod.dll' 'synthetic-product'
-    WriteText $r 'RealPlayProbe.dll' 'synthetic-probe'
-    $product=(Get-FileHash -LiteralPath (Join-Path $r 'inputs/EtgMultiplayerMod.dll')).Hash
     $audit=ReadJson $r 'inputs/goal-audit.json'
-    $audit.reviewedProductHash=$product
+    $audit.Remove('reviewedProductHash')
     WriteJson $r 'inputs/goal-audit.json' $audit
-    $probe=(Get-FileHash -LiteralPath (Join-Path $r 'RealPlayProbe.dll')).Hash
     $scenes=if($Route -eq 'Abbey'){@('tt_castle','tt_sewer','tt5','tt_cathedral','tt_mines','tt_catacombs','tt_forge')}else{@('tt_castle','tt5','tt_mines','tt_catacombs','tt_forge')}
     $chapters=if($Route -eq 'Abbey'){@(1,1,2,2,3,4,5)}else{@(1,2,3,4,5)}
     $dep=if($Route -eq 'Abbey'){@('sewer','elevator','abbey','elevator','elevator','elevator','ending')}else{@('elevator','elevator','elevator','elevator','ending')}
     if ($Route -eq 'BossRush') { $dep[4]='bossrush-victory' }
     WriteJson $r 'result.json' @{status='PASS';roles=$Roles;fullRun=$true;fullRunRoute=$Route;launched=$Roles.Count;goalAuditRequired=$true;
-        expectedWorldCount=$scenes.Count;floorCount=5;productHash=$product;fixtureHash=$probe}
+        expectedWorldCount=$scenes.Count;floorCount=5;productHash=$null;fixtureHash=$null}
     foreach($role in $Roles) {
         $arguments=@('-etgm-tag',$role,'-etgm-real-route',$Route,'-etgm-real-full-run','true')
         if ($Route -ne 'BossRush') { $arguments+=@('-etgm-real-water-fixture','true') }
-        WriteJson $r "$role/launch.json" @{pid=100+[Array]::IndexOf($Roles,$role);start='2026-10-05T00:00:00Z';
-            productHash=$product;fixtureHash=$probe;arguments=$arguments}
-        WriteText $r "$role/BepInEx/plugins/EtgMultiplayerMod.dll" 'synthetic-product'
-        WriteText $r "$role/BepInEx/plugins/RealPlayProbe.dll" 'synthetic-probe'
+        WriteJson $r "$role/launch.json" @{pid=100+[Array]::IndexOf($Roles,$role);start='2026-10-05T00:00:00Z';arguments=$arguments}
         WriteText $r "$role/done.txt" 'PASS real play'
         WriteJson $r "$role/combat-result.json" @{passed=$true;fullRun=$true;route=$Route;floors=$scenes.Count;bossRooms=$scenes.Count;
             nativeTransitions=$scenes.Count-1;godMode=$false;fixtureWarps=0;directFloorLoads=0}
@@ -117,7 +101,6 @@ function Fixture([string]$Name,[string]$Route='Abbey',[string[]]$Roles=@('A','B'
         WriteText $r "$role/water-fixture.tsv" ("role`tworld`tactor`tid`tbaseline`tmoved`tanimated`twater`ttargetOut`tcontrolBurning`tcontrolWet`tdistance`tstatus`tdetail`n"+
             "$role`t1`tA`t123`tTrue`tTrue`tTrue`tTrue`tTrue`tTrue`tFalse`t1`tPASS`tsynthetic")
     }
-    Freeze $r
     return $r
 }
 function Analyze([string]$Root) {
@@ -134,7 +117,6 @@ function Mutation([string]$Name,[string]$Before,[string]$After,[scriptblock]$Pre
     $r=Fixture "mutant-$Name"
     Assert ($analyzer.Contains($Before)) "mutation anchor: $Name"
     WriteText $r 'inputs/analyze_fullrun_coverage.ps1' ($analyzer.Replace($Before,$After))
-    Freeze $r
     & $Prepare $r
     $caught=''
     try { & $Verify (Analyze $r) } catch { $caught=$_.Exception.Message }
@@ -168,13 +150,12 @@ function Test-BossRushCoverage {
     }
     $r=Fixture 'rush-separate-analysis' 'BossRush'
     $null=Analyze $r
-    $original=(Get-FileHash -LiteralPath (Join-Path $r 'fullrun-coverage.json')).Hash
     $separate=Join-Path $r 'reanalysis'
     & (Join-Path $r 'inputs/analyze_fullrun_coverage.ps1') -Run $r -OutputDirectory $separate | Out-Null
     $reanalysis=ReadJson $separate 'fullrun-coverage.json'
-    Assert ($original -ceq (Get-FileHash -LiteralPath (Join-Path $r 'fullrun-coverage.json')).Hash -and
-        $reanalysis.run -ceq $r -and $reanalysis.analyzer.sha256 -ceq
-        (Get-FileHash -LiteralPath (Join-Path $r 'inputs/analyze_fullrun_coverage.ps1')).Hash) 'Separate analysis preserves raw report and records analyzer'
+    Assert ((Test-Path -LiteralPath (Join-Path $r 'fullrun-coverage.json')) -and $reanalysis.run -ceq $r -and
+        $reanalysis.analyzer.path -like '*analyze_fullrun_coverage.ps1' -and
+        -not $reanalysis.analyzer.Contains('sha256')) 'Separate analysis leaves the raw report and records analyzer'
     $rejected=$false
     try { & (Join-Path $r 'inputs/analyze_fullrun_coverage.ps1') -Run $r -OutputDirectory $separate | Out-Null }
     catch { $rejected=$_.Exception.Message -like 'Analysis output already exists:*' }
@@ -194,7 +175,7 @@ function Test-BossRushCoverage {
     $receipt.bossRushSkipPayment=$false; WriteJson $r 'result.json' $receipt
     Assert ((Status (Analyze $r) 'bossrush-route') -eq 'FAIL') 'Unreported payment bypass rejected'
     foreach ($case in @('missing-room','duplicate-room','one-per-world','missing-exit','duplicate-exit','foreign-exit',
-        'peer-drift','wrong-terminal','pending','no-victory','no-settlement','no-entry','wrong-departure','missing-source','compile')) {
+        'peer-drift','wrong-terminal','pending','no-victory','no-settlement','no-entry','wrong-departure','compile')) {
         $r=Fixture "rush-$case" 'BossRush'
         $roomFile='B/bossrush-bosses.tsv'; $exitFile='B/boss-egress.tsv'
         $rooms=[IO.File]::ReadAllLines((Join-Path $r $roomFile))
@@ -221,9 +202,6 @@ function Test-BossRushCoverage {
             'no-settlement' { $combat.bossRushSettlementVictory=$false; WriteJson $r 'B/combat-result.json' $combat }
             'no-entry' { WriteText $r 'B/bossrush-entry.txt' 'PASS direct load' }
             'wrong-departure' { ReplaceText $r 'B/route-stages.tsv' 'bossrush-victory' 'ending'; $check='normal-route' }
-            'missing-source' {
-                $hashes=ReadJson $r 'source-hashes.json'; $hashes.Remove('RealPlayBossRush.cs'); WriteJson $r 'source-hashes.json' $hashes
-            }
             'compile' {
                 $receipt=ReadJson $r 'result.json'; $receipt.status='COMPILE_ONLY'; $receipt.launched=0
                 WriteJson $r 'result.json' $receipt; $expected='UNCOVERED'
@@ -238,8 +216,7 @@ function Test-BossRushCoverage {
             @('PeerRooms','$signature -ceq $peerRooms.signature','$true','peer-drift'),
             @('NativeVictory',"`$role -cne 'A' -or `$combat.nativeVictory",'$true','no-victory'),
             @('PeerSettlement',"@('bossRushCoveragePassed','bossRushSettlementVictory')","@('bossRushCoveragePassed')",'no-settlement'),
-            @('AllExits','$seenExits.Count -ne $expectedExits.Count','$false','missing-exit'),
-            @('FrozenFixture',"`$hashes.ContainsKey('RealPlayBossRush.cs')",'$true','missing-source')
+            @('AllExits','$seenExits.Count -ne $expectedExits.Count','$false','missing-exit')
         )) {
             $r=Join-Path $out "rush-$($m[3])"
             Assert ($analyzer.Contains($m[1])) "Boss Rush mutation anchor $($m[0])"
@@ -256,9 +233,6 @@ function Test-BossRushCoverage {
             if ($m[0] -eq 'PeerRooms') { ReplaceText $r 'B/boss-egress.tsv' 'Boss1-1' 'OtherBoss' }
             Assert ((Status (Analyze $r) 'bossrush-route') -ne 'PASS') "Boss Rush mutation $($m[0]) has a failing baseline"
             WriteText $r 'inputs/analyze_fullrun_coverage.ps1' ($analyzer.Replace($m[1],$m[2]))
-            $hashes=ReadJson $r 'source-hashes.json'
-            $hashes['analyze_fullrun_coverage.ps1']=(Get-FileHash -LiteralPath (Join-Path $r 'inputs/analyze_fullrun_coverage.ps1')).Hash
-            WriteJson $r 'source-hashes.json' $hashes
             Assert ((Status (Analyze $r) 'bossrush-route') -eq 'PASS') "Boss Rush mutation $($m[0]) exposes targeted guard"
             $script:mutationCount++
         }
@@ -276,7 +250,8 @@ if ($BossRushOnly) {
 
 $r=Fixture 'baseline'
 $report=Analyze $r
-Assert ($report.identity.status -eq 'PASS') 'synthetic identity chain verified'
+Assert ($report.identity.status -eq 'PASS' -and -not $report.Contains('productHash') -and -not $report.Contains('fixtureHash') -and
+    -not $report.analyzer.Contains('sha256')) 'launch declarations verified without legacy identity fields'
 Assert (@($report.checks | Where-Object { $_.id -notin @('bossrush-route','bossrush-native-payment') -and $_.status -ne 'PASS' }).Count -eq 0) 'all narrow synthetic checks pass'
 Assert (-not $report.fullAcceptancePassed -and $report.status -eq 'UNCOVERED') 'partial checks cannot close full acceptance'
 Assert (@($report.tasks | Where-Object status -ne 'UNCOVERED').Count -eq 0) 'partial checks cannot close tasks'
@@ -284,60 +259,47 @@ $expectedIds=@([regex]::Matches($goal,'(?m)^- \[[ xX]\] \*\*((?:LOG\d{4}|SAFE|WO
 Assert (($report.tasks.id -join ',') -ceq ($expectedIds -join ',')) 'all current GOAL tasks preserved in order'
 Assert (@($report.tasks | Where-Object { -not $_.requirement -or $_.sourceLine -le 0 }).Count -eq 0) 'requirements and source lines retained'
 Assert (@($report.tasks | Where-Object id -eq 'SAFE-01')[0].disposition -eq 'RESEARCH_STOPPED') 'isolation research remains stopped'
-Assert ($report.evidence.ContainsKey('B/pedestal-route.tsv') -and $report.evidence.ContainsKey('inputs/GOAL.md')) 'consumed evidence hashes recorded'
+Assert ($report.evidence.ContainsKey('B/pedestal-route.tsv') -and $report.evidence.ContainsKey('inputs/GOAL.md') -and
+    -not $report.evidence['B/pedestal-route.tsv'].Contains('sha256')) 'consumed evidence recorded without hashes'
 Assert (@($report.checks | Where-Object id -eq 'pedestals')[0].peers.Count -eq 2) 'per-peer outcomes retained'
-Assert ($report.auditReview.status -eq 'MATCHED' -and @($report.tasks | Where-Object { -not $_.implementationReview }).Count -eq 0) 'all 83 planning rows joined without runtime acceptance'
-Assert ($report.evidence.ContainsKey('inputs/goal-audit.json') -and $report.evidence.ContainsKey('inputs/GoalAudit.ps1')) 'planning inputs hashed'
-Assert ($report.evidence.ContainsKey('inputs/GOAL_HISTORY_2026-10-06_before_priority_cleanup.md')) 'detailed criteria companion hashed'
+Assert ($report.auditReview.status -eq 'RECORDED' -and @($report.tasks | Where-Object { -not $_.implementationReview }).Count -eq 0) 'all 83 planning rows joined without runtime acceptance'
+Assert ($report.evidence.ContainsKey('inputs/goal-audit.json') -and $report.evidence.ContainsKey('inputs/GoalAudit.ps1')) 'planning inputs recorded'
+Assert ($report.evidence.ContainsKey('inputs/GOAL_HISTORY_2026-10-06_before_priority_cleanup.md')) 'detailed criteria companion recorded'
 
-foreach ($case in @('missing','hash','duplicate','closure','reopening','stale','legacy')) {
+foreach ($case in @('missing','duplicate','closure','reopening','legacy')) {
     $r=Fixture "audit-$case"
     $receipt=ReadJson $r 'result.json'
     $audit=ReadJson $r 'inputs/goal-audit.json'
     switch ($case) {
         'missing' { Remove-Item -LiteralPath (Join-Path $r 'inputs/goal-audit.json') }
-        'hash' { $audit.tasks[0].basis+=' altered'; WriteJson $r 'inputs/goal-audit.json' $audit }
-        'duplicate' { $audit.tasks[1]=$audit.tasks[0]; WriteJson $r 'inputs/goal-audit.json' $audit; Freeze $r }
+        'duplicate' { $audit.tasks[1]=$audit.tasks[0]; WriteJson $r 'inputs/goal-audit.json' $audit }
         'closure' {
             ($audit.tasks | Where-Object implementation -ne 'ACCEPTED' | Select-Object -First 1).implementation='ACCEPTED'
             WriteJson $r 'inputs/goal-audit.json' $audit
-            Freeze $r
         }
         'reopening' {
             ($audit.tasks | Where-Object implementation -eq 'ACCEPTED' | Select-Object -First 1).implementation='PARTIAL'
             WriteJson $r 'inputs/goal-audit.json' $audit
-            Freeze $r
         }
-        'stale' { $audit.reviewedProductHash='A'*64; WriteJson $r 'inputs/goal-audit.json' $audit; Freeze $r }
         'legacy' {
             Remove-Item -LiteralPath (Join-Path $r 'inputs/goal-audit.json'),(Join-Path $r 'inputs/GoalAudit.ps1')
             $receipt.Remove('goalAuditRequired')
             WriteJson $r 'result.json' $receipt
-            Freeze $r
         }
     }
     $report=Analyze $r
-    $expected=if($case -eq 'stale'){'STALE'}elseif($case -eq 'legacy'){'UNAVAILABLE'}else{'INVALID'}
+    $expected=if($case -eq 'legacy'){'UNAVAILABLE'}else{'INVALID'}
     Assert ($report.auditReview.status -eq $expected) "audit $case identified"
     Assert (-not $report.fullAcceptancePassed -and @($report.tasks | Where-Object status -eq 'PASS').Count -eq 0) "audit $case never promotes task PASS"
     if($expected -eq 'INVALID') { Assert ($report.status -eq 'FAIL') "invalid audit $case fails report" }
 }
 
-foreach ($case in @('missing','unlisted','hash')) {
-    $r=Fixture "criteria-$case"
-    $name='GOAL_HISTORY_2026-10-06_before_priority_cleanup.md'
-    switch ($case) {
-        'missing' { Remove-Item -LiteralPath (Join-Path $r "inputs/$name") }
-        'unlisted' {
-            $manifest=ReadJson $r 'source-hashes.json'
-            $manifest.Remove($name)
-            WriteJson $r 'source-hashes.json' $manifest
-        }
-        'hash' { WriteText $r "inputs/$name" 'altered detailed criteria' }
-    }
-    $report=Analyze $r
-    Assert ($report.identity.status -ne 'PASS' -and -not $report.fullAcceptancePassed) "criteria $case cannot pass identity"
-}
+$r=Fixture 'audit-edited'
+$audit=ReadJson $r 'inputs/goal-audit.json'
+$audit.tasks[0].basis+=' altered'
+WriteJson $r 'inputs/goal-audit.json' $audit
+$report=Analyze $r
+Assert ($report.auditReview.status -eq 'RECORDED' -and -not $report.fullAcceptancePassed) 'schema-valid audit edits are consumed without a frozen hash comparison'
 
 $r=Fixture 'mixed-ledger'
 $mixedGoal=[regex]::Replace($goal,'(?m)^- \[[xX]\]', '- [ ]')
@@ -349,9 +311,8 @@ foreach ($task in $audit.tasks) {
     elseif ($task.implementation -eq 'ACCEPTED') { $task.implementation='IMPLEMENTED_REGRESSION_PENDING' }
 }
 WriteJson $r 'inputs/goal-audit.json' $audit
-Freeze $r
 $report=Analyze $r
-Assert ($report.auditReview.status -eq 'MATCHED') 'synthetic mixed ledger audit aligned'
+Assert ($report.auditReview.status -eq 'RECORDED') 'synthetic mixed ledger audit aligned'
 Assert (($report.tasks.id -join ',') -ceq ($expectedIds -join ',')) 'checked tasks remain in original order'
 Assert ($report.ledgerCounts.total -eq $expectedIds.Count -and $report.ledgerCounts.closed -eq 2 -and $report.ledgerCounts.open -eq $expectedIds.Count-2) 'mixed ledger counts retain all tasks'
 $closed=@($report.tasks | Where-Object ledgerClosed)
@@ -424,13 +385,10 @@ $r=Fixture 'duplicate-pedestal'
 $text=[IO.File]::ReadAllText((Join-Path $r 'B/pedestal-route.tsv'))
 WriteText $r 'B/pedestal-route.tsv' ($text+"`n"+($text -split "`n")[1])
 Assert ((Status (Analyze $r) 'pedestals') -eq 'FAIL') 'same-world duplicate pedestal rejected'
-$r=Fixture 'identity-drift'
-WriteText $r 'B/BepInEx/plugins/RealPlayProbe.dll' 'different-probe'
+$r=Fixture 'legacy-identity-absent'
+$receipt=ReadJson $r 'result.json'; $receipt.Remove('productHash'); $receipt.Remove('fixtureHash'); WriteJson $r 'result.json' $receipt
 $report=Analyze $r
-Assert ($report.identity.status -eq 'FAIL' -and @($report.checks | Where-Object status -eq 'PASS').Count -eq 0) 'deployed fixture drift blocks PASS'
-$r=Fixture 'frozen-drift'
-WriteText $r 'inputs/RealPlayFullRun.cs' 'different source'
-Assert ((Analyze $r).identity.status -eq 'FAIL') 'frozen source drift rejected'
+Assert ($report.identity.status -eq 'PASS' -and -not $report.fullAcceptancePassed) 'absent legacy identity fields do not gate launch verification'
 $r=Fixture 'unlaunched-peer'
 $receipt=ReadJson $r 'result.json'; $receipt.launched=1; WriteJson $r 'result.json' $receipt
 Assert ((Analyze $r).identity.status -eq 'FAIL') 'all expected peers must launch'
@@ -450,9 +408,6 @@ Assert ((Status (Analyze $r) 'fireplace') -eq 'FAIL') 'malformed table rejected'
 $r=Fixture 'invalid-state'
 ReplaceText $r 'B/fireplace-route.tsv' "switch`tPASS" "switch`tPASSED"
 Assert ((Status (Analyze $r) 'fireplace') -eq 'FAIL') 'unknown status rejected'
-$r=Fixture 'snapshot-escape'
-$h=ReadJson $r 'source-hashes.json'; $h['../outside']=('A'*64); WriteJson $r 'source-hashes.json' $h
-Assert ((Analyze $r).identity.status -eq 'FAIL') 'manifest cannot escape inputs'
 $r=Fixture 'missing-evidence'
 Move-Item -LiteralPath (Join-Path $r 'B/fireplace-route.tsv') -Destination (Join-Path $r 'B/fireplace-route.saved')
 Assert ((Status (Analyze $r) 'fireplace') -eq 'UNCOVERED') 'absent evidence is uncovered'
@@ -477,9 +432,6 @@ if($Mutations) {
     Mutation 'OldKing' "if (`$scenes[`$w] -eq 'tt_cathedral')" 'if ($false)' {
         param($r) ReplaceText $r 'B/boss-egress.tsv' 'OldBulletKing_Room_01' 'OtherBoss'
     } {param($x) Assert ((Status $x 'boss-egress') -eq 'FAIL') 'old king gate'} 'old king gate'
-    Mutation 'FixtureIdentity' '($observed[$file].sha256 -eq $expected)' '($true)' {
-        param($r) WriteText $r 'B/BepInEx/plugins/RealPlayProbe.dll' 'drift'
-    } {param($x) Assert ($x.identity.status -eq 'FAIL') 'fixture identity gate'} 'fixture identity gate'
     Mutation 'Owner' '[guid]::new($r.owner) -eq $owner' '$true' {
         param($r) ReplaceText $r 'B/pedestal-route.tsv' '00000000-0000-0000-0000-000000000002' '00000000-0000-0000-0000-000000000001'
     } {param($x) Assert ((Status $x 'pedestals') -eq 'FAIL') 'owner gate'} 'owner gate'
@@ -493,7 +445,7 @@ Assert ($runner.Contains("'analyze_fullrun_coverage.ps1'") -and
     $runner.Contains("`$legacyGoal = Join-Path `$PSScriptRoot 'fixtures/legacy-goal-20261008'") -and
     $runner.Contains('Copy-Item -LiteralPath (Join-Path $legacyGoal $name) -Destination $inputs')) 'runner freezes analyzer, ledger and detailed criteria'
 Assert ($runner.Contains('& $coverage -Run $run') -and $runner.IndexOf('& $coverage -Run $run') -gt $runner.IndexOf('Invoke-ProbeRunSafetyFinalization')) 'coverage runs after safety finalization'
-Assert ($runner.Contains('fixtureHash=$fixtureHash') -and $runner.Contains('FULLRUN_COVERAGE_ANALYSIS_FAILED')) 'fixture identity and analysis errors integrated'
+Assert ($runner.Contains('FULLRUN_COVERAGE_ANALYSIS_FAILED')) 'coverage analysis errors integrated'
 [ordered]@{passed=$true;checks=$checks;mutations=$mutationCount;nativeUnityExecution=$false;syntheticRunReceipts=$true} |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
 Write-Output "FULLRUN-COVERAGE-TEST checks=$checks mutations=$mutationCount nativeUnityExecution=false"

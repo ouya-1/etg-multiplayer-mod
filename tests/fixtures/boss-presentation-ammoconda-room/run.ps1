@@ -12,6 +12,8 @@ param(
     # as before; -ForceBlackPhantom is host-only and implies the parts trace.
     [switch]$ForceBlackPhantom,
     [switch]$JammedPartsTrace,
+    # #318 boss health bar meter. Default off and independent: -ForceBlackPhantom never implies it.
+    [switch]$BossHealthBarTrace,
     [string]$RoutePlan = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -25,14 +27,12 @@ $outFull = [IO.Path]::GetFullPath($Out)
 $buildRoot = [IO.Path]::GetFullPath((Join-Path $root 'build'))
 if (-not $outFull.StartsWith($buildRoot + '\',[StringComparison]::OrdinalIgnoreCase) -or $outFull -eq $buildRoot) { throw 'Out must be a child of repository build/.' }
 if (Test-Path -LiteralPath $outFull) { throw 'Out must be fresh; no silent rerun.' }
-# #85 identity fix: candidate sha must come from the DLL actually deployed, not from an unset env assumption.
 $productFull = [IO.Path]::GetFullPath($ProductPath)
 if (-not (Test-Path -LiteralPath $productFull -PathType Leaf)) { throw 'ProductPath must be an existing candidate DLL.' }
-$productSha = (Get-FileHash -LiteralPath $productFull -Algorithm SHA256).Hash.ToLowerInvariant()
-$productBytes = (Get-Item -LiteralPath $productFull).Length
-$env:ETGM_CANDIDATE_SHA = $productSha
+$candidateCommit = (& git -C $root rev-parse HEAD).Trim()
+$env:ETGM_CANDIDATE_COMMIT = $candidateCommit
 $env:ETGM_CANDIDATE_PATH = $productFull
-Write-Output ('candidate sha256=' + $productSha + ' bytes=' + $productBytes + ' path=' + $productFull)
+Write-Output ('candidate commit=' + $candidateCommit + ' path=' + $productFull)
 $arguments = [ordered]@{
     ProductPath = $productFull
     OutputDirectory = $outFull
@@ -74,21 +74,15 @@ $env:ETGM_BOSS_PRESENTATION_OBSERVE_ONLY = if ($ObserveOnly) { "1" } else { "0" 
 # the compile-preflight failure path and any exception thrown while the runner is active.
 $savedForceJammed = $env:ETGM_BOSS_FORCE_JAMMED
 $savedPartsTrace = $env:ETGM_BOSS_JAMMED_PARTS_TRACE
+# #318 boss health bar meter: its own switch and its own variable, independent of the jam scope.
+$savedHealthBarTrace = $env:ETGM_BOSS_HEALTHBAR_TRACE
 $jamScope = if ($ForceBlackPhantom) { 'forced' } elseif ($JammedPartsTrace) { 'control+trace' } else { 'control' }
 $env:ETGM_BOSS_FORCE_JAMMED = if ($ForceBlackPhantom) { '1' } else { '0' }
 $env:ETGM_BOSS_JAMMED_PARTS_TRACE = if ($ForceBlackPhantom -or $JammedPartsTrace) { '1' } else { '0' }
+$env:ETGM_BOSS_HEALTHBAR_TRACE = if ($BossHealthBarTrace) { '1' } else { '0' }
 # The body below keeps its original indentation so this stays a reviewable diff; the outer try only
 # owns the parent-environment restore.
 try {
-$files = @(
-    "tests/fixtures/$id/fixture.json",
-    "tests/fixtures/$id/RealPlayBossPresentation$($config.bossType).cs",
-    "tests/fixtures/$id/issue-registration.md",
-    'tests/RealPlayBossPresentationFixture.cs',
-    'tests/RealPlayProbe.cs',
-    'tests/run_real_play_probe.ps1'
-)
-$fileSha = @($files | ForEach-Object { $_ + "=" + (Get-FileHash -LiteralPath (Join-Path $root $_) -Algorithm SHA256).Hash })
 # Hard gate before any native window: compile the exact driver and fixture first.
 $preflightOut = Join-Path $buildRoot ('compile-preflight-' + $id + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $preflightLog = $preflightOut + '.log'
@@ -99,6 +93,7 @@ if ($LASTEXITCODE -ne 0) { throw 'COMPILE_PREFLIGHT_FAILED' }
 $preview = @("-BossRoomEntry $id", "transport=descend:warp-elevator", "floorProgressionSwitches=(none)", "normal-room-combat=false", "characterAttack=unchanged") -join [Environment]::NewLine
 # #318: the wrapper-level preview names its own switches so the reviewed argv is literally what ran.
 $preview += [Environment]::NewLine + "forceBlackPhantom=" + ($ForceBlackPhantom.IsPresent ? '1' : '0') + " jammedPartsTrace=" + ($JammedPartsTrace.IsPresent ? '1' : '0') + " jamScope=" + $jamScope
+$preview += [Environment]::NewLine + "bossHealthBarTrace=" + ($BossHealthBarTrace.IsPresent ? '1' : '0')
 $previewFile = [IO.Path]::GetTempFileName()
 $traceFile = [IO.Path]::GetTempFileName()
 $runnerError = $null
@@ -116,7 +111,8 @@ try {
         # reviewed argv cannot claim a scope the window did not run.
         if ($ForceBlackPhantom) { $precheckArgv += '-ForceBlackPhantom' }
         if ($JammedPartsTrace) { $precheckArgv += '-JammedPartsTrace' }
-        $precheckText = (& (Join-Path $root 'tools/go_precheck.ps1') -Out $outFull -Candidate $arguments.ProductPath -Wrapper $PSCommandPath -FileSha $fileSha -Argv $precheckArgv -ArgvPreviewFile $previewFile -Json | Out-String)
+        if ($BossHealthBarTrace) { $precheckArgv += '-BossHealthBarTrace' }
+        $precheckText = (& (Join-Path $root 'tools/go_precheck.ps1') -Out $outFull -Candidate $arguments.ProductPath -Wrapper $PSCommandPath -RepoRoot $root -Argv $precheckArgv -ArgvPreviewFile $previewFile -Json | Out-String)
         if ($LASTEXITCODE -ne 0) { throw 'Precheck refused; no native launch.' }
     }
     try { & (Join-Path $root 'tests/run_real_play_probe.ps1') @arguments *>&1 | Tee-Object -FilePath $traceFile } catch { $runnerError = $_.Exception.Message }
@@ -177,7 +173,7 @@ try {
         $result = [ordered]@{
             schema = 1; test_id = $id; issue = [int]$config.issue; status = $status
             transportPassed = $transport; presentationPassed = $presentation
-            productSha256 = (Get-FileHash -LiteralPath $arguments.ProductPath -Algorithm SHA256).Hash
+            candidateCommit = $candidateCommit; productPath = $arguments.ProductPath
             launchRequested = [bool]$LaunchGame; observeOnly = [bool]$ObserveOnly
             transport = 'native-elevator-direct-boss-room'; normalRoomsCleared = 0
             characterAttack = 'unchanged #84 native attack'; receipts = $receipts
@@ -187,6 +183,9 @@ try {
             forceBlackPhantom = [bool]$ForceBlackPhantom; jammedPartsTrace = [bool]$JammedPartsTrace
             jamScope = $jamScope
             forceJammedEnv = $env:ETGM_BOSS_FORCE_JAMMED; partsTraceEnv = $env:ETGM_BOSS_JAMMED_PARTS_TRACE
+            # #318 boss health bar meter: the switch, the env it produced and the trace line it owns.
+            bossHealthBarTrace = [bool]$BossHealthBarTrace; bossHealthBarTraceEnv = $env:ETGM_BOSS_HEALTHBAR_TRACE
+            bossHealthBarTracePrefix = 'BASHELLISK-BAR-TRACE '
             runnerError = $runnerError; productAcceptance = $false; issueClosureEligible = $false
             precheckStatus = if ($precheckText) { ($precheckText | ConvertFrom-Json).status } else { $null }
             screenshotBoundary = 'fixture screenshots outside owned runtime are not presentation acceptance'
@@ -208,6 +207,8 @@ try {
     else { $env:ETGM_BOSS_FORCE_JAMMED = $savedForceJammed }
     if ($null -eq $savedPartsTrace) { Remove-Item Env:ETGM_BOSS_JAMMED_PARTS_TRACE -ErrorAction SilentlyContinue }
     else { $env:ETGM_BOSS_JAMMED_PARTS_TRACE = $savedPartsTrace }
+    if ($null -eq $savedHealthBarTrace) { Remove-Item Env:ETGM_BOSS_HEALTHBAR_TRACE -ErrorAction SilentlyContinue }
+    else { $env:ETGM_BOSS_HEALTHBAR_TRACE = $savedHealthBarTrace }
 }
 if ($status -eq 'COMPILE_OK_NOT_LAUNCHED' -or $status -eq 'NATIVE_OBSERVED_REVIEW_REQUIRED') { exit 0 }
 exit 1

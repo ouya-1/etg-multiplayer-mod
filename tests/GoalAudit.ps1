@@ -1,8 +1,8 @@
 function Get-GoalAudit([string]$Json, [string[]]$TaskIds, [string[]]$ClosedTaskIds) {
     $audit = ConvertFrom-Json -InputObject $Json -AsHashtable
-    if ($audit.schemaVersion -ne 1 -or $audit.reviewedProductHash -cnotmatch '^[A-F0-9]{64}$' -or
+    if ($audit.schemaVersion -ne 1 -or
         $audit.tasks -isnot [array] -or $audit.scenarios -isnot [array]) {
-        throw 'Invalid goal audit schema or product identity'
+        throw 'Invalid goal audit schema'
     }
     if ($TaskIds.Count -ne 83 -or @($TaskIds | Select-Object -Unique).Count -ne 83) {
         throw 'Goal audit requires all 83 unique ledger IDs'

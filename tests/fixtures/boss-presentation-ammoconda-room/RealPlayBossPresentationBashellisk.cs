@@ -8,7 +8,6 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
-using System.Security.Cryptography;
 using System.Text;
 using Dungeonator;
 using HarmonyLib;
@@ -829,20 +828,7 @@ public sealed partial class RealPlayProbe
 
     private string BashelliskProductIdentity()
     {
-        string env = Environment.GetEnvironmentVariable("ETGM_CANDIDATE_SHA");
-        if (!string.IsNullOrEmpty(env) && env.Length >= 8) return env.Substring(0, 8) + "(env)";
-        try
-        {
-            string path = typeof(RealPlayProbe).Assembly.Location;
-            if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path)) return "unavailable(no-assembly-path)";
-            byte[] hash;
-            using (SHA256 sha = SHA256.Create())
-            using (System.IO.FileStream stream = System.IO.File.OpenRead(path)) hash = sha.ComputeHash(stream);
-            string text = "";
-            for (int i = 0; i < 8; i++) text += hash[i].ToString("x2", CultureInfo.InvariantCulture);
-            return text + "(assembly " + System.IO.Path.GetFileName(path) + " " + new System.IO.FileInfo(path).Length + "B)";
-        }
-        catch (Exception error) { return "unavailable(" + error.GetType().Name + ")"; }
+        return Environment.GetEnvironmentVariable("ETGM_CANDIDATE_COMMIT") ?? "uncommitted";
     }
 
     private IEnumerator ObserveBashelliskPresentation(RoomHandler room)
@@ -879,6 +865,16 @@ public sealed partial class RealPlayProbe
                 // #318: independent transaction line, never folded into the partText/200-char dedup.
                 SampleBashelliskJammedParts(room);
                 PublishBashelliskObserved();
+                // #318 boss health bar meter: off by default. When on, the extra read happens in its
+                // own end-of-frame pass AFTER the three calls above, so their order is unchanged and
+                // a disabled window gets no extra yield, scan or line. `phase=end-of-frame` names
+                // this meter's sampling point only; it is not proof that the controller's own
+                // LateUpdate ran in this frame.
+                if (BashelliskBossBarTrace)
+                {
+                    yield return new WaitForEndOfFrame();
+                    SampleBashelliskBossBar(room);
+                }
             }
             if (BashelliskState.DeathClosed && !deathLogged)
             {
@@ -1444,6 +1440,819 @@ public sealed partial class RealPlayProbe
             if (source != null && source.Collection == segment.sprite.Collection) return i;
         }
         return -1;
+    }
+
+    // ---------------------------------------------------------------- #318 boss health bar meter
+    // Opt-in and read-only. Only an explicit ETGM_BOSS_HEALTHBAR_TRACE=1 observes; -ForceBlackPhantom
+    // never implies it. Everything below reads fields/members and the public HealthHaver getters, and
+    // never writes HP, UI, black-phantom state or the product tables. renderer.material is never
+    // touched (an instantiating getter). Unknown values are written as explicit `missing(...)`
+    // strings, never as 0.
+    private static readonly bool BashelliskBossBarTrace =
+        Environment.GetEnvironmentVariable("ETGM_BOSS_HEALTHBAR_TRACE") == "1";
+    private const string BashelliskBossBarTracePrefix = "BASHELLISK-BAR-TRACE ";
+    private int BashelliskBossBarSampleSeq;
+
+    [Serializable]
+    public sealed class BashelliskBarSegmentRow
+    {
+        public string index = "missing";
+        public string status = "missing";
+        public string reason = "-";
+        public string gameObjectName = "missing";
+        public string activeInHierarchy = "missing";
+        public string parentChain = "missing";
+        public string spriteName = "missing";
+        public string atlasName = "missing";
+        public string colorStatus = "missing";
+        public string colorRgba = "missing";
+        public string fillAmount = "missing";
+        public string opacity = "missing";
+        public string isVisible = "missing";
+        public string isEnabled = "missing";
+    }
+
+    [Serializable]
+    public sealed class BashelliskBarControllerRow
+    {
+        public string slot = "missing";
+        public string present = "missing";
+        public string instance = "missing";
+        public string duplicateOf = "-";
+        public string enabled = "missing";
+        public string activeInHierarchy = "missing";
+        public string gameObjectName = "missing";
+        public string isActive = "missing";
+        public string haversStatus = "missing";
+        public string haversCount = "missing";
+        public string targetHealthMatches = "missing";
+        public string targetHealthIndexes = "missing";
+        public string barSpritesStatus = "missing";
+        public string barSpritesCount = "missing";
+        public string animating = "missing";
+        public string targetPercent = "missing";
+        public string cachedPercentsStatus = "missing";
+        public string cachedPercents = "missing";
+        public string barsActiveStatus = "missing";
+        public string barsActive = "missing";
+    }
+
+    [Serializable]
+    public sealed class BashelliskBarWireFrameRow
+    {
+        public string status = "missing";
+        public string reason = "-";
+        public string frameKey = "missing";
+        public string frameId = "missing";
+        public string health = "missing";
+        public string maximum = "missing";
+        public string flags = "missing";
+        public string roomX = "missing";
+        public string roomY = "missing";
+        public string bossSequence = "missing";
+        public string bossReceivedAt = "missing";
+        public string ageSeconds = "missing";
+        public string framesCount = "missing";
+    }
+
+    [Serializable]
+    public sealed class BashelliskBarSnapshot
+    {
+        public int schema = 1;
+        public int issue = 318;
+        public string phase = "end-of-frame";
+        public string role = "missing";
+        public string scope = "missing";
+        public int sample;
+        public int frame;
+        public int tc;
+        public string room = "missing";
+        public string targetRoom = "missing";
+        public string roomMatch = "missing";
+        public string targetGuid = "missing";
+        public string enemyStatesStatus = "missing";
+        public string enemyStatesCount = "missing";
+        public string enemyStatesNullValues = "missing";
+        public string targetActorMatches = "missing";
+        public string actorStatus = "missing";
+        public string actorReason = "-";
+        public string actorGuid = "missing";
+        public string actorInstance = "missing";
+        public string actorRoom = "missing";
+        public string actorParentRoom = "missing";
+        public string wireStatus = "missing";
+        public string wireId = "missing";
+        public string wireIdSource = "missing";
+        public string wireTableKey = "missing";
+        // Read-only diagnostics for the state's own field. The live field may be a default 0 on
+        // either side and is never required to equal the real enemyStates key.
+        public string stateWireId = "missing";
+        public string stateWireIdSource = "missing";
+        public string healthStatus = "missing";
+        public string healthInstance = "missing";
+        public string actorIsBlackPhantom = "missing";
+        public string actorForceBlackPhantom = "missing";
+        public string currentHealth = "missing";
+        public string maximumHealth = "missing";
+        public string isAlive = "missing";
+        public string usesVerticalBossBar = "missing";
+        public string usesSecondaryBossBar = "missing";
+        public string uiRootStatus = "missing";
+        public string controllerChoice = "missing";
+        public string controllerChoiceReason = "-";
+        public string registrationStatus = "missing";
+        public string registrationReason = "-";
+        public string registrationIndex = "missing";
+        public string crossControllerStatus = "missing";
+        public string crossControllerDetail = "missing";
+        public string barIndex = "missing";
+        public string barSpritesStatus = "missing";
+        public string barSpritesCount = "missing";
+        public string barIndexInRange = "missing";
+        public string selectedBarStatus = "missing";
+        public BashelliskBarSegmentRow selectedBar = new BashelliskBarSegmentRow();
+        public BashelliskBarControllerRow[] controllers = new BashelliskBarControllerRow[0];
+        public BashelliskBarWireFrameRow wireFrame = new BashelliskBarWireFrameRow();
+        public string fillEqualsHp = "unknown(native-1.5s-animation)";
+    }
+
+    // Member reader that can distinguish "member absent" from "value is null".
+    private static bool BashelliskBarMember(object target, string name, out object value)
+    {
+        value = null;
+        if (target == null) return false;
+        try
+        {
+            Type type = target.GetType();
+            for (Type current = type; current != null; current = current.BaseType)
+            {
+                FieldInfo field = current.GetField(name,
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+                if (field != null)
+                {
+                    value = field.GetValue(target);
+                    return true;
+                }
+                PropertyInfo property = current.GetProperty(name,
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+                if (property != null && property.CanRead && property.GetIndexParameters().Length == 0)
+                {
+                    value = property.GetValue(target, null);
+                    return true;
+                }
+            }
+        }
+        catch (Exception) { value = null; return false; }
+        return false;
+    }
+
+    private static string BashelliskBarText(object value)
+    {
+        if (value == null) return "null";
+        if (value is string)
+        {
+            string text = (string)value;
+            return text.Length == 0 ? "empty" : text;
+        }
+        if (value is float)
+        {
+            float number = (float)value;
+            if (float.IsNaN(number)) return "nan";
+            if (float.IsPositiveInfinity(number)) return "inf";
+            if (float.IsNegativeInfinity(number)) return "-inf";
+            return number.ToString("0.######", CultureInfo.InvariantCulture);
+        }
+        if (value is double)
+        {
+            double number = (double)value;
+            if (double.IsNaN(number)) return "nan";
+            if (double.IsPositiveInfinity(number)) return "inf";
+            if (double.IsNegativeInfinity(number)) return "-inf";
+            return number.ToString("0.######", CultureInfo.InvariantCulture);
+        }
+        if (value is Color32)
+            // Boxed Unity Color32 (dfControl/sprite colours are often stored this way). Convert to the
+            // real Color before the Color branch so the output is always four finite 0..1 numbers.
+            value = (Color)(Color32)value;
+        if (value is Color)
+        {
+            Color color = (Color)value;
+            return BashelliskBarFloat(color.r) + "," + BashelliskBarFloat(color.g) + ","
+                + BashelliskBarFloat(color.b) + "," + BashelliskBarFloat(color.a);
+        }
+        if (value is bool) return (bool)value ? "true" : "false";
+        IFormattable formattable = value as IFormattable;
+        if (formattable != null) return formattable.ToString(null, CultureInfo.InvariantCulture);
+        try { return value.ToString() ?? "null"; }
+        catch (Exception) { return "unreadable(type)"; }
+    }
+
+    private static string BashelliskBarFloat(float value)
+    {
+        if (float.IsNaN(value)) return "nan";
+        if (float.IsPositiveInfinity(value)) return "inf";
+        if (float.IsNegativeInfinity(value)) return "-inf";
+        return value.ToString("0.######", CultureInfo.InvariantCulture);
+    }
+
+    private static string BashelliskBarRead(object target, string name)
+    {
+        object value;
+        if (!BashelliskBarMember(target, name, out value)) return "missing(member:" + name + ")";
+        return BashelliskBarText(value);
+    }
+
+    // A real Unity instance id; a missing/invalid text yields false. Negative ids are legal (Unity
+    // itself can reissue negative instance ids), only zero and unparsable text are rejected.
+    private static bool BashelliskBarTryInstanceId(string text, out int id)
+    {
+        id = 0;
+        if (text == null) return false;
+        return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out id) && id != 0;
+    }
+
+    // The real wire id is the matched enemyStates dictionary key (int, 0..65535 legal; 0 is not a
+    // sentinel). A non-int key or an out-of-range value is not a wire id.
+    private static bool BashelliskBarTryWireKey(object key, out int wire)
+    {
+        wire = -1;
+        if (!(key is int)) return false;
+        int value = (int)key;
+        if (value < 0 || value > 65535) return false;
+        wire = value;
+        return true;
+    }
+
+    private static bool BashelliskBarList(object target, string name, out IList list, out string status)
+    {
+        list = null;
+        object value;
+        if (!BashelliskBarMember(target, name, out value))
+        {
+            status = "missing(member:" + name + ")";
+            return false;
+        }
+        list = value as IList;
+        if (list == null)
+        {
+            status = value == null ? "missing(null:" + name + ")" : "missing(not-list:" + name + ")";
+            return false;
+        }
+        status = "observed";
+        return true;
+    }
+
+    private static string BashelliskBarJoin(IList list, int limit)
+    {
+        if (list == null) return "missing(list)";
+        StringBuilder text = new StringBuilder();
+        int count = list.Count < limit ? list.Count : limit;
+        for (int i = 0; i < count; i++)
+        {
+            if (i > 0) text.Append(',');
+            text.Append(BashelliskBarText(list[i]));
+        }
+        if (list.Count > count) text.Append(",...(").Append(list.Count.ToString(CultureInfo.InvariantCulture)).Append(")");
+        return text.ToString();
+    }
+
+    // Parent chain visibility: names the first inactive ancestor instead of guessing "visible".
+    private static string BashelliskBarParentChain(object gameObject)
+    {
+        object transform;
+        if (!BashelliskBarMember(gameObject, "transform", out transform) || transform == null)
+            return "missing(member:transform)";
+        int depth = 0;
+        object current = transform;
+        while (current != null && depth < 24)
+        {
+            object parent;
+            if (!BashelliskBarMember(current, "parent", out parent)) return "missing(member:parent)";
+            if (parent == null) return "active(depth=" + depth.ToString(CultureInfo.InvariantCulture) + ")";
+            object parentObject;
+            if (!BashelliskBarMember(parent, "gameObject", out parentObject) || parentObject == null)
+                return "missing(member:parent.gameObject)";
+            object active;
+            if (!BashelliskBarMember(parentObject, "activeSelf", out active))
+                return "missing(member:parent.activeSelf)";
+            string nameText = BashelliskBarRead(parentObject, "name");
+            if (!(active is bool) || !(bool)active)
+                return "inactive(name=" + nameText + ",depth=" + (depth + 1).ToString(CultureInfo.InvariantCulture) + ")";
+            current = parent;
+            depth++;
+        }
+        return depth >= 24 ? "missing(parent-chain-depth-cap)" : "active(depth=" + depth.ToString(CultureInfo.InvariantCulture) + ")";
+    }
+
+    private static BashelliskBarSegmentRow BashelliskBarSegment(object sprite, int index)
+    {
+        BashelliskBarSegmentRow row = new BashelliskBarSegmentRow();
+        row.index = index.ToString(CultureInfo.InvariantCulture);
+        if (sprite == null)
+        {
+            row.status = "missing";
+            row.reason = "null-segment";
+            return row;
+        }
+        row.status = "observed";
+        object gameObject;
+        bool hasGameObject = BashelliskBarMember(sprite, "gameObject", out gameObject) && gameObject != null;
+        row.gameObjectName = hasGameObject ? BashelliskBarRead(gameObject, "name") : "missing(member:gameObject)";
+        row.activeInHierarchy = hasGameObject ? BashelliskBarRead(gameObject, "activeInHierarchy") : "missing(member:gameObject)";
+        row.parentChain = hasGameObject ? BashelliskBarParentChain(gameObject) : "missing(member:gameObject)";
+        row.spriteName = BashelliskBarRead(sprite, "SpriteName");
+        object atlas;
+        if (BashelliskBarMember(sprite, "Atlas", out atlas) && atlas != null)
+            row.atlasName = BashelliskBarRead(atlas, "name");
+        else row.atlasName = "missing(member:Atlas)";
+        object color;
+        if (BashelliskBarMember(sprite, "Color", out color))
+        {
+            row.colorStatus = color == null ? "null" : "observed";
+            row.colorRgba = BashelliskBarText(color);
+        }
+        else row.colorStatus = "missing(member:Color)";
+        row.fillAmount = BashelliskBarRead(sprite, "FillAmount");
+        row.opacity = BashelliskBarRead(sprite, "Opacity");
+        row.isVisible = BashelliskBarRead(sprite, "IsVisible");
+        row.isEnabled = BashelliskBarRead(sprite, "IsEnabled");
+        return row;
+    }
+
+    private static BashelliskBarControllerRow BashelliskBarController(GameUIBossHealthController controller,
+        string slot, HealthHaver target)
+    {
+        BashelliskBarControllerRow row = new BashelliskBarControllerRow();
+        row.slot = slot;
+        if (controller == null)
+        {
+            row.present = "missing";
+            return row;
+        }
+        row.present = "present";
+        try
+        {
+            row.instance = controller.gameObject == null ? "missing(no-gameObject)"
+                : controller.gameObject.GetInstanceID().ToString(CultureInfo.InvariantCulture);
+            row.enabled = controller.enabled ? "1" : "0";
+            row.activeInHierarchy = controller.gameObject != null && controller.gameObject.activeInHierarchy ? "1" : "0";
+            row.gameObjectName = controller.gameObject == null ? "missing" : (controller.gameObject.name ?? "missing");
+        }
+        catch (Exception error)
+        {
+            row.present = "missing(read-exception:" + error.GetType().Name + ")";
+        }
+        row.isActive = BashelliskBarRead(controller, "IsActive");
+        IList havers;
+        string haversStatus;
+        if (BashelliskBarList(controller, "m_healthHavers", out havers, out haversStatus))
+        {
+            row.haversStatus = haversStatus;
+            row.haversCount = havers.Count.ToString(CultureInfo.InvariantCulture);
+            int matches = 0;
+            string indexes = "";
+            if (target != null)
+            {
+                for (int i = 0; i < havers.Count; i++)
+                {
+                    if (!object.ReferenceEquals(havers[i], target)) continue;
+                    matches++;
+                    if (indexes.Length > 0) indexes += ",";
+                    indexes += i.ToString(CultureInfo.InvariantCulture);
+                }
+            }
+            row.targetHealthMatches = target == null ? "not-applicable(no-health)" : matches.ToString(CultureInfo.InvariantCulture);
+            row.targetHealthIndexes = indexes.Length == 0 ? "-" : indexes;
+        }
+        else row.haversStatus = haversStatus;
+        IList bars;
+        string barsStatus;
+        if (BashelliskBarList(controller, "barSprites", out bars, out barsStatus))
+        {
+            row.barSpritesStatus = barsStatus;
+            row.barSpritesCount = bars.Count.ToString(CultureInfo.InvariantCulture);
+        }
+        else row.barSpritesStatus = barsStatus;
+        row.animating = BashelliskBarRead(controller, "m_isAnimating");
+        row.targetPercent = BashelliskBarRead(controller, "m_targetPercent");
+        IList cached;
+        string cachedStatus;
+        if (BashelliskBarList(controller, "m_cachedPercentHealths", out cached, out cachedStatus))
+        {
+            row.cachedPercentsStatus = cachedStatus;
+            row.cachedPercents = BashelliskBarJoin(cached, 8);
+        }
+        else row.cachedPercentsStatus = cachedStatus;
+        IList active;
+        string activeStatus;
+        if (BashelliskBarList(controller, "m_barsActive", out active, out activeStatus))
+        {
+            row.barsActiveStatus = activeStatus;
+            row.barsActive = BashelliskBarJoin(active, 8);
+        }
+        else row.barsActiveStatus = activeStatus;
+        return row;
+    }
+
+    private static string BashelliskBarJson(object value)
+    {
+        StringBuilder json = new StringBuilder(4096);
+        BashelliskBarAppendJson(json, value);
+        return json.ToString();
+    }
+
+    private static void BashelliskBarAppendJson(StringBuilder json, object value)
+    {
+        if (value == null) { json.Append("null"); return; }
+        string text = value as string;
+        if (text != null)
+        {
+            json.Append('"');
+            foreach (char c in text)
+            {
+                switch (c)
+                {
+                    case '"': json.Append("\\\""); break;
+                    case '\\': json.Append("\\\\"); break;
+                    case '\n': json.Append("\\n"); break;
+                    case '\r': json.Append("\\r"); break;
+                    case '\t': json.Append("\\t"); break;
+                    default:
+                        if (c < ' ') json.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+                        else json.Append(c);
+                        break;
+                }
+            }
+            json.Append('"');
+            return;
+        }
+        if (value is int)
+        {
+            json.Append(((int)value).ToString(CultureInfo.InvariantCulture));
+            return;
+        }
+        IList list = value as IList;
+        if (list != null)
+        {
+            json.Append('[');
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (i > 0) json.Append(',');
+                BashelliskBarAppendJson(json, list[i]);
+            }
+            json.Append(']');
+            return;
+        }
+        json.Append('{');
+        FieldInfo[] fields = value.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public);
+        for (int i = 0; i < fields.Length; i++)
+        {
+            if (i > 0) json.Append(',');
+            BashelliskBarAppendJson(json, fields[i].Name);
+            json.Append(':');
+            BashelliskBarAppendJson(json, fields[i].GetValue(value));
+        }
+        json.Append('}');
+    }
+
+    private void SampleBashelliskBossBar(RoomHandler room)
+    {
+        if (!BashelliskBossBarTrace) return;
+        BashelliskBossBarSampleSeq++;
+        BashelliskBarSnapshot snapshot = new BashelliskBarSnapshot();
+        snapshot.role = role == null ? "missing" : role;
+        snapshot.scope = BashelliskForceJammed ? "forced" : "control";
+        snapshot.sample = BashelliskBossBarSampleSeq;
+        snapshot.frame = Time.frameCount;
+        snapshot.tc = Environment.TickCount;
+        try
+        {
+            BashelliskBarSample(snapshot, room);
+        }
+        catch (Exception error)
+        {
+            snapshot.actorStatus = "missing(sample-exception:" + error.GetType().Name + ")";
+            snapshot.actorReason = error.Message == null ? "-" : error.Message;
+        }
+        try
+        {
+            BossFixtureLogBoth(BashelliskBossBarTracePrefix + BashelliskBarJson(snapshot));
+        }
+        catch (Exception error)
+        {
+            BossFixtureLogBoth(BashelliskBossBarTracePrefix + "{\"schema\":1,\"issue\":318,\"phase\":\"end-of-frame\",\"serializeError\":\""
+                + error.GetType().Name + "\"}");
+        }
+    }
+
+    private void BashelliskBarSample(BashelliskBarSnapshot snapshot, RoomHandler room)
+    {
+        snapshot.room = room == null || room.area == null ? "missing" : (room.GetRoomName() ?? "missing");
+        string expectedRoom = "missing";
+        if (BossFixtureRegistrationIdentity != null)
+        {
+            snapshot.targetGuid = BossFixtureRegistrationIdentity.bossGuid ?? "missing";
+            expectedRoom = BossFixtureRegistrationIdentity.expectedRoom ?? "missing";
+        }
+        snapshot.targetRoom = expectedRoom;
+        snapshot.roomMatch = expectedRoom == "missing" || snapshot.room == "missing"
+            ? "missing"
+            : (string.Equals(expectedRoom, snapshot.room, StringComparison.Ordinal) ? "match" : "mismatch");
+        // Actor identity comes from the product's ACTUAL enemyStates table. Every entry is accounted
+        // for: a null value, a state without actor, and a target-guid actor are counted separately so
+        // a duplicate can never be hidden behind a preferred first entry.
+        IDictionary states = null;
+        List<AIActor> matches = new List<AIActor>();
+        List<string> matchWires = new List<string>();
+        List<int> matchKeys = new List<int>();
+        int stateCount = 0, nullValues = 0, noActor = 0;
+        try
+        {
+            states = Field<IDictionary>("enemyStates");
+            snapshot.enemyStatesStatus = states == null ? "missing(null:enemyStates)" : "observed";
+        }
+        catch (Exception error)
+        {
+            snapshot.enemyStatesStatus = "missing(reflection:enemyStates:" + error.GetType().Name + ")";
+        }
+        if (states != null)
+        {
+            foreach (DictionaryEntry entry in states)
+            {
+                stateCount++;
+                object state = entry.Value;
+                if (state == null) { nullValues++; continue; }
+                AIActor candidate = BossFixtureMemberValue(state, "actor") as AIActor;
+                if (candidate == null) { noActor++; continue; }
+                if (snapshot.targetGuid == "missing"
+                    || !string.Equals(candidate.EnemyGuid, snapshot.targetGuid, StringComparison.OrdinalIgnoreCase)) continue;
+                matches.Add(candidate);
+                object wireValue;
+                string wireText = BashelliskBarMember(state, "wireId", out wireValue) && wireValue != null
+                    ? BashelliskBarText(wireValue) : "missing(member:wireId)";
+                matchWires.Add(wireText);
+                // The real wire is the actual enemyStates key this entry matched, never the state's
+                // own wireId field (that field may still hold its default 0 on either side).
+                int keyWire;
+                matchKeys.Add(BashelliskBarTryWireKey(entry.Key, out keyWire) ? keyWire : -1);
+            }
+            snapshot.enemyStatesCount = stateCount.ToString(CultureInfo.InvariantCulture);
+            snapshot.enemyStatesNullValues = nullValues.ToString(CultureInfo.InvariantCulture);
+        }
+        snapshot.targetActorMatches = states == null ? "missing(table)" : matches.Count.ToString(CultureInfo.InvariantCulture);
+        AIActor actor = null;
+        if (states == null) { snapshot.actorStatus = "missing(table)"; }
+        else if (matches.Count == 0)
+        {
+            snapshot.actorStatus = "missing";
+            snapshot.actorReason = noActor > 0
+                ? "no-target-entry,states-without-actor:" + noActor.ToString(CultureInfo.InvariantCulture)
+                : "no-target-entry";
+        }
+        else if (matches.Count > 1)
+        {
+            snapshot.actorStatus = "conflict";
+            snapshot.actorReason = "multiple-target-entries";
+            snapshot.actorGuid = snapshot.targetGuid;
+        }
+        else
+        {
+            actor = matches[0];
+            snapshot.actorStatus = "bound";
+            snapshot.actorGuid = actor.EnemyGuid ?? "missing";
+            snapshot.actorInstance = BashelliskJamInstance(actor).ToString(CultureInfo.InvariantCulture);
+            snapshot.actorRoom = snapshot.room;
+            snapshot.actorParentRoom = actor.ParentRoom == null ? "missing" : (actor.ParentRoom.GetRoomName() ?? "missing");
+            snapshot.actorIsBlackPhantom = actor.IsBlackPhantom ? "1" : "0";
+            snapshot.actorForceBlackPhantom = actor.ForceBlackPhantom ? "1" : "0";
+            // The real wire is the matched dictionary key, not the state's own field. Both are
+            // recorded; only the key is the identity the analyzer binds B frameKey/frameId to.
+            int wireKey = matchKeys[0];
+            snapshot.wireId = wireKey < 0 ? "missing(key-not-int)" : wireKey.ToString(CultureInfo.InvariantCulture);
+            snapshot.wireIdSource = wireKey < 0 ? "missing" : "enemyStates.key";
+            snapshot.wireTableKey = snapshot.wireId;
+            snapshot.stateWireId = matchWires[0];
+            snapshot.stateWireIdSource = matchWires[0].StartsWith("missing", StringComparison.Ordinal)
+                ? "missing" : "state.wireId";
+            snapshot.wireStatus = wireKey < 0 ? "missing(wireKey)" : "observed";
+        }
+        HealthHaver health = actor == null ? null : actor.healthHaver;
+        if (actor != null)
+        {
+            if (health == null)
+            {
+                snapshot.healthStatus = "missing(actor-healthHaver)";
+            }
+            else
+            {
+                snapshot.healthStatus = "observed";
+                snapshot.healthInstance = health.GetInstanceID().ToString(CultureInfo.InvariantCulture);
+                try
+                {
+                    snapshot.currentHealth = BashelliskBarFloat(health.GetCurrentHealth());
+                    snapshot.maximumHealth = BashelliskBarFloat(health.GetMaxHealth());
+                    snapshot.isAlive = health.IsAlive ? "1" : "0";
+                }
+                catch (Exception error)
+                {
+                    snapshot.healthStatus = "missing(getter:" + error.GetType().Name + ")";
+                }
+                snapshot.usesVerticalBossBar = health.UsesVerticalBossBar ? "1" : "0";
+                snapshot.usesSecondaryBossBar = health.UsesSecondaryBossBar ? "1" : "0";
+            }
+        }
+        // The three native controllers are read in their real slots. A repeated instance, or the same
+        // HealthHaver registered twice, is recorded as an explicit duplicate instead of being hidden.
+        GameUIRoot uiRoot = GameUIRoot.Instance;
+        snapshot.uiRootStatus = uiRoot == null ? "missing" : "present";
+        GameUIBossHealthController selected = null;
+        BashelliskBarControllerRow[] rows = new BashelliskBarControllerRow[3];
+        string[] slots = new string[] { "bossController", "bossController2", "bossControllerSide" };
+        if (uiRoot == null)
+        {
+            for (int i = 0; i < rows.Length; i++)
+            {
+                rows[i] = new BashelliskBarControllerRow();
+                rows[i].slot = slots[i];
+                rows[i].present = "missing(no-ui-root)";
+            }
+        }
+        else
+        {
+            GameUIBossHealthController[] controllers = new GameUIBossHealthController[3];
+            controllers[0] = uiRoot.bossController;
+            controllers[1] = uiRoot.bossController2;
+            controllers[2] = uiRoot.bossControllerSide;
+            for (int i = 0; i < controllers.Length; i++) rows[i] = BashelliskBarController(controllers[i], slots[i], health);
+            for (int i = 0; i < rows.Length; i++)
+                for (int j = i + 1; j < rows.Length; j++)
+                {
+                    // Both slots must be real, present controllers and both must carry a legal
+                    // (non-zero, possibly negative) instance id. Same negative id is a duplicate too.
+                    int left, right;
+                    if (rows[i].present != "present" || rows[j].present != "present") continue;
+                    if (!BashelliskBarTryInstanceId(rows[i].instance, out left)) continue;
+                    if (!BashelliskBarTryInstanceId(rows[j].instance, out right)) continue;
+                    if (left != right) continue;
+                    rows[i].duplicateOf = slots[j];
+                    rows[j].duplicateOf = slots[i];
+                }
+            if (health == null) { snapshot.controllerChoice = "missing(no-health)"; snapshot.controllerChoiceReason = "no-health"; }
+            else if (health.UsesVerticalBossBar) { selected = controllers[2]; snapshot.controllerChoiceReason = "usesVerticalBossBar"; }
+            else if (health.UsesSecondaryBossBar) { selected = controllers[1]; snapshot.controllerChoiceReason = "usesSecondaryBossBar"; }
+            else { selected = controllers[0]; snapshot.controllerChoiceReason = "primary"; }
+            if (health != null)
+                snapshot.controllerChoice = selected == null ? "missing(null-controller)"
+                    : (selected == controllers[2] ? "bossControllerSide"
+                        : selected == controllers[1] ? "bossController2" : "bossController");
+        }
+        snapshot.controllers = rows;
+        int registeredSlots = 0;
+        string registeredDetail = "";
+        for (int i = 0; i < rows.Length; i++)
+        {
+            if (rows[i].targetHealthMatches == "missing" || rows[i].targetHealthMatches == "not-applicable(no-health)") continue;
+            int parsed;
+            if (!int.TryParse(rows[i].targetHealthMatches, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed)) continue;
+            if (parsed <= 0) continue;
+            registeredSlots++;
+            if (registeredDetail.Length > 0) registeredDetail += ";";
+            registeredDetail += slots[i] + "=" + rows[i].targetHealthMatches;
+        }
+        snapshot.crossControllerStatus = health == null ? "missing(no-health)" : (registeredSlots == 1 ? "single" : (registeredSlots == 0 ? "unregistered" : "duplicate"));
+        snapshot.crossControllerDetail = registeredDetail.Length == 0 ? "-" : registeredDetail;
+        BashelliskBarSelected(snapshot, selected, health);
+        BashelliskBarWire(snapshot);
+    }
+
+    private void BashelliskBarSelected(BashelliskBarSnapshot snapshot, GameUIBossHealthController controller, HealthHaver health)
+    {
+        if (controller == null) { snapshot.registrationStatus = "missing(no-controller)"; snapshot.barSpritesStatus = "missing(no-controller)"; return; }
+        IList havers;
+        string haversStatus;
+        if (!BashelliskBarList(controller, "m_healthHavers", out havers, out haversStatus))
+        {
+            snapshot.registrationStatus = "missing(list:m_healthHavers)";
+            snapshot.registrationReason = haversStatus;
+            return;
+        }
+        int index = -1, matches = 0;
+        if (health != null)
+            for (int i = 0; i < havers.Count; i++)
+                if (object.ReferenceEquals(havers[i], health)) { matches++; if (index < 0) index = i; }
+        if (health == null) { snapshot.registrationStatus = "missing(no-health)"; return; }
+        if (matches == 0) { snapshot.registrationStatus = "unregistered"; snapshot.registrationReason = "no-reference-in-m_healthHavers"; return; }
+        if (matches > 1) { snapshot.registrationStatus = "duplicate"; snapshot.registrationReason = "reference-registered-times:" + matches.ToString(CultureInfo.InvariantCulture); return; }
+        snapshot.registrationStatus = "registered";
+        snapshot.registrationIndex = index.ToString(CultureInfo.InvariantCulture);
+        snapshot.barIndex = index.ToString(CultureInfo.InvariantCulture);
+        IList bars;
+        string barsStatus;
+        if (!BashelliskBarList(controller, "barSprites", out bars, out barsStatus))
+        {
+            snapshot.barSpritesStatus = barsStatus;
+            snapshot.selectedBarStatus = "missing(list:barSprites)";
+            return;
+        }
+        snapshot.barSpritesStatus = "observed";
+        snapshot.barSpritesCount = bars.Count.ToString(CultureInfo.InvariantCulture);
+        if (index >= bars.Count)
+        {
+            snapshot.barIndexInRange = "0";
+            snapshot.selectedBarStatus = "missing(bar-index-out-of-range)";
+            return;
+        }
+        snapshot.barIndexInRange = "1";
+        snapshot.selectedBarStatus = "observed";
+        snapshot.selectedBar = BashelliskBarSegment(bars[index], index);
+    }
+
+    private void BashelliskBarWire(BashelliskBarSnapshot snapshot)
+    {
+        BashelliskBarWireFrameRow row = new BashelliskBarWireFrameRow();
+        snapshot.wireFrame = row;
+        IDictionary frames = null;
+        try
+        {
+            frames = Field<IDictionary>("bossFrames");
+            row.framesCount = frames == null ? "missing(null:bossFrames)" : frames.Count.ToString(CultureInfo.InvariantCulture);
+        }
+        catch (Exception error)
+        {
+            row.framesCount = "missing(reflection:bossFrames:" + error.GetType().Name + ")";
+        }
+        string sequence = "missing";
+        string receivedAt = "missing";
+        try
+        {
+            uint value = Field<uint>("bossSequence");
+            sequence = value.ToString(CultureInfo.InvariantCulture);
+        }
+        catch (Exception error) { sequence = "missing(reflection:bossSequence:" + error.GetType().Name + ")"; }
+        try
+        {
+            float value = Field<float>("bossReceivedAt");
+            receivedAt = BashelliskBarFloat(value);
+        }
+        catch (Exception error) { receivedAt = "missing(reflection:bossReceivedAt:" + error.GetType().Name + ")"; }
+        row.bossSequence = sequence;
+        row.bossReceivedAt = receivedAt;
+        if (snapshot.role == "A")
+        {
+            // The authority sends the boss stream; it has no incoming boss frame of its own. This is
+            // an explicit not-applicable, never an empty frame that reads as a zero reading.
+            row.status = "not-applicable";
+            row.reason = "role-host-no-incoming-frame";
+            return;
+        }
+        if (frames == null) { row.status = "missing"; row.reason = "table:bossFrames"; return; }
+        int wire;
+        if (!int.TryParse(snapshot.wireId, NumberStyles.Integer, CultureInfo.InvariantCulture, out wire) || wire < 0)
+        {
+            row.status = "missing";
+            row.reason = "wire-unknown";
+            return;
+        }
+        object frame = null;
+        bool found = false;
+        foreach (DictionaryEntry entry in frames)
+            if (entry.Key is int && (int)entry.Key == wire) { frame = entry.Value; found = true; break; }
+        if (!found || frame == null)
+        {
+            row.status = "missing";
+            row.reason = "no-frame-for-wire";
+            return;
+        }
+        // The frame found by this wire must also carry the same id; a frame borrowed from another
+        // entity (same HP, other wire) is not this wire's frame.
+        string frameId = BashelliskBarRead(frame, "id");
+        int frameIdValue;
+        if (!int.TryParse(frameId, NumberStyles.Integer, CultureInfo.InvariantCulture, out frameIdValue)
+            || frameIdValue != wire)
+        {
+            row.status = "missing";
+            row.reason = "frame-id-mismatch:" + frameId;
+            row.frameKey = wire.ToString(CultureInfo.InvariantCulture);
+            row.frameId = frameId;
+            return;
+        }
+        row.status = "observed";
+        row.frameKey = wire.ToString(CultureInfo.InvariantCulture);
+        row.frameId = frameId;
+        row.health = BashelliskBarRead(frame, "health");
+        row.maximum = BashelliskBarRead(frame, "maximum");
+        row.flags = BashelliskBarRead(frame, "flags");
+        object roomValue;
+        if (BashelliskBarMember(frame, "room", out roomValue) && roomValue != null)
+        {
+            row.roomX = BashelliskBarRead(roomValue, "x");
+            row.roomY = BashelliskBarRead(roomValue, "y");
+        }
+        else { row.roomX = "missing(member:room)"; row.roomY = "missing(member:room)"; }
+        float received;
+        if (float.TryParse(receivedAt, NumberStyles.Float, CultureInfo.InvariantCulture, out received))
+            row.ageSeconds = BashelliskBarFloat(Time.unscaledTime - received);
+        else row.ageSeconds = "missing(bossReceivedAt)";
     }
 
     private void SampleBashellisk(RoomHandler room, float now)

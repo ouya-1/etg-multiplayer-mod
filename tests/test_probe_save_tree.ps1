@@ -1,9 +1,9 @@
-param([switch]$SkipMutations)
+param([switch]$SkipMutations, [string]$Out = '')
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
-$run = Join-Path $project ('build/save-tree-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$run = if ($Out) { [IO.Path]::GetFullPath($Out) } else { Join-Path $project ('build/save-tree-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')) }
 $null = New-Item -ItemType Directory -Path $run
 $rules = Join-Path $PSScriptRoot 'ProbeRunRules.ps1'
 . $rules
@@ -21,7 +21,7 @@ function Independent-State([string]$Path) {
     $rows = foreach ($item in ($items | Sort-Object FullName)) {
         [ordered]@{ name=$item.FullName; directory=$item.PSIsContainer; attributes=[long]$item.Attributes
             created=$item.CreationTimeUtc.Ticks; written=$item.LastWriteTimeUtc.Ticks
-            bytes=$(if ($item.PSIsContainer) { '' } else { [Convert]::ToBase64String([IO.File]::ReadAllBytes($item.FullName)) }) }
+            length=$(if ($item.PSIsContainer) { 0L } else { $item.Length }) }
     }
     return ConvertTo-Json -InputObject @($rows) -Compress
 }
@@ -59,8 +59,8 @@ foreach ($case in @('unchanged','same-bytes','mtime','ctime','attributes','root-
     }
     $independentBefore = Independent-State $formal
     $audit = Get-ProbeSaveAudit -Directory $formal -Before $before
-    Check ((Independent-State $formal) -ceq $independentBefore) "audit preserves independent metadata and bytes $case"
-    Check ($audit.readOnly -and $audit.snapshotVersion -eq 2) "audit identifies schema and read-only scope $case"
+    Check ((Independent-State $formal) -ceq $independentBefore) "audit preserves observed metadata $case"
+    Check ($audit.readOnly -and $audit.snapshotVersion -eq 2 -and -not $audit.contentCompared) "audit identifies metadata-only scope $case"
     switch ($case) {
         { $_ -in @('unchanged','json-baseline') } {
             Check ($audit.failures.Count -eq 0 -and $audit.files.Count -eq 1 -and $audit.entries.Count -eq 3) "valid tree passes $case"
@@ -83,12 +83,12 @@ $null = New-Item -ItemType Directory -Path (Join-Path $formal 'nested')
 $file = Join-Path $formal 'nested/state'
 [IO.File]::WriteAllText($file, 'state')
 foreach ($case in @('legacy','empty','duplicate','missing-root','missing-parent','wrong-root','bad-version',
-    'missing-field','negative-length','string-length','bad-hash','array-hash','array-kind',
+    'missing-field','negative-length','string-length','array-kind',
     'invalid-created','invalid-written','reparse-baseline')) {
     $before = @(Get-ProbeSaveSnapshot -Directory $formal)
     $leaf = @($before | Where-Object Kind -eq File)[0]
     switch ($case) {
-        'legacy' { $before = @(Get-FileHash -LiteralPath $file) }
+        'legacy' { $before = @([pscustomobject]@{ Path=$file; Hash='obsolete' }) }
         'empty' { $before = @() }
         'duplicate' { $before += $before[0] }
         'missing-root' { $before = @($before | Where-Object Path -ne $formal) }
@@ -98,8 +98,6 @@ foreach ($case in @('legacy','empty','duplicate','missing-root','missing-parent'
         'missing-field' { $leaf.PSObject.Properties.Remove('CreationTimeUtcTicks') }
         'negative-length' { $leaf.Length = -1L }
         'string-length' { $leaf.Length = '5' }
-        'bad-hash' { $leaf.Hash = 'not-a-hash' }
-        'array-hash' { $leaf.Hash = @($leaf.Hash) }
         'array-kind' { $leaf.Kind = @($leaf.Kind) }
         'invalid-created' { $leaf.CreationTimeUtcTicks = [long]::MaxValue }
         'invalid-written' { $leaf.LastWriteTimeUtcTicks = [long]::MaxValue }
@@ -178,8 +176,6 @@ $lines.Add("SAVE_TREE checks=$checks failures=$failures mutations=$($mutations.C
 $lines | Set-Content -LiteralPath (Join-Path $run 'result.log') -Encoding utf8
 [ordered]@{checks=$checks; failures=$failures; mutations=$mutations.Count; launched=$false; fixtureOnly=$true} |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8
-@($rules,$PSCommandPath) | Get-FileHash | ConvertTo-Json |
-    Set-Content -LiteralPath (Join-Path $run 'source-manifest.json') -Encoding utf8
 $lines | Write-Output
 Write-Output "EVIDENCE $run"
 if ($failures) { exit 1 }
