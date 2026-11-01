@@ -1,11 +1,13 @@
 # 发布台账（RELEASES）
 
 - 仓库：http://192.168.5.4:51873/admin/etg-multiplayer-mod
-- 版本规则：`0.<WireGen=Rev>.<DeploySeq>`；tag `v0.<Rev>.<Seq>`。**最后一次正式部署 = 0.143.1 / Rev 143**（下表最后一行）；
-  当前源码的 `PluginVersion` 是 **0.149.0 / Rev 149（未部署）**——#318 先后给 0xD3 加了第三类 kind
-  （Dragun 骨屑，148）与让 0xBB 记录 +6 承载源 layer（149）；两处旧端都会整包拒收，故线协议一路推到 149，
-  版本号随之按规则跟上、DeploySeq 归零。正式部署这一代时再加序号并补一行。
-- 口径：每次正式插件部署跟一个增量 Release；tag 指向当时 `origin/main`；附件含校验值与验收边界。
+- 版本规则：`0.<WireGen=Rev>.<DeploySeq>`；tag `v0.<Rev>.<Seq>`。最后一次本机正式部署仍为 **0.143.1 / Rev143**；当前源码与最新测试版为 **0.151.0 / Rev151**，DeploySeq0表示本代未永久部署。
+- 最新发行：[v0.151.0 测试版](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.151.0)，2026-11-01，Release id6，`draft=false`、`prerelease=true`，tag绑定源码`a6b4111103817348d1b7cee723641901bd6ad894`（含PR410）。
+- [插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.151.0/EtG-Multiplayer-v0.151.0-test-20261101.zip)需要已有BepInEx5。四个条目：联机DLL、原生桥DLL及其既有build stamp、README；不含游戏文件、存档或个人配置。本轮不发布独立安装整包、不替换本机正式插件。
+- 当前源码发行编译exit0；本地ZIP与远端下载回读的ZIP结构/程序集元数据检查分别exit0，包内版本0.151.0、协议151、63项嵌入界面素材。发布说明已独立核验，不作安装或产品验收；按2026-11-01新规不生成发行身份哈希/逐字节回执。
+- 既有蛇王原生分类仍partial：同序列双端pair0、终帧及对应正常退休缺证，#318 0/6、#332 0/32本轮+0。发布测试版不改写这些结论。
+- 本轮下载副本与编译rsp已清，保dist发行ZIP、当前DLL、实际构建/包/回读/发布结果和原日志；不清理local、正式插件、游戏资源、存档、配置或.codegraph。
+- 以下表格为已发布历史事实，旧校验值与当时验收边界保持原样，不作为当前测试版前置。
 
 | 版本 | tag | 日期 | 插件 SHA256 | 字节 | 目标 commit | Release | 附件 | 增量说明 |
 |---|---|---|---|---|---|---|---|---|
