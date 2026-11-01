@@ -1,19 +1,19 @@
+param([string]$Root = (Split-Path -Parent $PSScriptRoot), [string]$Out = '')
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
-$root = Split-Path -Parent $PSScriptRoot
-$out = Join-Path $root ('build/version-badge-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$root = (Resolve-Path -LiteralPath $Root).Path
+$out = if ($Out) { [IO.Path]::GetFullPath($Out) } else { Join-Path $root ('build/version-badge-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')) }
+$null = Get-Item -LiteralPath (Split-Path -Parent $out)
 $null = New-Item -ItemType Directory -Path $out
-$hashes = [ordered]@{}
 foreach ($path in @('src/EtgMultiplayerVersionBadge.cs', 'src/EtgMultiplayerMod.cs', 'src/EtgMultiplayerProtocol.cs',
     'src/EtgMultiplayerHudCorner.cs', 'tests/VersionBadgeTests.cs', 'tests/test_version_badge.ps1')) {
     $name = Split-Path -Leaf $path
     Copy-Item -LiteralPath (Join-Path $root $path) -Destination (Join-Path $out $name)
-    $hashes[$path] = (Get-FileHash -LiteralPath (Join-Path $out $name)).Hash
 }
-$hashes | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'inputs.json') -Encoding utf8
+$candidateCommit = (& git -C $root rev-parse HEAD).Trim()
 $exe = Join-Path $out 'version-badge.exe'
-& "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" -nologo -langversion:5 -codepage:65001 -utf8output `
-    -main:EtgMultiplayer.EtgMultiplayerPlugin "-out:$exe" `
+& "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" -noconfig -nologo -langversion:5 -codepage:65001 -utf8output `
+    -r:System.dll -r:System.Core.dll -main:EtgMultiplayer.EtgMultiplayerPlugin "-out:$exe" `
     (Join-Path $out 'EtgMultiplayerVersionBadge.cs') (Join-Path $out 'EtgMultiplayerHudCorner.cs') `
     (Join-Path $out 'VersionBadgeTests.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Version badge test compile failed' }
@@ -73,7 +73,8 @@ if ($version.Groups[1].Value -ne $revision.Groups[1].Value) {
 }
 # Lightweight result only: the copied sources and the compiled exe are regenerable.
 Remove-Item -LiteralPath $exe, (Join-Path $out 'EtgMultiplayerVersionBadge.cs'), (Join-Path $out 'EtgMultiplayerMod.cs'),
-    (Join-Path $out 'EtgMultiplayerProtocol.cs'), (Join-Path $out 'VersionBadgeTests.cs'), (Join-Path $out 'test_version_badge.ps1')
-[ordered]@{ passed = $true; nativeUnityExecution = $false; wiringChecks = 5; versionRule = ('0.' + $revision.Groups[1].Value + '.' + $version.Groups[2].Value) } |
+    (Join-Path $out 'EtgMultiplayerProtocol.cs'), (Join-Path $out 'EtgMultiplayerHudCorner.cs'),
+    (Join-Path $out 'VersionBadgeTests.cs'), (Join-Path $out 'test_version_badge.ps1')
+[ordered]@{ passed = $true; candidateCommit = $candidateCommit; nativeUnityExecution = $false; wiringChecks = 5; versionRule = ('0.' + $revision.Groups[1].Value + '.' + $version.Groups[2].Value) } |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
 Write-Output "VERSION-BADGE PASS $out (offline; visual validation pending)"

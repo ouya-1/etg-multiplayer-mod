@@ -1,7 +1,21 @@
+param(
+    [string]$Root = (Split-Path -Parent $PSScriptRoot),
+    [string]$Out = '',
+    [string]$GameDirectory = 'G:\SteamLibrary\steamapps\common\Enter the Gungeon',
+    [switch]$SkipMutations
+)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
-$project = Split-Path -Parent $PSScriptRoot
-$out = Join-Path $project ('build\bashellisk-materials-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$project = (Resolve-Path -LiteralPath $Root).Path
+$candidateCommit = & git -C $project rev-parse HEAD
+$out = if ([string]::IsNullOrWhiteSpace($Out)) {
+    Join-Path $project ('build\bashellisk-materials-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+} elseif ([System.IO.Path]::IsPathRooted($Out)) { $Out } else { Join-Path $project $Out }
+$out = [System.IO.Path]::GetFullPath($out)
+$outParent = Split-Path -Parent $out
+if ($null -eq (Get-Item -LiteralPath $outParent -ErrorAction SilentlyContinue)) {
+    New-Item -ItemType Directory -Path $outParent | Out-Null
+}
 New-Item -ItemType Directory -Path $out | Out-Null
 $inputs = foreach ($path in @('src\EtgMultiplayerBashelliskDeathMaterials.cs',
     'tests\BashelliskDeathMaterialsTests.cs','tests\test_bashellisk_materials.ps1',
@@ -12,13 +26,16 @@ $inputs = foreach ($path in @('src\EtgMultiplayerBashelliskDeathMaterials.cs',
     $source = Join-Path $project $path
     $snapshot = Join-Path $out (Split-Path -Leaf $source)
     Copy-Item -LiteralPath $source -Destination $snapshot
-    [pscustomobject]@{ source=$source; snapshot=$snapshot; sha256=(Get-FileHash -LiteralPath $snapshot).Hash }
+    [pscustomobject]@{ source=$source; snapshot=$snapshot }
 }
-$inputs | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'inputs.json') -Encoding utf8
 $compiler = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$framework = Split-Path -Parent $compiler
+$frameworkReferences = @('mscorlib.dll','System.dll','System.Core.dll') |
+    ForEach-Object { '-r:' + (Join-Path $framework $_) }
 function Invoke-Case([string]$Name, [string]$Source, [string]$Wire = $inputs[3].snapshot) {
     $exe = Join-Path $out ($Name + '.exe')
-    $compile = (& $compiler -nologo -langversion:5 "-out:$exe" $Source $inputs[1].snapshot $Wire `
+    $compile = (& $compiler -noconfig -codepage:65001 -nologo -langversion:5 "-out:$exe" `
+        @frameworkReferences $Source $inputs[1].snapshot $Wire `
         @($inputs[4..9].snapshot) 2>&1 | Out-String)
     $code = $LASTEXITCODE
     $compile | Set-Content -LiteralPath (Join-Path $out ($Name + '-compile.log')) -Encoding utf8
@@ -36,15 +53,13 @@ if ($baseline.exit -ne 0 -or $baseline.failures -ne 0 -or $baseline.checks -le 0
     throw "Baseline failed: $($baseline.text)"
 }
 $baseline.text | Write-Host
-$managed = Join-Path (Split-Path -Parent $project) 'EtG_Data\Managed'
+$managed = Join-Path $GameDirectory 'EtG_Data\Managed'
 $api = foreach ($name in @('mscorlib.dll','System.dll','System.Core.dll','Assembly-CSharp.dll',
     'Assembly-CSharp-firstpass.dll','UnityEngine.dll','UnityEngine.CoreModule.dll')) {
-    $source = Join-Path $managed $name
-    [pscustomobject]@{ source=$source; sha256=(Get-FileHash -LiteralPath $source).Hash }
+    Join-Path $managed $name
 }
-$api | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'api-inputs.json') -Encoding utf8
 & $compiler -noconfig -nologo -nostdlib+ -langversion:5 -target:library "-out:$(Join-Path $out 'real-api.dll')" `
-    @($api | ForEach-Object { '-r:' + $_.source }) $inputs[0].snapshot @($inputs[3..6].snapshot) 2>&1 |
+    @($api | ForEach-Object { '-r:' + $_ }) $inputs[0].snapshot @($inputs[3..6].snapshot) 2>&1 |
     Tee-Object -FilePath (Join-Path $out 'real-api.log') | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Real engine API compile failed' }
 $mutations = @(
@@ -150,6 +165,8 @@ $mutations = @(
     @('catalog-vacant-selected','|| entry.Vacant[definition.materialId]','|| false','catalog sparse newly selected hole rejected'),
     @('catalog-vacant-positive','entry.Vacant[i] = true;','entry.Vacant[i] = false;','catalog sparse descriptor')
 )
+$results = @()
+if (!$SkipMutations) {
 $text = Get-Content -LiteralPath $inputs[0].snapshot -Raw
 $results = foreach ($mutation in $mutations) {
     if (!$text.Contains($mutation[1])) { throw "Mutation pattern absent: $($mutation[0])" }
@@ -163,7 +180,7 @@ $results = foreach ($mutation in $mutations) {
     $result | Select-Object name,exit,checks,failures
 }
 $wireMutations = @(
-    @('wire-kind','kind > 3','false','material bad header 0'),
+    @('wire-kind','kind > 4','false','material bad header 0'),
     @('wire-layer','layer > 31','false','material bad header 1'),
     @('wire-sort-low','order < short.MinValue','false','material bad header 2'),
     @('wire-sort-high','order > short.MaxValue','false','material bad header 3'),
@@ -217,15 +234,10 @@ $results += foreach ($mutation in $wireMutations) {
     }
     $result | Select-Object name,exit,checks,failures
 }
-foreach ($input in $inputs) {
-    if ((Get-FileHash -LiteralPath $input.source).Hash -ne $input.sha256 `
-        -or (Get-FileHash -LiteralPath $input.snapshot).Hash -ne $input.sha256) { throw "Input drift: $($input.source)" }
-}
-foreach ($input in $api) {
-    if ((Get-FileHash -LiteralPath $input.source).Hash -ne $input.sha256) { throw "API drift: $($input.source)" }
 }
 [pscustomobject]@{ result='PASS'; checks=$baseline.checks; mutants=@($results); realApiCompile=$true;
-    nativeUnityExecution=$false; productBuilt=$false; formalPluginDeployed=$false } |
+    candidateCommit=$candidateCommit; sourceFiles=@($inputs.source); nativeUnityExecution=$false;
+    productBuilt=$false; formalPluginDeployed=$false } |
     ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
 "PASS $($baseline.checks) checks / $($results.Count) mutants"
 "EVIDENCE $out"

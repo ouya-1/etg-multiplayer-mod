@@ -130,6 +130,78 @@ public static class BashelliskDeathMaterialIntegrationTests
         }
         public void Dispose() { resources.Dispose(); }
     }
+    // #318/#332: a live black-phantom Bashellisk body sprite runs Brave/LitCutoutUberPhantom after
+    // the native AIActor shader swap. The authored prefab entry stays plain Brave/LitCutoutUber and
+    // the phantom material is authored at runtime (override), exactly as in the native window: the
+    // real root carried gradient=0.75, contrast=1.3, _ApplyFade=1 and every non-main body sprite
+    // _ApplyFade=0. Host and client keep separate atlases so a shared atlas cannot pass the test.
+    private sealed class PhantomPeer : IDisposable
+    {
+        public readonly tk2dSpriteCollectionData collection = new tk2dSpriteCollectionData { name = "phantom-native" };
+        public readonly tk2dSpriteCollectionData platform = new tk2dSpriteCollectionData { name = "phantom-platform" };
+        public readonly Shader lit = new Shader { name = "Brave/LitCutoutUber" };
+        public readonly Texture atlas = new Texture(), palette = new Texture();
+        public readonly BashelliskDeathResources resources;
+        public readonly BashelliskDeathSampler sampler;
+        public PhantomPeer()
+        {
+            collection.inst = platform;
+            var authored = new Material(lit) { mainTexture = atlas };
+            platform.materials = new[] { authored };
+            platform.materialInsts = new[] { new Material(authored) };
+            platform.spriteDefinitions = new[] { new tk2dSpriteDefinition {
+                materialId = 0, material = platform.materials[0], materialInst = platform.materialInsts[0] } };
+            // The catalog's capture-compare requires the platform instance to carry the authored
+            // palette texture; the phantom shader itself still ignores it.
+            platform.materialInsts[0].SetTexture("_PaletteTex", palette);
+            var source = new tk2dSprite { Collection = collection };
+            source.renderer.sharedMaterial = platform.materialInsts[0];
+            source.gameObject.layer = 22;
+            source.renderer.sortingLayerID = 555;
+            source.SortingOrder = 3;
+            source.usesOverrideMaterial = false;
+            source.gameObject.components.Add(source);
+            source.gameObject.components.Add(new BashelliskHeadController());
+            source.gameObject.components.Add(new BashelliskDeathController());
+            resources = new BashelliskDeathResources(new AIActor { gameObject = source.gameObject });
+            sampler = new BashelliskDeathSampler(resources.DeclaredParticles, resources.CaptureMaterial, true,
+                resources.CaptureMaterial);
+        }
+        // override=false keeps the authored (prefab) material; override=true is the runtime phantom
+        // material the native shader swap installs on the live renderer.
+        public tk2dBaseSprite Live(float fade, bool phantom = true)
+        {
+            var sprite = new tk2dSprite { Collection = collection, spriteId = 0 };
+            sprite.renderer.sharedMaterial = new Material(platform.materialInsts[0]);
+            var material = sprite.renderer.sharedMaterial;
+            material.mainTexture = atlas;
+            material.SetTexture("_PaletteTex", palette);
+            if (phantom) material.shader = ShaderCache.Acquire(BashelliskDeathMaterials.PhantomShaderName);
+            material.SetFloat("_Perpendicular", -2.75f);
+            material.SetFloat("_PhantomGradientScale", 0.75f);
+            material.SetFloat("_PhantomContrastPower", 1.3f);
+            material.SetFloat("_ApplyFade", fade);
+            material.SetColor("_OverrideColor", new Color(3.5f, -1.25f, 0.5f, 1.5f));
+            material.SetTextureScale("_MainTex", new Vector2(2, -1));
+            material.SetTextureOffset("_MainTex", new Vector2(-0.25f, 0.75f));
+            material.shaderKeywords = new[] { "TINTING_ON", "EMISSIVE_ON" };
+            material.renderQueue = 2997;
+            sprite.usesOverrideMaterial = true;
+            sprite.IsPerpendicular = true;
+            sprite.gameObject.layer = 22;
+            sprite.renderer.sortingLayerID = 555;
+            sprite.SortingOrder = 3;
+            sprite.scale = new Vector3(1, 1, 1);
+            sprite.transform.lossyScale = new Vector3(1, 1, 1);
+            sprite.renderer.gameObject = sprite.gameObject;
+            sprite.gameObject.components.Add(sprite);
+            sprite.gameObject.components.Add(sprite.renderer);
+            return sprite;
+        }
+        public BashelliskDeathWire.Frame Sample(params tk2dBaseSprite[] sprites)
+        { return sampler.Sample(42, sprites.Select(s => s.gameObject).ToList(), false); }
+        public void Dispose() { resources.Dispose(); }
+    }
     private static BashelliskDeathWire.Frame RoundTrip(BashelliskDeathWire.Frame frame)
     {
         var assembly = new BashelliskDeathWire.Assembler(42);
@@ -249,6 +321,159 @@ public static class BashelliskDeathMaterialIntegrationTests
             }
         }
     }
+    // #318/#332 phantom descriptor: real sampler -> wire assembler -> visual, host and client each
+    // with their own atlas. The authored platform entry is ordinary Lit (override=false); the live
+    // sprite carries the runtime phantom material (override=true), so only the descriptor can carry
+    // the shader and the four phantom scalars.
+    private static bool PhantomCase(int mode)
+    {
+        using (var host = new PhantomPeer())
+        using (var client = new PhantomPeer())
+        using (var view = new BashelliskDeathVisual(42, client.resources))
+        {
+            // The real root and every non-main body sprite differ in _ApplyFade; keep them different
+            // so a shared or defaulted value cannot satisfy both assertions.
+            var root = host.Live(fade: 1f);
+            var body = host.Live(fade: 0f);
+            var frame = RoundTrip(host.Sample(root, body));
+            if (frame == null || frame.Parts.Length != 2) return false;
+            var descriptor = frame.Parts[0].Material;
+            if (descriptor == null || frame.Parts[1].Material == null) return false;
+            var bodyDescriptor = frame.Parts[1].Material;
+            switch (mode)
+            {
+                case 0:
+                    // Kind 4 is a phantom descriptor, never silently re-encoded as Lit (0) or VFX (3).
+                    return descriptor.Kind == BashelliskDeathMaterials.Phantom
+                        && bodyDescriptor.Kind == BashelliskDeathMaterials.Phantom
+                        && descriptor.Kind != BashelliskDeathMaterials.Lit
+                        && descriptor.Kind != BashelliskDeathMaterials.VfxCutout;
+                case 1:
+                    // Four scalars in wire-slot order: _Perpendicular, gradient, contrast, _ApplyFade.
+                    return descriptor.Values[12] == -2.75f && descriptor.Values[13] == 0.75f
+                        && descriptor.Values[14] == 1.3f && descriptor.Values[15] == 1f;
+                case 2:
+                    return bodyDescriptor.Values[15] == 0f && descriptor.Values[15] == 1f;
+                case 3:
+                    // Ordinary Lit placement: main UV in the common slots, palette/atlas unused.
+                    return descriptor.Values[0] == 2f && descriptor.Values[1] == -1f
+                        && descriptor.Values[2] == -0.25f && descriptor.Values[3] == 0.75f
+                        && descriptor.Values[4] == 0f && descriptor.Values[5] == 0f
+                        && descriptor.Values[6] == 0f && descriptor.Values[7] == 0f
+                        && descriptor.Values[8] == 0f && descriptor.Values[9] == 0f
+                        && descriptor.Values[10] == 0f && descriptor.Values[11] == 0f
+                        && descriptor.Queue == 2997;
+                case 4:
+                    // Ordinary Lit keywords ride the same mask; palette/atlas slots stay at zero.
+                    return descriptor.Keywords == (ushort)((1 << 7) | (1 << 3))
+                        && descriptor.Values[16] == 0f && descriptor.Values[17] == 0f
+                        && descriptor.Values[18] == 0f && descriptor.Values[19] == 0f
+                        && descriptor.Values[20] == 0f && descriptor.Values[21] == 0f
+                        && descriptor.Values[26] == 0f;
+                case 5:
+                    // _OverrideColor is carried for kind 4 (palette/atlas stay unused).
+                    return descriptor.Values[22] == 3.5f && descriptor.Values[23] == -1.25f
+                        && descriptor.Values[24] == 0.5f && descriptor.Values[25] == 1.5f
+                        && bodyDescriptor.Values[22] == 3.5f;
+                case 6:
+                    if (!view.Apply(frame)) return false;
+                    var drawn = Drawn(0);
+                    if (drawn == null) return false;
+                    var owned = drawn.renderer.sharedMaterial;
+                    return owned != null && owned.shader != null
+                        && owned.shader.name == BashelliskDeathMaterials.PhantomShaderName
+                        && owned.shader == ShaderCache.Acquire(BashelliskDeathMaterials.PhantomShaderName);
+                case 7:
+                    if (!view.Apply(frame)) return false;
+                    var material = Drawn(0).renderer.sharedMaterial;
+                    return material.GetFloat("_Perpendicular") == -2.75f
+                        && material.GetFloat("_PhantomGradientScale") == 0.75f
+                        && material.GetFloat("_PhantomContrastPower") == 1.3f
+                        && material.GetFloat("_ApplyFade") == 1f
+                        && Drawn(1).renderer.sharedMaterial.GetFloat("_ApplyFade") == 0f;
+                case 8:
+                    if (!view.Apply(frame)) return false;
+                    var texture = Drawn(0).renderer.sharedMaterial.mainTexture;
+                    return texture == client.atlas && texture != host.atlas
+                        && Drawn(1).renderer.sharedMaterial.mainTexture == client.atlas;
+                case 9:
+                    if (!view.Apply(frame)) return false;
+                    var color = Drawn(0).renderer.sharedMaterial.GetColor("_OverrideColor");
+                    var scale = Drawn(0).renderer.sharedMaterial.GetTextureScale("_MainTex");
+                    var offset = Drawn(0).renderer.sharedMaterial.GetTextureOffset("_MainTex");
+                    return color.r == 3.5f && color.g == -1.25f && color.b == 0.5f && color.a == 1.5f
+                        && scale.x == 2f && scale.y == -1f && offset.x == -0.25f && offset.y == 0.75f
+                        && Drawn(0).renderer.sharedMaterial.renderQueue == 2997;
+                case 10:
+                    if (!view.Apply(frame)) return false;
+                    var keywords = Drawn(0).renderer.sharedMaterial.shaderKeywords;
+                    return keywords.Length == 2 && keywords.Contains("TINTING_ON")
+                        && keywords.Contains("EMISSIVE_ON");
+                case 11:
+                    // Same part id, advancing frame: the phantom scalars update in place and the
+                    // visual reuses its owned material. The sprite objects stay the same so the
+                    // sampler keeps assigning ids 0/1.
+                    if (!view.Apply(frame)) return false;
+                    var ownedBefore = Drawn(0).renderer.sharedMaterial;
+                    root.renderer.sharedMaterial.SetFloat("_ApplyFade", 0f);
+                    root.renderer.sharedMaterial.SetFloat("_PhantomGradientScale", 0.4f);
+                    root.renderer.sharedMaterial.SetFloat("_PhantomContrastPower", 2f);
+                    if (!view.Apply(RoundTrip(host.Sample(root, body)))) return false;
+                    var after = Drawn(0).renderer.sharedMaterial;
+                    return after == ownedBefore && after.GetFloat("_ApplyFade") == 0f
+                        && after.GetFloat("_PhantomGradientScale") == 0.4f
+                        && after.GetFloat("_PhantomContrastPower") == 2f
+                        && after.shader.name == BashelliskDeathMaterials.PhantomShaderName
+                        && Drawn(1).renderer.sharedMaterial.GetFloat("_ApplyFade") == 0f;
+                case 12:
+                    // Phantom -> Lit on the same part must restore the real Lit shader and palette,
+                    // not keep the phantom shader the previous frame installed.
+                    if (!view.Apply(frame)) return false;
+                    var ownedPhantom = Drawn(0).renderer.sharedMaterial;
+                    root.renderer.sharedMaterial.shader = host.lit;
+                    if (!view.Apply(RoundTrip(host.Sample(root, body)))) return false;
+                    var litOwned = Drawn(0).renderer.sharedMaterial;
+                    return litOwned == ownedPhantom
+                        && litOwned.shader == client.lit
+                        && litOwned.GetTexture("_PaletteTex") == client.palette
+                        && litOwned.GetTextureScale("_MainTex").x == 2f;
+                case 13:
+                    // Lit -> phantom is the reverse direction on an already-Lit material.
+                    root.renderer.sharedMaterial.shader = host.lit;
+                    if (!view.Apply(RoundTrip(host.Sample(root, body)))) return false;
+                    var litStart = Drawn(0).renderer.sharedMaterial;
+                    if (litStart.shader != client.lit) return false;
+                    root.renderer.sharedMaterial.shader = ShaderCache.Acquire(BashelliskDeathMaterials.PhantomShaderName);
+                    if (!view.Apply(RoundTrip(host.Sample(root, body)))) return false;
+                    var phantomAgain = Drawn(0).renderer.sharedMaterial;
+                    return phantomAgain == litStart
+                        && phantomAgain.shader.name == BashelliskDeathMaterials.PhantomShaderName
+                        && phantomAgain.GetFloat("_PhantomGradientScale") == 0.75f
+                        && phantomAgain.GetFloat("_ApplyFade") == 1f;
+                case 14:
+                    // Terminal retirement releases the owned phantom material, not the platform one.
+                    if (!view.Apply(frame)) return false;
+                    var retired = Drawn(0).renderer.sharedMaterial;
+                    var retiredSprite = Drawn(0);
+                    view.Apply(new BashelliskDeathWire.Frame { Enemy = 42, Sequence = frame.Sequence + 1,
+                        Ended = true, Parts = new BashelliskDeathWire.Part[0] });
+                    return retired.destroyed && retiredSprite.gameObject.destroyed
+                        && !client.platform.materialInsts[0].destroyed;
+                case 15:
+                    // The authored prefab stays outside the descriptor (override=false, plain Lit)
+                    // while the live phantom sample is override=true and becomes kind 4. Sampling the
+                    // same sprites keeps the ids stable, so the flags below describe parts 0/1.
+                    if (descriptor.Kind != BashelliskDeathMaterials.Phantom) return false;
+                    root.renderer.sharedMaterial.shader = host.lit;
+                    var authoredState = host.resources.CaptureMaterial(root);
+                    return authoredState != null && authoredState.Kind == BashelliskDeathMaterials.Lit
+                        && frame.Parts[0].Flags == (byte)(1 | 8 | 16 | BashelliskDeathWire.FlagRuntimePresentation)
+                        && frame.Parts[1].Flags == (byte)(1 | 8 | 16 | BashelliskDeathWire.FlagRuntimePresentation);
+                default:
+                    return false;
+            }
+        }
+    }
     public static int Main()
     {
         for (byte kind = 0; kind < 3; kind++)
@@ -263,6 +488,11 @@ public static class BashelliskDeathMaterialIntegrationTests
                 byte k = kind; int m = mode;
                 Case("sparse peer " + kind + "/" + mode, () => PeerCase(m, k, true));
             }
+        for (int mode = 0; mode < 16; mode++)
+        {
+            int m = mode;
+            Case("phantom " + mode, () => PhantomCase(m));
+        }
         Case("sparse capture never falls back for selected hole", () => {
             using (var host = new Peer(true))
             {

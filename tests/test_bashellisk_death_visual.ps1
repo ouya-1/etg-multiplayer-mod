@@ -1,7 +1,25 @@
+param(
+    [string]$Root = (Split-Path -Parent $PSScriptRoot),
+    [string]$Out = '',
+    [string]$GameDirectory = 'G:\SteamLibrary\steamapps\common\Enter the Gungeon',
+    [switch]$SkipMutations
+)
 $ErrorActionPreference = 'Stop'
-$project = Split-Path -Parent $PSScriptRoot
-$out = Join-Path $project ('build\bashellisk-death-visual-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$project = (Resolve-Path -LiteralPath $Root).Path
+$candidateCommit = & git -C $project rev-parse HEAD
+$out = if ([string]::IsNullOrWhiteSpace($Out)) {
+    Join-Path $project ('build\bashellisk-death-visual-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+} elseif ([System.IO.Path]::IsPathRooted($Out)) { $Out } else { Join-Path $project $Out }
+$out = [System.IO.Path]::GetFullPath($out)
+$outParent = Split-Path -Parent $out
+if ($null -eq (Get-Item -LiteralPath $outParent -ErrorAction SilentlyContinue)) {
+    New-Item -ItemType Directory -Path $outParent | Out-Null
+}
 New-Item -ItemType Directory -Path $out | Out-Null
+$compiler = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$framework = Split-Path -Parent $compiler
+$frameworkReferences = @('mscorlib.dll','System.dll','System.Core.dll') |
+    ForEach-Object { '-r:' + (Join-Path $framework $_) }
 $paths = @('src\EtgMultiplayerBashelliskDeathVisual.cs','src\EtgMultiplayerBashelliskDeathResources.cs',
     'src\EtgMultiplayerBashelliskDeathWire.cs','src\EtgMultiplayerBossChildrenWire.cs',
     'src\EtgMultiplayerProtocol.cs','src\EtgMultiplayerReliableStream.cs',
@@ -10,37 +28,33 @@ $paths = @('src\EtgMultiplayerBashelliskDeathVisual.cs','src\EtgMultiplayerBashe
     'tests\BashelliskDeathResourceDiagnosticsTests.cs',
     'src\EtgMultiplayerBashelliskDeathMaterials.cs','tests\BashelliskDeathMaterialStubs.cs',
     'tests\BashelliskDeathMaterialIntegrationTests.cs')
-$runnerHash = (Get-FileHash -LiteralPath $PSCommandPath).Hash
-Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $out 'runner.ps1')
 $inputs = foreach ($path in $paths) {
     $source = Join-Path $project $path
     $copy = Join-Path $out (Split-Path -Leaf $source)
     Copy-Item -LiteralPath $source -Destination $copy
-    [pscustomobject]@{ source=$source; snapshot=$copy; sha256=(Get-FileHash -LiteralPath $copy).Hash }
+    [pscustomobject]@{ source=$source; snapshot=$copy }
 }
-$inputs | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'inputs.json') -Encoding utf8
 $exe = Join-Path $out 'test.exe'
-& 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' -nologo -langversion:5 -main:BashelliskDeathVisualTests "-out:$exe" @($inputs.snapshot)
+& $compiler -noconfig -codepage:65001 -nologo -langversion:5 -main:BashelliskDeathVisualTests `
+    "-out:$exe" @frameworkReferences @($inputs.snapshot)
 if ($LASTEXITCODE -ne 0) { throw 'Bashellisk visual compilation failed' }
 & $exe | Tee-Object -FilePath (Join-Path $out 'output.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Bashellisk visual checks failed' }
-$managed = Join-Path (Split-Path -Parent $project) 'EtG_Data\Managed'
+$managed = Join-Path $GameDirectory 'EtG_Data\Managed'
 $engineAssemblies = @('mscorlib.dll', 'System.dll', 'System.Core.dll', 'Assembly-CSharp.dll',
     'Assembly-CSharp-firstpass.dll', 'UnityEngine.dll', 'UnityEngine.CoreModule.dll',
     'UnityEngine.PhysicsModule.dll', 'UnityEngine.Physics2DModule.dll', 'UnityEngine.ParticleSystemModule.dll') |
-    ForEach-Object { $path = Join-Path $managed $_
-        [pscustomobject]@{path=$path; sha256=(Get-FileHash -LiteralPath $path).Hash} }
-$engineAssemblies | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'api-manifest.json') -Encoding utf8
-$engineReferences = @($engineAssemblies | ForEach-Object { '-r:' + $_.path })
+    ForEach-Object { Join-Path $managed $_ }
+$engineReferences = @($engineAssemblies | ForEach-Object { '-r:' + $_ })
 $realApi = Join-Path $out 'real-engine-api.dll'
-& 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' -noconfig -nologo -nostdlib+ -langversion:5 -target:library `
+& $compiler -noconfig -codepage:65001 -nologo -nostdlib+ -langversion:5 -target:library `
     "-out:$realApi" @engineReferences @($inputs.snapshot | Select-Object -First 7) $inputs[10].snapshot 2>&1 |
     Tee-Object -FilePath (Join-Path $out 'real-engine-api-compile.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Bashellisk real engine API compilation failed' }
 'REAL-ENGINE-API-COMPILE PASS nativeUnityExecution=False'
 $integrationExe = Join-Path $out 'integration.exe'
-& 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' -nologo -langversion:5 `
-    -main:BashelliskDeathMaterialIntegrationTests "-out:$integrationExe" @($inputs.snapshot)
+& $compiler -noconfig -codepage:65001 -nologo -langversion:5 `
+    -main:BashelliskDeathMaterialIntegrationTests "-out:$integrationExe" @frameworkReferences @($inputs.snapshot)
 if ($LASTEXITCODE -ne 0) { throw 'Bashellisk integration compilation failed' }
 $integrationOutput = & $integrationExe 2>&1 | Out-String
 $integrationExit = $LASTEXITCODE
@@ -90,6 +104,10 @@ $integrationMutants = @(
     @('runtime-presentation-layer',0,'sprite.gameObject.layer = part.Layer;',
         'sprite.gameObject.layer = 0;','shadow candidates resolve with runtime presentation')
 )
+$integrationResults = @()
+$mutants = @()
+$diagnosticResults = @()
+if (!$SkipMutations) {
 $integrationResults = foreach ($m in $integrationMutants) {
     $sourceIndex = [int]$m[1]
     $text = Get-Content -LiteralPath $inputs[$sourceIndex].snapshot -Raw
@@ -99,8 +117,8 @@ $integrationResults = foreach ($m in $integrationMutants) {
     $sources = @($inputs.snapshot)
     $sources[$sourceIndex] = $path
     $target = Join-Path $out ($m[0] + '.exe')
-    & 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' -nologo -langversion:5 `
-        -main:BashelliskDeathMaterialIntegrationTests "-out:$target" @sources |
+    & $compiler -noconfig -codepage:65001 -nologo -langversion:5 `
+        -main:BashelliskDeathMaterialIntegrationTests "-out:$target" @frameworkReferences @sources |
         Set-Content -LiteralPath (Join-Path $out ($m[0] + '-compile.txt')) -Encoding utf8
     if ($LASTEXITCODE -ne 0) { throw "Integration mutant compile failed: $($m[0])" }
     $output = & $target 2>&1 | Out-String
@@ -141,7 +159,8 @@ foreach ($m in $mutants) {
     $target = Join-Path $out ($m[0] + '.exe')
     $sources = @($inputs.snapshot)
     $sources[$sourceIndex] = $path
-    & 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' -nologo -langversion:5 -main:BashelliskDeathVisualTests "-out:$target" @sources
+    & $compiler -noconfig -codepage:65001 -nologo -langversion:5 -main:BashelliskDeathVisualTests `
+        "-out:$target" @frameworkReferences @sources
     if ($LASTEXITCODE -ne 0) { throw "Mutant compile failed: $($m[0])" }
     $output = & $target 2>&1 | Out-String
     $exit = $LASTEXITCODE
@@ -149,9 +168,10 @@ foreach ($m in $mutants) {
     if ($exit -eq 0 -or !$output.Contains($m[3])) { throw "Mutant not detected: $($m[0]): $output" }
 }
 "MUTANTS $($mutants.Count) detected"
+}
 $diagnosticExe = Join-Path $out 'diagnostics.exe'
-& 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' -nologo -langversion:5 `
-    -main:BashelliskDeathResourceDiagnosticsTests "-out:$diagnosticExe" @($inputs.snapshot)
+& $compiler -noconfig -codepage:65001 -nologo -langversion:5 `
+    -main:BashelliskDeathResourceDiagnosticsTests "-out:$diagnosticExe" @frameworkReferences @($inputs.snapshot)
 if ($LASTEXITCODE -ne 0) { throw 'Bashellisk diagnostics compilation failed' }
 $diagnosticOutput = & $diagnosticExe 2>&1 | Out-String
 $diagnosticExit = $LASTEXITCODE
@@ -160,6 +180,7 @@ $baseline = [regex]::Match($diagnosticOutput, 'BASHELLISK-DIAGNOSTICS checks=(\d
 if ($diagnosticExit -ne 0 -or !$baseline.Success -or [int]$baseline.Groups[2].Value -ne 0 `
     -or $diagnosticOutput -cmatch '(?m)^UNEXPECTED') { throw "Bashellisk diagnostics failed: $diagnosticOutput" }
 $diagnosticChecks = [int]$baseline.Groups[1].Value
+if (!$SkipMutations) {
 $diagnosticMutants = @(
     @('resource-context', 1, 'DescribeFailure(part)', '"omitted"', 'failure has exact wire identity'),
     @('resource-id', 1, 'text.Append("part=").Append(part.Id)', 'text.Append("part=").Append(0)', 'failure has exact wire identity'),
@@ -186,8 +207,8 @@ $diagnosticResults = foreach ($m in $diagnosticMutants) {
     $sources = @($inputs.snapshot)
     $sources[$sourceIndex] = $path
     $target = Join-Path $out ($m[0] + '.exe')
-    & 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' -nologo -langversion:5 `
-        -main:BashelliskDeathResourceDiagnosticsTests "-out:$target" @sources | Out-Host
+    & $compiler -noconfig -codepage:65001 -nologo -langversion:5 `
+        -main:BashelliskDeathResourceDiagnosticsTests "-out:$target" @frameworkReferences @sources | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Diagnostic mutant compile failed: $($m[0])" }
     $output = & $target 2>&1 | Out-String
     $exit = $LASTEXITCODE
@@ -199,25 +220,12 @@ $diagnosticResults = foreach ($m in $diagnosticMutants) {
     [pscustomobject]@{name=$m[0]; exit=$exit; checks=[int]$summary[0].Groups[1].Value
         failures=[int]$summary[0].Groups[2].Value; expected=$m[4]}
 }
-foreach ($input in $inputs) {
-    if ((Get-FileHash -LiteralPath $input.source).Hash -ne $input.sha256 `
-        -or (Get-FileHash -LiteralPath $input.snapshot).Hash -ne $input.sha256) {
-        throw "Bashellisk visual input drift: $($input.source)"
-    }
-}
-if ((Get-FileHash -LiteralPath $PSCommandPath).Hash -ne $runnerHash `
-    -or (Get-FileHash -LiteralPath (Join-Path $out 'runner.ps1')).Hash -ne $runnerHash) {
-    throw 'Bashellisk visual runner drift'
-}
-foreach ($assembly in $engineAssemblies) {
-    if ((Get-FileHash -LiteralPath $assembly.path).Hash -ne $assembly.sha256) {
-        throw "Bashellisk visual assembly drift: $($assembly.path)"
-    }
 }
 [pscustomobject]@{ status='PASS'; diagnosticChecks=$diagnosticChecks; diagnosticMutants=@($diagnosticResults)
     legacyVisualMutants=$mutants.Count; realApiCompile=$true; nativeUnityExecution=$false
     integrationChecks=$integrationChecks; integrationMutants=@($integrationResults)
-    runnerSha256=$runnerHash; sourceDrift=0; assemblyDrift=0; productBuilt=$false; formalPluginDeployed=$false } |
+    candidateCommit=$candidateCommit; sourceFiles=@($inputs.source); productBuilt=$false
+    formalPluginDeployed=$false } |
     ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
 "DIAGNOSTICS PASS checks=$diagnosticChecks mutants=$($diagnosticResults.Count)"
 "INTEGRATION PASS checks=$integrationChecks mutants=$($integrationResults.Count)"

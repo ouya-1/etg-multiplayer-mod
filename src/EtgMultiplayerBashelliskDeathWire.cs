@@ -34,11 +34,12 @@ namespace EtgMultiplayer
             public readonly float[] Values = new float[MaterialValues];
         }
 
+        // Kind 4 保存幻影材质的朝向、渐变、对比度和淡出，使用现有标量槽。
         private static bool MaterialHeader(byte kind, byte layer, int order, int queue, ushort keywords)
         {
-            if (kind > 3 || layer > 31 || order < short.MinValue || order > short.MaxValue
+            if (kind > 4 || layer > 31 || order < short.MinValue || order > short.MaxValue
                 || queue < -1 || queue > 5000 || (keywords & ~1023) != 0) return false;
-            int allowed = kind == 0 ? 255 : kind == 1 ? 768 : 0;
+            int allowed = kind == 0 || kind == 4 ? 255 : kind == 1 ? 768 : 0;
             if ((keywords & ~allowed) != 0) return false;
             for (int i = 0; i < 10; i += 2)
                 if ((keywords & (3 << i)) == (3 << i)) return false;
@@ -50,7 +51,7 @@ namespace EtgMultiplayer
             if (float.IsNaN(value) || float.IsInfinity(value)) return false;
             bool unused = (index >= 4 && index < 8 && kind != 0)
                 || (index >= 8 && index < 12 && kind != 1)
-                || (index >= 12 && index < 22 && index - 12 >= (kind == 0 ? 10 : kind == 1 ? 4 : 2))
+                || (index >= 12 && index < 22 && index - 12 >= (kind == 0 ? 10 : kind == 1 ? 4 : kind == 4 ? 4 : 2))
                 || (index >= 26 && kind != 0);
             return !unused || value == 0f;
         }
