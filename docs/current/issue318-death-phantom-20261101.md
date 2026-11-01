@@ -19,6 +19,7 @@
 
 ## 当前状态
 
+- 产品提交`f72d2d5`与结果文档提交`0daa6b86`已通过[PR410](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/410)正常合并，已接纳main为`90087279`，本地HEAD与origin/main一致。两项待推送提交各自空白/仓库检查exit0，使用指定PS7；没有重跑产品/原生或永久部署。旧不合规index检查结果仍按过程偏差保留。
 - 候选 `f72d2d5` 的固定12项已由独立checker执行一次并全部exit0：材质1064项、死亡绘制54项/粒子40项、材质集成126项（含16幻影用例）、诊断31项、JSON15项、血条52/部件54项、版本42项、坦克兼容及真实产品385源/探针139源编译。材质与死亡入口本轮 `SkipMutations`，不声称完整旧变异集已运行；坦克14变异与12接线负控实际检出。
 - 另在候选提交的可丢弃副本上执行基线和三项定向反例：基线compile0/run0、126/0；缺phantom shader与wire拒kind4各compile0/run1、126/16；客机丢淡出compile0/run1、126/2，命中phantom7/13。编译均成功、无UNEXPECTED，不用编译失败替代反例检出。
 - `verify318-phantom-r1` confirmed仅字段表达、wire/client Apply及旧类型布局；量具完整静态claim仍unverifiable，所读off-return/getter片段有支持，Id映射与相对旧diff未在预算内收口。新原生必须按实际输出判断，不能引用为完整量具认证。

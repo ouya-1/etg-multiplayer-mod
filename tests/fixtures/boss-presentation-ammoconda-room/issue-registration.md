@@ -17,7 +17,7 @@
 
 ## #318 黑化死亡材质量具
 
-- 候选 `f72d2d5`：补独立 Phantom 材质类型和朝向、渐变、对比度、淡出四标量；协议151/开发版0.151.0，无正式部署。
+- [PR410](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/410)已正常合并到`90087279`；实际原生候选仍`f72d2d5`，不把合并标记当新实测。候选 `f72d2d5`：补独立 Phantom 材质类型和朝向、渐变、对比度、淡出四标量；协议151/开发版0.151.0，无正式部署。
 - 随既有节段 Trace 启用，在原 Sample → JammedParts → Publish 之后记录 `BASHELLISK-DEATH-MATERIAL-TRACE {json}`。主机读真实捕获帧及采样器精灵；客机读真实stream帧和view精灵，另记viewSequence以区别未应用帧。
 - 使用sharedMaterial/getter读取实际shader、UV、队列、关键字和幻影标量，不推进死亡协程、改HP或实例化材质；整套量具静态claim仍unverifiable，不能把局部getter片段当完整认证。
 - 独立12项离线检查已通过，含126项材质集成；三项专属反例真实编译成功后被断言检出。新双端`native-r1`运行exit0并收尾两端进程；主机有死亡发布，客机86条实际材质/所持描述符匹配，不代产品或像素验收。
