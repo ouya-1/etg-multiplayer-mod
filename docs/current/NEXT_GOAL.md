@@ -1,5 +1,13 @@
 # 每个新会话通用的开发 Goal
 
+## 2026-11-01 当前接续：PR407零号头盔源码已接纳，继续真实小怪/Boss缺项
+
+用户自由规划/授权自行判断及小怪/Boss优先持续。先fetch/read实时Gitea开放Issue/完整相关评论/里程碑与origin/main；本轮源码PR407已正常合入cab499bca7c6e57fab5465579381589c3a93c2d1，source63bda7c4、八路径treebc4dae0135bab0548780f02841e6732ff998c443。接纳后原回执8e245a63…实际核全3580trackeddisk/index/8路径与输入前后同、安全exit0，评论10709逐字回读。**不要重做PR407或已结束r1/r2检查/新分类once；仅CaptureHelmetDrop合法wire0guard源码检查点，不是新实机/整票验收。** 本次四中文收尾自身最终提交/main以随后Issue实际同步评论核对，不预填旧发布null字段。
+
+原r1前编译失败/无效红控、r2原failed（CRLF误分类）和后来仅读原stdout+12controls/newpassed分层保留；46/0与修前32/3及compile0/run1只证真实source分支，prefix不证nativeSpawn/Trigger，另一debris零号尚未修。#370open/旧五勾选与#135/#149/#151/#154/#205/#212 failed/partial和30帧500ms/像素缺项不变。下一范围按当前票面推进小怪#369/#370/#371与Boss#318/#332真正剩余轴，#21/#389暂缓；新原生仅按准确候选/量具与长期授权，不恢复旧窗口/隔离研究/zcode。
+
+接纳后两生成切片/旧r1DLL4730323→0，四范围合回收5005011B；原命令/exit/rawlog/失败/身份与当前source/preimage保，r2候选DLL暂留必要输入但不作loaded证明。两editor230410591B含trackedlocal目录删除BLOCKED；用户级额外receipt5文件15039B越checkedworkspace清理BLOCKED，不换方式/不宣全清。CheckOnly求和/评论解析首失败、提取13/4超预算和checker错抽0/额外副本照实记录；原命令EXITCODE=0回显非harness结构化退出字段，不借hook填。每小任务精准freeze→differentchecker→有限独立verifier、即时清理与正常refs/PR同步，核HEAD=origin/main。详见[当前记录](issue370-helmet-wirezero-20261101.md)/[轻量身份](issue370-helmet-wirezero-20261101.json)。
+
 ## 2026-11-01 当前接续：#370 零号头盔源分支已准确应用，继续小怪/Boss缺项
 
 用户自由规划/授权自行判断、小怪/Boss优先持续。先fetch并读实时Gitea开放Issue/完整相关评论/里程碑与origin/main入口；本轮从PR406/main a7da2f87继续，仅CaptureHelmetDrop id<=0→id<0，现有D3不重做，另一debris guard/prefix/原生调用/协议不改。r1前编译脚本失败/无效红控保原；r2真实源46/0、准确修前同suite32/3及compile0/run1、385产品源真实引用编译/wire/空白安全有证，**原r2failed不改**，另只读同完整原stdout与12分类控制exit0，非重跑六门。原binary d07a8d76…已三方应用到tree3318571a…，全部3578tracked磁盘/index同已测候选，历史112名单固定原byte门已核。最终含中文候选/正常PR/main身份及接受后字节检查在#370实际收尾评论核对，不预填本文成文之后的结果。
