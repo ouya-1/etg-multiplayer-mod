@@ -239,16 +239,21 @@ public sealed partial class RealPlayProbe
         }
     }
 
-    private static void BossPresentationGorgunWavePostfix(Vector2 center, float intensity, float thickness,
-        float maxRadius, float duration)
+    // Harmony 按参数名解析 postfix 的实参（不是按位置），名字必须与原生签名逐字一致：
+    // `Exploder.DoDistortionWave(Vector2 center, float distortionIntensity, float distortionRadius,
+    //  float maxRadius, float duration)`（decompiled/Exploder.cs:285）。这里原来写 `intensity`/
+    // `thickness`，Harmony 在打补丁时抛 "Parameter intensity not found in method ..."，
+    // 整轮 GORGUN 挂钩失败、checks=0（窗口 build/i84-native-20261103 的 FAIL_HARNESS 就是这个）。
+    private static void BossPresentationGorgunWavePostfix(Vector2 center, float distortionIntensity,
+        float distortionRadius, float maxRadius, float duration)
     {
         RealPlayProbe probe = instance;
         if (probe == null || !probe.BossPresentationGorgunMode || !probe.bossPresentationGorgunRunning) return;
         probe.bossPresentationGorgunStoneWaveCalls++;
         probe.bossPresentationGorgunWaveCenterX = center.x;
         probe.bossPresentationGorgunWaveCenterY = center.y;
-        probe.bossPresentationGorgunWaveIntensity = intensity;
-        probe.bossPresentationGorgunWaveThickness = thickness;
+        probe.bossPresentationGorgunWaveIntensity = distortionIntensity;
+        probe.bossPresentationGorgunWaveThickness = distortionRadius;
         probe.bossPresentationGorgunWaveMaxRadius = maxRadius;
         probe.bossPresentationGorgunWaveDuration = duration;
         if (probe.bossPresentationGorgunWaveRows.Count < BossPresentationGorgunWaveRowsCap)
@@ -257,7 +262,7 @@ public sealed partial class RealPlayProbe
                 "frame", Time.frameCount,
                 "seconds", Time.realtimeSinceStartup - probe.bossPresentationGorgunSpawningSeconds,
                 "centerX", center.x, "centerY", center.y,
-                "intensity", intensity, "thickness", thickness,
+                "intensity", distortionIntensity, "thickness", distortionRadius,
                 "maxRadius", maxRadius, "duration", duration,
                 "shootPointX", probe.bossPresentationGorgunStoneEyes == null ? 0f : probe.BossPresentationGorgunShootPoint().x,
                 "shootPointY", probe.bossPresentationGorgunStoneEyes == null ? 0f : probe.BossPresentationGorgunShootPoint().y));
@@ -282,6 +287,15 @@ public sealed partial class RealPlayProbe
         problem = null;
         bossPresentationGorgunBankScanned = 0;
         bossPresentationGorgunBankMatches = 0;
+        // 分项计数与总数同源：不归零的话第二次调用会把上一次的 reject 叠进来。
+        bossPresentationGorgunRejectNoIntro = 0;
+        bossPresentationGorgunRejectNoSpecificDoer = 0;
+        bossPresentationGorgunRejectNoHealthHaver = 0;
+        bossPresentationGorgunRejectNotBoss = 0;
+        bossPresentationGorgunRejectNoDeathController = 0;
+        bossPresentationGorgunRejectNoCrawl = 0;
+        bossPresentationGorgunRejectNoStoneEyes = 0;
+        bossPresentationGorgunRejectDuplicate = 0;
         if (!EnemyDatabase.HasInstance)
         {
             problem = "EnemyDatabase is not available.";
@@ -327,8 +341,18 @@ public sealed partial class RealPlayProbe
         }
         if (best == null)
         {
+            // 分项 reject 计数此前只在内存里累加、从不落盘，扫描失败只剩一个总数 ⇒ 无法区分
+            // 是"没有这个 prefab"还是"某一项判据写得太严"。实测窗口 build/i84-native-20261103
+            // 就是这种无读数状态；这里把七项计数一并写进失败行。
             problem = "No EnemyDatabase prefab carries the Meduzi component family (scanned="
-                + bossPresentationGorgunBankScanned + ").";
+                + bossPresentationGorgunBankScanned
+                + " noIntro=" + bossPresentationGorgunRejectNoIntro
+                + " noSpecificDoer=" + bossPresentationGorgunRejectNoSpecificDoer
+                + " noHealthHaver=" + bossPresentationGorgunRejectNoHealthHaver
+                + " notBoss=" + bossPresentationGorgunRejectNotBoss
+                + " noDeathController=" + bossPresentationGorgunRejectNoDeathController
+                + " noCrawl=" + bossPresentationGorgunRejectNoCrawl
+                + " noStoneEyes=" + bossPresentationGorgunRejectNoStoneEyes + ").";
             return false;
         }
         bossPresentationGorgunPrefab = best;

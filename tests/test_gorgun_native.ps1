@@ -57,7 +57,8 @@ $result = [ordered]@{
     repeats = $Repeats
     argv = @('-ProjectileInstance', $instance, '-ProjectileInstanceArena', 'true',
         '-ProjectileSeconds', $Seconds.ToString(), '-CameraView', 'room',
-        '-ProjectileObservation', $Observation)
+        '-ProjectileObservation', $Observation) +
+        $(if ($launch) { @('-LaunchGame', '-UserAuthorizedLive', '-SaveProtectionWaived') } else { @() })
     launchRequested = $launch; compileOnly = [bool]$CompileOnly
     status = 'INCOMPLETE'; classification = $null; analyzer = $null; cycles = @()
     out = $outRoot
@@ -87,7 +88,13 @@ try {
         $runDir = Join-Path $outRoot ("cycle-" + $cycle)
         $runnerArgs = $runnerBase.Clone()
         $runnerArgs.OutputDirectory = $runDir
-        if ($launch) { $runnerArgs.LaunchGame = $true }
+        # 三旗显式委派（同 #78/#91 的写法）：runner 的 Assert-ProbeNativeStorageLaunch 要求
+        # 显式实机授权 + 存档保护豁免同时在场，缺一即 NATIVE_STORAGE_ISOLATION_UNVERIFIED。
+        if ($launch) {
+            $runnerArgs.LaunchGame = $true
+            $runnerArgs.UserAuthorizedLive = $true
+            $runnerArgs.SaveProtectionWaived = $true
+        }
         & (Join-Path $PSScriptRoot 'run_real_play_probe.ps1') @runnerArgs
         $cycleRecord = [ordered]@{ cycle = $cycle; runnerExit = $LASTEXITCODE; receipts = @() }
         foreach ($role in @('A','B')) {
