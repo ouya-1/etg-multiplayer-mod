@@ -119,3 +119,23 @@ B: 02:32:49 / 02:32:59 同上（不再增长，因为该具静态驻留）
   不做逐帧遥测。
 - `PowderSkull` 族的 `PowderSkullParticleController`（客机上被禁用 ⇒ 粒子不跟位移）
   **本轮未修**，见下节。
+
+## #182 为什么本轮不动产品
+
+`PowderSkull` / `PowderSkull_Black` 的 `vfx_particles` 上只有一个 `PowderSkullParticleController`，
+它与 #194 的 `SimpleSparksDoer` **不是同一类缺口**：
+
+- `SimpleSparksDoer` 是发射器：`enabled=false` ⇒ 一颗都不喷，开关状态可观测、可计数，
+  所以 #194 那条是确定的可见缺失。
+- `PowderSkullParticleController.LateUpdate` 只做一件事：把「这一帧的位移 × `VelocityFraction`」
+  加到已有粒子上（`decompiled/PowderSkullParticleController.cs:35-52`）。它不发射、不清除，
+  也不控制可见性。粒子系统本身是 `moveWithTransform=1`、`playOnAwake=1`、`looping=1`，
+  在复制体上照常自模拟（`ParticleSystem` 不是 MonoBehaviour，没有被那条循环关掉）。
+
+于是**在没有运行时可观测量的前提下**把它打开，有两种可能同时成立：少了拖尾跟随，
+或者对已经在跟位移的粒子再叠一次（双倍位移）。本轮无法区分，也没有任何一个原生窗显示
+「客机上 PowderSkull 的粒子画错了」。按项目规则不为「理论上更稳」改产品，故 **#182 维持不勾**，
+把缺口如实留在这里。
+
+要继续推进需要的是：一个能读「同一时刻主机/客机粒子与身体的相对位置差」的原生量具，
+先证明修前确实有偏差，再决定是否打开。本轮没做这个量具。
