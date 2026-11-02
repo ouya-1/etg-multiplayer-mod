@@ -3638,6 +3638,13 @@ namespace EtgMultiplayer
                         if (manual) removeBossDeathIds.Add(kv.Key);
                         deaths.Add(death);
                     }
+                    // #94：死亡到移除之间，主机还会让尸体继续移动（`IsDead` 之后
+                    // `AIActor` 仍写 `m_knockbackVelocity`，#412 量到 5.3 单位）。
+                    // 快照只发 `alive`，所以客机永远收不到那一帧 —— 尸体会停在死亡瞬间。
+                    // 快照在移除包之前发（见本函数末尾），这一具于是能带出最后一帧位置。
+                    // `a.transform` 在对象已销毁时会抛，快照构建没有保护，所以这里先确认还能读。
+                    try { Vector3 last = a.transform.position; alive.Add(kv); }
+                    catch (Exception) { }
                 }
                 else
                 {
@@ -3706,6 +3713,12 @@ namespace EtgMultiplayer
                         recentDeathDescriptors.RemoveAt(0);
                 }
             }
+            // #94：快照必须**先于**描述符与移除包发出。这一帧的 `alive` 里包含刚判死的那几具
+            // （见上面 dead 分支），客机要先把它们的最终位置记进 `EnemyState`，才能让尸体停对地方；
+            // 一旦移除包先到，客机会为这个 id 建墓碑，之后所有快照都被 `IsEnemyTombstoned` 丢弃。
+            for (int start = 0; start < alive.Count; start += EnemySnapshotChunkSize)
+                BroadcastEnemySnapshotChunk(alive, start, Math.Min(EnemySnapshotChunkSize, alive.Count - start));
+
             for (int start = 0; start < removeIds.Count; start += 255)
             {
                 int count = Math.Min(255, removeIds.Count - start);
@@ -3729,8 +3742,6 @@ namespace EtgMultiplayer
                     recentEnemyRemovals.RemoveAt(0);
             }
 
-            for (int start = 0; start < alive.Count; start += EnemySnapshotChunkSize)
-                BroadcastEnemySnapshotChunk(alive, start, Math.Min(EnemySnapshotChunkSize, alive.Count - start));
             BroadcastEnemyChildPose(alive);
         }
 
@@ -4099,6 +4110,17 @@ namespace EtgMultiplayer
                 byte flags = data[off + 2];
                 EnemyState st;
                 bool hadState = enemyStates.TryGetValue(id, out st);
+                // #94：尸体位置。主机在判死那一帧把这一具也放进快照（见 `BroadcastEnemySnap` 的
+                // dead 分支），所以 `st.net` 已经是它的最终位置；但客机的渲染位置是逐帧插值过去的，
+                // 而收包与 tick 不同步 —— 移除包一到就把 actor 销毁/交给死亡重放时，
+                // actor 很可能还停在插值中途。这里在交出身体之前把最后一个权威位置写进去，
+                // 死亡重放读 `st.actor.transform.position` 时拿到的就是主机停下的地方。
+                if (hadState && st != null && st.actor != null && st.actor.gameObject != null
+                    && st.lastPacket > -50f)
+                {
+                    try { st.actor.transform.position = st.net; }
+                    catch (Exception) { }
+                }
                 // The terminal descriptor is captured before anything is removed: a
                 // late projectile for this owner resolves its template from the guid,
                 // never from the (now dead) actor.
