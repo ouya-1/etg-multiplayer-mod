@@ -29,6 +29,11 @@
 // controller value (same adapters the product's 0xD4 channel reads), plus the parts of it that are visible
 // in the world -- renderer colour/material, per-body-part enable state, shadow sprite and (for T-Bulon's
 // goop) the doer's radius -- so a "the state value matched" claim is not mistaken for "the form looks right".
+// shoot: the entry's terminal is a normal-gun window (#154 PedestalMimic) -- after the dwell, read that
+// body's wire id once, then let the caller's already-equipped native Mask_Gun walk/aim/fire through the
+// existing CombatTick for at most 30 s while sampling that body's death/attach facts every frame. Only a
+// real natural death (cached HealthHaver.IsDead or that body's native OnPreDeath) passes; this mode never
+// kills, erases, clears leftovers or refills players, and no natural death is an explicit FAIL.
 // wall chooses two floor cells below a north wall and uses the integer native spawn overload, retaining
 // ConfigureOnPlacement's wall alignment. replay=CLIP temporarily drives three native Once cycles on one
 // child animator, restarting inside AnimationCompleted (no sampled Playing=0 between cycles). Every flag
@@ -50,7 +55,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
-using System.Security.Cryptography;
 using Dungeonator;
 using HarmonyLib;
 using UnityEngine;
@@ -88,12 +92,10 @@ public sealed partial class RealPlayProbe
         List<string> buddies = new List<string>();
         List<string> places = new List<string>();
         List<string> options = new List<string>();
-        string hash = "-";
+        List<bool> shootOptions = new List<bool>();
+        bool shootMode = false;
         try
         {
-            byte[] bytes = File.ReadAllBytes(path);
-            using (SHA256 sha = SHA256.Create())
-                hash = BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "");
             foreach (string raw in File.ReadAllLines(path))
             {
                 string line = raw.Trim();
@@ -103,7 +105,11 @@ public sealed partial class RealPlayProbe
                 labels.Add(parts.Length > 1 ? parts[1].Trim().Replace(' ', '_') : "-");
                 buddies.Add(parts.Length > 2 && parts[2].Trim().Length > 0 ? parts[2].Trim() : null);
                 places.Add(parts.Length > 3 && parts[3].Trim().Length > 0 ? parts[3].Trim().ToUpperInvariant() : null);
-                options.Add(parts.Length > 4 ? parts[4].Trim() : "");
+                string optionText = parts.Length > 4 ? parts[4].Trim() : "";
+                options.Add(optionText);
+                bool entryShoot = EnemyRosterOptionFlag(optionText, "shoot");
+                shootOptions.Add(entryShoot);
+                if (entryShoot) shootMode = true;
             }
         }
         catch (Exception error)
@@ -115,7 +121,7 @@ public sealed partial class RealPlayProbe
         string dwellText = Environment.GetEnvironmentVariable("ETGM_PROBE_ENEMY_ROSTER_DWELL");
         if (dwellText != null && float.TryParse(dwellText, NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)
             && parsed >= 2f && parsed <= 60f) dwell = parsed;
-        Log("ROSTER begin role=" + role + " entries=" + guids.Count + " sha256=" + hash
+        Log("ROSTER begin role=" + role + " entries=" + guids.Count
             + " dwell=" + dwell.ToString("0.0", CultureInfo.InvariantCulture) + " tc=" + EnemyRosterClock());
         // #202/#371：这里只一次性设置可视量具开关；phantom 选项在每个 Spawn 返回后独立处理。
         EnemyRosterKeybulletVisualArm(guids, options);
@@ -152,7 +158,7 @@ public sealed partial class RealPlayProbe
             float rootUntil = Time.realtimeSinceStartup + budget;
             yield return Wait("enemy roster host done", delegate
             {
-                EnemyRosterKeepPlayersAlive();
+                if (!shootMode) EnemyRosterKeepPlayersAlive();
                 if (rootWatch) EnemyRosterRootSample(roots, rootUntil, rootLife);
                 return File.Exists(donePath);
             }, budget);
@@ -293,6 +299,7 @@ public sealed partial class RealPlayProbe
                 yield return EnemyRosterReveal(actor, player, i);
             float entryDwell = EnemyRosterOptionFloat(options[i], "dwell", dwell, 2f, 120f);
             bool ghost = EnemyRosterOptionFlag(options[i], "ghost");
+            bool shoot = shootOptions[i];
             int steps = (int)EnemyRosterOptionFloat(options[i], "steps", 0f, 0f, 4f);
             List<SpeculativeRigidbody> ghosted = ghost ? EnemyRosterGhost(player, i) : new List<SpeculativeRigidbody>();
             KillOnRoomUnseal unsealKill = EnemyRosterOptionFlag(options[i], "nounseal")
@@ -317,7 +324,7 @@ public sealed partial class RealPlayProbe
             bool transmogPending = transmogTarget != null;
             while (Time.realtimeSinceStartup < until)
             {
-                EnemyRosterKeepPlayersAlive();
+                if (!shoot) EnemyRosterKeepPlayersAlive();
                 // transmog：驻留走到一半时，用原生入口把这一具变成票面点名的那一只，之后观测新的那一具。
                 if (transmogPending && Time.realtimeSinceStartup >= started + entryDwell * 0.5f)
                 {
@@ -360,17 +367,80 @@ public sealed partial class RealPlayProbe
                 if (line.sqrMagnitude > 0.01f) fire = line.normalized;
             }
             catch (Exception) { fire = Vector2.up; }
-            string destroy = EnemyRosterOptionText(options[i], "destroy");
-            // #370 无剪辑终局：击杀那一刻**先**读产品自己给这一具分配的 wire id（只读、不回写），
-            // 客机才能按同一个 id 把「主机这次死亡」与自己那具副本的 LIFE/GONE 绑在一起。
-            // 读不到就是 -1：不按 GUID 猜、不拿同 GUID 的另一具顶替。
-            EnemyRosterDeathOwner(actor, i, guids[i],
-                destroy != null && string.Equals(destroy, "erase", StringComparison.OrdinalIgnoreCase)
-                    ? "erase" : "health");
-            bool dead = destroy != null
-                ? EnemyRosterDestroy(actor, destroy, fire)
-                : EnemyRosterKill(actor, "etgm-roster-" + i, fire);
-            if (dead) killed++;
+            bool dead;
+            if (shoot)
+            {
+                // 普通枪击终局（#154 基座拟态）：驻留之后、首枪之前先按同一具读 wire id（只读、不回写），
+                // 再用调用方已经装备的原生 Mask_Gun 338 走路/瞄准/扣原生扳机，让死亡由正常枪击自然发生。
+                EnemyRosterDeathOwner(actor, i, guids[i], "projectile");
+                HealthHaver shootHealth = actor.healthHaver;
+                int shotsBefore = combatShots, hitsBefore = combatHits;
+                float shootStarted = Time.realtimeSinceStartup;
+                float shootUntil = shootStarted + 30f;
+                Log("ROSTER-SHOOT-BEGIN idx=" + i + " guid=" + guids[i]
+                    + " gun=" + (combatPlayer == null || combatPlayer.CurrentGun == null
+                        ? -1 : combatPlayer.CurrentGun.PickupObjectId)
+                    + " shots=" + shotsBefore + " hits=" + hitsBefore
+                    + " nativePreDeath=" + (deathWatch != null && deathWatch.preDeath ? 1 : 0)
+                    + " deadline=30 tc=" + EnemyRosterClock());
+                bool firstShot = false;
+                while (Time.realtimeSinceStartup < shootUntil
+                    && (shootHealth == null || !shootHealth.IsDead)
+                    && (deathWatch == null || !deathWatch.preDeath))
+                {
+                    CombatTick("roster-shoot", actor.CenterPosition);
+                    if (attachEachFrame) EnemyRosterAttachments(actor, guids[i], "host");
+                    if (deathWatch != null) EnemyRosterDeathSample(deathWatch);
+                    if (!firstShot && combatShots > shotsBefore)
+                    {
+                        firstShot = true;
+                        Log("ROSTER-SHOOT-FIRST idx=" + i + " guid=" + guids[i]
+                            + " shots=" + combatShots + " hits=" + combatHits
+                            + " nativePreDeath=" + (deathWatch != null && deathWatch.preDeath ? 1 : 0)
+                            + " tc=" + EnemyRosterClock());
+                    }
+                    yield return null;
+                }
+                // 只复位这一段自己写过的输入。ReleaseCombatInput 会把 combatActive 一起关掉，
+                // 后续 shots/hits 与逐帧观察就停了，所以这里不调用它。
+                CombatTrigger(false);
+                if (combatPlayer != null)
+                {
+                    combatPlayer.forceAimPoint = null;
+                    combatPlayer.usingForcedInput = false;
+                    combatPlayer.forcedInput = Vector2.zero;
+                }
+                dead = (shootHealth != null && shootHealth.IsDead)
+                    || (deathWatch != null && deathWatch.preDeath);
+                Log("ROSTER-SHOOT-END idx=" + i + " guid=" + guids[i] + " dead=" + (dead ? 1 : 0)
+                    + " shots=" + combatShots + " deltaShots=" + (combatShots - shotsBefore)
+                    + " hits=" + combatHits + " deltaHits=" + (combatHits - hitsBefore)
+                    + " nativePreDeath=" + (deathWatch != null && deathWatch.preDeath ? 1 : 0)
+                    + " elapsed=" + (Time.realtimeSinceStartup - shootStarted).ToString("0.00", CultureInfo.InvariantCulture)
+                    + " deadline=30 tc=" + EnemyRosterClock());
+                if (dead) killed++;
+                else
+                {
+                    Log("ROSTER-SHOOT-FAIL idx=" + i + " guid=" + guids[i]
+                        + " reason=no-natural-death shots=" + combatShots + " hits=" + combatHits
+                        + " deadline=30 tc=" + EnemyRosterClock());
+                    throw new InvalidOperationException("Enemy roster: no natural death within 30 seconds");
+                }
+            }
+            else
+            {
+                string destroy = EnemyRosterOptionText(options[i], "destroy");
+                // #370 无剪辑终局：击杀那一刻**先**读产品自己给这一具分配的 wire id（只读、不回写），
+                // 客机才能按同一个 id 把「主机这次死亡」与自己那具副本的 LIFE/GONE 绑在一起。
+                // 读不到就是 -1：不按 GUID 猜、不拿同 GUID 的另一具顶替。
+                EnemyRosterDeathOwner(actor, i, guids[i],
+                    destroy != null && string.Equals(destroy, "erase", StringComparison.OrdinalIgnoreCase)
+                        ? "erase" : "health");
+                dead = destroy != null
+                    ? EnemyRosterDestroy(actor, destroy, fire)
+                    : EnemyRosterKill(actor, "etgm-roster-" + i, fire);
+                if (dead) killed++;
+            }
             if (deathWatch != null) EnemyRosterDeathEnd(deathWatch);
             Log("ROSTER-KILL idx=" + i + " guid=" + guids[i] + " tc=" + EnemyRosterClock() + " dead=" + (dead ? 1 : 0)
                 + " dir=" + fire.x.ToString("0.00", CultureInfo.InvariantCulture) + ","
@@ -400,19 +470,23 @@ public sealed partial class RealPlayProbe
             float post = Time.realtimeSinceStartup + EnemyRosterPostDeathSeconds;
             while (Time.realtimeSinceStartup < post)
             {
-                EnemyRosterKeepPlayersAlive();
+                if (!shoot) EnemyRosterKeepPlayersAlive();
                 if (deathWatch != null) EnemyRosterDeathSample(deathWatch);
                 yield return null;
             }
             if (deathWatch != null) EnemyRosterDeathRetire(deathWatch);
-            int leftovers = EnemyRosterClearLeftovers(baseline, false);
-            if (leftovers > 0)
+            // 普通枪击模式不走任何强杀/擦除兜底：自然死亡没发生就已经 FAIL 并停止。
+            if (!shoot)
             {
-                yield return new WaitForSeconds(0.75f);
-                int stubborn = EnemyRosterClearLeftovers(baseline, true);
-                erased += stubborn;
-                Log("ROSTER-CLEAR idx=" + i + " leftovers=" + leftovers + " erased=" + stubborn);
-                yield return new WaitForSeconds(0.25f);
+                int leftovers = EnemyRosterClearLeftovers(baseline, false);
+                if (leftovers > 0)
+                {
+                    yield return new WaitForSeconds(0.75f);
+                    int stubborn = EnemyRosterClearLeftovers(baseline, true);
+                    erased += stubborn;
+                    Log("ROSTER-CLEAR idx=" + i + " leftovers=" + leftovers + " erased=" + stubborn);
+                    yield return new WaitForSeconds(0.25f);
+                }
             }
             if (laneHome.HasValue) EnemyRosterWarp(player, laneHome.Value);
         }
