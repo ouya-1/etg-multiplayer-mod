@@ -1343,7 +1343,10 @@ public sealed partial class RealPlayProbe
                 && bossPresentationGorgunSeenPhases.Contains(1) && bossPresentationGorgunSeenPhases.Contains(2)
                 && bossPresentationGorgunSeenPhases.Contains(3) && bossPresentationGorgunSeenPhases.Contains(4)
                 && bossPresentationGorgunSeenPhases.Contains(5), "original GenericIntroDoer walked phases 0..5",
-                "phases=" + bossPresentationGorgunSeenPhases.Count + " unknown=" + bossPresentationGorgunIntroUnknownPhases);
+                "phases=" + bossPresentationGorgunSeenPhases.Count + " unknown=" + bossPresentationGorgunIntroUnknownPhases
+                // 只记个数时，缺 0 与缺 5 看起来一样；把集合本身打出来。
+                + " seen=" + string.Join(",", new List<int>(bossPresentationGorgunSeenPhases).ConvertAll(
+                    delegate(int p) { return p.ToString(); }).ToArray()));
             BossPresentationGorgunCheck("screenVisible", bossPresentationGorgunIntroCompleted && bossPresentationGorgunIsBossIntroSeen,
                 "native intro began and completed", "begin=" + bossPresentationGorgunIntroBeginFrame + " end=" + bossPresentationGorgunIntroEndFrame);
             BossPresentationGorgunCheck("screenVisible", bossPresentationGorgunShadowRows.Count > 0
@@ -1359,7 +1362,11 @@ public sealed partial class RealPlayProbe
                 && bossPresentationGorgunCrawlBodyHiddenSeen && bossPresentationGorgunCrawlTransparencySeen,
                 "underwater states and crawl sprite",
                 "states=" + string.Join(",", new List<string>(bossPresentationGorgunCrawlStatesSeen).ToArray())
-                + " activeFrames=" + bossPresentationGorgunCrawlActiveFrames);
+                + " activeFrames=" + bossPresentationGorgunCrawlActiveFrames
+                // 三个附加标志此前不进读数：states 三项齐了也看不出是哪一条没成立（本轮踩过）。
+                + " activeSeen=" + bossPresentationGorgunCrawlActiveSeen
+                + " bodyHidden=" + bossPresentationGorgunCrawlBodyHiddenSeen
+                + " transparency=" + bossPresentationGorgunCrawlTransparencySeen);
             BossPresentationGorgunCheck("screenVisible", bossPresentationGorgunCrawlQuantizeSeen && bossPresentationGorgunCrawlQuantizeBad == 0
                 && bossPresentationGorgunCrawlVelSeen && bossPresentationGorgunCrawlVelocityBad == 0,
                 "crawl heading is on the original 11.25 degree grid and speed is crawlSpeed",
@@ -1385,7 +1392,8 @@ public sealed partial class RealPlayProbe
                 && bossPresentationGorgunStealthDeath && bossPresentationGorgunPersistsOnDeath,
                 "real HealthHaver death entered MeduziDeathController and played the death clip",
                 "clipSeen=" + bossPresentationGorgunDeathClipSeen + " stealth=" + bossPresentationGorgunStealthDeath
-                + " persists=" + bossPresentationGorgunPersistsOnDeath);
+                + " persists=" + bossPresentationGorgunPersistsOnDeath
+                + " viaHealthHaver=" + bossPresentationGorgunDeathViaHealthHaver);
             BossPresentationGorgunCheck("screenVisible", bossPresentationGorgunShatterObserved,
                 "corpse shatter played after a real player projectile hit",
                 "burst=" + bossPresentationGorgunShatterBurstPlayed + " rigidbodyDisabled=" + bossPresentationGorgunShatterRigidbodyDisabled
