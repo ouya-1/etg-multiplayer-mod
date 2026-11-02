@@ -32,7 +32,7 @@
 
 ## 当前迟发归属子范围
 
-从已正常同步`a6c05819`继续，源码候选`90adf1de`已完成下述必要原生窗口，尚未推送。独立静态核验确认普通死亡机制下的条件性缺口：主机移除活体表后，迟发动画Launch不能只用EnemyIdForActor；旧窗是否真实调用Launch仍unverifiable。候选只在EndDebrisCapture就近增加一行同具DeathDropIdForInstance查询，复用既有trace记录进入/退出与liveId/resolved id，不加新账本/保护层/通道。捕获suite实际切入原Note/lookup，而非把归属实现做成桩；shoot模式复用CaptureProbeScreenshot补A/B死亡段图。
+从已正常同步`a6c05819`继续，源码候选`90adf1de`已完成下述必要原生窗口，并随当前记录`6e30769e`正常同步main/origin。独立静态核验确认普通死亡机制下的条件性缺口：主机移除活体表后，迟发动画Launch不能只用EnemyIdForActor；旧窗是否真实调用Launch仍unverifiable。候选只在EndDebrisCapture就近增加一行同具DeathDropIdForInstance查询，复用既有trace记录进入/退出与liveId/resolved id，不加新账本/保护层/通道。捕获suite实际切入原Note/lookup，而非把归属实现做成桩；shoot模式复用CaptureProbeScreenshot补A/B死亡段图。
 
 固定11门各一次：实际整插件/probe编译、原终局2/0、noclip52、wire80及安全通过；捕获正控compile0/run0、75检查0失败，同一新suite配准确`a6c05819`旧源compile0/run1、67检查2失败，仅late-id0/late-id60的captured-once。原负控suite仍failed，只有control门通过。独立静态核验已confirmed同具归属的限定方法修正及双端截图接线，分别读真实源/正负日志与六文件调用路径；PNG、真实相位与画面仍unverifiable。本11门执行的是`a6c05819`上冻结四项index，main仅正常提交映射为`90adf1de`，不伪称checker已checkout该提交执行；当前原生从`90adf1de`重新编译实际插件，未重跑已结束11门。本轮不预勾#154。
 
@@ -49,6 +49,14 @@ checker额外做了已取消的前后逐行比较和`%TEMP%/late370-offline-r1-c
 - **可见缺证仍在**：main与独立图像核验均实际看三张图。A die为H10:53:24.120、B die为C10:53:24.140，20ms同窗；A predeath H10:53:23.751视野更近且已有弹壳/角状物。无法将散落浅褐小块与两种small簇、两个large部件可靠归属，独立判unverifiable，不是产品failed，也不拿泛紫金死亡团代证。现有sidecar只记玩家子弹/空敌方sprite表，未给debris渲染对应；下一步补资源外观或既有渲染位置对应，不要求逐片肉眼7/7或同轨迹。
 
 当前有限源码/普通原生发收已接纳；#154整项仍未验，**#370继续5/11（本轮+0）**。准确命令/退出/原日志在`.claude/goal-20261102-d4/checks/late370-native-r1`及`late370-analysis-r1`，轻量摘要更新到同名JSON；同机Direct/诊断血量100不代正常难度、真实Steam、异地四端或全流程，无永久部署/发行。
+
+### 当前资源外观补证（只读，无新原生）
+
+从已同步`6e30769e`继续，仅从实际`enemies_base_001`和所需`shared_auto_001`提取四种资源外观，不改产品、原图、分析器或验收阈值。独占输出在`.claude/goal-20261102-d4/checks/pedestal-appearances-r3`；r1缺`CAB-c08bb01b886a371577487435434d15c0`而exit1，r2依赖已补但错误地比较DebrisObject组件与GameObject引用而exit1，仅留下两个large PNG，没有结果JSON/sheet。按真实ShardCluster的组件类型沿m_GameObject取prefab后，r3一次/120000ms内exit0，四种非空资源PNG与nearest六倍sheet生成；两次失败保持失败，不把静态提取通过当原生验收。
+
+资源映射为`Mimic_Pedestal_Collection`的small01→shard004/sprite2、small02→shard003/4、large01→shard001/22、large02→shard002/3。small01为很小的深褐块、small02为不规则棕褐块，large为带直角棱线/分层边缘的大块；atlas裁剪不是原生朝向证明，允许正常旋转和光照差异。原始贴图/对象数据只留private scratch，不提交或上传Git/Gitea。
+
+main与独立verifier实际对照sheet、两张死亡图及predeath图；原A/B 20ms时窗配对仍成立，右上目标区域约x600–690/y55–150主要被紫金团遮挡，边缘像素与房间原有小点不能可靠归属目标small/large。新证据结论仍**unverifiable**，不是产品failed，不否定既有2→2、7→7、391ms或shadow元数据，不要求逐片肉眼7/7或相同轨迹。独立核验限定六文件/八调查调用，未审计整个提取依赖链、未执行命令；r3执行来自独立checker。#370继续**5/11（本轮+0）**；此只读轮次结束，后续缺口是原时限内可辨认的实际debris渲染对应或未遮挡同窗帧，当前转入#369逐seq应用量具。
 
 ## 已结束前一普通枪击窗口（2c3ae1c2）
 
@@ -70,5 +78,6 @@ checker额外做了已取消的前后逐行比较和`%TEMP%/late370-offline-r1-c
 - 保留各轮轻量results、准确argv、原始stdout/stderr、staged diff与编译rsp；输入退休后不承诺旧整套原样重放，不补记未运行检查通过。
 - 本窗结束后已退役r4重复产品DLL与main-applied终局门生成的cs/exe三文件；逐路径核祖先/无重解析点、当前所有者与无活跃消费者。保留当前native370-r1/product准确DLL/rsp、命令/原stdout/stderr/轻量分析与活跃D3问题的A/B原行/已看图。
 - 当前迟发归属11门结束并核验后，已退役四个测试exe、四个生成cs及用完的单文件Git归档；保留实际当前产品DLL/rsp、已提取的准确修前输入、原命令/退出/原stdout/stderr。核了绝对路径、祖先/无重解析点、当前所有者与无活跃测试进程；未动checker工作区外Temp副本。旧生成测试程序已退役，不保证完整原样重放，也不补记未运行检查通过。
+- 只读资源轮次结束后，已逐路径核绝对路径/祖先无重解析点、当前所有者和无活跃消费者，退役r2两个部分图、r3四个重复单图及r1/r2失败输出目录；保r3最小sheet/映射JSON、脚本、实际游戏输入、两失败error/r3执行日志与三张原生图，不保证旧完整六输出原样回放。另退役已结束CompileOnly的RealPlayProbe.dll和生成TestDesktopGuard.cs，保compile-only.log/result及当前原生候选；此前保护拒绝范围完全未动，不统计字节，不补记任何未运行检查通过。
 - 两个被当前原生DLL替代的旧副本（`native370-r1/product`、`late370-offline-r1/product`）退役调用被路径保护拒绝，实际仍保留，记BLOCKED；不转脚本/改命令/搬移或换方法重试。这不改变已验功能/缺证判定。
 - 原生运行树的现役`prune_build_runtime.ps1`仍要求已取消的SHA256/逐字节/回收统计，记BLOCKED，未调用或换删法。r3 `_diag`已有保护拒绝仍BLOCKED；含385份tracked local输入的整个编辑worktree不通过git删除绕现役prune。未动local、正式插件、游戏资源、存档配置或.codegraph；不统计回收字节，旧完整回放不保证可用。
