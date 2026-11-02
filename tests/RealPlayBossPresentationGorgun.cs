@@ -101,6 +101,8 @@ public sealed partial class RealPlayProbe
     private MeduziIntroDoer bossPresentationGorgunSpecific;
     private MeduziDeathController bossPresentationGorgunDeath;
     private MeduziUnderwaterBehavior bossPresentationGorgunUnderwater;
+    // 原作有 3 个 Underwater 实例（dash / dash x2 / dash x3 变体）；这一格记录实际数到几个。
+    private int bossPresentationGorgunUnderwaterInstances;
     private MeduziStoneEyesBehavior bossPresentationGorgunStoneEyes;
     private RoomHandler bossPresentationGorgunRoom;
     private PlayerController bossPresentationGorgunPlayer;
@@ -376,13 +378,41 @@ public sealed partial class RealPlayProbe
     private static MeduziUnderwaterBehavior FindBossPresentationGorgunUnderwater(AIActor actor)
     {
         if (actor == null || actor.behaviorSpeculator == null || actor.behaviorSpeculator.AttackBehaviors == null) return null;
-        return FindBossPresentationGorgunBehavior<MeduziUnderwaterBehavior>(actor.behaviorSpeculator.AttackBehaviors);
+        // 原作的 AttackBehaviors 里有**三个** MeduziUnderwaterBehavior（`GoneTime` 分别 1.5/3.0/5.6，
+        // 即 dash / dash x2 / dash x3 三个变体；`crawlSpeed` 与 `disappearAnim` 三者相同）。
+        // 通用查找把"多于一个同类实例"判为歧义并返回 null ⇒ `underwater=False`，随后
+        // objectExists 及全部 crawl 判据连带失败（窗口 build/i84-native-20261103）。
+        // 本票要验的 `crawlSpeed` / `_ReflectionYOffset` 三个实例一致，所以取第一个并把实例数
+        // 记进证据；StoneEyes 保持原来的歧义保护（它确实只有 1 个实例，多出来才算作者的歧义）。
+        List<MeduziUnderwaterBehavior> found = new List<MeduziUnderwaterBehavior>();
+        FindBossPresentationGorgunBehaviors(actor.behaviorSpeculator.AttackBehaviors, found);
+        bossPresentationGorgunUnderwaterInstances = found.Count;
+        return found.Count == 0 ? null : found[0];
     }
 
     private static MeduziStoneEyesBehavior FindBossPresentationGorgunStoneEyes(AIActor actor)
     {
         if (actor == null || actor.behaviorSpeculator == null || actor.behaviorSpeculator.AttackBehaviors == null) return null;
         return FindBossPresentationGorgunBehavior<MeduziStoneEyesBehavior>(actor.behaviorSpeculator.AttackBehaviors);
+    }
+
+    private static void FindBossPresentationGorgunBehaviors(List<AttackBehaviorBase> roots,
+        List<MeduziUnderwaterBehavior> found)
+    {
+        Stack<AttackBehaviorBase> pending = new Stack<AttackBehaviorBase>(roots);
+        HashSet<AttackBehaviorBase> visited = new HashSet<AttackBehaviorBase>();
+        while (pending.Count != 0)
+        {
+            AttackBehaviorBase behavior = pending.Pop();
+            if (behavior == null || !visited.Add(behavior)) continue;
+            if (visited.Count > 256) return;
+            MeduziUnderwaterBehavior match = behavior as MeduziUnderwaterBehavior;
+            if (match != null) found.Add(match);
+            IAttackBehaviorGroup group = behavior as IAttackBehaviorGroup;
+            if (group == null) continue;
+            if (group.Count < 0 || group.Count > 256) return;
+            for (int i = 0; i < group.Count; i++) pending.Push(group.GetAttackBehavior(i));
+        }
     }
 
     private static T FindBossPresentationGorgunBehavior<T>(List<AttackBehaviorBase> roots) where T : AttackBehaviorBase
@@ -1042,6 +1072,7 @@ public sealed partial class RealPlayProbe
             return false;
         }
         Log("GORGUN-WIRE role=" + role + " underwater=" + (bossPresentationGorgunUnderwater != null)
+            + " underwaterInstances=" + bossPresentationGorgunUnderwaterInstances
             + " stoneEyes=" + (bossPresentationGorgunStoneEyes != null));
         return true;
     }
