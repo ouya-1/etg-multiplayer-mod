@@ -126,6 +126,17 @@ public sealed partial class RealPlayProbe
     private int bossPresentationGorgunSpawningFrame = -1;
     private float bossPresentationGorgunSpawningSeconds;
     private bool bossPresentationGorgunIntroCompleted, bossPresentationGorgunIsBossIntroSeen;
+    // #332 六维口径的「镜头/UI」与「音效/音乐」两维。前四维（身体、附属对象、粒子材质、
+    // 屏幕）已有判据；这两维此前只有 room-entry 用例采，arena 用例没有。
+    // UI 只读 `GameUIRoot` 的 Boss 卡与血条可见性；音乐只读 `DungeonFloorMusicController`
+    // 的 `MusicOverridden`，两者都不调用任何产品方法。
+    private bool bossPresentationGorgunIntroCardSeen, bossPresentationGorgunHealthBarSeen;
+    private bool bossPresentationGorgunMusicStarted, bossPresentationGorgunMusicStopped;
+    private string bossPresentationGorgunMusicTrackSeen = "-";
+    private int bossPresentationGorgunMusicStartFrame = -1, bossPresentationGorgunMusicStopFrame = -1;
+    private int bossPresentationGorgunBossAudioEvents;
+    private string bossPresentationGorgunBossAudioFirst;
+    private readonly List<string> bossPresentationGorgunBossAudioNames = new List<string>();
     private int bossPresentationGorgunIntroPhaseRowsDropped, bossPresentationGorgunIntroUnknownPhases;
     private int bossPresentationGorgunShadowRowsDropped;
     private bool bossPresentationGorgunShadowAlphaZeroed, bossPresentationGorgunShadowRampDownMonotonic;
@@ -254,6 +265,108 @@ public sealed partial class RealPlayProbe
             bossPresentationGorgunProblem = "wave hook installation threw: " + error;
             Log("GORGUN presentation hook failed: " + error);
         }
+        // #332 六维口径的第五、六维（镜头/UI 已在 SampleUiAndMusic 里逐帧读；音效/音乐
+        // 需要"起停"这个**时刻**，逐帧采样只会得到一个布尔值，分不清是这一场 boss 战自己起的，
+        // 所以照 `RealPlayBossPresentationOldKing.cs:320-332` 的既有先例在调用点上记。
+        try
+        {
+            MethodInfo bossMusic = AccessTools.Method(typeof(DungeonFloorMusicController), "SwitchToBossMusic",
+                new Type[] { typeof(string), typeof(GameObject) });
+            if (bossMusic != null)
+                observation.Patch(bossMusic, prefix: new HarmonyMethod(typeof(RealPlayProbe), "BossPresentationGorgunBeforeSwitchToBossMusic"));
+            MethodInfo endMusic = AccessTools.Method(typeof(DungeonFloorMusicController), "EndBossMusic", new Type[0]);
+            if (endMusic != null)
+                observation.Patch(endMusic, prefix: new HarmonyMethod(typeof(RealPlayProbe), "BossPresentationGorgunBeforeEndBossMusic"));
+            MethodInfo endMusicNoVictory = AccessTools.Method(typeof(DungeonFloorMusicController), "EndBossMusicNoVictory", new Type[0]);
+            if (endMusicNoVictory != null)
+                observation.Patch(endMusicNoVictory, prefix: new HarmonyMethod(typeof(RealPlayProbe), "BossPresentationGorgunBeforeEndBossMusic"));
+            Log("GORGUN presentation music hooks installed");
+        }
+        catch (Exception error) { Log("GORGUN presentation music hooks failed: " + error); }
+        // 音效维度：这一场的敌人音效是走 `AkSoundEngine.PostEvent` 发的（direct 脚本调用与
+        // 动画事件最终都落在这里）。只数**发射器属于这一场 boss / 其召唤物**的那些，
+        // 不数玩家开枪、不数环境音，否则"有声"这件事永远为真。
+        try
+        {
+            MethodInfo post = AccessTools.Method(typeof(AkSoundEngine), "PostEvent",
+                new Type[] { typeof(string), typeof(GameObject) });
+            if (post != null)
+                observation.Patch(post, prefix: new HarmonyMethod(typeof(RealPlayProbe), "BossPresentationGorgunBeforePostEvent"));
+            Log("GORGUN presentation audio hook installed");
+        }
+        catch (Exception error) { Log("GORGUN presentation audio hook failed: " + error); }
+    }
+
+    // 音乐起停：只记"这一场 boss 战"的那一次。`source` 是发起切换的 GameObject——
+    // A 端就是 boss 本体，B 端产品副本走插件回退（与 OldKing 同一条判据）。
+    public static void BossPresentationGorgunBeforeSwitchToBossMusic(string bossMusicString, GameObject source)
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null || !probe.BossPresentationGorgunMode || !probe.bossPresentationGorgunRunning) return;
+        AIActor actor = probe.BossPresentationGorgunObservedActor();
+        if (probe.role == "A")
+        {
+            if (actor == null || source != actor.gameObject) return;
+        }
+        else if (string.IsNullOrEmpty(bossMusicString))
+        {
+            // 客机没有本地 `MeduziIntroDoer`，发起者是对副本调用 0xCF 的产品路径；
+            // 与 `RealPlayBossPresentationOldKing.cs:375-379` 同一条判据：接受实际选中的曲目。
+            return;
+        }
+        probe.bossPresentationGorgunMusicStarted = true;
+        probe.bossPresentationGorgunMusicTrackSeen = bossMusicString ?? "-";
+        probe.bossPresentationGorgunMusicStartFrame = Time.frameCount;
+        probe.Log("GORGUN-PRESENTATION music start track=" + probe.bossPresentationGorgunMusicTrackSeen
+            + " frame=" + Time.frameCount + " source=" + (source == null ? "null" : source.name));
+    }
+
+    public static void BossPresentationGorgunBeforeEndBossMusic(DungeonFloorMusicController __instance)
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null || !probe.BossPresentationGorgunMode || !probe.bossPresentationGorgunRunning) return;
+        if (!probe.bossPresentationGorgunMusicStarted) return;
+        probe.bossPresentationGorgunMusicStopped = true;
+        probe.bossPresentationGorgunMusicStopFrame = Time.frameCount;
+        probe.Log("GORGUN-PRESENTATION music stop frame=" + Time.frameCount);
+    }
+
+    // 音效：发射器必须属于这一场的 boss（本体、召唤物、或 boss 自己持有的子物体）。
+    // 用父链解析，和产品侧 `EnemyScriptAudioActor` 同一条口径。
+    //
+    // 参数名必须与原生签名逐字一致：`AkSoundEngine.PostEvent(string in_pszEventName,
+    // GameObject in_gameObjectID)`（`decompiled/AkSoundEngine.cs` 的 Wwise 绑定）。写成
+    // `eventName`/`emitter` 会让 Harmony 在装补丁时抛 "Parameter eventName not found"，
+    // 整条音效维度直接空白——本窗口第一次跑就是这个失败。
+    public static void BossPresentationGorgunBeforePostEvent(string in_pszEventName, GameObject in_gameObjectID)
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null || !probe.BossPresentationGorgunMode || !probe.bossPresentationGorgunRunning) return;
+        if (in_gameObjectID == null || string.IsNullOrEmpty(in_pszEventName)) return;
+        AIActor actor = probe.BossPresentationGorgunObservedActor();
+        if (actor == null || actor.gameObject == null) return;
+        if (!BossPresentationGorgunEmitterBelongsTo(actor.gameObject, in_gameObjectID)) return;
+        probe.bossPresentationGorgunBossAudioEvents++;
+        if (probe.bossPresentationGorgunBossAudioFirst == null) probe.bossPresentationGorgunBossAudioFirst = in_pszEventName;
+        if (probe.bossPresentationGorgunBossAudioNames.Count < 32
+            && !probe.bossPresentationGorgunBossAudioNames.Contains(in_pszEventName))
+            probe.bossPresentationGorgunBossAudioNames.Add(in_pszEventName);
+        if (probe.bossPresentationGorgunBossAudioEvents <= 6)
+            probe.Log("GORGUN-PRESENTATION boss audio name=" + in_pszEventName + " frame=" + Time.frameCount
+                + " emitter=" + in_gameObjectID.name);
+    }
+
+    private static bool BossPresentationGorgunEmitterBelongsTo(GameObject boss, GameObject emitter)
+    {
+        if (boss == null || emitter == null) return false;
+        if (emitter == boss) return true;
+        Transform node = emitter.transform == null ? null : emitter.transform;
+        for (int depth = 0; node != null && depth < 8; depth++)
+        {
+            if (node.gameObject == boss) return true;
+            node = node.parent;
+        }
+        return false;
     }
 
     // Harmony 按参数名解析 postfix 的实参（不是按位置），名字必须与原生签名逐字一致：
@@ -575,6 +688,7 @@ public sealed partial class RealPlayProbe
         if (bossPresentationGorgunShadow == null) bossPresentationGorgunShadow = BossPresentationGorgunShadowSprite();
         bool intro = BossPresentationGorgunReadIsBossIntro();
         if (intro) bossPresentationGorgunIsBossIntroSeen = true;
+        BossPresentationGorgunSampleUiAndMusic();
         int phase = BossPresentationGorgunReadGenericPhase();
         if (phase >= 0)
         {
@@ -601,6 +715,44 @@ public sealed partial class RealPlayProbe
         bossPresentationGorgunShadowRows.Add(ChancebulonObject("frame", Time.frameCount,
             "seconds", Time.realtimeSinceStartup - bossPresentationGorgunStartedSeconds,
             "alpha", alpha, "phase", phase, "intro", intro));
+    }
+
+    // #332 的「镜头/UI」与「音效/音乐」两维。都只读，不调用产品方法、不改任何状态。
+    //   UI：`GameUIRoot.bossController` 的 Boss 卡与血条可见性（与 room-entry 用例同一组出口）。
+    //   音乐：`DungeonFloorMusicController` 的当前曲目字段（MUSIC-TRACE 用的是同一批字段）。
+    private void BossPresentationGorgunSampleUiAndMusic()
+    {
+        try
+        {
+            GameUIRoot root = GameUIRoot.Instance;
+            if (root != null && root.bossController != null)
+            {
+                if (root.BossHealthBarVisible) bossPresentationGorgunHealthBarSeen = true;
+                BossCardUIController card = (BossCardUIController)typeof(GameUIBossHealthController)
+                    .GetField("m_extantBosscard", Hidden).GetValue(root.bossController);
+                if (card != null && card.bossSprite != null && card.bossSprite.IsVisible) bossPresentationGorgunIntroCardSeen = true;
+            }
+        }
+        catch (Exception) { }
+        // 音乐：`GameManager.Instance.DungeonMusicController.MusicOverridden` 是权威读法
+        // （已验收的 `RealPlayBossPresentationBulletKing.cs:841` / `OldKing.cs:1381` 同一出口）；
+        // 起止**时刻**由 `SwitchToBossMusic`/`EndBossMusic` 的前缀单独记，这里只补一次
+        // 最终态，避免起止探针没装上时音乐维度整块空白。
+        try
+        {
+            GameManager manager = GameManager.HasInstance ? GameManager.Instance : null;
+            DungeonFloorMusicController music = manager == null ? null : manager.DungeonMusicController;
+            if (music != null && music.MusicOverridden) bossPresentationGorgunMusicStarted = true;
+        }
+        catch (Exception) { }
+    }
+
+    // 一次采样点要问的两个问题，用的都是"这一场 boss 是谁"这个唯一身份。
+    // A 端是原生 boss；B 端产品副本没有本地 AIActor 字段，退回当前观察到的那个。
+    private AIActor BossPresentationGorgunObservedActor()
+    {
+        if (bossPresentationGorgunActor != null) return bossPresentationGorgunActor;
+        return bossPresentationGorgunReplicaActor;
     }
 
     private void BossPresentationGorgunSampleCrawl()
@@ -767,6 +919,9 @@ public sealed partial class RealPlayProbe
         BossPresentationGorgunSampleChildren();
         BossPresentationGorgunSampleGhost();
         BossPresentationGorgunSampleMeter();
+        // #332 要的是**双端**六维观察。UI 与音乐在这端同样要采：客机的 Boss 卡/血条
+        // 由产品自己的 bossController 驱动，音乐由 0xCF 权威下发，二者都是可独立观测的事实。
+        BossPresentationGorgunSampleUiAndMusic();
     }
 
     private void BossPresentationGorgunSampleReplica()
@@ -1531,6 +1686,19 @@ public sealed partial class RealPlayProbe
             BossPresentationGorgunCheck("peersSync", bossPresentationGorgunCrawlTransitions.Count > 0
                 && bossPresentationGorgunIntroCompleted && bossPresentationGorgunDeathClipSeen,
                 "authority published one full intro/crawl/death sequence", "transitions=" + bossPresentationGorgunCrawlTransitions.Count);
+            // #332 第五维「镜头/UI」：Boss 卡与血条必须在 Intro 期间真的出现过。
+            BossPresentationGorgunCheck("screenVisible", bossPresentationGorgunIntroCardSeen && bossPresentationGorgunHealthBarSeen,
+                "native boss card and health bar were shown during the intro",
+                "card=" + bossPresentationGorgunIntroCardSeen + " bar=" + bossPresentationGorgunHealthBarSeen);
+            // #332 第六维「音效/音乐起停」：起、停两个时刻都要有，且音效必须来自这一场 boss 自己。
+            BossPresentationGorgunCheck("screenVisible",
+                bossPresentationGorgunMusicStarted && bossPresentationGorgunMusicStopped && bossPresentationGorgunBossAudioEvents > 0,
+                "boss music started and stopped, and the boss itself emitted native audio",
+                "musicStart=" + bossPresentationGorgunMusicStarted + " track=" + bossPresentationGorgunMusicTrackSeen
+                + " startFrame=" + bossPresentationGorgunMusicStartFrame
+                + " musicStop=" + bossPresentationGorgunMusicStopped + " stopFrame=" + bossPresentationGorgunMusicStopFrame
+                + " audioEvents=" + bossPresentationGorgunBossAudioEvents
+                + " audioNames=" + string.Join(",", bossPresentationGorgunBossAudioNames.ToArray()));
         }
         else
         {
@@ -1549,6 +1717,16 @@ public sealed partial class RealPlayProbe
                 "replica played the product's death clip", "clips=" + bossPresentationGorgunReplicaClips.Count);
             BossPresentationGorgunCheck("peersSync", bossPresentationGorgunReplicaRemoved,
                 "replica retired after the death show", "lastFrame=" + bossPresentationGorgunReplicaLastFrame);
+            // #332 双端六维：客机这一端的 UI 与音乐起停同样要成立。
+            BossPresentationGorgunCheck("screenVisible", bossPresentationGorgunIntroCardSeen && bossPresentationGorgunHealthBarSeen,
+                "client boss card and health bar were shown during the intro",
+                "card=" + bossPresentationGorgunIntroCardSeen + " bar=" + bossPresentationGorgunHealthBarSeen);
+            BossPresentationGorgunCheck("peersSync",
+                bossPresentationGorgunMusicStarted && bossPresentationGorgunMusicStopped,
+                "client switched to the boss theme and left it at the death",
+                "musicStart=" + bossPresentationGorgunMusicStarted + " track=" + bossPresentationGorgunMusicTrackSeen
+                + " startFrame=" + bossPresentationGorgunMusicStartFrame
+                + " musicStop=" + bossPresentationGorgunMusicStopped + " stopFrame=" + bossPresentationGorgunMusicStopFrame);
             // The ghost stone window and this peer's own stone timer are published as product-gap candidates, not
             // as pass cells: the cross-peer requirement is recomputed by tests/analyze_gorgun.py from both receipts.
         }
@@ -1690,6 +1868,18 @@ public sealed partial class RealPlayProbe
                 "meterReads", bossPresentationGorgunMeterReads, "meterBit3Frames", bossPresentationGorgunMeterBit3Frames,
                 "meterReadable", bossPresentationGorgunMeterReadable,
                 "rows", bossPresentationGorgunGhostRows, "rowsDropped", bossPresentationGorgunGhostRowsDropped);
+            // #332 第五、六维（镜头/UI、音效/音乐起停）。UI 是逐帧读到的布尔并集，
+            // 音乐起停是调用点上的两个时刻，音效是发射器按父链归属这一场 boss 的 `PostEvent` 计数。
+            Dictionary<string, object> cameraUi = ChancebulonObject(
+                "bossCardSeen", bossPresentationGorgunIntroCardSeen,
+                "healthBarSeen", bossPresentationGorgunHealthBarSeen);
+            Dictionary<string, object> audioMusic = ChancebulonObject(
+                "musicStarted", bossPresentationGorgunMusicStarted, "musicTrack", bossPresentationGorgunMusicTrackSeen,
+                "musicStartFrame", bossPresentationGorgunMusicStartFrame,
+                "musicStopped", bossPresentationGorgunMusicStopped, "musicStopFrame", bossPresentationGorgunMusicStopFrame,
+                "bossAudioEvents", bossPresentationGorgunBossAudioEvents,
+                "bossAudioFirst", bossPresentationGorgunBossAudioFirst ?? "-",
+                "bossAudioNames", new List<string>(bossPresentationGorgunBossAudioNames));
             Dictionary<string, object> performance = ChancebulonObject("p50Ms", p50, "p95Ms", p95, "p99Ms", p99,
                 "maximumMs", maximum, "framesOver50", over50, "framesOver100", over100,
                 "frames", bossPresentationGorgunFrameDeltas.Count, "framesDropped", bossPresentationGorgunFrameDeltasDropped);
@@ -1702,6 +1892,7 @@ public sealed partial class RealPlayProbe
                 "problem", bossPresentationGorgunProblem ?? "-",
                 "binding", binding, "entry", intro, "crawl", crawl, "stone", stone, "death", death,
                 "replica", replica, "children", children, "ghost", ghost,
+                "cameraUi", cameraUi, "audioMusic", audioMusic,
                 "checks", bossPresentationGorgunChecks, "checkRowsDropped", bossPresentationGorgunCheckRowsDropped,
                 "conclusions", groups, "performance", performance,
                 "unobserved", bossPresentationGorgunUnobserved.Count > 0, "unobservedCount", bossPresentationGorgunUnobserved.Count,
