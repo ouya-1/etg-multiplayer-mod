@@ -60,7 +60,7 @@ namespace EtgMultiplayer
         private readonly List<int> enemyChildPoseScratchIds = new List<int>();
         private readonly List<long> enemyChildPoseScratchKeys = new List<long>();
         private float enemyChildPoseLastSample;
-        private float enemyChildPoseLogTimer;
+        private float enemyChildPoseLogAt;
         private int enemyChildPoseQueued;
         private long childPoseSent, childPoseReceived, childPoseDrops, childPoseStale;
         private long childPoseInvalid, childPoseMissing, childPoseApplied;
@@ -148,10 +148,12 @@ namespace EtgMultiplayer
         // 主机：与 0x10 同节拍，对 alive 里每个注册实体发 vfx + spark 两条记录。
         private void BroadcastEnemyChildPose(List<KeyValuePair<int, EnemyState>> alive)
         {
-            enemyChildPoseLogTimer += Time.unscaledDeltaTime;
-            if (enemyChildPoseLogTimer >= EnemyChildPoseLogSeconds)
+            // 计时用墙钟差而不是累加每帧 delta：本方法每 0.1 s 才被调一次（下面是采样节流），
+            // 累加 delta 只按调用次数累计 ≈0.016 s/次 ⇒ 10 s 的门要 600 次调用（真正 60 s），
+            // 短窗口里这行汇总从来没打出来过（#194 之前所有 0x1xx 窗口都没有该行）。
+            if (Time.unscaledTime >= enemyChildPoseLogAt)
             {
-                enemyChildPoseLogTimer = 0f;
+                enemyChildPoseLogAt = Time.unscaledTime + EnemyChildPoseLogSeconds;
                 LogEnemyChildPose();
             }
             if (!sessionStarted || alive == null || alive.Count == 0) return;
@@ -254,6 +256,13 @@ namespace EtgMultiplayer
         private void HandleEnemyChildPose(byte[] data)
         {
             if (!IsClient) return;
+            // 客机侧同样按 10 s 墙钟输出汇总：此前该行只在主机分支里打，客机 rx/applied
+            // 在原生日志里没有任何出口，只能靠专用夹具反射读字段。
+            if (Time.unscaledTime >= enemyChildPoseLogAt)
+            {
+                enemyChildPoseLogAt = Time.unscaledTime + EnemyChildPoseLogSeconds;
+                LogEnemyChildPose();
+            }
             if (!EnemyChildPoseWire.Validate(data, ProtocolRevision))
             {
                 childPoseInvalid++;

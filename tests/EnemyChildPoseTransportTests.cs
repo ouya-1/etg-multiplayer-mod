@@ -59,6 +59,7 @@ public static class EnemyChildPoseTransportTests
         Check(EnemyChildPoseWire.RecordSize == 24, "record size is 24 bytes");
         Check(EnemyChildPoseWire.MaxRecords == 48, "record cap is derived from the payload budget");
         Check(EnemyChildPoseWire.IsRegisteredGuid("c0260c286c8d4538a697c5bf24976ccf"), "ticket GUID registered");
+        Check(EnemyChildPoseWire.IsRegisteredGuid("5f15093e6f684f4fb09d3e7e697216b4"), "DynaM80 skin registered");
         Check(!EnemyChildPoseWire.IsRegisteredGuid("475c20c1fd474dfbad54954e7cba29c1"), "other ticket GUID rejected");
         Check(EnemyChildPoseWire.HashText("vfx") != EnemyChildPoseWire.HashText("spark"), "child hashes differ");
         string childName;

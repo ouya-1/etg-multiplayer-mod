@@ -65,8 +65,13 @@ namespace EtgMultiplayer
         public const int PadOffset = 21;
         public const int RecordReservedOffset = 22;
         public const float PositionUnits = 16f;
-        // 本票唯一注册项：DynamiteGuy 的 vfx / spark 两个子物体（相对 AIActor 根）。
+        // 本票注册项：炸药族两具皮肤共用同一套子物体（`vfx` 动画 + `spark` 火星发射器），
+        // prefab 层级逐节点相同。DynaM80_Guy 此前只有 0xD2 通用通道驱动它的 `vfx`，
+        // 而 `spark` 的 `SimpleSparksDoer` 在复制体上是**禁用**的 MonoBehaviour ⇒ 客机整段时间
+        // 一颗火星都不喷。两具一起走本通道，并把它们从 0xD2 的通用枚举里排除（否则同一动画器被两条
+        // 通道按各自的 seq 同时驱动）。
         public const string DynamiteGuid = "c0260c286c8d4538a697c5bf24976ccf";
+        public const string DynaM80Guid = "5f15093e6f684f4fb09d3e7e697216b4";
         public const string VfxPath = "vfx";
         public const string SparkPath = "spark";
 
@@ -99,7 +104,8 @@ namespace EtgMultiplayer
         public static bool IsRegisteredGuid(string guid)
         {
             return !String.IsNullOrEmpty(guid)
-                && String.Equals(guid, DynamiteGuid, StringComparison.OrdinalIgnoreCase);
+                && (String.Equals(guid, DynamiteGuid, StringComparison.OrdinalIgnoreCase)
+                    || String.Equals(guid, DynaM80Guid, StringComparison.OrdinalIgnoreCase));
         }
 
         // 子名候选只有 "vfx"/"spark"：未知 hash 一律丢弃（不猜测挂点、不退化成根动画器）。

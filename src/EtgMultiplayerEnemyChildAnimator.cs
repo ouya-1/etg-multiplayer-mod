@@ -34,6 +34,7 @@ namespace EtgMultiplayer
             EnemyChildAnimWire.SnakeGuyGuid,
             EnemyChildAnimWire.GuideBossGuid,
             EnemyChildPoseWire.DynamiteGuid,
+            EnemyChildPoseWire.DynaM80Guid,
             EnemySubPartsWire.TarnisherGuid,
             EnemySubPartsWire.ToadieGuid,
             EnemySubPartsWire.AngryToadieGuid,
