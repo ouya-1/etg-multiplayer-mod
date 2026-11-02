@@ -19,7 +19,7 @@
 | [#370 死亡附属物](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/370) | 票面5/11（本轮+0）。`90adf1de`只补迟发同具归属，真实源75/0与修前67/2红控、独立有限核验通过。普通双端自然死亡后两launcher/D3 2→2、391ms；小碎片7→7/4+3/0ms，独立shadow32ms/帧差≤1。20ms配对图及四种实际资源外观已看，但目标遮挡仍无法归属，不勾#154 | 只读资源轮次结束，保可见缺证；下一原生需实际渲染对应/未遮挡同窗帧，不以计数代可见；[本轮观察与边界](issue370-pedestal-normal-20261102.md)、[零号边界](issue370-helmet-wirezero-20261101.md) |
 | [#371 形态与材质](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/371) | 0xD4、Keybullet淡出/黑化及分类工具保留；票面0/10。尾11失配不改绿；独立核验仅确认退黑后无新记录的条件性空窗，缺存活state3应继续淡出的原生证据，当前产品归因unverifiable，未新增理论防护 | 补同具调用来源、真实终止相位/发收seq、影子/曲线/可见结果；[黑化Keybullet与当前核验](issue371-keybullet-phantom-20261101.md)、[判据缺证分类](issue371-analyzer-evidence-20261101.md) |
 | [#318 Boss剩余通道](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/318) | 票面0/6（+0）。排气原failed/BLOCKED保留；当前集合差异缺证，缩Hide会漏首次未采纳粒子的建议已反驳，未改产品或新跑Boss。owner表无rx/apply/seq，v9 missing5不串早窗52；血条旧窗failed116/旧图不可复查，蛇王死亡仍partial | 补实际集合/拒绝或死亡终帧同序列证据，不绕门、不靠猜测改源；[Treadnaught三轴](issue318-treadnaught-20261030.md)、[Phantom死亡](issue318-death-phantom-20261101.md)、[黑化节段](issue318-jammed-parts-native-20261101.md) |
-| [#332 Boss表现总表](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | 票面0/32；小票关闭并入不是全Boss验收。逐Boss六维、生命周期及未覆盖轴仍按原判据 | 结合#318和当前总票选择真实缺口，一次只跑一票原生双端 |
+| [#332 Boss表现总表](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | 票面0/32；小票关闭并入不是全Boss验收。本轮只做#77离线入口校验：`-ValidateOnly` PASS（3件×180秒、fixture血量100、授权三旗为字面argv），未启动游戏。原生窗口BLOCKED：入口要求ProductPath匹配source-bound保留清单`result.json`，当前仅有无清单的旧DLL；现役编译入口写`local\`且不得自造删除/搬移 | 补正式保留态产品候选后再跑#77一次原生；逐Boss六维仍按原判据 |
 
 以上全部open，上轮发行纠正均+0，精简文档不新增产品验收。小怪/Boss优先；#21/#389暂缓。具名VFX #368已收口的有限范围不含另票重开的#182/#194粒子/拖尾。
 
