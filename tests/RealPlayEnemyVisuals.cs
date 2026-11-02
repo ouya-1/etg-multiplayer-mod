@@ -144,6 +144,15 @@ public sealed partial class RealPlayProbe
                         statue.attackVfx == null ? null : statue.attackVfx.sprite, "statue-attack-reference");
                 }
             }
+            foreach (DictionaryEntry entry in Field<IDictionary>("enemyVfxDying"))
+            {
+                AIActor actor = Member<AIActor>(entry.Value, "actor");
+                if (actor == null || Time.unscaledTime > Member<float>(entry.Value, "until")) continue;
+                int id = Convert.ToInt32(entry.Key);
+                foreach (tk2dBaseSprite sprite in actor.GetComponentsInChildren<tk2dBaseSprite>(true))
+                    AddEnemyVisual(capture, rows, sampled, camera, id, actor, sprite,
+                        sprite == actor.sprite ? "dying-actor" : "dying-child");
+            }
             if (role != "A")
                 foreach (DictionaryEntry entry in Field<IDictionary>("bossChildren"))
                 {
