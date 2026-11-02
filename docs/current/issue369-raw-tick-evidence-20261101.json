@@ -26,7 +26,7 @@
    ["seq0 spawn-centre 0.375", "seq73 host native teleport; client applied at seq74"],
    "evidence": ".claude/goal-20261102-d4/checks/rootpose-alignment-r1/same-seq-alignment.json"},
   "postDeathRoot": {"hostLastLive": [167.75, 28.75], "hostFinal": [162.438, 28.25],
-   "hostDriftRange": [5.336, 5.648], "clientDriftAfterLive": 0.0,
+   "hostDriftRange": [5.3355, 5.648], "clientDriftAfterLive": 0.0,
    "clientSamplesIdentical": 8, "endpointResidual": 5.669,
    "mechanism": "decompiled/AIActor.cs:1232-1236 writes m_knockbackVelocity while IsDead; client replica has Velocity=0/ForceAlwaysUpdate=false and its state is removed at terminal",
    "productDeathReplayCarriesPostDeathDrift": false,
