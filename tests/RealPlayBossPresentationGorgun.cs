@@ -386,7 +386,8 @@ public sealed partial class RealPlayProbe
         // 记进证据；StoneEyes 保持原来的歧义保护（它确实只有 1 个实例，多出来才算作者的歧义）。
         List<MeduziUnderwaterBehavior> found = new List<MeduziUnderwaterBehavior>();
         FindBossPresentationGorgunBehaviors(actor.behaviorSpeculator.AttackBehaviors, found);
-        bossPresentationGorgunUnderwaterInstances = found.Count;
+        RealPlayProbe probe = instance;
+        if (probe != null) probe.bossPresentationGorgunUnderwaterInstances = found.Count;
         return found.Count == 0 ? null : found[0];
     }
 
