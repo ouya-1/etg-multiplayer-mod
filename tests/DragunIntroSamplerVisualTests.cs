@@ -395,6 +395,22 @@ public static class DragunIntroSamplerVisualTests
         Check(Math.Abs(RenderSettings.ambientLight.r - .5f) < 1e-4f, "window close restores the client ambient");
         Check(Math.Abs(Pixelator.Instance.fade - 1f) < 1e-4f, "window close restores the client fade");
 
+        // A peer that cannot build the authored resource set still applies the host's screen
+        // state: Ambient/Fade are snapshots, not resources. One unrepresented sprite must not
+        // throw away the whole near-death screen state.
+        var screenOnly = new DragunIntroVisual(7, null);
+        RenderSettings.ambientLight = new Color(.2f, .2f, .2f, 1f);
+        Pixelator.Instance.fade = 1f;
+        screenOnly.Apply(new DragunIntroWire.Assembler(7).Accept(
+            DragunIntroWire.Encode(frame, WireProtocol.Revision)[0], WireProtocol.Revision));
+        Check(Math.Abs(RenderSettings.ambientLight.r - .9f) < 1e-4f,
+            "no-resource peer still follows the host ambient");
+        Check(Math.Abs(Pixelator.Instance.fade - .4f) < 1e-4f,
+            "no-resource peer still follows the host fade");
+        screenOnly.Dispose();
+        Check(Math.Abs(RenderSettings.ambientLight.r - .2f) < 1e-4f,
+            "no-resource peer restores its own ambient on dispose");
+
         // The authoritative 0xAF death view owns Pixelator: the near-death lane yields.
         controller.IsNearDeath = true;
         var yielded = sampler.Sample(7, null, false, sampler.SampleScreen(actor));

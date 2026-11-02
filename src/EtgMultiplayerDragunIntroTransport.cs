@@ -180,9 +180,12 @@ namespace EtgMultiplayer
             {
                 AIActor prefab = ResolveEnemyResourcePrefab(actor.EnemyGuid) as AIActor;
                 if (prefab == null) { dragunIntroApplyResourceMissing++; return false; }
-                DragunIntroResources resources;
+                DragunIntroResources resources = null;
+                // An authored-resource refusal is not a reason to drop the near-death screen state:
+                // Ambient/Fade are host-state snapshots that need no resources. The view is built
+                // either way and skips only the parts it cannot resolve.
                 try { resources = new DragunIntroResources(prefab); }
-                catch (InvalidOperationException) { dragunIntroApplyResourceMissing++; return false; }
+                catch (InvalidOperationException) { dragunIntroApplyResourceMissing++; }
                 stream.View = new DragunIntroVisual(stream.Frame.Enemy, resources);
                 // #92 G1: the authoritative 0xAF death view owns Pixelator during the death
                 // sequence; the near-death lane yields instead of fighting it for the fade.

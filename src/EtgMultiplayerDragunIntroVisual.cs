@@ -48,7 +48,6 @@ namespace EtgMultiplayer
 
         public DragunIntroVisual(ushort enemy, DragunIntroResources resources)
         {
-            if (resources == null) throw new ArgumentNullException("resources");
             this.enemy = enemy;
             this.resources = resources;
         }
@@ -68,12 +67,18 @@ namespace EtgMultiplayer
             // Resolve every authored part BEFORE touching any renderer. Screen records are
             // not authored resources: they are host-native state snapshots applied last so a
             // dropped sprite can never leave the client on a half-applied light.
+            //
+            // `resources == null` means this peer could not build the authored resource set at
+            // all (`DragunIntroResources` refused the prefab). Sprite/particle parts have nothing
+            // to draw then, but Ambient/Fade are plain host-state snapshots and still apply —
+            // otherwise one unrepresented sprite throws away the whole near-death screen state.
             DragunIntroResources.Resource[] resolved = new DragunIntroResources.Resource[frame.Parts.Length];
             bool[] visible = new bool[frame.Parts.Length];
             for (int i = 0; i < frame.Parts.Length; i++)
             {
                 DragunIntroWire.Part part = frame.Parts[i];
                 if (part.Kind == DragunIntroWire.KindAmbient || part.Kind == DragunIntroWire.KindFade) continue;
+                if (resources == null) continue;
                 resolved[i] = resources.Resolve(part);
                 visible[i] = (part.Flags & 1) != 0;
             }
@@ -96,6 +101,7 @@ namespace EtgMultiplayer
                     ApplyScreenFade(part);
                     continue;
                 }
+                if (resolved[i] == null) continue;
                 if (part.Kind == DragunIntroWire.KindParticle)
                 {
                     SpriteView old;
