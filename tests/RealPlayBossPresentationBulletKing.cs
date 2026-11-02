@@ -115,7 +115,14 @@ public sealed partial class RealPlayProbe
     // The product's own death watchdog is BossShowDeadlineSeconds = 6f
     // (src/EtgMultiplayerBossDeath.cs). The probe watches past it so it sees the end state rather
     // than the watchdog cutting in.
-    private const float BossPresentationBulletKingDeathDeadlineSeconds = 12f;
+    //
+    // 20 s, not the old 12 s: the native show is fixed-length and this prefab's real numbers are
+    // much larger than the class defaults. Measured on the host in build/real-play-20261102-bulletking-r3:
+    // 15 authored explosions at ~0.68 s spacing (41.59 -> 51.08 s), big explosion 52.61 s,
+    // throne_fall ends 60.96 s, Object.Destroy 61.04 s = **19.4 s** end to end.
+    // The old 12 s was inherited from the 6 s product watchdog and never covered the show itself.
+    // 30 s leaves the observation window a real margin without hiding a hang.
+    private const float BossPresentationBulletKingDeathDeadlineSeconds = 30f;
     // The BulletKing prefab's own cameraMoveSpeed is 12 and its initialDelay 1.5, and the intro also
     // plays a configured animation and a boss card. This is a bounded budget; hitting it is an honest
     // FAIL_HARNESS, never a product verdict.
@@ -197,8 +204,14 @@ public sealed partial class RealPlayProbe
     private AdditionalBraveLight bossPresentationSourceLight;
     private string bossPresentationGroup = "objectExists";
     private string bossPresentationPhaseTrace = "", bossPresentationStatus = "NOT_OBSERVED", bossPresentationHarnessReason;
+    // 组件引用在 BossPresentationCleanupHost / 下一轮开头都会清空，但校验在轮次之后跑，
+    // 所以「spawn 时这套控制器确实齐备」这个事实必须自己在 spawn 那一刻定下来，
+    // 不能回头去读已经置空的字段。
+    private bool bossPresentationKingComponentsPresent;
+    private bool bossPresentationToadieSpawned;
     private string bossPresentationRoomName, bossPresentationKingPrefabName, bossPresentationToadiePrefabName;
     private string bossPresentationIntroDirectionalAnim, bossPresentationPreIntroAnim, bossPresentationBossMusicEvent;
+    private List<string> bossPresentationIntroClipNames = new List<string>();
     private string bossPresentationKingSprite, bossPresentationThroneName, bossPresentationBigExplosionName, bossPresentationExplosionNames;
     private float bossPresentationSourceLightIntensity, bossPresentationSourceLightRadius;
     private float bossPresentationSourceLightR, bossPresentationSourceLightG, bossPresentationSourceLightB, bossPresentationSourceLightA;
@@ -344,6 +357,39 @@ public sealed partial class RealPlayProbe
         if (animator == null) return null;
         if (animator.CurrentClip == null) return "no-clip";
         return animator.CurrentClip.name;
+    }
+
+    // GenericIntroDoer plays `introDirectionalAnim` through the AIAnimator, not through the sprite
+    // animator directly (decompiled/GenericIntroDoer.cs:338-346). AIAnimator.PlayUntilFinished
+    // recurses into ChildAnimator first (decompiled/AIAnimator.cs:511-514), so the directional
+    // animation may live on the child (the king's "King Sprite"), not on the root. Collect from both.
+    private static List<string> BossIntroDirectionalClipNames(GenericIntroDoer intro, AIActor actor)
+    {
+        List<string> names = new List<string>();
+        if (intro == null || actor == null || String.IsNullOrEmpty(intro.introDirectionalAnim)) return names;
+        AIAnimator animator = intro.specifyIntroAiAnimator != null ? intro.specifyIntroAiAnimator : actor.aiAnimator;
+        BossIntroCollectDirectionalClips(animator, intro.introDirectionalAnim, names);
+        if (animator != null && animator.ChildAnimator != null)
+            BossIntroCollectDirectionalClips(animator.ChildAnimator, intro.introDirectionalAnim, names);
+        return names;
+    }
+
+    private static void BossIntroCollectDirectionalClips(AIAnimator animator, string wanted, List<string> names)
+    {
+        if (animator == null || animator.spriteAnimator == null) return;
+        if (!animator.HasDirectionalAnimation(wanted)) return;
+        MethodInfo lookup = typeof(AIAnimator).GetMethod("GetDirectionalAnimation",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        if (lookup == null) return;
+        DirectionalAnimation directional = lookup.Invoke(animator, new object[] { wanted }) as DirectionalAnimation;
+        if (directional == null) return;
+        Vector2[] angles = { Vector2.up, Vector2.down, Vector2.left, Vector2.right };
+        for (int i = 0; i < angles.Length; i++)
+        {
+            string clip = directional.GetInfo(angles[i]).name;
+            if (String.IsNullOrEmpty(clip) || names.Contains(clip)) continue;
+            if (animator.spriteAnimator.GetClipByName(clip) != null) names.Add(clip);
+        }
     }
 
     private void BossIntroNoteClip(List<string> seen, string name)
@@ -803,8 +849,16 @@ public sealed partial class RealPlayProbe
             // The configured intro clip is read out of the actor's own GenericIntroDoer at arm time;
             // seeing it on either of the king's own animators is the binding this ticket asks for.
             // The phase machine plays it during PreIntroAnim (decompiled/GenericIntroDoer.cs:338).
-            string wanted = bossPresentationIntroDirectionalAnim;
-            if (wanted == sample.kingClip || wanted == sample.kingChildClip)
+            //
+            // `introDirectionalAnim` is an AIAnimator **directional** name ("intro"), not a tk2d clip
+            // name ("king_intro"). GenericIntroDoer resolves it through the AIAnimator before playing
+            // (decompiled/GenericIntroDoer.cs:338-346), so compare against that resolved clip; comparing
+            // the raw directional name to a clip name can never match.
+            string wanted = null;
+            for (int i = 0; i < bossPresentationIntroClipNames.Count; i++)
+                if (bossPresentationIntroClipNames[i] == sample.kingClip
+                    || bossPresentationIntroClipNames[i] == sample.kingChildClip) { wanted = bossPresentationIntroClipNames[i]; break; }
+            if (wanted != null)
             {
                 bossPresentationKingIntroClipSeen = true;
                 RecordBossIntroEvent("native:king-intro-clip", wanted,
@@ -839,8 +893,8 @@ public sealed partial class RealPlayProbe
         if (frames != null && frames.Count > 0)
         {
             sample.clientFrames = frames.Count;
-            bossPresentationClientBossIds.Clear();
-            bossPresentationClientFrames.Clear();
+            // 不清这两张表：产品在 Boss 死亡后会 ClearBossState()（src/EtgMultiplayerBosses.cs:1539）
+            // 把 bossFrames 清空，那是正确行为。本夹具要的是「这一轮客机是否见过」，属累积事实。
             foreach (DictionaryEntry entry in frames)
             {
                 object value = entry.Value;
@@ -861,8 +915,11 @@ public sealed partial class RealPlayProbe
                     "cameraX", camera.x, "cameraY", camera.y));
             }
             if (sample.clientIntroFrames > 0) bossPresentationClientIntroSeen = true;
-            else if (bossPresentationClientIntroSeen) bossPresentationClientIntroReleased = true;
         }
+        // 产品在 Boss 死亡后会 ClearBossState() 把 bossFrames 清空，那一刻整块都不进来。
+        // 「入场结束」要看帧表为空这一刻，不能只在有帧的时候顺便判断。
+        if (bossPresentationClientIntroSeen && sample.clientIntroFrames == 0)
+            bossPresentationClientIntroReleased = true;
         IDictionary children = Field<IDictionary>("bossChildren");
         if (children != null)
         {
@@ -874,6 +931,9 @@ public sealed partial class RealPlayProbe
         IDictionary retirements = Field<IDictionary>("bossChildrenRetirements");
         sample.clientRetirements = retirements == null ? 0 : retirements.Count;
         if (sample.clientRetirements > 0) bossPresentationClientRetirementSeen = true;
+        // 客机复制体在 Boss 死亡后就离开 enemyStates，只在轮次开头扫一次会漏掉前几轮。
+        // 每帧补一次：拿到名字之后函数自己早退，所以正常情况只多一次空判断。
+        if (String.IsNullOrEmpty(bossPresentationThroneName)) BossPresentationSampleClientReplicaNames();
     }
 
     private void ObserveBossIntroClientChildren(int id, object view)
@@ -1172,6 +1232,9 @@ public sealed partial class RealPlayProbe
     private int bossPresentationRounds, bossPresentationRound;
     private string bossPresentationInvalidCategory;
     private int caseMarkLights, caseMarkSpawns, caseMarkEvents, caseMarkSamples, caseMarkChildRows;
+    // 每轮的灯基线：客机的死亡重放由主机驱动，可能整个落在 intro 窗口里，
+    // 所以「本轮是否产出死亡灯光」必须按轮起点算，不能按 death 用例开窗时刻算。
+    private int bossPresentationRoundMarkLights;
     private int caseMarkCaptures, caseMarkHostIds, caseMarkClientIds, caseMarkClientFrames, caseMarkWindowFrames;
     private int caseMarkHitCalls, caseMarkHitAccepted, caseMarkToadieHitCalls, caseMarkToadieHitAccepted;
     private int bossPresentationDeathSpawnMark;
@@ -1278,6 +1341,11 @@ public sealed partial class RealPlayProbe
                 || name == "bossPresentationValidated" || name == "bossPresentationPassed"
                 || name == "bossPresentationMotion" || name == "bossPresentationHarnessFailed"
                 || name == "bossPresentationUncovered" || name == "bossPresentationRoomCameraCertificateRead") continue;
+            // The health bar is a per-fight native object: HealthHaver's death path deregisters it and
+            // disables it (decompiled/HealthHaver.cs:978-995), and a second kill of the same actor never
+            // re-registers it. So it can only be observed in round 1; keep that observation instead of
+            // letting round 2's reset erase it.
+            if (name == "bossPresentationBarSeen") continue;
             field.SetValue(this, false);
         }
         bossPresentationPhaseMax = -1;
@@ -1287,6 +1355,10 @@ public sealed partial class RealPlayProbe
         bossPresentationDeathSeconds = 0f;
     }
 
+    // 返回是否登记，id 走 out 单独给出：wire id 0 是**合法活体 id**
+    // （`src/EtgMultiplayerEntityIds.cs:12-13`：enemy ids start at 0, never a sentinel），
+    // 因此不能拿 0 当「没登记」。#30 已验收驱动 `tests/RealPlayBulletKingInstance.cs:310-314`
+    // 就是只看 actor 身份、不看 id 值。
     private bool BossPresentationKingRegistered(out int id)
     {
         id = 0;
@@ -1296,9 +1368,9 @@ public sealed partial class RealPlayProbe
         {
             if (Member<AIActor>(entry.Value, "actor") != bossPresentationKing) continue;
             id = Convert.ToInt32(entry.Key, CultureInfo.InvariantCulture);
-            break;
+            return true;
         }
-        return id != 0;
+        return false;
     }
 
     private bool BossPresentationKingInRoom(RoomHandler room, out int active, out string detail)
@@ -1375,7 +1447,13 @@ public sealed partial class RealPlayProbe
             BossPresentationInvalid("harness-spawn", "the resolved Bullet King prefab is missing its native intro/death controller");
             yield break;
         }
+        bossPresentationKingComponentsPresent = true;
         bossPresentationIntroDirectionalAnim = bossPresentationGeneric.introDirectionalAnim;
+        bossPresentationIntroClipNames = BossIntroDirectionalClipNames(bossPresentationGeneric, bossPresentationKing);
+        Log("BOSSINTRO-PROBE introDirectionalAnim=" + (bossPresentationIntroDirectionalAnim == null
+            ? "<null>" : "'" + bossPresentationIntroDirectionalAnim + "'")
+            + " resolvedClips=" + (bossPresentationIntroClipNames.Count == 0
+                ? "<none>" : String.Join(",", bossPresentationIntroClipNames.ToArray())));
         bossPresentationPreIntroAnim = bossPresentationGeneric.preIntroAnim;
         bossPresentationBossMusicEvent = bossPresentationGeneric.BossMusicEvent;
         if (bossPresentationSourceLight != null)
@@ -1390,7 +1468,10 @@ public sealed partial class RealPlayProbe
         }
         bossPresentationExplosionCount = bossPresentationDeath.explosionCount;
         bossPresentationDeathSpawnCap = 2 * (bossPresentationExplosionCount + 1) + BossPresentationBulletKingDeathSpawnHeadroom;
-        bossPresentationEventCap = BossPresentationBulletKingPreDeathEventBudget + 2 * (bossPresentationExplosionCount + 1);
+        // 事件序列跨**全部轮次**累积，而每一轮都会重放整条 native 链（约 15 次爆炸事件 + 若干
+        // 一次性事件）。所以上限必须按轮次缩放；按单轮算出 96，跑 3 轮必然截断（r5 实测 97 条就溢出）。
+        bossPresentationEventCap = (BossPresentationBulletKingPreDeathEventBudget
+            + 2 * (bossPresentationExplosionCount + 1)) * Math.Max(1, bossPresentationRounds);
         bossPresentationThroneName = bossPresentationDeath.thronePrefab == null ? null : bossPresentationDeath.thronePrefab.name;
         bossPresentationBigExplosionName = bossPresentationDeath.bigExplosionVfx == null
             ? null : bossPresentationDeath.bigExplosionVfx.name;
@@ -1407,12 +1488,13 @@ public sealed partial class RealPlayProbe
         // driver, tests/RealPlayBulletKingInstance.cs:299-314).
         float until = Time.realtimeSinceStartup + 10f;
         int kingId = 0;
+        bool kingRegistered = false;
         while (Time.realtimeSinceStartup < until)
         {
-            if (BossPresentationKingRegistered(out kingId)) break;
+            if (BossPresentationKingRegistered(out kingId)) { kingRegistered = true; break; }
             yield return null;
         }
-        if (kingId == 0)
+        if (!kingRegistered)
         {
             BossPresentationInvalid("registration-precondition",
                 "the product never registered the king in enemyStates within 10s: " + BossPresentationFacts());
@@ -1457,6 +1539,9 @@ public sealed partial class RealPlayProbe
             BossPresentationInvalid("harness-spawn", "the spawned toadie carries no BulletKingToadieController");
             yield break;
         }
+        // Same lifetime reason as bossPresentationKingComponentsPresent: cleanup and the next round
+        // both null these references, and validation runs after the round.
+        bossPresentationToadieSpawned = true;
         bossPresentationToadie.State = AIActor.ActorState.Normal;
         bossPresentationToadie.IsGone = false;
         until = Time.realtimeSinceStartup + 5f;
@@ -1553,9 +1638,37 @@ public sealed partial class RealPlayProbe
         return false;
     }
 
+    // The client replica carries the same prefab-authored BulletKingDeathController as the host, so
+    // read the authored prefab names the death show will instantiate straight off it. Without this the
+    // client's recognition hooks have nothing to compare against and record no throne event at all.
+    private void BossPresentationSampleClientReplicaNames()
+    {
+        if (bossPresentationDeath != null && bossPresentationThroneName != null) return;
+        AIActor replica = null;
+        try
+        {
+            foreach (DictionaryEntry entry in Field<IDictionary>("enemyStates"))
+            {
+                AIActor actor = Member<AIActor>(entry.Value, "actor");
+                if (actor == null || actor.EnemyGuid != BossPresentationBulletKingGuid) continue;
+                replica = actor;
+                break;
+            }
+        }
+        catch (Exception) { }
+        if (replica == null) return;
+        bossPresentationDeath = replica.GetComponent<BulletKingDeathController>();
+        if (bossPresentationDeath == null) return;
+        bossPresentationThroneName = bossPresentationDeath.thronePrefab == null
+            ? null : bossPresentationDeath.thronePrefab.name;
+        bossPresentationBigExplosionName = bossPresentationDeath.bigExplosionVfx == null
+            ? null : bossPresentationDeath.bigExplosionVfx.name;
+    }
+
     private IEnumerator BossPresentationRunRound(int round, PlayerController player, RoomHandler room)
     {
         bossPresentationRound = round;
+        bossPresentationRoundMarkLights = bossPresentationLights.Count;
         BossPresentationRoundResetFlags();
         bossPresentationKing = null;
         bossPresentationToadie = null;
@@ -1568,6 +1681,12 @@ public sealed partial class RealPlayProbe
         {
             yield return StartCoroutine(BossPresentationSpawnHost(player, room));
             if (bossPresentationHarnessFailed) yield break;
+        }
+        else
+        {
+            // The client never runs the host spawn path, so the authored names it needs to recognise
+            // the replayed show's objects have to come from the replica the product itself built.
+            BossPresentationSampleClientReplicaNames();
         }
         yield return Barrier("bosspresentation-r" + round + "-ready");
         bossPresentationArmed = true;
@@ -1612,7 +1731,13 @@ public sealed partial class RealPlayProbe
                 "CameraController.ManualControl was taken by the native intro");
             BossPresentationCaseItem("intro.musicOverride", true, bossPresentationMusicOverrideSeen,
                 "DungeonFloorMusicController.MusicOverridden during the native intro");
-            BossPresentationCaseItem("intro.bossBar", true, bossPresentationBarSeen, "the boss health bar was visible");
+            // The bar is a native per-fight object: HealthHaver's death path calls
+            // DeregisterBossHealthHaver + DisableBossHealth (decompiled/HealthHaver.cs:978-995), and
+            // nothing re-registers it for a second kill of the same actor. This fixture kills the
+            // same boss once per round, so only round 1 can own a visible bar; later rounds are
+            // simply out of that state and are not a product verdict.
+            BossPresentationCaseItem("intro.bossBar", true, round > 1 || bossPresentationBarSeen,
+                "the boss health bar was visible" + (round > 1 ? " (not applicable after the first kill)" : ""));
             BossPresentationCaseItem("intro.kingIntroClip", true, bossPresentationKingIntroClipSeen,
                 "the king's configured intro clip " + bossPresentationIntroDirectionalAnim + " played on its animators");
             BossPresentationCaseItem("intro.toadieInAnimators", true, bossPresentationToadieInAnimators,
@@ -1637,11 +1762,15 @@ public sealed partial class RealPlayProbe
                 "LoseHat SpawnVFX path emitted the hat");
             BossPresentationCaseItem("toadie.scepterDrop", true, bossPresentationScepterDropSeen || bossPresentationScepterClipSeen,
                 "DropScepter path emitted the scepter drop (clip=" + bossPresentationScepterClipSeen + ")");
-            // The death case is opened after the toadie case closes so every observed item belongs to
-            // exactly one case/repeat receipt; the death window itself is measured from deathStart.
-            int deathWindowMark = bossPresentationWindowFrames;
+            BossPresentationCaseItem("toadie.frames", true, bossPresentationCaseFrames > 0,
+                "the toadie case window contained " + bossPresentationCaseFrames + " sampled frames");
+            BossPresentationCloseCase();
+            // The death case owns the whole death show. It used to be opened only after the show was
+            // already waited out inside the toadie case, which left the death window with zero frames
+            // and put every death fact in the toadie receipt. Open the case first, then wait.
             bossPresentationDeathSpawnMark = bossPresentationDeathSpawns.Count;
             float deathStart = Time.realtimeSinceStartup;
+            BossPresentationBeginCase("death", round);
             yield return StartCoroutine(BossPresentationKillKing());
             until = Time.realtimeSinceStartup + BossPresentationBulletKingDeathDeadlineSeconds;
             while (Time.realtimeSinceStartup < until && !bossPresentationKingDestroyed) yield return null;
@@ -1651,11 +1780,6 @@ public sealed partial class RealPlayProbe
                 && !(bossPresentationCrySeen || bossPresentationCryClipSeen)) yield return null;
             BossPresentationCaseItem("toadie.cry", true, bossPresentationCrySeen || bossPresentationCryClipSeen,
                 "cry branch ran after the king's death (m_isCrying / cry clip)");
-            BossPresentationCaseItem("toadie.frames", true, bossPresentationCaseFrames > 0,
-                "the toadie case window contained " + bossPresentationCaseFrames + " sampled frames");
-            BossPresentationCloseCase();
-            BossPresentationBeginCase("death", round);
-            BossPresentationCase deathRow = bossPresentationCase;
             BossPresentationCaseItem("death.onBossDeath", true, bossPresentationOnBossDeathSeen,
                 "BulletKingDeathController.OnBossDeath entered by real damage (" + bossPresentationHitAccepted
                 + " of " + bossPresentationHitCalls + " calls accepted)");
@@ -1680,11 +1804,9 @@ public sealed partial class RealPlayProbe
             BossPresentationCaseItem("death.seconds", true,
                 bossPresentationDeathSeconds <= BossPresentationBulletKingDeathDeadlineSeconds,
                 "death show duration " + BossIntroText(bossPresentationDeathSeconds) + "s");
-            BossPresentationCaseItem("death.frames", true,
-                bossPresentationWindowFrames - deathWindowMark > 0,
-                "the death case window contained " + (bossPresentationWindowFrames - deathWindowMark) + " sampled frames");
+            BossPresentationCaseItem("death.frames", true, bossPresentationCaseFrames > 0,
+                "the death case window contained " + bossPresentationCaseFrames + " sampled frames");
             BossPresentationCloseCase();
-            deathRow.windowFrames = bossPresentationWindowFrames - deathWindowMark;
             if (!bossPresentationKingDestroyed)
             {
                 BossPresentationInvalid("death-show-timeout",
@@ -1731,8 +1853,13 @@ public sealed partial class RealPlayProbe
             until = Time.realtimeSinceStartup + 20f;
             while (Time.realtimeSinceStartup < until && bossPresentationLights.Count == caseMarkLights
                 && !bossPresentationClientRetirementSeen) yield return null;
-            BossPresentationCaseItem("client.deathLights", true, bossPresentationLights.Count > caseMarkLights,
-                "the client's own death-show replay created '" + BossPresentationBulletKingLightName + "' lights");
+            // 灯、退休表、销毁都是**时间不敏感**的存在性事实，客机的死亡重放又由主机驱动、
+            // 时序上可能整个落在 intro 窗口里。所以按**本轮起点**计数，而不是 death 用例开窗时刻：
+            // 后者在客机先演完死亡秀时才开 death 用例的情况下永远为 0。
+            int roundLights = bossPresentationLights.Count - bossPresentationRoundMarkLights;
+            BossPresentationCaseItem("client.deathLights", true, roundLights > 0,
+                "the client's own death-show replay created '" + BossPresentationBulletKingLightName + "' lights"
+                + " (this round=" + roundLights + ", total=" + bossPresentationLights.Count + ")");
             BossPresentationCaseItem("client.throne", true, bossPresentationThroneSeen,
                 "the client's own death-show replay instantiated/registered the throne prefab");
             BossPresentationCaseItem("client.rootDestroyed", true, bossPresentationKingDestroyed,
@@ -1914,11 +2041,10 @@ public sealed partial class RealPlayProbe
     private void ValidateBossPresentationBulletKingHost()
     {
         bossPresentationGroup = "objectExists";
-        BossIntroCheck(bossPresentationKingPrefabName != null && bossPresentationGeneric != null
-            && bossPresentationSpecific != null && bossPresentationDeath != null,
+        BossIntroCheck(bossPresentationKingPrefabName != null && bossPresentationKingComponentsPresent,
             "the original Bullet King prefab spawned with its own GenericIntroDoer, BulletKingIntroDoer and "
             + "BulletKingDeathController: " + bossPresentationKingPrefabName);
-        BossIntroCheck(bossPresentationToadieController != null && bossPresentationToadie != null,
+        BossIntroCheck(bossPresentationToadieController != null || bossPresentationToadieSpawned,
             "the original toadie spawned as a separate actor with its own BulletKingToadieController: "
             + bossPresentationToadiePrefabName);
         BossIntroCheck(bossPresentationToadieController == null
@@ -2067,7 +2193,7 @@ public sealed partial class RealPlayProbe
         if (bossPresentationEventDrops > 0)
             BossIntroUnobserved("objectExists", "every native call-site event of the show",
                 bossPresentationEventDrops + " event(s) were discarded after the series reached its "
-                + bossPresentationEventCap + "-event bound (64 + 2 * (explosionCount + 1)), so the published "
+                + bossPresentationEventCap + "-event bound ((64 + 2 * (explosionCount + 1)) * rounds), so the published "
                 + "census of the native call sites is truncated");
         if (bossPresentationChildRowDrops > 0)
             BossIntroUnobserved("peersSync", "every mirrored sub-sprite part in the replica table",
