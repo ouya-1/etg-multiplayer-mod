@@ -1,5 +1,33 @@
 {
  "schema": 1,
+ "currentRootTerminal": {
+  "date": "2026-11-02", "status": "partial", "progress": {"checked": 11, "total": 23, "added": 0},
+  "baselineCommit": "8641ef9e6030e212675d94603525946dfc974a7b",
+  "scope": "Existing N3 terminal/root evidence and correction of one stale source comment; executable behavior unchanged",
+  "sourceComment": "src/EtgMultiplayerMod.cs:823 distinguishes state application time from packet receive time; existing lastPacket=arrivalTime was not changed",
+  "existingRaw": {
+   "run": "build/real-play-20261102-spectre-dying-capture-r1", "wireId": 60,
+   "hostFirstDeath": {"imageLabel": "predeath", "actualSprite": "spectre_die_001", "kind": "dying-actor",
+    "frame": 11286, "sampledUtc": "2026-11-02T15:01:28.2998674+08:00", "rootXY": [170, 18.5]},
+   "hostLaterDeath": {"sprite": "spectre_die_004", "frame": 11325,
+    "sampledUtc": "2026-11-02T15:01:28.6194721+08:00", "rootXY": [171.8125, 14.9375]},
+   "hostIntervalMs": 319.6047,
+   "clientLaterDeath": {"sprite": "spectre_die_004", "frame": 10141,
+    "sampledUtc": "2026-11-02T15:01:28.5648781+08:00", "rootXY": [170.000015258789, 18.5000019073486]},
+   "dieRawClockDifferenceMs": 54.594, "requestIsExposureOrAtomicFrame": false,
+   "predeathLabelProvesAlive": false
+  },
+  "independent": {"verifier": "verify369-root-terminal-r1", "claimVerdict": "refuted",
+   "claim": "die_004 root difference alone identifies a pre-death receive/apply failure and validates lastPacket or interpolation changes",
+   "finiteFacts": "Same host dying root moved after its die_001 sample; current source already updates lastPacket, live tick writes transform and terminal removes the live state",
+   "productRootCause": "unverifiable", "investigationCallsIncludingWrapper": 10, "files": 6,
+   "sourceIdentity": "Current main/clean tracked state and N3 source/probe commits handed off by main; verifier did not execute Git or authenticate compiled input",
+   "limitations": "No new execution or PNG review; callees/actual host post-death writer and true last live root send-receive-render-terminal chain remain missing"},
+  "v7": {"verdicts": ["FAIL", "FAIL"], "maxFrameDifference": 12, "rerun": false},
+  "previousNativeOrAnalysisRerun": false, "productBehaviorChanged": false,
+  "nextScope": "True last-live root sample -> client receipt/state/render -> terminal, plus actual host post-death transform writer",
+  "productAcceptance": false, "pixelAcceptance": false, "permanentDeployment": false, "releasePublished": false
+ },
  "currentDeathCapture": {
   "date": "2026-11-02", "status": "partial", "progress": {"checked": 11, "total": 23, "added": 0},
   "baselineCommit": "13a203733e16def21cb1ecf7cc1b93c483e890f6",

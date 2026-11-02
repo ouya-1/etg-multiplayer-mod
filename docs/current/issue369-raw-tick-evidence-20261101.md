@@ -2,7 +2,7 @@
 
 ## 当前接续（2026-11-02）
 
-#369保持 **11/23（本轮+0）**。当前量具候选`a1bf8452`从已同步`13a20373`继续，只给`tests/RealPlayEnemyVisuals.cs`增加九行：枚举产品现有`enemyVfxDying`的有效同具身体，再用现有路径/位置/世界与viewport顶点采集。不改产品src、D2、播放/Seek、原v7或阈值，不新增产品防护；collector自身的空体/到期筛选与已有有效期一致。
+#369保持 **11/23（本轮+0）**。本轮从已同步`8641ef9e`复读既有N3，只纠正`EnemyState.lastPoseAt`旁把客户端`lastPacket`说成恒-99的旧注释：当前收包本已赋`arrivalTime`，处理记录和逐帧落根不是同一边界。没有产品行为、协议、播放、量具或阈值修改；不编译、不新跑原生。此前`a1bf8452`九行死亡身体采集及其编译/同机双端结果保留。
 
 ### 当前死亡对象窗口
 
@@ -11,6 +11,7 @@
 - 两条新只读分析各一次/120000ms/exit0。原v7仍**两个FAIL/max12**，两Copy各5113/5114普通比较≤2，切换最大16ms/mismatch0；四个GunNut PASS不替Spectre。两death sidecar真实采到同wire60/GUID`56f5a0f2c1fc4bc78875aea617ee31ac`的10/8精灵，omitted0/error空，不以计数代验。
 - **有限对象/几何对应独立confirmed**（六文件/六调用，实际读两Raw JSON/原PNG/各自frame的camera gate）：同`spectre_die_004`的一根与两个同名Copy对应三个绿色死亡图形，B上方Copy与雕像重叠，不验完整轮廓，也未认slot0/1。根B−A为`(-1.8124847,+3.5625019,+2.3125019)`；按相对根位置配两个无序Copy，XY逐轴最大误差`0.0302448 < 1/32`，**不是欧氏距离界**。本对差异主要是共同根平移，不是已经证实根复制错误。
 - Raw采样相差54.594ms，图内A H15:01:28.626/B C15:01:28.571约55ms，不叫同刻/原子帧。各自frame11325/10141的prefix/finalizer/render-size均相机`175,21,-10`、内部682×384及rect1/1；原PNG为960×540，二者不混。request的cameraMask0不当无绘制。投影框与绿色图形相符，但异步曝光、同死亡事件根发送/接收/应用位置及实际写者缺证，**产品根因仍unverifiable**，直接修根的充分性主张已反驳。
+- **本轮复读同一N3，不重跑**：独立十调用/六文件反驳“后图根差足以认定B死亡前未应用并指定lastPacket/插值修法”。A日志先dead1才标`predeath`；该Raw在15:01:28.2998674已是同wire60的`dying-actor/spectre_die_001`、根XY`170,18.5`，319.6047ms后A的`die_004`才移至`171.8125,14.9375`。B后图根近似A较早死亡根，不能把标签当真正未死边界。当前源码本已在4024–4042接纳新序号并写`lastPacket=arrivalTime`；live tick逐帧落根、普通terminal随后删state，不证明N3实际死后写者。只纠正823旧注释；未认证N3编译输入、未展开callee，也未新增PNG或命令验证。下一窄链是真正未死的最后根样本→B收包/state/落根→terminal及A死后实际写者；原两FAIL不改。
 
 此前`4420746d`默认关闭逐seq量具与七门/N2窗口仍保留：seq2201/2的旧processed2195/6、fc9489的12，随后fc9490处理后实际0已独立confirmed；不能推全FAIL是假红、唯一Seek或全程无lag。N2两FAIL与旧369q的seq5457/失败不倒填、不改绿。完整上一范围通过Git`9396d59b`及本JSON原`currentContinuation`查阅，不为该已确认序号边界重跑。
 

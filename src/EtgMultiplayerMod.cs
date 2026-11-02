@@ -820,7 +820,7 @@ namespace EtgMultiplayer
             public Vector3 net;
             public float createdAt;
             public float lastPacket = -99f;
-            // P3-2：最后一次**真的应用了姿态**的时间（`lastPacket` 在客户端路径上从不刷新，恒 -99）。
+            // P3-2：姿态记录应用到 state 的本地时间；lastPacket 保存该记录的接收时间。
             public float lastPoseAt;
             // P3-2：该复制体**收到过多少次姿态**（用于分辨“主机还在发”与“早已停发”）。
             public long poses;
