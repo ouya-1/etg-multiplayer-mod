@@ -321,8 +321,13 @@ public sealed partial class RealPlayProbe
             if (!health.IsBoss) { bossPresentationGorgunRejectNotBoss++; continue; }
             MeduziDeathController death = prefab.GetComponent<MeduziDeathController>();
             if (death == null) { bossPresentationGorgunRejectNoDeathController++; continue; }
-            if (FindBossPresentationGorgunUnderwater(prefab) == null) { bossPresentationGorgunRejectNoCrawl++; continue; }
-            if (FindBossPresentationGorgunStoneEyes(prefab) == null) { bossPresentationGorgunRejectNoStoneEyes++; continue; }
+            // `MeduziUnderwaterBehavior` / `MeduziStoneEyesBehavior` 不是 prefab 上的组件：它们是
+            // `BehaviorSpeculator._serializedStateValues` 里的 `$type` 条目，只有该组件被反序列化
+            // （实例化 / Awake）之后才会出现在 `AttackBehaviors` 上。在**原始 prefab** 上查这两个
+            // 行为永远得到 null —— 实测窗口 build/i84-native-20261103 的 `noCrawl=1` 就是这个
+            // （257 条里唯一带全组件的候选在这里被挡掉）。这两项改由 Spawn 之后在活体上判定
+            // （见下面的 `bossPresentationGorgunHasUnderwater` / `HasStone`），仓库里其它 Boss
+            // 夹具（Beholster/Highpriest）同样是从活体读行为。discovery 只负责认 prefab。
             candidates.Add(new KeyValuePair<string, AIActor>(entry.name, prefab));
             if (bossPresentationGorgunScan.Count < 32)
                 bossPresentationGorgunScan.Add("entry=" + entry.name + " prefab=" + prefab.name
