@@ -170,6 +170,25 @@ dragun-intro apply threw: Dragun material or layer ambiguous: collection=VFX_Ene
 这需要改 `TryApplyDragunIntroFrame` 的失败语义（是整帧拒还是逐部件拒），是一次行为变更，
 必须先有独立的取舍与取证，本票不动它。
 
+### 2026-11-02 复核：真正失败点在资源构造期，不在 Apply
+
+按当前源码重读后修正上段的一个细节：`DragunIntroVisual.Apply` **本来就**先把所有部件解析完
+（`EtgMultiplayerDragunIntroVisual.cs:71-79`，注释写明 screen 最后应用、丢一个精灵不该留下半应用的灯光），
+所以“整帧拒”并不是 `Apply` 内的顺序问题。实际抛出发生在更早的 `DragunIntroResources` 构造期：
+
+- `EtgMultiplayerDragunIntroResources.cs:76-77`（`AddRoot`）：效果精灵不是 `tk2dSprite` 即抛
+  `Dragun effect sprite type is not represented`；
+- 同文件 `:101/:104/:106/:109/:113`：粒子非纯视觉、无授权名、容量 1024、键 0、粒子资源歧义。
+
+因此 `stream.View` 根本建不起来（`EtgMultiplayerDragunIntroTransport.cs:183-190` 的
+`new DragunIntroResources(prefab)` 抛 `InvalidOperationException`），`Apply` 一次都不会跑，
+同帧 screen 记录必然全丢。这些抛出是**刻意的资源契约**（不让未审查资源变成表现层），
+放宽它们会把未经审查的对象带进渲染路径，风险高于收益。
+
+所以正确方向不是放宽 `Resolve`，而是让 screen 记录**不依赖精灵资源构造成功**
+（例如 screen 走独立的、无资源解析的应用路径）。这是结构性改动，需要独立设计与取舍，
+本轮不动；结论待独立反驳核验确认后再定级。
+
 ## 清理
 
 | 分段 | 清理前 | 清理后 | 删除 |
