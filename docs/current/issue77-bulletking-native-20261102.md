@@ -74,3 +74,16 @@ A 端 29 项全部是 STRICT 同窗/同轮直读（原生调用点钩子 + 同�
 1. 客机探针：在 `bossFrames` 被清空前把 `client.*` 需要的事实采样下来（或改读产品自己的
    `bossRx`/`bossChildren` 常驻计数），再跑一次双端。
 2. `#332` 逐 Boss 六维仍按原判据，本票只收 #77。
+
+## 清理
+
+12 轮中间产物（r2–r12 运行目录 + 对应 compile 目录）已删，1.9 GB → 181 MB。
+
+保留：
+
+- `build/real-play-20261102-bulletking-r13/`（117 MB）：最终候选完整双端原生目录，可复查原始日志；
+- `build/compile-20261102-bulletking-r13/`（64 MB）：同一候选的离线编译产物；
+- `build/issue77-final/`（25 KB）：轻量结果——A/B 事件表、A 全绿 29 项检查、B 失败项、
+  B 产品侧 `BK-show`/`BK-takeover` 原文。
+
+`local/` 未改动，不涉及 `tools/prune_local.ps1`。
