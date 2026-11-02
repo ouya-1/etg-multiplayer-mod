@@ -196,8 +196,17 @@ public class Pixelator
 namespace Dungeonator
 {
     public class RoomHandler { public CellArea area; }
-    public class CellArea { public RuntimePrototypeRoomData runtimePrototypeData; }
-    public class RuntimePrototypeRoomData { public bool usesCustomAmbient; }
+    public class CellArea { public RuntimePrototypeRoomData runtimePrototypeData; public bool IsProceduralRoom; }
+}
+// The real `RuntimePrototypeRoomData` lives in the GLOBAL namespace (decompiled/RuntimePrototypeRoomData.cs:4),
+// not in Dungeonator. Keep the stub where the product type actually is, or the sliced source binds to a
+// namespace that does not exist in the game assembly.
+public class RuntimePrototypeRoomData
+{
+    public bool usesCustomAmbient;
+    // #318/room-customAmbient: the client mirrors the host's authored ambient into its own prototype
+    // so the native HandleCurrentRoomExtraData keeps lerping from this end.
+    public UnityEngine.Color customAmbient;
 }
 
 public static class DragunIntroSamplerVisualTests
@@ -394,6 +403,33 @@ public static class DragunIntroSamplerVisualTests
             DragunIntroWire.Encode(plain, WireProtocol.Revision)[0], WireProtocol.Revision));
         Check(Math.Abs(RenderSettings.ambientLight.r - .5f) < 1e-4f, "window close restores the client ambient");
         Check(Math.Abs(Pixelator.Instance.fade - 1f) < 1e-4f, "window close restores the client fade");
+
+        // #318/room-customAmbient: the host sets usesCustomAmbient/customAmbient on ITS room
+        // prototype inside DragunCracktonMap.HandleAmbient; a replica never runs that coroutine, so
+        // the client's copy keeps the pre-fight values and the native HandleCurrentRoomExtraData has
+        // nothing to lerp toward. The sampler carries the flag in the ambient part's Angle and the
+        // authoritative colour in X/Y/Z; the client mirrors both into its own prototype.
+        var room = new Dungeonator.RoomHandler { area = new Dungeonator.CellArea {
+            runtimePrototypeData = new RuntimePrototypeRoomData { usesCustomAmbient = false,
+                customAmbient = new Color(.1f, .1f, .1f, 1f) } } };
+        // The sampler reads the flag off the AUTHORITY's own prototype, so the host side has to
+        // report it true for the record to carry Angle=1.
+        actor.ParentRoom = new Dungeonator.RoomHandler { area = new Dungeonator.CellArea {
+            runtimePrototypeData = new RuntimePrototypeRoomData { usesCustomAmbient = true } } };
+        var roomAmbient = new DragunIntroVisual(7, resources) { CurrentRoom = room };
+        controller.IsNearDeath = true;
+        RenderSettings.ambientLight = new Color(.9f, .9f, .9f, 1f);
+        roomAmbient.Apply(new DragunIntroWire.Assembler(7).Accept(
+            DragunIntroWire.Encode(sampler.Sample(7, resources.LiveRoots(), false,
+                sampler.SampleScreen(actor)), WireProtocol.Revision)[0], WireProtocol.Revision));
+        Check(room.area.runtimePrototypeData.usesCustomAmbient,
+            "client mirrors the host's usesCustomAmbient so the native lerp has a target");
+        Check(Math.Abs(room.area.runtimePrototypeData.customAmbient.r - .9f) < 1e-4f,
+            "client mirrors the host's customAmbient colour");
+        roomAmbient.Dispose();
+        Check(!room.area.runtimePrototypeData.usesCustomAmbient
+            && Math.Abs(room.area.runtimePrototypeData.customAmbient.r - .1f) < 1e-4f,
+            "dispose restores the client's own room prototype values");
 
         // A peer that cannot build the authored resource set still applies the host's screen
         // state: Ambient/Fade are snapshots, not resources. One unrepresented sprite must not

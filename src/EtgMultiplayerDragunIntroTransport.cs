@@ -187,6 +187,9 @@ namespace EtgMultiplayer
                 try { resources = new DragunIntroResources(prefab); }
                 catch (InvalidOperationException) { dragunIntroApplyResourceMissing++; }
                 stream.View = new DragunIntroVisual(stream.Frame.Enemy, resources);
+                // #318/room-customAmbient: the visual owns no actor, and the native consumer of
+                // `usesCustomAmbient` reads the per-room prototype, so the room comes from here.
+                stream.View.CurrentRoom = stream.Room;
                 // #92 G1: the authoritative 0xAF death view owns Pixelator during the death
                 // sequence; the near-death lane yields instead of fighting it for the fade.
                 stream.View.YieldToDeathView = delegate { return bossDeathView != null; };

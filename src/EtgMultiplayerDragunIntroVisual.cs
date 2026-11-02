@@ -39,6 +39,16 @@ namespace EtgMultiplayer
         // the client's own values back even if the window ended mid-flash.
         private bool screenAmbientApplied;
         private Color screenSavedAmbient;
+        // #318/room-customAmbient: the host sets `usesCustomAmbient`/`customAmbient` on ITS OWN
+        // room prototype in `DragunCracktonMap.HandleAmbient`; a replica never runs that coroutine,
+        // so the client's copy still holds the pre-fight values.  The sampler already carries the
+        // flag (the ambient part's `Angle`), and the colour it carries is the authoritative
+        // post-lerp target.  Writing both back into the client's own prototype lets the NATIVE
+        // `PlayerController.HandleCurrentRoomExtraData` keep lerping from this end with no second
+        // interpolation written by this mod.
+        private bool roomAmbientApplied;
+        private bool roomAmbientSavedUses;
+        private Color roomAmbientSavedColor;
         private bool screenFadeApplied;
         private float screenSavedFade = 1f;
         private Color screenSavedFadeColor = Color.white;
@@ -121,6 +131,7 @@ namespace EtgMultiplayer
             // of leaving it on the last sampled flash/ambient value.
             if (!sawAmbient) RestoreScreenAmbient();
             if (!sawFade) RestoreScreenFade();
+            if (frame.Ended) RestoreRoomCustomAmbient();
             sequence = frame.Sequence;
         }
 
@@ -132,6 +143,43 @@ namespace EtgMultiplayer
                 screenAmbientApplied = true;
             }
             RenderSettings.ambientLight = new Color(part.X, part.Y, part.Z);
+            // `Angle` is not an angle on this record: the sampler writes 1 there when the host's
+            // room prototype has `usesCustomAmbient`. Mirror it (see the field comment above).
+            if (part.Angle > 0.5f) ApplyRoomCustomAmbient(new Color(part.X, part.Y, part.Z));
+        }
+
+        private void ApplyRoomCustomAmbient(Color target)
+        {
+            if (currentRoom == null || currentRoom.area == null || currentRoom.area.IsProceduralRoom
+                || currentRoom.area.runtimePrototypeData == null) return;
+            RuntimePrototypeRoomData data = currentRoom.area.runtimePrototypeData;
+            if (!roomAmbientApplied)
+            {
+                roomAmbientApplied = true;
+                roomAmbientSavedUses = data.usesCustomAmbient;
+                roomAmbientSavedColor = data.customAmbient;
+            }
+            data.usesCustomAmbient = true;
+            data.customAmbient = target;
+        }
+
+        // Set by the transport, which resolves the replica's room from the local player. The visual
+        // owns no actor, and the native consumer reads this per-room structure, not a global.
+        public Dungeonator.RoomHandler CurrentRoom
+        {
+            get { return currentRoom; }
+            set { currentRoom = value; }
+        }
+        private Dungeonator.RoomHandler currentRoom;
+
+        private void RestoreRoomCustomAmbient()
+        {
+            if (!roomAmbientApplied) return;
+            roomAmbientApplied = false;
+            if (currentRoom == null || currentRoom.area == null
+                || currentRoom.area.runtimePrototypeData == null) return;
+            currentRoom.area.runtimePrototypeData.usesCustomAmbient = roomAmbientSavedUses;
+            currentRoom.area.runtimePrototypeData.customAmbient = roomAmbientSavedColor;
         }
 
         private void ApplyScreenFade(DragunIntroWire.Part part)
@@ -333,6 +381,7 @@ namespace EtgMultiplayer
             disposed = true;
             RestoreScreenAmbient();
             RestoreScreenFade();
+            RestoreRoomCustomAmbient();
             foreach (SpriteView view in sprites.Values) DestroySprite(view);
             foreach (Effect effect in effects.Values) DisposeEffect(effect);
             sprites.Clear();
