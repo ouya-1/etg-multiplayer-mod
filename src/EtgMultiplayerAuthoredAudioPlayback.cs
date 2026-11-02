@@ -43,6 +43,21 @@ namespace EtgMultiplayer
         private byte[] authoredAudioPlaybackHeldPacket;
         private bool authoredAudioPlaybackBusy, authoredAudioPlaybackCleaning;
         private long authoredAudioPlaybackFailures;
+        // #318 原生取证开关（默认关）：见 AuthoredAudioPlaybackPostEvent。
+        private static int authoredAudioTraceMode = -1;
+        private int authoredAudioTraceLines;
+
+        private static bool AuthoredAudioTraceAll()
+        {
+            if (authoredAudioTraceMode < 0)
+            {
+                string value = null;
+                try { value = Environment.GetEnvironmentVariable("ETGM_AUDIO_TRACE"); }
+                catch (Exception) { value = null; }
+                authoredAudioTraceMode = value == "1" ? 1 : 0;
+            }
+            return authoredAudioTraceMode == 1;
+        }
         private int authoredAudioPlaybackHeld;
         private ulong authoredAudioPlaybackRetrySequence;
         private int authoredAudioPlaybackRetryCount;
@@ -75,6 +90,15 @@ namespace EtgMultiplayer
             AuthoredAudioBeginNativePlayback();
             try { AkSoundEngine.PostEvent(eventName, target); }
             finally { AuthoredAudioEndNativePlayback(); }
+            // #318 原生取证：`ETGM_AUDIO_TRACE=1` 时把客机**真正发出去**的每一条 authored 事件打一行
+            // （主机 `dragun thunder captured` 那条的对面）。默认关闭，只读，不改任何播放行为。
+            if (AuthoredAudioTraceAll())
+            {
+                authoredAudioTraceLines++;
+                if (authoredAudioTraceLines <= 4096)
+                    LogBoth("[audio] client post name=" + eventName + " target=" + target.name
+                        + " tc=" + unchecked((uint)Environment.TickCount));
+            }
             return true;
         }
 

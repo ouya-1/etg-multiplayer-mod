@@ -113,7 +113,8 @@ namespace EtgMultiplayer
                 MethodInfo log = typeof(EtgMultiplayerPlugin).GetMethod("LogBoth",
                     BindingFlags.Instance | BindingFlags.NonPublic, null, new Type[] { typeof(string) }, null);
                 if (log != null) log.Invoke(this, new object[] { "dragun thunder captured id=" + owner.id
-                    + " captured=" + dragunThunderCaptured });
+                    + " captured=" + dragunThunderCaptured
+                    + " tc=" + unchecked((uint)Environment.TickCount) });
             }
             catch (Exception) { }
         }
