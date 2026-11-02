@@ -139,3 +139,50 @@ B: 02:32:49 / 02:32:59 同上（不再增长，因为该具静态驻留）
 
 要继续推进需要的是：一个能读「同一时刻主机/客机粒子与身体的相对位置差」的原生量具，
 先证明修前确实有偏差，再决定是否打开。本轮没做这个量具。
+
+## #182 本轮尝试：撤掉了"打开控制器"的改动（2026-11-03）
+
+上一轮把 #182 停在「缺一个能读同一时刻主机/客机粒子与身体相对位置差的量具」。本轮试着
+直接补上产品改动，结果是**撤掉**，理由记在这里。
+
+### 静态事实（本轮用 UnityPy 重新确认）
+
+`PowderSkull` 的 `vfx_particles` 节点：
+
+```
+[ParticleSystem]                    moveWithTransform=1  playOnAwake=1  looping=1  prewarm=1
+[PowderSkullParticleController]     VelocityFraction=0.9  ParentAnimator={0,0}  RotationChild={0,0}
+```
+
+`ParentAnimator` / `RotationChild` 两个引用都是空的，所以
+`PowderSkullParticleController.LateUpdate`（`decompiled/PowderSkullParticleController.cs:35-52`）
+只剩「把这一帧的位移 × 0.9 加到已有粒子上」那一段；朝向分支不执行。
+
+全 bundle 里带这个组件的只有 4 处：2 个 PowderSkull 皮肤 + 2 个 Cannonbalrog 烟雾节点。
+Cannonbalrog 那两处走自己的采样/重放通道（`src/EtgMultiplayerCannonbalrogSmoke*.cs`），
+不依赖复制体的组件开关。
+
+### 试过什么
+
+在 `src/EtgMultiplayerMod.cs` 的复制体 MonoBehaviour 禁用循环里给
+`PowderSkullParticleController` 加一条豁免（与 `PlayParticleSystemDuringBossIntro` /
+`AdditionalBraveLight` / `tk2dSpriteAttachPoint` 同形式），让客机上这个控制器保持开启。
+
+### 为什么撤销
+
+**没有可判定的验证路径。** 跑了一个原生窗口（`build/goal-20261103-i182r1`，
+`status=PASS`，PowderSkull 正常生成并自然死亡 `dead=1`），但那份读数是"这具敌人能正常
+生灭"，不是"粒子有没有跟上身体"——夹具里没有任何「粒子相对身体的偏移」量具。改动前后
+窗口读数不会有任何区别，也就无法证明改动是对的。
+
+按项目规则「严禁为『理论上更稳』私自膨胀代码」，这个改动已全部撤回，
+`src/` 回到提交 `acafc0a0` 的状态，没有新增任何未经验证的行为。
+
+### 要继续推进需要什么
+
+一个**粒子位置量具**：在两端同一帧读 `vfx_particles` 上 `ParticleSystem` 里若干粒子的
+世界坐标，与该具身体的世界坐标求相对位移，比较两端的相对位移序列。有了它才能回答
+「客机粒子是不是没跟上」以及改动之后的差值有没有变小。
+
+本轮的窗口输出已按逐轮清理删除，只留
+`docs/current/issue182-powderskull-window-20261103.json`（窗口状态与名单生灭两行）。
