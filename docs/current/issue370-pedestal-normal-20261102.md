@@ -1,0 +1,52 @@
+# #370 基座拟态普通枪击终局
+
+更新：2026-11-02。#370仍为 **5/11（本轮 +0）**；本专题只承接#154基座拟态的正常死亡子范围，不替代合法零号专项或整个总票。
+
+## 基线与原判据
+
+- 开场本地与origin/main均为`9bcf77ad`，产品源码检查点`c657728c`及其有限验收保留；已读实时开放票、里程碑、五张优先总票与#154的全部正文/评论。
+- #154主体为`796a7ed4ad804984859088fc91672c7f`（PedestalMimic）。根身体0x10不代子物体：独立shadow子动画/两个death debris launcher仍按clip一致、帧差≤2、30帧或500ms判；SpawnShardsOnDeath两簇数量为`(3,5)+(2,3)=[5,8]`。
+- 原数量卡为`build/goal-20261030/370-shard-cards.json`；子节点数据为`tests/fixtures/enemy-roster/child-inventory-369.json`。它们仍是输入，不因结束本轮清理而删。
+
+## 限定实现
+
+只改测试，不改src、协议、正式插件、资源或存档配置：
+
+1. `tests/RealPlayEnemyRoster.cs`：新增名单`shoot`模式，入口按条目存bool；普通路径驻留后先只读绑定同具wire id，再复用既有CombatTick走路、瞄准、原生扳机，最长30秒。只以该具IsDead/OnPreDeath判死，不把对象消失当死；无正常死亡抛异常，由现役协程栈进入FAIL，不用强杀/擦除兜底。
+2. `tests/fixtures/enemy-roster/roster-370-pedestal-normal.tsv`：只列基座拟态，`dwell=6;shoot;death=debris;root;attach`。现役楼层夹具先装备原生Mask_Gun338；诊断血量100，普通模式跳过持续补血与强杀清场，原伤害/碰撞保留。默认旧名单路径不回头删除。
+3. `tests/test_enemy_roster_shoot.ps1`：把真实终局分支和现役RealPlayProbe协程栈切入CLR，检查无死失败/真实死亡完成两个控制。日志和父协程为显式形状桩，不模拟Unity计时、HealthHaver、扳机、碰撞或死亡副作用；不能代原生验收。
+
+候选在`.claude/worktrees/agent-a159ce8bafbf52056`，基于`9bcf77ad`，完整三交付路径已冻结。独立静态核验confirmed限定普通路径、一次解析与终局异常传播，并实读CLR两个控制日志；其余编译/回归只核checker回执，未重复审全部原stdout。三路径随后干净应用到功能分支，暂存安全检查通过，明确路径提交为`2c3ae1c2`。产品src未改变。下述原生窗使用该实际commit，未替换正式插件；正常Git同步另核。
+
+## 已结束检查（不改旧结果）
+
+| 候选 | 真实执行 | 独立静态结论与边界 |
+|---|---|---|
+| r1 | 固定10门均exit0：整插件385源/18引用/63资源，probe138源/155警告/0错误，noclip52、capture63/0、wire80 | 两处refuted：无死只yield break会恢复父协程写PASS；shoot解析两次。不接纳原候选，不把离线绿当原生通过 |
+| r2 | 两点最小修正后11门10过/1失败；新终局测试在切片前抛异常，CLR控制0执行 | 独立confirmed：正则结构12/16空格与实际16/20不符；只修新测试匹配，不归产品 |
+| r3 | 缩进修正后仍10过/1失败；生成C#的Stack<T>报CS0308，CLR控制0执行 | 编译失败原样保留；未以方向性using诊断当定论 |
+
+原始准确命令、每项exit和日志、各候选staged diff见`.claude/goal-20261102-d4/checks/offline-r1`至`offline-r4`。r4仅给新测试csc补显式System.dll引用后，固定11门实际全exit0；终局控制实际`NO-NATURAL-DEATH=FAIL/progressionPassed=False`、`NATURAL-DEATH=PASS/True`，2检查0失败。此前两个控制0执行的失败不改写。独立静态接纳仅confirmed上节限定路径与CLR证据；这些都只是CLR/CompileOnly，不记原生或整票通过。
+
+作者流程偏差单列：初始编辑实际47工具调用超过20额度；两点修正实际8调用超过5额度。checker另建了未批准的`offline-r3/_diag`并尝试清理被保护拒绝；此范围记BLOCKED，主会话不换方式删除或挪动。作者自查、额外方向性诊断不替代独立结果。
+
+## 已结束同机双端普通枪击窗口
+
+候选`2c3ae1c2`，独占输出`build/real-play-20261102-pedestal-normal-d4`。现役`run_real_play_probe.ps1`实际启动并驱动两端，Direct、seed892748981、单层；诊断血量100、原生Mask_Gun338，原伤害/碰撞保留。窗口exit0，两端入口PASS，owned进程均disposed，结束后核本轮输出无活跃消费者。存档豁免、`nativeIsolationVerified=false`不证明隔离；未永久部署/发行。
+
+- 同具绑定：首枪前已把actor `-117434`绑定wire60。OnPreDeath为frame9276/tc35979671；普通枪击17.88秒内自然死亡，54枪、终局采样32命中（父层最终33是另一测点），nativePreDeath=1。名单spawned1/killed1/erased0，无强杀或擦除兜底。
+- **碎片有限事实**：两簇5+2，共7条主机tx、7条客机rx/replay；全部7对同机时差0ms，数量落在资源卡[5,8]。OnPreDeath与首条tx同frame9276/tc35979671。不能把客机不同进程的frame号直接相减。
+- **独立shadow元数据**：目标`796a7ed4/60/0`、path=`shadow#0`，clip=`pedestal_shadow`，切换31ms；1444次帧比较最大差1、clipMismatch0，目标判PAIRED/PASS。这来自0xD2子动画，不是根身体0x10；generation0是代次，不是协议代号，也不是新增阻塞。全窗txRx最大47ms含其他目标，不归为本具专属指标。
+- **D3仍缺证**：两端产品/夹具/玩家日志无任何`[death-drop]`记录，capture/tx/rx/replay均0；没有两个launcher的原生Launch调用记录。主机根die@3采样到debris事件仅为根动画事实，不能代实际Launch、捕获或客机对应相位。`death=debris`只是观察事件名，不豁免D3。
+- **可见结果未验**：实际查看的A/B截图配对在死亡前；A枪击截图也在死亡前。没有配对死亡/碎片图，不把日志落地当本分支可见结果。stage报告的deathClip=attack/deadFrame=-1是其采样字段，不证明死亡剪辑未播或已完整重放。
+
+原有death-drop、death-stage、child三门分析器各一次/120000ms/exit0；前两门明确`productAcceptance=false`。准确命令、rawstdout/stderr和输出在`.claude/goal-20261102-d4/checks/native370-analysis-r1`；[轻量结果](issue370-pedestal-normal-20261102.json)只记实际边界。独立verifier在六件证据内确认上述同具/碎片/shadow元数据，未执行命令或另认证DLL绑定；两个launcher与可见碎片判unverifiable。原#154绑定两个launcher与可见碎片，不能用分析器绿或0/0把整项改勾；#370保5/11（+0）。编译/CLR、同机双端、正常难度、真实Steam、异地四端与全流程不互代。
+
+过程限制另记：main-applied终局门首次因checker预建输出目录exit1、控制0执行，删除空目录后该门重跑exit0；产品编译和原生各一次，首轮失败不抹掉。原生checker调用声明Sonnet，但其实际transcript的model/requestedModel是`sub2api/deepseek-v4.1-flash:max`，指定Sonnet5.5执行模型未认证；不据此推断其他代理模型，也不把角色分工说成完整模型流程合规。
+
+## 即时清理
+
+- r1/r2已退役用完的capture/wire生成切片与测试程序、probe编译副本、重复产品DLL；核了绝对路径、稳定祖先/无重解析点、当前所有者和无活跃消费者。
+- 保留各轮轻量results、准确argv、原始stdout/stderr、staged diff与编译rsp；输入退休后不承诺旧整套原样重放，不补记未运行检查通过。
+- 本窗结束后已退役r4重复产品DLL与main-applied终局门生成的cs/exe三文件；逐路径核祖先/无重解析点、当前所有者与无活跃消费者。保留当前native370-r1/product准确DLL/rsp、命令/原stdout/stderr/轻量分析与活跃D3问题的A/B原行/已看图。
+- 原生运行树的现役`prune_build_runtime.ps1`仍要求已取消的SHA256/逐字节/回收统计，记BLOCKED，未调用或换删法。r3 `_diag`已有保护拒绝仍BLOCKED；含385份tracked local输入的整个编辑worktree不通过git删除绕现役prune。未动local、正式插件、游戏资源、存档配置或.codegraph；不统计回收字节，旧完整回放不保证可用。

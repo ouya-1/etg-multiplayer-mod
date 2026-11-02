@@ -1,0 +1,118 @@
+{
+  "schema": 1,
+  "date": "2026-11-02",
+  "issue": 370,
+  "subitem": 154,
+  "candidateCommit": "2c3ae1c2979e7e9defb92283ae699d9ae884f359",
+  "baselineCommit": "9bcf77ad8bca76babbfdfd99ab84140dd598a2c4",
+  "productSourceChanged": false,
+  "progress": { "checked": 5, "total": 11, "added": 0 },
+  "productAcceptance": false,
+  "status": "partial",
+  "run": "build/real-play-20261102-pedestal-normal-d4",
+  "native": {
+    "entryExitCode": 0,
+    "entryStatus": "PASS",
+    "roles": 2,
+    "network": "Direct",
+    "seed": 892748981,
+    "diagnosticMaxHealth": 100,
+    "gunId": 338,
+    "guid": "796a7ed4ad804984859088fc91672c7f",
+    "actorInstance": -117434,
+    "wireId": 60,
+    "ownerBoundBeforeFirstShot": true,
+    "preDeathFrame": 9276,
+    "preDeathTick": 35979671,
+    "shootElapsedSeconds": 17.88,
+    "shots": 54,
+    "hitsAtShootEnd": 32,
+    "hitsAtFloorEnd": 33,
+    "naturalPreDeathObserved": true,
+    "spawned": 1,
+    "killed": 1,
+    "erased": 0,
+    "ownedProcessesDisposed": true,
+    "finalizationFailures": [],
+    "nativeIsolationVerified": false,
+    "normalDifficultyAccepted": false
+  },
+  "shards": {
+    "hostTx": 7,
+    "clientRx": 7,
+    "clientReplay": 7,
+    "pairs": 7,
+    "clusters": [5, 2],
+    "cardRange": [5, 8],
+    "pairedDelayMaxMs": 0,
+    "preDeathToFirstClientRecordMs": 0,
+    "metadataVerdict": "confirmed",
+    "visibleResultVerdict": "unverifiable"
+  },
+  "child": {
+    "target": "796a7ed4/60/0",
+    "path": "shadow#0",
+    "clip": "pedestal_shadow",
+    "generation": 0,
+    "switchDelayMs": 31,
+    "frameComparisons": 1444,
+    "maxFrameDifference": 1,
+    "clipMismatch": 0,
+    "metadataVerdict": "confirmed",
+    "generationIsRootProtocolIdentifier": false
+  },
+  "deathDebris": {
+    "hostCaptured": 0,
+    "hostTx": 0,
+    "clientRx": 0,
+    "clientReplay": 0,
+    "nativeLauncherCallsObserved": false,
+    "twoLauncherPhaseVerdict": "unverifiable",
+    "zeroRecordsProveNoNativeLaunch": false,
+    "rootEventSampleIsLauncherEvidence": false
+  },
+  "checks": {
+    "offlineR1": "10/10 exit0; source acceptance refuted by two fixture defects",
+    "offlineR2": "10/11 exit0; terminal extraction failed, controls not executed",
+    "offlineR3": "10/11 exit0; missing System.dll caused CS0308, controls not executed",
+    "offlineR4": "11/11 exit0; terminal controls 2/0; scoped static acceptance confirmed",
+    "mainAppliedTerminalFirstAttempt": "exit1 fresh-output violation; controls not executed",
+    "mainAppliedTerminalRetry": "exit0; prior failure retained",
+    "nativeBuildAndGameRuns": "one product compilation and one native window",
+    "analysis": [
+      { "command": "python -I -B -X utf8 tests/analyze_enemy_death_drop_trace.py build/real-play-20261102-pedestal-normal-d4 --roster tests/fixtures/enemy-roster/roster-370-pedestal-normal.tsv --cards build/goal-20261030/370-shard-cards.json --out .claude/goal-20261102-d4/checks/native370-analysis-r1/death-drop.json", "timeoutMs": 120000, "exitCode": 0, "result": "passed", "productAcceptance": false },
+      { "command": "python -I -B -X utf8 tests/analyze_enemy_death_stage.py build/real-play-20261102-pedestal-normal-d4 --roster tests/fixtures/enemy-roster/roster-370-pedestal-normal.tsv --cards build/goal-20261030/370-shard-cards.json --out .claude/goal-20261102-d4/checks/native370-analysis-r1/death-stage.json", "timeoutMs": 120000, "exitCode": 0, "result": "passed", "productAcceptance": false },
+      { "command": "python -I -B -X utf8 tools/enemy_child_analyze.py build/real-play-20261102-pedestal-normal-d4/A/BepInEx/LogOutput.log build/real-play-20261102-pedestal-normal-d4/B/BepInEx/LogOutput.log tests/fixtures/enemy-roster/child-inventory-369.json .claude/goal-20261102-d4/checks/native370-analysis-r1/child build/real-play-20261102-pedestal-normal-d4/A/realplay.log", "timeoutMs": 120000, "exitCode": 0, "result": "target PAIRED/PASS" }
+    ],
+    "analysisEvidenceRoot": ".claude/goal-20261102-d4/checks/native370-analysis-r1",
+    "nativeExecutionEvidenceRoot": ".claude/goal-20261102-d4/checks/native370-r1",
+    "independentStaticVerifier": "verify370-native-boundary-r1: limited metadata confirmed, full #154 acceptance unverifiable; six evidence files, no commands executed",
+    "executionModelLimitation": "native370-pedestal-r1 requested sonnet but transcript model/requestedModel are sub2api/deepseek-v4.1-flash:max; required Sonnet 5.5 model identity not certified"
+  },
+  "remainingOriginalCriteria": [
+    "Both death debris launchers: actual native invocation and paired phase/visible result",
+    "Client death shard clusters: visible quantity and timing within original 30 frames or 500ms",
+    "No new condition for generation changes, unrelated variants or normal-difficulty/full-run acceptance"
+  ],
+  "cleanup": {
+    "removed": [
+      ".claude/goal-20261102-d4/checks/offline-r4/product/EtgMultiplayerMod.dll",
+      ".claude/goal-20261102-d4/checks/native370-r1/terminal/EnemyRosterShootTests.exe",
+      ".claude/goal-20261102-d4/checks/native370-r1/terminal/EnemyRosterShootTests.cs"
+    ],
+    "retained": [
+      "Current native370-r1/product/EtgMultiplayerMod.dll and compilation rsp",
+      "Command/result/stdout/stderr evidence and active D3 A/B raw lines and viewed images",
+      "Current source, shard cards and child inventory inputs"
+    ],
+    "blocked": [
+      "Native runtime copies: current prune_build_runtime.ps1 still requires canceled SHA256/byte identity and recovery statistics; not invoked or bypassed",
+      "offline-r3/_diag: prior protection rejection remains, no alternative deletion",
+      "Editor worktree containing protected tracked local inputs: not removed through Git"
+    ],
+    "legacyExactReplayGuaranteed": false
+  },
+  "permanentDeployment": false,
+  "releasePublished": false,
+  "synchronization": "Record final local/origin commit in normal Git delivery; no sync claim at evidence creation"
+}
