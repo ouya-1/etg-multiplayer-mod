@@ -1289,7 +1289,17 @@ public sealed partial class RealPlayProbe
         }
         Vector3 mean = sum / count;
         Vector3 body = actor.transform.position;
-        return " particles=" + count + " ps=" + id + " world=" + (world ? 1 : 0)
+        // #182：豁免是否真的生效。`PowderSkullParticleController` 是那套粒子跟随身体的唯一来源，
+        // 复制体禁用循环里给它放了行，这里读它自己的 enabled —— 没有这个字段，
+        // pdx 的改善就无法与「组件到底开没开」对上号。
+        int pc = -1;
+        try
+        {
+            PowderSkullParticleController controller = actor.GetComponentInChildren<PowderSkullParticleController>();
+            if (controller != null) pc = controller.enabled ? 1 : 0;
+        }
+        catch (Exception) { }
+        return " particles=" + count + " ps=" + id + " world=" + (world ? 1 : 0) + " pc=" + pc
             + " pdx=" + (mean.x - body.x).ToString("0.000", CultureInfo.InvariantCulture)
             + " pdy=" + (mean.y - body.y).ToString("0.000", CultureInfo.InvariantCulture);
     }

@@ -2769,6 +2769,14 @@ namespace EtgMultiplayer
                 // 旧挂点上（实测 GunNut slam：主机相对根 3.25,0.81 / 1.63,2.06 / 2.31,3.13，客机恒为 1.69,1.06）。
                 // 它只摆变换、开关挂点粒子的发射，不跑 AI，也不发动画事件。
                 if (mb is tk2dSpriteAttachPoint) continue;
+                // #182：`PowderSkullParticleController.LateUpdate` 把「这一帧的身体位移 × VelocityFraction」
+                // 加到已有粒子上（decompiled/PowderSkullParticleController.cs:35-52）。粒子系统是
+                // `simulationSpace=World` + `moveWithTransform=1`，在世界空间里它**不会**跟着身体走，
+                // 所以这个控制器是那套 vfx_particles 跟随身体的唯一来源；关掉它 ⇒ 客机粒子留在原地。
+                // 实测（窗口 goal-20261103-i182move，身体位移 10.46 单位）：主机 pdx p5..p95 = 1.005..1.342，
+                // 客机 = -1.274..2.681，抖动幅度是主机的 10 倍。
+                // 它只挪粒子位置，不发射、不清除、不跑 AI、不发动画事件（`:35-52` 全文）。
+                if (mb is PowderSkullParticleController) continue;
                 mb.enabled = false;
             }
             // 放在组件循环**之后**：计数在循环里累加，放在前面永远是 0（本轮踩过一次）。
