@@ -1309,7 +1309,33 @@ public sealed partial class RealPlayProbe
         return " particles=" + count + " ps=" + id + " world=" + (world ? 1 : 0) + " pc=" + pc
             + " vf=" + (float.IsNaN(pcFraction) ? "-" : pcFraction.ToString("0.00", CultureInfo.InvariantCulture))
             + " pdx=" + (mean.x - body.x).ToString("0.000", CultureInfo.InvariantCulture)
-            + " pdy=" + (mean.y - body.y).ToString("0.000", CultureInfo.InvariantCulture);
+            + " pdy=" + (mean.y - body.y).ToString("0.000", CultureInfo.InvariantCulture)
+            + EnemyRosterPlayoutDelay(actor);
+    }
+
+    // #182：客机的远端身体走播放缓冲（`PlayoutClock`，MinDelay 60 ms / MaxDelay 300 ms），
+    // 主机没有这一层。所以两端的身体位置**本来就差一个「速度 × 延迟」**。
+    // 量粒子偏移时若不把这一项记下来，会把正常的缓冲滞后误读成「粒子没跟身体」。
+    // 只读：反射取该敌人 state 上的 playoutClock.Delay（秒），主机侧没有 state 时记 "-"。
+    private string EnemyRosterPlayoutDelay(AIActor actor)
+    {
+        if (role != "B" || actor == null) return "";
+        try
+        {
+            IDictionary states = Field<IDictionary>("enemyStates");
+            if (states == null) return "";
+            foreach (DictionaryEntry entry in states)
+            {
+                if (entry.Value == null) continue;
+                if (Member<AIActor>(entry.Value, "actor") != actor) continue;
+                object clock = Member<object>(entry.Value, "playoutClock");
+                if (clock == null) return "";
+                float delay = Member<float>(clock, "Delay");
+                return " po=" + Mathf.RoundToInt(delay * 1000f);
+            }
+        }
+        catch (Exception) { }
+        return "";
     }
 
     private void EnemyRosterRootLifePoll()
