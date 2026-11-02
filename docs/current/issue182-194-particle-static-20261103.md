@@ -76,3 +76,46 @@ public static bool IsRegisteredGuid(string guid)
 - 「客机看不到火星 / 粒子不跟位移」在修前**没有**原生窗读数（该行日志此前不存在）；
   修后的原生窗见下一节。
 - `PowderSkull_Head` 连粒子组件都没有，本票在它身上没有可修的粒子层缺口。
+
+## 原生双端窗（2026-11-03）
+
+候选 `build/EtgMultiplayerMod.dll` SHA256 `17CA18B0212F21…`，两端副本字节相同（同一 sha）。
+
+| 窗口 | 名单 | 结果 |
+|---|---|---|
+| `build/goal-20261103-i194` | `roster-194-dynamite`（两具） | 0xC6 汇总行**一行都没有**（见上「取证出口」），无法判定 |
+| `build/goal-20261103-i194b` | 同上，dwell=20 | 修好门限后出现汇总行：主机 `sent=34→72`，客机 `rx=22 applied=22 clipResolved=11 sparkToggles=1` |
+| `build/goal-20261103-i194c` | `roster-194-dynam80`（只放 DynaM80） | 主机 `sent=40`；客机只有 1 行且 rx=0 —— 汇总行当时挂在收包处，这具之后没有新包就再也不打 |
+| **`build/goal-20261103-i194d`** | `roster-194-dynam80` | **判据窗**：见下 |
+
+`194d`（`-Floors 1 -Seconds 160`，`ETGM_PROBE_ENEMY_ROSTER_DWELL=25`）读数：
+
+```
+A: 02:32:36 ENEMY-CHILD-POSE sent=30 …
+A: 02:32:47 ENEMY-CHILD-POSE sent=40 …      (之后稳定 40)
+B: 02:32:39 ENEMY-CHILD-POSE sent=0 rx=24 applied=24 invalid=0 stale=0 drops=0
+                             missing=0 clipResolved=12 clipUnresolved=0
+                             animatorEnabled=1 sparkToggles=1
+B: 02:32:49 / 02:32:59 同上（不再增长，因为该具静态驻留）
+```
+
+窗口级 `status=NATIVE_OBSERVED_REVIEW_REQUIRED`、`failure=None`、`remainingGamePids=[]`。
+两端的 `[enemy-child] table guid=5f15093e slots=0 excluded=dedicated` 与
+`guid=c0260c28 …excluded=dedicated` 确认二者已被 0xD2 排除、只走 0xC6。
+
+## 判据与边界
+
+#194 的关闭条件是「本票 focus 层没有候选接线缺口，没有独立待修项」。
+本轮把查到的两处补上后又实测：
+
+- `spark` 半条此前**完全没有通道**（0xD2 只认 `tk2dSpriteAnimator`，`SimpleSparksDoer` 不是），
+  现在走 0xC6，客机 `sparkToggles=1` 说明本端真的切换过 `SimpleSparksDoer.enabled`；
+- `vfx` 半条从 0xD2 挪到 0xC6，避免两条通道各按自己的 seq 驱动同一个动画器。
+
+**未验收的部分（如实保留）**：
+
+- 「客机上真的看得见火星/粒子」没有像素验收。`sparkToggles=1` 只证明本端把发射器打开了；
+  `SimpleSparksDoer.Update` 之后的 `GlobalSparksDoer.DoRandomParticleBurst` 是全局粒子，
+  不做逐帧遥测。
+- `PowderSkull` 族的 `PowderSkullParticleController`（客机上被禁用 ⇒ 粒子不跟位移）
+  **本轮未修**，见下节。

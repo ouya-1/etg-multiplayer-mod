@@ -3192,6 +3192,8 @@ namespace EtgMultiplayer
                 TickEnemyVfx();
                 // #369：子动画器记录在实体到达前先排队（1.5s 寿命，按 id+槽位只留最新）。
                 TickEnemyChildAnimatorClient();
+                // #194：炸药族子相位（0xC6）客机侧的 10 s 汇总 + 视图表修剪。
+                TickEnemyChildPoseClient();
                 // #370：死亡附属物记录在身体到达前先排队（6s 寿命，逐条按到达顺序重放）。
                 TickEnemyDeathDrop();
                 // #371：客机形态计数器的读出行（变化才打，与夹具同时标）。

@@ -256,13 +256,6 @@ namespace EtgMultiplayer
         private void HandleEnemyChildPose(byte[] data)
         {
             if (!IsClient) return;
-            // 客机侧同样按 10 s 墙钟输出汇总：此前该行只在主机分支里打，客机 rx/applied
-            // 在原生日志里没有任何出口，只能靠专用夹具反射读字段。
-            if (Time.unscaledTime >= enemyChildPoseLogAt)
-            {
-                enemyChildPoseLogAt = Time.unscaledTime + EnemyChildPoseLogSeconds;
-                LogEnemyChildPose();
-            }
             if (!EnemyChildPoseWire.Validate(data, ProtocolRevision))
             {
                 childPoseInvalid++;
@@ -405,6 +398,19 @@ namespace EtgMultiplayer
             localPosition.x = EnemyChildPoseWire.DequantizePosition(record.x);
             localPosition.y = EnemyChildPoseWire.DequantizePosition(record.y);
             child.localPosition = localPosition;
+        }
+
+        // 客机：每帧推进一次（汇总行挂在这里而不是收包处 —— 记录是"变化即发"，一具敌人
+        // 安静下来就没有新包，收包处的门会一直不打）。
+        private void TickEnemyChildPoseClient()
+        {
+            if (!IsClient) return;
+            if (Time.unscaledTime >= enemyChildPoseLogAt)
+            {
+                enemyChildPoseLogAt = Time.unscaledTime + EnemyChildPoseLogSeconds;
+                LogEnemyChildPose();
+            }
+            PruneEnemyChildPoseViews();
         }
 
         // 实体退场/复用后视图与已应用表就没有意义了：只在表显著大于当前敌人数时扫一次。
