@@ -131,6 +131,9 @@ public sealed partial class RealPlayProbe
     // UI 只读 `GameUIRoot` 的 Boss 卡与血条可见性；音乐只读 `DungeonFloorMusicController`
     // 的 `MusicOverridden`，两者都不调用任何产品方法。
     private bool bossPresentationGorgunIntroCardSeen, bossPresentationGorgunHealthBarSeen;
+    private bool bossPresentationGorgunInputOverrideSeen, bossPresentationGorgunPreventPausingSeen;
+    private bool bossPresentationGorgunFightBarSeen;
+    private int bossPresentationGorgunFightBarFrames;
     private bool bossPresentationGorgunMusicStarted, bossPresentationGorgunMusicStopped;
     private string bossPresentationGorgunMusicTrackSeen = "-";
     private int bossPresentationGorgunMusicStartFrame = -1, bossPresentationGorgunMusicStopFrame = -1;
@@ -680,6 +683,23 @@ public sealed partial class RealPlayProbe
         else if (bossPresentationGorgunStage == "crawl") BossPresentationGorgunSampleCrawl();
         else if (bossPresentationGorgunStage == "stone") BossPresentationGorgunSampleStone();
         else if (bossPresentationGorgunStage == "death" || bossPresentationGorgunStage == "shatter") BossPresentationGorgunSampleDeath();
+        // N2「镜头/UI」要的是**战斗期间**的血条，不是入场那一次。
+        // `SampleIntro` 只在 intro 阶段跑，所以 crawl/stone 这两个战斗阶段要单独补一次采样；
+        // 采的是同一组只读出口，不新增任何状态。
+        if (bossPresentationGorgunStage == "crawl" || bossPresentationGorgunStage == "stone"
+            || bossPresentationGorgunStage == "death" || bossPresentationGorgunStage == "shatter")
+        {
+            try
+            {
+                GameUIRoot root = GameUIRoot.Instance;
+                if (root != null && root.BossHealthBarVisible)
+                {
+                    bossPresentationGorgunFightBarSeen = true;
+                    bossPresentationGorgunFightBarFrames++;
+                }
+            }
+            catch (Exception) { }
+        }
     }
 
     private void BossPresentationGorgunSampleIntro()
@@ -743,6 +763,19 @@ public sealed partial class RealPlayProbe
             GameManager manager = GameManager.HasInstance ? GameManager.Instance : null;
             DungeonFloorMusicController music = manager == null ? null : manager.DungeonMusicController;
             if (music != null && music.MusicOverridden) bossPresentationGorgunMusicStarted = true;
+        }
+        catch (Exception) { }
+        // N1「镜头/UI」里此前没采的那一半：入场是否真的锁了输入。原生入口是
+        // `GenericIntroDoer.cs:572` 的 `SetInputOverride("BossIntro")`（`:858` 清除），
+        // 与 `RealPlayBossPresentationOldKing.cs:2062` 同一条判据——读 live 对象的
+        // `PlayerController.IsInputOverridden`，不打补丁。
+        // `PreventPausing` 是同一段入场代码的相邻一步（`GenericIntroDoer.cs:575`），一并记。
+        try
+        {
+            GameManager manager = GameManager.HasInstance ? GameManager.Instance : null;
+            if (manager != null && manager.PreventPausing) bossPresentationGorgunPreventPausingSeen = true;
+            if (manager != null && manager.PrimaryPlayer != null && manager.PrimaryPlayer.IsInputOverridden)
+                bossPresentationGorgunInputOverrideSeen = true;
         }
         catch (Exception) { }
     }
@@ -1686,10 +1719,19 @@ public sealed partial class RealPlayProbe
             BossPresentationGorgunCheck("peersSync", bossPresentationGorgunCrawlTransitions.Count > 0
                 && bossPresentationGorgunIntroCompleted && bossPresentationGorgunDeathClipSeen,
                 "authority published one full intro/crawl/death sequence", "transitions=" + bossPresentationGorgunCrawlTransitions.Count);
-            // #332 第五维「镜头/UI」：Boss 卡与血条必须在 Intro 期间真的出现过。
-            BossPresentationGorgunCheck("screenVisible", bossPresentationGorgunIntroCardSeen && bossPresentationGorgunHealthBarSeen,
-                "native boss card and health bar were shown during the intro",
-                "card=" + bossPresentationGorgunIntroCardSeen + " bar=" + bossPresentationGorgunHealthBarSeen);
+            // #332 第五维「镜头/UI」：Boss 卡、血条、入场锁输入与 PreventPausing 都要真的出现。
+            BossPresentationGorgunCheck("screenVisible",
+                bossPresentationGorgunIntroCardSeen && bossPresentationGorgunHealthBarSeen
+                && bossPresentationGorgunInputOverrideSeen && bossPresentationGorgunPreventPausingSeen,
+                "native boss card, health bar, input override and PreventPausing were all seen during the intro",
+                "card=" + bossPresentationGorgunIntroCardSeen + " bar=" + bossPresentationGorgunHealthBarSeen
+                + " inputOverride=" + bossPresentationGorgunInputOverrideSeen
+                + " preventPausing=" + bossPresentationGorgunPreventPausingSeen);
+            // N2「镜头/UI」：战斗阶段的血条。与入场那一次分开记，否则「入场见到血条」会被当成
+            // 「战斗期间血条也在」。
+            BossPresentationGorgunCheck("screenVisible", bossPresentationGorgunFightBarSeen,
+                "boss health bar stayed visible through the fight stages",
+                "frames=" + bossPresentationGorgunFightBarFrames);
             // #332 第六维「音效/音乐起停」：起、停两个时刻都要有，且音效必须来自这一场 boss 自己。
             BossPresentationGorgunCheck("screenVisible",
                 bossPresentationGorgunMusicStarted && bossPresentationGorgunMusicStopped && bossPresentationGorgunBossAudioEvents > 0,
@@ -1718,9 +1760,13 @@ public sealed partial class RealPlayProbe
             BossPresentationGorgunCheck("peersSync", bossPresentationGorgunReplicaRemoved,
                 "replica retired after the death show", "lastFrame=" + bossPresentationGorgunReplicaLastFrame);
             // #332 双端六维：客机这一端的 UI 与音乐起停同样要成立。
-            BossPresentationGorgunCheck("screenVisible", bossPresentationGorgunIntroCardSeen && bossPresentationGorgunHealthBarSeen,
-                "client boss card and health bar were shown during the intro",
-                "card=" + bossPresentationGorgunIntroCardSeen + " bar=" + bossPresentationGorgunHealthBarSeen);
+            BossPresentationGorgunCheck("screenVisible",
+                bossPresentationGorgunIntroCardSeen && bossPresentationGorgunHealthBarSeen
+                && bossPresentationGorgunInputOverrideSeen && bossPresentationGorgunPreventPausingSeen,
+                "client boss card, health bar, input override and PreventPausing were all seen during the intro",
+                "card=" + bossPresentationGorgunIntroCardSeen + " bar=" + bossPresentationGorgunHealthBarSeen
+                + " inputOverride=" + bossPresentationGorgunInputOverrideSeen
+                + " preventPausing=" + bossPresentationGorgunPreventPausingSeen);
             BossPresentationGorgunCheck("peersSync",
                 bossPresentationGorgunMusicStarted && bossPresentationGorgunMusicStopped,
                 "client switched to the boss theme and left it at the death",
@@ -1872,7 +1918,11 @@ public sealed partial class RealPlayProbe
             // 音乐起停是调用点上的两个时刻，音效是发射器按父链归属这一场 boss 的 `PostEvent` 计数。
             Dictionary<string, object> cameraUi = ChancebulonObject(
                 "bossCardSeen", bossPresentationGorgunIntroCardSeen,
-                "healthBarSeen", bossPresentationGorgunHealthBarSeen);
+                "healthBarSeen", bossPresentationGorgunHealthBarSeen,
+                "inputOverrideSeen", bossPresentationGorgunInputOverrideSeen,
+                "preventPausingSeen", bossPresentationGorgunPreventPausingSeen,
+                "fightBarSeen", bossPresentationGorgunFightBarSeen,
+                "fightBarFrames", bossPresentationGorgunFightBarFrames);
             Dictionary<string, object> audioMusic = ChancebulonObject(
                 "musicStarted", bossPresentationGorgunMusicStarted, "musicTrack", bossPresentationGorgunMusicTrackSeen,
                 "musicStartFrame", bossPresentationGorgunMusicStartFrame,
