@@ -1034,7 +1034,8 @@ public sealed partial class RealPlayProbe
             bossPresentationGorgunProductFailed = true;
             if (bossPresentationGorgunStatus == "INCOMPLETE") bossPresentationGorgunStatus = "FAIL_PRODUCT";
         }
-        Log("GORGUN-CHECK role=" + role + " group=" + group + " passed=" + passed + " name=" + name);
+        Log("GORGUN-CHECK role=" + role + " group=" + group + " passed=" + passed + " name=" + name
+            + (passed ? "" : " observed=" + observed));
     }
 
     private void BossPresentationGorgunUnobserved(string group, string name, string why)
