@@ -101,6 +101,8 @@ namespace EtgMultiplayer
         private long bossSendAcceptedTogether;
         // 血条判据挡下的 id（每 id 只打一条，见 `BOSS-SEND-NOBAR`）。
         private readonly HashSet<int> bossSendNoBarLogged = new HashSet<int>();
+        // 上一拍枚举到的 id 序列（只读；顺序与 `enemyStates` 的枚举顺序一致）。
+        private readonly List<int> bossSendSeenIds = new List<int>();
 
         private string DescribeBossRx()
         {
@@ -315,6 +317,33 @@ namespace EtgMultiplayer
         private void BroadcastBossState()
         {
             List<BossFrame> frames = new List<BossFrame>();
+            // 只读：这一拍实际枚举到的 id 集合。与上一拍不同才打一条——上面那些分项计数只能
+            // 说明「挡掉了多少」，读不出「表里到底有谁」。R2 的子弹王既不通过也不被挡，唯一
+            // 能把这件事讲清的就是这份名单本身。稳态只做一次列表比对，不分配。
+            bool changed = bossSendSeenIds.Count != enemyStates.Count;
+            if (!changed)
+            {
+                int at = 0;
+                foreach (int key in enemyStates.Keys)
+                    if (bossSendSeenIds[at++] != key) { changed = true; break; }
+            }
+            if (changed)
+            {
+                bossSendSeenIds.Clear();
+                StringBuilder detail = new StringBuilder();
+                foreach (KeyValuePair<int, EnemyState> e in enemyStates)
+                {
+                    bossSendSeenIds.Add(e.Key);
+                    AIActor a = e.Value != null ? e.Value.actor : null;
+                    detail.Append(" id=").Append(e.Key).Append(':');
+                    if (a == null) { detail.Append("actor=null"); continue; }
+                    detail.Append("bar=").Append(a.healthHaver != null ? a.healthHaver.bossHealthBar.ToString() : "noHH")
+                        .Append("/dead=").Append(a.healthHaver != null && a.healthHaver.IsDead ? 1 : 0)
+                        .Append("/guid=").Append(String.IsNullOrEmpty(e.Value.guid) ? "-" : e.Value.guid)
+                        .Append("/boss=").Append(a.GetActorName());
+                }
+                LogBoth("BOSS-SEND-SET n=" + enemyStates.Count + detail);
+            }
             foreach (KeyValuePair<int, EnemyState> entry in enemyStates)
             {
                 AIActor actor = entry.Value.actor;
@@ -1564,6 +1593,7 @@ namespace EtgMultiplayer
             foreach (int id in new List<int>(bossIntroSprites.Keys)) DestroyBossIntroActors(id);
             bossIntroMaterialLogged.Clear();
             bossSendNoBarLogged.Clear();
+            bossSendSeenIds.Clear();
             bossIntroMaterialUnavailableLogged.Clear();
             bossIntroNoMaterialLogged.Clear();
             bossIntroFlagsSeen.Clear();

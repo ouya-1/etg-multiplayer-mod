@@ -123,6 +123,10 @@ public sealed partial class RealPlayProbe
     // The old 12 s was inherited from the 6 s product watchdog and never covered the show itself.
     // 30 s leaves the observation window a real margin without hiding a hang.
     private const float BossPresentationBulletKingDeathDeadlineSeconds = 30f;
+    // 轮次之间等上一轮原生死亡秀收干净的上限。r18 实测：加入本判据后整窗一条
+    // `BOSSINTRO-RESIDUE` 都没打，说明 R2/R3 的 Spawn 时上一轮确实已经清干净——
+    // 保留它作为每轮都复核的守卫，并把"没清干净"从静默变成显式一条日志。
+    private const float BossPresentationBulletKingResidueSettleSeconds = 8f;
     // The BulletKing prefab's own cameraMoveSpeed is 12 and its initialDelay 1.5, and the intro also
     // plays a configured animation and a boss card. This is a bounded budget; hitting it is an honest
     // FAIL_HARNESS, never a product verdict.
@@ -1604,6 +1608,37 @@ public sealed partial class RealPlayProbe
         catch (Exception) { try { UnityEngine.Object.Destroy(go); } catch (Exception) { } }
     }
 
+    // 上一轮原生死亡秀还没收干净的东西有几个。用原生自己的状态位，不靠本夹具的账本：
+    //   ① `GameManager.IsBossIntro` 仍为真 ⇒ 入场/收尾还没退出；
+    //   ② 场上还有 `HealthHaver.IsBoss && IsAlive` 的敌方单位 ⇒ 有存活的 Boss 没结束。
+    // r18 实测本判据在 R2/R3 Spawn 前恒为 0（整窗无 `BOSSINTRO-RESIDUE`），
+    // 所以「上一轮残留打死新 Boss」这个假说已被排除；这里留着是让该假说在每轮都被复核一次。
+    private int BossPresentationNativeBossResidue()
+    {
+        int residue = 0;
+        if (GameManager.HasInstance && GameManager.IsBossIntro) residue++;
+        GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+        if (gm != null && gm.Dungeon != null && gm.Dungeon.data != null)
+        {
+            for (int i = 0; i < gm.Dungeon.data.rooms.Count; i++)
+            {
+                RoomHandler room = gm.Dungeon.data.rooms[i];
+                if (room == null) continue;
+                List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+                if (enemies == null) continue;
+                for (int n = 0; n < enemies.Count; n++)
+                {
+                    AIActor e = enemies[n];
+                    if (e == null || e.healthHaver == null) continue;
+                    if (!e.healthHaver.IsBoss || !e.healthHaver.IsAlive) continue;
+                    // 本夹具自己刚销毁的那一具不算（引用已空，上面 e == null 已滤掉）。
+                    residue++;
+                }
+            }
+        }
+        return residue;
+    }
+
     private int BossPresentationLiveBossReplicas()
     {
         IDictionary states = Field<IDictionary>("enemyStates");
@@ -1877,6 +1912,16 @@ public sealed partial class RealPlayProbe
             BossPresentationCleanupHost();
             float until = Time.realtimeSinceStartup + 5f;
             while (Time.realtimeSinceStartup < until && BossPresentationLiveBossReplicas() > 0) yield return null;
+            // `CleanupHost` 只清本夹具记账的物体。这里再核一次原生自己的状态位
+            // （`GameManager.IsBossIntro` 已落、场上没有存活的敌方 Boss），把"上一轮没收干净"
+            // 从静默变成显式一条 `BOSSINTRO-RESIDUE`。r18 实测整窗没打，即上一轮确实清干净了；
+            // R2/R3 的国王死在别的原因上，见 docs/current/issue77-client-round2-20261102.md。
+            until = Time.realtimeSinceStartup + BossPresentationBulletKingResidueSettleSeconds;
+            while (Time.realtimeSinceStartup < until && BossPresentationNativeBossResidue() > 0) yield return null;
+            int settleResidue = BossPresentationNativeBossResidue();
+            if (settleResidue > 0)
+                Log("BOSSINTRO-RESIDUE round=" + round + " leftover=" + settleResidue
+                    + " after " + BossPresentationBulletKingResidueSettleSeconds.ToString("0.#", CultureInfo.InvariantCulture) + "s");
         }
         else
         {
