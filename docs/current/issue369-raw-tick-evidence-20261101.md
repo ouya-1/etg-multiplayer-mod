@@ -1,6 +1,10 @@
 # #369 Spectre 原行序量具与缺证拒收（2026-11-01）
 
-## 本轮范围
+## 当前接续（2026-11-02）
+
+#369仍 **11/23（本轮+0）**。本轮独立有界反驳核验确认slot0同tc内12→0的记录值和D2能够Seek的条件机制，但缺该seq5457的rx/apply、真正Paused/clipinfo与完整写者证据；“唯一D2已落地、无持续lag/专线冲突”的归因unverifiable，不将边界样本改绿。play0不等于Paused=true；不能由ApplySpectreClipFrame只改spriteId便推断整个专线已排除（SetActive可涉生命周期）。未改产品/量具/阈值、未跑新原生，原两槽FAIL/max12保留；下一步只补frame-only记录的逐seq/apply边界和clipinfo。原始scanner越预算33调用/9文件已停，独立verifier限定12调用/6文件，不将原始超预算调查当完整合规。
+
+## 已结束量具范围
 
 从已同步 main/origin `35a5b9165ee26b53e79266edec84a9ef2d80f3fd` 继续，只新增只读原行量具及回归，纠正过度因果说明。**不改产品 src、0xD2 协议、现 v7 分析器/旧 32 项测试、500 ms 或帧差 ≤2 判据；不运行新原生窗。** 产品 DLL 仍为 `a6169bd3a81d6c7d43cd21c1dd9d345cc8b3e9b86382eabee1c7b8a37c11a86a`（4,723,200 B）。本轮没有永久部署或 Release。
 

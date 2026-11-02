@@ -30,7 +30,27 @@
 
 作者流程偏差单列：初始编辑实际47工具调用超过20额度；两点修正实际8调用超过5额度。checker另建了未批准的`offline-r3/_diag`并尝试清理被保护拒绝；此范围记BLOCKED，主会话不换方式删除或挪动。作者自查、额外方向性诊断不替代独立结果。
 
-## 已结束同机双端普通枪击窗口
+## 当前迟发归属子范围
+
+从已正常同步`a6c05819`继续，源码候选`90adf1de`已完成下述必要原生窗口，尚未推送。独立静态核验确认普通死亡机制下的条件性缺口：主机移除活体表后，迟发动画Launch不能只用EnemyIdForActor；旧窗是否真实调用Launch仍unverifiable。候选只在EndDebrisCapture就近增加一行同具DeathDropIdForInstance查询，复用既有trace记录进入/退出与liveId/resolved id，不加新账本/保护层/通道。捕获suite实际切入原Note/lookup，而非把归属实现做成桩；shoot模式复用CaptureProbeScreenshot补A/B死亡段图。
+
+固定11门各一次：实际整插件/probe编译、原终局2/0、noclip52、wire80及安全通过；捕获正控compile0/run0、75检查0失败，同一新suite配准确`a6c05819`旧源compile0/run1、67检查2失败，仅late-id0/late-id60的captured-once。原负控suite仍failed，只有control门通过。独立静态核验已confirmed同具归属的限定方法修正及双端截图接线，分别读真实源/正负日志与六文件调用路径；PNG、真实相位与画面仍unverifiable。本11门执行的是`a6c05819`上冻结四项index，main仅正常提交映射为`90adf1de`，不伪称checker已checkout该提交执行；当前原生从`90adf1de`重新编译实际插件，未重跑已结束11门。本轮不预勾#154。
+
+checker额外做了已取消的前后逐行比较和`%TEMP%/late370-offline-r1-check-receipts`身份副本，弃用作证且不跨工作区替删；报告误引用既有bones路径已指出，源码以真实EndDebrisCapture和正常Git diff为准。不为补回执重跑已结束11门。当前交付第4门首次因checker内层作用域未定义pwsh而未启动，所印exit0只是上一命令残留，记无效/0执行；随后单独第一次真实运行固定票面脚本才exit0/PASS，不抹掉这次流程错误。
+
+### 当前源码的原生观察（90adf1de）
+
+独占输出`build/real-play-20261102-pedestal-late-r1`。从当前commit重新编译一次（385源/18引用/63资源、exit0），按现役入口普通枪击一次（exit0、102.931秒）；两端owned PID9016/11888均disposed，结束CIM两PID零行。原生完整报告最初只留子代理transcript，main恢复其已执行记录，不重启游戏；原生checker实际14调查调用超过12、额外status比较及指定模型未认证都保留为流程限制。
+
+- 同具自然死亡：A首枪前wire60、actor component `-117378`；OnPreDeath frame9068/tc40215593，48枪31命中、16.51秒自然死亡，最终spawned1/killed1/erased0。GameObject `-117372`是另一种key，不与actor component混等。
+- **两个实际launcher**：death debris1/2各真实进入/退出一次，同GameObject `-117372`、`liveId=-1/id=60`，hframe9113/tc40215953。每个各发一个D3记录index0/1，B两条ok1/pending0，replay2/missing0。主机tx距OnPreDeath360ms，客机重放391ms，发收31ms；原#154是“30帧**或**500ms”，满足毫秒分支。主机帧距45不冒充客机帧耗时，不改分析器/阈值；现窗恢复缺口可证，旧窗D3=0唯一根因仍不倒推。
+- **小碎片**：本窗是4+3，不是旧窗5+2；同具7发/7收/7重放、同tc40215593、0ms，数量在[5,8]。三原分析器各一次/120000ms/exit0；drop为2pairs、shards7pairs，未配对/未重放均0，报告仍productAcceptance=false。
+- **独立shadow**：仅目标`796a7ed4/60/0`、path shadow#0，pedestal_shadow切换32ms，1366次帧比较全部≤2、最大1、clipMismatch0；死亡附近A/B仍为该独立子clip。不是根0x10，gen0不是协议代号；全窗其它GunNut不计入本例。
+- **可见缺证仍在**：main与独立图像核验均实际看三张图。A die为H10:53:24.120、B die为C10:53:24.140，20ms同窗；A predeath H10:53:23.751视野更近且已有弹壳/角状物。无法将散落浅褐小块与两种small簇、两个large部件可靠归属，独立判unverifiable，不是产品failed，也不拿泛紫金死亡团代证。现有sidecar只记玩家子弹/空敌方sprite表，未给debris渲染对应；下一步补资源外观或既有渲染位置对应，不要求逐片肉眼7/7或同轨迹。
+
+当前有限源码/普通原生发收已接纳；#154整项仍未验，**#370继续5/11（本轮+0）**。准确命令/退出/原日志在`.claude/goal-20261102-d4/checks/late370-native-r1`及`late370-analysis-r1`，轻量摘要更新到同名JSON；同机Direct/诊断血量100不代正常难度、真实Steam、异地四端或全流程，无永久部署/发行。
+
+## 已结束前一普通枪击窗口（2c3ae1c2）
 
 候选`2c3ae1c2`，独占输出`build/real-play-20261102-pedestal-normal-d4`。现役`run_real_play_probe.ps1`实际启动并驱动两端，Direct、seed892748981、单层；诊断血量100、原生Mask_Gun338，原伤害/碰撞保留。窗口exit0，两端入口PASS，owned进程均disposed，结束后核本轮输出无活跃消费者。存档豁免、`nativeIsolationVerified=false`不证明隔离；未永久部署/发行。
 
@@ -49,4 +69,6 @@
 - r1/r2已退役用完的capture/wire生成切片与测试程序、probe编译副本、重复产品DLL；核了绝对路径、稳定祖先/无重解析点、当前所有者和无活跃消费者。
 - 保留各轮轻量results、准确argv、原始stdout/stderr、staged diff与编译rsp；输入退休后不承诺旧整套原样重放，不补记未运行检查通过。
 - 本窗结束后已退役r4重复产品DLL与main-applied终局门生成的cs/exe三文件；逐路径核祖先/无重解析点、当前所有者与无活跃消费者。保留当前native370-r1/product准确DLL/rsp、命令/原stdout/stderr/轻量分析与活跃D3问题的A/B原行/已看图。
+- 当前迟发归属11门结束并核验后，已退役四个测试exe、四个生成cs及用完的单文件Git归档；保留实际当前产品DLL/rsp、已提取的准确修前输入、原命令/退出/原stdout/stderr。核了绝对路径、祖先/无重解析点、当前所有者与无活跃测试进程；未动checker工作区外Temp副本。旧生成测试程序已退役，不保证完整原样重放，也不补记未运行检查通过。
+- 两个被当前原生DLL替代的旧副本（`native370-r1/product`、`late370-offline-r1/product`）退役调用被路径保护拒绝，实际仍保留，记BLOCKED；不转脚本/改命令/搬移或换方法重试。这不改变已验功能/缺证判定。
 - 原生运行树的现役`prune_build_runtime.ps1`仍要求已取消的SHA256/逐字节/回收统计，记BLOCKED，未调用或换删法。r3 `_diag`已有保护拒绝仍BLOCKED；含385份tracked local输入的整个编辑worktree不通过git删除绕现役prune。未动local、正式插件、游戏资源、存档配置或.codegraph；不统计回收字节，旧完整回放不保证可用。
