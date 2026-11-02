@@ -12,7 +12,7 @@ $out = Join-Path $OutputRoot ('authored-audio-' + $Label + '-' + (Get-Date -Form
 if (Test-Path -LiteralPath $out) { throw 'Evidence exists' }
 $inputs = New-Item -ItemType Directory -Path (Join-Path $out 'inputs')
 $sources = @()
-foreach ($name in @('EtgMultiplayerAuthoredAudioCapture.cs', 'EtgMultiplayerAuthoredAudioEmitterLease.cs', 'EtgMultiplayerAuthoredAudioJournal.cs', 'EtgMultiplayerDragunThunderAudio.cs')) {
+foreach ($name in @('EtgMultiplayerAuthoredAudioCapture.cs', 'EtgMultiplayerAuthoredAudioEmitterLease.cs', 'EtgMultiplayerAuthoredAudioJournal.cs', 'EtgMultiplayerDragunThunderAudio.cs', 'EtgMultiplayerEnemyScriptAudio.cs')) {
     if (Test-Path -LiteralPath (Join-Path $SourceDirectory $name)) {
         Copy-Item -LiteralPath (Join-Path $SourceDirectory $name) -Destination $inputs.FullName
         $sources += Join-Path $inputs.FullName $name

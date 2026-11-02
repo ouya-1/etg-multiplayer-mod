@@ -1,0 +1,9 @@
+# #372 敌人脚本直调音效：三处真实 `AkSoundEngine.PostEvent` 调用（不经四个动画事件站点）。
+#   GripMaster   22fc2c2c45fb47cf9fb5f7b043a70122  GripMasterBehavior:83   Play_ENM_Grip_Master_Lockon_01
+#   FleshCubeGuy 3f2026dc3712490289c4658a2ba4a24b  ZeldaChargeBehavior:367 Play_ENM_cube_dash_01
+#   Tarnisher    475c20c1fd474dfbad54954e7cba29c1  ConsumeTargetBehavior:112 Play_ENM_Tarnisher_Seeking_01
+# 方位 + steps：Lockon/Charging/Seeking 都要先进入自己的 Tell/瞄准阶段才出手；
+# 平铺驻留只会让它们站着不动（窗口 r1 就是如此，三具都正常生灭但没触发目标事件）。
+22fc2c2c45fb47cf9fb5f7b043a70122	372:GripMaster	W	steps=3;dwell=30
+3f2026dc3712490289c4658a2ba4a24b	372:FleshCubeGuy	E	steps=3;dwell=30
+475c20c1fd474dfbad54954e7cba29c1	372:Tarnisher	S	steps=3;dwell=30

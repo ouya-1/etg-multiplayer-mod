@@ -1403,6 +1403,10 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Bullet king hooks failed: " + e); }
                 try { InstallAuthoredAudioCaptureHooks(h); }
                 catch (Exception e) { LogBoth("Authored audio capture hooks failed: " + e); }
+                // #372：敌人脚本**直接调用** `AkSoundEngine.PostEvent` 的音效（不经四个动画
+                // 事件站点）。只捕获宿主解析到已联网敌人的调用，其余原样放行。
+                try { InstallEnemyScriptAudio(h); }
+                catch (Exception e) { LogBoth("Enemy script audio hooks failed: " + e); }
                 // #318/g2-direct-audio 的 SFX 半边：枪龙 `OnBossDeath` 直调的
                 // `Play_BOSS_dragun_thunder_01` 不在上面四个调用点白名单里，走自己的 prefix，
                 // 复用**现有**敌人通道（不新增 site，site 5/6 已是枪/鸭通道）。
