@@ -2,19 +2,21 @@
 
 ## 当前接续（2026-11-02）
 
-#369仍 **11/23（本轮+0）**。当前候选`4420746d`只扩展既有默认关闭trace：逐条receive、非key的txframe/rxframe、实际applybefore/after与obs已处理序号、Playing/Paused/enabled/active/fc及clipinfo时间。不改发送条件、包、播放/Seek、原v7或阈值；replay runner取消SHA并支持独占输出。旧369q的seq5457仍没有这些新字段，不能倒填旧因果或改两FAIL/max12。
+#369保持 **11/23（本轮+0）**。当前量具候选`a1bf8452`从已同步`13a20373`继续，只给`tests/RealPlayEnemyVisuals.cs`增加九行：枚举产品现有`enemyVfxDying`的有效同具身体，再用现有路径/位置/世界与viewport顶点采集。不改产品src、D2、播放/Seek、原v7或阈值，不新增产品防护；collector自身的空体/到期筛选与已有有效期一致。
 
-### 当前候选与必要原生窗口
+### 当前死亡对象窗口
 
-- 基线为已同步`607e0a47`；三交付路径已正常提交为`4420746d`。固定七门各一次/120000ms：整插件385源/18引用/63资源编译exit0、replay4/0及生成mutant负控被杀、playback28、wire95、原v7的32回归和Git/安全通过。replay在main从该commit准备的三路径最小disposable snapshot中生成突变，不改真实源。独立限定静态核验confirmed日志/字段及测试管理变化；先因只交stat缺完整diff而unverifiable，main补普通Git完整三路径diff后在原12调用/六文件预算内完成，没有为补证重跑七门。
-- 实际原生输出`build/real-play-20261102-spectre-apply-r1`：使用该候选已编译DLL，现役入口一次exit0/125.616秒，同机两端Direct/seed892748981/单层/诊断HP100，owned PID12932/8872均disposed。目标wire60、GUID`56f5a0f2c1fc4bc78875aea617ee31ac`，两个Spectre Copy；40秒驻留后10枪3命中、2.69秒HealthHaver自然dead1，spawned1/killed1/erased0。名单没有death观察选项，nativePreDeath计数0不作为事件或无死亡证明。原伤害保留；没有永久部署/发行，隔离/正常难度/Steam/四端/全流程不代验。
-- 两门新窗只读分析各一次/120000ms/exit0。未改v7明确仍为**两个FAIL/max12**，各5117/5118比较≤2、切换延迟最大16ms、mismatch0；四个GunNut PASS不替Spectre。新最大十个changedFrame举证不是验收过滤器，所有原输入与失败保持。分析checker实际六次调查超五次额度，额外字节/前后状态说明不作身份或占用依据，不自动重跑。
-- **当前逐seq边界独立confirmed**：A原log33149/33150发送2201/2202、teleport_out/frame0/flags17；B37918/37919为旧processed seq2195/2196、fc9489的frame12，随后37925–37930在fc9490依次receive→applybefore实际12→rxframe hold实际0；37931/37932的obs为新seq/0，同ms47795578。Playing1/Paused1/enabled1/active0已是实读字段，play0不再被误写为Paused事实。ReadFrame读实际播放头，不是slot.frame记账；这里的frame-only只指客机同clip/flags/gen非key，并不表示没有transform应用。主机的key含rewound而客机key不含，tx与rxframe并不矛盾。独立核验refuted“这些12在该新seq应用后”；但不能由此证明整个失败是假红、唯一Seek写者、全帧无lag或专线无其它写者。
-- main及独立图像核验实看A H12:59:49.480/B C12:59:49.446死亡图。绿色眼圈样对象存在位置差异，但无对象标签/世界位置对应，不能排除根/父层级位移或错认，挂点产品归因仍**unverifiable**，不新增已确认缺陷或逐像素条件。后续最小取证为这个有限死亡窗的wire60根/父层级、Copy及相机呈现位置关联；不为此改产品守卫，不为补本次seq结论重跑原生。
+- 独立前置核验确认旧截图采集漏了死亡持有表，两旧die sidecar均rows空；**零行的唯一原因仍未证实**，更不是产品没有绘制。候选正常提交后，固定三门各一次/120000ms/exit0：Git候选、现役probe真实138源编译（csc0/errors0/warnings155，点名本文件）、安全检查。独立限定核验确认实体ushort键/AIActor/float until、只读Member/GetValue及现有去重/512上限；不是原生或像素通过。旧root-wire contract硬要求PS5.1及取消的SHA回执，与本修改无关，明确not_run，不绕过。
+- 新独占输出`build/real-play-20261102-spectre-dying-capture-r1`，现役固定入口一次exit0/**124.338秒**。同机Direct/seed892748981/两端/单层/诊断HP100；40秒驻留后10枪3命中、2.61秒自然HealthHaver dead1，正常伤害保留。owned PID20772/15512均disposed、failures空。未开death observer的nativePreDeath0不当产品0；隔离、正常难度、Steam四端及全流程不代验。
+- 两条新只读分析各一次/120000ms/exit0。原v7仍**两个FAIL/max12**，两Copy各5113/5114普通比较≤2，切换最大16ms/mismatch0；四个GunNut PASS不替Spectre。两death sidecar真实采到同wire60/GUID`56f5a0f2c1fc4bc78875aea617ee31ac`的10/8精灵，omitted0/error空，不以计数代验。
+- **有限对象/几何对应独立confirmed**（六文件/六调用，实际读两Raw JSON/原PNG/各自frame的camera gate）：同`spectre_die_004`的一根与两个同名Copy对应三个绿色死亡图形，B上方Copy与雕像重叠，不验完整轮廓，也未认slot0/1。根B−A为`(-1.8124847,+3.5625019,+2.3125019)`；按相对根位置配两个无序Copy，XY逐轴最大误差`0.0302448 < 1/32`，**不是欧氏距离界**。本对差异主要是共同根平移，不是已经证实根复制错误。
+- Raw采样相差54.594ms，图内A H15:01:28.626/B C15:01:28.571约55ms，不叫同刻/原子帧。各自frame11325/10141的prefix/finalizer/render-size均相机`175,21,-10`、内部682×384及rect1/1；原PNG为960×540，二者不混。request的cameraMask0不当无绘制。投影框与绿色图形相符，但异步曝光、同死亡事件根发送/接收/应用位置及实际写者缺证，**产品根因仍unverifiable**，直接修根的充分性主张已反驳。
 
-原命令/exit/日志与轻量结果在`.claude/goal-20261102-d4/checks/child-apply-offline-r1`、`child-apply-native-r1`、`child-apply-analysis-r1`。source与逐seq两个独立静态范围各12调用/六文件；v7表初次Read被缓存去重没有内容，main转交实读完整原文后独立解释两FAIL，读取来源仍标main，不冒充verifier亲自Read。新证据只用于当前窗口，不改下面已结束的旧记录。
+此前`4420746d`默认关闭逐seq量具与七门/N2窗口仍保留：seq2201/2的旧processed2195/6、fc9489的12，随后fc9490处理后实际0已独立confirmed；不能推全FAIL是假红、唯一Seek或全程无lag。N2两FAIL与旧369q的seq5457/失败不倒填、不改绿。完整上一范围通过Git`9396d59b`及本JSON原`currentContinuation`查阅，不为该已确认序号边界重跑。
 
-本轮离线核验结束后已逐路径核祖先/无重解析点、当前所有者与无活跃消费者，退役三份snapshot输入、归档、生成C#/测试exe等11文件；保当前产品DLL/rsp、Git候选、七门原日志/result与replay轻量结果，未来replay需重新从commit生成snapshot，删除后没有补记未运行检查。原生运行树现役prune仍要求取消的SHA/逐字节，保持BLOCKED，不换方式删除；旧保护拒绝、local/正式插件/原游戏资源/存档配置/.codegraph完全未动，不统计回收字节。
+当前原argv/exit/logs/result在`.claude/goal-20261102-d4/checks/dying-capture-offline-r1`、`dying-capture-native-r1`、`dying-capture-analysis-r1`。初次executor外层PS插值失败未进入Python，随后才是首次实际三门；原失败不改。扫描约30调用超8、Native7超6、分析后续约两次读取超5均保留为流程偏差，不用后来结论洗白，也未让checker补修源。
+
+编译范围完成并核绝对路径/祖先/重解析点/当前所有者/无活跃消费者后，`RealPlayProbe.dll`和生成`TestDesktopGuard.cs`两文件已退役；保源码、产品DLL、编译log/result、原命令与当前最小图/JSON/CSV。现役`tools/prune_build_runtime.ps1:96–102/140–157`仍强制SHA/逐字节，原生运行复制物清理**BLOCKED**，不换方式；local/正式插件/资源/存档配置/.codegraph及旧拒绝完全未动，不统计回收字节。后续只查已有同事件根姿态发收/持有边界，不据本对图新增guard或直接改根；未永久部署或发行。
 
 ## 已结束量具范围
 
