@@ -132,6 +132,15 @@ python -I tests/analyze_enemy_death_drop_trace.py build/real-play-20261102-135fo
 卡片本身 `minFromCluster=4 / maxFromCluster=10`（`build/goal-20261030/370-shard-cards.json`），
 四色碎片数 8 / 8 / 6 / 10 全部落在区间内——这一条现在有分析器回执，不再是文档手工断言。
 
+### `ok=1` 的含义（独立核验留下的残余疑问，这里闭合）
+
+核验问「`ok=1` 是不是只说明计数成功、不说明可见」。读 `ReplayShardRecord`
+（`src/EtgMultiplayerEnemyShardFx.cs:475-492`）：`ok=1` 只在
+`SpawnManager.SpawnDebris(template.gameObject, position, ...)` 返回非空、
+`GetComponent<DebrisObject>()` 非空、且 `debris.Trigger(force, height, angular)` **执行之后**才成立。
+也就是客机场景里真的实例化了同 prefab 的碎片对象并让它开始飞——与骨屑那条用的是同一把尺子。
+它**不**等于像素验收（本文件开头已声明不做像素验收）。
+
 ## 未使用 WINDOW
 
 全部为同一窗口内的同源 `tc` 相减与逐条配对（`shardPairs=32` 一一对应），
