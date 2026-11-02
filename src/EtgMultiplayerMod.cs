@@ -1403,6 +1403,11 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Bullet king hooks failed: " + e); }
                 try { InstallAuthoredAudioCaptureHooks(h); }
                 catch (Exception e) { LogBoth("Authored audio capture hooks failed: " + e); }
+                // #318/g2-direct-audio 的 SFX 半边：枪龙 `OnBossDeath` 直调的
+                // `Play_BOSS_dragun_thunder_01` 不在上面四个调用点白名单里，走自己的 prefix，
+                // 复用**现有**敌人通道（不新增 site，site 5/6 已是枪/鸭通道）。
+                try { InstallDragunThunderAudio(h); }
+                catch (Exception e) { LogBoth("Dragun thunder audio hooks failed: " + e); }
                 // #368：通用敌人具名 VFX（帧事件转译器 + PlayVfx/StopVfx/OnPreDeath 捕获）。形状不符时整条通道不启用。
                 try { InstallEnemyVfxHooks(h); }
                 catch (Exception e) { LogBoth("Enemy VFX hooks failed: " + e); }

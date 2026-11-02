@@ -142,12 +142,30 @@ public class AIActor : UnityEngine.Component
     public string audio = "tag_audio";
     public UnityEngine.GameObject emitter = new UnityEngine.GameObject();
     public int callbacks;
+    public HealthHaver healthHaver;
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void HandleAnimationEvent(tk2dSpriteAnimator animator, tk2dSpriteAnimationClip clip, int frameNo)
     {
         callbacks++;
         AkSoundEngine.PostEvent(audio, emitter);
     }
+}
+// #318/g2-direct-audio: the Dragun death controller reaches PostEvent directly, from a
+// BraveBehaviour rather than from an anim-event site. Only the members the capture path reads
+// are modelled; the native call is not simulated because the prefix never replaces it.
+public class HealthHaver
+{
+    public float currentHealth = 1f, maxHealth = 1f;
+    public bool currentDead;
+    public bool IsDead { get { return currentDead; } }
+    public float GetCurrentHealth() { return currentHealth; }
+}
+public class BraveBehaviour : UnityEngine.MonoBehaviour
+{
+    public AIActor aiActor;
+}
+public class DraGunDeathController : BraveBehaviour
+{
 }
 // #257 lane 257-a1: reflection-only shapes the #220 gun/duck installer resolves at install
 // time. CurrentOwner/PickupObjectId/CurrentGun/PrimaryPlayer/Instance mirror the real members;
@@ -194,6 +212,10 @@ namespace EtgMultiplayer
         private Guid wireSessionId = Guid.NewGuid();
         public int enableCalls;
         public Action duringEnable;
+        // The harness routes EnemyEnableHook's unrelated Old King observer through this seam so the
+        // fixture does not import the whole boss hierarchy. It has to exist here or the sliced
+        // product source does not compile (observed as CS1061 on current main).
+        internal void OnOldKingEnemyEnabled(AIActor actor) { }
         internal void OnEnemyEnabled(AIActor actor) { enableCalls++; if (duringEnable != null) duringEnable(); }
         private sealed class EnemyState
         {
@@ -510,6 +532,53 @@ public static partial class AudioCaptureTests
                 Require(ReferenceEquals(Value(bound, 0, "source"), source));
             });
         }
+        // #318/g2-direct-audio: the Dragun thunder is a direct PostEvent inside a death controller,
+        // outside the four anim-event call sites. It is captured through its own prefix into the
+        // EXISTING enemy channel (Site 3), so the wire contract keeps `Site <= 4`.
+        Test("dragun-thunder-captured-into-existing-site", delegate {
+            var p = New(); var actor = new AIActor(); p.FixtureEnemy(23, actor, 2);
+            actor.healthHaver = new HealthHaver { currentDead = true };
+            var behaviour = new DraGunDeathController { aiActor = actor };
+            Set(p, "dragunThunderHookInstalled", true);
+            EtgMultiplayer.EtgMultiplayerPlugin.DragunThunderPrefix(behaviour);
+            Array bound = (Array)Invoke(p, "CopyAuthoredAudioEnemyObservations");
+            Require(bound.Length == 1);
+            Require((string)Value(bound, 0, "eventName") == "Play_BOSS_dragun_thunder_01");
+            Require((byte)Value(bound, 0, "site") == 3);
+            object owner = Value(bound, 0, "owner");
+            Require((int)owner.GetType().GetField("id").GetValue(owner) == 23);
+            // The native call itself is the host's own audio and is never replaced by the prefix.
+            Require(AkSoundEngine.calls == 0);
+        });
+        Test("dragun-thunder-not-captured-while-alive", delegate {
+            var p = New(); var actor = new AIActor(); p.FixtureEnemy(23, actor, 2);
+            actor.healthHaver = new HealthHaver { currentHealth = 10f, maxHealth = 10f };
+            Set(p, "dragunThunderHookInstalled", true);
+            EtgMultiplayer.EtgMultiplayerPlugin.DragunThunderPrefix(new DraGunDeathController { aiActor = actor });
+            Array bound = (Array)Invoke(p, "CopyAuthoredAudioEnemyObservations");
+            Require(bound.Length == 0);
+        });
+        Test("dragun-thunder-not-captured-on-client", delegate {
+            var p = New(); var actor = new AIActor(); p.FixtureEnemy(23, actor, 2);
+            actor.healthHaver = new HealthHaver { currentDead = true };
+            Set(p, "dragunThunderHookInstalled", true);
+            Set(p, "IsClient", true);
+            EtgMultiplayer.EtgMultiplayerPlugin.DragunThunderPrefix(new DraGunDeathController { aiActor = actor });
+            Array bound = (Array)Invoke(p, "CopyAuthoredAudioEnemyObservations");
+            Require(bound.Length == 0);
+        });
+        // #318: an unnetworked boss must count as SKIPPED, never as captured — otherwise the
+        // native log claims a delivery that never happened (independent verification caught this).
+        Test("dragun-thunder-unnetworked-counts-as-skipped", delegate {
+            var p = New(); var actor = new AIActor();
+            actor.healthHaver = new HealthHaver { currentDead = true };
+            Set(p, "dragunThunderHookInstalled", true);
+            EtgMultiplayer.EtgMultiplayerPlugin.DragunThunderPrefix(new DraGunDeathController { aiActor = actor });
+            Array bound = (Array)Invoke(p, "CopyAuthoredAudioEnemyObservations");
+            Require(bound.Length == 0);
+            Require((long)Get(p, "dragunThunderCaptured") == 0L);
+            Require((long)Get(p, "dragunThunderSkipped") == 1L);
+        });
         foreach (string fault in new[] { "roster-replace", "roster-remove", "actor-replace", "enable", "floor", "source-owner", "companion" })
         {
             string f = fault;
