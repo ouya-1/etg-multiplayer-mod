@@ -181,3 +181,43 @@ finally { AuthoredAudioEndNativePlayback(); }
 3. **一处证伪**：#175/#189/#192 资源卡上唯一的直调来源被 `enableShadowTrail=false` 关掉，
    #214 的行为集里没有任何直调来源。
 4. 撤掉上一轮加的 `DashBehavior` prefix——它永远不会命中，属于为不存在的路径加代码。
+
+## 四张票的原生用例（窗口 `goal-20261103-i372r6`）
+
+上一节说静态证伪不足以勾选，因为票面要求「跑本用例」。本轮跑了。
+
+名单：`roster-372-static.tsv` = Cultist(#175) / BulletShark(#189) / Sunburst(#192) / Chicken(#214)，
+四具各 `dwell=25`，`-FloorProgression -ProgressionFloors 2 -ProgressionSeconds 220`。
+
+```
+ROSTER end role=A entries=4 spawned=4 missing=0 killed=3 erased=0 tc=106340171
+  … scriptAudioCaptured=109 scriptAudioSkipped=0
+```
+
+**这改写了上一轮的判断。** 上一轮说"这三具资源卡上的直调来源被 `enableShadowTrail=false` 关掉，
+所以本来就没有声音"——那条 `DashBehavior` 的确实不会发，但这一窗里四具合计被捕获了 **109 条**
+脚本直调音效：
+
+```
+id=60 event=Play_WPN_gun_shot_01     （7 行明细，计数在汇总行的 109 里）
+id=60 event=Play_WPN_gun_reload_01
+```
+
+`id=60` 是第一个生成的 Cultist（`ROSTER-SPAWN idx=0`）。这两条来自 `AIBulletBank.PostWwiseEvent`
+→ `AkSoundEngine.PostEvent`（`decompiled/AIBulletBank.cs:465-475`）——**正是本票 focus 层要的
+那种「脚本直调音效」**，而且已经被通用 prefix 捕获、经 0xBF 发到客机（客机该窗收到 2249 个
+0xBF 包，共 445394 字节）。
+
+### 但仍然不勾，因为判据数据不足
+
+- 捕获全部来自 `id=60`（Cultist）。BulletShark / Sunburst / Chicken 三具在该窗内**没有**任何捕获。
+- 这不等于"它们本来就没有"——只等于"这 25 秒里它们没开过枪"。`scriptAudioCaptured=0` 对一个
+  没出手的敌人是必然结果，不构成证据。
+- 要勾这三张，需要它们各自在窗口里真的开火（像 Cultist 那样），然后再看有没有对应捕获。
+  本轮的名单只是驻留 25 秒，没有驱动它们攻击。
+
+### 本轮这条通道的实际增益
+
+`AIBulletBank.PostWwiseEvent` 这条路**本来就在全局 prefix 覆盖范围内**（prefix 装在
+`AkSoundEngine.PostEvent` 上，`PostWwiseEvent` 最终调它）。所以这 109 条捕获不是新代码带来的，
+而是证明这条通用路径对小怪射击音效确实生效——这是本轮唯一新增的、关于该通道的正面证据。
