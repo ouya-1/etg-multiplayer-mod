@@ -2,7 +2,19 @@
 
 ## 当前接续（2026-11-02）
 
-#369仍 **11/23（本轮+0）**。本轮独立有界反驳核验确认slot0同tc内12→0的记录值和D2能够Seek的条件机制，但缺该seq5457的rx/apply、真正Paused/clipinfo与完整写者证据；“唯一D2已落地、无持续lag/专线冲突”的归因unverifiable，不将边界样本改绿。play0不等于Paused=true；不能由ApplySpectreClipFrame只改spriteId便推断整个专线已排除（SetActive可涉生命周期）。未改产品/量具/阈值、未跑新原生，原两槽FAIL/max12保留；下一步只补frame-only记录的逐seq/apply边界和clipinfo。原始scanner越预算33调用/9文件已停，独立verifier限定12调用/6文件，不将原始超预算调查当完整合规。
+#369仍 **11/23（本轮+0）**。当前候选`4420746d`只扩展既有默认关闭trace：逐条receive、非key的txframe/rxframe、实际applybefore/after与obs已处理序号、Playing/Paused/enabled/active/fc及clipinfo时间。不改发送条件、包、播放/Seek、原v7或阈值；replay runner取消SHA并支持独占输出。旧369q的seq5457仍没有这些新字段，不能倒填旧因果或改两FAIL/max12。
+
+### 当前候选与必要原生窗口
+
+- 基线为已同步`607e0a47`；三交付路径已正常提交为`4420746d`。固定七门各一次/120000ms：整插件385源/18引用/63资源编译exit0、replay4/0及生成mutant负控被杀、playback28、wire95、原v7的32回归和Git/安全通过。replay在main从该commit准备的三路径最小disposable snapshot中生成突变，不改真实源。独立限定静态核验confirmed日志/字段及测试管理变化；先因只交stat缺完整diff而unverifiable，main补普通Git完整三路径diff后在原12调用/六文件预算内完成，没有为补证重跑七门。
+- 实际原生输出`build/real-play-20261102-spectre-apply-r1`：使用该候选已编译DLL，现役入口一次exit0/125.616秒，同机两端Direct/seed892748981/单层/诊断HP100，owned PID12932/8872均disposed。目标wire60、GUID`56f5a0f2c1fc4bc78875aea617ee31ac`，两个Spectre Copy；40秒驻留后10枪3命中、2.69秒HealthHaver自然dead1，spawned1/killed1/erased0。名单没有death观察选项，nativePreDeath计数0不作为事件或无死亡证明。原伤害保留；没有永久部署/发行，隔离/正常难度/Steam/四端/全流程不代验。
+- 两门新窗只读分析各一次/120000ms/exit0。未改v7明确仍为**两个FAIL/max12**，各5117/5118比较≤2、切换延迟最大16ms、mismatch0；四个GunNut PASS不替Spectre。新最大十个changedFrame举证不是验收过滤器，所有原输入与失败保持。分析checker实际六次调查超五次额度，额外字节/前后状态说明不作身份或占用依据，不自动重跑。
+- **当前逐seq边界独立confirmed**：A原log33149/33150发送2201/2202、teleport_out/frame0/flags17；B37918/37919为旧processed seq2195/2196、fc9489的frame12，随后37925–37930在fc9490依次receive→applybefore实际12→rxframe hold实际0；37931/37932的obs为新seq/0，同ms47795578。Playing1/Paused1/enabled1/active0已是实读字段，play0不再被误写为Paused事实。ReadFrame读实际播放头，不是slot.frame记账；这里的frame-only只指客机同clip/flags/gen非key，并不表示没有transform应用。主机的key含rewound而客机key不含，tx与rxframe并不矛盾。独立核验refuted“这些12在该新seq应用后”；但不能由此证明整个失败是假红、唯一Seek写者、全帧无lag或专线无其它写者。
+- main及独立图像核验实看A H12:59:49.480/B C12:59:49.446死亡图。绿色眼圈样对象存在位置差异，但无对象标签/世界位置对应，不能排除根/父层级位移或错认，挂点产品归因仍**unverifiable**，不新增已确认缺陷或逐像素条件。后续最小取证为这个有限死亡窗的wire60根/父层级、Copy及相机呈现位置关联；不为此改产品守卫，不为补本次seq结论重跑原生。
+
+原命令/exit/日志与轻量结果在`.claude/goal-20261102-d4/checks/child-apply-offline-r1`、`child-apply-native-r1`、`child-apply-analysis-r1`。source与逐seq两个独立静态范围各12调用/六文件；v7表初次Read被缓存去重没有内容，main转交实读完整原文后独立解释两FAIL，读取来源仍标main，不冒充verifier亲自Read。新证据只用于当前窗口，不改下面已结束的旧记录。
+
+本轮离线核验结束后已逐路径核祖先/无重解析点、当前所有者与无活跃消费者，退役三份snapshot输入、归档、生成C#/测试exe等11文件；保当前产品DLL/rsp、Git候选、七门原日志/result与replay轻量结果，未来replay需重新从commit生成snapshot，删除后没有补记未运行检查。原生运行树现役prune仍要求取消的SHA/逐字节，保持BLOCKED，不换方式删除；旧保护拒绝、local/正式插件/原游戏资源/存档配置/.codegraph完全未动，不统计回收字节。
 
 ## 已结束量具范围
 

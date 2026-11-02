@@ -1,5 +1,81 @@
 {
  "schema": 1,
+ "currentContinuation": {
+  "date": "2026-11-02",
+  "baselineCommit": "607e0a47b5af88c6dd1b9e8f1fe2d706d85b1f15",
+  "candidateCommit": "4420746d73aec4e5c88ce88ee9b55865a874bbfc",
+  "status": "partial",
+  "progress": {"checked": 11, "total": 23, "added": 0},
+  "acceptedScope": "Existing default-off trace metadata and replay-output hygiene; finite current native sequence boundary, not Spectre product acceptance",
+  "deliverables": ["src/EtgMultiplayerEnemyChildAnimator.cs", "tests/test_enemy_child_replay.ps1", "tests/fixtures/enemy-roster/roster-369-spectre-apply.tsv"],
+  "protocolPlaybackOrV7Changed": false,
+  "offline": {
+   "commandsExecuted": 7, "status": "passed", "timeoutMsEach": 120000,
+   "productCompileExit": 0, "sources": 385, "references": 18, "resources": 63,
+   "replayChecks": 4, "replayFailures": 0, "generatedMutationKilled": true,
+   "playbackChecks": 28, "wireChecks": 95, "existingV7Tests": 32,
+   "evidence": ".claude/goal-20261102-d4/checks/child-apply-offline-r1/results.json",
+   "snapshot": "Main archived the three committed deliverable paths for generated mutation inputs; original source not rewritten"
+  },
+  "native": {
+   "run": "build/real-play-20261102-spectre-apply-r1",
+   "exitCode": 0, "elapsedMs": 125616, "roles": 2, "network": "Direct", "seed": 892748981,
+   "diagnosticMaxHealth": 100, "dwellSeconds": 40, "shootElapsedSeconds": 2.69,
+   "shots": 10, "hits": 3, "healthHaverDead": true, "nativePreDeathObserverValue": 0,
+   "spawned": 1, "killed": 1, "erased": 0,
+   "wireId": 60, "guid": "56f5a0f2c1fc4bc78875aea617ee31ac",
+   "hostActorComponentInstance": -117390, "clientActorComponentInstance": -111464,
+   "ownedPids": [12932, 8872], "ownedProcessesDisposed": true,
+   "nativeIsolationVerified": false, "normalDifficultyAccepted": false,
+   "evidence": ".claude/goal-20261102-d4/checks/child-apply-native-r1/native-stdout.log"
+  },
+  "currentV7": {
+   "analysisCommandsExecuted": 2, "analysisExitCodes": [0, 0],
+   "slots": ["0", "1"], "verdicts": ["FAIL", "FAIL"], "maxFrameDifference": 12,
+   "withinTwoPerSlot": 5117, "comparedPerSlot": 5118, "switchDelayMaxMs": 16,
+   "clipMismatchPerSlot": 0, "otherGunNutPassDoesNotAcceptSpectre": true,
+   "evidence": ".claude/goal-20261102-d4/checks/child-apply-analysis-r1/v7.md",
+   "old369qResultsUnchanged": true
+  },
+  "sequenceBoundary": {
+   "verdict": "confirmed", "seq": [2201, 2202], "priorProcessedSeq": [2195, 2196],
+   "ms": 47795578, "priorClientFrameCount": 9489, "processingClientFrameCount": 9490,
+   "actualBeforeFrame": 12, "actualAfterFrame": 0, "result": "hold", "clip": "teleport_out",
+   "Playing": 1, "Paused": 1, "enabled": 1, "active": 0,
+   "hostLines": "A product log 33149-33156", "clientLines": "B product log 37918-37939",
+   "hostRewoundKeyAndClientNonKeyAreNotContradictory": true,
+   "frameOnlyDoesNotExcludeTransformPayload": true,
+   "newSeqAlreadyAppliedAtThe12Samples": "refuted",
+   "wholeFailureIsFalsePositiveOrWholeChannelHasNoLag": "unverifiable",
+   "otherWritersExcluded": false,
+   "evidence": ".claude/goal-20261102-d4/checks/child-apply-analysis-r1/seq/apply-evidence.json"
+  },
+  "visibleMount": {
+   "verdict": "unverifiable", "viewedByMainAndIndependentVerifier": true,
+   "hostClock": "12:59:49.480", "clientClock": "12:59:49.446", "clockDifferenceMs": 34,
+   "limitation": "Green eye-ring objects differ in position, but object-to-slot and root/parent/copy/camera correspondence is missing; root displacement or misidentification remains compatible"
+  },
+  "independentScopes": {
+   "source": "verify369-apply-evidence-r1 confirmed after complete normal Git diff handoff, twelve calls/six files",
+   "nativeSequence": "verify369-spectre-rewind-r1 confirmed current two-seq boundary and refuted post-apply12 claim, twelve calls/six-file scope",
+   "mountImages": "verify369-death-mount-image-r1 unverifiable, six calls/four evidence files"
+  },
+  "processLimitations": [
+   "Initial static handoff had only stat/summary, missing exact diff; corrected in remaining budget without rerunning checks",
+   "Analysis checker used six investigation calls over five; extra byte/status reporting not used as identity or occupancy proof",
+   "v7 Read cache withheld content from verifier; main relayed actual complete text, verifier interpreted it without claiming its own Read",
+   "Static review and CLI exit0 are not pixel/product/whole-issue acceptance"
+  ],
+  "cleanup": {
+   "retired": "Eleven completed snapshot/archive/generated-CSharp/test-executable files after static verification",
+   "retained": "Current DLL/rsp, candidate Git sources, seven raw command logs/results, replay light result, actual native raw logs and images, current minimal seq/clip evidence",
+   "replayNeedsFreshSnapshotFromCommit": "4420746d73aec4e5c88ce88ee9b55865a874bbfc",
+   "blocked": "Native prune still requires canceled SHA/byte identity; old protection-rejected targets, local and old source worktrees untouched",
+   "checksRunAfterRetirement": false
+  },
+  "productAcceptance": false, "pixelAcceptance": false,
+  "permanentDeployment": false, "releasePublished": false
+ },
  "issue": 369,
  "subIssue": 161,
  "recordedAt": "2026-11-01T03:40:40.365784+08:00",

@@ -4,7 +4,7 @@
 
 ## 当前检查点与发行
 
-- 最新产品源码检查点 `90adf1de`：#370就近补迟发debris的既有同具死亡归属，真实普通双端已见两launcher与D3 2→2；专项可见资源归属仍未验。此前`c657728c`合法零号修复保留。最新可下载测试版仍为 **v0.151.0 / 协议151**，产品tag `a6b41111`（PR410），双包/累计说明纠正`32bbe9e3`；本轮未发行、未替换正式插件。
+- 最新有限量具源 `4420746d`：#369只补默认关闭逐seq/实际应用边界，新Spectre窗两FAIL/max12保留，不是功能验收。#370此前`90adf1de`迟发同具归属及D3 2→2有限证据保留，可见归属仍未验；`c657728c`合法零号修复不回退。最新可下载测试版仍为 **v0.151.0 / 协议151**，产品tag `a6b41111`（PR410），双包/累计说明纠正`32bbe9e3`；本轮未发行、未替换正式插件。
 - [下载与累计变化](RELEASE-v0.151.0.md)；[历史部署/发行台账](RELEASES-LEDGER.md)。V47只是历史接管增量，不是最新下载或重新开发的起点。
 - 已有会话/传输、大厅/角色、独立探索、战斗奖励、世界交互、倒地救援、重连与楼层检查点、HUD/结算实现；有代码或局部实测不等于全量终验，不提供失真的统一完成百分比。
 - 传输默认仍为`LegacyP2P`，Sockets需显式选择。主机恢复是楼层边界续局，不是任意崩溃房间还原；Boss身体快照通过不能代替附属特效、粒子、材质、镜头、阶段换体和特殊路线验收。
@@ -15,7 +15,7 @@
 
 | Issue | 已合入与当前边界 | 下一步/按需证据 |
 |---|---|---|
-| [#369 子动画与挂点](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/369) | 0xD2及Once代次/帧回退修正、原行量具已合入；票面11/23。Spectre两槽仍FAIL，六条旧通道/Boss挂点完整归并未完成；#183停留期证据不含死亡段 | 按真实frame/seq/apply边界补未验子项；[原行量具与失败](issue369-raw-tick-evidence-20261101.md)、[同刻判据](issue369-same-tick-verdict-20261031.md) |
+| [#369 子动画与挂点](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/369) | 票面11/23（+0）。`4420746d`只补默认关闭逐seq/应用边界量具，不改播放或原v7。新Spectre双端仍两FAIL/max12；seq2201/2实际处理前12/后0已独立确认，旧seq5457不倒填；死亡图挂点归因仍缺证 | 补有限死亡窗的根/Copy/相机呈现位置对应，不以处理序号洗FAIL；[原行量具与失败](issue369-raw-tick-evidence-20261101.md)、[同刻判据](issue369-same-tick-verdict-20261031.md) |
 | [#370 死亡附属物](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/370) | 票面5/11（本轮+0）。`90adf1de`只补迟发同具归属，真实源75/0与修前67/2红控、独立有限核验通过。普通双端自然死亡后两launcher/D3 2→2、391ms；小碎片7→7/4+3/0ms，独立shadow32ms/帧差≤1。20ms配对图及四种实际资源外观已看，但目标遮挡仍无法归属，不勾#154 | 只读资源轮次结束，保可见缺证；下一原生需实际渲染对应/未遮挡同窗帧，不以计数代可见；[本轮观察与边界](issue370-pedestal-normal-20261102.md)、[零号边界](issue370-helmet-wirezero-20261101.md) |
 | [#371 形态与材质](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/371) | 0xD4、Keybullet淡出/黑化及分类工具保留；票面0/10。尾11失配不改绿；独立核验仅确认退黑后无新记录的条件性空窗，缺存活state3应继续淡出的原生证据，当前产品归因unverifiable，未新增理论防护 | 补同具调用来源、真实终止相位/发收seq、影子/曲线/可见结果；[黑化Keybullet与当前核验](issue371-keybullet-phantom-20261101.md)、[判据缺证分类](issue371-analyzer-evidence-20261101.md) |
 | [#318 Boss剩余通道](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/318) | direct切曲、骨屑、ambient、0xD5及复制体/死亡Phantom已合入；票面0/6。排气仍BLOCKED，血条旧窗failed116且旧图不可复查；蛇王死亡仍partial、同序列pair0/终帧/正常退休缺证 | 优先死亡终帧与同序列证据；[Phantom死亡](issue318-death-phantom-20261101.md)、[黑化节段](issue318-jammed-parts-native-20261101.md)、[Treadnaught三轴](issue318-treadnaught-20261030.md) |
