@@ -189,6 +189,26 @@ dragun-intro apply threw: Dragun material or layer ambiguous: collection=VFX_Ene
 （例如 screen 走独立的、无资源解析的应用路径）。这是结构性改动，需要独立设计与取舍，
 本轮不动；结论待独立反驳核验确认后再定级。
 
+### 独立反驳核验结论（2026-11-02）
+
+`verify318-dragun-frame-abort-r1`（5 文件 / 6 调用，只读静态）判定 **机制部分 confirmed**，
+并反驳了原文的“**同帧**一起丢”措辞：
+
+- 成立：抛错发生在任何 screen 写入之前（`Visual.cs:71-79` 先解析、`:83-111` 才写、screen 在 `:87-98`）；
+  抛错后 `Transport.cs:191-202` 置 `Closed` 并 `Dispose`；`LastDrawnSequence` 只在成功路径更新；
+  关闭后 `:113` 直接 `continue`、`:74` 在汇编前返回，故后续帧全部丢弃且无补偿路径；
+  `screenAmbient/screenFade` 仅在 `:207-208` 成功路径累加，全 `src` 无第二处。
+- **被反驳**：“同帧一起丢”。探针 `clientParts` 取的是 `stream.Frame.Parts.Length`
+  （`tests/RealPlayBossPresentationDragun.cs:850-852`）；文档记载客机 `clientParts` 恒为 1，
+  而主机帧是 4 部件，说明抛出那一帧本身只有 1 个部件、**不含** Ambient/Fade。
+  正确表述是：**screen 记录是被关闭后的所有后续帧丢掉的**，不是与出错精灵同帧一起丢。
+- 同时指出文档 `:164-166` 的解释有误：歧义判据比较的是同一 collection 下两个**已登记资源**
+  （`Resources.cs:146-151,165-192`），与“帧里有几个部件”无关；日志打出 layer0/layer22
+  只说明该部件 `part.Layer == NoLayer`，没走图层过滤。
+
+因果链（资源构造失败 → 流关闭 → 后续 screen 帧全丢 → 计数恒 0）保持成立；
+“同帧”这一更强说法撤回。修复方向仍为结构性改动，需独立取舍，**本轮不改**。
+
 ## 清理
 
 | 分段 | 清理前 | 清理后 | 删除 |
