@@ -562,7 +562,11 @@ public sealed partial class RealPlayProbe
             + " shardRecv=" + EtgMultiplayer.EtgMultiplayerPlugin.ShardFxRecordsReceived
             + " shardReplay=" + EtgMultiplayer.EtgMultiplayerPlugin.ShardFxReplays
             + " shardMissing=" + EtgMultiplayer.EtgMultiplayerPlugin.ShardFxReplayMissing
-            + " shardFrameMax=" + EtgMultiplayer.EtgMultiplayerPlugin.ShardFxReplayFrameMax);
+            + " shardFrameMax=" + EtgMultiplayer.EtgMultiplayerPlugin.ShardFxReplayFrameMax
+            // #372：敌人脚本直调音效的本端计数。两窗对比时用同一行，不单开采样点。
+            + " scriptAudioCaptured=" + EtgMultiplayer.EtgMultiplayerPlugin.EnemyScriptAudioCaptured
+            + " scriptAudioSkipped=" + EtgMultiplayer.EtgMultiplayerPlugin.EnemyScriptAudioSkipped
+            + " scriptAudioById=" + EtgMultiplayer.EtgMultiplayerPlugin.EnemyScriptAudioPerId);
     }
 
     // Deterministic ring around the room centre, at least ~3 units from every local player, snapped to

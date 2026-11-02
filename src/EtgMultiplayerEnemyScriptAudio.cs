@@ -30,6 +30,7 @@ namespace EtgMultiplayer
     {
         private bool enemyScriptAudioHookInstalled;
         private long enemyScriptAudioCaptured, enemyScriptAudioSkipped;
+        private readonly Dictionary<int, int> enemyScriptAudioPerId = new Dictionary<int, int>();
 
         private void InstallEnemyScriptAudio(Harmony harmony)
         {
@@ -179,6 +180,11 @@ namespace EtgMultiplayer
                 if (journal != null) journal.Cancel(sequence);
             }
             enemyScriptAudioCaptured++;
+            // 按实体 id 分账：明细行有 8 条上限，会被第一个开枪的敌人占满，之后就无法回答
+            // 「某一具到底有没有脚本直调音效」。这里只记 id 与条数，不记事件名。
+            int counted;
+            enemyScriptAudioPerId.TryGetValue(owner.id, out counted);
+            enemyScriptAudioPerId[owner.id] = counted + 1;
             try
             {
                 MethodInfo log = typeof(EtgMultiplayerPlugin).GetMethod("LogBoth",
@@ -189,6 +195,31 @@ namespace EtgMultiplayer
                         + " skipped=" + enemyScriptAudioSkipped });
             }
             catch (Exception) { }
+        }
+
+        // #372 判据：这一端一共登记了多少条「敌人脚本直调音效」，以及宿主解析到敌人却
+        // 没进线的次数。两者都是 0 说明这一窗里根本没有这类调用——那正是 #175/#189/#192/#214
+        // 的判据（它们的资源卡声称有直调，实测没有）。
+        public static long EnemyScriptAudioCaptured { get { return Instance != null ? Instance.enemyScriptAudioCaptured : 0; } }
+        public static long EnemyScriptAudioSkipped { get { return Instance != null ? Instance.enemyScriptAudioSkipped : 0; } }
+
+        // `id:count` 的紧凑串，按 id 升序。夹具在名单收尾处读它，回答「是哪一具在发」。
+        public static string EnemyScriptAudioPerId
+        {
+            get
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin == null || plugin.enemyScriptAudioPerId.Count == 0) return "-";
+                List<int> ids = new List<int>(plugin.enemyScriptAudioPerId.Keys);
+                ids.Sort();
+                System.Text.StringBuilder text = new System.Text.StringBuilder();
+                for (int i = 0; i < ids.Count; i++)
+                {
+                    if (i > 0) text.Append(',');
+                    text.Append(ids[i]).Append(':').Append(plugin.enemyScriptAudioPerId[ids[i]]);
+                }
+                return text.ToString();
+            }
         }
     }
 }
