@@ -36,7 +36,76 @@ namespace EtgMultiplayer
             if (AuthoredAudioNativePost == null) return;
             harmony.Patch(AuthoredAudioNativePost,
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EnemyScriptAudioPrefix"));
+            // 有三处敌人音效把**玩家**当发射器（`GameManager.Instance.PrimaryPlayer.gameObject`），
+            // 按发射器解析宿主时会被放行。两处的发声点都在一个只跑一次的私有 `BeginState` 里，
+            // 按实例捕获代价为零：
+            //   * `DashBehavior.cs:511`  `Play_ENM_highpriest_dash_01`（`BeginState(DashState)`）
+            //   * `ZeldaChargeBehavior.cs:367` `Play_ENM_cube_dash_01`（`BeginState(FireState)`）
+            // `DashMoveBehavior.cs:75` 的同名事件写在 `Update()` 里、每帧都进来，没有可挂钩的
+            // 一次性入口 —— 不为它加逐帧判定，那属于"为了一条表现膨胀代码"。它如实留在文档里。
+            PatchBehaviorAudio(harmony, typeof(DashBehavior), "EnemyScriptAudioDashPrefix");
+            PatchBehaviorAudio(harmony, typeof(ZeldaChargeBehavior), "EnemyScriptAudioZeldaPrefix");
             enemyScriptAudioHookInstalled = true;
+        }
+
+        private static void PatchBehaviorAudio(Harmony harmony, Type behavior, string prefix)
+        {
+            try
+            {
+                MethodInfo method = behavior.GetMethod("BeginState",
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (method == null) return;
+                harmony.Patch(method, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), prefix));
+            }
+            catch (Exception) { }
+        }
+
+        // 只在真的发那一声时登记；判定一律是"实例的 aiActor 已在 enemyStates 里"。
+        // `BeginState` 的实参是各自的私有枚举（`DashState` / `FireState`），参数名固定为 `state`，
+        // Harmony 按名字取，所以这里用 `object` 接住再按名字比。
+        public static void EnemyScriptAudioDashPrefix(BasicAttackBehavior __instance, object state)
+        {
+            EnemyScriptAudioBehaviorEvent(__instance, Convert.ToString(state, System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        public static void EnemyScriptAudioZeldaPrefix(BasicAttackBehavior __instance, object state)
+        {
+            EnemyScriptAudioBehaviorEvent(__instance, Convert.ToString(state, System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        private static void EnemyScriptAudioBehaviorEvent(BasicAttackBehavior behavior, string state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.enemyScriptAudioHookInstalled) return;
+            if (!plugin.hosting || plugin.IsClient) return;
+            if (behavior == null || state == null) return;
+            // `m_aiActor` 是 `BehaviorBase` 的 protected 字段（decompiled/BehaviorBase.cs:10）。
+            AIActor actor = EnemyScriptAudioBehaviorActor(behavior);
+            if (actor == null || actor.CompanionOwner != null || actor.gameObject == null) return;
+            string eventName = EnemyScriptAudioBehaviorEventName(behavior, state);
+            if (eventName == null) return;
+            plugin.CaptureEnemyScriptAudio(eventName, actor, actor.gameObject);
+        }
+
+        private static FieldInfo enemyScriptAudioActorField;
+
+        private static AIActor EnemyScriptAudioBehaviorActor(BasicAttackBehavior behavior)
+        {
+            if (behavior == null) return null;
+            if (enemyScriptAudioActorField == null)
+                enemyScriptAudioActorField = typeof(BehaviorBase).GetField("m_aiActor",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+            return enemyScriptAudioActorField == null ? null : enemyScriptAudioActorField.GetValue(behavior) as AIActor;
+        }
+
+        // 与 `decompiled/` 里那两行逐字对应；不是从类名反推。
+        //   `ZeldaChargeBehavior.BeginState` 的 `case FireState.Charging:` → `Play_ENM_cube_dash_01`
+        //   `DashBehavior.BeginState`       的 `case DashState.Dash:`     → `Play_ENM_highpriest_dash_01`
+        private static string EnemyScriptAudioBehaviorEventName(BasicAttackBehavior behavior, string state)
+        {
+            if (behavior is ZeldaChargeBehavior) return state == "Charging" ? "Play_ENM_cube_dash_01" : null;
+            if (behavior is DashBehavior) return state == "Dash" ? "Play_ENM_highpriest_dash_01" : null;
+            return null;
         }
 
         // 在原生 PostEvent 之前跑。只接受宿主解析到"已联网敌人"的调用，其余原样放行。
