@@ -2,9 +2,18 @@
 
 ## 当前接续与边界（2026-11-02）
 
-实时基线为已同步 `a6c05819`；0xD5实现已合入 `7814f34d`，最新下载为v0.151.0。#318仍 **0/6（本轮+0）**。独立核验保留原组合项，不能只凭舱盖通过拆成1/6。新的有界静态核验只确认“particleAlive且未IsGone、renderer存在并启用时，资源拒绝会整帧不发”的条件路径；“任意active source”推论已反驳。v9原台账204失配均在主机IsGone/不绘制、客机CanCreate关闭段，可见390/390零失配不能改原failed/BLOCKED，更不能把资源早退写成当前确认根因。保已有原子资源边界，不为未证实问题加guard/fallback。未新执行Boss原生或复算退役原日志；下一步按实际保留的visual/owner TSV与明确理由/Accept时间补证。
+当前基线为已同步 `9396d59b`；0xD5实现已合入 `7814f34d`，最新下载仍为v0.151.0。#318保持 **0/6（本轮+0）**，排气与舱盖仍是一个组合项。原资源早退的严格条件结论保留，不把任意active source、总missing或旧分层写成当前确认根因。
 
-起始WIP候选身份保存在不可变Git提交 `9bcf77ad` 的本文件原文；下方已结束窗口与合入记录保留，不改写历史结果。本轮未永久部署或发行。
+本轮只读实际保留的v9输入与现役生命周期，不改产品、不新跑Boss、不复算已结束窗口：
+
+- v9实际位于游戏父目录的`mm_tread318_after/build/goal-20261030/issue318-treadnaught/after-resource-v9/native`。A/B visual/owner TSV、最小diagnostics及八张代表PNG仍在，不采用“截图可能全部退役”的推测。owner表只有role/utc/enemy/canCreate/stateVisible/stateFloor/actorActive/isGone/isDead，**没有rx/apply/seq**；不能从它制造逐序列Accept对应，两端local time/frame也不直接配对。
+- 独立反驳核验实际9调用/六文件：A在Start缓存粒子，B仅私字段null时用含inactive枚举；Count不等会Hide，但Draw每次重建map，不是首次拒绝后永久锁存。实际A/B私字段与集合差异缺证，当前产品归因**unverifiable**，不改fallback。Intro关闭emission/renderer但不SetActive，隐藏不能证明A漏了inactive节点。
+- 缩Hide至`view.particles`的安全主张**refuted**：初次map拒绝可发生在列表采纳之前，列表仍空；现有Hide-all会停未采纳的原生child PS，不能删掉该防护。Fresh按B本地Accept.At计时，A/B时钟原点差不直接影响它；“只因A停发”已反驳，接收/序列拒绝及未交付新包也能不更新At。门关闭可直接Clear，stale计数还包含`!alive`，不能把stale3当三次Fresh超时。
+- 独立实读v9 B最小diagnostics：missing1–5均`receive-owner-or-wire`，233处及后续重复记录rx465/apply435/missing5/stale3，没有`client-particle-count`触发证据。早窗tx1023/missing52不串入v9。原台账204失配、可见390/390与原failed/BLOCKED均保留；这些不是本轮重算或运行通过。
+
+原mapping扫描读六源超过其四源范围，本轮限定反驳不补称扫描流程合规。两项改法没有当前触发证据或存在静态防护反例，均未采用，不新增guard/fallback/协议。下一步若继续集合主张，只取实际同具字段null状态、PS路径/active及Count拒绝对应，不能靠扩大静态阅读代实机；其它Boss/小怪真实缺口继续推进。
+
+本轮只有API读取和轻量记录，没有生成运行副本/缓存，不清理旧v9或任何保护拒绝范围。起始WIP原文仍通过不可变Git提交 `9bcf77ad` 查阅；下方已结束窗口不改写。未永久部署或发行。
 
 新0xD5只传主机实际排气flags与飞舱盖/pop精灵姿态、帧、缩放和资源身份；客机为脱离AI/动画事件的纯视图。0xAD语义未改。任何接收计数、编译通过或旧#88 wrapper的presentationPassed不能替代真实呈现。
 
