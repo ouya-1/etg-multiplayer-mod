@@ -161,6 +161,7 @@ namespace EtgMultiplayer
             }
             data.usesCustomAmbient = true;
             data.customAmbient = target;
+            roomAmbientMirrors++;
         }
 
         // Set by the transport, which resolves the replica's room from the local player. The visual
@@ -171,6 +172,9 @@ namespace EtgMultiplayer
             set { currentRoom = value; }
         }
         private Dungeonator.RoomHandler currentRoom;
+        // #318/room-customAmbient 的只读取证出口：本端房间原型真的被镜像过几次。
+        internal int RoomAmbientMirrors { get { return roomAmbientMirrors; } }
+        private int roomAmbientMirrors;
 
         private void RestoreRoomCustomAmbient()
         {

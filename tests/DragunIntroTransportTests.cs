@@ -77,6 +77,7 @@ namespace EtgMultiplayer
         // #318/room-customAmbient: the transport hands the replica's room to the visual, which owns
         // no actor. The stub only has to accept the assignment.
         public Dungeonator.RoomHandler CurrentRoom { get; set; }
+        public int RoomAmbientMirrors { get { return 0; } }
         public static bool fail;
         public DragunIntroVisual(ushort id, DragunIntroResources resources) { }
         public void Apply(DragunIntroWire.Frame frame)

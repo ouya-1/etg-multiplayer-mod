@@ -83,6 +83,14 @@ namespace EtgMultiplayer
             }
         }
 
+        private int DragunIntroRoomAmbientMirrors()
+        {
+            int total = 0;
+            foreach (KeyValuePair<int, DragunIntroStream> pair in dragunIntroStreams)
+                if (pair.Value != null && pair.Value.View != null) total += pair.Value.View.RoomAmbientMirrors;
+            return total;
+        }
+
         private void LogDragunIntroApply()
         {
             if (dragunIntroApplyLogAt > Time.unscaledTime) return;
@@ -96,6 +104,7 @@ namespace EtgMultiplayer
                 + " threw=" + dragunIntroApplyThrew
                 + " screenAmbient=" + dragunIntroScreenAmbient
                 + " screenFade=" + dragunIntroScreenFade
+                + " roomAmbient=" + DragunIntroRoomAmbientMirrors()
                 + " dropped=" + dragunIntroStreamsDropped);
         }
 
