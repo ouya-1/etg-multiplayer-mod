@@ -17,7 +17,7 @@
 
 当前原argv/exit/logs/result在`.claude/goal-20261102-d4/checks/dying-capture-offline-r1`、`dying-capture-native-r1`、`dying-capture-analysis-r1`。初次executor外层PS插值失败未进入Python，随后才是首次实际三门；原失败不改。扫描约30调用超8、Native7超6、分析后续约两次读取超5均保留为流程偏差，不用后来结论洗白，也未让checker补修源。
 
-编译范围完成并核绝对路径/祖先/重解析点/当前所有者/无活跃消费者后，`RealPlayProbe.dll`和生成`TestDesktopGuard.cs`两文件已退役；保源码、产品DLL、编译log/result、原命令与当前最小图/JSON/CSV。现役`tools/prune_build_runtime.ps1:96–102/140–157`仍强制SHA/逐字节，原生运行复制物清理**BLOCKED**，不换方式；local/正式插件/资源/存档配置/.codegraph及旧拒绝完全未动，不统计回收字节。后续只查已有同事件根姿态发收/持有边界，不据本对图新增guard或直接改根；未永久部署或发行。
+本轮只重查注释/文档交付，不重启编译、原生或v7。候选`4a10fb1`三门原exit`0/1/0`：文档门用Python微秒截掉Raw第七位小数，算319.605ms而非319.6047ms，超过原0.0001ms界。独立四Read/四文件确认该精度误拒；只把检查器分数秒换为Decimal，保原Raw、文档值与界，原失败记录不改，新执行另记。七份已结束API读取重复物按绝对路径/祖先/重解析点/当前所有者/活跃消费者与依赖检查后退役，保票面前后回读、当前原图/JSON/CSV/logs及检查轻量结果。旧原生运行复制物的SHA清理门仍**BLOCKED**，不换方式、不重试旧保护拒绝；local/正式插件/资源/存档配置/.codegraph未动，不统计回收量。后续只取真正未死根链与死后写者，未永久部署或发行。
 
 ## 已结束量具范围
 
