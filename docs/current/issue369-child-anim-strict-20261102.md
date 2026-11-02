@@ -87,8 +87,18 @@
 主机在 seq 9382 把 frame 记成 0，客机收同一条 seq 时已推进到 3 —— 这是**循环剪辑回绕点**
 两端的采样位相不同，不是客机相位缺失、也不是超时。
 
+**已排除“资源不同”这个解释**：两端 `clipinfo` 对同一 guid/槽位给出逐字相同的定义——
+
+```
+host   clipinfo guid=45192ff6 slot=0 clip=idle_west_tentacle frames=4 fps=5 wrap=Loop loopStart=0 sids=124,144,267,113 seq=9166
+client clipinfo guid=45192ff6 slot=0 clip=idle_west_tentacle frames=4 fps=5 wrap=Loop loopStart=0 sids=124,144,267,113 seq=9166
+```
+
+`obs` 行里的 `sid` 差异（host 124 / client 113）就是这条 `sids` 序列的第 0 帧与第 3 帧，
+两端读的是同一条剪辑的不同帧，不是两个不同资源。所以这是**真实的帧相位差**，不是采样伪差。
+
 按票面「客机在主机进入该相位后 30 帧或 500 ms 内播放同一子物体 clip、frame 差不超过 2」
-的严格口径，这 2/55 处不满足。**如实记，不勾 #167。**
+的严格口径，这 4 处不满足（票面无回绕豁免）。**如实记，不勾 #167。**
 
 ## #161 的一处口径差异
 
