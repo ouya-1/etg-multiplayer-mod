@@ -96,3 +96,14 @@ B 端 9 条里有 8 条与 A 端同名，且是**客机本地** `PostEvent`（�
   meduzi 尸体碰撞只在 `HandlePostDeathExplosionCR` 走完后才挂上
   （`decompiled/MeduziDeathController.cs:49-60`），90 s 把 30 s 的开火窗压到了游戏收尾阶段。
   150 s 下恢复 `pulses=20` 通过。
+
+## 本轮清理
+
+- 窗口输出 `build/i84-sixdim-20261103`（56 MB）、`i84-sixdim2-20261103`（54 MB）、
+  `i84-sixdim3-20261103`（54 MB）与 `build/gull-intro-identity-20261103-055024-104`（1 MB）、
+  `local/authored-audio-i372-20261103-…`（2 MB）已删除，合计 167 MB。
+- 保留：`docs/current/issue332-gorgun-six-dimension-20261103.json`（3.5 KB，本文两端的
+  cameraUi / audioMusic 字段、分析器结论与 STRICT 配对时刻）。
+- 未清理：`build/EtgMultiplayerMod.dll`（当前候选，`build_and_run.ps1 -BuildOnly` 产物）保留，
+  后续原生窗口还要用它。`build/i182.json`、`build/i372.json` 等票面回读副本可删除，本轮暂留。
+- 旧窗口目录 `build/goal-20261103-i372r*` 已不在（更早轮次清理）。
