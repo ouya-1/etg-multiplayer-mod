@@ -107,3 +107,47 @@ B 端 9 条里有 8 条与 A 端同名，且是**客机本地** `PostEvent`（�
 - 未清理：`build/EtgMultiplayerMod.dll`（当前候选，`build_and_run.ps1 -BuildOnly` 产物）保留，
   后续原生窗口还要用它。`build/i182.json`、`build/i372.json` 等票面回读副本可删除，本轮暂留。
 - 旧窗口目录 `build/goal-20261103-i372r*` 已不在（更早轮次清理）。
+
+## 续轮：N1 输入锁与 N2 战斗期血条（2026-11-03 晚）
+
+上一节留下两处缺口，本轮补掉。轻量证据见
+`docs/current/issue332-gorgun-n1n2-20261103.json`。
+
+### N1「镜头/UI」的锁输入
+
+原生入口是 `GenericIntroDoer.cs:572` 的 `SetInputOverride("BossIntro")`（`:858` 清除），
+相邻一步是 `:575` 的 `PreventPausing`。判据照 `RealPlayBossPresentationOldKing.cs:2062`：
+读 live 对象的 `PlayerController.IsInputOverridden`，**不打补丁**。
+
+窗口 `build/i84-n1input-20261103`：
+
+```
+A: card=true  bar=true  inputOverride=true  preventPausing=true   checks=17 failed=0
+B: card=true  bar=true  inputOverride=true  preventPausing=true   checks=9  failed=0
+```
+
+两端四项全真 ⇒ N1 镜头/UI 格勾选。
+
+### N2「镜头/UI」的战斗期血条
+
+`SampleUiAndMusic` 此前只在 intro 阶段（经 `SampleIntro`）被调，战斗阶段没有采样点。
+补了两个调用点后仍读不到 A 端，因为血条累加写在了 `ObserveAuthority` 里——那是 A 专用的。
+最终把它折进两端都跑的 `SampleUiAndMusic`，并在 `ObserveAuthority` 补上非 intro 阶段的调用。
+
+三次窗口的读数正好把两个夹具缺陷都暴露出来：
+
+| 窗口 | A 战斗期血条 | B 战斗期血条 | 说明 |
+|---|---:|---:|---|
+| `i84-n2bar-20261103` | 603 帧 | 0 | 累加只在 A 端分支 |
+| `i84-n2bar2-20261103` | 0 | 305 | 删掉 A-only 块后 A 端没有调用点 |
+| **`i84-n2bar3-20261103`** | **603 帧** | **304 帧** | 折进共享采样器后两端都对 |
+
+`i84-n2bar3`：`checks=27 failed=0`，A 端 18 项 / B 端 9 项。
+
+**只勾「血条战斗期可见」这一半**：票面原格写的是「Boss 血条/战斗镜头」，
+战斗镜头的运镜本身本轮仍未采，已在票面注明。
+
+### 本轮清理
+
+`i84-n1input`、`i84-n2bar`、`i84-n2bar2`、`i84-n2bar3` 四个窗口目录各约 54 MB，
+共 216 MB，全部删除。保留 `issue332-gorgun-n1n2-20261103.json`（4 KB）。

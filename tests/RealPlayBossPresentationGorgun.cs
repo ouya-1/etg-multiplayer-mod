@@ -683,23 +683,9 @@ public sealed partial class RealPlayProbe
         else if (bossPresentationGorgunStage == "crawl") BossPresentationGorgunSampleCrawl();
         else if (bossPresentationGorgunStage == "stone") BossPresentationGorgunSampleStone();
         else if (bossPresentationGorgunStage == "death" || bossPresentationGorgunStage == "shatter") BossPresentationGorgunSampleDeath();
-        // N2「镜头/UI」要的是**战斗期间**的血条，不是入场那一次。
-        // `SampleIntro` 只在 intro 阶段跑，所以 crawl/stone 这两个战斗阶段要单独补一次采样；
-        // 采的是同一组只读出口，不新增任何状态。
-        if (bossPresentationGorgunStage == "crawl" || bossPresentationGorgunStage == "stone"
-            || bossPresentationGorgunStage == "death" || bossPresentationGorgunStage == "shatter")
-        {
-            try
-            {
-                GameUIRoot root = GameUIRoot.Instance;
-                if (root != null && root.BossHealthBarVisible)
-                {
-                    bossPresentationGorgunFightBarSeen = true;
-                    bossPresentationGorgunFightBarFrames++;
-                }
-            }
-            catch (Exception) { }
-        }
+        // `SampleUiAndMusic` 在 B 端由 `ObserveReplica` 每两帧调一次；A 端此前只在 intro 阶段
+        // （经 `SampleIntro`）调，所以战斗阶段的血条根本没有采样点。这里补上同一个出口。
+        if (bossPresentationGorgunStage != "intro") BossPresentationGorgunSampleUiAndMusic();
     }
 
     private void BossPresentationGorgunSampleIntro()
@@ -747,7 +733,19 @@ public sealed partial class RealPlayProbe
             GameUIRoot root = GameUIRoot.Instance;
             if (root != null && root.bossController != null)
             {
-                if (root.BossHealthBarVisible) bossPresentationGorgunHealthBarSeen = true;
+                if (root.BossHealthBarVisible)
+                {
+                    bossPresentationGorgunHealthBarSeen = true;
+                    // N2「镜头/UI」：战斗阶段的血条。`SampleUiAndMusic` 两端都会跑，
+                    // 而 `ObserveAuthority` 只在 A 端，所以这一格必须在这里累加，
+                    // 否则 B 端永远是 0（本窗口第一次跑就是这样）。
+                    if (bossPresentationGorgunStage == "crawl" || bossPresentationGorgunStage == "stone"
+                        || bossPresentationGorgunStage == "death" || bossPresentationGorgunStage == "shatter")
+                    {
+                        bossPresentationGorgunFightBarSeen = true;
+                        bossPresentationGorgunFightBarFrames++;
+                    }
+                }
                 BossCardUIController card = (BossCardUIController)typeof(GameUIBossHealthController)
                     .GetField("m_extantBosscard", Hidden).GetValue(root.bossController);
                 if (card != null && card.bossSprite != null && card.bossSprite.IsVisible) bossPresentationGorgunIntroCardSeen = true;
