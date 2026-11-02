@@ -8,6 +8,10 @@
 // leftovers. N/S/E/W places the entry on that side of the host player (cardinal-aligned, for charge and
 // directional attacks that only start on an aligned target) instead of on the ring around the room centre.
 // An optional fifth column holds ';'-separated options for that entry: dwell=SECONDS overrides the dwell;
+// rootpose (#369 gauge) appends this body's real transform XYZ, HealthHaver.IsDead/current health and, while
+// it is still in the product's own enemyStates table, that same state's sampleSeq/net/lastPacket/lastPoseAt
+// to the existing ROSTER-ROOT-STATE rows. Every row is a probe poll (not a wire TX/RX receipt); the position
+// is never part of the change key (the 3000-line budget stays per clip/frame plus the real state seq/dead).
 // ghost lets other rigidbodies pass through the host's players and their companions during the dwell (so a
 // charge that is aimed at the player goes through the player and its followers);
 // steps=N lands N non-lethal hits of 40% max health spread over the dwell (for enemies whose later attacks
@@ -83,6 +87,10 @@ public sealed partial class RealPlayProbe
 
     // 客机采样循环（`EnemyRosterRootSample`）与主机循环共用的一种开关：名单里有任何一具要 `form` 就打开。
     private static bool EnemyRosterFormWatch;
+    // rootpose（#369 量具）：名单里任何一具显式开了 `rootpose` 就打开。只决定
+    // `EnemyRosterRootEmit` 是否把这一具的**实际** transform/健康/产品 state 缓存字段尾追加到既有行里；
+    // 关着时既有字段、顺序与去重键完全不变。
+    private static bool EnemyRosterRootPoseWatch;
 
     private IEnumerator RunEnemyRoster()
     {
@@ -94,6 +102,7 @@ public sealed partial class RealPlayProbe
         List<string> options = new List<string>();
         List<bool> shootOptions = new List<bool>();
         bool shootMode = false;
+        bool rootPoseMode = false;
         try
         {
             foreach (string raw in File.ReadAllLines(path))
@@ -110,12 +119,15 @@ public sealed partial class RealPlayProbe
                 bool entryShoot = EnemyRosterOptionFlag(optionText, "shoot");
                 shootOptions.Add(entryShoot);
                 if (entryShoot) shootMode = true;
+                if (EnemyRosterOptionFlag(optionText, "rootpose")) rootPoseMode = true;
             }
         }
         catch (Exception error)
         {
             Log("ROSTER-FAIL read path=" + path + " " + error.GetType().Name + ": " + error.Message);
         }
+        // 默认名单（无 `rootpose`）保持旧行为：这一位关着时 Emit 的去重键与字段一个字节都不变。
+        EnemyRosterRootPoseWatch = rootPoseMode;
         float dwell = EnemyRosterDwellDefault;
         float parsed;
         string dwellText = Environment.GetEnvironmentVariable("ETGM_PROBE_ENEMY_ROSTER_DWELL");
@@ -137,7 +149,7 @@ public sealed partial class RealPlayProbe
             for (int i = 0; i < options.Count; i++)
             {
                 if (EnemyRosterOptionFlag(options[i], "root") || EnemyRosterOptionFlag(options[i], "attach")
-                    || EnemyRosterOptionFlag(options[i], "form"))
+                    || EnemyRosterOptionFlag(options[i], "form") || EnemyRosterOptionFlag(options[i], "rootpose"))
                     rootWatch = true;
             }
             // 形态采样是**独立**的一路：`transmog` 的源怪与变形结果都不在名单里，只要有一具要 `form`，
@@ -193,6 +205,9 @@ public sealed partial class RealPlayProbe
         foreach (AIActor existing in StaticReferenceManager.AllEnemies)
             if (existing != null) baseline.Add(existing.GetInstanceID());
         Log("ROSTER room=" + room.GetRoomName() + " baselineEnemies=" + baseline.Count);
+        // rootpose：主机侧也生成同一张按 GUID 的槽表，行格式与客机完全一致（同一份 Emit）；
+        // 未开 rootpose 时为 null，主机多一行日志都不写。
+        Dictionary<string, EnemyRosterRoot> poseRoots = rootPoseMode ? EnemyRosterRootBegin(guids, labels) : null;
         int spawned = 0, missing = 0, killed = 0, erased = 0;
         for (int i = 0; i < guids.Count; i++)
         {
@@ -369,6 +384,8 @@ public sealed partial class RealPlayProbe
                     EnemyRosterStep(actor, i, landed);
                 }
                 if (deathWatch != null) EnemyRosterDeathSample(deathWatch);
+                if (poseRoots != null)
+                    EnemyRosterRootPoseHost(poseRoots, actor, EnemyRosterActorGuid(actor, guids[i]));
                 yield return null;
             }
             for (int g = 0; g < ghosted.Count; g++)
@@ -405,6 +422,8 @@ public sealed partial class RealPlayProbe
                     CombatTick("roster-shoot", actor.CenterPosition);
                     if (attachEachFrame) EnemyRosterAttachments(actor, guids[i], "host");
                     if (deathWatch != null) EnemyRosterDeathSample(deathWatch);
+                    if (poseRoots != null)
+                        EnemyRosterRootPoseHost(poseRoots, actor, EnemyRosterActorGuid(actor, guids[i]));
                     if (!firstShot && combatShots > shotsBefore)
                     {
                         firstShot = true;
@@ -494,6 +513,8 @@ public sealed partial class RealPlayProbe
             {
                 if (!shoot) EnemyRosterKeepPlayersAlive();
                 if (deathWatch != null) EnemyRosterDeathSample(deathWatch);
+                if (poseRoots != null)
+                    EnemyRosterRootPoseHost(poseRoots, actor, EnemyRosterActorGuid(actor, guids[i]));
                 tk2dSpriteAnimator animator = shoot && actor != null ? actor.spriteAnimator : null;
                 if (shoot && !deathShot && animator != null && animator.CurrentClip != null
                     && animator.CurrentClip.name == "die" && animator.CurrentFrame >= 3)
@@ -524,6 +545,8 @@ public sealed partial class RealPlayProbe
             if (laneHome.HasValue) EnemyRosterWarp(player, laneHome.Value);
         }
         File.WriteAllText(donePath, "done");
+        // rootpose：主机侧的槽表也必须收尾（否则没有 END 行，分析器无法区分窗口到期与漏观测）。
+        if (poseRoots != null) EnemyRosterRootEnd(poseRoots);
         Log("ROSTER end role=A entries=" + guids.Count + " spawned=" + spawned + " missing=" + missing
             + " killed=" + killed + " erased=" + erased + " tc=" + EnemyRosterClock()
             // #370：死亡附属物事实通道的两端计数（产品自己的出口，只读）。
@@ -1063,6 +1086,8 @@ public sealed partial class RealPlayProbe
     // 已经离开产品表但还在播死亡剪辑的那具），因为产品在终态时会把副本从 `enemyStates` 里摘掉、
     // 之后才销毁 —— 只看表结构性看不到死亡剪辑。预算按**来源**分，同 GUID 的既有场景复制体
     // 不能把这一具的读数挤掉（native-370q 实测过这一种）。
+    // rootpose：`live=1` 这一路把同一个 `EnemyState` 交给 Emit（rootpose 关着时 Emit 不读它），
+    // 所以 sampleSeq/net/lastPacket/lastPoseAt 与 clip/帧出自同一次轮询，不另开采样点。
     private void EnemyRosterRootSample(Dictionary<string, EnemyRosterRoot> roots, float until, bool lifeWatch)
     {
         if (roots == null || roots.Count == 0 || Time.realtimeSinceStartup > until) return;
@@ -1103,7 +1128,8 @@ public sealed partial class RealPlayProbe
             if (lifeWatch)
                 EnemyRosterRootLifeTouch(roots[guid], guid, "id=" + unchecked((ushort)(int)entry.Key), actor,
                     unchecked((ushort)(int)entry.Key));
-            EnemyRosterRootEmit(roots[guid], guid, "id=" + unchecked((ushort)(int)entry.Key), "live=1", actor);
+            EnemyRosterRootEmit(roots[guid], guid, "id=" + unchecked((ushort)(int)entry.Key), "live=1", actor,
+                entry.Value, true);
         }
         try
         {
@@ -1118,7 +1144,7 @@ public sealed partial class RealPlayProbe
                 if (!roots.ContainsKey(guid)) continue;
                 if (lifeWatch)
                     EnemyRosterRootLifeTouch(roots[guid], guid, "obj=" + actor.GetInstanceID(), actor, -1);
-                EnemyRosterRootEmit(roots[guid], guid, "obj=" + actor.GetInstanceID(), "live=0", actor);
+                EnemyRosterRootEmit(roots[guid], guid, "obj=" + actor.GetInstanceID(), "live=0", actor, null, true);
             }
         }
         catch (Exception) { }
@@ -1190,6 +1216,33 @@ public sealed partial class RealPlayProbe
         catch (Exception) { return false; }
     }
 
+    // rootpose（#369）：主机侧对**自己生成的这一具**取样，只复用 `EnemyRosterRootEmit` 的既有行格式。
+    // 在产品表里就带同一 `EnemyState`（`id=` 键、`live=1`），离开表就写 `obj=`/`live=0` 与 `state=missing`。
+    private void EnemyRosterRootPoseHost(Dictionary<string, EnemyRosterRoot> roots, AIActor actor, string guid)
+    {
+        EnemyRosterRoot root;
+        if (actor == null || !roots.TryGetValue(guid, out root)) return;
+        object state = null;
+        string key = "obj=" + actor.GetInstanceID();
+        string tag = "live=0";
+        IDictionary states = null;
+        try { states = Field<IDictionary>("enemyStates"); }
+        catch (Exception) { states = null; }
+        if (states != null)
+            foreach (DictionaryEntry entry in states)
+            {
+                AIActor owner = null;
+                try { owner = Member<AIActor>(entry.Value, "actor"); }
+                catch (Exception) { owner = null; }
+                if (owner == null || !ReferenceEquals(owner, actor)) continue;
+                state = entry.Value;
+                key = "id=" + unchecked((ushort)(int)entry.Key);
+                tag = "live=1";
+                break;
+            }
+        EnemyRosterRootEmit(root, guid, key, tag, actor, state, false);
+    }
+
     private void EnemyRosterRootLifePoll()
     {
         if (enemyRosterRootLives.Count == 0) return;
@@ -1217,9 +1270,12 @@ public sealed partial class RealPlayProbe
         }
     }
 
-    private void EnemyRosterRootEmit(EnemyRosterRoot root, string guid, string key, string tag, AIActor actor)
+    private void EnemyRosterRootEmit(EnemyRosterRoot root, string guid, string key, string tag, AIActor actor,
+        object state, bool attachments)
     {
-        EnemyRosterAttachments(actor, guid, key);
+        // 主机侧的 rootpose 取样不重复走挂点清点（那条路已在驻留/枪击循环里按 guid 采过），
+        // 客机既有的 `root` 路径保持原样。
+        if (attachments) EnemyRosterAttachments(actor, guid, key);
         EnemyRosterRootSlot slot;
         if (!root.slots.TryGetValue(key, out slot))
         {
@@ -1238,10 +1294,45 @@ public sealed partial class RealPlayProbe
         bool animatorOn = animator != null && animator.enabled;
         bool spriteOn = actor.sprite != null && actor.sprite.renderer != null
             && actor.sprite.renderer.enabled && actor.sprite.gameObject.activeInHierarchy;
-        string state = name + "/" + frame + "/" + (playing ? 1 : 0) + "/" + (animatorOn ? 1 : 0)
+        string stateKey = name + "/" + frame + "/" + (playing ? 1 : 0) + "/" + (animatorOn ? 1 : 0)
             + "/" + (spriteOn ? 1 : 0);
-        if (state == slot.last) return;
-        slot.last = state;
+        // rootpose：这一具**实际身体**的 transform XYZ / 当前血量 / IsDead；它**还在产品 enemyStates 表里**时
+        // 再加同一 `EnemyState` 的缓存记录（sampleSeq/net/lastPacket/lastPoseAt —— 最后一次施加的姿态序号与
+        // 到达时间，不是实际 wire TX/RX 回执，也不是「已写进 transform」的证明）。不在表里或字段读失败就只写
+        // `state=missing`：不补 0、不拿缓存引用当销毁。全部只读字段，不调用产品方法。
+        // 去重键只追加**真实** state 序号与死亡位（离散事实）；逐帧位置绝不进键，否则 3000 行预算会被
+        // 浮点抖动耗尽。未开 rootpose 时键与旧实现逐字相同。
+        string pose = "", stateSeg = "", stateSlot = stateKey;
+        if (EnemyRosterRootPoseWatch)
+        {
+            HealthHaver health = actor.healthHaver;
+            Vector3 at = actor.transform.position;
+            pose = " xyz=" + at.x.ToString("0.000", CultureInfo.InvariantCulture) + ","
+                + at.y.ToString("0.000", CultureInfo.InvariantCulture) + ","
+                + at.z.ToString("0.000", CultureInfo.InvariantCulture)
+                + " hp=" + (health != null ? health.GetCurrentHealth().ToString("0.0", CultureInfo.InvariantCulture) : "-")
+                + " dead=" + (health != null && health.IsDead ? 1 : 0);
+            string seq = "missing";
+            if (state == null) stateSeg = " state=missing";
+            else
+            {
+                try
+                {
+                    Vector3 net = Member<Vector3>(state, "net");
+                    seq = Member<uint>(state, "sampleSeq").ToString(CultureInfo.InvariantCulture);
+                    stateSeg = " state=1 sampleSeq=" + seq
+                        + " net=" + net.x.ToString("0.000", CultureInfo.InvariantCulture) + ","
+                        + net.y.ToString("0.000", CultureInfo.InvariantCulture) + ","
+                        + net.z.ToString("0.000", CultureInfo.InvariantCulture)
+                        + " lastPacket=" + Member<float>(state, "lastPacket").ToString("0.000", CultureInfo.InvariantCulture)
+                        + " lastPoseAt=" + Member<float>(state, "lastPoseAt").ToString("0.000", CultureInfo.InvariantCulture);
+                }
+                catch (Exception) { seq = "missing"; stateSeg = " state=missing"; }
+            }
+            stateSlot = stateKey + "/" + seq + "/" + (health != null && health.IsDead ? 1 : 0);
+        }
+        if (stateSlot == slot.last) return;
+        slot.last = stateSlot;
         if (slot.lines >= root.maxLines)
         {
             if (Time.realtimeSinceStartup - slot.lastCapLog >= 1f)
@@ -1254,12 +1345,12 @@ public sealed partial class RealPlayProbe
         }
         slot.lines++;
         // 只在**尾部**追加 `instance=`：原有字段顺序与含义一个不动（既有根分析器 regex 保持可匹配），
-        // 这一项只是把「这一行是哪一具 native 对象」写下来，好与同轮的 GONE/LIFE-END 对上。
+        // 这一项只是把「这一行是哪一具 native 对象」写下来，好与同轮的 GONE/LIFE-END 对上；rootpose 段再往后。
         Log("ROSTER-ROOT-STATE role=" + role + " guid=" + guid + " label=" + root.label
             + " " + key + " " + tag + " frame=" + Time.frameCount + " tc=" + EnemyRosterClock()
             + " clip=" + name + " frameIndex=" + frame + " playing=" + (playing ? 1 : 0)
             + " animEnabled=" + (animatorOn ? 1 : 0) + " spriteEnabled=" + (spriteOn ? 1 : 0)
-            + " instance=" + actor.GetInstanceID());
+            + " instance=" + actor.GetInstanceID() + pose + stateSeg);
     }
 
     // #369 判据第 2 条点名的那几类「挂点」子物体（`GunHandController`、手、枪、debris 源）不是动画器，

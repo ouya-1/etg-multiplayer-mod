@@ -2,7 +2,15 @@
 
 ## 当前接续（2026-11-02）
 
-#369保持 **11/23（本轮+0）**。本轮从已同步`8641ef9e`复读既有N3，只纠正`EnemyState.lastPoseAt`旁把客户端`lastPacket`说成恒-99的旧注释：当前收包本已赋`arrivalTime`，处理记录和逐帧落根不是同一边界。没有产品行为、协议、播放、量具或阈值修改；不编译、不新跑原生。此前`a1bf8452`九行死亡身体采集及其编译/同机双端结果保留。
+#369保持 **11/23（本轮+0）**。本轮应用默认关闭的`rootpose`只读量具（`tests/RealPlayEnemyRoster.cs`+单Spectre名单），复用现有`EnemyRosterRootBegin/Sample/Emit`与3000行预算：尾追加实际`xyz/hp/dead`，live时再带同一`EnemyState`的`sampleSeq/net/lastPacket/lastPoseAt`，离表即`state=missing`不补0，位置不进去重键。产品src、协议、播放、v7与阈值不变。三门各一次exit0（候选、切片52项OK、真138源csc0/errors0/warnings155），独立静态核验confirmed后按暂存补丁应用，应用后逐字复核两文件一致。
+
+### 本轮rootpose双端窗口
+
+- 一次固定入口exit0/129.8秒，同机Direct/seed892748981/HP100诊断/单层/2角色；A PID16828、B PID4832均disposed、failures空。未开正常难度、真实Steam或四端，不代验。
+- **STRICT同seq严格配对**（不是时间窗口）：412对，410对逐轴≤1/32；客机seq 0..411连续、无漏号。两处越界各有来源：seq0出生中心差0.375；seq73主机原生传送瞬变（主机已跳到176.436,25.198，客机seq74才更新net）。
+- **死亡后根位移**：主机最后live行`167.750,28.750`，随后8个`obj=`样本滑至`162.438,28.250`，位移5.34–5.65单位（起点不同）；客机从`168.057,29.507`停到`168.010,29.295`后8样本逐位相同，位移0。两端终点残差5.67单位。
+- **独立核验confirmed**（4源文件+两日志，10调用）：`decompiled/AIActor.cs:1232-1236`在`IsDead`时仍把`m_knockbackVelocity`写进刚体；`HealthHaver.Die`不清速度；`DeathFx`只读actor位置、写独立corpse；客机副本`Velocity=0`、`ForceAlwaysUpdate=false`且terminal后不再驱动。故客机不是漏包，是产品死亡重放协程未携带死后根位移——**新表现缺口，未修**。
+- 未核项照留：客机运行时刚体标志未打印（只有静止行为证据）、`m_knockbackVelocity`写入者与`FinalizeDeath`体未读。原v7两槽FAIL/max12、N2与旧369q失败均不改判。
 
 ### 当前死亡对象窗口
 
