@@ -190,6 +190,9 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.hosting || !deathDropHooksReady || __instance == null) return;
+            if (DeathDropTraceAll())
+                plugin.DeathDropTrace("launch-enter component=" + __instance.gameObject.name
+                    + " hframe=" + Time.frameCount + " tc=" + DeathDropClock());
             plugin.BeginDebrisCapture();
         }
 
@@ -443,6 +446,13 @@ namespace EtgMultiplayer
                 catch (Exception) { dying = false; }
                 if (!dying) return;
                 int id = EnemyIdForActor(actor);
+                int liveId = id;
+                // 死亡动画事件晚于活体表移除，仍用同一具身体已登记的死亡归属。
+                if (id < 0) id = DeathDropIdForInstance(actor.gameObject.GetInstanceID());
+                if (DeathDropTraceAll())
+                    DeathDropTrace("launch-exit component=" + launcher.gameObject.name
+                        + " instance=" + actor.gameObject.GetInstanceID() + " liveId=" + liveId + " id=" + id
+                        + " hframe=" + Time.frameCount + " tc=" + DeathDropClock());
                 // 与头盔通道同一口径：id 从 0 开始分配，0 是线上合法 id；只有 -1（查不到）算无效。
                 if (id < 0 || id > UInt16.MaxValue) return;
                 List<DebrisObject> sources = FlattenDebrisSources(actor);

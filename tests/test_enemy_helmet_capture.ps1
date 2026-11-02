@@ -1,5 +1,6 @@
 # #370 离线回归 runner：真实 CaptureHelmetDrop / HelmetIndexFor / BeginDebrisCapture /
-# EndDebrisCapture / FlattenDebrisSources / IndexOfDebrisSource / EnemyIdForActor。
+# EndDebrisCapture / FlattenDebrisSources / IndexOfDebrisSource / EnemyIdForActor /
+# NoteDeathDropDeathId / DeathDropIdForInstance。
 #
 # 结果边界（必读，不得外推）：
 #   - 本脚本只读源文件，只把产品源里**这些方法**逐字切出来编译；不加载游戏、不构建插件、
@@ -8,8 +9,8 @@
 #     只够满足切片调用形状，不是引擎真实执行；ShardTriggerForce / StartingHeightOf 在该文件里是
 #     仅辅助记录形状的桩，不模拟原生 Trigger、不发送、不模拟客机回放。
 #   - 因此本 suite 全部通过 ≠ 原生通过 ≠ 产品验收。
-#   - -ProductSource 指向旧产品源时，同一 suite 应在 wire id 0 的捕获用例上变红，这是 red control；
-#     它不是新的验收结论，也不改变 candidate。
+#   - -ProductSource 指向旧产品源时，按所选基线在零号或移除后的死亡归属用例变红，
+#     这是 red control；它不是新的验收结论，也不改变 candidate。
 #   - 不截断方法：每段切片必须唯一命中签名，且以独占一行的 8 空格 "}" 收尾、花括号平衡。
 [CmdletBinding()]
 param(
@@ -68,6 +69,8 @@ $flattenDebrisPattern = '(?ms)^[ \t]*private[ \t]+static[ \t]+List<DebrisObject>
 $indexDebrisPattern = '(?ms)^[ \t]*private[ \t]+static[ \t]+int[ \t]+IndexOfDebrisSource[ \t]*\(List<DebrisObject>[ \t]+sources[ \t]*,[ \t]*DebrisObject[ \t]+spawned[ \t]*\)[ \t]*\r?\n[ \t]*\{.*?^[ ]{8}\}[ \t]*\r?$'
 $captureHelmetPattern = '(?ms)^[ \t]*private[ \t]+void[ \t]+CaptureHelmetDrop[ \t]*\(HelmetController[ \t]+helmet[ \t]*,[ \t]*Vector2[ \t]+finalDamageDirection[ \t]*\)[ \t]*\r?\n[ \t]*\{.*?^[ ]{8}\}[ \t]*\r?$'
 $helmetIndexPattern = '(?ms)^[ \t]*private[ \t]+static[ \t]+int[ \t]+HelmetIndexFor[ \t]*\(AIActor[ \t]+actor[ \t]*,[ \t]*HelmetController[ \t]+helmet[ \t]*\)[ \t]*\r?\n[ \t]*\{.*?^[ ]{8}\}[ \t]*\r?$'
+$noteDeathIdPattern = '(?ms)^[ \t]*private[ \t]+void[ \t]+NoteDeathDropDeathId[ \t]*\(int[ \t]+deathInstance[ \t]*,[ \t]*int[ \t]+id[ \t]*\)[ \t]*\r?\n[ \t]*\{.*?^[ ]{8}\}[ \t]*\r?$'
+$deathIdForPattern = '(?ms)^[ \t]*private[ \t]+int[ \t]+DeathDropIdForInstance[ \t]*\(int[ \t]+deathInstance[ \t]*\)[ \t]*\r?\n[ \t]*\{.*?^[ ]{8}\}[ \t]*\r?$'
 
 $modText = [IO.File]::ReadAllText($ModSource, $utf8)
 $enemyIdPattern = '(?ms)^[ \t]*private[ \t]+int[ \t]+EnemyIdForActor[ \t]*\(AIActor[ \t]+actor[ \t]*\)[ \t]*\r?\n[ \t]*\{.*?^[ ]{8}\}[ \t]*\r?$'
@@ -99,6 +102,8 @@ $flattenDebris = Get-MethodSlice $deathDropSource $flattenDebrisPattern 'Flatten
 $indexDebris = Get-MethodSlice $deathDropSource $indexDebrisPattern 'IndexOfDebrisSource'
 $captureHelmet = Get-MethodSlice $deathDropSource $captureHelmetPattern 'CaptureHelmetDrop'
 $helmetIndex = Get-MethodSlice $deathDropSource $helmetIndexPattern 'HelmetIndexFor'
+$noteDeathId = Get-MethodSlice $deathDropSource $noteDeathIdPattern 'NoteDeathDropDeathId'
+$deathIdFor = Get-MethodSlice $deathDropSource $deathIdForPattern 'DeathDropIdForInstance'
 $enemyIdFor = Get-MethodSlice $modText $enemyIdPattern 'EnemyIdForActor'
 foreach ($line in $script:sliceLog) { Write-Output $line }
 
@@ -129,6 +134,7 @@ $footer = "    }" + [Environment]::NewLine + "}" + [Environment]::NewLine
 $sliceText = $header + $beginDebris + [Environment]::NewLine + $endDebris + [Environment]::NewLine +
     $flattenDebris + [Environment]::NewLine + $indexDebris + [Environment]::NewLine +
     $captureHelmet + [Environment]::NewLine + $helmetIndex + [Environment]::NewLine +
+    $noteDeathId + [Environment]::NewLine + $deathIdFor + [Environment]::NewLine +
     $enemyIdFor + [Environment]::NewLine + $footer
 [IO.File]::WriteAllText($sliceFile, $sliceText, $utf8)
 

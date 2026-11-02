@@ -4,8 +4,9 @@ using EtgMultiplayer;
 using UnityEngine;
 
 // #370 离线回归：真实 `src/EtgMultiplayerEnemyDeathDrop.cs` 的 CaptureHelmetDrop / HelmetIndexFor /
-// BeginDebrisCapture / EndDebrisCapture / FlattenDebrisSources / IndexOfDebrisSource，与真实
-// `src/EtgMultiplayerMod.cs` 的 EnemyIdForActor，在真实 EntityIdAllocator 分配出的 wire id 0 上的行为。
+// BeginDebrisCapture / EndDebrisCapture / FlattenDebrisSources / IndexOfDebrisSource /
+// NoteDeathDropDeathId / DeathDropIdForInstance，与真实 `src/EtgMultiplayerMod.cs` 的 EnemyIdForActor。
+// 覆盖真实分配出的wire id 0及活体表移除后同具死亡归属的捕获行为。
 //
 // 边界（不得外推）：
 //   1. 被测方法由 `tests/test_enemy_helmet_capture.ps1` 从产品源逐字切出后编译，本文件不重写
@@ -14,8 +15,8 @@ using UnityEngine;
 //      不发送、不重放客机，因此这里全部通过也不构成 native 或产品验收。
 //   3. ShardTriggerForce / StartingHeightOf 不在切片内，本文件给的是仅辅助记录形状的桩：固定返回
 //      力/高度，不模拟原生触发、不模拟客机回放，也不参与 id 判断。
-//   4. 旧产品源（runner 的 -ProductSource 指到旧 DeathDrop.cs）应在本 suite 上变红，
-//      且只应在 wire id 0 的捕获用例上变红，这是同一 suite 的 red control。
+//   4. 旧产品源由runner的-ProductSource指定；取消零号拒绝前的源在id0捕获变红，
+//      已修零号但尚未读取死亡归属的源仅在两个late-id捕获变红，按所选基线解释red control。
 public static class EnemyHelmetCaptureTests
 {
     private static int checks;
@@ -343,11 +344,17 @@ public static class EnemyHelmetCaptureTests
 
     // 真实 BeginDebrisCapture 记差集基线，真实 EndDebrisCapture 在 dying 事务里枚举
     // StaticReferenceManager.AllDebris 并调用真实 FlattenDebrisSources / IndexOfDebrisSource。
-    private static void DebrisCaptureForId(ushort id, string label)
+    private static void DebrisCaptureForId(ushort id, string label, bool afterRemoval = false)
     {
         AIActor actor = NewDyingActor();
         ExplosionDebrisLauncher launcher = NewLauncher(actor, "DebrisSilver", "DebrisGold");
         EtgMultiplayerPlugin plugin = NewPlugin((int)id, actor);
+        if (afterRemoval)
+        {
+            plugin.TestNoteDeathDropDeathId(actor.gameObject.GetInstanceID(), id);
+            plugin.TestRemoveEnemyState(id);
+            Check(label + "-live-id-absent", plugin.TestEnemyIdFor(actor) == -1);
+        }
         StaticReferenceManager.AllDebris.Clear();
         DebrisObject spawned = NewSpawnedDebris("DebrisGold(Clone)");
         plugin.TestBeginDebrisCapture();
@@ -414,6 +421,8 @@ public static class EnemyHelmetCaptureTests
         Run("enemyid-real", EnemyIdForActorReal);
         Run("debris-id0-captured", IdZeroDebrisIsCaptured);
         Run("debris-id1-id65535-captured", IdOneAndMaxDebrisAreCaptured);
+        Run("debris-late-id0-captured", delegate { DebrisCaptureForId(0, "debris-late-id0", true); });
+        Run("debris-late-id60-captured", delegate { DebrisCaptureForId(60, "debris-late-id60", true); });
         Run("debris-unknown-actor-rejected", UnknownActorDebrisRejected);
         Console.WriteLine("ENEMY-HELMET-CAPTURE checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
@@ -524,6 +533,7 @@ namespace UnityEngine
     public static class Time
     {
         public static int frameCount;
+        public static float unscaledTime;
     }
 }
 
@@ -592,6 +602,12 @@ namespace EtgMultiplayer
     {
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private int deathDropDropped;
+        private bool hosting = true;
+        private const float DeathDropDeathIdSeconds = 30f;
+        private const int DeathDropDeathIdMax = 512;
+        private readonly Dictionary<int, ushort> deathDropDeathIds = new Dictionary<int, ushort>();
+        private readonly Dictionary<int, float> deathDropDeathIdAt = new Dictionary<int, float>();
+        private readonly List<int> deathDropDeathIdStale = new List<int>();
 
         private sealed class EnemyState
         {
@@ -614,6 +630,11 @@ namespace EtgMultiplayer
         private void LogDeathDropOnce(string kind)
         {
         }
+
+        // 日志为显式观测桩，不在此suite测试环境变量、写盘或原生Launch钩子。
+        private static bool DeathDropTraceAll() { return false; }
+        private static uint DeathDropClock() { return unchecked((uint)Environment.TickCount); }
+        private void DeathDropTrace(string text) { }
 
         private void LogBoth(string text)
         {
@@ -651,6 +672,16 @@ namespace EtgMultiplayer
             EnemyState state = new EnemyState();
             state.actor = actor;
             enemyStates[id] = state;
+        }
+
+        internal void TestNoteDeathDropDeathId(int instance, int id)
+        {
+            NoteDeathDropDeathId(instance, id);
+        }
+
+        internal void TestRemoveEnemyState(int id)
+        {
+            enemyStates.Remove(id);
         }
 
         internal int TestEnemyIdFor(AIActor actor)

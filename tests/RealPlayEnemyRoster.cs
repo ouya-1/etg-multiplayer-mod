@@ -160,6 +160,20 @@ public sealed partial class RealPlayProbe
             {
                 if (!shootMode) EnemyRosterKeepPlayersAlive();
                 if (rootWatch) EnemyRosterRootSample(roots, rootUntil, rootLife);
+                if (shootMode)
+                    foreach (EnemyRosterRootLife life in enemyRosterRootLives.Values)
+                    {
+                        if (life.gone || life.deathShot || life.actor == null) continue;
+                        tk2dSpriteAnimator animator = life.actor.spriteAnimator;
+                        if (animator == null || animator.CurrentClip == null
+                            || animator.CurrentClip.name != "die" || animator.CurrentFrame < 3) continue;
+                        long shotTc = EnemyRosterClock();
+                        CaptureProbeScreenshot(Path.Combine(Path.Combine(output, "roster-death"),
+                            life.guid + "-" + role + "-die-tc" + shotTc + ".png"));
+                        Log("ROSTER-DEATH-SHOT role=" + role + " guid=" + life.guid + " wireId=" + life.wireId
+                            + " instance=" + life.instance + " frame=" + animator.CurrentFrame + " tc=" + shotTc);
+                        life.deathShot = true;
+                    }
                 return File.Exists(donePath);
             }, budget);
             if (rootWatch) EnemyRosterRootEnd(roots);
@@ -467,11 +481,30 @@ public sealed partial class RealPlayProbe
                 + " recv=" + EtgMultiplayer.EtgMultiplayerPlugin.DeathDropReceived
                 + " replay=" + EtgMultiplayer.EtgMultiplayerPlugin.DeathDropReplayed
                 + " missing=" + EtgMultiplayer.EtgMultiplayerPlugin.DeathDropMissing);
+            if (shoot)
+            {
+                long shotTc = EnemyRosterClock();
+                CaptureProbeScreenshot(Path.Combine(Path.Combine(output, "roster-death"),
+                    guids[i] + "-" + role + "-predeath-tc" + shotTc + ".png"));
+                Log("ROSTER-DEATH-SHOT role=" + role + " guid=" + guids[i] + " phase=predeath tc=" + shotTc);
+            }
+            bool deathShot = false;
             float post = Time.realtimeSinceStartup + EnemyRosterPostDeathSeconds;
             while (Time.realtimeSinceStartup < post)
             {
                 if (!shoot) EnemyRosterKeepPlayersAlive();
                 if (deathWatch != null) EnemyRosterDeathSample(deathWatch);
+                tk2dSpriteAnimator animator = shoot && actor != null ? actor.spriteAnimator : null;
+                if (shoot && !deathShot && animator != null && animator.CurrentClip != null
+                    && animator.CurrentClip.name == "die" && animator.CurrentFrame >= 3)
+                {
+                    long shotTc = EnemyRosterClock();
+                    CaptureProbeScreenshot(Path.Combine(Path.Combine(output, "roster-death"),
+                        guids[i] + "-" + role + "-die-tc" + shotTc + ".png"));
+                    Log("ROSTER-DEATH-SHOT role=" + role + " guid=" + guids[i]
+                        + " frame=" + animator.CurrentFrame + " tc=" + shotTc);
+                    deathShot = true;
+                }
                 yield return null;
             }
             if (deathWatch != null) EnemyRosterDeathRetire(deathWatch);
@@ -1002,7 +1035,7 @@ public sealed partial class RealPlayProbe
         public long firstTc = -1;
         public long lastAliveTc = -1;
         public long lastDrawnTc = -1;
-        public bool gone;
+        public bool gone, deathShot;
     }
 
     // 只在本次名单运行内有效（`EnemyRosterRootBegin` 清空）。不进产品、不写产品字段。
