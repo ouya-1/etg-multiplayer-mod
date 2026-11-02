@@ -1293,13 +1293,21 @@ public sealed partial class RealPlayProbe
         // 复制体禁用循环里给它放了行，这里读它自己的 enabled —— 没有这个字段，
         // pdx 的改善就无法与「组件到底开没开」对上号。
         int pc = -1;
+        float pcFraction = float.NaN;
         try
         {
             PowderSkullParticleController controller = actor.GetComponentInChildren<PowderSkullParticleController>();
-            if (controller != null) pc = controller.enabled ? 1 : 0;
+            if (controller != null)
+            {
+                pc = controller.enabled ? 1 : 0;
+                // 全 bundle 有 4 个该组件，VelocityFraction 各不相同（0.97 / 0.60 / 0.90 / 0.20）。
+                // 两端若不是同一个值，pdx 的差值就不能归给「跟不跟身体」。
+                pcFraction = controller.VelocityFraction;
+            }
         }
         catch (Exception) { }
         return " particles=" + count + " ps=" + id + " world=" + (world ? 1 : 0) + " pc=" + pc
+            + " vf=" + (float.IsNaN(pcFraction) ? "-" : pcFraction.ToString("0.00", CultureInfo.InvariantCulture))
             + " pdx=" + (mean.x - body.x).ToString("0.000", CultureInfo.InvariantCulture)
             + " pdy=" + (mean.y - body.y).ToString("0.000", CultureInfo.InvariantCulture);
     }
