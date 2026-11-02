@@ -500,10 +500,10 @@ namespace EtgMultiplayer
                 slot.scaleX = record.scaleX;
                 slot.scaleY = record.scaleY;
                 if ((record.flags & EnemyChildAnimatorWire.Dying) != 0) enemyChildDyingSent++;
-                if (!enemyChildBatchKey[i]) continue;
-                enemyChildKeySent++;
+                bool key = enemyChildBatchKey[i];
+                if (key) enemyChildKeySent++;
                 if (trace)
-                    EnemyChildTrace("tx id=" + record.id + " slot=" + record.slot + " seq=" + record.seq
+                    EnemyChildTrace((key ? "tx" : "txframe") + " id=" + record.id + " slot=" + record.slot + " seq=" + record.seq
                         + " clip=" + EnemyVfxToken(enemyChildBatchClip[i]) + " frame=" + record.frame
                         + " flags=" + record.flags + " gen=" + record.generation + " ms=" + ms);
             }
@@ -525,6 +525,10 @@ namespace EtgMultiplayer
                 EnemyChildAnimatorWire.Record record;
                 if (!EnemyChildAnimatorWire.TryRead(data, i, out record)) continue;
                 enemyChildReceived++;
+                if (EnemyChildTraceOn())
+                    EnemyChildTrace("receive id=" + record.id + " slot=" + record.slot + " seq=" + record.seq
+                        + " frame=" + record.frame + " flags=" + record.flags + " gen=" + record.generation
+                        + " ms=" + Environment.TickCount);
                 if (!ApplyEnemyChildRecord(record)) QueueEnemyChildRecord(record);
             }
         }
@@ -573,6 +577,15 @@ namespace EtgMultiplayer
                 || record.generation != slot.generation;
             string result = "keep";
             string clipName = null;
+            bool trace = EnemyChildTraceOn();
+            if (trace)
+                EnemyChildTrace("applybefore id=" + record.id + " slot=" + record.slot + " seq=" + record.seq
+                    + " priorSeq=" + slot.seq + " frame=" + record.frame + " flags=" + record.flags
+                    + " actual=" + EnemyVfxToken(slot.animator.CurrentClip != null ? slot.animator.CurrentClip.name : null)
+                    + " aframe=" + EnemyChildPlayback.ReadFrame(slot.animator) + " sid=" + slot.sprite.spriteId
+                    + " playing=" + (slot.animator.Playing ? 1 : 0) + " paused=" + (slot.animator.Paused ? 1 : 0)
+                    + " enabled=" + (slot.animator.enabled ? 1 : 0) + " active=" + (slot.animator.gameObject.activeInHierarchy ? 1 : 0)
+                    + " fc=" + Time.frameCount + " ms=" + Environment.TickCount);
             try
             {
                 bool active = (record.flags & EnemyChildAnimatorWire.Active) != 0;
@@ -624,14 +637,16 @@ namespace EtgMultiplayer
             slot.generation = record.generation;
             slot.flags = record.flags;
             enemyChildApplied++;
-            if (key && EnemyChildTraceOn())
-                EnemyChildTrace("rx id=" + record.id + " slot=" + record.slot + " seq=" + record.seq
+            if (trace)
+                EnemyChildTrace((key ? "rx" : "rxframe") + " id=" + record.id + " slot=" + record.slot + " seq=" + record.seq
                     + " clip=" + EnemyVfxToken(clipName) + " frame=" + record.frame + " flags=" + record.flags
                     + " result=" + result + " gen=" + record.generation
                     + " actual=" + EnemyVfxToken(slot.animator.CurrentClip != null ? slot.animator.CurrentClip.name : null)
                     + " aframe=" + EnemyChildPlayback.ReadFrame(slot.animator) + " sid=" + slot.sprite.spriteId
                     + " play=" + (slot.animator.Playing && !slot.animator.Paused ? 1 : 0)
-                    + " ms=" + Environment.TickCount);
+                    + " playing=" + (slot.animator.Playing ? 1 : 0) + " paused=" + (slot.animator.Paused ? 1 : 0)
+                    + " enabled=" + (slot.animator.enabled ? 1 : 0) + " active=" + (slot.animator.gameObject.activeInHierarchy ? 1 : 0)
+                    + " fc=" + Time.frameCount + " ms=" + Environment.TickCount);
             return true;
         }
 
@@ -784,7 +799,7 @@ namespace EtgMultiplayer
                     if (!BindEnemyChildSlot(entity, i)) continue;
                     EnemyChildSlot slot = entity.slots[i];
                     EnemyChildObserveLine(id, entity.table.guid, i.ToString(), slot.animator, slot.sprite, ms,
-                        IsClient ? slot.generation : slot.observedGeneration);
+                        IsClient ? slot.generation : slot.observedGeneration, slot.seq);
                 }
             if (entity.shadowSprite == null && actor.ShadowObject != null)
             {
@@ -799,7 +814,7 @@ namespace EtgMultiplayer
         }
 
         private void EnemyChildObserveLine(ushort id, string guid, string slot, tk2dSpriteAnimator animator,
-            tk2dBaseSprite sprite, int ms, byte generation = 0)
+            tk2dBaseSprite sprite, int ms, byte generation = 0, uint seq = 0)
         {
             if (animator == null || sprite == null) return;
             tk2dSpriteAnimationClip clip = animator.CurrentClip;
@@ -811,7 +826,7 @@ namespace EtgMultiplayer
                 EnemyChildTrace("clipinfo guid=" + EnemyChildGuidTag(guid) + " slot=" + slot
                     + " clip=" + EnemyVfxToken(clip.name) + " frames=" + clip.frames.Length
                     + " fps=" + EnemyVfxNumber(clip.fps) + " wrap=" + clip.wrapMode
-                    + " loopStart=" + clip.loopStart + " sids=" + sids);
+                    + " loopStart=" + clip.loopStart + " sids=" + sids + " seq=" + seq + " ms=" + ms);
             }
             Renderer renderer = sprite.renderer;
             bool visible = renderer != null && renderer.enabled && sprite.gameObject.activeInHierarchy;
@@ -819,6 +834,10 @@ namespace EtgMultiplayer
                 + " clip=" + EnemyVfxToken(clip != null ? clip.name : null)
                 + " frame=" + EnemyChildPlayback.ReadFrame(animator)
                 + " play=" + (animator.Playing && !animator.Paused ? 1 : 0)
+                + " playing=" + (animator.Playing ? 1 : 0) + " paused=" + (animator.Paused ? 1 : 0)
+                + " enabled=" + (animator.enabled ? 1 : 0) + " active=" + (animator.gameObject.activeInHierarchy ? 1 : 0)
+                + " seq=" + seq + " seqRole=" + (slot == "S" ? "none" : IsClient ? "processed" : "sent")
+                + " fc=" + Time.frameCount
                 + " vis=" + (visible ? 1 : 0) + " flip=" + (sprite.FlipX ? 1 : 0)
                 + " sid=" + sprite.spriteId + " gen=" + generation + " ms=" + ms);
         }

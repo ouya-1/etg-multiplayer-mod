@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     判定代码是 6 行，内嵌在 `SampleEnemyChild`（依赖整个插件类），无法直接调用。这里从产品源码
-    `src/EtgMultiplayerEnemyChildAnimator.cs` 按精确文本切片（记录偏移与源 SHA256），配最小桩编译执行。
+    `src/EtgMultiplayerEnemyChildAnimator.cs` 按精确文本切片（记录源码路径与切片偏移，不生成哈希回执），配最小桩编译执行。
     桩只复现判定用到的形状：`record.clipHash/frame/flags`、`slot.observedClipHash/observedFrame/
     observedPlaying/observedGeneration/animator.CurrentClip`、`tk2dSpriteAnimationClip.frames/wrapMode`。
 
@@ -13,11 +13,12 @@
     负向（本轮实机缺陷）：1 帧 Once 剪辑每帧 playing 0/1 翻转 → **不得**递增（native-369j 实测 1034 次）。
     负控：把 `!singleFrame` 去掉（退回旧行为），单帧用例必须失败。
 #>
+param([string]$OutputDirectory = '')
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
-$run = Join-Path $project ('build/enemy-child-replay-' + $stamp)
-New-Item -ItemType Directory -Force -Path $run | Out-Null
+$run = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $project ('build/enemy-child-replay-' + $stamp) }
+New-Item -ItemType Directory -Path $run | Out-Null
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 if (-not (Test-Path -LiteralPath $csc)) { throw "csc.exe not found: $csc" }
 
@@ -163,7 +164,6 @@ if ($LASTEXITCODE -ne 1) { throw ('MUTATION_SURVIVED exit=' + $LASTEXITCODE) }
 Write-Output 'MUTATION_KILLED single-frame-generation-bump'
 
 $receipt = [ordered]@{ schema = 1; source = $source
-    sourceSha256 = (Get-FileHash -LiteralPath $source).Hash
     sliceStart = $start; sliceLength = $slice.Length; outputDirectory = $run }
 $receipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8NoBOM
 Write-Output ('ENEMY_CHILD_REPLAY_OK ' + $run)
