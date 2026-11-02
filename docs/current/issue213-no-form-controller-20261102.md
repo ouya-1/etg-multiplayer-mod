@@ -51,7 +51,32 @@
 ## 判据 2 的现状
 
 父票 #371 的「统一验收」写的是「子票各自的形态/时序/材质判据，按清单逐项」。
-#213 的形态判据就是本条：原生没有形态控制器。本轮把它按清单点名（#371 的 9/10 → 待定 10/10）。
+#213 的形态判据就是本条：原生没有形态控制器。本轮把它按清单点名（#371 的 9/10 → 10/10）。
+
+## 独立核验（2026-11-02，Opus，静态，未跑命令）
+
+核验方给出 **confirmed**，并补出三条本文原先没有的证据：
+
+1. **无回退分支**：`ReadEnemyForm`（`src/EtgMultiplayerEnemyForm.cs:103-166`）只依次尝试
+   Bloodbulon / TBulon / Shelleton / GripMaster 组件与 Transform / Keybullet 行为，
+   最后 `return false`（`:165`）。没有通配、默认适配器或「猜一个形态」的分支；
+   `TickEnemyForm` 在 false 时跳过（`:276-282`），不会误用别的适配器。
+2. **wire 侧同样拒绝**：`AdapterNone = 0` 的注释就是「接收端按未知处理」
+   （`EtgMultiplayerEnemyFormWire.cs:36`），`Valid` 明确拒绝它（`:57`）。
+   所以即便有人手工塞一个未知适配器，也不会被应用。
+3. **`EnemyFormSkipReason` 确实区分两种失败**（`:78-100`）：
+   「有控制器但字段没绑上」返回 `controller-without-state-field`；
+   「有 BehaviorSpeculator 但没匹配到适配器」返回 `no-adapter override=… target=… …`。
+   Chicken/Snake 两具都带 `BehaviorSpeculator`，落在**后者**——这正是"没有可镜像的对象"，
+   不是"适配器漏绑字段"。
+
+核验还确认 `Transmogrify`（`decompiled/AIActor.cs:2917-2947`）产出的是一具**全新的普通 AIActor**
+（`:2926` 的 `Spawn`），只额外置 `IsTransmogrified = true`（`:2929`）作为二次变形保护，
+没有任何形态状态、枚举或 morph 组件留给形态通道去读。新身体由常规的 roster/root-anim 通道服务。
+
+`MoveErraticallyBehavior`（#213 组件清单里唯一的行为）在 `decompiled/MoveErraticallyBehavior.cs`
+里只有 `PathInterval`/`PointReachedPauseTime`/`StayOnScreen` 这类配置字段，无状态机，
+不可能是漏登记的适配器。
 
 ## 边界（不夸大）
 
