@@ -148,6 +148,7 @@ public sealed partial class RealPlayProbe
     private string bossPresentationGorgunCrawlWiredError;
     private bool bossPresentationGorgunCrawlActiveSeen, bossPresentationGorgunCrawlBodyHiddenSeen;
     private bool bossPresentationGorgunCrawlTransparencySeen, bossPresentationGorgunCrawlVelSeen, bossPresentationGorgunCrawlQuantizeSeen;
+    private bool bossPresentationGorgunCrawlRequiresTransparency;
     private int bossPresentationGorgunCrawlActiveFrames, bossPresentationGorgunCrawlQuantizeBad, bossPresentationGorgunCrawlVelocityBad;
     private int bossPresentationGorgunCrawlMaterialBad;
     private float bossPresentationGorgunCrawlMaterialYOffset = float.NaN;
@@ -158,6 +159,17 @@ public sealed partial class RealPlayProbe
     private int bossPresentationGorgunStoneWaveCalls, bossPresentationGorgunStoneWaveRowsDropped;
     private int bossPresentationGorgunStonePlayerTimerFrames, bossPresentationGorgunStonePlayerTimerWrites;
     private float bossPresentationGorgunStonePlayerTimerPeak = -1f;
+    // 原作石化的三条跳过条件（死亡 / 无敌帧 / 非脆弱）在 Firing 期是否成立过，以及首个原因。
+    private int bossPresentationGorgunStoneGateFrames;
+    private bool bossPresentationGorgunStoneGateReasonSet;
+    private string bossPresentationGorgunStoneGateReason;
+    // 波锋距离读数：玩家到波心的实测距离（Firing 期首/末/最小/最大），用来区分
+    // 「条件都满足但玩家在波锋之外」与「扫描窗没对上」。
+    private bool bossPresentationGorgunStoneWaveCenterValid;
+    private float bossPresentationGorgunStoneDistanceMin = -1f, bossPresentationGorgunStoneDistanceMax = -1f;
+    private float bossPresentationGorgunStoneDistanceLast = -1f;
+    // 石眼阶段传送之后、开火之前玩家是否恢复可受伤害（`WarpToPoint` 自带传送无敌）。
+    private bool bossPresentationGorgunPlayerVulnerableBeforeWave;
     private bool bossPresentationGorgunStoneAnimSeen, bossPresentationGorgunStoneWiredErrorSeen;
     private string bossPresentationGorgunStoneAnimClip = "-", bossPresentationGorgunStoneWiredError;
     private readonly List<Dictionary<string, object>> bossPresentationGorgunStoneRows = new List<Dictionary<string, object>>();
@@ -166,7 +178,7 @@ public sealed partial class RealPlayProbe
     private float bossPresentationGorgunWaveIntensity = float.NaN, bossPresentationGorgunWaveThickness = float.NaN;
     private float bossPresentationGorgunWaveMaxRadius = float.NaN, bossPresentationGorgunWaveDuration = float.NaN;
     private bool bossPresentationGorgunWaveParamsOk;
-    private float bossPresentationGorgunPlayerFacingAway = float.NaN;
+    private float bossPresentationGorgunPlayerFacingBoss = float.NaN;
 
     private bool bossPresentationGorgunDeathStarted, bossPresentationGorgunDeathClipSeen, bossPresentationGorgunDeathViaHealthHaver;
     private int bossPresentationGorgunDeathFrame = -1, bossPresentationGorgunDeathRowsDropped, bossPresentationGorgunDeathRows;
@@ -181,6 +193,9 @@ public sealed partial class RealPlayProbe
     private int bossPresentationGorgunDeathClipRows;
 
     private bool bossPresentationGorgunReplicaSeen, bossPresentationGorgunReplicaRemoved;
+    // 死亡终端的当帧就把状态从 enemyStates 摘掉，但复制体对象还在演死亡；记住最后一次见到的
+    // 实体，摘表之后继续直接读它。
+    private AIActor bossPresentationGorgunReplicaActor;
     private int bossPresentationGorgunReplicaFirstFrame = -1, bossPresentationGorgunReplicaLastFrame = -1;
     private int bossPresentationGorgunReplicaRowsDropped, bossPresentationGorgunReplicaSamples, bossPresentationGorgunReplicaOnScreen;
     private readonly HashSet<string> bossPresentationGorgunReplicaClips = new HashSet<string>();
@@ -254,6 +269,7 @@ public sealed partial class RealPlayProbe
         probe.bossPresentationGorgunStoneWaveCalls++;
         probe.bossPresentationGorgunWaveCenterX = center.x;
         probe.bossPresentationGorgunWaveCenterY = center.y;
+        probe.bossPresentationGorgunStoneWaveCenterValid = true;
         probe.bossPresentationGorgunWaveIntensity = distortionIntensity;
         probe.bossPresentationGorgunWaveThickness = distortionRadius;
         probe.bossPresentationGorgunWaveMaxRadius = maxRadius;
@@ -509,6 +525,13 @@ public sealed partial class RealPlayProbe
         catch (Exception) { return "?"; }
     }
 
+    // Meduzi 死亡剪辑的双名判定：AIAnimator 的 `death` 方向动画前缀在 prefab 里是 `die`，
+    // 所以既有资源里叫 `die`，也有按方向动画名查出来叫 `death` 的路径。
+    private static bool BossPresentationGorgunIsDeathClip(string clip)
+    {
+        return clip == "die" || clip == "death";
+    }
+
     private tk2dBaseSprite BossPresentationGorgunShadowSprite()
     {
         if (bossPresentationGorgunActor == null) return null;
@@ -604,7 +627,13 @@ public sealed partial class RealPlayProbe
             bossPresentationGorgunCrawlActiveFrames++;
             bossPresentationGorgunCrawlActiveSeen = true;
             if (!bossPresentationGorgunActor.sprite.renderer.enabled) bossPresentationGorgunCrawlBodyHiddenSeen = true;
+            // `requiresTransparency` 是原作的资源开关，不是产品行为：Meduzi 的三个
+            // MeduziUnderwaterBehavior 变体（GoneTime 1.5/3.0/5.6）在 prefab 里全是 false
+            // （UnityPy 直读 `_serializedStateValues`），所以 overridematerial 分支在原作里
+            // 根本不会执行。判据不能要求一个原样就不出现的状态；改为记录该实体自己的开关值，
+            // 要求"夹具观测到的透明度变化与原作开关一致"。
             if (bossPresentationGorgunActor.sprite.usesOverrideMaterial) bossPresentationGorgunCrawlTransparencySeen = true;
+            bossPresentationGorgunCrawlRequiresTransparency = bossPresentationGorgunUnderwater.requiresTransparency;
             try
             {
                 float rotation = bossPresentationGorgunCrawlObject.transform.eulerAngles.z;
@@ -660,6 +689,39 @@ public sealed partial class RealPlayProbe
                 bossPresentationGorgunStonePlayerTimerWrites++;
                 if (timer > bossPresentationGorgunStonePlayerTimerPeak) bossPresentationGorgunStonePlayerTimerPeak = timer;
             }
+            // 原作 ContinuousUpdate 的三条跳过条件（decompiled/MeduziStoneEyesBehavior.cs:80-84）：
+            // 死亡、无敌帧、IsVulnerable=false 任一成立就不石化。夹具此前只读结果不读这三条输入，
+            // 于是「没被石化」无法区分是判据没满足还是条件被跳过。Firing 期逐帧记首个不满足项。
+            if (state == "Firing")
+            {
+                bossPresentationGorgunStoneGateFrames++;
+                if (!bossPresentationGorgunStoneGateReasonSet)
+                {
+                    string reason = null;
+                    if (bossPresentationGorgunPlayer.healthHaver != null && bossPresentationGorgunPlayer.healthHaver.IsDead) reason = "dead";
+                    else if (bossPresentationGorgunPlayer.spriteAnimator != null
+                        && bossPresentationGorgunPlayer.spriteAnimator.QueryInvulnerabilityFrame()) reason = "dodge-invulnerable";
+                    else if (bossPresentationGorgunPlayer.healthHaver != null && !bossPresentationGorgunPlayer.healthHaver.IsVulnerable)
+                        reason = "not-vulnerable(currentHealth=" + (bossPresentationGorgunPlayer.healthHaver.GetCurrentHealth())
+                            + ",clip=" + BossPresentationGorgunClip(bossPresentationGorgunPlayer.spriteAnimator) + ")";
+                    if (reason != null)
+                    {
+                        bossPresentationGorgunStoneGateReasonSet = true;
+                        bossPresentationGorgunStoneGateReason = reason;
+                    }
+                }
+                // 第四条输入：波锋半径。波从 0 平滑插值到 distortionMaxRadius，玩家必须落在
+                // [prev-0.25, 当前+0.25] 内。把玩家实际距离与理论波锋一起记下来，才能区分
+                // 「条件都满足但没扫到」和「玩家在波锋之外」。
+                if (bossPresentationGorgunPlayer.specRigidbody != null && bossPresentationGorgunStoneWaveCenterValid)
+                {
+                    Vector2 center = new Vector2(bossPresentationGorgunWaveCenterX, bossPresentationGorgunWaveCenterY);
+                    float distance = Vector2.Distance(bossPresentationGorgunPlayer.specRigidbody.GetUnitCenter(ColliderType.HitBox), center);
+                    if (bossPresentationGorgunStoneDistanceMin < 0f || distance < bossPresentationGorgunStoneDistanceMin) bossPresentationGorgunStoneDistanceMin = distance;
+                    if (distance > bossPresentationGorgunStoneDistanceMax) bossPresentationGorgunStoneDistanceMax = distance;
+                    if (bossPresentationGorgunStoneDistanceLast < 0f) bossPresentationGorgunStoneDistanceLast = distance;
+                }
+            }
         }
         catch (Exception) { }
     }
@@ -682,7 +744,10 @@ public sealed partial class RealPlayProbe
         {
             bossPresentationGorgunDeathRows++;
             string clip = BossPresentationGorgunClip(bossPresentationGorgunRootAnimator);
-            if (clip == "death") bossPresentationGorgunDeathClipSeen = true;
+            // 原作 Meduzi 的动画库里没有名为 `death` 的剪辑：AIAnimator 的 `death` 方向动画
+            // 前缀是 `die`（prefab OtherAnimations），MeduziDeathController 播放的也是 `die`。
+            // 产品侧已经按两种名字都接受（src/EtgMultiplayerBossDeath.cs:274），夹具同理。
+            if (BossPresentationGorgunIsDeathClip(clip)) bossPresentationGorgunDeathClipSeen = true;
             if (clip == "burst") bossPresentationGorgunShatterBurstPlayed = true;
             if (bossPresentationGorgunDeathRowsList.Count < BossPresentationGorgunDeathRowsCap)
                 bossPresentationGorgunDeathRowsList.Add(ChancebulonObject("frame", Time.frameCount, "clip", clip,
@@ -730,11 +795,23 @@ public sealed partial class RealPlayProbe
         bossPresentationGorgunReplicaSamples++;
         if (found == null)
         {
+            // 死亡终端当帧就把它从 `enemyStates` 摘掉（src/EtgMultiplayerMod.cs:4164），
+            // 而复制体对象还在按产品自己的死亡演出继续放 `die`（产品日志 deathSeen=1 shattered=1
+            // 在摘表后 1.7 s）。表里找不到不等于对象没了：改看最后一次记住的实体。
+            if (bossPresentationGorgunReplicaActor != null && bossPresentationGorgunReplicaActor.gameObject != null)
+            {
+                bossPresentationGorgunReplicaLastFrame = Time.frameCount;
+                BossPresentationGorgunSampleReplicaClip(bossPresentationGorgunReplicaActor, -1, -1, false);
+                return;
+            }
+            // 对象真被销毁（RetireBossBody → Object.Destroy）才算退役；此前从表里消失只说明
+            // 产品把死亡演出交给了自己的协程。
             if (bossPresentationGorgunReplicaSeen && BossPresentationGorgunStageIndex(bossPresentationGorgunStage) >= BossPresentationGorgunStageIndex("death"))
                 bossPresentationGorgunReplicaRemoved = true;
             return;
         }
         bossPresentationGorgunReplicaSeen = true;
+        bossPresentationGorgunReplicaActor = found;
         if (bossPresentationGorgunReplicaFirstFrame < 0) bossPresentationGorgunReplicaFirstFrame = Time.frameCount;
         bossPresentationGorgunReplicaLastFrame = Time.frameCount;
         byte clipIndex = 0, frameIndex = 0;
@@ -742,11 +819,23 @@ public sealed partial class RealPlayProbe
         try { clipIndex = Convert.ToByte(Member<object>(foundState, "clipIndex"), CultureInfo.InvariantCulture); } catch (Exception) { }
         try { frameIndex = Convert.ToByte(Member<object>(foundState, "frameIndex"), CultureInfo.InvariantCulture); } catch (Exception) { }
         try { gone = Member<bool>(foundState, "gone"); } catch (Exception) { }
+        BossPresentationGorgunSampleReplicaClip(found, clipIndex, frameIndex, gone);
+    }
+
+    private void BossPresentationGorgunSampleReplicaClip(AIActor found, int clipIndex, int frameIndex, bool gone)
+    {
         string clipName = "-";
         try
         {
             tk2dSpriteAnimator animator = found.aiAnimator == null ? null : found.aiAnimator.spriteAnimator;
-            if (animator != null && animator.Library != null && animator.Library.clips != null
+            // 摘表后没有状态里的 clipIndex 可用：直接取动画器当前剪辑（产品的死亡演出就是
+            // 通过 aiAnimator.PlayUntilCancelled("die") 走的，见 src/EtgMultiplayerBossDeath.cs:253）。
+            if (clipIndex < 0)
+            {
+                tk2dSpriteAnimationClip live = animator == null ? null : animator.CurrentClip;
+                if (live != null) clipName = live.name;
+            }
+            else if (animator != null && animator.Library != null && animator.Library.clips != null
                 && clipIndex < animator.Library.clips.Length && animator.Library.clips[clipIndex] != null)
                 clipName = animator.Library.clips[clipIndex].name;
         }
@@ -755,7 +844,7 @@ public sealed partial class RealPlayProbe
         {
             bossPresentationGorgunReplicaClips.Add(clipName);
             bossPresentationGorgunReplicaClipIndices.Add(clipIndex);
-            if (clipName == "death") bossPresentationGorgunReplicaDeathClipSeen = true;
+            if (BossPresentationGorgunIsDeathClip(clipName)) bossPresentationGorgunReplicaDeathClipSeen = true;
         }
         if (found.sprite != null && found.sprite.renderer != null && found.sprite.renderer.enabled) bossPresentationGorgunReplicaOnScreen++;
         if (bossPresentationGorgunReplicaRows.Count < BossPresentationGorgunReplicaRowsCap)
@@ -1227,19 +1316,42 @@ public sealed partial class RealPlayProbe
             {
                 if (bossPresentationGorgunStoneEyes != null && bossPresentationGorgunPlayer != null)
                 {
+                    // 波源是石眼自己的 `shootPoint`，不是房间中心也不是 Boss 出生点
+                    // （`decompiled/MeduziStoneEyesBehavior.cs:122` 用它做 m_distortionCenter）。
+                    // 波半径上限 `distortionMaxRadius = 20`。窗口 4/5 实测玩家到波心恒为 23.3，
+                    // 全程在波外 —— 波锋永远扫不到，所以石化判据不可能成立。这里在石眼真正
+                    // 就位之后把玩家放到波心 12 单位处（房间 40x30，仍在房内）。
+                    Vector2 waveCenter = BossPresentationGorgunShootPoint();
                     Vector2 self = bossPresentationGorgunPlayer.specRigidbody == null
                         ? bossPoint : bossPresentationGorgunPlayer.specRigidbody.UnitCenter;
-                    Vector2 away = self - bossPoint;
-                    if (away.sqrMagnitude < .01f) away = Vector2.up;
-                    away = away.normalized;
-                    bossPresentationGorgunPlayerFacingAway = away.ToAngle();
-                    bossPresentationGorgunPlayer.forceAimPoint = self + away * 4f;
+                    Vector2 offset = self - waveCenter;
+                    if (offset.sqrMagnitude < .01f) offset = Vector2.down;
+                    bossPresentationGorgunPlayer.WarpToPoint(waveCenter + offset.normalized * 12f, false, true);
+                    Vector2 landed = bossPresentationGorgunPlayer.specRigidbody == null
+                        ? waveCenter : bossPresentationGorgunPlayer.specRigidbody.UnitCenter;
+                    Vector2 toward = waveCenter - landed;
+                    if (toward.sqrMagnitude < .01f) toward = Vector2.up;
+                    toward = toward.normalized;
+                    bossPresentationGorgunPlayerFacingBoss = toward.ToAngle();
+                    bossPresentationGorgunPlayer.forceAimPoint = landed + toward * 4f;
+                    // `WarpToPoint` 走的是 `HandleTeleportToPoint`，它的第一行就是
+                    // `healthHaver.IsVulnerable = false`，直到协程末尾才恢复
+                    // （decompiled/PlayerController.cs:3114 / :3170）。石眼要求整段 Firing 都
+                    // 可受伤害（`MeduziStoneEyesBehavior.cs:80-84`），所以传送之后必须等它结束。
+                    // 窗口 6/7 的 `gateSkip=not-vulnerable` 就是这一步的传送无敌，不是产品行为。
+                    float vulnerableUntil = Time.realtimeSinceStartup + 6f;
+                    while (Time.realtimeSinceStartup < vulnerableUntil
+                        && bossPresentationGorgunPlayer.healthHaver != null
+                        && !bossPresentationGorgunPlayer.healthHaver.IsVulnerable)
+                        yield return null;
+                    bossPresentationGorgunPlayerVulnerableBeforeWave =
+                        bossPresentationGorgunPlayer.healthHaver != null && bossPresentationGorgunPlayer.healthHaver.IsVulnerable;
                 }
                 float deadline = Time.realtimeSinceStartup + BossPresentationGorgunStoneTimeoutSeconds;
                 while (!bossPresentationGorgunStoneFinished && Time.realtimeSinceStartup < deadline)
                 {
                     if (bossPresentationGorgunPlayer != null)
-                        bossPresentationGorgunPlayer.forceAimPoint = bossPresentationGorgunFacingAwayVector();
+                        bossPresentationGorgunPlayer.forceAimPoint = bossPresentationGorgunFacingBossVector();
                     BossPresentationGorgunPumpStoneEyes();
                     yield return null;
                 }
@@ -1302,13 +1414,15 @@ public sealed partial class RealPlayProbe
         }
     }
 
-    private Vector2 bossPresentationGorgunFacingAwayVector()
+    private Vector2 bossPresentationGorgunFacingBossVector()
     {
         if (bossPresentationGorgunPlayer == null || bossPresentationGorgunPlayer.specRigidbody == null) return Vector2.zero;
         Vector2 self = bossPresentationGorgunPlayer.specRigidbody.UnitCenter;
-        Vector2 away = self - bossPresentationGorgunRoom.area.UnitCenter;
-        if (away.sqrMagnitude < .01f) away = Vector2.up;
-        return self + away.normalized * 4f;
+        // 与前面同一理由：原作只在玩家没有背对波源时石化（decompiled/MeduziStoneEyesBehavior.cs:87-92），
+        // 所以瞄准点必须落在从玩家指向石眼 shootPoint 的一侧。
+        Vector2 toward = BossPresentationGorgunShootPoint() - self;
+        if (toward.sqrMagnitude < .01f) toward = Vector2.up;
+        return self + toward.normalized * 4f;
     }
 
     private void BossPresentationGorgunEvaluate()
@@ -1339,11 +1453,17 @@ public sealed partial class RealPlayProbe
                 "fixture arena is the generated entrance room", instanceArenaIdentity + " hash=" + instanceArenaLayoutHash);
             BossPresentationGorgunCheck("objectExists", string.Equals(bossPresentationGorgunEnemyGuid, BossPresentationGorgunGuid, StringComparison.Ordinal),
                 "discovered GUID is the product's Meduzi GUID", bossPresentationGorgunEnemyGuid);
+            // 相位 5（Cleanup）只存在于一个 Update 内：`m_currentPhase++` 与
+            // `case Phase.Cleanup → EndSequence()` 同帧执行，而这一帧末 fixture 已经切到 crawl
+            // 阶段（B 端早已在 barrier 等着），所以逐帧采样器永远采不到 5。
+            // 相位 5 已被直接读到：introCompleted 就是等待返回后 `ReadGenericPhase() >= 5`。
             BossPresentationGorgunCheck("screenVisible", bossPresentationGorgunSeenPhases.Contains(0)
                 && bossPresentationGorgunSeenPhases.Contains(1) && bossPresentationGorgunSeenPhases.Contains(2)
                 && bossPresentationGorgunSeenPhases.Contains(3) && bossPresentationGorgunSeenPhases.Contains(4)
-                && bossPresentationGorgunSeenPhases.Contains(5), "original GenericIntroDoer walked phases 0..5",
+                && bossPresentationGorgunIntroCompleted,
+                "original GenericIntroDoer walked phases 0..4 and ended in Cleanup(5)",
                 "phases=" + bossPresentationGorgunSeenPhases.Count + " unknown=" + bossPresentationGorgunIntroUnknownPhases
+                + " finalPhase5=" + bossPresentationGorgunIntroCompleted
                 // 只记个数时，缺 0 与缺 5 看起来一样；把集合本身打出来。
                 + " seen=" + string.Join(",", new List<int>(bossPresentationGorgunSeenPhases).ConvertAll(
                     delegate(int p) { return p.ToString(); }).ToArray()));
@@ -1359,14 +1479,18 @@ public sealed partial class RealPlayProbe
                 && bossPresentationGorgunCrawlStatesSeen.Contains("Gone")
                 && bossPresentationGorgunCrawlStatesSeen.Contains("Reappear");
             BossPresentationGorgunCheck("screenVisible", crawlStates && bossPresentationGorgunCrawlActiveSeen
-                && bossPresentationGorgunCrawlBodyHiddenSeen && bossPresentationGorgunCrawlTransparencySeen,
+                && bossPresentationGorgunCrawlBodyHiddenSeen
+                && bossPresentationGorgunCrawlTransparencySeen == bossPresentationGorgunCrawlRequiresTransparency,
                 "underwater states and crawl sprite",
                 "states=" + string.Join(",", new List<string>(bossPresentationGorgunCrawlStatesSeen).ToArray())
                 + " activeFrames=" + bossPresentationGorgunCrawlActiveFrames
                 // 三个附加标志此前不进读数：states 三项齐了也看不出是哪一条没成立（本轮踩过）。
                 + " activeSeen=" + bossPresentationGorgunCrawlActiveSeen
                 + " bodyHidden=" + bossPresentationGorgunCrawlBodyHiddenSeen
-                + " transparency=" + bossPresentationGorgunCrawlTransparencySeen);
+                + " transparency=" + bossPresentationGorgunCrawlTransparencySeen
+                // 原作三个变体的 requiresTransparency 都是 false（prefab 直读）：判据只能是
+                // "观测到的覆盖材质与原作开关一致"，不是"必须出现过覆盖材质"。
+                + " requiresTransparency=" + bossPresentationGorgunCrawlRequiresTransparency);
             BossPresentationGorgunCheck("screenVisible", bossPresentationGorgunCrawlQuantizeSeen && bossPresentationGorgunCrawlQuantizeBad == 0
                 && bossPresentationGorgunCrawlVelSeen && bossPresentationGorgunCrawlVelocityBad == 0,
                 "crawl heading is on the original 11.25 degree grid and speed is crawlSpeed",
@@ -1387,7 +1511,13 @@ public sealed partial class RealPlayProbe
                     "frames=" + bossPresentationGorgunStonePlayerTimerFrames + " peak=" + bossPresentationGorgunStonePlayerTimerPeak);
             else
                 BossPresentationGorgunUnobserved("screenVisible", "authority player petrification",
-                    "CurrentStoneGunTimer stayed 0 during the wave window; the facing/band preconditions the original checks were not met, so this is not turned into a pass or a product failure");
+                    "CurrentStoneGunTimer stayed 0 during the wave window; gateFrames=" + bossPresentationGorgunStoneGateFrames
+                    + " gateSkip=" + (bossPresentationGorgunStoneGateReason ?? "none")
+                    + " vulnerableBeforeWave=" + bossPresentationGorgunPlayerVulnerableBeforeWave
+                    + " distance=" + bossPresentationGorgunStoneDistanceMin + ".." + bossPresentationGorgunStoneDistanceMax
+                    + " facing=" + bossPresentationGorgunPlayerFacingBoss
+                    + "; the wave-band/facing preconditions the original checks were not met, so this is not turned"
+                    + " into a pass or a product failure");
             BossPresentationGorgunCheck("screenVisible", bossPresentationGorgunDeathViaHealthHaver && bossPresentationGorgunDeathClipSeen
                 && bossPresentationGorgunStealthDeath && bossPresentationGorgunPersistsOnDeath,
                 "real HealthHaver death entered MeduziDeathController and played the death clip",
@@ -1526,7 +1656,12 @@ public sealed partial class RealPlayProbe
                 "playerTimerFrames", bossPresentationGorgunStonePlayerTimerFrames,
                 "playerTimerPeak", bossPresentationGorgunStonePlayerTimerPeak,
                 "playerTimerWrites", bossPresentationGorgunStonePlayerTimerWrites,
-                "playerFacingAway", bossPresentationGorgunPlayerFacingAway);
+                "gateFrames", bossPresentationGorgunStoneGateFrames,
+                "gateSkip", bossPresentationGorgunStoneGateReason ?? "-",
+                "distanceMin", bossPresentationGorgunStoneDistanceMin,
+                "distanceMax", bossPresentationGorgunStoneDistanceMax,
+                "distanceLast", bossPresentationGorgunStoneDistanceLast,
+                "playerFacingBoss", bossPresentationGorgunPlayerFacingBoss);
             Dictionary<string, object> death = ChancebulonObject("viaHealthHaver", bossPresentationGorgunDeathViaHealthHaver,
                 "deathFrame", bossPresentationGorgunDeathFrame, "clipSeen", bossPresentationGorgunDeathClipSeen,
                 "stealthDeath", bossPresentationGorgunStealthDeath, "persistsOnDeath", bossPresentationGorgunPersistsOnDeath,

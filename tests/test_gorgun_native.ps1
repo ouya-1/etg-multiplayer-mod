@@ -98,7 +98,12 @@ try {
         & (Join-Path $PSScriptRoot 'run_real_play_probe.ps1') @runnerArgs
         $cycleRecord = [ordered]@{ cycle = $cycle; runnerExit = $LASTEXITCODE; receipts = @() }
         foreach ($role in @('A','B')) {
-            $path = Join-Path $runDir ("native/$role/projectile-instance.json")
+            # runner 的现役布局是直接 <run>/<role>；旧窗口的 <run>/native/<role> 只作兼容回退。
+            $path = Join-Path $runDir ($role + '/projectile-instance.json')
+            $nested = Join-Path $runDir ("native/$role/projectile-instance.json")
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf) -and (Test-Path -LiteralPath $nested -PathType Leaf)) {
+                $path = $nested
+            }
             $cycleRecord.receipts += [ordered]@{ role = $role; path = $path; exists = (Test-Path -LiteralPath $path -PathType Leaf) }
         }
         $result.cycles += $cycleRecord

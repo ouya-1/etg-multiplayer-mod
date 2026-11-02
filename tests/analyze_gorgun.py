@@ -24,7 +24,7 @@ import os
 import sys
 
 ISSUE = 84
-CASE = "gorgun-normal"
+CASE = "boss-presentation/gorgun-normal"
 INSTANCE = "boss-presentation-gorgun-normal"
 GROUPS = ("objectExists", "screenVisible", "peersSync", "performance")
 
@@ -46,20 +46,25 @@ def check_header(receipt, role, cycle, path, problems):
 
 def recompute_groups(receipt, path, cycle, problems, rows, role):
     checks = receipt.get("checks") or []
+    # 驱动侧把本组内的 unobserved 项也算作「组不通过」（RealPlayBossPresentationGorgun.cs:1531-1534）。
+    # 复算必须用同一条判定，否则观测缺口会被读成产品失败。
+    unobserved = receipt.get("unobservedItems") or []
     for conclusion in receipt.get("conclusions") or []:
         group = conclusion.get("group")
         if group not in GROUPS:
             problems.append("INVALID(group) %s cycle=%s group=%r" % (path, cycle, group))
             continue
         rows_in_group = [c for c in checks if c.get("group") == group]
-        recomputed = bool(rows_in_group) and all(c.get("passed") is True for c in rows_in_group)
+        blocked = any(str(item).startswith(group + ":") for item in unobserved)
+        recomputed = bool(rows_in_group) and all(c.get("passed") is True for c in rows_in_group) and not blocked
         declared = conclusion.get("passed")
         if declared is not recomputed:
             problems.append("FAIL_NATIVE(group-recompute) %s cycle=%s role=%s group=%s declared=%r recomputed=%r"
                             % (path, cycle, role, group, declared, recomputed))
         rows.append({"role": role, "cycle": cycle, "group": group, "check": "*group*",
                      "passed": recomputed, "declared": declared,
-                     "observed": "%d checks" % len(rows_in_group), "receipt": os.path.relpath(path, path and os.path.dirname(os.path.dirname(os.path.dirname(path))) or ".").replace("\\", "/")})
+                     "observed": "%d checks unobserved=%d" % (len(rows_in_group), int(blocked)),
+                     "receipt": os.path.relpath(path, path and os.path.dirname(os.path.dirname(os.path.dirname(path))) or ".").replace("\\", "/")})
     for check in checks:
         rows.append({"role": role, "cycle": cycle, "group": check.get("group"), "check": check.get("name"),
                      "passed": check.get("passed") is True, "declared": check.get("passed"),
@@ -106,7 +111,11 @@ def main(argv):
         cycle = int(cycle_name[len("cycle-"):]) if cycle_name[len("cycle-"):].isdigit() else 0
         receipts = {}
         for role in ("A", "B"):
-            path = os.path.join(cycle_dir, "native", role, "projectile-instance.json")
+            path = os.path.join(cycle_dir, role, "projectile-instance.json")
+            if not os.path.isfile(path):
+                # 旧 runner 布局把两端放在 <run>/native/<role>/；现役布局是直接 <run>/<role>/。
+                legacy = os.path.join(cycle_dir, "native", role, "projectile-instance.json")
+                path = legacy if os.path.isfile(legacy) else path
             if not os.path.isfile(path):
                 problems.append("INVALID(missing-receipt) %s" % path)
                 continue
