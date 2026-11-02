@@ -1243,6 +1243,53 @@ public sealed partial class RealPlayProbe
         EnemyRosterRootEmit(root, guid, key, tag, actor, state, false);
     }
 
+    // #182 粒子-身体相对位移量具（只读）。
+    //
+    // PowderSkull 族那套 vfx 粒子上有一个 `PowderSkullParticleController`，它的 `LateUpdate`
+    // 把这一帧的身体位移 × VelocityFraction 加到已有粒子上（`decompiled/PowderSkullParticleController.cs:35-52`）。
+    // 复制体的 MonoBehaviour 禁用循环会把它关掉，于是客机粒子照旧自模拟、却不再跟身体走。
+    // 要判定这件事，需要的正是「粒子相对身体的位移」：两端都在 `rootpose` 行尾追加这一个值。
+    //
+    // 取前 `EnemyRosterParticleSampleCap` 个**活粒子**的世界坐标均值，减去身体位置。
+    // 只读 `ParticleSystem.GetParticles`，不写回、不调用任何产品方法、不改任何状态。
+    private const int EnemyRosterParticleSampleCap = 64;
+    private ParticleSystem.Particle[] enemyRosterParticleBuffer;
+
+    private string EnemyRosterParticleOffset(AIActor actor)
+    {
+        ParticleSystem system = null;
+        try { system = actor.GetComponentInChildren<ParticleSystem>(); }
+        catch (Exception) { system = null; }
+        if (system == null) return " particles=none";
+        // 粒子系统名与它的 simulationSpace 一起记：两端拿到的若不是同一套，读数就没有可比性。
+        string id = system.gameObject != null ? system.gameObject.name : "?";
+        bool world = system.main.simulationSpace == ParticleSystemSimulationSpace.World;
+        if (!system.isPlaying) return " particles=idle ps=" + id + " world=" + (world ? 1 : 0);
+        int capacity;
+        try { capacity = Mathf.Min(system.maxParticles, EnemyRosterParticleSampleCap); }
+        catch (Exception) { return " particles=none"; }
+        if (capacity <= 0) return " particles=none";
+        if (enemyRosterParticleBuffer == null || enemyRosterParticleBuffer.Length < capacity)
+            enemyRosterParticleBuffer = new ParticleSystem.Particle[capacity];
+        int count;
+        try { count = system.GetParticles(enemyRosterParticleBuffer); }
+        catch (Exception) { return " particles=none"; }
+        if (count > capacity) count = capacity;
+        if (count <= 0) return " particles=0 ps=" + id + " world=" + (world ? 1 : 0);
+        Transform space = world ? null : system.transform;
+        Vector3 sum = Vector3.zero;
+        for (int i = 0; i < count; i++)
+        {
+            Vector3 p = enemyRosterParticleBuffer[i].position;
+            sum += space == null ? p : space.TransformPoint(p);
+        }
+        Vector3 mean = sum / count;
+        Vector3 body = actor.transform.position;
+        return " particles=" + count + " ps=" + id + " world=" + (world ? 1 : 0)
+            + " pdx=" + (mean.x - body.x).ToString("0.000", CultureInfo.InvariantCulture)
+            + " pdy=" + (mean.y - body.y).ToString("0.000", CultureInfo.InvariantCulture);
+    }
+
     private void EnemyRosterRootLifePoll()
     {
         if (enemyRosterRootLives.Count == 0) return;
@@ -1311,7 +1358,8 @@ public sealed partial class RealPlayProbe
                 + at.y.ToString("0.000", CultureInfo.InvariantCulture) + ","
                 + at.z.ToString("0.000", CultureInfo.InvariantCulture)
                 + " hp=" + (health != null ? health.GetCurrentHealth().ToString("0.0", CultureInfo.InvariantCulture) : "-")
-                + " dead=" + (health != null && health.IsDead ? 1 : 0);
+                + " dead=" + (health != null && health.IsDead ? 1 : 0)
+                + EnemyRosterParticleOffset(actor);
             string seq = "missing";
             if (state == null) stateSeg = " state=missing";
             else
