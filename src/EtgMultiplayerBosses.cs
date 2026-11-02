@@ -93,6 +93,14 @@ namespace EtgMultiplayer
         private readonly HashSet<int> bossIntroMaterialUnavailableLogged = new HashSet<int>();
         private long bossIntroNoMaterialFrames, bossIntroNoMaterialBosses;
         private readonly HashSet<int> bossIntroNoMaterialLogged = new HashSet<int>();
+        // #332：主机 BroadcastBossState 的逐具过滤分项（只读）。广播空帧表时，靠它定位是哪一
+        // 条过滤条件把那一具挡在门外——否则客机侧只能看到 loop 冻结而无法归因。
+        private long bossSendCandidateFrames, bossSendSkipNoActor, bossSendSkipNoHealth,
+            bossSendSkipNoBar, bossSendSkipDead, bossSendSkipNoRoom, bossSendSkipNoSprite;
+        // 通过全部过滤、真正进入帧组装的条目数（只读）。
+        private long bossSendAcceptedTogether;
+        // 血条判据挡下的 id（每 id 只打一条，见 `BOSS-SEND-NOBAR`）。
+        private readonly HashSet<int> bossSendNoBarLogged = new HashSet<int>();
 
         private string DescribeBossRx()
         {
@@ -108,7 +116,13 @@ namespace EtgMultiplayer
                 + "/introMat:" + bossIntroMaterialFrames + "/" + bossIntroMaterialBosses
                 + "/introMatMiss:" + bossIntroMaterialUnavailableFrames + "/" + bossIntroMaterialUnavailableBosses
                 + "/introNoMat:" + bossIntroNoMaterialFrames + "/" + bossIntroNoMaterialBosses
-                + "/introBad:" + bossRxIntroInvalid;
+                + "/introBad:" + bossRxIntroInvalid
+                // #332：主机广播过滤分项（只读）。顺序与 :307 的筛法一致，前一项命中即计入并跳过。
+                + "/sendCand:" + bossSendCandidateFrames
+                + "/sendNoActor:" + bossSendSkipNoActor + "/sendNoHealth:" + bossSendSkipNoHealth
+                + "/sendNoBar:" + bossSendSkipNoBar + "/sendDead:" + bossSendSkipDead
+                + "/sendNoRoom:" + bossSendSkipNoRoom + "/sendNoSprite:" + bossSendSkipNoSprite
+                + "/sendPass:" + bossSendAcceptedTogether;
         }
 
         private sealed class BossFrame
@@ -304,8 +318,29 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<int, EnemyState> entry in enemyStates)
             {
                 AIActor actor = entry.Value.actor;
-                if (actor == null || actor.healthHaver == null || !actor.healthHaver.HasHealthBar
-                    || actor.healthHaver.IsDead || actor.ParentRoom == null || actor.sprite == null) continue;
+                // 只读计数：主机侧「这一具为什么没被播出去」的分项。没有它，主机只发空帧表时
+                // 客机侧只能看到 loop 冻结，无法区分是没生成、没过滤还是没广播。
+                bossSendCandidateFrames++;
+                if (actor == null) { bossSendSkipNoActor++; continue; }
+                if (actor.healthHaver == null) { bossSendSkipNoHealth++; continue; }
+                if (!actor.healthHaver.HasHealthBar)
+                {
+                    bossSendSkipNoBar++;
+                    // 每个 id 首次被血条判据挡下时打一条，带原生枚举值与身份。绝大多数非 Boss
+                    // （小怪/侍从/雕像）会在这里各打一次，数量有界；没有它就只能看到 `sendNoBar`
+                    // 总量，读不出「Boss 那一具为什么也没过」。
+                    if (bossSendNoBarLogged.Add(entry.Key))
+                        LogBoth("BOSS-SEND-NOBAR id=" + entry.Key + " bar=" + actor.healthHaver.bossHealthBar
+                            + " guid=" + (String.IsNullOrEmpty(entry.Value.guid) ? "-" : entry.Value.guid)
+                            + " boss=" + actor.GetActorName());
+                    continue;
+                }
+                if (actor.healthHaver.IsDead) { bossSendSkipDead++; continue; }
+                if (actor.ParentRoom == null) { bossSendSkipNoRoom++; continue; }
+                if (actor.sprite == null) { bossSendSkipNoSprite++; continue; }
+                // 通过全部过滤、真正进入帧组装的条目数。与 `sendCand` 的差额就是"这一拍被挡掉多少"，
+                // 单独记它是因为 noBar 占绝大多数时，单看分项读不出「Boss 那一具到底过没过」。
+                bossSendAcceptedTogether++;
                 RevealGuideCombatActor(actor);
                 BossAssembly assembly;
                 bossAssemblies.TryGetValue(NetworkRoomKey(actor.ParentRoom.area.basePosition), out assembly);
@@ -1528,6 +1563,7 @@ namespace EtgMultiplayer
             ClearBossActorVisuals();
             foreach (int id in new List<int>(bossIntroSprites.Keys)) DestroyBossIntroActors(id);
             bossIntroMaterialLogged.Clear();
+            bossSendNoBarLogged.Clear();
             bossIntroMaterialUnavailableLogged.Clear();
             bossIntroNoMaterialLogged.Clear();
             bossIntroFlagsSeen.Clear();

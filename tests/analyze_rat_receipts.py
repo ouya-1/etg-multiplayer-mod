@@ -467,7 +467,7 @@ def offline():
         problems.append("catalog cases " + str(ids))
     uncovered = catalog.get("uncovered_declared") or []
     for required in ("product-gap:rat-intro-dialogue", "product-gap:rat-burrow-death-show",
-                     "product-gap:rat-mech-room-transition", "product-gap:client-boss-intro-gull-only",
+                     "product-gap:rat-mech-room-transition", "cell:rat-client-intro-root-sprite",
                      "cell:rat-dialogue-mouth-animation"):
         if not any(required in str(row) for row in uncovered):
             problems.append("catalog is missing declared " + required)

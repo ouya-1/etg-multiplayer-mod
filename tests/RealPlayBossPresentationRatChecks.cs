@@ -451,8 +451,8 @@ public sealed partial class RealPlayProbe
                 + " tombstoned=" + (ratClientRat != null && ratClientRat.tombstoned)
                 + " frames=" + ratFrameDeltas.Count);
             RatAddUncovered("UNCOVERED(product-gap:rat-burrow-death-show): 主机死亡当帧 IsDead 即把实体移出 0x10 快照 alive 表"
-                + "（src/EtgMultiplayerMod.cs:3298-3303），客机收不到 move/dodge/pitfall；手动死亡演出白名单不含 ResourcefulRatDeathController"
-                + "（src/EtgMultiplayerBossDeath.cs:32-49；src/EtgMultiplayerMod.cs:3314）。客机实测 first..last=" + clips
+                + "（src/EtgMultiplayerMod.cs:3598-3619），客机收不到 move/dodge/pitfall；手动死亡演出白名单不含 ResourcefulRatDeathController"
+                + "（src/EtgMultiplayerBossDeath.cs:32-57）。客机实测 first..last=" + clips
                 + " goneFrame=" + (ratClientRat == null ? -1 : ratClientRat.goneFrame) + "，只作 gap 证据，不判 PASS。");
             yield break;
         }
@@ -798,8 +798,10 @@ public sealed partial class RealPlayProbe
                 "frames=" + ratPerfFrames + " p50=" + ratPerfP50 + " p95=" + ratPerfP95 + " p99=" + ratPerfP99
                 + " max=" + ratPerfMax + " over50=" + ratPerfOver50 + " over100=" + ratPerfOver100);
         }
-        RatAddUncovered("UNCOVERED(product-gap:client-boss-intro-gull-only): 客机入场根精灵只对 Gatling Gull 放开"
-            + "（src/EtgMultiplayerBosses.cs:193-200/:588）。");
+        RatAddUncovered("UNCOVERED(cell:rat-client-intro-root-sprite): 鼠王客机入场根精灵本身未被观测——"
+            + "Gull-only 前置条件已由 #317 E7 移除（提交 72434090；SelectBossIntroDrawState 只读 bit0+bit3，"
+            + "src/EtgMultiplayerBosses.cs:233-241），本条不再是 product-gap，"
+            + "但窗口内仍未对鼠王逐帧确认根精灵画出来。");
         RatAddUncovered("UNCOVERED(product-gap:rat-intro-dialogue): 0x70 只发 Boss 状态（src/EtgMultiplayerBosses.cs:182-285），无 TextBox；"
             + "客机副本组件全冻结（src/EtgMultiplayerMod.cs:2473-2498），客机不跑鼠王入场。");
         RatAddUncovered("UNCOVERED(product-gap:rat-burrow-death-show): 死亡当帧 IsDead 即移出快照 alive 表"
