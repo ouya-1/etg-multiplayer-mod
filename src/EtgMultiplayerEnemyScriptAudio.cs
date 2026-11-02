@@ -36,14 +36,9 @@ namespace EtgMultiplayer
             if (AuthoredAudioNativePost == null) return;
             harmony.Patch(AuthoredAudioNativePost,
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EnemyScriptAudioPrefix"));
-            // 有三处敌人音效把**玩家**当发射器（`GameManager.Instance.PrimaryPlayer.gameObject`），
-            // 按发射器解析宿主时会被放行。两处的发声点都在一个只跑一次的私有 `BeginState` 里，
-            // 按实例捕获代价为零：
-            //   * `DashBehavior.cs:511`  `Play_ENM_highpriest_dash_01`（`BeginState(DashState)`）
-            //   * `ZeldaChargeBehavior.cs:367` `Play_ENM_cube_dash_01`（`BeginState(FireState)`）
-            // `DashMoveBehavior.cs:75` 的同名事件写在 `Update()` 里、每帧都进来，没有可挂钩的
-            // 一次性入口 —— 不为它加逐帧判定，那属于"为了一条表现膨胀代码"。它如实留在文档里。
-            PatchBehaviorAudio(harmony, typeof(DashBehavior), "EnemyScriptAudioDashPrefix");
+            // `ZeldaChargeBehavior.cs:367` 的 `Play_ENM_cube_dash_01`：发声点是
+            // `BeginState(FireState.Charging)`，发射器是 `PrimaryPlayer.gameObject`，按发射器解析
+            // 宿主时会被放行，所以在实例上按 `BehaviorBase.m_aiActor` 捕获。
             PatchBehaviorAudio(harmony, typeof(ZeldaChargeBehavior), "EnemyScriptAudioZeldaPrefix");
             enemyScriptAudioHookInstalled = true;
         }
@@ -61,13 +56,7 @@ namespace EtgMultiplayer
         }
 
         // 只在真的发那一声时登记；判定一律是"实例的 aiActor 已在 enemyStates 里"。
-        // `BeginState` 的实参是各自的私有枚举（`DashState` / `FireState`），参数名固定为 `state`，
-        // Harmony 按名字取，所以这里用 `object` 接住再按名字比。
-        public static void EnemyScriptAudioDashPrefix(BasicAttackBehavior __instance, object state)
-        {
-            EnemyScriptAudioBehaviorEvent(__instance, Convert.ToString(state, System.Globalization.CultureInfo.InvariantCulture));
-        }
-
+        // `BeginState` 的实参是私有枚举 `FireState`，Harmony 按参数名取，所以用 `object` 接住再比。
         public static void EnemyScriptAudioZeldaPrefix(BasicAttackBehavior __instance, object state)
         {
             EnemyScriptAudioBehaviorEvent(__instance, Convert.ToString(state, System.Globalization.CultureInfo.InvariantCulture));
@@ -98,13 +87,10 @@ namespace EtgMultiplayer
             return enemyScriptAudioActorField == null ? null : enemyScriptAudioActorField.GetValue(behavior) as AIActor;
         }
 
-        // 与 `decompiled/` 里那两行逐字对应；不是从类名反推。
-        //   `ZeldaChargeBehavior.BeginState` 的 `case FireState.Charging:` → `Play_ENM_cube_dash_01`
-        //   `DashBehavior.BeginState`       的 `case DashState.Dash:`     → `Play_ENM_highpriest_dash_01`
+        // 与 `decompiled/ZeldaChargeBehavior.cs:363-367` 的 `case FireState.Charging:` 逐字对应。
         private static string EnemyScriptAudioBehaviorEventName(BasicAttackBehavior behavior, string state)
         {
             if (behavior is ZeldaChargeBehavior) return state == "Charging" ? "Play_ENM_cube_dash_01" : null;
-            if (behavior is DashBehavior) return state == "Dash" ? "Play_ENM_highpriest_dash_01" : null;
             return null;
         }
 

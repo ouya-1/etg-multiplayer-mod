@@ -167,6 +167,23 @@ public class BraveBehaviour : UnityEngine.MonoBehaviour
 public class DraGunDeathController : BraveBehaviour
 {
 }
+// #372：`ZeldaChargeBehavior.BeginState` 是「发射器是玩家」那一声的唯一入口。产品那边按实例读
+// `BehaviorBase.m_aiActor`（protected 字段）解析宿主，所以这里的桩只需给出同名的 protected 字段与
+// 那条 `BeginState`；原生 PostEvent 不在桩里模拟（prefix 不替换调用）。
+public abstract class BehaviorBase
+{
+    protected AIActor m_aiActor;
+}
+public abstract class BasicAttackBehavior : BehaviorBase
+{
+}
+public class ZeldaChargeBehavior : BasicAttackBehavior
+{
+    private enum FireState { Idle, Priming, Charging }
+    private void BeginState(FireState state)
+    {
+    }
+}
 // #257 lane 257-a1: reflection-only shapes the #220 gun/duck installer resolves at install
 // time. CurrentOwner/PickupObjectId/CurrentGun/PrimaryPlayer/Instance mirror the real members;
 // no Unity behaviour is simulated beyond what the capture/playback partials read.

@@ -22,20 +22,40 @@
 | `GripMaster` | `GripMasterBehavior.cs:83` | `Play_ENM_Grip_Master_Lockon_01` | 敌人 | #166 |
 | `FleshCubeGuy`（冰/肉/金属立方体） | `ZeldaChargeBehavior.cs:367` | `Play_ENM_cube_dash_01` | **玩家** | #199 |
 | `Tarnisher` | `ConsumeTargetBehavior.cs:112` | `Play_ENM_Tarnisher_Seeking_01` | 敌人 | #204 |
-| （`DashBehavior.cs:511` / `DashMoveBehavior.cs:75`） | `DashBehavior.BeginState(Dash)` | `Play_ENM_highpriest_dash_01` | **玩家** | #189 相关 |
 
-**发射器不一定是敌人**是这一轮新发现的事实：全库有 14 处 `AkSoundEngine.PostEvent(..., PrimaryPlayer.gameObject)`，
-其中 3 处是敌人行为触发的（上表后两行），其余 11 处是环境/UI（`ChallengeManager`、`DeadlyDeadlyGoopManager`、
-`GameActorFreezeEffect`、`HangingObjectController`、`LightCookieAnimator`、`TallGrassPatch`），不在本通道范围。
+### #175/#189/#192 的资源卡写着一个**不会发生**的调用
+
+这三张票（另加 #214）的资源卡都列着同一条「特殊原生调用」：
+
+> `decompiled/DashBehavior.cs:511` `AkSoundEngine.PostEvent("Play_ENM_highpriest_dash_01", PrimaryPlayer.gameObject);`
+
+但这一声在 `decompiled/DashBehavior.cs:507-511` 里包在 `if (enableShadowTrail)` 内。UnityPy 直读
+`BehaviorSpeculator._serializedStateValues`，三具的每个 `DashBehavior` 都是：
+
+```
+#175 Cultist   : toggleTrailRenderer=false  enableShadowTrail=false   （两个 DashBehavior 实例）
+#189 BulletShark / #192 Sunburst : 同样
+```
+
+`enableShadowTrail=false` ⇒ 分支不执行 ⇒ **这一声在三具身上永远不会发**。它们的完整行为集里
+也没有 `ZeldaChargeBehavior` / `ConsumeTargetBehavior` / `GripMasterBehavior`：
+
+```
+#175 Cultist      : AttackBehaviorGroup, DashBehavior, RedBarrelAwareness, SeekTargetBehavior,
+                    SequentialAttackBehaviorGroup, ShootGunBehavior, TargetPlayerBehavior
+#189 BulletShark  : DashBehavior, SmoothSeekTargetBehavior, TargetPlayerBehavior
+#192 Sunburst     : AttackBehaviorGroup, DashBehavior, SeekTargetBehavior,
+                    SequentialAttackBehaviorGroup, ShootBehavior, TargetPlayerBehavior
+#214 Chicken      : MoveErraticallyBehavior
+```
 
 `AIBulletBank.PostWwiseEvent`（`decompiled/AIBulletBank.cs:465`）最终也落到
 `AkSoundEngine.PostEvent`，且 `SoundChild.transform.parent = base.transform`（`:219`），
-所以按发射器的父链解析同样覆盖它——窗口 2 里的 `Play_BOSS_dragun_*` 就是这条路径。
+所以按发射器的父链解析同样覆盖它——窗口 r2 里的 `Play_BOSS_dragun_*` 就是这条路径。
+这三具的 `AIBulletBank` 走的就是它。
 
-其余四张（#175 Cultist / #189 BulletShark / #192 Sunburst / #214 Chicken·Snake）在各自
-控制器里**没有**直调 `PostEvent`（`CultistController` / `BulletSharkController` /
-`SunburstController` / `ChickenController` / `SnakeController` / `MoveErraticallyBehavior`
-全部 0 命中），它们票面上的候选来源只能走既有动画事件站点。
+**那三张票的「候选接线缺口」在静态资源里不成立**：它们票面上唯一的直调来源是一个被
+`enableShadowTrail=false` 关掉的分支。这不是"没有覆盖"，是"本来就没有这个声音"。
 
 ## 实现
 
@@ -51,18 +71,20 @@
   把 `Site > 4` 当枪 tenure 身份，site 5/6 已被枪/鸭通道占用，**不新增 site、不改线上契约**。
 - 用 prefix 而非 transpiler 替换：本端必须自己听得到，prefix 只额外登记一条事实。
 
-### 2. `BasicAttackBehavior.BeginState` 上按实例捕获（发射器是玩家的那两处）
+### 2. `BasicAttackBehavior.BeginState` 上按实例捕获（发射器是玩家的那一处）
 
-`DashBehavior` / `ZeldaChargeBehavior` 把玩家当发射器，全局 prefix 解析不到敌人。
-这两处的发声点都在一个只跑一次的私有 `BeginState` 里，按实例（`BehaviorBase.m_aiActor`，
-protected 字段，反射读）捕获，代价为零。事件名与 `decompiled/` 的 `case` 逐字对应：
+`ZeldaChargeBehavior` 把玩家当发射器，全局 prefix 解析不到敌人。它的发声点在只跑一次的私有
+`BeginState(FireState.Charging)` 里，按实例（`BehaviorBase.m_aiActor`，protected 字段，反射读）
+捕获，代价为零。事件名与 `decompiled/ZeldaChargeBehavior.cs:363-367` 的 `case` 逐字对应：
 
 ```csharp
 if (behavior is ZeldaChargeBehavior) return state == "Charging" ? "Play_ENM_cube_dash_01" : null;
-if (behavior is DashBehavior) return state == "Dash" ? "Play_ENM_highpriest_dash_01" : null;
 ```
 
-`DashMoveBehavior` 的同名事件写在 `Update()` 里，没有一次性入口 —— 不为它加逐帧判定。
+`DashBehavior.BeginState(DashState.Dash)` 的同名事件**没有**挂：它在 `if (enableShadowTrail)` 内，
+而 #175/#189/#192 三具的每个 `DashBehavior` 都是 `enableShadowTrail=false`（见上节），
+挂了也永远不会命中——按项目规则不为不存在的路径加代码。`DashMoveBehavior.cs:75` 的同名事件
+写在每帧的 `Update()` 里，没有一次性入口，同样不加。
 
 装在 `src/EtgMultiplayerMod.cs` 的 `InstallAuthoredAudioCaptureHooks` 之后。
 
@@ -133,8 +155,9 @@ finally { AuthoredAudioEndNativePlayback(); }
   → `healthHaver.ApplyDamage(10000)` 自杀。窗口 r3 实测：`ROSTER-KILL idx=0 dead=0`、
   `ROSTER-DEATH-OWNER wireId=-1`、没有任何 `ROSTER-ENDFORM` 行。要覆盖它得像真实对局那样先翻
   形态，这属于产品行为，夹具不代做。
-- **其余四张票**（#175/#189/#192/#214）在本轮复核后**没有找到**脚本直调的 `PostEvent`；
-  它们的候选来源只能走既有动画站点，不在本通道的增益范围。
+- **其余四张票**（#175/#189/#192/#214）的候选来源在静态资源里**不成立**：三具资源卡上唯一列出的
+  直调是 `DashBehavior.cs:511`，而它被 `enableShadowTrail=false` 关掉；#214 的行为集里根本没有
+  任何直调来源。四具的 `AIBulletBank` 走 `PostWwiseEvent`，已被全局 prefix 覆盖。
 - 未做像素/听感验收。上面的成对读数是主机捕获行与客机回放行的时间差，不是像素级同步证明。
 - 同机双端、正常难度；Steam/异地四端不由此代证。
 
