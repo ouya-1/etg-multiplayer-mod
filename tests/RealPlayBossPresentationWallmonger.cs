@@ -267,6 +267,8 @@ public sealed partial class RealPlayProbe
         new List<Dictionary<string, object>>();
 
     private bool bossPresentationWallmongerReplaySeen, bossPresentationWallmongerReplayEnded;
+    private float bossPresentationWallmongerReplayStableSince = -1f;
+    private int bossPresentationWallmongerReplayPartsHeldAtRetire = -1;
     private int bossPresentationWallmongerReplayFirstFrame = -1, bossPresentationWallmongerReplayLastFrame = -1;
     private int bossPresentationWallmongerReplayEndedFrame = -1, bossPresentationWallmongerReplayRowsDropped;
     private int bossPresentationWallmongerReplayErrors;
@@ -1282,12 +1284,29 @@ public sealed partial class RealPlayProbe
                     "height", sprite.HeightOffGround));
             else bossPresentationWallmongerReplayRowsDropped++;
         }
-        if (seenThisFrame == 0 && bossPresentationWallmongerReplaySeen && !bossPresentationWallmongerReplayEnded
+        // 原生语义：DemonWallDeathController.cs:81 把 `persistsOnDeath` 置 true 之后再调
+        // DeathAnimationComplete，而 HealthHaver.FinalizeDeath 只在 `!persistsOnDeath` 时销毁
+        // GameObject。所以原版里这面墙的尸体**不会消失**，主机也就会一直采样它。
+        // 因此判据不能等「重放消失」，而要等「重放已经稳定地停在最终姿态」：
+        // 7 个部件全部在场并持续一段时间。这仍然要求真实收齐全部部件，不是放宽为恒真。
+        bool allParts = true;
+        for (int i = 0; i < BossPresentationWallmongerDeathPartCount; i++)
+            if (!bossPresentationWallmongerReplayPartSeen[i]) { allParts = false; break; }
+        if (allParts && bossPresentationWallmongerReplaySeen && !bossPresentationWallmongerReplayEnded
             && BossPresentationWallmongerStageIndex(bossPresentationWallmongerStage) >= 4)
         {
-            bossPresentationWallmongerReplayEnded = true;
-            bossPresentationWallmongerReplayEndedFrame = Time.frameCount;
+            if (bossPresentationWallmongerReplayStableSince < 0f)
+                bossPresentationWallmongerReplayStableSince = BossPresentationWallmongerSeconds();
+            else if (BossPresentationWallmongerSeconds() - bossPresentationWallmongerReplayStableSince >= 1f)
+            {
+                bossPresentationWallmongerReplayEnded = true;
+                bossPresentationWallmongerReplayEndedFrame = Time.frameCount;
+            }
         }
+        else if (!allParts) bossPresentationWallmongerReplayStableSince = -1f;
+        // 收尾时刻仍在场的部件数：这就是「尸体保留」本身的可观测证据。
+        if (BossPresentationWallmongerStageIndex(bossPresentationWallmongerStage) >= 4)
+            bossPresentationWallmongerReplayPartsHeldAtRetire = seenThisFrame;
     }
 
     private static int BossPresentationWallmongerReplayPart(string name)
@@ -1862,7 +1881,9 @@ public sealed partial class RealPlayProbe
             BossPresentationWallmongerCheck("retire", bossPresentationWallmongerReplayPartSeen[0], "replay-body",
                 "part0=Body seen=" + bossPresentationWallmongerReplayPartSeen[0]);
             BossPresentationWallmongerCheck("retire", bossPresentationWallmongerReplayEnded, "replay-ended",
-                "endedFrame=" + bossPresentationWallmongerReplayEndedFrame + " errors=" + bossPresentationWallmongerReplayErrors);
+                "endedFrame=" + bossPresentationWallmongerReplayEndedFrame
+                    + " partsHeld=" + bossPresentationWallmongerReplayPartsHeldAtRetire
+                    + " errors=" + bossPresentationWallmongerReplayErrors);
             BossPresentationWallmongerCheck("retire", bossPresentationWallmongerReplicaRemoved, "replica-retired",
                 "removedFrame=" + bossPresentationWallmongerReplicaRemovedFrame);
         }
