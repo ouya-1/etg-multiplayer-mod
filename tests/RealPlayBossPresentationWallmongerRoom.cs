@@ -284,9 +284,14 @@ public sealed partial class RealPlayProbe
         {
             Dungeon dungeon = GameManager.Instance == null ? null : GameManager.Instance.Dungeon;
             if (dungeon != null && dungeon.tileIndices != null) tileset = dungeon.tileIndices.tilesetId.ToString();
-            // Boss room name/guid come from the armed audit path only; the passive baseline must not
-            // force a lookup that does not exist on DungeonData (CS1061 in the first compile).
-            name = "-"; guid = "-";
+            // FIX12: `name`/`guid` 早已由上一行的 `BossPresentationWallmongerRoomBossRoomName()` 读出来，
+            // 这里原本再写一次 `name = "-"` 是因为早期没有那个 helper（注释记的 CS1061）。
+            // 结果是被动基线下每层都强制变成 "-"，`seed-baseline` 检查因此恒判 diverged ——
+            // 窗口 `_91perf4`：`BOSS-SELECT floor=1 stage=after name=- tileset=CASTLEGEON` 紧跟着
+            // `INVALID(fixture:seed-baseline-diverged) expected=GatlingGullRoom05 actual=-`。
+            // 那个 helper 就在本函数上方（`:249`），这里删掉覆盖即可；读不到时它自己返回 null，
+            // 下面的 `IsNullOrEmpty` 仍会走 FIX11-4 的 read-path 判定。
+            guid = "-";
         }
         catch (Exception error) { problem = error.Message; }
         BossPresentationWallmongerRoomLogBoth("BOSS-SELECT floor=" + floor + " stage=after name=" + name
