@@ -115,6 +115,32 @@ B  dt<=63ms: sd=0.380 (n=221)   dt>63ms: sd=0.341 (n=218)
 
 尚未验证：客机的 `PlayoutClock` 延迟（`po=` 本轮没读出来——B 端该敌人的 playoutClock 未 Started）。
 
+## 2026-11-03 补：最后一条未验假设已被排除
+
+上一段列的「尚未验证：客机的 `PlayoutClock` 延迟」。查完源码，这条**不适用于敌人副本**：
+
+`playoutClock` 定义在 **玩家幽灵**的状态里（`src/EtgMultiplayerMod.cs:402`，同一结构体里是
+`prevNetPos`/`netPos`/`presClip` 这类远端玩家姿态字段），只在 `:5199` 的
+`cfgRemotePlayout.Value && p.playoutClock.Started` 分支使用。敌人副本走的是
+`EnemyState` + `InterpEnemyHistory`（`:3528`，按 `state.history` 的时间/年龄采样），
+两条路径没有交集。**所以「未看到 `po=`」不是缺证，是这具敌人本来就不经过播放缓冲。**
+
+用同一窗口复核身体运动（`ROSTER-ROOT-STATE` 的 `xyz`，按 `sampleSeq` 换号取步长）：
+
+| 端 | n | median | p90 | p99 | max |
+|---|---:|---:|---:|---:|---:|
+| A 主机 | 411 | 0.000 | 0.187 | 0.375 | 2.500 |
+| B 客机 | 411 | 0.000 | 0.180 | 0.861 | 7.937 |
+
+两端身体步长的 p90 几乎相同（0.187 / 0.180），p99 客机更宽（0.375 / 0.861）。
+**身体轨迹不是残差来源**，与上一段用 `tc` 配对得出的结论一致。
+
+现在 #182 的候选解释只剩一个没被直接测掉：`PowderSkullParticleController.LateUpdate` 每帧把
+`body_delta × VelocityFraction` 加到粒子上，而这一项**依赖每个粒子的历史路径**
+（粒子是 `simulationSpace=World`，不同粒子在不同帧生成、随后被同一串 delta 反复累加）。
+同帧率差无关，但「两端粒子生成时刻/寿命相位不同」会让同一时刻的粒子群体处在不同的累加阶段。
+**本轮没有测它**（现有 TSV 不含逐粒子年龄），因此仍不勾。
+
 ## 为什么这一格仍然不勾
 
 修复本身是可验证的：组件在客机上真的开着（`pc=1`）、`VelocityFraction` 一致（`vf=0.90`）、
