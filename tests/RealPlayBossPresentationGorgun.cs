@@ -209,6 +209,7 @@ public sealed partial class RealPlayProbe
     private int bossPresentationGorgunCorpseFrames, bossPresentationGorgunShatterFrame = -1, bossPresentationGorgunShatterRowsDropped;
     private bool bossPresentationGorgunStealthDeath, bossPresentationGorgunPersistsOnDeath, bossPresentationGorgunDeathAnimComplete;
     private bool bossPresentationGorgunShatterObserved, bossPresentationGorgunShatterRigidbodyDisabled, bossPresentationGorgunShatterBurstPlayed;
+    private int bossPresentationGorgunShatterBurstFrame = -1;
     private int bossPresentationGorgunShatterProjectilesFired;
     private readonly List<Dictionary<string, object>> bossPresentationGorgunDeathRowsList = new List<Dictionary<string, object>>();
     private readonly List<Dictionary<string, object>> bossPresentationGorgunShatterRows = new List<Dictionary<string, object>>();
@@ -251,6 +252,8 @@ public sealed partial class RealPlayProbe
     private int bossPresentationGorgunChildWindowStartFrame = -1, bossPresentationGorgunChildLastFrame = -1;
     private readonly HashSet<int> bossPresentationGorgunChildActors = new HashSet<int>();
     private readonly List<Dictionary<string, object>> bossPresentationGorgunChildRows = new List<Dictionary<string, object>>();
+    // crawl 子精灵「可见」的逐帧计数（不受 256 行上限影响）。
+    private int bossPresentationGorgunChildVisibleFrames;
 
     private int bossPresentationGorgunGhostRowsDropped, bossPresentationGorgunGhostFoundSamples, bossPresentationGorgunGhostStoneFrames;
     private bool bossPresentationGorgunGhostMaterialSeen;
@@ -801,12 +804,14 @@ public sealed partial class RealPlayProbe
             bossPresentationGorgunPhaseFrames[phase] = frames + 1;
         }
         if (bossPresentationGorgunShadow == null) return;
-        if (bossPresentationGorgunShadowRows.Count >= BossPresentationGorgunShadowRowsCap) { bossPresentationGorgunShadowRowsDropped++; return; }
+        // 同一个坑：min/max/last 原先写在行上限之后，256 行一满统计就冻结在开头那一段。
+        // 统计必须先于上限判断。
         float alpha = bossPresentationGorgunShadow.color.a;
         if (float.IsNaN(bossPresentationGorgunShadowAlphaFirst)) bossPresentationGorgunShadowAlphaFirst = alpha;
         bossPresentationGorgunShadowAlphaLast = alpha;
         if (float.IsNaN(bossPresentationGorgunShadowAlphaMinimum) || alpha < bossPresentationGorgunShadowAlphaMinimum) bossPresentationGorgunShadowAlphaMinimum = alpha;
         if (float.IsNaN(bossPresentationGorgunShadowAlphaMaximum) || alpha > bossPresentationGorgunShadowAlphaMaximum) bossPresentationGorgunShadowAlphaMaximum = alpha;
+        if (bossPresentationGorgunShadowRows.Count >= BossPresentationGorgunShadowRowsCap) { bossPresentationGorgunShadowRowsDropped++; return; }
         bossPresentationGorgunShadowRows.Add(ChancebulonObject("frame", Time.frameCount,
             "seconds", Time.realtimeSinceStartup - bossPresentationGorgunStartedSeconds,
             "alpha", alpha, "phase", phase, "intro", intro));
@@ -977,12 +982,11 @@ public sealed partial class RealPlayProbe
         if (state == "Firing") bossPresentationGorgunStoneFiringFrames++;
         if (state != "-" && state != "?" && state != "Idle")
         {
+            // 同上：读数先算，行上限只截断行本身。
+            string clip = BossPresentationGorgunClip(bossPresentationGorgunActor == null || bossPresentationGorgunActor.aiAnimator == null ? null : bossPresentationGorgunActor.aiAnimator.spriteAnimator);
+            if (clip != "-" && clip != "?") { bossPresentationGorgunStoneAnimSeen = true; bossPresentationGorgunStoneAnimClip = clip; }
             if (bossPresentationGorgunStoneRows.Count < BossPresentationGorgunStoneRowsCap)
-            {
-                string clip = BossPresentationGorgunClip(bossPresentationGorgunActor == null || bossPresentationGorgunActor.aiAnimator == null ? null : bossPresentationGorgunActor.aiAnimator.spriteAnimator);
-                if (clip != "-" && clip != "?") { bossPresentationGorgunStoneAnimSeen = true; bossPresentationGorgunStoneAnimClip = clip; }
                 bossPresentationGorgunStoneRows.Add(ChancebulonObject("state", state, "frame", Time.frameCount, "clip", clip));
-            }
             else bossPresentationGorgunStoneRowsDropped++;
         }
         if (bossPresentationGorgunPlayer == null) return;
@@ -1131,21 +1135,24 @@ public sealed partial class RealPlayProbe
         }
         if (bossPresentationGorgunActor == null && bossPresentationGorgunActorDestroyedFrame < 0)
             bossPresentationGorgunActorDestroyedFrame = Time.frameCount;
-        if (bossPresentationGorgunDeathRows < BossPresentationGorgunDeathRowsCap)
+        bossPresentationGorgunDeathRows++;
+        string clip = BossPresentationGorgunClip(bossPresentationGorgunRootAnimator);
+        // 原作 Meduzi 的动画库里没有名为 `death` 的剪辑：AIAnimator 的 `death` 方向动画
+        // 前缀是 `die`（prefab OtherAnimations），MeduziDeathController 播放的也是 `die`。
+        // 产品侧已经按两种名字都接受（src/EtgMultiplayerBossDeath.cs:274），夹具同理。
+        // 判定必须先于行上限：256 行在死亡段第 256 帧就满了，而整段有 377 帧，
+        // 写在上限里面会让 `deathClipSeen`/`shatterBurstPlayed` 冻结在前 68% 的样本上。
+        if (BossPresentationGorgunIsDeathClip(clip)) bossPresentationGorgunDeathClipSeen = true;
+        if (clip == "burst" && !bossPresentationGorgunShatterBurstPlayed)
         {
-            bossPresentationGorgunDeathRows++;
-            string clip = BossPresentationGorgunClip(bossPresentationGorgunRootAnimator);
-            // 原作 Meduzi 的动画库里没有名为 `death` 的剪辑：AIAnimator 的 `death` 方向动画
-            // 前缀是 `die`（prefab OtherAnimations），MeduziDeathController 播放的也是 `die`。
-            // 产品侧已经按两种名字都接受（src/EtgMultiplayerBossDeath.cs:274），夹具同理。
-            if (BossPresentationGorgunIsDeathClip(clip)) bossPresentationGorgunDeathClipSeen = true;
-            if (clip == "burst") bossPresentationGorgunShatterBurstPlayed = true;
-            if (bossPresentationGorgunDeathRowsList.Count < BossPresentationGorgunDeathRowsCap)
-                bossPresentationGorgunDeathRowsList.Add(ChancebulonObject("frame", Time.frameCount, "clip", clip,
-                    "actorNull", bossPresentationGorgunActor == null, "rootNull", bossPresentationGorgunRoot == null,
-                    "corpseFrames", bossPresentationGorgunCorpseFrames));
-            else bossPresentationGorgunDeathRowsDropped++;
+            bossPresentationGorgunShatterBurstPlayed = true;
+            bossPresentationGorgunShatterBurstFrame = Time.frameCount;
         }
+        if (bossPresentationGorgunDeathRowsList.Count < BossPresentationGorgunDeathRowsCap)
+            bossPresentationGorgunDeathRowsList.Add(ChancebulonObject("frame", Time.frameCount, "clip", clip,
+                "actorNull", bossPresentationGorgunActor == null, "rootNull", bossPresentationGorgunRoot == null,
+                "corpseFrames", bossPresentationGorgunCorpseFrames));
+        else bossPresentationGorgunDeathRowsDropped++;
         if (bossPresentationGorgunRoot != null && bossPresentationGorgunActor == null) bossPresentationGorgunCorpseFrames++;
         if (bossPresentationGorgunCorpseRigidbody != null && !bossPresentationGorgunCorpseRigidbody.enabled)
             bossPresentationGorgunShatterRigidbodyDisabled = true;
@@ -1365,13 +1372,18 @@ public sealed partial class RealPlayProbe
                 bossPresentationGorgunChildSeen = true;
                 bossPresentationGorgunChildPathRows++;
                 bossPresentationGorgunChildLastFrame = Time.frameCount;
-                if (bossPresentationGorgunChildRows.Count >= BossPresentationGorgunChildRowsCap) { bossPresentationGorgunChildRowsDropped++; continue; }
+                // 「可见」必须**每一帧**都算：行有 256 条上限，而 crawl 段在 cap 之后就开始了
+                // （实测 rows 覆盖 1488..1998，而 Gone 段在 3554 之后），
+                // 只在存行时算可见 ⇒ 整个爬行段一条可见读数都没有。
                 tk2dBaseSprite sprite = null;
                 try { sprite = Member<tk2dBaseSprite>(view, "sprite"); } catch (Exception) { }
+                bool visible = sprite != null && sprite.renderer != null && sprite.renderer.enabled
+                    && sprite.gameObject != null && sprite.gameObject.activeInHierarchy;
+                if (visible) bossPresentationGorgunChildVisibleFrames++;
+                if (bossPresentationGorgunChildRows.Count >= BossPresentationGorgunChildRowsCap) { bossPresentationGorgunChildRowsDropped++; continue; }
                 bossPresentationGorgunChildRows.Add(ChancebulonObject("frame", Time.frameCount, "path", path,
                     "sprite", sprite == null ? "-" : sprite.name,
-                    "visible", sprite != null && sprite.renderer != null && sprite.renderer.enabled
-                        && sprite.gameObject != null && sprite.gameObject.activeInHierarchy,
+                    "visible", visible,
                     "x", sprite == null ? 0f : sprite.transform.position.x,
                     "y", sprite == null ? 0f : sprite.transform.position.y));
             }
@@ -1588,12 +1600,11 @@ public sealed partial class RealPlayProbe
 
     private void BossPresentationGorgunCheck(string group, bool passed, string name, string observed)
     {
-        if (bossPresentationGorgunChecks.Count >= BossPresentationGorgunCheckRowsCap)
-        {
-            bossPresentationGorgunCheckRowsDropped++;
-            return;
-        }
-        bossPresentationGorgunChecks.Add(ChancebulonObject("group", group, "name", name, "passed", passed, "observed", observed));
+        // 行上限只能截断 rows，不能截断结论：把 Add 放在最前面会让第 257 条之后的
+        // **失败**检查既不进分组、也不置 ProductFailed —— 整轮会被判成 PASS。
+        if (bossPresentationGorgunChecks.Count < BossPresentationGorgunCheckRowsCap)
+            bossPresentationGorgunChecks.Add(ChancebulonObject("group", group, "name", name, "passed", passed, "observed", observed));
+        else bossPresentationGorgunCheckRowsDropped++;
         List<string> list;
         if (!bossPresentationGorgunGroups.TryGetValue(group, out list))
         {
@@ -2345,6 +2356,17 @@ public sealed partial class RealPlayProbe
             BossPresentationGorgunCheck("screenVisible", bossPresentationGorgunChildSeen && bossPresentationGorgunChildPathRows > 0,
                 "0xAD child channel carried the authored crawl path",
                 "pathRows=" + bossPresentationGorgunChildPathRows + " samples=" + bossPresentationGorgunChildSamples);
+            // #84 N1/N2「附属对象：crawl 化身」：通道收到路径只说明**有这么个节点**，
+            // 不说明它真的显示出来了。主机那半 `activeFrames=338` 说明原版这段里 crawl 是可见的，
+            // 所以客机也该有可见帧——先前的读数一直是 0，但那是**采样 bug**：
+            // 「可见」只在存行时计算，而 256 行上限覆盖的是 1488..1998，crawl 段在 3554 之后。
+            // 现在逐样本统计，这条才有意义。
+            BossPresentationGorgunCheck("screenVisible", bossPresentationGorgunChildVisibleFrames > 0,
+                "the client's crawl sprite actually became visible at some point",
+                "visibleFrames=" + bossPresentationGorgunChildVisibleFrames
+                + " crawlSamples=" + bossPresentationGorgunChildPathRows
+                + " rows=" + bossPresentationGorgunChildRows.Count
+                + " dropped=" + bossPresentationGorgunChildRowsDropped);
             BossPresentationGorgunCheck("screenVisible", bossPresentationGorgunGhostMaterialSeen,
                 "remote player ghost exposes the product's flat colour channel",
                 "found=" + bossPresentationGorgunGhostFoundSamples + " stoneFrames=" + bossPresentationGorgunGhostStoneFrames);
@@ -2574,6 +2596,7 @@ public sealed partial class RealPlayProbe
                     "actorDestroyedFrame", bossPresentationGorgunActorDestroyedFrame,
                     "corpseFrames", bossPresentationGorgunCorpseFrames, "shatterObserved", bossPresentationGorgunShatterObserved,
                     "shatterBurstPlayed", bossPresentationGorgunShatterBurstPlayed,
+                    "shatterBurstFrame", bossPresentationGorgunShatterBurstFrame,
                     "shatterRigidbodyDisabled", bossPresentationGorgunShatterRigidbodyDisabled,
                     "shatterPulses", bossPresentationGorgunShotPulses, "shatterAimFrames", bossPresentationGorgunAimFrames,
                     "cameraFrames", bossPresentationGorgunDeathCameraFrames,
@@ -2581,7 +2604,10 @@ public sealed partial class RealPlayProbe
                     "cameraManual", bossPresentationGorgunDeathCameraManual,
                     "cameraManualFrame", bossPresentationGorgunDeathCameraManualFrame,
                     "cameraLerped", bossPresentationGorgunDeathCameraLerped,
-                    "rows", bossPresentationGorgunDeathRowsList, "rowsDropped", bossPresentationGorgunDeathRowsDropped)
+                    "rows", bossPresentationGorgunDeathRowsList, "rowsDropped", bossPresentationGorgunDeathRowsDropped,
+                    // 死亡段**实际采样帧数**。以前它只在行上限内递增，所以永远等于 256，
+                    // 看不出「行满了之后还有多少帧没被看」。现在它无条件递增。
+                    "samples", bossPresentationGorgunDeathRows)
                 : ChancebulonObject("replayed", bossPresentationGorgunReplicaDeathClipSeen,
                     "retired", bossPresentationGorgunReplicaRemoved,
                     "lastFrame", bossPresentationGorgunReplicaLastFrame,
@@ -2599,6 +2625,7 @@ public sealed partial class RealPlayProbe
             Dictionary<string, object> children = ChancebulonObject("seen", bossPresentationGorgunChildSeen,
                 "crawlPath", BossPresentationGorgunCrawlPath, "pathRows", bossPresentationGorgunChildPathRows,
                 "samples", bossPresentationGorgunChildSamples, "rows", bossPresentationGorgunChildRows,
+                "visibleFrames", bossPresentationGorgunChildVisibleFrames,
                 "rowsDropped", bossPresentationGorgunChildRowsDropped);
             Dictionary<string, object> ghost = ChancebulonObject("materialSeen", bossPresentationGorgunGhostMaterialSeen,
                 "foundSamples", bossPresentationGorgunGhostFoundSamples, "stoneFrames", bossPresentationGorgunGhostStoneFrames,
