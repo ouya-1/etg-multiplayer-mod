@@ -79,6 +79,19 @@ Shadow（part 6）走另一条分支，同窗已实测 `key=3` 正常，未改�
 属于**修前就存在的独立问题**：它随窗口抖动（`i91e` 0.182 通过），
 不随本修复变化，也不是本修复的目标。窄版与宽版在 0xBE 相关格上读数完全一致。
 
+## 本轮结束时的剩余失败（两周期窗口 `goal-20261103-i91k`）
+
+`checks=100 failed=8`，去重后是四类：
+
+| 项 | 读数 | 归属 |
+|---|---|---|
+| `replay-ended` | 两个周期都 FAIL，`endedFrame=-1 errors=0` | 产品缺口，见下 |
+| `advance-travel` | cycle1 travel=1.088 / cycle2 travel=0.019，期望 7.35 / 0.46 | A 端墙推进本身；**本轮之前就在失败**，未处理 |
+| `wall-formula` / `camera-follows-wall` | cycle2 才出现（cycle2 墙几乎没推进，没有 clamped 兜底） | 同上，cycle2 推进更小时才越界 |
+| `projectile-instance.json status` | 两端都是 FAIL_NATIVE(status) | 收据级状态，非本条判据 |
+
+`cross-peer-wall-position`、`death-colliders`、`replay-eyes/oil/body/terminal` 均已通过。
+
 ## 仍未解决：`replay-ended`
 
 客机 `terminalSeen=True`、`seen=True`、7 个部件全部见到、`errors=0`，但 `ended=False`。
@@ -128,6 +141,31 @@ for (int i = 0; i < base.specRigidbody.PixelColliders.Count; i++)
 （同一处还顺手修了观测窗口：原生的取反与 `Destroy(aiActor)` 在同一个协程步里，
 而碰撞体采样原先挂在 `actor != null` 分支内，故第一帧就可能读不到；
 rigidbody 是本端缓存的独立引用，采样因此提到该分支之外。）
+
+两周期窗口 `goal-20261103-i91k` 复现两次：`flipped=True total=6 bits=001111 seq=110000->001111`。
+
+## `cross-peer-wall-position`：判据比较的不是同一时刻
+
+这条也是**判据缺陷**，不是产品缺陷。原实现把两端轨迹各自按「归一化进度」插值再比；
+两端采样到的推进量本来就不一样，于是凭空产生差值。同一候选跨窗口的中位数在
+0.18 / 1.05 / 1.21 / 1.26 / 1.31 之间摆动，而 A 端推进总量同期在 1.07~6.2 单位之间变化——
+符合采样差异，不符合同步缺陷。
+
+墙推进是连续原生运动、属**时间敏感**项，因此按本轮口径改为**严格配对**：
+两端 wall / replica 行都带共享的 `Environment.TickCount`（`tc`），分析器在两端都有 `tc` 时
+按 `|Δt| ≤ 50 ms` 配对，直接比同一时刻的相对位移；没有 `tc` 的旧回执回落到原路径
+（实测复现原 median 1.0476 / max 4.747），并在 summary 里标明用的是哪条路径。
+
+两周期窗口（`goal-20261103-i91k`）读数：
+
+```
+crossPeerWallPairing = STRICT(Δt<=50ms, pairs=457)
+crossPeerWallDeltaMedian = 0.4809    max = 0.5    budget = 2.0
+```
+
+`cross-peer-wall-position` 从每个窗口都 FAIL 变为通过，且差值不再随窗口摆动。
+配对口径：`STRICT`，N/A（未用窗口配对），实测采样间隔约 16.7 ms（60 fps），
+50 ms 容差覆盖约 3 帧。
 
 ## 边界
 
