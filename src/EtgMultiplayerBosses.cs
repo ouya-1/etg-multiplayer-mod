@@ -843,6 +843,7 @@ namespace EtgMultiplayer
                 shadow.UpdateZDepth();
             }
             TryStartClientMeduziIntro(frame, actor);
+            TryStartClientOldKingIntro(frame, actor);
             // #317 E7：去掉 Gull 专属前置条件，改为 bit0（入场在跑）+ bit3（本帧有可回放素材）。
             // 入场在跑却没有素材时必须显式记录（日志 + [diag] 收据），不得静默跳过。
             BossIntroDrawState drawState = SelectBossIntroDrawState(frame.flags);
@@ -1417,6 +1418,36 @@ namespace EtgMultiplayer
         }
 
         private bool clientMeduziIntroStarted;
+        // #236 C4：Old King 的入场身体是王座的 `throne_idle`，在 CameraOutro 相位换 `throne_throned`。
+        // 副本创建时 `EtgMultiplayerMod.cs:2790` 把所有 MonoBehaviour 关掉（含 tk2dSpriteAnimator），
+        // 所以入场期客机根 animator 一帧剪辑都没有（窗口 native236c4-*：入场 828 帧 rootClips 为空）。
+        // 修法与 Meduzi 同形：只启用 spriteAnimator 并按相位选同名剪辑，不启用 AIAnimator
+        // （那会重放原生 AI 与动画事件）。
+        private bool clientOldKingIntroStarted;
+        private string clientOldKingIntroClip;
+
+        // #236 C4：Old King 的入场身体剪辑。主机的入场由 `BulletKingIntroDoer.StartIntro` 只登记侍卫
+        // animator，王座身体走 AIAnimator 的 idle 变体：相位 0..3 是 `throne_idle`，CameraOutro（4）
+        // 起换成 `throne_throned`（窗口 native236c4-012500 的 `phaseRows` 实测）。客机副本的
+        // animator 在创建时被统一关闭，因此这里按同一个相位号选同名剪辑放起来。
+        private void TryStartClientOldKingIntro(BossFrame frame, AIActor actor)
+        {
+            if (hosting || !clientBossIntro || actor == null || (frame.flags & 1) == 0) return;
+            if (actor.EnemyGuid != OldKingGuid) return;
+            tk2dSpriteAnimator animator = actor.spriteAnimator;
+            if (animator == null) return;
+            string want = frame.phase >= 4 ? "throne_throned" : "throne_idle";
+            if (clientOldKingIntroStarted && clientOldKingIntroClip == want) return;
+            // `tk2dSpriteAnimator.Play(string)` 找不到剪辑时只 LogError 再 Play(null)，
+            // 所以先经 Library 确认这支剪辑真在这具 prefab 上（与本仓其它处同一读法）。
+            if (animator.Library == null || animator.Library.GetClipByName(want) == null) return;
+            animator.enabled = true;
+            animator.Play(want);
+            clientOldKingIntroStarted = true;
+            clientOldKingIntroClip = want;
+            LogBoth("oldking client intro clip id=" + frame.id + " clip=" + want
+                + " phase=" + frame.phase);
+        }
 
         // Meduzi's opening is a real authored `intro` clip on the boss animator.  The client
         // replica receives boss state but no generic intro playback, so it used to sit on
@@ -1453,6 +1484,8 @@ namespace EtgMultiplayer
             bossIntroFlagsSeen.Clear();
             clientBossIntroFrames++;
             clientMeduziIntroStarted = false;
+            clientOldKingIntroStarted = false;
+            clientOldKingIntroClip = null;
             // #317：每次入场重新允许「每 id 1 条」的 no-material 记录（同一入场内仍由集合去重，不刷屏）。
             bossIntroNoMaterialLogged.Clear();
             GameManager gm = GameManager.Instance;
@@ -1491,6 +1524,27 @@ namespace EtgMultiplayer
         {
             if (!clientBossIntro) return;
             clientBossIntro = false;
+            if (clientOldKingIntroStarted)
+            {
+                clientOldKingIntroStarted = false;
+                clientOldKingIntroClip = null;
+                try
+                {
+                    foreach (EnemyState state in enemyStates.Values)
+                    {
+                        AIActor actor = state.actor;
+                        if (actor == null || actor.EnemyGuid != OldKingGuid) continue;
+                        // 副本的 animator 本来是关的（创建时统一关闭）。`Stop()` 只清播放位、
+                        // 不改 `enabled`，所以这里显式关回去，不留一个多开的组件给死亡演出接手。
+                        if (actor.spriteAnimator != null)
+                        {
+                            actor.spriteAnimator.Stop();
+                            actor.spriteAnimator.enabled = false;
+                        }
+                    }
+                }
+                catch (Exception) { }
+            }
             if (clientMeduziIntroStarted)
             {
                 clientMeduziIntroStarted = false;

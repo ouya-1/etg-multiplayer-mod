@@ -234,6 +234,8 @@ public sealed partial class RealPlayProbe
     // 真有贴图 —— 与 Gorgun 的 `BossPresentationGorgunRoomEntryCardVisible` 同一读法，只读。
     private bool bossIntroOldKingClientCardSeen;
     private int bossIntroOldKingClientCardFrames;
+    // #236 C4：客机**当帧**的入场运行信号（产品 bossFrames 的 flags&1），每帧重算、不粘滞。
+    private bool bossIntroOldKingClientIntroRunningNow;
     private int bossIntroOldKingChildRowsDropped, bossIntroOldKingToadiesDropped, bossIntroOldKingLightsDropped;
     private int bossIntroOldKingAudioRowsDropped, bossIntroOldKingShakesDropped, bossIntroOldKingPhaseRowsDropped;
     private int bossIntroOldKingDeathSpawnsDropped, bossIntroOldKingDeathSpawnCap;
@@ -264,6 +266,14 @@ public sealed partial class RealPlayProbe
     private string bossIntroOldKingThroneObjectEvidence = "-";
     private readonly HashSet<string> bossIntroOldKingRootClips = new HashSet<string>();
     private readonly HashSet<string> bossIntroOldKingChildClips = new HashSet<string>();
+    // #236 C4：票面问的是「客机副本剪辑随主机入场推进，不再恒定」。上面的 HashSet 只回答
+    // 「出现过哪些剪辑」，是个集合，回答不了「有没有推进」——客机全程播同一支剪辑时，
+    // 这个集合也可能因为一次切换而变大。所以另记一条**有序**的切换序列：每换一支剪辑追加一行，
+    // 带帧号、时刻与**当帧**的入场运行位，用来判切换是不是发生在入场进行期间。
+    private readonly List<Dictionary<string, object>> bossIntroOldKingClientClipChanges =
+        new List<Dictionary<string, object>>();
+    private readonly Dictionary<string, string> bossIntroOldKingClientClipLast =
+        new Dictionary<string, string>();
     private AIActor bossIntroOldKingClientActor;
     private AIAnimator bossIntroOldKingClientChildAnimator;
     private bool bossIntroOldKingClientThroneSeen, bossIntroOldKingClientLightCopySeen;
@@ -1567,6 +1577,8 @@ public sealed partial class RealPlayProbe
 
     private void BossIntroOldKingObserveClientSample(ref BossIntroOldKingSample sample)
     {
+        // #236 C4：先清成 false，再由**本帧**的 flags 置位。上一帧为真不影响本帧。
+        bossIntroOldKingClientIntroRunningNow = false;
         IDictionary frames = Field<IDictionary>("bossFrames");
         if (frames != null && frames.Count > 0)
         {
@@ -1580,7 +1592,11 @@ public sealed partial class RealPlayProbe
                 int flags = (byte)Member<byte>(value, "flags");
                 int phase = (byte)Member<byte>(value, "phase");
                 sample.clientParts += flags;
-                if ((flags & 1) != 0) sample.clientIntroRunning++;
+                if ((flags & 1) != 0)
+                {
+                    sample.clientIntroRunning++;
+                    bossIntroOldKingClientIntroRunningNow = true;
+                }
                 if (phase > sample.clientPhase) sample.clientPhase = phase;
             }
             if (sample.clientIntroRunning > 0) bossIntroOldKingRunningSeen = true;
@@ -1667,13 +1683,17 @@ public sealed partial class RealPlayProbe
         AIAnimator root = actor.aiAnimator;
         if (root != null)
         {
-            RecordBossIntroOldKingClip(root.spriteAnimator, bossIntroOldKingRootClips);
+            string body = RecordBossIntroOldKingClip(root.spriteAnimator, bossIntroOldKingRootClips);
+            RecordBossIntroOldKingClientClipChange("body", body, root.spriteAnimator,
+                bossIntroOldKingClientIntroRunningNow);
             AIAnimator child = root.ChildAnimator;
             if (child != null)
             {
                 bossIntroOldKingClientChildAnimator = child;
                 tk2dSpriteAnimator animator = child.spriteAnimator;
                 string clip = RecordBossIntroOldKingClip(animator, bossIntroOldKingChildClips);
+                RecordBossIntroOldKingClientClipChange("child", clip, animator,
+                    bossIntroOldKingClientIntroRunningNow);
                 if (clip == "king_intro") bossIntroOldKingChildKingIntroFrames++;
                 if (clip == "king_die") bossIntroOldKingChildKingDieFrames++;
             }
@@ -1713,6 +1733,73 @@ public sealed partial class RealPlayProbe
         string name = animator.CurrentClip.name;
         if (!String.IsNullOrEmpty(name)) clips.Add(name);
         return name;
+    }
+
+    // #236 C4 的读数：只在**换剪辑的那一帧**追加一行。逐帧全记会把一个 2000 帧窗口变成
+    // 几万行，没有增益。
+    // introRunningNow 必须是**当帧**的产品信号（bossFrames 的 flags&1），不能用
+    // bossIntroOldKingRunningSeen —— 那个是粘性的「曾经为真」，入场早已结束的死亡段
+    // 也会被打成 @intro，本轮就是这样把一个假阳性判成了通过。
+    private void RecordBossIntroOldKingClientClipChange(string track, string clip,
+        tk2dSpriteAnimator animator, bool introRunningNow)
+    {
+        if (String.IsNullOrEmpty(clip)) return;
+        string key = "client-clip-" + track;
+        string previous;
+        bossIntroOldKingClientClipLast.TryGetValue(key, out previous);
+        if (previous == clip) return;
+        bossIntroOldKingClientClipLast[key] = clip;
+        Dictionary<string, object> row = new Dictionary<string, object>();
+        row["track"] = track;
+        row["clip"] = clip;
+        row["frame"] = Time.frameCount;
+        row["seconds"] = Time.realtimeSinceStartup - bossIntroOldKingStarted;
+        row["previous"] = previous ?? "-";
+        row["introRunningNow"] = introRunningNow;
+        if (animator != null && animator.CurrentClip != null)
+            row["clipFrameCount"] = animator.CurrentClip.frames.Length;
+        bossIntroOldKingClientClipChanges.Add(row);
+    }
+
+    private int BossIntroOldKingClientClipSwitchCount(string track)
+    {
+        int count = 0;
+        for (int i = 0; i < bossIntroOldKingClientClipChanges.Count; i++)
+            if ((string)bossIntroOldKingClientClipChanges[i]["track"] == track) count++;
+        return count;
+    }
+
+    // 「第一行观测」不是切换：`previous == "-"` 表示这是本窗第一次读到剪辑，它证明不了
+    // 「随入场推进」。若把它算进判据，断言就退化成「副本在入场期至少有一帧有剪辑」，
+    // 一次绑定就够，和票面问的「不再恒定」不是一回事。这里只数真正的换剪辑。
+    private int BossIntroOldKingClientEntranceClipSwitches()
+    {
+        int count = 0;
+        for (int i = 0; i < bossIntroOldKingClientClipChanges.Count; i++)
+        {
+            Dictionary<string, object> row = bossIntroOldKingClientClipChanges[i];
+            if ((string)row["track"] != "body") continue;
+            if ((string)row["previous"] == "-") continue;
+            if ((bool)row["introRunningNow"]) count++;
+        }
+        return count;
+    }
+
+    // 判失败时要能看见实际读数，而不是只看见"没换过"。
+    private string BossIntroOldKingClientClipTrail()
+    {
+        if (bossIntroOldKingClientClipChanges.Count == 0) return "no clip changes";
+        List<string> parts = new List<string>();
+        for (int i = 0; i < bossIntroOldKingClientClipChanges.Count && i < 8; i++)
+        {
+            Dictionary<string, object> row = bossIntroOldKingClientClipChanges[i];
+            parts.Add(row["track"] + ":" + row["clip"]
+                + (((bool)row["introRunningNow"]) ? "@intro" : "@after") + "/f" + row["frame"]);
+        }
+        string text = String.Join(" -> ", parts.ToArray());
+        if (bossIntroOldKingClientClipChanges.Count > 8)
+            text += " (+" + (bossIntroOldKingClientClipChanges.Count - 8) + " more)";
+        return text;
     }
 
     private void PollBossIntroOldKingAudio(GameObject target)
@@ -2151,6 +2238,26 @@ public sealed partial class RealPlayProbe
             BossIntroOldKingUnobserved("peersSync", "a client that does not execute the native entrance",
                 bossIntroOldKingClientNativeIntro + " GenericIntroDoer instance(s) had m_isRunning true on"
                 + " the client, which the ticket's own boundary forbids");
+        // #236 C4：票面原文「客机副本 clip=king_idle 全程不变」。判据要求三件事同时成立：
+        // ① 只看**身体**那条轨道；② 必须是一次真正的换剪辑（`previous != "-"`，第一行观测不算）；
+        // ③ 切换发生在**当帧**产品仍报「入场在跑」（flags&1）。
+        // ②③ 各堵一个漏洞：只数行数会被"第一行观测"满足；用粘性的「曾经为真」会入场结束后的
+        // 死亡段切换也算数——2026-11-04 窗口 `native236c4-012500` 就是这样出的假阳性。
+        int bodySwitches = BossIntroOldKingClientClipSwitchCount("body");
+        int bodyEntranceSwitches = BossIntroOldKingClientEntranceClipSwitches();
+        BossIntroOldKingCheck(bodyEntranceSwitches > 0,
+            "the client replica's body clip really changed while the entrance was running ("
+            + BossIntroOldKingClientClipTrail() + ")");
+        if (bodySwitches == 0)
+            BossIntroOldKingUnobserved("peersSync", "a client replica whose body clip follows the entrance",
+                "the client replica's own body animator published no clip change at all across the"
+                + " whole window (" + BossIntroOldKingClientClipTrail() + "), so the ticket's"
+                + " 'clip stays constant on the client' cell has no observation");
+        else if (bodyEntranceSwitches == 0)
+            BossIntroOldKingUnobserved("peersSync", "a client replica whose body clip follows the entrance",
+                "the client's body clip never changed on a frame where the product still reported the"
+                + " entrance as running (" + BossIntroOldKingClientClipTrail() + "); a first observation or"
+                + " a post-entrance death-show switch does not answer the ticket's 'stays constant' cell");
         BossIntroOldKingCheck(bossIntroOldKingClientRxInvalid == 0,
             "the client's boss frame stream rejected no packet (invalid=" + bossIntroOldKingClientRxInvalid + ")");
         if (bossIntroOldKingClientRxInvalid > 0)
@@ -2646,6 +2753,9 @@ public sealed partial class RealPlayProbe
             "unrelatedVfxPosts", bossIntroOldKingUnrelatedVfxPosts,
             "rootClips", new List<string>(bossIntroOldKingRootClips),
             "childClips", new List<string>(bossIntroOldKingChildClips),
+            "clientClipChanges", bossIntroOldKingClientClipChanges,
+            "clientBodyClipSwitches", BossIntroOldKingClientClipSwitchCount("body"),
+            "clientBodyEntranceSwitches", BossIntroOldKingClientEntranceClipSwitches(),
             "onPreDeathBranchObserved", bossIntroOldKingOnPreDeathSeen,
             // Events on one time base.
             "events", bossIntroOldKingEvents,
@@ -2934,6 +3044,9 @@ public sealed partial class RealPlayProbe
         bossIntroOldKingSustainedVoices.Clear();
         bossIntroOldKingRootClips.Clear();
         bossIntroOldKingChildClips.Clear();
+        bossIntroOldKingClientClipChanges.Clear();
+        bossIntroOldKingClientClipLast.Clear();
+        bossIntroOldKingClientIntroRunningNow = false;
         bossIntroOldKingClientThroneSeen = false;
         bossIntroOldKingClientLightCopySeen = false;
         bossIntroOldKingOnPreDeathHandlers = -1;
