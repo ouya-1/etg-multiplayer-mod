@@ -134,6 +134,12 @@ public sealed partial class RealPlayProbe
     private bool bossPresentationGorgunInputOverrideSeen, bossPresentationGorgunPreventPausingSeen;
     private bool bossPresentationGorgunFightBarSeen;
     private int bossPresentationGorgunFightBarFrames;
+    // #84 N5「血条/出口」：血条**退场**这一半。`HealthHaver.Die` 在 boss 死亡时调
+    // `bossController.DisableBossHealth()`（decompiled/HealthHaver.cs:991-996），
+    // 那是 `BossHealthBarVisible` 转假的真实出处；kill cam 是另一条线（`:987-989`），
+    // 两者在同一个 `if (triggerKillCam)`/`if (HasHealthBar)` 块里但互相独立。
+    private int bossPresentationGorgunBarRetireFrame = -1;
+    private bool bossPresentationGorgunBarSeenInDeath;
     private bool bossPresentationGorgunMusicStarted, bossPresentationGorgunMusicStopped;
     // #84 N2：同一场战斗里战斗音乐被发起过几次（重复维）。
     private int bossPresentationGorgunMusicStarts;
@@ -838,7 +844,14 @@ public sealed partial class RealPlayProbe
                     {
                         bossPresentationGorgunFightBarSeen = true;
                         bossPresentationGorgunFightBarFrames++;
+                        if (bossPresentationGorgunStage == "death" || bossPresentationGorgunStage == "shatter")
+                            bossPresentationGorgunBarSeenInDeath = true;
                     }
+                }
+                else if (bossPresentationGorgunBarSeenInDeath && bossPresentationGorgunBarRetireFrame < 0)
+                {
+                    // 只在**先在本轮死亡段见过**之后才记退场帧；否则入场前的正常空窗也会被记成退场。
+                    bossPresentationGorgunBarRetireFrame = Time.frameCount;
                 }
                 BossCardUIController card = (BossCardUIController)typeof(GameUIBossHealthController)
                     .GetField("m_extantBosscard", Hidden).GetValue(root.bossController);
@@ -2156,6 +2169,16 @@ public sealed partial class RealPlayProbe
             BossPresentationGorgunCheck("screenVisible", bossPresentationGorgunFightBarSeen,
                 "boss health bar stayed visible through the fight stages",
                 "frames=" + bossPresentationGorgunFightBarFrames);
+            // #84 N5「血条/出口」的血条那一半：死亡段的血条必须先可见、再被
+            // `DisableBossHealth()` 收掉（decompiled/HealthHaver.cs:991-996）。
+            // 判据只要求「先见到、后退场」，不要求具体帧距——退场时机属时间敏感项，
+            // 需要同 tick 口径，本夹具只作存在性判定。
+            BossPresentationGorgunCheck("screenVisible",
+                bossPresentationGorgunBarSeenInDeath && bossPresentationGorgunBarRetireFrame > 0,
+                "boss health bar was up during the death stage and then retired",
+                "seenInDeath=" + bossPresentationGorgunBarSeenInDeath
+                + " retireFrame=" + bossPresentationGorgunBarRetireFrame
+                + " fightFrames=" + bossPresentationGorgunFightBarFrames);
             // #84 N4「死亡镜头」主机侧：原版 `HealthHaver.Die` 在 boss 死亡时调
             // `EndBossState(triggerKillCam:true)`（`decompiled/HealthHaver.cs:881-884`），
             // 后者再 `GameUIRoot.TriggerBossKillCam`（`:987-989`）→ `BossKillCam.TriggerSequence`
@@ -2457,11 +2480,24 @@ public sealed partial class RealPlayProbe
         BossPresentationGorgunUncoveredItem("the room Entered -> TriggerSequence route",
             "the arena has no native boss trigger zone; the entrance is the original's own explicit"
             + " TriggerSequence and its explicit frame is published (same precedent as #81)");
+        // 这条原来的理由（"generic replay only invokes OnBossDeath ... the shatter is collision driven"）
+        // 是**过时的事实**：它写于 7d762c93（2026-10-24），而产品在 10-25/10-26 就加了 Meduzi 专用重放
+        // `ReplayMeduziDeathShowRoutine`（src/EtgMultiplayerBossDeath.cs:138-142 分派，:318-324 自己调
+        // `Shatter()`）。客机不再依赖「尸体被弹丸撞到」那条碰撞路径，所以「尸体在 6 秒看门狗内是否可击」
+        // 这个疑问本身失效了。
+        //
+        // 两端走的是同一个剪辑名：主机 `OnBossDeath` 与客机重放都调
+        // `aiAnimator.PlayUntilCancelled("death")`（decompiled/MeduziDeathController.cs:31、
+        // src/EtgMultiplayerBossDeath.cs:281），经 directional anim 解析到作者剪辑 `die`。
+        // 实测两端都播到了 burst（同一窗口 A `burstFrame=4489`；B `clipRuns` 末尾 burst@2834、
+        // 随后 2834→2880 退休），所以「客机没有碎裂」这个产品缺口候选**不成立**，已撤回。
         BossPresentationGorgunUncoveredItem("the client corpse shatter replay",
-            "candidate product-gap:meduzi-shatter-client: the generic replay only invokes OnBossDeath"
-            + " (src/EtgMultiplayerBossDeath.cs:110-140) and the shatter is collision driven"
-            + " (decompiled/MeduziDeathController.cs:20-27); whether the client corpse is hittable inside the"
-            + " 6 s watchdog (src/EtgMultiplayerBossDeath.cs:58/:141-155) is not measured by this fixture");
+            "withdrawn as a product gap: the product has a dedicated Meduzi replay"
+            + " (src/EtgMultiplayerBossDeath.cs:138-142 dispatch, :318-324 calls Shatter()), so the client no"
+            + " longer depends on the collision path at decompiled/MeduziDeathController.cs:20-27. Both peers"
+            + " play the same authored clip (PlayUntilCancelled(\"death\") -> \"die\") and both reach burst"
+            + " (A burstFrame=4489; B burst@2834 then retired@2880 in window native84cap3-20261104-083000)."
+            + " What this fixture still does not compare is the two peers' burst *timing*");
     }
 
     // ---------------------------------------------------------------- evidence
@@ -2643,6 +2679,7 @@ public sealed partial class RealPlayProbe
                 "preventPausingSeen", bossPresentationGorgunPreventPausingSeen,
                 "fightBarSeen", bossPresentationGorgunFightBarSeen,
                 "fightBarFrames", bossPresentationGorgunFightBarFrames,
+                "barRetireFrame", bossPresentationGorgunBarRetireFrame,
                 "deathCameraFrames", bossPresentationGorgunDeathCameraFrames,
                 "deathCameraBossVisibleFrames", bossPresentationGorgunDeathCameraBossVisibleFrames,
                 "deathCameraManual", bossPresentationGorgunDeathCameraManual,
@@ -2686,8 +2723,9 @@ public sealed partial class RealPlayProbe
                 "unobservedItems", bossPresentationGorgunUnobserved,
                 "uncovered", bossPresentationGorgunUncovered.Count > 0, "uncoveredCount", bossPresentationGorgunUncovered.Count,
                 "uncoveredItems", bossPresentationGorgunUncovered,
+                // meduzi-shatter-client 已撤回：产品有专用重放且客机实测播到 burst。
                 "productGapCandidates", new List<string> {
-                    "product-gap:meduzi-shatter-client", "product-gap:meduzi-stone-eyes-client-player" },
+                    "product-gap:meduzi-stone-eyes-client-player" },
                 "arenaRequested", instanceArenaRequested, "arenaIdentityOk", instanceArenaIdentityOk,
                 "arenaEntrance", instanceArenaEntrance, "arenaIdentity", instanceArenaIdentity,
                 "arenaLayoutHash", instanceArenaLayoutHash, "arenaRoomIndex", instanceArenaRoomIndex,
