@@ -868,6 +868,14 @@ public sealed partial class RealPlayProbe
     {
         if (bossPresentationGorgunUnderwater == null || bossPresentationGorgunActor == null) return;
         string state = BossPresentationGorgunReadState(bossPresentationGorgunUnderwater);
+        // #84 N3「灯光/屏幕」：这一格问的是**转阶段期间**有没有灯光/屏幕效果要同步。
+        // 逐帧数这具 boss 身上的 `AdditionalBraveLight`（本作真正的灯，不是 UnityEngine.Light），
+        // 这样读到的是「水下段那一刻」而不是 spawn 时的快照。
+        // 只读：GetComponentsInChildren 不写任何状态。
+        AdditionalBraveLight[] crawlLights = bossPresentationGorgunActor.GetComponentsInChildren<AdditionalBraveLight>(true);
+        int crawlLightCount = crawlLights == null ? 0 : crawlLights.Length;
+        if (crawlLightCount > bossPresentationGorgunCrawlMaxLights) bossPresentationGorgunCrawlMaxLights = crawlLightCount;
+        bossPresentationGorgunCrawlLightFrames++;
         // #84 N3：票面这一格要的是「dive/surface 与组合状态一起」。只记集合成员关系只能证明
         // 这两个剪辑名出现过，证不了 dive 落在 Disappear、surface 落在 Reappear。这里把
         // 「同帧的水下状态」和「本体当前剪辑名」配成一对计数。
@@ -1205,6 +1213,9 @@ public sealed partial class RealPlayProbe
     private bool bossPresentationGorgunCrawlRestoredCollides;
     private bool bossPresentationGorgunCrawlRestoredNoOverride;
     private int bossPresentationGorgunCrawlRestoreFrame = -1;
+    // #84 N3「灯光/屏幕」：水下段逐帧的灯数峰值与采样帧数。
+    private int bossPresentationGorgunCrawlMaxLights;
+    private int bossPresentationGorgunCrawlLightFrames;
 
     private static int BossPresentationGorgunStageIndex(string stage)
     {
@@ -2077,6 +2088,13 @@ public sealed partial class RealPlayProbe
                 + " reappear=" + reappearFrom + ".." + reappearTo + " breechIn=" + breechInReappear
                 + " fires=" + string.Join(";", bossPresentationGorgunBossAudioFires.ConvertAll(
                     delegate(Dictionary<string, object> r) { return r["name"] + "@" + r["frame"]; }).ToArray()));
+            // #84 N3「灯光/屏幕」：转阶段期间这具 boss 身上逐帧数灯，峰值必须为 0。
+            // 必须在这里单独判：spawn 时的快照不能证明「水下那几秒也没有灯」。
+            BossPresentationGorgunCheck("screenVisible",
+                bossPresentationGorgunCrawlLightFrames > 0 && bossPresentationGorgunCrawlMaxLights == 0,
+                "the boss carried no Brave light at any frame of the water phase",
+                "lightFrames=" + bossPresentationGorgunCrawlLightFrames
+                + " maxLights=" + bossPresentationGorgunCrawlMaxLights);
             // #84 N5「清房通知」：`RoomHandler.cs:4222` 的 `NotifyCurrentRoomEnemiesCleared()`
             // 与 `:4223` 的 `OnEnemiesCleared()` 在同一条件块里依次调用，所以主机侧观察到
             // 这个事件即证明那条通知通道被走到。客机侧没有同一条判据（副本无 ParentRoom）。
@@ -2271,6 +2289,8 @@ public sealed partial class RealPlayProbe
                 "restoredNotGone", bossPresentationGorgunCrawlRestoredNotGone,
                 "restoredCollides", bossPresentationGorgunCrawlRestoredCollides,
                 "restoredNoOverride", bossPresentationGorgunCrawlRestoredNoOverride,
+                "lightFrames", bossPresentationGorgunCrawlLightFrames,
+                "maxLights", bossPresentationGorgunCrawlMaxLights,
                 // 跨端口径交给 analyze_gorgun.py 时不能写死 "dive"/"surface"（字段默认是
                 // teleport_out/teleport_in），所以把这一具实例上的实际名字一并发布。
                 "diveClip", BossPresentationGorgunUnderwaterClip(true),
