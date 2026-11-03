@@ -228,6 +228,12 @@ public sealed partial class RealPlayProbe
     private int bossIntroOldKingBankNoLight, bossIntroOldKingBankWrongFlag, bossIntroOldKingBankNoActors;
 
     private int bossIntroOldKingFramesDropped, bossIntroOldKingFrameDrops;
+    // #236 C3：客机能不能观察到全屏入场演出（boss 卡 + 立绘）。票面原文是「客机全屏入场演出
+    // （boss 卡 + 角色立绘 + 蓝色演出特效）未播：对齐 t≈43.0s 主机全屏演出、客机空房间」。
+    // 逐帧读 `GameUIBossHealthController.m_extantBosscard`（私有字段），判 `bossSprite` 可见且
+    // 真有贴图 —— 与 Gorgun 的 `BossPresentationGorgunRoomEntryCardVisible` 同一读法，只读。
+    private bool bossIntroOldKingClientCardSeen;
+    private int bossIntroOldKingClientCardFrames;
     private int bossIntroOldKingChildRowsDropped, bossIntroOldKingToadiesDropped, bossIntroOldKingLightsDropped;
     private int bossIntroOldKingAudioRowsDropped, bossIntroOldKingShakesDropped, bossIntroOldKingPhaseRowsDropped;
     private int bossIntroOldKingDeathSpawnsDropped, bossIntroOldKingDeathSpawnCap;
@@ -1312,6 +1318,23 @@ public sealed partial class RealPlayProbe
         }
     }
 
+    // #236 C3：全屏入场演出的 boss 卡是否真的画在屏幕上。
+    // `GameUIBossHealthController.m_extantBosscard` 是私有字段（`decompiled/GameUIBossHealthController.cs:59`，
+    // 由 `:284` 的 `ShowBossCard` 赋值）；`BossCardUIController.bossSprite` 是 `dfTextureSprite`
+    // （`decompiled/BossCardUIController.cs:39`）。三个条件一起判：卡片对象在、精灵可见、且真有贴图 ——
+    // 只判对象存在会把「演出播完、卡片已销毁」也算成看见。只读，不触发任何 UI。
+    private static bool BossIntroOldKingCardOnScreen()
+    {
+        GameUIRoot root = GameUIRoot.Instance;
+        if (root == null || root.bossController == null) return false;
+        FieldInfo field = typeof(GameUIBossHealthController).GetField("m_extantBosscard",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        object raw = field == null ? null : field.GetValue(root.bossController);
+        BossCardUIController card = raw as BossCardUIController;
+        return card != null && card.bossSprite != null && card.bossSprite.IsVisible
+            && card.bossSprite.Texture != null;
+    }
+
     private void ObserveBossIntroOldKingFrame()
     {
         if (!bossIntroOldKingRunning) return;
@@ -1333,6 +1356,13 @@ public sealed partial class RealPlayProbe
             else bossIntroOldKingCameraNativeFrames++;
         }
         if (!bossIntroOldKingArmed) return;
+        // #236 C3：客机侧逐帧读 boss 卡。放在 armed 之后、采样之前，两端用同一读法，
+        // 但只有客机的结果进 C3 判据（票面问的是「客机能不能看到」）。
+        if (role != "A" && BossIntroOldKingCardOnScreen())
+        {
+            bossIntroOldKingClientCardFrames++;
+            bossIntroOldKingClientCardSeen = true;
+        }
         BossIntroOldKingSample sample = new BossIntroOldKingSample();
         sample.seconds = Time.realtimeSinceStartup - bossIntroOldKingStarted;
         sample.frame = Time.frameCount;
@@ -2106,6 +2136,15 @@ public sealed partial class RealPlayProbe
         // The client's numbers are its own replica tables', never the authority's.
         BossIntroOldKingCheck(bossIntroOldKingClientFramesReceived > 0,
             "the client received boss state frames for the Old King (" + bossIntroOldKingClientFrames + ")");
+        // #236 C3：票面点名要「客机观察到全屏入场演出（boss 卡 + 立绘）」。卡片直接用 UI 状态判；
+        // 立绘那一半由下面的 0xAD 子精灵判据（king_intro 帧）承担，两者分开记、不互相代证。
+        BossIntroOldKingCheck(bossIntroOldKingClientCardSeen,
+            "the client's screen really showed the full-screen boss card (frames="
+            + bossIntroOldKingClientCardFrames + ")");
+        if (!bossIntroOldKingClientCardSeen)
+            BossIntroOldKingUnobserved("screenVisible", "the client's full-screen boss card",
+                "GameUIBossHealthController.m_extantBosscard never carried a visible bossSprite with a"
+                + " texture on this peer, so the ticket's '客机观察到全屏入场演出' half has no observation");
         BossIntroOldKingCheck(bossIntroOldKingClientNativeIntro == 0,
             "the client did not run the original entrance itself");
         if (bossIntroOldKingClientNativeIntro > 0)
@@ -2539,6 +2578,9 @@ public sealed partial class RealPlayProbe
             "throne", bossIntroOldKingThroneName, "authoredExplosions", bossIntroOldKingAuthoredExplosions,
             "bankEntries", bossIntroOldKingBankEntries,
             "cardPrefab", bossIntroOldKingCardName, "musicEvent", bossIntroOldKingMusicEvent,
+            // #236 C3：客机侧真的看到全屏 boss 卡的帧数与布尔。
+            "clientCardSeen", bossIntroOldKingClientCardSeen,
+            "clientCardFrames", bossIntroOldKingClientCardFrames,
             "musicSwitchText", bossIntroOldKingMusicSwitchText,
             "bankScanned", bossIntroOldKingBankScanned, "bankMatches", bossIntroOldKingBankMatches,
             "bankNoIntro", bossIntroOldKingBankNoIntro, "bankNoHealthHaver", bossIntroOldKingBankNoHealth,
