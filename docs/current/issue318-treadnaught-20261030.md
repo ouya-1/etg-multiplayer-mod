@@ -122,6 +122,34 @@ flyer 与 pop 均 `passed`。**与本文原记录一致。**
 - 这是对**已结束窗口**原数据的复算，不是新原生验收，不改本票 3/6。
 - 「客机在失配时刻不渲染」是 TSV 里 `renderer` 列的直接读数，不是推断。
 
+## 2026-11-03：`curse=N` 取证通道已建，但两轮原生窗都没跑到 roster 阶段
+
+`jammed-replica-body-parts` 的代码早已实现（`a7578b12`，离线 519 checks 全过），
+缺的只是「一个 Boss 真的黑化」的原生窗。原 `phantom=1` 走不通：它直接写
+`AIActor.ForceBlackPhantom`，且只放行两个 Keybullet GUID。
+
+本轮按原生自己的判据补了一条 `curse=N`（`tests/RealPlayEnemyRoster.cs`）：
+Boss 的黑化概率本来就是诅咒值的函数（`AIActor.CheckForBlackPhantomness`,
+`decompiled/AIActor.cs:1885-1901`：curse≥10 时 50%），所以在 **Spawn 之前**
+走原生 `PlayerStats.SetBaseStatValue(StatType.Curse,N)` + `RecalculateStats`
+设值，掷骰仍由原生在 `AIActor.Start()` 里做；夹具不写 `ForceBlackPhantom`、
+不调 `BecomeBlackPhantom`、不改概率与种子。事后 `ROSTER-CURSE-RESULT` 如实回报
+`isBoss/blackPhantom/force/totalCurse`。配套名单 `roster-318-jammed-boss.tsv`
+（Bashellisk=Ammoconda，GUID 直读 prefab）。
+
+**两轮原生窗均未产出证据**，如实记录：
+
+| 窗口 | 结果 |
+|---|---|
+| `_318jam1`（`-Floors 1 -Seconds 45`） | 1 层 readiness 超时：`inputReady=False`（已知的 Past 场景输入锁，与 curse 改动无关） |
+| `_318jam2`（`-Seconds 120 -TimeoutSeconds 420`） | 两端过了选角并进入 1 层战斗，但 roster 阶段排在**整层清完**之后，窗口到时限仍未进入 |
+
+两窗均已终止并删除（71 MB + 75 MB），无残留进程。
+
+**结论**：`curse` 通道已就绪且 `COMPILE errors=0`、离线 519 checks 全过，
+但**没有原生证据**，所以第 5 项仍不勾、票面 3/6 不变。
+下一步需要一个能在 1 层稳定推进到「清房后 roster 阶段」的入口。
+
 ## 合入记录（7814f34d）
 
 Treadnaught 两项缺口（`product-gap:treadnaught-exhaust-particles` / `product-gap:treadnaught-hatch-pop`）实现已合入 `main`，提交 `7814f34dfc97652b3a05871ab24aba8db11dbf5c`，协议 150 / PluginVersion 0.150.0。**未永久部署，也未关闭整票**：排气一项仍 failed。
