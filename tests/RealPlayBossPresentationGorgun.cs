@@ -138,8 +138,12 @@ public sealed partial class RealPlayProbe
     // `bossController.DisableBossHealth()`（decompiled/HealthHaver.cs:991-996），
     // 那是 `BossHealthBarVisible` 转假的真实出处；kill cam 是另一条线（`:987-989`），
     // 两者在同一个 `if (triggerKillCam)`/`if (HasHealthBar)` 块里但互相独立。
+    //
+    // 判据不能写成「死亡阶段里还见到血条、之后才退场」：`DisableBossHealth()` 是在
+    // `HealthHaver.Die` 里**同步**执行的，而那一刻正是死亡开始的时刻。A 端实测
+    // deathFrame=4231、同一帧之后血条就已不可见，所以那个顺序在真机上不存在
+    // （窗口 native84bar-20261104-100000 就是按旧写法判红）。改成「战斗期见过、之后消失」。
     private int bossPresentationGorgunBarRetireFrame = -1;
-    private bool bossPresentationGorgunBarSeenInDeath;
     private bool bossPresentationGorgunMusicStarted, bossPresentationGorgunMusicStopped;
     // #84 N2：同一场战斗里战斗音乐被发起过几次（重复维）。
     private int bossPresentationGorgunMusicStarts;
@@ -844,13 +848,11 @@ public sealed partial class RealPlayProbe
                     {
                         bossPresentationGorgunFightBarSeen = true;
                         bossPresentationGorgunFightBarFrames++;
-                        if (bossPresentationGorgunStage == "death" || bossPresentationGorgunStage == "shatter")
-                            bossPresentationGorgunBarSeenInDeath = true;
                     }
                 }
-                else if (bossPresentationGorgunBarSeenInDeath && bossPresentationGorgunBarRetireFrame < 0)
+                else if (bossPresentationGorgunFightBarSeen && bossPresentationGorgunBarRetireFrame < 0)
                 {
-                    // 只在**先在本轮死亡段见过**之后才记退场帧；否则入场前的正常空窗也会被记成退场。
+                    // 只在**本轮战斗期见过血条之后**才记退场帧；否则入场前的正常空窗也会被记成退场。
                     bossPresentationGorgunBarRetireFrame = Time.frameCount;
                 }
                 BossCardUIController card = (BossCardUIController)typeof(GameUIBossHealthController)
@@ -2174,9 +2176,9 @@ public sealed partial class RealPlayProbe
             // 判据只要求「先见到、后退场」，不要求具体帧距——退场时机属时间敏感项，
             // 需要同 tick 口径，本夹具只作存在性判定。
             BossPresentationGorgunCheck("screenVisible",
-                bossPresentationGorgunBarSeenInDeath && bossPresentationGorgunBarRetireFrame > 0,
-                "boss health bar was up during the death stage and then retired",
-                "seenInDeath=" + bossPresentationGorgunBarSeenInDeath
+                bossPresentationGorgunFightBarSeen && bossPresentationGorgunBarRetireFrame > 0,
+                "boss health bar was up during the fight and then retired",
+                "fightBarSeen=" + bossPresentationGorgunFightBarSeen
                 + " retireFrame=" + bossPresentationGorgunBarRetireFrame
                 + " fightFrames=" + bossPresentationGorgunFightBarFrames);
             // #84 N4「死亡镜头」主机侧：原版 `HealthHaver.Die` 在 boss 死亡时调
@@ -2680,6 +2682,7 @@ public sealed partial class RealPlayProbe
                 "fightBarSeen", bossPresentationGorgunFightBarSeen,
                 "fightBarFrames", bossPresentationGorgunFightBarFrames,
                 "barRetireFrame", bossPresentationGorgunBarRetireFrame,
+                "barFightSeen", bossPresentationGorgunFightBarSeen,
                 "deathCameraFrames", bossPresentationGorgunDeathCameraFrames,
                 "deathCameraBossVisibleFrames", bossPresentationGorgunDeathCameraBossVisibleFrames,
                 "deathCameraManual", bossPresentationGorgunDeathCameraManual,
