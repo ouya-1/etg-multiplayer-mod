@@ -940,9 +940,33 @@ public sealed partial class RealPlayProbe
         catch (Exception) { }
     }
 
-    private void BossPresentationGorgunSampleDeath()
+    // #84 N5「清房通知」的读数。`RoomHandler.OnEnemiesCleared` 是公开委托字段
+    // （`decompiled/Dungeonator/RoomHandler.cs:261`），由 `:4223` 触发；紧邻的 `:4222`
+    // 就是 `NotifyCurrentRoomEnemiesCleared()` 的唯一调用点。所以订阅它就等于观察那条通道。
+    private void BossPresentationGorgunWatchRoomClear(RoomHandler room)
     {
-        if (bossPresentationGorgunHealth != null)
+        if (room == null || bossPresentationGorgunClearedRoom == room) return;
+        BossPresentationGorgunUnwatchRoomClear();
+        bossPresentationGorgunClearedRoom = room;
+        bossPresentationGorgunRoomClearHandler = delegate
+        {
+            bossPresentationGorgunRoomClearSeen = true;
+            if (bossPresentationGorgunRoomClearFrame < 0) bossPresentationGorgunRoomClearFrame = Time.frameCount;
+            Log("GORGUN-PRESENTATION room cleared frame=" + Time.frameCount);
+        };
+        room.OnEnemiesCleared += bossPresentationGorgunRoomClearHandler;
+    }
+
+    private void BossPresentationGorgunUnwatchRoomClear()
+    {
+        if (bossPresentationGorgunClearedRoom != null && bossPresentationGorgunRoomClearHandler != null)
+            bossPresentationGorgunClearedRoom.OnEnemiesCleared -= bossPresentationGorgunRoomClearHandler;
+        bossPresentationGorgunClearedRoom = null;
+        bossPresentationGorgunRoomClearHandler = null;
+    }
+
+    private void BossPresentationGorgunSampleDeath()
+    {        if (bossPresentationGorgunHealth != null)
         {
             try
             {
@@ -1448,6 +1472,10 @@ public sealed partial class RealPlayProbe
                 bossPresentationGorgunActorSpawned = true;
                 bossPresentationGorgunSpawningFrame = Time.frameCount;
                 bossPresentationGorgunSpawningSeconds = Time.realtimeSinceStartup;
+                // #84 N5「清房通知」：原生 `RoomHandler.cs:4222` 在同一条件块里依次调
+                // `NotifyCurrentRoomEnemiesCleared()` 与 `OnEnemiesCleared()`，所以订阅这个公开
+                // 委托（`:261`）就能证明那条通知通道确实被走到。只加一次订阅，退窗时摘掉。
+                BossPresentationGorgunWatchRoomClear(room);
                 if (bossPresentationGorgunActor.behaviorSpeculator != null) bossPresentationGorgunActor.behaviorSpeculator.enabled = false;
                 bossPresentationGorgunActor.PlayerTarget = player;
                 bossPresentationGorgunGeneric = bossPresentationGorgunActor.GetComponent<GenericIntroDoer>();
@@ -1796,6 +1824,13 @@ public sealed partial class RealPlayProbe
             BossPresentationGorgunCheck("screenVisible", bossPresentationGorgunFightBarSeen,
                 "boss health bar stayed visible through the fight stages",
                 "frames=" + bossPresentationGorgunFightBarFrames);
+            // #84 N5「清房通知」：`RoomHandler.cs:4222` 的 `NotifyCurrentRoomEnemiesCleared()`
+            // 与 `:4223` 的 `OnEnemiesCleared()` 在同一条件块里依次调用，所以主机侧观察到
+            // 这个事件即证明那条通知通道被走到。客机侧没有同一条判据（副本无 ParentRoom）。
+            BossPresentationGorgunCheck("objectExists", bossPresentationGorgunRoomClearSeen,
+                "host observed the room's own OnEnemiesCleared (same frame as the music-clear notify)",
+                "roomClearSeen=" + bossPresentationGorgunRoomClearSeen
+                + " frame=" + bossPresentationGorgunRoomClearFrame);
             // #332 第六维「音效/音乐起停」：起、停两个时刻都要有，且音效必须来自这一场 boss 自己。
             BossPresentationGorgunCheck("screenVisible",
                 bossPresentationGorgunMusicStarted && bossPresentationGorgunMusicStopped && bossPresentationGorgunBossAudioEvents > 0,
@@ -1850,6 +1885,9 @@ public sealed partial class RealPlayProbe
                 "client switched to the boss theme exactly once for this fight",
                 "starts=" + bossPresentationGorgunMusicStarts
                 + " track=" + bossPresentationGorgunMusicTrackSeen);
+            // #84 N5「清房通知」在客机侧**没有判据**：副本没有 ParentRoom，`OnEnemiesCleared`
+            // 是主机那具的房间事件，客机能否收到由产品通道决定。这里只发布读数
+            // （在 rooms/fixture 段落里），不写恒真断言充数。
             // The ghost stone window and this peer's own stone timer are published as product-gap candidates, not
             // as pass cells: the cross-peer requirement is recomputed by tests/analyze_gorgun.py from both receipts.
         }
@@ -1875,6 +1913,7 @@ public sealed partial class RealPlayProbe
     {
         if (bossPresentationGorgunWriting) return;
         bossPresentationGorgunWriting = true;
+        BossPresentationGorgunUnwatchRoomClear();
         try
         {
             float p50 = ProjectileCasePercentile(bossPresentationGorgunFrameDeltas, .5f) * 1000f;
@@ -2015,6 +2054,8 @@ public sealed partial class RealPlayProbe
             Dictionary<string, object> audioMusic = ChancebulonObject(
                 "musicStarted", bossPresentationGorgunMusicStarted, "musicTrack", bossPresentationGorgunMusicTrackSeen,
                 "musicStarts", bossPresentationGorgunMusicStarts,
+                "roomClearSeen", bossPresentationGorgunRoomClearSeen,
+                "roomClearFrame", bossPresentationGorgunRoomClearFrame,
                 "musicStartFrame", bossPresentationGorgunMusicStartFrame,
                 "musicStopped", bossPresentationGorgunMusicStopped, "musicStopFrame", bossPresentationGorgunMusicStopFrame,
                 "bossAudioEvents", bossPresentationGorgunBossAudioEvents,
@@ -2114,6 +2155,11 @@ public sealed partial class RealPlayProbe
     private float bossPresentationGorgunRoomEntryFloor2ReadySeconds = -1f;
     private int bossPresentationGorgunRoomEntrySlot;
     private RoomHandler bossPresentationGorgunRoomEntryRoom;
+    // #84 N5「清房通知」：订阅 Boss 房的 OnEnemiesCleared，退窗时摘掉。
+    private RoomHandler bossPresentationGorgunClearedRoom;
+    private Action bossPresentationGorgunRoomClearHandler;
+    private bool bossPresentationGorgunRoomClearSeen;
+    private int bossPresentationGorgunRoomClearFrame = -1;
     private string bossPresentationGorgunRoomEntryRoomName = "-";
     private string bossPresentationGorgunRoomEntryRoomGuid = "-";
     private string bossPresentationGorgunRoomEntryRoomFingerprint = "-";
