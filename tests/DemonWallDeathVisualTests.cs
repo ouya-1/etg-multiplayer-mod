@@ -55,7 +55,16 @@ public static partial class DemonWallDeathTests
         state.Material = f.collection.materialInsts[1];
         Check(resources.MaterialKey(5, state) == 2, "visual instance material key");
         state.Material = new Material(state.Material);
-        Check(resources.MaterialKey(0, state) == 0, "visual unknown clone rejected");
+        // 原生 HealthHaver.FlashOnHit 读 renderer.material 克隆出的那一份没有材质表身份，
+        // 它的槽位就是 sprite 定义里的 materialId（这里 fixture 全是 0，即第 1 槽）。
+        Check(resources.MaterialKey(0, state) == 1, "visual cloned material resolves to authored slot");
+        state.Material = new Material(state.Material);
+        state.SpriteId = 63;
+        f.collection.spriteDefinitions[63].materialId = 1;
+        f.collection.spriteDefinitions[63].material = f.collection.materials[1];
+        f.collection.spriteDefinitions[63].materialInst = f.collection.materialInsts[1];
+        resources = new DemonWallDeathResources(f.actor);
+        Check(resources.MaterialKey(0, state) == 2, "visual cloned material follows definition slot");
         state = sampler.Current.Parts[0]; state.Collection = new Fixture().collection;
         Check(resources.MaterialKey(0, state) == 0, "visual foreign collection rejected");
         state = sampler.Current.Parts[0];

@@ -48,7 +48,12 @@ namespace EtgMultiplayer
                 return 0;
             for (int i = 0; i < authored.Length; i++)
                 if (state.Material == authored[i] || state.Material == instances[i]) return (uint)i + 1;
-            return 0;
+            // 原生 HealthHaver.FlashOnHit 读 renderer.material（HealthHaver.cs:1123），
+            // Unity 因此在 Boss 第一次挨打时克隆出一份 "(Instance)" 材质，此后存活材质的
+            // 引用再也不是材质表里的那两个之一（窗口 goal-20261103-i91d 实测 body 恒为 key=0，
+            // 整条 0xBE 通道因此沉默）。克隆没有可识别的身份，按原版规则它的槽位就是
+            // sprite 定义里的 materialId——SafeDefinition 已核过该定义指向材质表。
+            return (uint)collection.spriteDefinitions[state.SpriteId].materialId + 1;
         }
 
         public bool TryResolve(int part, int spriteId, uint key, out tk2dSpriteCollectionData sprites, out Material material)

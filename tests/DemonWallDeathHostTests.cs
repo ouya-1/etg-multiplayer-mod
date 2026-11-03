@@ -179,10 +179,13 @@ public static partial class DemonWallDeathTests
         for(int i=0;i<10;i++) h.WallHostFrame(1.02f+i*.001f);
         Check(h.messages.Count==8 && h.WallSendErrors>8,"host errors bounded");
 
+        // 原生 HealthHaver.FlashOnHit（HealthHaver.cs:1123）读 renderer.material，Unity 会克隆出
+        // 一份无表身份的 "(Instance)"。它不再关闭通道，而是按 sprite 定义的槽位继续发；
+        // 真正的拒绝（表外集合）仍由 DemonWallDeathVisualTests 的 foreign collection/part bounds 覆盖。
         h=WallSending(out f); f.sprites[0].renderer.sharedMaterial=new Material(); h.Frame(1.06f);
-        h.WallHostFrame(1.07f); h.WallHostFrame(1.08f);
-        Check(h.Released(7) && h.WallResourcesReleased(7) && h.WallSendErrors==1
-            && WallSent(h)!=null && WallSent(h).Ended,"host unknown material closes instead of guessing");
+        h.WallHostFrame(1.07f);
+        Check(h.WallSendErrors==0 && WallHasParts(h) && WallSent(h).Parts[0].MaterialKey==1,
+            "host cloned material keeps the authored slot instead of closing");
         h=WallSending(out f); h.WallHostFrame(1.01f); U.Destroy(f.root);
         Time.unscaledTime=1.02f; h.Frame(1.06f); h.WallHostFrame(1.07f);
         Check(h.sentWall.Count==2 && WallSent(h)!=null && WallSent(h).Ended,"host terminal replaces cached live packet");
