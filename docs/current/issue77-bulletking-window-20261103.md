@@ -155,3 +155,14 @@ if (bossPresentationCaptureDue() && bossPresentationKing != null)
 
 窗口 `build/goal-20261103-i77c`（约 60 MB）已删除。
 候选 `local/issue4-20261103-070000058-01c8b9f5/` 保留——它是下一次原生窗的输入。
+
+## 本轮清理
+
+- 窗口 `build/_77native1`（73 MB）、`_77native2`（73 MB）、`_77native3`（73 MB）、
+  `_77compile1`（64 MB）、`_77compile2`（64 MB）共 **347 MB** 已删除；
+  配套日志与 Gitea 往返临时 JSON 一并删除。
+- 保留轻量证据 `build/_keep77/`（约 329 KB）：A/B 两端 `projectile-instance.json`、
+  `case-receipts-analysis.json`、wrapper `result.json`。它们是本文全部读数的来源，
+  可用 `python -I tests/analyze_boss_presentation_bulletking.py --receipts <dir>` 复算。
+- 保留候选 `local/issue4-20261103-095049159-de3ffca1/`（下一轮原生窗的输入）。
+- 正式插件、游戏资源、存档/配置、`.codegraph`、`local/`（除候选外）未动。
