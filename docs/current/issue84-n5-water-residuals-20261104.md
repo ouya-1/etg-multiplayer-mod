@@ -63,3 +63,19 @@ A restoreFrame = 3355（与 GORGUN-CRAWL finished frame=3355 同帧）
 - 判据是「同一帧复位」，不是「之后若干秒都不再出现残留」。后者需要跨帧观察，
   本窗口没做，也不拿它当已验。
 - 夹具改动，**产品源码一行未动**。
+
+## 整格为什么不勾（2026-11-04 修正）
+
+这条判据写完后我先勾了整格，随后**撤回**（18/34 → 17/34）。理由：
+
+- 这一格的字面要求是「水下/**枪口**/材质残留都需实际结束」。枪口那一样本夹具
+  结构上产生不了，不满足「都需」。
+- 材质那半：`usesOverrideMaterial` 只在 `requiresTransparency` 为真时才作必要条件，
+  而 Meduzi 三个变体在 prefab 里都是 `false`，所以在**这具** prefab 上那条子句恒真，
+  不构成证据。
+- 水下残留本身（crawl 化身、renderer、IsGone、碰撞、同一帧复位）确实测到了，
+  这半留作读数，不冒充整格。
+
+`requiresTransparency=False` 是**实测值**而不是字段默认值：赋值点在
+`BossPresentationGorgunSampleCrawl` 的 `crawlObject.activeSelf` 分支里，
+而同窗口 `activeSeen=True / activeFrames=339` 证明那个分支确实跑过。
