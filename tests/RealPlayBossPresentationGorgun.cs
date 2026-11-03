@@ -1279,6 +1279,27 @@ public sealed partial class RealPlayProbe
     private int bossPresentationGorgunCrawlMaxLights;
     private int bossPresentationGorgunCrawlLightFrames;
 
+    // #84 N5「遗留循环/专曲停止」：专曲必须真的停过，且停下之后**不再有循环配音**。
+    // 只算 boss 自己的循环类事件（`gorgun_laugh`/`gorgun_breech`/`gorgun_dive` 一族
+    // 都是一次性帧事件，真正会"遗留"的是同一事件在 stop 之后继续被 PostEvent）。
+    // 死亡兜底音效（`ENM_death`/`statue_glow`/`boulder_break`）本来就发生在停止之后，
+    // 不算遗留循环 —— 所以这里只判**起停帧存在**与**停止后没有新的同名循环事件**。
+    private int BossPresentationGorgunAudioAfterMusicStop()
+    {
+        if (!bossPresentationGorgunMusicStopped || bossPresentationGorgunMusicStopFrame <= 0) return -1;
+        int after = 0;
+        for (int i = 0; i < bossPresentationGorgunBossAudioFires.Count; i++)
+        {
+            string name = (string)bossPresentationGorgunBossAudioFires[i]["name"];
+            if (name == null) continue;
+            if (name.IndexOf("gorgun_laugh", StringComparison.Ordinal) < 0
+                && name.IndexOf("gorgun_breech", StringComparison.Ordinal) < 0
+                && name.IndexOf("gorgun_dive", StringComparison.Ordinal) < 0) continue;
+            if ((int)bossPresentationGorgunBossAudioFires[i]["frame"] > bossPresentationGorgunMusicStopFrame) after++;
+        }
+        return after;
+    }
+
     private static int BossPresentationGorgunStageIndex(string stage)
     {
         if (stage == "setup") return 0;
@@ -2100,6 +2121,14 @@ public sealed partial class RealPlayProbe
                 + " preDeathManual=" + bossPresentationGorgunPreDeathCameraManual
                 + " lerped=" + bossPresentationGorgunDeathCameraLerped
                 + " bossVisibleFrames=" + bossPresentationGorgunDeathCameraBossVisibleFrames);
+            // #84 N5「专曲停止/遗留循环」主机侧：与客机侧同一条口径。
+            BossPresentationGorgunCheck("screenVisible",
+                bossPresentationGorgunMusicStopped && bossPresentationGorgunMusicStopFrame > 0
+                && BossPresentationGorgunAudioAfterMusicStop() == 0,
+                "the boss theme stopped and no looping boss SFX kept firing after it",
+                "musicStop=" + bossPresentationGorgunMusicStopped
+                + " stopFrame=" + bossPresentationGorgunMusicStopFrame
+                + " loopFiresAfterStop=" + BossPresentationGorgunAudioAfterMusicStop());
             // #84 N3「dive/surface」：主机侧重在**自己**的读数上。客机侧那半在客机分支单独判。
             // 跨端那一步由 `tests/analyze_gorgun.py` 做：它读本收据 `crawl.diveClip` /
             // `crawl.surfaceClip`（这具实例上的实际名字）再看客机的 `replica.fightClips`。
@@ -2305,6 +2334,13 @@ public sealed partial class RealPlayProbe
                 + " crawlStart=" + crawlStartFrame
                 + " fight=" + string.Join(",", new List<string>(bossPresentationGorgunReplicaFightClips).ToArray())
                 + " all=" + string.Join(",", new List<string>(bossPresentationGorgunReplicaClips).ToArray()));
+            BossPresentationGorgunCheck("screenVisible",
+                bossPresentationGorgunMusicStopped && bossPresentationGorgunMusicStopFrame > 0
+                && BossPresentationGorgunAudioAfterMusicStop() == 0,
+                "the boss theme stopped and no looping boss SFX kept firing after it",
+                "musicStop=" + bossPresentationGorgunMusicStopped
+                + " stopFrame=" + bossPresentationGorgunMusicStopFrame
+                + " loopFiresAfterStop=" + BossPresentationGorgunAudioAfterMusicStop());
             // #84 N2「重复」那一半的客机侧对应判据（与主机分支同一条口径）。
             BossPresentationGorgunCheck("peersSync",
                 bossPresentationGorgunMusicStarts == 1,
