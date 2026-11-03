@@ -94,3 +94,11 @@ if ($native.projectileInstanceCaseSha256 -cne $recordHash -or
 - 没有跑其余 41 个 wrapper，不声称它们当前一定失败——只说明**这条断言恒真**，
   一旦走到就必抛。
 - 不改写任何历史窗口的结论；既往「产品失败」的判断若源于此，需另行复核，不在本文追认。
+
+## 2026-11-03 复核补充
+
+- 逐文件核对：44 个改动过的 wrapper **全部**仍保有至少一条真实冻结检查
+  （`recordPath` / `ProductPath` / `instancePath` 三者之一），没有一个是「删空校验」。
+- `test_bulletking_presentation.ps1`：71 + 67 + 12 + 35 全 PASS。
+- `test_treadnaught_presentation.ps1 -OutputDirectory build/_318off-after`：`TREADNAUGHT OFFLINE PASS`。
+- 本轮未逐个跑原生窗；移除的是恒假断言，不改动任何判据阈值或证据字段。
