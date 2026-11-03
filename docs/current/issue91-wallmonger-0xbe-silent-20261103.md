@@ -79,22 +79,18 @@ Shadow（part 6）走另一条分支，同窗已实测 `key=3` 正常，未改�
 属于**修前就存在的独立问题**：它随窗口抖动（`i91e` 0.182 通过），
 不随本修复变化，也不是本修复的目标。窄版与宽版在 0xBE 相关格上读数完全一致。
 
-## 本轮结束时的剩余失败（两周期窗口 `goal-20261103-i91k`）
+## 本轮结束时的剩余失败
 
-`checks=100 failed=8`，去重后是四类：
+单周期窗口 `goal-20261103-i91m`（候选 `e31af68b`）已到 `checks=50 failed=2`：
+只剩 `replay-ended` 与收据级 `status`；`advance-travel`/`advance-formula`/
+`camera-follows-wall`/`cross-peer-wall-position`/`death-colliders` 全部通过。
 
-| 项 | 读数 | 归属 |
-|---|---|---|
-| `replay-ended` | 两个周期都 FAIL，`endedFrame=-1 errors=0` | 产品缺口，见下 |
-| `advance-travel` | cycle1 travel=1.088 / cycle2 travel=0.019，期望 7.35 / 0.46 | A 端墙推进本身；**本轮之前就在失败**，未处理 |
-| `wall-formula` / `camera-follows-wall` | cycle2 才出现（cycle2 墙几乎没推进，没有 clamped 兜底） | 同上，cycle2 推进更小时才越界 |
-| `projectile-instance.json status` | 两端都是 FAIL_NATIVE(status) | 收据级状态，非本条判据 |
-
-`cross-peer-wall-position`、`death-colliders`、`replay-eyes/oil/body/terminal` 均已通过。
+两周期窗口 `goal-20261103-i91s`（`checks=100 failed=6`）暴露上面记的两个既有竞态：
+cycle-1 只有 `replay-ended`（+ UNCOVERED），cycle-2 因死亡描述符被判重复而整场没有死亡流。
 
 ## 仍未解决：`replay-ended`
 
-客机 `terminalSeen=True`、`seen=True`、7 个部件全部见到、`errors=0`，但 `ended=False`。
+客机 `terminalSeen=True`、7 个部件全部见到、`errors=0`，但 `ended=False`。
 
 初稿把原因写成「`EndDemonWallDeathCapture` 造的 `Ended=true` 帧从不写入 `capture.frame`」。
 **那是错的**：`src/EtgMultiplayerDemonWallDeathCapture.cs:235` 明确写了
@@ -110,12 +106,40 @@ Shadow（part 6）走另一条分支，同窗已实测 `key=3` 正常，未改�
 
 于是 `capture` 一直不 `closed`，`Ended` 帧永远不产生，客机也就永远收不到终态。
 
-同窗主机读数（`death/body/rows`）显示到 `frame 4962`（stage=retire）躯干**仍在场**、
-`heightOffGround=-1.5`、`clip=die`：**原版尸体并没有消失**。
+### 本轮试过并撤回：把 `Destroy(aiActor)` 当收尾
 
-这一条本轮**不修**。可能的修法都要动语义：让「躯干消失」成为收尾信号、
-或给终态单独开一条发送路径、或让客机在存活帧停止后自行收尾。
-三者都需要先确认原版尸体的真实退场时机，本轮没有取得该证据。保持缺证，不勾。
+`DemonWallDeathController.cs:92` 确实 `Destroy(base.aiActor)`，是演出的最后一步；
+加一条 `capture.actorIdentity == null → EndDemonWallDeathCapture` 之后，
+窗口 `goal-20261103-i91s` 的 cycle-1 里客机 `seen/terminal/ended` 全为 True
+（`endedFrame=2713`、512 行），`replay-ended` 当场由超时变 `WAIT-READY`。
+
+**但它被撤回了**，因为离线套件有六条断言专门保护相反的设计意图：
+
+```
+FAIL capture retains native corpse
+FAIL capture no artificial corpse deadline
+FAIL capture root terminal releases
+FAIL host material resolver survives native actor removal
+FAIL host end uses actual terminal clock and releases resources
+FAIL host retained corpse keeps receiver fresh
+```
+
+这些不是过时的断言。原版只销毁**组件**，墙体本身仍然可见
+（`StealthDeath=true`、`persistsOnDeath=true`、高度 −1.5、`clip=die` 继续放）；
+在 `Destroy(aiActor)` 那一刻收尾，等于让客机先丢掉一具主机还在画的尸体——
+cycle-1 的「通过」正是建立在这个提前消失上。**用视觉回退换来的判据通过不算通过**，
+所以整条改动 `git revert`，产品代码回到原状（离线 565 checks / 256 mutants 全过）。
+
+要真正解决需要「死亡演出期间尸体何时退场」的主机侧真实信号，
+而不是借用组件销毁时刻。本轮没有取得该信号，保持缺证，不勾。
+
+### 顺带观测到的两个既有竞态（未处理）
+
+- **cycle-2 客机整场收不到死亡流**：`terminalSeen=False`、`rows=0`、`dstrm=1/0/1/0/0/0`
+  ——死亡描述符被当成重复消费掉了，`TryRetainDemonWallDeath` 根本没跑。同一构建的
+  cycle-1 正常，属既有竞态，与本轮改动无关。
+- **cycle-2 主机墙体不推进**：`timer` 冻在 0.1153、`velocity=0`、`locked=True`，
+  即 native `BraveTime` 缩放时间不再前进；同构建 cycle-1 推进 6.2 单位。
 
 ## `death-body-collidersFlipped`：夹具判据写错了原生语义
 
@@ -192,6 +216,6 @@ Check(resources.MaterialKey(0, state) == 2, "visual cloned material follows defi
 
 ## 清理
 
-窗口 `goal-20261103-i91b`、`i91c`、`i91d`、`i91e`、`i91f`、`i91g` 全部删除（约 300 MB）。
-候选只保留出货版 `issue4-20261103-081103381-75198cb0/`；
-`becab1c2`、`a7cc6235`、`247d9c02`、`fa2bc573` 四份已删除。
+本轮先后删除窗口 `i91b`~`i91q`（约 520 MB）与过期候选五份（约 25 MB），
+只保留最后使用的候选与最后一个窗口读数。
+`goal-20261103-i91s` 保留至本轮收尾后删除。
