@@ -205,6 +205,34 @@
     "30.33 ROSTER-ROOT-STATE role=B guid=af84951206324e349e1f13f9b7b60c1a label=182:PowderSkull id=60 live=1 frame=3489 tc=136109562 clip=spawn frameIndex=1 playing=1 animEnabled=1 spriteEnabled=1 instance=-108352 xyz=174.250,16.064,16.064 hp=13.0 dead=0 particles=58 ps=vfx_particles world=1 pc=1 vf=0.90 pdx=-165.275 pdy=-14.787 page=0.993/1.957 po=n/a state=1 sampleSeq=1 net=174.250,16.375,16.375 lastPacket=30.327 lastPoseAt=30.327",
     "30.43 ROSTER-ROOT-STATE role=B guid=af84951206324e349e1f13f9b7b60c1a label=182:PowderSkull id=60 live=1 frame=3497 tc=136109656 clip=spawn frameIndex=1 playing=1 animEnabled=1 spriteEnabled=1 instance=-108352 xyz=174.250,16.517,16.517 hp=13.0 dead=0 particles=59 ps=vfx_particles world=1 pc=1 vf=0.90 pdx=-156.509 pdy=-13.900 page=1.007/1.960 po=n/a state=1 sampleSeq=2 net=174.250,16.375,16.375 lastPacket=30.422 lastPoseAt=30.422"
    ]
+  },
+  "_372h1_script_audio": {
+   "A": [
+    "15:19:54.487 enemy script audio captured id=60 event=Play_ENM_Tarnisher_Seeking_01 captured=1 skipped=0",
+    "15:20:01.495 enemy script audio captured id=60 event=Play_ENM_Tarnisher_Seeking_01 captured=2 skipped=0",
+    "15:20:07.776 enemy script audio captured id=60 event=Play_ENM_Tarnisher_Seeking_01 captured=3 skipped=0",
+    "15:20:14.035 enemy script audio captured id=60 event=Play_ENM_Tarnisher_Seeking_01 captured=4 skipped=0",
+    "15:20:20.338 enemy script audio captured id=60 event=Play_ENM_Tarnisher_Seeking_01 captured=5 skipped=0",
+    "15:20:26.620 enemy script audio captured id=60 event=Play_ENM_Tarnisher_Seeking_01 captured=6 skipped=0",
+    "15:20:31.666 enemy script audio captured id=60 event=Play_ENM_death captured=7 skipped=0",
+    "15:20:31.750 enemy script audio captured id=60 event=Play_CHR_general_death_01 captured=8 skipped=0"
+   ],
+   "B": [
+    "15:19:53.998 [audio] client post name=Play_ENM_Tarnisher_Awake_01 target=EtgmAudio_1_2 tc=142605843",
+    "15:19:54.497 [audio] client post name=Play_ENM_Tarnisher_Seeking_01 target=EtgmAudio_1_2 tc=142606343",
+    "15:19:56.301 [audio] client post name=Play_ENM_Tarnisher_Bite_01 target=EtgmAudio_1_2 tc=142608156",
+    "15:20:01.000 [audio] client post name=Play_ENM_Tarnisher_Awake_01 target=EtgmAudio_1_2 tc=142612859",
+    "15:20:01.503 [audio] client post name=Play_ENM_Tarnisher_Seeking_01 target=EtgmAudio_1_2 tc=142613359",
+    "15:20:02.522 [audio] client post name=Play_ENM_Tarnisher_Bite_01 target=EtgmAudio_1_2 tc=142614375",
+    "15:20:07.280 [audio] client post name=Play_ENM_Tarnisher_Awake_01 target=EtgmAudio_1_2 tc=142619140",
+    "15:20:07.787 [audio] client post name=Play_ENM_Tarnisher_Seeking_01 target=EtgmAudio_1_2 tc=142619640",
+    "15:20:08.806 [audio] client post name=Play_ENM_Tarnisher_Bite_01 target=EtgmAudio_1_2 tc=142620656",
+    "15:20:13.534 [audio] client post name=Play_ENM_Tarnisher_Awake_01 target=EtgmAudio_1_2 tc=142625390",
+    "15:20:14.045 [audio] client post name=Play_ENM_Tarnisher_Seeking_01 target=EtgmAudio_1_2 tc=142625906",
+    "15:20:15.067 [audio] client post name=Play_ENM_Tarnisher_Bite_01 target=EtgmAudio_1_2 tc=142626921",
+    "15:20:19.844 [audio] client post name=Play_ENM_Tarnisher_Awake_01 target=EtgmAudio_1_2 tc=142631703",
+    "15:20:20.346 [audio] client post name=Play_ENM_Tarnisher_Seeking_01 target=EtgmAudio_1_2 tc=142632203"
+   ]
   }
  }
 }
